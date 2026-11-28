@@ -32046,6 +32046,75 @@ impl<'a, L: MipLp> Solver<'a, L> {
                             }
                         }
                     }
+                    // 試作 `ENOMOTO_MIP_POLISH_IPM` ([`super::polish_ipm`]、13 節): 最適で終わらないとき、研磨の LP を内点法だけでも解く。
+                    // 1 スレッドは内点法を先に (解けなければ下の今の研磨へ)、2 スレッド以上は内点法 (別のスレッド) と今の研磨 (前処理つき → 温めた研磨。
+                    // どちらもトークンを持つので温めた研磨は内点法 + クロスオーバーと同時実行しない) を同時に解き、先に採れたほうを使う
+                    let ipm_mode = super::polish_ipm_on() && !matches!(status, MipStatus::Optimal) && bg.is_none();
+                    let ipm_v = env_str!("ENOMOTO_MIP_POLISH_STATS").is_some_and(|v| v.contains('v'));
+                    let ipm_ok = |r: &super::WarmPolish| matches!(r, super::WarmPolish::Replaced(_) | super::WarmPolish::Kept);
+                    let mut ipm_first: Option<super::WarmPolish> = None;
+                    // 1 スレッド (利用者の案): 前処理つきの単体法を反復の上限つきで解き、上限に当たったら内点法だけへ。採れなければ下の温めた研磨で仕上げる
+                    if ipm_mode && self.params.threads <= 1 {
+                        let (ri, w, info) = super::polish_presolved_capped(&self.p, &mut x, z, dl_pre);
+                        if ipm_v {
+                            eprintln!("MIP: POLISH_IPM: {info}");
+                        }
+                        if ipm_ok(&ri) {
+                            if let Some(w) = w {
+                                super::POLISH_TOL_LEAK.with(|c| c.set(w));
+                            }
+                            ipm_first = Some(ri);
+                        } else {
+                            ipm_first = Some(super::polish_in_problem_warm(&self.p, &mut x, z, Some(&b), dl));
+                        }
+                    }
+                    let r = if let Some(ri) = ipm_first {
+                        ri
+                    } else if ipm_mode && self.params.threads > 1 {
+                        use std::sync::atomic::{AtomicBool, Ordering};
+                        let (tok_a, tok_i) = (std::sync::Arc::new(AtomicBool::new(false)), std::sync::Arc::new(AtomicBool::new(false)));
+                        let pp = &self.p;
+                        let x0 = x.clone();
+                        let t_race = Instant::now();
+                        let (ra, xi_win) = std::thread::scope(|sc| {
+                            let (ta, ti) = (tok_a.clone(), tok_i.clone());
+                            let h = sc.spawn(move || {
+                                let mut xi = x0;
+                                let (ri, w, info) = super::polish_ipm(pp, &mut xi, z, dl_pre, Some(ti));
+                                if matches!(ri, super::WarmPolish::Replaced(_) | super::WarmPolish::Kept) {
+                                    ta.store(true, Ordering::Relaxed);
+                                }
+                                (ri, w, info, xi)
+                            });
+                            let ra = crate::cancel::with_token(Some(tok_a.clone()), || {
+                                let pre = super::polish_presolve_mode().map(|_| super::polish_presolved(pp, &mut x, z, dl_pre));
+                                match pre {
+                                    Some(r @ (super::WarmPolish::Replaced(_) | super::WarmPolish::Kept)) => r,
+                                    _ => super::polish_in_problem_warm(pp, &mut x, z, Some(&b), dl),
+                                }
+                            });
+                            let a_ok = ipm_ok(&ra) && !tok_a.load(Ordering::Relaxed);
+                            if a_ok {
+                                tok_i.store(true, Ordering::Relaxed);
+                            }
+                            let (ri, w, info, xi) = h.join().expect("POLISH_IPM: ipm thread");
+                            if ipm_v {
+                                eprintln!("MIP: POLISH_IPM: race {} {:.3}s; {info}", if a_ok { "simplex won" } else if ipm_ok(&ri) { "ipm won" } else { "neither" }, t_race.elapsed().as_secs_f64());
+                            }
+                            if a_ok {
+                                (ra, None)
+                            } else if ipm_ok(&ri) {
+                                super::POLISH_TOL_LEAK.with(|c| c.set(w));
+                                (ri, Some(xi))
+                            } else {
+                                (ra, None)
+                            }
+                        });
+                        if let Some(xi) = xi_win {
+                            x = xi;
+                        }
+                        ra
+                    } else {
                     let pre = match bg {
                         Some((_, (out, secs))) => {
                             if env_str!("ENOMOTO_MIP_POLISH_STATS").is_some_and(|v| v.contains('v')) {
@@ -32069,9 +32138,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         }
                         None => super::polish_presolve_mode().filter(|&m| m == 'a' || !matches!(status, MipStatus::Optimal)).map(|_| super::polish_presolved(&self.p, &mut x, z, dl_pre)),
                     };
-                    let r = match pre {
+                    match pre {
                         Some(r @ (super::WarmPolish::Replaced(_) | super::WarmPolish::Kept)) => r,
                         _ => super::polish_in_problem_warm(&self.p, &mut x, z, Some(&b), dl),
+                    }
                     };
                     if let Some(k) = prev {
                         crate::simplex::mip_lp::set_cold_race_threads(k);
