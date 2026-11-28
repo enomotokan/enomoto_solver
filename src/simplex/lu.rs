@@ -4020,12 +4020,12 @@ fn btran_ut_fast() -> bool {
     *V.get_or_init(|| env_str!("ENOMOTO_LU_BTRAN_UT").is_some_and(|v| v != "0"))
 }
 
-/// 試作 `ENOMOTO_LU_BTRAN_OUT` (既定オフ、analysis/lpiter_20261127 9 節): BTRAN の全走査経路の `O(m)` の走査 (出力の並べ替えと非ゼロの記録
-/// ([`permute_btran_out_capture`])、`L^T` 段の前の非ゼロの数え上げ) を分岐の少ない形にする。結果はビット一致
+/// `ENOMOTO_LU_BTRAN_OUT` (既定オン、2026-11-28、analysis/lpiter_20261127 9・10 節。`0` か `off` で前の形): BTRAN の全走査経路の `O(m)` の走査
+/// (出力の並べ替えと非ゼロの記録 ([`permute_btran_out_capture`])、`L^T` 段の前の非ゼロの数え上げ) を分岐の少ない形にする。結果はビット一致
 #[inline]
 fn btran_out_fast() -> bool {
     static V: OnceLock<bool> = OnceLock::new();
-    *V.get_or_init(|| env_str!("ENOMOTO_LU_BTRAN_OUT").is_some_and(|v| v != "0"))
+    *V.get_or_init(|| env_def!("ENOMOTO_LU_BTRAN_OUT", "1").is_some())
 }
 
 /// BTRAN の段の起点 `v` を [`btran_tin`] 以下なら 0 にして真を返す。
