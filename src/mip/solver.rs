@@ -32967,29 +32967,35 @@ fn sb_objprop() -> bool {
     env_str!("ENOMOTO_MIP_SB_OBJPROP").is_some()
 }
 
-/// 試作 `ENOMOTO_MIP_OVERRUN240` (analysis/overrun240_20261127、既定では使わない): 時間の上限を越える分を減らす。値の文字で部品を選ぶ。
+/// `ENOMOTO_MIP_OVERRUN240` (analysis/overrun240_20261127。`p` を既定、下の記述): 時間の上限を越える分を減らす。値の文字で部品を選ぶ。
 /// `p` 時間切れで終わるとき、最後の研磨にも求解の期限を渡す
-/// 試作 `ENOMOTO_MIP_POLISH_BG` ([`PolishBg`]、既定では使わない。analysis/overrun240_20261127 の 9 節): 2 スレッド以上の木で、暫定解の研磨を
+/// `ENOMOTO_MIP_POLISH_BG` ([`PolishBg`]、`i` を既定、下の記述。analysis/overrun240_20261127 の 9 節): 2 スレッド以上の木で、暫定解の研磨を
 /// 裏で回し、返すときの最後の研磨の待ちを消す。値の文字で部品を選ぶ。
 /// `i` = 共有の待ち行列でノードを待っている従のスレッドが研磨を取る (働いているスレッドからは取らない)。
 /// `w` (`i` を含む、2 段目、利用者の承認 2026-11-28) = 加えて、働いている従のスレッドもノードの合間に重みで取る ([`PolishBg::maybe_run_busy`])。
 /// `a` (`w` の比べる相手、利用者の承認 2026-11-28) = 働いている従のスレッドが、取られていない頼みを見たらいつも取る (w を常に 1、期限がなくても取る)
+///
+/// **2026-11-29 に既定にした: 値 `i` (analysis/overrun240_20261127 の 11.2 節、利用者の承認)。`0`・`off` で使わない (前の形)。
+/// `w`・`a` は既定オフのまま。**
 fn polish_bg(c: char) -> bool {
     static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-    V.get_or_init(|| match env_str!("ENOMOTO_MIP_POLISH_BG") {
+    V.get_or_init(|| match env_def!("ENOMOTO_MIP_POLISH_BG", "i") {
         Some(v) if v.contains('a') => format!("{v}wi"),
         Some(v) if v.contains('w') => format!("{v}i"),
-        Some(v) if v != "0" && v != "off" => v.to_string(),
-        _ => String::new(),
+        Some(v) => v.to_string(),
+        None => String::new(),
     })
     .contains(c)
 }
 
+///
+/// **2026-11-29 に既定にした: 値 `p` (`ENOMOTO_MIP_POLISH_PRESOLVE=1` と組、analysis/overrun240_20261127 の 11.2 節、利用者の承認)。
+/// `0`・`off` で使わない (前の形)。**
 fn overrun240(c: char) -> bool {
     static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-    V.get_or_init(|| match env_str!("ENOMOTO_MIP_OVERRUN240") {
-        Some(v) if v != "0" && v != "off" => v.to_string(),
-        _ => String::new(),
+    V.get_or_init(|| match env_def!("ENOMOTO_MIP_OVERRUN240", "p") {
+        Some(v) => v.to_string(),
+        None => String::new(),
     })
     .contains(c)
 }

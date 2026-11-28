@@ -632,3 +632,16 @@
 **試作の当て** (親の依頼の 2)
 - dano3_5 型: 内点法だけ (クロスオーバー・その後の単体法なし) で、研磨が 2.6〜4.1 秒になる見込み。
 - snp 型: 温めた単体法が最速 (11.5 秒)。内点法だけを同時に回しても、変わらない見込み。
+
+## 14. 既定にした (2026-11-29、利用者の判断): A (`POLISH_PRESOLVE=1` + `OVERRUN240=p`) と `POLISH_BG=i`
+
+- 変更 (`env_def!`。どれも `=0`・`off` で前の形に戻る):
+  - src/mip/mod.rs の `polish_presolve_mode`: 既定 `1`。
+  - src/mip/solver.rs の `overrun240`: 既定 `p`。
+  - src/mip/solver.rs の `polish_bg`: 既定 `i`。
+- 既定オフのまま残すもの: δ (`POLISH_PRESOLVE=d`)・r、`POLISH_BG=w`・`a`。
+- 版: 先端 227c1e24e (BTRAN_OUT が既定) 以降を取り込んだもの。
+- check_default: 6 問とも基準と一致。mik-250-20-75-4 は 3277 ノード、markshare_4_0 は 265575 ノード。
+  - A・i は、最適で終わらない回と 2 スレッド以上の木だけに効くので、基準の道筋は変わらない。`ref_default.json` は取り直していない。
+- fuzz 7 本 (1・2・4 スレッド): 誤答 0、not_solved 0。cargo test は 428 通過。
+- 記録: docs/improvement_history.md の 2026-11-29 の項。
