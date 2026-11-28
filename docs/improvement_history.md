@@ -11719,3 +11719,21 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
 - check_default は 6 問とも一致 (道筋が変わらない) ので、`ref_default.json` は取り直していない。
 - 確かめ (新しい既定): fuzz 7 本 (`analysis/nrashare_20261126/fuzz.sh`) 誤答 0、cargo test 428 通過、fuzz_domcol (種 0〜5999) は既知の種 2880
   (HiGHS 1.15.1 の前処理の誤り) だけ。
+
+## 2026-11-28: BTRAN の全走査経路の O(m) の走査を分岐の少ない形にする ENOMOTO_LU_BTRAN_OUT を既定に (利用者の承認)
+
+- 変更 (`src/simplex/lu.rs` の `btran_out_fast`、`env_def!`): `ENOMOTO_LU_BTRAN_OUT=0` (か `off`) で従来の形に戻る。
+  - BTRAN の全走査の経路で、出力の並べ替えと非ゼロの記録 (`permute_btran_out_capture`) を分岐なしで作業領域 (`StepCapture::buf`) に書き、最後に上限と比べる。
+  - `L^T` 段の前の非ゼロの数え上げを 256 個ずつの和にする。
+  - 結果・判定はビット一致。新しい閾値はない。
+- 根拠 (analysis/lpiter_20261127 9・10 節):
+  - bnatt400 の根の LP で、BTRAN が 17.2 → 15.2 µs/反復。callgrind では、全走査の経路の 1 行あたり 22.8 命令だった部分。
+  - LP の物差し (単体法・1 スレッド・3 回の中央値) では、`rtib` との組み合わせで Kennington が 0.93 倍。
+    既定との組み合わせでは、Netlib・Kennington・Mittelmann とも雑音 (±4%) の範囲。
+  - 得は全走査の経路の多い LP に限られるが、害はない (方針「中立なら入れる」)。
+- 確かめ:
+  - check_default は既定 (オン) でも `=0` でも全部一致し、基準は変わらない。
+  - cargo test はオン・オフとも 428 通過。
+  - fuzz 7 本 (fuzz_tiny 400×2・fuzz_highs 300・fuzz_objint 1000×2・fuzz_slack 1000×2) は誤答 0。
+  - LP の fuzz (`scripts/lp_fuzz_vs_highs.py 2000`、simplex・auto) は不一致 0。
+  - 記録は `analysis/lpiter_20261127/fuzz_btranout_default.out` と `fuzz_rtibou.out` (全部入り)。
