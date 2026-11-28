@@ -1,0 +1,64 @@
+== dano3_5 A 1T: {"status": "time_limit", "objective": 580.6873700359771, "bound": 576.2960974024104, "nodes": 101, "time": 145.82108203399997, "root_bound": 576.2960974024104, "first_solution_time": 22.910531736, "first_solution_objective": 580.9912261089239}
+MIP: POLISH_WARM: final polish from the basis of the last LP (time up true, mark Some(Unknown))
+MIP: POLISH_STATS t: presolved path Optimal total 25.800s since building, events [("presolve_end", 0.038655632), ("stage_a_skipped", 0.039585646), ("simplex_end", 25.800159071)]
+MIP: POLISH_PRESOLVE: Optimal 25.803s (building 0.002s) z 5.8068737004e2 -> 5.8068737004e2 viol 5.287e-8 -> 1.562e-10 -> replaced
+MIP: POLISH_WARM: LPs 0 (replaced 0, not solved 0), leak estimates 2, 0.000s, 0 iters; uncertain estimates in the tree 2; uncertain at the end 0 (returned the verified solution 0, polished without the deadline 0 in 0.000s); final leak estimate 0.000e0 (added)
+MIP: POLISH_STRICT=2: incumbent polishes 0 (replaced 0), 0.000s
+== dano3_5 def 1T: {"status": "time_limit", "objective": 580.6873700359774, "bound": 576.2960974024104, "nodes": 101, "time": 134.23197860599998, "root_bound": 576.2960974024104, "first_solution_time": 21.931807335, "first_solution_objective": 580.9912261089239}
+MIP: POLISH_WARM: final polish from the basis of the last LP (time up true, mark Some(Unknown))
+CROSSOVER ipm status=Optimal iters=59 rel_res=(1.8312335774745797e-5, 2.6734450581609893e-7, 8.473128401003476e-6) t=4.061s
+CROSSOVER resid after ipm=9.684e-8 (before clamping 9.684e-8, max bound violation 2.523e-12, |b|max=1.399e3)
+CROSSOVER resid after ipm=9.684e-8
+CROSSOVER stats Stats { ipm_iters: 59, basic_after_detect: 2005, primal_steps: 0, basic_after_push: 2005, dual_active_start: 2068, dual_steps: 0, primal_corrections: 0, dual_corrections: 0, dual_active_end: 2068, li_from_b: 1979, li_from_d: 0, li_slack: 1172, factors: 0, solves: 0, factor_secs: 0.0 }
+CROSSOVER ENOMOTO_XO_MIP_CLEANUP_HINT: size 99728 (min 50000) -> hint
+MIP G5SEQ: ipm_crossover status Some(Optimal)
+MIP G5SEQ: simplex hit the cap 8512 at 2.333s (IterationLimit); ipm_crossover found a vertex after 4.220s
+MIP root race: ipm_crossover won at 6.554s, its optimal basis adopted
+MIP: POLISH_STATS r: Optimal (warm hit the cap, then cold entry) 34052 iters 14.155s (0.416 ms/iter), race None
+MIP: POLISH_WARM: Optimal (warm hit the cap, then cold entry) 34052 iters 14.157s z 5.8068737004e2 -> 5.8068737004e2 viol 5.287e-8 -> 4.184e-12 (basis: ints taken out 34, cut rows dropped 61, basic 3150 of 3151 rows)
+MIP: POLISH_WARM: LPs 1 (replaced 1, not solved 0), leak estimates 2, 14.157s, 34052 iters; uncertain estimates in the tree 2; uncertain at the end 0 (returned the verified solution 0, polished without the deadline 0 in 0.000s); final leak estimate 0.000e0 (added)
+MIP: POLISH_STRICT=2: incumbent polishes 0 (replaced 0), 0.000s
+== dano3_5 A 4T: {"status": "time_limit", "objective": 578.247407514938, "bound": 576.3441371113954, "nodes": 150, "time": 131.55332945399994, "root_bound": 576.3441371113954, "first_solution_time": 17.971954156, "first_solution_objective": 578.4305919545928}
+MIP: POLISH_WARM: final polish from the basis of the last LP (time up true, mark Some(Unknown))
+MIP: POLISH_STATS t: presolved path Optimal total 11.513s since building, events [("presolve_end", 0.038093881), ("stage_a_skipped", 0.038751635), ("simplex_end", 11.513274457)]
+MIP: POLISH_PRESOLVE: Optimal 11.516s (building 0.001s) z 5.7824740751e2 -> 5.7824740751e2 viol 1.000e-9 -> 2.037e-11 -> replaced
+MIP: POLISH_WARM: LPs 0 (replaced 0, not solved 0), leak estimates 3, 0.000s, 0 iters; uncertain estimates in the tree 2; uncertain at the end 0 (returned the verified solution 0, polished without the deadline 0 in 0.000s); final leak estimate 0.000e0 (added)
+MIP: POLISH_STRICT=2: incumbent polishes 0 (replaced 0), 0.000s
+== dano3_5 def 4T: {"status": "time_limit", "objective": 578.2474075149385, "bound": 576.3441371113954, "nodes": 151, "time": 122.81371058500008, "root_bound": 576.3441371113954, "first_solution_time": 18.190549755, "first_solution_objective": 578.4305919545928}
+MIP: POLISH_WARM: final polish from the basis of the last LP (time up true, mark Some(Unknown))
+CROSSOVER ipm status=Optimal iters=53 rel_res=(1.7779916817987464e-7, 3.393144920906563e-7, 6.397522294204923e-5) t=2.555s
+CROSSOVER resid after ipm=2.617e-9 (before clamping 9.402e-10, max bound violation 1.128e-11, |b|max=1.401e3)
+CROSSOVER resid after ipm=2.617e-9
+CROSSOVER stats Stats { ipm_iters: 53, basic_after_detect: 2060, primal_steps: 0, basic_after_push: 2060, dual_active_start: 2126, dual_steps: 0, primal_corrections: 0, dual_corrections: 0, dual_active_end: 2126, li_from_b: 2029, li_from_d: 0, li_slack: 1122, factors: 0, solves: 0, factor_secs: 0.0 }
+CROSSOVER ENOMOTO_XO_MIP_CLEANUP_HINT: size 99728 (min 50000) -> hint
+MIP root race: simplex ended without a conclusion at 2.749s (Error), waiting for ipm_crossover
+MIP root race: ipm_crossover won at 2.750s, its optimal basis adopted
+MIP: POLISH_STATS r: Optimal (warm race) 9280 iters 2.755s (0.297 ms/iter), race Some(("ipm", 2.749524602, Some(2.556139654), Some(2.652634666), Some(2.717763412), 2.75041872))
+MIP: POLISH_WARM: Optimal (warm race) 9280 iters 2.756s z 5.7824740751e2 -> 5.7824740751e2 viol 1.000e-9 -> 4.562e-11 (basis: ints taken out 21, cut rows dropped 89, basic 3156 of 3151 rows)
+MIP: POLISH_WARM: LPs 1 (replaced 1, not solved 0), leak estimates 3, 2.757s, 9280 iters; uncertain estimates in the tree 2; uncertain at the end 0 (returned the verified solution 0, polished without the deadline 0 in 0.000s); final leak estimate 0.000e0 (added)
+MIP: POLISH_STRICT=2: incumbent polishes 0 (replaced 0), 0.000s
+== snp-02-004-104 A 1T: {"status": "time_limit", "objective": 586806075.5737038, "bound": 586784186.1288766, "nodes": 201, "time": 136.70250909499998, "root_bound": 586783914.1275196, "first_solution_time": 15.389284335, "first_solution_objective": 8114481321.949566}
+MIP: POLISH_WARM: final polish from the basis of the last LP (time up true, mark Some(Est(2.07792435528996e-6)))
+MIP: POLISH_STATS t: presolved path Optimal total 16.317s since building, events [("presolve_end", 0.461215636), ("stage_a_end", 0.49070943), ("simplex_end", 16.315308837)]
+MIP: POLISH_PRESOLVE: Optimal 16.337s (building 0.011s) z 5.8680607557e8 -> 5.8680607557e8 viol 9.895e-10 -> 9.414e-11 -> replaced
+MIP: POLISH_WARM: LPs 0 (replaced 0, not solved 0), leak estimates 7, 0.000s, 0 iters; uncertain estimates in the tree 1; uncertain at the end 0 (returned the verified solution 0, polished without the deadline 0 in 0.000s); final leak estimate 0.000e0 (added)
+MIP: POLISH_STRICT=2: incumbent polishes 0 (replaced 0), 0.000s
+== snp-02-004-104 def 1T: {"status": "time_limit", "objective": 586806075.5737033, "bound": 586784186.1288686, "nodes": 201, "time": 132.30899843100008, "root_bound": 586783914.1275196, "first_solution_time": 15.778762125, "first_solution_objective": 8114481321.949566}
+MIP: POLISH_WARM: final polish from the basis of the last LP (time up true, mark Some(Est(2.07792435528996e-6)))
+MIP: POLISH_STATS r: Optimal 67666 iters 11.478s (0.170 ms/iter), race None
+MIP: POLISH_WARM: Optimal 67666 iters 11.489s z 5.8680607557e8 -> 5.8680607557e8 viol 9.895e-10 -> 1.455e-10 (basis: ints taken out 73, cut rows dropped 113, basic 56544 of 56576 rows)
+MIP: POLISH_WARM: LPs 1 (replaced 1, not solved 0), leak estimates 7, 11.489s, 67666 iters; uncertain estimates in the tree 1; uncertain at the end 0 (returned the verified solution 0, polished without the deadline 0 in 0.000s); final leak estimate 0.000e0 (added)
+MIP: POLISH_STRICT=2: incumbent polishes 0 (replaced 0), 0.000s
+== snp-02-004-104 A 4T: {"status": "time_limit", "objective": 586804150.6955582, "bound": 586784362.0247569, "nodes": 1402, "time": 138.48125691199994, "root_bound": 586783914.1275196, "first_solution_time": 29.009253617, "first_solution_objective": 767496951.0009326}
+MIP: POLISH_WARM: final polish from the basis of the last LP (time up true, mark Some(Est(1.094026352506619e-5)))
+MIP: POLISH_STATS t: presolved path Optimal total 18.091s since building, events [("presolve_end", 0.506732893), ("stage_a_end", 0.537413881), ("simplex_end", 18.08677436)]
+MIP: POLISH_PRESOLVE: Optimal 18.118s (building 0.012s) z 5.8680415070e8 -> 5.8680415070e8 viol 6.112e-9 -> 1.164e-10 -> replaced
+MIP: POLISH_WARM: LPs 0 (replaced 0, not solved 0), leak estimates 10, 0.000s, 0 iters; uncertain estimates in the tree 0; uncertain at the end 0 (returned the verified solution 0, polished without the deadline 0 in 0.000s); final leak estimate 0.000e0 (added)
+MIP: POLISH_STRICT=2: incumbent polishes 0 (replaced 0), 0.000s
+== snp-02-004-104 def 4T: {"status": "time_limit", "objective": 586805063.2758518, "bound": 586784362.024755, "nodes": 1453, "time": 135.68375897500005, "root_bound": 586783914.1275196, "first_solution_time": 27.146122447, "first_solution_objective": 767496951.0009326}
+MIP: POLISH_WARM: final polish from the basis of the last LP (time up true, mark Some(Est(1.1398851208437872e-5)))
+MIP root race: simplex won at 15.244s (Optimal)
+MIP: POLISH_STATS r: Optimal (warm race) 67581 iters 15.320s (0.227 ms/iter), race Some(("simplex", 15.243921167, None, None, None, 15.243921167))
+MIP: POLISH_WARM: Optimal (warm race) 67581 iters 15.334s z 5.8680506328e8 -> 5.8680506328e8 viol 1.000e-9 -> 1.455e-10 (basis: ints taken out 62, cut rows dropped 115, basic 56547 of 56576 rows)
+MIP: POLISH_WARM: LPs 1 (replaced 1, not solved 0), leak estimates 12, 15.334s, 67581 iters; uncertain estimates in the tree 0; uncertain at the end 0 (returned the verified solution 0, polished without the deadline 0 in 0.000s); final leak estimate 0.000e0 (added)
+MIP: POLISH_STRICT=2: incumbent polishes 0 (replaced 0), 0.000s
