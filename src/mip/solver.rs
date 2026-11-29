@@ -1871,6 +1871,13 @@ fn nodelp2(c: char) -> bool {
     V.get_or_init(|| env_str!("ENOMOTO_MIP_NODELP2").filter(|v| *v != "0").map(|v| v.to_string())).as_deref().is_some_and(|v| v.contains(c))
 }
 
+/// 診断 `ENOMOTO_T_MIP_NODELP_DUMP_MINIT` (既定 0 = 使わない): `ENOMOTO_MIP_NODELP_DUMP` で、ノードの最初の LP を毎回書き出し、
+/// 反復がこの数以上のものだけ残す。
+fn nodelp_dump_minit() -> u64 {
+    static V: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    *V.get_or_init(|| tunable!("ENOMOTO_T_MIP_NODELP_DUMP_MINIT", 0u64, u64))
+}
+
 fn nodelp_perturb_mode() -> Option<&'static str> {
     env_def!("ENOMOTO_MIP_NODELP_PERTURB", "phg").filter(|v| *v != "0")
 }
@@ -16124,6 +16131,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 let nl_dump = if resolves == 0 && self.pool_tid == 0 && !self.params.submip {
                     env_str!("ENOMOTO_MIP_NODELP_DUMP").filter(|_| {
                         let every = tunable!("ENOMOTO_T_MIP_NODELP_DUMP_EVERY", 50usize, usize).max(1);
+                        // `ENOMOTO_T_MIP_NODELP_DUMP_MINIT=N` (N > 0): 毎回書き出し、反復が N 以上の LP だけ残す (重いノードの LP を捕まえる)
+                        let every = if nodelp_dump_minit() > 0 { 1 } else { every };
                         self.nodelp_dumps < tunable!("ENOMOTO_T_MIP_NODELP_DUMP_MAX", 30usize, usize) && self.node_lps as usize % every == every - 1
                     })
                 } else {
@@ -16131,14 +16140,16 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 };
                 let nl_prefix = nl_dump.map(|dir| {
                     let _ = std::fs::create_dir_all(&dir);
-                    let prefix = format!("{dir}/node{}", self.node_lps);
+                    let prefix = if nodelp_dump_minit() > 0 { format!("{dir}/cur") } else { format!("{dir}/node{}", self.node_lps) };
                     let b = self.lp.basis_cols();
                     let w = self.lp.dse_weights();
                     let r = self.lp.dump_lp(&prefix, b.as_deref(), w.as_deref());
                     if r.is_err() {
                         eprintln!("NODELP_DUMP: write {prefix} failed: {r:?}");
                     }
-                    self.nodelp_dumps += 1;
+                    if nodelp_dump_minit() == 0 {
+                        self.nodelp_dumps += 1;
+                    }
                     prefix
                 });
                 // 試作 `ENOMOTO_MIP_NODELP_PERTURB` (analysis/node_lp_20261106.md、既定では使わない): ノードの LP を解くあいだだけ
@@ -16202,6 +16213,21 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         a[19 + i] += c3[i] as u64;
                     }
                 }
+                let nl_prefix = nl_prefix.and_then(|prefix| {
+                    let minit = nodelp_dump_minit();
+                    if minit == 0 {
+                        return Some(prefix);
+                    }
+                    if self.lp.total_iterations() - it0 < minit {
+                        return None;
+                    }
+                    let dir = env_str!("ENOMOTO_MIP_NODELP_DUMP").unwrap_or_default();
+                    let keep = format!("{dir}/node{}", self.node_lps);
+                    let _ = std::fs::rename(format!("{prefix}.mps"), format!("{keep}.mps"));
+                    let _ = std::fs::rename(format!("{prefix}.bas"), format!("{keep}.bas"));
+                    self.nodelp_dumps += 1;
+                    Some(keep)
+                });
                 if let Some(prefix) = nl_prefix {
                     use std::io::Write as _;
                     let rec = crate::simplex::slope_intercept_dual::NODELP_REC.with(|c| c.get());
