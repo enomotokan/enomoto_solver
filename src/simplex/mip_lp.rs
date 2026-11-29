@@ -184,6 +184,16 @@ struct TwState {
 pub(crate) static LPSCALE_STATS: [std::sync::atomic::AtomicU64; 15] = [const { std::sync::atomic::AtomicU64::new(0) }; 15];
 
 /// `ENOMOTO_MIP_LPSCALE` の数を表示する (`ENOMOTO_MIP_LPSCALE_LOG`、MIP の終わりに呼ぶ)
+/// 試作 `ENOMOTO_MIP_PRIMAL_DEL` ([`TwoStageLp::primal_before_delete`]) を使うか
+thread_local! {
+    /// 診断 `ENOMOTO_MIP_PRIMAL_DEL_LOG`: 直前に効いているカット (スラックが非基底の行) を外したか (外した後の最初の求解の反復を出す)
+    static DEL_PENDING: std::cell::Cell<Option<(usize, u64)>> = const { std::cell::Cell::new(None) };
+}
+
+fn primal_del_on() -> bool {
+    env_str!("ENOMOTO_MIP_PRIMAL_DEL").is_some_and(|v| v != "0" && v != "off")
+}
+
 pub(crate) fn lpscale_report() {
     if env_def!("ENOMOTO_MIP_LPSCALE", "h").is_none_or(|v| v == "0") {
         return;
@@ -1122,6 +1132,7 @@ impl TwoStageLp {
 
     pub fn delete_rows(&mut self, remove: &[bool]) {
         sid::xprof("lp_pre_del");
+        self.primal_before_delete(remove);
         self.delete_rows_inner(remove, true);
         sid::xprof("lp_del_rows");
     }
@@ -1131,9 +1142,94 @@ impl TwoStageLp {
     /// 新しいカットを加えるのを 1 回にまとめる)。
     pub fn delete_and_add_rows(&mut self, remove: &[bool], new_rows: &[(Vec<(usize, f64)>, f64, f64)]) {
         sid::xprof("lp_pre_del");
+        self.primal_before_delete(remove);
         self.delete_rows_inner(remove, false);
         self.add_rows_inner(new_rows, true);
         sid::xprof("lp_del_add_rows");
+    }
+
+    /// 試作 `ENOMOTO_MIP_PRIMAL_DEL` (既定オフ、analysis/primal_20261129): 行を外す前に、外す行のうちスラックが非基底の行 (効いているカット) の
+    /// スラックの境界を両側無限にした標準形を、今の最適な基底と解から主単体法で温めて解く ([`super::primal::solve_warm`])。行を外しても
+    /// 今の解は主実行可能のまま (崩れるのは双対実行可能さだけ) なので、主単体法の第 2 段だけで解ける。自由にしたスラックは被約費用が 0 でなければ
+    /// 基底に入るので、その後の [`Self::delete_rows_inner`] は基底のスラックごと行を消せる (今の [`Self::repair_basis`] は余った基底の構造列を
+    /// 理由なく外して境界に置くので、主実行可能さも崩れていた)。外す行のスラックがすべて基底にあれば何もしない (反復は要らない)。
+    /// 解けなければ何もしない (今までどおり)
+    fn primal_before_delete(&mut self, remove: &[bool]) {
+        let log = env_str!("ENOMOTO_MIP_PRIMAL_DEL_LOG").is_some();
+        if log && self.status == Some(LpStatus::Optimal) {
+            if let Some(b) = &self.basis {
+                let n = self.n;
+                let k = (0..remove.len()).filter(|&i| remove[i] && !b.contains(&(n + i))).count();
+                if k > 0 {
+                    DEL_PENDING.with(|c| c.set(Some((k, 0))));
+                }
+            }
+        }
+        if !primal_del_on() || self.status != Some(LpStatus::Optimal) || self.tw.is_some() {
+            return;
+        }
+        let (n, m) = (self.n, self.rows.len());
+        let Some(b) = self.basis.clone() else { return };
+        if b.len() != m || self.std.n_rows != m || remove.len() != m {
+            return;
+        }
+        let mut is_basic = vec![false; n + m];
+        for &v in &b {
+            is_basic[v] = true;
+        }
+        let freed: Vec<usize> = (0..m).filter(|&i| remove[i] && !is_basic[n + i]).collect();
+        if freed.is_empty() {
+            return;
+        }
+        let t0 = std::time::Instant::now();
+        let mut std = self.std.clone();
+        // 標準形の全列の値 (構造の列は平行移動の後、スラックは b - A x)
+        let mut x = vec![0.0; n + m];
+        for j in 0..n {
+            x[j] = self.x[j] - self.shift[j];
+        }
+        let mut act = vec![0.0; m];
+        for j in 0..n {
+            if x[j] != 0.0 {
+                for &(i, v) in std.cols.col(j) {
+                    act[i] += v * x[j];
+                }
+            }
+        }
+        for i in 0..m {
+            x[n + i] = std.b[i] - act[i];
+        }
+        for &i in &freed {
+            std.lb[n + i] = f64::NEG_INFINITY;
+            std.ub[n + i] = f64::INFINITY;
+        }
+        let it0 = sid::ext_iterations();
+        let out = super::primal::solve_warm(&std, b, x);
+        let iters = sid::ext_iterations() - it0;
+        self.iters += iters;
+        DEL_PENDING.with(|c| c.set(c.get().map(|(k, _)| (k, iters))));
+        match out.and_then(|o| o.opt) {
+            Some((nb, xa, y, _d, _lu)) => {
+                let still = freed.iter().filter(|&&i| !nb.contains(&(n + i))).count();
+                if log {
+                    eprintln!("PRIMAL_DEL: {} rows removed, {} with a nonbasic slack: primal {iters} iterations ({:.4}s), {still} slacks still nonbasic", remove.iter().filter(|&&r| r).count(), freed.len(), t0.elapsed().as_secs_f64());
+                }
+                for j in 0..n {
+                    self.x[j] = xa[j] + self.shift[j];
+                }
+                self.y = y;
+                self.basis = Some(nb);
+                self.lu = None;
+                self.lu_cache = None;
+                self.dse_cache = None;
+                self.clear_memo();
+            }
+            None => {
+                if log {
+                    eprintln!("PRIMAL_DEL: {} rows with a nonbasic slack: the primal simplex did not finish ({iters} iterations); left as before", freed.len());
+                }
+            }
+        }
     }
 
     /// 行列 (行の集合) の識別子 ([`Self::price_key`]。行の追加・削除・行の境界の変更で変わる。写しは同じ値を持つ)。
@@ -3219,6 +3315,9 @@ impl TwoStageLp {
         sid::request_lu(false);
         self.lu_cache = None;
         self.iters += sid::ext_iterations() - it0;
+        if let Some((k, pit)) = DEL_PENDING.with(|c| c.take()) {
+            eprintln!("PRIMAL_DEL_NEXT: {k} rows with a nonbasic slack removed: primal {pit} + next solve {} iterations", sid::ext_iterations() - it0);
+        }
         self.lu = None;
         sid::xprof("after");
         match r {
