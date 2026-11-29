@@ -29,6 +29,7 @@ git -C /home/user/enomoto_solver fetch origin ccr-1beed81b-ex0uhq
 git -C /home/user/enomoto_solver worktree add --detach /home/user/es_old cd10d12f7
 python3 -m venv /home/user/venv_old && /home/user/venv_old/bin/pip install maturin highspy==1.15.1 numpy
 (cd /home/user/es_old && /home/user/venv_old/bin/pip install -e .)
+ln -s /home/user/enomoto_solver/.miplib_cache /home/user/es_old/.miplib_cache
 # 新しい既定 (ad4170bd3) と台本
 git -C /home/user/enomoto_solver worktree add --detach /home/user/es_new FETCH_HEAD   # 台本 (analysis/newold_20261129) を含む先端
 git -C /home/user/es_new diff --stat ad4170bd3 HEAD -- src python Cargo.toml Cargo.lock pyproject.toml   # 空でなければ:
