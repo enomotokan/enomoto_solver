@@ -2933,8 +2933,10 @@ pub(crate) struct WorkPool {
 pub(super) struct PolishBg {
     /// 研磨する問題 (主の B&B の問題の写し。主が木に入るときに置く)
     p: std::sync::OnceLock<std::sync::Arc<MipProblem>>,
-    /// 頼み (版, 目的値, 解)
-    req: std::sync::Mutex<Option<(u64, f64, std::sync::Arc<Vec<f64>>)>>,
+    /// 頼み (版, 目的値, 解, 頼んだスレッドの LP の基底 (`POLISH_REUSE` のときだけ))
+    req: std::sync::Mutex<Option<(u64, f64, std::sync::Arc<Vec<f64>>, Option<std::sync::Arc<super::lp::Basis>>)>>,
+    /// 試作 `ENOMOTO_MIP_POLISH_REUSE` ([`super::polish_reuse_on`]): 直近の研磨の最適基底 (裏の研磨と最後の研磨が温める元)
+    pub(super) basis: std::sync::Mutex<Option<super::lp::Basis>>,
     /// 最新の頼みを置いた時刻 (`w` の重みの age に使う)
     posted_at: std::sync::Mutex<Option<Instant>>,
     /// 研磨の秒の見積り (f64 のビット。済んだ研磨の秒、まだなければ主の根の LP の秒)
@@ -2946,8 +2948,9 @@ pub(super) struct PolishBg {
     cur: std::sync::Mutex<Option<std::sync::Arc<std::sync::atomic::AtomicBool>>>,
     /// 結果 (版, 元の解, 元の目的値, 取り替えたなら新しい目的値と解 (取り替えなければ None)、研磨の秒)
     done: std::sync::Mutex<Option<PolishBgDone>>,
-    /// 数え: [頼んだ, 始めた, 解けた, 打ち切られた・解けなかった, 返すときに使った, 返すときに使えなかった, 働いているスレッドが取った (`w`)]
-    pub(super) cnt: [std::sync::atomic::AtomicU64; 7],
+    /// 数え: [頼んだ, 始めた, 解けた, 打ち切られた・解けなかった, 返すときに使った, 返すときに使えなかった, 働いているスレッドが取った (`w`),
+    /// 前の基底から温めて解けた (`POLISH_REUSE`)]
+    pub(super) cnt: [std::sync::atomic::AtomicU64; 8],
 }
 
 pub(super) struct PolishBgDone {
@@ -2960,14 +2963,14 @@ pub(super) struct PolishBgDone {
 
 impl PolishBg {
     /// 暫定解が更新された: 今の頼みより良ければ置き換え、走っている研磨を打ち切る
-    fn post(&self, z: f64, x: &[f64]) {
+    fn post(&self, z: f64, x: &[f64], b: Option<super::lp::Basis>) {
         use std::sync::atomic::Ordering;
         let mut g = self.req.lock().unwrap();
-        if g.as_ref().is_some_and(|(_, zr, _)| *zr <= z) {
+        if g.as_ref().is_some_and(|(_, zr, _, _)| *zr <= z) {
             return;
         }
         let v = self.ver.fetch_add(1, Ordering::AcqRel) + 1;
-        *g = Some((v, z, std::sync::Arc::new(x.to_vec())));
+        *g = Some((v, z, std::sync::Arc::new(x.to_vec()), b.map(std::sync::Arc::new)));
         drop(g);
         *self.posted_at.lock().unwrap() = Some(Instant::now());
         self.cnt[0].fetch_add(1, Ordering::Relaxed);
@@ -2990,7 +2993,7 @@ impl PolishBg {
         if v <= t || self.taken.compare_exchange(t, v, Ordering::AcqRel, Ordering::Acquire).is_err() {
             return false;
         }
-        let Some((vr, z, x0)) = self.req.lock().unwrap().clone() else { return false };
+        let Some((vr, z, x0, rb)) = self.req.lock().unwrap().clone() else { return false };
         if x0.len() != p.n {
             return false;
         }
@@ -3004,6 +3007,24 @@ impl PolishBg {
         let t0 = Instant::now();
         let mut x = (*x0).clone();
         let r = crate::cancel::with_token(Some(tok.clone()), || {
+            // 試作 `POLISH_REUSE` (16 節): 取っておいた基底 (なければ頼んだスレッドの LP の基底) から、上限つきで温めて解く。
+            // 最適で終われば、その基底を取っておく。上限に当たる・解けなければ、今の経路 (前処理つき → …) へ
+            if super::polish_reuse_on() {
+                let start = self.basis.lock().unwrap().clone().or_else(|| rb.as_deref().cloned());
+                if let Some(sb) = start {
+                    let (r, nb, _hit) = super::polish_warm_capped(p, &mut x, z, &sb, deadline);
+                    if matches!(r, super::WarmPolish::Replaced(_) | super::WarmPolish::Kept) {
+                        if let Some(nb) = nb {
+                            *self.basis.lock().unwrap() = Some(nb);
+                        }
+                        self.cnt[7].fetch_add(1, Ordering::Relaxed);
+                        return r;
+                    }
+                    if tok.load(Ordering::Relaxed) {
+                        return super::WarmPolish::NotSolved;
+                    }
+                }
+            }
             let r = super::polish_presolved(p, &mut x, z, deadline);
             // `POLISH_PRESOLVE=d` (最後の研磨と同じ選び方): 前処理で縮まず解かなかったときは、温めた研磨と同じ単体法で解く (裏には B&B の基底がないので一から)
             if matches!(r, super::WarmPolish::NotSolved) && super::polish_presolve_mode() == Some('d') && !tok.load(Ordering::Relaxed) {
@@ -9266,7 +9287,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             // 試作 `ENOMOTO_MIP_POLISH_BG` ([`polish_bg`]): 暫定解の研磨を頼む (木の判断には使わない)
             if polish_bg('i') && !self.params.submip {
                 if let Some(pool) = self.pool.as_ref() {
-                    pool.pbg.post(z, &x);
+                    pool.pbg.post(z, &x, super::polish_reuse_on().then(|| self.lp.basis()));
                 }
             }
             // 木を分け合う: 解そのものも共有する (ヒューリスティクス役のスレッドが近傍の中心に使う)
@@ -30223,7 +30244,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let _ = pool.pbg.p.set(std::sync::Arc::new(self.p.clone()));
             pool.pbg.est.store(self.root_lp_secs.to_bits(), std::sync::atomic::Ordering::Relaxed);
             if let Some((z, x)) = &self.incumbent {
-                pool.pbg.post(*z, x);
+                pool.pbg.post(*z, x, super::polish_reuse_on().then(|| self.lp.basis()));
             }
         }
         if pool.heur_k > 0 && !self.root_mu_obs.is_empty() {
@@ -32295,7 +32316,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                             pl.pbg.cnt[if bg.is_some() { 4 } else { 5 }].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                             if env_str!("ENOMOTO_MIP_POLISH_STATS").is_some_and(|v| v.contains('v')) {
                                 let c: Vec<u64> = pl.pbg.cnt.iter().map(|a| a.load(std::sync::atomic::Ordering::Relaxed)).collect();
-                                eprintln!("MIP: POLISH_BG: posted {} started {} solved {} halted/unsolved {} used at the end {} (not used {}), taken by busy threads {}", c[0], c[1], c[2], c[3], c[4], c[5], c[6]);
+                                eprintln!("MIP: POLISH_BG: posted {} started {} solved {} halted/unsolved {} used at the end {} (not used {}), taken by busy threads {}, solved warm from the kept basis {}", c[0], c[1], c[2], c[3], c[4], c[5], c[6], c[7]);
                             }
                         }
                     }
@@ -32305,11 +32326,26 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     let ipm_mode = super::polish_ipm_on() && !matches!(status, MipStatus::Optimal) && bg.is_none();
                     let ipm_v = env_str!("ENOMOTO_MIP_POLISH_STATS").is_some_and(|v| v.contains('v'));
                     let ipm_ok = |r: &super::WarmPolish| matches!(r, super::WarmPolish::Replaced(_) | super::WarmPolish::Kept);
-                    let mut ipm_first: Option<super::WarmPolish> = None;
+                    // 試作 `POLISH_REUSE` (16 節): 裏の研磨が取っておいた最適基底があれば、まずそこから上限つきで温めて解く (返す解の研磨が裏で済んで
+                    // いなくても、整数が少ししか変わらなければ速い)。上限に当たる・解けなければ、今の経路へ
+                    let mut reuse_r: Option<super::WarmPolish> = None;
+                    if super::polish_reuse_on() && !matches!(status, MipStatus::Optimal) && bg.is_none() {
+                        if let Some(sb) = self.pool.as_ref().and_then(|pl| pl.pbg.basis.lock().unwrap().clone()) {
+                            let t_r = Instant::now();
+                            let (rr, _, hit) = super::polish_warm_capped(&self.p, &mut x, z, &sb, dl_pre);
+                            if ipm_v {
+                                eprintln!("MIP: POLISH_REUSE: final polish warm from the kept basis: {} {:.3}s{}", if ipm_ok(&rr) { "solved" } else { "not solved" }, t_r.elapsed().as_secs_f64(), if hit { " (hit the cap)" } else { "" });
+                            }
+                            if ipm_ok(&rr) {
+                                reuse_r = Some(rr);
+                            }
+                        }
+                    }
+                    let mut ipm_first: Option<super::WarmPolish> = reuse_r;
                     // 利用者の案: 前処理つきの単体法を反復の上限つきで解き、上限に当たったら内点法だけへ。採れなければ温めた研磨で仕上げる。
                     // スレッドの数によらず同じ形 (2 スレッド以上で内点法と単体法を同時に解く形は、負けたほうの打ち切りが効くまで待つ分が大きかった:
                     // 内点法の 1 反復が重い kasavu で研磨 2 秒が 9.9 秒に、温めた単体法の打ち切りを待つ dano3_5 で 6 秒が 10.3 秒に。13.4 節)
-                    if ipm_mode {
+                    if ipm_mode && ipm_first.is_none() {
                         let (ri, w, info) = super::polish_presolved_capped(&self.p, &mut x, z, dl_pre);
                         if ipm_v {
                             eprintln!("MIP: POLISH_IPM: {info}");
