@@ -61,3 +61,10 @@ ES_PY_OLD=/home/user/venv_old/bin/python ES_PY_NEW=/home/user/venv_new/bin/pytho
 - es_old・venv_old がない人は analysis/newold_20261129/README.md 2 節のとおり作る (check_default は cd10d12f7 の中の基準と全部一致)。
 - 2 時間の上限で止まったら同じコマンドで回し直す (setsid・nohup は使わない)。区切りごとに push。
 - 割り当て (段 1): 0 Eugj、1 J2UA、2 HwBw、3 FinV、4 GtSC、5 GcYE、6 HsTC、7 Ei45。
+
+## 4. 始めた記録 (段 1、2026-11-29 22:45〜22:51 UTC)
+
+- 8 分担とも始まった (0 Eugj・1 J2UA・2 HwBw・3 FinV・4 GtSC・5 GcYE・6 HsTC・7 Ei45)。
+- 新しい版 (src などを cd1bf502f) の check_default は 8 人とも全部一致 (mik-250-20-75-4 5065・markshare_4_0 255209・exp-1-500-5-5 9。
+  newold の新しい版 ad4170bd3 と同じ値)。旧い版は newold の es_old・venv_old (cd10d12f7、基準と全部一致) をそのまま使う。Ei45 は新しく組み、
+  cd10d12f7 の基準と全部一致 (mik 3703・markshare 272319・exp 5)。
