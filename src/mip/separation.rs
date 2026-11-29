@@ -4650,6 +4650,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 self.lp.objective() + p.offset
             );
         }
+        self.lp_probe_diag("cut loop done");
         st == LpStatus::Optimal
     }
 

@@ -1208,6 +1208,9 @@ pub(super) struct Solver<'a, L: MipLp> {
     restore_diag: (usize, usize, bool),
     /// 診断 `ENOMOTO_MIP_RESTORE_DIAG`: 取り出したノードの基底の戻し方 (0 未設定・1 そのまま・2 行を合わせて置いた・3 合わずに今の基底のまま・4 そのほかで置かず・5 基底なし)
     restore_why: u8,
+    /// 診断 `ENOMOTO_MIP_LP_PROBE`: 木に入った時の LP の列の境界と解
+    lp_probe_bounds: Vec<(f64, f64)>,
+    lp_probe_x: Vec<f64>,
     /// 診断用: 共有の待ち行列から受け取ったノードの基底の、基底変数の余り (受け取ったときに数える)
     pool_excess: i64,
     /// `ENOMOTO_MIP_TREE_POOL_BASIS` で受け取った基底を使わなかった回数
@@ -1869,6 +1872,12 @@ static HO4_ROOT_LP_SECS: std::sync::atomic::AtomicU64 = std::sync::atomic::Atomi
 fn nodelp2(c: char) -> bool {
     static V: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
     V.get_or_init(|| env_str!("ENOMOTO_MIP_NODELP2").filter(|v| *v != "0").map(|v| v.to_string())).as_deref().is_some_and(|v| v.contains(c))
+}
+
+/// 試作 `ENOMOTO_MIP_NODECAP0=k` (既定では使わない): 木の最初のノードの LP の上限を根の LP の k 倍より短くしない (`1` は k = 10)。
+fn nodecap0() -> Option<f64> {
+    static V: std::sync::OnceLock<Option<f64>> = std::sync::OnceLock::new();
+    *V.get_or_init(|| env_str!("ENOMOTO_MIP_NODECAP0").filter(|v| *v != "0").map(|v| if v == "1" { 10.0 } else { v.parse::<f64>().unwrap_or(10.0) }))
 }
 
 /// 診断 `ENOMOTO_T_MIP_NODELP_DUMP_MINIT` (既定 0 = 使わない): `ENOMOTO_MIP_NODELP_DUMP` で、ノードの最初の LP を毎回書き出し、
@@ -6795,6 +6804,8 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         nl2_acc: 0.0,
         restore_diag: (0, 0, false),
         restore_why: 0,
+        lp_probe_bounds: Vec::new(),
+        lp_probe_x: Vec::new(),
         pool_excess: 0,
         pool_basis_stats: 0,
         pool_fix_ptrs: std::collections::HashSet::new(),
@@ -8322,6 +8333,51 @@ impl<'a, L: MipLp> Solver<'a, L> {
 
     /// [`Self::limits`] と同じ。`ENOMOTO_MIP_NODECUT_LIVE`・`ENOMOTO_MIP_NODECUT_STAT` のときは、求解の途中で打ち切り値を読み直す口
     /// ([`Self::nodecut_fn`]) も入れる (`kind`: 0 = ノードの LP、1 = 強分枝の子、2 = 潜り)。既定では [`Self::limits`] そのもの
+    /// 診断 `ENOMOTO_MIP_LP_PROBE` (振る舞いは変えない): 今の LP をその場で解き直してみて反復の数を出し、LP の状態を元に戻す
+    /// (根の LP の最適基底がどこで崩れるかを見る)。
+    pub(super) fn lp_probe_diag(&mut self, tag: &str) {
+        if self.params.submip || env_str!("ENOMOTO_MIP_LP_PROBE").is_none() {
+            return;
+        }
+        let saved = self.lp.save_state();
+        let it0 = self.lp.total_iterations();
+        let t = Instant::now();
+        let st = self.lp.solve(&self.limits_k(u64::MAX, 0));
+        eprintln!("LPPROBE: {tag}: rows {} status {:?} iters {} secs {:.3} obj {:.10e}", self.lp.num_rows(), st, self.lp.total_iterations() - it0, t.elapsed().as_secs_f64(), self.lp.objective() + self.p.offset);
+        self.lp.restore_state(&saved);
+        if tag == "tree start" {
+            self.lp_probe_bounds = (0..self.p.n).map(|j| self.lp.col_bounds(j)).collect();
+            self.lp_probe_x = self.lp.col_values();
+        }
+    }
+
+    /// 診断 `ENOMOTO_MIP_LP_PROBE`: 木の最初のノードの LP の前に、木に入った時の LP からの列の境界の変化を数える
+    /// (変わった列の数・締めた数・緩めた数・木に入った時の LP 解を破る数)。
+    fn lp_probe_first_node(&self) {
+        if self.lp_probe_bounds.len() != self.p.n {
+            return;
+        }
+        let (mut ch, mut tight, mut loose, mut viol) = (0usize, 0usize, 0usize, 0usize);
+        for j in 0..self.p.n {
+            let (l0, u0) = self.lp_probe_bounds[j];
+            let (l1, u1) = self.lp.col_bounds(j);
+            if l0 != l1 || u0 != u1 {
+                ch += 1;
+                if l1 > l0 || u1 < u0 {
+                    tight += 1;
+                }
+                if l1 < l0 || u1 > u0 {
+                    loose += 1;
+                }
+                let x = self.lp_probe_x[j];
+                if x < l1 - 1e-9 || x > u1 + 1e-9 {
+                    viol += 1;
+                }
+            }
+        }
+        eprintln!("LPPROBE: first node LP: columns with changed bounds {ch} (tightened {tight}, loosened {loose}), tree-start LP solution violates {viol}");
+    }
+
     pub(super) fn limits_k(&self, iteration_limit: u64, kind: u8) -> SolveLimits {
         let l = self.limits(iteration_limit);
         if crate::simplex::mip_lp::nodecut_live() || crate::simplex::mip_lp::nodecut_stat() {
@@ -13546,6 +13602,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                             }
                             self.heur_stop = None;
                             self.heur_label = "";
+                            self.lp_probe_diag($name);
                             // 早めの再スタート (既定で使う。`ENOMOTO_MIP_NO_EARLY_RESTART` で使わない): このヒューリスティクスで暫定解が良くなり、根の被約費用による固定で
                             // 新たに固定された整数列が `ENOMOTO_T_MIP_EARLY_RESTART_FRAC` (0.025) 以上なら、残りの根のヒューリスティクスを飛ばして再スタートへ進む
                             if super::early_restart_on() && self.incumbent.as_ref().map(|(z, _)| *z) != z_before
@@ -14730,6 +14787,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
         } else {
             if super::cwm::mode().is_some() && !self.params.submip && self.pool_tid == 0 {
                 super::cwm::reset(self.params.verbose);
+            }
+            self.lp_probe_diag("tree start");
+            // 診断 `ENOMOTO_MIP_RESTORE_DIAG`: 根のノードに付ける基底の基底列の数 (0 なら全スラック基底)
+            if env_str!("ENOMOTO_MIP_RESTORE_DIAG").is_some() && !self.params.submip {
+                let b = self.lp.basis();
+                let bc = b.col.iter().filter(|&&s| s == VarStatus::Basic).count();
+                eprintln!("RESTDIAG: root node basis: basic structural columns {bc} of {} rows {}, warm basis {}, obj {:.10e}", b.col.len(), b.row.len(), self.lp.has_warm_basis(), self.lp.objective() + self.p.offset);
             }
             self.queue.push(OpenNode { changes: Vec::new(), lower_bound: root_obj, estimate: root_obj, depth: 0, basis: Some(Rc::new(self.lp.basis())), basis_epoch: self.row_log.len(), dse: if dse_all() { self.lp.dse_snapshot().map(|w| Rc::new(NodeDse::Pairs(w))) } else { None }, branch: None, prot, tags: None, sb: None, inh: None, cwm: None, scope: None, nopool: false });
         }
@@ -16045,6 +16109,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 if genlazy::fixrow_on() && !self.params.submip {
                     self.fixrow_keep();
                 }
+                if self.node_lps == 0 && resolves == 0 && !self.lp_probe_bounds.is_empty() {
+                    self.lp_probe_first_node();
+                }
                 let it0 = self.lp.total_iterations();
                 let iter_limit = (10 * self.avg_node_iters()).max(20_000);
                 // 1 回の LP の時間の上限 (平均の 50 倍、最低 0.5 秒): 数値的に悪条件の LP が再分解を繰り返して
@@ -16068,6 +16135,17 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 // 壁時計の上限は 10 倍の安全網にする。手間の期限は解くたびに [`crate::ticks::budget_guard`] で付ける
                 let det_l = det1t('l');
                 let cap_tk = (50.0 * self.node_lp_ticks / self.node_lps.max(1) as f64).max(0.5e9);
+                // 試作 `ENOMOTO_MIP_NODECAP0=k` (既定では使わない、analysis/nodewarm_20261129): まだノードの LP を解いていない (平均がない) 間は、
+                // 時間・手間の上限を根の LP の k 倍 (秒、手間は 1 秒 = 1e9 とみなす) より短くしない。根から木に入った最初のノードの LP が
+                // 境界 1〜2 本の変化でも退化で数千反復かかる問題 (30n20b8) で、最低 0.5 秒の上限で全論理変数基底からの解き直しまで切られ、
+                // LP なしで分枝した後の子が解きかけの基底から 7000〜9000 反復かかっていた
+                let (cap, cap_tk) = match nodecap0() {
+                    Some(k) if self.node_lps == 0 && !self.params.submip => {
+                        let r = k * self.root_lp_secs.max(0.0);
+                        (cap.max(Duration::from_secs_f64(r.min(1e6))), cap_tk.max(r * 1e9))
+                    }
+                    _ => (cap, cap_tk),
+                };
                 let cap = if det_l { cap * 10 } else { cap };
                 let det_l_guard = || det_l.then(|| crate::ticks::budget_guard(cap_tk));
                 let capped = |s: &Self, it: u64| {
