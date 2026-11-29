@@ -1214,12 +1214,14 @@ pub(super) fn polish_presolved_cap(p: &MipProblem, x: &mut Vec<f64>, z: f64, dea
     (r, hit, cap)
 }
 
-/// 試作 `ENOMOTO_MIP_POLISH_REUSE` (analysis/overrun240_20261127 の 16 節、利用者の承認 (B1) 2026-11-29、既定では使わない): 研磨の LP
+/// `ENOMOTO_MIP_POLISH_REUSE` (analysis/overrun240_20261127 の 16 節、利用者の承認 (B1) 2026-11-29。`b` を既定、下の記述): 研磨の LP
 /// (整数を固定した `p`、元の問題の行だけ) を、前の研磨の最適基底から温めて解く。値の文字で部品を選ぶ。
 /// `b` = 裏の研磨 (`POLISH_BG`) と最後の研磨で使う ([`polish_warm_capped`]、src/mip/solver.rs の `PolishBg`)
+///
+/// **2026-11-29 に既定にした: 値 `b` (analysis/overrun240_20261127 の 16 節、利用者の承認)。`0`・`off` で使わない (前の形)。**
 pub(super) fn polish_reuse_on() -> bool {
     static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *V.get_or_init(|| env_str!("ENOMOTO_MIP_POLISH_REUSE").is_some_and(|v| v.contains('b')))
+    *V.get_or_init(|| env_def!("ENOMOTO_MIP_POLISH_REUSE", "b").is_some_and(|v| v.contains('b')))
 }
 
 thread_local! {
@@ -2224,6 +2226,9 @@ pub(crate) fn solve_problem(p: &MipProblem, params: MipParams, use_presolve: boo
         for c in &heuristics::FP_STATS {
             c.store(0, std::sync::atomic::Ordering::Relaxed);
         }
+        for c in &heuristics::FP3_STATS {
+            c.store(0, std::sync::atomic::Ordering::Relaxed);
+        }
         ORBITOPES.with(|t| *t.borrow_mut() = None);
         SYM_ORIG.with(|t| *t.borrow_mut() = None);
         SYM_LEX_GENS.with(|t| *t.borrow_mut() = None);
@@ -2321,6 +2326,11 @@ pub(crate) fn solve_problem(p: &MipProblem, params: MipParams, use_presolve: boo
                 "MIP: FP_STATS calls {} found {} passes {} conflicts {} caps {} fixed_not_found {} | ends integral_lp {} rounding {} cycle {} budget {} lp_stop {} passes100 {} | conflict_pos_permille_avg {}",
                 c[0], c[1], c[2], c[3], c[4], c[5], c[6], c[7], c[8], c[9], c[10], c[11], if c[3] > 0 { c[12] / c[3] } else { 0 }
             );
+        }
+        // 診断 `ENOMOTO_MIP_FP3_STATS`: FP の第 3 段の回数 ([`heuristics::FP3_STATS`])
+        if env_str!("ENOMOTO_MIP_FP3_STATS").is_some() {
+            let c: Vec<u64> = heuristics::FP3_STATS.iter().map(|c| c.load(std::sync::atomic::Ordering::Relaxed)).collect();
+            eprintln!("MIP: FP3_STATS main {} found {} secs {:.3} | submip {} found {} secs {:.3}", c[0], c[1], c[2] as f64 * 1e-6, c[3], c[4], c[5] as f64 * 1e-6);
         }
         tpre::clear_pending();
         // 試作 `ENOMOTO_MIP_SYM_SST=x` の写しの回数 (計測で数えるため、ログの有無にかかわらず出す)
