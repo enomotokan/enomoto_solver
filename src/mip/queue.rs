@@ -594,8 +594,8 @@ impl NodeQueue {
             node.basis = Some(Rc::new(Basis { col: p.0.unpack(), row: p.1.unpack() }));
         }
         // `ENOMOTO_MIP_HL2_D2` の `b` (D2b): 取り出したノードの基底を置くときに効いていたカットの番号を使うので、番号はノードに残す
-        // (参照数は外す)。ほかでは従来どおり外す
-        if super::separation::hl2_d2('b') || super::separation::hl2_d2('B') {
+        // (参照数は外す。試作 `ENOMOTO_MIP_RESTORE_MAP` も同じ)。ほかでは従来どおり外す
+        if super::separation::hl2_d2('b') || super::separation::hl2_d2('B') || super::separation::restore_map_on() {
             if let Some(pr) = node.prot.clone() {
                 self.unprotect(&pr);
             }
