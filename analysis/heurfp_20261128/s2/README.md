@@ -102,3 +102,5 @@ python analysis/heurfp_20261128/s2/prog.py                     # 進み
 - 研磨でない越えで秒が大きいのは 2 つ: bohle の根の interior rounding (期限を見ない) と、temuka の根のカットの LP (期限の後の解き直し)。
   bohle は overrun240 では「求解の外で 9.7 秒」・900 秒で止めた 1 回として数えただけで、中身は今回はじめて分かった。
 - 既定と heurfp で越え方に差はない (両方越えた組が多く、heurfp だけ回し直した分も既定と同じ型)。
+- 追記 (HANG の調べ、analysis/hang_20261129 の 5・6 節): 4 スレッドの crash の rail02・bohle は台のメモリの上限 (約 14 GB) の OOM。rail02 は 6f429ce1c で直った。
+  bohle の 1 スレッドの 900 秒の止まり (上の表の根の interior rounding) は b486d119a で直った (600.55 秒で返る)。

@@ -7956,6 +7956,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
         };
         let tab_cbc_init = tab_cbc_left;
+        // `ENOMOTO_T_MIP_TAB_MEMCAP` (既定 1 億、2026-11-29、0 で使わない): tableau の候補の非零の合計の上限 (メモリの安全網。候補 1 本の非零は
+        // 16 バイトなので 1 億で約 1.6 GB)。`ENOMOTO_MIP_TAB_NNZ_CBC` の予算 (目的値が伸びている間はかけない) とは別に、届いたらそれより後ろの行の
+        // カットは入れない (予算と同じ形)。rail02 (5.5 万行・19 万列) の 4 スレッドでは、根の最初の 2 ラウンドで密な候補を 1 ラウンドに 8〜11 GB ため、
+        // 機械のメモリ (約 14 GB) を越えて OOM で落ちていた (analysis/hang_20261129 の 6 節)
+        let tab_memcap = tunable!("ENOMOTO_T_MIP_TAB_MEMCAP", 100_000_000i64, i64);
+        let mut tab_mem_left: i64 = if tab_memcap > 0 { tab_memcap } else { i64::MAX };
+        let mut tab_mem_hit = false;
         if !tab_rules {
             basics.truncate(if nnz_budget.is_finite() { 3 * limit } else { limit });
         }
@@ -8064,6 +8071,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         }
                         *left -= cs.iter().map(|c| (c.coefs.len() as i64).min(tab_cut_cap)).sum::<i64>();
                     }
+                    if tab_mem_left <= 0 {
+                        tab_mem_hit = true;
+                        *exhausted = true;
+                        continue;
+                    }
+                    tab_mem_left -= cs.iter().map(|c| c.coefs.len() as i64).sum::<i64>();
                     cands.extend(cs);
                 }
             };
@@ -8314,6 +8327,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 if tab_cbc_left.is_some_and(|left| left <= 0) {
                     break;
                 }
+                if tab_mem_left <= 0 {
+                    tab_mem_hit = true;
+                    break;
+                }
                 let t0 = std::time::Instant::now();
                 let w = if tab_rules { std::mem::take(&mut w_cache[bi]) } else { self.lp.basis_inverse_row(s) };
                 if dbg_sep {
@@ -8438,6 +8455,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     if let Some(left) = tab_cbc_left.as_mut() {
                         *left -= cands[n_before..].iter().map(|c| (c.coefs.len() as i64).min(tab_cut_cap)).sum::<i64>();
                     }
+                    tab_mem_left -= cands[n_before..].iter().map(|c| c.coefs.len() as i64).sum::<i64>();
                     if dbg_sep {
                         t_gen += t0.elapsed().as_secs_f64();
                     }
@@ -8477,6 +8495,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
             if env_str!("ENOMOTO_MIP_LOG").is_some() {
                 eprintln!("MIP: tableau rule: W {w:.2} fw {fw:.2} cont {cont:.2} -> {} (submip {})", ["", "default", "highs", "highs-nofill"][self.tab_sig as usize], self.params.submip);
             }
+        }
+        if tab_mem_hit && self.params.verbose && !self.params.submip {
+            eprintln!("MIP: tableau cuts: candidate nonzeros reached the memory cap {tab_memcap} (ENOMOTO_T_MIP_TAB_MEMCAP); later rows skipped ({} candidates)", cands.len() - cands_before_tab);
         }
         if dbg_sep && tab_cbc_init.is_some() {
             eprintln!("SEP tableau CBC budget {:?} left {:?} light {} cands {}", tab_cbc_init, tab_cbc_left, light, cands.len() - cands_before_tab);
