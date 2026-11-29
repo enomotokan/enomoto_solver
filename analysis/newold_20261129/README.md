@@ -62,3 +62,9 @@ cd /home/user/es_new && ES_PY_OLD=/home/user/venv_old/bin/python ES_PY_NEW=/home
   venv_new なら /home/user/es_new/python/…。台本 (scripts/run_miplib_benchmark.py) は scripts/ を sys.path に足すだけなので、作業の場所の python/ は読まない。
 - 割り当て (heurfp の 240 問を終えた人から順、親の許し): 0 Eugj、1 FcsJ、2 J2UA、3 HwBw、4 FinV、5 GtSC・6 GcYE (P3 の後)、7 HsTC (heurfp 分担 4 の tail の後)。
   Ei45 (越えた回の回し直しの後)・JJTM (heurfp 分担 5 の後) は、遅れた分担の tail の手伝いに回す。分担の組み替えは heurfp と同じ takeover.json・--tail。
+
+## 4. 始めた記録 (分担ごと)
+
+| 分担 | 人 | 始めた (UTC) | 新しい版の check_default | 旧い版の check_default | 読む先の確かめ |
+|---|---|---|---|---|---|
+| 0 | Eugj | 11-29 07:50 | 全部一致 (mik 5065・markshare 255209・exp-1-500-5-5 9) | cd10d12f7 の基準と全部一致 (mik 3703・markshare 272319・exp 5) | es_old・es_new とも正しい |
