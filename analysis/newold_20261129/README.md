@@ -75,3 +75,10 @@ cd /home/user/es_new && ES_PY_OLD=/home/user/venv_old/bin/python ES_PY_NEW=/home
 | 1 | FcsJ | 11-29 08:04 | 全部一致 (mik 5065・markshare 255209・exp 9) | cd10d12f7 の基準と全部一致 (mik 3703・markshare 272319・exp 5) | es_old・es_new とも正しい |
 | 6 | GcYE | 11-29 08:10 | 全部一致 (mik 5065・markshare 255209) | cd10d12f7 の基準と全部一致 (mik 3703・markshare 272319) | es_old は正しい |
 | 7 | HsTC | 11-29 08:16 | 全部一致 (mik 5065・markshare 255209) | cd10d12f7 の基準と全部一致 (mik 3703・markshare 272319) | es_old・es_new とも正しい |
+
+## 5. 集計のときの注記 (2026-11-29、HANG の調べ analysis/hang_20261129 の 5・6 節)
+
+- heurfp の 240 問 (bb9540475) の 4 スレッドの crash (rail02・neos-3402454-bohle) は、どちらも台のメモリの上限 (約 14 GB) による OOM (-9)。
+  - rail02 は先端 6f429ce1c (ENOMOTO_T_MIP_TAB_MEMCAP) で直ったが、newold の新しい版 ad4170bd3 はその前なので、新旧とも同じく落ちる見込み。
+  - bohle の 4 スレッドは先端でも OOM。1 スレッドの 900 秒の止まり (根の interior rounding) は b486d119a で直ったが、これも ad4170bd3 の後。
+- 集計では、両方とも無効な組は summ.py の「両方無効の組を除く」の行で除いて読む。
