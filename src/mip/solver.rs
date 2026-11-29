@@ -4018,7 +4018,8 @@ fn tree_restart_on() -> bool {
     matches!(tree_restart_mode(), 1 | 2)
 }
 
-/// `ENOMOTO_MIP_TREEEFF=文字` (試作、既定では使わない。analysis/treeeff_20261111.md): 木の中の再スタートを既定に入れられる形にする束。
+/// `ENOMOTO_MIP_TREEEFF=文字` (既定 `rpshg`。analysis/treeeff_20261111.md、g は analysis/t1primal_20261126 12 節): 木の中の再スタートを既定に入れられる形にする束。
+/// `=rpsh` で g を外した前の既定に戻る。
 /// - `r`: 木の中の再スタートを HiGHS 式の判定 ([`Solver::tree_restart_due`]、固定の数を問わない `force` と同じ) で行い、損の型を
 ///   `ENOMOTO_MIP_TREE_RESTART_GUARD` の `KR` で見送る (ガードを別に置いたらそちらを使う)。加えて、効いているカットの行が問題の行の
 ///   `ENOMOTO_T_MIP_TREEEFF_CRATIO` (0.3) 倍以上なら `R` (木がほぼ閉じている) を当てない (カットを持ち込む再スタートは閉じかけでも通す)。
@@ -4027,7 +4028,7 @@ fn tree_restart_on() -> bool {
 ///   `p`・`l` と同じ) を持ち越す (HiGHS の `performRestart` は下界とカットプールを持ち越す)。
 /// - `s`: 木の中の再スタートの後の根では、カットのループを `ENOMOTO_T_MIP_TREEEFF_ROUNDS` (5) ラウンドまでにする (カットは行として持ち込む)。
 /// - `h`: 木の中の再スタートの後の根では、軽いヒューリスティクスだけを回す (暫定解があるとき)。
-/// - `g` (試作、既定では使わない。analysis/t1primal_20261126 11・12 節): 前回の再スタートの得 (新たな固定の数 k) を、2 回目以降の再スタートの
+/// - `g` (既定、利用者の承認。analysis/t1primal_20261126 11・12 節): 前回の再スタートの得 (新たな固定の数 k) を、2 回目以降の再スタートの
 ///   閾値の数 e (`ENOMOTO_T_MIP_RESTART_FAC` × 分母) を期待の得として w = σ(ln((k + 1) / (e + 1))) にし、木の中の再スタートに要る
 ///   「木が大きい」の連続の回数を 1 / w 倍にする (最初の求解は w = 1)。固定のない再スタートを繰り返さない (30n20b8 は T1PRIMAL の早い解で
 ///   固定 0 本の再スタートが 2〜3 回起き、止まっていた)。
@@ -4045,7 +4046,7 @@ thread_local! {
 }
 
 pub(super) fn treeeff(c: char) -> bool {
-    env_def!("ENOMOTO_MIP_TREEEFF", "rpsh").is_some_and(|v| v.contains(c))
+    env_def!("ENOMOTO_MIP_TREEEFF", "rpshg").is_some_and(|v| v.contains(c))
 }
 
 /// 試作 `ENOMOTO_MIP_TC=文字` (既定では使わない。analysis/treeclose_20261114.md): 木を閉じる力の手当て。
