@@ -64,7 +64,8 @@ fn clqfb_cap() -> &'static str {
 }
 use super::lp_api::MipLp;
 
-/// 試作 `ENOMOTO_MIP_HL2_D2` = 文字 (既定では使わない、analysis/highsloss2_20261113.md の D2)。待ち行列のノードの保存した基底と
+/// `ENOMOTO_MIP_HL2_D2` = 文字 (既定 `r`、`0` か `off` で使わない。analysis/highsloss2_20261113.md の D2。`r` を既定にしたのは
+/// `ENOMOTO_MIP_RESTORE_MAP=b` の既定化と一緒 (利用者の判断、analysis/nodewarm_20261129)。値を渡すと既定の `r` は置き換わる)。待ち行列のノードの保存した基底と
 /// LP のカットの行が合わなくなる (取り出したときに基底を戻せず、直前のノードの基底から解き直す) のを防ぐ。
 /// - `p`: [`Solver::inactive_cut_mask`] (ノードの分離の前の効いていないカットの一括削除) で、待ち行列のノードの保存した基底で効いている
 ///   カットを外さない (`ENOMOTO_MIP_HL2_PROTECT_INACTIVE` と同じ)
@@ -75,17 +76,18 @@ use super::lp_api::MipLp;
 /// - `B` (D2b の適応版、analysis/d2adapt_20261113.md): 始めは使わず、木の探索の中で待ち行列から取ったノードの基底の不一致が重いと
 ///   分かった (スレッドごと) ときから `b` と同じにする ([`Solver::d2b_adapt_check`])。消した行の中身は始めから取っておく
 ///   (使い始めてからにすると、kasai では使い始める (46〜81 秒) 前に消えた行が多く、足し直しがほとんど失敗した)
-/// - `r` (`b`・`B` と一緒に): 足し直した行が効かなくなったら年齢 `ENOMOTO_T_MIP_D2B_AGE` (5) で外す ([`Solver::remove_aged_cuts`])
+/// - `r` (`b`・`B`・`ENOMOTO_MIP_RESTORE_MAP` の `b` と一緒に、既定): 足し直した行が効かなくなったら年齢 `ENOMOTO_T_MIP_D2B_AGE` (5) で外す
+///   ([`Solver::remove_aged_cuts`])。足し直しをしないとき (`RESTORE_MAP=0` で `b` なし) は何もしない
 /// 保護のデータ (ノードの効いていたカットの番号と待ち行列の参照数) はどの文字でも作る。年齢での削除が保護を守るのは
 /// 従来どおり `ENOMOTO_MIP_PROTECT_QUEUE_CUTS` のときだけ
 pub(super) fn hl2_d2(c: char) -> bool {
     static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     V.get_or_init(|| {
-        let mut s = env_str!("ENOMOTO_MIP_HL2_D2").unwrap_or("").to_string();
+        let mut s = env_def!("ENOMOTO_MIP_HL2_D2", "r").unwrap_or("").to_string();
         if env_str!("ENOMOTO_MIP_HL2_PROTECT_INACTIVE").is_some() {
             s.push('p');
         }
-        // 試作 `ENOMOTO_MIP_RESTORE_MAP` の `b` ([`restore_map`]): 消えたカットの足し直しは D2b の仕組みを使う
+        // `ENOMOTO_MIP_RESTORE_MAP` の `b` (既定、[`restore_map`]): 消えたカットの足し直しは D2b の仕組みを使う
         if restore_map('b') {
             s.push('b');
         }
@@ -94,18 +96,22 @@ pub(super) fn hl2_d2(c: char) -> bool {
     .contains(c)
 }
 
-/// `ENOMOTO_MIP_HL2_D2` のどれかを使うか (試作 `ENOMOTO_MIP_RESTORE_MAP` も、効いていたカットの番号を作るのでここに入れる)
+/// `ENOMOTO_MIP_HL2_D2` のどれかを使うか (`ENOMOTO_MIP_RESTORE_MAP` も、効いていたカットの番号を作るのでここに入れる。`r` は足し直しが
+/// なければ何もしないので入れない)
 pub(super) fn hl2_d2_any() -> bool {
     hl2_d2('p') || hl2_d2('a') || hl2_d2('b') || hl2_d2('B') || restore_map_on()
 }
 
-/// 試作 `ENOMOTO_MIP_RESTORE_MAP=文字` (既定では使わない、analysis/nodewarm_20261129): 待ち行列から取ったノードの保存した基底を、
+/// `ENOMOTO_MIP_RESTORE_MAP=文字` (既定 `b`、`0` か `off` で使わない。analysis/nodewarm_20261129、利用者の判断で既定に): 待ち行列から取ったノードの保存した基底を、
 /// 今の LP の行へカットの番号で写す。`i`: 保存した基底で効いていた (論理変数が非基底の) カットのうち今の LP にあるものは、位置が
 /// 変わっていても (外した後に分離で戻った) 保存時の状態にする。`b`: 今の LP にないものは足し直す (D2b、[`hl2_d2`] の `b`)。
-/// `s`: 写した基底と今の基底 (直前のノードの最適基底) のどちらから解くかを近さで選ぶ ([`Solver::restore_map_pick`])。
+/// `s` (試作): 写した基底と今の基底 (直前のノードの最適基底) のどちらから解くかを近さで選ぶ ([`Solver::restore_map_pick`])。
+/// 両方から解いて比べた反復 (kasai・n5-3・qiu・timtab1) では、いつも写した基底 (`b`) を使う方が選ぶより良かった。
+/// 既定の `b` + `HL2_D2` の `r` は P (58 問 × 種 3) で 1 スレッド 1.003 [0.984, 1.023] (neos-911970 が道筋の違いで 1.63 倍)、
+/// 4 スレッド 0.991 [0.978, 1.004]。待ち行列のノードの最初の LP の反復は 2〜3 分の 1 になる
 pub(super) fn restore_map(c: char) -> bool {
     static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-    V.get_or_init(|| env_str!("ENOMOTO_MIP_RESTORE_MAP").filter(|v| *v != "0").unwrap_or("").to_string()).contains(c)
+    V.get_or_init(|| env_def!("ENOMOTO_MIP_RESTORE_MAP", "b").unwrap_or("").to_string()).contains(c)
 }
 
 pub(super) fn restore_map_on() -> bool {
