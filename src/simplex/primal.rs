@@ -21,6 +21,16 @@ pub(crate) fn primal_on() -> bool {
     env_str!("ENOMOTO_LP_PRIMAL").is_some_and(|v| v != "0" && v != "off")
 }
 
+thread_local! {
+    /// [`solve`] の中か (このときだけ、[`run_phase2_incremental`] の破綻検出のうち「目的値が上がった回数」の規則を使わない)
+    static IN_PRIMAL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// [`solve`] の中か ([`IN_PRIMAL`])
+pub(super) fn in_primal() -> bool {
+    IN_PRIMAL.with(|f| f.get())
+}
+
 fn debug() -> bool {
     env_str!("ENOMOTO_DEBUG_PRIMAL").is_some()
 }
@@ -98,8 +108,55 @@ fn reduced_costs(std: &StdForm, st: &State, lu: &sparse_lu::FtLu, c: &[f64]) -> 
     (y, d)
 }
 
+/// `Option` を開き、`None` ならどこで抜けたかを (`ENOMOTO_DEBUG_PRIMAL` で) 出して `None` を返す
+macro_rules! need {
+    ($e:expr, $what:literal) => {
+        match $e {
+            Some(v) => v,
+            None => {
+                if debug() {
+                    eprintln!("PRIMAL: {} failed (numerical trouble, iteration or time limit)", $what);
+                }
+                return None;
+            }
+        }
+    };
+}
+
+/// [`run_phase2_incremental`] を回す。破綻検出 (目的値が上がり続ける・値が発散する、`ENOMOTO_T_PRIMAL_BLOWUP_GUARD`) で打ち切られたら、
+/// 基底を一から分解し直して 2 回まで続ける (打ち切り値・時刻・反復の上限での打ち切りはそのまま `None`)。
+/// fit2p・dfl001 は目的値が 3 回上がった (相対 1e-4) ところで打ち切られ、双対単体法に戻っていた
+fn run2(std: &StdForm, st: &mut State, lu: &mut sparse_lu::FtLu, stall: &mut PrimalStallState) -> Option<Status> {
+    slope_intercept_dual::take_restart_bailout();
+    for k in 0..3 {
+        if let Some(r) = st.with(std, |t| run_phase2_incremental(std, t, lu, stall, None)) {
+            return Some(r);
+        }
+        if !slope_intercept_dual::take_restart_bailout() || k == 2 {
+            return None;
+        }
+        if debug() {
+            eprintln!("PRIMAL: bailed out by the blow-up guard; refactorizing from scratch and going on");
+        }
+        let mut repairs = 0usize;
+        *lu = st.with(std, |t| try_refactorize_repair(std, t, None, &mut repairs))?;
+        st.with(std, |t| t.recompute_basics(lu));
+    }
+    None
+}
+
 /// 主単体法で解く。結論を確かめられなければ `None` (呼び出し側は双対単体法で解く)
 pub(super) fn solve(std0: &StdForm) -> Option<SimplexResult> {
+    // 目的値が上がった回数の規則は、双対単体法の仕上げの引き継ぎ (主実行可能さが崩れて基底を巡回する fome13) のためのもの。
+    // 主単体法の入口では EXPAND・Harris の許容で小さく上がることがあり (fit2p は 0.34 前後で相対 1e-4 を 3 回)、これで打ち切ると
+    // 双対単体法に戻ってしまう。値の発散・修復の回数・改善しない反復の規則はそのまま使う
+    struct Guard(bool);
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            IN_PRIMAL.with(|f| f.set(self.0));
+        }
+    }
+    let _g = Guard(IN_PRIMAL.with(|f| f.replace(true)));
     let t0 = std::time::Instant::now();
     let (m, n) = (std0.n_rows, std0.n_total);
     let ns = n - m;
@@ -132,14 +189,15 @@ pub(super) fn solve(std0: &StdForm) -> Option<SimplexResult> {
     }
     snap_nonbasic(&mut st, &lb0, &ub0);
     let mut repairs = 0usize;
-    let mut lu = st.with(&std, |t| try_refactorize_repair(&std, t, None, &mut repairs))?;
+    let mut lu = need!(st.with(&std, |t| try_refactorize_repair(&std, t, None, &mut repairs)), "the first factorization");
     let mut stall = PrimalStallState::new();
-    // 第 1 段
     let max_cycles = tunable!("ENOMOTO_T_PRIMAL_P1_CYCLES", 200usize, usize);
+    let (mut cycles, mut p1_iters, mut p2_iters) = (0usize, 0usize, 0usize);
+    // 仕上がった点が主実行可能でなければ (第 2 段の EXPAND の行き過ぎ・数値の誤差)、第 1 段からやり直す (3 回まで)
+    for outer in 0..3usize {
+    // 第 1 段
     let mut prev_f = f64::INFINITY;
     let mut ext: Vec<i8> = vec![0; n]; // 外側へゆるめた非基底の列 (+1: 上限の外、−1: 下限の外)
-    let mut cycles = 0usize;
-    let mut p1_iters = 0usize;
     let it0 = prof_phases::RUN_PHASE_ITERS.load(std::sync::atomic::Ordering::Relaxed);
     loop {
         st.with(&std, |t| t.recompute_basics(&lu));
@@ -222,13 +280,16 @@ pub(super) fn solve(std0: &StdForm) -> Option<SimplexResult> {
         }
         let (lbr, ubr) = (std.lb.clone(), std.ub.clone());
         snap_nonbasic(&mut st, &lbr, &ubr);
-        let r = st.with(&std, |t| run_phase2_incremental(&std, t, &mut lu, &mut stall, None));
+        let r = run2(&std, &mut st, &mut lu, &mut stall);
         std.lb.copy_from_slice(&lb0);
         std.ub.copy_from_slice(&ub0);
         std.c.copy_from_slice(&c0);
-        let r = r?;
+        let r = need!(r, "a phase-1 cycle");
         if r != Status::Optimal {
             // 第 1 段の費用は下に有界なので、非有界は数値の破綻
+            if dbg {
+                eprintln!("PRIMAL: a phase-1 cycle returned {r:?}");
+            }
             return None;
         }
         // 外へ出た非基底の列は、ゆるめた境界 = 元の境界にある。元の境界に合わせて状態を置き直す
@@ -242,13 +303,13 @@ pub(super) fn solve(std0: &StdForm) -> Option<SimplexResult> {
     let mut status = Status::Optimal;
     if perturb {
         std.c = perturb_costs(&std);
-        let r = st.with(&std, |t| run_phase2_incremental(&std, t, &mut lu, &mut stall, None));
+        let r = run2(&std, &mut st, &mut lu, &mut stall);
         std.c.copy_from_slice(&c0);
-        r?;
+        need!(r, "phase 2 with perturbed costs");
         snap_nonbasic(&mut st, &lb0, &ub0);
     }
     for _round in 0..3 {
-        status = st.with(&std, |t| run_phase2_incremental(&std, t, &mut lu, &mut stall, None))?;
+        status = need!(run2(&std, &mut st, &mut lu, &mut stall), "phase 2 with the true costs");
         snap_nonbasic(&mut st, &lb0, &ub0);
         if status != Status::Optimal {
             break;
@@ -274,7 +335,7 @@ pub(super) fn solve(std0: &StdForm) -> Option<SimplexResult> {
             return None;
         }
     }
-    let p2_iters = prof_phases::RUN_PHASE_ITERS.load(std::sync::atomic::Ordering::Relaxed) - it1;
+    p2_iters += prof_phases::RUN_PHASE_ITERS.load(std::sync::atomic::Ordering::Relaxed) - it1;
     if status == Status::Unbounded {
         if dbg {
             eprintln!("PRIMAL: unbounded ({p1_iters} + {p2_iters} iterations, {:.3}s)", t0.elapsed().as_secs_f64());
@@ -286,9 +347,10 @@ pub(super) fn solve(std0: &StdForm) -> Option<SimplexResult> {
     let ninf = (0..n).filter(|&j| viol(st.x[j], lb0[j], ub0[j], tol) != 0.0).count();
     if ninf > 0 {
         if dbg {
-            eprintln!("PRIMAL: final point has {ninf} infeasible columns; giving up");
+            let worst = (0..n).map(|j| viol(st.x[j], lb0[j], ub0[j], tol).abs()).fold(0.0f64, f64::max);
+            eprintln!("PRIMAL: final point has {ninf} infeasible columns (max {worst:.3e}); {}", if outer < 2 { "phase 1 again" } else { "giving up" });
         }
-        return None;
+        continue;
     }
     if dbg {
         let obj: f64 = (0..n).map(|j| c0[j] * st.x[j]).sum();
@@ -296,5 +358,7 @@ pub(super) fn solve(std0: &StdForm) -> Option<SimplexResult> {
     }
     let mut x = st.x;
     x.truncate(ns);
-    Some(SimplexResult { status: Status::Optimal, x: Some(x) })
+    return Some(SimplexResult { status: Status::Optimal, x: Some(x) });
+    }
+    None
 }

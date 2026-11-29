@@ -2817,6 +2817,11 @@ fn shift_degenerate_costs(std: &StdForm, nb_status: &[Option<NbStatus>], base: f
 #[allow(clippy::too_many_arguments)]
 /// 仕上げの主単体法 ([`super::run_phase2_incremental`]) が数値的に破綻して打ち切ったことを記録する
 /// ([`solve_slope_intercept_dual`] が同じ基底から安全モードで解き直す)。
+/// [`mark_restart_bailout`] の印を読んで消す (主単体法の試作 `ENOMOTO_LP_PRIMAL` が、第 2 段の関数の破綻検出の打ち切りを見分けるのに使う)
+pub(crate) fn take_restart_bailout() -> bool {
+    RESTART_BAILOUT.with(|f| f.replace(false))
+}
+
 pub(crate) fn mark_restart_bailout() {
     RESTART_BAILOUT.with(|f| f.set(true));
 }
