@@ -81,7 +81,8 @@ fn snap_nonbasic(st: &mut State, lb: &[f64], ub: &[f64]) {
         st.x[j] = match s {
             NbStatus::Lower => l,
             NbStatus::Upper => u,
-            NbStatus::Zero => 0.0,
+            // 自由な列は今の値のまま (superbasic。行を外す前の解から温めるとき、自由にした行のスラックは 0 でない)
+            NbStatus::Zero => v,
         };
     }
 }
@@ -147,6 +148,61 @@ fn run2(std: &StdForm, st: &mut State, lu: &mut sparse_lu::FtLu, stall: &mut Pri
 
 /// 主単体法で解く。結論を確かめられなければ `None` (呼び出し側は双対単体法で解く)
 pub(super) fn solve(std0: &StdForm) -> Option<SimplexResult> {
+    let (m, n) = (std0.n_rows, std0.n_total);
+    let ns = n - m;
+    let (lb0, ub0) = (&std0.lb, &std0.ub);
+    // スラック基底。構造の列は絶対値の小さい方の有限な境界に (自由な列は 0 に) 置く
+    let basis: Vec<usize> = (ns..n).collect();
+    let mut basis_pos = vec![None; n];
+    for (i, &v) in basis.iter().enumerate() {
+        basis_pos[v] = Some(i);
+    }
+    let mut nb = vec![None; n];
+    for s in nb.iter_mut().take(ns) {
+        *s = Some(NbStatus::Lower);
+    }
+    let mut st = State { basis, basis_pos, nb, x: vec![0.0; n] };
+    for j in 0..ns {
+        let (l, u) = (lb0[j], ub0[j]);
+        st.x[j] = if l.is_finite() && (!u.is_finite() || l.abs() <= u.abs()) {
+            l
+        } else if u.is_finite() {
+            u
+        } else {
+            0.0
+        };
+    }
+    core(std0, st).map(|o| o.res)
+}
+
+/// 主単体法の結果 ([`core`])
+pub(crate) struct Outcome {
+    /// 状態と構造の列の解
+    pub res: SimplexResult,
+    /// 最適で終わったときの基底 (基底の位置順の列番号)、全列の値、双対 `y = B^-T c_B`、被約費用、LU
+    pub opt: Option<(Vec<usize>, Vec<f64>, Vec<f64>, Vec<f64>, sparse_lu::FtLu)>,
+}
+
+/// 温めた出発: 基底 `basis` (位置順の列番号、長さは行の数) と全列の値 `x` (非基底の列の置き場所。境界にない列は近い方の境界に寄せる。
+/// 両側とも無限の列は値のまま) から主単体法で解く。基底の値は分解して作り直す
+pub(crate) fn solve_warm(std0: &StdForm, basis: Vec<usize>, x: Vec<f64>) -> Option<Outcome> {
+    let n = std0.n_total;
+    if basis.len() != std0.n_rows || x.len() != n {
+        return None;
+    }
+    let mut basis_pos = vec![None; n];
+    for (i, &v) in basis.iter().enumerate() {
+        if v >= n || basis_pos[v].is_some() {
+            return None;
+        }
+        basis_pos[v] = Some(i);
+    }
+    let nb = (0..n).map(|j| if basis_pos[j].is_some() { None } else { Some(NbStatus::Lower) }).collect();
+    core(std0, State { basis, basis_pos, nb, x })
+}
+
+/// [`solve`]・[`solve_warm`] の本体: 状態 `st` (非基底の列の置き場所は `snap_nonbasic` で境界に寄せる) から第 1 段・第 2 段を回す
+fn core(std0: &StdForm, mut st: State) -> Option<Outcome> {
     // 目的値が上がった回数の規則は、双対単体法の仕上げの引き継ぎ (主実行可能さが崩れて基底を巡回する fome13) のためのもの。
     // 主単体法の入口では EXPAND・Harris の許容で小さく上がることがあり (fit2p は 0.34 前後で相対 1e-4 を 3 回)、これで打ち切ると
     // 双対単体法に戻ってしまう。値の発散・修復の回数・改善しない反復の規則はそのまま使う
@@ -165,28 +221,6 @@ pub(super) fn solve(std0: &StdForm) -> Option<SimplexResult> {
     let dtol = tunable!("ENOMOTO_T_PRIMAL_DUAL_TOL", 1e-7, f64);
     let mut std = std0.clone();
     let (lb0, ub0, c0) = (std0.lb.clone(), std0.ub.clone(), std0.c.clone());
-    // スラック基底。構造の列は絶対値の小さい方の有限な境界に (自由な列は 0 に) 置く
-    let basis: Vec<usize> = (ns..n).collect();
-    let mut basis_pos = vec![None; n];
-    for (i, &v) in basis.iter().enumerate() {
-        basis_pos[v] = Some(i);
-    }
-    let mut nb = vec![None; n];
-    for (j, s) in nb.iter_mut().enumerate().take(ns) {
-        *s = Some(NbStatus::Lower);
-        let _ = j;
-    }
-    let mut st = State { basis, basis_pos, nb, x: vec![0.0; n] };
-    for j in 0..ns {
-        let (l, u) = (lb0[j], ub0[j]);
-        st.x[j] = if l.is_finite() && (!u.is_finite() || l.abs() <= u.abs()) {
-            l
-        } else if u.is_finite() {
-            u
-        } else {
-            0.0
-        };
-    }
     snap_nonbasic(&mut st, &lb0, &ub0);
     let mut repairs = 0usize;
     let mut lu = need!(st.with(&std, |t| try_refactorize_repair(&std, t, None, &mut repairs)), "the first factorization");
@@ -251,7 +285,7 @@ pub(super) fn solve(std0: &StdForm) -> Option<SimplexResult> {
                 if dbg {
                     eprintln!("PRIMAL: infeasible (sum {f:.3e}, {cycles} cycles, {:.3}s)", t0.elapsed().as_secs_f64());
                 }
-                return Some(SimplexResult { status: Status::Infeasible, x: None });
+                return Some(Outcome { res: SimplexResult { status: Status::Infeasible, x: None }, opt: None });
             }
         } else {
             ext.iter_mut().for_each(|e| *e = 0);
@@ -340,7 +374,7 @@ pub(super) fn solve(std0: &StdForm) -> Option<SimplexResult> {
         if dbg {
             eprintln!("PRIMAL: unbounded ({p1_iters} + {p2_iters} iterations, {:.3}s)", t0.elapsed().as_secs_f64());
         }
-        return Some(SimplexResult { status: Status::Unbounded, x: None });
+        return Some(Outcome { res: SimplexResult { status: Status::Unbounded, x: None }, opt: None });
     }
     // 主実行可能さを確かめる
     st.with(&std, |t| t.recompute_basics(&lu));
@@ -356,9 +390,10 @@ pub(super) fn solve(std0: &StdForm) -> Option<SimplexResult> {
         let obj: f64 = (0..n).map(|j| c0[j] * st.x[j]).sum();
         eprintln!("PRIMAL: optimal {obj:.10e} ({cycles} phase-1 cycles, {p1_iters} + {p2_iters} iterations, {:.3}s)", t0.elapsed().as_secs_f64());
     }
-    let mut x = st.x;
+    let (y, d) = reduced_costs(&std, &st, &lu, &c0);
+    let mut x = st.x.clone();
     x.truncate(ns);
-    return Some(SimplexResult { status: Status::Optimal, x: Some(x) });
+    return Some(Outcome { res: SimplexResult { status: Status::Optimal, x: Some(x) }, opt: Some((st.basis, st.x, y, d, lu)) });
     }
     None
 }
