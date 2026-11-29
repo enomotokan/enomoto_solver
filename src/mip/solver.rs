@@ -32203,8 +32203,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     let ipm_v = env_str!("ENOMOTO_MIP_POLISH_STATS").is_some_and(|v| v.contains('v'));
                     let ipm_ok = |r: &super::WarmPolish| matches!(r, super::WarmPolish::Replaced(_) | super::WarmPolish::Kept);
                     let mut ipm_first: Option<super::WarmPolish> = None;
-                    // 1 スレッド (利用者の案): 前処理つきの単体法を反復の上限つきで解き、上限に当たったら内点法だけへ。採れなければ下の温めた研磨で仕上げる
-                    if ipm_mode && self.params.threads <= 1 {
+                    // 利用者の案: 前処理つきの単体法を反復の上限つきで解き、上限に当たったら内点法だけへ。採れなければ温めた研磨で仕上げる。
+                    // スレッドの数によらず同じ形 (2 スレッド以上で内点法と単体法を同時に解く形は、負けたほうの打ち切りが効くまで待つ分が大きかった:
+                    // 内点法の 1 反復が重い kasavu で研磨 2 秒が 9.9 秒に、温めた単体法の打ち切りを待つ dano3_5 で 6 秒が 10.3 秒に。13.4 節)
+                    if ipm_mode {
                         let (ri, w, info) = super::polish_presolved_capped(&self.p, &mut x, z, dl_pre);
                         if ipm_v {
                             eprintln!("MIP: POLISH_IPM: {info}");
@@ -32215,55 +32217,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
                             }
                             ipm_first = Some(ri);
                         } else {
-                            ipm_first = Some(super::polish_in_problem_warm(&self.p, &mut x, z, Some(&b), dl));
+                            // 内点法の点が採れなければ、温めた研磨で仕上げる (期限なし、安全側)。上限の内で前処理つきが解けなかったときは今と同じ期限
+                            let dlw = if info.contains("hit the cap") { dl_pre } else { dl };
+                            ipm_first = Some(super::polish_in_problem_warm(&self.p, &mut x, z, Some(&b), dlw));
                         }
                     }
                     let r = if let Some(ri) = ipm_first {
                         ri
-                    } else if ipm_mode && self.params.threads > 1 {
-                        use std::sync::atomic::{AtomicBool, Ordering};
-                        let (tok_a, tok_i) = (std::sync::Arc::new(AtomicBool::new(false)), std::sync::Arc::new(AtomicBool::new(false)));
-                        let pp = &self.p;
-                        let x0 = x.clone();
-                        let t_race = Instant::now();
-                        let (ra, xi_win) = std::thread::scope(|sc| {
-                            let (ta, ti) = (tok_a.clone(), tok_i.clone());
-                            let h = sc.spawn(move || {
-                                let mut xi = x0;
-                                let (ri, w, info) = super::polish_ipm(pp, &mut xi, z, dl_pre, Some(ti));
-                                if matches!(ri, super::WarmPolish::Replaced(_) | super::WarmPolish::Kept) {
-                                    ta.store(true, Ordering::Relaxed);
-                                }
-                                (ri, w, info, xi)
-                            });
-                            let ra = crate::cancel::with_token(Some(tok_a.clone()), || {
-                                let pre = super::polish_presolve_mode().map(|_| super::polish_presolved(pp, &mut x, z, dl_pre));
-                                match pre {
-                                    Some(r @ (super::WarmPolish::Replaced(_) | super::WarmPolish::Kept)) => r,
-                                    _ => super::polish_in_problem_warm(pp, &mut x, z, Some(&b), dl),
-                                }
-                            });
-                            let a_ok = ipm_ok(&ra) && !tok_a.load(Ordering::Relaxed);
-                            if a_ok {
-                                tok_i.store(true, Ordering::Relaxed);
-                            }
-                            let (ri, w, info, xi) = h.join().expect("POLISH_IPM: ipm thread");
-                            if ipm_v {
-                                eprintln!("MIP: POLISH_IPM: race {} {:.3}s; {info}", if a_ok { "simplex won" } else if ipm_ok(&ri) { "ipm won" } else { "neither" }, t_race.elapsed().as_secs_f64());
-                            }
-                            if a_ok {
-                                (ra, None)
-                            } else if ipm_ok(&ri) {
-                                super::POLISH_TOL_LEAK.with(|c| c.set(w));
-                                (ri, Some(xi))
-                            } else {
-                                (ra, None)
-                            }
-                        });
-                        if let Some(xi) = xi_win {
-                            x = xi;
-                        }
-                        ra
                     } else {
                     let pre = match bg {
                         Some((_, (out, secs))) => {
