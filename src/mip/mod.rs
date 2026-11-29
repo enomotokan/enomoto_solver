@@ -985,20 +985,23 @@ pub(super) fn polish_in_problem(p: &MipProblem, x: &mut Vec<f64>, z: f64) -> Opt
     out
 }
 
-/// 試作 `ENOMOTO_MIP_POLISH_PRESOLVE` (analysis/overrun240_20261127、既定では使わない): 最後の研磨の LP (整数を固定した `p`) を、温めた単体法の代わりに
+/// `ENOMOTO_MIP_POLISH_PRESOLVE` (analysis/overrun240_20261127。`1` を既定、下の記述): 最後の研磨の LP (整数を固定した `p`) を、温めた単体法の代わりに
 /// LP の前処理 + 単体法で解く ([`polish_in_problem`] と同じ解き方、[`polish_presolved`])。`1` = 最適で終わらないとき (時間切れなど。W を使う最適の判定に関わらない) だけ、`a` = いつも。
 /// 整数を固定すると多くの行が 1 列の境界になる問題 (thor50dday・neos-873061・cuanza・kasavu) で、研磨の LP が前処理で大きく縮む (README 4.3 節)。
 /// この経路は双対値を返さないので、許容の漏れの上界 W ([`POLISH_TOL_LEAK`]) は 0 にする (最適の判定が厳しい側になるだけ)
 /// `d` (利用者の承認 (δ)、2026-11-28、10 節): `1` と同じ場面で、LP の前処理だけを先にかけ、前処理の後の LP (行 + 列 + 非零) が研磨の LP
 /// (行 + 固定していない列 + その列の非零) より小さければ前処理つきで解き、小さくなければ解かずに温めた単体法へ回す ([`polish_presolved`] の `gate`)。
 /// 前処理で縮まない型 (dano3_5・snp-02-004-104) で、一から解く前処理の経路が温めた研磨より遅かった (8 節) ため
+///
+/// **2026-11-29 に既定にした: 値 `1` (`ENOMOTO_MIP_OVERRUN240=p` と組、analysis/overrun240_20261127 の 11.2 節、利用者の承認)。
+/// `0`・`off` で使わない (最後の研磨を温めた単体法で期限なしに解く、前の形)。**
 pub(super) fn polish_presolve_mode() -> Option<char> {
     static V: std::sync::OnceLock<Option<char>> = std::sync::OnceLock::new();
-    *V.get_or_init(|| match env_str!("ENOMOTO_MIP_POLISH_PRESOLVE") {
+    *V.get_or_init(|| match env_def!("ENOMOTO_MIP_POLISH_PRESOLVE", "1") {
         Some(v) if v.contains('a') => Some('a'),
         Some(v) if v.contains('d') || v.contains('r') => Some('d'),
-        Some(v) if v != "0" && v != "off" => Some('1'),
-        _ => None,
+        Some(_) => Some('1'),
+        None => None,
     })
 }
 
@@ -1093,6 +1096,116 @@ pub(super) fn polish_race(p: &MipProblem, x: &mut Vec<f64>, z: f64, basis: &lp::
     r
 }
 
+/// 試作 `ENOMOTO_MIP_POLISH_IPM` (analysis/overrun240_20261127 の 13 節、利用者の承認 2026-11-28、既定では使わない): 最後の研磨の LP を、
+/// クロスオーバーなしの内点法で解く ([`polish_ipm`])。研磨では基底は要らず、解だけが要るため。値の文字で部品を選ぶ。
+/// `i` = 最適で終わらないとき (`POLISH_PRESOLVE=1` と同じ場面) に、1 スレッドでは内点法を先に解き、解けなければ今の研磨へ。
+/// 2 スレッド以上では、内点法 (別のスレッド) と今の研磨 (前処理つき → 温めた研磨) を同時に解き、先に採れたほうを使う
+pub(super) fn polish_ipm_on() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| env_str!("ENOMOTO_MIP_POLISH_IPM").is_some_and(|v| v.contains('i')))
+}
+
+/// 試作 `ENOMOTO_MIP_POLISH_IPM` ([`polish_ipm_on`]): 暫定解 `x` (目的値 `z`) の整数列を固定した `p` の LP を、内点法だけで解く (クロスオーバー・
+/// 仕上げの単体法なし。整数を固定した列は内点法の前に外れる: `crossover::interior_point` の `reduce_fixed`)。
+/// 採る決まり (最適の定義 W_mip の内の最適に合わせる。新しい閾値は置かない):
+/// - 内点法の点の違反が MIP の許容 ([`domain::FEASTOL`]、`is_feasible` と同じ 1e-6 + 1e-9 |b|) の内、かつ
+/// - 目的値が今の値より悪くない (1e-9 相対の丸めの内)。今の解が許容の外 (ありえないが) なら、内点法の双対ギャップ g = z_ipm − L(y) の内まで悪くてよい。
+/// 許容の漏れの上界 W ([`POLISH_TOL_LEAK`]) は、内点法の双対 y と被約費用 d (ラグランジュの形 `lagrange_std`) で [`tol_leak_bound`] と同じ式で計算し、
+/// 双対ギャップ g を引いて 0 で切る (内点法の点は最適から g まで離れうるので、W を小さく = 最適の判定を厳しい側に寄せる)。
+/// `abort` が立てば打ち切る。戻り値は (結果, (W_lp, W_mip), 診断の文字列)
+pub(super) fn polish_ipm(p: &MipProblem, x: &mut Vec<f64>, z: f64, deadline: Option<std::time::Instant>, abort: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>) -> (WarmPolish, (f64, f64), String) {
+    if p.is_int.iter().all(|&b| b) {
+        return (WarmPolish::Kept, (0.0, 0.0), String::new());
+    }
+    let t = std::time::Instant::now();
+    let mut lo = p.col_lo.clone();
+    let mut up = p.col_up.clone();
+    for j in 0..p.n {
+        if p.is_int[j] {
+            let v = x[j].round();
+            lo[j] = v;
+            up[j] = v;
+        }
+    }
+    let lp = crate::simplex::mip_lp::TwoStageLp::new(&lo, &up, &p.cost, &p.rows, &p.row_lo, &p.row_up);
+    let dl = deadline.unwrap_or_else(|| std::time::Instant::now() + std::time::Duration::from_secs(1 << 30));
+    let ab: Option<crate::simplex::mip_lp::IpmAbort> = abort.map(|a| std::sync::Arc::new(move || a.load(std::sync::atomic::Ordering::Relaxed)) as crate::simplex::mip_lp::IpmAbort);
+    let ip = crate::ticks::without_budget(|| crate::simplex::mip_lp::with_ipm_abort(ab, || lp.interior_point(false, false, dl)));
+    let secs = t.elapsed().as_secs_f64();
+    let Some(ip) = ip else {
+        return (WarmPolish::NotSolved, (0.0, 0.0), format!("ipm not solved {secs:.3}s"));
+    };
+    let mut xn = ip.x.clone();
+    for j in 0..p.n {
+        if p.is_int[j] {
+            xn[j] = x[j].round();
+        }
+    }
+    let zn = exact_objective(p, &xn);
+    let scale = z.abs().max(1.0);
+    // 双対ギャップ (L は MIP の定数項を含まない)。下界が取れなければ無限 (W は 0、悪くなる向きの許しもなし)
+    let gap = ip.lag.as_ref().map_or(f64::INFINITY, |(l, _)| (zn - (l + p.offset)).max(0.0));
+    let (vo, vn) = (max_violation(p, x), max_violation(p, &xn));
+    let feas_n = p.is_feasible(&xn, domain::FEASTOL);
+    let feas_o = p.is_feasible(x, domain::FEASTOL);
+    let ok = feas_n && (zn <= z + 1e-9 * scale || (!feas_o && gap.is_finite() && zn <= z + gap));
+    // W: tol_leak_bound と同じ式を内点法の双対で
+    let mut w = (0.0, 0.0);
+    if let (Some(y), Some((_, d))) = (ip.y.as_ref(), ip.lag.as_ref()) {
+        if y.len() == p.m && d.len() == p.n && gap.is_finite() {
+            let b = |a: f64, c: f64| [a, c].iter().filter(|v| v.is_finite()).fold(0.0f64, |m, v| m.max(v.abs()));
+            let (mut w1, mut w2) = (0.0, 0.0);
+            for i in 0..p.m {
+                let bb = b(p.row_lo[i], p.row_up[i]);
+                w1 += y[i].abs() * 1e-9 * bb.max(1.0);
+                w2 += y[i].abs() * (domain::FEASTOL + 1e-9 * bb);
+            }
+            for j in 0..p.n {
+                if !p.is_int[j] {
+                    let bb = b(p.col_lo[j], p.col_up[j]);
+                    w1 += d[j].abs() * 1e-9 * bb.max(1.0);
+                    w2 += d[j].abs() * (domain::FEASTOL + 1e-9 * bb);
+                }
+            }
+            w = ((w1 - gap).max(0.0), (w2 - gap).max(0.0));
+        }
+    }
+    let info = format!("ipm {secs:.3}s z {z:.10e} -> {zn:.10e} gap {gap:.3e} viol {vo:.3e} -> {vn:.3e} feasible {feas_n} W ({:.3e}, {:.3e})", w.0, w.1);
+    if ok {
+        *x = xn;
+        (WarmPolish::Replaced(zn), w, info + " -> replaced")
+    } else {
+        (WarmPolish::NotSolved, (0.0, 0.0), info + " -> not taken")
+    }
+}
+
+thread_local! {
+    /// [`polish_presolved_capped`]: 次の 1 回の前処理つきの研磨の反復の上限と、上限に当たったか
+    static PRESOLVED_CAP: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+    static PRESOLVED_CAP_HIT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// 試作 `ENOMOTO_MIP_POLISH_IPM` の 1 スレッドの最後の研磨 (利用者の案、13 節): 前処理つきの研磨 ([`polish_presolved`]) を、既存の反復の上限
+/// [`polish_iter_cap`] (`G5SEQ_C` × (行 + 列)、研磨の LP の大きさ) つきで解く。上限に当たったら、内点法だけ ([`polish_ipm`]、クロスオーバーも
+/// 仕上げの単体法もなし) に切り替える。内点法の点が採れなければ `NotSolved` を返す (呼び出し側が温めた研磨で仕上げる、安全側)。
+/// 戻り値は (結果, 内点法で採ったときの W、診断の文字列)
+pub(super) fn polish_presolved_capped(p: &MipProblem, x: &mut Vec<f64>, z: f64, deadline: Option<std::time::Instant>) -> (WarmPolish, Option<(f64, f64)>, String) {
+    let t = std::time::Instant::now();
+    let cap = polish_iter_cap(p.m, p.n) as usize;
+    PRESOLVED_CAP.with(|c| c.set(Some(cap)));
+    PRESOLVED_CAP_HIT.with(|c| c.set(false));
+    let r = polish_presolved(p, x, z, deadline);
+    PRESOLVED_CAP.with(|c| c.set(None));
+    let hit = PRESOLVED_CAP_HIT.with(|c| c.replace(false));
+    if !hit || matches!(r, WarmPolish::Replaced(_) | WarmPolish::Kept) {
+        return (r, None, format!("presolved simplex within the cap {cap}: {:.3}s", t.elapsed().as_secs_f64()));
+    }
+    let t1 = t.elapsed().as_secs_f64();
+    let (ri, w, info) = polish_ipm(p, x, z, deadline, None);
+    let ok = matches!(ri, WarmPolish::Replaced(_) | WarmPolish::Kept);
+    (ri, ok.then_some(w), format!("presolved simplex hit the cap {cap} at {t1:.3}s, then {info}"))
+}
+
 /// [`polish_presolved`] の本体。`gate` なら、前処理の後の LP が研磨の LP より小さくないとき解かずに `NotSolved` を返す (`POLISH_PRESOLVE=d`)
 pub(super) fn polish_presolved_ext(p: &MipProblem, x: &mut Vec<f64>, z: f64, deadline: Option<std::time::Instant>, gate: bool) -> WarmPolish {
     if p.is_int.iter().all(|&b| b) {
@@ -1119,7 +1232,23 @@ pub(super) fn polish_presolved_ext(p: &MipProblem, x: &mut Vec<f64>, z: f64, dea
         crate::simplex::PRESOLVE_GATE.with(|g| g.set(Some((cons.len(), n0, z0))));
         crate::simplex::PRESOLVE_GATE_OUT.with(|o| o.set(None));
     }
+    // `POLISH_IPM` の 1 スレッド ([`polish_presolved_capped`]): 反復の上限をつける (分枝限定法の LP と同じ `ExtControl`)
+    let cap = PRESOLVED_CAP.with(|c| c.take());
+    if let Some(k) = cap {
+        crate::simplex::slope_intercept_dual::set_ext_control(Some(crate::simplex::slope_intercept_dual::ExtControl { iteration_limit: k, cutoff: f64::INFINITY, deadline }));
+    }
     let r = crate::ticks::without_budget(|| crate::cancel::with_deadline(deadline, || solve_lp(&vars, &objective, &cons, RootSolver::Simplex, LpOptions::default())));
+    if cap.is_some() {
+        let hit = crate::simplex::slope_intercept_dual::ext_stop() == crate::simplex::slope_intercept_dual::ExtStop::IterationLimit;
+        crate::simplex::slope_intercept_dual::set_ext_control(None);
+        PRESOLVED_CAP_HIT.with(|c| c.set(hit));
+    }
+    // 診断 `ENOMOTO_MIP_POLISH_STATS` の `t` (analysis/overrun240_20261127 の 12 節): 前処理つきの経路の段ごとの時刻 (`phase_timing` の節目:
+    // presolve_end = 前処理の終わり、simplex_end = 単体法の終わり。全体との差が後始末 (前処理の戻し) と解の組み立て)
+    if env_str!("ENOMOTO_MIP_POLISH_STATS").is_some_and(|v| v.contains('t')) {
+        let ev = crate::phase_timing::events();
+        eprintln!("MIP: POLISH_STATS t: presolved path {:?} total {:.3}s since building, events {:?}", r.status, t.elapsed().as_secs_f64() - tb, ev);
+    }
     let gate_info = if gate {
         crate::simplex::PRESOLVE_GATE.with(|g| g.set(None));
         crate::simplex::PRESOLVE_GATE_OUT.with(|o| o.take())
