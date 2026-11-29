@@ -6,7 +6,7 @@
     - 1 スレッド: 前処理つきの単体法を反復の上限 polish_iter_cap つきで解き、上限に当たったら内点法だけ (クロスオーバー・仕上げなし)。
     - 2 スレッド以上: 内点法と今の研磨を同時に解く。
 - 120 秒は 1・2・4・8 スレッド、600 秒は 1・4 スレッド。
-- 分担: 仕事の並びを N 個に分け、K 番目だけを回す (重い順に配る)。"""
+- 分担: 仕事の並びを N 個に分け、K 番目だけを回す (重い順に配る)。同じ (問題, スレッド, 上限) の def と I は同じ分担。"""
 import json, os, subprocess, sys, time
 from pathlib import Path
 D_ = Path(__file__).resolve().parent
@@ -23,11 +23,16 @@ for tl, ths in ((120, (1, 2, 4, 8)), (600, (1, 4))):
             for c in CFGS:
                 JOBS.append((p, c, th, tl))
 K, N = (int(sys.argv[1]), int(sys.argv[2])) if len(sys.argv) > 2 else (0, 1)
+# 同じ (問題, スレッド, 上限) の def と I は、同じ分担 (同じ機械) で続けて解く (機械の速さの違いが比べに混ざらないように)。
+# 最初の分担 (res_ipm_s*.jsonl、13.4 節) は def と I が別の分担に分かれていたので、2 回目は res_ipm2_s*.jsonl に書く
+groups = {}
+for j in JOBS:
+    groups.setdefault((j[0], j[2], j[3]), []).append(j)
 load = [0.0] * N; mine = []
-for j in sorted(JOBS, key=lambda j: -j[3]):
-    i = min(range(N), key=lambda i: load[i]); load[i] += j[3] + 20
-    if i == K: mine.append(j)
-OUT = D_ / (f"res_ipm_s{K}.jsonl" if N > 1 else "res_ipm.jsonl")
+for g in sorted(groups.values(), key=lambda g: -g[0][3]):
+    i = min(range(N), key=lambda i: load[i]); load[i] += sum(j[3] + 20 for j in g)
+    if i == K: mine += g
+OUT = D_ / (f"res_ipm2_s{K}.jsonl" if N > 1 else "res_ipm2.jsonl")
 done = set()
 if OUT.exists():
     for l in OUT.read_text().splitlines():
