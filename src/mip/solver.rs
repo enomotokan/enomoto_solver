@@ -22710,36 +22710,41 @@ impl<'a, L: MipLp> Solver<'a, L> {
         out
     }
 
-    /// 試作 `ENOMOTO_MIP_RESTORE_MAP` の `s`: 写した基底 (基底変数の数が合うもの) と今の基底 (直前のノードの最適基底) のどちらから
-    /// 解くかを、双対単体法が直すことになる破れの数の目安で選ぶ。今の基底: 直前のノードの LP 解がこのノードの境界を破る列の数 `d_cur`
-    /// (行は今の LP そのもの)。写した基底: 保存の後に足され、番号で写せなかった行の数 (保存した点で破れうる) と分枝の 1 本 `d_map`。
-    /// 写した基底を選ぶ重み σ(ln((d_cur + 1) / (d_map + 1))) が 1/2 以上なら写した基底を使う (真)。
-    fn restore_map_pick(&mut self, b: &super::lp::Basis, epoch: usize, mapped: &[(usize, VarStatus)]) -> bool {
-        let m_saved = b.row.len();
-        let mut orig: Vec<usize> = (0..m_saved).collect();
-        for e in &self.row_log[epoch..] {
-            match e {
-                RowEdit::Add(k) => orig.extend(std::iter::repeat_n(usize::MAX, *k)),
-                _ => e.retain_rows(&mut orig),
-            }
-        }
-        let mut is_mapped = vec![false; orig.len()];
-        for &(r, _) in mapped {
-            if r < is_mapped.len() {
-                is_mapped[r] = true;
-            }
-        }
-        let new_rows = orig.iter().enumerate().filter(|&(r, &o)| o == usize::MAX && !is_mapped[r]).count();
-        let d_map = new_rows as f64 + 1.0;
-        let x = self.lp.col_values();
-        let n = self.p.n.min(x.len());
-        let d_cur = (0..n).filter(|&j| x[j] < self.dom.lo[j] - FEASTOL || x[j] > self.dom.up[j] + FEASTOL).count() as f64;
-        let ratio = (d_cur + 1.0) / (d_map + 1.0);
+    /// 試作 `ENOMOTO_MIP_RESTORE_MAP` の `s`: 写した基底 `b2` (基底変数の数が合うもの) と今の基底 (直前のノードの最適基底) のどちらから
+    /// 解くかを選ぶ。どちらも (前の LP の) 最適基底で双対実行可能なので、双対単体法の手間は出発の点の主実行不能な基底変数の数で決まるとみて、
+    /// このノードの境界で置いたときの数 (`basis_start_info_of`、分解 1 回ずつ) を比べる。写した基底を選ぶ重み
+    /// σ(ln((今の数 + 1) / (写した数 + 1))) が 1/2 以上なら写した基底を使う (真)。数が出せなければ写した基底 (既定と同じ)。
+    fn restore_map_pick(&mut self, b2: &super::lp::Basis) -> bool {
+        // このノードの境界を LP に置く (後の同期は空振りになる)
+        self.sync_lp();
+        let cur = self.lp.basis();
+        let (Some((ic, _)), Some((im, _))) = (self.lp.basis_start_info_of(&cur), self.lp.basis_start_info_of(b2)) else {
+            return true;
+        };
+        let ratio = (ic as f64 + 1.0) / (im as f64 + 1.0);
         let w = ratio / (1.0 + ratio);
         let pick = w >= 0.5;
+        // 診断 `ENOMOTO_MIP_RESTORE_CF` (振る舞いは変えない): 両方の基底から実際に解いてみて反復を出す (選び方の物差しを確かめる)
+        if env_str!("ENOMOTO_MIP_RESTORE_CF").is_some() {
+            let (_, sc) = self.lp.basis_start_info_of(&cur).unwrap_or((0, 0.0));
+            let (_, sm) = self.lp.basis_start_info_of(b2).unwrap_or((0, 0.0));
+            let lim = self.limits_k(200_000, 0);
+            let saved = self.lp.save_state();
+            let i0 = self.lp.total_iterations();
+            let st_c = self.lp.solve(&lim);
+            let it_c = self.lp.total_iterations() - i0;
+            let obj_c = self.lp.objective();
+            self.lp.restore_state(&saved);
+            self.lp.set_basis(b2);
+            let i0 = self.lp.total_iterations();
+            let st_m = self.lp.solve(&lim);
+            let it_m = self.lp.total_iterations() - i0;
+            self.lp.restore_state(&saved);
+            eprintln!("RESTCF: node {} rows {} cur {ic} {sc:.3e} map {im} {sm:.3e} it_cur {it_c} {st_c:?} it_map {it_m} {st_m:?} obj {obj_c:.6e} pick_map {pick}", self.nodes, self.lp.num_rows());
+        }
         self.restore_map_stats[2 + pick as usize] += 1;
         if env_str!("ENOMOTO_MIP_RESTORE_DIAG").is_some() {
-            self.restore_map_last = (d_cur as usize, d_map as usize);
+            self.restore_map_last = (ic, im);
         }
         pick
     }
@@ -22875,7 +22880,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 self.restore_why = 3;
                 return;
             }
-        } else if super::separation::restore_map('s') && !self.params.submip && epoch <= self.row_log.len() && !self.restore_map_pick(b, epoch, &readd) {
+        } else if super::separation::restore_map('s') && !self.params.submip && !self.restore_map_pick(&b2) {
             // 試作 `ENOMOTO_MIP_RESTORE_MAP` の `s`: 今の基底の方が近ければ置かない
             self.restore_why = 6;
             return;
