@@ -935,3 +935,11 @@ dano3_5 が上限に当たって内点法に移った回は、越えが小さく
   - fuzz 7 本 (1・2・4 スレッド) は誤答 0・not_solved 0。cargo test は 428 通過。check_default は一致。
   - P の 2・4 スレッドの解けた数の差 (各 −2) は揺れとみる (13.7 節)。
 - 残る穴: snp 型 (上限の内で解けるが、単体法が 15〜19 秒かかる) の、1T の回と、裏の研磨を使えなかった回。
+
+## 15. 既定にした (2026-11-29、利用者の判断): `POLISH_IPM=i`
+
+- 変更: src/mip/mod.rs の `polish_ipm_on` を `env_def!("ENOMOTO_MIP_POLISH_IPM", "i")` にした。`=0`・`off` で前の形に戻る。
+- 版: 先端 aadb91a52 (TREEEFF の g が既定) 以降を、es_bg で取り込んでから変えた (ファイルを写す形は使っていない)。
+- check_default: 6 問とも基準と一致 (mik-250-20-75-4 は 3277、markshare_4_0 は 265575)。`ref_default.json` は取り直していない。
+- fuzz 7 本 (1・2・4 スレッド): 誤答 0、not_solved 0。cargo test: 428 通過。
+- 記録: docs/improvement_history.md の 2026-11-29 の項。
