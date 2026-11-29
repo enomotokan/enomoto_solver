@@ -1206,6 +1206,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     nl2_acc: f64,
     /// 診断用 (`ENOMOTO_MIP_RESTORE_DIAG`): 直前に戻した基底の (保存後に足された行, 消えた行, 基底の数の不一致)
     restore_diag: (usize, usize, bool),
+    /// 診断 `ENOMOTO_MIP_RESTORE_DIAG`: 取り出したノードの基底の戻し方 (0 未設定・1 そのまま・2 行を合わせて置いた・3 合わずに今の基底のまま・4 そのほかで置かず・5 基底なし)
+    restore_why: u8,
     /// 診断用: 共有の待ち行列から受け取ったノードの基底の、基底変数の余り (受け取ったときに数える)
     pool_excess: i64,
     /// `ENOMOTO_MIP_TREE_POOL_BASIS` で受け取った基底を使わなかった回数
@@ -6785,6 +6787,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         nl2_stat: [(0, 0.0); 2],
         nl2_acc: 0.0,
         restore_diag: (0, 0, false),
+        restore_why: 0,
         pool_excess: 0,
         pool_basis_stats: 0,
         pool_fix_ptrs: std::collections::HashSet::new(),
@@ -15331,6 +15334,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         continue;
                     }
                     self.rowscope_sync(&n.scope);
+                    self.restore_why = 5;
                     if let Some(b) = &n.basis {
                         self.restore_node_basis(b, n.basis_epoch, n.dse.as_ref().map(|d| d.pairs(b)).as_deref(), &full_changes(&n), n.prot.as_deref().map(|v| v.as_slice()));
                         if ncl_has('s') {
@@ -15482,6 +15486,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         }
                         if ok {
                             self.rowscope_sync(&n.scope);
+                            self.restore_why = 5;
                             if let Some(b) = &n.basis {
                                 self.restore_node_basis(b, n.basis_epoch, n.dse.as_ref().map(|d| d.pairs(b)).as_deref(), &full_changes(&n), n.prot.as_deref().map(|v| v.as_slice()));
                                 if ncl_has('q') || (nra_on() && !ncl_on()) {
@@ -16358,6 +16363,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     // `ENOMOTO_MIP_HL2_D2` の `B`: 待ち行列から取って基底の復元を試みたノード (合わずに今の基底のまま解いたものも含む)
                     if std::mem::take(&mut self.d2b_tried_now) && k == 1 {
                         self.d2b_adapt_check(self.lp.total_iterations() - it0);
+                    }
+                    let why = std::mem::take(&mut self.restore_why);
+                    if why != 0 && env_str!("ENOMOTO_MIP_RESTORE_DIAG").is_some() {
+                        let (a, d, mm) = self.restore_diag;
+                        eprintln!("QPOP: node {} kind {} why {} added {a} deleted {d} mismatch {mm} rows {} iters {} secs {:.3}", self.nodes, k, why, self.lp.num_rows(), self.lp.total_iterations() - it0, t_lp.elapsed().as_secs_f64());
                     }
                     if std::mem::take(&mut self.restored_now) {
                         self.restore_stats.2 += self.lp.total_iterations() - it0;
@@ -22571,6 +22581,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         // `ENOMOTO_MIP_POOL_BASIS_FIX` (試作): 共有の待ち行列から受け取った基底なら、set_basis の前に非特異になるように直す
         let pool_fix = !self.pool_fix_ptrs.is_empty() && self.pool_fix_ptrs.remove(&(b as *const super::lp::Basis as usize));
+        self.restore_why = 4;
         if epoch == self.row_log.len() && b.row.len() == mr {
             self.restore_stats.0 += 1;
             if pool_fix {
@@ -22591,6 +22602,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 return;
             }
             self.restored_now = true;
+            self.restore_why = 1;
             crate::simplex::nb_diag::tag(match self.tp_kind { 0 => crate::simplex::nb_diag::TREE_SIBLING, 1 => crate::simplex::nb_diag::TREE_QUEUE, _ => crate::simplex::nb_diag::TREE_POOL });
             match &nb_skip {
                 Some(sk) => self.lp.set_basis_nb(b, sk),
@@ -22663,6 +22675,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             // 修復からの解き直しが重い。同じ扱いの試作 `ENOMOTO_MIP_FC_NODE_SEP2` は 2026-11-18 に削除)
             let fc2_keep = self.tree_sep && env_str!("ENOMOTO_MIP_TREE_SEP_REPAIR").is_none();
             if env_str!("ENOMOTO_MIP_RESTORE_KEEP_CURRENT").is_some() || (self.highs_cutmgmt() && !hcm_repair) || fc2_keep {
+                self.restore_why = 3;
                 return;
             }
         }
@@ -22673,6 +22686,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             // 直した基底を置いた後は下の既定と同じ (`ENOMOTO_MIP_POOL_DSE` なら渡された重みも当てはめる)
         }
         self.restored_now = true;
+        self.restore_why = 2;
         crate::simplex::nb_diag::tag(match self.tp_kind { 0 => crate::simplex::nb_diag::TREE_SIBLING, 1 => crate::simplex::nb_diag::TREE_QUEUE, _ => crate::simplex::nb_diag::TREE_POOL });
         match &nb_skip {
             Some(sk) => self.lp.set_basis_nb(&b2, sk),
