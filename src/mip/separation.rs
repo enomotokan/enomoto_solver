@@ -85,14 +85,31 @@ pub(super) fn hl2_d2(c: char) -> bool {
         if env_str!("ENOMOTO_MIP_HL2_PROTECT_INACTIVE").is_some() {
             s.push('p');
         }
+        // 試作 `ENOMOTO_MIP_RESTORE_MAP` の `b` ([`restore_map`]): 消えたカットの足し直しは D2b の仕組みを使う
+        if restore_map('b') {
+            s.push('b');
+        }
         s
     })
     .contains(c)
 }
 
-/// `ENOMOTO_MIP_HL2_D2` のどれかを使うか
+/// `ENOMOTO_MIP_HL2_D2` のどれかを使うか (試作 `ENOMOTO_MIP_RESTORE_MAP` も、効いていたカットの番号を作るのでここに入れる)
 pub(super) fn hl2_d2_any() -> bool {
-    hl2_d2('p') || hl2_d2('a') || hl2_d2('b') || hl2_d2('B')
+    hl2_d2('p') || hl2_d2('a') || hl2_d2('b') || hl2_d2('B') || restore_map_on()
+}
+
+/// 試作 `ENOMOTO_MIP_RESTORE_MAP=文字` (既定では使わない、analysis/nodewarm_20261129): 待ち行列から取ったノードの保存した基底を、
+/// 今の LP の行へカットの番号で写す。`i`: 保存した基底で効いていた (論理変数が非基底の) カットのうち今の LP にあるものは、位置が
+/// 変わっていても (外した後に分離で戻った) 保存時の状態にする。`b`: 今の LP にないものは足し直す (D2b、[`hl2_d2`] の `b`)。
+/// `s`: 写した基底と今の基底 (直前のノードの最適基底) のどちらから解くかを近さで選ぶ ([`Solver::restore_map_pick`])。
+pub(super) fn restore_map(c: char) -> bool {
+    static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    V.get_or_init(|| env_str!("ENOMOTO_MIP_RESTORE_MAP").filter(|v| *v != "0").unwrap_or("").to_string()).contains(c)
+}
+
+pub(super) fn restore_map_on() -> bool {
+    restore_map('i') || restore_map('b') || restore_map('s')
 }
 
 /// LP に加える前のカット (構造変数の係数、右辺、効き目)。

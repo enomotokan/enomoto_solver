@@ -3513,6 +3513,19 @@ impl TwoStageLp {
     /// 非基底のスラックは下限 0 (行がどちらかの境界) に置く。
     pub fn basis_start_info(&self, col: &[VarStatus]) -> Option<(usize, f64)> {
         let b = self.basis.as_ref()?;
+        self.start_info_of_list(b, col)
+    }
+
+    /// 試作 `ENOMOTO_MIP_RESTORE_MAP` の `s`: 渡した基底 `bs` (今の LP の行の数に合うもの) を今の境界で置いたときの出発の点の性質
+    /// ([`Self::basis_start_info`] と同じ (主実行不能な基底変数の数, 量の和))。LP の状態は変えない。数が合わない・特異なら `None`。
+    pub fn basis_start_info_of(&self, bs: &Basis) -> Option<(usize, f64)> {
+        let n = self.n;
+        let mut list: Vec<usize> = (0..n.min(bs.col.len())).filter(|&j| bs.col[j] == VarStatus::Basic).collect();
+        list.extend((0..bs.row.len().min(self.rows.len())).filter(|&i| bs.row[i] == VarStatus::Basic).map(|i| n + i));
+        self.start_info_of_list(&list, &bs.col)
+    }
+
+    fn start_info_of_list(&self, b: &[usize], col: &[VarStatus]) -> Option<(usize, f64)> {
         let m = self.rows.len();
         if b.len() != m {
             return None;
