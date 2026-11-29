@@ -68,3 +68,4 @@ cd /home/user/es_new && ES_PY_OLD=/home/user/venv_old/bin/python ES_PY_NEW=/home
 | 分担 | 人 | 始めた (UTC) | 新しい版の check_default | 旧い版の check_default | 読む先の確かめ |
 |---|---|---|---|---|---|
 | 0 | Eugj | 11-29 07:50 | 全部一致 (mik 5065・markshare 255209・exp-1-500-5-5 9) | cd10d12f7 の基準と全部一致 (mik 3703・markshare 272319・exp 5) | es_old・es_new とも正しい |
+| 3 | HwBw | 11-29 07:52 | 全部一致 (mik 5065・markshare 255209) | cd10d12f7 の基準と全部一致 (mik 3703・markshare 272319) | es_old・es_new とも正しい |
