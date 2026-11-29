@@ -1212,6 +1212,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     restore_map_stats: [u64; 4],
     /// 診断: 直前の選択の (d_cur, d_map)
     restore_map_last: (usize, usize),
+    /// 診断: [`Self::restore_map_ids`] が写さずに戻った回 [番号なし, 記録なし, 数が合わない]
+    restore_map_early: [u64; 3],
     /// 診断 `ENOMOTO_MIP_LP_PROBE`: 木に入った時の LP の列の境界と解
     lp_probe_bounds: Vec<(f64, f64)>,
     lp_probe_x: Vec<f64>,
@@ -6810,6 +6812,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         restore_why: 0,
         restore_map_stats: [0; 4],
         restore_map_last: (0, 0),
+        restore_map_early: [0; 3],
         lp_probe_bounds: Vec::new(),
         lp_probe_x: Vec::new(),
         pool_excess: 0,
@@ -22664,14 +22667,19 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// カットのうち、保存した位置の行は消えたが同じ番号のカットが今の LP の別の位置にあるもの (外した後に分離で戻ったもの) の
     /// (今の行, 保存時の状態) を返す。足し直しはしない ([`Self::d2b_readd`] の足し直さない部分)。
     fn restore_map_ids(&mut self, b: &super::lp::Basis, epoch: usize, prot: Option<&[u64]>) -> Vec<(usize, VarStatus)> {
-        let Some(prot) = prot else { return Vec::new() };
+        let Some(prot) = prot else {
+            self.restore_map_early[0] += 1;
+            return Vec::new();
+        };
         let m0 = self.p.m;
         let m_saved = b.row.len();
         if epoch >= self.row_log.len() || m_saved <= m0 {
+            self.restore_map_early[1] += 1;
             return Vec::new();
         }
         let nb_saved: Vec<usize> = (m0..m_saved).filter(|&i| b.row[i] != VarStatus::Basic).collect();
         if nb_saved.len() != prot.len() {
+            self.restore_map_early[2] += 1;
             return Vec::new();
         }
         let mut orig: Vec<usize> = (0..m_saved).collect();
@@ -32789,7 +32797,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             );
             eprintln!("MIP: sibling backtracks {}; basis restores {} (basic count mismatch {}), first LP iterations after a restore {}", self.sibling_backtracks, self.restore_stats.0, self.restore_stats.1, self.restore_stats.2);
             if super::separation::restore_map_on() {
-                eprintln!("MIP: RESTORE_MAP: mapped by cut id {} times ({} rows), kept the current basis {} times, used the mapped basis {} times", self.restore_map_stats[0], self.restore_map_stats[1], self.restore_map_stats[2], self.restore_map_stats[3]);
+                eprintln!("MIP: RESTORE_MAP: mapped by cut id {} times ({} rows), kept the current basis {} times, used the mapped basis {} times; not mapped: no ids {}, no row log {}, count mismatch {}", self.restore_map_stats[0], self.restore_map_stats[1], self.restore_map_stats[2], self.restore_map_stats[3], self.restore_map_early[0], self.restore_map_early[1], self.restore_map_early[2]);
             }
             if super::domain::globalaudit_on() {
                 let g: Vec<u64> = super::domain::GA_RESET.iter().map(|a| a.load(std::sync::atomic::Ordering::Relaxed)).collect();
