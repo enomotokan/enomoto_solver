@@ -7,5 +7,14 @@
 RM = {"ENOMOTO_MIP_RESTORE_MAP": "b", "ENOMOTO_MIP_HL2_D2": "r"}
 CFGS = {"def_t1": {}, "def_t4": {}, "rm_t1": dict(RM), "rm_t4": dict(RM),
         "nc_t1": {"ENOMOTO_MIP_NODECAP0": "1"}, "nc_t4": {"ENOMOTO_MIP_NODECAP0": "1"}}
+# A (NODECAP0) の L: 木の最初のノードの LP が切られるのは T1PRIMAL を入れたときだけ (nc/screen2.out) なので、tp と heurfp + tp に足して比べる
+TP = {"ENOMOTO_MIP_T1PRIMAL": "1"}
+HFTP = {"ENOMOTO_MIP_HEUR_ADAPT": "1mkr", "ENOMOTO_MIP_FP_STAGE3_LS": "a", "ENOMOTO_MIP_T1PRIMAL": "1"}
+NC = {"ENOMOTO_MIP_NODECAP0": "1"}
+CFGS.update({"tp_t1": dict(TP), "tpnc_t1": {**TP, **NC}, "hftp_t1": dict(HFTP), "hftpnc_t1": {**HFTP, **NC}})
 P1 = {1: ("rm", CFGS["rm_t1"], True, True, "nodewarm_20261129")}
+# A の比べ (summ.py の P1 を差し替えて使う: NW_SUMM=nc)
+import os as _os
+if _os.environ.get("NW_SUMM") == "nc":
+    P1 = {1: ("tpnc", CFGS["tpnc_t1"], True, False, "nodewarm_20261129"), 2: ("hftpnc", CFGS["hftpnc_t1"], True, False, "nodewarm_20261129")}
 PLAN = ["def_t1", "rm_t1", "def_t4", "rm_t4"]

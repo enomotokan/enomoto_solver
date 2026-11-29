@@ -1,0 +1,46 @@
+# 新しい既定と旧い既定 (2026-11-27 ごろ) の MIPLIB 240 問 (段取りだけ。heurfp の 240 問が終わってから回す)
+
+親の依頼 (2026-11-29、利用者の方針「既定の候補が溜まったら 240 問でまとめて測り直す」)。
+
+## 1. 旧い既定の作り方 (案)
+
+**勧め: 旧い版のコミット cd10d12f7 からビルドする** (2026-11-27 の 240 問、analysis/combo3_20261126/s2 の版)。
+- 11-27 以降に既定になったものは 16 件以上 (docs/improvement_history.md の 11-27〜11-29: RETRY_ZMAX・PATHH_SLACK・ALNS・LU_REFAC_BAL・PRR_TIGHT・
+  DUALEQ・RSTLOOSE・PAR4ROLE・ENUM_ADAPT (1st → 1stz)・NODEROWS_ADAPT・NRA_SHARE・PREGD・ROWCLEAN・BTRAN_OUT・研磨の A・POLISH_BG・POLISH_IPM・
+  TREEEFF・RESTORE_MAP・HL2_D2 など)、src・python の変更は cd10d12f7 から 119 コミット。
+- 「新しい版で追加の既定を全部 `=0`・`off`」の形は、外し忘れが起きやすく、フラグのない変更 (誤答の直し 11-28 の幅の小さい列の固定、BTRAN の書き換え、
+  API の変更など) が残るので、旧い既定にはならない。`=0` で以前とぴったり同じにならない既定 (値を寄せる形など) もある。
+- cd10d12f7 なら、2026-11-27 の 240 問の def の結果 (combo3 s2、同じ版) とも突き合わせられる (同じ機械で同じ値が出るかの確かめになる)。
+- 旧い版は今の台本 (scripts/run_miplib_benchmark.py) で動く: cd10d12f7 の python/ に `benchmark_highs._read_our_model` がある (11-27 の計測で使った)。
+
+もう 1 つの案 (安い形): 新しい既定だけを 240 問 × 1・4 スレッドで回し (480 回、約半分の手間)、11-27 の def の結果 (combo3 s2) と比べる。
+機械と時刻が違う比べになる (combo3 s2 vsold と同じ注記) ので、判定には上の対の形を勧める。
+
+## 2. 回し方 (対の形)
+
+- 設定: cfg.py (`old_t1`・`old_t4`・`new_t1`・`new_t4`、どれも環境変数は足さない)。同じ (問題, スレッド) の old と new は同じ分担で続けて回す。
+- ビルドを 2 つ持つ: 旧い版と新しい版を別々の worktree に置き、別々の venv に `pip install -e .` する。run.py は `ES_PY_OLD`・`ES_PY_NEW`
+  (各 venv の python) で解く側を選ぶ。
+- 分担: `plan.py 6` → shards.json (6 分担、各約 19.7 時間の見積り)。新しい版は回す前に決める (先端、62e1aea2a 以降)。
+
+```bash
+# 旧い既定 (cd10d12f7)
+git -C /home/user/enomoto_solver fetch origin ccr-1beed81b-ex0uhq
+git -C /home/user/enomoto_solver worktree add --detach /home/user/es_old cd10d12f7
+python3 -m venv /home/user/venv_old && /home/user/venv_old/bin/pip install maturin highspy==1.15.1 numpy
+(cd /home/user/es_old && /home/user/venv_old/bin/pip install -e .)
+# 新しい既定 (<新しい版>) と台本
+git -C /home/user/enomoto_solver worktree add --detach /home/user/es_new <新しい版>
+python3 -m venv /home/user/venv_new && /home/user/venv_new/bin/pip install maturin highspy==1.15.1 numpy
+(cd /home/user/es_new && /home/user/venv_new/bin/pip install -e .)
+ln -s /home/user/enomoto_solver/.miplib_cache /home/user/es_new/.miplib_cache
+# 確かめ: 新しい版は今の基準 (mik 5065、markshare 255209)、旧い版は 11-27 の基準と一致するか
+(cd /home/user/es_new && /home/user/venv_new/bin/python analysis/protoscreen_20261124/check_default.py)
+# 計測 (台本は新しい版の worktree のもの)
+cd /home/user/es_new && ES_PY_OLD=/home/user/venv_old/bin/python ES_PY_NEW=/home/user/venv_new/bin/python \
+  /home/user/venv_new/bin/python analysis/newold_20261129/run.py K
+```
+
+- 旧い版の check_default は、cd10d12f7 の ref_default.json (同じ worktree の中) と一致すること。
+- 2 時間の上限で止まったら同じコマンドで回し直す (子のセッションで再開が権限で拒まれたら、親に知らせる)。setsid・nohup は使わない。
+- 集計: `python analysis/newold_20261129/summ.py` (new_tN / old_tN。表の「既定」は旧い既定、「試作」は新しい既定と読む)。
