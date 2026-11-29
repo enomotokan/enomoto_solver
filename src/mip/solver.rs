@@ -920,6 +920,9 @@ pub(super) struct Solver<'a, L: MipLp> {
     /// 前に数え直したときの (全体のノード数, 刈った木の重み, 打ち切り値, 全体の下界)、[`Self::maybe_restart`] で固定の数の閾値を見ないか。
     tr_next: u64,
     tr_huge: u32,
+    /// `ENOMOTO_MIP_TREEEFF` の `g` (試作): 前回の再スタートの得から出した木の中の再スタートの判定の重み ([`Self::tree_restart_due`]。
+    /// None はまだ受け取っていない)
+    tr_gain_w: Option<f64>,
     /// 試作 `ENOMOTO_MIP_TC` の `g`: 次に開いたノードの共通の境界を見るノード数と、統計 [呼んだ, 締めた列, 伝播で締めた列, 矛盾で閉じた]
     tc_g_next: u64,
     /// 試作 `ENOMOTO_MIP_TC` の `l`: 次に大域の伝播をするノード数と、[呼んだ回数, 締めた整数列, 固定した整数列, 矛盾]
@@ -4000,12 +4003,21 @@ fn tree_restart_on() -> bool {
 ///   `p`・`l` と同じ) を持ち越す (HiGHS の `performRestart` は下界とカットプールを持ち越す)。
 /// - `s`: 木の中の再スタートの後の根では、カットのループを `ENOMOTO_T_MIP_TREEEFF_ROUNDS` (5) ラウンドまでにする (カットは行として持ち込む)。
 /// - `h`: 木の中の再スタートの後の根では、軽いヒューリスティクスだけを回す (暫定解があるとき)。
+/// - `g` (試作、既定では使わない。analysis/t1primal_20261126 11・12 節): 前回の再スタートの得 (新たな固定の数 k) を、2 回目以降の再スタートの
+///   閾値の数 e (`ENOMOTO_T_MIP_RESTART_FAC` × 分母) を期待の得として w = σ(ln((k + 1) / (e + 1))) にし、木の中の再スタートに要る
+///   「木が大きい」の連続の回数を 1 / w 倍にする (最初の求解は w = 1)。固定のない再スタートを繰り返さない (30n20b8 は T1PRIMAL の早い解で
+///   固定 0 本の再スタートが 2〜3 回起き、止まっていた)。
 /// 試作 `ENOMOTO_MIP_CONFCUT=文字` (既定では使わない、analysis/confcut_20261124/README.md): 衝突・双対証明のうち今の LP 解が破るものを
 /// 分離のカットの候補に入れる ([`Solver::confcut_rows`])。`1`・`c`: 衝突 (証明のプールの衝突の行と、リテラルのプールの 0-1 だけの衝突)。
 /// `p`: 衝突の行でない証明 (打ち切り値の証明・Farkas の証明など)。`n`: ノードの分離をしない取り出したノードでも、この候補だけで
 /// 1 ラウンド選んで加える ([`Solver::confcut_node_round`])
 pub(super) fn confcut_has(c: char) -> bool {
     env_str!("ENOMOTO_MIP_CONFCUT").is_some_and(|v| v.contains(c) || (c == 'c' && v.contains('1')))
+}
+
+thread_local! {
+    /// `ENOMOTO_MIP_TREEEFF` の `g`: 再スタートの後の solver に渡す、前回の再スタートの得の重み
+    static TR_GAIN: std::cell::Cell<Option<f64>> = const { std::cell::Cell::new(None) };
 }
 
 pub(super) fn treeeff(c: char) -> bool {
@@ -6621,6 +6633,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         tree_restart_check: false,
         tr_next: 0,
         tr_huge: 0,
+        tr_gain_w: None,
         tc_g_next: 0,
         tc_l_next: 0,
         lmboost_bg: None,
@@ -28077,6 +28090,17 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if !self.params.submip {
             self.t1primal_carry();
         }
+        // `ENOMOTO_MIP_TREEEFF` の `g` (試作): この再スタートの得 (新たな固定の数) を、2 回目以降の再スタートの閾値の数
+        // ([`Self::maybe_restart`] と同じ `ENOMOTO_T_MIP_RESTART_FAC` × 分母) を期待の得として σ(ln(得 / 期待)) にし、後の solver に渡す
+        if !self.params.submip && treeeff('g') {
+            let e = rst_fac(tunable!("ENOMOTO_T_MIP_RESTART_FAC", 0.025, f64)) * self.restart_denom() as f64;
+            let ratio = (newly as f64 + 1.0) / (e + 1.0);
+            let w = ratio / (1.0 + ratio);
+            if self.params.verbose {
+                eprintln!("MIP: TREEEFF g: restart gain {newly} newly fixed, expected {e:.1}, weight {w:.4} for the next tree restart");
+            }
+            TR_GAIN.with(|c| c.set(Some(w)));
+        }
         // 暫定解を引き継ぐ (新しい問題は列が同じ)
         if env_str!("ENOMOTO_MIP_RESTART_NO_INCUMBENT").is_none() {
             // `ENOMOTO_MIP_RESTART_REF` (試作): 暫定解がなければ参照解を渡す (2 回目以降の再スタートでも参照解を失わない。
@@ -31262,6 +31286,14 @@ impl<'a, L: MipLp> Solver<'a, L> {
             self.tr_last = (done, q, ub, lb);
         }
         let need = (r * (10.0 + 0.0005 * done as f64) * 1.5f64.powi(self.params.restarts as i32)).round().max(1.0) as u32;
+        // `ENOMOTO_MIP_TREEEFF` の `g` (試作): 前回の再スタートの得の重み w (σ(ln(得 / 期待))、最初の求解は 1) で、要る連続の回数を 1 / w 倍にする
+        // (得のなかった再スタートを繰り返さない。判定の基準そのものは変えない)
+        let need = if treeeff('g') {
+            let w = *self.tr_gain_w.get_or_insert_with(|| if self.params.restarts > 0 { TR_GAIN.with(|c| c.take()).unwrap_or(1.0) } else { TR_GAIN.with(|c| c.set(None)); 1.0 });
+            (need as f64 / w.max(1e-9)).ceil().min(u32::MAX as f64) as u32
+        } else {
+            need
+        };
         let log = env_str!("ENOMOTO_MIP_TREE_RESTART_LOG").is_some() || env_str!("ENOMOTO_MIP_TREE1_RESTART_LOG").is_some();
         if log {
             eprintln!("TREER: t {:.1} nodes {done} q {q:.4} (last {q0:.4} at {n0}) est {est:.0} r {r:.3} gap_red {gap_red:.4} huge {} need {need} newly {newly}/{free0} w {:.4}/{:.4}/{:.4}", self.start.elapsed().as_secs_f64(), self.tr_huge, wparts[0], wparts[1], wparts[2]);
