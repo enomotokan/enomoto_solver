@@ -1096,13 +1096,15 @@ pub(super) fn polish_race(p: &MipProblem, x: &mut Vec<f64>, z: f64, basis: &lp::
     r
 }
 
-/// 試作 `ENOMOTO_MIP_POLISH_IPM` (analysis/overrun240_20261127 の 13 節、利用者の承認 2026-11-28、既定では使わない): 最後の研磨の LP を、
+/// `ENOMOTO_MIP_POLISH_IPM` (analysis/overrun240_20261127 の 13 節、利用者の承認 2026-11-28。`i` を既定、下の記述): 最後の研磨の LP を、
 /// クロスオーバーなしの内点法で解く ([`polish_ipm`])。研磨では基底は要らず、解だけが要るため。値の文字で部品を選ぶ。
 /// `i` = 最適で終わらないとき (`POLISH_PRESOLVE=1` と同じ場面) に、前処理つきの単体法を反復の上限 [`polish_iter_cap`] つきで解き、
 /// 上限に当たったら内点法だけ ([`polish_ipm`]) に切り替え、採れなければ温めた研磨で仕上げる ([`polish_presolved_capped`])。スレッドの数によらない
+///
+/// **2026-11-29 に既定にした: 値 `i` (analysis/overrun240_20261127 の 13 節、利用者の承認)。`0`・`off` で使わない (前の形)。**
 pub(super) fn polish_ipm_on() -> bool {
     static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *V.get_or_init(|| env_str!("ENOMOTO_MIP_POLISH_IPM").is_some_and(|v| v.contains('i')))
+    *V.get_or_init(|| env_def!("ENOMOTO_MIP_POLISH_IPM", "i").is_some_and(|v| v.contains('i')))
 }
 
 /// 試作 `ENOMOTO_MIP_POLISH_IPM` ([`polish_ipm_on`]): 暫定解 `x` (目的値 `z`) の整数列を固定した `p` の LP を、内点法だけで解く (クロスオーバー・

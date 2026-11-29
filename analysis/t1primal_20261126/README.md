@@ -367,3 +367,10 @@ bad・mismatch 0、cargo test は 428 passed (fuzz_g.out)。
   切り上げで判定の時点がずれて 19.5 → 14.8 秒、swath1 種 3 は 27.5 → 27.4 秒。
 - 得のあった再スタート (w が 1 に近い) でも、`ceil(need / w)` で回数が 1 増えて道筋が変わる。効き目のない再スタートだけを止めたいなら、
   w が 0.5 を超えるときは今の回数のまま、とする形もありうるが、これは新しい閾値になるので入れていない。
+
+### 既定にした (2026-11-29、利用者の承認)
+
+- 既定の `ENOMOTO_MIP_TREEEFF` を `rpsh` → `rpshg` にした。g だけを外すには `ENOMOTO_MIP_TREEEFF=rpsh` (前の既定)。
+- 新しい既定で check_default は 6 問とも一致 (air03・neos8・exp-1-500-5-5・qnet1・mik-250-20-75-4 3277・markshare_4_0 265575)。
+  `ref_default.json` は取り直していない。既定のままで g の行 (`TREEEFF g:`) が出ることを timtab1 種 3 で確かめた (28463 ノード、P6 の trg と同じ)。
+- fuzz 7 本と cargo test は fuzz_gdef.out: bad・mismatch 0、cargo test 428 passed。
