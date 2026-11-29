@@ -20,6 +20,10 @@ use std::time::{Duration, Instant};
 ///  終わり方: LP 解が整数, 伝播の丸めで解, 循環, 予算・時間, LP が最適で終わらない, 100 回, 矛盾した列の位置の千分率の和]
 pub(crate) static FP_STATS: [std::sync::atomic::AtomicU64; 13] = [const { std::sync::atomic::AtomicU64::new(0) }; 13];
 
+/// 診断 `ENOMOTO_MIP_FP3_STATS` (analysis/fpst3_20261129、振る舞いは変えない): FP の第 3 段の回数 (外側の求解ごと、全スレッドの和)。
+/// [主の求解で回した, 主で解を出した, 主のマイクロ秒, サブ MIP の中で回した, サブで解を出した, サブのマイクロ秒]
+pub(crate) static FP3_STATS: [std::sync::atomic::AtomicU64; 6] = [const { std::sync::atomic::AtomicU64::new(0) }; 6];
+
 fn fp_stat(k: usize, v: u64) {
     FP_STATS[k].fetch_add(v, std::sync::atomic::Ordering::Relaxed);
 }
@@ -1226,7 +1230,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let stage3_sub_off = self.params.submip && super::solver::heur_adapt_flag('m') && env_str!("ENOMOTO_MIP_FP_STAGE3").is_none();
         if !found && !self.time_up() && !stage3_sub_off && (env_str!("ENOMOTO_MIP_FP_STAGE3").is_some_and(|v| v != "0") || super::solver::heur_adapt()) {
             if let Some(r) = best_r {
+                let t3 = Instant::now();
                 found = self.fp_stage3(&r);
+                let k = if self.params.submip { 3 } else { 0 };
+                FP3_STATS[k].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                FP3_STATS[k + 1].fetch_add(found as u64, std::sync::atomic::Ordering::Relaxed);
+                FP3_STATS[k + 2].fetch_add(t3.elapsed().as_micros() as u64, std::sync::atomic::Ordering::Relaxed);
             }
         }
         found
