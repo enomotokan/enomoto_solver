@@ -77,3 +77,28 @@ python analysis/heurfp_20261128/s2/prog.py                     # 進み
 - **見送り**。HEUR_ADAPT=1mkr + FP_STAGE3_LS=a は既定オフの試作のまま残す (docs/improvement_history.md に記録)。
 - 理由: 解けた数が 1・4 スレッドとも減った (84 → 83・113 → 110)。swath3 (4 スレッド 1.69 倍) は HEUR_ADAPT の FP の第 3 段の仕組みの害。
 - FP の第 3 段の局所探索だけを既定に足す形 (FP_STAGE3=1 + FP_STAGE3_LS=a) は、別に P で測る (Fnaw)。
+
+## 600 秒を越えた回の中身 (2026-11-29、`overlog.py`・`overlog_summ.txt`、親の依頼)
+
+- 対象: 960 回のうち越えた 62 回 (求解の中で 1 秒超・900 秒で止めた・求解の外で 5 秒超、overrun240 の list.py と同じ区切り)。
+  - square41・square47 の 8 回は求解の外 (問題の読み込み) だけで越えたので回し直さない (overrun240 2 節で中身が分かっている)。
+  - 残り 54 回のうち、同じ (問題, スレッド) で既定と heurfp の両方が越えた組は heurfp だけ → **31 回**を `ENOMOTO_MIP_LOG=1` で回し直した
+    (同じ版 bb9540475・同じ設定・種 1・600 秒。私が前から、Ei45 が後ろから。savsched1 def_t4 は Ei45 の台 (15 GB) で -9 で止まったので私の台で回し直した)。
+- 分け方: 越えた分 = (木の締めくくり `finish start` の実時間の刻み − 期限の刻み) + 最後の研磨 (`ROOTPAR_PH f: final polish X s`) + 残り。
+  いちばん大きい部分で分ける。期限の刻みは `solve returned … after Y s` の行から出す (`finish start (X s)` の X は求解の中の時計で、実時間とずれる回がある)。
+
+| 分類 | 回数 | 越えた秒 (求解の秒 − 600) |
+|---|---:|---|
+| **最後の研磨** | 18 | cuanza 123.1 (1T)・42.4 (4T)、buildingenergy 23.9・33.3、neos-873061 18.2・6.4、thor50dday 18.1 (1T)、snp-02-004-104 12.1・16.3、dano3_5 13.8、uccase9 3.2・3.6、ほか 6 回は 0.6〜1.9 (tutaki・neos-848589・supportcase12・savsched1) |
+| **最後の研磨が終わらない** | 2 | neos-5114902-kasavu 1T・4T (締めくくりに入った後、研磨の LP (行 95 万・列 71 万) が終わらず 900 秒で止めた) |
+| 締めくくりまで (期限の後も木・根の処理が続く) | 4 | neos-2075418-temuka 6.2 (1T)・1.9 (4T): 根のカットのループの LP (CUTLPCAP の解き直し) が期限の後まで回った。ns1644855 1.8・s100 1.7 |
+| その他 (締めくくりの後、研磨でない) | 2 | thor50dday 4T 6.0 (研磨 1.6 秒、残り約 3 秒。ログは Ei45 の台)、neos-631710 1.1 |
+| **根の interior rounding が止まらない** | 1 | neos-3402454-bohle 1T: ログが 403 秒の randomized rounding で途切れ、次の interior rounding (内点法) が期限を見ずに 900 秒まで回った (overlog の分類は「その他 (止めた)」) |
+| 越えない (回し直すと 600.5 秒以内) | 4 | irish-electricity・k1mushroom・map16715-04・splice1k1 (元の越えは 1〜2 秒) |
+
+- **越えのほとんど (秒の大きいものは全部) は最後の研磨**。これは版 bb9540475 (研磨の直しの前) の形で、そのあと既定になった
+  POLISH_PRESOLVE=1・OVERRUN240=p・POLISH_BG=i・POLISH_IPM=i・POLISH_REUSE=b (docs/improvement_history.md の 11-29) で減るはずの分。
+  今の既定での越えは newold (analysis/newold_20261129、新しい既定 ad4170bd3 = POLISH_REUSE の前) の new の行で見る。
+- 研磨でない越えで秒が大きいのは 2 つ: bohle の根の interior rounding (期限を見ない) と、temuka の根のカットの LP (期限の後の解き直し)。
+  bohle は overrun240 では「求解の外で 9.7 秒」・900 秒で止めた 1 回として数えただけで、中身は今回はじめて分かった。
+- 既定と heurfp で越え方に差はない (両方越えた組が多く、heurfp だけ回し直した分も既定と同じ型)。
