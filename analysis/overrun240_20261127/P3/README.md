@@ -4,7 +4,7 @@
 - 見るもの: 木の探索と返す値に害が出ないか。比べる相手は、同じスレッドの数の今の既定 (15 節)。
 - 大きさ: P = MIPLIB の 58 問 × 種 1〜3 × {既定, B} × {2, 4 スレッド}、60 秒。計 696 回 (1 スレッドは裏の研磨がなく変わらない)。
 - 分担 (shards.json、`plan.py 4`): 4 分担で、各 174 回。見積りは各 1.4 時間。
-- 版: 07d60ed18。
+- 版: f562ca5d6 (62e1aea2a を含む。RESTORE_MAP=b・HL2_D2=r が既定で、check_default の基準が変わった版)。
 
 ## 回し方 (分担 K)
 
@@ -15,11 +15,11 @@ cd /home/user/enomoto_solver
 git fetch origin ccr-1beed81b-ex0uhq
 git worktree add --detach /home/user/es_reusep FETCH_HEAD
 cd /home/user/es_reusep
-git diff --stat 07d60ed18 HEAD -- src python Cargo.toml Cargo.lock pyproject.toml   # 空なら次へ。空でなければ: git checkout 07d60ed18 -- src python Cargo.toml Cargo.lock pyproject.toml
+git diff --stat f562ca5d6 HEAD -- src python Cargo.toml Cargo.lock pyproject.toml   # 空なら次へ。空でなければ: git checkout f562ca5d6 -- src python Cargo.toml Cargo.lock pyproject.toml
 ln -s /home/user/enomoto_solver/.miplib_cache .miplib_cache
 pip install -e .
 python -c "import highspy" || pip install highspy==1.15.1
-python analysis/protoscreen_20261124/check_default.py          # 「全部一致」(mik-250-20-75-4 は 3277、markshare_4_0 は 265575)
+python analysis/protoscreen_20261124/check_default.py          # 「全部一致」(mik-250-20-75-4 は 5065、markshare_4_0 は 255209)
 python analysis/overrun240_20261127/P3/run.py K                # → analysis/overrun240_20261127/P3/res_sK.jsonl (worktree の中)
 ```
 
