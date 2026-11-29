@@ -142,18 +142,36 @@ fn symbolic_with_ordering(pat: &SymbolicSparseColMat<usize>, dbg: bool, limit: u
             g5cancel_note("ordering");
             return None;
         }
+        // `ENOMOTO_IPM_ORDER_BUSY` (既定オン、2026-11-29、`0` か `off` で使わない): 前に待つのをやめた大きな並べ替えがまだ別スレッドで回っていれば、
+        // 新しく始めずに `None` (内点法は失敗として戻る)。neos-3402454-bohle の 4 スレッドでは、前処理の LP プロービングの同時実行で捨てた
+        // 拡大系 (288 万次) の並べ替えが回っている間に根の LP の同時実行の内点法が同じ大きさの並べ替えを始め、RSS が 90 秒で 12 GB を越えて
+        // OOM で落ちていた (analysis/hang_20261129 の 5 節)
+        if order_busy(usize::MAX) {
+            g5cancel_note("ordering (an abandoned ordering is still running)");
+            return None;
+        }
         // 同時に計算するか (下の `rayon::join`) は、呼んだスレッドの rayon のスレッド数で決める (別スレッドは rayon の外なので)
         let par = rayon::current_num_threads() > 1;
         let pat = pat.clone();
         let (tx, rx) = std::sync::mpsc::channel();
+        // 0: 計算中、1: 終わった、2: 呼び手が待つのをやめた ([`ORDER_ABANDONED`] に数えてある)
+        let state = std::sync::Arc::new(std::sync::atomic::AtomicU8::new(0));
+        let st = state.clone();
         std::thread::spawn(move || {
-            let _ = tx.send(symbolic_with_ordering_core(&pat, dbg, limit, par));
+            let r = symbolic_with_ordering_core(&pat, dbg, limit, par);
+            if st.swap(1, std::sync::atomic::Ordering::AcqRel) == 2 {
+                ORDER_ABANDONED.fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
+            }
+            let _ = tx.send(r);
         });
         loop {
             match rx.recv_timeout(std::time::Duration::from_millis(5)) {
                 Ok(r) => return r,
                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
                     if crate::cancel::is_cancelled() {
+                        if state.compare_exchange(0, 2, std::sync::atomic::Ordering::AcqRel, std::sync::atomic::Ordering::Acquire).is_ok() {
+                            ORDER_ABANDONED.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+                        }
                         g5cancel_note("ordering");
                         return None;
                     }
@@ -163,6 +181,17 @@ fn symbolic_with_ordering(pat: &SymbolicSparseColMat<usize>, dbg: bool, limit: u
         }
     }
     symbolic_with_ordering_core(pat, dbg, limit, rayon::current_num_threads() > 1)
+}
+
+/// 呼び手が待つのをやめて、まだ別スレッドで回っている並べ替え ([`symbolic_with_ordering`]) の数
+static ORDER_ABANDONED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// `ENOMOTO_IPM_ORDER_BUSY` (既定オン、`0` か `off` で使わない): 待つのをやめた並べ替えがまだ回っていて、大きさ `size` (パターンの非零の目安) が
+/// 別スレッドで並べ替える下限 (`ENOMOTO_T_CHOL_ORDER_DETACH_NNZ`) 以上か
+fn order_busy(size: usize) -> bool {
+    ORDER_ABANDONED.load(std::sync::atomic::Ordering::Acquire) > 0
+        && env_def!("ENOMOTO_IPM_ORDER_BUSY", "1").is_some()
+        && size >= tunable!("ENOMOTO_T_CHOL_ORDER_DETACH_NNZ", 2_000_000usize, usize).max(1)
 }
 
 fn symbolic_with_ordering_core(pat: &SymbolicSparseColMat<usize>, dbg: bool, limit: usize, par: bool) -> Option<SymbolicCholesky<usize>> {
@@ -1859,6 +1888,12 @@ impl IpmKkt {
     /// `ENOMOTO_IPM_AUGMENTED=1` で常に拡大系。どちらも因子の非零数が [`MAX_FACTOR_NNZ`] を超えるなら
     /// `None` (内点法を諦める)。
     pub fn new(a: &FaerCsr) -> Option<Self> {
+        // `ENOMOTO_IPM_ORDER_BUSY` ([`symbolic_with_ordering`]): 前に待つのをやめた大きな並べ替えがまだ回っていれば、大きな系は組み立てる前にやめる
+        // (bohle の 4 スレッドでは、拡大系の組み立て (位置の並べ替え) だけで RSS が 5 GB → 11 GB に増えていた)
+        if order_busy(a.compute_nnz() + a.nrows() + a.ncols()) {
+            g5cancel_note("kkt (an abandoned ordering is still running)");
+            return None;
+        }
         if env_str!("ENOMOTO_IPM_AUGMENTED").is_none() {
             if let Some(nk) = NormalKkt::new(a) {
                 // `ENOMOTO_IPM_KKT_AUG_RATIO=r` (既定 4、2026-11-22 から。`=0` で比べない。analysis/rootlp_ipm_fail_20261105.md・analysis/shelved_20261122): 正規方程式の分解の演算量が
