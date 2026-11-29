@@ -18,3 +18,12 @@ import os as _os
 if _os.environ.get("NW_SUMM") == "nc":
     P1 = {1: ("tpnc", CFGS["tpnc_t1"], True, False, "nodewarm_20261129"), 2: ("hftpnc", CFGS["hftpnc_t1"], True, False, "nodewarm_20261129")}
 PLAN = ["def_t1", "rm_t1", "def_t4", "rm_t4"]
+# Fnaw (主単体法 `ENOMOTO_MIP_PRIMAL_DEL=1`、analysis/primal_20261129) と合わせた 4 つの並べ (新しい既定 = RESTORE_MAP=b + HL2_D2=r の上):
+# {既定, 既定 + pd, RESTORE_MAP=0, RESTORE_MAP=0 + pd}。P の 13 問 (pdef_summary.txt) は 1T・60 秒 (shards_F_P.json)、
+# 30n20b8 は既定と heurfp + tp で 600 秒 (shards_F_L.json。hftp_t1 は res_L_nc.jsonl の回を使う)。
+PD = {"ENOMOTO_MIP_PRIMAL_DEL": "1"}
+R0 = {"ENOMOTO_MIP_RESTORE_MAP": "0"}
+CFGS.update({"pd_t1": dict(PD), "r0_t1": dict(R0), "r0pd_t1": {**R0, **PD},
+             "hftppd_t1": {**HFTP, **PD}, "hftpr0_t1": {**HFTP, **R0}, "hftpr0pd_t1": {**HFTP, **R0, **PD}})
+if _os.environ.get("NW_SUMM") == "f":
+    P1 = {1: ("pd", CFGS["pd_t1"], True, False, ""), 2: ("r0", CFGS["r0_t1"], True, False, ""), 3: ("r0pd", CFGS["r0pd_t1"], True, False, "")}
