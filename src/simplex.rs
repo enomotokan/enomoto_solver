@@ -149,6 +149,8 @@ mod crossover;
 mod race;
 mod sifting;
 mod dualize;
+/// 主単体法 (試作 `ENOMOTO_LP_PRIMAL`)
+mod primal;
 /// 分枝限定法から二段解法を使うためのラッパー (前処理なしの標準形を保持し、warm start で解く)。
 pub(crate) mod mip_lp;
 /// 試作 `ENOMOTO_LP_FOLD`・`ENOMOTO_MIP_FOLD`: 色の細分化による次元削減 (DRCR・R-DRCR)。
@@ -2667,6 +2669,15 @@ fn solve_one_engine(std: &StdForm, opts: &crate::types::LpOptions) -> SimplexRes
 /// 1 つの組を傾き・切片二段解法で解く (双対化・篩い分け・本体の順に試す。分割は呼び出し側 ([`solve_presolved`]) で
 /// 済んでいるので、ここでは分けない)。諦めたら `NotSolved`。
 pub(super) fn solve_simplex_block(std: &StdForm, opts: &crate::types::LpOptions) -> SimplexResult {
+    // 試作 `ENOMOTO_LP_PRIMAL` (analysis/primal_20261129): 主単体法で解く。結論を確かめられなければ下の双対単体法で解く
+    if primal::primal_on() {
+        if let Some(r) = primal::solve(std) {
+            return r;
+        }
+        if env_str!("ENOMOTO_DEBUG_PRIMAL").is_some() {
+            eprintln!("PRIMAL: fallback to the dual simplex");
+        }
+    }
     dualize::solve(std, opts)
         .or_else(|| sifting::solve(std, opts))
         .or_else(|| slope_intercept_dual::solve_slope_intercept_dual(std, opts))
