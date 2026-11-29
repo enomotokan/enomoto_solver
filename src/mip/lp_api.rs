@@ -79,6 +79,10 @@ pub trait MipLp: Clone + Send {
     fn basis_start_info(&self, _col: &[VarStatus]) -> Option<(usize, f64)> {
         None
     }
+    /// 同: 渡した基底を今の境界で置いたときの出発の点の性質 ([`TwoStageLp::basis_start_info_of`])。LP の状態は変えない。
+    fn basis_start_info_of(&self, _b: &Basis) -> Option<(usize, f64)> {
+        None
+    }
     /// 試作 `ENOMOTO_MIP_ROOTLP3`: 次の求解が warm start する基底 (行の数の大きさ) を持つか。対応しない実装は偽。
     fn has_warm_basis(&self) -> bool {
         false
@@ -262,6 +266,9 @@ forward_impl!(
     },
     fn basis_start_info(&self, col: &[VarStatus]) -> Option<(usize, f64)> {
         TwoStageLp::basis_start_info(self, col)
+    },
+    fn basis_start_info_of(&self, b: &Basis) -> Option<(usize, f64)> {
+        TwoStageLp::basis_start_info_of(self, b)
     },
     fn has_warm_basis(&self) -> bool {
         TwoStageLp::has_warm_basis(self)
