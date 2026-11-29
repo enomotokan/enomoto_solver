@@ -13,7 +13,7 @@ D = Path(__file__).resolve().parent
 A = "--a" in sys.argv
 IP = "--ipm" in sys.argv
 R = {}
-for f in glob.glob(str(D / ("res_ipm_s*.jsonl" if IP else "res_drwa_s*.jsonl" if A else "res_drw_s*.jsonl"))):
+for f in glob.glob(str(D / ("res_ipm2_s*.jsonl" if IP else "res_drwa_s*.jsonl" if A else "res_drw_s*.jsonl"))):
     for l in open(f):
         if l.strip():
             r = json.loads(l); R[(r["problem"], r["cfg"], r["threads"], r["tl"])] = r
