@@ -1,5 +1,5 @@
 #!/bin/sh
-# 30n20b8 で止まる回の診断 (README 11 節): sh stall.sh 設定 種... (設定は def・tp・heurfp・heurfptp・tpnr = tp で木の中の再スタートなし)。
+# 30n20b8 で止まる回の診断 (README 11 節): sh stall.sh 設定 種... (設定は def・tp・heurfp・heurfptp・tpnr = tp で木の中の再スタートなし、defg・tpg = TREEEFF の g つき)。
 # 1 スレッド・600 秒・ENOMOTO_MIP_LOG=1 で回し、logs/stall_設定_s種.log.gz に残す (あれば飛ばす、途中から再開できる)。
 cd "$(dirname "$0")"
 R=$(cd ../.. && pwd)
@@ -10,6 +10,8 @@ case $cfg in
   heurfp) E="ENOMOTO_MIP_HEUR_ADAPT=1mkr ENOMOTO_MIP_FP_STAGE3_LS=a";;
   heurfptp) E="ENOMOTO_MIP_HEUR_ADAPT=1mkr ENOMOTO_MIP_FP_STAGE3_LS=a ENOMOTO_MIP_T1PRIMAL=1";;
   tpnr) E="ENOMOTO_MIP_T1PRIMAL=1 ENOMOTO_MIP_TREE_RESTART=0";;
+  defg) E="ENOMOTO_MIP_TREEEFF=rpshg";;
+  tpg) E="ENOMOTO_MIP_T1PRIMAL=1 ENOMOTO_MIP_TREEEFF=rpshg";;
   *) echo "設定 $cfg がない"; exit 1;;
 esac
 for s in "$@"; do
