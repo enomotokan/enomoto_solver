@@ -492,3 +492,14 @@ bnatt400 で 1 割強。HiGHS (7.6) との差はまだ 2 倍あり、残りは `
   - 大きい LP の全体では、すでに当方のほうが速い (Kennington 0.63 倍、Mittelmann 0.67 倍)。
   - 残る差は、小さい LP での単体法の外の決まった手間 (Netlib の全体 1.1 倍) と、HiGHS だけが解く cont1・rmine15 (単体法では反復が長い)。
   - BTRAN の内側の定数を詰めても、LP 全体にはほとんど出ない。
+
+### 10.8 `BTRAN_OUT` の既定化 (2026-11-28、利用者の承認)
+
+- 利用者の判断で `ENOMOTO_LU_BTRAN_OUT` を既定オンにした (`env_def!`)。`=0` か `off` で前の形に戻る。
+  - 10.7 の判断は「害はないが効果が測れない」だった。方針「中立なら入れる」で採った。
+- 確かめ (記録は `fuzz_btranout_default.out`):
+  - check_default は既定でも `=0` でも全部一致。ビット一致なので基準は変わらない。
+  - cargo test はオン・オフとも 428 通過。
+  - MIP の fuzz 7 本は誤答 0。
+  - LP の fuzz 2000 問 (simplex・auto) は不一致 0。
+- 以後、`lpbench.py` の `def` は `BTRAN_OUT` 込みになる。前の既定と比べるには `ENOMOTO_LU_BTRAN_OUT=0` を渡す。

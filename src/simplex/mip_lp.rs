@@ -378,6 +378,8 @@ pub struct InteriorPoint {
     /// (0 以下) と構造列の被約費用 `-A^T y`。実行可能などの点でも `Σ_j d_j (x_j - 境界) = -L` なので、`d_j > 0` の列は
     /// `x_j - 下限 <= -L / d_j` (`d_j < 0` なら上限の側) を満たす (費用 0・上界 0 の被約費用の固定)
     pub acdual: Option<(f64, Vec<f64>)>,
+    /// 試作 `ENOMOTO_MIP_POLISH_IPM` (src/mip/mod.rs `polish_ipm`): 費用つきの点の双対 (標準形の行、近似。符号は内点法の向きのまま)
+    pub y: Option<Vec<f64>>,
 }
 
 /// 状態の保存 (強分岐用)。
@@ -1471,7 +1473,8 @@ impl TwoStageLp {
                 (a, b) => a.or(b),
             }
         });
-        Some(InteriorPoint { x, vertex, lag, acdual })
+        let y = r.y.clone();
+        Some(InteriorPoint { x, vertex, lag, acdual, y })
     }
 
     /// 基底を標準形の列番号 (長さ m) で直接与える (特異なら修復する)。`x` を渡すと、次の求解の非基底列の

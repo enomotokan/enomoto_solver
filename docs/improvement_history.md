@@ -11719,3 +11719,49 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
 - check_default は 6 問とも一致 (道筋が変わらない) ので、`ref_default.json` は取り直していない。
 - 確かめ (新しい既定): fuzz 7 本 (`analysis/nrashare_20261126/fuzz.sh`) 誤答 0、cargo test 428 通過、fuzz_domcol (種 0〜5999) は既知の種 2880
   (HiGHS 1.15.1 の前処理の誤り) だけ。
+
+## 2026-11-28: BTRAN の全走査経路の O(m) の走査を分岐の少ない形にする ENOMOTO_LU_BTRAN_OUT を既定に (利用者の承認)
+
+- 変更 (`src/simplex/lu.rs` の `btran_out_fast`、`env_def!`): `ENOMOTO_LU_BTRAN_OUT=0` (か `off`) で従来の形に戻る。
+  - BTRAN の全走査の経路で、出力の並べ替えと非ゼロの記録 (`permute_btran_out_capture`) を分岐なしで作業領域 (`StepCapture::buf`) に書き、最後に上限と比べる。
+  - `L^T` 段の前の非ゼロの数え上げを 256 個ずつの和にする。
+  - 結果・判定はビット一致。新しい閾値はない。
+- 根拠 (analysis/lpiter_20261127 9・10 節):
+  - bnatt400 の根の LP で、BTRAN が 17.2 → 15.2 µs/反復。callgrind では、全走査の経路の 1 行あたり 22.8 命令だった部分。
+  - LP の物差し (単体法・1 スレッド・3 回の中央値) では、`rtib` との組み合わせで Kennington が 0.93 倍。
+    既定との組み合わせでは、Netlib・Kennington・Mittelmann とも雑音 (±4%) の範囲。
+  - 得は全走査の経路の多い LP に限られるが、害はない (方針「中立なら入れる」)。
+- 確かめ:
+  - check_default は既定 (オン) でも `=0` でも全部一致し、基準は変わらない。
+  - cargo test はオン・オフとも 428 通過。
+  - fuzz 7 本 (fuzz_tiny 400×2・fuzz_highs 300・fuzz_objint 1000×2・fuzz_slack 1000×2) は誤答 0。
+  - LP の fuzz (`scripts/lp_fuzz_vs_highs.py 2000`、simplex・auto) は不一致 0。
+  - 記録は `analysis/lpiter_20261127/fuzz_btranout_default.out` と `fuzz_rtibou.out` (全部入り)。
+
+## 2026-11-29: 最後の研磨を前処理つきにし、時間切れでは期限を渡し、裏の研磨を既定に (`ENOMOTO_MIP_POLISH_PRESOLVE=1`・`ENOMOTO_MIP_OVERRUN240=p`・`ENOMOTO_MIP_POLISH_BG=i`、利用者の承認)
+
+- 変更 (`env_def!`。どれも `=0`・`off` で前の形に戻る):
+  - `POLISH_PRESOLVE=1` (src/mip/mod.rs の `polish_presolve_mode`・`polish_presolved`):
+    - 最適で終わらないとき (時間切れなど) の最後の研磨 (整数を固定した LP) を、LP の前処理 + 単体法で先に解く。期限は渡さない。
+    - 解けなければ、温めた単体法へ回す。
+    - この経路は双対値を返さないので、許容の漏れの上界 W は 0。最適の判定には関わらない場面だけで使う。
+  - `OVERRUN240=p` (src/mip/solver.rs の `overrun240`): 求解の期限を過ぎてから返すとき、温めた研磨にだけ求解の期限を渡す。前処理つきの研磨には渡さない。
+  - `POLISH_BG=i` (src/mip/solver.rs の `PolishBg`):
+    - 2 スレッド以上の木で、暫定解が良くなるたびに研磨の頼みを置き、ノードを待っている従のスレッドが裏で研磨する。
+    - 返すとき、返す解の研磨が済んでいれば、その結果を使い、最後の研磨を飛ばす。
+    - 木の判断には使わない。1 スレッドは通らない。
+  - 既定オフのまま残すもの: `POLISH_PRESOLVE=d`・`r`、`POLISH_BG=w`・`a`。
+- 理由 (analysis/overrun240_20261127):
+  - combo3 の 600 秒の回で上限を越えていた主な原因は、最後の研磨を期限なしに温めた単体法で解いていたこと。
+    - 温めた基底は、整数の基底を外しカットの行を落とすと、ほぼ効かない。
+    - cuanza は 41 秒、neos-873061 は 23 秒、thor50dday は 17 秒越え、kasavu は終わらなかった。
+  - 前処理つきにすると、縮む型 (kasavu・cuanza・neos-873061・thor50dday) の研磨は 0.1〜2.2 秒。上限 + 0.2〜4 秒で、研磨した値を返す (8・10 節)。
+  - 前処理で縮まない型 (dano3_5・snp) は、2 スレッド以上で裏の研磨の結果を使えた回だけ、越えが 0〜1 秒になる (9〜11 節)。
+  - δ・r・w・a は、A + i より良くならなかった (10・11 節)。
+- P (`POLISH_BG=i`、9.4 節、58 問 × 種 1〜3、60 秒):
+  - 2 スレッド: 1.018 [0.983, 1.055]、解けた 132 → 135。10teams の遅れは揺れ (種 1〜8 で、既定 18.3 秒・i 16.8 秒)。
+  - 4 スレッド: 0.992 [0.972, 1.012]、解けた 141 → 141、害なし。
+- 確かめ (新しい既定、先端 227c1e24e 以降):
+  - check_default は 6 問とも一致。最適で終わる回と 1 スレッドの木の道筋は変わらないので、`ref_default.json` は取り直していない。
+  - fuzz 7 本 (`analysis/paridle_20261126/fuzz.sh`、1・2・4 スレッド) は誤答 0・not_solved 0。cargo test は 428 通過。
+- 残る穴: 1 スレッドの dano3_5・snp (14〜30 秒越え)。研磨を内点法の点で止める試作 (`POLISH_IPM`、13 節) で扱う。
