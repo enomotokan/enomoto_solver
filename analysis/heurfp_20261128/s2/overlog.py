@@ -6,7 +6,9 @@ python overlog.py run --rev → 手伝い用: 対象を後ろから回して ove
 - 回し直す回: 求解の外だけで越えた回 (result.time − 600 ≤ 1、square41・square47 = 問題の読み込み、overrun240 2 節) は回し直さない。
   同じ (問題, スレッド) で def と heurfp の両方が越えた組は heurfp だけを回し直す (越えの中身を見るため。設定の比べは 240 問の結果で見る)。
 - 回し直しは同じ設定 (cfg.py)・同じ種・上限 600 秒・同じビルド (bb9540475)。ログは解き方を変えない。標準エラーは経過秒つきで logs/ (コミットしない)。
-- 分け方: 越えた分 = (木の締めくくり `finish start` の時刻 − 600) + 最後の研磨 (`ROOTPAR_PH f: final polish X s`) + 残り。いちばん大きい部分で
+- 分け方: 越えた分 = (木の締めくくり `finish start` の時刻 − 期限) + 最後の研磨 (`ROOTPAR_PH f: final polish X s`) + 残り。
+  時刻はログの実時間の刻みで数える (`finish start (X s)` の X は求解の中の時計で、根の作り直しなどで求解の時計とずれる回がある:
+  neos-2075418-temuka では X 576.9 秒だが実際は期限の後)。期限の刻み = `solve returned … after Y s` の行の刻み − (Y − 600)。いちばん大きい部分で
   「研磨」「締めくくりまで」「その他」に分ける (新しい閾値はない)。止めた回は `finish start` の後に研磨の行が出なければ「研磨 (終わらない)」。"""
 import glob, gzip, json, os, re, subprocess, sys, threading, time
 from pathlib import Path
@@ -67,8 +69,10 @@ def run_one(p, cfg, seed, tl):
     fin = next((float(m.group(1)) for _, l in lines if (m := re.search(r"MIP: finish start \S+ \(([\d.]+)s\)", l))), None)
     pol = next((float(m.group(1)) for _, l in lines if (m := re.search(r"ROOTPAR_PH f: final polish ([\d.]+)s", l))), None)
     t_fin_wall = next((t for t, l in lines if "MIP: finish start" in l), None)
+    ret = next(((t, float(m.group(1))) for t, l in lines if (m := re.search(r"MIP: solve returned \S+ after ([\d.]+)s", l))), None)
+    t_dead_wall = ret[0] - (ret[1] - tl) if ret else None
     return {"problem": p, "cfg": cfg, "seed": seed, "tl": tl, "result": res, "wall": round(wall, 1), "finish_start": fin, "finish_start_wall": t_fin_wall,
-            "final_polish": pol, "killed": killed}
+            "final_polish": pol, "killed": killed, "deadline_wall": t_dead_wall}
 
 
 def classify(r):
@@ -78,7 +82,11 @@ def classify(r):
     over = t - tl
     if over <= 1:
         return "越えない"
-    a = max(0.0, (r["finish_start"] or t) - tl); b = r["final_polish"] or 0.0; c = max(0.0, over - a - b)
+    if r.get("deadline_wall") is not None and r.get("finish_start_wall") is not None:
+        a = max(0.0, r["finish_start_wall"] - r["deadline_wall"])
+    else:
+        a = max(0.0, (r["finish_start"] or t) - tl)
+    b = r["final_polish"] or 0.0; c = max(0.0, over - a - b)
     return max([("締めくくりまで", a), ("研磨", b), ("その他", c)], key=lambda x: x[1])[0]
 
 
@@ -91,6 +99,18 @@ if __name__ == "__main__":
         print(len(T), "回")
         R = rerun_targets(); print("回し直す:", len(R), "回")
         for (p, cfg, seed), r in R: print("  ", p, cfg)
+    elif mode == "reparse":
+        # 前の形の行 (deadline_wall なし) に、logs/ のログから期限の刻みを足し直す (自分の台のログがある行だけ)
+        for F in (D / "overlog.jsonl", D / "overlog_rev.jsonl"):
+            if not F.exists(): continue
+            rows = [json.loads(l) for l in open(F)]
+            for r in rows:
+                lg = LG / f"{r['problem']}_{r['cfg']}.log.gz"
+                if r.get("deadline_wall") is None and lg.exists():
+                    L = [(float(a), b) for a, b in (x.rstrip("\n").split("\t", 1) for x in gzip.open(lg, "rt") if "\t" in x)]
+                    ret = next(((t, float(m.group(1))) for t, l in L if (m := re.search(r"MIP: solve returned \S+ after ([\d.]+)s", l))), None)
+                    r["deadline_wall"] = ret[0] - (ret[1] - r["tl"]) if ret else None
+            F.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows))
     elif mode == "run":
         done = {(r["problem"], r["cfg"], r["seed"]) for F in (D / "overlog.jsonl", D / "overlog_rev.jsonl") if F.exists() for r in map(json.loads, open(F))}
         RT = rerun_targets()

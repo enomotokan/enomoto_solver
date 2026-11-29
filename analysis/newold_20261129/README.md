@@ -72,3 +72,6 @@ cd /home/user/es_new && ES_PY_OLD=/home/user/venv_old/bin/python ES_PY_NEW=/home
 | 2 | J2UA | 11-29 07:52 | 全部一致 (mik 5065・markshare 255209) | cd10d12f7 の基準と全部一致 (mik 3703・markshare 272319) | es_old・es_new とも正しい |
 | 4 | FinV | 11-29 07:53 | 全部一致 (mik 5065・markshare 255209) | cd10d12f7 の基準と全部一致 (mik 3703・markshare 272319) | es_old・es_new とも正しい |
 | 5 | GtSC | 11-29 07:52 | 全部一致 (mik 5065・markshare 255209) | cd10d12f7 の基準と全部一致 (mik 3703・markshare 272319) | es_old は正しい |
+| 1 | FcsJ | 11-29 08:04 | 全部一致 (mik 5065・markshare 255209・exp 9) | cd10d12f7 の基準と全部一致 (mik 3703・markshare 272319・exp 5) | es_old・es_new とも正しい |
+| 6 | GcYE | 11-29 08:10 | 全部一致 (mik 5065・markshare 255209) | cd10d12f7 の基準と全部一致 (mik 3703・markshare 272319) | es_old は正しい |
+| 7 | HsTC | 11-29 08:16 | 全部一致 (mik 5065・markshare 255209) | cd10d12f7 の基準と全部一致 (mik 3703・markshare 272319) | es_old・es_new とも正しい |

@@ -1,0 +1,72 @@
+行 960、設定ごと {'heurfp_t4': 240, 'def_t4': 240, 'def_t1': 240, 'heurfp_t1': 240}、コミット {'f08aac9d67': 118, 'f08aac9d6': 483, '3fceb56b3': 187, '606d80376': 11, '0536847c2': 11, '4310bfa46': 13, '7e7b75ecc': 1, 'a1a5f104b': 13, '2a6bd59fd': 13, '5fdec1deb': 12, '68dc606e5': 11, '0052c50e6': 23, 'c082d2cd1': 13, 'b1f4a95ad': 51}
+crash・killed・取得失敗 10: [('rail02', 'heurfp_t4', 1, 'crash'), ('rail02', 'def_t4', 1, 'crash'), ('neos-3402454-bohle', 'heurfp_t4', 1, 'crash'), ('neos-3402454-bohle', 'def_t4', 1, 'crash'), ('neos-5114902-kasavu', 'heurfp_t4', 1, 'killed'), ('neos-5114902-kasavu', 'def_t4', 1, 'killed'), ('neos-3402454-bohle', 'def_t1', 1, 'killed'), ('neos-3402454-bohle', 'heurfp_t1', 1, 'killed'), ('neos-5114902-kasavu', 'def_t1', 1, 'killed'), ('neos-5114902-kasavu', 'heurfp_t1', 1, 'killed')]
+
+== 食い違い 0 件
+
+== 1 スレッド (heurfp_t1 / def_t1、1 より小さければ heurfp が速い)
+
+| 集合 | 組 | 比 | 95% 区間 | 解けた数 既定 → heurfp | 既定だけ | heurfp だけ | 1.25 倍超の遅れ (うち仕組み・未分類) | 0.8 倍未満 | 目安 |
+|---|---:|---:|---|---|---:|---:|---:|---:|---|
+| M 186 問 | 186 | 1.007 | [0.986, 1.028] | 77 → 76 | 2 | 1 | 7 (6) | 3 | 外れ (解けた数・遅れ) |
+| 240 問全部 | 240 | 1.006 | [0.990, 1.023] | 84 → 83 | 2 | 1 | 7 (6) | 3 | 外れ (解けた数・遅れ) |
+| 残りの 54 問 | 54 | 1.004 | [0.994, 1.013] | 7 → 7 | 0 | 0 | 0 (0) | 0 | 候補 |
+| 240 問全部、両方無効の組を除く | 238 | 1.006 | [0.990, 1.023] | 84 → 83 | 2 | 1 | 7 (6) | 3 | 外れ (解けた数・遅れ) |
+| M 186 問、両方無効の組を除く | 186 | 1.007 | [0.986, 1.028] | 77 → 76 | 2 | 1 | 7 (6) | 3 | 外れ (解けた数・遅れ) |
+
+両方とも記録が無効な組 2: neos-3402454-bohle (heurfp killed / 既定 killed); neos-5114902-kasavu (heurfp killed / 既定 killed)
+
+既定だけ解けた 2: ns1208400 (M) 2.14: heurfp time_limit 600.0s / 既定 optimal 274.7s [道筋] [原因: 組み合わせ (nra とほか、直し k でも消えない。comboharm 9 節)]; unitcal_7 (M) 1.29: heurfp time_limit 600.0s / 既定 optimal 462.5s
+heurfp だけ解けた 1: neos-933966 (M) 0.29: heurfp optimal 169.9s / 既定 time_limit 600.0s [道筋] [原因: 組み合わせ / 道筋 (部品の足し引きで単調でない。comboharm 9 節)]
+
+1.25 倍超の遅れ 7 問 (240 問全部、比の大きい順):
+   ns1208400 (M) 2.14: heurfp time_limit 600.0s / 既定 optimal 274.7s [道筋] [原因: 組み合わせ (nra とほか、直し k でも消えない。comboharm 9 節)]
+   neos-4722843-widden (M) 1.99: heurfp optimal 128.0s / 既定 optimal 59.4s
+   fastxgemm-n2r6s0t2 (M) 1.61: heurfp optimal 369.7s / 既定 optimal 225.5s
+   rocI-4-11 (M) 1.60: heurfp optimal 505.0s / 既定 optimal 312.8s
+   timtab1 (M) 1.52: heurfp optimal 67.6s / 既定 optimal 41.2s
+   neos-911970 (M) 1.36: heurfp optimal 20.3s / 既定 optimal 12.3s
+   unitcal_7 (M) 1.29: heurfp time_limit 600.0s / 既定 optimal 462.5s
+
+効いた (0.8 倍未満) 3 問 (240 問全部、比の小さい順):
+   neos-933966 (M) 0.29: heurfp optimal 169.9s / 既定 time_limit 600.0s [道筋] [原因: 組み合わせ / 道筋 (部品の足し引きで単調でない。comboharm 9 節)]
+   app1-1 (M) 0.56: heurfp optimal 9.2s / 既定 optimal 24.2s [仕組み] [原因: heur+tie の組み合わせ (tie で根の道筋が変わり、heur の RENS の robust FJ の Local-MIP が手間を 1/14 に数えて 36 秒回る。直し案 LMIP_SCORE_TICKS=1 で 69 → 37.5 秒。comboharm app1-1.md。数え違いは combo・HEUR_ADAPT の下でサブ MIP の robust FJ が回るときだけ当たり、既定の道にはほぼ当たらない: 既定 + LMIP_SCORE_TICKS は 15 問で変化なし、P 58 問 × 種 3 で 1.000 [0.997, 1.002]・解けた数 119 → 120・遅れ 0。analysis/lmipticks_20261125)]
+   neos-4738912-atrato (M) 0.71: heurfp optimal 164.1s / 既定 optimal 234.1s
+
+== 4 スレッド (heurfp_t4 / def_t4、1 より小さければ heurfp が速い)
+
+| 集合 | 組 | 比 | 95% 区間 | 解けた数 既定 → heurfp | 既定だけ | heurfp だけ | 1.25 倍超の遅れ (うち仕組み・未分類) | 0.8 倍未満 | 目安 |
+|---|---:|---:|---|---|---:|---:|---:|---:|---|
+| M 186 問 | 186 | 1.010 | [0.986, 1.034] | 104 → 102 | 2 | 0 | 10 (9) | 8 | 外れ (解けた数・遅れ) |
+| 240 問全部 | 240 | 1.009 | [0.990, 1.029] | 113 → 110 | 3 | 0 | 11 (10) | 9 | 外れ (解けた数・遅れ) |
+| 残りの 54 問 | 54 | 1.006 | [0.985, 1.028] | 9 → 8 | 1 | 0 | 1 (1) | 1 | 外れ (解けた数・遅れ) |
+| 240 問全部、両方無効の組を除く | 237 | 1.009 | [0.990, 1.029] | 113 → 110 | 3 | 0 | 11 (10) | 9 | 外れ (解けた数・遅れ) |
+| M 186 問、両方無効の組を除く | 186 | 1.010 | [0.986, 1.034] | 104 → 102 | 2 | 0 | 10 (9) | 8 | 外れ (解けた数・遅れ) |
+
+両方とも記録が無効な組 3: neos-3402454-bohle (heurfp crash / 既定 crash); neos-5114902-kasavu (heurfp killed / 既定 killed); rail02 (heurfp crash / 既定 crash)
+
+既定だけ解けた 3: glass4 (M) 1.25: heurfp time_limit 600.0s / 既定 optimal 477.4s; netdiversion (残り) 1.15: heurfp time_limit 600.0s / 既定 optimal 521.2s; supportcase26 (M) 1.07: heurfp time_limit 600.0s / 既定 optimal 557.7s
+heurfp だけ解けた 0: 
+
+1.25 倍超の遅れ 11 問 (240 問全部、比の大きい順):
+   neos-933966 (M) 3.22: heurfp optimal 513.2s / 既定 optimal 152.7s
+   gen-ip054 (M) 2.38: heurfp optimal 490.3s / 既定 optimal 200.6s [原因: 未切り分け (1 スレッドでは差が小さい。comboharm 9 節)]
+   fiball (M) 1.83: heurfp optimal 49.1s / 既定 optimal 22.3s
+   swath3 (M) 1.69: heurfp optimal 88.4s / 既定 optimal 48.1s [仕組み] [原因: heur (HEUR_ADAPT の FP の第 3 段がサブ MIP の中で満額の孫 MIP を出し、根の道筋が変わる。直し案 HEUR_ADAPT=1m で種 1・3 は既定並み、種 2 は f_t の道筋で残る。4 スレッドは未測。comboharm swath3.md)]
+   gmu-35-40 (M) 1.64: heurfp optimal 409.9s / 既定 optimal 246.6s [原因: はっきりしない (1 スレッドでは両方時間切れ。comboharm 5 節)]
+   pg5_34 (M) 1.56: heurfp optimal 189.9s / 既定 optimal 118.0s
+   neos-3402294-bobin (残り) 1.55: heurfp optimal 121.2s / 既定 optimal 74.9s
+   mas74 (M) 1.46: heurfp optimal 150.9s / 既定 optimal 99.9s
+   tr12-30 (M) 1.35: heurfp optimal 227.9s / 既定 optimal 166.4s
+   chromaticindex512-7 (M) 1.30: heurfp optimal 212.1s / 既定 optimal 160.6s [道筋] [原因: 再現しない (別の機械では combo が速い、経過時間に依る判定の揺れ。comboharm 4・7 節)]
+   glass4 (M) 1.25: heurfp time_limit 600.0s / 既定 optimal 477.4s
+
+効いた (0.8 倍未満) 9 問 (240 問全部、比の小さい順):
+   neos-1456979 (M) 0.54: heurfp optimal 90.5s / 既定 optimal 174.4s
+   neos-662469 (M) 0.63: heurfp optimal 243.5s / 既定 optimal 389.5s
+   tbfp-network (M) 0.67: heurfp optimal 335.6s / 既定 optimal 505.8s [原因: 未切り分け (1 スレッドでは差なし。comboharm 9 節)]
+   neos5 (M) 0.68: heurfp optimal 24.2s / 既定 optimal 39.9s
+   graphdraw-domain (M) 0.71: heurfp optimal 366.3s / 既定 optimal 520.0s [原因: はっきりしない (4 スレッドの道筋の揺れが大きい。cutu・enum・sbpb は抜くと既定並み、heur・nra は抜くと時間切れ。種 1〜3 とも combo が遅い向き。comboharm graphdraw-domain.md)]
+   neos-631710 (残り) 0.72: heurfp optimal 36.8s / 既定 optimal 55.3s [仕組み] [原因: nra (NODEROWS_ADAPT=t、木の中の再スタートの判定。直し k で解ける。comboharm 1 節、1 スレッドで確かめ)]
+   rococoC10-001000 (M) 0.74: heurfp optimal 79.3s / 既定 optimal 110.8s
+   pk1 (M) 0.77: heurfp optimal 11.7s / 既定 optimal 18.2s
+   ran14x18-disj-8 (M) 0.80: heurfp optimal 389.5s / 既定 optimal 491.8s
