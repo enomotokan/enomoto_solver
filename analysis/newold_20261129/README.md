@@ -149,7 +149,8 @@ cd /home/user/es_new && ES_PY_OLD=/home/user/venv_old/bin/python ES_PY_NEW=/home
   900 秒、新しい既定では cuanza 1.1 秒・buildingenergy は越えない・kasavu 3〜4 秒。残る研磨の越えで大きいのは snp 1T (15.7 秒) と dano3_5 (6.9 秒)。
   snp の 4T は POLISH_REUSE (ad4170bd3 の後に既定) が効く型 (再スタートの後で待つ従がいる回) で、今回は 0.2 秒だった。
 - **ns1644855 1T (FcsJ がログを見た)**: 根の LP (最初の LP、dual simplex) がソルバーの時計で 5.3 秒から 611.8 秒まで回り続け (100609 反復、根は
-  解けていない)、期限を 20.3 秒過ぎてから止まった (`OVERRUN3: dual simplex singular-basis bailout after the deadline`、`root LP stopped at the time
-  limit (611.78s, 20.28s past the deadline)`)。TICKS では LU が全体の約 1/3。**根の LP の反復の間の期限の確かめが 20 秒ほど届かない** (重い LU の
-  分解・更新の途中)。研磨とは別の直しの候補。締めくくりにさらに約 8 秒。
+  解けていない)、ソルバーの中の期限 (その時計で 591.5 秒 = 求解の 600 秒) を 20.3 秒過ぎてから止まった (`OVERRUN3: dual simplex singular-basis bailout
+  after the deadline`、`root LP stopped at the time limit (611.78s, 20.28s past the deadline)`)。TICKS では LU が全体の約 1/3。
+  **根の LP の反復の間の期限の確かめが 20 秒ほど届かない** (重い LU の分解・更新の途中)。600 秒を越えた 20.2 秒の内訳は、根の LP 約 11.8 秒 +
+  締めくくり約 8.4 秒 (FcsJ の訂正による)。研磨とは別の直しの候補。
 - temuka 4T・savsched1 4T は 1〜2 秒で、締めくくりの前の木・根の処理の遅れ (heurfp の temuka は根のカットのループの LP の解き直し)。
