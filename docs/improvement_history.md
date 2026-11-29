@@ -11859,3 +11859,16 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
 - 確かめ (新しい既定、先端 72f031ec7 の上):
   - check_default は 6 問とも一致 (mik-250-20-75-4 は 5065、markshare_4_0 は 255209)。`ref_default.json` は取り直していない。
   - fuzz 7 本 (`analysis/paridle_20261126/fuzz.sh`、1・2・4 スレッド) は誤答 0・not_solved 0。cargo test は 428 通過。
+
+## 2026-11-29: 主解発見の適応 (`ENOMOTO_MIP_HEUR_ADAPT=1mkr` + `ENOMOTO_MIP_FP_STAGE3_LS=a`) の既定化を見送る (利用者の判断)
+
+- 既定オフの試作のまま残す (analysis/heurfp_20261128)。
+- MIPLIB 240 問 × 1・4 スレッド、600 秒、種 1 (analysis/heurfp_20261128/s2、版 bb9540475、960 回、食い違い 0):
+  - 1T: 1.006 [0.990, 1.023]、解けた 84 → 83 (既定だけ ns1208400・unitcal_7、heurfp だけ neos-933966)。
+  - 4T: 1.009 [0.990, 1.029]、解けた 113 → 110 (既定だけ glass4・netdiversion・supportcase26)。
+- 見送りの理由:
+  - 比は中立だが、解けた数が 1T・4T とも減った。
+  - swath3 (4T 1.69 倍) は、HEUR_ADAPT の FP の第 3 段がサブ MIP の中で満額の孫 MIP を出す仕組みの害 (analysis/comboharm、c3 のときの切り分け)。
+- それまでの計測: P (58 問・60 秒・種 1〜3) で 1T 1.011・4T 1.004 (analysis/base1_20261128)、狙いの問題の 600 秒で 1T 0.888・解けた数 +3、
+  4T の遅れは種 1〜8 で揺れ (analysis/heurfp_20261128)。240 問では得が中立まで薄まった。
+- FP の第 3 段の局所探索だけを既定に足す形 (`FP_STAGE3=1` + `FP_STAGE3_LS=a`) は別に測る。
