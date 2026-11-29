@@ -11868,7 +11868,7 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
   - 4T: 1.009 [0.990, 1.029]、解けた 113 → 110 (既定だけ glass4・netdiversion・supportcase26)。
 - 見送りの理由:
   - 比は中立だが、解けた数が 1T・4T とも減った。
-  - swath3 (4T 1.69 倍) は、HEUR_ADAPT の FP の第 3 段がサブ MIP の中で満額の孫 MIP を出す仕組みの害 (analysis/comboharm、c3 のときの切り分け)。
+  - swath3 (4T 1.69 倍) は、HEUR_ADAPT の FP の第 3 段がサブ MIP の中で満額の孫 MIP を出す仕組みの害 (analysis/comboharm_20261124/swath3.md)。
 - それまでの計測: P (58 問・60 秒・種 1〜3) で 1T 1.011・4T 1.004 (analysis/base1_20261128)、狙いの問題の 600 秒で 1T 0.888・解けた数 +3、
   4T の遅れは種 1〜8 で揺れ (analysis/heurfp_20261128)。240 問では得が中立まで薄まった。
 - FP の第 3 段の局所探索だけを既定に足す形 (`FP_STAGE3=1` + `FP_STAGE3_LS=a`) は別に測る。
