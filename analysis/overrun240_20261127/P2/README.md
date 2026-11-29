@@ -4,7 +4,7 @@
 - 見るもの: 木の探索と返す値に害が出ないか。比べる相手は、同じスレッドの数の新しい既定 (14 節)。
 - 大きさ: P = MIPLIB の 58 問 × 種 1〜3 × {既定, I} × {1, 2, 4 スレッド}、60 秒。計 1044 回。
 - 分担 (shards.json、`plan.py 4`): 4 分担で、各 261 回。見積りは各 2.3 時間。
-- 版: 60954847f。
+- 版: 842706adb (POLISH_IPM の直しの d4c71591b で消えた TREEEFF の g・QPOP を FMjE が戻した版)。
 
 ## 回し方 (分担 K)
 
@@ -15,7 +15,7 @@ cd /home/user/enomoto_solver
 git fetch origin ccr-1beed81b-ex0uhq
 git worktree add --detach /home/user/es_ipmp FETCH_HEAD
 cd /home/user/es_ipmp
-git diff --stat 60954847f HEAD -- src python Cargo.toml Cargo.lock pyproject.toml   # 空なら次へ。空でなければ: git checkout 60954847f -- src python Cargo.toml Cargo.lock pyproject.toml
+git diff --stat 842706adb HEAD -- src python Cargo.toml Cargo.lock pyproject.toml   # 空なら次へ。空でなければ: git checkout 842706adb -- src python Cargo.toml Cargo.lock pyproject.toml
 ln -s /home/user/enomoto_solver/.miplib_cache .miplib_cache
 pip install -e .
 python -c "import highspy" || pip install highspy==1.15.1
