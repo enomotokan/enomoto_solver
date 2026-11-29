@@ -1098,8 +1098,8 @@ pub(super) fn polish_race(p: &MipProblem, x: &mut Vec<f64>, z: f64, basis: &lp::
 
 /// 試作 `ENOMOTO_MIP_POLISH_IPM` (analysis/overrun240_20261127 の 13 節、利用者の承認 2026-11-28、既定では使わない): 最後の研磨の LP を、
 /// クロスオーバーなしの内点法で解く ([`polish_ipm`])。研磨では基底は要らず、解だけが要るため。値の文字で部品を選ぶ。
-/// `i` = 最適で終わらないとき (`POLISH_PRESOLVE=1` と同じ場面) に、1 スレッドでは内点法を先に解き、解けなければ今の研磨へ。
-/// 2 スレッド以上では、内点法 (別のスレッド) と今の研磨 (前処理つき → 温めた研磨) を同時に解き、先に採れたほうを使う
+/// `i` = 最適で終わらないとき (`POLISH_PRESOLVE=1` と同じ場面) に、前処理つきの単体法を反復の上限 [`polish_iter_cap`] つきで解き、
+/// 上限に当たったら内点法だけ ([`polish_ipm`]) に切り替え、採れなければ温めた研磨で仕上げる ([`polish_presolved_capped`])。スレッドの数によらない
 pub(super) fn polish_ipm_on() -> bool {
     static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *V.get_or_init(|| env_str!("ENOMOTO_MIP_POLISH_IPM").is_some_and(|v| v.contains('i')))
@@ -1191,12 +1191,7 @@ thread_local! {
 /// 戻り値は (結果, 内点法で採ったときの W、診断の文字列)
 pub(super) fn polish_presolved_capped(p: &MipProblem, x: &mut Vec<f64>, z: f64, deadline: Option<std::time::Instant>) -> (WarmPolish, Option<(f64, f64)>, String) {
     let t = std::time::Instant::now();
-    let cap = polish_iter_cap(p.m, p.n) as usize;
-    PRESOLVED_CAP.with(|c| c.set(Some(cap)));
-    PRESOLVED_CAP_HIT.with(|c| c.set(false));
-    let r = polish_presolved(p, x, z, deadline);
-    PRESOLVED_CAP.with(|c| c.set(None));
-    let hit = PRESOLVED_CAP_HIT.with(|c| c.replace(false));
+    let (r, hit, cap) = polish_presolved_cap(p, x, z, deadline);
     if !hit || matches!(r, WarmPolish::Replaced(_) | WarmPolish::Kept) {
         return (r, None, format!("presolved simplex within the cap {cap}: {:.3}s", t.elapsed().as_secs_f64()));
     }
@@ -1204,6 +1199,17 @@ pub(super) fn polish_presolved_capped(p: &MipProblem, x: &mut Vec<f64>, z: f64, 
     let (ri, w, info) = polish_ipm(p, x, z, deadline, None);
     let ok = matches!(ri, WarmPolish::Replaced(_) | WarmPolish::Kept);
     (ri, ok.then_some(w), format!("presolved simplex hit the cap {cap} at {t1:.3}s, then {info}"))
+}
+
+/// 前処理つきの研磨 ([`polish_presolved`]) を、反復の上限 [`polish_iter_cap`] つきで解く。戻り値は (結果, 上限に当たったか, 上限)
+pub(super) fn polish_presolved_cap(p: &MipProblem, x: &mut Vec<f64>, z: f64, deadline: Option<std::time::Instant>) -> (WarmPolish, bool, usize) {
+    let cap = polish_iter_cap(p.m, p.n) as usize;
+    PRESOLVED_CAP.with(|c| c.set(Some(cap)));
+    PRESOLVED_CAP_HIT.with(|c| c.set(false));
+    let r = polish_presolved(p, x, z, deadline);
+    PRESOLVED_CAP.with(|c| c.set(None));
+    let hit = PRESOLVED_CAP_HIT.with(|c| c.replace(false));
+    (r, hit, cap)
 }
 
 /// [`polish_presolved`] の本体。`gate` なら、前処理の後の LP が研磨の LP より小さくないとき解かずに `NotSolved` を返す (`POLISH_PRESOLVE=d`)
