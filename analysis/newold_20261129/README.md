@@ -87,3 +87,4 @@ cd /home/user/es_new && ES_PY_OLD=/home/user/venv_old/bin/python ES_PY_NEW=/home
 
 - 2026-11-29 20:15 UTC: 分担 5 (GtSC) が終わったので、分担 6 (GcYE、58/122 回) の終わりの 24 組を GtSC に渡す (`{"6": 24}`)。
   組の数は、残り (64 回) の見積りの時間が持ち主と手伝いで半分ずつになる数。GcYE は次に回し直す前に takeover.json を取り込む。
+- 2026-11-29 20:50 UTC: 分担 3 (HwBw) が終わったので、分担 7 (HsTC、72/120 回) の終わりの 20 組を HwBw に渡す (`{"7": 20}`、残りの見積りの半分)。
