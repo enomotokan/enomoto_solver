@@ -920,6 +920,9 @@ pub(super) struct Solver<'a, L: MipLp> {
     /// 前に数え直したときの (全体のノード数, 刈った木の重み, 打ち切り値, 全体の下界)、[`Self::maybe_restart`] で固定の数の閾値を見ないか。
     tr_next: u64,
     tr_huge: u32,
+    /// `ENOMOTO_MIP_TREEEFF` の `g` (試作): 前回の再スタートの得から出した木の中の再スタートの判定の重み ([`Self::tree_restart_due`]。
+    /// None はまだ受け取っていない)
+    tr_gain_w: Option<f64>,
     /// 試作 `ENOMOTO_MIP_TC` の `g`: 次に開いたノードの共通の境界を見るノード数と、統計 [呼んだ, 締めた列, 伝播で締めた列, 矛盾で閉じた]
     tc_g_next: u64,
     /// 試作 `ENOMOTO_MIP_TC` の `l`: 次に大域の伝播をするノード数と、[呼んだ回数, 締めた整数列, 固定した整数列, 矛盾]
@@ -1203,6 +1206,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     nl2_acc: f64,
     /// 診断用 (`ENOMOTO_MIP_RESTORE_DIAG`): 直前に戻した基底の (保存後に足された行, 消えた行, 基底の数の不一致)
     restore_diag: (usize, usize, bool),
+    /// 診断 `ENOMOTO_MIP_RESTORE_DIAG`: 取り出したノードの基底の戻し方 (0 未設定・1 そのまま・2 行を合わせて置いた・3 合わずに今の基底のまま・4 そのほかで置かず・5 基底なし)
+    restore_why: u8,
     /// 診断用: 共有の待ち行列から受け取ったノードの基底の、基底変数の余り (受け取ったときに数える)
     pool_excess: i64,
     /// `ENOMOTO_MIP_TREE_POOL_BASIS` で受け取った基底を使わなかった回数
@@ -4000,12 +4005,21 @@ fn tree_restart_on() -> bool {
 ///   `p`・`l` と同じ) を持ち越す (HiGHS の `performRestart` は下界とカットプールを持ち越す)。
 /// - `s`: 木の中の再スタートの後の根では、カットのループを `ENOMOTO_T_MIP_TREEEFF_ROUNDS` (5) ラウンドまでにする (カットは行として持ち込む)。
 /// - `h`: 木の中の再スタートの後の根では、軽いヒューリスティクスだけを回す (暫定解があるとき)。
+/// - `g` (試作、既定では使わない。analysis/t1primal_20261126 11・12 節): 前回の再スタートの得 (新たな固定の数 k) を、2 回目以降の再スタートの
+///   閾値の数 e (`ENOMOTO_T_MIP_RESTART_FAC` × 分母) を期待の得として w = σ(ln((k + 1) / (e + 1))) にし、木の中の再スタートに要る
+///   「木が大きい」の連続の回数を 1 / w 倍にする (最初の求解は w = 1)。固定のない再スタートを繰り返さない (30n20b8 は T1PRIMAL の早い解で
+///   固定 0 本の再スタートが 2〜3 回起き、止まっていた)。
 /// 試作 `ENOMOTO_MIP_CONFCUT=文字` (既定では使わない、analysis/confcut_20261124/README.md): 衝突・双対証明のうち今の LP 解が破るものを
 /// 分離のカットの候補に入れる ([`Solver::confcut_rows`])。`1`・`c`: 衝突 (証明のプールの衝突の行と、リテラルのプールの 0-1 だけの衝突)。
 /// `p`: 衝突の行でない証明 (打ち切り値の証明・Farkas の証明など)。`n`: ノードの分離をしない取り出したノードでも、この候補だけで
 /// 1 ラウンド選んで加える ([`Solver::confcut_node_round`])
 pub(super) fn confcut_has(c: char) -> bool {
     env_str!("ENOMOTO_MIP_CONFCUT").is_some_and(|v| v.contains(c) || (c == 'c' && v.contains('1')))
+}
+
+thread_local! {
+    /// `ENOMOTO_MIP_TREEEFF` の `g`: 再スタートの後の solver に渡す、前回の再スタートの得の重み
+    static TR_GAIN: std::cell::Cell<Option<f64>> = const { std::cell::Cell::new(None) };
 }
 
 pub(super) fn treeeff(c: char) -> bool {
@@ -6621,6 +6635,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         tree_restart_check: false,
         tr_next: 0,
         tr_huge: 0,
+        tr_gain_w: None,
         tc_g_next: 0,
         tc_l_next: 0,
         lmboost_bg: None,
@@ -6772,6 +6787,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         nl2_stat: [(0, 0.0); 2],
         nl2_acc: 0.0,
         restore_diag: (0, 0, false),
+        restore_why: 0,
         pool_excess: 0,
         pool_basis_stats: 0,
         pool_fix_ptrs: std::collections::HashSet::new(),
@@ -15318,6 +15334,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         continue;
                     }
                     self.rowscope_sync(&n.scope);
+                    self.restore_why = 5;
                     if let Some(b) = &n.basis {
                         self.restore_node_basis(b, n.basis_epoch, n.dse.as_ref().map(|d| d.pairs(b)).as_deref(), &full_changes(&n), n.prot.as_deref().map(|v| v.as_slice()));
                         if ncl_has('s') {
@@ -15469,6 +15486,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         }
                         if ok {
                             self.rowscope_sync(&n.scope);
+                            self.restore_why = 5;
                             if let Some(b) = &n.basis {
                                 self.restore_node_basis(b, n.basis_epoch, n.dse.as_ref().map(|d| d.pairs(b)).as_deref(), &full_changes(&n), n.prot.as_deref().map(|v| v.as_slice()));
                                 if ncl_has('q') || (nra_on() && !ncl_on()) {
@@ -16345,6 +16363,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     // `ENOMOTO_MIP_HL2_D2` の `B`: 待ち行列から取って基底の復元を試みたノード (合わずに今の基底のまま解いたものも含む)
                     if std::mem::take(&mut self.d2b_tried_now) && k == 1 {
                         self.d2b_adapt_check(self.lp.total_iterations() - it0);
+                    }
+                    let why = std::mem::take(&mut self.restore_why);
+                    if why != 0 && env_str!("ENOMOTO_MIP_RESTORE_DIAG").is_some() {
+                        let (a, d, mm) = self.restore_diag;
+                        eprintln!("QPOP: node {} kind {} why {} added {a} deleted {d} mismatch {mm} rows {} iters {} secs {:.3}", self.nodes, k, why, self.lp.num_rows(), self.lp.total_iterations() - it0, t_lp.elapsed().as_secs_f64());
                     }
                     if std::mem::take(&mut self.restored_now) {
                         self.restore_stats.2 += self.lp.total_iterations() - it0;
@@ -22558,6 +22581,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         // `ENOMOTO_MIP_POOL_BASIS_FIX` (試作): 共有の待ち行列から受け取った基底なら、set_basis の前に非特異になるように直す
         let pool_fix = !self.pool_fix_ptrs.is_empty() && self.pool_fix_ptrs.remove(&(b as *const super::lp::Basis as usize));
+        self.restore_why = 4;
         if epoch == self.row_log.len() && b.row.len() == mr {
             self.restore_stats.0 += 1;
             if pool_fix {
@@ -22578,6 +22602,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 return;
             }
             self.restored_now = true;
+            self.restore_why = 1;
             crate::simplex::nb_diag::tag(match self.tp_kind { 0 => crate::simplex::nb_diag::TREE_SIBLING, 1 => crate::simplex::nb_diag::TREE_QUEUE, _ => crate::simplex::nb_diag::TREE_POOL });
             match &nb_skip {
                 Some(sk) => self.lp.set_basis_nb(b, sk),
@@ -22650,6 +22675,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             // 修復からの解き直しが重い。同じ扱いの試作 `ENOMOTO_MIP_FC_NODE_SEP2` は 2026-11-18 に削除)
             let fc2_keep = self.tree_sep && env_str!("ENOMOTO_MIP_TREE_SEP_REPAIR").is_none();
             if env_str!("ENOMOTO_MIP_RESTORE_KEEP_CURRENT").is_some() || (self.highs_cutmgmt() && !hcm_repair) || fc2_keep {
+                self.restore_why = 3;
                 return;
             }
         }
@@ -22660,6 +22686,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             // 直した基底を置いた後は下の既定と同じ (`ENOMOTO_MIP_POOL_DSE` なら渡された重みも当てはめる)
         }
         self.restored_now = true;
+        self.restore_why = 2;
         crate::simplex::nb_diag::tag(match self.tp_kind { 0 => crate::simplex::nb_diag::TREE_SIBLING, 1 => crate::simplex::nb_diag::TREE_QUEUE, _ => crate::simplex::nb_diag::TREE_POOL });
         match &nb_skip {
             Some(sk) => self.lp.set_basis_nb(&b2, sk),
@@ -28077,6 +28104,17 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if !self.params.submip {
             self.t1primal_carry();
         }
+        // `ENOMOTO_MIP_TREEEFF` の `g` (試作): この再スタートの得 (新たな固定の数) を、2 回目以降の再スタートの閾値の数
+        // ([`Self::maybe_restart`] と同じ `ENOMOTO_T_MIP_RESTART_FAC` × 分母) を期待の得として σ(ln(得 / 期待)) にし、後の solver に渡す
+        if !self.params.submip && treeeff('g') {
+            let e = rst_fac(tunable!("ENOMOTO_T_MIP_RESTART_FAC", 0.025, f64)) * self.restart_denom() as f64;
+            let ratio = (newly as f64 + 1.0) / (e + 1.0);
+            let w = ratio / (1.0 + ratio);
+            if self.params.verbose {
+                eprintln!("MIP: TREEEFF g: restart gain {newly} newly fixed, expected {e:.1}, weight {w:.4} for the next tree restart");
+            }
+            TR_GAIN.with(|c| c.set(Some(w)));
+        }
         // 暫定解を引き継ぐ (新しい問題は列が同じ)
         if env_str!("ENOMOTO_MIP_RESTART_NO_INCUMBENT").is_none() {
             // `ENOMOTO_MIP_RESTART_REF` (試作): 暫定解がなければ参照解を渡す (2 回目以降の再スタートでも参照解を失わない。
@@ -31262,6 +31300,14 @@ impl<'a, L: MipLp> Solver<'a, L> {
             self.tr_last = (done, q, ub, lb);
         }
         let need = (r * (10.0 + 0.0005 * done as f64) * 1.5f64.powi(self.params.restarts as i32)).round().max(1.0) as u32;
+        // `ENOMOTO_MIP_TREEEFF` の `g` (試作): 前回の再スタートの得の重み w (σ(ln(得 / 期待))、最初の求解は 1) で、要る連続の回数を 1 / w 倍にする
+        // (得のなかった再スタートを繰り返さない。判定の基準そのものは変えない)
+        let need = if treeeff('g') {
+            let w = *self.tr_gain_w.get_or_insert_with(|| if self.params.restarts > 0 { TR_GAIN.with(|c| c.take()).unwrap_or(1.0) } else { TR_GAIN.with(|c| c.set(None)); 1.0 });
+            (need as f64 / w.max(1e-9)).ceil().min(u32::MAX as f64) as u32
+        } else {
+            need
+        };
         let log = env_str!("ENOMOTO_MIP_TREE_RESTART_LOG").is_some() || env_str!("ENOMOTO_MIP_TREE1_RESTART_LOG").is_some();
         if log {
             eprintln!("TREER: t {:.1} nodes {done} q {q:.4} (last {q0:.4} at {n0}) est {est:.0} r {r:.3} gap_red {gap_red:.4} huge {} need {need} newly {newly}/{free0} w {:.4}/{:.4}/{:.4}", self.start.elapsed().as_secs_f64(), self.tr_huge, wparts[0], wparts[1], wparts[2]);
@@ -32046,6 +32092,75 @@ impl<'a, L: MipLp> Solver<'a, L> {
                             }
                         }
                     }
+                    // 試作 `ENOMOTO_MIP_POLISH_IPM` ([`super::polish_ipm`]、13 節): 最適で終わらないとき、研磨の LP を内点法だけでも解く。
+                    // 1 スレッドは内点法を先に (解けなければ下の今の研磨へ)、2 スレッド以上は内点法 (別のスレッド) と今の研磨 (前処理つき → 温めた研磨。
+                    // どちらもトークンを持つので温めた研磨は内点法 + クロスオーバーと同時実行しない) を同時に解き、先に採れたほうを使う
+                    let ipm_mode = super::polish_ipm_on() && !matches!(status, MipStatus::Optimal) && bg.is_none();
+                    let ipm_v = env_str!("ENOMOTO_MIP_POLISH_STATS").is_some_and(|v| v.contains('v'));
+                    let ipm_ok = |r: &super::WarmPolish| matches!(r, super::WarmPolish::Replaced(_) | super::WarmPolish::Kept);
+                    let mut ipm_first: Option<super::WarmPolish> = None;
+                    // 1 スレッド (利用者の案): 前処理つきの単体法を反復の上限つきで解き、上限に当たったら内点法だけへ。採れなければ下の温めた研磨で仕上げる
+                    if ipm_mode && self.params.threads <= 1 {
+                        let (ri, w, info) = super::polish_presolved_capped(&self.p, &mut x, z, dl_pre);
+                        if ipm_v {
+                            eprintln!("MIP: POLISH_IPM: {info}");
+                        }
+                        if ipm_ok(&ri) {
+                            if let Some(w) = w {
+                                super::POLISH_TOL_LEAK.with(|c| c.set(w));
+                            }
+                            ipm_first = Some(ri);
+                        } else {
+                            ipm_first = Some(super::polish_in_problem_warm(&self.p, &mut x, z, Some(&b), dl));
+                        }
+                    }
+                    let r = if let Some(ri) = ipm_first {
+                        ri
+                    } else if ipm_mode && self.params.threads > 1 {
+                        use std::sync::atomic::{AtomicBool, Ordering};
+                        let (tok_a, tok_i) = (std::sync::Arc::new(AtomicBool::new(false)), std::sync::Arc::new(AtomicBool::new(false)));
+                        let pp = &self.p;
+                        let x0 = x.clone();
+                        let t_race = Instant::now();
+                        let (ra, xi_win) = std::thread::scope(|sc| {
+                            let (ta, ti) = (tok_a.clone(), tok_i.clone());
+                            let h = sc.spawn(move || {
+                                let mut xi = x0;
+                                let (ri, w, info) = super::polish_ipm(pp, &mut xi, z, dl_pre, Some(ti));
+                                if matches!(ri, super::WarmPolish::Replaced(_) | super::WarmPolish::Kept) {
+                                    ta.store(true, Ordering::Relaxed);
+                                }
+                                (ri, w, info, xi)
+                            });
+                            let ra = crate::cancel::with_token(Some(tok_a.clone()), || {
+                                let pre = super::polish_presolve_mode().map(|_| super::polish_presolved(pp, &mut x, z, dl_pre));
+                                match pre {
+                                    Some(r @ (super::WarmPolish::Replaced(_) | super::WarmPolish::Kept)) => r,
+                                    _ => super::polish_in_problem_warm(pp, &mut x, z, Some(&b), dl),
+                                }
+                            });
+                            let a_ok = ipm_ok(&ra) && !tok_a.load(Ordering::Relaxed);
+                            if a_ok {
+                                tok_i.store(true, Ordering::Relaxed);
+                            }
+                            let (ri, w, info, xi) = h.join().expect("POLISH_IPM: ipm thread");
+                            if ipm_v {
+                                eprintln!("MIP: POLISH_IPM: race {} {:.3}s; {info}", if a_ok { "simplex won" } else if ipm_ok(&ri) { "ipm won" } else { "neither" }, t_race.elapsed().as_secs_f64());
+                            }
+                            if a_ok {
+                                (ra, None)
+                            } else if ipm_ok(&ri) {
+                                super::POLISH_TOL_LEAK.with(|c| c.set(w));
+                                (ri, Some(xi))
+                            } else {
+                                (ra, None)
+                            }
+                        });
+                        if let Some(xi) = xi_win {
+                            x = xi;
+                        }
+                        ra
+                    } else {
                     let pre = match bg {
                         Some((_, (out, secs))) => {
                             if env_str!("ENOMOTO_MIP_POLISH_STATS").is_some_and(|v| v.contains('v')) {
@@ -32069,9 +32184,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         }
                         None => super::polish_presolve_mode().filter(|&m| m == 'a' || !matches!(status, MipStatus::Optimal)).map(|_| super::polish_presolved(&self.p, &mut x, z, dl_pre)),
                     };
-                    let r = match pre {
+                    match pre {
                         Some(r @ (super::WarmPolish::Replaced(_) | super::WarmPolish::Kept)) => r,
                         _ => super::polish_in_problem_warm(&self.p, &mut x, z, Some(&b), dl),
+                    }
                     };
                     if let Some(k) = prev {
                         crate::simplex::mip_lp::set_cold_race_threads(k);
