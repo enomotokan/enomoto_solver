@@ -123,7 +123,11 @@ if __name__ == "__main__":
         last = {}
         for F in (D / "overlog.jsonl", D / "overlog_rev.jsonl"):
             if F.exists():
-                for r in map(json.loads, open(F)): last[(r["problem"], r["cfg"], r["seed"])] = r
+                for r in map(json.loads, open(F)):
+                    # 後の行を取る。ただし crash (台のメモリ不足の -9) の行は、crash でない行を上書きしない
+                    k = (r["problem"], r["cfg"], r["seed"])
+                    if r["result"].get("status") == "crash" and k in last and last[k]["result"].get("status") != "crash": continue
+                    last[k] = r
         R = [last[k] for k in sorted(last)]
         print("| 問題 | 設定 | 元の求解の秒 (wall) | 回し直しの求解の秒 (wall) | finish start | 最後の研磨 | 分類 |")
         print("|---|---|---:|---:|---:|---:|---|")
