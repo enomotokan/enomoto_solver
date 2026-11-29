@@ -129,6 +129,43 @@ fn metis_ordering(pat: &SymbolicSparseColMat<usize>) -> Option<(Vec<usize>, Vec<
 /// 0.818 倍 (nug08-3rd 425 → 160 秒、supportcase10 26 → 18 秒)、Netlib + Kennington 0.998 倍。以前 METIS で悪化した
 /// fome13 は、auto で 8 成分をまとめて 1 つの内点法で解いていたのが原因で、成分ごとに解けば悪化しない。
 fn symbolic_with_ordering(pat: &SymbolicSparseColMat<usize>, dbg: bool, limit: usize) -> Option<SymbolicCholesky<usize>> {
+    // `ENOMOTO_IPM_ORDER_DETACH` (既定オン、2026-11-29、`0` か `off` で前の形): 並べ替え (AMD・METIS) と記号分解は faer・METIS の中で
+    // 止めの合図を見ないので、パターンの非零が `ENOMOTO_T_CHOL_ORDER_DETACH_NNZ` (既定 200 万) 以上で、このスレッドに止めの合図
+    // (トークンか期限) があるときは、別スレッドで計算して 5 ms ごとに [`crate::cancel::is_cancelled`] を見ながら待つ。合図が立ったら結果を
+    // 待たずに `None` を返す (別スレッドは計算を終えてから結果を捨てる)。計算の中身・選び方は同じなので、結果は前の形と同じ。
+    // neos-3402454-bohle (288 万行) の 1 スレッドでは、根の interior rounding の拡大系 (288 万 + 2904 次) の AMD に 140 秒以上、続く METIS に
+    // 数百秒かかって 600 秒の上限で止まらず、900 秒で止められていた (analysis/hang_20261129)
+    let detach_nnz = tunable!("ENOMOTO_T_CHOL_ORDER_DETACH_NNZ", 2_000_000usize, usize);
+    let stoppable = crate::cancel::current().is_some() || crate::cancel::deadline().is_some();
+    if env_def!("ENOMOTO_IPM_ORDER_DETACH", "1").is_some() && detach_nnz > 0 && stoppable && !FORCE_SUPERNODAL.with(|c| c.get()) && pat.compute_nnz() >= detach_nnz {
+        if crate::cancel::is_cancelled() {
+            g5cancel_note("ordering");
+            return None;
+        }
+        // 同時に計算するか (下の `rayon::join`) は、呼んだスレッドの rayon のスレッド数で決める (別スレッドは rayon の外なので)
+        let par = rayon::current_num_threads() > 1;
+        let pat = pat.clone();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(symbolic_with_ordering_core(&pat, dbg, limit, par));
+        });
+        loop {
+            match rx.recv_timeout(std::time::Duration::from_millis(5)) {
+                Ok(r) => return r,
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                    if crate::cancel::is_cancelled() {
+                        g5cancel_note("ordering");
+                        return None;
+                    }
+                }
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return None,
+            }
+        }
+    }
+    symbolic_with_ordering_core(pat, dbg, limit, rayon::current_num_threads() > 1)
+}
+
+fn symbolic_with_ordering_core(pat: &SymbolicSparseColMat<usize>, dbg: bool, limit: usize, par: bool) -> Option<SymbolicCholesky<usize>> {
     let mode = tunable!("ENOMOTO_T_CHOL_ORDER", 2u8, u8);
     let min_n = tunable!("ENOMOTO_T_CHOL_ORDER_MIN_N", 1000usize, usize);
     let amd = || factorize_symbolic_cholesky::<usize>(pat.as_ref(), Side::Upper, SymmetricOrdering::Amd, chol_symbolic_params()).ok();
@@ -148,7 +185,7 @@ fn symbolic_with_ordering(pat: &SymbolicSparseColMat<usize>, dbg: bool, limit: u
     let par_nnz = tunable!("ENOMOTO_T_CHOL_ORDER_PAR_NNZ", crate::params::interior_point::CHOL_ORDER_PAR_NNZ, usize);
     let mut pre_nd: Option<(Option<SymbolicCholesky<usize>>, f64)> = None;
     // 2: まず AMD。演算量の見積もりが `ENOMOTO_T_CHOL_ORDER_MIN_FLOPS` 未満なら METIS は試さない (並べ替えの時間が割に合わない)。
-    let a = if mode == 2 && par_nnz > 0 && pat.compute_nnz() >= par_nnz && rayon::current_num_threads() > 1 {
+    let a = if mode == 2 && par_nnz > 0 && pat.compute_nnz() >= par_nnz && par {
         let (a, nd) = rayon::join(amd, metis_symbolic);
         pre_nd = Some(nd);
         a
