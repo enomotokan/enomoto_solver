@@ -36,7 +36,10 @@ git -C /home/user/es_new diff --stat ad4170bd3 HEAD -- src python Cargo.toml Car
 python3 -m venv /home/user/venv_new && /home/user/venv_new/bin/pip install maturin highspy==1.15.1 numpy
 (cd /home/user/es_new && /home/user/venv_new/bin/pip install -e .)
 ln -s /home/user/enomoto_solver/.miplib_cache /home/user/es_new/.miplib_cache
-# 確かめ: 新しい版は今の基準 (mik 5065、markshare 255209)、旧い版は 11-27 の基準と一致するか
+# 確かめ: 新しい版は今の基準 (mik 5065、markshare 255209)、旧い版は cd10d12f7 の中の基準と一致するか
+(cd /home/user/es_old && /home/user/venv_old/bin/python analysis/protoscreen_20261124/check_default.py)
+# どちらの enomoto_solver を読むか: venv_old → /home/user/es_old/python/…、venv_new → /home/user/es_new/python/…
+(cd /home/user/es_new && /home/user/venv_old/bin/python -c 'import enomoto_solver; print(enomoto_solver.__file__)')
 (cd /home/user/es_new && /home/user/venv_new/bin/python analysis/protoscreen_20261124/check_default.py)
 # 計測 (台本は新しい版の worktree のもの)
 cd /home/user/es_new && ES_PY_OLD=/home/user/venv_old/bin/python ES_PY_NEW=/home/user/venv_new/bin/python \
@@ -56,4 +59,5 @@ cd /home/user/es_new && ES_PY_OLD=/home/user/venv_old/bin/python ES_PY_NEW=/home
 - 旧い venv の python がどちらの enomoto_solver を読むかの確かめ (計測は新しい版の worktree で回すので):
   `cd /home/user/es_new && /home/user/venv_old/bin/python -c "import enomoto_solver; print(enomoto_solver.__file__)"` → /home/user/es_old/python/…、
   venv_new なら /home/user/es_new/python/…。台本 (scripts/run_miplib_benchmark.py) は scripts/ を sys.path に足すだけなので、作業の場所の python/ は読まない。
-- 割り当て (heurfp の 240 問を終えた人から順): 0 Eugj、1 FcsJ、ほかは空いた順に割り振る (下に足す)。分担の組み替えは heurfp と同じ takeover.json・--tail。
+- 割り当て (heurfp の 240 問を終えた人から順、親の許し): 0 Eugj、1 FcsJ、2 J2UA、3 HwBw、4 FinV、5 GtSC・6 GcYE (P3 の後)、7 HsTC (heurfp 分担 4 の tail の後)。
+  Ei45 (越えた回の回し直しの後)・JJTM (heurfp 分担 5 の後) は、遅れた分担の tail の手伝いに回す。分担の組み替えは heurfp と同じ takeover.json・--tail。
