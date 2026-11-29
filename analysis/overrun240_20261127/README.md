@@ -1114,3 +1114,11 @@ snp の 600 秒の 2T・4T は、越えが変わらなかった (def +17.3・+14
   - 再スタートの後の木で、待っている従がいない回 (snp 600 秒の 2T・4T)。
 - 害: P の 2T・4T で害なし (候補)。6 問でも害なし。
 - 誤答の確かめ: fuzz 7 本 (1・2・4 スレッド) は誤答 0・not_solved 0。cargo test は 428 通過。
+
+## 17. 既定にした (2026-11-29、利用者の判断): `POLISH_REUSE=b`
+
+- 変更: src/mip/mod.rs の `polish_reuse_on` を `env_def!("ENOMOTO_MIP_POLISH_REUSE", "b")` にした。`=0`・`off` で前の形に戻る。
+- 版: 先端 72f031ec7 を es_bg で取ってから変えた。
+- check_default: 6 問とも基準と一致 (mik-250-20-75-4 は 5065、markshare_4_0 は 255209)。基準は変わらない。
+- fuzz 7 本 (1・2・4 スレッド): 誤答 0、not_solved 0。cargo test: 428 通過。
+- 記録: docs/improvement_history.md の 2026-11-29 の項 (研磨を前の研磨の最適基底から温める)。
