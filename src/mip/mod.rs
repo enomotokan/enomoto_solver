@@ -1096,13 +1096,15 @@ pub(super) fn polish_race(p: &MipProblem, x: &mut Vec<f64>, z: f64, basis: &lp::
     r
 }
 
-/// 試作 `ENOMOTO_MIP_POLISH_IPM` (analysis/overrun240_20261127 の 13 節、利用者の承認 2026-11-28、既定では使わない): 最後の研磨の LP を、
+/// `ENOMOTO_MIP_POLISH_IPM` (analysis/overrun240_20261127 の 13 節、利用者の承認 2026-11-28。`i` を既定、下の記述): 最後の研磨の LP を、
 /// クロスオーバーなしの内点法で解く ([`polish_ipm`])。研磨では基底は要らず、解だけが要るため。値の文字で部品を選ぶ。
 /// `i` = 最適で終わらないとき (`POLISH_PRESOLVE=1` と同じ場面) に、前処理つきの単体法を反復の上限 [`polish_iter_cap`] つきで解き、
 /// 上限に当たったら内点法だけ ([`polish_ipm`]) に切り替え、採れなければ温めた研磨で仕上げる ([`polish_presolved_capped`])。スレッドの数によらない
+///
+/// **2026-11-29 に既定にした: 値 `i` (analysis/overrun240_20261127 の 13 節、利用者の承認)。`0`・`off` で使わない (前の形)。**
 pub(super) fn polish_ipm_on() -> bool {
     static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *V.get_or_init(|| env_str!("ENOMOTO_MIP_POLISH_IPM").is_some_and(|v| v.contains('i')))
+    *V.get_or_init(|| env_def!("ENOMOTO_MIP_POLISH_IPM", "i").is_some_and(|v| v.contains('i')))
 }
 
 /// 試作 `ENOMOTO_MIP_POLISH_IPM` ([`polish_ipm_on`]): 暫定解 `x` (目的値 `z`) の整数列を固定した `p` の LP を、内点法だけで解く (クロスオーバー・
@@ -1210,6 +1212,36 @@ pub(super) fn polish_presolved_cap(p: &MipProblem, x: &mut Vec<f64>, z: f64, dea
     PRESOLVED_CAP.with(|c| c.set(None));
     let hit = PRESOLVED_CAP_HIT.with(|c| c.replace(false));
     (r, hit, cap)
+}
+
+/// 試作 `ENOMOTO_MIP_POLISH_REUSE` (analysis/overrun240_20261127 の 16 節、利用者の承認 (B1) 2026-11-29、既定では使わない): 研磨の LP
+/// (整数を固定した `p`、元の問題の行だけ) を、前の研磨の最適基底から温めて解く。値の文字で部品を選ぶ。
+/// `b` = 裏の研磨 (`POLISH_BG`) と最後の研磨で使う ([`polish_warm_capped`]、src/mip/solver.rs の `PolishBg`)
+pub(super) fn polish_reuse_on() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| env_str!("ENOMOTO_MIP_POLISH_REUSE").is_some_and(|v| v.contains('b')))
+}
+
+thread_local! {
+    /// [`polish_warm_capped`]: 次の 1 回の温めた研磨の反復の上限、上限に当たったか、最適で終わったときの基底
+    static WARM_CAP: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
+    static WARM_HIT_CAP: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static WARM_OUT_BASIS: std::cell::RefCell<Option<lp::Basis>> = const { std::cell::RefCell::new(None) };
+}
+
+/// 試作 `ENOMOTO_MIP_POLISH_REUSE` ([`polish_reuse_on`]): 研磨の LP を、基底 `basis` (前の研磨の最適基底か、研磨を頼んだスレッドの LP の基底) から
+/// 温めて、既存の反復の上限 [`polish_iter_cap`] つきの単体法 1 本で解く。変わった整数の列は固定値が変わるだけ (基底に入っていれば外す、
+/// [`polish_in_problem_warm_ext`] と同じ)。基底は主実行不能になりうるが、双対単体法がそのまま解く。
+/// 戻り値は (結果, 最適で終わったときの基底 (次の研磨に取っておく), 上限に当たったか)。採り方は温めた研磨と同じ
+pub(super) fn polish_warm_capped(p: &MipProblem, x: &mut Vec<f64>, z: f64, basis: &lp::Basis, deadline: Option<std::time::Instant>) -> (WarmPolish, Option<lp::Basis>, bool) {
+    WARM_CAP.with(|c| c.set(Some(polish_iter_cap(p.m, p.n))));
+    WARM_HIT_CAP.with(|c| c.set(false));
+    WARM_OUT_BASIS.with(|c| *c.borrow_mut() = None);
+    let r = polish_in_problem_warm_ext(p, x, z, Some(basis), deadline, false);
+    WARM_CAP.with(|c| c.set(None));
+    let hit = WARM_HIT_CAP.with(|c| c.replace(false));
+    let nb = WARM_OUT_BASIS.with(|c| c.borrow_mut().take());
+    (r, nb, hit)
 }
 
 /// [`polish_presolved`] の本体。`gate` なら、前処理の後の LP が研磨の LP より小さくないとき解かずに `NotSolved` を返す (`POLISH_PRESOLVE=d`)
@@ -1508,8 +1540,15 @@ pub(super) fn polish_in_problem_warm_ext(p: &MipProblem, x: &mut Vec<f64>, z: f6
     let lim = lp::SolveLimits { deadline, ..Default::default() };
     let jcap = solver::polish_final('j');
     let mut how = "";
+    let reuse_cap = WARM_CAP.with(|c| c.get());
     let st = crate::ticks::without_budget(|| {
-        if cold {
+        if let Some(k) = reuse_cap.filter(|_| basis.is_some()) {
+            // `POLISH_REUSE` ([`polish_warm_capped`]): 前の研磨の基底から、反復の上限つきの単体法 1 本で解く (同時実行しない)
+            how = " (reuse, capped)";
+            let st = lp.solve(&lp::SolveLimits { iteration_limit: k, ..lim });
+            WARM_HIT_CAP.with(|c| c.set(st == lp::LpStatus::IterationLimit));
+            st
+        } else if cold {
             how = " (cold entry)";
             lp.solve_cold_entry(&lim)
         } else if jcap && basis.is_some() && crate::simplex::mip_lp::cold_race_threads() >= 2 && crate::cancel::current().is_none() {
@@ -1545,6 +1584,9 @@ pub(super) fn polish_in_problem_warm_ext(p: &MipProblem, x: &mut Vec<f64>, z: f6
     let mut out = WarmPolish::NotSolved;
     if st == lp::LpStatus::Optimal {
         out = WarmPolish::Kept;
+        if reuse_cap.is_some() {
+            WARM_OUT_BASIS.with(|c| *c.borrow_mut() = Some(lp.basis()));
+        }
         if jcap || solver::rootpar_ph('f') || solver::polish_final('g') {
             POLISH_TOL_LEAK.with(|c| c.set(tol_leak_bound(p, &lp)));
         }
