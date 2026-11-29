@@ -149,8 +149,8 @@ mod crossover;
 mod race;
 mod sifting;
 mod dualize;
-/// 主単体法 (試作 `ENOMOTO_LP_PRIMAL`)
-mod primal;
+/// 主単体法 (試作 `ENOMOTO_LP_PRIMAL`・`ENOMOTO_MIP_PRIMAL_DEL`)
+pub(crate) mod primal;
 /// 分枝限定法から二段解法を使うためのラッパー (前処理なしの標準形を保持し、warm start で解く)。
 pub(crate) mod mip_lp;
 /// 試作 `ENOMOTO_LP_FOLD`・`ENOMOTO_MIP_FOLD`: 色の細分化による次元削減 (DRCR・R-DRCR)。
