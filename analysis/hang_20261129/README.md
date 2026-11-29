@@ -38,7 +38,7 @@
 | 確かめ | 結果 |
 |---|---|
 | bohle 1 スレッド・300 秒・内点法を必ず通す (直す前は 520 秒でも METIS の中) | 300.47 秒で返る (`G5CANCEL: stopped in ordering`、interior rounding は 38.76 秒で失敗として戻る) |
-| bohle 1 スレッド・600 秒・内点法を必ず通す | (下に追記) |
+| bohle 1 スレッド・600 秒・内点法を必ず通す (直す前は 1000 秒で kill) | 600.55 秒で返る (求解 600.09 秒、並べ替えを期限でやめて interior rounding は 184.98 秒で失敗として戻る) |
 | temuka 1 スレッド・600 秒 (直す前のビルド) | 600.23 秒・602.15 秒 (3 節) |
 | cargo test | 428 通る (既定、`ENOMOTO_T_CHOL_ORDER_DETACH_NNZ=1` でも) |
 | check_default | 全部一致 |
