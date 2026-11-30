@@ -6614,6 +6614,8 @@ pub(super) fn depdrop_struct(p: MipProblem, params: &MipParams) -> MipProblem {
     );
     q.conflict_edges = p.conflict_edges;
     q.implied_bounds = p.implied_bounds;
+    // 前処理の最後の構造 ([`MipProblem::pre`]) は持ち越す (変数上下限は列だけで書かれ、消すのは含意される等式だけ)
+    q.pre = p.pre;
     if params.verbose {
         eprintln!("MIP: DEPDROP s: dropped {} dependent equations ({} -> {} rows), {} MCF networks kept with the dropped rows as aggregation material ({:.3}s)", aux.len(), p.m, q.m, nets.len(), t0.elapsed().as_secs_f64());
     }

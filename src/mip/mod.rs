@@ -3249,6 +3249,8 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
             }
             // 試作 `ENOMOTO_MIP_DEPDROP=s` (既定では使わない、analysis/nodewarm_20261129 の 14 節): 対称性の検出の後に、多品種フローの網を探し、
             // 従属な等式を消す ([`solver::depdrop_struct`])。対称性の生成元は列の置換なので、含意される行を消しても使える
+            // 前処理の最後に作り、全スレッドで共有する構造 ([`problem::PreStruct`]、[`build_prestruct`])。サブ MIP は通らない
+            let prob = if !early_sol && !params.submip { build_prestruct(prob, &params) } else { prob };
             let prob = if dds.is_some_and(|m| !m.contains('b')) { solver::depdrop_struct(prob, &params) } else { prob };
             // 診断用: 対称性の行を加えた後の問題 (`ENOMOTO_MIP_DEBUG_DUMP_PRESOLVED3=ファイル`)。`ENOMOTO_MIP_DEBUG_STOP_PRESOLVED` なら
             // 書き出した後にプロセスを終える (前処理の結果の再現性の確かめ用。前処理の時間は書き出しの前に出す)
@@ -4030,6 +4032,20 @@ fn ho6_symrestart_due() -> bool {
     }
     let none = |v: Option<usize>| v.is_none_or(|k| k == 0);
     none(SYM_OF_GENS.with(|t| t.borrow().as_ref().map(|g| g.len()))) && none(SYM_LEX_GENS.with(|t| t.borrow().as_ref().map(|g| g.len()))) && none(ORBITOPES.with(|t| t.borrow().as_ref().map(|o| o.len())))
+}
+
+/// 前処理の最後 (対称性の検出の後) に [`problem::PreStruct`] の欄を 1 つずつ埋め、[`MipProblem::pre`] に置く。何も埋めなければ `p` をそのまま返す。
+/// - `vb`: 変数上下限 ([`cuts::VarBounds::from_rows`])。分離 ([`solver::Solver::separate`]) とヒューリスティクス (vbounds) が、
+///   スレッドごと・呼ぶごとに作っていたのを 1 回にする。結果は変わらない (同じ p の行から作る)。`ENOMOTO_MIP_PRE_VB=0` で作らない
+fn build_prestruct(mut p: MipProblem, _params: &MipParams) -> MipProblem {
+    let mut s = problem::PreStruct::default();
+    if env_def!("ENOMOTO_MIP_PRE_VB", "1").is_some() {
+        s.vb = Some(std::sync::Arc::new(cuts::VarBounds::from_rows(p.n, &p.is_int, &p.rows, &p.row_lo, &p.row_up)));
+    }
+    if s.vb.is_some() {
+        p.pre = Some(std::sync::Arc::new(s));
+    }
+    p
 }
 
 fn sym_of_reverify(p: &MipProblem, verbose: bool) {

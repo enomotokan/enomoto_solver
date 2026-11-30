@@ -7123,7 +7123,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
             xv.push(*zk);
         }
         if self.vbounds.is_none() {
-            let mut vbs = VarBounds::from_rows(n, &p.is_int, &p.rows, &p.row_lo, &p.row_up);
+            // 前処理の最後に作った変数上下限 ([`MipProblem::pre`]) があればそれを写す (無ければ (サブ MIP など) ここで作る。同じ p の行から作るので同じもの)
+            let mut vbs = match p.pre.as_ref().and_then(|s| s.vb.as_ref()) {
+                Some(vb) => (**vb).clone(),
+                None => VarBounds::from_rows(n, &p.is_int, &p.rows, &p.row_lo, &p.row_up),
+            };
             // 試作 `ENOMOTO_MIP_INTVUB`: 一般整数列と 0-1 列の変数上下限も集める (`ENOMOTO_MIP_INTVUB_IMPL` ならプロービングの含意も)
             if super::cuts::intvub_mode() > 0 || mushagg_mode().is_some() {
                 let implied: &[(u32, bool, u32, bool, f64)] = if env_str!("ENOMOTO_MIP_INTVUB_IMPL").is_some() { &p.implied_bounds } else { &[] };
