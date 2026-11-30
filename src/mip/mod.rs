@@ -3228,6 +3228,9 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
             if env_str!("ENOMOTO_MIP_SYMPRE0_DIAG").is_some() && !params.submip && params.restarts == 0 && !early_sol {
                 sympre0::diag(&prob, "after");
             }
+            // 試作 `ENOMOTO_MIP_DEPDROP=sb` (比べ用): 従属な等式を対称性の検出の前に消す ([`solver::depdrop_struct`])
+            let dds = solver::depdrop_struct_mode().filter(|_| !early_sol && !params.submip);
+            let prob = if dds.is_some_and(|m| m.contains('b')) { solver::depdrop_struct(prob, &params) } else { prob };
             let prob = if !early_sol && (!params.submip || subb::sub_tables()) && params.restarts == 0 && env_str!("ENOMOTO_MIP_NO_SYMMETRY").is_none() && !sym_late {
                 add_symmetry_rows(prob, params.verbose, &mut postsolve, false)
             } else if sym_restart {
@@ -3244,6 +3247,9 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
             if !params.submip && params.restarts > 0 && !sym_restart {
                 sym_of_reverify(&prob, params.verbose);
             }
+            // 試作 `ENOMOTO_MIP_DEPDROP=s` (既定では使わない、analysis/nodewarm_20261129 の 14 節): 対称性の検出の後に、多品種フローの網を探し、
+            // 従属な等式を消す ([`solver::depdrop_struct`])。対称性の生成元は列の置換なので、含意される行を消しても使える
+            let prob = if dds.is_some_and(|m| !m.contains('b')) { solver::depdrop_struct(prob, &params) } else { prob };
             // 診断用: 対称性の行を加えた後の問題 (`ENOMOTO_MIP_DEBUG_DUMP_PRESOLVED3=ファイル`)。`ENOMOTO_MIP_DEBUG_STOP_PRESOLVED` なら
             // 書き出した後にプロセスを終える (前処理の結果の再現性の確かめ用。前処理の時間は書き出しの前に出す)
             if let Some(f) = env_str!("ENOMOTO_MIP_DEBUG_DUMP_PRESOLVED3").filter(|_| !params.submip && params.restarts == 0) {
