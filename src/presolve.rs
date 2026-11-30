@@ -517,14 +517,12 @@ pub fn run_extended(
     let (mut a, mut g, mut b, mut h, mut c) = timed_step!("scaling::apply", scaling::apply(&sc, a, g, b, h, c));
 
     // 等式の冗長行削除をどこで行うか (`ENOMOTO_REDEQ_MODE`):
-    //   0 = ここで完全版 (重複 + 階数判定) を実行。ブロック分解の辺フィルタ用に
-    //       伝播前の上下限を渡す (緩い上下限でも安全)。
+    //   0 = ここで完全版 (重複 + 階数判定) を実行。
     //   1 = (既定) ここでは重複行の削除のみ、階数判定は行わない。
     //   2 = ここでは重複のみ、ラウンドループ後の縮小した A で階数判定を 1 回行う。
     let redeq_mode = tunable!("ENOMOTO_REDEQ_MODE", REDEQ_MODE, usize);
     let (na, nb) = if redeq_mode == 0 {
-        let (pre_lb, pre_ub) = propagate::extract_bounds_only(n, &g, &h);
-        timed_step!("reduce_equalities", redundancy::reduce_equalities(&a, &b, n, &pre_lb, &pre_ub))
+        timed_step!("reduce_equalities", redundancy::reduce_equalities(&a, &b, n))
     } else {
         timed_step!("reduce_equalities(dedupe)", redundancy::dedupe_equalities(&a, &b, n))
     };
@@ -1389,12 +1387,7 @@ pub fn run_extended(
 
     if redeq_mode == 2 && a.nrows() > 0 {
         // 遅延した階数判定 (`REDEQ_MODE == 2`): 縮小済みの A に対して一次従属行を削除する。
-        // 現在の上下限はブロック分解の辺フィルタにだけ使う。
-        let (cur_lb, cur_ub) = match &carry {
-            Some((_, _, clb, cub)) => (clb.clone(), cub.clone()),
-            None => propagate::extract_bounds_only(n, &g, &h),
-        };
-        let (na, nb) = timed_step!("reduce_equalities(post)", redundancy::reduce_equalities(&a, &b, n, &cur_lb, &cur_ub));
+        let (na, nb) = timed_step!("reduce_equalities(post)", redundancy::reduce_equalities(&a, &b, n));
         a = na;
         b = nb;
     }
