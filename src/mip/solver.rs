@@ -7391,9 +7391,9 @@ pub(super) fn nra_share_on() -> bool {
     env_def!("ENOMOTO_MIP_NRA_SHARE", "1").is_some()
 }
 
-/// `ENOMOTO_MIP_NRA_K2Y` (試作、既定では使わない。analysis/whyoff_20261130): [`Solver::nra_k2_tight`] に持ち込みと同じ `3` の絞りを掛ける
+/// `ENOMOTO_MIP_NRA_K2Y` (2026-11-30 に既定化、`=0`・`off` で前の形。analysis/whyoff_20261130 1.3・5 節): [`Solver::nra_k2_tight`] に持ち込みと同じ `3` の絞りを掛ける
 pub(super) fn nra_k2y_on() -> bool {
-    env_str!("ENOMOTO_MIP_NRA_K2Y").is_some_and(|v| v != "0")
+    env_def!("ENOMOTO_MIP_NRA_K2Y", "1").is_some()
 }
 
 pub(super) fn nra_has(c: char) -> bool {
@@ -11501,7 +11501,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 let mut c: Vec<(usize, f64)> = (s..e).map(|t| (self.pool_idx[t] as usize, self.pool_val[t])).collect();
                 c.sort_by_key(|&(j, _)| j);
                 let fp = super::separation::cut_fingerprint(&c, r);
-                // `ENOMOTO_MIP_NRA_K2Y` (試作、既定では使わない。analysis/whyoff_20261130 1.3 節): 再スタートで実際に持ち込むのと同じく、
+                // `ENOMOTO_MIP_NRA_K2Y` (2026-11-30 に既定、`=0` で前の形。analysis/whyoff_20261130 1.3 節): 再スタートで実際に持ち込むのと同じく、
                 // `3` の絞り ([`Self::nra_k3_young`]: nra が外した行で、外さなければまだ LP に残っていたもの) を掛けて数える。
                 // 絞らないと、プールの締まったカットを全部数え (kasai で 2655 本)、持ち込むのは 3 本なのに判定 `K`・`R` を外していた
                 !in_lp.contains(&fp) && !(nra_k2y_on() && nra_has('3') && !self.nra_k3_young(fp))
@@ -17217,7 +17217,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     // 試作 `ENOMOTO_MIP_TICKS` の `n` ([`super::ticks_on`]): 時間の規則と同じ式を手間の単位 ([`crate::ticks`]) で数える (`TIMEDEP` の `n` より先)
                     let tk_n = lns_time && super::ticks_on('n') && !self.params.submip;
                     let lns_avail_tk = frac * (crate::ticks::total() - self.ticks0) - self.lns_ticks + self.heur_adapt_extra.0;
-                    // `ENOMOTO_MIP_ALNS` の `i` (試作): 割合 × 手間の経過の差分を積む (初めて積む時は、それまでの経過に今の割合を掛けた既定と同じ量から始める)
+                    // `ENOMOTO_MIP_ALNS` の `i` (既定): 割合 × 手間の経過の差分を積む (初めて積む時は、それまでの経過に今の割合を掛けた既定と同じ量から始める)
                     let alns_int = super::alns_cp::budget_integrate() && !self.params.submip && self.pool.is_none() && self.params.threads <= 1 && self.incumbent.is_some();
                     let lns_avail_tk = if alns_int {
                         let now = crate::ticks::total();

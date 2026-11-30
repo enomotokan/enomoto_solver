@@ -213,3 +213,11 @@
 - 判断: **1T・4T とも中立** (1T の区間 [0.996, 1.008]、4T [0.955, 1.011])。害の型は見えないので、i・k 単独は回していない。
   親の方針 (中立なら入れる) に従い、**既定化の候補**として報告する。既定化するなら `ENOMOTO_MIP_ALNS` の既定を `1bi` に、`NRA_K2Y` を既定で入れる
   (src の変更と check_default の基準の確かめは、利用者の判断の後)。
+
+## 6. 既定化 (2026-11-30、利用者の承認)
+
+- `ENOMOTO_MIP_ALNS` の既定を `1b` → `1bi`、`ENOMOTO_MIP_NRA_K2Y` を既定オンにした。
+  - 前の形に戻す値は `ENOMOTO_MIP_ALNS=1b` (前の既定)、`ENOMOTO_MIP_NRA_K2Y=0`・`off`。
+- check_default: mik-250-20-75-4 のノード数が 5065 → 5017 (目的値 −52301 は同じ。2 回解いて同じ)、ほかの 5 問は一致。
+  - `ENOMOTO_MIP_ALNS=1b` を渡すと前の基準と全部一致する (`NRA_K2Y` だけでは 6 問の道筋は変わらない)。
+  - `analysis/protoscreen_20261124/ref_default.json` を取り直し、check_default.py に理由を書き足した。
