@@ -263,3 +263,5 @@ e3・c3・p3b は 60〜90 秒)。
   |---|---|---|
   | REFAC_BAL=k (既定) | 根の LP が 600 秒で解けない | 372 秒で解ける (118573 反復、-1524.333) |
   | REFAC_BAL=0 | 415 秒 (134469 反復) | 381 秒 (121606 反復) |
+- 確かめ (5607652d0): cargo test 428 通過。check_default は既定・試作ありとも 6 問一致 (`check_depeq.out`)。
+  試作ありの fuzz 7 本 × 1T・4T と LP fuzz 2000 × {simplex, auto} で誤答 0 (`fuzz_depeq.out`)。P (`shards_DQ.json`) は 4 分担で回す。
