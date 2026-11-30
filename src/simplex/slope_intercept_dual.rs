@@ -821,6 +821,9 @@ fn refactorize(
     basis_pos: &[Option<usize>],
     prev: Option<&sparse_lu::FtLu>,
 ) -> Option<sparse_lu::FtLu> {
+    if refac_deadline_stop() {
+        return None;
+    }
     let r = super::basis_kernel::factorize_basis(std, basis_pos, prev);
     if r.is_none() {
         SINGULAR_BAILOUT.with(|f| f.set(true));
@@ -829,6 +832,28 @@ fn refactorize(
         }
     }
     r
+}
+
+/// `ENOMOTO_MIP_REFAC_DEADLINE` (既定 1、`0`・`off` で使わない。analysis/nodewarm_20261129 の 7 節): [`ExtControl`] の時刻の上限を過ぎたか、
+/// 止めの合図が立っていれば、再分解をせずに `None` を返し、打ち切りの理由を `TimeLimit` にする
+/// (手間の期限 `crate::ticks::over` は見ない: 木のノードの LP の手間の上限など決定的な上限で道筋が変わる。check_default の mik-250-20-75-4)
+/// (特異の印は立てない)。ns1644855 の根の LP は終わり近くで反復ごとに再分解が特異になり、巻き戻し ([`rollback_core`]、
+/// 再分解を最大 4 回) と閾値を上げた再分解を繰り返して 1 反復に数秒かかり、32 反復ごとの [`ext_check`] が 10 秒ほど届かず、
+/// 期限の後の巻き戻しで 18 秒を使って期限を 20〜26 秒過ぎていた。期限の前の道筋は変えない。
+fn refac_deadline_stop() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if !*ON.get_or_init(|| env_def!("ENOMOTO_MIP_REFAC_DEADLINE", "1").is_some_and(|v| v != "0" && v != "off")) {
+        return false;
+    }
+    let Some(c) = EXT_CTRL.with(|x| x.get()) else { return false };
+    let past = c.deadline.is_some_and(|d| std::time::Instant::now() >= d) || crate::cancel::halted();
+    if past {
+        EXT_STOP.with(|x| x.set(ExtStop::TimeLimit));
+        if env_str!("ENOMOTO_DEBUG_EXT_ITERS").is_some() {
+            eprintln!("DEBUG_EXT: refactorize skipped after the deadline (ENOMOTO_MIP_REFAC_DEADLINE)");
+        }
+    }
+    past
 }
 
 thread_local! {
@@ -1156,6 +1181,17 @@ pub(crate) fn ext_nc_rec() -> NcRec {
     EXT_NC.with(|x| x.get())
 }
 
+thread_local! {
+    /// `ENOMOTO_MIP_DL_SLOW`: 直前の 32 反復の区切りの時刻と、その 32 反復が遅かったか
+    static DL_BLOCK: std::cell::Cell<Option<std::time::Instant>> = const { std::cell::Cell::new(None) };
+    static DL_SLOW: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+fn dl_slow_on() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| env_def!("ENOMOTO_MIP_DL_SLOW", "1").is_some())
+}
+
 fn ext_check(iter_idx: usize, stage_b: bool, bound: impl FnOnce() -> f64) -> bool {
     EXT_ITERS.with(|x| x.set(x.get() + 1));
     let Some(mut c) = EXT_CTRL.with(|x| x.get()) else { return false };
@@ -1213,6 +1249,25 @@ fn ext_check(iter_idx: usize, stage_b: bool, bound: impl FnOnce() -> f64) -> boo
             }
             if b.is_finite() {
                 EXT_PROG.with(|x| x.set(Some((pr, Some(b)))));
+            }
+        }
+    }
+    // `ENOMOTO_MIP_DL_SLOW` (既定オン、2026-11-30、`0` か `off` で前の形): 期限は 32 反復ごとに見るが、直前の 32 反復に 32 ms 以上かかった
+    // (1 反復 1 ms 以上の) LP では毎反復見る。neos-3402454-bohle (288 万行) の強分枝の子の LP は 1 反復約 0.18 秒で、32 反復ごとでは期限を
+    // 最大約 6 秒越え、4 スレッドの求解が 600 秒の上限で 607〜609 秒かかった (analysis/hang_20261129 の 8 節)。期限の前の道筋は変わらない
+    let slow_now = if iter_idx & 31 == 0 {
+        let now = std::time::Instant::now();
+        let slow = dl_slow_on() && DL_BLOCK.with(|b| b.replace(Some(now))).is_some_and(|t0| iter_idx > 0 && now.duration_since(t0).as_secs_f64() >= 0.032);
+        DL_SLOW.with(|x| x.set(slow));
+        false
+    } else {
+        DL_SLOW.with(|x| x.get())
+    };
+    if slow_now {
+        if let Some(d) = c.deadline {
+            if std::time::Instant::now() >= d {
+                EXT_STOP.with(|x| x.set(ExtStop::TimeLimit));
+                return true;
             }
         }
     }
