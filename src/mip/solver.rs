@@ -692,7 +692,7 @@ pub(super) struct Solver<'a, L: MipLp> {
     pub(super) sb_lps: u64,
     /// 分枝の選択の回数と、そのうち双対退化で強分岐をしなかった回数 (診断用)。
     pub(super) sb_degen_stats: [u64; 2],
-    /// 試作 `ENOMOTO_MIP_DEGEN_BRANCH` ([`degen_branch_on`]): 分枝を選んだノードの LP の双対退化の度合い d の (和, 回数)
+    /// `ENOMOTO_MIP_DEGEN_BRANCH` ([`degen_branch_on`]): 分枝を選んだノードの LP の双対退化の度合い d の (和, 回数)
     degen_hist: (f64, u64),
     /// 診断 `ENOMOTO_MIP_FEAT_DIAG` (p2inf_20261119) の数え上げ: [下界で刈ったノード, 実行不能で刈ったノード, 整数の葉,
     /// 双対退化の度合いの和 ×1000, 退化を測った数]
@@ -21427,7 +21427,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let sb_iters0 = self.sb_iters;
         self.rootsb_active = false;
         let sb_lps0 = self.sb_lps;
-        // 試作 `ENOMOTO_MIP_DEGEN_BRANCH` ([`degen_branch_on`]): このノードの LP の双対退化の度合い d (非基底の列のうち被約費用 0 の割合、
+        // `ENOMOTO_MIP_DEGEN_BRANCH` ([`degen_branch_on`]): このノードの LP の双対退化の度合い d (非基底の列のうち被約費用 0 の割合、
         // [`Self::dual_degeneracy`]) を足し、木でたどった頂点の d の単純平均 r から重み w = 1 / (1 + 10^(−10 (r − 0.8))) = σ(10 ln10 (r − 0.8)) = σ(23.0 (r − 0.8)) を決める。
         // 真ん中 0.8 は「双対退化のため強分枝なし」の基準、傾き 10 (10 の冪で) は `ENOMOTO_MIP_S4_DEGSCORE` の物差し 10^(10 d) (HiGHS の
         // `computeLPDegneracy`)。スレッドごとの平均なので、スレッドの数に依らない。主の木だけ
@@ -21440,7 +21440,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             if !degen_branch_measure_only() {
                 self.pc.degen_w = 1.0 / (1.0 + 10f64.powf(-10.0 * (r - 0.8)));
                 // `=l` (利用者の案、線形に混ぜる形、[`super::pseudocost::Pseudocost::degen_lin`])
-                self.pc.degen_lin = env_str!("ENOMOTO_MIP_DEGEN_BRANCH") == Some("l");
+                self.pc.degen_lin = degen_branch_lin();
             }
         }
         let r = self.select_branch_inner(frac, node_obj, depth);
@@ -34171,16 +34171,23 @@ pub(super) fn sbdegen_on() -> bool {
     *V.get_or_init(|| env_str!("ENOMOTO_MIP_SBDEGEN").is_some_and(|v| v != "0"))
 }
 
-/// 試作 `ENOMOTO_MIP_DEGEN_BRANCH` (既定オフ、`=1` で使う。`=l` は擬似費用の項を線形に混ぜる形 (利用者の案)、`=m` は診断 (測るだけ)。analysis/degenbr_20261130、ns1208400 の調べの案): 双対退化の強い木では、
+/// `ENOMOTO_MIP_DEGEN_BRANCH` (既定 `l`、2026-11-30 に利用者の承認で既定化。`=0` で切る。`=1` は端数を 0.5 に寄せる形、`=l` は擬似費用の項を線形に混ぜる形 (利用者の案)、`=m` は診断 (測るだけ)。analysis/degenbr_20261130、ns1208400 の調べの案): 双対退化の強い木では、
 /// 分枝の点数を LP の頂点の分数の値に頼らない形 (推論・打ち切り・衝突の点数、擬似費用の端数を 0.5 に) に寄せる ([`Solver::select_branch`]・
 /// [`super::pseudocost::Pseudocost::degen_w`])
+fn degen_branch_env() -> Option<&'static str> {
+    env_def!("ENOMOTO_MIP_DEGEN_BRANCH", "l")
+}
+
 fn degen_branch_measure_only() -> bool {
-    env_str!("ENOMOTO_MIP_DEGEN_BRANCH") == Some("m")
+    degen_branch_env() == Some("m")
+}
+
+fn degen_branch_lin() -> bool {
+    degen_branch_env() == Some("l")
 }
 
 pub(super) fn degen_branch_on() -> bool {
-    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *V.get_or_init(|| env_str!("ENOMOTO_MIP_DEGEN_BRANCH").is_some_and(|v| v != "0"))
+    degen_branch_env().is_some()
 }
 
 /// 試作 `ENOMOTO_MIP_SB_ADAPT` の確率の判定に使う [0, 1) の擬似乱数 (ノード番号 `k` と用途 `salt` から決まる。同じ種なら同じ値)
