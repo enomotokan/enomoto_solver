@@ -12157,7 +12157,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         let fjstop = env_def!("ENOMOTO_MIP_SMALL2_FJSTOP", "1").is_some();
                         let halt = fjstop.then(|| stop2.clone());
                         let tp3 = std::time::Instant::now();
-                        let p3 = crate::cancel::with_halt(halt, || super::with_presolve_deadline(fj_deadline, || super::fj_p3_problem(&pc)));
+                        // `ENOMOTO_MIP_MEMGUARD` ([`crate::memguard`]): FJ 用の問題の写しを持てなければ作らない (元の問題で FJ を回す)。持った分は FJ の終わりに返す
+                        let mg_fj = crate::memguard::acquire(crate::memguard::Kind::Fj, crate::memguard::est_copy(pc.m, pc.n, pc.nnz));
+                        let p3 = if mg_fj.is_some() { crate::cancel::with_halt(halt, || super::with_presolve_deadline(fj_deadline, || super::fj_p3_problem(&pc))) } else { None };
                         // 診断 (`ENOMOTO_MIP_FJ_DEBUG`): FJ_P3 の前処理の秒と、終わったときに止めの合図が立っていたか (止めに遅れて気づく所の切り分け)
                         if env_str!("ENOMOTO_MIP_FJ_DEBUG").is_some() {
                             eprintln!("MIP:   FJ_P3 presolve {:.2}s (stop {} at the end, {} rows, {} columns)", tp3.elapsed().as_secs_f64(), stop2.load(std::sync::atomic::Ordering::Relaxed), pc.m, pc.n);
@@ -13154,7 +13156,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         let mut find_spawned = false;
         let light_root = self.params.restarts > 0 && self.params.cutoff.is_finite() && env_str!("ENOMOTO_MIP_LIGHT_RESTART_ROOT").is_some();
-        if find_thread_on() && !light_root && self.snap.is_none() && !self.params.submip && self.params.threads > if thread_budget_on() { 3 } else { 2 } && self.fj_poor() && !self.fractional(&self.lp.col_values()).is_empty() {
+        // `ENOMOTO_MIP_MEMGUARD` ([`crate::memguard`]): 写しを持てなければ起こさない (持った分はスレッドの終わりに返す)
+        let mg_find = if find_thread_on() && !light_root && self.snap.is_none() && !self.params.submip && self.params.threads > if thread_budget_on() { 3 } else { 2 } && self.fj_poor() && !self.fractional(&self.lp.col_values()).is_empty() { crate::memguard::acquire(crate::memguard::Kind::Worker, self.est_copy()) } else { None };
+        if let Some(mg_tok) = mg_find {
             let snap = self.make_snapshot(&Portfolio::new(), &mut None, false);
             let remaining = self.secs_left();
             let budget = (tunable!("ENOMOTO_T_MIP_FIND_THREAD_FRAC", 0.3, f64) * remaining).min(tunable!("ENOMOTO_T_MIP_FIND_THREAD_MAX", 20.0, f64));
@@ -13173,6 +13177,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 std::thread::Builder::new()
                     .stack_size(64 << 20)
                     .spawn(move || {
+                        let _mg_tok = mg_tok;
                         DIVE_ONLY.with(|d| d.set((5, dive_budget, ri)));
                         FIND_OUT.with(|o| *o.borrow_mut() = Some(out));
                         // `ENOMOTO_MIP_SUBMIP_HALT`: 止めの合図を LP の止める合図にもする (既定では木の区切りでだけ見る)
@@ -13192,6 +13197,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let bg_mode = env_str!("ENOMOTO_MIP_BG_CUTS").or(if env_str!("ENOMOTO_MIP_NO_BG_CUTS").is_none() { Some("1") } else { None });
             // 試作 `ENOMOTO_MIP_ROOTSTOP` の `b`: 再スタートが見込まれる根では裏のカットを起こさない
             let bg_mode = bg_mode.filter(|_| !(super::rootstop::on('b') && self.rootstop_skip_bg()));
+            // `ENOMOTO_MIP_MEMGUARD` ([`crate::memguard`]): 写しを持てなければ起こさない (持った分は写しのスレッドの終わりに返す)
+            let mut mg_bg = if bg_mode.is_some() { crate::memguard::acquire(crate::memguard::Kind::Worker, self.est_copy()) } else { None };
+            let bg_mode = bg_mode.filter(|_| mg_bg.is_some());
             if let Some(mode) = bg_mode {
                 let determ = BgDeterm::new(root_iters);
                 if let Some(d) = &determ {
@@ -13338,9 +13346,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     let snap = snap.clone();
                     let params = if n_plan > 1 { MipParams { threads: per, ..params } } else { params };
                     let bg_dse = if is_alt { None } else { bg_dse.clone() };
+                    let mg_tok = mg_bg.take();
                     let handle = std::thread::Builder::new()
                     .stack_size(64 << 20)
                     .spawn(move || {
+                        let _mg_tok = mg_tok;
                         CUT_JOB.with(|j| *j.borrow_mut() = Some(j2));
                         BG_ROOT_ITERS.with(|c| c.set(ri));
                         BG_ROOT_LP_SECS.with(|c| c.set(rls));
@@ -20772,7 +20782,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// 保存した状態 `saved` の LP の複製 (`lps`、このノードの間は使い回す) で、逐次と同じ手順 (境界を置く → 解く → 状態を戻す) で解く。
     /// 子の伝播 (`sb_prop`) の境界は、今の定義域で衝突を作らずに伝播して求める ([`Self::parsb_prop`])
     #[allow(clippy::too_many_arguments)]
-    fn parsb_batch(&mut self, batch: &[(usize, f64)], sb_iter_limit: u64, sb_prop: bool, snap: &L, lps: &mut Vec<L>, nw: usize, spec: &mut std::collections::HashMap<usize, ParsbSpec>) {
+    fn parsb_batch(&mut self, batch: &[(usize, f64)], sb_iter_limit: u64, sb_prop: bool, snap: &L, lps: &mut Vec<L>, tok: &mut Vec<crate::memguard::Token>, nw: usize, spec: &mut std::collections::HashMap<usize, ParsbSpec>) {
         let t0 = Instant::now();
         let lim = self.limits(sb_iter_limit);
         let cutoff = lim.cutoff.to_bits();
@@ -20806,6 +20816,19 @@ impl<'a, L: MipLp> Solver<'a, L> {
             spec.insert(j, ParsbSpec { cutoff, jb: (lo.to_bits(), up.to_bits()), orb, extra, res: [None, None] });
         }
         let k = nw.min(items.len()).max(1);
+        // `ENOMOTO_MIP_MEMGUARD` ([`crate::memguard`]): 作業のスレッドは LP の写しを 2 つ (元の複製と、子ごとの複製) 持つので、持てる写しの
+        // 数の本数にする (少なくとも 1 本)。余った元の複製は捨てる
+        if tok.len() < k {
+            let more = crate::memguard::acquire_n(crate::memguard::Kind::Sb, 2 * crate::memguard::est_lp(self.p.m, self.p.n, self.p.nnz), k - tok.len());
+            tok.extend(more);
+        }
+        let k = if tok.len() < k {
+            let k2 = tok.len().max(1);
+            lps.truncate(k2);
+            k2
+        } else {
+            k
+        };
         // 作業のスレッドごとの元の複製 (解かない)。子ごとにこれをもう一度複製して解く
         while lps.len() < k {
             let tc = Instant::now();
@@ -21372,6 +21395,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let parsb_mode = parsb_flags().filter(|_| self.params.threads > 1 && !self.params.submip && !par_sb && !crate::simplex::mip_lp::nodecut_live() && !crate::simplex::mip_lp::nodecut_stat());
         let mut parsb_spec: std::collections::HashMap<usize, ParsbSpec> = std::collections::HashMap::new();
         let mut parsb_lps: Vec<L> = Vec::new();
+        // `ENOMOTO_MIP_MEMGUARD`: `parsb_lps` の写しの分の勘定 (この関数を抜けるときに返す)
+        let mut parsb_tok: Vec<crate::memguard::Token> = Vec::new();
         // このノードの強分枝の前の LP の複製 (`PARSB` では子の LP をどれも、逐次でも並列でも、これの複製から解く。状態の保存と復元
         // (`save_state`・`restore_state`) は LP の中の全ては戻さず、子の LP の結果が同じ LP で前に解いた子に左右される (解の下の桁・
         // 子の伝播つきでは反復の数) ので、複製から解いて前の子に左右されないようにする)
@@ -21549,7 +21574,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     }
                     let saved = saved.clone();
                     if let Some(snap) = parsb_snap.as_ref() {
-                        self.parsb_batch(&batch, sb_iter_limit, sb_probebd || env_str!("ENOMOTO_MIP_SB_PROP").is_some(), snap, &mut parsb_lps, nw, &mut parsb_spec);
+                        self.parsb_batch(&batch, sb_iter_limit, sb_probebd || env_str!("ENOMOTO_MIP_SB_PROP").is_some(), snap, &mut parsb_lps, &mut parsb_tok, nw, &mut parsb_spec);
                     }
                     let _ = flags;
                 }
@@ -28491,7 +28516,16 @@ impl<'a, L: MipLp> Solver<'a, L> {
     }
 
     /// 別スレッドでサブ MIP を解き始める (同時に走らせるのはスレッド数 - 1 本まで。超えたら古いものを待つ)。
+    /// この問題の写し 1 つの大きさの見積り ([`crate::memguard::est_copy`])
+    pub(super) fn est_copy(&self) -> u64 {
+        crate::memguard::est_copy(self.p.m, self.p.n, self.p.nnz)
+    }
+
     pub(super) fn spawn_submip(&mut self, sub: MipProblem, mut params: MipParams) {
+        // `ENOMOTO_MIP_MEMGUARD` ([`crate::memguard`]): 解く写しを持てなければ出さない (持った分はスレッドの終わりに返す)
+        let Some(mg_tok) = crate::memguard::acquire(crate::memguard::Kind::SubMipThread, crate::memguard::est_copy(sub.m, sub.n, sub.nnz)) else {
+            return;
+        };
         let lim = submip_par_limit();
         if self.pending_submips.len() >= lim {
             self.join_submips(lim - 1);
@@ -28579,6 +28613,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         };
         self.pending_submips.push_back((
             std::thread::spawn(move || {
+                let _mg_tok = mg_tok;
                 let t_thread = Instant::now();
                 if let Some(t) = &trace_tag {
                     super::heuristics::SUBMIP_TAG.with(|s| *s.borrow_mut() = t.clone());
@@ -29693,6 +29728,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// `mask` が 0 でなければ [`PAR4_B_STEPS`] のその根のヒューリスティクスだけ、0 なら解発見スレッドの並びを `rot` だけずらして回す。
     /// 時間の予算は解発見スレッドと同じ (`ENOMOTO_T_MIP_FIND_THREAD_FRAC` x 残り、`ENOMOTO_T_MIP_FIND_THREAD_MAX` まで)
     fn par4_spawn(&mut self, role: char, mask: u32, rot: u8, root_iters: u64) {
+        // `ENOMOTO_MIP_MEMGUARD` ([`crate::memguard`]): 写しを持てなければ起こさない (持った分はスレッドの終わりに返す)
+        let Some(mg_tok) = crate::memguard::acquire(crate::memguard::Kind::Worker, self.est_copy()) else { return };
         let snap = self.make_snapshot(&Portfolio::new(), &mut None, false);
         let remaining = self.secs_left();
         let budget = (tunable!("ENOMOTO_T_MIP_FIND_THREAD_FRAC", 0.3, f64) * remaining).min(tunable!("ENOMOTO_T_MIP_FIND_THREAD_MAX", 20.0, f64));
@@ -29706,6 +29743,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let h = std::thread::Builder::new()
             .stack_size(64 << 20)
             .spawn(move || {
+                let _mg_tok = mg_tok;
                 DIVE_ONLY.with(|d| d.set((5, dive_budget, root_iters)));
                 PAR4_STEPS.with(|c| c.set((mask, rot)));
                 PAR4_SH.with(|c| *c.borrow_mut() = shv);
@@ -30220,6 +30258,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 試作 `ENOMOTO_MIP_OBJSHAVE`: 下界の専任スレッドの分だけ木のスレッドを 1 本減らす (目的が整数の刻みを取る問題だけ)
         let shave_step = self.objshave_step();
         let tt = if shave_step.is_some() && !objshave_dynamic() && tt >= 2 { tt - 1 } else { tt };
+        // `ENOMOTO_MIP_MEMGUARD` ([`crate::memguard`]): 従のスレッドはそれぞれ問題の写し (LP・ノード) を持つので、持てる写しの数だけ起こす
+        // (プールの数 `busy` はこの本数で始めるので、プールを作る前に決める)。持った分は各スレッドが終わるときに返す
+        let mut mg_tokens = crate::memguard::acquire_n(crate::memguard::Kind::TreeWorker, crate::memguard::est_copy(self.p.m, self.p.n, self.p.nnz), tt - 1);
+        crate::memguard::tree_started();
+        let tt = 1 + mg_tokens.len();
         let n = tt - 1;
         // 以後は木の探索が全てのスレッドを使うので、このスレッドの基底のない求解は同時実行にしない
         crate::simplex::mip_lp::set_cold_race_threads(1);
@@ -30287,9 +30330,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let dbg = DEBUG_SOL.with(|d| d.borrow().clone());
         for _ in 0..n {
             let (snap, pool, shared, dbg, halt) = (snap.clone(), pool.clone(), shared.clone(), dbg.clone(), halt.clone());
+            let mg_tok = mg_tokens.pop();
             let h = std::thread::Builder::new()
                 .stack_size(64 << 20)
                 .spawn(move || {
+                    let _mg_tok = mg_tok;
                     crate::simplex::slope_intercept_dual::set_mip_profile(prof);
                     set_thread_portfolio(Some(shared));
                     DEBUG_SOL.with(|d| *d.borrow_mut() = dbg);
