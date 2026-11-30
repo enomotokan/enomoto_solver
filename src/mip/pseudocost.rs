@@ -59,7 +59,7 @@ pub struct Pseudocost {
     /// 試作 `ENOMOTO_MIP_S4_DEGSCORE` (既定では使わない): 今のノードの LP の退化の度合い (HiGHS の `computeLPDegneracy` に倣う。1 = 退化なし)。
     /// [`Self::hybrid`] の擬似費用の項をこれで割る (退化したノードでは推論・打ち切りの点数で選ぶ)
     pub degen_fac: f64,
-    /// 試作 `ENOMOTO_MIP_DEGEN_BRANCH` (既定オフ、analysis/degenbr_20261130): 木でたどった頂点の双対退化の率から決めた重み w (0〜1、既定 0)。
+    /// `ENOMOTO_MIP_DEGEN_BRANCH` (既定 `l`、`=0` で切る。analysis/degenbr_20261130): 木でたどった頂点の双対退化の率から決めた重み w (0〜1、既定 0)。
     /// [`Self::hybrid`] で推論・打ち切り・衝突の項の重みを w の分だけ 1 に寄せ、擬似費用の項を (1 − w) 倍にする。[`Self::hybrid_score`] の
     /// 端数 f を w の分だけ 0.5 に寄せる (頂点の分数の値に頼らず、単位あたりの伸びで比べる形)
     pub degen_w: f64,

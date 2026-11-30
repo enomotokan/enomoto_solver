@@ -41,3 +41,9 @@ CFGS.update({"pa_t1": dict(PA), "pa_t4": dict(PA), "dp_t1": dict(DP), "dp_t4": d
 if _os.environ.get("NW_SUMM") == "pa":
     P1 = {1: ("pa", CFGS["pa_t1"], True, True, "nodewarm_20261129"), 2: ("dp", CFGS["dp_t1"], True, True, "nodewarm_20261129"),
           3: ("dppa", CFGS["dppa_t1"], True, True, "nodewarm_20261129")}
+# 13 節の試作 (案イ: 従属な等式を MIP の行・LP から消し、多品種フローの網の検出と cut-set の集約の材料にだけ残す `ENOMOTO_MIP_DEPDROP=c`) の P:
+# 58 問 × 種 1〜3 × {def, dc} × {1T, 4T}、60 秒 (shards_DC.json)。集計は NW_SUMM=dc python summ.py res_DC_s*.jsonl
+DC = {"ENOMOTO_MIP_DEPDROP": "c"}
+CFGS.update({"dc_t1": dict(DC), "dc_t4": dict(DC)})
+if _os.environ.get("NW_SUMM") == "dc":
+    P1 = {1: ("dc", CFGS["dc_t1"], True, True, "nodewarm_20261129")}
