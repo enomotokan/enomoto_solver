@@ -850,6 +850,14 @@ pub(super) struct Solver<'a, L: MipLp> {
     pub(super) nra_removed: std::collections::HashMap<u64, (Vec<(usize, f64)>, f64)>,
     /// 試作 `ENOMOTO_MIP_NODEROWS_ADAPT` の `r`: 選び直しのラウンドの解き直しで目的値が [伸びた, 伸びなかった] 回
     pub(super) nra_rho: [u64; 2],
+    /// 試作 `ENOMOTO_MIP_NODEROWS_ADAPT` の `x` ([`Solver::nra_x_f`]): [外したノードの下界の伸びの和, その手間, 回, 外さなかったノードの伸びの和, 手間, 回]
+    pub(super) nra_x: [f64; 6],
+    /// `x`: 直前の片づけで外したか (取り出したノードの最初の LP で観測にする。片づけの候補がなければ None)
+    pub(super) nra_x_last: Option<bool>,
+    /// `x`: 外すかどうかを決める乱数 (ほかの乱数の道筋を変えないよう別に持つ)
+    pub(super) nra_x_rng: u64,
+    /// `y`: 今の潜りの始めの片づけで外したか (潜りの子のノードにも同じ組の観測として数える)
+    pub(super) nra_x_cur: Option<bool>,
     /// 試作 `ENOMOTO_MIP_NODEROWS_ADAPT` の `t` ([`Solver::nra_t_ratio`]): [選び直しのラウンドの下界の伸びの和, その手間 (ticks) の和,
     /// 普通のノードの下界の伸びの和, その手間の和, 普通のノードの数]
     pub(super) nra_t: [f64; 5],
@@ -6659,6 +6667,10 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         nra_stats: [0; 6],
         nra_removed: std::collections::HashMap::new(),
         nra_rho: [0; 2],
+        nra_x: [0.0; 6],
+        nra_x_last: None,
+        nra_x_cur: None,
+        nra_x_rng: (0x9E37_79B9_7F4A_7C15 ^ (pool_tid as u64 + 1).wrapping_mul(0xBF58_476D_1CE4_E5B9) ^ params.seed.wrapping_mul(0x94D0_49BB_1331_11EB)).max(1),
         nra_t: [0.0; 5],
         nra_ret_ids: std::collections::HashSet::new(),
         nra_i_base: [0.0; 2],
@@ -11310,7 +11322,22 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     'a' => cand.sort_by(|x, y| y.0.cmp(&x.0).then(x.1.cmp(&y.1))),
                     o => self.nra_sort_cand(&mut cand, o),
                 }
-                (f * cand.len() as f64).round() as usize
+                if nra_has('x') && !cand.is_empty() {
+                    // `x` (試作): 外す強さ f_x ([`Self::nra_x_f`]) の確率で、外せる行を全部外すか 1 本も外さないかを決め、観測にする
+                    let fx = self.nra_x_f();
+                    let mut r = self.nra_x_rng;
+                    r ^= r << 13;
+                    r ^= r >> 7;
+                    r ^= r << 17;
+                    self.nra_x_rng = r;
+                    let u = (r >> 11) as f64 / (1u64 << 53) as f64;
+                    let rm = u < fx;
+                    self.nra_x_last = Some(rm);
+                    self.nra_x_cur = Some(rm);
+                    if rm { cand.len() } else { 0 }
+                } else {
+                    (f * cand.len() as f64).round() as usize
+                }
             }
             None => cand.len(),
         };
@@ -11635,6 +11662,25 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// - 数え始めは、ラウンドの側に「普通のノード 1 個の平均」を事前の観測として足す: g_sel = (G_sel + Ḡ) / (W_sel + W̄)
     ///   (Ḡ・W̄ は普通のノード 1 個あたりの伸び・手間)。ラウンドの観測がなければ比は 1 (σ の真ん中) で、新しい閾値はない。
     ///   普通のノードの観測もなければ 1。
+    /// 試作 `ENOMOTO_MIP_NODEROWS_ADAPT` の `x` (analysis/whyoff_20261130 8 節): 外す強さを、外したノードと外さなかったノードの手間あたりの下界の伸び
+    /// (`t` と同じ物差し: 取り出したノードの処理の始めから最初の LP の結果までの手間 (ticks) と、親から受けた下界から最初の LP の値まで
+    /// (刈れたなら切る値まで) の伸び) の比から f_obs = σ(ln(r_rm / r_keep)) = r_rm / (r_rm + r_keep) で決める。
+    /// どちらの側にも、全部の観測の平均の 1 回分を事前の観測として足す (観測のない側は平均の速さとみる。ALNS の予算 b の仮の 1 回と同じ形)。
+    /// φ からの f ([`Self::nra_f`]) は観測のないうちの見込みで、観測の数 n で f = (f_φ + n f_obs) / (1 + n) と混ぜる。新しい閾値はない
+    pub(super) fn nra_x_f(&self) -> f64 {
+        let fp = self.nra_f() * self.nra_g_factor();
+        let x = &self.nra_x;
+        let n = x[2] + x[5];
+        if n <= 0.0 {
+            return fp;
+        }
+        let (gb, wb) = ((x[0] + x[3]) / n, (x[1] + x[4]) / n);
+        let rr = (x[0] + gb) / (x[1] + wb).max(1e-9);
+        let rk = (x[3] + gb) / (x[4] + wb).max(1e-9);
+        let fo = if rr + rk > 0.0 { rr / (rr + rk) } else { 0.5 };
+        (fp + n * fo) / (1.0 + n)
+    }
+
     pub(super) fn nra_t_ratio(&self) -> f64 {
         let [gs, ws, gt, wt, nt] = self.nra_t;
         if nt < 1.0 || wt <= 0.0 || gt <= 0.0 {
@@ -11671,6 +11717,14 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// - `i` (analysis/comboharm_20261124/README.md 10.3 節): 戻した行が LP にあるノードで、反復のうち「戻した行が LP にないノードの反復の平均」ī を
     ///   超えた分の割合 max(0, its − ī) / its。戻した行がないノードでは ī の観測に足して 0。ī の観測がまだなければ 0 (新しい閾値はない)。
     ///   戻した行はノードの LP の反復を増やして重くする (mc11 で 1.5 倍) が、行の数の割合 (`w`) ではその重さの 1/3 ほどしか数えなかった
+    /// `NODEROWS_ADAPT` の `x` の観測を 1 回足す (`rm`: 外したノードか、`g`: 下界の伸び、`w`: 手間)
+    fn nra_x_add(&mut self, rm: bool, g: f64, w: f64) {
+        let k = if rm { 0 } else { 3 };
+        self.nra_x[k] += g;
+        self.nra_x[k + 1] += w.max(0.0);
+        self.nra_x[k + 2] += 1.0;
+    }
+
     fn nra_i_move(&mut self, _w: f64, its: u64) -> f64 {
         if nra_has('i') {
             let sh = self.nra_w_share();
@@ -15577,6 +15631,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
             };
             let from_sibling = sibling.is_some();
             let from_plunge = plunge.is_some();
+            // `NODEROWS_ADAPT` の `y`: 潜りの続き (子) でなければ、外したかの組を置き直す (片づけがあれば [`Self::node_cleanup_rows`] で決まる)
+            if !from_plunge {
+                self.nra_x_cur = None;
+            }
             self.nodelp_sib = from_sibling;
             let mut pre_qlb = f64::NAN;
             self.tp_kind = 0;
@@ -16292,6 +16350,14 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let nra_t_tk0 = crate::ticks::total();
             let nra_t_it0 = self.lp.total_iterations();
             let nra_t_on = nra_on() && nra_has('t') && !self.params.submip;
+            // `NODEROWS_ADAPT` の `x`: 取り出したときの片づけで外したか (このノードの最初の LP で観測にする)
+            // `y` (試作): 取り出したノードだけでなく、そこから潜った子のノードも同じ組の観測にする (外した行は子の LP にも無いので、子での得失も数える)
+            let mut nra_x_grp = if nra_has('y') {
+                self.nra_x_last = None;
+                self.nra_x_cur
+            } else {
+                self.nra_x_last.take()
+            };
             // ノードの分離でカットを加えた後の解き直しか (その LP の時間を `node_cut_secs` に足す)
             let mut node_cut_resolve: Option<Instant> = None;
             let mut nc_res_it = 0u64;
@@ -16770,6 +16836,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
                                 self.pc_stats[3] += crate::ticks::total() - tk0;
                             }
                         }
+                        if let Some(rm) = nra_x_grp.take().filter(|_| resolves == 0) {
+                            let lim = self.prune_limit();
+                            let g = if lim.is_finite() && node.lower_bound.is_finite() { (lim - node.lower_bound).max(0.0) } else { 0.0 };
+                            self.nra_x_add(rm, g, crate::ticks::total() - nra_t_tk0);
+                        }
                         if nra_t_on {
                             let lim = self.prune_limit();
                             let tk = crate::ticks::total();
@@ -16829,6 +16900,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 }
                 if let Some(o0) = pcg_pending.take() {
                     self.pc_gain_add((node_obj - o0).max(0.0));
+                }
+                if let Some(rm) = nra_x_grp.take().filter(|_| resolves == 0) {
+                    if node.lower_bound.is_finite() {
+                        self.nra_x_add(rm, (node_obj - node.lower_bound).max(0.0), crate::ticks::total() - nra_t_tk0);
+                    }
                 }
                 if nra_t_on {
                     let tk = crate::ticks::total();
@@ -33196,6 +33272,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     "MIP: node rows adapt (NODEROWS_ADAPT): leaves infeasible {} bound {} (share {:.4}, f now {:.4}, mean f {:.4}); cleanups {} rows removed {} kept {}; pool selection rounds {} (bound raised {} of {})",
                     self.nra_leaves[0], self.nra_leaves[1], self.nra_share(), self.nra_f(), fsum / fcnt.max(1) as f64, self.nra_stats[0], self.nra_stats[1], self.nra_stats[2], self.nra_stats[3], self.nra_rho[0], self.nra_rho[0] + self.nra_rho[1]
                 );
+                if nra_has('x') {
+                    let x = &self.nra_x;
+                    eprintln!(
+                        "MIP: NODEROWS_ADAPT x (tid {}): removed nodes {} (gain {:.4e} work {:.4e}, rate {:.4e}), kept nodes {} (gain {:.4e} work {:.4e}, rate {:.4e}), f_x {:.4} (f_phi {:.4})",
+                        self.pool_tid, x[2], x[0], x[1], x[0] / x[1].max(1e-9), x[5], x[3], x[4], x[3] / x[4].max(1e-9), self.nra_x_f(), self.nra_f() * self.nra_g_factor()
+                    );
+                }
             }
             if poolsel_on() {
                 eprintln!("MIP: pool selection (POOL_SEL): rounds {} cuts added {} violated {}; e: improved {} not improved {} cuts removed {}", self.poolsel_stats[0], self.poolsel_stats[1], self.poolsel_stats[2], self.poolsel_stats[3], self.poolsel_stats[4], self.poolsel_stats[5]);
