@@ -4,7 +4,7 @@ import gzip, json, os, re, subprocess, sys
 from pathlib import Path
 D = Path(__file__).resolve().parent; WT = D.parents[1]
 name, probs = sys.argv[1], sys.argv[2].split(",")
-CFG = {"def": {}, "degbr": {"ENOMOTO_MIP_DEGEN_BRANCH": "1"}}
+CFG = {"def": {}, "degbr": {"ENOMOTO_MIP_DEGEN_BRANCH": "1"}, "degl": {"ENOMOTO_MIP_DEGEN_BRANCH": "l"}}
 (D / "logs").mkdir(exist_ok=True)
 done = set()
 out_f = D / f"res_{name}.jsonl"
