@@ -45,3 +45,5 @@
 - 答えの確かめ (4 スレッド・60 秒、既定 / `=1`): neos8・physiciansched6-2・roll3000・qnet1・p0201・timtab1・sp150x300d は同じ最適値。
   blp-ar98・30n20b8 は両方とも時間切れ (矛盾なし)。
 - 消える問題が 12 問あるので段階 2 (P、1・4 スレッド、種 1〜3、60 秒) に進む (`p/`、3 分担)。
+- fuzz 7 本 (release019 の fuzz.sh の組、`ENOMOTO_MIP_ROWDOM=1`): 誤答 0。そのうち側を外した回は fuzz_tiny 2・fuzz_tiny2 4・fuzz_highs 7
+  (ほかの組は前処理の最後まで来ないか、外せる側が無い)。cargo test: 427 通過・19 無視 (足した単体テスト 2 本を含む)。check_default (既定オフ): 全部一致。
