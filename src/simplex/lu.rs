@@ -1017,6 +1017,20 @@ impl MarkowitzState {
         self.row_buckets[new_deg].push(i);
     }
 
+    /// 行 `i` をピボットにせずに引退させる ([`independent_rows`] が従属な行に使う): バケットと列ミラーから除き、列の次数を更新する。
+    fn retire_row(&mut self, i: usize) {
+        self.remove_from_bucket_row(i);
+        self.row_used[i] = true;
+        let s = self.mat.row_start[i];
+        let len = self.mat.row_len[i];
+        for k in s..s + len {
+            let j = self.mat.row_idx[k] as usize;
+            self.mat.col_remove(j, i);
+            self.refresh_column(j);
+        }
+        self.mat.row_len[i] = 0;
+    }
+
     /// 列 `j` の次数・バケット位置を列ミラーの活性行数から更新し
     /// (O(1))、`col_max_abs[j]` を古い印にする (再計算は遅延)。
     fn refresh_column(&mut self, j: usize) {
@@ -2451,6 +2465,75 @@ pub fn rank_deficient_remainder(m: usize, rows_in: &[Vec<(usize, f64)>]) -> Opti
     RECORD_REMAINDER.with(|r| r.set(false));
     let rem = REMAINDER.with(|r| r.borrow_mut().take());
     if ok { None } else { rem }
+}
+
+/// 長方形の疎な行の組 `rows_in` (列は `0..ncols`) から一次独立な行の極大な組を選び、その添字を昇順で返す (前処理の一次従属な等式の除去用。
+/// LP の前処理 `crate::presolve::redundancy` の疎な経路と、MIP の試作 `ENOMOTO_MIP_PRESOLVE_DEPEQ` が共通に使う)。
+///
+/// 分解と同じ Markowitz 消去 ([`MarkowitzState`] の [`MarkowitzState::find_best_pivot`]・[`MarkowitzState::eliminate`]、閾値ピボットは
+/// 基準値 `pivot_threshold_base`) を `max(行, 列)` の正方に埋めて行い、L・U は持たない。消去で触れた行の要素のうち、その行の元のノルムの
+/// `dep_tol` 倍以下のものは 0 にし (雑音をピボットに取らない)、残りが無くなった行は従属とみなしてピボットにせずに引退させる。
+/// 最後までピボットを得た行が独立。`work` には消去で触れた要素の数 (ピボット行の長さ × 消去した行の数) を足す。
+pub(crate) fn independent_rows(ncols: usize, rows_in: &[Vec<(usize, f64)>], dep_tol: f64, work: &mut u64) -> Vec<usize> {
+    let p = rows_in.len();
+    if p == 0 {
+        return Vec::new();
+    }
+    let m = p.max(ncols);
+    let mut padded: Vec<Vec<(usize, f64)>> = Vec::with_capacity(m);
+    padded.extend(rows_in.iter().map(|r| r.iter().copied().filter(|&(_, v)| v != 0.0).collect::<Vec<_>>()));
+    padded.resize(m, Vec::new());
+    // 各行の元のノルム (従属の判定の基準)
+    let norm: Vec<f64> = padded[..p].iter().map(|r| r.iter().map(|&(_, v)| v * v).sum::<f64>().sqrt()).collect();
+    let mut st = MarkowitzState::new(m, &padded);
+    // シンプレックスの昇格 (`escalate_pivot_threshold`) に左右されないよう基準値を使う
+    st.threshold = pivot_threshold_base();
+    for i in 0..m {
+        if i >= p || norm[i] == 0.0 {
+            st.retire_row(i);
+        }
+    }
+    let mut indep = vec![false; p];
+    let mut snap: Vec<(usize, f64)> = Vec::new();
+    let mut touched: Vec<usize> = Vec::new();
+    loop {
+        let Some((pi, pj)) = st.find_best_pivot(true).or_else(|| st.find_best_pivot(false)) else { break };
+        st.row_used[pi] = true;
+        st.col_used[pj] = true;
+        st.remove_from_bucket_row(pi);
+        st.remove_from_bucket_col(pj);
+        let pv = st.value_at(pi, pj).unwrap();
+        snap.clear();
+        snap.extend(st.row(pi).filter(|&(j, v)| v != 0.0 && (j == pj || !st.col_used[j])));
+        st.eliminate(pi, pj, pv, &snap);
+        indep[pi] = true;
+        touched.clear();
+        touched.extend(st.l_out().iter().map(|&(i, _)| i));
+        *work += (snap.len() as u64) * (touched.len() as u64 + 1);
+        for &i in &touched {
+            if st.row_used[i] {
+                continue;
+            }
+            let tol = dep_tol * norm[i];
+            let s = st.mat.row_start[i];
+            let len = st.mat.row_len[i];
+            let mut live = 0usize;
+            for k in s..s + len {
+                let v = st.mat.row_val[k];
+                if v != 0.0 && v.abs() <= tol {
+                    st.mat.row_val[k] = 0.0;
+                    let j = st.mat.row_idx[k] as usize;
+                    st.col_max_abs_dirty[j] = true;
+                } else if v != 0.0 {
+                    live += 1;
+                }
+            }
+            if live == 0 {
+                st.retire_row(i);
+            }
+        }
+    }
+    (0..p).filter(|&i| indep[i]).collect()
 }
 
 pub fn factorize(m: usize, rows_in: &[Vec<(usize, f64)>]) -> Option<LuFactors> {

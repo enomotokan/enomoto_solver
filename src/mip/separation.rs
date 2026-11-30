@@ -4747,6 +4747,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         self.cut_pool_keys.insert(key, self.cut_pool.len());
         self.pool_hash.push(key);
         self.pool_age.push(0);
+        self.pool_prop.push(false);
         self.pool_arena.push(u32::MAX);
         let norm = coefs.iter().map(|&(_, v)| v * v).sum::<f64>().sqrt();
         self.cut_pool_nnz += coefs.len();
@@ -4771,6 +4772,22 @@ impl<'a, L: MipLp> Solver<'a, L> {
             if let Some(pool) = &self.pool {
                 super::solver::learned_push(pool, self.pool_tid, super::solver::LearnedItem::Cut(coefs.to_vec(), rhs));
             }
+        }
+    }
+
+    /// 伝播専用の行 `sum coefs x <= rhs` をカットプールに印つきで入れる (試作 `ENOMOTO_MIP_DEPDROP`)。LP には戻さず
+    /// ([`Self::pool_violated`] などが飛ばす)、カットプールの伝播 ([`Self::propagate_cut_pool`]) にだけ使う。ほかのスレッドには渡さず
+    /// (各スレッドが始めに自分で入れる)、プールの非零の上限も見ない。同じカットがすでにあれば何もしない。
+    pub(super) fn add_prop_row(&mut self, coefs: &[(usize, f64)], rhs: f64) {
+        let n0 = self.cut_pool.len();
+        let (imp, noc) = (self.importing, self.pool_nocap);
+        self.importing = true;
+        self.pool_nocap = true;
+        self.add_to_pool(coefs, rhs);
+        self.importing = imp;
+        self.pool_nocap = noc;
+        if self.cut_pool.len() > n0 {
+            *self.pool_prop.last_mut().unwrap() = true;
         }
     }
 
@@ -4805,6 +4822,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         self.cpp.valid = false;
         let old = std::mem::take(&mut self.cut_pool);
         let (hash, age) = (std::mem::take(&mut self.pool_hash), std::mem::take(&mut self.pool_age));
+        let prop = std::mem::take(&mut self.pool_prop);
         let arena = std::mem::take(&mut self.pool_arena);
         self.cut_pool_keys.clear();
         self.pool_idx.clear();
@@ -4819,6 +4837,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             self.cut_pool_keys.insert(hash[k], self.cut_pool.len());
             self.pool_hash.push(hash[k]);
             self.pool_age.push(age[k]);
+            self.pool_prop.push(prop[k]);
             self.pool_arena.push(arena[k]);
             self.cut_pool_nnz += c.0.len();
             for &(j, v) in &c.0 {
@@ -4834,6 +4853,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
     pub(super) fn pool_violated(&self, x: &[f64]) -> Vec<(f64, usize)> {
         let mut viol: Vec<(f64, usize)> = Vec::new();
         for k in 0..self.cut_pool.len() {
+            if self.pool_prop[k] {
+                continue;
+            }
             let (s, e) = (self.pool_start[k] as usize, self.pool_start[k + 1] as usize);
             let mut act = 0.0;
             for t in s..e {
@@ -6103,8 +6125,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
     where
         F: FnMut(Option<RawCut>, &mut Vec<Candidate>, &Solver<L>),
     {
-        const PATH_MAX_LEN: usize = 6;
-        const MAX_ROW_LEN: usize = 500;
+        const PATH_MAX_LEN: usize = PATH_AGG_MAX_LEN;
+        const MAX_ROW_LEN: usize = PATH_AGG_MAX_ROW_LEN;
         let p = self.p;
         let n = p.n;
         // 元の行だけでなく LP に入っているカットの行も集約に使う (HiGHS と同じ)。再スタート後はカットが元の行になり
@@ -9065,6 +9087,10 @@ pub(super) static CANCEL_STATS: [std::sync::atomic::AtomicU64; 5] = [const { std
 
 pub(super) static GAP4_CUT_SHORTENED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
+/// 経路集約 ([`Solver::path_aggregation`]) の段の数の上限と、集約に使う行の非零の上限 (伝播向けの集約 [`super::propagg`] も同じ値を使う)
+pub(super) const PATH_AGG_MAX_LEN: usize = 6;
+pub(super) const PATH_AGG_MAX_ROW_LEN: usize = 500;
+
 fn finish_cut(
     mut raw: RawCut,
     n: usize,
@@ -9095,7 +9121,19 @@ fn finish_cut(
     finish_cut_impl(raw, n, lp_rows, is_int, lo, up, x, incumbent, scratch)
 }
 
+/// 伝播専用の行 (試作 `ENOMOTO_MIP_PROPAGG`、[`super::propagg`]) の仕上げ: [`finish_cut`] と同じ仕上げ (打ち消しの残り・小さい係数の吸収・
+/// 係数の締め付け・係数の幅・暫定解の確かめ) をかけるが、LP 解を切るかどうかは見ない。構造変数だけの行に使う (LP の行の活動量の変数は入れない)
+#[allow(clippy::too_many_arguments)]
+pub(super) fn finish_cut_any(raw: RawCut, n: usize, is_int: &[bool], lo: &[f64], up: &[f64], x: &[f64], incumbent: Option<&[f64]>, scratch: &mut [f64]) -> Option<(Vec<(usize, f64)>, f64)> {
+    FINISH_ANY.with(|c| c.set(true));
+    let r = finish_cut(raw, n, &[], is_int, lo, up, x, incumbent, scratch);
+    FINISH_ANY.with(|c| c.set(false));
+    r.map(|c| (c.coefs, c.rhs))
+}
+
 thread_local! {
+    /// [`finish_cut_any`] の間だけ真 (LP 解を切るかどうかを見ない)
+    static FINISH_ANY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// [`finish_cut_impl`] が係数の幅 (1e6) で外したか (`ENOMOTO_MIP_CMIRGEN` の診断)
     static FINISH_DYN_REJ: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// [`finish_cut_impl`] の係数の幅 (最大 / 最小、同じ診断)
@@ -9353,11 +9391,13 @@ fn finish_cut_impl(
     let act: f64 = coefs.iter().map(|&(j, c)| c * x[j]).sum();
     let norm: f64 = coefs.iter().map(|&(_, c)| c * c).sum::<f64>().sqrt();
     let viol = act - rhs;
-    if viol <= 1e-6 * (1.0 + rhs.abs()) {
+    // 伝播専用の行 ([`finish_cut_any`]) は LP 解を切らなくても通す
+    let any = FINISH_ANY.with(|c| c.get());
+    if !any && viol <= 1e-6 * (1.0 + rhs.abs()) {
         return None;
     }
     let efficacy = viol / norm;
-    if efficacy < 1e-5 {
+    if !any && efficacy < 1e-5 {
         return None;
     }
     // 安全確認: 暫定解を切るカットは (生成の誤りなので) 捨てる
