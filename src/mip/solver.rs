@@ -21202,7 +21202,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
             self.degen_hist.0 += d;
             self.degen_hist.1 += 1;
             let r = self.degen_hist.0 / self.degen_hist.1 as f64;
-            self.pc.degen_w = 1.0 / (1.0 + 10f64.powf(-10.0 * (r - 0.8)));
+            // 診断 `ENOMOTO_MIP_DEGEN_BRANCH=m`: 測るだけで重みは使わない (測ることによる道筋の違いの切り分け)
+            if !degen_branch_measure_only() {
+                self.pc.degen_w = 1.0 / (1.0 + 10f64.powf(-10.0 * (r - 0.8)));
+            }
         }
         let r = self.select_branch_inner(frac, node_obj, depth);
         // 診断 `ENOMOTO_MIP_SBTRACE=N` (振る舞いは変えない、sbadapt_20261124 6 節): 部分 MIP でない始めの N ノードで、分枝の選び方を 1 行ずつ出す
@@ -33061,7 +33064,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             eprintln!("MIP: branching: {} selections, {} without strong branching for dual degeneracy; sb LPs {} iters {}", self.sb_degen_stats[0], self.sb_degen_stats[1], self.sb_lps, self.sb_iters);
             if degen_branch_on() && !self.params.submip {
-                eprintln!("MIP: DEGEN_BRANCH (tid {}): node LPs measured {}, mean dual degeneracy {:.4}, weight {:.4}", self.pool_tid, self.degen_hist.1, self.degen_hist.0 / self.degen_hist.1.max(1) as f64, self.pc.degen_w);
+                eprintln!("MIP: DEGEN_BRANCH (tid {}): node LPs measured {}, mean dual degeneracy {:.4}, weight {:.3e}", self.pool_tid, self.degen_hist.1, self.degen_hist.0 / self.degen_hist.1.max(1) as f64, self.pc.degen_w);
             }
             if env_str!("ENOMOTO_MIP_RELPS").is_some() || env_str!("ENOMOTO_MIP_RELPS_DIAG").is_some() {
                 eprintln!(
@@ -33891,6 +33894,10 @@ pub(super) fn sbdegen_on() -> bool {
 /// 試作 `ENOMOTO_MIP_DEGEN_BRANCH` (既定オフ、`=1` で使う。analysis/degenbr_20261130、ns1208400 の調べの案): 双対退化の強い木では、
 /// 分枝の点数を LP の頂点の分数の値に頼らない形 (推論・打ち切り・衝突の点数、擬似費用の端数を 0.5 に) に寄せる ([`Solver::select_branch`]・
 /// [`super::pseudocost::Pseudocost::degen_w`])
+fn degen_branch_measure_only() -> bool {
+    env_str!("ENOMOTO_MIP_DEGEN_BRANCH") == Some("m")
+}
+
 pub(super) fn degen_branch_on() -> bool {
     static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *V.get_or_init(|| env_str!("ENOMOTO_MIP_DEGEN_BRANCH").is_some_and(|v| v != "0"))

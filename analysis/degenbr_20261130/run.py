@@ -31,7 +31,7 @@ print('RESULT', r['status'], r['objective'], r['best_bound'], r['nodes'], round(
             row = {"problem": p, "cfg": c, "seed": s, "machine": name}
             m = re.findall(r"^RESULT (.*)$", o, re.M)
             row["result"] = m[-1].split() if m else ["crash"]
-            m = re.search(r"DEGEN_BRANCH \(tid 0\): node LPs measured (\d+), mean dual degeneracy ([\d.]+), weight ([\d.]+)", o)
+            m = re.search(r"DEGEN_BRANCH \(tid 0\): node LPs measured (\d+), mean dual degeneracy ([\d.]+), weight ([-+.\de]+)", o)
             if m: row["degen"] = [int(m.group(1)), float(m.group(2)), float(m.group(3))]
             print(json.dumps(row), flush=True)
             with open(out_f, "a") as f: f.write(json.dumps(row) + "\n")
