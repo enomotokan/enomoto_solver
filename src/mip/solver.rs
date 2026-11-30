@@ -6623,6 +6623,52 @@ pub(super) fn depdrop_struct(p: MipProblem, params: &MipParams) -> MipProblem {
     q
 }
 
+/// 前処理の最後で行を消す共通の処理 (試作 `ENOMOTO_MIP_ROWDOM`。`DEPDROP=s` もここに寄せられる形): `drop[i]` の行を消し、
+/// 含意 (`conflict_edges`・`implied_bounds`)・前処理の最後の構造 ([`MipProblem::pre`]) を持ち越す。消す行はほかの行と列の境界から出る
+/// (実行可能領域を変えない) ことを呼び出し側が保証する。[`MipProblem::mcf_pre`] があれば網の行の番号を付け替える
+/// (残す行は詰めた番号、網の外の消した等式 `aux` (番号 >= m) は消した行の数だけ前へ)。網が使う行は消さないこと (呼び出し側で除く)
+pub(super) fn drop_rows(p: MipProblem, drop: &[bool]) -> MipProblem {
+    let nd = drop.iter().filter(|&&d| d).count();
+    if nd == 0 {
+        return p;
+    }
+    let mut newidx = vec![usize::MAX; p.m];
+    let mut k = 0;
+    for i in 0..p.m {
+        if !drop[i] {
+            newidx[i] = k;
+            k += 1;
+        }
+    }
+    let keep: Vec<usize> = (0..p.m).filter(|&i| !drop[i]).collect();
+    let mut q = MipProblem::from_rows(
+        p.col_lo.clone(),
+        p.col_up.clone(),
+        p.cost.clone(),
+        p.offset,
+        p.sense_sign,
+        p.is_int.clone(),
+        keep.iter().map(|&i| p.rows[i].clone()).collect(),
+        keep.iter().map(|&i| p.row_lo[i]).collect(),
+        keep.iter().map(|&i| p.row_up[i]).collect(),
+    );
+    q.conflict_edges = p.conflict_edges;
+    q.implied_bounds = p.implied_bounds;
+    q.pre = p.pre;
+    if let Some(pre) = p.mcf_pre {
+        let m = p.m;
+        let mut nets = match std::sync::Arc::try_unwrap(pre) {
+            Ok(pre) => (pre.nets, pre.aux),
+            Err(pre) => (pre.nets.clone(), pre.aux.clone()),
+        };
+        for g in nets.0.iter_mut() {
+            g.remap_rows(&|r| if r >= m { r - nd } else { debug_assert!(newidx[r] != usize::MAX, "drop_rows: an MCF network row was dropped"); newidx[r] });
+        }
+        q.mcf_pre = Some(std::sync::Arc::new(super::mcf::McfPre { nets: nets.0, aux: nets.1 }));
+    }
+    q
+}
+
 /// 伝播専用の行 ([`Solver::add_prop_row`]) の全スレッドの数: [締めた境界, 矛盾 (刈り込み)]
 pub(super) static PROP_ROW_STATS: [std::sync::atomic::AtomicU64; 2] = [const { std::sync::atomic::AtomicU64::new(0) }; 2];
 
