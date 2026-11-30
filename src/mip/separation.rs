@@ -5804,34 +5804,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // すき間の項 (slackscore 1e-3 × max(1 − 正規化したすき間, 0)) も足す (SCIP の重みのまま。双対の項は SCIP と同じく 1e-6 を下限にする)
         let rscore: Option<Vec<f64>> = (aggrsel() || scipagg).then(|| {
             let duals = self.lp.row_duals();
-            let frac = |v: f64| {
-                let f = v - v.floor();
-                f.min(1.0 - f).max(0.0)
-            };
-            let fj: Vec<f64> = (0..n)
-                .map(|j| {
-                    if vars.is_int[j] {
-                        return frac(vars.x[j]);
-                    }
-                    let mut f = 0.0;
-                    if let Some(vb) = vars.vb {
-                        for &(y, a, e) in &vb.vub[j] {
-                            if (a * vars.x[y] + e - vars.x[j]).abs() <= feastol {
-                                f += a.abs() * frac(vars.x[y]);
-                            }
-                        }
-                        for &(y, a, e) in &vb.vlb[j] {
-                            if (vars.x[j] - a * vars.x[y] - e).abs() <= feastol {
-                                f += a.abs() * frac(vars.x[y]);
-                            }
-                        }
-                    }
-                    f
-                })
-                .collect();
+            let fa_nr = row_frac_activity(vars, lp_rows, n);
             (0..m)
                 .map(|i| {
-                    let (fa, nr) = lp_rows[i].iter().fold((0.0, 0.0), |(fa, nr), &(j, a)| (fa + (a * fj[j]).abs(), nr + a * a));
+                    let (fa, nr) = fa_nr[i];
                     let base = duals.get(i).map_or(0.0, |d| d.abs()) * fa / nr.sqrt().max(0.1);
                     if !scipagg {
                         return base;
@@ -8878,6 +8854,39 @@ fn sep_parallel_parts(c: &SepParCtx, row_m: usize, zh_on: bool, clique: Option<&
 
 /// [`Solver::path_aggregation_highs`] の許容誤差
 const PATHH_FEASTOL: f64 = 1e-6;
+
+/// 行ごとの (端数の活動量, 係数の 2 乗和)。端数の活動量 = Σ |a_ij| × f_j で、f_j は整数列なら min(x_j の小数部, 1 − 小数部)、
+/// 連続列なら効いている (余裕が `PATHH_FEASTOL` 以内の) 変数上界・下界の相手の整数列 y の |係数| × y の端数の和 (SCIP の sepa_aggregation.c と同じ)。
+/// `ENOMOTO_MIP_AGGRSEL`・`ENOMOTO_MIP_SCIPAGG` の行の点数と `ENOMOTO_MIP_PATH_FRACSTART` の始点の順位で共通に使う
+fn row_frac_activity(vars: &CutVars, lp_rows: &[Vec<(usize, f64)>], n: usize) -> Vec<(f64, f64)> {
+    let feastol = PATHH_FEASTOL;
+    let frac = |v: f64| {
+        let f = v - v.floor();
+        f.min(1.0 - f).max(0.0)
+    };
+    let fj: Vec<f64> = (0..n)
+        .map(|j| {
+            if vars.is_int[j] {
+                return frac(vars.x[j]);
+            }
+            let mut f = 0.0;
+            if let Some(vb) = vars.vb {
+                for &(y, a, e) in &vb.vub[j] {
+                    if (a * vars.x[y] + e - vars.x[j]).abs() <= feastol {
+                        f += a.abs() * frac(vars.x[y]);
+                    }
+                }
+                for &(y, a, e) in &vb.vlb[j] {
+                    if (vars.x[j] - a * vars.x[y] - e).abs() <= feastol {
+                        f += a.abs() * frac(vars.x[y]);
+                    }
+                }
+            }
+            f
+        })
+        .collect();
+    lp_rows.iter().map(|r| r.iter().fold((0.0, 0.0), |(fa, nr), &(j, a)| (fa + (a * fj[j]).abs(), nr + a * a))).collect()
+}
 
 /// [`Solver::path_aggregation_highs`] の、列 `j` の LP 値の境界 (変数上下限を含む) からの距離 (許容誤差以下は 0)
 fn pathh_bound_dist(vars: &CutVars, j: usize) -> f64 {
