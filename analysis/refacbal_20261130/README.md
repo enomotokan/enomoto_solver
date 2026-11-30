@@ -35,4 +35,21 @@
 
 ## 2. LP での比べ (lpbench、1 スレッド、3 回の中央値、def と rb0)
 
-(回している。analysis/lpiter_20261127/lpbench_rb_*.jsonl)
+結果は analysis/lpiter_20261127/lpbench_rb_{netlib,kennington,mittelmann_s0,mittelmann_s1}.jsonl。
+Mittelmann は 2 つに分けて回した (s0 はこのセッション、s1 は JhRi)。時間切れの問題は 600 秒で 1 回だけ回している。
+
+| 集合 | 問題数 | 解けた (def / rb0) | SGM 秒 (def / rb0) |
+|---|---|---|---|
+| Netlib | — | 同じ | 0.106 / 0.107 |
+| Kennington | — | 同じ | 0.734 / 0.769 |
+| Mittelmann (s0+s1、時間切れは 600 秒、ずらし 1) | 22 | 14 / 14 | 163.7 / 170.1 |
+
+両方解けた Mittelmann 13 問 (0.1 秒以上) での単体法の時間の比 rb0/def は、幾何平均で 1.072
+(FTRAN 1.124、BTRAN 1.084) になる (lpcmp.py)。反復数が同じだったのは 2 問だけで、どちらに転ぶかは問題による:
+rb0 が速いのは neos-5052403-cygnet 0.834・irish-electricity 0.952・ex10 0.955、
+遅いのは square41 1.849・pds-100 1.175・neos 1.139・nug08-3rd 1.098。
+
+まとめ: LP では k (今の既定) のほうが、Kennington で約 5%、Mittelmann で約 4–7% 速い。Netlib では差がない。
+1 スレッドの MIP で解ける問題が減る分 (1 節) は、反復ごとの手間ではなく探索の道筋の違いから来ていて、
+LP の速さとは別の話になる。k を残すか 0 に戻すかは、240 問 (VB) と P の比べで決める。
+
