@@ -16,7 +16,7 @@ pr = subprocess.run([sys.executable, str(WT / "scripts/run_miplib_benchmark.py")
 res = [l for l in pr.stdout.splitlines() if l.startswith("{")]
 result = json.loads(res[-1]) if res else {"status": "crash"}
 (D / "logs").mkdir(exist_ok=True)
-with gzip.open(D / "logs" / f"{p}_{c}_s{s}.log.gz", "wt") as f:
+with gzip.open(D / "logs" / (f"{p}_{c}_s{s}.log.gz" if TL == "600" else f"{p}_{c}_tl{TL}_s{s}.log.gz"), "wt") as f:
     f.write(pr.stderr)
-with open(D / f"res_{c}.jsonl", "a") as f:
+with open(D / (f"res_{c}.jsonl" if TL == "600" else f"res_{c}_tl{TL}.jsonl"), "a") as f:
     f.write(json.dumps({"problem": p, "cfg": c, "seed": s, "wall": round(time.time() - t0, 1), "result": result}) + "\n")
