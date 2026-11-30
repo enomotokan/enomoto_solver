@@ -59,6 +59,10 @@ pub struct Pseudocost {
     /// 試作 `ENOMOTO_MIP_S4_DEGSCORE` (既定では使わない): 今のノードの LP の退化の度合い (HiGHS の `computeLPDegneracy` に倣う。1 = 退化なし)。
     /// [`Self::hybrid`] の擬似費用の項をこれで割る (退化したノードでは推論・打ち切りの点数で選ぶ)
     pub degen_fac: f64,
+    /// 試作 `ENOMOTO_MIP_DEGEN_BRANCH` (既定オフ、analysis/degenbr_20261130): 木でたどった頂点の双対退化の率から決めた重み w (0〜1、既定 0)。
+    /// [`Self::hybrid`] で推論・打ち切り・衝突の項の重みを w の分だけ 1 に寄せ、擬似費用の項を (1 − w) 倍にする。[`Self::hybrid_score`] の
+    /// 端数 f を w の分だけ 0.5 に寄せる (頂点の分数の値に頼らず、単位あたりの伸びで比べる形)
+    pub degen_w: f64,
 }
 
 impl Pseudocost {
@@ -93,6 +97,7 @@ impl Pseudocost {
             conflict_inc: 1.0,
             conflict_total: 0.0,
             degen_fac: 1.0,
+            degen_w: 0.0,
         }
     }
 
@@ -451,12 +456,17 @@ impl Pseudocost {
         let w_cut = ov(1, tunable!("ENOMOTO_T_MIP_HY_CUT_W", 1e-4, f64));
         let dynw = dynw * ov(2, tunable!("ENOMOTO_T_MIP_HY_DYNW_MULT", 1.0, f64));
         let ps_floor = ov(3, tunable!("ENOMOTO_T_MIP_HY_PS_FLOOR", 0.1, f64));
+        // `ENOMOTO_MIP_DEGEN_BRANCH` ([`Self::degen_w`]): 推論・打ち切り・衝突の項の重みを w の分だけ 1 に寄せ、擬似費用の項を (1 − w) 倍にする
+        let a = self.degen_w;
+        let (w_inf, w_cut) = (w_inf + a * (1.0 - w_inf), w_cut + a * (1.0 - w_cut));
+        let conf_term = if a > 0.0 && self.conflict_total > 0.0 { (wc + a * (1.0 - wc)) * s(conf, conf_avg * conf_avg) } else { conf_term };
         let ps_s = if g1.contains('s') { 1.0 - 1.0 / (1.0 + ps / ps_avg.max(1e-6)) } else { 1.0 - 1.0 / (1.0 + ps / ps_avg.max(ps_floor)) };
-        dynw * (w_inf * s(inf, inf_avg) + w_cut * s(cut, 0.01) + conf_term) + ps_s / (dynw * self.degen_fac.max(1.0))
+        dynw * (w_inf * s(inf, inf_avg) + w_cut * s(cut, 0.01) + conf_term) + (1.0 - a) * ps_s / (dynw * self.degen_fac.max(1.0))
     }
 
     /// pseudocost による [`Self::hybrid`] スコア (小数部 `frac`)。
     pub fn hybrid_score(&self, j: usize, frac: f64) -> f64 {
+        let frac = frac + self.degen_w * (0.5 - frac);
         self.hybrid(j, self.cost_down(j) * frac, self.cost_up(j) * (1.0 - frac))
     }
 
