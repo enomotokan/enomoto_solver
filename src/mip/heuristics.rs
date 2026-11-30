@@ -2035,6 +2035,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// 戻り値は (サブ MIP の状態, 解を受け入れたか)。
     pub(super) fn solve_submip_problem(&mut self, mut sub: super::problem::MipProblem, node_limit: u64, cutoff: Option<f64>) -> Option<(super::solver::MipStatus, bool)> {
         let p = self.p;
+        // `ENOMOTO_MIP_MEMGUARD` ([`crate::memguard`]): 解く写しを持てなければ解かない (持った分は解き終わって返す)
+        let Some(_mg_tok) = crate::memguard::acquire(crate::memguard::Kind::SubMip, crate::memguard::est_copy(sub.m, sub.n, sub.nnz)) else {
+            return None;
+        };
         let (lo, up) = (std::mem::take(&mut sub.col_lo), std::mem::take(&mut sub.col_up));
         // 伝播の丸め誤差で下限 > 上限 (ごくわずか) になった列は 1 点に固定する
         let (mut lo, mut up) = (lo, up);
@@ -3855,6 +3859,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let piece = tunable!("ENOMOTO_T_MIP_LNS_CALL_MIN", 0.3, f64) * 1e9;
             let split = crate::ticks::has_budget() && super::alns_cp::split_on();
             let mut any = false;
+            let _ = crate::memguard::take_denied();
             loop {
                 let k = super::alns_cp::pick();
                 let z0 = self.incumbent.as_ref().map(|(z, _)| *z).unwrap();
@@ -3876,7 +3881,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     let gap = |z: f64| ((z - lb) / z.abs().max(1.0)).max(0.0);
                     self.alns_lns_gain += (gap(z0) - gap(z1)).max(0.0) * self.alns_w;
                 }
-                if !split || ok || crate::ticks::left() <= 0.0 || self.time_up() || self.incumbent.is_none() {
+                // `ENOMOTO_MIP_MEMGUARD` ([`crate::memguard`]): サブ MIP の写しを持てなかったなら止める (手間を使わないので、続けると予算が尽きない)
+                if !split || ok || crate::ticks::left() <= 0.0 || self.time_up() || self.incumbent.is_none() || crate::memguard::take_denied() {
                     break;
                 }
             }

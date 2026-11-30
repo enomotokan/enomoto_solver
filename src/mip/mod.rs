@@ -602,6 +602,10 @@ pub fn solve_mip(
     // なければこのスレッド数にする
     let prev_mt = solver::MIP_THREADS_DEFAULT.swap(params.threads, std::sync::atomic::Ordering::Relaxed);
     let t_solve = std::time::Instant::now();
+    // `ENOMOTO_MIP_MEMGUARD` ([`crate::memguard`]): 外側の求解で、写し 1 つの見積りと木の従のスレッドの予定の本数を置く
+    if !params.submip {
+        crate::memguard::begin(p.m, p.n, p.nnz, params.threads.saturating_sub(1));
+    }
     // 診断用 (`ENOMOTO_MIP_NB_DIAG`): `set_basis` の置き場所と `nb_hint` の食い違いの集計 (analysis/basis_nb_diag_20261102.md)
     if crate::simplex::nb_diag::on() {
         crate::simplex::nb_diag::reset();
@@ -703,6 +707,13 @@ pub fn solve_mip(
     }
     if crate::simplex::nb_diag::on() {
         crate::simplex::nb_diag::print(t_solve.elapsed().as_secs_f64());
+    }
+    // `ENOMOTO_MIP_MEMGUARD`: 写しを持てなかった回数 (1 回もなければ出さない)
+    if !params.submip {
+        if params.verbose {
+            crate::memguard::summary();
+        }
+        crate::memguard::end();
     }
     crate::simplex::mip_lp::set_cold_race_threads(prev_race);
     crate::simplex::mip_lp::set_seq_ipm(prev_seq);

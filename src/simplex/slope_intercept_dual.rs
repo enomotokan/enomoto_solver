@@ -1156,6 +1156,17 @@ pub(crate) fn ext_nc_rec() -> NcRec {
     EXT_NC.with(|x| x.get())
 }
 
+thread_local! {
+    /// `ENOMOTO_MIP_DL_SLOW`: 直前の 32 反復の区切りの時刻と、その 32 反復が遅かったか
+    static DL_BLOCK: std::cell::Cell<Option<std::time::Instant>> = const { std::cell::Cell::new(None) };
+    static DL_SLOW: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+fn dl_slow_on() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| env_def!("ENOMOTO_MIP_DL_SLOW", "1").is_some())
+}
+
 fn ext_check(iter_idx: usize, stage_b: bool, bound: impl FnOnce() -> f64) -> bool {
     EXT_ITERS.with(|x| x.set(x.get() + 1));
     let Some(mut c) = EXT_CTRL.with(|x| x.get()) else { return false };
@@ -1213,6 +1224,25 @@ fn ext_check(iter_idx: usize, stage_b: bool, bound: impl FnOnce() -> f64) -> boo
             }
             if b.is_finite() {
                 EXT_PROG.with(|x| x.set(Some((pr, Some(b)))));
+            }
+        }
+    }
+    // `ENOMOTO_MIP_DL_SLOW` (既定オン、2026-11-30、`0` か `off` で前の形): 期限は 32 反復ごとに見るが、直前の 32 反復に 32 ms 以上かかった
+    // (1 反復 1 ms 以上の) LP では毎反復見る。neos-3402454-bohle (288 万行) の強分枝の子の LP は 1 反復約 0.18 秒で、32 反復ごとでは期限を
+    // 最大約 6 秒越え、4 スレッドの求解が 600 秒の上限で 607〜609 秒かかった (analysis/hang_20261129 の 8 節)。期限の前の道筋は変わらない
+    let slow_now = if iter_idx & 31 == 0 {
+        let now = std::time::Instant::now();
+        let slow = dl_slow_on() && DL_BLOCK.with(|b| b.replace(Some(now))).is_some_and(|t0| iter_idx > 0 && now.duration_since(t0).as_secs_f64() >= 0.032);
+        DL_SLOW.with(|x| x.set(slow));
+        false
+    } else {
+        DL_SLOW.with(|x| x.get())
+    };
+    if slow_now {
+        if let Some(d) = c.deadline {
+            if std::time::Instant::now() >= d {
+                EXT_STOP.with(|x| x.set(ExtStop::TimeLimit));
+                return true;
             }
         }
     }

@@ -11882,3 +11882,13 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
   どちらも `0` か `off` で前の形。期限の前に終わる回の結果は変わらない。
 - 確かめ: bohle は 300.47 秒・600.55 秒で返る。cargo test 428、check_default 全部一致、fuzz 7 本と LP fuzz (分離の経路を全部の内点法で通す設定) で誤答 0。
 - neos-2075418-temuka の越え (600〜606 秒) は止まらないのではなく、期限で止まった根のカットの LP の後始末の LP 1 本 (約 1 秒) の分。直していない。
+
+## 2026-11-30: 写しの数をメモリの上限に収まる数に抑える (`ENOMOTO_MIP_MEMGUARD`)・遅い LP では毎反復期限を見る (`ENOMOTO_MIP_DL_SLOW`)・tableau の候補の非零の上限 (`ENOMOTO_T_MIP_TAB_MEMCAP`) を既定に (利用者の承認)
+
+- 4 スレッドの OOM (neos-3402454-bohle・rail02) と、1 スレッドの bohle が止まらない件の直し (analysis/hang_20261129)。
+- MEMGUARD: 写し 1 つの見積り s (非零 270 + 行・列 1700 + 450 MB) と上限 L から k = floor((L − 主の使用量) / s) 本までに、写しを作る並列 (木の従・強分枝・サブ MIP・
+  背景のカット・解発見・同時実行の内点法・FJ) の同時の写しを抑える。効き目の小さいものから減らし、木の従を最後に残す。
+- TAB_MEMCAP: tableau の候補の非零の合計を 1 億までにする (rail02 は目的値が伸びる間の予算なしの分離で 1 ラウンド 8〜11 GB)。
+- そのほか既定: `ENOMOTO_IPM_ORDER_DETACH`・`ENOMOTO_MIP_IPM_HEUR_GDL`・`ENOMOTO_IPM_ORDER_BUSY` (内点法の並べ替えを止めの合図で待つのをやめる等)。
+- 確かめ: bohle・rail02・kasavu の 1・4 スレッドが 600 秒で 600.3〜605.1 秒に返る (直す前は OOM・900 秒で kill)。check_default 全部一致、fuzz 7 本誤答 0、cargo test 428。
+  P (1・4 スレッド) の確かめは別に報告する。

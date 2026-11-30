@@ -1896,6 +1896,11 @@ impl TwoStageLp {
             }
             return st;
         }
+        // `ENOMOTO_MIP_MEMGUARD` ([`crate::memguard`]): 内点法の KKT 系を持てなければ、二段解法を続ける
+        let nnz: usize = self.rows.iter().map(|r| r.len()).sum();
+        let Some(_mg_tok) = crate::memguard::acquire(crate::memguard::Kind::Ipm, crate::memguard::est_ipm(self.rows.len(), self.n, nnz)) else {
+            return self.solve_once(lim);
+        };
         let t1 = std::time::Instant::now();
         let sc = self.ipm_scale();
         let pool = rayon::ThreadPoolBuilder::new().num_threads(1).thread_name(|i| format!("enomoto-mip-seqipm-{i}")).build();
@@ -2404,6 +2409,12 @@ impl TwoStageLp {
         if threads < 2 {
             return self.solve_once(lim);
         }
+        // `ENOMOTO_MIP_MEMGUARD` ([`crate::memguard`]): 内点法側 (問題の写しと KKT 系) を持てなければ、二段解法だけで解く。持った分は内点法側の
+        // スレッドの終わりに返す
+        let nnz: usize = self.rows.iter().map(|r| r.len()).sum();
+        let Some(mg_tok) = crate::memguard::acquire(crate::memguard::Kind::Race, crate::memguard::est_ipm(self.rows.len(), self.n, nnz)) else {
+            return self.solve_once(lim);
+        };
         let build = |k: usize, name: &'static str| rayon::ThreadPoolBuilder::new().num_threads(k).thread_name(move |i| format!("enomoto-mip-{name}-{i}")).build();
         let (Ok(pool_s), Ok(pool)) = (build(1, "simplex"), build(threads - 1, "ipm")) else {
             return self.solve_once(lim);
@@ -2435,6 +2446,7 @@ impl TwoStageLp {
             let deadline = lim.deadline;
             let stamp = stamp.clone();
             std::thread::spawn(move || {
+                let _mg_tok = mg_tok;
                 let r = pool.install(|| {
                     super::crossover::XO_STAMP.with(|s| *s.borrow_mut() = stamp);
                     // 仕上げの二段解法の最適基底と双対を記録させる
