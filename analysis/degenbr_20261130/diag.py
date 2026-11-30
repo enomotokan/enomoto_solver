@@ -3,7 +3,7 @@ import gzip, json, os, re, subprocess, sys
 from pathlib import Path
 D = Path(__file__).resolve().parent; WT = D.parents[1]
 p, s = sys.argv[1], sys.argv[2]
-CFG = {"def": {}, "degbr": {"ENOMOTO_MIP_DEGEN_BRANCH": "1"}, "m": {"ENOMOTO_MIP_DEGEN_BRANCH": "m"}}
+CFG = {"def": {}, "degbr": {"ENOMOTO_MIP_DEGEN_BRANCH": "1"}, "m": {"ENOMOTO_MIP_DEGEN_BRANCH": "m"}, "l": {"ENOMOTO_MIP_DEGEN_BRANCH": "l"}}
 for c in sys.argv[3:]:
     env = {k: v for k, v in os.environ.items() if not k.startswith("ENOMOTO_")}
     env.update({"ENOMOTO_MIP_THREADS": "1", "ENOMOTO_T_MIP_SEED": s, "ENOMOTO_MIP_LOG": "1"}); env.update(CFG[c])
