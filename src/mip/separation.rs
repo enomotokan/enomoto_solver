@@ -5156,7 +5156,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
     }
 
     /// LP にカットの行を加える (年齢 0)。
+    #[track_caller]
     pub(super) fn add_cut_rows(&mut self, rows: &[(Vec<(usize, f64)>, f64, f64)]) {
+        if rowsrc_on() && !self.params.submip {
+            rowsrc_count(std::panic::Location::caller(), true, rows.len());
+        }
         self.debug_check_cut_rows(rows);
         // 試作 `ENOMOTO_MIP_CONFCUT`: 衝突・証明のカット (分離の候補にしたものの指紋) が入った数を数える
         if !self.confcut_fp.is_empty() {
@@ -5223,7 +5227,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
     }
 
     /// LP の行を消す (カットの年齢も合わせて消す)。
+    #[track_caller]
     pub(super) fn delete_lp_rows(&mut self, remove: &[bool]) {
+        if rowsrc_on() && !self.params.submip {
+            rowsrc_count(std::panic::Location::caller(), false, remove.iter().filter(|&&b| b).count());
+        }
         self.sync_cut_age();
         self.d2b_store_deleted(remove);
         let m0 = self.p.m;
@@ -9965,4 +9973,41 @@ thread_local! {
 /// 停滞の上限を 30 にすると同じ根が 25 ラウンドで 342.90 まで上がる (SCIP 342.51)
 pub(super) fn rstloop_hold(round_ctr: usize) -> bool {
     env_str!("ENOMOTO_MIP_RSTLOOP").is_some_and(|v| v.contains('n')) && round_ctr < RSTLOOP_PREV_ROUNDS.with(|c| c.get())
+}
+
+/// 診断 `ENOMOTO_MIP_ROWSRC_LOG` (記録だけ、analysis/whyoff_20261130 4 節): 主の求解 (サブ MIP でない) の LP にカットの行を加えた・消した数を、
+/// [`Solver::add_cut_rows`]・[`Solver::delete_lp_rows`] を呼んだ場所 (ファイル:行) ごとに数える。経過の行に合わせて [`rowsrc_print`] で出す
+pub(super) fn rowsrc_on() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| env_str!("ENOMOTO_MIP_ROWSRC_LOG").is_some_and(|v| v != "0"))
+}
+
+thread_local! {
+    /// (ファイル, 行, 加えたか) → (呼んだ回, 行の数)
+    static ROWSRC: std::cell::RefCell<std::collections::BTreeMap<(&'static str, u32, bool), (u64, u64)>> = const { std::cell::RefCell::new(std::collections::BTreeMap::new()) };
+}
+
+fn rowsrc_count(loc: &'static std::panic::Location<'static>, add: bool, n: usize) {
+    if n == 0 {
+        return;
+    }
+    ROWSRC.with(|m| {
+        let mut m = m.borrow_mut();
+        let e = m.entry((loc.file(), loc.line(), add)).or_insert((0, 0));
+        e.0 += 1;
+        e.1 += n as u64;
+    });
+}
+
+/// [`rowsrc_on`] の数を 1 行に出す (累計。`+` は加えた、`-` は消した、`場所:回/行`)
+pub(super) fn rowsrc_print(t: f64, nodes: u64, rows: usize, restarts: u32) {
+    ROWSRC.with(|m| {
+        let m = m.borrow();
+        let mut s = String::new();
+        for (&(f, l, add), &(c, n)) in m.iter() {
+            let f = f.rsplit('/').next().unwrap_or(f);
+            s += &format!(" {}{}:{}:{}/{}", if add { '+' } else { '-' }, f.trim_end_matches(".rs"), l, c, n);
+        }
+        eprintln!("ROWSRC: t {t:.2} restarts {restarts} nodes {nodes} lp_rows {rows} |{s}");
+    });
 }
