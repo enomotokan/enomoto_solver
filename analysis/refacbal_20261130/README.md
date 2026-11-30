@@ -1,37 +1,38 @@
-# LU_REFAC_BAL を外した形の MIPLIB 240 問 (2026-11-30、親の依頼・利用者の承認)
+# LU_REFAC_BAL=k (11-27 の既定) で 1 スレッドの解けた数が減った件の仕組み (2026-11-30)
 
-analysis/cut1t_20261129 7 節: newold の 1 スレッドの遅れ (qap10・mushroom-best・pg5_34・fast0507・swath3 の 2 種) の一番の元は
-`ENOMOTO_LU_REFAC_BAL` (11-27 に既定 `k`)。これを外した形 (`=0`、前の形) を、今の先端の既定と 240 問で比べる。
+依頼 (親、利用者の承認): VB の切り分け (analysis/cut1t_20261129/README.md 7 節) で、1 スレッドの遅れのいちばんの元が `ENOMOTO_LU_REFAC_BAL=k`
+(analysis/lpgap_20261126 9.6 節) と分かった (qap10・mushroom-best・pg5_34・fast0507・swath3)。仕組み・LP での比べ・両方の得を残す試作。
 
-## 1. 設定と版
+- 台: `mech.sh 問題 秒 設定...` (1 スレッド、種は `SEEDS` (既定 1〜3)、`ENOMOTO_MIP_LOG` と `ENOMOTO_SIMPLEX_LUCLOCK_LOG` (LP の求解 1 回ごとの分解の数・反復・秒、
+  200 反復以上の求解)) → `logs/`。ビルドは d3fd6fbe69 (REFAC_BAL のコードは先端と同じ)。
+- 設定: k (既定)、kr (再分解の時期は k、ticks の LU の手間は前の見積り)、0 (外す)。
 
-- cfg.py: `def_t1`・`def_t4` (今の既定) と `nobal_t1`・`nobal_t4` (既定 + `ENOMOTO_LU_REFAC_BAL=0`)。同じ (問題, スレッド) の def と nobal は
-  同じ分担で続けて回す (同じ機械・同じビルド)。
-- 版: **2bfa82393** の src (先端。メモリの直し TAB_MEMCAP・MEMGUARD・DL_SLOW、REFAC_DEADLINE、st3m、POLISH_REUSE を含む)。
-  check_default は先端の ref_default.json と全部一致すること。
-- 分担: `plan.py 10` → shards.json (10 分担、各約 11.8 時間の見積り、960 回)。割り当て: 0 Eugj、1 J2UA、2 HwBw、3 FinV、4 GtSC、5 GcYE、
-  6 HsTC、7 Ei45、8 FcsJ、9 JJTM (cut1t と同じ 10 人)。
+## 1. 仕組み (1 スレッド、600 秒。qap10 は 300 秒・種 1〜3、ほかは種 1)
 
-## 2. 回し方 (分担 K)
+| 問題 | 形 | 時間 (秒) | ノード | 200 反復以上の LP の反復 | 分解 | 分解 1 回あたりの反復 | µs/反復 | ticks/ノード |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| qap10 (種 1/2/3) | k | 123 / 103 / 99 | 19 / 11 / 11 | 233934 (種 1) | 1403 | 167 | 414 | |
+| | kr | 126 / 96 / 97 | 19 / 11 / 11 | 235021 | 1406 | 167 | 424 | |
+| | 0 | 68 / 66 / 60 | 0 / 0 / 0 | 134531 | 521 | 258 | 396 | |
+| mushroom-best | k | 600 (切れ) | 9224 | 128826 | 117 | 1101 | 562 | 0.084 |
+| | 0 | 280 | 2185 | 115233 | 136 | 847 | 576 | 0.152 |
+| pg5_34 | k | 600 (切れ) | 70977 | 170255 | 1516 | 112 | 44 | 0.0068 |
+| | 0 | 510 | 51888 | 185872 | 471 | 395 | 73 | 0.0072 |
+| fast0507 | k | 600 (切れ) | 4411 | 528853 | 6329 | 84 | 223 | 0.067 |
+| | 0 | 493 | 3782 | 390788 | 2277 | 172 | 233 | 0.070 |
+| swath3 | k | 439 | 40102 | 36302 | 92 | 395 | 52 | 0.0097 |
+| | 0 | 223 | 23273 | 25410 | 51 | 498 | 51 | 0.0075 |
 
-newold・cut1t の es_new・venv_new を作り直して使う (計測中はビルドしない)。
+- **1 反復の重さ・ノードあたりの手間は k と 0 でほぼ同じ** (pg5_34 は k の方が軽い)。差はノード数 (木・ヒューリスティクスの道筋)。
+- **k の方が再分解が多い** (分解 1 回あたりの反復が少ない): 分解の手間を重く数えて再分解を遅らせているのではない (FMjE の ns1644855 でも k の更新の中央値 414 < 0 の 583)。
+- **qap10 の分かれ目**: LP プロービングの最初の LP (k 30257 反復・0 37697 反復) が別の最適頂点に着く。根のカットの下界は k の方がむしろ高い (333.899 対 333.787) が、
+  0 は根のヒューリスティクス (clique) の固定で 1008 列が固まり早めのやり直しで 340 (最適) を見つけて根で閉じる。k は 362 で木へ。
+- **kr ≈ k**: qap10 では ticks の LU の数え方 (予算などの判定) の差は元ではない。
+- 他の調べと同じ: FMjE (ns1644855: k の道筋だけ約 66000 反復目から小さいピボットの悪い区間に入る)、GGo5 (analysis/why1t_20261130: swath3・pg5_34 で 1 ノードの手間は同じ、
+  差はノード数)。
+- 見立て: 退化した LP で再分解の時期が変わると、比の判定の同点の崩れ方 (数値の丸め) が変わり、別の最適頂点・別の道に入る。1 スレッドでは種を変えても LP の道は変わらないので
+  3 種とも同じ向きに出る。害は「仕組み」ではなく「道筋の向き」で、問題ごとに k が得をする道もある (lpgap 9.7 節: 4 スレッドは 10teams・neos5・mzzv42z で得)。
 
-```bash
-cd /home/user/es_new && git fetch origin ccr-1beed81b-ex0uhq
-git checkout FETCH_HEAD -- analysis/refacbal_20261130 analysis/protoscreen_20261124 analysis/final_20261118 analysis/combo_20261124
-git checkout 2bfa82393 -- src python Cargo.toml Cargo.lock pyproject.toml
-/home/user/venv_new/bin/pip install -e .
-/home/user/venv_new/bin/python analysis/protoscreen_20261124/check_default.py       # 全部一致
-/home/user/venv_new/bin/python analysis/refacbal_20261130/run.py K                   # → analysis/refacbal_20261130/res_sK.jsonl
-```
+## 2. LP での比べ (lpbench、1 スレッド、3 回の中央値、def と rb0)
 
-- 2 時間の上限で止まったら同じコマンドで回し直す (setsid・nohup は使わない)。区切りごとに push。分担の組み替えは takeover.json・`--tail`。
-- 集計: `summ.py` (nobal_tN / def_tN。表の「既定」は今の既定、「nobal」は REFAC_BAL を外した形)。いつもの目安に加えて、
-  1T で newold の旧いほうだけ解けた 9 問と cut1t の 8 問が戻るか、4T で refacbal の既定化のときに効いていた問題の効きが残るかを見る。
-
-## 3. 始めた記録 (2026-11-30 05:47〜05:48 UTC)
-
-- 10 分担とも始まった (0 Eugj・1 J2UA・2 HwBw・3 FinV・4 GtSC・5 GcYE・6 HsTC・7 Ei45・8 FcsJ・9 JJTM)。
-- 10 人とも es_new の src などを 2bfa82393 にそろえて venv_new を作り直し、check_default は全部一致
-  (air03 0・neos8 0・exp-1-500-5-5 9・qnet1 4・mik-250-20-75-4 5065・markshare_4_0 255209 ノード。cd1bf502f と同じ値)。
-- FcsJ の行の commit 欄は worktree の HEAD (f70b6833b) になる (中身は 2bfa82393 のビルド)。
+(回している。analysis/lpiter_20261127/lpbench_rb_*.jsonl)
