@@ -692,6 +692,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     pub(super) sb_lps: u64,
     /// 分枝の選択の回数と、そのうち双対退化で強分岐をしなかった回数 (診断用)。
     pub(super) sb_degen_stats: [u64; 2],
+    /// 試作 `ENOMOTO_MIP_DEGEN_BRANCH` ([`degen_branch_on`]): 分枝を選んだノードの LP の双対退化の度合い d の (和, 回数)
+    degen_hist: (f64, u64),
     /// 診断 `ENOMOTO_MIP_FEAT_DIAG` (p2inf_20261119) の数え上げ: [下界で刈ったノード, 実行不能で刈ったノード, 整数の葉,
     /// 双対退化の度合いの和 ×1000, 退化を測った数]
     pub(super) feat: [u64; 5],
@@ -4057,6 +4059,8 @@ fn tree_restart_on() -> bool {
 ///   固定 0 本の再スタートが 2〜3 回起き、止まっていた)。
 /// - `n` (試作、既定では使わない。analysis/why1t_20261130 5 節): `g` の重みを、前回の得の重みと今の候補の得 (今の新たな固定の数に同じ式) の
 ///   重みの大きいほうにする。前回の得が小さくても、今の候補で多く固定されていれば再スタートを遅らせない。
+/// - `c` (試作、既定では使わない。analysis/why1t_20261130 11 節): 重みを今の候補の得だけで決める (今の新たな固定の数 k、期待の得は
+///   根の始めに自由な整数列 × `ENOMOTO_T_MIP_RESTART_FAC`)。最初の求解でも当てる。`g` より先に見る。
 /// 試作 `ENOMOTO_MIP_CONFCUT=文字` (既定では使わない、analysis/confcut_20261124/README.md): 衝突・双対証明のうち今の LP 解が破るものを
 /// 分離のカットの候補に入れる ([`Solver::confcut_rows`])。`1`・`c`: 衝突 (証明のプールの衝突の行と、リテラルのプールの 0-1 だけの衝突)。
 /// `p`: 衝突の行でない証明 (打ち切り値の証明・Farkas の証明など)。`n`: ノードの分離をしない取り出したノードでも、この候補だけで
@@ -6568,6 +6572,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         sb_secs: 0.0,
         sb_lps: 0,
         sb_degen_stats: [0; 2],
+        degen_hist: (0.0, 0),
         feat: [0; 5],
         cw_dyn_state: (false, 0, 0, 0),
         cw_ramp_ema: -1.0,
@@ -21188,6 +21193,17 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let sb_iters0 = self.sb_iters;
         self.rootsb_active = false;
         let sb_lps0 = self.sb_lps;
+        // 試作 `ENOMOTO_MIP_DEGEN_BRANCH` ([`degen_branch_on`]): このノードの LP の双対退化の度合い d (非基底の列のうち被約費用 0 の割合、
+        // [`Self::dual_degeneracy`]) を足し、木でたどった頂点の d の単純平均 r から重み w = 1 / (1 + 10^(−10 (r − 0.8))) = σ(10 ln10 (r − 0.8)) = σ(23.0 (r − 0.8)) を決める。
+        // 真ん中 0.8 は「双対退化のため強分枝なし」の基準、傾き 10 (10 の冪で) は `ENOMOTO_MIP_S4_DEGSCORE` の物差し 10^(10 d) (HiGHS の
+        // `computeLPDegneracy`)。スレッドごとの平均なので、スレッドの数に依らない。主の木だけ
+        if degen_branch_on() && !self.params.submip {
+            let (d, _) = self.dual_degeneracy();
+            self.degen_hist.0 += d;
+            self.degen_hist.1 += 1;
+            let r = self.degen_hist.0 / self.degen_hist.1 as f64;
+            self.pc.degen_w = 1.0 / (1.0 + 10f64.powf(-10.0 * (r - 0.8)));
+        }
         let r = self.select_branch_inner(frac, node_obj, depth);
         // 診断 `ENOMOTO_MIP_SBTRACE=N` (振る舞いは変えない、sbadapt_20261124 6 節): 部分 MIP でない始めの N ノードで、分枝の選び方を 1 行ずつ出す
         // (ノード番号・深さ・ノードの値・候補の数・この選びで解いた強分枝の LP・伝播で切った子の累計・結果)
@@ -31777,7 +31793,16 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let need = (r * (10.0 + 0.0005 * done as f64) * 1.5f64.powi(self.params.restarts as i32)).round().max(1.0) as u32;
         // `ENOMOTO_MIP_TREEEFF` の `g` (試作): 前回の再スタートの得の重み w (σ(ln(得 / 期待))、最初の求解は 1) で、要る連続の回数を 1 / w 倍にする
         // (得のなかった再スタートを繰り返さない。判定の基準そのものは変えない)
-        let need = if treeeff('g') {
+        // 試作 `ENOMOTO_MIP_TREEEFF` の `c` (既定では使わない、analysis/why1t_20261130 11 節): 重みを前回の再スタートの実績ではなく、今の候補の得だけで
+        // 決める。今の新たな固定の割合 (根の始めに自由な整数列 free0 に対する割合) を、期待の割合 (`ENOMOTO_T_MIP_RESTART_FAC`、g と同じ) と比べ、
+        // w = σ(ln((k + 1) / (f·free0 + 1)))、要る連続の回数を 1 / w 倍にする (最初の求解も同じ)。`g` と一緒なら `c` を使う。
+        // (P と swath3・pg5_34 のログで、前回の得は次の得 (問題の中で ρ −0.05) も再スタートの効き目も予測しなかった)
+        let need = if treeeff('c') {
+            let e = rst_fac(tunable!("ENOMOTO_T_MIP_RESTART_FAC", 0.025, f64)) * free0 as f64;
+            let ratio = (newly as f64 + 1.0) / (e + 1.0);
+            let w = ratio / (1.0 + ratio);
+            (need as f64 / w.max(1e-9)).ceil().min(u32::MAX as f64) as u32
+        } else if treeeff('g') {
             let w = *self.tr_gain_w.get_or_insert_with(|| if self.params.restarts > 0 { TR_GAIN.with(|c| c.take()).unwrap_or(1.0) } else { TR_GAIN.with(|c| c.set(None)); 1.0 });
             // 試作 `ENOMOTO_MIP_TREEEFF` の `n` (既定では使わない、analysis/why1t_20261130 5 節): いま再スタートすれば得られる得 (今の新たな固定の数)
             // にも同じ σ(ln((k + 1) / (e + 1))) を当て、前回の得の重みと大きいほうを使う (前回の得が小さくても、今の候補の得が大きければ止めない。
@@ -33035,6 +33060,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 eprintln!("MIP: NODECNT degenerate duals (tid {}): nodes {}, candidates {}, btran {}, fixed by theta >= gap {}, fixed by theta = inf {}, nodes changed {}, sign mismatch {}", self.pool_tid, c[0], c[1], c[2], c[3], c[4], c[5], c[6]);
             }
             eprintln!("MIP: branching: {} selections, {} without strong branching for dual degeneracy; sb LPs {} iters {}", self.sb_degen_stats[0], self.sb_degen_stats[1], self.sb_lps, self.sb_iters);
+            if degen_branch_on() && !self.params.submip {
+                eprintln!("MIP: DEGEN_BRANCH (tid {}): node LPs measured {}, mean dual degeneracy {:.4}, weight {:.4}", self.pool_tid, self.degen_hist.1, self.degen_hist.0 / self.degen_hist.1.max(1) as f64, self.pc.degen_w);
+            }
             if env_str!("ENOMOTO_MIP_RELPS").is_some() || env_str!("ENOMOTO_MIP_RELPS_DIAG").is_some() {
                 eprintln!(
                     "MIP: RELPS: selections with strong branching {}, picked an unreliable column without strong branching {}, capped children observed {}, root sb iters not counted {}",
@@ -33858,6 +33886,14 @@ pub(super) fn relps_has(c: char) -> bool {
 pub(super) fn sbdegen_on() -> bool {
     static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *V.get_or_init(|| env_str!("ENOMOTO_MIP_SBDEGEN").is_some_and(|v| v != "0"))
+}
+
+/// 試作 `ENOMOTO_MIP_DEGEN_BRANCH` (既定オフ、`=1` で使う。analysis/degenbr_20261130、ns1208400 の調べの案): 双対退化の強い木では、
+/// 分枝の点数を LP の頂点の分数の値に頼らない形 (推論・打ち切り・衝突の点数、擬似費用の端数を 0.5 に) に寄せる ([`Solver::select_branch`]・
+/// [`super::pseudocost::Pseudocost::degen_w`])
+pub(super) fn degen_branch_on() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| env_str!("ENOMOTO_MIP_DEGEN_BRANCH").is_some_and(|v| v != "0"))
 }
 
 /// 試作 `ENOMOTO_MIP_SB_ADAPT` の確率の判定に使う [0, 1) の擬似乱数 (ノード番号 `k` と用途 `salt` から決まる。同じ種なら同じ値)
