@@ -43,14 +43,15 @@ pub struct MipProblem {
     /// 消した従属な等式 ([`super::mcf::McfPre`])。前処理の最後 ([`super::solver::depdrop_struct`]) が置き、分枝切除法が使う。
     /// 行を変える処理 (`from_rows` で作り直すなど) は持ち越さない
     pub(super) mcf_pre: Option<std::sync::Arc<super::mcf::McfPre>>,
-    /// 前処理の最後 (対称性の検出の後) に作り、分枝切除法の全スレッドで共有する構造 ([`PreStruct`]、`super::build_prestruct`)。
+    /// 前処理の最後 (ROWCLEAN の後・対称性の検出の前) に作り、分枝切除法の全スレッドで共有する構造 ([`PreStruct`]、`super::build_prestruct`)。
     /// `from_rows` では空 (サブ MIP・再スタートの後の作り直しでは、また前処理の最後を通ったときに作る)
     pub(crate) pre: Option<std::sync::Arc<PreStruct>>,
 }
 
-/// 前処理の最後 (対称性の検出の後) に作り、分枝切除法の全スレッドで共有する構造 ([`MipProblem::pre`])。
-/// 欄ごとに `Option` で、使う側は空ならその場で作る形に戻る
-#[derive(Default)]
+/// 前処理の最後 (ROWCLEAN の後・対称性の検出の前) に作り、分枝切除法の全スレッドで共有する構造 ([`MipProblem::pre`])。
+/// 欄ごとに `Option` で、使う側は空ならその場で作る形に戻る。対称性の行を足す ([`super::add_symmetry_rows`]) ときは引き継ぎ、
+/// 双子の列を併合する ([`super::merge_twin_classes`]) ときは変数上下限を作り直す
+#[derive(Default, Clone)]
 pub(crate) struct PreStruct {
     /// 変数上下限 ([`super::cuts::VarBounds::from_rows`] の結果。p の行だけから決まる)。`ENOMOTO_MIP_PRE_VB=0` で作らない (使う側がその場で作る前の形)
     pub(crate) vb: Option<std::sync::Arc<super::cuts::VarBounds>>,
