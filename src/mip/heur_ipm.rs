@@ -122,6 +122,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if !self.params.submip && self.snap.is_none() && acfix_d() {
             self.acfix_dual(Instant::now() + Duration::from_secs_f64(budget));
         }
+        // `ENOMOTO_MIP_MEMGUARD` ([`crate::memguard`]): 内点法の KKT 系を持てなければ回さない (持った分はこの関数の終わりに返す)
+        let Some(_mg_tok) = crate::memguard::acquire(crate::memguard::Kind::Ipm, crate::memguard::est_ipm(p.m, p.n, p.nnz)) else {
+            return false;
+        };
         let det_i = super::solver::det1t('i');
         let deadline = Instant::now() + Duration::from_secs_f64(if det_i { 10.0 * budget } else { budget });
         // `ENOMOTO_MIP_IPM_HEUR_GDL` (既定オン、2026-11-29、`0` か `off` で前の形): 壁時計の安全網 (`DET1T` の `i` では予算の 10 倍) を全体の期限までにする
