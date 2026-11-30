@@ -935,21 +935,10 @@ pub(crate) mod presolve {
     /// (`ENOMOTO_T_REDEQ_QR_RANK_TOL`)。
     pub(crate) const REDEQ_QR_RANK_TOL: f64 = 1e-9;
 
-    /// 疎消去でピボット候補が満たすべき安定性の下限。行列全体の現在の最大絶対値に
-    /// 対する比で判定する (列内最大でなく全体最大に対する比なので階数判定として正しい)。
-    pub(crate) const PIVOT_STABILITY: f64 = 0.1;
-
-    /// 疎消去で行を一次従属 (冗長) とみなす閾値。ピボット値が
-    /// `DEP_TOL * (その行の元のノルム)` 以下なら従属と判定する。
+    /// 疎消去で行を一次従属 (冗長) とみなす閾値。消去の残りの要素がすべて
+    /// `DEP_TOL * (その行の元のノルム)` 以下なら従属と判定する (`simplex::lu::independent_rows`。
+    /// ピボットの許容は LU 分解と同じ閾値ピボット)。
     pub(crate) const DEP_TOL: f64 = 1e-9;
-
-    /// ブロック分解後の非自明ブロック (サイズ > 1) の総行数がこれ以上なら、
-    /// ブロックごとの消去を rayon で並列実行する。
-    pub(crate) const PARALLEL_DECOMPOSE_ROW_THRESHOLD: usize = 64;
-
-    /// 等式行数がこれ未満なら Dulmage-Mendelsohn ブロック分解を省き、
-    /// 疎消去を直接呼ぶ (小さい問題では分解のオーバーヘッドが得にならない)。
-    pub(crate) const MIN_ROWS_FOR_BLOCK_DECOMPOSE: usize = 300;
 
     // ---- scaling ----
 

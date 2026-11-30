@@ -196,7 +196,9 @@ pub fn tarjan_scc(adj: &[Vec<usize>]) -> Vec<Vec<usize>> {
 /// 「独立に処理してよい」の意味は用途による。正方で構造的に正則な行列なら各対角
 /// ブロックも正方・構造的正則で、ブロックごとに独立に LU 分解できる。一般の長方形・
 /// 階数落ち行列で行ごとの性質 (一次従属性など) を調べる用途での保証は
-/// `presolve::redundancy::dulmage_mendelsohn_blocks` の説明を参照。
+/// 限られる (以前は `presolve::redundancy` の階数判定の前処理に使い、「単独ブロックの行は従属になりえない」として
+/// 調べずに残していたが、行の少ない長方形の系で従属を見落とした (ns1644855) ため 2026-11-30 にやめた。現在は本番コードから使われていない)。
+#[allow(dead_code)]
 pub fn dulmage_mendelsohn_blocks(adj: &[Vec<usize>], n_cols: usize) -> Vec<Vec<usize>> {
     let n_rows = adj.len();
     let match_row = max_bipartite_matching(adj, n_cols);
