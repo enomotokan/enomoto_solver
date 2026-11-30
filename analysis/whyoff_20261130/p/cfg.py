@@ -13,3 +13,5 @@ for th in ("t1", "t4"):
     CFGS[f"ik_{th}"] = {**I, **K}
 P1 = {1: ("i", I, True, True, "whyoff_20261130/p"), 2: ("k", K, True, True, "whyoff_20261130/p"), 3: ("ik", {**I, **K}, True, True, "whyoff_20261130/p")}
 PLAN = [f"{c}_{th}" for th in ("t1", "t4") for c in ("def", "i", "k", "ik")]
+# 親の指示 (2026-11-30): まず {def, ik} × {1T, 4T} の 696 回 (PLANA、4 分担 → shards_A.json)。i・k 単独は ik に害が出たときだけ
+PLANA = [f"{c}_{th}" for th in ("t1", "t4") for c in ("def", "ik")]
