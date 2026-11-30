@@ -133,3 +133,28 @@ cd /home/user/es_new && ES_PY_OLD=/home/user/venv_old/bin/python ES_PY_NEW=/home
   kasavu 1・4 スレッドとも止めた。新しい既定は snp 18・17 秒、ns1644855 1 スレッド 10 秒、dano3_5 7 秒、ほかは 1〜4.5 秒 (kasavu は 4.4・4.5 秒で返る)。
 - 新しい既定で越えた 19 回を `ovnew.py` で LOG つきで回し直して分ける (8 節に足す)。旧い既定の越えの中身は heurfp の 240 問 (版 bb9540475、
   研磨の直しの前) の分類 (analysis/heurfp_20261128/s2 README の最後の節) と同じ型と見込む。
+
+## 8. 新しい既定で越えた回の中身 (`ovnew.py`・`ovnew_summ.txt`、19 回、私と FcsJ)
+
+新しい既定 (ad4170bd3) で越えた 19 回 (square41・47 を除く) を `ENOMOTO_MIP_LOG=1` で回し直した (分け方は heurfp の overlog.py と同じ。実時間の刻みで数える)。
+
+| 分類 | 回数 | 越えた秒 (求解の秒 − 600) |
+|---|---:|---|
+| 最後の研磨 | 8 | snp-02-004-104 1T 15.9 (研磨 15.7)、dano3_5 1T 6.9、kasavu 1T 3.7・4T 3.3、tutaki 1T 2.7、ほか 3 回 1.1〜1.6 |
+| 越えない (回し直すと 600.8 秒以内) | 7 | snp 4T (元 17.3 → 0.2)、ns1644855 4T、highschool1-aigio・temuka 1T・neos-848589 1T・rmatr200-p5・sorrell3 |
+| 締めくくりまで | 3 | **ns1644855 1T 20.3**、temuka 4T 1.6、savsched1 4T 1.3 |
+| 根の interior rounding が止まらない | 1 | bohle 1T (900 秒で止めた。b486d119a で直った、ad4170bd3 はその前) |
+
+- **研磨の直しで、越えは大きく減った**: 旧い版の bb9540475 (heurfp の 240 問) では cuanza 1T 123 秒・buildingenergy 24〜33 秒・kasavu は研磨が終わらず
+  900 秒、新しい既定では cuanza 1.1 秒・buildingenergy は越えない・kasavu 3〜4 秒。残る研磨の越えで大きいのは snp 1T (15.7 秒) と dano3_5 (6.9 秒)。
+  snp の 4T は POLISH_REUSE (ad4170bd3 の後に既定) が効く型 (再スタートの後で待つ従がいる回) で、今回は 0.2 秒だった。
+- **ns1644855 1T (FcsJ がログを見た)**: 根の LP (最初の LP、dual simplex) がソルバーの時計で 5.3 秒から 611.8 秒まで回り続け (100609 反復、根は
+  解けていない)、ソルバーの中の期限 (その時計で 591.5 秒 = 求解の 600 秒) を 20.3 秒過ぎてから止まった (`OVERRUN3: dual simplex singular-basis bailout
+  after the deadline`、`root LP stopped at the time limit (611.78s, 20.28s past the deadline)`)。TICKS では LU が全体の約 1/3。
+  **根の LP の反復の間の期限の確かめが 20 秒ほど届かない** (重い LU の分解・更新の途中)。600 秒を越えた 20.2 秒の内訳は、根の LP 約 11.8 秒 +
+  締めくくり約 8.4 秒 (FcsJ の訂正による)。研磨とは別の直しの候補。
+- temuka 4T・savsched1 4T は 1〜2 秒で、締めくくりの前の木・根の処理の遅れ (heurfp の temuka は根のカットのループの LP の解き直し)。
+- 追記 (2026-11-30、HANG の知らせ、analysis/hang_20261129 6・8 節・analysis/memguard_20261130): rail02・bohle・kasavu の OOM・kill の直し
+  (TAB_MEMCAP・MEMGUARD・DL_SLOW・IPM の止まらない件の直し) が既定に入った。newold の新しい版 (ad4170bd3) にはどれも入っていない。
+  直した先端では 3 問の 1・4 スレッドとも 600.3〜605.1 秒で時間切れとして返る (P 58 問 × 種 3 で 1T 1.001・4T 0.997、解けた数・食い違いは同じ)。
+  newold の比べでは、この 3 問は「両方無効」または状態の分かれとして別に扱う (7 節の表の 240 問の比はこれを含むが、どれも時間切れ側で比への効きは小さい)。
