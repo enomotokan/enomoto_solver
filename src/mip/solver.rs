@@ -778,6 +778,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     pub(super) alns_w: f64,
     /// r_lns の窓: (最後に見た暫定解の値, 1 つ前に暫定解が変わった時の (大近傍探索の手間, ALNS-CP の改善の合計), 最後に変わった時の同じ組)
     pub(super) alns_win: (f64, (f64, f64), (f64, f64)),
+    /// `ENOMOTO_MIP_ALNS` の `i` ([`super::alns_cp::budget_integrate`]): (前に積んだ時の手間の合計, 積んだ予算の手間)
+    pub(super) alns_bank: Option<(f64, f64)>,
     /// `ENOMOTO_MIP_SUBB_DIV` (試作): 近傍の多様化の状態 ([`super::subb::DivState`])
     pub(super) subb: super::subb::DivState,
     /// `ENOMOTO_MIP_MEMBQ_LNSGROW` (試作、analysis/membq_path_20261105.md): ALNS の腕ごとの、サブ MIP の時間の上限の倍率。
@@ -4053,6 +4055,8 @@ fn tree_restart_on() -> bool {
 ///   閾値の数 e (`ENOMOTO_T_MIP_RESTART_FAC` × 分母) を期待の得として w = σ(ln((k + 1) / (e + 1))) にし、木の中の再スタートに要る
 ///   「木が大きい」の連続の回数を 1 / w 倍にする (最初の求解は w = 1)。固定のない再スタートを繰り返さない (30n20b8 は T1PRIMAL の早い解で
 ///   固定 0 本の再スタートが 2〜3 回起き、止まっていた)。
+/// - `n` (試作、既定では使わない。analysis/why1t_20261130 5 節): `g` の重みを、前回の得の重みと今の候補の得 (今の新たな固定の数に同じ式) の
+///   重みの大きいほうにする。前回の得が小さくても、今の候補で多く固定されていれば再スタートを遅らせない。
 /// 試作 `ENOMOTO_MIP_CONFCUT=文字` (既定では使わない、analysis/confcut_20261124/README.md): 衝突・双対証明のうち今の LP 解が破るものを
 /// 分離のカットの候補に入れる ([`Solver::confcut_rows`])。`1`・`c`: 衝突 (証明のプールの衝突の行と、リテラルのプールの 0-1 だけの衝突)。
 /// `p`: 衝突の行でない証明 (打ち切り値の証明・Farkas の証明など)。`n`: ノードの分離をしない取り出したノードでも、この候補だけで
@@ -5018,6 +5022,12 @@ pub(super) struct ShaveDecide {
 /// - `s` (6 節): 外側の根で並列のサブ MIP を全部待つ間 ([`Solver::join_submips`])、眠る代わりに主が解発見スレッドの並びを 1 つずつ回す。
 ///   待っているサブ MIP が全部終わる (か一時停止する) と、回しているものも [`Solver::time_up`] で止める (待ちより長く根を延ばさない)
 /// - `d` (6.4 節、`s` の直し): `s` から局所探索を外し、ダイビング 3 種と Pump だけを回す (局所探索は `time_up` を見ず、P で `s` の害の元だった)
+/// 試作 `ENOMOTO_MIP_FACE_VERTEX` (既定では使わない、analysis/facevertex_20261130): 根の LP の最適面の中で端数のある整数列の少ない
+/// 頂点を選び直す ([`Solver::face_vertex`])。値の文字: `a` = 根の最初の LP の後 (カットの前)、`b` = 根のカットのループの終わり
+pub(super) fn face_vertex_on(c: char) -> bool {
+    env_str!("ENOMOTO_MIP_FACE_VERTEX").is_some_and(|v| v.contains(c))
+}
+
 pub(super) fn par4role(c: char) -> bool {
     env_def!("ENOMOTO_MIP_PAR4ROLE", "d").is_some_and(|v| v.contains(c))
 }
@@ -6611,6 +6621,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         alns_lns_gain: 0.0,
         alns_w: 1.0,
         alns_win: (f64::NAN, (0.0, 0.0), (0.0, 0.0)),
+        alns_bank: None,
         subb: Default::default(),
         lns_grow: [1.0; 6],
         submip_nosol_timeout: false,
@@ -7373,6 +7384,11 @@ pub(super) fn nra_order() -> char {
 /// (2026-11-28 に既定化、`=0`・`off` で切る。analysis/base1_20261128)
 pub(super) fn nra_share_on() -> bool {
     env_def!("ENOMOTO_MIP_NRA_SHARE", "1").is_some()
+}
+
+/// `ENOMOTO_MIP_NRA_K2Y` (試作、既定では使わない。analysis/whyoff_20261130): [`Solver::nra_k2_tight`] に持ち込みと同じ `3` の絞りを掛ける
+pub(super) fn nra_k2y_on() -> bool {
+    env_str!("ENOMOTO_MIP_NRA_K2Y").is_some_and(|v| v != "0")
 }
 
 pub(super) fn nra_has(c: char) -> bool {
@@ -10443,6 +10459,150 @@ impl<'a, L: MipLp> Solver<'a, L> {
         );
     }
 
+    /// 試作 `ENOMOTO_MIP_FACE_VERTEX` (既定では使わない、analysis/facevertex_20261130): 根の LP が最適のとき、最適面の中で
+    /// 端数のある整数列の少ない頂点を選び直す。被約費用が 0 でない列と双対値が 0 でない行を今の境界に固定して最適面に絞り、
+    /// 2 つ目の目的 (端数のある整数列を近い側の整数へ寄せる: 端数 < 0.5 なら +1、> 0.5 なら −1) で今の基底から温めて解き直す
+    /// (反復の上限は既存の [`super::polish_iter_cap`])。端数のある整数列が減れば、元の目的と境界に戻してその基底から解き直し、
+    /// 最適で目的値が変わらず (相対 1e-7)、端数の列が元より少なければ採る。それ以外は元の状態に戻す。`tag` はログの印。
+    /// 戻り値は採ったか。
+    fn face_vertex(&mut self, tag: char) -> bool {
+        let t0 = Instant::now();
+        let x0 = self.lp.col_values();
+        let frac0 = self.fractional(&x0);
+        if frac0.is_empty() || self.time_up() {
+            return false;
+        }
+        let n = self.p.n;
+        let m = self.lp.num_rows();
+        let obj0 = self.lp.objective();
+        let it0 = self.lp.total_iterations();
+        let saved = self.lp.save_state();
+        let c0 = self.lp.costs();
+        let d = self.lp.reduced_costs();
+        let y = self.lp.row_duals();
+        let act = self.lp.row_activities();
+        // 双対の許容誤差: 被約費用・双対値がこれより大きい列・行を最適面の外へ動かせないものとして固定する
+        let dtol = 1e-7;
+        let mut col_back: Vec<(usize, f64, f64, f64)> = Vec::new();
+        for j in 0..n {
+            let (lo, up) = self.lp.col_bounds(j);
+            if lo >= up || d[j].abs() <= dtol * (1.0 + c0[j].abs()) {
+                continue;
+            }
+            let v = if d[j] > 0.0 { lo } else { up };
+            if v.is_finite() {
+                self.lp.set_col_bounds(j, v, v);
+                col_back.push((j, lo, up, v));
+            }
+        }
+        let mut row_ch: Vec<(usize, f64, f64)> = Vec::new();
+        let mut row_back: Vec<(usize, f64, f64)> = Vec::new();
+        for i in 0..m.min(y.len()) {
+            if y[i].abs() <= dtol {
+                continue;
+            }
+            let (lo, up) = self.lp.row_bounds(i);
+            if lo >= up {
+                continue;
+            }
+            let a = act.get(i).copied().unwrap_or(f64::NAN);
+            let v = if lo.is_finite() && (!up.is_finite() || (a - lo).abs() <= (a - up).abs()) { lo } else { up };
+            if v.is_finite() {
+                row_ch.push((i, v, v));
+                row_back.push((i, lo, up));
+            }
+        }
+        if !row_ch.is_empty() {
+            self.lp.set_row_bounds_many(&row_ch);
+        }
+        // 2 つ目の目的は端数の距離の和 (線形) なので、端数の列の数は増えることもある。減る間は、着いた点の端数から目的を作り直して
+        // 続ける (反復の合計は上限 `cap` まで)。いちばん少なかった点の基底を残す
+        let cap = super::polish_iter_cap(m, n);
+        let mut frac = frac0.clone();
+        let mut best: Option<(usize, super::lp::Basis)> = None;
+        let mut st2 = LpStatus::Optimal;
+        let mut rounds = 0usize;
+        loop {
+            let used = self.lp.total_iterations() - it0;
+            if used >= cap || self.time_up() {
+                break;
+            }
+            let mut c2 = vec![0.0; n];
+            for &(j, v) in &frac {
+                c2[j] = if v - v.floor() < 0.5 { 1.0 } else { -1.0 };
+            }
+            self.lp.set_costs(&c2);
+            st2 = self.lp.solve(&SolveLimits { iteration_limit: cap - used, cutoff: f64::INFINITY, deadline: self.deadline });
+            rounds += 1;
+            if st2 != LpStatus::Optimal {
+                break;
+            }
+            frac = self.fractional(&self.lp.col_values());
+            if frac.len() >= best.as_ref().map_or(frac0.len(), |b| b.0) {
+                break;
+            }
+            best = Some((frac.len(), self.lp.basis()));
+            if frac.is_empty() {
+                break;
+            }
+        }
+        let it_face = self.lp.total_iterations() - it0;
+        let nfrac2 = best.as_ref().map_or(usize::MAX, |b| b.0);
+        let mut kept = false;
+        let (mut st3, mut it_back, mut nfrac3, mut odiff) = (None, 0u64, usize::MAX, f64::NAN);
+        if let Some((_, mut b)) = best {
+            // 元の目的と境界に戻し、見つけた基底から解き直す (非基底で固定した列・行は、固定した側の状態にする)
+            self.lp.set_costs(&c0);
+            if !row_back.is_empty() {
+                self.lp.set_row_bounds_many(&row_back);
+            }
+            for &(j, lo, up, v) in &col_back {
+                if b.col[j] != VarStatus::Basic {
+                    b.col[j] = if v == lo { VarStatus::Lower } else { VarStatus::Upper };
+                }
+                self.lp.set_col_bounds(j, lo, up);
+            }
+            for (&(i, lo, _), &(_, v, _)) in row_back.iter().zip(row_ch.iter()) {
+                if b.row[i] != VarStatus::Basic {
+                    b.row[i] = if v == lo { VarStatus::Lower } else { VarStatus::Upper };
+                }
+            }
+            self.lp.set_basis(&b);
+            let it1 = self.lp.total_iterations();
+            let s = self.lp.solve(&SolveLimits { iteration_limit: cap, cutoff: f64::INFINITY, deadline: self.deadline });
+            it_back = self.lp.total_iterations() - it1;
+            st3 = Some(s);
+            if s == LpStatus::Optimal {
+                nfrac3 = self.fractional(&self.lp.col_values()).len();
+                odiff = self.lp.objective() - obj0;
+                kept = nfrac3 < frac0.len() && odiff.abs() <= 1e-7 * obj0.abs().max(1.0);
+            }
+        }
+        if !kept {
+            self.lp.set_costs(&c0);
+            if !row_back.is_empty() {
+                self.lp.set_row_bounds_many(&row_back);
+            }
+            self.lp.restore_state(&saved);
+        }
+        if self.params.verbose {
+            eprintln!(
+                "MIP: FACE_VERTEX {tag}: fractional {} -> {} (face LP {rounds} rounds, last {st2:?}, {it_face} iters, cap {cap}; fixed {} columns, {} rows){} -> {} ({:.3}s)",
+                frac0.len(),
+                if nfrac2 == usize::MAX { "-".to_string() } else { nfrac2.to_string() },
+                col_back.len(),
+                row_ch.len(),
+                match st3 {
+                    Some(s) => format!("; back to the objective: {s:?}, {it_back} iters, fractional {}, obj diff {odiff:.3e}", if nfrac3 == usize::MAX { "-".to_string() } else { nfrac3.to_string() }),
+                    None => String::new(),
+                },
+                if kept { "kept" } else { "restored" },
+                t0.elapsed().as_secs_f64()
+            );
+        }
+        kept
+    }
+
     /// 現在の LP 解で整数でない整数列の (列, 値) の一覧。
     /// `ENOMOTO_MIP_HNFBR` (改良 11-08、試作) なら、合同式 x ≡ r (mod m) の列は y = (x - r)/m が整数でないときも入れる
     /// (x が整数でも合同式に合わなければ分枝の候補。整数列がすべて整数なら行から合同式は成り立つので、一覧が空かどうかは変わらない)
@@ -10546,6 +10706,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         if !self.params.verbose {
             return;
+        }
+        // 診断 `ENOMOTO_MIP_ROWSRC_LOG` (記録だけ): カットの行を加えた・消した数を呼んだ場所ごとに (主の求解のスレッド 0 だけ)
+        if super::separation::rowsrc_on() && !self.params.submip && self.pool_tid == 0 {
+            super::separation::rowsrc_print(self.start.elapsed().as_secs_f64(), self.nodes, self.lp.num_rows(), self.params.restarts);
         }
         eprintln!(
             "MIP: {:8.2}s nodes {:8} open {:7} lb {:.8e} ub {:.8e} lp_iters {} sb_iters {} sb_lps {} sb_secs {:.2} node_iters {} (first {}, lps {}) heur_iters {} dive_iters {} lp_rows {} node_cut_secs {:.2}{}",
@@ -11331,7 +11495,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 }
                 let mut c: Vec<(usize, f64)> = (s..e).map(|t| (self.pool_idx[t] as usize, self.pool_val[t])).collect();
                 c.sort_by_key(|&(j, _)| j);
-                !in_lp.contains(&super::separation::cut_fingerprint(&c, r))
+                let fp = super::separation::cut_fingerprint(&c, r);
+                // `ENOMOTO_MIP_NRA_K2Y` (試作、既定では使わない。analysis/whyoff_20261130 1.3 節): 再スタートで実際に持ち込むのと同じく、
+                // `3` の絞り ([`Self::nra_k3_young`]: nra が外した行で、外さなければまだ LP に残っていたもの) を掛けて数える。
+                // 絞らないと、プールの締まったカットを全部数え (kasai で 2655 本)、持ち込むのは 3 本なのに判定 `K`・`R` を外していた
+                !in_lp.contains(&fp) && !(nra_k2y_on() && nra_has('3') && !self.nra_k3_young(fp))
             })
             .count()
     }
@@ -12864,6 +13032,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 return self.finish(MipStatus::TimeLimit, root_obj);
             }
         }
+        // 試作 `ENOMOTO_MIP_FACE_VERTEX` の `a` (既定では使わない、analysis/facevertex_20261130): カットの前に、根の LP の最適面の中で
+        // 端数の少ない頂点を選び直す ([`Self::face_vertex`])
+        if face_vertex_on('a') && !self.params.submip && self.snap.is_none() {
+            self.face_vertex('a');
+        }
         // カットを加える前の根の LP 解 (RENS の 2 つ目の近傍に使う)
         let x_root0 = self.lp.col_values();
         // 試作 `ENOMOTO_MIP_ROOTLP_BOTH`: 2 つ目の頂点と比べる根の LP の基底
@@ -13073,6 +13246,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
                             self.lp = keep_lp;
                         }
                     }
+                }
+                // 試作 `ENOMOTO_MIP_FACE_VERTEX` の `b`: 根のカットのループの終わり (根のヒューリスティクスと木の前) に、最適面の中で
+                // 端数の少ない頂点を選び直す
+                if face_vertex_on('b') && !self.params.submip && self.snap.is_none() && !self.root_gap_closed() {
+                    self.face_vertex('b');
                 }
                 root_obj = self.lp.objective() + self.p.offset;
                 self.root_lb = root_obj;
@@ -17034,6 +17212,17 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     // 試作 `ENOMOTO_MIP_TICKS` の `n` ([`super::ticks_on`]): 時間の規則と同じ式を手間の単位 ([`crate::ticks`]) で数える (`TIMEDEP` の `n` より先)
                     let tk_n = lns_time && super::ticks_on('n') && !self.params.submip;
                     let lns_avail_tk = frac * (crate::ticks::total() - self.ticks0) - self.lns_ticks + self.heur_adapt_extra.0;
+                    // `ENOMOTO_MIP_ALNS` の `i` (試作): 割合 × 手間の経過の差分を積む (初めて積む時は、それまでの経過に今の割合を掛けた既定と同じ量から始める)
+                    let alns_int = super::alns_cp::budget_integrate() && !self.params.submip && self.pool.is_none() && self.params.threads <= 1 && self.incumbent.is_some();
+                    let lns_avail_tk = if alns_int {
+                        let now = crate::ticks::total();
+                        let (t_prev, bank) = self.alns_bank.unwrap_or((self.ticks0, 0.0));
+                        let bank = bank + frac * (now - t_prev).max(0.0);
+                        self.alns_bank = Some((now, bank));
+                        bank - self.lns_ticks + self.heur_adapt_extra.0
+                    } else {
+                        lns_avail_tk
+                    };
                     let td_n = !tk_n && lns_time && super::timedep('n') && !self.params.submip;
                     let lns_avail_it = frac * (self.node_iters + self.sb_iters) as f64 - self.lns_iters as f64;
                     let lns_avail = frac * self.start.elapsed().as_secs_f64() - self.lns_secs + self.heur_adapt_extra.1;
@@ -17060,6 +17249,19 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     }
                     if heur_ok && node.depth > 0 && (plunge_depth == 0 || robust_stall('l')) && self.incumbent.is_some() && self.nodes >= self.last_rins + lns_freq && lns_ok {
                         self.last_rins = self.nodes;
+                        // `ENOMOTO_MIP_ALNS_BUDGET_LOG` (記録だけ、analysis/whyoff_20261130): 呼ぶ時の割合と予算の残り (手間の秒)
+                        if env_str!("ENOMOTO_MIP_ALNS_BUDGET_LOG").is_some() {
+                            let rates = if super::alns_cp::budget_on() { self.alns_rates(node.depth) } else { None };
+                            eprintln!(
+                                "ALNSBUD: t {:.2} nodes {} frac {frac:.4} avail {:.3} used {:.3} elapsed {:.3} rates {:?}",
+                                self.start.elapsed().as_secs_f64(),
+                                self.nodes,
+                                lns_avail_tk * 1e-9,
+                                self.lns_ticks * 1e-9,
+                                (crate::ticks::total() - self.ticks0) * 1e-9,
+                                rates
+                            );
+                        }
                         let t_lns = Instant::now();
                         // `ENOMOTO_MIP_ROBUST_IMPORT` ([`robust_import`]): 従のスレッドは共有の最良の解を近傍の中心にする
                         if robust_import() && self.pool_tid != 0 {
@@ -31577,6 +31779,16 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // (得のなかった再スタートを繰り返さない。判定の基準そのものは変えない)
         let need = if treeeff('g') {
             let w = *self.tr_gain_w.get_or_insert_with(|| if self.params.restarts > 0 { TR_GAIN.with(|c| c.take()).unwrap_or(1.0) } else { TR_GAIN.with(|c| c.set(None)); 1.0 });
+            // 試作 `ENOMOTO_MIP_TREEEFF` の `n` (既定では使わない、analysis/why1t_20261130 5 節): いま再スタートすれば得られる得 (今の新たな固定の数)
+            // にも同じ σ(ln((k + 1) / (e + 1))) を当て、前回の得の重みと大きいほうを使う (前回の得が小さくても、今の候補の得が大きければ止めない。
+            // swath3 の種 2 は前回の得 1 本で w = 0.07、要る回数 7 → 100 になり、新たな固定 802 本の再スタートが起きなかった)
+            let w = if treeeff('n') {
+                let e = rst_fac(tunable!("ENOMOTO_T_MIP_RESTART_FAC", 0.025, f64)) * self.restart_denom() as f64;
+                let ratio = (newly as f64 + 1.0) / (e + 1.0);
+                w.max(ratio / (1.0 + ratio))
+            } else {
+                w
+            };
             (need as f64 / w.max(1e-9)).ceil().min(u32::MAX as f64) as u32
         } else {
             need
@@ -31734,9 +31946,16 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         && (tcuts as f64) < (tunable!("ENOMOTO_T_MIP_TREE_RESTART_GUARD_KCUTS", 50usize, usize) as f64).max(tunable!("ENOMOTO_T_MIP_TREE_RESTART_GUARD_KFRAC", 0.1, f64) * self.p.m as f64)
                 }
                 'R' => {
-                    (est_r < tunable!("ENOMOTO_T_MIP_TREE_RESTART_GUARD_COST", 1.0, f64) * root_cost || (stalled && self.tr_rstop))
+                    // `ENOMOTO_MIP_TREEEFF` の `w` (試作、既定では使わない。analysis/whyoff_20261130): 再スタートは今の木を捨てるので、費用に
+                    // 根のやり直しに加えて、捨てる木の仕事のうち固定で取り戻せない分 r × 木の秒 (r = (まだ自由な割合)^2、[`Self::tree_restart_due`] と同じ量)
+                    // を入れる。固定のない再スタートでは、持ち込むカットはもう木の LP にあった行なので、カットの行の数で `R` を外す例外も当てない。
+                    // kasai (1 スレッド) は固定 0 本で q 0.51〜0.97 の再スタートが 3 種とも通り、再スタートのない回の 2 倍前後かかった
+                    let tw = treeeff('w');
+                    let rr = (1.0 - newly as f64 / free0 as f64).clamp(0.0, 1.0).powi(2);
+                    let cost = if tw { root_cost + rr * tree_t } else { root_cost };
+                    (est_r < tunable!("ENOMOTO_T_MIP_TREE_RESTART_GUARD_COST", 1.0, f64) * cost || (stalled && self.tr_rstop))
                         && !rowdrop_ok
-                        && !(treeeff('r') && (tcuts as f64) >= tunable!("ENOMOTO_T_MIP_TREEEFF_CRATIO", 0.3, f64) * self.p.m as f64)
+                        && !(treeeff('r') && !(tw && newly == 0) && (tcuts as f64) >= tunable!("ENOMOTO_T_MIP_TREEEFF_CRATIO", 0.3, f64) * self.p.m as f64)
                 }
                 'g' => gap < tunable!("ENOMOTO_T_MIP_TREE_RESTART_GUARD_GAP", 1e-3, f64),
                 'q' => q >= tunable!("ENOMOTO_T_MIP_TREE_RESTART_GUARD_Q", 0.5, f64),
