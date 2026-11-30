@@ -23,7 +23,7 @@ SH = Path(argv[2]) if len(argv) > 2 else D / "shards.json"
 mine = json.loads(SH.read_text())["shards"][k]
 TO = D / "takeover.json"
 n_tail = 2 * int(json.loads(TO.read_text()).get(str(k), 0)) if TO.exists() else 0
-assert (n_tail == 0 or len(mine) % 2 == 0) and n_tail <= len(mine)  # 段 2 は組でないので奇数の分担がある (手伝いに渡すときだけ組を前提にする)
+assert n_tail % 2 == 0 and n_tail <= len(mine)  # 段 2 は組でないので奇数の分担がある (終わりの組の切り出しは 2 回ずつで、分担の長さの偶奇によらない)
 if TAIL:
     assert n_tail > 0, f"takeover.json で分担 {k} の組が渡されていない"
     # 手伝いは終わりの組から逆順に回す (持ち主が回し直す前に渡した組へ進んでも、重なりが途中の数組で済む)。組の中の順はそのまま
