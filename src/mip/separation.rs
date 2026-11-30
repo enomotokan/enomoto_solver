@@ -7033,8 +7033,33 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if let Some(nets) = &self.mcf_nets {
             return nets.clone();
         }
+        // 試作 `ENOMOTO_MIP_DEPDROP=s`: 前処理の最後に探した網 ([`super::solver::depdrop_struct`]。行の番号は今の問題のもの、消した等式は m 以降)
+        if let Some(pre) = &self.p.mcf_pre {
+            let nets = std::rc::Rc::new(pre.nets.clone());
+            self.mcf_nets = Some(nets.clone());
+            return nets;
+        }
         let t0 = std::time::Instant::now();
-        let (nets, st) = super::mcf::extract(self.p);
+        // 試作 `ENOMOTO_MIP_DEPDROP` の `c`: 消した従属な等式を行の後ろ (番号 p.m 以降) に足した問題で網を探す。網の節点の流量保存の行が
+        // 1 本でも欠けると検出は 'inconsistent' で失敗する (nu25-pr12: 81 品種それぞれの 1 本、analysis/nodewarm_20261129 の 13 節)
+        let (nets, st) = match self.depdrop_aux.as_deref() {
+            Some(aux) => {
+                let p = self.p;
+                let aug = super::MipProblem::from_rows(
+                    p.col_lo.clone(),
+                    p.col_up.clone(),
+                    p.cost.clone(),
+                    p.offset,
+                    p.sense_sign,
+                    p.is_int.clone(),
+                    p.rows.iter().cloned().chain(aux.iter().map(|(r, _)| r.clone())).collect(),
+                    p.row_lo.iter().copied().chain(aux.iter().map(|&(_, b)| b)).collect(),
+                    p.row_up.iter().copied().chain(aux.iter().map(|&(_, b)| b)).collect(),
+                );
+                super::mcf::extract(&aug)
+            }
+            None => super::mcf::extract(self.p),
+        };
         if env_str!("ENOMOTO_MIP_DEBUG_MCF").is_some() || env_str!("ENOMOTO_MIP_LOG").is_some() {
             let desc: Vec<String> = nets.iter().map(|g| format!("{}n/{}a({}uncap)/{}k{}", g.nnodes, g.narcs(), g.nuncap, g.ncom, if g.directed { "" } else { "/undir" })).collect();
             eprintln!(
@@ -7807,12 +7832,31 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let nets = self.mcf_networks();
             if !nets.is_empty() {
                 let t0 = std::time::Instant::now();
-                let rlo = &lo[n..];
-                let rup = &up[n..];
-                let duals = self.lp.row_duals();
+                let mut rlo = &lo[n..];
+                let mut rup = &up[n..];
+                let mut duals = self.lp.row_duals();
                 let max_aggs = tunable!("ENOMOTO_T_MIP_MCF_MAX_AGGS", 400usize, usize);
                 let single = env_str!("ENOMOTO_MIP_MCF_NO_SINGLE").is_none();
-                let aggs = super::mcf::aggregations(&nets, &lp_rows[..mr], &act, rlo, rup, &duals, tunable!("ENOMOTO_T_MIP_MCF_CLUSTERS", 5usize, usize), max_aggs, single);
+                // 試作 `ENOMOTO_MIP_DEPDROP` の `c` ([`Self::mcf_networks`]): 網の行の番号 p.m 以降は消した等式 (LP の外)。元の行の後ろに
+                // それを足した写し (活動量は x から、境界は右辺、双対値は 0) で集約し、その行の活動量の変数は右辺の定数に置き換える
+                let aux = self.depdrop_aux.clone();
+                let m0 = p.m;
+                let (ext_rows, ext_act, ext_lo, ext_up);
+                let (agg_rows, agg_act): (&[Vec<(usize, f64)>], &[f64]) = match aux.as_deref() {
+                    Some(aux) => {
+                        ext_rows = lp_rows[..m0].iter().cloned().chain(aux.iter().map(|(r, _)| r.clone())).collect::<Vec<_>>();
+                        ext_act = act[..m0].iter().copied().chain(aux.iter().map(|(r, _)| r.iter().map(|&(j, a)| a * x[j]).sum::<f64>())).collect::<Vec<f64>>();
+                        ext_lo = rlo[..m0].iter().copied().chain(aux.iter().map(|&(_, b)| b)).collect::<Vec<f64>>();
+                        ext_up = rup[..m0].iter().copied().chain(aux.iter().map(|&(_, b)| b)).collect::<Vec<f64>>();
+                        duals.truncate(m0);
+                        duals.resize(m0 + aux.len(), 0.0);
+                        rlo = &ext_lo;
+                        rup = &ext_up;
+                        (&ext_rows, &ext_act)
+                    }
+                    None => (&lp_rows[..mr], &act),
+                };
+                let aggs = super::mcf::aggregations(&nets, agg_rows, agg_act, rlo, rup, &duals, tunable!("ENOMOTO_T_MIP_MCF_CLUSTERS", 5usize, usize), max_aggs, single);
                 let max_cuts = tunable!("ENOMOTO_T_MIP_MCF_MAX_CUTS", 200usize, usize);
                 let mut agg = vec![0.0f64; n];
                 let mut in_agg = vec![false; n];
@@ -7828,7 +7872,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     }
                     touched.clear();
                     for &(i, w) in wts {
-                        for &(j, a) in &lp_rows[i] {
+                        for &(j, a) in &agg_rows[i] {
                             if !in_agg[j] {
                                 in_agg[j] = true;
                                 touched.push(j);
@@ -7839,11 +7883,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     touched.sort_unstable();
                     let amax = touched.iter().fold(0.0f64, |mx, &j| mx.max(agg[j].abs()));
                     let mut base: Vec<(usize, f64)> = touched.iter().filter(|&&j| agg[j].abs() > 1e-9 * amax.max(1.0)).map(|&j| (j, agg[j])).collect();
-                    let mut slk: Vec<(usize, f64)> = wts.iter().map(|&(i, w)| (n + i, -w)).collect();
+                    let mut slk: Vec<(usize, f64)> = wts.iter().filter(|&&(i, _)| aux.is_none() || i < m0).map(|&(i, w)| (n + i, -w)).collect();
                     slk.sort_unstable_by_key(|&(k, _)| k);
                     base.extend(slk);
+                    // 消した等式の活動量は右辺 b に固定: Σ w (a x) - Σ_{LP の行} w s = Σ_{消した等式} w b
+                    let rhs0: f64 = wts.iter().filter(|&&(i, _)| i >= m0 && aux.is_some()).map(|&(i, w)| w * rlo[i]).sum();
                     let n0 = cands.len();
-                    for c in generate_cuts(&vars, &base, 0.0, use_flow_cover(), true) {
+                    for c in generate_cuts(&vars, &base, rhs0, use_flow_cover(), true) {
                         push(Some(c), &mut cands, self);
                     }
                     keep_best(&mut cands, n0, self.p);

@@ -39,6 +39,10 @@ pub struct MipProblem {
     /// 行の非零の数と整数列の数 (`from_rows` で数える。作った後に `rows`・`is_int` を変えるなら数え直すこと)。
     pub nnz: usize,
     pub nint: usize,
+    /// 試作 `ENOMOTO_MIP_DEPDROP=s` (既定では使わない、analysis/nodewarm_20261129 の 14 節): 前処理の最後に探した多品種フローの網と、
+    /// 消した従属な等式 ([`super::mcf::McfPre`])。前処理の最後 ([`super::solver::depdrop_struct`]) が置き、分枝切除法が使う。
+    /// 行を変える処理 (`from_rows` で作り直すなど) は持ち越さない
+    pub(super) mcf_pre: Option<std::sync::Arc<super::mcf::McfPre>>,
 }
 
 impl MipProblem {
@@ -62,6 +66,7 @@ impl MipProblem {
             implied_bounds: Vec::new(),
             nnz: self.nnz,
             nint: self.nint,
+            mcf_pre: self.mcf_pre.clone(),
         }
     }
 
@@ -225,7 +230,7 @@ impl MipProblem {
         }
         let nnz = rows.iter().map(|r| r.len()).sum();
         let nint = is_int.iter().filter(|&&b| b).count();
-        MipProblem { n, m, col_lo, col_up, cost, offset, sense_sign, is_int, rows, row_lo, row_up, cols, conflict_edges: Vec::new(), implied_bounds: Vec::new(), nnz, nint }
+        MipProblem { n, m, col_lo, col_up, cost, offset, sense_sign, is_int, rows, row_lo, row_up, cols, conflict_edges: Vec::new(), implied_bounds: Vec::new(), nnz, nint, mcf_pre: None }
     }
 
     /// 整数列と暗黙の整数列 (連続列だが、整数解では必ず整数値になるもの) の印。カット生成で整数として扱う
