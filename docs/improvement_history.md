@@ -11990,3 +11990,20 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
 - check_default: markshare_4_0 のノード数が変わった (255209 → 216850、目的値は同じ。2 回解いて同じ) ので `ref_default.json` を書き直した。
   ほかの 5 問 (mik-250-20-75-4 は 5017) は一致。`ENOMOTO_MIP_DEGEN_BRANCH=0` で前の基準と全部一致する。
 - fuzz 7 本 (release019 の fuzz.sh の組、既定): 誤答 0。cargo test: 425 通過・19 無視。
+
+## 2026-11-30: 変数上下限を前処理の最後で一度だけ作り、全スレッドで共有する (`MipProblem::pre`、`ENOMOTO_MIP_PRE_VB`、既定 1、`0` で前の形。結果は変わらない整理)
+
+- 変更:
+  - `src/mip/problem.rs`: 前処理の最後に作る構造の入れ物 `PreStruct` (欄ごとに `Option`) と、`MipProblem::pre: Option<Arc<PreStruct>>` を足した。
+    `from_rows` では空、`clone_without_implications` では写す。FMjE の作り直し (MCF の網・クリークのグラフ) と共通の入れ物で、MCF とクリークの欄は後で足す。
+  - `src/mip/mod.rs` の `build_prestruct`: ROWCLEAN の後・対称性の検出 (`add_symmetry_rows`) の前に (利用者の決めた順: ROWCLEAN → 構造の検出 →
+    従属な等式を消す → 対称性の検出)、変数上下限 (`cuts::VarBounds::from_rows`) を作って `pre.vb` に置く。サブ MIP は通らない。
+    再スタートの後は前処理をかけ直して同じ所を通り、新しい問題で作り直す (古いものは持ち越さない)。
+  - 引き継ぎ: `add_symmetry_rows` (対称性の行を後ろに足すだけ) と `DEPDROP=s` (含意される等式を消すだけ) は `pre` を持ち越す。
+    双子の列の併合 (`merge_twin_classes`、既定) は消した列の項を行から除くので、`pre` を持ち越したうえで変数上下限だけを併合の後の行から作り直す。
+  - 使う側 (`separation.rs` の最初の分離、`heur_scip.rs` の vbounds): `pre.vb` があればそれを使い、無ければ (サブ MIP など) 前と同じくその場で作る。
+    今までは分離がスレッドごとに、vbounds が呼ぶたびに作り直していた。単体テスト・診断 (`cuts.rs`・`separation.rs` のテスト) の呼び出しはそのまま。
+- 確かめ: 一時的な検査 (共有した変数上下限と、その場で作ったものの vub・vlb が一致することを分離のたびに確かめる) で、4 スレッド・30 秒の
+  nw04・10teams・30n20b8・qap10・air05・fast0507・bppc4-08・gen-ip002・fiber・ns1208400・neos-911970・rout・noswot と check_default の 6 問が全部一致。
+  check_default は既定・`ENOMOTO_MIP_PRE_VB=0` とも 6 問一致 (markshare_4_0 は 216850)。
+- fuzz 7 本 (release019 の fuzz.sh の組、既定): 誤答 0。cargo test: 425 通過・19 無視。
