@@ -104,6 +104,19 @@ def parse(path, total_nodes, solved):
     return rs
 
 
+def center(P):
+    by = {}
+    for p, x, y in P:
+        by.setdefault(p, []).append((math.log(x + 1), math.log(y + 1)))
+    out = []
+    for p, v in by.items():
+        if len(v) < 2:
+            continue
+        m = sum(a + b for a, b in v) / (2 * len(v))
+        out += [(p, a - m, b - m) for a, b in v]
+    return out
+
+
 def w_of(k, e):
     ratio = (k + 1.0) / (e + 1.0)
     return ratio / (1.0 + ratio)
@@ -140,6 +153,11 @@ def main():
         if len(P) >= 3:
             est, lo, hi = boot(P); estf, lof, hif = boot(Pf)
             print(f"問1 {label}: 組 {len(P)} (問題 {len({x[0] for x in P})})  k: ρ {est:+.3f} [{lo:+.3f}, {hi:+.3f}]  k/F: ρ {estf:+.3f} [{lof:+.3f}, {hif:+.3f}]")
+            # 問題の大きさの違いを除く: log(k + 1) から問題ごとの平均 (前と後の両方の平均) を引いた値どうし (同じ問題に 2 組以上ある問題だけ)
+            Pc = center(P)
+            if len(Pc) >= 3:
+                e2, l2, h2 = boot(Pc)
+                print(f"      問題の中だけ (log(k+1) − 問題の平均): 組 {len(Pc)} (問題 {len({x[0] for x in Pc})})  ρ {e2:+.3f} [{l2:+.3f}, {h2:+.3f}]")
         else:
             print(f"問1 {label}: 組 {len(P)} (足りない)")
     # 問 2
