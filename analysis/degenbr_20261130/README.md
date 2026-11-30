@@ -21,3 +21,4 @@
 ## 2. 確かめ
 
 - check_default (既定オフ): 全部一致。
+- fuzz 7 本 (release019 の fuzz.sh の組、`ENOMOTO_MIP_DEGEN_BRANCH=1`): 誤答 0。cargo test (同じ環境変数): 428 通過。
