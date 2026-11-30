@@ -28,3 +28,10 @@ git checkout 2bfa82393 -- src python Cargo.toml Cargo.lock pyproject.toml
 - 2 時間の上限で止まったら同じコマンドで回し直す (setsid・nohup は使わない)。区切りごとに push。分担の組み替えは takeover.json・`--tail`。
 - 集計: `summ.py` (nobal_tN / def_tN。表の「既定」は今の既定、「nobal」は REFAC_BAL を外した形)。いつもの目安に加えて、
   1T で newold の旧いほうだけ解けた 9 問と cut1t の 8 問が戻るか、4T で refacbal の既定化のときに効いていた問題の効きが残るかを見る。
+
+## 3. 始めた記録 (2026-11-30 05:47〜05:48 UTC)
+
+- 10 分担とも始まった (0 Eugj・1 J2UA・2 HwBw・3 FinV・4 GtSC・5 GcYE・6 HsTC・7 Ei45・8 FcsJ・9 JJTM)。
+- 10 人とも es_new の src などを 2bfa82393 にそろえて venv_new を作り直し、check_default は全部一致
+  (air03 0・neos8 0・exp-1-500-5-5 9・qnet1 4・mik-250-20-75-4 5065・markshare_4_0 255209 ノード。cd1bf502f と同じ値)。
+- FcsJ の行の commit 欄は worktree の HEAD (f70b6833b) になる (中身は 2bfa82393 のビルド)。
