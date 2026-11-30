@@ -16838,7 +16838,14 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         }
                         if let Some(rm) = nra_x_grp.take().filter(|_| resolves == 0) {
                             let lim = self.prune_limit();
-                            let g = if lim.is_finite() && node.lower_bound.is_finite() { (lim - node.lower_bound).max(0.0) } else { 0.0 };
+                            // `v`: 伸びの代わりに、閉じたノードの重み 0.5^深さ (未処理の重みの減り = 刈った木の割合 q の伸び) を数える
+                            let g = if nra_has('v') {
+                                0.5f64.powi(node.depth.min(2000) as i32)
+                            } else if lim.is_finite() && node.lower_bound.is_finite() {
+                                (lim - node.lower_bound).max(0.0)
+                            } else {
+                                0.0
+                            };
                             self.nra_x_add(rm, g, crate::ticks::total() - nra_t_tk0);
                         }
                         if nra_t_on {
@@ -16902,7 +16909,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     self.pc_gain_add((node_obj - o0).max(0.0));
                 }
                 if let Some(rm) = nra_x_grp.take().filter(|_| resolves == 0) {
-                    if node.lower_bound.is_finite() {
+                    if nra_has('v') {
+                        // `v`: LP の値で刈れたノードだけ重みを数える (分枝するノードは子の重みの和が同じなので、未処理の重みは減らない)
+                        let g = if node_obj >= self.prune_limit() { 0.5f64.powi(node.depth.min(2000) as i32) } else { 0.0 };
+                        self.nra_x_add(rm, g, crate::ticks::total() - nra_t_tk0);
+                    } else if node.lower_bound.is_finite() {
                         self.nra_x_add(rm, (node_obj - node.lower_bound).max(0.0), crate::ticks::total() - nra_t_tk0);
                     }
                 }
