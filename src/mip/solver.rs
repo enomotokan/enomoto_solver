@@ -21194,7 +21194,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         self.rootsb_active = false;
         let sb_lps0 = self.sb_lps;
         // 試作 `ENOMOTO_MIP_DEGEN_BRANCH` ([`degen_branch_on`]): このノードの LP の双対退化の度合い d (非基底の列のうち被約費用 0 の割合、
-        // [`Self::dual_degeneracy`]) を足し、木でたどった頂点の d の単純平均 r から重み w = 1 / (1 + 10^(−10 (r − 0.8))) を決める。
+        // [`Self::dual_degeneracy`]) を足し、木でたどった頂点の d の単純平均 r から重み w = 1 / (1 + 10^(−10 (r − 0.8))) = σ(10 ln10 (r − 0.8)) = σ(23.0 (r − 0.8)) を決める。
         // 真ん中 0.8 は「双対退化のため強分枝なし」の基準、傾き 10 (10 の冪で) は `ENOMOTO_MIP_S4_DEGSCORE` の物差し 10^(10 d) (HiGHS の
         // `computeLPDegneracy`)。スレッドごとの平均なので、スレッドの数に依らない。主の木だけ
         if degen_branch_on() && !self.params.submip {
