@@ -100,6 +100,43 @@ pub fn reduce_equalities(a: &FaerCsr, b: &[f64], n: usize, lb: &[f64], ub: &[f64
     (csr_from_rows(&new_rows, n), new_b)
 }
 
+/// 等式の組 `rows` (行の疎係数と右辺) のうち、ほかの行の一次結合 (右辺も含めて) になっている行を除いた、残す行の添字 (昇順) を返す
+/// ([`reduce_equalities`] と同じランク判定と許容 [`DEP_TOL`]・[`PIVOT_STABILITY`]。右辺を列に含めるので、右辺が矛盾する従属は落とさない)。
+/// MIP の前処理の試作 `ENOMOTO_MIP_PRESOLVE_DEPEQ` (`crate::mip`) が使う。`size` は問題の大きさ (非零 + 列 + 行)。
+pub(crate) fn independent_equality_rows(rows: &[(Vec<(usize, f64)>, f64)], size: usize) -> Vec<usize> {
+    if rows.is_empty() {
+        return Vec::new();
+    }
+    // 現れる列だけに詰め直す (密な QR の大きさを列の総数でなく現れる列の数にする)
+    let mut col_map: HashMap<usize, usize> = HashMap::new();
+    let local: Vec<(Vec<(usize, f64)>, f64)> = rows
+        .iter()
+        .map(|(r, b)| {
+            let lr = r
+                .iter()
+                .map(|&(j, v)| {
+                    let k = col_map.len();
+                    (*col_map.entry(j).or_insert(k), v)
+                })
+                .collect();
+            (lr, *b)
+        })
+        .collect();
+    let nl = col_map.len();
+    // 密な QR の行列の要素数 (列 + 右辺) × 行が、前処理の作業量の予算 (`PRESOLVE_WORK_BUDGET` × 問題の大きさ `size`) に収まれば密な QR、
+    // 収まらなければ疎なガウス消去 (割り当て型の等式は消去で埋まり、疎な経路が数十秒以上かかる: ns1644855 の 300 本)
+    let budget = crate::params::presolve::PRESOLVE_WORK_BUDGET * size as f64;
+    let mut keep = if ((nl + 1) as f64) * (local.len() as f64) <= budget {
+        drop_linearly_dependent(&local, nl)
+    } else {
+        let lb = vec![f64::NEG_INFINITY; nl];
+        let ub = vec![f64::INFINITY; nl];
+        drop_linearly_dependent_sparse_blocked(&local, nl, &lb, &ub)
+    };
+    keep.sort_unstable();
+    keep
+}
+
 /// [`reduce_equalities`] の重複行除去 ([`dedupe_rows`]) だけを行い、
 /// ランク判定はしない版。`run_extended` の既定動作
 /// (`ENOMOTO_REDEQ_MODE` で切替)。
