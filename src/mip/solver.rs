@@ -1720,6 +1720,9 @@ pub(super) struct Solver<'a, L: MipLp> {
     /// プールが上限に達したとき、年齢の大きいものから捨てる (`ENOMOTO_MIP_POOL_NO_EVICT` なら新しい候補を捨てる)。
     pub(super) pool_hash: Vec<u64>,
     pub(super) pool_age: Vec<u32>,
+    /// カットプールの各カットが伝播専用の行か (`cut_pool` と同じ並び。LP には戻さず、カットプールの伝播にだけ使う。
+    /// 試作 `ENOMOTO_MIP_DEPDROP` の [`Self::add_prop_row`])
+    pub(super) pool_prop: Vec<bool>,
     /// カットプールの平坦な (CSR) 複製: 列番号・係数・各カットの開始位置 (長さ プール数 + 1)。違反の走査を 1 本の配列の
     /// 走査にする (`Vec<Vec<..>>` を辿る走査は mik-250 で 40 秒中 1.4-1.9 秒かかっていた)。`add_to_pool` が同期する。
     pub(super) pool_idx: Vec<u32>,
@@ -5928,6 +5931,9 @@ pub(crate) fn submip_par_limit() -> usize {
 pub(crate) static MIP_THREADS_DEFAULT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(1);
 
 pub fn solve(p: &MipProblem, params: MipParams) -> MipResult {
+    // 試作 `ENOMOTO_MIP_DEPDROP`: 従属な等式を消した写しを解く (列は同じ)
+    let q = depdrop(p, &params);
+    let p = q.as_ref().unwrap_or(p);
     if !params.submip {
         let _ = super::heuristics::frag_t0();
     }
@@ -6431,11 +6437,18 @@ fn solve_worker(snap: std::sync::Arc<TreeSnapshot>, pool: Option<std::sync::Arc<
 /// 判定は等式の組 (添字・係数・右辺) ごとに 1 回だけ: 木のスレッドや、等式の行の変わらない再スタートでは前の結果を使う。手間は前処理の手間
 /// ([`crate::ticks::PRE`]) に足す。サブ MIP では行わない。従属が無ければ `None`。
 fn depeq_lp_free_rows(p: &MipProblem, params: &MipParams) -> Option<Vec<bool>> {
-    use std::hash::{Hash, Hasher};
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     if params.submip || !*ON.get_or_init(|| env_str!("ENOMOTO_MIP_PRESOLVE_DEPEQ").is_some_and(|v| v != "0" && v != "off")) {
         return None;
     }
+    dependent_equalities(p, params)
+}
+
+/// `p` の等式のうち、ほかの等式の一次結合 (右辺も含めて) になっている行の印 (従属が無ければ `None`)。判定は LP の前処理と同じ
+/// ([`crate::presolve::redundancy::independent_equality_rows`])。等式の組 (添字・係数・右辺) の指紋ごとに 1 回だけ判定し、結果を使い回す
+/// (木のスレッド、等式の変わらない再スタート)。手間は [`crate::ticks::PRE`] に足す。[`depeq_lp_free_rows`]・[`depdrop`] が使う
+fn dependent_equalities(p: &MipProblem, params: &MipParams) -> Option<Vec<bool>> {
+    use std::hash::{Hash, Hasher};
     let eq: Vec<usize> = (0..p.m).filter(|&i| p.row_lo[i] == p.row_up[i] && !p.rows[i].is_empty()).collect();
     if eq.len() < 2 {
         return None;
@@ -6486,6 +6499,56 @@ fn depeq_lp_free_rows(p: &MipProblem, params: &MipParams) -> Option<Vec<bool>> {
     }
     c.1.iter().any(|&b| b).then(|| c.1.clone())
 }
+
+/// 試作 `ENOMOTO_MIP_DEPDROP` (既定では使わない。analysis/nodewarm_20261129 の 12 節): 従属な等式 ([`dependent_equalities`]) を MIP の行から消した
+/// 写しの問題を返す (列は同じなので、写しの解はそのまま `p` の解。消した行はほかの等式の一次結合なので、残りの等式を満たせば成り立つ)。
+/// 値の文字: `p` なら消した行を伝播専用の行 (カットプールに印つきで入れ、LP には入れない。[`DEPDROP_PROP`]) にする。それ以外 (`1` など) は消すだけ。
+/// サブ MIP ではしない。
+fn depdrop(p: &MipProblem, params: &MipParams) -> Option<MipProblem> {
+    static ON: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    let mode = ON.get_or_init(|| env_str!("ENOMOTO_MIP_DEPDROP").filter(|v| *v != "0" && *v != "off").map(|v| v.to_string()));
+    let mode = mode.as_ref()?;
+    if params.submip {
+        return None;
+    }
+    let dep = dependent_equalities(p, params);
+    let Some(dep) = dep else {
+        *DEPDROP_PROP.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        return None;
+    };
+    let keep: Vec<usize> = (0..p.m).filter(|&i| !dep[i]).collect();
+    let mut q = MipProblem::from_rows(
+        p.col_lo.clone(),
+        p.col_up.clone(),
+        p.cost.clone(),
+        p.offset,
+        p.sense_sign,
+        p.is_int.clone(),
+        keep.iter().map(|&i| p.rows[i].clone()).collect(),
+        keep.iter().map(|&i| p.row_lo[i]).collect(),
+        keep.iter().map(|&i| p.row_up[i]).collect(),
+    );
+    q.conflict_edges.clone_from(&p.conflict_edges);
+    q.implied_bounds.clone_from(&p.implied_bounds);
+    // 伝播専用の行 (`sum a x <= rhs` の形): 消した等式 `a x = b` を `a x <= b` と `-a x <= -b` の 2 本にする
+    let prop: Vec<(Vec<(usize, f64)>, f64)> = if mode.contains('p') {
+        (0..p.m).filter(|&i| dep[i]).flat_map(|i| [(p.rows[i].clone(), p.row_up[i]), (p.rows[i].iter().map(|&(j, v)| (j, -v)).collect(), -p.row_lo[i])]).collect()
+    } else {
+        Vec::new()
+    };
+    if params.verbose {
+        eprintln!("MIP: DEPDROP: dropped {} dependent equations from the rows ({} -> {}), {} propagation rows", p.m - q.m, p.m, q.m, prop.len());
+    }
+    *DEPDROP_PROP.lock().unwrap_or_else(|e| e.into_inner()) = (!prop.is_empty()).then(|| std::sync::Arc::new(prop));
+    Some(q)
+}
+
+/// 伝播専用の行 ([`Solver::add_prop_row`]) の全スレッドの数: [締めた境界, 矛盾 (刈り込み)]
+pub(super) static PROP_ROW_STATS: [std::sync::atomic::AtomicU64; 2] = [const { std::sync::atomic::AtomicU64::new(0) }; 2];
+
+/// 試作 `ENOMOTO_MIP_DEPDROP` の伝播専用の行 (`sum a x <= rhs`)。今の求解の問題の列の番号で、主の [`solve`] が置き、主と木のスレッドが
+/// 始めに ([`solve_with`]) カットプールに印つきで入れる ([`Solver::add_prop_row`])
+static DEPDROP_PROP: std::sync::Mutex<Option<std::sync::Arc<Vec<(Vec<(usize, f64)>, f64)>>>> = std::sync::Mutex::new(None);
 
 fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::sync::Arc<TreeSnapshot>>, pool: Option<std::sync::Arc<WorkPool>>) -> MipResult {
     let start = Instant::now();
@@ -7218,6 +7281,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         cut_pool_keys: std::collections::HashMap::new(),
         pool_hash: Vec::new(),
         pool_age: Vec::new(),
+        pool_prop: Vec::new(),
         cut_pool_nnz: 0,
         pool_idx: Vec::new(),
         pool_val: Vec::new(),
@@ -7265,6 +7329,14 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         warm.store(true, Ordering::Relaxed);
     } else if sub_off {
         warm.store(false, Ordering::Relaxed);
+    }
+    if !s.params.submip {
+        let prop = DEPDROP_PROP.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        if let Some(rows) = prop {
+            for (c, r) in rows.iter() {
+                s.add_prop_row(c, *r);
+            }
+        }
     }
     let prev_sub = crate::simplex::nb_diag::set_in_sub(s.params.submip);
     let r = s.run();
@@ -11562,6 +11634,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let x = self.lp.col_values();
         (0..self.cut_pool.len())
             .filter(|&k| {
+                if self.pool_prop[k] {
+                    return false;
+                }
                 let (s, e) = (self.pool_start[k] as usize, self.pool_start[k + 1] as usize);
                 let r = self.cut_pool[k].1;
                 let act: f64 = (s..e).map(|t| self.pool_val[t] * x[self.pool_idx[t] as usize]).sum();
@@ -14964,6 +15039,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let lb = self.root_bound_now(root_obj);
             return self.finish_root_gap("root LP bound after cuts and heuristics", lb);
         }
+        // 試作 `ENOMOTO_MIP_PROPAGG` (既定では使わない): 伝播向けの集約で伝播専用の行を作る ([`super::propagg`])
+        self.propagg_root();
         self.store_root_redcost(root_obj);
         self.root_redcost_fixing();
         if dbg_root && !self.dbg_contains() {
@@ -26560,12 +26637,21 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let rhs = self.cut_pool[k].1;
         let (idx, val) = (&self.pool_idx[s0..e0], &self.pool_val[s0..e0]);
         let row = idx.iter().zip(val).map(|(&j, &c)| (j as usize, c));
+        let prop = self.pool_prop[k];
         let n = match self.dom.tighten_le_row(p, row, rhs, cont_frac, false, |_| {}) {
             super::domain::LeRowTighten::Skip => return Ok(false),
-            super::domain::LeRowTighten::Infeasible => return Err(()),
+            super::domain::LeRowTighten::Infeasible => {
+                if prop {
+                    PROP_ROW_STATS[1].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                }
+                return Err(());
+            }
             super::domain::LeRowTighten::Done(n) => n,
         };
         self.cutpool_prop_stats[2] += n as u64;
+        if prop {
+            PROP_ROW_STATS[0].fetch_add(n as u64, std::sync::atomic::Ordering::Relaxed);
+        }
         if self.dom.infeasible {
             return Err(());
         }
@@ -28410,6 +28496,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let x = self.lp.col_values();
             let mut added = 0usize;
             for k in 0..self.cut_pool.len() {
+                if self.pool_prop[k] {
+                    continue;
+                }
                 let (s0, e0) = (self.pool_start[k] as usize, self.pool_start[k + 1] as usize);
                 let r = self.cut_pool[k].1;
                 let act: f64 = (s0..e0).map(|t| self.pool_val[t] * x[self.pool_idx[t] as usize]).sum();
@@ -28627,7 +28716,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let pc: Vec<(Vec<(usize, f64)>, f64)> = self
                 .cut_pool
                 .iter()
-                .filter_map(|(c, r, _)| {
+                .zip(&self.pool_prop)
+                .filter(|(_, &pr)| !pr)
+                .filter_map(|((c, r, _), _)| {
                     let mut rr = *r;
                     let cc: Vec<(usize, f64)> = c.iter().copied().filter(|&(j, v)| if newp.col_lo[j] == newp.col_up[j] { rr -= v * newp.col_lo[j]; false } else { true }).collect();
                     (!cc.is_empty()).then_some((cc, rr))
@@ -28641,7 +28732,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         if !cuts_as_rows {
             if !readd {
-                carry.extend(self.cut_pool.iter().map(|(c, r, _)| (c.clone(), *r)));
+                carry.extend(self.cut_pool.iter().zip(&self.pool_prop).filter(|(_, &pr)| !pr).map(|((c, r, _), _)| (c.clone(), *r)));
             }
             super::RESTART_CUTS.with(|s| *s.borrow_mut() = Some(carry));
             super::RESTART_CUTS_READD.with(|f| f.set(readd && super::restart_cuts_fix()));
@@ -28705,6 +28796,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if gap4('r') {
             self.lp = L::new(&[], &[], &[], &[], &[], &[]);
             self.cut_pool = Vec::new();
+            self.pool_prop = Vec::new();
             self.pool_arena = Vec::new();
             self.dual_proofs = Default::default();
             self.sep_rows_cache = None;
@@ -30279,7 +30371,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 (self.lp.row(i), l, u)
             })
             .collect();
-        let pool: Vec<(Vec<(usize, f64)>, f64)> = self.cut_pool.iter().map(|(c, r, _)| (c.clone(), *r)).collect();
+        // 伝播専用の行 (`pool_prop`) は渡さない (木のスレッドは始めに自分で入れる)
+        let pool: Vec<(Vec<(usize, f64)>, f64)> = self.cut_pool.iter().zip(&self.pool_prop).filter(|(_, &pr)| !pr).map(|((c, r, _), _)| (c.clone(), *r)).collect();
         let orig = self.orig.as_ref().map(|o| std::sync::Arc::new(if gap4('o') { o.clone_without_implications() } else { (**o).clone() }));
         let root_basis = if tree_root_basis() { Some(self.lp.basis()) } else { None };
         let snap = TreeSnapshot { serial, p, lo: self.dom.global_lo.clone(), up: self.dom.global_up.clone(), rows, pool, pc: self.pc.clone(), nodes: snodes, valid_below: self.prune_limit(), hcm_auto: self.hcm_auto, sep_node_off: self.sep_adapt.node_off, vb_impl_rootx: self.vb_impl_rootx.clone(), ls_root_x: self.ls_root_x.clone(), sepl: self.sl.for_tree(), orbitopes: (*self.orbitopes).clone(), orig, lex_gens: (*self.lex_gens).clone(), sst_chain: (*self.sst_chain).clone(), of_gens: self.of_gens.gens.clone(), refl_gens: self.symdyn.as_ref().map(|d| d.refl()).unwrap_or_default(), root_basis, clq_lazy: self.clq_lazy.clone(), gen_lazy: self.gen_lazy.clone() };
@@ -32952,6 +33045,27 @@ impl<'a, L: MipLp> Solver<'a, L> {
             eprintln!("MIP: propagation conflicts: analysed {}, no 1-UIP {}, 1-UIP not a row {}, no decision set {}, decision set not a row {}; not a row because continuous {}, general integer {}, both sides {}", self.conf_stats[0], self.conf_stats[1], self.conf_stats[2], self.conf_stats[3], self.conf_stats[4], self.conf_stats[5], self.conf_stats[6], self.conf_stats[7]);
             if cutpool_prop() {
                 eprintln!("MIP: cut pool propagation: calls {}, pruned {} nodes, tightened {} bounds, {:.2}s, pool {} cuts ({} nonzeros); updated terms {}, candidates {} ({} nonzeros), rebuilds {}", self.cutpool_prop_stats[0], self.cutpool_prop_stats[1], self.cutpool_prop_stats[2], self.cutpool_prop_stats[3] as f64 * 1e-9, self.cut_pool.len(), self.cut_pool_nnz, self.cpp.work[0], self.cpp.work[1], self.cpp.work[2], self.cpp.work[3]);
+                if self.pool_prop.iter().any(|&b| b) {
+                    use std::sync::atomic::Ordering::Relaxed;
+                    let msg = format!(
+                        "MIP: propagation rows: {} in the pool, tightened {} bounds, pruned {} (all threads); cut pool: calls {}, tightened {}, pruned {}, nodes {}",
+                        self.pool_prop.iter().filter(|&&b| b).count(),
+                        PROP_ROW_STATS[0].load(Relaxed),
+                        PROP_ROW_STATS[1].load(Relaxed),
+                        self.cutpool_prop_stats[0],
+                        self.cutpool_prop_stats[2],
+                        self.cutpool_prop_stats[1],
+                        self.nodes
+                    );
+                    eprintln!("{msg}");
+                    // 診断 `ENOMOTO_MIP_PROPROW_STATS=ファイル`: 同じ行をファイルにも足す (ログは木のスレッドの出力と混ざって欠けることがある)
+                    if let Some(f) = env_str!("ENOMOTO_MIP_PROPROW_STATS") {
+                        use std::io::Write as _;
+                        if let Ok(mut fh) = std::fs::OpenOptions::new().create(true).append(true).open(f) {
+                            let _ = writeln!(fh, "{msg}");
+                        }
+                    }
+                }
                 if tc_on('c') {
                     eprintln!("MIP: TC c: cut pool propagation retried {} times, off now {}", self.tc_c.3, self.cpp.off);
                 }

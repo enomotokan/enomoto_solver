@@ -69,6 +69,7 @@ pub(crate) mod tpre;
 pub(crate) mod plsb;
 pub(crate) mod prechain;
 pub(crate) mod rootstop;
+mod propagg;
 pub(crate) mod rcstrong;
 pub(crate) mod fixmore;
 pub(crate) mod objagg;
