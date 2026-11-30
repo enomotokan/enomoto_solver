@@ -56,13 +56,13 @@ def feats(path):
         rows.append(dict(idx=r.get("idx"), node=r["node"], k=r["k"], q=float(d.get("q", "nan")), est_left=float(d.get("est_left", "nan").replace("inf", "1e300")),
                          open=int(d.get("open", 0)), gap=float(d.get("gap", "nan")), rootgap=(lb - rlb) / g0, slope=slope,
                          newly=int(nw[0]) / max(int(nw[1]), 1), cuts=int(cu[0]) / max(int(cu[1]), 1), tcuts=int(d.get("tcuts", 0)),
-                         rowdrop=int(d.get("rowdrop", 0)), kept=r.get("kept"), pc_obs=r.get("pc_obs"), pc_cols=r.get("pc_cols"),
+                         rowdrop=int(d.get("rowdrop", 0)), nra=int(d.get("nra", "0").rstrip(",")), m=int(cu[1]), free0=int(nw[1]), kept=r.get("kept"), pc_obs=r.get("pc_obs"), pc_cols=r.get("pc_cols"),
                          rootjump=(r.get("lb_after", float("nan")) - lb) / g, guard=d.get("guard")))
     return rows
 
 
 if __name__ == "__main__":
-    cols = ["idx", "node", "k", "q", "est_left", "open", "gap", "rootgap", "slope", "newly", "cuts", "tcuts", "rowdrop", "kept", "pc_obs", "pc_cols", "rootjump", "guard"]
+    cols = ["idx", "node", "k", "m", "free0", "nra", "q", "est_left", "open", "gap", "rootgap", "slope", "newly", "cuts", "tcuts", "rowdrop", "kept", "pc_obs", "pc_cols", "rootjump", "guard"]
     print("log\t" + "\t".join(cols))
     for p in sys.argv[1:]:
         for r in feats(p):

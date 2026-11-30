@@ -15,3 +15,9 @@ P1 = {1: ("i", I, True, True, "whyoff_20261130/p"), 2: ("k", K, True, True, "why
 PLAN = [f"{c}_{th}" for th in ("t1", "t4") for c in ("def", "i", "k", "ik")]
 # 親の指示 (2026-11-30): まず {def, ik} × {1T, 4T} の 696 回 (PLANA、4 分担 → shards_A.json)。i・k 単独は ik に害が出たときだけ
 PLANA = [f"{c}_{th}" for th in ("t1", "t4") for c in ("def", "ik")]
+# 8 節: 外す強さを実測の比で決める試作 x (`ENOMOTO_MIP_NODEROWS_ADAPT=r0k23px`)。{def, x} × {1T, 4T} (PLANX → shards_X.json)
+X = {"ENOMOTO_MIP_NODEROWS_ADAPT": "r0k23px"}
+for th in ("t1", "t4"):
+    CFGS[f"x_{th}"] = dict(X)
+P1[4] = ("x", X, True, True, "whyoff_20261130/p")
+PLANX = [f"{c}_{th}" for th in ("t1", "t4") for c in ("def", "x")]
