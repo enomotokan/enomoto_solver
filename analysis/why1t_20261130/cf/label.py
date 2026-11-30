@@ -51,7 +51,7 @@ def main():
         tgt = [x for x in fs if x["idx"] == n + 1]
         later = [x for x in fs if x["idx"] is not None and x["idx"] > n + 1]
         out.append((p, s, base, n, lab, kind, ratio, tgt[0] if tgt else None, len(later)))
-    cols = ["node", "k", "newly", "q", "est_left", "open", "gap", "rootgap", "slope", "cuts", "kept", "pc_obs", "rootjump"]
+    cols = ["node", "k", "m", "free0", "nra", "tcuts", "newly", "q", "est_left", "open", "gap", "rootgap", "slope", "cuts", "kept", "pc_obs", "rootjump"]
     print("problem\tseed\tbase\tcap\tlabel\tby\tratio\tlater\t" + "\t".join(cols))
     for p, s, base, n, lab, kind, ratio, t, nl in out:
         vals = ["-"] * len(cols) if t is None else [f"{t[c]:.4g}" if isinstance(t[c], float) else str(t[c]) for c in cols]

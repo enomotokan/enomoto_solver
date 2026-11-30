@@ -38,6 +38,9 @@ markshare_4_0 (248404 → 240417) のノード数が変わった (目的値は�
 2026-11-29: `ENOMOTO_MIP_RESTORE_MAP=b` + `ENOMOTO_MIP_HL2_D2=r` (待ち行列のノードの保存した基底で効いていて外されたカットを足し直し、保存した基底を
 そのまま置く) の既定化で mik-250-20-75-4 (3277 → 5065)・markshare_4_0 (265575 → 255209) のノード数が変わった (目的値は同じ。2 回解いて同じ) ので、
 `ref_default.json` を書き直した。`ENOMOTO_MIP_RESTORE_MAP=0` を引数で渡すと前の基準と全部一致する (analysis/nodewarm_20261129)。
+2026-11-30: `ENOMOTO_MIP_ALNS=1bi` (1 スレッドの ALNS の予算を経過の差分ごとに積む) + `ENOMOTO_MIP_NRA_K2Y=1` の既定化で mik-250-20-75-4 のノード数が変わった
+(5065 → 5017、目的値は同じ。2 回解いて同じ) ので、`ref_default.json` を書き直した。`ENOMOTO_MIP_ALNS=1b` を引数で渡すと前の基準と全部一致する
+(`NRA_K2Y` は 6 問の道筋を変えない。analysis/whyoff_20261130 6 節)。
 `--save` で今の結果を `ref_default.json` に書く (既定の道筋を変えたときだけ。理由をここに書き足す)。"""
 import json, os, subprocess, sys
 from pathlib import Path
