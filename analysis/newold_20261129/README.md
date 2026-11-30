@@ -154,3 +154,7 @@ cd /home/user/es_new && ES_PY_OLD=/home/user/venv_old/bin/python ES_PY_NEW=/home
   **根の LP の反復の間の期限の確かめが 20 秒ほど届かない** (重い LU の分解・更新の途中)。600 秒を越えた 20.2 秒の内訳は、根の LP 約 11.8 秒 +
   締めくくり約 8.4 秒 (FcsJ の訂正による)。研磨とは別の直しの候補。
 - temuka 4T・savsched1 4T は 1〜2 秒で、締めくくりの前の木・根の処理の遅れ (heurfp の temuka は根のカットのループの LP の解き直し)。
+- 追記 (2026-11-30、HANG の知らせ、analysis/hang_20261129 6・8 節・analysis/memguard_20261130): rail02・bohle・kasavu の OOM・kill の直し
+  (TAB_MEMCAP・MEMGUARD・DL_SLOW・IPM の止まらない件の直し) が既定に入った。newold の新しい版 (ad4170bd3) にはどれも入っていない。
+  直した先端では 3 問の 1・4 スレッドとも 600.3〜605.1 秒で時間切れとして返る (P 58 問 × 種 3 で 1T 1.001・4T 0.997、解けた数・食い違いは同じ)。
+  newold の比べでは、この 3 問は「両方無効」または状態の分かれとして別に扱う (7 節の表の 240 問の比はこれを含むが、どれも時間切れ側で比への効きは小さい)。
