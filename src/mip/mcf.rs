@@ -80,6 +80,11 @@ impl McfNetwork {
         self.arc_cap.len()
     }
 
+    /// 節点の流量保存の行の番号 (診断 `ENOMOTO_MIP_HIDNET_COUNT` の重なりの数え用)
+    pub fn node_row_ids(&self) -> Vec<usize> {
+        self.node_rows.iter().flatten().map(|&(r, _, _)| r).collect()
+    }
+
     /// 行の番号を `f` で付け替える (試作 `ENOMOTO_MIP_DEPDROP=s`: 従属な等式を消した後の問題の番号へ。消した行は m 以降の番号)
     pub fn remap_rows(&mut self, f: &dyn Fn(usize) -> usize) {
         for (r, _, _) in self.node_rows.iter_mut().flatten() {

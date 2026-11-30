@@ -62,6 +62,7 @@ pub(crate) mod treedepth;
 pub(crate) mod adapt;
 pub(crate) mod cutmix;
 pub(crate) mod mcf;
+mod hidnet;
 pub(crate) mod clique;
 pub(crate) mod vbclq;
 pub(crate) mod pretime;
@@ -3234,6 +3235,16 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
             // 前処理の最後に作り、全スレッドで共有する構造 ([`problem::PreStruct`]、[`build_prestruct`])。ROWCLEAN の後・対称性の検出の前に、
             // 対称性の行を足す前の行から作る ([`add_symmetry_rows`] は引き継ぐ)。サブ MIP は通らない
             let prob = if !early_sol && !params.submip { build_prestruct(prob, &params) } else { prob };
+            // 診断 `ENOMOTO_MIP_HIDNET_COUNT` (analysis/hidnet_20261201): 前処理の後の問題で隠れた網の構造を数えて 1 行出す ([`hidnet::count_line`])。
+            // 動きは変えない。値に `x` があれば出した後でプロセスを終える
+            if env_str!("ENOMOTO_MIP_HIDNET_COUNT").is_some() && !early_sol && !params.submip && params.restarts == 0 {
+                let t = std::time::Instant::now();
+                let (nets, st) = mcf::extract(&prob);
+                eprintln!("{}", hidnet::count_line(&prob, &nets, st.fail, t.elapsed().as_secs_f64()));
+                if env_str!("ENOMOTO_MIP_HIDNET_COUNT").is_some_and(|v| v.contains('x')) {
+                    std::process::exit(0);
+                }
+            }
             let prob = if !early_sol && (!params.submip || subb::sub_tables()) && params.restarts == 0 && env_str!("ENOMOTO_MIP_NO_SYMMETRY").is_none() && !sym_late {
                 add_symmetry_rows(prob, params.verbose, &mut postsolve, false)
             } else if sym_restart {
