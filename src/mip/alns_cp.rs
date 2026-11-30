@@ -28,6 +28,13 @@ pub(crate) fn budget_on() -> bool {
     val().is_some_and(|v| v.contains('b'))
 }
 
+/// `i` (試作、既定では使わない。analysis/whyoff_20261130): `b` の割合を「割合 × この求解の全体の経過」で一度に与えず、ノードごとに
+/// 手間の経過の差分に掛けて積む (`HEUR_ADAPT` の `heur_adapt_extra` と同じ形)。割合が改善の直後に跳ね上がると、それまでの経過の全体に
+/// 高い割合が掛かって予算がまとめて出る (rococoC10-001000 の 1 スレッド: 100 秒の窓で 76〜84 秒を ALNS-CP に使い、改善 0〜3 回)。新しい閾値はない
+pub(crate) fn budget_integrate() -> bool {
+    budget_on() && val().is_some_and(|v| v.contains('i'))
+}
+
 /// 1 回の呼び出しの手間の期限を `ENOMOTO_T_MIP_LNS_CALL_MIN` ずつに分けて近傍を続ける ([`super::solver::Solver::alns`])。
 /// 既定は分ける。値に `w` (whole) を含めば以前の 1 回 1 本
 pub(crate) fn split_on() -> bool {
