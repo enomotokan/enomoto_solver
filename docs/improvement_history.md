@@ -11909,3 +11909,9 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
 - そのほか既定: `ENOMOTO_IPM_ORDER_DETACH`・`ENOMOTO_MIP_IPM_HEUR_GDL`・`ENOMOTO_IPM_ORDER_BUSY` (内点法の並べ替えを止めの合図で待つのをやめる等)。
 - 確かめ: bohle・rail02・kasavu の 1・4 スレッドが 600 秒で 600.3〜605.1 秒に返る (直す前は OOM・900 秒で kill)。check_default 全部一致、fuzz 7 本誤答 0、cargo test 428。
   P (1・4 スレッド) の確かめは別に報告する。
+
+## 2026-11-30: LU の再分解の入口で求解の期限を見る (`ENOMOTO_MIP_REFAC_DEADLINE`、既定 1、`0`・`off` で前の形)
+
+- ns1644855 1T の根の LP が、反復ごとの特異な再分解と巻き戻し (1 回 2〜4 秒) の連なりで期限を 20〜26 秒過ぎていた件の直し (analysis/nodewarm_20261129 の 7 節)。
+- 期限 (ExtControl の時刻の上限) を過ぎたか止めの合図が立っていれば、再分解をせずに時間切れとして返す。手間の期限は見ないので、期限の前の道筋は変わらない。
+- 確かめ: ns1644855 1T 600 秒が 625.6 → 603.4 秒。check_default は全部一致、fuzz 7 本 × 1・4T と LP fuzz 2000 × 2 で誤答 0、cargo test 428。
