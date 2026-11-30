@@ -38,6 +38,7 @@ for p, c, s in mine:
                             cwd=WT, env=env, capture_output=True, text=True, timeout=TL + 300)
         res = [l for l in pr.stdout.splitlines() if l.startswith("{")]
         result = json.loads(res[-1]) if res else {"status": "crash"}
+        (D / "logs").mkdir(exist_ok=True)
         with gzip.open(D / "logs" / f"{p}_{c}_s{s}.log.gz", "wt") as f:
             f.write(pr.stderr)
     except subprocess.TimeoutExpired:
