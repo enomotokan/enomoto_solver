@@ -63,6 +63,10 @@ pub struct Pseudocost {
     /// [`Self::hybrid`] で推論・打ち切り・衝突の項の重みを w の分だけ 1 に寄せ、擬似費用の項を (1 − w) 倍にする。[`Self::hybrid_score`] の
     /// 端数 f を w の分だけ 0.5 に寄せる (頂点の分数の値に頼らず、単位あたりの伸びで比べる形)
     pub degen_w: f64,
+    /// `ENOMOTO_MIP_DEGEN_BRANCH=l` (利用者の案、線形に混ぜる形): 擬似費用の項を (1 − w) S_f + w S_u にする ([`Self::hybrid_score`])。
+    /// S_f は今の点数 (端数 f を掛けた伸びの積を平均の積 × 0.25 で割ったもの)、S_u は単位あたりの伸びの積だけ (f を使わない) を平均の積で割ったもの。
+    /// 0.25 は今の正規化 (`ps_avg`) にある値で、新しい定数ではない。端数を 0.5 に寄せる形 (`=1`) は使わない
+    pub degen_lin: bool,
 }
 
 impl Pseudocost {
@@ -98,6 +102,7 @@ impl Pseudocost {
             conflict_total: 0.0,
             degen_fac: 1.0,
             degen_w: 0.0,
+            degen_lin: false,
         }
     }
 
@@ -410,6 +415,12 @@ impl Pseudocost {
     /// `dyn = (実行不能の葉 + 1) / (打ち切りの葉 + 1)` (暫定解がない間は推論・打ち切りの比重が大きくなる)。
     /// `down`/`up` は両側の目的値の増加の見積り (pseudocost × 小数部、または強分岐の実測値)。
     fn hybrid(&self, j: usize, down: f64, up: f64) -> f64 {
+        self.hybrid_x(j, down, up, None)
+    }
+
+    /// [`Self::hybrid`] の本体。`unit` が `Some((c_down, c_up))` なら `ENOMOTO_MIP_DEGEN_BRANCH=l` ([`Self::degen_lin`]) の形で、擬似費用の項の比を
+    /// (1 − w) S_f + w S_u (S_u は単位あたりの伸び c_down・c_up の積を平均の積で割ったもの) にする
+    fn hybrid_x(&self, j: usize, down: f64, up: f64, unit: Option<(f64, f64)>) -> f64 {
         let s = |v: f64, avg: f64| 1.0 - 1.0 / (1.0 + v / avg.max(0.1));
         let eps = 1e-6;
         let ps = down.max(eps) * up.max(eps);
@@ -460,12 +471,23 @@ impl Pseudocost {
         let a = self.degen_w;
         let (w_inf, w_cut) = (w_inf + a * (1.0 - w_inf), w_cut + a * (1.0 - w_cut));
         let conf_term = if a > 0.0 && self.conflict_total > 0.0 { (wc + a * (1.0 - wc)) * s(conf, conf_avg * conf_avg) } else { conf_term };
-        let ps_s = if g1.contains('s') { 1.0 - 1.0 / (1.0 + ps / ps_avg.max(1e-6)) } else { 1.0 - 1.0 / (1.0 + ps / ps_avg.max(ps_floor)) };
+        let fl = if g1.contains('s') { 1e-6 } else { ps_floor };
+        if let Some((cd, cu)) = unit {
+            // `=l`: S_f = ps / ps_avg (今の比)、S_u = c_down c_up / (平均の積)。平均の積は ps_avg / 0.25 (同じ下限で)
+            let x = (1.0 - a) * ps / ps_avg.max(fl) + a * cd.max(eps) * cu.max(eps) / (4.0 * ps_avg).max(fl);
+            let ps_s = 1.0 - 1.0 / (1.0 + x);
+            return dynw * (w_inf * s(inf, inf_avg) + w_cut * s(cut, 0.01) + conf_term) + ps_s / (dynw * self.degen_fac.max(1.0));
+        }
+        let ps_s = 1.0 - 1.0 / (1.0 + ps / ps_avg.max(fl));
         dynw * (w_inf * s(inf, inf_avg) + w_cut * s(cut, 0.01) + conf_term) + (1.0 - a) * ps_s / (dynw * self.degen_fac.max(1.0))
     }
 
     /// pseudocost による [`Self::hybrid`] スコア (小数部 `frac`)。
     pub fn hybrid_score(&self, j: usize, frac: f64) -> f64 {
+        if self.degen_lin {
+            let (cd, cu) = (self.cost_down(j), self.cost_up(j));
+            return self.hybrid_x(j, cd * frac, cu * (1.0 - frac), Some((cd, cu)));
+        }
         let frac = frac + self.degen_w * (0.5 - frac);
         self.hybrid(j, self.cost_down(j) * frac, self.cost_up(j) * (1.0 - frac))
     }

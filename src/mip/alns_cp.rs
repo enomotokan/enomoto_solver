@@ -1,4 +1,4 @@
-//! `ENOMOTO_MIP_ALNS` (2026-11-27 から既定 `1b`。`=0`・`off` で以前の木の大近傍探索 (6 本の腕) に戻る。analysis/alns_20261126/README.md): OR-Tools CP-SAT の「難しさを自動で合わせる大近傍探索」
+//! `ENOMOTO_MIP_ALNS` (2026-11-27 から既定 `1b`、2026-11-30 から `1bi`。`=0`・`off` で以前の木の大近傍探索 (6 本の腕) に戻る。analysis/alns_20261126/README.md): OR-Tools CP-SAT の「難しさを自動で合わせる大近傍探索」
 //! (ortools/sat/cp_model_lns.{h,cc}、ortools/util/adaptative_parameter_value.h) を、木の大近傍探索 ([`Solver::alns`]) の中で使う。
 //!
 //! - 近傍 3 本: `rins` (LP 解と暫定解の違う整数列を先に外す)、`random` (乱数)、`graph` (制約グラフで近い整数列、目的に効く列から幅優先)。
@@ -14,9 +14,10 @@
 use super::lp_api::MipLp;
 use super::solver::{MipStatus, Solver};
 
-/// 値 (付けなければ既定の `1b`: 1 スレッドの予算 b と、1 回を分ける形)。付けた値は既定に置き換わる (`=1` なら予算 b なし)
+/// 値 (付けなければ既定の `1bi`: 1 スレッドの予算 b を差分で積む形と、1 回を分ける形)。付けた値は既定に置き換わる (`=1` なら予算 b なし、
+/// `=1b` なら 2026-11-30 より前の既定 (予算を「割合 × 全体の経過」で与える形))
 fn val() -> Option<&'static str> {
-    env_def!("ENOMOTO_MIP_ALNS", "1b")
+    env_def!("ENOMOTO_MIP_ALNS", "1bi")
 }
 
 pub(crate) fn on() -> bool {
@@ -28,7 +29,7 @@ pub(crate) fn budget_on() -> bool {
     val().is_some_and(|v| v.contains('b'))
 }
 
-/// `i` (試作、既定では使わない。analysis/whyoff_20261130): `b` の割合を「割合 × この求解の全体の経過」で一度に与えず、ノードごとに
+/// `i` (2026-11-30 に既定化、`ENOMOTO_MIP_ALNS=1b` で前の形。analysis/whyoff_20261130 2.2・5 節): `b` の割合を「割合 × この求解の全体の経過」で一度に与えず、ノードごとに
 /// 手間の経過の差分に掛けて積む (`HEUR_ADAPT` の `heur_adapt_extra` と同じ形)。割合が改善の直後に跳ね上がると、それまでの経過の全体に
 /// 高い割合が掛かって予算がまとめて出る (rococoC10-001000 の 1 スレッド: 100 秒の窓で 76〜84 秒を ALNS-CP に使い、改善 0〜3 回)。新しい閾値はない
 pub(crate) fn budget_integrate() -> bool {
