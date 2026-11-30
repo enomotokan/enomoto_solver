@@ -12006,3 +12006,4 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
 - 確かめ: 一時的な検査 (共有した変数上下限と、その場で作ったものの vub・vlb が一致することを分離のたびに確かめる) で、4 スレッド・30 秒の
   nw04・10teams・30n20b8・qap10・air05・fast0507・bppc4-08・gen-ip002・fiber・ns1208400・neos-911970・rout・noswot と check_default の 6 問が全部一致。
   check_default は既定・`ENOMOTO_MIP_PRE_VB=0` とも 6 問一致 (markshare_4_0 は 216850)。
+- fuzz 7 本 (release019 の fuzz.sh の組、既定): 誤答 0。cargo test: 425 通過・19 無視。
