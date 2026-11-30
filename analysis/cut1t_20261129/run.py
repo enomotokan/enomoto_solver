@@ -35,7 +35,7 @@ OUT = Path(argv[3]) if len(argv) > 3 else D / (f"res_s{k}_tail.jsonl" if TAIL el
 done = set()
 oom = {}  # 外から -9 で殺された crash (台のメモリ不足の OOM) の回数。2 回そろった回は crash で確定し、やり直さない (README 8 節)
 # 持ち主と手伝いの両方の行を見る (渡す前に持ち主が回した組・渡した後で手伝いが回した組を、もう一度回さない)
-for F in {OUT, D / f"res_s{k}.jsonl", D / f"res_s{k}_tail.jsonl"}:
+for F in {OUT, D / f"res_s{k}.jsonl", D / f"res_s{k}_tail.jsonl", D / f"res2_s{k}.jsonl", D / f"res2_s{k}_tail.jsonl"}:  # 段 2 (res2_) の持ち主と手伝いの行も見る
     if not F.exists(): continue
     for l in F.read_text().splitlines():
         if not l.strip(): continue
