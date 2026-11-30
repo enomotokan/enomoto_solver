@@ -27,3 +27,9 @@ CFGS.update({"pd_t1": dict(PD), "r0_t1": dict(R0), "r0pd_t1": {**R0, **PD},
              "hftppd_t1": {**HFTP, **PD}, "hftpr0_t1": {**HFTP, **R0}, "hftpr0pd_t1": {**HFTP, **R0, **PD}})
 if _os.environ.get("NW_SUMM") == "f":
     P1 = {1: ("pd", CFGS["pd_t1"], True, False, ""), 2: ("r0", CFGS["r0_t1"], True, False, ""), 3: ("r0pd", CFGS["r0pd_t1"], True, False, "")}
+# 10 節の試作 `ENOMOTO_MIP_PRESOLVE_DEPEQ=1` (一次従属な等式を前処理で除く) の P: 58 問 × 種 1〜3 × {def_t1, dq_t1, def_t4, dq_t4}、60 秒 (shards_DQ.json)。
+# 集計は NW_SUMM=dq python summ.py res_DQ_s*.jsonl
+DQ = {"ENOMOTO_MIP_PRESOLVE_DEPEQ": "1"}
+CFGS.update({"dq_t1": dict(DQ), "dq_t4": dict(DQ)})
+if _os.environ.get("NW_SUMM") == "dq":
+    P1 = {1: ("dq", CFGS["dq_t1"], True, True, "nodewarm_20261129")}
