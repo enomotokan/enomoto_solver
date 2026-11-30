@@ -69,6 +69,7 @@ pub(crate) mod tpre;
 pub(crate) mod plsb;
 pub(crate) mod prechain;
 pub(crate) mod rootstop;
+mod propagg;
 pub(crate) mod rcstrong;
 pub(crate) mod fixmore;
 pub(crate) mod objagg;
@@ -6144,50 +6145,6 @@ fn presolve_mip_depth(p: &MipProblem, verbose: bool, submip: bool, lp_probe_secs
     drop(pt_coef);
     if verbose && merged > 0 {
         eprintln!("MIP: presolve: merged {merged} parallel rows ({new_eq} new equations)");
-    }
-    // 試作 `ENOMOTO_MIP_PRESOLVE_DEPEQ` (既定では使わない。analysis/nodewarm_20261129 の 10 節): 一次従属な等式 (ほかの等式の一次結合で、
-    // 右辺も合う行) を除く (LP の前処理の `redundancy::reduce_equalities` と同じランク判定と許容)。右辺が矛盾する従属は残す (LP が実行不能を出す)。
-    // ns1644855 の割り当て型の 200 本の等式 (行の和と列の和) は 1 本従属で、どの基底も固定のスラックを 1 本基底に残すことになり、
-    // 双対単体法がその行の 0 であるべき値の誤差 (6e-4) を外そうとして雑音のピボット (1e-9) で特異な基底を作り続けていた
-    if env_str!("ENOMOTO_MIP_PRESOLVE_DEPEQ").is_some_and(|v| v != "0" && v != "off") {
-        let eq_idx: Vec<usize> = (0..rows.len()).filter(|&i| row_lo[i] == row_up[i] && !rows[i].is_empty()).collect();
-        if eq_idx.len() >= 2 {
-            let eq_rows: Vec<(Vec<(usize, f64)>, f64)> = eq_idx.iter().map(|&i| (rows[i].clone(), row_lo[i])).collect();
-            let keep = crate::presolve::redundancy::independent_equality_rows(&eq_rows, rows.iter().map(|r| r.len()).sum::<usize>() + n + rows.len());
-            if verbose {
-                eprintln!("MIP: presolve: DEPEQ equations {} (nonzeros {}), independent {}", eq_idx.len(), eq_rows.iter().map(|r| r.0.len()).sum::<usize>(), keep.len());
-            }
-            if keep.len() < eq_idx.len() {
-                let mut drop_row = vec![false; rows.len()];
-                for &i in &eq_idx {
-                    drop_row[i] = true;
-                }
-                for &k in &keep {
-                    drop_row[eq_idx[k]] = false;
-                }
-                let mut i = 0usize;
-                rows.retain(|_| {
-                    let k = !drop_row[i];
-                    i += 1;
-                    k
-                });
-                let mut i = 0usize;
-                row_lo.retain(|_| {
-                    let k = !drop_row[i];
-                    i += 1;
-                    k
-                });
-                let mut i = 0usize;
-                row_up.retain(|_| {
-                    let k = !drop_row[i];
-                    i += 1;
-                    k
-                });
-                if verbose {
-                    eprintln!("MIP: presolve: dropped {} linearly dependent equations of {} (ENOMOTO_MIP_PRESOLVE_DEPEQ)", eq_idx.len() - keep.len(), eq_idx.len());
-                }
-            }
-        }
     }
     // `ENOMOTO_MIP_SPARSIFY`: 等式の倍数を引いて行を疎にする ([`sparsify_rows`])。書き換えたら前処理をかけ直す (下の
     // MERGE_REPRESOLVE と同じ形。疎になった行が冗長・強制になったり、列が支配されたりする)

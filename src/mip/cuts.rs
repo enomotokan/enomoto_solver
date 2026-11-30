@@ -773,6 +773,50 @@ pub fn cmir(vars: &CutVars, base: &[(usize, f64)], rhs: f64) -> Option<RawCut> {
     cmir_terms(vars, terms, beta)
 }
 
+/// 伝播専用の行 (試作 `ENOMOTO_MIP_PROPAGG`、[`super::propagg`]) 用の CMIR の丸め: [`cmir`] と同じ置き換え・δ の候補・MIR の丸めで、
+/// LP 解を切るかどうかによらず丸めた行を作る。LP 解を切る δ があれば [`cmir`] と同じもの (効き目の最大)、なければ [`cmir_terms`] と同じ
+/// δ の候補 (LP 値が境界の内側の整数の項の係数、なければ整数の項の係数の最大) のうち丸めが作れる最初のもの。作れなければ `None`
+pub fn cmir_any(vars: &CutVars, base: &[(usize, f64)], rhs: f64) -> Option<RawCut> {
+    let (terms, beta) = substitute(vars, base, rhs)?;
+    if !terms.iter().any(|t| t.int) {
+        return None;
+    }
+    if let Some(c) = cmir_terms(vars, terms.clone(), beta) {
+        return Some(c);
+    }
+    let mut deltas: Vec<f64> = Vec::new();
+    for t in &terms {
+        if t.int && t.yv > 1e-6 && t.yv < t.yu - 1e-6 && t.a.abs() > 1e-6 {
+            let d = t.a.abs();
+            if !deltas.iter().any(|&e| (e - d).abs() <= 1e-9 * d) {
+                deltas.push(d);
+            }
+        }
+        if deltas.len() >= 8 {
+            break;
+        }
+    }
+    let m = terms.iter().filter(|t| t.int).map(|t| t.a.abs()).fold(0.0, f64::max);
+    if m > 0.0 {
+        deltas.push(m);
+    }
+    for delta in deltas {
+        let Some((ycoef, ybeta)) = mir_coefs(&terms, beta, delta) else { continue };
+        let mut coefs: Vec<(usize, f64)> = Vec::with_capacity(terms.len());
+        let mut r = ybeta;
+        for (t, &c) in terms.iter().zip(&ycoef) {
+            if c == 0.0 {
+                continue;
+            }
+            r += unsubstitute(vars, t, c, &mut coefs);
+        }
+        if !coefs.is_empty() {
+            return Some(RawCut { coefs, rhs: r, kind: 0 });
+        }
+    }
+    None
+}
+
 /// `ENOMOTO_MIP_SEP_FAST` (既定で入れる、`=0` で切る): CMIR の効き目の評価を前計算で速くする (作るカットは同じ)。
 /// analysis/gate2_20261117/sepfast (P 58 問 × 種 1〜3: −0.7% [−2.8, +1.4]、解けた 135→135、食い違い 0) で既定にした。
 fn sep_fast() -> bool {
