@@ -6423,6 +6423,70 @@ fn solve_worker(snap: std::sync::Arc<TreeSnapshot>, pool: Option<std::sync::Arc<
     solve_with::<crate::simplex::mip_lp::TwoStageLp>(&p, params, Some(snap), pool)
 }
 
+/// 試作 `ENOMOTO_MIP_PRESOLVE_DEPEQ` (既定では使わない。analysis/nodewarm_20261129 の 10・11 節): 等式のうち、ほかの等式の一次結合 (右辺も含めて)
+/// になっている行を、根と木の LP に渡すときだけ自由な行 (境界 (−∞, +∞)) にする印を返す (行の番号は変えない。MIP の行は伝播・カットの材料として残す)。
+/// ns1644855 の割り当て型の等式 (行の和と列の和) は 1 本従属で、どの基底も固定のスラックを 1 本基底に残すことになり、双対単体法がその行の
+/// 0 であるべき値の誤差を外そうとして雑音のピボットで特異な基底を作り続けていた。判定は LP の前処理と同じ
+/// ([`crate::presolve::redundancy::independent_equality_rows`]: 密度で密 QR か、LU と同じ Markowitz 消去か)。
+/// 判定は等式の組 (添字・係数・右辺) ごとに 1 回だけ: 木のスレッドや、等式の行の変わらない再スタートでは前の結果を使う。手間は前処理の手間
+/// ([`crate::ticks::PRE`]) に足す。サブ MIP では行わない。従属が無ければ `None`。
+fn depeq_lp_free_rows(p: &MipProblem, params: &MipParams) -> Option<Vec<bool>> {
+    use std::hash::{Hash, Hasher};
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if params.submip || !*ON.get_or_init(|| env_str!("ENOMOTO_MIP_PRESOLVE_DEPEQ").is_some_and(|v| v != "0" && v != "off")) {
+        return None;
+    }
+    let eq: Vec<usize> = (0..p.m).filter(|&i| p.row_lo[i] == p.row_up[i] && !p.rows[i].is_empty()).collect();
+    if eq.len() < 2 {
+        return None;
+    }
+    // 等式の組の指紋 (列の数・行の数・等式の添字・係数・右辺)
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    (p.n, p.m, eq.len()).hash(&mut h);
+    for &i in &eq {
+        i.hash(&mut h);
+        p.row_lo[i].to_bits().hash(&mut h);
+        for &(j, v) in &p.rows[i] {
+            (j, v.to_bits()).hash(&mut h);
+        }
+    }
+    let key = h.finish();
+    // 前の判定 (指紋, 自由にする行の印, まだログに出していない記録)。判定中は錠を持ったままにして、ほかのスレッドは結果を待つ
+    // (判定は木の従スレッドが先にすることもあるので、記録は verbose のスレッドが最初に見たときに出す)
+    static CACHE: std::sync::Mutex<Option<(u64, Vec<bool>, Option<String>)>> = std::sync::Mutex::new(None);
+    let mut g = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    if !g.as_ref().is_some_and(|c| c.0 == key) {
+        let t0 = Instant::now();
+        let eq_rows: Vec<(Vec<(usize, f64)>, f64)> = eq.iter().map(|&i| (p.rows[i].clone(), p.row_lo[i])).collect();
+        let (keep, work) = crate::presolve::redundancy::independent_equality_rows(&eq_rows, p.n);
+        crate::ticks::add(crate::ticks::PRE, work);
+        let mut free = vec![false; p.m];
+        for &i in &eq {
+            free[i] = true;
+        }
+        for &k in &keep {
+            free[eq[k]] = false;
+        }
+        let msg = format!(
+            "MIP: DEPEQ: equations {} (nonzeros {}), independent {}, freed in the LP {} ({:.3}s, work {})",
+            eq.len(),
+            eq_rows.iter().map(|r| r.0.len()).sum::<usize>(),
+            keep.len(),
+            eq.len() - keep.len(),
+            t0.elapsed().as_secs_f64(),
+            work
+        );
+        *g = Some((key, free, Some(msg)));
+    }
+    let c = g.as_mut().unwrap();
+    if params.verbose {
+        if let Some(msg) = c.2.take() {
+            eprintln!("{msg}");
+        }
+    }
+    c.1.iter().any(|&b| b).then(|| c.1.clone())
+}
+
 fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::sync::Arc<TreeSnapshot>>, pool: Option<std::sync::Arc<WorkPool>>) -> MipResult {
     let start = Instant::now();
     let deadline = if params.time_limit.is_finite() { Some(start + Duration::from_secs_f64(params.time_limit.max(0.0))) } else { None };
@@ -6442,7 +6506,13 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
     }
     dom.commit_root();
     dom.take_changed();
-    let lp = L::new(&dom.lo, &dom.up, &p.cost, &p.rows, &p.row_lo, &p.row_up);
+    let lp = match depeq_lp_free_rows(p, &params) {
+        Some(free) => {
+            let (rlo, rup): (Vec<f64>, Vec<f64>) = (0..p.m).map(|i| if free[i] { (f64::NEG_INFINITY, f64::INFINITY) } else { (p.row_lo[i], p.row_up[i]) }).unzip();
+            L::new(&dom.lo, &dom.up, &p.cost, &p.rows, &rlo, &rup)
+        }
+        None => L::new(&dom.lo, &dom.up, &p.cost, &p.rows, &p.row_lo, &p.row_up),
+    };
     let pool_tid = pool.as_ref().map_or(0, |p| p.next_tid.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
     // racing ramp-up の競争中に始めた従か (主は start_workers で決める)
     let racing0 = pool.as_ref().is_some_and(|pl| pl.racing.load(std::sync::atomic::Ordering::Relaxed));
