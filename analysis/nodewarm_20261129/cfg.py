@@ -33,3 +33,11 @@ DQ = {"ENOMOTO_MIP_PRESOLVE_DEPEQ": "1"}
 CFGS.update({"dq_t1": dict(DQ), "dq_t4": dict(DQ)})
 if _os.environ.get("NW_SUMM") == "dq":
     P1 = {1: ("dq", CFGS["dq_t1"], True, True, "nodewarm_20261129")}
+# 12 節の試作 (前処理で従属な等式を消す `ENOMOTO_MIP_DEPDROP=p` + 伝播向けの集約 `ENOMOTO_MIP_PROPAGG=1`) の P:
+# 58 問 × 種 1〜3 × {def, pa, dp, dppa} × {1T, 4T}、60 秒 (shards_PA.json)。集計は NW_SUMM=pa python summ.py res_PA_s*.jsonl
+PA = {"ENOMOTO_MIP_PROPAGG": "1"}
+DP = {"ENOMOTO_MIP_DEPDROP": "p"}
+CFGS.update({"pa_t1": dict(PA), "pa_t4": dict(PA), "dp_t1": dict(DP), "dp_t4": dict(DP), "dppa_t1": {**DP, **PA}, "dppa_t4": {**DP, **PA}})
+if _os.environ.get("NW_SUMM") == "pa":
+    P1 = {1: ("pa", CFGS["pa_t1"], True, True, "nodewarm_20261129"), 2: ("dp", CFGS["dp_t1"], True, True, "nodewarm_20261129"),
+          3: ("dppa", CFGS["dppa_t1"], True, True, "nodewarm_20261129")}
