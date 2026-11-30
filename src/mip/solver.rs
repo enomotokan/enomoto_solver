@@ -7386,6 +7386,11 @@ pub(super) fn nra_share_on() -> bool {
     env_def!("ENOMOTO_MIP_NRA_SHARE", "1").is_some()
 }
 
+/// `ENOMOTO_MIP_NRA_K2Y` (試作、既定では使わない。analysis/whyoff_20261130): [`Solver::nra_k2_tight`] に持ち込みと同じ `3` の絞りを掛ける
+pub(super) fn nra_k2y_on() -> bool {
+    env_str!("ENOMOTO_MIP_NRA_K2Y").is_some_and(|v| v != "0")
+}
+
 pub(super) fn nra_has(c: char) -> bool {
     nra_val().is_some_and(|v| v.contains(c))
 }
@@ -10702,6 +10707,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if !self.params.verbose {
             return;
         }
+        // 診断 `ENOMOTO_MIP_ROWSRC_LOG` (記録だけ): カットの行を加えた・消した数を呼んだ場所ごとに (主の求解のスレッド 0 だけ)
+        if super::separation::rowsrc_on() && !self.params.submip && self.pool_tid == 0 {
+            super::separation::rowsrc_print(self.start.elapsed().as_secs_f64(), self.nodes, self.lp.num_rows(), self.params.restarts);
+        }
         eprintln!(
             "MIP: {:8.2}s nodes {:8} open {:7} lb {:.8e} ub {:.8e} lp_iters {} sb_iters {} sb_lps {} sb_secs {:.2} node_iters {} (first {}, lps {}) heur_iters {} dive_iters {} lp_rows {} node_cut_secs {:.2}{}",
             self.start.elapsed().as_secs_f64(),
@@ -11486,7 +11495,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 }
                 let mut c: Vec<(usize, f64)> = (s..e).map(|t| (self.pool_idx[t] as usize, self.pool_val[t])).collect();
                 c.sort_by_key(|&(j, _)| j);
-                !in_lp.contains(&super::separation::cut_fingerprint(&c, r))
+                let fp = super::separation::cut_fingerprint(&c, r);
+                // `ENOMOTO_MIP_NRA_K2Y` (試作、既定では使わない。analysis/whyoff_20261130 1.3 節): 再スタートで実際に持ち込むのと同じく、
+                // `3` の絞り ([`Self::nra_k3_young`]: nra が外した行で、外さなければまだ LP に残っていたもの) を掛けて数える。
+                // 絞らないと、プールの締まったカットを全部数え (kasai で 2655 本)、持ち込むのは 3 本なのに判定 `K`・`R` を外していた
+                !in_lp.contains(&fp) && !(nra_k2y_on() && nra_has('3') && !self.nra_k3_young(fp))
             })
             .count()
     }
