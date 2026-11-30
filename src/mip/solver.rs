@@ -778,6 +778,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     pub(super) alns_w: f64,
     /// r_lns の窓: (最後に見た暫定解の値, 1 つ前に暫定解が変わった時の (大近傍探索の手間, ALNS-CP の改善の合計), 最後に変わった時の同じ組)
     pub(super) alns_win: (f64, (f64, f64), (f64, f64)),
+    /// `ENOMOTO_MIP_ALNS` の `i` ([`super::alns_cp::budget_integrate`]): (前に積んだ時の手間の合計, 積んだ予算の手間)
+    pub(super) alns_bank: Option<(f64, f64)>,
     /// `ENOMOTO_MIP_SUBB_DIV` (試作): 近傍の多様化の状態 ([`super::subb::DivState`])
     pub(super) subb: super::subb::DivState,
     /// `ENOMOTO_MIP_MEMBQ_LNSGROW` (試作、analysis/membq_path_20261105.md): ALNS の腕ごとの、サブ MIP の時間の上限の倍率。
@@ -6619,6 +6621,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         alns_lns_gain: 0.0,
         alns_w: 1.0,
         alns_win: (f64::NAN, (0.0, 0.0), (0.0, 0.0)),
+        alns_bank: None,
         subb: Default::default(),
         lns_grow: [1.0; 6],
         submip_nosol_timeout: false,
@@ -17196,6 +17199,17 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     // 試作 `ENOMOTO_MIP_TICKS` の `n` ([`super::ticks_on`]): 時間の規則と同じ式を手間の単位 ([`crate::ticks`]) で数える (`TIMEDEP` の `n` より先)
                     let tk_n = lns_time && super::ticks_on('n') && !self.params.submip;
                     let lns_avail_tk = frac * (crate::ticks::total() - self.ticks0) - self.lns_ticks + self.heur_adapt_extra.0;
+                    // `ENOMOTO_MIP_ALNS` の `i` (試作): 割合 × 手間の経過の差分を積む (初めて積む時は、それまでの経過に今の割合を掛けた既定と同じ量から始める)
+                    let alns_int = super::alns_cp::budget_integrate() && !self.params.submip && self.pool.is_none() && self.params.threads <= 1 && self.incumbent.is_some();
+                    let lns_avail_tk = if alns_int {
+                        let now = crate::ticks::total();
+                        let (t_prev, bank) = self.alns_bank.unwrap_or((self.ticks0, 0.0));
+                        let bank = bank + frac * (now - t_prev).max(0.0);
+                        self.alns_bank = Some((now, bank));
+                        bank - self.lns_ticks + self.heur_adapt_extra.0
+                    } else {
+                        lns_avail_tk
+                    };
                     let td_n = !tk_n && lns_time && super::timedep('n') && !self.params.submip;
                     let lns_avail_it = frac * (self.node_iters + self.sb_iters) as f64 - self.lns_iters as f64;
                     let lns_avail = frac * self.start.elapsed().as_secs_f64() - self.lns_secs + self.heur_adapt_extra.1;
@@ -17222,6 +17236,19 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     }
                     if heur_ok && node.depth > 0 && (plunge_depth == 0 || robust_stall('l')) && self.incumbent.is_some() && self.nodes >= self.last_rins + lns_freq && lns_ok {
                         self.last_rins = self.nodes;
+                        // `ENOMOTO_MIP_ALNS_BUDGET_LOG` (記録だけ、analysis/whyoff_20261130): 呼ぶ時の割合と予算の残り (手間の秒)
+                        if env_str!("ENOMOTO_MIP_ALNS_BUDGET_LOG").is_some() {
+                            let rates = if super::alns_cp::budget_on() { self.alns_rates(node.depth) } else { None };
+                            eprintln!(
+                                "ALNSBUD: t {:.2} nodes {} frac {frac:.4} avail {:.3} used {:.3} elapsed {:.3} rates {:?}",
+                                self.start.elapsed().as_secs_f64(),
+                                self.nodes,
+                                lns_avail_tk * 1e-9,
+                                self.lns_ticks * 1e-9,
+                                (crate::ticks::total() - self.ticks0) * 1e-9,
+                                rates
+                            );
+                        }
                         let t_lns = Instant::now();
                         // `ENOMOTO_MIP_ROBUST_IMPORT` ([`robust_import`]): 従のスレッドは共有の最良の解を近傍の中心にする
                         if robust_import() && self.pool_tid != 0 {
@@ -31906,9 +31933,16 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         && (tcuts as f64) < (tunable!("ENOMOTO_T_MIP_TREE_RESTART_GUARD_KCUTS", 50usize, usize) as f64).max(tunable!("ENOMOTO_T_MIP_TREE_RESTART_GUARD_KFRAC", 0.1, f64) * self.p.m as f64)
                 }
                 'R' => {
-                    (est_r < tunable!("ENOMOTO_T_MIP_TREE_RESTART_GUARD_COST", 1.0, f64) * root_cost || (stalled && self.tr_rstop))
+                    // `ENOMOTO_MIP_TREEEFF` の `w` (試作、既定では使わない。analysis/whyoff_20261130): 再スタートは今の木を捨てるので、費用に
+                    // 根のやり直しに加えて、捨てる木の仕事のうち固定で取り戻せない分 r × 木の秒 (r = (まだ自由な割合)^2、[`Self::tree_restart_due`] と同じ量)
+                    // を入れる。固定のない再スタートでは、持ち込むカットはもう木の LP にあった行なので、カットの行の数で `R` を外す例外も当てない。
+                    // kasai (1 スレッド) は固定 0 本で q 0.51〜0.97 の再スタートが 3 種とも通り、再スタートのない回の 2 倍前後かかった
+                    let tw = treeeff('w');
+                    let rr = (1.0 - newly as f64 / free0 as f64).clamp(0.0, 1.0).powi(2);
+                    let cost = if tw { root_cost + rr * tree_t } else { root_cost };
+                    (est_r < tunable!("ENOMOTO_T_MIP_TREE_RESTART_GUARD_COST", 1.0, f64) * cost || (stalled && self.tr_rstop))
                         && !rowdrop_ok
-                        && !(treeeff('r') && (tcuts as f64) >= tunable!("ENOMOTO_T_MIP_TREEEFF_CRATIO", 0.3, f64) * self.p.m as f64)
+                        && !(treeeff('r') && !(tw && newly == 0) && (tcuts as f64) >= tunable!("ENOMOTO_T_MIP_TREEEFF_CRATIO", 0.3, f64) * self.p.m as f64)
                 }
                 'g' => gap < tunable!("ENOMOTO_T_MIP_TREE_RESTART_GUARD_GAP", 1e-3, f64),
                 'q' => q >= tunable!("ENOMOTO_T_MIP_TREE_RESTART_GUARD_Q", 0.5, f64),
