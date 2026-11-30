@@ -1,0 +1,15 @@
+"""WHYOFF の直し 2 つ (analysis/whyoff_20261130 5 節) の P の設定。名前が _t1 で終われば 1 スレッド、そうでなければ 4 スレッド (run.py の TH)。
+- i: `ENOMOTO_MIP_ALNS=1bi` (ALNS の 1 スレッドの予算 b を、経過の差分ごとに積む。4 スレッドでは予算 b を使わないので道筋は既定と同じはず)。
+- k: `ENOMOTO_MIP_NRA_K2Y=1` (木の中の再スタートの判定 K・R の nra_k2_tight に、持ち込みと同じ `3` の絞りを掛ける)。
+- ik: 両方。
+- P (plan.py → shards.json): MIPLIB の 58 問 × 種 1〜3 × PLAN、60 秒。同じ (問題, 種) の設定は同じ分担で続けて解く。"""
+I = {"ENOMOTO_MIP_ALNS": "1bi"}
+K = {"ENOMOTO_MIP_NRA_K2Y": "1"}
+CFGS = {}
+for th in ("t1", "t4"):
+    CFGS[f"def_{th}"] = {}
+    CFGS[f"i_{th}"] = dict(I)
+    CFGS[f"k_{th}"] = dict(K)
+    CFGS[f"ik_{th}"] = {**I, **K}
+P1 = {1: ("i", I, True, True, "whyoff_20261130/p"), 2: ("k", K, True, True, "whyoff_20261130/p"), 3: ("ik", {**I, **K}, True, True, "whyoff_20261130/p")}
+PLAN = [f"{c}_{th}" for th in ("t1", "t4") for c in ("def", "i", "k", "ik")]
