@@ -11989,3 +11989,4 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
   - 4 スレッド: 1.002 [0.978, 1.026]、解けた 141 → 141。10teams 1.55 (全種 1.5 倍超の遅れ、既定 8〜29 秒 → 16〜55 秒)、noswot 0.65。
 - check_default: markshare_4_0 のノード数が変わった (255209 → 216850、目的値は同じ。2 回解いて同じ) ので `ref_default.json` を書き直した。
   ほかの 5 問 (mik-250-20-75-4 は 5017) は一致。`ENOMOTO_MIP_DEGEN_BRANCH=0` で前の基準と全部一致する。
+- fuzz 7 本 (release019 の fuzz.sh の組、既定): 誤答 0。cargo test: 425 通過・19 無視。

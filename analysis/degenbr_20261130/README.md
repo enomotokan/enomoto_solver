@@ -115,3 +115,4 @@ SGM はずらし 10 秒、TL は 600 秒で数えた。
 - `src/mip/solver.rs` の `degen_branch_env` を `env_def!("ENOMOTO_MIP_DEGEN_BRANCH", "l")` にした。`=0` (か `off`) で前の形、`=1`・`=m` は試作として残す。
 - check_default: markshare_4_0 が 255209 → 216850 ノード (目的値は同じ。2 回解いて同じ)。ほかの 5 問は一致 (mik-250-20-75-4 は 5017)。
   `ENOMOTO_MIP_DEGEN_BRANCH=0` を渡すと前の基準と全部一致する。`ref_default.json` を書き直した。
+- fuzz 7 本 (release019 の fuzz.sh の組、既定): 誤答 0。cargo test: 425 通過・19 無視。
