@@ -4057,6 +4057,8 @@ fn tree_restart_on() -> bool {
 ///   固定 0 本の再スタートが 2〜3 回起き、止まっていた)。
 /// - `n` (試作、既定では使わない。analysis/why1t_20261130 5 節): `g` の重みを、前回の得の重みと今の候補の得 (今の新たな固定の数に同じ式) の
 ///   重みの大きいほうにする。前回の得が小さくても、今の候補で多く固定されていれば再スタートを遅らせない。
+/// - `c` (試作、既定では使わない。analysis/why1t_20261130 11 節): 重みを今の候補の得だけで決める (今の新たな固定の数 k、期待の得は
+///   根の始めに自由な整数列 × `ENOMOTO_T_MIP_RESTART_FAC`)。最初の求解でも当てる。`g` より先に見る。
 /// 試作 `ENOMOTO_MIP_CONFCUT=文字` (既定では使わない、analysis/confcut_20261124/README.md): 衝突・双対証明のうち今の LP 解が破るものを
 /// 分離のカットの候補に入れる ([`Solver::confcut_rows`])。`1`・`c`: 衝突 (証明のプールの衝突の行と、リテラルのプールの 0-1 だけの衝突)。
 /// `p`: 衝突の行でない証明 (打ち切り値の証明・Farkas の証明など)。`n`: ノードの分離をしない取り出したノードでも、この候補だけで
@@ -31777,7 +31779,16 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let need = (r * (10.0 + 0.0005 * done as f64) * 1.5f64.powi(self.params.restarts as i32)).round().max(1.0) as u32;
         // `ENOMOTO_MIP_TREEEFF` の `g` (試作): 前回の再スタートの得の重み w (σ(ln(得 / 期待))、最初の求解は 1) で、要る連続の回数を 1 / w 倍にする
         // (得のなかった再スタートを繰り返さない。判定の基準そのものは変えない)
-        let need = if treeeff('g') {
+        // 試作 `ENOMOTO_MIP_TREEEFF` の `c` (既定では使わない、analysis/why1t_20261130 11 節): 重みを前回の再スタートの実績ではなく、今の候補の得だけで
+        // 決める。今の新たな固定の割合 (根の始めに自由な整数列 free0 に対する割合) を、期待の割合 (`ENOMOTO_T_MIP_RESTART_FAC`、g と同じ) と比べ、
+        // w = σ(ln((k + 1) / (f·free0 + 1)))、要る連続の回数を 1 / w 倍にする (最初の求解も同じ)。`g` と一緒なら `c` を使う。
+        // (P と swath3・pg5_34 のログで、前回の得は次の得 (問題の中で ρ −0.05) も再スタートの効き目も予測しなかった)
+        let need = if treeeff('c') {
+            let e = rst_fac(tunable!("ENOMOTO_T_MIP_RESTART_FAC", 0.025, f64)) * free0 as f64;
+            let ratio = (newly as f64 + 1.0) / (e + 1.0);
+            let w = ratio / (1.0 + ratio);
+            (need as f64 / w.max(1e-9)).ceil().min(u32::MAX as f64) as u32
+        } else if treeeff('g') {
             let w = *self.tr_gain_w.get_or_insert_with(|| if self.params.restarts > 0 { TR_GAIN.with(|c| c.take()).unwrap_or(1.0) } else { TR_GAIN.with(|c| c.set(None)); 1.0 });
             // 試作 `ENOMOTO_MIP_TREEEFF` の `n` (既定では使わない、analysis/why1t_20261130 5 節): いま再スタートすれば得られる得 (今の新たな固定の数)
             // にも同じ σ(ln((k + 1) / (e + 1))) を当て、前回の得の重みと大きいほうを使う (前回の得が小さくても、今の候補の得が大きければ止めない。
