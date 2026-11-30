@@ -24,6 +24,18 @@ pub(crate) static FP_STATS: [std::sync::atomic::AtomicU64; 13] = [const { std::s
 /// [主の求解で回した, 主で解を出した, 主のマイクロ秒, サブ MIP の中で回した, サブで解を出した, サブのマイクロ秒]
 pub(crate) static FP3_STATS: [std::sync::atomic::AtomicU64; 6] = [const { std::sync::atomic::AtomicU64::new(0) }; 6];
 
+/// `ENOMOTO_MIP_FP_STAGE3` の値 (2026-11-29 に `m` で既定化、`=0`・`off` で `None` = 第 3 段を回さない。analysis/fpst3_20261129)。
+/// FP が解を出さずに終わったら第 3 段を回す。`m` を含めば外側の求解だけで回す (サブ MIP の中では回さない)。`1` などはサブ MIP の中でも回す
+fn fp_stage3_val() -> Option<&'static str> {
+    env_def!("ENOMOTO_MIP_FP_STAGE3", "m")
+}
+
+/// `ENOMOTO_MIP_FP_STAGE3_LS` の値 (2026-11-29 に `a` で既定化、`=0`・`off` で `None` = 第 3 段をサブ MIP で解く。analysis/fpst3_20261129・
+/// analysis/fpstage3ls_20261125)。`a` = 丸めの点から FJ2・Local-MIP だけ、`b` = 局所探索で解がなければ残りの上限でサブ MIP
+fn fp_stage3_ls_val() -> Option<&'static str> {
+    env_def!("ENOMOTO_MIP_FP_STAGE3_LS", "a")
+}
+
 fn fp_stat(k: usize, v: u64) {
     FP_STATS[k].fetch_add(v, std::sync::atomic::Ordering::Relaxed);
 }
@@ -1229,9 +1241,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // (サブ MIP には暫定解がなく f_g = 1 で、第 3 段の孫 MIP がサブ MIP の時間を食う。analysis/comboharm_20261124/neos-1582420.md)
         // `ENOMOTO_MIP_FP_STAGE3=m` (analysis/fpst3_20261129 の 5 節): 同じく外側の求解だけで回す (`=1` はサブ MIP の中でも回し、小さな問題で
         // サブ MIP の残りの 0.1 倍の予算がそのまま足されていた: blend2 0.4 → 3〜7 秒)
-        let st3v = env_str!("ENOMOTO_MIP_FP_STAGE3");
-        let stage3_sub_off = self.params.submip && ((super::solver::heur_adapt_flag('m') && st3v.is_none()) || st3v.is_some_and(|v| v.contains('m')));
-        if !found && !self.time_up() && !stage3_sub_off && (env_str!("ENOMOTO_MIP_FP_STAGE3").is_some_and(|v| v != "0") || super::solver::heur_adapt()) {
+        // 2026-11-29 に `m` を既定にした ([`fp_stage3_val`])。HEUR_ADAPT の扱い (`m`・f_g) は、`FP_STAGE3` を明示したかで今までどおり分ける
+        let st3v = fp_stage3_val();
+        let st3_explicit = env_str!("ENOMOTO_MIP_FP_STAGE3").is_some();
+        let stage3_sub_off = self.params.submip && ((super::solver::heur_adapt_flag('m') && !st3_explicit) || st3v.is_some_and(|v| v.contains('m')));
+        if !found && !self.time_up() && !stage3_sub_off && (st3v.is_some() || super::solver::heur_adapt()) {
             if let Some(r) = best_r {
                 let t3 = Instant::now();
                 found = self.fp_stage3(&r);
@@ -1244,7 +1258,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         found
     }
 
-    /// 試作 `ENOMOTO_MIP_FP_STAGE3=1` (既定では使わない。analysis/presym_20261123): Feasibility Pump が解を出さずに終わったら、
+    /// `ENOMOTO_MIP_FP_STAGE3` (2026-11-29 に `m` で既定化 [`fp_stage3_val`]。もとは試作、analysis/presym_20261123): Feasibility Pump が解を出さずに終わったら、
     /// LP 解にいちばん近かった丸めの点 `r` の周りをサブ MIP で探す (SCIP の heur_feaspump の stage 3)。元の行をそのまま持ち、目的は `r` からの
     /// 0-1 列の距離 (r = 下限の列は x、r = 上限の列は 上限 − x)。暫定解があれば「元の目的値が暫定解より良い」行を足す。ノードは 500 まで
     /// (他のサブ MIP と同じ)、時間は残りの 0.1 倍・10 秒まで (min relaxation と同じ)。得た解は元の問題の解なので暫定解の候補にする。
@@ -1271,11 +1285,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
         };
         let wall_left = self.secs_left();
         let mut cap = fa * (0.1 * remaining).min(10.0);
-        // 試作 `ENOMOTO_MIP_FP_STAGE3_LS` (既定では使わない。analysis/fpstage3ls_20261125): 第 3 段を、`r` を出発点にした FJ2・Local-MIP
+        // `ENOMOTO_MIP_FP_STAGE3_LS` (2026-11-29 に `a` で既定化 [`fp_stage3_ls_val`]。analysis/fpstage3ls_20261125): 第 3 段を、`r` を出発点にした FJ2・Local-MIP
         // (前処理の早めの探索 [`super::feas_fj_lmip_early`] の 1 本の形、手間の期限も同じ物差し) で解く。予算は第 3 段のサブ MIP と同じ秒の上限。
         // `a` (や `1`) = FJ2・Local-MIP だけ、`b` = まず FJ2・Local-MIP (Local-MIP が出発点の周りで行き詰まってやり直すまで)、
         // 解がなければ残りの上限でサブ MIP
-        let ls = env_str!("ENOMOTO_MIP_FP_STAGE3_LS").filter(|v| *v != "0");
+        // 2026-11-29 に `a` を既定にした ([`fp_stage3_ls_val`]。`=0`・`off` で第 3 段をサブ MIP で解く以前の形)
+        let ls = fp_stage3_ls_val();
         if let Some(mode) = ls {
             let t = std::time::Instant::now();
             let tk_ls0 = crate::ticks::total();
