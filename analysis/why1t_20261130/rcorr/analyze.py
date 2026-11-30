@@ -179,6 +179,20 @@ def main():
             if len(P) >= 3:
                 est, lo, hi = boot(P)
                 print(f"  {ylab} ~ {xlab:5s}: n {len(P):4d} (問題 {len({x[0] for x in P}):3d})  ρ {est:+.3f} [{lo:+.3f}, {hi:+.3f}]")
+        # 問題の中だけ: x と y から問題ごとの平均を引く (同じ問題に 2 行以上ある問題だけ)
+        for xlab in ("now", "prev"):
+            by = {}
+            for r in rows:
+                if r[xlab] is not None and r[ylab] is not None:
+                    by.setdefault(r["p"], []).append((r[xlab], r[ylab]))
+            Pc = []
+            for pp, v in by.items():
+                if len(v) >= 2:
+                    mx = sum(a for a, _ in v) / len(v); my = sum(b for _, b in v) / len(v)
+                    Pc += [(pp, a - mx, b - my) for a, b in v]
+            if len(Pc) >= 3:
+                e2, l2, h2 = boot(Pc)
+                print(f"  {ylab} ~ {xlab:5s} 問題の中だけ: n {len(Pc):4d} (問題 {len({x[0] for x in Pc}):3d})  ρ {e2:+.3f} [{l2:+.3f}, {h2:+.3f}]")
         # 前の再スタートがある行だけで、今と前を同じ行で比べる
         P2 = [r for r in rows if r["prev"] is not None and r[ylab] is not None]
         if len(P2) >= 3:
