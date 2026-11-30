@@ -5184,6 +5184,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
             rowsrc_count(std::panic::Location::caller(), true, rows.len());
         }
         self.debug_check_cut_rows(rows);
+        // 試作 `ENOMOTO_MIP_NODEROWS_ADAPT` の `u`: nra が外した行が戻ったかを数える
+        if !self.params.submip && super::solver::nra_on() && super::solver::nra_has('u') {
+            self.nra_u_returned(rows);
+        }
         // 試作 `ENOMOTO_MIP_CONFCUT`: 衝突・証明のカット (分離の候補にしたものの指紋) が入った数を数える
         if !self.confcut_fp.is_empty() {
             for (c, _, r) in rows {

@@ -21,3 +21,10 @@ for th in ("t1", "t4"):
     CFGS[f"x_{th}"] = dict(X)
 P1[4] = ("x", X, True, True, "whyoff_20261130/p")
 PLANX = [f"{c}_{th}" for th in ("t1", "t4") for c in ("def", "x")]
+# 9 節: 外した行が戻る割合で外す強さを決める試作 u (案 1、`ENOMOTO_MIP_NODEROWS_ADAPT=r0k23pu`)。{def, u} × {1T, 4T} (PLANU → shards_U.json)。
+# def は DEGEN_BRANCH=l の既定化 (c28e8a3f8) の後の既定で取り直す
+U = {"ENOMOTO_MIP_NODEROWS_ADAPT": "r0k23pu"}
+for th in ("t1", "t4"):
+    CFGS[f"u_{th}"] = dict(U)
+P1[5] = ("u", U, True, True, "whyoff_20261130/p")
+PLANU = [f"{c}_{th}" for th in ("t1", "t4") for c in ("def", "u")]
