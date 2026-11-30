@@ -1,0 +1,97 @@
+行 960、設定ごと {'def_t1': 240, 'nobal_t1': 240, 'nobal_t4': 240, 'def_t4': 240}、コミット {'72f031ec7': 78, 'f70b6833b': 437, 'bbff356870': 84, 'e1f15ee45': 204, 'a36d428d0': 78, '2580fb714': 79}
+crash・killed・取得失敗 0: []
+
+== 食い違い 0 件
+
+== 1 スレッド (nobal_t1 / def_t1、1 より小さければ nobal が速い)
+
+| 集合 | 組 | 比 | 95% 区間 | 解けた数 既定 → nobal | 既定だけ | nobal だけ | 1.25 倍超の遅れ (うち仕組み・未分類) | 0.8 倍未満 | 目安 |
+|---|---:|---:|---|---|---:|---:|---:|---:|---|
+| M 186 問 | 186 | 1.019 | [0.991, 1.047] | 81 → 82 | 4 | 5 | 14 (13) | 9 | 外れ (遅れ) |
+| 240 問全部 | 240 | 1.018 | [0.997, 1.040] | 90 → 91 | 4 | 5 | 15 (14) | 9 | 外れ (遅れ) |
+| 残りの 54 問 | 54 | 1.016 | [1.002, 1.030] | 9 → 9 | 0 | 0 | 1 (1) | 0 | 外れ (遅れ) |
+
+既定だけ解けた 4: 30n20b8 (M) 1.14: nobal time_limit 600.0s / 既定 optimal 522.9s; glass4 (M) 1.69: nobal time_limit 600.0s / 既定 optimal 351.2s; neos-662469 (M) 1.04: nobal time_limit 600.0s / 既定 optimal 576.6s; rail507 (M) 1.04: nobal time_limit 600.0s / 既定 optimal 574.4s [原因: 未切り分け (既定も上限の近く、直し k・s でも時間切れ。comboharm 9 節)]
+nobal だけ解けた 5: bnatt400 (M) 0.82: nobal optimal 487.2s / 既定 time_limit 600.0s; fast0507 (M) 0.64: nobal optimal 379.4s / 既定 time_limit 600.0s; mushroom-best (M) 0.44: nobal optimal 258.4s / 既定 time_limit 600.0s [道筋] [原因: sbpb (強分枝の子の伝播・両方の子の境界で木が 2.1 倍。直しなし。comboharm 3 節)]; ns1208400 (M) 0.67: nobal optimal 399.8s / 既定 time_limit 600.0s [道筋] [原因: 組み合わせ (nra とほか、直し k でも消えない。comboharm 9 節)]; rococoC10-001000 (M) 0.97: nobal optimal 579.9s / 既定 time_limit 600.0s [仕組み] [原因: nra・sbpb・bfrt の重なり (nra の害は r0・r0k23 で消える: +nra は既定 519 に対し r0 394・r0k23 423 秒。combo は r0 で 1040、r0k23 で 1229 秒と、なお既定の約 2 倍で、残りは sbpb・bfrt の分 (木の中の再スタートが遅れ持ち越すカットが増える)。ラウンドを止めた 506 秒の回は道筋の運。揺れではない。comboharm rococoC10-001000.md 6 節)]
+
+1.25 倍超の遅れ 15 問 (240 問全部、比の大きい順):
+   fastxgemm-n2r6s0t2 (M) 3.63: nobal optimal 560.7s / 既定 optimal 147.2s
+   irp (M) 2.00: nobal optimal 54.2s / 既定 optimal 22.1s
+   neos-1456979 (M) 1.85: nobal optimal 506.9s / 既定 optimal 269.0s [原因: はっきりしない (別の機械では既定も時間切れ。heur の見込み。comboharm 5 節)]
+   glass4 (M) 1.69: nobal time_limit 600.0s / 既定 optimal 351.2s
+   seymour1 (M) 1.63: nobal optimal 184.6s / 既定 optimal 109.5s
+   piperout-08 (M) 1.55: nobal optimal 29.8s / 既定 optimal 15.7s
+   neos5 (M) 1.53: nobal optimal 216.9s / 既定 optimal 137.9s
+   mc11 (M) 1.50: nobal optimal 64.1s / 既定 optimal 39.4s [仕組み] [原因: nra (戻したカットで LP が重くノード 1.5 倍、種 1〜3 で再現。直し k・s では消えず、直し案 w も足りない (86 → 74 秒、既定 48)。回ごとの揺れは HEUR_ADAPT の f_t の壁時計の判定で、試作 1k で消える。comboharm mc11.md・README 10 節。直し案 NODEROWS_ADAPT=r0k23 (選び直しのラウンドを止め、判定と持ち越しを直す、既定オフ) で 1 スレッドの 6 問 (mc11・neos-631710・fhnw・mik-250・roll3000・beasleyC3) はすべて既定より速い (comboharm README 10.6〜10.9・11 節))]
+   physiciansched6-2 (M) 1.43: nobal optimal 39.8s / 既定 optimal 24.8s
+   mzzv42z (M) 1.34: nobal optimal 71.1s / 既定 optimal 50.5s
+   chromaticindex512-7 (M) 1.31: nobal optimal 359.9s / 既定 optimal 271.8s [道筋] [原因: 再現しない (別の機械では combo が速い、経過時間に依る判定の揺れ。comboharm 4・7 節)]
+   neos-1171448 (M) 1.30: nobal optimal 38.1s / 既定 optimal 26.9s
+   cod105 (M) 1.28: nobal optimal 32.1s / 既定 optimal 22.8s
+   neos-957323 (M) 1.27: nobal optimal 20.0s / 既定 optimal 13.6s
+   supportcase6 (残り) 1.26: nobal optimal 284.7s / 既定 optimal 223.2s
+
+効いた (0.8 倍未満) 9 問 (240 問全部、比の小さい順):
+   mushroom-best (M) 0.44: nobal optimal 258.4s / 既定 time_limit 600.0s [道筋] [原因: sbpb (強分枝の子の伝播・両方の子の境界で木が 2.1 倍。直しなし。comboharm 3 節)]
+   swath3 (M) 0.50: nobal optimal 198.4s / 既定 optimal 404.9s [仕組み] [原因: heur (HEUR_ADAPT の FP の第 3 段がサブ MIP の中で満額の孫 MIP を出し、根の道筋が変わる。直し案 HEUR_ADAPT=1m で種 1・3 は既定並み、種 2 は f_t の道筋で残る。4 スレッドは未測。comboharm swath3.md)]
+   qap10 (M) 0.57: nobal optimal 64.1s / 既定 optimal 119.3s
+   fast0507 (M) 0.64: nobal optimal 379.4s / 既定 time_limit 600.0s
+   ns1208400 (M) 0.67: nobal optimal 399.8s / 既定 time_limit 600.0s [道筋] [原因: 組み合わせ (nra とほか、直し k でも消えない。comboharm 9 節)]
+   neos-3627168-kasai (M) 0.67: nobal optimal 138.2s / 既定 optimal 209.5s
+   neos-911970 (M) 0.74: nobal optimal 18.6s / 既定 optimal 28.7s
+   pg5_34 (M) 0.75: nobal optimal 406.9s / 既定 optimal 543.8s [原因: 未切り分け (1 スレッドでも少し遅い、ノード +6%。直し k・s では消えない。comboharm README 10 節)]
+   mzzv11 (M) 0.76: nobal optimal 172.6s / 既定 optimal 230.6s
+
+== 4 スレッド (nobal_t4 / def_t4、1 より小さければ nobal が速い)
+
+| 集合 | 組 | 比 | 95% 区間 | 解けた数 既定 → nobal | 既定だけ | nobal だけ | 1.25 倍超の遅れ (うち仕組み・未分類) | 0.8 倍未満 | 目安 |
+|---|---:|---:|---|---|---:|---:|---:|---:|---|
+| M 186 問 | 186 | 1.007 | [0.964, 1.052] | 104 → 103 | 4 | 3 | 19 (17) | 18 | 外れ (区間上端・解けた数・遅れ) |
+| 240 問全部 | 240 | 1.004 | [0.970, 1.039] | 113 → 113 | 4 | 4 | 19 (17) | 20 | 外れ (遅れ) |
+| 残りの 54 問 | 54 | 0.992 | [0.974, 1.010] | 9 → 10 | 0 | 1 | 0 (0) | 2 | 候補 |
+
+既定だけ解けた 4: comp07-2idx (M) 11.42: nobal time_limit 600.0s / 既定 optimal 43.4s; peg-solitaire-a3 (M) 1.38: nobal time_limit 600.0s / 既定 optimal 433.0s [揺れ] [原因: 揺れ (4 スレッドの既定も 3 回中 2 回時間切れ。comboharm peg-solitaire-a3.md)]; ran14x18-disj-8 (M) 1.31: nobal time_limit 600.0s / 既定 optimal 454.3s; supportcase40 (M) 1.22: nobal time_limit 600.0s / 既定 optimal 489.0s
+nobal だけ解けた 4: gmu-35-40 (M) 0.84: nobal optimal 502.3s / 既定 time_limit 600.0s [原因: はっきりしない (1 スレッドでは両方時間切れ。comboharm 5 節)]; netdiversion (残り) 0.80: nobal optimal 481.0s / 既定 time_limit 600.0s; rocII-5-11 (M) 0.90: nobal optimal 537.5s / 既定 time_limit 600.0s; wachplan (M) 0.38: nobal optimal 224.1s / 既定 time_limit 600.0s
+
+1.25 倍超の遅れ 19 問 (240 問全部、比の大きい順):
+   comp07-2idx (M) 11.42: nobal time_limit 600.0s / 既定 optimal 43.4s
+   swath3 (M) 3.35: nobal optimal 261.6s / 既定 optimal 71.1s [仕組み] [原因: heur (HEUR_ADAPT の FP の第 3 段がサブ MIP の中で満額の孫 MIP を出し、根の道筋が変わる。直し案 HEUR_ADAPT=1m で種 1・3 は既定並み、種 2 は f_t の道筋で残る。4 スレッドは未測。comboharm swath3.md)]
+   neos-933966 (M) 2.45: nobal optimal 364.1s / 既定 optimal 142.7s
+   fast0507 (M) 1.92: nobal optimal 260.6s / 既定 optimal 130.6s [原因: 未切り分け (1 スレッドでは combo のほうが速い 517 → 345 秒、害は 4 スレッドだけ。comboharm README 10 節)]
+   neos-3627168-kasai (M) 1.88: nobal optimal 115.7s / 既定 optimal 56.8s
+   neos-1171737 (M) 1.75: nobal optimal 530.5s / 既定 optimal 298.8s
+   mas74 (M) 1.74: nobal optimal 158.8s / 既定 optimal 86.9s
+   tbfp-network (M) 1.62: nobal optimal 396.7s / 既定 optimal 241.3s [原因: 未切り分け (1 スレッドでは差なし。comboharm 9 節)]
+   physiciansched6-2 (M) 1.42: nobal optimal 35.5s / 既定 optimal 22.0s
+   neos-1456979 (M) 1.42: nobal optimal 137.5s / 既定 optimal 94.2s
+   rococoC10-001000 (M) 1.40: nobal optimal 133.0s / 既定 optimal 91.8s
+   neos-957323 (M) 1.39: nobal optimal 13.3s / 既定 optimal 6.7s
+   peg-solitaire-a3 (M) 1.38: nobal time_limit 600.0s / 既定 optimal 433.0s [揺れ] [原因: 揺れ (4 スレッドの既定も 3 回中 2 回時間切れ。comboharm peg-solitaire-a3.md)]
+   irp (M) 1.34: nobal optimal 25.6s / 既定 optimal 16.6s
+   ran14x18-disj-8 (M) 1.31: nobal time_limit 600.0s / 既定 optimal 454.3s
+   supportcase33 (M) 1.30: nobal optimal 163.1s / 既定 optimal 123.1s [道筋] [原因: sbpb (種 1・2 とも、抜くと既定並み・足すと 2 倍。直し k・s は効かない、直しなし。comboharm supportcase33.md)]
+   mas76 (M) 1.28: nobal optimal 9.6s / 既定 optimal 5.3s
+   tr12-30 (M) 1.26: nobal optimal 199.8s / 既定 optimal 156.4s
+   cod105 (M) 1.25: nobal optimal 25.3s / 既定 optimal 18.2s
+
+効いた (0.8 倍未満) 20 問 (240 問全部、比の小さい順):
+   wachplan (M) 0.38: nobal optimal 224.1s / 既定 time_limit 600.0s
+   n2seq36q (M) 0.39: nobal optimal 22.5s / 既定 optimal 73.4s
+   ns1208400 (M) 0.40: nobal optimal 45.2s / 既定 optimal 127.1s
+   chromaticindex512-7 (M) 0.45: nobal optimal 142.8s / 既定 optimal 333.1s [道筋] [原因: 再現しない (別の機械では combo が速い、経過時間に依る判定の揺れ。comboharm 4・7 節)]
+   rail507 (M) 0.52: nobal optimal 213.7s / 既定 optimal 416.2s
+   fiball (M) 0.60: nobal optimal 65.2s / 既定 optimal 114.3s
+   fastxgemm-n2r6s0t2 (M) 0.63: nobal optimal 44.0s / 既定 optimal 76.2s [揺れ] [原因: 再現しない (揺れ。1・4 スレッドとも combo が速い。comboharm fastxgemm-n2r6s0t2.md)]
+   mushroom-best (M) 0.64: nobal optimal 197.7s / 既定 optimal 314.5s [道筋]
+   rocI-4-11 (M) 0.65: nobal optimal 81.5s / 既定 optimal 130.9s
+   neos-4738912-atrato (M) 0.67: nobal optimal 55.5s / 既定 optimal 88.1s
+   mc11 (M) 0.67: nobal optimal 17.4s / 既定 optimal 30.8s
+   gen-ip002 (M) 0.70: nobal optimal 412.9s / 既定 optimal 593.6s [揺れ] [原因: 揺れ (既定は 3 回中 2 回が上限すれすれ、combo の時間切れの界も同じ幅。comboharm gen-ip002.md)]
+   pg5_34 (M) 0.70: nobal optimal 96.7s / 既定 optimal 142.0s
+   nw04 (残り) 0.71: nobal optimal 12.9s / 既定 optimal 22.1s
+   glass4 (M) 0.72: nobal optimal 151.8s / 既定 optimal 214.8s
+   neos-2978193-inde (M) 0.75: nobal optimal 23.2s / 既定 optimal 34.2s
+   unitcal_7 (M) 0.78: nobal optimal 175.5s / 既定 optimal 228.1s
+   roll3000 (M) 0.78: nobal optimal 23.2s / 既定 optimal 32.3s
+   neos-631710 (残り) 0.79: nobal optimal 28.4s / 既定 optimal 38.5s [仕組み] [原因: nra (NODEROWS_ADAPT=t、木の中の再スタートの判定。直し k で解ける。comboharm 1 節、1 スレッドで確かめ)]
+   dano3_3 (M) 0.79: nobal optimal 90.1s / 既定 optimal 116.4s
