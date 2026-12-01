@@ -7628,14 +7628,15 @@ pub(super) fn ncl_has(c: char) -> bool {
 /// 試作 `ENOMOTO_MIP_NODE_ROWSCOPE` (既定では使わない、analysis/nodespeed_20261123/README.md): [`Solver::rowscope_sync`]
 /// 試作 `ENOMOTO_MIP_POOL_SEL` (既定では使わない、analysis/nodespeed_20261123/README.md 5 節): [`Solver::pool_select_round`]
 /// `ENOMOTO_MIP_NODEROWS_ADAPT` (2026-11-28 に `r0k23p` で既定化、`=0`・`off` で切る。analysis/base1_20261128。もとは試作、
-/// analysis/nodespeed_20261123/README.md 8 節): [`Solver::nra_f`]
+/// analysis/nodespeed_20261123/README.md 8 節): [`Solver::nra_f`]。2026-12-01 に `u` (外した行の戻り方で外す強さを決める、
+/// [`Solver::nra_u_f`]、analysis/whyoff_20261130/README.md 9 節) を足した `r0k23pu` を既定にした (`=r0k23p` で前の形)
 pub(super) fn nra_on() -> bool {
     nra_val().is_some()
 }
 
-/// `ENOMOTO_MIP_NODEROWS_ADAPT` の値 (付けていなければ既定の `r0k23p`、`0`・`off` なら `None`)
+/// `ENOMOTO_MIP_NODEROWS_ADAPT` の値 (付けていなければ既定の `r0k23pu`、`0`・`off` なら `None`)
 fn nra_val() -> Option<&'static str> {
-    env_def!("ENOMOTO_MIP_NODEROWS_ADAPT", "r0k23p")
+    env_def!("ENOMOTO_MIP_NODEROWS_ADAPT", "r0k23pu")
 }
 
 /// 試作 `ENOMOTO_MIP_POOL_CLOSE=1` (既定では使わない、analysis/poolclose_20261125/README.md): 閉じる直前のノード (打ち切り値 U と
