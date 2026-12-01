@@ -12007,3 +12007,22 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
   nw04・10teams・30n20b8・qap10・air05・fast0507・bppc4-08・gen-ip002・fiber・ns1208400・neos-911970・rout・noswot と check_default の 6 問が全部一致。
   check_default は既定・`ENOMOTO_MIP_PRE_VB=0` とも 6 問一致 (markshare_4_0 は 216850)。
 - fuzz 7 本 (release019 の fuzz.sh の組、既定): 誤答 0。cargo test: 425 通過・19 無視。
+
+## 2026-12-01: nra の外す強さを、外した行が LP に戻る割合で直す (`ENOMOTO_MIP_NODEROWS_ADAPT` の既定を `r0k23p` → `r0k23pu` に、利用者の判断)
+
+- 変更 (`src/mip/solver.rs`・`separation.rs`):
+  - node_cleanup_rows で nra が外した行の指紋を覚える。add_cut_rows で同じ指紋の行が加わったら「戻った」と数える (プールから戻った行も、分離で作り直された行も)。
+  - 外す割合を f_u = σ(logit f_φ + ln((外したまま + 1)/(戻った + 1))) にする。
+    - f_φ は今までの割合 (実行不能で閉じた葉の割合 φ から出す)。これを事前の見込みにし、戻り方を証拠として対数オッズに足す。
+    - 観測のないうちは今までと同じ。新しい閾値はなく、スレッド数にもよらない。
+  - `ENOMOTO_MIP_NODEROWS_ADAPT=r0k23p` で前の形に戻る。
+- 理由 (analysis/whyoff_20261130 8・9 節):
+  - neos-3627168-kasai では、外した行の 6 割強が LP に戻るのに外し続け、木が閉じにくかった。外す量を少し増やすだけで時間切れになる。
+  - 300 秒・種 1〜3: 既定 263.9 / 172.3 / 116.7 秒 → 100.7 / 125.0 / 108.0 秒 (全部最適)。
+  - rococoC10-001000 (600 秒) はほぼ同じ (戻る割合が kasai と同程度なので、外す量は増えない)。
+- P (`analysis/whyoff_20261130/p/`、58 問 × 種 1〜3、60 秒、crash 0、食い違い 0):
+  - 1 スレッド: 0.998 [0.992, 1.005]、解けた 125 → 125。
+  - 4 スレッド: 1.000 [0.982, 1.019]、解けた 141 → 141。10teams 0.66・neos-911970 1.31 (どちらも 1 スレッドでは 1.00 前後)。
+- check_default: mik-250-20-75-4 のノード数が変わった (5017 → 3969、目的値は同じ。2 回解いて同じ) ので、`ref_default.json` を書き直した。
+  ほかの 5 問 (markshare_4_0 は 216850) は一致。`ENOMOTO_MIP_NODEROWS_ADAPT=r0k23p` で前の基準と全部一致する。
+- fuzz 7 本 (release019 の fuzz.sh の組、既定): 誤答 0。cargo test: 428 通過・19 無視。

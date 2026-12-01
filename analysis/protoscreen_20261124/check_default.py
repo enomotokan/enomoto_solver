@@ -43,6 +43,9 @@ markshare_4_0 (248404 → 240417) のノード数が変わった (目的値は�
 (`NRA_K2Y` は 6 問の道筋を変えない。analysis/whyoff_20261130 6 節)。
 2026-11-30 (2 回目): `ENOMOTO_MIP_DEGEN_BRANCH=l` の既定化で markshare_4_0 のノード数が変わった (255209 → 216850、目的値は同じ。2 回解いて同じ) ので、
 `ref_default.json` を書き直した。`ENOMOTO_MIP_DEGEN_BRANCH=0` を引数で渡すと前の基準と全部一致する (analysis/degenbr_20261130 7 節)。
+2026-12-01: `ENOMOTO_MIP_NODEROWS_ADAPT=r0k23pu` (外した行の戻り方で外す強さを決める `u`) の既定化で mik-250-20-75-4 のノード数が変わった
+(5017 → 3969、目的値は同じ。2 回解いて同じ) ので、`ref_default.json` を書き直した。`ENOMOTO_MIP_NODEROWS_ADAPT=r0k23p` を引数で渡すと前の基準と
+全部一致する (analysis/whyoff_20261130 9 節)。
 `--save` で今の結果を `ref_default.json` に書く (既定の道筋を変えたときだけ。理由をここに書き足す)。"""
 import json, os, subprocess, sys
 from pathlib import Path
