@@ -4,3 +4,11 @@ P1 = {  # 番号: (名前, 環境変数, 1 スレッドで回すか, 4 スレッ
     1: ("fctabsel", {"ENOMOTO_MIP_FC_TABSEL": "1"}, True, True, "bighighs_20261201"),
 }
 CFGS = {"def_t1": {}, "def_t4": {}, "fctabsel_t1": {"ENOMOTO_MIP_FC_TABSEL": "1"}, "fctabsel_t4": {"ENOMOTO_MIP_FC_TABSEL": "1"}}
+CFGS["dens_fc_t4"] = {"ENOMOTO_MIP_CUTSEL_DENS": "fc"}
+CFGS["dens_fc_t1"] = {"ENOMOTO_MIP_CUTSEL_DENS": "fc"}
+CFGS["def2_t4"] = {}
+CFGS["fcmix_t4"] = {"ENOMOTO_MIP_FCMIX": "1"}
+CFGS["fcmix_t1"] = {"ENOMOTO_MIP_FCMIX": "1"}
+CFGS["def3_t4"] = {}
+CFGS["fcmixw_t4"] = {"ENOMOTO_MIP_FCMIX": "w"}
+CFGS["fcmixt_t4"] = {"ENOMOTO_MIP_FCMIX": "t"}

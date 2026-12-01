@@ -273,6 +273,17 @@ fn gen_type() -> bool {
 /// ものから良い順に最大 `ENOMOTO_T_MIP_GEN_TOP3_N` (既定 3) 本残す (倍率は `ENOMOTO_T_MIP_GEN_TOP3_REL` で GEN_TOP3 だけ変えられる)。平行度・本数は全体の選択に任せる。`ENOMOTO_MIP_GEN_TYPE` より優先。
 /// `ENOMOTO_MIP_GEN_TOP3_LOG` で集約行ごとの候補の数と下限以上の数を `GENTOP3 n above` と出す (診断)
 /// 試作 `ENOMOTO_MIP_AGGRSEL` ([`Solver::path_aggregation_highs`] の相手の行を SCIP の点数で選ぶ、analysis/aggrsel_20261121)
+/// 試作 `ENOMOTO_MIP_VB_ROWIMPL` (既定では使わない、analysis/treebound_20261201 §7): 切除平面の変数上下限に、行 1 本ずつからの含意の
+/// 変数上下限 ([`VarBounds::add_row_implied`]、HiGHS の `extractCliques` と同じ) を足す
+fn vb_rowimpl() -> bool {
+    env_str!("ENOMOTO_MIP_VB_ROWIMPL").is_some_and(|v| v != "0")
+}
+
+/// 試作 `ENOMOTO_MIP_TAB_SLACK` (既定では使わない、analysis/treebound_20261201 §7): 単体表の行の元に、整数の行の論理変数も使う
+fn tab_slack() -> bool {
+    env_str!("ENOMOTO_MIP_TAB_SLACK").is_some_and(|v| v != "0")
+}
+
 fn aggrsel() -> bool {
     env_str!("ENOMOTO_MIP_AGGRSEL").is_some()
 }
@@ -2018,6 +2029,16 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 試作 `ENOMOTO_MIP_CUTMIX=f` (analysis/cutmix_20261111.md): 緩めの重み (既定では今の 2 択で 1 か 0)
         let fc_w = super::cutmix::fc_weight(p, fc_net);
         let fc_relax = env_str!("ENOMOTO_MIP_NO_CUTSEL_FC").is_none() && fc_w > 0.0;
+        // 試作 `ENOMOTO_MIP_FCMIX` ([`fcmix`]): 2 択の判定の代わりに割合の積の重みで選び方を決める (根の主の問題だけ)
+        let fcmix_w = if fcmix() && !self.params.submip && env_str!("ENOMOTO_MIP_NO_CUTSEL_FC").is_none() {
+            let (a, b) = fc_fracs(p);
+            if self.params.verbose {
+                eprintln!("MIP: FCMIX: vb row frac {a:.3}, cont col frac {b:.3}, weight {:.3}", a * b);
+            }
+            a * b
+        } else {
+            0.0
+        };
         if fc_relax && self.params.verbose {
             eprintln!("MIP: fixed-charge network structure: relaxed root cut selection");
         }
@@ -3218,6 +3239,15 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 if q == 0 && (self.cut_agg_has('q') || (self.params.submip && super::submip_highs('q'))) { 50 } else { q }
             };
             let (quota_cuts, cands) = if agg_quota > 0 { pick_agg_quota(cands, agg_quota, p) } else { (Vec::new(), cands) };
+            // 試作 `ENOMOTO_MIP_CUTSEL_DENS` ([`cutsel_dens`]): この選択の間だけ点数に密度の重みを入れる
+            let dens_k = match cutsel_dens() {
+                Some(all) if all || fc_relax => {
+                    let nnz: usize = p.rows.iter().map(|r| r.len()).sum();
+                    if nnz > 0 { max_cuts as f64 / nnz as f64 } else { 0.0 }
+                }
+                _ => 0.0,
+            };
+            CUTSEL_DENS_SCALE.with(|v| v.set(dens_k));
             let chosen = if phase2 {
                 let maxpar = tunable!("ENOMOTO_T_MIP_CUT_PHASE2_MAXPAR", 0.3, f64);
                 self.select_cuts_highs(cands, max_cuts, &x, maxpar)
@@ -3245,6 +3275,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 } else {
                     self.select_cuts_highs(cands, max_cuts, &x, maxpar)
                 }
+            } else if fcmix_w > 0.0 {
+                let nnz: usize = p.rows.iter().map(|r| r.len()).sum();
+                select_cuts_fcmix(cands, max_cuts, p, fcmix_w, if nnz > 0 { max_cuts as f64 / nnz as f64 } else { 0.0 })
             } else if fc_relax && fc_tabsel() {
                 // 試作 `ENOMOTO_MIP_FC_TABSEL` ([`fc_tabsel`]): 緩めた選択は tableau 行以外の候補だけに使い、tableau 行のカットは既定の選択
                 // (質の下限 `ENOMOTO_T_CUTSEL_MIN_REL`・平行度 `ENOMOTO_T_CUTSEL_MAXPAR`) で、質の下限の基準を全候補の最良にして選ぶ
@@ -3253,6 +3286,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 let best = cands.iter().map(|c| cut_score(c, p, cnorm)).fold(f64::NEG_INFINITY, f64::max);
                 let (tab, other): (Vec<Candidate>, Vec<Candidate>) = cands.into_iter().partition(|c| c.src % sepprof::SRC_FACE == sepprof::SRC_TAB);
                 let mut ch = select_cuts_hybrid_with(other, max_cuts, p, mr, mp);
+                if env_str!("ENOMOTO_MIP_DEBUG_CUTSEL").is_some() {
+                    eprintln!("CUTSEL FC_TABSEL: other chosen {} of max {max_cuts}, tableau cands {}", ch.len(), tab.len());
+                }
                 if ch.len() < max_cuts && !tab.is_empty() {
                     let anchor = best.is_finite().then_some(best);
                     ch.extend(select_cuts_hybrid_anchor(tab, max_cuts - ch.len(), p, tunable!("ENOMOTO_T_CUTSEL_MIN_REL", 0.5, f64), tunable!("ENOMOTO_T_CUTSEL_MAXPAR", 0.3, f64), anchor));
@@ -3275,6 +3311,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             } else {
                 select_cuts(cands, max_cuts, p)
             };
+            CUTSEL_DENS_SCALE.with(|v| v.set(0.0));
             let chosen = if face_cands.is_empty() {
                 chosen
             } else {
@@ -7235,6 +7272,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 None => VarBounds::from_rows(n, &p.is_int, &p.rows, &p.row_lo, &p.row_up),
             };
             // 試作 `ENOMOTO_MIP_INTVUB`: 一般整数列と 0-1 列の変数上下限も集める (`ENOMOTO_MIP_INTVUB_IMPL` ならプロービングの含意も)
+            if vb_rowimpl() {
+                let added = vbs.add_row_implied(&p.is_int, &sglo[..n], &sgup[..n], &p.rows, &p.row_lo, &p.row_up);
+                if self.params.verbose && !self.params.submip {
+                    eprintln!("MIP: VB_ROWIMPL: {added} variable bounds from single rows (restart {})", self.params.restarts);
+                }
+            }
             if super::cuts::intvub_mode() > 0 || mushagg_mode().is_some() {
                 let implied: &[(u32, bool, u32, bool, f64)] = if env_str!("ENOMOTO_MIP_INTVUB_IMPL").is_some() { &p.implied_bounds } else { &[] };
                 vbs.add_int_vbs(&self.cut_int[..n], &sglo[..n], &sgup[..n], &p.rows, &p.row_lo, &p.row_up, implied);
@@ -7948,8 +7991,19 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // tableau 行 (診断用 `ENOMOTO_MIP_DEBUG_NO_TAB_CUTS`: 使わない)
         let mut basics: Vec<(usize, f64)> = Vec::new();
         let tab_mr = if env_str!("ENOMOTO_MIP_DEBUG_NO_TAB_CUTS").is_some() { 0 } else { mr };
+        // 試作 `ENOMOTO_MIP_TAB_SLACK` ([`tab_slack`]、既定では使わない。analysis/treebound_20261201 §7): 整数の行の活動量 (論理変数) が
+        // 基底で小数のときも、その行を単体表の行の元にする (HiGHS の `HighsTableauSeparator` は `isRowIntegral` の行の論理変数も使う)
+        let tab_slack_on = tab_slack();
         for s in 0..tab_mr {
             let k = self.lp.basic_var(s);
+            if tab_slack_on && k >= n && k < vars.is_int.len() && vars.is_int[k] {
+                let v = vars.x[k];
+                let f = v - v.floor();
+                if f > 1e-3 && f < 1.0 - 1e-3 {
+                    basics.push((s, f * (1.0 - f) / self.lp.dse_weight(s).max(1e-8)));
+                }
+                continue;
+            }
             if k < n && self.cut_int[k] && !self.tubr_no_gomory(k) {
                 let v = x[k];
                 let f = v - v.floor();
@@ -9646,6 +9700,110 @@ pub(super) fn fixed_charge_network_for_nodes(p: &MipProblem) -> bool {
     fixed_charge_network_with(p, tunable!("ENOMOTO_T_FC_NODE_ROW_FRAC", 0.5, f64))
 }
 
+/// 固定費用のネットワーク型の判定の 2 つの割合 (VUB/VLB の 2 非零の行の割合、そういう行を持つ連続列の割合)。連続列がなければ (0, 0)
+pub(super) fn fc_fracs(p: &MipProblem) -> (f64, f64) {
+    let ncont = (0..p.n).filter(|&j| !p.is_int[j] && !p.cols[j].is_empty() && p.col_lo[j] < p.col_up[j]).count();
+    if ncont == 0 || p.m == 0 {
+        return (0.0, 0.0);
+    }
+    let mut has_vb = vec![false; p.n];
+    let mut nrows = 0usize;
+    for r in &p.rows {
+        if r.len() != 2 {
+            continue;
+        }
+        let (a, b) = (r[0].0, r[1].0);
+        let c = match (p.is_int[a], p.is_int[b]) {
+            (false, true) => a,
+            (true, false) => b,
+            _ => continue,
+        };
+        nrows += 1;
+        has_vb[c] = true;
+    }
+    let ncol = (0..p.n).filter(|&j| has_vb[j] && !p.is_int[j] && !p.cols[j].is_empty() && p.col_lo[j] < p.col_up[j]).count();
+    (nrows as f64 / p.m as f64, ncol as f64 / ncont as f64)
+}
+
+/// 試作 `ENOMOTO_MIP_FCMIX` (既定では使わない、analysis/bighighs_20261201 の C 型 §5.9): 根のカット選択を、固定費用のネットワーク型の
+/// 2 択の判定 (行の割合 ≥ 0.7 かつ列の割合 ≥ 0.9) の代わりに、重み w = 行の割合 × 列の割合 ([`fc_fracs`]) で既定の値 (質の下限
+/// `ENOMOTO_T_CUTSEL_MIN_REL` 0.5・平行度 `ENOMOTO_T_CUTSEL_MAXPAR` 0.3) と緩めた値 (`ENOMOTO_T_CUTSEL_FC_MIN_REL` 0・`ENOMOTO_T_CUTSEL_FC_MAXPAR` 0.9)
+/// のあいだで線形に決める。さらに tableau 行のカットは、度合い d = min(1, 同じラウンドの tableau 行以外の候補の非零の中央値 / そのカットの非零)
+/// で点数に d を掛け、そのカットの値を問題の値と既定の値のあいだで d で動かす (ほかの候補より密なほど既定の選択に近づき後回し、同じ程度か
+/// 疎なら他のカットと同じ)。値 `k` なら第 1 版の d = 1 / (1 + K × 非零の数 / 問題の行の非零の和) (K は 1 ラウンドの本数の上限)。
+/// 中心や傾きの値はなく、新しい閾値はない。スレッドの数によらない
+pub(crate) fn fcmix() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| env_str!("ENOMOTO_MIP_FCMIX").is_some_and(|v| v != "0" && v != "off"))
+}
+
+/// [`fcmix`] の選択。`w` は問題の重み、`k` は K / 問題の行の非零の和
+fn select_cuts_fcmix(cands: Vec<Candidate>, max_cuts: usize, p: &MipProblem, w: f64, k: f64) -> Vec<Candidate> {
+    let (r0, p0) = (tunable!("ENOMOTO_T_CUTSEL_MIN_REL", 0.5, f64), tunable!("ENOMOTO_T_CUTSEL_MAXPAR", 0.3, f64));
+    let (r1, p1) = (tunable!("ENOMOTO_T_CUTSEL_FC_MIN_REL", 0.0, f64), tunable!("ENOMOTO_T_CUTSEL_FC_MAXPAR", 0.9, f64));
+    // 切り分け用の値: `w` は tableau 行の後回しなし (d = 1)、`t` は重みを 1 に固定 (今の緩めた選択) して tableau 行の後回しだけ
+    let mode = env_str!("ENOMOTO_MIP_FCMIX");
+    let w = if mode == Some("t") { 1.0 } else { w };
+    let (rw, pw) = (r0 + (r1 - r0) * w, p0 + (p1 - p0) * w);
+    let cnorm = p.cost.iter().map(|c| c * c).sum::<f64>().sqrt();
+    // 案 (a) (`ENOMOTO_MIP_FCMIX` の既定): tableau 行のカットの度合い d = min(1, 同じラウンドの tableau 行以外の候補の非零の中央値 / そのカットの非零)。
+    // 値 `k` なら第 1 版 (d = 1 / (1 + K × 非零 / 問題の行の非零の和))
+    let med = {
+        let mut v: Vec<usize> = cands.iter().filter(|c| c.src % sepprof::SRC_FACE != sepprof::SRC_TAB).map(|c| c.coefs.len()).collect();
+        v.sort_unstable();
+        if v.is_empty() { None } else { Some(if v.len() % 2 == 1 { v[v.len() / 2] as f64 } else { 0.5 * (v[v.len() / 2 - 1] + v[v.len() / 2]) as f64 }) }
+    };
+    let by_k = env_str!("ENOMOTO_MIP_FCMIX") == Some("k");
+    let tab_d = |nnz: usize| -> f64 {
+        if mode == Some("w") {
+            1.0
+        } else if by_k {
+            1.0 / (1.0 + k * nnz as f64)
+        } else {
+            med.map_or(1.0, |m| (m / nnz.max(1) as f64).min(1.0))
+        }
+    };
+    // (点数, ノルム, 質の下限の倍率, 平行度の上限, カット)
+    let mut scored: Vec<(f64, f64, f64, f64, Candidate)> = cands
+        .into_iter()
+        .map(|c| {
+            let nc = c.coefs.iter().map(|&(_, v)| v * v).sum::<f64>().sqrt();
+            let s = cut_score(&c, p, cnorm);
+            if c.src % sepprof::SRC_FACE == sepprof::SRC_TAB {
+                let d = tab_d(c.coefs.len());
+                (s * d, nc, rw * d + r0 * (1.0 - d), pw * d + p0 * (1.0 - d), c)
+            } else {
+                (s, nc, rw, pw, c)
+            }
+        })
+        .collect();
+    scored.sort_by(|a, b| b.0.total_cmp(&a.0));
+    let Some(best) = scored.first().map(|s| s.0) else { return Vec::new() };
+    let (goodmaxpar, good) = (tunable!("ENOMOTO_T_CUTSEL_GOODMAXPAR", 0.7, f64), 0.9 * best);
+    let mut chosen: Vec<(f64, Candidate)> = Vec::new();
+    if env_str!("ENOMOTO_MIP_DEBUG_CUTSEL").is_some() {
+        let tn: Vec<usize> = scored.iter().filter(|x| x.4.src % sepprof::SRC_FACE == sepprof::SRC_TAB).map(|x| x.4.coefs.len()).collect();
+        eprintln!("CUTSEL FCMIX: tableau cands {} nnz mean {:.1}", tn.len(), tn.iter().sum::<usize>() as f64 / tn.len().max(1) as f64);
+    }
+    for (score, nc, mr, mp, c) in scored {
+        if chosen.len() >= max_cuts {
+            break;
+        }
+        if score < mr * best {
+            continue;
+        }
+        let limit = if score >= good { goodmaxpar } else { mp };
+        if !chosen.iter().any(|(nd, d)| sparse_dot(&c.coefs, &d.coefs).abs() > limit * nc * nd) {
+            chosen.push((nc, c));
+        }
+    }
+    if env_str!("ENOMOTO_MIP_DEBUG_CUTSEL").is_some() {
+        let nt = chosen.iter().filter(|(_, c)| c.src % sepprof::SRC_FACE == sepprof::SRC_TAB).count();
+        eprintln!("CUTSEL FCMIX: w {w:.3}, best {best:.4}, non-tableau nnz median {med:?}, chosen {} (tableau {nt})", chosen.len());
+    }
+    chosen.into_iter().map(|(_, c)| c).collect()
+}
+
 fn fixed_charge_network_with(p: &MipProblem, row_frac: f64) -> bool {
     // 前処理で消えた列 (行に現れない、固定された) は数えない
     let ncont = (0..p.n).filter(|&j| !p.is_int[j] && !p.cols[j].is_empty() && p.col_lo[j] < p.col_up[j]).count();
@@ -9736,7 +9894,10 @@ fn select_cuts_hybrid_with(cands: Vec<Candidate>, max_cuts: usize, p: &MipProble
 fn cut_score(c: &Candidate, p: &MipProblem, cnorm: f64) -> f64 {
     // 密なカットを避ける (`ENOMOTO_T_CUTSEL_DENSITY_EXP` = α: スコアを 非零の数^α で割る。HiGHS は効いている
     // 非零の数で割る (α = 1 相当)。密なカットは LP の反復が増え、カットの行から作る次のカットも密になる)
-    cut_quality(c, p, cnorm) / (c.coefs.len().max(1) as f64).powf(tunable!("ENOMOTO_T_CUTSEL_DENSITY_EXP", 0.0, f64))
+    let s = cut_quality(c, p, cnorm) / (c.coefs.len().max(1) as f64).powf(tunable!("ENOMOTO_T_CUTSEL_DENSITY_EXP", 0.0, f64));
+    // 試作 `ENOMOTO_MIP_CUTSEL_DENS` ([`cutsel_dens`]): 1 / (1 + 1 ラウンドの本数の上限 × 非零の数 / 問題の非零の数) を掛ける
+    let k = CUTSEL_DENS_SCALE.with(|v| v.get());
+    if k > 0.0 { s / (1.0 + k * c.coefs.len() as f64) } else { s }
 }
 
 /// [`select_cuts_hybrid_with`] の、質の閾値の基準のスコアを `anchor` で与えられる版 (`None` なら候補の最良のスコア)。
@@ -9957,11 +10118,27 @@ pub(crate) fn fc_tabsel() -> bool {
     *V.get_or_init(|| env_str!("ENOMOTO_MIP_FC_TABSEL").is_some_and(|v| v != "0" && v != "off"))
 }
 
+/// 試作 `ENOMOTO_MIP_CUTSEL_DENS` (既定では使わない、analysis/bighighs_20261201 の C 型 §5.7): 根と木のカット選択の点数 ([`cut_score`]) に
+/// 1 / (1 + K × カットの非零の数 / 問題の行の非零の数の和) を掛ける (K は 1 ラウンドの本数の上限)。「1 ラウンドのカットが全部この密さなら
+/// LP の非零が何倍になるか」で割る形で、新しい閾値はない。neos-873061 (行の非零 34 万、K = 50) では平均 1 万非零の tableau 行のカットが
+/// 0.40 倍、経路集約の 3780 非零が 0.65 倍、mc11 (7 非零) は 0.95 倍前後で、疎なカットどうしの順はほとんど変わらない。
+/// 値 `all`: すべての問題、`fc`: 固定費用のネットワーク型 (`fc_relax`) だけ。返り値は Some(すべてか)
+pub(crate) fn cutsel_dens() -> Option<bool> {
+    static V: std::sync::OnceLock<Option<bool>> = std::sync::OnceLock::new();
+    *V.get_or_init(|| match env_str!("ENOMOTO_MIP_CUTSEL_DENS") {
+        Some("all") => Some(true),
+        Some("fc") => Some(false),
+        _ => None,
+    })
+}
+
 pub(crate) fn cutsel_probe_fit(c: char) -> bool {
     env_def!("ENOMOTO_MIP_CUTSEL_PROBE_FIT", "1").is_some_and(|v| v == "1" || v.contains(c))
 }
 
 thread_local! {
+    /// 試作 `ENOMOTO_MIP_CUTSEL_DENS` の重みの尺度 (K / 問題の非零の数)。0 なら使わない。カット選択の間だけ置く
+    static CUTSEL_DENS_SCALE: std::cell::Cell<f64> = const { std::cell::Cell::new(0.0) };
     /// [`Solver::probe_cut_mode`] の最後の呼び出しのラウンドごとの足したカットの本数の累計 (添字 0: 既定、1: POOL)。
     /// 試作 `ENOMOTO_MIP_CUTSEL_PROBE_TIE_FEWER` の同点の比べに使う
     static PROBE_NADD_HIST: std::cell::RefCell<[Vec<usize>; 2]> = const { std::cell::RefCell::new([Vec::new(), Vec::new()]) };
@@ -10226,4 +10403,160 @@ pub(super) fn rowsrc_print(t: f64, nodes: u64, rows: usize, restarts: u32) {
         }
         eprintln!("ROWSRC: t {t:.2} restarts {restarts} nodes {nodes} lp_rows {rows} |{s}");
     });
+}
+
+/// 診断 (`cargo test --release tabcmp -- --ignored --nocapture`、既定では走らない): HiGHS の単体表の分離器の書き出し
+/// (`ENOMOTO_TABCMP_DUMP=ファイル`、analysis/treebound_20261201/rstcmp の HiGHS のパッチの `HIGHS_DUMP_TAB`) を読み、同じ基底の行・同じ LP の解・
+/// 同じ大域の境界で当方の [`generate_cuts`] + [`finish_cut`] を通し、HiGHS のカットと切り込み (違反 / ノルム) を並べる。
+/// `ENOMOTO_TABCMP_VB` = `ours` (既定: 2 変数の行から [`VarBounds::from_rows`])・`highs` (HiGHS の含意の表)・`none`
+#[cfg(test)]
+mod tabcmp_tests {
+    use super::*;
+
+    fn eff(c: &[(usize, f64)], rhs: f64, x: &[f64]) -> f64 {
+        let (mut ax, mut nn) = (0.0, 0.0);
+        for &(j, a) in c {
+            ax += a * x[j];
+            nn += a * a;
+        }
+        if nn <= 0.0 { 0.0 } else { (ax - rhs) / nn.sqrt() }
+    }
+
+    #[test]
+    #[ignore]
+    fn tabcmp() {
+        let Ok(path) = std::env::var("ENOMOTO_TABCMP_DUMP") else { return };
+        let vbmode = std::env::var("ENOMOTO_TABCMP_VB").unwrap_or_else(|_| "ours".into());
+        let text = std::fs::read_to_string(&path).unwrap();
+        let (mut n, mut m) = (0usize, 0usize);
+        let (mut x, mut glo, mut gup, mut cint) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+        let (mut act, mut rlo, mut rup, mut rint) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+        let mut rows: Vec<Vec<(usize, f64)>> = Vec::new();
+        let mut hvb = VarBounds::default();
+        let mut bases: Vec<(String, Vec<(usize, f64)>)> = Vec::new();
+        let mut hcuts: Vec<Option<(Vec<(usize, f64)>, f64, bool)>> = Vec::new();
+        let pairs = |t: &[&str]| -> Vec<(usize, f64)> { t.chunks(2).map(|c| (c[0].parse().unwrap(), c[1].parse().unwrap())).collect() };
+        for line in text.lines() {
+            let t: Vec<&str> = line.split_whitespace().collect();
+            match t[0] {
+                "TAB" => {
+                    n = t[1].parse().unwrap();
+                    m = t[2].parse().unwrap();
+                    rows = vec![Vec::new(); m];
+                    hvb.vub = vec![Vec::new(); n];
+                    hvb.vlb = vec![Vec::new(); n];
+                }
+                "COL" => {
+                    x.push(t[2].parse::<f64>().unwrap());
+                    glo.push(t[3].parse::<f64>().unwrap());
+                    gup.push(t[4].parse::<f64>().unwrap());
+                    cint.push(t[5] == "1");
+                }
+                "ROW" => {
+                    act.push(t[2].parse::<f64>().unwrap());
+                    rlo.push(t[3].parse::<f64>().unwrap());
+                    rup.push(t[4].parse::<f64>().unwrap());
+                    rint.push(t[5] == "1");
+                }
+                "RNZ" => {
+                    let i: usize = t[1].parse().unwrap();
+                    rows[i] = pairs(&t[3..]);
+                }
+                "VB" => {
+                    let j: usize = t[1].parse().unwrap();
+                    let list: Vec<(usize, f64, f64)> = t[3..].chunks(3).map(|c| (c[0].parse().unwrap(), c[1].parse().unwrap(), c[2].parse().unwrap())).collect();
+                    if t[2] == "1" { hvb.vub[j] = list } else { hvb.vlb[j] = list }
+                }
+                "B" => bases.push((format!("{} {} {}", t[1], t[2], t[3]), pairs(&t[5..]))),
+                "C" => {
+                    let ok = t[1] == "1";
+                    hcuts.push(ok.then(|| (pairs(&t[5..]), t[3].parse::<f64>().unwrap(), t[2] == "1")));
+                }
+                _ => {}
+            }
+        }
+        // 当方の行の整数性 (separation の既定と同じ: 全部の列が整数で係数も整数)
+        let our_rint: Vec<bool> = rows.iter().map(|r| r.iter().all(|&(j, a)| cint[j] && (a - a.round()).abs() <= 1e-9)).collect();
+        let mism = (0..m).filter(|&i| our_rint[i] != rint[i]).count();
+        let (mut lo, mut up, mut is_int, mut xv) = (glo.clone(), gup.clone(), cint.clone(), x.clone());
+        for i in 0..m {
+            let (l, u) = if our_rint[i] { ((rlo[i] - FEASTOL).ceil(), (rup[i] + FEASTOL).floor()) } else { (rlo[i], rup[i]) };
+            lo.push(l);
+            up.push(u);
+            is_int.push(our_rint[i]);
+            xv.push(act[i]);
+        }
+        let mut ovb = VarBounds::from_rows(n, &cint, &rows, &rlo, &rup);
+        if vbmode == "rowimpl" {
+            // HiGHS の extractCliques と同じく、元の行 (LP に入ったカットの行を除く) だけから
+            let m0: usize = text.lines().next().and_then(|l| l.split_whitespace().nth(3)).and_then(|v| v.parse().ok()).unwrap_or(m);
+            let added = ovb.add_row_implied(&cint, &glo, &gup, &rows[..m0], &rlo[..m0], &rup[..m0]);
+            println!("TABCMP rowimpl added {added}");
+        }
+        let vb = match vbmode.as_str() {
+            "highs" => Some(&hvb),
+            "none" => None,
+            _ => Some(&ovb),
+        };
+        let cnt = |v: &VarBounds| (v.vub.iter().map(|l| l.len()).sum::<usize>(), v.vlb.iter().map(|l| l.len()).sum::<usize>());
+        if std::env::var("ENOMOTO_TABCMP_VBDIFF").is_ok() {
+            // HiGHS の表にあって当方の表にない変数上下限 (同じ 0-1 列・係数・定数)
+            let same = |a: &(usize, f64, f64), b: &(usize, f64, f64)| a.0 == b.0 && (a.1 - b.1).abs() <= 1e-7 * (1.0 + a.1.abs()) && (a.2 - b.2).abs() <= 1e-7 * (1.0 + a.2.abs());
+            let (mut only_h, mut only_o, mut shown) = (0usize, 0usize, 0usize);
+            for j in 0..n {
+                for (hl, ol, nm) in [(&hvb.vub[j], &ovb.vub[j], "vub"), (&hvb.vlb[j], &ovb.vlb[j], "vlb")] {
+                    for h in hl.iter() {
+                        if !ol.iter().any(|o| same(h, o)) {
+                            only_h += 1;
+                            if shown < 30 {
+                                shown += 1;
+                                let rs: Vec<usize> = (0..m).filter(|&i| rows[i].iter().any(|&(c, _)| c == j) && rows[i].iter().any(|&(c, _)| c == h.0)).collect();
+                                println!("TABCMP VBDIFF col {j} [{}, {}] {nm} highs {:?} ours {:?} common rows {:?}", glo[j], gup[j], h, ol, rs.iter().map(|&i| (i, rows[i].clone(), rlo[i], rup[i])).collect::<Vec<_>>());
+                            }
+                        }
+                    }
+                    only_o += ol.iter().filter(|o| !hl.iter().any(|h| same(h, o))).count();
+                }
+            }
+            println!("TABCMP VBDIFF only highs {only_h}, only ours {only_o}");
+        }
+        println!("TABCMP n {n} m {m} bases {} row integrality mismatches {mism} | VB ours (vub, vlb) {:?} highs {:?} | using {vbmode}", bases.len(), cnt(&ovb), cnt(&hvb));
+        let vars = CutVars { lo: &lo, up: &up, is_int: &is_int, x: &xv, vb, imp: None };
+        let mut scratch = vec![0.0f64; n];
+        let (mut sum_h, mut sum_o, mut n_h, mut n_o) = (0.0, 0.0, 0usize, 0usize);
+        // `ENOMOTO_TABCMP_OUT=ファイル`: 当方のカット (列の空間) を `O 番号 右辺 長さ (列 係数)*` で書く (LP での比べは rstcmp/lpcmp.py)
+        let mut out = std::env::var("ENOMOTO_TABCMP_OUT").ok().map(|f| std::io::BufWriter::new(std::fs::File::create(f).unwrap()));
+        for (k, (tag, base)) in bases.iter().enumerate() {
+            let he = hcuts[k].as_ref().map(|(c, r, _)| (eff(c, *r, &x), c.len()));
+            let mut best: Option<(f64, usize)> = None;
+            let mut nraw = 0;
+            for raw in generate_cuts(&vars, base, 0.0, false, false) {
+                nraw += 1;
+                if let Some(c) = finish_cut(raw, n, &rows, &cint, &glo, &gup, &x, None, &mut scratch) {
+                    let e = eff(&c.coefs, c.rhs, &x);
+                    if let Some(w) = out.as_mut() {
+                        use std::io::Write;
+                        let mut line = format!("O {k} {:.17e} {}", c.rhs, c.coefs.len());
+                        for &(j, a) in &c.coefs {
+                            line += &format!(" {j} {a:.17e}");
+                        }
+                        writeln!(w, "{line}").unwrap();
+                    }
+                    if best.is_none_or(|b| e > b.0) {
+                        best = Some((e, c.coefs.len()));
+                    }
+                }
+            }
+            if let Some((e, _)) = he {
+                sum_h += e;
+                n_h += 1;
+            }
+            if let Some((e, _)) = best {
+                sum_o += e;
+                n_o += 1;
+            }
+            println!("TABCMP base {tag} len {} | highs {:?} | ours raw {nraw} best {:?}", base.len(), he, best);
+        }
+        println!("TABCMP total: highs {n_h} cuts (sum eff {sum_h:.3e}), ours {n_o} cuts (sum eff {sum_o:.3e})");
+    }
 }
