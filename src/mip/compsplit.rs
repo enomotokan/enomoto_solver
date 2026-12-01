@@ -9,6 +9,9 @@
 //! - 時間の配分: 残り時間を、まだ解いていない成分の非零の数の比で分ける (先に早く終わった成分の残りは後の成分に回る)。
 //!   新しい閾値は置かない。成分は 1 つずつ順に解き、各成分の求解には全部のスレッドを渡す (割り振り・時間の配分・乱数の種は
 //!   スレッド数によらない)。
+//! - 段 (2026-12-01 の手直し): 値に `r` があれば、まず全成分の根だけを解き (ノードの上限 0)、全成分の下界をそろえてから、残りの時間を最適でない
+//!   成分の木に配る。全部の段の後、時間切れになった成分を残りの時間で前の暫定解から解き直す。値に `p` があれば案 1' (成分を 1 スレッドずつ並べ、
+//!   予算を手間で配る。比べ用で、結果はスレッド数によらない形にならなかった。analysis/components_20261201 の「手直し」の節)。
 //! - 結果の合成: 1 つでも実行不能なら全体も実行不能。非有界は LP の成分分解 (`crate::simplex::combine_component_statuses`) と同じ
 //!   考え方で、他の成分がすべて実行可能なら非有界、そうでなければ実行不能か非有界。全部が最適なら最適。それ以外 (時間切れなど) は
 //!   下界を成分の下界の和、暫定解を全成分の暫定解がそろったときだけ合わせたものにする。
@@ -18,6 +21,9 @@ use super::solver::{MipParams, MipResult, MipStatus};
 thread_local! {
     /// 成分の求解の中か (中では分け直さない)
     static IN_CHILD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// 根だけの段の成分の求解の一時停止の合図 (`super::install_resume_hook` が成分の求解 (サブ MIP でない段) のときだけ取り出す。
+    /// RENS の `RESUME_LINK` とは別にして、成分の前処理・根のヒューリスティクスのサブ MIP が取らないようにする)
+    pub(crate) static COMP_LINK: std::cell::RefCell<Option<super::solver::ResumeChild>> = const { std::cell::RefCell::new(None) };
 }
 
 /// 試作 `ENOMOTO_MIP_COMPSPLIT` を使うか
@@ -260,13 +266,22 @@ pub(crate) fn try_solve(p: &MipProblem, params: MipParams) -> Option<MipResult> 
     // スレッドが多ければ早く終わる)
     let mut ticks_left = wall_left(t0) * 1e9;
     let mut res: Vec<Option<MipResult>> = vec![None; k];
-    // 1 回目は代表の全部、2 回目は 1 回目に時間切れになった成分を、残りの時間 (案 1' は残りの手間) で前の暫定解から解き直す
+    // 値に `r` があれば、先に全成分の根だけを解く (ノードの上限 0 = 根の処理を終えたら止める)。全成分の下界をそろえてから、残りの時間を
+    // 最適でない成分の木に配る (短い時間の上限で、どれかの成分が根を終えられずに下界が -inf になるのを避ける)
+    let root_first = env_str!("ENOMOTO_MIP_COMPSPLIT").is_some_and(|v| v.contains('r'));
+    // 段: 0 = 根だけ (`r` のとき)、1 = 全部 (根だけの段の後は、最適・実行不能でない成分)、2 = 1 で時間切れになった成分を前の暫定解から解き直す
+    let phases: &[u8] = if root_first { &[0, 1, 2] } else { &[1, 2] };
     let mut todo: Vec<usize> = order.clone();
     let mut infeasible = false;
-    for round in 0..2 {
+    // 根だけの段の結果のまま (木を探していない) 成分
+    let mut root_only = vec![false; k];
+    // 根だけの段で一時停止している成分の求解 (落とすと止めの合図を出してスレッドの終わりを待つ)
+    let mut paused: Vec<Option<super::solver::PausedSubmip>> = (0..k).map(|_| None).collect();
+    for (round, &phase) in phases.iter().enumerate() {
         if todo.is_empty() || infeasible {
             break;
         }
+        let node_limit = if phase == 0 { 0 } else { params.node_limit };
         let starts: Vec<Option<Vec<f64>>> = todo.iter().map(|&c| res[c].as_ref().and_then(|r| r.x.clone())).collect();
         let tr = std::time::Instant::now();
         let out: Vec<(usize, MipResult, f64, f64)> = if par {
@@ -275,8 +290,11 @@ pub(crate) fn try_solve(p: &MipProblem, params: MipParams) -> Option<MipResult> 
             let items: Vec<(usize, f64, Option<Vec<f64>>)> = todo.iter().zip(starts).map(|(&c, st)| (c, ticks_left * size(c) as f64 / wsum as f64, st)).collect();
             let sizes: Vec<usize> = todo.iter().map(|&c| size(c)).collect();
             crate::simplex::par_components_dedicated(&items, &sizes, params.threads, |(c, b, st)| {
-                let child = MipParams { time_limit: wall, tl_base: wall, threads: 1, restarts: 0, cutoff: f64::INFINITY, ..params };
+                let child = MipParams { time_limit: wall, tl_base: wall, threads: 1, restarts: 0, cutoff: f64::INFINITY, node_limit, ..params };
+                // 1 スレッドの成分の求解の LP の設定 ([`super::solve_mip`] が 1 スレッドで置くものと同じ)
+                let prev = LpTls { race: 1, seq: crate::simplex::mip_lp::g5seq_on() }.install();
                 let (r, used) = solve_child(&comps[*c].sub, child, Some(*b), st.clone());
+                prev.install();
                 (*c, r, used, *b)
             })
         } else {
@@ -284,8 +302,41 @@ pub(crate) fn try_solve(p: &MipProblem, params: MipParams) -> Option<MipResult> 
             for (q, (&c, st)) in todo.iter().zip(starts).enumerate() {
                 let w_rest: usize = todo[q..].iter().map(|&d| size(d)).sum::<usize>().max(1);
                 let budget = wall_left(t0) * size(c) as f64 / w_rest as f64;
-                let child = MipParams { time_limit: budget, tl_base: budget, restarts: 0, cutoff: f64::INFINITY, ..params };
-                let (r, used) = solve_child(&comps[c].sub, child, None, st);
+                let child = MipParams { time_limit: budget, tl_base: budget, restarts: 0, cutoff: f64::INFINITY, node_limit, ..params };
+                // 根だけの段は一時停止できる形で解き (根の処理を終えて木に入るところで止まって待つ)、次の段はその続きから解く
+                // (根の LP・カット・暫定解を持ったまま。解き直すと根の処理を繰り返す)
+                let (r, used) = if phase == 0 {
+                    let (h, link) = spawn_resumable(&comps[c].sub, child, st);
+                    match link.wait() {
+                        Some(r) => {
+                            paused[c] = Some(super::solver::PausedSubmip {
+                                handle: Some(h),
+                                link,
+                                ctl: None,
+                                node_limit: 0,
+                                nodes: r.nodes,
+                                iters: r.lp_iterations,
+                                objective: r.objective,
+                                nfree: 0,
+                                nint: 0,
+                                at: std::time::Instant::now(),
+                                parallel: false,
+                            });
+                            (r, 0.0)
+                        }
+                        None => (h.join().unwrap_or_else(|e| std::panic::resume_unwind(e)), 0.0),
+                    }
+                } else if let Some(ps) = paused[c].take() {
+                    let cmd = super::solver::ResumeCmd { node_limit: params.node_limit, secs: budget, cutoff: f64::INFINITY, iters: 0, tag: None };
+                    // 再開の結果のノード数・反復は根からの通算なので、根だけの段の分を引く (合わせるときに足し直す)
+                    let (n0, i0) = res[c].as_ref().map_or((0, 0), |r| (r.nodes, r.lp_iterations));
+                    match ps.resume(cmd) {
+                        Some(r) => (MipResult { nodes: r.nodes.saturating_sub(n0), lp_iterations: r.lp_iterations.saturating_sub(i0), ..r }, 0.0),
+                        None => (res[c].clone().expect("the paused component has a result"), 0.0),
+                    }
+                } else {
+                    solve_child(&comps[c].sub, child, None, st)
+                };
                 let stop = r.status == MipStatus::Infeasible;
                 v.push((c, r, used, budget));
                 if stop {
@@ -309,15 +360,37 @@ pub(crate) fn try_solve(p: &MipProblem, params: MipParams) -> Option<MipResult> 
                 if par { " ticks" } else { " s" }
             );
             infeasible |= r.status == MipStatus::Infeasible;
+            root_only[c] = phase == 0;
             res[c] = Some(merge(res[c].take(), r));
         }
         if params.verbose {
             eprintln!("MIP: COMPSPLIT: round {} done in {:.2}s", round + 1, tr.elapsed().as_secs_f64());
         }
-        // 時間切れの成分を解き直す (新しい閾値はない: 残りの時間を時間切れの成分の大きさの比で分ける)
-        todo = order.iter().copied().filter(|&c| res[c].as_ref().is_some_and(|r| r.status == MipStatus::TimeLimit)).collect();
+        // 次の段: 根だけの段の後は最適・実行不能・非有界でない成分の全部、全部の段の後は時間切れの成分 (新しい閾値はない: 残りの時間を
+        // その成分の大きさの比で分ける)
+        todo = order
+            .iter()
+            .copied()
+            .filter(|&c| {
+                res[c].as_ref().is_some_and(|r| {
+                    if phase == 0 {
+                        matches!(r.status, MipStatus::NodeLimit | MipStatus::TimeLimit | MipStatus::NotSolved)
+                    } else {
+                        r.status == MipStatus::TimeLimit
+                    }
+                })
+            })
+            .collect();
         if wall_left(t0) <= 0.0 || (par && ticks_left <= 0.0) {
             break;
+        }
+    }
+    // 根だけの段で止めたまま時間が尽きた成分は、ノードの上限ではなく時間切れとして扱う
+    for c in 0..k {
+        if root_only[c] {
+            if let Some(r) = res[c].as_mut().filter(|r| r.status == MipStatus::NodeLimit) {
+                r.status = MipStatus::TimeLimit;
+            }
         }
     }
     // 写しに代表の解を写す。写した解が写した先で実行可能でなければ、その成分を残りの時間で解く
@@ -364,6 +437,70 @@ fn solve_child(sub: &MipProblem, child: MipParams, ticks: Option<f64>, start: Op
         None => super::solve_problem(sub, child, true),
     };
     (r, crate::ticks::total() - t0)
+}
+
+/// 基底のない LP の求解のスレッドローカルの設定 (同時実行の本数、1 スレッドの二段解法 → 内点法の順)
+#[derive(Clone, Copy)]
+struct LpTls {
+    race: usize,
+    seq: bool,
+}
+
+impl LpTls {
+    fn current() -> Self {
+        let race = crate::simplex::mip_lp::cold_race_threads();
+        let seq = crate::simplex::mip_lp::set_seq_ipm(false);
+        crate::simplex::mip_lp::set_seq_ipm(seq);
+        LpTls { race, seq }
+    }
+
+    /// このスレッドに置き、前の値を返す
+    fn install(self) -> Self {
+        LpTls { race: crate::simplex::mip_lp::set_cold_race_threads(self.race), seq: crate::simplex::mip_lp::set_seq_ipm(self.seq) }
+    }
+}
+
+/// 成分を一時停止できる形で別のスレッドで解き始める (根だけの段、[`super::solver::spawn_resumable_submip`] と同じ受け渡し)。
+/// ノードの上限で一時停止すると、呼び出し側の [`super::solver::ResumeParent::wait`] にその時点の結果 (成分の空間) が届く。
+/// 打ち切りのトークン・期限・止める合図と、今のスレッド数の rayon のプールを引き継ぐ (利用者向けのログはこのスレッドからは出ない)
+fn spawn_resumable(sub: &MipProblem, child: MipParams, start: Option<Vec<f64>>) -> (std::thread::JoinHandle<MipResult>, super::solver::ResumeParent) {
+    let sub = sub.clone();
+    let token = crate::cancel::current();
+    let deadline = crate::cancel::deadline();
+    let ih = crate::cancel::inherit();
+    let threads = rayon::current_num_threads().max(1);
+    // 基底のない LP の同時実行の本数と、1 スレッドの二段解法 → 内点法の順 (G5SEQ) はスレッドローカル ([`super::solve_mip`] が置く) なので引き継ぐ。
+    // 引き継がないと別のスレッドの成分の根の LP が二段解法だけになり、cygnet の成分は根の LP が終わらなかった
+    let lp_tls = LpTls::current();
+    let (link, parent) = super::solver::resume_link();
+    let h = std::thread::Builder::new()
+        .name("enomoto-comp".into())
+        .spawn(move || {
+            let run = move || {
+                crate::cancel::with_deadline(deadline, || {
+                    crate::cancel::with_token(token, || {
+                        ih.run(|| {
+                            let _g = ChildScope::enter();
+                            lp_tls.install();
+                            if let Some(x) = start {
+                                super::RESTART_SOL.with(|s| *s.borrow_mut() = Some(x));
+                            }
+                            COMP_LINK.with(|s| *s.borrow_mut() = Some(link));
+                            let r = super::solve_problem(&sub, child, true);
+                            // 取り出されなかった合図を落とし、呼び出し側の待ちを終わらせる
+                            COMP_LINK.with(|s| *s.borrow_mut() = None);
+                            r
+                        })
+                    })
+                })
+            };
+            match rayon::ThreadPoolBuilder::new().num_threads(threads).thread_name(|j| format!("enomoto-comp-{j}")).build() {
+                Ok(pool) => pool.install(run),
+                Err(_) => run(),
+            }
+        })
+        .expect("failed to spawn a component thread");
+    (h, parent)
 }
 
 /// 同じ成分を 2 回解いた結果を合わせる (下界は大きい方、暫定解は良い方。2 回目が最適・実行不能ならそれ)。
