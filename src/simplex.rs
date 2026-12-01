@@ -1891,7 +1891,18 @@ fn par_components<T: Sync, R: Send>(items: &[T], sizes: &[usize], f: impl Fn(&T)
         use rayon::prelude::*;
         return items.par_iter().map(|it| crate::cancel::with_deadline(deadline, || crate::cancel::with_token(token.clone(), || ih.clone().run(|| f(it))))).collect();
     }
-    let total = rayon::current_num_threads().max(1);
+    par_components_dedicated(items, sizes, rayon::current_num_threads().max(1), f)
+}
+
+/// [`par_components`] の専用のスレッドの形 (`ENOMOTO_T_SPLIT_DEDICATED=1`): `total` 本のうち `k = min(total, 成分の数)` 本の専用のスレッドを立て、
+/// それぞれに `total / k` 本の専用の rayon のプールを持たせて、成分を大きい順に 1 つずつ取り出して解く (結果は `items` と同じ順)。
+/// 成分の中の並列はそのプールの中だけで行うので、別の成分の求解が入れ子で入り込まない (スレッドローカルの状態を持つ MIP の成分の求解
+/// (`crate::mip::compsplit`) もこれで並べる)。打ち切りのトークン・期限・止める合図は各スレッドに引き継ぐ。
+pub(crate) fn par_components_dedicated<T: Sync, R: Send>(items: &[T], sizes: &[usize], total: usize, f: impl Fn(&T) -> R + Sync) -> Vec<R> {
+    let token = crate::cancel::current();
+    let deadline = crate::cancel::deadline();
+    let ih = crate::cancel::inherit();
+    let total = total.max(1);
     let k = total.min(items.len());
     if k <= 1 {
         return items.iter().map(&f).collect();
