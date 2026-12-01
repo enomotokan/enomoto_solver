@@ -6693,6 +6693,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
             super::alldiff::diag(p, params.restarts, m);
         }
     }
+    let _alldiff_guard = (!params.submip).then_some(super::alldiff::NodeDiagGuard);
     let mut dom = Domain::new(p);
     let fail = |status, nodes| MipResult { status, x: None, objective: None, best_bound: f64::INFINITY, nodes, lp_iterations: 0 };
     if let Some(sn) = &snap {
@@ -16597,6 +16598,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 }
                 ok
             });
+            // 診断 `ENOMOTO_MIP_ALLDIFF_DIAG=n` (境界は変えない): 伝播の後にマッチングの伝播で増える固定・矛盾を数える
+            if prop_ok && !self.params.submip {
+                super::alldiff::node_diag(self.p, &self.dom);
+            }
             // 試作 `ENOMOTO_MIP_TC` の `q` (既定では使わない、treeclose 9.16 節): 潜りの途中でも、主のスレッドの LP の反復が
             // `ENOMOTO_T_MIP_TC_Q_WORK` (既定 5 万) 進むごとに、そのノードで (a) 2 値変数の伝播によるプロービング、(b) 止めていても
             // カットプールの伝播、(c) 潜りの始めとして数え直して分離・木の中のヒューリスティクスを呼ぶ。全体の秒の
