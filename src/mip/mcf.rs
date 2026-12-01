@@ -146,6 +146,11 @@ impl McfNetwork {
         self.node_rows.iter().flatten().all(|&(r, _, _)| if r & VIRT != 0 { self.virt[r & !VIRT].0.iter().all(|&(i, _)| i < m) } else { r < m })
     }
 
+    /// 網が使う行の番号 (節点の行と容量の行。試作 `ENOMOTO_MIP_ROWDOM` が消さない行を決めるのに使う)。補った節点の行は中の元の行に開く ([`Self::rows`])
+    pub fn rows_used(&self) -> impl Iterator<Item = usize> + '_ {
+        self.rows().into_iter()
+    }
+
     /// 行の番号を `f` で付け替える (試作 `ENOMOTO_MIP_DEPDROP=s`: 従属な等式を消した後の問題の番号へ。消した行は m 以降の番号)
     pub fn remap_rows(&mut self, f: &dyn Fn(usize) -> usize) {
         for (r, _, _) in self.node_rows.iter_mut().flatten() {
