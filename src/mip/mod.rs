@@ -3640,11 +3640,29 @@ pub(crate) fn mem3_debug_inc(tp: &MipProblem, x: &[f64], z: f64, label: &str, no
 /// `ENOMOTO_MIP_RENS_RESUME` ([`solver::rens_resume_on`]): このスレッドに一時停止の合図 ([`solver::RESUME_LINK`]) があれば取り出し、
 /// 一時停止のときの結果 (前処理の後の問題の解) を後処理で元の問題 `p` の空間に戻してから渡す手続きを [`solver::RESUME_HOOK`] に置く
 /// (次に作る求解が取り出す)。後処理した解が `p` で実行不能なら解なしとして渡す (終わりの後処理の、前処理なしの解き直しはしない)。
+/// 成分分解の試作 (`ENOMOTO_MIP_COMPSPLIT` の `r`、[`compsplit`]) の成分の求解も、根だけの段で一時停止させるのにこれを使う。
 fn install_resume_hook(p: &MipProblem, params: MipParams, ps: Option<std::rc::Rc<(Vec<crate::presolve::PostsolveStep>, crate::presolve::scaling::Scaling)>>) {
-    if !params.submip {
+    if !params.submip && !compsplit::in_child() {
         return;
     }
-    let Some(link) = solver::RESUME_LINK.with(|s| s.borrow_mut().take()) else { return };
+    // 成分の求解 (サブ MIP でない段) は成分分解の専用の欄から取る (前処理・根のヒューリスティクスのサブ MIP が先に取らないように)
+    let comp = !params.submip && compsplit::in_child();
+    let link = if comp { compsplit::COMP_LINK.with(|s| s.borrow_mut().take()) } else { solver::RESUME_LINK.with(|s| s.borrow_mut().take()) };
+    let Some(link) = link else { return };
+    // 成分の求解では、一時停止に使わないまま手続きが捨てられたら (根の再スタートで求解を作り直すとき) 合図をこのスレッドに戻し、
+    // 再スタートの後の求解が自分の後処理で手続きを置き直せるようにする (一時停止に使った後は戻さない: 2 回目の一時停止には
+    // 呼び出し側が応じない)。サブ MIP (RENS) の振る舞いは変えない
+    struct LinkHolder(Option<solver::ResumeChild>, bool);
+    impl Drop for LinkHolder {
+        fn drop(&mut self) {
+            if self.1 {
+                if let Some(l) = self.0.take() {
+                    compsplit::COMP_LINK.with(|s| *s.borrow_mut() = Some(l));
+                }
+            }
+        }
+    }
+    let mut holder = LinkHolder(Some(link), comp);
     let p = p.clone();
     let hook: solver::ResumeHook = Box::new(move |mut r: solver::MipResult| {
         if let Some(xr) = r.x.take() {
@@ -3665,6 +3683,7 @@ fn install_resume_hook(p: &MipProblem, params: MipParams, ps: Option<std::rc::Rc
                 r.objective = None;
             }
         }
+        let link = holder.0.take()?;
         link.pause(r)
     });
     solver::RESUME_HOOK.with(|s| *s.borrow_mut() = Some(hook));
