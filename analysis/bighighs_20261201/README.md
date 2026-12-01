@@ -152,7 +152,7 @@ neos-662469 (0.85 → 0.39) など。**ただし下の 3 つの 4 分の 1 は�
 新しい閾値は置かない (どちらも既定の選択の値)。スレッドの数によらない。固定費用のネットワーク型でない問題では何も変わらない。
 緩めた選択は flow cover 系のカット (同じ y の係数が支配的で互いに平行と判定されやすい、sp150x300d) のために入れたもので、tableau 行のカットに緩める理由がない。
 
-- cargo test 431 通過。check_default (既定オフ) 全部一致。fuzz (`ENOMOTO_MIP_FC_TABSEL=1`): (結果待ち)。
+- cargo test 431 通過。check_default (既定オフ) 全部一致。fuzz 7 組 (release019 の fuzz.sh、`ENOMOTO_MIP_FC_TABSEL=1`): 誤答 0。
 
 ### 5.4 physiciansched6-2・nursesched-sprint02
 
