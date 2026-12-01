@@ -353,4 +353,6 @@ DEGEN_BRANCH=l の既定化 (c28e8a3f8) の後の既定 (`nd`) と比べた。�
 
 - u は kasai の時間切れの元 (外した行が戻るのに外し続ける) を、新しい閾値なしで抑える。P では害がなく、kasai (300 秒) では既定より速い。
 - rococo は良くならない (戻る割合が kasai と同程度なので、外す量を増やさない)。rococo の改善は別の手 (8.4 節の案 2 など) が要る。
-- 既定にするかは親・利用者の判断待ち。既定にするなら、変えるのは `ENOMOTO_MIP_NODEROWS_ADAPT` の既定 `r0k23p` → `r0k23pu` だけ。
+- 2026-12-01 に既定にした (利用者の判断)。`ENOMOTO_MIP_NODEROWS_ADAPT` の既定を `r0k23p` → `r0k23pu` にし、`=r0k23p` で前の形に戻る。
+  - check_default は mik-250-20-75-4 が 5017 → 3969 (目的値は同じ) に変わり、基準を書き直した。
+  - docs/improvement_history.md に記した。
