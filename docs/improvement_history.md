@@ -12073,3 +12073,21 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
 - check_default: 6 問とも一致し、基準は変わらない (6 問とも分かれない)。
 - fuzz: 成分の fuzz (`scripts/mip_fuzz_components.py`、既定 1T 300・4T 300・`rd` 200) 誤答 0 (4T の seed 9537 の 1 件は
   `=0` でも同じで、こちらの解は実行可能で HiGHS の値より良い)。mip_fuzz_vs_highs 500・mip_fuzz_symmetric 300 誤答 0。cargo test: 432 通過・20 無視。
+
+## 2026-12-01: 0-1 列 1 本で強制される等式行から、整数列にも 2 項等式を足す (`ENOMOTO_MIP_FORCEQ_INT` の既定を `1` に、`0`・`off` で前の形、利用者の判断)
+
+- 変更 (`src/mip/mod.rs` の `forceq_int_rows`、呼ぶのは `TREE2_FORCEQ` の直後):
+  - 3 列以上の等式行 `Σ a_k x_k + a_y y = b` で、0-1 列 `y` を 1 本選ぶと `y = 0`・`y = 1` の右辺が残りの列の活動の範囲 `[L, U]` の
+    一方ずつに一致する (行が `y` の値ごとに強制される) とき、残りの列ごとに `x_k = v0_k + (v1_k − v0_k) y` の 2 項等式を足す。
+  - 既定の `TREE2_FORCEQ` は残りが連続列の行に限っていた。これを整数列 (境界が整数) にも広げた。HiGHS が切り替えのない基本の規則でやっていること。
+  - 許容誤差は `TREE2_FORCEQ` と同じ (`1e-9.max(8ε·大きさ)`)。新しい閾値はない。`TREE2_FORCEQ` で出た組とは重ねない。
+- 理由と結果 (analysis/presaigio_20261201):
+  - highschool1-aigio の `linkXY` (`Σ_{5 本} x − 5 y = 0`、全部 0-1) から x = y が 257040 本出て、前処理の後が 66100×228715 → 36316×44733
+    (HiGHS は 24747×37087)。4T・600 秒で 解無し → 1206 (根の LP 23.8 秒)。
+  - 256 問のうち効くのは 9 問 (aigio 以外は brazil3 13782 本、cryptanalysiskb128n5obj14・16 1328 本ずつ、academictimetablesmall 650 本、
+    bab2 88 本、bab6 80 本、gfd-schedulen180f7d50m30k18 36 本、lectsched-5-obj 2 本)。残りの 247 問は 0 本で、道筋は変わらない。
+  - 効く 8 問 × 種 1〜4 (4T・600 秒、3 台で分担): academictimetablesmall・brazil3・lectsched-5-obj の差は種の揺れの内
+    (academictimetablesmall の解の幾何平均 538 → 429、初解は brazil3 で 13〜16 秒 → 6〜8 秒)。crypt 2 問・gfd は差無し。
+    種に依らない差は根の切除の後の下界だけで、bab2 は約 1000 締まり、bab6 は約 2100 緩む (根の LP の値は同じ。bab6 は後で調べる)。
+- check_default: 6 問とも一致し、基準は変わらない (6 問の前処理で該当する行がない)。
+- fuzz 7 本 (analysis/comboharm_20261124/fuzz.sh、`ENOMOTO_MIP_FORCEQ_INT=1`): 誤答 0。cargo test: 432 通過・20 無視。
