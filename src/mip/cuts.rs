@@ -93,6 +93,99 @@ impl VarBounds {
         vb
     }
 
+    /// 試作 `ENOMOTO_MIP_VB_ROWIMPL` (既定では使わない、analysis/treebound_20261201 §7): 行 1 本ずつから、0-1 列 y を 0・1 に置いたときの
+    /// 連続列 k の含意の境界を、変数上下限として足す。HiGHS が前処理で `HighsImplications` に入れるもの (`HPresolve::extractVarBounds`:
+    /// 0-1 列が 1 本の行、境界の無限の列は k だけ許す。`HighsCliqueTable::extractCliques`: 0-1 列が何本でもよく、境界の無限の列なし) を
+    /// 合わせた式: 行の片側 `sum v_j x_j <= R` で、k と y を除く列の最小の活動量 M が有限なら `v_k x_k <= R - M - v_y y`。
+    /// y = 0・1 の境界をそれぞれ列の境界と比べて締まるほうを取り (`b0`・`b1`)、`x_k <= b0 + (b1 - b0) y` (下限も同じ形)。
+    /// どちらかの値で列の境界より `FEASTOL` を超えて締まるときだけ足す。同じ (k, y) の組は 1 本だけ持ち、締まるほうに入れ替える
+    /// (HiGHS の `addVUB`・`addVLB` と同じ)。数の上限も HiGHS と同じ (`5000000 + 10 n`、`HighsImplications::calcMaxVarBounds`)。
+    /// `lo`・`up` は今の大域的な境界 (これで作る変数上下限は、境界が締まっても正しいまま)。足した数を返す
+    pub fn add_row_implied(&mut self, is_int: &[bool], lo: &[f64], up: &[f64], rows: &[Vec<(usize, f64)>], row_lo: &[f64], row_up: &[f64]) -> usize {
+        const TOL: f64 = 1e-6;
+        let n = is_int.len().min(lo.len()).min(self.vub.len());
+        let cap = 5_000_000usize + 10 * n;
+        let mut total: usize = self.vub.iter().chain(self.vlb.iter()).map(|l| l.len()).sum();
+        let is_bin = |j: usize| is_int[j] && lo[j] == 0.0 && up[j] == 1.0;
+        let mut added = 0usize;
+        let mut minterm: Vec<f64> = Vec::new();
+        for (i, r) in rows.iter().enumerate() {
+            if r.len() < 2 || r.iter().any(|&(j, _)| j >= n) || !r.iter().any(|&(j, _)| is_bin(j)) || !r.iter().any(|&(j, _)| !is_int[j] && lo[j] < up[j]) {
+                continue;
+            }
+            for (side, dir) in [(row_up[i], 1.0f64), (row_lo[i], -1.0f64)] {
+                if !side.is_finite() {
+                    continue;
+                }
+                let big_r = dir * side;
+                // 各項の最小 (v_j > 0 なら v_j l_j、v_j < 0 なら v_j u_j)。無限は数える
+                minterm.clear();
+                let (mut fin, mut ninf, mut inf_at) = (0.0f64, 0usize, usize::MAX);
+                for (q, &(j, a)) in r.iter().enumerate() {
+                    let v = dir * a;
+                    let t = if v > 0.0 { v * lo[j] } else if v < 0.0 { v * up[j] } else { 0.0 };
+                    if t.is_finite() {
+                        fin += t;
+                    } else {
+                        ninf += 1;
+                        inf_at = q;
+                    }
+                    minterm.push(t);
+                }
+                if ninf >= 2 {
+                    continue;
+                }
+                for (qy, &(y, ay)) in r.iter().enumerate() {
+                    if !is_bin(y) {
+                        continue;
+                    }
+                    let vy = dir * ay;
+                    for (qk, &(k, ak)) in r.iter().enumerate() {
+                        if qk == qy || is_int[k] || lo[k] == up[k] {
+                            continue;
+                        }
+                        if ninf == 1 && inf_at != qk {
+                            continue;
+                        }
+                        let vk = dir * ak;
+                        if vk.abs() < 1e-12 {
+                            continue;
+                        }
+                        let mut m = fin - minterm[qy];
+                        if minterm[qk].is_finite() {
+                            m -= minterm[qk];
+                        }
+                        let rest = big_r - m;
+                        let (b0, b1) = (rest / vk, (rest - vy) / vk);
+                        let upper = vk > 0.0;
+                        let (b0, b1) = if upper { (b0.min(up[k]), b1.min(up[k])) } else { (b0.max(lo[k]), b1.max(lo[k])) };
+                        if !b0.is_finite() || !b1.is_finite() {
+                            continue;
+                        }
+                        let useful = if upper { b0.min(b1) < up[k] - TOL } else { b0.max(b1) > lo[k] + TOL };
+                        if !useful || (b1 - b0).abs() <= TOL {
+                            continue;
+                        }
+                        let t = (y, b1 - b0, b0);
+                        let list = if upper { &mut self.vub[k] } else { &mut self.vlb[k] };
+                        if let Some(o) = list.iter_mut().find(|o| o.0 == y) {
+                            // 締まるほう: 上限なら y = 0・1 の値の小さいほうの和、下限なら大きいほうの和で比べる
+                            let (ov, nv) = (o.2 + o.2 + o.1, b0 + b1);
+                            if (upper && nv < ov - TOL) || (!upper && nv > ov + TOL) {
+                                *o = t;
+                            }
+                        } else if total < cap {
+                            list.push(t);
+                            total += 1;
+                            added += 1;
+                        }
+                    }
+                }
+            }
+        }
+        added
+    }
+
     /// 試作 `ENOMOTO_MIP_INTVUB`: 一般整数列 `w` (上下限の幅 > 1.5) と 0-1 列 `z` の 2 項の行 `row_lo <= a w + b z <= row_up` から
     /// `w <= d z + e` / `w >= d z + e` を集める (係数の符号・等式は行の両側を見て扱う)。`implied` があれば、プロービングの含意
     /// `z = v ⇒ w <= b` (または `>= b`) も同じ形にして入れる (HiGHS の `HighsImplications::addVUB`/`addVLB` と同じ式)。

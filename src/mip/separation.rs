@@ -273,6 +273,12 @@ fn gen_type() -> bool {
 /// ものから良い順に最大 `ENOMOTO_T_MIP_GEN_TOP3_N` (既定 3) 本残す (倍率は `ENOMOTO_T_MIP_GEN_TOP3_REL` で GEN_TOP3 だけ変えられる)。平行度・本数は全体の選択に任せる。`ENOMOTO_MIP_GEN_TYPE` より優先。
 /// `ENOMOTO_MIP_GEN_TOP3_LOG` で集約行ごとの候補の数と下限以上の数を `GENTOP3 n above` と出す (診断)
 /// 試作 `ENOMOTO_MIP_AGGRSEL` ([`Solver::path_aggregation_highs`] の相手の行を SCIP の点数で選ぶ、analysis/aggrsel_20261121)
+/// 試作 `ENOMOTO_MIP_VB_ROWIMPL` (既定では使わない、analysis/treebound_20261201 §7): 切除平面の変数上下限に、行 1 本ずつからの含意の
+/// 変数上下限 ([`VarBounds::add_row_implied`]、HiGHS の `extractCliques` と同じ) を足す
+fn vb_rowimpl() -> bool {
+    env_str!("ENOMOTO_MIP_VB_ROWIMPL").is_some_and(|v| v != "0")
+}
+
 /// 試作 `ENOMOTO_MIP_TAB_SLACK` (既定では使わない、analysis/treebound_20261201 §7): 単体表の行の元に、整数の行の論理変数も使う
 fn tab_slack() -> bool {
     env_str!("ENOMOTO_MIP_TAB_SLACK").is_some_and(|v| v != "0")
@@ -7240,6 +7246,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 None => VarBounds::from_rows(n, &p.is_int, &p.rows, &p.row_lo, &p.row_up),
             };
             // 試作 `ENOMOTO_MIP_INTVUB`: 一般整数列と 0-1 列の変数上下限も集める (`ENOMOTO_MIP_INTVUB_IMPL` ならプロービングの含意も)
+            if vb_rowimpl() {
+                let added = vbs.add_row_implied(&p.is_int, &sglo[..n], &sgup[..n], &p.rows, &p.row_lo, &p.row_up);
+                if self.params.verbose && !self.params.submip {
+                    eprintln!("MIP: VB_ROWIMPL: {added} variable bounds from single rows (restart {})", self.params.restarts);
+                }
+            }
             if super::cuts::intvub_mode() > 0 || mushagg_mode().is_some() {
                 let implied: &[(u32, bool, u32, bool, f64)] = if env_str!("ENOMOTO_MIP_INTVUB_IMPL").is_some() { &p.implied_bounds } else { &[] };
                 vbs.add_int_vbs(&self.cut_int[..n], &sglo[..n], &sgup[..n], &p.rows, &p.row_lo, &p.row_up, implied);
@@ -10325,13 +10337,40 @@ mod tabcmp_tests {
             is_int.push(our_rint[i]);
             xv.push(act[i]);
         }
-        let ovb = VarBounds::from_rows(n, &cint, &rows, &rlo, &rup);
+        let mut ovb = VarBounds::from_rows(n, &cint, &rows, &rlo, &rup);
+        if vbmode == "rowimpl" {
+            // HiGHS の extractCliques と同じく、元の行 (LP に入ったカットの行を除く) だけから
+            let m0: usize = text.lines().next().and_then(|l| l.split_whitespace().nth(3)).and_then(|v| v.parse().ok()).unwrap_or(m);
+            let added = ovb.add_row_implied(&cint, &glo, &gup, &rows[..m0], &rlo[..m0], &rup[..m0]);
+            println!("TABCMP rowimpl added {added}");
+        }
         let vb = match vbmode.as_str() {
             "highs" => Some(&hvb),
             "none" => None,
             _ => Some(&ovb),
         };
         let cnt = |v: &VarBounds| (v.vub.iter().map(|l| l.len()).sum::<usize>(), v.vlb.iter().map(|l| l.len()).sum::<usize>());
+        if std::env::var("ENOMOTO_TABCMP_VBDIFF").is_ok() {
+            // HiGHS の表にあって当方の表にない変数上下限 (同じ 0-1 列・係数・定数)
+            let same = |a: &(usize, f64, f64), b: &(usize, f64, f64)| a.0 == b.0 && (a.1 - b.1).abs() <= 1e-7 * (1.0 + a.1.abs()) && (a.2 - b.2).abs() <= 1e-7 * (1.0 + a.2.abs());
+            let (mut only_h, mut only_o, mut shown) = (0usize, 0usize, 0usize);
+            for j in 0..n {
+                for (hl, ol, nm) in [(&hvb.vub[j], &ovb.vub[j], "vub"), (&hvb.vlb[j], &ovb.vlb[j], "vlb")] {
+                    for h in hl.iter() {
+                        if !ol.iter().any(|o| same(h, o)) {
+                            only_h += 1;
+                            if shown < 30 {
+                                shown += 1;
+                                let rs: Vec<usize> = (0..m).filter(|&i| rows[i].iter().any(|&(c, _)| c == j) && rows[i].iter().any(|&(c, _)| c == h.0)).collect();
+                                println!("TABCMP VBDIFF col {j} [{}, {}] {nm} highs {:?} ours {:?} common rows {:?}", glo[j], gup[j], h, ol, rs.iter().map(|&i| (i, rows[i].clone(), rlo[i], rup[i])).collect::<Vec<_>>());
+                            }
+                        }
+                    }
+                    only_o += ol.iter().filter(|o| !hl.iter().any(|h| same(h, o))).count();
+                }
+            }
+            println!("TABCMP VBDIFF only highs {only_h}, only ours {only_o}");
+        }
         println!("TABCMP n {n} m {m} bases {} row integrality mismatches {mism} | VB ours (vub, vlb) {:?} highs {:?} | using {vbmode}", bases.len(), cnt(&ovb), cnt(&hvb));
         let vars = CutVars { lo: &lo, up: &up, is_int: &is_int, x: &xv, vb, imp: None };
         let mut scratch = vec![0.0f64; n];
