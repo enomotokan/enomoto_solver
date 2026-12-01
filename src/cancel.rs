@@ -23,6 +23,53 @@ thread_local! {
     static DEADLINE: Cell<Option<Instant>> = const { Cell::new(None) };
     static HALT: RefCell<Option<Arc<AtomicBool>>> = const { RefCell::new(None) };
     static HALT_CANCELS: Cell<bool> = const { Cell::new(false) };
+    /// [`with_iter_race`]: 反復の数で勝ち手を決める 2 本の組と、このスレッドの側・始めの反復の手間
+    static ITER_RACE: RefCell<Option<(Arc<IterRace>, usize, u64)>> = const { RefCell::new(None) };
+}
+
+/// 根の LP の同時実行で、尺度なし (側 0) と尺度つきの写し (側 1) の二段解法を反復の数 (このスレッドの LP の反復の手間
+/// [`crate::ticks::LPIT`]) で比べる組 (試作 `ENOMOTO_MIP_ROOTLP_SCALE_RACE`)。少ない反復で結論を出した側が勝ち (同じなら側 0)。
+/// 各側は [`is_cancelled`] の中で自分の反復の数を書き、相手が結論を出した反復の数を越えたら止まる。勝ち手は反復の数だけで決まり、
+/// 時刻の前後によらない
+pub struct IterRace {
+    /// 結論を出した反復の数 (出していなければ `u64::MAX`)
+    pub done: [std::sync::atomic::AtomicU64; 2],
+    /// 相手の反復の数を越えて止まったか
+    pub stopped: [AtomicBool; 2],
+}
+
+impl IterRace {
+    pub fn new() -> Arc<IterRace> {
+        Arc::new(IterRace { done: [std::sync::atomic::AtomicU64::new(u64::MAX), std::sync::atomic::AtomicU64::new(u64::MAX)], stopped: [AtomicBool::new(false), AtomicBool::new(false)] })
+    }
+
+    fn over(&self, side: usize, it: u64) -> bool {
+        let o = self.done[1 - side].load(Ordering::Acquire);
+        let stop = if side == 0 { it > o } else { it >= o };
+        if stop {
+            self.stopped[side].store(true, Ordering::Release);
+        }
+        stop
+    }
+}
+
+/// このスレッドの反復の手間の数え (始めからの差)
+fn lpit() -> u64 {
+    crate::ticks::raw_one(crate::ticks::LPIT)
+}
+
+/// `f` を組 `r` の側 `side` として解く。返すのは `f` の結果と、その間の反復の数
+pub fn with_iter_race<R>(r: Arc<IterRace>, side: usize, f: impl FnOnce() -> R) -> (R, u64) {
+    let base = lpit();
+    let prev = ITER_RACE.with(|t| std::mem::replace(&mut *t.borrow_mut(), Some((r, side, base))));
+    let out = f();
+    ITER_RACE.with(|t| *t.borrow_mut() = prev);
+    (out, lpit().wrapping_sub(base))
+}
+
+#[inline]
+fn iter_race_over() -> bool {
+    ITER_RACE.with(|t| t.borrow().as_ref().is_some_and(|(r, side, base)| r.over(*side, lpit().wrapping_sub(*base))))
 }
 
 /// 試作 `ENOMOTO_MIP_SUBMIP_HALT` (analysis/timedep_20261114.md の 9 節): 別スレッドに仕事を渡す箇所で、止める合図 ([`with_halt`]) と
@@ -95,7 +142,7 @@ pub fn with_halt<R>(flag: Option<Arc<AtomicBool>>, f: impl FnOnce() -> R) -> R {
 /// このスレッドの求解が打ち切りを求められているか (トークンが立った、または期限を過ぎた)。
 #[inline]
 pub fn is_cancelled() -> bool {
-    TOKEN.with(|t| t.borrow().as_ref().is_some_and(|a| a.load(Ordering::Relaxed))) || deadline_passed() || (HALT_CANCELS.with(|h| h.get()) && halted())
+    TOKEN.with(|t| t.borrow().as_ref().is_some_and(|a| a.load(Ordering::Relaxed))) || deadline_passed() || (HALT_CANCELS.with(|h| h.get()) && halted()) || iter_race_over()
 }
 
 /// このスレッドで、止める合図 ([`halted`]) を [`is_cancelled`] にも含めるか (既定は含めない)。トークンや期限しか見ない計算

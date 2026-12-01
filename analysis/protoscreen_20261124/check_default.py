@@ -46,6 +46,8 @@ markshare_4_0 (248404 → 240417) のノード数が変わった (目的値は�
 2026-12-01: `ENOMOTO_MIP_NODEROWS_ADAPT=r0k23pu` (外した行の戻り方で外す強さを決める `u`) の既定化で mik-250-20-75-4 のノード数が変わった
 (5017 → 3969、目的値は同じ。2 回解いて同じ) ので、`ref_default.json` を書き直した。`ENOMOTO_MIP_NODEROWS_ADAPT=r0k23p` を引数で渡すと前の基準と
 全部一致する (analysis/whyoff_20261130 9 節)。
+2026-12-01: `ENOMOTO_MIP_FORCEQ_INT=1` の既定化でも 6 問とも基準と一致した (6 問の前処理で該当する行がない) ので、`ref_default.json` は書き直していない
+(analysis/presaigio_20261201 6 節)。
 `--save` で今の結果を `ref_default.json` に書く (既定の道筋を変えたときだけ。理由をここに書き足す)。"""
 import json, os, subprocess, sys
 from pathlib import Path
