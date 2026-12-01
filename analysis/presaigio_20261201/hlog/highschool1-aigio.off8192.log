@@ -1,0 +1,36 @@
+Running HiGHS 1.15.1 (git hash: 04024d7): Copyright (c) 2026 under MIT licence terms
+Includes third-party software components, see THIRD_PARTY_NOTICES.md for full details
+readMPS: Trying to open file /home/user/enomoto_solver/.miplib_cache/highschool1-aigio.mps
+readMPS: Read NAME    OK
+readMPS: Read ROWS    OK
+readMPS: Read COLUMNS OK
+readMPS: Read RHS     OK
+Number of BV entries in BOUNDS section is 319686
+Number of LI entries in BOUNDS section is 718
+readMPS: Read BOUNDS  OK
+ MIP      : highschool1-aigio
+Rows      : 92568
+Cols      : 320404
+Nonzeros  : 1562168
+Integer   : 320404 (319686 binary)
+Presolving model
+Presolve rules not allowed:
+   Rule 13 (set bit 13 =  8192): Parallel rows and columns
+65198 rows, 54249 cols, 1240547 nonzeros 1s
+Sparsify removed 29.9% of nonzeros
+Fixed 784 dominated columns and strengthened 0 bounds
+Enumeration presolve fixed 66 columns, tightened 0 bounds and performed 0 substitutions
+36452 rows, 48268 cols, 626621 nonzeros 3s
+23856 probing evaluations: 465 deleted rows, 1001 deleted columns, 32020 lifted nonzeros
+Sparsify removed 35.9% of nonzeros
+2500 probing evaluations: 0 deleted rows, 1365 deleted columns, 0 lifted nonzeros
+26974 rows, 39485 cols, 430458 nonzeros 12s
+Sparsify removed 11.7% of nonzeros
+24990 probing evaluations: 381 deleted rows, 1118 deleted columns, 3292 lifted nonzeros
+Sparsify removed 1.9% of nonzeros
+Enumeration presolve fixed 2 columns, tightened 0 bounds and performed 2 substitutions
+1002 probing evaluations: 5 deleted rows, 19 deleted columns, 47 lifted nonzeros
+24130 rows, 38139 cols, 361497 nonzeros 21s
+Presolve reductions: rows 24130(-68438); columns 38139(-282265); nonzeros 361497(-1200671) 
+Presolve reductions: rows 24130(-68438); columns 38139(-282265); nonzeros 361497(-1200671) 
+Presolve status: Reduced
