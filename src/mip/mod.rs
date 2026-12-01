@@ -2255,6 +2255,7 @@ pub(crate) fn solve_problem(p: &MipProblem, params: MipParams, use_presolve: boo
         CLQPRB_STICKY.with(|f| f.set(false));
         CLQPRB_REVERTED.with(|f| f.set(false));
         PRBWORK_DRY.with(|f| f.set(false));
+        PRB_RESUME_TRIED.with(|t| t.borrow_mut().clear());
         PROBREP_LAST.with(|c| *c.borrow_mut() = None);
         FEAS_EARLY_DRY.with(|f| f.set(false));
         cutmix::reset();
@@ -8840,6 +8841,38 @@ thread_local! {
     static PRBWORK_DRY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
+/// 試作 `ENOMOTO_MIP_PRB_RESUME` (既定では使わない。analysis/probe8_20261201): 含意を集めるプロービング ([`probe`]) が予算・手間の上限で
+/// 候補の途中で止まると、次の回 (前処理のかけ直し・ENUM_WHERE=loop の次の周・再スタートの後) は今まで同じ先頭の候補 (行の多い列から) を
+/// 試し直していた (satellites2-40 は 31837 列のうち先頭の 1264〜4288 列を 4 回試し、2 回目からは何も得ない)。SCIP の probing
+/// (`startidx`) と同じく、この求解で試した列を覚え、次の回はまだ試していない候補から (それぞれの中は今と同じ行の多い順) 試す。
+/// 今の候補をすべて試し終えていれば印を消して一巡目に戻る (候補を最後まで試す問題は今と同じ)。新しい閾値はなく、窓の並列の有無
+/// (スレッドの数) によらない。サブ MIP は対象外
+pub(crate) fn prb_resume_on() -> bool {
+    env_str!("ENOMOTO_MIP_PRB_RESUME").is_some_and(|v| v != "0")
+}
+
+thread_local! {
+    /// `ENOMOTO_MIP_PRB_RESUME` ([`prb_resume_on`]): この求解で試した列の印 (列の番号で引く。最初の求解の始めに消す)
+    static PRB_RESUME_TRIED: std::cell::RefCell<Vec<bool>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// [`prb_resume_on`] で、候補 `cands` (行の多い順) をまだ試していない列が先になるように並べ替える (安定)。全部試していれば印を消す
+fn prb_resume_order(cands: &mut Vec<usize>, n: usize) {
+    PRB_RESUME_TRIED.with(|t| {
+        let mut t = t.borrow_mut();
+        if t.len() != n {
+            *t = vec![false; n];
+        }
+        if cands.iter().all(|&j| t[j]) {
+            t.iter_mut().for_each(|x| *x = false);
+            return;
+        }
+        let (mut a, b): (Vec<usize>, Vec<usize>) = cands.iter().partition(|&&j| !t[j]);
+        a.extend(b);
+        *cands = a;
+    });
+}
+
 /// [`prbwork_on`] で、再スタートの後のプロービングを省くか (サブ MIP は対象外)
 pub(crate) fn prbwork_skip_restart(submip: bool) -> bool {
     prbwork_active(submip) && PRBWORK_DRY.with(|f| f.get())
@@ -8945,6 +8978,10 @@ fn probe(prob: &mut MipProblem, verbose: bool, submip: bool) -> Option<bool> {
     // 行の多い列から
     let mut cands: Vec<usize> = (0..n).filter(|&j| prob.is_int[j] && dom.lo[j] == 0.0 && dom.up[j] == 1.0).collect();
     cands.sort_by_key(|&j| std::cmp::Reverse(prob.cols[j].len()));
+    let resume = prb_resume_on() && !submip && !PRESOLVE_IN_SUBMIP.with(|f| f.get());
+    if resume {
+        prb_resume_order(&mut cands, n);
+    }
     let work0 = dom.debug_work();
     let wcut0 = domain::work_cuts();
     let (mut probed, mut fixed, mut tightened) = (0usize, 0usize, 0usize);
@@ -8965,6 +9002,8 @@ fn probe(prob: &mut MipProblem, verbose: bool, submip: bool) -> Option<bool> {
     if clqprb && clqprb_has('g') && !CLQPRB_FORCE.with(|f| f.get()) && !CLQPRB_STICKY.with(|f| f.get()) {
         let saved = prob.clone();
         let flags = (PROBE_EQUIV_FORCE.with(|f| f.get()), EQUIV2_USED.with(|f| f.get()));
+        // `ENOMOTO_MIP_PRB_RESUME`: 含意の形は既定の形の試しと同じ所から始める (試しの後の印は、既定の形に戻すときに使う)
+        let tried0 = PRB_RESUME_TRIED.with(|t| t.borrow().clone());
         let tg = std::time::Instant::now();
         CLQPRB_SUPPRESS.with(|f| f.set(true));
         PROBE_GAIN.with(|f| f.set((0, 0, 0)));
@@ -8986,6 +9025,7 @@ fn probe(prob: &mut MipProblem, verbose: bool, submip: bool) -> Option<bool> {
         } else {
             None
         };
+        let tried_g = PRB_RESUME_TRIED.with(|t| std::mem::replace(&mut *t.borrow_mut(), tried0));
         *prob = saved;
         PROBE_EQUIV.with(|e| e.borrow_mut().clear());
         PROBE_EQUIV_FORCE.with(|f| f.set(flags.0));
@@ -9015,6 +9055,7 @@ fn probe(prob: &mut MipProblem, verbose: bool, submip: bool) -> Option<bool> {
                     eprintln!("MIP: probing: CLQPRB=r: the implications found {cf} fixed, {ct} tightened, {ce} equivalent pairs, not enough over the default; the default result is used");
                 }
                 *prob = dp;
+                PRB_RESUME_TRIED.with(|t| *t.borrow_mut() = tried_g);
                 PROBE_EQUIV.with(|e| *e.borrow_mut() = de);
                 PROBE_EQUIV_FORCE.with(|f| f.set(dff));
                 EQUIV2_USED.with(|f| f.set(deu));
@@ -9315,6 +9356,13 @@ fn probe(prob: &mut MipProblem, verbose: bool, submip: bool) -> Option<bool> {
             }
             let found0 = fixed + tightened;
             probed += 1;
+            if resume {
+                PRB_RESUME_TRIED.with(|t| {
+                    if let Some(x) = t.borrow_mut().get_mut(j) {
+                        *x = true;
+                    }
+                });
+            }
             if useless_k > 0 {
                 prev_probe = Some((j, edges.len()));
             }
