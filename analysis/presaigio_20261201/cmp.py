@@ -32,6 +32,7 @@ def run(mps, extra):
     return r
 
 for p in PROBS:
+    cached = True
     for c, extra in CFG.items():
         if (p, c) in done: continue
         cached = (WT / ".miplib_cache" / f"{p}.mps").exists()
