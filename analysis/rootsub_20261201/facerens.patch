@@ -1,0 +1,71 @@
+diff --git a/src/mip/heur_ipm.rs b/src/mip/heur_ipm.rs
+index 48f3500d1b..1c3343971c 100644
+--- a/src/mip/heur_ipm.rs
++++ b/src/mip/heur_ipm.rs
+@@ -290,8 +290,66 @@ impl<'a, L: MipLp> Solver<'a, L> {
+         if self.params.verbose {
+             eprintln!("MIP:   interior rounding: {tried} rounded points tried, found {found}");
+         }
++        // 試作 `ENOMOTO_MIP_FACERENS` ([`facerens`]、既定では使わない。analysis/rootsub_20261201): 根の LP の最適面の別の点から RENS を回す
++        if !self.params.submip && self.snap.is_none() && self.nodes <= 1 && (facerens('c') || facerens('v')) {
++            let face: Vec<(&str, Vec<f64>)> = centers
++                .into_iter()
++                .filter(|(n, _)| *n == "optimal face" && facerens('c'))
++                .map(|(_, x)| ("center", x))
++                .chain(vertex.filter(|_| facerens('v')).map(|(_, xv)| ("vertex", xv)))
++                .collect();
++            for (name, x) in face {
++                if self.time_up() || past() {
++                    break;
++                }
++                found |= self.facerens_from(name, &x);
++            }
++        }
+         found
+     }
++
++    /// 試作 `ENOMOTO_MIP_FACERENS` の 1 回: 点 `x` (根の LP の最適面の中心付近か、クロスオーバーの頂点) で整数値の整数列を固定した RENS
++    /// ([`Self::rens_old_pub`]) を解く。ノード上限は既定の RENS (500) に、根の今のギャップ g = (暫定解 − LP の値) / max(|暫定解|, 1)
++    /// (0〜1、暫定解がなければ 1) を掛けたもの (下界に近い解があれば小さく、遠ければ既定の RENS と同じ大きさ。閾値は置かない)。
++    fn facerens_from(&mut self, name: &str, x: &[f64]) -> bool {
++        let p = self.p;
++        let lpz = self.lp.objective() + p.offset;
++        let g = match self.incumbent.as_ref() {
++            Some((z, _)) => ((z - lpz) / z.abs().max(1.0)).clamp(0.0, 1.0),
++            None => 1.0,
++        };
++        let (mut nint, mut nfix) = (0usize, 0usize);
++        for j in 0..p.n {
++            if p.is_int[j] && self.dom.lo[j] < self.dom.up[j] {
++                nint += 1;
++                if (x[j] - x[j].round()).abs() <= super::domain::FEASTOL {
++                    nfix += 1;
++                }
++            }
++        }
++        let t0 = Instant::now();
++        let keep = self.submip_node_mult;
++        self.submip_node_mult *= g;
++        let r = if self.submip_node_mult * 500.0 >= 1.0 { self.rens_old_pub(x) } else { false };
++        self.submip_node_mult = keep;
++        if self.params.verbose {
++            eprintln!(
++                "MIP:   FACERENS {name}: integral {nfix} of {nint} free integer columns, gap {g:.3e}, node limit {:.0}, found {r} ({:.2}s)",
++                500.0 * keep * g,
++                t0.elapsed().as_secs_f64()
++            );
++        }
++        r
++    }
++}
++
++/// 試作 `ENOMOTO_MIP_FACERENS=<文字の並び>` (既定では使わない、analysis/rootsub_20261201): 根の LP の値が最適値に近いのに
++/// 根で良い解が出ない問題 (neos-933966: 根の LP 318 = 最適値、根の RENS は 4387〜38285。HiGHS は根の RENS で 323) 向けに、
++/// 内点法の丸め ([`Solver::interior_rounding`]) の後で、単体法の頂点とは別の最適面の点から RENS を回す。
++/// - `c`: 費用つきの内点法の点 (最適面の中心付近) で整数値の列を固定する
++/// - `v`: その点からのクロスオーバーの頂点 (単体法の頂点とは別の、最適面の頂点) で整数値の列を固定する
++pub(super) fn facerens(c: char) -> bool {
++    env_str!("ENOMOTO_MIP_FACERENS").is_some_and(|v| v.contains(c))
+ }
+ 
+ /// 試作 `ENOMOTO_MIP_HO4_ACFIX` の `d` ([`Solver::acfix_dual`])
