@@ -6686,6 +6686,13 @@ pub(super) static DEPDROP_AUX: std::sync::Mutex<Option<std::sync::Arc<Vec<(Vec<(
 fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::sync::Arc<TreeSnapshot>>, pool: Option<std::sync::Arc<WorkPool>>) -> MipResult {
     let start = Instant::now();
     let deadline = if params.time_limit.is_finite() { Some(start + Duration::from_secs_f64(params.time_limit.max(0.0))) } else { None };
+    // 診断 `ENOMOTO_MIP_ALLDIFF_DIAG` (動きを変えない、analysis/alldiff_20261201): 根の直前の大域の境界で、割り当ての構造と
+    // マッチングの伝播で固定できる列を数える ([`super::alldiff::diag`])
+    if !params.submip {
+        if let Some(m) = env_str!("ENOMOTO_MIP_ALLDIFF_DIAG") {
+            super::alldiff::diag(p, params.restarts, m);
+        }
+    }
     let mut dom = Domain::new(p);
     let fail = |status, nodes| MipResult { status, x: None, objective: None, best_bound: f64::INFINITY, nodes, lp_iterations: 0 };
     if let Some(sn) = &snap {
