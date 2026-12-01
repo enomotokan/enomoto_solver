@@ -935,8 +935,14 @@ impl<'a, L: MipLp> Solver<'a, L> {
     }
 
     /// clique カット用の衝突グラフ (根で一度だけ作って使い回す)。
-    pub(super) fn clique_graph_get(&mut self) -> std::rc::Rc<super::clique::CliqueGraph> {
+    pub(super) fn clique_graph_get(&mut self) -> std::sync::Arc<super::clique::CliqueGraph> {
         let p = self.p;
+        // 試作 `ENOMOTO_MIP_DEPDROP=s`: 前処理の最後に、従属な等式を消す前の行から作ったグラフ ([`super::problem::PreStruct::clique`])
+        if self.clique_graph.is_none() {
+            if let Some(g) = p.pre.as_ref().and_then(|s| s.clique.clone()) {
+                self.clique_graph = Some(g);
+            }
+        }
         if self.clique_graph.is_none() {
             let binary: Vec<bool> = (0..p.n).map(|j| p.is_int[j] && self.dom.global_lo[j] >= 0.0 && self.dom.global_up[j] <= 1.0).collect();
             let g = super::clique::CliqueGraph::build_with(p.n, &p.rows, &p.row_lo, &p.row_up, &binary, &self.dom.global_lo, &self.dom.global_up, &p.conflict_edges);
@@ -959,7 +965,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     eprintln!("MIP: CLQINF: literals fixable by the clique rule {ninf}, substitutable pairs {nsub} (columns {})", p.n);
                 }
             }
-            self.clique_graph = Some(std::rc::Rc::new(g));
+            self.clique_graph = Some(std::sync::Arc::new(g));
         }
         self.clique_graph.clone().unwrap()
     }
@@ -7038,8 +7044,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
             return nets.clone();
         }
         // 試作 `ENOMOTO_MIP_DEPDROP=s`: 前処理の最後に探した網 ([`super::solver::depdrop_struct`]。行の番号は今の問題のもの、消した等式は m 以降)
-        if let Some(pre) = &self.p.mcf_pre {
-            let nets = std::rc::Rc::new(pre.nets.clone());
+        if let Some(pre) = self.p.mcf_pre() {
+            let nets = std::rc::Rc::new(pre.nets_for(self.p.m));
             self.mcf_nets = Some(nets.clone());
             return nets;
         }
@@ -7067,7 +7073,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if env_str!("ENOMOTO_MIP_DEBUG_MCF").is_some() || env_str!("ENOMOTO_MIP_LOG").is_some() {
             let desc: Vec<String> = nets.iter().map(|g| format!("{}n/{}a({}uncap)/{}k{}", g.nnodes, g.narcs(), g.nuncap, g.ncom, if g.directed { "" } else { "/undir" })).collect();
             eprintln!(
-                "MCF detect: rows {} cols {} | flow cands {} flow rows {} commodities {} cap cands {} arcs {} nodes {} incons {:.2} {} | fail '{}' | networks [{}] fc_network {} | {:.3}s",
+                "MCF detect: rows {} cols {} | flow cands {} flow rows {} commodities {} cap cands {} arcs {} nodes {} incons {:.2} {} | fail '{}' | networks [{}] fc_network {} | repaired {} (base fail '{}') | {:.3}s",
                 self.p.m,
                 self.p.n,
                 st.flowcands,
@@ -7081,6 +7087,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 st.fail,
                 desc.join(" "),
                 fixed_charge_network(self.p),
+                st.repaired,
+                st.base_fail,
                 t0.elapsed().as_secs_f64()
             );
         }
