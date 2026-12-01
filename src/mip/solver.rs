@@ -6464,7 +6464,11 @@ fn depeq_lp_free_rows(p: &MipProblem, params: &MipParams) -> Option<Vec<bool>> {
 /// (木のスレッド、等式の変わらない再スタート)。手間は [`crate::ticks::PRE`] に足す。[`depeq_lp_free_rows`]・[`depdrop`] が使う
 fn dependent_equalities(p: &MipProblem, params: &MipParams) -> Option<Vec<bool>> {
     use std::hash::{Hash, Hasher};
-    let eq: Vec<usize> = (0..p.m).filter(|&i| p.row_lo[i] == p.row_up[i] && !p.rows[i].is_empty()).collect();
+    let mut eq: Vec<usize> = (0..p.m).filter(|&i| p.row_lo[i] == p.row_up[i] && !p.rows[i].is_empty()).collect();
+    // 診断 `ENOMOTO_MIP_DEPDROP_PICK=rev` (analysis/depdrop3_20261201): 等式を逆の順で消去に渡し、別の従属な行を選ばせる
+    if env_str!("ENOMOTO_MIP_DEPDROP_PICK").is_some_and(|v| v == "rev") {
+        eq.reverse();
+    }
     if eq.len() < 2 {
         return None;
     }
@@ -6495,14 +6499,21 @@ fn dependent_equalities(p: &MipProblem, params: &MipParams) -> Option<Vec<bool>>
         for &k in &keep {
             free[eq[k]] = false;
         }
+        let dropped: Vec<usize> = (0..p.m).filter(|&i| free[i]).take(8).collect();
+        // 診断 `ENOMOTO_MIP_DEPDROP_DUMP=ファイル` (analysis/depdrop3_20261201): 判定した問題を書き出す (従属と出た行が本当に従属かを外で確かめる)
+        if let Some(f) = env_str!("ENOMOTO_MIP_DEPDROP_DUMP") {
+            let _ = p.write_mps(f);
+            let _ = std::fs::write(format!("{f}.rows"), format!("{:?}\n", (0..p.m).filter(|&i| free[i]).collect::<Vec<_>>()));
+        }
         let msg = format!(
-            "MIP: DEPEQ: equations {} (nonzeros {}), independent {}, freed in the LP {} ({:.3}s, work {})",
+            "MIP: DEPEQ: equations {} (nonzeros {}), independent {}, freed in the LP {} ({:.3}s, work {}), rows {:?}",
             eq.len(),
             eq_rows.iter().map(|r| r.0.len()).sum::<usize>(),
             keep.len(),
             eq.len() - keep.len(),
             t0.elapsed().as_secs_f64(),
-            work
+            work,
+            dropped
         );
         *g = Some((key, free, Some(msg)));
     }
