@@ -1512,7 +1512,8 @@ impl Data<'_> {
             let ratio = max_inconsistency_ratio();
             keep.retain(|&i| {
                 let arcs = &comps[i].1;
-                let ok = arcs.iter().map(|&a| self.arc_incons[a]).sum::<f64>() <= ratio * arcs.len() as f64;
+                // 容量なしの弧 ([`Self::find_uncapacitated_arcs`]) は食い違いを数えた後に足すので 0
+                let ok = arcs.iter().map(|&a| self.arc_incons.get(a).copied().unwrap_or(0.0)).sum::<f64>() <= ratio * arcs.len() as f64;
                 dropped += usize::from(!ok);
                 ok
             });
