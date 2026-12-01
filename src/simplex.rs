@@ -1738,31 +1738,8 @@ fn run_phase2_incremental(std: &StdForm, t: &mut Tableau, lu: &mut sparse_lu::Ft
 /// [`solve_std_form_decomposed`] が分割の価値を安く判定するのに使う。
 fn connected_components_of_std_form(std: &StdForm) -> Option<(Vec<Vec<usize>>, Vec<bool>)> {
     let n_orig = std.n_total - std.n_rows;
-    let mut parent: Vec<usize> = (0..n_orig).collect(); // union-find の親
+    let mut dsu = crate::graph::Dsu::new(n_orig); // union-find ([`crate::graph::Dsu`])
     let mut has_row = vec![false; n_orig];
-    /// union-find の根を経路圧縮つきで求める。再帰しない (根まで辿ってから、通った節を根につなぎ直す)。再帰版は
-    /// 親の鎖の長さだけスタックを使い、列あたりの非零の多い neos-3025225 (69,846 列) で鎖が数万段になり、Windows の
-    /// スレッドのスタック (1 MB) を溢れて異常終了していた (Linux でも `ulimit -s 1024` で再現)。
-    fn find(parent: &mut [usize], x: usize) -> usize {
-        let mut root = x;
-        while parent[root] != root {
-            root = parent[root];
-        }
-        let mut cur = x;
-        while parent[cur] != root {
-            let next = parent[cur];
-            parent[cur] = root;
-            cur = next;
-        }
-        root
-    }
-    /// `a` と `b` の成分を併合する。
-    fn union(parent: &mut [usize], a: usize, b: usize) {
-        let (ra, rb) = (find(parent, a), find(parent, b));
-        if ra != rb {
-            parent[ra] = rb;
-        }
-    }
 
     for i in 0..std.n_rows {
         let mut first: Option<usize> = None; // この行で最初に見た構造変数
@@ -1773,7 +1750,7 @@ fn connected_components_of_std_form(std: &StdForm) -> Option<(Vec<Vec<usize>>, V
             has_row[j] = true;
             match first {
                 None => first = Some(j),
-                Some(f) => union(&mut parent, f, j),
+                Some(f) => dsu.union(f, j),
             }
         }
         // 構造変数を含まない行 (スラックのみ) は、doubleton が残した実行不能の
@@ -1783,15 +1760,11 @@ fn connected_components_of_std_form(std: &StdForm) -> Option<(Vec<Vec<usize>>, V
         }
     }
 
-    let mut groups: std::collections::BTreeMap<usize, Vec<usize>> = std::collections::BTreeMap::new(); // 根 → 成分の変数一覧
-    for j in 0..n_orig {
-        let root = find(&mut parent, j);
-        groups.entry(root).or_default().push(j);
-    }
+    let groups = dsu.groups(|_| true);
     if groups.len() <= 1 {
         return None;
     }
-    Some((groups.into_values().collect(), has_row))
+    Some((groups, has_row))
 }
 
 /// [`connected_components_of_std_form`] の各成分ごとに独立した [`StdForm`] を作る
