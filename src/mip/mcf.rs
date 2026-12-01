@@ -59,7 +59,7 @@ fn feq(a: f64, b: f64) -> bool {
 
 /// 検出した網 (連結成分 1 つ)。行の番号は元の行 (LP の行 0..m) の番号。
 #[derive(Debug, Clone)]
-pub(super) struct McfNetwork {
+pub(crate) struct McfNetwork {
     pub nnodes: usize,
     pub ncom: usize,
     /// 向きのある網か (反対向きの弧が容量を共有するなら向きなし)
@@ -73,17 +73,93 @@ pub(super) struct McfNetwork {
     /// 流量の列の品種 (-1 なら流量の列でない)。品種の番号はこの網の中のもの
     col_com: Vec<i32>,
     pub nuncap: usize,
+    /// 試作 `ENOMOTO_MIP_MCF_REPAIR` ([`missing_node_rows`]): 補った節点の行 (元の行に無い、品種のほかの節点の行の和の符号反転)。
+    /// `node_rows` の行の番号に [`VIRT`] の印がついていれば、その下の番号がここの位置。中身は (元の行と係数の組, 左辺, 右辺)。
+    /// 集約では元の行に開いて足す (同じ行の重みはまとめる)
+    virt: std::sync::Arc<Vec<VirtRow>>,
 }
+
+/// 補った節点の行の印 ([`McfNetwork::virt`])
+const VIRT: usize = 1 << (usize::BITS - 1);
+
+/// 補った節点の行: (元の行と係数の組, 左辺, 右辺)
+type VirtRow = (Vec<(usize, f64)>, f64, f64);
 
 impl McfNetwork {
     pub fn narcs(&self) -> usize {
         self.arc_cap.len()
     }
 
+    /// 網が使う元の行の番号 (節点の行と容量の行。補った節点の行は中の元の行に開く。昇順・重複なし)。ほかの構造の検出との重なりを数える用
+    pub fn rows(&self) -> Vec<usize> {
+        let mut v: Vec<usize> = Vec::new();
+        for &(r, _, _) in self.node_rows.iter().flatten() {
+            if r & VIRT != 0 {
+                v.extend(self.virt[r & !VIRT].0.iter().map(|t| t.0));
+            } else {
+                v.push(r);
+            }
+        }
+        v.extend(self.arc_cap.iter().flatten().map(|t| t.0));
+        v.sort_unstable();
+        v.dedup();
+        v
+    }
+
+    /// 補った節点の行の数
+    pub fn nvirt(&self) -> usize {
+        self.node_rows.iter().flatten().filter(|t| t.0 & VIRT != 0).count()
+    }
+
+    /// 節点の行 r (補った行なら元の行の組) の (左辺, 右辺)
+    fn nrow_bounds(&self, r: usize, rlo: &[f64], rup: &[f64]) -> (f64, f64) {
+        if r & VIRT != 0 {
+            let v = &self.virt[r & !VIRT];
+            return (v.1, v.2);
+        }
+        (rlo[r], rup[r])
+    }
+
+    /// 節点の行 r の余裕 (`min(右辺 - 活動量, 活動量 - 左辺)`)
+    fn nrow_slack(&self, r: usize, act: &[f64], rlo: &[f64], rup: &[f64]) -> f64 {
+        if r & VIRT != 0 {
+            let v = &self.virt[r & !VIRT];
+            let a: f64 = v.0.iter().map(|&(i, c)| c * act[i]).sum();
+            return (v.2 - a).min(a - v.1);
+        }
+        row_slack(act, rlo, rup, r)
+    }
+
+    /// 節点の行 r を重み wt で `w` に足す (補った行は元の行に開く)
+    fn push_nrow(&self, r: usize, wt: f64, w: &mut Vec<(usize, f64)>) {
+        if r & VIRT != 0 {
+            for &(i, c) in &self.virt[r & !VIRT].0 {
+                w.push((i, wt * c));
+            }
+        } else {
+            w.push((r, wt));
+        }
+    }
+
+    /// 節点の行の元の行の番号がどれも `m` 未満か (補った行は中の元の行で見る)
+    fn rows_below(&self, m: usize) -> bool {
+        self.node_rows.iter().flatten().all(|&(r, _, _)| if r & VIRT != 0 { self.virt[r & !VIRT].0.iter().all(|&(i, _)| i < m) } else { r < m })
+    }
+
+    /// 網が使う行の番号 (節点の行と容量の行。試作 `ENOMOTO_MIP_ROWDOM` が消さない行を決めるのに使う)。補った節点の行は中の元の行に開く ([`Self::rows`])
+    pub fn rows_used(&self) -> impl Iterator<Item = usize> + '_ {
+        self.rows().into_iter()
+    }
+
     /// 行の番号を `f` で付け替える (試作 `ENOMOTO_MIP_DEPDROP=s`: 従属な等式を消した後の問題の番号へ。消した行は m 以降の番号)
     pub fn remap_rows(&mut self, f: &dyn Fn(usize) -> usize) {
         for (r, _, _) in self.node_rows.iter_mut().flatten() {
-            *r = f(*r);
+            if *r & VIRT == 0 {
+                *r = f(*r);
+            }
+        }
+        if !self.virt.is_empty() {
+            self.virt = std::sync::Arc::new(self.virt.iter().map(|(c, lo, up)| (c.iter().map(|&(r, a)| (f(r), a)).collect(), *lo, *up)).collect());
         }
         for (r, _) in self.arc_cap.iter_mut().flatten() {
             *r = f(*r);
@@ -91,15 +167,32 @@ impl McfNetwork {
     }
 }
 
-/// 試作 `ENOMOTO_MIP_DEPDROP=s` (analysis/nodewarm_20261129 の 14 節): 前処理の最後 (対称性の検出の後) に、従属な等式を消す前の問題で
+/// 試作 `ENOMOTO_MIP_DEPDROP=s` (analysis/nodewarm_20261129 の 14 節): 前処理の最後 (対称性の検出の前) に、従属な等式を消す前の問題で
 /// 探した網と、消した等式。網の行の番号は消した後の問題の番号で、消した等式 `aux[k]` は番号 m + k (LP の外)。cut-set の集約では
 /// その行の活動量を右辺 b に固定した定数として扱う (案イ `ENOMOTO_MIP_DEPDROP=c` と同じ)。
 /// 消した行は「同じ品種のほかの節点の行の和の符号反転」で作り直せるが、LU が選ぶ従属の組み合わせが品種の中で閉じるとは限らない
 /// (品種をまたぐ等式の一次結合で従属になる行もありうる) ので、作り直さず行そのものを持つ
 #[derive(Debug)]
-pub(super) struct McfPre {
+pub(crate) struct McfPre {
     pub nets: Vec<McfNetwork>,
     pub aux: std::sync::Arc<Vec<(Vec<(usize, f64)>, f64)>>,
+    /// 作ったときの問題の行の数 (網の行の番号で base_m 以上は消した等式 aux[r - base_m])。後で行を後ろに足した問題
+    /// (対称性の行など) で使うときは、[`Self::nets_for`] で今の行の数の後ろへ付け替える
+    pub base_m: usize,
+}
+
+impl McfPre {
+    /// 行の数 m の問題で使う網 (消した等式の番号を m 以降に付け替える)
+    pub fn nets_for(&self, m: usize) -> Vec<McfNetwork> {
+        let mut nets = self.nets.clone();
+        if m != self.base_m {
+            let b = self.base_m;
+            for g in nets.iter_mut() {
+                g.remap_rows(&|r| if r >= b { m + (r - b) } else { r });
+            }
+        }
+        nets
+    }
 }
 
 /// 検出の途中の状態 (SCIP の `MCFDATA`)
@@ -142,10 +235,74 @@ pub(super) struct McfStats {
     pub inconsistencies: f64,
     pub directed: bool,
     pub fail: &'static str,
+    /// 試作 `ENOMOTO_MIP_MCF_REPAIR`: 補った節点の行の数 (補って検出が通ったときだけ) と、元の検出の失敗の理由
+    pub repaired: usize,
+    pub base_fail: &'static str,
 }
 
-/// `p` から MCF の網を探す (見つからなければ空)。
+/// 試作 `ENOMOTO_MIP_MCF_REPAIR` (既定では使わない、analysis/mcfrepair_20261130): 網の検出が失敗したとき (`=1`)、品種ごとに欠けた節点の行
+/// ([`missing_node_rows`]) を補った問題で探し直す。補った行は元の行の一次結合なので実行可能集合は変わらず、網の中では元の行の組として
+/// 持つ ([`McfNetwork::virt`])。容量の行に補った行が選ばれた網は使わない (元の失敗のまま)
+/// 値 `a` なら、元の検出が通ったときも補った問題で探し、網の節点の行の数 (Σ 節点 × 品種) が増えればそちらを使う
+fn mcf_repair_mode() -> Option<&'static str> {
+    static M: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    M.get_or_init(|| env_str!("ENOMOTO_MIP_MCF_REPAIR").filter(|v| *v != "0").map(|v| v.to_string())).as_deref()
+}
+
+/// `p` から MCF の網を探す (見つからなければ空)。`ENOMOTO_MIP_MCF_REPAIR` なら、失敗したとき欠けた節点の行を補って探し直す
 pub(super) fn extract(p: &MipProblem) -> (Vec<McfNetwork>, McfStats) {
+    let (nets, st) = extract_base(p);
+    let Some(mode) = mcf_repair_mode() else { return (nets, st) };
+    if !nets.is_empty() && mode != "a" {
+        return (nets, st);
+    }
+    let size = |g: &[McfNetwork]| g.iter().map(|x| x.nnodes * x.ncom).sum::<usize>();
+    match extract_repaired(p) {
+        Some((nets2, mut st2)) if size(&nets2) > size(&nets) => {
+            st2.base_fail = if st.fail.is_empty() { "(ok)" } else { st.fail };
+            (nets2, st2)
+        }
+        _ => (nets, st),
+    }
+}
+
+/// 欠けた節点の行を補った問題で網を探す。補う行がない・網が見つからない・容量の行に補った行が入ったときは None
+fn extract_repaired(p: &MipProblem) -> Option<(Vec<McfNetwork>, McfStats)> {
+    let (_, rows, _) = missing_node_rows(p)?;
+    if rows.is_empty() {
+        return None;
+    }
+    let m = p.m;
+    let aug = MipProblem::from_rows(
+        p.col_lo.clone(),
+        p.col_up.clone(),
+        p.cost.clone(),
+        p.offset,
+        p.sense_sign,
+        p.is_int.clone(),
+        p.rows.iter().cloned().chain(rows.iter().map(|r| r.0.clone())).collect(),
+        p.row_lo.iter().copied().chain(rows.iter().map(|r| r.1)).collect(),
+        p.row_up.iter().copied().chain(rows.iter().map(|r| r.2)).collect(),
+    );
+    let (mut nets, mut st) = extract_base(&aug);
+    if nets.is_empty() || nets.iter().any(|g| g.arc_cap.iter().flatten().any(|&(r, _)| r >= m)) {
+        return None;
+    }
+    let virt: std::sync::Arc<Vec<VirtRow>> = std::sync::Arc::new(rows.into_iter().map(|(_, lo, up, comb)| (comb, lo, up)).collect());
+    for g in nets.iter_mut() {
+        for (r, _, _) in g.node_rows.iter_mut().flatten() {
+            if *r >= m {
+                *r = VIRT | (*r - m);
+            }
+        }
+        g.virt = virt.clone();
+    }
+    st.repaired = nets.iter().map(|g| g.nvirt()).sum();
+    Some((nets, st))
+}
+
+/// `p` から MCF の網を探す (補わない元の検出)
+pub(super) fn extract_base(p: &MipProblem) -> (Vec<McfNetwork>, McfStats) {
     let mut st = McfStats::default();
     let (n, m) = (p.n, p.m);
     if n == 0 || m == 0 {
@@ -225,6 +382,128 @@ pub(super) fn extract(p: &MipProblem) -> (Vec<McfNetwork>, McfStats) {
         st.fail = "no component";
     }
     (nets, st)
+}
+
+/// 網の大きさの短い書き方 (診断用)
+fn nets_desc(nets: &[McfNetwork]) -> String {
+    nets.iter().map(|g| format!("{}n/{}a/{}k{}", g.nnodes, g.narcs(), g.ncom, if g.directed { "" } else { "/u" })).collect::<Vec<_>>().join(" ")
+}
+
+/// 品種ごとの「欠けた節点の行」の候補: 品種 k の流量保存の行を `out - in` の向き (係数 ±1) にそろえて足し、符号を反転した行。
+/// 品種の全節点の行がそろっていれば、流量の列は 2 回 (+1 と −1) 現れて消え、行は空になる。1 回しか現れない列 (端が欠けた弧) が
+/// 残れば、その行は欠けた節点 (複数欠けていればそれらを 1 つに縮めた節点) の流量保存の行になる。元の行の一次結合なので、
+/// 足しても実行可能集合は変わらない。左右の値は区間の足し算。戻り値: (品種の数, 欠けた行を作った品種の行 (係数, 左辺, 右辺, 元の行と係数の組) の並び,
+/// 1 回しか現れない流量の列の数)
+#[allow(clippy::type_complexity)]
+fn missing_node_rows(p: &MipProblem) -> Option<(usize, Vec<(Vec<(usize, f64)>, f64, f64, Vec<(usize, f64)>)>, usize)> {
+    let (n, m) = (p.n, p.m);
+    if n == 0 || m == 0 || !(0.01..=100.0).contains(&(n as f64 / m as f64)) {
+        return None;
+    }
+    let mut d = Data {
+        p,
+        flowrowsigns: vec![0; m],
+        flowrowscalars: vec![0.0; m],
+        flowrowscores: vec![0.0; m],
+        flowcands: Vec::new(),
+        capacityrowsigns: vec![0; m],
+        capacityrowscores: vec![0.0; m],
+        capacitycands: Vec::new(),
+        plusflow: vec![false; n],
+        minusflow: vec![false; n],
+        ncom: 0,
+        nempty: 0,
+        comsigns: Vec::new(),
+        colcom: vec![-1; n],
+        rowcom: vec![-1; m],
+        colarc: vec![-1; n],
+        rownode: vec![-1; m],
+        newcols: Vec::new(),
+        nnodes: 0,
+        caprows: Vec::new(),
+        arc_src: Vec::new(),
+        arc_tgt: Vec::new(),
+        directed: true,
+    };
+    d.extract_flow_rows();
+    if d.flowcands.is_empty() {
+        return None;
+    }
+    let (ok, _) = d.extract_flow();
+    if !ok {
+        return None;
+    }
+    let ncom = d.ncom;
+    let mut acc: Vec<HashMap<usize, f64>> = vec![HashMap::new(); ncom];
+    let mut lo = vec![0.0f64; ncom];
+    let mut up = vec![0.0f64; ncom];
+    let mut comb: Vec<Vec<(usize, f64)>> = vec![Vec::new(); ncom];
+    for r in 0..m {
+        let k = d.rowcom[r];
+        if k < 0 {
+            continue;
+        }
+        let k = k as usize;
+        let w = d.rowscale(r, false) * d.flowrowscalars[r];
+        comb[k].push((r, -w));
+        for &(c, a) in &p.rows[r] {
+            *acc[k].entry(c).or_insert(0.0) += w * a;
+        }
+        let (l, u) = if w > 0.0 { (w * p.row_lo[r], w * p.row_up[r]) } else { (w * p.row_up[r], w * p.row_lo[r]) };
+        lo[k] += l;
+        up[k] += u;
+    }
+    let mut out = Vec::new();
+    let mut nsingle = 0usize;
+    for k in 0..ncom {
+        let mut row: Vec<(usize, f64)> = acc[k].iter().filter(|&(_, &v)| v.abs() > 1e-9).map(|(&c, &v)| (c, -v)).collect();
+        if row.is_empty() {
+            continue;
+        }
+        row.sort_by_key(|t| t.0);
+        nsingle += row.iter().filter(|&&(c, _)| d.colcom[c] == k as i32).count();
+        out.push((row, -up[k], -lo[k], std::mem::take(&mut comb[k])));
+    }
+    Some((ncom - d.nempty, out, nsingle))
+}
+
+/// 診断 `ENOMOTO_MIP_MCF_REPAIR_DIAG` (analysis/mcfrepair_20261130 の段階 1、動きは変えない): `p` で網を探した結果と、品種ごとに欠けた節点の行
+/// ([`missing_node_rows`]) を足した問題で探し直した結果を 1 行で返す
+pub(super) fn repair_diag(p: &MipProblem) -> String {
+    let t0 = std::time::Instant::now();
+    let (nets, st) = extract_base(p);
+    let t_base = t0.elapsed().as_secs_f64();
+    let base = format!(
+        "base fail '{}' coms {} arcs {} nodes {} incons {:.2} nets [{}]",
+        st.fail,
+        st.commodities,
+        st.arcs,
+        st.nodes,
+        st.inconsistencies,
+        nets_desc(&nets)
+    );
+    let Some((ncom, rows, nsingle)) = missing_node_rows(p) else {
+        return format!("{base} | repair n/a | {:.3}s", t0.elapsed().as_secs_f64());
+    };
+    let nadd = rows.len();
+    let t1 = std::time::Instant::now();
+    let rep = if rows.is_empty() {
+        "repair none".to_string()
+    } else {
+        match extract_repaired(p) {
+            Some((nets2, st2)) => format!(
+                "repaired ok coms {} arcs {} nodes {} incons {:.2} virt {} nets [{}]",
+                st2.commodities,
+                st2.arcs,
+                st2.nodes,
+                st2.inconsistencies,
+                st2.repaired,
+                nets_desc(&nets2)
+            ),
+            None => "repaired fail".to_string(),
+        }
+    };
+    format!("{base} | coms {ncom} with_missing {nadd} single_cols {nsingle} | {rep} | base {t_base:.3}s repair {:.3}s", t1.elapsed().as_secs_f64())
 }
 
 impl Data<'_> {
@@ -1252,7 +1531,7 @@ impl Data<'_> {
                 arc_src.push(if self.arc_src[a] >= 0 { vid[self.arc_src[a] as usize] } else { -1 });
                 arc_tgt.push(if self.arc_tgt[a] >= 0 { vid[self.arc_tgt[a] as usize] } else { -1 });
             }
-            let net = McfNetwork { nnodes: nodes.len(), ncom, directed: self.directed, node_rows, arc_cap, arc_src, arc_tgt, col_com, nuncap };
+            let net = McfNetwork { nnodes: nodes.len(), ncom, directed: self.directed, node_rows, arc_cap, arc_src, arc_tgt, col_com, nuncap, virt: std::sync::Arc::new(Vec::new()) };
             if net.narcs() as f64 / net.nnodes as f64 <= MAXARCNODERATIO {
                 nets.push(net);
             }
@@ -1281,8 +1560,8 @@ fn row_slack(act: &[f64], rlo: &[f64], rup: &[f64], r: usize) -> f64 {
 }
 
 /// 節点の側の値 (`out - in <= -d` の形の右辺) を、行の倍率の符号で選んだ側から読む
-fn node_rhs(rlo: &[f64], rup: &[f64], r: usize, sc: f64, inv: bool) -> f64 {
-    let side = if sc > 0.0 { rup[r] } else { rlo[r] };
+fn node_rhs(lo: f64, up: f64, sc: f64, inv: bool) -> f64 {
+    let side = if sc > 0.0 { up } else { lo };
     let v = if inv { -side } else { side };
     v * sc
 }
@@ -1315,7 +1594,8 @@ impl McfNetwork {
             .map(|v| {
                 (0..self.ncom).any(|k| {
                     self.node_rows[v * self.ncom + k].is_some_and(|(r, sc, _)| {
-                        let side = if sc > 0.0 { rup[r] } else { rlo[r] };
+                        let (lo, up) = self.nrow_bounds(r, rlo, rup);
+                        let side = if sc > 0.0 { up } else { lo };
                         side.abs() > 1e-9
                     })
                 })
@@ -1424,7 +1704,8 @@ impl McfNetwork {
             }
             for k in 0..ncom {
                 if let Some((r, sc, inv)) = self.node_rows[v * ncom + k] {
-                    ccd[k] += node_rhs(rlo, rup, r, sc, inv);
+                    let (lo, up) = self.nrow_bounds(r, rlo, rup);
+                    ccd[k] += node_rhs(lo, up, sc, inv);
                 }
             }
         }
@@ -1488,15 +1769,31 @@ impl McfNetwork {
                 }
                 let Some((r, sc, inv)) = self.node_rows[v * ncom + k] else { continue };
                 // 余裕のある行は使わない
-                if row_slack(act, rlo, rup, r) > FEASTOL {
+                if self.nrow_slack(r, act, rlo, rup) > FEASTOL {
                     continue;
                 }
                 let wt = comdem[k] * sc * if inv { -1.0 } else { 1.0 };
-                w.push((r, wt));
+                self.push_nrow(r, wt, w);
             }
         }
         if w.len() == ncap {
             return false;
+        }
+        // 補った行を開くと同じ元の行が何度も入りうるので、重みをまとめる (0 になったものは落とす)
+        if !self.virt.is_empty() {
+            w.sort_by_key(|t| t.0);
+            let mut out: Vec<(usize, f64)> = Vec::with_capacity(w.len());
+            for &(i, x) in w.iter() {
+                match out.last_mut() {
+                    Some(l) if l.0 == i => l.1 += x,
+                    _ => out.push((i, x)),
+                }
+            }
+            out.retain(|t| t.1.abs() > 1e-12);
+            *w = out;
+            if w.is_empty() {
+                return false;
+            }
         }
         let (mut wmax, mut wmin) = (0.0f64, f64::INFINITY);
         for &(_, x) in w.iter() {
@@ -1515,7 +1812,7 @@ pub(super) fn aggregations(nets: &[McfNetwork], lp_rows: &[Vec<(usize, f64)>], a
     let mut w: Vec<(usize, f64)> = Vec::new();
     for net in nets {
         // 行の番号が LP の外なら (行の削除などで) 使わない
-        if net.node_rows.iter().flatten().any(|&(r, _, _)| r >= lp_rows.len()) {
+        if !net.rows_below(lp_rows.len()) {
             continue;
         }
         let invs: &[bool] = if net.directed { &[false, true] } else { &[false] };
@@ -1635,5 +1932,43 @@ mod tests {
         assert!(!aggs.is_empty());
         // 需要の終点を S にした集約は、5 に入る弧の容量の行を含む
         assert!(aggs.iter().any(|w| w.iter().filter(|&&(r, _)| r >= 3 * nv).count() >= 2));
+    }
+
+    /// 品種 k の節点 3 + k の流量保存の行を消すと元の検出は失敗し、欠けた節点の行を補うと同じ大きさの網が見つかる
+    /// (`ENOMOTO_MIP_MCF_REPAIR`)。集約の重みは元の行だけを指し、同じ行は 1 回だけ
+    #[test]
+    fn repairs_missing_node_rows() {
+        let (p, nv, na) = network_design();
+        let drop: Vec<usize> = (0..3).map(|k| k * nv + 3 + k).collect();
+        let keep: Vec<usize> = (0..p.m).filter(|i| !drop.contains(i)).collect();
+        let q = MipProblem::from_rows(
+            p.col_lo.clone(),
+            p.col_up.clone(),
+            p.cost.clone(),
+            0.0,
+            1.0,
+            p.is_int.clone(),
+            keep.iter().map(|&i| p.rows[i].clone()).collect(),
+            keep.iter().map(|&i| p.row_lo[i]).collect(),
+            keep.iter().map(|&i| p.row_up[i]).collect(),
+        );
+        let (nets, st) = extract_base(&q);
+        assert!(nets.is_empty(), "{st:?}");
+        let (nets, st) = extract_repaired(&q).expect("repaired");
+        assert_eq!(nets.len(), 1, "{st:?}");
+        let g = &nets[0];
+        assert_eq!((g.nnodes, g.ncom, g.narcs()), (nv, 3, na));
+        assert_eq!(g.nvirt(), 3);
+        assert_eq!(st.repaired, 3);
+        let act = vec![0.0; q.m];
+        let aggs = aggregations(&nets, &q.rows, &act, &q.row_lo, &q.row_up, &vec![0.0; q.m], 5, 1000, true);
+        assert!(!aggs.is_empty());
+        for w in &aggs {
+            assert!(w.iter().all(|&(r, _)| r < q.m));
+            let mut rs: Vec<usize> = w.iter().map(|t| t.0).collect();
+            rs.sort_unstable();
+            rs.dedup();
+            assert_eq!(rs.len(), w.len());
+        }
     }
 }
