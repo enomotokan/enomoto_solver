@@ -3231,6 +3231,15 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
             // 試作 `ENOMOTO_MIP_DEPDROP=sb` (比べ用): 従属な等式を対称性の検出の前に消す ([`solver::depdrop_struct`])
             let dds = solver::depdrop_struct_mode().filter(|_| !early_sol && !params.submip);
             let prob = if dds.is_some_and(|m| m.contains('b')) { solver::depdrop_struct(prob, &params) } else { prob };
+            // 前処理の最後に作り、全スレッドで共有する構造 ([`problem::PreStruct`]、[`build_prestruct`])。ROWCLEAN の後・対称性の検出の前に、
+            // 対称性の行を足す前の行から作る ([`add_symmetry_rows`] は引き継ぐ)。サブ MIP は通らない
+            let prob = if !early_sol && !params.submip { build_prestruct(prob, &params) } else { prob };
+            // 試作 `ENOMOTO_MIP_ROWDOM` (既定オフ、analysis/rowdom_20261201): 構造の検出の後・対称性の検出の前に、ほかの行の側と列の境界から出る
+            // 不等式の側を外す ([`rowdom`])。サブ MIP では使わない
+            let prob = match rowdom_mode() {
+                Some(m) if !early_sol && !params.submip => rowdom(prob, m, params.verbose),
+                _ => prob,
+            };
             let prob = if !early_sol && (!params.submip || subb::sub_tables()) && params.restarts == 0 && env_str!("ENOMOTO_MIP_NO_SYMMETRY").is_none() && !sym_late {
                 add_symmetry_rows(prob, params.verbose, &mut postsolve, false)
             } else if sym_restart {
@@ -4032,6 +4041,69 @@ fn ho6_symrestart_due() -> bool {
     none(SYM_OF_GENS.with(|t| t.borrow().as_ref().map(|g| g.len()))) && none(SYM_LEX_GENS.with(|t| t.borrow().as_ref().map(|g| g.len()))) && none(ORBITOPES.with(|t| t.borrow().as_ref().map(|o| o.len())))
 }
 
+/// 試作 `ENOMOTO_MIP_ROWDOM` (既定オフ、analysis/rowdom_20261201): 支配される不等式の側を外す。`c` は数えるだけ (問題を変えない)、
+/// それ以外 (`1`) は外す
+fn rowdom_mode() -> Option<&'static str> {
+    env_str!("ENOMOTO_MIP_ROWDOM").filter(|v| *v != "0" && *v != "off")
+}
+
+/// 試作 `ENOMOTO_MIP_ROWDOM`: ほかの行の側と列の境界から出る不等式の側 ([`crate::presolve::rowdominance::find_dominated_sides`]) を外す。
+/// 範囲つきの行は外れた側を無限にし、両側とも無くなった行は消す ([`solver::drop_rows`])。等式の行と、MCF の網 ([`MipProblem::mcf_pre`]) が
+/// 使う行は外さない。`mode == "c"` なら数を出すだけで問題は変えない
+fn rowdom(p: MipProblem, mode: &str, _verbose: bool) -> MipProblem {
+    let t0 = std::time::Instant::now();
+    let mut protect = vec![false; p.m];
+    if let Some(pre) = &p.mcf_pre {
+        for g in &pre.nets {
+            for r in g.rows_used() {
+                if r < p.m {
+                    protect[r] = true;
+                }
+            }
+        }
+    }
+    let (sides, npairs) = crate::presolve::rowdominance::find_dominated_sides(p.n, &p.rows, &p.row_lo, &p.row_up, &p.col_lo, &p.col_up, &protect);
+    let mut lo_off = vec![false; p.m];
+    let mut up_off = vec![false; p.m];
+    for &(i, up) in &sides {
+        if up { up_off[i] = true } else { lo_off[i] = true }
+    }
+    let drop: Vec<bool> = (0..p.m).map(|i| (up_off[i] || !p.row_up[i].is_finite()) && (lo_off[i] || !p.row_lo[i].is_finite()) && (up_off[i] || lo_off[i])).collect();
+    let ndrop = drop.iter().filter(|&&d| d).count();
+    let nhalf = sides.len() - (0..p.m).filter(|&i| drop[i]).map(|i| up_off[i] as usize + lo_off[i] as usize).sum::<usize>();
+    // 段階 1 の数え (既定オフの試作なので verbose に依らず出す)
+    eprintln!("MIP: ROWDOM: {} dominated sides of {} rows ({} rows dropped, {} ranged rows lose one side), {} pairs compared ({:.3}s{})", sides.len(), p.m, ndrop, nhalf, npairs, t0.elapsed().as_secs_f64(), if mode == "c" { ", count only" } else { "" });
+    if mode == "c" || sides.is_empty() {
+        return p;
+    }
+    let mut p = p;
+    for i in 0..p.m {
+        if !drop[i] {
+            if up_off[i] {
+                p.row_up[i] = f64::INFINITY;
+            }
+            if lo_off[i] {
+                p.row_lo[i] = f64::NEG_INFINITY;
+            }
+        }
+    }
+    solver::drop_rows(p, &drop)
+}
+
+/// 前処理の最後 (ROWCLEAN の後・対称性の検出の前) に [`problem::PreStruct`] の欄を 1 つずつ埋め、[`MipProblem::pre`] に置く。何も埋めなければ `p` をそのまま返す。
+/// - `vb`: 変数上下限 ([`cuts::VarBounds::from_rows`])。分離 ([`solver::Solver::separate`]) とヒューリスティクス (vbounds) が、
+///   スレッドごと・呼ぶごとに作っていたのを 1 回にする。結果は変わらない (同じ p の行から作る)。`ENOMOTO_MIP_PRE_VB=0` で作らない
+fn build_prestruct(mut p: MipProblem, _params: &MipParams) -> MipProblem {
+    let mut s = problem::PreStruct::default();
+    if env_def!("ENOMOTO_MIP_PRE_VB", "1").is_some() {
+        s.vb = Some(std::sync::Arc::new(cuts::VarBounds::from_rows(p.n, &p.is_int, &p.rows, &p.row_lo, &p.row_up)));
+    }
+    if s.vb.is_some() {
+        p.pre = Some(std::sync::Arc::new(s));
+    }
+    p
+}
+
 fn sym_of_reverify(p: &MipProblem, verbose: bool) {
     symdyn::reverify(p, verbose);
     let Some(gens) = SYM_OF_GENS.with(|t| t.borrow().clone()) else { return };
@@ -4209,7 +4281,7 @@ pub(crate) fn sym_twin_orbitope() -> bool {
 /// `z = x_kept + x_var`)。併合した列は境界 [0, 0]・費用 0 にして全ての行から除く。併合した列を含むプロービングの含意は捨てる。
 /// [`solver::START_SOL`]・[`solver::DEBUG_SOL`] があれば同じ写しで移す。
 fn merge_twin_classes(prob: MipProblem, classes: &[Vec<usize>], postsolve: &mut Vec<crate::presolve::PostsolveStep>) -> MipProblem {
-    let MipProblem { mut col_lo, mut col_up, mut cost, offset, sense_sign, is_int, rows, row_lo, row_up, conflict_edges, implied_bounds, .. } = prob;
+    let MipProblem { mut col_lo, mut col_up, mut cost, offset, sense_sign, is_int, rows, row_lo, row_up, conflict_edges, implied_bounds, pre, .. } = prob;
     let mut removed = vec![false; col_lo.len()];
     let mut touched = vec![false; col_lo.len()];
     let mut moves: Vec<(usize, usize)> = Vec::new();
@@ -4280,6 +4352,15 @@ fn merge_twin_classes(prob: MipProblem, classes: &[Vec<usize>], postsolve: &mut 
     let mut q = MipProblem::from_rows(col_lo, col_up, cost, offset, sense_sign, is_int, rows, row_lo, row_up);
     q.conflict_edges = conflict_edges.into_iter().filter(|&(a, b)| !drop[(a / 2) as usize] && !drop[(b / 2) as usize]).collect();
     q.implied_bounds = implied_bounds.into_iter().filter(|&(j, _, k, _, _)| !drop[j as usize] && !drop[k as usize]).collect();
+    // 前処理の最後の構造 ([`MipProblem::pre`]): 併合で消した列の項を行から除いたので、変数上下限は併合の後の行から作り直す
+    // (前に作ったものも妥当だが、作り直さないと、構造を共有する前 (分離がその場で作っていた) と結果が変わる)。ほかの欄はそのまま引き継ぐ
+    q.pre = pre.map(|s| {
+        let mut s = (*s).clone();
+        if s.vb.is_some() {
+            s.vb = Some(std::sync::Arc::new(cuts::VarBounds::from_rows(q.n, &q.is_int, &q.rows, &q.row_lo, &q.row_up)));
+        }
+        std::sync::Arc::new(s)
+    });
     let shift = |x: &mut Vec<f64>| {
         if x.len() == removed.len() {
             for &(var, kept) in &moves {
@@ -4898,7 +4979,7 @@ fn add_symmetry_rows(prob: MipProblem, verbose: bool, postsolve: &mut Vec<crate:
     if pairs.is_empty() || env_str!("ENOMOTO_MIP_SYM_DETECT_ONLY").is_some() {
         return prob;
     }
-    let MipProblem { col_lo, col_up, cost, offset, sense_sign, is_int, mut rows, mut row_lo, mut row_up, conflict_edges, implied_bounds, .. } = prob;
+    let MipProblem { col_lo, col_up, cost, offset, sense_sign, is_int, mut rows, mut row_lo, mut row_up, conflict_edges, implied_bounds, pre, .. } = prob;
     for (i, k) in pairs {
         rows.push(vec![(i.min(k), if i < k { 1.0 } else { -1.0 }), (i.max(k), if i < k { -1.0 } else { 1.0 })]);
         row_lo.push(0.0);
@@ -4908,6 +4989,8 @@ fn add_symmetry_rows(prob: MipProblem, verbose: bool, postsolve: &mut Vec<crate:
     let mut q = MipProblem::from_rows(col_lo, col_up, cost, offset, sense_sign, is_int, rows, row_lo, row_up);
     q.conflict_edges = conflict_edges;
     q.implied_bounds = implied_bounds;
+    // 前処理の最後の構造 ([`MipProblem::pre`]) も引き継ぐ (行は後ろに足すだけで、元の行の番号は変わらない。変数上下限は列だけで書かれる)
+    q.pre = pre;
     q
 }
 
