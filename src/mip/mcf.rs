@@ -32,9 +32,9 @@ const UNDIRECTED: u8 = 64;
 /// 流量保存の候補にする行の長さの上限 (列の数に対する割合)
 const MAXFLOWCANDDENSITY: f64 = 0.1;
 /// 品種に残す節点の数の下限と、最大の品種に対する割合の下限
-const MINNODES: usize = 3;
+pub(super) const MINNODES: usize = 3;
 const MINCOMNODESFRACTION: f64 = 0.5;
-const MINARCS: usize = 3;
+pub(super) const MINARCS: usize = 3;
 /// 流量の列 / 流量の行の上限 (平均の次数)
 const MAXFLOWVARFLOWROWRATIO: f64 = 100.0;
 const MAXARCNODERATIO: f64 = 100.0;
@@ -77,6 +77,9 @@ pub(crate) struct McfNetwork {
     /// `node_rows` の行の番号に [`VIRT`] の印がついていれば、その下の番号がここの位置。中身は (元の行と係数の組, 左辺, 右辺)。
     /// 集約では元の行に開いて足す (同じ行の重みはまとめる)
     virt: std::sync::Arc<Vec<VirtRow>>,
+    /// 試作 `ENOMOTO_MIP_HIDNET` の `a` で隠れた網から作った網 ([`super::hidnet::networks`])。弧ごとに列 1 本なので、同じ容量の行を
+    /// 複数の弧が持ちうる (集約では 1 回だけ足す)
+    hidden: bool,
 }
 
 /// 補った節点の行の印 ([`McfNetwork::virt`])
@@ -88,6 +91,18 @@ type VirtRow = (Vec<(usize, f64)>, f64, f64);
 impl McfNetwork {
     pub fn narcs(&self) -> usize {
         self.arc_cap.len()
+    }
+
+    /// 試作 `ENOMOTO_MIP_HIDNET` の `a`: 隠れた網の成分から作る ([`super::hidnet::networks`])。1 品種・向きあり。
+    /// 弧と節点が今の検出の下限 (MINARCS・MINNODES) に満たないか、弧 / 節点が MAXARCNODERATIO を超えれば None
+    pub(super) fn from_hidden(node_rows: Vec<Option<(usize, f64, bool)>>, arc_cap: Vec<Option<(usize, f64)>>, arc_src: Vec<i32>, arc_tgt: Vec<i32>, col_com: Vec<i32>) -> Option<Self> {
+        let nnodes = node_rows.len();
+        let narcs = arc_cap.len();
+        if nnodes < MINNODES || narcs < MINARCS || narcs as f64 / nnodes as f64 > MAXARCNODERATIO {
+            return None;
+        }
+        let nuncap = arc_cap.iter().filter(|c| c.is_none()).count();
+        Some(McfNetwork { nnodes, ncom: 1, directed: true, node_rows, arc_cap, arc_src, arc_tgt, col_com, nuncap, virt: std::sync::Arc::new(Vec::new()), hidden: true })
     }
 
     /// 節点の流量保存の行の番号 (診断 `ENOMOTO_MIP_HIDNET_COUNT` の重なりの数え用)
@@ -226,6 +241,8 @@ struct Data<'a> {
     arc_src: Vec<i32>,
     arc_tgt: Vec<i32>,
     directed: bool,
+    /// 試作 `ENOMOTO_MIP_HIDNET` の `c`: 弧ごとの始点・終点の食い違い (成分ごとの判定用)
+    arc_incons: Vec<f64>,
 }
 
 /// 検出の結果の数 (ログ用)
@@ -243,6 +260,11 @@ pub(super) struct McfStats {
     /// 試作 `ENOMOTO_MIP_MCF_REPAIR`: 補った節点の行の数 (補って検出が通ったときだけ) と、元の検出の失敗の理由
     pub repaired: usize,
     pub base_fail: &'static str,
+    /// 試作 `ENOMOTO_MIP_HIDNET` の `a`: 足した隠れた網の数と節点の数の合計
+    pub hidden: usize,
+    pub hidden_nodes: usize,
+    /// 試作 `ENOMOTO_MIP_HIDNET` の `c`: 食い違いで捨てた成分の数
+    pub incons_dropped: usize,
 }
 
 /// 試作 `ENOMOTO_MIP_MCF_REPAIR` (既定では使わない、analysis/mcfrepair_20261130): 網の検出が失敗したとき (`=1`)、品種ごとに欠けた節点の行
@@ -251,11 +273,41 @@ pub(super) struct McfStats {
 /// 値 `a` なら、元の検出が通ったときも補った問題で探し、網の節点の行の数 (Σ 節点 × 品種) が増えればそちらを使う
 fn mcf_repair_mode() -> Option<&'static str> {
     static M: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
-    M.get_or_init(|| env_str!("ENOMOTO_MIP_MCF_REPAIR").filter(|v| *v != "0").map(|v| v.to_string())).as_deref()
+    // 既定は `a` (2026-12-01、利用者の判断)。`0`・`off` で補わない前の形に戻る
+    M.get_or_init(|| match env_str!("ENOMOTO_MIP_MCF_REPAIR") {
+        Some(v) if v == "0" || v == "off" => None,
+        Some(v) => Some(v.to_string()),
+        None => Some("a".to_string()),
+    })
+    .as_deref()
 }
 
-/// `p` から MCF の網を探す (見つからなければ空)。`ENOMOTO_MIP_MCF_REPAIR` なら、失敗したとき欠けた節点の行を補って探し直す
+/// 試作 `ENOMOTO_MIP_HIDNET` (既定では使わない、analysis/hidnet_20261201 の段階 2)。値の文字で選ぶ:
+/// - `a`: 網の検出 (補いを含む) の後で、今の網の行と重ならない隠れた網の成分 (接続行列の形、[`super::hidnet::networks`]) を網として足す
+/// - `c`: 弧の始点・終点の食い違いを全体でなく連結成分ごとに判定し、上限 (`ENOMOTO_T_MIP_MCF_MAX_INCONS` × 成分の弧の数) 以下の成分だけ残す
+///   (今は全体の食い違いが上限を超えると網をまとめて捨てる: 段階 1 で 234 問のうち 139 問の失敗の理由)
+fn hidnet_mode() -> Option<&'static str> {
+    static M: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    M.get_or_init(|| env_str!("ENOMOTO_MIP_HIDNET").filter(|v| *v != "0").map(|v| v.to_string())).as_deref()
+}
+
+/// `p` から MCF の網を探す (見つからなければ空)。`ENOMOTO_MIP_MCF_REPAIR` (既定 `a`) なら、欠けた節点の行を補って探し直す
+/// (`=1` は失敗したときだけ、`=a` は通ったときも網が大きくなればそちらを使う。`=0`・`off` で補わない)。
+/// `ENOMOTO_MIP_HIDNET` の `a` なら、隠れた網の成分を足す ([`hidnet_mode`])
 pub(super) fn extract(p: &MipProblem) -> (Vec<McfNetwork>, McfStats) {
+    let (mut nets, mut st) = extract_repair(p);
+    if hidnet_mode().is_some_and(|v| v.contains('a')) {
+        let used: std::collections::HashSet<usize> = nets.iter().flat_map(|g| g.rows()).collect();
+        let hid = super::hidnet::networks(p, &used);
+        st.hidden = hid.len();
+        st.hidden_nodes = hid.iter().map(|g| g.nnodes).sum();
+        nets.extend(hid);
+    }
+    (nets, st)
+}
+
+/// 網の検出と、`ENOMOTO_MIP_MCF_REPAIR` の補い
+fn extract_repair(p: &MipProblem) -> (Vec<McfNetwork>, McfStats) {
     let (nets, st) = extract_base(p);
     let Some(mode) = mcf_repair_mode() else { return (nets, st) };
     if !nets.is_empty() && mode != "a" {
@@ -343,6 +395,7 @@ pub(super) fn extract_base(p: &MipProblem) -> (Vec<McfNetwork>, McfStats) {
         arc_src: Vec::new(),
         arc_tgt: Vec::new(),
         directed: true,
+        arc_incons: Vec::new(),
     };
     d.extract_flow_rows();
     st.flowcands = d.flowcands.len();
@@ -382,7 +435,8 @@ pub(super) fn extract_base(p: &MipProblem) -> (Vec<McfNetwork>, McfStats) {
         return (Vec::new(), st);
     }
     d.find_uncapacitated_arcs();
-    let nets = d.components();
+    let (nets, dropped) = d.components();
+    st.incons_dropped = dropped;
     if nets.is_empty() {
         st.fail = "no component";
     }
@@ -429,6 +483,7 @@ fn missing_node_rows(p: &MipProblem) -> Option<(usize, Vec<(Vec<(usize, f64)>, f
         arc_src: Vec::new(),
         arc_tgt: Vec::new(),
         directed: true,
+        arc_incons: Vec::new(),
     };
     d.extract_flow_rows();
     if d.flowcands.is_empty() {
@@ -467,6 +522,11 @@ fn missing_node_rows(p: &MipProblem) -> Option<(usize, Vec<(Vec<(usize, f64)>, f
         }
         row.sort_by_key(|t| t.0);
         nsingle += row.iter().filter(|&&(c, _)| d.colcom[c] == k as i32).count();
+        // 流量保存の候補の行の密度の上限 ([`Data::extract_flow_rows`] と同じ `MAXFLOWCANDDENSITY`) を超える行は、補っても流量の行に
+        // 選ばれないので作らない (検出の結果は変わらず、探し直しの手間だけを省く。1 品種の集合分割などを流量と取り違えた品種がこれに当たる)
+        if row.len() as f64 > MAXFLOWCANDDENSITY * n as f64 {
+            continue;
+        }
         out.push((row, -up[k], -lo[k], std::mem::take(&mut comb[k])));
     }
     Some((ncom - d.nempty, out, nsingle))
@@ -1273,7 +1333,10 @@ impl Data<'_> {
         let mut percom = vec![0usize; ncom];
         let mut touched: Vec<usize> = Vec::new();
         let mut incons = 0.0f64;
-        let maxincons = max_inconsistency_ratio() * narcs as f64;
+        // 試作 `ENOMOTO_MIP_HIDNET` の `c`: 全体では打ち切らず、弧ごとの食い違いを残して成分ごとに判定する ([`Self::components`])
+        let per_comp = hidnet_mode().is_some_and(|v| v.contains('c'));
+        let maxincons = if per_comp { f64::INFINITY } else { max_inconsistency_ratio() * narcs as f64 };
+        self.arc_incons = vec![0.0; narcs];
         for a in 0..narcs {
             let Some(r) = self.caprows[a] else { continue };
             let row = self.row(r);
@@ -1368,6 +1431,7 @@ impl Data<'_> {
             self.arc_src[a] = bs;
             self.arc_tgt[a] = bt;
             incons += 0.5 * (sinc + tinc);
+            self.arc_incons[a] = 0.5 * (sinc + tinc);
             if incons > maxincons {
                 return (false, incons);
             }
@@ -1411,8 +1475,9 @@ impl Data<'_> {
         }
     }
 
-    /// 連結成分ごとに網を作る (節点の多い順に MAXNETWORKS 個まで、SCIP の `mcfnetworkExtract` の後半と `mcfnetworkFill`)
-    fn components(&self) -> Vec<McfNetwork> {
+    /// 連結成分ごとに網を作る (節点の多い順に MAXNETWORKS 個まで、SCIP の `mcfnetworkExtract` の後半と `mcfnetworkFill`)。
+    /// 試作 `ENOMOTO_MIP_HIDNET` の `c` では、弧の食い違いの和が上限 (割合 × 成分の弧の数) を超える成分を捨てる (捨てた数も返す)
+    fn components(&self) -> (Vec<McfNetwork>, usize) {
         let nnodes = self.nnodes;
         let narcs = self.caprows.len();
         let mut adj: Vec<Vec<usize>> = vec![Vec::new(); nnodes];
@@ -1454,6 +1519,17 @@ impl Data<'_> {
             comps.push((nodes, arcs));
         }
         let mut keep: Vec<usize> = (0..comps.len()).filter(|&i| comps[i].0.len() >= MINNODES && comps[i].1.len() >= MINARCS).collect();
+        let mut dropped = 0;
+        if hidnet_mode().is_some_and(|v| v.contains('c')) {
+            let ratio = max_inconsistency_ratio();
+            keep.retain(|&i| {
+                let arcs = &comps[i].1;
+                // 容量なしの弧 ([`Self::find_uncapacitated_arcs`]) は食い違いを数えた後に足すので 0
+                let ok = arcs.iter().map(|&a| self.arc_incons.get(a).copied().unwrap_or(0.0)).sum::<f64>() <= ratio * arcs.len() as f64;
+                dropped += usize::from(!ok);
+                ok
+            });
+        }
         keep.sort_by_key(|&i| std::cmp::Reverse(comps[i].0.len()));
         keep.truncate(MAXNETWORKS);
         let mut nets = Vec::new();
@@ -1536,12 +1612,12 @@ impl Data<'_> {
                 arc_src.push(if self.arc_src[a] >= 0 { vid[self.arc_src[a] as usize] } else { -1 });
                 arc_tgt.push(if self.arc_tgt[a] >= 0 { vid[self.arc_tgt[a] as usize] } else { -1 });
             }
-            let net = McfNetwork { nnodes: nodes.len(), ncom, directed: self.directed, node_rows, arc_cap, arc_src, arc_tgt, col_com, nuncap, virt: std::sync::Arc::new(Vec::new()) };
+            let net = McfNetwork { nnodes: nodes.len(), ncom, directed: self.directed, node_rows, arc_cap, arc_src, arc_tgt, col_com, nuncap, virt: std::sync::Arc::new(Vec::new()), hidden: false };
             if net.narcs() as f64 / net.nnodes as f64 <= MAXARCNODERATIO {
                 nets.push(net);
             }
         }
-        nets
+        (nets, dropped)
     }
 }
 
@@ -1731,6 +1807,9 @@ impl McfNetwork {
                 continue;
             }
             let Some((r, sc)) = self.arc_cap[a] else { continue };
+            if self.hidden && w.iter().any(|t| t.0 == r) {
+                continue;
+            }
             let slack = row_slack(act, rlo, rup, r);
             if s < 0 || t < 0 {
                 if slack > FEASTOL {
@@ -1975,5 +2054,32 @@ mod tests {
             rs.dedup();
             assert_eq!(rs.len(), w.len());
         }
+    }
+
+    /// 試作 `ENOMOTO_MIP_HIDNET` の `a`: 網の設計の問題の品種ごとの流量保存の行は、それぞれ接続行列の形の成分 (節点 12・弧 = 弧の数) になり、
+    /// 容量の行がどの弧にもつく。集約が出て、同じ行は 1 回だけ
+    #[test]
+    fn hidden_networks_from_incidence() {
+        let (p, nv, na) = network_design();
+        let nets = super::super::hidnet::networks(&p, &std::collections::HashSet::new());
+        assert_eq!(nets.len(), 3);
+        for g in &nets {
+            assert_eq!((g.nnodes, g.ncom, g.narcs()), (nv, 1, na));
+            assert_eq!(g.nuncap, 0);
+            assert!(g.node_rows.iter().all(|x| x.is_some()));
+            assert!(g.arc_src.iter().all(|&s| s >= 0) && g.arc_tgt.iter().all(|&t| t >= 0));
+        }
+        let act = vec![0.0; p.m];
+        let aggs = aggregations(&nets, &p.rows, &act, &p.row_lo, &p.row_up, &vec![0.0; p.m], 5, 1000, true);
+        assert!(!aggs.is_empty());
+        for w in &aggs {
+            let mut rs: Vec<usize> = w.iter().map(|t| t.0).collect();
+            rs.sort_unstable();
+            rs.dedup();
+            assert_eq!(rs.len(), w.len());
+        }
+        // 今の網の行と重なる成分は足さない
+        let used: std::collections::HashSet<usize> = (0..nv).collect();
+        assert_eq!(super::super::hidnet::networks(&p, &used).len(), 2);
     }
 }
