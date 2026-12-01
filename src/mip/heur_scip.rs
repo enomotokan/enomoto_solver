@@ -283,7 +283,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if self.params.submip {
             return false;
         }
-        let vb = VarBounds::from_rows(p.n, &p.is_int, &p.rows, &p.row_lo, &p.row_up);
+        // 前処理の最後に作った変数上下限 ([`MipProblem::pre`]) があればそれを使う (無ければここで作る。同じ p の行から作るので同じもの)
+        let vb = match p.pre.as_ref().and_then(|s| s.vb.clone()) {
+            Some(vb) => vb,
+            None => std::sync::Arc::new(VarBounds::from_rows(p.n, &p.is_int, &p.rows, &p.row_lo, &p.row_up)),
+        };
         let mut want: Vec<Option<bool>> = vec![None; p.n]; // 制御側の列を上限に (true) / 下限に
         for k in 0..p.n {
             for &(y, d, _) in &vb.vub[k] {

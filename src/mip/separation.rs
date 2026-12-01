@@ -5184,6 +5184,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
             rowsrc_count(std::panic::Location::caller(), true, rows.len());
         }
         self.debug_check_cut_rows(rows);
+        // 試作 `ENOMOTO_MIP_NODEROWS_ADAPT` の `u`: nra が外した行が戻ったかを数える
+        if !self.params.submip && super::solver::nra_on() && super::solver::nra_has('u') {
+            self.nra_u_returned(rows);
+        }
         // 試作 `ENOMOTO_MIP_CONFCUT`: 衝突・証明のカット (分離の候補にしたものの指紋) が入った数を数える
         if !self.confcut_fp.is_empty() {
             for (c, _, r) in rows {
@@ -6153,42 +6157,103 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let offset = if m_start > 0 && env_str!("ENOMOTO_MIP_PATH_ROTATE").is_some() { self.path_offset % m_start } else { 0 };
         let both_signs = env_str!("ENOMOTO_MIP_PATH_BOTH_SIGNS").is_some();
         let stop_on_cut = env_str!("ENOMOTO_MIP_PATH_STOP_ON_CUT").is_some();
+        // 試作 `ENOMOTO_MIP_PATH_FRACSTART` (既定では使わない、analysis/fracstart_20261130): 端数の活動量 ([`row_frac_activity`]) を始点に使う。
+        // 行の点数 s_i = 端数の活動量 / 行のノルム。
+        // - `a`: 端数の大きい変数の多い行を集めた行を 1 本作り、始点に足す (元の行の始点の後に、`max_starts` とは別に 1 本)。
+        //   双対値が 0 でなく点数が正の行で s_i を標準化した z_i のシグモイド σ_i を重みにし、足す本数は Σσ_i (四捨五入) で、点数の高い順に取る。
+        //   行 i の重みは 双対値_i × σ_i (最大の絶対値を 1 にそろえる)。その行から既存の経路の手順で連続変数を打ち消し、0 段目からカットを作る
+        // - `b`: 始点に LP に入っているカットの行も入れ、点数の高い順に試す (点数 0 の行は番号の順で後ろ、予算は `max_starts` のまま)
+        let fracstart = env_str!("ENOMOTO_MIP_PATH_FRACSTART");
+        let fs_log = env_str!("ENOMOTO_MIP_PATH_FRACSTART_LOG").is_some();
+        let fs_a = fracstart == Some("a");
+        let fs_order: Option<Vec<usize>> = (fracstart == Some("b")).then(|| {
+            let fa = row_frac_activity(vars, &lp_rows[..m], n);
+            let sc: Vec<f64> = fa.iter().map(|&(f, nr)| f / nr.sqrt().max(1e-9)).collect();
+            let mut o: Vec<usize> = (0..m).collect();
+            o.sort_by(|&a, &b| sc[b].total_cmp(&sc[a]).then(a.cmp(&b)));
+            o
+        });
+        let (m_start, offset) = if fs_order.is_some() { (m, 0) } else { (m_start, offset) };
+        let fs_init: Option<Vec<(usize, f64)>> = if fs_a {
+            let duals = self.lp.row_duals();
+            let fa = row_frac_activity(vars, &lp_rows[..m], n);
+            let cand: Vec<(usize, f64)> = (0..m)
+                .filter(|&i| duals.get(i).is_some_and(|d| d.abs() > 1e-9) && fa[i].0 > 0.0 && lp_rows[i].len() >= 1)
+                .map(|i| (i, fa[i].0 / fa[i].1.sqrt().max(1e-9)))
+                .collect();
+            let k = cand.len() as f64;
+            let mean = cand.iter().map(|c| c.1).sum::<f64>() / k.max(1.0);
+            let sd = (cand.iter().map(|c| (c.1 - mean).powi(2)).sum::<f64>() / k.max(1.0)).sqrt();
+            let mut sig: Vec<(usize, f64, f64)> = cand.iter().map(|&(i, s)| (i, s, 1.0 / (1.0 + (-(if sd > 0.0 { (s - mean) / sd } else { 0.0 })).exp()))).collect();
+            let take = sig.iter().map(|t| t.2).sum::<f64>().round() as usize;
+            sig.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
+            sig.truncate(take);
+            let w: Vec<(usize, f64)> = sig.iter().map(|&(i, _, g)| (i, duals[i] * g)).collect();
+            let wmax = w.iter().fold(0.0f64, |mx, t| mx.max(t.1.abs()));
+            if fs_log {
+                eprintln!("PATH FRACSTART a: rows {m} cand {} take {}", cand.len(), w.len());
+            }
+            (w.len() >= 2 && wmax > 0.0).then(|| w.iter().map(|&(i, v)| (i, v / wmax)).collect())
+        } else {
+            None
+        };
+        let n_base = m_start * if both_signs { 2 } else { 1 };
         let mut last = offset;
-        for sidx in 0..m_start * if both_signs { 2 } else { 1 } {
-            let start = (offset + sidx / if both_signs { 2 } else { 1 }) % m_start;
-            let sign = if both_signs && sidx % 2 == 1 { -1.0 } else { 1.0 };
-            if starts >= max_starts || (sidx % 64 == 0 && self.time_up()) {
-                break;
-            }
-            last = start;
-            let row = &lp_rows[start];
-            if row.len() < 2 || row.len() > MAX_ROW_LEN {
-                continue;
-            }
-            if tight_only && !tight(start) {
-                continue;
-            }
-            // 境界から離れた連続変数がなければ 1 行の CMIR と同じなので飛ばす
-            if !row.iter().any(|&(j, _)| !vars.is_int[j] && bound_dist(j) > 1e-6) {
-                continue;
-            }
-            starts += 1;
+        for sidx in 0..n_base + fs_init.is_some() as usize {
+            let extra = sidx >= n_base;
+            let init: Vec<(usize, f64)> = if extra {
+                if self.time_up() {
+                    break;
+                }
+                fs_init.clone().unwrap_or_default()
+            } else {
+                let start = match fs_order.as_ref() {
+                    Some(o) => o[sidx / if both_signs { 2 } else { 1 }],
+                    None => (offset + sidx / if both_signs { 2 } else { 1 }) % m_start,
+                };
+                let sign = if both_signs && sidx % 2 == 1 { -1.0 } else { 1.0 };
+                if starts >= max_starts || (sidx % 64 == 0 && self.time_up()) {
+                    if fs_init.is_some() && !self.time_up() {
+                        continue;
+                    }
+                    break;
+                }
+                last = start;
+                let row = &lp_rows[start];
+                if row.len() < 2 || row.len() > MAX_ROW_LEN {
+                    continue;
+                }
+                if tight_only && !tight(start) {
+                    continue;
+                }
+                // 境界から離れた連続変数がなければ 1 行の CMIR と同じなので飛ばす
+                if !row.iter().any(|&(j, _)| !vars.is_int[j] && bound_dist(j) > 1e-6) {
+                    continue;
+                }
+                starts += 1;
+                vec![(start, sign)]
+            };
+            let n_extra0 = cands.len();
             for &j in &touched {
                 agg[j] = 0.0;
                 in_agg[j] = false;
             }
             touched.clear();
-            let mut weights: Vec<(usize, f64)> = vec![(start, sign)];
-            used_row[start] = true;
-            for &(j, a) in row {
-                if !in_agg[j] {
-                    in_agg[j] = true;
-                    touched.push(j);
+            // 重みの比の確かめ用 (始点は 1 つの重みとみる: 1 行の始点では今までと同じ)
+            let mut wabs: Vec<f64> = vec![init.iter().fold(0.0f64, |mx, t| mx.max(t.1.abs()))];
+            let mut weights: Vec<(usize, f64)> = init;
+            for &(i, w) in &weights {
+                used_row[i] = true;
+                for &(j, a) in &lp_rows[i] {
+                    if !in_agg[j] {
+                        in_agg[j] = true;
+                        touched.push(j);
+                    }
+                    agg[j] += w * a;
                 }
-                agg[j] += sign * a;
             }
             for step in 0..PATH_MAX_LEN {
-                if step > 0 {
+                if step > 0 || extra {
                     let n_before = cands.len();
                     let mut base: Vec<(usize, f64)> = Vec::with_capacity(touched.len() + weights.len());
                     let amax = touched.iter().fold(0.0f64, |mx, &j| mx.max(agg[j].abs()));
@@ -6264,12 +6329,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 }
                 let w = -agg[j] / arj;
                 // 重みの比が大きすぎる集約は数値的に危ないので止める
-                let wmax = weights.iter().fold(w.abs(), |mx, &(_, v)| mx.max(v.abs()));
-                let wmin = weights.iter().fold(w.abs(), |mn, &(_, v)| mn.min(v.abs()));
+                let wmax = wabs.iter().fold(w.abs(), |mx, &v| mx.max(v));
+                let wmin = wabs.iter().fold(w.abs(), |mn, &v| mn.min(v));
                 if wmax / wmin > 1e4 {
                     break;
                 }
                 used_row[r] = true;
+                wabs.push(w.abs());
                 weights.push((r, w));
                 for &(k, a) in &lp_rows[r] {
                     if !in_agg[k] {
@@ -6283,8 +6349,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
             for &(i, _) in &weights {
                 used_row[i] = false;
             }
+            if extra && fs_log {
+                eprintln!("PATH FRACSTART a: start rows {} path {} cands {}", fs_init.as_ref().map_or(0, |v| v.len()), weights.len(), cands.len() - n_extra0);
+            }
         }
-        self.path_offset = last + 1;
+        if fs_order.is_none() {
+            self.path_offset = last + 1;
+        }
     }
 
     /// 試作 `ENOMOTO_MIP_MPSEP` の絞った形: 今の LP の最適面の広さの目安 = 被約費用が 0 (相対 1e-9) で固定されていない非基底の構造列と、
@@ -6996,7 +7067,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if env_str!("ENOMOTO_MIP_DEBUG_MCF").is_some() || env_str!("ENOMOTO_MIP_LOG").is_some() {
             let desc: Vec<String> = nets.iter().map(|g| format!("{}n/{}a({}uncap)/{}k{}", g.nnodes, g.narcs(), g.nuncap, g.ncom, if g.directed { "" } else { "/undir" })).collect();
             eprintln!(
-                "MCF detect: rows {} cols {} | flow cands {} flow rows {} commodities {} cap cands {} arcs {} nodes {} incons {:.2} {} | fail '{}' | networks [{}] fc_network {} | {:.3}s",
+                "MCF detect: rows {} cols {} | flow cands {} flow rows {} commodities {} cap cands {} arcs {} nodes {} incons {:.2} {} | fail '{}' | networks [{}] fc_network {} | repaired {} (base fail '{}') | {:.3}s",
                 self.p.m,
                 self.p.n,
                 st.flowcands,
@@ -7010,6 +7081,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 st.fail,
                 desc.join(" "),
                 fixed_charge_network(self.p),
+                st.repaired,
+                st.base_fail,
                 t0.elapsed().as_secs_f64()
             );
         }
@@ -7123,7 +7196,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
             xv.push(*zk);
         }
         if self.vbounds.is_none() {
-            let mut vbs = VarBounds::from_rows(n, &p.is_int, &p.rows, &p.row_lo, &p.row_up);
+            // 前処理の最後に作った変数上下限 ([`MipProblem::pre`]) があればそれを写す (無ければ (サブ MIP など) ここで作る。同じ p の行から作るので同じもの)
+            let mut vbs = match p.pre.as_ref().and_then(|s| s.vb.as_ref()) {
+                Some(vb) => (**vb).clone(),
+                None => VarBounds::from_rows(n, &p.is_int, &p.rows, &p.row_lo, &p.row_up),
+            };
             // 試作 `ENOMOTO_MIP_INTVUB`: 一般整数列と 0-1 列の変数上下限も集める (`ENOMOTO_MIP_INTVUB_IMPL` ならプロービングの含意も)
             if super::cuts::intvub_mode() > 0 || mushagg_mode().is_some() {
                 let implied: &[(u32, bool, u32, bool, f64)] = if env_str!("ENOMOTO_MIP_INTVUB_IMPL").is_some() { &p.implied_bounds } else { &[] };
