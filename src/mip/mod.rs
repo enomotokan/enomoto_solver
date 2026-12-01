@@ -5780,6 +5780,81 @@ fn tree2_forceq_rows(rows: &[Vec<(usize, f64)>], row_lo: &[f64], row_up: &[f64],
     out
 }
 
+/// 試作 `ENOMOTO_MIP_FORCEQ_INT` (既定では使わない、analysis/presaigio_20261201): [`tree2_forceq_rows`] を整数列にも広げる。
+/// 等式行 `Σ a_k x_k + a_y y = b` (3 列以上) で、0-1 列 `y` を 1 本選ぶと `y = 0` と `y = 1` の右辺が残りの列の活動の範囲 `[L, U]` の
+/// 一方ずつに一致するもの (行が `y` の値ごとに強制される) から、残りの列ごとに `x_k = v0_k + (v1_k - v0_k) y` の 2 項等式を作る。
+/// 残りの列は有限の境界を持ち、整数列なら境界が整数 (`v0_k`・`v1_k` が整数なので、`y` が整数なら `x_k` も整数)。`y` の候補は行の
+/// 0-1 列を順に試し、最初に条件を満たしたものを使う。highschool1-aigio の `linkXY` (`Σ_{5 本} x - 5 y = 0`、x は 0-1) では
+/// x 25 万本がどれも `y` に等しくなる (HiGHS は前処理の最初の掃引で x を全部消す。当方は確率の予算の中のプロービングで同値の組を
+/// 少しずつ見つけるだけ)。`done` は既定の [`tree2_forceq_rows`] が作った組 (重複して作らない)
+fn forceq_int_rows(rows: &[Vec<(usize, f64)>], row_lo: &[f64], row_up: &[f64], col_lo: &[f64], col_up: &[f64], is_int: &[bool], done: &[(Vec<(usize, f64)>, f64)]) -> Vec<(Vec<(usize, f64)>, f64)> {
+    let mut seen: std::collections::HashSet<(usize, usize)> = std::collections::HashSet::new();
+    for (r, _) in done {
+        if r.len() == 2 {
+            seen.insert((r[0].0, r[1].0));
+            seen.insert((r[1].0, r[0].0));
+        }
+    }
+    let mut out = Vec::new();
+    for (i, r) in rows.iter().enumerate() {
+        if row_lo[i] != row_up[i] || !row_lo[i].is_finite() || r.len() < 3 {
+            continue;
+        }
+        let b = row_lo[i];
+        let (mut lo, mut hi, mut mag) = (0.0f64, 0.0f64, b.abs());
+        let mut ok = true;
+        for &(j, a) in r {
+            if a == 0.0 {
+                continue;
+            }
+            if !col_lo[j].is_finite() || !col_up[j].is_finite() || col_lo[j] == col_up[j] || (is_int[j] && (col_lo[j].fract() != 0.0 || col_up[j].fract() != 0.0)) {
+                ok = false;
+                break;
+            }
+            let (l, u) = if a > 0.0 { (a * col_lo[j], a * col_up[j]) } else { (a * col_up[j], a * col_lo[j]) };
+            lo += l;
+            hi += u;
+            mag += l.abs() + u.abs();
+        }
+        if !ok {
+            continue;
+        }
+        // 許容誤差は [`tree2_forceq_rows`] と同じ
+        let tol = 1e-9f64.max(8.0 * f64::EPSILON * mag);
+        let mut pick: Option<(usize, bool)> = None;
+        for &(yj, ay) in r {
+            if ay == 0.0 || !is_int[yj] || col_lo[yj] != 0.0 || col_up[yj] != 1.0 {
+                continue;
+            }
+            // y を除いた残りの範囲 (y ∈ [0, 1] の寄与は [min(0, a_y), max(0, a_y)])
+            let (l, h) = (lo - ay.min(0.0), hi - ay.max(0.0));
+            let (r0, r1) = (b, b - ay);
+            if (r0 - l).abs() <= tol && (r1 - h).abs() <= tol {
+                pick = Some((yj, true));
+            } else if (r0 - h).abs() <= tol && (r1 - l).abs() <= tol {
+                pick = Some((yj, false));
+            }
+            if pick.is_some() {
+                break;
+            }
+        }
+        let Some((yj, low_at_0)) = pick else { continue };
+        for &(j, a) in r {
+            if j == yj || a == 0.0 || !seen.insert((j, yj)) {
+                continue;
+            }
+            seen.insert((yj, j));
+            let at_low = if a > 0.0 { col_lo[j] } else { col_up[j] };
+            let at_high = if a > 0.0 { col_up[j] } else { col_lo[j] };
+            let (v0, v1) = if low_at_0 { (at_low, at_high) } else { (at_high, at_low) };
+            let mut row = vec![(j, 1.0), (yj, -(v1 - v0))];
+            row.sort_unstable_by_key(|&(k, _)| k);
+            out.push((row, v0));
+        }
+    }
+    out
+}
+
 /// 前処理の結果。
 enum Presolved {
     Infeasible,
@@ -6221,6 +6296,15 @@ fn presolve_mip_depth(p: &MipProblem, verbose: bool, submip: bool, lp_probe_secs
         let r = tree2_forceq_rows(&p.rows, &p_row_lo, &p_row_up, &col_lo, &col_up, &p.is_int);
         if verbose {
             eprintln!("MIP: presolve: TREE2_FORCEQ added {} doubleton equalities from forcing rows ({:.2}s)", r.len(), t0.elapsed().as_secs_f64());
+        }
+        let mut r = r;
+        if env_str!("ENOMOTO_MIP_FORCEQ_INT").is_some() {
+            let t1 = std::time::Instant::now();
+            let ri = forceq_int_rows(&p.rows, &p_row_lo, &p_row_up, &col_lo, &col_up, &p.is_int, &r);
+            if verbose {
+                eprintln!("MIP: presolve: FORCEQ_INT added {} doubleton equalities from forcing rows on a 0-1 column ({:.2}s)", ri.len(), t1.elapsed().as_secs_f64());
+            }
+            r.extend(ri);
         }
         r
     } else {
@@ -12164,6 +12248,23 @@ mod tests {
         assert!(eqs.iter().all(|(r, rhs)| *rhs == 0.0 && r.contains(&(0, -500.0))));
         let eqs = tree2_forceq_rows(&rows, &[0.0], &[0.0], &[0.0, 0.0, 0.0], &[1.0, 1000.0, 1.001999987900842e-06], &is_int);
         assert!(eqs.is_empty(), "{eqs:?}");
+    }
+
+    /// FORCEQ_INT ([`forceq_int_rows`]): `x0 + x1 + x2 - 3 y = 0` (0-1 列) は x ごとに `x - y = 0`。`x0 - x1 + 2 y = 1`
+    /// (y = 0 で x0 - x1 = 1 → x0 = 1・x1 = 0、y = 1 で -1 → x0 = 0・x1 = 1) は `x0 + y = 1`・`x1 - y = 0`。
+    /// 強制されない行 (`x0 + x1 - y = 0`) からは作らない
+    #[test]
+    fn forceq_int_rows_ties_columns_to_the_binary() {
+        let is_int = vec![true; 4];
+        let (lo, up) = (vec![0.0; 4], vec![1.0; 4]);
+        let rows = vec![vec![(0, 1.0), (1, 1.0), (2, 1.0), (3, -3.0)]];
+        let eqs = forceq_int_rows(&rows, &[0.0], &[0.0], &lo, &up, &is_int, &[]);
+        assert_eq!(eqs, vec![(vec![(0, 1.0), (3, -1.0)], 0.0), (vec![(1, 1.0), (3, -1.0)], 0.0), (vec![(2, 1.0), (3, -1.0)], 0.0)]);
+        let rows = vec![vec![(0, 1.0), (1, -1.0), (3, 2.0)]];
+        let eqs = forceq_int_rows(&rows, &[1.0], &[1.0], &lo, &up, &is_int, &[]);
+        assert_eq!(eqs, vec![(vec![(0, 1.0), (3, 1.0)], 1.0), (vec![(1, 1.0), (3, -1.0)], 0.0)]);
+        let rows = vec![vec![(0, 1.0), (1, 1.0), (3, -1.0)]];
+        assert!(forceq_int_rows(&rows, &[0.0], &[0.0], &lo, &up, &is_int, &[]).is_empty());
     }
 
     /// 後処理した解を境界に収める ([`postsolve_clip`]): 費用の大きい列が許容誤差の中で下限 0 を下回る (-1.2e-8) と目的値が
