@@ -65,6 +65,7 @@ pub(crate) mod mcf;
 mod hidnet;
 pub(crate) mod clique;
 pub(crate) mod alldiff;
+pub(crate) mod compsplit;
 pub(crate) mod vbclq;
 pub(crate) mod pretime;
 pub(crate) mod tpre;
@@ -2254,6 +2255,7 @@ pub(crate) fn solve_problem(p: &MipProblem, params: MipParams, use_presolve: boo
         CLQPRB_STICKY.with(|f| f.set(false));
         CLQPRB_REVERTED.with(|f| f.set(false));
         PRBWORK_DRY.with(|f| f.set(false));
+        PRB_RESUME_TRIED.with(|t| t.borrow_mut().clear());
         PROBREP_LAST.with(|c| *c.borrow_mut() = None);
         FEAS_EARLY_DRY.with(|f| f.set(false));
         cutmix::reset();
@@ -2577,7 +2579,12 @@ pub(crate) fn rows_fingerprint(rows: &[Vec<(usize, f64)>]) -> u64 {
 
 fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) -> solver::MipResult {
     wc_mark("before the solve", params.submip);
-    if !params.submip && params.restarts == 0 {
+    if !params.submip && params.restarts == 0 && !compsplit::in_child() {
+        // 診断用 (`ENOMOTO_MIP_DEBUG_DUMP_INPUT=ファイル`、analysis/components_20261201): 前処理の前の問題を書き出す (列の番号は
+        // `ENOMOTO_MIP_DEBUG_DUMP_PRESOLVED` と同じ。前処理は列を消さずに固定するので、前と後の列をそのまま突き合わせられる)
+        if let Some(f) = env_str!("ENOMOTO_MIP_DEBUG_DUMP_INPUT") {
+            dump_mps(p, &f);
+        }
         report_outer_components(p, 0, "before presolve");
     }
     let start = RESTART_SOL.with(|s| s.borrow_mut().take());
@@ -3178,7 +3185,7 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
             solver::MipResult { status: MipStatus::Infeasible, x: None, objective: None, best_bound: f64::INFINITY, nodes: 0, lp_iterations: 0 }
         }
         Some(Presolved::Reduced { mut prob, mut postsolve, scaling }) => {
-            if !params.submip {
+            if !params.submip && !compsplit::in_child() {
                 report_outer_components(&prob, params.restarts, &format!("after presolve ({:.2} s)", t_pre.elapsed().as_secs_f64()));
             }
             if params.submip && debug_submip_components() && heuristics::SUBMIP_DEPTH.with(|d| d.get()) == 1 {
@@ -3277,7 +3284,10 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
                 Some(m) if !early_sol && !params.submip => rowdom(prob, m, params.verbose),
                 _ => prob,
             };
-            let prob = if !early_sol && (!params.submip || subb::sub_tables()) && params.restarts == 0 && env_str!("ENOMOTO_MIP_NO_SYMMETRY").is_none() && !sym_late {
+            // 試作 `ENOMOTO_MIP_COMPSPLIT` (既定オフ、analysis/components_20261201): 対称性の検出の前に連結成分に分け、成分ごとに MIP として解く
+            // ([`compsplit::try_solve`]。対称性の検出は成分ごとの求解の中で行う)。分けたら、この問題では対称性を探さず木も作らない
+            let comp_r = if !early_sol { compsplit::try_solve(&prob, remaining(params)) } else { None };
+            let prob = if comp_r.is_none() && !early_sol && (!params.submip || subb::sub_tables()) && params.restarts == 0 && env_str!("ENOMOTO_MIP_NO_SYMMETRY").is_none() && !sym_late {
                 add_symmetry_rows(prob, params.verbose, &mut postsolve, false)
             } else if sym_restart {
                 add_symmetry_rows(prob, params.verbose, &mut postsolve, true)
@@ -3323,7 +3333,7 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
             if HNF_PENDING.with(|f| f.replace(false)) {
                 hnf_register_final(&prob, &ps.1.d);
             }
-            let mut r = match early {
+            let mut r = if let Some(rc) = comp_r { rc } else { match early {
                 // 目的関数が全部 0 なので、どの実行可能解も最適 (下界 = 目的値 = 定数)
                 Some(xr) => {
                     if !params.submip && (params.restarts == 0 || pretime::restart_on()) {
@@ -3341,7 +3351,7 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
                     }
                     solver::solve(&prob, remaining(params))
                 }
-            };
+            } };
             if outer_level && hnfcut::on() && env_str!("ENOMOTO_MIP_HNFPRE_QUIET").is_none() {
                 eprintln!("{}", hnfcut::stats_line());
             }
@@ -3442,7 +3452,7 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
             }
         }
         None => {
-            if !params.submip {
+            if !params.submip && !compsplit::in_child() {
                 report_outer_components(p, params.restarts, &format!("after presolve (no reduction, {:.2} s)", t_pre.elapsed().as_secs_f64()));
             }
             if params.submip && debug_submip_components() && heuristics::SUBMIP_DEPTH.with(|d| d.get()) == 1 {
@@ -8915,6 +8925,38 @@ thread_local! {
     static PRBWORK_DRY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
+/// 試作 `ENOMOTO_MIP_PRB_RESUME` (既定では使わない。analysis/probe8_20261201): 含意を集めるプロービング ([`probe`]) が予算・手間の上限で
+/// 候補の途中で止まると、次の回 (前処理のかけ直し・ENUM_WHERE=loop の次の周・再スタートの後) は今まで同じ先頭の候補 (行の多い列から) を
+/// 試し直していた (satellites2-40 は 31837 列のうち先頭の 1264〜4288 列を 4 回試し、2 回目からは何も得ない)。SCIP の probing
+/// (`startidx`) と同じく、この求解で試した列を覚え、次の回はまだ試していない候補から (それぞれの中は今と同じ行の多い順) 試す。
+/// 今の候補をすべて試し終えていれば印を消して一巡目に戻る (候補を最後まで試す問題は今と同じ)。新しい閾値はなく、窓の並列の有無
+/// (スレッドの数) によらない。サブ MIP は対象外
+pub(crate) fn prb_resume_on() -> bool {
+    env_str!("ENOMOTO_MIP_PRB_RESUME").is_some_and(|v| v != "0")
+}
+
+thread_local! {
+    /// `ENOMOTO_MIP_PRB_RESUME` ([`prb_resume_on`]): この求解で試した列の印 (列の番号で引く。最初の求解の始めに消す)
+    static PRB_RESUME_TRIED: std::cell::RefCell<Vec<bool>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// [`prb_resume_on`] で、候補 `cands` (行の多い順) をまだ試していない列が先になるように並べ替える (安定)。全部試していれば印を消す
+fn prb_resume_order(cands: &mut Vec<usize>, n: usize) {
+    PRB_RESUME_TRIED.with(|t| {
+        let mut t = t.borrow_mut();
+        if t.len() != n {
+            *t = vec![false; n];
+        }
+        if cands.iter().all(|&j| t[j]) {
+            t.iter_mut().for_each(|x| *x = false);
+            return;
+        }
+        let (mut a, b): (Vec<usize>, Vec<usize>) = cands.iter().partition(|&&j| !t[j]);
+        a.extend(b);
+        *cands = a;
+    });
+}
+
 /// [`prbwork_on`] で、再スタートの後のプロービングを省くか (サブ MIP は対象外)
 pub(crate) fn prbwork_skip_restart(submip: bool) -> bool {
     prbwork_active(submip) && PRBWORK_DRY.with(|f| f.get())
@@ -9020,6 +9062,10 @@ fn probe(prob: &mut MipProblem, verbose: bool, submip: bool) -> Option<bool> {
     // 行の多い列から
     let mut cands: Vec<usize> = (0..n).filter(|&j| prob.is_int[j] && dom.lo[j] == 0.0 && dom.up[j] == 1.0).collect();
     cands.sort_by_key(|&j| std::cmp::Reverse(prob.cols[j].len()));
+    let resume = prb_resume_on() && !submip && !PRESOLVE_IN_SUBMIP.with(|f| f.get());
+    if resume {
+        prb_resume_order(&mut cands, n);
+    }
     let work0 = dom.debug_work();
     let wcut0 = domain::work_cuts();
     let (mut probed, mut fixed, mut tightened) = (0usize, 0usize, 0usize);
@@ -9040,6 +9086,8 @@ fn probe(prob: &mut MipProblem, verbose: bool, submip: bool) -> Option<bool> {
     if clqprb && clqprb_has('g') && !CLQPRB_FORCE.with(|f| f.get()) && !CLQPRB_STICKY.with(|f| f.get()) {
         let saved = prob.clone();
         let flags = (PROBE_EQUIV_FORCE.with(|f| f.get()), EQUIV2_USED.with(|f| f.get()));
+        // `ENOMOTO_MIP_PRB_RESUME`: 含意の形は既定の形の試しと同じ所から始める (試しの後の印は、既定の形に戻すときに使う)
+        let tried0 = PRB_RESUME_TRIED.with(|t| t.borrow().clone());
         let tg = std::time::Instant::now();
         CLQPRB_SUPPRESS.with(|f| f.set(true));
         PROBE_GAIN.with(|f| f.set((0, 0, 0)));
@@ -9061,6 +9109,7 @@ fn probe(prob: &mut MipProblem, verbose: bool, submip: bool) -> Option<bool> {
         } else {
             None
         };
+        let tried_g = PRB_RESUME_TRIED.with(|t| std::mem::replace(&mut *t.borrow_mut(), tried0));
         *prob = saved;
         PROBE_EQUIV.with(|e| e.borrow_mut().clear());
         PROBE_EQUIV_FORCE.with(|f| f.set(flags.0));
@@ -9090,6 +9139,7 @@ fn probe(prob: &mut MipProblem, verbose: bool, submip: bool) -> Option<bool> {
                     eprintln!("MIP: probing: CLQPRB=r: the implications found {cf} fixed, {ct} tightened, {ce} equivalent pairs, not enough over the default; the default result is used");
                 }
                 *prob = dp;
+                PRB_RESUME_TRIED.with(|t| *t.borrow_mut() = tried_g);
                 PROBE_EQUIV.with(|e| *e.borrow_mut() = de);
                 PROBE_EQUIV_FORCE.with(|f| f.set(dff));
                 EQUIV2_USED.with(|f| f.set(deu));
@@ -9390,6 +9440,13 @@ fn probe(prob: &mut MipProblem, verbose: bool, submip: bool) -> Option<bool> {
             }
             let found0 = fixed + tightened;
             probed += 1;
+            if resume {
+                PRB_RESUME_TRIED.with(|t| {
+                    if let Some(x) = t.borrow_mut().get_mut(j) {
+                        *x = true;
+                    }
+                });
+            }
             if useless_k > 0 {
                 prev_probe = Some((j, edges.len()));
             }
@@ -10124,41 +10181,8 @@ fn free_column_components(p: &MipProblem, drop: &[bool]) -> Vec<usize> {
 
 /// [`free_column_components`] と同じ連結成分を、(列の数, そのうち整数列の数) で返す (列の数の大きい順、同じなら整数列の多い順)。
 fn free_column_components_int(p: &MipProblem, drop: &[bool]) -> Vec<(usize, usize)> {
-    let n = p.n;
-    let mut parent: Vec<usize> = (0..n).collect();
-    fn find(par: &mut [usize], mut x: usize) -> usize {
-        while par[x] != x {
-            par[x] = par[par[x]];
-            x = par[x];
-        }
-        x
-    }
-    let free = |j: usize| p.col_lo[j] < p.col_up[j] && !drop[j];
-    for row in &p.rows {
-        let mut first: Option<usize> = None;
-        for &(j, _) in row {
-            if !free(j) {
-                continue;
-            }
-            match first {
-                None => first = Some(j),
-                Some(f) => {
-                    let (a, b) = (find(&mut parent, f), find(&mut parent, j));
-                    if a != b {
-                        parent[a] = b;
-                    }
-                }
-            }
-        }
-    }
-    let mut size = vec![(0usize, 0usize); n];
-    for j in 0..n {
-        if free(j) {
-            let r = find(&mut parent, j);
-            size[r].0 += 1;
-            size[r].1 += p.is_int[j] as usize;
-        }
-    }
+    let comps = compsplit::free_components(p, |j| p.col_lo[j] < p.col_up[j] && !drop[j]);
+    let size: Vec<(usize, usize)> = comps.iter().map(|c| (c.len(), c.iter().filter(|&&j| p.is_int[j]).count())).collect();
     let mut s: Vec<(usize, usize)> = size.into_iter().filter(|&(k, _)| k > 0).collect();
     s.sort_unstable_by(|a, b| b.cmp(a));
     s

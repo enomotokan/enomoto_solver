@@ -938,6 +938,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     /// 前に数え直したときの (全体のノード数, 刈った木の重み, 打ち切り値, 全体の下界)、[`Self::maybe_restart`] で固定の数の閾値を見ないか。
     tr_next: u64,
     tr_huge: u32,
+    /// 試作 `ENOMOTO_MIP_GFRST` ([`gfrst_on`]): 木の根のノードの `GLOBALFIX a` が固定を足し、再スタートの判定をまだやり直していない
+    gfrst_pending: bool,
     /// `ENOMOTO_MIP_TREEEFF` の `g` (試作): 前回の再スタートの得から出した木の中の再スタートの判定の重み ([`Self::tree_restart_due`]。
     /// None はまだ受け取っていない)
     tr_gain_w: Option<f64>,
@@ -4098,6 +4100,14 @@ pub(super) fn treeeff(c: char) -> bool {
     env_def!("ENOMOTO_MIP_TREEEFF", "rpshg").is_some_and(|v| v.contains(c))
 }
 
+/// 試作 `ENOMOTO_MIP_GFRST` (既定では使わない、analysis/treebound_20261201): 木の根のノードで `GLOBALFIX` の `a` が整数列の固定を大域的な境界に
+/// 足したら、従のスレッドを始める前に、根の終わりと同じ再スタートの判定 ([`Solver::maybe_restart`]、閾値も同じ) をもう一度だけする。
+/// 根の終わりの判定は根のノードの処理 (ノードの LP・伝播・被約費用の固定) の前に済んでいるので、根のノードで分かった固定は木の中の判定まで
+/// 数えられない (uccase12 は 2 回目の再スタートの後の根のノードで 8 → 4074 本になったが、再スタートは 150 秒後の木の中だった)。
+pub(super) fn gfrst_on() -> bool {
+    env_str!("ENOMOTO_MIP_GFRST").is_some_and(|v| v != "0")
+}
+
 /// 試作 `ENOMOTO_MIP_TC=文字` (既定では使わない。analysis/treeclose_20261114.md): 木を閉じる力の手当て。
 /// - `i`: 再スタートの後の求解で暫定解がなくても、打ち切り値があれば木の中の再スタートを判定する ([`Solver::tree_restart_due`])。
 /// - `j`: 最初の求解でも、暫定解がなく打ち切り値だけあるときに木の中の再スタートを判定する (`i` を広げたもの、treeclose 9.56 節)。
@@ -6978,6 +6988,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         tree_restart_check: false,
         tr_next: 0,
         tr_huge: 0,
+        gfrst_pending: false,
         tr_gain_w: None,
         tc_g_next: 0,
         tc_l_next: 0,
@@ -15685,6 +15696,19 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     self.root_redcost_fixing();
                     let lim = self.prune_limit();
                     self.prune_queue(lim);
+                }
+            }
+            // 試作 `ENOMOTO_MIP_GFRST` ([`gfrst_on`]): 根のノードの `GLOBALFIX a` で増えた固定を数えて、根の終わりと同じ再スタートの判定をやり直す
+            // (従を始める前、木を分け合っていないときだけ。閾値・RSTCRIT などの条件は根の終わりの判定と同じ)
+            if self.gfrst_pending {
+                self.gfrst_pending = false;
+                if self.pool.is_none() && !self.params.submip && self.snap.is_none() && self.watch.is_none() {
+                    if self.params.verbose {
+                        eprintln!("MIP: GFRST: restart check again after the root node ({} newly fixed integer columns, {:.2}s)", self.newly_fixed_ints(), self.start.elapsed().as_secs_f64());
+                    }
+                    if let Some(r) = self.maybe_restart() {
+                        return r;
+                    }
                 }
             }
             // 従を始める: 待ち行列のノードが `ENOMOTO_T_MIP_TREE_SPAWN_NODES` 個 (既定 2、根を分枝した後) たまったら始め、
@@ -27817,6 +27841,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
         }
         let after = self.newly_fixed_ints();
+        if after > before && gfrst_on() && self.pool.is_none() {
+            self.gfrst_pending = true;
+        }
         let g = &super::domain::GF_STATS;
         g[4].fetch_add(1, Relaxed);
         g[5].fetch_add(nt, Relaxed);
