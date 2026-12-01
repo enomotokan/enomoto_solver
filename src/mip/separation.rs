@@ -9728,9 +9728,10 @@ pub(super) fn fc_fracs(p: &MipProblem) -> (f64, f64) {
 /// 試作 `ENOMOTO_MIP_FCMIX` (既定では使わない、analysis/bighighs_20261201 の C 型 §5.9): 根のカット選択を、固定費用のネットワーク型の
 /// 2 択の判定 (行の割合 ≥ 0.7 かつ列の割合 ≥ 0.9) の代わりに、重み w = 行の割合 × 列の割合 ([`fc_fracs`]) で既定の値 (質の下限
 /// `ENOMOTO_T_CUTSEL_MIN_REL` 0.5・平行度 `ENOMOTO_T_CUTSEL_MAXPAR` 0.3) と緩めた値 (`ENOMOTO_T_CUTSEL_FC_MIN_REL` 0・`ENOMOTO_T_CUTSEL_FC_MAXPAR` 0.9)
-/// のあいだで線形に決める。さらに tableau 行のカットは、密度 d = 1 / (1 + K × 非零の数 / 問題の行の非零の和) (K は 1 ラウンドの本数の上限、
-/// 「1 ラウンド全部がこの密さなら LP の非零が何倍になるか」) で点数に d を掛け、そのカットの値を問題の値と既定の値のあいだで d で動かす
-/// (密なら既定の選択に近づき後回し、疎なら他のカットと同じ)。中心や傾きの値はなく、新しい閾値はない。スレッドの数によらない
+/// のあいだで線形に決める。さらに tableau 行のカットは、度合い d = min(1, 同じラウンドの tableau 行以外の候補の非零の中央値 / そのカットの非零)
+/// で点数に d を掛け、そのカットの値を問題の値と既定の値のあいだで d で動かす (ほかの候補より密なほど既定の選択に近づき後回し、同じ程度か
+/// 疎なら他のカットと同じ)。値 `k` なら第 1 版の d = 1 / (1 + K × 非零の数 / 問題の行の非零の和) (K は 1 ラウンドの本数の上限)。
+/// 中心や傾きの値はなく、新しい閾値はない。スレッドの数によらない
 pub(crate) fn fcmix() -> bool {
     static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *V.get_or_init(|| env_str!("ENOMOTO_MIP_FCMIX").is_some_and(|v| v != "0" && v != "off"))
@@ -9740,8 +9741,28 @@ pub(crate) fn fcmix() -> bool {
 fn select_cuts_fcmix(cands: Vec<Candidate>, max_cuts: usize, p: &MipProblem, w: f64, k: f64) -> Vec<Candidate> {
     let (r0, p0) = (tunable!("ENOMOTO_T_CUTSEL_MIN_REL", 0.5, f64), tunable!("ENOMOTO_T_CUTSEL_MAXPAR", 0.3, f64));
     let (r1, p1) = (tunable!("ENOMOTO_T_CUTSEL_FC_MIN_REL", 0.0, f64), tunable!("ENOMOTO_T_CUTSEL_FC_MAXPAR", 0.9, f64));
+    // 切り分け用の値: `w` は tableau 行の後回しなし (d = 1)、`t` は重みを 1 に固定 (今の緩めた選択) して tableau 行の後回しだけ
+    let mode = env_str!("ENOMOTO_MIP_FCMIX");
+    let w = if mode == Some("t") { 1.0 } else { w };
     let (rw, pw) = (r0 + (r1 - r0) * w, p0 + (p1 - p0) * w);
     let cnorm = p.cost.iter().map(|c| c * c).sum::<f64>().sqrt();
+    // 案 (a) (`ENOMOTO_MIP_FCMIX` の既定): tableau 行のカットの度合い d = min(1, 同じラウンドの tableau 行以外の候補の非零の中央値 / そのカットの非零)。
+    // 値 `k` なら第 1 版 (d = 1 / (1 + K × 非零 / 問題の行の非零の和))
+    let med = {
+        let mut v: Vec<usize> = cands.iter().filter(|c| c.src % sepprof::SRC_FACE != sepprof::SRC_TAB).map(|c| c.coefs.len()).collect();
+        v.sort_unstable();
+        if v.is_empty() { None } else { Some(if v.len() % 2 == 1 { v[v.len() / 2] as f64 } else { 0.5 * (v[v.len() / 2 - 1] + v[v.len() / 2]) as f64 }) }
+    };
+    let by_k = env_str!("ENOMOTO_MIP_FCMIX") == Some("k");
+    let tab_d = |nnz: usize| -> f64 {
+        if mode == Some("w") {
+            1.0
+        } else if by_k {
+            1.0 / (1.0 + k * nnz as f64)
+        } else {
+            med.map_or(1.0, |m| (m / nnz.max(1) as f64).min(1.0))
+        }
+    };
     // (点数, ノルム, 質の下限の倍率, 平行度の上限, カット)
     let mut scored: Vec<(f64, f64, f64, f64, Candidate)> = cands
         .into_iter()
@@ -9749,7 +9770,7 @@ fn select_cuts_fcmix(cands: Vec<Candidate>, max_cuts: usize, p: &MipProblem, w: 
             let nc = c.coefs.iter().map(|&(_, v)| v * v).sum::<f64>().sqrt();
             let s = cut_score(&c, p, cnorm);
             if c.src % sepprof::SRC_FACE == sepprof::SRC_TAB {
-                let d = 1.0 / (1.0 + k * c.coefs.len() as f64);
+                let d = tab_d(c.coefs.len());
                 (s * d, nc, rw * d + r0 * (1.0 - d), pw * d + p0 * (1.0 - d), c)
             } else {
                 (s, nc, rw, pw, c)
@@ -9760,6 +9781,10 @@ fn select_cuts_fcmix(cands: Vec<Candidate>, max_cuts: usize, p: &MipProblem, w: 
     let Some(best) = scored.first().map(|s| s.0) else { return Vec::new() };
     let (goodmaxpar, good) = (tunable!("ENOMOTO_T_CUTSEL_GOODMAXPAR", 0.7, f64), 0.9 * best);
     let mut chosen: Vec<(f64, Candidate)> = Vec::new();
+    if env_str!("ENOMOTO_MIP_DEBUG_CUTSEL").is_some() {
+        let tn: Vec<usize> = scored.iter().filter(|x| x.4.src % sepprof::SRC_FACE == sepprof::SRC_TAB).map(|x| x.4.coefs.len()).collect();
+        eprintln!("CUTSEL FCMIX: tableau cands {} nnz mean {:.1}", tn.len(), tn.iter().sum::<usize>() as f64 / tn.len().max(1) as f64);
+    }
     for (score, nc, mr, mp, c) in scored {
         if chosen.len() >= max_cuts {
             break;
@@ -9774,7 +9799,7 @@ fn select_cuts_fcmix(cands: Vec<Candidate>, max_cuts: usize, p: &MipProblem, w: 
     }
     if env_str!("ENOMOTO_MIP_DEBUG_CUTSEL").is_some() {
         let nt = chosen.iter().filter(|(_, c)| c.src % sepprof::SRC_FACE == sepprof::SRC_TAB).count();
-        eprintln!("CUTSEL FCMIX: w {w:.3}, best {best:.4}, chosen {} (tableau {nt})", chosen.len());
+        eprintln!("CUTSEL FCMIX: w {w:.3}, best {best:.4}, non-tableau nnz median {med:?}, chosen {} (tableau {nt})", chosen.len());
     }
     chosen.into_iter().map(|(_, c)| c).collect()
 }
