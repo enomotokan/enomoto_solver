@@ -90,6 +90,11 @@ impl McfNetwork {
         self.arc_cap.len()
     }
 
+    /// 節点の流量保存の行の番号 (診断 `ENOMOTO_MIP_HIDNET_COUNT` の重なりの数え用)
+    pub fn node_row_ids(&self) -> Vec<usize> {
+        self.node_rows.iter().flatten().map(|&(r, _, _)| r).collect()
+    }
+
     /// 網が使う元の行の番号 (節点の行と容量の行。補った節点の行は中の元の行に開く。昇順・重複なし)。ほかの構造の検出との重なりを数える用
     pub fn rows(&self) -> Vec<usize> {
         let mut v: Vec<usize> = Vec::new();
