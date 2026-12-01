@@ -251,10 +251,17 @@ pub(super) struct McfStats {
 /// 値 `a` なら、元の検出が通ったときも補った問題で探し、網の節点の行の数 (Σ 節点 × 品種) が増えればそちらを使う
 fn mcf_repair_mode() -> Option<&'static str> {
     static M: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
-    M.get_or_init(|| env_str!("ENOMOTO_MIP_MCF_REPAIR").filter(|v| *v != "0").map(|v| v.to_string())).as_deref()
+    // 既定は `a` (2026-12-01、利用者の判断)。`0`・`off` で補わない前の形に戻る
+    M.get_or_init(|| match env_str!("ENOMOTO_MIP_MCF_REPAIR") {
+        Some(v) if v == "0" || v == "off" => None,
+        Some(v) => Some(v.to_string()),
+        None => Some("a".to_string()),
+    })
+    .as_deref()
 }
 
-/// `p` から MCF の網を探す (見つからなければ空)。`ENOMOTO_MIP_MCF_REPAIR` なら、失敗したとき欠けた節点の行を補って探し直す
+/// `p` から MCF の網を探す (見つからなければ空)。`ENOMOTO_MIP_MCF_REPAIR` (既定 `a`) なら、欠けた節点の行を補って探し直す
+/// (`=1` は失敗したときだけ、`=a` は通ったときも網が大きくなればそちらを使う。`=0`・`off` で補わない)
 pub(super) fn extract(p: &MipProblem) -> (Vec<McfNetwork>, McfStats) {
     let (nets, st) = extract_base(p);
     let Some(mode) = mcf_repair_mode() else { return (nets, st) };

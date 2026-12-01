@@ -1,5 +1,11 @@
 # MCF の網の欠けた節点の行を補う (2026-11-30〜、利用者の承認済み)
 
+**2026-12-01 に既定にした (`ENOMOTO_MIP_MCF_REPAIR` の既定は `a`、利用者の判断)。** `=0`・`off` で補わない前の形に戻る。
+
+- check_default は 6 問とも一致し、基準は変わらない (mik-250-20-75-4 3969、markshare_4_0 216850)。
+- fuzz 7 本は誤答 0、cargo test は 429 本通る。
+- 経緯は docs/improvement_history.md の同じ日付の項。
+
 ## 背景
 
 MCF (多品種フロー) の検出は src/mip/mcf.rs にあり、SCIP の sepa_mcf の移植。品種ごとに、全節点の流量保存の行がそろっていることを前提にしている。
@@ -86,7 +92,7 @@ MCF (多品種フロー) の検出は src/mip/mcf.rs にあり、SCIP の sepa_m
   - cuanza (1.09 → 1.96 秒)・kasavu (0.54 → 1.17 秒) は、補う行が上限より短いので、ふるいに掛からない。
   - exp-1-500-5-5・lotsize の補った網は変わらない。
 
-## 2. 段階 2: 補う試作 `ENOMOTO_MIP_MCF_REPAIR` (既定オフ)
+## 2. 段階 2: 補う試作 `ENOMOTO_MIP_MCF_REPAIR` (試した時は既定オフ、2026-12-01 から既定 `a`)
 
 **中身**
 
