@@ -650,9 +650,13 @@ fn scale_factors(n: usize, rows: &[Vec<(usize, f64)>]) -> (Vec<f64>, Vec<f64>) {
     (rs.into_iter().map(p2).collect(), cs.into_iter().map(p2).collect())
 }
 
-/// 試作 `ENOMOTO_MIP_ROOTLP_SCALE_IMPROVE` を使うか ([`TwoStageLp::scale_once_applies`])
-fn scale_improve_on() -> bool {
-    env_str!("ENOMOTO_MIP_ROOTLP_SCALE_IMPROVE").is_some_and(|v| v != "0")
+/// 試作 `ENOMOTO_MIP_ROOTLP_SCALE_IMPROVE` の値 ([`TwoStageLp::scale_once_applies`]): 0 使わない、1 行の数の条件は残す、2 改善の係数だけで決める
+fn scale_improve_mode() -> u8 {
+    match env_str!("ENOMOTO_MIP_ROOTLP_SCALE_IMPROVE") {
+        Some("2") => 2,
+        Some(v) if v != "0" => 1,
+        _ => 0,
+    }
 }
 
 /// 尺度 `rs`・`cs` (係数 `rs_i a_ij cs_j`) をかけたときの均衡の改善の係数 (HiGHS の `equilibrationScaleMatrix` の判断にならう。1 以上なら改善)。
@@ -2352,12 +2356,21 @@ impl TwoStageLp {
     }
 
     fn scale_once_applies(&self) -> bool {
-        if self.rows.len() < tunable!("ENOMOTO_T_MIP_ROOTLP_SCALE_MIN_M", 10000usize, usize) {
+        // 診断 `ENOMOTO_MIP_ROOTLP_SCALE_COUNT` (analysis/nslp_20261201 の 13 節、P で当たる問題を数える): 最初の判断で行の数・係数の幅・
+        // 改善の係数を 1 行出してプロセスを終える
+        if env_str!("ENOMOTO_MIP_ROOTLP_SCALE_COUNT").is_some() {
+            let (rs, cs) = scale_factors(self.n, &self.rows);
+            eprintln!("ROOTLP_SCALE_COUNT {{\"rows\": {}, \"cols\": {}, \"range\": {:.6e}, \"improve\": {:.6}}}", self.rows.len(), self.n, coef_range(&self.rows), scale_improvement(self.n, &self.rows, &rs, &cs));
+            std::process::exit(0);
+        }
+        let mode = scale_improve_mode();
+        // 値 `2` は行の数の条件 (`ENOMOTO_T_MIP_ROOTLP_SCALE_MIN_M`) も外し、改善の係数だけで決める
+        if mode != 2 && self.rows.len() < tunable!("ENOMOTO_T_MIP_ROOTLP_SCALE_MIN_M", 10000usize, usize) {
             return false;
         }
         // 試作 `ENOMOTO_MIP_ROOTLP_SCALE_IMPROVE=1` (既定では使わない、analysis/nslp_20261201 の 13 節): 係数の幅の閾値の代わりに、
         // 尺度 ([`scale_factors`]) をかけると均衡が改善するか ([`scale_improvement`] >= 1、HiGHS の `equilibrationScaleMatrix` と同じ判断) で決める
-        if scale_improve_on() {
+        if mode != 0 {
             let (rs, cs) = scale_factors(self.n, &self.rows);
             let f = scale_improvement(self.n, &self.rows, &rs, &cs);
             if env_str!("ENOMOTO_SIMPLEX_SCALE_LOG").is_some() {
