@@ -64,6 +64,7 @@ pub(crate) mod cutmix;
 pub(crate) mod mcf;
 mod hidnet;
 pub(crate) mod clique;
+pub(crate) mod alldiff;
 pub(crate) mod vbclq;
 pub(crate) mod pretime;
 pub(crate) mod tpre;
@@ -2576,6 +2577,9 @@ pub(crate) fn rows_fingerprint(rows: &[Vec<(usize, f64)>]) -> u64 {
 
 fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) -> solver::MipResult {
     wc_mark("before the solve", params.submip);
+    if !params.submip && params.restarts == 0 {
+        report_outer_components(p, 0, "before presolve");
+    }
     let start = RESTART_SOL.with(|s| s.borrow_mut().take());
     if !params.submip {
         // 試作 `ENOMOTO_MIP_VBCLQ` の `e`: この求解の前処理で回したかの印を消す (前の求解の残りを持ち越さない)
@@ -3174,6 +3178,9 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
             solver::MipResult { status: MipStatus::Infeasible, x: None, objective: None, best_bound: f64::INFINITY, nodes: 0, lp_iterations: 0 }
         }
         Some(Presolved::Reduced { mut prob, mut postsolve, scaling }) => {
+            if !params.submip {
+                report_outer_components(&prob, params.restarts, &format!("after presolve ({:.2} s)", t_pre.elapsed().as_secs_f64()));
+            }
             if params.submip && debug_submip_components() && heuristics::SUBMIP_DEPTH.with(|d| d.get()) == 1 {
                 report_submip_components(&prob, "after presolve");
             }
@@ -3229,22 +3236,41 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
             if env_str!("ENOMOTO_MIP_SYMPRE0_DIAG").is_some() && !params.submip && params.restarts == 0 && !early_sol {
                 sympre0::diag(&prob, "after");
             }
-            // 試作 `ENOMOTO_MIP_DEPDROP=sb` (比べ用): 従属な等式を対称性の検出の前に消す ([`solver::depdrop_struct`])
+            // 試作 `ENOMOTO_MIP_DEPDROP=s` (既定では使わない、analysis/nodewarm_20261129 の 14 節): 対称性の検出の前に、消す前の行から構造
+            // (多品種フローの網) を探し、従属な等式を消す ([`solver::depdrop_struct`])。順は ROWCLEAN → 構造の検出 → 従属な等式を消す →
+            // 対称性の検出 (利用者の判断: nu25-pr12 では消した後の検出で生成元 13 個、消す前は 1 個)。`sa` は比べ用で、対称性の検出の後に消す
             let dds = solver::depdrop_struct_mode().filter(|_| !early_sol && !params.submip);
-            let prob = if dds.is_some_and(|m| m.contains('b')) { solver::depdrop_struct(prob, &params) } else { prob };
             // 前処理の最後に作り、全スレッドで共有する構造 ([`problem::PreStruct`]、[`build_prestruct`])。ROWCLEAN の後・対称性の検出の前に、
             // 対称性の行を足す前の行から作る ([`add_symmetry_rows`] は引き継ぐ)。サブ MIP は通らない
+            // 診断 `ENOMOTO_MIP_DEBUG_ROWREV` (analysis/depdrop3_20261201): 構造を作る前に行の順を逆にする (行の順だけによる道筋の揺れを見る)
+            let prob = if !early_sol && !params.submip && env_str!("ENOMOTO_MIP_DEBUG_ROWREV").is_some() { reverse_rows(prob) } else { prob };
             let prob = if !early_sol && !params.submip { build_prestruct(prob, &params) } else { prob };
             // 診断 `ENOMOTO_MIP_HIDNET_COUNT` (analysis/hidnet_20261201): 前処理の後の問題で隠れた網の構造を数えて 1 行出す ([`hidnet::count_line`])。
+            // 比べ先は補いをしない従来の網の検出 ([`mcf::extract_base`])。
             // 動きは変えない。値に `x` があれば出した後でプロセスを終える
             if env_str!("ENOMOTO_MIP_HIDNET_COUNT").is_some() && !early_sol && !params.submip && params.restarts == 0 {
                 let t = std::time::Instant::now();
-                let (nets, st) = mcf::extract(&prob);
+                let (nets, st) = mcf::extract_base(&prob);
                 eprintln!("{}", hidnet::count_line(&prob, &nets, st.fail, t.elapsed().as_secs_f64()));
                 if env_str!("ENOMOTO_MIP_HIDNET_COUNT").is_some_and(|v| v.contains('x')) {
                     std::process::exit(0);
                 }
             }
+            // 診断 `ENOMOTO_MIP_MCF_REPAIR_DIAG` (動きは変えない、analysis/mcfrepair_20261130): 前処理の後の問題で、網の検出の結果と、
+            // 品種ごとに欠けた節点の行を補った問題での検出の結果を出す。値が `x` なら出した後でプロセスを終える (数えるだけの計測用)
+            if let Some(v) = env_str!("ENOMOTO_MIP_MCF_REPAIR_DIAG").filter(|_| !early_sol && !params.submip && params.restarts == 0) {
+                eprintln!("MCF REPAIR DIAG: rows {} cols {} | {}", prob.m, prob.n, mcf::repair_diag(&prob));
+                if v == "x" {
+                    std::process::exit(0);
+                }
+            }
+            let prob = if dds.is_some_and(|m| !m.contains('a')) { solver::depdrop_struct(prob, &params) } else { prob };
+            // 試作 `ENOMOTO_MIP_ROWDOM` (既定オフ、analysis/rowdom_20261201): 構造の検出の後・対称性の検出の前に、ほかの行の側と列の境界から出る
+            // 不等式の側を外す ([`rowdom`])。サブ MIP では使わない
+            let prob = match rowdom_mode() {
+                Some(m) if !early_sol && !params.submip => rowdom(prob, m, params.verbose),
+                _ => prob,
+            };
             let prob = if !early_sol && (!params.submip || subb::sub_tables()) && params.restarts == 0 && env_str!("ENOMOTO_MIP_NO_SYMMETRY").is_none() && !sym_late {
                 add_symmetry_rows(prob, params.verbose, &mut postsolve, false)
             } else if sym_restart {
@@ -3261,9 +3287,8 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
             if !params.submip && params.restarts > 0 && !sym_restart {
                 sym_of_reverify(&prob, params.verbose);
             }
-            // 試作 `ENOMOTO_MIP_DEPDROP=s` (既定では使わない、analysis/nodewarm_20261129 の 14 節): 対称性の検出の後に、多品種フローの網を探し、
-            // 従属な等式を消す ([`solver::depdrop_struct`])。対称性の生成元は列の置換なので、含意される行を消しても使える
-            let prob = if dds.is_some_and(|m| !m.contains('b')) { solver::depdrop_struct(prob, &params) } else { prob };
+            // 試作 `ENOMOTO_MIP_DEPDROP=sa` (比べ用): 対称性の検出の後に消す (対称性の生成元は列の置換なので、含意される行を消しても使える)
+            let prob = if dds.is_some_and(|m| m.contains('a')) { solver::depdrop_struct(prob, &params) } else { prob };
             // 診断用: 対称性の行を加えた後の問題 (`ENOMOTO_MIP_DEBUG_DUMP_PRESOLVED3=ファイル`)。`ENOMOTO_MIP_DEBUG_STOP_PRESOLVED` なら
             // 書き出した後にプロセスを終える (前処理の結果の再現性の確かめ用。前処理の時間は書き出しの前に出す)
             if let Some(f) = env_str!("ENOMOTO_MIP_DEBUG_DUMP_PRESOLVED3").filter(|_| !params.submip && params.restarts == 0) {
@@ -3411,6 +3436,9 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
             }
         }
         None => {
+            if !params.submip {
+                report_outer_components(p, params.restarts, &format!("after presolve (no reduction, {:.2} s)", t_pre.elapsed().as_secs_f64()));
+            }
             if params.submip && debug_submip_components() && heuristics::SUBMIP_DEPTH.with(|d| d.get()) == 1 {
                 report_submip_components(p, "after presolve (no reduction)");
             }
@@ -4046,6 +4074,55 @@ fn ho6_symrestart_due() -> bool {
     none(SYM_OF_GENS.with(|t| t.borrow().as_ref().map(|g| g.len()))) && none(SYM_LEX_GENS.with(|t| t.borrow().as_ref().map(|g| g.len()))) && none(ORBITOPES.with(|t| t.borrow().as_ref().map(|o| o.len())))
 }
 
+/// 試作 `ENOMOTO_MIP_ROWDOM` (既定オフ、analysis/rowdom_20261201): 支配される不等式の側を外す。`c` は数えるだけ (問題を変えない)、
+/// それ以外 (`1`) は外す
+fn rowdom_mode() -> Option<&'static str> {
+    env_str!("ENOMOTO_MIP_ROWDOM").filter(|v| *v != "0" && *v != "off")
+}
+
+/// 試作 `ENOMOTO_MIP_ROWDOM`: ほかの行の側と列の境界から出る不等式の側 ([`crate::presolve::rowdominance::find_dominated_sides`]) を外す。
+/// 範囲つきの行は外れた側を無限にし、両側とも無くなった行は消す ([`solver::drop_rows`])。等式の行と、MCF の網 ([`MipProblem::mcf_pre`]) が
+/// 使う行は外さない。`mode == "c"` なら数を出すだけで問題は変えない
+fn rowdom(p: MipProblem, mode: &str, _verbose: bool) -> MipProblem {
+    let t0 = std::time::Instant::now();
+    let mut protect = vec![false; p.m];
+    if let Some(pre) = p.mcf_pre() {
+        for g in &pre.nets {
+            for r in g.rows_used() {
+                if r < p.m {
+                    protect[r] = true;
+                }
+            }
+        }
+    }
+    let (sides, npairs) = crate::presolve::rowdominance::find_dominated_sides(p.n, &p.rows, &p.row_lo, &p.row_up, &p.col_lo, &p.col_up, &protect);
+    let mut lo_off = vec![false; p.m];
+    let mut up_off = vec![false; p.m];
+    for &(i, up) in &sides {
+        if up { up_off[i] = true } else { lo_off[i] = true }
+    }
+    let drop: Vec<bool> = (0..p.m).map(|i| (up_off[i] || !p.row_up[i].is_finite()) && (lo_off[i] || !p.row_lo[i].is_finite()) && (up_off[i] || lo_off[i])).collect();
+    let ndrop = drop.iter().filter(|&&d| d).count();
+    let nhalf = sides.len() - (0..p.m).filter(|&i| drop[i]).map(|i| up_off[i] as usize + lo_off[i] as usize).sum::<usize>();
+    // 段階 1 の数え (既定オフの試作なので verbose に依らず出す)
+    eprintln!("MIP: ROWDOM: {} dominated sides of {} rows ({} rows dropped, {} ranged rows lose one side), {} pairs compared ({:.3}s{})", sides.len(), p.m, ndrop, nhalf, npairs, t0.elapsed().as_secs_f64(), if mode == "c" { ", count only" } else { "" });
+    if mode == "c" || sides.is_empty() {
+        return p;
+    }
+    let mut p = p;
+    for i in 0..p.m {
+        if !drop[i] {
+            if up_off[i] {
+                p.row_up[i] = f64::INFINITY;
+            }
+            if lo_off[i] {
+                p.row_lo[i] = f64::NEG_INFINITY;
+            }
+        }
+    }
+    solver::drop_rows(p, &drop, false)
+}
+
 /// 前処理の最後 (ROWCLEAN の後・対称性の検出の前) に [`problem::PreStruct`] の欄を 1 つずつ埋め、[`MipProblem::pre`] に置く。何も埋めなければ `p` をそのまま返す。
 /// - `vb`: 変数上下限 ([`cuts::VarBounds::from_rows`])。分離 ([`solver::Solver::separate`]) とヒューリスティクス (vbounds) が、
 ///   スレッドごと・呼ぶごとに作っていたのを 1 回にする。結果は変わらない (同じ p の行から作る)。`ENOMOTO_MIP_PRE_VB=0` で作らない
@@ -4054,10 +4131,32 @@ fn build_prestruct(mut p: MipProblem, _params: &MipParams) -> MipProblem {
     if env_def!("ENOMOTO_MIP_PRE_VB", "1").is_some() {
         s.vb = Some(std::sync::Arc::new(cuts::VarBounds::from_rows(p.n, &p.is_int, &p.rows, &p.row_lo, &p.row_up)));
     }
-    if s.vb.is_some() {
+    // 試作 `ENOMOTO_MIP_DEPDROP=s` (analysis/nodewarm_20261129 の 14 節): 多品種フローの網 (根の最初の分離からここへ移した) とクリークのグラフを、
+    // 従属な等式を消す前 ([`solver::depdrop_struct`] の前) の行から作る
+    if solver::depdrop_struct_mode().is_some() {
+        let (nets, _) = mcf::extract(&p);
+        if !nets.is_empty() {
+            s.mcf = Some(std::sync::Arc::new(mcf::McfPre { nets, aux: std::sync::Arc::new(Vec::new()), base_m: p.m }));
+        }
+        let binary: Vec<bool> = (0..p.n).map(|j| p.is_int[j] && p.col_lo[j] >= 0.0 && p.col_up[j] <= 1.0).collect();
+        s.clique = clique::CliqueGraph::build_with_stop(p.n, &p.rows, &p.row_lo, &p.row_up, &binary, &p.col_lo, &p.col_up, &p.conflict_edges, &presolve_stop).map(std::sync::Arc::new);
+    }
+    if s.vb.is_some() || s.mcf.is_some() || s.clique.is_some() {
         p.pre = Some(std::sync::Arc::new(s));
     }
     p
+}
+
+/// 診断 `ENOMOTO_MIP_DEBUG_ROWREV`: 行の順を逆にした問題 (含意は持ち越す。前処理の最後の構造はまだ無い所で使う)
+fn reverse_rows(p: MipProblem) -> MipProblem {
+    let MipProblem { col_lo, col_up, cost, offset, sense_sign, is_int, mut rows, mut row_lo, mut row_up, conflict_edges, implied_bounds, .. } = p;
+    rows.reverse();
+    row_lo.reverse();
+    row_up.reverse();
+    let mut q = MipProblem::from_rows(col_lo, col_up, cost, offset, sense_sign, is_int, rows, row_lo, row_up);
+    q.conflict_edges = conflict_edges;
+    q.implied_bounds = implied_bounds;
+    q
 }
 
 fn sym_of_reverify(p: &MipProblem, verbose: bool) {
@@ -4312,6 +4411,11 @@ fn merge_twin_classes(prob: MipProblem, classes: &[Vec<usize>], postsolve: &mut 
     // (前に作ったものも妥当だが、作り直さないと、構造を共有する前 (分離がその場で作っていた) と結果が変わる)。ほかの欄はそのまま引き継ぐ
     q.pre = pre.map(|s| {
         let mut s = (*s).clone();
+        // クリークのグラフは捨てる (併合した列は上限が 1 を超えうる。分離がその場で作り直す)。MCF の網はそのまま使える
+        // (網は行の重みを選ぶだけで、消した従属な等式は残りの等式の一次結合なので、双子の係数は消した行でも等しい)
+        if removed.iter().any(|&r| r) {
+            s.clique = None;
+        }
         if s.vb.is_some() {
             s.vb = Some(std::sync::Arc::new(cuts::VarBounds::from_rows(q.n, &q.is_int, &q.rows, &q.row_lo, &q.row_up)));
         }
@@ -9925,6 +10029,11 @@ pub(crate) fn debug_submip_components() -> bool {
 /// 自由な列 (下限 < 上限) だけで見た連結成分の大きさ (列の数、大きい順)。行は自由な列を 2 本以上含むものだけがつなぐ。
 /// `drop` が真の列はつながりから外す (分枝で固定したと思った列。成分の数にも数えない)。
 fn free_column_components(p: &MipProblem, drop: &[bool]) -> Vec<usize> {
+    free_column_components_int(p, drop).into_iter().map(|(k, _)| k).collect()
+}
+
+/// [`free_column_components`] と同じ連結成分を、(列の数, そのうち整数列の数) で返す (列の数の大きい順、同じなら整数列の多い順)。
+fn free_column_components_int(p: &MipProblem, drop: &[bool]) -> Vec<(usize, usize)> {
     let n = p.n;
     let mut parent: Vec<usize> = (0..n).collect();
     fn find(par: &mut [usize], mut x: usize) -> usize {
@@ -9952,16 +10061,48 @@ fn free_column_components(p: &MipProblem, drop: &[bool]) -> Vec<usize> {
             }
         }
     }
-    let mut size = vec![0usize; n];
+    let mut size = vec![(0usize, 0usize); n];
     for j in 0..n {
         if free(j) {
             let r = find(&mut parent, j);
-            size[r] += 1;
+            size[r].0 += 1;
+            size[r].1 += p.is_int[j] as usize;
         }
     }
-    let mut s: Vec<usize> = size.into_iter().filter(|&k| k > 0).collect();
+    let mut s: Vec<(usize, usize)> = size.into_iter().filter(|&(k, _)| k > 0).collect();
     s.sort_unstable_by(|a, b| b.cmp(a));
     s
+}
+
+/// 診断 `ENOMOTO_MIP_DEBUG_COMPONENTS` (既定では使わない。動きは変えない): 外側の問題の前処理の後 (再スタートの後も) に、自由な列の
+/// 連結成分 ([`free_column_components_int`]: 2 列以上の行がつなぐ) を 1 行出す。2 列以上の成分の数、最大の成分の列の数と自由な列に
+/// 占める割合、1 列だけの成分の数、大きい成分から 8 つの「列の数/整数列の数」、数えるのにかかった時間。
+/// 元の問題を成分ごとに分けて解く案 (SCIP の presol components に当たるもの) の見込みを数える (analysis/components_20261201/)
+pub(crate) fn report_outer_components(p: &MipProblem, restarts: u32, stage: &str) {
+    if env_str!("ENOMOTO_MIP_DEBUG_COMPONENTS").is_none() {
+        return;
+    }
+    let t0 = std::time::Instant::now();
+    let comps = free_column_components_int(p, &vec![false; p.n]);
+    let secs = t0.elapsed().as_secs_f64();
+    let nfree: usize = comps.iter().map(|c| c.0).sum();
+    let nint: usize = comps.iter().map(|c| c.1).sum();
+    let multi: Vec<&(usize, usize)> = comps.iter().filter(|c| c.0 >= 2).collect();
+    let single = comps.len() - multi.len();
+    let single_int = comps.iter().filter(|c| c.0 == 1 && c.1 == 1).count();
+    let largest = multi.first().map(|c| c.0).unwrap_or(0);
+    let frac = if nfree > 0 { largest as f64 / nfree as f64 } else { 0.0 };
+    // 2 列以上で整数列を含む成分の数 (分けて解くと木が足し算になるもの)
+    let multi_int = multi.iter().filter(|c| c.1 > 0).count();
+    let top: Vec<String> = multi.iter().take(8).map(|c| format!("{}/{}", c.0, c.1)).collect();
+    eprintln!(
+        "COMP: restarts {restarts} {stage}: rows {}, cols {}, free cols {nfree} (int {nint}); components>=2 {} (with int {multi_int}), largest {largest} ({frac:.4}), singletons {single} (int {single_int}); top [{}]; {:.6} s",
+        p.m,
+        p.n,
+        multi.len(),
+        top.join(","),
+        secs
+    );
 }
 
 /// 診断 `ENOMOTO_MIP_DEBUG_SUBMIP_COMPONENTS` (既定では使わない): サブ MIP `p` の自由な列の連結成分を 1 行出す。そのまま (`as is`) と、
