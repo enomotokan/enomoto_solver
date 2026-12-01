@@ -59,7 +59,7 @@ fn feq(a: f64, b: f64) -> bool {
 
 /// 検出した網 (連結成分 1 つ)。行の番号は元の行 (LP の行 0..m) の番号。
 #[derive(Debug, Clone)]
-pub(super) struct McfNetwork {
+pub(crate) struct McfNetwork {
     pub nnodes: usize,
     pub ncom: usize,
     /// 向きのある網か (反対向きの弧が容量を共有するなら向きなし)
@@ -88,6 +88,11 @@ type VirtRow = (Vec<(usize, f64)>, f64, f64);
 impl McfNetwork {
     pub fn narcs(&self) -> usize {
         self.arc_cap.len()
+    }
+
+    /// 節点の流量保存の行の番号 (診断 `ENOMOTO_MIP_HIDNET_COUNT` の重なりの数え用)
+    pub fn node_row_ids(&self) -> Vec<usize> {
+        self.node_rows.iter().flatten().map(|&(r, _, _)| r).collect()
     }
 
     /// 網が使う元の行の番号 (節点の行と容量の行。補った節点の行は中の元の行に開く。昇順・重複なし)。ほかの構造の検出との重なりを数える用
@@ -167,15 +172,32 @@ impl McfNetwork {
     }
 }
 
-/// 試作 `ENOMOTO_MIP_DEPDROP=s` (analysis/nodewarm_20261129 の 14 節): 前処理の最後 (対称性の検出の後) に、従属な等式を消す前の問題で
+/// 試作 `ENOMOTO_MIP_DEPDROP=s` (analysis/nodewarm_20261129 の 14 節): 前処理の最後 (対称性の検出の前) に、従属な等式を消す前の問題で
 /// 探した網と、消した等式。網の行の番号は消した後の問題の番号で、消した等式 `aux[k]` は番号 m + k (LP の外)。cut-set の集約では
 /// その行の活動量を右辺 b に固定した定数として扱う (案イ `ENOMOTO_MIP_DEPDROP=c` と同じ)。
 /// 消した行は「同じ品種のほかの節点の行の和の符号反転」で作り直せるが、LU が選ぶ従属の組み合わせが品種の中で閉じるとは限らない
 /// (品種をまたぐ等式の一次結合で従属になる行もありうる) ので、作り直さず行そのものを持つ
 #[derive(Debug)]
-pub(super) struct McfPre {
+pub(crate) struct McfPre {
     pub nets: Vec<McfNetwork>,
     pub aux: std::sync::Arc<Vec<(Vec<(usize, f64)>, f64)>>,
+    /// 作ったときの問題の行の数 (網の行の番号で base_m 以上は消した等式 aux[r - base_m])。後で行を後ろに足した問題
+    /// (対称性の行など) で使うときは、[`Self::nets_for`] で今の行の数の後ろへ付け替える
+    pub base_m: usize,
+}
+
+impl McfPre {
+    /// 行の数 m の問題で使う網 (消した等式の番号を m 以降に付け替える)
+    pub fn nets_for(&self, m: usize) -> Vec<McfNetwork> {
+        let mut nets = self.nets.clone();
+        if m != self.base_m {
+            let b = self.base_m;
+            for g in nets.iter_mut() {
+                g.remap_rows(&|r| if r >= b { m + (r - b) } else { r });
+            }
+        }
+        nets
+    }
 }
 
 /// 検出の途中の状態 (SCIP の `MCFDATA`)
@@ -229,10 +251,17 @@ pub(super) struct McfStats {
 /// 値 `a` なら、元の検出が通ったときも補った問題で探し、網の節点の行の数 (Σ 節点 × 品種) が増えればそちらを使う
 fn mcf_repair_mode() -> Option<&'static str> {
     static M: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
-    M.get_or_init(|| env_str!("ENOMOTO_MIP_MCF_REPAIR").filter(|v| *v != "0").map(|v| v.to_string())).as_deref()
+    // 既定は `a` (2026-12-01、利用者の判断)。`0`・`off` で補わない前の形に戻る
+    M.get_or_init(|| match env_str!("ENOMOTO_MIP_MCF_REPAIR") {
+        Some(v) if v == "0" || v == "off" => None,
+        Some(v) => Some(v.to_string()),
+        None => Some("a".to_string()),
+    })
+    .as_deref()
 }
 
-/// `p` から MCF の網を探す (見つからなければ空)。`ENOMOTO_MIP_MCF_REPAIR` なら、失敗したとき欠けた節点の行を補って探し直す
+/// `p` から MCF の網を探す (見つからなければ空)。`ENOMOTO_MIP_MCF_REPAIR` (既定 `a`) なら、欠けた節点の行を補って探し直す
+/// (`=1` は失敗したときだけ、`=a` は通ったときも網が大きくなればそちらを使う。`=0`・`off` で補わない)
 pub(super) fn extract(p: &MipProblem) -> (Vec<McfNetwork>, McfStats) {
     let (nets, st) = extract_base(p);
     let Some(mode) = mcf_repair_mode() else { return (nets, st) };
@@ -445,6 +474,11 @@ fn missing_node_rows(p: &MipProblem) -> Option<(usize, Vec<(Vec<(usize, f64)>, f
         }
         row.sort_by_key(|t| t.0);
         nsingle += row.iter().filter(|&&(c, _)| d.colcom[c] == k as i32).count();
+        // 流量保存の候補の行の密度の上限 ([`Data::extract_flow_rows`] と同じ `MAXFLOWCANDDENSITY`) を超える行は、補っても流量の行に
+        // 選ばれないので作らない (検出の結果は変わらず、探し直しの手間だけを省く。1 品種の集合分割などを流量と取り違えた品種がこれに当たる)
+        if row.len() as f64 > MAXFLOWCANDDENSITY * n as f64 {
+            continue;
+        }
         out.push((row, -up[k], -lo[k], std::mem::take(&mut comb[k])));
     }
     Some((ncom - d.nempty, out, nsingle))
