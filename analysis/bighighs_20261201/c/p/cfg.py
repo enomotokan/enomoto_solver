@@ -10,3 +10,5 @@ CFGS["def2_t4"] = {}
 CFGS["fcmix_t4"] = {"ENOMOTO_MIP_FCMIX": "1"}
 CFGS["fcmix_t1"] = {"ENOMOTO_MIP_FCMIX": "1"}
 CFGS["def3_t4"] = {}
+CFGS["fcmixw_t4"] = {"ENOMOTO_MIP_FCMIX": "w"}
+CFGS["fcmixt_t4"] = {"ENOMOTO_MIP_FCMIX": "t"}
