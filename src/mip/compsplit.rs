@@ -95,6 +95,10 @@ fn extract(p: &MipProblem, cols: &[usize], rows: &[usize], loc: &[usize], fixed_
     // 両方の文字の列がこの成分にある含意だけを引き継ぐ (文字 `2j` は `x_j = 1`、`2j + 1` は `x_j = 0`)
     let inside = |j: usize| j < p.n && loc[j] != usize::MAX && cols.binary_search(&j).is_ok();
     let lit = |l: u32| -> u32 { 2 * loc[(l / 2) as usize] as u32 + (l % 2) };
+    // 確かめ用: 値に `x` があれば、外側の前処理の衝突・含意の上下限を成分に引き継がない (analysis/components_20261201 の課題 3)
+    if env_str!("ENOMOTO_MIP_COMPSPLIT").is_some_and(|v| v.contains('x')) {
+        return q;
+    }
     q.conflict_edges = p.conflict_edges.iter().filter(|&&(a, b)| inside((a / 2) as usize) && inside((b / 2) as usize)).map(|&(a, b)| (lit(a), lit(b))).collect();
     q.implied_bounds = p
         .implied_bounds
@@ -248,67 +252,133 @@ pub(crate) fn try_solve(p: &MipProblem, params: MipParams) -> Option<MipResult> 
     if env_str!("ENOMOTO_MIP_COMPSPLIT").is_some_and(|v| v.contains('d')) {
         eprintln!("COMPSPLIT: {} components, {} copies, {} to solve", k, k - order.len(), order.len());
     }
+    // 値に `p` があれば案 1' (成分を 1 スレッドずつ並べて解く。時間の代わりに手間 [`crate::ticks`] で配る)
+    let par = env_str!("ENOMOTO_MIP_COMPSPLIT").is_some_and(|v| v.contains('p'));
+    let wall_left = |t0: std::time::Instant| (params.time_limit - t0.elapsed().as_secs_f64()).max(0.0);
+    // 案 1' の手間の予算: 残りの壁時計の秒 × 1e9 (手間の重みは合計がおよそ CPU のナノ秒になるように決めてある)。スレッド数を掛けない
+    // (スレッド数によらず各成分の手間の予算が同じになり、1 スレッドの成分の求解は手間で止まるので、結果がスレッド数によらない。
+    // スレッドが多ければ早く終わる)
+    let mut ticks_left = wall_left(t0) * 1e9;
     let mut res: Vec<Option<MipResult>> = vec![None; k];
-    let mut queue: std::collections::VecDeque<usize> = order.iter().copied().collect();
-    // 写した解が実行可能でなかった成分は、代表の後で自分で解く
-    while let Some(c) = queue.pop_front() {
-        let left = (params.time_limit - t0.elapsed().as_secs_f64()).max(0.0);
-        let w_rest: usize = queue.iter().map(|&d| size(d)).sum::<usize>() + size(c);
-        let budget = left * size(c) as f64 / w_rest.max(1) as f64;
-        let child = MipParams { time_limit: budget, tl_base: budget, restarts: 0, cutoff: f64::INFINITY, ..params };
-        let tc = std::time::Instant::now();
-        let r = {
-            let _g = ChildScope::enter();
-            super::solve_problem(&comps[c].sub, child, true)
+    // 1 回目は代表の全部、2 回目は 1 回目に時間切れになった成分を、残りの時間 (案 1' は残りの手間) で前の暫定解から解き直す
+    let mut todo: Vec<usize> = order.clone();
+    let mut infeasible = false;
+    for round in 0..2 {
+        if todo.is_empty() || infeasible {
+            break;
+        }
+        let starts: Vec<Option<Vec<f64>>> = todo.iter().map(|&c| res[c].as_ref().and_then(|r| r.x.clone())).collect();
+        let tr = std::time::Instant::now();
+        let out: Vec<(usize, MipResult, f64, f64)> = if par {
+            let wsum: usize = todo.iter().map(|&c| size(c)).sum::<usize>().max(1);
+            let wall = wall_left(t0);
+            let items: Vec<(usize, f64, Option<Vec<f64>>)> = todo.iter().zip(starts).map(|(&c, st)| (c, ticks_left * size(c) as f64 / wsum as f64, st)).collect();
+            let sizes: Vec<usize> = todo.iter().map(|&c| size(c)).collect();
+            crate::simplex::par_components_dedicated(&items, &sizes, params.threads, |(c, b, st)| {
+                let child = MipParams { time_limit: wall, tl_base: wall, threads: 1, restarts: 0, cutoff: f64::INFINITY, ..params };
+                let (r, used) = solve_child(&comps[*c].sub, child, Some(*b), st.clone());
+                (*c, r, used, *b)
+            })
+        } else {
+            let mut v = Vec::with_capacity(todo.len());
+            for (q, (&c, st)) in todo.iter().zip(starts).enumerate() {
+                let w_rest: usize = todo[q..].iter().map(|&d| size(d)).sum::<usize>().max(1);
+                let budget = wall_left(t0) * size(c) as f64 / w_rest as f64;
+                let child = MipParams { time_limit: budget, tl_base: budget, restarts: 0, cutoff: f64::INFINITY, ..params };
+                let (r, used) = solve_child(&comps[c].sub, child, None, st);
+                let stop = r.status == MipStatus::Infeasible;
+                v.push((c, r, used, budget));
+                if stop {
+                    break;
+                }
+            }
+            v
         };
-        {
+        for (c, r, used, budget) in out {
+            ticks_left = (ticks_left - used).max(0.0);
             user_log!(
-                "Component {c} ({} columns, {} rows): {:?} objective {:?} bound {:e} nodes {} in {:.2}s (budget {:.2}s)",
+                "Component {c} ({} columns, {} rows, round {}): {:?} objective {:?} bound {:e} nodes {} (budget {:.3e}{})",
                 comps[c].sub.n,
                 comps[c].sub.m,
+                round + 1,
                 r.status,
                 r.objective,
                 r.best_bound,
                 r.nodes,
-                tc.elapsed().as_secs_f64(),
-                budget
+                budget,
+                if par { " ticks" } else { " s" }
             );
+            infeasible |= r.status == MipStatus::Infeasible;
+            res[c] = Some(merge(res[c].take(), r));
         }
-        let stop = r.status == MipStatus::Infeasible;
-        // この成分を代表とする写しに解を写す
-        for d in 0..k {
-            if let Some((rep, map)) = &iso[d] {
-                if *rep != c || res[d].is_some() {
-                    continue;
-                }
-                let mut rd = r.clone();
-                if let Some(x) = &r.x {
-                    let mut y = vec![0.0; comps[d].sub.n];
-                    for (t, &v) in x.iter().enumerate() {
-                        y[map[t]] = v;
-                    }
-                    if comps[d].sub.is_feasible(&y, 1e-6) {
-                        rd.objective = Some(comps[d].sub.objective(&y));
-                        rd.x = Some(y);
-                    } else {
-                        if params.verbose {
-                            eprintln!("MIP: COMPSPLIT: the copied solution is infeasible in component {d}; solving it separately");
-                        }
-                        queue.push_back(d);
-                        continue;
-                    }
-                }
-                rd.nodes = 0;
-                rd.lp_iterations = 0;
-                res[d] = Some(rd);
-            }
+        if params.verbose {
+            eprintln!("MIP: COMPSPLIT: round {} done in {:.2}s", round + 1, tr.elapsed().as_secs_f64());
         }
-        res[c] = Some(r);
-        if stop {
+        // 時間切れの成分を解き直す (新しい閾値はない: 残りの時間を時間切れの成分の大きさの比で分ける)
+        todo = order.iter().copied().filter(|&c| res[c].as_ref().is_some_and(|r| r.status == MipStatus::TimeLimit)).collect();
+        if wall_left(t0) <= 0.0 || (par && ticks_left <= 0.0) {
             break;
         }
     }
+    // 写しに代表の解を写す。写した解が写した先で実行可能でなければ、その成分を残りの時間で解く
+    if !infeasible {
+        for d in 0..k {
+            let Some((rep, map)) = &iso[d] else { continue };
+            let Some(r) = res[*rep].clone() else { continue };
+            let mut rd = r.clone();
+            rd.nodes = 0;
+            rd.lp_iterations = 0;
+            if let Some(x) = &r.x {
+                let mut y = vec![0.0; comps[d].sub.n];
+                for (t, &v) in x.iter().enumerate() {
+                    y[map[t]] = v;
+                }
+                if comps[d].sub.is_feasible(&y, 1e-6) {
+                    rd.objective = Some(comps[d].sub.objective(&y));
+                    rd.x = Some(y);
+                } else {
+                    if params.verbose {
+                        eprintln!("MIP: COMPSPLIT: the copied solution is infeasible in component {d}; solving it separately");
+                    }
+                    let left = wall_left(t0);
+                    let child = MipParams { time_limit: left, tl_base: left, restarts: 0, cutoff: f64::INFINITY, ..params };
+                    rd = solve_child(&comps[d].sub, child, None, None).0;
+                }
+            }
+            res[d] = Some(rd);
+        }
+    }
     Some(combine(p, &comps, res, constant, t0))
+}
+
+/// 成分を 1 つ解く (中では分け直さない)。`ticks` があればその手間を期限にする ([`crate::ticks::with_budget`])。`start` は最初の暫定解
+/// (成分の空間。[`super::RESTART_SOL`] で渡す)。返す 2 つ目の値は使った手間
+fn solve_child(sub: &MipProblem, child: MipParams, ticks: Option<f64>, start: Option<Vec<f64>>) -> (MipResult, f64) {
+    let _g = ChildScope::enter();
+    if let Some(x) = start {
+        super::RESTART_SOL.with(|s| *s.borrow_mut() = Some(x));
+    }
+    let t0 = crate::ticks::total();
+    let r = match ticks {
+        Some(b) => crate::ticks::with_budget(b, || super::solve_problem(sub, child, true)),
+        None => super::solve_problem(sub, child, true),
+    };
+    (r, crate::ticks::total() - t0)
+}
+
+/// 同じ成分を 2 回解いた結果を合わせる (下界は大きい方、暫定解は良い方。2 回目が最適・実行不能ならそれ)。
+fn merge(old: Option<MipResult>, new: MipResult) -> MipResult {
+    let Some(old) = old else { return new };
+    if matches!(new.status, MipStatus::Optimal | MipStatus::Infeasible | MipStatus::Unbounded | MipStatus::InfeasibleOrUnbounded) {
+        return MipResult { nodes: old.nodes + new.nodes, lp_iterations: old.lp_iterations + new.lp_iterations, ..new };
+    }
+    let take_new = match (old.objective, new.objective) {
+        (_, None) => false,
+        (None, Some(_)) => true,
+        (Some(a), Some(b)) => b < a,
+    };
+    let (x, objective) = if take_new { (new.x, new.objective) } else { (old.x, old.objective) };
+    MipResult { status: new.status, x, objective, best_bound: old.best_bound.max(new.best_bound), nodes: old.nodes + new.nodes, lp_iterations: old.lp_iterations + new.lp_iterations }
 }
 
 /// 成分ごとの結果から全体の結果を作る (解いていない成分は `None`)。

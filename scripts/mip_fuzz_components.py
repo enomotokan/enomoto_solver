@@ -3,7 +3,9 @@
 
 mip_fuzz_vs_highs.py の乱数問題と mip_fuzz_symmetric.py の割り当て問題 (倍率つき) を 2〜5 個、列をずらして並べる (行は
 ブロックをまたがない)。確率 1/3 で同じブロックをもう 1 つ (列の順を入れ替えて) 並べ、同型の成分を作る。比べるのは状態と
-最適値と、返った解の実行可能性。環境変数はそのまま子に渡るので、`ENOMOTO_MIP_COMPSPLIT=1` を付けて回す。"""
+最適値と、返った解の実行可能性。環境変数はそのまま子に渡るので、`ENOMOTO_MIP_COMPSPLIT=1` を付けて回す。
+`FUZZ_THREADS=k` で求解のスレッド数を渡す (既定は Model.solve の既定)。"""
+import os
 import random
 import sys
 import time
@@ -87,7 +89,7 @@ def ours(lp):
         else:
             if l > -inf: M.add_constraint(e >= l)
             if u < inf: M.add_constraint(e <= u)
-    s = M.solve(mip_rel_gap=1e-9, log=False)
+    s = M.solve(mip_rel_gap=1e-9, log=False, threads=int(os.environ.get("FUZZ_THREADS", "0")) or None)
     return s.status, s.objective, [x.value for x in xs] if s.status == "optimal" else None
 
 
