@@ -2575,6 +2575,9 @@ pub(crate) fn rows_fingerprint(rows: &[Vec<(usize, f64)>]) -> u64 {
 
 fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) -> solver::MipResult {
     wc_mark("before the solve", params.submip);
+    if !params.submip && params.restarts == 0 {
+        report_outer_components(p, 0, "before presolve");
+    }
     let start = RESTART_SOL.with(|s| s.borrow_mut().take());
     if !params.submip {
         // 試作 `ENOMOTO_MIP_VBCLQ` の `e`: この求解の前処理で回したかの印を消す (前の求解の残りを持ち越さない)
@@ -3173,6 +3176,9 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
             solver::MipResult { status: MipStatus::Infeasible, x: None, objective: None, best_bound: f64::INFINITY, nodes: 0, lp_iterations: 0 }
         }
         Some(Presolved::Reduced { mut prob, mut postsolve, scaling }) => {
+            if !params.submip {
+                report_outer_components(&prob, params.restarts, &format!("after presolve ({:.2} s)", t_pre.elapsed().as_secs_f64()));
+            }
             if params.submip && debug_submip_components() && heuristics::SUBMIP_DEPTH.with(|d| d.get()) == 1 {
                 report_submip_components(&prob, "after presolve");
             }
@@ -3406,6 +3412,9 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
             }
         }
         None => {
+            if !params.submip {
+                report_outer_components(p, params.restarts, &format!("after presolve (no reduction, {:.2} s)", t_pre.elapsed().as_secs_f64()));
+            }
             if params.submip && debug_submip_components() && heuristics::SUBMIP_DEPTH.with(|d| d.get()) == 1 {
                 report_submip_components(p, "after presolve (no reduction)");
             }
@@ -9969,6 +9978,11 @@ pub(crate) fn debug_submip_components() -> bool {
 /// 自由な列 (下限 < 上限) だけで見た連結成分の大きさ (列の数、大きい順)。行は自由な列を 2 本以上含むものだけがつなぐ。
 /// `drop` が真の列はつながりから外す (分枝で固定したと思った列。成分の数にも数えない)。
 fn free_column_components(p: &MipProblem, drop: &[bool]) -> Vec<usize> {
+    free_column_components_int(p, drop).into_iter().map(|(k, _)| k).collect()
+}
+
+/// [`free_column_components`] と同じ連結成分を、(列の数, そのうち整数列の数) で返す (列の数の大きい順、同じなら整数列の多い順)。
+fn free_column_components_int(p: &MipProblem, drop: &[bool]) -> Vec<(usize, usize)> {
     let n = p.n;
     let mut parent: Vec<usize> = (0..n).collect();
     fn find(par: &mut [usize], mut x: usize) -> usize {
@@ -9996,16 +10010,48 @@ fn free_column_components(p: &MipProblem, drop: &[bool]) -> Vec<usize> {
             }
         }
     }
-    let mut size = vec![0usize; n];
+    let mut size = vec![(0usize, 0usize); n];
     for j in 0..n {
         if free(j) {
             let r = find(&mut parent, j);
-            size[r] += 1;
+            size[r].0 += 1;
+            size[r].1 += p.is_int[j] as usize;
         }
     }
-    let mut s: Vec<usize> = size.into_iter().filter(|&k| k > 0).collect();
+    let mut s: Vec<(usize, usize)> = size.into_iter().filter(|&(k, _)| k > 0).collect();
     s.sort_unstable_by(|a, b| b.cmp(a));
     s
+}
+
+/// 診断 `ENOMOTO_MIP_DEBUG_COMPONENTS` (既定では使わない。動きは変えない): 外側の問題の前処理の後 (再スタートの後も) に、自由な列の
+/// 連結成分 ([`free_column_components_int`]: 2 列以上の行がつなぐ) を 1 行出す。2 列以上の成分の数、最大の成分の列の数と自由な列に
+/// 占める割合、1 列だけの成分の数、大きい成分から 8 つの「列の数/整数列の数」、数えるのにかかった時間。
+/// 元の問題を成分ごとに分けて解く案 (SCIP の presol components に当たるもの) の見込みを数える (analysis/components_20261201/)
+pub(crate) fn report_outer_components(p: &MipProblem, restarts: u32, stage: &str) {
+    if env_str!("ENOMOTO_MIP_DEBUG_COMPONENTS").is_none() {
+        return;
+    }
+    let t0 = std::time::Instant::now();
+    let comps = free_column_components_int(p, &vec![false; p.n]);
+    let secs = t0.elapsed().as_secs_f64();
+    let nfree: usize = comps.iter().map(|c| c.0).sum();
+    let nint: usize = comps.iter().map(|c| c.1).sum();
+    let multi: Vec<&(usize, usize)> = comps.iter().filter(|c| c.0 >= 2).collect();
+    let single = comps.len() - multi.len();
+    let single_int = comps.iter().filter(|c| c.0 == 1 && c.1 == 1).count();
+    let largest = multi.first().map(|c| c.0).unwrap_or(0);
+    let frac = if nfree > 0 { largest as f64 / nfree as f64 } else { 0.0 };
+    // 2 列以上で整数列を含む成分の数 (分けて解くと木が足し算になるもの)
+    let multi_int = multi.iter().filter(|c| c.1 > 0).count();
+    let top: Vec<String> = multi.iter().take(8).map(|c| format!("{}/{}", c.0, c.1)).collect();
+    eprintln!(
+        "COMP: restarts {restarts} {stage}: rows {}, cols {}, free cols {nfree} (int {nint}); components>=2 {} (with int {multi_int}), largest {largest} ({frac:.4}), singletons {single} (int {single_int}); top [{}]; {:.6} s",
+        p.m,
+        p.n,
+        multi.len(),
+        top.join(","),
+        secs
+    );
 }
 
 /// 診断 `ENOMOTO_MIP_DEBUG_SUBMIP_COMPONENTS` (既定では使わない): サブ MIP `p` の自由な列の連結成分を 1 行出す。そのまま (`as is`) と、
