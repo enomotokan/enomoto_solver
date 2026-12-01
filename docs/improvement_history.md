@@ -12025,3 +12025,4 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
   - 4 スレッド: 1.000 [0.982, 1.019]、解けた 141 → 141。10teams 0.66・neos-911970 1.31 (どちらも 1 スレッドでは 1.00 前後)。
 - check_default: mik-250-20-75-4 のノード数が変わった (5017 → 3969、目的値は同じ。2 回解いて同じ) ので、`ref_default.json` を書き直した。
   ほかの 5 問 (markshare_4_0 は 216850) は一致。`ENOMOTO_MIP_NODEROWS_ADAPT=r0k23p` で前の基準と全部一致する。
+- fuzz 7 本 (release019 の fuzz.sh の組、既定): 誤答 0。cargo test: 428 通過・19 無視。
