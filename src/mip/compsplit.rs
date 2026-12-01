@@ -9,8 +9,8 @@
 //! - 時間の配分: 残り時間を、まだ解いていない成分の非零の数の比で分ける (先に早く終わった成分の残りは後の成分に回る)。
 //!   新しい閾値は置かない。成分は 1 つずつ順に解き、各成分の求解には全部のスレッドを渡す (割り振り・時間の配分・乱数の種は
 //!   スレッド数によらない)。
-//! - 段 (2026-12-01 の手直し): 値に `r` があれば、まず全成分の根だけを解き (ノードの上限 0)、全成分の下界をそろえてから、残りの時間を最適でない
-//!   成分の木に配る。全部の段の後、時間切れになった成分を残りの時間で前の暫定解から解き直す。値に `p` があれば案 1' (成分を 1 スレッドずつ並べ、
+//! - 段 (2026-12-01 の手直し): 値に `r` があれば、まず全成分の根だけを解き (ノードの上限 0。根を終えて一時停止したら次の成分へ。時間は大きさの比、
+//!   値に `w` があれば残りの全部)、全成分の下界をそろえてから、残りの時間を最適でない成分の木に (一時停止した続きから) 配る。全部の段の後、時間切れになった成分を残りの時間で前の暫定解から解き直す。値に `p` があれば案 1' (成分を 1 スレッドずつ並べ、
 //!   予算を手間で配る。比べ用で、結果はスレッド数によらない形にならなかった。analysis/components_20261201 の「手直し」の節)。
 //! - 結果の合成: 1 つでも実行不能なら全体も実行不能。非有界は LP の成分分解 (`crate::simplex::combine_component_statuses`) と同じ
 //!   考え方で、他の成分がすべて実行可能なら非有界、そうでなければ実行不能か非有界。全部が最適なら最適。それ以外 (時間切れなど) は
@@ -115,61 +115,147 @@ fn extract(p: &MipProblem, cols: &[usize], rows: &[usize], loc: &[usize], fixed_
     q
 }
 
+/// 成分の形のハッシュ (列の並びによらない): 列・行・非零の数、列の (費用, 境界, 整数性) の多重集合、行の (境界, 係数の多重集合) の多重集合。
+/// 同型な成分は同じ値になる (逆は確かめる)
+fn shape_hash(q: &MipProblem) -> u64 {
+    use super::symmetry::mix;
+    let mut cols: Vec<u64> = (0..q.n).map(|t| mix(mix(q.cost[t].to_bits(), q.col_lo[t].to_bits()), mix(q.col_up[t].to_bits(), q.is_int[t] as u64))).collect();
+    cols.sort_unstable();
+    let mut rows: Vec<u64> = (0..q.m)
+        .map(|i| {
+            let mut v: Vec<u64> = q.rows[i].iter().map(|&(_, a)| a.to_bits()).collect();
+            v.sort_unstable();
+            v.iter().fold(mix(q.row_lo[i].to_bits(), q.row_up[i].to_bits()), |h, &x| mix(h, x))
+        })
+        .collect();
+    rows.sort_unstable();
+    let h = mix(mix(q.n as u64, q.m as u64), q.nnz as u64);
+    let h = cols.iter().fold(h, |h, &x| mix(h, x));
+    rows.iter().fold(h, |h, &x| mix(h, x))
+}
+
+/// `a` の列 `t` を `b` の列 `map[t]` に写すと同じ問題か (境界・整数性・費用・行)
+fn same_under(a: &MipProblem, b: &MipProblem, map: &[usize]) -> bool {
+    a.n == b.n
+        && a.m == b.m
+        && (0..a.n).all(|t| a.cost[t] == b.cost[map[t]] && a.col_lo[t] == b.col_lo[map[t]] && a.col_up[t] == b.col_up[map[t]] && a.is_int[t] == b.is_int[map[t]])
+        && same_rows(a, b, map)
+}
+
 /// 同型の成分: 成分 `c` について、代表 `r` (自分なら `None`) と、代表の列 `t` の写る先の `c` の中の番号 `map[t]`。
-/// 問題全体の対称性の生成元が成分 A の列を成分 B の列へ写せば、A 全体が B 全体へ写る (自己同型は行でつながった成分を保つ)。
-/// 生成元とその逆をたどって、各成分の代表からの写像を作る。写像の先で境界・整数性・費用が一致しないものは使わない。
-fn iso_classes(p: &MipProblem, comps: &[Comp], comp_of: &[usize], verbose: bool) -> Vec<Option<(usize, Vec<usize>)>> {
+/// 1. 成分の形のハッシュ ([`shape_hash`]) で組にする (違う組の成分は同型でない)。
+/// 2. 組の中で、列の番号の順のまま写して同じ問題になるものを写しにする (同じ作り方で並べた成分。検出なしで確かめられる)。
+/// 3. 残りは、組の成分だけを並べた問題で対称性の検出 ([`super::symmetry::detect`]、時間の上限は既定の `ENOMOTO_T_MIP_SYM_TIME`) をし、
+///    生成元 (と逆) が成分を成分へ写すことから写像を作る (自己同型は行でつながった成分を保つので、1 列の写る先で成分全体の写る先が決まる)。
+///    問題全体で検出すると、大きな成分に検出の時間を取られて小さな成分の同型が見つからない (supportcase12: 169 列の成分 317 個が写しにならなかった)。
+/// どの写しも、写した先で境界・整数性・費用・行 (行の中身のハッシュの多重集合) が一致するものだけを使う。
+fn iso_classes(_p: &MipProblem, comps: &[Comp], _comp_of: &[usize], verbose: bool) -> Vec<Option<(usize, Vec<usize>)>> {
     let k = comps.len();
     let mut out: Vec<Option<(usize, Vec<usize>)>> = vec![None; k];
-    let (sym, _) = super::symmetry::detect(p, tunable!("ENOMOTO_T_MIP_SYM_TIME", 0.3, f64), usize::MAX, u64::MAX);
-    let Some(sym) = sym else { return out };
-    // 生成元とその逆
-    let mut perms: Vec<Vec<usize>> = Vec::with_capacity(2 * sym.generators.len());
-    for g in &sym.generators {
-        let mut inv = vec![0usize; g.len()];
-        for (j, &gj) in g.iter().enumerate() {
-            inv[gj] = j;
-        }
-        perms.push(g.clone());
-        perms.push(inv);
+    let mut groups: std::collections::BTreeMap<u64, Vec<usize>> = std::collections::BTreeMap::new();
+    for (c, comp) in comps.iter().enumerate() {
+        groups.entry(shape_hash(&comp.sub)).or_default().push(c);
     }
-    let mut seen = vec![false; k];
-    let mut n_copies = 0usize;
-    for r in 0..k {
-        if seen[r] {
+    let (mut n_ident, mut n_sym, mut n_gens) = (0usize, 0usize, 0usize);
+    for g in groups.values().filter(|g| g.len() >= 2) {
+        // 2. 番号の順のまま写す
+        let mut reps: Vec<usize> = Vec::new();
+        for &b in g {
+            let id: Vec<usize> = (0..comps[b].sub.n).collect();
+            match reps.iter().find(|&&r| same_under(&comps[r].sub, &comps[b].sub, &id)) {
+                Some(&r) => {
+                    out[b] = Some((r, id));
+                    n_ident += 1;
+                }
+                None => reps.push(b),
+            }
+        }
+        if reps.len() < 2 {
             continue;
         }
-        seen[r] = true;
-        // 代表の列 t の写る先 (元の問題の列の番号)
-        let mut stack: Vec<(usize, Vec<usize>)> = vec![(r, comps[r].cols.clone())];
-        while let Some((_, img)) = stack.pop() {
-            for h in &perms {
-                let b = comp_of[h[img[0]]];
-                if b == usize::MAX || seen[b] {
-                    continue;
+        // 3. 残りの代表どうしを、組の成分だけを並べた問題で検出する
+        let mut off = Vec::with_capacity(reps.len());
+        let (mut lo, mut up, mut cost, mut is_int) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+        let (mut rows, mut rlo, mut rup) = (Vec::new(), Vec::new(), Vec::new());
+        for &c in &reps {
+            let q = &comps[c].sub;
+            let o = lo.len();
+            off.push(o);
+            lo.extend_from_slice(&q.col_lo);
+            up.extend_from_slice(&q.col_up);
+            cost.extend_from_slice(&q.cost);
+            is_int.extend_from_slice(&q.is_int);
+            for i in 0..q.m {
+                rows.push(q.rows[i].iter().map(|&(t, a)| (t + o, a)).collect::<Vec<_>>());
+                rlo.push(q.row_lo[i]);
+                rup.push(q.row_up[i]);
+            }
+        }
+        let u = MipProblem::from_rows(lo, up, cost, 0.0, 1.0, is_int, rows, rlo, rup);
+        let (sym, _) = super::symmetry::detect(&u, tunable!("ENOMOTO_T_MIP_SYM_TIME", 0.3, f64), usize::MAX, u64::MAX);
+        let Some(sym) = sym else { continue };
+        n_gens += sym.generators.len();
+        // 並べた問題の列 → (代表の中の番号 q, 成分の中の番号)
+        let member = |j: usize| -> (usize, usize) {
+            let q = off.partition_point(|&o| o <= j) - 1;
+            (q, j - off[q])
+        };
+        let mut perms: Vec<Vec<usize>> = Vec::with_capacity(2 * sym.generators.len());
+        for gen in &sym.generators {
+            let mut inv = vec![0usize; gen.len()];
+            for (j, &gj) in gen.iter().enumerate() {
+                inv[gj] = j;
+            }
+            perms.push(gen.clone());
+            perms.push(inv);
+        }
+        let mut seen = vec![false; reps.len()];
+        for r in 0..reps.len() {
+            if seen[r] || out[reps[r]].is_some() {
+                continue;
+            }
+            seen[r] = true;
+            let n_r = comps[reps[r]].sub.n;
+            let mut stack: Vec<Vec<usize>> = vec![(off[r]..off[r] + n_r).collect()];
+            while let Some(img) = stack.pop() {
+                for h in &perms {
+                    let (b, _) = member(h[img[0]]);
+                    if seen[b] {
+                        continue;
+                    }
+                    let img_b: Vec<usize> = img.iter().map(|&j| h[j]).collect();
+                    if img_b.iter().any(|&j| member(j).0 != b) {
+                        continue;
+                    }
+                    seen[b] = true;
+                    let map: Vec<usize> = img_b.iter().map(|&j| member(j).1).collect();
+                    if same_under(&comps[reps[r]].sub, &comps[reps[b]].sub, &map) {
+                        // 代表 b を写しにすると、b を代表にしていた (2. の) 写しも r へ付け替える
+                        for d in 0..k {
+                            if let Some((rr, m2)) = &out[d] {
+                                if *rr == reps[b] {
+                                    let m3: Vec<usize> = map.iter().map(|&t| m2[t]).collect();
+                                    out[d] = Some((reps[r], m3));
+                                }
+                            }
+                        }
+                        out[reps[b]] = Some((reps[r], map));
+                        n_sym += 1;
+                    }
+                    stack.push(img_b);
                 }
-                let img_b: Vec<usize> = img.iter().map(|&j| h[j]).collect();
-                if img_b.iter().any(|&j| comp_of[j] != b) {
-                    continue;
-                }
-                seen[b] = true;
-                // 写像の先の成分の中の番号
-                let map: Vec<usize> = img_b.iter().map(|&j| comps[b].cols.binary_search(&j).expect("column in the component")).collect();
-                let (sr, sb) = (&comps[r].sub, &comps[b].sub);
-                let same = sr.n == sb.n
-                    && sr.m == sb.m
-                    && (0..sr.n).all(|t| sr.cost[t] == sb.cost[map[t]] && sr.col_lo[t] == sb.col_lo[map[t]] && sr.col_up[t] == sb.col_up[map[t]] && sr.is_int[t] == sb.is_int[map[t]])
-                    && same_rows(sr, sb, &map);
-                if same {
-                    out[b] = Some((r, map));
-                    n_copies += 1;
-                }
-                stack.push((b, img_b));
             }
         }
     }
     if verbose {
-        eprintln!("MIP: COMPSPLIT: {} generators, {} of {} components are copies of another component", sym.generators.len(), n_copies, k);
+        eprintln!(
+            "MIP: COMPSPLIT: {} shape groups of 2 or more, copies {} by the column order and {} by symmetry ({} generators) of {} components",
+            groups.values().filter(|g| g.len() >= 2).count(),
+            n_ident,
+            n_sym,
+            n_gens,
+            k
+        );
     }
     out
 }
@@ -301,8 +387,16 @@ pub(crate) fn try_solve(p: &MipProblem, params: MipParams) -> Option<MipResult> 
             let mut v = Vec::with_capacity(todo.len());
             for (q, (&c, st)) in todo.iter().zip(starts).enumerate() {
                 let w_rest: usize = todo[q..].iter().map(|&d| size(d)).sum::<usize>().max(1);
-                let budget = wall_left(t0) * size(c) as f64 / w_rest as f64;
-                let child = MipParams { time_limit: budget, tl_base: budget, restarts: 0, cutoff: f64::INFINITY, node_limit, ..params };
+                // 根だけの段は残りの時間の全部を渡す (根を終えたら一時停止して次の成分へ。小さい順なので大きい成分ほど後になる)。
+                // 大きさの比で分けると、根の LP の重い成分が根を終えられずに時間切れになり、下界が -inf になる (cygnet の 1T 60 秒)
+                // 根の中の時間の割合で決まる量 (カットのラウンド・ヒューリスティクスの取り分。`MipParams::frac_tl`) は大きさの比の分 `share` を基準にし、
+                // 期限だけを残りの全部にする (期限まで全部を基準にすると、根の処理がその分だけ伸び、後の成分に時間が残らない)
+                let share = wall_left(t0) * size(c) as f64 / w_rest as f64;
+                // 値に `w` があれば根だけの段に残りの全部を渡す (親の (ii)。根の重い成分が先に時間を使い切り、後の成分に何も残らないことがある:
+                // cygnet の 1T 60 秒では 6 成分のうち 2 つしか根に入れず、暫定解もそろわなかった。analysis/components_20261201)
+                let whole = env_str!("ENOMOTO_MIP_COMPSPLIT").is_some_and(|v| v.contains('w'));
+                let budget = if phase == 0 && whole { wall_left(t0) } else { share };
+                let child = MipParams { time_limit: budget, tl_base: if whole { share } else { budget }, restarts: 0, cutoff: f64::INFINITY, node_limit, ..params };
                 // 根だけの段は一時停止できる形で解き (根の処理を終えて木に入るところで止まって待つ)、次の段はその続きから解く
                 // (根の LP・カット・暫定解を持ったまま。解き直すと根の処理を繰り返す)
                 let (r, used) = if phase == 0 {

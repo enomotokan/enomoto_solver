@@ -650,6 +650,111 @@ fn scale_factors(n: usize, rows: &[Vec<(usize, f64)>]) -> (Vec<f64>, Vec<f64>) {
     (rs.into_iter().map(p2).collect(), cs.into_iter().map(p2).collect())
 }
 
+/// 試作 `ENOMOTO_MIP_ROOTLP_SCALE_IMPROVE=r` の行と列の尺度 (修正 Ruiz、2 の冪): 各回、行ごとに `1 / sqrt(行の最大 |a|)`、続いて列ごとに
+/// `1 / sqrt(列の最大 |a|)` を 2 の冪に丸めて掛ける (Ruiz の無限ノルムの均衡)。丸めた倍率がどの行・列でも 1 になったら止める
+/// (2 の冪に丸めるので、行・列の最大がおよそ [1/2, 2] に入れば止まる)。回数の上限 `RUIZ_MAX_PASSES` は止まらないときの安全のため。
+/// 尺度は 2^-20..2^20 に収める ([`scale_factors`] と同じ)
+fn ruiz_factors(n: usize, rows: &[Vec<(usize, f64)>]) -> (Vec<f64>, Vec<f64>) {
+    const RUIZ_MAX_PASSES: usize = 100;
+    let m = rows.len();
+    let mut rs = vec![1.0f64; m];
+    let mut cs = vec![1.0f64; n];
+    let lim = 2f64.powi(20);
+    let p2 = |v: f64| 2f64.powi(v.log2().round() as i32);
+    for _ in 0..RUIZ_MAX_PASSES {
+        let mut changed = false;
+        for (i, r) in rows.iter().enumerate() {
+            let mx = r.iter().fold(0.0f64, |a, &(j, v)| a.max((v * rs[i] * cs[j]).abs()));
+            if mx > 0.0 {
+                let f = p2(1.0 / mx.sqrt());
+                if f != 1.0 {
+                    let nv = (rs[i] * f).clamp(1.0 / lim, lim);
+                    changed |= nv != rs[i];
+                    rs[i] = nv;
+                }
+            }
+        }
+        let mut cmax = vec![0.0f64; n];
+        for (i, r) in rows.iter().enumerate() {
+            for &(j, v) in r {
+                cmax[j] = cmax[j].max((v * rs[i] * cs[j]).abs());
+            }
+        }
+        for j in 0..n {
+            if cmax[j] > 0.0 {
+                let f = p2(1.0 / cmax[j].sqrt());
+                if f != 1.0 {
+                    let nv = (cs[j] * f).clamp(1.0 / lim, lim);
+                    changed |= nv != cs[j];
+                    cs[j] = nv;
+                }
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    (rs, cs)
+}
+
+/// 試作 `ENOMOTO_MIP_ROOTLP_SCALE_IMPROVE` の値 ([`TwoStageLp::scale_once_applies`]): 0 使わない、1 行の数の条件は残す、2 改善の係数だけで決める、
+/// 3 (`r`) 条件なしで一律に修正 Ruiz の尺度をかける
+fn scale_improve_mode() -> u8 {
+    match env_str!("ENOMOTO_MIP_ROOTLP_SCALE_IMPROVE") {
+        Some("2") => 2,
+        Some("r") => 3,
+        Some(v) if v != "0" => 1,
+        _ => 0,
+    }
+}
+
+/// 尺度 `rs`・`cs` (係数 `rs_i a_ij cs_j`) をかけたときの均衡の改善の係数 (HiGHS の `equilibrationScaleMatrix` の判断にならう。1 以上なら改善)。
+/// 行・列ごとの均衡の値 `e = 1 / sqrt(min |a| max |a|)` (理想は 1) について、
+/// (かける前の 行・列の `max e / min e` の和) / (かけた後の和) × sqrt((かける前の 行・列の `max(e, 1/e)` の平均の積) / (かけた後の積))
+/// × (かける前の係数の最大/最小) / (かけた後の最大/最小)。
+/// ns1644855 では HiGHS のログの極端値の改善 2.236・係数の比の改善 4 と同じ値になる (平均の項は HiGHS のログの数字から形を推したもの)
+fn scale_improvement(n: usize, rows: &[Vec<(usize, f64)>], rs: &[f64], cs: &[f64]) -> f64 {
+    let measure = |scaled: bool| -> (f64, f64, f64) {
+        let m = rows.len();
+        let (mut rmin, mut rmax) = (vec![f64::INFINITY; m], vec![0.0f64; m]);
+        let (mut cmin, mut cmax) = (vec![f64::INFINITY; n], vec![0.0f64; n]);
+        for (i, r) in rows.iter().enumerate() {
+            for &(j, v) in r {
+                let a = if scaled { (v * rs[i] * cs[j]).abs() } else { v.abs() };
+                if a > 0.0 {
+                    rmin[i] = rmin[i].min(a);
+                    rmax[i] = rmax[i].max(a);
+                    cmin[j] = cmin[j].min(a);
+                    cmax[j] = cmax[j].max(a);
+                }
+            }
+        }
+        // (max e / min e, max(e, 1/e) の平均) を行・列の組で
+        let stat = |mn: &[f64], mx: &[f64]| -> (f64, f64) {
+            let (mut lo, mut hi, mut sum, mut k) = (f64::INFINITY, 0.0f64, 0.0f64, 0usize);
+            for (a, b) in mn.iter().zip(mx) {
+                if *b > 0.0 {
+                    let e = 1.0 / (a * b).sqrt();
+                    lo = lo.min(e);
+                    hi = hi.max(e);
+                    sum += e.max(1.0 / e);
+                    k += 1;
+                }
+            }
+            if k == 0 { (1.0, 1.0) } else { (hi / lo, sum / k as f64) }
+        };
+        let (re, rm) = stat(&rmin, &rmax);
+        let (ce, cm) = stat(&cmin, &cmax);
+        let gmin = rmin.iter().copied().fold(f64::INFINITY, f64::min);
+        let gmax = rmax.iter().copied().fold(0.0f64, f64::max);
+        let ratio = if gmax > 0.0 { gmax / gmin } else { 1.0 };
+        (re + ce, (rm * cm).sqrt(), ratio)
+    };
+    let (e0, m0, r0) = measure(false);
+    let (e1, m1, r1) = measure(true);
+    (e0 / e1) * (m0 / m1) * (r0 / r1)
+}
+
 /// 試作 `ENOMOTO_SIMPLEX_SCALE` の条件 `ENOMOTO_T_SIMPLEX_SCALE_MIN_RANGE` (既定 0 = いつも): 係数の絶対値の最大 / 最小。
 /// 根の LP の 9 問では、尺度の調整が効いたのは 4e4 以上 (uccase12・snp-02-004-104・uccase9)、悪くしたのは 4.2e3 (supportcase42)・1.2e3 (sing326)
 fn coef_range(rows: &[Vec<(usize, f64)>]) -> f64 {
@@ -2300,8 +2405,33 @@ impl TwoStageLp {
     }
 
     fn scale_once_applies(&self) -> bool {
-        self.rows.len() >= tunable!("ENOMOTO_T_MIP_ROOTLP_SCALE_MIN_M", 10000usize, usize)
-            && coef_range(&self.rows) >= tunable!("ENOMOTO_T_MIP_ROOTLP_SCALE_MIN_RANGE", 1e4f64, f64)
+        // 診断 `ENOMOTO_MIP_ROOTLP_SCALE_COUNT` (analysis/nslp_20261201 の 13 節、P で当たる問題を数える): 最初の判断で行の数・係数の幅・
+        // 改善の係数を 1 行出してプロセスを終える
+        if env_str!("ENOMOTO_MIP_ROOTLP_SCALE_COUNT").is_some() {
+            let (rs, cs) = scale_factors(self.n, &self.rows);
+            eprintln!("ROOTLP_SCALE_COUNT {{\"rows\": {}, \"cols\": {}, \"range\": {:.6e}, \"improve\": {:.6}}}", self.rows.len(), self.n, coef_range(&self.rows), scale_improvement(self.n, &self.rows, &rs, &cs));
+            std::process::exit(0);
+        }
+        let mode = scale_improve_mode();
+        // 値 `r` は条件なしで一律に修正 Ruiz の尺度をかける ([`ruiz_factors`])
+        if mode == 3 {
+            return true;
+        }
+        // 値 `2` は行の数の条件 (`ENOMOTO_T_MIP_ROOTLP_SCALE_MIN_M`) も外し、改善の係数だけで決める
+        if mode != 2 && self.rows.len() < tunable!("ENOMOTO_T_MIP_ROOTLP_SCALE_MIN_M", 10000usize, usize) {
+            return false;
+        }
+        // 試作 `ENOMOTO_MIP_ROOTLP_SCALE_IMPROVE=1` (既定では使わない、analysis/nslp_20261201 の 13 節): 係数の幅の閾値の代わりに、
+        // 尺度 ([`scale_factors`]) をかけると均衡が改善するか ([`scale_improvement`] >= 1、HiGHS の `equilibrationScaleMatrix` と同じ判断) で決める
+        if mode != 0 {
+            let (rs, cs) = scale_factors(self.n, &self.rows);
+            let f = scale_improvement(self.n, &self.rows, &rs, &cs);
+            if env_str!("ENOMOTO_SIMPLEX_SCALE_LOG").is_some() {
+                eprintln!("ROOTLP_SCALE improve: factor {f:.4} -> {}", if f >= 1.0 { "scale" } else { "no scale" });
+            }
+            return f >= 1.0;
+        }
+        coef_range(&self.rows) >= tunable!("ENOMOTO_T_MIP_ROOTLP_SCALE_MIN_RANGE", 1e4f64, f64)
     }
 
     /// 根の LP の安全網 ([`crate::mip`] の根の LP が `Error`・`IterationLimit` で終わったとき): 尺度を調整した写しを基底なしで解き、
@@ -2329,7 +2459,7 @@ impl TwoStageLp {
     /// それ以外 (実行不能・非有界・数値の破綻など) は元の LP を基底なしで解き直す (証明・双対を元の尺度で得るため)。
     fn solve_scaled(&mut self, lim: &SolveLimits) -> LpStatus {
         let t0 = std::time::Instant::now();
-        let (rs, cs) = scale_factors(self.n, &self.rows);
+        let (rs, cs) = if scale_improve_mode() == 3 { ruiz_factors(self.n, &self.rows) } else { scale_factors(self.n, &self.rows) };
         let mut sc = self.scaled_copy(&rs, &cs);
         // 基底があれば (`ENOMOTO_MIP_ROOTLP_SCALE` の warm start) 写しに渡す。基底と非基底の置き場所は尺度によらない。
         // 解 `x` は写しの尺度に直す (`x' = x / c`)。DSE 重みは尺度による (元の LP の重みは写しでは使わない)
