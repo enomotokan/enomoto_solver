@@ -7046,7 +7046,8 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         submip_full_nodes: false,
         rens_spawn_node_limit: 0,
         rens_paused: None,
-        resume_hook: if params.submip && snap.is_none() && pool.is_none() { RESUME_HOOK.with(|s| s.borrow_mut().take()) } else { None },
+        // 成分分解の試作 (`ENOMOTO_MIP_COMPSPLIT` の `r`) の成分の求解も、根だけの段で一時停止させる ([`super::compsplit`])
+        resume_hook: if (params.submip || super::compsplit::in_child()) && snap.is_none() && pool.is_none() { RESUME_HOOK.with(|s| s.borrow_mut().take()) } else { None },
         force_fix_cap: false,
         parallel_submips: false,
         pending_submips: std::collections::VecDeque::new(),
@@ -29161,6 +29162,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
         });
         let t_child = Instant::now();
         super::RESTART_ROOT_LP_FAILED.with(|f| f.set(false));
+        // 成分分解の試作 (`ENOMOTO_MIP_COMPSPLIT` の `r`) の成分の求解: 一時停止の手続きを捨て、合図をスレッドに戻す (再スタートの後の求解が
+        // 自分の後処理で置き直す。`super::install_resume_hook`)。サブ MIP では今までどおり持ったまま
+        if super::compsplit::in_child() {
+            self.resume_hook = None;
+        }
         let solve_child = |q: &MipProblem, params: MipParams| match super::restart_drop_fixed(q, self.params.verbose) {
             Some(mut df) => {
                 let r = super::solve_problem(&df.q, params, true);
