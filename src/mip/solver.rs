@@ -862,6 +862,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     pub(super) nra_u_out: std::collections::HashSet<u64>,
     /// `u`: [外した行の数, そのうち後で LP に戻った数]
     pub(super) nra_u: [u64; 2],
+    /// 試作 `ENOMOTO_MIP_NODEROWS_ADAPT` の `a` (analysis/whyoff_20261130 10 節): [年齢の重みで決めた外す数の和, 割合 f × 候補の数の和, 候補の a/L の和, 候補の数]
+    pub(super) nra_a: [f64; 4],
     /// 試作 `ENOMOTO_MIP_NODEROWS_ADAPT` の `t` ([`Solver::nra_t_ratio`]): [選び直しのラウンドの下界の伸びの和, その手間 (ticks) の和,
     /// 普通のノードの下界の伸びの和, その手間の和, 普通のノードの数]
     pub(super) nra_t: [f64; 5],
@@ -6937,6 +6939,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         nra_x_cur: None,
         nra_u_out: std::collections::HashSet::new(),
         nra_u: [0; 2],
+        nra_a: [0.0; 4],
         nra_x_rng: (0x9E37_79B9_7F4A_7C15 ^ (pool_tid as u64 + 1).wrapping_mul(0xBF58_476D_1CE4_E5B9) ^ params.seed.wrapping_mul(0x94D0_49BB_1331_11EB)).max(1),
         nra_t: [0.0; 5],
         nra_ret_ids: std::collections::HashSet::new(),
@@ -11618,6 +11621,30 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     self.nra_x_last = Some(rm);
                     self.nra_x_cur = Some(rm);
                     if rm { cand.len() } else { 0 }
+                } else if nra_has('a') && !cand.is_empty() {
+                    // `a` (試作): 行ごとの外す見込みを、割合 f の対数オッズに年齢の対数オッズ ln(a / (L − a)) を足したシグモイドにし
+                    // (L は年齢での削除の上限 [`Self::aged_cut_limit`]。a → L で 1 (年齢での削除とつながる)、a = 0 で 0)、
+                    // その和だけ年齢の高い順に外す。新しい閾値はない
+                    let lim = self.aged_cut_limit().max(1) as f64;
+                    let fc = f.clamp(1e-12, 1.0 - 1e-12);
+                    let lf = (fc / (1.0 - fc)).ln();
+                    let mut sum = 0.0;
+                    for &(age, _) in &cand {
+                        let a = age as f64;
+                        let r = (a / lim).min(1.0);
+                        self.nra_a[2] += r;
+                        sum += if a >= lim {
+                            1.0
+                        } else if a <= 0.0 {
+                            0.0
+                        } else {
+                            1.0 / (1.0 + (-(lf + (a / (lim - a)).ln())).exp())
+                        };
+                    }
+                    self.nra_a[0] += sum;
+                    self.nra_a[1] += f * cand.len() as f64;
+                    self.nra_a[3] += cand.len() as f64;
+                    (sum.round() as usize).min(cand.len())
                 } else {
                     (f * cand.len() as f64).round() as usize
                 }
@@ -33653,6 +33680,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 );
                 if nra_has('u') {
                     eprintln!("MIP: NODEROWS_ADAPT u (tid {}): rows removed {} returned {} (share {:.4}), f_u {:.4} (f_phi {:.4})", self.pool_tid, self.nra_u[0], self.nra_u[1], self.nra_u[1] as f64 / self.nra_u[0].max(1) as f64, self.nra_u_f(), self.nra_f());
+                }
+                if nra_has('a') {
+                    let a = &self.nra_a;
+                    eprintln!("MIP: NODEROWS_ADAPT a (tid {}): removed by age weight {:.1} vs f x cand {:.1} (ratio {:.3}), mean age/L of cand {:.4} (cand {:.0}, L {})", self.pool_tid, a[0], a[1], a[0] / a[1].max(1e-12), a[2] / a[3].max(1.0), a[3], self.aged_cut_limit());
                 }
                 if nra_has('x') {
                     let x = &self.nra_x;
