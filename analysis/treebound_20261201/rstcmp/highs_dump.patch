@@ -1,0 +1,65 @@
+diff --git a/highs/mip/HighsMipSolverData.cpp b/highs/mip/HighsMipSolverData.cpp
+index c26129c..fe7c563 100644
+--- a/highs/mip/HighsMipSolverData.cpp
++++ b/highs/mip/HighsMipSolverData.cpp
+@@ -18,6 +18,8 @@
+ #include "parallel/HighsParallel.h"
+ #include "presolve/HPresolve.h"
+ #include "util/HighsIntegers.h"
++#include "io/HMPSIO.h"
++#include <cstdlib>
+ 
+ HighsMipSolverData::HighsMipSolverData(HighsMipSolver& mipsolver)
+     : mipsolver(mipsolver),
+@@ -1337,6 +1339,12 @@ void HighsMipSolverData::performRestart() {
+   presolvedModel = getLp().getLp();
+   presolvedModel.offset_ = offset;
+   presolvedModel.integrality_ = std::move(integrality);
++  if (const char* dp = mipsolver.submip ? nullptr : std::getenv("HIGHS_DUMP_RESTART")) {
++    HighsModel m; m.lp_ = presolvedModel; m.lp_.row_names_.resize(m.lp_.num_row_); m.lp_.col_names_.resize(m.lp_.num_col_); for (HighsInt q = 0; q < m.lp_.num_row_; ++q) m.lp_.row_names_[q] = "r" + std::to_string(q); for (HighsInt q = 0; q < m.lp_.num_col_; ++q) m.lp_.col_names_[q] = "c" + std::to_string(q); m.lp_.integrality_.resize(m.lp_.num_col_, HighsVarType::kContinuous); m.lp_.col_lower_ = getDomain().col_lower_; m.lp_.col_upper_ = getDomain().col_upper_;
++    std::string fn = std::string(dp) + "_r" + std::to_string(numRestarts) + "_pre.mps";
++    writeModelAsMps(*mipsolver.options_mip_, fn, m);
++    printf("DUMP %s cuts %d offset %.10g lower_bound %.12g upper_bound %.12g\n", fn.c_str(), (int)numCuts, offset, lower_bound, upper_bound);
++  }
+ #ifdef HIGHS_DEBUGSOL
+   bool debugSolActive = false;
+   std::swap(debugSolution.debugSolActive, debugSolActive);
+@@ -1444,6 +1452,13 @@ void HighsMipSolverData::performRestart() {
+ #endif
+   runSetup();
+   if (mipsolver.terminate()) return;
++  if (const char* dp = mipsolver.submip ? nullptr : std::getenv("HIGHS_DUMP_RESTART")) {
++    HighsModel m; m.lp_ = *mipsolver.model_;
++    m.lp_.col_lower_ = getDomain().col_lower_; m.lp_.col_upper_ = getDomain().col_upper_; m.lp_.row_names_.resize(m.lp_.num_row_); m.lp_.col_names_.resize(m.lp_.num_col_); for (HighsInt q = 0; q < m.lp_.num_row_; ++q) m.lp_.row_names_[q] = "r" + std::to_string(q); for (HighsInt q = 0; q < m.lp_.num_col_; ++q) m.lp_.col_names_[q] = "c" + std::to_string(q); m.lp_.integrality_.resize(m.lp_.num_col_, HighsVarType::kContinuous);
++    std::string fn = std::string(dp) + "_r" + std::to_string(numRestarts) + "_post.mps";
++    writeModelAsMps(*mipsolver.options_mip_, fn, m);
++    printf("DUMP %s offset %.10g lower_bound %.12g upper_bound %.12g\n", fn.c_str(), mipsolver.model_->offset_, lower_bound, upper_bound);
++  }
+ 
+   postSolveStack.removeCutsFromModel(numCuts);
+ 
+diff --git a/highs/mip/HighsSeparation.cpp b/highs/mip/HighsSeparation.cpp
+index a2c144c..27ba6e8 100644
+--- a/highs/mip/HighsSeparation.cpp
++++ b/highs/mip/HighsSeparation.cpp
+@@ -1,3 +1,5 @@
++#include <cstdlib>
++#include <string>
+ /* * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * */
+ /*                                                                       */
+ /*    This file is part of the HiGHS linear optimization suite           */
+@@ -35,9 +37,11 @@ HighsSeparation::HighsSeparation(HighsMipWorker& mipworker)
+   implBoundClock = 990;
+   cliqueClock = 991;
+   const HighsMipSolver& mipsolver = mipworker.getMipSolver();
+-  separators.emplace_back(new HighsTableauSeparator(mipsolver));
+-  separators.emplace_back(new HighsPathSeparator(mipsolver));
+-  separators.emplace_back(new HighsModkSeparator(mipsolver));
++  const char* off = std::getenv("HIGHS_SEP_OFF");
++  std::string o = off ? off : "";
++  if (o.find('t') == std::string::npos) separators.emplace_back(new HighsTableauSeparator(mipsolver));
++  if (o.find('p') == std::string::npos) separators.emplace_back(new HighsPathSeparator(mipsolver));
++  if (o.find('m') == std::string::npos) separators.emplace_back(new HighsModkSeparator(mipsolver));
+ }
+ 
+ HighsInt HighsSeparation::separationRound(HighsDomain& propdomain,
