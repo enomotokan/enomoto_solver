@@ -93,6 +93,99 @@ impl VarBounds {
         vb
     }
 
+    /// 試作 `ENOMOTO_MIP_VB_ROWIMPL` (既定では使わない、analysis/treebound_20261201 §7): 行 1 本ずつから、0-1 列 y を 0・1 に置いたときの
+    /// 連続列 k の含意の境界を、変数上下限として足す。HiGHS が前処理で `HighsImplications` に入れるもの (`HPresolve::extractVarBounds`:
+    /// 0-1 列が 1 本の行、境界の無限の列は k だけ許す。`HighsCliqueTable::extractCliques`: 0-1 列が何本でもよく、境界の無限の列なし) を
+    /// 合わせた式: 行の片側 `sum v_j x_j <= R` で、k と y を除く列の最小の活動量 M が有限なら `v_k x_k <= R - M - v_y y`。
+    /// y = 0・1 の境界をそれぞれ列の境界と比べて締まるほうを取り (`b0`・`b1`)、`x_k <= b0 + (b1 - b0) y` (下限も同じ形)。
+    /// どちらかの値で列の境界より `FEASTOL` を超えて締まるときだけ足す。同じ (k, y) の組は 1 本だけ持ち、締まるほうに入れ替える
+    /// (HiGHS の `addVUB`・`addVLB` と同じ)。数の上限も HiGHS と同じ (`5000000 + 10 n`、`HighsImplications::calcMaxVarBounds`)。
+    /// `lo`・`up` は今の大域的な境界 (これで作る変数上下限は、境界が締まっても正しいまま)。足した数を返す
+    pub fn add_row_implied(&mut self, is_int: &[bool], lo: &[f64], up: &[f64], rows: &[Vec<(usize, f64)>], row_lo: &[f64], row_up: &[f64]) -> usize {
+        const TOL: f64 = 1e-6;
+        let n = is_int.len().min(lo.len()).min(self.vub.len());
+        let cap = 5_000_000usize + 10 * n;
+        let mut total: usize = self.vub.iter().chain(self.vlb.iter()).map(|l| l.len()).sum();
+        let is_bin = |j: usize| is_int[j] && lo[j] == 0.0 && up[j] == 1.0;
+        let mut added = 0usize;
+        let mut minterm: Vec<f64> = Vec::new();
+        for (i, r) in rows.iter().enumerate() {
+            if r.len() < 2 || r.iter().any(|&(j, _)| j >= n) || !r.iter().any(|&(j, _)| is_bin(j)) || !r.iter().any(|&(j, _)| !is_int[j] && lo[j] < up[j]) {
+                continue;
+            }
+            for (side, dir) in [(row_up[i], 1.0f64), (row_lo[i], -1.0f64)] {
+                if !side.is_finite() {
+                    continue;
+                }
+                let big_r = dir * side;
+                // 各項の最小 (v_j > 0 なら v_j l_j、v_j < 0 なら v_j u_j)。無限は数える
+                minterm.clear();
+                let (mut fin, mut ninf, mut inf_at) = (0.0f64, 0usize, usize::MAX);
+                for (q, &(j, a)) in r.iter().enumerate() {
+                    let v = dir * a;
+                    let t = if v > 0.0 { v * lo[j] } else if v < 0.0 { v * up[j] } else { 0.0 };
+                    if t.is_finite() {
+                        fin += t;
+                    } else {
+                        ninf += 1;
+                        inf_at = q;
+                    }
+                    minterm.push(t);
+                }
+                if ninf >= 2 {
+                    continue;
+                }
+                for (qy, &(y, ay)) in r.iter().enumerate() {
+                    if !is_bin(y) {
+                        continue;
+                    }
+                    let vy = dir * ay;
+                    for (qk, &(k, ak)) in r.iter().enumerate() {
+                        if qk == qy || is_int[k] || lo[k] == up[k] {
+                            continue;
+                        }
+                        if ninf == 1 && inf_at != qk {
+                            continue;
+                        }
+                        let vk = dir * ak;
+                        if vk.abs() < 1e-12 {
+                            continue;
+                        }
+                        let mut m = fin - minterm[qy];
+                        if minterm[qk].is_finite() {
+                            m -= minterm[qk];
+                        }
+                        let rest = big_r - m;
+                        let (b0, b1) = (rest / vk, (rest - vy) / vk);
+                        let upper = vk > 0.0;
+                        let (b0, b1) = if upper { (b0.min(up[k]), b1.min(up[k])) } else { (b0.max(lo[k]), b1.max(lo[k])) };
+                        if !b0.is_finite() || !b1.is_finite() {
+                            continue;
+                        }
+                        let useful = if upper { b0.min(b1) < up[k] - TOL } else { b0.max(b1) > lo[k] + TOL };
+                        if !useful || (b1 - b0).abs() <= TOL {
+                            continue;
+                        }
+                        let t = (y, b1 - b0, b0);
+                        let list = if upper { &mut self.vub[k] } else { &mut self.vlb[k] };
+                        if let Some(o) = list.iter_mut().find(|o| o.0 == y) {
+                            // 締まるほう: 上限なら y = 0・1 の値の小さいほうの和、下限なら大きいほうの和で比べる
+                            let (ov, nv) = (o.2 + o.2 + o.1, b0 + b1);
+                            if (upper && nv < ov - TOL) || (!upper && nv > ov + TOL) {
+                                *o = t;
+                            }
+                        } else if total < cap {
+                            list.push(t);
+                            total += 1;
+                            added += 1;
+                        }
+                    }
+                }
+            }
+        }
+        added
+    }
+
     /// 試作 `ENOMOTO_MIP_INTVUB`: 一般整数列 `w` (上下限の幅 > 1.5) と 0-1 列 `z` の 2 項の行 `row_lo <= a w + b z <= row_up` から
     /// `w <= d z + e` / `w >= d z + e` を集める (係数の符号・等式は行の両側を見て扱う)。`implied` があれば、プロービングの含意
     /// `z = v ⇒ w <= b` (または `>= b`) も同じ形にして入れる (HiGHS の `HighsImplications::addVUB`/`addVLB` と同じ式)。
@@ -238,6 +331,13 @@ const VB_TIE_TOL: f64 = 1e-6;
 /// 同点のとき項が消える方の変数上下限を選ぶのをやめる (`ENOMOTO_MIP_VB_TIE_OLD`、比較用)。
 fn vb_tie_old() -> bool {
     env_str!("ENOMOTO_MIP_VB_TIE_OLD").is_some()
+}
+
+/// 試作 `ENOMOTO_MIP_VB_RELAX` (既定では使わない、analysis/treebound_20261201 §7): 連続列を単純な境界で置き換えると項が捨てられる向きなら、
+/// その側の変数上下限で置き換える (HiGHS と同じ)。[`substitute_with`] で使う
+fn vb_relax() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| env_str!("ENOMOTO_MIP_VB_RELAX").is_some_and(|v| v != "0"))
 }
 
 const MIN_FRAC: f64 = 0.005;
@@ -472,6 +572,26 @@ fn substitute_with(vars: &CutVars, base: &[(usize, f64)], terms: &mut Vec<Term>,
                             break;
                         }
                     }
+                }
+            }
+        }
+        // 試作 `ENOMOTO_MIP_VB_RELAX` ([`vb_relax`]、既定では使わない。analysis/treebound_20261201 §7): 単純な境界で置き換えると項が捨てられる
+        // 向き (下限で係数が正、上限で係数が負) なら、その側の変数上下限があれば余裕によらずそれで置き換える (HiGHS の
+        // `HighsTransformedLp::transform` の連続列: 近い側が下なら `vals > 0` で VLB、上なら `vals < 0` で VUB)。連続列の項は同じく
+        // 捨てられるが、0-1 列の項 `a d y` が残るので、単純な境界で捨てるより強い (変数上下限は単純な境界以上 / 以下)。
+        // 同じ側に複数あれば余裕の最も小さいもの
+        if best.1 == Sub::Simple && best.0.is_finite() && ((!best.2 && a > 0.0) || (best.2 && a < 0.0)) && vb_relax() {
+            if let Some(vb) = vars.vb.filter(|vb| k < vb.vub.len()) {
+                let list = if best.2 { &vb.vub[k] } else { &vb.vlb[k] };
+                let mut pick: Option<(f64, Sub)> = None;
+                for &(y, d, e) in list {
+                    let slack = if best.2 { d * vars.x[y] + e - x } else { x - d * vars.x[y] - e };
+                    if slack >= -1e-9 && pick.as_ref().is_none_or(|p| slack < p.0) {
+                        pick = Some((slack, if best.2 { Sub::Vub(y, d, e) } else { Sub::Vlb(y, d, e) }));
+                    }
+                }
+                if let Some((sl, sub)) = pick {
+                    best = (sl.max(0.0), sub, best.2);
                 }
             }
         }
