@@ -81,3 +81,10 @@ bab2 88、bab6 80、gfd-schedulen180f7d50m30k18 36、lectsched-5-obj 2。ほか�
   bab6 の悪化は 1 問だけで、bab2 では逆に締まる。
 - 結論: 心配した academictimetablesmall・brazil3 の悪化は種の揺れで、FORCEQ_INT による系統的な悪化ではない。
   系統的な差は bab2 (良) と bab6 (悪) の根の界のみ。aigio の改善 (解無し → 1206) と合わせ、既定化の判断は親に回す。
+
+## 6. 既定化 (2026-12-01、利用者の判断)
+
+- `ENOMOTO_MIP_FORCEQ_INT` を既定 (`1`) にした。`=0`・`off` で前の形 (`env_def!`)。
+- check_default: 6 問とも一致し、`ref_default.json` は書き直していない (mik-250-20-75-4 3969、markshare_4_0 216850 のまま)。
+- bab6 の根の下界が緩む件 (§5) は今は追わない。後で調べる。
+- fuzz 7 本 (analysis/comboharm_20261124/fuzz.sh、`ENOMOTO_MIP_FORCEQ_INT=1`): 誤答 0。cargo test: 432 通過・20 無視。
