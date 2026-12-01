@@ -10375,6 +10375,8 @@ mod tabcmp_tests {
         let vars = CutVars { lo: &lo, up: &up, is_int: &is_int, x: &xv, vb, imp: None };
         let mut scratch = vec![0.0f64; n];
         let (mut sum_h, mut sum_o, mut n_h, mut n_o) = (0.0, 0.0, 0usize, 0usize);
+        // `ENOMOTO_TABCMP_OUT=ファイル`: 当方のカット (列の空間) を `O 番号 右辺 長さ (列 係数)*` で書く (LP での比べは rstcmp/lpcmp.py)
+        let mut out = std::env::var("ENOMOTO_TABCMP_OUT").ok().map(|f| std::io::BufWriter::new(std::fs::File::create(f).unwrap()));
         for (k, (tag, base)) in bases.iter().enumerate() {
             let he = hcuts[k].as_ref().map(|(c, r, _)| (eff(c, *r, &x), c.len()));
             let mut best: Option<(f64, usize)> = None;
@@ -10383,6 +10385,14 @@ mod tabcmp_tests {
                 nraw += 1;
                 if let Some(c) = finish_cut(raw, n, &rows, &cint, &glo, &gup, &x, None, &mut scratch) {
                     let e = eff(&c.coefs, c.rhs, &x);
+                    if let Some(w) = out.as_mut() {
+                        use std::io::Write;
+                        let mut line = format!("O {k} {:.17e} {}", c.rhs, c.coefs.len());
+                        for &(j, a) in &c.coefs {
+                            line += &format!(" {j} {a:.17e}");
+                        }
+                        writeln!(w, "{line}").unwrap();
+                    }
                     if best.is_none_or(|b| e > b.0) {
                         best = Some((e, c.coefs.len()));
                     }

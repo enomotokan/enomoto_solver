@@ -333,6 +333,13 @@ fn vb_tie_old() -> bool {
     env_str!("ENOMOTO_MIP_VB_TIE_OLD").is_some()
 }
 
+/// 試作 `ENOMOTO_MIP_VB_RELAX` (既定では使わない、analysis/treebound_20261201 §7): 連続列を単純な境界で置き換えると項が捨てられる向きなら、
+/// その側の変数上下限で置き換える (HiGHS と同じ)。[`substitute_with`] で使う
+fn vb_relax() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| env_str!("ENOMOTO_MIP_VB_RELAX").is_some_and(|v| v != "0"))
+}
+
 const MIN_FRAC: f64 = 0.005;
 
 /// `ENOMOTO_MIP_CMIRGEN` (analysis/cmirgen_20261122): CMIR の δ の選び方を SCIP 10.0 の `SCIPcutGenerationHeuristicCMIR` (cuts.c) と
@@ -565,6 +572,26 @@ fn substitute_with(vars: &CutVars, base: &[(usize, f64)], terms: &mut Vec<Term>,
                             break;
                         }
                     }
+                }
+            }
+        }
+        // 試作 `ENOMOTO_MIP_VB_RELAX` ([`vb_relax`]、既定では使わない。analysis/treebound_20261201 §7): 単純な境界で置き換えると項が捨てられる
+        // 向き (下限で係数が正、上限で係数が負) なら、その側の変数上下限があれば余裕によらずそれで置き換える (HiGHS の
+        // `HighsTransformedLp::transform` の連続列: 近い側が下なら `vals > 0` で VLB、上なら `vals < 0` で VUB)。連続列の項は同じく
+        // 捨てられるが、0-1 列の項 `a d y` が残るので、単純な境界で捨てるより強い (変数上下限は単純な境界以上 / 以下)。
+        // 同じ側に複数あれば余裕の最も小さいもの
+        if best.1 == Sub::Simple && best.0.is_finite() && ((!best.2 && a > 0.0) || (best.2 && a < 0.0)) && vb_relax() {
+            if let Some(vb) = vars.vb.filter(|vb| k < vb.vub.len()) {
+                let list = if best.2 { &vb.vub[k] } else { &vb.vlb[k] };
+                let mut pick: Option<(f64, Sub)> = None;
+                for &(y, d, e) in list {
+                    let slack = if best.2 { d * vars.x[y] + e - x } else { x - d * vars.x[y] - e };
+                    if slack >= -1e-9 && pick.as_ref().is_none_or(|p| slack < p.0) {
+                        pick = Some((slack, if best.2 { Sub::Vub(y, d, e) } else { Sub::Vlb(y, d, e) }));
+                    }
+                }
+                if let Some((sl, sub)) = pick {
+                    best = (sl.max(0.0), sub, best.2);
                 }
             }
         }
