@@ -190,6 +190,38 @@ pub(super) fn incidence(p: &MipProblem) -> Inc {
     Inc { cand, cnt, in_a, a_rows, comp_of, comps, flip }
 }
 
+/// 診断 `ENOMOTO_MIP_HIDNET_COUNT=s` (analysis/hidnet_20261201 の 9 節、段階 1 の数え直し): 条件を正しくした数えの 1 行。
+/// `nets` (今の MCF の検出) の行と重ならない成分から [`networks`] (段階 2 の試作と同じ: 節点の行・容量の行とも要る側が有限) で網を作り、
+/// 需要のある節点があり、容量の行のつく弧がある網 (`dem_cap`) と、需要のある節点に容量の行のつく弧が接する網 (`local`。
+/// 1 節点の cut-set の集約が出うる) を数える。(N)・(T) は数えない
+pub(super) fn strict_line(p: &MipProblem, nets: &[McfNetwork], mcf_fail: &str, t_mcf: f64) -> String {
+    let t0 = std::time::Instant::now();
+    let used: std::collections::HashSet<usize> = nets.iter().flat_map(|g| g.rows()).collect();
+    let hid = networks(p, &used);
+    let (mut dem_nets, mut dem_cap, mut local, mut local_nodes, mut local_largest) = (0usize, 0usize, 0usize, 0usize, 0usize);
+    let (mut nodes, mut capped) = (0usize, 0usize);
+    for g in &hid {
+        let (nd, nc, both) = g.demand_stats(&p.row_lo, &p.row_up);
+        nodes += g.nnodes;
+        capped += nc;
+        dem_nets += usize::from(nd > 0);
+        dem_cap += usize::from(nd > 0 && nc > 0);
+        if both > 0 {
+            local += 1;
+            local_nodes += both;
+            local_largest = local_largest.max(g.nnodes);
+        }
+    }
+    format!(
+        "HIDNET STRICT: rows {} cols {} | mcf fail '{mcf_fail}' nets {} | hid nets {} nodes {nodes} capped_arcs {capped} | dem nets {dem_nets} dem_cap {dem_cap} local {local} local_nodes {local_nodes} local_largest {local_largest} | time mcf {t_mcf:.3} hid {:.3}",
+        p.m,
+        p.n,
+        nets.len(),
+        hid.len(),
+        t0.elapsed().as_secs_f64()
+    )
+}
+
 /// 診断の 1 行を返す (`nets` は今の MCF の検出の網)
 pub(super) fn count_line(p: &MipProblem, nets: &[McfNetwork], mcf_fail: &str, t_mcf: f64) -> String {
     let t0 = std::time::Instant::now();

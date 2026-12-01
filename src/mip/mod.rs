@@ -3246,12 +3246,18 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
             let prob = if !early_sol && !params.submip && env_str!("ENOMOTO_MIP_DEBUG_ROWREV").is_some() { reverse_rows(prob) } else { prob };
             let prob = if !early_sol && !params.submip { build_prestruct(prob, &params) } else { prob };
             // 診断 `ENOMOTO_MIP_HIDNET_COUNT` (analysis/hidnet_20261201): 前処理の後の問題で隠れた網の構造を数えて 1 行出す ([`hidnet::count_line`])。
-            // 比べ先は補いをしない従来の網の検出 ([`mcf::extract_base`])。
+            // 比べ先は補いをしない従来の網の検出 ([`mcf::extract_base`])。値に `s` があれば条件を正しくした数え直し ([`hidnet::strict_line`]、
+            // (N)・(T) は数えない) で、比べ先は今の既定の検出 ([`mcf::extract`]、補いつき)。
             // 動きは変えない。値に `x` があれば出した後でプロセスを終える
             if env_str!("ENOMOTO_MIP_HIDNET_COUNT").is_some() && !early_sol && !params.submip && params.restarts == 0 {
+                let strict = env_str!("ENOMOTO_MIP_HIDNET_COUNT").is_some_and(|v| v.contains('s'));
                 let t = std::time::Instant::now();
-                let (nets, st) = mcf::extract_base(&prob);
-                eprintln!("{}", hidnet::count_line(&prob, &nets, st.fail, t.elapsed().as_secs_f64()));
+                let (nets, st) = if strict { mcf::extract(&prob) } else { mcf::extract_base(&prob) };
+                if strict {
+                    eprintln!("{}", hidnet::strict_line(&prob, &nets, st.fail, t.elapsed().as_secs_f64()));
+                } else {
+                    eprintln!("{}", hidnet::count_line(&prob, &nets, st.fail, t.elapsed().as_secs_f64()));
+                }
                 if env_str!("ENOMOTO_MIP_HIDNET_COUNT").is_some_and(|v| v.contains('x')) {
                     std::process::exit(0);
                 }

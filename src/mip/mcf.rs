@@ -105,6 +105,39 @@ impl McfNetwork {
         Some(McfNetwork { nnodes, ncom: 1, directed: true, node_rows, arc_cap, arc_src, arc_tgt, col_com, nuncap, virt: std::sync::Arc::new(Vec::new()), hidden: true })
     }
 
+    /// 診断 `ENOMOTO_MIP_HIDNET_COUNT=s` 用 (analysis/hidnet_20261201 の 9 節): (需要のある節点の数、容量の行のつく弧の数、
+    /// 需要のある節点のうち容量の行のつく弧が接するものの数)。需要は節点の行の要る側 (倍率が正なら右辺、負なら左辺) が 0 でないこと。
+    /// 3 つ目が 0 なら 1 節点の cut-set の集約は出ない
+    pub(super) fn demand_stats(&self, rlo: &[f64], rup: &[f64]) -> (usize, usize, usize) {
+        let ncom = self.ncom;
+        let dem: Vec<bool> = (0..self.nnodes)
+            .map(|v| {
+                (0..ncom).any(|k| {
+                    self.node_rows[v * ncom + k].is_some_and(|(r, sc, inv)| {
+                        let (lo, up) = self.nrow_bounds(r, rlo, rup);
+                        node_rhs(lo, up, sc, inv).abs() > 1e-9
+                    })
+                })
+            })
+            .collect();
+        let mut touch = vec![false; self.nnodes];
+        let mut capped = 0;
+        for a in 0..self.narcs() {
+            if self.arc_cap[a].is_none() {
+                continue;
+            }
+            capped += 1;
+            for v in [self.arc_src[a], self.arc_tgt[a]] {
+                if v >= 0 {
+                    touch[v as usize] = true;
+                }
+            }
+        }
+        let ndem = dem.iter().filter(|&&d| d).count();
+        let both = (0..self.nnodes).filter(|&v| dem[v] && touch[v]).count();
+        (ndem, capped, both)
+    }
+
     /// 節点の流量保存の行の番号 (診断 `ENOMOTO_MIP_HIDNET_COUNT` の重なりの数え用)
     pub fn node_row_ids(&self) -> Vec<usize> {
         self.node_rows.iter().flatten().map(|&(r, _, _)| r).collect()
