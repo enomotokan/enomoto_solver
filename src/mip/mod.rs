@@ -65,6 +65,7 @@ pub(crate) mod mcf;
 mod hidnet;
 pub(crate) mod clique;
 pub(crate) mod alldiff;
+pub(crate) mod compsplit;
 pub(crate) mod vbclq;
 pub(crate) mod pretime;
 pub(crate) mod tpre;
@@ -2577,7 +2578,12 @@ pub(crate) fn rows_fingerprint(rows: &[Vec<(usize, f64)>]) -> u64 {
 
 fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) -> solver::MipResult {
     wc_mark("before the solve", params.submip);
-    if !params.submip && params.restarts == 0 {
+    if !params.submip && params.restarts == 0 && !compsplit::in_child() {
+        // 診断用 (`ENOMOTO_MIP_DEBUG_DUMP_INPUT=ファイル`、analysis/components_20261201): 前処理の前の問題を書き出す (列の番号は
+        // `ENOMOTO_MIP_DEBUG_DUMP_PRESOLVED` と同じ。前処理は列を消さずに固定するので、前と後の列をそのまま突き合わせられる)
+        if let Some(f) = env_str!("ENOMOTO_MIP_DEBUG_DUMP_INPUT") {
+            dump_mps(p, &f);
+        }
         report_outer_components(p, 0, "before presolve");
     }
     let start = RESTART_SOL.with(|s| s.borrow_mut().take());
@@ -3178,7 +3184,7 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
             solver::MipResult { status: MipStatus::Infeasible, x: None, objective: None, best_bound: f64::INFINITY, nodes: 0, lp_iterations: 0 }
         }
         Some(Presolved::Reduced { mut prob, mut postsolve, scaling }) => {
-            if !params.submip {
+            if !params.submip && !compsplit::in_child() {
                 report_outer_components(&prob, params.restarts, &format!("after presolve ({:.2} s)", t_pre.elapsed().as_secs_f64()));
             }
             if params.submip && debug_submip_components() && heuristics::SUBMIP_DEPTH.with(|d| d.get()) == 1 {
@@ -3277,7 +3283,10 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
                 Some(m) if !early_sol && !params.submip => rowdom(prob, m, params.verbose),
                 _ => prob,
             };
-            let prob = if !early_sol && (!params.submip || subb::sub_tables()) && params.restarts == 0 && env_str!("ENOMOTO_MIP_NO_SYMMETRY").is_none() && !sym_late {
+            // 試作 `ENOMOTO_MIP_COMPSPLIT` (既定オフ、analysis/components_20261201): 対称性の検出の前に連結成分に分け、成分ごとに MIP として解く
+            // ([`compsplit::try_solve`]。対称性の検出は成分ごとの求解の中で行う)。分けたら、この問題では対称性を探さず木も作らない
+            let comp_r = if !early_sol { compsplit::try_solve(&prob, remaining(params)) } else { None };
+            let prob = if comp_r.is_none() && !early_sol && (!params.submip || subb::sub_tables()) && params.restarts == 0 && env_str!("ENOMOTO_MIP_NO_SYMMETRY").is_none() && !sym_late {
                 add_symmetry_rows(prob, params.verbose, &mut postsolve, false)
             } else if sym_restart {
                 add_symmetry_rows(prob, params.verbose, &mut postsolve, true)
@@ -3323,7 +3332,7 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
             if HNF_PENDING.with(|f| f.replace(false)) {
                 hnf_register_final(&prob, &ps.1.d);
             }
-            let mut r = match early {
+            let mut r = if let Some(rc) = comp_r { rc } else { match early {
                 // 目的関数が全部 0 なので、どの実行可能解も最適 (下界 = 目的値 = 定数)
                 Some(xr) => {
                     if !params.submip && (params.restarts == 0 || pretime::restart_on()) {
@@ -3341,7 +3350,7 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
                     }
                     solver::solve(&prob, remaining(params))
                 }
-            };
+            } };
             if outer_level && hnfcut::on() && env_str!("ENOMOTO_MIP_HNFPRE_QUIET").is_none() {
                 eprintln!("{}", hnfcut::stats_line());
             }
@@ -3442,7 +3451,7 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
             }
         }
         None => {
-            if !params.submip {
+            if !params.submip && !compsplit::in_child() {
                 report_outer_components(p, params.restarts, &format!("after presolve (no reduction, {:.2} s)", t_pre.elapsed().as_secs_f64()));
             }
             if params.submip && debug_submip_components() && heuristics::SUBMIP_DEPTH.with(|d| d.get()) == 1 {
@@ -10040,41 +10049,8 @@ fn free_column_components(p: &MipProblem, drop: &[bool]) -> Vec<usize> {
 
 /// [`free_column_components`] と同じ連結成分を、(列の数, そのうち整数列の数) で返す (列の数の大きい順、同じなら整数列の多い順)。
 fn free_column_components_int(p: &MipProblem, drop: &[bool]) -> Vec<(usize, usize)> {
-    let n = p.n;
-    let mut parent: Vec<usize> = (0..n).collect();
-    fn find(par: &mut [usize], mut x: usize) -> usize {
-        while par[x] != x {
-            par[x] = par[par[x]];
-            x = par[x];
-        }
-        x
-    }
-    let free = |j: usize| p.col_lo[j] < p.col_up[j] && !drop[j];
-    for row in &p.rows {
-        let mut first: Option<usize> = None;
-        for &(j, _) in row {
-            if !free(j) {
-                continue;
-            }
-            match first {
-                None => first = Some(j),
-                Some(f) => {
-                    let (a, b) = (find(&mut parent, f), find(&mut parent, j));
-                    if a != b {
-                        parent[a] = b;
-                    }
-                }
-            }
-        }
-    }
-    let mut size = vec![(0usize, 0usize); n];
-    for j in 0..n {
-        if free(j) {
-            let r = find(&mut parent, j);
-            size[r].0 += 1;
-            size[r].1 += p.is_int[j] as usize;
-        }
-    }
+    let comps = compsplit::free_components(p, |j| p.col_lo[j] < p.col_up[j] && !drop[j]);
+    let size: Vec<(usize, usize)> = comps.iter().map(|c| (c.len(), c.iter().filter(|&&j| p.is_int[j]).count())).collect();
     let mut s: Vec<(usize, usize)> = size.into_iter().filter(|&(k, _)| k > 0).collect();
     s.sort_unstable_by(|a, b| b.cmp(a));
     s
