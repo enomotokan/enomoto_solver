@@ -2029,6 +2029,16 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 試作 `ENOMOTO_MIP_CUTMIX=f` (analysis/cutmix_20261111.md): 緩めの重み (既定では今の 2 択で 1 か 0)
         let fc_w = super::cutmix::fc_weight(p, fc_net);
         let fc_relax = env_str!("ENOMOTO_MIP_NO_CUTSEL_FC").is_none() && fc_w > 0.0;
+        // 試作 `ENOMOTO_MIP_FCMIX` ([`fcmix`]): 2 択の判定の代わりに割合の積の重みで選び方を決める (根の主の問題だけ)
+        let fcmix_w = if fcmix() && !self.params.submip && env_str!("ENOMOTO_MIP_NO_CUTSEL_FC").is_none() {
+            let (a, b) = fc_fracs(p);
+            if self.params.verbose {
+                eprintln!("MIP: FCMIX: vb row frac {a:.3}, cont col frac {b:.3}, weight {:.3}", a * b);
+            }
+            a * b
+        } else {
+            0.0
+        };
         if fc_relax && self.params.verbose {
             eprintln!("MIP: fixed-charge network structure: relaxed root cut selection");
         }
@@ -3265,6 +3275,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 } else {
                     self.select_cuts_highs(cands, max_cuts, &x, maxpar)
                 }
+            } else if fcmix_w > 0.0 {
+                let nnz: usize = p.rows.iter().map(|r| r.len()).sum();
+                select_cuts_fcmix(cands, max_cuts, p, fcmix_w, if nnz > 0 { max_cuts as f64 / nnz as f64 } else { 0.0 })
             } else if fc_relax && fc_tabsel() {
                 // 試作 `ENOMOTO_MIP_FC_TABSEL` ([`fc_tabsel`]): 緩めた選択は tableau 行以外の候補だけに使い、tableau 行のカットは既定の選択
                 // (質の下限 `ENOMOTO_T_CUTSEL_MIN_REL`・平行度 `ENOMOTO_T_CUTSEL_MAXPAR`) で、質の下限の基準を全候補の最良にして選ぶ
@@ -3273,6 +3286,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 let best = cands.iter().map(|c| cut_score(c, p, cnorm)).fold(f64::NEG_INFINITY, f64::max);
                 let (tab, other): (Vec<Candidate>, Vec<Candidate>) = cands.into_iter().partition(|c| c.src % sepprof::SRC_FACE == sepprof::SRC_TAB);
                 let mut ch = select_cuts_hybrid_with(other, max_cuts, p, mr, mp);
+                if env_str!("ENOMOTO_MIP_DEBUG_CUTSEL").is_some() {
+                    eprintln!("CUTSEL FC_TABSEL: other chosen {} of max {max_cuts}, tableau cands {}", ch.len(), tab.len());
+                }
                 if ch.len() < max_cuts && !tab.is_empty() {
                     let anchor = best.is_finite().then_some(best);
                     ch.extend(select_cuts_hybrid_anchor(tab, max_cuts - ch.len(), p, tunable!("ENOMOTO_T_CUTSEL_MIN_REL", 0.5, f64), tunable!("ENOMOTO_T_CUTSEL_MAXPAR", 0.3, f64), anchor));
@@ -9682,6 +9698,85 @@ fn fixed_charge_network(p: &MipProblem) -> bool {
 /// VUB の行の割合が下がる (beasleyC3: 1473 行中 852 行 = 58%、連続変数は 852 本すべてが VUB を持つ)
 pub(super) fn fixed_charge_network_for_nodes(p: &MipProblem) -> bool {
     fixed_charge_network_with(p, tunable!("ENOMOTO_T_FC_NODE_ROW_FRAC", 0.5, f64))
+}
+
+/// 固定費用のネットワーク型の判定の 2 つの割合 (VUB/VLB の 2 非零の行の割合、そういう行を持つ連続列の割合)。連続列がなければ (0, 0)
+pub(super) fn fc_fracs(p: &MipProblem) -> (f64, f64) {
+    let ncont = (0..p.n).filter(|&j| !p.is_int[j] && !p.cols[j].is_empty() && p.col_lo[j] < p.col_up[j]).count();
+    if ncont == 0 || p.m == 0 {
+        return (0.0, 0.0);
+    }
+    let mut has_vb = vec![false; p.n];
+    let mut nrows = 0usize;
+    for r in &p.rows {
+        if r.len() != 2 {
+            continue;
+        }
+        let (a, b) = (r[0].0, r[1].0);
+        let c = match (p.is_int[a], p.is_int[b]) {
+            (false, true) => a,
+            (true, false) => b,
+            _ => continue,
+        };
+        nrows += 1;
+        has_vb[c] = true;
+    }
+    let ncol = (0..p.n).filter(|&j| has_vb[j] && !p.is_int[j] && !p.cols[j].is_empty() && p.col_lo[j] < p.col_up[j]).count();
+    (nrows as f64 / p.m as f64, ncol as f64 / ncont as f64)
+}
+
+/// 試作 `ENOMOTO_MIP_FCMIX` (既定では使わない、analysis/bighighs_20261201 の C 型 §5.9): 根のカット選択を、固定費用のネットワーク型の
+/// 2 択の判定 (行の割合 ≥ 0.7 かつ列の割合 ≥ 0.9) の代わりに、重み w = 行の割合 × 列の割合 ([`fc_fracs`]) で既定の値 (質の下限
+/// `ENOMOTO_T_CUTSEL_MIN_REL` 0.5・平行度 `ENOMOTO_T_CUTSEL_MAXPAR` 0.3) と緩めた値 (`ENOMOTO_T_CUTSEL_FC_MIN_REL` 0・`ENOMOTO_T_CUTSEL_FC_MAXPAR` 0.9)
+/// のあいだで線形に決める。さらに tableau 行のカットは、密度 d = 1 / (1 + K × 非零の数 / 問題の行の非零の和) (K は 1 ラウンドの本数の上限、
+/// 「1 ラウンド全部がこの密さなら LP の非零が何倍になるか」) で点数に d を掛け、そのカットの値を問題の値と既定の値のあいだで d で動かす
+/// (密なら既定の選択に近づき後回し、疎なら他のカットと同じ)。中心や傾きの値はなく、新しい閾値はない。スレッドの数によらない
+pub(crate) fn fcmix() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| env_str!("ENOMOTO_MIP_FCMIX").is_some_and(|v| v != "0" && v != "off"))
+}
+
+/// [`fcmix`] の選択。`w` は問題の重み、`k` は K / 問題の行の非零の和
+fn select_cuts_fcmix(cands: Vec<Candidate>, max_cuts: usize, p: &MipProblem, w: f64, k: f64) -> Vec<Candidate> {
+    let (r0, p0) = (tunable!("ENOMOTO_T_CUTSEL_MIN_REL", 0.5, f64), tunable!("ENOMOTO_T_CUTSEL_MAXPAR", 0.3, f64));
+    let (r1, p1) = (tunable!("ENOMOTO_T_CUTSEL_FC_MIN_REL", 0.0, f64), tunable!("ENOMOTO_T_CUTSEL_FC_MAXPAR", 0.9, f64));
+    let (rw, pw) = (r0 + (r1 - r0) * w, p0 + (p1 - p0) * w);
+    let cnorm = p.cost.iter().map(|c| c * c).sum::<f64>().sqrt();
+    // (点数, ノルム, 質の下限の倍率, 平行度の上限, カット)
+    let mut scored: Vec<(f64, f64, f64, f64, Candidate)> = cands
+        .into_iter()
+        .map(|c| {
+            let nc = c.coefs.iter().map(|&(_, v)| v * v).sum::<f64>().sqrt();
+            let s = cut_score(&c, p, cnorm);
+            if c.src % sepprof::SRC_FACE == sepprof::SRC_TAB {
+                let d = 1.0 / (1.0 + k * c.coefs.len() as f64);
+                (s * d, nc, rw * d + r0 * (1.0 - d), pw * d + p0 * (1.0 - d), c)
+            } else {
+                (s, nc, rw, pw, c)
+            }
+        })
+        .collect();
+    scored.sort_by(|a, b| b.0.total_cmp(&a.0));
+    let Some(best) = scored.first().map(|s| s.0) else { return Vec::new() };
+    let (goodmaxpar, good) = (tunable!("ENOMOTO_T_CUTSEL_GOODMAXPAR", 0.7, f64), 0.9 * best);
+    let mut chosen: Vec<(f64, Candidate)> = Vec::new();
+    for (score, nc, mr, mp, c) in scored {
+        if chosen.len() >= max_cuts {
+            break;
+        }
+        if score < mr * best {
+            continue;
+        }
+        let limit = if score >= good { goodmaxpar } else { mp };
+        if !chosen.iter().any(|(nd, d)| sparse_dot(&c.coefs, &d.coefs).abs() > limit * nc * nd) {
+            chosen.push((nc, c));
+        }
+    }
+    if env_str!("ENOMOTO_MIP_DEBUG_CUTSEL").is_some() {
+        let nt = chosen.iter().filter(|(_, c)| c.src % sepprof::SRC_FACE == sepprof::SRC_TAB).count();
+        eprintln!("CUTSEL FCMIX: w {w:.3}, best {best:.4}, chosen {} (tableau {nt})", chosen.len());
+    }
+    chosen.into_iter().map(|(_, c)| c).collect()
 }
 
 fn fixed_charge_network_with(p: &MipProblem, row_frac: f64) -> bool {
