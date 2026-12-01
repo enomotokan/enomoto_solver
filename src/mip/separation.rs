@@ -3245,6 +3245,19 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 } else {
                     self.select_cuts_highs(cands, max_cuts, &x, maxpar)
                 }
+            } else if fc_relax && fc_tabsel() {
+                // 試作 `ENOMOTO_MIP_FC_TABSEL` ([`fc_tabsel`]): 緩めた選択は tableau 行以外の候補だけに使い、tableau 行のカットは既定の選択
+                // (質の下限 `ENOMOTO_T_CUTSEL_MIN_REL`・平行度 `ENOMOTO_T_CUTSEL_MAXPAR`) で、質の下限の基準を全候補の最良にして選ぶ
+                let (mr, mp) = if fc_w < 1.0 { super::cutmix::fc_sel_params(fc_w) } else { (tunable!("ENOMOTO_T_CUTSEL_FC_MIN_REL", 0.0, f64), tunable!("ENOMOTO_T_CUTSEL_FC_MAXPAR", 0.9, f64)) };
+                let cnorm = p.cost.iter().map(|c| c * c).sum::<f64>().sqrt();
+                let best = cands.iter().map(|c| cut_score(c, p, cnorm)).fold(f64::NEG_INFINITY, f64::max);
+                let (tab, other): (Vec<Candidate>, Vec<Candidate>) = cands.into_iter().partition(|c| c.src % sepprof::SRC_FACE == sepprof::SRC_TAB);
+                let mut ch = select_cuts_hybrid_with(other, max_cuts, p, mr, mp);
+                if ch.len() < max_cuts && !tab.is_empty() {
+                    let anchor = best.is_finite().then_some(best);
+                    ch.extend(select_cuts_hybrid_anchor(tab, max_cuts - ch.len(), p, tunable!("ENOMOTO_T_CUTSEL_MIN_REL", 0.5, f64), tunable!("ENOMOTO_T_CUTSEL_MAXPAR", 0.3, f64), anchor));
+                }
+                ch
             } else if fc_relax && fc_w < 1.0 {
                 let (mr, mp) = super::cutmix::fc_sel_params(fc_w);
                 select_cuts_hybrid_with(cands, max_cuts, p, mr, mp)
@@ -9933,6 +9946,17 @@ pub(crate) fn lose6_2_tie() -> bool {
 ///   解き直しは根の LP と同じ程度までかかりうる (rail01: 根の LP 26.7 秒、0 ラウンド目のカットの LP 約 18 秒)
 /// - `d`: 比べの中の LP の期限を比べの期限で切り、2 つ目の側も 1 ラウンド目の前に期限を見る (今は 1 ラウンド目は期限を見ずに回り、
 ///   LP の期限は 1 回の LP の上限なので、rail01 では予算 16〜30 秒に対して 27〜53 秒使い、両側とも LP が終わらず 0 ラウンドで比べていた)
+/// 試作 `ENOMOTO_MIP_FC_TABSEL` (既定では使わない、analysis/bighighs_20261201 の C 型): 固定費用のネットワーク型 (`fc_relax`) の根のカット選択で、
+/// 緩めた選択 (質の下限なし・平行度 0.9) を tableau 行 (Gomory) 以外の候補だけに使う。tableau 行のカットは既定の選択と同じ質の下限
+/// (全候補の最良の点数の `ENOMOTO_T_CUTSEL_MIN_REL` 倍) と平行度の上限 (`ENOMOTO_T_CUTSEL_MAXPAR`) で、残りの本数の枠の中で選ぶ。
+/// 緩めた選択は flow cover 系のカット (同じ y の係数が支配的で互いに平行と判定されやすい) のためのもので、tableau 行のカットには理由がない。
+/// neos-873061 (1 スレッド) では緩めた選択が平均の非零 1 万の Gomory カットを毎ラウンド 12 本ほど入れ、カットの LP が重くなって
+/// 根のループの後の下界が 106.86 (153 秒)、根で tableau 行を使わないと 111.97 (106 秒、HiGHS の根 112.95)
+pub(crate) fn fc_tabsel() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| env_str!("ENOMOTO_MIP_FC_TABSEL").is_some_and(|v| v != "0" && v != "off"))
+}
+
 pub(crate) fn cutsel_probe_fit(c: char) -> bool {
     env_def!("ENOMOTO_MIP_CUTSEL_PROBE_FIT", "1").is_some_and(|v| v == "1" || v.contains(c))
 }
