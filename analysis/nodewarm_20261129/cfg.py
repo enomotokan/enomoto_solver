@@ -51,3 +51,6 @@ if _os.environ.get("NW_SUMM") == "dc":
 D3S = {"ENOMOTO_MIP_DEPDROP": "s"}
 CFGS.update({"ds_t1": dict(D3S), "dspr_t1": {**D3S, "ENOMOTO_MIP_DEPDROP_PICK": "rev"}, "dsa_t1": {"ENOMOTO_MIP_DEPDROP": "sa"},
              "rrev_t1": {"ENOMOTO_MIP_DEBUG_ROWREV": "1"}, "dsrrev_t1": {**D3S, "ENOMOTO_MIP_DEBUG_ROWREV": "1"}})
+# 根の LP の尺度の比べ (analysis/nslp_20261201 の 13 節): ROOTLP_SCALE_IMPROVE = 1 (改善するならかける、行 1 万以上)・2 (改善するならかける、行数の条件なし)・
+# r (条件なしで一律に修正 Ruiz)。4 スレッド (名前が _t1 で終わらない)。分担表 shards_SC.json
+CFGS.update({"sc1": {"ENOMOTO_MIP_ROOTLP_SCALE_IMPROVE": "1"}, "sc2": {"ENOMOTO_MIP_ROOTLP_SCALE_IMPROVE": "2"}, "scr": {"ENOMOTO_MIP_ROOTLP_SCALE_IMPROVE": "r"}})
