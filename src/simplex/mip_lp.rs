@@ -2622,7 +2622,11 @@ impl TwoStageLp {
                     .spawn(move || {
                         let _tok = tok;
                         sid::set_tl_flags(flags);
+                        let ts = std::time::Instant::now();
                         let (st, ks) = pool_c.install(|| crate::cancel::with_iter_race(ir2.clone(), 1, || crate::cancel::with_token(Some(pstop), || ih.run(|| sc.solve_inner(&lim)))));
+                        if debug {
+                            eprintln!("MIP root race: scaled copy ended {st:?} ({} iters, iteration work {ks}, {:.3}s, stopped {})", sc.iters, ts.elapsed().as_secs_f64(), ir2.stopped[1].load(Ordering::Acquire));
+                        }
                         let r = match (st, sc.basis.take()) {
                             (LpStatus::Optimal, Some(b)) if !ir2.stopped[1].load(Ordering::Acquire) => {
                                 ir2.done[1].store(ks, Ordering::Release);
@@ -2637,6 +2641,9 @@ impl TwoStageLp {
                 if spawned {
                     pair = Some((ir, rx_s));
                 }
+            }
+            if debug {
+                eprintln!("MIP root race: scaled copy {} (threads {threads}, ipm threads {ipm_threads})", if pair.is_some() { "started" } else { "not started (memguard or thread)" });
             }
         }
         {
@@ -2715,6 +2722,9 @@ impl TwoStageLp {
                 return st;
             }
             let ju = ir.done[0].load(Ordering::Acquire);
+            if debug {
+                eprintln!("MIP root race: unscaled ended {st:?} at {:.3}s (iteration work {ju}, stopped {stopped0}); waiting for the scaled copy", t0.elapsed().as_secs_f64());
+            }
             let s = rx_s.recv().ok().flatten();
             if !pair_stop.load(Ordering::SeqCst) {
                 match s {

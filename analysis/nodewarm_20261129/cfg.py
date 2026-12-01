@@ -60,3 +60,8 @@ SR = {"ENOMOTO_MIP_ROOTLP_SCALE_IMPROVE": "r"}
 CFGS.update({"scr_t1": dict(SR), "scr_t4": dict(SR)})
 if _os.environ.get("NW_SUMM") == "sr":
     P1 = {1: ("scr", CFGS["scr_t1"], True, True, "nodewarm_20261129")}
+# 根の LP の同時実行に尺度つきの写しを加える試作 (analysis/scalerace_20261201): ENOMOTO_MIP_ROOTLP_SCALE_RACE=1。4 スレッドだけ
+# (1 スレッドは同時実行がないので既定と同じ)。P: 58 問 × 種 1〜3 × {def_t4, srace_t4}、60 秒 (shards_SRC.json)。集計は NW_SUMM=srace python summ.py res_SRC_s*.jsonl
+CFGS.update({"srace_t4": {"ENOMOTO_MIP_ROOTLP_SCALE_RACE": "1"}})
+if _os.environ.get("NW_SUMM") == "srace":
+    P1 = {1: ("srace", CFGS["srace_t4"], False, True, "nodewarm_20261129")}
