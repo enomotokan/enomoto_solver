@@ -467,6 +467,11 @@ fn missing_node_rows(p: &MipProblem) -> Option<(usize, Vec<(Vec<(usize, f64)>, f
         }
         row.sort_by_key(|t| t.0);
         nsingle += row.iter().filter(|&&(c, _)| d.colcom[c] == k as i32).count();
+        // 流量保存の候補の行の密度の上限 ([`Data::extract_flow_rows`] と同じ `MAXFLOWCANDDENSITY`) を超える行は、補っても流量の行に
+        // 選ばれないので作らない (検出の結果は変わらず、探し直しの手間だけを省く。1 品種の集合分割などを流量と取り違えた品種がこれに当たる)
+        if row.len() as f64 > MAXFLOWCANDDENSITY * n as f64 {
+            continue;
+        }
         out.push((row, -up[k], -lo[k], std::mem::take(&mut comb[k])));
     }
     Some((ncom - d.nempty, out, nsingle))
