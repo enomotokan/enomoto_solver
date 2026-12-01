@@ -1,0 +1,6 @@
+== RACE=f threads=4
+benchmarks/equiv2_bug_20261022/fuzz_tiny.py 400 0: bad 0 of 400 time 3.7 (strict 9: 値の一致だけの以前の判定) | scaled won 1205 simplex won 0 ipm won 0
+benchmarks/equiv2_bug_20261022/fuzz_tiny.py 400 1000: bad 0 of 400 time 4.0 (strict 12: 値の一致だけの以前の判定) | scaled won 1207 simplex won 0 ipm won 0
+scripts/mip_fuzz_vs_highs.py 300: bad 0 of 300 time 7.2 | scaled won 861 simplex won 0 ipm won 0
+== RACE=f threads=2
+benchmarks/equiv2_bug_20261022/fuzz_tiny.py 400 0: bad 0 of 400 time 3.2 (strict 9: 値の一致だけの以前の判定) | scaled won 0 simplex won 1113 ipm won 91
