@@ -1,0 +1,19 @@
+Presolve: 38268 rows, 32868 columns -> 19134 rows, 27642 columns (2.53s)
+Root LP: the interior-point method + crossover finished first (20.69s)
+Root LP: objective 1.7950037101e2 (20.86s)
+Root cuts: objective 1.7950037101e2 -> 1.8062910258e2, 21 cuts in the LP (136.38s)
+     time      nodes      open        best bound         incumbent       gap
+   230.5s          1         0     1.810000000e2     1.860000000e2     2.69%
+   238.2s          2         1     1.810000000e2     1.860000000e2     2.69%
+   282.2s          3         2     1.810000000e2     1.860000000e2     2.69%
+   369.4s          5         4     1.810000000e2     1.860000000e2     2.69%
+   578.9s          6         5     1.810000000e2     1.860000000e2     2.69%
+   593.4s         10         0     1.810000000e2     1.860000000e2     2.69%
+RESULT {"status": "time_limit", "objective": 186.0, "best_bound": 181.0, "nodes": 10, "root_bound": 180.64742189918135, "first_solution_time": 27.507329267, "first_solution_objective": 267.0, "time": 600.2431336500013}
+HNFPRE: round 0 eq 0 int_eq 0 rat_skip 0 comps 0 done 0 gave_up 0 cols 0 rank 0 fixes 0 congs 0 (gen 0, tighten 0, max_mod 0) infeasible false (0.000s) gave_up_why 0/0/0
+HNFPRE: round 0 tightened 0 columns
+MIP: MEMCAP: tid 0 limit 12100 MB peak rss 4441 MB level-reads 0/0/0 first-at 0.0/0.0/0.0 s; strips 0 local dse 0 basis 0 pool dse 0 basis 0 siblu 0
+MIP: MEMCAP: tid 3 limit 12100 MB peak rss 4441 MB level-reads 0/0/0 first-at 0.0/0.0/0.0 s; strips 0 local dse 0 basis 0 pool dse 0 basis 0 siblu 0
+MIP: MEMCAP: tid 2 limit 12100 MB peak rss 4441 MB level-reads 0/0/0 first-at 0.0/0.0/0.0 s; strips 0 local dse 0 basis 0 pool dse 0 basis 0 siblu 0
+MIP: MEMCAP: tid 1 limit 12100 MB peak rss 4441 MB level-reads 0/0/0 first-at 0.0/0.0/0.0 s; strips 0 local dse 0 basis 0 pool dse 0 basis 0 siblu 0
+MIP: RCSTRONG: knapsack row (all threads, cumulative): calls 20, pruned 0, tightened 0, built 3 (mean length 2000.0)
