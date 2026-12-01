@@ -59,7 +59,7 @@ fn feq(a: f64, b: f64) -> bool {
 
 /// 検出した網 (連結成分 1 つ)。行の番号は元の行 (LP の行 0..m) の番号。
 #[derive(Debug, Clone)]
-pub(super) struct McfNetwork {
+pub(crate) struct McfNetwork {
     pub nnodes: usize,
     pub ncom: usize,
     /// 向きのある網か (反対向きの弧が容量を共有するなら向きなし)
@@ -167,15 +167,32 @@ impl McfNetwork {
     }
 }
 
-/// 試作 `ENOMOTO_MIP_DEPDROP=s` (analysis/nodewarm_20261129 の 14 節): 前処理の最後 (対称性の検出の後) に、従属な等式を消す前の問題で
+/// 試作 `ENOMOTO_MIP_DEPDROP=s` (analysis/nodewarm_20261129 の 14 節): 前処理の最後 (対称性の検出の前) に、従属な等式を消す前の問題で
 /// 探した網と、消した等式。網の行の番号は消した後の問題の番号で、消した等式 `aux[k]` は番号 m + k (LP の外)。cut-set の集約では
 /// その行の活動量を右辺 b に固定した定数として扱う (案イ `ENOMOTO_MIP_DEPDROP=c` と同じ)。
 /// 消した行は「同じ品種のほかの節点の行の和の符号反転」で作り直せるが、LU が選ぶ従属の組み合わせが品種の中で閉じるとは限らない
 /// (品種をまたぐ等式の一次結合で従属になる行もありうる) ので、作り直さず行そのものを持つ
 #[derive(Debug)]
-pub(super) struct McfPre {
+pub(crate) struct McfPre {
     pub nets: Vec<McfNetwork>,
     pub aux: std::sync::Arc<Vec<(Vec<(usize, f64)>, f64)>>,
+    /// 作ったときの問題の行の数 (網の行の番号で base_m 以上は消した等式 aux[r - base_m])。後で行を後ろに足した問題
+    /// (対称性の行など) で使うときは、[`Self::nets_for`] で今の行の数の後ろへ付け替える
+    pub base_m: usize,
+}
+
+impl McfPre {
+    /// 行の数 m の問題で使う網 (消した等式の番号を m 以降に付け替える)
+    pub fn nets_for(&self, m: usize) -> Vec<McfNetwork> {
+        let mut nets = self.nets.clone();
+        if m != self.base_m {
+            let b = self.base_m;
+            for g in nets.iter_mut() {
+                g.remap_rows(&|r| if r >= b { m + (r - b) } else { r });
+            }
+        }
+        nets
+    }
 }
 
 /// 検出の途中の状態 (SCIP の `MCFDATA`)
