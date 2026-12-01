@@ -54,3 +54,9 @@ CFGS.update({"ds_t1": dict(D3S), "dspr_t1": {**D3S, "ENOMOTO_MIP_DEPDROP_PICK": 
 # 根の LP の尺度の比べ (analysis/nslp_20261201 の 13 節): ROOTLP_SCALE_IMPROVE = 1 (改善するならかける、行 1 万以上)・2 (改善するならかける、行数の条件なし)・
 # r (条件なしで一律に修正 Ruiz)。4 スレッド (名前が _t1 で終わらない)。分担表 shards_SC.json
 CFGS.update({"sc1": {"ENOMOTO_MIP_ROOTLP_SCALE_IMPROVE": "1"}, "sc2": {"ENOMOTO_MIP_ROOTLP_SCALE_IMPROVE": "2"}, "scr": {"ENOMOTO_MIP_ROOTLP_SCALE_IMPROVE": "r"}})
+# 根の LP の尺度の値 r (条件なしで一律に修正 Ruiz、analysis/nslp_20261201 の 13 節) の P: 58 問 × 種 1〜3 × {def, scr} × {1T, 4T}、60 秒 (shards_SR.json)。
+# 集計は NW_SUMM=sr python summ.py res_SR_s*.jsonl
+SR = {"ENOMOTO_MIP_ROOTLP_SCALE_IMPROVE": "r"}
+CFGS.update({"scr_t1": dict(SR), "scr_t4": dict(SR)})
+if _os.environ.get("NW_SUMM") == "sr":
+    P1 = {1: ("scr", CFGS["scr_t1"], True, True, "nodewarm_20261129")}
