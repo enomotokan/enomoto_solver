@@ -87,3 +87,13 @@ GGo5 の機械は P (13 節) を回した機械より遅く、既定でも 56〜
 
 - 本質の可能性が残るのは h80x6320d だけで、直す案は「消した行を経路集約・行の cMIR の材料にも残す」(未確かめ)。
 - DEPDROP=s の P は、ここまでの結果からは dc より良い見込み (mzzv42z の悪化が dc の形のものだったため)。
+
+## 扱い: 次の 240 問の計測の候補 (2026-12-01、利用者の判断)
+
+- DEPDROP=s は今は単独で P・240 問にかけず、次のまとめての計測 (240 問、既定の候補を溜めてから行う) に入れる候補にする。
+  ROWDOM (analysis/rowdom_20261201) との組み合わせも候補。
+- h80x6320d の直す案 (消した行を経路集約・行の cMIR の材料にも残す) は保留。
+- 最新 (1a3ce4c70、nra の u・MCF_REPAIR=a が既定、check_default の mik の基準 3969) と merge して壊れていないことを確かめた:
+  - check_default: 既定は 6 問とも一致。DEPDROP=s は qnet1 だけノード 4 → 19 (目的値は同じ、前と同じ形) (`check_latest.out`)。
+  - cargo test 430 通過。
+  - fuzz (DEPDROP=s、fuzz_tiny 400・mip_fuzz_vs_highs 300 × 1T・4T): 誤答 0 (`fuzz_latest.out`)。
