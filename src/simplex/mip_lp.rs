@@ -655,13 +655,63 @@ fn scale_factors(n: usize, rows: &[Vec<(usize, f64)>]) -> (Vec<f64>, Vec<f64>) {
 /// (2 の冪に丸めるので、行・列の最大がおよそ [1/2, 2] に入れば止まる)。回数の上限 `RUIZ_MAX_PASSES` は止まらないときの安全のため。
 /// 尺度は 2^-20..2^20 に収める ([`scale_factors`] と同じ)
 fn ruiz_factors(n: usize, rows: &[Vec<(usize, f64)>]) -> (Vec<f64>, Vec<f64>) {
+    ruiz_factors_ext(n, rows, RuizStop::Stable).0
+}
+
+/// 修正 Ruiz の繰り返しの打ち切り方 (試作 `ENOMOTO_MIP_ROOTLP_SCALE_IMPROVE` の `r`・`ri`・`r1`、analysis/scalerace_20261201)
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum RuizStop {
+    /// 丸めた倍率がどこでも 1 になるまで (値 `r`)
+    Stable,
+    /// 1 回繰り返すごとに行・列の均衡のばらつき ([`equil_spread`]) を測り、丸めの単位 (2 倍) 以上に改善しなかった回は戻して止める (値 `ri`)
+    Improve2,
+    /// 1 回だけ (値 `r1`)
+    One,
+}
+
+/// 行・列の均衡のばらつき: 行ごと・列ごとの均衡の値 `e = 1 / sqrt(min |a| max |a|)` の `max e / min e` を、行と列で足したもの
+/// ([`scale_improvement`] の最初の項と同じ量)
+fn equil_spread(n: usize, rows: &[Vec<(usize, f64)>], rs: &[f64], cs: &[f64]) -> f64 {
+    let m = rows.len();
+    let (mut rmin, mut rmax) = (vec![f64::INFINITY; m], vec![0.0f64; m]);
+    let (mut cmin, mut cmax) = (vec![f64::INFINITY; n], vec![0.0f64; n]);
+    for (i, r) in rows.iter().enumerate() {
+        for &(j, v) in r {
+            let a = (v * rs[i] * cs[j]).abs();
+            if a > 0.0 {
+                rmin[i] = rmin[i].min(a);
+                rmax[i] = rmax[i].max(a);
+                cmin[j] = cmin[j].min(a);
+                cmax[j] = cmax[j].max(a);
+            }
+        }
+    }
+    let spread = |mn: &[f64], mx: &[f64]| -> f64 {
+        let (mut lo, mut hi) = (f64::INFINITY, 0.0f64);
+        for (a, b) in mn.iter().zip(mx) {
+            if *b > 0.0 {
+                let e = 1.0 / (a * b).sqrt();
+                lo = lo.min(e);
+                hi = hi.max(e);
+            }
+        }
+        if hi > 0.0 { hi / lo } else { 1.0 }
+    };
+    spread(&rmin, &rmax) + spread(&cmin, &cmax)
+}
+
+/// [`ruiz_factors`] の本体。返すのは (行・列の倍率, 採った繰り返しの回数)
+fn ruiz_factors_ext(n: usize, rows: &[Vec<(usize, f64)>], stop: RuizStop) -> ((Vec<f64>, Vec<f64>), usize) {
     const RUIZ_MAX_PASSES: usize = 100;
     let m = rows.len();
     let mut rs = vec![1.0f64; m];
     let mut cs = vec![1.0f64; n];
     let lim = 2f64.powi(20);
     let p2 = |v: f64| 2f64.powi(v.log2().round() as i32);
+    let mut v_prev = if stop == RuizStop::Improve2 { equil_spread(n, rows, &rs, &cs) } else { 0.0 };
+    let mut passes = 0;
     for _ in 0..RUIZ_MAX_PASSES {
+        let (rs0, cs0) = if stop == RuizStop::Improve2 { (rs.clone(), cs.clone()) } else { (Vec::new(), Vec::new()) };
         let mut changed = false;
         for (i, r) in rows.iter().enumerate() {
             let mx = r.iter().fold(0.0f64, |a, &(j, v)| a.max((v * rs[i] * cs[j]).abs()));
@@ -693,8 +743,22 @@ fn ruiz_factors(n: usize, rows: &[Vec<(usize, f64)>]) -> (Vec<f64>, Vec<f64>) {
         if !changed {
             break;
         }
+        if stop == RuizStop::Improve2 {
+            let v = equil_spread(n, rows, &rs, &cs);
+            if v_prev < 2.0 * v {
+                // 2 倍以上に改善しなかった回は戻して止める
+                rs = rs0;
+                cs = cs0;
+                break;
+            }
+            v_prev = v;
+        }
+        passes += 1;
+        if stop == RuizStop::One {
+            break;
+        }
     }
-    (rs, cs)
+    ((rs, cs), passes)
 }
 
 /// 行 `rs`・列 `cs` の尺度をかけた LP の写し (係数 `rs_i a_ij cs_j`、列の値 `x' = x / cs`)
@@ -745,6 +809,8 @@ fn scale_improve_mode() -> u8 {
     match env_str!("ENOMOTO_MIP_ROOTLP_SCALE_IMPROVE") {
         Some("2") => 2,
         Some("r") => 3,
+        Some("ri") => 4,
+        Some("r1") => 5,
         Some(v) if v != "0" => 1,
         _ => 0,
     }
@@ -2452,12 +2518,30 @@ impl TwoStageLp {
         // 改善の係数を 1 行出してプロセスを終える
         if env_str!("ENOMOTO_MIP_ROOTLP_SCALE_COUNT").is_some() {
             let (rs, cs) = scale_factors(self.n, &self.rows);
-            eprintln!("ROOTLP_SCALE_COUNT {{\"rows\": {}, \"cols\": {}, \"range\": {:.6e}, \"improve\": {:.6}}}", self.rows.len(), self.n, coef_range(&self.rows), scale_improvement(self.n, &self.rows, &rs, &cs));
+            // 修正 Ruiz の 3 つの打ち切り方ごとに: 1 でない倍率の行・列の割合、倍率の最大 (log2 の絶対値)、採った回数、ばらつき・係数の幅の前後
+            let mut ruiz = String::new();
+            for (name, stop) in [("r", RuizStop::Stable), ("ri", RuizStop::Improve2), ("r1", RuizStop::One)] {
+                let ((rr, cc), passes) = ruiz_factors_ext(self.n, &self.rows, stop);
+                let frac = |v: &[f64]| if v.is_empty() { 0.0 } else { v.iter().filter(|&&f| f != 1.0).count() as f64 / v.len() as f64 };
+                let mx = |v: &[f64]| v.iter().map(|f| f.log2().abs()).fold(0.0f64, f64::max);
+                let scaled: Vec<Vec<(usize, f64)>> = self.rows.iter().enumerate().map(|(i, r)| r.iter().map(|&(j, v)| (j, v * rr[i] * cc[j])).collect()).collect();
+                ruiz.push_str(&format!(
+                    ", \"{name}\": {{\"row_frac\": {:.6}, \"col_frac\": {:.6}, \"row_maxlog2\": {}, \"col_maxlog2\": {}, \"passes\": {passes}, \"spread0\": {:.6e}, \"spread1\": {:.6e}, \"range1\": {:.6e}}}",
+                    frac(&rr),
+                    frac(&cc),
+                    mx(&rr),
+                    mx(&cc),
+                    equil_spread(self.n, &self.rows, &vec![1.0; self.rows.len()], &vec![1.0; self.n]),
+                    equil_spread(self.n, &self.rows, &rr, &cc),
+                    coef_range(&scaled)
+                ));
+            }
+            eprintln!("ROOTLP_SCALE_COUNT {{\"rows\": {}, \"cols\": {}, \"range\": {:.6e}, \"improve\": {:.6}{ruiz}}}", self.rows.len(), self.n, coef_range(&self.rows), scale_improvement(self.n, &self.rows, &rs, &cs));
             std::process::exit(0);
         }
         let mode = scale_improve_mode();
         // 値 `r` は条件なしで一律に修正 Ruiz の尺度をかける ([`ruiz_factors`])
-        if mode == 3 {
+        if mode >= 3 {
             return true;
         }
         // 値 `2` は行の数の条件 (`ENOMOTO_T_MIP_ROOTLP_SCALE_MIN_M`) も外し、改善の係数だけで決める
@@ -2502,7 +2586,12 @@ impl TwoStageLp {
     /// それ以外 (実行不能・非有界・数値の破綻など) は元の LP を基底なしで解き直す (証明・双対を元の尺度で得るため)。
     fn solve_scaled(&mut self, lim: &SolveLimits) -> LpStatus {
         let t0 = std::time::Instant::now();
-        let (rs, cs) = if scale_improve_mode() == 3 { ruiz_factors(self.n, &self.rows) } else { scale_factors(self.n, &self.rows) };
+        let (rs, cs) = match scale_improve_mode() {
+            3 => ruiz_factors(self.n, &self.rows),
+            4 => ruiz_factors_ext(self.n, &self.rows, RuizStop::Improve2).0,
+            5 => ruiz_factors_ext(self.n, &self.rows, RuizStop::One).0,
+            _ => scale_factors(self.n, &self.rows),
+        };
         let mut sc = self.scaled_copy(&rs, &cs);
         // 基底があれば (`ENOMOTO_MIP_ROOTLP_SCALE` の warm start) 写しに渡す。基底と非基底の置き場所は尺度によらない。
         // 解 `x` は写しの尺度に直す (`x' = x / c`)。DSE 重みは尺度による (元の LP の重みは写しでは使わない)
