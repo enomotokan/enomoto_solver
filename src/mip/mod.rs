@@ -3228,12 +3228,14 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
             if env_str!("ENOMOTO_MIP_SYMPRE0_DIAG").is_some() && !params.submip && params.restarts == 0 && !early_sol {
                 sympre0::diag(&prob, "after");
             }
-            // 試作 `ENOMOTO_MIP_DEPDROP=sb` (比べ用): 従属な等式を対称性の検出の前に消す ([`solver::depdrop_struct`])
+            // 試作 `ENOMOTO_MIP_DEPDROP=s` (既定では使わない、analysis/nodewarm_20261129 の 14 節): 対称性の検出の前に、消す前の行から構造
+            // (多品種フローの網) を探し、従属な等式を消す ([`solver::depdrop_struct`])。順は ROWCLEAN → 構造の検出 → 従属な等式を消す →
+            // 対称性の検出 (利用者の判断: nu25-pr12 では消した後の検出で生成元 13 個、消す前は 1 個)。`sa` は比べ用で、対称性の検出の後に消す
             let dds = solver::depdrop_struct_mode().filter(|_| !early_sol && !params.submip);
-            let prob = if dds.is_some_and(|m| m.contains('b')) { solver::depdrop_struct(prob, &params) } else { prob };
             // 前処理の最後に作り、全スレッドで共有する構造 ([`problem::PreStruct`]、[`build_prestruct`])。ROWCLEAN の後・対称性の検出の前に、
             // 対称性の行を足す前の行から作る ([`add_symmetry_rows`] は引き継ぐ)。サブ MIP は通らない
             let prob = if !early_sol && !params.submip { build_prestruct(prob, &params) } else { prob };
+            let prob = if dds.is_some_and(|m| !m.contains('a')) { solver::depdrop_struct(prob, &params) } else { prob };
             // 試作 `ENOMOTO_MIP_ROWDOM` (既定オフ、analysis/rowdom_20261201): 構造の検出の後・対称性の検出の前に、ほかの行の側と列の境界から出る
             // 不等式の側を外す ([`rowdom`])。サブ MIP では使わない
             let prob = match rowdom_mode() {
@@ -3256,9 +3258,8 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
             if !params.submip && params.restarts > 0 && !sym_restart {
                 sym_of_reverify(&prob, params.verbose);
             }
-            // 試作 `ENOMOTO_MIP_DEPDROP=s` (既定では使わない、analysis/nodewarm_20261129 の 14 節): 対称性の検出の後に、多品種フローの網を探し、
-            // 従属な等式を消す ([`solver::depdrop_struct`])。対称性の生成元は列の置換なので、含意される行を消しても使える
-            let prob = if dds.is_some_and(|m| !m.contains('b')) { solver::depdrop_struct(prob, &params) } else { prob };
+            // 試作 `ENOMOTO_MIP_DEPDROP=sa` (比べ用): 対称性の検出の後に消す (対称性の生成元は列の置換なので、含意される行を消しても使える)
+            let prob = if dds.is_some_and(|m| m.contains('a')) { solver::depdrop_struct(prob, &params) } else { prob };
             // 診断用: 対称性の行を加えた後の問題 (`ENOMOTO_MIP_DEBUG_DUMP_PRESOLVED3=ファイル`)。`ENOMOTO_MIP_DEBUG_STOP_PRESOLVED` なら
             // 書き出した後にプロセスを終える (前処理の結果の再現性の確かめ用。前処理の時間は書き出しの前に出す)
             if let Some(f) = env_str!("ENOMOTO_MIP_DEBUG_DUMP_PRESOLVED3").filter(|_| !params.submip && params.restarts == 0) {
@@ -4053,7 +4054,7 @@ fn rowdom_mode() -> Option<&'static str> {
 fn rowdom(p: MipProblem, mode: &str, _verbose: bool) -> MipProblem {
     let t0 = std::time::Instant::now();
     let mut protect = vec![false; p.m];
-    if let Some(pre) = &p.mcf_pre {
+    if let Some(pre) = p.mcf_pre() {
         for g in &pre.nets {
             for r in g.rows_used() {
                 if r < p.m {
@@ -4087,7 +4088,7 @@ fn rowdom(p: MipProblem, mode: &str, _verbose: bool) -> MipProblem {
             }
         }
     }
-    solver::drop_rows(p, &drop)
+    solver::drop_rows(p, &drop, false)
 }
 
 /// 前処理の最後 (ROWCLEAN の後・対称性の検出の前) に [`problem::PreStruct`] の欄を 1 つずつ埋め、[`MipProblem::pre`] に置く。何も埋めなければ `p` をそのまま返す。
@@ -4098,7 +4099,17 @@ fn build_prestruct(mut p: MipProblem, _params: &MipParams) -> MipProblem {
     if env_def!("ENOMOTO_MIP_PRE_VB", "1").is_some() {
         s.vb = Some(std::sync::Arc::new(cuts::VarBounds::from_rows(p.n, &p.is_int, &p.rows, &p.row_lo, &p.row_up)));
     }
-    if s.vb.is_some() {
+    // 試作 `ENOMOTO_MIP_DEPDROP=s` (analysis/nodewarm_20261129 の 14 節): 多品種フローの網 (根の最初の分離からここへ移した) とクリークのグラフを、
+    // 従属な等式を消す前 ([`solver::depdrop_struct`] の前) の行から作る
+    if solver::depdrop_struct_mode().is_some() {
+        let (nets, _) = mcf::extract(&p);
+        if !nets.is_empty() {
+            s.mcf = Some(std::sync::Arc::new(mcf::McfPre { nets, aux: std::sync::Arc::new(Vec::new()), base_m: p.m }));
+        }
+        let binary: Vec<bool> = (0..p.n).map(|j| p.is_int[j] && p.col_lo[j] >= 0.0 && p.col_up[j] <= 1.0).collect();
+        s.clique = clique::CliqueGraph::build_with_stop(p.n, &p.rows, &p.row_lo, &p.row_up, &binary, &p.col_lo, &p.col_up, &p.conflict_edges, &presolve_stop).map(std::sync::Arc::new);
+    }
+    if s.vb.is_some() || s.mcf.is_some() || s.clique.is_some() {
         p.pre = Some(std::sync::Arc::new(s));
     }
     p
@@ -4356,6 +4367,11 @@ fn merge_twin_classes(prob: MipProblem, classes: &[Vec<usize>], postsolve: &mut 
     // (前に作ったものも妥当だが、作り直さないと、構造を共有する前 (分離がその場で作っていた) と結果が変わる)。ほかの欄はそのまま引き継ぐ
     q.pre = pre.map(|s| {
         let mut s = (*s).clone();
+        // クリークのグラフは捨てる (併合した列は上限が 1 を超えうる。分離がその場で作り直す)。MCF の網はそのまま使える
+        // (網は行の重みを選ぶだけで、消した従属な等式は残りの等式の一次結合なので、双子の係数は消した行でも等しい)
+        if removed.iter().any(|&r| r) {
+            s.clique = None;
+        }
         if s.vb.is_some() {
             s.vb = Some(std::sync::Arc::new(cuts::VarBounds::from_rows(q.n, &q.is_int, &q.rows, &q.row_lo, &q.row_up)));
         }
