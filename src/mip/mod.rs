@@ -62,6 +62,7 @@ pub(crate) mod treedepth;
 pub(crate) mod adapt;
 pub(crate) mod cutmix;
 pub(crate) mod mcf;
+mod hidnet;
 pub(crate) mod clique;
 pub(crate) mod alldiff;
 pub(crate) mod vbclq;
@@ -3244,6 +3245,17 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
             // 診断 `ENOMOTO_MIP_DEBUG_ROWREV` (analysis/depdrop3_20261201): 構造を作る前に行の順を逆にする (行の順だけによる道筋の揺れを見る)
             let prob = if !early_sol && !params.submip && env_str!("ENOMOTO_MIP_DEBUG_ROWREV").is_some() { reverse_rows(prob) } else { prob };
             let prob = if !early_sol && !params.submip { build_prestruct(prob, &params) } else { prob };
+            // 診断 `ENOMOTO_MIP_HIDNET_COUNT` (analysis/hidnet_20261201): 前処理の後の問題で隠れた網の構造を数えて 1 行出す ([`hidnet::count_line`])。
+            // 比べ先は補いをしない従来の網の検出 ([`mcf::extract_base`])。
+            // 動きは変えない。値に `x` があれば出した後でプロセスを終える
+            if env_str!("ENOMOTO_MIP_HIDNET_COUNT").is_some() && !early_sol && !params.submip && params.restarts == 0 {
+                let t = std::time::Instant::now();
+                let (nets, st) = mcf::extract_base(&prob);
+                eprintln!("{}", hidnet::count_line(&prob, &nets, st.fail, t.elapsed().as_secs_f64()));
+                if env_str!("ENOMOTO_MIP_HIDNET_COUNT").is_some_and(|v| v.contains('x')) {
+                    std::process::exit(0);
+                }
+            }
             // 診断 `ENOMOTO_MIP_MCF_REPAIR_DIAG` (動きは変えない、analysis/mcfrepair_20261130): 前処理の後の問題で、網の検出の結果と、
             // 品種ごとに欠けた節点の行を補った問題での検出の結果を出す。値が `x` なら出した後でプロセスを終える (数えるだけの計測用)
             if let Some(v) = env_str!("ENOMOTO_MIP_MCF_REPAIR_DIAG").filter(|_| !early_sol && !params.submip && params.restarts == 0) {
