@@ -3240,6 +3240,8 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
             let dds = solver::depdrop_struct_mode().filter(|_| !early_sol && !params.submip);
             // 前処理の最後に作り、全スレッドで共有する構造 ([`problem::PreStruct`]、[`build_prestruct`])。ROWCLEAN の後・対称性の検出の前に、
             // 対称性の行を足す前の行から作る ([`add_symmetry_rows`] は引き継ぐ)。サブ MIP は通らない
+            // 診断 `ENOMOTO_MIP_DEBUG_ROWREV` (analysis/depdrop3_20261201): 構造を作る前に行の順を逆にする (行の順だけによる道筋の揺れを見る)
+            let prob = if !early_sol && !params.submip && env_str!("ENOMOTO_MIP_DEBUG_ROWREV").is_some() { reverse_rows(prob) } else { prob };
             let prob = if !early_sol && !params.submip { build_prestruct(prob, &params) } else { prob };
             // 診断 `ENOMOTO_MIP_MCF_REPAIR_DIAG` (動きは変えない、analysis/mcfrepair_20261130): 前処理の後の問題で、網の検出の結果と、
             // 品種ごとに欠けた節点の行を補った問題での検出の結果を出す。値が `x` なら出した後でプロセスを終える (数えるだけの計測用)
@@ -4130,6 +4132,18 @@ fn build_prestruct(mut p: MipProblem, _params: &MipParams) -> MipProblem {
         p.pre = Some(std::sync::Arc::new(s));
     }
     p
+}
+
+/// 診断 `ENOMOTO_MIP_DEBUG_ROWREV`: 行の順を逆にした問題 (含意は持ち越す。前処理の最後の構造はまだ無い所で使う)
+fn reverse_rows(p: MipProblem) -> MipProblem {
+    let MipProblem { col_lo, col_up, cost, offset, sense_sign, is_int, mut rows, mut row_lo, mut row_up, conflict_edges, implied_bounds, .. } = p;
+    rows.reverse();
+    row_lo.reverse();
+    row_up.reverse();
+    let mut q = MipProblem::from_rows(col_lo, col_up, cost, offset, sense_sign, is_int, rows, row_lo, row_up);
+    q.conflict_edges = conflict_edges;
+    q.implied_bounds = implied_bounds;
+    q
 }
 
 fn sym_of_reverify(p: &MipProblem, verbose: bool) {
