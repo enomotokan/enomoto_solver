@@ -14,10 +14,10 @@ from enomoto_solver import benchmark_highs as bh
 _, lp = bh._load_lp(Path(sys.argv[1]))
 m, _, _ = bh._build_our_model(lp)
 print("@@LOADED", flush=True)
-r = m.solve(None, False, 600, None, None, 4, True)
+r = m.solve(None, False, float(sys.argv[2]), None, None, 4, True)
 """
 t0 = time.time()
-pr = subprocess.Popen([sys.executable, "-u", "-c", CODE, str(R / ".miplib_cache" / f"{p}.mps")], env=env, cwd=R, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+pr = subprocess.Popen([sys.executable, "-u", "-c", CODE, str(R / ".miplib_cache" / f"{p}.mps"), os.environ.get("TL", "600")], env=env, cwd=R, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
 tl = None
 with open(out, "w") as f:
     for line in pr.stdout:
