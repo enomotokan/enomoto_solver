@@ -65,3 +65,8 @@ if _os.environ.get("NW_SUMM") == "sr":
 CFGS.update({"srace_t4": {"ENOMOTO_MIP_ROOTLP_SCALE_RACE": "1"}})
 if _os.environ.get("NW_SUMM") == "srace":
     P1 = {1: ("srace", CFGS["srace_t4"], False, True, "nodewarm_20261129")}
+# 1 スレッドの G5SEQ で、上限 L の後に尺度なしの続きと尺度つきの写しを反復の数で交互に解く試作 (analysis/scalerace_20261201):
+# ENOMOTO_MIP_G5SEQ_SCALE=1。P: 58 問 × 種 1〜3 × {def_t1, g5s_t1}、60 秒 (shards_G5S.json)。集計は NW_SUMM=g5s python summ.py res_G5S_s*.jsonl
+CFGS.update({"g5s_t1": {"ENOMOTO_MIP_G5SEQ_SCALE": "1"}})
+if _os.environ.get("NW_SUMM") == "g5s":
+    P1 = {1: ("g5s", CFGS["g5s_t1"], True, False, "nodewarm_20261129")}

@@ -36,14 +36,53 @@ pub struct IterRace {
     pub done: [std::sync::atomic::AtomicU64; 2],
     /// 相手の反復の数を越えて止まったか
     pub stopped: [AtomicBool; 2],
+    /// バトンの形 ([`IterRace::new_baton`]、1 スレッドの順の求解 G5SEQ 用): 同時に動くのは 1 本だけで、反復の数で交代する。
+    /// 側 0 は反復の数が `head` に着くまで 1 本で進み、その後は相手より先に出たら譲る (側 1 は追いついたら譲る)
+    baton: Option<Baton>,
+}
+
+struct Baton {
+    head: u64,
+    prog: [std::sync::atomic::AtomicU64; 2],
+    alive: [AtomicBool; 2],
+    turn: std::sync::Mutex<usize>,
+    cv: std::sync::Condvar,
+    /// 側 0 が一度でも番を譲ったか (譲らずに終われば、側 1 は解かない)
+    passed: AtomicBool,
 }
 
 impl IterRace {
     pub fn new() -> Arc<IterRace> {
-        Arc::new(IterRace { done: [std::sync::atomic::AtomicU64::new(u64::MAX), std::sync::atomic::AtomicU64::new(u64::MAX)], stopped: [AtomicBool::new(false), AtomicBool::new(false)] })
+        Arc::new(IterRace { done: [std::sync::atomic::AtomicU64::new(u64::MAX), std::sync::atomic::AtomicU64::new(u64::MAX)], stopped: [AtomicBool::new(false), AtomicBool::new(false)], baton: None })
+    }
+
+    /// バトンの形。始めは側 0 の番
+    pub fn new_baton(head: u64) -> Arc<IterRace> {
+        let b = Baton {
+            head,
+            prog: [std::sync::atomic::AtomicU64::new(0), std::sync::atomic::AtomicU64::new(0)],
+            alive: [AtomicBool::new(true), AtomicBool::new(true)],
+            turn: std::sync::Mutex::new(0),
+            cv: std::sync::Condvar::new(),
+            passed: AtomicBool::new(false),
+        };
+        Arc::new(IterRace { done: [std::sync::atomic::AtomicU64::new(u64::MAX), std::sync::atomic::AtomicU64::new(u64::MAX)], stopped: [AtomicBool::new(false), AtomicBool::new(false)], baton: Some(b) })
     }
 
     fn over(&self, side: usize, it: u64) -> bool {
+        if let Some(b) = &self.baton {
+            b.prog[side].store(it, Ordering::Release);
+            let o = 1 - side;
+            let other_runs = b.alive[o].load(Ordering::Acquire) && self.done[o].load(Ordering::Acquire) == u64::MAX;
+            let ahead = if side == 0 { it > b.head.max(b.prog[1].load(Ordering::Acquire)) } else { it >= b.prog[0].load(Ordering::Acquire) };
+            if other_runs && ahead {
+                if side == 0 {
+                    b.passed.store(true, Ordering::Release);
+                }
+                self.pass_to(o);
+                self.wait_turn(side);
+            }
+        }
         let o = self.done[1 - side].load(Ordering::Acquire);
         let stop = if side == 0 { it > o } else { it >= o };
         if stop {
@@ -51,6 +90,46 @@ impl IterRace {
         }
         stop
     }
+
+    fn pass_to(&self, side: usize) {
+        if let Some(b) = &self.baton {
+            *b.turn.lock().unwrap() = side;
+            b.cv.notify_all();
+        }
+    }
+
+    /// バトンの形で、自分の番が来るか、相手が終わる (止まった・結論を出した) まで待つ
+    pub fn wait_turn(&self, side: usize) {
+        if let Some(b) = &self.baton {
+            let o = 1 - side;
+            let mut t = b.turn.lock().unwrap();
+            while *t != side && b.alive[o].load(Ordering::Acquire) && self.done[o].load(Ordering::Acquire) == u64::MAX && !deadline_passed() {
+                t = b.cv.wait_timeout(t, std::time::Duration::from_millis(50)).unwrap().0;
+            }
+        }
+    }
+
+    /// バトンの形で、側 0 が一度でも番を譲ったか (側 1 が解くか)
+    pub fn baton_passed(&self) -> bool {
+        self.baton.as_ref().is_some_and(|b| b.passed.load(Ordering::Acquire))
+    }
+
+    /// バトンの形で、側 0 を解かずに番を譲った印を付けて終える (診断・fuzz 用、側 1 だけが解く)
+    pub fn skip_side0(&self) {
+        if let Some(b) = &self.baton {
+            b.passed.store(true, Ordering::Release);
+        }
+        self.finish(0);
+    }
+
+    /// 側 `side` の求解が終わった (以後は待たない)。相手に番を渡す
+    pub fn finish(&self, side: usize) {
+        if let Some(b) = &self.baton {
+            b.alive[side].store(false, Ordering::Release);
+            self.pass_to(1 - side);
+        }
+    }
+
 }
 
 /// このスレッドの反復の手間の数え (始めからの差)
@@ -61,9 +140,10 @@ fn lpit() -> u64 {
 /// `f` を組 `r` の側 `side` として解く。返すのは `f` の結果と、その間の反復の数
 pub fn with_iter_race<R>(r: Arc<IterRace>, side: usize, f: impl FnOnce() -> R) -> (R, u64) {
     let base = lpit();
-    let prev = ITER_RACE.with(|t| std::mem::replace(&mut *t.borrow_mut(), Some((r, side, base))));
+    let prev = ITER_RACE.with(|t| std::mem::replace(&mut *t.borrow_mut(), Some((r.clone(), side, base))));
     let out = f();
     ITER_RACE.with(|t| *t.borrow_mut() = prev);
+    r.finish(side);
     (out, lpit().wrapping_sub(base))
 }
 
