@@ -7073,7 +7073,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if env_str!("ENOMOTO_MIP_DEBUG_MCF").is_some() || env_str!("ENOMOTO_MIP_LOG").is_some() {
             let desc: Vec<String> = nets.iter().map(|g| format!("{}n/{}a({}uncap)/{}k{}", g.nnodes, g.narcs(), g.nuncap, g.ncom, if g.directed { "" } else { "/undir" })).collect();
             eprintln!(
-                "MCF detect: rows {} cols {} | flow cands {} flow rows {} commodities {} cap cands {} arcs {} nodes {} incons {:.2} {} | fail '{}' | networks [{}] fc_network {} | repaired {} (base fail '{}') | {:.3}s",
+                "MCF detect: rows {} cols {} | flow cands {} flow rows {} commodities {} cap cands {} arcs {} nodes {} incons {:.2} {} | fail '{}' | networks [{}] fc_network {} | repaired {} (base fail '{}') | hidden {} nets {} nodes, incons dropped {} | {:.3}s",
                 self.p.m,
                 self.p.n,
                 st.flowcands,
@@ -7089,6 +7089,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 fixed_charge_network(self.p),
                 st.repaired,
                 st.base_fail,
+                st.hidden,
+                st.hidden_nodes,
+                st.incons_dropped,
                 t0.elapsed().as_secs_f64()
             );
         }

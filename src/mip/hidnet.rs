@@ -81,9 +81,24 @@ fn grow_network(p: &MipProblem, base: &mut Vec<usize>, batch: &[usize]) {
     grow_network(p, base, &batch[h..]);
 }
 
-/// 診断の 1 行を返す (`nets` は今の MCF の検出の網)
-pub(super) fn count_line(p: &MipProblem, nets: &[McfNetwork], mcf_fail: &str, t_mcf: f64) -> String {
-    let t0 = std::time::Instant::now();
+/// (A) 接続行列の形の欲張りな探索の結果
+pub(super) struct Inc {
+    /// 候補の行 (並べた順)
+    pub cand: Vec<usize>,
+    /// 列ごとの (A) の行の中の非零の数 (0〜2)
+    pub cnt: Vec<u8>,
+    /// (A) に入った行
+    pub in_a: Vec<bool>,
+    pub a_rows: Vec<usize>,
+    /// 行の成分の番号 (入っていなければ usize::MAX)
+    pub comp_of: Vec<usize>,
+    pub comps: Vec<Vec<usize>>,
+    /// 行の反転 (成分の根に対する偶奇。行を ±1 倍した形で、2 つの非零を持つ列の符号が逆になる)
+    pub flip: Vec<bool>,
+}
+
+/// (A) 接続行列の形を欲張りに探す
+pub(super) fn incidence(p: &MipProblem) -> Inc {
     let (n, m) = (p.n, p.m);
     // 候補: 非零 2 つ以上で、係数の絶対値が全部同じ行 (±1 にスケールできる)
     let mut cand: Vec<usize> = (0..m)
@@ -100,7 +115,6 @@ pub(super) fn count_line(p: &MipProblem, nets: &[McfNetwork], mcf_fail: &str, t_
         (!eq, !both, std::cmp::Reverse(row.len()), r)
     };
     cand.sort_by_key(|&r| key(r));
-    let ncand = cand.len();
 
     // (A) 接続行列の形
     let mut cnt = vec![0u8; n];
@@ -172,6 +186,16 @@ pub(super) fn count_line(p: &MipProblem, nets: &[McfNetwork], mcf_fail: &str, t_
             comp_of[r] = id;
         }
     }
+    let flip: Vec<bool> = (0..m).map(|r| in_a[r] && uf.find(r).1).collect();
+    Inc { cand, cnt, in_a, a_rows, comp_of, comps, flip }
+}
+
+/// 診断の 1 行を返す (`nets` は今の MCF の検出の網)
+pub(super) fn count_line(p: &MipProblem, nets: &[McfNetwork], mcf_fail: &str, t_mcf: f64) -> String {
+    let t0 = std::time::Instant::now();
+    let (n, m) = (p.n, p.m);
+    let Inc { cand, cnt, in_a, a_rows, comp_of, comps, .. } = incidence(p);
+    let ncand = cand.len();
     let mcf_rows: std::collections::HashSet<usize> = nets.iter().flat_map(|g| g.node_row_ids()).collect();
     let mcf_in_a = mcf_rows.iter().filter(|&&r| r < m && in_a[r]).count();
     // 大きい成分 (行が MIN_NODES 本以上)
@@ -290,4 +314,147 @@ pub(super) fn count_line(p: &MipProblem, nets: &[McfNetwork], mcf_fail: &str, t_
         t_rows.len(),
         t_verified as u8,
     )
+}
+
+/// 試作 `ENOMOTO_MIP_HIDNET` の `a` (段階 2、analysis/hidnet_20261201): (A) の成分のうち、`used` (今の網の行) と重ならないものを
+/// 1 品種の網 ([`McfNetwork`]) に直す。節点は成分の行、弧は成分の列 (非零 2 つなら節点の間、1 つなら外との弧)。
+/// 行を ±1/|係数| 倍した形で +1 の節点が始点 (`out - in` の形)。成分の全体を反転してもよいので、要る側 (正の倍率なら右辺、
+/// 負なら左辺) が有限な節点の行が多い向きを選び (同数なら反転しない)、要る側が無限の行は節点の行なしにする。
+/// 容量の行は段階 1 と同じ判定 (成分の外の行で、成分の弧の係数が同じ符号、どの (A) の行にもない整数の列を逆の符号で持ち、要る側が有限)。
+/// 弧ごとに、成分の弧の数が少ない容量の行 (同数なら番号の小さい方) を選ぶ。節点・弧の下限は今の検出と同じ (MINNODES・MINARCS)。
+/// 容量の行のつく弧がない成分は集約が出ないので使わない。大きさの閾値は置かない (節点の多い順に並べ、集約の本数の上限は今のまま)
+pub(super) fn networks(p: &MipProblem, used: &std::collections::HashSet<usize>) -> Vec<McfNetwork> {
+    let (n, m) = (p.n, p.m);
+    let inc = incidence(p);
+    let mut out: Vec<McfNetwork> = Vec::new();
+    let mut arc_mark = vec![usize::MAX; n];
+    let mut lid = vec![usize::MAX; m];
+    // 使わなかった成分の理由 (診断用): 小さい、今の網と重なる、弧が少ない、容量の行がない、弧 / 節点が多い
+    let mut why = [0usize; 5];
+    for (id, rows) in inc.comps.iter().enumerate() {
+        if rows.len() < super::mcf::MINNODES {
+            why[0] += 1;
+            continue;
+        }
+        if rows.iter().any(|r| used.contains(r)) {
+            why[1] += 1;
+            continue;
+        }
+        let mut arcs: Vec<usize> = Vec::new();
+        for (i, &r) in rows.iter().enumerate() {
+            lid[r] = i;
+            for &(j, _) in &p.rows[r] {
+                if arc_mark[j] != id {
+                    arc_mark[j] = id;
+                    arcs.push(j);
+                }
+            }
+        }
+        arcs.sort_unstable();
+        if arcs.len() < super::mcf::MINARCS {
+            why[2] += 1;
+            continue;
+        }
+        // 行の倍率 (反転を含む)。成分の全体の向きを選ぶ
+        let sc0: Vec<f64> = rows.iter().map(|&r| (if inc.flip[r] { -1.0 } else { 1.0 }) / p.rows[r][0].1.abs()).collect();
+        let fin = |r: usize, s: f64| if s > 0.0 { p.row_up[r].is_finite() } else { p.row_lo[r].is_finite() };
+        let ok_keep = rows.iter().zip(&sc0).filter(|&(&r, &s)| fin(r, s)).count();
+        let ok_flip = rows.iter().zip(&sc0).filter(|&(&r, &s)| fin(r, -s)).count();
+        let g = if ok_flip > ok_keep { -1.0 } else { 1.0 };
+        let sc: Vec<f64> = sc0.iter().map(|&s| g * s).collect();
+        let node_rows: Vec<Option<(usize, f64, bool)>> = rows.iter().zip(&sc).map(|(&r, &s)| fin(r, s).then_some((r, s, false))).collect();
+        // 容量の行の候補
+        let mut caps: Vec<(usize, f64, usize)> = Vec::new();
+        for r in 0..m {
+            if inc.comp_of[r] == id {
+                continue;
+            }
+            let row = &p.rows[r];
+            let (mut sign, mut mixed, mut na, mut a0) = (0i8, false, 0usize, 0.0f64);
+            for &(j, a) in row {
+                if arc_mark[j] == id {
+                    let sg = if a > 0.0 { 1 } else { -1 };
+                    mixed |= sign != 0 && sign != sg;
+                    sign = sg;
+                    if na == 0 {
+                        a0 = a.abs();
+                    }
+                    na += 1;
+                }
+            }
+            if sign == 0 || mixed {
+                continue;
+            }
+            let has_cap = row.iter().any(|&(j, a)| inc.cnt[j] == 0 && p.is_int[j] && (a > 0.0) != (sign > 0));
+            let s = f64::from(sign) / a0;
+            if has_cap && fin(r, s) {
+                caps.push((r, s, na));
+            }
+        }
+        if caps.is_empty() {
+            why[3] += 1;
+            continue;
+        }
+        let mut best: std::collections::HashMap<usize, (usize, usize, f64)> = std::collections::HashMap::new();
+        for &(r, s, na) in &caps {
+            for &(j, _) in &p.rows[r] {
+                if arc_mark[j] != id {
+                    continue;
+                }
+                let e = best.entry(j).or_insert((na, r, s));
+                if (na, r) < (e.0, e.1) {
+                    *e = (na, r, s);
+                }
+            }
+        }
+        let mut arc_cap = Vec::with_capacity(arcs.len());
+        let (mut arc_src, mut arc_tgt) = (Vec::with_capacity(arcs.len()), Vec::with_capacity(arcs.len()));
+        for &j in &arcs {
+            let (mut s, mut t) = (-1i32, -1i32);
+            for &(r, a) in &p.cols[j] {
+                if inc.comp_of[r] != id {
+                    continue;
+                }
+                let v = lid[r];
+                if sc[v] * a > 0.0 {
+                    s = v as i32;
+                } else {
+                    t = v as i32;
+                }
+            }
+            arc_src.push(s);
+            arc_tgt.push(t);
+            arc_cap.push(best.get(&j).map(|&(_, r, s)| (r, s)));
+        }
+        let mut col_com = vec![-1i32; n];
+        for &j in &arcs {
+            col_com[j] = 0;
+        }
+        if env_str!("ENOMOTO_MIP_DEBUG_MCF").is_some() {
+            // 需要のある節点 (要る側が 0 でない) と、容量の行のつく弧
+            let dem = node_rows.iter().flatten().filter(|&&(r, s, _)| (if s > 0.0 { p.row_up[r] } else { p.row_lo[r] }).abs() > 1e-9).count();
+            let eq = node_rows.iter().flatten().filter(|&&(r, _, _)| p.row_lo[r] == p.row_up[r]).count();
+            eprintln!(
+                "HIDNET net: nodes {} (node rows {} eq {} demand {}) arcs {} (inner {} capped {} cap rows {})",
+                node_rows.len(),
+                node_rows.iter().flatten().count(),
+                eq,
+                dem,
+                arc_cap.len(),
+                arc_src.iter().zip(&arc_tgt).filter(|&(&s, &t)| s >= 0 && t >= 0).count(),
+                arc_cap.iter().flatten().count(),
+                caps.len()
+            );
+        }
+        if let Some(net) = McfNetwork::from_hidden(node_rows, arc_cap, arc_src, arc_tgt, col_com) {
+            out.push(net);
+        } else {
+            why[4] += 1;
+        }
+    }
+    if env_str!("ENOMOTO_MIP_DEBUG_MCF").is_some() {
+        eprintln!("HIDNET nets: comps {} used {} skipped small {} overlap {} few arcs {} no cap rows {} arc/node ratio {}", inc.comps.len(), out.len(), why[0], why[1], why[2], why[3], why[4]);
+    }
+    out.sort_by_key(|g| std::cmp::Reverse(g.nnodes));
+    out
 }
