@@ -3284,7 +3284,7 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
                 Some(m) if !early_sol && !params.submip => rowdom(prob, m, params.verbose),
                 _ => prob,
             };
-            // 試作 `ENOMOTO_MIP_COMPSPLIT` (既定オフ、analysis/components_20261201): 対称性の検出の前に連結成分に分け、成分ごとに MIP として解く
+            // 成分分解 `ENOMOTO_MIP_COMPSPLIT` (2026-12-01 に既定化、`=0` で切る。analysis/components_20261201): 対称性の検出の前に連結成分に分け、成分ごとに MIP として解く
             // ([`compsplit::try_solve`]。対称性の検出は成分ごとの求解の中で行う)。分けたら、この問題では対称性を探さず木も作らない
             let comp_r = if !early_sol { compsplit::try_solve(&prob, remaining(params)) } else { None };
             let prob = if comp_r.is_none() && !early_sol && (!params.submip || subb::sub_tables()) && params.restarts == 0 && env_str!("ENOMOTO_MIP_NO_SYMMETRY").is_none() && !sym_late {
@@ -3640,7 +3640,7 @@ pub(crate) fn mem3_debug_inc(tp: &MipProblem, x: &[f64], z: f64, label: &str, no
 /// `ENOMOTO_MIP_RENS_RESUME` ([`solver::rens_resume_on`]): このスレッドに一時停止の合図 ([`solver::RESUME_LINK`]) があれば取り出し、
 /// 一時停止のときの結果 (前処理の後の問題の解) を後処理で元の問題 `p` の空間に戻してから渡す手続きを [`solver::RESUME_HOOK`] に置く
 /// (次に作る求解が取り出す)。後処理した解が `p` で実行不能なら解なしとして渡す (終わりの後処理の、前処理なしの解き直しはしない)。
-/// 成分分解の試作 (`ENOMOTO_MIP_COMPSPLIT` の `r`、[`compsplit`]) の成分の求解も、根だけの段で一時停止させるのにこれを使う。
+/// 成分分解 (`ENOMOTO_MIP_COMPSPLIT` の `r`、[`compsplit`]) の成分の求解も、根だけの段で一時停止させるのにこれを使う。
 fn install_resume_hook(p: &MipProblem, params: MipParams, ps: Option<std::rc::Rc<(Vec<crate::presolve::PostsolveStep>, crate::presolve::scaling::Scaling)>>) {
     if !params.submip && !compsplit::in_child() {
         return;
