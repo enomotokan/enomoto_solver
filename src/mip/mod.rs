@@ -63,6 +63,7 @@ pub(crate) mod adapt;
 pub(crate) mod cutmix;
 pub(crate) mod mcf;
 pub(crate) mod clique;
+pub(crate) mod alldiff;
 pub(crate) mod vbclq;
 pub(crate) mod pretime;
 pub(crate) mod tpre;
