@@ -9728,9 +9728,10 @@ pub(super) fn fc_fracs(p: &MipProblem) -> (f64, f64) {
 /// 試作 `ENOMOTO_MIP_FCMIX` (既定では使わない、analysis/bighighs_20261201 の C 型 §5.9): 根のカット選択を、固定費用のネットワーク型の
 /// 2 択の判定 (行の割合 ≥ 0.7 かつ列の割合 ≥ 0.9) の代わりに、重み w = 行の割合 × 列の割合 ([`fc_fracs`]) で既定の値 (質の下限
 /// `ENOMOTO_T_CUTSEL_MIN_REL` 0.5・平行度 `ENOMOTO_T_CUTSEL_MAXPAR` 0.3) と緩めた値 (`ENOMOTO_T_CUTSEL_FC_MIN_REL` 0・`ENOMOTO_T_CUTSEL_FC_MAXPAR` 0.9)
-/// のあいだで線形に決める。さらに tableau 行のカットは、度合い d = min(1, 同じラウンドの tableau 行以外の候補の非零の中央値 / そのカットの非零)
-/// で点数に d を掛け、そのカットの値を問題の値と既定の値のあいだで d で動かす (ほかの候補より密なほど既定の選択に近づき後回し、同じ程度か
-/// 疎なら他のカットと同じ)。値 `k` なら第 1 版の d = 1 / (1 + K × 非零の数 / 問題の行の非零の和) (K は 1 ラウンドの本数の上限)。
+/// のあいだで線形に決める。さらに tableau 行のカットは、度合い d = 1 / (1 + r × (比 − 1)) (比 = そのカットの非零 / 同じラウンドの tableau 行
+/// 以外の候補の非零の中央値、r = K × そのカットの非零 / 問題の行の非零の和 = 「1 ラウンド全部がこの密さなら LP の非零が何倍になるか」、
+/// K は 1 ラウンドの本数の上限、比 ≤ 1 なら d = 1) で点数に d を掛け、そのカットの値を問題の値と既定の値のあいだで d で動かす
+/// (ほかの候補より密で LP を太らせるほど既定の選択に近づき後回し)。値 `a`・`k` は前の版の d、`w`・`t` は切り分け用。
 /// 中心や傾きの値はなく、新しい閾値はない。スレッドの数によらない
 pub(crate) fn fcmix() -> bool {
     static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
@@ -9746,8 +9747,9 @@ fn select_cuts_fcmix(cands: Vec<Candidate>, max_cuts: usize, p: &MipProblem, w: 
     let w = if mode == Some("t") { 1.0 } else { w };
     let (rw, pw) = (r0 + (r1 - r0) * w, p0 + (p1 - p0) * w);
     let cnorm = p.cost.iter().map(|c| c * c).sum::<f64>().sqrt();
-    // 案 (a) (`ENOMOTO_MIP_FCMIX` の既定): tableau 行のカットの度合い d = min(1, 同じラウンドの tableau 行以外の候補の非零の中央値 / そのカットの非零)。
-    // 値 `k` なら第 1 版 (d = 1 / (1 + K × 非零 / 問題の行の非零の和))
+    // tableau 行のカットの度合い d。既定 (値 `1`) は (i): d = 1 / (1 + r × (比 − 1))、比 = そのカットの非零 / 同じラウンドの tableau 行以外の
+    // 候補の非零の中央値、r = K × そのカットの非零 / 問題の行の非零の和 (比 ≤ 1 なら d = 1)。値 `a` なら案 (a) の d = min(1, 1 / 比)、
+    // 値 `k` なら第 1 版 (d = 1 / (1 + r))
     let med = {
         let mut v: Vec<usize> = cands.iter().filter(|c| c.src % sepprof::SRC_FACE != sepprof::SRC_TAB).map(|c| c.coefs.len()).collect();
         v.sort_unstable();
@@ -9759,8 +9761,14 @@ fn select_cuts_fcmix(cands: Vec<Candidate>, max_cuts: usize, p: &MipProblem, w: 
             1.0
         } else if by_k {
             1.0 / (1.0 + k * nnz as f64)
-        } else {
+        } else if mode == Some("a") {
             med.map_or(1.0, |m| (m / nnz.max(1) as f64).min(1.0))
+        } else {
+            // (i): d = 1 / (1 + r × (比 − 1))、比 = 非零 / ほかの候補の非零の中央値、r = K × 非零 / 問題の行の非零の和 (比 ≤ 1 なら 1)
+            med.map_or(1.0, |m| {
+                let ratio = nnz as f64 / m.max(1.0);
+                if ratio <= 1.0 { 1.0 } else { 1.0 / (1.0 + k * nnz as f64 * (ratio - 1.0)) }
+            })
         }
     };
     // (点数, ノルム, 質の下限の倍率, 平行度の上限, カット)
