@@ -1,9 +1,9 @@
 """連結成分に分かれる乱数の MIP で、HiGHS と最適値を突き合わせる (python scripts/mip_fuzz_components.py 問題数 [開始seed] [倍率])。
-成分分解の試作 `ENOMOTO_MIP_COMPSPLIT` (src/mip/compsplit.rs、analysis/components_20261201) の正しさを確かめる用。
+成分分解 `ENOMOTO_MIP_COMPSPLIT` (2026-12-01 に既定化) (src/mip/compsplit.rs、analysis/components_20261201) の正しさを確かめる用。
 
 mip_fuzz_vs_highs.py の乱数問題と mip_fuzz_symmetric.py の割り当て問題 (倍率つき) を 2〜5 個、列をずらして並べる (行は
 ブロックをまたがない)。確率 1/3 で同じブロックをもう 1 つ (列の順を入れ替えて) 並べ、同型の成分を作る。比べるのは状態と
-最適値と、返った解の実行可能性。環境変数はそのまま子に渡るので、`ENOMOTO_MIP_COMPSPLIT=1` を付けて回す。
+最適値と、返った解の実行可能性。環境変数はそのまま子に渡る (成分分解は既定で入る。`ENOMOTO_MIP_COMPSPLIT=d` などで値の文字を付けて回せる)。
 `FUZZ_THREADS=k` で求解のスレッド数を渡す (既定は Model.solve の既定)。"""
 import os
 import random

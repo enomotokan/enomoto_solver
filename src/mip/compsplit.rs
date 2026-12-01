@@ -1,4 +1,4 @@
-//! 試作 `ENOMOTO_MIP_COMPSPLIT` (既定では使わない、analysis/components_20261201): 前処理の後の問題を、自由な列 (下限 < 上限) を
+//! 成分分解 `ENOMOTO_MIP_COMPSPLIT` (2026-12-01 に既定化 (値 `1`)、`=0` で切る。analysis/components_20261201): 前処理の後の問題を、自由な列 (下限 < 上限) を
 //! 行でつないだ連結成分に分け、成分ごとに別の MIP として解いて解を合わせる (SCIP の presol_components に当たる)。
 //!
 //! - 分ける位置: 前処理の最後 (構造の検出・従属な等式を消した後、対称性の検出の前)。対称性の検出・対称性を崩す行は、成分ごとの
@@ -26,9 +26,14 @@ thread_local! {
     pub(crate) static COMP_LINK: std::cell::RefCell<Option<super::solver::ResumeChild>> = const { std::cell::RefCell::new(None) };
 }
 
-/// 試作 `ENOMOTO_MIP_COMPSPLIT` を使うか
+/// `ENOMOTO_MIP_COMPSPLIT` の値 (既定 `1`、2026-12-01 に既定化。`0` か `off` で切る (`None`))。値の文字 `d`・`r`・`w`・`p`・`x` は選べる形で残す
+fn val() -> Option<&'static str> {
+    env_def!("ENOMOTO_MIP_COMPSPLIT", "1")
+}
+
+/// 成分分解を使うか (既定で使う。`ENOMOTO_MIP_COMPSPLIT=0` で前の形に戻す)
 pub(crate) fn on() -> bool {
-    env_str!("ENOMOTO_MIP_COMPSPLIT").is_some_and(|v| v != "0" && v != "off")
+    val().is_some()
 }
 
 /// 成分の求解の中か
@@ -102,7 +107,7 @@ fn extract(p: &MipProblem, cols: &[usize], rows: &[usize], loc: &[usize], fixed_
     let inside = |j: usize| j < p.n && loc[j] != usize::MAX && cols.binary_search(&j).is_ok();
     let lit = |l: u32| -> u32 { 2 * loc[(l / 2) as usize] as u32 + (l % 2) };
     // 確かめ用: 値に `x` があれば、外側の前処理の衝突・含意の上下限を成分に引き継がない (analysis/components_20261201 の課題 3)
-    if env_str!("ENOMOTO_MIP_COMPSPLIT").is_some_and(|v| v.contains('x')) {
+    if val().is_some_and(|v| v.contains('x')) {
         return q;
     }
     q.conflict_edges = p.conflict_edges.iter().filter(|&&(a, b)| inside((a / 2) as usize) && inside((b / 2) as usize)).map(|&(a, b)| (lit(a), lit(b))).collect();
@@ -341,11 +346,11 @@ pub(crate) fn try_solve(p: &MipProblem, params: MipParams) -> Option<MipResult> 
         );
     }
     // 値に `d` があれば分けたことを標準エラーに 1 行出す (fuzz で分けた問題を数える用)
-    if env_str!("ENOMOTO_MIP_COMPSPLIT").is_some_and(|v| v.contains('d')) {
+    if val().is_some_and(|v| v.contains('d')) {
         eprintln!("COMPSPLIT: {} components, {} copies, {} to solve", k, k - order.len(), order.len());
     }
     // 値に `p` があれば案 1' (成分を 1 スレッドずつ並べて解く。時間の代わりに手間 [`crate::ticks`] で配る)
-    let par = env_str!("ENOMOTO_MIP_COMPSPLIT").is_some_and(|v| v.contains('p'));
+    let par = val().is_some_and(|v| v.contains('p'));
     let wall_left = |t0: std::time::Instant| (params.time_limit - t0.elapsed().as_secs_f64()).max(0.0);
     // 案 1' の手間の予算: 残りの壁時計の秒 × 1e9 (手間の重みは合計がおよそ CPU のナノ秒になるように決めてある)。スレッド数を掛けない
     // (スレッド数によらず各成分の手間の予算が同じになり、1 スレッドの成分の求解は手間で止まるので、結果がスレッド数によらない。
@@ -354,7 +359,7 @@ pub(crate) fn try_solve(p: &MipProblem, params: MipParams) -> Option<MipResult> 
     let mut res: Vec<Option<MipResult>> = vec![None; k];
     // 値に `r` があれば、先に全成分の根だけを解く (ノードの上限 0 = 根の処理を終えたら止める)。全成分の下界をそろえてから、残りの時間を
     // 最適でない成分の木に配る (短い時間の上限で、どれかの成分が根を終えられずに下界が -inf になるのを避ける)
-    let root_first = env_str!("ENOMOTO_MIP_COMPSPLIT").is_some_and(|v| v.contains('r'));
+    let root_first = val().is_some_and(|v| v.contains('r'));
     // 段: 0 = 根だけ (`r` のとき)、1 = 全部 (根だけの段の後は、最適・実行不能でない成分)、2 = 1 で時間切れになった成分を前の暫定解から解き直す
     let phases: &[u8] = if root_first { &[0, 1, 2] } else { &[1, 2] };
     let mut todo: Vec<usize> = order.clone();
@@ -394,7 +399,7 @@ pub(crate) fn try_solve(p: &MipProblem, params: MipParams) -> Option<MipResult> 
                 let share = wall_left(t0) * size(c) as f64 / w_rest as f64;
                 // 値に `w` があれば根だけの段に残りの全部を渡す (親の (ii)。根の重い成分が先に時間を使い切り、後の成分に何も残らないことがある:
                 // cygnet の 1T 60 秒では 6 成分のうち 2 つしか根に入れず、暫定解もそろわなかった。analysis/components_20261201)
-                let whole = env_str!("ENOMOTO_MIP_COMPSPLIT").is_some_and(|v| v.contains('w'));
+                let whole = val().is_some_and(|v| v.contains('w'));
                 let budget = if phase == 0 && whole { wall_left(t0) } else { share };
                 let child = MipParams { time_limit: budget, tl_base: if whole { share } else { budget }, restarts: 0, cutoff: f64::INFINITY, node_limit, ..params };
                 // 根だけの段は一時停止できる形で解き (根の処理を終えて木に入るところで止まって待つ)、次の段はその続きから解く
