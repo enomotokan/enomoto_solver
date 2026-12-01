@@ -426,13 +426,16 @@ pub(crate) struct RunStats {
     pub(crate) root_bound: Option<f64>,
     /// 最初の根のヒューリスティクスを始めた時刻 (求解の開始からの秒。[`root_submip_ref_secs`] の基準)。
     pub(crate) root_heur_t: Option<f64>,
+    /// 最初の根の LP (カットの前) の (目的値, 解くのにかかった秒)。再スタートの後の根の LP では書き直さない (記録だけ、ベンチマークで
+    /// 道筋の違いと根の LP 自体の違いを分けるため)。
+    pub(crate) root_lp: Option<(f64, f64)>,
     /// 最後に暫定解が良くなった時刻 (求解の開始からの秒。`ENOMOTO_MIP_ROBUST_LNSFREQ` の停滞の判定に使う)。
     pub(crate) last_sol: Option<f64>,
     /// [`record_incumbent`] で受け取った最良の目的値 (スレッドごとの暫定解は全体の最良より悪いことがあるので、全体で良くなったときだけ `last_sol` を進める)。
     pub(crate) best_z: f64,
 }
 
-pub(crate) static RUN_STATS: std::sync::Mutex<RunStats> = std::sync::Mutex::new(RunStats { t0: None, first_sol: None, root_bound: None, root_heur_t: None, last_sol: None, best_z: f64::INFINITY });
+pub(crate) static RUN_STATS: std::sync::Mutex<RunStats> = std::sync::Mutex::new(RunStats { t0: None, first_sol: None, root_bound: None, root_lp: None, root_heur_t: None, last_sol: None, best_z: f64::INFINITY });
 
 /// 試作 `ENOMOTO_MIP_OBJTARGET=文字` (analysis/objtarget_20261119/、既定では使わない): FJ (`f`)・Local-MIP (`l`) に「目的値 ≤ T」の目標を置く
 pub(crate) fn objtarget(c: char) -> bool {
@@ -492,6 +495,15 @@ pub(crate) fn root_submip_ref_secs() -> Option<f64> {
 /// 「暫定解より良い解」だけを残した問題 (打ち切り値による被約費用の固定、刈り込みの上限) の下界で、暫定解が最適なら
 /// その LP の値は最適値を越えうる (nw04 で 16866.37 > 16862、analysis/nw04_bound_20261106.md)。元の問題の下界は
 /// min(暫定解の目的値, その LP の値) なので、ここで切り詰める
+/// 最初の根の LP の目的値 `z` と秒 `secs` を記録する ([`RunStats::root_lp`]、最初の 1 回だけ)
+pub(crate) fn record_root_lp(z: f64, secs: f64) {
+    if let Ok(mut s) = RUN_STATS.lock() {
+        if s.root_lp.is_none() {
+            s.root_lp = Some((z, secs));
+        }
+    }
+}
+
 pub(crate) fn record_root_bound(z: f64) {
     if let Ok(mut s) = RUN_STATS.lock() {
         let clamp = env_str!("ENOMOTO_MIP_ROOT_BOUND_CLAMP").is_none_or(|v| v != "0");
@@ -539,7 +551,7 @@ pub fn solve_mip(
     }
     let p = MipProblem::from_model(variables, objective, constraints);
     if let Ok(mut st) = RUN_STATS.lock() {
-        *st = RunStats { t0: Some(std::time::Instant::now()), first_sol: None, root_bound: None, root_heur_t: None, last_sol: None, best_z: f64::INFINITY };
+        *st = RunStats { t0: Some(std::time::Instant::now()), first_sol: None, root_bound: None, root_lp: None, root_heur_t: None, last_sol: None, best_z: f64::INFINITY };
     }
     // 試作 `ENOMOTO_MIP_LPSCALE=h`: 重い LP を見て立てた印は外側の求解ごとに下ろす
     crate::simplex::mip_lp::lpscale_disarm();
@@ -843,13 +855,15 @@ pub fn solve_mip(
         Some(_) if r.status == MipStatus::Optimal => 0.0,
         _ => f64::INFINITY,
     };
-    let (first_sol, root_bound) = RUN_STATS.lock().map(|st| (st.first_sol, st.root_bound)).unwrap_or((None, None));
+    let (first_sol, root_bound, root_lp) = RUN_STATS.lock().map(|st| (st.first_sol, st.root_bound, st.root_lp)).unwrap_or((None, None, None));
     let summary = MipSummary {
         best_bound: s * r.best_bound,
         gap,
         nodes: r.nodes,
         lp_iterations: r.lp_iterations,
         root_bound: root_bound.map_or(f64::NAN, |z| s * z),
+        root_lp_value: root_lp.map_or(f64::NAN, |(z, _)| s * z),
+        root_lp_time: root_lp.map_or(f64::NAN, |(_, t)| t),
         // 打ち切り値より良くない最初の解は数えない (返す解と揃える、[`patch_user_cutoff`])
         first_solution_time: first_sol.filter(|&(_, z)| params.submip || !at_or_above(z, params.cutoff)).map_or(f64::NAN, |(t, _)| t),
         first_solution_objective: first_sol.filter(|&(_, z)| params.submip || !at_or_above(z, params.cutoff)).map_or(f64::NAN, |(_, z)| s * z),

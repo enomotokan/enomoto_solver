@@ -165,6 +165,8 @@ def worker_ours(mps: str, time_limit: float, threads: int) -> None:
         "nodes": r["nodes"],
         "time": t,
         "root_bound": r.get("root_bound"),
+        "root_lp_value": r.get("root_lp_value"),
+        "root_lp_time": r.get("root_lp_time"),
         "first_solution_time": r.get("first_solution_time"),
         "first_solution_objective": r.get("first_solution_objective"),
     }))

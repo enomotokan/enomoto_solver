@@ -13422,6 +13422,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // (CMS750_4 の 1 スレッド: 根の LP が前処理の LP の基底から 1 反復で終わり、FP の LP が予算約 1000 反復で 2 回目に打ち切られていた)
         let root_iters = if env_str!("ENOMOTO_MIP_P2RIT").is_some_and(|v| v.contains('a')) || heur_adapt() { heur_root_iters } else { root_iters };
         self.root_lp_secs = t_root_lp.elapsed().as_secs_f64();
+        if !self.params.submip && self.snap.is_none() {
+            super::record_root_lp(root_obj, self.root_lp_secs);
+        }
         if rootrestart2('e') || rootrestart2('m') {
             self.rr2_root_done();
         }
