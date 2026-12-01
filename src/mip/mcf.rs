@@ -273,7 +273,13 @@ pub(super) struct McfStats {
 /// 値 `a` なら、元の検出が通ったときも補った問題で探し、網の節点の行の数 (Σ 節点 × 品種) が増えればそちらを使う
 fn mcf_repair_mode() -> Option<&'static str> {
     static M: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
-    M.get_or_init(|| env_str!("ENOMOTO_MIP_MCF_REPAIR").filter(|v| *v != "0").map(|v| v.to_string())).as_deref()
+    // 既定は `a` (2026-12-01、利用者の判断)。`0`・`off` で補わない前の形に戻る
+    M.get_or_init(|| match env_str!("ENOMOTO_MIP_MCF_REPAIR") {
+        Some(v) if v == "0" || v == "off" => None,
+        Some(v) => Some(v.to_string()),
+        None => Some("a".to_string()),
+    })
+    .as_deref()
 }
 
 /// 試作 `ENOMOTO_MIP_HIDNET` (既定では使わない、analysis/hidnet_20261201 の段階 2)。値の文字で選ぶ:
@@ -285,7 +291,8 @@ fn hidnet_mode() -> Option<&'static str> {
     M.get_or_init(|| env_str!("ENOMOTO_MIP_HIDNET").filter(|v| *v != "0").map(|v| v.to_string())).as_deref()
 }
 
-/// `p` から MCF の網を探す (見つからなければ空)。`ENOMOTO_MIP_MCF_REPAIR` なら、失敗したとき欠けた節点の行を補って探し直す。
+/// `p` から MCF の網を探す (見つからなければ空)。`ENOMOTO_MIP_MCF_REPAIR` (既定 `a`) なら、欠けた節点の行を補って探し直す
+/// (`=1` は失敗したときだけ、`=a` は通ったときも網が大きくなればそちらを使う。`=0`・`off` で補わない)。
 /// `ENOMOTO_MIP_HIDNET` の `a` なら、隠れた網の成分を足す ([`hidnet_mode`])
 pub(super) fn extract(p: &MipProblem) -> (Vec<McfNetwork>, McfStats) {
     let (mut nets, mut st) = extract_repair(p);
@@ -515,6 +522,11 @@ fn missing_node_rows(p: &MipProblem) -> Option<(usize, Vec<(Vec<(usize, f64)>, f
         }
         row.sort_by_key(|t| t.0);
         nsingle += row.iter().filter(|&&(c, _)| d.colcom[c] == k as i32).count();
+        // 流量保存の候補の行の密度の上限 ([`Data::extract_flow_rows`] と同じ `MAXFLOWCANDDENSITY`) を超える行は、補っても流量の行に
+        // 選ばれないので作らない (検出の結果は変わらず、探し直しの手間だけを省く。1 品種の集合分割などを流量と取り違えた品種がこれに当たる)
+        if row.len() as f64 > MAXFLOWCANDDENSITY * n as f64 {
+            continue;
+        }
         out.push((row, -up[k], -lo[k], std::mem::take(&mut comb[k])));
     }
     Some((ncom - d.nempty, out, nsingle))

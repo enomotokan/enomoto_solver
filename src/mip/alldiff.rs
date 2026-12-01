@@ -450,7 +450,7 @@ fn scc(g: &[Vec<u32>]) -> Vec<u32> {
 
 /// 診断 `ENOMOTO_MIP_ALLDIFF_DIAG` (動きを変えない): 構造の数・大きさ、根の直前の大域の境界 (`p` の境界) で、
 /// 行の伝播 ([`Domain::propagate`]) だけで固定できる列の数と、マッチングの伝播と行の伝播を交互に不動点まで回して固定できる列の数を出す。
-/// 値に `s` を含めば出した後にプロセスを終える (計測用)
+/// 値に `s` を含めば出した後にプロセスを終える (計測用)。`n` を含めば見つけた構造を木のノードの診断 ([`node_diag`]) に渡す
 pub(crate) fn diag(p: &MipProblem, restarts: u32, mode: &str) {
     let t0 = std::time::Instant::now();
     let st = detect(p);
@@ -548,8 +548,78 @@ pub(crate) fn diag(p: &MipProblem, restarts: u32, mode: &str) {
         t_alone,
         t_reg
     );
+    if mode.contains('n') && !st.is_empty() {
+        *NODE_ST.lock().unwrap() = Some((p.n, std::sync::Arc::new(st)));
+    }
     if mode.contains('s') {
         std::process::exit(0);
+    }
+}
+
+/// 木のノードの診断 (`ENOMOTO_MIP_ALLDIFF_DIAG` の値に `n`): 根の診断で見つけた構造 (列の数, 構造)。分枝切除法の全スレッドで共有する
+static NODE_ST: std::sync::Mutex<Option<(usize, std::sync::Arc<Vec<Assign>>)>> = std::sync::Mutex::new(None);
+/// [ノード, 固定が増えたノード, 増えた固定 (0 へ), 増えた固定 (1 へ), 矛盾を見つけたノード, 構造の空いた列 (ノードの合計), 手間 (ナノ秒)]
+static NODE_CNT: [std::sync::atomic::AtomicU64; 7] = [const { std::sync::atomic::AtomicU64::new(0) }; 7];
+
+fn node_mode() -> bool {
+    env_str!("ENOMOTO_MIP_ALLDIFF_DIAG").is_some_and(|v| v.contains('n'))
+}
+
+/// ノードの伝播が不動点に着いた後に呼ぶ (境界は変えない): 各構造でマッチングの伝播をして、行の伝播などの後に増える固定と矛盾を数える
+pub(crate) fn node_diag(p: &MipProblem, d: &Domain) {
+    if !node_mode() {
+        return;
+    }
+    let st = match NODE_ST.lock().unwrap().as_ref() {
+        Some((n, st)) if *n == p.n => st.clone(),
+        _ => return,
+    };
+    use std::sync::atomic::Ordering::Relaxed;
+    let t0 = std::time::Instant::now();
+    let (mut f0, mut f1, mut inf, mut free) = (0u64, 0u64, false, 0u64);
+    for a in st.iter() {
+        free += a.edges.iter().filter(|e| d.lo[e.2] < d.up[e.2]).count() as u64;
+        match regin(a, &d.lo, &d.up) {
+            Regin::Infeasible => {
+                inf = true;
+                break;
+            }
+            Regin::Fix(f) => {
+                for (j, v) in f {
+                    if d.lo[j] < d.up[j] {
+                        if v > 0.5 { f1 += 1 } else { f0 += 1 }
+                    }
+                }
+            }
+        }
+    }
+    NODE_CNT[0].fetch_add(1, Relaxed);
+    if f0 + f1 > 0 && !inf {
+        NODE_CNT[1].fetch_add(1, Relaxed);
+    }
+    if !inf {
+        NODE_CNT[2].fetch_add(f0, Relaxed);
+        NODE_CNT[3].fetch_add(f1, Relaxed);
+    } else {
+        NODE_CNT[4].fetch_add(1, Relaxed);
+    }
+    NODE_CNT[5].fetch_add(free, Relaxed);
+    NODE_CNT[6].fetch_add(t0.elapsed().as_nanos() as u64, Relaxed);
+}
+
+/// [`node_diag`] の合計を出す (`solve_with` の終わり。何度でも出す。数は通算)
+pub(crate) struct NodeDiagGuard;
+impl Drop for NodeDiagGuard {
+    fn drop(&mut self) {
+        if !node_mode() {
+            return;
+        }
+        use std::sync::atomic::Ordering::Relaxed;
+        let c: Vec<u64> = NODE_CNT.iter().map(|a| a.load(Relaxed)).collect();
+        eprintln!(
+            "MIP: alldiff node diag: nodes {} fixnodes {} fix0 {} fix1 {} infeas {} free {} secs {:.3}",
+            c[0], c[1], c[2], c[3], c[4], c[5], c[6] as f64 * 1e-9
+        );
     }
 }
 
