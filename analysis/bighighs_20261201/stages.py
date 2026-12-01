@@ -1,14 +1,17 @@
 """ログから段階ごとの時間と大きさを出す (2026-12-01)。gap2_rootcost_20261109/stages.py の段の分け方を使い、次を足す:
 - 前処理の後の大きさ: 当方は根の LP より前の最後の「MIP: presolve: rows A -> B, free columns C -> D, nonzeros E -> F」、
   HiGHS は「Presolve reductions: rows R(...); columns C(...); nonzeros N(...)」(無ければ「Solving MIP model with:」の後の 3 行)。
-- 根の最初の LP: 当方は LP プロービングが根の LP を解いたなら「LP probing: root LP Xs (N iters」(そのときの「root LP」の行は温めた解き直し)、
-  そうでなければ 1 区間目の「solving the root LP」〜「root LP …」。HiGHS は木の表で BestBound が有限になった最初の行の時刻と LpIters。
+- HiGHS の前処理の秒は「Solving MIP model with」より前の最後の「R rows, C cols, N nonzeros Xs」(秒の単位。Timing の Presolve は再スタートの分を含む)。
+- 根の最初の LP: 当方は LP プロービングが根の LP を解いたなら「LP probing: root LP Xs (N iters」(そのときの「root LP」の行は温めた解き直し。この秒は premip から引く)、
+  そうでなければ 1 区間目の「solving the root LP」〜「root LP …」。HiGHS は木の表で BestBound が有限かつ LpIters が正の最初の行の時刻と LpIters
+  (根の LP が終わらないと、その時刻の後の残りは root_rest に入る)。当方で根の LP が終わらないときは、前段の後の残りを全部 rootlp に数える。
 - ノード数・木の秒・ノードあたりの秒。
 使い方: python stages.py ログ.gz ... (名前に _ours_ か _highs_)。"""
 import gzip, json, re, sys
 from pathlib import Path
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "gap2_rootcost_20261109"))
-import stages as g2  # noqa: E402
+import importlib.util
+_sp = importlib.util.spec_from_file_location("g2stages", Path(__file__).resolve().parents[1] / "gap2_rootcost_20261109/stages.py")
+g2 = importlib.util.module_from_spec(_sp); _sp.loader.exec_module(g2)  # 同じ名前の台本なので file から読む
 
 def text(p):
     b = Path(p).read_bytes()
@@ -37,8 +40,12 @@ def ours(p):
     res = r["res"]; nodes = res.get("nodes")
     tree = sm("tree")
     finished_lp = any(re.match(r"MIP: root LP [-0-9]", l) for l in lines) or lpp is not None
+    if not finished_lp:  # 根の LP が終わらなかった: 前段の後の残りを全部根の LP に数える
+        rootlp = (r["total"] or 0) - r["premip"] - sm("pre"); rootit = None
+        s0 = dict(s0, rest=0.0)
+        for s in r["segs"]: s["rest"] = 0.0
     return {"total": r["total"], "status": res.get("status"), "nodes": nodes, "size": size,
-            "premip": r["premip"], "pre_in": sm("pre"), "pre_detail": r["pre"],
+            "premip": r["premip"] - (lpp[0] if lpp else 0.0), "pre_in": sm("pre"), "pre_detail": r["pre"],
             "rootlp": rootlp, "rootlp_iters": rootit, "rootlp_done": finished_lp, "rootlp_warm": s0["rootlp"] if lpp else 0.0,
             "cuts": sm("cuts"), "rounds": sm("rounds"), "heur": sm("heur"), "bgwait": sm("bgwait"), "rest": sm("rest"),
             "tree": tree, "restarts": len(r["segs"]) - 1, "s_per_node": (tree / nodes) if nodes else None}
@@ -56,10 +63,15 @@ def highs(p):
     rootlp = rootit = None
     for ln in t.splitlines():
         m = re.match(r"^ ([A-Za-z ]) +(\d+) +(\d+) +(\d+) +[0-9.]+% +(\S+) +(\S+) +\S+ +\d+ +\d+ +\d+ +(\d+) +([0-9.]+)s$", ln)
-        if m and m.group(5) not in ("-inf", "inf"):
+        if m and m.group(5) not in ("-inf", "inf") and int(m.group(7)) > 0:
             rootlp, rootit = float(m.group(8)), int(m.group(7)); break
     res = json.loads([l for l in t.splitlines() if l.startswith("{")][-1]) if "{" in t else {}
-    tot = res.get("time", d.get("total")); pre = d.get("presolve", 0.0)
+    tot = res.get("time", d.get("total"))
+    # 最初の前処理の秒: 「Solving MIP model with」より前の最後の「R rows, C cols, N nonzeros Xs」(Timing の Presolve は再スタートの分も足すので使わない)
+    pre = 0.0
+    for ln in t.split("Solving MIP model with")[0].splitlines():
+        m = re.match(r"^\d+ rows, \d+ cols, \d+ nonzeros ([0-9.]+)s$", ln.strip())
+        if m: pre = float(m.group(1))
     rootend = d.get("rootend") or tot
     nodes = res.get("nodes", d.get("nodes"))
     tree = max(0.0, (tot or 0) - rootend) if d.get("rootend") else 0.0
