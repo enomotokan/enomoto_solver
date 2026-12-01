@@ -719,7 +719,7 @@ pub(super) struct Solver<'a, L: MipLp> {
     /// 直前の分枝の選択で、選んだ列の強分岐の子の LP 値 (列, 下の子, 上の子)。最適まで解けなかった側は -inf。
     pub(super) last_sb: Option<(usize, f64, f64)>,
     /// clique カット用の 2 値列の衝突グラフ (根で作る)。
-    pub(super) clique_graph: Option<std::rc::Rc<super::clique::CliqueGraph>>,
+    pub(super) clique_graph: Option<std::sync::Arc<super::clique::CliqueGraph>>,
     /// `ENOMOTO_MIP_CUT_CLIQUE_EXTEND`: 根のカットのループで LP に入れた集合詰め込みの形のカットの文字の組 (衝突グラフに足す辺。文字 -> 隣の文字)
     pub(super) cut_clique_adj: std::collections::HashMap<u32, Vec<u32>>,
     /// `ENOMOTO_MIP_CLIQUE_CUTS=auto` の判定 (根で一度だけ試す。`None` は未判定)。
@@ -6464,7 +6464,11 @@ fn depeq_lp_free_rows(p: &MipProblem, params: &MipParams) -> Option<Vec<bool>> {
 /// (木のスレッド、等式の変わらない再スタート)。手間は [`crate::ticks::PRE`] に足す。[`depeq_lp_free_rows`]・[`depdrop`] が使う
 fn dependent_equalities(p: &MipProblem, params: &MipParams) -> Option<Vec<bool>> {
     use std::hash::{Hash, Hasher};
-    let eq: Vec<usize> = (0..p.m).filter(|&i| p.row_lo[i] == p.row_up[i] && !p.rows[i].is_empty()).collect();
+    let mut eq: Vec<usize> = (0..p.m).filter(|&i| p.row_lo[i] == p.row_up[i] && !p.rows[i].is_empty()).collect();
+    // 診断 `ENOMOTO_MIP_DEPDROP_PICK=rev` (analysis/depdrop3_20261201): 等式を逆の順で消去に渡し、別の従属な行を選ばせる
+    if env_str!("ENOMOTO_MIP_DEPDROP_PICK").is_some_and(|v| v == "rev") {
+        eq.reverse();
+    }
     if eq.len() < 2 {
         return None;
     }
@@ -6495,14 +6499,21 @@ fn dependent_equalities(p: &MipProblem, params: &MipParams) -> Option<Vec<bool>>
         for &k in &keep {
             free[eq[k]] = false;
         }
+        let dropped: Vec<usize> = (0..p.m).filter(|&i| free[i]).take(8).collect();
+        // 診断 `ENOMOTO_MIP_DEPDROP_DUMP=ファイル` (analysis/depdrop3_20261201): 判定した問題を書き出す (従属と出た行が本当に従属かを外で確かめる)
+        if let Some(f) = env_str!("ENOMOTO_MIP_DEPDROP_DUMP") {
+            let _ = p.write_mps(f);
+            let _ = std::fs::write(format!("{f}.rows"), format!("{:?}\n", (0..p.m).filter(|&i| free[i]).collect::<Vec<_>>()));
+        }
         let msg = format!(
-            "MIP: DEPEQ: equations {} (nonzeros {}), independent {}, freed in the LP {} ({:.3}s, work {})",
+            "MIP: DEPEQ: equations {} (nonzeros {}), independent {}, freed in the LP {} ({:.3}s, work {}), rows {:?}",
             eq.len(),
             eq_rows.iter().map(|r| r.0.len()).sum::<usize>(),
             keep.len(),
             eq.len() - keep.len(),
             t0.elapsed().as_secs_f64(),
-            work
+            work,
+            dropped
         );
         *g = Some((key, free, Some(msg)));
     }
@@ -6564,87 +6575,66 @@ fn depdrop(p: &MipProblem, params: &MipParams) -> Option<MipProblem> {
     Some(q)
 }
 
-/// 試作 `ENOMOTO_MIP_DEPDROP=s` を使うか (値に `s`。`sb` は対称性の検出の前に消す比べ用、analysis/nodewarm_20261129 の 14 節)
+/// 試作 `ENOMOTO_MIP_DEPDROP=s` を使うか (値に `s`。`sa` は対称性の検出の後に消す比べ用、analysis/nodewarm_20261129 の 14 節)
 pub(super) fn depdrop_struct_mode() -> Option<&'static str> {
     static ON: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
     ON.get_or_init(|| env_str!("ENOMOTO_MIP_DEPDROP").filter(|v| v.contains('s')).map(|v| v.to_string())).as_deref()
 }
 
-/// 試作 `ENOMOTO_MIP_DEPDROP=s` (既定では使わない。analysis/nodewarm_20261129 の 14 節): 前処理の最後 (クリーク拡張・ROWCLEAN・対称性の
-/// 検出の後) に、(1) 多品種フローの網を探し ([`super::mcf::extract`]、根の最初の分離からここへ移した)、(2) 従属な等式
-/// ([`dependent_equalities`]) を MIP の行から消し、(3) 網の行の番号を消した後の問題に付け替えて、消した等式と一緒に
-/// [`MipProblem::mcf_pre`] に置く。消した等式は LP・伝播には入れず、網の cut-set の集約の材料にだけ使う (案イ `c` と同じ)。
-/// 再スタートでは前処理をかけ直した問題でここを通り直す (網も従属な等式も探し直す。等式が変わらなければ判定は使い回す)。サブ MIP ではしない
+/// 試作 `ENOMOTO_MIP_DEPDROP=s` (既定では使わない。analysis/nodewarm_20261129 の 14 節): 前処理の最後 (構造の検出 [`super::build_prestruct`] の後、
+/// 対称性の検出の前) に、従属な等式 ([`dependent_equalities`]) を MIP の行から消す ([`drop_rows`])。多品種フローの網
+/// ([`super::problem::PreStruct::mcf`]、消す前の行から作ったもの) があれば、消した等式をその集約の材料 (`aux`) に回し、網の行の番号を付け替える。
+/// 消した等式は LP・伝播には入れない (案イ `c` と同じ)。再スタートでは前処理をかけ直した問題でここを通り直す
+/// (等式が変わらなければ判定は使い回す)。サブ MIP ではしない
 pub(super) fn depdrop_struct(p: MipProblem, params: &MipParams) -> MipProblem {
     let t0 = Instant::now();
-    let (mut nets, _) = super::mcf::extract(&p);
-    let dep = dependent_equalities(&p, params);
-    let Some(dep) = dep else {
+    let Some(dep) = dependent_equalities(&p, params) else {
         if params.verbose {
-            eprintln!("MIP: DEPDROP s: no dependent equations, {} MCF networks ({:.3}s)", nets.len(), t0.elapsed().as_secs_f64());
+            eprintln!("MIP: DEPDROP s: no dependent equations ({:.3}s)", t0.elapsed().as_secs_f64());
         }
-        let mut p = p;
-        p.mcf_pre = (!nets.is_empty()).then(|| std::sync::Arc::new(super::mcf::McfPre { nets, aux: std::sync::Arc::new(Vec::new()) }));
         return p;
     };
-    // 新しい行の番号: 残す行は詰めた番号、消した行は m' + (消した行の中の順)
-    let mut newidx = vec![0usize; p.m];
-    let mq = dep.iter().filter(|&&d| !d).count();
-    let (mut kk, mut kd) = (0, 0);
-    for i in 0..p.m {
-        if dep[i] {
-            newidx[i] = mq + kd;
-            kd += 1;
-        } else {
-            newidx[i] = kk;
-            kk += 1;
-        }
-    }
-    for g in nets.iter_mut() {
-        g.remap_rows(&|r| newidx[r]);
-    }
-    let keep: Vec<usize> = (0..p.m).filter(|&i| !dep[i]).collect();
-    let aux: Vec<(Vec<(usize, f64)>, f64)> = (0..p.m).filter(|&i| dep[i]).map(|i| (p.rows[i].clone(), p.row_lo[i])).collect();
-    let mut q = MipProblem::from_rows(
-        p.col_lo.clone(),
-        p.col_up.clone(),
-        p.cost.clone(),
-        p.offset,
-        p.sense_sign,
-        p.is_int.clone(),
-        keep.iter().map(|&i| p.rows[i].clone()).collect(),
-        keep.iter().map(|&i| p.row_lo[i]).collect(),
-        keep.iter().map(|&i| p.row_up[i]).collect(),
-    );
-    q.conflict_edges = p.conflict_edges;
-    q.implied_bounds = p.implied_bounds;
-    // 前処理の最後の構造 ([`MipProblem::pre`]) は持ち越す (変数上下限は列だけで書かれ、消すのは含意される等式だけ)
-    q.pre = p.pre;
+    // 診断 `ENOMOTO_MIP_DEPDROP_CLQDIAG`: 消す前の行から作ったクリークのグラフと、消した後の行から作ったグラフの辺の数を比べる
+    let clq_before = p.pre.as_ref().and_then(|s| s.clique.as_ref()).map(|g| g.num_edges());
+    let (m0, nets) = (p.m, p.mcf_pre().map_or(0, |s| s.nets.len()));
+    let q = drop_rows(p, &dep, true);
     if params.verbose {
-        eprintln!("MIP: DEPDROP s: dropped {} dependent equations ({} -> {} rows), {} MCF networks kept with the dropped rows as aggregation material ({:.3}s)", aux.len(), p.m, q.m, nets.len(), t0.elapsed().as_secs_f64());
+        eprintln!("MIP: DEPDROP s: dropped {} dependent equations ({} -> {} rows), {} MCF networks keep them as aggregation material ({:.3}s)", m0 - q.m, m0, q.m, nets, t0.elapsed().as_secs_f64());
     }
-    q.mcf_pre = Some(std::sync::Arc::new(super::mcf::McfPre { nets, aux: std::sync::Arc::new(aux) }));
+    if env_str!("ENOMOTO_MIP_DEPDROP_CLQDIAG").is_some() {
+        let binary: Vec<bool> = (0..q.n).map(|j| q.is_int[j] && q.col_lo[j] >= 0.0 && q.col_up[j] <= 1.0).collect();
+        let after = super::clique::CliqueGraph::build_with(q.n, &q.rows, &q.row_lo, &q.row_up, &binary, &q.col_lo, &q.col_up, &q.conflict_edges).num_edges();
+        eprintln!("MIP: DEPDROP s: clique graph edges: from the rows before the drop {clq_before:?}, from the rows after the drop {after}");
+    }
     q
 }
 
-/// 前処理の最後で行を消す共通の処理 (試作 `ENOMOTO_MIP_ROWDOM`。`DEPDROP=s` もここに寄せられる形): `drop[i]` の行を消し、
+/// 前処理の最後で行を消す共通の処理 (試作 `ENOMOTO_MIP_ROWDOM`・`ENOMOTO_MIP_DEPDROP=s`): `drop[i]` の行を消し、
 /// 含意 (`conflict_edges`・`implied_bounds`)・前処理の最後の構造 ([`MipProblem::pre`]) を持ち越す。消す行はほかの行と列の境界から出る
-/// (実行可能領域を変えない) ことを呼び出し側が保証する。[`MipProblem::mcf_pre`] があれば網の行の番号を付け替える
-/// (残す行は詰めた番号、網の外の消した等式 `aux` (番号 >= m) は消した行の数だけ前へ)。網が使う行は消さないこと (呼び出し側で除く)
-pub(super) fn drop_rows(p: MipProblem, drop: &[bool]) -> MipProblem {
+/// (実行可能領域を変えない) ことを呼び出し側が保証する。MCF の網 ([`super::problem::PreStruct::mcf`]) があれば網の行の番号を付け替える:
+/// 残す行は詰めた番号、網の外の行 (集約の材料 `aux`、番号 >= `base_m`) は新しい行の数 m' の後ろから数え直し、`base_m = m'` にする。
+/// `to_aux` なら消した行 (等式) を `aux` の後ろに足し、網がその行を使っていれば `aux` の番号に付け替える (`DEPDROP=s`)。
+/// そうでなければ網が使う行は消さないこと (呼び出し側で除く、`ROWDOM`)
+pub(super) fn drop_rows(p: MipProblem, drop: &[bool], to_aux: bool) -> MipProblem {
     let nd = drop.iter().filter(|&&d| d).count();
     if nd == 0 {
         return p;
     }
-    let mut newidx = vec![usize::MAX; p.m];
-    let mut k = 0;
-    for i in 0..p.m {
+    let m = p.m;
+    let mq = m - nd;
+    let aux_old = p.mcf_pre().map_or(0, |s| s.aux.len());
+    let mut newidx = vec![usize::MAX; m];
+    let (mut k, mut kd) = (0, 0);
+    for i in 0..m {
         if !drop[i] {
             newidx[i] = k;
             k += 1;
+        } else if to_aux {
+            newidx[i] = mq + aux_old + kd;
+            kd += 1;
         }
     }
-    let keep: Vec<usize> = (0..p.m).filter(|&i| !drop[i]).collect();
+    let keep: Vec<usize> = (0..m).filter(|&i| !drop[i]).collect();
     let mut q = MipProblem::from_rows(
         p.col_lo.clone(),
         p.col_up.clone(),
@@ -6659,16 +6649,25 @@ pub(super) fn drop_rows(p: MipProblem, drop: &[bool]) -> MipProblem {
     q.conflict_edges = p.conflict_edges;
     q.implied_bounds = p.implied_bounds;
     q.pre = p.pre;
-    if let Some(pre) = p.mcf_pre {
-        let m = p.m;
-        let mut nets = match std::sync::Arc::try_unwrap(pre) {
-            Ok(pre) => (pre.nets, pre.aux),
-            Err(pre) => (pre.nets.clone(), pre.aux.clone()),
-        };
-        for g in nets.0.iter_mut() {
-            g.remap_rows(&|r| if r >= m { r - nd } else { debug_assert!(newidx[r] != usize::MAX, "drop_rows: an MCF network row was dropped"); newidx[r] });
+    if let Some(pre) = q.mcf_pre().cloned() {
+        // 網の外の行は今の行の数 m の後ろ (m + k) にそろえてから付け替える
+        let mut nets = pre.nets_for(m);
+        for g in nets.iter_mut() {
+            g.remap_rows(&|r| {
+                if r >= m {
+                    mq + (r - m)
+                } else {
+                    debug_assert!(newidx[r] != usize::MAX, "drop_rows: an MCF network row was dropped");
+                    newidx[r]
+                }
+            });
         }
-        q.mcf_pre = Some(std::sync::Arc::new(super::mcf::McfPre { nets: nets.0, aux: nets.1 }));
+        let mut aux: Vec<(Vec<(usize, f64)>, f64)> = (*pre.aux).clone();
+        if to_aux {
+            aux.extend((0..m).filter(|&i| drop[i]).map(|i| (p.rows[i].clone(), p.row_lo[i])));
+        }
+        let mcf = std::sync::Arc::new(super::mcf::McfPre { nets, aux: std::sync::Arc::new(aux), base_m: mq });
+        q.update_pre(|s| s.mcf = Some(mcf));
     }
     q
 }
@@ -6687,6 +6686,13 @@ pub(super) static DEPDROP_AUX: std::sync::Mutex<Option<std::sync::Arc<Vec<(Vec<(
 fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::sync::Arc<TreeSnapshot>>, pool: Option<std::sync::Arc<WorkPool>>) -> MipResult {
     let start = Instant::now();
     let deadline = if params.time_limit.is_finite() { Some(start + Duration::from_secs_f64(params.time_limit.max(0.0))) } else { None };
+    // 診断 `ENOMOTO_MIP_ALLDIFF_DIAG` (動きを変えない、analysis/alldiff_20261201): 根の直前の大域の境界で、割り当ての構造と
+    // マッチングの伝播で固定できる列を数える ([`super::alldiff::diag`])
+    if !params.submip {
+        if let Some(m) = env_str!("ENOMOTO_MIP_ALLDIFF_DIAG") {
+            super::alldiff::diag(p, params.restarts, m);
+        }
+    }
     let mut dom = Domain::new(p);
     let fail = |status, nodes| MipResult { status, x: None, objective: None, best_bound: f64::INFINITY, nodes, lp_iterations: 0 };
     if let Some(sn) = &snap {
@@ -7480,7 +7486,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         }
         s.depdrop_aux = DEPDROP_AUX.lock().unwrap_or_else(|e| e.into_inner()).clone();
         // `ENOMOTO_MIP_DEPDROP=s`: 前処理の最後に置いた消した等式 ([`depdrop_struct`])
-        if let Some(pre) = &p.mcf_pre {
+        if let Some(pre) = p.mcf_pre() {
             s.depdrop_aux = (!pre.aux.is_empty()).then(|| pre.aux.clone());
         }
     }

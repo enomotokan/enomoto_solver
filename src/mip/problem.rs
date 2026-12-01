@@ -39,10 +39,6 @@ pub struct MipProblem {
     /// 行の非零の数と整数列の数 (`from_rows` で数える。作った後に `rows`・`is_int` を変えるなら数え直すこと)。
     pub nnz: usize,
     pub nint: usize,
-    /// 試作 `ENOMOTO_MIP_DEPDROP=s` (既定では使わない、analysis/nodewarm_20261129 の 14 節): 前処理の最後に探した多品種フローの網と、
-    /// 消した従属な等式 ([`super::mcf::McfPre`])。前処理の最後 ([`super::solver::depdrop_struct`]) が置き、分枝切除法が使う。
-    /// 行を変える処理 (`from_rows` で作り直すなど) は持ち越さない
-    pub(super) mcf_pre: Option<std::sync::Arc<super::mcf::McfPre>>,
     /// 前処理の最後 (ROWCLEAN の後・対称性の検出の前) に作り、分枝切除法の全スレッドで共有する構造 ([`PreStruct`]、`super::build_prestruct`)。
     /// `from_rows` では空 (サブ MIP・再スタートの後の作り直しでは、また前処理の最後を通ったときに作る)
     pub(crate) pre: Option<std::sync::Arc<PreStruct>>,
@@ -55,7 +51,25 @@ pub struct MipProblem {
 pub(crate) struct PreStruct {
     /// 変数上下限 ([`super::cuts::VarBounds::from_rows`] の結果。p の行だけから決まる)。`ENOMOTO_MIP_PRE_VB=0` で作らない (使う側がその場で作る前の形)
     pub(crate) vb: Option<std::sync::Arc<super::cuts::VarBounds>>,
-    // FMjE が後で足す: mcf (MCF の網と消した従属な等式、今の `MipProblem::mcf_pre` を移す)、clique (クリークのグラフ)
+    /// 試作 `ENOMOTO_MIP_DEPDROP=s` (analysis/nodewarm_20261129 の 14 節): 多品種フローの網と、消した従属な等式 ([`super::mcf::McfPre`])
+    pub(crate) mcf: Option<std::sync::Arc<super::mcf::McfPre>>,
+    /// 試作 `ENOMOTO_MIP_DEPDROP=s`: クリーク (衝突) のグラフ。従属な等式を消す前の行から作る (割り当て型の問題で消える Σx = 1 のクリークを残す)。
+    /// 双子の併合で列を消したら捨てる (併合した列が 0-1 でなくなりうる)。無ければ分離がその場で作る
+    pub(crate) clique: Option<std::sync::Arc<super::clique::CliqueGraph>>,
+}
+
+impl MipProblem {
+    /// 前処理の最後の構造の MCF の欄 ([`PreStruct::mcf`])
+    pub(crate) fn mcf_pre(&self) -> Option<&std::sync::Arc<super::mcf::McfPre>> {
+        self.pre.as_ref()?.mcf.as_ref()
+    }
+
+    /// 前処理の最後の構造 ([`Self::pre`]) を写して `f` で書き換える (無ければ空から作る)
+    pub(crate) fn update_pre(&mut self, f: impl FnOnce(&mut PreStruct)) {
+        let mut s = self.pre.as_deref().cloned().unwrap_or_default();
+        f(&mut s);
+        self.pre = Some(std::sync::Arc::new(s));
+    }
 }
 
 impl std::fmt::Debug for PreStruct {
@@ -85,7 +99,6 @@ impl MipProblem {
             implied_bounds: Vec::new(),
             nnz: self.nnz,
             nint: self.nint,
-            mcf_pre: self.mcf_pre.clone(),
             pre: self.pre.clone(),
         }
     }
@@ -250,7 +263,7 @@ impl MipProblem {
         }
         let nnz = rows.iter().map(|r| r.len()).sum();
         let nint = is_int.iter().filter(|&&b| b).count();
-        MipProblem { n, m, col_lo, col_up, cost, offset, sense_sign, is_int, rows, row_lo, row_up, cols, conflict_edges: Vec::new(), implied_bounds: Vec::new(), nnz, nint, mcf_pre: None, pre: None }
+        MipProblem { n, m, col_lo, col_up, cost, offset, sense_sign, is_int, rows, row_lo, row_up, cols, conflict_edges: Vec::new(), implied_bounds: Vec::new(), nnz, nint, pre: None }
     }
 
     /// 整数列と暗黙の整数列 (連続列だが、整数解では必ず整数値になるもの) の印。カット生成で整数として扱う

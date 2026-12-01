@@ -47,3 +47,7 @@ DC = {"ENOMOTO_MIP_DEPDROP": "c"}
 CFGS.update({"dc_t1": dict(DC), "dc_t4": dict(DC)})
 if _os.environ.get("NW_SUMM") == "dc":
     P1 = {1: ("dc", CFGS["dc_t1"], True, True, "nodewarm_20261129")}
+# 悪化の切り分け (analysis/depdrop3_20261201): DEPDROP=s・消す行を替えた s・LP で自由にする形・行の順を逆にした既定・s の前の順
+D3S = {"ENOMOTO_MIP_DEPDROP": "s"}
+CFGS.update({"ds_t1": dict(D3S), "dspr_t1": {**D3S, "ENOMOTO_MIP_DEPDROP_PICK": "rev"}, "dsa_t1": {"ENOMOTO_MIP_DEPDROP": "sa"},
+             "rrev_t1": {"ENOMOTO_MIP_DEBUG_ROWREV": "1"}, "dsrrev_t1": {**D3S, "ENOMOTO_MIP_DEBUG_ROWREV": "1"}})
