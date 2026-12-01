@@ -496,6 +496,8 @@ pub(super) mod sepprof {
         /// 候補と採った本数 [面か][分離器]
         pub cands: [[usize; NSRC]; 2],
         pub chosen: [[usize; NSRC]; 2],
+        /// 採ったカットの非零の和 [面か][分離器] (密なカットがどこから来るか、analysis/bighighs_20261201)
+        pub chosen_nnz: [[usize; NSRC]; 2],
         /// 生のカットの数 (finish_cut に渡した数) と通った数 (今の頂点・面の頂点)
         pub raw: [usize; 2],
         pub fin: [usize; 2],
@@ -561,7 +563,15 @@ pub(super) mod sepprof {
         for i in 0..NSRC {
             let (c0, c1, h0, h1) = (p.cands[0][i], p.cands[1][i], p.chosen[0][i], p.chosen[1][i]);
             if c0 + c1 > 0 {
-                s += &format!(" {} {:.1}/{:.1} (face {:.1}/{:.1})", SRC_NAMES[i], c0 as f64 / r, h0 as f64 / r, c1 as f64 / r, h1 as f64 / r);
+                s += &format!(
+                    " {} {:.1}/{:.1} (face {:.1}/{:.1}, chosen mean nnz {:.0})",
+                    SRC_NAMES[i],
+                    c0 as f64 / r,
+                    h0 as f64 / r,
+                    c1 as f64 / r,
+                    h1 as f64 / r,
+                    (p.chosen_nnz[0][i] + p.chosen_nnz[1][i]) as f64 / (h0 + h1).max(1) as f64
+                );
             }
         }
         eprintln!("{s}");
@@ -3378,6 +3388,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     pp.rounds += 1;
                     for c in &chosen {
                         pp.chosen[(c.src >= sepprof::SRC_FACE) as usize][(c.src % sepprof::SRC_FACE) as usize] += 1;
+                        pp.chosen_nnz[(c.src >= sepprof::SRC_FACE) as usize][(c.src % sepprof::SRC_FACE) as usize] += c.coefs.len();
                     }
                 });
             }
