@@ -9,8 +9,8 @@
 //! - 時間の配分: 残り時間を、まだ解いていない成分の非零の数の比で分ける (先に早く終わった成分の残りは後の成分に回る)。
 //!   新しい閾値は置かない。成分は 1 つずつ順に解き、各成分の求解には全部のスレッドを渡す (割り振り・時間の配分・乱数の種は
 //!   スレッド数によらない)。
-//! - 段 (2026-12-01 の手直し): 値に `r` があれば、まず全成分の根だけを解き (ノードの上限 0)、全成分の下界をそろえてから、残りの時間を最適でない
-//!   成分の木に配る。全部の段の後、時間切れになった成分を残りの時間で前の暫定解から解き直す。値に `p` があれば案 1' (成分を 1 スレッドずつ並べ、
+//! - 段 (2026-12-01 の手直し): 値に `r` があれば、まず全成分の根だけを解き (ノードの上限 0。根を終えて一時停止したら次の成分へ。時間は大きさの比、
+//!   値に `w` があれば残りの全部)、全成分の下界をそろえてから、残りの時間を最適でない成分の木に (一時停止した続きから) 配る。全部の段の後、時間切れになった成分を残りの時間で前の暫定解から解き直す。値に `p` があれば案 1' (成分を 1 スレッドずつ並べ、
 //!   予算を手間で配る。比べ用で、結果はスレッド数によらない形にならなかった。analysis/components_20261201 の「手直し」の節)。
 //! - 結果の合成: 1 つでも実行不能なら全体も実行不能。非有界は LP の成分分解 (`crate::simplex::combine_component_statuses`) と同じ
 //!   考え方で、他の成分がすべて実行可能なら非有界、そうでなければ実行不能か非有界。全部が最適なら最適。それ以外 (時間切れなど) は
@@ -301,8 +301,16 @@ pub(crate) fn try_solve(p: &MipProblem, params: MipParams) -> Option<MipResult> 
             let mut v = Vec::with_capacity(todo.len());
             for (q, (&c, st)) in todo.iter().zip(starts).enumerate() {
                 let w_rest: usize = todo[q..].iter().map(|&d| size(d)).sum::<usize>().max(1);
-                let budget = wall_left(t0) * size(c) as f64 / w_rest as f64;
-                let child = MipParams { time_limit: budget, tl_base: budget, restarts: 0, cutoff: f64::INFINITY, node_limit, ..params };
+                // 根だけの段は残りの時間の全部を渡す (根を終えたら一時停止して次の成分へ。小さい順なので大きい成分ほど後になる)。
+                // 大きさの比で分けると、根の LP の重い成分が根を終えられずに時間切れになり、下界が -inf になる (cygnet の 1T 60 秒)
+                // 根の中の時間の割合で決まる量 (カットのラウンド・ヒューリスティクスの取り分。`MipParams::frac_tl`) は大きさの比の分 `share` を基準にし、
+                // 期限だけを残りの全部にする (期限まで全部を基準にすると、根の処理がその分だけ伸び、後の成分に時間が残らない)
+                let share = wall_left(t0) * size(c) as f64 / w_rest as f64;
+                // 値に `w` があれば根だけの段に残りの全部を渡す (親の (ii)。根の重い成分が先に時間を使い切り、後の成分に何も残らないことがある:
+                // cygnet の 1T 60 秒では 6 成分のうち 2 つしか根に入れず、暫定解もそろわなかった。analysis/components_20261201)
+                let whole = env_str!("ENOMOTO_MIP_COMPSPLIT").is_some_and(|v| v.contains('w'));
+                let budget = if phase == 0 && whole { wall_left(t0) } else { share };
+                let child = MipParams { time_limit: budget, tl_base: if whole { share } else { budget }, restarts: 0, cutoff: f64::INFINITY, node_limit, ..params };
                 // 根だけの段は一時停止できる形で解き (根の処理を終えて木に入るところで止まって待つ)、次の段はその続きから解く
                 // (根の LP・カット・暫定解を持ったまま。解き直すと根の処理を繰り返す)
                 let (r, used) = if phase == 0 {
