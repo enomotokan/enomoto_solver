@@ -24688,6 +24688,70 @@ impl<'a, L: MipLp> Solver<'a, L> {
         self.dom.backtrack_to(self.p, pos);
     }
 
+    /// 試作 `ENOMOTO_MIP_DIVENOGOOD` ([`super::divenogood`]、analysis/divenogood_20261202) を、このソルバーで使うか (サブ MIP では使わない)
+    pub(super) fn dng_on(&self, c: char) -> bool {
+        !self.params.submip && super::divenogood(c)
+    }
+
+    /// ダイビングの伝播: 定義域の伝播と、`ENOMOTO_MIP_DIVENOGOOD` の `p` なら衝突のプールの伝播 (`start` はこの試しで変えた最初の記録の位置)。
+    /// 木のノードと同じく、プールの伝播の後にも定義域を伝播する ([`super::conflict_pool::LitConflictPool::propagate_tag`] の中)。
+    /// 衝突は大域的に (打ち切り値より良い解で) 成り立つので、ダイビングの中で使っても正しい
+    pub(super) fn dive_propagate(&mut self, start: usize) -> bool {
+        if !self.dom.propagate(self.p) {
+            return false;
+        }
+        if !self.dng_on('p') {
+            return true;
+        }
+        let (c0, t0) = (self.lit_conflicts.dive_stats[0], self.lit_conflicts.dive_stats[1]);
+        let r = self.lit_prop(start);
+        super::conflict_pool::dng_add(7, self.lit_conflicts.dive_stats[0] - c0);
+        super::conflict_pool::dng_add(8, self.lit_conflicts.dive_stats[1] - t0);
+        if r.is_err() || self.dom.infeasible {
+            super::conflict_pool::dng_add(9, 1);
+            return false;
+        }
+        true
+    }
+
+    /// ダイビングの伝播が矛盾したとき (定義域を戻す前に呼ぶ): `ENOMOTO_MIP_DIVENOGOOD` の `c` なら衝突解析 ([`Self::add_conflict`]、1-UIP。
+    /// ダイビングの固定は理由のない変更なので決定として扱われる) をして、できた衝突に「ダイビングで学んだ」印を付けて入れる。
+    /// ダイビングの伝播は定義域の行と衝突のプールだけを使い、目的の打ち切り値を変えないので、説明は木の衝突と同じく大域的に成り立つ。
+    /// 試作でなければ従来の `ENOMOTO_MIP_DIVE_CONFLICTS` のときだけ衝突解析をする (印なし)
+    pub(super) fn dive_learn_prop(&mut self) {
+        if self.dng_on('c') {
+            if self.dom.conflict.is_none() {
+                return;
+            }
+            super::conflict_pool::dng_add(0, 1);
+            self.lit_conflicts.mark_dive = true;
+            self.add_conflict();
+            self.lit_conflicts.mark_dive = false;
+        } else if env_str!("ENOMOTO_MIP_DIVE_CONFLICTS").is_some() {
+            self.add_conflict();
+        }
+    }
+
+    /// ダイビングの LP が実行不能だったとき (定義域を戻す前に呼ぶ): `ENOMOTO_MIP_DIVENOGOOD` の `f` なら、LP の射線から実行不能の証明 (Farkas) を
+    /// 作り ([`Self::add_farkas_proof`]: 証明の行は LP の行 (大域的に成り立つ) の重みつきの和で、目的にも打ち切り値にも頼らない)、その証明から
+    /// 衝突解析をして入れる (木の実行不能なノードと同じ)。際どい実行不能 ([`Self::lpinf_untrusted`]) は信用せず何もしない。
+    /// 打ち切り値で止まった LP (目的値が探索の上限以上) からは作らない (ダイビングが変えた上限に頼るので)
+    pub(super) fn dive_learn_lp(&mut self, st: LpStatus) {
+        if st != LpStatus::Infeasible || !self.dng_on('f') {
+            return;
+        }
+        if self.lpinf_untrusted(st) {
+            super::conflict_pool::dng_add(4, 1);
+            return;
+        }
+        super::conflict_pool::dng_add(2, 1);
+        let f0 = self.farkas_added;
+        self.lit_conflicts.mark_dive = true;
+        self.add_farkas_proof();
+        self.lit_conflicts.mark_dive = false;
+        super::conflict_pool::dng_add(3, self.farkas_added - f0);
+    }
+
     /// LP が実行不能だったときの双対射線 `y` から実行不能の証明 (Farkas) を作ってプールに入れる。
     /// 行を `y` で足した `y^T A x >= sum_i y_i b_i` (`b_i` は y_i > 0 なら行の下限、y_i < 0 なら上限) はどの `y` でも
     /// 成り立つので、射線の数値誤差は正しさに影響しない (今のノードで破れていなければ捨てる)。符号は両方試す。
