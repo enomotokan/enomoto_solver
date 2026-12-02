@@ -12188,3 +12188,19 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
   - エラーには切れた所 (最後の節と行の数) も出す。RHS などの節の欠けは、正しいファイルでもあり得るので誤りにも警告にもしない。
 - 確かめ: check_default は 6 問とも基準と一致。cargo test 437 通過。fuzz (mip_fuzz_vs_highs 1000 問) 誤答 0。
   square47 の正しいファイルでは 1T・4T とも 600 秒で時間切れ・解なし (誤答なし)。
+
+## 2026-12-02: 連鎖の手の探索を、同じ手を返したまま速くする (`ENOMOTO_MIP_CHAIN_FAST` の既定を `1` に、`0`・`off` で前の HashMap の形、利用者の判断)
+
+- きっかけ (analysis/lsboost_20261202 の 8 節): highschool1-aigio の 4T では、FJ・Local-MIP の混ぜる形で Local-MIP の時間の約 8 割が連鎖の手 (`chain_move`) の探索に使われていた (1 回約 0.7 ms)。
+- 変更 (src/mip/localmip.rs の `chain_move_fast`、作業場はスレッドごとに持ち回る):
+  - 連鎖の今までの手による行の左辺の変化と、列の新しい値を、`HashMap` から印付きの密な配列と触った行の表に替えた。候補の評価も同じ形にした。
+  - 評価の和は行の番号の順に足す。既定の `ENOMOTO_MIP_DETHASH` と同じ順なので、同じ値になる。
+  - 悪くなった行の選び方は同点を行の番号で崩すので、行を見る順によらない。
+  - 同じ深さの間は、行ごとの「今の連鎖での寄与」と、入れ替えの候補の 1 つ目の列の (行, 変化) を覚えて使い回す。同じ浮動小数の演算を同じ順に行う。
+- 同じ手を返すことの確かめ (`ENOMOTO_MIP_CHAIN_CHECK=1`): 連鎖の手のたびに前の形と新しい形を同じ乱数の状態から呼び、手・スコア・手間・乱数の進みを比べた。
+  - Local-MIP (向きのスコア): comp21・highschool1-aigio・map16715・cuanza の約 1.9 万回で一致。
+  - FJ2 (`ENOMOTO_MIP_FJ_CHAIN`、重み付きの違反量のスコア): 30n20b8・comp21・map16715・cuanza・highschool1-aigio・rmatr200 の約 28 万回で一致。
+  - 違ったのは、2 回目を呼んだ時点で時間の打ち切りが立っていた場合だけ。
+- 速さ (highschool1-aigio 4T、60 秒の 1 本): 混ぜる形の Local-MIP の手の数は 2.6 万 → 5.2 万、連鎖の手の試みは 3 倍、違反の最少は 122 → 51 行。解はまだ出ない。
+- 18 問 × {1T, 4T} の 1 本 (試作 `h` の名で): 2 勝 3 敗で、既定どうしの揺れと同じ程度。
+- 確かめ (新しい既定): check_default は、既定でも `ENOMOTO_MIP_CHAIN_FAST=0` でも 6 問とも基準と一致した (道筋が変わらない)。cargo test 445 通過。fuzz 7 本は誤答 0 (analysis/lsboost_20261202/fuzz_chainfast_default.out)。

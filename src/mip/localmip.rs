@@ -711,6 +711,18 @@ impl<'a> LocalMip<'a> {
     pub(super) fn run(&mut self, t_end: Instant, stop: Option<&std::sync::atomic::AtomicBool>, on_sol: &dyn Fn(&[f64])) {
         // 試作 `ENOMOTO_MIP_TICKS` の `j` ([`crate::ticks::vclock`]): 終わりを手間で数える (`t_end` までの秒を同じ量の手間にする)
         let tk_end = crate::ticks::vclock().then(|| crate::ticks::total() + t_end.saturating_duration_since(Instant::now()).as_secs_f64() * 1e9);
+        self.run_to(t_end, tk_end, stop, on_sol);
+    }
+
+    /// `secs` 秒 (か `stop` が立つまで) 探す。[`crate::ticks::vclock`] なら `secs` をそのまま手間 (× 1e9) にする (壁時計を挟まないので、
+    /// 止まる点が手間だけで決まる。試作 `ENOMOTO_MIP_HYBRID` の `k`)
+    pub(super) fn run_secs(&mut self, secs: f64, stop: Option<&std::sync::atomic::AtomicBool>, on_sol: &dyn Fn(&[f64])) {
+        let secs = secs.clamp(0.0, 1e9);
+        let tk_end = crate::ticks::vclock().then(|| crate::ticks::total() + secs * 1e9);
+        self.run_to(Instant::now() + std::time::Duration::from_secs_f64(secs), tk_end, stop, on_sol);
+    }
+
+    fn run_to(&mut self, t_end: Instant, tk_end: Option<f64>, stop: Option<&std::sync::atomic::AtomicBool>, on_sol: &dyn Fn(&[f64])) {
         let past_end = || match tk_end { Some(e) => crate::ticks::total() >= e, None => Instant::now() >= t_end };
         if self.done {
             return;
@@ -1601,7 +1613,9 @@ pub(crate) fn count_chain_guard() -> impl Drop {
 /// (sorrell3: 前処理のクリーク行の拡張で非零が 700 万増え、0-1 列 1024 本がそれぞれ数千行に出る) では、入れ替えの候補の評価だけで
 /// 1 回の連鎖に数秒かかり、呼び出し側が 16 手ごとに時間を見るのでは時間の上限を 50 秒以上超えた (analysis/cand_default_20261031.md)
 pub(super) fn chain_move<V: ChainView + ?Sized>(v: &mut V, i: usize, max_depth: usize, max_cand: usize, set_of: &[Vec<u32>], abort: &dyn Fn() -> bool) -> Option<(f64, Vec<(usize, f64)>, u64)> {
-    if super::lsboost('h') {
+    // `ENOMOTO_MIP_CHAIN_FAST` (既定で使う。`=0`・`off` で今までの HashMap の形に戻す): [`chain_move_fast`] を使う。
+    // 同じ手を返すことを確かめた上での速さの直し (analysis/lsboost_20261202 の 9・10 節)
+    if env_def!("ENOMOTO_MIP_CHAIN_FAST", "1").is_some() {
         return chain_move_fast(v, i, max_depth, max_cand, set_of, abort);
     }
     chain_move_hash(v, i, max_depth, max_cand, set_of, abort)
@@ -1867,7 +1881,7 @@ thread_local! {
     static CHAIN_SCRATCH: std::cell::RefCell<ChainScratch> = std::cell::RefCell::new(ChainScratch::default());
 }
 
-/// 試作 `ENOMOTO_MIP_LSBOOST` の `h`: [`chain_move_hash`] と同じ探索 (同じ候補を同じ順に評価し、同じ手を返す。乱数の引き方も同じ) を、
+/// 連鎖の手の既定の形 (`ENOMOTO_MIP_CHAIN_FAST`、2026-12-02 に試作 `ENOMOTO_MIP_LSBOOST` の `h` から既定に): [`chain_move_hash`] と同じ探索 (同じ候補を同じ順に評価し、同じ手を返す。乱数の引き方も同じ) を、
 /// `HashMap` の代わりに印付きの密な配列と触った行の表で行う。評価の和は行の番号の順に足す (既定の `ENOMOTO_MIP_DETHASH` と同じ)。
 /// 悪くなった行の選び方は同点を行の番号で崩すので、行を見る順によらない
 pub(super) fn chain_move_fast<V: ChainView + ?Sized>(v: &mut V, i: usize, max_depth: usize, max_cand: usize, set_of: &[Vec<u32>], abort: &dyn Fn() -> bool) -> Option<(f64, Vec<(usize, f64)>, u64)> {
