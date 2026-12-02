@@ -1,4 +1,4 @@
-"""くくり出し (`ENOMOTO_MIP_FACTOR`) の前後比べ (段階 3): 数題を既定 (def) とくくり出し (fac、`=1`) で、1T・4T、種 1、60 秒で解く。
+"""くくり出し (`ENOMOTO_MIP_FACTOR`) の前後比べ (段階 3): 数題を既定 (def)・くくり出し (fac、`=1`、逓減で打ち切る)・打ち切らない (facu、`=1u`) で、1T・4T、種 1、60 秒で解く。
 `ENOMOTO_MIP_LOG=1` のログから、前処理の後の大きさ (根の LP の行・自由な列・非零)、根の LP の反復・秒、カットの回り (本数と目的値)、
 対称性の生成元・軌道、くくり出しの行を拾う。結果は cmp.jsonl に 1 回 1 行、ログは logs/<問題>_<設定>_<T>t.log.gz。既にある回は飛ばす。
 使い方 (リポジトリの根から): python analysis/factor_20261202/cmp.py"""
@@ -8,7 +8,7 @@ D = Path(__file__).resolve().parent
 WT = D.parents[1]
 PROBS = ["comp07-2idx", "neos-5052403-cygnet", "ns1644855", "bab6", "neos-5093327-huahum", "germanrr", "physiciansched3-3", "sp97ar",
          "blp-ar98", "neos-860300", "academictimetablesmall", "nursesched-sprint02", "satellites2-40", "mushroom-best"]
-CFGS = {"def": {}, "fac": {"ENOMOTO_MIP_FACTOR": "1"}}
+CFGS = {"def": {}, "fac": {"ENOMOTO_MIP_FACTOR": "1"}, "facu": {"ENOMOTO_MIP_FACTOR": "1u"}}
 TL = 60
 OUT = D / "cmp.jsonl"
 (D / "logs").mkdir(exist_ok=True)
