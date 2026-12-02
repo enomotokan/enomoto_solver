@@ -1,7 +1,8 @@
-"""res_proto.jsonl を腕ごとに def と比べる (proto_summ.txt)。
+"""res_proto.jsonl (引数で別の結果、例: res_symk.jsonl) を腕ごとに def と比べる (proto_summ.txt・proto_summ_symk.txt)。
 時間は最適で終えた組の秒、終えなければ 60 秒 + 相対ギャップ (目的と境界)。既知の最適 (solu.json) と違う最適は「誤答」とする。
 """
 import json
+import sys
 import math
 from pathlib import Path
 
@@ -9,7 +10,7 @@ HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
 SOLU = json.loads((REPO / "analysis/combo2_20261125/s2/solu.json").read_text())
 SOLU.update({k: v for k, v in json.loads((REPO / "analysis/bighighs_20261201/c/pw/solu.json").read_text()).items() if k not in SOLU})
-R = [json.loads(l) for l in (HERE / "res_proto.jsonl").read_text().splitlines() if l.strip()]
+R = [json.loads(l) for l in (HERE / (sys.argv[1] if len(sys.argv) > 1 else "res_proto.jsonl")).read_text().splitlines() if l.strip()]
 by = {(r["problem"], r["threads"], r["arm"]): r for r in R}
 
 
