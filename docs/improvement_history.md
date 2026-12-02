@@ -12173,4 +12173,4 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
   - 1T: 1.000 [0.997, 1.004]、解けた数 122 → 123。
   - 4T: 0.986 [0.966, 1.007]、解けた数 139 → 141。
   - 全種で 1.25 倍超の遅れはない。4T では neos-911970 0.63・10teams 0.73。
-- 確かめ (新しい既定): check_default は 6 問とも基準と一致。cargo test 433 通過。fuzz 7 本 (1・4 スレッド) の誤答は下の README に記す。
+- 確かめ (新しい既定): check_default は 6 問とも基準と一致。cargo test 433 通過。fuzz 7 本 (1・4 スレッド) 誤答 0 (analysis/heurcont_20261202/s2/fuzz_default.out)。
