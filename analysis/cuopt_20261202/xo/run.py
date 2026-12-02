@@ -1,5 +1,5 @@
 """交叉の組の試作 (`ENOMOTO_MIP_ALNS_XO`) と制約で選ぶ近傍 (`ENOMOTO_MIP_ALNS_CST`) の前後比べ: 1・4 スレッド・種 1・60 秒。
-使い方: python analysis/cuopt_20261202/xo/run.py [回]   (回 1: 9 問 × {def, cgp} → res.jsonl。回 2: 12 問 × {def, cgp, rg} → res2.jsonl。
+使い方: python analysis/cuopt_20261202/xo/run.py [回]   (回 1: 9 問 × {def, cgp} → res.jsonl。回 2: 12 問 × {def, cgp, rg} → res2.jsonl。回 3: 8 問 × {def, a, a7} → res3.jsonl。
 済んだ組は飛ばす。ログは logs/<問題>_<設定>_t<スレッド>[_r2].log.gz)
 暫定解の履歴は診断 `ENOMOTO_MIP_TRACE_INC` の `MIP-INC 秒 値` 行から (analysis/cpsat_20261202/worker.py の ours と同じ取り方)。"""
 import gzip, json, math, os, subprocess, sys, time
@@ -12,6 +12,10 @@ RUN = int(sys.argv[1]) if len(sys.argv) > 1 else 1
 if RUN == 2:
     PROBS = PROBS + ["supportcase6", "highschool1-aigio", "nursesched-medium-hint03"]
     CFG["rg"] = {"ENOMOTO_MIP_ALNS_CST": "rg"}
+if RUN == 3:
+    # 根のカットのラウンドの合間の ALNS-CP (`ENOMOTO_MIP_HYBRID` の a、GU3W の枠 e252da690)。a7 は 7 本の腕を全部載せる
+    PROBS = ["splice1k1", "rail01", "mzzv11", "neos-3555904-turama", "supportcase6", "highschool1-aigio", "nursesched-medium-hint03", "comp07-2idx"]
+    CFG = {"def": {}, "a": {"ENOMOTO_MIP_HYBRID": "a"}, "a7": {"ENOMOTO_MIP_HYBRID": "a", "ENOMOTO_MIP_ALNS_XO": "cgp", "ENOMOTO_MIP_ALNS_CST": "rg"}}
 TL, SEED = 60, 1
 OUT = D / ("res.jsonl" if RUN == 1 else f"res{RUN}.jsonl")
 SUF = "" if RUN == 1 else f"_r{RUN}"
@@ -35,9 +39,10 @@ for p in PROBS:
             if tr and isinstance(obj, (int, float)) and math.isfinite(obj) and abs(obj + tr[-1][1]) < abs(obj - tr[-1][1]):
                 tr = [[t, -z] for t, z in tr]
             alns = [l for l in pr.stderr.splitlines() if l.startswith("ALNS-CP summary")]
+            hyb = [l for l in pr.stderr.splitlines() if "HYBRID a:" in l]
             rec = {"problem": p, "cfg": c, "threads": th, "seed": SEED, "status": str(res.get("status") or "").lower(), "objective": obj,
                    "bound": res.get("bound"), "time": res.get("time"), "nodes": res.get("nodes"), "trace": tr, "alns": alns[-1] if alns else None,
-                   "wall": round(time.time() - t0, 1)}
+                   "hybrid_a": len(hyb), "hybrid_a_last": hyb[-1] if hyb else None, "wall": round(time.time() - t0, 1)}
             with open(OUT, "a") as f:
                 f.write(json.dumps(rec) + "\n")
             print(p, th, c, rec["status"], obj, round(rec["time"] or 0, 1), rec["alns"], flush=True)
