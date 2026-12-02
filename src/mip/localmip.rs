@@ -399,6 +399,23 @@ impl St<'_> {
 
     /// 連鎖の手 ([`chain_move`]) を、向きで数えるスコアで作る。
     fn chain_move(&mut self, i: usize, max_depth: usize, max_cand: usize, set_of: &[Vec<u32>], abort: &dyn Fn() -> bool) -> Option<(f64, Vec<(usize, f64)>)> {
+        // 確かめ用 (`ENOMOTO_MIP_CHAIN_CHECK`、既定では使わない): 今までの形と `h` の形を同じ乱数の状態から呼び、同じ手・同じ乱数の進みかを確かめる
+        if env_str!("ENOMOTO_MIP_CHAIN_CHECK").is_some() {
+            let (rng0, cw0) = (self.rng, self.col_work.get());
+            let a = chain_move_hash(self, i, max_depth, max_cand, set_of, abort);
+            let rng_a = self.rng;
+            self.rng = rng0;
+            self.col_work.set(cw0);
+            let b = chain_move_fast(self, i, max_depth, max_cand, set_of, abort);
+            if rng_a != self.rng || a != b {
+                let f = |x: &Option<(f64, Vec<(usize, f64)>, u64)>| x.as_ref().map(|(sc, mv, e)| (*sc, mv.len(), *e, mv.iter().take(4).copied().collect::<Vec<_>>()));
+                eprintln!("MIP:   [localmip] chain check: differ (rng same {}, aborted now {}) hash {:?} fast {:?}", rng_a == self.rng, abort(), f(&a), f(&b));
+                CHAIN_DIFF.with(|c| c.set(c.get() + 1));
+            } else {
+                CHAIN_SAME.with(|c| c.set(c.get() + 1));
+            }
+            return b.map(|(sc, mv, _)| (sc, mv));
+        }
         chain_move(self, i, max_depth, max_cand, set_of, abort).map(|(sc, mv, _)| (sc, mv))
     }
 
@@ -1368,6 +1385,9 @@ impl<'a> LocalMip<'a> {
                 s.reset();
             }
         }
+        if debug && env_str!("ENOMOTO_MIP_CHAIN_CHECK").is_some() {
+            eprintln!("MIP:   [localmip] chain check: same {} differ {}", CHAIN_SAME.with(|c| c.get()), CHAIN_DIFF.with(|c| c.get()));
+        }
         if debug {
             eprintln!("MIP:   [localmip] time by part (s): head {:.2} bms {:.2} k {:.2} swap+rest {:.2} apply/weights {:.2} (chain {t_chain:.2}, chain tries {chain_tries} ok {n_chain_ok})", tm[0], tm[1], tm[2], tm[3], tm[4]);
         }
@@ -1581,6 +1601,14 @@ pub(crate) fn count_chain_guard() -> impl Drop {
 /// (sorrell3: 前処理のクリーク行の拡張で非零が 700 万増え、0-1 列 1024 本がそれぞれ数千行に出る) では、入れ替えの候補の評価だけで
 /// 1 回の連鎖に数秒かかり、呼び出し側が 16 手ごとに時間を見るのでは時間の上限を 50 秒以上超えた (analysis/cand_default_20261031.md)
 pub(super) fn chain_move<V: ChainView + ?Sized>(v: &mut V, i: usize, max_depth: usize, max_cand: usize, set_of: &[Vec<u32>], abort: &dyn Fn() -> bool) -> Option<(f64, Vec<(usize, f64)>, u64)> {
+    if super::lsboost('h') {
+        return chain_move_fast(v, i, max_depth, max_cand, set_of, abort);
+    }
+    chain_move_hash(v, i, max_depth, max_cand, set_of, abort)
+}
+
+/// [`chain_move`] の今までの形 (行・列の記録を `HashMap` で持つ)
+pub(super) fn chain_move_hash<V: ChainView + ?Sized>(v: &mut V, i: usize, max_depth: usize, max_cand: usize, set_of: &[Vec<u32>], abort: &dyn Fn() -> bool) -> Option<(f64, Vec<(usize, f64)>, u64)> {
     use std::collections::HashMap;
     let m = v.prob().m;
     let mag = v.magnitude();
@@ -1760,6 +1788,330 @@ pub(super) fn chain_move<V: ChainView + ?Sized>(v: &mut V, i: usize, max_depth: 
     }
     moves.truncate(best.1);
     (best.0 > 1e-12).then_some((best.0, moves, effort))
+}
+
+/// [`chain_move_fast`] の作業場 (スレッドごとに持ち回り、問題の大きさまで伸ばす)。印 (`*_mark`) が今の呼び出しの番号 (`stamp`) と
+/// 等しい所だけが有効で、呼び出しのたびに配列を空にしない
+#[derive(Default)]
+struct ChainScratch {
+    stamp: u32,
+    /// 連鎖の今までの手による行の左辺の変化 (`dl`)、触った行の表
+    dl: Vec<f64>,
+    dl_mark: Vec<u32>,
+    dl_rows: Vec<usize>,
+    /// 連鎖の中の列の新しい値 (`newv`)
+    nv: Vec<f64>,
+    nv_mark: Vec<u32>,
+    /// 1 つの候補の評価 (`gain`) の行の変化。印は評価ごとの番号 (`loc_stamp`)
+    loc: Vec<f64>,
+    loc_mark: Vec<u32>,
+    loc_rows: Vec<usize>,
+    loc_stamp: u32,
+    /// 行ごとの「今の連鎖での寄与」contrib(r, dl[r]) の覚え。印は連鎖が伸びるたびに変わる番号 (`cb_stamp`)
+    cb: Vec<f64>,
+    cb_mark: Vec<u32>,
+    cb_stamp: u32,
+    /// 直前の評価の 1 つ目の列 (列, 値) とその列の (行, 左辺の変化) を for_col の順に覚えたもの (`cb_stamp` の間だけ有効)
+    pre: Option<(usize, f64, u32)>,
+    pre_rows: Vec<(usize, f64)>,
+    /// 候補の手を平らに並べたもの (候補 c は `cand[cand_at[c]..cand_at[c + 1]]`)
+    cand: Vec<(usize, f64)>,
+    cand_at: Vec<usize>,
+}
+
+impl ChainScratch {
+    fn prepare(&mut self, rows: usize, cols: usize) {
+        if self.dl.len() < rows {
+            self.dl.resize(rows, 0.0);
+            self.dl_mark.resize(rows, 0);
+            self.loc.resize(rows, 0.0);
+            self.loc_mark.resize(rows, 0);
+            self.cb.resize(rows, 0.0);
+            self.cb_mark.resize(rows, 0);
+        }
+        if self.nv.len() < cols {
+            self.nv.resize(cols, 0.0);
+            self.nv_mark.resize(cols, 0);
+        }
+        self.stamp = self.stamp.wrapping_add(1);
+        if self.stamp == 0 {
+            self.dl_mark.iter_mut().for_each(|t| *t = 0);
+            self.nv_mark.iter_mut().for_each(|t| *t = 0);
+            self.stamp = 1;
+        }
+        self.dl_rows.clear();
+        self.bump_cb();
+    }
+    /// 連鎖が伸びた (dl・nv が変わった): 寄与の覚えと 1 つ目の列の覚えを捨てる
+    fn bump_cb(&mut self) {
+        self.cb_stamp = self.cb_stamp.wrapping_add(1);
+        if self.cb_stamp == 0 {
+            self.cb_mark.iter_mut().for_each(|t| *t = 0);
+            self.cb_stamp = 1;
+        }
+        self.pre = None;
+    }
+    #[inline]
+    fn dl_get(&self, r: usize) -> f64 {
+        if self.dl_mark[r] == self.stamp { self.dl[r] } else { 0.0 }
+    }
+    #[inline]
+    fn in_chain(&self, k: usize) -> bool {
+        self.nv_mark[k] == self.stamp
+    }
+}
+
+thread_local! {
+    static CHAIN_DIFF: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    static CHAIN_SAME: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    static CHAIN_SCRATCH: std::cell::RefCell<ChainScratch> = std::cell::RefCell::new(ChainScratch::default());
+}
+
+/// 試作 `ENOMOTO_MIP_LSBOOST` の `h`: [`chain_move_hash`] と同じ探索 (同じ候補を同じ順に評価し、同じ手を返す。乱数の引き方も同じ) を、
+/// `HashMap` の代わりに印付きの密な配列と触った行の表で行う。評価の和は行の番号の順に足す (既定の `ENOMOTO_MIP_DETHASH` と同じ)。
+/// 悪くなった行の選び方は同点を行の番号で崩すので、行を見る順によらない
+pub(super) fn chain_move_fast<V: ChainView + ?Sized>(v: &mut V, i: usize, max_depth: usize, max_cand: usize, set_of: &[Vec<u32>], abort: &dyn Fn() -> bool) -> Option<(f64, Vec<(usize, f64)>, u64)> {
+    let m = v.prob().m;
+    let n = v.prob().n;
+    let mag = v.magnitude();
+    let mut effort = 0u64;
+    let mut evals = 0u32;
+    let use_abort = env_str!("ENOMOTO_MIP_NO_CHAIN_ABORT").is_none();
+    let vc = crate::ticks::vclock() || COUNT_CHAIN.with(|c| c.get());
+    let effort_seen = std::cell::Cell::new(0u64);
+    let chain_k = tunable!("ENOMOTO_T_MIP_CHAIN_EFFORT_TICKS", 4u64, u64);
+    let aborted = |evals: &mut u32, effort: u64| {
+        *evals += 1;
+        if use_abort && *evals % 32 == 0 {
+            if vc {
+                crate::ticks::add(crate::ticks::HEUR, chain_k * effort.saturating_sub(effort_seen.replace(effort)));
+            }
+            return abort();
+        }
+        false
+    };
+    let contrib = |v: &V, r: usize, d: f64| -> f64 {
+        if let Some(c) = v.contrib(r, d) {
+            return c;
+        }
+        let before = v.viol_at(r, v.act(r));
+        let after = v.viol_at(r, v.act(r) + d);
+        if mag {
+            v.weight(r) * (before - after)
+        } else if after < before - 1e-12 {
+            v.weight(r)
+        } else if after > before + 1e-12 {
+            -v.weight(r)
+        } else {
+            0.0
+        }
+    };
+    // 手 ks (作業場の候補の範囲 a..b、または 1 列) を今の連鎖に足したときのスコアの変化
+    let gain = |v: &V, sc: &mut ChainScratch, ks: &[(usize, f64)], effort: &mut u64| -> f64 {
+        sc.loc_stamp = sc.loc_stamp.wrapping_add(1);
+        if sc.loc_stamp == 0 {
+            sc.loc_mark.iter_mut().for_each(|t| *t = 0);
+            sc.loc_stamp = 1;
+        }
+        let ls = sc.loc_stamp;
+        sc.loc_rows.clear();
+        for (t, &(k, val)) in ks.iter().enumerate() {
+            let cur = if sc.in_chain(k) { sc.nv[k] } else { v.x(k) };
+            let d = val - cur;
+            // 1 つ目の列が直前の評価と同じなら、その列の (行, 変化) の覚えを同じ順に足す (入れ替えの候補は 1 つ目の列が続けて同じ)
+            if t == 0 && sc.pre == Some((k, val, sc.cb_stamp)) {
+                for q in 0..sc.pre_rows.len() {
+                    let (r, bd) = sc.pre_rows[q];
+                    if sc.loc_mark[r] != ls {
+                        sc.loc_mark[r] = ls;
+                        sc.loc[r] = 0.0;
+                        sc.loc_rows.push(r);
+                    }
+                    sc.loc[r] += bd;
+                }
+                continue;
+            }
+            let first = t == 0;
+            if first {
+                sc.pre_rows.clear();
+            }
+            let (loc, mark, rows, pre) = (&mut sc.loc, &mut sc.loc_mark, &mut sc.loc_rows, &mut sc.pre_rows);
+            v.for_col(k, &mut |r, b| {
+                if mark[r] != ls {
+                    mark[r] = ls;
+                    loc[r] = 0.0;
+                    rows.push(r);
+                }
+                let bd = b * d;
+                loc[r] += bd;
+                if first {
+                    pre.push((r, bd));
+                }
+            });
+            if first {
+                sc.pre = Some((k, val, sc.cb_stamp));
+            }
+        }
+        *effort += sc.loc_rows.len() as u64;
+        sc.loc_rows.sort_unstable();
+        let mut g = 0.0;
+        let cs = sc.cb_stamp;
+        for q in 0..sc.loc_rows.len() {
+            let r = sc.loc_rows[q];
+            let d0 = sc.dl_get(r);
+            // contrib(r, d0) は連鎖が伸びるまで変わらないので覚える
+            let base = if sc.cb_mark[r] == cs {
+                sc.cb[r]
+            } else {
+                let c0 = contrib(v, r, d0);
+                sc.cb[r] = c0;
+                sc.cb_mark[r] = cs;
+                c0
+            };
+            g += contrib(v, r, d0 + sc.loc[r]) - base;
+        }
+        g
+    };
+    let push = |v: &V, sc: &mut ChainScratch, moves: &mut Vec<(usize, f64)>, k: usize, val: f64| {
+        let cur = if sc.in_chain(k) { sc.nv[k] } else { v.x(k) };
+        let d = val - cur;
+        let st = sc.stamp;
+        let (dl, mark, rows) = (&mut sc.dl, &mut sc.dl_mark, &mut sc.dl_rows);
+        v.for_col(k, &mut |r, b| {
+            if mark[r] != st {
+                mark[r] = st;
+                dl[r] = 0.0;
+                rows.push(r);
+            }
+            dl[r] += b * d;
+        });
+        sc.nv[k] = val;
+        sc.nv_mark[k] = st;
+        sc.bump_cb();
+        moves.push((k, val));
+    };
+    if use_abort && abort() {
+        return None;
+    }
+    CHAIN_SCRATCH.with(|cell| {
+        let mut guard = cell.borrow_mut();
+        let sc = &mut *guard;
+        sc.prepare(m + 1, n);
+        let mut moves: Vec<(usize, f64)> = Vec::new();
+        let mut first: Option<(f64, usize, f64)> = None;
+        let len = v.row(i).len();
+        for t in 0..len.min(max_cand) {
+            let q = if len <= max_cand { t } else { v.below(len) };
+            let (j, a) = v.row(i)[q];
+            if let Some(val) = v.tight_value(i, j, a) {
+                let g = gain(v, sc, &[(j, val)], &mut effort);
+                if first.is_none_or(|f| g > f.0) {
+                    first = Some((g, j, val));
+                }
+                if aborted(&mut evals, effort) {
+                    return None;
+                }
+            }
+        }
+        let (mut score, j0, v0) = first?;
+        push(v, sc, &mut moves, j0, v0);
+        let mut best = (score, moves.len());
+        let mut tried_rows: Vec<usize> = Vec::new();
+        for _ in 0..max_depth {
+            if use_abort && abort() {
+                return None;
+            }
+            let p = v.prob();
+            let mut pick: Option<(bool, f64, usize, f64)> = None;
+            for q in 0..sc.dl_rows.len() {
+                let r = sc.dl_rows[q];
+                let d = sc.dl[r];
+                if r >= m || tried_rows.contains(&r) {
+                    continue;
+                }
+                if v.viol_at(r, v.act(r) + d) > v.viol_at(r, v.act(r)) + 1e-12 {
+                    let eq = p.row_lo[r] == p.row_up[r];
+                    let key = (eq, v.weight(r));
+                    if pick.is_none_or(|pk| key > (pk.0, pk.1) || (key == (pk.0, pk.1) && r < pk.2)) {
+                        pick = Some((eq, v.weight(r), r, d));
+                    }
+                }
+            }
+            let Some((_, _, r, d)) = pick else { break };
+            tried_rows.push(r);
+            let na = v.act(r) + d;
+            let (need_lo, need_up) = (p.row_lo[r] - na, p.row_up[r] - na);
+            sc.cand.clear();
+            sc.cand_at.clear();
+            sc.cand_at.push(0);
+            let rlen = p.rows[r].len();
+            for t in 0..rlen.min(max_cand) {
+                let q = if rlen <= max_cand { t } else { v.below(rlen) };
+                let p = v.prob();
+                let (k, c) = p.rows[r][q];
+                if sc.in_chain(k) || v.lo(k) == v.up(k) {
+                    continue;
+                }
+                let xk = v.x(k);
+                let target = if need_lo > 0.0 { need_lo } else { need_up };
+                let mut e = target / c;
+                if p.is_int[k] {
+                    e = if e > 0.0 { (e - 1e-9).ceil() } else { (e + 1e-9).floor() };
+                }
+                let vk = (xk + e).clamp(v.lo(k), v.up(k));
+                if (vk - xk).abs() > 1e-12 {
+                    sc.cand.push((k, vk));
+                    sc.cand_at.push(sc.cand.len());
+                }
+                if xk == 1.0 {
+                    for &sr in &set_of[k] {
+                        for &(k2, _) in &p.rows[sr as usize] {
+                            if k2 == k || v.x(k2) != 0.0 || v.up(k2) < 1.0 || sc.in_chain(k2) {
+                                continue;
+                            }
+                            let c2 = p.rows[r].binary_search_by_key(&k2, |t| t.0).map(|ix| p.rows[r][ix].1).unwrap_or(0.0);
+                            let ch = c2 - c;
+                            if ch >= need_lo - 1e-9 && ch <= need_up + 1e-9 {
+                                sc.cand.push((k, 0.0));
+                                sc.cand.push((k2, 1.0));
+                                sc.cand_at.push(sc.cand.len());
+                            }
+                        }
+                    }
+                }
+            }
+            let nc = sc.cand_at.len() - 1;
+            if nc == 0 {
+                break;
+            }
+            let mut bc: Option<(f64, usize)> = None;
+            let mut ks: [(usize, f64); 2] = [(0, 0.0); 2];
+            for ci in 0..nc {
+                let (a, b) = (sc.cand_at[ci], sc.cand_at[ci + 1]);
+                let w = b - a;
+                ks[..w].copy_from_slice(&sc.cand[a..b]);
+                let g = gain(v, sc, &ks[..w], &mut effort);
+                if bc.is_none_or(|bb| g > bb.0) {
+                    bc = Some((g, ci));
+                }
+                if aborted(&mut evals, effort) {
+                    return None;
+                }
+            }
+            let (g, ci) = bc.unwrap();
+            let (a, b) = (sc.cand_at[ci], sc.cand_at[ci + 1]);
+            for t in a..b {
+                let (k, val) = sc.cand[t];
+                push(v, sc, &mut moves, k, val);
+            }
+            score += g;
+            if score > best.0 {
+                best = (score, moves.len());
+            }
+        }
+        moves.truncate(best.1);
+        (best.0 > 1e-12).then_some((best.0, moves, effort))
+    })
 }
 
 /// 0-1 列ごとの集合分割 (パッキング) の行: 係数が全部 1、上限 1、0-1 列と 0 固定の列だけの行。
