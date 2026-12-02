@@ -471,11 +471,94 @@ pub(crate) fn record_incumbent(z: f64) {
         if solver::better_obj(z, s.best_z, z) {
             s.best_z = z;
             s.last_sol = Some(t);
-            // 診断 `ENOMOTO_MIP_TRACE_INC`: 全体の暫定解が良くなるたびに (秒, 最小化形の目的値) を 1 行出す
-            // (primal integral の計算用、analysis/cpsat_20261202)。求解の道筋は変えない
-            if env_str!("ENOMOTO_MIP_TRACE_INC").is_some() {
-                eprintln!("MIP-INC {t:.4} {z:.15e}");
+        }
+        if trace_inc_on() {
+            trace_inc(t, z);
+        }
+    }
+}
+
+/// 診断 `ENOMOTO_MIP_TRACE_INC`: 全体の暫定解が良くなるたびに `MIP-INC 秒 値` (最小化形・定数項込みの目的値) を標準エラーに 1 行出す
+/// (primal integral の計算用、analysis/cpsat_20261202)。[`RUN_STATS`] とは別の状態 ([`INC_TRACE`]) で数え、求解の道筋は変えない。
+/// - 成分分解 ([`compsplit::try_solve`]) の成分の求解の中で受け取る値は成分の目的値なので、成分ごとの最良を持ち、全成分 (写しは代表の値)
+///   に解がそろったときの和 (+ 定数) を全体の値として出す。
+/// - 求解の終わりに、返す解の目的値が出した最良より良ければもう 1 行出す ([`trace_inc_final`]。上の和で拾えない経路や、
+///   [`record_incumbent`] を通らない改善を落とさない)。
+pub(crate) fn trace_inc_on() -> bool {
+    env_str!("ENOMOTO_MIP_TRACE_INC").is_some()
+}
+
+/// [`trace_inc_on`] の状態 (外側の求解ごとに [`solve_mip`] が戻す)
+pub(crate) struct IncTrace {
+    /// 出した最良の値
+    best: f64,
+    /// 成分分解の中なら、その成分の表
+    comp: Option<CompTrace>,
+}
+
+/// 成分分解の中の [`IncTrace`] の表
+pub(crate) struct CompTrace {
+    /// 定数 (元の定数 + 固定された列の費用)
+    constant: f64,
+    /// 成分ごとに値を取る成分 (自分、写しなら代表)
+    rep: Vec<usize>,
+    /// 成分ごとの最良の値 (成分の目的値)
+    best: Vec<f64>,
+    /// 今解いている成分 (成分を並べて同時に解くときなどは `usize::MAX` で、値を受け取らない)
+    cur: usize,
+}
+
+pub(crate) static INC_TRACE: std::sync::Mutex<IncTrace> = std::sync::Mutex::new(IncTrace { best: f64::INFINITY, comp: None });
+
+fn trace_inc(t: f64, z: f64) {
+    let Ok(mut s) = INC_TRACE.lock() else { return };
+    let g = match s.comp.as_mut() {
+        Some(c) => {
+            if c.cur >= c.best.len() {
+                return;
             }
+            let cur = c.cur;
+            c.best[cur] = c.best[cur].min(z);
+            let mut g = c.constant;
+            for d in 0..c.rep.len() {
+                // 写しは代表と同じ費用なので代表の値 (自分で解き直した写しは自分の値)
+                let v = if c.best[d].is_finite() { c.best[d] } else { c.best[c.rep[d]] };
+                g += v;
+            }
+            g
+        }
+        None => z,
+    };
+    if g.is_finite() && g < s.best {
+        s.best = g;
+        eprintln!("MIP-INC {t:.4} {g:.15e}");
+    }
+}
+
+/// 成分分解の始まり・終わり・今の成分を [`INC_TRACE`] に知らせる (`ENOMOTO_MIP_TRACE_INC` のときだけ。`None` で終わり)
+pub(crate) fn trace_inc_comp(constant: f64, rep: Option<Vec<usize>>) {
+    if let Ok(mut s) = INC_TRACE.lock() {
+        s.comp = rep.map(|rep| CompTrace { constant, best: vec![f64::INFINITY; rep.len()], rep, cur: usize::MAX });
+    }
+}
+
+/// 今解いている成分 ([`trace_inc_comp`] の中。`usize::MAX` で受け取らない)
+pub(crate) fn trace_inc_cur(c: usize) {
+    if let Ok(mut s) = INC_TRACE.lock() {
+        if let Some(ct) = s.comp.as_mut() {
+            ct.cur = c;
+        }
+    }
+}
+
+/// 外側の求解の終わり: 返す解の目的値 (最小化形) が出した最良より良ければ、終わりの時刻で 1 行出す
+fn trace_inc_final(z: Option<f64>) {
+    let t = RUN_STATS.lock().ok().and_then(|s| s.t0).map_or(0.0, |t0| t0.elapsed().as_secs_f64());
+    if let (Ok(mut s), Some(z)) = (INC_TRACE.lock(), z) {
+        s.comp = None;
+        if z.is_finite() && z < s.best - 1e-9 * z.abs().max(1.0) {
+            s.best = z;
+            eprintln!("MIP-INC {t:.4} {z:.15e}");
         }
     }
 }
@@ -568,6 +651,9 @@ pub fn solve_mip(
     let p = MipProblem::from_model(variables, objective, constraints);
     if let Ok(mut st) = RUN_STATS.lock() {
         *st = RunStats { t0: Some(std::time::Instant::now()), first_sol: None, root_bound: None, root_lp: None, root_heur_t: None, last_sol: None, best_z: f64::INFINITY };
+    }
+    if let Ok(mut s) = INC_TRACE.lock() {
+        *s = IncTrace { best: f64::INFINITY, comp: None };
     }
     // 試作 `ENOMOTO_MIP_LPSCALE=h`: 重い LP を見て立てた印は外側の求解ごとに下ろす
     crate::simplex::mip_lp::lpscale_disarm();
@@ -730,6 +816,9 @@ pub fn solve_mip(
     }
     // 利用者の打ち切り値より良くない解は返さない ([`patch_user_cutoff`])
     let r = if params.submip { r } else { patch_user_cutoff(r, params.cutoff, params.verbose) };
+    if !params.submip && trace_inc_on() {
+        trace_inc_final(r.objective);
+    }
     if solver::end_diag() || params.verbose {
         eprintln!("MIP: solve returned {:?} after {:.2}s (time limit {:.2}s)", r.status, t_solve.elapsed().as_secs_f64(), params.time_limit);
     }
