@@ -22,7 +22,7 @@ SEEDS = [1]
 TL = 60
 # 腕 (足す環境変数): 既定 (FJ2 の目的の符号を直した版)、直す前の符号 (`oldsign`)、LSBOOST の文字 1 つずつ、`all` (= `1` = rbdqfjg)
 ARMS = {"def": {}, "oldsign": {"ENOMOTO_MIP_FJ_OBJSIGN": "0"},
-        **{c: {"ENOMOTO_MIP_LSBOOST": c} for c in "rbdqfjgevkn"}, "kn": {"ENOMOTO_MIP_LSBOOST": "kn"}, "all": {"ENOMOTO_MIP_LSBOOST": "1"}}
+        **{c: {"ENOMOTO_MIP_LSBOOST": c} for c in "rbdqfjgevknh"}, "kn": {"ENOMOTO_MIP_LSBOOST": "kn"}, "kh": {"ENOMOTO_MIP_LSBOOST": "kh"}, "all": {"ENOMOTO_MIP_LSBOOST": "1"}}
 
 
 def main():
