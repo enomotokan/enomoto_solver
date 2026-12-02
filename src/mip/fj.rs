@@ -15,8 +15,6 @@ use std::time::Instant;
 thread_local! {
     /// 止める合図が立った FJ2 では LP 修復をしない ([`super::heuristics::fj_lmip_mix`] が立てる)
     pub(super) static SKIP_REPAIR_ON_STOP: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-    /// FJ・Local-MIP の混ぜる形の中で呼ばれている (試作 `LSBOOST` の `j` の再出発を呼び出しの中でしない)
-    pub(super) static IN_MIX: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -484,13 +482,12 @@ pub(super) fn fj2_search_from(p: &super::problem::MipProblem, lo: &[f64], up: &[
     let chain_depth = tunable!("ENOMOTO_T_MIP_LOCALMIP_CHAIN_DEPTH", 32usize, usize);
     let set_of = if chain { super::localmip::set_rows(p, &s.lb, &s.ub) } else { Vec::new() };
     let (mut chain_tries, mut chain_ok, mut chain_cols) = (0u64, 0u64, 0u64);
-    // 試作 `ENOMOTO_MIP_LSBOOST` の `j` (CP-SAT の fj_restart): 最後の改善からの手間の上限で止めず、全体の手間の上限までは再出発する。
-    // 出発点は最良の解 (なければ最初の点) の整数列を 1 割 (Local-MIP のやり直しと同じ) 乱数で崩した点、重みは 1 に戻す
-    // FJ・Local-MIP の混ぜる形 ([`super::heuristics::fj_lmip_mix`]) の中 (`IN_MIX`) では、1 回の呼び出しの中で再出発しない。混ぜる形は
-    // 1 回ごとに FJ と Local-MIP の時間を分けるので、呼び出しの中で全体の手間の上限まで回ると Local-MIP の番が遅れる (cuanza の 4T で
-    // Local-MIP の解が 16.9 → 40.8 秒)。混ぜる形では、同じ再出発を次の FJ の番で行う (最良の解を崩した点から始める)
-    let fj_restart = super::lsboost('j') && !IN_MIX.with(|c| c.get());
-    let x0 = if fj_restart { s.x.clone() } else { Vec::new() };
+    // 試作 `ENOMOTO_MIP_LSBOOST` の `v` (解がないときの再出発): 解がまだなく、最後の改善からの手間の上限に着いたら、全体の手間の上限までは
+    // 違反の行の数が最も少なかった点 (この呼び出しの中の最良。写す間隔の分だけずれることがある) へ戻り、そこで違反している行ごとに 1 列 (有界の整数列から乱数で) を境界の中の乱数の値に
+    // 置き直し、重みは残したまま続ける (重みを 1 に戻すと highschool1-aigio の 4T で違反の最少が 69 行、残すと 43 行)。崩す量は違反の残った行の数で決まる (新しい定数を置かない)。解が見つかれば今までどおり止める
+    let lv_restart = super::lsboost('v');
+    let mut lv: Option<(Vec<f64>, Vec<u32>)> = None;
+    let mut lv_eff = 0u64;
     let mut fj_restarts = 0u64;
     loop {
         steps += 1;
@@ -502,6 +499,11 @@ pub(super) fn fj2_search_from(p: &super::problem::MipProblem, lo: &[f64], up: &[
             }
             if dump.is_some() && best_viol <= 200 {
                 best_pt = Some(s.x.clone());
+            }
+            // 点を写すのは、前に写してから列の数以上の手間が経ったときだけ (写す手間を手間の和の定数倍に抑える。最初の急な減りの間は写さない)
+            if lv_restart && best_viol > 0 && (lv.is_none() || s.effort - lv_eff >= n as u64) {
+                lv = Some((s.x.clone(), s.violated.clone()));
+                lv_eff = s.effort;
             }
         }
         let mut check = s.effort - effort_last_check > 500_000;
@@ -525,26 +527,27 @@ pub(super) fn fj2_search_from(p: &super::problem::MipProblem, lo: &[f64], up: &[
             crate::ticks::add(crate::ticks::HEUR, s.effort - effort_last_check);
             effort_last_check = s.effort;
             if s.effort - effort_last_improve > max_since || s.effort > max_total {
-                if fj_restart && s.effort <= max_total {
-                    fj_restarts += 1;
-                    let mut x = best_x.clone().unwrap_or_else(|| x0.clone());
-                    for j in 0..n {
-                        if s.is_int[j] && s.lb[j].is_finite() && s.ub[j].is_finite() && s.uniform() < 0.1 {
+                if lv_restart && best_x.is_none() && s.effort <= max_total {
+                    if let Some((x, viol)) = lv.as_ref() {
+                        fj_restarts += 1;
+                        let mut x = x.clone();
+                        for &ci in viol {
+                            let cs: Vec<usize> = s.cons[ci as usize].coeffs.iter().map(|&(j, _)| j as usize).filter(|&j| s.is_int[j] && s.lb[j].is_finite() && s.ub[j].is_finite() && s.lb[j] < s.ub[j]).collect();
+                            if cs.is_empty() {
+                                continue;
+                            }
+                            let j = cs[(s.next_u64() % cs.len() as u64) as usize];
                             x[j] = (s.lb[j] + ((s.ub[j] - s.lb[j] + 1.0) * s.uniform()).floor()).min(s.ub[j]);
                         }
+                        s.x = x;
+                        s.reset_incumbent();
+                        for v in 0..n {
+                            s.reset_moves(v);
+                        }
+                        s.effort += nnz;
+                        effort_last_improve = s.effort;
+                        continue;
                     }
-                    s.x = x;
-                    s.cons.iter_mut().for_each(|c| c.weight = 1.0);
-                    s.obj_weight = 0.0;
-                    s.weight_inc = 1.0;
-                    s.reset_incumbent();
-                    for v in 0..n {
-                        s.reset_moves(v);
-                    }
-                    s.effort += nnz;
-                    effort_last_improve = s.effort;
-                    best_viol = usize::MAX;
-                    continue;
                 }
                 why = "effort";
                 break;
