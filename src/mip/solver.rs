@@ -1229,6 +1229,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     /// 試作 `ENOMOTO_MIP_HYBRID` の `s` の時分けの勘定 (主だけ、[`Solver::hybrid_shave_tick`])。`Some` で作ろうとした後 (作れなかった問題でも
     /// もう試さない)
     hy_shave: Option<HyShave>,
+    /// 試作 `ENOMOTO_MIP_HYBRID` の `a` (根の ALNS-CP の役) の貯え
+    hy_alns: Option<super::hybrid::Bank>,
     /// RENS の固定率の記録 (成功したときの固定率の合計と回数、サブ MIP が実行不能だったときの合計と回数)。
     pub(super) rens_succ: (f64, u32),
     pub(super) rens_infeas: (f64, u32),
@@ -7192,6 +7194,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         shave: None,
         shave_dec: ShaveDecide::default(),
         hy_shave: None,
+        hy_alns: None,
         rens_succ: (0.0, 0),
         rens_infeas: (0.0, 0),
         node_iters: 0,
@@ -31143,6 +31146,43 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// - 貯え = s × 木のスレッドの数 × 役を始めてからの秒 − 回した秒 (全 CPU の手間の s の割合。スレッド数によらない)。貯えが根の LP の秒
     ///   (写しの求解が最低 1 回は解く LP) と Local-MIP の 1 切れの大きい方以上たまったら、貯えの分 (残り時間の半分まで) で 1 回試す。
     /// 示した下界と見つけた解は、OBJSHAVE と同じく [`Self::objshave_poll`] で受け取る
+    /// 試作 `ENOMOTO_MIP_HYBRID` の `r`・`a` ([`super::hybrid`]): 根のカットのラウンドの合間に、局所探索の役 (`r`、FJ のスレッドが
+    /// 回っている間は回さない) と ALNS-CP の役 (`a`、[`Self::alns_cp_timed`]) をそれぞれの貯えで回す
+    pub(super) fn hybrid_root_tick(&mut self) {
+        if super::hybrid::has('r') && self.fj_thread.is_none() {
+            self.t1primal_start();
+            self.t1primal_tick(true);
+        }
+        if super::hybrid::has('a') && !self.time_up() {
+            let now = self.start.elapsed().as_secs_f64();
+            let z = self.incumbent.as_ref().map(|(z, _)| *z);
+            if self.hy_alns.is_none() {
+                self.hy_alns = Some(super::hybrid::Bank::new(now, z));
+            }
+            let p0 = super::hybrid::p0(self.p);
+            let gap = z.map_or(1.0, |z| self.gap_frac_at(z));
+            // 最短の秒は局所探索の役と同じ 1 切れ (根の LP の秒にすると、根のカットの間に貯えが届かない。comp07-2idx は根の LP 2 秒・カット 14 秒)
+            let need = tunable!("ENOMOTO_T_MIP_FJ_MIX_SLICE", 0.2, f64).max(0.01);
+            let secs_left = self.secs_left();
+            let b = self.hy_alns.as_mut().unwrap();
+            let (s, h, f, g) = b.share(now, z, p0, gap);
+            let Some(secs) = b.due(now, s, secs_left, need) else { return };
+            let x = self.lp.col_values();
+            let r = self.alns_cp_timed(&x, secs);
+            let b = self.hy_alns.as_mut().unwrap();
+            match r {
+                Some((used, imp)) => b.record(used, imp),
+                None => b.charge(need),
+            }
+            if self.params.verbose {
+                eprintln!(
+                    "MIP: HYBRID a: share {s:.3} (h {h:.3} f {f:.3} g {g:.3} p0 {p0:.3}), cap {secs:.2}s, result {r:?}, slices {} hits {} spent {:.2}s ({now:.2}s)",
+                    b.slices, b.hits, b.spent
+                );
+            }
+        }
+    }
+
     fn hybrid_shave_tick(&mut self) {
         use std::sync::atomic::Ordering;
         let now = self.start.elapsed().as_secs_f64();
