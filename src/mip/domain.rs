@@ -1249,6 +1249,11 @@ impl Domain {
         }
     }
 
+    /// 試作 `ENOMOTO_MIP_LCG1` の `l` ([`super::logic`]): 以後の変更を「行 `i` で締めた」として記録する (行の伝播と同じ理由。衝突解析は行から説明する)
+    pub fn set_row_reason(&mut self, i: usize) {
+        self.cur_reason = i as i32;
+    }
+
     /// 試作 `ENOMOTO_MIP_LCG1` の `o`: 以後の変更を「目的の伝播で締めた」として記録する ([`OBJ_REASON`])
     pub fn set_obj_tag(&mut self) {
         self.cur_reason = OBJ_REASON;
