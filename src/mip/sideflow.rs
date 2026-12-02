@@ -192,7 +192,8 @@ impl SideFlow {
                 return;
             }
             // 窓の間に、前処理の中で解が出た・良くなった (VB01 など、[`super::VBCLQ_E_SOL`]・[`super::FEAS_FJ_SOL`]) も当たり
-            let pre_z = [super::VBCLQ_E_SOL.with(|v| v.borrow().as_ref().filter(|x| x.len() == p.n).map(|x| p.objective(x))), super::FEAS_FJ_SOL.with(|v| v.borrow().as_ref().filter(|x| x.len() == p.n).map(|x| p.objective(x)))]
+            // (VB01 の値は VB01 が前処理の途中の問題で測ったもの [`super::VBCLQ_E_Z`]。点を元の問題の目的で測り直すと合わない)
+            let pre_z = [super::VBCLQ_E_SOL.with(|v| v.borrow().as_ref().is_some_and(|x| x.len() == p.n)).then(|| super::VBCLQ_E_Z.with(|c| c.get())), super::FEAS_FJ_SOL.with(|v| v.borrow().as_ref().filter(|x| x.len() == p.n).map(|x| p.objective(x)))]
                 .into_iter()
                 .flatten()
                 .fold(f64::INFINITY, f64::min);
