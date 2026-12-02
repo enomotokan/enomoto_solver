@@ -289,6 +289,10 @@ pub(crate) fn find_blocks(n: usize, rows: &[Vec<(usize, f64)>], free: &[bool], s
         for &i in &cl[p] {
             in_p[i] = false;
         }
+        // 診断 `ENOMOTO_MIP_FACTOR_TRACE`: 軸ごとの (順, 列の行の数, 手間の累計, 減った非零の累計)
+        if env_str!("ENOMOTO_MIP_FACTOR_TRACE").is_some() {
+            eprintln!("FACTOR_TRACE {} {} {} {}", p, cl[p].len(), work.iter().sum::<u64>(), saved_tot);
+        }
     }
     blocks
 }
