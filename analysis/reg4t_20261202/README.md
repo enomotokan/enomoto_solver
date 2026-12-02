@@ -34,6 +34,19 @@
   analysis/cut1t_20261129/cfg.py の OFF (11-27 以降) に、その後の既定化 (PAR4ROLE・DEGEN_BRANCH・止まらない・OOM の直し・MCF_REPAIR・
   COMPSPLIT・FORCEQ_INT・ROOTLP_SCALE_RACE・OVERRUN_DL・DLSTRICT・NRA の u と K2Y) を足した 23 種 (環境変数の名は全部 src にあることを確かめた)。
 
-## 4. 結果
+## 4. 作りの差 (親の依頼、手順 1 より先に)
+
+手順 1 は 20:05 UTC に始めたが、作りの差を先に測るため comp07-2idx の v021 種 1 の途中 (約 3 分) で止めた (行なし)。
+
+- 作り: 同じ worktree で `MATURIN_ARGS="--features pyo3/abi3-py39" OUT=dist_reg4t bash scripts/build_dist_wheel.sh`
+  (案 C: LTO fat + codegen-units 1 + PGO + dual。release.yml の Linux から manylinux の名札付けを外した形)。全体 2150 秒、
+  4 つの作りとも PGO の hash mismatch 0 (`build_dist.out`)。wheel の sha256 23b2f659…43114。
+  venv `<WT>/.distenv` に入れた (この機械では `_core_v3.abi3.so` を読む。highspy 1.15.1・numpy 2.5.5 は .v021env と同じ版)。
+- check_default (配る作り): 6 問とも基準と一致 (mik 3969・markshare 216850)。作りは道筋を変えない (buildopt と同じ)。
+- 比べ (`plan_build.json` → `res_build.jsonl`、132 回): def (pip install -e の作り) と dist (配る作り) を、
+  P の 20 問 (buildopt の P で 4T 5〜50 秒の問題) × 種 1〜3・4T・上限 120 秒と、comp07-2idx・CMS750_4 × 種 1〜3・4T・600 秒で。
+  組の中の順は問題・種で入れ替える。
+
+## 5. 結果
 
 (計測中)
