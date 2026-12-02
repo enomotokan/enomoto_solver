@@ -78,11 +78,11 @@ impl SideLcg {
     }
 
     /// `secs` 秒 (か `stop` の合図) まで続きから回す。戻り値は (使った秒, 当たり = 解が良くなったか閉じたか)
-    fn run(&mut self, p: &MipProblem, secs: f64, stop: Option<&AtomicBool>) -> (f64, bool) {
+    fn run(&mut self, p: &MipProblem, secs: f64, stop: Option<&AtomicBool>, max_restarts: u64) -> (f64, bool) {
         let t0 = Instant::now();
         let deadline = Some(t0 + std::time::Duration::from_secs_f64(secs.clamp(0.0, 1e9)));
         let mut h = SideHost { p, best: self.best, sols: Vec::new() };
-        let prm = super::lcg::Params { budget_ticks: f64::INFINITY, deadline, max_len: self.max_len, obj: &self.obj, phase: Vec::new(), stop };
+        let prm = super::lcg::Params { budget_ticks: f64::INFINITY, deadline, max_len: self.max_len, obj: &self.obj, phase: Vec::new(), stop, max_restarts };
         let out = self.eng.run(p, Some(&mut self.logic), &prm, &mut h);
         let hit = h.best < self.best || out.end == super::lcg::End::Closed;
         self.best = h.best;
@@ -150,7 +150,7 @@ impl SideFlow {
                 let (q, stop2, tl) = (q.clone(), stop.clone(), params.time_limit);
                 lcg_handle = Some(std::thread::spawn(move || {
                     let mut l = SideLcg::new(&q)?;
-                    l.run(&q, if tl.is_finite() { tl } else { 1e9 }, Some(&stop2));
+                    l.run(&q, if tl.is_finite() { tl } else { 1e9 }, Some(&stop2), u64::MAX);
                     Some(l)
                 }));
             } else {
@@ -192,7 +192,8 @@ impl SideFlow {
                 return;
             }
             // 窓の間に、前処理の中で解が出た・良くなった (VB01 など、[`super::VBCLQ_E_SOL`]・[`super::FEAS_FJ_SOL`]) も当たり
-            let pre_z = [super::VBCLQ_E_SOL.with(|v| v.borrow().as_ref().filter(|x| x.len() == p.n).map(|x| p.objective(x))), super::FEAS_FJ_SOL.with(|v| v.borrow().as_ref().filter(|x| x.len() == p.n).map(|x| p.objective(x)))]
+            // (VB01 の値は VB01 が前処理の途中の問題で測ったもの [`super::VBCLQ_E_Z`]。点を元の問題の目的で測り直すと合わない)
+            let pre_z = [super::VBCLQ_E_SOL.with(|v| v.borrow().as_ref().is_some_and(|x| x.len() == p.n)).then(|| super::VBCLQ_E_Z.with(|c| c.get())), super::FEAS_FJ_SOL.with(|v| v.borrow().as_ref().filter(|x| x.len() == p.n).map(|x| p.objective(x)))]
                 .into_iter()
                 .flatten()
                 .fold(f64::INFINITY, f64::min);
@@ -205,7 +206,7 @@ impl SideFlow {
                 return;
             };
             s.rec0 = super::premarg::count();
-            // 副の流れの最初の 1 回は FJ の 1 回か Local-MIP の 1 切れ (腕の自然な単位)。LCG の探索役は初めから窓の秒
+            // 副の流れの最初の 1 回は FJ の 1 回か Local-MIP の 1 切れ (腕の自然な単位)。LCG の探索役は次の再スタートまで (下)
             let first = arm == ARM_LS && s.ts.arms[ARM_LS].n == 0.0;
             let secs = if first { 0.5 * left } else { w.min(0.5 * left) };
             if secs <= 0.0 || secs.is_nan() {
@@ -213,7 +214,8 @@ impl SideFlow {
             }
             // 役の 1 回の後、次の窓の長さは今の窓の長さ `w` (主の流れの手間で決まる、決定的)。役が実際に使った壁時計の秒は数えない
             if arm == ARM_LCG {
-                let (_used, hit) = s.lcg.as_mut().unwrap().run(&q, secs, None);
+                // 1 回は探索の自然な単位 (Luby の 1 区切り = 次の再スタートまで、`secs` まで)
+                let (_used, hit) = s.lcg.as_mut().unwrap().run(&q, secs, None, 1);
                 s.ts.after(ARM_LCG, w, hit, clock(), None, f64::NEG_INFINITY);
                 return;
             }

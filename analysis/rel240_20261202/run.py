@@ -66,8 +66,9 @@ if any(c.startswith("v021") for _, c, _, _ in mine) and not (VER["v021"].startsw
 print("版:", VER, CUR, flush=True)
 done = set()
 oom = {}  # 外から -9 で殺された crash (台のメモリ不足の OOM) の回数。2 回そろった回は crash で確定し、やり直さない
-# 持ち主と手伝いの両方の行を見る (渡す前に持ち主が回した組・渡した後で手伝いが回した組を、もう一度回さない)
-for F in {OUT, D / f"res_s{k}.jsonl", D / f"res_s{k}_tail.jsonl"}:
+# 持ち主と手伝いの両方の行を見る (渡す前に持ち主が回した組・渡した後で手伝いが回した組を、もう一度回さない)。
+# 取り直し (--retake) では取り直しの出力だけを見る (元の行を済みと見なすと何も回らない。FMjE の指摘、square47)
+for F in ({OUT} if RETAKE else {OUT, D / f"res_s{k}.jsonl", D / f"res_s{k}_tail.jsonl"}):
     if not F.exists(): continue
     for l in F.read_text().splitlines():
         if not l.strip(): continue
