@@ -12,7 +12,7 @@
 //!   確かめられない (その問題では閉じず、解も整数列だけで決まる葉からしか出ない)。閉じたら (打ち切りより良い解がない) 記録だけする
 
 use super::domain::Domain;
-use super::hybrid::{Thompson, ARM_LCG, ARM_LS};
+use super::hybrid::{thompson_pick, ArmStats, Thompson, ARM_LCG, ARM_LS};
 use super::lcg::{Engine, Host, Leaf};
 use super::logic::LogicView;
 use super::problem::MipProblem;
@@ -62,6 +62,8 @@ struct SideLcg {
     closed: bool,
     calls: u32,
     secs: f64,
+    /// 期限を見る間隔の最大の秒
+    max_step: f64,
 }
 
 impl SideLcg {
@@ -72,9 +74,9 @@ impl SideLcg {
         }
         let logic = LogicView::build(p, &d.lo, &d.up);
         let phase: Vec<f64> = (0..p.n).map(|j| if d.lo[j].is_finite() { d.lo[j] } else if d.up[j].is_finite() { d.up[j] } else { 0.0 }).collect();
-        let eng = Engine::new(p, &d, phase);
+        let eng = Engine::new(p, &d, phase, true);
         let obj: Vec<(usize, f64)> = (0..p.n).filter(|&j| p.cost[j] != 0.0).map(|j| (j, p.cost[j])).collect();
-        Some(SideLcg { eng, logic, obj, max_len: super::solver::conflict_max_len_of(p.nint), best: f64::INFINITY, sols: Vec::new(), closed: false, calls: 0, secs: 0.0 })
+        Some(SideLcg { eng, logic, obj, max_len: super::solver::conflict_max_len_of(p.nint), best: f64::INFINITY, sols: Vec::new(), closed: false, calls: 0, secs: 0.0, max_step: 0.0 })
     }
 
     /// `secs` 秒 (か `stop` の合図) まで続きから回す。戻り値は (使った秒, 当たり = 解が良くなったか閉じたか)
@@ -89,6 +91,7 @@ impl SideLcg {
         self.sols.extend(h.sols);
         self.closed |= out.end == super::lcg::End::Closed;
         self.calls += 1;
+        self.max_step = self.max_step.max(out.max_step);
         let used = t0.elapsed().as_secs_f64();
         self.secs += used;
         (used, hit)
@@ -110,14 +113,16 @@ struct St {
     side_best: f64,
     /// 1 スレッドの LCG の探索役 (`g`)
     lcg: Option<SideLcg>,
+    /// 局所探索の腕の 1 回が使った秒の最大 (LCG の腕の最初の 1 回の上限)
+    max_pull: f64,
 }
 
 pub(super) struct SideFlow {
     st: Rc<RefCell<St>>,
     stop: Arc<AtomicBool>,
     handle: Option<std::thread::JoinHandle<()>>,
-    /// 2 スレッド以上の LCG の探索役のスレッド (`g`)
-    lcg_handle: Option<std::thread::JoinHandle<Option<SideLcg>>>,
+    /// 2 スレッド以上で `g` のとき、FJ + Local-MIP と LCG を時分けする副の流れのスレッド ([`mt_ctl`])
+    lcg_handle: Option<std::thread::JoinHandle<CtlOut>>,
     /// 元の問題 (1 スレッドの LCG の探索役が使う)
     q: Arc<MipProblem>,
     t0: Instant,
@@ -137,27 +142,25 @@ impl SideFlow {
         let (tx, rx, stop, handle) = spawn_mix(q.clone(), p.col_lo.clone(), p.col_up.clone(), seed);
         let mt = super::solver::mip_threads() > 1;
         let t0 = Instant::now();
-        if mt {
-            // 同時に回す: 止める合図 (前処理の終わり) か時間の上限まで
-            let secs = if params.time_limit.is_finite() { params.time_limit } else { 1e9 };
-            let _ = tx.send(Msg::Slice(secs, None, false));
-        }
         let use_lcg = super::hybrid::has('g') && p.nint > 0;
         let mut lcg = None;
         let mut lcg_handle = None;
-        if use_lcg {
-            if mt {
-                let (q, stop2, tl) = (q.clone(), stop.clone(), params.time_limit);
-                lcg_handle = Some(std::thread::spawn(move || {
-                    let mut l = SideLcg::new(&q)?;
-                    l.run(&q, if tl.is_finite() { tl } else { 1e9 }, Some(&stop2), u64::MAX);
-                    Some(l)
-                }));
-            } else {
-                lcg = SideLcg::new(p);
-            }
+        let (mut tx, mut rx) = (tx, rx);
+        if mt && use_lcg {
+            // `g`: FJ + Local-MIP と LCG の探索役を、副の流れの 1 本の中で時分けする ([`mt_ctl`])。使うスレッドの数は `g` なしと同じ
+            // (FJ のスレッドは LCG を回す間は止まっている)。別のスレッドで同時に回すと、4T で CPU が足りなくなった (supportcase6 4T、親の報告)
+            let (d_tx, _) = mpsc::channel::<Msg>();
+            let (_, d_rx) = mpsc::channel::<Reply>();
+            let real = (std::mem::replace(&mut tx, d_tx), std::mem::replace(&mut rx, d_rx));
+            lcg_handle = Some(mt_ctl(real.0, real.1, q.clone(), stop.clone(), seed, params.time_limit));
+        } else if mt {
+            // 同時に回す: 止める合図 (前処理の終わり) か時間の上限まで
+            let secs = if params.time_limit.is_finite() { params.time_limit } else { 1e9 };
+            let _ = tx.send(Msg::Slice(secs, None, false));
+        } else if use_lcg {
+            lcg = SideLcg::new(p);
         }
-        let st = St { tx, rx, ts: Thompson::new(seed, None, f64::NEG_INFINITY), sols: Vec::new(), slices: 0, secs: 0.0, rec0: super::premarg::count(), pre_z0: f64::INFINITY, side_best: f64::INFINITY, lcg };
+        let st = St { tx, rx, ts: Thompson::new(seed, None, f64::NEG_INFINITY), sols: Vec::new(), slices: 0, secs: 0.0, rec0: super::premarg::count(), pre_z0: f64::INFINITY, side_best: f64::INFINITY, lcg, max_pull: 0.0 };
         Some(SideFlow { st: Rc::new(RefCell::new(st)), stop, handle: Some(handle), lcg_handle, q, t0, mt, time_limit: params.time_limit, verbose: params.verbose })
     }
 
@@ -206,7 +209,7 @@ impl SideFlow {
                 return;
             };
             s.rec0 = super::premarg::count();
-            // 副の流れの最初の 1 回は FJ の 1 回か Local-MIP の 1 切れ (腕の自然な単位)。LCG の探索役は次の再スタートまで (下)
+            // 副の流れの最初の 1 回は FJ の 1 回か Local-MIP の 1 切れ (腕の自然な単位)。LCG の探索役は最初の 1 回だけ次の再スタートまで (下)
             let first = arm == ARM_LS && s.ts.arms[ARM_LS].n == 0.0;
             let secs = if first { 0.5 * left } else { w.min(0.5 * left) };
             if secs <= 0.0 || secs.is_nan() {
@@ -214,8 +217,12 @@ impl SideFlow {
             }
             // 役の 1 回の後、次の窓の長さは今の窓の長さ `w` (主の流れの手間で決まる、決定的)。役が実際に使った壁時計の秒は数えない
             if arm == ARM_LCG {
-                // 1 回は探索の自然な単位 (Luby の 1 区切り = 次の再スタートまで、`secs` まで)
-                let (_used, hit) = s.lcg.as_mut().unwrap().run(&q, secs, None, 1);
+                // 最初の 1 回は探索の自然な単位 (Luby の 1 区切り = 次の再スタートまで) で、ほかの腕の 1 回の最大の秒まで (親の指示)。
+                // 2 回目からは窓の秒 (木の側と同じ)
+                let first_lcg = s.ts.arms[ARM_LCG].n == 0.0;
+                let mr = if first_lcg { 1 } else { u64::MAX };
+                let secs = if first_lcg && s.max_pull > 0.0 { secs.min(s.max_pull) } else { secs };
+                let (_used, hit) = s.lcg.as_mut().unwrap().run(&q, secs, None, mr);
                 s.ts.after(ARM_LCG, w, hit, clock(), None, f64::NEG_INFINITY);
                 return;
             }
@@ -230,6 +237,7 @@ impl SideFlow {
             s.sols.extend(r.sols);
             s.slices += 1;
             s.secs += r.used;
+            s.max_pull = s.max_pull.max(r.used);
             s.ts.after(ARM_LS, w, hit, clock(), None, f64::NEG_INFINITY);
         })
     }
@@ -248,11 +256,14 @@ impl SideFlow {
             pre_z0: f64::INFINITY,
             side_best: f64::INFINITY,
             lcg: None,
+            max_pull: 0.0,
         }))))
         .ok()
         .expect("side flow still shared")
         .into_inner();
-        if self.mt {
+        // 時分けの副の流れのスレッド (`g`): 止める合図で今の 1 回を終え、FJ のスレッドに終わりを送ってから戻る
+        let ctl = self.lcg_handle.take().and_then(|h| h.join().ok());
+        if self.mt && ctl.is_none() {
             if let Ok(r) = s.rx.recv() {
                 s.slices += 1;
                 s.secs += r.used;
@@ -263,19 +274,28 @@ impl SideFlow {
         if let Some(h) = self.handle.take() {
             let _ = h.join();
         }
-        let lcg = match self.lcg_handle.take() {
-            Some(h) => h.join().ok().flatten(),
+        let lcg = match ctl {
+            Some(c) => {
+                s.sols.extend(c.sols);
+                s.slices += c.slices;
+                s.secs += c.secs;
+                if self.verbose {
+                    eprintln!("MIP: HYBRID e (side flow): time-shared FJ/LCG thread: arms hits/n LS {}/{} LCG {}/{}", c.arms[0].hits, c.arms[0].n, c.arms[1].hits, c.arms[1].n);
+                }
+                c.lcg
+            }
             None => s.lcg.take(),
         };
         if let Some(l) = &lcg {
             if self.verbose {
                 eprintln!(
-                    "MIP: HYBRID e (side flow): LCG {} calls {:.2}s, {} solutions, best {:?}, closed {}",
+                    "MIP: HYBRID e (side flow): LCG {} calls {:.2}s, {} solutions, best {:?}, closed {}, longest step {:.3}s",
                     l.calls,
                     l.secs,
                     l.sols.len(),
                     l.best.is_finite().then(|| p.sense_sign * l.best),
-                    l.closed
+                    l.closed,
+                    l.max_step
                 );
             }
         }
@@ -298,4 +318,69 @@ impl SideFlow {
         }
         best
     }
+}
+
+/// [`mt_ctl`] の結果
+struct CtlOut {
+    sols: Vec<Vec<f64>>,
+    slices: u32,
+    secs: f64,
+    arms: [ArmStats; 2],
+    lcg: Option<SideLcg>,
+}
+
+/// 2 スレッド以上で `g` のときの副の流れの 1 本: FJ + Local-MIP (`tx`/`rx` の先のスレッド) と LCG の探索役を Thompson 抽出で時分けする
+/// (どちらか一方だけが動く。前処理の終わりの止める合図 `stop` か時間の上限まで)。
+/// - 腕の 1 回: 局所探索は自然な単位 (FJ の 1 回か Local-MIP の 1 切れ)。LCG は次の再スタートまでで、局所探索の 1 回の最大の秒まで
+///   (1 回の手間をほかの腕とそろえる。定数なし)。
+/// - 各腕を 1 回ずつ引いてから抽出する。当たりは、局所探索なら副の流れの最良が良くなった、LCG なら解が良くなったか閉じた
+fn mt_ctl(tx: mpsc::Sender<Msg>, rx: mpsc::Receiver<Reply>, q: Arc<MipProblem>, stop: Arc<AtomicBool>, seed: u64, tl: f64) -> std::thread::JoinHandle<CtlOut> {
+    std::thread::Builder::new()
+        .name("sideflow".into())
+        .stack_size(64 << 20)
+        .spawn(move || {
+            let t0 = Instant::now();
+            let mut lcg = SideLcg::new(&q);
+            let mut arms = [ArmStats::default(); 2];
+            let mut rng = seed ^ 0x7C15_0F11_D00D_0002;
+            let mut out_sols: Vec<Vec<f64>> = Vec::new();
+            let (mut slices, mut secs_ls, mut side_best, mut max_pull) = (0u32, 0.0f64, f64::INFINITY, 0.0f64);
+            loop {
+                if stop.load(Ordering::Relaxed) {
+                    break;
+                }
+                let left = if tl.is_finite() { tl - t0.elapsed().as_secs_f64() } else { f64::INFINITY };
+                if left <= 0.0 {
+                    break;
+                }
+                let lcg_ok = lcg.as_ref().is_some_and(|l| !l.closed);
+                let arm = if arms[0].n == 0.0 || !lcg_ok {
+                    0
+                } else if arms[1].n == 0.0 {
+                    1
+                } else {
+                    thompson_pick(&arms, &mut rng)
+                };
+                if arm == 0 {
+                    if tx.send(Msg::Slice(0.5 * left, None, true)).is_err() {
+                        break;
+                    }
+                    let Ok(r) = rx.recv() else { break };
+                    let z = r.sols.iter().filter(|x| x.len() == q.n).map(|x| q.objective(x)).fold(f64::INFINITY, f64::min);
+                    arms[0].record(z < side_best);
+                    side_best = side_best.min(z);
+                    out_sols.extend(r.sols);
+                    slices += 1;
+                    secs_ls += r.used;
+                    max_pull = max_pull.max(r.used);
+                } else {
+                    let secs = if max_pull > 0.0 { max_pull.min(0.5 * left) } else { 0.5 * left };
+                    let (_, hit) = lcg.as_mut().unwrap().run(&q, secs, Some(&stop), 1);
+                    arms[1].record(hit);
+                }
+            }
+            let _ = tx.send(Msg::Quit);
+            CtlOut { sols: out_sols, slices, secs: secs_ls, arms, lcg }
+        })
+        .expect("failed to spawn the side flow thread")
 }
