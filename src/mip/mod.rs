@@ -2486,6 +2486,7 @@ pub(crate) fn solve_problem(p: &MipProblem, params: MipParams, use_presolve: boo
         PRBWORK_DRY.with(|f| f.set(false));
         PRB_RESUME_TRIED.with(|t| t.borrow_mut().clear());
         PROBREP_LAST.with(|c| *c.borrow_mut() = None);
+        PREMARG_DOM.with(|c| *c.borrow_mut() = None);
         FEAS_EARLY_DRY.with(|f| f.set(false));
         cutmix::reset();
     }
@@ -7313,7 +7314,13 @@ fn presolve_mip_depth(p: &MipProblem, verbose: bool, submip: bool, lp_probe_secs
         }
     }
     // `ENOMOTO_MIP_DOMCOL` (2026-11-18 から既定、`=0` で止める。docs/improvement_history.md): 支配される 0-1 列を固定し ([`dominated_binary_fixings`])、前処理をかけ直す (LP による固定と同じ形、1 回だけ)
-    if env_def!("ENOMOTO_MIP_DOMCOL", "1").is_some() && !submip && !DOMCOL_REPRESOLVING.with(|f| f.get()) {
+    // `ENOMOTO_MIP_PREMARG` の `d` ([`premarg`]): 前の回の固定が 0 で、その後は列の範囲が狭まっただけなら回さない
+    let pm_dom = premarg('d') && !RESTART_PRESOLVE.with(|f| f.get());
+    let dom_skip = pm_dom && PREMARG_DOM.with(|c| c.borrow().as_ref().is_some_and(|(n, cost, ii, lo, up)| premarg_restricts(*n, Some(cost), ii, lo, up, &prob)));
+    if dom_skip && verbose {
+        eprintln!("MIP: presolve: dominated binary fixings skipped (PREMARG d: the last one fixed nothing and only rows and narrower bounds changed since)");
+    }
+    if env_def!("ENOMOTO_MIP_DOMCOL", "1").is_some() && !submip && !DOMCOL_REPRESOLVING.with(|f| f.get()) && !dom_skip {
         let t0 = std::time::Instant::now();
         let mut fix = dominated_binary_fixings(&prob);
         if verbose {
@@ -7335,6 +7342,10 @@ fn presolve_mip_depth(p: &MipProblem, verbose: bool, submip: bool, lp_probe_secs
                 }
                 fix.clear();
             }
+        }
+        if pm_dom {
+            let snap = fix.is_empty().then(|| (prob.n, prob.cost.clone(), prob.is_int.clone(), prob.col_lo.clone(), prob.col_up.clone()));
+            PREMARG_DOM.with(|c| *c.borrow_mut() = snap);
         }
         for &(j, v) in &fix {
             prob.col_lo[j] = v;
@@ -9641,6 +9652,32 @@ pub(crate) fn probrep_on() -> bool {
     env_str!("ENOMOTO_MIP_PROBREP").is_some_and(|v| v != "0")
 }
 
+/// 試作 `ENOMOTO_MIP_PREMARG` (既定オフ、analysis/longpre_20261202): 前処理のかけ直し (疎化・双対の等式・プロービングの後のかけ直し・
+/// 支配の固定の後など、同じ求解の前処理の中) で、前の回が成果 0 だった重い段を、その後の変化が「行の書き直しと列の範囲を狭めること」だけなら
+/// 回さない。[`probrep_on`] (列の状態が全く同じときだけ省く) を、列の範囲が狭まった場合へ広げたもの。値の文字:
+/// - `r`: プロービング ([`probe`]、中の同値の組の探索・列挙のループを含む)。前の回の含意・含意による境界はそのまま使う (狭めた問題でも成り立つ)。
+/// - `d`: 支配される 0-1 列の固定 ([`dominated_binary_fixings`])。前の回に固定が 0 (または少なくて捨てた) なら回さない。
+/// - `f`: 確かめ用。`r` で、成果のあった回の含意も控えて使い回す (省く道を fuzz で通す。[`probrep_on`] の `f` と同じ)。
+///
+/// 根拠は限界の効率: 成果 0 の段の効率は 0 で、前処理のどの段の効率よりも低い。行の書き直し・列の範囲の狭まりで新しく見つかる分は
+/// あり得るが、かけ直しのきっかけ (疎化で 1〜120 行、固定 0〜13 列) は小さく、段の手間 (supportcase6 でプロービング 7 秒・支配 2 秒) に見合わない。
+/// 新しい閾値は置かない (判定は「成果 0」と「狭めたか」の真偽だけ)。再スタートの前処理には使わない (カットの行で含意が増える。probrep の 2 節)
+pub(crate) fn premarg(c: char) -> bool {
+    env_str!("ENOMOTO_MIP_PREMARG").is_some_and(|v| v != "0" && v != "off" && v.contains(c))
+}
+
+/// [`premarg`]: 問題 `p` が、控えた列の状態 (列の数・整数の印 (と目的係数) が同じ) の範囲を狭めたものか
+/// `cost` が `None` なら目的係数は比べない (プロービングの含意は実行可能集合だけから決まる。かけ直しの前処理は等式で目的係数をずらすことがあり、
+/// supportcase6 では疎化の後のかけ直しで 701 列の係数が変わる)。支配の固定は目的係数を使うので比べる
+fn premarg_restricts(n: usize, cost: Option<&[f64]>, is_int: &[bool], lo: &[f64], up: &[f64], p: &MipProblem) -> bool {
+    p.n == n && cost.is_none_or(|c| p.cost == c) && p.is_int == is_int && (0..n).all(|j| p.col_lo[j] >= lo[j] && p.col_up[j] <= up[j])
+}
+
+thread_local! {
+    /// [`premarg`] の `d`: この求解の前処理で、最後の支配の固定が 0 (捨てたものを含む) だったなら、そのときの列の状態 (n, 目的, 整数の印, 下限, 上限)
+    static PREMARG_DOM: std::cell::RefCell<Option<(usize, Vec<f64>, Vec<bool>, Vec<f64>, Vec<f64>)>> = const { std::cell::RefCell::new(None) };
+}
+
 /// [`probrep_on`]: 成果 0 だったプロービングに渡した問題の列の状態と、その回の含意・含意による境界
 struct ProbRepSnap {
     n: usize,
@@ -9891,14 +9928,22 @@ fn probe(prob: &mut MipProblem, verbose: bool, submip: bool) -> Option<bool> {
         return r;
     }
     // `ENOMOTO_MIP_PROBREP` ([`probrep_on`]): 前の回が成果 0 で、列の状態が同じなら回さない
-    if probrep_on() && !submip && !PRESOLVE_IN_SUBMIP.with(|f| f.get()) {
+    // `ENOMOTO_MIP_PREMARG` の `r` ([`premarg`]): 列の範囲が狭まっただけでも省く (前処理の中のかけ直しだけ。再スタートの前処理では今までどおり)
+    let pm = premarg('r') && !RESTART_PRESOLVE.with(|f| f.get());
+    if (probrep_on() || pm) && !submip && !PRESOLVE_IN_SUBMIP.with(|f| f.get()) {
         let same = PROBREP_LAST.with(|c| {
-            c.borrow().as_ref().filter(|sn| sn.n == prob.n && sn.cost == prob.cost && sn.col_lo == prob.col_lo && sn.col_up == prob.col_up && sn.is_int == prob.is_int).map(|sn| (sn.edges.clone(), sn.implied.clone()))
+            c.borrow()
+                .as_ref()
+                .filter(|sn| {
+                    (probrep_on() && sn.n == prob.n && sn.cost == prob.cost && sn.col_lo == prob.col_lo && sn.col_up == prob.col_up && sn.is_int == prob.is_int)
+                        || (pm && premarg_restricts(sn.n, None, &sn.is_int, &sn.col_lo, &sn.col_up, prob))
+                })
+                .map(|sn| (sn.edges.clone(), sn.implied.clone()))
         });
         if let Some((edges, implied)) = same {
             if verbose {
                 eprintln!(
-                    "MIP: probing: skipped (PROBREP: the last probing found nothing and only rows changed since; {} implications and {} implied bounds kept)",
+                    "MIP: probing: skipped (PROBREP/PREMARG r: the last probing found nothing and only rows or narrower bounds changed since; {} implications and {} implied bounds kept)",
                     edges.len(),
                     implied.len()
                 );
@@ -10991,10 +11036,10 @@ fn probe(prob: &mut MipProblem, verbose: bool, submip: bool) -> Option<bool> {
     }
     PROBE_GAIN.with(|f| f.set((fixed, tightened, if want_equiv { PROBE_EQUIV.with(|e| e.borrow().len()) } else { 0 })));
     // `ENOMOTO_MIP_PROBREP` ([`probrep_on`]): 成果 0 なら、この回に渡した問題の列の状態と含意を控える (成果があれば消す)
-    if probrep_on() && !submip && !PRESOLVE_IN_SUBMIP.with(|f| f.get()) {
+    if (probrep_on() || premarg('r')) && !submip && !PRESOLVE_IN_SUBMIP.with(|f| f.get()) {
         let (gf, gt, ge) = PROBE_GAIN.with(|f| f.get());
         // `f` を含めば成果があっても控える (省く道を fuzz で通すための強制。含意は狭めた問題でもそのまま成り立つ)
-        let force = env_str!("ENOMOTO_MIP_PROBREP").is_some_and(|v| v.contains('f'));
+        let force = env_str!("ENOMOTO_MIP_PROBREP").is_some_and(|v| v.contains('f')) || premarg('f');
         let snap = (gf + gt + ge == 0 || force).then(|| ProbRepSnap {
             n: prob.n,
             cost: prob.cost.clone(),
