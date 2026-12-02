@@ -1430,7 +1430,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 if label {
                     self.heur_label = "feasibility jump";
                 }
+                // 診断 `ENOMOTO_MIP_INCSRC_DIAG` の名札だけ (動きに効く `heur_label` は上のとおり)
+                super::solver::INCSRC_TAG.with(|t| t.set("feasibility jump (sync)"));
                 let r = self.try_incumbent(x);
+                super::solver::INCSRC_TAG.with(|t| t.set(""));
                 if label {
                     self.heur_label = "";
                 }
