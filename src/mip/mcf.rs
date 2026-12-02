@@ -89,6 +89,11 @@ const VIRT: usize = 1 << (usize::BITS - 1);
 type VirtRow = (Vec<(usize, f64)>, f64, f64);
 
 impl McfNetwork {
+    /// 網の流量の列 (列の番号)
+    pub fn flow_cols(&self) -> impl Iterator<Item = usize> + '_ {
+        self.col_com.iter().enumerate().filter(|&(_, &k)| k >= 0).map(|(c, _)| c)
+    }
+
     pub fn narcs(&self) -> usize {
         self.arc_cap.len()
     }
@@ -1370,6 +1375,21 @@ impl Data<'_> {
         let per_comp = hidnet_mode().is_some_and(|v| v.contains('c'));
         let maxincons = if per_comp { f64::INFINITY } else { max_inconsistency_ratio() * narcs as f64 };
         self.arc_incons = vec![0.0; narcs];
+        // 試作 `ENOMOTO_MIP_MCFDETACH` (既定オフ、analysis/cpsatpre_20261202 の 7 節): 2 本以上の弧の容量の行に現れる流量の列 (前処理が
+        // 品種の節点の行を消して、経路の列を代入でまとめたもの) を弧から外す (網の列でない列として扱う)。始点・終点の多数決に入れず、食い違いに数えない
+        if env_str!("ENOMOTO_MIP_MCFDETACH").is_some_and(|v| v != "0") {
+            let mut ncap = vec![0u8; self.p.n];
+            for r in self.caprows.iter().flatten() {
+                for &(c, _) in self.row(*r) {
+                    ncap[c] = ncap[c].saturating_add(1);
+                }
+            }
+            for c in 0..self.p.n {
+                if ncap[c] >= 2 {
+                    self.colarc[c] = -1;
+                }
+            }
+        }
         for a in 0..narcs {
             let Some(r) = self.caprows[a] else { continue };
             let row = self.row(r);

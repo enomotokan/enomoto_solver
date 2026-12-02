@@ -13,6 +13,8 @@
 //!   木の 1 回は前回の選びからの時間の窓で、当たりは「その窓の間に暫定解か全体の下界の値が変わった」。役の 1 回の長さはその窓の長さ。
 //! - `p`: 1 スレッドの根の LP の反復の合間にも局所探索の腕を回す (`t` の Thompson 抽出で、根の LP を木の腕とみなす。README 16 節)。
 //! - `e`: 前処理と並べて、元の問題で FJ + Local-MIP の副の流れを回す ([`super::sideflow`]、README 17 節)。
+//! - `g`: LCG の探索役 ([`super::lcg::Engine`]) を `t` の腕にする (根のカットの合間と木のノード。根の定義域から始めた 1 つを持ち続けて続きから回す。
+//!   当たりは暫定解の改善か閉じたこと。閉じたら木は根に戻るたびに矛盾で終わる。主のスレッドの外側の求解だけ。analysis/lcg_20261202)
 //! - `s`: 目的値の shaving の役 (試作 `ENOMOTO_MIP_OBJSHAVE` の [`super::solver`] の `ShaveShared::try_once`) を、主の木のスレッドが時分けで回す。
 //!   貯えは取り分 s × 木のスレッドの数 × 木に入ってからの秒で数え、全 CPU の手間の s の割合を当てる (スレッド数によらない)。
 //!
@@ -190,14 +192,16 @@ pub(super) const ARM_ALNS: usize = 2;
 pub(super) const ARM_SHAVE: usize = 3;
 /// LP の潜り (HJZ2 の試作 `ENOMOTO_MIP_NODEROLE` の `c`、根のカットのラウンドの合間だけ。[`super::solver::noderole`])
 pub(super) const ARM_DIVE: usize = 4;
-pub(super) const ARM_NAMES: [&str; 5] = ["tree", "LS", "ALNS-CP", "shave", "LP dive"];
+/// LCG の探索役 (`g`、根の定義域から始めて持ち続け、続きから回す。[`super::lcg::Engine`])
+pub(super) const ARM_LCG: usize = 5;
+pub(super) const ARM_NAMES: [&str; 6] = ["tree", "LS", "ALNS-CP", "shave", "LP dive", "LCG"];
 
 /// `t` の状態 (Solver ごと)
 pub(super) struct Thompson {
     pub(super) rng: u64,
-    pub(super) arms: [ArmStats; 5],
+    pub(super) arms: [ArmStats; 6],
     /// 腕ごとの使った秒
-    pub(super) secs: [f64; 5],
+    pub(super) secs: [f64; 6],
     /// 前回選んだ時刻 (求解の始めからの秒)。木の窓はここから
     pub(super) last_pick: f64,
     /// 直前の役の 1 回が使った秒 (木の窓はこれ以上になってから選ぶ。0 なら次の呼び口ですぐ選ぶ)
@@ -209,7 +213,7 @@ pub(super) struct Thompson {
 
 impl Thompson {
     pub(super) fn new(seed: u64, z: Option<f64>, lb: f64) -> Self {
-        Thompson { rng: seed ^ 0xD1B5_4A32_D192_ED03, arms: [ArmStats::default(); 5], secs: [0.0; 5], last_pick: 0.0, len: 0.0, z0: z, lb0: lb }
+        Thompson { rng: seed ^ 0xD1B5_4A32_D192_ED03, arms: [ArmStats::default(); 6], secs: [0.0; 6], last_pick: 0.0, len: 0.0, z0: z, lb0: lb }
     }
 
     /// 呼び口で: 木の窓が `len` 以上なら木の 1 回を記録し、木と `avail` の役から 1 つ選ぶ。役を選んだら Some((役, 窓の秒))
@@ -219,11 +223,24 @@ impl Thompson {
             return None;
         }
         let hit = z != self.z0 || lb > self.lb0;
+        self.decide_hit(now, hit, z, lb, avail)
+    }
+
+    /// [`Self::decide`] の、木の窓の当たり `hit` を呼び手が決める形 (副の流れの前処理の腕: 前処理の効率で決める)。窓の長さの確かめは呼び手がする
+    pub(super) fn decide_hit(&mut self, now: f64, hit: bool, z: Option<f64>, lb: f64, avail: &[usize]) -> Option<(usize, f64)> {
+        let w = now - self.last_pick;
         self.arms[ARM_TREE].record(hit);
         self.secs[ARM_TREE] += w;
         let cand: Vec<usize> = std::iter::once(ARM_TREE).chain(avail.iter().copied()).collect();
-        let stats: Vec<ArmStats> = cand.iter().map(|&i| self.arms[i]).collect();
-        let k = cand[thompson_pick(&stats, &mut self.rng)];
+        // 多腕バンディットの普通の始め方: 抽出を始める前に、まだ 1 回も引いていない腕をそれぞれ 1 回ずつ引く
+        // (木の腕は今の窓で 1 回引いたので、残りの役の腕の先頭から)
+        let k = match cand.iter().copied().find(|&i| i != ARM_TREE && self.arms[i].n == 0.0) {
+            Some(i) => i,
+            None => {
+                let stats: Vec<ArmStats> = cand.iter().map(|&i| self.arms[i]).collect();
+                cand[thompson_pick(&stats, &mut self.rng)]
+            }
+        };
         self.last_pick = now;
         self.z0 = z;
         self.lb0 = lb;

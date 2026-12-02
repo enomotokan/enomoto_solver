@@ -1308,6 +1308,9 @@ pub(super) struct Solver<'a, L: MipLp> {
     hy_alns: Option<super::hybrid::Bank>,
     /// 試作 `ENOMOTO_MIP_HYBRID` の `t` (役の配分の Thompson 抽出) の状態
     pub(super) hy_ts: Option<super::hybrid::Thompson>,
+    /// 試作 `ENOMOTO_MIP_HYBRID` の `g`: 根の LCG の探索役 ([`Self::hybrid_lcg_run`]) と、前に回したときの暫定解の値
+    hy_lcg: Option<super::lcg::Engine>,
+    hy_lcg_z: Option<f64>,
     /// RENS の固定率の記録 (成功したときの固定率の合計と回数、サブ MIP が実行不能だったときの合計と回数)。
     pub(super) rens_succ: (f64, u32),
     pub(super) rens_infeas: (f64, u32),
@@ -7312,6 +7315,8 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         hy_shave: None,
         hy_alns: None,
         hy_ts: None,
+        hy_lcg: None,
+        hy_lcg_z: None,
         rens_succ: (0.0, 0),
         rens_infeas: (0.0, 0),
         node_iters: 0,
@@ -9982,12 +9987,28 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// 手間の予算 `budget_ticks`、壁時計は `secs` 秒 (と求解の期限) まで。見つけた解は暫定解に、学んだ節 (大域的なもの) は衝突のプールに入れる。
     /// 探索は写しの上でするので `self.dom` は変えない
     fn lcg_run(&mut self, dom: &super::domain::Domain, budget_ticks: f64, secs: f64) -> super::lcg::Out {
-        let p = self.p;
+        let phase = self.lcg_phase();
+        let mut eng = super::lcg::Engine::new(self.p, dom, phase);
+        self.lcg_engine_run(&mut eng, budget_ticks, secs)
+    }
+
+    /// LCG の探索役の好む値の初め: 暫定解、なければ今の LP 解、それもなければ列の下限
+    fn lcg_phase(&self) -> Vec<f64> {
         let x0: Vec<f64> = match &self.incumbent {
             Some((_, x)) => x.clone(),
             None => self.lp.col_values(),
         };
-        let phase = if x0.len() == p.n { x0 } else { p.col_lo.clone() };
+        if x0.len() == self.p.n {
+            x0
+        } else {
+            self.p.col_lo.clone()
+        }
+    }
+
+    /// [`super::lcg::Engine`] を続きから回す ([`Self::lcg_run`] の中身。HYBRID の `g` は根の探索役を持ち続けてこれで少しずつ回す)
+    fn lcg_engine_run(&mut self, eng: &mut super::lcg::Engine, budget_ticks: f64, secs: f64) -> super::lcg::Out {
+        let p = self.p;
+        let phase = self.lcg_phase();
         let obj: Vec<(usize, f64)> = (0..p.n).filter(|&j| p.cost[j] != 0.0).map(|j| (j, p.cost[j])).collect();
         // `ENOMOTO_MIP_LCG2` の値に `x` があれば論理の制約の見方を使わない (切り分け用)
         let use_logic = !env_str!("ENOMOTO_MIP_LCG2").is_some_and(|v| v.contains('x'));
@@ -9998,7 +10019,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let deadline = Some(self.deadline.map_or(dl, |d| d.min(dl)));
         let out = {
             let mut h = LcgHost { s: self, x0: phase.clone() };
-            super::lcg::search(p, dom, logic.as_mut(), super::lcg::Params { budget_ticks, deadline, max_len, obj: &obj, phase }, &mut h)
+            eng.run(p, logic.as_mut(), &super::lcg::Params { budget_ticks, deadline, max_len, obj: &obj, phase: Vec::new(), stop: None }, &mut h)
         };
         if use_logic {
             self.logic = logic;
@@ -10009,7 +10030,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 added += 1;
             }
         }
-        if self.params.verbose && (self.pool_tid == 0 || out.end == super::lcg::End::Closed) && (env_str!("ENOMOTO_MIP_LCG2").is_some() || out.end == super::lcg::End::Closed) {
+        if self.params.verbose && (self.pool_tid == 0 || out.end == super::lcg::End::Closed) && (env_str!("ENOMOTO_MIP_LCG2").is_some() || super::hybrid::has('g') || out.end == super::lcg::End::Closed) {
             eprintln!(
                 "MIP: LCG: {:?} after {:.2}s (budget {:.2e} ticks): conflicts {} decisions {} restarts {} solutions {} unknown leaves {}, learned {} (added {}), incumbent {:?}",
                 out.end, t0.elapsed().as_secs_f64(), budget_ticks, out.conflicts, out.decisions, out.restarts, out.solutions, out.unknown_leaves, out.learned.len(), added,
@@ -10017,6 +10038,39 @@ impl<'a, L: MipLp> Solver<'a, L> {
             );
         }
         out
+    }
+
+    /// 試作 `ENOMOTO_MIP_HYBRID` の `g` (`t` の腕 [`super::hybrid::ARM_LCG`]): 根の定義域から始めた LCG の探索役を持ち続け、
+    /// 選ばれるたびに窓の秒だけ続きから回す。閉じたら根に戻るたびに矛盾にする (`root_dead`)。戻り値は (使った秒, 当たり)。
+    /// 当たりは暫定解が良くなったか閉じたか
+    fn hybrid_lcg_run(&mut self, secs: f64) -> (f64, bool) {
+        let t0 = Instant::now();
+        let p = self.p;
+        if self.hy_lcg.is_none() {
+            let mut dom = self.dom.clone();
+            dom.reset_to_root(p);
+            if !dom.propagate(p) {
+                return (t0.elapsed().as_secs_f64(), false);
+            }
+            let phase = self.lcg_phase();
+            self.hy_lcg = Some(super::lcg::Engine::new(p, &dom, phase));
+        }
+        let mut eng = self.hy_lcg.take().unwrap();
+        // 暫定解が変わっていれば好む値をそれに置き直す
+        let z = self.incumbent.as_ref().map(|(z, _)| *z);
+        if z.is_some() && z != self.hy_lcg_z {
+            let x = self.incumbent.as_ref().unwrap().1.clone();
+            eng.set_phase(p, &x);
+        }
+        let out = self.lcg_engine_run(&mut eng, f64::INFINITY, secs);
+        let z2 = self.incumbent.as_ref().map(|(z, _)| *z);
+        self.hy_lcg_z = z2;
+        let closed = out.end == super::lcg::End::Closed;
+        if closed {
+            self.dom.root_dead = true;
+        }
+        self.hy_lcg = Some(eng);
+        (t0.elapsed().as_secs_f64(), closed || z2 != z)
     }
 
     fn resolve_continuous(&mut self, x: &mut Vec<f64>, z: &mut f64) {
@@ -18460,7 +18514,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     // 試作 `ENOMOTO_MIP_HYBRID` の `l` ([`super::hybrid`]): 主と従の木のスレッドがそれぞれ自分の取り分で局所探索の役を回す。
                     // ヒューリスティクス役のスレッドがいても止めない (役は大近傍探索、こちらは局所探索で、取り分は各スレッドの時間の割合)。
                     // 証明の段階では回さない
-                    if super::hybrid::has('l') && node.depth > 0 && !self.params.submip && !proof_only() && !self.in_proof_phase() && self.fj_thread.is_none() {
+                    // `t` と `g` なら `l` がなくても LCG の探索役のために呼ぶ
+                    if (super::hybrid::has('l') || (super::hybrid::has('t') && super::hybrid::has('g'))) && node.depth > 0 && !self.params.submip && !proof_only() && !self.in_proof_phase() && self.fj_thread.is_none() {
                         if super::hybrid::has('t') {
                             self.hybrid_ts_tick(1);
                         } else {
@@ -25769,10 +25824,16 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// 衝突解析の上限の長さ。
     /// HiGHS 式の衝突解析での衝突の長さの上限 (HiGHS: 10 長さ > 1000 + 3 整数列数 なら捨てる)。
     fn conflict_max_len_multi(&self) -> usize {
-        let nint = self.p.nint;
-        (tunable!("ENOMOTO_T_MIP_CONFLICT_LEN_INT", 0.3, f64).mul_add(nint as f64, tunable!("ENOMOTO_T_MIP_CONFLICT_LEN_BASE", 100.0, f64)) as usize).max(1)
+        conflict_max_len_of(self.p.nint)
     }
+}
 
+/// 学ぶ節の長さの上限 (整数列の数 `nint` から。[`Solver::conflict_max_len_multi`]、副の流れの LCG の探索役も使う)
+pub(super) fn conflict_max_len_of(nint: usize) -> usize {
+    (tunable!("ENOMOTO_T_MIP_CONFLICT_LEN_INT", 0.3, f64).mul_add(nint as f64, tunable!("ENOMOTO_T_MIP_CONFLICT_LEN_BASE", 100.0, f64)) as usize).max(1)
+}
+
+impl<'a, L: MipLp> Solver<'a, L> {
     /// HiGHS 式の衝突解析で衝突を作って入れる (入れた数)。`ENOMOTO_MIP_CONFLICT_OLD` なら使わない (0)。
     fn add_conflicts_multi(&mut self, start: super::domain::ConflictStart) -> usize {
         if super::cutconf::mode().is_some() && self.add_cutconf(&start) && super::cutconf::mode().unwrap_or("").contains('x') {
@@ -31594,7 +31655,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// 2 = 木の主の繰り返し (shaving)) で、木の窓が直前の役の 1 回以上になっていれば、木とこの呼び口で回せる役から Thompson 抽出で選び、
     /// 役なら窓と同じ長さだけ回す
     pub(super) fn hybrid_ts_tick(&mut self, hook: u8) {
-        use super::hybrid::{has, ARM_ALNS, ARM_DIVE, ARM_LS, ARM_NAMES, ARM_SHAVE};
+        use super::hybrid::{has, ARM_ALNS, ARM_DIVE, ARM_LCG, ARM_LS, ARM_NAMES, ARM_SHAVE};
         let now = self.start.elapsed().as_secs_f64();
         let z = self.incumbent.as_ref().map(|(z, _)| *z);
         let lb = self.global_lower_bound();
@@ -31602,6 +31663,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
             self.hy_ts = Some(super::hybrid::Thompson::new(self.rng, z, lb));
         }
         let mut avail: Vec<usize> = Vec::new();
+        // `g`: LCG の探索役 (根のカットの合間と木のノード。主のスレッドの外側の求解だけ。閉じた後は出さない)
+        if has('g') && hook <= 1 && self.pool_tid == 0 && !self.params.submip && self.snap.is_none() && self.watch.is_none() && !self.dom.root_dead && !self.hy_lcg.as_ref().is_some_and(|e| e.closed()) {
+            avail.push(ARM_LCG);
+        }
         match hook {
             0 => {
                 if has('r') && self.fj_thread.is_none() {
@@ -31646,6 +31711,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     self.alns_cp_timed(&x, secs).unwrap_or((t0.elapsed().as_secs_f64(), false))
                 }
                 ARM_DIVE => self.noderole_root_dive(secs),
+                ARM_LCG => self.hybrid_lcg_run(secs),
                 _ => {
                     let (_, ok, used) = self.hybrid_shave_run(secs, lb, z);
                     (used, ok)
@@ -31660,8 +31726,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if self.params.verbose {
             let a = &ts.arms;
             eprintln!(
-                "MIP: HYBRID t: {} for {used:.2}s (window {w:.2}s), hit {hit}; arms hits/n tree {}/{} LS {}/{} ALNS {}/{} shave {}/{} dive {}/{}; secs tree {:.1} LS {:.1} ALNS {:.1} shave {:.1} dive {:.1} ({now2:.2}s)",
-                ARM_NAMES[arm], a[0].hits, a[0].n, a[1].hits, a[1].n, a[2].hits, a[2].n, a[3].hits, a[3].n, a[4].hits, a[4].n, ts.secs[0], ts.secs[1], ts.secs[2], ts.secs[3], ts.secs[4]
+                "MIP: HYBRID t: {} for {used:.2}s (window {w:.2}s), hit {hit}; arms hits/n tree {}/{} LS {}/{} ALNS {}/{} shave {}/{} dive {}/{} LCG {}/{}; secs tree {:.1} LS {:.1} ALNS {:.1} shave {:.1} dive {:.1} LCG {:.1} ({now2:.2}s)",
+                ARM_NAMES[arm], a[0].hits, a[0].n, a[1].hits, a[1].n, a[2].hits, a[2].n, a[3].hits, a[3].n, a[4].hits, a[4].n, a[5].hits, a[5].n, ts.secs[0], ts.secs[1], ts.secs[2], ts.secs[3], ts.secs[4], ts.secs[5]
             );
         }
     }
@@ -35279,7 +35345,7 @@ pub(crate) fn objprobe_flags() -> Option<&'static str> {
     env_def!("ENOMOTO_MIP_OBJPROBE", "rpc")
 }
 
-fn prune_limit_of(eff: Option<f64>, outer: f64, obj_step: Option<f64>, lat: Option<ObjLat>, off: f64, rel_gap: f64, abs_gap: f64, cutoff: f64) -> f64 {
+pub(super) fn prune_limit_of(eff: Option<f64>, outer: f64, obj_step: Option<f64>, lat: Option<ObjLat>, off: f64, rel_gap: f64, abs_gap: f64, cutoff: f64) -> f64 {
     let lim = match eff.as_ref() {
         None => cutoff,
         Some(z) => {
