@@ -23,6 +23,7 @@ pub(crate) mod lp_api;
 pub(crate) mod problem;
 pub(crate) mod domain;
 pub(crate) mod conflict_pool;
+pub(crate) mod logic;
 pub(crate) mod cutconf;
 pub(crate) mod queue;
 /// 試作 `ENOMOTO_MIP_CWM`: 衝突の重みの倍率を部分木ごとに割り振って対で比べる。
@@ -30,6 +31,7 @@ pub(crate) mod cwm;
 pub(crate) mod replay;
 pub(crate) mod pseudocost;
 pub(crate) mod solver;
+pub(crate) mod lbboard;
 pub(crate) mod fj;
 pub(crate) mod localmip;
 pub(crate) mod fjsub;
@@ -116,9 +118,10 @@ pub(crate) fn dlstrict(c: char) -> bool {
 /// - `r`: 局所の被約費用固定に理由 (ノードの LP の双対から作る証明の行) を付ける
 /// - `k`: リテラルの衝突を再スタート (前処理からのやり直し) を越えて持ち越す
 /// - `w`: リテラルの衝突の伝播を 2 watched literal にする、`b`: 衝突に LBD を持たせ、捨てるときに使う
+/// - `l`: 0-1 の列だけの行のうち節・高々 1 つと同値なものを論理の制約として持ち ([`logic`])、ノードの伝播に足す (理由は元の行)
 pub(crate) fn lcg1(c: char) -> bool {
     static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-    V.get_or_init(|| env_str!("ENOMOTO_MIP_LCG1").map(|v| if v == "1" { "oirkwb".to_string() } else { v.to_string() }).unwrap_or_default()).contains(c)
+    V.get_or_init(|| env_str!("ENOMOTO_MIP_LCG1").map(|v| if v == "1" { "oirkwbl".to_string() } else { v.to_string() }).unwrap_or_default()).contains(c)
 }
 
 /// 試作 `ENOMOTO_MIP_DIVENOGOOD` (既定オフ、analysis/divenogood_20261202): ダイビングで行き詰まったときの衝突を衝突のプールに入れ、木と後の
@@ -129,20 +132,20 @@ pub(crate) fn divenogood(c: char) -> bool {
     V.get_or_init(|| env_str!("ENOMOTO_MIP_DIVENOGOOD").filter(|v| *v != "0").map(|v| if v == "1" { "cfp".to_string() } else { v.to_string() }).unwrap_or_default()).contains(c)
 }
 
-/// 試作 `ENOMOTO_MIP_LSBOOST` (既定オフ、analysis/lsboost_20261202): FJ・Local-MIP・FP の中身の強化。値の文字で部品を選ぶ (`1` = `rbdqfjg`)。
+/// 試作 `ENOMOTO_MIP_LSBOOST` (既定オフ、analysis/lsboost_20261202): FJ・Local-MIP・FP の中身の強化。値の文字で部品を選ぶ (`1` = `rbdqfgv`)。
 /// 新しい閾値は置かない。どれもスレッドごとの乱数・手数だけで決まり、スレッドの数に依らない。
 /// `r` = Local-MIP の再出発を、重みを残したまま違反の最良点 (チェックポイント) へ戻すやり方と、今の全部やり直しの交互にする (cuOpt の escape)、
 /// `b` = Local-MIP の手の比べの同点を robust bonus (行の余裕が許容誤差を超えて「しっかり満たす」行になるかの重み付きの数) で崩す、
 /// `d` = Local-MIP の重みを上げるとき、DDFW の寄付 (上げた分を、同じ列でつながる満たされた行で重みの最も大きい 1 本から引く。下限 1)、
 /// `q` = Local-MIP の全部やり直しを暫定解から始めるときも、暫定解がないときと同じく整数列を乱数で崩す (CP-SAT の fj_restart の perturb)、
 /// `f` = Feasibility Pump が循環しても終わらず、その丸めの点から FJ2・Local-MIP (やり直しの判断まで) を回し、だめなら整数列を乱数で崩して続ける、
-/// `j` = FJ2 が最後の改善からの手間の上限に着いても止めず、全体の手間の上限まで、最良の解 (なければ最初の点) を崩した点から重みを戻して再出発する
-/// (CP-SAT の fj_restart。FJ・Local-MIP の混ぜる形の中では、呼び出しの中で再出発せず、次の FJ の番を混ぜる形の最良の解を崩した点から始める)、
+/// `v` = FJ2 で解がまだないまま最後の改善からの手間の上限に着いたら、全体の手間の上限まで、違反の行の数が最も少なかった点へ戻り、
+/// 違反の残った行ごとに 1 列を乱数で置き直し、重みは残して続ける (崩す量は違反の残った行の数で決まる)、
 /// `g` = 主の暫定解 (RENS・RINS などの解も含む全体の最良) を FJ・Local-MIP の混ぜる形 ([`heuristics::fj_lmip_mix`]) の Local-MIP へ渡し、
 /// Local-MIP の最良より良ければそこから続ける (以後のやり直しもその解から。analysis/survey_20261202 の案 2)
 pub(crate) fn lsboost(c: char) -> bool {
     static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-    V.get_or_init(|| env_str!("ENOMOTO_MIP_LSBOOST").filter(|v| *v != "0" && *v != "off").map(|v| if v == "1" { "rbdqfjg".to_string() } else { v.to_string() }).unwrap_or_default()).contains(c)
+    V.get_or_init(|| env_str!("ENOMOTO_MIP_LSBOOST").filter(|v| *v != "0" && *v != "off").map(|v| if v == "1" { "rbdqfgv".to_string() } else { v.to_string() }).unwrap_or_default()).contains(c)
 }
 
 pub(crate) fn gr_auto() -> bool {
@@ -2449,6 +2452,10 @@ pub(crate) fn solve_problem(p: &MipProblem, params: MipParams, use_presolve: boo
     let _gfix_sub = params.submip.then(domain::GfixSubScope::enter);
     // `ENOMOTO_MIP_SUBMIP_FEASTOL` ([`crate::presolve::submip_feastol_on`]): サブ MIP の前処理の実行不能の判定を MIP の実行可能性の許容誤差より厳しくしない
     let _sub_feastol = (params.submip && crate::presolve::submip_feastol_on()).then(crate::presolve::SubmipFeasTolScope::enter);
+    // 試作 `ENOMOTO_MIP_LBBOARD` ([`lbboard`]): 一番外の求解の間だけ厳密な下界の口を置く (ポートフォリオのスレッドなら共有の口、なければ新しく作る)
+    let _board = outer.then(|| {
+        lbboard::BoardScope::enter(lbboard::lbboard_on().then(|| solver::thread_portfolio_board().unwrap_or_else(|| std::sync::Arc::new(lbboard::LbBoard::new()))))
+    });
     if outer {
         subb::reset();
         heur_subfix::reset();
@@ -3593,6 +3600,9 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
             }
             // 成分分解 `ENOMOTO_MIP_COMPSPLIT` (2026-12-01 に既定化、`=0` で切る。analysis/components_20261201): 対称性の検出の前に連結成分に分け、成分ごとに MIP として解く
             // ([`compsplit::try_solve`]。対称性の検出は成分ごとの求解の中で行う)。分けたら、この問題では対称性を探さず木も作らない
+            // 試作 `ENOMOTO_MIP_DOMIMPL` (既定では使わない。analysis/cpsatpre_20261202 5 節): 0-1 列どうしの支配から含意の行 y_k ≤ y_j を足す
+            // ([`dom_implication_rows`])。対称性の検出が足した行を見るよう、検出 (と成分分解) の前に置く
+            let prob = if env_str!("ENOMOTO_MIP_DOMIMPL").is_some_and(|v| v != "0") && !early_sol && !params.submip { dom_implication_rows(prob, params.verbose) } else { prob };
             let comp_r = if !early_sol { compsplit::try_solve(&prob, remaining(params)) } else { None };
             let prob = if comp_r.is_none() && !early_sol && (!params.submip || subb::sub_tables()) && params.restarts == 0 && env_str!("ENOMOTO_MIP_NO_SYMMETRY").is_none() && !sym_late {
                 add_symmetry_rows(prob, params.verbose, &mut postsolve, false)
@@ -4858,6 +4868,248 @@ impl Drop for SubSymNote {
     }
 }
 
+/// 試作 `ENOMOTO_MIP_DOMIMPL` の本体 (CP-SAT の DetectDominanceRelations の `domination: added implications`、analysis/cpsatpre_20261202)。
+/// 文字 y (0-1 列 x の y = x か y = 1 − x) について、y_j が y_k を支配する (最小化で費用 c(y_j) ≤ c(y_k)、上限側の行で係数 a(y_j) ≤ a(y_k)、
+/// 下限側の行で a(y_j) ≥ a(y_k)) なら、y_k = 1・y_j = 0 の解は y_k を 0・y_j を 1 に入れ替えても実行可能で目的も悪くならない。
+/// 支配に順位 r (y_j が y_k を支配すれば r(y_j) > r(y_k)、r(1 − y) = −r(y)。互いに支配する組は下の f の大きい方を上に) をつけると、
+/// Σ r(y) y (すべての文字で) は入れ替えで 2 (r(y_j) − r(y_k)) > 0 増えるので、それが最大の最適解は、足すすべての含意 y_k ≤ y_j を同時に満たす。含意は行 (y_k − y_j ≤ 0) として足し、後の対称性の検出が見る。
+/// 候補は、y_k が行を助ける向き (上限側で係数が負、下限側で正) の行のうち最も短いものの列 (y_j が y_k を支配するならそこに入る)。
+/// 調べる組の数は非零の数に比例させる (20 × 非零 + 10 万)。すでに固定まで進めた組は前処理 ([`dominated_binary_fixings`]) が扱う。
+fn dom_implication_rows(mut prob: MipProblem, verbose: bool) -> MipProblem {
+    let t0 = std::time::Instant::now();
+    let n = prob.n;
+    let binary: Vec<bool> = (0..n).map(|j| prob.is_int[j] && prob.col_lo[j] == 0.0 && prob.col_up[j] == 1.0).collect();
+    let mut cols: Vec<Vec<(usize, f64)>> = prob.cols.clone();
+    for c in cols.iter_mut() {
+        c.sort_unstable_by_key(|e| e.0);
+    }
+    // 文字 (j, sj) が (k, sk) を支配するか
+    let dominates = |j: usize, sj: f64, k: usize, sk: f64| -> bool {
+        if sj * prob.cost[j] > sk * prob.cost[k] + 1e-9 * (1.0 + prob.cost[k].abs()) {
+            return false;
+        }
+        let (cj, ck) = (&cols[j], &cols[k]);
+        let (mut a, mut b) = (0, 0);
+        while a < cj.len() || b < ck.len() {
+            let (i, aj, ak) = if b >= ck.len() || (a < cj.len() && cj[a].0 < ck[b].0) {
+                a += 1;
+                (cj[a - 1].0, sj * cj[a - 1].1, 0.0)
+            } else if a >= cj.len() || ck[b].0 < cj[a].0 {
+                b += 1;
+                (ck[b - 1].0, 0.0, sk * ck[b - 1].1)
+            } else {
+                a += 1;
+                b += 1;
+                (cj[a - 1].0, sj * cj[a - 1].1, sk * ck[b - 1].1)
+            };
+            let tol = 1e-9 * (1.0 + aj.abs().max(ak.abs()));
+            if prob.row_up[i].is_finite() && aj > ak + tol {
+                return false;
+            }
+            if prob.row_lo[i].is_finite() && aj < ak - tol {
+                return false;
+            }
+        }
+        true
+    };
+    let budget = 20 * prob.nnz as u64 + 100_000;
+    let mut pairs = 0u64;
+    let mut seen: std::collections::HashSet<(u32, u32)> = std::collections::HashSet::new();
+    let mut add: Vec<(usize, f64, usize, f64)> = Vec::new(); // (k, sk, j, sj): y_k ≤ y_j
+    'k: for k in 0..n {
+        if !binary[k] {
+            continue;
+        }
+        for sk in [1.0f64, -1.0] {
+            // y_k が行を助ける向きの最も短い行
+            let help = cols[k].iter().filter(|&&(i, a)| (prob.row_lo[i].is_finite() && sk * a > 0.0) || (prob.row_up[i].is_finite() && sk * a < 0.0)).min_by_key(|&&(i, _)| prob.rows[i].len());
+            let Some(&(i0, _)) = help else { continue };
+            for &(j, _) in &prob.rows[i0] {
+                if j == k || !binary[j] {
+                    continue;
+                }
+                for sj in [1.0f64, -1.0] {
+                    pairs += 1;
+                    if pairs > budget {
+                        break 'k;
+                    }
+                    if !dominates(j, sj, k, sk) {
+                        continue;
+                    }
+                    // 互いに支配する組は f(y) = s (列の番号 + 1) の大きい方を上にする。f(1 − x) = −f(x) なので、y_j が y_k の上なら
+                    // 否定どうしでは ¬y_k が ¬y_j の上になり (含意 y_k ≤ y_j と同じ向き)、同じ 2 列に逆向きの含意を足して両方を 0 に
+                    // 縛ることがない (同じ列が詰め込みの行に 2 本あるとき、どちらか 1 本を残せる)
+                    let f = |c: usize, sc: f64| sc * (c as f64 + 1.0);
+                    if f(j, sj) < f(k, sk) && dominates(k, sk, j, sj) {
+                        continue;
+                    }
+                    let lk = 2 * k as u32 + (sk < 0.0) as u32;
+                    let lj = 2 * j as u32 + (sj < 0.0) as u32;
+                    // y_k ≤ y_j と ¬y_j ≤ ¬y_k は同じ行
+                    if seen.insert((lk, lj).min((lj ^ 1, lk ^ 1))) {
+                        add.push((k, sk, j, sj));
+                    }
+                }
+            }
+        }
+    }
+    let m0 = prob.m;
+    for &(k, sk, j, sj) in &add {
+        // y_k − y_j ≤ 0。y = x (s = +1) か 1 − x (s = −1)
+        let mut rhs = 0.0;
+        let ck = if sk > 0.0 {
+            1.0
+        } else {
+            rhs += 1.0;
+            -1.0
+        };
+        let cj = if sj > 0.0 {
+            -1.0
+        } else {
+            rhs -= 1.0;
+            1.0
+        };
+        let i = prob.rows.len();
+        prob.rows.push(vec![(k.min(j), if k < j { ck } else { cj }), (k.max(j), if k < j { cj } else { ck })]);
+        prob.row_lo.push(f64::NEG_INFINITY);
+        // 定数 rhs (y_k の 1 − x_k の 1 と、−y_j の −(1 − x_j) の −1) を右辺へ
+        prob.row_up.push(-rhs);
+        prob.cols[k].push((i, ck));
+        prob.cols[j].push((i, cj));
+    }
+    prob.m = prob.rows.len();
+    prob.nnz += 2 * (prob.m - m0);
+    if verbose {
+        eprintln!("MIP: presolve: DOMIMPL added {} implication rows from the column dominance ({pairs} pairs checked, {:.2}s)", add.len(), t0.elapsed().as_secs_f64());
+    }
+    prob
+}
+
+/// 試作 `ENOMOTO_MIP_SYMAMO` の本体 (CP-SAT の前処理の `Num fixable by intersecting at_most_one with orbits`、analysis/cpsatpre_20261202)。
+/// 群 H (生成元 `sym` のうち残したもの) の軌道 O と行 i の交わり I (行 i の向きで係数が正の O の列) が 2 列以上で、I のどの 2 列も同時に 1 になれない
+/// (I の小さい方から 2 つの係数の和が、右辺から行の最小活動量を引いた値を超える) なら、I の代表 r (最小の番号) 以外を 0 に固定する。
+/// 正しさ: x が実行可能で I の列 j が 1 なら、j を r に写す H の元 g で g(x) も実行可能で目的値は同じ、g(x) は行 i を満たすので I で 1 なのは r だけ。
+/// O が自由な 0-1 列だけからなるときに使う。固定の後の問題の対称性として正しいのは、固定した列の集合をそれ自身に写す生成元だけなので、ほかは捨て、
+/// 残りの生成元で軌道と交わりを数え直す (捨てた生成元があるときだけ)。閾値は使わない。手間は (残す生成元の数が変わった回数 + 1) × (非零 + 生成元の台)。
+fn sym_amo_fix(sym: Option<symmetry::Symmetry>, mut prob: MipProblem, verbose: bool) -> (Option<symmetry::Symmetry>, MipProblem) {
+    let Some(s) = sym else { return (None, prob) };
+    let t0 = std::time::Instant::now();
+    let n = prob.n;
+    let moved: Vec<Vec<(usize, usize)>> = s.generators.iter().map(|g| (0..n).filter(|&j| g[j] != j).map(|j| (j, g[j])).collect()).collect();
+    let mut keep = vec![true; s.generators.len()];
+    let mut fixed = vec![false; n];
+    let (mut nfix, mut nsets, mut passes) = (0usize, 0usize, 0usize);
+    fn root(uf: &mut [usize], mut x: usize) -> usize {
+        while uf[x] != x {
+            uf[x] = uf[uf[x]];
+            x = uf[x];
+        }
+        x
+    }
+    loop {
+        passes += 1;
+        // 残した生成元での軌道 (根の番号)
+        let mut uf: Vec<usize> = (0..n).collect();
+        for (gi, mv) in moved.iter().enumerate() {
+            if keep[gi] {
+                for &(j, gj) in mv {
+                    let (x, y) = (root(&mut uf, j), root(&mut uf, gj));
+                    if x != y {
+                        uf[x] = y;
+                    }
+                }
+            }
+        }
+        let lab: Vec<usize> = (0..n).map(|j| root(&mut uf, j)).collect();
+        let mut size = vec![0usize; n];
+        let mut good = vec![true; n]; // 軌道が自由な 0-1 列だけからなるか
+        for j in 0..n {
+            size[lab[j]] += 1;
+            if !(prob.is_int[j] && prob.col_lo[j] == 0.0 && prob.col_up[j] == 1.0) || fixed[j] {
+                good[lab[j]] = false;
+            }
+        }
+        // 行ごとに交わりを数え、軌道ごとに最も大きい交わりの行を取る
+        let mut best: std::collections::HashMap<usize, (usize, usize, f64)> = std::collections::HashMap::new(); // 軌道 → (|I|, 行, 向き)
+        let mut cnt: std::collections::HashMap<usize, (usize, f64, f64)> = std::collections::HashMap::new();
+        for i in 0..prob.m {
+            for sg in [1.0f64, -1.0] {
+                let rhs = if sg > 0.0 { prob.row_up[i] } else { -prob.row_lo[i] };
+                if !rhs.is_finite() {
+                    continue;
+                }
+                let mut l = 0.0f64;
+                cnt.clear();
+                for &(j, a) in &prob.rows[i] {
+                    let a = sg * a;
+                    let b = if a > 0.0 { prob.col_lo[j] } else { prob.col_up[j] };
+                    l += a * b;
+                    let q = lab[j];
+                    if a > 0.0 && size[q] >= 2 && good[q] {
+                        let e = cnt.entry(q).or_insert((0, f64::INFINITY, f64::INFINITY));
+                        e.0 += 1;
+                        if a < e.1 {
+                            e.2 = e.1;
+                            e.1 = a;
+                        } else if a < e.2 {
+                            e.2 = a;
+                        }
+                    }
+                }
+                if !l.is_finite() {
+                    continue;
+                }
+                for (&q, &(c, c1, c2)) in &cnt {
+                    if c >= 2 && c1 + c2 > rhs - l + 1e-9 * (1.0 + rhs.abs()) && best.get(&q).is_none_or(|b| b.0 < c) {
+                        best.insert(q, (c, i, sg));
+                    }
+                }
+            }
+        }
+        if best.is_empty() {
+            break;
+        }
+        // 軌道の番号の順に固定する。生成元を捨てたら数え直す
+        let mut qs: Vec<(usize, (usize, usize, f64))> = best.into_iter().collect();
+        qs.sort_by_key(|&(q, _)| q);
+        let kept_before = keep.iter().filter(|&&k| k).count();
+        for (q, (_, i, sg)) in qs {
+            if keep.iter().filter(|&&k| k).count() != kept_before {
+                break;
+            }
+            let mut inter: Vec<usize> = prob.rows[i].iter().filter(|&&(j, a)| lab[j] == q && sg * a > 0.0).map(|&(j, _)| j).collect();
+            inter.sort_unstable();
+            for &j in &inter[1..] {
+                prob.col_up[j] = 0.0;
+                fixed[j] = true;
+            }
+            nfix += inter.len() - 1;
+            nsets += 1;
+            for (gi, mv) in moved.iter().enumerate() {
+                if keep[gi] && mv.iter().any(|&(j, gj)| fixed[j] != fixed[gj]) {
+                    keep[gi] = false;
+                }
+            }
+        }
+        if keep.iter().filter(|&&k| k).count() == kept_before || !keep.iter().any(|&k| k) {
+            break;
+        }
+    }
+    if verbose {
+        eprintln!(
+            "MIP: symmetry: SYMAMO fixed {nfix} columns to 0 in {nsets} orbit-row intersections; {} of {} generators kept ({passes} passes, {:.2}s)",
+            keep.iter().filter(|&&k| k).count(),
+            s.generators.len(),
+            t0.elapsed().as_secs_f64()
+        );
+    }
+    if nfix == 0 {
+        return (Some(s), prob);
+    }
+    let gens: Vec<Vec<usize>> = s.generators.into_iter().zip(&keep).filter(|(_, &k)| k).map(|(g, _)| g).collect();
+    (symmetry::Symmetry::from_generators(n, gens), prob)
+}
+
 fn add_symmetry_rows(prob: MipProblem, verbose: bool, postsolve: &mut Vec<crate::presolve::PostsolveStep>, restart: bool) -> MipProblem {
     let _pt = pretime::guard("sym");
     let t0 = std::time::Instant::now();
@@ -5083,6 +5335,9 @@ fn add_symmetry_rows(prob: MipProblem, verbose: bool, postsolve: &mut Vec<crate:
         let prob = if merge.is_empty() { prob } else { merge_twin_classes(prob, &merge, postsolve) };
         (symmetry::Symmetry::from_generators(n, gens), prob)
     };
+    // 試作 `ENOMOTO_MIP_SYMAMO` (既定では使わない。analysis/cpsatpre_20261202 5 節): 「高々 1 つ」の行に入る軌道を、代表の 1 列を残して 0 に固定する
+    // ([`sym_amo_fix`])。固定は下の SYM_ORIG より前に入れる (ヒューリスティクスの解も固定を守る)
+    let (sym, prob) = if env_str!("ENOMOTO_MIP_SYMAMO").is_some_and(|v| v != "0") && !in_sub { sym_amo_fix(sym, prob, verbose) } else { (sym, prob) };
     // 対称性の行・固定を加える前の問題 (ヒューリスティクスはこちらで解を探し、並べ替えてから使う)
     SYM_ORIG.with(|t| *t.borrow_mut() = Some(std::rc::Rc::new(prob.clone())));
     SYM_SST_CHAIN.with(|t| *t.borrow_mut() = None);
@@ -6577,7 +6832,7 @@ fn presolve_mip(p: &MipProblem, verbose: bool, submip: bool, lp_probe_secs: Opti
         let fix = dominated_binary_fixings(p);
         let nfree = (0..p.n).filter(|&j| p.col_lo[j] < p.col_up[j]).count();
         let min_frac = tunable!("ENOMOTO_T_MIP_DOMCOL_MIN_FRAC", 0.1, f64);
-        let keep = !fix.is_empty() && (fix.len() as f64) >= min_frac * nfree as f64;
+        let keep = !fix.is_empty() && (domcol_all().is_some() || (fix.len() as f64) >= min_frac * nfree as f64);
         if verbose {
             eprintln!("MIP: presolve: {} dominated binaries before the presolve, {} (of {nfree} free columns, {:.2}s, ENOMOTO_MIP_INTSING o)", fix.len(), if keep { "fixed" } else { "dropped" }, t0.elapsed().as_secs_f64());
         }
@@ -7072,7 +7327,7 @@ fn presolve_mip_depth(p: &MipProblem, verbose: bool, submip: bool, lp_probe_secs
         // (analysis/vsscip_slow_20261118/tree2/README.md 4 節) で遅くなった nw04 (3440 / 87482 列 = 3.9%、2.35 倍)・nu25-pr12 (3.6%、1.58 倍)・
         // fiber (2.4%、1.35 倍) は固定が少なく、効いた rail507・fast0507 (58%)・air03 (21%) と分かれる
         let min_frac = tunable!("ENOMOTO_T_MIP_DOMCOL_MIN_FRAC", 0.1, f64);
-        if min_frac > 0.0 && !fix.is_empty() {
+        if min_frac > 0.0 && !fix.is_empty() && domcol_all().is_none() {
             let nfree0 = (0..n).filter(|&j| prob.col_lo[j] < prob.col_up[j]).count();
             if (fix.len() as f64) < min_frac * nfree0 as f64 {
                 if verbose {
@@ -7097,7 +7352,12 @@ fn presolve_mip_depth(p: &MipProblem, verbose: bool, submip: bool, lp_probe_secs
             }
             held > 0
         };
-        if intsing_release || (!fix.is_empty() && fix.len() as f64 >= tunable!("ENOMOTO_T_MIP_DOMCOL_REPRESOLVE_FRAC", 0.05, f64) * nfree as f64) {
+        let represolve = match domcol_all() {
+            Some('r') => !fix.is_empty(),
+            Some(_) => false,
+            None => !fix.is_empty() && fix.len() as f64 >= tunable!("ENOMOTO_T_MIP_DOMCOL_REPRESOLVE_FRAC", 0.05, f64) * nfree as f64,
+        };
+        if intsing_release || represolve {
             DOMCOL_REPRESOLVING.with(|f| f.set(true));
             let r = presolve_mip(&prob, verbose, submip, None);
             DOMCOL_REPRESOLVING.with(|f| f.set(false));
@@ -9398,6 +9658,230 @@ thread_local! {
     static PROBREP_LAST: std::cell::RefCell<Option<ProbRepSnap>> = const { std::cell::RefCell::new(None) };
 }
 
+/// [`probe`] の `ENOMOTO_MIP_PRBDUAL`: 分岐の伝播の後 (`dom` はその分岐の境界、`pos` は分岐の前の積み上げ) に [`prb_dual_fix`] で
+/// 双対の固定をして伝播する。戻り値は (分岐が実行可能か, 双対の固定をしたならそのときの変わった列の境界)。双対の固定は分岐の中の
+/// 実行可能性を保つ (錠のない向きに動かしても、どの行も破らない) ので、伝播で矛盾すれば分岐そのものが実行不能
+fn prb_dual_branch(prob: &MipProblem, dom: &mut domain::Domain, pos: usize, ch: &[(usize, bool, f64)], cnt: &mut (usize, usize, usize)) -> (bool, Option<Vec<(usize, f64, f64)>>) {
+    let k = prb_dual_fix(prob, dom, ch);
+    if k == 0 {
+        // 固定がなければ分岐の境界は ch のまま (外包は既定の処理と同じなので取らない)
+        return (true, None);
+    }
+    cnt.0 += k;
+    if !dom.propagate(prob) {
+        cnt.1 += 1;
+        return (false, None);
+    }
+    let mut seen = std::collections::HashSet::new();
+    let b: Vec<(usize, f64, f64)> = dom.changes_since(pos).filter(|&(c, _, _)| seen.insert(c)).map(|(c, _, _)| (c, dom.lo[c], dom.up[c])).collect();
+    (true, Some(b))
+}
+
+/// 分岐の中の双対の固定 (`ENOMOTO_MIP_PRBDUAL`): 分岐で変わった列 `ch` の行に出る列について、今の境界 `dom` で満たされたままになった
+/// 行の側 (最小の活動量が下限以上、最大の活動量が上限以下) を除いて錠を数え直す。目的の係数が 0 以上で下向きの錠がなければ下限に、
+/// 0 以下で上向きの錠がなければ上限に固定する (閾値なし)。固定した数を返す
+fn prb_dual_fix(prob: &MipProblem, dom: &mut domain::Domain, ch: &[(usize, bool, f64)]) -> usize {
+    use std::collections::{HashMap, HashSet};
+    let mut rows_seen = HashSet::new();
+    let mut cols_seen = HashSet::new();
+    let mut cand = Vec::new();
+    for &(c, _, _) in ch {
+        for &(i, _) in &prob.cols[c] {
+            if rows_seen.insert(i) {
+                for &(k, _) in &prob.rows[i] {
+                    if cols_seen.insert(k) {
+                        cand.push(k);
+                    }
+                }
+            }
+        }
+    }
+    let mut act: HashMap<usize, (f64, f64)> = HashMap::new();
+    let mut fixes: Vec<(usize, bool, f64)> = Vec::new();
+    for k in cand {
+        let (lk, uk) = (dom.lo[k], dom.up[k]);
+        if lk >= uk {
+            continue;
+        }
+        let c = prob.cost[k];
+        let (mut down, mut up) = (false, false);
+        for &(i, a) in &prob.cols[k] {
+            let (mn, mx) = *act.entry(i).or_insert_with(|| {
+                let (mut mn, mut mx) = (0.0f64, 0.0f64);
+                for &(q, b) in &prob.rows[i] {
+                    let (l, u) = (dom.lo[q], dom.up[q]);
+                    if b > 0.0 {
+                        mn += b * l;
+                        mx += b * u;
+                    } else {
+                        mn += b * u;
+                        mx += b * l;
+                    }
+                }
+                (if mn.is_nan() { f64::NEG_INFINITY } else { mn }, if mx.is_nan() { f64::INFINITY } else { mx })
+            });
+            // 満たされたままの側は錠にならない (等しいときも満たされている)
+            let lo_act = prob.row_lo[i].is_finite() && !(mn >= prob.row_lo[i]);
+            let up_act = prob.row_up[i].is_finite() && !(mx <= prob.row_up[i]);
+            if a > 0.0 {
+                down |= lo_act;
+                up |= up_act;
+            } else {
+                down |= up_act;
+                up |= lo_act;
+            }
+            if down && up {
+                break;
+            }
+        }
+        if c >= 0.0 && !down && lk.is_finite() {
+            fixes.push((k, false, lk));
+        } else if c <= 0.0 && !up && uk.is_finite() {
+            fixes.push((k, true, uk));
+        }
+    }
+    let mut n = 0;
+    for (k, to_up, v) in fixes {
+        if to_up {
+            if dom.lo[k] < v {
+                dom.tighten_lower(prob, k, v);
+                n += 1;
+            }
+        } else if dom.up[k] > v {
+            dom.tighten_upper(prob, k, v);
+            n += 1;
+        }
+    }
+    n
+}
+
+/// 試作 `ENOMOTO_MIP_IMPLAGG` (既定では使わない。analysis/survey_20261202 の案 7、Chen ほか arXiv 2607.04313・HiGHS v1.16 PR #3264 の
+/// 「含意を使う行の限界」の形): 片側だけの行 Σ c_q x_q ≤ β (≥ の行は符号を変えて同じ形) の 0-1 列 y について、y を 0 (c_y > 0) または
+/// 1 (c_y < 0) に置いたときの残りの最大の活動量を、プロービングの含意 `implied_bounds` (y = v ⇒ x_k ≤ b / ≥ b) で締めた境界で計算する。
+/// - c_y > 0 で y = 0 の残りの最大 M0 が β より小さければ、d = min(β − M0, c_y) だけ c_y と β を下げる (y = 1 では同じ行、y = 0 では M0 以下で常に成り立つ)
+/// - c_y < 0 で y = 1 の残りの最大 M1 について M1 + c_y < β なら、d = min(β − M1 − c_y, −c_y) だけ c_y を 0 に寄せる (y = 0 では同じ行)
+/// 両側が有限の行 (等式・範囲) は係数を変えると両側が変わるので扱わない。0-1 列の値ごとの実行可能な点の集合は変わらない。
+/// 行ごとに全体の最大を 1 回計算し、y ごとの残りの最大は y 自身と含意のある列の差分で求める (閾値なし)。変えた係数の数を返す
+fn impl_coef_tighten(prob: &mut MipProblem, lo: &[f64], up: &[f64]) -> usize {
+    use std::collections::HashMap;
+    let n = prob.n;
+    // (y, v) ⇒ [(k, 上限か, b)]
+    let mut imp: HashMap<(usize, bool), Vec<(usize, bool, f64)>> = HashMap::new();
+    for &(y, v, k, upper, b) in &prob.implied_bounds {
+        imp.entry((y as usize, v)).or_default().push((k as usize, upper, b));
+    }
+    if imp.is_empty() {
+        return 0;
+    }
+    let is_bin = |j: usize| prob.is_int[j] && lo[j] == 0.0 && up[j] == 1.0;
+    // 列 q (係数 c) の最大への寄与 (境界 l・u)。無限なら None
+    let contrib = |c: f64, l: f64, u: f64| -> Option<f64> {
+        let v = if c > 0.0 { c * u } else { c * l };
+        v.is_finite().then_some(v)
+    };
+    let mut changed = 0usize;
+    for i in 0..prob.m {
+        let (rl, ru) = (prob.row_lo[i], prob.row_up[i]);
+        let sign = match (rl.is_finite(), ru.is_finite()) {
+            (false, true) => 1.0,
+            (true, false) => -1.0,
+            _ => continue,
+        };
+        let beta = if sign > 0.0 { ru } else { -rl };
+        if !prob.rows[i].iter().any(|&(j, _)| is_bin(j) && (imp.contains_key(&(j, false)) || imp.contains_key(&(j, true)))) {
+            continue;
+        }
+        let pos: HashMap<usize, usize> = prob.rows[i].iter().enumerate().map(|(q, &(j, _))| (j, q)).collect();
+        // 全体の最大 (有限の寄与の和と、無限の寄与の数)
+        let (mut tot, mut ninf) = (0.0f64, 0usize);
+        for &(j, a) in &prob.rows[i] {
+            match contrib(sign * a, lo[j], up[j]) {
+                Some(v) => tot += v,
+                None => ninf += 1,
+            }
+        }
+        let mut beta_new = beta;
+        let ys: Vec<usize> = prob.rows[i].iter().map(|&(j, _)| j).filter(|&j| is_bin(j)).collect();
+        for y in ys {
+            let q = pos[&y];
+            let cy = sign * prob.rows[i][q].1;
+            if cy == 0.0 {
+                continue;
+            }
+            let v = cy < 0.0; // 0 に置くのは c_y > 0 のとき、1 に置くのは c_y < 0 のとき
+            let Some(list) = imp.get(&(y, v)) else { continue };
+            // 残りの最大 = 全体 − y の寄与 + 含意で締めた列の寄与の差
+            let cy_contrib = contrib(cy, lo[y], up[y]).unwrap();
+            let (mut rest, mut rinf) = (tot - cy_contrib, ninf);
+            let mut seen: HashMap<usize, (f64, f64)> = HashMap::new();
+            for &(k, upper, b) in list {
+                if k == y || !pos.contains_key(&k) {
+                    continue;
+                }
+                let e = seen.entry(k).or_insert((lo[k], up[k]));
+                if upper {
+                    e.1 = e.1.min(b);
+                } else {
+                    e.0 = e.0.max(b);
+                }
+            }
+            for (&k, &(l2, u2)) in &seen {
+                let ck = sign * prob.rows[i][pos[&k]].1;
+                if l2 > u2 {
+                    // 含意が矛盾 (y = v は実行不能): ここでは扱わない (プロービングが固定するはず)
+                    rest = f64::NAN;
+                    break;
+                }
+                match (contrib(ck, lo[k], up[k]), contrib(ck, l2, u2)) {
+                    (Some(a0), Some(a1)) => rest += a1 - a0,
+                    (None, Some(a1)) => {
+                        rinf -= 1;
+                        rest += a1;
+                    }
+                    _ => {}
+                }
+            }
+            if rinf > 0 || !rest.is_finite() {
+                continue;
+            }
+            // y を置いた側の行の最大 (c_y > 0: y = 0 なので rest、c_y < 0: y = 1 なので rest + c_y)
+            let m = if cy > 0.0 { rest } else { rest + cy };
+            let tol = 1e-7 * (1.0 + beta_new.abs());
+            if m >= beta_new - tol {
+                continue;
+            }
+            let d = (beta_new - m).min(cy.abs());
+            let cy_new = if cy > 0.0 { cy - d } else { cy + d };
+            if cy > 0.0 {
+                beta_new -= d;
+            }
+            // 全体の最大を直す (y の寄与が変わる)
+            tot += contrib(cy_new, lo[y], up[y]).unwrap_or(0.0) - cy_contrib;
+            prob.rows[i][q].1 = sign * cy_new;
+            changed += 1;
+        }
+        if beta_new != beta {
+            if sign > 0.0 {
+                prob.row_up[i] = beta_new;
+            } else {
+                prob.row_lo[i] = -beta_new;
+            }
+        }
+        prob.rows[i].retain(|&(_, a)| a.abs() > 1e-12);
+    }
+    if changed > 0 {
+        let mut cols: Vec<Vec<(usize, f64)>> = vec![Vec::new(); n];
+        for (i, r) in prob.rows.iter().enumerate() {
+            for &(j, v) in r {
+                cols[j].push((i, v));
+            }
+        }
+        prob.cols = cols;
+        prob.nnz = prob.rows.iter().map(|r| r.len()).sum();
+    }
+    changed
+}
+
 fn probe(prob: &mut MipProblem, verbose: bool, submip: bool) -> Option<bool> {
     let _pt = pretime::guard("probe");
     if enum_presolve_mode().is_some() && enum_where() == "loop" && !submip && !ENUM_LOOP_IN.with(|f| f.get()) {
@@ -9726,6 +10210,10 @@ fn probe(prob: &mut MipProblem, verbose: bool, submip: bool) -> Option<bool> {
     // に行の置き換えを集める。CglPreProcess.cpp 110-130、CglProbing.cpp 5893-6060・6677-6772) にならう。候補は行ごとに
     // 新しい行の係数の絶対値の和が最小の 1 本だけ残し (CglProbing と同じ)、プロービングの後でまとめて行を置き換える
     let want_strengthen = env_str!("ENOMOTO_MIP_PROBE_STRENGTHEN").is_some() && !submip;
+    // 試作 `ENOMOTO_MIP_PRBDUAL` ([`prb_dual_fix`]、既定では使わない。analysis/survey_20261202 の案 6、HiGHS v1.16 PR #3244): 各分岐の伝播の後で
+    // 双対の固定をしてもう一度伝播する。分岐が実行不能になれば x_j を逆に固定し、両方の分岐の境界の外包で大域の境界を締める (含意には入れない)
+    let prbdual = env_str!("ENOMOTO_MIP_PRBDUAL").is_some() && !submip;
+    let mut prbdual_n = (0usize, 0usize, 0usize); // (分岐の中の双対の固定, それで実行不能になった分岐, 外包で締めた境界)
     let mut st_mark: Vec<bool> = if want_strengthen { vec![false; prob.m] } else { Vec::new() };
     let mut st_touched: Vec<usize> = Vec::new();
     // x_j = 0 と x_j = 1 で見つけた候補 (行, 列 j の係数の増分, 下限の増分, 上限の増分)
@@ -9922,6 +10410,8 @@ fn probe(prob: &mut MipProblem, verbose: bool, submip: bool) -> Option<bool> {
                 None
             };
             let mut derived: Option<ProbeDerived> = None;
+            // `ENOMOTO_MIP_PRBDUAL`: 両方の分岐の双対の固定の後の境界 (外包を取って大域の境界を締める)
+            let mut prbdual_hull: Option<(Vec<(usize, f64, f64)>, Vec<(usize, f64, f64)>)> = None;
             let (ok0, ch0, ok1, ch1) = if let Some(r) = spec_res {
                 n_spec_used += 1;
                 let w = spec_w.get();
@@ -9941,6 +10431,8 @@ fn probe(prob: &mut MipProblem, verbose: bool, submip: bool) -> Option<bool> {
                 if want_strengthen && ok0 {
                     probe_strengthen_collect(prob, &dom.lo, &dom.up, j, false, &ch0, &mut st_mark, &mut st_touched, &mut st_c0);
                 }
+                // `ENOMOTO_MIP_PRBDUAL`: この分岐の双対の固定と伝播の後の境界 (変わった列だけ)。実行不能になれば ok0 を偽にする
+                let (ok0, pd0) = if prbdual && ok0 { prb_dual_branch(prob, &mut dom, pos, &ch0, &mut prbdual_n) } else { (ok0, None) };
                 dom.backtrack_to(prob, pos);
                 // x_j = 1
                 dom.tighten_lower(prob, j, 1.0);
@@ -9950,7 +10442,9 @@ fn probe(prob: &mut MipProblem, verbose: bool, submip: bool) -> Option<bool> {
                 if want_strengthen && ok1 {
                     probe_strengthen_collect(prob, &dom.lo, &dom.up, j, true, &ch1, &mut st_mark, &mut st_touched, &mut st_c1);
                 }
+                let (ok1, pd1) = if prbdual && ok1 { prb_dual_branch(prob, &mut dom, pos, &ch1, &mut prbdual_n) } else { (ok1, None) };
                 dom.backtrack_to(prob, pos);
+                prbdual_hull = pd0.zip(pd1);
                 if pool.is_some() {
                     sum_units += 2.5 * (dom.debug_work() - u0.0) as f64 + 5.0 * (domain::act_work() - u0.1) as f64;
                     n_units += 1;
@@ -10149,12 +10643,42 @@ fn probe(prob: &mut MipProblem, verbose: bool, submip: bool) -> Option<bool> {
                     }
                 }
             }
+            // `ENOMOTO_MIP_PRBDUAL`: 両方の分岐が通ったとき、双対の固定を含めた両分岐の境界の外包で大域の境界を締める。
+            // 分岐 b の境界は「分岐 b の中に、その境界を満たす (分岐の中で) 最適な解がある」ことを表すので、外包は全体の最適な解の 1 つを残す
+            if let Some((h0, h1)) = prbdual_hull.take().filter(|_| ok0 && ok1) {
+                let m1: std::collections::HashMap<usize, (f64, f64)> = h1.iter().map(|&(k, l, u)| (k, (l, u))).collect();
+                let mut any = false;
+                for &(k, l0, u0) in &h0 {
+                    if let Some(&(l1, u1)) = m1.get(&k) {
+                        let (l, u) = (l0.min(l1), u0.max(u1));
+                        if l > dom.lo[k] + 1e-9 * (1.0 + l.abs()) {
+                            dom.tighten_lower(prob, k, l);
+                            any = true;
+                            prbdual_n.2 += 1;
+                        }
+                        if u < dom.up[k] - 1e-9 * (1.0 + u.abs()) {
+                            dom.tighten_upper(prob, k, u);
+                            any = true;
+                            prbdual_n.2 += 1;
+                        }
+                    }
+                }
+                if any {
+                    ver += 1;
+                    if !dom.propagate(prob) {
+                        return Some(false);
+                    }
+                }
+            }
             contingent += (fixed + tightened - found0) as f64;
         }
         // もう一巡するのは、この巡で候補の 1% 以上を固定したときだけ
         if ((fixed - fixed_pass0) as f64) < 0.01 * cands.len() as f64 {
             break;
         }
+    }
+    if prbdual && verbose {
+        eprintln!("MIP: probing: PRBDUAL: {} dual fixings in branches, {} branches infeasible by them, {} bounds tightened by the hull", prbdual_n.0, prbdual_n.1, prbdual_n.2);
     }
     // `ENOMOTO_MIP_CLQPRB` の `n` (試作、analysis/prbimp_20261113.md): 含意を使っても何も固定・締め付けられなければ (固定・締め付けの数が
     // 候補の `ENOMOTO_T_MIP_CLQPRB_N_FRAC` (既定 0) 以下なら)、集めた含意・同値な組を捨てて既定の形でプロービングをやり直す。
@@ -10299,7 +10823,10 @@ fn probe(prob: &mut MipProblem, verbose: bool, submip: bool) -> Option<bool> {
         let found2 = equiv.len() - n0;
         if equiv2 {
             // 組は両向きで 2 回ずつ数える (j から k、k から j) ので半分で比べる
-            if (found2 / 2) as f64 >= tunable!("ENOMOTO_T_MIP_PROBE_EQUIV2_MIN_FRAC", 0.05, f64) * cands.len() as f64 && found2 > 0 {
+            // 試作 `ENOMOTO_MIP_PROBE_EQUIV_ALL` (既定では使わない。analysis/cpsatpre_20261202 5 節): 候補の割合で捨てずに、見つけた組はすべて使う
+            // (CP-SAT の Probe は見つけた同値をすべて使う。atlanta-ip は 80 組を見つけて 5% 未満で捨てていた)
+            let all = env_str!("ENOMOTO_MIP_PROBE_EQUIV_ALL").is_some_and(|v| v != "0");
+            if found2 > 0 && (all || (found2 / 2) as f64 >= tunable!("ENOMOTO_T_MIP_PROBE_EQUIV2_MIN_FRAC", 0.05, f64) * cands.len() as f64) {
                 PROBE_EQUIV_FORCE.with(|f| f.set(true));
                 EQUIV2_USED.with(|f| f.set(true));
             } else {
@@ -10416,6 +10943,13 @@ fn probe(prob: &mut MipProblem, verbose: bool, submip: bool) -> Option<bool> {
         eprintln!("MIP: probing: {} implied bounds kept", implied.len());
     }
     prob.implied_bounds = implied;
+    // 試作 `ENOMOTO_MIP_IMPLAGG` ([`impl_coef_tighten`]、既定では使わない。analysis/survey_20261202 の案 7): 含意で締めた境界による 0-1 列の係数の強化
+    if env_str!("ENOMOTO_MIP_IMPLAGG").is_some() && !submip {
+        let k = impl_coef_tighten(prob, &dom.lo, &dom.up);
+        if verbose {
+            eprintln!("MIP: probing: IMPLAGG: {k} coefficients of binaries tightened with {} implied bounds", prob.implied_bounds.len());
+        }
+    }
     // `ENOMOTO_MIP_PROBE_STRENGTHEN`: 集めた行の置き換えを当てる (列 j が固定された行は飛ばす。固定で行から消える)
     if want_strengthen && !st_best.is_empty() {
         let mut rows_sorted: Vec<(usize, (f64, usize, f64, f64, f64))> = st_best.into_iter().collect();
@@ -11938,6 +12472,19 @@ fn diag_costshift(prob: &MipProblem, base: usize) {
     );
 }
 
+/// 試作 `ENOMOTO_MIP_DOMCOL_ALL` (既定では使わない。analysis/cpsatpre_20261202 5 節): 支配される 0-1 列の固定を、固定が自由な列の
+/// `ENOMOTO_T_MIP_DOMCOL_MIN_FRAC` (0.1) に満たなくても捨てずに使う (CP-SAT の DetectDominanceRelations は閾値なしで固定する)。
+/// 固定の後の前処理のかけ直しも割合 (`ENOMOTO_T_MIP_DOMCOL_REPRESOLVE_FRAC`) で決めない: `r` (`1` も同じ) は固定が 1 本でもあればかけ直す、
+/// `f` はかけ直さずに境界だけ固定する (手間は見つける仕事だけ)。
+pub(crate) fn domcol_all() -> Option<char> {
+    match env_str!("ENOMOTO_MIP_DOMCOL_ALL") {
+        None => None,
+        Some(v) if v == "0" || v == "off" => None,
+        Some(v) if v.contains('f') => Some('f'),
+        Some(_) => Some('r'),
+    }
+}
+
 fn dominated_binary_fixings(prob: &MipProblem) -> Vec<(usize, f64)> {
     // `ENOMOTO_MIP_PREGD` の `p` (既定で使う) ([`identical_col_fixings`]): 同じ列で費用の違う列を先に固定し、固定した問題で 0-1 列の支配を調べる
     if pregd('p') {
@@ -12254,6 +12801,60 @@ fn dominated_binary_fixings_with(prob: &MipProblem, pred: bool) -> Vec<(usize, f
                     }
                 }
             }
+        }
+        if env_str!("ENOMOTO_MIP_DOMCOL_DIAG").is_some() {
+            eprintln!("DOMCOL_DIAG: pairs {pairs}/{max_pairs} pred {pred_pairs}/{max_pred_pairs} rev {rev_pairs}/{max_rev} fixed {}", out.len());
+        }
+    }
+    // 試作 `ENOMOTO_MIP_DOMGEN` (既定オフ、analysis/cpsatpre_20261202): 支配する側 y_j の文字の向きに境界がない (sj = +1 で上限 ∞、sj = -1 で下限 -∞) なら、
+    // 支配の補題 (y_k を下げた分 δ を y_j に移しても、行は破れず (≤ 行で a_j ≤ a_k、≥ 行で a_j ≥ a_k、等式で等しい) 目的も悪くならない) で δ = y_k 全部を
+    // 移せるので、y_k = 0 (x_k を文字の向きの境界) の最適解がある。上の (c)・REV は y_j の幅が有限の列だけを扱い、境界のない列 (一般の整数・連続) は漏れる。
+    // 型は上と同じ (整数の y_j が連続の y_k を支配することは使わない)。固定した列は支配する側に使わない (固定ごとに、それまでの固定を入れた問題で補題が成り立つ)。
+    // 候補は REV と同じく y_k が行を助ける向きの最も短い行の列。調べる組の上限は 20 × 非零 + 10 万 (前処理の手間に比例、閾値ではない)。
+    if env_str!("ENOMOTO_MIP_DOMGEN").is_some_and(|v| v != "0") {
+        let nnz: usize = prob.rows.iter().map(|r| r.len()).sum();
+        let max_gen = 20 * nnz + 100_000;
+        let (mut gen_pairs, mut ngen) = (0usize, 0usize);
+        let free = |j: usize| prob.col_lo[j] < prob.col_up[j];
+        'gen: for k in 0..n {
+            if !free(k) || fixed[k] {
+                continue;
+            }
+            for sk in [1.0, -1.0] {
+                let bk = if sk > 0.0 { prob.col_lo[k] } else { prob.col_up[k] };
+                if !bk.is_finite() {
+                    continue;
+                }
+                let best = cols[k]
+                    .iter()
+                    .filter(|&&(i, a)| (prob.row_lo[i].is_finite() && a * sk > 0.0) || (prob.row_up[i].is_finite() && a * sk < 0.0))
+                    .min_by_key(|&&(i, _)| prob.rows[i].len());
+                let Some(&(i0, _)) = best else { continue };
+                for &(j, _) in &prob.rows[i0] {
+                    if j == k || !free(j) || fixed[j] {
+                        continue;
+                    }
+                    for sj in [1.0, -1.0] {
+                        let unb = if sj > 0.0 { prob.col_up[j] == f64::INFINITY } else { prob.col_lo[j] == f64::NEG_INFINITY };
+                        if !unb {
+                            continue;
+                        }
+                        gen_pairs += 1;
+                        if gen_pairs > max_gen {
+                            break 'gen;
+                        }
+                        if dominates(j, sj, k, sk) {
+                            fixed[k] = true;
+                            out.push((k, bk));
+                            ngen += 1;
+                            continue 'gen;
+                        }
+                    }
+                }
+            }
+        }
+        if env_str!("ENOMOTO_MIP_DOMCOL_DIAG").is_some() {
+            eprintln!("DOMCOL_DIAG: DOMGEN pairs {gen_pairs}/{max_gen} fixed {ngen}");
         }
     }
     out
