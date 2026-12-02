@@ -484,7 +484,7 @@ pub(super) struct LocalMip<'a> {
     /// 手間の上限 (手の数 × 1 手の見当の手間 + lift の掃引で見た非零の数。既定は無制限。`pl` が使う。手の数だけでは、実行可能な点で毎回回る
     /// lift の掃引が重い問題 (10teams: 15 秒で 2.7 万手) で止まらなかった)
     pub work_cap: u64,
-    /// 試作 `ENOMOTO_MIP_LMIP_CONTLP` ([`contlp`]): 実行可能な点の連続の列を、整数を固定した LP で決め直す
+    /// `ENOMOTO_MIP_LMIP_CONTLP` (2026-12-02 から既定 `1`、`0` で切る) ([`contlp`]): 実行可能な点の連続の列を、整数を固定した LP で決め直す
     clp: Option<contlp::ContLp>,
 }
 
@@ -775,7 +775,7 @@ impl<'a> LocalMip<'a> {
                     done = true;
                     break;
                 }
-                // 試作 `ENOMOTO_MIP_LMIP_CONTLP`: 連続の列を整数を固定した LP の最適値にする (目的の行もその値で締まる)
+                // `ENOMOTO_MIP_LMIP_CONTLP` (既定 `1`): 連続の列を整数を固定した LP の最適値にする (目的の行もその値で締まる)
                 if let Some(c) = clp.as_mut() {
                     if c.polish(p, &s.lo, &s.up, &mut s.x, z, best_obj, t_end) {
                         s.reset();
