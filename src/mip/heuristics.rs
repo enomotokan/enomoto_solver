@@ -138,6 +138,9 @@ thread_local! {
     /// 試作 `ENOMOTO_MIP_T1MIX` ([`Solver::t1_fj_lmip_mix`]): [`fj_lmip_mix`] を、最後の改善 (始めからは始め) からこの秒数 (時計は
     /// [`fj_lmip_mix`] と同じ) 良い解が出なければ打ち切る (0 = 使わない。並列の FJ のスレッドでは使わない)
     pub(super) static MIX_STALL: std::cell::Cell<f64> = const { std::cell::Cell::new(0.0) };
+    /// 試作 `ENOMOTO_MIP_LSBOOST` の `g` (analysis/survey_20261202 の案 2): 主の暫定解の受け渡し箱 ((版, 解)、主が新しい暫定解を置く) と、
+    /// [`fj_lmip_mix`] の問題の空間への写しの列の尺度 (FJ_P3 の問題なら x / d。`None` なら同じ空間)
+    pub(super) static FJ_MAIN_INC: std::cell::RefCell<Option<MainIncBox>> = const { std::cell::RefCell::new(None) };
 }
 
 /// 主のスレッドが暫定解を持っているか (`FJ_HAS_INC`)。
@@ -145,6 +148,9 @@ thread_local! {
 fn lnsgrow_on() -> bool {
     env_str!("ENOMOTO_MIP_MEMBQ_LNSGROW").is_some()
 }
+
+/// [`FJ_MAIN_INC`] の中身
+pub(super) type MainIncBox = (std::sync::Arc<std::sync::Mutex<(u64, Vec<f64>)>>, Option<std::sync::Arc<Vec<f64>>>);
 
 fn main_has_incumbent() -> bool {
     // 試作 `ENOMOTO_MIP_TICKS` の `j` (時計を手間にしたスレッド): 主の暫定解の有無は時刻で変わるので見ない
@@ -1266,6 +1272,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if !found && infrins_on() && !self.params.submip && self.incumbent.is_none() {
             if let Some(r) = best_r.as_ref() {
                 self.infeas_ref = Some(r.clone());
+                if self.params.verbose {
+                    eprintln!("MIP: INFRINS: feasibility pump found no solution; keeping its closest rounding as the RINS reference");
+                }
             }
         }
         let st3v = fp_stage3_val();
@@ -2246,6 +2255,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
             (10.0 * time_limit).min(remaining)
         } else {
             time_limit
+        };
+        // 試作 `ENOMOTO_MIP_HYBRID` の `a` ([`Solver::alns_cp_timed`]): 根の合間の ALNS-CP は、配分で決めた秒を超えない
+        let time_limit = match self.alns_secs_cap {
+            Some(c) => time_limit.min(c),
+            None => time_limit,
         };
         let params = super::solver::MipParams {
             time_limit,
@@ -4326,6 +4340,10 @@ pub(super) fn fj_lmip_mix(p: &MipProblem, lo: &[f64], up: &[f64], cap: f64, seed
     let stall = MIX_STALL.with(|c| c.get());
     let mut t_imp = 0.0f64;
     let mut stalled = false;
+    // `LSBOOST` の `g`: 主の暫定解 (RENS・RINS などの解も含む全体の最良) が Local-MIP の最良より良ければ、Local-MIP をそこから続ける
+    // ([`super::localmip::LocalMip::inject`]: 受け取った解を最良にし、目的の行を締めて探し直す。以後のやり直しもその解から)
+    let main_inc = if super::lsboost('g') { FJ_MAIN_INC.with(|f| f.borrow().clone()) } else { None };
+    let (mut main_ver, mut n_inj) = (0u64, 0u64);
     while now() < end_now(&best) && !stop.load(Ordering::Relaxed) {
         // `MIX_STALL` (`ENOMOTO_MIP_T1MIX`): 最後の改善からその秒数、良い解が出なければ打ち切る
         if stall > 0.0 && now() - t_imp >= stall {
@@ -4340,6 +4358,25 @@ pub(super) fn fj_lmip_mix(p: &MipProblem, lo: &[f64], up: &[f64], cap: f64, seed
         };
         let use_lm = lm.as_ref().is_some_and(|l| !l.done) && t_lm < lm_share * (t_fj + t_lm) - 1e-9;
         let t = now();
+        if use_lm {
+            if let (Some((bx, d)), Some(l)) = (main_inc.as_ref(), lm.as_mut()) {
+                let x = {
+                    let g = bx.lock().unwrap();
+                    (g.0 != main_ver && !g.1.is_empty()).then(|| {
+                        main_ver = g.0;
+                        match d {
+                            Some(d) => g.1.iter().zip(d.iter()).map(|(v, s)| v / s).collect::<Vec<f64>>(),
+                            None => g.1.clone(),
+                        }
+                    })
+                };
+                if let Some(x) = x {
+                    if l.inject(&x) {
+                        n_inj += 1;
+                    }
+                }
+            }
+        }
         let got: Option<Vec<f64>> = if use_lm {
             let l = lm.as_mut().unwrap();
             let before = l.best_obj();
@@ -4379,7 +4416,7 @@ pub(super) fn fj_lmip_mix(p: &MipProblem, lo: &[f64], up: &[f64], cap: f64, seed
     }
     if env_str!("ENOMOTO_MIP_FJ_DEBUG").is_some() {
         eprintln!(
-            "MIP:   FJ/Local-MIP mix: FJ {n_fj} runs {t_fj:.2}s ({} improvements), Local-MIP {n_lm} slices {t_lm:.2}s ({} improvements, least violated rows {}), leader {}, first {:?}, best {}, last improvement {t_imp:.2}s, stalled {stalled} (wall {:.2}s, ticks {:.2}s)",
+            "MIP:   FJ/Local-MIP mix: FJ {n_fj} runs {t_fj:.2}s ({} improvements), Local-MIP {n_lm} slices {t_lm:.2}s ({} improvements, least violated rows {}), leader {}, first {:?}, best {}, last improvement {t_imp:.2}s, stalled {stalled}, main incumbents injected {n_inj} (wall {:.2}s, ticks {:.2}s)",
             wins[0],
             wins[1],
             lm.as_ref().map_or(usize::MAX, |l| l.res.least_viol),

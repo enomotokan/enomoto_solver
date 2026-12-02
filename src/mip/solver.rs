@@ -815,6 +815,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     pub(super) sol_pool: Vec<(f64, Vec<f64>)>,
     /// `ENOMOTO_MIP_ALNS_XO` の `g` ([`super::alns_cp::xo`]): 1 つ前の暫定解 (近傍 `guide` で、今の暫定解と違う列を先に外す)
     pub(super) alns_prev_inc: Option<Vec<f64>>,
+    /// 試作 `ENOMOTO_MIP_HYBRID` の `a` ([`Solver::alns_cp_timed`]): 根の合間の ALNS-CP のサブ MIP の時間の上限 (秒)。その呼び出しの間だけ Some
+    pub(super) alns_secs_cap: Option<f64>,
     /// Repair の出発点 (局所探索で違反の合計が最小だった点)。
     pub(super) repair_start: Option<Vec<f64>>,
     /// 大近傍探索 (サブ MIP) に使った時間の合計 (秒)。
@@ -1191,6 +1193,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     lmip_imps: Vec<f64>,
     /// FJ のスレッドの Local-MIP (`ENOMOTO_MIP_FJ_LOCALMIP`・`ENOMOTO_MIP_FJ_LMIP_MIX`) が良くなった解を入れる箱
     lmip_mailbox: Option<std::sync::Arc<std::sync::Mutex<Vec<Vec<f64>>>>>,
+    /// 試作 `ENOMOTO_MIP_LSBOOST` の `g`: FJ のスレッドの Local-MIP へ主の暫定解を渡す箱 ((版, 解)。[`super::heuristics::FJ_MAIN_INC`])
+    fj_main_inc: Option<std::sync::Arc<std::sync::Mutex<(u64, Vec<f64>)>>>,
     /// 試作 `ENOMOTO_MIP_TICKS` の `j`: FJ のスレッドの手間の門 ([`crate::ticks::Gate`])、前に許したときの主のスレッドの手間、最後に待ったときの状態
     fj_gate: Option<(std::sync::Arc<crate::ticks::Gate>, f64, crate::ticks::GateState)>,
     /// `ENOMOTO_MIP_FJ_NOSOL_EXTEND`: 暫定解を持ったら立てて、FJ のスレッドの延長をやめさせる印
@@ -1225,6 +1229,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     /// 試作 `ENOMOTO_MIP_HYBRID` の `s` の時分けの勘定 (主だけ、[`Solver::hybrid_shave_tick`])。`Some` で作ろうとした後 (作れなかった問題でも
     /// もう試さない)
     hy_shave: Option<HyShave>,
+    /// 試作 `ENOMOTO_MIP_HYBRID` の `a` (根の ALNS-CP の役) の貯え
+    hy_alns: Option<super::hybrid::Bank>,
     /// RENS の固定率の記録 (成功したときの固定率の合計と回数、サブ MIP が実行不能だったときの合計と回数)。
     pub(super) rens_succ: (f64, u32),
     pub(super) rens_infeas: (f64, u32),
@@ -6976,6 +6982,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         submip_nosol_timeout: false,
         sol_pool: Vec::new(),
         alns_prev_inc: None,
+        alns_secs_cap: None,
         repair_start: None,
         lns_secs: 0.0,
         lns_ticks: 0.0,
@@ -7168,6 +7175,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         t1p: None,
         lmip_imps: Vec::new(),
         lmip_mailbox: None,
+        fj_main_inc: None,
         fj_gate: None,
         fj_has_inc: None,
         prechain: None,
@@ -7186,6 +7194,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         shave: None,
         shave_dec: ShaveDecide::default(),
         hy_shave: None,
+        hy_alns: None,
         rens_succ: (0.0, 0),
         rens_infeas: (0.0, 0),
         node_iters: 0,
@@ -9773,6 +9782,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             if super::alns_cp::xo_has('g') {
                 self.alns_prev_inc = self.incumbent.as_ref().map(|(_, y)| y.clone());
+            }
+            if let Some(b) = self.fj_main_inc.as_ref() {
+                let mut g = b.lock().unwrap();
+                g.0 += 1;
+                g.1 = x.clone();
             }
             self.incumbent = Some((z, x));
             if good {
@@ -12737,7 +12751,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let nnz = self.p.nnz;
             let cap = if self.params.frac_tl().is_finite() { (0.05 * self.params.frac_tl()).min(5.0) } else { 5.0 };
             // 試作 `ENOMOTO_MIP_DLSTRICT` の `f`: FJ の時間の上限を求解の期限までの残りで切る (roi5alpha10n8 の 1T で再スタートの後の FJ が期限の後も回っていた)
-            let cap = if super::dlstrict('f') { cap.min(self.secs_left()) } else { cap };
+            // 成分分解の成分の求解の中では、外側の求解の期限までの残りで切る ([`super::compsplit::dl_override`])
+            let cap = if super::dlstrict('f') {
+                let left = super::compsplit::dl_override(self.deadline).map_or(f64::INFINITY, |d| d.saturating_duration_since(Instant::now()).as_secs_f64());
+                cap.min(if super::compsplit::in_child() { left } else { self.secs_left() })
+            } else {
+                cap
+            };
             let effort = (50 * nnz as u64).clamp(100_000, 50_000_000);
             // 診断用 (`ENOMOTO_MIP_DEBUG_FJ_TRIALS=N`): 根の前に FJ2 を種を変えて N 回 (各回は手間の上限まで) 回し、解を見つけた回数と
             // 最小の違反行数を出す。FJ2 は決定的で、1 回の成否は行の並びなどで変わるので、前処理の形の比べ方に使う
@@ -12867,6 +12887,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     0.0
                 };
                 let has_inc = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(self.incumbent.is_some() && !self.inc_only_fj));
+                // `LSBOOST` の `g`: 主の暫定解の箱 (今の暫定解があれば入れておく)
+                let main_inc = super::lsboost('g').then(|| {
+                    let b = std::sync::Arc::new(std::sync::Mutex::new(self.incumbent.as_ref().map_or((0, Vec::new()), |(_, x)| (1, x.clone()))));
+                    self.fj_main_inc = Some(b.clone());
+                    b
+                });
                 if nosol_cap > 0.0 {
                     self.fj_has_inc = Some(has_inc.clone());
                 }
@@ -12878,6 +12904,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     let _gate = gate2.map(crate::ticks::install_gate);
                     super::heuristics::FJ_NOSOL_CAP.with(|c| c.set(nosol_cap.max(0.0)));
                     super::heuristics::FJ_HAS_INC.with(|f| *f.borrow_mut() = Some(has_inc));
+                    super::heuristics::FJ_MAIN_INC.with(|f| *f.borrow_mut() = main_inc.map(|b| (b, None)));
                     // Local-MIP に切り替える探索。`map` で解を `pc` の空間に戻して受け渡し箱に入れる
                     let fb_run = |q: &super::problem::MipProblem, lo: &[f64], up: &[f64], map: &dyn Fn(Vec<f64>) -> Vec<f64>| -> Option<Vec<f64>> {
                         let t = std::time::Instant::now();
@@ -12929,6 +12956,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
                             };
                             crate::set_fj_p3_force(true);
                             if mix && !super::heuristics::fj_feas_extend(&q) {
+                                // `LSBOOST` の `g`: 主の暫定解を FJ_P3 の問題の空間へ写す尺度 (後処理の段は戻さない。合わない点は受け取りで弾く)
+                                super::heuristics::FJ_MAIN_INC.with(|f| {
+                                    if let Some(b) = f.borrow_mut().as_mut() {
+                                        b.1 = sc.as_ref().as_ref().map(|s| std::sync::Arc::new(s.d.clone()));
+                                    }
+                                });
                                 let on_sol = |x: &[f64]| fjl_box.lock().unwrap().push(map(x.to_vec()));
                                 let r = super::heuristics::fj_lmip_mix(&q, &q.col_lo, &q.col_up, fjl_cap.max(cap), seed, &stop2, &on_sol);
                                 crate::set_fj_p3_force(false);
@@ -14821,6 +14854,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 // 「実行不能な点からの RINS」)
                 let inf_rins = super::heuristics::infrins_on() && self.incumbent.is_none() && self.ref_sol.is_none() && self.infeas_ref.is_some();
                 if (self.incumbent.is_some() || self.ref_sol.is_some() || inf_rins) && env_str!("ENOMOTO_MIP_NO_ROOT_RINS").is_none() && !subfix_h {
+                    if inf_rins && self.params.verbose {
+                        eprintln!("MIP: INFRINS: root RINS from the infeasible feasibility-pump rounding");
+                    }
                     let z_rins0 = self.incumbent.as_ref().map(|(z, _)| *z);
                     // 試作 `ENOMOTO_MIP_RINS_PAR` ([`rins_par_on`]、既定では使わない。analysis/rootpar_20261122): 2 スレッド以上の外側の根では、
                     // RINS を並列のサブ MIP (RENS と同じ形) で出し、待たずに木へ進む。後回しのサブ MIP (改良 (11-08) の `B` と同じ列
@@ -15886,7 +15922,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             // (4 スレッドの木の段のスレッド秒の 4.2%) に、従の写しの準備とヒューリスティクス役を進める。ノードは根を分枝してから渡す
             let spawn_at = if paridle('e') && !late { 1 } else { spawn_at };
             // 試作 `ENOMOTO_MIP_DLSTRICT` の `w`: 求解の期限を過ぎていれば従を始めない (bohle で期限の後に従の写しを作っていた)
-            if parallel_tree && self.pool.is_none() && self.queue.len() + plunge.is_some() as usize >= spawn_at && !(super::dlstrict('w') && self.deadline.is_some_and(|d| Instant::now() >= d)) {
+            if parallel_tree && self.pool.is_none() && self.queue.len() + plunge.is_some() as usize >= spawn_at && !(super::dlstrict('w') && super::compsplit::dl_override(self.deadline).is_some_and(|d| Instant::now() >= d)) {
                 self.start_workers(&mut plunge);
                 if !late {
                     self.pool_hold = Some(Instant::now() + Duration::from_secs_f64(tunable!("ENOMOTO_T_MIP_TREE_HOLD_SECS", 1.0, f64)));
@@ -21885,7 +21921,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                             let (j, side, ref bounds) = items_ref[q];
                             let is_up = side == 1;
                             // 試作 `ENOMOTO_MIP_DLSTRICT` の `p`: 期限を過ぎたら子の LP を写さずに打ち切る (結果のない子は逐次の強分枝の道で扱う)
-                            if super::dlstrict('p') && lim_c.deadline.is_some_and(|d| Instant::now() >= d) {
+                            if super::dlstrict('p') && super::compsplit::dl_override(lim_c.deadline).is_some_and(|d| Instant::now() >= d) {
                                 break;
                             }
                             let mut lpc_own = base.clone();
@@ -30453,7 +30489,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let inc0 = self.incumbent.as_ref().map(|(z, _)| *z);
         let t0 = Instant::now();
         let prev = super::heuristics::MIX_STALL.with(|c| c.replace(stall));
+        // `LSBOOST` の `g`: 1 スレッドでは主は混ぜる形の間止まっているので、今の暫定解を始めに渡すだけ
+        let main_inc = (super::lsboost('g') && self.incumbent.is_some()).then(|| (std::sync::Arc::new(std::sync::Mutex::new((1, self.incumbent.as_ref().unwrap().1.clone()))), None));
+        let prev_inc = super::heuristics::FJ_MAIN_INC.with(|f| f.replace(main_inc));
         let _ = super::heuristics::fj_lmip_mix(&q, &lo, &up, cap, seed, &stop, &on_sol);
+        super::heuristics::FJ_MAIN_INC.with(|f| *f.borrow_mut() = prev_inc);
         super::heuristics::MIX_STALL.with(|c| c.set(prev));
         let got = found.into_inner().unwrap();
         let n = got.len();
@@ -31112,6 +31152,43 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// - 貯え = s × 木のスレッドの数 × 役を始めてからの秒 − 回した秒 (全 CPU の手間の s の割合。スレッド数によらない)。貯えが根の LP の秒
     ///   (写しの求解が最低 1 回は解く LP) と Local-MIP の 1 切れの大きい方以上たまったら、貯えの分 (残り時間の半分まで) で 1 回試す。
     /// 示した下界と見つけた解は、OBJSHAVE と同じく [`Self::objshave_poll`] で受け取る
+    /// 試作 `ENOMOTO_MIP_HYBRID` の `r`・`a` ([`super::hybrid`]): 根のカットのラウンドの合間に、局所探索の役 (`r`、FJ のスレッドが
+    /// 回っている間は回さない) と ALNS-CP の役 (`a`、[`Self::alns_cp_timed`]) をそれぞれの貯えで回す
+    pub(super) fn hybrid_root_tick(&mut self) {
+        if super::hybrid::has('r') && self.fj_thread.is_none() {
+            self.t1primal_start();
+            self.t1primal_tick(true);
+        }
+        if super::hybrid::has('a') && !self.time_up() {
+            let now = self.start.elapsed().as_secs_f64();
+            let z = self.incumbent.as_ref().map(|(z, _)| *z);
+            if self.hy_alns.is_none() {
+                self.hy_alns = Some(super::hybrid::Bank::new(now, z));
+            }
+            let p0 = super::hybrid::p0(self.p);
+            let gap = z.map_or(1.0, |z| self.gap_frac_at(z));
+            // 最短の秒は局所探索の役と同じ 1 切れ (根の LP の秒にすると、根のカットの間に貯えが届かない。comp07-2idx は根の LP 2 秒・カット 14 秒)
+            let need = tunable!("ENOMOTO_T_MIP_FJ_MIX_SLICE", 0.2, f64).max(0.01);
+            let secs_left = self.secs_left();
+            let b = self.hy_alns.as_mut().unwrap();
+            let (s, h, f, g) = b.share(now, z, p0, gap);
+            let Some(secs) = b.due(now, s, secs_left, need) else { return };
+            let x = self.lp.col_values();
+            let r = self.alns_cp_timed(&x, secs);
+            let b = self.hy_alns.as_mut().unwrap();
+            match r {
+                Some((used, imp)) => b.record(used, imp),
+                None => b.charge(need),
+            }
+            if self.params.verbose {
+                eprintln!(
+                    "MIP: HYBRID a: share {s:.3} (h {h:.3} f {f:.3} g {g:.3} p0 {p0:.3}), cap {secs:.2}s, result {r:?}, slices {} hits {} spent {:.2}s ({now:.2}s)",
+                    b.slices, b.hits, b.spent
+                );
+            }
+        }
+    }
+
     fn hybrid_shave_tick(&mut self) {
         use std::sync::atomic::Ordering;
         let now = self.start.elapsed().as_secs_f64();
