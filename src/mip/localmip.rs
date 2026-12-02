@@ -311,6 +311,38 @@ impl St<'_> {
         s
     }
 
+    /// 何本かの列をまとめて動かす手 (列, 新しい値) のスコア ([`St::score2`] の一般形)
+    fn score_multi(&self, mv: &[(usize, f64)], buf: &mut Vec<(usize, f64)>) -> f64 {
+        buf.clear();
+        for &(j, v) in mv {
+            let d = v - self.x[j];
+            self.for_col(j, |r, b| buf.push((r, b * d)));
+        }
+        buf.sort_unstable_by_key(|t| t.0);
+        let mut s = 0.0;
+        let mut q = 0;
+        while q < buf.len() {
+            let r = buf[q].0;
+            let mut delta = 0.0;
+            while q < buf.len() && buf[q].0 == r {
+                delta += buf[q].1;
+                q += 1;
+            }
+            if self.tier2 {
+                s += self.contrib_t2(r, delta);
+                continue;
+            }
+            let before = self.viol_at(r, self.act[r]);
+            let after = self.viol_at(r, self.act[r] + delta);
+            if after < before - 1e-12 {
+                s += self.w[r];
+            } else if after > before + 1e-12 {
+                s -= self.w[r];
+            }
+        }
+        s
+    }
+
     /// 試作 `ENOMOTO_MIP_LSBOOST` の `b` (cuOpt の robust bonus): 列 j を d だけ動かすとき、行 (目的の行を除く) が「余裕が許容誤差を
     /// 超えて満たされる」状態に入れば +w、出れば −w を足したもの。手の比べの同点を崩すのにだけ使う
     fn robust(&self, j: usize, d: f64) -> f64 {
@@ -741,7 +773,40 @@ impl<'a> LocalMip<'a> {
         let (mut best_obj, mut since_improve, mut round_best, mut restarts, mut step, mut chain_tries, mut done) = (*best_obj_r, *since_r, *round_r, *restarts_r, *step_r, *tries_r, false);
         let (start, lift_order, set_of, cand, buf) = (&*start, lift_order, &*set_of, cand, buf);
         let mut lift_counted = s.lift_work;
+        let mut least_kinds = String::new();
+        // `LSBOOST` の `k`: 強制の等式 (0-1 列だけ、右辺 0、負の係数の列 y が 1 本で残りは正: Σ a x = c y) の y の列。ほかの行は usize::MAX
+        let force_y: Vec<usize> = if lsboost('k') {
+            (0..m)
+                .map(|i| {
+                    let row = &p.rows[i];
+                    if p.row_lo[i] != 0.0 || p.row_up[i] != 0.0 || row.len() < 2 || !row.iter().all(|&(j, _)| p.is_int[j] && s.lo[j] == 0.0 && s.up[j] == 1.0) {
+                        return usize::MAX;
+                    }
+                    let mut neg = row.iter().filter(|e| e.1 < 0.0);
+                    match (neg.next(), neg.next()) {
+                        (Some(&(y, _)), None) => y,
+                        _ => usize::MAX,
+                    }
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let mut multi: Vec<(usize, f64)> = Vec::new();
+        let mut multi_try: Vec<(usize, f64)> = Vec::new();
+        // 診断 (`ENOMOTO_MIP_LOCALMIP_DEBUG`): 手の中の部分ごとの時間
+        let mut tm = [0.0f64; 5];
+        let (mut t_chain, mut n_chain_ok) = (0.0f64, 0u64);
+        let mut tmark = debug.then(Instant::now);
+        let lap = |tm: &mut [f64; 5], t: &mut Option<Instant>, k: usize| {
+            if let Some(t0) = t.as_mut() {
+                let now = Instant::now();
+                tm[(k + 4) % 5] += (now - *t0).as_secs_f64();
+                *t0 = now;
+            }
+        };
         loop {
+            lap(&mut tm, &mut tmark, 0);
             step += 1;
             // 止める合図と時間は 16 手ごとに見る (連鎖の手は 1 手が重く、256 手ごとでは mzzv42z で 2 秒ほど遅れて時間の上限を超えた)
             if step % 16 == 0 {
@@ -845,6 +910,10 @@ impl<'a> LocalMip<'a> {
             }
             if nviol < res.least_viol {
                 res.least_viol = nviol;
+                // 診断 (`ENOMOTO_MIP_LOCALMIP_DEBUG`): 違反の最少の点で違反の行を形で分けて数える
+                if debug {
+                    least_kinds = viol_kinds(s);
+                }
             }
             // `OBJTARGET` の `l`: 目標の下で `ot_steps` 手よくならなければ α を半分にして目的の行を緩める (1/64 未満で既定の「最良 − 刻み」)
             if *ot_alpha > 0.0 && best_obj.is_finite() {
@@ -902,6 +971,7 @@ impl<'a> LocalMip<'a> {
                 round_best = usize::MAX;
                 continue;
             }
+            lap(&mut tm, &mut tmark, 1);
             // BMS: 違反行を何本か選び、その行の tight move (タブーでないもの) の最良を選ぶ
             let mut best: Option<(f64, bool, usize, f64, Option<(usize, f64)>, u64)> = None;
             // (スコア, breakthrough, age) が今の最良より良いか。同点は breakthrough、`a` なら次に age の古い方
@@ -1056,6 +1126,36 @@ impl<'a> LocalMip<'a> {
                     }
                 }
             }
+            lap(&mut tm, &mut tmark, 2);
+            // `LSBOOST` の `k`: 違反した強制の等式 Σ a x = c y で y = 1・左辺 < 0 (x が足りない) なら、y と 1 の x をまとめて 0 にする手を足す。
+            // 1 列ずつでは、x を足すと別の行を破り、y を切るとこの行の違反が増えるので抜けにくい。見る行は BMS の違反行と同じ数
+            let mut multi_sc: Option<f64> = None;
+            if !force_y.is_empty() {
+                for _ in 0..sample_rows.min(s.vset.len()) {
+                    let kk = s.below(s.vset.len());
+                    let i = s.vset[kk];
+                    if i >= m || force_y[i] == usize::MAX {
+                        continue;
+                    }
+                    let y = force_y[i];
+                    if s.x[y] < 0.5 || s.act[i] >= 0.0 || !s.tabu_ok(y, -1.0, step) {
+                        continue;
+                    }
+                    multi_try.clear();
+                    multi_try.push((y, 0.0));
+                    for &(j, a) in &p.rows[i] {
+                        if a > 0.0 && s.x[j] > 0.5 {
+                            multi_try.push((j, 0.0));
+                        }
+                    }
+                    let sc = s.score_multi(&multi_try, buf);
+                    if multi_sc.is_none_or(|b| sc > b) {
+                        multi_sc = Some(sc);
+                        std::mem::swap(&mut multi, &mut multi_try);
+                    }
+                }
+            }
+            lap(&mut tm, &mut tmark, 3);
             if let Some(sw) = swap.as_mut() {
                 for _ in 0..swap_rows.min(s.vset.len()) {
                     let kk = s.below(s.vset.len());
@@ -1130,7 +1230,13 @@ impl<'a> LocalMip<'a> {
                     }
                     past_end() || stop.is_some_and(|f| f.load(std::sync::atomic::Ordering::Relaxed))
                 };
-                if let Some((_, mv)) = s.chain_move(i, chain_depth, sample_cols, &set_of, &abort) {
+                let tc = debug.then(Instant::now);
+                let cm = s.chain_move(i, chain_depth, sample_cols, &set_of, &abort);
+                if let Some(tc) = tc {
+                    t_chain += tc.elapsed().as_secs_f64();
+                    n_chain_ok += u64::from(cm.is_some());
+                }
+                if let Some((_, mv)) = cm {
                     for &(k, v) in &mv {
                         s.apply(k, v, step);
                     }
@@ -1184,6 +1290,16 @@ impl<'a> LocalMip<'a> {
                             best = Some((sc, false, j, v, Some((k, vk)), 0));
                         }
                     }
+                }
+            }
+            lap(&mut tm, &mut tmark, 4);
+            if let Some(msc) = multi_sc {
+                if msc > 0.0 && best.as_ref().is_none_or(|b| msc > b.0) {
+                    for &(k, v) in &multi {
+                        s.apply(k, v, step);
+                    }
+                    res.pair_moves += 1;
+                    continue;
                 }
             }
             match best {
@@ -1252,6 +1368,9 @@ impl<'a> LocalMip<'a> {
                 s.reset();
             }
         }
+        if debug {
+            eprintln!("MIP:   [localmip] time by part (s): head {:.2} bms {:.2} k {:.2} swap+rest {:.2} apply/weights {:.2} (chain {t_chain:.2}, chain tries {chain_tries} ok {n_chain_ok})", tm[0], tm[1], tm[2], tm[3], tm[4]);
+        }
         res.steps = step;
         if let Some(c) = clp.as_ref() {
             c.report();
@@ -1262,6 +1381,9 @@ impl<'a> LocalMip<'a> {
         }
         if let (true, Some(sw)) = (debug, swap.as_ref()) {
             eprintln!("MIP:   [localmip] swap: {step} steps, pairs evaluated {}, pair moves {}", sw.n_eval, res.pair_moves);
+        }
+        if debug {
+            eprintln!("MIP:   [localmip] least-violation rows by kind: {least_kinds}");
         }
         if debug && done {
             eprintln!(
@@ -1654,4 +1776,30 @@ pub(super) fn set_rows(p: &MipProblem, lo: &[f64], up: &[f64]) -> Vec<Vec<u32>> 
         }
     }
     so
+}
+
+/// 診断用: 違反の行を形で分けて数える (集合分割 sp・「0-1 列の和 = c y」の強制の等式 force・ほかの等式 eq・不等式 ineq・目的 obj)
+fn viol_kinds(s: &St) -> String {
+    let p = s.p;
+    let mut c = [0usize; 5];
+    for &r in &s.vset {
+        let k = if r == p.m {
+            4
+        } else if p.row_lo[r] != p.row_up[r] {
+            3
+        } else {
+            let row = &p.rows[r];
+            let bin = row.iter().all(|&(j, _)| p.is_int[j] && s.lo[j] >= 0.0 && s.up[j] <= 1.0);
+            let a = row.first().map_or(0.0, |e| e.1);
+            if bin && row.iter().all(|e| e.1 == a) && p.row_lo[r] == a {
+                0
+            } else if bin && p.row_lo[r] == 0.0 && row.iter().filter(|e| e.1 < 0.0).count() == 1 {
+                1
+            } else {
+                2
+            }
+        };
+        c[k] += 1;
+    }
+    format!("sp {} force {} eq {} ineq {} obj {}", c[0], c[1], c[2], c[3], c[4])
 }
