@@ -10,6 +10,8 @@
 /// 分枝切除法の LP とやり取りする型 (基底・結果・打ち切り条件)。
 pub(crate) mod lp;
 pub(crate) mod idxset;
+// 試作 `ENOMOTO_MIP_FACTOR` (既定オフ、analysis/factor_20261202): 共通部分のくくり出し
+pub(crate) mod factor;
 /// `ENOMOTO_MIP_FOLD` (既定): 色の細分化で MIP を畳む。
 pub(crate) mod fold;
 /// 完全単模の判定 (fold と implint_tu で共通)。
@@ -3252,6 +3254,12 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
             // `ENOMOTO_MIP_ROWCLEAN` (2026-11-28 に既定化、`=0`・`off` で切る。analysis/presize240_20261127 の 7・8 節): 列の境界だけで両辺が満たされる行 (全部の列が固定された行を含む) を落とす
             // サブ MIP では使わない (presize240 の 8 節: noswot はサブ MIP で行を落とすと RINS などの道筋が変わり、種 2・3 で 15 -> 30 秒)
             let prob = if rowclean_on() && !early_sol && !params.submip { drop_redundant_rows(prob, params.verbose) } else { prob };
+            // 試作 `ENOMOTO_MIP_FACTOR` (既定オフ、analysis/factor_20261202、[`factor`]): 共通部分のくくり出し。既定の置き場所は ROWCLEAN の後・構造の検出の前
+            let factor_ok = !early_sol && !params.submip && params.restarts == 0 && hnf_subst_map.is_empty();
+            let prob = match factor::mode() {
+                Some(m) if factor_ok && !m.contains('q') => factor_step(prob, m, params.verbose),
+                _ => prob,
+            };
             // 診断用: クリーク行の拡張の後の問題 (`ENOMOTO_MIP_DEBUG_DUMP_PRESOLVED2=ファイル`)
             if let Some(f) = env_str!("ENOMOTO_MIP_DEBUG_DUMP_PRESOLVED2").filter(|_| !params.submip && params.restarts == 0) {
                 dump_mps(&prob, &f);
@@ -3311,6 +3319,11 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
             // 不等式の側を外す ([`rowdom`])。サブ MIP では使わない
             let prob = match rowdom_mode() {
                 Some(m) if !early_sol && !params.submip => rowdom(prob, m, params.verbose),
+                _ => prob,
+            };
+            // 試作 `ENOMOTO_MIP_FACTOR` の `q`: ROWDOM の後・成分分解と対称性の検出の前にくくり出す (構造 (`pre`) は作り直しになる)
+            let prob = match factor::mode() {
+                Some(m) if factor_ok && m.contains('q') => factor_step(prob, m, params.verbose),
                 _ => prob,
             };
             // 成分分解 `ENOMOTO_MIP_COMPSPLIT` (2026-12-01 に既定化、`=0` で切る。analysis/components_20261201): 対称性の検出の前に連結成分に分け、成分ごとに MIP として解く
@@ -3569,6 +3582,26 @@ thread_local! {
 
 pub(crate) fn mem3_debug_inc_on() -> bool {
     env_str!("ENOMOTO_MIP_MEM3_DEBUG_INC").is_some()
+}
+
+/// 試作 `ENOMOTO_MIP_FACTOR` ([`factor`]): くくり出した問題を返す (塊がなければ `prob` のまま)。前処理の後の空間の開始解・参照解・デバッグ解に
+/// 新しい列の値を足す。値に `c` があれば数えるだけ (`cx` なら数えて出したらプロセスを終える)、`v` があればログなしでも 1 行出す (fuzz 用)
+fn factor_step(prob: MipProblem, m: &str, verbose: bool) -> MipProblem {
+    let count_only = m.contains('c');
+    let r = factor::apply(&prob, verbose || m.contains('v'), count_only, &presolve_stop);
+    if count_only && m.contains('x') {
+        std::process::exit(0);
+    }
+    let Some((q, blocks)) = r else { return prob };
+    let n0 = prob.n;
+    for s in [&solver::START_SOL, &solver::REF_SOL, &solver::DEBUG_SOL] {
+        s.with(|t| {
+            if let Some(x) = t.borrow_mut().as_mut() {
+                factor::extend_point(x, n0, &blocks);
+            }
+        });
+    }
+    q
 }
 
 /// [`MEM3_CHAIN`] に段を積み、落ちるときに降ろす
