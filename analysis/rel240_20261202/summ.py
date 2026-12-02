@@ -17,12 +17,17 @@ from pathlib import Path
 D = Path(__file__).resolve().parent
 TL, SH = 600.0, 10.0
 files = sys.argv[1:] or [str(D / "res_s*.jsonl")]
+# 切れた入力で解いた行 (外す。正しいファイルで取り直した行で置き換える): (問題, スレッド, 分担)。
+# 分担 8 の台の .miplib_cache/square47.mps が展開の途中で切れていた (909901824 バイト、正しくは 1432073554 バイト・最後の行 ENDATA。
+# analysis/sq47wrong_20261202)。その台で解いた square47 の 1T の 3 行 (v021・def・cand) は誤った入力の結果
+BADINPUT = {("square47", "t1", 8)}
 R = {}
 for f in files:
     for g in sorted(glob.glob(f)):
         for l in open(g, encoding="utf-8"):
             if l.strip():
                 r = json.loads(l); key = (r["problem"], r["cfg"], r["seed"])
+                if (r["problem"], r["cfg"][-2:], r.get("shard")) in BADINPUT and not r.get("retake"): continue
                 # 同じ回の行が複数あれば (やり直し・組み替えの重なり)、crash・取得失敗でない行を優先し、その中では後の行
                 if key not in R or str(r["result"].get("status") or "").lower() not in ("crash", "fetch_error"):
                     R[key] = r
@@ -93,7 +98,7 @@ for th in ("t1", "t4"):
             if {st(a), st(b)} == {"optimal", "infeasible"}:
                 bad.append(f"{p} {th}: 最適と実行不能 ({a_} {st(a)}、{b_} {st(b)})")
 # 誤答の注記 (誤答として数えたまま、分かっていることを添える)
-NOTE = {"square47": "1T で def・cand・v021 がそろって optimal 0 (既知 16)。原因は J4XT が調べ中 (analysis/sq47wrong_20261202)"}
+NOTE = {}  # square47 の 1T の誤答は切れた入力が原因と分かったので、BADINPUT で外した
 print(f"\n== 食い違い (誤答) {len(bad)} 件")
 for x in bad: print("  ", x + (f"  [注: {NOTE[x.split()[0]]}]" if x.split()[0] in NOTE else ""))
 

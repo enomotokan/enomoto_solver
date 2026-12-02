@@ -61,12 +61,16 @@ def fetch(name: str, cache: Path) -> Path:
     mps = cache / f"{name}.mps"
     if mps.exists() and mps.stat().st_size > 0:
         return mps
-    gz = cache / f"{name}.mps.gz"
+    # 取得・展開は一時ファイル (.part) に書いてから名前を変える (analysis/sq47wrong_20261202): 途中で止まると (ディスク不足・中断)
+    # 半端な .mps が残り、上の「大きさが 0 でなければ使う」で次からも使われて、切れた別の問題を解いていた (square47 の誤答)
+    gz = cache / f"{name}.mps.gz.part"
+    part = cache / f"{name}.mps.part"
     with urllib.request.urlopen(BASE_URL + f"{name}.mps.gz", timeout=120) as r, open(gz, "wb") as f:
         shutil.copyfileobj(r, f)
-    with gzip.open(gz, "rb") as src, open(mps, "wb") as dst:
+    with gzip.open(gz, "rb") as src, open(part, "wb") as dst:
         shutil.copyfileobj(src, dst)
     gz.unlink()
+    part.rename(mps)
     return mps
 
 
