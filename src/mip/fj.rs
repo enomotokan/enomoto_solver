@@ -482,6 +482,7 @@ pub(super) fn fj2_search_from(p: &super::problem::MipProblem, lo: &[f64], up: &[
     let chain_depth = tunable!("ENOMOTO_T_MIP_LOCALMIP_CHAIN_DEPTH", 32usize, usize);
     let set_of = if chain { super::localmip::set_rows(p, &s.lb, &s.ub) } else { Vec::new() };
     let (mut chain_tries, mut chain_ok, mut chain_cols) = (0u64, 0u64, 0u64);
+    let (mut chain_same, mut chain_diff) = (0u64, 0u64);
     // 試作 `ENOMOTO_MIP_LSBOOST` の `v` (解がないときの再出発): 解がまだなく、最後の改善からの手間の上限に着いたら、全体の手間の上限までは
     // 違反の行の数が最も少なかった点 (この呼び出しの中の最良。写す間隔の分だけずれることがある) へ戻り、そこで違反している行ごとに 1 列 (有界の整数列から乱数で) を境界の中の乱数の値に
     // 置き直し、重みは残したまま続ける (重みを 1 に戻すと highschool1-aigio の 4T で違反の最少が 69 行、残すと 43 行)。崩す量は違反の残った行の数で決まる (新しい定数を置かない)。解が見つかれば今までどおり止める
@@ -578,7 +579,23 @@ pub(super) fn fj2_search_from(p: &super::problem::MipProblem, lo: &[f64], up: &[
                 }
                 past_end() || stop.is_some_and(|f| f.load(std::sync::atomic::Ordering::Relaxed))
             };
-            let res = super::localmip::chain_move(&mut view, r, chain_depth, 64, &set_of, &abort);
+            // 確かめ用 (`ENOMOTO_MIP_CHAIN_CHECK`): 今までの形と速い形を同じ乱数の状態から呼び、同じ手・同じ乱数の進みかを数える
+            let res = if env_str!("ENOMOTO_MIP_CHAIN_CHECK").is_some() {
+                let rng0 = view.fj.rng;
+                let a = super::localmip::chain_move_hash(&mut view, r, chain_depth, 64, &set_of, &abort);
+                let rng_a = view.fj.rng;
+                view.fj.rng = rng0;
+                let b = super::localmip::chain_move_fast(&mut view, r, chain_depth, 64, &set_of, &abort);
+                if rng_a != view.fj.rng || a != b {
+                    chain_diff += 1;
+                    eprintln!("MIP:   FJ2 chain check: differ (rng same {}, aborted now {})", rng_a == view.fj.rng, abort());
+                } else {
+                    chain_same += 1;
+                }
+                b
+            } else {
+                super::localmip::chain_move(&mut view, r, chain_depth, 64, &set_of, &abort)
+            };
             if let Some((_, mv, eff)) = res {
                 s.effort += eff;
                 chain_ok += 1;
@@ -633,7 +650,7 @@ pub(super) fn fj2_search_from(p: &super::problem::MipProblem, lo: &[f64], up: &[
     FJ_LAST.with(|c| c.set((start_viol, first_steps, first_effort, steps)));
     if env_str!("ENOMOTO_MIP_FJ_DEBUG").is_some() {
         eprintln!(
-            "MIP:   FJ2{repaired}: {} rows (as inequalities), {} nonzeros, {steps} steps, effort {} (max {max_total}), least violated rows {best_viol}, found {} (objective {best_obj:.6e}), stopped by {why}, restarts {fj_restarts}, chain {chain_ok}/{chain_tries} ({chain_cols} columns), {:.2}s",
+            "MIP:   FJ2{repaired}: {} rows (as inequalities), {} nonzeros, {steps} steps, effort {} (max {max_total}), least violated rows {best_viol}, found {} (objective {best_obj:.6e}), stopped by {why}, restarts {fj_restarts}, chain {chain_ok}/{chain_tries} ({chain_cols} columns, check same {chain_same} differ {chain_diff}), {:.2}s",
             s.cons.len(),
             nnz,
             s.effort,

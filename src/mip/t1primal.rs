@@ -102,8 +102,9 @@ impl<'p> Mix<'p> {
         // `MIXSLICE`: Local-MIP の 1 切れを直前の FJ の 1 回が使った秒にする (前の切れ端の FJ の秒を引き継ぐ)
         let slice = if super::heuristics::mixslice_on() { self.last_fj.unwrap_or_else(slice_min) } else { slice_min() };
         let lead = tunable!("ENOMOTO_T_MIP_FJ_MIX_LEAD", 0.75, f64).clamp(0.0, 1.0);
-        let t0 = Instant::now();
-        let now = || t0.elapsed().as_secs_f64();
+        // 時計: 壁時計。補助のスレッドの時計が手間 ([`crate::ticks::vclock`]、試作 `HYBRID` の `k`) なら、このスレッドの手間 (× 1e-9 秒)
+        let (t0, tk0, vc) = (Instant::now(), crate::ticks::total(), crate::ticks::vclock());
+        let now = || if vc { (crate::ticks::total() - tk0) * 1e-9 } else { t0.elapsed().as_secs_f64() };
         let mut sols = Vec::new();
         let (mut fj_runs, mut lm_slices) = (0u64, 0u64);
         super::fj::SKIP_REPAIR_ON_STOP.with(|c| c.set(true));
@@ -119,7 +120,11 @@ impl<'p> Mix<'p> {
             let got = if use_lm {
                 let l = self.lm.as_mut().unwrap();
                 let before = l.best_obj();
-                l.run(Instant::now() + Duration::from_secs_f64(slice.min(left)), Some(stop), &|_| {});
+                if vc {
+                    l.run_secs(slice.min(left), Some(stop), &|_| {});
+                } else {
+                    l.run(Instant::now() + Duration::from_secs_f64(slice.min(left)), Some(stop), &|_| {});
+                }
                 self.t_lm += now() - t;
                 lm_slices += 1;
                 if l.best_obj() < before { l.res.best.clone() } else { None }
@@ -205,6 +210,11 @@ pub(super) fn spawn_mix(q: Arc<MipProblem>, lo: Vec<f64>, up: Vec<f64>, seed: u6
         .name("t1primal".into())
         .stack_size(64 << 20)
         .spawn(move || {
+            // 試作 `ENOMOTO_MIP_HYBRID` の `k`: このスレッドの時計を手間にする (FJ・Local-MIP の止まる点と、切れ端の長さを手間で数える。
+            // 1 スレッドの副の流れは主が返事を待つ間だけ回るので、止まる点が決まれば全体が決定的になる)
+            if super::hybrid::has('k') {
+                crate::ticks::set_vclock(true);
+            }
             let p: &MipProblem = &q;
             let lm = super::localmip::LocalMip::new(p, &lo, &up, seed ^ 0x6A09_E667_F3BC_C909, true);
             let mut mix = Mix { p, lo: lo.clone(), up: up.clone(), seed, lm, t_fj: 0.0, t_lm: 0.0, leader: 0, best: None, k: 0, last_fj: None };
