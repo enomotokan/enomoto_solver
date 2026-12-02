@@ -34246,20 +34246,22 @@ fn overrun240(c: char) -> bool {
     .contains(c)
 }
 
-/// 試作 `ENOMOTO_MIP_OVERRUN_DL` (analysis/overrun_20261202、既定オフ): 求解の終わりの最後の研磨 (前処理つき・取っておいた基底から・内点法・
+/// `ENOMOTO_MIP_OVERRUN_DL` (analysis/overrun_20261202): 求解の終わりの最後の研磨 (前処理つき・取っておいた基底から・内点法・
 /// 温めた研磨、値が確かでない解の研磨) のどれにも求解の期限を渡す。期限を過ぎていれば研磨の LP は解かず、ほかの形と同じく漏れの見積りを
 /// 足した値で返す。`OVERRUN240=p` は温めた研磨にだけ期限を渡し、前処理つきの研磨は期限なしで回していた (snp-02-004-104 で上限 + 16〜21 秒)。
 /// 新しい閾値はない
+///
+/// **2026-12-02 に既定にした: 値 `1u` (利用者の方針「制限時間を厳密に守る」、11/28 の判断 (A)「前処理つきの研磨は期限なし」を改めた)。
+/// `0`・`off` で使わない (前の形)。** P (58 問 × 種 3・60 秒): 1T 1.002 [0.998, 1.006]、4T 1.007 [0.986, 1.029]、食い違い 0
 fn overrun_dl() -> bool {
-    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *V.get_or_init(|| env_str!("ENOMOTO_MIP_OVERRUN_DL").is_some_and(|v| v != "0" && v != "off"))
+    env_def!("ENOMOTO_MIP_OVERRUN_DL", "1u").is_some()
 }
 
 /// 試作 `ENOMOTO_MIP_OVERRUN_DL` の値 `u` (`1u` など、[`overrun_dl`] と組): 値の確かでない暫定解 (`WarmMark::Unknown` になる解) を、
 /// 受け取るときに前処理つきの研磨 (反復の上限つき、[`super::polish_presolved_capped`]) で求解の期限つきに解く
 fn overrun_dl_u() -> bool {
     static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *V.get_or_init(|| env_str!("ENOMOTO_MIP_OVERRUN_DL").is_some_and(|v| v.contains('u')))
+    *V.get_or_init(|| env_def!("ENOMOTO_MIP_OVERRUN_DL", "1u").is_some_and(|v| v.contains('u')))
 }
 
 /// `ENOMOTO_MIP_PARSB` (analysis/parsb_20261126): 強分枝の子の LP を空いたスレッドで先に解く (2 スレッド以上のときだけ働く)。
