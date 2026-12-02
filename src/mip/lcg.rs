@@ -73,6 +73,8 @@ pub struct Params<'a> {
     pub phase: Vec<f64>,
     /// 止める合図 (副の流れが前処理の終わりで止めるため。毎周見る)
     pub stop: Option<&'a std::sync::atomic::AtomicBool>,
+    /// この回数の再スタートで止める (腕の最初の 1 回を探索の自然な単位 = Luby の 1 区切りにするため。`u64::MAX` で止めない)
+    pub max_restarts: u64,
 }
 
 /// Luby 列の i 番目 (1 から)
@@ -369,6 +371,10 @@ impl Engine {
                     decs.clear();
                     table.truncate(tlen);
                     prop_pos = base;
+                    if out.restarts >= prm.max_restarts {
+                        out.end = End::Timeout;
+                        break 'main;
+                    }
                 }
                 continue;
             }
@@ -546,7 +552,7 @@ mod tests {
         let p = MipProblem::from_rows(vec![0.0; n], vec![1.0; n], vec![0.0; n], 0.0, 1.0, vec![true; n], rows, lo, up);
         let mut dom = Domain::new(&p);
         assert!(dom.propagate(&p));
-        let prm = Params { budget_ticks: 1e12, deadline: None, max_len: 100, obj: &[], phase: vec![0.0; n], stop: None };
+        let prm = Params { budget_ticks: 1e12, deadline: None, max_len: 100, obj: &[], phase: vec![0.0; n], stop: None, max_restarts: u64::MAX };
         let mut h = TestHost { p: &p, best: f64::INFINITY, step: 0.0, sols: 0 };
         let out = search(&p, &dom, None, prm, &mut h);
         assert_eq!(out.end, End::Closed);
@@ -562,7 +568,7 @@ mod tests {
         let mut dom = Domain::new(&p);
         assert!(dom.propagate(&p));
         let obj: Vec<(usize, f64)> = vec![(0, -5.0), (1, -4.0), (2, -3.0)];
-        let prm = Params { budget_ticks: 1e12, deadline: None, max_len: 100, obj: &obj, phase: vec![0.0; n], stop: None };
+        let prm = Params { budget_ticks: 1e12, deadline: None, max_len: 100, obj: &obj, phase: vec![0.0; n], stop: None, max_restarts: u64::MAX };
         let mut h = TestHost { p: &p, best: f64::INFINITY, step: 0.5, sols: 0 };
         let out = search(&p, &dom, None, prm, &mut h);
         assert_eq!(out.end, End::Closed);
