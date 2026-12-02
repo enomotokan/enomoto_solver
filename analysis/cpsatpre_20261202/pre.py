@@ -96,14 +96,31 @@ m.solve(None, False, 600.0, None, None, 1)
 
 
 def parse_ours(lines):
-    r = {"presolve": [], "again": []}
+    # 成分に分けて解く経路 (COMPSPLIT) の後の `presolve: rows` は成分ごとの前処理なので presolve_comp に分ける
+    r = {"presolve": [], "again": [], "presolve_comp": []}
+    split = False
     for l in lines:
+        if "MIP: COMPSPLIT:" in l:
+            split = True
         m = re.search(r"MIP: presolve: rows (\d+) -> (\d+), free columns (\d+) -> (\d+), nonzeros (\d+) -> (\d+), postsolve steps (\d+)", l)
         if m:
-            r["presolve"].append([int(x) for x in m.groups()])
+            r["presolve_comp" if split else "presolve"].append([int(x) for x in m.groups()])
         m = re.search(r"presolve again after probing: rows (\d+) -> (\d+).*?(not used|used)", l)
         if m:
             r["again"].append([int(m.group(1)), int(m.group(2)), m.group(3)])
+        m = re.search(r"parallel columns merged: (\d+) integer, (\d+) continuous", l)
+        if m and not split:
+            r["parcols"] = r.get("parcols", 0) + int(m.group(1)) + int(m.group(2))
+        m = re.search(r"MIP: presolve: merged (\d+) parallel rows", l)
+        if m and not split:
+            r["parrows"] = r.get("parrows", 0) + int(m.group(1))
+        m = re.search(r"MIP: probing: (\d+) equivalent binary pairs", l)
+        if m and not split:
+            r["equiv"] = max(r.get("equiv", 0), int(m.group(1)))
+        m = re.search(r"MIP: probing: (\d+) of (\d+) binaries probed .*?, (\d+) fixed", l)
+        if m and not split:
+            r["probe_fixed_sum"] = r.get("probe_fixed_sum", 0) + int(m.group(3))
+            r.setdefault("probe_first", [int(m.group(1)), int(m.group(2))])
         m = re.search(r"MIP: probing: (\d+) of (\d+) binaries probed .*?, (\d+) fixed, (\d+) bounds tightened, (\d+) implications", l)
         if m:
             r["probing"] = [int(x) for x in m.groups()]
@@ -149,6 +166,14 @@ def run_ours(mps, p):
     return r
 
 
+if len(sys.argv) > 2 and sys.argv[2] == "--reparse":
+    # logs/ の当方のログを読み直して res.jsonl の ours の数えを書き直す (解き直さない)
+    out = []
+    for l in OUT.read_text().splitlines():
+        rec = json.loads(l); o = rec["ours"]
+        o.update(parse_ours((LOG / f"{rec['problem']}.ours.log").read_text().splitlines()))
+        out.append(json.dumps(rec))
+    OUT.write_text("\n".join(out) + "\n"); sys.exit()
 done = set()
 if OUT.exists():
     done = {json.loads(l)["problem"] for l in OUT.read_text().splitlines() if l.strip()}
