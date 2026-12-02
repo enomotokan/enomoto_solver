@@ -69,6 +69,8 @@ struct Fj {
     viol_tol: f64,
     rng: u64,
     shift_buf: Vec<(f64, f64)>,
+    /// 目的の項の符号 (既定 −1 = 目的が下がる手のスコアが正)。`ENOMOTO_MIP_FJ_OBJSIGN=0` で +1 (HiGHS の写しの誤った向き。[`fj2_search_from`])
+    obj_sign: f64,
     /// 試作 `ENOMOTO_MIP_LSBOOST` の `e` (CP-SAT の fj の decay): 重みを上げるたびに増分を 1/decay 倍にする (1 = 使わない)
     decay: f64,
 }
@@ -187,7 +189,7 @@ impl Fj {
         self.update_value(v);
         let mv = self.moves[v].value;
         let d = mv - self.x[v];
-        let mut s = self.obj_weight * self.obj[v] * d;
+        let mut s = self.obj_sign * self.obj_weight * self.obj[v] * d;
         for &(ci, a) in &self.vcols[v] {
             let c = &self.cons[ci as usize];
             s += c.weight * (c.score(c.lhs + a * d) - c.score(c.lhs));
@@ -207,7 +209,7 @@ impl Fj {
             }
             dt += self.x.len() as u64;
             for v in 0..self.x.len() {
-                self.moves[v].score += inc * self.obj[v] * (self.moves[v].value - self.x[v]);
+                self.moves[v].score += self.obj_sign * inc * self.obj[v] * (self.moves[v].value - self.x[v]);
             }
         } else {
             let viol = self.violated.clone();
@@ -449,6 +451,10 @@ pub(super) fn fj2_search_from(p: &super::problem::MipProblem, lo: &[f64], up: &[
         viol_tol: feastol,
         rng: seed | 1,
         shift_buf: Vec::new(),
+        // 目的の符号 (2026-12-02 の直し、analysis/lsboost_20261202 の 0 節): 最小化なので、目的を d 動かす手の目的の項は −c d (目的が下がれば正)。
+        // HiGHS の FJ (1.15.1) の写しは +c d で、実行可能な点で目的の重みを上げるたびに目的を悪くする手を「良い」としていた
+        // (Spoorendonk 2026 が報告した HiGHS の FJ の符号の誤り。参照実装 sintef/feasibilityjump は −c d)。`=0`・`off` で前の向き
+        obj_sign: if env_def!("ENOMOTO_MIP_FJ_OBJSIGN", "1").is_some() { -1.0 } else { 1.0 },
         // CP-SAT の `feasibility_jump_decay` の既定 0.95 (CP-SAT から持ち込む定数。試作の確かめ用)
         decay: if super::lsboost('e') { tunable!("ENOMOTO_T_MIP_LSBOOST_DECAY", 0.95, f64) } else { 1.0 },
     };
