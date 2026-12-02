@@ -259,7 +259,7 @@ print(sol.objective, M.get_variable("C0001").value)
 
 - まず自由形式(空白区切り)で読みます．名前に空白を含まない固定欄形式も，そのまま同じに読めます(MIPLIB・Mittelmann の問題はこの形です)．
 - 自由形式で読めないとき(同じ行の名前が 2 回出る，欄の数が合わない，など)だけ，データの行を固定欄の桁(2〜3・5〜12・15〜22・25〜36・40〜47・50 桁以降)で読み直します．このとき名前に空白を含められます(Netlib の `forplan` は `DEDO3 1R` のような行の名前を持ちます)．HiGHS も自由形式で読めなければ固定形式で読み直します．固定欄でも読めなければ，自由形式で読んだときのエラーを返します．
-- 区切り: `NAME`・`OBJSENSE`(`MAX`/`MAXIMIZE`/`MIN`/`MINIMIZE`，同じ行でも次の行でもよく，`OBJSENS` も可)・`ROWS`(`N`/`L`/`G`/`E`)・`COLUMNS`(`'MARKER'` の `'INTORG'` と `'INTEND'` の間が整数列)・`RHS`・`RANGES`・`BOUNDS`(`UP`/`LO`/`FX`/`FR`/`MI`/`PL`/`BV`/`LI`/`UI`)・`ENDATA`．`*` で始まる行は注釈です．
+- 区切り: `NAME`・`OBJSENSE`(`MAX`/`MAXIMIZE`/`MIN`/`MINIMIZE`，同じ行でも次の行でもよく，`OBJSENS` も可)・`ROWS`(`N`/`L`/`G`/`E`)・`COLUMNS`(`'MARKER'` の `'INTORG'` と `'INTEND'` の間が整数列)・`RHS`・`RANGES`・`BOUNDS`(`UP`/`LO`/`FX`/`FR`/`MI`/`PL`/`BV`/`LI`/`UI`)・`ENDATA`．`*` で始まる行は注釈です．`ENDATA` の無いファイルは途中で切れたものとしてエラーになります．
 
 約束事は HiGHS にそろえています:
 
