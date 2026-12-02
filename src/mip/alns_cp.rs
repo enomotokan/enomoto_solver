@@ -71,6 +71,17 @@ pub(crate) fn cst_has(c: char) -> bool {
     env_str!("ENOMOTO_MIP_ALNS_CST").is_some_and(|v| v.contains(c))
 }
 
+/// `ENOMOTO_MIP_ALNS_HINT` (試作、既定では使わない。analysis/cpsatab_20261202/README.md 3 節の案 2): CP-SAT の LNS が基の解をヒントとして
+/// 部分問題に渡すのに倣い、ALNS-CP のサブ MIP に暫定解を渡す。外さない整数列は暫定解に固定しているので暫定解は部分問題でも実行可能だが、
+/// 打ち切り値で切られるので暫定解にはならない。サブ MIP の根 (サブ MIP では FJ を回さない) で、その点から FJ2 を 1 回回して
+/// 目的を良くする手を探す ([`super::solver::FJ_HINT`])。FJ2 の時間の上限は外側の根の FJ と同じ式 (サブ MIP の時間の上限の 5%、最大 5 秒) で、新しい閾値はない
+pub(crate) fn hint_on() -> bool {
+    env_str!("ENOMOTO_MIP_ALNS_HINT").is_some_and(|v| v != "0" && v != "off")
+}
+
+/// `ENOMOTO_MIP_ALNS_HINT` の回数 (サブ MIP の根で FJ2 を回した回数, 打ち切り値より良い解を受け入れた回数)。[`summary`] で出す
+pub(crate) static HINT_STATS: [std::sync::atomic::AtomicU64; 2] = [std::sync::atomic::AtomicU64::new(0), std::sync::atomic::AtomicU64::new(0)];
+
 /// 近傍 `k` を使うか (0〜2 はいつも、3 は `xo`、4 は `guide`、5 は `rnd_cst`、6 は `graph_cst`)
 fn arm_on(k: usize) -> bool {
     match k {
@@ -139,12 +150,19 @@ pub(crate) fn summary() {
         fmt(s.d[..n].iter().map(|a| format!("{:.3}", a.value)).collect()),
         fmt(s.avg[..n].iter().map(|a| format!("{a:.2e}")).collect())
     );
+    if hint_on() {
+        let h: Vec<u64> = HINT_STATS.iter().map(|c| c.load(std::sync::atomic::Ordering::Relaxed)).collect();
+        eprintln!("ALNS-CP hint: FJ from the incumbent in the sub-MIP {} times, accepted {}", h[0], h[1]);
+    }
 }
 
 /// 外側の求解の始めに呼ぶ (サブ MIP の中では呼ばない)
 pub(crate) fn reset() {
     if let Ok(mut s) = STATE.lock() {
         *s = AlnsCp::new();
+    }
+    for c in &HINT_STATS {
+        c.store(0, std::sync::atomic::Ordering::Relaxed);
     }
 }
 
@@ -415,7 +433,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
         sub.col_up = up;
         let t0 = crate::ticks::total();
         let w0 = std::time::Instant::now();
+        // `ENOMOTO_MIP_ALNS_HINT` ([`hint_on`]): 暫定解をサブ MIP に渡す (サブ MIP の前処理の後の空間に写して根で使う。使われなければ下で消す)
+        if hint_on() {
+            super::SUBMIP_HINT.with(|s| *s.borrow_mut() = Some(inc.clone()));
+        }
         let r = self.solve_submip_problem(sub, 500, None);
+        super::SUBMIP_HINT.with(|s| *s.borrow_mut() = None);
         let dt = (crate::ticks::total() - t0) / 1e9;
         let z1 = self.incumbent.as_ref().map_or(z0, |(z, _)| *z);
         let Some((st, acc)) = r else { return false };

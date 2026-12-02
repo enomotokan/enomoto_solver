@@ -92,8 +92,10 @@ for th in ("t1", "t4"):
                 bad.append(f"{p} {th}: {a_} の最適値 {obj(a)} 対 {b_} {obj(b)}")
             if {st(a), st(b)} == {"optimal", "infeasible"}:
                 bad.append(f"{p} {th}: 最適と実行不能 ({a_} {st(a)}、{b_} {st(b)})")
+# 誤答の注記 (誤答として数えたまま、分かっていることを添える)
+NOTE = {"square47": "1T で def・cand・v021 がそろって optimal 0 (既知 16)。原因は J4XT が調べ中 (analysis/sq47wrong_20261202)"}
 print(f"\n== 食い違い (誤答) {len(bad)} 件")
-for x in bad: print("  ", x)
+for x in bad: print("  ", x + (f"  [注: {NOTE[x.split()[0]]}]" if x.split()[0] in NOTE else ""))
 
 for th, name in (("t1", "1 スレッド"), ("t4", "4 スレッド")):
     for a_, b_ in PAIRS:
