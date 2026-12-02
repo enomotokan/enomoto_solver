@@ -26,6 +26,7 @@ pub(crate) mod problem;
 pub(crate) mod domain;
 pub(crate) mod conflict_pool;
 pub(crate) mod logic;
+pub(crate) mod lcg;
 pub(crate) mod cutconf;
 pub(crate) mod queue;
 /// 試作 `ENOMOTO_MIP_CWM`: 衝突の重みの倍率を部分木ごとに割り振って対で比べる。
@@ -2961,8 +2962,11 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
     };
     // 副の流れの解 (元の空間) を、開始解がなければ開始解にする。TPRE の解と同じ扱い (下の `tpre_start`): 前処理の後の問題で実行不能なら
     // FJ で直し、直せなくても元の問題の解として打ち切り値と予備の答えにする (`tpre_orig`)
+    // 前処理の中の VB01 の解 (`VBCLQ_E_SOL`、下で開始解の席が空なら使う) の方が良ければ、副の流れの解は使わない (splice1k1 では
+    // VB01 の −121 を副の流れの 0 が締め出していた、README 17 節)
+    let vb_z = VBCLQ_E_SOL.with(|s| s.borrow().as_ref().filter(|x| x.len() == p.n).map(|x| p.objective(x)));
     let (start, side_start) = match side.and_then(|s| s.finish(p)) {
-        Some(x) if start.is_none() => (Some(x), true),
+        Some(x) if start.is_none() && vb_z.is_none_or(|vz| p.objective(&x) < vz) => (Some(x), true),
         _ => (start, false),
     };
     wc_mark("presolve", params.submip);

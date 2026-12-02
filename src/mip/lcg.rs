@@ -1,0 +1,476 @@
+//! 試作 `ENOMOTO_MIP_LCG2` (analysis/lcg_20261202 の段 2): LCG の探索役。LP を使わず、整数列の境界リテラルの上で衝突から学ぶ深い探索
+//! (CDCL: 伝播・決定・1-UIP の学習・後戻り・再スタート) を回す。
+//!
+//! - **場所:** ノードの定義域の写しの上で探す (木の定義域は変えない)。ノードの分枝の変更も写しの中では決定 (理由 `-1`) なので、解析で
+//!   作る節は、要ればノードの範囲の文字を自然に含み、大域的に正しい (6 節の約束の「節の大域化」)。
+//! - **伝播:** 行の伝播 ([`Domain::propagate`])、目的と打ち切りの伝播 (段 1 の `o` と同じ理由 [`OBJ_REASON`])、学んだ節のプール
+//!   (2 watched literal・LBD、[`LitConflictPool::new_with`])、論理の制約の見方 ([`LogicView`]、あれば)。
+//! - **解析:** [`Domain::analyze_multi_bumps`] の最初の衝突 (最後の段の 1-UIP)。学んだ節で締めた変更の理由は写しの表の番号
+//!   ([`Domain::set_cut_tag`]) に下駄 [`TAG_OFF`] をはかせたもので、表の行は節 (右辺 NaN の形、`explain_change` がほかの文字の変更で説明する)。
+//!   木の求解がノードの変更に付けた写しの表の番号 (下駄より小さい) は、この探索役の表ではないので遡らない (葉として扱う)。
+//! - **決定:** 活動度 (解析で説明に使った列を 1/0.95 倍ずつ増す増分で上げる。VSIDS) の最も高い自由な整数列。値は phase
+//!   (暫定解があればその値、なければ呼び出し側が渡す値 (ノードの LP の解)、後戻りで外した値を覚える)。0-1 列は値に固定、一般の整数列は
+//!   `x <= round(phase)` (届かなければ `x >= round(phase)`) を決める。
+//! - **再スタート:** Luby 列 × 100 衝突で写しの始め (ノード) まで戻す。学んだ節・活動度・phase は残す (Exact・CP-SAT と同じ)。
+//! - **葉:** 整数列が全部決まり、連続列がなければ解 (実行可能かを確かめて呼び出し側に渡し、打ち切りが締まる)。連続列があれば呼び出し側に
+//!   確かめを頼む ([`Leaf`])。確かめられなければ (LP なし・時間切れなど) 漏れなく調べたとは言えないので、その後はノードを閉じない。
+//! - **ノードを閉じる:** 決定なしで矛盾した (ノードの範囲と打ち切りだけから矛盾が出た) ときだけ ([`End::Closed`])。それまでに葉の確かめを
+//!   諦めたら閉じない。時間切れは [`End::Timeout`] で、呼び出し側はノードを変えずに木に返す。
+//! - **木に渡す節:** 解析で作った節だけ。ノードの中だけで正しい節 (解析できなかったときの決定の否定、確かめられない葉を外す節) を
+//!   足した後は、学ぶ節がそれを理由に使いうるので渡さない。
+//! - 新しい閾値はない。Luby の単位 100 衝突と活動度の減衰 0.95 は CDCL の既定の値 (Exact・MiniSat) を持ち込んだもの。
+use super::conflict_pool::{Lit, LitConflictPool};
+use super::domain::{ConflictStart, Domain, LeRowTighten, OBJ_REASON};
+use super::logic::LogicView;
+use super::problem::MipProblem;
+
+/// 探索役の表の番号の下駄: 木の求解の写しの表 (カットのプールの写し) の番号と重ならないように、探索役の表の番号はこれ以上にする
+const TAG_OFF: usize = 500_000_000;
+
+/// 探索の終わり方
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum End {
+    /// ノードの範囲と打ち切りの下では、打ち切りより良い解はない (ノードを閉じてよい)
+    Closed,
+    /// 手間の予算を使い切った (ノードは木に返す)
+    Timeout,
+}
+
+/// 葉 (整数列が全部決まった) の確かめの答え ([`search`] の `leaf`)
+pub enum Leaf {
+    /// 実行可能な解 (元の問題の列の数の値)
+    Feasible(Vec<f64>),
+    /// 整数を固めると実行不能、または打ち切りより悪い。証明の行 `Σ coefs x <= rhs` (今の境界で破れている) があれば添える
+    Infeasible(Option<(Vec<(usize, f64)>, f64)>),
+    /// 確かめられなかった
+    Unknown,
+}
+
+/// 探索の結果
+pub struct Out {
+    pub end: End,
+    /// 学んだ節のうち、大域的に正しいもの (解析で作ったもの。木の衝突のプールに入れてよい)
+    pub learned: Vec<Vec<Lit>>,
+    pub conflicts: u64,
+    pub decisions: u64,
+    pub restarts: u64,
+    pub solutions: u64,
+    /// 葉の確かめを諦めた回数 (1 以上なら閉じない)
+    pub unknown_leaves: u64,
+}
+
+/// 探索の入力
+pub struct Params<'a> {
+    /// 手間の予算 ([`crate::ticks::total`] の増え)
+    pub budget_ticks: f64,
+    /// 壁時計の期限 (手間の予算と早い方で止める。時間の上限を守るため)
+    pub deadline: Option<std::time::Instant>,
+    /// 学ぶ節の長さの上限 (木の解析と同じ)
+    pub max_len: usize,
+    /// 目的の列 (係数 0 でないもの)
+    pub obj: &'a [(usize, f64)],
+    /// 列ごとの好む値 (phase の初め)
+    pub phase: Vec<f64>,
+}
+
+/// Luby 列の i 番目 (1 から)
+fn luby(mut i: u64) -> u64 {
+    loop {
+        let mut k = 1u32;
+        while (1u64 << k) - 1 < i {
+            k += 1;
+        }
+        if (1u64 << k) - 1 == i {
+            return 1u64 << (k - 1);
+        }
+        i -= (1u64 << (k - 1)) - 1;
+    }
+}
+
+/// 探索役を呼ぶ側 (木の求解) への問い合わせ
+pub trait Host {
+    /// 今の打ち切り値 (定数項を除いた目的の上界、`c x <= limit`。なければ +inf)
+    fn limit(&self) -> f64;
+    /// 見つけた解を渡す (暫定解にするかは呼び出し側が決める)
+    fn on_solution(&mut self, x: &[f64]);
+    /// 連続列のある葉 (整数列が全部決まった定義域) の確かめ
+    fn leaf(&mut self, d: &Domain) -> Leaf;
+}
+
+/// ノードの定義域 `dom` (伝播済み) の写しの上で探す
+pub fn search(p: &MipProblem, dom: &Domain, mut logic: Option<&mut LogicView>, prm: Params, host: &mut dyn Host) -> Out {
+    let n = p.n;
+    let t0 = crate::ticks::total();
+    let mut d = dom.clone();
+    d.cut_reason_budget = u64::MAX;
+    d.proof_reason_budget = u64::MAX;
+    let base = d.stack_len();
+    let mut pool = LitConflictPool::new_with(n, 10_000, true, true);
+    // 学んだ節で締めた変更の理由の表 (写しの表の番号。記録の順に積み、後戻りで切り詰める)
+    let mut table: Vec<(Vec<(usize, f64)>, f64)> = Vec::new();
+    // 決定ごとの (記録の位置, その時点の表の長さ)
+    let mut decs: Vec<(usize, usize)> = Vec::new();
+    let mut act = vec![0.0f64; n];
+    let mut inc = 1.0f64;
+    let mut phase = prm.phase;
+    let has_cont = (0..n).any(|j| !p.is_int[j] && d.lo[j] < d.up[j]);
+    let mut out = Out { end: End::Timeout, learned: Vec::new(), conflicts: 0, decisions: 0, restarts: 0, solutions: 0, unknown_leaves: 0 };
+    let mut prop_pos = base;
+    // ノードの中だけで正しい節 (決定の否定の組) を足したら、以後に学ぶ節はそれを理由に使いうるので大域的とは言えない (木に渡さない)
+    let mut tainted = false;
+    let mut restart_i = 1u64;
+    let mut next_restart = 100 * luby(restart_i);
+    // 表の行: 文字の側を係数の符号で (上限の文字は負)、右辺は負の NaN (探索役の節の印。`explain_change` が同じ列の文字も説明に入れる)
+    let encode = |c: &[Lit]| -> (Vec<(usize, f64)>, f64) { (c.iter().map(|&(j, up, _)| (j, if up { -1.0 } else { 1.0 })).collect(), -f64::NAN) };
+    let mut iter = 0u64;
+    loop {
+        iter += 1;
+        if crate::ticks::total() - t0 > prm.budget_ticks || (iter % 64 == 0 && prm.deadline.is_some_and(|dl| std::time::Instant::now() >= dl)) {
+            out.end = End::Timeout;
+            return out;
+        }
+        // 伝播 (固定点まで)。矛盾なら解析の始点
+        let u = host.limit();
+        let conflict: Option<Start> = 'prop: loop {
+            let s0 = d.stack_len();
+            if !d.propagate(p) {
+                break 'prop Some(Start::Src);
+            }
+            if u.is_finite() && !prm.obj.is_empty() {
+                match d.tighten_le_row(p, prm.obj.iter().copied(), u, 0.0, false, |dd| dd.set_obj_tag()) {
+                    LeRowTighten::Infeasible => break 'prop Some(Start::Obj(u)),
+                    LeRowTighten::Done(_) | LeRowTighten::Skip => {}
+                }
+                d.set_external(false);
+                if d.infeasible {
+                    break 'prop Some(Start::Src);
+                }
+            }
+            let tl = &mut table;
+            let mut tagger = |c: &[Lit], dd: &mut Domain| {
+                tl.push(encode(c));
+                dd.set_cut_tag(TAG_OFF + tl.len() - 1);
+            };
+            if pool.propagate_tag(p, &mut d, prop_pos.min(s0), Some(&mut tagger)).is_err() {
+                d.set_external(false);
+                break 'prop Some(match pool.last_conflict.take() {
+                    Some(c) if !d.infeasible => Start::Lits(c),
+                    _ => Start::Src,
+                });
+            }
+            if let Some(l) = logic.as_deref_mut() {
+                if l.propagate(p, &mut d, prop_pos.min(s0)).is_err() {
+                    break 'prop Some(Start::Src);
+                }
+            }
+            prop_pos = s0;
+            if d.stack_len() == s0 {
+                break 'prop None;
+            }
+        };
+        prop_pos = d.stack_len();
+        if let Some(st) = conflict {
+            out.conflicts += 1;
+            if decs.is_empty() {
+                // 決定なしで矛盾: ノードの範囲と打ち切りだけから矛盾が出た
+                out.end = if out.unknown_leaves == 0 { End::Closed } else { End::Timeout };
+                return out;
+            }
+            let obj_lim = u;
+            let lookup = |r: i32| -> Option<(Vec<(usize, f64)>, f64)> {
+                if r == OBJ_REASON {
+                    return obj_lim.is_finite().then(|| (prm.obj.to_vec(), obj_lim));
+                }
+                // 下駄より小さい番号は木の求解の表 (この探索役の表ではない): 遡らない
+                super::domain::cut_reason_id(r).and_then(|i| i.checked_sub(TAG_OFF)).and_then(|i| table.get(i).cloned())
+            };
+            let mut bumps: Vec<(usize, bool)> = Vec::new();
+            let obj_row;
+            let lits_c;
+            let start = match st {
+                Start::Src => match d.conflict {
+                    Some(src) => ConflictStart::Src(src),
+                    None => ConflictStart::Lits(&[]),
+                },
+                Start::Obj(uu) => {
+                    obj_row = prm.obj.to_vec();
+                    ConflictStart::Proof(&obj_row, uu)
+                }
+                Start::Lits(c) => {
+                    lits_c = c;
+                    ConflictStart::Lits(&lits_c)
+                }
+            };
+            let confs = d.analyze_multi_bumps(p, start, prm.max_len, false, Some(&mut bumps), Some(&lookup));
+            for (j, _) in bumps {
+                act[j] += inc;
+                if act[j] > 1e100 {
+                    act.iter_mut().for_each(|a| *a *= 1e-100);
+                    inc *= 1e-100;
+                }
+            }
+            inc /= 0.95;
+            // 学んだ節: 最後の段の 1-UIP (なければ決定の否定の組。ノードの中だけで使う)
+            let (learned, global) = match confs.into_iter().next() {
+                Some(c) if !c.is_empty() => (c, true),
+                _ => {
+                    let c: Vec<Lit> = decs.iter().map(|&(k, _)| d.trail_entry(k)).map(|(j, up, v, _)| (j, up, v)).collect();
+                    (c, false)
+                }
+            };
+            // 後戻りの段: 節の文字の段 (今の記録で、その文字を成り立たせた変更の決定の段、1 から)。最も高い段の文字が 1 つ (UIP) なら
+            // 2 番目に高い段まで戻し (その文字が成り立たなくなり、否定を課せる)、2 つ以上 (解析が UIP まで行き着かなかった) なら最も高い段を
+            // 丸ごと外す (否定は課さない)。写しの始めより前には戻さない
+            let pl = d.lit_pos_levels(&learned);
+            let all_dec: Vec<usize> = (0..d.stack_len()).filter(|&k| d.trail_entry(k).3 == -1).collect();
+            let mut lv: Vec<u32> = pl.iter().map(|&(_, l)| l).collect();
+            lv.sort_unstable_by(|a, b| b.cmp(a));
+            let top = lv.first().copied().unwrap_or(0) as usize;
+            let second = lv.get(1).copied().unwrap_or(0) as usize;
+            // 段 L を残す = 段 L + 1 の決定 (all_dec[L]) の位置まで戻す
+            let keep_lv = if top == second { top.saturating_sub(1) } else { second };
+            let target = if keep_lv < all_dec.len() { all_dec[keep_lv].max(base) } else { d.stack_len() };
+            let keep = decs.iter().position(|&(k, _)| k >= target).unwrap_or(decs.len());
+            // phase を覚える (外す 0-1 列の値)
+            for (j, _, _) in d.changes_since(target) {
+                if p.is_int[j] && d.lo[j] == d.up[j] {
+                    phase[j] = d.lo[j];
+                }
+            }
+            let tlen = decs.get(keep).map_or(table.len(), |&(_, t)| t);
+            d.backtrack_to(p, target);
+            decs.truncate(keep);
+            table.truncate(tlen);
+            prop_pos = prop_pos.min(target);
+            if global && !tainted && learned.len() <= prm.max_len {
+                out.learned.push(learned.clone());
+            }
+            tainted |= !global;
+            // 節を足し、成り立っていない文字が 1 つなら、その否定を理由つきで課す (戻した後は普通それが UIP)
+            if pool.add(&learned, false) {
+                pool.rewatch_last(&pl);
+            }
+            let open: Vec<&Lit> = learned.iter().filter(|l| !lit_holds(p, &d, l)).collect();
+            if open.len() == 1 {
+                let (j, up, v) = *open[0];
+                table.push(encode(&learned));
+                d.set_cut_tag(TAG_OFF + table.len() - 1);
+                let int = p.is_int[j];
+                if up {
+                    d.tighten_lower(p, j, if int { v.floor() + 1.0 } else { v });
+                } else {
+                    d.tighten_upper(p, j, if int { v.ceil() - 1.0 } else { v });
+                }
+                d.set_external(false);
+            } else if open.is_empty() {
+                if target <= base {
+                    // 写しの始めまで戻しても全部成り立つ: ノードの範囲と打ち切りだけで矛盾
+                    out.end = if out.unknown_leaves == 0 { End::Closed } else { End::Timeout };
+                    return out;
+                }
+                // (段の数え違いの安全網) 写しの始めまで戻して見直す
+                for (j, _, _) in d.changes_since(base) {
+                    if p.is_int[j] && d.lo[j] == d.up[j] {
+                        phase[j] = d.lo[j];
+                    }
+                }
+                let tlen = decs.first().map_or(table.len(), |&(_, t)| t);
+                d.backtrack_to(p, base);
+                decs.clear();
+                table.truncate(tlen);
+                prop_pos = base;
+                if learned.iter().all(|l| lit_holds(p, &d, l)) {
+                    out.end = if out.unknown_leaves == 0 { End::Closed } else { End::Timeout };
+                    return out;
+                }
+            }
+            // 再スタート
+            if out.conflicts >= next_restart {
+                restart_i += 1;
+                next_restart = out.conflicts + 100 * luby(restart_i);
+                out.restarts += 1;
+                for (j, _, _) in d.changes_since(base) {
+                    if p.is_int[j] && d.lo[j] == d.up[j] {
+                        phase[j] = d.lo[j];
+                    }
+                }
+                let tlen = decs.first().map_or(table.len(), |&(_, t)| t);
+                d.backtrack_to(p, base);
+                decs.clear();
+                table.truncate(tlen);
+                prop_pos = base;
+            }
+            continue;
+        }
+        // 決定: 活動度の最も高い自由な整数列 (同じなら番号の小さい方)
+        let mut best: Option<usize> = None;
+        for j in 0..n {
+            if p.is_int[j] && d.lo[j] < d.up[j] && best.is_none_or(|b| act[j] > act[b]) {
+                best = Some(j);
+            }
+        }
+        let Some(j) = best else {
+            // 葉: 整数列が全部決まった
+            let x: Option<Vec<f64>> = if has_cont {
+                match host.leaf(&d) {
+                    Leaf::Feasible(x) => Some(x),
+                    Leaf::Infeasible(_) | Leaf::Unknown => {
+                        // 確かめられない葉 (証明の行からの解析は次の版で): この枝は諦め、以後は閉じない
+                        out.unknown_leaves += 1;
+                        None
+                    }
+                }
+            } else {
+                let x: Vec<f64> = d.lo.clone();
+                if p.is_feasible(&x, 1e-6) {
+                    Some(x)
+                } else {
+                    out.unknown_leaves += 1;
+                    None
+                }
+            };
+            if let Some(x) = x {
+                out.solutions += 1;
+                host.on_solution(&x);
+                for (k, &v) in x.iter().enumerate() {
+                    if p.is_int[k] {
+                        phase[k] = v;
+                    }
+                }
+                // 打ち切りが締まったので、目的の伝播で矛盾する (次の周で解析する)
+                if host.limit() < u {
+                    continue;
+                }
+            }
+            // 打ち切りが締まらない・確かめられない葉: 最後の決定を外して反対へ (ノードの中だけの節として決定の否定を学ぶ)
+            if decs.is_empty() {
+                out.end = End::Timeout;
+                return out;
+            }
+            let c: Vec<Lit> = decs.iter().map(|&(k, _)| d.trail_entry(k)).map(|(j, up, v, _)| (j, up, v)).collect();
+            let (k_last, tlen) = *decs.last().unwrap();
+            d.backtrack_to(p, k_last);
+            decs.pop();
+            table.truncate(tlen);
+            prop_pos = prop_pos.min(k_last);
+            pool.add(&c, false);
+            tainted = true;
+            let (j2, up2, v2) = *c.last().unwrap();
+            table.push(encode(&c));
+            d.set_cut_tag(TAG_OFF + table.len() - 1);
+            let int = p.is_int[j2];
+            if up2 {
+                d.tighten_lower(p, j2, if int { v2.floor() + 1.0 } else { v2 });
+            } else {
+                d.tighten_upper(p, j2, if int { v2.ceil() - 1.0 } else { v2 });
+            }
+            d.set_external(false);
+            continue;
+        };
+        let (lo, up) = (d.lo[j], d.up[j]);
+        let v = phase.get(j).copied().unwrap_or(lo).round().clamp(lo, up);
+        decs.push((d.stack_len(), table.len()));
+        out.decisions += 1;
+        d.set_external(false);
+        if v < up {
+            d.tighten_upper(p, j, v);
+        } else {
+            d.tighten_lower(p, j, v);
+        }
+    }
+}
+
+/// 解析の始点の種類 ([`search`] の中)
+enum Start {
+    /// 定義域の矛盾 (`Domain::conflict`)
+    Src,
+    /// 目的の行 `c x <= u` が破れた
+    Obj(f64),
+    /// 学んだ節の全部の文字が成り立った
+    Lits(Vec<Lit>),
+}
+
+/// 文字が今の定義域で成り立つか (衝突のプールの `holds` と同じ比べ)
+fn lit_holds(p: &MipProblem, d: &Domain, &(j, upper, v): &Lit) -> bool {
+    let tol = if p.is_int[j] { 1e-9 * (1.0 + v.abs()) } else { 0.0 };
+    if upper {
+        d.up[j] <= v + tol
+    } else {
+        d.lo[j] >= v - tol
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 試し用の呼び出し側: 打ち切り値は最良の解の値 − `step` (目的が整数の刻みのとき)、葉は確かめない
+    struct TestHost<'a> {
+        p: &'a MipProblem,
+        best: f64,
+        step: f64,
+        sols: usize,
+    }
+
+    impl Host for TestHost<'_> {
+        fn limit(&self) -> f64 {
+            self.best - self.step
+        }
+        fn on_solution(&mut self, x: &[f64]) {
+            self.sols += 1;
+            self.best = self.best.min(self.p.objective(x));
+        }
+        fn leaf(&mut self, _d: &Domain) -> Leaf {
+            Leaf::Unknown
+        }
+    }
+
+    #[test]
+    fn luby_sequence() {
+        let v: Vec<u64> = (1..=15).map(luby).collect();
+        assert_eq!(v, vec![1, 1, 2, 1, 1, 2, 4, 1, 1, 2, 1, 1, 2, 4, 8]);
+    }
+
+    /// 鳩の巣 (3 羽・2 巣): 実行不能をノードを閉じる形で示す。目的なし
+    #[test]
+    fn pigeonhole_is_closed() {
+        // x_{ij}: 鳩 i (0..3) が巣 j (0..2) に。列 2i + j
+        let n = 6;
+        let mut rows = Vec::new();
+        let (mut lo, mut up) = (Vec::new(), Vec::new());
+        for i in 0..3 {
+            rows.push(vec![(2 * i, 1.0), (2 * i + 1, 1.0)]);
+            lo.push(1.0);
+            up.push(f64::INFINITY);
+        }
+        for j in 0..2 {
+            rows.push((0..3).map(|i| (2 * i + j, 1.0)).collect());
+            lo.push(f64::NEG_INFINITY);
+            up.push(1.0);
+        }
+        let p = MipProblem::from_rows(vec![0.0; n], vec![1.0; n], vec![0.0; n], 0.0, 1.0, vec![true; n], rows, lo, up);
+        let mut dom = Domain::new(&p);
+        assert!(dom.propagate(&p));
+        let prm = Params { budget_ticks: 1e12, deadline: None, max_len: 100, obj: &[], phase: vec![0.0; n] };
+        let mut h = TestHost { p: &p, best: f64::INFINITY, step: 0.0, sols: 0 };
+        let out = search(&p, &dom, None, prm, &mut h);
+        assert_eq!(out.end, End::Closed);
+        assert_eq!(h.sols, 0);
+    }
+
+    /// 小さなナップサック (最大化を最小化に): 最適値を見つけ、打ち切りの下で閉じる
+    #[test]
+    fn knapsack_optimum_then_closed() {
+        // max 5a + 4b + 3c st 2a + 3b + c <= 4 -> min -5a - 4b - 3c。最適は a = c = 1 (-8)
+        let n = 3;
+        let p = MipProblem::from_rows(vec![0.0; n], vec![1.0; n], vec![-5.0, -4.0, -3.0], 0.0, 1.0, vec![true; n], vec![vec![(0, 2.0), (1, 3.0), (2, 1.0)]], vec![f64::NEG_INFINITY], vec![4.0]);
+        let mut dom = Domain::new(&p);
+        assert!(dom.propagate(&p));
+        let obj: Vec<(usize, f64)> = vec![(0, -5.0), (1, -4.0), (2, -3.0)];
+        let prm = Params { budget_ticks: 1e12, deadline: None, max_len: 100, obj: &obj, phase: vec![0.0; n] };
+        let mut h = TestHost { p: &p, best: f64::INFINITY, step: 0.5, sols: 0 };
+        let out = search(&p, &dom, None, prm, &mut h);
+        assert_eq!(out.end, End::Closed);
+        assert_eq!(h.best, -8.0);
+    }
+}
