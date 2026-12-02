@@ -254,3 +254,6 @@ CP-SAT が対称性で固定した 45 問のうち k の形が固定する 15 �
 遅れ (再スタートの段の違い) が残るので、P の候補にするなら 4T の結果を P で確かめる必要がある。
 確かめ: cargo test 445 passed、check_default 6 問とも一致 (既定は変わらない)、fuzz (`ENOMOTO_MIP_DOMCOL_ALL=rn ENOMOTO_MIP_MCFDETACH=1`) は
 mip_fuzz_vs_highs 300 本・mip_fuzz_symmetric 200 本で誤答 0。
+
+**親の判断 (2026-12-02)**: `ENOMOTO_MIP_DOMCOL_ALL=rn` を、10% の判定に代わる形として次の P の候補に入れる (4T を P で確かめる前提)。MCFDETACH は候補にしない。
+4T の nu25-pr12・nu120-pr12 の再スタートの段の遅れは、まず再スタートの問題で網が見つからない理由から追う (7.4)。
