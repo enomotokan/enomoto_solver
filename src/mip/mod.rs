@@ -2961,7 +2961,7 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
     let side = (use_presolve && !params.submip && params.restarts == 0 && hybrid::has('e') && !compsplit::in_child()).then(|| sideflow::SideFlow::start(p, &params)).flatten();
     let presolved = if use_presolve {
         match side.as_ref().filter(|s| s.time_shared()) {
-            Some(s) => crate::cancel::with_yield(s.hook(std::sync::Arc::new(p.clone())), || presolve_mip(p, params.verbose, pre_submip, lp_probe_secs)),
+            Some(s) => crate::cancel::with_yield(s.hook(), || presolve_mip(p, params.verbose, pre_submip, lp_probe_secs)),
             None => presolve_mip(p, params.verbose, pre_submip, lp_probe_secs),
         }
     } else {
