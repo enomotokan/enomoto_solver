@@ -361,6 +361,31 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
     }
 
+    /// 試作 `ENOMOTO_MIP_HYBRID` の `a` (根のカットのラウンドの合間の ALNS-CP、配分は [`super::hybrid`] の枠): UCB で腕を 1 本選び、
+    /// サブ MIP の時間を `secs` 秒までにして 1 回回す。`x` は今の LP 解 (rins の腕が使う)。
+    /// 返り値は (使った秒 (壁時計), 暫定解を改善したか)。暫定解がない・解放できる整数列がない (近傍が作れない) ときは None。
+    /// 腕の状態 (難しさ d・UCB) は木の呼び出しと共有する。木の予算の決め方に使う回数 (`alns_count`・`alns_reward`) には足さない
+    pub(super) fn alns_cp_timed(&mut self, x: &[f64], secs: f64) -> Option<(f64, bool)> {
+        if self.params.submip || secs <= 0.0 || x.len() != self.p.n {
+            return None;
+        }
+        let (z0, _) = self.incumbent.as_ref()?;
+        let z0 = *z0;
+        let (p, glo, gup) = (self.p, &self.dom.global_lo, &self.dom.global_up);
+        if !(0..p.n).any(|j| p.is_int[j] && glo[j] < gup[j]) {
+            return None;
+        }
+        let w0 = std::time::Instant::now();
+        let k = pick();
+        self.heur_label = ["root ALNS-CP rins", "root ALNS-CP random", "root ALNS-CP graph", "root ALNS-CP xo", "root ALNS-CP guide", "root ALNS-CP rnd_cst", "root ALNS-CP graph_cst"][k];
+        let prev = self.alns_secs_cap.replace(secs);
+        let ok = self.alns_cp_run(k, x);
+        self.alns_secs_cap = prev;
+        self.heur_label = "";
+        let z1 = self.incumbent.as_ref().map_or(z0, |(z, _)| *z);
+        Some((w0.elapsed().as_secs_f64(), ok && z1 < z0))
+    }
+
     /// 近傍 `k` の 1 回 ([`Solver::alns`] から)。改善したら真
     pub(super) fn alns_cp_run(&mut self, k: usize, x: &[f64]) -> bool {
         let Some((z0, inc)) = self.incumbent.clone() else { return false };
