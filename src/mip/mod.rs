@@ -107,6 +107,32 @@ pub(crate) fn dlstrict(c: char) -> bool {
     V.get_or_init(|| env_def!("ENOMOTO_MIP_DLSTRICT", "1").map(|v| if v == "1" { "epwf".to_string() } else { v.to_string() }).unwrap_or_default()).contains(c)
 }
 
+/// 試作 `ENOMOTO_MIP_LCG1` (既定オフ、analysis/lcg_20261202 の段 1): LCG の探索役の土台。値の文字で部品を選ぶ (新しい閾値はない)。
+/// - `o`: 目的の伝播で締めた境界に理由 (目的の行と打ち切り値) を付け、衝突解析で遡れるようにする (今は葉)
+/// - `i`: 含意表 (クリークの含意) の伝播で締めた 0-1 列に理由を付ける (今は決定 `-1` に見えて段の区切りになる)。解析では、
+///   締める前に成り立っていた相手の文字 1 つで説明する
+/// - `r`: 局所の被約費用固定に理由 (ノードの LP の双対から作る証明の行) を付ける
+/// - `k`: リテラルの衝突を再スタート (前処理からのやり直し) を越えて持ち越す
+/// - `w`: リテラルの衝突の伝播を 2 watched literal にする、`b`: 衝突に LBD を持たせ、捨てるときに使う
+pub(crate) fn lcg1(c: char) -> bool {
+    static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    V.get_or_init(|| env_str!("ENOMOTO_MIP_LCG1").map(|v| if v == "1" { "oirkwb".to_string() } else { v.to_string() }).unwrap_or_default()).contains(c)
+}
+
+/// 試作 `ENOMOTO_MIP_LSBOOST` (既定オフ、analysis/lsboost_20261202): FJ・Local-MIP・FP の中身の強化。値の文字で部品を選ぶ (`1` = `rbdqfj`。`e` は定数を持ち込むので `1` に含めない)。
+/// 新しい閾値は置かない (`e` の 0.95 だけは CP-SAT の既定を持ち込む)。どれもスレッドごとの乱数・手数だけで決まり、スレッドの数に依らない。
+/// `r` = Local-MIP の再出発を、重みを残したまま違反の最良点 (チェックポイント) へ戻すやり方と、今の全部やり直しの交互にする (cuOpt の escape)、
+/// `b` = Local-MIP の手の比べの同点を robust bonus (行の余裕が許容誤差を超えて「しっかり満たす」行になるかの重み付きの数) で崩す、
+/// `d` = Local-MIP の重みを上げるとき、DDFW の寄付 (上げた分を、同じ列でつながる満たされた行で重みの最も大きい 1 本から引く。下限 1)、
+/// `q` = Local-MIP の全部やり直しを暫定解から始めるときも、暫定解がないときと同じく整数列を乱数で崩す (CP-SAT の fj_restart の perturb)、
+/// `f` = Feasibility Pump が循環しても終わらず、その丸めの点から FJ2・Local-MIP (やり直しの判断まで) を回し、だめなら整数列を乱数で崩して続ける、
+/// `j` = FJ2 が最後の改善からの手間の上限に着いても止めず、全体の手間の上限まで、最良の解 (なければ最初の点) を崩した点から重みを戻して再出発する
+/// (CP-SAT の fj_restart)、`e` = FJ2 の重みの増分を上げるたびに 1/0.95 倍にする (CP-SAT の fj の decay。`ENOMOTO_T_MIP_LSBOOST_DECAY`)
+pub(crate) fn lsboost(c: char) -> bool {
+    static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    V.get_or_init(|| env_str!("ENOMOTO_MIP_LSBOOST").filter(|v| *v != "0" && *v != "off").map(|v| if v == "1" { "rbdqfj".to_string() } else { v.to_string() }).unwrap_or_default()).contains(c)
+}
+
 pub(crate) fn gr_auto() -> bool {
     env_str!("ENOMOTO_MIP_GR_AUTO").is_some() || env_str!("ENOMOTO_MIP_NO_GR_AUTO").is_none()
 }
@@ -818,6 +844,11 @@ pub fn solve_mip(
     let r = if params.submip { r } else { patch_user_cutoff(r, params.cutoff, params.verbose) };
     if !params.submip && trace_inc_on() {
         trace_inc_final(r.objective);
+    }
+    // 診断 (試作 `ENOMOTO_MIP_LCG1`、`ENOMOTO_MIP_LOG` のとき): 衝突解析で新しい理由から遡った変更の数
+    if !params.submip && params.verbose && env_str!("ENOMOTO_MIP_LCG1").is_some() {
+        let g = |k: usize| domain::LCG1_EXPL[k].load(std::sync::atomic::Ordering::Relaxed);
+        eprintln!("MIP: LCG1 explained changes: objective {} implications {} reduced-cost fixings {}", g(0), g(1), g(2));
     }
     if solver::end_diag() || params.verbose {
         eprintln!("MIP: solve returned {:?} after {:.2}s (time limit {:.2}s)", r.status, t_solve.elapsed().as_secs_f64(), params.time_limit);
@@ -2285,6 +2316,9 @@ thread_local! {
     /// 次の [`solve_problem`] に渡す最初の暫定解 (`p` の空間)。開始時に取り出し、前処理後の空間に移して
     /// [`solver::START_SOL`] に置く (再スタートで暫定解を引き継ぐ)。
     pub(crate) static RESTART_SOL: std::cell::RefCell<Option<Vec<f64>>> = const { std::cell::RefCell::new(None) };
+    /// 試作 `ENOMOTO_MIP_LCG1` の `k`: 再スタートで持ち越すリテラルの衝突 (列, 上限か, 値)。[`RESTART_CUTS`] と同じく、再スタートが
+    /// [`solve_problem`] に渡す問題の空間で置き、列を詰める段 ([`restart_drop_fixed`])・前処理の後の空間へ写して ([`map_restart_lits`])、求解の開始時に衝突のプールに入れる
+    pub(crate) static RESTART_LITS: std::cell::RefCell<Option<Vec<Vec<(usize, bool, f64)>>>> = const { std::cell::RefCell::new(None) };
     /// 試作 `ENOMOTO_MIP_VBCLQ` の `e`: この求解の前処理で、最初の LP (LP による固定) の前の VB01 と pseudoobj を回したか。
     /// 回していなければ (再スタートの後・LP による固定のない道)、Solver が根の LP (その求解の最初の LP) の前に回す
     pub(crate) static VBCLQ_E_RAN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
@@ -2304,6 +2338,52 @@ thread_local! {
     /// 再スタート前の pseudocost (木の中の再スタートで引き継ぐとき。全体で使う試作 `ENOMOTO_MIP_RESTART_PC` は 2026-11-18 に削除)。再スタートが [`solve_problem`] に渡す問題の空間で置き、前処理後の空間に
     /// 写して置き直し ([`pseudocost::Pseudocost::remap_for_restart`])、再スタート後の求解の開始時に取り出す (static TLS の領域のため Box)
     pub(crate) static RESTART_PC: std::cell::RefCell<Option<Box<pseudocost::Pseudocost>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// 試作 `ENOMOTO_MIP_LCG1` の `k`: リテラル `x <= v` (`upper`) / `x >= v` を列の境界 [lo, up] で見る。いつも成り立つなら `Ok(true)`、
+/// 決して成り立たないなら `Err(())`、どちらでもなければ `Ok(false)`。比べ方は衝突のプールの `holds` と同じ (整数列だけ 1e-9 (1 + |v|) の許容)
+pub(crate) fn lit_vs_bounds(lo: f64, up: f64, int: bool, upper: bool, v: f64) -> Result<bool, ()> {
+    let tol = if int { 1e-9 * (1.0 + v.abs()) } else { 0.0 };
+    if upper {
+        if up <= v + tol {
+            Ok(true)
+        } else if lo > v + tol {
+            Err(())
+        } else {
+            Ok(false)
+        }
+    } else if lo >= v - tol {
+        Ok(true)
+    } else if up < v - tol {
+        Err(())
+    } else {
+        Ok(false)
+    }
+}
+
+/// 試作 `ENOMOTO_MIP_LCG1` の `k`: [`RESTART_LITS`] の衝突を写す。`f(列, 上限か, 値)` は `Ok(Some(文字))` で写した文字、`Ok(None)` でいつも成り立つ
+/// 文字 (外す)、`Err(())` でその衝突を捨てる (成り立たない文字がある・写せない列がある)。文字がなくなった衝突も捨てる
+pub(crate) fn map_restart_lits(f: impl Fn(usize, bool, f64) -> Result<Option<(usize, bool, f64)>, ()>) -> (usize, usize) {
+    RESTART_LITS.with(|s| {
+        let mut b = s.borrow_mut();
+        let Some(cs) = b.as_mut() else { return (0, 0) };
+        let n0 = cs.len();
+        *cs = std::mem::take(cs)
+            .into_iter()
+            .filter_map(|c| {
+                let mut out = Vec::with_capacity(c.len());
+                for (j, u, v) in c {
+                    match f(j, u, v) {
+                        Ok(Some(l)) => out.push(l),
+                        Ok(None) => {}
+                        Err(()) => return None,
+                    }
+                }
+                (!out.is_empty()).then_some(out)
+            })
+            .collect();
+        (n0, cs.len())
+    })
 }
 
 /// 目的値 `z` が打ち切り値 `cutoff` (最小化形) 以上か (相対 1e-9 の余裕)。`cutoff` が無限なら偽。
@@ -2674,8 +2754,18 @@ pub(crate) fn restart_drop_fixed(p: &MipProblem, verbose: bool) -> Option<DropFi
             ncuts.1 = cs.len();
         }
     });
+    // 試作 `ENOMOTO_MIP_LCG1` の `k`: 落とした (固定された) 列の文字は固定の値で判定し、ほかは詰めた番号へ
+    let nlits = map_restart_lits(|j, u, v| {
+        if j >= p.n {
+            return Err(());
+        }
+        if map[j] == usize::MAX {
+            return lit_vs_bounds(base[j], base[j], p.is_int[j], u, v).map(|_| None);
+        }
+        Ok(Some((map[j], u, v)))
+    });
     if verbose {
-        eprintln!("MIP: RESTART_DROP_FIXED: columns {} -> {}, nonzeros {} -> {}, pool cuts {} -> {}", p.n, q.n, nnz0, q.nnz, ncuts.0, ncuts.1);
+        eprintln!("MIP: RESTART_DROP_FIXED: columns {} -> {}, nonzeros {} -> {}, pool cuts {} -> {}, literal conflicts {} -> {}", p.n, q.n, nnz0, q.nnz, ncuts.0, ncuts.1, nlits.0, nlits.1);
     }
     let prev_base = RESTART_NINT_BASE.with(|c| c.replace(c.get().max(p.nint)));
     Some(DropFixed { q, keep, base, saved_orig: Some(saved_orig), prev_base })
@@ -3266,6 +3356,44 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
         (None, Some(cuts)) => RESTART_CUTS.with(|s| *s.borrow_mut() = Some(cuts)),
         _ => {}
     }
+    // 試作 `ENOMOTO_MIP_LCG1` の `k`: 再スタートで持ち越すリテラルの衝突を前処理の後の列へ写す。前処理は列の番号を保ち、尺度 d を掛ける
+    // (x = d x') ので、前処理の後も自由な列の文字は値を d で割る (d <= 0、整数列で d != 1 なら捨てる)。前処理の前から固定されていた列の
+    // 文字は固定の値で判定し、前処理で新たに固定・消去された列 (別の列で置き換えられたものを含む) の文字を持つ衝突は捨てる。
+    // 写した後、前処理の後の境界でいつも成り立つ文字は外し、成り立たない文字を持つ衝突は捨てる
+    if RESTART_LITS.with(|s| s.borrow().is_some()) {
+        let (n0, n1) = match &presolved {
+            Some(Presolved::Reduced { prob, scaling, .. }) if prob.n == p.n && hnf_subst_map.is_empty() => map_restart_lits(|j, u, v| {
+                if j >= p.n {
+                    return Err(());
+                }
+                if p.col_lo[j] == p.col_up[j] {
+                    return lit_vs_bounds(p.col_lo[j], p.col_up[j], p.is_int[j], u, v).map(|_| None);
+                }
+                if !(prob.col_lo[j] < prob.col_up[j]) {
+                    return Err(());
+                }
+                let d = scaling.d.get(j).copied().unwrap_or(1.0);
+                if !(d > 0.0) || (prob.is_int[j] && d != 1.0) {
+                    return Err(());
+                }
+                let v = v / d;
+                if lit_vs_bounds(prob.col_lo[j], prob.col_up[j], prob.is_int[j], u, v)? { Ok(None) } else { Ok(Some((j, u, v))) }
+            }),
+            None => map_restart_lits(|j, u, v| {
+                if j >= p.n {
+                    return Err(());
+                }
+                if lit_vs_bounds(p.col_lo[j], p.col_up[j], p.is_int[j], u, v)? { Ok(None) } else { Ok(Some((j, u, v))) }
+            }),
+            _ => {
+                let n0 = RESTART_LITS.with(|s| s.borrow_mut().take().map_or(0, |c| c.len()));
+                (n0, 0)
+            }
+        };
+        if params.verbose {
+            eprintln!("MIP: LCG1 k: literal conflicts carried through the presolve: {n1} of {n0}");
+        }
+    }
     // `ENOMOTO_MIP_RESTART_PC`: 再スタート前の pseudocost を前処理の後の列へ写す (列の番号は同じ。前処理で消えた・固定された列の観測は捨てる)
     if let Some(mut pc) = RESTART_PC.with(|s| s.borrow_mut().take()) {
         let mapped = match &presolved {
@@ -3301,6 +3429,7 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
             solver::START_SOL.with(|s| *s.borrow_mut() = None);
             solver::REF_SOL.with(|s| *s.borrow_mut() = None);
             RESTART_CUTS.with(|s| *s.borrow_mut() = None);
+            RESTART_LITS.with(|s| *s.borrow_mut() = None);
             solver::MipResult { status: MipStatus::Infeasible, x: None, objective: None, best_bound: f64::INFINITY, nodes: 0, lp_iterations: 0 }
         }
         Some(Presolved::Reduced { mut prob, mut postsolve, scaling }) => {
