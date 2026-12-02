@@ -6144,6 +6144,15 @@ pub(crate) fn submip_par_limit() -> usize {
 pub(crate) static MIP_THREADS_DEFAULT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(1);
 
 pub fn solve(p: &MipProblem, params: MipParams) -> MipResult {
+    // `ENOMOTO_MIP_DLSTRICT` の `z` ([`super::dlstrict`]): 外側の求解で前処理が時間を使い切った (残り 0) なら、LP・錠・FJ を作らずに
+    // 時間切れ (解なし) を返す。開始解 (再スタート・TPRE など) があるときは今まで通り解く (受け取って返すため)。
+    // square47 の 1T・60 秒は、前処理の後に LP を作る・錠を数える・根の FJ で約 3 秒期限を過ぎていた (analysis/overrun_20261202 の 11 節)
+    if super::dlstrict('z') && !params.submip && params.time_limit <= 0.0 && START_SOL.with(|s| s.borrow().is_none()) && !super::compsplit::in_child() {
+        if params.verbose {
+            eprintln!("MIP: no time left after the presolve; returning TimeLimit without building the LP");
+        }
+        return MipResult { status: MipStatus::TimeLimit, x: None, objective: None, best_bound: f64::NEG_INFINITY, nodes: 0, lp_iterations: 0 };
+    }
     // 試作 `ENOMOTO_MIP_DEPDROP`: 従属な等式を消した写しを解く (列は同じ)
     let q = depdrop(p, &params);
     let p = q.as_ref().unwrap_or(p);
