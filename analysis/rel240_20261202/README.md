@@ -130,3 +130,4 @@ HEAD の名前が違うのは、台本の取り込み (merge・checkout) で HEA
 
 分担 13 (GtSC) が終わり、3・9・12 の残り (push 済みの行で 2.5〜3.1 時間) がほかより 2 時間ほど多いので、`takeover.json` で終わりの 12 組ずつを渡した
 (分担 12 → GtSC、分担 9 → FinV、分担 3 → J2Uo。手伝いは `run.py K --tail` で res_sK_tail.jsonl へ。持ち主は取り込んで回し直す)。
+- 18:50 UTC の直し: 分担 9 は持ち主 (Gw2y) が渡した組の先頭側 5 回まで回し終えていた (res_s9.jsonl 59 行)。手が空いた Gw2y が `run.py 9 --tail` で残り 31 回を回し、FinV は分担 11 だけで終わり。
