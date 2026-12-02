@@ -2979,7 +2979,9 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
     // FJ で直し、直せなくても元の問題の解として打ち切り値と予備の答えにする (`tpre_orig`)
     // 前処理の中の VB01 の解 (`VBCLQ_E_SOL`、下で開始解の席が空なら使う) の方が良ければ、副の流れの解は使わない (splice1k1 では
     // VB01 の −121 を副の流れの 0 が締め出していた、README 17 節)
-    let vb_z = VBCLQ_E_SOL.with(|s| s.borrow().as_ref().filter(|x| x.len() == p.n).map(|x| p.objective(x)));
+    // (値は VB01 が前処理の途中の問題で測ったもの [`VBCLQ_E_Z`]。点を元の問題の目的で測り直すと値が合わず、splice1k1 の種 3 で VB01 の −121 を
+    // 副の流れの −3 が締め出していた、README 21 節)
+    let vb_z = VBCLQ_E_SOL.with(|s| s.borrow().as_ref().is_some_and(|x| x.len() == p.n)).then(|| VBCLQ_E_Z.with(|c| c.get()));
     let (start, side_start) = match side.and_then(|s| s.finish(p)) {
         Some(x) if start.is_none() && vb_z.is_none_or(|vz| p.objective(&x) < vz) => (Some(x), true),
         _ => (start, false),
@@ -4159,6 +4161,9 @@ thread_local! {
     static VBCLQ_E_ACTIVE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// 試作 `ENOMOTO_MIP_VBCLQ` の `e`: 前処理の中で見つけた暫定解 (列の番号は前処理の前と同じ)。前処理の後で開始解にする
     static VBCLQ_E_SOL: std::cell::RefCell<Option<Vec<f64>>> = const { std::cell::RefCell::new(None) };
+    /// [`VBCLQ_E_SOL`] の解の値 (VB01 が前処理の途中の問題で測った値)。`VBCLQ_E_SOL` の点は前処理の途中の問題の空間 (消した列は 0 など) なので、
+    /// 元の問題の目的で測り直すと値が合わない。試作 `HYBRID` の `e` の比べに使う
+    static VBCLQ_E_Z: std::cell::Cell<f64> = const { std::cell::Cell::new(f64::INFINITY) };
 }
 
 /// `ENOMOTO_MIP_FEAS_FJ_EARLY` (既定 `fl`、`=0` で使わない。flbgx として既定にした: analysis/flbgx_default_20261102.md): 実行可能性問題 (前処理後の目的関数が全部 0) では、前処理の LP による固定
@@ -8180,6 +8185,8 @@ fn presolve_vbclq_e(prob: &mut MipProblem, verbose: bool, secs: f64) -> usize {
             return 0;
         }
     };
+    // 試作 `HYBRID` の `e` ([`sideflow`]): VB01 の解の値 (前処理の途中の問題で測った値。元の問題の目的と同じ尺度) を残す
+    VBCLQ_E_Z.with(|c| c.set(vb.as_ref().map_or(f64::INFINITY, |(z, _)| *z)));
     let vb_x = vb.map(|(_, x)| x);
     let mut dom = domain::Domain::new(prob);
     if !prob.conflict_edges.is_empty() {
