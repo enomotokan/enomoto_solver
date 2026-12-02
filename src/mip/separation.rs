@@ -4124,6 +4124,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 // `ENOMOTO_MIP_TREE4_RCUNION` (試作): このラウンドの LP の被約費用を根の被約費用による固定に足す
                 self.tree4_rc_add(obj + p.offset);
             }
+            // 試作 `ENOMOTO_MIP_HYBRID` の `r` ([`super::hybrid`]): 根のカットのラウンドの合間にも局所探索の役を時分けで回す
+            // (木に入らずに時間が尽きる問題が多いため。貯えは木の間と同じく求解の始めから数える)
+            if super::hybrid::has('r') && job.is_none() && self.snap.is_none() && !self.params.submip && !super::solver::proof_only() && self.fj_thread.is_none() && !self.time_up() {
+                self.t1primal_start();
+                self.t1primal_tick(true);
+            }
             // 試作 `ENOMOTO_MIP_RCLOOP` ([`Solver::rcloop_round`]): このラウンドの LP の被約費用と打ち切り値で大域的に固定し、伝播して
             // LP を解き直す。矛盾したら打ち切り値より良い解はないので、下界を打ち切り値にして閉じる
             if job.is_none() && !self.params.submip && self.snap.is_none() && super::solver::rcloop_on() && !self.rcloop_round(obj + p.offset, round) {
