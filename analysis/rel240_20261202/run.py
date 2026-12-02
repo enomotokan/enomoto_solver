@@ -7,11 +7,12 @@ python analysis/rel240_20261202/run.py K (shards.json の K 番目の (問題, �
 - v021 は `<repo>/.v021env/bin/python` (scripts/setup_pypi.sh 0.2.1 <wheel> で作る) で同じ worker を動かす。始めに版が 0.2.1 かを確かめ、
   違えば止まる。PYTHONPATH は外す (今の版の python/ を読ませない)。
 - def・cand はこの python (pip install -e . した今の版)。
+- 暫定解の履歴を行の result.trace ([[秒, 値], ...]、秒は求解の呼び出しの始まりから) に残す (ENOMOTO_MIP_TRACE_INC、def・cand だけ。v021 は空)。
 
 分担の組み替え: takeover.json に {"K": N} があれば、分担 K の終わりの N 組 (3 設定で 1 組) を手伝いに渡す。
 - 持ち主 (run.py K): 渡した N 組を回さない。takeover.json は始めるときに読む (書き換えたら、取り込んでから同じコマンドで回し直す)。
 - 手伝い (run.py K --tail): 渡された N 組だけを、終わりの組から逆順に res_sK_tail.jsonl に足す。止めても同じコマンドで続きから回る。"""
-import json, os, subprocess, sys, time
+import json, os, subprocess, sys, tempfile, time
 from pathlib import Path
 D = Path(__file__).resolve().parent
 WT = D.parents[1]
@@ -105,16 +106,27 @@ def TH(cfg):
 def run(cfg, seed, mps, tl):
     env = env_base(cfg)
     env.update(CFGS[cfg]); env["ENOMOTO_MIP_THREADS"] = TH(cfg); env["ENOMOTO_T_MIP_SEED"] = str(seed)
+    # 暫定解の履歴 (primal integral 用): 診断 `ENOMOTO_MIP_TRACE_INC` (src/mip/mod.rs の record_incumbent。求解の道筋は変えない、
+    # analysis/cpsat_20261202) の stderr の `MIP-INC 秒 値` 行。0.2.1 にはこの診断がないので v021 の履歴は空
+    env["ENOMOTO_MIP_TRACE_INC"] = "1"
     py = str(V021) if cfg.startswith("v021") else sys.executable
     t0 = time.time(); peak = 0.0; killed = False
-    pr = subprocess.Popen([py, str(WT / "scripts/run_miplib_benchmark.py"), "--worker-ours", str(mps), "--time-limit", str(tl), "--threads", TH(cfg)],
-                          cwd=WT, env=env, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
-    while pr.poll() is None:
-        peak = max(peak, rss_mb(pr.pid)); time.sleep(0.5)
-        if time.time() - t0 > tl + 300: pr.kill(); killed = True; break
-    out, _ = pr.communicate()
+    with tempfile.TemporaryFile("w+") as ef:  # stderr はファイルへ (パイプが詰まらないように)
+        pr = subprocess.Popen([py, str(WT / "scripts/run_miplib_benchmark.py"), "--worker-ours", str(mps), "--time-limit", str(tl), "--threads", TH(cfg)],
+                              cwd=WT, env=env, stdout=subprocess.PIPE, stderr=ef, text=True)
+        while pr.poll() is None:
+            peak = max(peak, rss_mb(pr.pid)); time.sleep(0.5)
+            if time.time() - t0 > tl + 300: pr.kill(); killed = True; break
+        out, _ = pr.communicate()
+        ef.seek(0)
+        tr = [[float(t), float(z)] for _, t, z in (l.split() for l in ef if l.startswith("MIP-INC ") and len(l.split()) == 3)]
     try: res = json.loads([l for l in out.splitlines() if l.startswith("{")][-1])
     except Exception: res = {"status": "killed" if killed else "crash", "returncode": pr.returncode}  # noqa: BLE001
+    obj = res.get("objective")
+    # 履歴の値は最小化形。最大化の問題は最後の目的値と符号を合わせる (analysis/cpsat_20261202/worker.py と同じ)
+    if tr and isinstance(obj, (int, float)) and abs(obj + tr[-1][1]) < abs(obj - tr[-1][1]):
+        tr = [[t, -z] for t, z in tr]
+    res["trace"] = tr
     return res, round(peak), round(time.time() - t0, 1)
 
 

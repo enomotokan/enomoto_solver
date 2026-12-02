@@ -16,6 +16,9 @@
 - 6 設定 × 240 問 = 1440 回。同じ (問題, スレッド) の 3 設定は同じ分担で続けて回す (組、組の中の順は組ごとにずらす)。
 - 分担: `python plan.py` → shards.json (16 分担)。見積りは combo3 s2 の既定の wall を 3 設定に使う (計 160 時間)。分担 0 (GGo5、
   ほかの機械より 20〜25% 遅い) は 8.1 時間、ほかは各 10.1 時間。
+- 暫定解の履歴: 行の `result.trace` ([[秒, 値], ...]) に、診断 `ENOMOTO_MIP_TRACE_INC` (求解の道筋は変えない、analysis/cpsat_20261202) の
+  `MIP-INC` 行を残す (2026-12-02 09:0x に追加。追加前に回し始めた行はない)。0.2.1 にはこの診断がないので v021 の履歴は空 →
+  primal integral は cand/def だけで比べ、v021 との比べは主ギャップ (制限時間の時点) で見る。
 - 行の `ver` 欄: v021 は `pypi-0.2.1`、def・cand は `cur-<入れた enomoto_solver のチェックアウトのコミット>` (pyproject の版の名前は
   今の版も 0.2.1 のままなので、版の名前では区別しない)。`commit` 欄は台本のあるチェックアウトの HEAD。
 
@@ -25,7 +28,7 @@
 - cargo test (GGo5): 432 通過。
 - check_default (GGo5): 既定は 6 問とも一致 (mik-250-20-75-4 3969・markshare_4_0 216850)。cand は exp-1-500-5-5 (ノード 9 → 1)・qnet1
   (4 → 15) の道筋が変わり、目的値は同じ (qnet1 は DEPDROP=s の既知の変化、depdrop3 の 97 行)。
-- cand の fuzz (`fuzz_cand.sh`、release019 の 7 本を 4 部品をまとめた形で): `fuzz_cand.out`。
+- cand の fuzz (`fuzz_cand.sh`、release019 の 7 本を 4 部品をまとめた形で、de61ce3414): **誤答 0** (fuzz_tiny 400×2・fuzz_highs 300・fuzz_objint 1000×2・fuzz_slack 1000×2、`fuzz_cand.out`)。
 - 台本の試し (air05、上限 5〜15 秒、6 設定): v021 は .v021env の 0.2.1、def・cand は今の版で動くことを確かめた。
 
 ## 3. 手伝いの子が回す手順 (分担 K)
