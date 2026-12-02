@@ -460,6 +460,11 @@ pub(crate) fn record_incumbent(z: f64) {
         if solver::better_obj(z, s.best_z, z) {
             s.best_z = z;
             s.last_sol = Some(t);
+            // 診断 `ENOMOTO_MIP_TRACE_INC`: 全体の暫定解が良くなるたびに (秒, 最小化形の目的値) を 1 行出す
+            // (primal integral の計算用、analysis/cpsat_20261202)。求解の道筋は変えない
+            if env_str!("ENOMOTO_MIP_TRACE_INC").is_some() {
+                eprintln!("MIP-INC {t:.4} {z:.15e}");
+            }
         }
     }
 }
