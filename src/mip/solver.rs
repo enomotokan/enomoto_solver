@@ -9990,7 +9990,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
     fn lcg_run(&mut self, dom: &super::domain::Domain, budget_ticks: f64, secs: f64) -> super::lcg::Out {
         let phase = self.lcg_phase();
         let mut eng = super::lcg::Engine::new(self.p, dom, phase);
-        self.lcg_engine_run(&mut eng, budget_ticks, secs)
+        self.lcg_engine_run(&mut eng, budget_ticks, secs, u64::MAX)
     }
 
     /// LCG の探索役の好む値の初め: 暫定解、なければ今の LP 解、それもなければ列の下限
@@ -10007,7 +10007,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
     }
 
     /// [`super::lcg::Engine`] を続きから回す ([`Self::lcg_run`] の中身。HYBRID の `g` は根の探索役を持ち続けてこれで少しずつ回す)
-    fn lcg_engine_run(&mut self, eng: &mut super::lcg::Engine, budget_ticks: f64, secs: f64) -> super::lcg::Out {
+    fn lcg_engine_run(&mut self, eng: &mut super::lcg::Engine, budget_ticks: f64, secs: f64, max_restarts: u64) -> super::lcg::Out {
         let p = self.p;
         let phase = self.lcg_phase();
         let obj: Vec<(usize, f64)> = (0..p.n).filter(|&j| p.cost[j] != 0.0).map(|j| (j, p.cost[j])).collect();
@@ -10020,7 +10020,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let deadline = Some(self.deadline.map_or(dl, |d| d.min(dl)));
         let out = {
             let mut h = LcgHost { s: self, x0: phase.clone() };
-            eng.run(p, logic.as_mut(), &super::lcg::Params { budget_ticks, deadline, max_len, obj: &obj, phase: Vec::new(), stop: None }, &mut h)
+            eng.run(p, logic.as_mut(), &super::lcg::Params { budget_ticks, deadline, max_len, obj: &obj, phase: Vec::new(), stop: None, max_restarts }, &mut h)
         };
         if use_logic {
             self.logic = logic;
@@ -10042,7 +10042,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
     }
 
     /// 試作 `ENOMOTO_MIP_HYBRID` の `g` (`t` の腕 [`super::hybrid::ARM_LCG`]): 根の定義域から始めた LCG の探索役を持ち続け、
-    /// 選ばれるたびに窓の秒だけ続きから回す。閉じたら根に戻るたびに矛盾にする (`root_dead`)。戻り値は (使った秒, 当たり)。
+    /// 選ばれるたびに次の再スタートまで (`secs` 秒まで) 続きから回す。閉じたら根に戻るたびに矛盾にする (`root_dead`)。戻り値は (使った秒, 当たり)。
     /// 当たりは暫定解が良くなったか閉じたか
     fn hybrid_lcg_run(&mut self, secs: f64) -> (f64, bool) {
         let t0 = Instant::now();
@@ -10063,7 +10063,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let x = self.incumbent.as_ref().unwrap().1.clone();
             eng.set_phase(p, &x);
         }
-        let out = self.lcg_engine_run(&mut eng, f64::INFINITY, secs);
+        // 腕の 1 回は探索の自然な単位 (Luby の 1 区切り = 次の再スタートまで) で止める。その手間が次の木の窓の長さになる (LP の潜りの腕と同じ考え)。
+        // 窓の秒で回すと、最初の 1 回がそれまでの木の時間全部になる (mzzv42z 1T で 9.7 秒を使い、最適の証明が 60 秒に間に合わなくなった。
+        // analysis/lcg_20261202 8 節)
+        let out = self.lcg_engine_run(&mut eng, f64::INFINITY, secs, 1);
         let z2 = self.incumbent.as_ref().map(|(z, _)| *z);
         self.hy_lcg_z = z2;
         let closed = out.end == super::lcg::End::Closed;
@@ -31725,7 +31728,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 // LP の潜りは窓の秒で切らず、自然な 1 本 (葉に着くか W 反復まで、残り時間の半分まで) を回す。その手間が次の木の窓の長さになる
                 // ([`super::hybrid::Thompson::after`] の `len`)。最初の窓が「求解の始めからの秒」にならない (親の指示、GU3W の Bank・MIXSLICE と同じ考え)
                 ARM_DIVE => self.noderole_root_dive(0.5 * self.secs_left()),
-                ARM_LCG => self.hybrid_lcg_run(secs),
+                // LCG の探索役も自然な 1 回 (次の再スタートまで、残り時間の半分まで)
+                ARM_LCG => self.hybrid_lcg_run(0.5 * self.secs_left()),
                 _ => {
                     let (_, ok, used) = self.hybrid_shave_run(secs, lb, z);
                     (used, ok)
