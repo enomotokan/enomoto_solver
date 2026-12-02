@@ -69,6 +69,8 @@ struct Fj {
     viol_tol: f64,
     rng: u64,
     shift_buf: Vec<(f64, f64)>,
+    /// 試作 `ENOMOTO_MIP_LSBOOST` の `e` (CP-SAT の fj の decay): 重みを上げるたびに増分を 1/decay 倍にする (1 = 使わない)
+    decay: f64,
 }
 
 impl Fj {
@@ -224,6 +226,12 @@ impl Fj {
                     self.moves[j].score += inc * (c.score(cand) - c.score(c.lhs));
                     self.update_good(j);
                 }
+            }
+        }
+        if self.decay < 1.0 {
+            self.weight_inc /= self.decay;
+            if self.weight_inc > 1e20 {
+                rescale = true;
             }
         }
         if rescale {
@@ -441,6 +449,8 @@ pub(super) fn fj2_search_from(p: &super::problem::MipProblem, lo: &[f64], up: &[
         viol_tol: feastol,
         rng: seed | 1,
         shift_buf: Vec::new(),
+        // CP-SAT の `feasibility_jump_decay` の既定 0.95 (CP-SAT から持ち込む定数。試作の確かめ用)
+        decay: if super::lsboost('e') { tunable!("ENOMOTO_T_MIP_LSBOOST_DECAY", 0.95, f64) } else { 1.0 },
     };
     s.reset_incumbent();
     s.effort += nnz;
@@ -476,6 +486,11 @@ pub(super) fn fj2_search_from(p: &super::problem::MipProblem, lo: &[f64], up: &[
     let chain_depth = tunable!("ENOMOTO_T_MIP_LOCALMIP_CHAIN_DEPTH", 32usize, usize);
     let set_of = if chain { super::localmip::set_rows(p, &s.lb, &s.ub) } else { Vec::new() };
     let (mut chain_tries, mut chain_ok, mut chain_cols) = (0u64, 0u64, 0u64);
+    // 試作 `ENOMOTO_MIP_LSBOOST` の `j` (CP-SAT の fj_restart): 最後の改善からの手間の上限で止めず、全体の手間の上限までは再出発する。
+    // 出発点は最良の解 (なければ最初の点) の整数列を 1 割 (Local-MIP のやり直しと同じ) 乱数で崩した点、重みは 1 に戻す
+    let fj_restart = super::lsboost('j');
+    let x0 = if fj_restart { s.x.clone() } else { Vec::new() };
+    let mut fj_restarts = 0u64;
     loop {
         steps += 1;
         if s.violated.len() < best_viol {
@@ -509,6 +524,27 @@ pub(super) fn fj2_search_from(p: &super::problem::MipProblem, lo: &[f64], up: &[
             crate::ticks::add(crate::ticks::HEUR, s.effort - effort_last_check);
             effort_last_check = s.effort;
             if s.effort - effort_last_improve > max_since || s.effort > max_total {
+                if fj_restart && s.effort <= max_total {
+                    fj_restarts += 1;
+                    let mut x = best_x.clone().unwrap_or_else(|| x0.clone());
+                    for j in 0..n {
+                        if s.is_int[j] && s.lb[j].is_finite() && s.ub[j].is_finite() && s.uniform() < 0.1 {
+                            x[j] = (s.lb[j] + ((s.ub[j] - s.lb[j] + 1.0) * s.uniform()).floor()).min(s.ub[j]);
+                        }
+                    }
+                    s.x = x;
+                    s.cons.iter_mut().for_each(|c| c.weight = 1.0);
+                    s.obj_weight = 0.0;
+                    s.weight_inc = 1.0;
+                    s.reset_incumbent();
+                    for v in 0..n {
+                        s.reset_moves(v);
+                    }
+                    s.effort += nnz;
+                    effort_last_improve = s.effort;
+                    best_viol = usize::MAX;
+                    continue;
+                }
                 why = "effort";
                 break;
             }
@@ -593,7 +629,7 @@ pub(super) fn fj2_search_from(p: &super::problem::MipProblem, lo: &[f64], up: &[
     FJ_LAST.with(|c| c.set((start_viol, first_steps, first_effort, steps)));
     if env_str!("ENOMOTO_MIP_FJ_DEBUG").is_some() {
         eprintln!(
-            "MIP:   FJ2{repaired}: {} rows (as inequalities), {} nonzeros, {steps} steps, effort {} (max {max_total}), least violated rows {best_viol}, found {} (objective {best_obj:.6e}), stopped by {why}, chain {chain_ok}/{chain_tries} ({chain_cols} columns), {:.2}s",
+            "MIP:   FJ2{repaired}: {} rows (as inequalities), {} nonzeros, {steps} steps, effort {} (max {max_total}), least violated rows {best_viol}, found {} (objective {best_obj:.6e}), stopped by {why}, restarts {fj_restarts}, chain {chain_ok}/{chain_tries} ({chain_cols} columns), {:.2}s",
             s.cons.len(),
             nnz,
             s.effort,
