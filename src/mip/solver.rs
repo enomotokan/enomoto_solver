@@ -31167,18 +31167,18 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             let p0 = super::hybrid::p0(self.p);
             let gap = z.map_or(1.0, |z| self.gap_frac_at(z));
-            // 最短の秒は局所探索の役と同じ 1 切れ (根の LP の秒にすると、根のカットの間に貯えが届かない。comp07-2idx は根の LP 2 秒・カット 14 秒)
-            let need = tunable!("ENOMOTO_T_MIP_FJ_MIX_SLICE", 0.2, f64).max(0.01);
+            // 1 回の長さは貯えと直前の 1 回の手間で決まる ([`super::hybrid::Bank::due`]、最短の秒の定数は置かない)
             let secs_left = self.secs_left();
             let b = self.hy_alns.as_mut().unwrap();
             let (s, h, f, g) = b.share(now, z, p0, gap);
-            let Some(secs) = b.due(now, s, secs_left, need) else { return };
+            let Some(secs) = b.due(now, s, secs_left) else { return };
             let x = self.lp.col_values();
+            let t0 = Instant::now();
             let r = self.alns_cp_timed(&x, secs);
             let b = self.hy_alns.as_mut().unwrap();
             match r {
                 Some((used, imp)) => b.record(used, imp),
-                None => b.charge(need),
+                None => b.charge(t0.elapsed().as_secs_f64()),
             }
             if self.params.verbose {
                 eprintln!(
