@@ -12737,7 +12737,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let nnz = self.p.nnz;
             let cap = if self.params.frac_tl().is_finite() { (0.05 * self.params.frac_tl()).min(5.0) } else { 5.0 };
             // 試作 `ENOMOTO_MIP_DLSTRICT` の `f`: FJ の時間の上限を求解の期限までの残りで切る (roi5alpha10n8 の 1T で再スタートの後の FJ が期限の後も回っていた)
-            let cap = if super::dlstrict('f') { cap.min(self.secs_left()) } else { cap };
+            // 成分分解の成分の求解の中では、外側の求解の期限までの残りで切る ([`super::compsplit::dl_override`])
+            let cap = if super::dlstrict('f') {
+                let left = super::compsplit::dl_override(self.deadline).map_or(f64::INFINITY, |d| d.saturating_duration_since(Instant::now()).as_secs_f64());
+                cap.min(if super::compsplit::in_child() { left } else { self.secs_left() })
+            } else {
+                cap
+            };
             let effort = (50 * nnz as u64).clamp(100_000, 50_000_000);
             // 診断用 (`ENOMOTO_MIP_DEBUG_FJ_TRIALS=N`): 根の前に FJ2 を種を変えて N 回 (各回は手間の上限まで) 回し、解を見つけた回数と
             // 最小の違反行数を出す。FJ2 は決定的で、1 回の成否は行の並びなどで変わるので、前処理の形の比べ方に使う
@@ -15886,7 +15892,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             // (4 スレッドの木の段のスレッド秒の 4.2%) に、従の写しの準備とヒューリスティクス役を進める。ノードは根を分枝してから渡す
             let spawn_at = if paridle('e') && !late { 1 } else { spawn_at };
             // 試作 `ENOMOTO_MIP_DLSTRICT` の `w`: 求解の期限を過ぎていれば従を始めない (bohle で期限の後に従の写しを作っていた)
-            if parallel_tree && self.pool.is_none() && self.queue.len() + plunge.is_some() as usize >= spawn_at && !(super::dlstrict('w') && self.deadline.is_some_and(|d| Instant::now() >= d)) {
+            if parallel_tree && self.pool.is_none() && self.queue.len() + plunge.is_some() as usize >= spawn_at && !(super::dlstrict('w') && super::compsplit::dl_override(self.deadline).is_some_and(|d| Instant::now() >= d)) {
                 self.start_workers(&mut plunge);
                 if !late {
                     self.pool_hold = Some(Instant::now() + Duration::from_secs_f64(tunable!("ENOMOTO_T_MIP_TREE_HOLD_SECS", 1.0, f64)));
@@ -21885,7 +21891,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                             let (j, side, ref bounds) = items_ref[q];
                             let is_up = side == 1;
                             // 試作 `ENOMOTO_MIP_DLSTRICT` の `p`: 期限を過ぎたら子の LP を写さずに打ち切る (結果のない子は逐次の強分枝の道で扱う)
-                            if super::dlstrict('p') && lim_c.deadline.is_some_and(|d| Instant::now() >= d) {
+                            if super::dlstrict('p') && super::compsplit::dl_override(lim_c.deadline).is_some_and(|d| Instant::now() >= d) {
                                 break;
                             }
                             let mut lpc_own = base.clone();
