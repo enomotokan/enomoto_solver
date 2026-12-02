@@ -26,6 +26,7 @@ pub(crate) mod problem;
 pub(crate) mod domain;
 pub(crate) mod conflict_pool;
 pub(crate) mod logic;
+pub(crate) mod lcg;
 pub(crate) mod cutconf;
 pub(crate) mod queue;
 /// 試作 `ENOMOTO_MIP_CWM`: 衝突の重みの倍率を部分木ごとに割り振って対で比べる。
@@ -40,6 +41,7 @@ pub(crate) mod fjsub;
 mod heuristics;
 mod t1primal;
 mod hybrid;
+mod sideflow;
 mod subb;
 mod alns_cp;
 pub(crate) mod sympre;
@@ -2944,7 +2946,22 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
     if env_str!("ENOMOTO_MIP_SYMPRE0_DIAG").is_some() && !params.submip && params.restarts == 0 {
         sympre0::diag(p, "before");
     }
-    let presolved = if use_presolve { presolve_mip(p, params.verbose, pre_submip, lp_probe_secs) } else { None };
+    // 試作 `ENOMOTO_MIP_HYBRID` の `e` ([`sideflow`]): 前処理と並べて、元の問題で FJ + Local-MIP の副の流れを回す (1 スレッドは時分け)
+    let side = (use_presolve && !params.submip && params.restarts == 0 && hybrid::has('e') && !compsplit::in_child()).then(|| sideflow::SideFlow::start(p, &params)).flatten();
+    let presolved = if use_presolve {
+        match side.as_ref().filter(|s| s.time_shared()) {
+            Some(s) => crate::cancel::with_yield(s.hook(), || presolve_mip(p, params.verbose, pre_submip, lp_probe_secs)),
+            None => presolve_mip(p, params.verbose, pre_submip, lp_probe_secs),
+        }
+    } else {
+        None
+    };
+    // 副の流れの解 (元の空間) を、開始解がなければ開始解にする。TPRE の解と同じ扱い (下の `tpre_start`): 前処理の後の問題で実行不能なら
+    // FJ で直し、直せなくても元の問題の解として打ち切り値と予備の答えにする (`tpre_orig`)
+    let (start, side_start) = match side.and_then(|s| s.finish(p)) {
+        Some(x) if start.is_none() => (Some(x), true),
+        _ => (start, false),
+    };
     wc_mark("presolve", params.submip);
     // `ENOMOTO_MIP_CLQPRB` の `h` (試作、analysis/prbimp_20261113.md §4): `g` で含意を使う形に切り替えた外側の求解では、既定の形の前処理を
     // もう一度回した問題で locks の sub-MIP を解き、元の空間に戻した解を最初の暫定解の候補にする ([`clqprb_shadow_locks`])。
@@ -3160,7 +3177,7 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
     let mut ref_shift: Option<f64> = None;
     // `ENOMOTO_MIP_TPRE`: 並列の仮の暫定値つき前処理の終わりを待ち、一番良い解を開始解に、`b` なら T 以下の解があったときに P_T の伝播の境界を持ち込む
     let mut presolved = presolved;
-    let mut tpre_start = false;
+    let mut tpre_start = side_start;
     let start = match pt_job {
         Some(job) => {
             let tw = std::time::Instant::now();
@@ -5088,7 +5105,35 @@ fn sym_amo_fix(sym: Option<symmetry::Symmetry>, mut prob: MipProblem, verbose: b
         let mut qs: Vec<(usize, (usize, usize, f64))> = best.into_iter().collect();
         qs.sort_by_key(|&(q, _)| q);
         let kept_before = keep.iter().filter(|&&k| k).count();
-        for (q, (_, i, sg)) in qs {
+        // `k` の形 (`ENOMOTO_MIP_SYMAMO=k`): 候補ごとに固定の後に残る生成元を数え、残りが最も多い候補を 1 つだけ使う。生成元が 1 つも残らない
+        // 候補は使わない (木の中の orbitope・lex-leader・orbital fixing を失う。cod105 では 55 列の固定と引き換えに 11 生成元を全部失い、解けなくなった)
+        let keep_mode = env_str!("ENOMOTO_MIP_SYMAMO").is_some_and(|v| v.contains('k'));
+        let mut mark = vec![false; n];
+        let mut survivors = |inter: &[usize], fixed: &[bool], keep: &[bool]| -> usize {
+            for &j in &inter[1..] {
+                mark[j] = true;
+            }
+            let fx = |j: usize| fixed[j] || mark[j];
+            let c = moved.iter().enumerate().filter(|(gi, mv)| keep[*gi] && !mv.iter().any(|&(j, gj)| fx(j) != fx(gj))).count();
+            for &j in &inter[1..] {
+                mark[j] = false;
+            }
+            c
+        };
+        let mut chosen: Vec<(usize, usize, f64)> = qs.iter().map(|&(q, (_, i, sg))| (q, i, sg)).collect();
+        if keep_mode {
+            let mut best_c: Option<((usize, usize, f64), usize)> = None;
+            for &(q, i, sg) in &chosen {
+                let mut inter: Vec<usize> = prob.rows[i].iter().filter(|&&(j, a)| lab[j] == q && sg * a > 0.0).map(|&(j, _)| j).collect();
+                inter.sort_unstable();
+                let sv = survivors(&inter, &fixed, &keep);
+                if sv > 0 && best_c.is_none_or(|b| b.1 < sv) {
+                    best_c = Some(((q, i, sg), sv));
+                }
+            }
+            chosen = best_c.map(|b| vec![b.0]).unwrap_or_default();
+        }
+        for (q, i, sg) in chosen {
             if keep.iter().filter(|&&k| k).count() != kept_before {
                 break;
             }
@@ -5813,6 +5858,8 @@ thread_local! {
 /// 主の止めの合図の後も 4.8 秒回り、主がその従を待つ間に時間の上限を 2.7 秒過ぎていた (neos-960392、analysis/bgw_overrun_20261031.md)。
 /// `ENOMOTO_MIP_NO_PRESOLVE_STOP` で使わない (切り分け用)
 pub(super) fn presolve_stop() -> bool {
+    // 試作 `HYBRID` の `e`: 1 スレッドの副の流れの時分けの呼び口 ([`sideflow`])
+    crate::cancel::poll_yield();
     (crate::cancel::halted() || crate::ticks::over() || PRESOLVE_DEADLINE.with(|d| d.get()).is_some_and(|d| std::time::Instant::now() >= d)) && env_str!("ENOMOTO_MIP_NO_PRESOLVE_STOP").is_none()
 }
 
