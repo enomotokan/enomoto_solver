@@ -226,6 +226,12 @@ pub(crate) fn restart_cuts_subst() -> bool {
 /// 代入 (`Sub`) は線形の式で置き換え、平行列の併合は `x_kept + s x_var` の形 (消した列の係数が残した列の係数の `s` 倍) の
 /// ときだけ残した列に移す。強制列と、形の合わない平行列を含むカットは捨てる。最後に前処理後の問題で固定された列を右辺に移す
 fn map_restart_cut_subst(c: &[(usize, f64)], r: f64, p: &MipProblem, prob: &MipProblem, post: &[crate::presolve::PostsolveStep], d: &[f64]) -> Option<(Vec<(usize, f64)>, f64)> {
+    map_restart_row(c, r, p, prob, post, d).filter(|(out, _)| !out.is_empty())
+}
+
+/// [`map_restart_cut_subst`] の中身。写すと項が残らない行も `Some` (空の行) で返す (試作 `ENOMOTO_MIP_MCFCARRY` は空になった節点の行を
+/// 「品種がその節点を通らない」として扱う)。写せない (代入できない列を含む・右辺が有限でない) ときだけ None
+fn map_restart_row(c: &[(usize, f64)], r: f64, p: &MipProblem, prob: &MipProblem, post: &[crate::presolve::PostsolveStep], d: &[f64]) -> Option<(Vec<(usize, f64)>, f64)> {
     use crate::presolve::PostsolveStep;
     let mut coef: std::collections::HashMap<usize, f64> = std::collections::HashMap::new();
     for &(j, v) in c {
@@ -279,7 +285,7 @@ fn map_restart_cut_subst(c: &[(usize, f64)], r: f64, p: &MipProblem, prob: &MipP
             rhs -= a * prob.col_lo[j];
         }
     }
-    if out.is_empty() || !rhs.is_finite() {
+    if !rhs.is_finite() {
         return None;
     }
     out.sort_unstable_by_key(|&(j, _)| j);
@@ -2366,6 +2372,8 @@ thread_local! {
     /// [`super::restart_cuts_fix`] の (1): 再スタート前の求解が [`RESTART_CUTS`] を「根の LP の前にカットの行として戻す」(readd) と
     /// 決めたか。新しい求解は HiGHS 流のカット管理をまだ判定していないので、この印で戻す
     pub(crate) static RESTART_CUTS_READD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// 試作 `ENOMOTO_MIP_MCFCARRY` ([`mcf::McfCarry`]): 再スタートで持ち越す根の MCF の網
+    pub(crate) static RESTART_MCF: std::cell::RefCell<Option<Box<mcf::McfCarry>>> = const { std::cell::RefCell::new(None) };
     /// `ENOMOTO_MIP_RESTART_HCM_KEEP` (試作): 再スタート前の求解が HiGHS 流のカット管理を自動で選んだ (`hcm_auto`) か。新しい求解は
     /// 根の LP がカット込みの値から始まるので、強いカットの判定 (カットが根の LP を 3 割以上上げる) がまず立たない
     pub(crate) static RESTART_HCM: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
@@ -2449,6 +2457,9 @@ fn patch_user_cutoff(mut r: solver::MipResult, cutoff: f64, verbose: bool) -> so
 }
 
 pub(crate) fn solve_problem(p: &MipProblem, params: MipParams, use_presolve: bool) -> solver::MipResult {
+    // 試作 `HYBRID` の `e` ([`sideflow`]): サブ MIP (前処理の中の VB01 など) の中では、1 スレッドの副の流れの呼び口を止める
+    // (サブ MIP の時間の上限を副の流れが食い、VB01 が解に届かなくなる。README 20 節)
+    let _ys = params.submip.then(crate::cancel::suspend_yield);
     let outer = !params.submip && params.restarts == 0;
     // `ENOMOTO_MIP_SUBB_SYM` (試作、既定では使わない): サブ MIP の求解の間は外側の対称性の表を退避し、サブ MIP が自分で検出した表を使う
     // (終わりに外側の表を戻す。[`subb::SymScope`])
@@ -2846,8 +2857,12 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
     let t_pre = std::time::Instant::now();
     // 試作 `ENOMOTO_MIP_FACTOR` ([`factor_step`]): 前処理の始めの手間 (前処理のほかの段の効率を測る)
     let tk_pre = crate::ticks::total();
+    // [`premarg`] の `g`: 前処理の始めの手間 (窓のスレッドの手間を含む)
+    let pm_pre0 = premarg::now();
     // 前処理の中で入れ子の求解 (畳み込みなど) が走っても、外側の記録を空に戻さない (まだ貯めていないときだけ始める)
-    if factor::mode().is_some() && !params.submip && params.restarts == 0 {
+    // 試作 `HYBRID` の `e` ([`sideflow`]): 1 スレッドの副の流れの時分けで、前処理の腕の当たりを前処理の効率で数える
+    // 試作 `ENOMOTO_MIP_PREMARG` の `g` ([`premarg`]): 限界の効率で繰り返す段を打ち切る
+    if (factor::mode().is_some() || hybrid::has('e') || premarg('g')) && !params.submip && params.restarts == 0 {
         premarg::start();
     }
     if !params.submip && (params.restarts == 0 || pretime::restart_on()) {
@@ -2964,11 +2979,17 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
     // FJ で直し、直せなくても元の問題の解として打ち切り値と予備の答えにする (`tpre_orig`)
     // 前処理の中の VB01 の解 (`VBCLQ_E_SOL`、下で開始解の席が空なら使う) の方が良ければ、副の流れの解は使わない (splice1k1 では
     // VB01 の −121 を副の流れの 0 が締め出していた、README 17 節)
-    let vb_z = VBCLQ_E_SOL.with(|s| s.borrow().as_ref().filter(|x| x.len() == p.n).map(|x| p.objective(x)));
+    // (値は VB01 が前処理の途中の問題で測ったもの [`VBCLQ_E_Z`]。点を元の問題の目的で測り直すと値が合わず、splice1k1 の種 3 で VB01 の −121 を
+    // 副の流れの −3 が締め出していた、README 21 節)
+    let vb_z = VBCLQ_E_SOL.with(|s| s.borrow().as_ref().is_some_and(|x| x.len() == p.n)).then(|| VBCLQ_E_Z.with(|c| c.get()));
     let (start, side_start) = match side.and_then(|s| s.finish(p)) {
         Some(x) if start.is_none() && vb_z.is_none_or(|vz| p.objective(&x) < vz) => (Some(x), true),
         _ => (start, false),
     };
+    // `e` のためだけに始めた前処理の記録を片付ける (`FACTOR` なら後で `factor_step` が使って片付ける)
+    if hybrid::has('e') && factor::mode().is_none() && !params.submip && params.restarts == 0 {
+        premarg::reset();
+    }
     wc_mark("presolve", params.submip);
     // `ENOMOTO_MIP_CLQPRB` の `h` (試作、analysis/prbimp_20261113.md §4): `g` で含意を使う形に切り替えた外側の求解では、既定の形の前処理を
     // もう一度回した問題で locks の sub-MIP を解き、元の空間に戻した解を最初の暫定解の候補にする ([`clqprb_shadow_locks`])。
@@ -3053,7 +3074,19 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
                     use_it as u8 as f64
                 );
             }
-            if k == 0 || !use_it {
+            // `ENOMOTO_MIP_PREMARG` の `g` ([`premarg`]): かけ直しの見込みの効率 (疎化で減った非零 ÷ ここまでの前処理の手間) が限界の効率を下回れば、
+            // かけ直さずに疎化する前の問題を使う
+            let pm_skip = use_it && k > 0 && premarg('g') && {
+                let gain = prob.nnz.saturating_sub(rows.iter().map(|r| r.iter().filter(|e| e.1 != 0.0).count()).sum::<usize>()) as f64;
+                let cost = premarg_cost(pm_pre0);
+                let lim = premarg::marginal_except("sparsify");
+                let skip = cost > 0.0 && lim.is_some_and(|m| gain / cost < m);
+                if params.verbose {
+                    eprintln!("MIP: presolve: PREMARG g: sparsify re-presolve: expected {:.3e} nnz / {cost:.3e} ticks vs marginal {lim:?} -> {}", gain, if skip { "skip" } else { "run" });
+                }
+                skip
+            };
+            if k == 0 || !use_it || pm_skip {
                 Some(Presolved::Reduced { prob, postsolve, scaling })
             } else {
                 let q = MipProblem::from_rows(col_lo, col_up, cost, offset, sense_sign, is_int, rows, row_lo, row_up);
@@ -3384,6 +3417,21 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
     };
     // 再スタート前のカット: 前処理は列の番号を保ち x = d x' と尺度を変えるので係数に d を掛ける。前処理で新たに
     // 固定された (消された・代入された) 列を含むカットは捨てる (代入された列の値は前処理後の境界からは分からない)
+    // 試作 `ENOMOTO_MIP_MCFCARRY`: 持ち越した根の網の行を、カットと同じく後処理の手順を代入して前処理後の問題の列へ写す
+    // (`lo <= c x <= up` は `c x = c' x' − r0` (r0 は `c x <= 0` を写した右辺) なので `lo + r0 <= c' x' <= up + r0`)
+    if let Some(mut carry) = RESTART_MCF.with(|c| c.borrow_mut().take()) {
+        if let Some(Presolved::Reduced { prob, scaling, postsolve }) = &presolved {
+            if prob.n == p.n && carry.mapped.is_none() {
+                let mapped = carry
+                    .rows
+                    .iter()
+                    .map(|(&r, (c, lo, up))| (r, map_restart_row(c, 0.0, p, prob, postsolve, &scaling.d).map(|(c2, r0)| (c2, lo + r0, up + r0))))
+                    .collect();
+                carry.mapped = Some(mapped);
+                RESTART_MCF.with(|c| *c.borrow_mut() = Some(carry));
+            }
+        }
+    }
     let cuts = RESTART_CUTS.with(|s| s.borrow_mut().take());
     match (&presolved, cuts) {
         // 捨てずに後処理の手順を代入して写す (`ENOMOTO_MIP_NO_RESTART_CUTS_SUBST` で使わない) ([`map_restart_cut_subst`])
@@ -4113,6 +4161,9 @@ thread_local! {
     static VBCLQ_E_ACTIVE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// 試作 `ENOMOTO_MIP_VBCLQ` の `e`: 前処理の中で見つけた暫定解 (列の番号は前処理の前と同じ)。前処理の後で開始解にする
     static VBCLQ_E_SOL: std::cell::RefCell<Option<Vec<f64>>> = const { std::cell::RefCell::new(None) };
+    /// [`VBCLQ_E_SOL`] の解の値 (VB01 が前処理の途中の問題で測った値)。`VBCLQ_E_SOL` の点は前処理の途中の問題の空間 (消した列は 0 など) なので、
+    /// 元の問題の目的で測り直すと値が合わない。試作 `HYBRID` の `e` の比べに使う
+    static VBCLQ_E_Z: std::cell::Cell<f64> = const { std::cell::Cell::new(f64::INFINITY) };
 }
 
 /// `ENOMOTO_MIP_FEAS_FJ_EARLY` (既定 `fl`、`=0` で使わない。flbgx として既定にした: analysis/flbgx_default_20261102.md): 実行可能性問題 (前処理後の目的関数が全部 0) では、前処理の LP による固定
@@ -4572,6 +4623,54 @@ fn rowdom(p: MipProblem, mode: &str, _verbose: bool) -> MipProblem {
     solver::drop_rows(p, &drop, false)
 }
 
+/// 試作 `ENOMOTO_MIP_MCFCARRY` ([`mcf::carry_nets`]): 写した根の網の行を `p` の行に突き合わせる。行を最初の係数で割って並べた形が同じ
+/// `p` の行があればその行 (α 倍)、無ければ等式は集約の材料、それ以外は写せないとする
+fn carry_prestruct(p: &MipProblem, nets: &[mcf::McfNetwork], mapped: &std::collections::HashMap<usize, Option<(Vec<(usize, f64)>, f64, f64)>>) -> Option<mcf::McfPre> {
+    let key = |r: &[(usize, f64)]| -> Option<(Vec<(usize, i64)>, f64)> {
+        let mut v: Vec<(usize, f64)> = r.iter().copied().filter(|t| t.1 != 0.0).collect();
+        v.sort_unstable_by_key(|t| t.0);
+        let a = v.first()?.1;
+        Some((v.iter().map(|&(j, x)| (j, (x / a * 1e9).round() as i64)).collect(), a))
+    };
+    let mut lp: std::collections::HashMap<Vec<(usize, i64)>, (usize, f64)> = std::collections::HashMap::new();
+    for i in 0..p.m {
+        if let Some((k, a)) = key(&p.rows[i]) {
+            lp.entry(k).or_insert((i, a));
+        }
+    }
+    // 写せない行の内訳 (代入できない後処理の手順を含む行、LP に無い不等式)
+    let (gone, ineq) = (std::cell::Cell::new(0usize), std::cell::Cell::new(0usize));
+    let fate = |r: usize| -> mcf::RowFate {
+        let Some(m) = mapped.get(&r) else { return mcf::RowFate::Gone };
+        let Some((c, lo, up)) = m else {
+            gone.set(gone.get() + 1);
+            return mcf::RowFate::Gone;
+        };
+        let Some((k, a)) = key(c) else { return mcf::RowFate::Empty };
+        if let Some(&(i, b)) = lp.get(&k) {
+            // LP の行 i = (b / a) × 写した行。両側の境界が写した行の境界と合うときだけ使う (行の側が変わっていれば別の行)
+            let al = b / a;
+            let (l2, u2) = if al > 0.0 { (al * lo, al * up) } else { (al * up, al * lo) };
+            let close = |x: f64, y: f64| (x.is_infinite() && y.is_infinite() && x.signum() == y.signum()) || (x - y).abs() <= 1e-9 * (1.0 + x.abs());
+            if close(l2, p.row_lo[i]) && close(u2, p.row_up[i]) {
+                return mcf::RowFate::Lp(i, al);
+            }
+        }
+        if (lo - up).abs() <= 1e-9 * (1.0 + lo.abs()) {
+            mcf::RowFate::Aux(c.clone(), *lo)
+        } else {
+            ineq.set(ineq.get() + 1);
+            mcf::RowFate::Gone
+        }
+    };
+
+    let (nets, aux, st) = mcf::carry_nets(nets, &fate, p.m);
+    if env_str!("ENOMOTO_MIP_LOG").is_some() || env_str!("ENOMOTO_MIP_DEBUG_MCF").is_some() {
+        eprintln!("MIP: MCFCARRY: {} networks carried over the restart ({} rows matched to LP rows, {} equations as aggregation material, {} commodities dropped, {} arcs uncapacitated; unmappable rows {}, inequalities not in the LP {})", nets.len(), st[0], st[1], st[2], st[3], gone.get(), ineq.get());
+    }
+    (!nets.is_empty()).then(|| mcf::McfPre { nets, aux: std::sync::Arc::new(aux), base_m: p.m })
+}
+
 /// 前処理の最後 (ROWCLEAN の後・対称性の検出の前) に [`problem::PreStruct`] の欄を 1 つずつ埋め、[`MipProblem::pre`] に置く。何も埋めなければ `p` をそのまま返す。
 /// - `vb`: 変数上下限 ([`cuts::VarBounds::from_rows`])。分離 ([`solver::Solver::separate`]) とヒューリスティクス (vbounds) が、
 ///   スレッドごと・呼ぶごとに作っていたのを 1 回にする。結果は変わらない (同じ p の行から作る)。`ENOMOTO_MIP_PRE_VB=0` で作らない
@@ -4589,6 +4688,14 @@ fn build_prestruct(mut p: MipProblem, _params: &MipParams) -> MipProblem {
         }
         let binary: Vec<bool> = (0..p.n).map(|j| p.is_int[j] && p.col_lo[j] >= 0.0 && p.col_up[j] <= 1.0).collect();
         s.clique = clique::CliqueGraph::build_with_stop(p.n, &p.rows, &p.row_lo, &p.row_up, &binary, &p.col_lo, &p.col_up, &p.conflict_edges, &presolve_stop).map(std::sync::Arc::new);
+    }
+    // 試作 `ENOMOTO_MIP_MCFCARRY`: 再スタートの後なら、持ち越した根の網 (行は前処理後の列へ写したもの) を今の問題の行へ付け替えて置く
+    if let Some(carry) = RESTART_MCF.with(|c| c.borrow_mut().take()) {
+        if let (Some(mapped), true) = (carry.mapped.as_ref(), s.mcf.is_none()) {
+            if let Some(pre) = carry_prestruct(&p, &carry.nets, mapped) {
+                s.mcf = Some(std::sync::Arc::new(pre));
+            }
+        }
     }
     if s.vb.is_some() || s.mcf.is_some() || s.clique.is_some() {
         p.pre = Some(std::sync::Arc::new(s));
@@ -6886,7 +6993,8 @@ fn presolve_mip(p: &MipProblem, verbose: bool, submip: bool, lp_probe_secs: Opti
     };
     if !submip && INTSING_HOLD.with(|h| h.get()) == 0 && !DOMCOL_REPRESOLVING.with(|f| f.get()) && env_def!("ENOMOTO_MIP_DOMCOL", "1").is_some() && intsing_domfirst() && cost_negating_singleton(p) {
         let t0 = std::time::Instant::now();
-        let fix = dominated_binary_fixings(p);
+        let mut fix = dominated_binary_fixings(p);
+        domcol_net_filter(p, &mut fix, verbose);
         let nfree = (0..p.n).filter(|&j| p.col_lo[j] < p.col_up[j]).count();
         let min_frac = tunable!("ENOMOTO_T_MIP_DOMCOL_MIN_FRAC", 0.1, f64);
         let keep = !fix.is_empty() && (domcol_all().is_some() || (fix.len() as f64) >= min_frac * nfree as f64);
@@ -7381,6 +7489,7 @@ fn presolve_mip_depth(p: &MipProblem, verbose: bool, submip: bool, lp_probe_secs
         if verbose {
             eprintln!("MIP: presolve: {} dominated binaries fixed ({:.2}s)", fix.len(), t0.elapsed().as_secs_f64());
         }
+        domcol_net_filter(&prob, &mut fix, verbose);
         // 診断 `ENOMOTO_MIP_DIAG_COSTSHIFT` (analysis/slowm_20261119 §14、振る舞いは変えない): 等式でずらした費用 c' = c − λᵀA_E で固定が増えるか数える
         if env_str!("ENOMOTO_MIP_DIAG_COSTSHIFT").is_some() {
             diag_costshift(&prob, fix.len());
@@ -7879,6 +7988,20 @@ fn represolve_after_probe(prob: MipProblem, mut postsolve: Vec<crate::presolve::
         }
         return prr_early_return(prob, postsolve, scaling, verbose, submip);
     }
+    // `ENOMOTO_MIP_PREMARG` の `g` ([`premarg`]): 2 回目からのかけ直しは、見込みの効率 (直前のプロービングが新たに固定した列の非零 ÷
+    // 前のかけ直しの手間) がかけ直しを除いた前処理の限界の効率を下回れば回さない
+    // (2 回目のかけ直しは 1 回目の中から呼ばれるので、前のかけ直しの手間は「今のかけ直しがここまでに使った手間」で見込む)
+    if depth >= 1 && premarg('g') && premarg::is_on() && !submip {
+        let cur = PM_REPRESOLVE.with(|c| c.borrow().last().map(|&m0| premarg_cost(m0)));
+        if let (Some(tk), Some((_, g)), Some(m)) = (cur, premarg::last_rec("probe_round").or(premarg::last_rec("probe")), premarg::marginal_except("represolve")) {
+            if tk > 0.0 && g / tk < m {
+                if verbose {
+                    eprintln!("MIP: presolve again after probing: PREMARG g: expected {g:.3e} nnz / {tk:.3e} ticks vs marginal {m:.3e} -> skip (round {})", depth + 1);
+                }
+                return prr_early_return(prob, postsolve, scaling, verbose, submip);
+            }
+        }
+    }
     if verbose {
         eprintln!("MIP: presolve again after probing (round {})", depth + 1);
     }
@@ -7891,7 +8014,17 @@ fn represolve_after_probe(prob: MipProblem, mut postsolve: Vec<crate::presolve::
     let saved_equiv = (min_frac > 0.0).then(|| (PROBE_EQUIV.with(|e| e.borrow().clone()), PROBE_EQUIV_FORCE.with(|f| f.get())));
     let precheck = min_frac > 0.0 && env_str!("ENOMOTO_MIP_PRR_PRECHECK").is_some_and(|v| v != "0");
     let prev_pc = PRR_PRECHECK.with(|c| c.replace(precheck.then_some((depth + 1, prob.m, min_frac))));
+    let pm_m0 = premarg::now();
+    PM_REPRESOLVE.with(|c| c.borrow_mut().push(pm_m0));
     let r = presolve_mip_depth(&prob, verbose, submip, None, depth + 1);
+    PM_REPRESOLVE.with(|c| c.borrow_mut().pop());
+    if premarg::is_on() {
+        let nz2 = match &r {
+            Some(Presolved::Reduced { prob: prob2, .. }) => prob2.nnz,
+            _ => prob.nnz,
+        };
+        premarg::record("represolve", premarg_cost(pm_m0), prob.nnz.saturating_sub(nz2) as f64);
+    }
     PRR_PRECHECK.with(|c| c.set(prev_pc));
     if let (Some((eq, force)), Some(Presolved::Reduced { prob: prob2, .. })) = (&saved_equiv, &r) {
         if (prob.m as f64 - prob2.m as f64) < min_frac * prob.m as f64 {
@@ -8052,6 +8185,8 @@ fn presolve_vbclq_e(prob: &mut MipProblem, verbose: bool, secs: f64) -> usize {
             return 0;
         }
     };
+    // 試作 `HYBRID` の `e` ([`sideflow`]): VB01 の解の値 (前処理の途中の問題で測った値。元の問題の目的と同じ尺度) を残す
+    VBCLQ_E_Z.with(|c| c.set(vb.as_ref().map_or(f64::INFINITY, |(z, _)| *z)));
     let vb_x = vb.map(|(_, x)| x);
     let mut dom = domain::Domain::new(prob);
     if !prob.conflict_edges.is_empty() {
@@ -8364,11 +8499,14 @@ fn lp_probe(prob: &mut MipProblem, verbose: bool, secs: f64, try_fix: bool) -> O
                     let blocks: Vec<&[(usize, f64)]> = cands[ci..end].chunks((end - ci).div_ceil(nb).max(1)).collect();
                     let (col_lo, col_up, saved_r) = (&prob.col_lo, &prob.col_up, &saved);
                     let n_cols = prob.n;
+                    // [`premarg`]: 窓のスレッドの手間を数えて、段の手間に足す (主のスレッドの手間には足さない)
+                    let pm_hacc = std::sync::atomic::AtomicU64::new(0);
                     let res: Vec<Vec<(bool, bool, u64, f64)>> = pool.install(|| {
                         use rayon::prelude::*;
                         wk.par_iter_mut()
                             .zip(blocks.par_iter())
                             .map(|(w, bl)| {
+                                let _pm = premarg::HelperTicks::new(&pm_hacc);
                                 if lpp_dse {
                                     crate::simplex::slope_intercept_dual::lpprobe_dse_scope(true);
                                 }
@@ -8406,6 +8544,7 @@ fn lp_probe(prob: &mut MipProblem, verbose: bool, secs: f64, try_fix: bool) -> O
                             })
                             .collect()
                     });
+                    premarg::add_helper(&pm_hacc);
                     win = res.into_iter().flatten().collect();
                     win_start = ci;
                     n_lwin += 1;
@@ -9713,12 +9852,25 @@ pub(crate) fn probrep_on() -> bool {
 /// - `r`: プロービング ([`probe`]、中の同値の組の探索・列挙のループを含む)。前の回の含意・含意による境界はそのまま使う (狭めた問題でも成り立つ)。
 /// - `d`: 支配される 0-1 列の固定 ([`dominated_binary_fixings`])。前の回に固定が 0 (または少なくて捨てた) なら回さない。
 /// - `f`: 確かめ用。`r` で、成果のあった回の含意も控えて使い回す (省く道を fuzz で通す。[`probrep_on`] の `f` と同じ)。
+/// - `g`: 一般の形 (analysis/longpre_20261202 3 節)。繰り返す段の次の回の見込みの効率 (見込みの得 ÷ 見込みの手間) が、その段を除いた
+///   前処理の限界の効率 ([`premarg::marginal_except`]: 手間を払って成果を出した段の効率の最小) を下回れば回さない。得の単位は外した非零。
+///   - 疎化の後のかけ直し: 得 = 疎化で減った非零、手間 = ここまでの前処理の手間 (かけ直しは前処理全体)。回さなければ疎化する前の問題を使う。
+///   - 列挙のループ ([`enum_probe_loop`]) の次の周: 得・手間 = 前の周の (新たに固定した列の非零, 手間)。
+///   - プロービングの後の 2 回目からのかけ直し ([`represolve_after_probe`]): 得 = 直前のプロービングが新たに固定した列の非零、
+///     手間 = 今のかけ直し (1 回目。2 回目はその中から呼ばれる) がここまでに使った手間。
+///   記録 ([`premarg`] の部品、JhRi のくくり出しと共有) は `g` のときも始める。
+/// - `i`: `g` の得に、列挙のループの周が新しく作った含意の数 (1 本を外した非零 1 本と数える) を足す (含意を得に入れる形との比べ用)。
 ///
 /// 根拠は限界の効率: 成果 0 の段の効率は 0 で、前処理のどの段の効率よりも低い。行の書き直し・列の範囲の狭まりで新しく見つかる分は
 /// あり得るが、かけ直しのきっかけ (疎化で 1〜120 行、固定 0〜13 列) は小さく、段の手間 (supportcase6 でプロービング 7 秒・支配 2 秒) に見合わない。
 /// 新しい閾値は置かない (判定は「成果 0」と「狭めたか」の真偽だけ)。再スタートの前処理には使わない (カットの行で含意が増える。probrep の 2 節)
 pub(crate) fn premarg(c: char) -> bool {
     env_str!("ENOMOTO_MIP_PREMARG").is_some_and(|v| v != "0" && v != "off" && v.contains(c))
+}
+
+/// [`premarg`] の `g`: 段の手間 ([`premarg::cost_since`]: このスレッドの手間と、窓のスレッドの手間の和)
+fn premarg_cost(m0: (f64, f64)) -> f64 {
+    premarg::cost_since(m0)
 }
 
 /// [`premarg`]: 問題 `p` が、控えた列の状態 (列の数・整数の印 (と目的係数) が同じ) の範囲を狭めたものか
@@ -9729,6 +9881,8 @@ fn premarg_restricts(n: usize, cost: Option<&[f64]>, is_int: &[bool], lo: &[f64]
 }
 
 thread_local! {
+    /// [`premarg`] の `g`: 走っているプロービングの後のかけ直しの始め ([`premarg::now`])。入れ子の順
+    static PM_REPRESOLVE: std::cell::RefCell<Vec<(f64, f64)>> = const { std::cell::RefCell::new(Vec::new()) };
     /// [`premarg`] の `d`: この求解の前処理で、最後の支配の固定が 0 (捨てたものを含む) だったなら、そのときの列の状態 (n, 目的, 整数の印, 下限, 上限)
     static PREMARG_DOM: std::cell::RefCell<Option<(usize, Vec<f64>, Vec<bool>, Vec<f64>, Vec<f64>)>> = const { std::cell::RefCell::new(None) };
 }
@@ -10484,10 +10638,18 @@ fn probe(prob: &mut MipProblem, verbose: bool, submip: bool) -> Option<bool> {
                     let cx = ProbeSpecCtx { bin0: &bin0, genint_on, want_impl, want_implied, want_equiv };
                     let tw = std::time::Instant::now();
                     let sc = PresolveStopCtx::capture();
+                    let pm_hacc = std::sync::atomic::AtomicU64::new(0);
                     let res: Vec<Vec<Option<ProbeSpec>>> = pool.install(|| {
                         use rayon::prelude::*;
-                        blocks.par_iter().map(|bl| PresolveStopCtx::run(&sc, || probe_spec_block(pr, base, bl, &cx))).collect()
+                        blocks
+                            .par_iter()
+                            .map(|bl| {
+                                let _pm = premarg::HelperTicks::new(&pm_hacc);
+                                PresolveStopCtx::run(&sc, || probe_spec_block(pr, base, bl, &cx))
+                            })
+                            .collect()
                     });
+                    premarg::add_helper(&pm_hacc);
                     // 診断 `ENOMOTO_MIP_PREPAR_DEBUG`: 窓ごとの大きさと時間
                     if env_str!("ENOMOTO_MIP_PREPAR_DEBUG").is_some() {
                         eprintln!("PREPAR window at {cnt}: {} blocks of {b}, {:.4}s", blocks.len(), tw.elapsed().as_secs_f64());
@@ -10857,10 +11019,18 @@ fn probe(prob: &mut MipProblem, verbose: bool, submip: bool) -> Option<bool> {
                 let blocks_v: Vec<Vec<usize>> = (0..nb).map(|k| cands[ci..end].iter().skip(k).step_by(nb).copied().collect()).collect();
                 let (base, pr, b0): (&Domain, &MipProblem, &[bool]) = (&d2, prob, &bin0);
                 let sc = PresolveStopCtx::capture();
+                let pm_hacc = std::sync::atomic::AtomicU64::new(0);
                 let res: Vec<Vec<(Vec<(usize, usize, bool)>, u64, u64)>> = pool.install(|| {
                     use rayon::prelude::*;
-                    blocks_v.par_iter().map(|bl| PresolveStopCtx::run(&sc, || probe_equiv_block(pr, base, b0, bl))).collect()
+                    blocks_v
+                        .par_iter()
+                        .map(|bl| {
+                            let _pm = premarg::HelperTicks::new(&pm_hacc);
+                            PresolveStopCtx::run(&sc, || probe_equiv_block(pr, base, b0, bl))
+                        })
+                        .collect()
                 });
+                premarg::add_helper(&pm_hacc);
                 let mut its: Vec<_> = res.into_iter().map(|v| v.into_iter()).collect();
                 let ordered: Vec<(Vec<(usize, usize, bool)>, u64, u64)> = (0..end - ci).map(|i| its[i % nb].next().unwrap()).collect();
                 for (idx, (pairs, w1, pw1)) in ordered.into_iter().enumerate() {
@@ -11542,7 +11712,30 @@ fn enum_probe_loop(prob: &mut MipProblem, verbose: bool, submip: bool) -> Option
         ENUM_GAIN.with(|g| g.set((0, 0, 0, 0)));
         let (tr, el) = (std::time::Instant::now(), enum_elapsed());
         let w0 = ENUM_Z_WORK.with(|w| w.get());
+        // `ENOMOTO_MIP_PREMARG` の `g` ([`premarg`]): 2 周目からは、前の周の効率 (新たに固定した列の非零 ÷ 手間) がプロービングを除いた前処理の
+        // 限界の効率を下回れば回さない
+        if it > 1 && premarg('g') && premarg::is_on() {
+            let last = premarg::last_rec("probe_round");
+            let lim = premarg::marginal_except("probe");
+            if let (Some((tk, g)), Some(m)) = (last, lim) {
+                let stop = tk > 0.0 && g / tk < m;
+                if verbose {
+                    eprintln!("MIP: ENUM_WHERE=loop: PREMARG g: last round {g:.3e} nnz / {tk:.3e} ticks vs marginal {m:.3e} -> {}", if stop { "stop" } else { "continue" });
+                }
+                if stop {
+                    break if any { Some(true) } else { None };
+                }
+            }
+        }
+        let pm_m0 = premarg::now();
+        let pm_z0 = if premarg::is_on() { fixed_nnz(prob) } else { 0 };
+        let pm_e0 = prob.conflict_edges.len();
         let r = probe(prob, verbose, submip);
+        if premarg::is_on() {
+            // `i`: 新しい含意 1 本を外した非零 1 本と数える (含意 x_i + x_j <= 1 は非零 2 の行で、木の伝播・クリークに使う。足す行なので半分と見る)
+            let imp = if premarg('i') { prob.conflict_edges.len().saturating_sub(pm_e0) as f64 } else { 0.0 };
+            premarg::record("probe_round", premarg_cost(pm_m0), fixed_nnz(prob) as f64 - pm_z0 as f64 + imp);
+        }
         if r == Some(false) {
             break Some(false);
         }
@@ -12582,6 +12775,30 @@ pub(crate) fn domcol_all() -> Option<char> {
         Some(v) if v == "0" || v == "off" => None,
         Some(v) if v.contains('f') => Some('f'),
         Some(_) => Some('r'),
+    }
+}
+
+/// 試作 `ENOMOTO_MIP_DOMCOL_ALL` の `n` (analysis/cpsatpre_20261202 の 7 節): 支配の固定から、今の問題で検出した MCF の網の流量の列を外す。
+/// 流量の列を 0 に固定すると、品種の節点の行が前処理で消え (行が 0 = 0 になる、または残った 2 列の代入でまとまる)、網の検出が食い違うか、
+/// 弱い網になる (nu25-pr12 で根の mcf の伸びが 462 → 287・0)。固定の数の割合の閾値の代わりに、固定で失う構造があるかで決める
+fn domcol_net_filter(prob: &MipProblem, fix: &mut Vec<(usize, f64)>, verbose: bool) {
+    if fix.is_empty() || !env_str!("ENOMOTO_MIP_DOMCOL_ALL").is_some_and(|v| v.contains('n')) {
+        return;
+    }
+    let (nets, _) = mcf::extract(prob);
+    if nets.is_empty() {
+        return;
+    }
+    let mut flow = vec![false; prob.n];
+    for g in &nets {
+        for c in g.flow_cols() {
+            flow[c] = true;
+        }
+    }
+    let before = fix.len();
+    fix.retain(|&(j, _)| !flow[j]);
+    if verbose {
+        eprintln!("MIP: presolve: DOMCOL_ALL n kept {} of {before} dominated binary fixings off the MCF flow columns", fix.len());
     }
 }
 
