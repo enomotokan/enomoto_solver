@@ -1,5 +1,5 @@
 """DOMCOL_ALL (10% の判定をやめる) と、MCF の網を守る直しの前後比べ。README の 7 節。
-腕: def (既定)、all (`ENOMOTO_MIP_DOMCOL_ALL=1`)、rn (`=rn`: 網の流量の列を固定から外す)、detach (`=1` と `ENOMOTO_MIP_MCFDETACH=1`)。
+腕: def (既定)、all (`ENOMOTO_MIP_DOMCOL_ALL=1`)、rn (`=rn`: 網の流量の列を固定から外す)、rnp (`=rnp`: そのうえ根で網があった問題では再スタートで固定しない、後から足した腕)、detach (`=1` と `ENOMOTO_MIP_MCFDETACH=1`)。
 問題: `=rn` で固定が変わる 3 問 (nu25-pr12・nu120-pr12・fiber。ほかの 28 問は網がないか固定が 0 で、rn は all と同じ。screen_n.txt)。
 {1T, 4T} × 種 1〜8 × 60 秒。結果は 1 行ずつ res_mcfdom.jsonl に追記し、済んだ組は飛ばす (2 時間の上限で止まったら同じコマンドで続ける)。
 
@@ -21,6 +21,7 @@ ARMS = {
     "all": {"ENOMOTO_MIP_DOMCOL_ALL": "1"},
     "rn": {"ENOMOTO_MIP_DOMCOL_ALL": "rn"},
     "detach": {"ENOMOTO_MIP_DOMCOL_ALL": "1", "ENOMOTO_MIP_MCFDETACH": "1"},
+    "rnp": {"ENOMOTO_MIP_DOMCOL_ALL": "rnp"},
 }
 PROBS = ["nu25-pr12", "fiber", "nu120-pr12"]
 THREADS = [1, 4]
@@ -46,7 +47,7 @@ def main():
                     if (p, th, s, arm) in done:
                         continue
                     env = {k: v for k, v in os.environ.items() if not k.startswith("ENOMOTO_")}
-                    env["ENOMOTO_MIP_SEPSTAT"] = "1"
+                    env["ENOMOTO_MIP_SEPSTAT"] = "1"  # (ENOMOTO_MIP_LOG が無いので SEPLEARN の行は出ず、mcf_gain は常に None)
                     env["ENOMOTO_T_MIP_SEED"] = str(s)
                     env.update(val)
                     w = time.time()
