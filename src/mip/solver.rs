@@ -9575,6 +9575,27 @@ impl<'a, L: MipLp> Solver<'a, L> {
                                 WarmMark::Polished
                             }
                             super::WarmPolish::Kept => WarmMark::Polished,
+                            // 試作 `ENOMOTO_MIP_OVERRUN_DL` の `u` ([`overrun_dl_u`]): 値の確かでない解 (見積りがその点を出した LP から取れない。
+                            // ヒューリスティクスの解など) は、受け取るこの場で前処理つきの研磨を求解の期限つきで解く。最後の研磨に期限を渡すと
+                            // この型の解の研磨 (cuanza で目的値 −52、kasavu で −346) が失われるので、上限の内に前へ寄せる
+                            super::WarmPolish::NotSolved if !rel && overrun_dl_u() && super::polish_presolve_mode().is_some() && {
+                                let t_u = Instant::now();
+                                let ru = super::polish_presolved_capped(&self.p, &mut x, z, self.deadline).0;
+                                if env_str!("ENOMOTO_MIP_POLISH_STATS").is_some_and(|v| v.contains('v')) {
+                                    eprintln!("MIP: OVERRUN_DL u: polished the uncertain incumbent {z:.10e} at once: {} {:.3}s", match ru { super::WarmPolish::Replaced(_) => "replaced", super::WarmPolish::Kept => "kept", super::WarmPolish::NotSolved => "not solved" }, t_u.elapsed().as_secs_f64());
+                                }
+                                match ru {
+                                    super::WarmPolish::Replaced(zn) => {
+                                        z = zn;
+                                        true
+                                    }
+                                    super::WarmPolish::Kept => {
+                                        z = self.p.objective(&x);
+                                        true
+                                    }
+                                    super::WarmPolish::NotSolved => false,
+                                }
+                            } => WarmMark::Polished,
                             super::WarmPolish::NotSolved => {
                                 z += est;
                                 super::WARM_POLISH[3].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -34167,6 +34188,13 @@ fn overrun240(c: char) -> bool {
 fn overrun_dl() -> bool {
     static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *V.get_or_init(|| env_str!("ENOMOTO_MIP_OVERRUN_DL").is_some_and(|v| v != "0" && v != "off"))
+}
+
+/// 試作 `ENOMOTO_MIP_OVERRUN_DL` の値 `u` (`1u` など、[`overrun_dl`] と組): 値の確かでない暫定解 (`WarmMark::Unknown` になる解) を、
+/// 受け取るときに前処理つきの研磨 (反復の上限つき、[`super::polish_presolved_capped`]) で求解の期限つきに解く
+fn overrun_dl_u() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| env_str!("ENOMOTO_MIP_OVERRUN_DL").is_some_and(|v| v.contains('u')))
 }
 
 /// `ENOMOTO_MIP_PARSB` (analysis/parsb_20261126): 強分枝の子の LP を空いたスレッドで先に解く (2 スレッド以上のときだけ働く)。
