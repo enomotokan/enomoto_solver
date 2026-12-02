@@ -31906,6 +31906,15 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
         }
         self.hybrid_lcg_credit();
+        // 試作 `ENOMOTO_MIP_LCGGAP` ([`super::hybrid::lcggap`]): LCG の腕 (と `s` なら木の腕) の事前を、選ぶたびにその時点の相対ギャップ g で置く
+        if super::hybrid::lcggap('l') || super::hybrid::lcggap('s') {
+            let g = super::hybrid::rel_gap01(z, lb);
+            let ts = self.hy_ts.as_mut().unwrap();
+            ts.prior[ARM_LCG] = (1.0 + g, 2.0 - g);
+            if super::hybrid::lcggap('s') {
+                ts.prior[super::hybrid::ARM_TREE] = (2.0 - g, 1.0 + g);
+            }
+        }
         let Some((arm, w)) = self.hy_ts.as_mut().unwrap().decide(now, z, lb, &avail) else { return };
         let secs = w.min(0.5 * self.secs_left());
         let (used, hit) = if secs <= 0.0 {
