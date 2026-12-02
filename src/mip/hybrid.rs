@@ -8,6 +8,10 @@
 //!   (analysis/hybrid_20261202 10 節)。4 スレッド以上の根では FJ のスレッドが回っている間は回さない (その分が役に当たる)。
 //! - `a`: ALNS-CP の役 (FnawUU の [`super::solver::Solver::alns_cp_timed`]) を、根のカットのラウンドの合間に回す。最初の暫定解が出た直後から
 //!   LNS を回すため (60 秒で ALNS-CP が一度も呼ばれない問題が多い、analysis/cuopt_20261202 §5)。貯えは役ごとの [`Bank`] で、取り分は下と同じ式。
+//! - `t`: 役の配分を、取り分の式 (下の s) でなく Thompson 抽出にする (README 14 節)。木も 1 本の腕とみなし、呼び口に来るたびに
+//!   腕ごとに θ ~ Beta(当たり + 1, 外れ + 1) を引いて、最大の腕を 1 回回す ([`Thompson`])。0.25 も (f + g)/2 も使わない。
+//!   木の 1 回は前回の選びからの時間の窓で、当たりは「その窓の間に暫定解か全体の下界の値が変わった」。役の 1 回の長さはその窓の長さ。
+//! - `p`: 1 スレッドの根の LP の反復の合間にも局所探索の腕を回す (`t` の Thompson 抽出で、根の LP を木の腕とみなす。README 16 節)。
 //! - `s`: 目的値の shaving の役 (試作 `ENOMOTO_MIP_OBJSHAVE` の [`super::solver`] の `ShaveShared::try_once`) を、主の木のスレッドが時分けで回す。
 //!   貯えは取り分 s × 木のスレッドの数 × 木に入ってからの秒で数え、全 CPU の手間の s の割合を当てる (スレッド数によらない)。
 //!
@@ -112,6 +116,131 @@ impl Bank {
     }
 }
 
+/// 腕ごとの (当たり, 回数)。Thompson 抽出 ([`thompson_pick`]) の統計 (HJZ2 の案 3 と共有する形)
+#[derive(Default, Clone, Copy, Debug)]
+pub(super) struct ArmStats {
+    pub(super) hits: f64,
+    pub(super) n: f64,
+}
+
+impl ArmStats {
+    pub(super) fn record(&mut self, hit: bool) {
+        self.n += 1.0;
+        self.hits += hit as u32 as f64;
+    }
+}
+
+/// 決まった種からの乱数 (splitmix64)。1 スレッドの選びを決定的にする
+pub(super) fn next_u64(state: &mut u64) -> u64 {
+    *state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
+    let mut z = *state;
+    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    z ^ (z >> 31)
+}
+
+fn unif(state: &mut u64) -> f64 {
+    ((next_u64(state) >> 11) as f64 + 0.5) / (1u64 << 53) as f64
+}
+
+/// Gamma(k, 1) (k ≥ 1、Marsaglia–Tsang)
+fn gamma(k: f64, state: &mut u64) -> f64 {
+    let d = k - 1.0 / 3.0;
+    let c = 1.0 / (9.0 * d).sqrt();
+    loop {
+        // 標準正規 (Box–Muller)
+        let (u1, u2) = (unif(state), unif(state));
+        let x = (-2.0 * u1.ln()).sqrt() * (std::f64::consts::TAU * u2).cos();
+        let v = 1.0 + c * x;
+        if v <= 0.0 {
+            continue;
+        }
+        let v = v * v * v;
+        let u = unif(state);
+        if u.ln() < 0.5 * x * x + d - d * v + d * v.ln() {
+            return d * v;
+        }
+    }
+}
+
+/// θ ~ Beta(当たり + 1, 外れ + 1) (一様な事前、母数なし)
+pub(super) fn beta_draw(a: &ArmStats, state: &mut u64) -> f64 {
+    let x = gamma(a.hits + 1.0, state);
+    let y = gamma(a.n - a.hits + 1.0, state);
+    x / (x + y)
+}
+
+/// 腕ごとに θ を 1 つずつ引き、最大の腕の番号を返す (Thompson 抽出)
+pub(super) fn thompson_pick(arms: &[ArmStats], state: &mut u64) -> usize {
+    let mut best = (0usize, f64::NEG_INFINITY);
+    for (i, a) in arms.iter().enumerate() {
+        let t = beta_draw(a, state);
+        if t > best.1 {
+            best = (i, t);
+        }
+    }
+    best.0
+}
+
+/// 役の番号 (`t` の腕。0 は木)
+pub(super) const ARM_TREE: usize = 0;
+pub(super) const ARM_LS: usize = 1;
+pub(super) const ARM_ALNS: usize = 2;
+pub(super) const ARM_SHAVE: usize = 3;
+pub(super) const ARM_NAMES: [&str; 4] = ["tree", "LS", "ALNS-CP", "shave"];
+
+/// `t` の状態 (Solver ごと)
+pub(super) struct Thompson {
+    pub(super) rng: u64,
+    pub(super) arms: [ArmStats; 4],
+    /// 腕ごとの使った秒
+    pub(super) secs: [f64; 4],
+    /// 前回選んだ時刻 (求解の始めからの秒)。木の窓はここから
+    pub(super) last_pick: f64,
+    /// 直前の役の 1 回が使った秒 (木の窓はこれ以上になってから選ぶ。0 なら次の呼び口ですぐ選ぶ)
+    pub(super) len: f64,
+    /// 前回選んだ時の暫定解の値と全体の下界 (木の当たりの判定)
+    pub(super) z0: Option<f64>,
+    pub(super) lb0: f64,
+}
+
+impl Thompson {
+    pub(super) fn new(seed: u64, z: Option<f64>, lb: f64) -> Self {
+        Thompson { rng: seed ^ 0xD1B5_4A32_D192_ED03, arms: [ArmStats::default(); 4], secs: [0.0; 4], last_pick: 0.0, len: 0.0, z0: z, lb0: lb }
+    }
+
+    /// 呼び口で: 木の窓が `len` 以上なら木の 1 回を記録し、木と `avail` の役から 1 つ選ぶ。役を選んだら Some((役, 窓の秒))
+    pub(super) fn decide(&mut self, now: f64, z: Option<f64>, lb: f64, avail: &[usize]) -> Option<(usize, f64)> {
+        let w = now - self.last_pick;
+        if w <= 0.0 || w < self.len || avail.is_empty() {
+            return None;
+        }
+        let hit = z != self.z0 || lb > self.lb0;
+        self.arms[ARM_TREE].record(hit);
+        self.secs[ARM_TREE] += w;
+        let cand: Vec<usize> = std::iter::once(ARM_TREE).chain(avail.iter().copied()).collect();
+        let stats: Vec<ArmStats> = cand.iter().map(|&i| self.arms[i]).collect();
+        let k = cand[thompson_pick(&stats, &mut self.rng)];
+        self.last_pick = now;
+        self.z0 = z;
+        self.lb0 = lb;
+        if self.len <= 0.0 {
+            self.len = w;
+        }
+        (k != ARM_TREE).then_some((k, w))
+    }
+
+    /// 役を回した後: 結果を記録し、窓を回した後から数え直す
+    pub(super) fn after(&mut self, arm: usize, used: f64, hit: bool, now: f64, z: Option<f64>, lb: f64) {
+        self.arms[arm].record(hit);
+        self.secs[arm] += used;
+        self.len = used;
+        self.last_pick = now;
+        self.z0 = z;
+        self.lb0 = lb;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -125,6 +254,18 @@ mod tests {
         assert!((hit_rate(0.0, 8.0, 1.0) - 0.2).abs() < 1e-12);
         // 連続ばかりの問題 (p0 = 0) は 0 から始まる
         assert_eq!(hit_rate(0.0, 0.0, 0.0), 0.0);
+    }
+
+    #[test]
+    fn thompson_prefers_hits() {
+        let mut st = 7u64;
+        let arms = [ArmStats { hits: 1.0, n: 20.0 }, ArmStats { hits: 15.0, n: 20.0 }];
+        let wins = (0..1000).filter(|_| thompson_pick(&arms, &mut st) == 1).count();
+        assert!(wins > 950, "{wins}");
+        // 統計なしは半々
+        let arms = [ArmStats::default(), ArmStats::default()];
+        let wins = (0..4000).filter(|_| thompson_pick(&arms, &mut st) == 1).count();
+        assert!((1800..2200).contains(&wins), "{wins}");
     }
 
     #[test]
