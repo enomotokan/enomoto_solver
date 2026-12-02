@@ -815,6 +815,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     pub(super) sol_pool: Vec<(f64, Vec<f64>)>,
     /// `ENOMOTO_MIP_ALNS_XO` の `g` ([`super::alns_cp::xo`]): 1 つ前の暫定解 (近傍 `guide` で、今の暫定解と違う列を先に外す)
     pub(super) alns_prev_inc: Option<Vec<f64>>,
+    /// 試作 `ENOMOTO_MIP_HYBRID` の `a` ([`Solver::alns_cp_timed`]): 根の合間の ALNS-CP のサブ MIP の時間の上限 (秒)。その呼び出しの間だけ Some
+    pub(super) alns_secs_cap: Option<f64>,
     /// Repair の出発点 (局所探索で違反の合計が最小だった点)。
     pub(super) repair_start: Option<Vec<f64>>,
     /// 大近傍探索 (サブ MIP) に使った時間の合計 (秒)。
@@ -6978,6 +6980,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         submip_nosol_timeout: false,
         sol_pool: Vec::new(),
         alns_prev_inc: None,
+        alns_secs_cap: None,
         repair_start: None,
         lns_secs: 0.0,
         lns_ticks: 0.0,
@@ -14842,6 +14845,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 // 「実行不能な点からの RINS」)
                 let inf_rins = super::heuristics::infrins_on() && self.incumbent.is_none() && self.ref_sol.is_none() && self.infeas_ref.is_some();
                 if (self.incumbent.is_some() || self.ref_sol.is_some() || inf_rins) && env_str!("ENOMOTO_MIP_NO_ROOT_RINS").is_none() && !subfix_h {
+                    if inf_rins && self.params.verbose {
+                        eprintln!("MIP: INFRINS: root RINS from the infeasible feasibility-pump rounding");
+                    }
                     let z_rins0 = self.incumbent.as_ref().map(|(z, _)| *z);
                     // 試作 `ENOMOTO_MIP_RINS_PAR` ([`rins_par_on`]、既定では使わない。analysis/rootpar_20261122): 2 スレッド以上の外側の根では、
                     // RINS を並列のサブ MIP (RENS と同じ形) で出し、待たずに木へ進む。後回しのサブ MIP (改良 (11-08) の `B` と同じ列

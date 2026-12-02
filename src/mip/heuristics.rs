@@ -1272,6 +1272,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if !found && infrins_on() && !self.params.submip && self.incumbent.is_none() {
             if let Some(r) = best_r.as_ref() {
                 self.infeas_ref = Some(r.clone());
+                if self.params.verbose {
+                    eprintln!("MIP: INFRINS: feasibility pump found no solution; keeping its closest rounding as the RINS reference");
+                }
             }
         }
         let st3v = fp_stage3_val();
@@ -2252,6 +2255,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
             (10.0 * time_limit).min(remaining)
         } else {
             time_limit
+        };
+        // 試作 `ENOMOTO_MIP_HYBRID` の `a` ([`Solver::alns_cp_timed`]): 根の合間の ALNS-CP は、配分で決めた秒を超えない
+        let time_limit = match self.alns_secs_cap {
+            Some(c) => time_limit.min(c),
+            None => time_limit,
         };
         let params = super::solver::MipParams {
             time_limit,
