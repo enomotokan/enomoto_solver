@@ -2846,6 +2846,8 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
     let t_pre = std::time::Instant::now();
     // 試作 `ENOMOTO_MIP_FACTOR` ([`factor_step`]): 前処理の始めの手間 (前処理のほかの段の効率を測る)
     let tk_pre = crate::ticks::total();
+    // [`premarg`] の `g`: 前処理の始めの手間 (窓のスレッドの手間を含む)
+    let pm_pre0 = premarg::now();
     // 前処理の中で入れ子の求解 (畳み込みなど) が走っても、外側の記録を空に戻さない (まだ貯めていないときだけ始める)
     // 試作 `HYBRID` の `e` ([`sideflow`]): 1 スレッドの副の流れの時分けで、前処理の腕の当たりを前処理の効率で数える
     // 試作 `ENOMOTO_MIP_PREMARG` の `g` ([`premarg`]): 限界の効率で繰り返す段を打ち切る
@@ -3063,7 +3065,7 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
             // かけ直さずに疎化する前の問題を使う
             let pm_skip = use_it && k > 0 && premarg('g') && {
                 let gain = prob.nnz.saturating_sub(rows.iter().map(|r| r.iter().filter(|e| e.1 != 0.0).count()).sum::<usize>()) as f64;
-                let cost = premarg_cost(tk_pre, t_pre);
+                let cost = premarg_cost(pm_pre0);
                 let lim = premarg::marginal_except("sparsify");
                 let skip = cost > 0.0 && lim.is_some_and(|m| gain / cost < m);
                 if params.verbose {
@@ -7901,7 +7903,7 @@ fn represolve_after_probe(prob: MipProblem, mut postsolve: Vec<crate::presolve::
     // 前のかけ直しの手間) がかけ直しを除いた前処理の限界の効率を下回れば回さない
     // (2 回目のかけ直しは 1 回目の中から呼ばれるので、前のかけ直しの手間は「今のかけ直しがここまでに使った手間」で見込む)
     if depth >= 1 && premarg('g') && premarg::is_on() && !submip {
-        let cur = PM_REPRESOLVE.with(|c| c.borrow().last().map(|&(tk0, t0)| premarg_cost(tk0, t0)));
+        let cur = PM_REPRESOLVE.with(|c| c.borrow().last().map(|&m0| premarg_cost(m0)));
         if let (Some(tk), Some((_, g)), Some(m)) = (cur, premarg::last_rec("probe_round").or(premarg::last_rec("probe")), premarg::marginal_except("represolve")) {
             if tk > 0.0 && g / tk < m {
                 if verbose {
@@ -7923,8 +7925,8 @@ fn represolve_after_probe(prob: MipProblem, mut postsolve: Vec<crate::presolve::
     let saved_equiv = (min_frac > 0.0).then(|| (PROBE_EQUIV.with(|e| e.borrow().clone()), PROBE_EQUIV_FORCE.with(|f| f.get())));
     let precheck = min_frac > 0.0 && env_str!("ENOMOTO_MIP_PRR_PRECHECK").is_some_and(|v| v != "0");
     let prev_pc = PRR_PRECHECK.with(|c| c.replace(precheck.then_some((depth + 1, prob.m, min_frac))));
-    let (pm_tk0, pm_t0) = (crate::ticks::total(), std::time::Instant::now());
-    PM_REPRESOLVE.with(|c| c.borrow_mut().push((pm_tk0, pm_t0)));
+    let pm_m0 = premarg::now();
+    PM_REPRESOLVE.with(|c| c.borrow_mut().push(pm_m0));
     let r = presolve_mip_depth(&prob, verbose, submip, None, depth + 1);
     PM_REPRESOLVE.with(|c| c.borrow_mut().pop());
     if premarg::is_on() {
@@ -7932,7 +7934,7 @@ fn represolve_after_probe(prob: MipProblem, mut postsolve: Vec<crate::presolve::
             Some(Presolved::Reduced { prob: prob2, .. }) => prob2.nnz,
             _ => prob.nnz,
         };
-        premarg::record("represolve", premarg_cost(pm_tk0, pm_t0), prob.nnz.saturating_sub(nz2) as f64);
+        premarg::record("represolve", premarg_cost(pm_m0), prob.nnz.saturating_sub(nz2) as f64);
     }
     PRR_PRECHECK.with(|c| c.set(prev_pc));
     if let (Some((eq, force)), Some(Presolved::Reduced { prob: prob2, .. })) = (&saved_equiv, &r) {
@@ -8406,11 +8408,14 @@ fn lp_probe(prob: &mut MipProblem, verbose: bool, secs: f64, try_fix: bool) -> O
                     let blocks: Vec<&[(usize, f64)]> = cands[ci..end].chunks((end - ci).div_ceil(nb).max(1)).collect();
                     let (col_lo, col_up, saved_r) = (&prob.col_lo, &prob.col_up, &saved);
                     let n_cols = prob.n;
+                    // [`premarg`]: 窓のスレッドの手間を数えて、段の手間に足す (主のスレッドの手間には足さない)
+                    let pm_hacc = std::sync::atomic::AtomicU64::new(0);
                     let res: Vec<Vec<(bool, bool, u64, f64)>> = pool.install(|| {
                         use rayon::prelude::*;
                         wk.par_iter_mut()
                             .zip(blocks.par_iter())
                             .map(|(w, bl)| {
+                                let _pm = premarg::HelperTicks::new(&pm_hacc);
                                 if lpp_dse {
                                     crate::simplex::slope_intercept_dual::lpprobe_dse_scope(true);
                                 }
@@ -8448,6 +8453,7 @@ fn lp_probe(prob: &mut MipProblem, verbose: bool, secs: f64, try_fix: bool) -> O
                             })
                             .collect()
                     });
+                    premarg::add_helper(&pm_hacc);
                     win = res.into_iter().flatten().collect();
                     win_start = ci;
                     n_lwin += 1;
@@ -9771,9 +9777,9 @@ pub(crate) fn premarg(c: char) -> bool {
     env_str!("ENOMOTO_MIP_PREMARG").is_some_and(|v| v != "0" && v != "off" && v.contains(c))
 }
 
-/// [`premarg`] の `g`: 段の手間 ([`premarg::cost_since`]: 壁時計で下から抑えた手間)
-fn premarg_cost(tk0: f64, t0: std::time::Instant) -> f64 {
-    premarg::cost_since(tk0, t0)
+/// [`premarg`] の `g`: 段の手間 ([`premarg::cost_since`]: このスレッドの手間と、窓のスレッドの手間の和)
+fn premarg_cost(m0: (f64, f64)) -> f64 {
+    premarg::cost_since(m0)
 }
 
 /// [`premarg`]: 問題 `p` が、控えた列の状態 (列の数・整数の印 (と目的係数) が同じ) の範囲を狭めたものか
@@ -9784,8 +9790,8 @@ fn premarg_restricts(n: usize, cost: Option<&[f64]>, is_int: &[bool], lo: &[f64]
 }
 
 thread_local! {
-    /// [`premarg`] の `g`: 走っているプロービングの後のかけ直しの始め (手間, 時刻)。入れ子の順
-    static PM_REPRESOLVE: std::cell::RefCell<Vec<(f64, std::time::Instant)>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// [`premarg`] の `g`: 走っているプロービングの後のかけ直しの始め ([`premarg::now`])。入れ子の順
+    static PM_REPRESOLVE: std::cell::RefCell<Vec<(f64, f64)>> = const { std::cell::RefCell::new(Vec::new()) };
     /// [`premarg`] の `d`: この求解の前処理で、最後の支配の固定が 0 (捨てたものを含む) だったなら、そのときの列の状態 (n, 目的, 整数の印, 下限, 上限)
     static PREMARG_DOM: std::cell::RefCell<Option<(usize, Vec<f64>, Vec<bool>, Vec<f64>, Vec<f64>)>> = const { std::cell::RefCell::new(None) };
 }
@@ -10541,10 +10547,18 @@ fn probe(prob: &mut MipProblem, verbose: bool, submip: bool) -> Option<bool> {
                     let cx = ProbeSpecCtx { bin0: &bin0, genint_on, want_impl, want_implied, want_equiv };
                     let tw = std::time::Instant::now();
                     let sc = PresolveStopCtx::capture();
+                    let pm_hacc = std::sync::atomic::AtomicU64::new(0);
                     let res: Vec<Vec<Option<ProbeSpec>>> = pool.install(|| {
                         use rayon::prelude::*;
-                        blocks.par_iter().map(|bl| PresolveStopCtx::run(&sc, || probe_spec_block(pr, base, bl, &cx))).collect()
+                        blocks
+                            .par_iter()
+                            .map(|bl| {
+                                let _pm = premarg::HelperTicks::new(&pm_hacc);
+                                PresolveStopCtx::run(&sc, || probe_spec_block(pr, base, bl, &cx))
+                            })
+                            .collect()
                     });
+                    premarg::add_helper(&pm_hacc);
                     // 診断 `ENOMOTO_MIP_PREPAR_DEBUG`: 窓ごとの大きさと時間
                     if env_str!("ENOMOTO_MIP_PREPAR_DEBUG").is_some() {
                         eprintln!("PREPAR window at {cnt}: {} blocks of {b}, {:.4}s", blocks.len(), tw.elapsed().as_secs_f64());
@@ -10914,10 +10928,18 @@ fn probe(prob: &mut MipProblem, verbose: bool, submip: bool) -> Option<bool> {
                 let blocks_v: Vec<Vec<usize>> = (0..nb).map(|k| cands[ci..end].iter().skip(k).step_by(nb).copied().collect()).collect();
                 let (base, pr, b0): (&Domain, &MipProblem, &[bool]) = (&d2, prob, &bin0);
                 let sc = PresolveStopCtx::capture();
+                let pm_hacc = std::sync::atomic::AtomicU64::new(0);
                 let res: Vec<Vec<(Vec<(usize, usize, bool)>, u64, u64)>> = pool.install(|| {
                     use rayon::prelude::*;
-                    blocks_v.par_iter().map(|bl| PresolveStopCtx::run(&sc, || probe_equiv_block(pr, base, b0, bl))).collect()
+                    blocks_v
+                        .par_iter()
+                        .map(|bl| {
+                            let _pm = premarg::HelperTicks::new(&pm_hacc);
+                            PresolveStopCtx::run(&sc, || probe_equiv_block(pr, base, b0, bl))
+                        })
+                        .collect()
                 });
+                premarg::add_helper(&pm_hacc);
                 let mut its: Vec<_> = res.into_iter().map(|v| v.into_iter()).collect();
                 let ordered: Vec<(Vec<(usize, usize, bool)>, u64, u64)> = (0..end - ci).map(|i| its[i % nb].next().unwrap()).collect();
                 for (idx, (pairs, w1, pw1)) in ordered.into_iter().enumerate() {
@@ -11614,14 +11636,14 @@ fn enum_probe_loop(prob: &mut MipProblem, verbose: bool, submip: bool) -> Option
                 }
             }
         }
-        let (pm_tk0, pm_t0) = (crate::ticks::total(), std::time::Instant::now());
+        let pm_m0 = premarg::now();
         let pm_z0 = if premarg::is_on() { fixed_nnz(prob) } else { 0 };
         let pm_e0 = prob.conflict_edges.len();
         let r = probe(prob, verbose, submip);
         if premarg::is_on() {
             // `i`: 新しい含意 1 本を外した非零 1 本と数える (含意 x_i + x_j <= 1 は非零 2 の行で、木の伝播・クリークに使う。足す行なので半分と見る)
             let imp = if premarg('i') { prob.conflict_edges.len().saturating_sub(pm_e0) as f64 } else { 0.0 };
-            premarg::record("probe_round", premarg_cost(pm_tk0, pm_t0), fixed_nnz(prob) as f64 - pm_z0 as f64 + imp);
+            premarg::record("probe_round", premarg_cost(pm_m0), fixed_nnz(prob) as f64 - pm_z0 as f64 + imp);
         }
         if r == Some(false) {
             break Some(false);
