@@ -711,6 +711,18 @@ impl<'a> LocalMip<'a> {
     pub(super) fn run(&mut self, t_end: Instant, stop: Option<&std::sync::atomic::AtomicBool>, on_sol: &dyn Fn(&[f64])) {
         // 試作 `ENOMOTO_MIP_TICKS` の `j` ([`crate::ticks::vclock`]): 終わりを手間で数える (`t_end` までの秒を同じ量の手間にする)
         let tk_end = crate::ticks::vclock().then(|| crate::ticks::total() + t_end.saturating_duration_since(Instant::now()).as_secs_f64() * 1e9);
+        self.run_to(t_end, tk_end, stop, on_sol);
+    }
+
+    /// `secs` 秒 (か `stop` が立つまで) 探す。[`crate::ticks::vclock`] なら `secs` をそのまま手間 (× 1e9) にする (壁時計を挟まないので、
+    /// 止まる点が手間だけで決まる。試作 `ENOMOTO_MIP_HYBRID` の `k`)
+    pub(super) fn run_secs(&mut self, secs: f64, stop: Option<&std::sync::atomic::AtomicBool>, on_sol: &dyn Fn(&[f64])) {
+        let secs = secs.clamp(0.0, 1e9);
+        let tk_end = crate::ticks::vclock().then(|| crate::ticks::total() + secs * 1e9);
+        self.run_to(Instant::now() + std::time::Duration::from_secs_f64(secs), tk_end, stop, on_sol);
+    }
+
+    fn run_to(&mut self, t_end: Instant, tk_end: Option<f64>, stop: Option<&std::sync::atomic::AtomicBool>, on_sol: &dyn Fn(&[f64])) {
         let past_end = || match tk_end { Some(e) => crate::ticks::total() >= e, None => Instant::now() >= t_end };
         if self.done {
             return;
