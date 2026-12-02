@@ -79,8 +79,15 @@ t0 = time.time(); print(f"T0 {t0!r}", flush=True)
 st = s.solve(m); t = time.time() - t0
 ok = st in (mb.SolveStatus.OPTIMAL, mb.SolveStatus.FEASIBLE)
 x = [float(v) for v in s.values(m.get_variables())] if ok else None
-print("RESULT " + json.dumps({"status": st.name.lower(), "objective": s.objective_value if ok else None,
-      "bound": s.best_objective_bound if ok or st == mb.SolveStatus.INFEASIBLE else None, "time": t, "wall": s.wall_time, "x": x}), flush=True)
+def num(v):
+    # 解なし (INFEASIBLE など) のとき下界は pandas の NA で返るので None にする (以前はここで JSON にできず crash と記録された)
+    try:
+        v = float(v)
+        return v if v == v else None
+    except (TypeError, ValueError):
+        return None
+print("RESULT " + json.dumps({"status": st.name.lower(), "objective": num(s.objective_value) if ok else None,
+      "bound": num(s.best_objective_bound), "time": t, "wall": num(s.wall_time), "x": x}), flush=True)
 """
     p = subprocess.run([sys.executable, "-c", code, str(mps), str(tl), str(th), str(seed)], capture_output=True, text=True, timeout=tl + 600)
     out = p.stdout + "\n" + p.stderr
