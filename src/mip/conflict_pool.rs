@@ -135,6 +135,17 @@ pub struct LitConflictPool {
     pub pending_meta: Option<DeepMeta>,
     deep: Vec<SlotDeep>,
     calls: u64,
+    /// 試作 `ENOMOTO_MIP_LCG1` の `w`: 2 watched literal の伝播 ([`Self::propagate_watch`])。`watches[2j + 上限か]` はその (列, 側) の文字を
+    /// 見張る枠 (古い項目は見るときに外す)、`slot_w[枠]` は見張る 2 つの文字の衝突の中の位置
+    wmode: bool,
+    watches: Vec<Vec<u32>>,
+    slot_w: Vec<[u32; 2]>,
+    /// 試作 `ENOMOTO_MIP_LCG1` の `b`: 枠ごとの LBD (作ったときの、文字の決定の段の種類の数)。枠が埋まったら LBD の大きい半分を捨てる
+    /// (Glucose の reduceDB。上書きの代わり)
+    lbdmode: bool,
+    lbd: Vec<u32>,
+    /// 最後に [`Self::add`] した枠
+    last_slot: usize,
 }
 
 /// リテラルが今の定義域で成り立つか。整数列は境界が整数なので許容 1e-9 で比べる。連続列は許容なしで比べる
@@ -177,8 +188,72 @@ impl LitConflictPool {
             pending_meta: None,
             deep: Vec::new(),
             calls: 0,
+            wmode: super::lcg1('w'),
+            watches: if super::lcg1('w') { vec![Vec::new(); 2 * n] } else { Vec::new() },
+            slot_w: Vec::new(),
+            lbdmode: super::lcg1('b'),
+            lbd: Vec::new(),
+            last_slot: usize::MAX,
         }
     }
+
+    /// (列, 側) の見張りの表の番号
+    #[inline]
+    fn wkey(&(j, upper, _): &Lit) -> usize {
+        2 * j + usize::from(upper)
+    }
+
+    /// 試作 `ENOMOTO_MIP_LCG1` の `b`: 枠が埋まったとき、LBD の大きい (同じなら年齢の大きい) 半分を捨てて空ける (Glucose の reduceDB)
+    fn reduce_by_lbd(&mut self) {
+        let mut live: Vec<usize> = (0..self.slots.len()).filter(|&s| self.slots[s].is_some()).collect();
+        live.sort_by(|&a, &b| (self.lbd[b], self.ages[b]).cmp(&(self.lbd[a], self.ages[a])));
+        let k = live.len() / 2;
+        for &s in &live[..k] {
+            if let Some(old) = self.slots[s].take() {
+                self.live_lits -= old.len();
+                self.keys.remove(&self.slot_key[s]);
+                self.deep_remove(s, true, self.slot_key[s]);
+                self.removed += 1;
+                self.free.push(s);
+            }
+        }
+    }
+
+    /// 最後に [`Self::add`] した衝突の文字 (並べ替えた後の順)
+    pub fn last_lits(&self) -> Option<&[Lit]> {
+        self.slots.get(self.last_slot).and_then(|c| c.as_deref())
+    }
+
+    /// 試作 `ENOMOTO_MIP_LCG1` の `w`・`b`: 最後に足した衝突の、文字ごとの (最後の変更の位置, 決定の段) ([`super::domain::Domain::lit_pos_levels`]、
+    /// [`Self::last_lits`] の順) から、見張る文字を最後に変わった 2 つにし (後戻りで最初に成り立たなくなる)、LBD (0 でない段の種類の数、最小 1) を置く
+    pub fn rewatch_last(&mut self, pl: &[(Option<usize>, u32)]) {
+        let s = self.last_slot;
+        let Some(c) = self.slots.get(s).and_then(|c| c.as_ref()) else { return };
+        if pl.len() != c.len() {
+            return;
+        }
+        if self.lbdmode {
+            let mut lv: Vec<u32> = pl.iter().map(|&(_, l)| l).filter(|&l| l > 0).collect();
+            lv.sort_unstable();
+            lv.dedup();
+            self.lbd[s] = lv.len().max(1) as u32;
+        }
+        if self.wmode && c.len() > 1 {
+            let mut idx: Vec<usize> = (0..c.len()).collect();
+            idx.sort_by_key(|&t| std::cmp::Reverse(pl[t].0.map_or(0, |k| k + 1)));
+            let neww = [idx[0] as u32, idx[1] as u32];
+            let old = self.slot_w[s];
+            let oldkeys = [Self::wkey(&c[old[0] as usize]), Self::wkey(&c[old[1] as usize])];
+            for &t in &neww {
+                let k = Self::wkey(&c[t as usize]);
+                if !oldkeys.contains(&k) {
+                    self.watches[k].push(s as u32);
+                }
+            }
+            self.slot_w[s] = neww;
+        }
+    }
+
 
     /// 診断: 枠 `s` の衝突を捨てる (`aged` なら年齢で、そうでなければ上書きで)
     fn deep_remove(&self, s: usize, aged: bool, key: u64) {
@@ -212,6 +287,11 @@ impl LitConflictPool {
         }
         let b = if age == 0 { 0 } else { (32 - age.leading_zeros() as usize).min(11) };
         g.age_hist[b] += 1;
+    }
+
+    /// 残っている衝突 (試作 `ENOMOTO_MIP_LCG1` の `k` で再スタートへ持ち越す)
+    pub fn live(&self) -> impl Iterator<Item = &Vec<Lit>> + '_ {
+        self.slots.iter().flatten()
     }
 
     pub fn len(&self) -> usize {
@@ -250,6 +330,9 @@ impl LitConflictPool {
         if !self.keys.insert(key) {
             return false;
         }
+        if self.lbdmode && self.free.is_empty() && self.slots.len() >= self.cap {
+            self.reduce_by_lbd();
+        }
         let slot = if let Some(f) = self.free.pop() {
             f
         } else if self.slots.len() < self.cap {
@@ -259,6 +342,8 @@ impl LitConflictPool {
             self.ages.push(0);
             self.imported.push(false);
             self.unshared.push(false);
+            self.slot_w.push([0, 0]);
+            self.lbd.push(0);
             self.slots.len() - 1
         } else {
             let s = self.next % self.cap;
@@ -297,6 +382,16 @@ impl LitConflictPool {
         self.index_len += l.len();
         self.live_lits += l.len();
         self.slot_key[slot] = key;
+        if self.wmode {
+            let w1 = u32::from(l.len() > 1);
+            self.slot_w[slot] = [0, w1];
+            self.watches[Self::wkey(&l[0])].push(slot as u32);
+            if w1 == 1 && Self::wkey(&l[1]) != Self::wkey(&l[0]) {
+                self.watches[Self::wkey(&l[1])].push(slot as u32);
+            }
+        }
+        self.lbd[slot] = l.len() as u32;
+        self.last_slot = slot;
         self.slots[slot] = Some(l);
         self.ages[slot] = 0;
         self.imported[slot] = imported;
@@ -415,7 +510,142 @@ impl LitConflictPool {
             g.prop[3] += t0.elapsed().as_nanos() as u64;
             return r;
         }
+        if self.wmode {
+            return self.propagate_watch(p, dom, start, tagger);
+        }
         self.propagate_inner(p, dom, start, tagger)
+    }
+
+    /// 試作 `ENOMOTO_MIP_LCG1` の `w`: [`Self::propagate_inner`] と同じ働きを 2 watched literal で行う。変わった (列, 側) を見張る衝突だけを
+    /// 見て、見張りの文字が成り立てば成り立たない別の文字に見張りを移す。移せなければ、もう一方の見張りが成り立てば矛盾、成り立たなければその
+    /// 否定を課す。年齢は見張りを移した (使われなかった) ときに足す。締め付け・矛盾の後の扱い (統計・共有・行の伝播) は同じ
+    fn propagate_watch(&mut self, p: &MipProblem, dom: &mut Domain, start: usize, mut tagger: Option<&mut dyn FnMut(&[Lit], &mut Domain)>) -> Result<usize, ()> {
+        let mut pos = start;
+        let mut tightened = 0usize;
+        for _ in 0..10 {
+            let end = dom.stack_len();
+            if pos >= end {
+                break;
+            }
+            let changed: Vec<(usize, bool)> = dom.changes_since(pos).map(|(j, up, _)| (j, up)).collect();
+            pos = end;
+            let mut fixes: Vec<(usize, bool, f64, usize, usize)> = Vec::new();
+            let mut fix_age: Vec<u32> = Vec::new();
+            for (j, up) in changed {
+                let key = 2 * j + usize::from(up);
+                let mut i = 0usize;
+                crate::ticks::add(crate::ticks::PROP, self.watches[key].len() as u64 + 1);
+                while i < self.watches[key].len() {
+                    let s = self.watches[key][i] as usize;
+                    let Some(c) = self.slots[s].as_ref() else {
+                        self.watches[key].swap_remove(i);
+                        continue;
+                    };
+                    let [w0, w1] = self.slot_w[s];
+                    // この (列, 側) を見張っている側 (古い項目なら外す)
+                    let w = if Self::wkey(&c[w0 as usize]) == key {
+                        0
+                    } else if Self::wkey(&c[w1 as usize]) == key {
+                        1
+                    } else {
+                        self.watches[key].swap_remove(i);
+                        continue;
+                    };
+                    let (me, other) = if w == 0 { (w0 as usize, w1 as usize) } else { (w1 as usize, w0 as usize) };
+                    let org = self.imported[s] as usize;
+                    self.stats[org][0] += 1;
+                    if !holds(p, dom, &c[me]) {
+                        i += 1;
+                        continue;
+                    }
+                    // 成り立たない別の文字へ見張りを移す
+                    if let Some(t) = (0..c.len()).find(|&t| t != me && t != other && !holds(p, dom, &c[t])) {
+                        let nk = Self::wkey(&c[t]);
+                        self.slot_w[s][w] = t as u32;
+                        if nk != key {
+                            self.watches[nk].push(s as u32);
+                            self.watches[key].swap_remove(i);
+                        } else {
+                            i += 1;
+                        }
+                        self.ages[s] += 1;
+                        if self.ages[s] > self.max_age {
+                            if let Some(old) = self.slots[s].take() {
+                                self.live_lits -= old.len();
+                                self.keys.remove(&self.slot_key[s]);
+                                self.deep_remove(s, true, self.slot_key[s]);
+                                self.removed += 1;
+                                self.stats[org][3] += 1;
+                                self.free.push(s);
+                            }
+                        }
+                        continue;
+                    }
+                    let age = self.ages[s];
+                    self.ages[s] = 0;
+                    if other == me || holds(p, dom, &c[other]) {
+                        // 全部成り立つ: 矛盾
+                        self.stats[org][1] += 1;
+                        if self.unshared[s] {
+                            self.unshared[s] = false;
+                            self.used_buf.push(c.clone());
+                        }
+                        self.deep_use(s, true, age);
+                        return Err(());
+                    }
+                    // もう一方の見張りだけが成り立たない: その否定を課す
+                    let (k, upper, v) = c[other];
+                    let int = p.is_int[k];
+                    if upper {
+                        fixes.push((k, false, if int { v.floor() + 1.0 } else { v }, org, s));
+                    } else {
+                        fixes.push((k, true, if int { v.ceil() - 1.0 } else { v }, org, s));
+                    }
+                    fix_age.push(age);
+                    i += 1;
+                }
+            }
+            if fixes.is_empty() {
+                break;
+            }
+            dom.set_external_tag(5);
+            for (i, (k, upper, v, org, s)) in fixes.into_iter().enumerate() {
+                if let Some(t) = tagger.as_mut() {
+                    if let Some(c) = &self.slots[s] {
+                        t(c, dom);
+                    }
+                }
+                let ch = if upper {
+                    v < dom.up[k] && { dom.tighten_upper(p, k, v); true }
+                } else {
+                    v > dom.lo[k] && { dom.tighten_lower(p, k, v); true }
+                };
+                if ch {
+                    tightened += 1;
+                    self.deep_use(s, dom.infeasible, fix_age[i]);
+                    self.stats[org][2] += 1;
+                    if self.unshared[s] {
+                        self.unshared[s] = false;
+                        if let Some(c) = &self.slots[s] {
+                            self.used_buf.push(c.clone());
+                        }
+                    }
+                }
+                if dom.infeasible {
+                    dom.set_external(false);
+                    if !ch {
+                        self.deep_use(s, true, fix_age[i]);
+                    }
+                    self.stats[org][1] += 1;
+                    return Err(());
+                }
+            }
+            dom.set_external(false);
+            if !dom.propagate(p) {
+                return Err(());
+            }
+        }
+        Ok(tightened)
     }
 
     fn propagate_inner(&mut self, p: &MipProblem, dom: &mut Domain, start: usize, mut tagger: Option<&mut dyn FnMut(&[Lit], &mut Domain)>) -> Result<usize, ()> {
