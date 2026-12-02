@@ -117,9 +117,12 @@ def main():
     # 当方の行は 150 問以上そろった札だけ (rel240 は計測の途中だと数問しかない)
     ours = [k for k in loc if k not in BRIDGE and len(loc[k]) >= 150]
     print("\n  (並べる当方の札: " + "・".join(ours) + "。150 問に満たず外した札: " + ("・".join(k for k in loc if k not in BRIDGE and k not in ours) or "なし") + ")")
-    for ok_ in ours:
-        P = sorted(p for p in loc[ok_] if p in mitt["copt"])
-        print(f"\n== 3. 600 秒の手元の世界での並び: 当方 {ok_} の {len(P)} 問 (Mittelmann の時間を F で割り、600 秒で打ち切り)")
+    # 240 問そろった札は、240 問の並びに加えて、橋のある 186 問だけの並びも出す (以前の行と同じ集合で比べるため)
+    B186 = set(loc["scip_loc"]) if "scip_loc" in loc else set()
+    runs = [(k, None) for k in ours] + [(k, "186") for k in ours if len(set(loc[k]) - B186) > 0 and B186]
+    for ok_, sub in runs:
+        P = sorted(p for p in loc[ok_] if p in mitt["copt"] and (sub is None or p in B186))
+        print(f"\n== 3. 600 秒の手元の世界での並び: 当方 {ok_} の {len(P)} 問{' (186 問の部分)' if sub else ''} (Mittelmann の時間を F で割り、600 秒で打ち切り)")
         for lk, f in F.items():
             rows = []
             for s in mitt:
