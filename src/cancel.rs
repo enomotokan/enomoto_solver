@@ -231,6 +231,14 @@ pub fn is_cancelled() -> bool {
     TOKEN.with(|t| t.borrow().as_ref().is_some_and(|a| a.load(Ordering::Relaxed))) || deadline_passed() || (HALT_CANCELS.with(|h| h.get()) && halted()) || iter_race_over()
 }
 
+/// 合間の呼び口があれば呼ぶ ([`is_cancelled`] を通らない所 (前処理の止める合図の確かめ) から)
+#[inline]
+pub fn poll_yield() {
+    if YIELD_ON.with(|y| y.get()) {
+        run_yield();
+    }
+}
+
 #[cold]
 fn run_yield() {
     // 呼び口の中で is_cancelled が呼ばれても入れ子にしない
