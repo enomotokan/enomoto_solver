@@ -4126,9 +4126,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             // 試作 `ENOMOTO_MIP_HYBRID` の `r` ([`super::hybrid`]): 根のカットのラウンドの合間にも局所探索の役を時分けで回す
             // (木に入らずに時間が尽きる問題が多いため。貯えは木の間と同じく求解の始めから数える)
-            if super::hybrid::has('r') && job.is_none() && self.snap.is_none() && !self.params.submip && !super::solver::proof_only() && self.fj_thread.is_none() && !self.time_up() {
-                self.t1primal_start();
-                self.t1primal_tick(true);
+            // `a`: ALNS-CP の役も同じ所で回す ([`Solver::hybrid_root_tick`])
+            if (super::hybrid::has('r') || super::hybrid::has('a')) && job.is_none() && self.snap.is_none() && !self.params.submip && !super::solver::proof_only() && !self.time_up() {
+                self.hybrid_root_tick();
             }
             // 試作 `ENOMOTO_MIP_RCLOOP` ([`Solver::rcloop_round`]): このラウンドの LP の被約費用と打ち切り値で大域的に固定し、伝播して
             // LP を解き直す。矛盾したら打ち切り値より良い解はないので、下界を打ち切り値にして閉じる

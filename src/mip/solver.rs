@@ -561,6 +561,8 @@ thread_local! {
     /// 次に始めるサブ MIP の根の LP の初めの基底 (列の状態。`ENOMOTO_MIP_NO_SUBMIP_BASIS` でなければ)。呼び出し側の LP の基底を渡す
     /// (HiGHS のサブ MIP の `rootbasis`)。前処理は列の番号を保つので列の状態はそのまま使え、行は論理変数で埋めて修復する。
     pub(crate) static SUBMIP_BASIS: std::cell::RefCell<Option<Vec<super::lp::VarStatus>>> = const { std::cell::RefCell::new(None) };
+    /// サブ MIP の根で FJ2 の出発点にする点 (前処理の後の空間。試作 `ENOMOTO_MIP_ALNS_HINT`、[`super::alns_cp::hint_on`])
+    pub(crate) static FJ_HINT: std::cell::RefCell<Option<Vec<f64>>> = const { std::cell::RefCell::new(None) };
     /// 次に始めるサブ MIP の初めの pseudocost (`ENOMOTO_MIP_SUBMIP_PC_INHERIT`、既定で使う。`0` で止める)。呼び出し側の pseudocost を渡す (HiGHS のサブ MIP の
     /// `pscostinit`)。前処理は列の番号を保つので、列ごとの値をそのまま使う
     pub(crate) static SUBMIP_PC: std::cell::RefCell<Option<Pseudocost>> = const { std::cell::RefCell::new(None) };
@@ -1229,6 +1231,10 @@ pub(super) struct Solver<'a, L: MipLp> {
     /// 試作 `ENOMOTO_MIP_HYBRID` の `s` の時分けの勘定 (主だけ、[`Solver::hybrid_shave_tick`])。`Some` で作ろうとした後 (作れなかった問題でも
     /// もう試さない)
     hy_shave: Option<HyShave>,
+    /// 試作 `ENOMOTO_MIP_HYBRID` の `a` (根の ALNS-CP の役) の貯え
+    hy_alns: Option<super::hybrid::Bank>,
+    /// 試作 `ENOMOTO_MIP_HYBRID` の `t` (役の配分の Thompson 抽出) の状態
+    hy_ts: Option<super::hybrid::Thompson>,
     /// RENS の固定率の記録 (成功したときの固定率の合計と回数、サブ MIP が実行不能だったときの合計と回数)。
     pub(super) rens_succ: (f64, u32),
     pub(super) rens_infeas: (f64, u32),
@@ -4733,6 +4739,15 @@ pub(crate) fn rootcap(c: char) -> bool {
 }
 
 /// [`rootcap`] の `h` 用: 外側の前処理の LP による固定の最初の LP の秒 (期限で止まったものも。f64 のビット、なければ 0)
+/// 試作 `ENOMOTO_MIP_ROOTCAP_SMOOTH` (既定では使わない、analysis/hybrid_20261202 13 節): 既定の `ROOTCAP` の `k` が根のヒューリスティクスに
+/// 上限をかけるかを「根の LP の壁時計の秒 × EACH > 時間の上限 × EACH_TL」の 0/1 で決めるのをやめる。根の LP の重さを手間 (決定的) で数え、
+/// 重み w = a / (a + b) で上限を割る (連続)。neos-662469 の 4T・60 秒は根の LP が壁時計で 1.01〜1.28 秒とこの境 (1.2 秒) の両側に散り、
+/// 木に入る時刻が 12 秒と 45〜50 秒に分かれていた
+pub(crate) fn rootcap_smooth() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| env_str!("ENOMOTO_MIP_ROOTCAP_SMOOTH").is_some_and(|v| v != "0"))
+}
+
 pub(crate) static ROOTCAP_PROBE_SECS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// [`subcap`] で止めたサブ MIP の数 (全スレッドの和、診断用。0: 葉、1: 重さ、2: 待ちの上限)
@@ -7192,6 +7207,8 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         shave: None,
         shave_dec: ShaveDecide::default(),
         hy_shave: None,
+        hy_alns: None,
+        hy_ts: None,
         rens_succ: (0.0, 0),
         rens_infeas: (0.0, 0),
         node_iters: 0,
@@ -12756,6 +12773,22 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 cap
             };
             let effort = (50 * nnz as u64).clamp(100_000, 50_000_000);
+            // 試作 `ENOMOTO_MIP_ALNS_HINT` ([`super::alns_cp::hint_on`]): サブ MIP の根で、渡された暫定解から FJ2 を 1 回回す (時間の上限は上の `cap`)
+            if let Some(h) = FJ_HINT.with(|s| s.borrow_mut().take()).filter(|h| self.params.submip && self.snap.is_none() && h.len() == self.p.n) {
+                let seed = self.rng ^ 0x9E37_79B9_7F4A_7C15;
+                self.rand();
+                super::alns_cp::HINT_STATS[0].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                // 出発点そのもの (打ち切り値より悪い暫定解) を FJ2 が返すことがあり、サブ MIP の暫定解にすると外側では使えない解を返すので、
+                // 打ち切り値より良い解だけを渡す (許容は [`Self::try_incumbent`] の打ち切り値の比べと同じ)
+                let lim = self.params.cutoff;
+                if let Some(x) = super::fj::fj2_search_from(self.p, &self.dom.global_lo, &self.dom.global_up, Some(&h), cap, seed, None)
+                    .filter(|x| !lim.is_finite() || self.p.objective(x) < lim - 1e-9 * lim.abs().max(1.0))
+                {
+                    if self.try_incumbent(x) {
+                        super::alns_cp::HINT_STATS[1].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    }
+                }
+            }
             // 診断用 (`ENOMOTO_MIP_DEBUG_FJ_TRIALS=N`): 根の前に FJ2 を種を変えて N 回 (各回は手間の上限まで) 回し、解を見つけた回数と
             // 最小の違反行数を出す。FJ2 は決定的で、1 回の成否は行の並びなどで変わるので、前処理の形の比べ方に使う
             if let Some(k) = env_str!("ENOMOTO_MIP_DEBUG_FJ_TRIALS").and_then(|v| v.parse::<u64>().ok()).filter(|_| !self.params.submip && self.snap.is_none()) {
@@ -13919,7 +13952,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 止まった後、木のノードで始める)
         if ((super::t1primal::enabled() && mip_threads() == 1) || super::hybrid::has('l')) && !self.params.submip && self.snap.is_none() && !proof_only() && self.fj_thread.is_none() && !self.root_gap_closed() {
             self.t1primal_start();
-            self.t1primal_tick(true);
+            if super::hybrid::has('t') {
+                self.hybrid_ts_tick(1);
+            } else {
+                self.t1primal_tick(true);
+            }
         }
         // 試作 `ENOMOTO_MIP_LPBOX` (analysis/lpbox_20261122): 根のカットのループの後の LP 解のまわりに整数列を狭めて伝播した問題で
         // FJ・Local-MIP を回す ([`Self::lpbox_heur`])。FJ のスレッドはまだ止めない
@@ -14307,11 +14344,18 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 // `k` だけ (`h` を書かない) なら、T の項 (`ENOMOTO_T_MIP_ROOTCAP_EACH` x T) が時間の上限の項 (`ENOMOTO_T_MIP_ROOTCAP_EACH_TL` x 時間の上限)
                 // を上回る (根の LP が重い) 問題だけ上限をかける。根の LP の軽い問題では時間の上限の床で根のサブ MIP を切らない (既定と同じ動き。
                 // 10teams: 床の 1 本 1.2 秒で LP face のサブ MIP が 0 ノードで止まり、既定なら見つかる最適値を逃していた。analysis/biglp_20261121 7.6・7.7 節)
-                let rc_t_lp = self.root_lp_secs.max(f64::from_bits(ROOTCAP_PROBE_SECS.load(std::sync::atomic::Ordering::Relaxed)));
+                // 試作 `ENOMOTO_MIP_ROOTCAP_SMOOTH` ([`rootcap_smooth`]): 根の LP の重さを手間 (`root_lp_ticks`、決定的) で数え、`k` の 0/1 の判定を
+                // 連続の重みにする (下で上限を重みで割る)
+                let smooth = rootcap_smooth() && rootcap('k');
+                let rc_t_lp = if smooth { self.root_lp_ticks.max(0.0) * 1e-9 } else { self.root_lp_secs.max(f64::from_bits(ROOTCAP_PROBE_SECS.load(std::sync::atomic::Ordering::Relaxed))) };
                 let rc_tl = if self.params.frac_tl().is_finite() { self.params.frac_tl() } else { 0.0 };
-                let rc_heavy = tunable!("ENOMOTO_T_MIP_ROOTCAP_EACH", 1.0, f64) * rc_t_lp > tunable!("ENOMOTO_T_MIP_ROOTCAP_EACH_TL", 0.02, f64) * rc_tl;
+                let (rc_a, rc_b) = (tunable!("ENOMOTO_T_MIP_ROOTCAP_EACH", 1.0, f64) * rc_t_lp, tunable!("ENOMOTO_T_MIP_ROOTCAP_EACH_TL", 0.02, f64) * rc_tl);
+                let rc_heavy = rc_a > rc_b;
                 let rc_k_only = rootcap('k') && env_def!("ENOMOTO_MIP_ROOTCAP", "k").is_some_and(|v| !v.contains('h'));
-                if rootcap('h') && !self.params.submip && self.snap.is_none() && !(rc_k_only && !rc_heavy) {
+                // 重み w = a / (a + b) (a: 根の LP の重さの項、b: 時間の上限の項。`k` の判定 a > b は w > 1/2 と同じ)。上限は w で割る
+                // (w → 1 で今の上限、w → 0 で上限なし)。w = 0 (根の LP の手間 0 など) なら上限をかけない
+                let rc_w = if smooth { if rc_a + rc_b > 0.0 { rc_a / (rc_a + rc_b) } else { 0.0 } } else { 1.0 };
+                if rootcap('h') && !self.params.submip && self.snap.is_none() && (if smooth { rc_w > 0.0 } else { !(rc_k_only && !rc_heavy) }) {
                     let t_lp = rc_t_lp;
                     let tl = rc_tl;
                     let each = tunable!("ENOMOTO_T_MIP_ROOTCAP_EACH_MIN", 1.0, f64)
@@ -14320,12 +14364,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     let rem = self.secs_left();
                     let f_rem = if self.incumbent.is_some() { tunable!("ENOMOTO_T_MIP_ROOTCAP_REM", 0.15, f64) } else { tunable!("ENOMOTO_T_MIP_ROOTCAP_REM_NOINC", 0.25, f64) };
                     let tot = (tunable!("ENOMOTO_T_MIP_ROOTCAP_TOT_TL", 0.05, f64) * tl).max(tunable!("ENOMOTO_T_MIP_ROOTCAP_TOT", if rootcap('k') { 2.0 } else { 20.0 }, f64) * t_lp).min(f_rem * rem);
+                    let (each, tot) = (each / rc_w, tot / rc_w);
                     let each = each.min(tot);
-                    self.rootcap_late = (tunable!("ENOMOTO_T_MIP_ROOTCAP_LATE", 1.0, f64) * t_lp).clamp(tunable!("ENOMOTO_T_MIP_ROOTCAP_EACH_MIN", 1.0, f64), each.max(1.0));
+                    self.rootcap_late = (tunable!("ENOMOTO_T_MIP_ROOTCAP_LATE", 1.0, f64) * t_lp / rc_w).clamp(tunable!("ENOMOTO_T_MIP_ROOTCAP_EACH_MIN", 1.0, f64), each.max(1.0));
                     self.rootcap_each = each;
                     self.rootcap_until = Some(Instant::now() + std::time::Duration::from_secs_f64(tot.min(1e6)));
                     if self.params.verbose {
-                        eprintln!("MIP: ROOTCAP h: root heuristics budget {tot:.2}s, {each:.2}s each (root LP {t_lp:.2}s, remaining {rem:.2}s, {:.2}s)", self.start.elapsed().as_secs_f64());
+                        eprintln!("MIP: ROOTCAP h: root heuristics budget {tot:.2}s, {each:.2}s each (root LP {t_lp:.2}s{}, remaining {rem:.2}s, {:.2}s)", if smooth { format!(" in ticks, weight {rc_w:.3}") } else { String::new() }, self.start.elapsed().as_secs_f64());
                     }
                 }
                 let rh_frac = tunable!("ENOMOTO_T_MIP_ROOT_HEUR_TIME_FRAC", 0.0, f64);
@@ -16070,7 +16115,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             // 試作 `ENOMOTO_MIP_HYBRID` の `s` ([`super::hybrid`]): 貯えがたまっていれば、主が目的値の shaving を 1 回試す (時分け)
             if super::hybrid::has('s') && plunge.is_none() && !first && self.snap.is_none() && !self.params.submip && self.watch.is_none() && !objshave_on() {
-                self.hybrid_shave_tick();
+                if super::hybrid::has('t') {
+                    self.hybrid_ts_tick(2);
+                } else {
+                    self.hybrid_shave_tick();
+                }
             }
             // 試作 `ENOMOTO_MIP_OBJSHAVE`: 下界の専任が示した「この値未満の解はない」(二分探索と同じ `bisect_lb` に入れる) と見つけた解を受け取る
             if self.shave.is_some() {
@@ -18194,8 +18243,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     // ヒューリスティクス役のスレッドがいても止めない (役は大近傍探索、こちらは局所探索で、取り分は各スレッドの時間の割合)。
                     // 証明の段階では回さない
                     if super::hybrid::has('l') && node.depth > 0 && !self.params.submip && !proof_only() && !self.in_proof_phase() && self.fj_thread.is_none() {
-                        self.t1primal_start();
-                        self.t1primal_tick(false);
+                        if super::hybrid::has('t') {
+                            self.hybrid_ts_tick(1);
+                        } else {
+                            self.t1primal_start();
+                            self.t1primal_tick(false);
+                        }
                     }
                     xp("m_heur");
                     // ダイビング (SCIP の fracdiving / veclendiving: 深さ 10 ごと、ずらし 3 / 7)
@@ -24685,6 +24738,70 @@ impl<'a, L: MipLp> Solver<'a, L> {
         self.dom.backtrack_to(self.p, pos);
     }
 
+    /// 試作 `ENOMOTO_MIP_DIVENOGOOD` ([`super::divenogood`]、analysis/divenogood_20261202) を、このソルバーで使うか (サブ MIP では使わない)
+    pub(super) fn dng_on(&self, c: char) -> bool {
+        !self.params.submip && super::divenogood(c)
+    }
+
+    /// ダイビングの伝播: 定義域の伝播と、`ENOMOTO_MIP_DIVENOGOOD` の `p` なら衝突のプールの伝播 (`start` はこの試しで変えた最初の記録の位置)。
+    /// 木のノードと同じく、プールの伝播の後にも定義域を伝播する ([`super::conflict_pool::LitConflictPool::propagate_tag`] の中)。
+    /// 衝突は大域的に (打ち切り値より良い解で) 成り立つので、ダイビングの中で使っても正しい
+    pub(super) fn dive_propagate(&mut self, start: usize) -> bool {
+        if !self.dom.propagate(self.p) {
+            return false;
+        }
+        if !self.dng_on('p') {
+            return true;
+        }
+        let (c0, t0) = (self.lit_conflicts.dive_stats[0], self.lit_conflicts.dive_stats[1]);
+        let r = self.lit_prop(start);
+        super::conflict_pool::dng_add(7, self.lit_conflicts.dive_stats[0] - c0);
+        super::conflict_pool::dng_add(8, self.lit_conflicts.dive_stats[1] - t0);
+        if r.is_err() || self.dom.infeasible {
+            super::conflict_pool::dng_add(9, 1);
+            return false;
+        }
+        true
+    }
+
+    /// ダイビングの伝播が矛盾したとき (定義域を戻す前に呼ぶ): `ENOMOTO_MIP_DIVENOGOOD` の `c` なら衝突解析 ([`Self::add_conflict`]、1-UIP。
+    /// ダイビングの固定は理由のない変更なので決定として扱われる) をして、できた衝突に「ダイビングで学んだ」印を付けて入れる。
+    /// ダイビングの伝播は定義域の行と衝突のプールだけを使い、目的の打ち切り値を変えないので、説明は木の衝突と同じく大域的に成り立つ。
+    /// 試作でなければ従来の `ENOMOTO_MIP_DIVE_CONFLICTS` のときだけ衝突解析をする (印なし)
+    pub(super) fn dive_learn_prop(&mut self) {
+        if self.dng_on('c') {
+            if self.dom.conflict.is_none() {
+                return;
+            }
+            super::conflict_pool::dng_add(0, 1);
+            self.lit_conflicts.mark_dive = true;
+            self.add_conflict();
+            self.lit_conflicts.mark_dive = false;
+        } else if env_str!("ENOMOTO_MIP_DIVE_CONFLICTS").is_some() {
+            self.add_conflict();
+        }
+    }
+
+    /// ダイビングの LP が実行不能だったとき (定義域を戻す前に呼ぶ): `ENOMOTO_MIP_DIVENOGOOD` の `f` なら、LP の射線から実行不能の証明 (Farkas) を
+    /// 作り ([`Self::add_farkas_proof`]: 証明の行は LP の行 (大域的に成り立つ) の重みつきの和で、目的にも打ち切り値にも頼らない)、その証明から
+    /// 衝突解析をして入れる (木の実行不能なノードと同じ)。際どい実行不能 ([`Self::lpinf_untrusted`]) は信用せず何もしない。
+    /// 打ち切り値で止まった LP (目的値が探索の上限以上) からは作らない (ダイビングが変えた上限に頼るので)
+    pub(super) fn dive_learn_lp(&mut self, st: LpStatus) {
+        if st != LpStatus::Infeasible || !self.dng_on('f') {
+            return;
+        }
+        if self.lpinf_untrusted(st) {
+            super::conflict_pool::dng_add(4, 1);
+            return;
+        }
+        super::conflict_pool::dng_add(2, 1);
+        let f0 = self.farkas_added;
+        self.lit_conflicts.mark_dive = true;
+        self.add_farkas_proof();
+        self.lit_conflicts.mark_dive = false;
+        super::conflict_pool::dng_add(3, self.farkas_added - f0);
+    }
+
     /// LP が実行不能だったときの双対射線 `y` から実行不能の証明 (Farkas) を作ってプールに入れる。
     /// 行を `y` で足した `y^T A x >= sum_i y_i b_i` (`b_i` は y_i > 0 なら行の下限、y_i < 0 なら上限) はどの `y` でも
     /// 成り立つので、射線の数値誤差は正しさに影響しない (今のノードで破れていなければ捨てる)。符号は両方試す。
@@ -31149,6 +31266,133 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// - 貯え = s × 木のスレッドの数 × 役を始めてからの秒 − 回した秒 (全 CPU の手間の s の割合。スレッド数によらない)。貯えが根の LP の秒
     ///   (写しの求解が最低 1 回は解く LP) と Local-MIP の 1 切れの大きい方以上たまったら、貯えの分 (残り時間の半分まで) で 1 回試す。
     /// 示した下界と見つけた解は、OBJSHAVE と同じく [`Self::objshave_poll`] で受け取る
+    /// 試作 `ENOMOTO_MIP_HYBRID` の `r`・`a` ([`super::hybrid`]): 根のカットのラウンドの合間に、局所探索の役 (`r`、FJ のスレッドが
+    /// 回っている間は回さない) と ALNS-CP の役 (`a`、[`Self::alns_cp_timed`]) をそれぞれの貯えで回す
+    pub(super) fn hybrid_root_tick(&mut self) {
+        if super::hybrid::has('t') {
+            self.hybrid_ts_tick(0);
+            return;
+        }
+        if super::hybrid::has('r') && self.fj_thread.is_none() {
+            self.t1primal_start();
+            self.t1primal_tick(true);
+        }
+        if super::hybrid::has('a') && !self.time_up() {
+            let now = self.start.elapsed().as_secs_f64();
+            let z = self.incumbent.as_ref().map(|(z, _)| *z);
+            if self.hy_alns.is_none() {
+                self.hy_alns = Some(super::hybrid::Bank::new(now, z));
+            }
+            let p0 = super::hybrid::p0(self.p);
+            let gap = z.map_or(1.0, |z| self.gap_frac_at(z));
+            // 1 回の長さは貯えと直前の 1 回の手間で決まる ([`super::hybrid::Bank::due`]、最短の秒の定数は置かない)
+            let secs_left = self.secs_left();
+            let b = self.hy_alns.as_mut().unwrap();
+            let (s, h, f, g) = b.share(now, z, p0, gap);
+            let Some(secs) = b.due(now, s, secs_left) else { return };
+            let x = self.lp.col_values();
+            let t0 = Instant::now();
+            let r = self.alns_cp_timed(&x, secs);
+            let b = self.hy_alns.as_mut().unwrap();
+            match r {
+                Some((used, imp)) => b.record(used, imp),
+                None => b.charge(t0.elapsed().as_secs_f64()),
+            }
+            if self.params.verbose {
+                eprintln!(
+                    "MIP: HYBRID a: share {s:.3} (h {h:.3} f {f:.3} g {g:.3} p0 {p0:.3}), cap {secs:.2}s, result {r:?}, slices {} hits {} spent {:.2}s ({now:.2}s)",
+                    b.slices, b.hits, b.spent
+                );
+            }
+        }
+    }
+
+    /// 試作 `ENOMOTO_MIP_HYBRID` の `t` ([`super::hybrid::Thompson`]): 呼び口 `hook` (0 = 根のカットの合間、1 = 木のノード (局所探索)、
+    /// 2 = 木の主の繰り返し (shaving)) で、木の窓が直前の役の 1 回以上になっていれば、木とこの呼び口で回せる役から Thompson 抽出で選び、
+    /// 役なら窓と同じ長さだけ回す
+    pub(super) fn hybrid_ts_tick(&mut self, hook: u8) {
+        use super::hybrid::{has, ARM_ALNS, ARM_LS, ARM_NAMES, ARM_SHAVE};
+        let now = self.start.elapsed().as_secs_f64();
+        let z = self.incumbent.as_ref().map(|(z, _)| *z);
+        let lb = self.global_lower_bound();
+        if self.hy_ts.is_none() {
+            self.hy_ts = Some(super::hybrid::Thompson::new(self.rng, z, lb));
+        }
+        let mut avail: Vec<usize> = Vec::new();
+        match hook {
+            0 => {
+                if has('r') && self.fj_thread.is_none() {
+                    avail.push(ARM_LS);
+                }
+                if has('a') && z.is_some() {
+                    avail.push(ARM_ALNS);
+                }
+            }
+            1 => {
+                if has('l') && self.fj_thread.is_none() {
+                    avail.push(ARM_LS);
+                }
+            }
+            _ => {
+                if has('s') {
+                    if self.hy_shave.is_none() {
+                        self.hybrid_shave_prepare(now);
+                    }
+                    if self.hy_shave.as_ref().is_some_and(|h| h.on) {
+                        avail.push(ARM_SHAVE);
+                    }
+                }
+            }
+        }
+        let Some((arm, w)) = self.hy_ts.as_mut().unwrap().decide(now, z, lb, &avail) else { return };
+        let secs = w.min(0.5 * self.secs_left());
+        let (used, hit) = if secs <= 0.0 {
+            (0.0, false)
+        } else {
+            match arm {
+                ARM_LS => {
+                    self.t1primal_start();
+                    self.t1primal_run(secs, hook == 0, (w, 0.0, 0.0, 0.0, 0.0)).unwrap_or((0.0, false))
+                }
+                ARM_ALNS => {
+                    let x = self.lp.col_values();
+                    let t0 = Instant::now();
+                    self.alns_cp_timed(&x, secs).unwrap_or((t0.elapsed().as_secs_f64(), false))
+                }
+                _ => {
+                    let (_, ok, used) = self.hybrid_shave_run(secs, lb, z);
+                    (used, ok)
+                }
+            }
+        };
+        let now2 = self.start.elapsed().as_secs_f64();
+        let z2 = self.incumbent.as_ref().map(|(z, _)| *z);
+        let lb2 = self.global_lower_bound();
+        let ts = self.hy_ts.as_mut().unwrap();
+        ts.after(arm, used, hit, now2, z2, lb2);
+        if self.params.verbose {
+            let a = &ts.arms;
+            eprintln!(
+                "MIP: HYBRID t: {} for {used:.2}s (window {w:.2}s), hit {hit}; arms hits/n tree {}/{} LS {}/{} ALNS {}/{} shave {}/{}; secs tree {:.1} LS {:.1} ALNS {:.1} shave {:.1} ({now2:.2}s)",
+                ARM_NAMES[arm], a[0].hits, a[0].n, a[1].hits, a[1].n, a[2].hits, a[2].n, a[3].hits, a[3].n, ts.secs[0], ts.secs[1], ts.secs[2], ts.secs[3]
+            );
+        }
+    }
+
+    /// `s` の役の準備: 目的の刻みがあれば shaving の共有の状態を作る
+    fn hybrid_shave_prepare(&mut self, now: f64) {
+        let step = self.p.objective_step().filter(|&s| s > 0.0 && s.is_finite());
+        let l0 = self.global_lower_bound();
+        let mut on = false;
+        if let Some(step) = step.filter(|_| l0.is_finite()) {
+            if let Some(st) = self.make_shave_shared(step, l0, "hybrid role prepared") {
+                self.shave = Some(ObjShave { st, handle: None });
+                on = true;
+            }
+        }
+        self.hy_shave = Some(HyShave { on, p0: super::hybrid::p0(self.p), t0: now, spent: 0.0, last_lb: l0, last_imp: now });
+    }
+
     fn hybrid_shave_tick(&mut self) {
         use std::sync::atomic::Ordering;
         let now = self.start.elapsed().as_secs_f64();
@@ -31190,6 +31434,21 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if cap < need {
             return;
         }
+        let (tried, ok, used) = self.hybrid_shave_run(cap, lb, ub);
+        let hs = self.hy_shave.as_mut().unwrap();
+        hs.spent += if tried { used } else { need };
+        if self.params.verbose {
+            eprintln!(
+                "MIP: HYBRID s: share {share:.3} (h {h:.3} f {f:.3} g {g:.3} p0 {:.3}), bank {bank:.2}s cap {cap:.2}s, tried {tried} proved {ok} ({used:.2}s), spent {:.2}s ({now:.2}s)",
+                hs.p0, hs.spent
+            );
+        }
+    }
+
+    /// shaving を 1 回 (`cap` 秒まで) 試す。返り値は (試せたか, 下界を上げたか, 使った秒)。`lb` は木全体の下界、`ub` は暫定解の値
+    fn hybrid_shave_run(&mut self, cap: f64, lb: f64, ub: Option<f64>) -> (bool, bool, f64) {
+        use std::sync::atomic::Ordering;
+        let Some(st) = self.shave.as_ref().map(|s| s.st.clone()) else { return (false, false, 0.0) };
         // 写しの求解の止める合図: 木全体の探索が終わったか、止める合図が立ったら結果を捨てる
         let pool = self.pool.clone();
         let interrupted = move || pool.as_ref().is_some_and(|p| p.stop.load(Ordering::Relaxed) || p.fin.load(Ordering::Relaxed) || p.halt.load(Ordering::Relaxed));
@@ -31199,15 +31458,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             st.tree_lb.store(lb.to_bits(), Ordering::Relaxed);
         }
         let (tried, ok) = st.try_once_cap(f64::NEG_INFINITY, ub.unwrap_or(f64::INFINITY), &interrupted, cap);
-        let used = ts.elapsed().as_secs_f64();
-        let hs = self.hy_shave.as_mut().unwrap();
-        hs.spent += if tried { used } else { need };
-        if self.params.verbose {
-            eprintln!(
-                "MIP: HYBRID s: share {share:.3} (h {h:.3} f {f:.3} g {g:.3} p0 {:.3}), bank {bank:.2}s cap {cap:.2}s, tried {tried} proved {ok} ({used:.2}s), spent {:.2}s ({now:.2}s)",
-                hs.p0, hs.spent
-            );
-        }
+        (tried, ok, ts.elapsed().as_secs_f64())
     }
 
     /// 下界の専任の共有の状態を作る ([`Self::spawn_objshave`] と、試作 `ENOMOTO_MIP_HYBRID` の `s` の [`Self::hybrid_shave_tick`])。
