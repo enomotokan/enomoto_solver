@@ -104,6 +104,8 @@ struct St {
     secs: f64,
     /// 窓の始めの前処理の記録の番号 ([`super::premarg::count`])
     rec0: usize,
+    /// 窓の始めの、前処理の中で見つかった解 (VB01 など) の一番良い値
+    pre_z0: f64,
     /// 1 スレッドの LCG の探索役 (`g`)
     lcg: Option<SideLcg>,
 }
@@ -153,7 +155,7 @@ impl SideFlow {
                 lcg = SideLcg::new(p);
             }
         }
-        let st = St { tx, rx, ts: Thompson::new(seed, None, f64::NEG_INFINITY), sols: Vec::new(), slices: 0, secs: 0.0, rec0: super::premarg::count(), lcg };
+        let st = St { tx, rx, ts: Thompson::new(seed, None, f64::NEG_INFINITY), sols: Vec::new(), slices: 0, secs: 0.0, rec0: super::premarg::count(), pre_z0: f64::INFINITY, lcg };
         Some(SideFlow { st: Rc::new(RefCell::new(st)), stop, handle: Some(handle), lcg_handle, q, t0, mt, time_limit: params.time_limit, verbose: params.verbose })
     }
 
@@ -167,6 +169,7 @@ impl SideFlow {
     pub(super) fn hook(&self) -> Box<dyn FnMut()> {
         let st = self.st.clone();
         let q = self.q.clone();
+        let p = q.clone();
         let (t0, tl) = (self.t0, self.time_limit);
         Box::new(move || {
             let now = t0.elapsed().as_secs_f64();
@@ -182,7 +185,13 @@ impl SideFlow {
             if k == 0 {
                 return;
             }
-            let hit = tk > 0.0 && gain > 0.0 && super::premarg::marginal().is_none_or(|m| gain / tk >= m);
+            // 窓の間に、前処理の中で解が出た・良くなった (VB01 など、[`super::VBCLQ_E_SOL`]・[`super::FEAS_FJ_SOL`]) も当たり
+            let pre_z = [super::VBCLQ_E_SOL.with(|v| v.borrow().as_ref().filter(|x| x.len() == p.n).map(|x| p.objective(x))), super::FEAS_FJ_SOL.with(|v| v.borrow().as_ref().filter(|x| x.len() == p.n).map(|x| p.objective(x)))]
+                .into_iter()
+                .flatten()
+                .fold(f64::INFINITY, f64::min);
+            let hit = (tk > 0.0 && gain > 0.0 && super::premarg::marginal().is_none_or(|m| gain / tk >= m)) || pre_z < s.pre_z0;
+            s.pre_z0 = s.pre_z0.min(pre_z);
             // 腕: 局所探索と (`g` で閉じていなければ) LCG の探索役
             let avail: &[usize] = if s.lcg.as_ref().is_some_and(|l| !l.closed) { &[ARM_LS, ARM_LCG] } else { &[ARM_LS] };
             let Some((arm, w)) = s.ts.decide_hit(now, hit, None, f64::NEG_INFINITY, avail) else {
@@ -224,6 +233,7 @@ impl SideFlow {
             slices: 0,
             secs: 0.0,
             rec0: 0,
+            pre_z0: f64::INFINITY,
             lcg: None,
         }))))
         .ok()
