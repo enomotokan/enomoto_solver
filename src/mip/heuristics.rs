@@ -4305,6 +4305,14 @@ pub(super) fn ls_obj_step_pub(p: &MipProblem, z: f64) -> f64 {
     ls_obj_step(p, z)
 }
 
+/// 試作 `ENOMOTO_MIP_MIXSLICE` (既定では使わない、analysis/hybrid_20261202 12 節): FJ と Local-MIP を時分けする所 ([`fj_lmip_mix`]・
+/// [`super::t1primal`]・[`super::prechain`]) で、Local-MIP の 1 切れを定数 (`ENOMOTO_T_MIP_FJ_MIX_SLICE`、0.2 秒) でなく直前の FJ の 1 回が
+/// 使った秒にする (2 つの腕を同じ大きさの切れで交互に回す。配分の割合は今のまま)。T1PRIMAL・HYBRID の `l`・`r` の時分けも、
+/// 最短の秒をやめ、直前の 1 回が使った秒だけ貯えがたまってから回す ([`super::hybrid::Bank`] と同じ形)
+pub(super) fn mixslice_on() -> bool {
+    env_str!("ENOMOTO_MIP_MIXSLICE").is_some_and(|v| v != "0")
+}
+
 /// FJ と Local-MIP + 連鎖の手に時間を分け合う探索 (`ENOMOTO_MIP_FJ_LMIP_MIX`、試作。並列の FJ のスレッドで使う)。
 /// - FJ は 1 回 (種を変えた FJ2 を手間の上限まで) を単位、Local-MIP は `ENOMOTO_T_MIP_FJ_MIX_SLICE` (0.2) 秒ずつ続きから回す
 ///   ([`super::localmip::LocalMip`])。
@@ -4344,6 +4352,8 @@ pub(super) fn fj_lmip_mix(p: &MipProblem, lo: &[f64], up: &[f64], cap: f64, seed
     // ([`super::localmip::LocalMip::inject`]: 受け取った解を最良にし、目的の行を締めて探し直す。以後のやり直しもその解から)
     let main_inc = if super::lsboost('g') { FJ_MAIN_INC.with(|f| f.borrow().clone()) } else { None };
     let (mut main_ver, mut n_inj) = (0u64, 0u64);
+    // `MIXSLICE`: 直前の FJ の 1 回が使った秒 (Local-MIP の 1 切れにする)
+    let (mixs, mut last_fj) = (mixslice_on(), None::<f64>);
     while now() < end_now(&best) && !stop.load(Ordering::Relaxed) {
         // `MIX_STALL` (`ENOMOTO_MIP_T1MIX`): 最後の改善からその秒数、良い解が出なければ打ち切る
         if stall > 0.0 && now() - t_imp >= stall {
@@ -4380,7 +4390,8 @@ pub(super) fn fj_lmip_mix(p: &MipProblem, lo: &[f64], up: &[f64], cap: f64, seed
         let got: Option<Vec<f64>> = if use_lm {
             let l = lm.as_mut().unwrap();
             let before = l.best_obj();
-            l.run(Instant::now() + Duration::from_secs_f64(slice.min((t_end - t).max(0.0))), Some(stop), &|_| {});
+            let sl = if mixs { last_fj.unwrap_or(slice) } else { slice };
+            l.run(Instant::now() + Duration::from_secs_f64(sl.min((t_end - t).max(0.0))), Some(stop), &|_| {});
             t_lm += now() - t;
             n_lm += 1;
             if l.best_obj() < before { l.res.best.clone() } else { None }
@@ -4389,6 +4400,7 @@ pub(super) fn fj_lmip_mix(p: &MipProblem, lo: &[f64], up: &[f64], cap: f64, seed
             let r = super::fj::fj2_search(p, lo, up, left, seed.wrapping_add(k.wrapping_mul(0x9E37_79B9_7F4A_7C15)), Some(stop));
             k += 1;
             t_fj += now() - t;
+            last_fj = Some(now() - t);
             n_fj += 1;
             r
         };
