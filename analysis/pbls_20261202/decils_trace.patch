@@ -1,0 +1,39 @@
+diff -ru jiangluyu1998_DeciLS-PBO/decils-pbo-v1-bms/pms.cpp decils_patched/pms.cpp
+--- jiangluyu1998_DeciLS-PBO/decils-pbo-v1-bms/pms.cpp	2026-12-02 10:19:44.323204893 +0000
++++ decils_patched/pms.cpp	2026-12-02 10:33:49.537954507 +0000
+@@ -4,7 +4,7 @@
+ 
+ int main(int argc, char *argv[])
+ {
+-	srand((unsigned)time(NULL));
++	srand(argc > 3 ? (unsigned)atoi(argv[3]) : (unsigned)time(NULL));
+ 	start_timing();
+ 	Satlike s;
+ 	stringstream ss;
+diff -ru jiangluyu1998_DeciLS-PBO/decils-pbo-v1-bms/pms.h decils_patched/pms.h
+--- jiangluyu1998_DeciLS-PBO/decils-pbo-v1-bms/pms.h	2026-12-02 10:19:44.323204893 +0000
++++ decils_patched/pms.h	2026-12-02 10:33:49.537761713 +0000
+@@ -1024,6 +1024,7 @@
+ 					softclause_weight_threshold += 0;
+ 					best_soln_feasible = 1;
+ 					opt_unsat_weight = soft_unsat_weight;
++					cout << "o " << opt_unsat_weight << endl;
+ 					opt_time = get_runtime();
+ 					for (int v = 1; v <= num_vars; ++v)
+ 						best_soln[v] = cur_soln[v];
+@@ -1071,6 +1072,7 @@
+ 					softclause_weight_threshold += 0;
+ 					best_soln_feasible = 1;
+ 					opt_unsat_weight = soft_unsat_weight;
++					cout << "o " << opt_unsat_weight << endl;
+ 					opt_time = get_runtime();
+ 					for (int v = 1; v <= num_vars; ++v)
+ 						best_soln[v] = cur_soln[v];
+@@ -1119,6 +1121,7 @@
+ 					softclause_weight_threshold += 0;
+ 					best_soln_feasible = 1;
+ 					opt_unsat_weight = soft_unsat_weight;
++					cout << "o " << opt_unsat_weight << endl;
+ 					opt_time = get_runtime();
+ 					for (int v = 1; v <= num_vars; ++v)
+ 						best_soln[v] = cur_soln[v];
