@@ -52,15 +52,23 @@ pub(crate) fn record(stage: &'static str, ticks: f64, gain: f64) {
 pub(crate) struct Mark {
     stage: &'static str,
     ticks0: f64,
+    t0: std::time::Instant,
 }
 
 pub(crate) fn begin(stage: &'static str) -> Mark {
-    Mark { stage, ticks0: crate::ticks::total() }
+    Mark { stage, ticks0: crate::ticks::total(), t0: std::time::Instant::now() }
 }
 
-/// [`begin`] からの手間と得 `gain` を記録する
+/// 段の手間: このスレッドの手間 ([`crate::ticks::total`] の差) と、壁時計の秒 × 1e9 (手間はおよそ 1 秒 1e9) の大きい方。
+/// プロービングの窓は別のスレッドで回り、その手間はこのスレッドの手間に入らない (turama の列挙のループの 1 周 4.3 秒が手間 3.5e7 と数えられ、
+/// 効率が 100 倍に見えた。analysis/longpre_20261202 3 節) ので、壁時計で下から抑える
+pub(crate) fn cost_since(ticks0: f64, t0: std::time::Instant) -> f64 {
+    (crate::ticks::total() - ticks0).max(t0.elapsed().as_secs_f64() * 1e9)
+}
+
+/// [`begin`] からの手間 ([`cost_since`]) と得 `gain` を記録する
 pub(crate) fn end(mark: Mark, gain: f64) {
-    record(mark.stage, crate::ticks::total() - mark.ticks0, gain);
+    record(mark.stage, cost_since(mark.ticks0, mark.t0), gain);
 }
 
 /// 記録 `v` の限界の効率: 手間を払って成果を出した記録の効率の最小。そういう記録がなければ `None`
@@ -71,6 +79,21 @@ pub(crate) fn marginal_of(v: &[(&'static str, f64, f64)]) -> Option<f64> {
 /// 今の記録の限界の効率 ([`marginal_of`])
 pub(crate) fn marginal() -> Option<f64> {
     REC.with(|r| r.borrow().as_ref().and_then(|v| marginal_of(v)))
+}
+
+/// 名前が `prefix` で始まらない記録だけの限界の効率 (繰り返す段の次の回を、その段自身を除いた前処理の限界と比べる。
+/// 自分の記録を含めると、前の回の効率が限界を下回ることがない。analysis/longpre_20261202 3 節)
+pub(crate) fn marginal_except(prefix: &str) -> Option<f64> {
+    REC.with(|r| {
+        r.borrow().as_ref().and_then(|v| {
+            v.iter().filter(|e| !e.0.starts_with(prefix) && e.1 > 0.0 && e.2 > 0.0).map(|e| e.2 / e.1).fold(None, |a: Option<f64>, x| Some(a.map_or(x, |a| a.min(x))))
+        })
+    })
+}
+
+/// 段 `stage` の最後の記録の (手間, 得)
+pub(crate) fn last_rec(stage: &str) -> Option<(f64, f64)> {
+    REC.with(|r| r.borrow().as_ref().and_then(|v| v.iter().rev().find(|e| e.0 == stage).map(|e| (e.1, e.2))))
 }
 
 /// 段 `stage` の最後の記録の効率 (得 ÷ 手間、手間 0 なら `None`)
