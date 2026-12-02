@@ -222,7 +222,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 再スタートの後は前の回数を引き継ぐ (外側の最初の求解では前の求解の残りを捨てる)
         let (slices, hits) = if self.params.restarts > 0 { CARRY.with(|c| c.take()).unwrap_or((0, 0)) } else { CARRY.with(|c| c.set(None)); (0, 0) };
         let has_ref = self.t1primal_ref_z().is_some();
-        let p0 = super::hybrid::has('l').then(|| super::hybrid::p0(self.p));
+        let p0 = (super::hybrid::has('l') || super::hybrid::has('r')).then(|| super::hybrid::p0(self.p));
         self.t1p = Some(Box::new(T1Primal {
             tx,
             rx,
