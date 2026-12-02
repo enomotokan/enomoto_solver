@@ -8,7 +8,11 @@ analysis/combo2_20261125/s2/solu.json と P の solu.json を合わせたもの)
 - 最初の解の時刻 (解なしは上限)。
 - 勝ち負け: 主ギャップの差・primal integral の差の符号。両方とも差が 1e-9 以下なら引き分け。
 - 型ごと (kinds.json の kind と、sppc (全係数 1 の 0-1 行の割合) が半分を超えるか) に、平均の primal integral・平均の主ギャップ・勝ち負けを出す。
-CP-SAT の解は元の問題で確かめた破れ (viol) を見る。viol > 1e-6 の回は「破れ」として数え、主ギャップ 1 (解なし) とする。"""
+CP-SAT の解は元の問題で確かめた破れ (viol) を見る。viol > 1e-6 の回は「破れ」として数え、主ギャップ 1 (解なし) とする。
+- 最適性の証明: 状態が optimal の回の数。CP-SAT は連続変数を整数に倍率をかけて置き換え、小数の係数も近似して解くので、
+  連続変数を含む問題 (mixed) の optimal は元の問題の最適性の証明にならない。そこで「証明が既知の最適値と食い違う」回
+  (解が破れ (viol > 1e-6) か、主ギャップが 1e-6 を超える。1e-6 は破れの判定と同じ許容) も数え、括弧で添え、一覧も出す。
+  既知の値が最良値 (kind best) の問題は食い違いを数えない。"""
 import collections, glob, json, math, sys
 from pathlib import Path
 D = Path(__file__).resolve().parent
@@ -69,6 +73,15 @@ def first(r, tl):
     return min(t, tl) if isinstance(t, (int, float)) and math.isfinite(t) and usable(r) else tl
 
 
+def proved(r):
+    return str(r["result"].get("status") or "") == "optimal"
+
+
+def wrong(r, ref, sol):
+    """最適と返したのに既知の最適値と合わない"""
+    return proved(r) and sol["kind"] == "opt" and (not usable(r) or final(r, ref) > VIOL)
+
+
 def group(p):
     k = KIND.get(p, {})
     base = k.get("kind", "?")
@@ -89,13 +102,15 @@ for (p, s, th, seed), r in R.items():
     ref = sol["value"]; tl = r["tl"]
     for x, name in ((r, "ours"), (c, "cpsat")):
         st = str(x["result"].get("status") or "")
-        if st in ("crash", "fetch_error", "read_error"):
+        if st in ("crash", "fetch_error", "read_error", "model_invalid"):
             crash.append((p, name, th, st))
     if not usable(c):
         nviol[th] += 1
     rows[th].append(dict(p=p, seed=seed, g=group(p), io=integral(r, ref, tl), ic=integral(c, ref, tl), fo=final(r, ref), fc=final(c, ref),
-                         to=first(r, tl), tc=first(c, tl), viol=c["result"].get("viol")))
-print(f"行 {len(R)}、crash・読み込み失敗 {len(crash)} {crash[:12]}")
+                         to=first(r, tl), tc=first(c, tl), viol=c["result"].get("viol"),
+                         po=proved(r), pc=proved(c), wo=wrong(r, ref, sol), wc=wrong(c, ref, sol),
+                         zo=r["result"].get("objective"), zc=c["result"].get("objective"), ref=ref))
+print(f"行 {len(R)}、crash・読み込み失敗・model_invalid {len(crash)} {crash[:12]}")
 
 
 def sgm(xs, sh=1.0):
@@ -113,19 +128,26 @@ def line(name, L):
     so = sum(1 for x in L if x["fo"] == 0.0); sc = sum(1 for x in L if x["fc"] == 0.0)
     ho = sum(1 for x in L if x["fo"] < 1.0); hc = sum(1 for x in L if x["fc"] < 1.0)
     t1o = sgm([x["to"] for x in L]); t1c = sgm([x["tc"] for x in L])
-    print(f"| {name} | {n} | {mo:.4f} | {mc:.4f} | {w} / {lo} | {fo:.4f} | {fc:.4f} | {wf} / {lf} | {so} / {sc} | {ho} / {hc} | {t1o:.2f} / {t1c:.2f} |")
+    po = sum(x["po"] for x in L); pc = sum(x["pc"] for x in L); wo = sum(x["wo"] for x in L); wc = sum(x["wc"] for x in L)
+    print(f"| {name} | {n} | {mo:.4f} | {mc:.4f} | {w} / {lo} | {fo:.4f} | {fc:.4f} | {wf} / {lf} | {so} / {sc} | {ho} / {hc} | {t1o:.2f} / {t1c:.2f} | {po} ({wo}) / {pc} ({wc}) |")
 
 
 for th in sorted(rows):
     L = rows[th]
     print(f"\n== {th} スレッド (CP-SAT の解の破れ > {VIOL:g}: {nviol[th]} 回。左が当方、右が CP-SAT)\n")
-    print("| 型 | 問題 | 当方 PI | CP-SAT PI | PI で CP-SAT 勝ち / 負け | 当方 主ギャップ | CP-SAT 主ギャップ | 主ギャップで CP-SAT 勝ち / 負け | 既知の値に届いた | 解あり | 最初の解 SGM 秒 (ずらし 1) |")
-    print("|---|---:|---:|---:|---|---:|---:|---|---|---|---|")
+    print("| 型 | 問題 | 当方 PI | CP-SAT PI | PI で CP-SAT 勝ち / 負け | 当方 主ギャップ | CP-SAT 主ギャップ | 主ギャップで CP-SAT 勝ち / 負け | 既知の値に届いた | 解あり | 最初の解 SGM 秒 (ずらし 1) | 最適性の証明 (うち既知の最適値と食い違い) |")
+    print("|---|---:|---:|---:|---|---:|---:|---|---|---|---|---|")
     line("全部", L)
+    line("整数だけ (bin+int)", [x for x in L if x["g"][0] in ("bin", "int")])
     for k in ("bin", "int", "mixed"):
         line(k, [x for x in L if x["g"][0] == k])
         for s in ("sppc", "other"):
             line(f"{k} ・{s}", [x for x in L if x["g"] == (k, s)])
+    W = [x for x in L if x["wo"] or x["wc"]]
+    print(f"\n証明が既知の最適値と食い違う回 ({len(W)} 回):")
+    for x in sorted(W, key=lambda x: x["p"]):
+        print(f"  {x['p']} [{x['g'][0]}] 既知 {x['ref']}  当方 {'optimal' if x['po'] else '-'} {x['zo']}  CP-SAT {'optimal' if x['pc'] else '-'} {x['zc']}"
+              + (f"  viol {x['viol']:.1e}" if x['viol'] else ""))
     if PERPROB:
         print("\n問題ごと (PI 当方 / CP-SAT、主ギャップ 当方 / CP-SAT、CP-SAT の差が大きい順):")
         for x in sorted(L, key=lambda x: x["ic"] - x["io"]):

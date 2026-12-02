@@ -12668,6 +12668,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
         {
             let nnz = self.p.nnz;
             let cap = if self.params.frac_tl().is_finite() { (0.05 * self.params.frac_tl()).min(5.0) } else { 5.0 };
+            // 試作 `ENOMOTO_MIP_DLSTRICT` の `f`: FJ の時間の上限を求解の期限までの残りで切る (roi5alpha10n8 の 1T で再スタートの後の FJ が期限の後も回っていた)
+            let cap = if super::dlstrict('f') { cap.min(self.secs_left()) } else { cap };
             let effort = (50 * nnz as u64).clamp(100_000, 50_000_000);
             // 診断用 (`ENOMOTO_MIP_DEBUG_FJ_TRIALS=N`): 根の前に FJ2 を種を変えて N 回 (各回は手間の上限まで) 回し、解を見つけた回数と
             // 最小の違反行数を出す。FJ2 は決定的で、1 回の成否は行の並びなどで変わるので、前処理の形の比べ方に使う
@@ -15810,7 +15812,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
             // 試作 `ENOMOTO_MIP_PARIDLE` の `e` (analysis/paridle_20261126): 木の最初のノード (根) を処理する前に従を始める。根の強分枝の間
             // (4 スレッドの木の段のスレッド秒の 4.2%) に、従の写しの準備とヒューリスティクス役を進める。ノードは根を分枝してから渡す
             let spawn_at = if paridle('e') && !late { 1 } else { spawn_at };
-            if parallel_tree && self.pool.is_none() && self.queue.len() + plunge.is_some() as usize >= spawn_at {
+            // 試作 `ENOMOTO_MIP_DLSTRICT` の `w`: 求解の期限を過ぎていれば従を始めない (bohle で期限の後に従の写しを作っていた)
+            if parallel_tree && self.pool.is_none() && self.queue.len() + plunge.is_some() as usize >= spawn_at && !(super::dlstrict('w') && self.deadline.is_some_and(|d| Instant::now() >= d)) {
                 self.start_workers(&mut plunge);
                 if !late {
                     self.pool_hold = Some(Instant::now() + Duration::from_secs_f64(tunable!("ENOMOTO_T_MIP_TREE_HOLD_SECS", 1.0, f64)));
@@ -21678,6 +21681,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         while q < items_ref.len() {
                             let (j, side, ref bounds) = items_ref[q];
                             let is_up = side == 1;
+                            // 試作 `ENOMOTO_MIP_DLSTRICT` の `p`: 期限を過ぎたら子の LP を写さずに打ち切る (結果のない子は逐次の強分枝の道で扱う)
+                            if super::dlstrict('p') && lim_c.deadline.is_some_and(|d| Instant::now() >= d) {
+                                break;
+                            }
                             let mut lpc_own = base.clone();
                             let lpc = &mut lpc_own;
                             crate::simplex::slope_intercept_dual::set_tl_flags(tlf);
