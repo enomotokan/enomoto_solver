@@ -51,16 +51,60 @@ pub(crate) fn record(stage: &'static str, ticks: f64, gain: f64) {
 /// 手間の測り始め ([`end`] に渡す)
 pub(crate) struct Mark {
     stage: &'static str,
-    ticks0: f64,
+    m0: (f64, f64),
 }
 
 pub(crate) fn begin(stage: &'static str) -> Mark {
-    Mark { stage, ticks0: crate::ticks::total() }
+    Mark { stage, m0: now() }
 }
 
-/// [`begin`] からの手間と得 `gain` を記録する
+thread_local! {
+    /// このスレッドが別のスレッド (プロービングの窓・LP による固定の窓・同値の組の窓) に任せて待った仕事の手間の和 ([`add_helper`])。
+    /// 主のスレッドの手間 ([`crate::ticks`]) には足さない (足すと手間で決まる既定の動きが変わる)。段の手間 ([`cost_since`]) にだけ使う
+    static HELPER: Cell<f64> = const { Cell::new(0.0) };
+}
+
+/// 今の (このスレッドの手間, 窓のスレッドの手間の和)。[`cost_since`] に渡す
+pub(crate) fn now() -> (f64, f64) {
+    (crate::ticks::total(), HELPER.with(|h| h.get()))
+}
+
+/// 段の手間: このスレッドの手間の差と、窓のスレッドの手間の差の和。プロービングの窓は別のスレッドで回り、その手間はこのスレッドの
+/// 手間に入らない (turama の列挙のループの 1 周 4.3 秒が手間 3.5e7 と数えられ、効率が 100 倍に見えた。analysis/longpre_20261202 3 節)。
+/// 壁時計は使わない (打ち切りを実行ごとに揺らさないため。親の指示、2026-12-02)
+pub(crate) fn cost_since(m0: (f64, f64)) -> f64 {
+    let (t, h) = now();
+    (t - m0.0) + (h - m0.1)
+}
+
+/// [`begin`] からの手間 ([`cost_since`]) と得 `gain` を記録する
 pub(crate) fn end(mark: Mark, gain: f64) {
-    record(mark.stage, crate::ticks::total() - mark.ticks0, gain);
+    record(mark.stage, cost_since(mark.m0), gain);
+}
+
+/// 窓のスレッドの中で手間を数える見張り: 作ったときから捨てるまでのそのスレッドの手間を `acc` に足す (手間の単位の整数に丸める)
+pub(crate) struct HelperTicks<'a> {
+    acc: &'a std::sync::atomic::AtomicU64,
+    t0: f64,
+}
+
+impl<'a> HelperTicks<'a> {
+    pub(crate) fn new(acc: &'a std::sync::atomic::AtomicU64) -> Self {
+        HelperTicks { acc, t0: crate::ticks::total() }
+    }
+}
+
+impl Drop for HelperTicks<'_> {
+    fn drop(&mut self) {
+        let d = (crate::ticks::total() - self.t0).max(0.0);
+        self.acc.fetch_add(d.round() as u64, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+/// 窓のスレッドの手間の和 `acc` を、このスレッドの [`HELPER`] に足す (窓を待ち終えた後に呼ぶ)
+pub(crate) fn add_helper(acc: &std::sync::atomic::AtomicU64) {
+    let v = acc.load(std::sync::atomic::Ordering::Relaxed) as f64;
+    HELPER.with(|h| h.set(h.get() + v));
 }
 
 /// 記録 `v` の限界の効率: 手間を払って成果を出した記録の効率の最小。そういう記録がなければ `None`
@@ -71,6 +115,36 @@ pub(crate) fn marginal_of(v: &[(&'static str, f64, f64)]) -> Option<f64> {
 /// 今の記録の限界の効率 ([`marginal_of`])
 pub(crate) fn marginal() -> Option<f64> {
     REC.with(|r| r.borrow().as_ref().and_then(|v| marginal_of(v)))
+}
+
+/// 名前が `prefix` で始まらない記録だけの限界の効率 (繰り返す段の次の回を、その段自身を除いた前処理の限界と比べる。
+/// 自分の記録を含めると、前の回の効率が限界を下回ることがない。analysis/longpre_20261202 3 節)
+pub(crate) fn marginal_except(prefix: &str) -> Option<f64> {
+    REC.with(|r| {
+        r.borrow().as_ref().and_then(|v| {
+            v.iter().filter(|e| !e.0.starts_with(prefix) && e.1 > 0.0 && e.2 > 0.0).map(|e| e.2 / e.1).fold(None, |a: Option<f64>, x| Some(a.map_or(x, |a| a.min(x))))
+        })
+    })
+}
+
+/// 今の記録の数 (窓の始めの印、[`since`] に渡す)
+pub(crate) fn count() -> usize {
+    REC.with(|r| r.borrow().as_ref().map_or(0, |v| v.len()))
+}
+
+/// 記録の `from` 番目から後の (手間の和, 得の和, 記録の数)。試作 `HYBRID` の `e` の窓の前処理の効率に使う
+pub(crate) fn since(from: usize) -> (f64, f64, usize) {
+    REC.with(|r| {
+        r.borrow().as_ref().map_or((0.0, 0.0, 0), |v| {
+            let w = v.get(from..).unwrap_or(&[]);
+            (w.iter().map(|e| e.1).sum(), w.iter().map(|e| e.2).sum(), w.len())
+        })
+    })
+}
+
+/// 段 `stage` の最後の記録の (手間, 得)
+pub(crate) fn last_rec(stage: &str) -> Option<(f64, f64)> {
+    REC.with(|r| r.borrow().as_ref().and_then(|v| v.iter().rev().find(|e| e.0 == stage).map(|e| (e.1, e.2))))
 }
 
 /// 段 `stage` の最後の記録の効率 (得 ÷ 手間、手間 0 なら `None`)
