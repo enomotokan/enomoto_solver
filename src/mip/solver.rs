@@ -815,6 +815,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     pub(super) sol_pool: Vec<(f64, Vec<f64>)>,
     /// `ENOMOTO_MIP_ALNS_XO` の `g` ([`super::alns_cp::xo`]): 1 つ前の暫定解 (近傍 `guide` で、今の暫定解と違う列を先に外す)
     pub(super) alns_prev_inc: Option<Vec<f64>>,
+    /// 試作 `ENOMOTO_MIP_HYBRID` の `a` ([`Solver::alns_cp_timed`]): 根の合間の ALNS-CP のサブ MIP の時間の上限 (秒)。その呼び出しの間だけ Some
+    pub(super) alns_secs_cap: Option<f64>,
     /// Repair の出発点 (局所探索で違反の合計が最小だった点)。
     pub(super) repair_start: Option<Vec<f64>>,
     /// 大近傍探索 (サブ MIP) に使った時間の合計 (秒)。
@@ -1191,6 +1193,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     lmip_imps: Vec<f64>,
     /// FJ のスレッドの Local-MIP (`ENOMOTO_MIP_FJ_LOCALMIP`・`ENOMOTO_MIP_FJ_LMIP_MIX`) が良くなった解を入れる箱
     lmip_mailbox: Option<std::sync::Arc<std::sync::Mutex<Vec<Vec<f64>>>>>,
+    /// 試作 `ENOMOTO_MIP_LSBOOST` の `g`: FJ のスレッドの Local-MIP へ主の暫定解を渡す箱 ((版, 解)。[`super::heuristics::FJ_MAIN_INC`])
+    fj_main_inc: Option<std::sync::Arc<std::sync::Mutex<(u64, Vec<f64>)>>>,
     /// 試作 `ENOMOTO_MIP_TICKS` の `j`: FJ のスレッドの手間の門 ([`crate::ticks::Gate`])、前に許したときの主のスレッドの手間、最後に待ったときの状態
     fj_gate: Option<(std::sync::Arc<crate::ticks::Gate>, f64, crate::ticks::GateState)>,
     /// `ENOMOTO_MIP_FJ_NOSOL_EXTEND`: 暫定解を持ったら立てて、FJ のスレッドの延長をやめさせる印
@@ -6976,6 +6980,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         submip_nosol_timeout: false,
         sol_pool: Vec::new(),
         alns_prev_inc: None,
+        alns_secs_cap: None,
         repair_start: None,
         lns_secs: 0.0,
         lns_ticks: 0.0,
@@ -7168,6 +7173,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         t1p: None,
         lmip_imps: Vec::new(),
         lmip_mailbox: None,
+        fj_main_inc: None,
         fj_gate: None,
         fj_has_inc: None,
         prechain: None,
@@ -9773,6 +9779,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             if super::alns_cp::xo_has('g') {
                 self.alns_prev_inc = self.incumbent.as_ref().map(|(_, y)| y.clone());
+            }
+            if let Some(b) = self.fj_main_inc.as_ref() {
+                let mut g = b.lock().unwrap();
+                g.0 += 1;
+                g.1 = x.clone();
             }
             self.incumbent = Some((z, x));
             if good {
@@ -12873,6 +12884,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     0.0
                 };
                 let has_inc = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(self.incumbent.is_some() && !self.inc_only_fj));
+                // `LSBOOST` の `g`: 主の暫定解の箱 (今の暫定解があれば入れておく)
+                let main_inc = super::lsboost('g').then(|| {
+                    let b = std::sync::Arc::new(std::sync::Mutex::new(self.incumbent.as_ref().map_or((0, Vec::new()), |(_, x)| (1, x.clone()))));
+                    self.fj_main_inc = Some(b.clone());
+                    b
+                });
                 if nosol_cap > 0.0 {
                     self.fj_has_inc = Some(has_inc.clone());
                 }
@@ -12884,6 +12901,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     let _gate = gate2.map(crate::ticks::install_gate);
                     super::heuristics::FJ_NOSOL_CAP.with(|c| c.set(nosol_cap.max(0.0)));
                     super::heuristics::FJ_HAS_INC.with(|f| *f.borrow_mut() = Some(has_inc));
+                    super::heuristics::FJ_MAIN_INC.with(|f| *f.borrow_mut() = main_inc.map(|b| (b, None)));
                     // Local-MIP に切り替える探索。`map` で解を `pc` の空間に戻して受け渡し箱に入れる
                     let fb_run = |q: &super::problem::MipProblem, lo: &[f64], up: &[f64], map: &dyn Fn(Vec<f64>) -> Vec<f64>| -> Option<Vec<f64>> {
                         let t = std::time::Instant::now();
@@ -12935,6 +12953,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
                             };
                             crate::set_fj_p3_force(true);
                             if mix && !super::heuristics::fj_feas_extend(&q) {
+                                // `LSBOOST` の `g`: 主の暫定解を FJ_P3 の問題の空間へ写す尺度 (後処理の段は戻さない。合わない点は受け取りで弾く)
+                                super::heuristics::FJ_MAIN_INC.with(|f| {
+                                    if let Some(b) = f.borrow_mut().as_mut() {
+                                        b.1 = sc.as_ref().as_ref().map(|s| std::sync::Arc::new(s.d.clone()));
+                                    }
+                                });
                                 let on_sol = |x: &[f64]| fjl_box.lock().unwrap().push(map(x.to_vec()));
                                 let r = super::heuristics::fj_lmip_mix(&q, &q.col_lo, &q.col_up, fjl_cap.max(cap), seed, &stop2, &on_sol);
                                 crate::set_fj_p3_force(false);
@@ -14827,6 +14851,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 // 「実行不能な点からの RINS」)
                 let inf_rins = super::heuristics::infrins_on() && self.incumbent.is_none() && self.ref_sol.is_none() && self.infeas_ref.is_some();
                 if (self.incumbent.is_some() || self.ref_sol.is_some() || inf_rins) && env_str!("ENOMOTO_MIP_NO_ROOT_RINS").is_none() && !subfix_h {
+                    if inf_rins && self.params.verbose {
+                        eprintln!("MIP: INFRINS: root RINS from the infeasible feasibility-pump rounding");
+                    }
                     let z_rins0 = self.incumbent.as_ref().map(|(z, _)| *z);
                     // 試作 `ENOMOTO_MIP_RINS_PAR` ([`rins_par_on`]、既定では使わない。analysis/rootpar_20261122): 2 スレッド以上の外側の根では、
                     // RINS を並列のサブ MIP (RENS と同じ形) で出し、待たずに木へ進む。後回しのサブ MIP (改良 (11-08) の `B` と同じ列
@@ -30459,7 +30486,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let inc0 = self.incumbent.as_ref().map(|(z, _)| *z);
         let t0 = Instant::now();
         let prev = super::heuristics::MIX_STALL.with(|c| c.replace(stall));
+        // `LSBOOST` の `g`: 1 スレッドでは主は混ぜる形の間止まっているので、今の暫定解を始めに渡すだけ
+        let main_inc = (super::lsboost('g') && self.incumbent.is_some()).then(|| (std::sync::Arc::new(std::sync::Mutex::new((1, self.incumbent.as_ref().unwrap().1.clone()))), None));
+        let prev_inc = super::heuristics::FJ_MAIN_INC.with(|f| f.replace(main_inc));
         let _ = super::heuristics::fj_lmip_mix(&q, &lo, &up, cap, seed, &stop, &on_sol);
+        super::heuristics::FJ_MAIN_INC.with(|f| *f.borrow_mut() = prev_inc);
         super::heuristics::MIX_STALL.with(|c| c.set(prev));
         let got = found.into_inner().unwrap();
         let n = got.len();
