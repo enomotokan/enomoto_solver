@@ -228,8 +228,15 @@ impl Thompson {
         self.arms[ARM_TREE].record(hit);
         self.secs[ARM_TREE] += w;
         let cand: Vec<usize> = std::iter::once(ARM_TREE).chain(avail.iter().copied()).collect();
-        let stats: Vec<ArmStats> = cand.iter().map(|&i| self.arms[i]).collect();
-        let k = cand[thompson_pick(&stats, &mut self.rng)];
+        // 多腕バンディットの普通の始め方: 抽出を始める前に、まだ 1 回も引いていない腕をそれぞれ 1 回ずつ引く
+        // (木の腕は今の窓で 1 回引いたので、残りの役の腕の先頭から)
+        let k = match cand.iter().copied().find(|&i| i != ARM_TREE && self.arms[i].n == 0.0) {
+            Some(i) => i,
+            None => {
+                let stats: Vec<ArmStats> = cand.iter().map(|&i| self.arms[i]).collect();
+                cand[thompson_pick(&stats, &mut self.rng)]
+            }
+        };
         self.last_pick = now;
         self.z0 = z;
         self.lb0 = lb;
