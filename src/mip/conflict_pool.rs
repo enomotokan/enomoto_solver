@@ -100,6 +100,19 @@ impl DeepAgg {
     }
 }
 
+/// 試作 `ENOMOTO_MIP_DIVENOGOOD` (analysis/divenogood_20261202) の数 (全スレッドの和、`ENOMOTO_MIP_LOG` で出す):
+/// [0] ダイビングの伝播の矛盾で衝突解析をした回数、[1] 印を付けて入れた衝突、[2] ダイビングの LP の実行不能 (信用したもの)、
+/// [3] そこから入れた実行不能の証明 (Farkas)、[4] 信用しなかった LP の実行不能、[5]・[6] 印の付いた衝突が矛盾・締めに使われた回数 (木と
+/// ダイビングの全部)、[7]・[8] そのうちダイビングの中、[9] ダイビングの中で衝突のプールの伝播が試しを刈った回数 (どの衝突でも)
+pub static DNG: [std::sync::atomic::AtomicU64; 10] = [const { std::sync::atomic::AtomicU64::new(0) }; 10];
+
+#[inline]
+pub fn dng_add(k: usize, v: u64) {
+    if v > 0 {
+        DNG[k].fetch_add(v, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
 pub struct LitConflictPool {
     /// 衝突 (枠ごと。古いものから上書きする)。
     slots: Vec<Option<Vec<Lit>>>,
@@ -146,6 +159,12 @@ pub struct LitConflictPool {
     lbd: Vec<u32>,
     /// 最後に [`Self::add`] した枠
     last_slot: usize,
+    /// 試作 `ENOMOTO_MIP_DIVENOGOOD` (analysis/divenogood_20261202): 真の間に [`Self::add`] した衝突に「ダイビングで学んだ」印を付ける
+    /// (呼ぶ側がダイビングの衝突解析の間だけ立てる)。印は数えるためだけで、伝播・捨て方は変えない
+    pub mark_dive: bool,
+    dive_slot: Vec<bool>,
+    /// 印の付いた衝突が [矛盾 (ノード・試しを刈った), 境界を締めた] に使われた回数と、[2] 印を付けて入れた数
+    pub dive_stats: [u64; 3],
 }
 
 /// リテラルが今の定義域で成り立つか。整数列は境界が整数なので許容 1e-9 で比べる。連続列は許容なしで比べる
@@ -194,6 +213,9 @@ impl LitConflictPool {
             lbdmode: super::lcg1('b'),
             lbd: Vec::new(),
             last_slot: usize::MAX,
+            mark_dive: false,
+            dive_slot: Vec::new(),
+            dive_stats: [0; 3],
         }
     }
 
@@ -292,6 +314,11 @@ impl LitConflictPool {
     /// 残っている衝突 (試作 `ENOMOTO_MIP_LCG1` の `k` で再スタートへ持ち越す)
     pub fn live(&self) -> impl Iterator<Item = &Vec<Lit>> + '_ {
         self.slots.iter().flatten()
+    }
+
+    /// 試作 `ENOMOTO_MIP_DIVENOGOOD`: 生きている衝突のうちダイビングで学んだものの数
+    pub fn live_dive(&self) -> usize {
+        self.slots.iter().enumerate().filter(|(s, c)| c.is_some() && self.dive_slot.get(*s).copied().unwrap_or(false)).count()
     }
 
     pub fn len(&self) -> usize {
@@ -395,6 +422,12 @@ impl LitConflictPool {
         self.slots[slot] = Some(l);
         self.ages[slot] = 0;
         self.imported[slot] = imported;
+        if self.dive_slot.len() < self.slots.len() {
+            self.dive_slot.resize(self.slots.len(), false);
+        }
+        self.dive_slot[slot] = self.mark_dive;
+        self.dive_stats[2] += u64::from(self.mark_dive);
+        dng_add(1, u64::from(self.mark_dive));
         self.unshared[slot] = !imported && env_str!("ENOMOTO_MIP_TREE_SHARE_LITS_AT_ONCE").is_none();
         self.dirty = true;
         // 古い索引の項目が増えたら作り直す
@@ -586,6 +619,7 @@ impl LitConflictPool {
                     if other == me || holds(p, dom, &c[other]) {
                         // 全部成り立つ: 矛盾
                         self.stats[org][1] += 1;
+                        if self.dive_slot.get(s).copied().unwrap_or(false) { self.dive_stats[0] += 1; dng_add(5, 1); }
                         if self.unshared[s] {
                             self.unshared[s] = false;
                             self.used_buf.push(c.clone());
@@ -624,6 +658,7 @@ impl LitConflictPool {
                     tightened += 1;
                     self.deep_use(s, dom.infeasible, fix_age[i]);
                     self.stats[org][2] += 1;
+                    if self.dive_slot.get(s).copied().unwrap_or(false) { self.dive_stats[1] += 1; dng_add(6, 1); }
                     if self.unshared[s] {
                         self.unshared[s] = false;
                         if let Some(c) = &self.slots[s] {
@@ -637,6 +672,7 @@ impl LitConflictPool {
                         self.deep_use(s, true, fix_age[i]);
                     }
                     self.stats[org][1] += 1;
+                        if self.dive_slot.get(s).copied().unwrap_or(false) { self.dive_stats[0] += 1; dng_add(5, 1); }
                     return Err(());
                 }
             }
@@ -698,6 +734,7 @@ impl LitConflictPool {
                             let age = self.ages[s];
                             self.ages[s] = 0;
                             self.stats[org][1] += 1;
+                        if self.dive_slot.get(s).copied().unwrap_or(false) { self.dive_stats[0] += 1; dng_add(5, 1); }
                             if self.unshared[s] {
                                 self.unshared[s] = false;
                                 self.used_buf.push(c.clone());
@@ -752,6 +789,7 @@ impl LitConflictPool {
                     tightened += 1;
                     self.deep_use(s, dom.infeasible, fix_age[i]);
                     self.stats[org][2] += 1;
+                    if self.dive_slot.get(s).copied().unwrap_or(false) { self.dive_stats[1] += 1; dng_add(6, 1); }
                     if self.unshared[s] {
                         self.unshared[s] = false;
                         if let Some(c) = &self.slots[s] {
@@ -765,6 +803,7 @@ impl LitConflictPool {
                         self.deep_use(s, true, fix_age[i]);
                     }
                     self.stats[org][1] += 1;
+                        if self.dive_slot.get(s).copied().unwrap_or(false) { self.dive_stats[0] += 1; dng_add(5, 1); }
                     return Err(());
                 }
             }
