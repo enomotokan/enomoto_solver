@@ -231,6 +231,22 @@ pub fn is_cancelled() -> bool {
     TOKEN.with(|t| t.borrow().as_ref().is_some_and(|a| a.load(Ordering::Relaxed))) || deadline_passed() || (HALT_CANCELS.with(|h| h.get()) && halted()) || iter_race_over()
 }
 
+/// 合間の呼び口を止めておく見張り ([`suspend_yield`])
+pub struct YieldSuspend(bool);
+
+/// このスレッドの合間の呼び口を、見張りを捨てるまで止める (入れ子のサブ MIP の求解の中では呼ばない: サブ MIP の時間の上限を
+/// 副の流れが食わないように)
+pub fn suspend_yield() -> YieldSuspend {
+    YieldSuspend(YIELD_ON.with(|y| y.replace(false)))
+}
+
+impl Drop for YieldSuspend {
+    fn drop(&mut self) {
+        let prev = self.0;
+        YIELD_ON.with(|y| y.set(prev));
+    }
+}
+
 /// 合間の呼び口があれば呼ぶ ([`is_cancelled`] を通らない所 (前処理の止める合図の確かめ) から)
 #[inline]
 pub fn poll_yield() {

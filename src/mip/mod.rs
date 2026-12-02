@@ -2449,6 +2449,9 @@ fn patch_user_cutoff(mut r: solver::MipResult, cutoff: f64, verbose: bool) -> so
 }
 
 pub(crate) fn solve_problem(p: &MipProblem, params: MipParams, use_presolve: bool) -> solver::MipResult {
+    // 試作 `HYBRID` の `e` ([`sideflow`]): サブ MIP (前処理の中の VB01 など) の中では、1 スレッドの副の流れの呼び口を止める
+    // (サブ MIP の時間の上限を副の流れが食い、VB01 が解に届かなくなる。README 20 節)
+    let _ys = params.submip.then(crate::cancel::suspend_yield);
     let outer = !params.submip && params.restarts == 0;
     // `ENOMOTO_MIP_SUBB_SYM` (試作、既定では使わない): サブ MIP の求解の間は外側の対称性の表を退避し、サブ MIP が自分で検出した表を使う
     // (終わりに外側の表を戻す。[`subb::SymScope`])
@@ -2958,7 +2961,7 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
     let side = (use_presolve && !params.submip && params.restarts == 0 && hybrid::has('e') && !compsplit::in_child()).then(|| sideflow::SideFlow::start(p, &params)).flatten();
     let presolved = if use_presolve {
         match side.as_ref().filter(|s| s.time_shared()) {
-            Some(s) => crate::cancel::with_yield(s.hook(), || presolve_mip(p, params.verbose, pre_submip, lp_probe_secs)),
+            Some(s) => crate::cancel::with_yield(s.hook(std::sync::Arc::new(p.clone())), || presolve_mip(p, params.verbose, pre_submip, lp_probe_secs)),
             None => presolve_mip(p, params.verbose, pre_submip, lp_probe_secs),
         }
     } else {
