@@ -96,14 +96,14 @@ use solver::{MipParams, MipStatus};
 /// G+R に F がないと根が崩れる)
 /// 2026-10-21 から既定で `=2` 相当 (`ENOMOTO_T_MIP_GR_AUTO_MIN_FRAC` 0.01 と合わせて、計測 QP・QC の 4 組で解けた数 +7、
 /// SGM は 8 つ中 6 つ良い)。`ENOMOTO_MIP_NO_GR_AUTO` で使わない
-/// 試作 `ENOMOTO_MIP_DLSTRICT` (analysis/overrun_20261202 の 5 節、既定オフ): 求解の期限の後に回っていた段に、期限の確かめを足す。
-/// 値の文字で部品を選ぶ (`1` = 全部)。新しい閾値はない。期限の前の動きは変えない。
+/// `ENOMOTO_MIP_DLSTRICT` (analysis/overrun_20261202 の 5・7 節、2026-12-02 から既定 `1`、`0`・`off` で前の形): 求解の期限の後に回っていた段に、期限の確かめを足す。
+/// 値の文字で部品を選ぶ (`1` = `epwf` 全部)。新しい閾値はない。期限の前の動きは変えない。
 /// `e` = 分枝限定法の LP の求解の入口 ([`crate::simplex::mip_lp::TwoStageLp::solve`]) で、`SolveLimits` の期限を過ぎていれば用意 (基底の分解・
 /// 作業領域) をせずに `TimeLimit` を返す、`p` = 強分枝の子の LP の束 (PARSB) で期限を過ぎたら子の LP を写さずに打ち切る (結果のない子は逐次の強分枝の道)、
 /// `w` = 期限を過ぎていれば木の従のスレッドを始めない、`f` = 1 スレッドの根の FJ の時間の上限を期限までの残りで切る
 pub(crate) fn dlstrict(c: char) -> bool {
     static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-    V.get_or_init(|| env_str!("ENOMOTO_MIP_DLSTRICT").map(|v| if v == "1" { "epwf".to_string() } else { v.to_string() }).unwrap_or_default()).contains(c)
+    V.get_or_init(|| env_def!("ENOMOTO_MIP_DLSTRICT", "1").map(|v| if v == "1" { "epwf".to_string() } else { v.to_string() }).unwrap_or_default()).contains(c)
 }
 
 pub(crate) fn gr_auto() -> bool {

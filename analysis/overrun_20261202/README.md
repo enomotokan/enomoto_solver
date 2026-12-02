@@ -109,7 +109,7 @@
 - fuzz 7 本 (1・4 スレッド、既定のまま): 誤答 0 (fuzz_default.out)。cargo test 432 通過。
 - 記録: docs/improvement_history.md の 2026-12-02 の項。
 
-## 7. 期限の確かめの粗さ: 試作 `ENOMOTO_MIP_DLSTRICT` (既定オフ、5 節の続き)
+## 7. 期限の確かめの粗さ: 試作 `ENOMOTO_MIP_DLSTRICT` (5 節の続き、8 節で既定に)
 
 - gdb の期限の後のスタック (dlwatch/、bohle 4T 600 秒・neos-873061 4T 120 秒を足した):
   - bohle: 強分枝の子の LP の束 (PARSB) で、子の LP の写し (行 288 万の memcpy)・温める基底の用意 (`warm_start_basis`)・作業領域 (`RowDevCache::new`) が
@@ -175,3 +175,9 @@
   既定 27.8/20.9/43.5/36.1/51.4/22.6/34.3/31.1 秒、試作 時間切れ(60)/23.9/18.8/35.7/49.7/29.1/31.3/26.8 秒。
   ずらし 10 秒の幾何平均の比 1.007 で揺れと見る。ただし種 1 は P (50.3 秒) と取り直し (時間切れ) の 2 回とも試作が遅かった
   (4T は同じ種でも道筋が決まらないので、種 1 に固有の遅れかは分からない)。
+
+## 8. 既定にした (2026-12-02、利用者の判断): `ENOMOTO_MIP_DLSTRICT=1` (= `epwf`)
+
+- src/mip/mod.rs の `dlstrict` を `env_def!("ENOMOTO_MIP_DLSTRICT", "1")` に (`0`・`off` で前の形、文字で部品を選ぶのはそのまま)。
+- check_default は 6 問とも基準と一致 (`ref_default.json` は変えていない)。fuzz 7 本 × 1・4 スレッド 誤答 0 (fuzz_dsdef.out)。cargo test 432 通過。
+- 環境変数なしの roi5alpha10n8 1T 60 秒: 60.62 秒 (根の LP の越え 0.37 秒。既定にする前は 62.5〜63 秒、logs/log_roi5alpha10n8_r3_newdef.out)。
