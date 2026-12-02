@@ -60,12 +60,25 @@ pub(crate) fn xo_has(c: char) -> bool {
     xo().is_some_and(|v| v.contains(c))
 }
 
-/// 近傍 `k` を使うか (0〜2 はいつも、3 は `xo`、4 は `guide`)
+/// `ENOMOTO_MIP_ALNS_CST` (試作、既定では使わない。analysis/cuopt_20261202/README.md 5 節、analysis/cpsatab_20261202/README.md 1 節):
+/// CP-SAT の「制約で選ぶ近傍」(cp_model_lns.cc の RandomConstraintsGraphNeighborhoodGenerator・ConstraintGraphNeighborhoodGenerator) を足す。
+/// 値の文字で選ぶ (例 `rg`)。どちらも外す整数列の数は今の 3 本と同じ ⌈d × 動ける整数列の数⌉ で、新しい閾値はない。
+/// - `r`: 近傍 `rnd_cst`。行を乱数の順に並べ、行に出る動ける整数列を (行の中も乱数の順に) 外す列が足りるまで足す。
+/// - `g`: 近傍 `graph_cst`。乱数で選んだ行から、行 → その行の列 → その列の出る行 → … と行と列を交互に幅優先でたどり (各段は乱数の順)、
+///   たどった行の動ける整数列を足りるまで足す。今の `graph` (目的の列から始め、列の近さで選ぶ) の行を起点にした版。
+/// CP-SAT の `graph_arc` (回路の制約の弧) は MIP に当たる制約がないので作らない。`graph_dec` は `g` とほぼ同じたどり方なので、まず `g` で見る
+pub(crate) fn cst_has(c: char) -> bool {
+    env_str!("ENOMOTO_MIP_ALNS_CST").is_some_and(|v| v.contains(c))
+}
+
+/// 近傍 `k` を使うか (0〜2 はいつも、3 は `xo`、4 は `guide`、5 は `rnd_cst`、6 は `graph_cst`)
 fn arm_on(k: usize) -> bool {
     match k {
         0..=2 => true,
         3 => xo_has('c'),
         4 => xo_has('g'),
+        5 => cst_has('r'),
+        6 => cst_has('g'),
         _ => false,
     }
 }
@@ -101,8 +114,8 @@ impl Adaptive {
     }
 }
 
-pub(crate) const NAMES: [&str; NARM] = ["rins", "random", "graph", "xo", "guide"];
-pub(crate) const NARM: usize = 5;
+pub(crate) const NAMES: [&str; NARM] = ["rins", "random", "graph", "xo", "guide", "rnd_cst", "graph_cst"];
+pub(crate) const NARM: usize = 7;
 
 /// 共有の状態 (プロセスに 1 つ。求解の始めに [`reset`] で初めに戻す)
 static STATE: std::sync::Mutex<AlnsCp> = std::sync::Mutex::new(AlnsCp::new());
@@ -116,7 +129,7 @@ pub(crate) fn pick() -> usize {
 pub(crate) fn summary() {
     let s = state().clone();
     // 試作の近傍 (`ENOMOTO_MIP_ALNS_XO`) を使わないときは今までと同じ 3 本の形で出す
-    let n = if xo_has('c') || xo_has('g') { NARM } else { 3 };
+    let n = if (3..NARM).any(arm_on) { NARM } else { 3 };
     let fmt = |v: Vec<String>| format!("[{}]", v.join(", "));
     eprintln!(
         "ALNS-CP summary: calls {:?} solved {:?} improved {:?} d {} avg gain {}",
@@ -223,6 +236,80 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 diff.extend(same);
                 diff.truncate(target);
                 diff
+            }
+            5 | 6 => {
+                // rnd_cst: 行を乱数の順に。graph_cst: 乱数の行から、行と列を交互に幅優先 (各段は乱数の順)。たどった行の動ける整数列を足す
+                let mut is_free = vec![false; p.n];
+                for &j in free {
+                    is_free[j] = true;
+                }
+                let rows: Vec<usize> = (0..p.m).filter(|&r| p.rows[r].iter().any(|&(j, _)| is_free[j])).collect();
+                let mut out: Vec<usize> = Vec::new();
+                let mut taken = vec![false; p.n];
+                let mut take_row = |s: &mut Self, r: usize, out: &mut Vec<usize>| {
+                    let mut cols: Vec<usize> = p.rows[r].iter().map(|&(j, _)| j).filter(|&j| is_free[j] && !taken[j]).collect();
+                    s.alns_cp_shuffle(&mut cols);
+                    for j in cols {
+                        if out.len() >= target {
+                            break;
+                        }
+                        taken[j] = true;
+                        out.push(j);
+                    }
+                };
+                if !rows.is_empty() {
+                    if k == 5 {
+                        let mut order = rows;
+                        self.alns_cp_shuffle(&mut order);
+                        for r in order {
+                            if out.len() >= target {
+                                break;
+                            }
+                            take_row(self, r, &mut out);
+                        }
+                    } else {
+                        let first = rows[((self.rand() * rows.len() as f64) as usize).min(rows.len() - 1)];
+                        let mut seen_r = vec![false; p.m];
+                        let mut seen_c = vec![false; p.n];
+                        seen_r[first] = true;
+                        let mut level = vec![first];
+                        while !level.is_empty() && out.len() < target {
+                            let mut next_cols: Vec<usize> = Vec::new();
+                            for &r in &level {
+                                if out.len() >= target {
+                                    break;
+                                }
+                                take_row(self, r, &mut out);
+                                for &(j, _) in &p.rows[r] {
+                                    if !seen_c[j] {
+                                        seen_c[j] = true;
+                                        next_cols.push(j);
+                                    }
+                                }
+                            }
+                            self.alns_cp_shuffle(&mut next_cols);
+                            let mut next: Vec<usize> = Vec::new();
+                            for j in next_cols {
+                                for &(r, _) in &p.cols[j] {
+                                    if !seen_r[r] {
+                                        seen_r[r] = true;
+                                        next.push(r);
+                                    }
+                                }
+                            }
+                            self.alns_cp_shuffle(&mut next);
+                            level = next;
+                        }
+                    }
+                }
+                // 行でつながらない分は乱数で足す
+                if out.len() < target {
+                    let mut rest: Vec<usize> = free.iter().copied().filter(|&j| !taken[j]).collect();
+                    self.alns_cp_shuffle(&mut rest);
+                    rest.truncate(target - out.len());
+                    out.extend(rest);
+                }
+                out
             }
             _ => {
                 // graph: 目的の係数のある動ける整数列から乱数で始め、同じ行に出る列を幅優先 (行は 1 度だけ読む、各段で混ぜる)
