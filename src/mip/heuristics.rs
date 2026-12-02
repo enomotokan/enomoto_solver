@@ -2247,6 +2247,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
         } else {
             time_limit
         };
+        // 試作 `ENOMOTO_MIP_HYBRID` の `a` ([`Solver::alns_cp_timed`]): 根の合間の ALNS-CP は、配分で決めた秒を超えない
+        let time_limit = match self.alns_secs_cap {
+            Some(c) => time_limit.min(c),
+            None => time_limit,
+        };
         let params = super::solver::MipParams {
             time_limit,
             // `ENOMOTO_T_MIP_SUBMIP_NODES_MULT`: サブ MIP のノード上限 (多くは 500) の倍率 (既定 1)

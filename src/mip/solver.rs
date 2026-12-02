@@ -815,6 +815,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     pub(super) sol_pool: Vec<(f64, Vec<f64>)>,
     /// `ENOMOTO_MIP_ALNS_XO` の `g` ([`super::alns_cp::xo`]): 1 つ前の暫定解 (近傍 `guide` で、今の暫定解と違う列を先に外す)
     pub(super) alns_prev_inc: Option<Vec<f64>>,
+    /// 試作 `ENOMOTO_MIP_HYBRID` の `a` ([`Solver::alns_cp_timed`]): 根の合間の ALNS-CP のサブ MIP の時間の上限 (秒)。その呼び出しの間だけ Some
+    pub(super) alns_secs_cap: Option<f64>,
     /// Repair の出発点 (局所探索で違反の合計が最小だった点)。
     pub(super) repair_start: Option<Vec<f64>>,
     /// 大近傍探索 (サブ MIP) に使った時間の合計 (秒)。
@@ -6976,6 +6978,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         submip_nosol_timeout: false,
         sol_pool: Vec::new(),
         alns_prev_inc: None,
+        alns_secs_cap: None,
         repair_start: None,
         lns_secs: 0.0,
         lns_ticks: 0.0,
