@@ -2061,6 +2061,11 @@ impl TwoStageLp {
     /// LP を解く。基底がなく (warm start できない)、このスレッドの [`set_cold_race_threads`] が 2 以上なら、
     /// 二段解法と内点法 + クロスオーバーで同時に解く ([`Self::solve_race`])。それ以外は二段解法だけ ([`Self::solve_once`])。
     pub fn solve(&mut self, lim: &SolveLimits) -> LpStatus {
+        // 試作 `ENOMOTO_MIP_DLSTRICT` の `e` ([`crate::mip::dlstrict`]): 期限を過ぎていれば、基底の分解などの用意をせずに打ち切る
+        // (neos-873061 の裏のカット・neos-3402454-bohle の強分枝の子で、期限の後に反復の前の用意が 0.5〜1 秒回っていた)
+        if crate::mip::dlstrict('e') && lim.deadline.is_some_and(|d| std::time::Instant::now() >= d) {
+            return LpStatus::TimeLimit;
+        }
         let cold = !matches!(&self.basis, Some(b) if b.len() == self.rows.len());
         if cold && crate::cancel::current().is_none() {
             let k = COLD_RACE_THREADS.with(|c| c.get());
