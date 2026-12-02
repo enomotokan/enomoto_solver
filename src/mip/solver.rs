@@ -159,16 +159,19 @@ pub(super) fn shift_heurs_int() -> bool {
 ///   LP の潜りはそのノードの LP 解から分数ダイビングを 1 本回し、ノード自体は今の規則のまま処理する (潜っただけでは閉じない)。
 ///   当たり: 選んでから次に待ち行列から取るまでに、暫定解 (全スレッドの最良) が良くなったか、全体の下界が上がったか。
 ///   統計は全スレッドで共有 ([`NODE_ROLES`])。
+/// - `l` (`t` と組、analysis/lcg_20261202 の段 2): 役に 3 本目「LCG の探索役」([`super::lcg`]) を足す。そのノードの範囲で、LP を使わず衝突から学ぶ
+///   探索を回し、漏れなく調べ切って矛盾を導けたらノードを閉じる (刈り込み扱い)。時間切れならノードは今の規則のまま処理する。
+///   予算は LP の潜りと同じ割合 (0.05 W + 1000 反復) を、ここまでの LP 反復あたりの手間 (tick) で手間に直したもの。
 /// 潜りは分数の列を点数の順にまとめて固定する形 (SCIP の lpsolvefreq 0、`dive_scip`)。LP 反復の上限は、根の 1 本はここまでの LP 反復 W と同じ
 /// (+ 1000)、木の 1 本は根の RHBUDGET と同じ 0.05 W + 1000 (SCIP の `maxlpiterquot`・`maxlpiterofs`)。新しい閾値はない
 pub(super) fn noderole(c: char) -> bool {
     env_str!("ENOMOTO_MIP_NODEROLE").is_some_and(|v| v.contains(c))
 }
 
-/// `ENOMOTO_MIP_NODEROLE` の `t` の役ごとの (当たり, 回数) (0 = 既定のノード処理、1 = LP の潜り)。外側の求解の始めに空にする
-pub(super) static NODE_ROLES: std::sync::Mutex<[super::hybrid::ArmStats; 2]> = std::sync::Mutex::new([super::hybrid::ArmStats { hits: 0.0, n: 0.0 }; 2]);
-/// `ENOMOTO_MIP_NODEROLE` の回数 (根の潜り, その解, 木の潜り, その解)
-pub(super) static NODEROLE_STATS: [std::sync::atomic::AtomicU64; 4] = [const { std::sync::atomic::AtomicU64::new(0) }; 4];
+/// `ENOMOTO_MIP_NODEROLE` の `t` の役ごとの (当たり, 回数) (0 = 既定のノード処理、1 = LP の潜り、2 = LCG の探索役 (`l` のとき))。外側の求解の始めに空にする
+pub(super) static NODE_ROLES: std::sync::Mutex<[super::hybrid::ArmStats; 3]> = std::sync::Mutex::new([super::hybrid::ArmStats { hits: 0.0, n: 0.0 }; 3]);
+/// `ENOMOTO_MIP_NODEROLE` の回数 (根の潜り, その解, 木の潜り, その解, LCG の探索役, それが閉じたノード)
+pub(super) static NODEROLE_STATS: [std::sync::atomic::AtomicU64; 6] = [const { std::sync::atomic::AtomicU64::new(0) }; 6];
 
 thread_local! {
     /// `t`: 直前に選んだ役と、選んだときの (全スレッドの最良値, 全体の下界)。次に待ち行列から取るときに当たりを数える
@@ -661,6 +664,34 @@ pub(super) enum WarmMark {
     Est(f64),
     /// 研磨が間に合わず、見積りも今の LP の双対値からしか取れなかった (目的値に足し済みだが、当てにならない)
     Unknown,
+}
+
+/// 試作 `ENOMOTO_MIP_LCG2`: LCG の探索役 ([`super::lcg::search`]) から木の求解への問い合わせ
+struct LcgHost<'s, 'a, L: MipLp> {
+    s: &'s mut Solver<'a, L>,
+    /// 連続列の値の初め (葉の LP の始点)
+    x0: Vec<f64>,
+}
+
+impl<L: MipLp> super::lcg::Host for LcgHost<'_, '_, L> {
+    fn limit(&self) -> f64 {
+        self.s.prune_limit() - self.s.p.offset
+    }
+    fn on_solution(&mut self, x: &[f64]) {
+        let _ = self.s.try_incumbent(x.to_vec());
+    }
+    /// 整数列を固めた LP で連続列を決める ([`Solver::resolve_continuous`])。実行可能になれば解、そうでなければ確かめられない
+    fn leaf(&mut self, d: &super::domain::Domain) -> super::lcg::Leaf {
+        let p = self.s.p;
+        let mut x: Vec<f64> = (0..p.n).map(|j| if p.is_int[j] { d.lo[j] } else { self.x0.get(j).copied().unwrap_or(d.lo[j]).clamp(d.lo[j], d.up[j]) }).collect();
+        let mut z = p.objective(&x);
+        self.s.resolve_continuous(&mut x, &mut z);
+        if p.is_feasible(&x, FEASTOL) {
+            super::lcg::Leaf::Feasible(x)
+        } else {
+            super::lcg::Leaf::Unknown
+        }
+    }
 }
 
 /// 試作 `ENOMOTO_MIP_LCG1` の `r`: 局所の被約費用固定の根拠の行 `Σ d_j x_j <= rhs` ([`Solver::rc_expl_row`])
@@ -6115,7 +6146,10 @@ pub fn solve(p: &MipProblem, params: MipParams) -> MipResult {
     if !params.submip && params.restarts == 0 && env_str!("ENOMOTO_MIP_NODEROLE").is_some() {
         let c: Vec<u64> = NODEROLE_STATS.iter().map(|c| c.load(std::sync::atomic::Ordering::Relaxed)).collect();
         let a = *NODE_ROLES.lock().unwrap_or_else(|e| e.into_inner());
-        eprintln!("NODEROLE: root dives {} found {}, tree dives {} found {}; roles (hits/n) default {}/{} dive {}/{}", c[0], c[1], c[2], c[3], a[0].hits, a[0].n, a[1].hits, a[1].n);
+        eprintln!(
+            "NODEROLE: root dives {} found {}, tree dives {} found {}, LCG runs {} closed {}; roles (hits/n) default {}/{} dive {}/{} lcg {}/{}",
+            c[0], c[1], c[2], c[3], c[4], c[5], a[0].hits, a[0].n, a[1].hits, a[1].n, a[2].hits, a[2].n
+        );
     }
     super::wc_mark("tree (or the rest of the solve)", params.submip);
     if let Some(k) = prev_race {
@@ -9915,6 +9949,71 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// 解が 59.994 のまま暫定解になり、枝刈りもその値で行っていた)。`ENOMOTO_MIP_NO_INC_LP` で使わない。
     /// 今の LP の双対値で `x` の最適性が示せるなら解かない ([`Self::continuous_optimal_by_duals`])。解き直しの反復は
     /// LP の反復の累計に入れない (累計を基準にするヒューリスティクスの予算などを動かさないため)
+    /// 試作 `ENOMOTO_MIP_LCG2`: 根のノードで LCG の探索役 ([`Self::lcg_run`]) を回す。手間の予算は残り時間の
+    /// `ENOMOTO_T_MIP_LCG2_FRAC` (既定 0.5、試しの値。段 3 で配分 w に置き換える) 倍。探索役が根を閉じた (打ち切りより良い解がない) なら、
+    /// 根に戻るたびに矛盾にする (`root_dead`) ので木はすぐ終わる。主のスレッドの外側の求解だけ
+    fn lcg2_root(&mut self) {
+        if env_str!("ENOMOTO_MIP_LCG2").is_none() || self.params.submip || self.pool_tid != 0 || self.snap.is_some() || self.watch.is_some() || self.dom.infeasible {
+            return;
+        }
+        let p = self.p;
+        let rem = self.secs_left();
+        // 時間の上限がなければ 1 秒 (試しの値)
+        let secs = if rem.is_finite() { rem.max(0.0) * tunable!("ENOMOTO_T_MIP_LCG2_FRAC", 0.5, f64) } else { 1.0 };
+        // 根の定義域 (木の入口では最初のノードの分枝が当たっていることがあるので、写しを根まで戻して伝播し直す。そのまま探して
+        // 「閉じた」を根に当てると、分枝した側だけの話を全体に広げてしまう)
+        let mut dom = self.dom.clone();
+        dom.reset_to_root(p);
+        if !dom.propagate(p) {
+            return;
+        }
+        let out = self.lcg_run(&dom, secs * 1e9, secs);
+        if out.end == super::lcg::End::Closed {
+            self.dom.root_dead = true;
+        }
+    }
+
+    /// 試作 `ENOMOTO_MIP_LCG2`・`ENOMOTO_MIP_NODEROLE` の `l`: 定義域 `dom` (ノードの範囲、伝播済み) で LCG の探索役 ([`super::lcg::search`]) を回す。
+    /// 手間の予算 `budget_ticks`、壁時計は `secs` 秒 (と求解の期限) まで。見つけた解は暫定解に、学んだ節 (大域的なもの) は衝突のプールに入れる。
+    /// 探索は写しの上でするので `self.dom` は変えない
+    fn lcg_run(&mut self, dom: &super::domain::Domain, budget_ticks: f64, secs: f64) -> super::lcg::Out {
+        let p = self.p;
+        let x0: Vec<f64> = match &self.incumbent {
+            Some((_, x)) => x.clone(),
+            None => self.lp.col_values(),
+        };
+        let phase = if x0.len() == p.n { x0 } else { p.col_lo.clone() };
+        let obj: Vec<(usize, f64)> = (0..p.n).filter(|&j| p.cost[j] != 0.0).map(|j| (j, p.cost[j])).collect();
+        // `ENOMOTO_MIP_LCG2` の値に `x` があれば論理の制約の見方を使わない (切り分け用)
+        let use_logic = !env_str!("ENOMOTO_MIP_LCG2").is_some_and(|v| v.contains('x'));
+        let mut logic = if use_logic { self.logic.take().or_else(|| Some(super::logic::LogicView::build(p, &self.dom.global_lo, &self.dom.global_up))) } else { None };
+        let max_len = self.conflict_max_len_multi();
+        let t0 = Instant::now();
+        let dl = Instant::now() + Duration::from_secs_f64(secs.clamp(0.0, 1e9));
+        let deadline = Some(self.deadline.map_or(dl, |d| d.min(dl)));
+        let out = {
+            let mut h = LcgHost { s: self, x0: phase.clone() };
+            super::lcg::search(p, dom, logic.as_mut(), super::lcg::Params { budget_ticks, deadline, max_len, obj: &obj, phase }, &mut h)
+        };
+        if use_logic {
+            self.logic = logic;
+        }
+        let mut added = 0usize;
+        for c in &out.learned {
+            if self.add_lit_conflict(c) {
+                added += 1;
+            }
+        }
+        if self.params.verbose && (self.pool_tid == 0 || out.end == super::lcg::End::Closed) && (env_str!("ENOMOTO_MIP_LCG2").is_some() || out.end == super::lcg::End::Closed) {
+            eprintln!(
+                "MIP: LCG: {:?} after {:.2}s (budget {:.2e} ticks): conflicts {} decisions {} restarts {} solutions {} unknown leaves {}, learned {} (added {}), incumbent {:?}",
+                out.end, t0.elapsed().as_secs_f64(), budget_ticks, out.conflicts, out.decisions, out.restarts, out.solutions, out.unknown_leaves, out.learned.len(), added,
+                self.incumbent.as_ref().map(|(z, _)| *z)
+            );
+        }
+        out
+    }
+
     fn resolve_continuous(&mut self, x: &mut Vec<f64>, z: &mut f64) {
         self.warm_rc = None;
         if self.p.is_int.iter().all(|&b| b) || self.time_up() || env_str!("ENOMOTO_MIP_NO_INC_LP").is_some() {
@@ -15891,6 +15990,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
         self.ncl_tree_id0 = self.next_cut_id;
         // 試作 `ENOMOTO_MIP_LU_EXTEND`: LU の延ばし・縮めは木のノードの LP だけで使う (根の LP・根のカットのループでは使わない)
         self.lp.set_lu_extend_tree(true);
+        // 試作 `ENOMOTO_MIP_LCG2` (analysis/lcg_20261202 の段 2): 木に入る前に、根のノードで LCG の探索役を回す (役の枠ができるまでの試しの入口)
+        self.lcg2_root();
         if self.params.verbose && !self.params.submip && self.snap.is_none() && self.watch.is_none() && self.pool_tid == 0 {
             eprintln!("TRSTAT: tree start outer {:.2} solve {:.2} restarts {} lb {:.10e} ub {:.10e}", super::outer_elapsed().unwrap_or(f64::NAN), self.tr_t0, self.params.restarts, self.tr_root_lb, self.incumbent.as_ref().map_or(f64::INFINITY, |(z, _)| *z));
         }
@@ -18370,7 +18471,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
                             st = self.rng ^ 0xA076_1D64_78BD_642F;
                         }
                         let arms = *NODE_ROLES.lock().unwrap_or_else(|e| e.into_inner());
-                        let arm = super::hybrid::thompson_pick(&arms, &mut st);
+                        let na = if noderole('l') { 3 } else { 2 };
+                        let arm = super::hybrid::thompson_pick(&arms[..na], &mut st);
                         NR_RNG.with(|c| c.set(st.max(1)));
                         NR_PREV.with(|c| c.set(Some((arm, self.nr_best(), self.global_lower_bound()))));
                         if arm == 1 {
@@ -18387,6 +18489,19 @@ impl<'a, L: MipLp> Solver<'a, L> {
                             self.heur_label = "";
                             if self.incumbent.as_ref().map_or(f64::INFINITY, |(z, _)| *z) < z0 {
                                 NODEROLE_STATS[3].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                            }
+                        }
+                        // `l`: LCG の探索役。閉じたらノードを刈り込み扱いにする
+                        if arm == 2 {
+                            let it = self.lp.total_iterations().max(1) as f64;
+                            let per_it = crate::ticks::total() / it;
+                            let cap_it = tunable!("ENOMOTO_T_MIP_RHBUDGET_DIVE_Q", 0.05, f64) * it + tunable!("ENOMOTO_T_MIP_RHBUDGET_OFS", 1000u64, u64) as f64;
+                            NODEROLE_STATS[4].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                            let dom = self.dom.clone();
+                            let out = self.lcg_run(&dom, cap_it * per_it, self.secs_left());
+                            if out.end == super::lcg::End::Closed {
+                                NODEROLE_STATS[5].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                                break None;
                             }
                         }
                     }
