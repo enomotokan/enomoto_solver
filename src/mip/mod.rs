@@ -6914,7 +6914,8 @@ fn presolve_mip(p: &MipProblem, verbose: bool, submip: bool, lp_probe_secs: Opti
     };
     if !submip && INTSING_HOLD.with(|h| h.get()) == 0 && !DOMCOL_REPRESOLVING.with(|f| f.get()) && env_def!("ENOMOTO_MIP_DOMCOL", "1").is_some() && intsing_domfirst() && cost_negating_singleton(p) {
         let t0 = std::time::Instant::now();
-        let fix = dominated_binary_fixings(p);
+        let mut fix = dominated_binary_fixings(p);
+        domcol_net_filter(p, &mut fix, verbose);
         let nfree = (0..p.n).filter(|&j| p.col_lo[j] < p.col_up[j]).count();
         let min_frac = tunable!("ENOMOTO_T_MIP_DOMCOL_MIN_FRAC", 0.1, f64);
         let keep = !fix.is_empty() && (domcol_all().is_some() || (fix.len() as f64) >= min_frac * nfree as f64);
@@ -7409,6 +7410,7 @@ fn presolve_mip_depth(p: &MipProblem, verbose: bool, submip: bool, lp_probe_secs
         if verbose {
             eprintln!("MIP: presolve: {} dominated binaries fixed ({:.2}s)", fix.len(), t0.elapsed().as_secs_f64());
         }
+        domcol_net_filter(&prob, &mut fix, verbose);
         // 診断 `ENOMOTO_MIP_DIAG_COSTSHIFT` (analysis/slowm_20261119 §14、振る舞いは変えない): 等式でずらした費用 c' = c − λᵀA_E で固定が増えるか数える
         if env_str!("ENOMOTO_MIP_DIAG_COSTSHIFT").is_some() {
             diag_costshift(&prob, fix.len());
@@ -12694,6 +12696,30 @@ pub(crate) fn domcol_all() -> Option<char> {
         Some(v) if v == "0" || v == "off" => None,
         Some(v) if v.contains('f') => Some('f'),
         Some(_) => Some('r'),
+    }
+}
+
+/// 試作 `ENOMOTO_MIP_DOMCOL_ALL` の `n` (analysis/cpsatpre_20261202 の 7 節): 支配の固定から、今の問題で検出した MCF の網の流量の列を外す。
+/// 流量の列を 0 に固定すると、品種の節点の行が前処理で消え (行が 0 = 0 になる、または残った 2 列の代入でまとまる)、網の検出が食い違うか、
+/// 弱い網になる (nu25-pr12 で根の mcf の伸びが 462 → 287・0)。固定の数の割合の閾値の代わりに、固定で失う構造があるかで決める
+fn domcol_net_filter(prob: &MipProblem, fix: &mut Vec<(usize, f64)>, verbose: bool) {
+    if fix.is_empty() || !env_str!("ENOMOTO_MIP_DOMCOL_ALL").is_some_and(|v| v.contains('n')) {
+        return;
+    }
+    let (nets, _) = mcf::extract(prob);
+    if nets.is_empty() {
+        return;
+    }
+    let mut flow = vec![false; prob.n];
+    for g in &nets {
+        for c in g.flow_cols() {
+            flow[c] = true;
+        }
+    }
+    let before = fix.len();
+    fix.retain(|&(j, _)| !flow[j]);
+    if verbose {
+        eprintln!("MIP: presolve: DOMCOL_ALL n kept {} of {before} dominated binary fixings off the MCF flow columns", fix.len());
     }
 }
 

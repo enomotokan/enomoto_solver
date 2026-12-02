@@ -125,3 +125,8 @@ HEAD の名前が違うのは、台本の取り込み (merge・checkout) で HEA
   v021 も同じ機械でそろえて取り直す。
 - `python run.py 0 retake_dlfix.json res_retake_dlfix.jsonl --retake=dlfix` (PYTHONPATH=/home/user/es_dlfix/python) → `res_retake_dlfix.jsonl`。
   集計は summ.py が取り直しの行で元の行を差し替える。`BEFORE=1` で差し替え前も出す。
+
+## 7. 組み替え (18:50 UTC)
+
+分担 13 (GtSC) が終わり、3・9・12 の残り (push 済みの行で 2.5〜3.1 時間) がほかより 2 時間ほど多いので、`takeover.json` で終わりの 12 組ずつを渡した
+(分担 12 → GtSC、分担 9 → FinV、分担 3 → J2Uo。手伝いは `run.py K --tail` で res_sK_tail.jsonl へ。持ち主は取り込んで回し直す)。
