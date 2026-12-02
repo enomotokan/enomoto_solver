@@ -1,0 +1,13 @@
+"""candabl (既定の候補 cand の部品の切り分け) の設定。名前が _t1 で終われば 1 スレッド、_t4 なら 4 スレッド。
+cand は analysis/rel240_20261202/cfg.py と同じ 4 部品 (D・R・G・V)。
+- def: 固定の版 de61ce3414 の既定。cand: 4 部品を全部足したもの。
+- pX: def に部品 X だけを足したもの。mX: cand から部品 X だけを外したもの。
+  D = ENOMOTO_MIP_DEPDROP=s、R = ENOMOTO_MIP_ROWDOM=1、G = ENOMOTO_MIP_GFRST=1、V = ENOMOTO_MIP_VB_RELAX=1。"""
+PARTS = {"D": ("ENOMOTO_MIP_DEPDROP", "s"), "R": ("ENOMOTO_MIP_ROWDOM", "1"), "G": ("ENOMOTO_MIP_GFRST", "1"), "V": ("ENOMOTO_MIP_VB_RELAX", "1")}
+CAND = dict(PARTS.values())
+BASE = {"def": {}, "cand": dict(CAND)}
+for x, (k, v) in PARTS.items():
+    BASE["p" + x] = {k: v}
+    BASE["m" + x] = {kk: vv for kk, vv in CAND.items() if kk != k}
+NAMES = ["def", "cand"] + ["p" + x for x in PARTS] + ["m" + x for x in PARTS]
+CFGS = {f"{n}_{th}": dict(BASE[n]) for n in NAMES for th in ("t1", "t4")}

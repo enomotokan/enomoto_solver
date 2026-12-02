@@ -1,0 +1,39 @@
+# reg4t: 4 スレッドで今の既定が PyPI 0.2.1 より解けた数で 4 少ない原因 (2026-12-02、親 HEAD5 の依頼)
+
+出どころ: analysis/rel240_20261202 §8 (`summ_before.txt`)。4T の def (de61ce3414) / v021 は 240 問で 1.024 [0.979, 1.071]、
+解けた数 113 → 109。
+
+## 1. 対象
+
+- v021 だけ解けた 8 問 (4T、rel240 の種 1、比の大きい順): comp07-2idx (v021 42.7 秒)・CMS750_4 (87.5 秒)・chromaticindex512-7 (207.5 秒)・
+  wachplan (239.7 秒)・gen-ip054 (285.2 秒)・netdiversion (409.6 秒)・chromaticindex1024-7 (452.2 秒)・app1-2 (478.3 秒)。
+  このうち CMS750_4・chromaticindex512-7・wachplan・gen-ip054・netdiversion は cand なら解ける。
+- def が解なしで v021 に解がある組: neos-3216931-puriri (1T・4T)・rd-rplusc-21 (1T)・irish-electricity (4T)・square47 (4T)
+  (app1-2 の 4T は上と重なる)。
+
+## 2. 手順
+
+1. 同じ機械で v021 と def を種 1〜3・600 秒で回し、揺れか本物かを分ける (`plan1.json` → `res1.jsonl`、78 回)。
+   順は上の問題の順 (1 問ずつ v021・def を種 1〜3)、続けて解なしの組。
+2. 本物の後退なら、0.2.1 の後に既定になった部品を 1 つずつ外して (`cfg.py` の OFF、`off-<名>_tN`) 効いているものを突き止める。
+3. その後退が今の先端 (CONTLP・FJ の符号・DLSTRICT の直しなど入り) でも残るかを確かめる。COMPSPLIT で分かれる問題
+   (analysis/dlcomp_20261202/which.jsonl) は DLSTRICT の後退の取り直し中なので、それを考えに入れる。
+
+## 3. 台本と版
+
+- `run.py`: analysis/rel240_20261202/run.py の写し (分担・takeover・`--tail` を外し、計測の worktree を `REG_WT` で渡す)。
+  `REG_WT=/home/user/es_rel240 timeout 6900 python run.py plan1.json res1.jsonl` (止まったら同じ命令で続きから)。
+- 計測の worktree `/home/user/es_rel240` (rel240 の分担 5 と同じ): src・python・Cargo・pyproject は de61ce3414 と差なし
+  (`git diff --stat de61ce3414 -- src python Cargo.toml Cargo.lock pyproject.toml` が空、src/mip/hybrid.rs なし)。
+  拡張は 12-02 08:50 UTC に作ったもの (check_default 一致: mik 3969・markshare 216850)。
+  HEAD は 886953313 (analysis/rel240_20261202 だけを枝の先頭から取り込んだ merge) なので、行の ver 欄は `cur-886953313` になるが中身は de61ce3414。
+- v021: 同じ worktree の `.v021env` (枝 wheels-v021 の wheel を scripts/setup_pypi.sh で入れたもの、PyPI からは取っていない)。
+  0.2.1 の wheel は LTO + PGO のリリースの作りで、def はこの機械での `pip install -e .` の作り (作りの違いも差に入る)。
+- 機械: Intel Xeon @ 2.30GHz・4 コア・16 GB (rel240 の分担 5 と同じ。rel240 の行の多くは 2.10GHz の機械)。
+- 0.2.1 (74c9e6092) は 0.2.0 + 誤答の直しで、src は枝の 11-27 19:50 (f01bba2d2) まで。外す部品は
+  analysis/cut1t_20261129/cfg.py の OFF (11-27 以降) に、その後の既定化 (PAR4ROLE・DEGEN_BRANCH・止まらない・OOM の直し・MCF_REPAIR・
+  COMPSPLIT・FORCEQ_INT・ROOTLP_SCALE_RACE・OVERRUN_DL・DLSTRICT・NRA の u と K2Y) を足した 23 種 (環境変数の名は全部 src にあることを確かめた)。
+
+## 4. 結果
+
+(計測中)
