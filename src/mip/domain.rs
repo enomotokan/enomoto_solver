@@ -31,6 +31,12 @@ struct Change {
 
 /// 双対証明の通し番号を入れた理由の値の始まり ([`Domain::set_proof_tag`])。
 const PROOF_REASON_BASE: i32 = -1001;
+/// 試作 `ENOMOTO_MIP_LCG1` の `o` ([`super::lcg1`]): 目的の伝播で締めた変更の理由 (`Domain::set_obj_tag`)。衝突解析では
+/// 呼び出し側の [`ProofLookup`] が目的の行と打ち切り値を返す
+pub const OBJ_REASON: i32 = -1000;
+/// 試作 `ENOMOTO_MIP_LCG1` の `i`: 含意表 (クリークの含意) の伝播で締めた変更の理由。解析では、締めた文字と同時に成り立たない文字のうち
+/// 変更より前に成り立っていたもの 1 つで説明する
+pub const IMPL_REASON: i32 = -999;
 /// カットのプールの伝播の、写しの表の番号を入れた理由の値の始まり ([`Domain::set_cut_tag`])。
 const CUT_REASON_BASE: i32 = -1_000_000_001;
 
@@ -40,7 +46,21 @@ pub static CUT_REASON_EXPLAINED: std::sync::atomic::AtomicU64 = std::sync::atomi
 
 /// 理由の値が双対証明の通し番号を持てば、その番号。
 pub fn proof_reason_id(r: i32) -> Option<u64> {
-    (r <= PROOF_REASON_BASE && r > CUT_REASON_BASE).then(|| (PROOF_REASON_BASE - r) as u64)
+    // 通し番号は 999_000_000 未満 ([`Domain::set_proof_tag`])。その下は [`RC_REASON_BASE`] の範囲
+    (r <= PROOF_REASON_BASE && r > PROOF_REASON_BASE - 999_000_000).then(|| (PROOF_REASON_BASE - r) as u64)
+}
+
+/// 試作 `ENOMOTO_MIP_LCG1` の `r`: 局所の被約費用固定の理由 (保存した証明の行の通し番号を [`RC_REASON_SPAN`] で割った余り) の始まり
+pub const RC_REASON_BASE: i32 = -999_100_000;
+/// [`RC_REASON_BASE`] の範囲の幅 (双対証明の範囲 (-999_001_001 まで) とカットの写しの範囲 ([`CUT_REASON_BASE`] 以下) の間)
+pub const RC_REASON_SPAN: u64 = 800_000;
+
+/// 診断 (試作 `ENOMOTO_MIP_LCG1`): 衝突解析で遡った変更の数 ([目的の伝播, 含意表, 局所の被約費用固定])。全スレッドの合計
+pub static LCG1_EXPL: [std::sync::atomic::AtomicU64; 3] = [const { std::sync::atomic::AtomicU64::new(0) }; 3];
+
+/// 理由の値が局所の被約費用固定の行の番号 (の余り) を持てば、その余り
+pub fn rc_reason_id(r: i32) -> Option<u64> {
+    (r <= RC_REASON_BASE && i64::from(r) > i64::from(RC_REASON_BASE) - RC_REASON_SPAN as i64).then(|| (RC_REASON_BASE - r) as u64)
 }
 
 /// 理由の値がカットの写しの表の番号を持てば、その番号。
@@ -311,6 +331,18 @@ impl Domain {
     /// 診断用: 列 `j` の側 `upper` の境界を最後に変えた記録 (位置, 理由, 変更前, 変更後)。記録になければ `None` (根の状態の境界)。
     pub fn last_change_of(&self, j: usize, upper: bool) -> Option<(usize, i64, f64, f64)> {
         self.stack.iter().enumerate().rev().find(|(_, c)| c.col == j && c.upper == upper).map(|(k, c)| (k, c.reason as i64, c.old, c.new))
+    }
+
+    /// 試作 `ENOMOTO_MIP_LCG1` の `w`・`b`: リテラル (列, 上限か, 値) ごとの、その (列, 側) を最後に変えた記録の位置 (記録になければ `None`) と
+    /// 決定の段 (その位置までの決定 (理由 `-1`) の数。記録になければ 0)
+    pub fn lit_pos_levels(&self, lits: &[(usize, bool, f64)]) -> Vec<(Option<usize>, u32)> {
+        let dec: Vec<usize> = (0..self.stack.len()).filter(|&k| self.stack[k].reason == -1).collect();
+        lits.iter()
+            .map(|&(j, upper, _)| {
+                let pos = self.stack.iter().rposition(|c| c.col == j && c.upper == upper);
+                (pos, pos.map_or(0, |k| dec.partition_point(|&d| d <= k) as u32))
+            })
+            .collect()
     }
 
     pub fn changes_since(&self, pos: usize) -> impl Iterator<Item = (usize, bool, f64)> + '_ {
@@ -799,6 +831,9 @@ impl Domain {
                     let saved_reason = self.cur_reason;
                     if env_str!("ENOMOTO_MIP_DEBUG_IMPL_TAG").is_some() {
                         self.cur_reason = -9;
+                    } else if super::lcg1('i') {
+                        // 試作 `ENOMOTO_MIP_LCG1` の `i`: 決定と区別し、衝突解析で相手の文字から説明する ([`IMPL_REASON`])
+                        self.cur_reason = IMPL_REASON;
                     }
                     for &c in &adj[lit] {
                         let k = (c / 2) as usize;
@@ -1202,7 +1237,25 @@ impl Domain {
         self.cur_reason = if id < 999_000_000 { PROOF_REASON_BASE - id as i32 } else { -6 };
     }
 
-    /// 同じ試作: 以後の変更を「カットのプールの伝播で、写しの表の `idx` 番のカットで締めた」として記録する (番号が大きすぎれば従来の `-9`)。
+    /// 試作 `ENOMOTO_MIP_LCG1` の `r`: 以後の変更を「通し番号 `id` の局所の被約費用固定の行で締めた」として記録する ([`RC_REASON_BASE`])
+    pub fn set_rc_tag(&mut self, id: u64) {
+        self.cur_reason = RC_REASON_BASE - (id % RC_REASON_SPAN) as i32;
+    }
+
+    /// 最後の変更の理由を外からの変更の `tag` ([`Self::set_external_tag`] と同じ値) に置き換える (`LCG1` の `r` で、行から説明できないと分かった固定を葉に戻す)
+    pub fn retag_last_external(&mut self, tag: i32) {
+        if let Some(c) = self.stack.last_mut() {
+            c.reason = -2 - tag;
+        }
+    }
+
+    /// 試作 `ENOMOTO_MIP_LCG1` の `o`: 以後の変更を「目的の伝播で締めた」として記録する ([`OBJ_REASON`])
+    pub fn set_obj_tag(&mut self) {
+        self.cur_reason = OBJ_REASON;
+    }
+
+    /// `ENOMOTO_MIP_CONFLICT_PROOF_EXPLAIN` と同じ試作: 以後の変更を「カットのプールの伝播で、写しの表の `idx` 番のカットで締めた」として記録する
+    /// (番号が大きすぎれば従来の `-9`)。
     pub fn set_cut_tag(&mut self, idx: usize) {
         self.cur_reason = if idx < 1_000_000_000 { CUT_REASON_BASE - idx as i32 } else { -9 };
     }
@@ -1327,6 +1380,13 @@ impl Domain {
             if r >= 0 {
                 return true;
             }
+            // 試作 `ENOMOTO_MIP_LCG1` の `o`・`i`: 目的の伝播 (行は呼び出し側が返す)・含意表の伝播
+            if r == OBJ_REASON {
+                return proofs.is_some();
+            }
+            if r == IMPL_REASON {
+                return true;
+            }
             if proofs.is_none() || r > PROOF_REASON_BASE {
                 return false;
             }
@@ -1387,6 +1447,33 @@ impl Domain {
             }
             if k == NONE { None } else { Some(k) }
         };
+        // 試作 `ENOMOTO_MIP_LCG1` の `i`: 含意表の伝播による変更 `k` の説明。締めた 0-1 列 j の文字 (上限 0 なら x_j = 1 (文字 2j)、
+        // 下限 1 なら x_j = 0 (文字 2j+1)) と同時に成り立たない文字のうち、`k` より前に成り立っていたもの 1 つ。大域的に成り立てば説明は空
+        // (`Some(None)`)、見つからなければ `None` (含意表が置き換えられたときなど。遡れない変更として扱う)
+        let impl_expl = |k: usize| -> Option<Option<usize>> {
+            let c = &self.stack[k];
+            let adj = self.impl_adj.as_ref()?;
+            let lit = 2 * c.col + usize::from(!c.upper);
+            let mut found: Option<usize> = None;
+            for &e in adj.get(lit)? {
+                let m = (e / 2) as usize;
+                // 文字 e: 偶数なら x_m = 1 (下限 >= 1)、奇数なら x_m = 0 (上限 <= 0)
+                let want_upper = e % 2 == 1;
+                if if want_upper { gup(m) <= 0.0 } else { glo(m) >= 1.0 } {
+                    return Some(None);
+                }
+                if found.is_none() {
+                    if let Some(k2) = latest_before(m, want_upper, k) {
+                        let v = self.stack[k2].new;
+                        if if want_upper { v <= 0.0 } else { v >= 1.0 } {
+                            found = Some(k2);
+                        }
+                    }
+                }
+            }
+            found.map(Some)
+        };
+        let resolvable = |k: usize| -> bool { resolvable(k) && (self.stack[k].reason != IMPL_REASON || impl_expl(k).is_some()) };
         // 1 回の解析で調べる行の項の数の上限 (長い行の問題で解析が重くなりすぎないように)
         let budget = std::cell::Cell::new(tunable!("ENOMOTO_T_MIP_CONFLICT_WORK", 200_000usize, usize));
         // `sum_j a_j x_j >= m_req` (x_j は a_j > 0 なら下限、a_j < 0 なら上限) を示す、位置 `before` より前の変更の組。
@@ -1472,8 +1559,16 @@ impl Domain {
             let (terms, row_up, row_lo): (&[(usize, f64)], f64, f64) = if c.reason >= 0 {
                 let r = c.reason as usize;
                 (&p.rows[r][..], p.row_up[r], p.row_lo[r])
+            } else if c.reason == IMPL_REASON {
+                LCG1_EXPL[1].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                return impl_expl(k).map(|e| e.into_iter().collect());
             } else {
-                let Some(f) = proofs.filter(|_| c.reason <= PROOF_REASON_BASE) else { return None };
+                if c.reason == OBJ_REASON {
+                    LCG1_EXPL[0].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                } else if rc_reason_id(c.reason).is_some() {
+                    LCG1_EXPL[2].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                }
+                let Some(f) = proofs.filter(|_| c.reason <= PROOF_REASON_BASE || c.reason == OBJ_REASON) else { return None };
                 if c.reason <= CUT_REASON_BASE {
                     CUT_REASON_EXPLAINED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 }
