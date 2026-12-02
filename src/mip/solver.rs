@@ -156,7 +156,8 @@ pub(super) fn shift_heurs_int() -> bool {
 /// 作業者) に当たる「LP の潜り」の役。値の文字:
 /// - `r`: 根のヒューリスティクスで、暫定解があっても LP の潜り (分数ダイビング) を 1 本回す (今は暫定解がない間 (`noinc_like`) だけ回す)。
 /// - `c`: 根のカットのラウンドの合間に、LP の潜りを HYBRID `t` の時分け ([`Solver::hybrid_ts_tick`] の腕 [`super::hybrid::ARM_DIVE`]) で回す。
-///   HYBRID なしなら {木, LP の潜り} の 2 本から Thompson で選ぶ。1 本の長さは `t` の窓の秒まで。
+///   HYBRID なしなら {木, LP の潜り} の 2 本から Thompson で選ぶ (各腕を先に 1 回ずつ引く、GU3W の 19 節)。1 本は自然な長さ (葉か W 反復まで) で、
+///   その手間が次の木の窓の長さになる。
 /// - `t`: 木で待ち行列から取ったノード (潜りの始め) ごとに、役 {既定のノード処理, LP の潜り} を Thompson 抽出 ([`super::hybrid::thompson_pick`]) で選ぶ。
 ///   LP の潜りはそのノードの LP 解から分数ダイビングを 1 本回し、ノード自体は今の規則のまま処理する (潜っただけでは閉じない)。
 ///   当たり: 選んでから次に待ち行列から取るまでに、暫定解 (全スレッドの最良) が良くなったか、全体の下界が上がったか。
@@ -29837,6 +29838,15 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if self.work_counted() {
             WORK_BASE.fetch_add(self.lp.total_iterations() + self.heur_iters, std::sync::atomic::Ordering::Relaxed);
         }
+        // 試作 `ENOMOTO_MIP_MCFCARRY` ([`super::mcf::McfCarry`]): 根で見つけた網と網の行の中身を、再スタートの後の問題へ持ち越す
+        if super::mcf::carry_on() && !self.params.submip && self.depdrop_aux.is_none() {
+            let p = self.p;
+            if let Some(nets) = self.mcf_nets.as_ref().filter(|g| !g.is_empty()) {
+                let rows: std::collections::HashMap<usize, (Vec<(usize, f64)>, f64, f64)> =
+                    nets.iter().flat_map(|g| g.rows()).filter(|&r| r < p.m).map(|r| (r, (p.rows[r].clone(), p.row_lo[r], p.row_up[r]))).collect();
+                super::RESTART_MCF.with(|c| *c.borrow_mut() = Some(Box::new(super::mcf::McfCarry { nets: nets.to_vec(), rows, mapped: None })));
+            }
+        }
         let params = MipParams {
             time_limit: remaining,
             node_limit: self.params.node_limit.saturating_sub(self.nodes),
@@ -31658,7 +31668,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
         use super::hybrid::{has, ARM_ALNS, ARM_DIVE, ARM_LCG, ARM_LS, ARM_NAMES, ARM_SHAVE};
         let now = self.start.elapsed().as_secs_f64();
         let z = self.incumbent.as_ref().map(|(z, _)| *z);
-        let lb = self.global_lower_bound();
+        // 根のカットのラウンドの合間 (hook 0) は、カットで上がった下界 (`root_cut_lb`) も含める。`global_lower_bound` は根の間は根の LP の値
+        // (`cur_lb`) のままで、「木の腕 = カットのラウンドを続ける」が当たることがなかった (GU3W と合意)
+        let lb = if hook == 0 { self.global_lower_bound().max(self.root_cut_lb) } else { self.global_lower_bound() };
         if self.hy_ts.is_none() {
             self.hy_ts = Some(super::hybrid::Thompson::new(self.rng, z, lb));
         }
@@ -31710,7 +31722,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     let t0 = Instant::now();
                     self.alns_cp_timed(&x, secs).unwrap_or((t0.elapsed().as_secs_f64(), false))
                 }
-                ARM_DIVE => self.noderole_root_dive(secs),
+                // LP の潜りは窓の秒で切らず、自然な 1 本 (葉に着くか W 反復まで、残り時間の半分まで) を回す。その手間が次の木の窓の長さになる
+                // ([`super::hybrid::Thompson::after`] の `len`)。最初の窓が「求解の始めからの秒」にならない (親の指示、GU3W の Bank・MIXSLICE と同じ考え)
+                ARM_DIVE => self.noderole_root_dive(0.5 * self.secs_left()),
                 ARM_LCG => self.hybrid_lcg_run(secs),
                 _ => {
                     let (_, ok, used) = self.hybrid_shave_run(secs, lb, z);
@@ -31720,7 +31734,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         };
         let now2 = self.start.elapsed().as_secs_f64();
         let z2 = self.incumbent.as_ref().map(|(z, _)| *z);
-        let lb2 = self.global_lower_bound();
+        let lb2 = if hook == 0 { self.global_lower_bound().max(self.root_cut_lb) } else { self.global_lower_bound() };
         let ts = self.hy_ts.as_mut().unwrap();
         ts.after(arm, used, hit, now2, z2, lb2);
         if self.params.verbose {
@@ -31736,9 +31750,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// 反復の上限はここまでの LP 反復 W (`r` と同じ)、時間は `t` の窓の秒 `secs` まで (その間だけ `heur_stop` を早める)。戻り値は (使った秒, 暫定解が良くなったか)
     fn noderole_root_dive(&mut self, secs: f64) -> (f64, bool) {
         let t0 = Instant::now();
-        let stop = t0 + std::time::Duration::from_secs_f64(secs.max(0.0));
         let prev_stop = self.heur_stop;
-        self.heur_stop = Some(prev_stop.map_or(stop, |d| d.min(stop)));
+        // 時間の上限がない求解では `secs` が無限 (期限は置かない)
+        if secs.is_finite() {
+            let stop = t0 + crate::cancel::secs(secs.max(0.0));
+            self.heur_stop = Some(prev_stop.map_or(stop, |d| d.min(stop)));
+        }
         let z0 = self.incumbent.as_ref().map_or(f64::INFINITY, |(z, _)| *z);
         let cap = self.lp.total_iterations() + tunable!("ENOMOTO_T_MIP_RHBUDGET_OFS", 1000u64, u64);
         let bound = self.prune_limit();
