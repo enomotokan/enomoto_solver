@@ -12,13 +12,19 @@ CP-SAT の解は元の問題で確かめた破れ (viol) を見る。viol > 1e-6
 - 最適性の証明: 状態が optimal の回の数。CP-SAT は連続変数を整数に倍率をかけて置き換え、小数の係数も近似して解くので、
   連続変数を含む問題 (mixed) の optimal は元の問題の最適性の証明にならない。そこで「証明が既知の最適値と食い違う」回
   (解が破れ (viol > 1e-6) か、主ギャップが 1e-6 を超える。1e-6 は破れの判定と同じ許容) も数え、括弧で添え、一覧も出す。
-  既知の値が最良値 (kind best) の問題は食い違いを数えない。"""
+  既知の値が最良値 (kind best) の問題は食い違いを数えない。実行不能が既知の問題は外してあるので、状態 infeasible の回
+  (CP-SAT が読み込み直後に実行不能と返す回がある) も誤った証明として食い違いに数える (証明の数には入れない)。
+- 当方の暫定解の履歴 (`MIP-INC`) は、問題を成分に分けて解く経路 (COMPSPLIT) では成分ごとの目的値を記録してしまい、
+  また最後の改善が記録に入らない経路もある。履歴の最後の値が最後の目的値と合わない (相対 1e-6 を超えて違う) 回は
+  履歴を信用できないので、その組 (両ソルバー) を primal integral と最初の解の時刻の比べから外す (主ギャップ・証明には残す)。
+  外した組の数は表の「PI の組」の列に出し、問題の一覧も出す。"""
 import collections, glob, json, math, sys
 from pathlib import Path
 D = Path(__file__).resolve().parent
 WT = D.parents[1]
 PERPROB = "--perprob" in sys.argv
-files = [a for a in sys.argv[1:] if not a.startswith("--")] or [str(D / "res_s*.jsonl")]
+# res_fix.jsonl (refix.py が取り直した CP-SAT の回) は最後に読み、同じ組を置き換える
+files = [a for a in sys.argv[1:] if not a.startswith("--")] or [str(D / "res_s*.jsonl"), str(D / "res_fix.jsonl")]
 R = {}
 for f in files:
     for g in glob.glob(f):
@@ -78,8 +84,20 @@ def proved(r):
 
 
 def wrong(r, ref, sol):
-    """最適と返したのに既知の最適値と合わない"""
+    """最適と返したのに既知の最適値と合わない、または実行可能と分かっている問題を実行不能と返した"""
+    if str(r["result"].get("status") or "") == "infeasible":
+        return True
     return proved(r) and sol["kind"] == "opt" and (not usable(r) or final(r, ref) > VIOL)
+
+
+def trace_ok(r):
+    """当方の履歴の最後の値が最後の目的値と合うか (CP-SAT は最後の値を objective で置き換えているので常に合う)"""
+    res = r["result"]
+    tr = res.get("trace") or []
+    z = res.get("objective")
+    if not tr:
+        return not isinstance(z, (int, float))
+    return isinstance(z, (int, float)) and abs(z - tr[-1][1]) <= 1e-6 * max(1.0, abs(z))
 
 
 def group(p):
@@ -109,7 +127,8 @@ for (p, s, th, seed), r in R.items():
     rows[th].append(dict(p=p, seed=seed, g=group(p), io=integral(r, ref, tl), ic=integral(c, ref, tl), fo=final(r, ref), fc=final(c, ref),
                          to=first(r, tl), tc=first(c, tl), viol=c["result"].get("viol"),
                          po=proved(r), pc=proved(c), wo=wrong(r, ref, sol), wc=wrong(c, ref, sol),
-                         zo=r["result"].get("objective"), zc=c["result"].get("objective"), ref=ref))
+                         zo=r["result"].get("objective"), zc=c["result"].get("objective"), ref=ref, tok=trace_ok(r),
+                         so=r["result"].get("status"), sc=c["result"].get("status")))
 print(f"行 {len(R)}、crash・読み込み失敗・model_invalid {len(crash)} {crash[:12]}")
 
 
@@ -121,35 +140,40 @@ def line(name, L):
     n = len(L)
     if not n:
         return
-    w = sum(1 for x in L if x["ic"] < x["io"] - 1e-9); lo = sum(1 for x in L if x["ic"] > x["io"] + 1e-9)
+    T = [x for x in L if x["tok"]]; nt = len(T)
+    if not nt:
+        T = [dict(io=0.0, ic=0.0, to=0.0, tc=0.0)]
+    w = sum(1 for x in L if x["tok"] and x["ic"] < x["io"] - 1e-9); lo = sum(1 for x in L if x["tok"] and x["ic"] > x["io"] + 1e-9)
     wf = sum(1 for x in L if x["fc"] < x["fo"] - 1e-9); lf = sum(1 for x in L if x["fc"] > x["fo"] + 1e-9)
-    mo = sum(x["io"] for x in L) / n; mc = sum(x["ic"] for x in L) / n
+    mo = sum(x["io"] for x in T) / len(T); mc = sum(x["ic"] for x in T) / len(T)
     fo = sum(x["fo"] for x in L) / n; fc = sum(x["fc"] for x in L) / n
     so = sum(1 for x in L if x["fo"] == 0.0); sc = sum(1 for x in L if x["fc"] == 0.0)
     ho = sum(1 for x in L if x["fo"] < 1.0); hc = sum(1 for x in L if x["fc"] < 1.0)
-    t1o = sgm([x["to"] for x in L]); t1c = sgm([x["tc"] for x in L])
+    t1o = sgm([x["to"] for x in T]); t1c = sgm([x["tc"] for x in T])
     po = sum(x["po"] for x in L); pc = sum(x["pc"] for x in L); wo = sum(x["wo"] for x in L); wc = sum(x["wc"] for x in L)
-    print(f"| {name} | {n} | {mo:.4f} | {mc:.4f} | {w} / {lo} | {fo:.4f} | {fc:.4f} | {wf} / {lf} | {so} / {sc} | {ho} / {hc} | {t1o:.2f} / {t1c:.2f} | {po} ({wo}) / {pc} ({wc}) |")
+    print(f"| {name} | {n} | {nt} | {mo:.4f} | {mc:.4f} | {w} / {lo} | {fo:.4f} | {fc:.4f} | {wf} / {lf} | {so} / {sc} | {ho} / {hc} | {t1o:.2f} / {t1c:.2f} | {po} ({wo}) / {pc} ({wc}) | {sum(1 for x in L if x["sc"] == "infeasible")} |")
 
 
 for th in sorted(rows):
     L = rows[th]
     print(f"\n== {th} スレッド (CP-SAT の解の破れ > {VIOL:g}: {nviol[th]} 回。左が当方、右が CP-SAT)\n")
-    print("| 型 | 問題 | 当方 PI | CP-SAT PI | PI で CP-SAT 勝ち / 負け | 当方 主ギャップ | CP-SAT 主ギャップ | 主ギャップで CP-SAT 勝ち / 負け | 既知の値に届いた | 解あり | 最初の解 SGM 秒 (ずらし 1) | 最適性の証明 (うち既知の最適値と食い違い) |")
-    print("|---|---:|---:|---:|---|---:|---:|---|---|---|---|---|")
+    print("| 型 | 組 | PI の組 | 当方 PI | CP-SAT PI | PI で CP-SAT 勝ち / 負け | 当方 主ギャップ | CP-SAT 主ギャップ | 主ギャップで CP-SAT 勝ち / 負け | 既知の値に届いた | 解あり | 最初の解 SGM 秒 (ずらし 1) | 最適性の証明 (食い違い。実行不能の誤りも含む) | CP-SAT が実行不能と返した |")
+    print("|---|---:|---:|---:|---:|---|---:|---:|---|---|---|---|---|---:|")
     line("全部", L)
     line("整数だけ (bin+int)", [x for x in L if x["g"][0] in ("bin", "int")])
     for k in ("bin", "int", "mixed"):
         line(k, [x for x in L if x["g"][0] == k])
         for s in ("sppc", "other"):
             line(f"{k} ・{s}", [x for x in L if x["g"] == (k, s)])
+    B = sorted({x["p"] for x in L if not x["tok"]})
+    print(f"\n当方の履歴が最後の目的値と合わず、PI・最初の解から外した組 ({sum(1 for x in L if not x['tok'])} 組): {' '.join(B)}")
     W = [x for x in L if x["wo"] or x["wc"]]
     print(f"\n証明が既知の最適値と食い違う回 ({len(W)} 回):")
     for x in sorted(W, key=lambda x: x["p"]):
-        print(f"  {x['p']} [{x['g'][0]}] 既知 {x['ref']}  当方 {'optimal' if x['po'] else '-'} {x['zo']}  CP-SAT {'optimal' if x['pc'] else '-'} {x['zc']}"
+        print(f"  {x['p']} [{x['g'][0]}] 既知 {x['ref']}  当方 {x['so']} {x['zo']}  CP-SAT {x['sc']} {x['zc']}"
               + (f"  viol {x['viol']:.1e}" if x['viol'] else ""))
     if PERPROB:
         print("\n問題ごと (PI 当方 / CP-SAT、主ギャップ 当方 / CP-SAT、CP-SAT の差が大きい順):")
         for x in sorted(L, key=lambda x: x["ic"] - x["io"]):
-            print(f"  {x['p']} [{x['g'][0]},{x['g'][1]}] PI {x['io']:.3f} / {x['ic']:.3f}  gap {x['fo']:.4f} / {x['fc']:.4f}  first {x['to']:.1f} / {x['tc']:.1f}"
+            print(f"  {x['p']} [{x['g'][0]},{x['g'][1]}]{'' if x['tok'] else ' (履歴外し)'} PI {x['io']:.3f} / {x['ic']:.3f}  gap {x['fo']:.4f} / {x['fc']:.4f}  first {x['to']:.1f} / {x['tc']:.1f}"
                   + (f"  viol {x['viol']:.1e}" if x['viol'] else ""))
