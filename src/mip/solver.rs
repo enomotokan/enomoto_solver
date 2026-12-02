@@ -1234,7 +1234,7 @@ pub(super) struct Solver<'a, L: MipLp> {
     /// 試作 `ENOMOTO_MIP_HYBRID` の `a` (根の ALNS-CP の役) の貯え
     hy_alns: Option<super::hybrid::Bank>,
     /// 試作 `ENOMOTO_MIP_HYBRID` の `t` (役の配分の Thompson 抽出) の状態
-    hy_ts: Option<super::hybrid::Thompson>,
+    pub(super) hy_ts: Option<super::hybrid::Thompson>,
     /// RENS の固定率の記録 (成功したときの固定率の合計と回数、サブ MIP が実行不能だったときの合計と回数)。
     pub(super) rens_succ: (f64, u32),
     pub(super) rens_infeas: (f64, u32),
@@ -12940,9 +12940,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 // 終わり (止める合図) か `ENOMOTO_T_MIP_FJ_NOSOL_FRAC` (0.25) × 時間上限まで種を変えた FJ2 を続ける。主のスレッドが
                 // FJ のスレッド以外から暫定解を得たら (`fj_has_inc`) 延長をやめる。`=2` は混ぜる形 (FJ_LMIP_MIX) で、FJ のスレッドの解しか
                 // ない間は解があっても同じ秒数まで続ける (Local-MIP の改善)
+                // 試作 `ENOMOTO_MIP_HYBRID` の `t` (README 16 節): 0.25 の定数で止めず、根のカットのループの終わり (止める合図) まで続ける
+                // (その後は木の中で Thompson 抽出が局所探索の取り分を決める)
+                let nosol_frac = if super::hybrid::has('t') { 1.0 } else { tunable!("ENOMOTO_T_MIP_FJ_NOSOL_FRAC", 0.25, f64) };
                 let nosol_cap = if env_def!("ENOMOTO_MIP_FJ_NOSOL_EXTEND", "2").is_some() && ftl.is_finite() {
                     // `j`: スレッドの手間の時計はスレッドの始めから数えるので、主の経過秒は引かない
-                    tunable!("ENOMOTO_T_MIP_FJ_NOSOL_FRAC", 0.25, f64) * ftl - if tk_j { 0.0 } else { self.start.elapsed().as_secs_f64() }
+                    nosol_frac * ftl - if tk_j { 0.0 } else { self.start.elapsed().as_secs_f64() }
                 } else {
                     0.0
                 };
@@ -13432,6 +13435,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
             st
         } else if probe_cols_only_warm && root_kind == Some(4) && (probe_basis_guard_has('r') || probe_basis_guard_has('x')) {
             self.probe_basis_guard_solve()
+        } else if super::hybrid::has('p') && mip_threads() == 1 && root_kind == Some(4) && !proof_only() && self.fj_thread.is_none() {
+            // 試作 `ENOMOTO_MIP_HYBRID` の `p` ([`Self::with_root_lp_ls`]): 1 スレッドの根の LP の反復の合間に局所探索を時分けで回す
+            self.with_root_lp_ls(|s| s.lp.solve(&SolveLimits { deadline: s.deadline, ..Default::default() }))
         } else {
             self.lp.solve(&SolveLimits { deadline: self.deadline, ..Default::default() })
         };
