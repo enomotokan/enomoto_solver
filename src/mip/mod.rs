@@ -35,6 +35,7 @@ pub(crate) mod localmip;
 pub(crate) mod fjsub;
 mod heuristics;
 mod t1primal;
+mod hybrid;
 mod subb;
 mod alns_cp;
 pub(crate) mod sympre;
@@ -106,6 +107,42 @@ use solver::{MipParams, MipStatus};
 pub(crate) fn dlstrict(c: char) -> bool {
     static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     V.get_or_init(|| env_def!("ENOMOTO_MIP_DLSTRICT", "1").map(|v| if v == "1" { "epwf".to_string() } else { v.to_string() }).unwrap_or_default()).contains(c)
+}
+
+/// 試作 `ENOMOTO_MIP_LCG1` (既定オフ、analysis/lcg_20261202 の段 1): LCG の探索役の土台。値の文字で部品を選ぶ (新しい閾値はない)。
+/// - `o`: 目的の伝播で締めた境界に理由 (目的の行と打ち切り値) を付け、衝突解析で遡れるようにする (今は葉)
+/// - `i`: 含意表 (クリークの含意) の伝播で締めた 0-1 列に理由を付ける (今は決定 `-1` に見えて段の区切りになる)。解析では、
+///   締める前に成り立っていた相手の文字 1 つで説明する
+/// - `r`: 局所の被約費用固定に理由 (ノードの LP の双対から作る証明の行) を付ける
+/// - `k`: リテラルの衝突を再スタート (前処理からのやり直し) を越えて持ち越す
+/// - `w`: リテラルの衝突の伝播を 2 watched literal にする、`b`: 衝突に LBD を持たせ、捨てるときに使う
+pub(crate) fn lcg1(c: char) -> bool {
+    static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    V.get_or_init(|| env_str!("ENOMOTO_MIP_LCG1").map(|v| if v == "1" { "oirkwb".to_string() } else { v.to_string() }).unwrap_or_default()).contains(c)
+}
+
+/// 試作 `ENOMOTO_MIP_DIVENOGOOD` (既定オフ、analysis/divenogood_20261202): ダイビングで行き詰まったときの衝突を衝突のプールに入れ、木と後の
+/// ダイビングで使う。値の文字で部品を選ぶ (`1` = `cfp`)。`c`: 伝播の矛盾から衝突解析 (1-UIP) をして入れる。`f`: LP の実行不能から実行不能の証明
+/// (Farkas) を作り、そこから衝突解析をして入れる。`p`: ダイビングの伝播で衝突のプールも伝播する (後のダイビングが同じ失敗を避ける)
+pub(crate) fn divenogood(c: char) -> bool {
+    static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    V.get_or_init(|| env_str!("ENOMOTO_MIP_DIVENOGOOD").filter(|v| *v != "0").map(|v| if v == "1" { "cfp".to_string() } else { v.to_string() }).unwrap_or_default()).contains(c)
+}
+
+/// 試作 `ENOMOTO_MIP_LSBOOST` (既定オフ、analysis/lsboost_20261202): FJ・Local-MIP・FP の中身の強化。値の文字で部品を選ぶ (`1` = `rbdqfjg`。`e` は定数を持ち込むので `1` に含めない)。
+/// 新しい閾値は置かない (`e` の 0.95 だけは CP-SAT の既定を持ち込む)。どれもスレッドごとの乱数・手数だけで決まり、スレッドの数に依らない。
+/// `r` = Local-MIP の再出発を、重みを残したまま違反の最良点 (チェックポイント) へ戻すやり方と、今の全部やり直しの交互にする (cuOpt の escape)、
+/// `b` = Local-MIP の手の比べの同点を robust bonus (行の余裕が許容誤差を超えて「しっかり満たす」行になるかの重み付きの数) で崩す、
+/// `d` = Local-MIP の重みを上げるとき、DDFW の寄付 (上げた分を、同じ列でつながる満たされた行で重みの最も大きい 1 本から引く。下限 1)、
+/// `q` = Local-MIP の全部やり直しを暫定解から始めるときも、暫定解がないときと同じく整数列を乱数で崩す (CP-SAT の fj_restart の perturb)、
+/// `f` = Feasibility Pump が循環しても終わらず、その丸めの点から FJ2・Local-MIP (やり直しの判断まで) を回し、だめなら整数列を乱数で崩して続ける、
+/// `j` = FJ2 が最後の改善からの手間の上限に着いても止めず、全体の手間の上限まで、最良の解 (なければ最初の点) を崩した点から重みを戻して再出発する
+/// (CP-SAT の fj_restart)、`e` = FJ2 の重みの増分を上げるたびに 1/0.95 倍にする (CP-SAT の fj の decay。`ENOMOTO_T_MIP_LSBOOST_DECAY`)、
+/// `g` = 主の暫定解 (RENS・RINS などの解も含む全体の最良) を FJ・Local-MIP の混ぜる形 ([`heuristics::fj_lmip_mix`]) の Local-MIP へ渡し、
+/// Local-MIP の最良より良ければそこから続ける (以後のやり直しもその解から。analysis/survey_20261202 の案 2)
+pub(crate) fn lsboost(c: char) -> bool {
+    static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    V.get_or_init(|| env_str!("ENOMOTO_MIP_LSBOOST").filter(|v| *v != "0" && *v != "off").map(|v| if v == "1" { "rbdqfjg".to_string() } else { v.to_string() }).unwrap_or_default()).contains(c)
 }
 
 pub(crate) fn gr_auto() -> bool {
@@ -472,11 +509,94 @@ pub(crate) fn record_incumbent(z: f64) {
         if solver::better_obj(z, s.best_z, z) {
             s.best_z = z;
             s.last_sol = Some(t);
-            // 診断 `ENOMOTO_MIP_TRACE_INC`: 全体の暫定解が良くなるたびに (秒, 最小化形の目的値) を 1 行出す
-            // (primal integral の計算用、analysis/cpsat_20261202)。求解の道筋は変えない
-            if env_str!("ENOMOTO_MIP_TRACE_INC").is_some() {
-                eprintln!("MIP-INC {t:.4} {z:.15e}");
+        }
+        if trace_inc_on() {
+            trace_inc(t, z);
+        }
+    }
+}
+
+/// 診断 `ENOMOTO_MIP_TRACE_INC`: 全体の暫定解が良くなるたびに `MIP-INC 秒 値` (最小化形・定数項込みの目的値) を標準エラーに 1 行出す
+/// (primal integral の計算用、analysis/cpsat_20261202)。[`RUN_STATS`] とは別の状態 ([`INC_TRACE`]) で数え、求解の道筋は変えない。
+/// - 成分分解 ([`compsplit::try_solve`]) の成分の求解の中で受け取る値は成分の目的値なので、成分ごとの最良を持ち、全成分 (写しは代表の値)
+///   に解がそろったときの和 (+ 定数) を全体の値として出す。
+/// - 求解の終わりに、返す解の目的値が出した最良より良ければもう 1 行出す ([`trace_inc_final`]。上の和で拾えない経路や、
+///   [`record_incumbent`] を通らない改善を落とさない)。
+pub(crate) fn trace_inc_on() -> bool {
+    env_str!("ENOMOTO_MIP_TRACE_INC").is_some()
+}
+
+/// [`trace_inc_on`] の状態 (外側の求解ごとに [`solve_mip`] が戻す)
+pub(crate) struct IncTrace {
+    /// 出した最良の値
+    best: f64,
+    /// 成分分解の中なら、その成分の表
+    comp: Option<CompTrace>,
+}
+
+/// 成分分解の中の [`IncTrace`] の表
+pub(crate) struct CompTrace {
+    /// 定数 (元の定数 + 固定された列の費用)
+    constant: f64,
+    /// 成分ごとに値を取る成分 (自分、写しなら代表)
+    rep: Vec<usize>,
+    /// 成分ごとの最良の値 (成分の目的値)
+    best: Vec<f64>,
+    /// 今解いている成分 (成分を並べて同時に解くときなどは `usize::MAX` で、値を受け取らない)
+    cur: usize,
+}
+
+pub(crate) static INC_TRACE: std::sync::Mutex<IncTrace> = std::sync::Mutex::new(IncTrace { best: f64::INFINITY, comp: None });
+
+fn trace_inc(t: f64, z: f64) {
+    let Ok(mut s) = INC_TRACE.lock() else { return };
+    let g = match s.comp.as_mut() {
+        Some(c) => {
+            if c.cur >= c.best.len() {
+                return;
             }
+            let cur = c.cur;
+            c.best[cur] = c.best[cur].min(z);
+            let mut g = c.constant;
+            for d in 0..c.rep.len() {
+                // 写しは代表と同じ費用なので代表の値 (自分で解き直した写しは自分の値)
+                let v = if c.best[d].is_finite() { c.best[d] } else { c.best[c.rep[d]] };
+                g += v;
+            }
+            g
+        }
+        None => z,
+    };
+    if g.is_finite() && g < s.best {
+        s.best = g;
+        eprintln!("MIP-INC {t:.4} {g:.15e}");
+    }
+}
+
+/// 成分分解の始まり・終わり・今の成分を [`INC_TRACE`] に知らせる (`ENOMOTO_MIP_TRACE_INC` のときだけ。`None` で終わり)
+pub(crate) fn trace_inc_comp(constant: f64, rep: Option<Vec<usize>>) {
+    if let Ok(mut s) = INC_TRACE.lock() {
+        s.comp = rep.map(|rep| CompTrace { constant, best: vec![f64::INFINITY; rep.len()], rep, cur: usize::MAX });
+    }
+}
+
+/// 今解いている成分 ([`trace_inc_comp`] の中。`usize::MAX` で受け取らない)
+pub(crate) fn trace_inc_cur(c: usize) {
+    if let Ok(mut s) = INC_TRACE.lock() {
+        if let Some(ct) = s.comp.as_mut() {
+            ct.cur = c;
+        }
+    }
+}
+
+/// 外側の求解の終わり: 返す解の目的値 (最小化形) が出した最良より良ければ、終わりの時刻で 1 行出す
+fn trace_inc_final(z: Option<f64>) {
+    let t = RUN_STATS.lock().ok().and_then(|s| s.t0).map_or(0.0, |t0| t0.elapsed().as_secs_f64());
+    if let (Ok(mut s), Some(z)) = (INC_TRACE.lock(), z) {
+        s.comp = None;
+        if z.is_finite() && z < s.best - 1e-9 * z.abs().max(1.0) {
+            s.best = z;
+            eprintln!("MIP-INC {t:.4} {z:.15e}");
         }
     }
 }
@@ -569,6 +689,9 @@ pub fn solve_mip(
     let p = MipProblem::from_model(variables, objective, constraints);
     if let Ok(mut st) = RUN_STATS.lock() {
         *st = RunStats { t0: Some(std::time::Instant::now()), first_sol: None, root_bound: None, root_lp: None, root_heur_t: None, last_sol: None, best_z: f64::INFINITY };
+    }
+    if let Ok(mut s) = INC_TRACE.lock() {
+        *s = IncTrace { best: f64::INFINITY, comp: None };
     }
     // 試作 `ENOMOTO_MIP_LPSCALE=h`: 重い LP を見て立てた印は外側の求解ごとに下ろす
     crate::simplex::mip_lp::lpscale_disarm();
@@ -731,6 +854,22 @@ pub fn solve_mip(
     }
     // 利用者の打ち切り値より良くない解は返さない ([`patch_user_cutoff`])
     let r = if params.submip { r } else { patch_user_cutoff(r, params.cutoff, params.verbose) };
+    if !params.submip && trace_inc_on() {
+        trace_inc_final(r.objective);
+    }
+    // 診断 (試作 `ENOMOTO_MIP_LCG1`、`ENOMOTO_MIP_LOG` のとき): 衝突解析で新しい理由から遡った変更の数
+    if !params.submip && params.verbose && env_str!("ENOMOTO_MIP_LCG1").is_some() {
+        let g = |k: usize| domain::LCG1_EXPL[k].load(std::sync::atomic::Ordering::Relaxed);
+        eprintln!("MIP: LCG1 explained changes: objective {} implications {} reduced-cost fixings {}", g(0), g(1), g(2));
+    }
+    // 診断 (試作 `ENOMOTO_MIP_DIVENOGOOD`、`ENOMOTO_MIP_LOG` のとき): ダイビングで学んだ衝突の数と使われ方 ([`conflict_pool::DNG`])
+    if !params.submip && params.verbose && env_str!("ENOMOTO_MIP_DIVENOGOOD").is_some() {
+        let g = |k: usize| conflict_pool::DNG[k].load(std::sync::atomic::Ordering::Relaxed);
+        eprintln!(
+            "MIP: DIVENOGOOD propagation conflicts analyzed {} clauses added {} lp infeasible {} (untrusted {}) farkas proofs {}; dive clauses used: conflicts {} tightenings {} (in dives {} / {}); pool pruned dive tries {}",
+            g(0), g(1), g(2), g(4), g(3), g(5), g(6), g(7), g(8), g(9)
+        );
+    }
     if solver::end_diag() || params.verbose {
         eprintln!("MIP: solve returned {:?} after {:.2}s (time limit {:.2}s)", r.status, t_solve.elapsed().as_secs_f64(), params.time_limit);
     }
@@ -2197,6 +2336,12 @@ thread_local! {
     /// 次の [`solve_problem`] に渡す最初の暫定解 (`p` の空間)。開始時に取り出し、前処理後の空間に移して
     /// [`solver::START_SOL`] に置く (再スタートで暫定解を引き継ぐ)。
     pub(crate) static RESTART_SOL: std::cell::RefCell<Option<Vec<f64>>> = const { std::cell::RefCell::new(None) };
+    /// 次に解くサブ MIP に渡す暫定解 (サブ MIP の列の空間、前処理の前。試作 `ENOMOTO_MIP_ALNS_HINT`、[`alns_cp::hint_on`])。
+    /// サブ MIP の [`solve_problem_inner`] の始めに取り出し、前処理の後の空間に写して [`solver::FJ_HINT`] に置く
+    pub(crate) static SUBMIP_HINT: std::cell::RefCell<Option<Vec<f64>>> = const { std::cell::RefCell::new(None) };
+    /// 試作 `ENOMOTO_MIP_LCG1` の `k`: 再スタートで持ち越すリテラルの衝突 (列, 上限か, 値)。[`RESTART_CUTS`] と同じく、再スタートが
+    /// [`solve_problem`] に渡す問題の空間で置き、列を詰める段 ([`restart_drop_fixed`])・前処理の後の空間へ写して ([`map_restart_lits`])、求解の開始時に衝突のプールに入れる
+    pub(crate) static RESTART_LITS: std::cell::RefCell<Option<Vec<Vec<(usize, bool, f64)>>>> = const { std::cell::RefCell::new(None) };
     /// 試作 `ENOMOTO_MIP_VBCLQ` の `e`: この求解の前処理で、最初の LP (LP による固定) の前の VB01 と pseudoobj を回したか。
     /// 回していなければ (再スタートの後・LP による固定のない道)、Solver が根の LP (その求解の最初の LP) の前に回す
     pub(crate) static VBCLQ_E_RAN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
@@ -2216,6 +2361,52 @@ thread_local! {
     /// 再スタート前の pseudocost (木の中の再スタートで引き継ぐとき。全体で使う試作 `ENOMOTO_MIP_RESTART_PC` は 2026-11-18 に削除)。再スタートが [`solve_problem`] に渡す問題の空間で置き、前処理後の空間に
     /// 写して置き直し ([`pseudocost::Pseudocost::remap_for_restart`])、再スタート後の求解の開始時に取り出す (static TLS の領域のため Box)
     pub(crate) static RESTART_PC: std::cell::RefCell<Option<Box<pseudocost::Pseudocost>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// 試作 `ENOMOTO_MIP_LCG1` の `k`: リテラル `x <= v` (`upper`) / `x >= v` を列の境界 [lo, up] で見る。いつも成り立つなら `Ok(true)`、
+/// 決して成り立たないなら `Err(())`、どちらでもなければ `Ok(false)`。比べ方は衝突のプールの `holds` と同じ (整数列だけ 1e-9 (1 + |v|) の許容)
+pub(crate) fn lit_vs_bounds(lo: f64, up: f64, int: bool, upper: bool, v: f64) -> Result<bool, ()> {
+    let tol = if int { 1e-9 * (1.0 + v.abs()) } else { 0.0 };
+    if upper {
+        if up <= v + tol {
+            Ok(true)
+        } else if lo > v + tol {
+            Err(())
+        } else {
+            Ok(false)
+        }
+    } else if lo >= v - tol {
+        Ok(true)
+    } else if up < v - tol {
+        Err(())
+    } else {
+        Ok(false)
+    }
+}
+
+/// 試作 `ENOMOTO_MIP_LCG1` の `k`: [`RESTART_LITS`] の衝突を写す。`f(列, 上限か, 値)` は `Ok(Some(文字))` で写した文字、`Ok(None)` でいつも成り立つ
+/// 文字 (外す)、`Err(())` でその衝突を捨てる (成り立たない文字がある・写せない列がある)。文字がなくなった衝突も捨てる
+pub(crate) fn map_restart_lits(f: impl Fn(usize, bool, f64) -> Result<Option<(usize, bool, f64)>, ()>) -> (usize, usize) {
+    RESTART_LITS.with(|s| {
+        let mut b = s.borrow_mut();
+        let Some(cs) = b.as_mut() else { return (0, 0) };
+        let n0 = cs.len();
+        *cs = std::mem::take(cs)
+            .into_iter()
+            .filter_map(|c| {
+                let mut out = Vec::with_capacity(c.len());
+                for (j, u, v) in c {
+                    match f(j, u, v) {
+                        Ok(Some(l)) => out.push(l),
+                        Ok(None) => {}
+                        Err(()) => return None,
+                    }
+                }
+                (!out.is_empty()).then_some(out)
+            })
+            .collect();
+        (n0, cs.len())
+    })
 }
 
 /// 目的値 `z` が打ち切り値 `cutoff` (最小化形) 以上か (相対 1e-9 の余裕)。`cutoff` が無限なら偽。
@@ -2586,8 +2777,18 @@ pub(crate) fn restart_drop_fixed(p: &MipProblem, verbose: bool) -> Option<DropFi
             ncuts.1 = cs.len();
         }
     });
+    // 試作 `ENOMOTO_MIP_LCG1` の `k`: 落とした (固定された) 列の文字は固定の値で判定し、ほかは詰めた番号へ
+    let nlits = map_restart_lits(|j, u, v| {
+        if j >= p.n {
+            return Err(());
+        }
+        if map[j] == usize::MAX {
+            return lit_vs_bounds(base[j], base[j], p.is_int[j], u, v).map(|_| None);
+        }
+        Ok(Some((map[j], u, v)))
+    });
     if verbose {
-        eprintln!("MIP: RESTART_DROP_FIXED: columns {} -> {}, nonzeros {} -> {}, pool cuts {} -> {}", p.n, q.n, nnz0, q.nnz, ncuts.0, ncuts.1);
+        eprintln!("MIP: RESTART_DROP_FIXED: columns {} -> {}, nonzeros {} -> {}, pool cuts {} -> {}, literal conflicts {} -> {}", p.n, q.n, nnz0, q.nnz, ncuts.0, ncuts.1, nlits.0, nlits.1);
     }
     let prev_base = RESTART_NINT_BASE.with(|c| c.replace(c.get().max(p.nint)));
     Some(DropFixed { q, keep, base, saved_orig: Some(saved_orig), prev_base })
@@ -2619,6 +2820,8 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
         report_outer_components(p, 0, "before presolve");
     }
     let start = RESTART_SOL.with(|s| s.borrow_mut().take());
+    // 試作 `ENOMOTO_MIP_ALNS_HINT`: サブ MIP に渡された暫定解 (入れ子のサブ MIP に残さないよう、ここで取り出す)
+    let hint = if params.submip { SUBMIP_HINT.with(|s| s.borrow_mut().take()) } else { None };
     if !params.submip {
         // 試作 `ENOMOTO_MIP_VBCLQ` の `e`: この求解の前処理で回したかの印を消す (前の求解の残りを持ち越さない)
         VBCLQ_E_RAN.with(|f| f.set(false));
@@ -3057,6 +3260,17 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
         Some(x) => Some(x),
         None => start,
     };
+    // 試作 `ENOMOTO_MIP_ALNS_HINT`: 暫定解を前処理の後の空間に写す (前処理は列の番号を保ち x = d x'。開始解と同じ写し方)。
+    // 実行可能かは問わない (FJ2 の出発点にするだけで、解として受け入れるのは FJ2 が見つけた点)
+    match (&presolved, hint) {
+        (Some(Presolved::Reduced { prob, scaling, .. }), Some(x)) if x.len() == prob.n => {
+            let mut xr: Vec<f64> = x.iter().zip(&scaling.d).map(|(v, d)| v / d).collect();
+            hnfsubst::forward(&hnf_subst_map, &mut xr);
+            solver::FJ_HINT.with(|s| *s.borrow_mut() = Some(xr));
+        }
+        (None, Some(x)) if x.len() == p.n => solver::FJ_HINT.with(|s| *s.borrow_mut() = Some(x)),
+        _ => {}
+    }
     match (&presolved, start) {
         (Some(Presolved::Reduced { prob, scaling, .. }), Some(x)) if x.len() == prob.n => {
             let mut xr: Vec<f64> = x.iter().zip(&scaling.d).map(|(v, d)| v / d).collect();
@@ -3180,6 +3394,44 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
         (None, Some(cuts)) => RESTART_CUTS.with(|s| *s.borrow_mut() = Some(cuts)),
         _ => {}
     }
+    // 試作 `ENOMOTO_MIP_LCG1` の `k`: 再スタートで持ち越すリテラルの衝突を前処理の後の列へ写す。前処理は列の番号を保ち、尺度 d を掛ける
+    // (x = d x') ので、前処理の後も自由な列の文字は値を d で割る (d <= 0、整数列で d != 1 なら捨てる)。前処理の前から固定されていた列の
+    // 文字は固定の値で判定し、前処理で新たに固定・消去された列 (別の列で置き換えられたものを含む) の文字を持つ衝突は捨てる。
+    // 写した後、前処理の後の境界でいつも成り立つ文字は外し、成り立たない文字を持つ衝突は捨てる
+    if RESTART_LITS.with(|s| s.borrow().is_some()) {
+        let (n0, n1) = match &presolved {
+            Some(Presolved::Reduced { prob, scaling, .. }) if prob.n == p.n && hnf_subst_map.is_empty() => map_restart_lits(|j, u, v| {
+                if j >= p.n {
+                    return Err(());
+                }
+                if p.col_lo[j] == p.col_up[j] {
+                    return lit_vs_bounds(p.col_lo[j], p.col_up[j], p.is_int[j], u, v).map(|_| None);
+                }
+                if !(prob.col_lo[j] < prob.col_up[j]) {
+                    return Err(());
+                }
+                let d = scaling.d.get(j).copied().unwrap_or(1.0);
+                if !(d > 0.0) || (prob.is_int[j] && d != 1.0) {
+                    return Err(());
+                }
+                let v = v / d;
+                if lit_vs_bounds(prob.col_lo[j], prob.col_up[j], prob.is_int[j], u, v)? { Ok(None) } else { Ok(Some((j, u, v))) }
+            }),
+            None => map_restart_lits(|j, u, v| {
+                if j >= p.n {
+                    return Err(());
+                }
+                if lit_vs_bounds(p.col_lo[j], p.col_up[j], p.is_int[j], u, v)? { Ok(None) } else { Ok(Some((j, u, v))) }
+            }),
+            _ => {
+                let n0 = RESTART_LITS.with(|s| s.borrow_mut().take().map_or(0, |c| c.len()));
+                (n0, 0)
+            }
+        };
+        if params.verbose {
+            eprintln!("MIP: LCG1 k: literal conflicts carried through the presolve: {n1} of {n0}");
+        }
+    }
     // `ENOMOTO_MIP_RESTART_PC`: 再スタート前の pseudocost を前処理の後の列へ写す (列の番号は同じ。前処理で消えた・固定された列の観測は捨てる)
     if let Some(mut pc) = RESTART_PC.with(|s| s.borrow_mut().take()) {
         let mapped = match &presolved {
@@ -3215,6 +3467,7 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
             solver::START_SOL.with(|s| *s.borrow_mut() = None);
             solver::REF_SOL.with(|s| *s.borrow_mut() = None);
             RESTART_CUTS.with(|s| *s.borrow_mut() = None);
+            RESTART_LITS.with(|s| *s.borrow_mut() = None);
             solver::MipResult { status: MipStatus::Infeasible, x: None, objective: None, best_bound: f64::INFINITY, nodes: 0, lp_iterations: 0 }
         }
         Some(Presolved::Reduced { mut prob, mut postsolve, scaling }) => {

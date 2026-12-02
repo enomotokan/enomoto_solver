@@ -49,6 +49,9 @@ def check_viol(mps, x):
 def ours(mps, tl, th, seed):
     env = {k: v for k, v in os.environ.items() if not k.startswith("ENOMOTO_")}
     env.update(ENOMOTO_MIP_THREADS=str(th), ENOMOTO_T_MIP_SEED=str(seed), ENOMOTO_MIP_TRACE_INC="1")
+    # 取り直し用 (retrace.py): `CPSAT_OURS_ENV="名前=値 ..."` の設定を足す (段階 1 の版の既定にそろえるため)
+    for kv in os.environ.get("CPSAT_OURS_ENV", "").split():
+        k, v = kv.split("=", 1); env[k] = v
     p = subprocess.run([sys.executable, str(WT / "scripts/run_miplib_benchmark.py"), "--worker-ours", str(mps), "--time-limit", str(tl), "--threads", str(th)],
                        cwd=WT, env=env, capture_output=True, text=True, timeout=tl + 600)
     res = json.loads([l for l in p.stdout.splitlines() if l.startswith("{")][-1])
@@ -79,8 +82,15 @@ t0 = time.time(); print(f"T0 {t0!r}", flush=True)
 st = s.solve(m); t = time.time() - t0
 ok = st in (mb.SolveStatus.OPTIMAL, mb.SolveStatus.FEASIBLE)
 x = [float(v) for v in s.values(m.get_variables())] if ok else None
-print("RESULT " + json.dumps({"status": st.name.lower(), "objective": s.objective_value if ok else None,
-      "bound": s.best_objective_bound if ok or st == mb.SolveStatus.INFEASIBLE else None, "time": t, "wall": s.wall_time, "x": x}), flush=True)
+def num(v):
+    # 解なし (INFEASIBLE など) のとき下界は pandas の NA で返るので None にする (以前はここで JSON にできず crash と記録された)
+    try:
+        v = float(v)
+        return v if v == v else None
+    except (TypeError, ValueError):
+        return None
+print("RESULT " + json.dumps({"status": st.name.lower(), "objective": num(s.objective_value) if ok else None,
+      "bound": num(s.best_objective_bound), "time": t, "wall": num(s.wall_time), "x": x}), flush=True)
 """
     p = subprocess.run([sys.executable, "-c", code, str(mps), str(tl), str(th), str(seed)], capture_output=True, text=True, timeout=tl + 600)
     out = p.stdout + "\n" + p.stderr
