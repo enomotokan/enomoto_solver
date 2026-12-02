@@ -253,6 +253,101 @@ impl McfPre {
     }
 }
 
+/// 試作 `ENOMOTO_MIP_MCFCARRY` が再スタートで持ち越すもの ([`super::RESTART_MCF`]): 根の網と、網の行の中身 (根の問題の行の番号 → (行, 左辺, 右辺))。
+/// 再スタートの前処理の後で `mapped` (前処理の後の問題の列へ写した行、写せなければ None) を埋め、[`super::build_prestruct`] で網を写す
+pub(crate) struct McfCarry {
+    pub nets: Vec<McfNetwork>,
+    pub rows: HashMap<usize, (Vec<(usize, f64)>, f64, f64)>,
+    pub mapped: Option<HashMap<usize, Option<(Vec<(usize, f64)>, f64, f64)>>>,
+}
+
+/// 試作 `ENOMOTO_MIP_MCFCARRY` を使うか
+pub(crate) fn carry_on() -> bool {
+    env_str!("ENOMOTO_MIP_MCFCARRY").is_some_and(|v| v != "0")
+}
+
+/// 試作 `ENOMOTO_MIP_MCFCARRY` ([`carry_nets`]): 根の網の行 (根の問題の行の番号) を再スタートの後の問題でどう扱うか
+pub(crate) enum RowFate {
+    /// 今の問題の LP の行 i (= α × 写した行)。(i, α)
+    Lp(usize, f64),
+    /// LP の行に無い等式 (写した行, 右辺)。集約の材料 (`aux`) にする
+    Aux(Vec<(usize, f64)>, f64),
+    /// 写すと列が残らない (品種のこの節点の弧の流量が全部固定された)。節点の行・容量の行を持たないものとする (品種は外さない)
+    Empty,
+    /// 写せない (代入できない列を含む・等式でない節点の行が LP に無い)
+    Gone,
+}
+
+/// 試作 `ENOMOTO_MIP_MCFCARRY` (既定オフ、analysis/cpsatpre_20261202 の 8 節): 根の問題で見つけた網を、再スタートの後の問題 (行の数 m) へ写す。
+/// 節点の行・容量の行ごとに `fate` で行き先を決める: LP の行に一致すれば重みを α で割ってその行を使い、LP に無い等式は `aux` の行
+/// (番号 m + k) にする。写せない節点の行を持つ品種は網から外し (節点の行と流量の列の品種を消す)、写せない容量の行の弧は容量なしにする。
+/// 補った行 (MCF_REPAIR) や隠れた網を持つ網は写さない。戻り値: (網, aux, [LP に一致した行, aux にした行, 外した品種, 容量なしにした弧])
+pub(crate) fn carry_nets(nets: &[McfNetwork], fate: &dyn Fn(usize) -> RowFate, m: usize) -> (Vec<McfNetwork>, Vec<(Vec<(usize, f64)>, f64)>, [usize; 4]) {
+    let mut aux: Vec<(Vec<(usize, f64)>, f64)> = Vec::new();
+    let mut auxidx: HashMap<usize, usize> = HashMap::new();
+    let mut st = [0usize; 4];
+    let mut out = Vec::new();
+    for g0 in nets {
+        if !g0.virt.is_empty() || g0.hidden {
+            continue;
+        }
+        let mut g = g0.clone();
+        let ncom = g.ncom;
+        let mut drop_com = vec![false; ncom];
+        for idx in 0..g.node_rows.len() {
+            let Some((r, sc, inv)) = g.node_rows[idx] else { continue };
+            g.node_rows[idx] = match fate(r) {
+                RowFate::Lp(i, a) => {
+                    st[0] += 1;
+                    Some((i, sc / a, inv))
+                }
+                RowFate::Aux(c, b) => {
+                    st[1] += 1;
+                    let k = *auxidx.entry(r).or_insert_with(|| {
+                        aux.push((c, b));
+                        aux.len() - 1
+                    });
+                    Some((m + k, sc, inv))
+                }
+                RowFate::Empty => None,
+                RowFate::Gone => {
+                    drop_com[idx % ncom] = true;
+                    None
+                }
+            };
+        }
+        for idx in 0..g.node_rows.len() {
+            if drop_com[idx % ncom] {
+                g.node_rows[idx] = None;
+            }
+        }
+        for k in g.col_com.iter_mut() {
+            if *k >= 0 && drop_com[*k as usize] {
+                *k = -1;
+            }
+        }
+        st[2] += drop_com.iter().filter(|&&d| d).count();
+        if drop_com.iter().all(|&d| d) {
+            continue;
+        }
+        for cap in g.arc_cap.iter_mut() {
+            let Some((r, sc)) = *cap else { continue };
+            *cap = match fate(r) {
+                RowFate::Lp(i, a) => {
+                    st[0] += 1;
+                    Some((i, sc / a))
+                }
+                _ => {
+                    st[3] += 1;
+                    None
+                }
+            };
+        }
+        out.push(g);
+    }
+    (out, aux, st)
+}
+
 /// 検出の途中の状態 (SCIP の `MCFDATA`)
 struct Data<'a> {
     p: &'a MipProblem,
