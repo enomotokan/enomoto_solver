@@ -268,6 +268,10 @@ pub(crate) fn find_blocks(n: usize, rows: &[Vec<(usize, f64)>], free: &[bool], s
             if blk.saved() <= 0 {
                 break;
             }
+            // 塊の列の印 (行から外すときに列ごとに塊の列を探すと、長い行と大きな塊 (bab2 の 8x25898) で 2 乗の手間になる)
+            for &(j, _) in &blk.cols {
+                in_c[j] = true;
+            }
             for &(i, ap) in &blk.rows {
                 in_p[i] = false;
                 // 行 i は軸 p の行から抜けるので、1 段目の数えから引く
@@ -277,7 +281,10 @@ pub(crate) fn find_blocks(n: usize, rows: &[Vec<(usize, f64)>], free: &[bool], s
                     }
                 }
                 work[2] += rw[i].len() as u64;
-                rw[i].retain(|&(j, _)| !blk.cols.iter().any(|&(c, _)| c == j));
+                rw[i].retain(|&(j, _)| !in_c[j]);
+            }
+            for &(j, _) in &blk.cols {
+                in_c[j] = false;
             }
             for &(j, _) in &blk.cols {
                 work[3] += cl[j].len() as u64;
@@ -406,10 +413,16 @@ pub(crate) fn apply(prob: &MipProblem, verbose: bool, count_only: bool, stop: &d
         row_lo.push(0.0);
         row_up.push(0.0);
     }
-    for (t, blk) in blocks.iter().enumerate() {
-        let _ = t;
+    let mut mark = vec![false; n0];
+    for blk in &blocks {
+        for &(j, _) in &blk.cols {
+            mark[j] = true;
+        }
         for &(i, _) in &blk.rows {
-            rows[i].retain(|&(j, _)| !blk.cols.iter().any(|&(c, _)| c == j));
+            rows[i].retain(|&(j, _)| j >= n0 || !mark[j]);
+        }
+        for &(j, _) in &blk.cols {
+            mark[j] = false;
         }
     }
     for (i, mut ys) in add {

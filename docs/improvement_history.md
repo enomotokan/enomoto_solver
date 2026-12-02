@@ -12184,5 +12184,7 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
   - `src/mps.rs` は `ENDATA` の無いファイルを黙って読んでいた。
 - 変更:
   - `src/mps.rs`: `ENDATA` が無ければエラー `no ENDATA line: the file may be truncated` (Python では `ValueError`)。
-  - `fetch`: `.part` に取得・展開してから名前を変える。
-- 確かめ: check_default は 6 問とも基準と一致。cargo test 435 通過。fuzz (mip_fuzz_vs_highs 1000 問) 誤答 0。
+  - `fetch`: `.part` に取得・展開してから名前を変える。使い回す前に最後の行が `ENDATA` かを確かめ、違えば取り直す。
+  - エラーには切れた所 (最後の節と行の数) も出す。RHS などの節の欠けは、正しいファイルでもあり得るので誤りにも警告にもしない。
+- 確かめ: check_default は 6 問とも基準と一致。cargo test 437 通過。fuzz (mip_fuzz_vs_highs 1000 問) 誤答 0。
+  square47 の正しいファイルでは 1T・4T とも 600 秒で時間切れ・解なし (誤答なし)。

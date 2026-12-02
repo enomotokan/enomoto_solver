@@ -12,11 +12,13 @@
   履歴の最後の値が最後の目的値と相対 1e-6 を超えて違う回 (成分に分けて解く経路などで履歴が欠ける、analysis/cpsat_20261202 の 1) は、
   その対を primal integral から外す (外した数を出す)。
 - 600 秒を越えた回: 行の time (求解の呼び出しの時間) が上限を越えた回の数と、越えた幅の大きい順の一覧。"""
-import collections, glob, json, math, sys
+import collections, glob, json, math, os, sys
 from pathlib import Path
 D = Path(__file__).resolve().parent
 TL, SH = 600.0, 10.0
-files = sys.argv[1:] or [str(D / "res_s*.jsonl")]
+# 取り直しの行 (res_retake_*.jsonl、run.py --retake=印) は、同じ回の元の行と差し替える。BEFORE=1 のときは取り直しを読まない (差し替えの前の集計)
+BEFORE = os.environ.get("BEFORE") == "1"
+files = sys.argv[1:] or [str(D / "res_s*.jsonl")] + ([] if BEFORE else [str(D / "res_retake_*.jsonl")])
 # 切れた入力で解いた行 (外す。正しいファイルで取り直した行で置き換える): (問題, スレッド, 分担)。
 # 分担 8 の台の .miplib_cache/square47.mps が展開の途中で切れていた (909901824 バイト、正しくは 1432073554 バイト・最後の行 ENDATA。
 # analysis/sq47wrong_20261202)。その台で解いた square47 の 1T の 3 行 (v021・def・cand) は誤った入力の結果
@@ -29,7 +31,8 @@ for f in files:
                 r = json.loads(l); key = (r["problem"], r["cfg"], r["seed"])
                 if (r["problem"], r["cfg"][-2:], r.get("shard")) in BADINPUT and not r.get("retake"): continue
                 # 同じ回の行が複数あれば (やり直し・組み替えの重なり)、crash・取得失敗でない行を優先し、その中では後の行
-                if key not in R or str(r["result"].get("status") or "").lower() not in ("crash", "fetch_error"):
+                if key in R and R[key].get("retake") and not r.get("retake"): continue  # 取り直しの行を優先
+                if key not in R or r.get("retake") or str(r["result"].get("status") or "").lower() not in ("crash", "fetch_error"):
                     R[key] = r
 PJ = json.loads((D / "problems.json").read_text())
 SETS = [("M 186 問", set(PJ["M"])), ("240 問全部", set(PJ["all"]))]
@@ -69,6 +72,7 @@ def pint(r, zs):
     return (acc + gp * (TL - tp)) / TL
 
 print(f"行 {len(R)}、設定ごと {dict(sorted(collections.Counter(c for _, c, _ in R).items()))}")
+print(f"取り直しの行 {dict(collections.Counter(r.get('retake') for r in R.values() if r.get('retake')))}" + ("、差し替えの前 (BEFORE=1)" if BEFORE else ""))
 print(f"版 (ver 欄) {dict(collections.Counter(r.get('ver') for r in R.values()))}")
 print(f"機械 {dict(collections.Counter(r.get('cpu') for r in R.values()))}")
 odd = [(p, c, st(r)) for (p, c, s), r in sorted(R.items()) if st(r) in ("", "crash", "killed", "error", "fetch_error")]
