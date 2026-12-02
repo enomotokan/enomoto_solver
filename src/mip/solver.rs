@@ -753,6 +753,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     pub(super) face_pts: Vec<Vec<f64>>,
     /// (削除した試作 `ENOMOTO_MIP_FACE_ADAPT` が立てていた。今は立たない) このカットのループでは面の頂点の分離をもうしない (面の LP が解けなかった)
     pub(super) face_off_loop: bool,
+    /// 試作 `ENOMOTO_MIP_FACEEFF` ([`super::separation`] の `faceeff_on`): 面の頂点の分離 (面の LP とその頂点での分離) に使った手間 ([`crate::ticks::total`]) の合計
+    pub(super) face_ticks: f64,
     /// 試作 `ENOMOTO_MIP_MPSEP` (既定では使わない、analysis/mpsep_20261106.md): 分離する点が LP の頂点でないとき、[`Self::separate`] が
     /// LP の行の活動量の代わりに使う値 (その点での行の活動量。1 回使うと消す)
     pub(super) sep_act_override: Option<Vec<f64>>,
@@ -7014,6 +7016,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         face_used: 0,
         face_pts: Vec::new(),
         face_off_loop: false,
+        face_ticks: 0.0,
         sep_act_override: None,
         tab_calls: 0,
         tab_tries: 0,
