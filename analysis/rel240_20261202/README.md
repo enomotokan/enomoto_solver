@@ -82,3 +82,14 @@ python analysis/rel240_20261202/prog.py                       # 進み
 | 5 | HEQ1 | 13 | GtSC |
 | 6 | GcYE | 14 | J2Uo |
 | 7 | FKBv | 15 | HsTC |
+
+## 5. 開始の記録 (2026-12-02)
+
+- 全 16 分担が de61ce3414 のソース (src・python・Cargo・pyproject の diff 空) でビルドし、check_default 全部一致・cargo test 432 通過を確かめてから、
+  履歴つきの run.py (a036139296 以降、TRACE_INC 入り) で 0 行から回した。0.2.1 の wheel の sha256 はどの機械も一致。
+- 先端の src は de61ce3414 の後に変わった (58b2e6a5e の TRACE_INC の直し・hybrid の試作)。取り込んだ分担は src を de61ce3414 に戻し、
+  hybrid.rs を消してからビルドした。このため ver 欄が `cur-<取り込み後のコミット>` (69d213661 など) になる分担があるが、ソースは同じ。
+  履歴は de61ce3414 の TRACE_INC (成分に分けて解く経路などで欠けることがある) で、集計では欠けた回を primal integral から外す。
+- 古い run.py (履歴なし) で始めた分担 (1・2・4・7・8・11・13・15・5・6) は、1 行も書かれる前に止めて始め直した。
+- 分担 3 (FcsJ) と 12 (EugJ) は CONTLP の P の計測を終えてから 09:45〜09:55 UTC に始めた (ほかは 08:45〜09:00 UTC)。
+
