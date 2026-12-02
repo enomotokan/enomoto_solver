@@ -12,6 +12,7 @@
 //!   腕ごとに θ ~ Beta(当たり + 1, 外れ + 1) を引いて、最大の腕を 1 回回す ([`Thompson`])。0.25 も (f + g)/2 も使わない。
 //!   木の 1 回は前回の選びからの時間の窓で、当たりは「その窓の間に暫定解か全体の下界の値が変わった」。役の 1 回の長さはその窓の長さ。
 //! - `p`: 1 スレッドの根の LP の反復の合間にも局所探索の腕を回す (`t` の Thompson 抽出で、根の LP を木の腕とみなす。README 16 節)。
+//! - `e`: 前処理と並べて、元の問題で FJ + Local-MIP の副の流れを回す ([`super::sideflow`]、README 17 節)。
 //! - `s`: 目的値の shaving の役 (試作 `ENOMOTO_MIP_OBJSHAVE` の [`super::solver`] の `ShaveShared::try_once`) を、主の木のスレッドが時分けで回す。
 //!   貯えは取り分 s × 木のスレッドの数 × 木に入ってからの秒で数え、全 CPU の手間の s の割合を当てる (スレッド数によらない)。
 //!
@@ -187,14 +188,16 @@ pub(super) const ARM_TREE: usize = 0;
 pub(super) const ARM_LS: usize = 1;
 pub(super) const ARM_ALNS: usize = 2;
 pub(super) const ARM_SHAVE: usize = 3;
-pub(super) const ARM_NAMES: [&str; 4] = ["tree", "LS", "ALNS-CP", "shave"];
+/// LP の潜り (HJZ2 の試作 `ENOMOTO_MIP_NODEROLE` の `c`、根のカットのラウンドの合間だけ。[`super::solver::noderole`])
+pub(super) const ARM_DIVE: usize = 4;
+pub(super) const ARM_NAMES: [&str; 5] = ["tree", "LS", "ALNS-CP", "shave", "LP dive"];
 
 /// `t` の状態 (Solver ごと)
 pub(super) struct Thompson {
     pub(super) rng: u64,
-    pub(super) arms: [ArmStats; 4],
+    pub(super) arms: [ArmStats; 5],
     /// 腕ごとの使った秒
-    pub(super) secs: [f64; 4],
+    pub(super) secs: [f64; 5],
     /// 前回選んだ時刻 (求解の始めからの秒)。木の窓はここから
     pub(super) last_pick: f64,
     /// 直前の役の 1 回が使った秒 (木の窓はこれ以上になってから選ぶ。0 なら次の呼び口ですぐ選ぶ)
@@ -206,7 +209,7 @@ pub(super) struct Thompson {
 
 impl Thompson {
     pub(super) fn new(seed: u64, z: Option<f64>, lb: f64) -> Self {
-        Thompson { rng: seed ^ 0xD1B5_4A32_D192_ED03, arms: [ArmStats::default(); 4], secs: [0.0; 4], last_pick: 0.0, len: 0.0, z0: z, lb0: lb }
+        Thompson { rng: seed ^ 0xD1B5_4A32_D192_ED03, arms: [ArmStats::default(); 5], secs: [0.0; 5], last_pick: 0.0, len: 0.0, z0: z, lb0: lb }
     }
 
     /// 呼び口で: 木の窓が `len` 以上なら木の 1 回を記録し、木と `avail` の役から 1 つ選ぶ。役を選んだら Some((役, 窓の秒))
