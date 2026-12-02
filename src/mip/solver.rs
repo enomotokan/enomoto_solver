@@ -218,6 +218,18 @@ pub(super) fn rhstat_on() -> bool {
     env_str!("ENOMOTO_MIP_DEBUG_RHSTAT").is_some()
 }
 
+/// 診断用 `ENOMOTO_MIP_INCSRC_DIAG` (動きは変えない。analysis/heurcont_20261202): 外側の求解の暫定解の更新ごとに、出どころの名前・
+/// ヒューリスティクスが出した値 (oneopt・twoopt・整数を固定した LP の前)・磨いた後の値を `INCSRC inc` の行で、根の前に問題の
+/// 連続列の割合を `INCSRC prob` の行で出す (値は利用者の向きの目的値)
+pub(super) fn incsrc_on() -> bool {
+    env_str!("ENOMOTO_MIP_INCSRC_DIAG").is_some()
+}
+
+thread_local! {
+    /// 診断 `ENOMOTO_MIP_INCSRC_DIAG` の名札だけ (`heur_label` を付けない道の出どころ。動きには使わない)
+    pub(super) static INCSRC_TAG: std::cell::Cell<&'static str> = const { std::cell::Cell::new("") };
+}
+
 /// 試作 `ENOMOTO_MIP_RHEUR=<文字>` (既定では使わない。analysis/rootheur_20261114.md): 根のヒューリスティクスの順と手間の配り方。
 /// - `e`: 並列モードで暫定解がなければ、サブ MIP を別スレッドに出す安いもの (locks・clique・vbounds) を Feasibility Pump・ダイビングの前に出す
 ///   (主のスレッドが Pump・ダイビングを回す間に別スレッドで解く。元の位置では回さない)
@@ -9455,6 +9467,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             // oneopt (SCIP の heur_oneopt): 整数列を 1 つずつ目的値の良くなる向きに、行を破らない範囲で動かす
             let mut x = x;
             let mut z = z;
+            let z_raw = z;
             if orig_only && self.params.verbose {
                 eprintln!("MIP: accepting a solution feasible in the problem without the symmetry rows ({z:.10e})");
             }
@@ -9683,6 +9696,27 @@ impl<'a, L: MipLp> Solver<'a, L> {
             // 診断用 (`ENOMOTO_MIP_DEBUG_RHSTAT`): 外側の求解の暫定解の更新 (出どころの名前・時刻・ノード)
             if !self.params.submip && self.snap.is_none() && rhstat_on() {
                 eprintln!("RHSTAT inc\t{}\t{z}\t{:.3}\t{}\t{}", if self.heur_label.is_empty() { "tree" } else { self.heur_label }, self.start.elapsed().as_secs_f64(), self.nodes, self.params.restarts);
+            }
+            if !self.params.submip && self.snap.is_none() && incsrc_on() {
+                eprintln!(
+                    "INCSRC inc\t{}\t{}\t{}\t{:.3}\t{}\t{}\t{}",
+                    // 開始解は、再スタートの前の暫定解か (再スタートの後)、前処理の中の早い FJ/Local-MIP・TPRE の解 (最初の回)
+                    match (self.accepting_start, self.params.restarts > 0, self.heur_label.is_empty()) {
+                        (true, true, _) => "start (restart)",
+                        (true, false, _) => "start (presolve)",
+                        (false, _, true) => match INCSRC_TAG.with(|t| t.get()) {
+                            "" => "tree",
+                            t => t,
+                        },
+                        (false, _, false) => self.heur_label,
+                    },
+                    self.p.sense_sign * z_raw,
+                    self.p.sense_sign * z,
+                    self.start.elapsed().as_secs_f64(),
+                    self.nodes,
+                    self.params.restarts,
+                    self.other_thread_label as u8
+                );
             }
             self.incumbent = Some((z, x));
             if good {
@@ -12503,6 +12537,37 @@ impl<'a, L: MipLp> Solver<'a, L> {
     }
 
     fn run(&mut self) -> MipResult {
+        if incsrc_on() && !self.params.submip && self.snap.is_none() {
+            let p = self.p;
+            let cont = |j: usize| !p.is_int[j] && p.col_lo[j] < p.col_up[j];
+            let free = (0..p.n).filter(|&j| p.col_lo[j] < p.col_up[j]).count();
+            let ncont = (0..p.n).filter(|&j| cont(j)).count();
+            let (mut ca, mut ct, mut cc, mut ci) = (0.0f64, 0.0f64, 0usize, 0usize);
+            let (mut na, mut nt) = (0usize, 0usize);
+            for j in 0..p.n {
+                if p.col_lo[j] >= p.col_up[j] {
+                    continue;
+                }
+                let a = p.cost[j].abs();
+                ct += a;
+                nt += p.cols[j].len();
+                if cont(j) {
+                    ca += a;
+                    na += p.cols[j].len();
+                    cc += (a > 0.0) as usize;
+                } else {
+                    ci += (a > 0.0) as usize;
+                }
+            }
+            eprintln!(
+                "INCSRC prob\t{}\t{}\t{free}\t{ncont}\t{cc}\t{ci}\t{:.6}\t{:.6}\t{}",
+                p.n,
+                p.m,
+                if ct > 0.0 { ca / ct } else { 0.0 },
+                if nt > 0 { na as f64 / nt as f64 } else { 0.0 },
+                self.params.restarts
+            );
+        }
         // 試作 `ENOMOTO_MIP_TUBR`: I' を先に求める (カットの `c`・`g`、ヒューリスティクスの `l`・`s` が根から使う)
         if tubr_on() {
             self.tubr_get();
