@@ -2063,7 +2063,8 @@ impl TwoStageLp {
     pub fn solve(&mut self, lim: &SolveLimits) -> LpStatus {
         // 試作 `ENOMOTO_MIP_DLSTRICT` の `e` ([`crate::mip::dlstrict`]): 期限を過ぎていれば、基底の分解などの用意をせずに打ち切る
         // (neos-873061 の裏のカット・neos-3402454-bohle の強分枝の子で、期限の後に反復の前の用意が 0.5〜1 秒回っていた)
-        if crate::mip::dlstrict('e') && lim.deadline.is_some_and(|d| std::time::Instant::now() >= d) {
+        // 成分分解の成分の求解の中では、外側の求解の期限で見る ([`crate::mip::compsplit::dl_override`])
+        if crate::mip::dlstrict('e') && crate::mip::compsplit::dl_override(lim.deadline).is_some_and(|d| std::time::Instant::now() >= d) {
             return LpStatus::TimeLimit;
         }
         let cold = !matches!(&self.basis, Some(b) if b.len() == self.rows.len());
