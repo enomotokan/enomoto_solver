@@ -828,9 +828,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     } else {
                         self.dom.tighten_upper(p, ej, ev.floor());
                     }
-                    if self.dom.propagate(p) {
+                    if self.dive_propagate(b2) {
                         extras += 1;
                     } else {
+                        if self.dng_on('c') {
+                            self.dive_learn_prop();
+                        }
                         self.dom.backtrack_to(p, b2);
                     }
                 }
@@ -987,11 +990,14 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         } else {
                             self.dom.tighten_upper(p, j, v.floor());
                         }
-                        if self.dom.propagate(p) {
+                        if self.dive_propagate(before) {
                             hard_any = true;
                             nfix += 1;
                             nflip += (dir != up) as usize;
                             break;
+                        }
+                        if self.dng_on('c') {
+                            self.dive_learn_prop();
                         }
                         self.dom.backtrack_to(p, before);
                     }
@@ -1011,6 +1017,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let mut st = if hard_any { self.lp.solve(&lims(self)) } else { self.lp.solve_primal(&lims(self)) };
             self.heur_iters += self.lp.total_iterations() - it0;
             if st == LpStatus::Infeasible && hard_any {
+                // LP の実行不能から学ぶ (試作 `ENOMOTO_MIP_DIVENOGOOD` の `f`。LP の目的は変えてあるが、実行不能の証明は目的に頼らない)
+                self.dive_learn_lp(st);
                 // この段の締めを全部戻し、締めた列を 1 本ずつ (スコアの順) 通常のダイビングと同じく両側を試して締める。
                 // 最初に LP が最適になった所でこの段を終える。どの列も両側とも駄目なら止める
                 self.dom.backtrack_to(p, step_pos);
@@ -1025,7 +1033,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         } else {
                             self.dom.tighten_upper(p, j, v.floor());
                         }
-                        if !self.dom.propagate(p) {
+                        if !self.dive_propagate(before) {
+                            if self.dng_on('c') {
+                                self.dive_learn_prop();
+                            }
                             self.dom.backtrack_to(p, before);
                             continue;
                         }
@@ -1036,6 +1047,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         if st == LpStatus::Optimal {
                             break 'one;
                         }
+                        self.dive_learn_lp(st);
                         self.dom.backtrack_to(p, before);
                         self.sync_lp();
                         if st != LpStatus::Infeasible {
@@ -1078,9 +1090,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
         } else {
             self.dom.tighten_upper(p, j, v.floor());
         }
-        let prop_ok = self.dom.propagate(p);
-        if !prop_ok && env_str!("ENOMOTO_MIP_DIVE_CONFLICTS").is_some() {
-            self.add_conflict();
+        // 伝播 (試作 `ENOMOTO_MIP_DIVENOGOOD` の `p` なら衝突のプールも)。矛盾したら衝突解析 (`c`、従来の `ENOMOTO_MIP_DIVE_CONFLICTS` も)
+        let prop_ok = self.dive_propagate(before);
+        if !prop_ok {
+            self.dive_learn_prop();
         }
         // 求解の時間の上限 (`deadline`) を過ぎていたら LP を解き始めない。片方の向きの LP が期限で打ち切られると、呼び出し側はもう片方の向きを
         // 試し、期限の後に LU 分解から始めていた (cryptanalysiskb128n5obj16 の 1 スレッド、行 5.5 万で 1 回 0.5〜1 秒の超過。
@@ -1097,6 +1110,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
             if st == LpStatus::Optimal && self.lp.objective() + p.offset < search_bound.min(self.prune_limit()) {
                 return true;
             }
+            // LP の実行不能から学ぶ (試作 `ENOMOTO_MIP_DIVENOGOOD` の `f`。目的値の打ち切りで止まった LP からは学ばない)
+            self.dive_learn_lp(st);
         }
         self.dom.backtrack_to(p, before);
         self.sync_lp();
