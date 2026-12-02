@@ -1322,6 +1322,9 @@ pub(super) struct Solver<'a, L: MipLp> {
     /// 前回の LCG の腕の 1 回の終わりの、LCG の節が木で効いた回数 ([`Solver::lcg_tree_uses`]) と、その 1 回が外れで当たりに直せるか
     hy_lcg_use: u64,
     hy_lcg_flip: bool,
+    /// `t` で LCG 以外の腕の 1 回が使った秒の最大 (木の腕は呼び口の間隔。LCG の腕の最初の 1 回の上限) と、前の呼び口の時刻
+    hy_max_pull: f64,
+    hy_prev_tick: Option<f64>,
     /// RENS の固定率の記録 (成功したときの固定率の合計と回数、サブ MIP が実行不能だったときの合計と回数)。
     pub(super) rens_succ: (f64, u32),
     pub(super) rens_infeas: (f64, u32),
@@ -7330,6 +7333,8 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         hy_lcg_z: None,
         hy_lcg_use: 0,
         hy_lcg_flip: false,
+        hy_max_pull: 0.0,
+        hy_prev_tick: None,
         rens_succ: (0.0, 0),
         rens_infeas: (0.0, 0),
         node_iters: 0,
@@ -10083,6 +10088,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 窓の秒 (親の判断)。最初の 1 回を窓の秒にすると、それまでの木の時間全部になる (mzzv42z 1T で 9.7 秒を使い、最適の証明が 60 秒に
         // 間に合わなくなった)。毎回を自然な単位にすると、lectsched・bnatt400 の得が減った (analysis/lcg_20261202 8 節)
         let first = self.hy_ts.as_ref().is_none_or(|t| t.arms[super::hybrid::ARM_LCG].n == 0.0);
+        // 最初の 1 回は、それまでに引いたほかの腕の 1 回の最大の秒までにする (次の再スタートまでが長すぎる問題がある。supportcase6 の根で
+        // 5 秒、親の報告。定数なし)
+        let secs = if first && self.hy_max_pull > 0.0 { secs.min(self.hy_max_pull) } else { secs };
         let used0 = self.lcg_tree_uses();
         let out = self.lcg_engine_run(&mut eng, f64::INFINITY, secs, if first { 1 } else { u64::MAX });
         let z2 = self.incumbent.as_ref().map(|(z, _)| *z);
@@ -31849,9 +31857,15 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if self.hy_ts.is_none() {
             self.hy_ts = Some(super::hybrid::Thompson::new(self.rng, z, lb));
         }
+        // 木の腕の 1 回の手間の目安: 呼び口の間隔 (根ならカットの 1 ラウンド、木ならノードの処理) の最大。LCG の腕の最初の 1 回の上限に
+        // 足す ([`Self::hybrid_lcg_run`])。間隔がまだ測れていない (最初の呼び口) 間は LCG の腕を出さない
+        if let Some(prev) = self.hy_prev_tick {
+            self.hy_max_pull = self.hy_max_pull.max(now - prev);
+        }
+        self.hy_prev_tick = Some(now);
         let mut avail: Vec<usize> = Vec::new();
         // `g`: LCG の探索役 (根のカットの合間と木のノード。主のスレッドの外側の求解だけ。閉じた後は出さない)
-        if has('g') && hook <= 1 && self.pool_tid == 0 && !self.params.submip && self.snap.is_none() && self.watch.is_none() && !self.dom.root_dead && !self.hy_lcg.as_ref().is_some_and(|e| e.closed()) {
+        if has('g') && self.hy_max_pull > 0.0 && hook <= 1 && self.pool_tid == 0 && !self.params.submip && self.snap.is_none() && self.watch.is_none() && !self.dom.root_dead && !self.hy_lcg.as_ref().is_some_and(|e| e.closed()) {
             avail.push(ARM_LCG);
         }
         match hook {
@@ -31908,6 +31922,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 }
             }
         };
+        if arm != ARM_LCG {
+            self.hy_max_pull = self.hy_max_pull.max(used);
+        }
         let now2 = self.start.elapsed().as_secs_f64();
         let z2 = self.incumbent.as_ref().map(|(z, _)| *z);
         let lb2 = if hook == 0 { self.global_lower_bound().max(self.root_cut_lb) } else { self.global_lower_bound() };
