@@ -57,8 +57,56 @@ fn close(a: f64, b: f64) -> bool {
     (a - b).abs() <= 1e-9 * a.abs().max(b.abs()).max(1e-300)
 }
 
-/// 塊を探す。`free[j]` が偽の列 (固定された列) は使わない。`stop` が真になれば、それまでに見つけた塊を返す
-pub(crate) fn find_blocks(n: usize, rows: &[Vec<(usize, f64)>], free: &[bool], stop: &dyn Fn() -> bool) -> Vec<Block> {
+/// (k, 比の鍵) ごとの行の数のうち 2 本以上のもの。作るときに並べて数え、あとは行が抜けるたびに減らすだけ (増えない) なので、
+/// 1 本以下になった組は捨てる (もう選ばれない)。`top` は (行の数の多い順, k, 鍵) の並び
+struct Counter {
+    cnt: HashMap<(usize, i64), u32>,
+    top: BTreeSet<(Reverse<u32>, usize, i64)>,
+    /// 1 段目だけ: 組ごとの行 (番号の昇順。抜けた行も残るので、使うときに軸の行の印で外す)
+    rows: HashMap<(usize, i64), Vec<usize>>,
+}
+
+impl Counter {
+    /// `keys` は (k, 鍵, 行)。`keep_rows` なら組ごとの行も持つ
+    fn build(keys: &mut [(usize, i64, usize)], keep_rows: bool) -> Counter {
+        keys.sort_unstable();
+        let mut c = Counter { cnt: HashMap::new(), top: BTreeSet::new(), rows: HashMap::new() };
+        let mut s0 = 0;
+        for t in 1..=keys.len() {
+            if t == keys.len() || (keys[t].0, keys[t].1) != (keys[s0].0, keys[s0].1) {
+                if t - s0 >= 2 {
+                    let kq = (keys[s0].0, keys[s0].1);
+                    c.cnt.insert(kq, (t - s0) as u32);
+                    c.top.insert((Reverse((t - s0) as u32), kq.0, kq.1));
+                    if keep_rows {
+                        c.rows.insert(kq, keys[s0..t].iter().map(|e| e.2).collect());
+                    }
+                }
+                s0 = t;
+            }
+        }
+        c
+    }
+    fn dec(&mut self, kq: (usize, i64)) {
+        if let Some(c) = self.cnt.get_mut(&kq) {
+            self.top.remove(&(Reverse(*c), kq.0, kq.1));
+            *c -= 1;
+            if *c >= 2 {
+                self.top.insert((Reverse(*c), kq.0, kq.1));
+            } else {
+                self.cnt.remove(&kq);
+            }
+        }
+    }
+    /// 上界に使う候補の数 (2 本以上の組の数。C に入れた列の組も含むので緩い)
+    fn n2(&self) -> usize {
+        self.cnt.len()
+    }
+}
+
+/// 塊を探す。`free[j]` が偽の列 (固定された列) は使わない。`stop` が真になれば、それまでに見つけた塊を返す。
+/// 手間 `work` は (1 段目の数えを作った要素の数, 段 2 の数えを作った要素の数, 行が抜けて数えから引いた要素の数)
+pub(crate) fn find_blocks(n: usize, rows: &[Vec<(usize, f64)>], free: &[bool], stop: &dyn Fn() -> bool, work: &mut [u64; 3]) -> Vec<Block> {
     // 今の行 (まだくくり出していない自由な列の要素) と、列ごとの行
     let mut rw: Vec<Vec<(usize, f64)>> = rows.iter().map(|r| r.iter().copied().filter(|&(j, a)| j < n && free[j] && a != 0.0).collect()).collect();
     let mut cl: Vec<Vec<usize>> = vec![Vec::new(); n];
@@ -71,26 +119,29 @@ pub(crate) fn find_blocks(n: usize, rows: &[Vec<(usize, f64)>], free: &[bool], s
     order.sort_by_key(|&j| (std::cmp::Reverse(cl[j].len()), j));
     let coef = |rw: &Vec<Vec<(usize, f64)>>, i: usize, j: usize| -> Option<f64> { rw[i].binary_search_by_key(&j, |e| e.0).ok().map(|k| rw[i][k].1) };
     let mut blocks = Vec::new();
-    let mut keys: Vec<(usize, i64)> = Vec::new();
-    let mut runs: Vec<(usize, (usize, i64))> = Vec::new();
+    let mut keys: Vec<(usize, i64, usize)> = Vec::new();
     let mut in_c = vec![false; n];
+    // 軸 p の今の行の印 (行を絞るときに、選んだ列 k の行だけをたどって軸の行かを見る)
+    let mut in_p = vec![false; rw.len()];
     for &p in &order {
         if cl[p].len() < 2 {
             continue;
         }
-        // 1 段目 (行は軸 p の行の全部) の (k, 比の鍵) ごとの行の数を、塊を取るたびに数え直さず、抜けた行の分を引いて使い回す
-        // (app1-2 は 13295 行の列を軸に 3 行の塊を何千回も取り、数え直しで行の数の 2 乗の手間になっていた)。
-        // `top` は (行の数の多い順, k, 鍵) に並べ、`n2` は行の数が 2 以上の (k, 鍵) の数 (上界に使う)
-        let mut cnt: HashMap<(usize, i64), u32> = HashMap::new();
-        let mut top: BTreeSet<(Reverse<u32>, usize, i64)> = BTreeSet::new();
-        let mut n2 = 0usize;
+        // 1 段目 (行は軸 p の行の全部) の数え。塊を取るたびに数え直さず、抜けた行の分を引いて使い回す
+        // (app1-2 は 13295 行の列を軸に 3 行の塊を何千回も取り、数え直しで行の数の 2 乗の手間になっていた)
+        keys.clear();
         for &i in &cl[p] {
             let ap = coef(&rw, i, p).unwrap();
             for &(k, a) in &rw[i] {
                 if k != p {
-                    bump(&mut cnt, &mut top, &mut n2, (k, key(a / ap)), true);
+                    keys.push((k, key(a / ap), i));
                 }
             }
+        }
+        work[0] += keys.len() as u64;
+        let mut c1 = Counter::build(&mut keys, true);
+        for &i in &cl[p] {
+            in_p[i] = true;
         }
         loop {
             if stop() {
@@ -99,113 +150,94 @@ pub(crate) fn find_blocks(n: usize, rows: &[Vec<(usize, f64)>], free: &[bool], s
             if cl[p].len() < 2 {
                 break;
             }
-            // 軸 p の行と係数
-            let mut rr: Vec<(usize, f64)> = cl[p].iter().filter_map(|&i| coef(&rw, i, p).map(|a| (i, a))).collect();
+            // 今の行と軸 p の係数。`None` は軸の行の全部 (作らずにおく。app1-2 は 13295 行の軸で 3 行の塊を何千回も取り、
+            // 塊ごとに全部の行を作って絞ると行の数 × 塊の数の手間になっていた)
+            let mut rr: Option<Vec<(usize, f64)>> = None;
+            let all_rows = |rw: &Vec<Vec<(usize, f64)>>, cl: &Vec<Vec<usize>>| -> Vec<(usize, f64)> { cl[p].iter().map(|&i| (i, coef(rw, i, p).unwrap())).collect() };
             let mut cc: Vec<(usize, f64)> = vec![(p, 1.0)];
             in_c[p] = true;
             let mut best: Option<(i64, Vec<(usize, f64)>, Vec<(usize, f64)>)> = None;
-            // 段 1: 行が軸の全部のあいだは使い回しの数えから選ぶ (選び方は下の数え直しと同じ。上界は C に入れた列も数えるので緩いが、結果は同じ)
-            let mut shrunk = false;
+            // 段 2 の数え (行が軸の全部から減った後の今の行のもの)。最初に減ったときに作り、あとは抜けた行の分を引く
+            let mut c2: Option<Counter> = None;
             loop {
-                let r = rr.len();
-                let Some(&(Reverse(c0), k0, q0)) = top.iter().find(|e| !in_c[e.1]) else { break };
-                if c0 < 2 || saved(r, cc.len() + n2) <= best.as_ref().map_or(0, |b| b.0) {
+                let ctr = c2.as_ref().unwrap_or(&c1);
+                let r = rr.as_ref().map_or(cl[p].len(), |v| v.len());
+                // 一番多い (k, 比)。同数なら列の番号・鍵の小さい方 (決定的)。C に入れた列は飛ばす
+                let Some(&(Reverse(c0), k0, q0)) = ctr.top.iter().find(|e| !in_c[e.1]) else { break };
+                // 上界: 行はこれ以上増えず、列は候補を全部足しても `|C| + 候補` 本。それで今の一番を越えなければ打ち切る
+                if saved(r, cc.len() + ctr.n2()) <= best.as_ref().map_or(0, |b| b.0) {
                     break;
                 }
                 if c0 as usize == r {
-                    let full: Vec<usize> = top.iter().take_while(|e| e.0 .0 as usize == r).filter(|e| !in_c[e.1]).map(|e| e.1).collect();
-                    let (i0, a0) = rr[0];
+                    // 今の行の全部で比の合う列は、行を減らさないので全部足す (1 本ずつ足す貪欲と同じ結果)。同じ列が 2 つの鍵で出ることはない
+                    let full: Vec<usize> = ctr.top.iter().take_while(|e| e.0 .0 as usize == r).filter(|e| !in_c[e.1]).map(|e| e.1).collect();
+                    let (i0, a0) = match &rr {
+                        Some(v) => v[0],
+                        None => (cl[p][0], coef(&rw, cl[p][0], p).unwrap()),
+                    };
                     for k in full {
                         cc.push((k, coef(&rw, i0, k).unwrap() / a0));
                         in_c[k] = true;
                     }
                 } else {
                     let mut ratio = None;
-                    rr.retain(|&(i, ap)| match coef(&rw, i, k0) {
-                        Some(a) if key(a / ap) == q0 => {
-                            ratio.get_or_insert(a / ap);
-                            true
+                    match rr.as_mut() {
+                        None => {
+                            // 軸の行の全部から絞る: 1 段目の数えが持つ組 (k0, q0) の行のうち、まだ軸の行のもの (番号の昇順なので、
+                            // 軸の行を順に見て絞るのと同じ順)
+                            let v: Vec<(usize, f64)> = c1.rows[&(k0, q0)]
+                                .iter()
+                                .filter(|&&i| in_p[i])
+                                .map(|&i| {
+                                    let ap = coef(&rw, i, p).unwrap();
+                                    ratio.get_or_insert(coef(&rw, i, k0).unwrap() / ap);
+                                    (i, ap)
+                                })
+                                .collect();
+                            rr = Some(v);
                         }
-                        _ => false,
-                    });
+                        Some(v) => {
+                            let mut gone: Vec<(usize, f64)> = Vec::new();
+                            v.retain(|&(i, ap)| match coef(&rw, i, k0) {
+                                Some(a) if key(a / ap) == q0 => {
+                                    ratio.get_or_insert(a / ap);
+                                    true
+                                }
+                                _ => {
+                                    gone.push((i, ap));
+                                    false
+                                }
+                            });
+                            // 段 2 の数えから抜けた行の分を引く
+                            if let Some(c) = c2.as_mut() {
+                                for &(i, ap) in &gone {
+                                    for &(k, a) in &rw[i] {
+                                        c.dec((k, key(a / ap)));
+                                    }
+                                    work[2] += rw[i].len() as u64;
+                                }
+                            }
+                        }
+                    }
                     cc.push((k0, ratio.unwrap()));
                     in_c[k0] = true;
-                    shrunk = true;
+                    if c2.is_none() {
+                            keys.clear();
+                            for &(i, ap) in rr.as_ref().unwrap() {
+                                for &(k, a) in &rw[i] {
+                                    if !in_c[k] {
+                                        keys.push((k, key(a / ap), i));
+                                    }
+                                }
+                            }
+                            work[1] += keys.len() as u64;
+                            c2 = Some(Counter::build(&mut keys, false));
+                    }
                 }
-                let s = saved(rr.len(), cc.len());
+                let nr = rr.as_ref().map_or(cl[p].len(), |v| v.len());
+                let s = saved(nr, cc.len());
                 if s > best.as_ref().map_or(0, |b| b.0) {
-                    best = Some((s, rr.clone(), cc.clone()));
-                }
-                if shrunk {
-                    break;
-                }
-            }
-            // 段 2 以降: 行が減ったら、残った行で数え直す
-            while shrunk {
-                // (k, 比の鍵) ごとの行の数 (並べて数える)。C に入れた列は数えない
-                keys.clear();
-                for &(i, ap) in &rr {
-                    for &(k, a) in &rw[i] {
-                        if !in_c[k] {
-                            keys.push((k, key(a / ap)));
-                        }
-                    }
-                }
-                keys.sort_unstable();
-                runs.clear();
-                let mut s0 = 0;
-                for t in 1..=keys.len() {
-                    if t == keys.len() || keys[t] != keys[s0] {
-                        if t - s0 >= 2 {
-                            runs.push((t - s0, keys[s0]));
-                        }
-                        s0 = t;
-                    }
-                }
-                if runs.is_empty() {
-                    break;
-                }
-                // 上界: 行はこれ以上増えず、列は候補の列 (異なる k) を全部足しても `|C| + 候補` 本。それで今の一番を越えなければ打ち切る
-                let ncand = {
-                    let mut u = 0;
-                    let mut last = usize::MAX;
-                    for &(_, (k, _)) in runs.iter() {
-                        if k != last {
-                            u += 1;
-                            last = k;
-                        }
-                    }
-                    u
-                };
-                if saved(rr.len(), cc.len() + ncand) <= best.as_ref().map_or(0, |b| b.0) {
-                    break;
-                }
-                let r = rr.len();
-                let full: Vec<(usize, i64)> = runs.iter().filter(|e| e.0 == r).map(|e| e.1).collect();
-                if !full.is_empty() {
-                    // 今の行の全部で比の合う列は、行を減らさないので全部足す (1 本ずつ足す貪欲と同じ結果)。同じ列が 2 つの鍵で出ることはない
-                    let (i0, a0) = rr[0];
-                    for (k, _) in full {
-                        cc.push((k, coef(&rw, i0, k).unwrap() / a0));
-                        in_c[k] = true;
-                    }
-                } else {
-                    // 一番多い (k, 比)。同数なら列の番号・鍵の小さい方 (決定的)
-                    let &(_, (k, q)) = runs.iter().max_by(|a, b| a.0.cmp(&b.0).then(b.1.cmp(&a.1))).unwrap();
-                    let mut ratio = None;
-                    rr.retain(|&(i, ap)| match coef(&rw, i, k) {
-                        Some(a) if key(a / ap) == q => {
-                            ratio.get_or_insert(a / ap);
-                            true
-                        }
-                        _ => false,
-                    });
-                    cc.push((k, ratio.unwrap()));
-                    in_c[k] = true;
-                }
-                let s = saved(rr.len(), cc.len());
-                if s > best.as_ref().map_or(0, |b| b.0) {
-                    best = Some((s, rr.clone(), cc.clone()));
+                    best = Some((s, rr.clone().unwrap_or_else(|| all_rows(&rw, &cl)), cc.clone()));
                 }
             }
             for &(k, _) in &cc {
@@ -219,12 +251,14 @@ pub(crate) fn find_blocks(n: usize, rows: &[Vec<(usize, f64)>], free: &[bool], s
                 break;
             }
             for &(i, ap) in &blk.rows {
+                in_p[i] = false;
                 // 行 i は軸 p の行から抜けるので、1 段目の数えから引く
                 for &(k, a) in &rw[i] {
                     if k != p {
-                        bump(&mut cnt, &mut top, &mut n2, (k, key(a / ap)), false);
+                        c1.dec((k, key(a / ap)));
                     }
                 }
+                work[2] += rw[i].len() as u64;
                 rw[i].retain(|&(j, _)| !blk.cols.iter().any(|&(c, _)| c == j));
             }
             for &(j, _) in &blk.cols {
@@ -232,30 +266,11 @@ pub(crate) fn find_blocks(n: usize, rows: &[Vec<(usize, f64)>], free: &[bool], s
             }
             blocks.push(blk);
         }
+        for &i in &cl[p] {
+            in_p[i] = false;
+        }
     }
     blocks
-}
-
-/// 1 段目の数え `cnt` の `kq` を 1 増やす (`up`) か減らし、並び `top` と行の数が 2 以上の数 `n2` を合わせる
-fn bump(cnt: &mut HashMap<(usize, i64), u32>, top: &mut BTreeSet<(Reverse<u32>, usize, i64)>, n2: &mut usize, kq: (usize, i64), up: bool) {
-    let c = cnt.entry(kq).or_insert(0);
-    if *c > 0 {
-        top.remove(&(Reverse(*c), kq.0, kq.1));
-    }
-    if *c >= 2 {
-        *n2 -= 1;
-    }
-    if up {
-        *c += 1;
-    } else {
-        *c -= 1;
-    }
-    if *c > 0 {
-        top.insert((Reverse(*c), kq.0, kq.1));
-    }
-    if *c >= 2 {
-        *n2 += 1;
-    }
 }
 
 fn gcd(a: i64, b: i64) -> i64 {
@@ -292,7 +307,8 @@ fn normalize(blk: &mut Block, is_int: &[bool]) -> bool {
 pub(crate) fn apply(prob: &MipProblem, verbose: bool, count_only: bool, stop: &dyn Fn() -> bool) -> Option<(MipProblem, Vec<Block>)> {
     let t0 = std::time::Instant::now();
     let free: Vec<bool> = (0..prob.n).map(|j| prob.col_lo[j] < prob.col_up[j]).collect();
-    let mut blocks = find_blocks(prob.n, &prob.rows, &free, stop);
+    let mut work = [0u64; 3];
+    let mut blocks = find_blocks(prob.n, &prob.rows, &free, stop, &mut work);
     let tot: i64 = blocks.iter().map(|b| b.saved()).sum();
     let nr: usize = blocks.iter().map(|b| b.rows.len()).sum();
     let nc: usize = blocks.iter().map(|b| b.cols.len()).sum();
@@ -301,7 +317,7 @@ pub(crate) fn apply(prob: &MipProblem, verbose: bool, count_only: bool, stop: &d
     let big = blocks.iter().map(|b| (b.rows.len(), b.cols.len())).max_by_key(|&(r, c)| saved(r, c)).unwrap_or((0, 0));
     if verbose || count_only {
         eprintln!(
-            "MIP: FACTOR: {} blocks ({} integer), {} row parts, {} columns, saved nnz {} of {} (largest {}x{}){} ({:.3}s{})",
+            "MIP: FACTOR: {} blocks ({} integer), {} row parts, {} columns, saved nnz {} of {} (largest {}x{}){} work {:?} ({:.3}s{})",
             blocks.len(),
             nint,
             nr,
@@ -311,6 +327,7 @@ pub(crate) fn apply(prob: &MipProblem, verbose: bool, count_only: bool, stop: &d
             big.0,
             big.1,
             if stop() { ", stopped" } else { "" },
+            work,
             t0.elapsed().as_secs_f64(),
             if count_only { ", count only" } else { "" }
         );

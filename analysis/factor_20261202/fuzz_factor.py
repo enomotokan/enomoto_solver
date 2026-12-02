@@ -68,25 +68,37 @@ def ours_capture(lp, threads):
                 if u < float("inf"):
                     M.add_constraint(e <= u)
         s = M.solve(mip_rel_gap=1e-9, threads=threads)
+        x = [v.value for v in xs] if s.status == "optimal" else None
     finally:
         os.dup2(old, 2)
         os.close(old)
     f.seek(0)
     hit = b"MIP: FACTOR:" in f.read() and True
-    return s.status, s.objective, hit
+    return s.status, s.objective, hit, x
+
+
+def feasible(lp, x, tol=1e-6):
+    lo, up, c, it, rows, rlo, rup = lp
+    if any(x[j] < lo[j] - tol or x[j] > up[j] + tol or (it[j] and abs(x[j] - round(x[j])) > tol) for j in range(len(x))):
+        return False
+    return all(l - tol * (1 + abs(l)) <= sum(v * x[j] for j, v in r) <= u + tol * (1 + abs(u)) for r, l, u in zip(rows, rlo, rup))
 
 
 N = int(sys.argv[1]); start = int(sys.argv[2]) if len(sys.argv) > 2 else 0; th = int(sys.argv[3]) if len(sys.argv) > 3 else 1
-bad = hits = 0; t0 = time.time()
+bad = hits = hwrong = 0; t0 = time.time()
 for seed in range(start, start + N):
     lp = gen(seed)
     hs, ho = base.highs(lp)
-    os_, oo, hit = ours_capture(lp, th)
+    os_, oo, hit, x = ours_capture(lp, th)
     hits += hit
     hmap = {"Optimal": "optimal", "Infeasible": "infeasible", "Unbounded": "unbounded"}.get(hs, hs)
     ok = (hmap == os_) and (hmap != "optimal" or abs(ho - oo) <= 1e-6 * (1 + abs(ho)))
-    if not ok:
+    if not ok and x is not None and feasible(lp, x) and (hmap != "optimal" or oo < ho):
+        # 当方の解が元の問題で実行可能で、HiGHS の答 (実行不能・より悪い最適値) より良い: HiGHS 側の誤りとして別に数える
+        hwrong += 1
+        print("seed", seed, "highs", hs, ho, "ours (feasible, better)", os_, oo, "factored", hit, flush=True)
+    elif not ok:
         bad += 1
         if bad <= 10:
             print("seed", seed, "highs", hs, ho, "ours", os_, oo, "factored", hit, flush=True)
-print("bad", bad, "of", N, "factored", hits, "time %.1f" % (time.time() - t0))
+print("bad", bad, "of", N, "factored", hits, "highs_wrong", hwrong, "time %.1f" % (time.time() - t0))
