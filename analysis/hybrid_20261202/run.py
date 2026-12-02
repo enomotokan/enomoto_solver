@@ -1,5 +1,5 @@
 """試作 ENOMOTO_MIP_HYBRID の小さな前後比べ (README 8 節)。
-python run.py [設定...]  (既定は def l s ls の全部)
+python run.py [設定...]  (既定は def l s ls lr の全部。HYBRID_OUT=ファイル名 で書き出す先を変える。10 節は HYBRID_OUT=res2.jsonl で def l lr)
 - 問題: CP-SAT が勝った 10 問 (analysis/cpsat_20261202)。1 スレッドと 4 スレッド、種 1、60 秒。
 - 結果: res.jsonl に 1 行ずつ足す。同じ (問題, 設定, スレッド) の行があれば飛ばす (途中から再開できる)。
 - 当方の呼び方は scripts/run_miplib_benchmark.py の --worker-ours。ENOMOTO_ の環境変数は外して、設定の分だけ付ける。"""
@@ -8,10 +8,10 @@ from pathlib import Path
 D = Path(__file__).resolve().parent
 WT = D.parents[1]
 PROBS = "comp07-2idx splice1k1 supportcase6 neos-662469 nursesched-medium-hint03 square47 30n20b8 mzzv11 wachplan cryptanalysiskb128n5obj16".split()
-CFG = {"def": {}, "l": {"ENOMOTO_MIP_HYBRID": "l"}, "s": {"ENOMOTO_MIP_HYBRID": "s"}, "ls": {"ENOMOTO_MIP_HYBRID": "ls"}}
+CFG = {"def": {}, "l": {"ENOMOTO_MIP_HYBRID": "l"}, "s": {"ENOMOTO_MIP_HYBRID": "s"}, "ls": {"ENOMOTO_MIP_HYBRID": "ls"}, "lr": {"ENOMOTO_MIP_HYBRID": "lr"}}
 TL, SEED = 60, 1
 cfgs = sys.argv[1:] or list(CFG)
-OUT = D / "res.jsonl"
+OUT = D / os.environ.get("HYBRID_OUT", "res.jsonl")
 done = set()
 if OUT.exists():
     for l in OUT.read_text().splitlines():
