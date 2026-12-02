@@ -29837,6 +29837,15 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if self.work_counted() {
             WORK_BASE.fetch_add(self.lp.total_iterations() + self.heur_iters, std::sync::atomic::Ordering::Relaxed);
         }
+        // 試作 `ENOMOTO_MIP_MCFCARRY` ([`super::mcf::McfCarry`]): 根で見つけた網と網の行の中身を、再スタートの後の問題へ持ち越す
+        if super::mcf::carry_on() && !self.params.submip && self.depdrop_aux.is_none() {
+            let p = self.p;
+            if let Some(nets) = self.mcf_nets.as_ref().filter(|g| !g.is_empty()) {
+                let rows: std::collections::HashMap<usize, (Vec<(usize, f64)>, f64, f64)> =
+                    nets.iter().flat_map(|g| g.rows()).filter(|&r| r < p.m).map(|r| (r, (p.rows[r].clone(), p.row_lo[r], p.row_up[r]))).collect();
+                super::RESTART_MCF.with(|c| *c.borrow_mut() = Some(Box::new(super::mcf::McfCarry { nets: nets.to_vec(), rows, mapped: None })));
+            }
+        }
         let params = MipParams {
             time_limit: remaining,
             node_limit: self.params.node_limit.saturating_sub(self.nodes),
