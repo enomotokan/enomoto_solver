@@ -1,0 +1,181 @@
+回 505 (問題 253)、既知の最適値あり 491
+
+## 出どころの名前ごとの暫定解の更新の回数 (全部の回)
+    538  tree  [OTH]
+    404  tree ALNS-CP rins  [OTH]
+    309  other thread (tree)  [OTH]
+    261  tree ALNS-CP random  [OTH]
+    220  Local-MIP  [LM]
+    191  tree ALNS-CP graph  [OTH]
+    186  tree rounding  [OTH]
+    130  RENS  [OTH]
+    110  start (restart)  [None]
+    101  feasibility jump (sync)  [FJ]
+     98  start (presolve)  [PRE]
+     69  RINS  [OTH]
+     61  root reduced cost  [OTH]
+     32  LP face  [OTH]
+     27  FP stage 3 LS  [OTH]
+     21  randomized rounding  [OTH]
+     20  tree randomized rounding  [OTH]
+     19  find thread  [OTH]
+     15  locks  [OTH]
+     14  shifting  [OTH]
+     14  tree diving  [OTH]
+     13  clique  [OTH]
+     13  trivial  [OTH]
+     11  int shifting  [OTH]
+     11  fractional diving  [OTH]
+     10  interior rounding  [OTH]
+      8  vbounds (loose)  [OTH]
+      7  vector length diving  [OTH]
+      2  rounding  [OTH]
+      2  robust FJ  [FJ]
+      2  local search  [OTH]
+      2  feasibility pump  [OTH]
+      2  coefficient diving  [OTH]
+      2  RENS (LP before cuts)  [OTH]
+      1  repair  [OTH]
+      1  RENS (more nodes)  [OTH]
+      1  feasibility jump (parallel)  [FJ]
+      1  simple rounding  [OTH]
+
+## 1 スレッド: 連続列の割合の区分ごと
+区分 | 回 | 解あり | 最初の解の出どころ FJ/LM/PRE/OTH | FJ が暫定解 (回) gap 生→磨き | LM が暫定解 (回) gap 生→磨き | PRE (回) gap 生→磨き | ほか (回) gap | 最初の解の gap | 最後の gap
+0 | 109 | 90 | 41/0/34/15 | 44 0.543→0.431 | 0 -→- | 34 0.561→0.443 | 69 0.124 | 0.426 | 0.162
+(0, .25] | 54 | 46 | 19/0/10/17 | 21 0.738→0.699 | 0 -→- | 10 0.660→0.648 | 40 0.181 | 0.596 | 0.237
+(.25, .5] | 30 | 28 | 13/0/3/12 | 13 0.642→0.592 | 0 -→- | 3 0.807→0.807 | 27 0.081 | 0.494 | 0.113
+(.5, .75] | 13 | 12 | 2/0/0/10 | 2 0.719→0.697 | 0 -→- | 0 -→- | 12 0.121 | 0.382 | 0.121
+(.75, 1] | 40 | 36 | 22/0/2/12 | 22 0.663→0.609 | 0 -→- | 2 0.503→0.503 | 30 0.094 | 0.484 | 0.145
+
+## 4 スレッド: 連続列の割合の区分ごと
+区分 | 回 | 解あり | 最初の解の出どころ FJ/LM/PRE/OTH | FJ が暫定解 (回) gap 生→磨き | LM が暫定解 (回) gap 生→磨き | PRE (回) gap 生→磨き | ほか (回) gap | 最初の解の gap | 最後の gap
+0 | 109 | 92 | 0/35/34/23 | 0 -→- | 53 0.406→0.371 | 34 0.561→0.443 | 69 0.116 | 0.377 | 0.144
+(0, .25] | 54 | 50 | 1/22/10/17 | 1 0.907→0.906 | 30 0.535→0.517 | 10 0.651→0.639 | 41 0.113 | 0.548 | 0.204
+(.25, .5] | 29 | 28 | 0/11/3/14 | 1 0.275→0.275 | 16 0.329→0.327 | 3 0.807→0.807 | 26 0.039 | 0.436 | 0.070
+(.5, .75] | 13 | 12 | 0/8/0/4 | 0 -→- | 8 0.495→0.457 | 0 -→- | 12 0.053 | 0.377 | 0.053
+(.75, 1] | 40 | 37 | 0/22/2/13 | 0 -→- | 25 0.626→0.463 | 2 0.503→0.503 | 29 0.036 | 0.379 | 0.131
+
+## 1 スレッド: FJ・LM・PRE の最良の解 (磨いた後) と、同じ回のほかの出どころの最良の解の比べ (両方ある回)
+区分 | 回 | FJ/LM/PRE の方が良い | 同じ | ほかの方が良い | 平均 gap FJ/LM/PRE | 平均 gap ほか
+0 | 54 | 0 | 1 | 53 | 0.483 | 0.111
+(0, .25] | 23 | 0 | 0 | 23 | 0.685 | 0.094
+(.25, .5] | 15 | 0 | 0 | 15 | 0.609 | 0.130
+(.5, .75] | 2 | 0 | 0 | 2 | 0.697 | 0.000
+(.75, 1] | 18 | 0 | 0 | 18 | 0.664 | 0.122
+
+## 4 スレッド: FJ・LM・PRE の最良の解 (磨いた後) と、同じ回のほかの出どころの最良の解の比べ (両方ある回)
+区分 | 回 | FJ/LM/PRE の方が良い | 同じ | ほかの方が良い | 平均 gap FJ/LM/PRE | 平均 gap ほか
+0 | 50 | 1 | 0 | 49 | 0.425 | 0.151
+(0, .25] | 26 | 0 | 0 | 26 | 0.503 | 0.147
+(.25, .5] | 16 | 1 | 0 | 15 | 0.355 | 0.039
+(.5, .75] | 8 | 0 | 0 | 8 | 0.457 | 0.014
+(.75, 1] | 18 | 0 | 0 | 18 | 0.428 | 0.049
+
+## 連続列の割合 > 0.5 の回の一覧 (問題・スレッド・連続列の割合・目的の |c| の連続の割合・出どころごとの最良 gap (生→磨き)・最後の gap)
+  snp-02-004-104 1T cf 0.999 objf 0.960 | FJ 0.928→0.928, OTH 0.000 | 最後 0.000
+  snp-02-004-104 4T cf 0.999 objf 0.960 | LM 0.927→0.235, OTH 0.000 | 最後 0.000
+  neos-848589 1T cf 0.999 objf 1.000 | FJ 1.000→1.000 | 最後 1.000
+  neos-848589 4T cf 0.999 objf 1.000 | LM 1.000→1.000 | 最後 1.000
+  supportcase12 1T cf 0.998 objf 1.000 | FJ 1.000→1.000, OTH 0.858 | 最後 0.858
+  supportcase12 4T cf 0.998 objf 1.000 | LM 0.949→0.131 | 最後 0.131
+  neos-2978193-inde 1T cf 0.997 objf 1.000 | FJ 1.000→1.000, OTH 0.000 | 最後 0.000
+  neos-2978193-inde 4T cf 0.997 objf 1.000 | OTH 0.000 | 最後 0.000
+  neos-5093327-huahum 1T cf 0.997 objf 1.000 | OTH 0.103 | 最後 0.103
+  neos-5093327-huahum 4T cf 0.997 objf 1.000 | OTH 0.111 | 最後 0.111
+  istanbul-no-cutoff 1T cf 0.995 objf 1.000 | OTH 0.042 | 最後 0.042
+  istanbul-no-cutoff 4T cf 0.995 objf 1.000 | OTH 0.064 | 最後 0.064
+  dano3_3 1T cf 0.995 objf 1.000 | OTH 0.000 | 最後 0.000
+  dano3_3 4T cf 0.995 objf 1.000 | OTH 0.000 | 最後 0.000
+  rmatr200-p5 1T cf 0.995 objf 1.000 | OTH 0.216 | 最後 0.216
+  rmatr200-p5 4T cf 0.995 objf 1.000 | LM 0.200→0.200 | 最後 0.200
+  map10 1T cf 0.993 objf 1.000 | FJ 1.000→1.000, OTH 0.586 | 最後 0.586
+  map10 4T cf 0.993 objf 1.000 | LM 1.000→0.612, OTH 0.586 | 最後 0.586
+  map16715-04 1T cf 0.993 objf 1.000 | FJ 1.000→1.000, OTH 0.622 | 最後 0.622
+  map16715-04 4T cf 0.993 objf 1.000 | LM 1.000→0.414 | 最後 0.414
+  dano3_5 1T cf 0.992 objf 1.000 | OTH 0.007 | 最後 0.007
+  dano3_5 4T cf 0.992 objf 1.000 | OTH 0.003 | 最後 0.003
+  neos-5114902-kasavu 4T cf 0.987 objf 1.000 | LM 0.630→0.630 | 最後 0.578
+  rmatr100-p10 1T cf 0.986 objf 0.998 | FJ 0.297→0.294, OTH 0.000 | 最後 0.000
+  rmatr100-p10 4T cf 0.986 objf 0.998 | LM 0.190→0.171, OTH 0.000 | 最後 0.000
+  neos-5114902-kasavu 1T cf 0.986 objf 1.000 | FJ 0.573→0.573 | 最後 0.524
+  neos-5188808-nattai 1T cf 0.985 objf 1.000 | OTH 0.083 | 最後 0.083
+  neos-5188808-nattai 4T cf 0.985 objf 1.000 | LM 0.979→0.962, OTH 0.143 | 最後 0.143
+  khb05250 1T cf 0.982 objf 0.081 | FJ 0.560→0.190, OTH 0.000 | 最後 0.000
+  khb05250 4T cf 0.982 objf 0.081 | OTH 0.000 | 最後 0.000
+  neos-1122047 1T cf 0.980 objf 0.000 | FJ 0.006→0.000 | 最後 0.000
+  neos-1122047 4T cf 0.980 objf 0.000 | OTH 0.000 | 最後 0.000
+  supportcase7 1T cf 0.979 objf 1.000 | PRE 1.000→1.000, OTH 0.036 | 最後 0.036
+  supportcase7 4T cf 0.979 objf 1.000 | LM 1.000→0.852, PRE 1.000→1.000, OTH 0.000 | 最後 0.000
+  neos-5049753-cuanza 1T cf 0.977 objf 1.000 | FJ 0.514→0.514 | 最後 0.491
+  neos-5049753-cuanza 4T cf 0.977 objf 1.000 | LM 0.514→0.514 | 最後 0.491
+  neos-5104907-jarama 1T cf 0.977 objf 1.000 | 解なし | 最後 -
+  neos-5104907-jarama 4T cf 0.977 objf 1.000 | 解なし | 最後 -
+  pg 1T cf 0.963 objf 0.735 | FJ 1.000→0.921, OTH 0.000 | 最後 0.000
+  pg 4T cf 0.963 objf 0.735 | OTH 0.000 | 最後 0.000
+  pg5_34 1T cf 0.962 objf 0.735 | FJ 1.000→1.000, OTH 0.002 | 最後 0.002
+  pg5_34 4T cf 0.962 objf 0.735 | OTH 0.001 | 最後 0.001
+  cost266-UUE 1T cf 0.959 objf 0.001 | OTH 0.020 | 最後 0.020
+  cost266-UUE 4T cf 0.959 objf 0.001 | LM 0.297→0.211, OTH 0.014 | 最後 0.014
+  supportcase42 1T cf 0.947 objf 1.000 | FJ 0.806→0.806, OTH 0.030 | 最後 0.030
+  supportcase42 4T cf 0.947 objf 1.000 | LM 0.806→0.806, OTH 0.030 | 最後 0.030
+  supportcase40 1T cf 0.941 objf 0.945 | PRE 0.006→0.006 | 最後 0.006
+  supportcase40 4T cf 0.941 objf 0.945 | PRE 0.006→0.006, OTH 0.003 | 最後 0.003
+  n5-3 1T cf 0.934 objf 0.065 | OTH 0.000 | 最後 0.000
+  n5-3 4T cf 0.934 objf 0.065 | OTH 0.000 | 最後 0.000
+  qiu 1T cf 0.932 objf 0.450 | FJ 1.000→1.000, OTH 0.000 | 最後 0.000
+  qiu 4T cf 0.932 objf 0.450 | LM 1.000→1.000, OTH 0.000 | 最後 0.000
+  cmflsp50-24-8-8 1T cf 0.914 objf 0.984 | 解なし | 最後 -
+  cmflsp50-24-8-8 4T cf 0.914 objf 0.984 | 解なし | 最後 -
+  net12 1T cf 0.907 objf 0.000 | FJ 0.365→0.365 | 最後 0.365
+  net12 4T cf 0.907 objf 0.000 | LM 0.000→0.000 | 最後 0.000
+  b1c1s1 1T cf 0.891 objf 0.040 | OTH 0.119 | 最後 0.119
+  b1c1s1 4T cf 0.891 objf 0.040 | LM 0.416→0.290, OTH 0.035 | 最後 0.035
+  binkar10_1 1T cf 0.882 objf 0.501 | FJ 0.390→0.250, OTH 0.000 | 最後 0.000
+  binkar10_1 4T cf 0.882 objf 0.501 | LM 0.390→0.250, OTH 0.000 | 最後 0.000
+  unitcal_7 1T cf 0.871 objf 0.964 | OTH 0.000 | 最後 0.000
+  unitcal_7 4T cf 0.871 objf 0.964 | LM 0.208→0.044, OTH 0.000 | 最後 0.000
+  dcmulti 1T cf 0.853 objf 0.222 | FJ 0.126→0.029, OTH 0.000 | 最後 0.000
+  dcmulti 4T cf 0.853 objf 0.222 | LM 0.046→0.042, OTH 0.000 | 最後 0.000
+  irish-electricity 1T cf 0.852 objf 1.000 | 解なし | 最後 -
+  irish-electricity 4T cf 0.852 objf 1.000 | 解なし | 最後 -
+  fastxgemm-n2r6s0t2 1T cf 0.838 objf 1.000 | FJ 0.962→0.912, OTH 0.000 | 最後 0.000
+  fastxgemm-n2r6s0t2 4T cf 0.838 objf 1.000 | LM 0.568→0.568, OTH 0.000 | 最後 0.000
+  buildingenergy 1T cf 0.814 objf 0.262 | 解なし | 最後 -
+  buildingenergy 4T cf 0.814 objf 0.262 | LM 0.996→0.996 | 最後 0.995
+  uct-subprob 1T cf 0.807 objf 0.620 | FJ 0.480→0.404, OTH 0.028 | 最後 0.028
+  uct-subprob 4T cf 0.807 objf 0.620 | LM 0.133→0.133, OTH 0.037 | 最後 0.037
+  neos-3754480-nidda 1T cf 0.802 objf 0.090 | FJ 0.475→0.192, OTH 0.038 | 最後 0.038
+  neos-3754480-nidda 4T cf 0.802 objf 0.090 | LM 0.976→0.155, OTH 0.009 | 最後 0.009
+  seymour1 1T cf 0.778 objf 0.784 | FJ 0.113→0.017, OTH 0.000 | 最後 0.000
+  seymour1 4T cf 0.778 objf 0.784 | OTH 0.000 | 最後 0.000
+  uccase12 1T cf 0.775 objf 0.999 | OTH 0.000 | 最後 0.000
+  uccase12 4T cf 0.775 objf 0.999 | LM 0.985→0.985, OTH 0.000 | 最後 0.000
+  neos-4954672-berkel 1T cf 0.766 objf 0.050 | OTH 0.036 | 最後 0.036
+  neos-4954672-berkel 4T cf 0.766 objf 0.050 | LM 0.452→0.380, OTH 0.018 | 最後 0.018
+  exp-1-500-5-5 1T cf 0.747 objf 0.004 | OTH 0.000 | 最後 0.000
+  exp-1-500-5-5 4T cf 0.747 objf 0.004 | LM 0.403→0.322, OTH 0.000 | 最後 0.000
+  cbs-cta 1T cf 0.700 objf 1.000 | OTH 0.000 | 最後 0.000
+  cbs-cta 4T cf 0.700 objf 1.000 | LM 1.000→1.000, OTH 0.000 | 最後 0.000
+  uccase9 1T cf 0.672 objf 0.940 | OTH 0.442 | 最後 0.441
+  uccase9 4T cf 0.672 objf 0.940 | LM 0.996→0.996, OTH 0.116 | 最後 0.116
+  ns1644855 1T cf 0.669 objf 1.000 | 解なし | 最後 -
+  ns1644855 4T cf 0.669 objf 1.000 | 解なし | 最後 -
+  swath1 1T cf 0.666 objf 1.000 | OTH 0.000 | 最後 0.000
+  swath1 4T cf 0.666 objf 1.000 | LM 0.733→0.535, OTH 0.000 | 最後 0.000
+  tr12-30 1T cf 0.662 objf 0.004 | FJ 0.438→0.395, OTH 0.000 | 最後 0.000
+  tr12-30 4T cf 0.662 objf 0.004 | LM 0.118→0.104, OTH 0.000 | 最後 0.000
+  neos-3627168-kasai 1T cf 0.660 objf 0.006 | OTH 0.000 | 最後 0.000
+  neos-3627168-kasai 4T cf 0.660 objf 0.006 | LM 0.074→0.065, OTH 0.000 | 最後 0.000
+  swath3 1T cf 0.606 objf 1.000 | OTH 0.133 | 最後 0.133
+  swath3 4T cf 0.606 objf 1.000 | LM 0.510→0.510, OTH 0.000 | 最後 0.000
+  lotsize 1T cf 0.600 objf 0.000 | OTH 0.012 | 最後 0.012
+  lotsize 4T cf 0.600 objf 0.000 | OTH 0.010 | 最後 0.010
+  momentum1 1T cf 0.552 objf 0.000 | OTH 0.793 | 最後 0.793
+  momentum1 4T cf 0.552 objf 0.000 | OTH 0.514 | 最後 0.514
+  milo-v12-6-r2-40-1 1T cf 0.544 objf 0.000 | OTH 0.069 | 最後 0.069
+  milo-v12-6-r2-40-1 4T cf 0.544 objf 0.000 | OTH 0.000 | 最後 0.000
+  beavma 1T cf 0.524 objf 0.000 | OTH 0.000 | 最後 0.000
+  beavma 4T cf 0.524 objf 0.000 | LM 0.122→0.122, OTH 0.000 | 最後 0.000
+  neos-2987310-joes 1T cf 0.502 objf 1.000 | FJ 1.000→1.000, OTH 0.000 | 最後 0.000
+  neos-2987310-joes 4T cf 0.502 objf 1.000 | OTH 0.000 | 最後 0.000
