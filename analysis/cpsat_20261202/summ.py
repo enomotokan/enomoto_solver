@@ -23,8 +23,8 @@ from pathlib import Path
 D = Path(__file__).resolve().parent
 WT = D.parents[1]
 PERPROB = "--perprob" in sys.argv
-# res_fix.jsonl (refix.py が取り直した CP-SAT の回) は最後に読み、同じ組を置き換える
-files = [a for a in sys.argv[1:] if not a.startswith("--")] or [str(D / "res_s*.jsonl"), str(D / "res_fix.jsonl")]
+# res_fix.jsonl (refix.py が取り直した CP-SAT の回)・res_retrace.jsonl (retrace.py が直した履歴で取り直した当方の回) は後に読み、同じ組を置き換える
+files = [a for a in sys.argv[1:] if not a.startswith("--")] or [str(D / "res_s*.jsonl"), str(D / "res_fix.jsonl"), str(D / "res_retrace.jsonl")]
 R = {}
 for f in files:
     for g in glob.glob(f):
