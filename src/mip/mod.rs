@@ -33,6 +33,7 @@ pub(crate) mod localmip;
 pub(crate) mod fjsub;
 mod heuristics;
 mod t1primal;
+mod hybrid;
 mod subb;
 mod alns_cp;
 pub(crate) mod sympre;
