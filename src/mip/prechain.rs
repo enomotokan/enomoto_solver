@@ -248,6 +248,8 @@ type P3 = Arc<super::FjP3>;
 fn worker(sh: Arc<Shared>, id: usize, seed: u64) {
     super::fj::SKIP_REPAIR_ON_STOP.with(|c| c.set(true));
     let slice = tunable!("ENOMOTO_T_MIP_FJ_MIX_SLICE", 0.2, f64).max(0.01);
+    // `MIXSLICE` ([`super::heuristics::mixslice_on`]): Local-MIP の 1 切れを直前の FJ の 1 回が使った秒にする
+    let (mixs, mut last_fj) = (super::heuristics::mixslice_on(), None::<f64>);
     let lead = tunable!("ENOMOTO_T_MIP_FJ_MIX_LEAD", 0.75, f64).clamp(0.0, 1.0);
     let fj_p3 = super::fj_p3_on();
     let mut k = 0u64;
@@ -365,7 +367,8 @@ fn worker(sh: Arc<Shared>, id: usize, seed: u64) {
             let got: Option<Vec<f64>> = if use_lm {
                 let l = lm.as_mut().unwrap();
                 let before = l.best_obj();
-                l.run((t + Duration::from_secs_f64(slice)).min(t_end), Some(&*sh.wstop[id]), &|_| {});
+                let sl = if mixs { last_fj.unwrap_or(slice) } else { slice };
+                l.run((t + Duration::from_secs_f64(sl)).min(t_end), Some(&*sh.wstop[id]), &|_| {});
                 t_lm += t.elapsed().as_secs_f64();
                 n_lm += 1;
                 if l.best_obj() < before { l.res.best.clone() } else { None }
@@ -378,6 +381,7 @@ fn worker(sh: Arc<Shared>, id: usize, seed: u64) {
                 k += 1;
                 n_fj += 1;
                 t_fj += t.elapsed().as_secs_f64();
+                last_fj = Some(t.elapsed().as_secs_f64());
                 r
             };
             if let Some(x) = got {

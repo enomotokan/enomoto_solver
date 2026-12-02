@@ -2318,6 +2318,9 @@ thread_local! {
     /// 次の [`solve_problem`] に渡す最初の暫定解 (`p` の空間)。開始時に取り出し、前処理後の空間に移して
     /// [`solver::START_SOL`] に置く (再スタートで暫定解を引き継ぐ)。
     pub(crate) static RESTART_SOL: std::cell::RefCell<Option<Vec<f64>>> = const { std::cell::RefCell::new(None) };
+    /// 次に解くサブ MIP に渡す暫定解 (サブ MIP の列の空間、前処理の前。試作 `ENOMOTO_MIP_ALNS_HINT`、[`alns_cp::hint_on`])。
+    /// サブ MIP の [`solve_problem_inner`] の始めに取り出し、前処理の後の空間に写して [`solver::FJ_HINT`] に置く
+    pub(crate) static SUBMIP_HINT: std::cell::RefCell<Option<Vec<f64>>> = const { std::cell::RefCell::new(None) };
     /// 試作 `ENOMOTO_MIP_LCG1` の `k`: 再スタートで持ち越すリテラルの衝突 (列, 上限か, 値)。[`RESTART_CUTS`] と同じく、再スタートが
     /// [`solve_problem`] に渡す問題の空間で置き、列を詰める段 ([`restart_drop_fixed`])・前処理の後の空間へ写して ([`map_restart_lits`])、求解の開始時に衝突のプールに入れる
     pub(crate) static RESTART_LITS: std::cell::RefCell<Option<Vec<Vec<(usize, bool, f64)>>>> = const { std::cell::RefCell::new(None) };
@@ -2799,6 +2802,8 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
         report_outer_components(p, 0, "before presolve");
     }
     let start = RESTART_SOL.with(|s| s.borrow_mut().take());
+    // 試作 `ENOMOTO_MIP_ALNS_HINT`: サブ MIP に渡された暫定解 (入れ子のサブ MIP に残さないよう、ここで取り出す)
+    let hint = if params.submip { SUBMIP_HINT.with(|s| s.borrow_mut().take()) } else { None };
     if !params.submip {
         // 試作 `ENOMOTO_MIP_VBCLQ` の `e`: この求解の前処理で回したかの印を消す (前の求解の残りを持ち越さない)
         VBCLQ_E_RAN.with(|f| f.set(false));
@@ -3235,6 +3240,17 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
         Some(x) => Some(x),
         None => start,
     };
+    // 試作 `ENOMOTO_MIP_ALNS_HINT`: 暫定解を前処理の後の空間に写す (前処理は列の番号を保ち x = d x'。開始解と同じ写し方)。
+    // 実行可能かは問わない (FJ2 の出発点にするだけで、解として受け入れるのは FJ2 が見つけた点)
+    match (&presolved, hint) {
+        (Some(Presolved::Reduced { prob, scaling, .. }), Some(x)) if x.len() == prob.n => {
+            let mut xr: Vec<f64> = x.iter().zip(&scaling.d).map(|(v, d)| v / d).collect();
+            hnfsubst::forward(&hnf_subst_map, &mut xr);
+            solver::FJ_HINT.with(|s| *s.borrow_mut() = Some(xr));
+        }
+        (None, Some(x)) if x.len() == p.n => solver::FJ_HINT.with(|s| *s.borrow_mut() = Some(x)),
+        _ => {}
+    }
     match (&presolved, start) {
         (Some(Presolved::Reduced { prob, scaling, .. }), Some(x)) if x.len() == prob.n => {
             let mut xr: Vec<f64> = x.iter().zip(&scaling.d).map(|(v, d)| v / d).collect();
