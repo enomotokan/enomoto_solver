@@ -368,7 +368,7 @@ impl Pseudocost {
         let up = self.cost_up(j) * (1.0 - frac);
         let down = self.cost_down(j) * frac;
         let eps = 1e-6;
-        let cost = up.max(eps) * down.max(eps);
+        let cost = gain_prod(up.max(eps), down.max(eps));
         // 片側が打ち切りになりやすい列を少し優先する。
         let cut = (self.cutoff_up[j] + self.cutoff_down[j]) as f64;
         cost * (1.0 + 1e-2 * cut.min(100.0))
@@ -423,8 +423,8 @@ impl Pseudocost {
     fn hybrid_x(&self, j: usize, down: f64, up: f64, unit: Option<(f64, f64)>) -> f64 {
         let s = |v: f64, avg: f64| 1.0 - 1.0 / (1.0 + v / avg.max(0.1));
         let eps = 1e-6;
-        let ps = down.max(eps) * up.max(eps);
-        let ps_avg = self.avg_down().max(eps) * self.avg_up().max(eps) * 0.25;
+        let ps = gain_prod(down.max(eps), up.max(eps));
+        let ps_avg = gain_prod(self.avg_down().max(eps), self.avg_up().max(eps)) * 0.25;
         let inf = self.inference(j, false).max(eps) * self.inference(j, true).max(eps);
         let inf_avg = if self.inf_total_n > 0 { (self.inf_total / self.inf_total_n as f64).max(eps).powi(2) } else { 1.0 };
         let cut = self.cutoff_rate(j, false).max(eps) * self.cutoff_rate(j, true).max(eps);
@@ -500,5 +500,18 @@ impl Pseudocost {
     /// 推定値への寄与 (両側のうち小さい方の増加)。
     pub fn estimate_gain(&self, j: usize, frac: f64) -> f64 {
         (self.cost_up(j) * (1.0 - frac)).min(self.cost_down(j) * frac)
+    }
+}
+
+/// 試作 `ENOMOTO_MIP_WPROD` (既定では使わない、analysis/survey_20261202 の案 1): 分枝の得点の両側の積 D·U を、Xpress 10 の
+/// 重み付き幾何平均 min(D,U)^0.4·max(D,U)^0.6 (Shah & Dey arXiv 2507.09455) に替える。正規化 (平均の積との比) の次数を変えないよう
+/// 2 乗した min^0.8·max^1.2 を返す (並びは重み付き幾何平均と同じ)。付けなければ a·b
+pub(crate) fn gain_prod(a: f64, b: f64) -> f64 {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if *ON.get_or_init(|| std::env::var("ENOMOTO_MIP_WPROD").is_ok()) {
+        let (lo, hi) = if a < b { (a, b) } else { (b, a) };
+        lo.powf(0.8) * hi.powf(1.2)
+    } else {
+        a * b
     }
 }
