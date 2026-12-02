@@ -100,3 +100,11 @@
 - 試しに FJ の上限を残りで切る・主単体法の再分解を期限の後にしない形 (`DLSTRICT`) を作ったが、3 問の越えはほとんど変わらなかった
   (roi5alpha10n8 61.56 秒・kasavu 120.94 秒・tutaki 121.25 秒。logs/*_dlds.out)。元は段ごとにばらばらで、1 か所の直しでは減らない。取り下げた (コミットしていない)。
 - 次: 段ごとの時刻の診断を足して、期限をまたぐ段を数え上げてから直す (親の指示で、研磨の直しとは別)。
+
+## 6. 既定にした (2026-12-02、利用者の判断): `ENOMOTO_MIP_OVERRUN_DL=1u`
+
+- 利用者の方針「制限時間を厳密に守る」により、11/28 の判断 (A) (前処理つきの最後の研磨は期限なし) を改めた。
+- 変更: src/mip/solver.rs の `overrun_dl`・`overrun_dl_u` を `env_def!("ENOMOTO_MIP_OVERRUN_DL", "1u")` にした。`=0`・`off` で前の形に戻る。
+- check_default: 6 問とも基準と一致 (`ref_default.json` は変えていない。最適で終わる回の道筋は変わらない)。
+- fuzz 7 本 (1・4 スレッド、既定のまま): 誤答 0 (fuzz_default.out)。cargo test 432 通過。
+- 記録: docs/improvement_history.md の 2026-12-02 の項。
