@@ -5017,7 +5017,35 @@ fn sym_amo_fix(sym: Option<symmetry::Symmetry>, mut prob: MipProblem, verbose: b
         let mut qs: Vec<(usize, (usize, usize, f64))> = best.into_iter().collect();
         qs.sort_by_key(|&(q, _)| q);
         let kept_before = keep.iter().filter(|&&k| k).count();
-        for (q, (_, i, sg)) in qs {
+        // `k` の形 (`ENOMOTO_MIP_SYMAMO=k`): 候補ごとに固定の後に残る生成元を数え、残りが最も多い候補を 1 つだけ使う。生成元が 1 つも残らない
+        // 候補は使わない (木の中の orbitope・lex-leader・orbital fixing を失う。cod105 では 55 列の固定と引き換えに 11 生成元を全部失い、解けなくなった)
+        let keep_mode = env_str!("ENOMOTO_MIP_SYMAMO").is_some_and(|v| v.contains('k'));
+        let mut mark = vec![false; n];
+        let mut survivors = |inter: &[usize], fixed: &[bool], keep: &[bool]| -> usize {
+            for &j in &inter[1..] {
+                mark[j] = true;
+            }
+            let fx = |j: usize| fixed[j] || mark[j];
+            let c = moved.iter().enumerate().filter(|(gi, mv)| keep[*gi] && !mv.iter().any(|&(j, gj)| fx(j) != fx(gj))).count();
+            for &j in &inter[1..] {
+                mark[j] = false;
+            }
+            c
+        };
+        let mut chosen: Vec<(usize, usize, f64)> = qs.iter().map(|&(q, (_, i, sg))| (q, i, sg)).collect();
+        if keep_mode {
+            let mut best_c: Option<((usize, usize, f64), usize)> = None;
+            for &(q, i, sg) in &chosen {
+                let mut inter: Vec<usize> = prob.rows[i].iter().filter(|&&(j, a)| lab[j] == q && sg * a > 0.0).map(|&(j, _)| j).collect();
+                inter.sort_unstable();
+                let sv = survivors(&inter, &fixed, &keep);
+                if sv > 0 && best_c.is_none_or(|b| b.1 < sv) {
+                    best_c = Some(((q, i, sg), sv));
+                }
+            }
+            chosen = best_c.map(|b| vec![b.0]).unwrap_or_default();
+        }
+        for (q, i, sg) in chosen {
             if keep.iter().filter(|&&k| k).count() != kept_before {
                 break;
             }
