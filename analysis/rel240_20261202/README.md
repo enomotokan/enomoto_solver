@@ -25,7 +25,7 @@
 - cargo test (GGo5): 432 通過。
 - check_default (GGo5): 既定は 6 問とも一致 (mik-250-20-75-4 3969・markshare_4_0 216850)。cand は exp-1-500-5-5 (ノード 9 → 1)・qnet1
   (4 → 15) の道筋が変わり、目的値は同じ (qnet1 は DEPDROP=s の既知の変化、depdrop3 の 97 行)。
-- cand の fuzz (`fuzz_cand.sh`、release019 の 7 本を 4 部品をまとめた形で): `fuzz_cand.out`。
+- cand の fuzz (`fuzz_cand.sh`、release019 の 7 本を 4 部品をまとめた形で、de61ce3414): **誤答 0** (fuzz_tiny 400×2・fuzz_highs 300・fuzz_objint 1000×2・fuzz_slack 1000×2、`fuzz_cand.out`)。
 - 台本の試し (air05、上限 5〜15 秒、6 設定): v021 は .v021env の 0.2.1、def・cand は今の版で動くことを確かめた。
 
 ## 3. 手伝いの子が回す手順 (分担 K)
