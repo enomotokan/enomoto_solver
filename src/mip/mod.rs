@@ -2843,7 +2843,8 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
     // 試作 `ENOMOTO_MIP_FACTOR` ([`factor_step`]): 前処理の始めの手間 (前処理のほかの段の効率を測る)
     let tk_pre = crate::ticks::total();
     // 前処理の中で入れ子の求解 (畳み込みなど) が走っても、外側の記録を空に戻さない (まだ貯めていないときだけ始める)
-    if factor::mode().is_some() && !params.submip && params.restarts == 0 {
+    // 試作 `HYBRID` の `e` ([`sideflow`]): 1 スレッドの副の流れの時分けで、前処理の腕の当たりを前処理の効率で数える
+    if (factor::mode().is_some() || hybrid::has('e')) && !params.submip && params.restarts == 0 {
         premarg::start();
     }
     if !params.submip && (params.restarts == 0 || pretime::restart_on()) {
@@ -2965,6 +2966,10 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
         Some(x) if start.is_none() && vb_z.is_none_or(|vz| p.objective(&x) < vz) => (Some(x), true),
         _ => (start, false),
     };
+    // `e` のためだけに始めた前処理の記録を片付ける (`FACTOR` なら後で `factor_step` が使って片付ける)
+    if hybrid::has('e') && factor::mode().is_none() && !params.submip && params.restarts == 0 {
+        premarg::reset();
+    }
     wc_mark("presolve", params.submip);
     // `ENOMOTO_MIP_CLQPRB` の `h` (試作、analysis/prbimp_20261113.md §4): `g` で含意を使う形に切り替えた外側の求解では、既定の形の前処理を
     // もう一度回した問題で locks の sub-MIP を解き、元の空間に戻した解を最初の暫定解の候補にする ([`clqprb_shadow_locks`])。

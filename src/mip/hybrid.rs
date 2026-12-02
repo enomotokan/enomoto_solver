@@ -219,6 +219,12 @@ impl Thompson {
             return None;
         }
         let hit = z != self.z0 || lb > self.lb0;
+        self.decide_hit(now, hit, z, lb, avail)
+    }
+
+    /// [`Self::decide`] の、木の窓の当たり `hit` を呼び手が決める形 (副の流れの前処理の腕: 前処理の効率で決める)。窓の長さの確かめは呼び手がする
+    pub(super) fn decide_hit(&mut self, now: f64, hit: bool, z: Option<f64>, lb: f64, avail: &[usize]) -> Option<(usize, f64)> {
+        let w = now - self.last_pick;
         self.arms[ARM_TREE].record(hit);
         self.secs[ARM_TREE] += w;
         let cand: Vec<usize> = std::iter::once(ARM_TREE).chain(avail.iter().copied()).collect();
