@@ -1,6 +1,7 @@
 """reg4t (4T で今の既定が PyPI 0.2.1 より解けた数で 4 少ない原因、親の依頼) の設定。名前が _t1 で終われば 1 スレッド、_t4 なら 4 スレッド。
 - v021: PyPI の enomoto-solver 0.2.1 の既定 (rel240 と同じ venv `<WT>/.v021env`、wheel は枝 wheels-v021 のもの)。
-- def: rel240 の固定した版 (de61ce3414) の既定。
+- def: rel240 の固定した版 (de61ce3414) の既定 (この機械での pip install -e . の作り)。
+- dist: def と同じ src・既定を、配る作り (LTO + PGO + dual) の wheel で (`<WT>/.distenv`)。
 - 手順 2: def から、0.2.1 の後に既定になった部品を 1 つずつ外す (`=0`、env_def! では「以前の形」)。名前は off-<外すもの>_tN。
   0.2.1 (74c9e6092) は 0.2.0 + 誤答の直しで、src は枝の 11-27 19:50 (f01bba2d2) まで。その後の既定化は
   analysis/cut1t_20261129/cfg.py の OFF (11-27 以降、1T の切り分け) と、それより後の既定化のコミット (git log 74c9e6092..de61ce3414) から拾う。"""
@@ -34,5 +35,7 @@ OFF = {
     "dlstrict": {"ENOMOTO_MIP_DLSTRICT": "0"},                    # ae0653ea5
 }
 CFGS = {"v021_t1": {}, "v021_t4": {}, "def_t1": {}, "def_t4": {}}
+# 作りの差 (親の依頼): dist は def と同じ src・同じ既定を、配る作り (scripts/build_dist_wheel.sh、LTO + PGO + dual) の wheel で解く (run.py が <WT>/.distenv を使う)
+CFGS.update({"dist_t1": {}, "dist_t4": {}})
 for t in ("t1", "t4"):
     CFGS.update({f"off-{k}_{t}": v for k, v in OFF.items()})
