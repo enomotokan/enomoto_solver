@@ -27,11 +27,13 @@ TAIL = False; RETAKE = None; k = -1
 mine = [tuple(x) for x in json.loads(Path(sys.argv[1]).read_text())["runs"]]
 OUT = Path(sys.argv[2])
 V021 = WT / ".v021env/bin/python"
+# 配る作り (scripts/build_dist_wheel.sh、LTO + PGO + dual) の今の版: 設定の名の頭が dist なら `<WT>/.distenv` の python で解く
+DIST = WT / ".distenv/bin/python"
 
 
 def env_base(cfg):
     env = {key: v for key, v in os.environ.items() if not key.startswith("ENOMOTO_")}
-    if cfg.startswith("v021"):
+    if cfg.startswith(("v021", "dist")):
         env.pop("PYTHONPATH", None)
     return env
 
@@ -42,7 +44,11 @@ def version(py, cfg):
     return r.stdout.strip()
 
 
-VER = {"v021": version(V021, "v021") if V021.exists() else "", "cur": version(sys.executable, "def")}
+VER = {"v021": version(V021, "v021") if V021.exists() else "", "cur": version(sys.executable, "def"),
+       "dist": version(DIST, "dist") if DIST.exists() else ""}
+DISTVER = "dist-" + os.environ.get("REG_DIST_SRC", "?")  # 配る作りの元の src (README に書く)
+if any(c.startswith("dist") for _, c, _, _ in mine) and ".distenv" not in VER["dist"]:
+    sys.exit(f"配る作りの venv がない ({DIST}: {VER['dist']!r})")
 # 今の版は pyproject の版の名前が 0.2.1 のままなので、入れた enomoto_solver のあるチェックアウトのコミットで記録する
 _cur = VER["cur"].split(" ", 1)[-1]
 CUR = "cur-" + subprocess.run(["git", "-C", str(Path(_cur).parent), "rev-parse", "--short", "HEAD"], capture_output=True, text=True).stdout.strip()
@@ -99,7 +105,7 @@ def run(cfg, seed, mps, tl):
     # 暫定解の履歴 (primal integral 用): 診断 `ENOMOTO_MIP_TRACE_INC` (src/mip/mod.rs の record_incumbent。求解の道筋は変えない、
     # analysis/cpsat_20261202) の stderr の `MIP-INC 秒 値` 行。0.2.1 にはこの診断がないので v021 の履歴は空
     env["ENOMOTO_MIP_TRACE_INC"] = "1"
-    py = str(V021) if cfg.startswith("v021") else sys.executable
+    py = str(V021) if cfg.startswith("v021") else str(DIST) if cfg.startswith("dist") else sys.executable
     t0 = time.time(); peak = 0.0; killed = False
     with tempfile.TemporaryFile("w+") as ef:  # stderr はファイルへ (パイプが詰まらないように)
         pr = subprocess.Popen([py, str(WT / "scripts/run_miplib_benchmark.py"), "--worker-ours", str(mps), "--time-limit", str(tl), "--threads", TH(cfg)],
@@ -131,6 +137,6 @@ for p, cfg, seed, tl in mine:
     res, peak, wall = run(cfg, seed, mps, tl)
     with open(OUT, "a") as f:
         f.write(json.dumps({"problem": p, "cfg": cfg, "seed": seed, "tl": tl, "result": res, "max_rss_mb": peak, "wall": wall, "shard": k, "tail": TAIL,
-                            "nproc": os.cpu_count(), "cpu": CPU, "commit": COMMIT, "ver": "pypi-0.2.1" if cfg.startswith("v021") else CUR,
+                            "nproc": os.cpu_count(), "cpu": CPU, "commit": COMMIT, "ver": "pypi-0.2.1" if cfg.startswith("v021") else DISTVER if cfg.startswith("dist") else CUR,
                             "at": time.strftime("%m-%d %H:%M:%S"), **({"retake": RETAKE} if RETAKE else {})}) + "\n")
     print(p, cfg, seed, res.get("status"), res.get("time"), peak, flush=True)
