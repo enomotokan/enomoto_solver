@@ -1689,6 +1689,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     /// 試作 `ENOMOTO_MIP_LCG1` の `o`: 目的の伝播 (理由つき) に使った打ち切り値 (定数項を除いたもの) の最小。解析で目的の行を
     /// 理由として使うのは、今の打ち切り値がこれ以下のとき (どの変更のときの行よりも今の行の方が強いか同じ) だけ
     objprop_umin: f64,
+    /// 試作 `ENOMOTO_MIP_LCG1` の `l`: 論理の制約の見方 (最初のノードの伝播で作る)
+    logic: Option<super::logic::LogicView>,
     /// 試作 `ENOMOTO_MIP_LCG1` の `r`: 保存した局所の被約費用固定の行 (通し番号, 係数, 右辺)、次の番号、非零の合計
     rc_expl: std::collections::VecDeque<(u64, Vec<(usize, f64)>, f64)>,
     rc_expl_next: u64,
@@ -7482,6 +7484,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         debug_x_done: false,
         obj_cols: None,
         objprop_umin: f64::INFINITY,
+        logic: None,
         rc_expl: std::collections::VecDeque::new(),
         rc_expl_next: 0,
         rc_expl_nnz: 0,
@@ -12708,6 +12711,14 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
         }
         // 再スタート前の暫定解 (実行可能性は try_incumbent が確かめる)
+        // 試作 `ENOMOTO_MIP_LCG1` の `l`: 論理の制約の見方を求解の始めに作る (根の前。木のノードの伝播で使う)
+        if super::lcg1('l') && !self.params.submip && self.logic.is_none() {
+            let v = super::logic::LogicView::build(self.p, &self.dom.global_lo, &self.dom.global_up);
+            if self.params.verbose && self.pool_tid == 0 {
+                eprintln!("MIP: LCG1 l: logic view: {}", v.summary());
+            }
+            self.logic = Some(v);
+        }
         // 試作 `ENOMOTO_MIP_LCG1` の `k`: 再スタート前のリテラルの衝突 (この問題の空間へ写したもの)
         if let Some(lits) = if self.params.submip { None } else { super::RESTART_LITS.with(|s| s.borrow_mut().take()) } {
             let mut n = 0usize;
@@ -26863,6 +26874,24 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 }
                 self.lit_stats[1] += 1;
                 return false;
+            }
+            // 試作 `ENOMOTO_MIP_LCG1` の `l`: 論理の制約の見方 ([`super::logic`]) で伝播する (理由は元の行)
+            if super::lcg1('l') && !self.params.submip {
+                if self.logic.is_none() {
+                    let v = super::logic::LogicView::build(self.p, &self.dom.global_lo, &self.dom.global_up);
+                    if self.params.verbose && self.pool_tid == 0 {
+                        eprintln!("MIP: LCG1 l: logic view: {}", v.summary());
+                    }
+                    self.logic = Some(v);
+                }
+                let p = self.p;
+                let r = self.logic.as_mut().map_or(Ok(0), |v| v.propagate(p, &mut self.dom, start));
+                if r.is_err() {
+                    if self.dom.conflict.is_some() {
+                        self.add_conflict();
+                    }
+                    return false;
+                }
             }
             if cutpool_prop() && !self.propagate_cut_pool() {
                 return false;
