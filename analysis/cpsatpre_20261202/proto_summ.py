@@ -49,4 +49,4 @@ for a in arms:
             continue
         d = by.get((p, th, "def"))
         eff = "; ".join(l.replace("MIP: ", "")[:110] for l in r["log"] if any(k in l for k in ("SYMAMO", "DOMIMPL", "dominated", "equivalence pass", "DOMGEN")))[:330]
-        print(f"{p:26s} {th}T  def {show(d) if d else '-':18s} {a} {show(r):18s} {'誤答!' if wrong(r) else ''} | {eff}")
+        print(f"{p:26s} {th}T  def {show(d) if d else '-':18s} {a} {show(r):18s} {'誤答!' if wrong(r) else ''} | {eff}".rstrip())
