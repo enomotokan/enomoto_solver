@@ -23,6 +23,9 @@ thread_local! {
     static DEADLINE: Cell<Option<Instant>> = const { Cell::new(None) };
     static HALT: RefCell<Option<Arc<AtomicBool>>> = const { RefCell::new(None) };
     static HALT_CANCELS: Cell<bool> = const { Cell::new(false) };
+    /// 合間の呼び口 ([`with_yield`]、試作 `ENOMOTO_MIP_HYBRID` の `p`): [`is_cancelled`] のたびに呼ぶ (呼び口の中では呼ばない)
+    static YIELD: RefCell<Option<Box<dyn FnMut()>>> = const { RefCell::new(None) };
+    static YIELD_ON: Cell<bool> = const { Cell::new(false) };
     /// [`with_iter_race`]: 反復の数で勝ち手を決める 2 本の組と、このスレッドの側・始めの反復の手間
     static ITER_RACE: RefCell<Option<(Arc<IterRace>, usize, u64)>> = const { RefCell::new(None) };
 }
@@ -222,7 +225,41 @@ pub fn with_halt<R>(flag: Option<Arc<AtomicBool>>, f: impl FnOnce() -> R) -> R {
 /// このスレッドの求解が打ち切りを求められているか (トークンが立った、または期限を過ぎた)。
 #[inline]
 pub fn is_cancelled() -> bool {
+    if YIELD_ON.with(|y| y.get()) {
+        run_yield();
+    }
     TOKEN.with(|t| t.borrow().as_ref().is_some_and(|a| a.load(Ordering::Relaxed))) || deadline_passed() || (HALT_CANCELS.with(|h| h.get()) && halted()) || iter_race_over()
+}
+
+/// 合間の呼び口があれば呼ぶ ([`is_cancelled`] を通らない所 (前処理の止める合図の確かめ) から)
+#[inline]
+pub fn poll_yield() {
+    if YIELD_ON.with(|y| y.get()) {
+        run_yield();
+    }
+}
+
+#[cold]
+fn run_yield() {
+    // 呼び口の中で is_cancelled が呼ばれても入れ子にしない
+    YIELD_ON.with(|y| y.set(false));
+    let h = YIELD.with(|y| y.borrow_mut().take());
+    if let Some(mut h) = h {
+        h();
+        YIELD.with(|y| *y.borrow_mut() = Some(h));
+        YIELD_ON.with(|y| y.set(true));
+    }
+}
+
+/// `hook` をこのスレッドの合間の呼び口にして `f` を実行し、元に戻す (試作 `ENOMOTO_MIP_HYBRID` の `p`: 1 スレッドの根の LP の反復の合間に
+/// 局所探索を時分けで回す)。呼び口は [`is_cancelled`] のたびに呼ばれるので、軽く判定して多くは何もせず戻ること
+pub fn with_yield<R>(hook: Box<dyn FnMut()>, f: impl FnOnce() -> R) -> R {
+    let prev = YIELD.with(|y| y.borrow_mut().replace(hook));
+    let prev_on = YIELD_ON.with(|y| y.replace(true));
+    let r = f();
+    YIELD.with(|y| *y.borrow_mut() = prev);
+    YIELD_ON.with(|y| y.set(prev_on));
+    r
 }
 
 /// このスレッドで、止める合図 ([`halted`]) を [`is_cancelled`] にも含めるか (既定は含めない)。トークンや期限しか見ない計算

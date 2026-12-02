@@ -54,16 +54,17 @@ thread_local! {
     static CARRY: std::cell::Cell<Option<(u32, u32)>> = const { std::cell::Cell::new(None) };
 }
 
-enum Msg {
+pub(super) enum Msg {
     /// この秒数だけ回して、良くなった解を返す。2 つ目は、前回から変わった木の暫定解 (試作 `ENOMOTO_MIP_HYBRID` の `l` だけ)。
     /// Local-MIP はそこから探し直し、それより良い解だけを返す
-    Slice(f64, Option<Vec<f64>>),
+    /// 3 つ目が真なら、FJ の 1 回か Local-MIP の 1 切れを回したところで返す (試作 `HYBRID` の `p` の最初の 1 回、腕の自然な単位)
+    Slice(f64, Option<Vec<f64>>, bool),
     Quit,
 }
 
-struct Reply {
-    sols: Vec<Vec<f64>>,
-    used: f64,
+pub(super) struct Reply {
+    pub(super) sols: Vec<Vec<f64>>,
+    pub(super) used: f64,
     fj_runs: u64,
     lm_slices: u64,
 }
@@ -97,7 +98,7 @@ impl<'p> Mix<'p> {
         }
     }
 
-    fn run(&mut self, secs: f64, stop: &AtomicBool) -> Reply {
+    fn run(&mut self, secs: f64, stop: &AtomicBool, one: bool) -> Reply {
         // `MIXSLICE`: Local-MIP の 1 切れを直前の FJ の 1 回が使った秒にする (前の切れ端の FJ の秒を引き継ぐ)
         let slice = if super::heuristics::mixslice_on() { self.last_fj.unwrap_or_else(slice_min) } else { slice_min() };
         let lead = tunable!("ENOMOTO_T_MIP_FJ_MIX_LEAD", 0.75, f64).clamp(0.0, 1.0);
@@ -146,6 +147,9 @@ impl<'p> Mix<'p> {
             if self.lm.as_ref().is_none_or(|l| l.done) && secs - now() < 1e-3 {
                 break;
             }
+            if one {
+                break;
+            }
         }
         super::fj::SKIP_REPAIR_ON_STOP.with(|c| c.set(false));
         Reply { sols, used: now(), fj_runs, lm_slices }
@@ -190,6 +194,34 @@ impl Drop for T1Primal {
     }
 }
 
+/// 補助のスレッドを立てる (FJ + Local-MIP の混ぜる形 [`Mix`] を `Msg::Slice` ごとに回す)。T1PRIMAL と、試作 `HYBRID` の `e` の副の流れ
+/// ([`super::sideflow`]) が使う。返り値は (送り口, 受け口, 止める合図, スレッド)
+pub(super) fn spawn_mix(q: Arc<MipProblem>, lo: Vec<f64>, up: Vec<f64>, seed: u64) -> (mpsc::Sender<Msg>, mpsc::Receiver<Reply>, Arc<AtomicBool>, std::thread::JoinHandle<()>) {
+    let (tx, rx_in) = mpsc::channel::<Msg>();
+    let (tx_out, rx) = mpsc::channel::<Reply>();
+    let stop = Arc::new(AtomicBool::new(false));
+    let st = stop.clone();
+    let handle = std::thread::Builder::new()
+        .name("t1primal".into())
+        .stack_size(64 << 20)
+        .spawn(move || {
+            let p: &MipProblem = &q;
+            let lm = super::localmip::LocalMip::new(p, &lo, &up, seed ^ 0x6A09_E667_F3BC_C909, true);
+            let mut mix = Mix { p, lo: lo.clone(), up: up.clone(), seed, lm, t_fj: 0.0, t_lm: 0.0, leader: 0, best: None, k: 0, last_fj: None };
+            while let Ok(Msg::Slice(secs, inc, one)) = rx_in.recv() {
+                if let Some(x) = inc {
+                    mix.take_incumbent(&x);
+                }
+                let r = mix.run(secs, &st, one);
+                if tx_out.send(r).is_err() {
+                    break;
+                }
+            }
+        })
+        .expect("failed to spawn the T1PRIMAL thread");
+    (tx, rx, stop, handle)
+}
+
 impl<'a, L: MipLp> Solver<'a, L> {
     /// 補助のスレッドを立てる (根のカットのループの後、1 スレッド・外側の求解・最初の走りだけ)。
     pub(super) fn t1primal_start(&mut self) {
@@ -202,28 +234,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         };
         let q = Arc::new(q);
         let seed = self.rng ^ 0x9E37_79B9_7F4A_7C15;
-        let (tx, rx_in) = mpsc::channel::<Msg>();
-        let (tx_out, rx) = mpsc::channel::<Reply>();
-        let stop = Arc::new(AtomicBool::new(false));
-        let st = stop.clone();
-        let handle = std::thread::Builder::new()
-            .name("t1primal".into())
-            .stack_size(64 << 20)
-            .spawn(move || {
-                let p: &MipProblem = &q;
-                let lm = super::localmip::LocalMip::new(p, &lo, &up, seed ^ 0x6A09_E667_F3BC_C909, true);
-                let mut mix = Mix { p, lo: lo.clone(), up: up.clone(), seed, lm, t_fj: 0.0, t_lm: 0.0, leader: 0, best: None, k: 0, last_fj: None };
-                while let Ok(Msg::Slice(secs, inc)) = rx_in.recv() {
-                    if let Some(x) = inc {
-                        mix.take_incumbent(&x);
-                    }
-                    let r = mix.run(secs, &st);
-                    if tx_out.send(r).is_err() {
-                        break;
-                    }
-                }
-            })
-            .expect("failed to spawn the T1PRIMAL thread");
+        let (tx, rx, stop, handle) = spawn_mix(q, lo, up, seed);
         let now = self.start.elapsed().as_secs_f64();
         // 再スタートの後は前の回数を引き継ぐ (外側の最初の求解では前の求解の残りを捨てる)
         let (slices, hits) = if self.params.restarts > 0 { CARRY.with(|c| c.take()).unwrap_or((0, 0)) } else { CARRY.with(|c| c.set(None)); (0, 0) };
@@ -245,6 +256,81 @@ impl<'a, L: MipLp> Solver<'a, L> {
             sent_z: None,
             last_used: 0.0,
         }));
+    }
+
+    /// 試作 `ENOMOTO_MIP_HYBRID` の `p` (README 16 節): 1 スレッドの根の LP (`f`) の反復の合間 ([`crate::cancel::with_yield`]) に、局所探索の腕を
+    /// Thompson 抽出 ([`super::hybrid::Thompson`]、根の LP を木の腕とみなす) で時分けで回す。最初の 1 回は FJ の 1 回か Local-MIP の 1 切れ
+    /// (腕の自然な単位)、その後は窓と同じ長さ。出た解は LP の後で暫定解に試す。Thompson の状態はそのまま木の `t` に引き継ぐ
+    pub(super) fn with_root_lp_ls<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R {
+        use super::hybrid::{Thompson, ARM_LS};
+        use std::cell::RefCell;
+        use std::rc::Rc;
+        self.t1primal_start();
+        let Some(t) = self.t1p.take() else { return f(self) };
+        let t = Rc::new(RefCell::new(t));
+        let sols: Rc<RefCell<Vec<Vec<f64>>>> = Rc::default();
+        let ts = Rc::new(RefCell::new(self.hy_ts.take().unwrap_or_else(|| Thompson::new(self.rng, None, f64::NEG_INFINITY))));
+        let (t2, sols2, ts2) = (t.clone(), sols.clone(), ts.clone());
+        let (start, deadline) = (self.start, self.deadline);
+        let hook = Box::new(move || {
+            let now = start.elapsed().as_secs_f64();
+            let left = deadline.map_or(f64::INFINITY, |d| d.saturating_duration_since(Instant::now()).as_secs_f64());
+            let mut ts = ts2.borrow_mut();
+            let first = ts.arms[ARM_LS].n == 0.0;
+            let secs = if first {
+                0.5 * left
+            } else {
+                match ts.decide(now, None, f64::NEG_INFINITY, &[ARM_LS]) {
+                    Some((_, w)) => w.min(0.5 * left),
+                    None => return,
+                }
+            };
+            if secs <= 0.0 {
+                return;
+            }
+            let mut t = t2.borrow_mut();
+            if t.tx.send(Msg::Slice(secs, None, first)).is_err() {
+                return;
+            }
+            let Ok(r) = t.rx.recv() else { return };
+            t.spent += r.used;
+            t.last_used = r.used;
+            t.slices += 1;
+            t.fj_runs += r.fj_runs;
+            t.lm_slices += r.lm_slices;
+            let hit = !r.sols.is_empty();
+            sols2.borrow_mut().extend(r.sols);
+            ts.after(ARM_LS, r.used, hit, start.elapsed().as_secs_f64(), None, f64::NEG_INFINITY);
+        });
+        let r = crate::cancel::with_yield(hook, || f(self));
+        self.t1p = Some(Rc::try_unwrap(t).ok().expect("T1PRIMAL handle still shared").into_inner());
+        let ts = Rc::try_unwrap(ts).ok().expect("Thompson state still shared").into_inner();
+        let sols = Rc::try_unwrap(sols).ok().expect("solutions still shared").into_inner();
+        let n = sols.len();
+        let z0 = self.incumbent.as_ref().map(|(z, _)| *z);
+        let mut acc = false;
+        for x in sols.into_iter().rev() {
+            self.heur_label = "T1PRIMAL";
+            let ok = self.try_incumbent(x);
+            self.heur_label = "";
+            if ok {
+                acc = true;
+                break;
+            }
+        }
+        if self.params.verbose {
+            let a = &ts.arms;
+            eprintln!(
+                "MIP: HYBRID p (root LP): LS {}/{} hits, {:.2}s; root LP windows {}/{} ({:.2}s); {n} solutions, accepted {acc}, incumbent {z0:?} -> {:?} ({:.2}s)",
+                a[ARM_LS].hits, a[ARM_LS].n, ts.secs[ARM_LS], a[0].hits, a[0].n, ts.secs[0], self.incumbent.as_ref().map(|(z, _)| *z), self.start.elapsed().as_secs_f64()
+            );
+        }
+        // 木の `t` に引き継ぐ (窓は今から数える)
+        let mut ts = ts;
+        ts.last_pick = self.start.elapsed().as_secs_f64();
+        ts.z0 = self.incumbent.as_ref().map(|(z, _)| *z);
+        self.hy_ts = Some(ts);
+        r
     }
 
     /// 再スタートのとき、回した回数・当たった回数を次の solver に渡す (5 版目)。
@@ -316,7 +402,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if let Some((z, _)) = &inc {
             t.sent_z = Some(*z);
         }
-        if t.tx.send(Msg::Slice(secs, inc.map(|(_, x)| x))).is_err() {
+        if t.tx.send(Msg::Slice(secs, inc.map(|(_, x)| x), false)).is_err() {
             return None;
         }
         let Ok(r) = t.rx.recv() else { return None };
