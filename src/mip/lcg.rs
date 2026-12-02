@@ -40,7 +40,9 @@ pub enum End {
 pub enum Leaf {
     /// 実行可能な解 (元の問題の列の数の値)
     Feasible(Vec<f64>),
-    /// 整数を固めると実行不能、または打ち切りより悪い。証明の行 `Σ coefs x <= rhs` (今の境界で破れている) があれば添える
+    /// 整数を固めると実行不能、または打ち切りより悪い (葉の LP で示した。木が LP の下界でノードを刈るのと同じ確かさ)。
+    /// 証明の行 `Σ coefs x <= rhs` (今の境界で破れている) があれば添え、そこから解析する。なければ決定の否定を学ぶ
+    /// (探索役が根から始めたもの ([`Engine::new`] の `root`) なら大域的に正しい節)
     Infeasible(Option<(Vec<(usize, f64)>, f64)>),
     /// 確かめられなかった
     Unknown,
@@ -57,6 +59,13 @@ pub struct Out {
     pub solutions: u64,
     /// 葉の確かめを諦めた回数 (1 以上なら閉じない)
     pub unknown_leaves: u64,
+    /// 葉の LP の証明の行から解析した回数
+    pub proof_leaves: u64,
+    /// ノードの中だけで正しい節 (決定の否定) を足した回数: 解析で節ができなかった、打ち切りが締まらない・確かめられない葉
+    pub local_anal: u64,
+    pub local_leaf: u64,
+    /// 期限を見る間隔 (1 周) の最大の秒 (期限を越える幅の目安)
+    pub max_step: f64,
 }
 
 /// 探索の入力
@@ -71,7 +80,8 @@ pub struct Params<'a> {
     pub obj: &'a [(usize, f64)],
     /// 列ごとの好む値 (phase の初め)
     pub phase: Vec<f64>,
-    /// 止める合図 (副の流れが前処理の終わりで止めるため。毎周見る)
+    /// 止める合図 (副の流れが前処理の終わりで止めるため。期限と同じく毎周見る: 大きな問題では 1 周 (伝播の固定点) が長く、
+    /// 64 周ごとでは期限を十数秒越えた。neos-3555904-turama 1T の `HYBRID=etg` で 78.9 秒、analysis/lcg_20261202 10 節)
     pub stop: Option<&'a std::sync::atomic::AtomicBool>,
     /// この回数の再スタートで止める (腕の最初の 1 回を探索の自然な単位 = Luby の 1 区切りにするため。`u64::MAX` で止めない)
     pub max_restarts: u64,
@@ -122,11 +132,13 @@ pub struct Engine {
     unknown_leaves: u64,
     /// 閉じた (以後は呼んでも何もしない)
     closed: bool,
+    /// 根の定義域から始めた (決定の否定が大域的に正しいことがある。[`Leaf::Infeasible`])
+    root: bool,
 }
 
 impl Engine {
     /// ノードの定義域 `dom` (伝播済み) の写しで始める。`phase` は列ごとの好む値の初め
-    pub fn new(p: &MipProblem, dom: &Domain, phase: Vec<f64>) -> Self {
+    pub fn new(p: &MipProblem, dom: &Domain, phase: Vec<f64>, root: bool) -> Self {
         let n = p.n;
         let mut d = dom.clone();
         d.cut_reason_budget = u64::MAX;
@@ -152,6 +164,7 @@ impl Engine {
             conflicts: 0,
             unknown_leaves: 0,
             closed: false,
+            root,
         }
     }
 
@@ -174,7 +187,7 @@ impl Engine {
         let n = p.n;
         let _ = n;
         if self.closed {
-            return Out { end: End::Closed, learned: Vec::new(), conflicts: 0, decisions: 0, restarts: 0, solutions: 0, unknown_leaves: 0 };
+            return Out { end: End::Closed, learned: Vec::new(), conflicts: 0, decisions: 0, restarts: 0, solutions: 0, unknown_leaves: 0, proof_leaves: 0, local_anal: 0, local_leaf: 0, max_step: 0.0 };
         }
         let t0 = crate::ticks::total();
         let mut d = self.d.take().expect("the engine domain");
@@ -191,19 +204,26 @@ impl Engine {
         let mut restart_i = self.restart_i;
         let mut next_restart = self.next_restart;
         let c0 = self.conflicts;
-        let mut out = Out { end: End::Timeout, learned: Vec::new(), conflicts: c0, decisions: 0, restarts: 0, solutions: 0, unknown_leaves: self.unknown_leaves };
+        let mut out = Out { end: End::Timeout, learned: Vec::new(), conflicts: c0, decisions: 0, restarts: 0, solutions: 0, unknown_leaves: self.unknown_leaves, proof_leaves: 0, local_anal: 0, local_leaf: 0, max_step: 0.0 };
         // 表の行: 文字の側を係数の符号で (上限の文字は負)、右辺は負の NaN (探索役の節の印。`explain_change` が同じ列の文字も説明に入れる)
         let encode = |c: &[Lit]| -> (Vec<(usize, f64)>, f64) { (c.iter().map(|&(j, up, _)| (j, if up { -1.0 } else { 1.0 })).collect(), -f64::NAN) };
-    let mut iter = 0u64;
+        let mut pend_proof: Option<(Vec<(usize, f64)>, f64)> = None;
+        let mut last = std::time::Instant::now();
         'main: loop {
-            iter += 1;
-            if crate::ticks::total() - t0 > prm.budget_ticks || prm.stop.is_some_and(|f| f.load(std::sync::atomic::Ordering::Relaxed)) || (iter % 64 == 0 && prm.deadline.is_some_and(|dl| std::time::Instant::now() >= dl)) {
+            let now = std::time::Instant::now();
+            out.max_step = out.max_step.max((now - last).as_secs_f64());
+            last = now;
+            if crate::ticks::total() - t0 > prm.budget_ticks || prm.stop.is_some_and(|f| f.load(std::sync::atomic::Ordering::Relaxed)) || prm.deadline.is_some_and(|dl| now >= dl) {
                 out.end = End::Timeout;
                 break 'main;
             }
             // 伝播 (固定点まで)。矛盾なら解析の始点
             let u = host.limit();
             let conflict: Option<Start> = 'prop: loop {
+                // 葉の LP の証明の行 (前の周で受け取った。定義域は変えていないので破れたまま)
+                if let Some((c, r)) = pend_proof.take() {
+                    break 'prop Some(Start::Proof(c, r));
+                }
                 let s0 = d.stack_len();
                 if !d.propagate(p) {
                     break 'prop Some(Start::Src);
@@ -259,6 +279,7 @@ impl Engine {
                 let mut bumps: Vec<(usize, bool)> = Vec::new();
                 let obj_row;
                 let lits_c;
+                let proof_c;
                 let start = match st {
                     Start::Src => match d.conflict {
                         Some(src) => ConflictStart::Src(src),
@@ -271,6 +292,10 @@ impl Engine {
                     Start::Lits(c) => {
                         lits_c = c;
                         ConflictStart::Lits(&lits_c)
+                    }
+                    Start::Proof(c, r) => {
+                        proof_c = c;
+                        ConflictStart::Proof(&proof_c, r)
                     }
                 };
                 let confs = d.analyze_multi_bumps(p, start, prm.max_len, false, Some(&mut bumps), Some(&lookup));
@@ -318,6 +343,7 @@ impl Engine {
                     out.learned.push(learned.clone());
                 }
                 tainted |= !global;
+                out.local_anal += (!global) as u64;
                 // 節を足し、成り立っていない文字が 1 つなら、その否定を理由つきで課す (戻した後は普通それが UIP)
                 if pool.add(&learned, false) {
                     pool.rewatch_last(&pl);
@@ -387,11 +413,23 @@ impl Engine {
             }
             let Some(j) = best else {
                 // 葉: 整数列が全部決まった
+                let mut bounded_leaf = false;
                 let x: Option<Vec<f64>> = if has_cont {
                     match host.leaf(&d) {
                         Leaf::Feasible(x) => Some(x),
-                        Leaf::Infeasible(_) | Leaf::Unknown => {
-                            // 確かめられない葉 (証明の行からの解析は次の版で): この枝は諦め、以後は閉じない
+                        Leaf::Infeasible(Some(pr)) => {
+                            // 証明の行から解析する (次の周の始めで)
+                            out.proof_leaves += 1;
+                            pend_proof = Some(pr);
+                            continue;
+                        }
+                        Leaf::Infeasible(None) => {
+                            // 良い解がないと示せたが証明の行がない: 決定の否定を学ぶ (根から始めたなら大域的)
+                            bounded_leaf = true;
+                            None
+                        }
+                        Leaf::Unknown => {
+                            // 確かめられない葉: この枝は諦め、以後は閉じない
                             out.unknown_leaves += 1;
                             None
                         }
@@ -420,7 +458,8 @@ impl Engine {
                 }
                 // 打ち切りが締まらない・確かめられない葉: 最後の決定を外して反対へ (ノードの中だけの節として決定の否定を学ぶ)
                 if decs.is_empty() {
-                    out.end = End::Timeout;
+                    // 決定なしの葉に良い解がないと示せた: ノードの範囲と打ち切りだけで閉じる
+                    out.end = if bounded_leaf && out.unknown_leaves == 0 { End::Closed } else { End::Timeout };
                     break 'main;
                 }
                 let c: Vec<Lit> = decs.iter().map(|&(k, _)| d.trail_entry(k)).map(|(j, up, v, _)| (j, up, v)).collect();
@@ -430,7 +469,15 @@ impl Engine {
                 table.truncate(tlen);
                 prop_pos = prop_pos.min(k_last);
                 pool.add(&c, false);
-                tainted = true;
+                if bounded_leaf && self.root {
+                    // 根から始めた探索役で、良い解がないと示せた葉: 決定の否定は大域的に正しい
+                    if !tainted && c.len() <= prm.max_len {
+                        out.learned.push(c.clone());
+                    }
+                } else {
+                    tainted = true;
+                    out.local_leaf += 1;
+                }
                 let (j2, up2, v2) = *c.last().unwrap();
                 table.push(encode(&c));
                 d.set_cut_tag(TAG_OFF + table.len() - 1);
@@ -476,7 +523,7 @@ impl Engine {
 
 /// ノードの定義域 `dom` (伝播済み) の写しの上で探す (1 回だけ回す [`Engine`])
 pub fn search(p: &MipProblem, dom: &Domain, logic: Option<&mut LogicView>, prm: Params, host: &mut dyn Host) -> Out {
-    let mut e = Engine::new(p, dom, prm.phase.clone());
+    let mut e = Engine::new(p, dom, prm.phase.clone(), false);
     e.run(p, logic, &prm, host)
 }
 
@@ -489,6 +536,8 @@ enum Start {
     Obj(f64),
     /// 学んだ節の全部の文字が成り立った
     Lits(Vec<Lit>),
+    /// 葉の LP の証明の行 `a x <= b` (Farkas か双対証明、[`Leaf::Infeasible`]) が破れた
+    Proof(Vec<(usize, f64)>, f64),
 }
 
 /// 文字が今の定義域で成り立つか (衝突のプールの `holds` と同じ比べ)
