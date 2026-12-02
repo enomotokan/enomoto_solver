@@ -152,6 +152,41 @@ pub(super) fn shift_heurs_int() -> bool {
 }
 
 /// twoopt を使うか (既定、2026-10-29。`ENOMOTO_MIP_TWOOPT=0` で使わない)。
+/// 試作 `ENOMOTO_MIP_NODEROLE` (既定では使わない。analysis/cpsatab_20261202/README.md 5・6 節): CP-SAT の max_lp (強い LP の解に沿って葉まで潜る
+/// 作業者) に当たる「LP の潜り」の役。値の文字:
+/// - `r`: 根のヒューリスティクスで、暫定解があっても LP の潜り (分数ダイビング) を 1 本回す (今は暫定解がない間 (`noinc_like`) だけ回す)。
+/// - `t`: 木で待ち行列から取ったノード (潜りの始め) ごとに、役 {既定のノード処理, LP の潜り} を Thompson 抽出 ([`super::hybrid::thompson_pick`]) で選ぶ。
+///   LP の潜りはそのノードの LP 解から分数ダイビングを 1 本回し、ノード自体は今の規則のまま処理する (潜っただけでは閉じない)。
+///   当たり: 選んでから次に待ち行列から取るまでに、暫定解 (全スレッドの最良) が良くなったか、全体の下界が上がったか。
+///   統計は全スレッドで共有 ([`NODE_ROLES`])。
+/// 潜りは分数の列を点数の順にまとめて固定する形 (SCIP の lpsolvefreq 0、`dive_scip`)。LP 反復の上限は、根の 1 本はここまでの LP 反復 W と同じ
+/// (+ 1000)、木の 1 本は根の RHBUDGET と同じ 0.05 W + 1000 (SCIP の `maxlpiterquot`・`maxlpiterofs`)。新しい閾値はない
+pub(super) fn noderole(c: char) -> bool {
+    env_str!("ENOMOTO_MIP_NODEROLE").is_some_and(|v| v.contains(c))
+}
+
+/// `ENOMOTO_MIP_NODEROLE` の `t` の役ごとの (当たり, 回数) (0 = 既定のノード処理、1 = LP の潜り)。外側の求解の始めに空にする
+pub(super) static NODE_ROLES: std::sync::Mutex<[super::hybrid::ArmStats; 2]> = std::sync::Mutex::new([super::hybrid::ArmStats { hits: 0.0, n: 0.0 }; 2]);
+/// `ENOMOTO_MIP_NODEROLE` の回数 (根の潜り, その解, 木の潜り, その解)
+pub(super) static NODEROLE_STATS: [std::sync::atomic::AtomicU64; 4] = [const { std::sync::atomic::AtomicU64::new(0) }; 4];
+
+thread_local! {
+    /// `t`: 直前に選んだ役と、選んだときの (全スレッドの最良値, 全体の下界)。次に待ち行列から取るときに当たりを数える
+    static NR_PREV: std::cell::Cell<Option<(usize, f64, f64)>> = const { std::cell::Cell::new(None) };
+    /// `t`: Thompson 抽出の乱数の状態 (0 なら未設定。スレッドの最初の選びで Solver の乱数から作る)
+    static NR_RNG: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// `ENOMOTO_MIP_NODEROLE`: 外側の求解の始めに統計を空にする
+pub(super) fn noderole_reset() {
+    *NODE_ROLES.lock().unwrap_or_else(|e| e.into_inner()) = Default::default();
+    for c in &NODEROLE_STATS {
+        c.store(0, std::sync::atomic::Ordering::Relaxed);
+    }
+    NR_PREV.with(|c| c.set(None));
+    NR_RNG.with(|c| c.set(0));
+}
+
 pub(super) fn twoopt_on() -> bool {
     env_str!("ENOMOTO_MIP_TWOOPT") != Some("0")
 }
@@ -6063,6 +6098,7 @@ pub fn solve(p: &MipProblem, params: MipParams) -> MipResult {
     // `ENOMOTO_MIP_ALNS` (既定): 外側の求解の始め (再スタートの後の求解は除く) で、全スレッドで共有する近傍の状態を初めに戻す
     if !params.submip && params.restarts == 0 {
         super::alns_cp::reset();
+        noderole_reset();
     }
     // ヒューリスティクスのサブ MIP は小さいことが多いので、基底のない求解も二段解法だけで解く (同時実行しない)
     let prev_race = params.submip.then(|| crate::simplex::mip_lp::set_cold_race_threads(1));
@@ -6072,6 +6108,12 @@ pub fn solve(p: &MipProblem, params: MipParams) -> MipResult {
     let r = if params.submip { crate::log::suspend(run) } else { run() };
     if !params.submip && params.restarts == 0 && super::alns_cp::on() && env_str!("ENOMOTO_MIP_LOG").is_some() {
         super::alns_cp::summary();
+    }
+    // 試作 `ENOMOTO_MIP_NODEROLE`: 回数と役の統計
+    if !params.submip && params.restarts == 0 && env_str!("ENOMOTO_MIP_NODEROLE").is_some() {
+        let c: Vec<u64> = NODEROLE_STATS.iter().map(|c| c.load(std::sync::atomic::Ordering::Relaxed)).collect();
+        let a = *NODE_ROLES.lock().unwrap_or_else(|e| e.into_inner());
+        eprintln!("NODEROLE: root dives {} found {}, tree dives {} found {}; roles (hits/n) default {}/{} dive {}/{}", c[0], c[1], c[2], c[3], a[0].hits, a[0].n, a[1].hits, a[1].n);
     }
     super::wc_mark("tree (or the rest of the solve)", params.submip);
     if let Some(k) = prev_race {
@@ -12575,6 +12617,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if lb.is_finite() { ((z - lb) / z.abs().max(lb.abs()).max(1.0)).clamp(0.0, 1.0) } else { 1.0 }
     }
 
+    /// `ENOMOTO_MIP_NODEROLE`: 自分の暫定解と全スレッドの最良値の小さい方
+    fn nr_best(&self) -> f64 {
+        let z = self.incumbent.as_ref().map_or(f64::INFINITY, |(z, _)| *z);
+        z.min(self.shared.as_ref().map_or(f64::INFINITY, |s| s.best()))
+    }
+
     pub(super) fn global_lower_bound(&self) -> f64 {
         let mut lb = self.queue.best_lower_bound().min(self.cur_lb);
         if let Some(pool) = &self.pool {
@@ -14806,6 +14854,22 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         let f = self.incumbent.as_ref().map(|(z, _)| *z) != before;
                         pool_after!(it0, cap, f);
                     }
+                    // 試作 `ENOMOTO_MIP_NODEROLE` の `r` ([`noderole`]): 暫定解があって上のダイビングを飛ばしたときも、LP の潜りを 1 本回す
+                    if noderole('r') && !self.params.submip && self.snap.is_none() && !(self.noinc_like() && !light) {
+                        // 反復の上限は、ここまでの LP 反復 W と同じだけ (+ RHBUDGET の 1000)。今のダイビングの 0.05 W では、まとめて固定する形でも
+                        // neos-662469 で深さ 4 までしか届かない (W で深さ 9〜25 の葉に着く)。根の手間は高々 2 倍になる
+                        let cap = rhb_cap(1.0);
+                        let bound = self.prune_limit();
+                        NODEROLE_STATS[0].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        let before = self.incumbent.as_ref().map(|(z, _)| *z);
+                        // 1 回の LP で分数の列を点数の順にまとめて固定する形 (SCIP の lpsolvefreq 0、`dive_scip`)。1 列ずつでは大きな問題で葉に着かない
+                        self.dive_scip = true;
+                        heur!("LP dive (NODEROLE)", self.dive(super::heuristics::DiveKind::Fractional, cap, bound));
+                        self.dive_scip = false;
+                        if self.incumbent.as_ref().map(|(z, _)| *z) != before {
+                            NODEROLE_STATS[1].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        }
+                    }
                 }
                 // LP を使わない最後の手段 (先に使うと質の悪い解で他の暫定解探しを止めてしまう)
                 if self.noinc_like() && env_str!("ENOMOTO_MIP_NO_SHIFTPROP").is_none() {
@@ -16384,6 +16448,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     plunge_depth = 0;
                     plunge_start = self.nodes;
                     self.dive_stack.clear();
+                    // 試作 `ENOMOTO_MIP_NODEROLE` の `t`: 直前の役の当たりを数える
+                    if let Some((arm, z0, lb0)) = NR_PREV.with(|c| c.take()) {
+                        let hit = self.nr_best() < z0 || self.global_lower_bound() > lb0;
+                        NODE_ROLES.lock().unwrap_or_else(|e| e.into_inner())[arm].record(hit);
+                    }
                     // `ENOMOTO_MIP_DFSBB`: 潜りが終わった (上限で打ち切ったか、葉・刈り込みで終わったか) ので、次の潜りを数え始める
                     if self.dfsbb_on() {
                         // (最初の取り出し (まだ潜っていない) は数えない)
@@ -18291,6 +18360,33 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         }
                     }
                     xp("m_heur");
+                    // 試作 `ENOMOTO_MIP_NODEROLE` の `t` ([`noderole`]): 待ち行列から取ったノードで役を選び、LP の潜りなら 1 本回す
+                    if noderole('t') && heur_ok && node.depth > 0 && plunge_depth == 0 && !self.params.submip && self.snap.is_none() && NR_PREV.with(|c| c.get()).is_none() {
+                        let mut st = NR_RNG.with(|c| c.get());
+                        if st == 0 {
+                            st = self.rng ^ 0xA076_1D64_78BD_642F;
+                        }
+                        let arms = *NODE_ROLES.lock().unwrap_or_else(|e| e.into_inner());
+                        let arm = super::hybrid::thompson_pick(&arms, &mut st);
+                        NR_RNG.with(|c| c.set(st.max(1)));
+                        NR_PREV.with(|c| c.set(Some((arm, self.nr_best(), self.global_lower_bound()))));
+                        if arm == 1 {
+                            let cap = (tunable!("ENOMOTO_T_MIP_RHBUDGET_DIVE_Q", 0.05, f64) * self.lp.total_iterations() as f64) as u64 + tunable!("ENOMOTO_T_MIP_RHBUDGET_OFS", 1000u64, u64);
+                            let bound = self.prune_limit();
+                            let z0 = self.incumbent.as_ref().map_or(f64::INFINITY, |(z, _)| *z);
+                            NODEROLE_STATS[2].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                            self.heur_label = "tree LP dive (NODEROLE)";
+                            let it0 = self.lp.total_iterations();
+                            self.dive_scip = true;
+                            self.dive(super::heuristics::DiveKind::Fractional, cap, bound);
+                            self.dive_scip = false;
+                            self.dive_iters += self.lp.total_iterations() - it0;
+                            self.heur_label = "";
+                            if self.incumbent.as_ref().map_or(f64::INFINITY, |(z, _)| *z) < z0 {
+                                NODEROLE_STATS[3].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                            }
+                        }
+                    }
                     // ダイビング (SCIP の fracdiving / veclendiving: 深さ 10 ごと、ずらし 3 / 7)
                     if heur_ok && !noinc && (node.depth % 10 == 3 || node.depth % 10 == 7) {
                         let quota = (0.05 * (self.dive_succ + 1) as f64 / (self.dive_calls + 1) as f64 * self.node_iters as f64) as u64 + 1000;
