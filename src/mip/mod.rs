@@ -2449,6 +2449,9 @@ fn patch_user_cutoff(mut r: solver::MipResult, cutoff: f64, verbose: bool) -> so
 }
 
 pub(crate) fn solve_problem(p: &MipProblem, params: MipParams, use_presolve: bool) -> solver::MipResult {
+    // 試作 `HYBRID` の `e` ([`sideflow`]): サブ MIP (前処理の中の VB01 など) の中では、1 スレッドの副の流れの呼び口を止める
+    // (サブ MIP の時間の上限を副の流れが食い、VB01 が解に届かなくなる。README 20 節)
+    let _ys = params.submip.then(crate::cancel::suspend_yield);
     let outer = !params.submip && params.restarts == 0;
     // `ENOMOTO_MIP_SUBB_SYM` (試作、既定では使わない): サブ MIP の求解の間は外側の対称性の表を退避し、サブ MIP が自分で検出した表を使う
     // (終わりに外側の表を戻す。[`subb::SymScope`])
