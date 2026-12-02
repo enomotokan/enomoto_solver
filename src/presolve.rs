@@ -646,6 +646,11 @@ pub fn run_extended(
     let mut stop_reason = "cap";
     // 実行した外側ラウンド数 (表示用)。
     let mut rounds_done = 0usize;
+    // 試作 `ENOMOTO_MIP_FACTOR` の比べ先 ([`crate::mip::premarg`]): 回りごとの (手間, 外した非零) を記録する (回りの前後の非零の差、
+    // 手間は回りの作業量 `work_used` の差を前処理の単位 ([`crate::ticks::PRE`]) の重みで)
+    let pm_on = crate::mip::premarg::is_on();
+    // 最初の回りは前の非零を回りの中と同じ表し方 (G の分離形式) で数えられないので記録せず、2 回り目からその前の回りの終わりと比べる
+    let mut pm_prev: Option<(usize, usize)> = None;
     // 外側ラウンドループ。
     for round_idx in 0..max_rounds {
         if work_used >= work_budget {
@@ -1337,6 +1342,13 @@ pub fn run_extended(
         // このラウンドの伝播以外の段の作業量 (各段はほぼ非零数に比例する)。
         let round_nnz = a.compute_nnz() + if g_split { cur_real_rows.iter().map(|r| r.len()).sum::<usize>() } else { g.compute_nnz() } + n;
         work_used = work_used.saturating_add(round_nnz);
+        if pm_on {
+            if let Some((nz0, w0)) = pm_prev {
+                let w = crate::ticks::weight(crate::ticks::PRE);
+                crate::mip::premarg::record("reduce_round", (work_used - w0) as f64 * w, nz0 as f64 - round_nnz as f64);
+            }
+            pm_prev = Some((round_nnz, work_used));
+        }
         if debug_rounds {
             let g_multi = if g_split {
                 cur_real_rows.len()
