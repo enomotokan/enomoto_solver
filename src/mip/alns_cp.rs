@@ -365,7 +365,6 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// サブ MIP の時間を `secs` 秒までにして 1 回回す。`x` は今の LP 解 (rins の腕が使う)。
     /// 返り値は (使った秒 (壁時計), 暫定解を改善したか)。暫定解がない・解放できる整数列がない (近傍が作れない) ときは None。
     /// 腕の状態 (難しさ d・UCB) は木の呼び出しと共有する。木の予算の決め方に使う回数 (`alns_count`・`alns_reward`) には足さない
-    #[allow(dead_code)] // GU3W の hybrid_root_tick (文字 a) から呼ぶ。枠が入るまでは呼び手がない
     pub(super) fn alns_cp_timed(&mut self, x: &[f64], secs: f64) -> Option<(f64, bool)> {
         if self.params.submip || secs <= 0.0 || x.len() != self.p.n {
             return None;
