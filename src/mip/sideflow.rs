@@ -106,6 +106,8 @@ struct St {
     rec0: usize,
     /// 窓の始めの、前処理の中で見つかった解 (VB01 など) の一番良い値
     pre_z0: f64,
+    /// 副の流れのそれまでの最良の値 (副の流れの腕の当たりの比べ先)
+    side_best: f64,
     /// 1 スレッドの LCG の探索役 (`g`)
     lcg: Option<SideLcg>,
 }
@@ -155,7 +157,7 @@ impl SideFlow {
                 lcg = SideLcg::new(p);
             }
         }
-        let st = St { tx, rx, ts: Thompson::new(seed, None, f64::NEG_INFINITY), sols: Vec::new(), slices: 0, secs: 0.0, rec0: super::premarg::count(), pre_z0: f64::INFINITY, lcg };
+        let st = St { tx, rx, ts: Thompson::new(seed, None, f64::NEG_INFINITY), sols: Vec::new(), slices: 0, secs: 0.0, rec0: super::premarg::count(), pre_z0: f64::INFINITY, side_best: f64::INFINITY, lcg };
         Some(SideFlow { st: Rc::new(RefCell::new(st)), stop, handle: Some(handle), lcg_handle, q, t0, mt, time_limit: params.time_limit, verbose: params.verbose })
     }
 
@@ -171,9 +173,13 @@ impl SideFlow {
         let q = self.q.clone();
         let p = q.clone();
         let (t0, tl) = (self.t0, self.time_limit);
+        // 主の流れの窓は主のスレッドの手間 ([`crate::ticks::total`] × 1e-9 秒) で数える (決定的。前処理の期限は壁時計のまま)
+        let tk0 = crate::ticks::total();
+        let clock = move || (crate::ticks::total() - tk0) * 1e-9;
         Box::new(move || {
-            let now = t0.elapsed().as_secs_f64();
-            let left = if tl.is_finite() { (tl - now).max(0.0) } else { f64::INFINITY };
+            let now = clock();
+            let wall = t0.elapsed().as_secs_f64();
+            let left = if tl.is_finite() { (tl - wall).max(0.0) } else { f64::INFINITY };
             let mut s = st.borrow_mut();
             // 主の流れ (前処理) の窓: 窓の間に終わった前処理の段の効率 (外した非零 ÷ 手間、[`super::premarg`]) が、前処理の限界の効率
             // (それまでの成果を出した段の効率の最小) 以上なら当たり。窓の間に終わった段がなければ、まだ選ばない (前処理を続ける)。
@@ -205,20 +211,24 @@ impl SideFlow {
             if secs <= 0.0 || secs.is_nan() {
                 return;
             }
+            // 役の 1 回の後、次の窓の長さは今の窓の長さ `w` (主の流れの手間で決まる、決定的)。役が実際に使った壁時計の秒は数えない
             if arm == ARM_LCG {
-                let (used, hit) = s.lcg.as_mut().unwrap().run(&q, secs, None);
-                s.ts.after(ARM_LCG, used, hit, t0.elapsed().as_secs_f64(), None, f64::NEG_INFINITY);
+                let (_used, hit) = s.lcg.as_mut().unwrap().run(&q, secs, None);
+                s.ts.after(ARM_LCG, w, hit, clock(), None, f64::NEG_INFINITY);
                 return;
             }
             if s.tx.send(Msg::Slice(secs, None, first)).is_err() {
                 return;
             }
             let Ok(r) = s.rx.recv() else { return };
-            let hit = !r.sols.is_empty();
+            // 副の流れの当たり: 前処理の中の解 (VB01 など) と、副の流れのそれまでの最良より良い解が出た
+            let z = r.sols.iter().filter(|x| x.len() == q.n).map(|x| q.objective(x)).fold(f64::INFINITY, f64::min);
+            let hit = z < s.side_best.min(s.pre_z0);
+            s.side_best = s.side_best.min(z);
             s.sols.extend(r.sols);
             s.slices += 1;
             s.secs += r.used;
-            s.ts.after(ARM_LS, r.used, hit, t0.elapsed().as_secs_f64(), None, f64::NEG_INFINITY);
+            s.ts.after(ARM_LS, w, hit, clock(), None, f64::NEG_INFINITY);
         })
     }
 
@@ -234,6 +244,7 @@ impl SideFlow {
             secs: 0.0,
             rec0: 0,
             pre_z0: f64::INFINITY,
+            side_best: f64::INFINITY,
             lcg: None,
         }))))
         .ok()
