@@ -128,6 +128,15 @@ pub(crate) fn lcg1(c: char) -> bool {
     V.get_or_init(|| env_str!("ENOMOTO_MIP_LCG1").map(|v| if v == "1" { "oirkwbl".to_string() } else { v.to_string() }).unwrap_or_default()).contains(c)
 }
 
+/// 試作 `ENOMOTO_MIP_LCGX` (既定オフ、analysis/lcg_20261202 12 節): LCG の探索役 ([`lcg`]) に Exact の案 c・e を定数なしの形で入れる。
+/// 値の文字 (`1` = `ce`):
+/// - `c`: 学んだ節の削除を、再スタートごとに順位 (使われた回数 + 1) / LBD の悪い半分を捨てる形にする ([`conflict_pool::LitConflictPool::reduce_rank`])
+/// - `e`: 衝突解析で作る節を最小化する (自己包摂、[`domain::Domain`] の `minimize`)
+pub(crate) fn lcgx(c: char) -> bool {
+    static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    V.get_or_init(|| env_str!("ENOMOTO_MIP_LCGX").map(|v| if v == "1" { "ce".to_string() } else { v.to_string() }).unwrap_or_default()).contains(c)
+}
+
 /// 試作 `ENOMOTO_MIP_DIVENOGOOD` (既定オフ、analysis/divenogood_20261202): ダイビングで行き詰まったときの衝突を衝突のプールに入れ、木と後の
 /// ダイビングで使う。値の文字で部品を選ぶ (`1` = `cfp`)。`c`: 伝播の矛盾から衝突解析 (1-UIP) をして入れる。`f`: LP の実行不能から実行不能の証明
 /// (Farkas) を作り、そこから衝突解析をして入れる。`p`: ダイビングの伝播で衝突のプールも伝播する (後のダイビングが同じ失敗を避ける)
@@ -879,6 +888,11 @@ pub fn solve_mip(
     if !params.submip && params.verbose && env_str!("ENOMOTO_MIP_LCG1").is_some() {
         let g = |k: usize| domain::LCG1_EXPL[k].load(std::sync::atomic::Ordering::Relaxed);
         eprintln!("MIP: LCG1 explained changes: objective {} implications {} reduced-cost fixings {}", g(0), g(1), g(2));
+    }
+    // 診断 (試作 `ENOMOTO_MIP_LCGX` の `e`、`ENOMOTO_MIP_LOG` のとき): 最小化した組の数、最小化の前の変更の数、除いた変更の数
+    if !params.submip && params.verbose && lcgx('e') {
+        let g = |k: usize| domain::LCGX_MIN[k].load(std::sync::atomic::Ordering::Relaxed);
+        eprintln!("MIP: LCGX e: minimized {} clauses, {} changes before, {} removed", g(0), g(1), g(2));
     }
     // 診断 (試作 `ENOMOTO_MIP_DIVENOGOOD`、`ENOMOTO_MIP_LOG` のとき): ダイビングで学んだ衝突の数と使われ方 ([`conflict_pool::DNG`])
     if !params.submip && params.verbose && env_str!("ENOMOTO_MIP_DIVENOGOOD").is_some() {

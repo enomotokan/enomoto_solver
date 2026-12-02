@@ -141,6 +141,7 @@ impl Engine {
     pub fn new(p: &MipProblem, dom: &Domain, phase: Vec<f64>, root: bool) -> Self {
         let n = p.n;
         let mut d = dom.clone();
+        d.minimize = super::lcgx('e');
         d.cut_reason_budget = u64::MAX;
         d.proof_reason_budget = u64::MAX;
         let base = d.stack_len();
@@ -387,6 +388,9 @@ impl Engine {
                     restart_i += 1;
                     next_restart = out.conflicts + 100 * luby(restart_i);
                     out.restarts += 1;
+                    if super::lcgx('c') {
+                        pool.reduce_rank();
+                    }
                     for (j, _, _) in d.changes_since(base) {
                         if p.is_int[j] && d.lo[j] == d.up[j] {
                             phase[j] = d.lo[j];
