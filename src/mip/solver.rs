@@ -1458,6 +1458,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     /// 目的値の二分探索 ([`Self::objective_bisection`]): 目的値が `bisect_lb` 未満の解はないと証明した値、
     /// 次の目標値の位置 (下界と暫定解の間の割合)、最後に呼んだノード数、使った時間、(呼び出し, 解, 証明) の回数。
     pub(super) bisect_lb: f64,
+    /// 試作 `ENOMOTO_MIP_LBBOARD` ([`super::lbboard`]): 厳密な下界の共有の口。役が示した下界を `bisect_lb` に入れ、主は木の下界を書く
+    pub(crate) board: Option<std::sync::Arc<super::lbboard::LbBoard>>,
     pub(super) bisect_frac: f64,
     pub(super) bisect_last: u64,
     pub(super) bisect_secs: f64,
@@ -1883,6 +1885,8 @@ pub(crate) struct Portfolio {
     /// 写しから解いた求解が見つけた解 (写しの通し番号, 写しの問題の空間の解)。写しを作った木の探索のスレッドが受け取る。
     inbox: std::sync::Mutex<Vec<(u64, Vec<f64>, &'static str, bool)>>,
     inbox_n: std::sync::atomic::AtomicU64,
+    /// 試作 `ENOMOTO_MIP_LBBOARD` ([`super::lbboard`]): 厳密な下界の共有の口 (既定では無い)。木のスレッドと役が同じ口を見る
+    pub(crate) board: Option<std::sync::Arc<super::lbboard::LbBoard>>,
 }
 
 /// 木の探索のスレッドの探索木の写し: 二分探索のスレッドが根を解き直さずに、未処理のノードから打ち切り値 t で探索を
@@ -5349,7 +5353,12 @@ impl Portfolio {
             fb_ver: std::sync::atomic::AtomicU64::new(0),
             inbox: std::sync::Mutex::new(Vec::new()),
             inbox_n: std::sync::atomic::AtomicU64::new(0),
+            board: super::lbboard::lbboard_on().then(|| std::sync::Arc::new(super::lbboard::LbBoard::new())),
         }
+    }
+    /// [`Self::new`] と同じで、厳密な下界の口を `board` にする (木のスレッドを立てるとき、主の口を従と分け合う)。
+    pub(crate) fn with_board(board: Option<std::sync::Arc<super::lbboard::LbBoard>>) -> Self {
+        Portfolio { board, ..Self::new() }
     }
     /// 最新の木の写し。
     pub(crate) fn snapshot(&self) -> Option<std::sync::Arc<TreeSnapshot>> {
@@ -5370,6 +5379,9 @@ impl Portfolio {
     /// 厳密な下界 `v` を知らせる (今の値より大きければ置き換える)。
     pub(crate) fn publish_proven(&self, v: f64) {
         use std::sync::atomic::Ordering;
+        if let Some(b) = &self.board {
+            b.publish("bisect", v);
+        }
         let mut cur = self.proven.load(Ordering::Relaxed);
         while v > f64::from_bits(cur) {
             match self.proven.compare_exchange_weak(cur, v.to_bits(), Ordering::Relaxed, Ordering::Relaxed) {
@@ -5449,6 +5461,11 @@ pub(crate) fn set_thread_scale(d: Option<Vec<f64>>) {
 fn thread_scale() -> Option<std::sync::Arc<Vec<f64>>> {
     let id = std::thread::current().id();
     PORTFOLIOS.lock().unwrap().iter().find(|(i, _, _, _)| *i == id).and_then(|e| e.3.clone())
+}
+
+/// このスレッドのポートフォリオの共有値の厳密な下界の口 (試作 `ENOMOTO_MIP_LBBOARD`)。
+pub(crate) fn thread_portfolio_board() -> Option<std::sync::Arc<super::lbboard::LbBoard>> {
+    thread_portfolio().and_then(|p| p.board.clone())
 }
 
 fn thread_portfolio() -> Option<std::sync::Arc<Portfolio>> {
@@ -7321,6 +7338,8 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         bisect_secs: 0.0,
         bisect_stats: [0; 3],
         shared: if params.submip { None } else { thread_portfolio() },
+        // 試作 `ENOMOTO_MIP_LBBOARD`: 木のスレッドは主の口 (ポートフォリオの共有値に入っている)、主はこのスレッドの一番外の求解の口
+        board: if params.submip { None } else { thread_portfolio().and_then(|s| s.board.clone()).or_else(super::lbboard::thread_board) },
         watch: if params.submip { None } else { thread_watch() },
         obj_cut_p: f64::NEG_INFINITY,
         extra_sep_rows: Vec::new(),
@@ -16124,6 +16143,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
             // 試作 `ENOMOTO_MIP_OBJSHAVE`: 下界の専任が示した「この値未満の解はない」(二分探索と同じ `bisect_lb` に入れる) と見つけた解を受け取る
             if self.shave.is_some() {
                 self.objshave_poll();
+            }
+            // 試作 `ENOMOTO_MIP_LBBOARD`: 役が示した下界を受け取り、主は木の下界を書く
+            if self.board.is_some() {
+                self.lbboard_poll();
             }
             // 試作 `ENOMOTO_MIP_OBJSHAVE=d`: 主が役に回すと決めたら、決まった番号の従が下界の専任の役に就く
             if plunge.is_none() && !first && self.shave_role_mine() {
@@ -31543,9 +31566,31 @@ impl<'a, L: MipLp> Solver<'a, L> {
     }
 
     /// 試作 `ENOMOTO_MIP_OBJSHAVE`: 主が専任の示した下界と見つけた解を受け取り、`d` なら役に回すかを決める ([`Self::objshave_decide`])
+    /// 試作 `ENOMOTO_MIP_LBBOARD` ([`super::lbboard`]): 口の「役が示した下界」を `bisect_lb` に入れる (閉じる判定と時間切れの下界に使われる)。
+    /// 主 (写しでない・サブ MIP でない求解) は、64 ノードごとに木の下界 (暫定解の値で抑える) を出どころ `tree` として書く。
+    fn lbboard_poll(&mut self) {
+        let Some(b) = self.board.clone() else { return };
+        let v = b.proven();
+        if v > self.bisect_lb {
+            if self.params.verbose {
+                eprintln!("MIP: LBBOARD: lower bound {v:.10e} received ({:.2}s, nodes {})", self.start.elapsed().as_secs_f64(), self.nodes);
+            }
+            self.bisect_lb = v;
+        }
+        if self.snap.is_none() && !self.params.submip && self.nodes % 64 == 0 {
+            let tl = self.global_lower_bound().min(self.incumbent.as_ref().map_or(f64::INFINITY, |(z, _)| *z));
+            if tl.is_finite() {
+                b.publish(super::lbboard::TREE, tl);
+            }
+        }
+    }
+
     fn objshave_poll(&mut self) {
         let Some(st) = self.shave.as_ref().map(|s| s.st.clone()) else { return };
         let v = f64::from_bits(st.lb.load(std::sync::atomic::Ordering::Acquire));
+        if let Some(b) = &self.board {
+            b.publish("objshave", v);
+        }
         if v > self.bisect_lb {
             if self.params.verbose {
                 eprintln!("MIP: OBJSHAVE: lower bound {v:.10e} received ({:.2}s, nodes {})", self.start.elapsed().as_secs_f64(), self.nodes);
@@ -31722,7 +31767,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let shared = match &self.shared {
             Some(s) => s.clone(),
             None => {
-                let s = std::sync::Arc::new(Portfolio::new());
+                let s = std::sync::Arc::new(Portfolio::with_board(self.board.clone()));
                 if let Some((z, _)) = &self.incumbent {
                     s.publish(*z);
                 }
@@ -33646,6 +33691,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
             OBJSHAVE_CARRY.with(|c| c.set(c.get().max(self.bisect_lb)));
             if self.params.verbose {
                 eprintln!("MIP: OBJSHAVE: {} (bisect_lb {:.10e})", sh.st.summary(), self.bisect_lb);
+            }
+        }
+        // 試作 `ENOMOTO_MIP_LBBOARD`: 終わる前に役が示した下界をもう一度受け取る
+        if let Some(b) = self.board.clone() {
+            self.bisect_lb = self.bisect_lb.max(b.proven());
+            if self.params.verbose && self.snap.is_none() && !self.params.submip {
+                eprintln!("MIP: LBBOARD: {} (bisect_lb {:.10e})", b.summary(), self.bisect_lb);
             }
         }
         self.rph_join_polish();

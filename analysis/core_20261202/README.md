@@ -276,3 +276,64 @@ hybrid の README の 4.2・4.3 節の形をそのまま使う。
 - 効くのは整数の目的の和で、LP が弱いか LP が重い問題に限られる (2.5 節の 10 問。比べの集合の 1 割強)。
 - LP が強い問題では、段 4 の付け直しで core がすぐ尽きるので、配分が自然に縮む見込み。
 - 段 1 が大きいので、段 0 (lcg の段 2) の後に、段 1・2 を先に入れて 2.5 節の 10 問で効き目を見てから、段 3・4 に進むのがよい。
+
+## 4. 段 2 の試作: 厳密な下界の共有の口 `ENOMOTO_MIP_LBBOARD` (既定オフ)
+
+親の 2 回目の依頼で進めた。LCG の段 2 がまだ無いので、core 以外の役も使える形で、下界の口だけを先に作った。
+対象として想定した役は、HJZ2 の性格の違う木の作業者と、GU3W の目的値の削り込みである。
+
+### 4.1 作り (src/mip/lbboard.rs)
+
+- `LbBoard`: 出どころの名前ごとに、示した下界・最後に上がった時刻・上がった回数を持つ。読み書きは原子的な比較交換で、上がる向きだけ。
+  - `publish(名前, v)`: 「目的値が v 未満の解は無い」を書く。
+    - 打ち切り値 U に頼る証明なら、`min(v, U)` にして書く。
+    - NaN と −inf は無視する。
+  - `proven()`: 出どころ `tree` を除いた最大。役が示した下界で、木はこれを読む。
+  - `global()`: `tree` を含む全体の最大。木と役が示した下界の大きい方で、役が層分けや締めに使う。
+  - `generation()`: 全体の下界が上がった回数。
+  - `summary()`: 出どころごとの値・時刻・回数と、最良の出どころ。
+- **値の空間:** 一番外の求解の B&B の目的の空間 (最小化形、定数項込み)。
+  - `OBJSHAVE_CARRY` と同じく、再スタートの前後で同じ空間なので、口は再スタートを越えて同じものを使う。
+  - サブ MIP は空間が違うので、書きも読みもしない。
+- **口の置き場:**
+  - `solve_problem` の一番外で、スレッド局所に置く (`BoardScope`、抜けると前の値に戻る)。
+    ポートフォリオのスレッド (`ENOMOTO_MIP_PORTFOLIO`) なら、共有の値 (`Portfolio::board`) の口を使う。
+  - `Solver::board` は、木のスレッドなら `Portfolio` (主が木のスレッドを起こすときに `Portfolio::with_board` で主の口を入れる)、
+    主ならスレッド局所の口から取る。
+  - 写しの求解 (OBJSHAVE の写しなど、別スレッドで `Portfolio` なし) は口を持たない。
+- **木の読み書き:** ノードの区切りの `lbboard_poll` で行う。
+  - 読み: `proven()` が `bisect_lb` より大きければ入れる。`bisect_lb` は、二分探索と OBJSHAVE と同じ置き場である。
+    そこから「暫定解に届いたら最適として閉じる」と「時間切れのときの下界」に使われる。
+  - 書き (主だけ): 64 ノードごとに、木の下界 (`global_lower_bound`、暫定解の値で抑える) を `tree` として書く。
+  - 終わり (`finish`) でも、`proven()` をもう一度受け取る。
+- **今ある役のつなぎ:**
+  - OBJSHAVE の示した値を `objshave` として書く (`objshave_poll`)。
+  - ポートフォリオの二分探索の `publish_proven` を `bisect` として書く。
+- **新しい役の書き方:** 口を `Solver::board` (主・木のスレッド) か `lbboard::thread_board()` で受け取り、`publish("名前", v)` を呼ぶ。
+  新しい閾値は無く、スレッドの数によらず同じ口を通る。
+
+### 4.2 確かめ
+
+- 単体の試験 2 つ (`board_max_and_tree_excluded`・`board_concurrent`)。
+- check_default: 既定、`ENOMOTO_MIP_LBBOARD=1` のどちらも 6 問とも基準と一致した。口があっても、書く役が無ければ道筋は変わらない。
+- 動きの確かめ (`ENOMOTO_MIP_LOG=1`):
+  - p0201 (1T・4T): `tree` だけが書かれ、最適で閉じる。
+  - n3div36 (4T・60 秒、`ENOMOTO_MIP_OBJSHAVE=1`): 要約は `tree 1.2405e5 (5 raises); objshave 1.2480e5 (1 raises); best objshave` だった。
+    返した下界は 124800 で、OBJSHAVE の値が全体の下界になった。
+- fuzz (fuzz.sh: release019 の 4 組、`LBBOARD=1 OBJSHAVE=1 THREADS=4`): 4.3 節。
+
+### 4.3 fuzz の結果
+
+`LBBOARD=1 OBJSHAVE=1 THREADS=4` の 4 組で、誤答はどれも 0 だった (fuzz/*.txt)。
+
+| 組 | 数 | 誤答 |
+|---|---:|---:|
+| fuzz_tiny | 400 | 0 |
+| fuzz_highs (HiGHS と比べ) | 300 | 0 |
+| fuzz_objint | 1000 | 0 |
+| fuzz_slack | 1000 | 0 |
+
+cargo test は 439 通過 (取り込みの後)。
+
+残り: 書く役 (core の段 1、HJZ2・GU3W の役) が入ってから、その役で口を通した前後比べをする。
+Gm3w には段 0 の仕様を送った (仮定つきの探索、final conflict の解析と頼った打ち切り値、tick で止めて続けられること、途中で列と行を足す口、打ち切り値の更新)。
