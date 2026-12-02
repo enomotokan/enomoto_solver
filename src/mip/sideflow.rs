@@ -62,6 +62,8 @@ struct SideLcg {
     closed: bool,
     calls: u32,
     secs: f64,
+    /// 期限を見る間隔の最大の秒
+    max_step: f64,
 }
 
 impl SideLcg {
@@ -72,9 +74,9 @@ impl SideLcg {
         }
         let logic = LogicView::build(p, &d.lo, &d.up);
         let phase: Vec<f64> = (0..p.n).map(|j| if d.lo[j].is_finite() { d.lo[j] } else if d.up[j].is_finite() { d.up[j] } else { 0.0 }).collect();
-        let eng = Engine::new(p, &d, phase);
+        let eng = Engine::new(p, &d, phase, true);
         let obj: Vec<(usize, f64)> = (0..p.n).filter(|&j| p.cost[j] != 0.0).map(|j| (j, p.cost[j])).collect();
-        Some(SideLcg { eng, logic, obj, max_len: super::solver::conflict_max_len_of(p.nint), best: f64::INFINITY, sols: Vec::new(), closed: false, calls: 0, secs: 0.0 })
+        Some(SideLcg { eng, logic, obj, max_len: super::solver::conflict_max_len_of(p.nint), best: f64::INFINITY, sols: Vec::new(), closed: false, calls: 0, secs: 0.0, max_step: 0.0 })
     }
 
     /// `secs` 秒 (か `stop` の合図) まで続きから回す。戻り値は (使った秒, 当たり = 解が良くなったか閉じたか)
@@ -89,6 +91,7 @@ impl SideLcg {
         self.sols.extend(h.sols);
         self.closed |= out.end == super::lcg::End::Closed;
         self.calls += 1;
+        self.max_step = self.max_step.max(out.max_step);
         let used = t0.elapsed().as_secs_f64();
         self.secs += used;
         (used, hit)
@@ -206,7 +209,7 @@ impl SideFlow {
                 return;
             };
             s.rec0 = super::premarg::count();
-            // 副の流れの最初の 1 回は FJ の 1 回か Local-MIP の 1 切れ (腕の自然な単位)。LCG の探索役は次の再スタートまで (下)
+            // 副の流れの最初の 1 回は FJ の 1 回か Local-MIP の 1 切れ (腕の自然な単位)。LCG の探索役は最初の 1 回だけ次の再スタートまで (下)
             let first = arm == ARM_LS && s.ts.arms[ARM_LS].n == 0.0;
             let secs = if first { 0.5 * left } else { w.min(0.5 * left) };
             if secs <= 0.0 || secs.is_nan() {
@@ -214,8 +217,9 @@ impl SideFlow {
             }
             // 役の 1 回の後、次の窓の長さは今の窓の長さ `w` (主の流れの手間で決まる、決定的)。役が実際に使った壁時計の秒は数えない
             if arm == ARM_LCG {
-                // 1 回は探索の自然な単位 (Luby の 1 区切り = 次の再スタートまで、`secs` まで)
-                let (_used, hit) = s.lcg.as_mut().unwrap().run(&q, secs, None, 1);
+                // 最初の 1 回は探索の自然な単位 (Luby の 1 区切り = 次の再スタートまで)、2 回目からは窓の秒 (木の側と同じ)
+                let mr = if s.ts.arms[ARM_LCG].n == 0.0 { 1 } else { u64::MAX };
+                let (_used, hit) = s.lcg.as_mut().unwrap().run(&q, secs, None, mr);
                 s.ts.after(ARM_LCG, w, hit, clock(), None, f64::NEG_INFINITY);
                 return;
             }
@@ -270,12 +274,13 @@ impl SideFlow {
         if let Some(l) = &lcg {
             if self.verbose {
                 eprintln!(
-                    "MIP: HYBRID e (side flow): LCG {} calls {:.2}s, {} solutions, best {:?}, closed {}",
+                    "MIP: HYBRID e (side flow): LCG {} calls {:.2}s, {} solutions, best {:?}, closed {}, longest step {:.3}s",
                     l.calls,
                     l.secs,
                     l.sols.len(),
                     l.best.is_finite().then(|| p.sense_sign * l.best),
-                    l.closed
+                    l.closed,
+                    l.max_step
                 );
             }
         }
