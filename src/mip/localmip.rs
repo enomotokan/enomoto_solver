@@ -25,6 +25,7 @@ use std::time::Instant;
 
 use super::problem::MipProblem;
 
+mod contlp;
 mod swap;
 
 const TOL: f64 = 1e-6;
@@ -483,6 +484,8 @@ pub(super) struct LocalMip<'a> {
     /// 手間の上限 (手の数 × 1 手の見当の手間 + lift の掃引で見た非零の数。既定は無制限。`pl` が使う。手の数だけでは、実行可能な点で毎回回る
     /// lift の掃引が重い問題 (10teams: 15 秒で 2.7 万手) で止まらなかった)
     pub work_cap: u64,
+    /// 試作 `ENOMOTO_MIP_LMIP_CONTLP` ([`contlp`]): 実行可能な点の連続の列を、整数を固定した LP で決め直す
+    clp: Option<contlp::ContLp>,
 }
 
 /// `ENOMOTO_MIP_LMIP1_CAND` (試作) の候補集めの作業域: 本家 v2 の `explore_unsat_mtm_bm` に合わせ、違反行を重複なしに
@@ -558,6 +561,7 @@ impl<'a> LocalMip<'a> {
             ot_since: 0,
             step_cap: u64::MAX,
             work_cap: u64::MAX,
+            clp: contlp::ContLp::new(p, lo, up),
         })
     }
 
@@ -676,7 +680,7 @@ impl<'a> LocalMip<'a> {
         let c1_rows = tunable!("ENOMOTO_T_MIP_LMIP1_ROWS", 10usize, usize).max(1);
         let c1_ops = tunable!("ENOMOTO_T_MIP_LMIP1_OPS", 2250usize, usize).max(1);
         let c1_full = tunable!("ENOMOTO_T_MIP_LMIP1_FULL", 4.0, f64);
-        let LocalMip { s, res, start, lift_order, set_of, cand, buf, best_obj: best_obj_r, since_improve: since_r, round_best: round_r, restarts: restarts_r, step: step_r, chain_tries: tries_r, chain, t0, done: done_r, c1, swap, ot_alpha, ot_since, step_cap, work_cap } = self;
+        let LocalMip { s, res, start, lift_order, set_of, cand, buf, best_obj: best_obj_r, since_improve: since_r, round_best: round_r, restarts: restarts_r, step: step_r, chain_tries: tries_r, chain, t0, done: done_r, c1, swap, ot_alpha, ot_since, step_cap, work_cap, clp } = self;
         let step_cap = *step_cap;
         let work_cap = *work_cap;
         let ot_steps = tunable!("ENOMOTO_T_MIP_OBJTARGET_STEPS", 20_000u64, u64).max(1);
@@ -758,7 +762,7 @@ impl<'a> LocalMip<'a> {
                     // 丸めの誤差で違反が出た (起きないはず): そのまま探索を続ける
                     continue;
                 }
-                let z = s.act[m];
+                let mut z = s.act[m];
                 if !p.is_feasible(&s.x, 1e-6) {
                     // 左辺の誤差で違反を見落とした: 数え直して、それでも違反がなければ止める
                     s.reset();
@@ -770,6 +774,16 @@ impl<'a> LocalMip<'a> {
                     }
                     done = true;
                     break;
+                }
+                // 試作 `ENOMOTO_MIP_LMIP_CONTLP`: 連続の列を整数を固定した LP の最適値にする (目的の行もその値で締まる)
+                if let Some(c) = clp.as_mut() {
+                    if c.polish(p, &s.lo, &s.up, &mut s.x, z, best_obj, t_end) {
+                        s.reset();
+                        if s.vset.iter().any(|&r| r < m) {
+                            continue;
+                        }
+                        z = s.act[m];
+                    }
                 }
                 if !best_obj.is_finite() || super::solver::better_obj(z, best_obj, best_obj) {
                     best_obj = z;
@@ -1177,6 +1191,9 @@ impl<'a> LocalMip<'a> {
             }
         }
         res.steps = step;
+        if let Some(c) = clp.as_ref() {
+            c.report();
+        }
         (*best_obj_r, *since_r, *round_r, *restarts_r, *step_r, *tries_r, *done_r) = (best_obj, since_improve, round_best, restarts, step, chain_tries, done);
         if debug && cand1 {
             eprintln!("MIP:   [localmip] cand1: {step} steps, collected {} evaluated {} binary duplicates skipped {} ({:.2}s)", c1.n_collect, c1.n_eval, c1.n_dup, t0.elapsed().as_secs_f64());
