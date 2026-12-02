@@ -1266,6 +1266,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if !found && infrins_on() && !self.params.submip && self.incumbent.is_none() {
             if let Some(r) = best_r.as_ref() {
                 self.infeas_ref = Some(r.clone());
+                if self.params.verbose {
+                    eprintln!("MIP: INFRINS: feasibility pump found no solution; keeping its closest rounding as the RINS reference");
+                }
             }
         }
         let st3v = fp_stage3_val();
