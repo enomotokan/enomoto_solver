@@ -147,6 +147,18 @@ for th, name in (("t1", "1 スレッド"), ("t4", "4 スレッド")):
             print(f"0.8 倍未満 {len(good)} 問 (240 問全部、比の小さい順):")
             for p in good: print("  ", f(p))
 
+# 解なしの後退の候補 (親の依頼、2026-12-02): def か cand が解なし (目的値なし、実行不能は除く) で、同じ (問題, スレッド) の v021 に解がある組。
+# de61ce3414 の DLSTRICT の `e` で COMPSPLIT を通る一部の問題が解なしで終わる (lectsched-5-obj・academictimetablesmall の 4T、Gm3w が直す)。
+# 直した版でこの組だけ 3 設定そろえて取り直す予定なので一覧にする
+print("\n== def か cand が解なしで、v021 に解がある組 (取り直しの候補)")
+for th in ("t1", "t4"):
+    for p in sorted({p for (p, c, s) in R if c == f"v021_{th}"}):
+        v = R.get((p, f"v021_{th}", 1))
+        if v is None or obj(v) is None: continue
+        miss = [c for c in ("def", "cand") if (p, f"{c}_{th}", 1) in R and obj(R[(p, f"{c}_{th}", 1)]) is None and st(R[(p, f"{c}_{th}", 1)]) != "infeasible"]
+        if miss:
+            print(f"   {p} {th}: " + "; ".join(f"{c} {desc(R[(p, f'{c}_{th}', 1)])}" for c in miss) + f" / v021 {desc(v)} 目的値 {obj(v)}")
+
 # 600 秒を越えた回
 over = sorted(((r["result"].get("time") or 0) - TL, p, c, r.get("wall")) for (p, c, s), r in R.items() if (r["result"].get("time") or 0) > TL)
 print(f"\n== 上限 600 秒を越えた回 (求解の呼び出しの時間) {len(over)} 回、設定ごと {dict(sorted(collections.Counter(c for _, _, c, _ in over).items()))}")
