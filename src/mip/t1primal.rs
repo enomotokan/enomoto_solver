@@ -54,7 +54,7 @@ thread_local! {
     static CARRY: std::cell::Cell<Option<(u32, u32)>> = const { std::cell::Cell::new(None) };
 }
 
-enum Msg {
+pub(super) enum Msg {
     /// この秒数だけ回して、良くなった解を返す。2 つ目は、前回から変わった木の暫定解 (試作 `ENOMOTO_MIP_HYBRID` の `l` だけ)。
     /// Local-MIP はそこから探し直し、それより良い解だけを返す
     /// 3 つ目が真なら、FJ の 1 回か Local-MIP の 1 切れを回したところで返す (試作 `HYBRID` の `p` の最初の 1 回、腕の自然な単位)
@@ -62,9 +62,9 @@ enum Msg {
     Quit,
 }
 
-struct Reply {
-    sols: Vec<Vec<f64>>,
-    used: f64,
+pub(super) struct Reply {
+    pub(super) sols: Vec<Vec<f64>>,
+    pub(super) used: f64,
     fj_runs: u64,
     lm_slices: u64,
 }
@@ -194,6 +194,34 @@ impl Drop for T1Primal {
     }
 }
 
+/// 補助のスレッドを立てる (FJ + Local-MIP の混ぜる形 [`Mix`] を `Msg::Slice` ごとに回す)。T1PRIMAL と、試作 `HYBRID` の `e` の副の流れ
+/// ([`super::sideflow`]) が使う。返り値は (送り口, 受け口, 止める合図, スレッド)
+pub(super) fn spawn_mix(q: Arc<MipProblem>, lo: Vec<f64>, up: Vec<f64>, seed: u64) -> (mpsc::Sender<Msg>, mpsc::Receiver<Reply>, Arc<AtomicBool>, std::thread::JoinHandle<()>) {
+    let (tx, rx_in) = mpsc::channel::<Msg>();
+    let (tx_out, rx) = mpsc::channel::<Reply>();
+    let stop = Arc::new(AtomicBool::new(false));
+    let st = stop.clone();
+    let handle = std::thread::Builder::new()
+        .name("t1primal".into())
+        .stack_size(64 << 20)
+        .spawn(move || {
+            let p: &MipProblem = &q;
+            let lm = super::localmip::LocalMip::new(p, &lo, &up, seed ^ 0x6A09_E667_F3BC_C909, true);
+            let mut mix = Mix { p, lo: lo.clone(), up: up.clone(), seed, lm, t_fj: 0.0, t_lm: 0.0, leader: 0, best: None, k: 0, last_fj: None };
+            while let Ok(Msg::Slice(secs, inc, one)) = rx_in.recv() {
+                if let Some(x) = inc {
+                    mix.take_incumbent(&x);
+                }
+                let r = mix.run(secs, &st, one);
+                if tx_out.send(r).is_err() {
+                    break;
+                }
+            }
+        })
+        .expect("failed to spawn the T1PRIMAL thread");
+    (tx, rx, stop, handle)
+}
+
 impl<'a, L: MipLp> Solver<'a, L> {
     /// 補助のスレッドを立てる (根のカットのループの後、1 スレッド・外側の求解・最初の走りだけ)。
     pub(super) fn t1primal_start(&mut self) {
@@ -206,28 +234,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         };
         let q = Arc::new(q);
         let seed = self.rng ^ 0x9E37_79B9_7F4A_7C15;
-        let (tx, rx_in) = mpsc::channel::<Msg>();
-        let (tx_out, rx) = mpsc::channel::<Reply>();
-        let stop = Arc::new(AtomicBool::new(false));
-        let st = stop.clone();
-        let handle = std::thread::Builder::new()
-            .name("t1primal".into())
-            .stack_size(64 << 20)
-            .spawn(move || {
-                let p: &MipProblem = &q;
-                let lm = super::localmip::LocalMip::new(p, &lo, &up, seed ^ 0x6A09_E667_F3BC_C909, true);
-                let mut mix = Mix { p, lo: lo.clone(), up: up.clone(), seed, lm, t_fj: 0.0, t_lm: 0.0, leader: 0, best: None, k: 0, last_fj: None };
-                while let Ok(Msg::Slice(secs, inc, one)) = rx_in.recv() {
-                    if let Some(x) = inc {
-                        mix.take_incumbent(&x);
-                    }
-                    let r = mix.run(secs, &st, one);
-                    if tx_out.send(r).is_err() {
-                        break;
-                    }
-                }
-            })
-            .expect("failed to spawn the T1PRIMAL thread");
+        let (tx, rx, stop, handle) = spawn_mix(q, lo, up, seed);
         let now = self.start.elapsed().as_secs_f64();
         // 再スタートの後は前の回数を引き継ぐ (外側の最初の求解では前の求解の残りを捨てる)
         let (slices, hits) = if self.params.restarts > 0 { CARRY.with(|c| c.take()).unwrap_or((0, 0)) } else { CARRY.with(|c| c.set(None)); (0, 0) };
