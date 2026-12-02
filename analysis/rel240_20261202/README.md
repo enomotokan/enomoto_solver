@@ -114,3 +114,14 @@ HEAD の名前が違うのは、台本の取り込み (merge・checkout) で HEA
 注: 分担 9 は 08:45 にビルドの途中で先端の src に切り替わったが、そのビルドは止め、08:45:38 に src を de61ce3414 に戻してから組み直した
 (.so は 08:50:59、その後 check_default 全部一致)。
 
+
+## 6. DLSTRICT の後退の取り直し (dlfix、親の依頼)
+
+- 分担 0 (GGo5) は 17:0x UTC に 78/78 行を終えた (crash・killed なし)。機械が空いたので、取り直しを分担 1〜15 の終わりを待たずに同じ機械で始めた。
+- 版: worktree `/home/user/es_dlfix` = de61ce3414 + 9b093a6aa (cherry-pick だけ、ローカルの commit 2dcc12a28f、push しない)。ver 欄は `cur-2dcc12a28f`。
+  cargo test 432 通過、check_default 全部一致。
+- 対象: Gm3w の一覧 13 問 (academictimetablesmall・lectsched-5-obj・mzzv42z・n5-3・icir97_tension・neos-5052403-cygnet・physiciansched6-2・
+  seymour・physiciansched3-3・supportcase33・seymour1・supportcase12・supportcase19) × 1T/4T × 3 設定 = 78 回 (`retake_dlfix.json`、見積り約 12 時間)。
+  v021 も同じ機械でそろえて取り直す。
+- `python run.py 0 retake_dlfix.json res_retake_dlfix.jsonl --retake=dlfix` (PYTHONPATH=/home/user/es_dlfix/python) → `res_retake_dlfix.jsonl`。
+  集計は summ.py が取り直しの行で元の行を差し替える。`BEFORE=1` で差し替え前も出す。
