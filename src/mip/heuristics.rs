@@ -1163,8 +1163,28 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 cycles += 1;
             }
             if seen.contains(&key) {
-                end = 8;
-                break;
+                // 試作 `ENOMOTO_MIP_LSBOOST` の `f` (cuOpt の FP): 循環で終わらず、この丸めの点から FJ2・Local-MIP を回す (第 3 段と同じ秒の上限で、
+                // Local-MIP のやり直しの判断まで)。解がなければ、整数列を乱数で崩して (Local-MIP のやり直しと同じ 1 割) ポンプを続ける。
+                // 回数と予算は今のポンプの上限 (100 回・反復の予算) のまま
+                if super::lsboost('f') && !self.time_up() {
+                    let (cap, _, _, _) = self.fp_stage3_cap();
+                    let (lo, up) = (self.dom.lo.clone(), self.dom.up.clone());
+                    if self.fp_stage3_ls(&r, &lo, &up, cap, true) {
+                        found = true;
+                        end = 7;
+                        break;
+                    }
+                    for (k, &j) in ints.iter().enumerate() {
+                        if lo[j].is_finite() && up[j].is_finite() && self.rand() < 0.1 {
+                            r[j] = (lo[j] + ((up[j] - lo[j] + 1.0) * self.rand()).floor()).min(up[j]);
+                            key[k] = r[j] as i64;
+                        }
+                    }
+                    seen.clear();
+                } else {
+                    end = 8;
+                    break;
+                }
             }
             seen.insert(key);
             // 丸めた点の固定と伝播で実行可能解になるか
@@ -1258,15 +1278,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
         found
     }
 
-    /// `ENOMOTO_MIP_FP_STAGE3` (2026-11-29 に `m` で既定化 [`fp_stage3_val`]。もとは試作、analysis/presym_20261123): Feasibility Pump が解を出さずに終わったら、
-    /// LP 解にいちばん近かった丸めの点 `r` の周りをサブ MIP で探す (SCIP の heur_feaspump の stage 3)。元の行をそのまま持ち、目的は `r` からの
-    /// 0-1 列の距離 (r = 下限の列は x、r = 上限の列は 上限 − x)。暫定解があれば「元の目的値が暫定解より良い」行を足す。ノードは 500 まで
-    /// (他のサブ MIP と同じ)、時間は残りの 0.1 倍・10 秒まで (min relaxation と同じ)。得た解は元の問題の解なので暫定解の候補にする。
-    /// 当方の FP は、連続列のある問題 (CMS750_4) で「整数列を全部固定すると連続列の LP が実行不能」で 179 回とも解を出さなかった
-    fn fp_stage3(&mut self, r: &[f64]) -> bool {
-        let p = self.p;
-        let n = p.n;
-        let (lo, up) = (self.dom.lo.clone(), self.dom.up.clone());
+    /// FP の第 3 段の秒の上限 (と、手間で数えるか、壁時計の残り、HEUR_ADAPT の掛け目)。試作 `ENOMOTO_MIP_LSBOOST` の `f` (循環した点からの FJ2・Local-MIP) も同じ上限を使う
+    fn fp_stage3_cap(&self) -> (f64, bool, f64, f64) {
         let remaining = self.secs_left();
         // 試作 `ENOMOTO_MIP_HEUR_ADAPT` ([`super::solver::heur_adapt`]): ノードと時間の上限に f_g を掛ける (`FP_STAGE3` だけなら 1)
         let fa = if super::solver::heur_adapt() && env_str!("ENOMOTO_MIP_FP_STAGE3").is_none() { self.adapt_gap_f() } else { 1.0 };
@@ -1284,7 +1297,19 @@ impl<'a, L: MipLp> Solver<'a, L> {
             remaining
         };
         let wall_left = self.secs_left();
-        let mut cap = fa * (0.1 * remaining).min(10.0);
+        (fa * (0.1 * remaining).min(10.0), tk_f, wall_left, fa)
+    }
+
+    /// `ENOMOTO_MIP_FP_STAGE3` (2026-11-29 に `m` で既定化 [`fp_stage3_val`]。もとは試作、analysis/presym_20261123): Feasibility Pump が解を出さずに終わったら、
+    /// LP 解にいちばん近かった丸めの点 `r` の周りをサブ MIP で探す (SCIP の heur_feaspump の stage 3)。元の行をそのまま持ち、目的は `r` からの
+    /// 0-1 列の距離 (r = 下限の列は x、r = 上限の列は 上限 − x)。暫定解があれば「元の目的値が暫定解より良い」行を足す。ノードは 500 まで
+    /// (他のサブ MIP と同じ)、時間は残りの 0.1 倍・10 秒まで (min relaxation と同じ)。得た解は元の問題の解なので暫定解の候補にする。
+    /// 当方の FP は、連続列のある問題 (CMS750_4) で「整数列を全部固定すると連続列の LP が実行不能」で 179 回とも解を出さなかった
+    fn fp_stage3(&mut self, r: &[f64]) -> bool {
+        let p = self.p;
+        let n = p.n;
+        let (lo, up) = (self.dom.lo.clone(), self.dom.up.clone());
+        let (mut cap, tk_f, wall_left, fa) = self.fp_stage3_cap();
         // `ENOMOTO_MIP_FP_STAGE3_LS` (2026-11-29 に `a` で既定化 [`fp_stage3_ls_val`]。analysis/fpstage3ls_20261125): 第 3 段を、`r` を出発点にした FJ2・Local-MIP
         // (前処理の早めの探索 [`super::feas_fj_lmip_early`] の 1 本の形、手間の期限も同じ物差し) で解く。予算は第 3 段のサブ MIP と同じ秒の上限。
         // `a` (や `1`) = FJ2・Local-MIP だけ、`b` = まず FJ2・Local-MIP (Local-MIP が出発点の周りで行き詰まってやり直すまで)、
