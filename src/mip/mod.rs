@@ -226,6 +226,12 @@ pub(crate) fn restart_cuts_subst() -> bool {
 /// 代入 (`Sub`) は線形の式で置き換え、平行列の併合は `x_kept + s x_var` の形 (消した列の係数が残した列の係数の `s` 倍) の
 /// ときだけ残した列に移す。強制列と、形の合わない平行列を含むカットは捨てる。最後に前処理後の問題で固定された列を右辺に移す
 fn map_restart_cut_subst(c: &[(usize, f64)], r: f64, p: &MipProblem, prob: &MipProblem, post: &[crate::presolve::PostsolveStep], d: &[f64]) -> Option<(Vec<(usize, f64)>, f64)> {
+    map_restart_row(c, r, p, prob, post, d).filter(|(out, _)| !out.is_empty())
+}
+
+/// [`map_restart_cut_subst`] の中身。写すと項が残らない行も `Some` (空の行) で返す (試作 `ENOMOTO_MIP_MCFCARRY` は空になった節点の行を
+/// 「品種がその節点を通らない」として扱う)。写せない (代入できない列を含む・右辺が有限でない) ときだけ None
+fn map_restart_row(c: &[(usize, f64)], r: f64, p: &MipProblem, prob: &MipProblem, post: &[crate::presolve::PostsolveStep], d: &[f64]) -> Option<(Vec<(usize, f64)>, f64)> {
     use crate::presolve::PostsolveStep;
     let mut coef: std::collections::HashMap<usize, f64> = std::collections::HashMap::new();
     for &(j, v) in c {
@@ -279,7 +285,7 @@ fn map_restart_cut_subst(c: &[(usize, f64)], r: f64, p: &MipProblem, prob: &MipP
             rhs -= a * prob.col_lo[j];
         }
     }
-    if out.is_empty() || !rhs.is_finite() {
+    if !rhs.is_finite() {
         return None;
     }
     out.sort_unstable_by_key(|&(j, _)| j);
@@ -2366,6 +2372,8 @@ thread_local! {
     /// [`super::restart_cuts_fix`] の (1): 再スタート前の求解が [`RESTART_CUTS`] を「根の LP の前にカットの行として戻す」(readd) と
     /// 決めたか。新しい求解は HiGHS 流のカット管理をまだ判定していないので、この印で戻す
     pub(crate) static RESTART_CUTS_READD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// 試作 `ENOMOTO_MIP_MCFCARRY` ([`mcf::McfCarry`]): 再スタートで持ち越す根の MCF の網
+    pub(crate) static RESTART_MCF: std::cell::RefCell<Option<Box<mcf::McfCarry>>> = const { std::cell::RefCell::new(None) };
     /// `ENOMOTO_MIP_RESTART_HCM_KEEP` (試作): 再スタート前の求解が HiGHS 流のカット管理を自動で選んだ (`hcm_auto`) か。新しい求解は
     /// 根の LP がカット込みの値から始まるので、強いカットの判定 (カットが根の LP を 3 割以上上げる) がまず立たない
     pub(crate) static RESTART_HCM: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
@@ -3407,6 +3415,21 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
     };
     // 再スタート前のカット: 前処理は列の番号を保ち x = d x' と尺度を変えるので係数に d を掛ける。前処理で新たに
     // 固定された (消された・代入された) 列を含むカットは捨てる (代入された列の値は前処理後の境界からは分からない)
+    // 試作 `ENOMOTO_MIP_MCFCARRY`: 持ち越した根の網の行を、カットと同じく後処理の手順を代入して前処理後の問題の列へ写す
+    // (`lo <= c x <= up` は `c x = c' x' − r0` (r0 は `c x <= 0` を写した右辺) なので `lo + r0 <= c' x' <= up + r0`)
+    if let Some(mut carry) = RESTART_MCF.with(|c| c.borrow_mut().take()) {
+        if let Some(Presolved::Reduced { prob, scaling, postsolve }) = &presolved {
+            if prob.n == p.n && carry.mapped.is_none() {
+                let mapped = carry
+                    .rows
+                    .iter()
+                    .map(|(&r, (c, lo, up))| (r, map_restart_row(c, 0.0, p, prob, postsolve, &scaling.d).map(|(c2, r0)| (c2, lo + r0, up + r0))))
+                    .collect();
+                carry.mapped = Some(mapped);
+                RESTART_MCF.with(|c| *c.borrow_mut() = Some(carry));
+            }
+        }
+    }
     let cuts = RESTART_CUTS.with(|s| s.borrow_mut().take());
     match (&presolved, cuts) {
         // 捨てずに後処理の手順を代入して写す (`ENOMOTO_MIP_NO_RESTART_CUTS_SUBST` で使わない) ([`map_restart_cut_subst`])
@@ -4595,6 +4618,54 @@ fn rowdom(p: MipProblem, mode: &str, _verbose: bool) -> MipProblem {
     solver::drop_rows(p, &drop, false)
 }
 
+/// 試作 `ENOMOTO_MIP_MCFCARRY` ([`mcf::carry_nets`]): 写した根の網の行を `p` の行に突き合わせる。行を最初の係数で割って並べた形が同じ
+/// `p` の行があればその行 (α 倍)、無ければ等式は集約の材料、それ以外は写せないとする
+fn carry_prestruct(p: &MipProblem, nets: &[mcf::McfNetwork], mapped: &std::collections::HashMap<usize, Option<(Vec<(usize, f64)>, f64, f64)>>) -> Option<mcf::McfPre> {
+    let key = |r: &[(usize, f64)]| -> Option<(Vec<(usize, i64)>, f64)> {
+        let mut v: Vec<(usize, f64)> = r.iter().copied().filter(|t| t.1 != 0.0).collect();
+        v.sort_unstable_by_key(|t| t.0);
+        let a = v.first()?.1;
+        Some((v.iter().map(|&(j, x)| (j, (x / a * 1e9).round() as i64)).collect(), a))
+    };
+    let mut lp: std::collections::HashMap<Vec<(usize, i64)>, (usize, f64)> = std::collections::HashMap::new();
+    for i in 0..p.m {
+        if let Some((k, a)) = key(&p.rows[i]) {
+            lp.entry(k).or_insert((i, a));
+        }
+    }
+    // 写せない行の内訳 (代入できない後処理の手順を含む行、LP に無い不等式)
+    let (gone, ineq) = (std::cell::Cell::new(0usize), std::cell::Cell::new(0usize));
+    let fate = |r: usize| -> mcf::RowFate {
+        let Some(m) = mapped.get(&r) else { return mcf::RowFate::Gone };
+        let Some((c, lo, up)) = m else {
+            gone.set(gone.get() + 1);
+            return mcf::RowFate::Gone;
+        };
+        let Some((k, a)) = key(c) else { return mcf::RowFate::Empty };
+        if let Some(&(i, b)) = lp.get(&k) {
+            // LP の行 i = (b / a) × 写した行。両側の境界が写した行の境界と合うときだけ使う (行の側が変わっていれば別の行)
+            let al = b / a;
+            let (l2, u2) = if al > 0.0 { (al * lo, al * up) } else { (al * up, al * lo) };
+            let close = |x: f64, y: f64| (x.is_infinite() && y.is_infinite() && x.signum() == y.signum()) || (x - y).abs() <= 1e-9 * (1.0 + x.abs());
+            if close(l2, p.row_lo[i]) && close(u2, p.row_up[i]) {
+                return mcf::RowFate::Lp(i, al);
+            }
+        }
+        if (lo - up).abs() <= 1e-9 * (1.0 + lo.abs()) {
+            mcf::RowFate::Aux(c.clone(), *lo)
+        } else {
+            ineq.set(ineq.get() + 1);
+            mcf::RowFate::Gone
+        }
+    };
+
+    let (nets, aux, st) = mcf::carry_nets(nets, &fate, p.m);
+    if env_str!("ENOMOTO_MIP_LOG").is_some() || env_str!("ENOMOTO_MIP_DEBUG_MCF").is_some() {
+        eprintln!("MIP: MCFCARRY: {} networks carried over the restart ({} rows matched to LP rows, {} equations as aggregation material, {} commodities dropped, {} arcs uncapacitated; unmappable rows {}, inequalities not in the LP {})", nets.len(), st[0], st[1], st[2], st[3], gone.get(), ineq.get());
+    }
+    (!nets.is_empty()).then(|| mcf::McfPre { nets, aux: std::sync::Arc::new(aux), base_m: p.m })
+}
+
 /// 前処理の最後 (ROWCLEAN の後・対称性の検出の前) に [`problem::PreStruct`] の欄を 1 つずつ埋め、[`MipProblem::pre`] に置く。何も埋めなければ `p` をそのまま返す。
 /// - `vb`: 変数上下限 ([`cuts::VarBounds::from_rows`])。分離 ([`solver::Solver::separate`]) とヒューリスティクス (vbounds) が、
 ///   スレッドごと・呼ぶごとに作っていたのを 1 回にする。結果は変わらない (同じ p の行から作る)。`ENOMOTO_MIP_PRE_VB=0` で作らない
@@ -4612,6 +4683,14 @@ fn build_prestruct(mut p: MipProblem, _params: &MipParams) -> MipProblem {
         }
         let binary: Vec<bool> = (0..p.n).map(|j| p.is_int[j] && p.col_lo[j] >= 0.0 && p.col_up[j] <= 1.0).collect();
         s.clique = clique::CliqueGraph::build_with_stop(p.n, &p.rows, &p.row_lo, &p.row_up, &binary, &p.col_lo, &p.col_up, &p.conflict_edges, &presolve_stop).map(std::sync::Arc::new);
+    }
+    // 試作 `ENOMOTO_MIP_MCFCARRY`: 再スタートの後なら、持ち越した根の網 (行は前処理後の列へ写したもの) を今の問題の行へ付け替えて置く
+    if let Some(carry) = RESTART_MCF.with(|c| c.borrow_mut().take()) {
+        if let (Some(mapped), true) = (carry.mapped.as_ref(), s.mcf.is_none()) {
+            if let Some(pre) = carry_prestruct(&p, &carry.nets, mapped) {
+                s.mcf = Some(std::sync::Arc::new(pre));
+            }
+        }
     }
     if s.vb.is_some() || s.mcf.is_some() || s.clique.is_some() {
         p.pre = Some(std::sync::Arc::new(s));
