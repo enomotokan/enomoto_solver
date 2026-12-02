@@ -3,8 +3,9 @@
 SYMAMO (`ENOMOTO_MIP_SYMAMO=1`)、DOMIMPL (`ENOMOTO_MIP_DOMIMPL=1`)、DOMGEN (`ENOMOTO_MIP_DOMGEN=1`)。
 腕ごとに効きそうな問題だけを回し、def はその和集合で回す。{1T, 4T} × 種 1 × 60 秒。ログ (`ENOMOTO_MIP_LOG=1`) のうち試作の効きを示す行を残す。
 
-使い方 (リポジトリの根で): python analysis/cpsatpre_20261202/proto.py
-  結果は res_proto.jsonl に 1 行ずつ追記し、済んだ組は飛ばす (2 時間の上限で止まったら同じコマンドで続ける)。ソルバーは同時に 1 つ。
+使い方 (リポジトリの根で): python analysis/cpsatpre_20261202/proto.py [組]
+  組を省くと上の ARMS (結果は res_proto.jsonl)、`symk` なら SYMAMO の k の形 (生成元を失わない形) と元の形 (結果は res_symk.jsonl)。
+  結果は 1 行ずつ追記し、済んだ組は飛ばす (2 時間の上限で止まったら同じコマンドで続ける)。ソルバーは同時に 1 つ。
 """
 import json
 import os
@@ -23,6 +24,10 @@ ARMS = {
     "DOMIMPL": ({"ENOMOTO_MIP_DOMIMPL": "1"}, ["neos-3083819-nubu", "nu25-pr12", "physiciansched3-3", "rail01", "fiber"]),
     "DOMGEN": ({"ENOMOTO_MIP_DOMGEN": "1"}, ["nu25-pr12"]),
 }
+# SYMAMO の k の形 (`ENOMOTO_MIP_SYMAMO=k`): CP-SAT が対称性で固定した 45 問のうち、当方で k の形が固定する 15 問と、元の形で悪くなった 2 問
+SYMK = ["supportcase18", "neos-2746589-doon", "cvs16r128-89", "brazil3", "highschool1-aigio", "ns1116954", "ns1208400", "neos-911970",
+        "neos-933966", "wachplan", "neos-1354092", "p0201", "neos-3656078-kumeu", "assign1-5-8", "chromaticindex512-7", "cod105", "neos-1456979"]
+ARMS_SYMK = {"SYMAMO_k": ({"ENOMOTO_MIP_SYMAMO": "k"}, SYMK), "SYMAMO_1": ({"ENOMOTO_MIP_SYMAMO": "1"}, SYMK)}
 THREADS = [1, 4]
 SEED = 1
 TL = 60
@@ -32,7 +37,11 @@ KEEP = re.compile(r"dominated binar|DOMIMPL|SYMAMO|equivalence pass|equivalent b
 def main():
     sys.path.insert(0, str(REPO / "scripts"))
     from run_miplib_benchmark import fetch
-    out = HERE / "res_proto.jsonl"
+    global ARMS
+    symk = len(sys.argv) > 1 and sys.argv[1] == "symk"
+    if symk:
+        ARMS = ARMS_SYMK
+    out = HERE / ("res_symk.jsonl" if symk else "res_proto.jsonl")
     done = set()
     if out.exists():
         for l in out.read_text().splitlines():
