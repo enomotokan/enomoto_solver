@@ -561,6 +561,8 @@ thread_local! {
     /// 次に始めるサブ MIP の根の LP の初めの基底 (列の状態。`ENOMOTO_MIP_NO_SUBMIP_BASIS` でなければ)。呼び出し側の LP の基底を渡す
     /// (HiGHS のサブ MIP の `rootbasis`)。前処理は列の番号を保つので列の状態はそのまま使え、行は論理変数で埋めて修復する。
     pub(crate) static SUBMIP_BASIS: std::cell::RefCell<Option<Vec<super::lp::VarStatus>>> = const { std::cell::RefCell::new(None) };
+    /// サブ MIP の根で FJ2 の出発点にする点 (前処理の後の空間。試作 `ENOMOTO_MIP_ALNS_HINT`、[`super::alns_cp::hint_on`])
+    pub(crate) static FJ_HINT: std::cell::RefCell<Option<Vec<f64>>> = const { std::cell::RefCell::new(None) };
     /// 次に始めるサブ MIP の初めの pseudocost (`ENOMOTO_MIP_SUBMIP_PC_INHERIT`、既定で使う。`0` で止める)。呼び出し側の pseudocost を渡す (HiGHS のサブ MIP の
     /// `pscostinit`)。前処理は列の番号を保つので、列ごとの値をそのまま使う
     pub(crate) static SUBMIP_PC: std::cell::RefCell<Option<Pseudocost>> = const { std::cell::RefCell::new(None) };
@@ -12768,6 +12770,22 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 cap
             };
             let effort = (50 * nnz as u64).clamp(100_000, 50_000_000);
+            // 試作 `ENOMOTO_MIP_ALNS_HINT` ([`super::alns_cp::hint_on`]): サブ MIP の根で、渡された暫定解から FJ2 を 1 回回す (時間の上限は上の `cap`)
+            if let Some(h) = FJ_HINT.with(|s| s.borrow_mut().take()).filter(|h| self.params.submip && self.snap.is_none() && h.len() == self.p.n) {
+                let seed = self.rng ^ 0x9E37_79B9_7F4A_7C15;
+                self.rand();
+                super::alns_cp::HINT_STATS[0].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                // 出発点そのもの (打ち切り値より悪い暫定解) を FJ2 が返すことがあり、サブ MIP の暫定解にすると外側では使えない解を返すので、
+                // 打ち切り値より良い解だけを渡す (許容は [`Self::try_incumbent`] の打ち切り値の比べと同じ)
+                let lim = self.params.cutoff;
+                if let Some(x) = super::fj::fj2_search_from(self.p, &self.dom.global_lo, &self.dom.global_up, Some(&h), cap, seed, None)
+                    .filter(|x| !lim.is_finite() || self.p.objective(x) < lim - 1e-9 * lim.abs().max(1.0))
+                {
+                    if self.try_incumbent(x) {
+                        super::alns_cp::HINT_STATS[1].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    }
+                }
+            }
             // 診断用 (`ENOMOTO_MIP_DEBUG_FJ_TRIALS=N`): 根の前に FJ2 を種を変えて N 回 (各回は手間の上限まで) 回し、解を見つけた回数と
             // 最小の違反行数を出す。FJ2 は決定的で、1 回の成否は行の並びなどで変わるので、前処理の形の比べ方に使う
             if let Some(k) = env_str!("ENOMOTO_MIP_DEBUG_FJ_TRIALS").and_then(|v| v.parse::<u64>().ok()).filter(|_| !self.params.submip && self.snap.is_none()) {
