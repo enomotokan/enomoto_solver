@@ -51,24 +51,60 @@ pub(crate) fn record(stage: &'static str, ticks: f64, gain: f64) {
 /// 手間の測り始め ([`end`] に渡す)
 pub(crate) struct Mark {
     stage: &'static str,
-    ticks0: f64,
-    t0: std::time::Instant,
+    m0: (f64, f64),
 }
 
 pub(crate) fn begin(stage: &'static str) -> Mark {
-    Mark { stage, ticks0: crate::ticks::total(), t0: std::time::Instant::now() }
+    Mark { stage, m0: now() }
 }
 
-/// 段の手間: このスレッドの手間 ([`crate::ticks::total`] の差) と、壁時計の秒 × 1e9 (手間はおよそ 1 秒 1e9) の大きい方。
-/// プロービングの窓は別のスレッドで回り、その手間はこのスレッドの手間に入らない (turama の列挙のループの 1 周 4.3 秒が手間 3.5e7 と数えられ、
-/// 効率が 100 倍に見えた。analysis/longpre_20261202 3 節) ので、壁時計で下から抑える
-pub(crate) fn cost_since(ticks0: f64, t0: std::time::Instant) -> f64 {
-    (crate::ticks::total() - ticks0).max(t0.elapsed().as_secs_f64() * 1e9)
+thread_local! {
+    /// このスレッドが別のスレッド (プロービングの窓・LP による固定の窓・同値の組の窓) に任せて待った仕事の手間の和 ([`add_helper`])。
+    /// 主のスレッドの手間 ([`crate::ticks`]) には足さない (足すと手間で決まる既定の動きが変わる)。段の手間 ([`cost_since`]) にだけ使う
+    static HELPER: Cell<f64> = const { Cell::new(0.0) };
+}
+
+/// 今の (このスレッドの手間, 窓のスレッドの手間の和)。[`cost_since`] に渡す
+pub(crate) fn now() -> (f64, f64) {
+    (crate::ticks::total(), HELPER.with(|h| h.get()))
+}
+
+/// 段の手間: このスレッドの手間の差と、窓のスレッドの手間の差の和。プロービングの窓は別のスレッドで回り、その手間はこのスレッドの
+/// 手間に入らない (turama の列挙のループの 1 周 4.3 秒が手間 3.5e7 と数えられ、効率が 100 倍に見えた。analysis/longpre_20261202 3 節)。
+/// 壁時計は使わない (打ち切りを実行ごとに揺らさないため。親の指示、2026-12-02)
+pub(crate) fn cost_since(m0: (f64, f64)) -> f64 {
+    let (t, h) = now();
+    (t - m0.0) + (h - m0.1)
 }
 
 /// [`begin`] からの手間 ([`cost_since`]) と得 `gain` を記録する
 pub(crate) fn end(mark: Mark, gain: f64) {
-    record(mark.stage, cost_since(mark.ticks0, mark.t0), gain);
+    record(mark.stage, cost_since(mark.m0), gain);
+}
+
+/// 窓のスレッドの中で手間を数える見張り: 作ったときから捨てるまでのそのスレッドの手間を `acc` に足す (手間の単位の整数に丸める)
+pub(crate) struct HelperTicks<'a> {
+    acc: &'a std::sync::atomic::AtomicU64,
+    t0: f64,
+}
+
+impl<'a> HelperTicks<'a> {
+    pub(crate) fn new(acc: &'a std::sync::atomic::AtomicU64) -> Self {
+        HelperTicks { acc, t0: crate::ticks::total() }
+    }
+}
+
+impl Drop for HelperTicks<'_> {
+    fn drop(&mut self) {
+        let d = (crate::ticks::total() - self.t0).max(0.0);
+        self.acc.fetch_add(d.round() as u64, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+/// 窓のスレッドの手間の和 `acc` を、このスレッドの [`HELPER`] に足す (窓を待ち終えた後に呼ぶ)
+pub(crate) fn add_helper(acc: &std::sync::atomic::AtomicU64) {
+    let v = acc.load(std::sync::atomic::Ordering::Relaxed) as f64;
+    HELPER.with(|h| h.set(h.get() + v));
 }
 
 /// 記録 `v` の限界の効率: 手間を払って成果を出した記録の効率の最小。そういう記録がなければ `None`
