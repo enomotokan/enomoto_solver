@@ -1142,6 +1142,9 @@ pub(super) struct Solver<'a, L: MipLp> {
     pub(super) inc_only_fj: bool,
     /// 暫定解がないときに RINS の相手に使う参照解 ([`REF_SOL`]、`ENOMOTO_MIP_RESTART_REF`)
     pub(super) ref_sol: Option<Vec<f64>>,
+    /// 試作 `ENOMOTO_MIP_INFRINS` ([`super::heuristics::infrins_on`]): Feasibility Pump が解なしで終わったときの、LP 解にいちばん近かった
+    /// 丸めの点 (実行不能)。暫定解も参照解もないとき、根の RINS の相手に使う
+    pub(super) infeas_ref: Option<Vec<f64>>,
     /// 根の LP (カットのループの後は最後の LP) の目的値。`ENOMOTO_MIP_FJ_POOR_NOINC` の判定に使う (根の外では -inf)
     pub(super) fj_poor_lb: f64,
     /// サブ MIP の停滞の数え上げ (`ENOMOTO_T_MIP_SUBMIP_STALL`)
@@ -7140,6 +7143,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         root_lp_ticks: 0.0,
         inc_only_fj: false,
         ref_sol: None,
+        infeas_ref: None,
         fj_poor_lb: f64::NEG_INFINITY,
         submip_stall: 0,
         subcap_t1: None,
@@ -14813,7 +14817,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 // 暫定解 (Feasibility Jump・pump・丸めなどで得たもの) を根の LP 解との RINS で磨く
                 // `ENOMOTO_MIP_SUBFIX` の `h` (試作、[`super::heur_subfix`]): HiGHS と同じく外側の根では RINS を呼ばない
                 let subfix_h = super::heur_subfix::on('h') && !self.params.submip;
-                if (self.incumbent.is_some() || self.ref_sol.is_some()) && env_str!("ENOMOTO_MIP_NO_ROOT_RINS").is_none() && !subfix_h {
+                // 試作 `ENOMOTO_MIP_INFRINS`: 暫定解がなくても、FP の実行不能な丸めの点 (`infeas_ref`) があれば RINS を回す (Gurobi 13 の
+                // 「実行不能な点からの RINS」)
+                let inf_rins = super::heuristics::infrins_on() && self.incumbent.is_none() && self.ref_sol.is_none() && self.infeas_ref.is_some();
+                if (self.incumbent.is_some() || self.ref_sol.is_some() || inf_rins) && env_str!("ENOMOTO_MIP_NO_ROOT_RINS").is_none() && !subfix_h {
                     let z_rins0 = self.incumbent.as_ref().map(|(z, _)| *z);
                     // 試作 `ENOMOTO_MIP_RINS_PAR` ([`rins_par_on`]、既定では使わない。analysis/rootpar_20261122): 2 スレッド以上の外側の根では、
                     // RINS を並列のサブ MIP (RENS と同じ形) で出し、待たずに木へ進む。後回しのサブ MIP (改良 (11-08) の `B` と同じ列
@@ -22103,7 +22110,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 if let Some((gd, gu)) = s.poly_child_gains(j, v, z) {
                     let (pd, pu) = (s.pc.cost_down(j) * f, s.pc.cost_up(j) * (1.0 - f));
                     let (d, u) = (pd.max(gd), pu.max(gu));
-                    return if hybrid { s.pc.hybrid_score_with_gains(j, d, u) } else { d.max(1e-6) * u.max(1e-6) };
+                    return if hybrid { s.pc.hybrid_score_with_gains(j, d, u) } else { super::pseudocost::gain_prod(d.max(1e-6), u.max(1e-6)) };
                 }
             }
             if hybrid { s.pc.hybrid_score(j, f) } else { s.pc.score(j, f) }
@@ -22167,7 +22174,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         self.poly_diag[2] += 1;
                         self.poly_diag_raised.push(j);
                         let (d, u) = (pd.max(gd), pu.max(gu));
-                        with = if hybrid { self.pc.hybrid_score_with_gains(j, d, u) } else { d.max(1e-6) * u.max(1e-6) };
+                        with = if hybrid { self.pc.hybrid_score_with_gains(j, d, u) } else { super::pseudocost::gain_prod(d.max(1e-6), u.max(1e-6)) };
                     } else {
                         self.poly_diag[8] += 1;
                     }
@@ -22349,6 +22356,19 @@ impl<'a, L: MipLp> Solver<'a, L> {
             (((tunable!("ENOMOTO_T_MIP_SB_ITERMULT", 4.0, f64) * self.avg_node_iters() as f64 * (1.0 + 20.0 / self.nodes.max(1) as f64)) as u64).clamp(10, 500),
              (tunable!("ENOMOTO_T_MIP_SB_LOOKAHEAD", 9.0, f64) * (1.0 + unreliable as f64 / cands.len().max(1) as f64)) as usize,
              tunable!("ENOMOTO_T_MIP_SB_MAXCAND", 100usize, usize))
+        };
+        // 試作 `ENOMOTO_MIP_SBRESTART` = 文字 (既定では使わない、analysis/survey_20261202 の案 4。HiGHS v1.16 PR #3213 の
+        // 「再スタートを 2 回するまで強分枝の反復上限を 1/4 にする」): 再スタートで捨てる (根の再スタートは擬似費用を持ち越さない) 強分枝に
+        // 使う LP の反復を減らす。子の LP の反復の上限 `sb_iter_limit` を 1/4 にする (下限 10 は同じ)
+        // - `0`: 外側の最初の求解 (再スタート前) の根だけ
+        // - `a`: 再スタートがまだありうる求解 (回数が上限未満) の全部のノード (HiGHS の形に近い。再スタートしない問題では木の全部で減らす)
+        // - `2`: `a` の回数を 2 回まで (再スタート 2 回目の後は既定)
+        let sb_iter_limit = match env_str!("ENOMOTO_MIP_SBRESTART") {
+            Some(f) if rsb.is_none() && !self.params.submip && {
+                let r = self.params.restarts;
+                (f.contains('0') && r == 0 && depth == 0) || (f.contains('a') && r < max_restarts(self.p)) || (f.contains('2') && r < 2.min(max_restarts(self.p)))
+            } => (sb_iter_limit / 4).max(10),
+            _ => sb_iter_limit,
         };
         let maxsb = if rsb.is_some() { self.sb_iters as f64 + (rsb_work - self.rootsb_used as f64) } else { maxsb };
         self.rootsb_active = rsb.is_some();
@@ -23235,7 +23255,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             if cut[0] || cut[1] {
                 continue;
             }
-            let score = if hybrid { self.pc.hybrid_score_with_gains(j, gains[0], gains[1]) } else { gains[0].max(1e-6) * gains[1].max(1e-6) };
+            let score = if hybrid { self.pc.hybrid_score_with_gains(j, gains[0], gains[1]) } else { super::pseudocost::gain_prod(gains[0].max(1e-6), gains[1].max(1e-6)) };
             sb_eval.push((pscore, score));
             if let Some(pn) = plsb.as_mut() {
                 self.plsb_record(pn, gains[0], gains[1]);
@@ -23393,7 +23413,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 }
                 _ => {}
             }
-            let score = gains[0].max(1e-6) * gains[1].max(1e-6);
+            let score = super::pseudocost::gain_prod(gains[0].max(1e-6), gains[1].max(1e-6));
             if best.is_none_or(|(_, _, s)| score > s) {
                 best = Some((j, v, score));
                 no_improve = 0;
