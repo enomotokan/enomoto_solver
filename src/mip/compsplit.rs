@@ -21,6 +21,9 @@ use super::solver::{MipParams, MipResult, MipStatus};
 thread_local! {
     /// 成分の求解の中か (中では分け直さない)
     static IN_CHILD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// 成分分解をした外側の求解の期限 ([`try_solve`] の始めの時刻 + 残りの時間)。成分の求解の中では、期限を厳密に守る部品
+    /// (`ENOMOTO_MIP_DLSTRICT`) はこちらを見る ([`dl_override`])
+    static HARD_DL: std::cell::Cell<Option<std::time::Instant>> = const { std::cell::Cell::new(None) };
     /// 根だけの段の成分の求解の一時停止の合図 (`super::install_resume_hook` が成分の求解 (サブ MIP でない段) のときだけ取り出す。
     /// RENS の `RESUME_LINK` とは別にして、成分の前処理・根のヒューリスティクスのサブ MIP が取らないようにする)
     pub(crate) static COMP_LINK: std::cell::RefCell<Option<super::solver::ResumeChild>> = const { std::cell::RefCell::new(None) };
@@ -39,6 +42,34 @@ pub(crate) fn on() -> bool {
 /// 成分の求解の中か
 pub(crate) fn in_child() -> bool {
     IN_CHILD.with(|f| f.get())
+}
+
+/// `ENOMOTO_MIP_DLSTRICT` (期限を過ぎたら用意をせずに打ち切る部品) が見る期限: 成分の求解の中なら、成分分解をした外側の求解の期限
+/// ([`HARD_DL`])。成分の時間 (大きさの比の持ち分) は配分の目安で、時間制限そのものではない: 持ち分で厳密に打ち切ると、持ち分が前処理の時間より
+/// 短い小さな成分が根の LP の前で解なしのまま終わり、全体の解がなくなる (lectsched-5-obj・academictimetablesmall の 4T、
+/// analysis/cpsat_20261202 の 6 節)。外側の期限は厳密に守る。成分の中でなければ `soft` (呼び出し側の期限) のまま
+pub(crate) fn dl_override(soft: Option<std::time::Instant>) -> Option<std::time::Instant> {
+    if in_child() {
+        if let Some(h) = HARD_DL.with(|d| d.get()) {
+            return Some(h);
+        }
+    }
+    soft
+}
+
+/// [`HARD_DL`] を置き、落とすときに前の値に戻す
+struct HardScope(Option<std::time::Instant>);
+
+impl HardScope {
+    fn enter(h: Option<std::time::Instant>) -> Self {
+        HardScope(HARD_DL.with(|d| d.replace(h)))
+    }
+}
+
+impl Drop for HardScope {
+    fn drop(&mut self) {
+        HARD_DL.with(|d| d.set(self.0));
+    }
 }
 
 /// 成分の求解の間だけ [`IN_CHILD`] を立てる
@@ -286,6 +317,12 @@ pub(crate) fn try_solve(p: &MipProblem, params: MipParams) -> Option<MipResult> 
         return None;
     }
     let t0 = std::time::Instant::now();
+    // 外側の期限 (成分の求解の中の `ENOMOTO_MIP_DLSTRICT` が見る、[`dl_override`])。呼び出し側の期限があれば早い方
+    let hard = params.time_limit.is_finite().then(|| t0 + std::time::Duration::from_secs_f64(params.time_limit.max(0.0)));
+    let hard = match (hard, crate::cancel::deadline()) {
+        (Some(a), Some(b)) => Some(a.min(b)),
+        (a, b) => a.or(b),
+    };
     let free = |j: usize| p.col_lo[j] < p.col_up[j];
     // 固定された列の行への寄与。自由な列を含まない行が破れていれば分けない (いつもの求解に実行不能を判定させる)
     let mut fixed_act = vec![0.0f64; p.m];
@@ -372,6 +409,7 @@ pub(crate) fn try_solve(p: &MipProblem, params: MipParams) -> Option<MipResult> 
     let root_first = val().is_some_and(|v| v.contains('r'));
     // 段: 0 = 根だけ (`r` のとき)、1 = 全部 (根だけの段の後は、最適・実行不能でない成分)、2 = 1 で時間切れになった成分を前の暫定解から解き直す
     let phases: &[u8] = if root_first { &[0, 1, 2] } else { &[1, 2] };
+    let _hard = HardScope::enter(hard);
     let mut todo: Vec<usize> = order.clone();
     let mut infeasible = false;
     // 根だけの段の結果のまま (木を探していない) 成分
@@ -393,6 +431,7 @@ pub(crate) fn try_solve(p: &MipProblem, params: MipParams) -> Option<MipResult> 
             let items: Vec<(usize, f64, Option<Vec<f64>>)> = todo.iter().zip(starts).map(|(&c, st)| (c, ticks_left * size(c) as f64 / wsum as f64, st)).collect();
             let sizes: Vec<usize> = todo.iter().map(|&c| size(c)).collect();
             crate::simplex::par_components_dedicated(&items, &sizes, params.threads, |(c, b, st)| {
+                let _h = HardScope::enter(hard);
                 let child = MipParams { time_limit: wall, tl_base: wall, threads: 1, restarts: 0, cutoff: f64::INFINITY, node_limit, ..params };
                 // 1 スレッドの成分の求解の LP の設定 ([`super::solve_mip`] が 1 スレッドで置くものと同じ)
                 let prev = LpTls { race: 1, seq: crate::simplex::mip_lp::g5seq_on() }.install();
@@ -588,6 +627,7 @@ fn spawn_resumable(sub: &MipProblem, child: MipParams, start: Option<Vec<f64>>) 
     // 基底のない LP の同時実行の本数と、1 スレッドの二段解法 → 内点法の順 (G5SEQ) はスレッドローカル ([`super::solve_mip`] が置く) なので引き継ぐ。
     // 引き継がないと別のスレッドの成分の根の LP が二段解法だけになり、cygnet の成分は根の LP が終わらなかった
     let lp_tls = LpTls::current();
+    let hard = HARD_DL.with(|d| d.get());
     let (link, parent) = super::solver::resume_link();
     let h = std::thread::Builder::new()
         .name("enomoto-comp".into())
@@ -597,6 +637,7 @@ fn spawn_resumable(sub: &MipProblem, child: MipParams, start: Option<Vec<f64>>) 
                     crate::cancel::with_token(token, || {
                         ih.run(|| {
                             let _g = ChildScope::enter();
+                            let _h = HardScope::enter(hard);
                             lp_tls.install();
                             if let Some(x) = start {
                                 super::RESTART_SOL.with(|s| *s.borrow_mut() = Some(x));

@@ -1,6 +1,6 @@
 """試作 `ENOMOTO_MIP_LSBOOST` (FJ・Local-MIP・FP の中身の強化、既定オフ) の前後比べ。
 問題: CP-SAT で FJ が最初の解を早く出した 8 問 (analysis/cpsatab_20261202) と heurcont の 8 問 (analysis/heurcont_20261202/s2)。
-× {1T, 4T} × 種 1 × 腕 (既定と、文字 1 つずつ・全部)、60 秒。診断 `ENOMOTO_MIP_INCSRC_DIAG=1` (動きは変えない) の INCSRC の行を取っておく。
+× {1T, 4T} × 種 1 × 腕 (既定、FJ2 の符号を直す前、文字 1 つずつ、全部)、60 秒。診断 `ENOMOTO_MIP_INCSRC_DIAG=1` (動きは変えない) の INCSRC の行を取っておく。
 
 使い方 (リポジトリの根で): python analysis/lsboost_20261202/run.py 分担番号 分担数
   問題を番号で分ける (同じ問題は同じ分担)。結果は res_s<分担番号>.jsonl に 1 行ずつ追記し、済んだ組は飛ばす
@@ -20,8 +20,9 @@ PROBS = ["comp07-2idx", "comp21-2idx", "mzzv11", "bnatt400", "ex9", "ex10", "neo
 THREADS = [1, 4]
 SEEDS = [1]
 TL = 60
-# 腕: 既定と、LSBOOST の文字 1 つずつ、`1` (= rbdqfj)
-ARMS = {"def": None, "r": "r", "b": "b", "d": "d", "q": "q", "f": "f", "j": "j", "e": "e", "all": "1"}
+# 腕 (足す環境変数): 既定 (FJ2 の目的の符号を直した版)、直す前の符号 (`oldsign`)、LSBOOST の文字 1 つずつ、`all` (= `1` = rbdqfjg)
+ARMS = {"def": {}, "oldsign": {"ENOMOTO_MIP_FJ_OBJSIGN": "0"},
+        **{c: {"ENOMOTO_MIP_LSBOOST": c} for c in "rbdqfjge"}, "all": {"ENOMOTO_MIP_LSBOOST": "1"}}
 
 
 def main():
@@ -46,8 +47,7 @@ def main():
                     env = {key: v for key, v in os.environ.items() if not key.startswith("ENOMOTO_")}
                     env["ENOMOTO_MIP_INCSRC_DIAG"] = "1"
                     env["ENOMOTO_T_MIP_SEED"] = str(seed)
-                    if val is not None:
-                        env["ENOMOTO_MIP_LSBOOST"] = val
+                    env.update(val)
                     w = time.time()
                     pr = subprocess.run([sys.executable, str(REPO / "scripts/run_miplib_benchmark.py"), "--worker-ours", str(mps),
                                          "--time-limit", str(TL), "--threads", str(th)], env=env, capture_output=True, text=True)

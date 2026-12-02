@@ -1,5 +1,6 @@
-"""交叉の組の試作 (`ENOMOTO_MIP_ALNS_XO`) の前後比べ: 既定 (def) と `cgp` を 1・4 スレッド・種 1・60 秒で解く。
-使い方: python analysis/cuopt_20261202/xo/run.py   (済んだ組は飛ばす。結果は res.jsonl、ログは logs/<問題>_<設定>_t<スレッド>.log.gz)
+"""交叉の組の試作 (`ENOMOTO_MIP_ALNS_XO`) と制約で選ぶ近傍 (`ENOMOTO_MIP_ALNS_CST`) の前後比べ: 1・4 スレッド・種 1・60 秒。
+使い方: python analysis/cuopt_20261202/xo/run.py [回]   (回 1: 9 問 × {def, cgp} → res.jsonl。回 2: 12 問 × {def, cgp, rg} → res2.jsonl。
+済んだ組は飛ばす。ログは logs/<問題>_<設定>_t<スレッド>[_r2].log.gz)
 暫定解の履歴は診断 `ENOMOTO_MIP_TRACE_INC` の `MIP-INC 秒 値` 行から (analysis/cpsat_20261202/worker.py の ours と同じ取り方)。"""
 import gzip, json, math, os, subprocess, sys, time
 from pathlib import Path
@@ -7,8 +8,13 @@ D = Path(__file__).resolve().parent
 WT = D.parents[2]
 PROBS = ["comp07-2idx", "splice1k1", "brazil3", "neos-2657525-crna", "rail01", "mzzv11", "neos-3555904-turama", "ex9", "rococoC10-001000"]
 CFG = {"def": {}, "cgp": {"ENOMOTO_MIP_ALNS_XO": "cgp"}}
+RUN = int(sys.argv[1]) if len(sys.argv) > 1 else 1
+if RUN == 2:
+    PROBS = PROBS + ["supportcase6", "highschool1-aigio", "nursesched-medium-hint03"]
+    CFG["rg"] = {"ENOMOTO_MIP_ALNS_CST": "rg"}
 TL, SEED = 60, 1
-OUT = D / "res.jsonl"
+OUT = D / ("res.jsonl" if RUN == 1 else f"res{RUN}.jsonl")
+SUF = "" if RUN == 1 else f"_r{RUN}"
 done = {(r["problem"], r["cfg"], r["threads"]) for r in map(json.loads, open(OUT))} if OUT.exists() else set()
 (D / "logs").mkdir(exist_ok=True)
 for p in PROBS:
@@ -21,7 +27,7 @@ for p in PROBS:
             t0 = time.time()
             pr = subprocess.run([sys.executable, str(WT / "scripts/run_miplib_benchmark.py"), "--worker-ours", str(WT / ".miplib_cache" / f"{p}.mps"),
                                  "--time-limit", str(TL), "--threads", str(th)], cwd=WT, env=env, capture_output=True, text=True, errors="replace", timeout=TL + 600)
-            with gzip.open(D / "logs" / f"{p}_{c}_t{th}.log.gz", "wt") as lg:
+            with gzip.open(D / "logs" / f"{p}_{c}_t{th}{SUF}.log.gz", "wt") as lg:
                 lg.write(pr.stderr)
             res = json.loads([l for l in pr.stdout.splitlines() if l.startswith("{")][-1])
             tr = [[float(a), float(b)] for _, a, b in (l.split() for l in pr.stderr.splitlines() if l.startswith("MIP-INC "))]
