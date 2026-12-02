@@ -18504,7 +18504,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         if arm == 2 {
                             let it = self.lp.total_iterations().max(1) as f64;
                             let per_it = crate::ticks::total() / it;
-                            let cap_it = tunable!("ENOMOTO_T_MIP_RHBUDGET_DIVE_Q", 0.05, f64) * it + tunable!("ENOMOTO_T_MIP_RHBUDGET_OFS", 1000u64, u64) as f64;
+                            // LP の潜りと同じ窓 (前に役を選んでからこのスレッドが使った LP 反復) を、LP 反復あたりの tick で手間に直す (Gm3w と合意)
+                            let cap_it = window.max(1) as f64;
                             NODEROLE_STATS[4].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                             let dom = self.dom.clone();
                             let out = self.lcg_run(&dom, cap_it * per_it, self.secs_left());
