@@ -27,9 +27,12 @@ ARMS = {"def": {}, "oldsign": {"ENOMOTO_MIP_FJ_OBJSIGN": "0"},
 
 def main():
     k, n = int(sys.argv[1]), int(sys.argv[2])
+    # 3 つ目の引数 (任意): 腕を絞る (コンマ区切り)、4 つ目 (任意): 結果の名札 (res_<名札>_s<分担>.jsonl。直した版の再計測用)
+    arms = {a: ARMS[a] for a in sys.argv[3].split(",")} if len(sys.argv) > 3 else ARMS
+    tag = f"{sys.argv[4]}_" if len(sys.argv) > 4 else ""
     sys.path.insert(0, str(REPO / "scripts"))
     from run_miplib_benchmark import fetch
-    out = HERE / f"res_s{k}.jsonl"
+    out = HERE / f"res_{tag}s{k}.jsonl"
     done = set()
     if out.exists():
         for l in out.read_text().splitlines():
@@ -41,7 +44,7 @@ def main():
         mps = fetch(p, REPO / ".miplib_cache")
         for seed in SEEDS:
             for th in THREADS:
-                for arm, val in ARMS.items():
+                for arm, val in arms.items():
                     if (p, th, seed, arm) in done:
                         continue
                     env = {key: v for key, v in os.environ.items() if not key.startswith("ENOMOTO_")}

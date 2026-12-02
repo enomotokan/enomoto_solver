@@ -15,6 +15,8 @@ use std::time::Instant;
 thread_local! {
     /// 止める合図が立った FJ2 では LP 修復をしない ([`super::heuristics::fj_lmip_mix`] が立てる)
     pub(super) static SKIP_REPAIR_ON_STOP: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// FJ・Local-MIP の混ぜる形の中で呼ばれている (試作 `LSBOOST` の `j` の再出発を呼び出しの中でしない)
+    pub(super) static IN_MIX: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -71,8 +73,6 @@ struct Fj {
     shift_buf: Vec<(f64, f64)>,
     /// 目的の項の符号 (既定 −1 = 目的が下がる手のスコアが正)。`ENOMOTO_MIP_FJ_OBJSIGN=0` で +1 (HiGHS の写しの誤った向き。[`fj2_search_from`])
     obj_sign: f64,
-    /// 試作 `ENOMOTO_MIP_LSBOOST` の `e` (CP-SAT の fj の decay): 重みを上げるたびに増分を 1/decay 倍にする (1 = 使わない)
-    decay: f64,
 }
 
 impl Fj {
@@ -228,12 +228,6 @@ impl Fj {
                     self.moves[j].score += inc * (c.score(cand) - c.score(c.lhs));
                     self.update_good(j);
                 }
-            }
-        }
-        if self.decay < 1.0 {
-            self.weight_inc /= self.decay;
-            if self.weight_inc > 1e20 {
-                rescale = true;
             }
         }
         if rescale {
@@ -455,8 +449,6 @@ pub(super) fn fj2_search_from(p: &super::problem::MipProblem, lo: &[f64], up: &[
         // HiGHS の FJ (1.15.1) の写しは +c d で、実行可能な点で目的の重みを上げるたびに目的を悪くする手を「良い」としていた
         // (Spoorendonk 2026 が報告した HiGHS の FJ の符号の誤り。参照実装 sintef/feasibilityjump は −c d)。`=0`・`off` で前の向き
         obj_sign: if env_def!("ENOMOTO_MIP_FJ_OBJSIGN", "1").is_some() { -1.0 } else { 1.0 },
-        // CP-SAT の `feasibility_jump_decay` の既定 0.95 (CP-SAT から持ち込む定数。試作の確かめ用)
-        decay: if super::lsboost('e') { tunable!("ENOMOTO_T_MIP_LSBOOST_DECAY", 0.95, f64) } else { 1.0 },
     };
     s.reset_incumbent();
     s.effort += nnz;
@@ -494,7 +486,10 @@ pub(super) fn fj2_search_from(p: &super::problem::MipProblem, lo: &[f64], up: &[
     let (mut chain_tries, mut chain_ok, mut chain_cols) = (0u64, 0u64, 0u64);
     // 試作 `ENOMOTO_MIP_LSBOOST` の `j` (CP-SAT の fj_restart): 最後の改善からの手間の上限で止めず、全体の手間の上限までは再出発する。
     // 出発点は最良の解 (なければ最初の点) の整数列を 1 割 (Local-MIP のやり直しと同じ) 乱数で崩した点、重みは 1 に戻す
-    let fj_restart = super::lsboost('j');
+    // FJ・Local-MIP の混ぜる形 ([`super::heuristics::fj_lmip_mix`]) の中 (`IN_MIX`) では、1 回の呼び出しの中で再出発しない。混ぜる形は
+    // 1 回ごとに FJ と Local-MIP の時間を分けるので、呼び出しの中で全体の手間の上限まで回ると Local-MIP の番が遅れる (cuanza の 4T で
+    // Local-MIP の解が 16.9 → 40.8 秒)。混ぜる形では、同じ再出発を次の FJ の番で行う (最良の解を崩した点から始める)
+    let fj_restart = super::lsboost('j') && !IN_MIX.with(|c| c.get());
     let x0 = if fj_restart { s.x.clone() } else { Vec::new() };
     let mut fj_restarts = 0u64;
     loop {

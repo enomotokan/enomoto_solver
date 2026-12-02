@@ -299,6 +299,14 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if secs <= 0.0 || secs < min {
             return;
         }
+        self.t1primal_run(secs, at_root, (bank, s, h, f, g));
+    }
+
+    /// 補助のスレッドを `secs` 秒回し、出た解を暫定解に試す。返り値は (使った秒, 暫定解が良くなったか)。補助のスレッドがなければ None。
+    /// `info` は記録用の (貯え, 取り分, h, f, g) (試作 `HYBRID` の `t` から呼ぶときは貯えの代わりに選んだ窓の秒)
+    pub(super) fn t1primal_run(&mut self, secs: f64, at_root: bool, info: (f64, f64, f64, f64, f64)) -> Option<(f64, bool)> {
+        let (bank, s, h, f, g) = info;
+        self.t1p.as_ref()?;
         // `HYBRID` の `l`: 木の暫定解が前回渡したものから変わっていれば渡す
         let inc = match (self.t1p.as_ref().unwrap().p0, self.incumbent.as_ref()) {
             (Some(_), Some((z, x))) if self.t1p.as_ref().unwrap().sent_z != Some(*z) => Some((*z, x.clone())),
@@ -309,9 +317,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
             t.sent_z = Some(*z);
         }
         if t.tx.send(Msg::Slice(secs, inc.map(|(_, x)| x))).is_err() {
-            return;
+            return None;
         }
-        let Ok(r) = t.rx.recv() else { return };
+        let Ok(r) = t.rx.recv() else { return None };
+        let used = r.used;
         t.spent += r.used;
         t.last_used = r.used;
         t.slices += 1;
@@ -352,5 +361,6 @@ impl<'a, L: MipLp> Solver<'a, L> {
             t.last_z = self.incumbent.as_ref().map(|(z, _)| *z);
             t.last_imp = self.start.elapsed().as_secs_f64();
         }
+        Some((used, acc))
     }
 }
