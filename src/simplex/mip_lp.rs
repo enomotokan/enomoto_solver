@@ -774,11 +774,11 @@ fn scaled_copy_of(lo: &[f64], up: &[f64], cost: &[f64], rows: &[Vec<(usize, f64)
     TwoStageLp::new_raw(&clo, &cup, &ccost, &srows, &slo, &sup)
 }
 
-/// 試作 `ENOMOTO_MIP_G5SEQ_SCALE` (既定オフ、analysis/scalerace_20261201): G5SEQ (1 スレッドの基底のない大きい求解) で、二段解法が上限 L に
+/// `ENOMOTO_MIP_G5SEQ_SCALE` (2026-12-02 から既定、`=0`・`off` で使わない。analysis/scalerace_20261201): G5SEQ (1 スレッドの基底のない大きい求解) で、二段解法が上限 L に
 /// 着いた後、内点法 + クロスオーバーの代わりに、尺度なしの続きと修正 Ruiz の尺度つきの写しを 1 本ずつ交互に (反復の数で交代して) 解く。
 /// 値 `f` は fuzz 用の診断 (尺度なしを解かず、写しだけで解いて受け渡す)
 fn g5seq_scale_on() -> bool {
-    env_str!("ENOMOTO_MIP_G5SEQ_SCALE").is_some_and(|v| v != "0")
+    env_def!("ENOMOTO_MIP_G5SEQ_SCALE", "1").is_some()
 }
 
 /// 根の LP の同時実行 ([`TwoStageLp::solve_race_ext`]) で先に終わった相手の結果
@@ -2698,9 +2698,9 @@ impl TwoStageLp {
         let cancel = Arc::new(AtomicBool::new(false));
         let bound = crate::cancel::SharedBound::new(self.std.n_total, self.std.n_rows);
         let (tx, rx) = mpsc::channel::<Option<RootWon>>();
-        // 試作 `ENOMOTO_MIP_ROOTLP_SCALE_RACE` (既定オフ、analysis/nslp_20261201 の 15 節): 一律に修正 Ruiz の尺度 ([`ruiz_factors`]) をかけた写しの
+        // `ENOMOTO_MIP_ROOTLP_SCALE_RACE` (2026-12-02 から既定、`=0`・`off` で使わない。analysis/scalerace_20261201): 一律に修正 Ruiz の尺度 ([`ruiz_factors`]) をかけた写しの
         // 双対単体法を 1 本加える。本数は内点法側から 1 本回す (内点法側が 1 本以上残るときだけ、つまり `threads` >= 3)
-        let scale_race = !td && !force_ipm && threads >= 3 && self.tw.is_none() && env_str!("ENOMOTO_MIP_ROOTLP_SCALE_RACE").is_some_and(|v| v != "0");
+        let scale_race = !td && !force_ipm && threads >= 3 && self.tw.is_none() && env_def!("ENOMOTO_MIP_ROOTLP_SCALE_RACE", "1").is_some();
         let ipm_threads = if scale_race { threads - 2 } else { threads - 1 };
         // 診断の値 `f` (fuzz 用、尺度つきの写しの受け渡しを確かめる): 二段解法と内点法を走らせず、尺度つきの写しの結果だけを採る
         let scale_only = scale_race && env_str!("ENOMOTO_MIP_ROOTLP_SCALE_RACE") == Some("f");

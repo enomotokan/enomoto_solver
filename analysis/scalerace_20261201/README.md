@@ -1,4 +1,9 @@
-# 根の LP の同時実行に尺度つきの写しを加える試作 (`ENOMOTO_MIP_ROOTLP_SCALE_RACE`、既定オフ、2026-12-01)
+# 根の LP の同時実行に尺度つきの写しを加える (`ENOMOTO_MIP_ROOTLP_SCALE_RACE`・`ENOMOTO_MIP_G5SEQ_SCALE`、2026-12-02 から既定)
+
+**2026-12-02: 利用者の判断で、`ROOTLP_SCALE_RACE` (4T) と `G5SEQ_SCALE` (1T) の組を既定にした (`=0`・`off` で前の形)。**
+次の 240 問の計測の候補からは外し、既定に入ったものとして扱う。check_default は 6 問とも一致し、基準は変わらない。
+既定化の後の fuzz は `fuzz_default.out` で、誤答 0。記録は docs/improvement_history.md の同じ日付の項。
+
 
 親の依頼 (利用者の判断「案 1」)。analysis/nslp_20261201 の 13.4 節で、値 `r` (根の LP に一律に修正 Ruiz の尺度) は P で得が見えなかった。
 そこで尺度を一律にかけるのではなく、根の LP の同時実行 (尺度なしの二段解法 1 本 + 内点法 + クロスオーバー) に、
