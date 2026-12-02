@@ -4,19 +4,19 @@
 
 | 型 | 組 | PI の組 | 当方 PI | CP-SAT PI | PI で CP-SAT 勝ち / 負け | 当方 主ギャップ | CP-SAT 主ギャップ | 主ギャップで CP-SAT 勝ち / 負け | 既知の値に届いた | 解あり | 最初の解 SGM 秒 (ずらし 1) | 最適性の証明 (食い違い。実行不能の誤りも含む) | CP-SAT が実行不能と返した |
 |---|---:|---:|---:|---:|---|---:|---:|---|---|---|---|---|---:|
-| 全部 | 249 | 235 | 0.4284 | 0.5053 | 73 / 130 | 0.2848 | 0.4290 | 42 / 134 | 84 / 57 | 212 / 175 | 6.23 / 6.94 | 73 (0) / 56 (18) | 11 |
-| 整数だけ (bin+int) | 87 | 80 | 0.4737 | 0.4532 | 32 / 36 | 0.3352 | 0.3577 | 21 / 32 | 32 / 30 | 70 / 71 | 8.42 / 7.27 | 27 (0) / 26 (0) | 0 |
-| bin | 46 | 42 | 0.4567 | 0.4243 | 15 / 20 | 0.2993 | 0.3574 | 7 / 19 | 19 / 14 | 37 / 37 | 10.29 / 7.49 | 15 (0) / 12 (0) | 0 |
-| bin ・sppc | 14 | 12 | 0.2090 | 0.3320 | 1 / 11 | 0.0797 | 0.2331 | 1 / 11 | 7 / 2 | 14 / 14 | 5.04 / 5.36 | 6 (0) / 2 (0) | 0 |
-| bin ・other | 32 | 30 | 0.5558 | 0.4613 | 14 / 9 | 0.3954 | 0.4118 | 6 / 8 | 12 / 12 | 23 / 23 | 13.50 / 8.52 | 9 (0) / 10 (0) | 0 |
-| int | 41 | 38 | 0.4924 | 0.4851 | 17 / 16 | 0.3753 | 0.3580 | 14 / 13 | 13 / 16 | 33 / 34 | 6.70 / 7.03 | 12 (0) / 14 (0) | 0 |
-| int ・sppc | 7 | 6 | 0.7691 | 0.6740 | 4 / 1 | 0.4922 | 0.5175 | 3 / 3 | 2 / 0 | 4 / 6 | 29.38 / 12.44 | 2 (0) / 0 (0) | 0 |
-| int ・other | 34 | 32 | 0.4405 | 0.4496 | 13 / 15 | 0.3513 | 0.3252 | 11 / 10 | 11 / 16 | 29 / 28 | 4.96 / 6.29 | 10 (0) / 14 (0) | 0 |
-| mixed | 162 | 155 | 0.4051 | 0.5322 | 41 / 94 | 0.2578 | 0.4673 | 21 / 102 | 52 / 27 | 142 / 104 | 5.30 / 6.77 | 46 (0) / 30 (18) | 11 |
+| 全部 | 249 | 248 | 0.4213 | 0.5004 | 78 / 137 | 0.2849 | 0.4290 | 42 / 134 | 83 / 57 | 212 / 175 | 6.24 / 6.88 | 72 (0) / 56 (18) | 11 |
+| 整数だけ (bin+int) | 87 | 87 | 0.4709 | 0.4500 | 35 / 39 | 0.3352 | 0.3577 | 21 / 32 | 31 / 30 | 70 / 71 | 8.73 / 7.32 | 26 (0) / 26 (0) | 0 |
+| bin | 46 | 46 | 0.4605 | 0.4253 | 16 / 22 | 0.2993 | 0.3574 | 7 / 19 | 19 / 14 | 37 / 37 | 10.39 / 7.47 | 15 (0) / 12 (0) | 0 |
+| bin ・sppc | 14 | 14 | 0.2504 | 0.3362 | 2 / 12 | 0.0797 | 0.2331 | 1 / 11 | 7 / 2 | 14 / 14 | 4.82 / 5.30 | 6 (0) / 2 (0) | 0 |
+| bin ・other | 32 | 32 | 0.5523 | 0.4644 | 14 / 10 | 0.3954 | 0.4118 | 6 / 8 | 12 / 12 | 23 / 23 | 14.26 / 8.64 | 9 (0) / 10 (0) | 0 |
+| int | 41 | 41 | 0.4827 | 0.4777 | 19 / 17 | 0.3754 | 0.3580 | 14 / 13 | 12 / 16 | 33 / 34 | 7.16 / 7.16 | 11 (0) / 14 (0) | 0 |
+| int ・sppc | 7 | 7 | 0.7228 | 0.5939 | 5 / 1 | 0.4925 | 0.5175 | 3 / 3 | 1 / 0 | 4 / 6 | 26.46 / 10.71 | 1 (0) / 0 (0) | 0 |
+| int ・other | 34 | 34 | 0.4332 | 0.4538 | 14 / 16 | 0.3513 | 0.3252 | 11 / 10 | 11 / 16 | 29 / 28 | 5.35 / 6.57 | 10 (0) / 14 (0) | 0 |
+| mixed | 162 | 161 | 0.3945 | 0.5276 | 43 / 98 | 0.2578 | 0.4673 | 21 / 102 | 52 / 27 | 142 / 104 | 5.16 / 6.66 | 46 (0) / 30 (18) | 11 |
 | mixed ・sppc | 21 | 21 | 0.4025 | 0.6046 | 4 / 14 | 0.2962 | 0.5517 | 2 / 16 | 4 / 2 | 19 / 14 | 4.35 / 6.18 | 4 (0) / 6 (6) | 2 |
-| mixed ・other | 141 | 134 | 0.4055 | 0.5209 | 37 / 80 | 0.2521 | 0.4547 | 19 / 86 | 48 / 25 | 123 / 90 | 5.47 / 6.87 | 42 (0) / 24 (12) | 9 |
+| mixed ・other | 141 | 140 | 0.3933 | 0.5160 | 39 / 84 | 0.2521 | 0.4547 | 19 / 86 | 48 / 25 | 123 / 90 | 5.30 / 6.73 | 42 (0) / 24 (12) | 9 |
 
-当方の履歴が最後の目的値と合わず、PI・最初の解から外した組 (14 組): academictimetablesmall decomp2 fhnw-binpack4-48 fiber icir97_tension lectsched-5-obj map16715-04 mzzv42z n5-3 neos-3004026-krka neos-5052403-cygnet physiciansched6-2 seymour seymour1
+当方の履歴が最後の目的値と合わず、PI・最初の解から外した組 (1 組): map16715-04
 
 証明が既知の最適値と食い違う回 (18 回):
   app1-1 [mixed] 既知 -3.0  当方 optimal -3.0  CP-SAT infeasible None
@@ -40,21 +40,15 @@
 
 問題ごと (PI 当方 / CP-SAT、主ギャップ 当方 / CP-SAT、CP-SAT の差が大きい順):
   bnatt400 [bin,other] PI 1.000 / 0.003  gap 1.0000 / 0.0000  first 60.0 / 0.2
-  decomp2 [bin,other] (履歴外し) PI 1.000 / 0.021  gap 0.0000 / 0.0000  first 60.0 / 1.2
-  lectsched-5-obj [int,other] (履歴外し) PI 1.000 / 0.043  gap 0.3333 / 0.0000  first 4.6 / 2.2
-  icir97_tension [mixed,other] (履歴外し) PI 0.998 / 0.059  gap 0.0520 / 0.0058  first 0.5 / 2.9
-  seymour [bin,sppc] (履歴外し) PI 0.998 / 0.081  gap 0.0094 / 0.0724  first 1.3 / 0.2
   30n20b8 [int,other] PI 1.000 / 0.106  gap 1.0000 / 0.0000  first 60.0 / 4.6
-  seymour1 [mixed,other] (履歴外し) PI 0.998 / 0.109  gap 0.0001 / 0.0992  first 1.3 / 0.2
-  fiber [mixed,other] (履歴外し) PI 0.873 / 0.002  gap 0.0000 / 0.0000  first 0.0 / 0.1
   neos-3555904-turama [bin,other] PI 0.927 / 0.132  gap 0.0000 / 0.0000  first 55.6 / 7.5
   ex10 [bin,other] PI 0.944 / 0.154  gap 0.0000 / 0.0000  first 56.6 / 9.2
-  n5-3 [mixed,other] (履歴外し) PI 0.975 / 0.272  gap 0.0000 / 0.1960  first 0.1 / 0.1
   map10 [mixed,other] PI 0.775 / 0.086  gap 0.5859 / 0.0000  first 3.6 / 1.6
   rmatr200-p5 [mixed,other] PI 0.914 / 0.248  gap 0.2156 / 0.1732  first 53.4 / 5.0
-  map16715-04 [mixed,other] (履歴外し) PI 0.814 / 0.166  gap 0.6216 / 0.0000  first 3.5 / 2.6
+  map16715-04 [mixed,other] (履歴外し) PI 0.824 / 0.166  gap 0.6216 / 0.0000  first 4.5 / 2.6
   ex9 [bin,other] PI 0.651 / 0.021  gap 0.0000 / 0.0000  first 39.0 / 1.3
   trento1 [mixed,other] PI 0.998 / 0.405  gap 0.9881 / 0.0044  first 17.1 / 24.1
+  lectsched-5-obj [int,other] PI 0.625 / 0.043  gap 0.3333 / 0.0000  first 4.3 / 2.2
   csched008 [mixed,other] PI 1.000 / 0.425  gap 1.0000 / 0.0598  first 60.0 / 23.0
   neos-3656078-kumeu [mixed,other] PI 1.000 / 0.451  gap 1.0000 / 0.0438  first 60.0 / 25.6
   neos-1456979 [mixed,other] PI 0.585 / 0.055  gap 0.2414 / 0.0000  first 13.6 / 1.8
@@ -66,21 +60,22 @@
   supportcase33 [int,other] PI 0.530 / 0.167  gap 0.1739 / 0.0000  first 6.5 / 7.3
   net12 [mixed,other] PI 0.394 / 0.045  gap 0.3650 / 0.0000  first 2.8 / 1.5
   mzzv11 [int,sppc] PI 0.541 / 0.200  gap 0.0041 / 0.1090  first 15.7 / 4.3
+  mzzv42z [int,sppc] PI 0.445 / 0.113  gap 0.0019 / 0.0229  first 14.0 / 4.1
   qap10 [bin,other] PI 0.376 / 0.051  gap 0.0395 / 0.0000  first 14.4 / 1.9
   rococoB10-011000 [int,sppc] PI 0.701 / 0.403  gap 0.4416 / 0.3578  first 16.7 / 1.1
   k1mushroom [int,other] PI 0.566 / 0.276  gap 0.1825 / 0.0000  first 10.6 / 15.2
-  mzzv42z [int,sppc] (履歴外し) PI 0.388 / 0.113  gap 0.0000 / 0.0229  first 11.4 / 4.1
+  neos-5052403-cygnet [bin,sppc] PI 0.922 / 0.641  gap 0.3406 / 0.3053  first 8.9 / 29.0
   neos-933966 [mixed,other] PI 0.993 / 0.730  gap 0.9917 / 0.2244  first 7.3 / 9.6
   piperout-27 [mixed,other] PI 0.311 / 0.055  gap 0.0000 / 0.0000  first 18.7 / 3.3
   ns1830653 [mixed,other] PI 0.414 / 0.170  gap 0.2254 / 0.1270  first 4.8 / 0.6
   piperout-08 [mixed,other] PI 0.280 / 0.043  gap 0.0000 / 0.0000  first 16.8 / 2.6
+  icir97_tension [mixed,other] PI 0.279 / 0.059  gap 0.0543 / 0.0058  first 0.4 / 2.9
   cost266-UUE [mixed,other] PI 0.282 / 0.092  gap 0.0197 / 0.0502  first 15.5 / 1.0
   traininstance2 [mixed,other] PI 0.201 / 0.014  gap 0.0977 / 0.0000  first 4.6 / 0.4
   chromaticindex1024-7 [bin,other] PI 0.321 / 0.137  gap 0.0000 / 0.0000  first 19.2 / 8.2
   neos-4338804-snowy [mixed,other] PI 0.174 / 0.004  gap 0.0297 / 0.0000  first 0.3 / 0.1
   unitcal_7 [mixed,other] PI 0.349 / 0.180  gap 0.0001 / 0.0265  first 21.0 / 9.5
   CMS750_4 [mixed,other] PI 0.513 / 0.363  gap 0.4581 / 0.1340  first 0.3 / 3.5
-  neos-5052403-cygnet [bin,sppc] (履歴外し) PI 0.789 / 0.641  gap 0.3406 / 0.3053  first 8.7 / 29.0
   supportcase6 [int,other] PI 0.730 / 0.604  gap 0.5768 / 0.3699  first 21.7 / 19.1
   square41 [int,sppc] PI 1.000 / 0.875  gap 1.0000 / 0.8352  first 60.0 / 14.3
   neos-3024952-loue [int,other] PI 0.344 / 0.233  gap 0.1431 / 0.0766  first 7.1 / 10.2
@@ -121,17 +116,18 @@
   mas76 [mixed,other] PI 0.001 / 0.001  gap 0.0000 / 0.0000  first 0.0 / 0.0
   gen-ip054 [int,other] PI 0.002 / 0.002  gap 0.0016 / 0.0012  first 0.0 / 0.0
   flugpl [mixed,other] PI 0.000 / 0.000  gap 0.0000 / 0.0000  first 0.0 / 0.0
+  fiber [mixed,other] PI 0.003 / 0.002  gap 0.0000 / 0.0000  first 0.0 / 0.1
   sp150x300d [mixed,other] PI 0.001 / 0.001  gap 0.0000 / 0.0000  first 0.0 / 0.0
   supportcase22 [bin,other] PI 1.000 / 1.000  gap 1.0000 / 1.0000  first 60.0 / 60.0
   bab2 [bin,other] PI 1.000 / 1.000  gap 1.0000 / 1.0000  first 60.0 / 60.0
   rail02 [bin,other] PI 1.000 / 1.000  gap 1.0000 / 1.0000  first 60.0 / 60.0
   ns1952667 [int,other] PI 1.000 / 1.000  gap 1.0000 / 1.0000  first 60.0 / 60.0
   satellites2-40 [mixed,other] PI 1.000 / 1.000  gap 1.0000 / 1.0000  first 60.0 / 60.0
+  academictimetablesmall [bin,other] PI 1.000 / 1.000  gap 1.0000 / 1.0000  first 16.7 / 60.0
   app1-2 [mixed,other] PI 1.000 / 1.000  gap 0.3902 / 1.0000  first 60.0 / 60.0
   neos-1354092 [int,sppc] PI 1.000 / 1.000  gap 1.0000 / 1.0000  first 60.0 / 60.0
   satellites2-60-fs [mixed,other] PI 1.000 / 1.000  gap 1.0000 / 1.0000  first 60.0 / 60.0
   dws008-01 [mixed,other] PI 1.000 / 1.000  gap 1.0000 / 1.0000  first 60.0 / 60.0
-  fhnw-binpack4-48 [mixed,other] (履歴外し) PI 1.000 / 1.000  gap 0.0000 / 1.0000  first 60.0 / 60.0
   supportcase19 [int,other] PI 1.000 / 1.000  gap 1.0000 / 1.0000  first 60.0 / 60.0
   roi5alpha10n8 [mixed,sppc] PI 1.000 / 1.000  gap 0.4824 / 1.0000  first 60.0 / 60.0
   ns1644855 [mixed,other] PI 1.000 / 1.000  gap 1.0000 / 1.0000  first 60.0 / 60.0
@@ -154,7 +150,6 @@
   irish-electricity [mixed,other] PI 1.000 / 1.000  gap 1.0000 / 1.0000  first 60.0 / 60.0
   ns1116954 [mixed,other] PI 1.000 / 1.000  gap 1.0000 / 1.0000  first 60.0 / 60.0
   cmflsp50-24-8-8 [mixed,other] PI 1.000 / 1.000  gap 1.0000 / 1.0000  first 60.0 / 60.0
-  neos-3004026-krka [int,other] (履歴外し) PI 1.000 / 1.000  gap 0.0000 / 0.0000  first 60.0 / 60.0
   csched007 [mixed,other] PI 1.000 / 1.000  gap 1.0000 / 1.0000  first 60.0 / 60.0
   netdiversion [bin,other] PI 1.000 / 1.000  gap 1.0000 / 1.0000  first 17.9 / 60.0
   gr4x6 [mixed,other] PI 0.000 / 0.000  gap 0.0000 / 0.0000  first 0.0 / 0.0
@@ -169,19 +164,21 @@
   enlight_hard [int,other] PI 0.000 / 0.004  gap 0.0000 / 0.0000  first 0.0 / 0.2
   nursesched-medium-hint03 [int,other] PI 0.996 / 1.000  gap 0.9945 / 1.0000  first 16.0 / 60.0
   markshare2 [mixed,other] PI 0.974 / 0.979  gap 0.9667 / 0.9762  first 0.0 / 0.0
+  seymour [bin,sppc] PI 0.076 / 0.081  gap 0.0094 / 0.0724  first 1.2 / 0.2
   neos-3046615-murg [mixed,other] PI 0.006 / 0.013  gap 0.0000 / 0.0012  first 0.2 / 0.0
   tr12-30 [mixed,other] PI 0.026 / 0.037  gap 0.0001 / 0.0012  first 0.1 / 1.9
   binkar10_1 [mixed,other] PI 0.003 / 0.015  gap 0.0000 / 0.0042  first 0.1 / 0.1
   neos-873061 [mixed,other] PI 0.986 / 1.000  gap 0.9831 / 1.0000  first 12.1 / 60.0
   mas74 [mixed,other] PI 0.010 / 0.025  gap 0.0000 / 0.0179  first 0.0 / 0.0
   eil33-2 [bin,sppc] PI 0.119 / 0.138  gap 0.0000 / 0.0662  first 2.8 / 3.4
+  decomp2 [bin,other] PI 0.002 / 0.021  gap 0.0000 / 0.0000  first 60.0 / 1.2
   neos-787933 [bin,other] PI 0.005 / 0.026  gap 0.0000 / 0.0000  first 0.3 / 1.6
   neos-2978193-inde [mixed,other] PI 0.017 / 0.039  gap 0.0000 / 0.0000  first 0.5 / 1.4
   irp [bin,sppc] PI 0.069 / 0.094  gap 0.0000 / 0.0000  first 3.6 / 5.7
   hypothyroid-k1 [int,other] PI 0.017 / 0.047  gap 0.0000 / 0.0000  first 1.0 / 2.8
   air03 [bin,sppc] PI 0.073 / 0.104  gap 0.0000 / 0.0072  first 4.1 / 5.2
   timtab1 [mixed,other] PI 0.105 / 0.136  gap 0.0000 / 0.1042  first 4.8 / 0.3  viol 9.4e-21
-  physiciansched6-2 [mixed,other] (履歴外し) PI 0.968 / 1.000  gap 0.0000 / 1.0000  first 5.8 / 60.0
+  seymour1 [mixed,other] PI 0.068 / 0.109  gap 0.0001 / 0.0992  first 1.7 / 0.2
   reblock115 [bin,other] PI 0.061 / 0.103  gap 0.0002 / 0.0850  first 2.5 / 0.4
   nw04 [bin,sppc] PI 0.191 / 0.235  gap 0.0000 / 0.0564  first 8.2 / 8.9
   neos-827175 [mixed,other] PI 0.050 / 0.099  gap 0.0000 / 0.0345  first 2.9 / 4.0
@@ -231,6 +228,7 @@
   var-smallemery-m6j6 [mixed,other] PI 0.782 / 1.000  gap 0.3132 / 1.0000  first 16.5 / 16.9
   nursesched-sprint02 [int,sppc] PI 0.373 / 0.593  gap 0.0000 / 0.3958  first 10.7 / 11.5
   drayage-25-23 [mixed,other] PI 0.012 / 0.237  gap 0.0000 / 0.2223  first 0.2 / 0.8
+  n5-3 [mixed,other] PI 0.034 / 0.272  gap 0.0000 / 0.1960  first 0.1 / 0.1
   milo-v12-6-r2-40-1 [mixed,other] PI 0.751 / 1.000  gap 0.1256 / 1.0000  first 35.1 / 60.0
   uccase9 [mixed,other] PI 0.723 / 0.975  gap 0.4408 / 0.9652  first 30.3 / 16.3
   neos-4387871-tavua [mixed,other] PI 0.149 / 0.402  gap 0.0222 / 0.2059  first 6.1 / 13.5  viol 1.0e-09
@@ -278,7 +276,7 @@
   supportcase42 [mixed,other] PI 0.354 / 1.000  gap 0.0302 / 1.0000  first 5.4 / 60.0
   istanbul-no-cutoff [mixed,other] PI 0.346 / 1.000  gap 0.0505 / 1.0000  first 14.9 / 60.0
   fastxgemm-n2r6s0t2 [mixed,other] PI 0.064 / 0.721  gap 0.0000 / 0.4738  first 0.4 / 0.7
-  academictimetablesmall [bin,other] (履歴外し) PI 0.284 / 1.000  gap 1.0000 / 1.0000  first 17.1 / 60.0
+  physiciansched6-2 [mixed,other] PI 0.340 / 1.000  gap 0.0000 / 1.0000  first 5.7 / 60.0
   mushroom-best [mixed,other] PI 0.233 / 1.000  gap 0.0000 / 1.0000  first 2.4 / 60.0
   neos17 [mixed,other] PI 0.012 / 0.820  gap 0.0000 / 0.8196  first 0.1 / 0.1  viol 1.1e-16
   uccase12 [mixed,other] PI 0.190 / 1.000  gap 0.0000 / 1.0000  first 11.4 / 60.0
@@ -288,24 +286,26 @@
   sct2 [mixed,other] PI 0.057 / 1.000  gap 0.0014 / 1.0000  first 0.6 / 1.0
   neos-3381206-awhea [int,other] PI 0.037 / 1.000  gap 0.0000 / 1.0000  first 2.2 / 60.0
   neos-3627168-kasai [mixed,other] PI 0.027 / 1.000  gap 0.0000 / 1.0000  first 1.5 / 60.0
+  neos-3004026-krka [int,other] PI 0.008 / 1.000  gap 0.0000 / 0.0000  first 60.0 / 60.0
+  fhnw-binpack4-48 [mixed,other] PI 0.003 / 1.000  gap 0.0000 / 1.0000  first 60.0 / 60.0
 
 == 4 スレッド (CP-SAT の解の破れ > 1e-06: 0 回。左が当方、右が CP-SAT)
 
 | 型 | 組 | PI の組 | 当方 PI | CP-SAT PI | PI で CP-SAT 勝ち / 負け | 当方 主ギャップ | CP-SAT 主ギャップ | 主ギャップで CP-SAT 勝ち / 負け | 既知の値に届いた | 解あり | 最初の解 SGM 秒 (ずらし 1) | 最適性の証明 (食い違い。実行不能の誤りも含む) | CP-SAT が実行不能と返した |
 |---|---:|---:|---:|---:|---|---:|---:|---|---|---|---|---|---:|
-| 全部 | 249 | 232 | 0.3679 | 0.3677 | 115 / 100 | 0.2315 | 0.2782 | 69 / 103 | 97 / 87 | 221 / 203 | 5.18 / 4.06 | 85 (0) / 82 (23) | 11 |
-| 整数だけ (bin+int) | 87 | 80 | 0.4286 | 0.3096 | 48 / 23 | 0.3015 | 0.1903 | 33 / 19 | 36 / 42 | 72 / 77 | 6.92 / 4.42 | 28 (0) / 32 (0) | 0 |
-| bin | 46 | 42 | 0.4083 | 0.2960 | 23 / 15 | 0.2619 | 0.1824 | 14 / 14 | 19 / 19 | 38 / 40 | 8.60 / 5.68 | 16 (0) / 14 (0) | 0 |
-| bin ・sppc | 14 | 12 | 0.1483 | 0.1873 | 4 / 8 | 0.0438 | 0.0866 | 2 / 8 | 7 / 4 | 14 / 14 | 3.53 / 3.62 | 6 (0) / 2 (0) | 0 |
-| bin ・other | 32 | 30 | 0.5124 | 0.3394 | 19 / 7 | 0.3573 | 0.2243 | 12 / 6 | 12 / 15 | 24 / 26 | 11.96 / 6.74 | 10 (0) / 12 (0) | 0 |
-| int | 41 | 38 | 0.4511 | 0.3247 | 25 / 8 | 0.3459 | 0.1992 | 19 / 5 | 17 / 23 | 34 / 37 | 5.41 / 3.30 | 12 (0) / 18 (0) | 0 |
-| int ・sppc | 7 | 6 | 0.7009 | 0.5308 | 5 / 0 | 0.4829 | 0.4153 | 4 / 1 | 2 / 2 | 4 / 6 | 19.35 / 7.71 | 2 (0) / 2 (0) | 0 |
-| int ・other | 34 | 32 | 0.4042 | 0.2861 | 20 / 8 | 0.3177 | 0.1547 | 15 / 4 | 15 / 21 | 30 / 31 | 4.16 / 2.76 | 10 (0) / 16 (0) | 0 |
-| mixed | 162 | 152 | 0.3359 | 0.3983 | 67 / 77 | 0.1939 | 0.3255 | 36 / 84 | 61 / 45 | 149 / 126 | 4.42 / 3.88 | 57 (0) / 50 (23) | 11 |
+| 全部 | 249 | 249 | 0.3609 | 0.3629 | 126 / 106 | 0.2288 | 0.2782 | 67 / 105 | 97 / 87 | 221 / 203 | 5.26 / 3.99 | 85 (0) / 82 (23) | 11 |
+| 整数だけ (bin+int) | 87 | 87 | 0.4269 | 0.3062 | 53 / 25 | 0.3010 | 0.1903 | 33 / 19 | 36 / 42 | 72 / 77 | 7.32 / 4.44 | 28 (0) / 32 (0) | 0 |
+| bin | 46 | 46 | 0.4164 | 0.2874 | 26 / 16 | 0.2630 | 0.1824 | 14 / 14 | 19 / 19 | 38 / 40 | 8.82 / 5.44 | 16 (0) / 14 (0) | 0 |
+| bin ・sppc | 14 | 14 | 0.1986 | 0.2023 | 6 / 8 | 0.0473 | 0.0866 | 2 / 8 | 7 / 4 | 14 / 14 | 3.62 / 3.74 | 6 (0) / 2 (0) | 0 |
+| bin ・other | 32 | 32 | 0.5117 | 0.3247 | 20 / 8 | 0.3573 | 0.2243 | 12 / 6 | 12 / 15 | 24 / 26 | 12.66 / 6.36 | 10 (0) / 12 (0) | 0 |
+| int | 41 | 41 | 0.4387 | 0.3273 | 27 / 9 | 0.3437 | 0.1992 | 19 / 5 | 17 / 23 | 34 / 37 | 5.90 / 3.51 | 12 (0) / 18 (0) | 0 |
+| int ・sppc | 7 | 7 | 0.6421 | 0.4611 | 6 / 0 | 0.4829 | 0.4153 | 4 / 1 | 2 / 2 | 4 / 6 | 17.99 / 6.54 | 2 (0) / 2 (0) | 0 |
+| int ・other | 34 | 34 | 0.3968 | 0.2997 | 21 / 9 | 0.3151 | 0.1547 | 15 / 4 | 15 / 21 | 30 / 31 | 4.60 / 3.05 | 10 (0) / 16 (0) | 0 |
+| mixed | 162 | 162 | 0.3255 | 0.3933 | 73 / 81 | 0.1900 | 0.3255 | 34 / 86 | 61 / 45 | 149 / 126 | 4.37 / 3.77 | 57 (0) / 50 (23) | 11 |
 | mixed ・sppc | 21 | 21 | 0.3864 | 0.4368 | 7 / 13 | 0.2582 | 0.3859 | 2 / 16 | 5 / 4 | 19 / 18 | 4.79 / 3.58 | 5 (0) / 8 (6) | 2 |
-| mixed ・other | 141 | 131 | 0.3278 | 0.3922 | 60 / 64 | 0.1843 | 0.3165 | 34 / 68 | 56 / 41 | 130 / 108 | 4.37 / 3.94 | 52 (0) / 42 (17) | 9 |
+| mixed ・other | 141 | 141 | 0.3164 | 0.3868 | 66 / 68 | 0.1799 | 0.3165 | 32 / 70 | 56 / 41 | 130 / 108 | 4.31 / 3.80 | 52 (0) / 42 (17) | 9 |
 
-当方の履歴が最後の目的値と合わず、PI・最初の解から外した組 (17 組): academictimetablesmall decomp2 fhnw-binpack4-48 fiber icir97_tension lectsched-5-obj mzzv42z n5-3 neos-1171737 neos-3004026-krka neos-4387871-tavua neos-5052403-cygnet ns1116954 physiciansched6-2 seymour seymour1 sing326
+当方の履歴が最後の目的値と合わず、PI・最初の解から外した組 (0 組): 
 
 証明が既知の最適値と食い違う回 (23 回):
   app1-1 [mixed] 既知 -3.0  当方 optimal -3.0  CP-SAT infeasible None
@@ -334,17 +334,10 @@
 
 問題ごと (PI 当方 / CP-SAT、主ギャップ 当方 / CP-SAT、CP-SAT の差が大きい順):
   bnatt400 [bin,other] PI 1.000 / 0.006  gap 1.0000 / 0.0000  first 60.0 / 0.4
-  icir97_tension [mixed,other] (履歴外し) PI 0.998 / 0.005  gap 0.0092 / 0.0008  first 0.3 / 0.2
-  seymour [bin,sppc] (履歴外し) PI 0.998 / 0.011  gap 0.0047 / 0.0024  first 1.1 / 0.2
   neos-3216931-puriri [mixed,sppc] PI 1.000 / 0.018  gap 1.0000 / 0.0000  first 60.0 / 1.0
-  decomp2 [bin,other] (履歴外し) PI 1.000 / 0.021  gap 0.0000 / 0.0000  first 60.0 / 1.2
-  lectsched-5-obj [int,other] (履歴外し) PI 1.000 / 0.035  gap 0.4419 / 0.0000  first 5.8 / 1.9
-  seymour1 [mixed,other] (履歴外し) PI 0.998 / 0.038  gap 0.0000 / 0.0312  first 1.2 / 0.2
-  physiciansched6-2 [mixed,other] (履歴外し) PI 0.966 / 0.014  gap 0.0000 / 0.0000  first 3.5 / 0.8
-  n5-3 [mixed,other] (履歴外し) PI 0.975 / 0.093  gap 0.0000 / 0.0343  first 0.1 / 0.3
-  fiber [mixed,other] (履歴外し) PI 0.873 / 0.001  gap 0.0000 / 0.0000  first 0.1 / 0.1
   neos-933966 [mixed,other] PI 0.992 / 0.132  gap 0.9917 / 0.0275  first 4.5 / 0.6
   ex10 [bin,other] PI 0.926 / 0.112  gap 0.0000 / 0.0000  first 55.6 / 6.7
+  academictimetablesmall [bin,other] PI 1.000 / 0.187  gap 1.0000 / 0.0000  first 13.9 / 4.5
   neos-5107597-kakapo [mixed,other] PI 0.827 / 0.067  gap 0.8122 / 0.0000  first 3.3 / 0.3
   comp07-2idx [int,other] PI 0.851 / 0.113  gap 0.7692 / 0.0000  first 3.5 / 1.3
   neos-3555904-turama [bin,other] PI 0.835 / 0.122  gap 0.0432 / 0.0000  first 49.6 / 7.3
@@ -354,6 +347,8 @@
   brazil3 [int,other] PI 0.928 / 0.381  gap 0.9158 / 0.2000  first 5.6 / 0.9
   ex9 [bin,other] PI 0.558 / 0.020  gap 0.0000 / 0.0000  first 33.5 / 1.2
   physiciansched3-3 [mixed,sppc] PI 1.000 / 0.464  gap 1.0000 / 0.2078  first 60.0 / 18.8  viol 2.8e-10
+  physiciansched6-2 [mixed,other] PI 0.550 / 0.014  gap 0.0000 / 0.0000  first 3.5 / 0.8
+  lectsched-5-obj [int,other] PI 0.552 / 0.035  gap 0.3514 / 0.0000  first 6.0 / 1.9
   splice1k1 [int,other] PI 0.733 / 0.244  gap 0.6929 / 0.0000  first 7.8 / 12.9
   rail01 [bin,other] PI 1.000 / 0.518  gap 1.0000 / 0.2958  first 60.0 / 13.4
   map16715-04 [mixed,other] PI 0.533 / 0.063  gap 0.4144 / 0.0000  first 12.2 / 2.4
@@ -366,6 +361,7 @@
   sorrell3 [bin,other] PI 0.496 / 0.097  gap 0.1875 / 0.0625  first 22.8 / 2.1
   rococoB10-011000 [int,sppc] PI 0.473 / 0.075  gap 0.3765 / 0.0643  first 1.4 / 0.1
   neos-2746589-doon [mixed,other] PI 1.000 / 0.613  gap 1.0000 / 0.0415  first 60.0 / 32.0  viol 9.2e-13
+  neos-5052403-cygnet [bin,sppc] PI 0.939 / 0.574  gap 0.1165 / 0.2288  first 11.9 / 25.4
   k1mushroom [int,other] PI 0.640 / 0.277  gap 0.1825 / 0.0000  first 10.3 / 16.0
   chromaticindex1024-7 [bin,other] PI 0.441 / 0.090  gap 0.0000 / 0.0000  first 26.4 / 5.4
   neos-1456979 [mixed,other] PI 0.376 / 0.036  gap 0.0881 / 0.0000  first 1.8 / 1.2
@@ -373,7 +369,6 @@
   supportcase33 [int,other] PI 0.377 / 0.077  gap 0.0000 / 0.0000  first 6.5 / 4.0
   supportcase42 [mixed,other] PI 0.437 / 0.141  gap 0.0302 / 0.0302  first 24.7 / 2.2
   comp21-2idx [int,other] PI 0.722 / 0.437  gap 0.6105 / 0.2885  first 4.0 / 0.8
-  neos-5052403-cygnet [bin,sppc] (履歴外し) PI 0.857 / 0.574  gap 0.0667 / 0.2288  first 10.9 / 25.4
   co-100 [bin,other] PI 0.753 / 0.474  gap 0.6398 / 0.0101  first 18.5 / 25.7
   ns1830653 [mixed,other] PI 0.287 / 0.010  gap 0.1270 / 0.0000  first 3.0 / 0.2
   atlanta-ip [mixed,other] PI 0.388 / 0.116  gap 0.0425 / 0.0000  first 15.7 / 5.7  viol 1.8e-15
@@ -382,7 +377,7 @@
   supportcase6 [int,other] PI 0.749 / 0.490  gap 0.4389 / 0.2806  first 28.5 / 11.3
   glass4 [mixed,other] PI 0.265 / 0.006  gap 0.2500 / 0.0000  first 0.3 / 0.0
   piperout-08 [mixed,other] PI 0.296 / 0.039  gap 0.0000 / 0.0000  first 17.8 / 2.0
-  mzzv42z [int,sppc] (履歴外し) PI 0.286 / 0.043  gap 0.0000 / 0.0000  first 10.4 / 2.2
+  mzzv42z [int,sppc] PI 0.289 / 0.043  gap 0.0000 / 0.0000  first 11.5 / 2.2
   tbfp-network [bin,other] PI 0.777 / 0.537  gap 0.6748 / 0.2453  first 17.1 / 17.9
   rail02 [bin,other] PI 1.000 / 0.780  gap 1.0000 / 0.3940  first 60.0 / 36.7
   piperout-27 [mixed,other] PI 0.255 / 0.045  gap 0.0000 / 0.0000  first 15.3 / 2.3
@@ -397,7 +392,7 @@
   qap10 [bin,other] PI 0.165 / 0.025  gap 0.0341 / 0.0000  first 4.3 / 1.3
   square41 [int,sppc] PI 1.000 / 0.870  gap 1.0000 / 0.8214  first 60.0 / 13.2
   wachplan [int,other] PI 0.120 / 0.004  gap 0.0000 / 0.0000  first 7.2 / 0.2
-  neos-4387871-tavua [mixed,other] (履歴外し) PI 0.171 / 0.057  gap 0.0868 / 0.0339  first 0.8 / 0.3  viol 1.0e-09
+  neos-4387871-tavua [mixed,other] PI 0.166 / 0.057  gap 0.0565 / 0.0339  first 0.8 / 0.3  viol 1.0e-09
   supportcase18 [bin,other] PI 0.130 / 0.037  gap 0.0588 / 0.0204  first 2.8 / 1.0
   cbs-cta [mixed,other] PI 0.283 / 0.194  gap 0.0000 / 0.0000  first 2.2 / 1.0
   traininstance6 [mixed,other] PI 0.089 / 0.005  gap 0.0060 / 0.0000  first 3.8 / 0.3
@@ -409,6 +404,7 @@
   radiationm18-12-05 [mixed,other] PI 0.072 / 0.015  gap 0.0010 / 0.0002  first 4.3 / 0.9
   neos-950242 [int,other] PI 0.074 / 0.021  gap 0.0000 / 0.0000  first 4.4 / 1.3
   neos-1171448 [mixed,other] PI 0.085 / 0.032  gap 0.0000 / 0.0065  first 4.8 / 0.8
+  seymour [bin,sppc] PI 0.062 / 0.011  gap 0.0047 / 0.0024  first 1.1 / 0.2
   rococoC10-001000 [int,other] PI 0.055 / 0.005  gap 0.0069 / 0.0000  first 0.4 / 0.1
   30n20b8 [int,other] PI 0.125 / 0.076  gap 0.0000 / 0.0000  first 7.4 / 4.0
   supportcase40 [mixed,other] PI 0.175 / 0.126  gap 0.0035 / 0.1114  first 10.3 / 0.3
@@ -424,18 +420,19 @@
   glass-sc [bin,sppc] PI 0.044 / 0.005  gap 0.0000 / 0.0000  first 0.7 / 0.1
   ns1208400 [mixed,other] PI 0.048 / 0.009  gap 0.0000 / 0.0000  first 2.9 / 0.6  viol 1.0e-10
   air05 [bin,sppc] PI 0.154 / 0.116  gap 0.0000 / 0.0745  first 7.9 / 1.4
-  academictimetablesmall [bin,other] (履歴外し) PI 0.220 / 0.187  gap 1.0000 / 0.0000  first 13.2 / 4.5
   neos-827175 [mixed,other] PI 0.057 / 0.024  gap 0.0000 / 0.0000  first 3.4 / 1.4
   neos-2987310-joes [mixed,other] PI 0.101 / 0.070  gap 0.0000 / 0.0000  first 6.0 / 3.6
-  neos-1171737 [mixed,other] (履歴外し) PI 0.066 / 0.036  gap 0.0385 / 0.0154  first 1.0 / 0.3
   cvs16r128-89 [bin,other] PI 0.095 / 0.066  gap 0.0103 / 0.0515  first 1.7 / 0.3
+  neos-1171737 [mixed,other] PI 0.062 / 0.036  gap 0.0103 / 0.0154  first 0.9 / 0.3
   markshare_4_0 [mixed,other] PI 0.028 / 0.003  gap 0.0000 / 0.0000  first 0.0 / 0.0
+  icir97_tension [mixed,other] PI 0.030 / 0.005  gap 0.0038 / 0.0008  first 0.2 / 0.2
   neos-4338804-snowy [mixed,other] PI 0.026 / 0.001  gap 0.0041 / 0.0000  first 0.5 / 0.1
   ic97_potential [mixed,other] PI 0.030 / 0.006  gap 0.0015 / 0.0035  first 1.4 / 0.0
   roll3000 [mixed,other] PI 0.072 / 0.048  gap 0.0000 / 0.0156  first 3.3 / 0.9
   10teams [mixed,sppc] PI 0.026 / 0.003  gap 0.0000 / 0.0000  first 1.3 / 0.1
   graph20-20-1rand [bin,other] PI 0.025 / 0.003  gap 0.0000 / 0.0000  first 1.2 / 0.1
   fastxgemm-n2r6s0t2 [mixed,other] PI 0.028 / 0.009  gap 0.0000 / 0.0000  first 0.4 / 0.2
+  seymour1 [mixed,other] PI 0.051 / 0.038  gap 0.0000 / 0.0312  first 1.2 / 0.2
   unitcal_7 [mixed,other] PI 0.134 / 0.121  gap 0.0443 / 0.0247  first 5.6 / 5.5
   bppc4-08 [mixed,other] PI 0.035 / 0.025  gap 0.0185 / 0.0000  first 0.3 / 0.4
   neos-3046615-murg [mixed,other] PI 0.011 / 0.001  gap 0.0012 / 0.0000  first 0.2 / 0.0
@@ -449,6 +446,7 @@
   misc07 [mixed,sppc] PI 0.004 / 0.001  gap 0.0000 / 0.0000  first 0.1 / 0.0
   graphdraw-domain [mixed,sppc] PI 0.062 / 0.060  gap 0.0000 / 0.0381  first 0.2 / 0.0
   h80x6320d [mixed,other] PI 0.090 / 0.088  gap 0.0000 / 0.0013  first 1.3 / 2.8
+  fiber [mixed,other] PI 0.003 / 0.001  gap 0.0000 / 0.0000  first 0.1 / 0.1
   assign1-5-8 [mixed,other] PI 0.003 / 0.001  gap 0.0000 / 0.0000  first 0.1 / 0.0
   p0201 [bin,other] PI 0.002 / 0.000  gap 0.0000 / 0.0000  first 0.1 / 0.0
   flugpl [mixed,other] PI 0.002 / 0.000  gap 0.0000 / 0.0000  first 0.1 / 0.0
@@ -468,7 +466,6 @@
   app1-2 [mixed,other] PI 1.000 / 1.000  gap 1.0000 / 1.0000  first 60.0 / 60.0
   neos-1354092 [int,sppc] PI 1.000 / 1.000  gap 1.0000 / 1.0000  first 60.0 / 60.0
   satellites2-60-fs [mixed,other] PI 1.000 / 1.000  gap 1.0000 / 1.0000  first 25.9 / 60.0
-  fhnw-binpack4-48 [mixed,other] (履歴外し) PI 1.000 / 1.000  gap 0.0000 / 0.0000  first 60.0 / 60.0
   supportcase19 [int,other] PI 1.000 / 1.000  gap 1.0000 / 1.0000  first 60.0 / 60.0
   neos-5114902-kasavu [mixed,other] PI 1.000 / 1.000  gap 0.6299 / 1.0000  first 60.0 / 60.0
   s250r10 [mixed,other] PI 1.000 / 1.000  gap 1.0000 / 1.0000  first 60.0 / 60.0
@@ -479,8 +476,6 @@
   bab6 [bin,other] PI 1.000 / 1.000  gap 1.0000 / 1.0000  first 60.0 / 60.0
   triptim1 [mixed,other] PI 1.000 / 1.000  gap 1.0000 / 1.0000  first 60.0 / 60.0
   highschool1-aigio [int,other] PI 1.000 / 1.000  gap 1.0000 / 1.0000  first 60.0 / 10.3
-  ns1116954 [mixed,other] (履歴外し) PI 1.000 / 1.000  gap 0.0000 / 0.0000  first 60.0 / 60.0
-  neos-3004026-krka [int,other] (履歴外し) PI 1.000 / 1.000  gap 0.0000 / 0.0000  first 60.0 / 60.0
   netdiversion [bin,other] PI 1.000 / 1.000  gap 0.9999 / 1.0000  first 20.5 / 60.0
   neos-848589 [mixed,other] PI 1.000 / 1.000  gap 0.9995 / 1.0000  first 24.4 / 60.0
   binkar10_1 [mixed,other] PI 0.003 / 0.003  gap 0.0000 / 0.0011  first 0.1 / 0.1
@@ -497,6 +492,7 @@
   dcmulti [mixed,other] PI 0.002 / 0.014  gap 0.0000 / 0.0014  first 0.1 / 0.3
   markshare2 [mixed,other] PI 0.953 / 0.966  gap 0.9474 / 0.9524  first 0.0 / 0.0
   cost266-UUE [mixed,other] PI 0.097 / 0.112  gap 0.0043 / 0.0899  first 2.5 / 0.2
+  decomp2 [bin,other] PI 0.002 / 0.021  gap 0.0000 / 0.0000  first 60.0 / 1.2
   exp-1-500-5-5 [mixed,other] PI 0.021 / 0.039  gap 0.0000 / 0.0000  first 0.3 / 0.1
   mas74 [mixed,other] PI 0.006 / 0.028  gap 0.0000 / 0.0179  first 0.1 / 0.0
   hypothyroid-k1 [int,other] PI 0.018 / 0.040  gap 0.0000 / 0.0000  first 1.1 / 2.3
@@ -516,6 +512,7 @@
   eil33-2 [bin,sppc] PI 0.061 / 0.112  gap 0.0000 / 0.0560  first 1.4 / 2.7
   timtab1 [mixed,other] PI 0.024 / 0.078  gap 0.0000 / 0.0734  first 0.3 / 0.0  viol 9.4e-21
   rmatr100-p10 [mixed,other] PI 0.026 / 0.081  gap 0.0000 / 0.0298  first 0.9 / 0.4
+  n5-3 [mixed,other] PI 0.037 / 0.093  gap 0.0000 / 0.0343  first 0.1 / 0.3
   mc11 [mixed,other] PI 0.009 / 0.070  gap 0.0000 / 0.0175  first 0.2 / 0.1
   neos5 [mixed,other] PI 0.001 / 0.063  gap 0.0000 / 0.0625  first 0.0 / 0.0
   supportcase26 [mixed,other] PI 0.033 / 0.097  gap 0.0085 / 0.0968  first 0.1 / 0.0  viol 2.2e-16
@@ -546,10 +543,10 @@
   rail507 [mixed,sppc] PI 0.138 / 0.315  gap 0.0595 / 0.1553  first 4.5 / 4.9
   sp98ar [bin,sppc] PI 0.083 / 0.276  gap 0.0331 / 0.1019  first 1.9 / 7.1
   sp97ar [bin,sppc] PI 0.086 / 0.283  gap 0.0455 / 0.1244  first 1.4 / 4.0
+  sing326 [mixed,other] PI 0.717 / 0.923  gap 0.4184 / 0.8417  first 24.5 / 5.6  viol 2.3e-13
   s100 [bin,other] PI 0.793 / 1.000  gap 0.1046 / 1.0000  first 46.1 / 60.0
   fast0507 [bin,sppc] PI 0.127 / 0.343  gap 0.0333 / 0.2402  first 4.4 / 4.0
   n3div36 [bin,sppc] PI 0.107 / 0.325  gap 0.0522 / 0.1583  first 1.5 / 8.9
-  sing326 [mixed,other] (履歴外し) PI 0.697 / 0.923  gap 0.9843 / 0.8417  first 23.6 / 5.6  viol 2.3e-13
   thor50dday [mixed,other] PI 0.544 / 0.773  gap 0.0121 / 0.6871  first 5.5 / 4.8
   neos-5049753-cuanza [mixed,other] PI 0.727 / 0.993  gap 0.4909 / 0.8629  first 27.8 / 56.9
   rocII-5-11 [mixed,other] PI 0.705 / 1.000  gap 0.1535 / 1.0000  first 24.5 / 60.0
@@ -581,4 +578,7 @@
   rocI-4-11 [mixed,other] PI 0.144 / 1.000  gap 0.0000 / 1.0000  first 6.1 / 60.0
   qiu [mixed,other] PI 0.078 / 1.000  gap 0.0000 / 1.0000  first 0.2 / 60.0
   sct2 [mixed,other] PI 0.059 / 1.000  gap 0.0000 / 1.0000  first 0.4 / 0.3  viol 4.3e-19
+  ns1116954 [mixed,other] PI 0.050 / 1.000  gap 0.0000 / 0.0000  first 60.0 / 60.0
   neos-3627168-kasai [mixed,other] PI 0.015 / 1.000  gap 0.0000 / 1.0000  first 0.7 / 60.0
+  neos-3004026-krka [int,other] PI 0.004 / 1.000  gap 0.0000 / 0.0000  first 60.0 / 60.0
+  fhnw-binpack4-48 [mixed,other] PI 0.002 / 1.000  gap 0.0000 / 0.0000  first 60.0 / 60.0
