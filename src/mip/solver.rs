@@ -1206,6 +1206,9 @@ pub(super) struct Solver<'a, L: MipLp> {
     shave: Option<ObjShave>,
     /// 試作 `ENOMOTO_MIP_OBJSHAVE=d` の判定の状態 (主だけ、[`Solver::objshave_decide`])
     shave_dec: ShaveDecide,
+    /// 試作 `ENOMOTO_MIP_HYBRID` の `s` の時分けの勘定 (主だけ、[`Solver::hybrid_shave_tick`])。`Some` で作ろうとした後 (作れなかった問題でも
+    /// もう試さない)
+    hy_shave: Option<HyShave>,
     /// RENS の固定率の記録 (成功したときの固定率の合計と回数、サブ MIP が実行不能だったときの合計と回数)。
     pub(super) rens_succ: (f64, u32),
     pub(super) rens_infeas: (f64, u32),
@@ -4872,6 +4875,11 @@ impl ShaveShared {
     /// 最良値 `ub` より下の格子の点までに抑える。`interrupted` が試しの後に真なら (木が止まった・止める合図) 結果を捨てる。
     /// 戻り値は (試したか, 証明したか)
     fn try_once(&self, l_hint: f64, ub: f64, interrupted: &dyn Fn() -> bool) -> (bool, bool) {
+        self.try_once_cap(l_hint, ub, interrupted, f64::INFINITY)
+    }
+
+    /// [`Self::try_once`] の 1 回の時間を `cap` 秒までに抑える形 (試作 `ENOMOTO_MIP_HYBRID` の `s` の時分け: 貯えの分だけ回す)
+    fn try_once_cap(&self, l_hint: f64, ub: f64, interrupted: &dyn Fn() -> bool, cap: f64) -> (bool, bool) {
         use std::sync::atomic::Ordering;
         let left = self.deadline.saturating_duration_since(Instant::now()).as_secs_f64();
         if left <= 0.0 || self.stop.load(Ordering::Relaxed) {
@@ -4916,7 +4924,7 @@ impl ShaveShared {
             let c = l + kk * g;
             (c, c, kk, kk <= kfloor * (1.0 + 1e-9))
         };
-        let t = budget.min(left);
+        let t = budget.min(left).min(cap);
         let ts = Instant::now();
         // `j`: 証明の前に、締めた問題 (写しの大域の境界 + 「目的 <= C」) で FJ・Local-MIP を軽く回す。解があれば、この段は示せない
         // (C より良い解がある) ので証明を回さず、見つけた解を主に渡し、証明で解が見つかったときと同じく k を半分にする
@@ -5043,6 +5051,21 @@ impl Drop for ObjShave {
     fn drop(&mut self) {
         self.st.stop.store(true, std::sync::atomic::Ordering::Relaxed);
     }
+}
+
+/// 試作 `ENOMOTO_MIP_HYBRID` の `s` ([`super::hybrid`]) の時分けの勘定
+pub(super) struct HyShave {
+    /// 下界の専任の共有の状態を作れたか (目的が整数の刻みを取らない問題・写しを作れない問題では `false` のまま、何もしない)
+    on: bool,
+    /// 整数の部分の割合 p0 (h の事前)
+    p0: f64,
+    /// 役を始めた時刻 (求解の始めからの秒)
+    t0: f64,
+    /// 回した秒の和
+    spent: f64,
+    /// 最後に見た木の下界と、それが上がった時刻
+    last_lb: f64,
+    last_imp: f64,
 }
 
 /// `d` の判定の状態 (主だけが持つ): 次に判定する全体のノード数、木に入ったときと前の判定の (ノード数, 木の下界)、判定の回数
@@ -7137,6 +7160,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         par4_stats: [0; 6],
         shave: None,
         shave_dec: ShaveDecide::default(),
+        hy_shave: None,
         rens_succ: (0.0, 0),
         rens_infeas: (0.0, 0),
         node_iters: 0,
@@ -7243,7 +7267,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         tab_memo_mode: 0,
         tab_memo_stats: (0, 0),
         // 試作 `ENOMOTO_MIP_OBJSHAVE`: 同じ一番外の求解の前の求解 (再スタートの前) で下界の専任が示した値を引き継ぐ
-        bisect_lb: if !params.submip && snap.is_none() && objshave_on() { OBJSHAVE_CARRY.with(|c| c.get()) } else { f64::NEG_INFINITY },
+        bisect_lb: if !params.submip && snap.is_none() && (objshave_on() || super::hybrid::has('s')) { OBJSHAVE_CARRY.with(|c| c.get()) } else { f64::NEG_INFINITY },
         bisect_frac: 0.5,
         bisect_last: 0,
         bisect_secs: 0.0,
@@ -13817,7 +13841,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // (再スタートの後も入れる。再スタートの solver は時刻を 0 から数え、解はその solver の問題の空間で試すので、貯えは
         // 始めからやり直し (回した回数・当たった回数は引き継ぐ、5 版目)。再スタートの前だけだと、30n20b8 は早い解 353 のあと木の再スタートで止まり、302 に届かなかった。
         // analysis/t1primal_20261126 8 節)
-        if super::t1primal::enabled() && mip_threads() == 1 && !self.params.submip && self.snap.is_none() && !proof_only() && self.fj_thread.is_none() && !self.root_gap_closed() {
+        // 試作 `ENOMOTO_MIP_HYBRID` の `l` ([`super::hybrid`]): スレッド数によらず同じ時分けを使う (2 スレッド以上では FJ のスレッドが
+        // 止まった後、木のノードで始める)
+        if ((super::t1primal::enabled() && mip_threads() == 1) || super::hybrid::has('l')) && !self.params.submip && self.snap.is_none() && !proof_only() && self.fj_thread.is_none() && !self.root_gap_closed() {
             self.t1primal_start();
             self.t1primal_tick(true);
         }
@@ -15962,6 +15988,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     None => continue,
                 }
             }
+            // 試作 `ENOMOTO_MIP_HYBRID` の `s` ([`super::hybrid`]): 貯えがたまっていれば、主が目的値の shaving を 1 回試す (時分け)
+            if super::hybrid::has('s') && plunge.is_none() && !first && self.snap.is_none() && !self.params.submip && self.watch.is_none() && !objshave_on() {
+                self.hybrid_shave_tick();
+            }
             // 試作 `ENOMOTO_MIP_OBJSHAVE`: 下界の専任が示した「この値未満の解はない」(二分探索と同じ `bisect_lb` に入れる) と見つけた解を受け取る
             if self.shave.is_some() {
                 self.objshave_poll();
@@ -18077,7 +18107,14 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     // 試作 `ENOMOTO_MIP_T1PRIMAL` ([`super::t1primal`]): 貯えがたまっていれば FJ + Local-MIP の補助のスレッドを回す。
                     // 貯えを見るだけなら安いので、潜りの途中のノードでも見る (潜りの頭だけだと、長く潜る 30n20b8 では 40 秒以上
                     // 呼ばれない。analysis/t1primal_20261126 8 節)
-                    if self.t1p.is_some() && heur_ok && node.depth > 0 {
+                    if self.t1p.is_some() && heur_ok && node.depth > 0 && !super::hybrid::has('l') {
+                        self.t1primal_tick(false);
+                    }
+                    // 試作 `ENOMOTO_MIP_HYBRID` の `l` ([`super::hybrid`]): 主と従の木のスレッドがそれぞれ自分の取り分で局所探索の役を回す。
+                    // ヒューリスティクス役のスレッドがいても止めない (役は大近傍探索、こちらは局所探索で、取り分は各スレッドの時間の割合)。
+                    // 証明の段階では回さない
+                    if super::hybrid::has('l') && node.depth > 0 && !self.params.submip && !proof_only() && !self.in_proof_phase() && self.fj_thread.is_none() {
+                        self.t1primal_start();
                         self.t1primal_tick(false);
                     }
                     xp("m_heur");
@@ -30834,22 +30871,81 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
     }
 
-    /// 試作 `ENOMOTO_MIP_OBJSHAVE` (既定では使わない。analysis/objshave_20261126): 下界の専任スレッドを始める。CP-SAT の objective shaving と
-    /// 同じく「目的値 <= 今の下界 + δ」の解があるかを、根の写し ([`TreeSnapshot`]、主と何も共有しない独立の求解) を打ち切り値で解いて調べ、
-    /// 実行不能なら下界を上げる ([`objshave_loop`])。示した値は `ObjShave::lb` で主に渡し、主は `bisect_lb` に入れる (閉じる判定と時間切れの
-    /// 報告の下界は二分探索と同じ処理)。写しの求解の中で打ち切り値から導いたカット・衝突・固定は、その求解の中だけに残り、主には戻らない
-    fn spawn_objshave(&mut self, shared: std::sync::Arc<Portfolio>, pool: &std::sync::Arc<WorkPool>, step: f64, l0: f64) {
-        use std::sync::atomic::{AtomicBool, AtomicU64};
-        if !l0.is_finite() {
+    /// 試作 `ENOMOTO_MIP_HYBRID` の `s` ([`super::hybrid`]): 目的値の shaving を主が時分けで回す (主だけ、木のノードの区切りで呼ぶ)。
+    /// - 初めて呼ばれたとき、目的が整数の刻みを取る問題なら下界の専任の共有の状態を作る ([`Self::make_shave_shared`]、OBJSHAVE と同じ)。
+    /// - 取り分 s = 役の割合の上限 × h × (f + g)/2。h = (証明した回 + 2 p0)/(試した回 + 2)、f = 木の下界が最後に上がってからの時間の割合、
+    ///   g = ギャップ。f・g は試した回数でならす ([`super::adapt::laplace`])。
+    /// - 貯え = s × 木のスレッドの数 × 役を始めてからの秒 − 回した秒 (全 CPU の手間の s の割合。スレッド数によらない)。貯えが根の LP の秒
+    ///   (写しの求解が最低 1 回は解く LP) と Local-MIP の 1 切れの大きい方以上たまったら、貯えの分 (残り時間の半分まで) で 1 回試す。
+    /// 示した下界と見つけた解は、OBJSHAVE と同じく [`Self::objshave_poll`] で受け取る
+    fn hybrid_shave_tick(&mut self) {
+        use std::sync::atomic::Ordering;
+        let now = self.start.elapsed().as_secs_f64();
+        if self.hy_shave.is_none() {
+            let step = self.p.objective_step().filter(|&s| s > 0.0 && s.is_finite());
+            let l0 = self.global_lower_bound();
+            let mut on = false;
+            if let Some(step) = step.filter(|_| l0.is_finite()) {
+                if let Some(st) = self.make_shave_shared(step, l0, "hybrid role prepared") {
+                    self.shave = Some(ObjShave { st, handle: None });
+                    on = true;
+                }
+            }
+            self.hy_shave = Some(HyShave { on, p0: super::hybrid::p0(self.p), t0: now, spent: 0.0, last_lb: l0, last_imp: now });
             return;
         }
-        // 写しから解く求解は根の代わりに写しのノードだけを探索する (ノードが無ければ待ち行列が空で、すぐ「実行不能」で終わる)。
-        // 主のノードを取ると主の札・潜りの積み荷を変えるので、ノードなしで作り、変更なしの根のノード 1 つ (写しの大域の境界の全体)
-        // を入れる。写しの大域の境界は `valid_below` 未満の解を全部含むので、打ち切り値 C <= `valid_below` でこのノードを探索し終えれば
-        // 「C 未満の解はない」
+        let lb = self.global_lower_bound();
+        let Some(hs) = self.hy_shave.as_mut().filter(|h| h.on) else { return };
+        if lb > hs.last_lb {
+            hs.last_lb = lb;
+            hs.last_imp = now;
+        }
+        let Some(st) = self.shave.as_ref().map(|s| s.st.clone()) else { return };
+        let (tries, proved) = (st.stats[0].load(Ordering::Relaxed) as f64, st.stats[1].load(Ordering::Relaxed) as f64);
+        let hs = self.hy_shave.as_ref().unwrap();
+        let span = (now - hs.t0).max(0.0);
+        let h = super::hybrid::hit_rate(proved, tries, hs.p0);
+        let f = super::adapt::laplace(if span > 0.0 { (now - hs.last_imp) / span } else { 1.0 }, tries);
+        let ub = self.incumbent.as_ref().map(|(z, _)| *z);
+        let g = super::adapt::laplace(ub.map_or(1.0, |z| self.gap_frac_at(z)), tries);
+        let share = tunable!("ENOMOTO_T_MIP_HEUR_ROLE_FRAC", 0.25, f64) * h * 0.5 * (f + g);
+        let threads = self.pool.as_ref().map_or(1, |p| p.threads).max(1) as f64;
+        let bank = share * threads * span - hs.spent;
+        let need = self.root_lp_secs.max(tunable!("ENOMOTO_T_MIP_FJ_MIX_SLICE", 0.2, f64).max(0.01));
+        if bank < need {
+            return;
+        }
+        let cap = bank.min(0.5 * self.secs_left());
+        if cap < need {
+            return;
+        }
+        // 写しの求解の止める合図: 木全体の探索が終わったか、止める合図が立ったら結果を捨てる
+        let pool = self.pool.clone();
+        let interrupted = move || pool.as_ref().is_some_and(|p| p.stop.load(Ordering::Relaxed) || p.fin.load(Ordering::Relaxed) || p.halt.load(Ordering::Relaxed));
+        let ts = Instant::now();
+        // 木全体の下界を試しの L に使う
+        if lb.is_finite() && lb > f64::from_bits(st.tree_lb.load(Ordering::Relaxed)) {
+            st.tree_lb.store(lb.to_bits(), Ordering::Relaxed);
+        }
+        let (tried, ok) = st.try_once_cap(f64::NEG_INFINITY, ub.unwrap_or(f64::INFINITY), &interrupted, cap);
+        let used = ts.elapsed().as_secs_f64();
+        let hs = self.hy_shave.as_mut().unwrap();
+        hs.spent += if tried { used } else { need };
+        if self.params.verbose {
+            eprintln!(
+                "MIP: HYBRID s: share {share:.3} (h {h:.3} f {f:.3} g {g:.3} p0 {:.3}), bank {bank:.2}s cap {cap:.2}s, tried {tried} proved {ok} ({used:.2}s), spent {:.2}s ({now:.2}s)",
+                hs.p0, hs.spent
+            );
+        }
+    }
+
+    /// 下界の専任の共有の状態を作る ([`Self::spawn_objshave`] と、試作 `ENOMOTO_MIP_HYBRID` の `s` の [`Self::hybrid_shave_tick`])。
+    /// 根の写しにノードを 1 つ (変更なしの根) だけ入れる。`what` は記録の文言
+    fn make_shave_shared(&mut self, step: f64, l0: f64, what: &str) -> Option<std::sync::Arc<ShaveShared>> {
+        use std::sync::atomic::{AtomicBool, AtomicU64};
         let snap = self.make_snapshot(&Portfolio::new(), &mut None, false);
         let Ok(mut snap) = std::sync::Arc::try_unwrap(snap) else {
-            return;
+            return None;
         };
         snap.nodes = vec![SnapNode { changes: Vec::new(), lower_bound: l0, estimate: l0, depth: 0, branch: None, cut_basis: None, basis: None, dse: None, mem: 0, pbasis: None, changes_p: None, basis_p: None, cwm: None, inh: None }];
         let snap = std::sync::Arc::new(snap);
@@ -30859,16 +30955,15 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let deadline = Instant::now() + Duration::from_secs_f64(if remaining.is_finite() { remaining.max(0.0) } else { 1e9 });
         // 相対ギャップは 0 にする (暫定解 z が C の少し上にあると、ギャップの分だけ C より下で刈り、「C 未満の解はない」が崩れうる)
         let params = MipParams { node_limit: u64::MAX, verbose: false, threads: 1, rel_gap: 0.0, abs_gap: 1e-9, ..self.params };
-        let dynamic = objshave_dynamic();
         if self.params.verbose {
             eprintln!(
                 "MIP: OBJSHAVE: {} (step {step}, lower bound {l0:.10e}, first budget {budget0:.1}s, valid below {:.10e}, {:.2}s)",
-                if dynamic { "role prepared" } else { "thread started" },
+                what,
                 snap.valid_below,
                 self.start.elapsed().as_secs_f64()
             );
         }
-        let st = std::sync::Arc::new(ShaveShared {
+        Some(std::sync::Arc::new(ShaveShared {
             snap,
             params,
             step,
@@ -30886,7 +30981,25 @@ impl<'a, L: MipLp> Solver<'a, L> {
             gap_tol: (self.params.rel_gap, self.params.abs_gap),
             stats: [const { AtomicU64::new(0) }; 8],
             out: std::sync::Mutex::new(Vec::new()),
-        });
+        }))
+    }
+
+    /// 試作 `ENOMOTO_MIP_OBJSHAVE` (既定では使わない。analysis/objshave_20261126): 下界の専任スレッドを始める。CP-SAT の objective shaving と
+    /// 同じく「目的値 <= 今の下界 + δ」の解があるかを、根の写し ([`TreeSnapshot`]、主と何も共有しない独立の求解) を打ち切り値で解いて調べ、
+    /// 実行不能なら下界を上げる ([`objshave_loop`])。示した値は `ObjShave::lb` で主に渡し、主は `bisect_lb` に入れる (閉じる判定と時間切れの
+    /// 報告の下界は二分探索と同じ処理)。写しの求解の中で打ち切り値から導いたカット・衝突・固定は、その求解の中だけに残り、主には戻らない
+    fn spawn_objshave(&mut self, shared: std::sync::Arc<Portfolio>, pool: &std::sync::Arc<WorkPool>, step: f64, l0: f64) {
+        if !l0.is_finite() {
+            return;
+        }
+        // 写しから解く求解は根の代わりに写しのノードだけを探索する (ノードが無ければ待ち行列が空で、すぐ「実行不能」で終わる)。
+        // 主のノードを取ると主の札・潜りの積み荷を変えるので、ノードなしで作り、変更なしの根のノード 1 つ (写しの大域の境界の全体)
+        // を入れる。写しの大域の境界は `valid_below` 未満の解を全部含むので、打ち切り値 C <= `valid_below` でこのノードを探索し終えれば
+        // 「C 未満の解はない」
+        let dynamic = objshave_dynamic();
+        let Some(st) = self.make_shave_shared(step, l0, if dynamic { "role prepared" } else { "thread started" }) else {
+            return;
+        };
         if dynamic {
             let _ = pool.shave.set(st.clone());
             self.shave = Some(ObjShave { st, handle: None });

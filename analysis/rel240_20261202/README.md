@@ -1,0 +1,84 @@
+# rel240: MIPLIB 240 問で PyPI 0.2.1・今の既定・既定の候補を比べる (2026-12-02、親の依頼・利用者の指示)
+
+取りまとめ: GGo5。台本は analysis/combo3_20261126/s2 の写し (組を 3 設定に、v021 を別の venv で動かす形に直した)。
+
+## 1. 設定 (種 1、上限 600 秒、1 スレッドと 4 スレッド) — `cfg.py`
+
+| 名前 | 中身 |
+|---|---|
+| `v021_t1`・`v021_t4` | PyPI の enomoto-solver 0.2.1 の既定 (`<repo>/.v021env`、wheel は枝 wheels-v021 のもの) |
+| `def_t1`・`def_t4` | 固定した版 (2 節) の既定 (COMPSPLIT・MCF_REPAIR・ROOTLP_SCALE_RACE・G5SEQ_SCALE・FORCEQ_INT・OVERRUN_DL・DLSTRICT などが既定) |
+| `cand_t1`・`cand_t4` | def + `ENOMOTO_MIP_DEPDROP=s`・`ENOMOTO_MIP_ROWDOM=1`・`ENOMOTO_MIP_GFRST=1`・`ENOMOTO_MIP_VB_RELAX=1` |
+
+候補の値の出どころ: DEPDROP=s は analysis/depdrop3_20261201 (93〜99 行、次のまとめての計測に入れる候補)、ROWDOM は analysis/rowdom_20261201
+(`=c` は数えるだけ、`=1` が外す形)、GFRST・VB_RELAX は analysis/bighighs_20261201 の D (analysis/treebound_20261201 §5・§7、どちらも `!= "0"` で入る)。
+
+- 6 設定 × 240 問 = 1440 回。同じ (問題, スレッド) の 3 設定は同じ分担で続けて回す (組、組の中の順は組ごとにずらす)。
+- 分担: `python plan.py` → shards.json (16 分担)。見積りは combo3 s2 の既定の wall を 3 設定に使う (計 160 時間)。分担 0 (GGo5、
+  ほかの機械より 20〜25% 遅い) は 8.1 時間、ほかは各 10.1 時間。
+- 暫定解の履歴: 行の `result.trace` ([[秒, 値], ...]) に、診断 `ENOMOTO_MIP_TRACE_INC` (求解の道筋は変えない、analysis/cpsat_20261202) の
+  `MIP-INC` 行を残す (2026-12-02 09:0x に追加。追加前に回し始めた行はない)。0.2.1 にはこの診断がないので v021 の履歴は空 →
+  primal integral は cand/def だけで比べ、v021 との比べは主ギャップ (制限時間の時点) で見る。
+- 行の `ver` 欄: v021 は `pypi-0.2.1`、def・cand は `cur-<入れた enomoto_solver のチェックアウトのコミット>` (pyproject の版の名前は
+  今の版も 0.2.1 のままなので、版の名前では区別しない)。`commit` 欄は台本のあるチェックアウトの HEAD。
+
+## 2. 版と確かめ
+
+- 版: **de61ce3414** (src・python・Cargo・pyproject の最後の変更は ae0653ea5b、DLSTRICT の既定化)。全分担がこの版のソースで回す。
+- cargo test (GGo5): 432 通過。
+- check_default (GGo5): 既定は 6 問とも一致 (mik-250-20-75-4 3969・markshare_4_0 216850)。cand は exp-1-500-5-5 (ノード 9 → 1)・qnet1
+  (4 → 15) の道筋が変わり、目的値は同じ (qnet1 は DEPDROP=s の既知の変化、depdrop3 の 97 行)。
+- cand の fuzz (`fuzz_cand.sh`、release019 の 7 本を 4 部品をまとめた形で、de61ce3414): **誤答 0** (fuzz_tiny 400×2・fuzz_highs 300・fuzz_objint 1000×2・fuzz_slack 1000×2、`fuzz_cand.out`)。
+- 台本の試し (air05、上限 5〜15 秒、6 設定): v021 は .v021env の 0.2.1、def・cand は今の版で動くことを確かめた。
+
+## 3. 手伝いの子が回す手順 (分担 K)
+
+ほかの仕事と同じ入れ物で回すときは、計測専用の worktree を作る (`pip install -e .` はその入れ物の enomoto_solver をその worktree に向けるので、
+同じ入れ物で別の計測やビルドを同時にしない)。
+
+```bash
+# 1. worktree を作り、決めた版のソースにする
+cd /home/user/enomoto_solver
+git fetch origin ccr-1beed81b-ex0uhq && git merge --no-edit FETCH_HEAD
+git worktree add --detach /home/user/es_rel240 FETCH_HEAD
+cd /home/user/es_rel240
+git diff --stat de61ce3414 HEAD -- src python Cargo.toml Cargo.lock pyproject.toml   # 空なら次へ。空でなければ:
+#   git checkout de61ce3414 -- src python Cargo.toml Cargo.lock pyproject.toml
+ln -s /home/user/enomoto_solver/.miplib_cache .miplib_cache   # 問題のファイルを使い回す (なければ自動で取りに行く)
+# 2. ビルドと確かめ
+cargo test --release --lib                                    # (python のリンクの指定はその機械のいつもの形で)
+pip install -e .
+python -c "import highspy" || pip install highspy==1.15.1
+python analysis/protoscreen_20261124/check_default.py          # 「全部一致」になること (mik-250-20-75-4 3969・markshare_4_0 216850)
+# 3. PyPI 0.2.1 を別の venv に入れる (PyPI から enomoto-solver を取らない。wheel は枝 wheels-v021 に 1 つだけ置いてある)
+git fetch origin wheels-v021
+git show FETCH_HEAD:enomoto_solver-0.2.1-cp39-abi3-manylinux_2_28_x86_64.whl > /tmp/enomoto_solver-0.2.1-cp39-abi3-manylinux_2_28_x86_64.whl
+sha256sum /tmp/enomoto_solver-0.2.1-cp39-abi3-manylinux_2_28_x86_64.whl   # 50372d9388e7f685252dad0057679f9136161410e9c8d7464d4b1f2513751d3f
+sh scripts/setup_pypi.sh 0.2.1 /tmp/enomoto_solver-0.2.1-cp39-abi3-manylinux_2_28_x86_64.whl   # → .v021env (worktree の根)、最後に「v021 0.2.1 …」
+# 4. 計測 (run_in_background・timeout 7200000。2 時間の上限で止まったら同じコマンドで回し直す。setsid・nohup は使わない)
+python analysis/rel240_20261202/run.py K                      # → analysis/rel240_20261202/res_sK.jsonl (worktree の中)
+python analysis/rel240_20261202/prog.py                       # 進み
+```
+
+- 計測の途中でビルドし直さない。worktree の src・python/ を変える取り込みもしない。ソルバーは同時に 1 つ。
+- wheels-v021 の枝には何も push しない。開発の枝に wheel を commit しない (.v021env は .gitignore 済み)。
+- 結果の取り込み (区切りごと、こまめに): 本体のチェックアウトに写して commit し、取り込んでから push する (fetch + merge のみ)。
+  ```bash
+  cd /home/user/enomoto_solver
+  cp /home/user/es_rel240/analysis/rel240_20261202/res_sK.jsonl analysis/rel240_20261202/
+  git add analysis/rel240_20261202/res_sK.jsonl && git commit -m "rel240: 分担 K の途中の結果"
+  git fetch origin ccr-1beed81b-ex0uhq && git merge --no-edit FETCH_HEAD && git push -u origin ccr-1beed81b-ex0uhq
+  ```
+
+## 4. 割り当て
+
+| 分担 | 回す子 | 分担 | 回す子 |
+|---|---|---|---|
+| 0 | GGo5 | 8 | FMjE |
+| 1 | FVbj | 9 | Gw2y |
+| 2 | HwBw | 10 | Ei45 |
+| 3 | FcsJ | 11 | FinV |
+| 4 | GZRx | 12 | EugJ |
+| 5 | HEQ1 | 13 | GtSC |
+| 6 | GcYE | 14 | J2Uo |
+| 7 | FKBv | 15 | HsTC |
