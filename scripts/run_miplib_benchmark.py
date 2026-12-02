@@ -55,18 +55,34 @@ def _read_our_model_compat(bh, path):
     model, n_constraints, nnz = bh._build_our_model(lp)
     return model, n_constraints, nnz, names
 
+def _ends_with_endata(path: Path) -> bool:
+    """ファイルの最後の空でない行が ENDATA か (末尾の 4 KiB だけ読む)。"""
+    with open(path, "rb") as f:
+        f.seek(max(0, path.stat().st_size - 4096))
+        lines = [ln.strip() for ln in f.read().splitlines() if ln.strip()]
+    return bool(lines) and lines[-1].upper().startswith(b"ENDATA")
+
+
 def fetch(name: str, cache: Path) -> Path:
     """`name` の MPS を取得して展開し、そのパスを返す。"""
     cache.mkdir(parents=True, exist_ok=True)
     mps = cache / f"{name}.mps"
     if mps.exists() and mps.stat().st_size > 0:
-        return mps
-    gz = cache / f"{name}.mps.gz"
+        if _ends_with_endata(mps):
+            return mps
+        # 最後の行が ENDATA でない (途中で切れた。analysis/sq47wrong_20261202) ものは取り直す
+        print(f"{name}: {mps} does not end with ENDATA (truncated?), fetching again", file=sys.stderr)
+        mps.unlink()
+    # 取得・展開は一時ファイル (.part) に書いてから名前を変える (analysis/sq47wrong_20261202): 途中で止まると (ディスク不足・中断)
+    # 半端な .mps が残り、上の「大きさが 0 でなければ使う」で次からも使われて、切れた別の問題を解いていた (square47 の誤答)
+    gz = cache / f"{name}.mps.gz.part"
+    part = cache / f"{name}.mps.part"
     with urllib.request.urlopen(BASE_URL + f"{name}.mps.gz", timeout=120) as r, open(gz, "wb") as f:
         shutil.copyfileobj(r, f)
-    with gzip.open(gz, "rb") as src, open(mps, "wb") as dst:
+    with gzip.open(gz, "rb") as src, open(part, "wb") as dst:
         shutil.copyfileobj(src, dst)
     gz.unlink()
+    part.rename(mps)
     return mps
 
 

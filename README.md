@@ -259,7 +259,7 @@ Format:
 
 - The file is first read as free format (fields separated by blanks). Fixed-format files whose names contain no blanks read the same way (MIPLIB and Mittelmann instances are written like this).
 - Only if that fails (for example a row defined twice, or a line with the wrong number of fields), the data lines are read again by fixed-format columns: 2–3, 5–12, 15–22, 25–36, 40–47 and from 50 on. Names may then contain blanks (Netlib `forplan` has rows such as `DEDO3 1R`). HiGHS falls back from free to fixed format in the same way. If the fixed-format reading fails too, the error of the free-format reading is reported.
-- Sections: `NAME`, `OBJSENSE` (`MAX`/`MAXIMIZE`/`MIN`/`MINIMIZE`, on the same line or the next; `OBJSENS` is accepted too), `ROWS` (`N`/`L`/`G`/`E`), `COLUMNS` (integer columns between `'MARKER'` `'INTORG'` and `'INTEND'`), `RHS`, `RANGES`, `BOUNDS` (`UP`/`LO`/`FX`/`FR`/`MI`/`PL`/`BV`/`LI`/`UI`) and `ENDATA`. Lines starting with `*` are comments.
+- Sections: `NAME`, `OBJSENSE` (`MAX`/`MAXIMIZE`/`MIN`/`MINIMIZE`, on the same line or the next; `OBJSENS` is accepted too), `ROWS` (`N`/`L`/`G`/`E`), `COLUMNS` (integer columns between `'MARKER'` `'INTORG'` and `'INTEND'`), `RHS`, `RANGES`, `BOUNDS` (`UP`/`LO`/`FX`/`FR`/`MI`/`PL`/`BV`/`LI`/`UI`) and `ENDATA`. Lines starting with `*` are comments. A file without `ENDATA` is rejected as truncated.
 
 The conventions follow HiGHS:
 
