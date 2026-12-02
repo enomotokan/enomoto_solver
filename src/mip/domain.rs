@@ -85,6 +85,9 @@ pub enum ConflictSrc {
 pub enum ConflictStart<'a> {
     Src(ConflictSrc),
     Proof(&'a [(usize, f64)], f64),
+    /// 試作 `ENOMOTO_MIP_LCG2` ([`super::lcg`]): 全部の文字 (列, 上限か, 値) が成り立っている学んだ節 (同時には成り立たない組)。
+    /// 各文字を成り立たせた最後の変更から始める
+    Lits(&'a [(usize, bool, f64)]),
 }
 
 /// 変数の定義域。
@@ -1579,9 +1582,18 @@ impl Domain {
                 }
                 owned = f(c.reason);
                 let (cf, rhs) = owned.as_ref()?;
-                // 試作 `ENOMOTO_MIP_LIT_EXPLAIN=g`: 右辺が NaN の写しはリテラルの衝突 (行の係数の符号が文字の側)。ほかの文字を真にした最後の変更で説明する
+                // 右辺が NaN の写しはリテラルの衝突 (行の係数の符号が文字の側: 上限の文字は −1、下限は +1)。試作 `ENOMOTO_MIP_LIT_EXPLAIN=g`
+                // (正の NaN) と試作 `ENOMOTO_MIP_LCG2` の表の行 (負の NaN) で同じ説明: ほかの文字を真にした最後の変更で説明する。
+                // 外すのは、締めた向きと逆の側の同じ列の文字 (否定を課した文字) だけ。同じ列の文字を全部外すと誤る: 一般の整数列では
+                // 1 つの節に同じ列の文字が 2 つ入りうる (x >= 62 と x <= 70 から x >= 62 の否定 x <= 61 を課したとき、x <= 70 を成り立たせた
+                // 変更も説明に要る。外すと説明が足りず、成り立たない節を学ぶ。analysis/explainfix_20261202)。既定の `sig` はここを通らない
                 if rhs.is_nan() {
-                    return Some(cf.iter().filter(|&&(j, _)| j != c.col).filter_map(|&(j, a)| latest_before(j, a < 0.0, k)).collect());
+                    return Some(
+                        cf.iter()
+                            .filter(|&&(j, a)| !(j == c.col && (a < 0.0) != c.upper))
+                            .filter_map(|&(j, a)| latest_before(j, a < 0.0, k).filter(|&k2| !(j == c.col && k2 == k)))
+                            .collect(),
+                    );
                 }
                 (&cf[..], *rhs, f64::NEG_INFINITY)
             };
@@ -1642,6 +1654,21 @@ impl Domain {
                 }
             }
             ConflictStart::Src(ConflictSrc::Col(j)) => latest_before(j, false, end).into_iter().chain(latest_before(j, true, end)).collect(),
+            // 学んだ節: どの文字も大域的な境界では成り立たないはずなので、成り立たせた最後の変更を集める (大域的に成り立つ文字は説明が要らない)
+            ConflictStart::Lits(lits) => {
+                let mut v = Vec::with_capacity(lits.len());
+                for &(j, upper, val) in lits {
+                    let holds_glob = if upper { gup(j) <= val + 1e-9 * (1.0 + val.abs()) } else { glo(j) >= val - 1e-9 * (1.0 + val.abs()) };
+                    if holds_glob {
+                        continue;
+                    }
+                    match latest_before(j, upper, end) {
+                        Some(k) => v.push(k),
+                        None => return Vec::new(),
+                    }
+                }
+                v
+            }
             ConflictStart::Proof(coefs, rhs) => {
                 // 証明 `sum coefs x <= rhs` が破れている: 最小活動量 > rhs
                 match explain(&mut coefs.iter().copied(), rhs + 1e-6 * (1.0 + rhs.abs()), end, usize::MAX, f64::INFINITY) {
@@ -1665,6 +1692,7 @@ impl Domain {
                 ConflictStart::Src(ConflictSrc::Row(i, up)) => format!("row {i} {}", if *up { "up" } else { "lo" }),
                 ConflictStart::Src(ConflictSrc::Col(j)) => format!("col {j}"),
                 ConflictStart::Proof(c, r) => format!("proof len {} rhs {r}", c.len()),
+                ConflictStart::Lits(l) => format!("clause len {}", l.len()),
             };
             trace.borrow_mut().push(format!("start {kind} decisions {} end {end}: {}", dec.len(), init.iter().map(|&k| desc(k)).collect::<Vec<_>>().join(" ")));
         }
