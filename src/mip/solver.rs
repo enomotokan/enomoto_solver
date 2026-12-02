@@ -33099,6 +33099,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         None
                     };
                     let dl = if over_p { self.deadline } else { dl_pre };
+                    // 試作 `ENOMOTO_MIP_OVERRUN_DL` ([`overrun_dl`]、analysis/overrun_20261202): 最後の研磨のどの段にも求解の期限を渡す
+                    // (期限を過ぎていれば研磨の LP は解かず、見積りを足した値で返す)
+                    let (dl_pre, dl) = if overrun_dl() { (self.deadline, self.deadline) } else { (dl_pre, dl) };
                     let t = Instant::now();
                     // `j`: 求解の終わりでは従のスレッドは止まっている ([`Self::join_workers`] の後) ので、研磨の LP の同時実行にスレッド数を渡す
                     // (木の主のスレッドは 1 にしてある)
@@ -33229,7 +33232,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
                                     let t = Instant::now();
                                     let b = self.lp.basis();
                                     let dl2 = if overrun240('p') && self.deadline.is_some_and(|d| Instant::now() >= d) { self.deadline } else { None };
-                                    let pre2 = super::polish_presolve_mode().filter(|&m| m == 'a' || !matches!(status, MipStatus::Optimal)).map(|_| super::polish_presolved(&self.p, &mut x, z, None));
+                                    let dl2 = if overrun_dl() { self.deadline } else { dl2 };
+                                    let pre2 = super::polish_presolve_mode().filter(|&m| m == 'a' || !matches!(status, MipStatus::Optimal)).map(|_| super::polish_presolved(&self.p, &mut x, z, if overrun_dl() { self.deadline } else { None }));
                                     let r2 = match pre2 {
                                         Some(r @ (super::WarmPolish::Replaced(_) | super::WarmPolish::Kept)) => r,
                                         _ => super::polish_in_problem_warm(&self.p, &mut x, z, Some(&b), dl2),
@@ -34154,6 +34158,15 @@ fn overrun240(c: char) -> bool {
         None => String::new(),
     })
     .contains(c)
+}
+
+/// 試作 `ENOMOTO_MIP_OVERRUN_DL` (analysis/overrun_20261202、既定オフ): 求解の終わりの最後の研磨 (前処理つき・取っておいた基底から・内点法・
+/// 温めた研磨、値が確かでない解の研磨) のどれにも求解の期限を渡す。期限を過ぎていれば研磨の LP は解かず、ほかの形と同じく漏れの見積りを
+/// 足した値で返す。`OVERRUN240=p` は温めた研磨にだけ期限を渡し、前処理つきの研磨は期限なしで回していた (snp-02-004-104 で上限 + 16〜21 秒)。
+/// 新しい閾値はない
+fn overrun_dl() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| env_str!("ENOMOTO_MIP_OVERRUN_DL").is_some_and(|v| v != "0" && v != "off"))
 }
 
 /// `ENOMOTO_MIP_PARSB` (analysis/parsb_20261126): 強分枝の子の LP を空いたスレッドで先に解く (2 スレッド以上のときだけ働く)。
