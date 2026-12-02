@@ -102,7 +102,7 @@ for (p, s, th, seed), r in R.items():
     ref = sol["value"]; tl = r["tl"]
     for x, name in ((r, "ours"), (c, "cpsat")):
         st = str(x["result"].get("status") or "")
-        if st in ("crash", "fetch_error", "read_error"):
+        if st in ("crash", "fetch_error", "read_error", "model_invalid"):
             crash.append((p, name, th, st))
     if not usable(c):
         nviol[th] += 1
@@ -110,7 +110,7 @@ for (p, s, th, seed), r in R.items():
                          to=first(r, tl), tc=first(c, tl), viol=c["result"].get("viol"),
                          po=proved(r), pc=proved(c), wo=wrong(r, ref, sol), wc=wrong(c, ref, sol),
                          zo=r["result"].get("objective"), zc=c["result"].get("objective"), ref=ref))
-print(f"行 {len(R)}、crash・読み込み失敗 {len(crash)} {crash[:12]}")
+print(f"行 {len(R)}、crash・読み込み失敗・model_invalid {len(crash)} {crash[:12]}")
 
 
 def sgm(xs, sh=1.0):
