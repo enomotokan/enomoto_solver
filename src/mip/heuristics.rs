@@ -3881,7 +3881,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             loop {
                 let k = super::alns_cp::pick();
                 let z0 = self.incumbent.as_ref().map(|(z, _)| *z).unwrap();
-                self.heur_label = ["tree ALNS-CP rins", "tree ALNS-CP random", "tree ALNS-CP graph"][k];
+                self.heur_label = ["tree ALNS-CP rins", "tree ALNS-CP random", "tree ALNS-CP graph", "tree ALNS-CP xo", "tree ALNS-CP guide"][k];
                 let ok = if split {
                     let _g = crate::ticks::budget_guard(piece.min(crate::ticks::left()));
                     self.alns_cp_run(k, x)
