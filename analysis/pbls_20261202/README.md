@@ -26,10 +26,10 @@ CP-SAT 第 1 段 (analysis/cpsat_20261202/README.md) では、整数だけの問
 ### 変換の結果 (convert.log)
 
 92 問 (bin 49・int 43) のうち 69 問を変換した。外れた 23 問:
-- 上下限のない一般整数の列がある int 12 問: brazil3, enlight_hard, gen-ip002, gen-ip054, highschool1-aigio, ns1952667, nu25-pr12,
-  square41, square47, supportcase6, wachplan (と同じ理由の 1 問を含む。表示は OverflowError だが、上下限の確かめの順の不具合で、変換しない扱いは同じ)。
+- 上下限のない一般整数の列がある int 11 問: brazil3, enlight_hard, gen-ip002, gen-ip054, highschool1-aigio, ns1952667, nu25-pr12,
+  square41, square47, supportcase6, wachplan (表示は OverflowError だが、上下限の確かめの順の不具合で、変換しない扱いは同じ)。
 - 目的関数の係数が 10^9 倍でも整数にならない bin 4 問: rail01, rail02, s100, tbfp-network。
-- 変換が 300 秒で終わらなかった bin 7 問 (大きい問題、Python の組み立てが遅い): neos-2075418-temuka, neos-3555904-turama, neos-631710,
+- 変換が 300 秒で終わらなかった bin 8 問 (大きい問題、Python の組み立てが遅い): neos-2075418-temuka, neos-3555904-turama, neos-631710,
   netdiversion, opm2-z10-s4, sorrell3, supportcase10, supportcase22。
 
 ## 3. 計測 (run.py・summ.py)
