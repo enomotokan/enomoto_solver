@@ -165,6 +165,12 @@ pub struct LitConflictPool {
     dive_slot: Vec<bool>,
     /// 印の付いた衝突が [矛盾 (ノード・試しを刈った), 境界を締めた] に使われた回数と、[2] 印を付けて入れた数
     pub dive_stats: [u64; 3],
+    /// 試作 LCG の配分 (`HYBRID` の `g`、analysis/lcg_20261202 10 節): 真の間に [`Self::add`] した衝突に「LCG の探索役が学んだ」印を付ける
+    /// (`mark_dive` と同じ形。数えるためだけ)。`lcg_stats` は印の付いた衝突が [矛盾, 境界を締めた] に使われた回数と、[2] 入れた数
+    /// ([1] には長さ 1 で大域的な境界に直した数も足す、[`super::solver`] の `add_lit_conflict`)
+    pub mark_lcg: bool,
+    lcg_slot: Vec<bool>,
+    pub lcg_stats: [u64; 3],
     /// 試作 `ENOMOTO_MIP_LCG2`: 伝播が `Err` で終わったとき、全部の文字が成り立った衝突 (見張りの伝播のときだけ置く。締め付けで定義域が
     /// 空になった矛盾では `None`)
     pub last_conflict: Option<Vec<Lit>>,
@@ -219,6 +225,9 @@ impl LitConflictPool {
             mark_dive: false,
             dive_slot: Vec::new(),
             dive_stats: [0; 3],
+            mark_lcg: false,
+            lcg_slot: Vec::new(),
+            lcg_stats: [0; 3],
             last_conflict: None,
         }
     }
@@ -439,6 +448,11 @@ impl LitConflictPool {
             self.dive_slot.resize(self.slots.len(), false);
         }
         self.dive_slot[slot] = self.mark_dive;
+        if self.lcg_slot.len() < self.slots.len() {
+            self.lcg_slot.resize(self.slots.len(), false);
+        }
+        self.lcg_slot[slot] = self.mark_lcg;
+        self.lcg_stats[2] += u64::from(self.mark_lcg);
         self.dive_stats[2] += u64::from(self.mark_dive);
         dng_add(1, u64::from(self.mark_dive));
         self.unshared[slot] = !imported && env_str!("ENOMOTO_MIP_TREE_SHARE_LITS_AT_ONCE").is_none();
@@ -635,6 +649,7 @@ impl LitConflictPool {
                         self.last_conflict = Some(c.clone());
                         self.stats[org][1] += 1;
                         if self.dive_slot.get(s).copied().unwrap_or(false) { self.dive_stats[0] += 1; dng_add(5, 1); }
+                        if self.lcg_slot.get(s).copied().unwrap_or(false) { self.lcg_stats[0] += 1; }
                         if self.unshared[s] {
                             self.unshared[s] = false;
                             self.used_buf.push(c.clone());
@@ -674,6 +689,7 @@ impl LitConflictPool {
                     self.deep_use(s, dom.infeasible, fix_age[i]);
                     self.stats[org][2] += 1;
                     if self.dive_slot.get(s).copied().unwrap_or(false) { self.dive_stats[1] += 1; dng_add(6, 1); }
+                    if self.lcg_slot.get(s).copied().unwrap_or(false) { self.lcg_stats[1] += 1; }
                     if self.unshared[s] {
                         self.unshared[s] = false;
                         if let Some(c) = &self.slots[s] {
@@ -688,6 +704,7 @@ impl LitConflictPool {
                     }
                     self.stats[org][1] += 1;
                         if self.dive_slot.get(s).copied().unwrap_or(false) { self.dive_stats[0] += 1; dng_add(5, 1); }
+                        if self.lcg_slot.get(s).copied().unwrap_or(false) { self.lcg_stats[0] += 1; }
                     return Err(());
                 }
             }
@@ -750,6 +767,7 @@ impl LitConflictPool {
                             self.ages[s] = 0;
                             self.stats[org][1] += 1;
                         if self.dive_slot.get(s).copied().unwrap_or(false) { self.dive_stats[0] += 1; dng_add(5, 1); }
+                        if self.lcg_slot.get(s).copied().unwrap_or(false) { self.lcg_stats[0] += 1; }
                             if self.unshared[s] {
                                 self.unshared[s] = false;
                                 self.used_buf.push(c.clone());
@@ -805,6 +823,7 @@ impl LitConflictPool {
                     self.deep_use(s, dom.infeasible, fix_age[i]);
                     self.stats[org][2] += 1;
                     if self.dive_slot.get(s).copied().unwrap_or(false) { self.dive_stats[1] += 1; dng_add(6, 1); }
+                    if self.lcg_slot.get(s).copied().unwrap_or(false) { self.lcg_stats[1] += 1; }
                     if self.unshared[s] {
                         self.unshared[s] = false;
                         if let Some(c) = &self.slots[s] {
@@ -819,6 +838,7 @@ impl LitConflictPool {
                     }
                     self.stats[org][1] += 1;
                         if self.dive_slot.get(s).copied().unwrap_or(false) { self.dive_stats[0] += 1; dng_add(5, 1); }
+                        if self.lcg_slot.get(s).copied().unwrap_or(false) { self.lcg_stats[0] += 1; }
                     return Err(());
                 }
             }

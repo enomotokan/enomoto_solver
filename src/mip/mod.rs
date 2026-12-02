@@ -150,7 +150,8 @@ pub(crate) fn divenogood(c: char) -> bool {
 /// `k` = Local-MIP で、違反した強制の等式 (0-1 列だけ、右辺 0、Σ a x = c y の形で負の係数は y だけ) が y = 1 で x が足りないとき、
 /// y と 1 の x をまとめて 0 にする手を候補に足す (highschool1-aigio の違反の多くがこの形。`1` には入れない)、
 /// `n` = FJ・Local-MIP の混ぜる形 ([`heuristics::fj_lmip_mix`]) の Local-MIP で連鎖の手を使わない (highschool1-aigio では連鎖の手の探索が
-/// Local-MIP の時間の 6〜7 割を使い、切ると手の数が 8 倍、違反の最少が 139 → 87 行。`1` には入れない)
+/// Local-MIP の時間の 6〜7 割を使い、切ると手の数が 8 倍、違反の最少が 139 → 87 行。`1` には入れない)、
+/// `h` = 連鎖の手 ([`localmip::chain_move`]) の探索の記録を `HashMap` から印付きの密な配列に替える (同じ候補を同じ順に評価し、同じ手を返す。速さの直し)
 pub(crate) fn lsboost(c: char) -> bool {
     static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     V.get_or_init(|| env_str!("ENOMOTO_MIP_LSBOOST").filter(|v| *v != "0" && *v != "off").map(|v| if v == "1" { "rbdqfgv".to_string() } else { v.to_string() }).unwrap_or_default()).contains(c)
