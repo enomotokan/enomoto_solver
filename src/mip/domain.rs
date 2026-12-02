@@ -1582,20 +1582,18 @@ impl Domain {
                 }
                 owned = f(c.reason);
                 let (cf, rhs) = owned.as_ref()?;
-                // 試作 `ENOMOTO_MIP_LIT_EXPLAIN=g`: 右辺が NaN の写しはリテラルの衝突 (行の係数の符号が文字の側)。ほかの文字を真にした最後の変更で説明する
-                // 試作 `ENOMOTO_MIP_LCG2` の表の行 (右辺が負の NaN): 同じ列の文字も、締めた向きと逆の側 (否定を課した文字) でなければ説明に入れる
-                // (一般の整数列では 1 つの節に同じ列の文字が 2 つ入りうる: x >= 62 と x <= 70 から x >= 62 の否定 x <= 61 を課したとき、
-                // x <= 70 を成り立たせた変更も説明に要る。外すと説明が足りず、成り立たない節を学ぶ)
-                if rhs.is_nan() && rhs.is_sign_negative() {
+                // 右辺が NaN の写しはリテラルの衝突 (行の係数の符号が文字の側: 上限の文字は −1、下限は +1)。試作 `ENOMOTO_MIP_LIT_EXPLAIN=g`
+                // (正の NaN) と試作 `ENOMOTO_MIP_LCG2` の表の行 (負の NaN) で同じ説明: ほかの文字を真にした最後の変更で説明する。
+                // 外すのは、締めた向きと逆の側の同じ列の文字 (否定を課した文字) だけ。同じ列の文字を全部外すと誤る: 一般の整数列では
+                // 1 つの節に同じ列の文字が 2 つ入りうる (x >= 62 と x <= 70 から x >= 62 の否定 x <= 61 を課したとき、x <= 70 を成り立たせた
+                // 変更も説明に要る。外すと説明が足りず、成り立たない節を学ぶ。analysis/explainfix_20261202)。既定の `sig` はここを通らない
+                if rhs.is_nan() {
                     return Some(
                         cf.iter()
                             .filter(|&&(j, a)| !(j == c.col && (a < 0.0) != c.upper))
                             .filter_map(|&(j, a)| latest_before(j, a < 0.0, k).filter(|&k2| !(j == c.col && k2 == k)))
                             .collect(),
                     );
-                }
-                if rhs.is_nan() {
-                    return Some(cf.iter().filter(|&&(j, _)| j != c.col).filter_map(|&(j, a)| latest_before(j, a < 0.0, k)).collect());
                 }
                 (&cf[..], *rhs, f64::NEG_INFINITY)
             };

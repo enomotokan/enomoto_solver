@@ -155,6 +155,8 @@ pub(super) fn shift_heurs_int() -> bool {
 /// 試作 `ENOMOTO_MIP_NODEROLE` (既定では使わない。analysis/cpsatab_20261202/README.md 5・6 節): CP-SAT の max_lp (強い LP の解に沿って葉まで潜る
 /// 作業者) に当たる「LP の潜り」の役。値の文字:
 /// - `r`: 根のヒューリスティクスで、暫定解があっても LP の潜り (分数ダイビング) を 1 本回す (今は暫定解がない間 (`noinc_like`) だけ回す)。
+/// - `c`: 根のカットのラウンドの合間に、LP の潜りを HYBRID `t` の時分け ([`Solver::hybrid_ts_tick`] の腕 [`super::hybrid::ARM_DIVE`]) で回す。
+///   HYBRID なしなら {木, LP の潜り} の 2 本から Thompson で選ぶ。1 本の長さは `t` の窓の秒まで。
 /// - `t`: 木で待ち行列から取ったノード (潜りの始め) ごとに、役 {既定のノード処理, LP の潜り} を Thompson 抽出 ([`super::hybrid::thompson_pick`]) で選ぶ。
 ///   LP の潜りはそのノードの LP 解から分数ダイビングを 1 本回し、ノード自体は今の規則のまま処理する (潜っただけでは閉じない)。
 ///   当たり: 選んでから次に待ち行列から取るまでに、暫定解 (全スレッドの最良) が良くなったか、全体の下界が上がったか。
@@ -163,7 +165,7 @@ pub(super) fn shift_heurs_int() -> bool {
 ///   探索を回し、漏れなく調べ切って矛盾を導けたらノードを閉じる (刈り込み扱い)。時間切れならノードは今の規則のまま処理する。
 ///   予算は LP の潜りと同じ割合 (0.05 W + 1000 反復) を、ここまでの LP 反復あたりの手間 (tick) で手間に直したもの。
 /// 潜りは分数の列を点数の順にまとめて固定する形 (SCIP の lpsolvefreq 0、`dive_scip`)。LP 反復の上限は、根の 1 本はここまでの LP 反復 W と同じ
-/// (+ 1000)、木の 1 本は根の RHBUDGET と同じ 0.05 W + 1000 (SCIP の `maxlpiterquot`・`maxlpiterofs`)。新しい閾値はない
+/// (+ 1000)、木の 1 本は前に役を選んでからこのスレッドが使った LP 反復 (Thompson の窓)。新しい閾値はない
 pub(super) fn noderole(c: char) -> bool {
     env_str!("ENOMOTO_MIP_NODEROLE").is_some_and(|v| v.contains(c))
 }
@@ -178,6 +180,8 @@ thread_local! {
     static NR_PREV: std::cell::Cell<Option<(usize, f64, f64)>> = const { std::cell::Cell::new(None) };
     /// `t`: Thompson 抽出の乱数の状態 (0 なら未設定。スレッドの最初の選びで Solver の乱数から作る)
     static NR_RNG: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    /// `t`: 直前に役を選んだときの LP 反復の総数 (潜り 1 本の上限は、ここからの反復 = 前の選びからの窓)
+    static NR_LAST_IT: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
 /// `ENOMOTO_MIP_NODEROLE`: 外側の求解の始めに統計を空にする
@@ -188,6 +192,7 @@ pub(super) fn noderole_reset() {
     }
     NR_PREV.with(|c| c.set(None));
     NR_RNG.with(|c| c.set(0));
+    NR_LAST_IT.with(|c| c.set(0));
 }
 
 pub(super) fn twoopt_on() -> bool {
@@ -1303,6 +1308,9 @@ pub(super) struct Solver<'a, L: MipLp> {
     hy_alns: Option<super::hybrid::Bank>,
     /// 試作 `ENOMOTO_MIP_HYBRID` の `t` (役の配分の Thompson 抽出) の状態
     pub(super) hy_ts: Option<super::hybrid::Thompson>,
+    /// 試作 `ENOMOTO_MIP_HYBRID` の `g`: 根の LCG の探索役 ([`Self::hybrid_lcg_run`]) と、前に回したときの暫定解の値
+    hy_lcg: Option<super::lcg::Engine>,
+    hy_lcg_z: Option<f64>,
     /// RENS の固定率の記録 (成功したときの固定率の合計と回数、サブ MIP が実行不能だったときの合計と回数)。
     pub(super) rens_succ: (f64, u32),
     pub(super) rens_infeas: (f64, u32),
@@ -7307,6 +7315,8 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         hy_shave: None,
         hy_alns: None,
         hy_ts: None,
+        hy_lcg: None,
+        hy_lcg_z: None,
         rens_succ: (0.0, 0),
         rens_infeas: (0.0, 0),
         node_iters: 0,
@@ -9977,12 +9987,28 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// 手間の予算 `budget_ticks`、壁時計は `secs` 秒 (と求解の期限) まで。見つけた解は暫定解に、学んだ節 (大域的なもの) は衝突のプールに入れる。
     /// 探索は写しの上でするので `self.dom` は変えない
     fn lcg_run(&mut self, dom: &super::domain::Domain, budget_ticks: f64, secs: f64) -> super::lcg::Out {
-        let p = self.p;
+        let phase = self.lcg_phase();
+        let mut eng = super::lcg::Engine::new(self.p, dom, phase);
+        self.lcg_engine_run(&mut eng, budget_ticks, secs)
+    }
+
+    /// LCG の探索役の好む値の初め: 暫定解、なければ今の LP 解、それもなければ列の下限
+    fn lcg_phase(&self) -> Vec<f64> {
         let x0: Vec<f64> = match &self.incumbent {
             Some((_, x)) => x.clone(),
             None => self.lp.col_values(),
         };
-        let phase = if x0.len() == p.n { x0 } else { p.col_lo.clone() };
+        if x0.len() == self.p.n {
+            x0
+        } else {
+            self.p.col_lo.clone()
+        }
+    }
+
+    /// [`super::lcg::Engine`] を続きから回す ([`Self::lcg_run`] の中身。HYBRID の `g` は根の探索役を持ち続けてこれで少しずつ回す)
+    fn lcg_engine_run(&mut self, eng: &mut super::lcg::Engine, budget_ticks: f64, secs: f64) -> super::lcg::Out {
+        let p = self.p;
+        let phase = self.lcg_phase();
         let obj: Vec<(usize, f64)> = (0..p.n).filter(|&j| p.cost[j] != 0.0).map(|j| (j, p.cost[j])).collect();
         // `ENOMOTO_MIP_LCG2` の値に `x` があれば論理の制約の見方を使わない (切り分け用)
         let use_logic = !env_str!("ENOMOTO_MIP_LCG2").is_some_and(|v| v.contains('x'));
@@ -9993,7 +10019,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let deadline = Some(self.deadline.map_or(dl, |d| d.min(dl)));
         let out = {
             let mut h = LcgHost { s: self, x0: phase.clone() };
-            super::lcg::search(p, dom, logic.as_mut(), super::lcg::Params { budget_ticks, deadline, max_len, obj: &obj, phase }, &mut h)
+            eng.run(p, logic.as_mut(), &super::lcg::Params { budget_ticks, deadline, max_len, obj: &obj, phase: Vec::new(), stop: None }, &mut h)
         };
         if use_logic {
             self.logic = logic;
@@ -10004,7 +10030,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 added += 1;
             }
         }
-        if self.params.verbose && (self.pool_tid == 0 || out.end == super::lcg::End::Closed) && (env_str!("ENOMOTO_MIP_LCG2").is_some() || out.end == super::lcg::End::Closed) {
+        if self.params.verbose && (self.pool_tid == 0 || out.end == super::lcg::End::Closed) && (env_str!("ENOMOTO_MIP_LCG2").is_some() || super::hybrid::has('g') || out.end == super::lcg::End::Closed) {
             eprintln!(
                 "MIP: LCG: {:?} after {:.2}s (budget {:.2e} ticks): conflicts {} decisions {} restarts {} solutions {} unknown leaves {}, learned {} (added {}), incumbent {:?}",
                 out.end, t0.elapsed().as_secs_f64(), budget_ticks, out.conflicts, out.decisions, out.restarts, out.solutions, out.unknown_leaves, out.learned.len(), added,
@@ -10012,6 +10038,39 @@ impl<'a, L: MipLp> Solver<'a, L> {
             );
         }
         out
+    }
+
+    /// 試作 `ENOMOTO_MIP_HYBRID` の `g` (`t` の腕 [`super::hybrid::ARM_LCG`]): 根の定義域から始めた LCG の探索役を持ち続け、
+    /// 選ばれるたびに窓の秒だけ続きから回す。閉じたら根に戻るたびに矛盾にする (`root_dead`)。戻り値は (使った秒, 当たり)。
+    /// 当たりは暫定解が良くなったか閉じたか
+    fn hybrid_lcg_run(&mut self, secs: f64) -> (f64, bool) {
+        let t0 = Instant::now();
+        let p = self.p;
+        if self.hy_lcg.is_none() {
+            let mut dom = self.dom.clone();
+            dom.reset_to_root(p);
+            if !dom.propagate(p) {
+                return (t0.elapsed().as_secs_f64(), false);
+            }
+            let phase = self.lcg_phase();
+            self.hy_lcg = Some(super::lcg::Engine::new(p, &dom, phase));
+        }
+        let mut eng = self.hy_lcg.take().unwrap();
+        // 暫定解が変わっていれば好む値をそれに置き直す
+        let z = self.incumbent.as_ref().map(|(z, _)| *z);
+        if z.is_some() && z != self.hy_lcg_z {
+            let x = self.incumbent.as_ref().unwrap().1.clone();
+            eng.set_phase(p, &x);
+        }
+        let out = self.lcg_engine_run(&mut eng, f64::INFINITY, secs);
+        let z2 = self.incumbent.as_ref().map(|(z, _)| *z);
+        self.hy_lcg_z = z2;
+        let closed = out.end == super::lcg::End::Closed;
+        if closed {
+            self.dom.root_dead = true;
+        }
+        self.hy_lcg = Some(eng);
+        (t0.elapsed().as_secs_f64(), closed || z2 != z)
     }
 
     fn resolve_continuous(&mut self, x: &mut Vec<f64>, z: &mut f64) {
@@ -18455,7 +18514,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     // 試作 `ENOMOTO_MIP_HYBRID` の `l` ([`super::hybrid`]): 主と従の木のスレッドがそれぞれ自分の取り分で局所探索の役を回す。
                     // ヒューリスティクス役のスレッドがいても止めない (役は大近傍探索、こちらは局所探索で、取り分は各スレッドの時間の割合)。
                     // 証明の段階では回さない
-                    if super::hybrid::has('l') && node.depth > 0 && !self.params.submip && !proof_only() && !self.in_proof_phase() && self.fj_thread.is_none() {
+                    // `t` と `g` なら `l` がなくても LCG の探索役のために呼ぶ
+                    if (super::hybrid::has('l') || (super::hybrid::has('t') && super::hybrid::has('g'))) && node.depth > 0 && !self.params.submip && !proof_only() && !self.in_proof_phase() && self.fj_thread.is_none() {
                         if super::hybrid::has('t') {
                             self.hybrid_ts_tick(1);
                         } else {
@@ -18475,8 +18535,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         let arm = super::hybrid::thompson_pick(&arms[..na], &mut st);
                         NR_RNG.with(|c| c.set(st.max(1)));
                         NR_PREV.with(|c| c.set(Some((arm, self.nr_best(), self.global_lower_bound()))));
+                        // 潜り 1 本の LP 反復の上限 = 前に役を選んでからこのスレッドが使った LP 反復 (Thompson の窓。最初の 1 本はここまでの全部)。
+                        // 潜りが毎回選ばれても、潜りに回る手間は木と同じ量を超えない (HYBRID の `t` の窓と同じ考え、定数なし)
+                        let it_now = self.lp.total_iterations();
+                        let window = it_now.saturating_sub(NR_LAST_IT.with(|c| c.replace(it_now)));
                         if arm == 1 {
-                            let cap = (tunable!("ENOMOTO_T_MIP_RHBUDGET_DIVE_Q", 0.05, f64) * self.lp.total_iterations() as f64) as u64 + tunable!("ENOMOTO_T_MIP_RHBUDGET_OFS", 1000u64, u64);
+                            let cap = window.max(1);
                             let bound = self.prune_limit();
                             let z0 = self.incumbent.as_ref().map_or(f64::INFINITY, |(z, _)| *z);
                             NODEROLE_STATS[2].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -18495,7 +18559,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         if arm == 2 {
                             let it = self.lp.total_iterations().max(1) as f64;
                             let per_it = crate::ticks::total() / it;
-                            let cap_it = tunable!("ENOMOTO_T_MIP_RHBUDGET_DIVE_Q", 0.05, f64) * it + tunable!("ENOMOTO_T_MIP_RHBUDGET_OFS", 1000u64, u64) as f64;
+                            // LP の潜りと同じ窓 (前に役を選んでからこのスレッドが使った LP 反復) を、LP 反復あたりの tick で手間に直す (Gm3w と合意)
+                            let cap_it = window.max(1) as f64;
                             NODEROLE_STATS[4].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                             let dom = self.dom.clone();
                             let out = self.lcg_run(&dom, cap_it * per_it, self.secs_left());
@@ -25759,10 +25824,16 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// 衝突解析の上限の長さ。
     /// HiGHS 式の衝突解析での衝突の長さの上限 (HiGHS: 10 長さ > 1000 + 3 整数列数 なら捨てる)。
     fn conflict_max_len_multi(&self) -> usize {
-        let nint = self.p.nint;
-        (tunable!("ENOMOTO_T_MIP_CONFLICT_LEN_INT", 0.3, f64).mul_add(nint as f64, tunable!("ENOMOTO_T_MIP_CONFLICT_LEN_BASE", 100.0, f64)) as usize).max(1)
+        conflict_max_len_of(self.p.nint)
     }
+}
 
+/// 学ぶ節の長さの上限 (整数列の数 `nint` から。[`Solver::conflict_max_len_multi`]、副の流れの LCG の探索役も使う)
+pub(super) fn conflict_max_len_of(nint: usize) -> usize {
+    (tunable!("ENOMOTO_T_MIP_CONFLICT_LEN_INT", 0.3, f64).mul_add(nint as f64, tunable!("ENOMOTO_T_MIP_CONFLICT_LEN_BASE", 100.0, f64)) as usize).max(1)
+}
+
+impl<'a, L: MipLp> Solver<'a, L> {
     /// HiGHS 式の衝突解析で衝突を作って入れる (入れた数)。`ENOMOTO_MIP_CONFLICT_OLD` なら使わない (0)。
     fn add_conflicts_multi(&mut self, start: super::domain::ConflictStart) -> usize {
         if super::cutconf::mode().is_some() && self.add_cutconf(&start) && super::cutconf::mode().unwrap_or("").contains('x') {
@@ -31541,7 +31612,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// 試作 `ENOMOTO_MIP_HYBRID` の `r`・`a` ([`super::hybrid`]): 根のカットのラウンドの合間に、局所探索の役 (`r`、FJ のスレッドが
     /// 回っている間は回さない) と ALNS-CP の役 (`a`、[`Self::alns_cp_timed`]) をそれぞれの貯えで回す
     pub(super) fn hybrid_root_tick(&mut self) {
-        if super::hybrid::has('t') {
+        // 試作 `ENOMOTO_MIP_NODEROLE` の `c` ([`noderole`]): LP の潜りの役を `t` の時分けで回す (HYBRID なしなら {木, LP の潜り} の 2 本)
+        if super::hybrid::has('t') || noderole('c') {
             self.hybrid_ts_tick(0);
             return;
         }
@@ -31583,7 +31655,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// 2 = 木の主の繰り返し (shaving)) で、木の窓が直前の役の 1 回以上になっていれば、木とこの呼び口で回せる役から Thompson 抽出で選び、
     /// 役なら窓と同じ長さだけ回す
     pub(super) fn hybrid_ts_tick(&mut self, hook: u8) {
-        use super::hybrid::{has, ARM_ALNS, ARM_LS, ARM_NAMES, ARM_SHAVE};
+        use super::hybrid::{has, ARM_ALNS, ARM_DIVE, ARM_LCG, ARM_LS, ARM_NAMES, ARM_SHAVE};
         let now = self.start.elapsed().as_secs_f64();
         let z = self.incumbent.as_ref().map(|(z, _)| *z);
         let lb = self.global_lower_bound();
@@ -31591,6 +31663,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
             self.hy_ts = Some(super::hybrid::Thompson::new(self.rng, z, lb));
         }
         let mut avail: Vec<usize> = Vec::new();
+        // `g`: LCG の探索役 (根のカットの合間と木のノード。主のスレッドの外側の求解だけ。閉じた後は出さない)
+        if has('g') && hook <= 1 && self.pool_tid == 0 && !self.params.submip && self.snap.is_none() && self.watch.is_none() && !self.dom.root_dead && !self.hy_lcg.as_ref().is_some_and(|e| e.closed()) {
+            avail.push(ARM_LCG);
+        }
         match hook {
             0 => {
                 if has('r') && self.fj_thread.is_none() {
@@ -31598,6 +31674,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 }
                 if has('a') && z.is_some() {
                     avail.push(ARM_ALNS);
+                }
+                if noderole('c') {
+                    avail.push(ARM_DIVE);
                 }
             }
             1 => {
@@ -31631,6 +31710,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     let t0 = Instant::now();
                     self.alns_cp_timed(&x, secs).unwrap_or((t0.elapsed().as_secs_f64(), false))
                 }
+                ARM_DIVE => self.noderole_root_dive(secs),
+                ARM_LCG => self.hybrid_lcg_run(secs),
                 _ => {
                     let (_, ok, used) = self.hybrid_shave_run(secs, lb, z);
                     (used, ok)
@@ -31645,10 +31726,34 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if self.params.verbose {
             let a = &ts.arms;
             eprintln!(
-                "MIP: HYBRID t: {} for {used:.2}s (window {w:.2}s), hit {hit}; arms hits/n tree {}/{} LS {}/{} ALNS {}/{} shave {}/{}; secs tree {:.1} LS {:.1} ALNS {:.1} shave {:.1} ({now2:.2}s)",
-                ARM_NAMES[arm], a[0].hits, a[0].n, a[1].hits, a[1].n, a[2].hits, a[2].n, a[3].hits, a[3].n, ts.secs[0], ts.secs[1], ts.secs[2], ts.secs[3]
+                "MIP: HYBRID t: {} for {used:.2}s (window {w:.2}s), hit {hit}; arms hits/n tree {}/{} LS {}/{} ALNS {}/{} shave {}/{} dive {}/{} LCG {}/{}; secs tree {:.1} LS {:.1} ALNS {:.1} shave {:.1} dive {:.1} LCG {:.1} ({now2:.2}s)",
+                ARM_NAMES[arm], a[0].hits, a[0].n, a[1].hits, a[1].n, a[2].hits, a[2].n, a[3].hits, a[3].n, a[4].hits, a[4].n, a[5].hits, a[5].n, ts.secs[0], ts.secs[1], ts.secs[2], ts.secs[3], ts.secs[4], ts.secs[5]
             );
         }
+    }
+
+    /// 試作 `ENOMOTO_MIP_NODEROLE` の `c`: 根のカットのラウンドの合間に、今の LP 解から LP の潜りを 1 本回す (`r` と同じ形)。
+    /// 反復の上限はここまでの LP 反復 W (`r` と同じ)、時間は `t` の窓の秒 `secs` まで (その間だけ `heur_stop` を早める)。戻り値は (使った秒, 暫定解が良くなったか)
+    fn noderole_root_dive(&mut self, secs: f64) -> (f64, bool) {
+        let t0 = Instant::now();
+        let stop = t0 + std::time::Duration::from_secs_f64(secs.max(0.0));
+        let prev_stop = self.heur_stop;
+        self.heur_stop = Some(prev_stop.map_or(stop, |d| d.min(stop)));
+        let z0 = self.incumbent.as_ref().map_or(f64::INFINITY, |(z, _)| *z);
+        let cap = self.lp.total_iterations() + tunable!("ENOMOTO_T_MIP_RHBUDGET_OFS", 1000u64, u64);
+        let bound = self.prune_limit();
+        NODEROLE_STATS[0].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        self.heur_label = "root LP dive (NODEROLE c)";
+        self.dive_scip = true;
+        self.dive(super::heuristics::DiveKind::Fractional, cap, bound);
+        self.dive_scip = false;
+        self.heur_label = "";
+        self.heur_stop = prev_stop;
+        let hit = self.incumbent.as_ref().map_or(f64::INFINITY, |(z, _)| *z) < z0;
+        if hit {
+            NODEROLE_STATS[1].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
+        (t0.elapsed().as_secs_f64(), hit)
     }
 
     /// `s` の役の準備: 目的の刻みがあれば shaving の共有の状態を作る
@@ -35240,7 +35345,7 @@ pub(crate) fn objprobe_flags() -> Option<&'static str> {
     env_def!("ENOMOTO_MIP_OBJPROBE", "rpc")
 }
 
-fn prune_limit_of(eff: Option<f64>, outer: f64, obj_step: Option<f64>, lat: Option<ObjLat>, off: f64, rel_gap: f64, abs_gap: f64, cutoff: f64) -> f64 {
+pub(super) fn prune_limit_of(eff: Option<f64>, outer: f64, obj_step: Option<f64>, lat: Option<ObjLat>, off: f64, rel_gap: f64, abs_gap: f64, cutoff: f64) -> f64 {
     let lim = match eff.as_ref() {
         None => cutoff,
         Some(z) => {
