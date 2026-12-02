@@ -2830,6 +2830,12 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
     let t_pre = std::time::Instant::now();
     // 試作 `ENOMOTO_MIP_FACTOR` ([`factor_step`]): 前処理の始めの手間 (前処理のほかの段の効率を測る)
     let tk_pre = crate::ticks::total();
+    // 前処理の中で入れ子の求解 (畳み込みなど) が走っても、外側の記録を空に戻さない (まだ貯めていないときだけ始める)
+    if factor::mode().is_some() && !params.submip && params.restarts == 0 {
+        PRE_STAGES.with(|s| {
+            s.borrow_mut().get_or_insert_with(Vec::new);
+        });
+    }
     if !params.submip && (params.restarts == 0 || pretime::restart_on()) {
         pretime::start();
     }
@@ -3581,6 +3587,10 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
                 Some(m) if factor_ok && m.contains('q') => factor_step(prob, m, params.verbose, p.nnz, tk_pre),
                 _ => prob,
             };
+            // 外側の求解だけが記録を片付ける (前処理の中で同じスレッドのサブ MIP がここを通る)
+            if factor_ok {
+                PRE_STAGES.with(|s| *s.borrow_mut() = None);
+            }
             // 成分分解 `ENOMOTO_MIP_COMPSPLIT` (2026-12-01 に既定化、`=0` で切る。analysis/components_20261201): 対称性の検出の前に連結成分に分け、成分ごとに MIP として解く
             // ([`compsplit::try_solve`]。対称性の検出は成分ごとの求解の中で行う)。分けたら、この問題では対称性を探さず木も作らない
             let comp_r = if !early_sol { compsplit::try_solve(&prob, remaining(params)) } else { None };
@@ -3839,14 +3849,60 @@ pub(crate) fn mem3_debug_inc_on() -> bool {
     env_str!("ENOMOTO_MIP_MEM3_DEBUG_INC").is_some()
 }
 
+thread_local! {
+    /// 試作 `ENOMOTO_MIP_FACTOR` の比べ先: 外側の前処理の段ごとの (名前, 使った手間 ([`crate::ticks::total`] の差), 外した非零など)。
+    /// `Some` の間だけ貯める (くくり出しを使う外側の求解の前処理の始めに空で置き、[`factor_step`] が取る)
+    static PRE_STAGES: std::cell::RefCell<Option<Vec<(&'static str, f64, f64)>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// 前処理の段の記録 ([`PRE_STAGES`]) に 1 つ足す (貯めていなければ、またはサブ MIP の前処理 (`submip`) なら何もしない)
+fn pre_stage_rec(submip: bool, name: &'static str, ticks: f64, removed: f64) {
+    if submip {
+        return;
+    }
+    PRE_STAGES.with(|s| {
+        if let Some(v) = s.borrow_mut().as_mut() {
+            v.push((name, ticks, removed));
+        }
+    });
+}
+
+/// 固定された列の非零の数 (固定した列は次のかけ直しで消えるので、プロービングの段が外した非零とみなす)
+fn fixed_nnz(p: &MipProblem) -> usize {
+    (0..p.n).filter(|&j| p.col_lo[j] == p.col_up[j]).map(|j| p.cols[j].len()).sum()
+}
+
+/// プロービングの段を回し、使った手間と新たに固定した列の非零を [`pre_stage_rec`] に記録する
+fn pre_staged<T>(submip: bool, name: &'static str, prob: &mut MipProblem, f: impl FnOnce(&mut MipProblem) -> T) -> T {
+    let on = !submip && PRE_STAGES.with(|s| s.borrow().is_some());
+    let (t0, z0) = if on { (crate::ticks::total(), fixed_nnz(prob)) } else { (0.0, 0) };
+    let r = f(prob);
+    if on {
+        pre_stage_rec(false, name, crate::ticks::total() - t0, fixed_nnz(prob) as f64 - z0 as f64);
+    }
+    r
+}
+
 /// 試作 `ENOMOTO_MIP_FACTOR` ([`factor`]): くくり出した問題を返す (塊がなければ `prob` のまま)。前処理の後の空間の開始解・参照解・デバッグ解に
 /// 新しい列の値を足す。値に `c` があれば数えるだけ (`cx` なら数えて出したらプロセスを終える)、`v` があればログなしでも 1 行出す (fuzz 用)
-/// 逓減の打ち切りの比べ先は、この問題の前処理のここまでの効率 (元の非零 `nnz0` から外した非零 ÷ 前処理の始め `tk0` から使った手間)。
-/// 値に `u` があれば逓減で止めない (前処理の期限・止めの合図だけ、比べ用)
+/// 逓減の打ち切りの比べ先は、この問題の前処理の限界の効率: 前処理の段 ([`PRE_STAGES`]) のうち手間を払って成果を出した段の
+/// 効率 (外した非零 ÷ 使った手間) の最小 (利用者の判断 (b)、2026-12-02)。手間を払った段がどれも成果を出していなければ 0、
+/// 手間を払った段がなければ平均 (元の非零 `nnz0` から外した非零 ÷ 前処理の始め `tk0` から使った手間)。値に `a` があれば平均 (前の形)、`u` があれば逓減で止めない (前処理の期限・止めの合図だけ、比べ用)
 fn factor_step(prob: MipProblem, m: &str, verbose: bool, nnz0: usize, tk0: f64) -> MipProblem {
     let count_only = m.contains('c');
     let used = crate::ticks::total() - tk0;
-    let eff = (!m.contains('u') && used > 0.0).then(|| nnz0.saturating_sub(prob.nnz) as f64 / used);
+    let stages = PRE_STAGES.with(|s| s.borrow_mut().take()).unwrap_or_default();
+    let avg = (used > 0.0).then(|| nnz0.saturating_sub(prob.nnz) as f64 / used);
+    // 手間を払った段がなければ不明 (平均に戻る)。払った段のどれも成果がなければ 0 (前処理は成果なしに手間を払った)
+    let paid = stages.iter().any(|s| s.1 > 0.0);
+    // 値に `z` があれば、成果のなかった段 (効率 0) も含めて最小を取る (手間を払った段のどれかが成果 0 なら 0、比べ用)
+    let zero_too = m.contains('z');
+    let marginal = if paid { Some(stages.iter().filter(|s| s.1 > 0.0 && (zero_too || s.2 > 0.0)).map(|s| s.2.max(0.0) / s.1).fold(f64::INFINITY, f64::min)).map(|v| if v.is_finite() { v } else { 0.0 }) } else { None };
+    if verbose || m.contains('c') || m.contains('v') {
+        let v: Vec<String> = stages.iter().map(|s| format!("{} {:.3e}/{:.3e}", s.0, s.2, s.1)).collect();
+        eprintln!("MIP: FACTOR: presolve stages (removed/ticks): [{}], marginal {:.3e}, average {:.3e}", v.join(", "), marginal.unwrap_or(f64::NAN), avg.unwrap_or(f64::NAN));
+    }
+    let eff = if m.contains('u') { None } else if m.contains('a') { avg } else { marginal.or(avg) };
     let r = factor::apply(&prob, verbose || m.contains('v'), count_only, &presolve_stop, eff);
     if count_only && m.contains('x') {
         std::process::exit(0);
@@ -6682,6 +6738,7 @@ fn presolve_mip_depth(p: &MipProblem, verbose: bool, submip: bool, lp_probe_secs
     };
     drop(pt_build);
     let pt_red = pretime::guard("reduce");
+    let tk_red = crate::ticks::total();
     let mut pre = crate::presolve::run_extended_mip(n, &a, &b, &g, &h, &p.cost, &p.is_int, PROPAGATION_PASSES, PRESOLVE_ROUNDS, ROWSINGLETON_COLSINGLETON_INNER_ROUNDS);
     drop(pt_red);
     if pre.infeasible {
@@ -6709,6 +6766,8 @@ fn presolve_mip_depth(p: &MipProblem, verbose: bool, submip: bool, lp_probe_secs
         row_lo.push(f64::NEG_INFINITY);
         row_up.push(rhs);
     }
+    // 試作 `ENOMOTO_MIP_FACTOR` の比べ先 ([`pre_stage_rec`]): この段 (前処理の縮約) で外した非零と使った手間
+    pre_stage_rec(submip, "reduce", crate::ticks::total() - tk_red, p.nnz as f64 - rows.iter().map(|r| r.len()).sum::<usize>() as f64);
     // 前処理 (伝播・行シングルトンなど) が締めた境界でも、幅が許容誤差以下になった列を固定する (係数の強化の前)
     let tiny1 = fix_tiny_width_columns(&rows, &mut row_lo, &mut row_up, &mut pre.lb, &mut pre.ub, &p.is_int, submip, "pre1");
     if verbose && tiny0 + tiny1 > 0 {
@@ -6716,6 +6775,7 @@ fn presolve_mip_depth(p: &MipProblem, verbose: bool, submip: bool, lp_probe_secs
     }
     // 係数の強化 (片側の行の 0-1 列の係数を、整数解を変えずに LP の緩和が締まる値に縮める)
     let pt_coef = pretime::guard("coef_merge");
+    let (tk_coef, nz_coef) = (crate::ticks::total(), rows.iter().map(|r| r.len()).sum::<usize>());
     if env_str!("ENOMOTO_MIP_NO_COEF_TIGHTEN").is_none() {
         let is_int_now: Vec<bool> = p.is_int.clone();
         COEF_TIGHTEN_SKIPPED.with(|c| c.set(0));
@@ -6733,6 +6793,7 @@ fn presolve_mip_depth(p: &MipProblem, verbose: bool, submip: bool, lp_probe_secs
     // 行をまとめて新しくできた等式 (`x - y <= 0` と `x - y >= 0` から `x = y` など) の数
     let new_eq = (0..rows.len()).filter(|&i| row_lo[i] == row_up[i]).count().saturating_sub(eq0);
     drop(pt_coef);
+    pre_stage_rec(submip, "coef_merge", crate::ticks::total() - tk_coef, nz_coef as f64 - rows.iter().map(|r| r.len()).sum::<usize>() as f64);
     if verbose && merged > 0 {
         eprintln!("MIP: presolve: merged {merged} parallel rows ({new_eq} new equations)");
     }
@@ -6859,7 +6920,7 @@ fn presolve_mip_depth(p: &MipProblem, verbose: bool, submip: bool, lp_probe_secs
         int_census(&prob, &prob.col_lo, &prob.col_up, None, "a_presolve");
     }
     if lp_probe_secs.is_some() && !submip && env_str!("ENOMOTO_MIP_NO_PROBE_EARLY_REPRESOLVE").is_none() && !QUICK_PROBE_ACTIVE.with(|f| f.get()) {
-        match quick_probe_fixings(&mut prob, verbose, submip) {
+        match pre_staged(submip, "quick_probe", &mut prob, |q| quick_probe_fixings(q, verbose, submip)) {
             None => return Some(Presolved::Infeasible),
             Some(k) if k > 0 => {
                 let mut postsolve = pre.postsolve_log;
@@ -6943,7 +7004,7 @@ fn presolve_mip_depth(p: &MipProblem, verbose: bool, submip: bool, lp_probe_secs
         }
     }
     if let Some(secs) = lp_probe_secs {
-        match lp_probe(&mut prob, verbose, secs, true) {
+        match pre_staged(submip, "lpprobe", &mut prob, |q| lp_probe(q, verbose, secs, true)) {
             None => return Some(Presolved::Infeasible),
             Some(fixed) if fixed > 0 && env_str!("ENOMOTO_MIP_LP_PROBE_NO_REPRESOLVE").is_none() => {
                 let mut postsolve = pre.postsolve_log;
@@ -6957,7 +7018,7 @@ fn presolve_mip_depth(p: &MipProblem, verbose: bool, submip: bool, lp_probe_secs
                     // 2 回目の前処理が何も減らさない: 1 回目の結果にプロービングだけかける
                     None => {
                         if env_str!("ENOMOTO_MIP_NO_PROBING").is_none() {
-                            match probe(&mut prob, verbose, submip) {
+                            match pre_staged(submip, "probe", &mut prob, |q| probe(q, verbose, submip)) {
                                 Some(false) => return Some(Presolved::Infeasible),
                                 Some(true) if !probe_equiv_fix() => return represolve_after_probe(prob, postsolve, pre.scaling, verbose, submip, depth),
                                 _ => {}
@@ -6991,7 +7052,7 @@ fn presolve_mip_depth(p: &MipProblem, verbose: bool, submip: bool, lp_probe_secs
     // 固定の前に済んでいて、air03 では 2297 列の固定の後のかけ直しで 2.8 秒のプロービングをやり直し (固定 0)、4.5 → 6.8 秒になっていた
     let skip_probe2 = DOMCOL_REPRESOLVING.with(|f| f.get()) && env_def!("ENOMOTO_MIP_DOMCOL_NOPROBE2", "1").is_some();
     if env_str!("ENOMOTO_MIP_NO_PROBING").is_none() && !skip_probe2 {
-        match probe(&mut prob, verbose, submip) {
+        match pre_staged(submip, "probe", &mut prob, |q| probe(q, verbose, submip)) {
             Some(false) => return Some(Presolved::Infeasible),
             Some(true) if !probe_equiv_fix() => return represolve_after_probe(prob, pre.postsolve_log, pre.scaling, verbose, submip, depth),
             _ => {}
