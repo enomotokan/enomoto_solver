@@ -49,6 +49,9 @@ def check_viol(mps, x):
 def ours(mps, tl, th, seed):
     env = {k: v for k, v in os.environ.items() if not k.startswith("ENOMOTO_")}
     env.update(ENOMOTO_MIP_THREADS=str(th), ENOMOTO_T_MIP_SEED=str(seed), ENOMOTO_MIP_TRACE_INC="1")
+    # 取り直し用 (retrace.py): `CPSAT_OURS_ENV="名前=値 ..."` の設定を足す (段階 1 の版の既定にそろえるため)
+    for kv in os.environ.get("CPSAT_OURS_ENV", "").split():
+        k, v = kv.split("=", 1); env[k] = v
     p = subprocess.run([sys.executable, str(WT / "scripts/run_miplib_benchmark.py"), "--worker-ours", str(mps), "--time-limit", str(tl), "--threads", str(th)],
                        cwd=WT, env=env, capture_output=True, text=True, timeout=tl + 600)
     res = json.loads([l for l in p.stdout.splitlines() if l.startswith("{")][-1])
