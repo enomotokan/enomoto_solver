@@ -6766,8 +6766,6 @@ fn presolve_mip_depth(p: &MipProblem, verbose: bool, submip: bool, lp_probe_secs
         row_lo.push(f64::NEG_INFINITY);
         row_up.push(rhs);
     }
-    // 試作 `ENOMOTO_MIP_FACTOR` の比べ先 ([`pre_stage_rec`]): この段 (前処理の縮約) で外した非零と使った手間
-    pre_stage_rec(submip, "reduce", crate::ticks::total() - tk_red, p.nnz as f64 - rows.iter().map(|r| r.len()).sum::<usize>() as f64);
     // 前処理 (伝播・行シングルトンなど) が締めた境界でも、幅が許容誤差以下になった列を固定する (係数の強化の前)
     let tiny1 = fix_tiny_width_columns(&rows, &mut row_lo, &mut row_up, &mut pre.lb, &mut pre.ub, &p.is_int, submip, "pre1");
     if verbose && tiny0 + tiny1 > 0 {
@@ -6775,7 +6773,6 @@ fn presolve_mip_depth(p: &MipProblem, verbose: bool, submip: bool, lp_probe_secs
     }
     // 係数の強化 (片側の行の 0-1 列の係数を、整数解を変えずに LP の緩和が締まる値に縮める)
     let pt_coef = pretime::guard("coef_merge");
-    let (tk_coef, nz_coef) = (crate::ticks::total(), rows.iter().map(|r| r.len()).sum::<usize>());
     if env_str!("ENOMOTO_MIP_NO_COEF_TIGHTEN").is_none() {
         let is_int_now: Vec<bool> = p.is_int.clone();
         COEF_TIGHTEN_SKIPPED.with(|c| c.set(0));
@@ -6793,7 +6790,9 @@ fn presolve_mip_depth(p: &MipProblem, verbose: bool, submip: bool, lp_probe_secs
     // 行をまとめて新しくできた等式 (`x - y <= 0` と `x - y >= 0` から `x = y` など) の数
     let new_eq = (0..rows.len()).filter(|&i| row_lo[i] == row_up[i]).count().saturating_sub(eq0);
     drop(pt_coef);
-    pre_stage_rec(submip, "coef_merge", crate::ticks::total() - tk_coef, nz_coef as f64 - rows.iter().map(|r| r.len()).sum::<usize>() as f64);
+    // 試作 `ENOMOTO_MIP_FACTOR` の比べ先 ([`pre_stage_rec`]): 前処理の縮約 (と係数の強化・平行な行の併合) で外した非零と使った手間。
+    // 縮約は範囲制約を 2 本の行に分け、併合が 1 本に戻すので、表し方によらないよう併合の後の行で数える
+    pre_stage_rec(submip, "reduce", crate::ticks::total() - tk_red, p.nnz as f64 - rows.iter().map(|r| r.len()).sum::<usize>() as f64);
     if verbose && merged > 0 {
         eprintln!("MIP: presolve: merged {merged} parallel rows ({new_eq} new equations)");
     }
