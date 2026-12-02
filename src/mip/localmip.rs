@@ -697,7 +697,7 @@ impl<'a> LocalMip<'a> {
             }
             best - ostep
         };
-        // `ENOMOTO_MIP_LMIP_SWAP` (試作、既定では使わない): 集合分割の行の中で 1 を立てる列を入れ替える組の手を候補に足す ([`swap`])
+        // `ENOMOTO_MIP_LMIP_SWAP` (既定で使う。`=0`・`off` で使わない): 集合分割の行の中で 1 を立てる列を入れ替える組の手を候補に足す ([`swap`])
         let swap_rows = tunable!("ENOMOTO_T_MIP_LMIP_SWAP_ROWS", 2usize, usize);
         let (swap_cols, swap_partners) = (tunable!("ENOMOTO_T_MIP_LMIP_SWAP_COLS", 16usize, usize).max(1), tunable!("ENOMOTO_T_MIP_LMIP_SWAP_PARTNERS", 4usize, usize));
         let swap = swap.get_or_insert_with(|| env_def!("ENOMOTO_MIP_LMIP_SWAP", "1").and_then(|_| swap::SwapIdx::build(s)));

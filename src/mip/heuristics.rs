@@ -3881,7 +3881,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             loop {
                 let k = super::alns_cp::pick();
                 let z0 = self.incumbent.as_ref().map(|(z, _)| *z).unwrap();
-                self.heur_label = ["tree ALNS-CP rins", "tree ALNS-CP random", "tree ALNS-CP graph"][k];
+                self.heur_label = ["tree ALNS-CP rins", "tree ALNS-CP random", "tree ALNS-CP graph", "tree ALNS-CP xo", "tree ALNS-CP guide", "tree ALNS-CP rnd_cst", "tree ALNS-CP graph_cst"][k];
                 let ok = if split {
                     let _g = crate::ticks::budget_guard(piece.min(crate::ticks::left()));
                     self.alns_cp_run(k, x)
@@ -3890,8 +3890,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 };
                 self.heur_label = "";
                 let z1 = self.incumbent.as_ref().map(|(z, _)| *z).unwrap();
-                self.alns_count[k] += 1;
-                self.alns_reward[k] += if ok && z1 < z0 { 1.0 + ((z0 - z1) / z0.abs().max(1.0)).min(1.0) } else { 0.0 };
+                // 試作の近傍 (k ≥ 3) の分も、呼ぶ時期・予算の決め方 (腕の合計だけを使う) に足す
+                let ka = k.min(self.alns_count.len() - 1);
+                self.alns_count[ka] += 1;
+                self.alns_reward[ka] += if ok && z1 < z0 { 1.0 + ((z0 - z1) / z0.abs().max(1.0)).min(1.0) } else { 0.0 };
                 any |= ok;
                 if z1 < z0 {
                     // Φ ([`Self::alns_rates`]) の減り: 主ギャップの減り × 未処理の重み (相対改善でなく、Φ と同じ式で測る)
