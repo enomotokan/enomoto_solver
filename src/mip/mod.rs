@@ -146,7 +146,11 @@ pub(crate) fn divenogood(c: char) -> bool {
 /// `v` = FJ2 で解がまだないまま最後の改善からの手間の上限に着いたら、全体の手間の上限まで、違反の行の数が最も少なかった点へ戻り、
 /// 違反の残った行ごとに 1 列を乱数で置き直し、重みは残して続ける (崩す量は違反の残った行の数で決まる)、
 /// `g` = 主の暫定解 (RENS・RINS などの解も含む全体の最良) を FJ・Local-MIP の混ぜる形 ([`heuristics::fj_lmip_mix`]) の Local-MIP へ渡し、
-/// Local-MIP の最良より良ければそこから続ける (以後のやり直しもその解から。analysis/survey_20261202 の案 2)
+/// Local-MIP の最良より良ければそこから続ける (以後のやり直しもその解から。analysis/survey_20261202 の案 2)、
+/// `k` = Local-MIP で、違反した強制の等式 (0-1 列だけ、右辺 0、Σ a x = c y の形で負の係数は y だけ) が y = 1 で x が足りないとき、
+/// y と 1 の x をまとめて 0 にする手を候補に足す (highschool1-aigio の違反の多くがこの形。`1` には入れない)、
+/// `n` = FJ・Local-MIP の混ぜる形 ([`heuristics::fj_lmip_mix`]) の Local-MIP で連鎖の手を使わない (highschool1-aigio では連鎖の手の探索が
+/// Local-MIP の時間の 6〜7 割を使い、切ると手の数が 8 倍、違反の最少が 139 → 87 行。`1` には入れない)
 pub(crate) fn lsboost(c: char) -> bool {
     static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     V.get_or_init(|| env_str!("ENOMOTO_MIP_LSBOOST").filter(|v| *v != "0" && *v != "off").map(|v| if v == "1" { "rbdqfgv".to_string() } else { v.to_string() }).unwrap_or_default()).contains(c)
@@ -2843,7 +2847,9 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
     // 試作 `ENOMOTO_MIP_FACTOR` ([`factor_step`]): 前処理の始めの手間 (前処理のほかの段の効率を測る)
     let tk_pre = crate::ticks::total();
     // 前処理の中で入れ子の求解 (畳み込みなど) が走っても、外側の記録を空に戻さない (まだ貯めていないときだけ始める)
-    if (factor::mode().is_some() || premarg('g')) && !params.submip && params.restarts == 0 {
+    // 試作 `HYBRID` の `e` ([`sideflow`]): 1 スレッドの副の流れの時分けで、前処理の腕の当たりを前処理の効率で数える
+    // 試作 `ENOMOTO_MIP_PREMARG` の `g` ([`premarg`]): 限界の効率で繰り返す段を打ち切る
+    if (factor::mode().is_some() || hybrid::has('e') || premarg('g')) && !params.submip && params.restarts == 0 {
         premarg::start();
     }
     if !params.submip && (params.restarts == 0 || pretime::restart_on()) {
@@ -2958,10 +2964,17 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
     };
     // 副の流れの解 (元の空間) を、開始解がなければ開始解にする。TPRE の解と同じ扱い (下の `tpre_start`): 前処理の後の問題で実行不能なら
     // FJ で直し、直せなくても元の問題の解として打ち切り値と予備の答えにする (`tpre_orig`)
+    // 前処理の中の VB01 の解 (`VBCLQ_E_SOL`、下で開始解の席が空なら使う) の方が良ければ、副の流れの解は使わない (splice1k1 では
+    // VB01 の −121 を副の流れの 0 が締め出していた、README 17 節)
+    let vb_z = VBCLQ_E_SOL.with(|s| s.borrow().as_ref().filter(|x| x.len() == p.n).map(|x| p.objective(x)));
     let (start, side_start) = match side.and_then(|s| s.finish(p)) {
-        Some(x) if start.is_none() => (Some(x), true),
+        Some(x) if start.is_none() && vb_z.is_none_or(|vz| p.objective(&x) < vz) => (Some(x), true),
         _ => (start, false),
     };
+    // `e` のためだけに始めた前処理の記録を片付ける (`FACTOR` なら後で `factor_step` が使って片付ける)
+    if hybrid::has('e') && factor::mode().is_none() && !params.submip && params.restarts == 0 {
+        premarg::reset();
+    }
     wc_mark("presolve", params.submip);
     // `ENOMOTO_MIP_CLQPRB` の `h` (試作、analysis/prbimp_20261113.md §4): `g` で含意を使う形に切り替えた外側の求解では、既定の形の前処理を
     // もう一度回した問題で locks の sub-MIP を解き、元の空間に戻した解を最初の暫定解の候補にする ([`clqprb_shadow_locks`])。

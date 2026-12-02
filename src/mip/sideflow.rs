@@ -25,6 +25,8 @@ struct St {
     sols: Vec<Vec<f64>>,
     slices: u32,
     secs: f64,
+    /// 窓の始めの前処理の記録の番号 ([`super::premarg::count`])
+    rec0: usize,
 }
 
 pub(super) struct SideFlow {
@@ -53,7 +55,7 @@ impl SideFlow {
             let secs = if params.time_limit.is_finite() { params.time_limit } else { 1e9 };
             let _ = tx.send(Msg::Slice(secs, None, false));
         }
-        let st = St { tx, rx, ts: Thompson::new(seed, None, f64::NEG_INFINITY), sols: Vec::new(), slices: 0, secs: 0.0 };
+        let st = St { tx, rx, ts: Thompson::new(seed, None, f64::NEG_INFINITY), sols: Vec::new(), slices: 0, secs: 0.0, rec0: super::premarg::count() };
         Some(SideFlow { st: Rc::new(RefCell::new(st)), stop, handle: Some(handle), t0, mt, time_limit: params.time_limit, verbose: params.verbose })
     }
 
@@ -71,15 +73,25 @@ impl SideFlow {
             let now = t0.elapsed().as_secs_f64();
             let left = if tl.is_finite() { (tl - now).max(0.0) } else { f64::INFINITY };
             let mut s = st.borrow_mut();
-            let first = s.ts.arms[ARM_LS].n == 0.0;
-            let secs = if first {
-                0.5 * left
-            } else {
-                match s.ts.decide(now, None, f64::NEG_INFINITY, &[ARM_LS]) {
-                    Some((_, w)) => w.min(0.5 * left),
-                    None => return,
-                }
+            // 主の流れ (前処理) の窓: 窓の間に終わった前処理の段の効率 (外した非零 ÷ 手間、[`super::premarg`]) が、前処理の限界の効率
+            // (それまでの成果を出した段の効率の最小) 以上なら当たり。窓の間に終わった段がなければ、まだ選ばない (前処理を続ける)。
+            // 新しい定数は置かない
+            if now - s.ts.last_pick < s.ts.len {
+                return;
+            }
+            let (tk, gain, k) = super::premarg::since(s.rec0);
+            if k == 0 {
+                return;
+            }
+            let hit = tk > 0.0 && gain > 0.0 && super::premarg::marginal().is_none_or(|m| gain / tk >= m);
+            let Some((_, w)) = s.ts.decide_hit(now, hit, None, f64::NEG_INFINITY, &[ARM_LS]) else {
+                s.rec0 = super::premarg::count();
+                return;
             };
+            s.rec0 = super::premarg::count();
+            // 副の流れの最初の 1 回は FJ の 1 回か Local-MIP の 1 切れ (腕の自然な単位)
+            let first = s.ts.arms[ARM_LS].n == 0.0;
+            let secs = if first { 0.5 * left } else { w.min(0.5 * left) };
             if secs <= 0.0 || secs.is_nan() {
                 return;
             }
@@ -105,6 +117,7 @@ impl SideFlow {
             sols: Vec::new(),
             slices: 0,
             secs: 0.0,
+            rec0: 0,
         }))))
         .ok()
         .expect("side flow still shared")

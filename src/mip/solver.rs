@@ -155,6 +155,8 @@ pub(super) fn shift_heurs_int() -> bool {
 /// 試作 `ENOMOTO_MIP_NODEROLE` (既定では使わない。analysis/cpsatab_20261202/README.md 5・6 節): CP-SAT の max_lp (強い LP の解に沿って葉まで潜る
 /// 作業者) に当たる「LP の潜り」の役。値の文字:
 /// - `r`: 根のヒューリスティクスで、暫定解があっても LP の潜り (分数ダイビング) を 1 本回す (今は暫定解がない間 (`noinc_like`) だけ回す)。
+/// - `c`: 根のカットのラウンドの合間に、LP の潜りを HYBRID `t` の時分け ([`Solver::hybrid_ts_tick`] の腕 [`super::hybrid::ARM_DIVE`]) で回す。
+///   HYBRID なしなら {木, LP の潜り} の 2 本から Thompson で選ぶ。1 本の長さは `t` の窓の秒まで。
 /// - `t`: 木で待ち行列から取ったノード (潜りの始め) ごとに、役 {既定のノード処理, LP の潜り} を Thompson 抽出 ([`super::hybrid::thompson_pick`]) で選ぶ。
 ///   LP の潜りはそのノードの LP 解から分数ダイビングを 1 本回し、ノード自体は今の規則のまま処理する (潜っただけでは閉じない)。
 ///   当たり: 選んでから次に待ち行列から取るまでに、暫定解 (全スレッドの最良) が良くなったか、全体の下界が上がったか。
@@ -163,7 +165,7 @@ pub(super) fn shift_heurs_int() -> bool {
 ///   探索を回し、漏れなく調べ切って矛盾を導けたらノードを閉じる (刈り込み扱い)。時間切れならノードは今の規則のまま処理する。
 ///   予算は LP の潜りと同じ割合 (0.05 W + 1000 反復) を、ここまでの LP 反復あたりの手間 (tick) で手間に直したもの。
 /// 潜りは分数の列を点数の順にまとめて固定する形 (SCIP の lpsolvefreq 0、`dive_scip`)。LP 反復の上限は、根の 1 本はここまでの LP 反復 W と同じ
-/// (+ 1000)、木の 1 本は根の RHBUDGET と同じ 0.05 W + 1000 (SCIP の `maxlpiterquot`・`maxlpiterofs`)。新しい閾値はない
+/// (+ 1000)、木の 1 本は前に役を選んでからこのスレッドが使った LP 反復 (Thompson の窓)。新しい閾値はない
 pub(super) fn noderole(c: char) -> bool {
     env_str!("ENOMOTO_MIP_NODEROLE").is_some_and(|v| v.contains(c))
 }
@@ -178,6 +180,8 @@ thread_local! {
     static NR_PREV: std::cell::Cell<Option<(usize, f64, f64)>> = const { std::cell::Cell::new(None) };
     /// `t`: Thompson 抽出の乱数の状態 (0 なら未設定。スレッドの最初の選びで Solver の乱数から作る)
     static NR_RNG: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    /// `t`: 直前に役を選んだときの LP 反復の総数 (潜り 1 本の上限は、ここからの反復 = 前の選びからの窓)
+    static NR_LAST_IT: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
 /// `ENOMOTO_MIP_NODEROLE`: 外側の求解の始めに統計を空にする
@@ -188,6 +192,7 @@ pub(super) fn noderole_reset() {
     }
     NR_PREV.with(|c| c.set(None));
     NR_RNG.with(|c| c.set(0));
+    NR_LAST_IT.with(|c| c.set(0));
 }
 
 pub(super) fn twoopt_on() -> bool {
@@ -18475,8 +18480,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         let arm = super::hybrid::thompson_pick(&arms[..na], &mut st);
                         NR_RNG.with(|c| c.set(st.max(1)));
                         NR_PREV.with(|c| c.set(Some((arm, self.nr_best(), self.global_lower_bound()))));
+                        // 潜り 1 本の LP 反復の上限 = 前に役を選んでからこのスレッドが使った LP 反復 (Thompson の窓。最初の 1 本はここまでの全部)。
+                        // 潜りが毎回選ばれても、潜りに回る手間は木と同じ量を超えない (HYBRID の `t` の窓と同じ考え、定数なし)
+                        let it_now = self.lp.total_iterations();
+                        let window = it_now.saturating_sub(NR_LAST_IT.with(|c| c.replace(it_now)));
                         if arm == 1 {
-                            let cap = (tunable!("ENOMOTO_T_MIP_RHBUDGET_DIVE_Q", 0.05, f64) * self.lp.total_iterations() as f64) as u64 + tunable!("ENOMOTO_T_MIP_RHBUDGET_OFS", 1000u64, u64);
+                            let cap = window.max(1);
                             let bound = self.prune_limit();
                             let z0 = self.incumbent.as_ref().map_or(f64::INFINITY, |(z, _)| *z);
                             NODEROLE_STATS[2].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -18495,7 +18504,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         if arm == 2 {
                             let it = self.lp.total_iterations().max(1) as f64;
                             let per_it = crate::ticks::total() / it;
-                            let cap_it = tunable!("ENOMOTO_T_MIP_RHBUDGET_DIVE_Q", 0.05, f64) * it + tunable!("ENOMOTO_T_MIP_RHBUDGET_OFS", 1000u64, u64) as f64;
+                            // LP の潜りと同じ窓 (前に役を選んでからこのスレッドが使った LP 反復) を、LP 反復あたりの tick で手間に直す (Gm3w と合意)
+                            let cap_it = window.max(1) as f64;
                             NODEROLE_STATS[4].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                             let dom = self.dom.clone();
                             let out = self.lcg_run(&dom, cap_it * per_it, self.secs_left());
@@ -31541,7 +31551,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// 試作 `ENOMOTO_MIP_HYBRID` の `r`・`a` ([`super::hybrid`]): 根のカットのラウンドの合間に、局所探索の役 (`r`、FJ のスレッドが
     /// 回っている間は回さない) と ALNS-CP の役 (`a`、[`Self::alns_cp_timed`]) をそれぞれの貯えで回す
     pub(super) fn hybrid_root_tick(&mut self) {
-        if super::hybrid::has('t') {
+        // 試作 `ENOMOTO_MIP_NODEROLE` の `c` ([`noderole`]): LP の潜りの役を `t` の時分けで回す (HYBRID なしなら {木, LP の潜り} の 2 本)
+        if super::hybrid::has('t') || noderole('c') {
             self.hybrid_ts_tick(0);
             return;
         }
@@ -31583,7 +31594,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// 2 = 木の主の繰り返し (shaving)) で、木の窓が直前の役の 1 回以上になっていれば、木とこの呼び口で回せる役から Thompson 抽出で選び、
     /// 役なら窓と同じ長さだけ回す
     pub(super) fn hybrid_ts_tick(&mut self, hook: u8) {
-        use super::hybrid::{has, ARM_ALNS, ARM_LS, ARM_NAMES, ARM_SHAVE};
+        use super::hybrid::{has, ARM_ALNS, ARM_DIVE, ARM_LS, ARM_NAMES, ARM_SHAVE};
         let now = self.start.elapsed().as_secs_f64();
         let z = self.incumbent.as_ref().map(|(z, _)| *z);
         let lb = self.global_lower_bound();
@@ -31598,6 +31609,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 }
                 if has('a') && z.is_some() {
                     avail.push(ARM_ALNS);
+                }
+                if noderole('c') {
+                    avail.push(ARM_DIVE);
                 }
             }
             1 => {
@@ -31631,6 +31645,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     let t0 = Instant::now();
                     self.alns_cp_timed(&x, secs).unwrap_or((t0.elapsed().as_secs_f64(), false))
                 }
+                ARM_DIVE => self.noderole_root_dive(secs),
                 _ => {
                     let (_, ok, used) = self.hybrid_shave_run(secs, lb, z);
                     (used, ok)
@@ -31645,10 +31660,34 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if self.params.verbose {
             let a = &ts.arms;
             eprintln!(
-                "MIP: HYBRID t: {} for {used:.2}s (window {w:.2}s), hit {hit}; arms hits/n tree {}/{} LS {}/{} ALNS {}/{} shave {}/{}; secs tree {:.1} LS {:.1} ALNS {:.1} shave {:.1} ({now2:.2}s)",
-                ARM_NAMES[arm], a[0].hits, a[0].n, a[1].hits, a[1].n, a[2].hits, a[2].n, a[3].hits, a[3].n, ts.secs[0], ts.secs[1], ts.secs[2], ts.secs[3]
+                "MIP: HYBRID t: {} for {used:.2}s (window {w:.2}s), hit {hit}; arms hits/n tree {}/{} LS {}/{} ALNS {}/{} shave {}/{} dive {}/{}; secs tree {:.1} LS {:.1} ALNS {:.1} shave {:.1} dive {:.1} ({now2:.2}s)",
+                ARM_NAMES[arm], a[0].hits, a[0].n, a[1].hits, a[1].n, a[2].hits, a[2].n, a[3].hits, a[3].n, a[4].hits, a[4].n, ts.secs[0], ts.secs[1], ts.secs[2], ts.secs[3], ts.secs[4]
             );
         }
+    }
+
+    /// 試作 `ENOMOTO_MIP_NODEROLE` の `c`: 根のカットのラウンドの合間に、今の LP 解から LP の潜りを 1 本回す (`r` と同じ形)。
+    /// 反復の上限はここまでの LP 反復 W (`r` と同じ)、時間は `t` の窓の秒 `secs` まで (その間だけ `heur_stop` を早める)。戻り値は (使った秒, 暫定解が良くなったか)
+    fn noderole_root_dive(&mut self, secs: f64) -> (f64, bool) {
+        let t0 = Instant::now();
+        let stop = t0 + std::time::Duration::from_secs_f64(secs.max(0.0));
+        let prev_stop = self.heur_stop;
+        self.heur_stop = Some(prev_stop.map_or(stop, |d| d.min(stop)));
+        let z0 = self.incumbent.as_ref().map_or(f64::INFINITY, |(z, _)| *z);
+        let cap = self.lp.total_iterations() + tunable!("ENOMOTO_T_MIP_RHBUDGET_OFS", 1000u64, u64);
+        let bound = self.prune_limit();
+        NODEROLE_STATS[0].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        self.heur_label = "root LP dive (NODEROLE c)";
+        self.dive_scip = true;
+        self.dive(super::heuristics::DiveKind::Fractional, cap, bound);
+        self.dive_scip = false;
+        self.heur_label = "";
+        self.heur_stop = prev_stop;
+        let hit = self.incumbent.as_ref().map_or(f64::INFINITY, |(z, _)| *z) < z0;
+        if hit {
+            NODEROLE_STATS[1].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
+        (t0.elapsed().as_secs_f64(), hit)
     }
 
     /// `s` の役の準備: 目的の刻みがあれば shaving の共有の状態を作る

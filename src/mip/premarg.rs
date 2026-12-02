@@ -91,6 +91,21 @@ pub(crate) fn marginal_except(prefix: &str) -> Option<f64> {
     })
 }
 
+/// 今の記録の数 (窓の始めの印、[`since`] に渡す)
+pub(crate) fn count() -> usize {
+    REC.with(|r| r.borrow().as_ref().map_or(0, |v| v.len()))
+}
+
+/// 記録の `from` 番目から後の (手間の和, 得の和, 記録の数)。試作 `HYBRID` の `e` の窓の前処理の効率に使う
+pub(crate) fn since(from: usize) -> (f64, f64, usize) {
+    REC.with(|r| {
+        r.borrow().as_ref().map_or((0.0, 0.0, 0), |v| {
+            let w = v.get(from..).unwrap_or(&[]);
+            (w.iter().map(|e| e.1).sum(), w.iter().map(|e| e.2).sum(), w.len())
+        })
+    })
+}
+
 /// 段 `stage` の最後の記録の (手間, 得)
 pub(crate) fn last_rec(stage: &str) -> Option<(f64, f64)> {
     REC.with(|r| r.borrow().as_ref().and_then(|v| v.iter().rev().find(|e| e.0 == stage).map(|e| (e.1, e.2))))
