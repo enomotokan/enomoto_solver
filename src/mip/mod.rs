@@ -2625,6 +2625,8 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
         VBCLQ_E_OPT.with(|f| f.set(false));
     }
     let t_pre = std::time::Instant::now();
+    // 試作 `ENOMOTO_MIP_FACTOR` ([`factor_step`]): 前処理の始めの手間 (前処理のほかの段の効率を測る)
+    let tk_pre = crate::ticks::total();
     if !params.submip && (params.restarts == 0 || pretime::restart_on()) {
         pretime::start();
     }
@@ -3257,7 +3259,7 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
             // 試作 `ENOMOTO_MIP_FACTOR` (既定オフ、analysis/factor_20261202、[`factor`]): 共通部分のくくり出し。既定の置き場所は ROWCLEAN の後・構造の検出の前
             let factor_ok = !early_sol && !params.submip && params.restarts == 0 && hnf_subst_map.is_empty();
             let prob = match factor::mode() {
-                Some(m) if factor_ok && !m.contains('q') => factor_step(prob, m, params.verbose),
+                Some(m) if factor_ok && !m.contains('q') => factor_step(prob, m, params.verbose, p.nnz, tk_pre),
                 _ => prob,
             };
             // 診断用: クリーク行の拡張の後の問題 (`ENOMOTO_MIP_DEBUG_DUMP_PRESOLVED2=ファイル`)
@@ -3323,7 +3325,7 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
             };
             // 試作 `ENOMOTO_MIP_FACTOR` の `q`: ROWDOM の後・成分分解と対称性の検出の前にくくり出す (構造 (`pre`) は作り直しになる)
             let prob = match factor::mode() {
-                Some(m) if factor_ok && m.contains('q') => factor_step(prob, m, params.verbose),
+                Some(m) if factor_ok && m.contains('q') => factor_step(prob, m, params.verbose, p.nnz, tk_pre),
                 _ => prob,
             };
             // 成分分解 `ENOMOTO_MIP_COMPSPLIT` (2026-12-01 に既定化、`=0` で切る。analysis/components_20261201): 対称性の検出の前に連結成分に分け、成分ごとに MIP として解く
@@ -3586,9 +3588,13 @@ pub(crate) fn mem3_debug_inc_on() -> bool {
 
 /// 試作 `ENOMOTO_MIP_FACTOR` ([`factor`]): くくり出した問題を返す (塊がなければ `prob` のまま)。前処理の後の空間の開始解・参照解・デバッグ解に
 /// 新しい列の値を足す。値に `c` があれば数えるだけ (`cx` なら数えて出したらプロセスを終える)、`v` があればログなしでも 1 行出す (fuzz 用)
-fn factor_step(prob: MipProblem, m: &str, verbose: bool) -> MipProblem {
+/// 逓減の打ち切りの比べ先は、この問題の前処理のここまでの効率 (元の非零 `nnz0` から外した非零 ÷ 前処理の始め `tk0` から使った手間)。
+/// 値に `u` があれば逓減で止めない (前処理の期限・止めの合図だけ、比べ用)
+fn factor_step(prob: MipProblem, m: &str, verbose: bool, nnz0: usize, tk0: f64) -> MipProblem {
     let count_only = m.contains('c');
-    let r = factor::apply(&prob, verbose || m.contains('v'), count_only, &presolve_stop);
+    let used = crate::ticks::total() - tk0;
+    let eff = (!m.contains('u') && used > 0.0).then(|| nnz0.saturating_sub(prob.nnz) as f64 / used);
+    let r = factor::apply(&prob, verbose || m.contains('v'), count_only, &presolve_stop, eff);
     if count_only && m.contains('x') {
         std::process::exit(0);
     }

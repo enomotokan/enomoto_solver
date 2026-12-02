@@ -10,7 +10,8 @@
 //! 新しい列は費用 0、境界は定義の行から決まる範囲 (無限もあり)。C の列が全部整数で、`b` を (共通の倍率で) 互いに素な整数にできれば整数列にする。
 //! 後処理は要らない (新しい列は元の列の和で決まり、尺度を戻す段 ([`crate::presolve::scaling::unscale_x`]) で元の列数に詰まる)。
 //!
-//! 値: `1` (くくり出す)、`c` (数えるだけで問題を変えない)、`cx` (数えて 1 行出したらプロセスを終える、数え上げの計測用)、`v` (ログなしでも 1 行出す)。
+//! 値: `1` (くくり出す)、`c` (数えるだけで問題を変えない)、`cx` (数えて 1 行出したらプロセスを終える、数え上げの計測用)、`v` (ログなしでも 1 行出す)、
+//! `u` (収穫の逓減で止めない、比べ用)。手間は前処理と同じ単位で数えて前処理の手間に足し、この問題の前処理のほかの段の効率を下回ったら止める ([`apply`])。
 //! 置き場所は既定で ROWCLEAN の後・構造の検出 (`build_prestruct`) の前。値に `q` があれば ROWDOM の後・成分分解と対称性の検出の前
 //! (どちらも対称性の検出より前: 新しい列を含めた問題で対称性を探すので、生成元は新しい列も正しく写す)。
 
@@ -105,8 +106,9 @@ impl Counter {
 }
 
 /// 塊を探す。`free[j]` が偽の列 (固定された列) は使わない。`stop` が真になれば、それまでに見つけた塊を返す。
-/// 手間 `work` は (1 段目の数えを作った要素の数, 段 2 の数えを作った要素の数, 行が抜けて数えから引いた要素の数)
-pub(crate) fn find_blocks(n: usize, rows: &[Vec<(usize, f64)>], free: &[bool], stop: &dyn Fn() -> bool, work: &mut [u64; 3]) -> Vec<Block> {
+/// `enough(手間, 減った非零)` が真になっても止める (収穫の逓減、軸ごと・塊ごとに見る)。
+/// 手間 `work` は (1 段目の数えを作った要素の数, 段 2 の数えを作った要素の数, 行が抜けて数えから引いた要素の数, そのほかの行・列の走査)
+pub(crate) fn find_blocks(n: usize, rows: &[Vec<(usize, f64)>], free: &[bool], stop: &dyn Fn() -> bool, enough: &dyn Fn(u64, i64) -> bool, work: &mut [u64; 4], budget_hit: &mut bool) -> Vec<Block> {
     // 今の行 (まだくくり出していない自由な列の要素) と、列ごとの行
     let mut rw: Vec<Vec<(usize, f64)>> = rows.iter().map(|r| r.iter().copied().filter(|&(j, a)| j < n && free[j] && a != 0.0).collect()).collect();
     let mut cl: Vec<Vec<usize>> = vec![Vec::new(); n];
@@ -123,9 +125,14 @@ pub(crate) fn find_blocks(n: usize, rows: &[Vec<(usize, f64)>], free: &[bool], s
     let mut in_c = vec![false; n];
     // 軸 p の今の行の印 (行を絞るときに、選んだ列 k の行だけをたどって軸の行かを見る)
     let mut in_p = vec![false; rw.len()];
+    let mut saved_tot = 0i64;
     for &p in &order {
         if cl[p].len() < 2 {
             continue;
+        }
+        if enough(work.iter().sum(), saved_tot) {
+            *budget_hit = true;
+            return blocks;
         }
         // 1 段目 (行は軸 p の行の全部) の数え。塊を取るたびに数え直さず、抜けた行の分を引いて使い回す
         // (app1-2 は 13295 行の列を軸に 3 行の塊を何千回も取り、数え直しで行の数の 2 乗の手間になっていた)
@@ -143,8 +150,16 @@ pub(crate) fn find_blocks(n: usize, rows: &[Vec<(usize, f64)>], free: &[bool], s
         for &i in &cl[p] {
             in_p[i] = true;
         }
+        work[3] += cl[p].len() as u64;
         loop {
             if stop() {
+                return blocks;
+            }
+            if enough(work.iter().sum(), saved_tot) {
+                *budget_hit = true;
+                for &i in &cl[p] {
+                    in_p[i] = false;
+                }
                 return blocks;
             }
             if cl[p].len() < 2 {
@@ -185,6 +200,7 @@ pub(crate) fn find_blocks(n: usize, rows: &[Vec<(usize, f64)>], free: &[bool], s
                         None => {
                             // 軸の行の全部から絞る: 1 段目の数えが持つ組 (k0, q0) の行のうち、まだ軸の行のもの (番号の昇順なので、
                             // 軸の行を順に見て絞るのと同じ順)
+                            work[3] += c1.rows[&(k0, q0)].len() as u64;
                             let v: Vec<(usize, f64)> = c1.rows[&(k0, q0)]
                                 .iter()
                                 .filter(|&&i| in_p[i])
@@ -198,6 +214,7 @@ pub(crate) fn find_blocks(n: usize, rows: &[Vec<(usize, f64)>], free: &[bool], s
                         }
                         Some(v) => {
                             let mut gone: Vec<(usize, f64)> = Vec::new();
+                            work[3] += v.len() as u64;
                             v.retain(|&(i, ap)| match coef(&rw, i, k0) {
                                 Some(a) if key(a / ap) == q0 => {
                                     ratio.get_or_insert(a / ap);
@@ -237,6 +254,7 @@ pub(crate) fn find_blocks(n: usize, rows: &[Vec<(usize, f64)>], free: &[bool], s
                 let nr = rr.as_ref().map_or(cl[p].len(), |v| v.len());
                 let s = saved(nr, cc.len());
                 if s > best.as_ref().map_or(0, |b| b.0) {
+                    work[3] += nr as u64;
                     best = Some((s, rr.clone().unwrap_or_else(|| all_rows(&rw, &cl)), cc.clone()));
                 }
             }
@@ -262,8 +280,10 @@ pub(crate) fn find_blocks(n: usize, rows: &[Vec<(usize, f64)>], free: &[bool], s
                 rw[i].retain(|&(j, _)| !blk.cols.iter().any(|&(c, _)| c == j));
             }
             for &(j, _) in &blk.cols {
+                work[3] += cl[j].len() as u64;
                 cl[j].retain(|i| blk.rows.binary_search_by_key(i, |e| e.0).is_err());
             }
+            saved_tot += blk.saved();
             blocks.push(blk);
         }
         for &i in &cl[p] {
@@ -304,11 +324,28 @@ fn normalize(blk: &mut Block, is_int: &[bool]) -> bool {
 
 /// 塊をくくり出した問題を作る (見つからなければ `None`)。新しい列は `prob.n` 以降に、定義の行は `prob.m` 以降に足す。
 /// 返す塊は列の番号の順 (`prob.n + t` が塊 `t`)。`count_only` なら数えて出すだけ
-pub(crate) fn apply(prob: &MipProblem, verbose: bool, count_only: bool, stop: &dyn Fn() -> bool) -> Option<(MipProblem, Vec<Block>)> {
+/// `eff` は前処理のほかの段の平均の効率 (外した非零 ÷ 使った手間 ([`crate::ticks::total`]))。`None` なら逓減では止めない。
+/// くくり出しの手間は前処理と同じ単位 ([`crate::ticks::PRE`]) で数えて足す (前処理の手間の予算・期限を共有する)。
+/// 逓減の打ち切り: 使った手間 (重み付き) が「行列を 1 回読む手間 (非零 × 重み)」+「これまでに減らした非零 ÷ `eff`」を越えたら止める
+/// (どの段も行列を少なくとも 1 回読むので、その分は効率を問わずに使う。軸 1 本の 1 段目の数えはそれを越えない)
+pub(crate) fn apply(prob: &MipProblem, verbose: bool, count_only: bool, stop: &dyn Fn() -> bool, eff: Option<f64>) -> Option<(MipProblem, Vec<Block>)> {
     let t0 = std::time::Instant::now();
     let free: Vec<bool> = (0..prob.n).map(|j| prob.col_lo[j] < prob.col_up[j]).collect();
-    let mut work = [0u64; 3];
-    let mut blocks = find_blocks(prob.n, &prob.rows, &free, stop, &mut work);
+    let mut work = [0u64; 4];
+    let w = crate::ticks::weight(crate::ticks::PRE);
+    let pass = prob.nnz as f64 * w;
+    let enough = |wk: u64, saved: i64| -> bool {
+        match eff {
+            Some(e) if e > 0.0 => wk as f64 * w > pass + saved as f64 / e,
+            // ほかの段が非零を外していなければ、減らせる限り続ける (止めは前処理の期限・手間の予算だけ)。何も減らないなら 1 回読む分で止める
+            Some(_) => saved == 0 && wk as f64 * w > pass,
+            None => false,
+        }
+    };
+    let mut hit = false;
+    let mut blocks = find_blocks(prob.n, &prob.rows, &free, stop, &enough, &mut work, &mut hit);
+    let wsum: u64 = work.iter().sum();
+    crate::ticks::add(crate::ticks::PRE, wsum);
     let tot: i64 = blocks.iter().map(|b| b.saved()).sum();
     let nr: usize = blocks.iter().map(|b| b.rows.len()).sum();
     let nc: usize = blocks.iter().map(|b| b.cols.len()).sum();
@@ -317,7 +354,7 @@ pub(crate) fn apply(prob: &MipProblem, verbose: bool, count_only: bool, stop: &d
     let big = blocks.iter().map(|b| (b.rows.len(), b.cols.len())).max_by_key(|&(r, c)| saved(r, c)).unwrap_or((0, 0));
     if verbose || count_only {
         eprintln!(
-            "MIP: FACTOR: {} blocks ({} integer), {} row parts, {} columns, saved nnz {} of {} (largest {}x{}){} work {:?} ({:.3}s{})",
+            "MIP: FACTOR: {} blocks ({} integer), {} row parts, {} columns, saved nnz {} of {} (largest {}x{}){}{} work {:?} ticks {:.3e} presolve eff {:.3e} ({:.3}s{})",
             blocks.len(),
             nint,
             nr,
@@ -327,7 +364,10 @@ pub(crate) fn apply(prob: &MipProblem, verbose: bool, count_only: bool, stop: &d
             big.0,
             big.1,
             if stop() { ", stopped" } else { "" },
+            if hit { ", diminishing returns" } else { "" },
             work,
+            wsum as f64 * w,
+            eff.unwrap_or(f64::NAN),
             t0.elapsed().as_secs_f64(),
             if count_only { ", count only" } else { "" }
         );
@@ -408,7 +448,7 @@ mod tests {
         rows.push(vec![(0, 1.0), (1, 1.0)]);
         let n = 7;
         let p = MipProblem::from_rows(vec![0.0; n], vec![5.0; n], vec![1.0; n], 0.0, 1.0, vec![true; n], rows.clone(), vec![-100.0; rows.len()], vec![100.0; rows.len()]);
-        let (q, blocks) = apply(&p, false, false, &|| false).expect("a block");
+        let (q, blocks) = apply(&p, false, false, &|| false, None).expect("a block");
         assert_eq!(blocks.len(), 1);
         assert_eq!(q.n, n + 1);
         assert!(q.is_int[n], "integer coefficients over integer columns give an integer column");
