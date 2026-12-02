@@ -1,9 +1,9 @@
 """共通部分のくくり出しの数え (analysis/factor_20261202): P の 58 問と 240 問 (重複を除いた 256 問、analysis/hidnet_20261201/count.py と同じ) で、
-- ours: `ENOMOTO_MIP_FACTOR=cx` (前処理の後、ROWCLEAN の後で数えて止める) の `MIP: FACTOR:` の行
+- ours: `ENOMOTO_MIP_FACTOR=cx` (前処理の後、ROWCLEAN の後で数えて止める) の `MIP: FACTOR:` の行。oursu は `cux` (収穫の逓減で止めない)
 - cpsat: ortools 9.15.6755 の CP-SAT を `stop_after_presolve:true`・1 ワーカーで回し、`[FindBigVerticalLinearOverlap]`・
   `[FindBigHorizontalLinearOverlap]` の行 (前処理の回りごと)
 を count_<ours|cpsat>.jsonl に 1 問 1 行で書く。
-使い方 (リポジトリの根から): python analysis/factor_20261202/count.py <ours|cpsat> [同時の数、既定 2]。既にある問題は飛ばす。1 問 600 秒で打ち切る。"""
+使い方 (リポジトリの根から): python analysis/factor_20261202/count.py <ours|oursu|cpsat> [同時の数、既定 2]。既にある問題は飛ばす。1 問 600 秒で打ち切る。"""
 import json, os, re, subprocess, sys, time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -37,17 +37,17 @@ def one(p):
     t0 = time.time()
     row = {"problem": p}
     try:
-        if KIND == "ours":
+        if KIND in ("ours", "oursu"):
             env = {k: v for k, v in os.environ.items() if not k.startswith("ENOMOTO_")}
-            env.update({"ENOMOTO_MIP_THREADS": "1", "ENOMOTO_MIP_FACTOR": "cx"})
+            env.update({"ENOMOTO_MIP_THREADS": "1", "ENOMOTO_MIP_FACTOR": "cx" if KIND == "ours" else "cux"})
             pr = subprocess.run([sys.executable, str(WT / "scripts/run_miplib_benchmark.py"), "--worker-ours", mps, "--time-limit", "600", "--threads", "1"],
                                 cwd=WT, env=env, capture_output=True, text=True, timeout=650)
             line = next((l for l in pr.stderr.splitlines() if l.startswith("MIP: FACTOR:")), None)
             row["line"] = line
             if line:
                 m = re.search(r"(\d+) blocks \((\d+) integer\), (\d+) row parts, (\d+) columns, saved nnz (\d+) of (\d+) \(largest (\d+)x(\d+)\)", line)
-                row.update(blocks=int(m[1]), intblocks=int(m[2]), saved=int(m[5]), nnz=int(m[6]), big=[int(m[7]), int(m[8])], stopped="stopped" in line,
-                           secs=float(re.search(r"\(([\d.]+)s", line.split("largest")[1])[1]))
+                row.update(blocks=int(m[1]), intblocks=int(m[2]), saved=int(m[5]), nnz=int(m[6]), big=[int(m[7]), int(m[8])], stopped="stopped" in line, budget="diminishing" in line,
+                           secs=float(re.findall(r"\(([\d.]+)s", line)[-1]))
             row["status"] = "ok" if line else "noline"
         else:
             pr = subprocess.run([sys.executable, "-c", CP, mps], cwd=WT, capture_output=True, text=True, timeout=650)
