@@ -87,7 +87,7 @@ def main():
     for k, (d, pat, cfg) in LOCAL.items():
         rows, meta = read_local(d, pat, cfg)
         if rows: loc[k] = rows
-        if rows: print(f"  手元 {k}: {len(rows)} 問 解けた {sum(o for _, o in rows.values())} {' / '.join(sorted(meta))[:120]}")
+        if rows: print(f"  手元 {k}: {len(rows)} 問 解けた {sum(o for _, o in rows.values())}{(" " + " / ".join(sorted(meta))[:120]) if meta else ""}")
 
     print("\n== 2. 橋の係数 F = Mittelmann の秒 / 手元の秒 (両方で解けて、手元が 1 秒以上の問題の幾何平均)")
     F = {}
