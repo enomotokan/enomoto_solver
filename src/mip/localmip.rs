@@ -777,7 +777,7 @@ impl<'a> LocalMip<'a> {
                 }
                 // 試作 `ENOMOTO_MIP_LMIP_CONTLP`: 連続の列を整数を固定した LP の最適値にする (目的の行もその値で締まる)
                 if let Some(c) = clp.as_mut() {
-                    if c.polish(p, &s.lo, &s.up, &mut s.x, z, t_end) {
+                    if c.polish(p, &s.lo, &s.up, &mut s.x, z, best_obj, t_end) {
                         s.reset();
                         if s.vset.iter().any(|&r| r < m) {
                             continue;
