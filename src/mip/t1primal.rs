@@ -80,6 +80,8 @@ struct Mix<'p> {
     leader: u8,
     best: Option<f64>,
     k: u64,
+    /// 直前の FJ の 1 回が使った秒 (`MIXSLICE`)
+    last_fj: Option<f64>,
 }
 
 impl<'p> Mix<'p> {
@@ -96,7 +98,8 @@ impl<'p> Mix<'p> {
     }
 
     fn run(&mut self, secs: f64, stop: &AtomicBool) -> Reply {
-        let slice = slice_min();
+        // `MIXSLICE`: Local-MIP の 1 切れを直前の FJ の 1 回が使った秒にする (前の切れ端の FJ の秒を引き継ぐ)
+        let slice = if super::heuristics::mixslice_on() { self.last_fj.unwrap_or_else(slice_min) } else { slice_min() };
         let lead = tunable!("ENOMOTO_T_MIP_FJ_MIX_LEAD", 0.75, f64).clamp(0.0, 1.0);
         let t0 = Instant::now();
         let now = || t0.elapsed().as_secs_f64();
@@ -123,6 +126,7 @@ impl<'p> Mix<'p> {
                 let r = super::fj::fj2_search(self.p, &self.lo, &self.up, left, self.seed.wrapping_add(self.k.wrapping_mul(0x9E37_79B9_7F4A_7C15)), Some(stop));
                 self.k += 1;
                 self.t_fj += now() - t;
+                self.last_fj = Some(now() - t);
                 fj_runs += 1;
                 r
             };
@@ -167,6 +171,8 @@ pub(super) struct T1Primal {
     p0: Option<f64>,
     /// `HYBRID` の `l`: 最後に補助のスレッドへ渡した木の暫定解の値
     sent_z: Option<f64>,
+    /// 直前の切れ端が実際に使った秒 (`MIXSLICE`: 次の切れ端は貯えがこれ以上たまってから回す)
+    last_used: f64,
 }
 
 /// T1PRIMAL か、試作 `ENOMOTO_MIP_HYBRID` の `l` か
@@ -206,7 +212,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             .spawn(move || {
                 let p: &MipProblem = &q;
                 let lm = super::localmip::LocalMip::new(p, &lo, &up, seed ^ 0x6A09_E667_F3BC_C909, true);
-                let mut mix = Mix { p, lo: lo.clone(), up: up.clone(), seed, lm, t_fj: 0.0, t_lm: 0.0, leader: 0, best: None, k: 0 };
+                let mut mix = Mix { p, lo: lo.clone(), up: up.clone(), seed, lm, t_fj: 0.0, t_lm: 0.0, leader: 0, best: None, k: 0, last_fj: None };
                 while let Ok(Msg::Slice(secs, inc)) = rx_in.recv() {
                     if let Some(x) = inc {
                         mix.take_incumbent(&x);
@@ -237,6 +243,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             lm_slices: 0,
             p0,
             sent_z: None,
+            last_used: 0.0,
         }));
     }
 
@@ -283,11 +290,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 貯えは求解の始めから数える。始めた時刻から数えると、根の終わりに貯えがなく、木では新しい潜りの頭でしか
         // 呼ばれないので、長く潜る 30n20b8 の最初の切れ端が 57 秒まで遅れた (3 版目の試し、README 8 節)。
         let bank = s * now - t.spent;
-        if bank < slice_min() {
+        // `MIXSLICE`: 最短の秒をやめ、直前の切れ端が使った秒だけ貯えがたまってから回す ([`super::hybrid::Bank::due`] と同じ形)
+        let min = if super::heuristics::mixslice_on() { t.last_used } else { slice_min() };
+        if bank <= 0.0 || bank < min {
             return;
         }
         let secs = bank.min(0.5 * self.secs_left());
-        if secs < slice_min() {
+        if secs <= 0.0 || secs < min {
             return;
         }
         // `HYBRID` の `l`: 木の暫定解が前回渡したものから変わっていれば渡す
@@ -304,6 +313,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         let Ok(r) = t.rx.recv() else { return };
         t.spent += r.used;
+        t.last_used = r.used;
         t.slices += 1;
         t.fj_runs += r.fj_runs;
         t.lm_slices += r.lm_slices;
