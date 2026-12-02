@@ -33256,7 +33256,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let best_bound = if matches!(status, MipStatus::Optimal | MipStatus::Infeasible) {
             best_bound
         } else {
-            best_bound.min(wlb).max(self.root_lb).max(self.bisect_lb).min(self.incumbent.as_ref().map_or(f64::INFINITY, |(z, _)| *z))
+            // 根のカットのループで最適に解けた LP の値 (`root_cut_lb`) も問題全体の下界なので下げない。カットのループの最後の解き直しが
+            // 期限で最適にならず根の LP の値 (`root_obj`) で終わると、それより高いカットの値を失っていた (supportcase6 の 4 スレッド・60 秒で
+            // 5.19e4 を 4.509e4 と報告、analysis/hybrid_20261202 の 8.2 節)。終わりの判定 (`raw_bound`) はもとから使っている。
+            // `ENOMOTO_MIP_NO_ROOT_CUT_LB_REPORT` で以前どおり
+            let rcl = if env_str!("ENOMOTO_MIP_NO_ROOT_CUT_LB_REPORT").is_some() { f64::NEG_INFINITY } else { self.root_cut_lb };
+            best_bound.min(wlb).max(self.root_lb).max(rcl).max(self.bisect_lb).min(self.incumbent.as_ref().map_or(f64::INFINITY, |(z, _)| *z))
         };
         if let Some(pool) = self.pool.clone() {
             if self.unresolved && self.snap.is_some() {
