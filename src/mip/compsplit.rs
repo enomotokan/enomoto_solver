@@ -328,6 +328,16 @@ pub(crate) fn try_solve(p: &MipProblem, params: MipParams) -> Option<MipResult> 
     let iso = iso_classes(p, &comps, &comp_of, params.verbose);
     // 定数: 元の定数 + 固定された列の費用
     let constant = p.offset + (0..p.n).filter(|&j| !free(j)).map(|j| p.cost[j] * p.col_lo[j]).sum::<f64>();
+    // 診断 `ENOMOTO_MIP_TRACE_INC` ([`super::trace_inc_on`]): 成分の暫定解の値を全体の値にまとめるための表 (求解には使わない)
+    let trace = super::trace_inc_on();
+    if trace {
+        super::trace_inc_comp(constant, Some((0..k).map(|c| iso[c].as_ref().map_or(c, |(r, _)| *r)).collect()));
+    }
+    let cur = |c: usize| {
+        if trace {
+            super::trace_inc_cur(c);
+        }
+    };
     // 解く順: 代表の成分を小さい順 (非零の数、同点は先頭の列の番号)
     let size = |c: usize| comps[c].sub.nnz + comps[c].sub.n;
     let mut order: Vec<usize> = (0..k).filter(|&c| iso[c].is_none()).collect();
@@ -376,6 +386,8 @@ pub(crate) fn try_solve(p: &MipProblem, params: MipParams) -> Option<MipResult> 
         let starts: Vec<Option<Vec<f64>>> = todo.iter().map(|&c| res[c].as_ref().and_then(|r| r.x.clone())).collect();
         let tr = std::time::Instant::now();
         let out: Vec<(usize, MipResult, f64, f64)> = if par {
+            // 成分を並べて同時に解くときは、どの成分の値か分からないので受け取らない (全体の値は終わりの 1 行だけ)
+            cur(usize::MAX);
             let wsum: usize = todo.iter().map(|&c| size(c)).sum::<usize>().max(1);
             let wall = wall_left(t0);
             let items: Vec<(usize, f64, Option<Vec<f64>>)> = todo.iter().zip(starts).map(|(&c, st)| (c, ticks_left * size(c) as f64 / wsum as f64, st)).collect();
@@ -404,6 +416,7 @@ pub(crate) fn try_solve(p: &MipProblem, params: MipParams) -> Option<MipResult> 
                 let child = MipParams { time_limit: budget, tl_base: if whole { share } else { budget }, restarts: 0, cutoff: f64::INFINITY, node_limit, ..params };
                 // 根だけの段は一時停止できる形で解き (根の処理を終えて木に入るところで止まって待つ)、次の段はその続きから解く
                 // (根の LP・カット・暫定解を持ったまま。解き直すと根の処理を繰り返す)
+                cur(c);
                 let (r, used) = if phase == 0 {
                     let (h, link) = spawn_resumable(&comps[c].sub, child, st);
                     match link.wait() {
@@ -514,11 +527,15 @@ pub(crate) fn try_solve(p: &MipProblem, params: MipParams) -> Option<MipResult> 
                     }
                     let left = wall_left(t0);
                     let child = MipParams { time_limit: left, tl_base: left, restarts: 0, cutoff: f64::INFINITY, ..params };
+                    cur(d);
                     rd = solve_child(&comps[d].sub, child, None, None).0;
                 }
             }
             res[d] = Some(rd);
         }
+    }
+    if trace {
+        super::trace_inc_comp(0.0, None);
     }
     Some(combine(p, &comps, res, constant, t0))
 }

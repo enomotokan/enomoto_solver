@@ -18,6 +18,23 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if self.sol_pool.iter().any(|(_, y)| same(y)) {
             return;
         }
+        // `ENOMOTO_MIP_ALNS_XO` の `p` ([`super::alns_cp::xo`]): crowding。整数列のハミング距離が最も近い解より良ければその解と入れ替える
+        if super::alns_cp::xo_has('p') && !self.sol_pool.is_empty() {
+            let dist = |y: &[f64]| (0..p.n).filter(|&j| p.is_int[j] && (x[j] - y[j]).abs() > 0.5).count();
+            let near = (0..self.sol_pool.len()).min_by_key(|&q| (dist(&self.sol_pool[q].1), q)).unwrap();
+            let drop = if z < self.sol_pool[near].0 {
+                Some(near)
+            } else if self.sol_pool.len() < POOL_SIZE {
+                None
+            } else if z < self.sol_pool[POOL_SIZE - 1].0 {
+                Some(POOL_SIZE - 1)
+            } else {
+                return;
+            };
+            if let Some(q) = drop {
+                self.sol_pool.remove(q);
+            }
+        }
         let pos = self.sol_pool.partition_point(|(w, _)| *w <= z);
         if pos >= POOL_SIZE {
             return;
