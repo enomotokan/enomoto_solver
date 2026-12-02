@@ -165,6 +165,9 @@ pub struct LitConflictPool {
     dive_slot: Vec<bool>,
     /// 印の付いた衝突が [矛盾 (ノード・試しを刈った), 境界を締めた] に使われた回数と、[2] 印を付けて入れた数
     pub dive_stats: [u64; 3],
+    /// 試作 `ENOMOTO_MIP_LCG2`: 伝播が `Err` で終わったとき、全部の文字が成り立った衝突 (見張りの伝播のときだけ置く。締め付けで定義域が
+    /// 空になった矛盾では `None`)
+    pub last_conflict: Option<Vec<Lit>>,
 }
 
 /// リテラルが今の定義域で成り立つか。整数列は境界が整数なので許容 1e-9 で比べる。連続列は許容なしで比べる
@@ -216,7 +219,17 @@ impl LitConflictPool {
             mark_dive: false,
             dive_slot: Vec::new(),
             dive_stats: [0; 3],
+            last_conflict: None,
         }
+    }
+
+    /// 見張り (`w`) と LBD (`b`) を環境変数によらず選んで作る (試作 `ENOMOTO_MIP_LCG2` の探索役の中の学んだ節)
+    pub fn new_with(n: usize, cap: usize, wmode: bool, lbdmode: bool) -> Self {
+        let mut s = Self::new(n, cap);
+        s.wmode = wmode;
+        s.lbdmode = lbdmode;
+        s.watches = if wmode { vec![Vec::new(); 2 * n] } else { Vec::new() };
+        s
     }
 
     /// (列, 側) の見張りの表の番号
@@ -553,6 +566,7 @@ impl LitConflictPool {
     /// 見て、見張りの文字が成り立てば成り立たない別の文字に見張りを移す。移せなければ、もう一方の見張りが成り立てば矛盾、成り立たなければその
     /// 否定を課す。年齢は見張りを移した (使われなかった) ときに足す。締め付け・矛盾の後の扱い (統計・共有・行の伝播) は同じ
     fn propagate_watch(&mut self, p: &MipProblem, dom: &mut Domain, start: usize, mut tagger: Option<&mut dyn FnMut(&[Lit], &mut Domain)>) -> Result<usize, ()> {
+        self.last_conflict = None;
         let mut pos = start;
         let mut tightened = 0usize;
         for _ in 0..10 {
@@ -618,6 +632,7 @@ impl LitConflictPool {
                     self.ages[s] = 0;
                     if other == me || holds(p, dom, &c[other]) {
                         // 全部成り立つ: 矛盾
+                        self.last_conflict = Some(c.clone());
                         self.stats[org][1] += 1;
                         if self.dive_slot.get(s).copied().unwrap_or(false) { self.dive_stats[0] += 1; dng_add(5, 1); }
                         if self.unshared[s] {
