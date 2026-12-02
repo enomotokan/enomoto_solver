@@ -4328,6 +4328,10 @@ pub(super) fn fj_lmip_mix(p: &MipProblem, lo: &[f64], up: &[f64], cap: f64, seed
     let now = || crate::ticks::clock_secs(t0) - c0;
     let t_end = cap.max(0.0);
     super::fj::SKIP_REPAIR_ON_STOP.with(|c| c.set(true));
+    // `LSBOOST` の `j`: FJ2 の再出発を呼び出しの中でせず ([`super::fj::IN_MIX`])、次の FJ の番を最良の解の整数列を 1 割 (FJ2 の再出発と同じ)
+    // 乱数で崩した点から始める (最良の解がなければ今までどおり新しい種で最初の点から)
+    let fj_restart = super::lsboost('j');
+    let in_mix_before = super::fj::IN_MIX.with(|c| c.replace(fj_restart));
     let slice = tunable!("ENOMOTO_T_MIP_FJ_MIX_SLICE", 0.2, f64).max(0.01);
     let lead = tunable!("ENOMOTO_T_MIP_FJ_MIX_LEAD", 0.75, f64).clamp(0.0, 1.0);
     let mut lm = super::localmip::LocalMip::new(p, lo, up, seed ^ 0x6A09_E667_F3BC_C909, true);
@@ -4397,7 +4401,26 @@ pub(super) fn fj_lmip_mix(p: &MipProblem, lo: &[f64], up: &[f64], cap: f64, seed
             if l.best_obj() < before { l.res.best.clone() } else { None }
         } else {
             let left = (t_end - t).max(0.0);
-            let r = super::fj::fj2_search(p, lo, up, left, seed.wrapping_add(k.wrapping_mul(0x9E37_79B9_7F4A_7C15)), Some(stop));
+            let sd = seed.wrapping_add(k.wrapping_mul(0x9E37_79B9_7F4A_7C15));
+            let r = match best.as_ref().filter(|_| fj_restart) {
+                Some((_, bx)) => {
+                    let mut x = bx.clone();
+                    let mut st = sd | 1;
+                    let mut uni = || {
+                        st ^= st << 13;
+                        st ^= st >> 7;
+                        st ^= st << 17;
+                        (st >> 11) as f64 * (1.0 / (1u64 << 53) as f64)
+                    };
+                    for j in 0..x.len() {
+                        if p.is_int[j] && lo[j].is_finite() && up[j].is_finite() && uni() < 0.1 {
+                            x[j] = (lo[j] + ((up[j] - lo[j] + 1.0) * uni()).floor()).min(up[j]);
+                        }
+                    }
+                    super::fj::fj2_search_from(p, lo, up, Some(&x), left, sd, Some(stop))
+                }
+                None => super::fj::fj2_search(p, lo, up, left, sd, Some(stop)),
+            };
             k += 1;
             t_fj += now() - t;
             last_fj = Some(now() - t);
@@ -4440,6 +4463,7 @@ pub(super) fn fj_lmip_mix(p: &MipProblem, lo: &[f64], up: &[f64], cap: f64, seed
         );
     }
     super::fj::SKIP_REPAIR_ON_STOP.with(|c| c.set(false));
+    super::fj::IN_MIX.with(|c| c.set(in_mix_before));
     best.map(|b| b.1)
 }
 
