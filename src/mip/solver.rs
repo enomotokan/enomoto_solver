@@ -802,6 +802,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     pub(super) submip_nosol_timeout: bool,
     /// 実行可能解のプール (目的値の良い順、Crossover 用)。
     pub(super) sol_pool: Vec<(f64, Vec<f64>)>,
+    /// `ENOMOTO_MIP_ALNS_XO` の `g` ([`super::alns_cp::xo`]): 1 つ前の暫定解 (近傍 `guide` で、今の暫定解と違う列を先に外す)
+    pub(super) alns_prev_inc: Option<Vec<f64>>,
     /// Repair の出発点 (局所探索で違反の合計が最小だった点)。
     pub(super) repair_start: Option<Vec<f64>>,
     /// 大近傍探索 (サブ MIP) に使った時間の合計 (秒)。
@@ -6952,6 +6954,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         lns_grow: [1.0; 6],
         submip_nosol_timeout: false,
         sol_pool: Vec::new(),
+        alns_prev_inc: None,
         repair_start: None,
         lns_secs: 0.0,
         lns_ticks: 0.0,
@@ -9741,6 +9744,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     self.params.restarts,
                     self.other_thread_label as u8
                 );
+            }
+            if super::alns_cp::xo_has('g') {
+                self.alns_prev_inc = self.incumbent.as_ref().map(|(_, y)| y.clone());
             }
             self.incumbent = Some((z, x));
             if good {
@@ -20091,6 +20097,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if let Some((z, x)) = got {
             if self.incumbent.as_ref().is_none_or(|(zi, _)| better_obj(z, *zi, *zi)) {
                 self.pool_add(z, &x);
+                if super::alns_cp::xo_has('g') {
+                    self.alns_prev_inc = self.incumbent.as_ref().map(|(_, y)| y.clone());
+                }
                 self.incumbent = Some((z, (*x).clone()));
                 self.heur_role_stats[2] += 1;
             }
@@ -29267,6 +29276,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             self.queue = NodeQueue::new();
             self.row_log = Vec::new();
             self.sol_pool = Vec::new();
+            self.alns_prev_inc = None;
             self.dive_stack = Vec::new();
             if self.params.verbose {
                 eprintln!("MIP: GAP4 r: released the LP, cut pool and queue of the solver before restart {}", params.restarts);
