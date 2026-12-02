@@ -503,15 +503,96 @@ impl Pseudocost {
     }
 }
 
-/// 試作 `ENOMOTO_MIP_WPROD` (既定では使わない、analysis/survey_20261202 の案 1): 分枝の得点の両側の積 D·U を、Xpress 10 の
-/// 重み付き幾何平均 min(D,U)^0.4·max(D,U)^0.6 (Shah & Dey arXiv 2507.09455) に替える。正規化 (平均の積との比) の次数を変えないよう
-/// 2 乗した min^0.8·max^1.2 を返す (並びは重み付き幾何平均と同じ)。付けなければ a·b
+/// 試作 `ENOMOTO_MIP_WPROD` (既定では使わない): 分枝の得点の両側の積 D·U を替える。正規化 (平均の積との比、`hybrid_x`) の次数を
+/// 変えないよう、どの形も D・U の 2 次の同次式で返す (共通の倍率 c で c² 倍)。付けなければ a·b
+/// - `r` (Le Bodic & Nemhauser 2017 "An abstract model for branching and its application to mixed integer programming" の比の規則):
+///   φ^(−l) + φ^(−r) = 1 を満たす φ > 1 が小さい列ほど良い。ln φ は (l, r) を c 倍すると 1/c 倍になるので、1/ln φ は 1 次の同次式で、
+///   その 2 乗を返す (並びは φ の小さい順と同じ)。片側が無限 (実行不能の子) なら φ = 1 なので最大値 (f64::MAX) を返す。
+///   計算は [`ratio_rule_y`] (大きい方で割って、ニュートン法と二分法の組み合わせ)
+/// - それ以外の値 (analysis/survey_20261202 の案 1): Xpress 10 の重み付き幾何平均 min(D,U)^0.4·max(D,U)^0.6 (Shah & Dey
+///   arXiv 2507.09455) の 2 乗 min^0.8·max^1.2 (並びは重み付き幾何平均と同じ)
 pub(crate) fn gain_prod(a: f64, b: f64) -> f64 {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    if *ON.get_or_init(|| std::env::var("ENOMOTO_MIP_WPROD").is_ok()) {
-        let (lo, hi) = if a < b { (a, b) } else { (b, a) };
-        lo.powf(0.8) * hi.powf(1.2)
-    } else {
-        a * b
+    static MODE: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
+    match *MODE.get_or_init(|| match std::env::var("ENOMOTO_MIP_WPROD") {
+        Err(_) => 0,
+        Ok(v) if v == "r" => 2,
+        Ok(_) => 1,
+    }) {
+        0 => a * b,
+        1 => {
+            let (lo, hi) = if a < b { (a, b) } else { (b, a) };
+            lo.powf(0.8) * hi.powf(1.2)
+        }
+        _ => {
+            let (lo, hi) = if a < b { (a, b) } else { (b, a) };
+            if !hi.is_finite() {
+                return f64::MAX;
+            }
+            if hi <= 0.0 || lo <= 0.0 {
+                return 0.0;
+            }
+            let g = hi / ratio_rule_y(lo / hi);
+            g * g
+        }
+    }
+}
+
+/// 比の規則の式 e^(−a y) + e^(−y) = 1 (0 < a ≤ 1、大きい方を 1 にそろえた形) の根 y > 0 (= ln φ × 大きい方)。f(y) は減る凸の
+/// 関数で、根は [ln 2, ln 2 / a] にある。左端から始めたニュートン法は根を越えないが、a が小さいと遅いので、括りの中点との
+/// 二分法も混ぜる。初期値は a が小さいときの近似の根。括りかニュートンの一歩が相対 1e-12 か、100 回で止める
+pub(crate) fn ratio_rule_y(a: f64) -> f64 {
+    let ln2 = std::f64::consts::LN_2;
+    let a = a.clamp(1e-300, 1.0);
+    let (mut lo, mut hi) = (ln2, ln2 / a);
+    // 初期値: t = e^(−y) と置くと t^a + t = 1。a が小さければ t^a ≈ 1 + a ln t より t ≈ a ln(1/t) で、t ≈ a ln(1/a) から 1 回だけ
+    // 代入した値を使う (a が 1 に近ければ ln 2 側に切る)
+    let t0 = (a * (1.0 / a).ln()).max(1e-300);
+    let t1 = (a * (1.0 / t0).ln()).max(1e-300);
+    let mut y = (-t1.min(0.5).ln()).clamp(lo, hi);
+    for _ in 0..100 {
+        let (ea, e1) = ((-a * y).exp(), (-y).exp());
+        let f = ea + e1 - 1.0;
+        if f > 0.0 {
+            lo = y;
+        } else {
+            hi = y;
+        }
+        if hi - lo <= 1e-12 * lo || f == 0.0 {
+            break;
+        }
+        let d = -a * ea - e1;
+        let step = f / d;
+        // ニュートンの一歩が相対 1e-12 より小さければ根に着いた (片側からしか近づかないので括りは縮まない)
+        if step.abs() <= 1e-12 * y {
+            y -= step;
+            break;
+        }
+        let yn = y - step;
+        // ニュートンの一歩が括りの外なら二分法
+        y = if yn > lo && yn < hi { yn } else { 0.5 * (lo + hi) };
+    }
+    y
+}
+
+#[cfg(test)]
+mod ratio_rule_tests {
+    use super::ratio_rule_y;
+
+    #[test]
+    fn ratio_rule_root() {
+        // a = 1: e^(−y) = 1/2
+        assert!((ratio_rule_y(1.0) - std::f64::consts::LN_2).abs() < 1e-10);
+        for &a in &[1e-12, 1e-6, 1e-3, 0.1, 0.37, 0.9] {
+            let y = ratio_rule_y(a);
+            let f = (-a * y).exp() + (-y).exp() - 1.0;
+            assert!(f.abs() < 1e-9, "a {a} y {y} f {f}");
+        }
+        // 1 回の計算の手間の目安 (cargo test -- --nocapture で表示)
+        let t = std::time::Instant::now();
+        let mut s = 0.0;
+        for k in 0..100_000 {
+            s += ratio_rule_y(1e-6 + (k as f64) * 1e-5);
+        }
+        eprintln!("ratio_rule_y: {:.0} ns per call ({s:.3})", t.elapsed().as_nanos() as f64 / 1e5);
     }
 }

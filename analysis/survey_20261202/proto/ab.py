@@ -10,7 +10,7 @@ out, tl = D / sys.argv[1], int(sys.argv[2])
 threads, seeds = [int(t) for t in sys.argv[3].split(",")], [int(s) for s in sys.argv[4].split(",")]
 PROBS = ["mzzv42z", "neos17", "roll3000", "sp150x300d", "neos-860300", "nu25-pr12", "physiciansched6-2", "p200x1188c"]
 probs = sys.argv[5].split(",") if len(sys.argv) > 5 and sys.argv[5] else PROBS
-CFG = {"def": {}, "wprod": {"ENOMOTO_MIP_WPROD": "1"}, "infrins": {"ENOMOTO_MIP_INFRINS": "1"},
+CFG = {"def": {}, "wprod": {"ENOMOTO_MIP_WPROD": "1"}, "ratio": {"ENOMOTO_MIP_WPROD": "r"}, "infrins": {"ENOMOTO_MIP_INFRINS": "1"},
        "sbr0": {"ENOMOTO_MIP_SBRESTART": "0"}, "sbra": {"ENOMOTO_MIP_SBRESTART": "a"}}
 if len(sys.argv) > 6:
     CFG = {k: v for k, v in CFG.items() if k in sys.argv[6].split(",")}
