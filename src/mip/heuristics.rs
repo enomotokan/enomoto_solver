@@ -1262,6 +1262,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // `ENOMOTO_MIP_FP_STAGE3=m` (analysis/fpst3_20261129 の 5 節): 同じく外側の求解だけで回す (`=1` はサブ MIP の中でも回し、小さな問題で
         // サブ MIP の残りの 0.1 倍の予算がそのまま足されていた: blend2 0.4 → 3〜7 秒)
         // 2026-11-29 に `m` を既定にした ([`fp_stage3_val`])。HEUR_ADAPT の扱い (`m`・f_g) は、`FP_STAGE3` を明示したかで今までどおり分ける
+        // 試作 `ENOMOTO_MIP_INFRINS` ([`infrins_on`]): 外側の求解で解なしなら、いちばん近かった丸めの点を根の RINS の相手に残す
+        if !found && infrins_on() && !self.params.submip && self.incumbent.is_none() {
+            if let Some(r) = best_r.as_ref() {
+                self.infeas_ref = Some(r.clone());
+            }
+        }
         let st3v = fp_stage3_val();
         let st3_explicit = env_str!("ENOMOTO_MIP_FP_STAGE3").is_some();
         let stage3_sub_off = self.params.submip && ((super::solver::heur_adapt_flag('m') && !st3_explicit) || st3v.is_some_and(|v| v.contains('m')));
@@ -3522,10 +3528,14 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         // 暫定解がなければ参照解 (`ENOMOTO_MIP_RESTART_REF`、再スタート前の暫定解) を相手にする。参照解は今の境界の外にある列が
         // あるが、下の固定は境界の中にある値だけを使い、サブ MIP は打ち切り値 (前の暫定解より良いこと) を引き継ぐ
+        // 試作 `ENOMOTO_MIP_INFRINS`: どちらもなければ、FP の実行不能な丸めの点 (`infeas_ref`) を相手にする (固定は境界の中の値だけ)
         let inc = match (self.incumbent.as_ref(), self.ref_sol.as_ref()) {
             (Some((_, inc)), _) => inc.clone(),
             (None, Some(r)) => r.clone(),
-            (None, None) => return false,
+            (None, None) => match self.infeas_ref.as_ref().filter(|_| infrins_on()) {
+                Some(r) => r.clone(),
+                None => return false,
+            },
         };
         let mut fixes: Vec<(usize, f64, f64)> = Vec::new();
         let mut nint = 0usize;
@@ -4448,4 +4458,10 @@ fn viol_narrow(a: f64, lo: f64, up: f64) -> f64 {
     } else {
         0.0
     }
+}
+
+/// 試作 `ENOMOTO_MIP_INFRINS` (既定では使わない、analysis/survey_20261202 の案 3。Gurobi 13 の「実行不能な点から始める RINS」):
+/// 外側の根で Feasibility Pump が解を出さずに終わったら、LP 解にいちばん近かった丸めの点を、暫定解の代わりに根の RINS の相手にする
+pub(crate) fn infrins_on() -> bool {
+    env_str!("ENOMOTO_MIP_INFRINS").is_some()
 }
