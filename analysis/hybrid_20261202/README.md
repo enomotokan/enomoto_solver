@@ -1318,3 +1318,59 @@ neos-662469 の 4T・60 秒を、`l` で 3 回、既定で 1 回、`ENOMOTO_MIP_
   - 25.3 節で直した根のヒューリスティクスの `r` の潜り (HJZ2 の直しで ROOTCAP の時間で止まる) とは別の所である。
 - **見立て:** `c` の根の潜りの腕の 1 回に時間の上限が実質ない (残り時間の半分) ことが元である。
   - 直す形は `c` の担当 (HJZ2) に任せる。たとえば、ほかの腕と同じく窓の秒を上限にする、`r` と同じく ROOTCAP の時間で止める、といった形がある。
+
+## 34. 前処理の終わりの長い段で期限を見る (親の 18 回目の依頼) と、期限を見ない輪の一覧
+
+### 34.1 特定 (square47 4T・60 秒・DEPDROP=0、`Model.solve` の入口からの時刻)
+
+- 「solve returned」から Python に戻るまでは 2〜8 ms で、越えの元ではない。
+  - ログの「solve returned … after X s」の X は、元の問題を作り終えた後から数える。square47 では、その前の作りに約 1.4 秒かかる。
+  - 期限は `solve_mip` の入口から数える (`left()`) ので、この 1.4 秒は期限の内側である。
+- 越え (0.8〜1.7 秒) は、期限の直前に始めた前処理の終わりの段が、期限を見ずに走り切った分である。どの段に当たるかは回ごとに違う。
+  - 対称性の検出: 細分化の時間を時間の上限に数えない (HO6_SYMWORK) ので、期限の直前に始めて 4.66 秒回り、1.7 秒越えた。
+  - クリーク行の拡張: 衝突グラフを期限の直前に作り終えた後の行の輪 (64 行ごとにしか見ない) と、変化 0 でも `MipProblem::from_rows` で作り直す分で、0.2〜0.4 秒越えた。
+  - ROWDOM (既定): 期限の後でも 0.18 秒回った。
+
+### 34.2 直し (新しい閾値なし。止めた段は「変化なし」として元の問題を返す)
+
+- **クリーク行の拡張 (`extend_clique_rows`):**
+  - 行の輪の 1 回ごとに `presolve_stop()` を見る。
+  - 止めたら、拡張した行を戻し (戻し用の記録 `undo`)、足した行を外して、元の問題をそのまま返す (作り直さない)。止めなかったときの動きは今までと同じ。
+- **対称性の検出 (`symmetry.rs`):** 次の 3 か所で `presolve_stop()` を見る。止めたら「対称性なし」とする。
+  - 細分化 (`refine_body`) の 1 回ごと。
+  - 最初の細分化の後。
+  - 探索の試しの 1 回ごと。
+- **ROWDOM:** 入口と、支配の探索の後で `presolve_stop()` を見る。過ぎていれば変化なしとする。
+- **結果 (square47、`run_miplib_benchmark` の `time`、DEPDROP=0、`deadline34/square47_after.txt`):**
+  - 1T: 60.10・60.06・60.06 秒。
+  - 4T: 60.14・60.11・60.33 秒 (直す前は 60.84〜61.72 秒)。
+  - 既定の DEPDROP=s では 1T 種 1 が 349.8 秒だった。下の一覧の 1 番で、Gm3w が親に知らせ済みである。
+- **確かめ:**
+  - cargo test は 454 通り、check_default は全部一致。
+  - fuzz 5 本 × 1・4 スレッド × 300 問で誤答 0 (`deadline34/fuzz.txt`)。
+
+### 34.3 前処理で期限・止めの合図を見ない長い輪の一覧 (コードを読んだ洗い出し。重い順、未確かめ)
+
+- **前提:**
+  - mod.rs で `presolve_stop()` を呼ぶのは、factor_step・feas_fj・rowdom・build_prestruct (クリークの所だけ)・extend_clique_rows・substitute_probe_equiv・probe とその周り・列挙・fj_p3・sparsify_rows_highs だけである。
+  - `src/presolve/` と `src/presolve.rs` には期限の確かめがない。
+  - `late_skip()` は段の入口で 1 度見るだけである。
+
+| # | 段 (既定か) | 場所 | 長い輪と手間 | 期限の確かめ |
+|---|---|---|---|---|
+| 1 | DEPDROP `s` (既定) | mod.rs の `depdrop_struct` → solver.rs の `dependent_equalities` → `independent_equality_rows` (redundancy.rs) | 密な QR、または疎な消去 (fill-in で超線形。square47 で約 300 秒) | なし。入口の `late_skip` もない。消去の間、静的な CACHE の Mutex を持ったまま |
+| 2 | 核の前処理 `run_extended_mip` (いつも) | presolve.rs の外側の回り (655 行あたり) | 回りごとに伝播・dualfix・doubleton・aggregator・平行な列・不等式の縮約など。上限は手間の予算 200 × (nnz + n + m) だけ | なし (手間の予算だけ)。かけ直しのたびに予算ごと呼び直す |
+| 3 | `presolve_mip_depth` のかけ直し (既定) | mod.rs (行をまとめた後・早めのプロービング・VBCLQ e・LP プロービング・DOMCOL・PRR・INTSING の後) | 毎回 2 番と probe を最初から | 入口になし (中の probe だけが見る) |
+| 4 | DOMCOL `dominated_binary_fixings` (既定) | mod.rs | 止めのない衝突グラフの作成 (1 行 2 万辺まで)、組のループ 100 万 + 100 万組、REV で最大 5000 万組。組ごとに O(列の長さ) | なし |
+| 5 | DUALEQ late `dual_row_equalities` (既定) | mod.rs | 列ごとに錠の行と、その行の列の列をたどる。最悪 O(L² × 列長) | 入口の `late_skip` だけ |
+| 6 | VBCLQ `e` (既定) | mod.rs → heur_scip.rs `vbounds01_on_problem` | 止めのないクリークの作成。5 通りのサブ MIP (1 本の上限は時間の上限の 5%、合計で最大 25%) と擬似目的の 10 パス | なし (サブ MIP 自身の上限だけ。外側の期限で切っていない) |
+| 7 | 早めのプロービング `quick_probe_fixings` (既定) | mod.rs | 全体の伝播 + 64 候補 × 2 回の伝播 | なし |
+| 8 | build_prestruct の MCF の所 (既定) | mod.rs → mcf.rs `extract` (補った問題でもう一度) | O(nnz) の網の検出 | 入口の `late_skip` だけ |
+| 9 | ORBPP_REPROBE (既定、対称性と静的な固定があるときだけ) | mod.rs | 最大 5 回り × (伝播・オービトープの固定・0-1 列のプロービング)。手間の上限 200 × nnz | なし (手間の上限だけ) |
+| 10 | LP プロービング `lp_probe` (既定) | mod.rs | 最初の LP と固定を試す LP | 自前の期限 (時間の上限の 5%、延長あり)。PRESOLVE_DEADLINE とは結んでいない |
+| 11 | 係数の強化・正規化・平行な行・FORCEQ_INT など (既定) | mod.rs | O(nnz)。かけ直しのたびに繰り返す | なし (線形なので低) |
+| 12 | 対称性の検出の前後 (既定) | twin_classes・detection_copy・find_orbitopes | O(nnz) | 本体は 34.2 で直した。周りはなし (低) |
+| 13 | ROWCLEAN・外側の成分の報告 (既定) | mod.rs | O(nnz) | `late_skip` だけ、またはなし (低) |
+| 14 | 畳み込み FOLD (既定) | lp_fold | 色の細分化 | 自前の上限 30 秒だけ。前処理の期限を置く前に動く (低) |
+
+- 直す順の案: 1 (DEPDROP。入口の `late_skip` と消去の本体の止め) → 2・3 (`run_extended` の回りと `presolve_mip_depth` の入口) → 4・5 (組・列のループ) → 6 (サブ MIP の上限を期限までの残りで切る)。
