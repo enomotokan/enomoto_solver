@@ -206,6 +206,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let mut found = false;
         let mut tries = 0usize;
         let mut need_lp = false;
+        // 試作 `ENOMOTO_MIP_SUBFIX_SAME` (既定オフ、analysis/deep_chromatic_20261203 の 7 節): LP で実行不能になって捨てた段の固定 (列, 下限, 上限) の並び。
+        // 戻った後の段が同じ並びになったら、同じ LP で同じく実行不能になる (決まった失敗の繰り返し) ので、そこで潜りを終える。
+        // chromaticindex512-7 の根の RENS では、深さ 11707 → 11748 の同じ 41 列の段を 10 回繰り返し、1 回 2 秒の LP (1186 反復) で約 20 秒使っていた
+        let same_stop = env_str!("ENOMOTO_MIP_SUBFIX_SAME").is_some_and(|v| v != "0");
+        let mut failed_stage: Option<Vec<(usize, f64, f64)>> = None;
+        let mut cur_stage: Vec<(usize, f64, f64)> = Vec::new();
         'retry: loop {
             let mut nback = 0usize;
             loop {
@@ -224,6 +230,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     if !ok {
                         // 段の固定を捨てて、段の幅を半分にする
                         nback += 1;
+                        if same_stop {
+                            failed_stage = Some(std::mem::take(&mut cur_stage));
+                        }
                         let Some(s0) = stages.pop() else { break };
                         self.dom.backtrack_to(p, branch_pos[s0]);
                         branch_pos.truncate(s0);
@@ -247,6 +256,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 stages.push(branch_pos.len());
                 let mut branched = 0usize;
                 let mut conflict = false;
+                cur_stage.clear();
                 for &j in &order {
                     let (lo, up) = (self.dom.lo[j], self.dom.up[j]);
                     if lo == up {
@@ -267,6 +277,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     }
                     branch_pos.push(self.dom.stack_len());
                     branched += 1;
+                    if same_stop {
+                        cur_stage.push((j, nl, nu));
+                    }
                     if nl > lo {
                         self.dom.tighten_lower(p, j, nl);
                     }
@@ -316,6 +329,16 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 }
                 if branched == 0 {
                     stages.pop();
+                    break;
+                }
+                if same_stop && !conflict && failed_stage.as_ref().is_some_and(|f| *f == cur_stage) {
+                    // 捨てた段と同じ固定: 同じく実行不能になるので、この段を捨てて潜りを終える (`nback >= 10` で終えるのと同じ状態)
+                    let s0 = stages.pop().unwrap();
+                    self.dom.backtrack_to(p, branch_pos[s0]);
+                    branch_pos.truncate(s0);
+                    self.sync_lp();
+                    let _ = self.lp.solve(&self.limits_k(budget.saturating_sub(self.lp.total_iterations() - it_start).max(500), 2));
+                    need_lp = false;
                     break;
                 }
                 if conflict {
