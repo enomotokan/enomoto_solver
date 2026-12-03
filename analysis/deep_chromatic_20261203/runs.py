@@ -15,7 +15,7 @@ REPO = Path(__file__).resolve().parents[2]
 HERE = Path(__file__).resolve().parent
 OUT = HERE / "res_runs.jsonl"
 KEEP = re.compile(r"root LP [0-9]|root LP work|symmetry: [0-9]+ generators|orbital fixing|cut round [0-9]+:|restart [0-9]|early restart|"
-                  r"node diag|branching: |literal conflicts|dual proofs|new incumbent|MCFCARRY|^\{")
+                  r"node diag|branching: |literal conflicts|dual proofs|new incumbent|MCFCARRY|HYBRID|MIP: LCG|LCGF leaf|ROLE|^\{")
 
 
 def main():
