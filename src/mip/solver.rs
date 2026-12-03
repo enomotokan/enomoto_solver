@@ -27107,12 +27107,16 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     // 含意 (既定で使う、`ENOMOTO_MIP_ROOT_OBJ_PROBE_NO_IMPL` で使わない): 矛盾しなかった側で固定された 0-1 列を含意 (x_j = v => x_c = w) として
                     // 定義域に足し、後の列の試しの伝播に使う (HiGHS はプロービングの含意をクリーク表に入れる)。打ち切り値を
                     // 使って得た含意なので、打ち切り値より良い解でだけ成り立つ (大域的な固定と同じ)
+                    // 固定された値は、変更の記録の値でなく伝播の後の定義域の値 (`lo == up`) で読む。1 つの列に変更が 2 つ以上積まれることがあり
+                    // (例: 上限を 1 にしてから 0 に)、記録の値 (`new`) を固定の値と読むと、途中の「上限 1」から「x_c = 1」の逆向きの含意を
+                    // 作っていた (neos-3083819-nubu の 1T・種 3 で、最適解を切る x2799 = 0 ⇒ x2197 = 1 から「最適 6313394」の誤答。
+                    // analysis/hybrid_20261202 28 節)。列ごとに 1 回だけ足す (並べ替えて重複を除くのは下)
                     if !bad[k] && learn {
                         let lj = 2 * j as u32 + if v == 1.0 { 0 } else { 1 };
-                        for (c, upper, val) in self.dom.changes_since(pos + 1) {
-                            if c != j && p.is_int[c] && self.dom.lo[c] == self.dom.up[c] && (val == 0.0 || val == 1.0) && self.dom.global_lo[c] == 0.0 && self.dom.global_up[c] == 1.0 {
-                                // x_c = val (上限を 0 にした / 下限を 1 にした) => 文字 (c = 1 - val) と衝突
-                                let _ = upper;
+                        for (c, _, _) in self.dom.changes_since(pos + 1) {
+                            let val = self.dom.lo[c];
+                            if c != j && p.is_int[c] && val == self.dom.up[c] && (val == 0.0 || val == 1.0) && self.dom.global_lo[c] == 0.0 && self.dom.global_up[c] == 1.0 {
+                                // x_c = val に固定された => 文字 (c = 1 - val) と衝突
                                 let lc = 2 * c as u32 + if val == 1.0 { 1 } else { 0 };
                                 new_edges.push((lj, lc));
                             }
