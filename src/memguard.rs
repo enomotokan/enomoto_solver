@@ -13,9 +13,25 @@
 //! サブ MIP・並列の強分枝・木の従のスレッドの写しが重なって約 14 GB の上限を越え、OOM で殺されていた。
 //!
 //! 写しを持てなかった回数は種類ごとに数え、[`summary`] で出す (`ENOMOTO_MIP_LOG`)。`ENOMOTO_MIP_MEMGUARD_LOG` で 1 回ごとに出す。
+//!
+//! 試作 `ENOMOTO_MIP_MEMGUARD_PRE` (既定オフ、2026-12-03、analysis/reg4t_20261202 §7。square47 の 4 スレッドで根の LP の同時実行の写しを持てず、
+//! 根の LP が 600 秒で終わらなかった件):
+//! - `s`: 外側の求解の前処理の後で、写し 1 つの見積り `s` を前処理の後の問題の大きさで置き直す ([`set_copy`])。[`begin`] は前処理の前に
+//!   呼ばれるので、`s` は元の問題の大きさ (square47: 行 61591・非零 2733 万で 8.10 GB) のままだったが、写しを作る並列はどれも前処理の後の
+//!   問題 (同じく行 2294・非零 847 万で 2.90 GB) を写す。木の従のスレッドのために取っておく分 (起こす予定の本数 × `s`) が 3 × 8.10 GB と
+//!   上限 14.34 GB を越え、優先度の低い写しはすべて持てなかった。
+//! - `r`: 根の LP の同時実行の写し ([`Kind::Race`]) には、木の従のスレッドのために取っておく分を当てない。同時実行の写しは根の LP を
+//!   解き終えたところで返し、木の従のスレッドは根の後に起こすので、同じ時に持たれない。今の空き (上限 − 主の使用量 − 持たれている写し) は
+//!   今までどおり見るので、本当に足りない台では持たない。
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
+
+/// 試作 `ENOMOTO_MIP_MEMGUARD_PRE` (既定オフ) の文字 `c` を含むか
+fn pre_has(c: char) -> bool {
+    static V: OnceLock<String> = OnceLock::new();
+    V.get_or_init(|| env_str!("ENOMOTO_MIP_MEMGUARD_PRE").unwrap_or("").to_string()).contains(c)
+}
 
 /// 見張りを使うか
 pub fn on() -> bool {
@@ -219,6 +235,21 @@ pub fn begin(m: usize, n: usize, nnz: usize, tree: usize) {
     *STATE.lock().unwrap_or_else(|e| e.into_inner()) = Some(State { s, base, tree_reserve: tree, held: Arc::new(AtomicU64::new(0)) });
 }
 
+/// 試作 `ENOMOTO_MIP_MEMGUARD_PRE` の `s`: 外側の求解の前処理の後の問題 (行 `m`・列 `n`・非零 `nnz`) で、写し 1 つの見積りを置き直す
+/// (勘定がない・`s` でないなら何もしない)
+pub fn set_copy(m: usize, n: usize, nnz: usize) {
+    if !on() || !pre_has('s') {
+        return;
+    }
+    if let Some(st) = STATE.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+        let s = est_copy(m, n, nnz);
+        if env_str!("ENOMOTO_MIP_MEMGUARD_LOG").is_some() {
+            eprintln!("MEMGUARD: copy size s {:.2} GB -> {:.2} GB (presolved: rows {m}, columns {n}, nonzeros {nnz})", st.s as f64 / 1e9, s as f64 / 1e9);
+        }
+        st.s = s;
+    }
+}
+
 /// 外側の求解を終える
 pub fn end() {
     *STATE.lock().unwrap_or_else(|e| e.into_inner()) = None;
@@ -245,14 +276,17 @@ impl Drop for Token {
 
 /// 今持てる写しの大きさ (バイト): `(L − 主の今の使用量) − 持たれている大きさ − 取っておく分`。写し 1 つの大きさ `s` で割れば
 /// `k − 持たれている数 − 取っておく数`。勘定がない (見張りなし・外側の求解で始めていない・読めない) なら `None` (制限なし)
-fn free_bytes(prio: Prio) -> Option<(u64, u64, Arc<AtomicU64>)> {
+fn free_bytes(kind: Kind) -> Option<(u64, u64, Arc<AtomicU64>)> {
+    let prio = prio_of(kind);
     let g = STATE.lock().unwrap_or_else(|e| e.into_inner());
     let st = g.as_ref()?;
     let (lim, cur) = (limit()?, current()?);
     let held = st.held.load(Ordering::Acquire);
     // 主の今の使用量: 全体の使用量から、持たれている写しを育った大きさで引いたもの (始めたときより小さくはしない)
     let main = cur.saturating_sub(held).max(st.base);
-    let reserve = if prio > Prio::Tree { st.tree_reserve as u64 * st.s } else { 0 };
+    // 試作 `ENOMOTO_MIP_MEMGUARD_PRE` の `r`: 根の LP の同時実行の写しは木の従のスレッドと同じ時に持たれないので、取っておく分を当てない
+    let race_free = matches!(kind, Kind::Race) && pre_has('r');
+    let reserve = if prio > Prio::Tree && !race_free { st.tree_reserve as u64 * st.s } else { 0 };
     Some((lim.saturating_sub(main).saturating_sub(held).saturating_sub(reserve), st.s, st.held.clone()))
 }
 
@@ -266,7 +300,7 @@ pub fn acquire_n(kind: Kind, bytes: u64, n: usize) -> Vec<Token> {
     if !on() || n == 0 {
         return (0..n).map(|_| Token(0, None)).collect();
     }
-    let Some((free, s, held)) = free_bytes(prio_of(kind)) else { return (0..n).map(|_| Token(0, None)).collect() };
+    let Some((free, s, held)) = free_bytes(kind) else { return (0..n).map(|_| Token(0, None)).collect() };
     let u = bytes.max(1);
     let t = ((free / u) as usize).min(n);
     if t > 0 {
