@@ -156,8 +156,8 @@ pub(super) fn shift_heurs_int() -> bool {
 /// 作業者) に当たる「LP の潜り」の役。値の文字:
 /// - `r`: 根のヒューリスティクスで、暫定解があっても LP の潜り (分数ダイビング) を 1 本回す (今は暫定解がない間 (`noinc_like`) だけ回す)。
 /// - `c`: 根のカットのラウンドの合間に、LP の潜りを HYBRID `t` の時分け ([`Solver::hybrid_ts_tick`] の腕 [`super::hybrid::ARM_DIVE`]) で回す。
-///   HYBRID なしなら {木, LP の潜り} の 2 本から Thompson で選ぶ (各腕を先に 1 回ずつ引く、GU3W の 19 節)。1 本は自然な長さ (葉か W 反復まで) で、
-///   その手間が次の木の窓の長さになる。
+///   HYBRID なしなら {木, LP の潜り} の 2 本から Thompson で選ぶ (各腕を先に 1 回ずつ引く、GU3W の 19 節)。1 本の長さはほかの腕と同じ
+///   (窓の秒、`w` なら当たりの率の比で伸び縮み) で、潜りの中の LP の求解ごとにもその期限を見て止める (`nr_stop_lp`)。
 /// - `t`: 木で待ち行列から取ったノード (潜りの始め) ごとに、役 {既定のノード処理, LP の潜り} を Thompson 抽出 ([`super::hybrid::thompson_pick`]) で選ぶ。
 ///   LP の潜りはそのノードの LP 解から分数ダイビングを 1 本回し、ノード自体は今の規則のまま処理する (潜っただけでは閉じない)。
 ///   当たり: 選んでから次に待ち行列から取るまでに、暫定解 (全スレッドの最良) が良くなったか、全体の下界が上がったか。
@@ -1211,6 +1211,9 @@ pub(super) struct Solver<'a, L: MipLp> {
     pub(super) heur_label: &'static str,
     /// 根のヒューリスティクス 1 回の時間の上限 (`ENOMOTO_T_MIP_ROOT_DIVE_TIME_FRAC`。[`Solver::time_up`] が見る)
     pub(super) heur_stop: Option<Instant>,
+    /// 試作 `ENOMOTO_MIP_NODEROLE` の潜りの間だけ真: `heur_stop` を LP の求解の期限にもする ([`Self::limits`])。潜りの中の 1 回の LP が重いと、
+    /// LP の間は止まらず、1 本が窓の秒を大きく越えていた (comp07-2idx 4T で窓 2.01 秒に 13.67 秒、GU3W の hybrid_20261202 33 節)
+    pub(super) nr_stop_lp: bool,
     /// 試作 `ENOMOTO_MIP_ROOTCAP` の `h` ([`rootcap`]): 根のヒューリスティクス全体の期限と 1 本の上限の秒 (外側の根のヒューリスティクスの間だけ)
     pub(super) rootcap_until: Option<Instant>,
     pub(super) rootcap_each: f64,
@@ -7340,6 +7343,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         proof_cmir_stats: [0; 3],
         heur_label: "",
         heur_stop: None,
+        nr_stop_lp: false,
         rootcap_until: None,
         rootcap_each: 0.0,
         rootcap_late: 0.0,
@@ -9002,7 +9006,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
 
     pub(super) fn limits(&self, iteration_limit: u64) -> SolveLimits {
         // `ENOMOTO_MIP_TREE3_DIVECAP` (試作) のときだけ、根のヒューリスティクスの期限 (`heur_stop`) も LP の期限にする
-        let deadline = match self.heur_stop.filter(|_| tree3_divecap() || self.rootcap_until.is_some()) {
+        // 試作 `ENOMOTO_MIP_NODEROLE` の潜りの間 (`nr_stop_lp`) も同じ
+        let deadline = match self.heur_stop.filter(|_| tree3_divecap() || self.rootcap_until.is_some() || self.nr_stop_lp) {
             Some(h) => Some(self.deadline.map_or(h, |d| d.min(h))),
             None => self.deadline,
         };
@@ -15501,7 +15506,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         let stop = Instant::now() + crate::cancel::secs(self.start.elapsed().as_secs_f64());
                         self.heur_stop = Some(prev_stop.map_or(stop, |d| d.min(stop)));
                         self.dive_scip = true;
+                        self.nr_stop_lp = true;
                         heur!("NODEROLE LP diving", self.dive(super::heuristics::DiveKind::Fractional, cap, bound));
+                        self.nr_stop_lp = false;
                         self.dive_scip = false;
                         self.heur_stop = prev_stop;
                         if self.incumbent.as_ref().map(|(z, _)| *z) != before {
@@ -32374,9 +32381,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     let t0 = Instant::now();
                     self.alns_cp_timed(&x, secs).unwrap_or((t0.elapsed().as_secs_f64(), false))
                 }
-                // LP の潜りは窓の秒で切らず、自然な 1 本 (葉に着くか W 反復まで、残り時間の半分まで) を回す。その手間が次の木の窓の長さになる
-                // ([`super::hybrid::Thompson::after`] の `len`)。最初の窓が「求解の始めからの秒」にならない (親の指示、GU3W の Bank・MIXSLICE と同じ考え)
-                ARM_DIVE => self.noderole_root_dive(0.5 * self.secs_left()),
+                // LP の潜りも、1 回の長さはほかの腕と同じ `secs` (窓の秒、`w` なら当たりの率の比で伸び縮み)。潜りの中の LP の求解ごとにも
+                // その期限を見て止め、そこまでの結果で返す ([`Self::noderole_root_dive`])。前の形 (自然な 1 本、残り時間の半分まで) は
+                // comp07-2idx 4T で 1 本 13.67 秒かかり、根のカットが 15 秒遅れて時間切れになった (GU3W の hybrid_20261202 33 節、親の指示)
+                ARM_DIVE => self.noderole_root_dive(secs),
                 ARM_LCG => self.hybrid_lcg_run(secs),
                 ARM_CORE => self.hybrid_core_run(secs),
                 _ => {
@@ -32429,7 +32437,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
         NODEROLE_STATS[0].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         self.heur_label = "root LP dive (NODEROLE c)";
         self.dive_scip = true;
+        self.nr_stop_lp = true;
         self.dive(super::heuristics::DiveKind::Fractional, cap, bound);
+        self.nr_stop_lp = false;
         self.dive_scip = false;
         self.heur_label = "";
         self.heur_stop = prev_stop;
