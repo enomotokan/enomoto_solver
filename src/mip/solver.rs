@@ -795,9 +795,9 @@ pub(super) struct Solver<'a, L: MipLp> {
     pub(super) face_used: usize,
     /// 試作 `ENOMOTO_MIP_CUTROBUST`: このラウンドの面の頂点の分離で解いた面の頂点 ([`super::separation`] の `cutrobust_rescore` で使う)
     pub(super) face_pts: Vec<Vec<f64>>,
-    /// (削除した試作 `ENOMOTO_MIP_FACE_ADAPT` が立てていた。今は立たない) このカットのループでは面の頂点の分離をもうしない (面の LP が解けなかった)
+    /// このカットのループでは面の頂点の分離をもうしない。`ENOMOTO_MIP_FACEEFF` (既定) が、面の頂点の分離の効率が今の頂点より低いと立てる (削除した試作 `ENOMOTO_MIP_FACE_ADAPT` も立てていた)
     pub(super) face_off_loop: bool,
-    /// 試作 `ENOMOTO_MIP_FACEEFF` ([`super::separation`] の `faceeff_on`): 面の頂点の分離 (面の LP とその頂点での分離) に使った手間 ([`crate::ticks::total`]) の合計
+    /// `ENOMOTO_MIP_FACEEFF` (既定) ([`super::separation`] の `faceeff_on`): 面の頂点の分離 (面の LP とその頂点での分離) に使った手間 ([`crate::ticks::total`]) の合計
     pub(super) face_ticks: f64,
     /// 試作 `ENOMOTO_MIP_MPSEP` (既定では使わない、analysis/mpsep_20261106.md): 分離する点が LP の頂点でないとき、[`Self::separate`] が
     /// LP の行の活動量の代わりに使う値 (その点での行の活動量。1 回使うと消す)
@@ -1322,6 +1322,11 @@ pub(super) struct Solver<'a, L: MipLp> {
     pub(super) ls_thread: Option<std::thread::JoinHandle<super::heuristics::LocalSearchResult>>,
     /// 根の解発見スレッド ([`find_thread_on`])。根のヒューリスティクスの後と木の各ノードで、終わっていれば受け取る
     find_thread: Option<std::thread::JoinHandle<MipResult>>,
+    /// 試作 `ENOMOTO_MIP_RACEVTX` ([`racevtx_on`]): 根の LP の同時実行で負けて裏で解き続けている二段解法。根のヒューリスティクスの後と
+    /// 木の各ノードで、終わっていれば受け取り、その頂点から解を探す ([`Self::poll_race_vtx`])
+    race_vtx: Option<crate::simplex::mip_lp::BothLoser>,
+    /// 同じく、根の終わりの LP (カット入り) の写し。木に入ってから二段解法の頂点が届いたら、この LP をその基底から解き直す
+    race_root_lp: Option<L>,
     find_out: Option<std::sync::Arc<std::sync::Mutex<Vec<Vec<f64>>>>>,
     find_stop: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
     /// 試作 `ENOMOTO_MIP_PAR4ROLE` ([`par4role`]) の手伝いのスレッド (役 `a` か `b`、止めの合図、受け取りの場所)
@@ -5642,6 +5647,16 @@ pub(crate) fn thread_budget_on() -> bool {
     env_str!("ENOMOTO_MIP_THREAD_BUDGET").is_some()
 }
 
+/// 試作 `ENOMOTO_MIP_RACEVTX` (既定では使わない、analysis/deep_triptim1_20261203): 主の最初の根の LP の同時実行 (2 スレッド以上) で
+/// 内点法 + クロスオーバーが勝っても、負けた二段解法を止めずに時間の上限まで裏で解き続けさせ、終わったら (根のヒューリスティクスの後・
+/// 木の各ノードで、待たずに見る) 暫定解がなければその頂点から解を探す。1 スレッドの根の LP は二段解法を先に回す
+/// (`ENOMOTO_MIP_G5SEQ`) ので、スレッド数によらず二段解法の頂点を解探しに使えるようにする。triptim1 では内点法 + クロスオーバーの頂点は
+/// 端数の列が 623 本、二段解法の頂点は 2 本で、4 スレッドだけ解が出なかった。ただし、この試作では 4 スレッドの triptim1 は解けなかった
+/// (頂点は 128 秒で届くが、1 スレッドで効いたのはその頂点の上で分離したカットとの組み合わせだった)。効いたのは `ENOMOTO_MIP_ROOTSEQ`
+pub(crate) fn racevtx_on() -> bool {
+    env_str!("ENOMOTO_MIP_RACEVTX").is_some()
+}
+
 /// 根のサブ MIP の成果連動の打ち切り (既定で使う。`ENOMOTO_MIP_NO_SUBMIP_OUTCOME_STOP` で使わない。以前の試作名は
 /// `ENOMOTO_MIP_SUBMIP_OUTCOME_STOP`): 根のサブ MIP を時間ではなく成果で打ち切る。
 /// - サブ MIP が外側の暫定解より良い解を見つけた後、最後に良くなってからのノード数が、そこまでのノード数
@@ -7368,6 +7383,8 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         prechain_posted: (f64::INFINITY, 0),
         ls_thread: None,
         find_thread: None,
+        race_vtx: None,
+        race_root_lp: None,
         find_out: None,
         find_stop: None,
         par4_helpers: Vec::new(),
@@ -10068,6 +10085,18 @@ impl<'a, L: MipLp> Solver<'a, L> {
 
     /// LCG の探索役の好む値の初め: 暫定解、なければ今の LP 解、それもなければ列の下限
     fn lcg_phase(&self) -> Vec<f64> {
+        // 試作 `ENOMOTO_MIP_LCGPHASE` の `l`: 暫定解でなく LP 解を丸めた値
+        if super::lcgphase('l') {
+            let mut x = self.lp.col_values();
+            if x.len() == self.p.n {
+                for j in 0..self.p.n {
+                    if self.p.is_int[j] {
+                        x[j] = x[j].round();
+                    }
+                }
+                return x;
+            }
+        }
         let x0: Vec<f64> = match &self.incumbent {
             Some((_, x)) => x.clone(),
             None => self.lp.col_values(),
@@ -10134,9 +10163,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
             self.hy_lcg = Some(super::lcg::Engine::new(p, &dom, phase, true));
         }
         let mut eng = self.hy_lcg.take().unwrap();
-        // 暫定解が変わっていれば好む値をそれに置き直す
+        // 暫定解が変わっていれば好む値をそれに置き直す (試作 `LCGPHASE` の `l` なら、引くたびに今の LP 解を丸めた値で置き直す)
         let z = self.incumbent.as_ref().map(|(z, _)| *z);
-        if z.is_some() && z != self.hy_lcg_z {
+        if super::lcgphase('l') {
+            let x = self.lcg_phase();
+            eng.set_phase(p, &x);
+        } else if z.is_some() && z != self.hy_lcg_z {
             let x = self.incumbent.as_ref().unwrap().1.clone();
             eng.set_phase(p, &x);
         }
@@ -13918,6 +13950,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // `ENOMOTO_T_MIP_ROOTLP_BOTH_SECS` (既定 3) 秒と時間の上限の 5% の小さい方、少なくとも `..._MIN` (既定 0.05) 秒)、
         // 根のカットのループの後で、届いた 2 つ目の最適頂点から分離を試す (下の `both_loser` の使い方)
         let both_on = env_str!("ENOMOTO_MIP_ROOTLP_BOTH").is_some() && !self.params.submip && self.snap.is_none() && self.params.restarts == 0;
+        // 試作 `ENOMOTO_MIP_RACEVTX` ([`racevtx_on`]): 負けた側を止めずに、時間の上限まで裏で解き続けさせる (待ちの比・秒の上限は置かない)
+        let racevtx = !both_on && racevtx_on() && !self.params.submip && self.snap.is_none() && self.params.restarts == 0;
+        if racevtx {
+            // 比は大きな有限の数 (無限大と勝った側の時間の積を避ける)、秒の上限は残り時間 (期限がなければ大きな有限の数)
+            let rest = self.deadline.map_or(1e9, |d| d.saturating_duration_since(Instant::now()).as_secs_f64()).min(1e9);
+            crate::simplex::mip_lp::request_both(1e12, rest, 0.0);
+        }
         if both_on {
             let tl = if self.params.frac_tl().is_finite() { 0.05 * self.params.frac_tl() } else { f64::INFINITY };
             crate::simplex::mip_lp::request_both(
@@ -14002,6 +14041,17 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
         }
         let mut both_loser = if both_on { crate::simplex::mip_lp::take_both_loser() } else { None };
+        if racevtx {
+            // 負けた側が二段解法のときだけ残す (内点法 + クロスオーバーが負けたなら、今の頂点がもう二段解法の頂点なので要らない。落とすと止まる)
+            self.race_vtx = crate::simplex::mip_lp::take_both_loser().filter(|l| l.kind == "simplex");
+            if self.params.verbose {
+                if let Some(l) = &self.race_vtx {
+                    eprintln!("MIP: RACEVTX: the simplex side lost at {:.2}s and continues in the background", l.win_secs);
+                } else {
+                    eprintln!("MIP: RACEVTX: no simplex side continues (no race, or the simplex side won)");
+                }
+            }
+        }
         if self.params.verbose {
             if let Some(l) = &both_loser {
                 eprintln!("MIP: root LP both: the {} side lost at {:.2}s and continues in the background (until +{:.2}s)", l.kind, l.win_secs, l.give_up.saturating_duration_since(Instant::now()).as_secs_f64());
@@ -15539,6 +15589,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 self.par4_delegated = 0;
                 // 試作 `ROOTPAR_PH` の `b`: 別スレッドの研磨をここで待って受け取る
                 self.rph_join_polish();
+                self.poll_race_vtx(true);
                 if self.params.verbose {
                     eprintln!("MIP: after root heuristics: incumbent {:?} ({:.2}s)", self.incumbent.as_ref().map(|(z, _)| *z), self.start.elapsed().as_secs_f64());
                     // 診断用 (`ENOMOTO_MIP_SUBMIP_VERBOSE`): 根のヒューリスティクスの時間を、どの求解の根か (道筋、`M` は外側) をつけて出す
@@ -17301,6 +17352,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
             crate::ticks::add(crate::ticks::NODE, (self.p.m + self.p.n) as u64);
             if self.find_thread.is_some() {
                 self.poll_find_thread();
+            }
+            if self.race_vtx.is_some() {
+                self.poll_race_vtx(false);
             }
             if prof_tree_par() {
                 self.tprof.lbs.push(node.lower_bound);
@@ -31104,6 +31158,87 @@ impl<'a, L: MipLp> Solver<'a, L> {
         (z - lb) / z.abs().max(lb.abs()).max(1.0) > tunable!("ENOMOTO_T_MIP_FJ_POOR_GAP", 0.5, f64)
     }
 
+    /// 試作 `ENOMOTO_MIP_RACEVTX`: 裏で解き続けている二段解法 ([`Self::race_vtx`]) が終わっていれば受け取り、暫定解がなければ
+    /// その頂点から解を探す。まだ解いていれば何もしない (待たない)。`at_root` は根のヒューリスティクスの後の呼び出し。
+    /// 1 スレッドの triptim1 は、二段解法の頂点からカット 2 本で LP 解が整数になって解けた。それに合わせて、根の終わりの LP
+    /// (カット入り。根で届けば今の LP、木に入ってからなら根の終わりに取った写し [`Self::race_root_lp`]) の基底を二段解法の頂点の基底
+    /// (カットの行はスラックを基底) にして解き直し、整数なら暫定解の候補にする。整数でなければ、その点で RENS
+    /// (整数値の列を固定し、端数の列は切り下げ・切り上げの間に絞ったサブ MIP、[`Self::rens_old_pub`]) を回す。
+    fn poll_race_vtx(&mut self, at_root: bool) {
+        let Some(l) = self.race_vtx.as_mut() else { return };
+        let Some(got) = l.try_take() else {
+            if at_root && self.race_root_lp.is_none() {
+                self.race_root_lp = Some(self.lp.clone());
+            }
+            return;
+        };
+        self.race_vtx = None;
+        let base = if at_root { Some(self.lp.clone()) } else { self.race_root_lp.take() };
+        self.race_root_lp = None;
+        let t = Instant::now();
+        let Some((lp_b, secs)) = got else {
+            if self.params.verbose {
+                eprintln!("MIP: RACEVTX: the simplex side ended without an optimal vertex ({:.2}s)", self.start.elapsed().as_secs_f64());
+            }
+            return;
+        };
+        let n = self.p.n;
+        let xb_full = lp_b.col_values();
+        if xb_full.len() < n {
+            return;
+        }
+        let nfrac_b = self.fractional(&xb_full[..n]).len();
+        if self.incumbent.is_some() {
+            if self.params.verbose {
+                eprintln!("MIP: RACEVTX: simplex vertex at {secs:.2}s after the race start, {nfrac_b} fractional; incumbent already found ({:.2}s)", self.start.elapsed().as_secs_f64());
+            }
+            return;
+        }
+        // 根の終わりの LP を二段解法の頂点の基底から解き直す
+        let mut how = String::from("no re-solve");
+        let mut x_use = xb_full[..n].to_vec();
+        if let (Some(mut alt), Some(bcols)) = (base, lp_b.basis_cols()) {
+            let m0 = lp_b.num_rows();
+            if m0 == self.p.m && alt.num_rows() >= m0 && bcols.len() == m0 {
+                let mut b = bcols;
+                b.extend((m0..alt.num_rows()).map(|i| n + i));
+                alt.set_basis_cols(&b, Some(&xb_full));
+                let it0 = alt.total_iterations();
+                let st = alt.solve(&SolveLimits { deadline: self.deadline, ..Default::default() });
+                let xa = alt.col_values();
+                let nfrac_a = if st == LpStatus::Optimal { self.fractional(&xa[..n]).len() } else { usize::MAX };
+                how = format!("root LP re-solved from it: {st:?}, {} iters, obj {:.10e}, {} fractional", alt.total_iterations() - it0, alt.objective() + self.p.offset, if nfrac_a == usize::MAX { -1 } else { nfrac_a as i64 });
+                if st == LpStatus::Optimal {
+                    x_use = xa[..n].to_vec();
+                    if nfrac_a == 0 {
+                        self.heur_label = "RACEVTX LP";
+                        self.try_incumbent(x_use.clone());
+                        self.heur_label = "";
+                    }
+                }
+            }
+        }
+        if self.incumbent.is_none() && !self.time_up() {
+            self.heur_label = "RACEVTX rounding";
+            let found = self.simple_rounding(&x_use);
+            if !found && !self.time_up() {
+                self.heur_label = "RACEVTX RENS";
+                self.rens_old_pub(&x_use);
+            }
+            self.heur_label = "";
+        }
+        if self.params.verbose {
+            eprintln!(
+                "MIP: RACEVTX: simplex vertex at {secs:.2}s after the race start: obj {:.10e}, {nfrac_b} fractional; {how} -> incumbent {:?} ({}, {:.2}s, {:.2}s)",
+                lp_b.objective() + self.p.offset,
+                self.incumbent.as_ref().map(|(z, _)| *z),
+                if at_root { "root" } else { "tree" },
+                t.elapsed().as_secs_f64(),
+                self.start.elapsed().as_secs_f64()
+            );
+        }
+    }
+
     /// 別スレッドの Feasibility Jump が終わっていれば結果を受け取る (`ENOMOTO_MIP_NO_FJ2` でないとき。根のカットのループの各ラウンドで
     /// 呼ぶ。HiGHS 流の FJ は多くの問題で 1 秒以内に終わるので、カットのループの終わりまで待たずに暫定解にする)。
     pub(super) fn poll_fj_thread(&mut self) {
@@ -32083,7 +32218,14 @@ impl<'a, L: MipLp> Solver<'a, L> {
             self.hy_ts.as_mut().unwrap().prior[ARM_CORE] = (1.0 + q, 2.0 - q);
         }
         let Some((arm, w)) = self.hy_ts.as_mut().unwrap().decide(now, z, lb, &avail) else { return };
-        let secs = w.min(0.5 * self.secs_left());
+        // 試作 `HYBRID` の `w` ([`super::hybrid`]): 役の 1 回を、窓の秒 × (役の当たりの率 / 木の当たりの率) (事後の平均の比) にする
+        let w_arm = if has('w') {
+            let ts = self.hy_ts.as_ref().unwrap();
+            w * ts.mean(arm) / ts.mean(super::hybrid::ARM_TREE)
+        } else {
+            w
+        };
+        let secs = w_arm.min(0.5 * self.secs_left());
         let (used, hit) = if secs <= 0.0 {
             (0.0, false)
         } else {
@@ -32116,6 +32258,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let lb2 = if hook == 0 { self.global_lower_bound().max(self.root_cut_lb) } else { self.global_lower_bound() };
         let ts = self.hy_ts.as_mut().unwrap();
         ts.after(arm, used, hit, now2, z2, lb2);
+        // `w`: 次の木の窓の長さ (`len`) も比で縮め伸ばす (役の 1 回をそのまま木の窓の下限にすると、役を伸ばした分だけ木の窓も伸び、
+        // 取り分の比が元に戻る)。役と木の当たりの率が同じなら従来どおり
+        if has('w') {
+            ts.len = used * ts.mean(super::hybrid::ARM_TREE) / ts.mean(arm);
+        }
         if self.params.verbose {
             let a = &ts.arms;
             eprintln!(
