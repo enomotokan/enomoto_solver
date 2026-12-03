@@ -178,12 +178,29 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // その 1 本 (と伝播) で目標を越えるなら、その 1 本だけを戻して次の候補へ進み、目標にちょうど届いたら止める (16 本ごとに見る
         // 前の形は、伝播で一度に多く固まると目標を大きく越え (neos-3216931-puriri で 0.65 → 0.89)、サブ MIP がすぐ実行不能になった)
         let exact = locks_exact() && label == "locks";
+        // 試作 `ENOMOTO_MIP_LOCKS_WHY` ([`locks_why`]): 積んだ固定の下で、両方の値とも矛盾する 0-1 列 (サブ MIP の前処理のプロービングが
+        // 実行不能を示す形) があれば、その 2 つの矛盾の理由 (衝突解析で決定だけに戻した組) に出てきた locks の固定だけを外して積み直す。
+        // 外した固定は二度と積まないので、外す組は毎回広がり、前と同じ固定の組に戻ることはない (新しい定数・回数の決め打ちなし)
+        let why = locks_why() && label == "locks";
+        let mut excluded = if why { vec![false; p.n] } else { Vec::new() };
+        let mut is_fix = if why { vec![false; p.n] } else { Vec::new() };
+        if why {
+            for &(j, _) in fixes {
+                is_fix[j] = true;
+            }
+        }
+        let mut n_excluded = 0usize;
+        let mut why_rounds = 0usize;
+        'why: loop {
         let mut counted = if exact { vec![false; p.n] } else { Vec::new() };
         let mut nfixed = 0usize;
         let mut fresh: Vec<usize> = Vec::new();
         for (k, &(j, v)) in fixes.iter().enumerate() {
             if k % 64 == 0 && (self.time_up() || self.dom.debug_work() - work0 > work_cap) {
                 break;
+            }
+            if why && excluded[j] {
+                continue;
             }
             if self.dom.lo[j] == self.dom.up[j] || v < self.dom.lo[j] || v > self.dom.up[j] {
                 continue;
@@ -222,6 +239,52 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 break;
             }
         }
+        if !why || self.time_up() || self.dom.debug_work() - work0 > work_cap {
+            break 'why;
+        }
+        // 両方の値とも矛盾する 0-1 列を探し、その理由の locks の固定を集める
+        let mut reason: Vec<usize> = Vec::new();
+        for c in 0..p.n {
+            if !(p.is_int[c] && self.dom.lo[c] == 0.0 && self.dom.up[c] == 1.0) {
+                continue;
+            }
+            let mut both = true;
+            let mut r: Vec<usize> = Vec::new();
+            for val in [0.0, 1.0] {
+                let before = self.dom.stack_len();
+                let ok = self.dom.tighten_lower(p, c, val) && self.dom.tighten_upper(p, c, val) && self.dom.propagate(p);
+                if ok {
+                    both = false;
+                } else if let Some(lits) = self.dom.analyze_conflict_decisions(p, p.n) {
+                    r.extend(lits.iter().map(|l| l.0).filter(|&j| j != c && is_fix[j]));
+                }
+                self.dom.backtrack_to(p, before);
+                if !both {
+                    break;
+                }
+            }
+            if both && !r.is_empty() {
+                reason = r;
+                break;
+            }
+        }
+        reason.sort_unstable();
+        reason.dedup();
+        reason.retain(|&j| !excluded[j]);
+        if reason.is_empty() {
+            break 'why;
+        }
+        for &j in &reason {
+            excluded[j] = true;
+        }
+        n_excluded += reason.len();
+        why_rounds += 1;
+        self.dom.backtrack_to(p, pos);
+        }
+        if why && self.params.verbose && self.nodes <= 1 {
+            eprintln!("MIP:   locks: LOCKS_WHY removed {n_excluded} fixings in {why_rounds} rounds");
+        }
+
         let fr = rate(self);
         let (lo, up) = (self.dom.lo.clone(), self.dom.up.clone());
         match saved_dom {
@@ -1083,4 +1146,10 @@ fn locks_exact() -> bool {
 /// 含意と矛盾する固定を積み、locks のサブ MIP が根ですぐ実行不能になっていた (GAP4=k では 3 種とも locks が解を出した)
 fn locks_impl() -> bool {
     env_str!("ENOMOTO_MIP_LOCKS_IMPL").is_some_and(|v| v != "0" && v != "off")
+}
+
+/// 試作 `ENOMOTO_MIP_LOCKS_WHY` (既定オフ、analysis/deep_puriri_20261203): locks の固定を積んだ後、両方の値とも矛盾する 0-1 列
+/// (サブ MIP の前処理のプロービングで実行不能になる形) があれば、その矛盾の理由に出てきた固定だけを外して積み直す
+fn locks_why() -> bool {
+    env_str!("ENOMOTO_MIP_LOCKS_WHY").is_some_and(|v| v != "0" && v != "off")
 }
