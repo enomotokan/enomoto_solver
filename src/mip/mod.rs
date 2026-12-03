@@ -968,7 +968,13 @@ pub fn solve_mip(
         );
     }
     if solver::end_diag() || params.verbose {
-        eprintln!("MIP: solve returned {:?} after {:.2}s (time limit {:.2}s)", r.status, t_solve.elapsed().as_secs_f64(), params.time_limit);
+        eprintln!(
+            "MIP: solve returned {:?} after {:.2}s (time limit {:.2}s; {:.2}s from the entry of solve_mip)",
+            r.status,
+            t_solve.elapsed().as_secs_f64(),
+            params.time_limit,
+            t_entry.elapsed().as_secs_f64()
+        );
     }
     // `ENOMOTO_MIP_SUBA_CUT` (試作): サブ MIP が打ち切り値より悪いとして捨てた解の数
     if params.verbose && solver::suba_cut() {
@@ -1133,6 +1139,9 @@ pub fn solve_mip(
     // 大きな問題 (元の問題と、その写し) の解放を返す道から外し、別のスレッドで落とす。関数の終わりで落とすと、square47 (非零 2733 万) の
     // 1T・60 秒で解放に 0.1〜0.2 秒かかり、時間の上限を越えていた (analysis/hybrid_20261202 31 節)
     drop_off_thread((p, canon, vub, bigm));
+    if params.verbose {
+        eprintln!("MIP: solve_mip ends {:.2}s after its entry", t_entry.elapsed().as_secs_f64());
+    }
     SolveResult { status, objective: objective_value, x: if unbounded { None } else { r.x }, node_limit_hit: r.status == MipStatus::NodeLimit, mip: Some(summary) }
 }
 
@@ -3705,8 +3714,13 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
             if let Some(f) = env_str!("ENOMOTO_MIP_DEBUG_DUMP_PRESOLVED2").filter(|_| !params.submip && params.restarts == 0) {
                 dump_mps(&prob, &f);
             }
-            // 試作 `ENOMOTO_MIP_SMS` の `p` ([`sms`]、analysis/deep_murg_20261203): 単一機械スケジューリングの位置の行を足す
-            let prob = if sms::sms_has('p') && !params.submip {
+            // `ENOMOTO_MIP_SMS` の `p` (既定、[`sms`]、analysis/deep_murg_20261203): 単一機械スケジューリングの位置の行を足す (検出されなければ何もしない)
+            // 根の再スタートの後の求解では足さない: 前の求解で足した行は再スタートの問題に残っていて、再スタートの後の前処理で形が変わる
+            // (係数の強化など) ので、同じ行と分からずに重ねて足していた (timtab1)
+            if sms::sms_has('p') && !params.submip && params.restarts > 0 && params.verbose {
+                eprintln!("MIP: SMS: skipped after the restart (the position rows of the earlier solve are carried over)");
+            }
+            let prob = if sms::sms_has('p') && !params.submip && params.restarts == 0 {
                 let mut q = prob;
                 let mc = sms::detect(&q);
                 let k = sms::add_pos_rows(&mut q, &mc);

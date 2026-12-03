@@ -6,7 +6,7 @@ BUILD: 全分担をこのコミットの src でビルドして回す (run.py �
 - 片方のスレッドの数でしか道筋が変わらない候補は、そのスレッドの数だけで回す (ONLY)。
   ALNS_TREE0・G5SEQ_SCALE_CAP は 1T だけ (JJTM)、WAITPRUNE は 4T だけ (H7if、1T では何もしない)。
 - HYBRID 一式 combo7 (GU3W) と VBCLQ=eg は候補の腕に入れる (親の決定)。all は combo7 なし、allc7 は combo7 あり。
-- BUILD は HJZ2 の 1a607e6e13 (HYBRID の未引きの腕を乱数で選ぶ)・7bc64dbec (成分分解の記録の直し)・ea1154bdb1 (H7if の単体テストの直し) 以降。
+- BUILD は HJZ2 の 1a607e6e13 (HYBRID の未引きの腕を乱数で選ぶ)・7bc64dbec (成分分解の記録の直し)・ea1154bdb1 (H7if の単体テストの直し)・c1326d674 (LCGPASS)・2171e67c3 (時間の上限の越えの直し 3 つ、GU3W 41 節)・9fd6e0f74 (SMS=p・WPROD の既定化) 以降。
 - CUTMARG は入れない (親の決定、P の下見で =1・=t とも既定より遅い)。"""
 BUILD = "PENDING"  # 計測を始める前に先端のコミットを入れる
 OBJSTEP = {"ENOMOTO_MIP_OBJSTEP_DEC": "1", "ENOMOTO_MIP_OBJINT": "hfcldr"}  # H7if、deep_triptim1_20261203 5・5.4・8 節 (親の決定: d・r も入れる、p は入れない)
@@ -18,11 +18,13 @@ SCAP = {"ENOMOTO_MIP_G5SEQ_SCALE_CAP": "1"}                              # JJTM�
 RHBSUB = {"ENOMOTO_MIP_RHBUDGET_SUB": "1"}                               # GATE、deep_puriri_20261203 4 節
 VBCLQ = {"ENOMOTO_MIP_VBCLQ": "eg"}                                      # GU3W、hybrid_20261202 36 節 (4ad6d3989)
 LSBO = {"ENOMOTO_MIP_LSBOOST": "o"}                                      # EwwjY、lsboost_20261202 11 節
+COMPF = {"ENOMOTO_MIP_COMPSPLIT": "1f"}                                  # GU3W、hybrid_20261202 40 節 (既定 1 に f。p は足さない)
 CANDS = {"objstep": OBJSTEP, "waitprune": WAITPRUNE, "gap1uw": GAP1UW, "tree0": TREE0, "subfixs": SUBFIXS, "scap": SCAP,
-         "rhbsub": RHBSUB, "vbclq": VBCLQ, "lsbo": LSBO}
+         "rhbsub": RHBSUB, "vbclq": VBCLQ, "lsbo": LSBO, "compf": COMPF}
 # CUTMARG は入れない (親の決定、2026-12-03: P の下見で =1・=t とも既定より遅い。deep_chromatic_20261203 8 節)
 # combo7 (GU3W、hybrid_20261202 39 節: 10 問で 1T 8 勝 3 敗・4T 4 勝 2 敗)。HJZ2 の 1a607e6e13 (未引きの腕を乱数で選ぶ) 以降の版で回す
-COMBO7 = {"ENOMOTO_MIP_HYBRID": "elrapgtufn", "ENOMOTO_MIP_NODEROLE": "rtc", "ENOMOTO_MIP_LCGGAP": "su"}
+# LCGPASS=1 (HNG2、treeconf_20261203 5 節、fuzz は hyb + LCGPASS の 1T・4T で誤答 0) も combo7 に入れる (親の決定)。Gm3w の HYBRID h は入れない
+COMBO7 = {"ENOMOTO_MIP_HYBRID": "elrapgtufn", "ENOMOTO_MIP_NODEROLE": "rtc", "ENOMOTO_MIP_LCGGAP": "su", "ENOMOTO_MIP_LCGPASS": "1"}
 ONLY = {"tree0": "t1", "scap": "t1", "waitprune": "t4"}
 ALL = {}
 for _e in CANDS.values():
