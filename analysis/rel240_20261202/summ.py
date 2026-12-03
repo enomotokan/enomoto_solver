@@ -18,7 +18,8 @@ D = Path(__file__).resolve().parent
 TL, SH = 600.0, 10.0
 # 取り直しの行 (res_retake_*.jsonl、run.py --retake=印) は、同じ回の元の行と差し替える。BEFORE=1 のときは取り直しを読まない (差し替えの前の集計)
 BEFORE = os.environ.get("BEFORE") == "1"
-files = sys.argv[1:] or [str(D / "res_s*.jsonl")] + ([] if BEFORE else [str(D / "res_retake_*.jsonl")])
+# BEFORE=1: DLSTRICT の取り直し (dlfix) で差し替える前。square47 の取り直し (sq47、切れた入力の置き換え) はどちらでも使う
+files = sys.argv[1:] or [str(D / "res_s*.jsonl"), str(D / "res_retake_sq47.jsonl")] + ([] if BEFORE else [str(D / "res_retake_dlfix.jsonl")])
 # 切れた入力で解いた行 (外す。正しいファイルで取り直した行で置き換える): (問題, スレッド, 分担)。
 # 分担 8 の台の .miplib_cache/square47.mps が展開の途中で切れていた (909901824 バイト、正しくは 1432073554 バイト・最後の行 ENDATA。
 # analysis/sq47wrong_20261202)。その台で解いた square47 の 1T の 3 行 (v021・def・cand) は誤った入力の結果

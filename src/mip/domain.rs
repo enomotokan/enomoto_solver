@@ -56,6 +56,8 @@ pub const RC_REASON_BASE: i32 = -999_100_000;
 pub const RC_REASON_SPAN: u64 = 800_000;
 
 /// 診断 (試作 `ENOMOTO_MIP_LCG1`): 衝突解析で遡った変更の数 ([目的の伝播, 含意表, 局所の被約費用固定])。全スレッドの合計
+/// 試作 `LCGX` の `e` の数: [最小化した組の数, 最小化の前の変更の数, 除いた変更の数]
+pub static LCGX_MIN: [std::sync::atomic::AtomicU64; 3] = [const { std::sync::atomic::AtomicU64::new(0) }; 3];
 pub static LCG1_EXPL: [std::sync::atomic::AtomicU64; 3] = [const { std::sync::atomic::AtomicU64::new(0) }; 3];
 
 /// 理由の値が局所の被約費用固定の行の番号 (の余り) を持てば、その余り
@@ -128,6 +130,13 @@ pub struct Domain {
     pub cut_reason_budget: u64,
     /// 試作 `ENOMOTO_MIP_PE_SIG` (analysis/slowm_20261119 §17.5): 衝突解析 1 回で遡ってよい双対証明の理由の変更の数 (既定は無制限)
     pub proof_reason_budget: u64,
+    /// 試作 `ENOMOTO_MIP_LCGX` の `e` (analysis/lcg_20261202 12 節): 衝突解析で作る節を最小化する (理由が全部、節のより前の文字で
+    /// 覆われる文字を除く。LCG の探索役の写しだけで立てる)
+    pub minimize: bool,
+    /// core の段 0 (analysis/lcg_20261202 14 節): 真なら [`Self::analyze_multi_bumps`] は final conflict の解析をする
+    /// (どの段でも、伝播による変更を理由で置き換え続け、決定と置き換えられない変更だけの組を 1 つ返す。MiniSat の `analyzeFinal`)。
+    /// 頼った打ち切り値は、探索役の側で保守的に決める ([`super::lcg::Under::Unsat`])
+    pub final_mode: bool,
     /// [`Self::take_low_water`] から後に変更の記録が最も短くなったときの長さ (巻き戻しで下がる)。
     low_water: usize,
     /// 根に戻ったときに適用する大域的な境界の締め付け (列, 上限か, 値)。
@@ -271,6 +280,8 @@ impl Domain {
             cur_reason: -1,
             cut_reason_budget: u64::MAX,
             proof_reason_budget: u64::MAX,
+            minimize: false,
+            final_mode: false,
             low_water: 0,
             pending_global: Vec::new(),
             root_dead: false,
@@ -1711,6 +1722,31 @@ impl Domain {
             }
             m.values().map(|&k| (self.stack[k].col, self.stack[k].upper, self.stack[k].new)).collect()
         };
+        // 試作 `LCGX` の `e`: 節の最小化 (自己包摂、MiniSat の局所の最小化の境界の文字の版)。組の変更 k の理由 (`explain_change`) の
+        // 変更 e が全部、k より前の組の変更 k' (同じ列・側で e 以後 = e 以上にきつい) で覆われていれば、k は残りから導けるので除く。
+        // 覆いは k より前の変更だけで取るので、除いたもの同士の頼り合いは輪にならない (位置が真に減る)。定数なし
+        let minimize = |set: &std::collections::BTreeSet<usize>| -> std::collections::BTreeSet<usize> {
+            let mut out = set.clone();
+            let mut removed = 0u64;
+            for &k in set.iter() {
+                let Some(ex) = explain_change(k) else { continue };
+                let covered = ex.iter().all(|&e| {
+                    let ce = &self.stack[e];
+                    set.range(e..k).any(|&k2| {
+                        let c2 = &self.stack[k2];
+                        c2.col == ce.col && c2.upper == ce.upper
+                    })
+                });
+                if covered && !ex.is_empty() {
+                    out.remove(&k);
+                    removed += 1;
+                }
+            }
+            LCGX_MIN[0].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            LCGX_MIN[1].fetch_add(set.len() as u64, std::sync::atomic::Ordering::Relaxed);
+            LCGX_MIN[2].fetch_add(removed, std::sync::atomic::Ordering::Relaxed);
+            out
+        };
         let cap = 4 * max_len + 100;
         let mut set: std::collections::BTreeSet<usize> = init.into_iter().collect();
         let mut out: Vec<Vec<(usize, bool, f64)>> = Vec::new();
@@ -1721,6 +1757,19 @@ impl Domain {
             let r = self.stack[k].reason;
             if r >= 0 { 0 } else if r > CUT_REASON_BASE { 1 } else { 2 }
         };
+        // final conflict の解析 (`final_mode`): 最も新しい置き換えられる変更から順に理由で置き換え、残った組 (決定と、置き換えられない変更) を返す
+        if self.final_mode {
+            loop {
+                if set.len() > cap {
+                    return Vec::new();
+                }
+                let Some(&k) = set.iter().rev().find(|&&k| resolvable(k)) else { break };
+                let Some(ex) = explain_change(k) else { return Vec::new() };
+                set.remove(&k);
+                set.extend(ex);
+            }
+            return vec![to_lits(&set)];
+        }
         let mut meta: Vec<super::conflict_pool::DeepMeta> = Vec::new();
         let mut lev = dec.len();
         let mut done = 0usize;
@@ -1804,7 +1853,7 @@ impl Domain {
                 stop_k = 1;
                 break;
             }
-            let lits = to_lits(&set);
+            let lits = if self.minimize { to_lits(&minimize(&set)) } else { to_lits(&set) };
             if resolved > 0 && !lits.is_empty() && lits.len() <= max_len {
                 out.push(lits);
                 if deep {
@@ -1981,6 +2030,19 @@ impl Domain {
             return None;
         }
         Some(set.iter().map(|&k| (self.stack[k].col, self.stack[k].upper, self.stack[k].new)).collect())
+    }
+
+    /// 記録の位置 `k` の時点の境界 (`k` 以後の変更を戻した下限・上限。core の段 0 の [`super::lcg::Engine::rebuild`])
+    pub fn bounds_at(&self, k: usize) -> (Vec<f64>, Vec<f64>) {
+        let (mut lo, mut up) = (self.lo.clone(), self.up.clone());
+        for c in self.stack[k.min(self.stack.len())..].iter().rev() {
+            if c.upper {
+                up[c.col] = c.old;
+            } else {
+                lo[c.col] = c.old;
+            }
+        }
+        (lo, up)
     }
 
     /// 試作 `ENOMOTO_MIP_CUTCONF` ([`super::cutconf`]) 用: 変更の記録 `k` の (列, 上限か, 変更後の値, 理由)。

@@ -6,7 +6,10 @@ from pathlib import Path
 D = Path(__file__).resolve().parent
 WT = D.parents[1]
 PROBS = "comp07-2idx splice1k1 supportcase6 neos-662469 nursesched-medium-hint03 square47 30n20b8 mzzv11 wachplan cryptanalysiskb128n5obj16".split()
-CFG = {"def": {}, "combo": {"ENOMOTO_MIP_HYBRID": "elrapgt", "ENOMOTO_MIP_NODEROLE": "rtc"}}
+CFG = {"def": {}, "combo": {"ENOMOTO_MIP_HYBRID": "elrapgt", "ENOMOTO_MIP_NODEROLE": "rtc"},
+       "combo_ng": {"ENOMOTO_MIP_HYBRID": "elrapt", "ENOMOTO_MIP_NODEROLE": "rtc"}}
+# combo_ng (g を抜いた形) は、既定と値の違った 7 問だけ解く。
+NG_PROBS = "comp07-2idx supportcase6 neos-662469 nursesched-medium-hint03 square47 30n20b8 mzzv11".split()
 TL = 60
 OUT = D / "res_combo.jsonl"
 done = set()
@@ -18,7 +21,7 @@ commit = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=WT, capture
 for th, SEED in [(t, s) for s in (1, 2, 3) for t in (1, 4)]:
     for p in PROBS:
         for c in CFG:
-            if (p, c, th, SEED) in done:
+            if (p, c, th, SEED) in done or (c == "combo_ng" and p not in NG_PROBS):
                 continue
             env = {k: v for k, v in os.environ.items() if not k.startswith("ENOMOTO_")}
             env.update(CFG[c], ENOMOTO_MIP_THREADS=str(th), ENOMOTO_T_MIP_SEED=str(SEED))

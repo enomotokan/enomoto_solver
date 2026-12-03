@@ -40,10 +40,24 @@ pub enum End {
 pub enum Leaf {
     /// 実行可能な解 (元の問題の列の数の値)
     Feasible(Vec<f64>),
-    /// 整数を固めると実行不能、または打ち切りより悪い。証明の行 `Σ coefs x <= rhs` (今の境界で破れている) があれば添える
+    /// 整数を固めると実行不能、または打ち切りより悪い (葉の LP で示した。木が LP の下界でノードを刈るのと同じ確かさ)。
+    /// 証明の行 `Σ coefs x <= rhs` (今の境界で破れている) があれば添え、そこから解析する。なければ決定の否定を学ぶ
+    /// (探索役が根から始めたもの ([`Engine::new`] の `root`) なら大域的に正しい節)
     Infeasible(Option<(Vec<(usize, f64)>, f64)>),
     /// 確かめられなかった
     Unknown,
+}
+
+/// 仮定つきの探索 ([`Engine::solve_under`]、core の段 0) の結果
+#[derive(Debug, Clone, PartialEq)]
+pub enum Under {
+    /// 仮定を全部満たす解 (打ち切り値より良い。呼び出し側の `on_solution` にも渡した)
+    Sat(Vec<f64>),
+    /// 仮定の部分集合 `core` は (探索役の始めの定義域で) 同時には成り立たない。`cutoff` は頼った打ち切り値 (目的の伝播を使ったなら
+    /// その値。`None` なら打ち切り値によらない)。`core` が空なら、仮定なしで閉じた (打ち切り値より良い解がない)
+    Unsat { core: Vec<Lit>, cutoff: Option<f64> },
+    /// 予算 (手間・期限・止める合図) で止まった。状態は残り、続きから回せる
+    Budget,
 }
 
 /// 探索の結果
@@ -57,6 +71,13 @@ pub struct Out {
     pub solutions: u64,
     /// 葉の確かめを諦めた回数 (1 以上なら閉じない)
     pub unknown_leaves: u64,
+    /// 葉の LP の証明の行から解析した回数
+    pub proof_leaves: u64,
+    /// ノードの中だけで正しい節 (決定の否定) を足した回数: 解析で節ができなかった、打ち切りが締まらない・確かめられない葉
+    pub local_anal: u64,
+    pub local_leaf: u64,
+    /// 期限を見る間隔 (1 周) の最大の秒 (期限を越える幅の目安)
+    pub max_step: f64,
 }
 
 /// 探索の入力
@@ -71,7 +92,8 @@ pub struct Params<'a> {
     pub obj: &'a [(usize, f64)],
     /// 列ごとの好む値 (phase の初め)
     pub phase: Vec<f64>,
-    /// 止める合図 (副の流れが前処理の終わりで止めるため。毎周見る)
+    /// 止める合図 (副の流れが前処理の終わりで止めるため。期限と同じく毎周見る: 大きな問題では 1 周 (伝播の固定点) が長く、
+    /// 64 周ごとでは期限を十数秒越えた。neos-3555904-turama 1T の `HYBRID=etg` で 78.9 秒、analysis/lcg_20261202 10 節)
     pub stop: Option<&'a std::sync::atomic::AtomicBool>,
     /// この回数の再スタートで止める (腕の最初の 1 回を探索の自然な単位 = Luby の 1 区切りにするため。`u64::MAX` で止めない)
     pub max_restarts: u64,
@@ -122,13 +144,22 @@ pub struct Engine {
     unknown_leaves: u64,
     /// 閉じた (以後は呼んでも何もしない)
     closed: bool,
+    /// 根の定義域から始めた (決定の否定が大域的に正しいことがある。[`Leaf::Infeasible`])
+    root: bool,
+    /// 呼び出し側の打ち切り値と別に置く打ち切り値 ([`Self::set_cutoff`]、締めるだけ)。目的の伝播は `host.limit()` との小さい方で行う
+    cutoff: f64,
+    /// 前の呼び出しが仮定つきだった (次の呼び出しの始めに写しの始めまで戻す)
+    under: bool,
+    /// 目的の伝播を使ったことがある (学んだ節が打ち切り値に頼りうる)
+    obj_dep: bool,
 }
 
 impl Engine {
     /// ノードの定義域 `dom` (伝播済み) の写しで始める。`phase` は列ごとの好む値の初め
-    pub fn new(p: &MipProblem, dom: &Domain, phase: Vec<f64>) -> Self {
+    pub fn new(p: &MipProblem, dom: &Domain, phase: Vec<f64>, root: bool) -> Self {
         let n = p.n;
         let mut d = dom.clone();
+        d.minimize = super::lcgx('e');
         d.cut_reason_budget = u64::MAX;
         d.proof_reason_budget = u64::MAX;
         let base = d.stack_len();
@@ -152,6 +183,10 @@ impl Engine {
             conflicts: 0,
             unknown_leaves: 0,
             closed: false,
+            root,
+            cutoff: f64::INFINITY,
+            under: false,
+            obj_dep: false,
         }
     }
 
@@ -169,12 +204,72 @@ impl Engine {
         }
     }
 
+    /// 問題を `p` (前の問題の列と行の後ろに、列・行をまとめて足したもの) に替える (core の段 0、OLL の新しい列と行)。
+    /// 写しの始めの境界 (締めた境界を含む) を新しい定義域の大域的な境界として置き直し、伝播して新しい写しの始めにする。
+    /// 学んだ節・活動度・phase・打ち切り値は残す (列の番号は変わらないので、そのまま使える)。表と決定は捨てる。
+    /// 新しい列の phase は下限 (無限なら上限、それも無限なら 0)。戻り値は使った手間 ([`crate::ticks::total`] の増え)。
+    /// 伝播で矛盾したら閉じる (打ち切り値より良い解がない)
+    pub fn rebuild(&mut self, p: &MipProblem) -> f64 {
+        let t0 = crate::ticks::total();
+        let Some(old) = self.d.take() else { return 0.0 };
+        let (lo0, up0) = old.bounds_at(self.base);
+        let mut d = Domain::new(p);
+        d.cut_reason_budget = old.cut_reason_budget;
+        d.proof_reason_budget = old.proof_reason_budget;
+        d.minimize = old.minimize;
+        for j in 0..lo0.len().min(p.n) {
+            if lo0[j] > d.lo[j] {
+                d.tighten_global(p, j, false, lo0[j]);
+            }
+            if up0[j] < d.up[j] {
+                d.tighten_global(p, j, true, up0[j]);
+            }
+        }
+        if !d.propagate(p) {
+            self.closed = true;
+        }
+        self.base = d.stack_len();
+        self.prop_pos = self.base;
+        self.decs.clear();
+        self.table.clear();
+        self.pool.grow(p.n);
+        self.act.resize(p.n, 0.0);
+        for j in self.phase.len()..p.n {
+            let v = if d.lo[j].is_finite() { d.lo[j] } else if d.up[j].is_finite() { d.up[j] } else { 0.0 };
+            self.phase.push(v);
+        }
+        self.has_cont = (0..p.n).any(|j| !p.is_int[j] && d.lo[j] < d.up[j]);
+        self.under = false;
+        self.d = Some(d);
+        crate::ticks::total() - t0
+    }
+
+    /// 打ち切り値を締める (緩める値は無視する。core の段 0)
+    pub fn set_cutoff(&mut self, c: f64) {
+        self.cutoff = self.cutoff.min(c);
+    }
+
     /// 予算の分だけ続きから探す (`prm.phase` は使わない)。返す数はこの呼び出しの分 (学んだ節もこの呼び出しで学んだもの)
-    pub fn run(&mut self, p: &MipProblem, mut logic: Option<&mut LogicView>, prm: &Params, host: &mut dyn Host) -> Out {
+    pub fn run(&mut self, p: &MipProblem, logic: Option<&mut LogicView>, prm: &Params, host: &mut dyn Host) -> Out {
+        self.run_under(p, logic, prm, host, &[]).0
+    }
+
+    /// 仮定 `assum` (境界の文字の並び) のもとで予算の分だけ探す (core の段 0、analysis/core_20261202 3.5 節)。
+    /// - 仮定は、根の直後の決定として並びの順に置く (成り立っていれば飛ばす)。学んだ節は仮定の決定を文字に含むので大域的なまま。
+    /// - 仮定が成り立たなくなったら (その否定が伝播で成り立った)、final conflict の解析で仮定の部分集合 (core) を返す ([`Under::Unsat`])。
+    /// - 仮定を全部満たす解が出たら [`Under::Sat`]。予算で止まれば [`Under::Budget`] (状態は残り、同じ仮定で続けられる)。
+    /// - 仮定を変えて呼べば、学んだ節・活動度・phase・打ち切り値を残したまま、写しの始めから探し直す (逐次の呼び出し)。
+    pub fn solve_under(&mut self, p: &MipProblem, logic: Option<&mut LogicView>, prm: &Params, host: &mut dyn Host, assum: &[Lit]) -> (Under, Out) {
+        let (out, u) = self.run_under(p, logic, prm, host, assum);
+        (u, out)
+    }
+
+    fn run_under(&mut self, p: &MipProblem, mut logic: Option<&mut LogicView>, prm: &Params, host: &mut dyn Host, assum: &[Lit]) -> (Out, Under) {
         let n = p.n;
         let _ = n;
         if self.closed {
-            return Out { end: End::Closed, learned: Vec::new(), conflicts: 0, decisions: 0, restarts: 0, solutions: 0, unknown_leaves: 0 };
+            let u = Under::Unsat { core: Vec::new(), cutoff: (self.obj_dep).then_some(self.cutoff) };
+            return (Out { end: End::Closed, learned: Vec::new(), conflicts: 0, decisions: 0, restarts: 0, solutions: 0, unknown_leaves: 0, proof_leaves: 0, local_anal: 0, local_leaf: 0, max_step: 0.0 }, u);
         }
         let t0 = crate::ticks::total();
         let mut d = self.d.take().expect("the engine domain");
@@ -191,19 +286,39 @@ impl Engine {
         let mut restart_i = self.restart_i;
         let mut next_restart = self.next_restart;
         let c0 = self.conflicts;
-        let mut out = Out { end: End::Timeout, learned: Vec::new(), conflicts: c0, decisions: 0, restarts: 0, solutions: 0, unknown_leaves: self.unknown_leaves };
+        let mut out = Out { end: End::Timeout, learned: Vec::new(), conflicts: c0, decisions: 0, restarts: 0, solutions: 0, unknown_leaves: self.unknown_leaves, proof_leaves: 0, local_anal: 0, local_leaf: 0, max_step: 0.0 };
         // 表の行: 文字の側を係数の符号で (上限の文字は負)、右辺は負の NaN (探索役の節の印。`explain_change` が同じ列の文字も説明に入れる)
         let encode = |c: &[Lit]| -> (Vec<(usize, f64)>, f64) { (c.iter().map(|&(j, up, _)| (j, if up { -1.0 } else { 1.0 })).collect(), -f64::NAN) };
-    let mut iter = 0u64;
+        let cutoff = self.cutoff;
+        let mut obj_dep = self.obj_dep;
+        let mut under = Under::Budget;
+        // 仮定つきの呼び出しの前後は写しの始めから (前の仮定の決定を残さない)
+        if !assum.is_empty() || self.under {
+            let tlen = decs.first().map_or(table.len(), |&(_, t)| t);
+            d.backtrack_to(p, base);
+            decs.clear();
+            table.truncate(tlen);
+            prop_pos = base;
+        }
+        self.under = !assum.is_empty();
+        let mut pend_proof: Option<(Vec<(usize, f64)>, f64)> = None;
+        let mut last = std::time::Instant::now();
         'main: loop {
-            iter += 1;
-            if crate::ticks::total() - t0 > prm.budget_ticks || prm.stop.is_some_and(|f| f.load(std::sync::atomic::Ordering::Relaxed)) || (iter % 64 == 0 && prm.deadline.is_some_and(|dl| std::time::Instant::now() >= dl)) {
+            let now = std::time::Instant::now();
+            out.max_step = out.max_step.max((now - last).as_secs_f64());
+            last = now;
+            if crate::ticks::total() - t0 > prm.budget_ticks || prm.stop.is_some_and(|f| f.load(std::sync::atomic::Ordering::Relaxed)) || prm.deadline.is_some_and(|dl| now >= dl) {
                 out.end = End::Timeout;
                 break 'main;
             }
             // 伝播 (固定点まで)。矛盾なら解析の始点
-            let u = host.limit();
+            let u = host.limit().min(cutoff);
+            obj_dep |= u.is_finite();
             let conflict: Option<Start> = 'prop: loop {
+                // 葉の LP の証明の行 (前の周で受け取った。定義域は変えていないので破れたまま)
+                if let Some((c, r)) = pend_proof.take() {
+                    break 'prop Some(Start::Proof(c, r));
+                }
                 let s0 = d.stack_len();
                 if !d.propagate(p) {
                     break 'prop Some(Start::Src);
@@ -259,6 +374,7 @@ impl Engine {
                 let mut bumps: Vec<(usize, bool)> = Vec::new();
                 let obj_row;
                 let lits_c;
+                let proof_c;
                 let start = match st {
                     Start::Src => match d.conflict {
                         Some(src) => ConflictStart::Src(src),
@@ -271,6 +387,10 @@ impl Engine {
                     Start::Lits(c) => {
                         lits_c = c;
                         ConflictStart::Lits(&lits_c)
+                    }
+                    Start::Proof(c, r) => {
+                        proof_c = c;
+                        ConflictStart::Proof(&proof_c, r)
                     }
                 };
                 let confs = d.analyze_multi_bumps(p, start, prm.max_len, false, Some(&mut bumps), Some(&lookup));
@@ -318,6 +438,7 @@ impl Engine {
                     out.learned.push(learned.clone());
                 }
                 tainted |= !global;
+                out.local_anal += (!global) as u64;
                 // 節を足し、成り立っていない文字が 1 つなら、その否定を理由つきで課す (戻した後は普通それが UIP)
                 if pool.add(&learned, false) {
                     pool.rewatch_last(&pl);
@@ -361,6 +482,9 @@ impl Engine {
                     restart_i += 1;
                     next_restart = out.conflicts + 100 * luby(restart_i);
                     out.restarts += 1;
+                    if super::lcgx('c') {
+                        pool.reduce_rank();
+                    }
                     for (j, _, _) in d.changes_since(base) {
                         if p.is_int[j] && d.lo[j] == d.up[j] {
                             phase[j] = d.lo[j];
@@ -378,6 +502,57 @@ impl Engine {
                 }
                 continue;
             }
+            // 仮定: 並びの順に、成り立っていない最初のものを決定として置く。否定が成り立っていれば final conflict の解析で core を返す
+            if !assum.is_empty() {
+                let mut next: Option<Lit> = None;
+                for a in assum {
+                    if lit_holds(p, &d, a) {
+                        continue;
+                    }
+                    let (j, up, v) = *a;
+                    let falsified = if up { d.lo[j] > v } else { d.up[j] < v };
+                    if !falsified {
+                        next = Some(*a);
+                        break;
+                    }
+                    // 否定 (成り立っている文字) から決定まで遡る
+                    let neg: Lit = if up { (j, false, d.lo[j]) } else { (j, true, d.up[j]) };
+                    let obj_lim = u;
+                    let lookup = |r: i32| -> Option<(Vec<(usize, f64)>, f64)> {
+                        if r == OBJ_REASON {
+                            return obj_lim.is_finite().then(|| (prm.obj.to_vec(), obj_lim));
+                        }
+                        super::domain::cut_reason_id(r).and_then(|i| i.checked_sub(TAG_OFF)).and_then(|i| table.get(i).cloned())
+                    };
+                    d.final_mode = true;
+                    let fin = d.analyze_multi_bumps(p, ConflictStart::Lits(&[neg]), usize::MAX / 8, false, None, Some(&lookup));
+                    d.final_mode = false;
+                    let lits: Option<&Vec<Lit>> = fin.first().filter(|c| !c.is_empty());
+                    // core: 組に決定として現れた仮定 (同じ列・側) と、成り立たなくなった仮定そのもの。解析できなければ、置いた仮定の全部
+                    let mut core: Vec<Lit> = assum
+                        .iter()
+                        .filter(|b| *b != a && lit_holds(p, &d, b) && lits.is_none_or(|c| c.iter().any(|&(j2, up2, _)| j2 == b.0 && up2 == b.1)))
+                        .copied()
+                        .collect();
+                    core.push(*a);
+                    under = Under::Unsat { core, cutoff: obj_dep.then_some(u) };
+                    break;
+                }
+                if !matches!(under, Under::Budget) {
+                    break 'main;
+                }
+                if let Some((j, up, v)) = next {
+                    decs.push((d.stack_len(), table.len()));
+                    out.decisions += 1;
+                    d.set_external(false);
+                    if up {
+                        d.tighten_upper(p, j, v);
+                    } else {
+                        d.tighten_lower(p, j, v);
+                    }
+                    continue;
+                }
+            }
             // 決定: 活動度の最も高い自由な整数列 (同じなら番号の小さい方)
             let mut best: Option<usize> = None;
             for j in 0..n {
@@ -387,11 +562,23 @@ impl Engine {
             }
             let Some(j) = best else {
                 // 葉: 整数列が全部決まった
+                let mut bounded_leaf = false;
                 let x: Option<Vec<f64>> = if has_cont {
                     match host.leaf(&d) {
                         Leaf::Feasible(x) => Some(x),
-                        Leaf::Infeasible(_) | Leaf::Unknown => {
-                            // 確かめられない葉 (証明の行からの解析は次の版で): この枝は諦め、以後は閉じない
+                        Leaf::Infeasible(Some(pr)) => {
+                            // 証明の行から解析する (次の周の始めで)
+                            out.proof_leaves += 1;
+                            pend_proof = Some(pr);
+                            continue;
+                        }
+                        Leaf::Infeasible(None) => {
+                            // 良い解がないと示せたが証明の行がない: 決定の否定を学ぶ (根から始めたなら大域的)
+                            bounded_leaf = true;
+                            None
+                        }
+                        Leaf::Unknown => {
+                            // 確かめられない葉: この枝は諦め、以後は閉じない
                             out.unknown_leaves += 1;
                             None
                         }
@@ -414,13 +601,18 @@ impl Engine {
                         }
                     }
                     // 打ち切りが締まったので、目的の伝播で矛盾する (次の周で解析する)
-                    if host.limit() < u {
+                    if !assum.is_empty() {
+                        under = Under::Sat(x);
+                        break 'main;
+                    }
+                    if host.limit().min(cutoff) < u {
                         continue;
                     }
                 }
                 // 打ち切りが締まらない・確かめられない葉: 最後の決定を外して反対へ (ノードの中だけの節として決定の否定を学ぶ)
                 if decs.is_empty() {
-                    out.end = End::Timeout;
+                    // 決定なしの葉に良い解がないと示せた: ノードの範囲と打ち切りだけで閉じる
+                    out.end = if bounded_leaf && out.unknown_leaves == 0 { End::Closed } else { End::Timeout };
                     break 'main;
                 }
                 let c: Vec<Lit> = decs.iter().map(|&(k, _)| d.trail_entry(k)).map(|(j, up, v, _)| (j, up, v)).collect();
@@ -430,7 +622,15 @@ impl Engine {
                 table.truncate(tlen);
                 prop_pos = prop_pos.min(k_last);
                 pool.add(&c, false);
-                tainted = true;
+                if bounded_leaf && self.root {
+                    // 根から始めた探索役で、良い解がないと示せた葉: 決定の否定は大域的に正しい
+                    if !tainted && c.len() <= prm.max_len {
+                        out.learned.push(c.clone());
+                    }
+                } else {
+                    tainted = true;
+                    out.local_leaf += 1;
+                }
                 let (j2, up2, v2) = *c.last().unwrap();
                 table.push(encode(&c));
                 d.set_cut_tag(TAG_OFF + table.len() - 1);
@@ -454,6 +654,10 @@ impl Engine {
                 d.tighten_lower(p, j, v);
             }
         }
+        if out.end == End::Closed {
+            under = Under::Unsat { core: Vec::new(), cutoff: obj_dep.then_some(host.limit().min(cutoff)) };
+        }
+        self.obj_dep = obj_dep;
         // 状態を戻す (衝突・確かめられない葉の数は通算、返す数はこの呼び出しの分)
         self.conflicts = out.conflicts;
         self.unknown_leaves = out.unknown_leaves;
@@ -470,13 +674,13 @@ impl Engine {
         self.tainted = tainted;
         self.restart_i = restart_i;
         self.next_restart = next_restart;
-        out
+        (out, under)
     }
 }
 
 /// ノードの定義域 `dom` (伝播済み) の写しの上で探す (1 回だけ回す [`Engine`])
 pub fn search(p: &MipProblem, dom: &Domain, logic: Option<&mut LogicView>, prm: Params, host: &mut dyn Host) -> Out {
-    let mut e = Engine::new(p, dom, prm.phase.clone());
+    let mut e = Engine::new(p, dom, prm.phase.clone(), false);
     e.run(p, logic, &prm, host)
 }
 
@@ -489,6 +693,8 @@ enum Start {
     Obj(f64),
     /// 学んだ節の全部の文字が成り立った
     Lits(Vec<Lit>),
+    /// 葉の LP の証明の行 `a x <= b` (Farkas か双対証明、[`Leaf::Infeasible`]) が破れた
+    Proof(Vec<(usize, f64)>, f64),
 }
 
 /// 文字が今の定義域で成り立つか (衝突のプールの `holds` と同じ比べ)
@@ -573,5 +779,119 @@ mod tests {
         let out = search(&p, &dom, None, prm, &mut h);
         assert_eq!(out.end, End::Closed);
         assert_eq!(h.best, -8.0);
+    }
+
+    /// 仮定つきの探索 (core の段 0): x0 + x1 + x2 <= 1 のもとで、仮定 x0 >= 1・x2 >= 1 は同時に成り立たない (core は 2 つ)。
+    /// 仮定 x1 >= 1 だけなら解がある。仮定を変えて同じ探索役を続けて呼ぶ
+    #[test]
+    fn solve_under_core_and_sat() {
+        let n = 3;
+        let p = MipProblem::from_rows(vec![0.0; n], vec![1.0; n], vec![0.0; n], 0.0, 1.0, vec![true; n], vec![vec![(0, 1.0), (1, 1.0), (2, 1.0)]], vec![f64::NEG_INFINITY], vec![1.0]);
+        let mut dom = Domain::new(&p);
+        assert!(dom.propagate(&p));
+        let prm = Params { budget_ticks: 1e12, deadline: None, max_len: 100, obj: &[], phase: vec![0.0; n], stop: None, max_restarts: u64::MAX };
+        let mut h = TestHost { p: &p, best: f64::INFINITY, step: 0.0, sols: 0 };
+        let mut e = Engine::new(&p, &dom, vec![0.0; n], true);
+        let (u, _) = e.solve_under(&p, None, &prm, &mut h, &[(0, false, 1.0), (2, false, 1.0)]);
+        match u {
+            Under::Unsat { mut core, cutoff } => {
+                core.sort_by_key(|l| l.0);
+                assert_eq!(core, vec![(0, false, 1.0), (2, false, 1.0)]);
+                assert_eq!(cutoff, None);
+            }
+            other => panic!("expected a core, got {other:?}"),
+        }
+        let (u, _) = e.solve_under(&p, None, &prm, &mut h, &[(1, false, 1.0)]);
+        match u {
+            Under::Sat(x) => assert_eq!(x, vec![0.0, 1.0, 0.0]),
+            other => panic!("expected a solution, got {other:?}"),
+        }
+    }
+
+    /// core は成り立たない仮定だけを含む: x0 + x1 <= 1 で、仮定 x2 >= 1 (無関係)・x0 >= 1・x1 >= 1 の core は {x0, x1}
+    #[test]
+    fn solve_under_core_is_minimal_here() {
+        let n = 3;
+        let p = MipProblem::from_rows(vec![0.0; n], vec![1.0; n], vec![0.0; n], 0.0, 1.0, vec![true; n], vec![vec![(0, 1.0), (1, 1.0)]], vec![f64::NEG_INFINITY], vec![1.0]);
+        let mut dom = Domain::new(&p);
+        assert!(dom.propagate(&p));
+        let prm = Params { budget_ticks: 1e12, deadline: None, max_len: 100, obj: &[], phase: vec![0.0; n], stop: None, max_restarts: u64::MAX };
+        let mut h = TestHost { p: &p, best: f64::INFINITY, step: 0.0, sols: 0 };
+        let mut e = Engine::new(&p, &dom, vec![0.0; n], true);
+        let (u, _) = e.solve_under(&p, None, &prm, &mut h, &[(2, false, 1.0), (0, false, 1.0), (1, false, 1.0)]);
+        match u {
+            Under::Unsat { mut core, .. } => {
+                core.sort_by_key(|l| l.0);
+                assert_eq!(core, vec![(0, false, 1.0), (1, false, 1.0)]);
+            }
+            other => panic!("expected a core, got {other:?}"),
+        }
+    }
+
+    /// 打ち切り値の締め (set_cutoff) と目的の伝播: min -x0 - x1 で x0 + x1 <= 1。打ち切り値 -1.5 (解 -1 は打ち切り値より悪い) なら、
+    /// 仮定なしで閉じ、頼った打ち切り値を返す
+    #[test]
+    fn set_cutoff_closes() {
+        let n = 2;
+        let p = MipProblem::from_rows(vec![0.0; n], vec![1.0; n], vec![-1.0, -1.0], 0.0, 1.0, vec![true; n], vec![vec![(0, 1.0), (1, 1.0)]], vec![f64::NEG_INFINITY], vec![1.0]);
+        let mut dom = Domain::new(&p);
+        assert!(dom.propagate(&p));
+        let obj: Vec<(usize, f64)> = vec![(0, -1.0), (1, -1.0)];
+        let prm = Params { budget_ticks: 1e12, deadline: None, max_len: 100, obj: &obj, phase: vec![0.0; n], stop: None, max_restarts: u64::MAX };
+        let mut h = TestHost { p: &p, best: f64::INFINITY, step: 0.0, sols: 0 };
+        let mut e = Engine::new(&p, &dom, vec![0.0; n], true);
+        e.set_cutoff(-1.5);
+        e.set_cutoff(10.0);
+        let (u, out) = e.solve_under(&p, None, &prm, &mut h, &[(0, false, 1.0)]);
+        assert_eq!(h.sols, 0);
+        match u {
+            Under::Unsat { core, cutoff } => {
+                assert!(core.is_empty() || core == vec![(0, false, 1.0)], "{core:?}");
+                assert_eq!(cutoff, Some(-1.5));
+            }
+            other => panic!("expected unsat, got {other:?} ({:?})", out.end),
+        }
+    }
+
+    /// rebuild: 列 2 と行 x0 + x1 - x2 <= 0 を足した問題に替えても、学んだ節と打ち切り値を残して続けられる。
+    /// 新しい列を含む仮定 (x2 <= 0) と x0 >= 1 は同時に成り立たない
+    #[test]
+    fn rebuild_with_new_column_and_row() {
+        let p1 = MipProblem::from_rows(vec![0.0; 2], vec![1.0; 2], vec![0.0; 2], 0.0, 1.0, vec![true; 2], vec![vec![(0, 1.0), (1, 1.0)]], vec![f64::NEG_INFINITY], vec![1.0]);
+        let mut dom = Domain::new(&p1);
+        assert!(dom.propagate(&p1));
+        let prm = Params { budget_ticks: 1e12, deadline: None, max_len: 100, obj: &[], phase: vec![0.0; 2], stop: None, max_restarts: u64::MAX };
+        let mut h = TestHost { p: &p1, best: f64::INFINITY, step: 0.0, sols: 0 };
+        let mut e = Engine::new(&p1, &dom, vec![0.0; 2], true);
+        let (u, _) = e.solve_under(&p1, None, &prm, &mut h, &[(0, false, 1.0)]);
+        assert!(matches!(u, Under::Sat(_)), "{u:?}");
+        let p2 = MipProblem::from_rows(
+            vec![0.0; 3],
+            vec![1.0; 3],
+            vec![0.0; 3],
+            0.0,
+            1.0,
+            vec![true; 3],
+            vec![vec![(0, 1.0), (1, 1.0)], vec![(0, 1.0), (1, 1.0), (2, -1.0)]],
+            vec![f64::NEG_INFINITY, f64::NEG_INFINITY],
+            vec![1.0, 0.0],
+        );
+        let tk = e.rebuild(&p2);
+        assert!(tk >= 0.0);
+        let prm2 = Params { budget_ticks: 1e12, deadline: None, max_len: 100, obj: &[], phase: vec![0.0; 3], stop: None, max_restarts: u64::MAX };
+        let mut h2 = TestHost { p: &p2, best: f64::INFINITY, step: 0.0, sols: 0 };
+        let (u, _) = e.solve_under(&p2, None, &prm2, &mut h2, &[(2, true, 0.0), (0, false, 1.0)]);
+        match u {
+            Under::Unsat { mut core, .. } => {
+                core.sort_by_key(|l| l.0);
+                assert_eq!(core, vec![(0, false, 1.0), (2, true, 0.0)]);
+            }
+            other => panic!("expected a core, got {other:?}"),
+        }
+        let (u, _) = e.solve_under(&p2, None, &prm2, &mut h2, &[(0, false, 1.0)]);
+        match u {
+            Under::Sat(x) => assert_eq!(x, vec![1.0, 0.0, 1.0]),
+            other => panic!("expected a solution, got {other:?}"),
+        }
     }
 }
