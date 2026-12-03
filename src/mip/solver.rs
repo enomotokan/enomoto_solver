@@ -7046,7 +7046,35 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
     // 診断 `ENOMOTO_MIP_OBJINT_C_NOSUB` (調べるとき用): サブ MIP では `c` を使わない
     let (obj_lat, obj_lat_mask, obj_step) = if objint('c') && !(params.submip && env_str!("ENOMOTO_MIP_OBJINT_C_NOSUB").is_some()) {
         let mask = std::sync::Arc::new(p.implied_integers_ho2());
-        let lat = ObjLat::of(p, &mask, &dom.lo, &dom.up);
+        let mut lat = ObjLat::of(p, &mask, &dom.lo, &dom.up);
+        // 試作 `ENOMOTO_MIP_OBJINT` の `l` ([`super::hnf::objective_lattice`]): 整数列だけの等式の Hermite 標準形で、目的値の格子
+        // `base + k s` (基点込み) を出す。今の格子が無いか、それより粗い (刻みが大きい) ときだけ置き換える
+        if objint('l') || objlat_diag() {
+            let int_ok = vec![true; p.n];
+            let h = super::hnf::objective_lattice(p, &int_ok);
+            if objlat_diag() && !params.submip {
+                let dec = env_str!("ENOMOTO_MIP_OBJSTEP_DEC").is_some();
+                eprintln!(
+                    "OBJLAT_DIAG {{\"n\":{},\"m\":{},\"step\":{},\"lat_s\":{},\"hnf_s\":{},\"hnf_base\":{},\"hnf_d\":{},\"hnf_cols\":{},\"hnf_secs\":{:.4},\"dec\":{dec}}}",
+                    p.n,
+                    p.m,
+                    obj_step.map_or("null".to_string(), |v| format!("{v:e}")),
+                    lat.map_or("null".to_string(), |l| format!("{:e}", l.s)),
+                    h.map_or("null".to_string(), |v| format!("{:e}", v.1)),
+                    h.map_or("null".to_string(), |v| format!("{:.12e}", v.0)),
+                    h.map_or(0, |v| v.2),
+                    h.map_or(0, |v| v.3),
+                    h.map_or(0.0, |v| v.4)
+                );
+                std::process::exit(0);
+            }
+            if let Some((base, sh, _, _, _)) = h {
+                if lat.is_none_or(|l| sh > l.s * (1.0 + 1e-9)) {
+                    let slack = 1e-9 * (base.abs() + 1.0);
+                    lat = Some(ObjLat { s: sh, base, m: 0.0, mm: slack });
+                }
+            }
+        }
         let step = match (obj_step, lat) {
             (Some(s0), _) => Some(s0),
             (None, Some(l)) if l.pure_on(p.offset) => Some(l.s),
@@ -9480,6 +9508,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
     pub(super) fn refresh_obj_lat(&mut self) {
         let Some(mask) = self.obj_lat_mask.clone() else { return };
         if let Some(l) = ObjLat::of(self.p, &mask, &self.dom.global_lo, &self.dom.global_up) {
+            // 試作 `ENOMOTO_MIP_OBJINT` の `l`: 等式から出した粗い格子 (刻みが大きい) は、係数だけの格子で上書きしない
+            if objint('l') && self.obj_lat.is_some_and(|o| o.s > l.s * (1.0 + 1e-9)) {
+                return;
+            }
             if self.params.verbose && !self.params.submip && self.snap.is_none() && self.obj_lat.is_none_or(|o| o.m != l.m || o.mm != l.mm || o.base != l.base) {
                 eprintln!("MIP: OBJINT c: lattice refreshed {:?} -> {l:?}", self.obj_lat);
             }
@@ -35731,6 +35763,12 @@ fn obj_step_lattice() -> bool {
 pub(super) fn objint(c: char) -> bool {
     // `1` は計測した形 `hf` (`c` は含めない)
     env_def!("ENOMOTO_MIP_OBJINT", "hfc").is_some_and(|v| v != "0" && v != "off" && (v.contains(c) || (v == "1" && matches!(c, 'h' | 'f'))))
+}
+
+/// 診断 `ENOMOTO_MIP_OBJLAT_DIAG` (analysis/deep_triptim1_20261203): 外側の求解で、目的の刻み (表の形)・格子 ([`ObjLat::of`])・
+/// Hermite 標準形の格子 ([`super::hnf::objective_lattice`]) を `OBJLAT_DIAG {...}` の 1 行で出して、プロセスを終える (数えるだけ)
+fn objlat_diag() -> bool {
+    env_str!("ENOMOTO_MIP_OBJLAT_DIAG").is_some()
 }
 
 fn objint_on() -> bool {
