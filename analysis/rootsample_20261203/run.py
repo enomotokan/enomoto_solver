@@ -8,7 +8,7 @@ WT = D.parents[1]
 sys.path.insert(0, str(WT / "scripts"))
 import run_miplib_benchmark as rb  # noqa: E402
 TL = int(os.environ.get("TL", "600"))
-EXTRA = {"base": {}, "rsm": {"ENOMOTO_MIP_ROOTSAMPLE": "1"}, "rsmm": {"ENOMOTO_MIP_ROOTSAMPLE": "m"}}
+EXTRA = {"base": {}, "rsm": {"ENOMOTO_MIP_ROOTSAMPLE": "1"}, "rsmm": {"ENOMOTO_MIP_ROOTSAMPLE": "m"}, "rsb": {"ENOMOTO_MIP_ROOTSAMPLE": "b"}, "rsbm": {"ENOMOTO_MIP_ROOTSAMPLE": "bm"}}
 OUT = D / "res.jsonl"
 done = {json.loads(l)["name"] for l in OUT.read_text().splitlines() if l.strip()} if OUT.exists() else set()
 (D / "logs").mkdir(exist_ok=True)

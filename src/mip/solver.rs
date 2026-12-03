@@ -31303,6 +31303,15 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if let (Some(mut alt), Some(bcols)) = (base, lp_b.basis_cols()) {
             let m0 = lp_b.num_rows();
             if m0 == self.p.m && alt.num_rows() >= m0 && bcols.len() == m0 {
+                // 試作 `ENOMOTO_MIP_ROOTSAMPLE` の `b`: カットを外した素の LP (元の行だけ) を、二段解法の頂点の基底から解き直して分離する
+                // (1 スレッドの triptim1 は、カットの無い根の LP の頂点でカット 2 本を足して LP 解が整数になった)
+                let bare = (sample && env_str!("ENOMOTO_MIP_ROOTSAMPLE").is_some_and(|v| v.contains('b'))).then(|| {
+                    let mut lb = alt.clone();
+                    let remove: Vec<bool> = (0..lb.num_rows()).map(|i| i >= m0).collect();
+                    lb.delete_rows(&remove);
+                    lb.set_basis_cols(&bcols, Some(&xb_full));
+                    lb
+                });
                 let mut b = bcols;
                 b.extend((m0..alt.num_rows()).map(|i| n + i));
                 alt.set_basis_cols(&b, Some(&xb_full));
@@ -31318,8 +31327,20 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         self.try_incumbent(x_use.clone());
                         self.heur_label = "";
                     } else if sample && !self.time_up() {
-                        // 試作 `ENOMOTO_MIP_ROOTSAMPLE`: この頂点で分離を 1 回り回し、カットを足した LP を解き直す
-                        let (ncuts, how2, xs) = self.rootsample_round(&mut alt, &xa[..n], at_root);
+                        // 試作 `ENOMOTO_MIP_ROOTSAMPLE`: この頂点で分離を 1 回り回し、カットを足した LP を解き直す (`b` なら素の LP で)
+                        let (ncuts, how2, xs) = match bare {
+                            Some(mut lb) => {
+                                let stb = lb.solve(&SolveLimits { deadline: self.deadline, ..Default::default() });
+                                let xb2 = lb.col_values();
+                                if stb == LpStatus::Optimal && xb2.len() >= n {
+                                    let (c, h, x) = self.rootsample_round(&mut lb, &xb2[..n], at_root);
+                                    (c, format!("bare LP {:.10e} {} fractional;{h}", lb.objective() + self.p.offset, self.fractional(&xb2[..n]).len()), x)
+                                } else {
+                                    (0, format!("bare LP {stb:?}"), None)
+                                }
+                            }
+                            None => self.rootsample_round(&mut alt, &xa[..n], at_root),
+                        };
                         how.push_str(&format!("; ROOTSAMPLE: {ncuts} cuts, {how2}"));
                         if let Some(xs) = xs {
                             x_use = xs;
