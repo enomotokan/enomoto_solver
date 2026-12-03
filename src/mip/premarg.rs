@@ -12,6 +12,40 @@ use std::cell::{Cell, RefCell};
 thread_local! {
     static REC: RefCell<Option<Vec<(&'static str, f64, f64)>>> = const { RefCell::new(None) };
     static PAUSED: Cell<u32> = const { Cell::new(0) };
+    /// 前処理の始めの (手間 [`now`], 非零の数, 時刻)。[`limit`] の平均の効率と [`secs_per_tick`] に使う ([`set_base`])
+    static BASE: Cell<Option<((f64, f64), f64, std::time::Instant)>> = const { Cell::new(None) };
+}
+
+/// 前処理の始めの非零の数 `nnz0` と今の手間・時刻を覚える ([`start`] と同じ所で呼ぶ。[`limit`]・[`secs_per_tick`] が使う)
+pub(crate) fn set_base(nnz0: usize) {
+    if BASE.with(|b| b.get()).is_none() {
+        BASE.with(|b| b.set(Some((now(), nnz0 as f64, std::time::Instant::now()))));
+    }
+}
+
+/// この求解の前処理でここまでに測った、手間 1 あたりの秒 (前処理の始めからの経過秒 ÷ 手間 [`cost_since`])。記録していなければ `None`
+pub(crate) fn secs_per_tick() -> Option<f64> {
+    if !is_on() {
+        return None;
+    }
+    BASE.with(|b| b.get()).and_then(|(m0, _, t0)| {
+        let c = cost_since(m0);
+        (c > 0.0).then(|| t0.elapsed().as_secs_f64() / c)
+    })
+}
+
+/// 段を打ち切る基準の効率: 限界の効率 ([`marginal`])。成果を出した記録がなければ、前処理の始めからの平均の効率
+/// (外した非零 ÷ 手間、`nnz` は今の非零の数) に戻る (`ENOMOTO_MIP_FACTOR` の [`super::factor_step`] と同じ決め方)。どちらもなければ `None`
+pub(crate) fn limit(nnz: usize) -> Option<f64> {
+    if !is_on() {
+        return None;
+    }
+    marginal().or_else(|| {
+        BASE.with(|b| b.get()).and_then(|(m0, nnz0, _)| {
+            let c = cost_since(m0);
+            (c > 0.0 && nnz0 > nnz as f64).then(|| (nnz0 - nnz as f64) / c)
+        })
+    })
 }
 
 /// 記録を始める (まだ始めていなければ空で。前処理の中の入れ子の求解では、外側の記録を消さない)
@@ -24,6 +58,7 @@ pub(crate) fn start() {
 /// 記録を消して止める
 pub(crate) fn reset() {
     REC.with(|r| *r.borrow_mut() = None);
+    BASE.with(|b| b.set(None));
 }
 
 /// 記録しているか (止めていない間)
@@ -33,6 +68,7 @@ pub(crate) fn is_on() -> bool {
 
 /// 記録を取り出して止める
 pub(crate) fn take() -> Vec<(&'static str, f64, f64)> {
+    BASE.with(|b| b.set(None));
     REC.with(|r| r.borrow_mut().take()).unwrap_or_default()
 }
 
