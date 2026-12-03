@@ -10105,8 +10105,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 最初の 1 回は、それまでに引いたほかの腕の 1 回の最大の秒までにする (次の再スタートまでが長すぎる問題がある。supportcase6 の根で
         // 5 秒、親の報告。定数なし)
         let secs = if first && self.hy_max_pull > 0.0 { secs.min(self.hy_max_pull) } else { secs };
+        // 試作 `HYBRID` の `u`: 毎回を自然な単位 (次の再スタートまで) にする。窓の秒は上限だけ (根の直後の窓は根のカットのループの長さに
+        // なり、役の 1 回が 13 秒あまり続いて木に入るのが遅れた。README 26 節)
+        let natural = first || super::hybrid::has('u');
         let used0 = self.lcg_tree_uses();
-        let out = self.lcg_engine_run(&mut eng, f64::INFINITY, secs, if first { 1 } else { u64::MAX });
+        let out = self.lcg_engine_run(&mut eng, f64::INFINITY, secs, if natural { 1 } else { u64::MAX });
         let z2 = self.incumbent.as_ref().map(|(z, _)| *z);
         self.hy_lcg_z = z2;
         let closed = out.end == super::lcg::End::Closed;
@@ -31935,7 +31938,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             match arm {
                 ARM_LS => {
                     self.t1primal_start();
-                    self.t1primal_run(secs, hook == 0, (w, 0.0, 0.0, 0.0, 0.0)).unwrap_or((0.0, false))
+                    self.t1primal_run(secs, hook == 0, (w, 0.0, 0.0, 0.0, 0.0), has('u')).unwrap_or((0.0, false))
                 }
                 ARM_ALNS => {
                     let x = self.lp.col_values();
