@@ -3,7 +3,8 @@
   c7 (su、偏らせない)、d (sud、根の d)、dm (sudm、1 − (1 − g)(1 − 根の d))、t (sut、木の途中も含む d)、
   c (suc、閉じたノードのうち実行不能の割合)、cm (sucm、1 − (1 − g)(1 − c))。
 ENOMOTO_MIP_LOG つきで解き、ログを logs/ に、結果と指標 (最後の値・根の d・LCG の腕の当たりと秒) を res.jsonl に (同じ行は飛ばす)。
-python run.py 問題:スレッド:秒,... 種,... 設定,...   (例: python run.py mzzv42z:1:60,bnatt500:1:600 1 c7,d,t)"""
+python run.py 問題:スレッド:秒,... 種,... 設定,...   (例: python run.py mzzv42z:1:60,bnatt500:1:600 1 c7,d,t)
+名前の頭の h は HYBRID の h を足す (h、hd、hdm、ht、hc、hcm)"""
 import json, os, re, subprocess, sys, time
 from pathlib import Path
 D = Path(__file__).resolve().parent
@@ -11,6 +12,12 @@ WT = D.parents[2]
 (D / "logs").mkdir(exist_ok=True)
 BASE = {"ENOMOTO_MIP_HYBRID": "elrapgtufn", "ENOMOTO_MIP_NODEROLE": "rtc"}
 GAP = {"c7": "su", "d": "sud", "dm": "sudm", "t": "sut", "c": "suc", "cm": "sucm"}
+# 名前の頭に h を付けると HYBRID に h (根のヒューリスティクスの合間にも呼び口、22 節) を足す (例: h = c7 + h、hd = d + h)
+def cfg_env(c):
+    hyb = BASE["ENOMOTO_MIP_HYBRID"] + ("h" if c.startswith("h") else "")
+    form = c[1:] if c.startswith("h") else c
+    form = form or "c7"
+    return dict(BASE, ENOMOTO_MIP_HYBRID=hyb, ENOMOTO_MIP_LCGGAP=GAP[form])
 jobs = [(a, int(b), float(c)) for a, b, c in (x.split(":") for x in sys.argv[1].split(","))]
 seeds = [int(s) for s in sys.argv[2].split(",")]
 cfgs = sys.argv[3].split(",") if len(sys.argv) > 3 else list(GAP)
@@ -27,7 +34,7 @@ for p, th, tl in jobs:
             if (p, c, th, seed) in done:
                 continue
             env = {k: v for k, v in os.environ.items() if not k.startswith("ENOMOTO_")}
-            env.update(BASE, ENOMOTO_MIP_LCGGAP=GAP[c], ENOMOTO_MIP_THREADS=str(th), ENOMOTO_T_MIP_SEED=str(seed), ENOMOTO_MIP_LOG="1")
+            env.update(cfg_env(c), ENOMOTO_MIP_THREADS=str(th), ENOMOTO_T_MIP_SEED=str(seed), ENOMOTO_MIP_LOG="1")
             log = D / "logs" / f"{p}_{c}_T{th}_s{seed}.log"
             t0 = time.time()
             with open(log, "w") as f:
