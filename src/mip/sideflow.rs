@@ -80,11 +80,14 @@ impl SideLcg {
     }
 
     /// `secs` 秒 (か `stop` の合図) まで続きから回す。戻り値は (使った秒, 当たり = 解が良くなったか閉じたか)
-    fn run(&mut self, p: &MipProblem, secs: f64, stop: Option<&AtomicBool>, max_restarts: u64) -> (f64, bool) {
+    /// 試作 `HYBRID` の `k` (`left` は期限までの壁時計の秒): `secs` を手間 (× 1e9) の予算にし、壁時計は期限の安全網だけにする (止まる点が手間で決まる)
+    fn run(&mut self, p: &MipProblem, secs: f64, left: f64, stop: Option<&AtomicBool>, max_restarts: u64) -> (f64, bool) {
         let t0 = Instant::now();
-        let deadline = Some(t0 + std::time::Duration::from_secs_f64(secs.clamp(0.0, 1e9)));
+        let k = super::hybrid::has('k');
+        let wall = if k { left } else { secs };
+        let deadline = Some(t0 + std::time::Duration::from_secs_f64(wall.clamp(0.0, 1e9)));
         let mut h = SideHost { p, best: self.best, sols: Vec::new() };
-        let prm = super::lcg::Params { budget_ticks: f64::INFINITY, deadline, max_len: self.max_len, obj: &self.obj, phase: Vec::new(), stop, max_restarts };
+        let prm = super::lcg::Params { budget_ticks: if k { secs.clamp(0.0, 1e9) * 1e9 } else { f64::INFINITY }, deadline, max_len: self.max_len, obj: &self.obj, phase: Vec::new(), stop, max_restarts };
         let out = self.eng.run(p, Some(&mut self.logic), &prm, &mut h);
         let hit = h.best < self.best || out.end == super::lcg::End::Closed;
         self.best = h.best;
@@ -222,7 +225,7 @@ impl SideFlow {
                 let first_lcg = s.ts.arms[ARM_LCG].n == 0.0;
                 let mr = if first_lcg { 1 } else { u64::MAX };
                 let secs = if first_lcg && s.max_pull > 0.0 { secs.min(s.max_pull) } else { secs };
-                let (_used, hit) = s.lcg.as_mut().unwrap().run(&q, secs, None, mr);
+                let (_used, hit) = s.lcg.as_mut().unwrap().run(&q, secs, left, None, mr);
                 s.ts.after(ARM_LCG, w, hit, clock(), None, f64::NEG_INFINITY);
                 return;
             }
@@ -375,7 +378,7 @@ fn mt_ctl(tx: mpsc::Sender<Msg>, rx: mpsc::Receiver<Reply>, q: Arc<MipProblem>, 
                     max_pull = max_pull.max(r.used);
                 } else {
                     let secs = if max_pull > 0.0 { max_pull.min(0.5 * left) } else { 0.5 * left };
-                    let (_, hit) = lcg.as_mut().unwrap().run(&q, secs, Some(&stop), 1);
+                    let (_, hit) = lcg.as_mut().unwrap().run(&q, secs, left, Some(&stop), 1);
                     arms[1].record(hit);
                 }
             }
