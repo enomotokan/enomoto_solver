@@ -7077,8 +7077,9 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
                 std::process::exit(0);
             }
             if let Some((base, sh, _, _, _)) = h {
-                if lat.is_none_or(|l| sh > l.s * (1.0 + 1e-9)) {
-                    let slack = 1e-9 * (base.abs() + 1.0);
+                // 丸めの余裕は [`ObjLat::of`] と同じ形で、幅 (余裕の 2 倍) が刻みよりはっきり小さいときだけ使う (同じ条件)
+                let slack = 1e-9 * (base.abs() + 1.0);
+                if lat.is_none_or(|l| sh > l.s * (1.0 + 1e-9)) && 2.0 * slack < sh * (1.0 - 1e-6) {
                     lat = Some(ObjLat { s: sh, base, m: 0.0, mm: slack });
                 }
             }
