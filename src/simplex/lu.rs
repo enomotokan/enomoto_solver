@@ -2581,9 +2581,15 @@ pub fn rank_deficient_remainder(m: usize, rows_in: &[Vec<(usize, f64)>]) -> Opti
 /// `dep_tol` 倍以下のものは 0 にし (雑音をピボットに取らない)、残りが無くなった行は従属とみなしてピボットにせずに引退させる。
 /// 最後までピボットを得た行が独立。`work` には消去で触れた要素の数 (ピボット行の長さ × 消去した行の数) を足す。
 pub(crate) fn independent_rows(ncols: usize, rows_in: &[Vec<(usize, f64)>], dep_tol: f64, work: &mut u64) -> Vec<usize> {
+    independent_rows_until(ncols, rows_in, dep_tol, work, &mut |_| false).unwrap_or_default()
+}
+
+/// [`independent_rows`] の、止めの合図 `stop` を見る版 (MIP の従属な等式の判定 `ENOMOTO_MIP_DEPDROP`、analysis/candabl_20261202 5 節)。
+/// ピボットを 1 つ取るごとに、それまでの手間 (`work` の値) を渡して `stop` を呼び、`true` なら判定をやめて `None` を返す。
+pub(crate) fn independent_rows_until(ncols: usize, rows_in: &[Vec<(usize, f64)>], dep_tol: f64, work: &mut u64, stop: &mut dyn FnMut(u64) -> bool) -> Option<Vec<usize>> {
     let p = rows_in.len();
     if p == 0 {
-        return Vec::new();
+        return Some(Vec::new());
     }
     let m = p.max(ncols);
     let mut padded: Vec<Vec<(usize, f64)>> = Vec::with_capacity(m);
@@ -2603,6 +2609,9 @@ pub(crate) fn independent_rows(ncols: usize, rows_in: &[Vec<(usize, f64)>], dep_
     let mut snap: Vec<(usize, f64)> = Vec::new();
     let mut touched: Vec<usize> = Vec::new();
     loop {
+        if stop(*work) {
+            return None;
+        }
         let Some((pi, pj)) = st.find_best_pivot(true).or_else(|| st.find_best_pivot(false)) else { break };
         st.row_used[pi] = true;
         st.col_used[pj] = true;
@@ -2639,7 +2648,7 @@ pub(crate) fn independent_rows(ncols: usize, rows_in: &[Vec<(usize, f64)>], dep_
             }
         }
     }
-    (0..p).filter(|&i| indep[i]).collect()
+    Some((0..p).filter(|&i| indep[i]).collect())
 }
 
 pub fn factorize(m: usize, rows_in: &[Vec<(usize, f64)>]) -> Option<LuFactors> {
