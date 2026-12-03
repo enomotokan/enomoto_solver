@@ -11,7 +11,7 @@ rcmix (ROOTCAP_SMOOTH・MIXSLICE) も既定に入った (ea2459437)。
 
 | 設定 | 環境変数 (def に足す) | 担当 | 記録 | cargo test | fuzz | check_default | 備考 |
 |---|---|---|---|---|---|---|---|
-| objstep | `ENOMOTO_MIP_OBJSTEP_DEC=1`・`ENOMOTO_MIP_OBJINT=hfcl` | H7if | deep_triptim1_20261203 5・5.4・8.4 節 | 済 (455、OBJSTEP_DEC つきで落ちた単体テストは ea1154bdb1 で直した) | hfcl は 7 本 1T・4T 誤答 0、OBJSTEP_DEC も 7 本 誤答 0 (fuzz_dec.out) | 済 | まとめてよい (H7if)。OBJINT は hfcl だけ (p・d・r は入れない、240 問でほとんど効かない) |
+| objstep | `ENOMOTO_MIP_OBJSTEP_DEC=1`・`ENOMOTO_MIP_OBJINT=hfcldr` | H7if | deep_triptim1_20261203 5・5.4・8 節 | 済 (455、OBJSTEP_DEC つきで落ちた単体テストは ea1154bdb1 で直した) | この値で 7 本 誤答 0 (H7if)、OBJSTEP_DEC も 7 本 誤答 0 (fuzz_dec.out) | 済 | 親の決定: d・r (8 節、ほぼ中立) も入れる。p は fuzz が済んでいないので入れない |
 | waitprune | `ENOMOTO_MIP_WAITPRUNE=1` | H7if | 同 6 節 | 済 | 4T 7 本 誤答 0 (hfcl と) | 済 | 4T だけ (1T では何もしない)。効き目は未確認 |
 | gap1uw | `ENOMOTO_MIP_GAP1=uw` | JJTM | deep_chromatic_20261203 5 節 | 済 (455) | mip_fuzz_vs_highs 300 誤答 0 (`uwW`+SCALE_CAP) | 済 (41be8cff55) | 既定 u に w を足す |
 | tree0 | `ENOMOTO_MIP_ALNS_TREE0=1` | JJTM | 同 6.2 節 | 済 | 200 本 誤答 0 | 済 | 1T だけ |
