@@ -56,3 +56,7 @@ for t in ("t1", "t4"):
     CFGS[f"dist-mg0_{t}"] = {}
     CFGS[f"dist-mgs_{t}"] = {"ENOMOTO_MIP_MEMGUARD_PRE": "s"}
     CFGS[f"dist-mgsr_{t}"] = {"ENOMOTO_MIP_MEMGUARD_PRE": "sr"}
+# bohle は先端の既定 (DEPDROP=s を含む cand4) では試作のあるなしにかかわらず約 135 秒で -9 (OOM) になるので、DEPDROP=0 でそろえて見張りを比べる
+for t in ("t1", "t4"):
+    CFGS[f"dist-mg0dd_{t}"] = {"ENOMOTO_MIP_DEPDROP": "0"}
+    CFGS[f"dist-mgsrdd_{t}"] = {"ENOMOTO_MIP_MEMGUARD_PRE": "sr", "ENOMOTO_MIP_DEPDROP": "0"}
