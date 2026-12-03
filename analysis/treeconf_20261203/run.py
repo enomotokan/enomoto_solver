@@ -8,9 +8,14 @@ WT = D.parents[1]
 sys.path.insert(0, str(WT / "scripts"))
 import run_miplib_benchmark as rb  # noqa: E402
 PROBS = ["chromaticindex512-7", "bnatt500", "mzzv42z", "neos-662469", "mik-250-20-75-4", "markshare_4_0", "pk1"]
-CONFS = {"def": {}, "hyb": {"ENOMOTO_MIP_HYBRID": "elrapgtufn", "ENOMOTO_MIP_NODEROLE": "rtc", "ENOMOTO_MIP_LCGGAP": "su"}}
+HYB = {"ENOMOTO_MIP_HYBRID": "elrapgtufn", "ENOMOTO_MIP_NODEROLE": "rtc", "ENOMOTO_MIP_LCGGAP": "su"}
+CONFS = {"def": {}, "hyb": HYB, "hybp": dict(HYB, ENOMOTO_MIP_LCGPASS="1")}
+# 2 回目 (LCGPASS の比べ): `python run.py 2` で、PROBS2 × {hyb, hybp} を回して res2.jsonl に (hyb も回し直す。LCG の腕の当たり・効いた節の数を取るため)
+PROBS2 = ["markshare_4_0", "chromaticindex512-7", "bnatt500", "mzzv42z"]
+if len(sys.argv) > 1 and sys.argv[1] == "2":
+    PROBS, CONFS = PROBS2, {"hyb": HYB, "hybp": CONFS["hybp"]}
 TL = 60
-OUT = D / "res.jsonl"
+OUT = D / ("res2.jsonl" if len(sys.argv) > 1 and sys.argv[1] == "2" else "res.jsonl")
 done = {(r["problem"], r["conf"], r["threads"]) for r in map(json.loads, OUT.read_text().splitlines())} if OUT.exists() else set()
 (D / "logs").mkdir(exist_ok=True)
 for p in PROBS:
@@ -36,11 +41,17 @@ for p in PROBS:
             # LCG の腕の秒 (HYBRID の最後の行)
             hy = [l for l in r.stderr.splitlines() if l.startswith("MIP: HYBRID t:")]
             lcg = re.search(r"LCG ([\d.]+) ", hy[-1].split("secs", 1)[1]) if hy else None
+            lcgh = re.search(r"LCG ([\d.]+)/([\d.]+)", hy[-1]) if hy else None
+            lc = [l for l in r.stderr.splitlines() if l.startswith("MIP: LCG:")]
+            lpass = re.search(r"used (\d+) of (\d+) passed", lc[-1]) if lc else None
             row = {"problem": p, "conf": c, "threads": th, "result": res, "wall": round(time.time() - t0, 1),
                    "tree_s": float(g[0]) if g else None, "tree_threads": int(g[1]) if g else None,
                    "anal_s": float(g[2]) if g else None, "anal_calls": int(g[4]) if g else None,
                    "prop_s": float(g[5]) if g else None, "prop_calls": int(g[7]) if g else None,
-                   "lcg_arm_s": float(lcg.group(1)) if lcg else None, "treeconf": tc[-1] if tc else None}
+                   "lcg_arm_s": float(lcg.group(1)) if lcg else None,
+                   "lcg_hits": [float(lcgh.group(1)), float(lcgh.group(2))] if lcgh else None,
+                   "lcg_used_passed": [int(lpass.group(1)), int(lpass.group(2))] if lpass else None,
+                   "lcg_skipped": sum(int(m.group(1)) for m in (re.search(r"skipped (\d+)", l) for l in lc) if m), "treeconf": tc[-1] if tc else None}
             with open(OUT, "a") as f:
                 f.write(json.dumps(row) + "\n")
             print(p, th, c, res.get("status"), row["tree_s"], row["anal_s"], row["prop_s"], row["lcg_arm_s"], flush=True)

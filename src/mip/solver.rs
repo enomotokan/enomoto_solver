@@ -1374,6 +1374,9 @@ pub(super) struct Solver<'a, L: MipLp> {
     hy_lcg: Option<super::lcg::Engine>,
     /// 試作 `ENOMOTO_MIP_CORE` ([`super::corerole`]): core の役 (根の定義域から作って持ち続ける) と、作れなかった・終わった印
     hy_core: Option<super::corerole::CoreRole>,
+    /// 試作 `ENOMOTO_MIP_LCGPASS`: 渡すかを決める乱数の通し番号と、[LCG が学んだ節の数, 渡さなかった数]
+    lcgpass_ctr: u64,
+    lcgpass_stats: [u64; 2],
     hy_core_off: bool,
     hy_lcg_z: Option<f64>,
     /// 前回の LCG の腕の 1 回の終わりの、LCG の節が木で効いた回数 ([`Solver::lcg_tree_uses`]) と、その 1 回が外れで当たりに直せるか
@@ -5724,6 +5727,12 @@ pub(crate) fn treeconf_report(total_secs: f64) {
     );
 }
 
+/// 試作 `ENOMOTO_MIP_LCGPASS` (既定オフ、analysis/treeconf_20261203): LCG の探索役が学んだ節を木のプールに渡す確率を、渡した節が木で効いた
+/// 割合の事後の平均にする ([`Solver::lcg_engine_run`])。既定は全部渡す (markshare_4_0 1T の HYBRID で、木の節の伝播が 0.93% → 14.7% になった)
+pub(crate) fn lcgpass_on() -> bool {
+    env_str!("ENOMOTO_MIP_LCGPASS").is_some_and(|v| v != "0" && v != "off")
+}
+
 pub(crate) fn racevtx_on() -> bool {
     env_str!("ENOMOTO_MIP_RACEVTX").is_some() || rootsample_on()
 }
@@ -7699,6 +7708,8 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         hy_ts: None,
         hy_lcg: None,
         hy_core: None,
+        lcgpass_ctr: 0,
+        lcgpass_stats: [0; 2],
         hy_core_off: false,
         hy_lcg_z: None,
         hy_lcg_use: 0,
@@ -10463,16 +10474,34 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let mut added = 0usize;
         // 出所の印を付けて入れる (木で効いた分を数える。DIVENOGOOD の `mark_dive` と同じ形)
         self.lit_conflicts.mark_lcg = true;
+        // 試作 `ENOMOTO_MIP_LCGPASS` ([`lcgpass_on`]): 木に渡す確率を、これまで渡した LCG の節のうち木で効いた (矛盾・締め付けに一度でも
+        // 使われた) 割合の事後の平均 Beta(効いた + 1, 効かなかった + 1) の平均 = (効いた + 1) / (渡した + 2) にする (閾値なし)。長さ 1 の節は
+        // 大域の境界になってプールに入らない (伝播の手間がない) ので、いつも渡す。乱数は木の種と通し番号から決める (時刻は使わない)
+        let pass_p = lcgpass_on().then(|| (self.lit_conflicts.lcg_used_n as f64 + 1.0) / (self.lit_conflicts.lcg_stats[2] as f64 + 2.0));
+        let mut skipped = 0usize;
         for c in &out.learned {
+            if let Some(pp) = pass_p.filter(|_| c.len() > 1) {
+                self.lcgpass_ctr = self.lcgpass_ctr.wrapping_add(1);
+                let mut z = (self.rng ^ 0x5DEE_CE66_D1CE_5EED).wrapping_add(self.lcgpass_ctr.wrapping_mul(0x9E37_79B9_7F4A_7C15));
+                z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+                z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+                z ^= z >> 31;
+                if ((z >> 11) as f64 / (1u64 << 53) as f64) >= pp {
+                    skipped += 1;
+                    continue;
+                }
+            }
             if self.add_lit_conflict(c) {
                 added += 1;
             }
         }
+        self.lcgpass_stats[0] += out.learned.len() as u64;
+        self.lcgpass_stats[1] += skipped as u64;
         self.lit_conflicts.mark_lcg = false;
         if self.params.verbose && (self.pool_tid == 0 || out.end == super::lcg::End::Closed) && (env_str!("ENOMOTO_MIP_LCG2").is_some() || super::hybrid::has('g') || out.end == super::lcg::End::Closed) {
             eprintln!(
-                "MIP: LCG: {:?} after {:.2}s (budget {:.2e} ticks): conflicts {} decisions {} restarts {} solutions {} unknown leaves {} proof leaves {} local clauses {}+{}, learned {} (added {}), incumbent {:?}, longest step {:.3}s",
-                out.end, t0.elapsed().as_secs_f64(), budget_ticks, out.conflicts, out.decisions, out.restarts, out.solutions, out.unknown_leaves, out.proof_leaves, out.local_anal, out.local_leaf, out.learned.len(), added,
+                "MIP: LCG: {:?} after {:.2}s (budget {:.2e} ticks): conflicts {} decisions {} restarts {} solutions {} unknown leaves {} proof leaves {} local clauses {}+{}, learned {} (added {}, skipped {skipped}, pass p {pass_p:?}, used {} of {} passed), incumbent {:?}, longest step {:.3}s",
+                out.end, t0.elapsed().as_secs_f64(), budget_ticks, out.conflicts, out.decisions, out.restarts, out.solutions, out.unknown_leaves, out.proof_leaves, out.local_anal, out.local_leaf, out.learned.len(), added, self.lit_conflicts.lcg_used_n, self.lit_conflicts.lcg_stats[2],
                 self.incumbent.as_ref().map(|(z, _)| *z),
                 out.max_step
             );
