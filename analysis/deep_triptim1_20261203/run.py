@@ -19,6 +19,8 @@ EXTRA = {  # 印 → 足す環境変数 (切り分けのときに足す)
     "dbg": {"ENOMOTO_DEBUG_RACE": "1"},  # 根の LP の同時実行・順の道の記録 (診断のみ)
     "od": {"ENOMOTO_MIP_OBJSTEP_DEC": "1"},
     "od2": {"ENOMOTO_MIP_OBJSTEP_DEC": "1"},  # 同じ設定の取り直し (暫定解の後の遅れを gdb のスタックで調べる回)  # 試作 OBJSTEP_DEC: 目的の刻みを係数の 10 進表記から正確に出す (倍率の表 1000 倍までに頼らない)
+    # 試作 XO_INTFIRST: クロスオーバーの基底の選択で整数の列を後ろに、押し出しで先に (根の LP の競争の記録も出す)
+    "xi": {"ENOMOTO_XO_INTFIRST": "1", "ENOMOTO_MIP_XOLAZY_LOG": "1"},
     "rs": {"ENOMOTO_MIP_ROOTSEQ": "1"},  # 試作 ROOTSEQ: 基底のない大きい LP をスレッド数によらず 1 スレッドと同じ順で解く (同時実行しない)
 }
 OUT = D / "res.jsonl"

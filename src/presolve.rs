@@ -657,6 +657,13 @@ pub fn run_extended(
             stop_reason = "budget";
             break;
         }
+        // 整数最適化の前処理 (`run_extended_mip`) では、2 回り目から回りの始めで前処理の期限・止めの合図を見る ([`crate::mip::presolve_stop`])。
+        // 回りの境で止めるので、手間の予算で止めたときと同じく、そこまでの縮約は整ったまま使える。手間の予算だけでは、非零 2733 万の
+        // square47 で 1 回りが長く、期限の後も回っていた (analysis/hybrid_20261202 35 節)
+        if round_idx > 0 && INT_MASK.with(|m| m.borrow().is_some()) && crate::mip::presolve_stop() {
+            stop_reason = "deadline";
+            break;
+        }
         rounds_done = round_idx + 1;
         if !fixpoint_mode && round_idx == rounds.max(1) {
             // 通常のラウンド数を使い切っても不動点に達していない (大きな問題のみここに来る)。最後のラウンドでも
