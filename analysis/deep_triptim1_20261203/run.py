@@ -16,6 +16,7 @@ EXTRA = {  # 印 → 足す環境変数 (切り分けのときに足す)
     "both": {"ENOMOTO_MIP_ROOTLP_BOTH": "1", "ENOMOTO_T_MIP_ROOTLP_BOTH_RATIO": "1000", "ENOMOTO_T_MIP_ROOTLP_BOTH_SECS": "600"},
     "rv": {"ENOMOTO_MIP_RACEVTX": "1"},  # 試作 RACEVTX の 1 版目: 競争で負けた二段解法を裏で解き終えさせ、その頂点を丸め・RENS に使う
     "rv2": {"ENOMOTO_MIP_RACEVTX": "1"},  # RACEVTX の 2 版目: 根の終わりの LP (カット入り) をその頂点の基底から解き直してから使う
+    "dbg": {"ENOMOTO_DEBUG_RACE": "1"},  # 根の LP の同時実行・順の道の記録 (診断のみ)
     "rs": {"ENOMOTO_MIP_ROOTSEQ": "1"},  # 試作 ROOTSEQ: 基底のない大きい LP をスレッド数によらず 1 スレッドと同じ順で解く (同時実行しない)
 }
 OUT = D / "res.jsonl"
