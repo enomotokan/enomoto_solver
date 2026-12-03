@@ -4179,7 +4179,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
             // (木に入らずに時間が尽きる問題が多いため。貯えは木の間と同じく求解の始めから数える)
             // `a`: ALNS-CP の役も同じ所で回す ([`Solver::hybrid_root_tick`])
             // 試作 `ENOMOTO_MIP_NODEROLE` の `c`: LP の潜りの役も同じ所で回す
-            if (super::hybrid::has('r') || super::hybrid::has('a') || super::solver::noderole('c')) && job.is_none() && self.snap.is_none() && !self.params.submip && !super::solver::proof_only() && !self.time_up() {
+            // 試作 `ENOMOTO_MIP_CORE` (`t` のとき): core の役も同じ所で回す
+            if (super::hybrid::has('r') || super::hybrid::has('a') || super::solver::noderole('c') || (super::hybrid::has('t') && super::corerole::core_on())) && job.is_none() && self.snap.is_none() && !self.params.submip && !super::solver::proof_only() && !self.time_up() {
                 self.hybrid_root_tick();
             }
             // 試作 `ENOMOTO_MIP_RCLOOP` ([`Solver::rcloop_round`]): このラウンドの LP の被約費用と打ち切り値で大域的に固定し、伝播して
@@ -7746,8 +7747,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 push(Some(raw), &mut cands, self);
             }
         }
-        // 試作 `ENOMOTO_MIP_SMS` の `q` ([`super::sms::queyranne_cuts`]、analysis/deep_murg_20261203): 単一機械の Queyranne の不等式
-        if super::sms::sms_has('q') && !self.params.submip {
+        // 試作 `ENOMOTO_MIP_SMS` の `q`・`t` ([`super::sms`]、analysis/deep_murg_20261203): 単一機械の Queyranne の不等式・推移性の 3 つ組
+        if (super::sms::sms_has('q') || super::sms::sms_has('t')) && !self.params.submip {
             if self.sms_machines.is_none() {
                 let mc = super::sms::detect(p);
                 if self.params.verbose {
@@ -7755,7 +7756,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 }
                 self.sms_machines = Some(mc);
             }
-            let cs = super::sms::queyranne_cuts(self.sms_machines.as_ref().unwrap(), &sglo, x);
+            let mut cs = if super::sms::sms_has('q') { super::sms::queyranne_cuts(self.sms_machines.as_ref().unwrap(), &sglo, x) } else { Vec::new() };
+            if super::sms::sms_has('t') {
+                cs.extend(super::sms::triangle_cuts(self.sms_machines.as_ref().unwrap(), x));
+            }
             for raw in cs {
                 push(Some(raw), &mut cands, self);
             }

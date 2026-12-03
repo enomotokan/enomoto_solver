@@ -4,6 +4,7 @@
 //! 文字で部品を選ぶ:
 //! - `p`: 位置の行 s_i ≥ r_min + Σ_j p_j·[j が i の前] を前処理の後の問題に足す ([`add_pos_rows`])
 //! - `q`: Queyranne の不等式 Σ_{j∈S} p_j s_j ≥ r_min(S)·p(S) + Σ_{i<j∈S} p_i p_j をカットとして分離する ([`queyranne_cuts`])
+//! - `t`: 推移性の 3 つ組 ℓ_{a→b} + ℓ_{b→c} + ℓ_{c→a} ≤ 2 (順序に閉路はない) をカットとして分離する ([`triangle_cuts`])
 //!
 //! 検出 ([`detect`]):
 //! - 3 項の行で、0-1 列 1 本と係数 ±a の非 0-1 列 2 本 (s_u・s_v) を持つものを、有限の側ごとに `a s_u − a s_v + m b ≥ L` の形に直す。
@@ -213,6 +214,44 @@ pub(crate) fn queyranne_cuts(machines: &[Machine], lo: &[f64], x: &[f64]) -> Vec
                 if act < rhs - 1e-6 * (1.0 + rhs.abs()) {
                     let coefs: Vec<(usize, f64)> = jobs[..=t].iter().map(|&b| (mc.s[b], -mc.p[b])).collect();
                     out.push(RawCut { coefs, rhs: -rhs, kind: 0 });
+                }
+            }
+        }
+    }
+    out
+}
+
+/// `t` の文字: 推移性の 3 つ組 ℓ_{a→b} + ℓ_{b→c} + ℓ_{c→a} ≤ 2 で、LP 解 `x` が破るものを返す (機械の中の全部の 3 つ組の両向き)。
+/// ℓ は (列, 値) で、値が偽なら 1 − b なので、係数 −1 と右辺 −1 に直す
+pub(crate) fn triangle_cuts(machines: &[Machine], x: &[f64]) -> Vec<RawCut> {
+    let mut out = Vec::new();
+    let lv = |&(b, val): &(usize, bool)| if val { x[b] } else { 1.0 - x[b] };
+    for mc in machines {
+        let k = mc.s.len();
+        for a in 0..k {
+            for b in a + 1..k {
+                for c in a + 1..k {
+                    if c == b {
+                        continue;
+                    }
+                    let tri = [mc.lit[&(a, b)], mc.lit[&(b, c)], mc.lit[&(c, a)]];
+                    let v: f64 = tri.iter().map(lv).sum();
+                    if v <= 2.0 + 1e-6 {
+                        continue;
+                    }
+                    let mut co: HashMap<usize, f64> = HashMap::new();
+                    let mut rhs = 2.0;
+                    for &(col, val) in &tri {
+                        if val {
+                            *co.entry(col).or_insert(0.0) += 1.0;
+                        } else {
+                            *co.entry(col).or_insert(0.0) -= 1.0;
+                            rhs -= 1.0;
+                        }
+                    }
+                    let mut coefs: Vec<(usize, f64)> = co.into_iter().filter(|&(_, a)| a != 0.0).collect();
+                    coefs.sort_unstable_by_key(|t| t.0);
+                    out.push(RawCut { coefs, rhs, kind: 0 });
                 }
             }
         }
