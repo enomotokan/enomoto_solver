@@ -148,7 +148,7 @@ pub(crate) fn detect(p: &MipProblem) -> Vec<Machine> {
     out
 }
 
-/// `p` の文字: 位置の行を足す。足した行の数を返す
+/// `p` の文字: 位置の行を足す。同じ位置の行がもうあれば足さない ([`has_parallel_row`])。足した行の数を返す
 pub(crate) fn add_pos_rows(p: &mut MipProblem, machines: &[Machine]) -> usize {
     let mut added = 0;
     for mc in machines {
@@ -176,6 +176,11 @@ pub(crate) fn add_pos_rows(p: &mut MipProblem, machines: &[Machine]) -> usize {
             }
             let mut r: Vec<(usize, f64)> = row.into_iter().filter(|&(_, a)| a != 0.0).collect();
             r.sort_unstable_by_key(|t| t.0);
+            // 同じ位置の行 (同じ列の組で係数が正の倍数、下限が同じか強い) がもうあれば足さない。根の再スタートの後の前処理でも検出が
+            // 走り、前の求解で足した行 (前処理で倍率が変わったものを含む) が問題に残っているので、重ねて足すと LP が重くなる
+            if has_parallel_row(p, &r, rhs) {
+                continue;
+            }
             let ri = p.m;
             for &(j, a) in &r {
                 p.cols[j].push((ri, a));
@@ -189,6 +194,28 @@ pub(crate) fn add_pos_rows(p: &mut MipProblem, machines: &[Machine]) -> usize {
         }
     }
     added
+}
+
+/// 行 `r` (列の順に並んだ係数、列は重複しない) と下限 `rhs` (上限なし) に対し、同じ列の組で係数が正の倍数 c の行があり、その行の下限が c·rhs 以上
+/// (同じか強い) なら真。範囲や等式の行は、下限の側だけを見る (上限の側は関係しない)
+fn has_parallel_row(p: &MipProblem, r: &[(usize, f64)], rhs: f64) -> bool {
+    let Some(&(j0, a0)) = r.first() else { return false };
+    for &(i, b0) in &p.cols[j0] {
+        let q = &p.rows[i];
+        if q.len() != r.len() {
+            continue;
+        }
+        let c = b0 / a0;
+        if !(c > 0.0) || !c.is_finite() {
+            continue;
+        }
+        // 問題の行の列の並びは列の順とは限らないので、列ごとに引いて比べる (r の列は重複しない)
+        let same = q.iter().all(|&(jq, bq)| r.binary_search_by_key(&jq, |t| t.0).is_ok_and(|k| (bq - c * r[k].1).abs() <= 1e-9 * (1.0 + bq.abs())));
+        if same && p.row_lo[i] >= c * rhs - 1e-9 * (1.0 + (c * rhs).abs()) {
+            return true;
+        }
+    }
+    false
 }
 
 /// `q` の文字: Queyranne の不等式を、LP 解 `x` の開始時刻の昇順 (s + p/2) の先頭の集合で分離する。開始時刻の大域の下限 `lo` の
