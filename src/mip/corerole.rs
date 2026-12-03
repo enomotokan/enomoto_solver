@@ -27,6 +27,11 @@ pub(crate) fn core_on() -> bool {
     env_str!("ENOMOTO_MIP_CORE").is_some_and(|v| v != "0" && v != "off")
 }
 
+/// `ENOMOTO_MIP_CORE` の値の文字: `r` = 目的を根の LP の双対で付け直す (被約費用の目的。analysis/core_20261202 の 3.3 節の段 4)
+pub(crate) fn core_has(c: char) -> bool {
+    env_str!("ENOMOTO_MIP_CORE").is_some_and(|v| v.contains(c))
+}
+
 /// 項 (目的の整数列の項か、OLL の新しい列)
 #[derive(Clone, Debug)]
 struct Term {
@@ -97,10 +102,17 @@ pub(crate) struct CoreRole {
 impl CoreRole {
     /// 目的の整数列の項が 2 つ以上あり、目的のどの項も向きの側の境界が有限なときだけ作る。`dom` は根の定義域 (伝播済み)
     pub(crate) fn new(p: &MipProblem, dom: &Domain, phase: Vec<f64>) -> Option<Self> {
-        let mut lb = p.offset;
+        Self::new_with(p, dom, phase, &p.cost, p.offset, 0.0, 2)
+    }
+
+    /// 目的の代わりに、`目的値 ≥ base + Σ_j obj_j x_j` が (定義域の中の) 全ての解で成り立つ係数 `obj` で作る。
+    /// 係数の絶対値が `tiny` 以下の項は仮定にせず、境界の値で LB に数えるだけにする (`ENOMOTO_MIP_CORE=r` の被約費用の目的で、
+    /// LP の数値誤差ほどの係数を層分けの層にしないため)。仮定にする項が `min_terms` 未満なら作らない
+    pub(crate) fn new_with(p: &MipProblem, dom: &Domain, phase: Vec<f64>, obj: &[f64], base: f64, tiny: f64, min_terms: usize) -> Option<Self> {
+        let mut lb = base;
         let mut terms = Vec::new();
         for j in 0..p.n {
-            let c = p.cost[j];
+            let c = obj[j];
             if c == 0.0 {
                 continue;
             }
@@ -109,11 +121,11 @@ impl CoreRole {
                 return None;
             }
             lb += c * b;
-            if p.is_int[j] && dom.lo[j] < dom.up[j] {
+            if p.is_int[j] && dom.lo[j] < dom.up[j] && c.abs() > tiny {
                 terms.push(Term { col: j, up: c > 0.0, a: b, w: c.abs() });
             }
         }
-        if terms.len() < 2 {
+        if terms.len() < min_terms.max(1) || !lb.is_finite() {
             return None;
         }
         let tau = terms.iter().map(|t| t.w).fold(0.0, f64::max);
@@ -121,6 +133,16 @@ impl CoreRole {
         let q = p.clone();
         let nt = terms.len();
         Some(CoreRole { q, n0: p.n, eng, terms, lb, dep: f64::INFINITY, tau, round: Vec::new(), in_core: vec![false; nt], done: false, n_cores: 0, n_rounds: 0, shown: f64::NEG_INFINITY })
+    }
+
+    /// 打ち切り値 U (定数項込み) に頼った印を付ける (作るときに使った LP の行に、打ち切り値に頼るカットがありうるとき)
+    pub(crate) fn depend_on(&mut self, u: f64) {
+        self.dep = self.dep.min(u);
+    }
+
+    /// 始めの LB (定数項込み。作った直後なら LP の下界に当たる)
+    pub(crate) fn lb(&self) -> f64 {
+        self.lb
     }
 
     /// 事前の割合: 目的の係数の絶対値のうち整数列の項の割合 (hybrid の p0 と同じ考え。項が 2 つ未満なら作らないので 0 は来ない)

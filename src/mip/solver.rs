@@ -10214,8 +10214,29 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 return (t0.elapsed().as_secs_f64(), false);
             }
             let phase = self.lcg_phase();
-            match super::corerole::CoreRole::new(p, &dom, phase) {
-                Some(r) => self.hy_core = Some(r),
+            // `ENOMOTO_MIP_CORE=r`: 今の LP の双対 y で目的を付け直す。どんな y でも (行の側を y の符号で選べば)
+            // `c x = yᵀAx + dᵀx ≥ Σ yᵢ bᵢ + dᵀx` (d = c − Aᵀy) が全ての解で成り立つので、被約費用 d を目的にした core の下界は
+            // LP の下界 (Σ yᵢ bᵢ + Σ dⱼ × 境界) の上に積まれる。数値誤差は双対証明と同じ見積もり ([`Self::core_rc_obj`]) で差し引く
+            let made = if super::corerole::core_has('r') {
+                self.core_rc_obj(&dom).and_then(|(d, base, tiny)| {
+                    let r = super::corerole::CoreRole::new_with(p, &dom, phase.clone(), &d, base, tiny, 1);
+                    if self.params.verbose {
+                        eprintln!("MIP: CORE: reduced-cost objective: start lb {:?} (tree lb {:.10e}), terms from {} nonzero reduced costs", r.as_ref().map(|r| r.lb()), self.global_lower_bound(), d.iter().filter(|&&v| v.abs() > tiny).count());
+                    }
+                    r
+                })
+            } else {
+                super::corerole::CoreRole::new(p, &dom, phase)
+            };
+            match made {
+                Some(mut r) => {
+                    // LP の行のカットには打ち切り値に頼るもの (双対証明・目的のカット) がありうるので、作った時点の打ち切り値に頼ったことにする
+                    // (示す下界が暫定解の値を越えることはないので、失うものはない)
+                    if super::corerole::core_has('r') {
+                        r.depend_on(self.prune_limit());
+                    }
+                    self.hy_core = Some(r)
+                }
                 None => {
                     self.hy_core_off = true;
                     if self.params.verbose {
@@ -10266,6 +10287,50 @@ impl<'a, L: MipLp> Solver<'a, L> {
         self.hy_core = Some(r);
         let z2 = self.incumbent.as_ref().map(|(z, _)| *z);
         (t0.elapsed().as_secs_f64(), out.raised || z2 != z)
+    }
+
+    /// 試作 `ENOMOTO_MIP_CORE=r`: 今の LP の双対 y から、被約費用 d = c − Aᵀy と定数 base = 定数項 + Σ yᵢ bᵢ − 誤差の見積もり を作る
+    /// (bᵢ は yᵢ > 0 なら行の下限、yᵢ < 0 なら上限。[`Self::rc_expl_row`] と同じ形)。`c x ≥ base + dᵀx` が `dom` の中の全ての解で成り立つ。
+    /// 誤差は Σ|yᵢ|(1+|bᵢ|) + Σ|dⱼ|(1+|境界ⱼ|) に双対証明の許容 (`ENOMOTO_T_MIP_PROOF_NUM_TOL`) を掛けたもの。3 つ目の値は、仮定にしない
+    /// 小さな係数の幅 (同じ許容 × 係数の最大)。側が無限の行・境界が無限の列に重みがあれば作らない
+    fn core_rc_obj(&self, dom: &super::domain::Domain) -> Option<(Vec<f64>, f64, f64)> {
+        let p = self.p;
+        let y = self.lp.row_duals();
+        let mut d = p.cost.clone();
+        let mut konst = 0.0f64;
+        let mut err = 0.0f64;
+        for (i, &yi) in y.iter().enumerate().take(self.lp.num_rows()) {
+            if yi == 0.0 {
+                continue;
+            }
+            let (lo, up) = self.lp.row_bounds(i);
+            let b = if yi > 0.0 { lo } else { up };
+            if !b.is_finite() {
+                return None;
+            }
+            konst += yi * b;
+            err += yi.abs() * (1.0 + b.abs());
+            for &(j, a) in self.lp.row_ref(i) {
+                if j < p.n {
+                    d[j] -= yi * a;
+                }
+            }
+        }
+        let mut dmax = 0.0f64;
+        for (j, &dj) in d.iter().enumerate() {
+            if dj == 0.0 {
+                continue;
+            }
+            let b = if dj > 0.0 { dom.lo[j] } else { dom.up[j] };
+            if !b.is_finite() {
+                return None;
+            }
+            err += dj.abs() * (1.0 + b.abs());
+            dmax = dmax.max(dj.abs());
+        }
+        let tol = tunable!("ENOMOTO_T_MIP_PROOF_NUM_TOL", 1e-9, f64);
+        let base = p.offset + konst - err * tol;
+        base.is_finite().then_some((d, base, tol * dmax.max(1.0)))
     }
 
     /// LCG の探索役の印の付いた節が木で効いた回数 (ノード・試しを刈った + 境界を締めた。大域的な境界に直した長さ 1 の節も含む)
