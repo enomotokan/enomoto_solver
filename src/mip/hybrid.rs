@@ -239,16 +239,18 @@ pub(super) const ARM_SHAVE: usize = 3;
 pub(super) const ARM_DIVE: usize = 4;
 /// LCG の探索役 (`g`、根の定義域から始めて持ち続け、続きから回す。[`super::lcg::Engine`])
 pub(super) const ARM_LCG: usize = 5;
-pub(super) const ARM_NAMES: [&str; 6] = ["tree", "LS", "ALNS-CP", "shave", "LP dive", "LCG"];
+/// core の役 (試作 `ENOMOTO_MIP_CORE`、[`super::corerole::CoreRole`]。根の定義域から始めて持ち続け、続きから回す)
+pub(super) const ARM_CORE: usize = 6;
+pub(super) const ARM_NAMES: [&str; 7] = ["tree", "LS", "ALNS-CP", "shave", "LP dive", "LCG", "core"];
 
 /// `t` の状態 (Solver ごと)
 pub(super) struct Thompson {
     pub(super) rng: u64,
-    pub(super) arms: [ArmStats; 6],
+    pub(super) arms: [ArmStats; 7],
     /// 腕ごとの事前 Beta(a0, b0) (既定は一様 (1, 1)。呼び手が選ぶ前に置く。試作 [`lcggap`])
-    pub(super) prior: [(f64, f64); 6],
+    pub(super) prior: [(f64, f64); 7],
     /// 腕ごとの使った秒
-    pub(super) secs: [f64; 6],
+    pub(super) secs: [f64; 7],
     /// 前回選んだ時刻 (求解の始めからの秒)。木の窓はここから
     pub(super) last_pick: f64,
     /// 直前の役の 1 回が使った秒 (木の窓はこれ以上になってから選ぶ。0 なら次の呼び口ですぐ選ぶ)
@@ -260,7 +262,7 @@ pub(super) struct Thompson {
 
 impl Thompson {
     pub(super) fn new(seed: u64, z: Option<f64>, lb: f64) -> Self {
-        Thompson { rng: seed ^ 0xD1B5_4A32_D192_ED03, arms: [ArmStats::default(); 6], prior: [(1.0, 1.0); 6], secs: [0.0; 6], last_pick: 0.0, len: 0.0, z0: z, lb0: lb }
+        Thompson { rng: seed ^ 0xD1B5_4A32_D192_ED03, arms: [ArmStats::default(); 7], prior: [(1.0, 1.0); 7], secs: [0.0; 7], last_pick: 0.0, len: 0.0, z0: z, lb0: lb }
     }
 
     /// 呼び口で: 木の窓が `len` 以上なら木の 1 回を記録し、木と `avail` の役から 1 つ選ぶ。役を選んだら Some((役, 窓の秒))
