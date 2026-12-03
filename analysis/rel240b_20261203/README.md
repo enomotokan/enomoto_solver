@@ -60,6 +60,14 @@ python analysis/rel240b_20261203/prog.py                       # 進み
   (rebase・force-push はしない)。本体の merge の後は、本体で pip install -e . を流す (計測は作業木の方の入れたものを使っているので、
   計測中なら本体での入れ直しはしない。入れ直すと計測中の import 先が変わる)。
 
+## 3.1 DEPEQ の秒 (計測の後に各台で)
+
+HEAD5 の連絡 (2026-12-03 11:21): d19f4afa3 の既定 (DEPDROP=s) の従属な等式を探す段 (DEPEQ) は、期限を見ずに長く回ることがある
+(square47 4T・60 秒でこの段だけ約 300 秒。直しは FinV)。計測は止めずに続ける。計測の行にはログがないので、各台で計測が終わった後に、
+同じ作業木・同じ版で `python analysis/rel240b_20261203/depeq_scan.py K` を回し (分担 K の問題ごとに前処理と対称性の探しの後で止める走らせを
+1 スレッドで 1 回、`MIP: DEPEQ` の秒を拾う)、`depeq_sK.jsonl` を res と一緒に commit・push する。
+summ.py は DEPEQ が 30 秒 (DEPEQ_FLAG) 以上の問題に印を付けて一覧にし、その問題を除いた集合の比も出す。
+
 ## 4. 集計
 
 `python analysis/rel240b_20261203/summ.py`: rel240 の summ.py と同じ形。対は def/v021 と sms/def (sms を測らなかった問題は数えない。

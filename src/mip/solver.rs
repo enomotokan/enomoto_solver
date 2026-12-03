@@ -1371,6 +1371,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     /// 前回の LCG の腕の 1 回の終わりの、LCG の節が木で効いた回数 ([`Solver::lcg_tree_uses`]) と、その 1 回が外れで当たりに直せるか
     hy_lcg_use: u64,
     hy_lcg_flip: bool,
+    /// 試作 `HYBRID` の `f`: 前に選んだとき (か役の 1 回の後) の大域的な境界の要約 ([`Solver::global_sig`])
+    hy_gsig0: (usize, usize, f64),
     /// `t` で LCG 以外の腕の 1 回が使った秒の最大 (木の腕は呼び口の間隔。LCG の腕の最初の 1 回の上限) と、前の呼び口の時刻
     hy_max_pull: f64,
     hy_prev_tick: Option<f64>,
@@ -7422,6 +7424,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         hy_lcg_z: None,
         hy_lcg_use: 0,
         hy_lcg_flip: false,
+        hy_gsig0: (0, 0, 0.0),
         hy_max_pull: 0.0,
         hy_prev_tick: None,
         rens_succ: (0.0, 0),
@@ -7858,6 +7861,11 @@ fn noinc_root_arm(name: &str) -> Option<usize> {
 /// 二分探索のスレッド `ENOMOTO_MIP_BISECT_ROOT_HEUR`)。
 fn tree_heur_off() -> bool {
     matches!(crate::simplex::slope_intercept_dual::mip_profile(), 2 | 3)
+}
+
+/// 試作 `ENOMOTO_MIP_ALNS_TREE0` (既定オフ): 1 スレッドの木の大近傍探索の予算を積む起点を木の始まりにする ([`Solver`] の `alns_bank`)
+fn alns_tree0() -> bool {
+    env_str!("ENOMOTO_MIP_ALNS_TREE0").is_some_and(|v| v != "0")
 }
 
 /// `ENOMOTO_MIP_HIGHS_CONFLICT_SCORE`: 衝突スコアを HiGHS と同じ変更で上げるか ([`Solver::add_conflicts_multi`])。
@@ -10310,6 +10318,23 @@ impl<'a, L: MipLp> Solver<'a, L> {
         self.hy_core = Some(r);
         let z2 = self.incumbent.as_ref().map(|(z, _)| *z);
         (t0.elapsed().as_secs_f64(), out.raised || z2 != z)
+    }
+
+    /// 大域的な境界の要約 (整数列の大域的に固定された数, 有限の大域的な境界の数, 両側が有限の列の幅の和)。大域的な境界は締まるだけなので、
+    /// 要約が変われば締まった (試作 `HYBRID` の `f` の当たり)
+    pub(super) fn global_sig(&self) -> (usize, usize, f64) {
+        let (glo, gup) = (&self.dom.global_lo, &self.dom.global_up);
+        let (mut fixed, mut finite, mut width) = (0usize, 0usize, 0.0f64);
+        for j in 0..self.p.n {
+            if self.p.is_int[j] && glo[j] == gup[j] {
+                fixed += 1;
+            }
+            finite += glo[j].is_finite() as usize + gup[j].is_finite() as usize;
+            if glo[j].is_finite() && gup[j].is_finite() {
+                width += gup[j] - glo[j];
+            }
+        }
+        (fixed, finite, width)
     }
 
     /// 試作 `ENOMOTO_MIP_CORE=r`: 今の LP の双対 y から、被約費用 d = c − Aᵀy と定数 base = 定数項 + Σ yᵢ bᵢ − 誤差の見積もり を作る
@@ -18675,7 +18700,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     let alns_int = super::alns_cp::budget_integrate() && !self.params.submip && self.pool.is_none() && self.params.threads <= 1 && self.incumbent.is_some();
                     let lns_avail_tk = if alns_int {
                         let now = crate::ticks::total();
-                        let (t_prev, bank) = self.alns_bank.unwrap_or((self.ticks0, 0.0));
+                        // 試作 `ENOMOTO_MIP_ALNS_TREE0` (既定オフ、analysis/deep_chromatic_20261203 の 6 節): 初めて積む時の起点を、求解の始めでなく
+                        // 木の始まりの手間にする (木の大近傍探索の取り分は木の手間に対するもの。根の段の手間 (根の RENS などの発見法を含む) に
+                        // 割合を掛けると、最初の呼び出しにまとめて予算が出る: chromaticindex512-7 で最初の 1 回に 26 手間秒、部分 MIP 約 190 回)
+                        let t_start = if alns_tree0() { self.tprof.tree_start_tk.max(self.ticks0) } else { self.ticks0 };
+                        let (t_prev, bank) = self.alns_bank.unwrap_or((t_start, 0.0));
                         let bank = bank + frac * (now - t_prev).max(0.0);
                         self.alns_bank = Some((now, bank));
                         bank - self.lns_ticks + self.heur_adapt_extra.0
@@ -32241,6 +32270,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let lb = if hook == 0 { self.global_lower_bound().max(self.root_cut_lb) } else { self.global_lower_bound() };
         if self.hy_ts.is_none() {
             self.hy_ts = Some(super::hybrid::Thompson::new(self.rng, z, lb));
+            if has('f') {
+                self.hy_gsig0 = self.global_sig();
+            }
         }
         // 木の腕の 1 回の手間の目安: 呼び口の間隔 (根ならカットの 1 ラウンド、木ならノードの処理) の最大。LCG の腕の最初の 1 回の上限に
         // 足す ([`Self::hybrid_lcg_run`])。間隔がまだ測れていない (最初の呼び口) 間は LCG の腕を出さない
@@ -32250,7 +32282,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
         self.hy_prev_tick = Some(now);
         let mut avail: Vec<usize> = Vec::new();
         // `g`: LCG の探索役 (根のカットの合間と木のノード。主のスレッドの外側の求解だけ。閉じた後は出さない)
-        if has('g') && self.hy_max_pull > 0.0 && hook <= 1 && self.pool_tid == 0 && !self.params.submip && self.snap.is_none() && self.watch.is_none() && !self.dom.root_dead && !self.hy_lcg.as_ref().is_some_and(|e| e.closed()) {
+        // 診断 `ENOMOTO_MIP_DIAG_NO_ROOT_LCG` (analysis/hybrid_20261202 32.2 節): 根のカットの合間 (hook 0) では LCG の腕を出さない
+        // 試作 `n` ([`super::hybrid`]、親の依頼 (A)): 根のカットの合間 (hook 0) では LCG の腕を出さない (根の LP とカットを変えないため)
+        if has('g') && self.hy_max_pull > 0.0 && hook <= 1 && !(hook == 0 && (has('n') || env_str!("ENOMOTO_MIP_DIAG_NO_ROOT_LCG").is_some())) && self.pool_tid == 0 && !self.params.submip && self.snap.is_none() && self.watch.is_none() && !self.dom.root_dead && !self.hy_lcg.as_ref().is_some_and(|e| e.closed()) {
             avail.push(ARM_LCG);
         }
         // 試作 `ENOMOTO_MIP_CORE`: core の役 (LCG の腕と同じ所。主のスレッドの外側の求解だけ。作れない・終わった後は出さない)
@@ -32288,11 +32322,20 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         // 試作 `ENOMOTO_MIP_LCGGAP` ([`super::hybrid::lcggap`]): LCG の腕 (と `s` なら木の腕) の事前を、選ぶたびにその時点の相対ギャップ g で置く
         if super::hybrid::lcggap('l') || super::hybrid::lcggap('s') {
-            let g = super::hybrid::rel_gap01(z, lb);
+            // 値の文字 `u` (親の依頼 (B)): ギャップが決まらない (暫定解がない・下界が有限でない) ときは g = 1 にせず、一様な Beta(1, 1) にする
+            let gopt = super::hybrid::rel_gap01_opt(z, lb);
             let ts = self.hy_ts.as_mut().unwrap();
-            ts.prior[ARM_LCG] = (1.0 + g, 2.0 - g);
-            if super::hybrid::lcggap('s') {
-                ts.prior[super::hybrid::ARM_TREE] = (2.0 - g, 1.0 + g);
+            if gopt.is_none() && super::hybrid::lcggap('u') {
+                ts.prior[ARM_LCG] = (1.0, 1.0);
+                if super::hybrid::lcggap('s') {
+                    ts.prior[super::hybrid::ARM_TREE] = (1.0, 1.0);
+                }
+            } else {
+                let g = gopt.unwrap_or(1.0);
+                ts.prior[ARM_LCG] = (1.0 + g, 2.0 - g);
+                if super::hybrid::lcggap('s') {
+                    ts.prior[super::hybrid::ARM_TREE] = (2.0 - g, 1.0 + g);
+                }
             }
         }
         // core の腕の事前: q = (目的の係数のうち整数列の項の割合) × 相対ギャップ で Beta(1 + q, 2 − q) (LCGGAP と同じ重さ 2、新しい母数なし)
@@ -32300,7 +32343,25 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let q = super::corerole::CoreRole::int_share(self.p) * super::hybrid::rel_gap01(z, lb);
             self.hy_ts.as_mut().unwrap().prior[ARM_CORE] = (1.0 + q, 2.0 - q);
         }
-        let Some((arm, w)) = self.hy_ts.as_mut().unwrap().decide(now, z, lb, &avail) else { return };
+        // 試作 `HYBRID` の `f` ([`super::hybrid`]): 木の窓・役の 1 回の当たりに「大域的な境界が締まった」を足す (どの腕も同じ定義)
+        let gsig = if has('f') { Some(self.global_sig()) } else { None };
+        let decided = {
+            let ts = self.hy_ts.as_mut().unwrap();
+            if let Some(g) = gsig {
+                let w0 = now - ts.last_pick;
+                if w0 <= 0.0 || w0 < ts.len || avail.is_empty() {
+                    None
+                } else {
+                    let hit = z != ts.z0 || lb > ts.lb0 || g != self.hy_gsig0;
+                    let r = ts.decide_hit(now, hit, z, lb, &avail);
+                    self.hy_gsig0 = g;
+                    r
+                }
+            } else {
+                ts.decide(now, z, lb, &avail)
+            }
+        };
+        let Some((arm, w)) = decided else { return };
         // 試作 `HYBRID` の `w` ([`super::hybrid`]): 役の 1 回を、窓の秒 × (役の当たりの率 / 木の当たりの率) (事後の平均の比) にする
         let w_arm = if has('w') {
             let ts = self.hy_ts.as_ref().unwrap();
@@ -32309,6 +32370,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             w
         };
         let secs = w_arm.min(0.5 * self.secs_left());
+        let gsig_before = gsig;
         let (used, hit) = if secs <= 0.0 {
             (0.0, false)
         } else {
@@ -32336,6 +32398,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if arm != ARM_LCG && arm != ARM_CORE {
             self.hy_max_pull = self.hy_max_pull.max(used);
         }
+        // `f`: 役の 1 回の間に大域的な境界が締まったら当たり (1 回に何本締めたかは数えない)
+        let hit = hit || gsig_before.is_some_and(|g0| {
+            let g1 = self.global_sig();
+            self.hy_gsig0 = g1;
+            g1 != g0
+        });
         let now2 = self.start.elapsed().as_secs_f64();
         let z2 = self.incumbent.as_ref().map(|(z, _)| *z);
         let lb2 = if hook == 0 { self.global_lower_bound().max(self.root_cut_lb) } else { self.global_lower_bound() };
