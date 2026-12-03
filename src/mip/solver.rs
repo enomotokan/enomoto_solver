@@ -1230,6 +1230,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     /// 試作 `ENOMOTO_MIP_INFRINS` ([`super::heuristics::infrins_on`]): Feasibility Pump が解なしで終わったときの、LP 解にいちばん近かった
     /// 丸めの点 (実行不能)。暫定解も参照解もないとき、根の RINS の相手に使う
     pub(super) infeas_ref: Option<Vec<f64>>,
+    /// 試作 `ENOMOTO_MIP_SMS` の `q` ([`super::sms`]): 見つけた単一機械 (最初の分離で作る)
+    pub(super) sms_machines: Option<Vec<super::sms::Machine>>,
     /// 根の LP (カットのループの後は最後の LP) の目的値。`ENOMOTO_MIP_FJ_POOR_NOINC` の判定に使う (根の外では -inf)
     pub(super) fj_poor_lb: f64,
     /// サブ MIP の停滞の数え上げ (`ENOMOTO_T_MIP_SUBMIP_STALL`)
@@ -7298,6 +7300,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         inc_only_fj: false,
         ref_sol: None,
         infeas_ref: None,
+        sms_machines: None,
         fj_poor_lb: f64::NEG_INFINITY,
         submip_stall: 0,
         subcap_t1: None,
@@ -27109,11 +27112,15 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     // 使って得た含意なので、打ち切り値より良い解でだけ成り立つ (大域的な固定と同じ)
                     if !bad[k] && learn {
                         let lj = 2 * j as u32 + if v == 1.0 { 0 } else { 1 };
-                        for (c, upper, val) in self.dom.changes_since(pos + 1) {
-                            if c != j && p.is_int[c] && self.dom.lo[c] == self.dom.up[c] && (val == 0.0 || val == 1.0) && self.dom.global_lo[c] == 0.0 && self.dom.global_up[c] == 1.0 {
-                                // x_c = val (上限を 0 にした / 下限を 1 にした) => 文字 (c = 1 - val) と衝突
-                                let _ = upper;
-                                let lc = 2 * c as u32 + if val == 1.0 { 1 } else { 0 };
+                        for (c, _, _) in self.dom.changes_since(pos + 1) {
+                            // 含意の値は、この側の伝播の後の固定の値 (lo = up) で決める。記録の 1 つの変更の値で決めると、同じ列の上限が
+                            // 1 → 0 と 2 段で締まったとき (大域的な上限 1 がまだ今の定義域に入っていない列)、「上限を 1 にした」を「1 に固定」と
+                            // 読み違えて、x_j = v ⇒ x_c = 1 という誤った含意を足していた (neos-3083819-nubu 種 3 の誤答、analysis/lcg_20261202 17 節)。
+                            // 同じ列の変更が複数あっても、固定の値から作る含意は同じなので、下の dedup で 1 本になる
+                            let w = self.dom.lo[c];
+                            if c != j && p.is_int[c] && w == self.dom.up[c] && (w == 0.0 || w == 1.0) && self.dom.global_lo[c] == 0.0 && self.dom.global_up[c] == 1.0 {
+                                // x_c = w => 文字 (c = 1 - w) と衝突
+                                let lc = 2 * c as u32 + if w == 1.0 { 1 } else { 0 };
                                 new_edges.push((lj, lc));
                             }
                         }
