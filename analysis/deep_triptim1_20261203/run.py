@@ -12,6 +12,8 @@ TL = int(os.environ.get("TRIP_TL", "600"))  # 切り分けの短い回は TRIP_T
 EXTRA = {  # 印 → 足す環境変数 (切り分けのときに足す)
     "xo": {"ENOMOTO_MIP_XOLAZY_LOG": "1"},  # 根の LP の同時実行の記録 (診断のみ)
     "fv": {"ENOMOTO_MIP_FACE_VERTEX": "ab"},  # 試作: 根の LP の最適面で端数の少ない頂点を選び直す (facevertex_20261130)
+    # 試作 ROOTLP_BOTH (rootlp_both_20261105) の待ちを外し、競争で負けた単体法が終わるまで待つ (原因の確かめ用)
+    "both": {"ENOMOTO_MIP_ROOTLP_BOTH": "1", "ENOMOTO_T_MIP_ROOTLP_BOTH_RATIO": "1000", "ENOMOTO_T_MIP_ROOTLP_BOTH_SECS": "600"},
 }
 OUT = D / "res.jsonl"
 done = {json.loads(l)["name"] for l in OUT.read_text().splitlines() if l.strip()} if OUT.exists() else set()
