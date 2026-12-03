@@ -299,3 +299,11 @@ ROOTSEQ の 3 種:
 - 確かめ: 8.4 節。
 
 ### 8.4 誤答の確かめ
+
+- fuzz 7 本 (どれも 1 スレッド):
+  - `ENOMOTO_MIP_OBJINT=hfcldr` (`fuzz_ldr.out`): 誤答 0。cargo test 456 件通過。
+  - `ENOMOTO_MIP_OBJSTEP_DEC=1` (`fuzz_dec.out`、GATE の candp2 の候補の確かめ): 誤答 0。
+    - cargo test では 1 件落ちた。落ちたのは自分の単体テスト `step_of_coefs_dec_cases` で、環境変数があると「表の形では出ない」の確かめが 10 進の形に進んで刻みを返していた (テストの書き方の誤り)。
+    - 表の形だけの `step_of_coefs_table` を切り出し、テストはそれで確かめるように直した (動きは変えていない)。環境変数ありとなしの両方で通る。
+- 単体テストは hnf の 6 件と problem の 1 件。
+- check_default は全部一致 (既定オフ)。
