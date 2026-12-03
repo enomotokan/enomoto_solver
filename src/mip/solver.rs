@@ -5364,6 +5364,11 @@ fn heur_role_count(threads: usize) -> usize {
 }
 
 impl WorkPool {
+    /// 主が従を止める合図 (`stop`・`halt`) が立ったか (従が局所探索の補助のスレッドを待つ間に見る、[`Solver::t1primal_run`])
+    pub(super) fn stop_requested(&self) -> bool {
+        self.stop.load(std::sync::atomic::Ordering::Relaxed) || self.halt.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
     /// `ENOMOTO_MIP_TREE_RESTART` (試作): スレッド `tid` が共有の待ち行列とノードを受け渡したとき、そのスレッドが知らせた未処理の
     /// ノードの重み (`wtree`、64 ノードおきに [`Solver::publish_tree_weight`] で書く) を `dw` だけ動かす。共有の待ち行列の錠の中で
     /// 呼ぶ。動かさないと、出したノードを共有の待ち行列と出した側の古い重みの両方で数え、取ったノードはどちらにも数えない

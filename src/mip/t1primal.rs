@@ -415,7 +415,23 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if t.tx.send(Msg::Slice(secs, inc.map(|(_, x)| x), false)).is_err() {
             return None;
         }
-        let Ok(r) = t.rx.recv() else { return None };
+        // 返事を待つ間も、木の止める合図 (主が従を止める `pool` の `stop`・`halt`) と期限を見る。立ったら補助のスレッドの止める合図を
+        // 立てて、切れ端を打ち切らせる (以後の切れ端もすぐ返る。求解の終わりなので構わない)。従の期限は主の 2 秒後で、切れ端は従の
+        // 残り時間の半分までとれるため、見ないと主が従を待って時間の上限を越えていた (neos-662469 の 4T で 0.2〜1.1 秒、README 25 節)。
+        // 待ちの刻み (10 ミリ秒) は合図に気づくまでの遅れだけで、判定には使わない
+        let r = loop {
+            match self.t1p.as_ref().unwrap().rx.recv_timeout(Duration::from_millis(10)) {
+                Ok(r) => break r,
+                Err(mpsc::RecvTimeoutError::Timeout) => {
+                    let halted = self.pool.as_ref().is_some_and(|p| p.stop_requested()) || self.time_up();
+                    if halted {
+                        self.t1p.as_ref().unwrap().stop.store(true, Ordering::Relaxed);
+                    }
+                }
+                Err(mpsc::RecvTimeoutError::Disconnected) => return None,
+            }
+        };
+        let t = self.t1p.as_mut().unwrap();
         let used = r.used;
         t.spent += r.used;
         t.last_used = r.used;
