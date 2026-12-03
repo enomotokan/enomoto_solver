@@ -4287,12 +4287,12 @@ pub(super) fn treeeff(c: char) -> bool {
     env_def!("ENOMOTO_MIP_TREEEFF", "rpshg").is_some_and(|v| v.contains(c))
 }
 
-/// 試作 `ENOMOTO_MIP_GFRST` (既定では使わない、analysis/treebound_20261201): 木の根のノードで `GLOBALFIX` の `a` が整数列の固定を大域的な境界に
+/// `ENOMOTO_MIP_GFRST` (2026-12-03 から既定 `1`、`0`・`off` で前の形。analysis/treebound_20261201・candabl_20261202): 木の根のノードで `GLOBALFIX` の `a` が整数列の固定を大域的な境界に
 /// 足したら、従のスレッドを始める前に、根の終わりと同じ再スタートの判定 ([`Solver::maybe_restart`]、閾値も同じ) をもう一度だけする。
 /// 根の終わりの判定は根のノードの処理 (ノードの LP・伝播・被約費用の固定) の前に済んでいるので、根のノードで分かった固定は木の中の判定まで
 /// 数えられない (uccase12 は 2 回目の再スタートの後の根のノードで 8 → 4074 本になったが、再スタートは 150 秒後の木の中だった)。
 pub(super) fn gfrst_on() -> bool {
-    env_str!("ENOMOTO_MIP_GFRST").is_some_and(|v| v != "0")
+    env_def!("ENOMOTO_MIP_GFRST", "1").is_some()
 }
 
 /// 試作 `ENOMOTO_MIP_TC=文字` (既定では使わない。analysis/treeclose_20261114.md): 木を閉じる力の手当て。
@@ -6802,14 +6802,14 @@ fn dependent_equalities(p: &MipProblem, params: &MipParams) -> Option<Vec<bool>>
     c.1.iter().any(|&b| b).then(|| c.1.clone())
 }
 
-/// 試作 `ENOMOTO_MIP_DEPDROP` (既定では使わない。analysis/nodewarm_20261129 の 12 節): 従属な等式 ([`dependent_equalities`]) を MIP の行から消した
+/// `ENOMOTO_MIP_DEPDROP` (2026-12-03 から既定 `s`、`0`・`off` で前の形。analysis/nodewarm_20261129 の 12 節・candabl_20261202): 従属な等式 ([`dependent_equalities`]) を MIP の行から消した
 /// 写しの問題を返す (列は同じなので、写しの解はそのまま `p` の解。消した行はほかの等式の一次結合なので、残りの等式を満たせば成り立つ)。
 /// 値の文字: `p` なら消した行を伝播専用の行 (カットプールに印つきで入れ、LP には入れない。[`DEPDROP_PROP`]) にする。
 /// `c` なら消した行をカットの集約の材料 ([`DEPDROP_AUX`]、多品種フローの網の検出と cut-set の集約) にだけ残す (案イ、13 節)。
 /// それ以外 (`1` など) は消すだけ。サブ MIP ではしない。
 fn depdrop(p: &MipProblem, params: &MipParams) -> Option<MipProblem> {
     static ON: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
-    let mode = ON.get_or_init(|| env_str!("ENOMOTO_MIP_DEPDROP").filter(|v| *v != "0" && *v != "off").map(|v| v.to_string()));
+    let mode = ON.get_or_init(|| env_def!("ENOMOTO_MIP_DEPDROP", "s").map(|v| v.to_string()));
     let mode = mode.as_ref()?;
     // `s` は前処理の最後 ([`depdrop_struct`]) で消し終えている
     if params.submip || mode.contains('s') {
@@ -6851,13 +6851,13 @@ fn depdrop(p: &MipProblem, params: &MipParams) -> Option<MipProblem> {
     Some(q)
 }
 
-/// 試作 `ENOMOTO_MIP_DEPDROP=s` を使うか (値に `s`。`sa` は対称性の検出の後に消す比べ用、analysis/nodewarm_20261129 の 14 節)
+/// `ENOMOTO_MIP_DEPDROP=s` (既定) を使うか (値に `s`。`sa` は対称性の検出の後に消す比べ用、analysis/nodewarm_20261129 の 14 節)
 pub(super) fn depdrop_struct_mode() -> Option<&'static str> {
     static ON: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
-    ON.get_or_init(|| env_str!("ENOMOTO_MIP_DEPDROP").filter(|v| v.contains('s')).map(|v| v.to_string())).as_deref()
+    ON.get_or_init(|| env_def!("ENOMOTO_MIP_DEPDROP", "s").filter(|v| v.contains('s')).map(|v| v.to_string())).as_deref()
 }
 
-/// 試作 `ENOMOTO_MIP_DEPDROP=s` (既定では使わない。analysis/nodewarm_20261129 の 14 節): 前処理の最後 (構造の検出 [`super::build_prestruct`] の後、
+/// `ENOMOTO_MIP_DEPDROP=s` (2026-12-03 から既定。analysis/nodewarm_20261129 の 14 節): 前処理の最後 (構造の検出 [`super::build_prestruct`] の後、
 /// 対称性の検出の前) に、従属な等式 ([`dependent_equalities`]) を MIP の行から消す ([`drop_rows`])。多品種フローの網
 /// ([`super::problem::PreStruct::mcf`]、消す前の行から作ったもの) があれば、消した等式をその集約の材料 (`aux`) に回し、網の行の番号を付け替える。
 /// 消した等式は LP・伝播には入れない (案イ `c` と同じ)。再スタートでは前処理をかけ直した問題でここを通り直す

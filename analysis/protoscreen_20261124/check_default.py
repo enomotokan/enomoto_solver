@@ -57,6 +57,9 @@ markshare_4_0 (331871 → 423181) のノード数が変わった (目的値は�
 2026-12-03: `ENOMOTO_MIP_PREMARG=rdg` + `ENOMOTO_MIP_FACEEFF=1` (前処理の打ち切りと面の頂点の分離の効率の判定、P の candp の `pre`) の既定化でも (WPROD の既定化の後の基準と)
 6 問とも一致した (6 問の前処理で打ち切る段がなく、根の面の頂点の分離の判定も道筋を変えない) ので、`ref_default.json` は書き直していない
 (analysis/longpre_20261202 5 節)。
+2026-12-03: 既定の候補 cand4 (`ENOMOTO_MIP_DEPDROP=s`・`ENOMOTO_MIP_ROWDOM=1`・`ENOMOTO_MIP_GFRST=1`・`ENOMOTO_MIP_VB_RELAX=1`) の既定化で
+exp-1-500-5-5 (9 → 1)・qnet1 (23 → 12、WPROD・PREMARG・FACEEFF の既定化の後) のノード数が変わった (目的値は同じ。2 回解いて同じ) ので、`ref_default.json` を書き直した。4 つとも `=0` を
+引数で渡すと前の基準と全部一致する (analysis/candabl_20261202 4 節)。
 `--save` で今の結果を `ref_default.json` に書く (既定の道筋を変えたときだけ。理由をここに書き足す)。"""
 import json, os, subprocess, sys
 from pathlib import Path
