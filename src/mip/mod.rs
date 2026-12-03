@@ -3714,8 +3714,13 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
             if let Some(f) = env_str!("ENOMOTO_MIP_DEBUG_DUMP_PRESOLVED2").filter(|_| !params.submip && params.restarts == 0) {
                 dump_mps(&prob, &f);
             }
-            // 試作 `ENOMOTO_MIP_SMS` の `p` ([`sms`]、analysis/deep_murg_20261203): 単一機械スケジューリングの位置の行を足す
-            let prob = if sms::sms_has('p') && !params.submip {
+            // `ENOMOTO_MIP_SMS` の `p` (既定、[`sms`]、analysis/deep_murg_20261203): 単一機械スケジューリングの位置の行を足す (検出されなければ何もしない)
+            // 根の再スタートの後の求解では足さない: 前の求解で足した行は再スタートの問題に残っていて、再スタートの後の前処理で形が変わる
+            // (係数の強化など) ので、同じ行と分からずに重ねて足していた (timtab1)
+            if sms::sms_has('p') && !params.submip && params.restarts > 0 && params.verbose {
+                eprintln!("MIP: SMS: skipped after the restart (the position rows of the earlier solve are carried over)");
+            }
+            let prob = if sms::sms_has('p') && !params.submip && params.restarts == 0 {
                 let mut q = prob;
                 let mc = sms::detect(&q);
                 let k = sms::add_pos_rows(&mut q, &mc);
@@ -5100,6 +5105,8 @@ fn merge_twin_classes(prob: MipProblem, classes: &[Vec<usize>], postsolve: &mut 
         // (網は行の重みを選ぶだけで、消した従属な等式は残りの等式の一次結合なので、双子の係数は消した行でも等しい)
         if removed.iter().any(|&r| r) {
             s.clique = None;
+            // 試作 `DEPDROP` の `h` の消した行も捨てる (消した列の項が残るので、局所探索の問題に足すと食い違う)
+            s.dep_rows = None;
         }
         if s.vb.is_some() {
             s.vb = Some(std::sync::Arc::new(cuts::VarBounds::from_rows(q.n, &q.is_int, &q.rows, &q.row_lo, &q.row_up)));

@@ -1,0 +1,16 @@
+#!/bin/bash
+# SMS=p の既定化 (2026-12-03) の後の既定のままで、release019 の fuzz と同じ組を回す。
+# リポジトリの根から: bash analysis/deep_murg_20261203/fuzz_smsdef.sh
+# ログは analysis/deep_murg_20261203/fuzz_logs_smsdef/ (コミットしない)。
+set -u
+cd "$(dirname "$0")/../.."
+
+L=analysis/deep_murg_20261203/fuzz_logs_smsdef; mkdir -p $L
+run() { name=$1; shift; echo "== $name: $*"; "$@" > $L/$name.log 2>&1; echo "rc=$?"; tail -3 $L/$name.log; }
+run fuzz_tiny env ENOMOTO_MIP_REL_GAP=1e-9 python3 benchmarks/equiv2_bug_20261022/fuzz_tiny.py 400 0
+run fuzz_highs env ENOMOTO_MIP_REL_GAP=1e-9 python3 scripts/mip_fuzz_vs_highs.py 300
+run fuzz_objint python3 analysis/objint_20261112/fuzz_objint.py 1000 0
+run fuzz_slack python3 analysis/wrongans_20261112/seed14/fuzz_slack.py 1000 0
+run fuzz_tiny2 env ENOMOTO_MIP_REL_GAP=1e-9 python3 benchmarks/equiv2_bug_20261022/fuzz_tiny.py 400 1000
+run fuzz_objint2 python3 analysis/objint_20261112/fuzz_objint.py 1000 5000
+run fuzz_slack2 python3 analysis/wrongans_20261112/seed14/fuzz_slack.py 1000 5000

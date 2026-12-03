@@ -1736,6 +1736,9 @@ pub(super) struct Solver<'a, L: MipLp> {
     symdyn_stats: super::symdyn::DynStats,
     /// 対称性の行・固定を加える前の問題 (なければ `None`)。ヒューリスティクスの解の判定・局所探索に使う。
     pub(super) orig: Option<Rc<MipProblem>>,
+    /// 試作 `ENOMOTO_MIP_DEPDROP` の `h` (既定オフ、analysis/candabl_20261202 9 節): 局所探索 (FJ・Local-MIP) に渡す、消した従属な等式を
+    /// 足した問題 ([`MipProblem::with_dep_rows`])。始めて要るときに 1 つだけ作り、局所探索で共有する ([`Self::heur_problem`])
+    heur_p: std::cell::OnceCell<Option<std::sync::Arc<MipProblem>>>,
     /// オービトープの列 -> (オービトープの番号, 行)。
     orb_col: std::collections::HashMap<usize, (usize, usize)>,
     /// オービトープごとの、生成元が動かすオービトープの外の列 ([`Self::orbitope_propagate`])。
@@ -7132,7 +7135,12 @@ pub(super) fn depdrop_struct(p: MipProblem, params: &MipParams) -> MipProblem {
     // 診断 `ENOMOTO_MIP_DEPDROP_CLQDIAG`: 消す前の行から作ったクリークのグラフと、消した後の行から作ったグラフの辺の数を比べる
     let clq_before = p.pre.as_ref().and_then(|s| s.clique.as_ref()).map(|g| g.num_edges());
     let (m0, nets) = (p.m, p.mcf_pre().map_or(0, |s| s.nets.len()));
-    let q = drop_rows(p, &dep, true);
+    // 試作 `h` (既定オフ、analysis/candabl_20261202 9 節): 消した行を、局所探索に渡す問題のために覚える ([`MipProblem::with_dep_rows`])
+    let keep_rows: Option<Vec<(Vec<(usize, f64)>, f64)>> = depdrop_struct_mode().is_some_and(|m| m.contains('h')).then(|| (0..p.m).filter(|&i| dep[i]).map(|i| (p.rows[i].clone(), p.row_lo[i])).collect());
+    let mut q = drop_rows(p, &dep, true);
+    if let Some(r) = keep_rows {
+        q.update_pre(|s| s.dep_rows = Some(std::sync::Arc::new(r)));
+    }
     if params.verbose {
         eprintln!("MIP: DEPDROP s: dropped {} dependent equations ({} -> {} rows), {} MCF networks keep them as aggregation material ({:.3}s)", m0 - q.m, m0, q.m, nets, t0.elapsed().as_secs_f64());
     }
@@ -7923,6 +7931,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
             super::symdyn::DynSym::new(p, &plain, &refl).map(Rc::new)
         },
         symdyn_stats: [0; 4],
+        heur_p: std::cell::OnceCell::new(),
         orig: match &snap {
             // 試作 `ENOMOTO_MIP_GAP4` の `o`: 含意を除いて写す (`orig` の含意は使わない)
             Some(sn) => sn.orig.as_ref().map(|o| Rc::new(if gap4('o') { o.clone_without_implications() } else { (**o).clone() })),
@@ -13899,8 +13908,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         let (lo, up) = (q.col_lo.clone(), q.col_up.clone());
                         (std::sync::Arc::new(q), lo, up)
                     }
-                    Some(o) => (std::sync::Arc::new((**o).clone()), o.col_lo.clone(), o.col_up.clone()),
-                    None => (std::sync::Arc::new(self.p.clone()), self.dom.lo.clone(), self.dom.up.clone()),
+                    // 試作 `DEPDROP` の `h`: 消した従属な等式を足した問題で探す ([`MipProblem::with_dep_rows`]、実行可能な点は同じ)
+                    Some(o) => (std::sync::Arc::new(o.with_dep_rows().unwrap_or_else(|| (**o).clone())), o.col_lo.clone(), o.col_up.clone()),
+                    None => (self.heur_problem().unwrap_or_else(|| std::sync::Arc::new(self.p.clone())), self.dom.lo.clone(), self.dom.up.clone()),
                 };
                 let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
                 let stop2 = stop.clone();
@@ -29748,6 +29758,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
     }
 
     /// 根の LP を解く前から新たに大域固定された整数列の数 ([`Self::maybe_restart`] の判定と同じ数え方)。
+    /// 試作 `ENOMOTO_MIP_DEPDROP` の `h` (既定オフ、analysis/candabl_20261202 9 節): 局所探索に渡す問題 (前処理の最後に消した従属な等式を
+    /// `self.p` に足したもの、[`MipProblem::with_dep_rows`])。始めて呼ばれたときに 1 つだけ作って共有する。消した行がなければ `None`
+    pub(super) fn heur_problem(&self) -> Option<std::sync::Arc<MipProblem>> {
+        self.heur_p.get_or_init(|| self.p.with_dep_rows().map(std::sync::Arc::new)).clone()
+    }
+
     pub(super) fn newly_fixed_ints(&self) -> usize {
         let p = self.p;
         let fixed = (0..p.n).filter(|&j| p.is_int[j] && self.dom.global_lo[j] == self.dom.global_up[j]).count();

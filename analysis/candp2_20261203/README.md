@@ -7,7 +7,8 @@
 
 基準 (def) は計測を始めるときの先端の既定。**時間の越えの直しは既定に入ったので候補ではなく基準に入る**:
 DEPEQ (FinV、94fb546d5)、前処理の各段の期限 (GU3W、25144c3ba・7c621dac7、その前の 6dd32ab64、2171e67c3 までの 3 つ)、LCG の伝播の止め (Gm3w)。
-rcmix (ROOTCAP_SMOOTH・MIXSLICE) も既定に入った (ea2459437)。
+rcmix (ROOTCAP_SMOOTH・MIXSLICE) も既定に入った (ea2459437)。SMS=p (Fd1i、a9723c1d3、P で働くのは timtab1 だけ) と WPROD (0897e124d) も既定に入ったので基準に含む。
+BUILD は 1a607e6e13・7bc64dbec・ea1154bdb1・c1326d674・2171e67c3・9fd6e0f74 以降 (cfg.py の注)。
 
 | 設定 | 環境変数 (def に足す) | 担当 | 記録 | cargo test | fuzz | check_default | 備考 |
 |---|---|---|---|---|---|---|---|
