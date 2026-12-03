@@ -35,6 +35,7 @@ pub(crate) mod replay;
 pub(crate) mod pseudocost;
 pub(crate) mod solver;
 pub(crate) mod lbboard;
+pub(crate) mod corerole;
 pub(crate) mod fj;
 pub(crate) mod localmip;
 pub(crate) mod fjsub;
@@ -76,6 +77,7 @@ pub(crate) mod clique;
 pub(crate) mod alldiff;
 pub(crate) mod compsplit;
 pub(crate) mod vbclq;
+pub(crate) mod sms;
 pub(crate) mod pretime;
 pub(crate) mod tpre;
 pub(crate) mod plsb;
@@ -3639,6 +3641,18 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
             if let Some(f) = env_str!("ENOMOTO_MIP_DEBUG_DUMP_PRESOLVED2").filter(|_| !params.submip && params.restarts == 0) {
                 dump_mps(&prob, &f);
             }
+            // 試作 `ENOMOTO_MIP_SMS` の `p` ([`sms`]、analysis/deep_murg_20261203): 単一機械スケジューリングの位置の行を足す
+            let prob = if sms::sms_has('p') && !params.submip {
+                let mut q = prob;
+                let mc = sms::detect(&q);
+                let k = sms::add_pos_rows(&mut q, &mc);
+                if params.verbose {
+                    eprintln!("MIP: SMS: {} machines ({} jobs), {k} position rows added", mc.len(), mc.iter().map(|m| m.s.len()).sum::<usize>());
+                }
+                q
+            } else {
+                prob
+            };
             // 前処理が時間の上限を過ぎていれば ([`presolve_stop`]) 対称性を探さない (止めを見ず、遅い機械で 3 秒ほどかかっていた:
             // cryptanalysiskb128n5obj14、analysis/overrun_crypt_20261101.md。残り時間がないので求解はすぐ時間切れで終わる)
             let sym_late = presolve_stop();

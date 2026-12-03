@@ -32,7 +32,7 @@
 - 機械: Intel Xeon @ 2.30GHz・4 コア・16 GB (rel240 の分担 5 と同じ。rel240 の行の多くは 2.10GHz の機械)。
 - 0.2.1 (74c9e6092) は 0.2.0 + 誤答の直しで、src は枝の 11-27 19:50 (f01bba2d2) まで。外す部品は
   analysis/cut1t_20261129/cfg.py の OFF (11-27 以降) に、その後の既定化 (PAR4ROLE・DEGEN_BRANCH・止まらない・OOM の直し・MCF_REPAIR・
-  COMPSPLIT・FORCEQ_INT・ROOTLP_SCALE_RACE・OVERRUN_DL・DLSTRICT・NRA の u と K2Y) を足した 23 種 (環境変数の名は全部 src にあることを確かめた)。
+  COMPSPLIT・FORCEQ_INT・ROOTLP_SCALE_RACE・OVERRUN_DL・DLSTRICT・NRA の u と K2Y) を足した 22 種 (環境変数の名は全部 src にあることを確かめた)。
 
 ## 4. 作りの差 (親の依頼、手順 1 より先に)
 
