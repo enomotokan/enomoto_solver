@@ -56,6 +56,9 @@ pub(crate) struct PreStruct {
     /// 試作 `ENOMOTO_MIP_DEPDROP=s`: クリーク (衝突) のグラフ。従属な等式を消す前の行から作る (割り当て型の問題で消える Σx = 1 のクリークを残す)。
     /// 双子の併合で列を消したら捨てる (併合した列が 0-1 でなくなりうる)。無ければ分離がその場で作る
     pub(crate) clique: Option<std::sync::Arc<super::clique::CliqueGraph>>,
+    /// 試作 `ENOMOTO_MIP_DEPDROP` の `h` (既定オフ、analysis/candabl_20261202 9 節): `s` で MIP の行から消した従属な等式 (係数・右辺)。
+    /// 行の違反を数える局所探索 (FJ・Local-MIP) には、これを足した問題 ([`MipProblem::with_dep_rows`]) を渡す
+    pub(crate) dep_rows: Option<std::sync::Arc<Vec<(Vec<(usize, f64)>, f64)>>>,
 }
 
 impl MipProblem {
@@ -69,6 +72,31 @@ impl MipProblem {
         let mut s = self.pre.as_deref().cloned().unwrap_or_default();
         f(&mut s);
         self.pre = Some(std::sync::Arc::new(s));
+    }
+}
+
+impl MipProblem {
+    /// 試作 `ENOMOTO_MIP_DEPDROP` の `h`: 前処理の最後に消した従属な等式 ([`PreStruct::dep_rows`]) を行の後ろに足した写し。消した行は残りの等式の
+    /// 一次結合なので、実行可能な点の集合は `self` と同じ (列も同じ)。局所探索 (行の違反を数える) の地形だけが消す前に戻る。
+    /// 消した行がない・列の番号が合わない (列を消す段の後) なら `None`
+    pub(crate) fn with_dep_rows(&self) -> Option<MipProblem> {
+        let d = self.pre.as_ref()?.dep_rows.as_ref()?;
+        if d.is_empty() || d.iter().any(|(r, _)| r.iter().any(|&(j, _)| j >= self.n)) {
+            return None;
+        }
+        let mut rows = self.rows.clone();
+        let mut lo = self.row_lo.clone();
+        let mut up = self.row_up.clone();
+        for (r, b) in d.iter() {
+            rows.push(r.clone());
+            lo.push(*b);
+            up.push(*b);
+        }
+        let mut q = MipProblem::from_rows(self.col_lo.clone(), self.col_up.clone(), self.cost.clone(), self.offset, self.sense_sign, self.is_int.clone(), rows, lo, up);
+        q.conflict_edges.clone_from(&self.conflict_edges);
+        q.implied_bounds.clone_from(&self.implied_bounds);
+        q.pre.clone_from(&self.pre);
+        Some(q)
     }
 }
 
