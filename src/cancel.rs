@@ -23,6 +23,147 @@ thread_local! {
     static DEADLINE: Cell<Option<Instant>> = const { Cell::new(None) };
     static HALT: RefCell<Option<Arc<AtomicBool>>> = const { RefCell::new(None) };
     static HALT_CANCELS: Cell<bool> = const { Cell::new(false) };
+    /// 合間の呼び口 ([`with_yield`]、試作 `ENOMOTO_MIP_HYBRID` の `p`): [`is_cancelled`] のたびに呼ぶ (呼び口の中では呼ばない)
+    static YIELD: RefCell<Option<Box<dyn FnMut()>>> = const { RefCell::new(None) };
+    static YIELD_ON: Cell<bool> = const { Cell::new(false) };
+    /// [`with_iter_race`]: 反復の数で勝ち手を決める 2 本の組と、このスレッドの側・始めの反復の手間
+    static ITER_RACE: RefCell<Option<(Arc<IterRace>, usize, u64)>> = const { RefCell::new(None) };
+}
+
+/// 根の LP の同時実行で、尺度なし (側 0) と尺度つきの写し (側 1) の二段解法を反復の数 (このスレッドの LP の反復の手間
+/// [`crate::ticks::LPIT`]) で比べる組 (試作 `ENOMOTO_MIP_ROOTLP_SCALE_RACE`)。少ない反復で結論を出した側が勝ち (同じなら側 0)。
+/// 各側は [`is_cancelled`] の中で自分の反復の数を書き、相手が結論を出した反復の数を越えたら止まる。勝ち手は反復の数だけで決まり、
+/// 時刻の前後によらない
+pub struct IterRace {
+    /// 結論を出した反復の数 (出していなければ `u64::MAX`)
+    pub done: [std::sync::atomic::AtomicU64; 2],
+    /// 相手の反復の数を越えて止まったか
+    pub stopped: [AtomicBool; 2],
+    /// バトンの形 ([`IterRace::new_baton`]、1 スレッドの順の求解 G5SEQ 用): 同時に動くのは 1 本だけで、反復の数で交代する。
+    /// 側 0 は反復の数が `head` に着くまで 1 本で進み、その後は相手より先に出たら譲る (側 1 は追いついたら譲る)
+    baton: Option<Baton>,
+}
+
+struct Baton {
+    head: u64,
+    prog: [std::sync::atomic::AtomicU64; 2],
+    alive: [AtomicBool; 2],
+    turn: std::sync::Mutex<usize>,
+    cv: std::sync::Condvar,
+    /// 側 0 が一度でも番を譲ったか (譲らずに終われば、側 1 は解かない)
+    passed: AtomicBool,
+    /// 試作 `ENOMOTO_MIP_G5SEQ_SCALE_CAP` (既定オフ、analysis/deep_chromatic_20261203 の 3 節): 両方の側を `head` (G5SEQ の上限) で止める
+    /// (どちらも結論を出せなければ内点法に切り替える、尺度の比べのない G5SEQ と同じ形)。今は側 0 に上限がなく、chromaticindex512-7 の
+    /// 1 スレッドでは尺度つきの写しが行き詰まった (13888 反復で Error) 後、尺度なしが 45617 反復 (128 秒) まで続いていた
+    cap_after_fail: bool,
+}
+
+impl IterRace {
+    pub fn new() -> Arc<IterRace> {
+        Arc::new(IterRace { done: [std::sync::atomic::AtomicU64::new(u64::MAX), std::sync::atomic::AtomicU64::new(u64::MAX)], stopped: [AtomicBool::new(false), AtomicBool::new(false)], baton: None })
+    }
+
+    /// バトンの形。始めは側 0 の番
+    pub fn new_baton(head: u64) -> Arc<IterRace> {
+        let b = Baton {
+            head,
+            prog: [std::sync::atomic::AtomicU64::new(0), std::sync::atomic::AtomicU64::new(0)],
+            alive: [AtomicBool::new(true), AtomicBool::new(true)],
+            turn: std::sync::Mutex::new(0),
+            cv: std::sync::Condvar::new(),
+            passed: AtomicBool::new(false),
+            cap_after_fail: env_str!("ENOMOTO_MIP_G5SEQ_SCALE_CAP").is_some_and(|v| v != "0"),
+        };
+        Arc::new(IterRace { done: [std::sync::atomic::AtomicU64::new(u64::MAX), std::sync::atomic::AtomicU64::new(u64::MAX)], stopped: [AtomicBool::new(false), AtomicBool::new(false)], baton: Some(b) })
+    }
+
+    fn over(&self, side: usize, it: u64) -> bool {
+        if let Some(b) = &self.baton {
+            b.prog[side].store(it, Ordering::Release);
+            let o = 1 - side;
+            let other_runs = b.alive[o].load(Ordering::Acquire) && self.done[o].load(Ordering::Acquire) == u64::MAX;
+            let ahead = if side == 0 { it > b.head.max(b.prog[1].load(Ordering::Acquire)) } else { it >= b.prog[0].load(Ordering::Acquire) };
+            if other_runs && ahead {
+                if side == 0 {
+                    b.passed.store(true, Ordering::Release);
+                }
+                self.pass_to(o);
+                self.wait_turn(side);
+            }
+            // `ENOMOTO_MIP_G5SEQ_SCALE_CAP`: どちらの側も `head` (G5SEQ の上限) を越えたら止める (番を渡すのはその前)。両方とも結論を出せなければ
+            // 呼び出し側 ([`crate::simplex::mip_lp`] の `seq_scale_race`) が内点法 + クロスオーバーに切り替える
+            if b.cap_after_fail && it > b.head {
+                self.stopped[side].store(true, Ordering::Release);
+                return true;
+            }
+        }
+        let o = self.done[1 - side].load(Ordering::Acquire);
+        let stop = if side == 0 { it > o } else { it >= o };
+        if stop {
+            self.stopped[side].store(true, Ordering::Release);
+        }
+        stop
+    }
+
+    fn pass_to(&self, side: usize) {
+        if let Some(b) = &self.baton {
+            *b.turn.lock().unwrap() = side;
+            b.cv.notify_all();
+        }
+    }
+
+    /// バトンの形で、自分の番が来るか、相手が終わる (止まった・結論を出した) まで待つ
+    pub fn wait_turn(&self, side: usize) {
+        if let Some(b) = &self.baton {
+            let o = 1 - side;
+            let mut t = b.turn.lock().unwrap();
+            while *t != side && b.alive[o].load(Ordering::Acquire) && self.done[o].load(Ordering::Acquire) == u64::MAX && !deadline_passed() {
+                t = b.cv.wait_timeout(t, std::time::Duration::from_millis(50)).unwrap().0;
+            }
+        }
+    }
+
+    /// バトンの形で、側 0 が一度でも番を譲ったか (側 1 が解くか)
+    pub fn baton_passed(&self) -> bool {
+        self.baton.as_ref().is_some_and(|b| b.passed.load(Ordering::Acquire))
+    }
+
+    /// バトンの形で、側 0 を解かずに番を譲った印を付けて終える (診断・fuzz 用、側 1 だけが解く)
+    pub fn skip_side0(&self) {
+        if let Some(b) = &self.baton {
+            b.passed.store(true, Ordering::Release);
+        }
+        self.finish(0);
+    }
+
+    /// 側 `side` の求解が終わった (以後は待たない)。相手に番を渡す
+    pub fn finish(&self, side: usize) {
+        if let Some(b) = &self.baton {
+            b.alive[side].store(false, Ordering::Release);
+            self.pass_to(1 - side);
+        }
+    }
+
+}
+
+/// このスレッドの反復の手間の数え (始めからの差)
+fn lpit() -> u64 {
+    crate::ticks::raw_one(crate::ticks::LPIT)
+}
+
+/// `f` を組 `r` の側 `side` として解く。返すのは `f` の結果と、その間の反復の数
+pub fn with_iter_race<R>(r: Arc<IterRace>, side: usize, f: impl FnOnce() -> R) -> (R, u64) {
+    let base = lpit();
+    let prev = ITER_RACE.with(|t| std::mem::replace(&mut *t.borrow_mut(), Some((r.clone(), side, base))));
+    let out = f();
+    ITER_RACE.with(|t| *t.borrow_mut() = prev);
+    r.finish(side);
+    (out, lpit().wrapping_sub(base))
+}
+
+#[inline]
+fn iter_race_over() -> bool {
+    ITER_RACE.with(|t| t.borrow().as_ref().is_some_and(|(r, side, base)| r.over(*side, lpit().wrapping_sub(*base))))
 }
 
 /// 試作 `ENOMOTO_MIP_SUBMIP_HALT` (analysis/timedep_20261114.md の 9 節): 別スレッドに仕事を渡す箇所で、止める合図 ([`with_halt`]) と
@@ -95,7 +236,57 @@ pub fn with_halt<R>(flag: Option<Arc<AtomicBool>>, f: impl FnOnce() -> R) -> R {
 /// このスレッドの求解が打ち切りを求められているか (トークンが立った、または期限を過ぎた)。
 #[inline]
 pub fn is_cancelled() -> bool {
-    TOKEN.with(|t| t.borrow().as_ref().is_some_and(|a| a.load(Ordering::Relaxed))) || deadline_passed() || (HALT_CANCELS.with(|h| h.get()) && halted())
+    if YIELD_ON.with(|y| y.get()) {
+        run_yield();
+    }
+    TOKEN.with(|t| t.borrow().as_ref().is_some_and(|a| a.load(Ordering::Relaxed))) || deadline_passed() || (HALT_CANCELS.with(|h| h.get()) && halted()) || iter_race_over()
+}
+
+/// 合間の呼び口を止めておく見張り ([`suspend_yield`])
+pub struct YieldSuspend(bool);
+
+/// このスレッドの合間の呼び口を、見張りを捨てるまで止める (入れ子のサブ MIP の求解の中では呼ばない: サブ MIP の時間の上限を
+/// 副の流れが食わないように)
+pub fn suspend_yield() -> YieldSuspend {
+    YieldSuspend(YIELD_ON.with(|y| y.replace(false)))
+}
+
+impl Drop for YieldSuspend {
+    fn drop(&mut self) {
+        let prev = self.0;
+        YIELD_ON.with(|y| y.set(prev));
+    }
+}
+
+/// 合間の呼び口があれば呼ぶ ([`is_cancelled`] を通らない所 (前処理の止める合図の確かめ) から)
+#[inline]
+pub fn poll_yield() {
+    if YIELD_ON.with(|y| y.get()) {
+        run_yield();
+    }
+}
+
+#[cold]
+fn run_yield() {
+    // 呼び口の中で is_cancelled が呼ばれても入れ子にしない
+    YIELD_ON.with(|y| y.set(false));
+    let h = YIELD.with(|y| y.borrow_mut().take());
+    if let Some(mut h) = h {
+        h();
+        YIELD.with(|y| *y.borrow_mut() = Some(h));
+        YIELD_ON.with(|y| y.set(true));
+    }
+}
+
+/// `hook` をこのスレッドの合間の呼び口にして `f` を実行し、元に戻す (試作 `ENOMOTO_MIP_HYBRID` の `p`: 1 スレッドの根の LP の反復の合間に
+/// 局所探索を時分けで回す)。呼び口は [`is_cancelled`] のたびに呼ばれるので、軽く判定して多くは何もせず戻ること
+pub fn with_yield<R>(hook: Box<dyn FnMut()>, f: impl FnOnce() -> R) -> R {
+    let prev = YIELD.with(|y| y.borrow_mut().replace(hook));
+    let prev_on = YIELD_ON.with(|y| y.replace(true));
+    let r = f();
+    YIELD.with(|y| *y.borrow_mut() = prev);
+    YIELD_ON.with(|y| y.set(prev_on));
+    r
 }
 
 /// このスレッドで、止める合図 ([`halted`]) を [`is_cancelled`] にも含めるか (既定は含めない)。トークンや期限しか見ない計算

@@ -59,10 +59,14 @@ pub struct Pseudocost {
     /// 試作 `ENOMOTO_MIP_S4_DEGSCORE` (既定では使わない): 今のノードの LP の退化の度合い (HiGHS の `computeLPDegneracy` に倣う。1 = 退化なし)。
     /// [`Self::hybrid`] の擬似費用の項をこれで割る (退化したノードでは推論・打ち切りの点数で選ぶ)
     pub degen_fac: f64,
-    /// 試作 `ENOMOTO_MIP_DEGEN_BRANCH` (既定オフ、analysis/degenbr_20261130): 木でたどった頂点の双対退化の率から決めた重み w (0〜1、既定 0)。
+    /// `ENOMOTO_MIP_DEGEN_BRANCH` (既定 `l`、`=0` で切る。analysis/degenbr_20261130): 木でたどった頂点の双対退化の率から決めた重み w (0〜1、既定 0)。
     /// [`Self::hybrid`] で推論・打ち切り・衝突の項の重みを w の分だけ 1 に寄せ、擬似費用の項を (1 − w) 倍にする。[`Self::hybrid_score`] の
     /// 端数 f を w の分だけ 0.5 に寄せる (頂点の分数の値に頼らず、単位あたりの伸びで比べる形)
     pub degen_w: f64,
+    /// `ENOMOTO_MIP_DEGEN_BRANCH=l` (利用者の案、線形に混ぜる形): 擬似費用の項を (1 − w) S_f + w S_u にする ([`Self::hybrid_score`])。
+    /// S_f は今の点数 (端数 f を掛けた伸びの積を平均の積 × 0.25 で割ったもの)、S_u は単位あたりの伸びの積だけ (f を使わない) を平均の積で割ったもの。
+    /// 0.25 は今の正規化 (`ps_avg`) にある値で、新しい定数ではない。端数を 0.5 に寄せる形 (`=1`) は使わない
+    pub degen_lin: bool,
 }
 
 impl Pseudocost {
@@ -98,6 +102,7 @@ impl Pseudocost {
             conflict_total: 0.0,
             degen_fac: 1.0,
             degen_w: 0.0,
+            degen_lin: false,
         }
     }
 
@@ -363,7 +368,7 @@ impl Pseudocost {
         let up = self.cost_up(j) * (1.0 - frac);
         let down = self.cost_down(j) * frac;
         let eps = 1e-6;
-        let cost = up.max(eps) * down.max(eps);
+        let cost = gain_prod(up.max(eps), down.max(eps));
         // 片側が打ち切りになりやすい列を少し優先する。
         let cut = (self.cutoff_up[j] + self.cutoff_down[j]) as f64;
         cost * (1.0 + 1e-2 * cut.min(100.0))
@@ -410,10 +415,16 @@ impl Pseudocost {
     /// `dyn = (実行不能の葉 + 1) / (打ち切りの葉 + 1)` (暫定解がない間は推論・打ち切りの比重が大きくなる)。
     /// `down`/`up` は両側の目的値の増加の見積り (pseudocost × 小数部、または強分岐の実測値)。
     fn hybrid(&self, j: usize, down: f64, up: f64) -> f64 {
+        self.hybrid_x(j, down, up, None)
+    }
+
+    /// [`Self::hybrid`] の本体。`unit` が `Some((c_down, c_up))` なら `ENOMOTO_MIP_DEGEN_BRANCH=l` ([`Self::degen_lin`]) の形で、擬似費用の項の比を
+    /// (1 − w) S_f + w S_u (S_u は単位あたりの伸び c_down・c_up の積を平均の積で割ったもの) にする
+    fn hybrid_x(&self, j: usize, down: f64, up: f64, unit: Option<(f64, f64)>) -> f64 {
         let s = |v: f64, avg: f64| 1.0 - 1.0 / (1.0 + v / avg.max(0.1));
         let eps = 1e-6;
-        let ps = down.max(eps) * up.max(eps);
-        let ps_avg = self.avg_down().max(eps) * self.avg_up().max(eps) * 0.25;
+        let ps = gain_prod(down.max(eps), up.max(eps));
+        let ps_avg = gain_prod(self.avg_down().max(eps), self.avg_up().max(eps)) * 0.25;
         let inf = self.inference(j, false).max(eps) * self.inference(j, true).max(eps);
         let inf_avg = if self.inf_total_n > 0 { (self.inf_total / self.inf_total_n as f64).max(eps).powi(2) } else { 1.0 };
         let cut = self.cutoff_rate(j, false).max(eps) * self.cutoff_rate(j, true).max(eps);
@@ -460,12 +471,23 @@ impl Pseudocost {
         let a = self.degen_w;
         let (w_inf, w_cut) = (w_inf + a * (1.0 - w_inf), w_cut + a * (1.0 - w_cut));
         let conf_term = if a > 0.0 && self.conflict_total > 0.0 { (wc + a * (1.0 - wc)) * s(conf, conf_avg * conf_avg) } else { conf_term };
-        let ps_s = if g1.contains('s') { 1.0 - 1.0 / (1.0 + ps / ps_avg.max(1e-6)) } else { 1.0 - 1.0 / (1.0 + ps / ps_avg.max(ps_floor)) };
+        let fl = if g1.contains('s') { 1e-6 } else { ps_floor };
+        if let Some((cd, cu)) = unit {
+            // `=l`: S_f = ps / ps_avg (今の比)、S_u = c_down c_up / (平均の積)。平均の積は ps_avg / 0.25 (同じ下限で)
+            let x = (1.0 - a) * ps / ps_avg.max(fl) + a * cd.max(eps) * cu.max(eps) / (4.0 * ps_avg).max(fl);
+            let ps_s = 1.0 - 1.0 / (1.0 + x);
+            return dynw * (w_inf * s(inf, inf_avg) + w_cut * s(cut, 0.01) + conf_term) + ps_s / (dynw * self.degen_fac.max(1.0));
+        }
+        let ps_s = 1.0 - 1.0 / (1.0 + ps / ps_avg.max(fl));
         dynw * (w_inf * s(inf, inf_avg) + w_cut * s(cut, 0.01) + conf_term) + (1.0 - a) * ps_s / (dynw * self.degen_fac.max(1.0))
     }
 
     /// pseudocost による [`Self::hybrid`] スコア (小数部 `frac`)。
     pub fn hybrid_score(&self, j: usize, frac: f64) -> f64 {
+        if self.degen_lin {
+            let (cd, cu) = (self.cost_down(j), self.cost_up(j));
+            return self.hybrid_x(j, cd * frac, cu * (1.0 - frac), Some((cd, cu)));
+        }
         let frac = frac + self.degen_w * (0.5 - frac);
         self.hybrid(j, self.cost_down(j) * frac, self.cost_up(j) * (1.0 - frac))
     }
@@ -478,5 +500,101 @@ impl Pseudocost {
     /// 推定値への寄与 (両側のうち小さい方の増加)。
     pub fn estimate_gain(&self, j: usize, frac: f64) -> f64 {
         (self.cost_up(j) * (1.0 - frac)).min(self.cost_down(j) * frac)
+    }
+}
+
+/// `ENOMOTO_MIP_WPROD` (2026-12-03 に重み付き幾何平均の形で既定化。利用者の判断、analysis/candp_20261203・survey_20261202 の 3・4 節。
+/// `=0`・`off` で以前の積 a·b): 分枝の得点の両側の積 D·U を替える。正規化 (平均の積との比、`hybrid_x`) の次数を変えないよう、
+/// どの形も D・U の 2 次の同次式で返す (共通の倍率 c で c² 倍)
+/// - `r` (Le Bodic & Nemhauser 2017 "An abstract model for branching and its application to mixed integer programming" の比の規則):
+///   φ^(−l) + φ^(−r) = 1 を満たす φ > 1 が小さい列ほど良い。ln φ は (l, r) を c 倍すると 1/c 倍になるので、1/ln φ は 1 次の同次式で、
+///   その 2 乗を返す (並びは φ の小さい順と同じ)。片側が無限 (実行不能の子) なら φ = 1 なので最大値 (f64::MAX) を返す。
+///   計算は [`ratio_rule_y`] (大きい方で割って、ニュートン法と二分法の組み合わせ)
+/// - 既定 (付けない、または `0`・`off`・`r` 以外の値。analysis/survey_20261202 の案 1): Xpress 10 の重み付き幾何平均 min(D,U)^0.4·max(D,U)^0.6 (Shah & Dey
+///   arXiv 2507.09455) の 2 乗 min^0.8·max^1.2 (並びは重み付き幾何平均と同じ)
+pub(crate) fn gain_prod(a: f64, b: f64) -> f64 {
+    static MODE: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
+    match *MODE.get_or_init(|| match std::env::var("ENOMOTO_MIP_WPROD") {
+        Err(_) => 1,
+        Ok(v) if v == "r" => 2,
+        Ok(v) if v == "0" || v == "off" => 0,
+        Ok(_) => 1,
+    }) {
+        0 => a * b,
+        1 => {
+            let (lo, hi) = if a < b { (a, b) } else { (b, a) };
+            lo.powf(0.8) * hi.powf(1.2)
+        }
+        _ => {
+            let (lo, hi) = if a < b { (a, b) } else { (b, a) };
+            if !hi.is_finite() {
+                return f64::MAX;
+            }
+            if hi <= 0.0 || lo <= 0.0 {
+                return 0.0;
+            }
+            let g = hi / ratio_rule_y(lo / hi);
+            g * g
+        }
+    }
+}
+
+/// 比の規則の式 e^(−a y) + e^(−y) = 1 (0 < a ≤ 1、大きい方を 1 にそろえた形) の根 y > 0 (= ln φ × 大きい方)。f(y) は減る凸の
+/// 関数で、根は [ln 2, ln 2 / a] にある。左端から始めたニュートン法は根を越えないが、a が小さいと遅いので、括りの中点との
+/// 二分法も混ぜる。初期値は a が小さいときの近似の根。括りかニュートンの一歩が相対 1e-12 か、100 回で止める
+pub(crate) fn ratio_rule_y(a: f64) -> f64 {
+    let ln2 = std::f64::consts::LN_2;
+    let a = a.clamp(1e-300, 1.0);
+    let (mut lo, mut hi) = (ln2, ln2 / a);
+    // 初期値: t = e^(−y) と置くと t^a + t = 1。a が小さければ t^a ≈ 1 + a ln t より t ≈ a ln(1/t) で、t ≈ a ln(1/a) から 1 回だけ
+    // 代入した値を使う (a が 1 に近ければ ln 2 側に切る)
+    let t0 = (a * (1.0 / a).ln()).max(1e-300);
+    let t1 = (a * (1.0 / t0).ln()).max(1e-300);
+    let mut y = (-t1.min(0.5).ln()).clamp(lo, hi);
+    for _ in 0..100 {
+        let (ea, e1) = ((-a * y).exp(), (-y).exp());
+        let f = ea + e1 - 1.0;
+        if f > 0.0 {
+            lo = y;
+        } else {
+            hi = y;
+        }
+        if hi - lo <= 1e-12 * lo || f == 0.0 {
+            break;
+        }
+        let d = -a * ea - e1;
+        let step = f / d;
+        // ニュートンの一歩が相対 1e-12 より小さければ根に着いた (片側からしか近づかないので括りは縮まない)
+        if step.abs() <= 1e-12 * y {
+            y -= step;
+            break;
+        }
+        let yn = y - step;
+        // ニュートンの一歩が括りの外なら二分法
+        y = if yn > lo && yn < hi { yn } else { 0.5 * (lo + hi) };
+    }
+    y
+}
+
+#[cfg(test)]
+mod ratio_rule_tests {
+    use super::ratio_rule_y;
+
+    #[test]
+    fn ratio_rule_root() {
+        // a = 1: e^(−y) = 1/2
+        assert!((ratio_rule_y(1.0) - std::f64::consts::LN_2).abs() < 1e-10);
+        for &a in &[1e-12, 1e-6, 1e-3, 0.1, 0.37, 0.9] {
+            let y = ratio_rule_y(a);
+            let f = (-a * y).exp() + (-y).exp() - 1.0;
+            assert!(f.abs() < 1e-9, "a {a} y {y} f {f}");
+        }
+        // 1 回の計算の手間の目安 (cargo test -- --nocapture で表示)
+        let t = std::time::Instant::now();
+        let mut s = 0.0;
+        for k in 0..100_000 {
+            s += ratio_rule_y(1e-6 + (k as f64) * 1e-5);
+        }
+        eprintln!("ratio_rule_y: {:.0} ns per call ({s:.3})", t.elapsed().as_nanos() as f64 / 1e5);
     }
 }

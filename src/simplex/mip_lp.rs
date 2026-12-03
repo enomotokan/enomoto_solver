@@ -328,6 +328,27 @@ impl Drop for BothLoser {
 }
 
 impl BothLoser {
+    /// 待たずに見る (試作 `ENOMOTO_MIP_RACEVTX`): 負けた二段解法がまだ解いていれば `None`。終わっていれば `Some`
+    /// (最適ならその頂点を基底解にした LP と、同時実行の始めから届くまでの時間。解けなかった・止まった・内点法側なら `Some(None)`)。
+    pub fn try_take(&mut self) -> Option<Option<(TwoStageLp, f64)>> {
+        let msg = match self.rx.try_recv() {
+            Ok(m) => m,
+            Err(std::sync::mpsc::TryRecvError::Empty) => {
+                if std::time::Instant::now() < self.give_up {
+                    return None;
+                }
+                self.cancel.store(true, std::sync::atomic::Ordering::SeqCst);
+                return Some(None);
+            }
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => return Some(None),
+        };
+        let secs = self.t0.elapsed().as_secs_f64();
+        match msg {
+            BothMsg::Simplex(st, lp, _) => Some((st == LpStatus::Optimal).then(|| (*lp, secs))),
+            BothMsg::Ipm(_) => Some(None),
+        }
+    }
+
     /// 負けた側の結果を `until` (と止める時刻の早い方) まで待つ。最適に解けていれば、その頂点を基底解にした LP と、
     /// 同時実行の始めから届くまでの時間を返す。待ちきれない・解けなかったら `None` (負けた側は止める)。
     pub fn wait(mut self, until: std::time::Instant) -> Option<(TwoStageLp, f64)> {
@@ -648,6 +669,219 @@ fn scale_factors(n: usize, rows: &[Vec<(usize, f64)>]) -> (Vec<f64>, Vec<f64>) {
     }
     let p2 = |v: f64| 2f64.powi(v.log2().round() as i32);
     (rs.into_iter().map(p2).collect(), cs.into_iter().map(p2).collect())
+}
+
+/// 試作 `ENOMOTO_MIP_ROOTLP_SCALE_IMPROVE=r` の行と列の尺度 (修正 Ruiz、2 の冪): 各回、行ごとに `1 / sqrt(行の最大 |a|)`、続いて列ごとに
+/// `1 / sqrt(列の最大 |a|)` を 2 の冪に丸めて掛ける (Ruiz の無限ノルムの均衡)。丸めた倍率がどの行・列でも 1 になったら止める
+/// (2 の冪に丸めるので、行・列の最大がおよそ [1/2, 2] に入れば止まる)。回数の上限 `RUIZ_MAX_PASSES` は止まらないときの安全のため。
+/// 尺度は 2^-20..2^20 に収める ([`scale_factors`] と同じ)
+fn ruiz_factors(n: usize, rows: &[Vec<(usize, f64)>]) -> (Vec<f64>, Vec<f64>) {
+    ruiz_factors_ext(n, rows, RuizStop::Stable).0
+}
+
+/// 修正 Ruiz の繰り返しの打ち切り方 (試作 `ENOMOTO_MIP_ROOTLP_SCALE_IMPROVE` の `r`・`ri`・`r1`、analysis/scalerace_20261201)
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum RuizStop {
+    /// 丸めた倍率がどこでも 1 になるまで (値 `r`)
+    Stable,
+    /// 1 回繰り返すごとに行・列の均衡のばらつき ([`equil_spread`]) を測り、丸めの単位 (2 倍) 以上に改善しなかった回は戻して止める (値 `ri`)
+    Improve2,
+    /// 1 回だけ (値 `r1`)
+    One,
+}
+
+/// 行・列の均衡のばらつき: 行ごと・列ごとの均衡の値 `e = 1 / sqrt(min |a| max |a|)` の `max e / min e` を、行と列で足したもの
+/// ([`scale_improvement`] の最初の項と同じ量)
+fn equil_spread(n: usize, rows: &[Vec<(usize, f64)>], rs: &[f64], cs: &[f64]) -> f64 {
+    let m = rows.len();
+    let (mut rmin, mut rmax) = (vec![f64::INFINITY; m], vec![0.0f64; m]);
+    let (mut cmin, mut cmax) = (vec![f64::INFINITY; n], vec![0.0f64; n]);
+    for (i, r) in rows.iter().enumerate() {
+        for &(j, v) in r {
+            let a = (v * rs[i] * cs[j]).abs();
+            if a > 0.0 {
+                rmin[i] = rmin[i].min(a);
+                rmax[i] = rmax[i].max(a);
+                cmin[j] = cmin[j].min(a);
+                cmax[j] = cmax[j].max(a);
+            }
+        }
+    }
+    let spread = |mn: &[f64], mx: &[f64]| -> f64 {
+        let (mut lo, mut hi) = (f64::INFINITY, 0.0f64);
+        for (a, b) in mn.iter().zip(mx) {
+            if *b > 0.0 {
+                let e = 1.0 / (a * b).sqrt();
+                lo = lo.min(e);
+                hi = hi.max(e);
+            }
+        }
+        if hi > 0.0 { hi / lo } else { 1.0 }
+    };
+    spread(&rmin, &rmax) + spread(&cmin, &cmax)
+}
+
+/// [`ruiz_factors`] の本体。返すのは (行・列の倍率, 採った繰り返しの回数)
+fn ruiz_factors_ext(n: usize, rows: &[Vec<(usize, f64)>], stop: RuizStop) -> ((Vec<f64>, Vec<f64>), usize) {
+    const RUIZ_MAX_PASSES: usize = 100;
+    let m = rows.len();
+    let mut rs = vec![1.0f64; m];
+    let mut cs = vec![1.0f64; n];
+    let lim = 2f64.powi(20);
+    let p2 = |v: f64| 2f64.powi(v.log2().round() as i32);
+    let mut v_prev = if stop == RuizStop::Improve2 { equil_spread(n, rows, &rs, &cs) } else { 0.0 };
+    let mut passes = 0;
+    for _ in 0..RUIZ_MAX_PASSES {
+        let (rs0, cs0) = if stop == RuizStop::Improve2 { (rs.clone(), cs.clone()) } else { (Vec::new(), Vec::new()) };
+        let mut changed = false;
+        for (i, r) in rows.iter().enumerate() {
+            let mx = r.iter().fold(0.0f64, |a, &(j, v)| a.max((v * rs[i] * cs[j]).abs()));
+            if mx > 0.0 {
+                let f = p2(1.0 / mx.sqrt());
+                if f != 1.0 {
+                    let nv = (rs[i] * f).clamp(1.0 / lim, lim);
+                    changed |= nv != rs[i];
+                    rs[i] = nv;
+                }
+            }
+        }
+        let mut cmax = vec![0.0f64; n];
+        for (i, r) in rows.iter().enumerate() {
+            for &(j, v) in r {
+                cmax[j] = cmax[j].max((v * rs[i] * cs[j]).abs());
+            }
+        }
+        for j in 0..n {
+            if cmax[j] > 0.0 {
+                let f = p2(1.0 / cmax[j].sqrt());
+                if f != 1.0 {
+                    let nv = (cs[j] * f).clamp(1.0 / lim, lim);
+                    changed |= nv != cs[j];
+                    cs[j] = nv;
+                }
+            }
+        }
+        if !changed {
+            break;
+        }
+        if stop == RuizStop::Improve2 {
+            let v = equil_spread(n, rows, &rs, &cs);
+            if v_prev < 2.0 * v {
+                // 2 倍以上に改善しなかった回は戻して止める
+                rs = rs0;
+                cs = cs0;
+                break;
+            }
+            v_prev = v;
+        }
+        passes += 1;
+        if stop == RuizStop::One {
+            break;
+        }
+    }
+    ((rs, cs), passes)
+}
+
+/// 行 `rs`・列 `cs` の尺度をかけた LP の写し (係数 `rs_i a_ij cs_j`、列の値 `x' = x / cs`)
+#[allow(clippy::too_many_arguments)]
+fn scaled_copy_of(lo: &[f64], up: &[f64], cost: &[f64], rows: &[Vec<(usize, f64)>], row_lo: &[f64], row_up: &[f64], rs: &[f64], cs: &[f64]) -> TwoStageLp {
+    let n = lo.len();
+    let srows: Vec<Vec<(usize, f64)>> = rows.iter().enumerate().map(|(i, r)| r.iter().map(|&(j, v)| (j, v * rs[i] * cs[j])).collect()).collect();
+    let slo: Vec<f64> = (0..rs.len()).map(|i| row_lo[i] * rs[i]).collect();
+    let sup: Vec<f64> = (0..rs.len()).map(|i| row_up[i] * rs[i]).collect();
+    let clo: Vec<f64> = (0..n).map(|j| lo[j] / cs[j]).collect();
+    let cup: Vec<f64> = (0..n).map(|j| up[j] / cs[j]).collect();
+    let ccost: Vec<f64> = (0..n).map(|j| cost[j] * cs[j]).collect();
+    TwoStageLp::new_raw(&clo, &cup, &ccost, &srows, &slo, &sup)
+}
+
+/// `ENOMOTO_MIP_G5SEQ_SCALE` (2026-12-02 から既定、`=0`・`off` で使わない。analysis/scalerace_20261201): G5SEQ (1 スレッドの基底のない大きい求解) で、二段解法が上限 L に
+/// 着いた後、内点法 + クロスオーバーの代わりに、尺度なしの続きと修正 Ruiz の尺度つきの写しを 1 本ずつ交互に (反復の数で交代して) 解く。
+/// 値 `f` は fuzz 用の診断 (尺度なしを解かず、写しだけで解いて受け渡す)
+fn g5seq_scale_on() -> bool {
+    env_def!("ENOMOTO_MIP_G5SEQ_SCALE", "1").is_some()
+}
+
+/// 根の LP の同時実行 ([`TwoStageLp::solve_race_ext`]) で先に終わった相手の結果
+enum RootWon {
+    /// 内点法 + クロスオーバーの頂点と、仕上げの二段解法の双対・基底
+    Ipm(Vec<f64>, Option<(Vec<f64>, Vec<Option<usize>>)>),
+    /// 尺度つきの写し (`ENOMOTO_MIP_ROOTLP_SCALE_RACE`) の最適基底・元の尺度の解・反復数
+    Scaled(Vec<usize>, Vec<f64>, u64),
+}
+
+/// 同時実行の相手の結果を待つ: 勝った相手 (合図を立てた 1 本) の結果が届くか、送り手がみな終わる (`None`) か、期限まで。
+/// 負けた相手は `None` を送るので、最初に届いたものだけを見ない
+fn race_recv(rx: &std::sync::mpsc::Receiver<Option<RootWon>>, deadline: Option<std::time::Instant>) -> Option<RootWon> {
+    loop {
+        let r = match deadline {
+            Some(d) => rx.recv_timeout(d.saturating_duration_since(std::time::Instant::now())).ok()?,
+            None => rx.recv().ok()?,
+        };
+        if r.is_some() {
+            return r;
+        }
+    }
+}
+
+/// 試作 `ENOMOTO_MIP_ROOTLP_SCALE_IMPROVE` の値 ([`TwoStageLp::scale_once_applies`]): 0 使わない、1 行の数の条件は残す、2 改善の係数だけで決める、
+/// 3 (`r`) 条件なしで一律に修正 Ruiz の尺度をかける
+fn scale_improve_mode() -> u8 {
+    match env_str!("ENOMOTO_MIP_ROOTLP_SCALE_IMPROVE") {
+        Some("2") => 2,
+        Some("r") => 3,
+        Some("ri") => 4,
+        Some("r1") => 5,
+        Some(v) if v != "0" => 1,
+        _ => 0,
+    }
+}
+
+/// 尺度 `rs`・`cs` (係数 `rs_i a_ij cs_j`) をかけたときの均衡の改善の係数 (HiGHS の `equilibrationScaleMatrix` の判断にならう。1 以上なら改善)。
+/// 行・列ごとの均衡の値 `e = 1 / sqrt(min |a| max |a|)` (理想は 1) について、
+/// (かける前の 行・列の `max e / min e` の和) / (かけた後の和) × sqrt((かける前の 行・列の `max(e, 1/e)` の平均の積) / (かけた後の積))
+/// × (かける前の係数の最大/最小) / (かけた後の最大/最小)。
+/// ns1644855 では HiGHS のログの極端値の改善 2.236・係数の比の改善 4 と同じ値になる (平均の項は HiGHS のログの数字から形を推したもの)
+fn scale_improvement(n: usize, rows: &[Vec<(usize, f64)>], rs: &[f64], cs: &[f64]) -> f64 {
+    let measure = |scaled: bool| -> (f64, f64, f64) {
+        let m = rows.len();
+        let (mut rmin, mut rmax) = (vec![f64::INFINITY; m], vec![0.0f64; m]);
+        let (mut cmin, mut cmax) = (vec![f64::INFINITY; n], vec![0.0f64; n]);
+        for (i, r) in rows.iter().enumerate() {
+            for &(j, v) in r {
+                let a = if scaled { (v * rs[i] * cs[j]).abs() } else { v.abs() };
+                if a > 0.0 {
+                    rmin[i] = rmin[i].min(a);
+                    rmax[i] = rmax[i].max(a);
+                    cmin[j] = cmin[j].min(a);
+                    cmax[j] = cmax[j].max(a);
+                }
+            }
+        }
+        // (max e / min e, max(e, 1/e) の平均) を行・列の組で
+        let stat = |mn: &[f64], mx: &[f64]| -> (f64, f64) {
+            let (mut lo, mut hi, mut sum, mut k) = (f64::INFINITY, 0.0f64, 0.0f64, 0usize);
+            for (a, b) in mn.iter().zip(mx) {
+                if *b > 0.0 {
+                    let e = 1.0 / (a * b).sqrt();
+                    lo = lo.min(e);
+                    hi = hi.max(e);
+                    sum += e.max(1.0 / e);
+                    k += 1;
+                }
+            }
+            if k == 0 { (1.0, 1.0) } else { (hi / lo, sum / k as f64) }
+        };
+        let (re, rm) = stat(&rmin, &rmax);
+        let (ce, cm) = stat(&cmin, &cmax);
+        let gmin = rmin.iter().copied().fold(f64::INFINITY, f64::min);
+        let gmax = rmax.iter().copied().fold(0.0f64, f64::max);
+        let ratio = if gmax > 0.0 { gmax / gmin } else { 1.0 };
+        (re + ce, (rm * cm).sqrt(), ratio)
+    };
+    let (e0, m0, r0) = measure(false);
+    let (e1, m1, r1) = measure(true);
+    (e0 / e1) * (m0 / m1) * (r0 / r1)
 }
 
 /// 試作 `ENOMOTO_SIMPLEX_SCALE` の条件 `ENOMOTO_T_SIMPLEX_SCALE_MIN_RANGE` (既定 0 = いつも): 係数の絶対値の最大 / 最小。
@@ -1848,6 +2082,12 @@ impl TwoStageLp {
     /// LP を解く。基底がなく (warm start できない)、このスレッドの [`set_cold_race_threads`] が 2 以上なら、
     /// 二段解法と内点法 + クロスオーバーで同時に解く ([`Self::solve_race`])。それ以外は二段解法だけ ([`Self::solve_once`])。
     pub fn solve(&mut self, lim: &SolveLimits) -> LpStatus {
+        // 試作 `ENOMOTO_MIP_DLSTRICT` の `e` ([`crate::mip::dlstrict`]): 期限を過ぎていれば、基底の分解などの用意をせずに打ち切る
+        // (neos-873061 の裏のカット・neos-3402454-bohle の強分枝の子で、期限の後に反復の前の用意が 0.5〜1 秒回っていた)
+        // 成分分解の成分の求解の中では、外側の求解の期限で見る ([`crate::mip::compsplit::dl_override`])
+        if crate::mip::dlstrict('e') && crate::mip::compsplit::dl_override(lim.deadline).is_some_and(|d| std::time::Instant::now() >= d) {
+            return LpStatus::TimeLimit;
+        }
         let cold = !matches!(&self.basis, Some(b) if b.len() == self.rows.len());
         if cold && crate::cancel::current().is_none() {
             let k = COLD_RACE_THREADS.with(|c| c.get());
@@ -1888,7 +2128,14 @@ impl TwoStageLp {
         let l = (tunable!("ENOMOTO_T_MIP_G5SEQ_C", 0.5, f64) * (self.rows.len() + self.n) as f64).max(100.0) as u64;
         let cap = SolveLimits { iteration_limit: lim.iteration_limit.min(l), ..*lim };
         let t0 = std::time::Instant::now();
-        let st = self.solve_once(&cap);
+        let st = if g5seq_scale_on() && self.tw.is_none() && cap.iteration_limit < lim.iteration_limit {
+            match self.seq_scale_race(lim, l, debug, t0) {
+                Ok(st) => return st,
+                Err(st) => st,
+            }
+        } else {
+            self.solve_once(&cap)
+        };
         let conclusive = matches!(st, LpStatus::Optimal | LpStatus::Infeasible | LpStatus::Unbounded | LpStatus::ObjectiveBound | LpStatus::TimeLimit);
         if conclusive || cap.iteration_limit >= lim.iteration_limit {
             if debug {
@@ -2266,13 +2513,7 @@ impl TwoStageLp {
     /// 行の尺度 `rs`・列の尺度 `cs` ([`scale_factors`]) をかけた写し: 係数 `a_ij rs_i cs_j`、行の範囲 `× rs_i`、列の範囲 `/ cs_j`、
     /// 費用 `× cs_j`。[`Self::attach_tw`]・[`Self::ipm_scale`]・[`Self::solve_scaled`] の共通部分 (analysis/unify_20261126 の 1 節の 11)
     fn scaled_copy(&self, rs: &[f64], cs: &[f64]) -> TwoStageLp {
-        let rows: Vec<Vec<(usize, f64)>> = self.rows.iter().enumerate().map(|(i, r)| r.iter().map(|&(j, v)| (j, v * rs[i] * cs[j])).collect()).collect();
-        let row_lo: Vec<f64> = (0..rs.len()).map(|i| self.row_lo[i] * rs[i]).collect();
-        let row_up: Vec<f64> = (0..rs.len()).map(|i| self.row_up[i] * rs[i]).collect();
-        let lo: Vec<f64> = (0..self.n).map(|j| self.lo[j] / cs[j]).collect();
-        let up: Vec<f64> = (0..self.n).map(|j| self.up[j] / cs[j]).collect();
-        let cost: Vec<f64> = (0..self.n).map(|j| self.cost[j] * cs[j]).collect();
-        TwoStageLp::new_raw(&lo, &up, &cost, &rows, &row_lo, &row_up)
+        scaled_copy_of(&self.lo, &self.up, &self.cost, &self.rows, &self.row_lo, &self.row_up, rs, cs)
     }
 
     /// 試作 `ENOMOTO_XO_MIP_SCALE` の写し ([`IpmScale`])。環境変数がなければ `None`。
@@ -2300,8 +2541,51 @@ impl TwoStageLp {
     }
 
     fn scale_once_applies(&self) -> bool {
-        self.rows.len() >= tunable!("ENOMOTO_T_MIP_ROOTLP_SCALE_MIN_M", 10000usize, usize)
-            && coef_range(&self.rows) >= tunable!("ENOMOTO_T_MIP_ROOTLP_SCALE_MIN_RANGE", 1e4f64, f64)
+        // 診断 `ENOMOTO_MIP_ROOTLP_SCALE_COUNT` (analysis/nslp_20261201 の 13 節、P で当たる問題を数える): 最初の判断で行の数・係数の幅・
+        // 改善の係数を 1 行出してプロセスを終える
+        if env_str!("ENOMOTO_MIP_ROOTLP_SCALE_COUNT").is_some() {
+            let (rs, cs) = scale_factors(self.n, &self.rows);
+            // 修正 Ruiz の 3 つの打ち切り方ごとに: 1 でない倍率の行・列の割合、倍率の最大 (log2 の絶対値)、採った回数、ばらつき・係数の幅の前後
+            let mut ruiz = String::new();
+            for (name, stop) in [("r", RuizStop::Stable), ("ri", RuizStop::Improve2), ("r1", RuizStop::One)] {
+                let ((rr, cc), passes) = ruiz_factors_ext(self.n, &self.rows, stop);
+                let frac = |v: &[f64]| if v.is_empty() { 0.0 } else { v.iter().filter(|&&f| f != 1.0).count() as f64 / v.len() as f64 };
+                let mx = |v: &[f64]| v.iter().map(|f| f.log2().abs()).fold(0.0f64, f64::max);
+                let scaled: Vec<Vec<(usize, f64)>> = self.rows.iter().enumerate().map(|(i, r)| r.iter().map(|&(j, v)| (j, v * rr[i] * cc[j])).collect()).collect();
+                ruiz.push_str(&format!(
+                    ", \"{name}\": {{\"row_frac\": {:.6}, \"col_frac\": {:.6}, \"row_maxlog2\": {}, \"col_maxlog2\": {}, \"passes\": {passes}, \"spread0\": {:.6e}, \"spread1\": {:.6e}, \"range1\": {:.6e}}}",
+                    frac(&rr),
+                    frac(&cc),
+                    mx(&rr),
+                    mx(&cc),
+                    equil_spread(self.n, &self.rows, &vec![1.0; self.rows.len()], &vec![1.0; self.n]),
+                    equil_spread(self.n, &self.rows, &rr, &cc),
+                    coef_range(&scaled)
+                ));
+            }
+            eprintln!("ROOTLP_SCALE_COUNT {{\"rows\": {}, \"cols\": {}, \"range\": {:.6e}, \"improve\": {:.6}{ruiz}}}", self.rows.len(), self.n, coef_range(&self.rows), scale_improvement(self.n, &self.rows, &rs, &cs));
+            std::process::exit(0);
+        }
+        let mode = scale_improve_mode();
+        // 値 `r` は条件なしで一律に修正 Ruiz の尺度をかける ([`ruiz_factors`])
+        if mode >= 3 {
+            return true;
+        }
+        // 値 `2` は行の数の条件 (`ENOMOTO_T_MIP_ROOTLP_SCALE_MIN_M`) も外し、改善の係数だけで決める
+        if mode != 2 && self.rows.len() < tunable!("ENOMOTO_T_MIP_ROOTLP_SCALE_MIN_M", 10000usize, usize) {
+            return false;
+        }
+        // 試作 `ENOMOTO_MIP_ROOTLP_SCALE_IMPROVE=1` (既定では使わない、analysis/nslp_20261201 の 13 節): 係数の幅の閾値の代わりに、
+        // 尺度 ([`scale_factors`]) をかけると均衡が改善するか ([`scale_improvement`] >= 1、HiGHS の `equilibrationScaleMatrix` と同じ判断) で決める
+        if mode != 0 {
+            let (rs, cs) = scale_factors(self.n, &self.rows);
+            let f = scale_improvement(self.n, &self.rows, &rs, &cs);
+            if env_str!("ENOMOTO_SIMPLEX_SCALE_LOG").is_some() {
+                eprintln!("ROOTLP_SCALE improve: factor {f:.4} -> {}", if f >= 1.0 { "scale" } else { "no scale" });
+            }
+            return f >= 1.0;
+        }
+        coef_range(&self.rows) >= tunable!("ENOMOTO_T_MIP_ROOTLP_SCALE_MIN_RANGE", 1e4f64, f64)
     }
 
     /// 根の LP の安全網 ([`crate::mip`] の根の LP が `Error`・`IterationLimit` で終わったとき): 尺度を調整した写しを基底なしで解き、
@@ -2329,7 +2613,12 @@ impl TwoStageLp {
     /// それ以外 (実行不能・非有界・数値の破綻など) は元の LP を基底なしで解き直す (証明・双対を元の尺度で得るため)。
     fn solve_scaled(&mut self, lim: &SolveLimits) -> LpStatus {
         let t0 = std::time::Instant::now();
-        let (rs, cs) = scale_factors(self.n, &self.rows);
+        let (rs, cs) = match scale_improve_mode() {
+            3 => ruiz_factors(self.n, &self.rows),
+            4 => ruiz_factors_ext(self.n, &self.rows, RuizStop::Improve2).0,
+            5 => ruiz_factors_ext(self.n, &self.rows, RuizStop::One).0,
+            _ => scale_factors(self.n, &self.rows),
+        };
         let mut sc = self.scaled_copy(&rs, &cs);
         // 基底があれば (`ENOMOTO_MIP_ROOTLP_SCALE` の warm start) 写しに渡す。基底と非基底の置き場所は尺度によらない。
         // 解 `x` は写しの尺度に直す (`x' = x / c`)。DSE 重みは尺度による (元の LP の重みは写しでは使わない)
@@ -2416,7 +2705,7 @@ impl TwoStageLp {
             return self.solve_once(lim);
         };
         let build = |k: usize, name: &'static str| rayon::ThreadPoolBuilder::new().num_threads(k).thread_name(move |i| format!("enomoto-mip-{name}-{i}")).build();
-        let (Ok(pool_s), Ok(pool)) = (build(1, "simplex"), build(threads - 1, "ipm")) else {
+        let Ok(pool_s) = build(1, "simplex") else {
             return self.solve_once(lim);
         };
         let debug = env_str!("ENOMOTO_DEBUG_RACE").is_some();
@@ -2435,18 +2724,77 @@ impl TwoStageLp {
         let t0 = std::time::Instant::now();
         let cancel = Arc::new(AtomicBool::new(false));
         let bound = crate::cancel::SharedBound::new(self.std.n_total, self.std.n_rows);
-        type Won = (Vec<f64>, Option<(Vec<f64>, Vec<Option<usize>>)>);
-        let (tx, rx) = mpsc::channel::<Option<Won>>();
+        let (tx, rx) = mpsc::channel::<Option<RootWon>>();
+        // `ENOMOTO_MIP_ROOTLP_SCALE_RACE` (2026-12-02 から既定、`=0`・`off` で使わない。analysis/scalerace_20261201): 一律に修正 Ruiz の尺度 ([`ruiz_factors`]) をかけた写しの
+        // 双対単体法を 1 本加える。本数は内点法側から 1 本回す (内点法側が 1 本以上残るときだけ、つまり `threads` >= 3)
+        let scale_race = !td && !force_ipm && threads >= 3 && self.tw.is_none() && env_def!("ENOMOTO_MIP_ROOTLP_SCALE_RACE", "1").is_some();
+        let ipm_threads = if scale_race { threads - 2 } else { threads - 1 };
+        // 診断の値 `f` (fuzz 用、尺度つきの写しの受け渡しを確かめる): 二段解法と内点法を走らせず、尺度つきの写しの結果だけを採る
+        let scale_only = scale_race && env_str!("ENOMOTO_MIP_ROOTLP_SCALE_RACE") == Some("f");
         // 診断 `ENOMOTO_MIP_XOLAZY_LOG` (振る舞いは変えない): 内点法側の時刻を記録させる
         let stamp: Option<super::crossover::XoStamp> = (xolazy_log() || ipmrc_has('u')).then(Default::default);
+        let Ok(pool) = build(ipm_threads, "ipm") else {
+            return self.solve_once(lim);
+        };
+        // 尺度つきの写し: 尺度なしの二段解法と反復の数で比べ ([`crate::cancel::IterRace`])、少ない反復で最適に着けば、その基底 (尺度によらない) と
+        // 元の尺度に戻した解を渡す ([`Self::solve_scaled`] と同じ受け渡し)。内点法側との勝ち負けは今までどおり先に終わった側
+        let mut pair: Option<(Arc<crate::cancel::IterRace>, mpsc::Receiver<Option<(RootWon, u64)>>)> = None;
+        // 組 (尺度なしと写し) の止めの合図: 内点法側が先に頂点で勝ったときだけ立てる。組のどちらかが結論を出したら `cancel` で内点法側に
+        // 勝ちを告げる (組の相手は止めない。反復の数で比べるため)
+        let pair_stop = Arc::new(AtomicBool::new(false));
+        if scale_race {
+            let nnz: usize = self.rows.iter().map(|r| r.len()).sum();
+            // 写しの二段解法も 1 スレッドの専用プールで解く (並列区間が大域のプールを使わないように)
+            if let (Some(tok), Ok(pool_c)) = (crate::memguard::acquire(crate::memguard::Kind::Race, crate::memguard::est_lp(self.rows.len(), self.n, nnz)), build(1, "scaled")) {
+                let (rs, cs) = ruiz_factors(self.n, &self.rows);
+                let mut sc = self.scaled_copy(&rs, &cs);
+                let ir = crate::cancel::IterRace::new();
+                let (tx_s, rx_s) = mpsc::channel::<Option<(RootWon, u64)>>();
+                let (cancel, ir2, pstop) = (cancel.clone(), ir.clone(), pair_stop.clone());
+                let flags = sid::tl_flags();
+                let ih = crate::cancel::inherit();
+                let lim = *lim;
+                let spawned = std::thread::Builder::new()
+                    .name("enomoto-mip-scaled".into())
+                    .spawn(move || {
+                        let _tok = tok;
+                        sid::set_tl_flags(flags);
+                        let ts = std::time::Instant::now();
+                        let (st, ks) = pool_c.install(|| crate::cancel::with_iter_race(ir2.clone(), 1, || crate::cancel::with_token(Some(pstop), || ih.run(|| sc.solve_inner(&lim)))));
+                        if debug {
+                            eprintln!("MIP root race: scaled copy ended {st:?} ({} iters, iteration work {ks}, {:.3}s, stopped {})", sc.iters, ts.elapsed().as_secs_f64(), ir2.stopped[1].load(Ordering::Acquire));
+                        }
+                        let r = match (st, sc.basis.take()) {
+                            (LpStatus::Optimal, Some(b)) if !ir2.stopped[1].load(Ordering::Acquire) => {
+                                ir2.done[1].store(ks, Ordering::Release);
+                                cancel.store(true, Ordering::SeqCst);
+                                Some((RootWon::Scaled(b, (0..sc.n).map(|j| sc.x[j] * cs[j]).collect(), sc.iters), ks))
+                            }
+                            _ => None,
+                        };
+                        let _ = tx_s.send(r);
+                    })
+                    .is_ok();
+                if spawned {
+                    pair = Some((ir, rx_s));
+                }
+            }
+            if debug {
+                eprintln!("MIP root race: scaled copy {} (threads {threads}, ipm threads {ipm_threads})", if pair.is_some() { "started" } else { "not started (memguard or thread)" });
+            }
+        }
         {
-            let (std, cancel, bound) = (Arc::new(self.std.clone()), cancel.clone(), bound.clone());
+            let (std, cancel, bound, pstop) = (Arc::new(self.std.clone()), cancel.clone(), bound.clone(), pair_stop.clone());
             let sc = self.ipm_scale();
             let ih = crate::cancel::inherit();
             let deadline = lim.deadline;
             let stamp = stamp.clone();
             std::thread::spawn(move || {
                 let _mg_tok = mg_tok;
+                if scale_only {
+                    let _ = tx.send(None);
+                    return;
+                }
                 let r = pool.install(|| {
                     super::crossover::XO_STAMP.with(|s| *s.borrow_mut() = stamp);
                     // 仕上げの二段解法の最適基底と双対を記録させる
@@ -2461,19 +2809,32 @@ impl TwoStageLp {
                 });
                 // 最適な頂点が得られ、二段解法より先なら合図を立てて二段解法を止める (`td` では止めず、結果を渡すだけ)
                 let won = r.is_some() && (td || !cancel.swap(true, Ordering::SeqCst));
-                let _ = tx.send(if won { r } else { None });
+                if won {
+                    pstop.store(true, Ordering::SeqCst);
+                }
+                let _ = tx.send(if won { r.map(|(x, d)| RootWon::Ipm(x, d)) } else { None });
             });
         }
         // 二段解法は 1 スレッドのプールで解く。スレッドごとの設定 (MIP のポートフォリオの設定など) を持ち込み、持ち帰る
         let flags = sid::tl_flags();
         let ihs = crate::cancel::inherit();
         let shared_lb = bound.clone();
+        let ir0 = pair.as_ref().map(|(ir, _)| ir.clone());
         let (st, flags, y_mid, tk_d) = pool_s.install(|| {
             let tk0 = crate::ticks::raw();
             sid::set_tl_flags(flags);
             let _ = stamp.is_some().then(sid::take_bound_duals);
-            let st = if td {
+            let st = if scale_only {
+                LpStatus::Error
+            } else if td {
                 crate::cancel::with_bound(Some(bound), || ihs.clone().run(|| self.solve_once(&td_lim)))
+            } else if let Some(ir) = ir0.as_ref() {
+                let (st, ju) = crate::cancel::with_iter_race(ir.clone(), 0, || crate::cancel::with_token(Some(pair_stop.clone()), || crate::cancel::with_bound(Some(bound), || ihs.clone().run(|| self.solve_once(lim)))));
+                if matches!(st, LpStatus::Optimal | LpStatus::Infeasible | LpStatus::Unbounded | LpStatus::ObjectiveBound) && !ir.stopped[0].load(Ordering::Acquire) {
+                    ir.done[0].store(ju, Ordering::Release);
+                    cancel.store(true, Ordering::SeqCst);
+                }
+                st
             } else {
                 crate::cancel::with_token(Some(cancel.clone()), || crate::cancel::with_bound(Some(bound), || ihs.clone().run(|| self.solve_once(lim))))
             };
@@ -2486,6 +2847,38 @@ impl TwoStageLp {
         // 二段解法の手間 (1 スレッドのプールで解いた分) を呼び手のスレッドに数える (試作 `ENOMOTO_MIP_TICKS` の `j` で主の進みを測るため)
         crate::ticks::add_raw(&tk_d);
         let conclusive = matches!(st, LpStatus::Optimal | LpStatus::Infeasible | LpStatus::Unbounded | LpStatus::ObjectiveBound | LpStatus::TimeLimit);
+        // 尺度つきの写しとの比べ (組): 内点法側が先に勝っていなければ (`pair_stop`)、写しの終わりを待ち (尺度なしが結論を出していれば、
+        // 写しはその反復の数を越えたところで止まる)、写しが最適で尺度なしより少ない反復なら写しを、そうでなければ尺度なしの結果を採る
+        let mut pair_won: Option<Option<RootWon>> = None;
+        if let Some((ir, rx_s)) = pair.as_ref() {
+            let stopped0 = ir.stopped[0].load(Ordering::Acquire);
+            if st == LpStatus::IterationLimit && lim.iteration_limit != u64::MAX && !stopped0 && !pair_stop.load(Ordering::SeqCst) {
+                // `RACE_ITERCAP_NOWAIT` と同じ: 待たずに止めて返す
+                pair_stop.store(true, Ordering::SeqCst);
+                cancel.store(true, Ordering::SeqCst);
+                return st;
+            }
+            let ju = ir.done[0].load(Ordering::Acquire);
+            if debug {
+                eprintln!("MIP root race: unscaled ended {st:?} at {:.3}s (iteration work {ju}, stopped {stopped0}); waiting for the scaled copy", t0.elapsed().as_secs_f64());
+            }
+            let s = rx_s.recv().ok().flatten();
+            if !pair_stop.load(Ordering::SeqCst) {
+                match s {
+                    Some((w, ks)) if ks < ju => pair_won = Some(Some(w)),
+                    _ if conclusive && !stopped0 => {
+                        cancel.store(true, Ordering::SeqCst);
+                        crate::phase_timing::mark("race_simplex_won");
+                        user_log!("Root LP: the two-phase method finished first ({:.2}s, fewer iterations than the scaled copy)", t0.elapsed().as_secs_f64());
+                        return st;
+                    }
+                    // 組のどちらも結論を出せなかった: 内点法側を待つ (下の既存の形)
+                    _ => pair_won = Some(None),
+                }
+            } else {
+                pair_won = Some(None);
+            }
+        }
         if td {
             if conclusive {
                 cancel.store(true, Ordering::SeqCst);
@@ -2497,7 +2890,7 @@ impl TwoStageLp {
                 None => rx.recv().ok(),
             };
             cancel.store(true, Ordering::SeqCst);
-            let Some((x, duals)) = r.flatten() else {
+            let Some(RootWon::Ipm(x, duals)) = r.flatten() else {
                 if lim.deadline.is_some_and(|d| std::time::Instant::now() >= d) {
                     return LpStatus::TimeLimit;
                 }
@@ -2528,7 +2921,23 @@ impl TwoStageLp {
             }
             t_wait = Some(tw.elapsed().as_secs_f64());
         }
-        let won = if conclusive && !wait_ipm {
+        let won = if let Some(pw) = pair_won {
+            match pw {
+                Some(w) => Some(w),
+                None => {
+                    // 内点法側の勝ち、または組のどちらも結論なし: 内点法側の結果を期限まで待つ
+                    let r = race_recv(&rx, lim.deadline);
+                    cancel.store(true, Ordering::SeqCst);
+                    pair_stop.store(true, Ordering::SeqCst);
+                    match r {
+                        Some(w) => Some(w),
+                        None if lim.deadline.is_some_and(|d| std::time::Instant::now() >= d) => return LpStatus::TimeLimit,
+                        None if scale_only => return self.solve_once(lim),
+                        None => return st,
+                    }
+                }
+            }
+        } else if conclusive && !wait_ipm {
             if t_wait.is_some() || !cancel.swap(true, Ordering::SeqCst) {
                 if t_wait.is_some() {
                     // 待つ間に内点法側が頂点で勝っていたら (合図を立てた後)、その結果は受け取って捨てる
@@ -2553,7 +2962,7 @@ impl TwoStageLp {
                 }
                 return st;
             }
-            rx.recv().ok().flatten()
+            race_recv(&rx, None)
         } else if st == LpStatus::IterationLimit && lim.iteration_limit != u64::MAX && env_def!("ENOMOTO_MIP_RACE_ITERCAP_NOWAIT", "1").is_some_and(|v| v != "0") {
             // `ENOMOTO_MIP_RACE_ITERCAP_NOWAIT` (2026-11-18 から既定、`=0` で従来の待つ形): 二段解法が呼び手の反復の上限 (手間の予算、前処理の LP による固定の
             // 最初の LP の `ENOMOTO_MIP_PRESOLVE_WORK` など) で止まったら、内点法側を待たずに止めて返す。待つと時間の安全網まで空費する
@@ -2570,19 +2979,31 @@ impl TwoStageLp {
             if debug {
                 eprintln!("MIP root race: simplex ended without a conclusion at {:.3}s ({st:?}), waiting for ipm_crossover", t0.elapsed().as_secs_f64());
             }
-            let r = match lim.deadline {
-                Some(d) => rx.recv_timeout(d.saturating_duration_since(std::time::Instant::now())).ok(),
-                None => rx.recv().ok(),
-            };
+            let r = race_recv(&rx, lim.deadline);
             cancel.store(true, Ordering::SeqCst);
-            match r.flatten() {
+            match r {
                 Some(w) => Some(w),
                 None => return if lim.deadline.is_some_and(|d| std::time::Instant::now() >= d) { LpStatus::TimeLimit } else { st },
             }
         };
-        let Some((x, duals)) = won else {
-            xolazy_record("none", t0, stamp.as_ref(), None);
-            return self.solve_once(lim);
+        let (x, duals) = match won {
+            Some(RootWon::Ipm(x, duals)) => (x, duals),
+            Some(RootWon::Scaled(b, x, its)) => {
+                // 尺度つきの写しが先に最適: その基底と解から元の LP を warm start で解き直す ([`Self::solve_scaled`] と同じ)
+                crate::phase_timing::mark("race_scaled_won");
+                let t_won = t0.elapsed().as_secs_f64();
+                let it1 = self.iters + its;
+                let st = self.adopt_scaled(b, &x, its, lim);
+                user_log!("Root LP: the scaled dual simplex copy finished first ({t_won:.2}s, {its} iters); unscaled warm re-solve {st:?} in {} iters ({:.2}s)", self.iters - it1, t0.elapsed().as_secs_f64());
+                if debug {
+                    eprintln!("MIP root race: scaled copy won at {t_won:.3}s ({its} iters), warm re-solve {st:?} {} iters", self.iters - it1);
+                }
+                return st;
+            }
+            None => {
+                xolazy_record("none", t0, stamp.as_ref(), None);
+                return self.solve_once(lim);
+            }
         };
         crate::phase_timing::mark("race_ipm_crossover_won");
         user_log!("Root LP: the interior-point method + crossover finished first ({:.2}s)", t0.elapsed().as_secs_f64());
@@ -2593,6 +3014,115 @@ impl TwoStageLp {
             self.xolazy_duals(stamp, y_mid.as_deref(), &shared_lb);
         }
         st
+    }
+
+    /// [`g5seq_scale_on`] の本体: 尺度なし (側 0、このスレッド) と尺度つきの写し (側 1、別スレッドだが同時には動かない) を
+    /// [`crate::cancel::IterRace::new_baton`] で交互に解く。側 0 は反復の数が `l` (G5SEQ の上限) に着くまで 1 本で進み、そこで結論が出れば
+    /// 写しは解かない (今と同じ)。勝ちは少ない反復で結論を出した側 (同じなら尺度なし)。どちらも結論を出せなければ `Err` (内点法へ)
+    fn seq_scale_race(&mut self, lim: &SolveLimits, l: u64, debug: bool, t0: std::time::Instant) -> Result<LpStatus, LpStatus> {
+        use std::sync::atomic::Ordering;
+        let ir = crate::cancel::IterRace::new_baton(l);
+        let (tx, rx) = std::sync::mpsc::channel::<(Option<(Vec<usize>, Vec<f64>, u64, u64)>, [u64; crate::ticks::NK], LpStatus)>();
+        {
+            let (lo, up, cost, rows, row_lo, row_up) = (self.lo.clone(), self.up.clone(), self.cost.clone(), self.rows.clone(), self.row_lo.clone(), self.row_up.clone());
+            let ir2 = ir.clone();
+            let flags = sid::tl_flags();
+            let ih = crate::cancel::inherit();
+            let lim2 = *lim;
+            let deadline = match (lim.deadline, crate::cancel::deadline()) {
+                (Some(a), Some(b)) => Some(a.min(b)),
+                (a, b) => a.or(b),
+            };
+            let spawned = std::thread::Builder::new().name("enomoto-mip-seqscaled".into()).spawn(move || {
+                let out = crate::cancel::with_deadline(deadline, || {
+                    ir2.wait_turn(1);
+                    if !ir2.baton_passed() {
+                        // 側 0 が上限の前に終わった: 写しは解かない
+                        ir2.finish(1);
+                        return (None, [0; crate::ticks::NK], LpStatus::IterationLimit);
+                    }
+                    let tk0 = crate::ticks::raw();
+                    let pool = rayon::ThreadPoolBuilder::new().num_threads(1).thread_name(|i| format!("enomoto-mip-seqscaled-{i}")).build();
+                    let run = || {
+                        sid::set_tl_flags(flags);
+                        let (rs, cs) = ruiz_factors(lo.len(), &rows);
+                        let mut sc = scaled_copy_of(&lo, &up, &cost, &rows, &row_lo, &row_up, &rs, &cs);
+                        drop((lo, up, cost, rows, row_lo, row_up));
+                        let (st, ks) = crate::cancel::with_iter_race(ir2.clone(), 1, || ih.run(|| sc.solve_inner(&lim2)));
+                        let r = match (st, sc.basis.take()) {
+                            (LpStatus::Optimal, Some(b)) if !ir2.stopped[1].load(Ordering::Acquire) => {
+                                ir2.done[1].store(ks, Ordering::Release);
+                                Some((b, (0..sc.n).map(|j| sc.x[j] * cs[j]).collect(), sc.iters, ks))
+                            }
+                            _ => None,
+                        };
+                        (r, st)
+                    };
+                    let (r, st) = match &pool {
+                        Ok(p) => p.install(run),
+                        Err(_) => run(),
+                    };
+                    let tk1 = crate::ticks::raw();
+                    (r, std::array::from_fn(|k| tk1[k].wrapping_sub(tk0[k])), st)
+                });
+                let _ = tx.send(out);
+            });
+            if spawned.is_err() {
+                return Err(self.solve_once(&SolveLimits { iteration_limit: lim.iteration_limit.min(l), ..*lim }));
+            }
+        }
+        // 診断の値 `f` (fuzz 用): 尺度なしを解かず、写しだけを解いて受け渡す
+        let (st, ju0) = if env_str!("ENOMOTO_MIP_G5SEQ_SCALE") == Some("f") {
+            ir.skip_side0();
+            (LpStatus::Error, 0)
+        } else {
+            crate::cancel::with_iter_race(ir.clone(), 0, || self.solve_once(lim))
+        };
+        let stopped0 = ir.stopped[0].load(Ordering::Acquire);
+        let concl = matches!(st, LpStatus::Optimal | LpStatus::Infeasible | LpStatus::Unbounded | LpStatus::ObjectiveBound) && !stopped0;
+        if concl {
+            ir.done[0].store(ju0, Ordering::Release);
+        }
+        let ju = if concl { ju0 } else { u64::MAX };
+        let (got, tk, st_s) = rx.recv().unwrap_or((None, [0; crate::ticks::NK], LpStatus::Error));
+        // 写しの手間をこのスレッドに数える (1 スレッドの手間の予算のため)
+        crate::ticks::add_raw(&tk);
+        if debug {
+            eprintln!(
+                "MIP G5SEQ scale: unscaled {st:?} (iteration work {ju0}, stopped {stopped0}), scaled {st_s:?} {} at {:.3}s",
+                got.as_ref().map_or("-".to_string(), |g| format!("{} iters (work {})", g.2, g.3)),
+                t0.elapsed().as_secs_f64()
+            );
+        }
+        match got {
+            Some((b, x, its, ks)) if ks < ju => {
+                let it1 = self.iters + its;
+                let st = self.adopt_scaled(b, &x, its, lim);
+                user_log!("Root LP: the scaled dual simplex copy concluded in fewer iterations ({its}); unscaled warm re-solve {st:?} in {} iters ({:.2}s, G5SEQ)", self.iters - it1, t0.elapsed().as_secs_f64());
+                if debug {
+                    eprintln!("MIP G5SEQ scale: scaled copy won ({its} iters), warm re-solve {st:?} {} iters ({:.3}s)", self.iters - it1, t0.elapsed().as_secs_f64());
+                }
+                Ok(st)
+            }
+            _ if concl || st == LpStatus::TimeLimit => Ok(st),
+            _ => Err(st),
+        }
+    }
+
+    /// 尺度つきの写しの最適基底 `b` と元の尺度に戻した解 `x` (写しの反復 `its`) から、この LP を warm start で解き直す
+    /// ([`Self::solve_scaled`] と同じ受け渡し。根の LP の同時実行 `ENOMOTO_MIP_ROOTLP_SCALE_RACE` と G5SEQ の `ENOMOTO_MIP_G5SEQ_SCALE`)
+    fn adopt_scaled(&mut self, b: Vec<usize>, x: &[f64], its: u64, lim: &SolveLimits) -> LpStatus {
+        self.iters += its;
+        self.x[..x.len()].copy_from_slice(x);
+        self.basis = Some(b);
+        self.lu = None;
+        self.lu_cache = None;
+        self.dse_cache = None;
+        self.resume_nb = None;
+        self.basis_nb = None;
+        self.status = None;
+        self.clear_memo();
+        self.solve_inner(lim)
     }
 
     /// 診断 `ENOMOTO_MIP_XOLAZY_LOG`: 最適な双対・途中の基底の双対・内点法の双対のラグランジュ下界と被約費用を [`RACE_DIAG`] に足す

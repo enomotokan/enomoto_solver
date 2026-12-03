@@ -820,10 +820,20 @@ struct MarkowitzState {
     prof_candidates: usize,
     /// `PROF_BUCKET_SCAN_NS` 用の分解内累計。
     prof_scan_ns: usize,
+    /// 診断 (`ENOMOTO_DEBUG_ELIMINATE_COST`): `eliminate` が影響行で読み書きした要素数の累計 (影響行の長さの和)。
+    prof_elim_row_entries: usize,
+    /// 診断: 同じ影響行について、ピボット行の非ピボット要素数の和 (列形式の更新なら触れる要素数)。
+    prof_elim_pivot_entries: usize,
+    /// 診断: 影響行の数の累計。
+    prof_elim_rows: usize,
     /// `ENOMOTO_LU_INPLACE_ELIM` (既定 on): `eliminate` の散布ベースの
     /// その場更新を使うか。`0` なら全行で単純な 2 ポインタマージ
     /// (因子はビット一致)。
     inplace_elim: bool,
+    /// 試作 `ENOMOTO_LU_ELIM_SEARCH=1` (**既定 off**、analysis/nslp_20261201/lu): `eliminate` のその場更新で、影響行の
+    /// 全要素を走査する代わりに、ピボット行の各列を影響行のラン内で二分探索して更新する (その方が読む要素が少ない行だけ)。
+    /// 因子は既定の経路とビット一致 (ピボット行に無い列の値は既定の経路でも `v - mult * 0.0 = v` で変わらない)。
+    elim_search: bool,
 }
 
 thread_local! {
@@ -926,6 +936,7 @@ impl MarkowitzState {
             prof_colmax_rescan_entries: 0,
             col_value_cache: Vec::new(),
             inplace_elim: !matches!(env_str!("ENOMOTO_LU_INPLACE_ELIM"), Some("0")),
+            elim_search: env_str!("ENOMOTO_LU_ELIM_SEARCH").is_some_and(|v| v != "0"),
             prof_timing: env_str!("ENOMOTO_PROF_PHASES_EXT").is_some()
                 || env_str!("ENOMOTO_PROF_PHASES").is_some()
                 || env_str!("ENOMOTO_PROF_TRIANGULAR").is_some(),
@@ -934,6 +945,9 @@ impl MarkowitzState {
             prof_search_limit_hits: 0,
             prof_candidates: 0,
             prof_scan_ns: 0,
+            prof_elim_row_entries: 0,
+            prof_elim_pivot_entries: 0,
+            prof_elim_rows: 0,
             row_singleton_rel: env_str!("ENOMOTO_LU_ROW_SINGLETON").and_then(|v| v.parse::<f64>().ok()).unwrap_or(-1.0),
             row_search: tunable!("ENOMOTO_PIVOT_ROW_SEARCH", PIVOT_ROW_SEARCH_MAX_DEGREE, usize),
             lazy_colmax: !matches!(env_str!("ENOMOTO_LU_LAZY_COLMAX"), Some("0")),
@@ -1015,6 +1029,20 @@ impl MarkowitzState {
         let pos = self.row_buckets[new_deg].len();
         self.row_bucket_pos[i] = Some(pos);
         self.row_buckets[new_deg].push(i);
+    }
+
+    /// 行 `i` をピボットにせずに引退させる ([`independent_rows`] が従属な行に使う): バケットと列ミラーから除き、列の次数を更新する。
+    fn retire_row(&mut self, i: usize) {
+        self.remove_from_bucket_row(i);
+        self.row_used[i] = true;
+        let s = self.mat.row_start[i];
+        let len = self.mat.row_len[i];
+        for k in s..s + len {
+            let j = self.mat.row_idx[k] as usize;
+            self.mat.col_remove(j, i);
+            self.refresh_column(j);
+        }
+        self.mat.row_len[i] = 0;
     }
 
     /// 列 `j` の次数・バケット位置を列ミラーの活性行数から更新し
@@ -1303,9 +1331,11 @@ impl MarkowitzState {
     /// - ピボット行の引退は列ミラーの遅延削除 ([`KernelMatrix::col_retire`]) で済ませ、
     ///   前処理の最後に 1 回だけ詰め直す (1 要素ごとの二分探索と詰め直しを省く)。
     ///   以後の通常の消去が見る列ミラーは従来どおり活性行だけになる。
-    /// - 行シングルトン採用・行探索 (経路が変わる任意機能) が有効なら何もしない。
+    /// - 行探索 (経路が変わる任意機能) が有効なら何もしない。行シングルトン採用 (`ENOMOTO_LU_ROW_SINGLETON`) は
+    ///   列シングルトンが残っている間は働かない ([`Self::find_best_pivot`] は `col_buckets[1]` が空のときだけ
+    ///   行シングルトンを見る) ので、併用しても選ぶピボットは同じ (analysis/nslp_20261201/lu で因子の一致を確認)。
     fn peel_column_singletons(&mut self, row_perm: &mut [usize], col_perm: &mut [usize], u_entries: &mut Vec<(usize, usize, f64)>) -> usize {
-        if self.row_singleton_rel >= 0.0 || self.row_search > 0 || !(self.threshold <= 1.0) {
+        if self.row_search > 0 || !(self.threshold <= 1.0) {
             return 0;
         }
         // 採ったステップ数 (= 次のステップ番号)
@@ -1405,10 +1435,18 @@ impl MarkowitzState {
             // 消去乗数 (= `L` の要素)
             let mult = aij / pivot_val;
             sc.l_out.push((i, mult));
+            self.prof_elim_rows += 1;
+            self.prof_elim_row_entries += len;
+            self.prof_elim_pivot_entries += p_act;
 
             sc.col_add.clear();
             sc.col_del.clear();
-            let new_len = if self.inplace_elim && mult.is_finite() {
+            // 試作 `ENOMOTO_LU_ELIM_SEARCH`: ピボット行の `p_act` 列を二分探索する手間 (`p_act * log2(len)`) が行の全走査 (`len`) より
+            // 小さい行だけ探索で更新する (読む量の比べで、結果は同じ)。
+            let search_row = self.elim_search && mult.is_finite() && p_act * (usize::BITS - len.leading_zeros()) as usize + p_act < len;
+            let new_len = if search_row {
+                self.eliminate_row_by_search(&mut sc, i, s0, len, p0, pj, mult, pivot_row_snapshot)
+            } else if self.inplace_elim && mult.is_finite() {
                 // 全要素をその場で更新: ピボット行の列なら消去、それ以外は
                 // `wval[j] == 0.0` なので値は `v` のまま (ピボット列も同様で、
                 // 直後に除去)。分岐なし・圧縮なし。
@@ -1535,6 +1573,88 @@ impl MarkowitzState {
         }
 
         self.scratch = sc;
+    }
+
+    /// 試作 `ENOMOTO_LU_ELIM_SEARCH` の 1 行分 (`eliminate` のその場更新と同じ結果): ピボット行の非ピボット列ごとに影響行 `i` の
+    /// ラン (`s0..s0 + len`、ピボット列は位置 `p0`) を二分探索し、あれば `v - mult * vb` に更新、無ければフィルインとして
+    /// 集める (ピボット行の列昇順 = 既定の経路と同じ順)。その後のピボット列の除去・相殺した要素の除去・フィルインの挿入は
+    /// 既定の経路と同じ。`sc.col_add`・`sc.col_del` を埋め、新しい行長を返す。
+    #[allow(clippy::too_many_arguments)]
+    fn eliminate_row_by_search(&mut self, sc: &mut ElimScratch, i: usize, s0: usize, len: usize, p0: usize, pj: usize, mult: f64, pivot_row_snapshot: &[(usize, f64)]) -> usize {
+        // 更新で厳密に 0 になった要素数
+        let mut zeros = 0usize;
+        sc.fill_idx.clear();
+        sc.fill_val.clear();
+        {
+            let idx = &self.mat.row_idx[s0..s0 + len];
+            let val = &mut self.mat.row_val[s0..s0 + len];
+            // ピボット行もランも列昇順なので、探索の下端を前の位置から進める
+            let mut lo = 0usize;
+            for &(jb, vb) in pivot_row_snapshot {
+                if jb == pj {
+                    continue;
+                }
+                let jb32 = jb as u32;
+                let pos = lo + idx[lo..].partition_point(|&c| c < jb32);
+                if pos < len && idx[pos] == jb32 {
+                    let nv = val[pos] - mult * vb;
+                    val[pos] = nv;
+                    zeros += (nv == 0.0) as usize;
+                    lo = pos + 1;
+                } else {
+                    // フィルイン (既定の経路: `rmark` に無いピボット行の列)
+                    let nv = -mult * vb;
+                    if nv != 0.0 {
+                        sc.fill_idx.push(jb32);
+                        sc.fill_val.push(nv);
+                        sc.col_add.push(jb);
+                    }
+                    lo = pos;
+                }
+            }
+        }
+        // ピボット列の要素 (と稀な厳密相殺) を順序を保って除く (既定の経路と同じ)。
+        let w = if zeros == 0 {
+            self.mat.row_idx.copy_within(s0 + p0 + 1..s0 + len, s0 + p0);
+            self.mat.row_val.copy_within(s0 + p0 + 1..s0 + len, s0 + p0);
+            len - 1
+        } else {
+            let mut w = 0usize;
+            for a in 0..len {
+                let (j, v) = (self.mat.row_idx[s0 + a], self.mat.row_val[s0 + a]);
+                if a == p0 {
+                    continue;
+                }
+                if v == 0.0 {
+                    sc.col_del.push(j as usize);
+                    continue;
+                }
+                self.mat.row_idx[s0 + w] = j;
+                self.mat.row_val[s0 + w] = v;
+                w += 1;
+            }
+            w
+        };
+        self.mat.row_len[i] = w;
+        let nf = sc.fill_idx.len();
+        if nf > 0 {
+            self.mat.ensure_row_cap(i, w + nf);
+            let s = self.mat.row_start[i];
+            let idx = &mut self.mat.row_idx[s..s + w + nf];
+            let val = &mut self.mat.row_val[s..s + w + nf];
+            let mut a = w;
+            for f in (0..nf).rev() {
+                let fj = sc.fill_idx[f];
+                let pos = idx[..a].partition_point(|&c| c < fj);
+                idx.copy_within(pos..a, pos + f + 1);
+                val.copy_within(pos..a, pos + f + 1);
+                idx[pos + f] = fj;
+                val[pos + f] = sc.fill_val[f];
+                a = pos;
+            }
+            self.mat.row_len[i] = w + nf;
+        }
+        w + nf
     }
 
     /// 行 `i` とピボット行の単純な 2 ポインタマージ (`eliminate` の散布ループの
@@ -2453,6 +2573,75 @@ pub fn rank_deficient_remainder(m: usize, rows_in: &[Vec<(usize, f64)>]) -> Opti
     if ok { None } else { rem }
 }
 
+/// 長方形の疎な行の組 `rows_in` (列は `0..ncols`) から一次独立な行の極大な組を選び、その添字を昇順で返す (前処理の一次従属な等式の除去用。
+/// LP の前処理 `crate::presolve::redundancy` の疎な経路と、MIP の試作 `ENOMOTO_MIP_PRESOLVE_DEPEQ` が共通に使う)。
+///
+/// 分解と同じ Markowitz 消去 ([`MarkowitzState`] の [`MarkowitzState::find_best_pivot`]・[`MarkowitzState::eliminate`]、閾値ピボットは
+/// 基準値 `pivot_threshold_base`) を `max(行, 列)` の正方に埋めて行い、L・U は持たない。消去で触れた行の要素のうち、その行の元のノルムの
+/// `dep_tol` 倍以下のものは 0 にし (雑音をピボットに取らない)、残りが無くなった行は従属とみなしてピボットにせずに引退させる。
+/// 最後までピボットを得た行が独立。`work` には消去で触れた要素の数 (ピボット行の長さ × 消去した行の数) を足す。
+pub(crate) fn independent_rows(ncols: usize, rows_in: &[Vec<(usize, f64)>], dep_tol: f64, work: &mut u64) -> Vec<usize> {
+    let p = rows_in.len();
+    if p == 0 {
+        return Vec::new();
+    }
+    let m = p.max(ncols);
+    let mut padded: Vec<Vec<(usize, f64)>> = Vec::with_capacity(m);
+    padded.extend(rows_in.iter().map(|r| r.iter().copied().filter(|&(_, v)| v != 0.0).collect::<Vec<_>>()));
+    padded.resize(m, Vec::new());
+    // 各行の元のノルム (従属の判定の基準)
+    let norm: Vec<f64> = padded[..p].iter().map(|r| r.iter().map(|&(_, v)| v * v).sum::<f64>().sqrt()).collect();
+    let mut st = MarkowitzState::new(m, &padded);
+    // シンプレックスの昇格 (`escalate_pivot_threshold`) に左右されないよう基準値を使う
+    st.threshold = pivot_threshold_base();
+    for i in 0..m {
+        if i >= p || norm[i] == 0.0 {
+            st.retire_row(i);
+        }
+    }
+    let mut indep = vec![false; p];
+    let mut snap: Vec<(usize, f64)> = Vec::new();
+    let mut touched: Vec<usize> = Vec::new();
+    loop {
+        let Some((pi, pj)) = st.find_best_pivot(true).or_else(|| st.find_best_pivot(false)) else { break };
+        st.row_used[pi] = true;
+        st.col_used[pj] = true;
+        st.remove_from_bucket_row(pi);
+        st.remove_from_bucket_col(pj);
+        let pv = st.value_at(pi, pj).unwrap();
+        snap.clear();
+        snap.extend(st.row(pi).filter(|&(j, v)| v != 0.0 && (j == pj || !st.col_used[j])));
+        st.eliminate(pi, pj, pv, &snap);
+        indep[pi] = true;
+        touched.clear();
+        touched.extend(st.l_out().iter().map(|&(i, _)| i));
+        *work += (snap.len() as u64) * (touched.len() as u64 + 1);
+        for &i in &touched {
+            if st.row_used[i] {
+                continue;
+            }
+            let tol = dep_tol * norm[i];
+            let s = st.mat.row_start[i];
+            let len = st.mat.row_len[i];
+            let mut live = 0usize;
+            for k in s..s + len {
+                let v = st.mat.row_val[k];
+                if v != 0.0 && v.abs() <= tol {
+                    st.mat.row_val[k] = 0.0;
+                    let j = st.mat.row_idx[k] as usize;
+                    st.col_max_abs_dirty[j] = true;
+                } else if v != 0.0 {
+                    live += 1;
+                }
+            }
+            if live == 0 {
+                st.retire_row(i);
+            }
+        }
+    }
+    (0..p).filter(|&i| indep[i]).collect()
+}
+
 pub fn factorize(m: usize, rows_in: &[Vec<(usize, f64)>]) -> Option<LuFactors> {
     let border = detect_border_columns(m, rows_in);
     factorize_routed(m, rows_in, &border, is_dense_input(m, rows_in), explicit_dense_switch())
@@ -2562,7 +2751,10 @@ fn factorize_flat_markowitz_routed(m: usize, rows_in: &[Vec<(usize, f64)>], dens
     if let Some(dir) = std::env::var_os("ENOMOTO_DUMP_LU_DIR") {
         dump_lu_input(std::path::Path::new(&dir), m, rows_in);
     }
+    // `ENOMOTO_DEBUG_ELIMINATE_COST` 用: 分解全体・初期化・列シングルトンの前処理の開始時刻
+    let total_t0 = std::time::Instant::now();
     let mut state = MarkowitzState::new(m, rows_in);
+    let setup_ns = total_t0.elapsed().as_nanos();
 
     let mut row_perm = vec![0usize; m];
     let mut col_perm = vec![0usize; m];
@@ -2587,7 +2779,13 @@ fn factorize_flat_markowitz_routed(m: usize, rows_in: &[Vec<(usize, f64)>], dens
     // 先頭の列シングルトンをまとめて採る (経路は下のループと同一)。列シングルトンは消去を
     // 伴わず活性部分行列を密にしないので、密度判定はその後から始めてよい (nug08 報告 #3:
     // 旧版は B3 有効時に前処理ごと止めていたので、切替の有無にかかわらず経路が変わっていた)。
+    let peel_t0 = std::time::Instant::now();
     let peeled = state.peel_column_singletons(&mut row_perm, &mut col_perm, &mut u_entries);
+    let peel_ns = peel_t0.elapsed().as_nanos();
+    // 消去ループの開始時刻 (診断用)
+    let loop_t0 = std::time::Instant::now();
+    // 消去したステップのうちピボット行が 1 要素 (行シングルトン) だった数・ピボット列が 1 要素 (列シングルトン) だった数 (診断用)
+    let (mut n_row_single, mut n_col_single) = (0usize, 0usize);
     // 稠密切替したステップ (切替なしなら `usize::MAX`)
     let mut switched_at = usize::MAX;
     for step in peeled..m {
@@ -2683,6 +2881,10 @@ fn factorize_flat_markowitz_routed(m: usize, rows_in: &[Vec<(usize, f64)>], dens
         for &(j, v) in &pivot_row_snapshot {
             u_entries.push((step, j, v));
         }
+        if debug_eliminate_cost {
+            n_row_single += (pivot_row_snapshot.len() == 1) as usize;
+            n_col_single += (state.mat.col(pj).iter().filter(|&&r| r as usize != pi).count() == 0) as usize;
+        }
 
         let elim_t0 = if debug_eliminate_cost { Some(std::time::Instant::now()) } else { None };
         state.eliminate(pi, pj, pivot_val, &pivot_row_snapshot);
@@ -2693,18 +2895,10 @@ fn factorize_flat_markowitz_routed(m: usize, rows_in: &[Vec<(usize, f64)>], dens
             eliminate_ns += t0.elapsed().as_nanos();
         }
     }
-    if debug_eliminate_cost {
-        eprintln!(
-            "ELIMINATE_COST m={m} eliminate_ms={:.3} snapshot_ms={:.3} search_ms={:.3} dense_ms={:.3} switched_at={switched_at} l_nnz={} u_nnz={} avg_row_fill={:.1}",
-            eliminate_ns as f64 / 1e6,
-            snapshot_ns as f64 / 1e6,
-            search_ns as f64 / 1e6,
-            dense_ns as f64 / 1e6,
-            l_entries.len(),
-            u_entries.len(),
-            u_entries.len() as f64 / m as f64,
-        );
-    }
+    let loop_ns = loop_t0.elapsed().as_nanos();
+    // 診断: `eliminate` の (影響行の数, 影響行の長さの和, ピボット行の長さの和)
+    let elim_counts = (state.prof_elim_rows, state.prof_elim_row_entries, state.prof_elim_pivot_entries);
+    let assemble_t0 = std::time::Instant::now();
 
     let mut row_perm_inv = vec![0usize; m];
     let mut col_perm_inv = vec![0usize; m];
@@ -2751,6 +2945,26 @@ fn factorize_flat_markowitz_routed(m: usize, rows_in: &[Vec<(usize, f64)>], dens
         let l_row = build_l_row(&l_col, m);
         (l_col, l_row, usize::MAX)
     };
+    if debug_eliminate_cost {
+        eprintln!(
+            "ELIMINATE_COST m={m} total_ms={:.3} setup_ms={:.3} peel_ms={:.3} peeled={peeled} loop_ms={:.3} assemble_ms={:.3} row_single={n_row_single} col_single={n_col_single} elim_rows={} elim_row_entries={} elim_pivot_entries={} eliminate_ms={:.3} snapshot_ms={:.3} search_ms={:.3} dense_ms={:.3} switched_at={switched_at} l_nnz={} u_nnz={} avg_row_fill={:.1}",
+            total_t0.elapsed().as_nanos() as f64 / 1e6,
+            setup_ns as f64 / 1e6,
+            peel_ns as f64 / 1e6,
+            loop_ns as f64 / 1e6,
+            assemble_t0.elapsed().as_nanos() as f64 / 1e6,
+            elim_counts.0,
+            elim_counts.1,
+            elim_counts.2,
+            eliminate_ns as f64 / 1e6,
+            snapshot_ns as f64 / 1e6,
+            search_ns as f64 / 1e6,
+            dense_ns as f64 / 1e6,
+            l_col.nnz(),
+            u_row.iter().map(|r| r.len()).sum::<usize>(),
+            u_row.iter().map(|r| r.len()).sum::<usize>() as f64 / m as f64,
+        );
+    }
     Some(LuFactors { m, l_col, l_row, u_row, row_perm, col_perm, col_perm_inv, row_perm_inv, dense_s0 })
 }
 

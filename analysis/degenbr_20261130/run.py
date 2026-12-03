@@ -4,7 +4,7 @@ import gzip, json, os, re, subprocess, sys
 from pathlib import Path
 D = Path(__file__).resolve().parent; WT = D.parents[1]
 name, probs = sys.argv[1], sys.argv[2].split(",")
-CFG = {"def": {}, "degbr": {"ENOMOTO_MIP_DEGEN_BRANCH": "1"}}
+CFG = {"def": {}, "degbr": {"ENOMOTO_MIP_DEGEN_BRANCH": "1"}, "degl": {"ENOMOTO_MIP_DEGEN_BRANCH": "l"}}
 (D / "logs").mkdir(exist_ok=True)
 done = set()
 out_f = D / f"res_{name}.jsonl"
@@ -31,7 +31,7 @@ print('RESULT', r['status'], r['objective'], r['best_bound'], r['nodes'], round(
             row = {"problem": p, "cfg": c, "seed": s, "machine": name}
             m = re.findall(r"^RESULT (.*)$", o, re.M)
             row["result"] = m[-1].split() if m else ["crash"]
-            m = re.search(r"DEGEN_BRANCH \(tid 0\): node LPs measured (\d+), mean dual degeneracy ([\d.]+), weight ([\d.]+)", o)
+            m = re.search(r"DEGEN_BRANCH \(tid 0\): node LPs measured (\d+), mean dual degeneracy ([\d.]+), weight ([-+.\de]+)", o)
             if m: row["degen"] = [int(m.group(1)), float(m.group(2)), float(m.group(3))]
             print(json.dumps(row), flush=True)
             with open(out_f, "a") as f: f.write(json.dumps(row) + "\n")

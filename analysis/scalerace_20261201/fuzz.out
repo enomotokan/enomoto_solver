@@ -1,0 +1,24 @@
+== RACE=f threads=4
+benchmarks/equiv2_bug_20261022/fuzz_tiny.py 400 0: bad 0 of 400 time 4.7 (strict 9: 値の一致だけの以前の判定) | 写し勝ち 1205 尺度なし勝ち 0 内点法勝ち 0
+benchmarks/equiv2_bug_20261022/fuzz_tiny.py 400 1000: bad 0 of 400 time 5.1 (strict 12: 値の一致だけの以前の判定) | 写し勝ち 1207 尺度なし勝ち 0 内点法勝ち 0
+scripts/mip_fuzz_vs_highs.py 300: bad 0 of 300 time 8.9 | 写し勝ち 861 尺度なし勝ち 0 内点法勝ち 0
+== RACE=f threads=2
+benchmarks/equiv2_bug_20261022/fuzz_tiny.py 400 0: bad 0 of 400 time 4.0 (strict 9: 値の一致だけの以前の判定) | 写し勝ち 0 尺度なし勝ち 1102 内点法勝ち 102
+benchmarks/equiv2_bug_20261022/fuzz_tiny.py 400 1000: bad 0 of 400 time 4.1 (strict 12: 値の一致だけの以前の判定) | 写し勝ち 0 尺度なし勝ち 1114 内点法勝ち 93
+scripts/mip_fuzz_vs_highs.py 300: bad 0 of 300 time 10.4 | 写し勝ち 0 尺度なし勝ち 779 内点法勝ち 78
+== RACE=1 threads=4
+benchmarks/equiv2_bug_20261022/fuzz_tiny.py 400 0: bad 0 of 400 time 4.6 (strict 9: 値の一致だけの以前の判定) | 写し勝ち 21 尺度なし勝ち 1177 内点法勝ち 7
+benchmarks/equiv2_bug_20261022/fuzz_tiny.py 400 1000: bad 0 of 400 time 5.1 (strict 12: 値の一致だけの以前の判定) | 写し勝ち 12 尺度なし勝ち 1186 内点法勝ち 9
+scripts/mip_fuzz_vs_highs.py 300: bad 0 of 300 time 8.5 | 写し勝ち 53 尺度なし勝ち 800 内点法勝ち 6
+== RACE=1 threads=2
+benchmarks/equiv2_bug_20261022/fuzz_tiny.py 400 0: bad 0 of 400 time 3.8 (strict 9: 値の一致だけの以前の判定) | 写し勝ち 0 尺度なし勝ち 1074 内点法勝ち 131
+benchmarks/equiv2_bug_20261022/fuzz_tiny.py 400 1000: bad 0 of 400 time 3.9 (strict 12: 値の一致だけの以前の判定) | 写し勝ち 0 尺度なし勝ち 1095 内点法勝ち 112
+scripts/mip_fuzz_vs_highs.py 300: bad 0 of 300 time 8.6 | 写し勝ち 0 尺度なし勝ち 785 内点法勝ち 72
+== RACE=0 threads=4
+benchmarks/equiv2_bug_20261022/fuzz_tiny.py 400 0: bad 0 of 400 time 4.3 (strict 9: 値の一致だけの以前の判定) | 写し勝ち 0 尺度なし勝ち 1108 内点法勝ち 96
+benchmarks/equiv2_bug_20261022/fuzz_tiny.py 400 1000: bad 0 of 400 time 4.4 (strict 12: 値の一致だけの以前の判定) | 写し勝ち 0 尺度なし勝ち 1120 内点法勝ち 87
+scripts/mip_fuzz_vs_highs.py 300: bad 0 of 300 time 8.4 | 写し勝ち 0 尺度なし勝ち 799 内点法勝ち 58
+== RACE=0 threads=2
+benchmarks/equiv2_bug_20261022/fuzz_tiny.py 400 0: bad 0 of 400 time 3.9 (strict 9: 値の一致だけの以前の判定) | 写し勝ち 0 尺度なし勝ち 1082 内点法勝ち 122
+benchmarks/equiv2_bug_20261022/fuzz_tiny.py 400 1000: bad 0 of 400 time 4.1 (strict 12: 値の一致だけの以前の判定) | 写し勝ち 0 尺度なし勝ち 1119 内点法勝ち 88
+scripts/mip_fuzz_vs_highs.py 300: bad 0 of 300 time 10.2 | 写し勝ち 0 尺度なし勝ち 791 内点法勝ち 68

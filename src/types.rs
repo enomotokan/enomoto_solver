@@ -261,6 +261,10 @@ pub struct MipSummary {
     pub lp_iterations: u64,
     /// 根の切除平面ループを終えた時点の LP の目的値 (再スタートがあれば最後の根のもの。なければ NaN)。
     pub root_bound: f64,
+    /// 最初の根の LP (カットの前) の目的値 (再スタートの後の根の LP ではない。なければ NaN)。
+    pub root_lp_value: f64,
+    /// 最初の根の LP を解くのにかかった秒 (なければ NaN)。
+    pub root_lp_time: f64,
     /// 最初の暫定解を見つけた時刻 [秒] (求解の開始から。なければ NaN)。
     pub first_solution_time: f64,
     /// 最初の暫定解の目的値 (なければ NaN)。

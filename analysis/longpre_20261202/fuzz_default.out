@@ -1,0 +1,23 @@
+== tiny0_def
+rc=0 skipped=34
+bad 0 of 400 time 2.6 (strict 9: 値の一致だけの以前の判定)
+== tiny1_def
+rc=0 skipped=40
+bad 0 of 400 time 2.8 (strict 12: 値の一致だけの以前の判定)
+== highs_def
+rc=0 skipped=14
+bad 0 of 600 time 12.9
+== objint0_def
+rc=0 skipped=0
+bad 0 of 1000 status {'optimal': 967, 'infeasible': 33} with nodes>0 347 new step 93 new step and nodes>0 4 c range with width 26 c and nodes>0 6 time 66.4
+== objint1_def
+rc=0 skipped=0
+bad 0 of 1000 status {'optimal': 971, 'infeasible': 29} with nodes>0 324 new step 93 new step and nodes>0 6 c range with width 26 c and nodes>0 2 time 64.4
+== highs2_def
+rc=0 skipped=44
+bad 1 of 1500 time 37.4
+== slack_def
+rc=0 skipped=0
+done 1000 (seeds 0..999): mismatches 0, HiGHS statuses {'Infeasible': 614, 'Optimal': 268, 'Primal infeasible or unbounded': 115, 'Unbounded': 3}
+
+(highs2 の 1 件は種 10543: HiGHS が Infeasible、当方は最適 -121.6996。既知の HiGHS 側の誤り)

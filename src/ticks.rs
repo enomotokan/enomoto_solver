@@ -138,6 +138,12 @@ pub fn total_with_diag() -> f64 {
     total() + tunable!("ENOMOTO_T_TICKS_W_DIAG", 2.0, f64) * DIAG.with(|c| c.get()) as f64
 }
 
+/// このスレッドの部分 `k` の手間 ([`raw`] の 1 つ)
+#[inline]
+pub fn raw_one(k: usize) -> u64 {
+    RAW.with(|r| r[k].get())
+}
+
 /// このスレッドの部分ごとの手間 (診断用)。
 pub fn raw() -> [u64; NK] {
     RAW.with(|r| std::array::from_fn(|k| r[k].get()))

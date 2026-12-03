@@ -33,3 +33,40 @@ DQ = {"ENOMOTO_MIP_PRESOLVE_DEPEQ": "1"}
 CFGS.update({"dq_t1": dict(DQ), "dq_t4": dict(DQ)})
 if _os.environ.get("NW_SUMM") == "dq":
     P1 = {1: ("dq", CFGS["dq_t1"], True, True, "nodewarm_20261129")}
+# 12 節の試作 (前処理で従属な等式を消す `ENOMOTO_MIP_DEPDROP=p` + 伝播向けの集約 `ENOMOTO_MIP_PROPAGG=1`) の P:
+# 58 問 × 種 1〜3 × {def, pa, dp, dppa} × {1T, 4T}、60 秒 (shards_PA.json)。集計は NW_SUMM=pa python summ.py res_PA_s*.jsonl
+PA = {"ENOMOTO_MIP_PROPAGG": "1"}
+DP = {"ENOMOTO_MIP_DEPDROP": "p"}
+CFGS.update({"pa_t1": dict(PA), "pa_t4": dict(PA), "dp_t1": dict(DP), "dp_t4": dict(DP), "dppa_t1": {**DP, **PA}, "dppa_t4": {**DP, **PA}})
+if _os.environ.get("NW_SUMM") == "pa":
+    P1 = {1: ("pa", CFGS["pa_t1"], True, True, "nodewarm_20261129"), 2: ("dp", CFGS["dp_t1"], True, True, "nodewarm_20261129"),
+          3: ("dppa", CFGS["dppa_t1"], True, True, "nodewarm_20261129")}
+# 13 節の試作 (案イ: 従属な等式を MIP の行・LP から消し、多品種フローの網の検出と cut-set の集約の材料にだけ残す `ENOMOTO_MIP_DEPDROP=c`) の P:
+# 58 問 × 種 1〜3 × {def, dc} × {1T, 4T}、60 秒 (shards_DC.json)。集計は NW_SUMM=dc python summ.py res_DC_s*.jsonl
+DC = {"ENOMOTO_MIP_DEPDROP": "c"}
+CFGS.update({"dc_t1": dict(DC), "dc_t4": dict(DC)})
+if _os.environ.get("NW_SUMM") == "dc":
+    P1 = {1: ("dc", CFGS["dc_t1"], True, True, "nodewarm_20261129")}
+# 悪化の切り分け (analysis/depdrop3_20261201): DEPDROP=s・消す行を替えた s・LP で自由にする形・行の順を逆にした既定・s の前の順
+D3S = {"ENOMOTO_MIP_DEPDROP": "s"}
+CFGS.update({"ds_t1": dict(D3S), "dspr_t1": {**D3S, "ENOMOTO_MIP_DEPDROP_PICK": "rev"}, "dsa_t1": {"ENOMOTO_MIP_DEPDROP": "sa"},
+             "rrev_t1": {"ENOMOTO_MIP_DEBUG_ROWREV": "1"}, "dsrrev_t1": {**D3S, "ENOMOTO_MIP_DEBUG_ROWREV": "1"}})
+# 根の LP の尺度の比べ (analysis/nslp_20261201 の 13 節): ROOTLP_SCALE_IMPROVE = 1 (改善するならかける、行 1 万以上)・2 (改善するならかける、行数の条件なし)・
+# r (条件なしで一律に修正 Ruiz)。4 スレッド (名前が _t1 で終わらない)。分担表 shards_SC.json
+CFGS.update({"sc1": {"ENOMOTO_MIP_ROOTLP_SCALE_IMPROVE": "1"}, "sc2": {"ENOMOTO_MIP_ROOTLP_SCALE_IMPROVE": "2"}, "scr": {"ENOMOTO_MIP_ROOTLP_SCALE_IMPROVE": "r"}})
+# 根の LP の尺度の値 r (条件なしで一律に修正 Ruiz、analysis/nslp_20261201 の 13 節) の P: 58 問 × 種 1〜3 × {def, scr} × {1T, 4T}、60 秒 (shards_SR.json)。
+# 集計は NW_SUMM=sr python summ.py res_SR_s*.jsonl
+SR = {"ENOMOTO_MIP_ROOTLP_SCALE_IMPROVE": "r"}
+CFGS.update({"scr_t1": dict(SR), "scr_t4": dict(SR)})
+if _os.environ.get("NW_SUMM") == "sr":
+    P1 = {1: ("scr", CFGS["scr_t1"], True, True, "nodewarm_20261129")}
+# 根の LP の同時実行に尺度つきの写しを加える試作 (analysis/scalerace_20261201): ENOMOTO_MIP_ROOTLP_SCALE_RACE=1。4 スレッドだけ
+# (1 スレッドは同時実行がないので既定と同じ)。P: 58 問 × 種 1〜3 × {def_t4, srace_t4}、60 秒 (shards_SRC.json)。集計は NW_SUMM=srace python summ.py res_SRC_s*.jsonl
+CFGS.update({"srace_t4": {"ENOMOTO_MIP_ROOTLP_SCALE_RACE": "1"}})
+if _os.environ.get("NW_SUMM") == "srace":
+    P1 = {1: ("srace", CFGS["srace_t4"], False, True, "nodewarm_20261129")}
+# 1 スレッドの G5SEQ で、上限 L の後に尺度なしの続きと尺度つきの写しを反復の数で交互に解く試作 (analysis/scalerace_20261201):
+# ENOMOTO_MIP_G5SEQ_SCALE=1。P: 58 問 × 種 1〜3 × {def_t1, g5s_t1}、60 秒 (shards_G5S.json)。集計は NW_SUMM=g5s python summ.py res_G5S_s*.jsonl
+CFGS.update({"g5s_t1": {"ENOMOTO_MIP_G5SEQ_SCALE": "1"}})
+if _os.environ.get("NW_SUMM") == "g5s":
+    P1 = {1: ("g5s", CFGS["g5s_t1"], True, False, "nodewarm_20261129")}
