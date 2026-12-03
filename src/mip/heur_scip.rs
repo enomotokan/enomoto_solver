@@ -1008,11 +1008,24 @@ pub(crate) fn vbounds01_on_problem(p: &MipProblem, verbose: bool, time_limit: f6
     let mut best: Option<(f64, Vec<f64>)> = None;
     let (mut skip1, mut skip2) = (false, false);
     let stop = super::presolve_stop;
+    // 試作 `ENOMOTO_MIP_VBCLQ` の `g` (既定オフ、analysis/hybrid_20261202 36 節): 解が出た後は、サブ MIP を回した変種が解を良くしなければ、
+    // 次の変種のサブ MIP は回さない (解が出るまでは回す)。1 本の時間の上限 × 変種の数 (時間の上限の 5% × 5 本) という決め打ちの取り分の代わりに、
+    // 当たり続ける間だけ続ける形 (割合を置かない)
+    let gate = super::solver::vbclq().is_some_and(|v| v.contains('g'));
+    let mut last_hit = true;
     for (tight, obj) in VB01_VARIANTS {
         if (obj == 1 && skip1) || (obj == 2 && skip2) {
             continue;
         }
         if super::presolve_stop() {
+            break;
+        }
+        // 解がまだなければ止めない (最初の変種が外れて後の変種が見つける問題がある: splice1k1 は 1 本目が外れ、後の変種が −121 を出す。
+        // 1 本目で止めると −3 で終わった)。解が出た後は、前のサブ MIP が良くしなかったら止める
+        if gate && best.is_some() && !last_hit {
+            if verbose {
+                eprintln!("MIP:   VB01: the previous sub-MIP did not improve the solution; the remaining variants are skipped (VBCLQ g)");
+            }
             break;
         }
         let (bounds, all1, all2, log) = vb01_fix_dom(p, &mut dom, &order, tight, obj, &ints, &stop);
@@ -1029,9 +1042,11 @@ pub(crate) fn vbounds01_on_problem(p: &MipProblem, verbose: bool, time_limit: f6
         sub.col_up = up;
         let params = super::solver::MipParams { cutoff: best.as_ref().map_or(f64::INFINITY, |(z, _)| *z), ..super::solver::MipParams::submip_base(time_limit.min(super::presolve_secs_left().unwrap_or(f64::INFINITY)), 500, seed) };
         let r = super::solve_problem(&sub, params, true);
+        last_hit = false;
         if let Some(x) = r.x {
             let z = p.objective(&x);
             if p.is_feasible(&x, 1e-6) && best.as_ref().is_none_or(|(b, _)| z < *b) {
+                last_hit = true;
                 if verbose {
                     eprintln!("MIP:   {}: sub-MIP solution {z:.10e}", vb01_label(tight, obj));
                 }
