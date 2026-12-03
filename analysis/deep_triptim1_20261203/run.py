@@ -8,8 +8,11 @@ from pathlib import Path
 D = Path(__file__).resolve().parent
 WT = D.parents[1]
 MPS = WT / ".miplib_cache/triptim1.mps"
-TL = 600
-EXTRA = {}  # 印 → 足す環境変数 (切り分けのときに足す)
+TL = int(os.environ.get("TRIP_TL", "600"))  # 切り分けの短い回は TRIP_TL で秒を変える (名前に印 tl秒 を付けて区別する)
+EXTRA = {  # 印 → 足す環境変数 (切り分けのときに足す)
+    "xo": {"ENOMOTO_MIP_XOLAZY_LOG": "1"},  # 根の LP の同時実行の記録 (診断のみ)
+    "fv": {"ENOMOTO_MIP_FACE_VERTEX": "ab"},  # 試作: 根の LP の最適面で端数の少ない頂点を選び直す (facevertex_20261130)
+}
 OUT = D / "res.jsonl"
 done = {json.loads(l)["name"] for l in OUT.read_text().splitlines() if l.strip()} if OUT.exists() else set()
 for name in sys.argv[1:]:
@@ -21,7 +24,8 @@ for name in sys.argv[1:]:
         th = int(parts[0][4:]); seed = int(parts[1][1:])
         env.update(ENOMOTO_MIP_THREADS=str(th), ENOMOTO_T_MIP_SEED=str(seed), ENOMOTO_MIP_LOG="1", ENOMOTO_MIP_TRACE_INC="1")
         for tag in parts[2:]:
-            env.update(EXTRA[tag])
+            if not tag.startswith("tl"):
+                env.update(EXTRA[tag])
         kind = "ours"
     else:
         th = 1; kind = parts[0][:-1]
