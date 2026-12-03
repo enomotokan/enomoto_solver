@@ -7746,8 +7746,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 push(Some(raw), &mut cands, self);
             }
         }
-        // 試作 `ENOMOTO_MIP_SMS` の `q` ([`super::sms::queyranne_cuts`]、analysis/deep_murg_20261203): 単一機械の Queyranne の不等式
-        if super::sms::sms_has('q') && !self.params.submip {
+        // 試作 `ENOMOTO_MIP_SMS` の `q`・`t` ([`super::sms`]、analysis/deep_murg_20261203): 単一機械の Queyranne の不等式・推移性の 3 つ組
+        if (super::sms::sms_has('q') || super::sms::sms_has('t')) && !self.params.submip {
             if self.sms_machines.is_none() {
                 let mc = super::sms::detect(p);
                 if self.params.verbose {
@@ -7755,7 +7755,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 }
                 self.sms_machines = Some(mc);
             }
-            let cs = super::sms::queyranne_cuts(self.sms_machines.as_ref().unwrap(), &sglo, x);
+            let mut cs = if super::sms::sms_has('q') { super::sms::queyranne_cuts(self.sms_machines.as_ref().unwrap(), &sglo, x) } else { Vec::new() };
+            if super::sms::sms_has('t') {
+                cs.extend(super::sms::triangle_cuts(self.sms_machines.as_ref().unwrap(), x));
+            }
             for raw in cs {
                 push(Some(raw), &mut cands, self);
             }
