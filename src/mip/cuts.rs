@@ -333,11 +333,11 @@ fn vb_tie_old() -> bool {
     env_str!("ENOMOTO_MIP_VB_TIE_OLD").is_some()
 }
 
-/// 試作 `ENOMOTO_MIP_VB_RELAX` (既定では使わない、analysis/treebound_20261201 §7): 連続列を単純な境界で置き換えると項が捨てられる向きなら、
+/// `ENOMOTO_MIP_VB_RELAX` (2026-12-03 から既定 `1`、`0`・`off` で前の形。analysis/treebound_20261201 §7・candabl_20261202): 連続列を単純な境界で置き換えると項が捨てられる向きなら、
 /// その側の変数上下限で置き換える (HiGHS と同じ)。[`substitute_with`] で使う
 fn vb_relax() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| env_str!("ENOMOTO_MIP_VB_RELAX").is_some_and(|v| v != "0"))
+    *ON.get_or_init(|| env_def!("ENOMOTO_MIP_VB_RELAX", "1").is_some())
 }
 
 const MIN_FRAC: f64 = 0.005;
@@ -575,7 +575,7 @@ fn substitute_with(vars: &CutVars, base: &[(usize, f64)], terms: &mut Vec<Term>,
                 }
             }
         }
-        // 試作 `ENOMOTO_MIP_VB_RELAX` ([`vb_relax`]、既定では使わない。analysis/treebound_20261201 §7): 単純な境界で置き換えると項が捨てられる
+        // `ENOMOTO_MIP_VB_RELAX` ([`vb_relax`]、2026-12-03 から既定。analysis/treebound_20261201 §7): 単純な境界で置き換えると項が捨てられる
         // 向き (下限で係数が正、上限で係数が負) なら、その側の変数上下限があれば余裕によらずそれで置き換える (HiGHS の
         // `HighsTransformedLp::transform` の連続列: 近い側が下なら `vals > 0` で VLB、上なら `vals < 0` で VUB)。連続列の項は同じく
         // 捨てられるが、0-1 列の項 `a d y` が残るので、単純な境界で捨てるより強い (変数上下限は単純な境界以上 / 以下)。

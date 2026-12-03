@@ -23,6 +23,9 @@ thread_local! {
     static DEADLINE: Cell<Option<Instant>> = const { Cell::new(None) };
     static HALT: RefCell<Option<Arc<AtomicBool>>> = const { RefCell::new(None) };
     static HALT_CANCELS: Cell<bool> = const { Cell::new(false) };
+    /// 合間の呼び口 ([`with_yield`]、試作 `ENOMOTO_MIP_HYBRID` の `p`): [`is_cancelled`] のたびに呼ぶ (呼び口の中では呼ばない)
+    static YIELD: RefCell<Option<Box<dyn FnMut()>>> = const { RefCell::new(None) };
+    static YIELD_ON: Cell<bool> = const { Cell::new(false) };
     /// [`with_iter_race`]: 反復の数で勝ち手を決める 2 本の組と、このスレッドの側・始めの反復の手間
     static ITER_RACE: RefCell<Option<(Arc<IterRace>, usize, u64)>> = const { RefCell::new(None) };
 }
@@ -49,6 +52,10 @@ struct Baton {
     cv: std::sync::Condvar,
     /// 側 0 が一度でも番を譲ったか (譲らずに終われば、側 1 は解かない)
     passed: AtomicBool,
+    /// 試作 `ENOMOTO_MIP_G5SEQ_SCALE_CAP` (既定オフ、analysis/deep_chromatic_20261203 の 3 節): 両方の側を `head` (G5SEQ の上限) で止める
+    /// (どちらも結論を出せなければ内点法に切り替える、尺度の比べのない G5SEQ と同じ形)。今は側 0 に上限がなく、chromaticindex512-7 の
+    /// 1 スレッドでは尺度つきの写しが行き詰まった (13888 反復で Error) 後、尺度なしが 45617 反復 (128 秒) まで続いていた
+    cap_after_fail: bool,
 }
 
 impl IterRace {
@@ -65,6 +72,7 @@ impl IterRace {
             turn: std::sync::Mutex::new(0),
             cv: std::sync::Condvar::new(),
             passed: AtomicBool::new(false),
+            cap_after_fail: env_str!("ENOMOTO_MIP_G5SEQ_SCALE_CAP").is_some_and(|v| v != "0"),
         };
         Arc::new(IterRace { done: [std::sync::atomic::AtomicU64::new(u64::MAX), std::sync::atomic::AtomicU64::new(u64::MAX)], stopped: [AtomicBool::new(false), AtomicBool::new(false)], baton: Some(b) })
     }
@@ -81,6 +89,12 @@ impl IterRace {
                 }
                 self.pass_to(o);
                 self.wait_turn(side);
+            }
+            // `ENOMOTO_MIP_G5SEQ_SCALE_CAP`: どちらの側も `head` (G5SEQ の上限) を越えたら止める (番を渡すのはその前)。両方とも結論を出せなければ
+            // 呼び出し側 ([`crate::simplex::mip_lp`] の `seq_scale_race`) が内点法 + クロスオーバーに切り替える
+            if b.cap_after_fail && it > b.head {
+                self.stopped[side].store(true, Ordering::Release);
+                return true;
             }
         }
         let o = self.done[1 - side].load(Ordering::Acquire);
@@ -222,7 +236,57 @@ pub fn with_halt<R>(flag: Option<Arc<AtomicBool>>, f: impl FnOnce() -> R) -> R {
 /// このスレッドの求解が打ち切りを求められているか (トークンが立った、または期限を過ぎた)。
 #[inline]
 pub fn is_cancelled() -> bool {
+    if YIELD_ON.with(|y| y.get()) {
+        run_yield();
+    }
     TOKEN.with(|t| t.borrow().as_ref().is_some_and(|a| a.load(Ordering::Relaxed))) || deadline_passed() || (HALT_CANCELS.with(|h| h.get()) && halted()) || iter_race_over()
+}
+
+/// 合間の呼び口を止めておく見張り ([`suspend_yield`])
+pub struct YieldSuspend(bool);
+
+/// このスレッドの合間の呼び口を、見張りを捨てるまで止める (入れ子のサブ MIP の求解の中では呼ばない: サブ MIP の時間の上限を
+/// 副の流れが食わないように)
+pub fn suspend_yield() -> YieldSuspend {
+    YieldSuspend(YIELD_ON.with(|y| y.replace(false)))
+}
+
+impl Drop for YieldSuspend {
+    fn drop(&mut self) {
+        let prev = self.0;
+        YIELD_ON.with(|y| y.set(prev));
+    }
+}
+
+/// 合間の呼び口があれば呼ぶ ([`is_cancelled`] を通らない所 (前処理の止める合図の確かめ) から)
+#[inline]
+pub fn poll_yield() {
+    if YIELD_ON.with(|y| y.get()) {
+        run_yield();
+    }
+}
+
+#[cold]
+fn run_yield() {
+    // 呼び口の中で is_cancelled が呼ばれても入れ子にしない
+    YIELD_ON.with(|y| y.set(false));
+    let h = YIELD.with(|y| y.borrow_mut().take());
+    if let Some(mut h) = h {
+        h();
+        YIELD.with(|y| *y.borrow_mut() = Some(h));
+        YIELD_ON.with(|y| y.set(true));
+    }
+}
+
+/// `hook` をこのスレッドの合間の呼び口にして `f` を実行し、元に戻す (試作 `ENOMOTO_MIP_HYBRID` の `p`: 1 スレッドの根の LP の反復の合間に
+/// 局所探索を時分けで回す)。呼び口は [`is_cancelled`] のたびに呼ばれるので、軽く判定して多くは何もせず戻ること
+pub fn with_yield<R>(hook: Box<dyn FnMut()>, f: impl FnOnce() -> R) -> R {
+    let prev = YIELD.with(|y| y.borrow_mut().replace(hook));
+    let prev_on = YIELD_ON.with(|y| y.replace(true));
+    let r = f();
+    YIELD.with(|y| *y.borrow_mut() = prev);
+    YIELD_ON.with(|y| y.set(prev_on));
+    r
 }
 
 /// このスレッドで、止める合図 ([`halted`]) を [`is_cancelled`] にも含めるか (既定は含めない)。トークンや期限しか見ない計算

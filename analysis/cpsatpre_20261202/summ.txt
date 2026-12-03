@@ -1,0 +1,399 @@
+比べた問題 216 (res.jsonl 249 問のうち CP-SAT が前処理で止まり、当方の前処理の行が取れ、段階 1 で CP-SAT が食い違わなかったもの)
+外した食い違いの問題 23: app1-1, app1-2, gmu-35-40, gmu-35-50, istanbul-no-cutoff, mad, momentum1, neos-4532248-waihi, neos-4722843-widden, neos-5188808-nattai, neos-5195221-niemur, neos-873061, neos17, neos5, ns1760995, physiciansched6-2, rocI-4-11, rocII-5-11, roi2alpha3n4, sct2, supportcase26, supportcase42, supportcase7
+
+all   216 問: 列の比 (CP-SAT/当方) の幾何平均 1.051、CP-SAT が 0.9 倍未満 42 問・1.1 倍超 23 問 | 非零の比 0.916 | 元からの列の残り: glop 段 0.899・CP-SAT 0.619・当方 0.589
+bin    46 問: 列の比 (CP-SAT/当方) の幾何平均 1.404、CP-SAT が 0.9 倍未満 5 問・1.1 倍超 7 問 | 非零の比 1.116 | 元からの列の残り: glop 段 0.955・CP-SAT 0.611・当方 0.435
+int    41 問: 列の比 (CP-SAT/当方) の幾何平均 0.988、CP-SAT が 0.9 倍未満 9 問・1.1 倍超 2 問 | 非零の比 0.968 | 元からの列の残り: glop 段 0.897・CP-SAT 0.559・当方 0.566
+mixed 129 問: 列の比 (CP-SAT/当方) の幾何平均 0.966、CP-SAT が 0.9 倍未満 28 問・1.1 倍超 14 問 | 非零の比 0.839 | 元からの列の残り: glop 段 0.881・CP-SAT 0.642・当方 0.664
+
+## CP-SAT の方が列を大きく減らす問題 (列の比の小さい順、上位 40)
+
+問題                           型         元の列    glop  CP-SAT      当方     比 |     元の非零      CP項     当方非零 | 目立つ rule (回数)
+traininstance2               mixed   12890   12857     419    2599  0.16 |    41531     1997    20185 | affine: new relation (10126); linear: remapped using affine relations (5250); linear: extracted enforcement literal (5143); duplicate: removed constraint (2510); duplicate: merged rhs of linear constraint (2501)
+flugpl                       mixed      18      17       2      14  0.14 |       46        4       34 | linear: remapped using affine relations (23); linear: reduced variable domains (16); affine: new relation (14); linear: fixed or dup variables (11); variables: add encoding constraint (10)
+traininstance6               mixed   10218   10189     266    1181  0.23 |    32785     1263     9143 | affine: new relation (8018); linear: remapped using affine relations (4073); linear: extracted enforcement literal (4014); duplicate: removed constraint (1991); duplicate: merged rhs of linear constraint (1980)
+nu25-pr12                    int      5868    5834    1581    4730  0.33 |    17712     8046    14211 | domination: added implications (4025); linear: fixed or dup variables (2404); linear: remapped using affine relations (2241); affine: new relation (2218); at_most_one: removed literals (880)
+map16715-04                  mixed  164547   38342    6917   18093  0.38 |   549920    29662    78080 | bool_or: implications (64950); linear2: convert ax + by != cte to clauses (63049); dual: enforced equivalence (17303); affine: new relation (16123); bool_and: x => x (15974)
+cod105                       bin      1024    1024     409    1024  0.40 |    57344    22565    57344 | at_most_one: removed literals (2353); linear: positive at most one (1024); symmetry: fixed to false in general orbit (614); setppc: removed dominated constraints (100); at_most_one: size one (71)
+map10                        mixed  164547   38342    8071   18093  0.45 |   549920    34754    78080 | bool_or: implications (64596); linear2: convert ax + by != cte to clauses (63049); dual: enforced equivalence (17156); affine: new relation (15980); bool_and: x => x (15831)
+neos-827175                  mixed   32504   31598   15282   31598  0.48 |   110790    61982   101260 | linear: small Boolean expression (10248); linear: singleton column (10248); probing: bool_or reduced to implication (5947); bool_or: implications (5929); at_most_one: removed literals (3418)
+neos-5107597-kakapo          mixed    3114    3102    1505    3043  0.49 |    19392     5196     9688 | duplicate: removed constraint (3237); duplicate: merged rhs of linear constraint (3237); linear: remapped using affine relations (1489); affine: new relation (1489); dual: equivalent Boolean in near-duplicate con (1432)
+neos-3083819-nubu            int      8644    7573    2329    4303  0.54 |    24048     7120    15336 | affine: new relation (3234); domination: fixed to lb. (1562); linear: reduced variable domains (815); linear: fixed or dup variables (766); linear: remapped using affine relations (449)
+cryptanalysiskb128n5obj16    int     48950   46193    9285   16214  0.57 |   292875    90413   116758 | bool_or: removed enforcement literal (52756); linear: extracted enforcement literal (27204); linear: small Boolean expression (25634); bool_or: implications (21949); linear2: convert ax + by != cte to clauses (21212)
+highschool1-aigio            int    320404  311383   25810   44899  0.57 |  1562168   150062   385828 | affine: new relation (263305); linear: remapped using affine relations (47748); duplicate: removed constraint (32519); linear: all equivalent! (17962); linear2: convert ax + by != cte to clauses (17360)
+irish-electricity            mixed   61728   45117   24283   41036  0.59 |   523257   151934   282322 | probing: bool_or reduced to implication (21785); bool_or: implications (18762); linear: positive clause (15556); at_most_one: removed literals (14360); linear: fixed or dup variables (11729)
+atlanta-ip                   mixed   48738   19195   11554   17439  0.66 |   253961   134178   181544 | linear: remapped using affine relations (12362); domination: added implications (9388); linear: extracted enforcement literal (6666); linear: fixed or dup variables (6254); affine: new relation (4705)
+supportcase12                mixed  799616  654565   76641  112907  0.68 |  2334437   179264   267662 | linear: always true (145369); dual: fix variable (57849); linear: fixed or dup variables (10928); duplicate: removed duplicated column (4261); linear: negative at most one (3354)
+neos-3656078-kumeu           mixed   14870   14838    8688   12551  0.69 |    59292    46518    50925 | linear2: convert ax + by != cte to clauses (6848); linear: simplified rhs (5344); variables: add encoding constraint (4975); linear2: contains a boolean (4485); new_bool: integer encoding (3879)
+mas76                        mixed     151     150     104     150  0.69 |     1640      953     1639 | domination: added implications (116); domination: fixed to lb. (50); linear: fixed or dup variables (12); linear matrix: common vertical rectangle (5); presolve: 50 unused variables removed. (1)
+piperout-27                  mixed   11659   11603    4806    6804  0.71 |    54662    27460    30449 | dual: make encoding equiv (16937); linear: always true (5794); linear2: contains a boolean (5036); bool_or: implications (4976); linear2: convert ax + by != cte to clauses (4748)
+bnatt400                     bin      3600    3591    1380    1948  0.71 |    21698    14783    16351 | linear: extracted enforcement literal (1933); linear: simplified rhs (1604); linear: divide by GCD (1595); linear: negative reified and (1128); linear: negative clause (1065)
+neos8                        int     23228   23116     404     560  0.72 |   313180     3014    15125 | at_most_one: size one (61344); at_most_one: removed literals (61344); linear: negative clause (23016); probing: bool_or reduced to implication (21176); duplicate: removed enforced constraint (20898)
+misc07                       mixed     260     253     186     253  0.74 |     8619     6454     8344 | probing: simplified clauses (128); linear: positive clause (127); linear: fixed or dup variables (86); symmetry: fixed to false in general orbit (25); exactly_one: removed literals (13)
+decomp2                      bin     14387   14379    5238    6749  0.78 |    64073    25097    32445 | linear2: convert ax + by != cte to clauses (3584); bool_or: implications (3584); affine: new relation (3137); domination: in at most one (3094); linear: negative clause (3085)
+air03                        bin     10757   10639    6483    8342  0.78 |    91028    42647    64534 | domination: in at most one (3958); at_most_one: removed literals (340); domination: in exactly one (179); linear: positive at most one (115); setppc: removed dominated constraints (21)
+unitcal_7                    mixed   25755   21823   15479   19467  0.80 |   127595    66760    92653 | variables: detect half reified value encoding (16084); linear2: contains a boolean (14299); bool_or: implications (5593); linear2: convert ax + by != cte to clauses (5380); dual: reduced domain (5160)
+fiber                        mixed    1298    1210     844    1055  0.80 |     2944     3078     2465 | dual: add implication (535); domination: added implications (483); duplicate: removed constraint (233); affine: new relation (205); linear: remapped using affine relations (174)
+neos-4300652-rahue           mixed   33003   29545   22325   27213  0.82 |   183616   104956   177401 | linear2: convert ax + by != cte to clauses (48412); bool_or: implications (48412); linear: remapped using affine relations (20807); linear: negative clause (20748); affine: new relation (3528)
+radiationm18-12-05           mixed   40623   40346    4174    5088  0.82 |    96149    17755    14758 | affine: new relation (28336); linear: remapped using affine relations (14791); dual: make encoding equiv (11377); variables: detect half reified value encoding (6694); linear2: contains a boolean (4830)
+mas74                        mixed     151     150     123     150  0.82 |     1706     1174     1705 | domination: added implications (117); domination: fixed to lb. (30); linear: fixed or dup variables (13); linear matrix: common vertical rectangle (4); presolve: 30 unused variables removed. (1)
+radiationm40-10-02           mixed  172013  170452   16868   20336  0.83 |   406825    71779    58815 | affine: new relation (120643); linear: remapped using affine relations (62752); dual: make encoding equiv (50517); variables: detect half reified value encoding (28372); linear2: contains a boolean (20568)
+piperout-08                  mixed   10399   10356    4899    5906  0.83 |    44959    26047    23147 | dual: make encoding equiv (26506); linear: always true (5525); linear: simplified rhs (5215); linear2: contains a boolean (3975); variables: add encoding constraint (3525)
+lectsched-5-obj              int     21805   11476    5992    7222  0.83 |   239608    33783    69976 | linear: extracted enforcement literal (17065); linear: always true (11096); linear: simplified rhs (9320); linear: divide by GCD (8282); linear: remove irrelevant part (8232)
+neos-2987310-joes            mixed   27837   27835    5102    6075  0.84 |   580291    94149   118433 | bool_or: fixed literals (16422); linear: positive clause (12385); domination: in at most one (12277); at_most_one: removed literals (11722); linear: fixed or dup variables (10120)
+physiciansched3-3            mixed   79555   44774   10224   12071  0.85 |  1029921    66707   241348 | linear: always true (103282); bool_or: implications (75380); linear2: convert ax + by != cte to clauses (75093); bool_and: x => x (28522); affine: new relation (15847)
+noswot                       mixed     128     125     102     120  0.85 |      735      593      680 | linear: fixed or dup variables (50); variables: detect half reified value encoding (22); linear2: contains a boolean (22); linear: divide by GCD (21); linear2: convert ax + by != cte to clauses (20)
+sorrell3                     bin      1024    1024     883    1024  0.86 |   338324    34276   338324 | linear2: convert ax + by != cte to clauses (169162); bool_or: implications (169162); at_most_one: removed literals (464); dual: fix variable (110); domination: in at most one (27)
+k1mushroom                   int      8211    8209    7072    8174  0.87 |  1697946   984342  1007774 | probing: simplified clauses (96801); duplicate: removed constraint (80787); linear: positive clause (8209); linear: negative reified and (8209); linear: extracted enforcement literal (8209)
+gfd-schedulen180f7d50m30k18  mixed  227535  148684  103146  119202  0.87 |  1233354   665296   700713 | incompatible linear: add implication (276953); linear: extracted enforcement literal (131971); bool_or: implications (105207); linear2: convert ax + by != cte to clauses (101856); setppc: bool_or in at_most_one (61222)
+neos-3381206-awhea           int      2375    2375    2069    2375  0.87 |     4275     4305     4275 | linear: fixed or dup variables (612); linear: extracted at most one (min) (474); linear: empty (305); at_most_one: satisfied (305); linear2: convert ax + by != cte to clauses (168)
+net12                        mixed   14115   14115   11063   12631  0.88 |    80384    51634    65116 | linear: extracted enforcement literal (8674); linear: fixed or dup variables (8106); linear + amo: extracted enforcement literal (6696); linear: remapped using affine relations (3527); linear: singleton column (2114)
+square41                     int     62234   62234   21011   23828  0.88 | 13566426  2958061  4336554 | symmetry: fixed to false in general orbit (2860); linear: positive equal one (1698); exactly_one: removed literals (1594); linear + amo: extracted enforcement literal (553); new_bool: with clause (38)
+
+## 当方の方が列を大きく減らす問題 (比の大きい順、上位 15)
+
+ex10                         bin     17680   16692   15099      12 1258.25
+neos-960392                  bin     59376   59285   49136    1603 30.65
+neos-957323                  bin     57756   57666   52306    2050 25.52
+neos-631710                  bin    167056  167056  167610    7216 23.23
+hypothyroid-k1               int      2602    2598    2595     121 21.45
+fiball                       mixed   34219   33491   32945    4878  6.75
+drayage-100-23               mixed   11090   11090    6232    1014  6.15
+drayage-25-23                mixed   11090   11090    6261    1046  5.99
+fastxgemm-n2r6s0t2           mixed     784     784    1504     296  5.08
+neos-5052403-cygnet          bin     32868   27642   50431   27642  1.82
+neos-4763324-toguru          mixed   53593   53593   95831   53593  1.79
+neos-787933                  bin    236376   63708    1670    1131  1.48
+30n20b8                      int     18380   11093    6888    4744  1.45
+neos-2746589-doon            mixed   50936   50928   60044   42640  1.41
+b1c1s1                       mixed    3872    3790    3698    2638  1.40
+
+## rule ごと: 効いた問題の数・回数の和 (TODO の rule は効いていない候補の数え)。「小」= 列の比 < 0.9 の問題の中での数
+
+ 216 問 (小  42/42) 回数          587  presolve: iteration
+ 170 問 (小  39/42) 回数   21,667,862  TODO dual: only one blocking constraint?
+ 124 問 (小  36/42) 回数      236,174  linear: fixed or dup variables
+ 119 問 (小  33/42) 回数      921,604  affine: new relation
+ 116 問 (小  31/42) 回数      401,918  duplicate: removed constraint
+ 114 問 (小  23/42) 回数    3,067,712  TODO dual: only one unspecified blocking constraint?
+ 113 問 (小  30/42) 回数    2,563,032  bool_or: implications
+ 110 問 (小  20/42) 回数      151,296  linear: positive equal one
+ 107 問 (小  34/42) 回数      458,936  at_most_one: removed literals
+ 105 問 (小  28/42) 回数    2,578,300  linear2: convert ax + by != cte to clauses
+ 105 問 (小  29/42) 回数      442,029  linear: always true
+ 105 問 (小  31/42) 回数      674,067  linear: remapped using affine relations
+  87 問 (小  27/42) 回数          168  at_most_one: transformed into max clique
+  86 問 (小  25/42) 回数    1,622,995  linear: extracted enforcement literal
+  86 問 (小  24/42) 回数      533,332  linear: positive clause
+  82 問 (小  18/42) 回数      277,846  linear: positive at most one
+  79 問 (小  30/42) 回数      343,885  at_most_one: size one
+  78 問 (小  21/42) 回数      605,529  linear: reduced variable domains
+  76 問 (小  22/42) 回数       25,788  exactly_one: removed literals
+  68 問 (小  21/42) 回数       98,398  setppc: removed dominated constraints
+  67 問 (小  14/42) 回数       29,560  objective: shifted cost with exactly ones
+  65 問 (小  18/42) 回数      330,501  linear2: contains a boolean
+  65 問 (小   1/42) 回数           65  presolve: 0 unused variables removed.
+  64 問 (小  25/42) 回数       64,122  linear: empty
+  63 問 (小  19/42) 回数      188,217  dual: reduced domain
+  63 問 (小  18/42) 回数      328,930  variables: detect half reified value encoding
+  59 問 (小  19/42) 回数    1,112,809  linear: negative clause
+  58 問 (小  20/42) 回数       42,582  linear: divide by GCD
+  55 問 (小  23/42) 回数      128,502  dual: fix variable
+  54 問 (小  22/42) 回数      184,112  bool_and: x => x
+  54 問 (小  18/42) 回数      189,449  linear + amo: extracted enforcement literal
+  53 問 (小  16/42) 回数      614,771  TODO dual: only one blocking enforced constraint?
+  53 問 (小  12/42) 回数       38,679  objective: expanded via tight equality
+  52 問 (小  10/42) 回数       37,419  linear matrix: common vertical rectangle
+  50 問 (小  19/42) 回数      659,848  bool_or: always true
+  50 問 (小  12/42) 回数       18,170  exactly_one: simplified objective
+  49 問 (小  16/42) 回数      122,316  variables: detect fully reified value encoding
+  48 問 (小  21/42) 回数      147,130  dual: enforced equivalence
+  47 問 (小  13/42) 回数       86,473  setppc: bool_or in at_most_one
+  46 問 (小  15/42) 回数      735,892  dual: make encoding equiv
+  45 問 (小  15/42) 回数       25,921  linear: variable substitution 1
+  44 問 (小  19/42) 回数      120,904  probing: bool_or reduced to implication
+  43 問 (小  14/42) 回数          243  TODO domination: unexploited dominations
+  43 問 (小   6/42) 回数    3,014,185  TODO duplicate: duplicate columns in Boolean constraints
+  41 問 (小  10/42) 回数       30,602  objective: variable not used elsewhere
+  40 問 (小  16/42) 回数      174,255  probing: simplified clauses
+  40 問 (小   8/42) 回数       18,573  symmetry: fixed to false in general orbit
+  38 問 (小   9/42) 回数        5,160  new_bool: with clause
+  37 問 (小  12/42) 回数       53,006  linear: negative equal one
+  36 問 (小  16/42) 回数       49,567  duplicate: merged rhs of linear constraint
+  36 問 (小  17/42) 回数       29,265  enforcement: false literal
+  36 問 (小  14/42) 回数       35,969  enforcement: true literal
+  36 問 (小  15/42) 回数        4,963  exactly_one: singleton
+  36 問 (小  15/42) 回数       21,144  linear2: implied ax + by = cte has only one solution
+  35 問 (小  10/42) 回数       16,509  linear: doubleton free
+  35 問 (小   8/42) 回数       51,819  linear: negative reified and
+  34 問 (小  15/42) 回数      437,709  domination: added implications
+  34 問 (小  10/42) 回数        5,057  linear: extracted at most one (max)
+  34 問 (小  13/42) 回数       75,018  variables: add encoding constraint
+  33 問 (小  17/42) 回数       22,289  at_most_one: satisfied
+  33 問 (小  13/42) 回数       63,286  new_bool: integer encoding
+  32 問 (小  14/42) 回数        6,395  at_most_one: empty or all false
+  32 問 (小  11/42) 回数       46,417  linear: small Boolean expression
+  31 問 (小  11/42) 回数        1,927  exactly_one: satisfied
+  31 問 (小   3/42) 回数        4,581  linear matrix: common amo rectangle
+  30 問 (小  14/42) 回数       95,279  TODO linear2: convert ax + by != cte to clauses for large domains
+  30 問 (小   4/42) 回数          498  linear: reduced variable domains in derived constraint
+  30 問 (小  13/42) 回数       40,501  linear: simplified rhs
+  29 問 (小   8/42) 回数       69,792  domination: in at most one
+  29 問 (小  10/42) 回数        1,886  linear1: always true
+  28 問 (小  10/42) 回数       96,086  TODO dual: tighten at most one
+  28 問 (小   4/42) 回数        2,455  at_most_one: resolved two constraints with opposite literal
+  27 問 (小  11/42) 回数       50,986  bool_or: fixed literals
+  27 問 (小   1/42) 回数        2,095  linear matrix: common horizontal rectangle
+  26 問 (小  11/42) 回数      118,161  bool_or: removed enforcement literal
+  25 問 (小  10/42) 回数       18,754  domination: in exactly one
+  25 問 (小   9/42) 回数       10,968  exactly_one: size two
+  25 問 (小  10/42) 回数        9,988  exactly_one: x and not(x)
+  25 問 (小   9/42) 回数       10,609  linear: variable substitution 2
+  24 問 (小  13/42) 回数        9,336  linear: enforcement literal in expression
+  23 問 (小  14/42) 回数       46,445  TODO linear2: contains a boolean
+  23 問 (小  10/42) 回数       31,730  domination: fixed to lb.
+  23 問 (小   7/42) 回数        2,299  linear + amo: fixed literal implied by enforcement
+  23 問 (小   5/42) 回数        9,910  linear + amo: trivial linear constraint
+  22 問 (小   6/42) 回数        1,156  linear: never in domain
+  22 問 (小  12/42) 回数       13,937  linear: singleton column
+  22 問 (小   8/42) 回数          865  linear: tightened into equality
+  21 問 (小  15/42) 回数       35,133  duplicate: removed enforced constraint
+  21 問 (小   3/42) 回数      101,049  linear: negative at most one
+  21 問 (小  12/42) 回数        5,570  variables with 2 values: new affine relation
+  19 問 (小   6/42) 回数        2,729  setppc: exactly_one included in linear
+  19 問 (小   6/42) 回数        2,415  setppc: reduced linear coefficients
+  19 問 (小   3/42) 回数           25  symmetry: added orbit symmetry breaking implications
+  18 問 (小   6/42) 回数        2,457  linear inclusion: sparsify superset
+  18 問 (小   6/42) 回数       10,804  linear: simplify using approximate gcd
+  17 問 (小   5/42) 回数        1,457  linear inclusion: redundant included constraint
+  17 問 (小   5/42) 回数       31,065  linear: advanced coefficient strenghtening
+  16 問 (小   7/42) 回数       44,300  TODO dual: add implied bound
+  16 問 (小   2/42) 回数        7,084  TODO linear inclusion: superset is equality
+  16 問 (小   7/42) 回数        1,006  linear: extracted at most one (min)
+  15 問 (小   9/42) 回数       55,757  bool_or: only one literal
+  15 問 (小   4/42) 回数          199  linear + amo: empty after processing
+  15 問 (小  11/42) 回数       11,540  linear1: transformed to implication
+  15 問 (小   6/42) 回数       22,192  linear: coefficient strenghtening
+  15 問 (小   8/42) 回数        5,387  new_bool: var with 2 values
+  15 問 (小   4/42) 回数        5,167  probing: simplified enforcement list
+  15 問 (小   8/42) 回数        5,387  variables with 2 values: create encoding literal
+  15 問 (小  11/42) 回数          179  variables: canonicalize affine domain
+  14 問 (小   7/42) 回数       10,140  duplicate: removed duplicated column
+  14 問 (小   4/42) 回数        1,037  encoding: extracted from linear
+  13 問 (小   3/42) 回数       18,544  at_most_one: singleton
+  13 問 (小   3/42) 回数        6,283  domination: reduced ub.
+  13 問 (小   4/42) 回数          410  linear: variable substitution 0
+  13 問 (小   6/42) 回数        3,946  linear: variable substitution 3
+  12 問 (小   7/42) 回数       39,800  linear: positive reified and
+  12 問 (小   5/42) 回数       13,082  linear: remove irrelevant part
+  11 問 (小   7/42) 回数        1,796  bool_and: fixed literals
+  11 問 (小   6/42) 回数       10,448  clauses: transformed into exactly one
+  11 問 (小   5/42) 回数        3,441  dual: equivalent Boolean in near-duplicate constraints
+  11 問 (小   4/42) 回数          633  encoding: reduced target domain
+  11 問 (小   4/42) 回数          164  linear inclusion: redundant containing constraint
+  11 問 (小   3/42) 回数          574  symmetry: fixed all but one to false in orbitope row
+  11 問 (小   6/42) 回数          942  variables: both boolean and its negation fix the same variable
+  11 問 (小   7/42) 回数          810  variables: removable enforcement literal
+  10 問 (小   7/42) 回数       41,218  TODO dual: make linear1 equiv
+  10 問 (小   3/42) 回数      300,183  incompatible linear: add implication
+  10 問 (小   3/42) 回数          525  linear + amo: added implications
+  10 問 (小   2/42) 回数        2,332  linear with partial amo: constant coeff
+  10 問 (小   5/42) 回数          175  variables: only used in objective and in encodings
+   9 問 (小   2/42) 回数          275  at_most_one: x and not(x)
+   9 問 (小   6/42) 回数        2,621  bool_and: non-reified
+   9 問 (小   6/42) 回数        2,038  bool_or: singleton
+   9 問 (小   5/42) 回数      122,470  dual: add implication
+   9 問 (小   6/42) 回数        1,666  dual: affine relation
+   9 問 (小   2/42) 回数          684  linear + amo: detect hidden AMO
+   9 問 (小   0/42) 回数           56  linear matrix: defining equation for common rectangle
+   9 問 (小   4/42) 回数          293  variables: reduce domain to encoded values
+   8 問 (小   7/42) 回数        4,677  TODO duplicate: skipped identical encoding constraints
+   8 問 (小   1/42) 回数          273  TODO linear matrix: reuse defining constraint
+   8 問 (小   1/42) 回数       83,629  TODO variables: linear1 with multiple enforcement literals
+   8 問 (小   6/42) 回数        9,733  enforcement: literal not used
+   8 問 (小   4/42) 回数          403  linear + amo: removed enforcement literal
+   8 問 (小   6/42) 回数        4,738  linear2: boolean with one feasible value
+   8 問 (小   4/42) 回数          326  variables: only used in value and order encodings
+   7 問 (小   2/42) 回数          173  TODO linear matrix: reuse exo constraint
+   7 問 (小   4/42) 回数          717  diophantine: reformulated equality
+   7 問 (小   5/42) 回数          196  exactly_one: size one
+   7 問 (小   0/42) 回数            7  presolve: 1 unused variables removed.
+   7 問 (小   5/42) 回数          176  variables with 2 values: register other encoding
+   7 問 (小   6/42) 回数          579  variables: detected encoding of a complex domain with multiple linear1
+   7 問 (小   3/42) 回数        2,164  variables: detected fully encoded domain
+   6 問 (小   2/42) 回数        1,486  independent linear: with enforcement, but solved by DP
+   6 問 (小   0/42) 回数        5,379  linear: only two odd Booleans in equality
+   6 問 (小   3/42) 回数       29,541  new_bool: order encoding
+   6 問 (小   1/42) 回数          816  setppc: fixed variables
+   6 問 (小   2/42) 回数          305  setppc: removed trivial linear constraint
+   5 問 (小   3/42) 回数        2,955  affine: fixed
+   5 問 (小   1/42) 回数          112  at_most_one: dominated singleton
+   5 問 (小   5/42) 回数          142  bool_and: removed duplicate literal
+   5 問 (小   3/42) 回数          937  bool_and: setting unused literal in rhs to true
+   5 問 (小   2/42) 回数          124  domination: dual strenghtening using dominance
+   5 問 (小   5/42) 回数          461  duplicate: identical constraint with implied enforcements
+   5 問 (小   0/42) 回数            6  duplicate: linear constraint parallel to objective
+   5 問 (小   0/42) 回数            5  duplicate: updated objective domain
+   5 問 (小   1/42) 回数       24,420  linear: all equivalent!
+   5 問 (小   4/42) 回数          673  linear: coefficient strengthening by increasing it
+   5 問 (小   1/42) 回数        1,484  new_bool: with conjunction
+
+## 仕組みごと: 当てはめた問題の数 (全部 / 列の比 < 0.9 の問題) と回数の和
+
+双対の固定・支配                                  151 問 / 小  37 問 (小は 42 問) 回数    1,320,142
+2 変数の等式の代入 (affine)                       119 問 / 小  33 問 (小は 42 問) 回数    1,598,626
+重複した行・列                                   157 問 / 小  39 問 (小は 42 問) 回数      733,405
+プロービング                                     61 問 / 小  24 問 (小は 42 問) 回数      300,379
+対称性                                        47 問 / 小  11 問 (小は 42 問) 回数       19,176
+使わない変数の消去                                 216 問 / 小  42 問 (小は 42 問) 回数        1,153
+行の支配・包含 (setppc・at_most_one)              145 問 / 小  36 問 (小は 42 問) 回数    1,116,336
+論理の制約への言い換え (Gm3w の受け持ち)                  188 問 / 小  38 問 (小は 42 問) 回数   10,515,150
+共通部分のくくり出し (JhRi の受け持ち)                    69 問 / 小  10 問 (小は 42 問) 回数       44,154
+そのほか                                      200 問 / 小  41 問 (小は 42 問) 回数    3,394,779
+
+## 段ごと: 回った問題・数えの和・秒の和
+
+PresolveToFixPoint                             216 問     266.9 秒  num_loops=5,951, num_dual_strengthening=3,493
+Probe                                          162 問      77.0 秒  new_binary_clauses=19,254,285, probed=9,678,692, new_bounds=90,929, fixed_bools=39,597
+DetectDominanceRelations                       216 問      61.8 秒
+ProcessAtMostOneAndLinear                      216 問      24.4 秒  num_changes=22,916
+ProcessSetPPC                                  216 問      16.8 秒  relevant_constraints=19,796,815, num_inclusions=5,855,401
+FindBigAtMostOneAndLinearOverlap               197 問      15.6 秒  saved_nz=388,856, blocks=2,265
+ExpandObjective                                211 問      15.2 秒  entries=1,328,015,202, tight_variables=3,835,838, tight_constraints=299,121, expands=38,679
+DetectDuplicateConstraints                     216 問      13.2 秒  duplicates=401,918
+DetectDuplicateConstraintsWithDifferentEnforcements  216 問      13.1 秒  without_enforcements=83,113
+MaxClique                                      187 問      11.3 秒
+DetectDominatedLinearConstraints               216 問      10.6 秒  relevant_constraints=2,222,341, num_inclusions=494,432, num_redundant=4,084
+DetectDuplicateColumns                         216 問       9.8 秒  num_removed_vars=10,140, num_equiv_classes=2,194
+FindBigVerticalLinearOverlap                   203 問       8.7 秒  saved_nz=1,739,125, blocks=11,096
+TransformClausesToExactlyOne                   215 問       7.9 秒  num_amos=14,660,039, num_clauses=2,947,941, num_checked=2,947,941, num_transformed=858
+FindBigHorizontalLinearOverlap                 207 問       4.9 秒  linears=1,192,801, saved_nz=1,053,298, blocks=1,620
+MergeClauses                                   216 問       3.4 秒  num_saved_literals=3,527,015, num_collisions=483,356, num_merges=483,356
+DetectEncodedComplexDomains                    216 問       2.2 秒
+FindAlmostIdenticalLinearConstraints           216 問       1.8 秒  num_tested_pairs=108,977, found=3,277
+DetectDifferentVariables                       216 問       1.7 秒  different=3,484, size=3, cliques=1
+ExtractEncodingFromLinear                      216 問       0.7 秒  potential_supersets=566,275, literals=426,450, potential_subsets=62,090, multiple_terms=14,850
+MergeNoOverlap2D                               216 問       0.5 秒
+MergeNoOverlap                                 216 問       0.4 秒
+
+## 対称性 (CP-SAT のログの [Symmetry] 行のある問題)
+
+10teams                      CP-SAT: [Symmetry] #generators: 2, average support size: 640 | [Symmetry] 520 orbits on 1120 variables with sizes: 4,4,4,4,4,4,4,4,4,4,... | [Symmetry] Num fixable by binary propagation in orbit: 3 / 4  当方: none (0.00s, work 85740, search 0, verify 0, detect 0.00s, refine 0.00s, log wor
+30n20b8                      CP-SAT: [Symmetry] #generators: 19, average support size: 2 | [Symmetry] 19 orbits on 38 variables with sizes: 2,2,2,2,2,2,2,2,2,2,... | [Symmetry] Found orbitope of size 1 x 2  当方: none (0.02s, work 382524, search 0, verify 0, detect 0.02s, refine 0.01s, log wo
+academictimetablesmall       CP-SAT: [Symmetry] #generators: 522, average support size: 84.6667 | [Symmetry] 2939 orbits on 20687 variables with sizes: 48,48,48,48,48,48,48,48,48,48,... | [Symmetry] Num fixable by binary propagation in orbit: 47 / 48  当方:
+assign1-5-8                  CP-SAT: [Symmetry] #generators: 12, average support size: 22 | [Symmetry] 29 orbits on 134 variables with sizes: 16,12,8,8,8,8,4,4,4,4,... | [Symmetry] Num fixable by binary propagation in orbit: 3 / 16  当方: 12 generators, 29 orbits on 134 columns, 0 lex-leader rows (0.00s, work 225843,
+bab2                         CP-SAT: [Symmetry] #generators: 1, average support size: 12190 | [Symmetry] 6095 orbits on 12190 variables with sizes: 2,2,2,2,2,2,2,2,2,2,...  当方: 3 generators, 18480 orbits on 36960 columns, 0 lex-leader rows (1.91s, work 4386
+bab6                         CP-SAT: [Symmetry] #generators: 5, average support size: 6886 | [Symmetry] 17215 orbits on 34430 variables with sizes: 2,2,2,2,2,2,2,2,2,2,... | [Symmetry] Found orbitope of size 3443 x 2  当方: 5 generators, 17220 orbits on 34440 columns, 0 lex-leader rows (1.41s, work 3791
+beasleyC3                    CP-SAT: [Symmetry] #generators: 151, average support size: 2 | [Symmetry] 10 orbits on 161 variables with sizes: 23,21,18,18,16,16,15,15,11,8 | [Symmetry] Found orbitope of size 1 x 11  当方: none (0.00s, work 92309, search 0, verify 0, detect 0.00s, refine 0.00s, log wor
+brazil3                      CP-SAT: [Symmetry] #generators: 150, average support size: 81.8667 | [Symmetry] 1088 orbits on 5496 variables with sizes: 18,18,18,18,18,18,18,18,18,18,... | [Symmetry] Num fixable by binary propagation in orbit: 11 / 18  当方: 77 generators, 1101 orbits on 5531 columns, 0 lex-leader rows (1.08s, work 67654
+chromaticindex1024-7         CP-SAT: [Symmetry] #generators: 4, average support size: 27672 | [Symmetry] 18426 orbits on 73728 variables with sizes: 8,8,8,8,8,8,4,4,4,4,... | [Symmetry] Num fixable by binary propagation in orbit: 3 / 8  当方: 4 generators, 18426 orbits on 73728 columns, 0 lex-leader rows (18.53s, work 143
+chromaticindex512-7          CP-SAT: [Symmetry] #generators: 4, average support size: 13848 | [Symmetry] 9210 orbits on 36864 variables with sizes: 8,8,8,8,8,8,4,4,4,4,... | [Symmetry] Num fixable by binary propagation in orbit: 4 / 8  当方: 3 generators, 9210 orbits on 36864 columns, 0 lex-leader rows (4.65s, work 37040
+co-100                       CP-SAT: [Symmetry] #generators: 2192, average support size: 2 | [Symmetry] 1797 orbits on 3989 variables with sizes: 3,3,3,3,3,3,3,3,3,3,... | [Symmetry] Num fixable by binary propagation in orbit: 2 / 3  当方: 2 generators, 2 orbits on 4 columns, 0 lex-leader rows (0.75s, work 16275968, se
+cod105                       CP-SAT: [Symmetry] #generators: 11, average support size: 578.909 | [Symmetry] 1 orbits on 1024 variables with sizes: 1024 | [Symmetry] Num fixable by binary propagation in orbit: 385 / 1024  当方: 11 generators, 1 orbits on 1024 columns, 0 lex-leader rows (1.04s, work 14405787
+comp07-2idx                  CP-SAT: [Symmetry] #generators: 21, average support size: 34.381 | [Symmetry] 359 orbits on 720 variables with sizes: 3,3,2,2,2,2,2,2,2,2,... | [Symmetry] Found orbitope of size 31 x 2  当方: 35 generators, 373 orbits on 748 columns, 0 lex-leader rows (0.35s, work 4944970
+comp21-2idx                  CP-SAT: [Symmetry] #generators: 37, average support size: 3.62162 | [Symmetry] 51 orbits on 118 variables with sizes: 8,4,4,4,3,3,3,3,2,2,... | [Symmetry] Found orbitope of size 1 x 8  当方: 95 generators, 105 orbits on 230 columns, 0 lex-leader rows (0.36s, work 7519707
+cryptanalysiskb128n5obj16    CP-SAT: [Symmetry] #generators: 9116, average support size: 2 | [Symmetry] 4560 orbits on 13676 variables with sizes: 3,3,3,3,3,3,3,3,3,3,... | [Symmetry] Found orbitope of size 1 x 3  当方: 107 generators, 105 orbits on 338 columns, 11 lex-leader rows (2.65s, work 39580
+cvs16r128-89                 CP-SAT: [Symmetry] #generators: 111, average support size: 60.3784 | [Symmetry] 211 orbits on 3472 variables with sizes: 32,32,32,32,32,32,16,16,16,16,... | [Symmetry] Num fixable by binary propagation in orbit: 30 / 32  当方: 21 generators, 211 orbits on 3472 columns, 0 lex-leader rows (0.03s, work 805424
+decomp2                      CP-SAT: [Symmetry] #generators: 216, average support size: 128.009 | [Symmetry] 262 orbits on 8473 variables with sizes: 576,288,288,288,224,192,192,160,128,128,... | [Symmetry] Num fixable by binary propagation in orbit: 30 / 576  当方:
+drayage-100-23               CP-SAT: [Symmetry] #generators: 77, average support size: 269.403 | [Symmetry] 131 orbits on 6800 variables with sizes: 1600,40,40,40,40,40,40,40,40,40,... | [Symmetry] Num fixable by binary propagation in orbit: 78 / 1600  当方: none (0.00s, work 35682, search 0, verify 0, detect 0.00s, refine 0.00s, log wor
+drayage-25-23                CP-SAT: [Symmetry] #generators: 77, average support size: 269.403 | [Symmetry] 131 orbits on 6800 variables with sizes: 1600,40,40,40,40,40,40,40,40,40,... | [Symmetry] Num fixable by binary propagation in orbit: 78 / 1600  当方: none (0.00s, work 37053, search 0, verify 0, detect 0.00s, refine 0.00s, log wor
+ex10                         CP-SAT: [Symmetry] #generators: 3, average support size: 10642.7 | [Symmetry] 3977 orbits on 15936 variables with sizes: 8,8,8,8,8,8,8,4,4,4,... | [Symmetry] Num fixable by binary propagation in orbit: 4 / 8  当方: 2 generators, 2 orbits on 12 columns, 0 lex-leader rows (0.01s, work 74496, sear
+ex9                          CP-SAT: [Symmetry] #generators: 92, average support size: 188 | [Symmetry] 2118 orbits on 8560 variables with sizes: 8,8,8,8,8,8,8,8,8,8,... | [Symmetry] Num fixable by binary propagation in orbit: 7 / 8  当方: none (0.00s, work 0, search 0, verify 0, detect 0.00s, refine 0.00s, log work 0)
+fast0507                     CP-SAT: [Symmetry] #generators: 565, average support size: 2 | [Symmetry] 549 orbits on 1114 variables with sizes: 3,3,3,3,3,3,3,3,3,3,... | [Symmetry] Found orbitope of size 1 x 2  当方: 1 generators, 2 orbits on 4 columns, 0 lex-leader rows (0.08s, work 1452728, sea
+fastxgemm-n2r6s0t2           CP-SAT: [Symmetry] #generators: 2, average support size: 96 | [Symmetry] 48 orbits on 144 variables with sizes: 3,3,3,3,3,3,3,3,3,3,... | [Symmetry] Found orbitope of size 48 x 2  当方: 4 generators, 32 orbits on 296 columns, 0 lex-leader rows (0.30s, work 10051269,
+fiball                       CP-SAT: [Symmetry] #generators: 1812, average support size: 30.8245 | [Symmetry] 2644 orbits on 30571 variables with sizes: 120,120,120,120,120,120,120,120,120,120,... | [Symmetry] Found orbitope of size 43 x 18  当方: none (0.00s, work 119691, search 0, verify 0, detect 0.00s, refine 0.00s, log wo
+glass4                       CP-SAT: [Symmetry] #generators: 1, average support size: 2 | [Symmetry] 1 orbits on 2 variables with sizes: 2 | [Symmetry] Num fixable by intersecting at_most_one with orbits: 1 largest_orbit: 2  当方: 1 generators, 1 orbits on 2 columns, 0 lex-leader rows (0.00s, work 15737, searc
+graph20-20-1rand             CP-SAT: [Symmetry] #generators: 36, average support size: 114 | [Symmetry] 57 orbits on 2109 variables with sizes: 37,37,37,37,37,37,37,37,37,37,... | [Symmetry] Num fixable by intersecting at_most_one with orbits: 36 largest_orbit: 37  当方: 36 generators, 52 orbits on 1924 columns, 0 lex-leader rows (0.08s, work 1190253
+highschool1-aigio            CP-SAT: [Symmetry] #generators: 393, average support size: 135.399 | [Symmetry] 11264 orbits on 37765 variables with sizes: 11,11,11,11,11,11,11,11,11,11,... | [Symmetry] Num fixable by intersecting at_most_one with orbits: 22 largest_orbit: 11  当方: 21 generators, 735 orbits on 1470 columns, 0 lex-leader rows (4.84s, work 427924
+icir97_tension               CP-SAT: [Symmetry] #generators: 31, average support size: 2 | [Symmetry] 31 orbits on 62 variables with sizes: 2,2,2,2,2,2,2,2,2,2,... | [Symmetry] Found orbitope of size 1 x 2  当方: none (0.00s, work 0, search 0, verify 0, detect 0.00s, refine 0.00s, log work 0)
+irish-electricity            CP-SAT: [Symmetry] #generators: 11, average support size: 1296.91 | [Symmetry] 6190 orbits on 13323 variables with sizes: 3,3,3,3,3,3,3,3,3,3,... | [Symmetry] Found orbitope of size 575 x 2  当方: 11 generators, 7066 orbits on 15169 columns, 0 lex-leader rows (1.08s, work 4625
+k1mushroom                   CP-SAT: [Symmetry] #generators: 1589, average support size: 2.76652 | [Symmetry] 1476 orbits on 3625 variables with sizes: 6,6,6,6,6,6,6,6,6,6,... | [Symmetry] Found orbitope of size 49 x 2  当方: 2 generators, 417 orbits on 834 columns, 0 lex-leader rows (1.07s, work 48738226
+lectsched-5-obj              CP-SAT: [Symmetry] #generators: 331, average support size: 3.49245 | [Symmetry] 428 orbits on 1006 variables with sizes: 9,9,8,7,7,6,6,6,6,6,... | [Symmetry] Found orbitope of size 2 x 2  当方: none (0.00s, work 0, search 0, verify 0, detect 0.00s, refine 0.00s, log work 0)
+map10                        CP-SAT: [Symmetry] #generators: 40, average support size: 2 | [Symmetry] 39 orbits on 79 variables with sizes: 3,2,2,2,2,2,2,2,2,2,... | [Symmetry] Found orbitope of size 1 x 2  当方: 13 generators, 11 orbits on 24 columns, 0 lex-leader rows (0.33s, work 3520522,
+map16715-04                  CP-SAT: [Symmetry] #generators: 40, average support size: 2 | [Symmetry] 39 orbits on 79 variables with sizes: 3,2,2,2,2,2,2,2,2,2,... | [Symmetry] Found orbitope of size 1 x 2  当方: 13 generators, 11 orbits on 24 columns, 0 lex-leader rows (0.32s, work 3520522,
+mas74                        CP-SAT: [Symmetry] #generators: 1, average support size: 2 | [Symmetry] 1 orbits on 2 variables with sizes: 2 | [Symmetry] #generators: 1, average support size: 2  当方: 2 generators, 2 orbits on 4 columns, 0 lex-leader rows (0.00s, work 7148, search
+mcsched                      CP-SAT: [Symmetry] #generators: 15, average support size: 6 | [Symmetry] 45 orbits on 90 variables with sizes: 2,2,2,2,2,2,2,2,2,2,... | [Symmetry] Found orbitope of size 3 x 2  当方: 15 generators, 45 orbits on 90 columns, 0 lex-leader rows (0.01s, work 175785, s
+misc07                       CP-SAT: [Symmetry] #generators: 2, average support size: 158 | [Symmetry] 79 orbits on 237 variables with sizes: 3,3,3,3,3,3,3,3,3,3,... | [Symmetry] Num fixable by intersecting at_most_one with orbits: 18 largest_orbit: 3  当方: 2 generators, 79 orbits on 237 columns, 0 lex-leader rows (0.01s, work 114275, s
+mushroom-best                CP-SAT: [Symmetry] #generators: 11, average support size: 219.636 | [Symmetry] 1056 orbits on 2214 variables with sizes: 6,6,6,6,6,6,6,6,6,6,... | [Symmetry] Found orbitope of size 50 x 3  当方: 11 generators, 1064 orbits on 2233 columns, 0 lex-leader rows (0.35s, work 17799
+mzzv11                       CP-SAT: [Symmetry] #generators: 1, average support size: 2 | [Symmetry] 1 orbits on 2 variables with sizes: 2 | [Symmetry] Num fixable by intersecting at_most_one with orbits: 1 largest_orbit: 2  当方: 4 generators, 4 orbits on 8 columns, 0 lex-leader rows (0.07s, work 1597084, sea
+n2seq36q                     CP-SAT: [Symmetry] #generators: 31, average support size: 467.548 | [Symmetry] 7133 orbits on 14380 variables with sizes: 4,4,4,4,4,4,4,4,4,4,... | [Symmetry] Found orbitope of size 57 x 2  当方: 31 generators, 7133 orbits on 14380 columns, 0 lex-leader rows (0.31s, work 6933
+n5-3                         CP-SAT: [Symmetry] #generators: 5, average support size: 68.4 | [Symmetry] 129 orbits on 300 variables with sizes: 3,3,3,3,3,3,3,3,3,3,... | [Symmetry] Found orbitope of size 42 x 3  当方: none (0.00s, work 20, search 0, verify 0, detect 0.00s, refine 0.00s, log work 2
+neos-1171448                 CP-SAT: [Symmetry] #generators: 62, average support size: 156 | [Symmetry] 78 orbits on 4914 variables with sizes: 63,63,63,63,63,63,63,63,63,63,... | [Symmetry] Found orbitope of size 78 x 63  当方: 62 generators, 78 orbits on 4914 columns, 0 lex-leader rows (0.18s, work 1102247
+neos-1171737                 CP-SAT: [Symmetry] #generators: 29, average support size: 156 | [Symmetry] 78 orbits on 2340 variables with sizes: 30,30,30,30,30,30,30,30,30,30,... | [Symmetry] Found orbitope of size 78 x 30  当方: 29 generators, 78 orbits on 2340 columns, 0 lex-leader rows (0.04s, work 2532948
+neos-1354092                 CP-SAT: [Symmetry] #generators: 28, average support size: 896.429 | [Symmetry] 2044 orbits on 14462 variables with sizes: 21,21,14,14,14,14,14,14,14,14,... | [Symmetry] Num fixable by binary propagation in orbit: 6 / 21  当方: 28 generators, 1926 orbits on 13636 columns, 0 lex-leader rows (0.37s, work 1685
+neos-1456979                 CP-SAT: [Symmetry] #generators: 4, average support size: 1838 | [Symmetry] 919 orbits on 4595 variables with sizes: 5,5,5,5,5,5,5,5,5,5,... | [Symmetry] Num fixable by intersecting at_most_one with orbits: 140 largest_orbit: 5  当方: 4 generators, 919 orbits on 4595 columns, 0 lex-leader rows (0.02s, work 623055,
+neos-2746589-doon            CP-SAT: [Symmetry] #generators: 10497, average support size: 18.7808 | [Symmetry] 6249 orbits on 77233 variables with sizes: 228,228,228,228,216,190,190,190,190,190,... | [Symmetry] Num fixable by binary propagation in orbit: 42 / 228  当方: 65 generators, 2930 orbits on 34722 columns, 0 lex-leader rows (1.90s, work 4597
+neos-2978193-inde            CP-SAT: [Symmetry] #generators: 5, average support size: 5200 | [Symmetry] 5200 orbits on 18200 variables with sizes: 4,4,4,4,4,4,4,4,4,4,... | [Symmetry] Num fixable by binary propagation in orbit: 3 / 4  当方: 5 generators, 5200 orbits on 18200 columns, 0 lex-leader rows (0.04s, work 10134
+neos-3381206-awhea           CP-SAT: [Symmetry] #generators: 474, average support size: 10 | [Symmetry] 5 orbits on 2375 variables with sizes: 475,475,475,475,475 | [Symmetry] Found orbitope of size 5 x 475  当方: 474 generators, 5 orbits on 2375 columns, 0 lex-leader rows (0.35s, work 4318704
+neos-3402294-bobin           CP-SAT: [Symmetry] #generators: 6, average support size: 326.667 | [Symmetry] 82 orbits on 774 variables with sizes: 24,24,24,24,24,24,24,24,24,24,... | [Symmetry] Num fixable by binary propagation in orbit: 2 / 24  当方: 2 generators, 120 orbits on 768 columns, 0 lex-leader rows (0.18s, work 6879734,
+neos-3555904-turama          CP-SAT: [Symmetry] #generators: 844, average support size: 2.72275 | [Symmetry] 1149 orbits on 2298 variables with sizes: 2,2,2,2,2,2,2,2,2,2,... | [Symmetry] Num fixable by intersecting at_most_one with orbits: 77 largest_orbit: 2  当方: 51 generators, 51 orbits on 102 columns, 0 lex-leader rows (22.83s, work 4232970
+neos-3656078-kumeu           CP-SAT: [Symmetry] #generators: 6, average support size: 845.333 | [Symmetry] 1345 orbits on 3881 variables with sizes: 5,5,5,5,5,5,5,5,5,5,... | [Symmetry] Found orbitope of size 397 x 5  当方: 6 generators, 1198 orbits on 3482 columns, 0 lex-leader rows (0.07s, work 253599
+neos-4738912-atrato          CP-SAT: [Symmetry] #generators: 2, average support size: 96 | [Symmetry] 96 orbits on 192 variables with sizes: 2,2,2,2,2,2,2,2,2,2,... | [Symmetry] Found orbitope of size 48 x 2  当方: 2 generators, 96 orbits on 192 columns, 0 lex-leader rows (0.01s, work 215240, s
+neos-4954672-berkel          CP-SAT: [Symmetry] #generators: 58, average support size: 2 | [Symmetry] 58 orbits on 116 variables with sizes: 2,2,2,2,2,2,2,2,2,2,... | [Symmetry] Found orbitope of size 1 x 2  当方: none (0.00s, work 26655, search 0, verify 0, detect 0.00s, refine 0.00s, log wor
+neos-5093327-huahum          CP-SAT: [Symmetry] #generators: 4, average support size: 6 | [Symmetry] 12 orbits on 24 variables with sizes: 2,2,2,2,2,2,2,2,2,2,... | [Symmetry] Found orbitope of size 2 x 2  当方: 65 generators, 232 orbits on 464 columns, 0 lex-leader rows (1.54s, work 4829805
+neos-787933                  CP-SAT: [Symmetry] #generators: 318, average support size: 2 | [Symmetry] 235 orbits on 553 variables with sizes: 8,6,6,6,5,5,5,4,4,4,... | [Symmetry] Found orbitope of size 1 x 2  当方: none (0.00s, work 235446, search 0, verify 0, detect 0.00s, refine 0.00s, log wo
+neos-827175                  CP-SAT: [Symmetry] #generators: 121, average support size: 350 | [Symmetry] 175 orbits on 21350 variables with sizes: 122,122,122,122,122,122,122,122,122,122,... | [Symmetry] Num fixable by intersecting at_most_one with orbits: 121 largest_orbit: 122  当方: 121 generators, 259 orbits on 31598 columns, 0 lex-leader rows (1.08s, work 4584
+neos-911970                  CP-SAT: [Symmetry] #generators: 17, average support size: 74 | [Symmetry] 259 orbits on 888 variables with sizes: 6,6,6,6,6,6,6,6,6,6,... | [Symmetry] Num fixable by intersecting at_most_one with orbits: 17 largest_orbit: 6  当方: 17 generators, 259 orbits on 888 columns, 0 lex-leader rows (0.01s, work 132196,
+neos-933966                  CP-SAT: [Symmetry] #generators: 34, average support size: 596.765 | [Symmetry] 1314 orbits on 7837 variables with sizes: 18,18,18,18,18,18,18,18,18,18,... | [Symmetry] Num fixable by intersecting at_most_one with orbits: 11 largest_orbit: 18  当方: 12 generators, 1709 orbits on 7837 columns, 0 lex-leader rows (0.16s, work 23369
+neos-950242                  CP-SAT: [Symmetry] #generators: 23, average support size: 2228.17 | [Symmetry] 46 orbits on 4272 variables with sizes: 552,552,552,552,552,552,24,24,24,24,... | [Symmetry] Num fixable by binary propagation in orbit: 22 / 552  当方: 7 generators, 238 orbits on 2192 columns, 0 lex-leader rows (0.66s, work 3921897
+neos-957323                  CP-SAT: [Symmetry] #generators: 231, average support size: 484.857 | [Symmetry] 1575 orbits on 57576 variables with sizes: 97,97,97,97,97,97,97,97,97,97,... | [Symmetry] Num fixable by binary propagation in orbit: 96 / 97  当方: none (0.00s, work 115893, search 0, verify 0, detect 0.00s, refine 0.00s, log wo
+neos-960392                  CP-SAT: [Symmetry] #generators: 284, average support size: 689.81 | [Symmetry] 876 orbits on 58444 variables with sizes: 4365,4365,1890,1800,1800,1455,1455,1125,1125,990,... | [Symmetry] Num fixable by binary propagation in orbit: 140 / 4365  当方: 52 generators, 134 orbits on 1565 columns, 0 lex-leader rows (0.25s, work 559107
+neos8                        CP-SAT: [Symmetry] #generators: 1306, average support size: 2 | [Symmetry] 1234 orbits on 2540 variables with sizes: 6,6,6,6,6,6,6,6,6,6,... | [Symmetry] Found orbitope of size 1 x 6  当方: none (0.01s, work 228748, search 0, verify 0, detect 0.01s, refine 0.00s, log wo
+net12                        CP-SAT: [Symmetry] #generators: 4, average support size: 31 | [Symmetry] 62 orbits on 124 variables with sizes: 2,2,2,2,2,2,2,2,2,2,... | [Symmetry] Found orbitope of size 15 x 2  当方: none (0.02s, work 739088, search 0, verify 0, detect 0.02s, refine 0.01s, log wo
+noswot                       CP-SAT: [Symmetry] #generators: 3, average support size: 54 | [Symmetry] 27 orbits on 108 variables with sizes: 4,4,4,4,4,4,4,4,4,4,... | [Symmetry] Num fixable by intersecting at_most_one with orbits: 3 largest_orbit: 4  当方: 3 generators, 24 orbits on 96 columns, 0 lex-leader rows (0.00s, work 10502, sea
+ns1116954                    CP-SAT: [Symmetry] #generators: 15, average support size: 1621.07 | [Symmetry] 1950 orbits on 9459 variables with sizes: 42,42,42,42,42,42,28,28,28,28,... | [Symmetry] Num fixable by binary propagation in orbit: 16 / 42  当方:
+ns1208400                    CP-SAT: [Symmetry] #generators: 6, average support size: 1069.33 | [Symmetry] 374 orbits on 2536 variables with sizes: 24,24,24,24,24,24,24,24,24,24,... | [Symmetry] Num fixable by binary propagation in orbit: 11 / 24  当方: 5 generators, 656 orbits on 2316 columns, 0 lex-leader rows (0.25s, work 1383997
+nu25-pr12                    CP-SAT: [Symmetry] #generators: 5, average support size: 104 | [Symmetry] 208 orbits on 468 variables with sizes: 3,3,3,3,3,3,3,3,3,3,... | [Symmetry] Found orbitope of size 52 x 2  当方: 1 generators, 58 orbits on 116 columns, 0 lex-leader rows (0.01s, work 642483, s
+nursesched-sprint02          CP-SAT: [Symmetry] #generators: 1, average support size: 20 | [Symmetry] 10 orbits on 20 variables with sizes: 2,2,2,2,2,2,2,2,2,2 | [Symmetry] Num fixable by intersecting at_most_one with orbits: 1 largest_orbit: 2  当方: 1 generators, 10 orbits on 20 columns, 0 lex-leader rows (2.37s, work 4170817, s
+p0201                        CP-SAT: [Symmetry] #generators: 2, average support size: 175 | [Symmetry] 55 orbits on 190 variables with sizes: 4,4,4,4,4,4,4,4,4,4,... | [Symmetry] Num fixable by binary propagation in orbit: 1 / 4  当方: 4 generators, 55 orbits on 190 columns, 0 lex-leader rows (0.00s, work 47262, se
+physiciansched3-3            CP-SAT: [Symmetry] #generators: 707, average support size: 2.07638 | [Symmetry] 213 orbits on 937 variables with sizes: 94,27,26,15,15,14,13,12,12,11,... | [Symmetry] Found orbitope of size 4 x 6  当方: 118 generators, 42 orbits on 176 columns, 0 lex-leader rows (1.18s, work 4020555
+piperout-08                  CP-SAT: [Symmetry] #generators: 15, average support size: 3.86667 | [Symmetry] 1 orbits on 30 variables with sizes: 30 | [Symmetry] Found orbitope of size 2 x 15  当方: 8 generators, 6 orbits on 14 columns, 0 lex-leader rows (0.05s, work 706837, sea
+piperout-27                  CP-SAT: [Symmetry] #generators: 30, average support size: 3.86667 | [Symmetry] 2 orbits on 60 variables with sizes: 30,30 | [Symmetry] Found orbitope of size 2 x 15  当方: none (0.01s, work 471550, search 0, verify 0, detect 0.01s, refine 0.01s, log wo
+proteindesign122trx11p8      CP-SAT: [Symmetry] #generators: 2078, average support size: 2 | [Symmetry] 781 orbits on 2859 variables with sizes: 7,7,7,7,7,7,7,7,7,7,... | [Symmetry] Found orbitope of size 1 x 6  当方: none (0.17s, work 2152542, search 0, verify 0, detect 0.17s, refine 0.03s, log w
+rail507                      CP-SAT: [Symmetry] #generators: 565, average support size: 2 | [Symmetry] 549 orbits on 1114 variables with sizes: 3,3,3,3,3,3,3,3,3,3,... | [Symmetry] Found orbitope of size 1 x 2  当方: 1 generators, 2 orbits on 4 columns, 0 lex-leader rows (0.09s, work 1719958, sea
+rout                         CP-SAT: [Symmetry] #generators: 4, average support size: 222 | [Symmetry] 111 orbits on 555 variables with sizes: 5,5,5,5,5,5,5,5,5,5,... | [Symmetry] Num fixable by intersecting at_most_one with orbits: 16 largest_orbit: 5  当方: 4 generators, 111 orbits on 555 columns, 0 lex-leader rows (0.00s, work 33496, s
+s100                         CP-SAT: [Symmetry] #generators: 604, average support size: 194.268 | [Symmetry] 41755 orbits on 94444 variables with sizes: 8,8,8,8,8,8,8,8,8,8,... | [Symmetry] Num fixable by binary propagation in orbit: 7 / 8  当方: 1 generators, 9795 orbits on 19590 columns, 0 lex-leader rows (1.90s, work 17242
+s250r10                      CP-SAT: [Symmetry] #generators: 8, average support size: 5540.5 | [Symmetry] 15496 orbits on 37324 variables with sizes: 9,9,6,6,6,6,6,6,6,6,... | [Symmetry] Num fixable by binary propagation in orbit: 8 / 9  当方: 4 generators, 4126 orbits on 11074 columns, 0 lex-leader rows (3.66s, work 88312
+savsched1                    CP-SAT: [Symmetry] #generators: 307, average support size: 147.642 | [Symmetry] 10479 orbits on 33142 variables with sizes: 19,19,19,19,19,19,19,19,19,19,... | [Symmetry] Found orbitope of size 87 x 3  当方: 14 generators, 430 orbits on 1140 columns, 0 lex-leader rows (5.03s, work 622872
+seymour                      CP-SAT: [Symmetry] #generators: 36, average support size: 2.05556 | [Symmetry] 32 orbits on 69 variables with sizes: 4,3,3,3,2,2,2,2,2,2,... | [Symmetry] Found orbitope of size 1 x 2  当方: none (0.00s, work 0, search 0, verify 0, detect 0.00s, refine 0.00s, log work 0)
+seymour1                     CP-SAT: [Symmetry] #generators: 36, average support size: 2.05556 | [Symmetry] 32 orbits on 69 variables with sizes: 4,3,3,3,2,2,2,2,2,2,... | [Symmetry] Found orbitope of size 1 x 2  当方: none (0.00s, work 0, search 0, verify 0, detect 0.00s, refine 0.00s, log work 0)
+sing326                      CP-SAT: [Symmetry] #generators: 2, average support size: 3849 | [Symmetry] 3849 orbits on 7698 variables with sizes: 2,2,2,2,2,2,2,2,2,2,... | [Symmetry] #generators: 2, average support size: 3849  当方: 2 generators, 3919 orbits on 7838 columns, 0 lex-leader rows (0.36s, work 492220
+sing44                       CP-SAT: [Symmetry] #generators: 2, average support size: 3849 | [Symmetry] 3849 orbits on 7698 variables with sizes: 2,2,2,2,2,2,2,2,2,2,... | [Symmetry] #generators: 2, average support size: 3849  当方: 2 generators, 3919 orbits on 7838 columns, 0 lex-leader rows (0.34s, work 521414
+sorrell3                     CP-SAT: [Symmetry] #generators: 2, average support size: 1008 | [Symmetry] 272 orbits on 1024 variables with sizes: 4,4,4,4,4,4,4,4,4,4,... | [Symmetry] Num fixable by binary propagation in orbit: 2 / 4  当方: none (0.34s, work 12799359, search 0, verify 0, detect 0.34s, refine 0.23s, log
+sp150x300d                   CP-SAT: [Symmetry] #generators: 62, average support size: 4.16129 | [Symmetry] 103 orbits on 232 variables with sizes: 5,5,4,4,3,3,3,3,3,3,... | [Symmetry] Found orbitope of size 2 x 3  当方: 110 generators, 144 orbits on 326 columns, 0 lex-leader rows (0.02s, work 239053
+square41                     CP-SAT: [Symmetry] #generators: 1, average support size: 22940 | [Symmetry] 11470 orbits on 22940 variables with sizes: 2,2,2,2,2,2,2,2,2,2,... | [Symmetry] Num fixable by intersecting at_most_one with orbits: 2860 largest_orbit: 2  当方: none (2.20s, work 83512671, search 0, verify 0, detect 2.20s, refine 1.87s, log
+supportcase12                CP-SAT: [Symmetry] #generators: 500, average support size: 2.068 | [Symmetry] 280 orbits on 797 variables with sizes: 6,6,6,6,6,6,6,6,6,5,... | [Symmetry] Found orbitope of size 1 x 2  当方: none (0.05s, work 950106, search 0, verify 0, detect 0.05s, refine 0.01s, log wo
+supportcase18                CP-SAT: [Symmetry] #generators: 17, average support size: 1172.82 | [Symmetry] 1231 orbits on 11200 variables with sizes: 10,10,10,10,10,10,10,10,10,10,... | [Symmetry] Num fixable by intersecting at_most_one with orbits: 89 largest_orbit: 10  当方: 17 generators, 1231 orbits on 11200 columns, 0 lex-leader rows (1.52s, work 1469
+trento1                      CP-SAT: [Symmetry] #generators: 68, average support size: 2 | [Symmetry] 57 orbits on 125 variables with sizes: 3,3,3,3,3,3,3,3,3,3,... | [Symmetry] Found orbitope of size 1 x 2  当方: 68 generators, 57 orbits on 125 columns, 0 lex-leader rows (0.24s, work 8396247,
+uccase12                     CP-SAT: [Symmetry] #generators: 34, average support size: 1440.82 | [Symmetry] 9396 orbits on 33890 variables with sizes: 14,14,14,14,14,14,14,14,14,14,... | [Symmetry] Found orbitope of size 671 x 14  当方: 34 generators, 9328 orbits on 33739 columns, 0 lex-leader rows (1.45s, work 3486
+uccase9                      CP-SAT: [Symmetry] #generators: 1, average support size: 1020 | [Symmetry] 510 orbits on 1020 variables with sizes: 2,2,2,2,2,2,2,2,2,2,... | [Symmetry] #generators: 1, average support size: 1008  当方: 1 generators, 504 orbits on 1008 columns, 0 lex-leader rows (0.09s, work 2858570
+uct-subprob                  CP-SAT: [Symmetry] #generators: 73, average support size: 3.50685 | [Symmetry] 117 orbits on 245 variables with sizes: 4,3,3,3,3,3,3,3,3,3,... | [Symmetry] Num fixable by intersecting at_most_one with orbits: 1 largest_orbit: 4  当方: 1 generators, 7 orbits on 14 columns, 0 lex-leader rows (0.00s, work 101595, sea
+unitcal_7                    CP-SAT: [Symmetry] #generators: 4, average support size: 2322 | [Symmetry] 4644 orbits on 9288 variables with sizes: 2,2,2,2,2,2,2,2,2,2,... | [Symmetry] #generators: 4, average support size: 1911.5  当方: 4 generators, 4317 orbits on 8634 columns, 0 lex-leader rows (0.11s, work 245804
+wachplan                     CP-SAT: [Symmetry] #generators: 5, average support size: 1090.8 | [Symmetry] 379 orbits on 2222 variables with sizes: 18,18,18,18,18,18,18,18,18,18,... | [Symmetry] Num fixable by binary propagation in orbit: 17 / 18  当方: 5 generators, 378 orbits on 2219 columns, 0 lex-leader rows (0.01s, work 452687,
+
+## 仕組みごとの CP-SAT と当方の数え (比べた問題で。「CP>当」= CP-SAT の数えが当方より大きい問題の数)
+
+- プロービングで固定した 0-1 (CP: Probe の fixed_bools / 当: probing の fixed の和)
+    CP-SAT が働いた 58 問 (和 39,597)、当方が働いた 52 問 (和 55,911)、CP>当 40 問: irish-electricity 6191/2880, highschool1-aigio 3010/0, drayage-25-23 2249/0, drayage-100-23 2225/0, mzzv42z 3482/1281, traininstance2 2267/264, mzzv11 3167/1899, map16715-04 900/0, cryptanalysiskb128n5obj16 760/36, neos-3656078-kumeu 795/250, nu25-pr12 338/0, neos-3381206-awhea 306/0
+- プロービングで見つけた同値 (CP: Probe の equiv / 当: equivalent binary pairs)
+    CP-SAT が働いた 47 問 (和 17,561)、当方が働いた 40 問 (和 152,764)、CP>当 31 問: atlanta-ip 3310/30, decomp2 3136/0, highschool1-aigio 1981/0, nu25-pr12 1450/0, cbs-cta 536/0, uccase9 348/0, sing44 340/3, neos-3656078-kumeu 228/59, sing326 175/8, fiber 134/0, germanrr 109/1, uct-subprob 81/0
+- 変数どうしの支配で固定 (CP: domination: fixed to lb/ub / 当: dominated binaries、閾値 ENOMOTO_T_MIP_DOMCOL_MIN_FRAC で捨てた分は 0)
+    CP-SAT が働いた 23 問 (和 31,730)、当方が働いた 7 問 (和 101,086)、CP>当 23 問: rail02 26022/0, neos-3083819-nubu 1562/0, neos-5093327-huahum 1085/0, atlanta-ip 752/0, nu25-pr12 611/0, rail01 516/0, snp-02-004-104 299/0, ns1952667 228/0, n5-3 196/0, academictimetablesmall 90/0, supportcase12 84/0, blp-ar98 78/0
+- 同じ、当方の捨てた分も数える (当: 見つけた dominated binaries の和)
+    CP-SAT が働いた 23 問 (和 31,730)、当方が働いた 31 問 (和 111,876)、CP>当 17 問: rail02 26022/0, neos-3083819-nubu 1562/285, neos-5093327-huahum 1085/0, atlanta-ip 752/0, nu25-pr12 611/172, snp-02-004-104 299/46, n5-3 196/0, ns1952667 228/70, academictimetablesmall 90/0, supportcase12 84/0, mas76 50/0, mas74 30/0
+- 双対の固定 (CP のみ: dual: fix variable。ロックの数による固定を含み、当方の dualfix はログに出ないので比べられない)
+    CP-SAT が働いた 55 問 (和 128,503)、当方が働いた 0 問 (和 0)、CP>当 55 問: supportcase12 57849/0, rail507 32108/0, fast0507 16250/0, map16715-04 6144/0, map10 6043/0, neos-827175 2816/0, neos-3402294-bobin 1716/0, unitcal_7 1006/0, supportcase10 725/0, nu25-pr12 607/0, atlanta-ip 604/0, physiciansched3-3 521/0
+- 支配で足した含意・at most one の中の支配 (CP のみ: domination: added implications / in at most one / in exactly one)
+    CP-SAT が働いた 67 問 (和 526,255)、当方が働いた 0 問 (和 0)、CP>当 67 問: netdiversion 158320/0, rail507 109079/0, fast0507 107966/0, nw04 40641/0, neos-787933 38236/0, neos-2746589-doon 12913/0, neos-2987310-joes 12512/0, atlanta-ip 10151/0, decomp2 5653/0, nu25-pr12 4312/0, air03 4137/0, neos-5104907-jarama 2542/0
+- 重複した列 (CP: DetectDuplicateColumns の num_removed_vars / 当: parallel columns merged)
+    CP-SAT が働いた 14 問 (和 10,140)、当方が働いた 13 問 (和 15,040)、CP>当 10 問: 30n20b8 2878/0, irish-electricity 1913/61, piperout-27 557/0, piperout-08 291/0, swath1 60/0, swath3 60/0, nw04 40/0, nu25-pr12 19/0, mas74 1/0, mas76 1/0
+- 重複した行 (CP: duplicate: removed constraint / 当: merged parallel rows)
+    CP-SAT が働いた 116 問 (和 401,918)、当方が働いた 69 問 (和 106,035)、CP>当 88 問: k1mushroom 80787/0, nexp-150-20-8-5 57260/0, neos-3555904-turama 38481/0, gfd-schedulen180f7d50m30k18 35077/250, highschool1-aigio 32519/9142, netdiversion 19799/3, supportcase10 19101/0, neos-5104907-jarama 18337/26, uccase12 23016/7824, neos-2987310-joes 8986/0, map16715-04 8330/0, map10 8296/0
+- 右辺の違う重複行を 1 本にまとめる (CP のみ: duplicate: merged rhs)
+    CP-SAT が働いた 36 問 (和 49,567)、当方が働いた 0 問 (和 0)、CP>当 36 問: gfd-schedulen180f7d50m30k18 34256/0, neos-5107597-kakapo 3237/0, traininstance2 2501/0, unitcal_7 2163/0, traininstance6 1980/0, fastxgemm-n2r6s0t2 1536/0, CMS750_4 1498/0, ic97_potential 516/0, physiciansched3-3 484/0, lectsched-5-obj 200/0, neos-3656078-kumeu 200/0, bab2 156/0
+- 1 列だけ違う行の組から 0-1 の同値 (CP のみ: dual: equivalent Boolean in near-duplicate constraints)
+    CP-SAT が働いた 11 問 (和 3,441)、当方が働いた 0 問 (和 0)、CP>当 11 問: neos-5107597-kakapo 1432/0, lectsched-5-obj 1371/0, net12 385/0, academictimetablesmall 75/0, comp21-2idx 58/0, icir97_tension 36/0, physiciansched3-3 35/0, neos-5093327-huahum 32/0, comp07-2idx 14/0, timtab1 2/0, decomp2 1/0
+- 対称性で固定 (CP のみ: symmetry: fixed to false ...)
+    CP-SAT が働いた 45 問 (和 19,147)、当方が働いた 0 問 (和 0)、CP>当 45 問: s100 10332/0, square41 2860/0, co-100 1340/0, s250r10 835/0, cod105 614/0, proteindesign122trx11p8 576/0, neos-1456979 275/0, neos-3555904-turama 242/0, supportcase18 234/0, ex10 194/0, academictimetablesmall 171/0, neos-2746589-doon 165/0
+
+- プロービングの量: 当方の最初のプロービングが 0-1 列の一部しか調べなかった問題 61 問 (調べた/0-1 列、CP-SAT の probed は全段の和): s250r10 48/270112 (CP 0), supportcase6 48/129336 (CP 0), eilA101-2 48/65732 (CP 0), nw04 64/46162 (CP 0), s100 803/334711 (CP 0), proteindesign121hz512p9 208/78222 (CP 0), co-100 144/47816 (CP 0), proteindesign122trx11p8 240/74846 (CP 0), square47 128/35690 (CP 0), tbfp-network 320/72747 (CP 0), rail02 1392/194005 (CP 0), square41 192/23791 (CP 0), neos-4413714-turia 1792/190201 (CP 0), roi5alpha10n8 576/30098 (CP 0), rail01 1952/88462 (CP 0), k1mushroom 224/8174 (CP 0), neos-4763324-toguru 1504/53592 (CP 0), ex10 464/15896 (CP 0), ns1644855 496/10000 (CP 0), nursesched-medium-hint03 2160/33930 (CP 0)

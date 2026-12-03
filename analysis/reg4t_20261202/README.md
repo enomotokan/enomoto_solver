@@ -1,0 +1,96 @@
+# reg4t: 4 スレッドで今の既定が PyPI 0.2.1 より解けた数で 4 少ない原因 (2026-12-02、親 HEAD5 の依頼)
+
+出どころ: analysis/rel240_20261202 §8 (`summ_before.txt`)。4T の def (de61ce3414) / v021 は 240 問で 1.024 [0.979, 1.071]、
+解けた数 113 → 109。
+
+## 1. 対象
+
+- v021 だけ解けた 8 問 (4T、rel240 の種 1、比の大きい順): comp07-2idx (v021 42.7 秒)・CMS750_4 (87.5 秒)・chromaticindex512-7 (207.5 秒)・
+  wachplan (239.7 秒)・gen-ip054 (285.2 秒)・netdiversion (409.6 秒)・chromaticindex1024-7 (452.2 秒)・app1-2 (478.3 秒)。
+  このうち CMS750_4・chromaticindex512-7・wachplan・gen-ip054・netdiversion は cand なら解ける。
+- def が解なしで v021 に解がある組: neos-3216931-puriri (1T・4T)・rd-rplusc-21 (1T)・irish-electricity (4T)・square47 (4T)
+  (app1-2 の 4T は上と重なる)。
+
+## 2. 手順
+
+1. 同じ機械で v021 と def を種 1〜3・600 秒で回し、揺れか本物かを分ける (`plan1.json` → `res1.jsonl`、78 回)。
+   順は上の問題の順 (1 問ずつ v021・def を種 1〜3)、続けて解なしの組。
+2. 本物の後退なら、0.2.1 の後に既定になった部品を 1 つずつ外して (`cfg.py` の OFF、`off-<名>_tN`) 効いているものを突き止める。
+3. その後退が今の先端 (CONTLP・FJ の符号・DLSTRICT の直しなど入り) でも残るかを確かめる。COMPSPLIT で分かれる問題
+   (analysis/dlcomp_20261202/which.jsonl) は DLSTRICT の後退の取り直し中なので、それを考えに入れる。
+
+## 3. 台本と版
+
+- `run.py`: analysis/rel240_20261202/run.py の写し (分担・takeover・`--tail` を外し、計測の worktree を `REG_WT` で渡す)。
+  `REG_WT=/home/user/es_rel240 timeout 6900 python run.py plan1.json res1.jsonl` (止まったら同じ命令で続きから)。
+- 計測の worktree `/home/user/es_rel240` (rel240 の分担 5 と同じ): src・python・Cargo・pyproject は de61ce3414 と差なし
+  (`git diff --stat de61ce3414 -- src python Cargo.toml Cargo.lock pyproject.toml` が空、src/mip/hybrid.rs なし)。
+  拡張は 12-02 08:50 UTC に作ったもの (check_default 一致: mik 3969・markshare 216850)。
+  HEAD は 886953313 (analysis/rel240_20261202 だけを枝の先頭から取り込んだ merge) なので、行の ver 欄は `cur-886953313` になるが中身は de61ce3414。
+- v021: 同じ worktree の `.v021env` (枝 wheels-v021 の wheel を scripts/setup_pypi.sh で入れたもの、PyPI からは取っていない)。
+  0.2.1 の wheel は LTO + PGO のリリースの作りで、def はこの機械での `pip install -e .` の作り (作りの違いも差に入る)。
+- 機械: Intel Xeon @ 2.30GHz・4 コア・16 GB (rel240 の分担 5 と同じ。rel240 の行の多くは 2.10GHz の機械)。
+- 0.2.1 (74c9e6092) は 0.2.0 + 誤答の直しで、src は枝の 11-27 19:50 (f01bba2d2) まで。外す部品は
+  analysis/cut1t_20261129/cfg.py の OFF (11-27 以降) に、その後の既定化 (PAR4ROLE・DEGEN_BRANCH・止まらない・OOM の直し・MCF_REPAIR・
+  COMPSPLIT・FORCEQ_INT・ROOTLP_SCALE_RACE・OVERRUN_DL・DLSTRICT・NRA の u と K2Y) を足した 22 種 (環境変数の名は全部 src にあることを確かめた)。
+
+## 4. 作りの差 (親の依頼、手順 1 より先に)
+
+手順 1 は 20:05 UTC に始めたが、作りの差を先に測るため comp07-2idx の v021 種 1 の途中 (約 3 分) で止めた (行なし)。
+
+- 作り: 同じ worktree で `MATURIN_ARGS="--features pyo3/abi3-py39" OUT=dist_reg4t bash scripts/build_dist_wheel.sh`
+  (案 C: LTO fat + codegen-units 1 + PGO + dual。release.yml の Linux から manylinux の名札付けを外した形)。全体 2150 秒、
+  4 つの作りとも PGO の hash mismatch 0 (`build_dist.out`)。wheel の sha256 23b2f659…43114。
+  venv `<WT>/.distenv` に入れた (この機械では `_core_v3.abi3.so` を読む。highspy 1.15.1・numpy 2.5.5 は .v021env と同じ版)。
+- check_default (配る作り): 6 問とも基準と一致 (mik 3969・markshare 216850)。作りは道筋を変えない (buildopt と同じ)。
+- 比べ (`plan_build.json` → `res_build.jsonl`、132 回): def (pip install -e の作り) と dist (配る作り) を、
+  P の 20 問 (buildopt の P で 4T 5〜50 秒の問題) × 種 1〜3・4T・上限 120 秒と、comp07-2idx・CMS750_4 × 種 1〜3・4T・600 秒で。
+  組の中の順は問題・種で入れ替える。
+
+結果 (`python build_cmp.py` → `build_cmp.txt`、132 回、誤答なし):
+
+| 集合 | 問題 | dist / def [95%] | 解けた回 def / dist |
+|---|---:|---|---|
+| P 20 問 (4T、120 秒、種 1〜3) | 20 | 0.967 [0.930, 1.006] | 60 / 60 |
+| comp07-2idx (4T、600 秒、種 1〜3) | 1 | def 35.2・36.0・40.3 秒 / dist 600・600・37.7 秒 | 3 / 1 |
+| CMS750_4 (同上) | 1 | def 600・259.8・154.0 秒 / dist 415.3・600・215.7 秒 | 2 / 2 |
+
+読み:
+- 作りの差は P で約 3% (配る作りが速い、区間は 1 をまたぐ)。buildopt §6 の 4T の P (pgo_v3/base 0.984) と同じ程度で、解けた数を 4 動かす大きさではない。
+- comp07-2idx は rel240 で def が 600 秒で解けなかったが、この機械では pip install -e の作りが 3 種とも 35〜40 秒で解き、配る作りは 2 種が 600 秒。
+  4T の回ごとに「40 秒前後で解ける / 600 秒で解けない」の二つに分かれる問題で、作りの差ではなく 4T の揺れ (道筋の分かれ) と読む。
+  CMS750_4 も両方の作りで 600 秒と 150〜400 秒が混ざる。
+- それでも、v021 (配る作り) との比べから作りの偏りを除くため、手順 1・2 の今の版は配る作り (dist) で回す形に切り替えた (手間は同じ)。
+  comp07-2idx・CMS750_4 の今の版は上の res_build.jsonl の dist_t4 の 3 種を使い、plan1.json からは v021 だけを残した (72 回)。
+
+## 5. 手順 1 の結果 (`res1.jsonl` 72 行 + comp07-2idx・CMS750_4 の dist は `res_build.jsonl`、誤答なし)
+
+秒は求解の秒 (600 は時間切れ)。暫定解の値は時間切れの回の最後の値 (なしは暫定解なし)。
+
+| 問題 | スレッド | v021 (種 1・2・3) | dist (種 1・2・3) | 読み |
+|---|---|---|---|---|
+| comp07-2idx | 4T | 600・600・263.7 (1/3) | 600・600・37.7 (1/3)、def は 35〜40 秒で 3/3 | 揺れ |
+| CMS750_4 | 4T | 76.5・90.3・65.5 (3/3) | 415.3・600・215.7 (2/3)、def は 600・259.8・154.0 | **本物の後退** (3〜5 倍) |
+| chromaticindex512-7 | 4T | 158.3・149.5・169.8 | 157.9・130.7・101.9 | 揺れ (今の版が速いくらい) |
+| wachplan | 4T | 212.7・600・600 (1/3) | 600・600・600 (0/3) | 揺れ (どちらもほとんど解けない) |
+| gen-ip054 | 4T | 389.8・215.6・250.1 | 339.2・240.6・331.6 | 揺れ |
+| netdiversion | 4T | 313.5・311.5・279.1 | 248.4・187.2・227.7 | 今の版が速い |
+| chromaticindex1024-7 | 4T | 336.1・406.2・361.8 (3/3) | 372.9・336.4・600 (2/3) | 揺れ |
+| app1-2 | 4T | 600 (なし)・600 (なし)・600 (なし) | 600 (-41 = 最適値)・600 (なし)・600 (なし) | 揺れ (この機械では v021 が悪い) |
+| neos-3216931-puriri (最適 71320) | 4T | 600 (81380) × 3 | 600 (160480・140825・160470) | **本物の後退** (暫定解の値が約 2 倍) |
+| irish-electricity (最適 3723497.6) | 4T | 600 (なし・5595938・5372642) | 600 (5198000・5501794・5187210) | 後退でない (今の版がよい) |
+| square47 (最適 16) | 4T | 600 (16) × 3 | 600 (なし) × 3 | **本物の後退** |
+| neos-3216931-puriri | 1T | 600 (81380) × 3 | 600 (なし) × 3 | **本物の後退** |
+| rd-rplusc-21 (最適 165395.3) | 1T | 600 (167343・171030・なし) | 600 (なし・186258・186480) | どちらも 2/3 で暫定解。値は v021 が約 10% よい (弱い) |
+
+まとめ: rel240 の 4T で v021 だけ解けた 8 問のうち、同じ機械の 3 種で本物の後退と言えるのは CMS750_4 だけ (ほか 7 問は揺れ、
+2 問は今の版が速い)。解なしの組では puriri (1T・4T)・square47 (4T) が本物の後退。手順 2 の対象は puriri 4T・1T、square47 4T、CMS750_4 4T。
+
+## 6. 手順 2 (部品を 1 つずつ外す、配る作りで)
+
+- puriri の後退の場所 (GATE、analysis/deep_puriri_20261203): 0.2.1 は 3 種とも 81380 を根の locks のサブ MIP から 175〜186 秒で出す
+  (固定率 0.68、自由 1078 列 → サブ MIP 1.7 秒で最適)。今の版は locks の固定率が 0.89 (自由 472 列) まで行き、サブ MIP が 0.03 秒で実行不能。
+  そこで手順 2 は `REG_KEEP='fixing rate|SUBFIX'` (run.py が ENOMOTO_MIP_LOG=1 で解き、合う行を result.keep に残す。ログは道筋を変えない) で回し、
+  どの部品で固定率が 0.89 → 0.68 に戻るかも見る。
+- puriri 4T (`plan2_puriri.json` → `res2_puriri.jsonl`、種 1、dist + 22 部品): 計測中。ログなしで先に回した 3 回 (enum・enumz・nra、
+  3 回とも暫定解なし) は `res2_puriri_nolog.jsonl` に分けた。

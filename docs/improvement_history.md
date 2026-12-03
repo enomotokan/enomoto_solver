@@ -12174,3 +12174,111 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
   - 4T: 0.986 [0.966, 1.007]、解けた数 139 → 141。
   - 全種で 1.25 倍超の遅れはない。4T では neos-911970 0.63・10teams 0.73。
 - 確かめ (新しい既定): check_default は 6 問とも基準と一致。cargo test 433 通過。fuzz 7 本 (1・4 スレッド) 誤答 0 (analysis/heurcont_20261202/s2/fuzz_default.out)。
+
+## 2026-12-02: `ENDATA` の無い MPS を途中で切れたものとしてエラーにし、MIPLIB の取得を一時ファイル経由にする (正しさ、既定、切り替えなし)
+
+- 症状 (rel240 の分担 8): square47 の 1T が def・cand・PyPI 0.2.1 の 3 つとも約 11 秒で「optimal、目的値 0」を返した (最適値 16)。
+- 原因 (analysis/sq47wrong_20261202): ソルバーではなく、途中で切れた MPS。
+  - RHS の節が無いと右辺が全部 0 になり、x = 0 が最適な別の問題になる。正しいファイルを 27,000,000 行で切ると再現した。
+  - `scripts/run_miplib_benchmark.py` の `fetch` は `.mps` に直接展開していたので、中断で半端なファイルが残り、使い回されていた。
+  - `src/mps.rs` は `ENDATA` の無いファイルを黙って読んでいた。
+- 変更:
+  - `src/mps.rs`: `ENDATA` が無ければエラー `no ENDATA line: the file may be truncated` (Python では `ValueError`)。
+  - `fetch`: `.part` に取得・展開してから名前を変える。使い回す前に最後の行が `ENDATA` かを確かめ、違えば取り直す。
+  - エラーには切れた所 (最後の節と行の数) も出す。RHS などの節の欠けは、正しいファイルでもあり得るので誤りにも警告にもしない。
+- 確かめ: check_default は 6 問とも基準と一致。cargo test 437 通過。fuzz (mip_fuzz_vs_highs 1000 問) 誤答 0。
+  square47 の正しいファイルでは 1T・4T とも 600 秒で時間切れ・解なし (誤答なし)。
+
+## 2026-12-02: 連鎖の手の探索を、同じ手を返したまま速くする (`ENOMOTO_MIP_CHAIN_FAST` の既定を `1` に、`0`・`off` で前の HashMap の形、利用者の判断)
+
+- きっかけ (analysis/lsboost_20261202 の 8 節): highschool1-aigio の 4T では、FJ・Local-MIP の混ぜる形で Local-MIP の時間の約 8 割が連鎖の手 (`chain_move`) の探索に使われていた (1 回約 0.7 ms)。
+- 変更 (src/mip/localmip.rs の `chain_move_fast`、作業場はスレッドごとに持ち回る):
+  - 連鎖の今までの手による行の左辺の変化と、列の新しい値を、`HashMap` から印付きの密な配列と触った行の表に替えた。候補の評価も同じ形にした。
+  - 評価の和は行の番号の順に足す。既定の `ENOMOTO_MIP_DETHASH` と同じ順なので、同じ値になる。
+  - 悪くなった行の選び方は同点を行の番号で崩すので、行を見る順によらない。
+  - 同じ深さの間は、行ごとの「今の連鎖での寄与」と、入れ替えの候補の 1 つ目の列の (行, 変化) を覚えて使い回す。同じ浮動小数の演算を同じ順に行う。
+- 同じ手を返すことの確かめ (`ENOMOTO_MIP_CHAIN_CHECK=1`): 連鎖の手のたびに前の形と新しい形を同じ乱数の状態から呼び、手・スコア・手間・乱数の進みを比べた。
+  - Local-MIP (向きのスコア): comp21・highschool1-aigio・map16715・cuanza の約 1.9 万回で一致。
+  - FJ2 (`ENOMOTO_MIP_FJ_CHAIN`、重み付きの違反量のスコア): 30n20b8・comp21・map16715・cuanza・highschool1-aigio・rmatr200 の約 28 万回で一致。
+  - 違ったのは、2 回目を呼んだ時点で時間の打ち切りが立っていた場合だけ。
+- 速さ (highschool1-aigio 4T、60 秒の 1 本): 混ぜる形の Local-MIP の手の数は 2.6 万 → 5.2 万、連鎖の手の試みは 3 倍、違反の最少は 122 → 51 行。解はまだ出ない。
+- 18 問 × {1T, 4T} の 1 本 (試作 `h` の名で): 2 勝 3 敗で、既定どうしの揺れと同じ程度。
+- 確かめ (新しい既定): check_default は、既定でも `ENOMOTO_MIP_CHAIN_FAST=0` でも 6 問とも基準と一致した (道筋が変わらない)。cargo test 445 通過。fuzz 7 本は誤答 0 (analysis/lsboost_20261202/fuzz_chainfast_default.out)。
+
+## 2026-12-03: 前処理が期限を過ぎたら後半の任意の段を飛ばし、残り 0 の求解は LP を作らずに返す (`ENOMOTO_MIP_DLSTRICT` の既定 `1` を `epwfsz` に、`epwf` で前の既定、親の依頼「制限時間を厳密に守る」)
+
+- 見つけた問題: square47 (非零 2733 万) の 1T・60 秒で、ソルバーが 65.3 秒で返っていた (`m.solve` で 66.5 秒)。gdb で期限の後のスタックを取ると、期限をまたいで回っていた段は次のとおり (analysis/overrun_20261202 の 11 節)。
+  - 遅い疎化 (`sparsify_rows_highs`、7.2 秒)。
+  - HNFPRE・ROWCLEAN・`build_prestruct`。
+  - 残り 0 でも作る LP・錠・根の FJ。
+- 変更:
+  - `s`: 外側の求解の前処理で期限 (`presolve_stop`) を過ぎたら、遅い疎化 (中でも等式ごとに見る)・DUALEQ の late・HNFPRE・ROWCLEAN・`build_prestruct` を飛ばし、その時点の問題で続ける。
+  - `z`: 残り 0 の外側の求解は、開始解がなければ LP・錠・FJ を作らずに時間切れを返す。
+  - 新しい閾値はない。期限の前の動きは変えない。
+- 結果 (`m.solve` の秒):
+  - 1T・60 秒: 66.54 → 60.26 秒。
+  - 4T・60 秒: 60.18 → 60.22 秒。
+  - 1T・600 秒: 600.19 → 600.18 秒 (前から越えない)。
+- 確かめ: check_default は 6 問とも基準と一致 (`ref_default.json` は変えていない)。fuzz 1・4 スレッド誤答 0。cargo test 445 通り。
+- 整理: 時間の上限は `Model.solve` の入口から数える (内部の問題を組む時間を含み、MPS の読み込みは含まない)。
+
+## 2026-12-03: 分枝の得点の両側の積を重み付き幾何平均にする (`ENOMOTO_MIP_WPROD` を既定に、`=0`・`off` で以前の積。利用者の判断)
+
+- 中身: 擬似費用の得点と強分岐の実測の得点で、両側の積 D·U を Xpress 10 の重み付き幾何平均 min(D,U)^0.4·max(D,U)^0.6 に替える (Shah & Dey arXiv 2507.09455)。`hybrid_x` の正規化 (平均の積との比) の次数を変えないよう、2 乗した min^0.8·max^1.2 を返す (並びは同じ、`pseudocost::gain_prod`)。推論・打ち切り・衝突の項の積は変えない。新しい閾値はない (0.4・0.6 は経験の値であることを承知のうえ)。
+- 根拠: analysis/survey_20261202 の 3・4 節 (手元の前後比べ、時間 +1 秒の SGM 比は 1T 1.007・0.973、4T 0.913・0.976) と analysis/candp_20261203 の P の計測。
+- 道筋が変わる問題 (check_default): qnet1 (4 → 23)・mik-250-20-75-4 (3969 → 4129)・markshare_4_0 (331871 → 423181) のノード数 (目的値は同じ、2 回解いて同じ)。`ref_default.json` を書き直した。`ENOMOTO_MIP_WPROD=0` で前の基準と全部一致する。
+- 確かめ: cargo test 453 通過。fuzz 7 本 (`analysis/survey_20261202/proto/fuzz_wdef.sh`、既定のまま) は誤答 0。
+- 比の規則 (`=r`、Le Bodic & Nemhauser) は選べる値として残す (既定より悪い、survey 4 節)。
+## 2026-12-03: 既定の候補 cand4 を既定に (`ENOMOTO_MIP_DEPDROP=s`・`ENOMOTO_MIP_ROWDOM=1`・`ENOMOTO_MIP_GFRST=1`・`ENOMOTO_MIP_VB_RELAX=1`、どれも `0`・`off` で前の形、利用者の判断)
+
+- 4 つの部品:
+  - `DEPDROP=s` (analysis/depdrop3_20261201): 前処理の最後に従属な等式を消し、多品種フローの網とクリークのグラフは消す前の行から作る。
+  - `ROWDOM=1` (analysis/rowdom_20261201): ほかの行の側と列の境界から出る、支配される不等式の側を外す。
+  - `GFRST=1` (analysis/treebound_20261201 §5): 根のノードで GLOBALFIX が足した固定を、従のスレッドを始める前の再スタートの判定に数える。
+  - `VB_RELAX=1` (analysis/treebound_20261201 §7): CMIR の連続列の置き換えを HiGHS の規則 (項が捨てられる向きなら変数上下限で置き換える) にする。
+- 変更: src/mip/solver.rs (`gfrst_on`・`depdrop`・`depdrop_struct_mode`)、src/mip/mod.rs (`rowdom_mode`)、src/mip/cuts.rs (`vb_relax`) の読み方を
+  `env_str!` から既定つきの `env_def!` にした。新しい閾値はない。
+- 計測:
+  - rel240 (MIPLIB 240 問、600 秒、種 1): cand / def は 1T 1.012 [0.995, 1.028]・解けた数 95 → 93、4T 0.986 [0.953, 1.021]・109 → 114。
+  - candp (P 58 問 × 種 1〜3、60 秒): 1T 1.030 [0.930, 1.139]・124 → 122、4T 1.015 [0.974, 1.057]・141 → 141。misc07 が 1T で 10〜15 倍・4T で 3〜4 倍遅い (ノード 10〜19 倍)。
+  - 切り分け (analysis/candabl_20261202、9 問 × 10 設定、130 回): 大きな遅れは、部品が道筋を変え、その組み合わせで木が大きくなる形。
+    道筋が同じ (ノード数が def と同じ) 組の時間は def と同じで、どの部品も効かない問題で手間をかけていない。手間の疑い 2 組は種を足すと消えた。
+  - 利用者の方針 (道筋の変化だけによる揺れは本質的な害ではない) で既定にした。
+- 要観察 (`DEPDROP=s`、candabl 2.2・2.3 節):
+  - netdiversion の根の LP が 2.3 倍 (5.5〜6.5 → 13.4〜15.3 秒、消す等式は 19996 本のうち 2 本。根だけで、木の中のノードあたりの時間は変わらない)。
+  - cbs-cta 4T で、最適値 0 の解を根で見つける道筋を 6 種中 3 種で壊す (def は 6 種とも根で解ける。最初の暫定解が悪くなる、ヒューリスティクスの道筋)。
+- 確かめ (新しい既定): check_default は exp-1-500-5-5・qnet1 のノード数が変わったので `ref_default.json` を書き直した (4 つとも `=0` で前の基準と全部一致)。
+  fuzz 7 本 (1・4 スレッド) 誤答 0 (analysis/candabl_20261202/fuzz_default.out)。cargo test 453 通過・20 無視。
+
+## 2026-12-03: 前処理の打ち切りと、根の面の頂点の分離の効率の判定を既定にする (`ENOMOTO_MIP_PREMARG` の既定を `rdg` に、`ENOMOTO_MIP_FACEEFF` の既定を `1` に、どちらも `0`・`off` で前の形、利用者の承認)
+
+- きっかけ (analysis/longpre_20261202): supportcase6・turama・mzzv11・nursesched-medium-hint03・splice1k1 で、前処理と根の 1 ラウンド目が長く、最初の解が遅い。
+  - 疎化の後に、数行の書き換えをきっかけにして前処理全体をかけ直していた (supportcase6 は 1 行で約 14 秒)。
+  - かけ直しの中の重い段 (プロービング・同値の組・支配の固定) は、どれも前の回に成果 0 だった。
+- `PREMARG` (src/mip/mod.rs の `premarg`、記録は JhRi のくくり出しと共有の src/mip/premarg.rs):
+  - `r`: 前の回のプロービングが成果 0 で、その後の変化が「行の書き直しと列の範囲の狭まり」だけなら回さず、前の回の含意を使い回す。
+  - `d`: 支配の固定も同じ判定 (目的係数も同じことを求める)。
+  - `g`: 繰り返す段の見込みの効率が、その段を除いた前処理の限界の効率 (手間を払って成果を出した段の効率の最小) を下回れば回さない。
+    - 対象は、疎化の後のかけ直し・列挙のループの次の周・プロービングの後の 2 回目からのかけ直し。
+    - 段の手間は、主のスレッドの手間と、窓のスレッドの手間の和で決定的。窓のスレッドの手間は、主のスレッドの手間には足さない。
+- `FACEEFF` (src/mip/separation.rs の `faceeff_on`): 根のカットのループで、面の頂点での分離の効率 (選ばれた本数 ÷ 手間) が、
+  今の頂点の分離より低ければ、そのループの以後のラウンドで止める。最初のラウンドは今までどおり。
+- 新しい閾値はない。
+- 結果:
+  - 5 問の前後比べ: supportcase6 の前処理は 1T 27.0 → 13.7 秒・4T 16.7 → 9.3 秒。4T は根の後の clique で 51977 (既定 112573)。
+  - P の candp (1T・4T、174 回ずつ、analysis/candp_20261203 の `pre`): 時間の幾何平均の比 1T 0.998 [0.992, 1.003]・4T 0.995 [0.971, 1.020]、
+    解けた数は 124 → 124・141 → 141、誤答 0、時間の上限の超過なし (最大 1T 60.05 秒・4T 60.08 秒)。
+- 確かめ (新しい既定): check_default は 6 問とも基準と一致 (`ref_default.json` は書き直していない)。cargo test 453 通過。fuzz 7 本は誤答 0 (analysis/longpre_20261202/fuzz_default.out)。
+
+## 2026-12-03: 根の上限のなめらか化と局所探索の 1 切れ (`ENOMOTO_MIP_ROOTCAP_SMOOTH`・`ENOMOTO_MIP_MIXSLICE`) を既定にする (利用者の承認)
+
+- 中身 (analysis/hybrid_20261202 12・13・30 節):
+  - `ROOTCAP_SMOOTH`: 既定の `ROOTCAP` の `k` が根のヒューリスティクスに上限をかけるかを、根の LP の壁時計の秒の 0/1 の判定でなく、根の LP の手間 (決定的) で数えた重み w = a / (a + b) で上限を割る連続の形にする。neos-662469 の 4T では、根の LP の秒がこの境の両側に散り、木に入る時刻が 12 秒と 45〜50 秒に分かれていた。
+  - `MIXSLICE`: FJ と Local-MIP の時分けで、Local-MIP の 1 切れを定数 0.2 秒でなく直前の FJ の 1 回が使った秒にする。T1PRIMAL・HYBRID の時分けも、最短の秒をやめて直前の 1 回が使った秒だけ貯えがたまってから回す。
+  - 新しい閾値はない。`0`・`off` でそれぞれ前の動き。
+- 根拠: P の candp の「rcmix」(J4XT の計測、analysis/candp_20261203)。
+- 確かめ:
+  - check_default は 6 問とも基準と一致した (道筋が変わらない)。`ref_default.json` は書き直していない。
+  - cargo test は 453 通り。
+  - fuzz 5 本 × 1・4 スレッド × 400 問で誤答 0 (analysis/hybrid_20261202/fuzz30)。
+  - neos-662469 の 4T で、既定のログが「ROOTCAP h: … in ticks, weight 0.382」(なめらかな形) になり、`ENOMOTO_MIP_ROOTCAP_SMOOTH=0` で前の形に戻ることを確かめた。

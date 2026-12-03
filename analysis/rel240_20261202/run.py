@@ -22,7 +22,9 @@ import run_miplib_benchmark as rb  # noqa: E402
 from cfg import CFGS  # noqa: E402
 G = 3  # 1 組の回の数
 TAIL = "--tail" in sys.argv
-argv = [x for x in sys.argv if x != "--tail"]
+# 取り直し (`--retake=印`、例 `--retake=sq47`): 行に "retake": 印 を付ける (summ.py が元の行と差し替える)。分担表と出力は引数で渡す
+RETAKE = next((x.split("=", 1)[1] for x in sys.argv if x.startswith("--retake=")), None)
+argv = [x for x in sys.argv if x != "--tail" and not x.startswith("--retake=")]
 k = int(argv[1])
 SH = Path(argv[2]) if len(argv) > 2 else D / "shards.json"
 mine = json.loads(SH.read_text())["shards"][k]
@@ -64,8 +66,9 @@ if any(c.startswith("v021") for _, c, _, _ in mine) and not (VER["v021"].startsw
 print("版:", VER, CUR, flush=True)
 done = set()
 oom = {}  # 外から -9 で殺された crash (台のメモリ不足の OOM) の回数。2 回そろった回は crash で確定し、やり直さない
-# 持ち主と手伝いの両方の行を見る (渡す前に持ち主が回した組・渡した後で手伝いが回した組を、もう一度回さない)
-for F in {OUT, D / f"res_s{k}.jsonl", D / f"res_s{k}_tail.jsonl"}:
+# 持ち主と手伝いの両方の行を見る (渡す前に持ち主が回した組・渡した後で手伝いが回した組を、もう一度回さない)。
+# 取り直し (--retake) では取り直しの出力だけを見る (元の行を済みと見なすと何も回らない。FMjE の指摘、square47)
+for F in ({OUT} if RETAKE else {OUT, D / f"res_s{k}.jsonl", D / f"res_s{k}_tail.jsonl"}):
     if not F.exists(): continue
     for l in F.read_text().splitlines():
         if not l.strip(): continue
@@ -142,5 +145,5 @@ for p, cfg, seed, tl in mine:
     with open(OUT, "a") as f:
         f.write(json.dumps({"problem": p, "cfg": cfg, "seed": seed, "tl": tl, "result": res, "max_rss_mb": peak, "wall": wall, "shard": k, "tail": TAIL,
                             "nproc": os.cpu_count(), "cpu": CPU, "commit": COMMIT, "ver": "pypi-0.2.1" if cfg.startswith("v021") else CUR,
-                            "at": time.strftime("%m-%d %H:%M:%S")}) + "\n")
+                            "at": time.strftime("%m-%d %H:%M:%S"), **({"retake": RETAKE} if RETAKE else {})}) + "\n")
     print(p, cfg, seed, res.get("status"), res.get("time"), peak, flush=True)

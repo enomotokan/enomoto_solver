@@ -22,26 +22,31 @@ SEEDS = [1]
 TL = 60
 # 腕 (足す環境変数): 既定 (FJ2 の目的の符号を直した版)、直す前の符号 (`oldsign`)、LSBOOST の文字 1 つずつ、`all` (= `1` = rbdqfjg)
 ARMS = {"def": {}, "oldsign": {"ENOMOTO_MIP_FJ_OBJSIGN": "0"},
-        **{c: {"ENOMOTO_MIP_LSBOOST": c} for c in "rbdqfjge"}, "all": {"ENOMOTO_MIP_LSBOOST": "1"}}
+        **{c: {"ENOMOTO_MIP_LSBOOST": c} for c in "rbdqfjgevknh"}, "kn": {"ENOMOTO_MIP_LSBOOST": "kn"}, "kh": {"ENOMOTO_MIP_LSBOOST": "kh"}, "all": {"ENOMOTO_MIP_LSBOOST": "1"}}
 
 
 def main():
     k, n = int(sys.argv[1]), int(sys.argv[2])
+    # 3 つ目の引数 (任意): 腕を絞る (コンマ区切り)、4 つ目 (任意): 結果の名札 (res_<名札>_s<分担>.jsonl。直した版の再計測用)
+    arms = {a: ARMS[a] for a in sys.argv[3].split(",")} if len(sys.argv) > 3 else ARMS
+    tag = f"{sys.argv[4]}_" if len(sys.argv) > 4 else ""
+    # 5 つ目 (任意): 問題を差し替える (コンマ区切り)
+    plist = sys.argv[5].split(",") if len(sys.argv) > 5 else PROBS
     sys.path.insert(0, str(REPO / "scripts"))
     from run_miplib_benchmark import fetch
-    out = HERE / f"res_s{k}.jsonl"
+    out = HERE / f"res_{tag}s{k}.jsonl"
     done = set()
     if out.exists():
         for l in out.read_text().splitlines():
             if l.strip():
                 r = json.loads(l)
                 done.add((r["problem"], r["threads"], r["seed"], r["arm"]))
-    probs = [p for i, p in enumerate(PROBS) if i % n == k]
+    probs = [p for i, p in enumerate(plist) if i % n == k]
     for p in probs:
         mps = fetch(p, REPO / ".miplib_cache")
         for seed in SEEDS:
             for th in THREADS:
-                for arm, val in ARMS.items():
+                for arm, val in arms.items():
                     if (p, th, seed, arm) in done:
                         continue
                     env = {key: v for key, v in os.environ.items() if not key.startswith("ENOMOTO_")}

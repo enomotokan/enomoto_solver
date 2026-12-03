@@ -288,6 +288,14 @@ fn aggrsel() -> bool {
     env_str!("ENOMOTO_MIP_AGGRSEL").is_some()
 }
 
+/// `ENOMOTO_MIP_FACEEFF` (2026-12-03 から既定、`=0`・`off` で使わない。利用者の承認、P の candp の `pre`。analysis/longpre_20261202 4 節): 根のカットのループで、面の頂点 (最適面の別の頂点) での分離を、
+/// 前のラウンドの効率で続けるか決める。効率は「選ばれたカットのうちその点だけから来た本数 ÷ その点の分離の手間」で、面の頂点の方が
+/// 今の頂点より低ければ、そのループの以後のラウンドでは面の頂点の分離をしない。新しい閾値は置かない (比べ先は必ず払う今の頂点の分離)。
+/// 最初のラウンドは記録がないので今までどおり回す。supportcase6 は 1 ラウンド目に今の頂点 13 秒・面の頂点 9 秒で、選ばれた 36 本のうち面の頂点から 12 本
+pub(super) fn faceeff_on() -> bool {
+    env_def!("ENOMOTO_MIP_FACEEFF", "1").is_some()
+}
+
 /// 試作 `ENOMOTO_MIP_SCIPAGG` (既定では使わない。analysis/cutgap_20261123 の 3 節): HiGHS の経路集約の移植 ([`Solver::path_aggregation_highs`]) を
 /// SCIP の sepa_aggregation の止め方・選び方にする。(1) 段の上限 (6) を外し、消せる連続変数 (境界から離れたもの) が無くなるか相手の行が無くなるまで足す
 /// (行は 1 本 1 度)。(2) 始点の行と相手の行を SCIP の行の点数 (`ENOMOTO_MIP_AGGRSEL` の点数に密度・すき間の項を足したもの) で選ぶ。(3) 境界から最も遠い
@@ -2964,7 +2972,28 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     }
                 }
             }
+            // `ENOMOTO_MIP_FACEEFF` (既定) ([`faceeff_on`]): 今の頂点と面の頂点の分離の手間を分けて数える
+            let fe = faceeff_on() && !self.params.submip && !self.face_off_loop;
+            let (fe_tk0, fe_face0) = (crate::ticks::total(), self.face_ticks);
             let (mut cands, mut fcands) = self.separate_face_split(&x, false);
+            let fe_face_tk = self.face_ticks - fe_face0;
+            let fe_cur_tk = (crate::ticks::total() - fe_tk0 - fe_face_tk).max(0.0);
+            // 面の頂点の候補の鍵 (右辺と係数のビット列から。選ばれたカットのうち面の頂点からのものを数える)
+            let fe_key = |c: &Candidate| -> u64 {
+                use std::hash::{Hash, Hasher};
+                let mut h = std::collections::hash_map::DefaultHasher::new();
+                c.rhs.to_bits().hash(&mut h);
+                for &(j, a) in &c.coefs {
+                    j.hash(&mut h);
+                    a.to_bits().hash(&mut h);
+                }
+                h.finish()
+            };
+            let fe_keys: (std::collections::HashSet<u64>, std::collections::HashSet<u64>) = if fe && fe_face_tk > 0.0 && !fcands.is_empty() {
+                (fcands.iter().map(fe_key).collect(), cands.iter().map(fe_key).collect())
+            } else {
+                Default::default()
+            };
             // `ENOMOTO_MIP_SEPALLOC` の `a`: 飛ばした分離器があって候補が 1 本もなければ、全部を倍率 1 で動かしてやり直す (飛ばしたせいで
             // 「候補なし」でループが止まらないように。試しの 203 問で no_cands の止まりが 9 -> 35 問に増えた)
             if cands.is_empty() && fcands.is_empty() && super::sepalloc::run_all_if_skipped() {
@@ -3326,6 +3355,28 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 chosen
             };
             let mut chosen = chosen;
+            // `ENOMOTO_MIP_FACEEFF` (既定): 選ばれたカットの本数を (面の頂点だけから, それ以外) に分け、手間あたりの本数を比べる。
+            // 下界の伸びは両方に共通 (このラウンドの LP で一緒に効く) なので、本数の割合で分けると効率の比べでは約せる。面の頂点の方が
+            // 低ければ、このループの以後のラウンドでは面の頂点の分離をしない (今の頂点の分離は必ず払う手間なので、比べ先にする)
+            if !fe_keys.0.is_empty() {
+                let nf = chosen.iter().filter(|c| {
+                    let k = fe_key(c);
+                    fe_keys.0.contains(&k) && !fe_keys.1.contains(&k)
+                }).count();
+                let nc = chosen.len() - nf;
+                let (ef, ec) = (nf as f64 / fe_face_tk, nc as f64 / fe_cur_tk.max(1.0));
+                if ef < ec {
+                    self.face_off_loop = true;
+                }
+                if self.params.verbose {
+                    eprintln!(
+                        "MIP: cut round {round}: FACEEFF: chosen from the face vertices {nf} ({:.3e} ticks), others {nc} ({:.3e} ticks) -> {}",
+                        fe_face_tk,
+                        fe_cur_tk,
+                        if ef < ec { "face separation off for this loop" } else { "keep" }
+                    );
+                }
+            }
             if !clq_sep.is_empty() {
                 let nclq = clq_sep.len();
                 let extra = select_cuts(clq_sep, max_cuts, p);
@@ -4126,9 +4177,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             // 試作 `ENOMOTO_MIP_HYBRID` の `r` ([`super::hybrid`]): 根のカットのラウンドの合間にも局所探索の役を時分けで回す
             // (木に入らずに時間が尽きる問題が多いため。貯えは木の間と同じく求解の始めから数える)
-            if super::hybrid::has('r') && job.is_none() && self.snap.is_none() && !self.params.submip && !super::solver::proof_only() && self.fj_thread.is_none() && !self.time_up() {
-                self.t1primal_start();
-                self.t1primal_tick(true);
+            // `a`: ALNS-CP の役も同じ所で回す ([`Solver::hybrid_root_tick`])
+            // 試作 `ENOMOTO_MIP_NODEROLE` の `c`: LP の潜りの役も同じ所で回す
+            // 試作 `ENOMOTO_MIP_CORE` (`t` のとき): core の役も同じ所で回す
+            if (super::hybrid::has('r') || super::hybrid::has('a') || super::solver::noderole('c') || (super::hybrid::has('t') && super::corerole::core_on())) && job.is_none() && self.snap.is_none() && !self.params.submip && !super::solver::proof_only() && !self.time_up() {
+                self.hybrid_root_tick();
             }
             // 試作 `ENOMOTO_MIP_RCLOOP` ([`Solver::rcloop_round`]): このラウンドの LP の被約費用と打ち切り値で大域的に固定し、伝播して
             // LP を解き直す。矛盾したら打ち切り値より良い解はないので、下界を打ち切り値にして閉じる
@@ -6916,6 +6969,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
 
     /// [`Self::separate_face`] の候補を、今の頂点からのもの と 面の頂点からのもの に分けて返す。
     fn separate_face_split(&mut self, x: &[f64], light: bool) -> (Vec<Candidate>, Vec<Candidate>) {
+        // `ENOMOTO_MIP_FACEEFF` ([`faceeff_on`]、既定): 前のラウンドで面の頂点の分離の効率が今の頂点の分離より低かったら、このループではもうしない
+        if faceeff_on() && self.face_off_loop && !self.params.submip {
+            return (self.separate(x, light), Vec::new());
+        }
         if crate::simplex::slope_intercept_dual::mip_profile() == 1 {
             return (self.separate(x, light), Vec::new());
         }
@@ -7031,6 +7088,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let cands = if mode == "canon" { Vec::new() } else { self.separate(x, light) };
         self.tab_memo_mode = 2;
         let t_face0 = std::time::Instant::now();
+        let tk_face0 = crate::ticks::total();
         let mut fcands: Vec<Candidate> = Vec::new();
         let mut used = 0usize;
         // 面の LP 1 回の時間の上限 (カットを加えた LP と同じ、全体の 2%、最低 1 秒)。neos-3656078-kumeu・neos-933966 では
@@ -7090,6 +7148,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         self.tab_memo_mode = 0;
         self.face_secs += t_face0.elapsed().as_secs_f64();
+        self.face_ticks += crate::ticks::total() - tk_face0;
         self.face_used += used;
         if env_str!("ENOMOTO_MIP_DEBUG_FACE").is_some() {
             eprintln!("FACE tab memo: checked {} rows, same as at the current vertex {}", self.tab_memo_stats.0, self.tab_memo_stats.1);
@@ -7685,6 +7744,23 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 super::hnfcut::map_rows(&p.rows, &p.row_lo, &p.row_up, &self.cut_int, &sglo, &sgup, x, |rw, rl, ru, ii, lo, up, xx| super::zerohalf::zerohalf_cuts(rw, rl, ru, ii, lo, up, xx, zh_max))
             });
             for raw in zh {
+                push(Some(raw), &mut cands, self);
+            }
+        }
+        // 試作 `ENOMOTO_MIP_SMS` の `q`・`t` ([`super::sms`]、analysis/deep_murg_20261203): 単一機械の Queyranne の不等式・推移性の 3 つ組
+        if (super::sms::sms_has('q') || super::sms::sms_has('t')) && !self.params.submip {
+            if self.sms_machines.is_none() {
+                let mc = super::sms::detect(p);
+                if self.params.verbose {
+                    eprintln!("MIP: SMS: {} machines ({} jobs) for the Queyranne cuts", mc.len(), mc.iter().map(|m| m.s.len()).sum::<usize>());
+                }
+                self.sms_machines = Some(mc);
+            }
+            let mut cs = if super::sms::sms_has('q') { super::sms::queyranne_cuts(self.sms_machines.as_ref().unwrap(), &sglo, x) } else { Vec::new() };
+            if super::sms::sms_has('t') {
+                cs.extend(super::sms::triangle_cuts(self.sms_machines.as_ref().unwrap(), x));
+            }
+            for raw in cs {
                 push(Some(raw), &mut cands, self);
             }
         }

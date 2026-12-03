@@ -6,6 +6,29 @@
 //!   木の暫定解が変わったら補助のスレッドに渡し、Local-MIP はそこから探し直す。
 //! - `r`: 局所探索の役を、根のカットのラウンドの合間にも回す (`l` と同じ時分け・同じ補助のスレッド)。60 秒で木に入らない問題が多いため
 //!   (analysis/hybrid_20261202 10 節)。4 スレッド以上の根では FJ のスレッドが回っている間は回さない (その分が役に当たる)。
+//! - `a`: ALNS-CP の役 (FnawUU の [`super::solver::Solver::alns_cp_timed`]) を、根のカットのラウンドの合間に回す。最初の暫定解が出た直後から
+//!   LNS を回すため (60 秒で ALNS-CP が一度も呼ばれない問題が多い、analysis/cuopt_20261202 §5)。貯えは役ごとの [`Bank`] で、取り分は下と同じ式。
+//! - `t`: 役の配分を、取り分の式 (下の s) でなく Thompson 抽出にする (README 14 節)。木も 1 本の腕とみなし、呼び口に来るたびに
+//!   腕ごとに θ ~ Beta(当たり + 1, 外れ + 1) を引いて、最大の腕を 1 回回す ([`Thompson`])。0.25 も (f + g)/2 も使わない。
+//!   木の 1 回は前回の選びからの時間の窓で、当たりは「その窓の間に暫定解か全体の下界の値が変わった」。役の 1 回の長さはその窓の長さ。
+//! - `p`: 1 スレッドの根の LP の反復の合間にも局所探索の腕を回す (`t` の Thompson 抽出で、根の LP を木の腕とみなす。README 16 節)。
+//! - `e`: 前処理と並べて、元の問題で FJ + Local-MIP の副の流れを回す ([`super::sideflow`]、README 17 節)。
+//! - `g`: LCG の探索役 ([`super::lcg::Engine`]) を `t` の腕にする (根のカットの合間と木のノード。根の定義域から始めた 1 つを持ち続けて続きから回す。
+//!   当たりは暫定解の改善か閉じたこと。閉じたら木は根に戻るたびに矛盾で終わる。主のスレッドの外側の求解だけ。analysis/lcg_20261202)
+//! - `k`: 局所探索の補助のスレッド ([`super::t1primal::spawn_mix`]) の時計を手間にし、FJ・Local-MIP の止まる点と切れ端の長さを手間で数える。
+//!   `e` の LCG の探索役も手間の予算で止める (壁時計は期限の安全網だけ)。1 スレッドの副の流れを決定的にする (README 23 節)。
+//! - `u`: `t` の役の 1 回を、その役の自然な単位にする (局所探索は FJ の 1 回か Local-MIP の 1 切れ、LCG は次の再スタートまで)。窓の秒は上限だけ。
+//!   根の直後の窓は根のカットのループの長さ (17〜22 秒) になり、役の 1 回が 13 秒あまり続いて木に入るのが遅れていた (README 25・26 節)。
+//!   ALNS-CP・shaving・LP の潜りは、もともと 1 回が自然な単位である。
+//! - `w`: `t` の役の 1 回の長さを、窓の秒 × (その役の当たりの率の事後の平均 / 木の当たりの率の事後の平均) にする ([`Thompson::mean`])。
+//!   当たり続ける役は窓より長く、外れ続ける役は短く回す (木と同じ率なら窓と同じ長さ)。定数なし。窓と同じ長さだと、当たり続ける役でも時間の
+//!   約半分しか取れなかった (bnatt500 1T: LCG の腕は 37 回すべて当たりで 119 秒、木は 0/37 で 132 秒、analysis/lcg_20261202 18 節)。
+//!   自然な単位の役 (ALNS-CP・shaving・LP の潜り) では上限が伸び縮みするだけ。
+//! - `f`: `t` の木の窓と役の 1 回の当たりに、「その間に大域的な境界が締まった」(大域的な固定・境界の締め: LCG の単位節、木の根の被約費用による
+//!   固定など) を足す。どの腕も同じ定義 ([`super::solver::Solver::global_sig`] の要約が変わったか)。何本締めたかは数えない (当たりか外れかだけ)。
+//!   閉じるまで暫定解も下界も出さない役 (bnatt500 の LCG) の進みを、二重に数えずに当たりにする (親の判断、analysis/lcg_20261202 18.6 節)。
+//! - `n`: `g` の LCG の腕を、根のカットのラウンドの合間 (hook 0) では出さない (木のノードだけ)。根のカットのループはカットの質を決める段で、
+//!   そこで LCG を回すと根の LP とカットの溜めが変わる (neos-662469 1T、analysis/hybrid_20261202 32.2 節。親の依頼 (A))。
 //! - `s`: 目的値の shaving の役 (試作 `ENOMOTO_MIP_OBJSHAVE` の [`super::solver`] の `ShaveShared::try_once`) を、主の木のスレッドが時分けで回す。
 //!   貯えは取り分 s × 木のスレッドの数 × 木に入ってからの秒で数え、全 CPU の手間の s の割合を当てる (スレッド数によらない)。
 //!
@@ -54,6 +77,266 @@ pub(super) fn hit_rate(hits: f64, n: f64, p0: f64) -> f64 {
     (hits + 2.0 * p0.clamp(0.0, 1.0)) / (n + 2.0)
 }
 
+/// 役ごとの時間の貯え (`a` の役が使う。`l`・`r` は [`super::t1primal`]、`s` は solver の `HyShave` が同じ形を持つ)。
+/// 貯え = 取り分 s × 求解の始めからの秒 − 使った秒。s = 役の割合の上限 × h × (f + g)/2 (h は [`hit_rate`]、f は改善の止まった時間の割合、
+/// g はギャップ。f・g は回数でならす)
+#[derive(Default)]
+pub(super) struct Bank {
+    pub(super) spent: f64,
+    pub(super) slices: u32,
+    pub(super) hits: u32,
+    last_z: Option<f64>,
+    last_imp: f64,
+    /// 直前の 1 回が実際に使った秒 (呼べなかった回は、その試しに掛かった秒)。次の 1 回は貯えがこれ以上たまってから回す
+    last_used: f64,
+}
+
+impl Bank {
+    pub(super) fn new(now: f64, z: Option<f64>) -> Self {
+        Bank { last_z: z, last_imp: if z.is_some() { now } else { 0.0 }, ..Default::default() }
+    }
+
+    /// 取り分 (s, h, f, g)。`z` は今の暫定解の値、`gap` はそのギャップの割合 (0〜1、暫定解なしなら 1)
+    pub(super) fn share(&mut self, now: f64, z: Option<f64>, p0: f64, gap: f64) -> (f64, f64, f64, f64) {
+        if z != self.last_z {
+            self.last_z = z;
+            self.last_imp = now;
+        }
+        let n = self.slices as f64;
+        let h = hit_rate(self.hits as f64, n, p0);
+        let f = super::adapt::laplace(if now > 0.0 { (now - self.last_imp) / now } else { 1.0 }, n);
+        let g = super::adapt::laplace(gap, n);
+        let s = tunable!("ENOMOTO_T_MIP_HEUR_ROLE_FRAC", 0.25, f64) * h * 0.5 * (f + g);
+        (s, h, f, g)
+    }
+
+    /// 今回せる秒: min(貯え, 残り時間の半分)。貯えが正で、直前の 1 回が実際に使った秒以上たまっている時だけ回す
+    /// (最短の秒を定数で置かない。1 回の長さは役そのものの手間から決まり、最初の 1 回はたまった分だけで回す)
+    pub(super) fn due(&self, now: f64, s: f64, secs_left: f64) -> Option<f64> {
+        let bank = s * now - self.spent;
+        let secs = bank.min(0.5 * secs_left);
+        (bank > 0.0 && secs > 0.0 && bank >= self.last_used).then_some(secs)
+    }
+
+    /// 1 回回した結果を記録する
+    pub(super) fn record(&mut self, used: f64, hit: bool) {
+        self.spent += used;
+        self.last_used = used;
+        self.slices += 1;
+        self.hits += hit as u32;
+    }
+
+    /// 呼べなかった (近傍が作れない等): 試しに掛かった秒を使ったとして数える (同じ所で空回りしない)
+    pub(super) fn charge(&mut self, secs: f64) {
+        self.spent += secs;
+        self.last_used = secs;
+    }
+}
+
+/// 腕ごとの (当たり, 回数)。Thompson 抽出 ([`thompson_pick`]) の統計 (HJZ2 の案 3 と共有する形)
+#[derive(Default, Clone, Copy, Debug)]
+pub(super) struct ArmStats {
+    pub(super) hits: f64,
+    pub(super) n: f64,
+}
+
+impl ArmStats {
+    pub(super) fn record(&mut self, hit: bool) {
+        self.n += 1.0;
+        self.hits += hit as u32 as f64;
+    }
+}
+
+/// 決まった種からの乱数 (splitmix64)。1 スレッドの選びを決定的にする
+pub(super) fn next_u64(state: &mut u64) -> u64 {
+    *state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
+    let mut z = *state;
+    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    z ^ (z >> 31)
+}
+
+fn unif(state: &mut u64) -> f64 {
+    ((next_u64(state) >> 11) as f64 + 0.5) / (1u64 << 53) as f64
+}
+
+/// Gamma(k, 1) (k ≥ 1、Marsaglia–Tsang)
+fn gamma(k: f64, state: &mut u64) -> f64 {
+    let d = k - 1.0 / 3.0;
+    let c = 1.0 / (9.0 * d).sqrt();
+    loop {
+        // 標準正規 (Box–Muller)
+        let (u1, u2) = (unif(state), unif(state));
+        let x = (-2.0 * u1.ln()).sqrt() * (std::f64::consts::TAU * u2).cos();
+        let v = 1.0 + c * x;
+        if v <= 0.0 {
+            continue;
+        }
+        let v = v * v * v;
+        let u = unif(state);
+        if u.ln() < 0.5 * x * x + d - d * v + d * v.ln() {
+            return d * v;
+        }
+    }
+}
+
+/// θ ~ Beta(当たり + 1, 外れ + 1) (一様な事前、母数なし)
+pub(super) fn beta_draw(a: &ArmStats, state: &mut u64) -> f64 {
+    let x = gamma(a.hits + 1.0, state);
+    let y = gamma(a.n - a.hits + 1.0, state);
+    x / (x + y)
+}
+
+/// θ ~ Beta(当たり + a0, 外れ + b0) (事前 Beta(a0, b0)。a0, b0 ≥ 1)
+pub(super) fn beta_draw_prior(a: &ArmStats, a0: f64, b0: f64, state: &mut u64) -> f64 {
+    let x = gamma(a.hits + a0, state);
+    let y = gamma(a.n - a.hits + b0, state);
+    x / (x + y)
+}
+
+/// 腕ごとの事前 `prior[i] = (a0, b0)` で θ を引き、最大の腕の番号を返す ([`thompson_pick`] の事前つきの版)
+pub(super) fn thompson_pick_prior(arms: &[ArmStats], prior: &[(f64, f64)], state: &mut u64) -> usize {
+    let mut best = (0usize, f64::NEG_INFINITY);
+    for (i, a) in arms.iter().enumerate() {
+        let (a0, b0) = prior.get(i).copied().unwrap_or((1.0, 1.0));
+        let t = beta_draw_prior(a, a0, b0, state);
+        if t > best.1 {
+            best = (i, t);
+        }
+    }
+    best.0
+}
+
+/// 試作 `ENOMOTO_MIP_LCGGAP` (既定オフ、利用者の発案、analysis/lcg_20261202 13 節): `t` の LCG の腕の事前をギャップで偏らせる。
+/// 値の文字: `l` (`1` も) = LCG の腕だけ Beta(1 + g, 2 − g)、`s` = 木の腕も対称に Beta(2 − g, 1 + g)。g は相対ギャップ ([`rel_gap01`])。
+/// `u` (`l`・`s` と一緒に、親の依頼 (B)): ギャップが決まらない (暫定解がない・下界が有限でない) ときは g = 1 にせず、一様な Beta(1, 1) にする
+/// (暫定解がないことは LP が弱いことを意味しない)
+pub(super) fn lcggap(c: char) -> bool {
+    static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    V.get_or_init(|| env_str!("ENOMOTO_MIP_LCGGAP").map(|v| if v == "1" { "l".to_string() } else { v.to_string() }).unwrap_or_default()).contains(c)
+}
+
+/// 相対ギャップ |上界 − 下界| / max(|上界|, |下界|) を 0〜1 に (暫定解がない・下界が有限でないなら 1、両方 0 なら 0)。定数なし
+pub(super) fn rel_gap01(z: Option<f64>, lb: f64) -> f64 {
+    rel_gap01_opt(z, lb).unwrap_or(1.0)
+}
+
+/// [`rel_gap01`] と同じだが、ギャップが決まらない (暫定解がない・上界か下界が有限でない) なら `None`
+pub(super) fn rel_gap01_opt(z: Option<f64>, lb: f64) -> Option<f64> {
+    let z = z?;
+    if !lb.is_finite() || !z.is_finite() {
+        return None;
+    }
+    let m = z.abs().max(lb.abs());
+    if m == 0.0 {
+        return Some(0.0);
+    }
+    Some(((z - lb).abs() / m).clamp(0.0, 1.0))
+}
+
+/// 腕ごとに θ を 1 つずつ引き、最大の腕の番号を返す (Thompson 抽出)
+pub(super) fn thompson_pick(arms: &[ArmStats], state: &mut u64) -> usize {
+    let mut best = (0usize, f64::NEG_INFINITY);
+    for (i, a) in arms.iter().enumerate() {
+        let t = beta_draw(a, state);
+        if t > best.1 {
+            best = (i, t);
+        }
+    }
+    best.0
+}
+
+/// 役の番号 (`t` の腕。0 は木)
+pub(super) const ARM_TREE: usize = 0;
+pub(super) const ARM_LS: usize = 1;
+pub(super) const ARM_ALNS: usize = 2;
+pub(super) const ARM_SHAVE: usize = 3;
+/// LP の潜り (HJZ2 の試作 `ENOMOTO_MIP_NODEROLE` の `c`、根のカットのラウンドの合間だけ。[`super::solver::noderole`])
+pub(super) const ARM_DIVE: usize = 4;
+/// LCG の探索役 (`g`、根の定義域から始めて持ち続け、続きから回す。[`super::lcg::Engine`])
+pub(super) const ARM_LCG: usize = 5;
+/// core の役 (試作 `ENOMOTO_MIP_CORE`、[`super::corerole::CoreRole`]。根の定義域から始めて持ち続け、続きから回す)
+pub(super) const ARM_CORE: usize = 6;
+pub(super) const ARM_NAMES: [&str; 7] = ["tree", "LS", "ALNS-CP", "shave", "LP dive", "LCG", "core"];
+
+/// `t` の状態 (Solver ごと)
+pub(super) struct Thompson {
+    pub(super) rng: u64,
+    pub(super) arms: [ArmStats; 7],
+    /// 腕ごとの事前 Beta(a0, b0) (既定は一様 (1, 1)。呼び手が選ぶ前に置く。試作 [`lcggap`])
+    pub(super) prior: [(f64, f64); 7],
+    /// 腕ごとの使った秒
+    pub(super) secs: [f64; 7],
+    /// 前回選んだ時刻 (求解の始めからの秒)。木の窓はここから
+    pub(super) last_pick: f64,
+    /// 直前の役の 1 回が使った秒 (木の窓はこれ以上になってから選ぶ。0 なら次の呼び口ですぐ選ぶ)
+    pub(super) len: f64,
+    /// 前回選んだ時の暫定解の値と全体の下界 (木の当たりの判定)
+    pub(super) z0: Option<f64>,
+    pub(super) lb0: f64,
+}
+
+impl Thompson {
+    pub(super) fn new(seed: u64, z: Option<f64>, lb: f64) -> Self {
+        Thompson { rng: seed ^ 0xD1B5_4A32_D192_ED03, arms: [ArmStats::default(); 7], prior: [(1.0, 1.0); 7], secs: [0.0; 7], last_pick: 0.0, len: 0.0, z0: z, lb0: lb }
+    }
+
+    /// 腕 `i` の当たりの率の事後の平均 (当たり + a0) / (回数 + a0 + b0) (事前 [`Self::prior`] つき。一様なら (h + 1) / (n + 2))
+    pub(super) fn mean(&self, i: usize) -> f64 {
+        let (a0, b0) = self.prior[i];
+        (self.arms[i].hits + a0) / (self.arms[i].n + a0 + b0)
+    }
+
+    /// 呼び口で: 木の窓が `len` 以上なら木の 1 回を記録し、木と `avail` の役から 1 つ選ぶ。役を選んだら Some((役, 窓の秒))
+    pub(super) fn decide(&mut self, now: f64, z: Option<f64>, lb: f64, avail: &[usize]) -> Option<(usize, f64)> {
+        let w = now - self.last_pick;
+        if w <= 0.0 || w < self.len || avail.is_empty() {
+            return None;
+        }
+        let hit = z != self.z0 || lb > self.lb0;
+        self.decide_hit(now, hit, z, lb, avail)
+    }
+
+    /// [`Self::decide`] の、木の窓の当たり `hit` を呼び手が決める形 (副の流れの前処理の腕: 前処理の効率で決める)。窓の長さの確かめは呼び手がする
+    pub(super) fn decide_hit(&mut self, now: f64, hit: bool, z: Option<f64>, lb: f64, avail: &[usize]) -> Option<(usize, f64)> {
+        let w = now - self.last_pick;
+        self.arms[ARM_TREE].record(hit);
+        self.secs[ARM_TREE] += w;
+        let cand: Vec<usize> = std::iter::once(ARM_TREE).chain(avail.iter().copied()).collect();
+        // 多腕バンディットの普通の始め方: 抽出を始める前に、まだ 1 回も引いていない腕をそれぞれ 1 回ずつ引く
+        // (木の腕は今の窓で 1 回引いたので、残りの役の腕の先頭から)
+        let k = match cand.iter().copied().find(|&i| i != ARM_TREE && self.arms[i].n == 0.0) {
+            Some(i) => i,
+            None => {
+                let stats: Vec<ArmStats> = cand.iter().map(|&i| self.arms[i]).collect();
+                if cand.iter().any(|&i| self.prior[i] != (1.0, 1.0)) {
+                    let pr: Vec<(f64, f64)> = cand.iter().map(|&i| self.prior[i]).collect();
+                    cand[thompson_pick_prior(&stats, &pr, &mut self.rng)]
+                } else {
+                    cand[thompson_pick(&stats, &mut self.rng)]
+                }
+            }
+        };
+        self.last_pick = now;
+        self.z0 = z;
+        self.lb0 = lb;
+        if self.len <= 0.0 {
+            self.len = w;
+        }
+        (k != ARM_TREE).then_some((k, w))
+    }
+
+    /// 役を回した後: 結果を記録し、窓を回した後から数え直す
+    pub(super) fn after(&mut self, arm: usize, used: f64, hit: bool, now: f64, z: Option<f64>, lb: f64) {
+        self.arms[arm].record(hit);
+        self.secs[arm] += used;
+        self.len = used;
+        self.last_pick = now;
+        self.z0 = z;
+        self.lb0 = lb;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -67,5 +350,33 @@ mod tests {
         assert!((hit_rate(0.0, 8.0, 1.0) - 0.2).abs() < 1e-12);
         // 連続ばかりの問題 (p0 = 0) は 0 から始まる
         assert_eq!(hit_rate(0.0, 0.0, 0.0), 0.0);
+    }
+
+    #[test]
+    fn thompson_prefers_hits() {
+        let mut st = 7u64;
+        let arms = [ArmStats { hits: 1.0, n: 20.0 }, ArmStats { hits: 15.0, n: 20.0 }];
+        let wins = (0..1000).filter(|_| thompson_pick(&arms, &mut st) == 1).count();
+        assert!(wins > 950, "{wins}");
+        // 統計なしは半々
+        let arms = [ArmStats::default(), ArmStats::default()];
+        let wins = (0..4000).filter(|_| thompson_pick(&arms, &mut st) == 1).count();
+        assert!((1800..2200).contains(&wins), "{wins}");
+    }
+
+    #[test]
+    fn bank_due() {
+        let mut b = Bank::new(0.0, None);
+        // 暫定解なし: h = p0 = 1、f = g = 1/2 (n = 0) → s = 0.25 × 1 × 1/2
+        let (s, ..) = b.share(10.0, None, 1.0, 1.0);
+        assert!((s - 0.125).abs() < 1e-12);
+        assert_eq!(b.due(10.0, s, 100.0), Some(1.25));
+        b.record(1.0, false);
+        // 貯え 0.25 < 直前の 1 回 1.0 秒: まだ回さない
+        assert_eq!(b.due(10.0, s, 100.0), None);
+        // 20 秒: 貯え 2.5 − 1.0 = 1.5 ≥ 1.0
+        assert_eq!(b.due(20.0, s, 100.0), Some(1.5));
+        b.charge(0.01);
+        assert!((b.spent - 1.01).abs() < 1e-12);
     }
 }
