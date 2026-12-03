@@ -32290,7 +32290,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let mut avail: Vec<usize> = Vec::new();
         // `g`: LCG の探索役 (根のカットの合間と木のノード。主のスレッドの外側の求解だけ。閉じた後は出さない)
         // 診断 `ENOMOTO_MIP_DIAG_NO_ROOT_LCG` (analysis/hybrid_20261202 32.2 節): 根のカットの合間 (hook 0) では LCG の腕を出さない
-        if has('g') && self.hy_max_pull > 0.0 && hook <= 1 && !(hook == 0 && env_str!("ENOMOTO_MIP_DIAG_NO_ROOT_LCG").is_some()) && self.pool_tid == 0 && !self.params.submip && self.snap.is_none() && self.watch.is_none() && !self.dom.root_dead && !self.hy_lcg.as_ref().is_some_and(|e| e.closed()) {
+        // 試作 `n` ([`super::hybrid`]、親の依頼 (A)): 根のカットの合間 (hook 0) では LCG の腕を出さない (根の LP とカットを変えないため)
+        if has('g') && self.hy_max_pull > 0.0 && hook <= 1 && !(hook == 0 && (has('n') || env_str!("ENOMOTO_MIP_DIAG_NO_ROOT_LCG").is_some())) && self.pool_tid == 0 && !self.params.submip && self.snap.is_none() && self.watch.is_none() && !self.dom.root_dead && !self.hy_lcg.as_ref().is_some_and(|e| e.closed()) {
             avail.push(ARM_LCG);
         }
         // 試作 `ENOMOTO_MIP_CORE`: core の役 (LCG の腕と同じ所。主のスレッドの外側の求解だけ。作れない・終わった後は出さない)
@@ -32328,11 +32329,20 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         // 試作 `ENOMOTO_MIP_LCGGAP` ([`super::hybrid::lcggap`]): LCG の腕 (と `s` なら木の腕) の事前を、選ぶたびにその時点の相対ギャップ g で置く
         if super::hybrid::lcggap('l') || super::hybrid::lcggap('s') {
-            let g = super::hybrid::rel_gap01(z, lb);
+            // 値の文字 `u` (親の依頼 (B)): ギャップが決まらない (暫定解がない・下界が有限でない) ときは g = 1 にせず、一様な Beta(1, 1) にする
+            let gopt = super::hybrid::rel_gap01_opt(z, lb);
             let ts = self.hy_ts.as_mut().unwrap();
-            ts.prior[ARM_LCG] = (1.0 + g, 2.0 - g);
-            if super::hybrid::lcggap('s') {
-                ts.prior[super::hybrid::ARM_TREE] = (2.0 - g, 1.0 + g);
+            if gopt.is_none() && super::hybrid::lcggap('u') {
+                ts.prior[ARM_LCG] = (1.0, 1.0);
+                if super::hybrid::lcggap('s') {
+                    ts.prior[super::hybrid::ARM_TREE] = (1.0, 1.0);
+                }
+            } else {
+                let g = gopt.unwrap_or(1.0);
+                ts.prior[ARM_LCG] = (1.0 + g, 2.0 - g);
+                if super::hybrid::lcggap('s') {
+                    ts.prior[super::hybrid::ARM_TREE] = (2.0 - g, 1.0 + g);
+                }
             }
         }
         // core の腕の事前: q = (目的の係数のうち整数列の項の割合) × 相対ギャップ で Beta(1 + q, 2 − q) (LCGGAP と同じ重さ 2、新しい母数なし)
