@@ -6,7 +6,8 @@
 ## 1. 候補の一覧
 
 基準 (def) は計測を始めるときの先端の既定。**時間の越えの直しは既定に入ったので候補ではなく基準に入る**:
-DEPEQ (FinV、94fb546d5)、前処理の各段 (GU3W)、LCG の伝播の止め (Gm3w)。
+DEPEQ (FinV、94fb546d5)、前処理の各段の期限 (GU3W、25144c3ba・7c621dac7、その前の 6dd32ab64)、LCG の伝播の止め (Gm3w)。
+rcmix (ROOTCAP_SMOOTH・MIXSLICE) も既定に入った (ea2459437)。
 
 | 設定 | 環境変数 (def に足す) | 担当 | 記録 | cargo test | fuzz | check_default | 備考 |
 |---|---|---|---|---|---|---|---|
@@ -17,10 +18,10 @@ DEPEQ (FinV、94fb546d5)、前処理の各段 (GU3W)、LCG の伝播の止め (G
 | subfixs | `ENOMOTO_MIP_SUBFIX_SAME=1` | JJTM | 同 7 節 | 済 | 300 本・対称 200 本 誤答 0 | 済 | |
 | scap | `ENOMOTO_MIP_G5SEQ_SCALE_CAP=1` | JJTM | 同 3 節 | 済 | (gap1uw と合わせて) 誤答 0 | 済 | 1T だけ。係数 C=0.1 は入れない |
 | rhbsub | `ENOMOTO_MIP_RHBUDGET_SUB=1` | GATE | deep_puriri_20261203 4 節 | 済 (455) | 7 本 誤答 0 (LOCKS_IMPL と) | 済 | |
-| vbclq | `ENOMOTO_MIP_VBCLQ=eg` | GU3W | (確かめ中) | | | | 既定は e |
+| vbclq | `ENOMOTO_MIP_VBCLQ=eg` | GU3W | hybrid_20261202 36 節 (4ad6d3989) | 済 | vbclq36/ 誤答 0 | 済 | 既定は e。ほかに要る変数なし |
 | lsbo | `ENOMOTO_MIP_LSBOOST=o` | EwwjY | lsboost_20261202 11 節 | 済 (455) | 7 本 誤答 0 (`owax`) | 済 | LSBOOST の既定は空 |
 | cutmarg | `ENOMOTO_MIP_CUTMARG=1` か `t` | JJTM | (8 節、未) | 済 | 未 (下見の後) | 未 | 比べの途中 (下見は 18:30 ごろ終わる見込み)。結果を見て入れるか・値を決める |
-| combo7 | HYBRID 一式 (確かめ中) | GU3W | | | | | 比べの途中。結果を見て決める |
+| combo7 | `ENOMOTO_MIP_HYBRID=elrapgtufn`・`ENOMOTO_MIP_NODEROLE=rtc`・`ENOMOTO_MIP_LCGGAP=su` (または n を抜いた combo7x: `HYBRID=elrapgtuf`) | GU3W | hybrid_20261202 39 節 (未) | 部品は済 | 組み合わせ (n・u・f 入り) は未 (比べの後) | 部品は済 | 比べの途中 (10 問 × 1T/4T × 種 1〜3、19:30 UTC ごろの見込み)。combo7 か combo7x かを結果で決める |
 | all | 上を全部 (確定したもの) | | | | | | |
 
 JJTM は chromaticindex の 4 つを別々の腕にすることを勧める (仕組みが独立、切り分けのため)。4 つを組み合わせて初めて
