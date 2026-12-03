@@ -20562,18 +20562,28 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         let key = |s: &Self| s.obj_lat.map(|l| (l.s.to_bits(), l.base.to_bits(), l.m.to_bits(), l.mm.to_bits()));
         let nfix = |s: &Self| (0..s.p.n).filter(|&j| s.dom.global_lo[j] == s.dom.global_up[j]).count();
+        let kb = key(self);
         self.refresh_obj_lat();
+        let pre_changed = key(self) != kb;
         let mut rounds = 0usize;
+        let mut f_first = 0usize;
         loop {
             let (k0, f0) = (key(self), nfix(self));
             self.root_redcost_fixing_once();
             rounds += 1;
             let (k1, f1) = (key(self), nfix(self));
+            if rounds == 1 {
+                f_first = f1;
+            }
             // 格子は大域的な境界だけで決まるので、固定が増えなければ次の回の格子も同じで止まる
             let _ = f0;
             if k1 == k0 || self.root_redcost.is_none() {
-                if self.params.verbose && !self.params.submip && self.snap.is_none() && rounds > 1 {
-                    eprintln!("MIP: OBJINT r: reduced-cost fixing repeated {rounds} times (fixed columns {f1}, lattice {:?})", self.obj_lat.map(|l| l.s));
+                if self.params.verbose && !self.params.submip && self.snap.is_none() && (rounds > 1 || pre_changed) {
+                    eprintln!(
+                        "MIP: OBJINT r: reduced-cost fixing {rounds} times, lattice changed before the fixing {pre_changed}, fixed columns after the first {f_first} -> {f1} (lattice {:?}, {:.2}s)",
+                        self.obj_lat.map(|l| l.s),
+                        self.start.elapsed().as_secs_f64()
+                    );
                 }
                 break;
             }
