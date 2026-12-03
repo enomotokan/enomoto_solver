@@ -66,12 +66,21 @@ def pgap(z, zs):
     if abs(z - zs) <= 1e-9 * max(1.0, abs(zs)): return 0.0
     if z * zs < 0: return 1.0
     return abs(z - zs) / max(abs(z), abs(zs))
+COMP = set()  # 最初の解が全体の履歴にない (成分分解の疑い) 回
 def trace(r):
     """使える履歴 ([(秒, 値)]) か None (履歴が最後の目的値と合わない)"""
     res = r["result"]; tr = [(float(a), float(b)) for a, b in (res.get("trace") or [])]
     ft, fo = res.get("first_solution_time"), res.get("first_solution_objective")
+    # 成分分解 (COMPSPLIT) で解いた回は first_solution_* に全体でなく成分の値が入る (GU3W の気づき、HEAD5 2026-12-03。cygnet で 17.8 秒・35)。
+    # 全体の履歴 (MIP-INC) があれば、最初の解はその履歴のどれかの値と同じはずなので、履歴にない値の最初の解は先頭に足さず、印を付ける
     if isinstance(ft, (int, float)) and isinstance(fo, (int, float)) and (not tr or ft < tr[0][0]):
-        tr = [(ft, fo)] + tr
+        if tr and not any(same(fo, z) for _, z in tr):
+            # 成分の経路では全体の履歴が途中で出ず、最後 (上限の時点) に 1 行だけのことがある (supportcase12・physiciansched3-3 の d19f4afa)。
+            # その回の PI は作れないので、対ごと PI から外す (外した数は表の「PI の組 (外した)」に出る)
+            COMP.add((r["problem"], r["cfg"]))
+            return None
+        else:
+            tr = [(ft, fo)] + tr
     o = obj(r)
     if o is None: return tr if not tr else None
     if not tr or not same(tr[-1][1], o): return None
@@ -183,6 +192,9 @@ for th in ("t1", "t4"):
         if miss:
             print(f"   {p} {th}: " + "; ".join(f"{c} {desc(R[(p, f'{c}_{th}', 1)])}" for c in miss) + f" / v021 {desc(v)} 目的値 {obj(v)}")
 
+# 成分分解の疑いの回 (最初の解が全体の履歴にない。PI から外す)
+for (p, c, s_), r in sorted(R.items()): trace(r)
+print(f"\n== 成分分解の疑い (first_solution_* が全体の履歴 MIP-INC にない回、PI から外した) {len(COMP)} 回: " + ", ".join(f"{p} {c}" for p, c in sorted(COMP)))
 # 600 秒を越えた回
 over = sorted(((r["result"].get("time") or 0) - TL, p, c, r.get("wall")) for (p, c, s), r in R.items() if (r["result"].get("time") or 0) > TL)
 print(f"\n== 上限 600 秒を越えた回 (求解の呼び出しの時間) {len(over)} 回、設定ごと {dict(sorted(collections.Counter(c for _, _, c, _ in over).items()))}")
