@@ -6,10 +6,10 @@ BUILD: 全分担をこのコミットの src でビルドして回す (run.py �
 - 片方のスレッドの数でしか道筋が変わらない候補は、そのスレッドの数だけで回す (ONLY)。
   ALNS_TREE0・G5SEQ_SCALE_CAP は 1T だけ (JJTM)、WAITPRUNE は 4T だけ (H7if、1T では何もしない)。
 - HYBRID 一式 combo7 (GU3W) と VBCLQ=eg は候補の腕に入れる (親の決定)。all は combo7 なし、allc7 は combo7 あり。
-- BUILD は HJZ2 の 1a607e6e13 (HYBRID の未引きの腕を乱数で選ぶ) 以降でなければならない。
+- BUILD は HJZ2 の 1a607e6e13 (HYBRID の未引きの腕を乱数で選ぶ)・7bc64dbec (成分分解の記録の直し)・ea1154bdb1 (H7if の単体テストの直し) 以降。
 - CUTMARG は入れない (親の決定、P の下見で =1・=t とも既定より遅い)。"""
 BUILD = "PENDING"  # 計測を始める前に先端のコミットを入れる
-OBJSTEP = {"ENOMOTO_MIP_OBJSTEP_DEC": "1", "ENOMOTO_MIP_OBJINT": "hfcl"}   # H7if、deep_triptim1_20261203 5・5.4 節 (まとめてよい)
+OBJSTEP = {"ENOMOTO_MIP_OBJSTEP_DEC": "1", "ENOMOTO_MIP_OBJINT": "hfcldr"}  # H7if、deep_triptim1_20261203 5・5.4・8 節 (親の決定: d・r も入れる、p は入れない)
 WAITPRUNE = {"ENOMOTO_MIP_WAITPRUNE": "1"}                               # H7if、deep_triptim1_20261203 6 節 (4T だけ)
 GAP1UW = {"ENOMOTO_MIP_GAP1": "uw"}                                      # JJTM、deep_chromatic_20261203 5 節 (既定 u に w を足す)
 TREE0 = {"ENOMOTO_MIP_ALNS_TREE0": "1"}                                  # JJTM、同 6.2 節 (1T だけ)
