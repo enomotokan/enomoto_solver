@@ -1378,6 +1378,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     hy_lcg_flip: bool,
     /// 試作 `HYBRID` の `f`: 前に選んだとき (か役の 1 回の後) の大域的な境界の要約 ([`Solver::global_sig`])
     hy_gsig0: (usize, usize, f64),
+    /// 試作 `ENOMOTO_MIP_LCGGAP` の `d`・`m`: 根の LP の双対退化の度合い d ([`Self::dual_degeneracy`]、根の LP の直後に測る。再スタートの後は測り直す)
+    hy_degen: Option<f64>,
     /// `t` で LCG 以外の腕の 1 回が使った秒の最大 (木の腕は呼び口の間隔。LCG の腕の最初の 1 回の上限) と、前の呼び口の時刻
     hy_max_pull: f64,
     hy_prev_tick: Option<f64>,
@@ -7640,6 +7642,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         hy_lcg_use: 0,
         hy_lcg_flip: false,
         hy_gsig0: (0, 0, 0.0),
+        hy_degen: None,
         hy_max_pull: 0.0,
         hy_prev_tick: None,
         rens_succ: (0.0, 0),
@@ -14613,6 +14616,15 @@ impl<'a, L: MipLp> Solver<'a, L> {
             eprintln!("MIP: root LP size: rows {}, free columns {}, nonzeros {nnz}", self.lp.num_rows(), free.iter().filter(|&&f| f).count());
             // 根の LP の手間 (記録だけ。analysis/featconst_20261118/cutlen: 1 ラウンドの手間 ÷ 根の LP の手間を数える)
             eprintln!("MIP: root LP work: {:.6} tick-s ({} iters, {:.3}s)", self.root_lp_ticks * 1e-9, root_iters, self.root_lp_secs);
+        }
+        // 試作 `ENOMOTO_MIP_LCGGAP` の `d`・`m` ([`super::hybrid::lcggap`]): 根の LP の双対退化の度合い d を、根の LP の直後に 1 回測る
+        // (この `Solver` は再スタートのたびに作り直されるので、再スタートの後は測り直す)
+        if (super::hybrid::lcggap('d') || super::hybrid::lcggap('m')) && !self.params.submip && self.snap.is_none() {
+            let (d, ratio) = self.dual_degeneracy();
+            self.hy_degen = Some(d);
+            if self.params.verbose {
+                eprintln!("MIP: LCGGAP: root LP dual degeneracy d {d:.4} (basic + zero reduced cost / rows {ratio:.4})");
+            }
         }
         if env_str!("ENOMOTO_MIP_DIAG_HIDCLQ").is_some() && !self.params.submip && self.snap.is_none() && self.params.restarts == 0 {
             self.diag_hidden_cliques();
@@ -32667,7 +32679,18 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
         }
         // 試作 `ENOMOTO_MIP_LCGGAP` ([`super::hybrid::lcggap`]): LCG の腕 (と `s` なら木の腕) の事前を、選ぶたびにその時点の相対ギャップ g で置く
-        if super::hybrid::lcggap('l') || super::hybrid::lcggap('s') {
+        if let Some(d) = self.hy_degen.filter(|_| super::hybrid::lcggap('d') || super::hybrid::lcggap('m')) {
+            // 値の文字 `d`・`m` (利用者の発案、親の依頼、analysis/lcg_20261202 21 節): 根の LP の双対退化の度合い d で偏らせる。
+            // `d` は q = d、`m` は q = 1 − (1 − g)(1 − d) (ギャップ g が決まらないときは g の項を使わず q = d)。
+            // LCG の腕は Beta(1 + q, 2 − q)、木の腕は Beta(2 − q, 1 + q) (重さ 2 のまま、新しい母数なし)
+            let q = match super::hybrid::rel_gap01_opt(z, lb) {
+                Some(g) if super::hybrid::lcggap('m') => 1.0 - (1.0 - g) * (1.0 - d),
+                _ => d,
+            };
+            let ts = self.hy_ts.as_mut().unwrap();
+            ts.prior[ARM_LCG] = (1.0 + q, 2.0 - q);
+            ts.prior[super::hybrid::ARM_TREE] = (2.0 - q, 1.0 + q);
+        } else if super::hybrid::lcggap('l') || super::hybrid::lcggap('s') {
             // 値の文字 `u` (親の依頼 (B)): ギャップが決まらない (暫定解がない・下界が有限でない) ときは g = 1 にせず、一様な Beta(1, 1) にする
             let gopt = super::hybrid::rel_gap01_opt(z, lb);
             let ts = self.hy_ts.as_mut().unwrap();
