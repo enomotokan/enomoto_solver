@@ -1,7 +1,7 @@
 """段 1 (core の役 `ENOMOTO_MIP_CORE`) の前後比べ: python cmp.py [出力 (既定 res_cmp.jsonl)] → 1 行 1 回。途中から再開できる。
 問題は 2.5 節の「core が効いた 10 問」と、LP の強い問題 (集合分割・被覆系 5 問と n3div36。2.5 節で nocore が勝った側)。
 設定は base = `HYBRID=t` + `LBBOARD=1`、core = それに `CORE=1` を足したもの。1・4 スレッド、種 1、60 秒。
-呼び方は analysis/lcg_20261202/cmp.py と同じ (analysis/cpsat_20261202/worker.py の ours)。1 問の回は続けて回す。"""
+呼び方は analysis/cpsat_20261202/worker.py の ours と同じ形で、ログを残すために台本の中で直接呼ぶ (1 回目の res_cmp_v1.jsonl は worker.py 経由でログが無い)。1 問の回は続けて回す。"""
 import json, os, subprocess, sys, time
 from pathlib import Path
 D = Path(__file__).resolve().parent
@@ -22,8 +22,13 @@ for p in GOOD + STRONG:
             if (p, c, th) in done:
                 continue
             t0 = time.time()
-            r = subprocess.run([sys.executable, str(WT / "analysis/cpsat_20261202/worker.py"), "ours", str(WT / ".miplib_cache" / f"{p}.mps"), str(TL), str(th), "1"],
-                               cwd=WT, capture_output=True, text=True, env=dict(os.environ, CPSAT_OURS_ENV=env, ENOMOTO_MIP_LOG="1"))
+            # worker.py の ours と同じ呼び方 (ENOMOTO_ の環境変数を外し、スレッド・種を置く) に、ログ (ENOMOTO_MIP_LOG) を足して標準エラーを残す
+            e = {k: v for k, v in os.environ.items() if not k.startswith("ENOMOTO_")}
+            e.update(ENOMOTO_MIP_THREADS=str(th), ENOMOTO_T_MIP_SEED="1", ENOMOTO_MIP_LOG="1")
+            for kv in env.split():
+                k, v = kv.split("=", 1); e[k] = v
+            r = subprocess.run([sys.executable, str(WT / "scripts/run_miplib_benchmark.py"), "--worker-ours", str(WT / ".miplib_cache" / f"{p}.mps"), "--time-limit", str(TL), "--threads", str(th)],
+                               cwd=WT, capture_output=True, text=True, env=e, timeout=TL + 600)
             try:
                 res = json.loads([l for l in r.stdout.splitlines() if l.startswith("{")][-1])
             except Exception:  # noqa: BLE001

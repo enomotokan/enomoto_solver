@@ -10167,6 +10167,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
     fn hybrid_core_run(&mut self, secs: f64) -> (f64, bool) {
         let t0 = Instant::now();
         let p = self.p;
+        // 腕の最初の 1 回 (Thompson が各腕を 1 回ずつ引く分) は、LCG の腕と同じく、それまでに引いたほかの腕の 1 回の最大の秒までにする
+        // (窓の秒 = それまでの木の時間の全部を使うと、効かない問題で外れの 1 回が長い。nw04 1T で 5.1 秒、証明が 22.9 → 30.4 秒)
+        let first = self.hy_ts.as_ref().is_none_or(|t| t.arms[super::hybrid::ARM_CORE].n == 0.0);
+        let secs = if first && self.hy_max_pull > 0.0 { secs.min(self.hy_max_pull) } else { secs };
         if self.hy_core.is_none() {
             let mut dom = self.dom.clone();
             dom.reset_to_root(p);
