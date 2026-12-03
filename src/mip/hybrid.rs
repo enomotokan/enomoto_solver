@@ -20,6 +20,13 @@
 //! - `u`: `t` の役の 1 回を、その役の自然な単位にする (局所探索は FJ の 1 回か Local-MIP の 1 切れ、LCG は次の再スタートまで)。窓の秒は上限だけ。
 //!   根の直後の窓は根のカットのループの長さ (17〜22 秒) になり、役の 1 回が 13 秒あまり続いて木に入るのが遅れていた (README 25・26 節)。
 //!   ALNS-CP・shaving・LP の潜りは、もともと 1 回が自然な単位である。
+//! - `w`: `t` の役の 1 回の長さを、窓の秒 × (その役の当たりの率の事後の平均 / 木の当たりの率の事後の平均) にする ([`Thompson::mean`])。
+//!   当たり続ける役は窓より長く、外れ続ける役は短く回す (木と同じ率なら窓と同じ長さ)。定数なし。窓と同じ長さだと、当たり続ける役でも時間の
+//!   約半分しか取れなかった (bnatt500 1T: LCG の腕は 37 回すべて当たりで 119 秒、木は 0/37 で 132 秒、analysis/lcg_20261202 18 節)。
+//!   自然な単位の役 (ALNS-CP・shaving・LP の潜り) では上限が伸び縮みするだけ。
+//! - `f`: `t` の木の窓と役の 1 回の当たりに、「その間に大域的な境界が締まった」(大域的な固定・境界の締め: LCG の単位節、木の根の被約費用による
+//!   固定など) を足す。どの腕も同じ定義 ([`super::solver::Solver::global_sig`] の要約が変わったか)。何本締めたかは数えない (当たりか外れかだけ)。
+//!   閉じるまで暫定解も下界も出さない役 (bnatt500 の LCG) の進みを、二重に数えずに当たりにする (親の判断、analysis/lcg_20261202 18.6 節)。
 //! - `s`: 目的値の shaving の役 (試作 `ENOMOTO_MIP_OBJSHAVE` の [`super::solver`] の `ShaveShared::try_once`) を、主の木のスレッドが時分けで回す。
 //!   貯えは取り分 s × 木のスレッドの数 × 木に入ってからの秒で数え、全 CPU の手間の s の割合を当てる (スレッド数によらない)。
 //!
@@ -239,16 +246,18 @@ pub(super) const ARM_SHAVE: usize = 3;
 pub(super) const ARM_DIVE: usize = 4;
 /// LCG の探索役 (`g`、根の定義域から始めて持ち続け、続きから回す。[`super::lcg::Engine`])
 pub(super) const ARM_LCG: usize = 5;
-pub(super) const ARM_NAMES: [&str; 6] = ["tree", "LS", "ALNS-CP", "shave", "LP dive", "LCG"];
+/// core の役 (試作 `ENOMOTO_MIP_CORE`、[`super::corerole::CoreRole`]。根の定義域から始めて持ち続け、続きから回す)
+pub(super) const ARM_CORE: usize = 6;
+pub(super) const ARM_NAMES: [&str; 7] = ["tree", "LS", "ALNS-CP", "shave", "LP dive", "LCG", "core"];
 
 /// `t` の状態 (Solver ごと)
 pub(super) struct Thompson {
     pub(super) rng: u64,
-    pub(super) arms: [ArmStats; 6],
+    pub(super) arms: [ArmStats; 7],
     /// 腕ごとの事前 Beta(a0, b0) (既定は一様 (1, 1)。呼び手が選ぶ前に置く。試作 [`lcggap`])
-    pub(super) prior: [(f64, f64); 6],
+    pub(super) prior: [(f64, f64); 7],
     /// 腕ごとの使った秒
-    pub(super) secs: [f64; 6],
+    pub(super) secs: [f64; 7],
     /// 前回選んだ時刻 (求解の始めからの秒)。木の窓はここから
     pub(super) last_pick: f64,
     /// 直前の役の 1 回が使った秒 (木の窓はこれ以上になってから選ぶ。0 なら次の呼び口ですぐ選ぶ)
@@ -260,7 +269,13 @@ pub(super) struct Thompson {
 
 impl Thompson {
     pub(super) fn new(seed: u64, z: Option<f64>, lb: f64) -> Self {
-        Thompson { rng: seed ^ 0xD1B5_4A32_D192_ED03, arms: [ArmStats::default(); 6], prior: [(1.0, 1.0); 6], secs: [0.0; 6], last_pick: 0.0, len: 0.0, z0: z, lb0: lb }
+        Thompson { rng: seed ^ 0xD1B5_4A32_D192_ED03, arms: [ArmStats::default(); 7], prior: [(1.0, 1.0); 7], secs: [0.0; 7], last_pick: 0.0, len: 0.0, z0: z, lb0: lb }
+    }
+
+    /// 腕 `i` の当たりの率の事後の平均 (当たり + a0) / (回数 + a0 + b0) (事前 [`Self::prior`] つき。一様なら (h + 1) / (n + 2))
+    pub(super) fn mean(&self, i: usize) -> f64 {
+        let (a0, b0) = self.prior[i];
+        (self.arms[i].hits + a0) / (self.arms[i].n + a0 + b0)
     }
 
     /// 呼び口で: 木の窓が `len` 以上なら木の 1 回を記録し、木と `avail` の役から 1 つ選ぶ。役を選んだら Some((役, 窓の秒))

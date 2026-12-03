@@ -35,6 +35,7 @@ pub(crate) mod replay;
 pub(crate) mod pseudocost;
 pub(crate) mod solver;
 pub(crate) mod lbboard;
+pub(crate) mod corerole;
 pub(crate) mod fj;
 pub(crate) mod localmip;
 pub(crate) mod fjsub;
@@ -76,6 +77,7 @@ pub(crate) mod clique;
 pub(crate) mod alldiff;
 pub(crate) mod compsplit;
 pub(crate) mod vbclq;
+pub(crate) mod sms;
 pub(crate) mod pretime;
 pub(crate) mod tpre;
 pub(crate) mod plsb;
@@ -144,6 +146,14 @@ pub(crate) fn lcg1(c: char) -> bool {
 pub(crate) fn lcgx(c: char) -> bool {
     static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     V.get_or_init(|| env_str!("ENOMOTO_MIP_LCGX").map(|v| if v == "1" { "ce".to_string() } else { v.to_string() }).unwrap_or_default()).contains(c)
+}
+
+/// 試作 `ENOMOTO_MIP_LCGPHASE` (既定オフ、analysis/lcg_20261202 18 節): LCG の探索役の好む値 (phase) の出所。
+/// - `l`: LP 解を丸めた値 (暫定解でなく)。HYBRID の `g` の腕では、引くたびに今の LP 解で置き直す。下界が最適値に届いていて暫定解だけが
+///   遠い問題 (supportcase18: 下界 48、暫定解 50) で、暫定解のまわりでなく LP 解のまわりを探す
+pub(crate) fn lcgphase(c: char) -> bool {
+    static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    V.get_or_init(|| env_str!("ENOMOTO_MIP_LCGPHASE").unwrap_or_default().to_string()).contains(c)
 }
 
 /// 試作 `ENOMOTO_MIP_DIVENOGOOD` (既定オフ、analysis/divenogood_20261202): ダイビングで行き詰まったときの衝突を衝突のプールに入れ、木と後の
@@ -702,6 +712,15 @@ pub fn default_threads() -> usize {
 }
 
 /// (混合) 整数最適化問題を解く。整数変数が 1 つもなければ `solve_lp` を 1 回呼ぶだけ。
+/// `v` を別のスレッドで落とす (大きな問題の解放を、求解の結果を返す道から外す)。スレッドを立てられなければ、ここで落とす
+fn drop_off_thread<T: Send + 'static>(v: T) {
+    let cell = std::sync::Arc::new(std::sync::Mutex::new(Some(v)));
+    let c2 = cell.clone();
+    if std::thread::Builder::new().name("enomoto-drop".into()).spawn(move || drop(c2.lock().ok().and_then(|mut g| g.take()))).is_err() {
+        drop(cell.lock().ok().and_then(|mut g| g.take()));
+    }
+}
+
 pub fn solve_mip(
     variables: &[VariableData],
     objective: &Objective,
@@ -787,6 +806,11 @@ pub fn solve_mip(
     }
     // `ENOMOTO_MIP_THREAD_BUDGET`: 根の LP の同時実行は FJ のスレッドの分を 1 本引く
     let race_threads = if solver::thread_budget_on() && params.threads > 1 { params.threads - 1 } else { params.threads };
+    // 試作 `ENOMOTO_MIP_ROOTSEQ` (既定では使わない、analysis/deep_triptim1_20261203): 主の求解の基底のない大きい LP (根の LP など) を、
+    // スレッド数によらず 1 スレッドと同じ順 (二段解法 → 内点法 + クロスオーバー、`ENOMOTO_MIP_G5SEQ`) で解き、同時実行しない。
+    // 根の頂点がスレッド数で変わらないようにする。triptim1 では、4 スレッドの同時実行は内点法 + クロスオーバーが 16 秒で勝って
+    // 端数の多い頂点に着き、600 秒で解けなかった (1 スレッドは二段解法で 160 秒、カット 2 本で整数になり 185 秒で最適)
+    let race_threads = if env_str!("ENOMOTO_MIP_ROOTSEQ").is_some() && !params.submip { 1 } else { race_threads };
     let prev_race = crate::simplex::mip_lp::set_cold_race_threads(race_threads);
     // `ENOMOTO_MIP_G5SEQ` (既定): 1 スレッドでは基底のない大きい求解を二段解法 → 内点法 + クロスオーバーの順に回す
     let prev_seq = crate::simplex::mip_lp::set_seq_ipm(race_threads < 2 && !params.submip && crate::simplex::mip_lp::g5seq_on());
@@ -1074,6 +1098,9 @@ pub fn solve_mip(
         MipStatus::NodeLimit => Status::NodeLimit,
         MipStatus::NotSolved => Status::NotSolved,
     };
+    // 大きな問題 (元の問題と、その写し) の解放を返す道から外し、別のスレッドで落とす。関数の終わりで落とすと、square47 (非零 2733 万) の
+    // 1T・60 秒で解放に 0.1〜0.2 秒かかり、時間の上限を越えていた (analysis/hybrid_20261202 31 節)
+    drop_off_thread((p, canon, vub, bigm));
     SolveResult { status, objective: objective_value, x: if unbounded { None } else { r.x }, node_limit_hit: r.status == MipStatus::NodeLimit, mip: Some(summary) }
 }
 
@@ -2885,7 +2912,7 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
     let pm_pre0 = premarg::now();
     // 前処理の中で入れ子の求解 (畳み込みなど) が走っても、外側の記録を空に戻さない (まだ貯めていないときだけ始める)
     // 試作 `HYBRID` の `e` ([`sideflow`]): 1 スレッドの副の流れの時分けで、前処理の腕の当たりを前処理の効率で数える
-    // 試作 `ENOMOTO_MIP_PREMARG` の `g` ([`premarg`]): 限界の効率で繰り返す段を打ち切る
+    // `ENOMOTO_MIP_PREMARG` (既定 `rdg`) の `g` ([`premarg`]): 限界の効率で繰り返す段を打ち切る
     if (factor::mode().is_some() || hybrid::has('e') || premarg('g')) && !params.submip && params.restarts == 0 {
         premarg::start();
     }
@@ -3639,6 +3666,18 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
             if let Some(f) = env_str!("ENOMOTO_MIP_DEBUG_DUMP_PRESOLVED2").filter(|_| !params.submip && params.restarts == 0) {
                 dump_mps(&prob, &f);
             }
+            // 試作 `ENOMOTO_MIP_SMS` の `p` ([`sms`]、analysis/deep_murg_20261203): 単一機械スケジューリングの位置の行を足す
+            let prob = if sms::sms_has('p') && !params.submip {
+                let mut q = prob;
+                let mc = sms::detect(&q);
+                let k = sms::add_pos_rows(&mut q, &mc);
+                if params.verbose {
+                    eprintln!("MIP: SMS: {} machines ({} jobs), {k} position rows added", mc.len(), mc.iter().map(|m| m.s.len()).sum::<usize>());
+                }
+                q
+            } else {
+                prob
+            };
             // 前処理が時間の上限を過ぎていれば ([`presolve_stop`]) 対称性を探さない (止めを見ず、遅い機械で 3 秒ほどかかっていた:
             // cryptanalysiskb128n5obj14、analysis/overrun_crypt_20261101.md。残り時間がないので求解はすぐ時間切れで終わる)
             let sym_late = presolve_stop();
@@ -3655,7 +3694,7 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
             if env_str!("ENOMOTO_MIP_SYMPRE0_DIAG").is_some() && !params.submip && params.restarts == 0 && !early_sol {
                 sympre0::diag(&prob, "after");
             }
-            // 試作 `ENOMOTO_MIP_DEPDROP=s` (既定では使わない、analysis/nodewarm_20261129 の 14 節): 対称性の検出の前に、消す前の行から構造
+            // `ENOMOTO_MIP_DEPDROP=s` (2026-12-03 から既定、analysis/nodewarm_20261129 の 14 節): 対称性の検出の前に、消す前の行から構造
             // (多品種フローの網) を探し、従属な等式を消す ([`solver::depdrop_struct`])。順は ROWCLEAN → 構造の検出 → 従属な等式を消す →
             // 対称性の検出 (利用者の判断: nu25-pr12 では消した後の検出で生成元 13 個、消す前は 1 個)。`sa` は比べ用で、対称性の検出の後に消す
             let dds = solver::depdrop_struct_mode().filter(|_| !early_sol && !params.submip);
@@ -3690,7 +3729,7 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
                 }
             }
             let prob = if dds.is_some_and(|m| !m.contains('a')) { solver::depdrop_struct(prob, &params) } else { prob };
-            // 試作 `ENOMOTO_MIP_ROWDOM` (既定オフ、analysis/rowdom_20261201): 構造の検出の後・対称性の検出の前に、ほかの行の側と列の境界から出る
+            // `ENOMOTO_MIP_ROWDOM` (2026-12-03 から既定、analysis/rowdom_20261201): 構造の検出の後・対称性の検出の前に、ほかの行の側と列の境界から出る
             // 不等式の側を外す ([`rowdom`])。サブ MIP では使わない
             let prob = match rowdom_mode() {
                 Some(m) if !early_sol && !params.submip => rowdom(prob, m, params.verbose),
@@ -4608,10 +4647,10 @@ fn ho6_symrestart_due() -> bool {
     none(SYM_OF_GENS.with(|t| t.borrow().as_ref().map(|g| g.len()))) && none(SYM_LEX_GENS.with(|t| t.borrow().as_ref().map(|g| g.len()))) && none(ORBITOPES.with(|t| t.borrow().as_ref().map(|o| o.len())))
 }
 
-/// 試作 `ENOMOTO_MIP_ROWDOM` (既定オフ、analysis/rowdom_20261201): 支配される不等式の側を外す。`c` は数えるだけ (問題を変えない)、
+/// `ENOMOTO_MIP_ROWDOM` (2026-12-03 から既定 `1`、`0`・`off` で前の形。analysis/rowdom_20261201・candabl_20261202): 支配される不等式の側を外す。`c` は数えるだけ (問題を変えない)、
 /// それ以外 (`1`) は外す
 fn rowdom_mode() -> Option<&'static str> {
-    env_str!("ENOMOTO_MIP_ROWDOM").filter(|v| *v != "0" && *v != "off")
+    env_def!("ENOMOTO_MIP_ROWDOM", "1")
 }
 
 /// 試作 `ENOMOTO_MIP_ROWDOM`: ほかの行の側と列の境界から出る不等式の側 ([`crate::presolve::rowdominance::find_dominated_sides`]) を外す。
@@ -9880,7 +9919,7 @@ pub(crate) fn probrep_on() -> bool {
     env_str!("ENOMOTO_MIP_PROBREP").is_some_and(|v| v != "0")
 }
 
-/// 試作 `ENOMOTO_MIP_PREMARG` (既定オフ、analysis/longpre_20261202): 前処理のかけ直し (疎化・双対の等式・プロービングの後のかけ直し・
+/// `ENOMOTO_MIP_PREMARG` (2026-12-03 から既定 `rdg`、`=0`・`off` で使わない。利用者の承認、P の candp の `pre`。analysis/longpre_20261202): 前処理のかけ直し (疎化・双対の等式・プロービングの後のかけ直し・
 /// 支配の固定の後など、同じ求解の前処理の中) で、前の回が成果 0 だった重い段を、その後の変化が「行の書き直しと列の範囲を狭めること」だけなら
 /// 回さない。[`probrep_on`] (列の状態が全く同じときだけ省く) を、列の範囲が狭まった場合へ広げたもの。値の文字:
 /// - `r`: プロービング ([`probe`]、中の同値の組の探索・列挙のループを含む)。前の回の含意・含意による境界はそのまま使う (狭めた問題でも成り立つ)。
@@ -9899,7 +9938,7 @@ pub(crate) fn probrep_on() -> bool {
 /// あり得るが、かけ直しのきっかけ (疎化で 1〜120 行、固定 0〜13 列) は小さく、段の手間 (supportcase6 でプロービング 7 秒・支配 2 秒) に見合わない。
 /// 新しい閾値は置かない (判定は「成果 0」と「狭めたか」の真偽だけ)。再スタートの前処理には使わない (カットの行で含意が増える。probrep の 2 節)
 pub(crate) fn premarg(c: char) -> bool {
-    env_str!("ENOMOTO_MIP_PREMARG").is_some_and(|v| v != "0" && v != "off" && v.contains(c))
+    env_def!("ENOMOTO_MIP_PREMARG", "rdg").is_some_and(|v| v.contains(c))
 }
 
 /// [`premarg`] の `g`: 段の手間 ([`premarg::cost_since`]: このスレッドの手間と、窓のスレッドの手間の和)
@@ -10268,6 +10307,14 @@ fn probe(prob: &mut MipProblem, verbose: bool, submip: bool) -> Option<bool> {
         CLQPRB_SUPPRESS.with(|f| f.set(false));
         let (gf, gt, ge) = PROBE_GAIN.with(|f| f.get());
         if r == Some(false) || gf + gt + ge < tunable!("ENOMOTO_T_MIP_CLQPRB_G_MIN", 1usize, usize) {
+            return r;
+        }
+        // 前処理の期限を過ぎていれば、やり直さず既定の形の結果を使う (やり直しの準備だけで、square47 の 1T・60 秒で期限の後に 0.36 秒
+        // かかり、時間の上限を越えていた。analysis/hybrid_20261202 31 節)
+        if presolve_stop() {
+            if verbose {
+                eprintln!("MIP: probing: CLQPRB=g: the default probing found {gf} fixed, {gt} tightened, {ge} equivalent pairs; past the presolve deadline, so not redoing it");
+            }
             return r;
         }
         if verbose {

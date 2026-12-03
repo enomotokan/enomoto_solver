@@ -328,6 +328,27 @@ impl Drop for BothLoser {
 }
 
 impl BothLoser {
+    /// 待たずに見る (試作 `ENOMOTO_MIP_RACEVTX`): 負けた二段解法がまだ解いていれば `None`。終わっていれば `Some`
+    /// (最適ならその頂点を基底解にした LP と、同時実行の始めから届くまでの時間。解けなかった・止まった・内点法側なら `Some(None)`)。
+    pub fn try_take(&mut self) -> Option<Option<(TwoStageLp, f64)>> {
+        let msg = match self.rx.try_recv() {
+            Ok(m) => m,
+            Err(std::sync::mpsc::TryRecvError::Empty) => {
+                if std::time::Instant::now() < self.give_up {
+                    return None;
+                }
+                self.cancel.store(true, std::sync::atomic::Ordering::SeqCst);
+                return Some(None);
+            }
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => return Some(None),
+        };
+        let secs = self.t0.elapsed().as_secs_f64();
+        match msg {
+            BothMsg::Simplex(st, lp, _) => Some((st == LpStatus::Optimal).then(|| (*lp, secs))),
+            BothMsg::Ipm(_) => Some(None),
+        }
+    }
+
     /// 負けた側の結果を `until` (と止める時刻の早い方) まで待つ。最適に解けていれば、その頂点を基底解にした LP と、
     /// 同時実行の始めから届くまでの時間を返す。待ちきれない・解けなかったら `None` (負けた側は止める)。
     pub fn wait(mut self, until: std::time::Instant) -> Option<(TwoStageLp, f64)> {

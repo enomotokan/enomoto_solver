@@ -503,19 +503,21 @@ impl Pseudocost {
     }
 }
 
-/// 試作 `ENOMOTO_MIP_WPROD` (既定では使わない): 分枝の得点の両側の積 D·U を替える。正規化 (平均の積との比、`hybrid_x`) の次数を
-/// 変えないよう、どの形も D・U の 2 次の同次式で返す (共通の倍率 c で c² 倍)。付けなければ a·b
+/// `ENOMOTO_MIP_WPROD` (2026-12-03 に重み付き幾何平均の形で既定化。利用者の判断、analysis/candp_20261203・survey_20261202 の 3・4 節。
+/// `=0`・`off` で以前の積 a·b): 分枝の得点の両側の積 D·U を替える。正規化 (平均の積との比、`hybrid_x`) の次数を変えないよう、
+/// どの形も D・U の 2 次の同次式で返す (共通の倍率 c で c² 倍)
 /// - `r` (Le Bodic & Nemhauser 2017 "An abstract model for branching and its application to mixed integer programming" の比の規則):
 ///   φ^(−l) + φ^(−r) = 1 を満たす φ > 1 が小さい列ほど良い。ln φ は (l, r) を c 倍すると 1/c 倍になるので、1/ln φ は 1 次の同次式で、
 ///   その 2 乗を返す (並びは φ の小さい順と同じ)。片側が無限 (実行不能の子) なら φ = 1 なので最大値 (f64::MAX) を返す。
 ///   計算は [`ratio_rule_y`] (大きい方で割って、ニュートン法と二分法の組み合わせ)
-/// - それ以外の値 (analysis/survey_20261202 の案 1): Xpress 10 の重み付き幾何平均 min(D,U)^0.4·max(D,U)^0.6 (Shah & Dey
+/// - 既定 (付けない、または `0`・`off`・`r` 以外の値。analysis/survey_20261202 の案 1): Xpress 10 の重み付き幾何平均 min(D,U)^0.4·max(D,U)^0.6 (Shah & Dey
 ///   arXiv 2507.09455) の 2 乗 min^0.8·max^1.2 (並びは重み付き幾何平均と同じ)
 pub(crate) fn gain_prod(a: f64, b: f64) -> f64 {
     static MODE: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
     match *MODE.get_or_init(|| match std::env::var("ENOMOTO_MIP_WPROD") {
-        Err(_) => 0,
+        Err(_) => 1,
         Ok(v) if v == "r" => 2,
+        Ok(v) if v == "0" || v == "off" => 0,
         Ok(_) => 1,
     }) {
         0 => a * b,
