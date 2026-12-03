@@ -15,6 +15,9 @@ use std::time::Instant;
 thread_local! {
     /// 止める合図が立った FJ2 では LP 修復をしない ([`super::heuristics::fj_lmip_mix`] が立てる)
     pub(super) static SKIP_REPAIR_ON_STOP: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// 試作 `ENOMOTO_MIP_LSBOOST` の `x` ([`super::t1primal`] の局所探索の腕が 0-1 だけの問題で立てる): 全体の手間の上限 (非零 × 1024) で止めない。
+    /// 改善が止まる (最後の改善からの手間の上限) か、呼び出し側の秒 (HYBRID の腕の窓、Thompson の取り分で決まる) か、止める合図で終わる
+    pub(super) static NO_TOTAL_CAP: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -522,6 +525,7 @@ pub(super) fn fj2_search_from(p: &super::problem::MipProblem, lo: &[f64], up: &[
     // 違反の行の数が最も少なかった点 (この呼び出しの中の最良。写す間隔の分だけずれることがある) へ戻り、そこで違反している行ごとに 1 列 (有界の整数列から乱数で) を境界の中の乱数の値に
     // 置き直し、重みは残したまま続ける (重みを 1 に戻すと highschool1-aigio の 4T で違反の最少が 69 行、残すと 43 行)。崩す量は違反の残った行の数で決まる (新しい定数を置かない)。解が見つかれば今までどおり止める
     let lv_restart = super::lsboost('v');
+    let no_total_cap = NO_TOTAL_CAP.with(|c| c.get());
     let mut lv: Option<(Vec<f64>, Vec<u32>)> = None;
     let mut lv_eff = 0u64;
     let mut fj_restarts = 0u64;
@@ -562,7 +566,7 @@ pub(super) fn fj2_search_from(p: &super::problem::MipProblem, lo: &[f64], up: &[
             // 手間の単位 ([`crate::ticks`]): 前の確認からの effort を足す (手間の期限も見る)
             crate::ticks::add(crate::ticks::HEUR, s.effort - effort_last_check);
             effort_last_check = s.effort;
-            if s.effort - effort_last_improve > max_since || s.effort > max_total {
+            if s.effort - effort_last_improve > max_since || (s.effort > max_total && !no_total_cap) {
                 if lv_restart && best_x.is_none() && s.effort <= max_total {
                     if let Some((x, viol)) = lv.as_ref() {
                         fj_restarts += 1;

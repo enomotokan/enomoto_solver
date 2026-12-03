@@ -129,7 +129,12 @@ impl<'p> Mix<'p> {
                 lm_slices += 1;
                 if l.best_obj() < before { l.res.best.clone() } else { None }
             } else {
+                // 試作 `ENOMOTO_MIP_LSBOOST` の `x` (NuPBO の「時間いっぱい回す」の取り入れ、analysis/pbls_20261202 の 7 節の 3): 0-1 だけの問題では、
+                // FJ2 を全体の手間の上限で止めず、改善が続く限りこの腕の秒 (Thompson の取り分) まで回す。決め打ちの長さは置かない
+                let nocap = super::lsboost('x') && (0..self.p.n).all(|j| self.p.is_int[j] && self.lo[j] >= 0.0 && self.up[j] <= 1.0);
+                super::fj::NO_TOTAL_CAP.with(|c| c.set(nocap));
                 let r = super::fj::fj2_search(self.p, &self.lo, &self.up, left, self.seed.wrapping_add(self.k.wrapping_mul(0x9E37_79B9_7F4A_7C15)), Some(stop));
+                super::fj::NO_TOTAL_CAP.with(|c| c.set(false));
                 self.k += 1;
                 self.t_fj += now() - t;
                 self.last_fj = Some(now() - t);
