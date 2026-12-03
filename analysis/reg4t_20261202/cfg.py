@@ -60,3 +60,7 @@ for t in ("t1", "t4"):
 for t in ("t1", "t4"):
     CFGS[f"dist-mg0dd_{t}"] = {"ENOMOTO_MIP_DEPDROP": "0"}
     CFGS[f"dist-mgsrdd_{t}"] = {"ENOMOTO_MIP_MEMGUARD_PRE": "sr", "ENOMOTO_MIP_DEPDROP": "0"}
+# bohle の OOM の元を cand4 の残り 3 つ (ROWDOM・GFRST・VB_RELAX) で切り分ける (DEPDROP=0 でも落ちたため)
+for t in ("t1", "t4"):
+    for n in ("ROWDOM", "GFRST", "VB_RELAX"):
+        CFGS[f"dist-mg0no{n.lower()}_{t}"] = {f"ENOMOTO_MIP_{n}": "0"}
