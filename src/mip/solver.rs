@@ -27109,11 +27109,15 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     // 使って得た含意なので、打ち切り値より良い解でだけ成り立つ (大域的な固定と同じ)
                     if !bad[k] && learn {
                         let lj = 2 * j as u32 + if v == 1.0 { 0 } else { 1 };
-                        for (c, upper, val) in self.dom.changes_since(pos + 1) {
-                            if c != j && p.is_int[c] && self.dom.lo[c] == self.dom.up[c] && (val == 0.0 || val == 1.0) && self.dom.global_lo[c] == 0.0 && self.dom.global_up[c] == 1.0 {
-                                // x_c = val (上限を 0 にした / 下限を 1 にした) => 文字 (c = 1 - val) と衝突
-                                let _ = upper;
-                                let lc = 2 * c as u32 + if val == 1.0 { 1 } else { 0 };
+                        for (c, _, _) in self.dom.changes_since(pos + 1) {
+                            // 含意の値は、この側の伝播の後の固定の値 (lo = up) で決める。記録の 1 つの変更の値で決めると、同じ列の上限が
+                            // 1 → 0 と 2 段で締まったとき (大域的な上限 1 がまだ今の定義域に入っていない列)、「上限を 1 にした」を「1 に固定」と
+                            // 読み違えて、x_j = v ⇒ x_c = 1 という誤った含意を足していた (neos-3083819-nubu 種 3 の誤答、analysis/lcg_20261202 17 節)。
+                            // 同じ列の変更が複数あっても、固定の値から作る含意は同じなので、下の dedup で 1 本になる
+                            let w = self.dom.lo[c];
+                            if c != j && p.is_int[c] && w == self.dom.up[c] && (w == 0.0 || w == 1.0) && self.dom.global_lo[c] == 0.0 && self.dom.global_up[c] == 1.0 {
+                                // x_c = w => 文字 (c = 1 - w) と衝突
+                                let lc = 2 * c as u32 + if w == 1.0 { 1 } else { 0 };
                                 new_edges.push((lj, lc));
                             }
                         }
