@@ -47,3 +47,12 @@ P = MIPLIB の 58 問 (analysis/cbcimpl_20261029/probs.py) × 種 1〜3 × {1T, 
 全種 1.25 倍超の遅れがない、誤答 0。
 
 (結果は終わってから)
+
+## 4. 取り直し (r/): rtc・hyb・all を直しの入った版で
+
+親 (HEAD5) の指示: rtc・hyb (と all) には、計測を始めた後に見つかった直しが入っていないので、直しの入った版で取り直し、集計はその版の def と比べる。
+- 直し: HJZ2 の NODEROLE `r` の根の潜りの時間の上限 (bbdfa7dae3)、GU3W の HYBRID の時間の越え (6fdee7b2d の手前) と、役の 1 回を自然な単位にする試作の文字 `u`
+  (81b872578。GU3W の指定で hyb・all の HYBRID を `elrapgtu` にする)。
+- 版 BUILD2 = e1dfe21b8: cargo test 445 通過、check_default 6 問一致 (`r/check_default.out`)。
+- 設定 (`r/cfg.py`): def・rtc・hyb・all × {1T, 4T} × 58 問 × 種 1〜3、60 秒、1392 回。`r/plan.py 5` → 5 分担 (各 1.8 時間の見積り)。
+- 回し方: 1 節・2 節と同じで、`python analysis/candp_20261203/r/run.py K` (結果は `r/res_sK.jsonl`)。checkout は e1dfe21b8 以降で src が同じ版 (run.py が確かめる)。
