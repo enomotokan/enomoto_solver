@@ -182,6 +182,7 @@ pub(crate) fn divenogood(c: char) -> bool {
 /// `o` = FJ2 の目的の項を費用の絶対値の平均 (非零の費用で) で割って数える (NuPBO の目的の正規化。analysis/pbls_20261202 の 6・7 節)、
 /// `w` = FJ2 の行の重み (初期値と増分) を 1 / 行の係数の絶対値の平均にする (行の違反を係数の平均で割って数えるのと同じ。NuPBO の制約の正規化)、
 /// `a` = FJ2 で手のスコアが同じなら、最後に動かしてから長い変数を選ぶ (NuPBO の同点の崩し)、
+/// `x` = HYBRID の局所探索の腕 ([`t1primal`] の Mix) の FJ2 を、0-1 だけの問題では全体の手間の上限で止めない (改善が止まるか腕の秒まで回す。腕の秒は Thompson の取り分)、
 /// (`h` = 連鎖の手を印付きの密な配列で行う形は、2026-12-02 に既定 `ENOMOTO_MIP_CHAIN_FAST` になった。`h` の文字は今は何もしない)
 pub(crate) fn lsboost(c: char) -> bool {
     static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
