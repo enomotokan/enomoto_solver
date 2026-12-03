@@ -243,6 +243,10 @@ fn refine_body(p: &MipProblem, col: &mut [u64], row: &mut [u64], max_iter: usize
     let unit = refine_unit(p);
     let tr = std::time::Instant::now();
     for _ in 0..max_iter {
+        // 前処理の期限・止めの合図を細分化の 1 回ごとに見る (止めたら呼び手が「対称性なし」とする。analysis/hybrid_20261202 34 節)
+        if super::presolve_stop() {
+            break;
+        }
         add_work(2 * p.nnz + p.m + p.n);
         LWORK.with(|c| c.set(c.get() + unit as u64));
         let mut new_row = vec![0u64; p.m];
@@ -539,6 +543,11 @@ fn detect_inner(p: &MipProblem, time_cap: f64, max_tries: usize, work_end: (u64,
     let mut row: Vec<u64> = (0..p.m).map(|i| mix(fbits(p.row_lo[i]), fbits(p.row_up[i]))).collect();
     let (rw0, rl0, rt0) = (work(), log_work(), std::time::Instant::now());
     refine(p, &mut col, &mut row, refine_iters());
+    // 前処理の期限・止めの合図で止めたら「対称性なし」(変化なし)。細分化の時間は時間の上限に数えない (下の HO6_SYMWORK) ので、期限の直前に
+    // 始めると期限を越えて回っていた (square47 の 4T で 1.7 秒、analysis/hybrid_20261202 34 節)
+    if super::presolve_stop() {
+        return None;
+    }
     // `ENOMOTO_MIP_HO6_SYMWORK` (2026-11-06 から既定、`=0` で止める): 時間・手間の上限を、色の細分化の後の探索の分だけに数える (細分化に
     // 使った分を上限に足す)。uccase12 (前処理の後 8.9 万行・34 万非零) は細分化だけで手間 8.97e7 を使い、上限 2.5e7
     // (`ENOMOTO_T_MIP_PRESOLVE_WORK_SYM`) を越えて探索に 1 度も入らず「対称性なし」になっていた (HiGHS は同じ模型で生成元 33 個)
@@ -608,6 +617,10 @@ fn detect_inner(p: &MipProblem, time_cap: f64, max_tries: usize, work_end: (u64,
             }
             if tries >= max_tries || t0.elapsed().as_secs_f64() > time_cap || over(work_end) {
                 break 'cells;
+            }
+            // 前処理の期限・止めの合図で止めたら「対称性なし」(変化なし)
+            if super::presolve_stop() {
+                return None;
             }
             if find(&mut uf, a) == find(&mut uf, b) {
                 continue;
