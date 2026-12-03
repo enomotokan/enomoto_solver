@@ -1693,6 +1693,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 診断 `ENOMOTO_MIP_CUTSTOP_LOG` (振る舞いは変えない、analysis/disj_20261119.md): ループを抜けた理由 (break の直前で入れる)
         #[allow(unused_assignments)]
         let mut cutstop: &'static str = "none";
+        // 試作 `ENOMOTO_MIP_CUTMARG` の記録 (前の回りの始めの (下界, 手間, 暫定解) と、それまでの (得の合計, 手間の合計))
+        let mut cutmarg = CutMarg::default();
         // 整数値に固定された連続列を整数列と扱って目的値が整数刻みか (`ENOMOTO_MIP_CUT_INTOBJ_STALL` の判定に使う)
         let intobj_step = env_def!("ENOMOTO_MIP_CUT_INTOBJ_STALL", "1").is_some() && p.objective_step_bounds(Some((&self.dom.lo, &self.dom.up))).is_some();
         // 試作 `ENOMOTO_MIP_GAP2_FLAT=k` (既定では使わない。analysis/gap2_rootcost_20261109.md): 目的値が整数刻みでない問題でも、
@@ -2778,6 +2780,55 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             if self.params.verbose && job.is_none() && phase2 && now - t_loop0 > phase2_deadline && !heavy && !determ_job {
                 eprintln!("MIP: cut round {round}: phase 2 time cap reached ({:.3}s of {phase2_deadline:.3}s, {loop_iters} LP iters, {work_rounds} rounds) -> stop", now - t_loop0);
+            }
+            // 試作 `ENOMOTO_MIP_CUTMARG` (既定オフ、analysis/deep_chromatic_20261203 の 8 節、親の決めた形 C): 回りの限界の効率で止める。
+            // 得は、暫定解 z があれば φ = (z − lb) / max(|z|, 1) の減り (`alns_rates` と同じ物差し、根では開いたノードの重み 1)、無ければ
+            // 下界の相対の上がり Δlb / max(|lb|, 1)。手間は手間の時計 ([`crate::ticks::total`])。直前の回りの効率 (得 ÷ 手間) が、それより前の
+            // 回り (根の LP の後から) の平均の効率 (得の合計 ÷ 手間の合計) 以下なら止める (得が全部 0 でも止まる)。最低の回り数は使わない
+            // (時間の上限は残す)。暫定解が回りの途中で出たら、それまでの記録を捨てて物差しを φ に替える
+            let min_rounds = if cutmarg_on() && job.is_none() && !self.params.submip { 0 } else { min_rounds };
+            if cutmarg_on() && job.is_none() && !self.params.submip && !self.time_up() {
+                let tk = crate::ticks::total();
+                let lb = self.lp.objective() + self.p.offset;
+                let z = self.incumbent.as_ref().map(|(z, _)| *z);
+                let val = |lb: f64| match z {
+                    Some(z) => -((z - lb) / z.abs().max(1.0)).max(0.0),
+                    None => lb,
+                };
+                match cutmarg.prev {
+                    Some((lb0, tk0, z0)) if z0 == z => {
+                        let gain = match z {
+                            Some(_) => (val(lb) - val(lb0)).max(0.0),
+                            None => ((lb - lb0) / lb0.abs().max(1.0)).max(0.0),
+                        };
+                        let cost = (tk - tk0).max(1.0);
+                        let e = gain / cost;
+                        // `t` (限界値定理の形、親の直し 2026-12-03): 平均を「根の LP の後からの得の合計 ÷ 求解の始め (前処理を含む) からの手間」にする
+                        // (前処理・根の LP の手間はパッチに着くまでの移動の時間。それを含めた全体の平均の率を、この回りの限界の率が下回ったら止める)。
+                        // 手間の時計 ([`crate::ticks::total`]) はこのスレッドの始めからの和で、ソルバーの仕事は前処理から数える
+                        let avg = if cutmarg_travel() { Some(cutmarg.sum.0 / tk0.max(1.0)) } else { (cutmarg.sum.1 > 0.0).then(|| cutmarg.sum.0 / cutmarg.sum.1) };
+                        let stop = avg.is_some_and(|a| e <= a);
+                        if self.params.verbose {
+                            eprintln!(
+                                "MIP: cut round {round}: CUTMARG gain {gain:.3e} cost {cost:.3e} efficiency {e:.3e} vs average {} ({}){}",
+                                avg.map_or("-".to_string(), |a| format!("{a:.3e}")),
+                                if z.is_some() { "phi" } else { "relative bound" },
+                                // (`t` では平均は求解の始めからの手間で割ったもの)
+                                if stop { " -> stop" } else { "" }
+                            );
+                        }
+                        cutmarg.sum.0 += gain;
+                        cutmarg.sum.1 += cost;
+                        if stop {
+                            cutstop = "cutmarg";
+                            break;
+                        }
+                    }
+                    _ => {
+                        cutmarg.sum = (0.0, 0.0);
+                    }
+                }
+                cutmarg.prev = Some((lb, tk, z));
             }
             if self.time_up() || (now - cap_base > time_cap && round >= min_rounds) || (phase2 && now - t_loop0 > phase2_deadline && !heavy && !determ_job) || stopped(&job) || cont_stop {
                 cutstop = if self.time_up() { "time_limit" } else if now - cap_base > time_cap && round >= min_rounds { "time_cap" } else if phase2 && now - t_loop0 > phase2_deadline && !heavy && !determ_job { "phase2_time" } else { "stopped" };
@@ -4906,6 +4957,15 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 super::solver::learned_push(pool, self.pool_tid, super::solver::LearnedItem::Cut(coefs.to_vec(), rhs));
             }
         }
+    }
+
+    /// 試作 `ENOMOTO_MIP_ROOTSAMPLE` ([`super::solver::rootsample_on`]): 点 `x` (今の `self.lp` の LP 解) で分離を 1 回り回し、
+    /// 根のカットの 1 ラウンドと同じ選び方・本数の上限 (`ENOMOTO_T_MIP_ROOT_MAX_CUTS`) で選んだカットを返す (LP にもプールにも足さない)
+    pub(super) fn sample_cut_round(&mut self, x: &[f64]) -> Vec<(Vec<(usize, f64)>, f64, f64)> {
+        let p = self.p;
+        let cands = self.separate(x, false);
+        let nmax = tunable!("ENOMOTO_T_MIP_ROOT_MAX_CUTS", 50usize, usize).min(p.m.max(50));
+        select_cuts(cands, nmax, p).into_iter().map(|c| (c.coefs, f64::NEG_INFINITY, c.rhs)).collect()
     }
 
     /// 伝播専用の行 `sum coefs x <= rhs` をカットプールに印つきで入れる (試作 `ENOMOTO_MIP_DEPDROP`)。LP には戻さず
@@ -10656,4 +10716,23 @@ mod tabcmp_tests {
         }
         println!("TABCMP total: highs {n_h} cuts (sum eff {sum_h:.3e}), ours {n_o} cuts (sum eff {sum_o:.3e})");
     }
+}
+
+/// 試作 `ENOMOTO_MIP_CUTMARG` (既定オフ): 根のカットの回りを限界の効率で止めるか
+fn cutmarg_on() -> bool {
+    static F: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *F.get_or_init(|| env_str!("ENOMOTO_MIP_CUTMARG").is_some_and(|v| v != "0"))
+}
+
+/// 試作 `ENOMOTO_MIP_CUTMARG` の `t`: 比べの平均を求解の始めからの手間で割る (限界値定理の形)
+fn cutmarg_travel() -> bool {
+    static F: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *F.get_or_init(|| env_str!("ENOMOTO_MIP_CUTMARG").is_some_and(|v| v.contains('t')))
+}
+
+/// 試作 `ENOMOTO_MIP_CUTMARG` の記録
+#[derive(Default)]
+struct CutMarg {
+    prev: Option<(f64, f64, Option<f64>)>,
+    sum: (f64, f64),
 }
