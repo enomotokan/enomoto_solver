@@ -160,7 +160,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let rate = |s: &Self| ints.iter().filter(|&&j| s.dom.lo[j] == s.dom.up[j]).count() as f64 / nint;
         // 試作 `ENOMOTO_MIP_GAP4` の `k`: locks の固定の伝播に前処理の含意 (`conflict_edges`) も使う (写しの定義域で固定し、終わったら戻す)。
         // 行の伝播だけでは、`q` の前処理が含意で見つけた矛盾を見落とし、サブ MIP の前処理ですぐ実行不能になっていた (neos-3216931-puriri)
-        let saved_dom = if label == "locks" && super::solver::gap4('k') && !p.conflict_edges.is_empty() {
+        // 試作 `ENOMOTO_MIP_LOCKS_IMPL` ([`locks_impl`]): `GAP4` の `k` のうち、含意を使った伝播だけ (やり直しはしない)
+        let saved_dom = if label == "locks" && (super::solver::gap4('k') || locks_impl()) && !p.conflict_edges.is_empty() {
             let mut d = self.dom.clone();
             d.add_implications(p.n, &p.conflict_edges);
             if !d.propagate(p) {
@@ -1090,4 +1091,11 @@ pub(super) fn lpface_count(line: &str) {
 /// ([`super::solver::Solver::fix_then_submip`] の中)
 fn locks_exact() -> bool {
     env_str!("ENOMOTO_MIP_LOCKS_EXACT").is_some_and(|v| v != "0" && v != "off")
+}
+
+/// 試作 `ENOMOTO_MIP_LOCKS_IMPL` (既定オフ、analysis/deep_puriri_20261203): locks の固定の伝播に前処理の含意 (`conflict_edges`) も使う
+/// (`ENOMOTO_MIP_GAP4` の `k` のうちこの部分だけ。固定率を半分にするやり直しはしない)。neos-3216931-puriri では、行の伝播だけでは
+/// 含意と矛盾する固定を積み、locks のサブ MIP が根ですぐ実行不能になっていた (GAP4=k では 3 種とも locks が解を出した)
+fn locks_impl() -> bool {
+    env_str!("ENOMOTO_MIP_LOCKS_IMPL").is_some_and(|v| v != "0" && v != "off")
 }
