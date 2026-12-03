@@ -2701,7 +2701,7 @@ impl TwoStageLp {
         // `ENOMOTO_MIP_MEMGUARD` ([`crate::memguard`]): 内点法側 (問題の写しと KKT 系) を持てなければ、二段解法だけで解く。持った分は内点法側の
         // スレッドの終わりに返す
         let nnz: usize = self.rows.iter().map(|r| r.len()).sum();
-        let Some(mg_tok) = crate::memguard::acquire(crate::memguard::Kind::Race, crate::memguard::est_ipm(self.rows.len(), self.n, nnz)) else {
+        let Some(mg_tok) = crate::memguard::acquire(crate::memguard::Kind::Race, crate::memguard::race_bytes(self.rows.len(), self.n, nnz)) else {
             return self.solve_once(lim);
         };
         let build = |k: usize, name: &'static str| rayon::ThreadPoolBuilder::new().num_threads(k).thread_name(move |i| format!("enomoto-mip-{name}-{i}")).build();
@@ -2800,7 +2800,7 @@ impl TwoStageLp {
                     // 仕上げの二段解法の最適基底と双対を記録させる
                     sid::request_duals(true);
                     let r = crate::cancel::with_deadline(deadline, || {
-                        crate::cancel::with_token(Some(cancel.clone()), || crate::cancel::with_bound((!td).then_some(bound), || ih.clone().run(|| ipm_crossover_run(&std, sc.as_deref()))))
+                        crate::cancel::with_token(Some(cancel.clone()), || crate::cancel::with_bound((!td).then_some(bound), || ih.clone().run(|| crate::memguard::factor_check_scope(|| ipm_crossover_run(&std, sc.as_deref())))))
                     });
                     let duals = sid::take_duals();
                     sid::request_duals(false);
