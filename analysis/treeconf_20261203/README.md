@@ -70,3 +70,9 @@ hyb = `ENOMOTO_MIP_HYBRID=elrapgtufn ENOMOTO_MIP_NODEROLE=rtc ENOMOTO_MIP_LCGGAP
   - 渡す量を「渡した節が木で効いた割合」で決める (効いた割合に応じた確率で渡す。閾値なし)。または、LBD の小さい節から渡す。
     こうすれば、markshare_4_0 のような伝播の増え方を抑えられる見込みがある。作っていない。
 - 解析を減らす試作 (依頼の段 2) は、割合が小さいので作っていない。判断は親に委ねる。
+
+## 4. 確かめ
+
+- cargo test 455 通過 (取り込みの後)。取り込みでは、`finish` の始めに足した診断と、LCGGAP の指標の記録がぶつかった。中身は独立なので、両方を残した。
+- check_default: 既定、`ENOMOTO_MIP_TREECONF_DIAG=1` のどちらも 6 問とも一致した。診断は解き方を変えない。
+- fuzz (`TREECONF_DIAG=1`): vs_highs 300 は bad 0、slack 1000 (4T) は食い違い 0。
