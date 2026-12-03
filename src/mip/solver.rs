@@ -7843,6 +7843,11 @@ fn tree_heur_off() -> bool {
     matches!(crate::simplex::slope_intercept_dual::mip_profile(), 2 | 3)
 }
 
+/// 試作 `ENOMOTO_MIP_ALNS_TREE0` (既定オフ): 1 スレッドの木の大近傍探索の予算を積む起点を木の始まりにする ([`Solver`] の `alns_bank`)
+fn alns_tree0() -> bool {
+    env_str!("ENOMOTO_MIP_ALNS_TREE0").is_some_and(|v| v != "0")
+}
+
 /// `ENOMOTO_MIP_HIGHS_CONFLICT_SCORE`: 衝突スコアを HiGHS と同じ変更で上げるか ([`Solver::add_conflicts_multi`])。
 fn highs_conflict_score() -> bool {
     env_str!("ENOMOTO_MIP_HIGHS_CONFLICT_SCORE").is_some()
@@ -18591,7 +18596,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     let alns_int = super::alns_cp::budget_integrate() && !self.params.submip && self.pool.is_none() && self.params.threads <= 1 && self.incumbent.is_some();
                     let lns_avail_tk = if alns_int {
                         let now = crate::ticks::total();
-                        let (t_prev, bank) = self.alns_bank.unwrap_or((self.ticks0, 0.0));
+                        // 試作 `ENOMOTO_MIP_ALNS_TREE0` (既定オフ、analysis/deep_chromatic_20261203 の 6 節): 初めて積む時の起点を、求解の始めでなく
+                        // 木の始まりの手間にする (木の大近傍探索の取り分は木の手間に対するもの。根の段の手間 (根の RENS などの発見法を含む) に
+                        // 割合を掛けると、最初の呼び出しにまとめて予算が出る: chromaticindex512-7 で最初の 1 回に 26 手間秒、部分 MIP 約 190 回)
+                        let t_start = if alns_tree0() { self.tprof.tree_start_tk.max(self.ticks0) } else { self.ticks0 };
+                        let (t_prev, bank) = self.alns_bank.unwrap_or((t_start, 0.0));
                         let bank = bank + frac * (now - t_prev).max(0.0);
                         self.alns_bank = Some((now, bank));
                         bank - self.lns_ticks + self.heur_adapt_extra.0
