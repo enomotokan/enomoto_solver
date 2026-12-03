@@ -15218,9 +15218,16 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         NODEROLE_STATS[0].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                         let before = self.incumbent.as_ref().map(|(z, _)| *z);
                         // 1 回の LP で分数の列を点数の順にまとめて固定する形 (SCIP の lpsolvefreq 0、`dive_scip`)。1 列ずつでは大きな問題で葉に着かない
+                        // 時間の上限も置く: この求解でここまでに使った秒と同じだけ (反復の上限 W と同じく、根の手間は高々 2 倍)。反復だけでは、
+                        // まとめて固定した LP が重い問題で W 反復に何十秒もかかる (comp07-2idx 4T で 42 秒、GU3W の hybrid_20261202 25.3 節)。
+                        // 名前は「… diving」にして、今のダイビングと同じく ROOTCAP の重いものの扱い ([`rootcap_heavy`]) を受ける
+                        let prev_stop = self.heur_stop;
+                        let stop = Instant::now() + crate::cancel::secs(self.start.elapsed().as_secs_f64());
+                        self.heur_stop = Some(prev_stop.map_or(stop, |d| d.min(stop)));
                         self.dive_scip = true;
-                        heur!("LP dive (NODEROLE)", self.dive(super::heuristics::DiveKind::Fractional, cap, bound));
+                        heur!("NODEROLE LP diving", self.dive(super::heuristics::DiveKind::Fractional, cap, bound));
                         self.dive_scip = false;
+                        self.heur_stop = prev_stop;
                         if self.incumbent.as_ref().map(|(z, _)| *z) != before {
                             NODEROLE_STATS[1].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                         }
