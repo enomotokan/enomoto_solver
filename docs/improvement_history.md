@@ -12204,3 +12204,20 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
 - 速さ (highschool1-aigio 4T、60 秒の 1 本): 混ぜる形の Local-MIP の手の数は 2.6 万 → 5.2 万、連鎖の手の試みは 3 倍、違反の最少は 122 → 51 行。解はまだ出ない。
 - 18 問 × {1T, 4T} の 1 本 (試作 `h` の名で): 2 勝 3 敗で、既定どうしの揺れと同じ程度。
 - 確かめ (新しい既定): check_default は、既定でも `ENOMOTO_MIP_CHAIN_FAST=0` でも 6 問とも基準と一致した (道筋が変わらない)。cargo test 445 通過。fuzz 7 本は誤答 0 (analysis/lsboost_20261202/fuzz_chainfast_default.out)。
+
+## 2026-12-03: 前処理が期限を過ぎたら後半の任意の段を飛ばし、残り 0 の求解は LP を作らずに返す (`ENOMOTO_MIP_DLSTRICT` の既定 `1` を `epwfsz` に、`epwf` で前の既定、親の依頼「制限時間を厳密に守る」)
+
+- 見つけた問題: square47 (非零 2733 万) の 1T・60 秒で、ソルバーが 65.3 秒で返っていた (`m.solve` で 66.5 秒)。gdb で期限の後のスタックを取ると、期限をまたいで回っていた段は次のとおり (analysis/overrun_20261202 の 11 節)。
+  - 遅い疎化 (`sparsify_rows_highs`、7.2 秒)。
+  - HNFPRE・ROWCLEAN・`build_prestruct`。
+  - 残り 0 でも作る LP・錠・根の FJ。
+- 変更:
+  - `s`: 外側の求解の前処理で期限 (`presolve_stop`) を過ぎたら、遅い疎化 (中でも等式ごとに見る)・DUALEQ の late・HNFPRE・ROWCLEAN・`build_prestruct` を飛ばし、その時点の問題で続ける。
+  - `z`: 残り 0 の外側の求解は、開始解がなければ LP・錠・FJ を作らずに時間切れを返す。
+  - 新しい閾値はない。期限の前の動きは変えない。
+- 結果 (`m.solve` の秒):
+  - 1T・60 秒: 66.54 → 60.26 秒。
+  - 4T・60 秒: 60.18 → 60.22 秒。
+  - 1T・600 秒: 600.19 → 600.18 秒 (前から越えない)。
+- 確かめ: check_default は 6 問とも基準と一致 (`ref_default.json` は変えていない)。fuzz 1・4 スレッド誤答 0。cargo test 445 通り。
+- 整理: 時間の上限は `Model.solve` の入口から数える (内部の問題を組む時間を含み、MPS の読み込みは含まない)。
