@@ -51,3 +51,21 @@ for t in ("t1", "t4"):
     for n in ("ENOMOTO_MIP_REFAC_DEADLINE", "ENOMOTO_MIP_MEMGUARD", "ENOMOTO_MIP_DL_SLOW", "ENOMOTO_IPM_ORDER_BUSY", "ENOMOTO_IPM_ORDER_DETACH",
               "ENOMOTO_MIP_IPM_HEUR_GDL", "ENOMOTO_T_MIP_TAB_MEMCAP"):
         CFGS[f"dist-off-h{n.split('_', 2)[2].lower()}_{t}"] = {n: "0"}
+# 試作 ENOMOTO_MIP_MEMGUARD_PRE (README §7): 計測の worktree /home/user/es_mg (c68fcae30) の .distenv で解く。mg0 は試作なし (比べの元)
+for t in ("t1", "t4"):
+    CFGS[f"dist-mg0_{t}"] = {}
+    CFGS[f"dist-mgs_{t}"] = {"ENOMOTO_MIP_MEMGUARD_PRE": "s"}
+    CFGS[f"dist-mgsr_{t}"] = {"ENOMOTO_MIP_MEMGUARD_PRE": "sr"}
+# bohle は先端の既定 (DEPDROP=s を含む cand4) では試作のあるなしにかかわらず約 135 秒で -9 (OOM) になるので、DEPDROP=0 でそろえて見張りを比べる
+for t in ("t1", "t4"):
+    CFGS[f"dist-mg0dd_{t}"] = {"ENOMOTO_MIP_DEPDROP": "0"}
+    CFGS[f"dist-mgsrdd_{t}"] = {"ENOMOTO_MIP_MEMGUARD_PRE": "sr", "ENOMOTO_MIP_DEPDROP": "0"}
+# bohle の OOM の元を cand4 の残り 3 つ (ROWDOM・GFRST・VB_RELAX) で切り分ける (DEPDROP=0 でも落ちたため)
+for t in ("t1", "t4"):
+    for n in ("ROWDOM", "GFRST", "VB_RELAX"):
+        CFGS[f"dist-mg0no{n.lower()}_{t}"] = {f"ENOMOTO_MIP_{n}": "0"}
+for t in ("t1", "t4"):
+    CFGS[f"dist-mgsrnorowdom_{t}"] = {"ENOMOTO_MIP_MEMGUARD_PRE": "sr", "ENOMOTO_MIP_ROWDOM": "0"}
+for t in ("t1", "t4"):
+    CFGS[f"dist-mgsnorowdom_{t}"] = {"ENOMOTO_MIP_MEMGUARD_PRE": "s", "ENOMOTO_MIP_ROWDOM": "0"}
+    CFGS[f"dist-mgrnorowdom_{t}"] = {"ENOMOTO_MIP_MEMGUARD_PRE": "r", "ENOMOTO_MIP_ROWDOM": "0"}
