@@ -42,3 +42,7 @@ for t in ("t1", "t4"):
 # 手順 2 は配る作りで回す (README §4): 名前は dist-off-<外すもの>_tN (頭が dist なので run.py が .distenv で解く)
 for t in ("t1", "t4"):
     CFGS.update({f"dist-off-{k}_{t}": v for k, v in OFF.items()})
+# enumz (ENUM_ADAPT の z と ROWCLEAN) を 2 つに分ける (puriri の locks の固定率 0.89 → 0.65、README §6)
+for t in ("t1", "t4"):
+    CFGS[f"dist-off-z_{t}"] = {"ENOMOTO_MIP_ENUM_ADAPT": "1st"}
+    CFGS[f"dist-off-rowclean_{t}"] = {"ENOMOTO_MIP_ROWCLEAN": "0"}
