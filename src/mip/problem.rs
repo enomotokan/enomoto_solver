@@ -545,7 +545,60 @@ fn step_of_coefs(coefs: &[f64]) -> Option<f64> {
         }
     }
     let _ = minc;
+    // 試作 `ENOMOTO_MIP_OBJSTEP_DEC` (既定では使わない、analysis/deep_triptim1_20261203): 上の倍率の表で見つからなければ、係数を
+    // 10 進の最短表記 (Rust の `{}`、例 0.0001・1.3) に戻し、分子の gcd と 10 の冪の分母から刻みを正確に出す (倍率の表に頼らない)。
+    // triptim1 の目的は 0.0001〜1.3 の係数の整数列の和で、刻み 1e-4 が表 (1000 倍まで) から漏れ、4 スレッドで最適値の解があっても
+    // 下界 22.8680875 と 22.8681 の差が閉じなかった
+    if env_str!("ENOMOTO_MIP_OBJSTEP_DEC").is_some() {
+        return step_of_coefs_dec(coefs);
+    }
     None
+}
+
+/// [`step_of_coefs`] の試作 `ENOMOTO_MIP_OBJSTEP_DEC` の形: 各係数を最短の 10 進表記 `m × 10^-k` にし、分母をそろえて分子の gcd を取る。
+/// 分母の桁 `k` が i128 に収まらない (小数部が 18 桁を超える) 係数があれば `None`。出した刻みで各係数が割り切れることを、
+/// 表の形と同じ許容 (`1e-9 × max(|c / s|, 1)`) で確かめる。
+fn step_of_coefs_dec(coefs: &[f64]) -> Option<f64> {
+    // 最短表記 → (分子, 小数部の桁数)
+    fn dec(c: f64) -> Option<(i128, u32)> {
+        if !c.is_finite() || c <= 0.0 {
+            return None;
+        }
+        let t = format!("{c:e}");
+        let (mant, exp) = t.split_once('e')?;
+        let exp: i32 = exp.parse().ok()?;
+        let (ip, fp) = mant.split_once('.').unwrap_or((mant, ""));
+        let digits: i128 = format!("{ip}{fp}").parse().ok()?;
+        let k = fp.len() as i32 - exp;
+        if k <= 0 {
+            return digits.checked_mul(10i128.checked_pow((-k) as u32)?).map(|m| (m, 0));
+        }
+        if k > 18 {
+            return None;
+        }
+        Some((digits, k as u32))
+    }
+    let ds: Vec<(i128, u32)> = coefs.iter().map(|&c| dec(c)).collect::<Option<_>>()?;
+    let kmax = ds.iter().map(|&(_, k)| k).max()?;
+    let mut g: i128 = 0;
+    for &(m, k) in &ds {
+        let v = m.checked_mul(10i128.checked_pow(kmax - k)?)?;
+        let (mut a, mut b) = (g, v);
+        while b != 0 {
+            let r = a % b;
+            a = b;
+            b = r;
+        }
+        g = a.abs();
+    }
+    if g <= 0 {
+        return None;
+    }
+    let s = g as f64 / 10f64.powi(kmax as i32);
+    coefs.iter().all(|&c| {
+        let q = c / s;
+        (q - q.round()).abs() <= 1e-9 * q.abs().max(1.0)
+    }).then_some(s)
 }
 
 fn gcd(a: i64, b: i64) -> i64 {
@@ -627,5 +680,20 @@ mod tests {
         let b = p.implied_integers();
         assert_eq!(b, vec![true, true, false, false, false, false]);
         assert_eq!(p.implied_integers_tu(&b), vec![true, true, true, true, true, false]);
+    }
+
+    /// 試作 `ENOMOTO_MIP_OBJSTEP_DEC` の刻み: triptim1 の目的の係数 (前処理の後) と、表の形でも出る場合・出ない場合
+    #[test]
+    fn step_of_coefs_dec_cases() {
+        let s = super::step_of_coefs_dec(&[1.0, 1.0, 1.0, 0.001, 0.001, 0.005, 0.0001, 1.3]).unwrap();
+        assert!((s - 1e-4).abs() < 1e-15, "{s}");
+        // 表の形 (1000 倍まで) では出ない
+        assert_eq!(super::step_of_coefs(&[1.0, 0.0001, 1.3]), None);
+        assert!((super::step_of_coefs_dec(&[6.0, 9.0, 15.0]).unwrap() - 3.0).abs() < 1e-12);
+        assert!((super::step_of_coefs_dec(&[2.5, 0.75]).unwrap() - 0.25).abs() < 1e-12);
+        assert!((super::step_of_coefs_dec(&[1e6, 3e6]).unwrap() - 1e6).abs() < 1e-6);
+        // 小数部が 18 桁を超える係数は扱わない
+        assert_eq!(super::step_of_coefs_dec(&[1.0, 1e-20]), None);
+        assert_eq!(super::step_of_coefs_dec(&[1.0, 0.0]), None);
     }
 }

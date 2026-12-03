@@ -30,6 +30,7 @@ for f in files:
         for l in open(g, encoding="utf-8"):
             if l.strip():
                 r = json.loads(l); key = (r["problem"], r["cfg"], r["seed"])
+                if r["result"].get("status") == "sms_inactive": continue  # SMS=p が働かない問題の sms は測らない (new_def と同じ、README 2 節)
                 if (r["problem"], r["cfg"][-2:], r.get("shard")) in BADINPUT and not r.get("retake"): continue
                 # 同じ回の行が複数あれば (やり直し・組み替えの重なり)、crash・取得失敗でない行を優先し、その中では後の行
                 if key in R and R[key].get("retake") and not r.get("retake"): continue  # 取り直しの行を優先
