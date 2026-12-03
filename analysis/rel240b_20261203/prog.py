@@ -13,7 +13,10 @@ for f in glob.glob(str(D.parent / "combo3_20261126" / "s2" / "res_s*.jsonl")):
             th = {"def_t1": 1, "def_t4": 4}.get(r["cfg"])
             if th and r.get("wall"):
                 W[(r["problem"], th)] = r["wall"]
-def est(p, cfg): return W.get((p, 1 if cfg.endswith("_t1") else 4), TL + 30.0)
+def est(p, cfg):
+    # sms は多くの問題で検出だけ (1T で約 30 秒、4T は検出の結果を使い回して 0)。働く問題は解く時間がかかるが、前もっては分からない
+    if cfg.startswith("sms"): return 30.0 if cfg.endswith("_t1") else 0.0
+    return W.get((p, 1 if cfg.endswith("_t1") else 4), TL + 30.0)
 SH = json.loads((D / "shards.json").read_text())["shards"]
 TO = json.loads((D / "takeover.json").read_text()) if (D / "takeover.json").exists() else {}
 print("分担  済み/回数  実績の比  残りの見積り(時間)  手伝いに渡した組")
@@ -32,6 +35,6 @@ for k, runs in enumerate(SH):
                         if oom[key] >= 2: rows[key] = r
     done = [(p, c) for p, c, _, _ in runs if (p, c) in rows]
     e_done = sum(est(p, c) for p, c in done)
-    ratio = sum(rows[x]["wall"] for x in done) / e_done if e_done else 1.0
+    ratio = sum(rows[x].get("wall") or 0.0 for x in done) / e_done if e_done else 1.0  # sms_inactive の行には wall がない
     left = sum(est(p, c) for p, c, _, _ in runs if (p, c) not in rows) * ratio / 3600
     print(f"{k:>4}  {len(done):>4}/{len(runs):<4}  {ratio:8.2f}  {left:18.1f}  {TO.get(str(k), 0)}")

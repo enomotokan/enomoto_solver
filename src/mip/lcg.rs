@@ -179,6 +179,8 @@ pub struct Out {
     pub local_leaf: u64,
     /// 期限を見る間隔 (1 周) の最大の秒 (期限を越える幅の目安)
     pub max_step: f64,
+    /// 伝播の途中で止める合図・期限により止めた回数
+    pub prop_halts: u64,
 }
 
 /// 探索の入力
@@ -374,7 +376,7 @@ impl Engine {
         let _ = n;
         if self.closed {
             let u = Under::Unsat { core: Vec::new(), cutoff: (self.obj_dep).then_some(self.cutoff) };
-            return (Out { end: End::Closed, learned: Vec::new(), conflicts: 0, decisions: 0, restarts: 0, solutions: 0, unknown_leaves: 0, proof_leaves: 0, local_anal: 0, local_leaf: 0, max_step: 0.0 }, u);
+            return (Out { end: End::Closed, learned: Vec::new(), conflicts: 0, decisions: 0, restarts: 0, solutions: 0, unknown_leaves: 0, proof_leaves: 0, local_anal: 0, local_leaf: 0, max_step: 0.0, prop_halts: 0 }, u);
         }
         let t0 = crate::ticks::total();
         let mut d = self.d.take().expect("the engine domain");
@@ -393,7 +395,7 @@ impl Engine {
         let mut restart_i = self.restart_i;
         let mut next_restart = self.next_restart;
         let c0 = self.conflicts;
-        let mut out = Out { end: End::Timeout, learned: Vec::new(), conflicts: c0, decisions: 0, restarts: 0, solutions: 0, unknown_leaves: self.unknown_leaves, proof_leaves: 0, local_anal: 0, local_leaf: 0, max_step: 0.0 };
+        let mut out = Out { end: End::Timeout, learned: Vec::new(), conflicts: c0, decisions: 0, restarts: 0, solutions: 0, unknown_leaves: self.unknown_leaves, proof_leaves: 0, local_anal: 0, local_leaf: 0, max_step: 0.0, prop_halts: 0 };
         // 表の行: 文字の側を係数の符号で (上限の文字は負)、右辺は負の NaN (探索役の節の印。`explain_change` が同じ列の文字も説明に入れる)
         let encode = |c: &[Lit]| -> (Vec<(usize, f64)>, f64) { (c.iter().map(|&(j, up, _)| (j, if up { -1.0 } else { 1.0 })).collect(), -f64::NAN) };
         let cutoff = self.cutoff;
@@ -430,8 +432,18 @@ impl Engine {
                     break 'prop Some(Start::Proof(c, r));
                 }
                 let s0 = d.stack_len();
-                if !d.propagate(p) {
-                    break 'prop Some(Start::Src);
+                // 伝播の途中でも止める合図・期限を見る (1 周が長い問題で時間の上限を越えないため)。止めたら固定点ではないので、
+                // 矛盾とも閉じたとも見ずに打ち切る (締めた境界は正しいまま)
+                let mut halt = || prm.stop.is_some_and(|f| f.load(std::sync::atomic::Ordering::Relaxed)) || prm.deadline.is_some_and(|dl| std::time::Instant::now() >= dl);
+                match d.propagate_stop(p, &mut halt) {
+                    Some(true) => {}
+                    Some(false) => break 'prop Some(Start::Src),
+                    None => {
+                        out.end = End::Timeout;
+                        out.prop_halts += 1;
+                        out.max_step = out.max_step.max(last.elapsed().as_secs_f64());
+                        break 'main;
+                    }
                 }
                 if u.is_finite() && !prm.obj.is_empty() {
                     match d.tighten_le_row(p, prm.obj.iter().copied(), u, 0.0, false, |dd| dd.set_obj_tag()) {
