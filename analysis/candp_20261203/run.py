@@ -8,7 +8,7 @@
 - 暫定解の履歴を行の result.trace ([[秒, 値], ...]、秒は求解の呼び出しの始まりから) に残す (診断 ENOMOTO_MIP_TRACE_INC、道筋は変えない)。
   時間切れの問題の主ギャップの積分 (PI) に使う (summ.py)。
 - 問題のファイルは scripts/run_miplib_benchmark.py の fetch (最後の行が ENDATA かを確かめ、だめなら取り直す。analysis/sq47wrong_20261202) で取る。
-- 始めに、入っている enomoto_solver のチェックアウトのコミットが cfg.BUILD と同じかを確かめ、違えば止まる (全分担を同じ src で回すため)。"""
+- 始めに、入っている enomoto_solver のチェックアウトの src・Cargo.* が cfg.BUILD と同じかを確かめ、違えば止まる (全分担を同じ src で回すため)。"""
 import json, os, subprocess, sys, tempfile, time
 from pathlib import Path
 D = Path(__file__).resolve().parent
@@ -29,9 +29,11 @@ _pkg = Path(_r.stdout.strip()).parent
 COMMIT = subprocess.run(["git", "-C", str(_pkg), "rev-parse", "--short=9", "HEAD"], capture_output=True, text=True).stdout.strip()
 _dirty = subprocess.run(["git", "-C", str(_pkg), "status", "--porcelain", "--untracked-files=no", "--", "src", "Cargo.toml", "Cargo.lock"],
                         capture_output=True, text=True).stdout.strip()
-if not COMMIT.startswith(BUILD[:9]) or _dirty:
-    sys.exit(f"入っている enomoto_solver ({_pkg}) のコミット {COMMIT} が cfg.BUILD {BUILD} と違う、または src に変更がある ({_dirty!r})。"
-             f" git checkout --detach {BUILD} して pip install -e . (か maturin develop --release) してから回す")
+# src・Cargo.* が BUILD と同じか (台本の直しのコミットに進んでいてもよい。src が違えば止まる)
+_diff = subprocess.run(["git", "-C", str(_pkg), "diff", "--quiet", BUILD, "HEAD", "--", "src", "Cargo.toml", "Cargo.lock"]).returncode
+if _diff != 0 or _dirty:
+    sys.exit(f"入っている enomoto_solver ({_pkg}) のコミット {COMMIT} の src が cfg.BUILD {BUILD} と違う、または src に変更がある ({_dirty!r})。"
+             f" README の手順で checkout してビルドし直してから回す")
 print("版:", COMMIT, _pkg, flush=True)
 
 done = set()
