@@ -4320,12 +4320,15 @@ pub(super) fn ls_obj_step_pub(p: &MipProblem, z: f64) -> f64 {
     ls_obj_step(p, z)
 }
 
-/// 試作 `ENOMOTO_MIP_MIXSLICE` (既定では使わない、analysis/hybrid_20261202 12 節): FJ と Local-MIP を時分けする所 ([`fj_lmip_mix`]・
+/// `ENOMOTO_MIP_MIXSLICE` (analysis/hybrid_20261202 12 節): FJ と Local-MIP を時分けする所 ([`fj_lmip_mix`]・
 /// [`super::t1primal`]・[`super::prechain`]) で、Local-MIP の 1 切れを定数 (`ENOMOTO_T_MIP_FJ_MIX_SLICE`、0.2 秒) でなく直前の FJ の 1 回が
 /// 使った秒にする (2 つの腕を同じ大きさの切れで交互に回す。配分の割合は今のまま)。T1PRIMAL・HYBRID の `l`・`r` の時分けも、
-/// 最短の秒をやめ、直前の 1 回が使った秒だけ貯えがたまってから回す ([`super::hybrid::Bank`] と同じ形)
+/// 最短の秒をやめ、直前の 1 回が使った秒だけ貯えがたまってから回す ([`super::hybrid::Bank`] と同じ形)。
+/// **2026-12-03 に既定にした (`ENOMOTO_MIP_ROOTCAP_SMOOTH` と組、P の candp の「rcmix」、利用者の承認)。`0`・`off` で前の動き。
+/// analysis/hybrid_20261202 30 節**
 pub(super) fn mixslice_on() -> bool {
-    env_str!("ENOMOTO_MIP_MIXSLICE").is_some_and(|v| v != "0")
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| env_def!("ENOMOTO_MIP_MIXSLICE", "1").is_some())
 }
 
 /// FJ と Local-MIP + 連鎖の手に時間を分け合う探索 (`ENOMOTO_MIP_FJ_LMIP_MIX`、試作。並列の FJ のスレッドで使う)。

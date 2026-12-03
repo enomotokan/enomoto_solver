@@ -66,3 +66,15 @@ rel240 (analysis/rel240_20261202 §8・summ_before.txt) で、既定の候補 ca
   1. netdiversion の根の LP が 2.3 倍 (+8 秒、根だけ)。
   2. cbs-cta 4T で、最適解 0 を根で見つける道筋を 6 種中 3 種で壊す (ヒューリスティクスの道筋)。
 - rel240 の大きな遅れ (cbs-cta 186 秒・atrato 586 秒) はどちらもこの台で再現せず (cand 29 秒・98 秒)、道筋の揺れ。
+
+## 4. 既定にした (2026-12-03、利用者の判断)
+
+親 (HEAD5) から: 利用者が承認し、cand の 4 部品 (candp の cand4) をまとめて既定にした (道筋の揺れは本質的な害ではない、という方針)。
+`DEPDROP=s` の 2 つの差 (netdiversion の根の LP 2.3 倍、cbs-cta 4T で根で解ける道筋を壊す) は要観察として残す (2.2・2.3 節)。
+
+- 変更: `env_str!` を既定つきの `env_def!` に (src/mip/solver.rs の `gfrst_on`・`depdrop`・`depdrop_struct_mode`、src/mip/mod.rs の `rowdom_mode`、
+  src/mip/cuts.rs の `vb_relax`)。どれも `0`・`off` で前の形。docs/improvement_history.md に 2026-12-03 の節。
+- check_default: exp-1-500-5-5 (9 → 1)・qnet1 のノード数が変わった (目的値は同じ。2 回解いて同じ) ので、`ref_default.json` を書き直した。
+  qnet1 は、WPROD (Fd1i) の既定化を取り込んだ後の先端で 23 → 12 (取り込む前は 4 → 15)。4 つとも `=0` を引数で渡すと前の基準と全部一致する。
+  取り込む前に 1 つずつ `=0` にしたとき、exp-1-500-5-5 の 9 ノードに戻るのは `GFRST=0` だけ、qnet1 は 4 つのどれでも基準に戻らなかった (組み合わせの道筋)。
+- fuzz 7 本 (1・4 スレッド、`fuzz_default.sh` → `fuzz_default.out`): 誤答 0 (14 本とも bad 0・mismatches 0)。
