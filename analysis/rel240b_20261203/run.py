@@ -19,7 +19,7 @@ WT = D.parents[1]
 sys.path.insert(0, str(WT / "scripts"))
 sys.path.insert(0, str(D))
 import run_miplib_benchmark as rb  # noqa: E402
-from cfg import CFGS  # noqa: E402
+from cfg import CFGS, BUILD  # noqa: E402
 G = 1  # takeover.json の数は回の数 (組の大きさは問題で違う: v021・def は全問、sms は SMS=p の働く問題だけ)
 TAIL = "--tail" in sys.argv
 # 取り直し (`--retake=印`、例 `--retake=sq47`): 行に "retake": 印 を付ける (summ.py が元の行と差し替える)。分担表と出力は引数で渡す
@@ -59,6 +59,12 @@ VER = {"v021": version(V021, "v021") if V021.exists() else "", "cur": version(sy
 # 今の版は pyproject の版の名前が 0.2.1 のままなので、入れた enomoto_solver のあるチェックアウトのコミットで記録する
 _cur = VER["cur"].split(" ", 1)[-1]
 CUR = "cur-" + subprocess.run(["git", "-C", str(Path(_cur).parent), "rev-parse", "--short", "HEAD"], capture_output=True, text=True).stdout.strip()
+# 入れた enomoto_solver のチェックアウトの src・python・Cargo.*・pyproject.toml が cfg.BUILD と同じか (違えば止まる。台本の直しのコミットに進んでいてもよい)
+_g = ["git", "-C", str(Path(_cur).parent)]
+_paths = ["--", "src", "python", "Cargo.toml", "Cargo.lock", "pyproject.toml"]
+if subprocess.run(_g + ["diff", "--quiet", BUILD] + _paths).returncode != 0:
+    sys.exit(f"入っている enomoto_solver ({_cur}) の src などが cfg.BUILD {BUILD[:9]} と違う (作業木の変更も含む)。README の手順で作り直してから回す")
+CUR = f"cur-{BUILD[:9]}"
 if ".v021env" in _cur:
     sys.exit(f"今の版の python が 0.2.1 の venv を読んでいる ({_cur})")
 if any(c.startswith("v021") for _, c, _, _ in mine) and not (VER["v021"].startswith("0.2.1 ") and ".v021env" in VER["v021"]):
