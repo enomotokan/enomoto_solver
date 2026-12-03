@@ -1,6 +1,6 @@
 """段 1 (core の役 `ENOMOTO_MIP_CORE`) の前後比べ: python cmp.py [出力 (既定 res_cmp.jsonl)] → 1 行 1 回。途中から再開できる。
 問題は 2.5 節の「core が効いた 10 問」と、LP の強い問題 (集合分割・被覆系 5 問と n3div36。2.5 節で nocore が勝った側)。
-設定は base = `HYBRID=t` + `LBBOARD=1`、core = それに `CORE=1` を足したもの。1・4 スレッド、種 1、60 秒。
+設定は base = `HYBRID=t` + `LBBOARD=1`、core = それに `CORE=1` を足したもの、core_r = `CORE=r` を足したもの。1・4 スレッド、種 1、60 秒。
 呼び方は analysis/cpsat_20261202/worker.py の ours と同じ形で、ログを残すために台本の中で直接呼ぶ (1 回目の res_cmp_v1.jsonl は worker.py 経由でログが無い)。1 問の回は続けて回す。"""
 import json, os, subprocess, sys, time
 from pathlib import Path
@@ -11,7 +11,8 @@ GOOD = ["co-100", "comp07-2idx", "comp21-2idx", "cvs16r128-89", "mzzv11", "neos-
         "rococoC10-001000", "splice1k1", "supportcase10"]
 STRONG = ["air03", "air05", "nw04", "sp97ar", "fast0507", "n3div36"]
 B = "ENOMOTO_MIP_HYBRID=t ENOMOTO_MIP_LBBOARD=1"
-CONFS = {"base": B, "core": B + " ENOMOTO_MIP_CORE=1"}
+CONFS = {"base": B, "core": B + " ENOMOTO_MIP_CORE=1", "core_r": B + " ENOMOTO_MIP_CORE=r"}
+# 4 回目 (段 4、`CORE=r` = 目的を根の LP の双対で付け直す) は core_r だけを足して回した (base・core は 3 回目の値。`r` は CORE=r のときだけ通る道筋)
 TL = 60
 done = set()
 if OUT.exists():

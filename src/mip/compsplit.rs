@@ -323,6 +323,11 @@ pub(crate) fn try_solve(p: &MipProblem, params: MipParams) -> Option<MipResult> 
         (Some(a), Some(b)) => Some(a.min(b)),
         (a, b) => a.or(b),
     };
+    // 期限を過ぎていれば分けない (成分を探す走査だけで、square47 の前処理の後の問題 (非零 847 万) で 0.1 秒かかり、時間の上限を
+    // 越えていた。analysis/hybrid_20261202 31 節)。呼び出し側がそのまま時間切れを返す
+    if hard.is_some_and(|d| std::time::Instant::now() >= d) {
+        return None;
+    }
     let free = |j: usize| p.col_lo[j] < p.col_up[j];
     // 固定された列の行への寄与。自由な列を含まない行が破れていれば分けない (いつもの求解に実行不能を判定させる)
     let mut fixed_act = vec![0.0f64; p.m];
