@@ -14104,6 +14104,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // `ENOMOTO_T_MIP_ROOTLP_BOTH_SECS` (既定 3) 秒と時間の上限の 5% の小さい方、少なくとも `..._MIN` (既定 0.05) 秒)、
         // 根のカットのループの後で、届いた 2 つ目の最適頂点から分離を試す (下の `both_loser` の使い方)
         let both_on = env_str!("ENOMOTO_MIP_ROOTLP_BOTH").is_some() && !self.params.submip && self.snap.is_none() && self.params.restarts == 0;
+        // 試作 `ENOMOTO_XO_INTFIRST` (analysis/deep_triptim1_20261203 の 7 節): 根の LP の内点法 + クロスオーバーに整数列の印を渡す
+        // (クロスオーバーの基底の選択で整数の列を後ろに、押し出しで先にする。どのスレッドで解いても同じに効く)
+        let xo_int = env_str!("ENOMOTO_XO_INTFIRST").is_some() && !self.params.submip && self.snap.is_none();
+        if xo_int {
+            crate::simplex::set_xo_int_hint(Some(std::sync::Arc::new(self.p.is_int.clone())));
+        }
         // 試作 `ENOMOTO_MIP_RACEVTX` ([`racevtx_on`]): 負けた側を止めずに、時間の上限まで裏で解き続けさせる (待ちの比・秒の上限は置かない)
         let racevtx = !both_on && racevtx_on() && !self.params.submip && self.snap.is_none() && self.params.restarts == 0;
         if racevtx {
@@ -14195,6 +14201,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
         }
         let mut both_loser = if both_on { crate::simplex::mip_lp::take_both_loser() } else { None };
+        if xo_int {
+            crate::simplex::set_xo_int_hint(None);
+            if self.params.verbose {
+                let nf = self.fractional(&self.lp.col_values()[..self.p.n]).len();
+                eprintln!("MIP: XO_INTFIRST: root LP obj {:.10e}, {nf} fractional ({:.2}s)", self.lp.objective() + self.p.offset, self.start.elapsed().as_secs_f64());
+            }
+        }
         if racevtx {
             // 負けた側が二段解法のときだけ残す (内点法 + クロスオーバーが負けたなら、今の頂点がもう二段解法の頂点なので要らない。落とすと止まる)
             self.race_vtx = crate::simplex::mip_lp::take_both_loser().filter(|l| l.kind == "simplex");
