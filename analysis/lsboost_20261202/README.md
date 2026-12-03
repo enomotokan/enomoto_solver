@@ -357,3 +357,8 @@ pbls の kinds が bin の 37 問に、NuPBO が大勝ちした int の 4 問 (c
 
 - 当方の局所探索が弱いのではなく、前処理 (cod105・ex9 で 30 秒あまり) と、成分ごとの求解 (cygnet) のあいだに、全体の暫定解が出ない。NuPBO は前処理なしで 0 秒から探すので、この差がそのまま PI に出る。
 - 効く場所は「前処理の間に元の問題で局所探索を回す」(HYBRID の `e`、sideflow) と「成分ごとの求解の途中で、解けた成分と残りの成分の仮の値から全体の暫定解を作る」。hyb (`e` を含む) でも cod105・ex9 は 41 秒前後なので、`e` が 1T のこの 2 問で効いていない訳は sideflow の担当 (GU3W) に知らせた。
+
+### 確かめ
+
+- check_default (既定オフ): 6 問とも基準と一致した。
+- fuzz 7 本 (`ENOMOTO_MIP_LSBOOST=owax`): 誤答 0、cargo test 455 件通過 (`fuzz_lsb_owax.out`)。
