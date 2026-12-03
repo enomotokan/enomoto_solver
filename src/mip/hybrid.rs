@@ -210,7 +210,13 @@ pub(super) fn thompson_pick_prior(arms: &[ArmStats], prior: &[(f64, f64)], state
 /// 試作 `ENOMOTO_MIP_LCGGAP` (既定オフ、利用者の発案、analysis/lcg_20261202 13 節): `t` の LCG の腕の事前をギャップで偏らせる。
 /// 値の文字: `l` (`1` も) = LCG の腕だけ Beta(1 + g, 2 − g)、`s` = 木の腕も対称に Beta(2 − g, 1 + g)。g は相対ギャップ ([`rel_gap01`])。
 /// `u` (`l`・`s` と一緒に、親の依頼 (B)): ギャップが決まらない (暫定解がない・下界が有限でない) ときは g = 1 にせず、一様な Beta(1, 1) にする
-/// (暫定解がないことは LP が弱いことを意味しない)
+/// (暫定解がないことは LP が弱いことを意味しない)。
+/// 指標の文字 `d`・`t`・`c` (利用者の発案、analysis/lcg_20261202 21 節。どれか 1 つ): 指標 x で偏らせる。
+/// - `d`: 根の LP の双対退化の度合い (非基底の列のうち被約費用が 0 のものの割合)。
+/// - `t`: 木の途中も含む双対退化の度合い (これまでに解いた LP の単純な平均)。
+/// - `c`: 閉じたノードのうち実行不能 (伝播・衝突・LP) で閉じた割合 (木の累計)。
+/// q = x。`m` も付ければ q = 1 − (1 − g)(1 − x) (g が決まらなければ q = x、x が決まらなければ q = g、どちらもなければ一様)。
+/// LCG の腕は Beta(1 + q, 2 − q)、木の腕は Beta(2 − q, 1 + q)。指標の文字があれば `l`・`s`・`u` より先に効く
 pub(super) fn lcggap(c: char) -> bool {
     static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     V.get_or_init(|| env_str!("ENOMOTO_MIP_LCGGAP").map(|v| if v == "1" { "l".to_string() } else { v.to_string() }).unwrap_or_default()).contains(c)
@@ -304,8 +310,22 @@ impl Thompson {
         self.secs[ARM_TREE] += w;
         let cand: Vec<usize> = std::iter::once(ARM_TREE).chain(avail.iter().copied()).collect();
         // 多腕バンディットの普通の始め方: 抽出を始める前に、まだ 1 回も引いていない腕をそれぞれ 1 回ずつ引く
-        // (木の腕は今の窓で 1 回引いたので、残りの役の腕の先頭から)
-        let k = match cand.iter().copied().find(|&i| i != ARM_TREE && self.arms[i].n == 0.0) {
+        // (木の腕は今の窓で 1 回引いたので、残りの役の腕から)。未引きの腕が複数あれば、候補の順でなく乱数で等しい確率で選ぶ
+        // (未引きの腕どうしは Beta(1, 1) で区別がないので、抽出と同じ。新しい母数はない)。候補の順で引くと、合間が 1 回しかない問題で
+        // 先頭の腕 (LS・ALNS) が必ずその 1 回を取り、後ろの腕 (LP の潜り) が回らなかった (supportcase6 1T、analysis/cpsatab_20261202 の 6 節)。
+        // LCG の 1 回目の上限は LS の 1 回 (`max_pull`) で決まるので、LS が候補にあって未引きの間は LCG を先に引かない (副の流れの hook)
+        let untried: Vec<usize> = cand
+            .iter()
+            .copied()
+            .filter(|&i| i != ARM_TREE && self.arms[i].n == 0.0)
+            .filter(|&i| !(i == ARM_LCG && cand.contains(&ARM_LS) && self.arms[ARM_LS].n == 0.0))
+            .collect();
+        let first = match untried.len() {
+            0 => None,
+            1 => Some(untried[0]),
+            l => Some(untried[(next_u64(&mut self.rng) % l as u64) as usize]),
+        };
+        let k = match first {
             Some(i) => i,
             None => {
                 let stats: Vec<ArmStats> = cand.iter().map(|&i| self.arms[i]).collect();

@@ -228,7 +228,10 @@ impl SideFlow {
                 let first_lcg = s.ts.arms[ARM_LCG].n == 0.0;
                 let mr = if first_lcg { 1 } else { u64::MAX };
                 let secs = if first_lcg && s.max_pull > 0.0 { secs.min(s.max_pull) } else { secs };
-                let (_used, hit) = s.lcg.as_mut().unwrap().run(&q, secs, left, None, mr);
+                let l = s.lcg.as_mut().unwrap();
+                let n0 = l.sols.len();
+                let (_used, hit) = l.run(&q, secs, left, None, mr);
+                publish(&q, &l.sols[n0..]);
                 s.ts.after(ARM_LCG, w, hit, clock(), None, f64::NEG_INFINITY);
                 return;
             }
@@ -240,6 +243,7 @@ impl SideFlow {
             let z = r.sols.iter().filter(|x| x.len() == q.n).map(|x| q.objective(x)).fold(f64::INFINITY, f64::min);
             let hit = z < s.side_best.min(s.pre_z0);
             s.side_best = s.side_best.min(z);
+            publish(&q, &r.sols);
             s.sols.extend(r.sols);
             s.slices += 1;
             s.secs += r.used;
@@ -353,6 +357,17 @@ impl SideFlow {
     }
 }
 
+/// 副の流れで出た解のうち元の問題 `q` で実行可能な一番良いものの目的値を、その時点で全体の暫定解の記録 ([`super::record_incumbent`]:
+/// 最初の解の時刻・`ENOMOTO_MIP_TRACE_INC`) に入れる。解そのものは前処理の終わりに [`SideFlow::finish`] で開始解の経路に渡す (今と同じ)。
+/// それまでは、前処理の始めに見つけた解も前処理の後でしか記録されず、最初の解の時刻が前処理の長さだけ遅れて見えた
+/// (cod105・ex9 の 1T、analysis/hybrid_20261202 40 節)。求解の道筋は変えない (記録の値を読むのは既定オフの試作だけ)
+fn publish(q: &MipProblem, sols: &[Vec<f64>]) {
+    let z = sols.iter().filter(|x| x.len() == q.n && q.is_feasible(x, 1e-6)).map(|x| q.objective(x)).fold(f64::INFINITY, f64::min);
+    if z.is_finite() {
+        super::record_incumbent(z);
+    }
+}
+
 /// [`mt_ctl`] の結果
 struct CtlOut {
     sols: Vec<Vec<f64>>,
@@ -402,6 +417,7 @@ fn mt_ctl(tx: mpsc::Sender<Msg>, rx: mpsc::Receiver<Reply>, q: Arc<MipProblem>, 
                     let z = r.sols.iter().filter(|x| x.len() == q.n).map(|x| q.objective(x)).fold(f64::INFINITY, f64::min);
                     arms[0].record(z < side_best);
                     side_best = side_best.min(z);
+                    publish(&q, &r.sols);
                     if let Ok(mut v) = pub_sols.lock() {
                         v.extend(r.sols.iter().cloned());
                     }
@@ -414,6 +430,9 @@ fn mt_ctl(tx: mpsc::Sender<Msg>, rx: mpsc::Receiver<Reply>, q: Arc<MipProblem>, 
                     let n0 = lcg.as_ref().map_or(0, |l| l.sols.len());
                     let (_, hit) = lcg.as_mut().unwrap().run(&q, secs, left, Some(&stop), 1);
                     arms[1].record(hit);
+                    if let Some(l) = lcg.as_ref() {
+                        publish(&q, &l.sols[n0..]);
+                    }
                     if let (Some(l), Ok(mut v)) = (lcg.as_ref(), pub_sols.lock()) {
                         v.extend(l.sols[n0..].iter().cloned());
                     }

@@ -294,6 +294,8 @@ pub(super) fn vb01(c: char) -> bool {
 /// - `e`: 各求解の最初の LP の直前に、LP を使わない発見法 VB01 の解と、その値を上限にした pseudoobj の固定をかける
 ///   (最初の求解では前処理の LP による固定の前 ([`super::presolve_vbclq_e`])、それ以外は根の LP の前 ([`Solver::vbclq_pseudoobj`]))。
 /// - 試作の値: `1` (根の LP の前の pseudoobj だけ)、`l` (pseudoobj + 前処理の LP による固定をしない)、`eR` (診断: 根の LP の前の道だけ)
+/// - 試作の文字 `g` (既定オフ、`eg` のように足す。analysis/hybrid_20261202 36 節): VB01 の変種のサブ MIP を、解が出た後は、前に回したサブ MIP が
+///   解を良くしたときだけ続ける (解が出るまでは回す。[`super::heur_scip::vbounds01_on_problem`])
 pub(super) fn vbclq() -> Option<&'static str> {
     env_def!("ENOMOTO_MIP_VBCLQ", "e").filter(|v| !v.is_empty())
 }
@@ -1379,6 +1381,11 @@ pub(super) struct Solver<'a, L: MipLp> {
     hy_lcg_flip: bool,
     /// 試作 `HYBRID` の `f`: 前に選んだとき (か役の 1 回の後) の大域的な境界の要約 ([`Solver::global_sig`])
     hy_gsig0: (usize, usize, f64),
+    /// 試作 `ENOMOTO_MIP_LCGGAP` の `d`・`m`: 根の LP の双対退化の度合い d ([`Self::dual_degeneracy`]、根の LP の直後に測る。再スタートの後は測り直す)
+    hy_degen: Option<f64>,
+    /// 試作 `LCGGAP` の指標: これまでに解いた LP (根とノード) の双対退化の度合いの和と数 (単純な平均が木の途中も含む d)
+    hy_deg_sum: f64,
+    hy_deg_cnt: u64,
     /// `t` で LCG 以外の腕の 1 回が使った秒の最大 (木の腕は呼び口の間隔。LCG の腕の最初の 1 回の上限) と、前の呼び口の時刻
     hy_max_pull: f64,
     hy_prev_tick: Option<f64>,
@@ -7658,6 +7665,9 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         hy_lcg_use: 0,
         hy_lcg_flip: false,
         hy_gsig0: (0, 0, 0.0),
+        hy_degen: None,
+        hy_deg_sum: 0.0,
+        hy_deg_cnt: 0,
         hy_max_pull: 0.0,
         hy_prev_tick: None,
         rens_succ: (0.0, 0),
@@ -14653,6 +14663,17 @@ impl<'a, L: MipLp> Solver<'a, L> {
             // 根の LP の手間 (記録だけ。analysis/featconst_20261118/cutlen: 1 ラウンドの手間 ÷ 根の LP の手間を数える)
             eprintln!("MIP: root LP work: {:.6} tick-s ({} iters, {:.3}s)", self.root_lp_ticks * 1e-9, root_iters, self.root_lp_secs);
         }
+        // 試作 `ENOMOTO_MIP_LCGGAP` の指標 ([`super::hybrid::lcggap`]、[`Self::hy_metrics_on`]): 根の LP の双対退化の度合い d を、根の LP の直後に
+        // 1 回測る (この `Solver` は再スタートのたびに作り直されるので、再スタートの後は測り直す)。木の途中も含む平均の最初の 1 つにもする
+        if self.hy_metrics_on() {
+            let (d, ratio) = self.dual_degeneracy();
+            self.hy_degen = Some(d);
+            self.hy_deg_sum += d;
+            self.hy_deg_cnt += 1;
+            if self.params.verbose {
+                eprintln!("MIP: LCGGAP: root LP dual degeneracy d {d:.4} (basic + zero reduced cost / rows {ratio:.4})");
+            }
+        }
         if env_str!("ENOMOTO_MIP_DIAG_HIDCLQ").is_some() && !self.params.submip && self.snap.is_none() && self.params.restarts == 0 {
             self.diag_hidden_cliques();
             if env_str!("ENOMOTO_MIP_DIAG_HIDCLQ").is_some_and(|v| v == "stop") {
@@ -18856,7 +18877,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 }
                 xp("m_frac");
                 // 被約費用による局所的な固定。LP 解が新しい境界から外れたら解き直す。
+                let deg_cnt0 = self.hy_deg_cnt;
                 let rc_fixed = self.has_cutoff_value() && self.local_redcost_fixing(node_obj);
+                // 試作 `LCGGAP` の指標: 被約費用の固定の輪が回らなかったノード (打ち切り値がまだない) では、ここで数える
+                if self.hy_deg_cnt == deg_cnt0 && self.hy_metrics_on() {
+                    self.hy_deg_sum += self.dual_degeneracy().0;
+                    self.hy_deg_cnt += 1;
+                }
                 // 試作 `ENOMOTO_MIP_NODECNT`: 基底にあって境界に張り付いた整数列の被約費用による固定 ([`Self::degen_dual_fixing`])
                 let t_dd = std::time::Instant::now();
                 let dd_fixed = nodecnt_on() && !self.dom.infeasible && self.degen_dual_fixing(node_obj);
@@ -22193,9 +22220,16 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let rc_row = if super::lcg1('r') && !self.params.submip { self.rc_expl_row() } else { None };
         let rc_id = self.rc_expl_next;
         let mut rc_used = false;
+        let deg_on = self.hy_metrics_on();
+        let (mut deg_nb, mut deg_zero) = (0usize, 0usize);
         for j in 0..self.p.n {
             if self.dom.is_fixed(j) {
                 continue;
+            }
+            // 試作 `LCGGAP` の指標: 非基底の列のうち被約費用が 0 のもの ([`Self::dual_degeneracy`] と同じ判定)
+            if deg_on && b.col[j] != VarStatus::Basic {
+                deg_nb += 1;
+                deg_zero += (d[j].abs() <= 1e-9 * (1.0 + self.p.cost[j].abs())) as usize;
             }
             // 連続列はわずかな締め付けでも活動量の更新と伝播が走るので、幅を一定割合以上縮めるときだけ締める
             let (lo, up) = (self.dom.lo[j], self.dom.up[j]);
@@ -22256,6 +22290,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 }
                 _ => {}
             }
+        }
+        // 試作 `LCGGAP` の指標 (木の途中も含む双対退化 d): 上の輪で数えた、非基底の列のうち被約費用が 0 のものの割合を足す
+        if deg_on && deg_nb > 0 {
+            self.hy_deg_sum += deg_zero as f64 / deg_nb as f64;
+            self.hy_deg_cnt += 1;
         }
         if rc_used {
             if let Some(r) = rc_row {
@@ -22773,6 +22812,23 @@ impl<'a, L: MipLp> Solver<'a, L> {
     }
 
     /// reliability 分岐: 信頼できない候補は強分岐で評価し、スコア最大の列を選ぶ。
+    /// 試作 `ENOMOTO_MIP_LCGGAP` の指標 (g・根の d・木の途中も含む d・c) を数えるか: `HYBRID` の `t` と `g` (LCG の腕) があり、腕を選ぶ
+    /// 主のスレッドの外側の求解。比べの全部の回で記録するため、偏らせる文字によらない (既定の道筋では数えない)
+    pub(super) fn hy_metrics_on(&self) -> bool {
+        super::hybrid::has('t') && super::hybrid::has('g') && self.pool_tid == 0 && !self.params.submip && self.snap.is_none()
+    }
+
+    /// 試作 `LCGGAP` の `t`: これまでに解いた LP (根とノード) の双対退化の度合いの単純な平均 (まだなければ `None`)
+    fn hy_deg_tree(&self) -> Option<f64> {
+        (self.hy_deg_cnt > 0).then(|| self.hy_deg_sum / self.hy_deg_cnt as f64)
+    }
+
+    /// 試作 `LCGGAP` の `c`: 閉じたノードのうち実行不能 (伝播・衝突・LP の実行不能) で閉じた割合 (木の累計。閉じたノードがなければ `None`)
+    fn hy_conflict_rate(&self) -> Option<f64> {
+        let all = self.pc.infeasible_leaves + self.pc.objlim_leaves;
+        (all > 0).then(|| self.pc.infeasible_leaves as f64 / all as f64)
+    }
+
     /// 双対退化の度合い (SCIP の `SCIPgetLPDualDegeneracy` の簡略版): 非基底の構造列のうち被約費用が 0 の
     /// 割合と、(基底列 + 被約費用 0 の非基底列) / 行数。
     fn dual_degeneracy(&self) -> (f64, f64) {
@@ -32744,7 +32800,32 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
         }
         // 試作 `ENOMOTO_MIP_LCGGAP` ([`super::hybrid::lcggap`]): LCG の腕 (と `s` なら木の腕) の事前を、選ぶたびにその時点の相対ギャップ g で置く
-        if super::hybrid::lcggap('l') || super::hybrid::lcggap('s') {
+        // 値の文字 `d`・`t`・`c` (利用者の発案、親の依頼、analysis/lcg_20261202 21 節): 指標 x で偏らせる。`d` は根の LP の双対退化の度合い、
+        // `t` は木の途中も含む平均 (これまでに解いた LP の単純な平均)、`c` は閉じたノードのうち実行不能 (伝播・衝突・LP) で閉じた割合 (累計)。
+        // q = x。`m` もあれば q = 1 − (1 − g)(1 − x) (g が決まらなければ q = x)。x が決まらなければ (g が決まれば q = g、どちらもなければ一様)。
+        // LCG の腕は Beta(1 + q, 2 − q)、木の腕は Beta(2 − q, 1 + q) (重さ 2 のまま、新しい母数なし)。指標の文字は 1 つだけ使う
+        let metric = if super::hybrid::lcggap('d') {
+            Some(self.hy_degen)
+        } else if super::hybrid::lcggap('t') {
+            Some(self.hy_deg_tree())
+        } else if super::hybrid::lcggap('c') {
+            Some(self.hy_conflict_rate())
+        } else {
+            None
+        };
+        if let Some(x) = metric {
+            let g = if super::hybrid::lcggap('m') { super::hybrid::rel_gap01_opt(z, lb) } else { None };
+            let q = match (x, g) {
+                (Some(x), Some(g)) => Some(1.0 - (1.0 - g) * (1.0 - x)),
+                (Some(x), None) => Some(x),
+                (None, Some(g)) => Some(g),
+                (None, None) => None,
+            };
+            let ts = self.hy_ts.as_mut().unwrap();
+            let (pl, pt) = q.map_or(((1.0, 1.0), (1.0, 1.0)), |q| ((1.0 + q, 2.0 - q), (2.0 - q, 1.0 + q)));
+            ts.prior[ARM_LCG] = pl;
+            ts.prior[super::hybrid::ARM_TREE] = pt;
+        } else if super::hybrid::lcggap('l') || super::hybrid::lcggap('s') {
             // 値の文字 `u` (親の依頼 (B)): ギャップが決まらない (暫定解がない・下界が有限でない) ときは g = 1 にせず、一様な Beta(1, 1) にする
             let gopt = super::hybrid::rel_gap01_opt(z, lb);
             let ts = self.hy_ts.as_mut().unwrap();
@@ -32785,6 +32866,20 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
         };
         let Some((arm, w)) = decided else { return };
+        // 試作 `LCGGAP` の指標の推移 (記録だけ): 腕を選ぶたびに g・根の d・木の途中も含む d・c を出す
+        if self.params.verbose && self.hy_metrics_on() {
+            let f = |v: Option<f64>| v.map_or("-".to_string(), |v| format!("{v:.4}"));
+            eprintln!(
+                "MIP: LCGGAP metrics: pick {} at {now:.2}s hook {hook}: g {} d0 {} dt {} (LPs {}) c {} (leaves {})",
+                ARM_NAMES[arm],
+                f(super::hybrid::rel_gap01_opt(z, lb)),
+                f(self.hy_degen),
+                f(self.hy_deg_tree()),
+                self.hy_deg_cnt,
+                f(self.hy_conflict_rate()),
+                self.pc.infeasible_leaves + self.pc.objlim_leaves
+            );
+        }
         // 試作 `HYBRID` の `w` ([`super::hybrid`]): 役の 1 回を、窓の秒 × (役の当たりの率 / 木の当たりの率) (事後の平均の比) にする
         let w_arm = if has('w') {
             let ts = self.hy_ts.as_ref().unwrap();
@@ -35175,6 +35270,21 @@ impl<'a, L: MipLp> Solver<'a, L> {
     }
 
     fn finish(&mut self, status: MipStatus, best_bound: f64) -> MipResult {
+        // 試作 `LCGGAP` の指標の最後の値 (記録だけ)
+        if self.params.verbose && self.hy_metrics_on() {
+            let z = self.incumbent.as_ref().map(|(z, _)| *z);
+            let f = |v: Option<f64>| v.map_or("-".to_string(), |v| format!("{v:.4}"));
+            eprintln!(
+                "MIP: LCGGAP metrics final: g {} d0 {} dt {} (LPs {}) c {} (leaves {}, nodes {})",
+                f(super::hybrid::rel_gap01_opt(z, self.global_lower_bound())),
+                f(self.hy_degen),
+                f(self.hy_deg_tree()),
+                self.hy_deg_cnt,
+                f(self.hy_conflict_rate()),
+                self.pc.infeasible_leaves + self.pc.objlim_leaves,
+                self.nodes
+            );
+        }
         // 試作 `ENOMOTO_MIP_OBJSHAVE`: 下界の専任スレッドを止める (待たない)
         if let Some(sh) = self.shave.take() {
             self.bisect_lb = self.bisect_lb.max(f64::from_bits(sh.st.lb.load(std::sync::atomic::Ordering::Acquire)));

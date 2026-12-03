@@ -182,6 +182,7 @@ pub(crate) fn divenogood(c: char) -> bool {
 /// `o` = FJ2 の目的の項を費用の絶対値の平均 (非零の費用で) で割って数える (NuPBO の目的の正規化。analysis/pbls_20261202 の 6・7 節)、
 /// `w` = FJ2 の行の重み (初期値と増分) を 1 / 行の係数の絶対値の平均にする (行の違反を係数の平均で割って数えるのと同じ。NuPBO の制約の正規化)、
 /// `a` = FJ2 で手のスコアが同じなら、最後に動かしてから長い変数を選ぶ (NuPBO の同点の崩し)、
+/// `x` = HYBRID の局所探索の腕 ([`t1primal`] の Mix) の FJ2 を、0-1 だけの問題では全体の手間の上限で止めない (改善が止まるか腕の秒まで回す。腕の秒は Thompson の取り分)、
 /// (`h` = 連鎖の手を印付きの密な配列で行う形は、2026-12-02 に既定 `ENOMOTO_MIP_CHAIN_FAST` になった。`h` の文字は今は何もしない)
 pub(crate) fn lsboost(c: char) -> bool {
     static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
@@ -549,35 +550,36 @@ pub(crate) fn objtarget_bounds() -> Option<(f64, f64)> {
 }
 
 /// 暫定解の記録 ([`RUN_STATS`])。最初のものだけを残す。
+/// 成分分解 ([`compsplit::try_solve`]) の成分の求解の中で受け取る `z` は成分の目的値なので、[`INC_TRACE`] の成分の表で全体の値
+/// (全成分の最良の和 + 定数) に直して記録し、全成分に解がそろうまでは記録しない (それまでは first_solution_* が成分の値になっていて、
+/// MIP-INC は全成分の求解が始まるまで出なかった。analysis/hybrid_20261202 40 節)。記録の値は報告と既定オフの試作だけが読む (求解の道筋は変えない)
 pub(crate) fn record_incumbent(z: f64) {
-    if let Ok(mut s) = RUN_STATS.lock() {
-        let t = s.t0.map_or(0.0, |t0| t0.elapsed().as_secs_f64());
-        if s.first_sol.is_none() {
-            s.first_sol = Some((t, z));
-        }
-        if solver::better_obj(z, s.best_z, z) {
-            s.best_z = z;
-            s.last_sol = Some(t);
-        }
-        if trace_inc_on() {
-            trace_inc(t, z);
-        }
+    let Some(g) = whole_value(z) else { return };
+    let Ok(mut s) = RUN_STATS.lock() else { return };
+    let t = s.t0.map_or(0.0, |t0| t0.elapsed().as_secs_f64());
+    if s.first_sol.is_none() {
+        s.first_sol = Some((t, g));
+    }
+    if solver::better_obj(g, s.best_z, g) {
+        s.best_z = g;
+        s.last_sol = Some(t);
+    }
+    drop(s);
+    if trace_inc_on() {
+        trace_inc(t, g);
     }
 }
 
 /// 診断 `ENOMOTO_MIP_TRACE_INC`: 全体の暫定解が良くなるたびに `MIP-INC 秒 値` (最小化形・定数項込みの目的値) を標準エラーに 1 行出す
-/// (primal integral の計算用、analysis/cpsat_20261202)。[`RUN_STATS`] とは別の状態 ([`INC_TRACE`]) で数え、求解の道筋は変えない。
-/// - 成分分解 ([`compsplit::try_solve`]) の成分の求解の中で受け取る値は成分の目的値なので、成分ごとの最良を持ち、全成分 (写しは代表の値)
-///   に解がそろったときの和 (+ 定数) を全体の値として出す。
-/// - 求解の終わりに、返す解の目的値が出した最良より良ければもう 1 行出す ([`trace_inc_final`]。上の和で拾えない経路や、
-///   [`record_incumbent`] を通らない改善を落とさない)。
+/// (primal integral の計算用、analysis/cpsat_20261202)。値は [`record_incumbent`] が全体の値に直したもの。求解の道筋は変えない。
+/// - 求解の終わりに、返す解の目的値が出した最良より良ければもう 1 行出す ([`trace_inc_final`]。[`record_incumbent`] を通らない改善を落とさない)。
 pub(crate) fn trace_inc_on() -> bool {
     env_str!("ENOMOTO_MIP_TRACE_INC").is_some()
 }
 
-/// [`trace_inc_on`] の状態 (外側の求解ごとに [`solve_mip`] が戻す)
+/// 全体の暫定解の記録の状態 ([`record_incumbent`]・[`trace_inc_on`]。外側の求解ごとに [`solve_mip`] が戻す)
 pub(crate) struct IncTrace {
-    /// 出した最良の値
+    /// `MIP-INC` に出した最良の値
     best: f64,
     /// 成分分解の中なら、その成分の表
     comp: Option<CompTrace>,
@@ -591,38 +593,58 @@ pub(crate) struct CompTrace {
     rep: Vec<usize>,
     /// 成分ごとの最良の値 (成分の目的値)
     best: Vec<f64>,
-    /// 今解いている成分 (成分を並べて同時に解くときなどは `usize::MAX` で、値を受け取らない)
+    /// 今解いている成分 (成分を並べて同時に解くときは `usize::MAX` で、各スレッドの [`COMP_CUR`] を見る)
     cur: usize,
 }
 
 pub(crate) static INC_TRACE: std::sync::Mutex<IncTrace> = std::sync::Mutex::new(IncTrace { best: f64::INFINITY, comp: None });
 
-fn trace_inc(t: f64, z: f64) {
+thread_local! {
+    /// 成分を並べて同時に解くとき ([`compsplit`] の `p`)、このスレッドが解いている成分 (`usize::MAX` なら [`CompTrace::cur`] を見る)
+    static COMP_CUR: std::cell::Cell<usize> = const { std::cell::Cell::new(usize::MAX) };
+}
+
+/// 成分の表で今の成分の番号
+fn comp_cur_of(c: &CompTrace) -> usize {
+    let t = COMP_CUR.with(|v| v.get());
+    if t != usize::MAX { t } else { c.cur }
+}
+
+/// [`record_incumbent`] の値 `z` を全体の値に直す (成分分解の外ならそのまま。中なら今の成分の最良を更新して、全成分にそろえば和 + 定数、
+/// そろわなければ・どの成分か分からなければ `None`)
+fn whole_value(z: f64) -> Option<f64> {
+    let Ok(mut s) = INC_TRACE.lock() else { return Some(z) };
+    let Some(c) = s.comp.as_mut() else { return Some(z) };
+    let cur = comp_cur_of(c);
+    if cur >= c.best.len() {
+        return None;
+    }
+    c.best[cur] = c.best[cur].min(z);
+    let mut g = c.constant;
+    for d in 0..c.rep.len() {
+        // 写しは代表と同じ費用なので代表の値 (自分で解き直した写しは自分の値)
+        g += if c.best[d].is_finite() { c.best[d] } else { c.best[c.rep[d]] };
+    }
+    g.is_finite().then_some(g)
+}
+
+/// 成分分解の中なら、今の成分の最良の値 ([`record_root_bound`] の切り詰め用。成分の根の下界は成分の値なので、全体の値では切り詰めない)
+fn comp_best_cur() -> Option<f64> {
+    let s = INC_TRACE.lock().ok()?;
+    let c = s.comp.as_ref()?;
+    let cur = comp_cur_of(c);
+    Some(if cur < c.best.len() { c.best[cur] } else { f64::INFINITY })
+}
+
+fn trace_inc(t: f64, g: f64) {
     let Ok(mut s) = INC_TRACE.lock() else { return };
-    let g = match s.comp.as_mut() {
-        Some(c) => {
-            if c.cur >= c.best.len() {
-                return;
-            }
-            let cur = c.cur;
-            c.best[cur] = c.best[cur].min(z);
-            let mut g = c.constant;
-            for d in 0..c.rep.len() {
-                // 写しは代表と同じ費用なので代表の値 (自分で解き直した写しは自分の値)
-                let v = if c.best[d].is_finite() { c.best[d] } else { c.best[c.rep[d]] };
-                g += v;
-            }
-            g
-        }
-        None => z,
-    };
     if g.is_finite() && g < s.best {
         s.best = g;
         eprintln!("MIP-INC {t:.4} {g:.15e}");
     }
 }
 
-/// 成分分解の始まり・終わり・今の成分を [`INC_TRACE`] に知らせる (`ENOMOTO_MIP_TRACE_INC` のときだけ。`None` で終わり)
+/// 成分分解の始まり・終わりを [`INC_TRACE`] に知らせる (`None` で終わり)
 pub(crate) fn trace_inc_comp(constant: f64, rep: Option<Vec<usize>>) {
     if let Ok(mut s) = INC_TRACE.lock() {
         s.comp = rep.map(|rep| CompTrace { constant, best: vec![f64::INFINITY; rep.len()], rep, cur: usize::MAX });
@@ -636,6 +658,11 @@ pub(crate) fn trace_inc_cur(c: usize) {
             ct.cur = c;
         }
     }
+}
+
+/// 成分を並べて同時に解くとき、このスレッドが解く成分を置く (`usize::MAX` で戻す)
+pub(crate) fn trace_inc_thread_cur(c: usize) {
+    COMP_CUR.with(|v| v.set(c));
 }
 
 /// 外側の求解の終わり: 返す解の目的値 (最小化形) が出した最良より良ければ、終わりの時刻で 1 行出す
@@ -691,9 +718,11 @@ pub(crate) fn record_root_lp(z: f64, secs: f64) {
 }
 
 pub(crate) fn record_root_bound(z: f64) {
+    let cb = comp_best_cur();
     if let Ok(mut s) = RUN_STATS.lock() {
         let clamp = env_str!("ENOMOTO_MIP_ROOT_BOUND_CLAMP").is_none_or(|v| v != "0");
-        s.root_bound = Some(if clamp && s.best_z.is_finite() { z.min(s.best_z) } else { z });
+        let best = cb.unwrap_or(s.best_z);
+        s.root_bound = Some(if clamp && best.is_finite() { z.min(best) } else { z });
     }
 }
 
