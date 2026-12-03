@@ -1,4 +1,4 @@
-//! 試作 `ENOMOTO_MIP_SMS` (既定では使わない。analysis/deep_murg_20261203、survey_20261202 の案 8): 単一機械スケジューリングの構造
+//! `ENOMOTO_MIP_SMS` (既定 `p`、2026-12-03 に既定化。`=0`・`off` で使わない。analysis/deep_murg_20261203、survey_20261202 の案 8): 単一機械スケジューリングの構造
 //! (big-M の順序の行の対) を見つけ、開始時刻の妥当不等式を足す。HiGHS v1.16 PR #2990 (single machine scheduling separator) と同じ的。
 //!
 //! 文字で部品を選ぶ:
@@ -20,9 +20,14 @@ use super::cuts::RawCut;
 use super::problem::MipProblem;
 use std::collections::HashMap;
 
-/// 文字 `c` が `ENOMOTO_MIP_SMS` に含まれるか
+/// 文字 `c` が `ENOMOTO_MIP_SMS` に含まれるか。既定 (付けない) は `p` だけ (2026-12-03 に既定化、利用者の判断、analysis/rel240b の段階 2)。
+/// `=0`・`off` で使わない
 pub(crate) fn sms_has(c: char) -> bool {
-    env_str!("ENOMOTO_MIP_SMS").is_some_and(|v| v.contains(c))
+    match env_str!("ENOMOTO_MIP_SMS") {
+        None => c == 'p',
+        Some(v) if v == "0" || v == "off" => false,
+        Some(v) => v.contains(c),
+    }
 }
 
 /// 1 台の機械
