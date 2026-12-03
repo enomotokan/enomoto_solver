@@ -2918,6 +2918,7 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
     // `ENOMOTO_MIP_PREMARG` (既定 `rdg`) の `g` ([`premarg`]): 限界の効率で繰り返す段を打ち切る
     if (factor::mode().is_some() || hybrid::has('e') || premarg('g')) && !params.submip && params.restarts == 0 {
         premarg::start();
+        premarg::set_base(p.nnz);
     }
     if !params.submip && (params.restarts == 0 || pretime::restart_on()) {
         pretime::start();
@@ -6043,6 +6044,11 @@ thread_local! {
 /// 木のヒューリスティクス役の従が出したサブ MIP (`ENOMOTO_MIP_SUBMIP_HIGHS` の `p` で親と同じ前処理) のクリーク行の拡張が、
 /// 主の止めの合図の後も 4.8 秒回り、主がその従を待つ間に時間の上限を 2.7 秒過ぎていた (neos-960392、analysis/bgw_overrun_20261031.md)。
 /// `ENOMOTO_MIP_NO_PRESOLVE_STOP` で使わない (切り分け用)
+/// 前処理の期限までの残りの秒 (期限がなければ `None`)
+pub(super) fn presolve_secs_left() -> Option<f64> {
+    PRESOLVE_DEADLINE.with(|d| d.get()).map(|d| d.saturating_duration_since(std::time::Instant::now()).as_secs_f64())
+}
+
 pub(super) fn presolve_stop() -> bool {
     // 試作 `HYBRID` の `e`: 1 スレッドの副の流れの時分けの呼び口 ([`sideflow`])
     crate::cancel::poll_yield();
