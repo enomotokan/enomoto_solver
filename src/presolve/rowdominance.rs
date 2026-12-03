@@ -166,51 +166,79 @@ pub fn find_dominated_rows(n: usize, a: &FaerCsr, g: &FaerCsr, h: &[f64], lb: &[
 ///   (外す根拠の側が必ず残る)。
 ///
 /// 戻り値: 外せる側 (行の番号, `true` なら `up` の側) の昇順の一覧と、比べた組の数
-pub fn find_dominated_sides(n: usize, rows: &[Vec<(usize, f64)>], row_lo: &[f64], row_up: &[f64], col_lo: &[f64], col_up: &[f64], protect: &[bool]) -> (Vec<(usize, bool)>, u64) {
+pub fn find_dominated_sides(n: usize, rows: &[Vec<(usize, f64)>], row_lo: &[f64], row_up: &[f64], col_lo: &[f64], col_up: &[f64], protect: &[bool], stop: &dyn Fn() -> bool) -> (Vec<(usize, bool)>, u64) {
+    // 大きな問題 (neos-3402454-bohle、288 万行) で前処理の最後に数 GB を確保していた (analysis/rowdom_mem_20261203) ので、次のようにしている:
+    // - 候補の組を表 (以前は BTreeSet) にためず、側 p ごとに候補を流しながらその場で比べる。外す側は「支配されて、ほかの側を支配していない側」で、
+    //   比べる順に依らないので、結果は表にためる形と同じ。
+    // - 行の写しは作らない。列の番号の順に並んでいない行だけ、並べた写しを持つ (係数 0 は比べるときに飛ばす)。
+    // - 列ごとの行の索引は、行ごとの Vec の代わりに詰めた配列 (CSC の形、行の番号は u32) にする。
+    // - 支配された・支配した側の印は、集合の代わりに行ごとの 2 ビット (u8) にする。
+    // - `stop` (前処理の期限・止めの合図) を側 p の行ごとに見て、真なら何も外さずに返す。
     let m = rows.len();
-    // 側: (行, up か)。係数は up なら a、lo なら -a、右辺は up なら row_up、lo なら -row_lo
-    let mut sides: Vec<(usize, bool)> = Vec::new();
-    let mut col_rows: Vec<Vec<usize>> = vec![Vec::new(); n];
+    // 側の有限さと、対象の行 (2 列以上で、有限な側があるもの)
+    let qual = |i: usize| rows[i].len() >= 2 && (row_up[i].is_finite() || row_lo[i].is_finite());
+    let nsides: usize = (0..m).filter(|&i| qual(i)).map(|i| row_up[i].is_finite() as usize + row_lo[i].is_finite() as usize).sum();
+    if nsides < 2 {
+        return (Vec::new(), 0);
+    }
+    // 列の番号の順に並んでいない行の、並べた写し (係数 0 を除く)
+    let mut unsorted: std::collections::HashMap<usize, Vec<(usize, f64)>> = std::collections::HashMap::new();
     for i in 0..m {
-        if rows[i].len() < 2 {
-            continue;
+        if qual(i) && !rows[i].windows(2).all(|w| w[0].0 < w[1].0) {
+            let mut r: Vec<(usize, f64)> = rows[i].iter().copied().filter(|&(_, v)| v != 0.0).collect();
+            r.sort_unstable_by_key(|&(j, _)| j);
+            unsorted.insert(i, r);
         }
-        let mut any = false;
-        if row_up[i].is_finite() {
-            sides.push((i, true));
-            any = true;
-        }
-        if row_lo[i].is_finite() {
-            sides.push((i, false));
-            any = true;
-        }
-        if any {
-            for &(j, v) in &rows[i] {
+    }
+    let row_of = |i: usize| -> &[(usize, f64)] { unsorted.get(&i).map_or(&rows[i][..], |r| &r[..]) };
+    // 列ごとの対象の行 (CSC の形)。行の中の係数 0 の項は数えない (以前の `col_rows` と同じ)
+    let mut start = vec![0u32; n + 1];
+    for i in 0..m {
+        if qual(i) {
+            for &(j, v) in row_of(i) {
                 if v != 0.0 {
-                    col_rows[j].push(i);
+                    start[j + 1] += 1;
                 }
             }
         }
     }
-    if sides.len() < 2 {
-        return (Vec::new(), 0);
+    for j in 0..n {
+        start[j + 1] += start[j];
     }
+    let mut fill: Vec<u32> = start[..n].to_vec();
+    let mut idx = vec![0u32; start[n] as usize];
+    for i in 0..m {
+        if qual(i) {
+            for &(j, v) in row_of(i) {
+                if v != 0.0 {
+                    idx[fill[j] as usize] = i as u32;
+                    fill[j] += 1;
+                }
+            }
+        }
+    }
+    drop(fill);
+    let col_len = |k: usize| start[k + 1] - start[k];
     let droppable = |i: usize| !protect[i] && row_lo[i] != row_up[i];
-    // 側 q が側 p を支配するか。両方の行の列を、行の中で列の番号の順に並べて合わせる
-    let sorted: Vec<Vec<(usize, f64)>> = rows.iter().map(|r| {
-        let mut r: Vec<(usize, f64)> = r.iter().copied().filter(|&(_, v)| v != 0.0).collect();
-        r.sort_unstable_by_key(|&(j, _)| j);
-        r
-    }).collect();
+    // 側 q が側 p を支配するか。両方の行の列を、行の中で列の番号の順に並べて合わせる (係数 0 の項は飛ばす)
     let dominates = |q: (usize, bool), p: (usize, bool)| -> bool {
         let (sq, sp) = (if q.1 { 1.0 } else { -1.0 }, if p.1 { 1.0 } else { -1.0 });
         let hq = if q.1 { row_up[q.0] } else { -row_lo[q.0] };
         let hp = if p.1 { row_up[p.0] } else { -row_lo[p.0] };
         // h_q + Σ max(−d_k x_k) <= h_p
         let mut lhs = hq;
-        let (rq, rp) = (&sorted[q.0], &sorted[p.0]);
+        let (rq, rp) = (row_of(q.0), row_of(p.0));
         let (mut a, mut b) = (0, 0);
-        while a < rq.len() || b < rp.len() {
+        loop {
+            while a < rq.len() && rq[a].1 == 0.0 {
+                a += 1;
+            }
+            while b < rp.len() && rp[b].1 == 0.0 {
+                b += 1;
+            }
+            if a >= rq.len() && b >= rp.len() {
+                break;
+            }
             let (k, gq, gp) = match (rq.get(a), rp.get(b)) {
                 (Some(&(ka, va)), Some(&(kb, vb))) if ka == kb => {
                     a += 1;
@@ -246,34 +274,54 @@ pub fn find_dominated_sides(n: usize, rows: &[Vec<(usize, f64)>], row_lo: &[f64]
         }
         lhs <= hp + TOL
     };
-    let mut pairs: BTreeSet<((usize, bool), (usize, bool))> = BTreeSet::new();
-    for &p in &sides {
-        if !droppable(p.0) {
+    // 行ごとの印: ビット 0・1 = lo・up の側が支配された、ビット 2・3 = lo・up の側がほかの側を支配した
+    let bit = |up: bool| if up { 2u8 } else { 1u8 };
+    let mut mark = vec![0u8; m];
+    let mut npairs = 0u64;
+    for pi in 0..m {
+        if !qual(pi) || !droppable(pi) {
             continue;
         }
-        let anchor = sorted[p.0].iter().map(|&(k, _)| k).min_by_key(|&k| col_rows[k].len()).unwrap();
-        for &i in &col_rows[anchor] {
-            if i == p.0 {
+        if stop() {
+            return (Vec::new(), npairs);
+        }
+        // anchor: p の行の (係数 0 でない) 列のうち、対象の行の出現が最も少ない列 (同じなら列の番号の小さい方。以前の `min_by_key` と同じ)
+        let Some(anchor) = row_of(pi).iter().filter(|&&(_, v)| v != 0.0).map(|&(k, _)| k).min_by_key(|&k| col_len(k)) else { continue };
+        for up_p in [true, false] {
+            let fin_p = if up_p { row_up[pi].is_finite() } else { row_lo[pi].is_finite() };
+            if !fin_p {
                 continue;
             }
-            if row_up[i].is_finite() {
-                pairs.insert(((i, true), p));
-            }
-            if row_lo[i].is_finite() {
-                pairs.insert(((i, false), p));
+            let p = (pi, up_p);
+            for &i in &idx[start[anchor] as usize..start[anchor + 1] as usize] {
+                let i = i as usize;
+                if i == pi {
+                    continue;
+                }
+                for up_q in [true, false] {
+                    let fin_q = if up_q { row_up[i].is_finite() } else { row_lo[i].is_finite() };
+                    if !fin_q {
+                        continue;
+                    }
+                    npairs += 1;
+                    if dominates((i, up_q), p) {
+                        mark[pi] |= bit(up_p);
+                        mark[i] |= bit(up_q) << 2;
+                    }
+                }
             }
         }
     }
-    let npairs = pairs.len() as u64;
-    let mut dominated: BTreeSet<(usize, bool)> = BTreeSet::new();
-    let mut dominating: HashSet<(usize, bool)> = HashSet::new();
-    for (q, p) in pairs {
-        if dominates(q, p) {
-            dominated.insert(p);
-            dominating.insert(q);
+    // 外す側: 支配されて、ほかの側を支配していない側 (行の番号の順、同じ行では lo、up の順。以前の BTreeSet の順と同じ)
+    let mut out = Vec::new();
+    for (i, &mk) in mark.iter().enumerate() {
+        for up in [false, true] {
+            if mk & bit(up) != 0 && mk & (bit(up) << 2) == 0 {
+                out.push((i, up));
+            }
         }
     }
-    (dominated.into_iter().filter(|p| !dominating.contains(p)).collect(), npairs)
+    (out, npairs)
 }
 
 #[cfg(test)]
@@ -286,14 +334,14 @@ mod tests {
         // row0: x0 + x1 <= 5、row1: x0 + 2 x1 <= 3 (x1 >= 0 なので row1 から row0 が出る)、row2: x0 + x1 == 1 (等式は外さない)
         let rows = vec![vec![(0, 1.0), (1, 1.0)], vec![(0, 1.0), (1, 2.0)], vec![(0, 1.0), (1, 1.0)]];
         let (lo, up) = (vec![f64::NEG_INFINITY, f64::NEG_INFINITY, 1.0], vec![5.0, 3.0, 1.0]);
-        let (d, _) = find_dominated_sides(2, &rows, &lo, &up, &[-10.0, 0.0], &[10.0, 10.0], &[false; 3]);
+        let (d, _) = find_dominated_sides(2, &rows, &lo, &up, &[-10.0, 0.0], &[10.0, 10.0], &[false; 3], &|| false);
         // row0 の up は row1 (3 − 1·0 <= 5) と row2 の up (1 <= 5) から出る。row1 の up は row2 (1 + 1·10? いいえ: d = 1 − 2 = −1 < 0 で u = 10、1 + 10 > 3) からは出ない
         assert_eq!(d, vec![(0, true)]);
         // x1 の下限が無限なら row1 からは出ないが、等式の row2 (係数が同じ) からは出る
-        let (d, _) = find_dominated_sides(2, &rows, &lo, &up, &[-10.0, f64::NEG_INFINITY], &[10.0, 10.0], &[false; 3]);
+        let (d, _) = find_dominated_sides(2, &rows, &lo, &up, &[-10.0, f64::NEG_INFINITY], &[10.0, 10.0], &[false; 3], &|| false);
         assert_eq!(d, vec![(0, true)]);
         // 守る行は外さない
-        let (d, _) = find_dominated_sides(2, &rows, &lo, &up, &[-10.0, 0.0], &[10.0, 10.0], &[true, false, false]);
+        let (d, _) = find_dominated_sides(2, &rows, &lo, &up, &[-10.0, 0.0], &[10.0, 10.0], &[true, false, false], &|| false);
         assert!(d.is_empty());
     }
 
@@ -320,7 +368,7 @@ mod tests {
                 match rnd(3) { 0 => { rlo.push(f64::NEG_INFINITY); rup.push(b) } 1 => { rlo.push(b); rup.push(f64::INFINITY) } _ => { rlo.push(b - rnd(3) as f64); rup.push(b) } }
                 rows.push(r);
             }
-            let (d, _) = find_dominated_sides(n, &rows, &rlo, &rup, &lo, &up, &vec![false; m]);
+            let (d, _) = find_dominated_sides(n, &rows, &rlo, &rup, &lo, &up, &vec![false; m], &|| false);
             total += d.len();
             let (mut rlo2, mut rup2) = (rlo.clone(), rup.clone());
             for &(i, u) in &d { if u { rup2[i] = f64::INFINITY } else { rlo2[i] = f64::NEG_INFINITY } }
@@ -417,5 +465,175 @@ mod tests {
 
         let dropped = find_dominated_rows(2, &a, &g, &h, &lb);
         assert_eq!(dropped, vec![0], "only row0 is safe to drop this call -- its dominator row1 survives since row1 is never dropped while justifying row0");
+    }
+
+    /// 前の実装 (候補の組を BTreeSet にためる形。メモリの直しの前) の写し。新しい実装と結果・比べた組の数が同じことを確かめる
+    #[allow(clippy::too_many_arguments)]
+    fn find_dominated_sides_ref(n: usize, rows: &[Vec<(usize, f64)>], row_lo: &[f64], row_up: &[f64], col_lo: &[f64], col_up: &[f64], protect: &[bool]) -> (Vec<(usize, bool)>, u64) {
+        let m = rows.len();
+        // 側: (行, up か)。係数は up なら a、lo なら -a、右辺は up なら row_up、lo なら -row_lo
+        let mut sides: Vec<(usize, bool)> = Vec::new();
+        let mut col_rows: Vec<Vec<usize>> = vec![Vec::new(); n];
+        for i in 0..m {
+            if rows[i].len() < 2 {
+                continue;
+            }
+            let mut any = false;
+            if row_up[i].is_finite() {
+                sides.push((i, true));
+                any = true;
+            }
+            if row_lo[i].is_finite() {
+                sides.push((i, false));
+                any = true;
+            }
+            if any {
+                for &(j, v) in &rows[i] {
+                    if v != 0.0 {
+                        col_rows[j].push(i);
+                    }
+                }
+            }
+        }
+        if sides.len() < 2 {
+            return (Vec::new(), 0);
+        }
+        let droppable = |i: usize| !protect[i] && row_lo[i] != row_up[i];
+        // 側 q が側 p を支配するか。両方の行の列を、行の中で列の番号の順に並べて合わせる
+        let sorted: Vec<Vec<(usize, f64)>> = rows.iter().map(|r| {
+            let mut r: Vec<(usize, f64)> = r.iter().copied().filter(|&(_, v)| v != 0.0).collect();
+            r.sort_unstable_by_key(|&(j, _)| j);
+            r
+        }).collect();
+        let dominates = |q: (usize, bool), p: (usize, bool)| -> bool {
+            let (sq, sp) = (if q.1 { 1.0 } else { -1.0 }, if p.1 { 1.0 } else { -1.0 });
+            let hq = if q.1 { row_up[q.0] } else { -row_lo[q.0] };
+            let hp = if p.1 { row_up[p.0] } else { -row_lo[p.0] };
+            // h_q + Σ max(−d_k x_k) <= h_p
+            let mut lhs = hq;
+            let (rq, rp) = (&sorted[q.0], &sorted[p.0]);
+            let (mut a, mut b) = (0, 0);
+            while a < rq.len() || b < rp.len() {
+                let (k, gq, gp) = match (rq.get(a), rp.get(b)) {
+                    (Some(&(ka, va)), Some(&(kb, vb))) if ka == kb => {
+                        a += 1;
+                        b += 1;
+                        (ka, sq * va, sp * vb)
+                    }
+                    (Some(&(ka, va)), Some(&(kb, _))) if ka < kb => {
+                        a += 1;
+                        (ka, sq * va, 0.0)
+                    }
+                    (Some(&(ka, va)), None) => {
+                        a += 1;
+                        (ka, sq * va, 0.0)
+                    }
+                    (_, Some(&(kb, vb))) => {
+                        b += 1;
+                        (kb, 0.0, sp * vb)
+                    }
+                    (None, None) => unreachable!(),
+                };
+                let d = gq - gp;
+                if d.abs() <= TOL {
+                    continue;
+                }
+                let bnd = if d > 0.0 { col_lo[k] } else { col_up[k] };
+                if !bnd.is_finite() {
+                    return false;
+                }
+                lhs -= d * bnd;
+                if !lhs.is_finite() {
+                    return false;
+                }
+            }
+            lhs <= hp + TOL
+        };
+        let mut pairs: BTreeSet<((usize, bool), (usize, bool))> = BTreeSet::new();
+        for &p in &sides {
+            if !droppable(p.0) {
+                continue;
+            }
+            let anchor = sorted[p.0].iter().map(|&(k, _)| k).min_by_key(|&k| col_rows[k].len()).unwrap();
+            for &i in &col_rows[anchor] {
+                if i == p.0 {
+                    continue;
+                }
+                if row_up[i].is_finite() {
+                    pairs.insert(((i, true), p));
+                }
+                if row_lo[i].is_finite() {
+                    pairs.insert(((i, false), p));
+                }
+            }
+        }
+        let npairs = pairs.len() as u64;
+        let mut dominated: BTreeSet<(usize, bool)> = BTreeSet::new();
+        let mut dominating: HashSet<(usize, bool)> = HashSet::new();
+        for (q, p) in pairs {
+            if dominates(q, p) {
+                dominated.insert(p);
+                dominating.insert(q);
+            }
+        }
+        (dominated.into_iter().filter(|p| !dominating.contains(p)).collect(), npairs)
+    }
+
+
+    #[test]
+    fn sides_streaming_matches_the_previous_form() {
+        let mut seed = 777u64;
+        let mut rnd = |k: u64| -> u64 {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (seed >> 33) % k
+        };
+        let mut total = 0usize;
+        for case in 0..400 {
+            let n = 4 + rnd(12) as usize;
+            let m = 3 + rnd(40) as usize;
+            let col_lo: Vec<f64> = (0..n).map(|_| if rnd(6) == 0 { f64::NEG_INFINITY } else { -(rnd(3) as f64) }).collect();
+            let col_up: Vec<f64> = (0..n).map(|j| if rnd(6) == 0 { f64::INFINITY } else { col_lo[j].max(-3.0) + 1.0 + rnd(3) as f64 }).collect();
+            let (mut rows, mut rlo, mut rup) = (Vec::new(), Vec::new(), Vec::new());
+            for _ in 0..m {
+                let k = 1 + rnd(5) as usize;
+                let mut r: Vec<(usize, f64)> = Vec::new();
+                for _ in 0..k {
+                    let j = rnd(n as u64) as usize;
+                    if r.iter().any(|&(c, _)| c == j) && rnd(4) != 0 {
+                        continue;
+                    }
+                    // 係数 0 と、ときどき同じ列の重なりも混ぜる
+                    let c = rnd(5) as f64 - 2.0;
+                    r.push((j, c));
+                }
+                // 係数が全部 0 の行は作らない (前の形は 2 項以上で全部 0 の行で anchor が無く止まる。新しい形はその行を飛ばす)
+                if r.iter().all(|t| t.1 == 0.0) {
+                    r[0].1 = 1.0;
+                }
+                // 半分は列の番号の順に並べない
+                if rnd(2) == 0 {
+                    r.sort_unstable_by_key(|t| t.0);
+                }
+                let b = rnd(7) as f64 - 2.0;
+                match rnd(4) {
+                    0 => { rlo.push(f64::NEG_INFINITY); rup.push(b) }
+                    1 => { rlo.push(b); rup.push(f64::INFINITY) }
+                    2 => { rlo.push(b - rnd(3) as f64); rup.push(b) }
+                    _ => { rlo.push(b); rup.push(b) }
+                }
+                rows.push(r);
+            }
+            let protect: Vec<bool> = (0..m).map(|_| rnd(10) == 0).collect();
+            let (a, na) = find_dominated_sides(n, &rows, &rlo, &rup, &col_lo, &col_up, &protect, &|| false);
+            let (b, nb) = find_dominated_sides_ref(n, &rows, &rlo, &rup, &col_lo, &col_up, &protect);
+            // 同じ列の重なりがある行では、前の形は組を重ねて数えず、新しい形は重ねて数えるので、組の数は重なりの無い場合だけ比べる
+            let dup = rows.iter().any(|r| { let mut c: Vec<usize> = r.iter().filter(|t| t.1 != 0.0).map(|t| t.0).collect(); c.sort_unstable(); c.windows(2).any(|w| w[0] == w[1]) });
+            assert_eq!(a, b, "case {case}: rows {rows:?} lo {rlo:?} up {rup:?}");
+            if !dup {
+                assert_eq!(na, nb, "case {case}");
+            }
+            total += a.len();
+        }
+        assert!(total > 50, "{total}");
     }
 }

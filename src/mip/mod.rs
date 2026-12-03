@@ -4725,7 +4725,7 @@ fn rowdom(p: MipProblem, mode: &str, _verbose: bool) -> MipProblem {
             }
         }
     }
-    let (sides, npairs) = crate::presolve::rowdominance::find_dominated_sides(p.n, &p.rows, &p.row_lo, &p.row_up, &p.col_lo, &p.col_up, &protect);
+    let (sides, npairs) = crate::presolve::rowdominance::find_dominated_sides(p.n, &p.rows, &p.row_lo, &p.row_up, &p.col_lo, &p.col_up, &protect, &presolve_stop);
     // 探している間に期限を過ぎたら、見つけた分も使わない (変化なし)
     if presolve_stop() {
         return p;

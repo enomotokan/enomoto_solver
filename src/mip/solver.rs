@@ -7158,7 +7158,7 @@ pub(super) fn depdrop_struct(p: MipProblem, params: &MipParams) -> MipProblem {
 /// 残す行は詰めた番号、網の外の行 (集約の材料 `aux`、番号 >= `base_m`) は新しい行の数 m' の後ろから数え直し、`base_m = m'` にする。
 /// `to_aux` なら消した行 (等式) を `aux` の後ろに足し、網がその行を使っていれば `aux` の番号に付け替える (`DEPDROP=s`)。
 /// そうでなければ網が使う行は消さないこと (呼び出し側で除く、`ROWDOM`)
-pub(super) fn drop_rows(p: MipProblem, drop: &[bool], to_aux: bool) -> MipProblem {
+pub(super) fn drop_rows(mut p: MipProblem, drop: &[bool], to_aux: bool) -> MipProblem {
     let nd = drop.iter().filter(|&&d| d).count();
     if nd == 0 {
         return p;
@@ -7177,17 +7177,29 @@ pub(super) fn drop_rows(p: MipProblem, drop: &[bool], to_aux: bool) -> MipProble
             kd += 1;
         }
     }
-    let keep: Vec<usize> = (0..m).filter(|&i| !drop[i]).collect();
+    // 行は写さずに動かし、古い列方向の表現は先に捨てる (288 万行の neos-3402454-bohle で、問題 2 つ分の行と列を同時に持たないように。
+    // analysis/rowdom_mem_20261203)。`to_aux` で消す行は網の集約の材料に回すので、先に取り出しておく
+    p.cols = Vec::new();
+    let all_rows = std::mem::take(&mut p.rows);
+    let mut dropped_rows: Vec<(Vec<(usize, f64)>, f64)> = Vec::new();
+    let mut kept_rows: Vec<Vec<(usize, f64)>> = Vec::with_capacity(mq);
+    for (i, r) in all_rows.into_iter().enumerate() {
+        if !drop[i] {
+            kept_rows.push(r);
+        } else if to_aux {
+            dropped_rows.push((r, p.row_lo[i]));
+        }
+    }
     let mut q = MipProblem::from_rows(
-        p.col_lo.clone(),
-        p.col_up.clone(),
-        p.cost.clone(),
+        std::mem::take(&mut p.col_lo),
+        std::mem::take(&mut p.col_up),
+        std::mem::take(&mut p.cost),
         p.offset,
         p.sense_sign,
-        p.is_int.clone(),
-        keep.iter().map(|&i| p.rows[i].clone()).collect(),
-        keep.iter().map(|&i| p.row_lo[i]).collect(),
-        keep.iter().map(|&i| p.row_up[i]).collect(),
+        std::mem::take(&mut p.is_int),
+        kept_rows,
+        (0..m).filter(|&i| !drop[i]).map(|i| p.row_lo[i]).collect(),
+        (0..m).filter(|&i| !drop[i]).map(|i| p.row_up[i]).collect(),
     );
     q.conflict_edges = p.conflict_edges;
     q.implied_bounds = p.implied_bounds;
@@ -7207,7 +7219,7 @@ pub(super) fn drop_rows(p: MipProblem, drop: &[bool], to_aux: bool) -> MipProble
         }
         let mut aux: Vec<(Vec<(usize, f64)>, f64)> = (*pre.aux).clone();
         if to_aux {
-            aux.extend((0..m).filter(|&i| drop[i]).map(|i| (p.rows[i].clone(), p.row_lo[i])));
+            aux.extend(std::mem::take(&mut dropped_rows));
         }
         let mcf = std::sync::Arc::new(super::mcf::McfPre { nets, aux: std::sync::Arc::new(aux), base_m: mq });
         q.update_pre(|s| s.mcf = Some(mcf));
