@@ -51,6 +51,9 @@ markshare_4_0 (248404 → 240417) のノード数が変わった (目的値は�
 2026-12-02: FJ2 の目的の符号の直し (既定、`ENOMOTO_MIP_FJ_OBJSIGN`、正しさの直し) で markshare_4_0 のノード数が変わった (216850 → 331871、目的値は同じ 1。
 2 回解いて同じ) ので、`ref_default.json` を書き直した。FJ2 の解が良くなり (最初の暫定解 2779 → 55)、そこからの木の道筋が変わったもの。
 `ENOMOTO_MIP_FJ_OBJSIGN=0` を引数で渡すと前の基準と全部一致する (analysis/lsboost_20261202 0 節)。
+2026-12-03: `ENOMOTO_MIP_PREMARG=rdg` + `ENOMOTO_MIP_FACEEFF=1` (前処理の打ち切りと面の頂点の分離の効率の判定、P の candp の `pre`) の既定化でも
+6 問とも基準と一致した (6 問の前処理で打ち切る段がなく、根の面の頂点の分離の判定も道筋を変えない) ので、`ref_default.json` は書き直していない
+(analysis/longpre_20261202 5 節)。
 `--save` で今の結果を `ref_default.json` に書く (既定の道筋を変えたときだけ。理由をここに書き足す)。"""
 import json, os, subprocess, sys
 from pathlib import Path

@@ -7,7 +7,7 @@ cd "$(dirname "$0")/../.."
 V=${1:-rdf}
 L=analysis/longpre_20261202/fuzz_logs; mkdir -p $L
 run() { name=$1_$V; shift; echo "== $name"; "$@" > $L/$name.log 2>&1; echo "rc=$? skipped=$(grep -c 'PREMARG' $L/$name.log)"; grep -E "^bad|mismatches" $L/$name.log | tail -1; }
-export ENOMOTO_MIP_PREMARG=$V ENOMOTO_MIP_LOG=1
+if [ "$V" = def ]; then unset ENOMOTO_MIP_PREMARG ENOMOTO_MIP_FACEEFF; export ENOMOTO_MIP_LOG=1; else export ENOMOTO_MIP_PREMARG=$V ENOMOTO_MIP_LOG=1; fi
 run tiny0 env ENOMOTO_MIP_REL_GAP=1e-9 python3 benchmarks/equiv2_bug_20261022/fuzz_tiny.py 400 0
 run tiny1 env ENOMOTO_MIP_REL_GAP=1e-9 python3 benchmarks/equiv2_bug_20261022/fuzz_tiny.py 400 1000
 run highs env ENOMOTO_MIP_REL_GAP=1e-9 python3 scripts/mip_fuzz_vs_highs.py 600
