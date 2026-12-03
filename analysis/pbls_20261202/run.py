@@ -1,6 +1,6 @@
 """PB の局所探索ソルバーと当方の既定を、同じ機械で 1 問ずつ回す (再開できる)。
 python run.py 解き手,... [種] [秒]
-解き手: nupbo (NuPBO)・decils (DeciLS-PBO、改善の出力と種の引数を足した版。decils_trace.patch)・ours (当方の既定、1 スレッド)。
+解き手: nupbo (NuPBO)・nupbo_nc・nupbo_no (切り分け用、正規化を外した版)・decils (DeciLS-PBO、改善の出力と種の引数を足した版。decils_trace.patch)・ours (当方の既定、1 スレッド)。
 
 - 問題: 作業の場所 (環境変数 PBLS_WORK、既定 /home/user/pbls_work) の convert.log で変換できた問題 ("ok" の行)。
 - PB の解き手は opb2wecnf で作った wecnf を解かせ、標準出力の `o 値` 行の時刻を手元で記録する (時刻は子プロセスの起動から。
@@ -32,8 +32,10 @@ def pb(solver, p, tl, seed):
     w = wecnf(p)
     mp = json.load(open(WORK / f"{p}.map.json"))
     with tempfile.TemporaryDirectory() as td:
-        if solver == "nupbo":
-            cmd = [str(BIN / "NuPBO"), str(w), str(seed)]
+        if solver.startswith("nupbo"):
+            # nupbo_nc・nupbo_no: 切り分け用に正規化を外した版 (nupbo_nc.patch・nupbo_no.patch)
+            name = "NuPBO" + solver[5:]
+            cmd = [str(BIN / name), str(w), str(seed)]
         else:
             cmd = [str(BIN / "DeciLS-PBO"), str(w), str(int(tl)), str(seed)]
         t0 = time.time()
@@ -47,13 +49,13 @@ def pb(solver, p, tl, seed):
                 pr.send_signal(signal.SIGTERM)
         import threading
         # DeciLS は自分の cutoff で解を書いて終わるので、SIGTERM は遅らせる (同時に送ると解を書く前に終わる)
-        tm = threading.Timer(tl if solver == "nupbo" else tl + 10, stop); tm.start()
+        tm = threading.Timer(tl if solver.startswith("nupbo") else tl + 10, stop); tm.start()
         tm2 = threading.Timer(tl + 30, lambda: pr.poll() is None and pr.kill()); tm2.start()
         for l in pr.stdout:
             t = time.time() - t0
             if l.startswith("o "):
                 tr.append([round(t, 3), float(l.split()[1])])
-            elif l.startswith("s ") and solver == "nupbo":
+            elif l.startswith("s ") and solver.startswith("nupbo"):
                 sol = [int(v) for v in l.split()[1:]]
             elif len(lines) < 50:
                 lines.append(l.rstrip()[:200])
@@ -87,6 +89,10 @@ def main():
     seed = int(sys.argv[2]) if len(sys.argv) > 2 else 1
     tl = float(sys.argv[3]) if len(sys.argv) > 3 else 60.0
     probs = [l.split()[0] for l in open(WORK / "convert.log") if " ok " in l]
+    # 環境変数 PBLS_PROBS (カンマ区切り) で問題を絞る (切り分け用)
+    if os.environ.get("PBLS_PROBS"):
+        keep = os.environ["PBLS_PROBS"].split(",")
+        probs = [p for p in probs if p in keep]
     out = D / f"res_s{seed}.jsonl"
     done = set()
     if out.exists():
