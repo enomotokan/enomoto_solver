@@ -15,7 +15,7 @@ python analysis/rel240_20261202/run.py K (shards.json の K 番目の (問題, �
 分担の組み替え: takeover.json に {"K": N} があれば、分担 K の終わりの N 組 (3 設定で 1 組) を手伝いに渡す。
 - 持ち主 (run.py K): 渡した N 組を回さない。takeover.json は始めるときに読む (書き換えたら、取り込んでから同じコマンドで回し直す)。
 - 手伝い (run.py K --tail): 渡された N 組だけを、終わりの組から逆順に res_sK_tail.jsonl に足す。止めても同じコマンドで続きから回る。"""
-import json, os, subprocess, sys, tempfile, time
+import json, os, re, subprocess, sys, tempfile, time
 from pathlib import Path
 D = Path(__file__).resolve().parent
 WT = Path(os.environ.get("REG_WT", D.parents[1])).resolve()
@@ -29,6 +29,7 @@ OUT = Path(sys.argv[2])
 V021 = WT / ".v021env/bin/python"
 # 配る作り (scripts/build_dist_wheel.sh、LTO + PGO + dual) の今の版: 設定の名の頭が dist なら `<WT>/.distenv` の python で解く
 DIST = WT / ".distenv/bin/python"
+KEEP = os.environ.get("REG_KEEP")
 
 
 def env_base(cfg):
@@ -105,6 +106,9 @@ def run(cfg, seed, mps, tl):
     # 暫定解の履歴 (primal integral 用): 診断 `ENOMOTO_MIP_TRACE_INC` (src/mip/mod.rs の record_incumbent。求解の道筋は変えない、
     # analysis/cpsat_20261202) の stderr の `MIP-INC 秒 値` 行。0.2.1 にはこの診断がないので v021 の履歴は空
     env["ENOMOTO_MIP_TRACE_INC"] = "1"
+    # REG_KEEP=正規表現: ENOMOTO_MIP_LOG=1 (ログだけ、道筋は変えない) で解き、合う stderr の行を result.keep に残す (例 REG_KEEP='locks: fixing rate')。
+    # 0.2.1 も同じログの環境変数を読むかは確かめていない (残る行がなければ空)
+    if KEEP: env["ENOMOTO_MIP_LOG"] = "1"
     py = str(V021) if cfg.startswith("v021") else str(DIST) if cfg.startswith("dist") else sys.executable
     t0 = time.time(); peak = 0.0; killed = False
     with tempfile.TemporaryFile("w+") as ef:  # stderr はファイルへ (パイプが詰まらないように)
@@ -115,7 +119,9 @@ def run(cfg, seed, mps, tl):
             if time.time() - t0 > tl + 300: pr.kill(); killed = True; break
         out, _ = pr.communicate()
         ef.seek(0)
-        tr = [[float(t), float(z)] for _, t, z in (l.split() for l in ef if l.startswith("MIP-INC ") and len(l.split()) == 3)]
+        lines = ef.readlines()
+        tr = [[float(t), float(z)] for _, t, z in (l.split() for l in lines if l.startswith("MIP-INC ") and len(l.split()) == 3)]
+        keep = [l.rstrip("\n")[:300] for l in lines if KEEP and re.search(KEEP, l)][:200]
     try: res = json.loads([l for l in out.splitlines() if l.startswith("{")][-1])
     except Exception: res = {"status": "killed" if killed else "crash", "returncode": pr.returncode}  # noqa: BLE001
     obj = res.get("objective")
@@ -123,6 +129,7 @@ def run(cfg, seed, mps, tl):
     if tr and isinstance(obj, (int, float)) and abs(obj + tr[-1][1]) < abs(obj - tr[-1][1]):
         tr = [[t, -z] for t, z in tr]
     res["trace"] = tr
+    if KEEP: res["keep"] = keep
     return res, round(peak), round(time.time() - t0, 1)
 
 
