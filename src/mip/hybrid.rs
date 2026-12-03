@@ -211,9 +211,12 @@ pub(super) fn thompson_pick_prior(arms: &[ArmStats], prior: &[(f64, f64)], state
 /// 値の文字: `l` (`1` も) = LCG の腕だけ Beta(1 + g, 2 − g)、`s` = 木の腕も対称に Beta(2 − g, 1 + g)。g は相対ギャップ ([`rel_gap01`])。
 /// `u` (`l`・`s` と一緒に、親の依頼 (B)): ギャップが決まらない (暫定解がない・下界が有限でない) ときは g = 1 にせず、一様な Beta(1, 1) にする
 /// (暫定解がないことは LP が弱いことを意味しない)。
-/// `d`・`m` (利用者の発案、analysis/lcg_20261202 21 節): 根の LP の双対退化の度合い d (非基底の列のうち被約費用が 0 のものの割合) で偏らせる。
-/// `d` は q = d、`m` は q = 1 − (1 − g)(1 − d) (g が決まらないときは q = d)。LCG の腕は Beta(1 + q, 2 − q)、木の腕は Beta(2 − q, 1 + q)。
-/// `d`・`m` があれば `l`・`s`・`u` より先に効く
+/// 指標の文字 `d`・`t`・`c` (利用者の発案、analysis/lcg_20261202 21 節。どれか 1 つ): 指標 x で偏らせる。
+/// - `d`: 根の LP の双対退化の度合い (非基底の列のうち被約費用が 0 のものの割合)。
+/// - `t`: 木の途中も含む双対退化の度合い (これまでに解いた LP の単純な平均)。
+/// - `c`: 閉じたノードのうち実行不能 (伝播・衝突・LP) で閉じた割合 (木の累計)。
+/// q = x。`m` も付ければ q = 1 − (1 − g)(1 − x) (g が決まらなければ q = x、x が決まらなければ q = g、どちらもなければ一様)。
+/// LCG の腕は Beta(1 + q, 2 − q)、木の腕は Beta(2 − q, 1 + q)。指標の文字があれば `l`・`s`・`u` より先に効く
 pub(super) fn lcggap(c: char) -> bool {
     static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     V.get_or_init(|| env_str!("ENOMOTO_MIP_LCGGAP").map(|v| if v == "1" { "l".to_string() } else { v.to_string() }).unwrap_or_default()).contains(c)
