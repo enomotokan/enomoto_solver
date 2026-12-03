@@ -15,6 +15,11 @@
 //! - `e`: 前処理と並べて、元の問題で FJ + Local-MIP の副の流れを回す ([`super::sideflow`]、README 17 節)。
 //! - `g`: LCG の探索役 ([`super::lcg::Engine`]) を `t` の腕にする (根のカットの合間と木のノード。根の定義域から始めた 1 つを持ち続けて続きから回す。
 //!   当たりは暫定解の改善か閉じたこと。閉じたら木は根に戻るたびに矛盾で終わる。主のスレッドの外側の求解だけ。analysis/lcg_20261202)
+//! - `k`: 局所探索の補助のスレッド ([`super::t1primal::spawn_mix`]) の時計を手間にし、FJ・Local-MIP の止まる点と切れ端の長さを手間で数える。
+//!   `e` の LCG の探索役も手間の予算で止める (壁時計は期限の安全網だけ)。1 スレッドの副の流れを決定的にする (README 23 節)。
+//! - `u`: `t` の役の 1 回を、その役の自然な単位にする (局所探索は FJ の 1 回か Local-MIP の 1 切れ、LCG は次の再スタートまで)。窓の秒は上限だけ。
+//!   根の直後の窓は根のカットのループの長さ (17〜22 秒) になり、役の 1 回が 13 秒あまり続いて木に入るのが遅れていた (README 25・26 節)。
+//!   ALNS-CP・shaving・LP の潜りは、もともと 1 回が自然な単位である。
 //! - `s`: 目的値の shaving の役 (試作 `ENOMOTO_MIP_OBJSHAVE` の [`super::solver`] の `ShaveShared::try_once`) を、主の木のスレッドが時分けで回す。
 //!   貯えは取り分 s × 木のスレッドの数 × 木に入ってからの秒で数え、全 CPU の手間の s の割合を当てる (スレッド数によらない)。
 //!
@@ -173,6 +178,46 @@ pub(super) fn beta_draw(a: &ArmStats, state: &mut u64) -> f64 {
     x / (x + y)
 }
 
+/// θ ~ Beta(当たり + a0, 外れ + b0) (事前 Beta(a0, b0)。a0, b0 ≥ 1)
+pub(super) fn beta_draw_prior(a: &ArmStats, a0: f64, b0: f64, state: &mut u64) -> f64 {
+    let x = gamma(a.hits + a0, state);
+    let y = gamma(a.n - a.hits + b0, state);
+    x / (x + y)
+}
+
+/// 腕ごとの事前 `prior[i] = (a0, b0)` で θ を引き、最大の腕の番号を返す ([`thompson_pick`] の事前つきの版)
+pub(super) fn thompson_pick_prior(arms: &[ArmStats], prior: &[(f64, f64)], state: &mut u64) -> usize {
+    let mut best = (0usize, f64::NEG_INFINITY);
+    for (i, a) in arms.iter().enumerate() {
+        let (a0, b0) = prior.get(i).copied().unwrap_or((1.0, 1.0));
+        let t = beta_draw_prior(a, a0, b0, state);
+        if t > best.1 {
+            best = (i, t);
+        }
+    }
+    best.0
+}
+
+/// 試作 `ENOMOTO_MIP_LCGGAP` (既定オフ、利用者の発案、analysis/lcg_20261202 13 節): `t` の LCG の腕の事前をギャップで偏らせる。
+/// 値の文字: `l` (`1` も) = LCG の腕だけ Beta(1 + g, 2 − g)、`s` = 木の腕も対称に Beta(2 − g, 1 + g)。g は相対ギャップ ([`rel_gap01`])
+pub(super) fn lcggap(c: char) -> bool {
+    static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    V.get_or_init(|| env_str!("ENOMOTO_MIP_LCGGAP").map(|v| if v == "1" { "l".to_string() } else { v.to_string() }).unwrap_or_default()).contains(c)
+}
+
+/// 相対ギャップ |上界 − 下界| / max(|上界|, |下界|) を 0〜1 に (暫定解がない・下界が有限でないなら 1、両方 0 なら 0)。定数なし
+pub(super) fn rel_gap01(z: Option<f64>, lb: f64) -> f64 {
+    let Some(z) = z else { return 1.0 };
+    if !lb.is_finite() || !z.is_finite() {
+        return 1.0;
+    }
+    let m = z.abs().max(lb.abs());
+    if m == 0.0 {
+        return 0.0;
+    }
+    ((z - lb).abs() / m).clamp(0.0, 1.0)
+}
+
 /// 腕ごとに θ を 1 つずつ引き、最大の腕の番号を返す (Thompson 抽出)
 pub(super) fn thompson_pick(arms: &[ArmStats], state: &mut u64) -> usize {
     let mut best = (0usize, f64::NEG_INFINITY);
@@ -200,6 +245,8 @@ pub(super) const ARM_NAMES: [&str; 6] = ["tree", "LS", "ALNS-CP", "shave", "LP d
 pub(super) struct Thompson {
     pub(super) rng: u64,
     pub(super) arms: [ArmStats; 6],
+    /// 腕ごとの事前 Beta(a0, b0) (既定は一様 (1, 1)。呼び手が選ぶ前に置く。試作 [`lcggap`])
+    pub(super) prior: [(f64, f64); 6],
     /// 腕ごとの使った秒
     pub(super) secs: [f64; 6],
     /// 前回選んだ時刻 (求解の始めからの秒)。木の窓はここから
@@ -213,7 +260,7 @@ pub(super) struct Thompson {
 
 impl Thompson {
     pub(super) fn new(seed: u64, z: Option<f64>, lb: f64) -> Self {
-        Thompson { rng: seed ^ 0xD1B5_4A32_D192_ED03, arms: [ArmStats::default(); 6], secs: [0.0; 6], last_pick: 0.0, len: 0.0, z0: z, lb0: lb }
+        Thompson { rng: seed ^ 0xD1B5_4A32_D192_ED03, arms: [ArmStats::default(); 6], prior: [(1.0, 1.0); 6], secs: [0.0; 6], last_pick: 0.0, len: 0.0, z0: z, lb0: lb }
     }
 
     /// 呼び口で: 木の窓が `len` 以上なら木の 1 回を記録し、木と `avail` の役から 1 つ選ぶ。役を選んだら Some((役, 窓の秒))
@@ -238,7 +285,12 @@ impl Thompson {
             Some(i) => i,
             None => {
                 let stats: Vec<ArmStats> = cand.iter().map(|&i| self.arms[i]).collect();
-                cand[thompson_pick(&stats, &mut self.rng)]
+                if cand.iter().any(|&i| self.prior[i] != (1.0, 1.0)) {
+                    let pr: Vec<(f64, f64)> = cand.iter().map(|&i| self.prior[i]).collect();
+                    cand[thompson_pick_prior(&stats, &pr, &mut self.rng)]
+                } else {
+                    cand[thompson_pick(&stats, &mut self.rng)]
+                }
             }
         };
         self.last_pick = now;

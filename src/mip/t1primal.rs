@@ -102,8 +102,9 @@ impl<'p> Mix<'p> {
         // `MIXSLICE`: Local-MIP の 1 切れを直前の FJ の 1 回が使った秒にする (前の切れ端の FJ の秒を引き継ぐ)
         let slice = if super::heuristics::mixslice_on() { self.last_fj.unwrap_or_else(slice_min) } else { slice_min() };
         let lead = tunable!("ENOMOTO_T_MIP_FJ_MIX_LEAD", 0.75, f64).clamp(0.0, 1.0);
-        let t0 = Instant::now();
-        let now = || t0.elapsed().as_secs_f64();
+        // 時計: 壁時計。補助のスレッドの時計が手間 ([`crate::ticks::vclock`]、試作 `HYBRID` の `k`) なら、このスレッドの手間 (× 1e-9 秒)
+        let (t0, tk0, vc) = (Instant::now(), crate::ticks::total(), crate::ticks::vclock());
+        let now = || if vc { (crate::ticks::total() - tk0) * 1e-9 } else { t0.elapsed().as_secs_f64() };
         let mut sols = Vec::new();
         let (mut fj_runs, mut lm_slices) = (0u64, 0u64);
         super::fj::SKIP_REPAIR_ON_STOP.with(|c| c.set(true));
@@ -119,7 +120,11 @@ impl<'p> Mix<'p> {
             let got = if use_lm {
                 let l = self.lm.as_mut().unwrap();
                 let before = l.best_obj();
-                l.run(Instant::now() + Duration::from_secs_f64(slice.min(left)), Some(stop), &|_| {});
+                if vc {
+                    l.run_secs(slice.min(left), Some(stop), &|_| {});
+                } else {
+                    l.run(Instant::now() + Duration::from_secs_f64(slice.min(left)), Some(stop), &|_| {});
+                }
                 self.t_lm += now() - t;
                 lm_slices += 1;
                 if l.best_obj() < before { l.res.best.clone() } else { None }
@@ -205,6 +210,11 @@ pub(super) fn spawn_mix(q: Arc<MipProblem>, lo: Vec<f64>, up: Vec<f64>, seed: u6
         .name("t1primal".into())
         .stack_size(64 << 20)
         .spawn(move || {
+            // 試作 `ENOMOTO_MIP_HYBRID` の `k`: このスレッドの時計を手間にする (FJ・Local-MIP の止まる点と、切れ端の長さを手間で数える。
+            // 1 スレッドの副の流れは主が返事を待つ間だけ回るので、止まる点が決まれば全体が決定的になる)
+            if super::hybrid::has('k') {
+                crate::ticks::set_vclock(true);
+            }
             let p: &MipProblem = &q;
             let lm = super::localmip::LocalMip::new(p, &lo, &up, seed ^ 0x6A09_E667_F3BC_C909, true);
             let mut mix = Mix { p, lo: lo.clone(), up: up.clone(), seed, lm, t_fj: 0.0, t_lm: 0.0, leader: 0, best: None, k: 0, last_fj: None };
@@ -385,12 +395,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if secs <= 0.0 || secs < min {
             return;
         }
-        self.t1primal_run(secs, at_root, (bank, s, h, f, g));
+        self.t1primal_run(secs, at_root, (bank, s, h, f, g), false);
     }
 
     /// 補助のスレッドを `secs` 秒回し、出た解を暫定解に試す。返り値は (使った秒, 暫定解が良くなったか)。補助のスレッドがなければ None。
     /// `info` は記録用の (貯え, 取り分, h, f, g) (試作 `HYBRID` の `t` から呼ぶときは貯えの代わりに選んだ窓の秒)
-    pub(super) fn t1primal_run(&mut self, secs: f64, at_root: bool, info: (f64, f64, f64, f64, f64)) -> Option<(f64, bool)> {
+    /// `one`: 切れ端を補助のスレッドの自然な単位 (FJ の 1 回か Local-MIP の 1 切れ) で返す (`secs` は上限。試作 `HYBRID` の `u`)
+    pub(super) fn t1primal_run(&mut self, secs: f64, at_root: bool, info: (f64, f64, f64, f64, f64), one: bool) -> Option<(f64, bool)> {
         let (bank, s, h, f, g) = info;
         self.t1p.as_ref()?;
         // `HYBRID` の `l`: 木の暫定解が前回渡したものから変わっていれば渡す
@@ -402,10 +413,26 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if let Some((z, _)) = &inc {
             t.sent_z = Some(*z);
         }
-        if t.tx.send(Msg::Slice(secs, inc.map(|(_, x)| x), false)).is_err() {
+        if t.tx.send(Msg::Slice(secs, inc.map(|(_, x)| x), one)).is_err() {
             return None;
         }
-        let Ok(r) = t.rx.recv() else { return None };
+        // 返事を待つ間も、木の止める合図 (主が従を止める `pool` の `stop`・`halt`) と期限を見る。立ったら補助のスレッドの止める合図を
+        // 立てて、切れ端を打ち切らせる (以後の切れ端もすぐ返る。求解の終わりなので構わない)。従の期限は主の 2 秒後で、切れ端は従の
+        // 残り時間の半分までとれるため、見ないと主が従を待って時間の上限を越えていた (neos-662469 の 4T で 0.2〜1.1 秒、README 25 節)。
+        // 待ちの刻み (10 ミリ秒) は合図に気づくまでの遅れだけで、判定には使わない
+        let r = loop {
+            match self.t1p.as_ref().unwrap().rx.recv_timeout(Duration::from_millis(10)) {
+                Ok(r) => break r,
+                Err(mpsc::RecvTimeoutError::Timeout) => {
+                    let halted = self.pool.as_ref().is_some_and(|p| p.stop_requested()) || self.time_up();
+                    if halted {
+                        self.t1p.as_ref().unwrap().stop.store(true, Ordering::Relaxed);
+                    }
+                }
+                Err(mpsc::RecvTimeoutError::Disconnected) => return None,
+            }
+        };
+        let t = self.t1p.as_mut().unwrap();
         let used = r.used;
         t.spent += r.used;
         t.last_used = r.used;
