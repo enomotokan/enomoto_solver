@@ -19,7 +19,7 @@ WT = D.parents[1]
 sys.path.insert(0, str(WT / "scripts"))
 sys.path.insert(0, str(D))
 import run_miplib_benchmark as rb  # noqa: E402
-from cfg import CFGS  # noqa: E402
+from cfg import CFGS, BUILD  # noqa: E402
 G = 1  # takeover.json の数は回の数 (組の大きさは問題で違う: v021・def は全問、sms は SMS=p の働く問題だけ)
 TAIL = "--tail" in sys.argv
 # 取り直し (`--retake=印`、例 `--retake=sq47`): 行に "retake": 印 を付ける (summ.py が元の行と差し替える)。分担表と出力は引数で渡す
@@ -59,6 +59,12 @@ VER = {"v021": version(V021, "v021") if V021.exists() else "", "cur": version(sy
 # 今の版は pyproject の版の名前が 0.2.1 のままなので、入れた enomoto_solver のあるチェックアウトのコミットで記録する
 _cur = VER["cur"].split(" ", 1)[-1]
 CUR = "cur-" + subprocess.run(["git", "-C", str(Path(_cur).parent), "rev-parse", "--short", "HEAD"], capture_output=True, text=True).stdout.strip()
+# 入れた enomoto_solver のチェックアウトの src・python・Cargo.*・pyproject.toml が cfg.BUILD と同じか (違えば止まる。台本の直しのコミットに進んでいてもよい)
+_g = ["git", "-C", str(Path(_cur).parent)]
+_paths = ["--", "src", "python", "Cargo.toml", "Cargo.lock", "pyproject.toml"]
+if subprocess.run(_g + ["diff", "--quiet", BUILD] + _paths).returncode != 0:
+    sys.exit(f"入っている enomoto_solver ({_cur}) の src などが cfg.BUILD {BUILD[:9]} と違う (作業木の変更も含む)。README の手順で作り直してから回す")
+CUR = f"cur-{BUILD[:9]}"
 if ".v021env" in _cur:
     sys.exit(f"今の版の python が 0.2.1 の venv を読んでいる ({_cur})")
 if any(c.startswith("v021") for _, c, _, _ in mine) and not (VER["v021"].startswith("0.2.1 ") and ".v021env" in VER["v021"]):
@@ -133,6 +139,30 @@ def run(cfg, seed, mps, tl):
     return res, round(peak), round(time.time() - t0, 1)
 
 
+SMS_DET = {}
+# 既に書いた sms の行 (働かなかった・働いた) の検出の結果も覚える (やり直しで検出を繰り返さない)
+for F in (OUT,):
+    if F.exists():
+        for l in F.read_text().splitlines():
+            if l.strip():
+                r = json.loads(l)
+                if r["cfg"].startswith("sms") and "sms" in r["result"]: SMS_DET[r["problem"]] = r["result"]["sms"]
+
+
+def sms_detect(mps):
+    """SMS=p の検出: [[機械の数, 仕事の数, 足した位置の行の数], ...] (再スタートごと)。analysis/rel240b_20261203/scan_sms.py と同じ"""
+    import re
+    env = {kk: v for kk, v in os.environ.items() if not kk.startswith("ENOMOTO_")}
+    env.update(ENOMOTO_MIP_SMS="p", ENOMOTO_MIP_DEBUG_STOP_AFTER_SYM="1", ENOMOTO_MIP_THREADS="1", ENOMOTO_MIP_LOG="1", ENOMOTO_T_MIP_SEED="1")
+    try:
+        r = subprocess.run([sys.executable, str(WT / "scripts/run_miplib_benchmark.py"), "--worker-ours", str(mps), "--time-limit", "600", "--threads", "1"],
+                           cwd=WT, env=env, capture_output=True, text=True, timeout=1200)
+        m = re.findall(r"SMS: (\d+) machines \((\d+) jobs\), (\d+) position rows", r.stderr)
+    except subprocess.TimeoutExpired:
+        m = []
+    return [[int(x) for x in t] for t in m]
+
+
 for p, cfg, seed, tl in mine:
     if (p, cfg, seed) in done: continue
     for attempt in range(5):
@@ -141,7 +171,18 @@ for p, cfg, seed, tl in mine:
     else:
         with open(OUT, "a") as f: f.write(json.dumps({"problem": p, "cfg": cfg, "seed": seed, "tl": tl, "result": {"status": "fetch_error", "error": str(err)[:200]}, "shard": k}) + "\n")
         continue
+    # sms の回: まず SMS=p の検出だけを短く走らせ (前処理と対称性の探しの後で止める、1 スレッド)、位置の行を 1 本も足さなければ
+    # new_def と同じ道 (README 2 節) なので解かずに "sms_inactive" の行を残す。検出の結果は問題ごとに覚える (1T・4T で 1 回)
+    if cfg.startswith("sms"):
+        if p not in SMS_DET: SMS_DET[p] = sms_detect(mps)
+        if not any(t[2] > 0 for t in SMS_DET[p]):
+            with open(OUT, "a") as f:
+                f.write(json.dumps({"problem": p, "cfg": cfg, "seed": seed, "tl": tl, "result": {"status": "sms_inactive", "sms": SMS_DET[p]}, "shard": k,
+                                    "tail": TAIL, "cpu": CPU, "commit": COMMIT, "ver": CUR, "at": time.strftime("%m-%d %H:%M:%S")}) + "\n")
+            print(p, cfg, seed, "sms_inactive", SMS_DET[p], flush=True)
+            continue
     res, peak, wall = run(cfg, seed, mps, tl)
+    if cfg.startswith("sms"): res["sms"] = SMS_DET[p]
     with open(OUT, "a") as f:
         f.write(json.dumps({"problem": p, "cfg": cfg, "seed": seed, "tl": tl, "result": res, "max_rss_mb": peak, "wall": wall, "shard": k, "tail": TAIL,
                             "nproc": os.cpu_count(), "cpu": CPU, "commit": COMMIT, "ver": "pypi-0.2.1" if cfg.startswith("v021") else CUR,

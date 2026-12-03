@@ -30,6 +30,7 @@ for f in files:
         for l in open(g, encoding="utf-8"):
             if l.strip():
                 r = json.loads(l); key = (r["problem"], r["cfg"], r["seed"])
+                if r["result"].get("status") == "sms_inactive": continue  # SMS=p が働かない問題の sms は測らない (new_def と同じ、README 2 節)
                 if (r["problem"], r["cfg"][-2:], r.get("shard")) in BADINPUT and not r.get("retake"): continue
                 # 同じ回の行が複数あれば (やり直し・組み替えの重なり)、crash・取得失敗でない行を優先し、その中では後の行
                 if key in R and R[key].get("retake") and not r.get("retake"): continue  # 取り直しの行を優先
@@ -37,7 +38,18 @@ for f in files:
                     R[key] = r
 PJ = json.loads((D / "problems.json").read_text())
 SETS = [("M 186 問", set(PJ["M"])), ("240 問全部", set(PJ["all"]))]
+# DEPEQ (既定 DEPDROP=s の従属な等式を探す段) の秒 (depeq_scan.py → depeq_s*.jsonl、各台で計測の後に測る。HEAD5 の依頼)。
+# d19f4afa3 の DEPEQ は期限を見ずに長く回ることがあるので、DEPEQ_FLAG 秒 (既定 30) 以上の問題に印を付け、その問題を除いた集合の比も出す
+DQ = {}
+for g in sorted(glob.glob(str(D / "depeq_s*.jsonl"))):
+    for l in open(g, encoding="utf-8"):
+        if l.strip():
+            r = json.loads(l); DQ[r["problem"]] = max(r["depeq_secs"] or [0.0])
+DQ_FLAG = float(os.environ.get("DEPEQ_FLAG", "30"))
+FLAGGED = {p for p, x in DQ.items() if x >= DQ_FLAG}
+SETS.append((f"240 問から DEPEQ ≥ {DQ_FLAG:g} 秒の {len(FLAGGED)} 問を除く (DEPEQ を測った {len(DQ)} 問の中で)", set(PJ["all"]) - FLAGGED))
 SOLU = json.loads((D / "solu.json").read_text())
+print(f"DEPEQ を測った問題 {len(DQ)} / 240、{DQ_FLAG:g} 秒以上 {len(FLAGGED)} 問: " + ", ".join(f"{p} {DQ[p]:.0f}s" for p in sorted(FLAGGED, key=lambda q: -DQ[q])))
 def st(r): return str(r["result"].get("status") or "").lower()
 def solved(r): return st(r) in ("optimal", "infeasible")
 def t(r): return min(r["result"].get("time") or TL, TL) if solved(r) else TL

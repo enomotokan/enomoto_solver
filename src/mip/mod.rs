@@ -178,7 +178,10 @@ pub(crate) fn divenogood(c: char) -> bool {
 /// `k` = Local-MIP で、違反した強制の等式 (0-1 列だけ、右辺 0、Σ a x = c y の形で負の係数は y だけ) が y = 1 で x が足りないとき、
 /// y と 1 の x をまとめて 0 にする手を候補に足す (highschool1-aigio の違反の多くがこの形。`1` には入れない)、
 /// `n` = FJ・Local-MIP の混ぜる形 ([`heuristics::fj_lmip_mix`]) の Local-MIP で連鎖の手を使わない (highschool1-aigio では連鎖の手の探索が
-/// Local-MIP の時間の 6〜7 割を使い、切ると手の数が 8 倍、違反の最少が 139 → 87 行。`1` には入れない)。
+/// Local-MIP の時間の 6〜7 割を使い、切ると手の数が 8 倍、違反の最少が 139 → 87 行。`1` には入れない)、
+/// `o` = FJ2 の目的の項を費用の絶対値の平均 (非零の費用で) で割って数える (NuPBO の目的の正規化。analysis/pbls_20261202 の 6・7 節)、
+/// `w` = FJ2 の行の重み (初期値と増分) を 1 / 行の係数の絶対値の平均にする (行の違反を係数の平均で割って数えるのと同じ。NuPBO の制約の正規化)、
+/// `a` = FJ2 で手のスコアが同じなら、最後に動かしてから長い変数を選ぶ (NuPBO の同点の崩し)、
 /// (`h` = 連鎖の手を印付きの密な配列で行う形は、2026-12-02 に既定 `ENOMOTO_MIP_CHAIN_FAST` になった。`h` の文字は今は何もしない)
 pub(crate) fn lsboost(c: char) -> bool {
     static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
@@ -712,6 +715,15 @@ pub fn default_threads() -> usize {
 }
 
 /// (混合) 整数最適化問題を解く。整数変数が 1 つもなければ `solve_lp` を 1 回呼ぶだけ。
+/// `v` を別のスレッドで落とす (大きな問題の解放を、求解の結果を返す道から外す)。スレッドを立てられなければ、ここで落とす
+fn drop_off_thread<T: Send + 'static>(v: T) {
+    let cell = std::sync::Arc::new(std::sync::Mutex::new(Some(v)));
+    let c2 = cell.clone();
+    if std::thread::Builder::new().name("enomoto-drop".into()).spawn(move || drop(c2.lock().ok().and_then(|mut g| g.take()))).is_err() {
+        drop(cell.lock().ok().and_then(|mut g| g.take()));
+    }
+}
+
 pub fn solve_mip(
     variables: &[VariableData],
     objective: &Objective,
@@ -1089,6 +1101,9 @@ pub fn solve_mip(
         MipStatus::NodeLimit => Status::NodeLimit,
         MipStatus::NotSolved => Status::NotSolved,
     };
+    // 大きな問題 (元の問題と、その写し) の解放を返す道から外し、別のスレッドで落とす。関数の終わりで落とすと、square47 (非零 2733 万) の
+    // 1T・60 秒で解放に 0.1〜0.2 秒かかり、時間の上限を越えていた (analysis/hybrid_20261202 31 節)
+    drop_off_thread((p, canon, vub, bigm));
     SolveResult { status, objective: objective_value, x: if unbounded { None } else { r.x }, node_limit_hit: r.status == MipStatus::NodeLimit, mip: Some(summary) }
 }
 
@@ -4645,6 +4660,10 @@ fn rowdom_mode() -> Option<&'static str> {
 /// 範囲つきの行は外れた側を無限にし、両側とも無くなった行は消す ([`solver::drop_rows`])。等式の行と、MCF の網 ([`MipProblem::mcf_pre`]) が
 /// 使う行は外さない。`mode == "c"` なら数を出すだけで問題は変えない
 fn rowdom(p: MipProblem, mode: &str, _verbose: bool) -> MipProblem {
+    // 前処理の期限・止めの合図を過ぎていれば回さない (変化なし。square47 の 4T で期限の後 0.18 秒回っていた、analysis/hybrid_20261202 34 節)
+    if presolve_stop() {
+        return p;
+    }
     let t0 = std::time::Instant::now();
     let mut protect = vec![false; p.m];
     if let Some(pre) = p.mcf_pre() {
@@ -4657,6 +4676,10 @@ fn rowdom(p: MipProblem, mode: &str, _verbose: bool) -> MipProblem {
         }
     }
     let (sides, npairs) = crate::presolve::rowdominance::find_dominated_sides(p.n, &p.rows, &p.row_lo, &p.row_up, &p.col_lo, &p.col_up, &protect);
+    // 探している間に期限を過ぎたら、見つけた分も使わない (変化なし)
+    if presolve_stop() {
+        return p;
+    }
     let mut lo_off = vec![false; p.m];
     let mut up_off = vec![false; p.m];
     for &(i, up) in &sides {
@@ -6211,7 +6234,7 @@ fn drop_redundant_rows(prob: MipProblem, verbose: bool) -> MipProblem {
     q
 }
 
-fn extend_clique_rows(prob: MipProblem, verbose: bool) -> MipProblem {
+fn extend_clique_rows(mut prob: MipProblem, verbose: bool) -> MipProblem {
     let _pt = pretime::guard("clqext");
     g5clq_rss("start");
     let t0 = std::time::Instant::now();
@@ -6237,7 +6260,15 @@ fn extend_clique_rows(prob: MipProblem, verbose: bool) -> MipProblem {
         .then(|| clique::CliqueGraph::build_with(n, &prob.rows, &prob.row_lo, &prob.row_up, &binary, &prob.col_lo, &prob.col_up, &[]));
     let max_add = tunable!("ENOMOTO_T_MIP_CLIQUE_EXTEND_MAX", 1000usize, usize);
     let want_fix = env_str!("ENOMOTO_MIP_CLIQUE_EXTEND_FIX").is_some();
-    let MipProblem { mut col_lo, mut col_up, cost, offset, sense_sign, is_int, mut rows, mut row_lo, mut row_up, conflict_edges, implied_bounds, .. } = prob;
+    // 変える所だけ取り出す (期限で止めたら元に戻して `prob` をそのまま返すため。作り直さない)
+    let mut col_lo = std::mem::take(&mut prob.col_lo);
+    let mut col_up = std::mem::take(&mut prob.col_up);
+    let mut rows = std::mem::take(&mut prob.rows);
+    let mut row_lo = std::mem::take(&mut prob.row_lo);
+    let mut row_up = std::mem::take(&mut prob.row_up);
+    let m0 = rows.len();
+    // 拡張した行の元の形 (止めたときに戻す)
+    let mut undo: Vec<(usize, Vec<(usize, f64)>, f64, f64)> = Vec::new();
     // 試作 `ENOMOTO_MIP_CLQEXT_KNAP` (WINWHY、既定では使わない。analysis/winwhy_20261111.md): ナップサック行のクリークも行にして拡張する
     let knap_rows = if clqext_knap_on() { knapsack_clique_rows(&rows, &row_lo, &row_up, &binary, &col_lo, &col_up) } else { Vec::new() };
     let n_knap = knap_rows.len();
@@ -6254,7 +6285,7 @@ fn extend_clique_rows(prob: MipProblem, verbose: bool) -> MipProblem {
     // 試作 `ENOMOTO_MIP_ORDINV` の `q`: 列の鍵 (行・列の並びに依らないハッシュ)
     let okeys: Option<Vec<u64>> = crate::presolve::ordkey::ordinv('q').then(|| {
         let rr: Vec<(Vec<(usize, f64)>, f64, f64)> = rows.iter().zip(row_lo.iter().zip(&row_up)).map(|(r, (&l, &u))| (r.clone(), l, u)).collect();
-        crate::presolve::ordkey::column_keys(n, &rr, &cost, &col_lo, &col_up, &is_int)
+        crate::presolve::ordkey::column_keys(n, &rr, &prob.cost, &col_lo, &col_up, &prob.is_int)
     });
     // 片側の集合詰め込み行の文字の集合 (拡張の後)。ほかの片側の集合詰め込み行に含まれる行は冗長なので消す
     // (`ENOMOTO_MIP_CLIQUE_EXTEND_KEEP_DOMINATED` で消さない)。HiGHS のクリークの統合も含まれるクリークを消す
@@ -6262,7 +6293,8 @@ fn extend_clique_rows(prob: MipProblem, verbose: bool) -> MipProblem {
     // 途中で止めたか ([`presolve_stop`])。そこまでに足した文字はどれも衝突グラフの辺によるので正しい。支配された行の除去はしない
     let mut stopped = false;
     for i in 0..rows.len() {
-        if i % 64 == 0 && presolve_stop() {
+        // 期限・止めの合図を行ごとに見る (前は 64 行ごと。1 行の候補探しが重い問題で期限を越えていた、analysis/hybrid_20261202 34 節)
+        if presolve_stop() {
             stopped = true;
             break;
         }
@@ -6361,6 +6393,7 @@ fn extend_clique_rows(prob: MipProblem, verbose: bool) -> MipProblem {
             }
             continue;
         }
+        undo.push((i, rows[i].clone(), row_lo[i], row_up[i]));
         let mut b2 = b;
         for &c in &add {
             let jc = (c / 2) as usize;
@@ -6381,6 +6414,27 @@ fn extend_clique_rows(prob: MipProblem, verbose: bool) -> MipProblem {
         added += add.len();
     }
     g5clq_rss("loop");
+    // 期限・止めの合図で止めたら「変化なし」: 拡張した行を戻し、足した行 (CLQEXT_KNAP) を外して、元の問題をそのまま返す (作り直さない。
+    // 変化 0 でも `from_rows` で作り直すと、square47 の前処理の後の問題 (非零 847 万) で期限の後 0.2〜0.4 秒かかっていた)
+    if stopped {
+        for (i, r, l, u) in undo.into_iter().rev() {
+            rows[i] = r;
+            row_lo[i] = l;
+            row_up[i] = u;
+        }
+        rows.truncate(m0);
+        row_lo.truncate(m0);
+        row_up.truncate(m0);
+        if verbose {
+            eprintln!("MIP: clique extension: stopped by the time limit or the stop signal after {ext_rows} rows ({:.2}s); not used", t0.elapsed().as_secs_f64());
+        }
+        prob.col_lo = col_lo;
+        prob.col_up = col_up;
+        prob.rows = rows;
+        prob.row_lo = row_lo;
+        prob.row_up = row_up;
+        return prob;
+    }
     for c in fix_lits {
         let j = (c / 2) as usize;
         if col_lo[j] < col_up[j] {
@@ -6457,9 +6511,9 @@ fn extend_clique_rows(prob: MipProblem, verbose: bool) -> MipProblem {
     if verbose {
         eprintln!("MIP: clique extension: {ext_rows} rows extended, {added} nonzeros added, {fixed} columns fixed, {dup} duplicate and {dominated} dominated rows removed ({} edges, {:.2}s){}", g.num_edges(), t0.elapsed().as_secs_f64(), if stopped { " (stopped by the time limit or the stop signal)" } else { "" });
     }
-    let mut q = MipProblem::from_rows(col_lo, col_up, cost, offset, sense_sign, is_int, rows, row_lo, row_up);
-    q.conflict_edges = conflict_edges;
-    q.implied_bounds = implied_bounds;
+    let mut q = MipProblem::from_rows(col_lo, col_up, std::mem::take(&mut prob.cost), prob.offset, prob.sense_sign, std::mem::take(&mut prob.is_int), rows, row_lo, row_up);
+    q.conflict_edges = std::mem::take(&mut prob.conflict_edges);
+    q.implied_bounds = std::mem::take(&mut prob.implied_bounds);
     q
 }
 
@@ -10295,6 +10349,14 @@ fn probe(prob: &mut MipProblem, verbose: bool, submip: bool) -> Option<bool> {
         CLQPRB_SUPPRESS.with(|f| f.set(false));
         let (gf, gt, ge) = PROBE_GAIN.with(|f| f.get());
         if r == Some(false) || gf + gt + ge < tunable!("ENOMOTO_T_MIP_CLQPRB_G_MIN", 1usize, usize) {
+            return r;
+        }
+        // 前処理の期限を過ぎていれば、やり直さず既定の形の結果を使う (やり直しの準備だけで、square47 の 1T・60 秒で期限の後に 0.36 秒
+        // かかり、時間の上限を越えていた。analysis/hybrid_20261202 31 節)
+        if presolve_stop() {
+            if verbose {
+                eprintln!("MIP: probing: CLQPRB=g: the default probing found {gf} fixed, {gt} tightened, {ge} equivalent pairs; past the presolve deadline, so not redoing it");
+            }
             return r;
         }
         if verbose {
