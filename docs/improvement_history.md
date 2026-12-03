@@ -12270,3 +12270,15 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
     解けた数は 124 → 124・141 → 141、誤答 0、時間の上限の超過なし (最大 1T 60.05 秒・4T 60.08 秒)。
 - 確かめ (新しい既定): check_default は 6 問とも基準と一致 (`ref_default.json` は書き直していない)。cargo test 453 通過。fuzz 7 本は誤答 0 (analysis/longpre_20261202/fuzz_default.out)。
 
+## 2026-12-03: 根の上限のなめらか化と局所探索の 1 切れ (`ENOMOTO_MIP_ROOTCAP_SMOOTH`・`ENOMOTO_MIP_MIXSLICE`) を既定にする (利用者の承認)
+
+- 中身 (analysis/hybrid_20261202 12・13・30 節):
+  - `ROOTCAP_SMOOTH`: 既定の `ROOTCAP` の `k` が根のヒューリスティクスに上限をかけるかを、根の LP の壁時計の秒の 0/1 の判定でなく、根の LP の手間 (決定的) で数えた重み w = a / (a + b) で上限を割る連続の形にする。neos-662469 の 4T では、根の LP の秒がこの境の両側に散り、木に入る時刻が 12 秒と 45〜50 秒に分かれていた。
+  - `MIXSLICE`: FJ と Local-MIP の時分けで、Local-MIP の 1 切れを定数 0.2 秒でなく直前の FJ の 1 回が使った秒にする。T1PRIMAL・HYBRID の時分けも、最短の秒をやめて直前の 1 回が使った秒だけ貯えがたまってから回す。
+  - 新しい閾値はない。`0`・`off` でそれぞれ前の動き。
+- 根拠: P の candp の「rcmix」(J4XT の計測、analysis/candp_20261203)。
+- 確かめ:
+  - check_default は 6 問とも基準と一致した (道筋が変わらない)。`ref_default.json` は書き直していない。
+  - cargo test は 453 通り。
+  - fuzz 5 本 × 1・4 スレッド × 400 問で誤答 0 (analysis/hybrid_20261202/fuzz30)。
+  - neos-662469 の 4T で、既定のログが「ROOTCAP h: … in ticks, weight 0.382」(なめらかな形) になり、`ENOMOTO_MIP_ROOTCAP_SMOOTH=0` で前の形に戻ることを確かめた。
