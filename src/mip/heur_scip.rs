@@ -987,7 +987,9 @@ pub(super) fn vb01_fix_dom(p: &MipProblem, dom: &mut Domain, order: &[u32], tigh
 pub(crate) fn vbounds01_on_problem(p: &MipProblem, verbose: bool, time_limit: f64, seed: u64) -> Option<(f64, Vec<f64>)> {
     let t0 = std::time::Instant::now();
     let binary: Vec<bool> = (0..p.n).map(|j| p.is_int[j] && p.col_lo[j] >= 0.0 && p.col_up[j] <= 1.0).collect();
-    let g = super::clique::CliqueGraph::build_with(p.n, &p.rows, &p.row_lo, &p.row_up, &binary, &p.col_lo, &p.col_up, &p.conflict_edges);
+    // 前処理の期限・止めの合図 ([`super::presolve_stop`]) を、グラフを作る途中・固定の途中・変種の間で見る。止めたらそこまでの解を返す
+    // (サブ MIP の時間の上限も前処理の期限までの残りで切る。analysis/hybrid_20261202 35 節)
+    let g = super::clique::CliqueGraph::build_with_stop(p.n, &p.rows, &p.row_lo, &p.row_up, &binary, &p.col_lo, &p.col_up, &p.conflict_edges, &super::presolve_stop)?;
     let fb: Vec<bool> = (0..p.n).map(|j| p.is_int[j] && p.col_lo[j] == 0.0 && p.col_up[j] == 1.0).collect();
     let ints: Vec<usize> = (0..p.n).filter(|&j| p.is_int[j] && p.col_lo[j] < p.col_up[j]).collect();
     let cliques = if vb01_clq() { vb01_cliques(p, &p.col_lo, &p.col_up, &fb) } else { Default::default() };
@@ -1005,10 +1007,13 @@ pub(crate) fn vbounds01_on_problem(p: &MipProblem, verbose: bool, time_limit: f6
     }
     let mut best: Option<(f64, Vec<f64>)> = None;
     let (mut skip1, mut skip2) = (false, false);
-    let stop = || false;
+    let stop = super::presolve_stop;
     for (tight, obj) in VB01_VARIANTS {
         if (obj == 1 && skip1) || (obj == 2 && skip2) {
             continue;
+        }
+        if super::presolve_stop() {
+            break;
         }
         let (bounds, all1, all2, log) = vb01_fix_dom(p, &mut dom, &order, tight, obj, &ints, &stop);
         if verbose {
@@ -1022,7 +1027,7 @@ pub(crate) fn vbounds01_on_problem(p: &MipProblem, verbose: bool, time_limit: f6
         let mut sub = p.clone();
         sub.col_lo = lo;
         sub.col_up = up;
-        let params = super::solver::MipParams { cutoff: best.as_ref().map_or(f64::INFINITY, |(z, _)| *z), ..super::solver::MipParams::submip_base(time_limit, 500, seed) };
+        let params = super::solver::MipParams { cutoff: best.as_ref().map_or(f64::INFINITY, |(z, _)| *z), ..super::solver::MipParams::submip_base(time_limit.min(super::presolve_secs_left()), 500, seed) };
         let r = super::solve_problem(&sub, params, true);
         if let Some(x) = r.x {
             let z = p.objective(&x);
