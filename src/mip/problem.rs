@@ -558,27 +558,29 @@ fn step_of_coefs(coefs: &[f64]) -> Option<f64> {
 /// [`step_of_coefs`] の試作 `ENOMOTO_MIP_OBJSTEP_DEC` の形: 各係数を最短の 10 進表記 `m × 10^-k` にし、分母をそろえて分子の gcd を取る。
 /// 分母の桁 `k` が i128 に収まらない (小数部が 18 桁を超える) 係数があれば `None`。出した刻みで各係数が割り切れることを、
 /// 表の形と同じ許容 (`1e-9 × max(|c / s|, 1)`) で確かめる。
-fn step_of_coefs_dec(coefs: &[f64]) -> Option<f64> {
-    // 最短表記 → (分子, 小数部の桁数)
-    fn dec(c: f64) -> Option<(i128, u32)> {
-        if !c.is_finite() || c <= 0.0 {
-            return None;
-        }
-        let t = format!("{c:e}");
-        let (mant, exp) = t.split_once('e')?;
-        let exp: i32 = exp.parse().ok()?;
-        let (ip, fp) = mant.split_once('.').unwrap_or((mant, ""));
-        let digits: i128 = format!("{ip}{fp}").parse().ok()?;
-        let k = fp.len() as i32 - exp;
-        if k <= 0 {
-            return digits.checked_mul(10i128.checked_pow((-k) as u32)?).map(|m| (m, 0));
-        }
-        if k > 18 {
-            return None;
-        }
-        Some((digits, k as u32))
+/// 正の有限な値 `c` の最短の 10 進表記 (Rust の `{:e}`) を `(分子, 小数部の桁数 k)` (c = 分子 × 10^-k) にする。
+/// 小数部が 18 桁を超える・分子が i128 に収まらなければ `None` (試作 `ENOMOTO_MIP_OBJSTEP_DEC`・目的の格子 [`super::hnf::objective_lattice`])
+pub(crate) fn decimal_parts(c: f64) -> Option<(i128, u32)> {
+    if !c.is_finite() || c <= 0.0 {
+        return None;
     }
-    let ds: Vec<(i128, u32)> = coefs.iter().map(|&c| dec(c)).collect::<Option<_>>()?;
+    let t = format!("{c:e}");
+    let (mant, exp) = t.split_once('e')?;
+    let exp: i32 = exp.parse().ok()?;
+    let (ip, fp) = mant.split_once('.').unwrap_or((mant, ""));
+    let digits: i128 = format!("{ip}{fp}").parse().ok()?;
+    let k = fp.len() as i32 - exp;
+    if k <= 0 {
+        return digits.checked_mul(10i128.checked_pow((-k) as u32)?).map(|m| (m, 0));
+    }
+    if k > 18 {
+        return None;
+    }
+    Some((digits, k as u32))
+}
+
+fn step_of_coefs_dec(coefs: &[f64]) -> Option<f64> {
+    let ds: Vec<(i128, u32)> = coefs.iter().map(|&c| decimal_parts(c)).collect::<Option<_>>()?;
     let kmax = ds.iter().map(|&(_, k)| k).max()?;
     let mut g: i128 = 0;
     for &(m, k) in &ds {

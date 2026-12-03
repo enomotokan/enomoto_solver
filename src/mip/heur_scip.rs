@@ -1027,7 +1027,7 @@ pub(crate) fn vbounds01_on_problem(p: &MipProblem, verbose: bool, time_limit: f6
         let mut sub = p.clone();
         sub.col_lo = lo;
         sub.col_up = up;
-        let params = super::solver::MipParams { cutoff: best.as_ref().map_or(f64::INFINITY, |(z, _)| *z), ..super::solver::MipParams::submip_base(time_limit.min(super::presolve_secs_left()), 500, seed) };
+        let params = super::solver::MipParams { cutoff: best.as_ref().map_or(f64::INFINITY, |(z, _)| *z), ..super::solver::MipParams::submip_base(time_limit.min(super::presolve_secs_left().unwrap_or(f64::INFINITY)), 500, seed) };
         let r = super::solve_problem(&sub, params, true);
         if let Some(x) = r.x {
             let z = p.objective(&x);
