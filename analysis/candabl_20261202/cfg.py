@@ -17,3 +17,6 @@ for th in ("t1", "t4"):
     for x, (k, v) in PARTS.items():
         CFGS[f"now{x}0_{th}"] = {k: "0"}
     CFGS[f"now0_{th}"] = {k: "0" for k, _ in PARTS.values()}
+# 8 節: 消す代わりに LP にだけ自由な行として渡す (`ENOMOTO_MIP_PRESOLVE_DEPEQ=1`、MIP の行・伝播・発見法には残す) 形を、DEPDROP を外して比べる
+for th in ("t1", "t4"):
+    CFGS[f"nowD0Q_{th}"] = {"ENOMOTO_MIP_DEPDROP": "0", "ENOMOTO_MIP_PRESOLVE_DEPEQ": "1"}
