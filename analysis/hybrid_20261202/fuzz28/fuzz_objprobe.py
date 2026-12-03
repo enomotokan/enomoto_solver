@@ -2,7 +2,7 @@
 python analysis/hybrid_20261202/fuzz28/fuzz_objprobe.py 生成器 問題数 [開始seed] [設定]
 
 - 生成器: scripts/mip_fuzz_<生成器>.py の gen(seed) (clique・mcf・symmetric・fixed_charge・vs_highs)
-- 設定: def (既定) / stress (目的のプロービングを回りやすくする) / at_stress (HYBRID=at と stress) / at (HYBRID=at、根で早く暫定解を出す) / combo (elrapgtu + rtc + LCGGAP=s)
+- 設定: def (既定) / stress (目的のプロービングを回りやすくする) / at_stress (HYBRID=at と stress) / at (HYBRID=at、根で早く暫定解を出す) / combo (elrapgtu + rtc + LCGGAP=s) / combo7 (elrapgtufn + rtc + LCGGAP=su) / compf (COMPSPLIT=1f)
 - 1 問ごとに HiGHS で最適解 x* を求めて `ENOMOTO_MIP_DEBUG_SOL` に渡し、1 スレッドで解く。
 - 誤答 (最適値・状態の違い) と、含意がデバッグ解を切った知らせ (`MIP_DEBUG_SOL: implication ... is violated`) を数える。
   前処理の後の空間でデバッグ解が実行不能と出た問題 (列の尺度・双対の簡約で写せない) は、知らせを数えない。"""
@@ -19,6 +19,9 @@ CFG = {
     "at_stress": dict(STRESS, ENOMOTO_MIP_HYBRID="at"),
     "at": {"ENOMOTO_MIP_HYBRID": "at"},
     "combo": {"ENOMOTO_MIP_HYBRID": "elrapgtu", "ENOMOTO_MIP_NODEROLE": "rtc", "ENOMOTO_MIP_LCGGAP": "s"},
+    # 40 節: combo7 (副の流れの解の記録) と COMPSPLIT f (成分ごとの FJ2 で先に全体の暫定解)
+    "combo7": {"ENOMOTO_MIP_HYBRID": "elrapgtufn", "ENOMOTO_MIP_NODEROLE": "rtc", "ENOMOTO_MIP_LCGGAP": "su"},
+    "compf": {"ENOMOTO_MIP_COMPSPLIT": "1f"},
 }
 
 
