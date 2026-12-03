@@ -1156,3 +1156,14 @@ neos-662469 の 4T・60 秒を、`l` で 3 回、既定で 1 回、`ENOMOTO_MIP_
 - **Gm3w の直しと重なった:**
   - Gm3w も同じ所を同じ形で直していた (4c2b69f0a、analysis/lcg_20261202 17 節。止めるよう伝える前に push 済みだった)。
   - 取り込みでは Gm3w の形に合わせ、注釈も Gm3w のものを残した。中身は同じである。
+
+## 30. `ROOTCAP_SMOOTH` と `MIXSLICE` の既定化 (利用者の承認、親の 15 回目の依頼)
+
+- 13 節の `ENOMOTO_MIP_ROOTCAP_SMOOTH` と 12 節の `ENOMOTO_MIP_MIXSLICE` を既定にした (`env_def!` の既定 `1`)。`0`・`off` でそれぞれ前の動き。
+- 根拠は P の candp の「rcmix」(J4XT、analysis/candp_20261203)。新しい閾値は足していない。
+- 確かめ:
+  - check_default は 6 問とも基準と一致した。道筋が変わらないので `ref_default.json` は書き直していない (前の既定化の扱いと同じ)。
+  - cargo test は 453 通り。
+  - fuzz 5 本 (clique・vs_highs・fixed_charge・mcf・symmetric) × {1T, 4T} × 400 問で誤答 0 (`fuzz30/default_rcmix.txt`)。
+  - neos-662469 の 4T (種 1) で、既定のログが `ROOTCAP h: … in ticks, weight 0.382` (なめらかな形) になり、`ENOMOTO_MIP_ROOTCAP_SMOOTH=0` で前の形に戻ることを確かめた。
+- 29 節の combo5 の計測 (res_combo5.jsonl) は、この既定化の前の版で測っている。
