@@ -707,6 +707,37 @@ impl<L: MipLp> super::lcg::Host for LcgHost<'_, '_, L> {
     }
 }
 
+/// 試作 `ENOMOTO_MIP_CORE` ([`super::corerole`]): core の役の探索役から木の求解への問い合わせ。足した列 (OLL の新しい列) を含む解は
+/// 元の問題の列の数に切り詰めて渡す。ほかは [`LcgHost`] と同じ
+struct CoreHost<'s, 'a, L: MipLp> {
+    h: LcgHost<'s, 'a, L>,
+    n0: usize,
+}
+
+impl<L: MipLp> super::lcg::Host for CoreHost<'_, '_, L> {
+    fn limit(&self) -> f64 {
+        self.h.limit()
+    }
+    fn on_solution(&mut self, x: &[f64]) {
+        let n = self.n0.min(x.len());
+        let _ = self.h.s.try_incumbent(x[..n].to_vec());
+    }
+    fn leaf(&mut self, d: &super::domain::Domain) -> super::lcg::Leaf {
+        match self.h.leaf(d) {
+            super::lcg::Leaf::Feasible(x) => {
+                // 葉の解は元の問題の列の値。足した列は行 (s = Σ v) から決まるので、探索役には足した列を含む長さで返す
+                // (整数列は全部決まっているので、足した列の値は定義域の下限 = 上限)
+                let mut y = x;
+                for j in y.len()..d.lo.len() {
+                    y.push(d.lo[j]);
+                }
+                super::lcg::Leaf::Feasible(y)
+            }
+            other => other,
+        }
+    }
+}
+
 /// 試作 `ENOMOTO_MIP_LCG1` の `r`: 局所の被約費用固定の根拠の行 `Σ d_j x_j <= rhs` ([`Solver::rc_expl_row`])
 struct RcExplRow {
     /// 係数 (列の数だけ)
@@ -1318,6 +1349,9 @@ pub(super) struct Solver<'a, L: MipLp> {
     pub(super) hy_ts: Option<super::hybrid::Thompson>,
     /// 試作 `ENOMOTO_MIP_HYBRID` の `g`: 根の LCG の探索役 ([`Self::hybrid_lcg_run`]) と、前に回したときの暫定解の値
     hy_lcg: Option<super::lcg::Engine>,
+    /// 試作 `ENOMOTO_MIP_CORE` ([`super::corerole`]): core の役 (根の定義域から作って持ち続ける) と、作れなかった・終わった印
+    hy_core: Option<super::corerole::CoreRole>,
+    hy_core_off: bool,
     hy_lcg_z: Option<f64>,
     /// 前回の LCG の腕の 1 回の終わりの、LCG の節が木で効いた回数 ([`Solver::lcg_tree_uses`]) と、その 1 回が外れで当たりに直せるか
     hy_lcg_use: u64,
@@ -7344,6 +7378,8 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         hy_alns: None,
         hy_ts: None,
         hy_lcg: None,
+        hy_core: None,
+        hy_core_off: false,
         hy_lcg_z: None,
         hy_lcg_use: 0,
         hy_lcg_flip: false,
@@ -10123,6 +10159,74 @@ impl<'a, L: MipLp> Solver<'a, L> {
         self.hy_lcg_use = self.lcg_tree_uses();
         self.hy_lcg_flip = !hit;
         (t0.elapsed().as_secs_f64(), hit)
+    }
+
+    /// 試作 `ENOMOTO_MIP_CORE` (`t` の腕 [`super::hybrid::ARM_CORE`]): core の役を窓の秒 `secs` だけ続きから回す ([`super::corerole::CoreRole::pull`])。
+    /// 示した下界は `bisect_lb` (閉じる判定と時間切れの下界) と、口があれば `ENOMOTO_MIP_LBBOARD` の出どころ `core` に入れる。
+    /// 戻り値は (使った秒, 当たり)。当たりは示した下界が上がったか暫定解が良くなったか
+    fn hybrid_core_run(&mut self, secs: f64) -> (f64, bool) {
+        let t0 = Instant::now();
+        let p = self.p;
+        if self.hy_core.is_none() {
+            let mut dom = self.dom.clone();
+            dom.reset_to_root(p);
+            if !dom.propagate(p) {
+                self.hy_core_off = true;
+                return (t0.elapsed().as_secs_f64(), false);
+            }
+            let phase = self.lcg_phase();
+            match super::corerole::CoreRole::new(p, &dom, phase) {
+                Some(r) => self.hy_core = Some(r),
+                None => {
+                    self.hy_core_off = true;
+                    if self.params.verbose {
+                        eprintln!("MIP: CORE: not applicable (fewer than 2 integer objective terms or an unbounded objective term)");
+                    }
+                    return (t0.elapsed().as_secs_f64(), false);
+                }
+            }
+        }
+        let mut r = self.hy_core.take().unwrap();
+        let z = self.incumbent.as_ref().map(|(z, _)| *z);
+        let obj: Vec<(usize, f64)> = (0..p.n).filter(|&j| p.cost[j] != 0.0).map(|j| (j, p.cost[j])).collect();
+        let max_len = self.conflict_max_len_multi();
+        let dl = Instant::now() + Duration::from_secs_f64(secs.clamp(0.0, 1e9));
+        let deadline = self.deadline.map_or(dl, |d| d.min(dl));
+        let x0 = self.lcg_phase();
+        let n0 = r.n0();
+        let out = {
+            let mut h = CoreHost { h: LcgHost { s: self, x0 }, n0 };
+            r.pull(&mut h, deadline, max_len, &obj)
+        };
+        let b = r.bound();
+        if b > self.bisect_lb {
+            self.bisect_lb = b;
+        }
+        if let Some(bd) = &self.board {
+            bd.publish("core", b);
+        }
+        if r.done() {
+            self.hy_core_off = true;
+        }
+        if self.params.verbose {
+            eprintln!(
+                "MIP: CORE: {:.2}s cores {} sats {} conflicts {} decisions {} assumptions {} rebuilds {} ({:.2e} ticks) raised {}; {} (incumbent {:?})",
+                t0.elapsed().as_secs_f64(),
+                out.cores,
+                out.sats,
+                out.conflicts,
+                out.decisions,
+                out.n_assum,
+                out.rebuilds,
+                out.rebuild_ticks,
+                out.raised,
+                r.summary(),
+                self.incumbent.as_ref().map(|(z, _)| *z)
+            );
+        }
+        self.hy_core = Some(r);
+        let z2 = self.incumbent.as_ref().map(|(z, _)| *z);
+        (t0.elapsed().as_secs_f64(), out.raised || z2 != z)
     }
 
     /// LCG の探索役の印の付いた節が木で効いた回数 (ノード・試しを刈った + 境界を締めた。大域的な境界に直した長さ 1 の節も含む)
@@ -18718,8 +18822,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     // 試作 `ENOMOTO_MIP_HYBRID` の `l` ([`super::hybrid`]): 主と従の木のスレッドがそれぞれ自分の取り分で局所探索の役を回す。
                     // ヒューリスティクス役のスレッドがいても止めない (役は大近傍探索、こちらは局所探索で、取り分は各スレッドの時間の割合)。
                     // 証明の段階では回さない
-                    // `t` と `g` なら `l` がなくても LCG の探索役のために呼ぶ
-                    if (super::hybrid::has('l') || (super::hybrid::has('t') && super::hybrid::has('g'))) && node.depth > 0 && !self.params.submip && !proof_only() && !self.in_proof_phase() && self.fj_thread.is_none() {
+                    // `t` と `g` なら `l` がなくても LCG の探索役のために呼ぶ (`t` と試作 `ENOMOTO_MIP_CORE` なら core の役のために呼ぶ)
+                    if (super::hybrid::has('l') || (super::hybrid::has('t') && (super::hybrid::has('g') || super::corerole::core_on()))) && node.depth > 0 && !self.params.submip && !proof_only() && !self.in_proof_phase() && self.fj_thread.is_none() {
                         if super::hybrid::has('t') {
                             self.hybrid_ts_tick(1);
                         } else {
@@ -31872,7 +31976,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// 2 = 木の主の繰り返し (shaving)) で、木の窓が直前の役の 1 回以上になっていれば、木とこの呼び口で回せる役から Thompson 抽出で選び、
     /// 役なら窓と同じ長さだけ回す
     pub(super) fn hybrid_ts_tick(&mut self, hook: u8) {
-        use super::hybrid::{has, ARM_ALNS, ARM_DIVE, ARM_LCG, ARM_LS, ARM_NAMES, ARM_SHAVE};
+        use super::hybrid::{has, ARM_ALNS, ARM_CORE, ARM_DIVE, ARM_LCG, ARM_LS, ARM_NAMES, ARM_SHAVE};
         let now = self.start.elapsed().as_secs_f64();
         let z = self.incumbent.as_ref().map(|(z, _)| *z);
         // 根のカットのラウンドの合間 (hook 0) は、カットで上がった下界 (`root_cut_lb`) も含める。`global_lower_bound` は根の間は根の LP の値
@@ -31891,6 +31995,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // `g`: LCG の探索役 (根のカットの合間と木のノード。主のスレッドの外側の求解だけ。閉じた後は出さない)
         if has('g') && self.hy_max_pull > 0.0 && hook <= 1 && self.pool_tid == 0 && !self.params.submip && self.snap.is_none() && self.watch.is_none() && !self.dom.root_dead && !self.hy_lcg.as_ref().is_some_and(|e| e.closed()) {
             avail.push(ARM_LCG);
+        }
+        // 試作 `ENOMOTO_MIP_CORE`: core の役 (LCG の腕と同じ所。主のスレッドの外側の求解だけ。作れない・終わった後は出さない)
+        let core_arm = super::corerole::core_on() && self.hy_max_pull > 0.0 && hook <= 1 && self.pool_tid == 0 && !self.params.submip && self.snap.is_none() && self.watch.is_none() && !self.dom.root_dead && !self.hy_core_off;
+        if core_arm {
+            avail.push(ARM_CORE);
         }
         match hook {
             0 => {
@@ -31930,6 +32039,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 ts.prior[super::hybrid::ARM_TREE] = (2.0 - g, 1.0 + g);
             }
         }
+        // core の腕の事前: q = (目的の係数のうち整数列の項の割合) × 相対ギャップ で Beta(1 + q, 2 − q) (LCGGAP と同じ重さ 2、新しい母数なし)
+        if core_arm {
+            let q = super::corerole::CoreRole::int_share(self.p) * super::hybrid::rel_gap01(z, lb);
+            self.hy_ts.as_mut().unwrap().prior[ARM_CORE] = (1.0 + q, 2.0 - q);
+        }
         let Some((arm, w)) = self.hy_ts.as_mut().unwrap().decide(now, z, lb, &avail) else { return };
         let secs = w.min(0.5 * self.secs_left());
         let (used, hit) = if secs <= 0.0 {
@@ -31949,13 +32063,14 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 // ([`super::hybrid::Thompson::after`] の `len`)。最初の窓が「求解の始めからの秒」にならない (親の指示、GU3W の Bank・MIXSLICE と同じ考え)
                 ARM_DIVE => self.noderole_root_dive(0.5 * self.secs_left()),
                 ARM_LCG => self.hybrid_lcg_run(secs),
+                ARM_CORE => self.hybrid_core_run(secs),
                 _ => {
                     let (_, ok, used) = self.hybrid_shave_run(secs, lb, z);
                     (used, ok)
                 }
             }
         };
-        if arm != ARM_LCG {
+        if arm != ARM_LCG && arm != ARM_CORE {
             self.hy_max_pull = self.hy_max_pull.max(used);
         }
         let now2 = self.start.elapsed().as_secs_f64();
@@ -31966,8 +32081,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if self.params.verbose {
             let a = &ts.arms;
             eprintln!(
-                "MIP: HYBRID t: {} for {used:.2}s (window {w:.2}s), hit {hit}; arms hits/n tree {}/{} LS {}/{} ALNS {}/{} shave {}/{} dive {}/{} LCG {}/{}; secs tree {:.1} LS {:.1} ALNS {:.1} shave {:.1} dive {:.1} LCG {:.1} ({now2:.2}s)",
-                ARM_NAMES[arm], a[0].hits, a[0].n, a[1].hits, a[1].n, a[2].hits, a[2].n, a[3].hits, a[3].n, a[4].hits, a[4].n, a[5].hits, a[5].n, ts.secs[0], ts.secs[1], ts.secs[2], ts.secs[3], ts.secs[4], ts.secs[5]
+                "MIP: HYBRID t: {} for {used:.2}s (window {w:.2}s), hit {hit}; arms hits/n tree {}/{} LS {}/{} ALNS {}/{} shave {}/{} dive {}/{} LCG {}/{} core {}/{}; secs tree {:.1} LS {:.1} ALNS {:.1} shave {:.1} dive {:.1} LCG {:.1} core {:.1} ({now2:.2}s)",
+                ARM_NAMES[arm], a[0].hits, a[0].n, a[1].hits, a[1].n, a[2].hits, a[2].n, a[3].hits, a[3].n, a[4].hits, a[4].n, a[5].hits, a[5].n, a[6].hits, a[6].n, ts.secs[0], ts.secs[1], ts.secs[2], ts.secs[3], ts.secs[4], ts.secs[5], ts.secs[6]
             );
         }
     }

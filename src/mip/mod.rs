@@ -35,6 +35,7 @@ pub(crate) mod replay;
 pub(crate) mod pseudocost;
 pub(crate) mod solver;
 pub(crate) mod lbboard;
+pub(crate) mod corerole;
 pub(crate) mod fj;
 pub(crate) mod localmip;
 pub(crate) mod fjsub;
