@@ -56,3 +56,13 @@ P = MIPLIB の 58 問 (analysis/cbcimpl_20261029/probs.py) × 種 1〜3 × {1T, 
 - 版 BUILD2 = e1dfe21b8: cargo test 445 通過、check_default 6 問一致 (`r/check_default.out`)。
 - 設定 (`r/cfg.py`): def・rtc・hyb・all × {1T, 4T} × 58 問 × 種 1〜3、60 秒、1392 回。`r/plan.py 5` → 5 分担 (各 1.8 時間の見積り)。
 - 回し方: 1 節・2 節と同じで、`python analysis/candp_20261203/r/run.py K` (結果は `r/res_sK.jsonl`)。checkout は e1dfe21b8 以降で src が同じ版 (run.py が確かめる)。
+
+## 5. nubu の誤答と、その直しの確かめ
+
+- candp の hyb_t1 の neos-3083819-nubu 種 3 が「optimal 6313394」(既知の最適値 6307996) を返した (26b111523、1.7 秒・0 ノード)。
+- 原因 (Gm3w・GU3W、analysis/lcg_20261202 17 節・analysis/hybrid_20261202 27 節): 既定でオンの OBJPROBE `p` の、プロービングで学んだ含意の
+  読み違い (x2197 = 0 ⇒ x2799 = 1 の誤った辺を足していた)。HYBRID の `a`・`t` は暫定解を早く出して条件をそろえただけで、LCG・HYBRID の誤りではない。
+  既定の道の誤りなので、早く暫定解が出る問題では def でも起こりうる。Gm3w が直した (6c2b1c473)。
+- 確かめ (`nubu/`): 直しの入った b615fec16 で、neos-3083819-nubu を candp の 12 設定と取り直しの hyb・all (elrapgtu) × 種 1〜3 × {1T, 4T}、60 秒で 84 回。
+  84 回とも optimal 6307996 (誤答 0)。
+- 段階 1 の比は直しの前の版 (26b111523・e1dfe21b8) のもの。段階 2 (240 問) は直しの入った版で組む。
