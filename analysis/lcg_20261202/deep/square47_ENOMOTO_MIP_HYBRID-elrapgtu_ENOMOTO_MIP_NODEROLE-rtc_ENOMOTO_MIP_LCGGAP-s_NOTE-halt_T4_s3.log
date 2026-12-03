@@ -1,0 +1,47 @@
+MIP: VUBAGG 0 columns x = y from variable upper bound rows (0.09s)
+MIP_FOLD: integer groups: 1245 accepted, 45238 rejected (V_R rows 0; rejected for V_R 0, non-±1 0, TU 45238; net true accepted by net 0 work 8829242 over 40917, panics 0, cert fails 0)
+MIP_FOLD: no fold (n 95030 m 61591) in 18.712s (reason line 526, ratio 0.979)
+MIP: presolve: TREE2_FORCEQ added 0 doubleton equalities from forcing rows (0.00s)
+MIP: presolve: FORCEQ_INT added 0 doubleton equalities from forcing rows on a 0-1 column (0.36s)
+MIP: presolve: rows 61591 -> 2294, free columns 95030 -> 35733, nonzeros 27329856 -> 8471002, postsolve steps 0 (parallel columns merged: 0 integer, 0 continuous)
+MIP: early probing: 64 probed, 0 of 35733 free columns fixed (3.21s), not used
+MIP:   VB01: 17220 bound nodes in the implication graph < 0.65 x 35733 free integer columns: not used
+MIP: VBCLQ e: before the LP probing: no solution (1.12s)
+MIP: LP probing: the first LP stopped: IterationLimit (1.16s, limit 19.95s)
+MIP: enumeration presolve (after probing): 0 rows, 0 solutions, 0 fixed, 0 bounds tightened, 0 equivalent pairs, 0 new conflict pairs (0.08s)
+MIP: probing: equivalence pass with implications: 0 pairs found (2.40s), not used
+MIP: probing: 128 of 35690 binaries probed (1 passes), 0 fixed, 4 bounds tightened, 491722 implications (8.41s, cpu 0.00s, work 178, pwork 3078014911, chg 4)
+MIP: probing: PREPAR 4 threads, 10 windows, 128 of 128 probes from the windows
+MIP: probing: 0 equivalent binary pairs
+MIP: probing: CLQPRB=g: the default probing found 0 fixed, 4 tightened, 0 equivalent pairs (8.42s); redoing it with the implications
+MIP: ENUM_ADAPT: enumeration (after probing): gain 0 in 0.00s (18.91s elapsed) -> stop
+MIP: probing: equivalence pass with implications: 0 pairs found (2.73s), not used
+MIP: probing: 128 of 35690 binaries probed (1 passes), 0 fixed, 4 bounds tightened, 494931 implications (10.36s, cpu 4.01s, work 262073514, pwork 3135552801, chg 1216652)
+MIP: probing: 0 equivalent binary pairs
+MIP: probing: CLQPRB=s: gain ratio 1.000
+MIP: probing: CLQPRB=r: the implications found 0 fixed, 4 tightened, 0 equivalent pairs, not enough over the default; the default result is used
+MIP: ENUM_WHERE=loop: round 1: 0 fixed, 4 tightened, 0 new equivalent pairs, 0 new conflict pairs (19.12s)
+MIP: ENUM_ADAPT: loop round 1: gain 0 in 0.00s (12.83s elapsed) -> stop
+MIP: presolve again after probing: PRR_TIGHT: stopped (probing fixed 0, tightened 4 of 95030 columns)
+MIP: HYBRID e (side flow): time-shared FJ/LCG thread: arms hits/n LS 0/1 LCG 1/1
+MIP: HYBRID e (side flow): LCG 1 calls 10.95s, 1 solutions, best Some(30.0), closed false, longest step 6.010s
+MIP: HYBRID e (side flow): in parallel for 18.52s in 1 slices, 1 solutions, best Some(30.0), main windows 0/0 (32.69s)
+MIP: presolve: sparsified 184 rows (late)
+MIP: sparsify-late stats m 2294 n 95030 bincols 35690 changed 184 binonly 184 shrunk<=1 0 nnz 8471002 -> 8399814 gate 0.000 (f 0.000 b 1.000)
+MIP: presolve: DUALEQ made 0 rows equations (0 with two columns) (late, 0.05s)
+HNFPRE: round 0 eq 2252 int_eq 2252 rat_skip 0 comps 1 done 0 gave_up 1 cols 0 rank 0 fixes 0 congs 0 (gen 0, tighten 0, max_mod 0) infeasible false (1.006s) gave_up_why 0/1/0
+HNFPRE: round 0 tightened 0 columns
+CUTMIX clique edges total 1520140 rows 1272672 implonly 247468 implpairs 491722 bin 35690
+MIP: clique extension: 0 rows extended, 0 nonzeros added, 0 columns fixed, 0 duplicate and 0 dominated rows removed (1520140 edges, 2.69s) (stopped by the time limit or the stop signal)
+MIP: symmetry: skipped (the presolve passed the time limit, 41.29s)
+MIP: DEPEQ: equations 2252 (nonzeros 8469323), independent 2252, freed in the LP 0 (307.369s, work 481950096624), rows []
+MIP: DEPDROP s: no dependent equations (307.461s)
+MIP: ROWDOM: 17 dominated sides of 2294 rows (17 rows dropped, 0 ranged rows lose one side), 1482 pairs compared (0.273s)
+MIP: no time left after the presolve; returning TimeLimit without building the LP (with the start solution)
+MIP: SUBFIX summary: dives 0 sub-MIPs 0 accepted 0 root-infeasible retries 0 below 0.1 0; success 0 (mean rate NaN), infeasible 0 (mean rate NaN)
+MIP-INC 368.2301 3.000000000000000e1
+MIP: solve returned TimeLimit after 368.23s (time limit 60.00s)
+MIP: memory guard: copies not made: race 1 (limit 14.34 GB)
+MIP: POLISH_WARM: LPs 0 (replaced 0, not solved 0), leak estimates 0, 0.000s, 0 iters; uncertain estimates in the tree 0; uncertain at the end 0 (returned the verified solution 0, polished without the deadline 0 in 0.000s); final leak estimate 0.000e0 (added)
+MIP: polished the solution (368.23s)
+MIP: POLISH_STRICT=2: incumbent polishes 0 (replaced 0), 0.000s

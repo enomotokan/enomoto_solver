@@ -824,9 +824,22 @@ impl Domain {
 
     /// 伝播を待っている行をすべて処理する。矛盾がなければ真。
     pub fn propagate(&mut self, p: &MipProblem) -> bool {
+        self.propagate_impl(p, None).unwrap_or(!self.infeasible)
+    }
+
+    /// [`Self::propagate`] と同じだが、待ち行列から行・含意を 1 つ取り出すたびに `stop` を見て、真なら途中で止める
+    /// (時間の上限を守るため。1 周が長い問題で、止める合図・期限を固定点まで待たない)。止めたら `None`。
+    /// 締めた境界は正しいままで、残りの行は待ち行列に残る (次の呼び出しで続ける)。止めたときは固定点ではないので、
+    /// 呼び出し側はその結果で「閉じた」「実行不能」と判断しないこと。`Some(b)` は [`Self::propagate`] と同じ
+    pub fn propagate_stop(&mut self, p: &MipProblem, stop: &mut dyn FnMut() -> bool) -> Option<bool> {
+        self.propagate_impl(p, Some(stop))
+    }
+
+    fn propagate_impl(&mut self, p: &MipProblem, mut stop: Option<&mut dyn FnMut() -> bool>) -> Option<bool> {
         if self.infeasible {
-            return false;
+            return Some(false);
         }
+        let mut stopped = false;
         // `ENOMOTO_T_DOMAIN_PROP_WORK_MULT` (試作、CLQPRB): 伝播 1 回の手間の上限の倍率 (既定 20)
         let nnz_limit = tunable!("ENOMOTO_T_DOMAIN_PROP_WORK_MULT", 20usize, usize) * (p.m + p.n) + 100_000;
         let mut work = 0usize;
@@ -835,6 +848,12 @@ impl Domain {
             // 理由は記録しない (衝突解析では決定と同じに扱われるが、矛盾する境界の組としては正しいまま)
             if let Some(adj) = self.impl_adj.clone() {
                 while let Some(j) = self.impl_queue.pop() {
+                    if stop.as_mut().is_some_and(|f| f()) {
+                        // 取り出した含意は戻す (次の呼び出しで続ける)
+                        self.impl_queue.push(j);
+                        stopped = true;
+                        break;
+                    }
                     if self.lo[j] != self.up[j] {
                         continue;
                     }
@@ -874,7 +893,7 @@ impl Domain {
                         break;
                     }
                 }
-                if self.infeasible {
+                if self.infeasible || stopped {
                     break;
                 }
             }
@@ -919,6 +938,10 @@ impl Domain {
                     break;
                 }
             }
+            if stop.as_mut().is_some_and(|f| f()) {
+                stopped = true;
+                break;
+            }
             let Some(i) = self.queue.pop() else {
                 // `ENOMOTO_MIP_ROOT_OBJ_PROBE_HULL=2` の含意が待ち行列に残っていれば続ける (含意だけで動いた列が行を持たないとき)
                 if self.bimpl.is_some() && (!self.bimpl_queue.is_empty() || (self.impl_adj.is_some() && !self.impl_queue.is_empty())) {
@@ -951,7 +974,10 @@ impl Domain {
         // 走査した行の長さはまとめて足す (伝播の途中では読まないので、行ごとに足すのと同じ)
         DEBUG_WORK.with(|w| w.set(w.get() + work as u64));
         crate::ticks::add(crate::ticks::PROP, work as u64);
-        !self.infeasible
+        if stopped && !self.infeasible {
+            return None;
+        }
+        Some(!self.infeasible)
     }
 
     /// 行 `i` の (上限側, 下限側) から境界が締まりうるか (走査が必要か)。余裕が行の最大の幅以上なら、その側からは
