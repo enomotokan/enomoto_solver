@@ -9,7 +9,7 @@ prob, conf, th, seed = sys.argv[1], sys.argv[2], int(sys.argv[3]), int(sys.argv[
 tl = float(sys.argv[5]) if len(sys.argv) > 5 else 600.0
 CONFS = {"def": {}, "tgs": {"ENOMOTO_MIP_HYBRID": "tg", "ENOMOTO_MIP_LCGGAP": "s"}, "etgs": {"ENOMOTO_MIP_HYBRID": "etg", "ENOMOTO_MIP_LCGGAP": "s"},
          "lcg2": {"ENOMOTO_MIP_LCG2": "1"}}
-extra = CONFS.get(conf) or dict(kv.split("=", 1) for kv in conf.split(","))
+extra = CONFS[conf] if conf in CONFS else dict(kv.split("=", 1) for kv in conf.split(","))
 env = {k: v for k, v in os.environ.items() if not k.startswith("ENOMOTO_")}
 env.update(ENOMOTO_MIP_THREADS=str(th), ENOMOTO_T_MIP_SEED=str(seed), ENOMOTO_MIP_LOG="1", ENOMOTO_MIP_TRACE_INC="1", **extra)
 log = D / f"{prob}_{conf.replace('=', '-').replace(',', '_')}_T{th}_s{seed}.log"

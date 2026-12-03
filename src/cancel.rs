@@ -52,6 +52,10 @@ struct Baton {
     cv: std::sync::Condvar,
     /// 側 0 が一度でも番を譲ったか (譲らずに終われば、側 1 は解かない)
     passed: AtomicBool,
+    /// 試作 `ENOMOTO_MIP_G5SEQ_SCALE_CAP` (既定オフ、analysis/deep_chromatic_20261203 の 3 節): 両方の側を `head` (G5SEQ の上限) で止める
+    /// (どちらも結論を出せなければ内点法に切り替える、尺度の比べのない G5SEQ と同じ形)。今は側 0 に上限がなく、chromaticindex512-7 の
+    /// 1 スレッドでは尺度つきの写しが行き詰まった (13888 反復で Error) 後、尺度なしが 45617 反復 (128 秒) まで続いていた
+    cap_after_fail: bool,
 }
 
 impl IterRace {
@@ -68,6 +72,7 @@ impl IterRace {
             turn: std::sync::Mutex::new(0),
             cv: std::sync::Condvar::new(),
             passed: AtomicBool::new(false),
+            cap_after_fail: env_str!("ENOMOTO_MIP_G5SEQ_SCALE_CAP").is_some_and(|v| v != "0"),
         };
         Arc::new(IterRace { done: [std::sync::atomic::AtomicU64::new(u64::MAX), std::sync::atomic::AtomicU64::new(u64::MAX)], stopped: [AtomicBool::new(false), AtomicBool::new(false)], baton: Some(b) })
     }
@@ -84,6 +89,12 @@ impl IterRace {
                 }
                 self.pass_to(o);
                 self.wait_turn(side);
+            }
+            // `ENOMOTO_MIP_G5SEQ_SCALE_CAP`: どちらの側も `head` (G5SEQ の上限) を越えたら止める (番を渡すのはその前)。両方とも結論を出せなければ
+            // 呼び出し側 ([`crate::simplex::mip_lp`] の `seq_scale_race`) が内点法 + クロスオーバーに切り替える
+            if b.cap_after_fail && it > b.head {
+                self.stopped[side].store(true, Ordering::Release);
+                return true;
             }
         }
         let o = self.done[1 - side].load(Ordering::Acquire);
