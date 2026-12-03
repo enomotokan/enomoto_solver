@@ -308,6 +308,14 @@ pub(super) fn rhbudget_on() -> bool {
     env_def!("ENOMOTO_MIP_RHBUDGET", "1").is_some()
 }
 
+/// 試作 `ENOMOTO_MIP_RHBUDGET_SUB` (既定オフ、analysis/deep_puriri_20261203): [`rhbudget_on`] の予算 (その求解で使った LP の反復の割合、
+/// SCIP の `maxlpiterquot` と同じ形) を、サブ MIP の根の Pump・ダイビングにも使う (SCIP は入れ子の求解にも同じ規則が効く)。
+/// neos-2746589-doon では、根の並列のサブ MIP (root reduced cost) が自分の根で Pump・ダイビングに約 165 秒を使い (ダイビング 1 本 1.4 万反復)、
+/// 外側の求解はその間 木に入れなかった (サブ MIP の木は入って 8 秒で解を出した)
+pub(super) fn rhbudget_sub() -> bool {
+    env_str!("ENOMOTO_MIP_RHBUDGET_SUB").is_some_and(|v| v != "0" && v != "off")
+}
+
 pub(super) fn rheur(c: char) -> bool {
     env_def!("ENOMOTO_MIP_RHEUR", "es").is_some_and(|v| v.contains(c))
 }
@@ -6208,11 +6216,19 @@ pub fn solve(p: &MipProblem, params: MipParams) -> MipResult {
     // `ENOMOTO_MIP_DLSTRICT` の `z` ([`super::dlstrict`]): 外側の求解で前処理が時間を使い切った (残り 0) なら、LP・錠・FJ を作らずに
     // 時間切れ (解なし) を返す。開始解 (再スタート・TPRE など) があるときは今まで通り解く (受け取って返すため)。
     // square47 の 1T・60 秒は、前処理の後に LP を作る・錠を数える・根の FJ で約 3 秒期限を過ぎていた (analysis/overrun_20261202 の 11 節)
-    if super::dlstrict('z') && !params.submip && params.time_limit <= 0.0 && START_SOL.with(|s| s.borrow().is_none()) && !super::compsplit::in_child() {
+    // 開始解があれば、それが実行可能なら暫定解として時間切れで返す (LP・錠・FJ は作らない)。開始解があると解き始めていたので、
+    // square47 の 4T・60 秒 (HYBRID の副の流れが開始解を出す形) で、根の準備と LP を作るのに期限の後 1 秒かかっていた
+    // (analysis/hybrid_20261202 31 節)。実行可能でなければ解なしの時間切れ (呼び手が元の空間の予備の答え `tpre_orig` を持っていればそれを返す)
+    if super::dlstrict('z') && !params.submip && params.time_limit <= 0.0 && !super::compsplit::in_child() {
+        let start = START_SOL.with(|s| s.borrow_mut().take()).filter(|x| x.len() == p.n && p.is_feasible(x, FEASTOL));
         if params.verbose {
-            eprintln!("MIP: no time left after the presolve; returning TimeLimit without building the LP");
+            eprintln!(
+                "MIP: no time left after the presolve; returning TimeLimit without building the LP{}",
+                if start.is_some() { " (with the start solution)" } else { "" }
+            );
         }
-        return MipResult { status: MipStatus::TimeLimit, x: None, objective: None, best_bound: f64::NEG_INFINITY, nodes: 0, lp_iterations: 0 };
+        let objective = start.as_ref().map(|x| p.objective(x));
+        return MipResult { status: MipStatus::TimeLimit, x: start, objective, best_bound: f64::NEG_INFINITY, nodes: 0, lp_iterations: 0 };
     }
     // 試作 `ENOMOTO_MIP_DEPDROP`: 従属な等式を消した写しを解く (列は同じ)
     let q = depdrop(p, &params);
@@ -15407,7 +15423,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     // `ENOMOTO_MIP_RHBUDGET` ([`rhbudget_on`]、2026-11-20 から既定。analysis/rootlp_20261120): Pump・ダイビング 1 本の LP 反復の
                     // 予算を、この求解でここまでに使った LP の反復 W (根の LP と根のカット、Pump・ダイビングの前に 1 度だけ読む) の割合 + 1000 にする
                     // (SCIP の `maxlpiterquot`・`maxlpiterofs` の既定と同じ数: ダイビング 0.05、Pump 0.01)。共有の予算 (`b`・`s`) の代わり
-                    let rhb = rhbudget_on() && !self.params.submip && self.snap.is_none();
+                    // 試作 `ENOMOTO_MIP_RHBUDGET_SUB` ([`rhbudget_sub`]): サブ MIP の根でも同じ予算にする
+                    let rhb = rhbudget_on() && (!self.params.submip || rhbudget_sub()) && self.snap.is_none();
                     let rhb_w = self.lp.total_iterations() as f64;
                     let rhb_cap = |q: f64| (q * rhb_w) as u64 + tunable!("ENOMOTO_T_MIP_RHBUDGET_OFS", 1000u64, u64);
                     let pool = pool && !rhb;

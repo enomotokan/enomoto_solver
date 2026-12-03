@@ -126,6 +126,8 @@ pub(super) struct SideFlow {
     handle: Option<std::thread::JoinHandle<()>>,
     /// 2 スレッド以上で `g` のとき、FJ + Local-MIP と LCG を時分けする副の流れのスレッド ([`mt_ctl`])
     lcg_handle: Option<std::thread::JoinHandle<CtlOut>>,
+    /// [`mt_ctl`] がその都度出す解の写し (時間の上限を過ぎて [`Self::finish`] が待たずに戻るときに使う)
+    pub_sols: Arc<std::sync::Mutex<Vec<Vec<f64>>>>,
     /// 元の問題 (1 スレッドの LCG の探索役が使う)
     q: Arc<MipProblem>,
     t0: Instant,
@@ -148,6 +150,7 @@ impl SideFlow {
         let use_lcg = super::hybrid::has('g') && p.nint > 0;
         let mut lcg = None;
         let mut lcg_handle = None;
+        let pub_sols = Arc::new(std::sync::Mutex::new(Vec::new()));
         let (mut tx, mut rx) = (tx, rx);
         if mt && use_lcg {
             // `g`: FJ + Local-MIP と LCG の探索役を、副の流れの 1 本の中で時分けする ([`mt_ctl`])。使うスレッドの数は `g` なしと同じ
@@ -155,7 +158,7 @@ impl SideFlow {
             let (d_tx, _) = mpsc::channel::<Msg>();
             let (_, d_rx) = mpsc::channel::<Reply>();
             let real = (std::mem::replace(&mut tx, d_tx), std::mem::replace(&mut rx, d_rx));
-            lcg_handle = Some(mt_ctl(real.0, real.1, q.clone(), stop.clone(), seed, params.time_limit));
+            lcg_handle = Some(mt_ctl(real.0, real.1, q.clone(), stop.clone(), seed, params.time_limit, pub_sols.clone()));
         } else if mt {
             // 同時に回す: 止める合図 (前処理の終わり) か時間の上限まで
             let secs = if params.time_limit.is_finite() { params.time_limit } else { 1e9 };
@@ -164,7 +167,7 @@ impl SideFlow {
             lcg = SideLcg::new(p);
         }
         let st = St { tx, rx, ts: Thompson::new(seed, None, f64::NEG_INFINITY), sols: Vec::new(), slices: 0, secs: 0.0, rec0: super::premarg::count(), pre_z0: f64::INFINITY, side_best: f64::INFINITY, lcg, max_pull: 0.0 };
-        Some(SideFlow { st: Rc::new(RefCell::new(st)), stop, handle: Some(handle), lcg_handle, q, t0, mt, time_limit: params.time_limit, verbose: params.verbose })
+        Some(SideFlow { st: Rc::new(RefCell::new(st)), stop, handle: Some(handle), lcg_handle, pub_sols, q, t0, mt, time_limit: params.time_limit, verbose: params.verbose })
     }
 
     /// 1 スレッドで時分けするか
@@ -264,9 +267,36 @@ impl SideFlow {
         .ok()
         .expect("side flow still shared")
         .into_inner();
-        // 時分けの副の流れのスレッド (`g`): 止める合図で今の 1 回を終え、FJ のスレッドに終わりを送ってから戻る
-        let ctl = self.lcg_handle.take().and_then(|h| h.join().ok());
-        if self.mt && ctl.is_none() {
+        // 時分けの副の流れのスレッド (`g`): 止める合図で今の 1 回を終え、FJ のスレッドに終わりを送ってから戻る。
+        // ただし時間の上限を過ぎたら待たない (スレッドは自分で終わる)。LCG の 1 周 (伝播の固定点) は大きな問題で長く、square47 の 4T・60 秒では
+        // 1 周 7 秒で、待つと上限を 1〜5 秒越えていた (analysis/hybrid_20261202 31 節)。そのときはそれまでに出た解の写し (`pub_sols`) を使う
+        let deadline = self.time_limit.is_finite().then(|| self.t0 + std::time::Duration::from_secs_f64(self.time_limit.max(0.0)));
+        let mut detached = false;
+        let ctl = match self.lcg_handle.take() {
+            Some(h) => loop {
+                if h.is_finished() {
+                    break h.join().ok();
+                }
+                if deadline.is_some_and(|d| Instant::now() >= d) {
+                    detached = true;
+                    break None;
+                }
+                // 待ちの刻み (1 ミリ秒) は気づくまでの遅れだけで、判定には使わない
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            },
+            None => None,
+        };
+        if detached {
+            if let Ok(v) = self.pub_sols.lock() {
+                s.sols.extend(v.iter().cloned());
+            }
+            if self.verbose {
+                eprintln!("MIP: HYBRID e (side flow): past the time limit; not waiting for the side flow thread ({} solutions so far)", s.sols.len());
+            }
+            // FJ のスレッドも待たない (副の流れのスレッドが終わるときに終わりを送る)
+            self.handle.take();
+        }
+        if self.mt && ctl.is_none() && !detached {
             if let Ok(r) = s.rx.recv() {
                 s.slices += 1;
                 s.secs += r.used;
@@ -337,7 +367,7 @@ struct CtlOut {
 /// - 腕の 1 回: 局所探索は自然な単位 (FJ の 1 回か Local-MIP の 1 切れ)。LCG は次の再スタートまでで、局所探索の 1 回の最大の秒まで
 ///   (1 回の手間をほかの腕とそろえる。定数なし)。
 /// - 各腕を 1 回ずつ引いてから抽出する。当たりは、局所探索なら副の流れの最良が良くなった、LCG なら解が良くなったか閉じた
-fn mt_ctl(tx: mpsc::Sender<Msg>, rx: mpsc::Receiver<Reply>, q: Arc<MipProblem>, stop: Arc<AtomicBool>, seed: u64, tl: f64) -> std::thread::JoinHandle<CtlOut> {
+fn mt_ctl(tx: mpsc::Sender<Msg>, rx: mpsc::Receiver<Reply>, q: Arc<MipProblem>, stop: Arc<AtomicBool>, seed: u64, tl: f64, pub_sols: Arc<std::sync::Mutex<Vec<Vec<f64>>>>) -> std::thread::JoinHandle<CtlOut> {
     std::thread::Builder::new()
         .name("sideflow".into())
         .stack_size(64 << 20)
@@ -372,14 +402,21 @@ fn mt_ctl(tx: mpsc::Sender<Msg>, rx: mpsc::Receiver<Reply>, q: Arc<MipProblem>, 
                     let z = r.sols.iter().filter(|x| x.len() == q.n).map(|x| q.objective(x)).fold(f64::INFINITY, f64::min);
                     arms[0].record(z < side_best);
                     side_best = side_best.min(z);
+                    if let Ok(mut v) = pub_sols.lock() {
+                        v.extend(r.sols.iter().cloned());
+                    }
                     out_sols.extend(r.sols);
                     slices += 1;
                     secs_ls += r.used;
                     max_pull = max_pull.max(r.used);
                 } else {
                     let secs = if max_pull > 0.0 { max_pull.min(0.5 * left) } else { 0.5 * left };
+                    let n0 = lcg.as_ref().map_or(0, |l| l.sols.len());
                     let (_, hit) = lcg.as_mut().unwrap().run(&q, secs, left, Some(&stop), 1);
                     arms[1].record(hit);
+                    if let (Some(l), Ok(mut v)) = (lcg.as_ref(), pub_sols.lock()) {
+                        v.extend(l.sols[n0..].iter().cloned());
+                    }
                 }
             }
             let _ = tx.send(Msg::Quit);
