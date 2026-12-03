@@ -5,10 +5,11 @@ BUILD: 全分担をこのコミットの src でビルドして回す (run.py �
 - 候補 (CANDS) は def に 1 つずつ足した形。all は全部を足した形。
 - 片方のスレッドの数でしか道筋が変わらない候補は、そのスレッドの数だけで回す (ONLY)。
   ALNS_TREE0・G5SEQ_SCALE_CAP は 1T だけ (JJTM)、WAITPRUNE は 4T だけ (H7if、1T では何もしない)。
-- HYBRID 一式 combo7 (GU3W) は比べの途中。PENDING に置き、決まったら CANDS に移す (VBCLQ=eg も combo7 の結果と合わせて親が決める)。
+- HYBRID 一式 combo7 (GU3W) と VBCLQ=eg は候補の腕に入れる (親の決定)。all は combo7 なし、allc7 は combo7 あり。
+- BUILD は HJZ2 の 1a607e6e13 (HYBRID の未引きの腕を乱数で選ぶ)・7bc64dbec (成分分解の記録の直し)・ea1154bdb1 (H7if の単体テストの直し) 以降。
 - CUTMARG は入れない (親の決定、P の下見で =1・=t とも既定より遅い)。"""
 BUILD = "PENDING"  # 計測を始める前に先端のコミットを入れる
-OBJSTEP = {"ENOMOTO_MIP_OBJSTEP_DEC": "1", "ENOMOTO_MIP_OBJINT": "hfcl"}   # H7if、deep_triptim1_20261203 5・5.4 節 (まとめてよい)
+OBJSTEP = {"ENOMOTO_MIP_OBJSTEP_DEC": "1", "ENOMOTO_MIP_OBJINT": "hfcldr"}  # H7if、deep_triptim1_20261203 5・5.4・8 節 (親の決定: d・r も入れる、p は入れない)
 WAITPRUNE = {"ENOMOTO_MIP_WAITPRUNE": "1"}                               # H7if、deep_triptim1_20261203 6 節 (4T だけ)
 GAP1UW = {"ENOMOTO_MIP_GAP1": "uw"}                                      # JJTM、deep_chromatic_20261203 5 節 (既定 u に w を足す)
 TREE0 = {"ENOMOTO_MIP_ALNS_TREE0": "1"}                                  # JJTM、同 6.2 節 (1T だけ)
@@ -20,8 +21,8 @@ LSBO = {"ENOMOTO_MIP_LSBOOST": "o"}                                      # EwwjY
 CANDS = {"objstep": OBJSTEP, "waitprune": WAITPRUNE, "gap1uw": GAP1UW, "tree0": TREE0, "subfixs": SUBFIXS, "scap": SCAP,
          "rhbsub": RHBSUB, "vbclq": VBCLQ, "lsbo": LSBO}
 # CUTMARG は入れない (親の決定、2026-12-03: P の下見で =1・=t とも既定より遅い。deep_chromatic_20261203 8 節)
-PENDING = {"combo7": {"ENOMOTO_MIP_HYBRID": "elrapgtufn", "ENOMOTO_MIP_NODEROLE": "rtc", "ENOMOTO_MIP_LCGGAP": "su"},  # GU3W: または n を抜いた elrapgtuf (combo7x)
-           }
+# combo7 (GU3W、hybrid_20261202 39 節: 10 問で 1T 8 勝 3 敗・4T 4 勝 2 敗)。HJZ2 の 1a607e6e13 (未引きの腕を乱数で選ぶ) 以降の版で回す
+COMBO7 = {"ENOMOTO_MIP_HYBRID": "elrapgtufn", "ENOMOTO_MIP_NODEROLE": "rtc", "ENOMOTO_MIP_LCGGAP": "su"}
 ONLY = {"tree0": "t1", "scap": "t1", "waitprune": "t4"}
 ALL = {}
 for _e in CANDS.values():
@@ -29,6 +30,13 @@ for _e in CANDS.values():
         assert ALL.get(_k, _v) == _v, f"{_k} の値が食い違う"
         ALL[_k] = _v
 CANDS["all"] = ALL
+# all の腕は combo7 なし (all) と combo7 あり (allc7) を並べる (親の決定)。combo7 は単独の腕も置く
+CANDS["combo7"] = COMBO7
+ALLC7 = dict(ALL)
+for _k, _v in COMBO7.items():
+    assert ALLC7.get(_k, _v) == _v, f"{_k} の値が食い違う"
+    ALLC7[_k] = _v
+CANDS["allc7"] = ALLC7
 CFGS = {}
 for th in ("t1", "t4"):
     CFGS[f"def_{th}"] = {}
