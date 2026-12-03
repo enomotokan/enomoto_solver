@@ -10545,7 +10545,19 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // なり、役の 1 回が 13 秒あまり続いて木に入るのが遅れた。README 26 節)
         let natural = first || super::hybrid::has('u');
         let used0 = self.lcg_tree_uses();
-        let out = self.lcg_engine_run(&mut eng, f64::INFINITY, secs, if natural { 1 } else { u64::MAX });
+        let mut out = self.lcg_engine_run(&mut eng, f64::INFINITY, secs, if natural { 1 } else { u64::MAX });
+        // 試作 `HYBRID` の `u` と `w` が両方あるとき (親の依頼、analysis/lcg_20261202 23 節): 自然な単位 (再スタートの区切り) ごとに止め時を
+        // 見て、使った秒が w の長さ (`secs` = 窓 × 当たりの率の比) に届くまでは次の区切りへ続ける。`u` だけだと 1 回が再スタート 1 回
+        // (chromaticindex512 で約 0.1 秒) で止まり、w で長さを伸ばしても LCG の取り分が増えなかった。最初の 1 回は今までどおり 1 区切り
+        if natural && !first && super::hybrid::has('u') && super::hybrid::has('w') {
+            while out.end != super::lcg::End::Closed && !self.time_up() {
+                let left = secs - t0.elapsed().as_secs_f64();
+                if left <= 0.0 {
+                    break;
+                }
+                out = self.lcg_engine_run(&mut eng, f64::INFINITY, left, 1);
+            }
+        }
         let z2 = self.incumbent.as_ref().map(|(z, _)| *z);
         self.hy_lcg_z = z2;
         let closed = out.end == super::lcg::End::Closed;
