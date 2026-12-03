@@ -1,6 +1,6 @@
 """試作 `ENOMOTO_MIP_CUTMARG` (根のカットの回りを限界の効率で止める、README の 8 節) の前後比べ。
 組 (第 1 引数):
-  P      P の 58 問 × 1T × 種 1 × 60 秒、腕 def・cutmarg (根のカットの長い問題を探す下見)
+  P      P の 58 問 × 1T × 種 1 × 60 秒、腕 def・cutmarg・cutmarg_t (根のカットの長い問題を探す下見。cutmarg_t は限界値定理の形)
   puriri neos-3216931-puriri × {1T, 4T} × 種 1〜3 × 600 秒、腕 def・cutmarg
   chrom  chromaticindex512-7・1024-7 × 1T × 種 1〜3 × 600 秒、腕 all+cutmarg (all は README 7 節の組み合わせ)
   名前 秒 [問題...]  任意の問題を 1T × 種 1 × 秒で def・cutmarg
@@ -20,6 +20,7 @@ HERE = Path(__file__).resolve().parent
 OUT = HERE / "res_cutmarg.jsonl"
 ALL = {"ENOMOTO_MIP_G5SEQ_SCALE_CAP": "1", "ENOMOTO_T_MIP_G5SEQ_C": "0.1", "ENOMOTO_MIP_GAP1": "uw", "ENOMOTO_MIP_ALNS_TREE0": "1", "ENOMOTO_MIP_SUBFIX_SAME": "1"}
 CM = {"ENOMOTO_MIP_CUTMARG": "1"}
+CMT = {"ENOMOTO_MIP_CUTMARG": "t"}
 KEEP = re.compile(r"cut round [0-9]+: [0-9]+ cuts|CUTMARG|cut loop done|root cut time cap check|after root heuristics|TRSTAT|root LP [0-9]")
 
 
@@ -27,7 +28,7 @@ def plan(name):
     if name == "P":
         sys.path.insert(0, str(REPO / "analysis/confcut_20261124"))
         from probs import PROBS
-        return [(p, 1, 1, 60, a, e) for p in PROBS for a, e in (("def", {}), ("cutmarg", CM))]
+        return [(p, 1, 1, 60, a, e) for p in PROBS for a, e in (("def", {}), ("cutmarg", CM), ("cutmarg_t", CMT))]
     if name == "puriri":
         return [("neos-3216931-puriri", th, s, 600, a, e) for th in (1, 4) for s in (1, 2, 3) for a, e in (("def", {}), ("cutmarg", CM))]
     if name == "chrom":

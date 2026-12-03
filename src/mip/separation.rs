@@ -2803,13 +2803,17 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         };
                         let cost = (tk - tk0).max(1.0);
                         let e = gain / cost;
-                        let avg = (cutmarg.sum.1 > 0.0).then(|| cutmarg.sum.0 / cutmarg.sum.1);
+                        // `t` (限界値定理の形、親の直し 2026-12-03): 平均を「根の LP の後からの得の合計 ÷ 求解の始め (前処理を含む) からの手間」にする
+                        // (前処理・根の LP の手間はパッチに着くまでの移動の時間。それを含めた全体の平均の率を、この回りの限界の率が下回ったら止める)。
+                        // 手間の時計 ([`crate::ticks::total`]) はこのスレッドの始めからの和で、ソルバーの仕事は前処理から数える
+                        let avg = if cutmarg_travel() { Some(cutmarg.sum.0 / tk0.max(1.0)) } else { (cutmarg.sum.1 > 0.0).then(|| cutmarg.sum.0 / cutmarg.sum.1) };
                         let stop = avg.is_some_and(|a| e <= a);
                         if self.params.verbose {
                             eprintln!(
                                 "MIP: cut round {round}: CUTMARG gain {gain:.3e} cost {cost:.3e} efficiency {e:.3e} vs average {} ({}){}",
                                 avg.map_or("-".to_string(), |a| format!("{a:.3e}")),
                                 if z.is_some() { "phi" } else { "relative bound" },
+                                // (`t` では平均は求解の始めからの手間で割ったもの)
                                 if stop { " -> stop" } else { "" }
                             );
                         }
@@ -10718,6 +10722,12 @@ mod tabcmp_tests {
 fn cutmarg_on() -> bool {
     static F: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *F.get_or_init(|| env_str!("ENOMOTO_MIP_CUTMARG").is_some_and(|v| v != "0"))
+}
+
+/// 試作 `ENOMOTO_MIP_CUTMARG` の `t`: 比べの平均を求解の始めからの手間で割る (限界値定理の形)
+fn cutmarg_travel() -> bool {
+    static F: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *F.get_or_init(|| env_str!("ENOMOTO_MIP_CUTMARG").is_some_and(|v| v.contains('t')))
 }
 
 /// 試作 `ENOMOTO_MIP_CUTMARG` の記録
