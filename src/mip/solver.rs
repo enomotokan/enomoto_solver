@@ -1829,6 +1829,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     obj_prop_stats: [u64; 2],
     /// 試作 `ENOMOTO_MIP_GAP1` の `r`: 子の選び方で下・上を選んだ回数
     gap1_stats: [u64; 8],
+    /// `ENOMOTO_MIP_GAP1` の `w` (試作): 列ごとの、出る行の最も短い長さ (最初に使うときに作る)
+    ff_minlen: Vec<u32>,
     /// カットプールの伝播 ([`Self::propagate_cut_pool`]): 呼び出し回数、枝刈りしたノード数、締めた境界の数、時間 (ナノ秒)。
     cutpool_prop_stats: [u64; 4],
     /// 試作 `ENOMOTO_MIP_OPTFACE_PARCUTS` の `z`: カットプールにだけ入れる他の写しのカット ([`Self::optface_merge`] が置き、呼び出し側が入れる)
@@ -7672,6 +7674,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         rc_expl_nnz: 0,
         obj_prop_stats: [0; 2],
         gap1_stats: [0; 8],
+        ff_minlen: Vec::new(),
         cutpool_prop_stats: [0; 4],
         optface_pool_rows: std::cell::RefCell::new(Vec::new()),
         cpp: CutPropState::default(),
@@ -22937,13 +22940,37 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // `t` は同点の数を数えるだけ (並べ替えない)
         // `f` は同点の中を小数部の積 f (1 - f) の大きい順 (最も分数の列から) にする (`q` と両方なら `q` の後に `f`)
         let g1 = super::pseudocost::gap1();
-        if !cands.is_empty() && !self.params.submip && (g1.contains('q') || g1.contains('t') || g1.contains('f')) {
+        if !cands.is_empty() && !self.params.submip && (g1.contains('q') || g1.contains('t') || g1.contains('f') || g1.contains('w')) {
             let top = cands[0].2;
             let k = cands.iter().take_while(|c| c.2 >= top - 1e-6).count();
             self.gap1_stats[2] += 1;
             self.gap1_stats[3] += (k > 1) as u64;
             self.gap1_stats[4] += k as u64;
-            if k > 1 && (g1.contains('q') || g1.contains('f')) {
+            // `w` (試作、analysis/deep_chromatic_20261203 の 5 節): 同点の中を、列の出る行の最も短い長さの小さい順 (first fail。短い行の列ほど
+            // 固定が伝播で矛盾に届きやすい) にする。`q`・`f` より先に見る。chromaticindex512-7 では LP が全ノードで 1/3 のままで点数がそろい、
+            // 3 色で塗れない端の部品 (次数 2 の節点の行が 3 列、ほかは 4 列) への分枝が深さ 355〜503 まで来なかった
+            if k > 1 && g1.contains('w') {
+                if self.ff_minlen.is_empty() {
+                    self.ff_minlen = (0..self.p.n).map(|j| self.p.cols[j].iter().map(|&(i, _)| self.p.rows[i].len()).min().unwrap_or(usize::MAX) as u32).collect();
+                }
+                let first = cands[0].0;
+                if g1.contains('W') {
+                    // `W`: 今のノードの定義域で、行の中の固定されていない列の数の最小 (動的な first fail。直前の分枝の近くの行ほど少なく、探索が局所に留まる)
+                    // 第 1 の鍵は静的な行の長さ (`w`)、第 2 の鍵が今のノードの自由な列の数
+                    let (lo, up, p, ml) = (&self.dom.lo, &self.dom.up, self.p, &self.ff_minlen);
+                    let key = |j: usize| (ml[j], p.cols[j].iter().map(|&(i, _)| p.rows[i].iter().filter(|&&(c, _)| lo[c] < up[c]).count()).min().unwrap_or(usize::MAX));
+                    let mut keyed: Vec<((u32, usize), (usize, f64, f64))> = cands[..k].iter().map(|&c| (key(c.0), c)).collect();
+                    keyed.sort_by_key(|t| t.0);
+                    for (i, t) in keyed.into_iter().enumerate() {
+                        cands[i] = t.1;
+                    }
+                } else {
+                    let ml = &self.ff_minlen;
+                    cands[..k].sort_by_key(|c| ml[c.0]);
+                }
+                self.gap1_stats[5] += (cands[0].0 != first) as u64;
+            }
+            if k > 1 && !g1.contains('w') && (g1.contains('q') || g1.contains('f')) {
                 let (use_q, use_f) = (g1.contains('q'), g1.contains('f'));
                 let key = |s: &Self, j: usize, v: f64| {
                     let (d, u) = if use_q { s.queue.col_count(j) } else { (0, 0) };
