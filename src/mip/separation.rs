@@ -7747,6 +7747,23 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 push(Some(raw), &mut cands, self);
             }
         }
+        // 試作 `ENOMOTO_MIP_SMS` の `q`・`t` ([`super::sms`]、analysis/deep_murg_20261203): 単一機械の Queyranne の不等式・推移性の 3 つ組
+        if (super::sms::sms_has('q') || super::sms::sms_has('t')) && !self.params.submip {
+            if self.sms_machines.is_none() {
+                let mc = super::sms::detect(p);
+                if self.params.verbose {
+                    eprintln!("MIP: SMS: {} machines ({} jobs) for the Queyranne cuts", mc.len(), mc.iter().map(|m| m.s.len()).sum::<usize>());
+                }
+                self.sms_machines = Some(mc);
+            }
+            let mut cs = if super::sms::sms_has('q') { super::sms::queyranne_cuts(self.sms_machines.as_ref().unwrap(), &sglo, x) } else { Vec::new() };
+            if super::sms::sms_has('t') {
+                cs.extend(super::sms::triangle_cuts(self.sms_machines.as_ref().unwrap(), x));
+            }
+            for raw in cs {
+                push(Some(raw), &mut cands, self);
+            }
+        }
         // 試作 `ENOMOTO_MIP_SNFMODK` (既定では使わない): 余裕 0 の行の群全体からの CG カット ([`super::snfmodk::snfmodk_cg_cuts`])
         if super::snfmodk::snfmodk_has('c') && (!light || super::snfmodk::snfmodk_has('t')) && !self.params.submip {
             let t0 = std::time::Instant::now();
