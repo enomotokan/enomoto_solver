@@ -1,0 +1,11 @@
+--- filyouzicha_NuPBO/source_code/basis_pms.cpp	2026-12-02 10:19:42.811204839 +0000
++++ nupbo_no/basis_pms.cpp	2026-12-03 11:47:59.854646668 +0000
+@@ -425,7 +425,7 @@
+ 	for (i = 0; i < num_sclauses; i++)
+ 	{
+ 		c = soft_clause_num_index[i];
+-		tune_soft_clause_weight[c] = double(org_clause_weight[c] / tmp_avg_soft_clause_weight);
++		tune_soft_clause_weight[c] = double(org_clause_weight[c]); // pbls の切り分け: 正規化を外す
+ 		unit_weight[c] = initsoftw;
+ 	}
+ 
