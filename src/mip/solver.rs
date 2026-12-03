@@ -769,6 +769,9 @@ pub(super) struct Solver<'a, L: MipLp> {
     /// 試作 `ENOMOTO_MIP_OBJINT` の `c` ([`ObjLat`]): 目的値の取りうる範囲 `base + k s + [m, M]` と、整数部の列の印 (計算し直しに使う)
     pub(super) obj_lat: Option<ObjLat>,
     pub(super) obj_lat_mask: Option<std::sync::Arc<Vec<bool>>>,
+    /// 試作 `ENOMOTO_MIP_OBJINT` の `l`: Hermite 標準形の格子に使う整数の印と、最後に格子を出したときの大域的に固定された列の数
+    /// ([`Solver::refresh_obj_lat`] は固定が増えたときだけ出し直す)
+    obj_lat_hnf: Option<(std::sync::Arc<Vec<bool>>, usize)>,
     pub(super) start: Instant,
     /// 求解の開始時の [`super::cap_clock`] (根のカットのループの上限に使う)。
     pub(super) cpu0: f64,
@@ -7245,16 +7248,32 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
     // 試作 `ENOMOTO_MIP_OBJINT` の `c`: 整数部の刻みと連続部の幅 ([`ObjLat`])。刻みだけの形で表せないとき (連続部に幅がある・
     // 整数でない値に固定された列がある) は `obj_step` を使わず、刈り込み・報告の下界は `obj_lat` で取る
     // 診断 `ENOMOTO_MIP_OBJINT_C_NOSUB` (調べるとき用): サブ MIP では `c` を使わない
+    let mut obj_lat_hnf: Option<(std::sync::Arc<Vec<bool>>, usize)> = None;
     let (obj_lat, obj_lat_mask, obj_step) = if objint('c') && !(params.submip && env_str!("ENOMOTO_MIP_OBJINT_C_NOSUB").is_some()) {
         let mask = std::sync::Arc::new(p.implied_integers_ho2());
         let mut lat = ObjLat::of(p, &mask, &dom.lo, &dom.up);
         // 試作 `ENOMOTO_MIP_OBJINT` の `l` ([`super::hnf::objective_lattice`]): 整数列だけの等式の Hermite 標準形で、目的値の格子
         // `base + k s` (基点込み) を出す。今の格子が無いか、それより粗い (刻みが大きい) ときだけ置き換える
         if objint('l') || objlat_diag() {
-            let int_ok = vec![true; p.n];
-            let h = super::hnf::objective_lattice(p, &int_ok);
+            // 整数として扱う列: `l` だけなら整数列。`p` は主の側の暗黙の整数 (行の規則、どの実行可能解でも整数) も、`d` は双対の側の
+            // 暗黙の整数 (`implied_integers_ho2`、整数列を固定した連続の部分に整数の最適解がある。`c` の格子と同じ) も含める
+            let as_int = if objint('d') { mask.as_ref().clone() } else if objint('p') { p.implied_integers_opt(false) } else { p.is_int.clone() };
+            // 整数列だけなら、前処理の Hermite 標準形 ([`super::hnf::analyze`]) が同じ消去で出した格子を引く (行・列の数・目的が同じ問題のとき)。
+            // 引けなければ (前処理の後に行が変わった・`p`・`d`) ここで解く
+            let cached = if objint('p') || objint('d') { None } else { super::hnf::cached_objective_lattice(p) };
+            let h = cached.map(|(b, sv)| (b, sv, 0i128, 0usize, 0.0)).or_else(|| super::hnf::objective_lattice(p, &as_int));
+            if params.verbose && !params.submip && objint('l') {
+                eprintln!("MIP: OBJINT l: lattice {:?} ({})", h.map(|v| (v.0, v.1)), if cached.is_some() { "from the presolve HNF" } else { "solved here" });
+            }
+            obj_lat_hnf = Some((std::sync::Arc::new(as_int), (0..p.n).filter(|&j| p.col_lo[j] == p.col_up[j]).count()));
             if objlat_diag() && !params.submip {
                 let dec = env_str!("ENOMOTO_MIP_OBJSTEP_DEC").is_some();
+                // 暗黙の整数を含めたときの刻み (主の側だけ・双対の側も)
+                let hp = super::hnf::objective_lattice(p, &p.implied_integers_opt(false));
+                let hd = super::hnf::objective_lattice(p, &mask);
+                let fs = |v: Option<(f64, f64, i128, usize, f64)>| v.map_or("null".to_string(), |v| format!("{:e}", v.1));
+                let hc = super::hnf::cached_objective_lattice(p);
+                eprintln!("OBJLAT_DIAG2 {{\"hnf_p_s\":{},\"hnf_d_s\":{},\"hnf_p_secs\":{:.4},\"hnf_d_secs\":{:.4},\"hnf_cached_s\":{}}}", fs(hp), fs(hd), hp.map_or(0.0, |v| v.4), hd.map_or(0.0, |v| v.4), hc.map_or("null".to_string(), |v| format!("{:e}", v.1)));
                 eprintln!(
                     "OBJLAT_DIAG {{\"n\":{},\"m\":{},\"step\":{},\"lat_s\":{},\"hnf_s\":{},\"hnf_base\":{},\"hnf_d\":{},\"hnf_cols\":{},\"hnf_secs\":{:.4},\"dec\":{dec}}}",
                     p.n,
@@ -7319,6 +7338,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         obj_step,
         obj_lat,
         obj_lat_mask,
+        obj_lat_hnf,
         start,
         cpu0: super::cap_clock(),
         sep_par_cpu: 0.0,
@@ -9717,6 +9737,27 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// 大域的な固定は打ち切り値以下の解を全部残すので、締まった境界での範囲も暫定解より良い解を全部含む
     pub(super) fn refresh_obj_lat(&mut self) {
         let Some(mask) = self.obj_lat_mask.clone() else { return };
+        // 試作 `ENOMOTO_MIP_OBJINT` の `l`: 大域的に固定された列が増えていれば、Hermite 標準形の格子を大域的な境界で出し直す
+        // (固定された列は定数として基点へ移るので、刻みが粗くなることがある)。今の格子より粗いときだけ置き換える
+        if objint('l') {
+            if let Some((as_int, nfix0)) = self.obj_lat_hnf.clone() {
+                let nfix = (0..self.p.n).filter(|&j| self.dom.global_lo[j] == self.dom.global_up[j]).count();
+                if nfix > nfix0 {
+                    let h = super::hnf::objective_lattice_b(self.p, &as_int, (&self.dom.global_lo, &self.dom.global_up));
+                    self.obj_lat_hnf = Some((as_int, nfix));
+                    if let Some((base, sh, _, _, secs)) = h {
+                        let slack = 1e-9 * (base.abs() + 1.0);
+                        if self.obj_lat.is_none_or(|l| sh > l.s * (1.0 + 1e-9)) && 2.0 * slack < sh * (1.0 - 1e-6) {
+                            if self.params.verbose && !self.params.submip && self.snap.is_none() {
+                                eprintln!("MIP: OBJINT l: lattice refreshed with {nfix} fixed columns: {:?} -> step {sh:e}, base {base:.10e} ({secs:.3}s)", self.obj_lat.map(|l| l.s));
+                            }
+                            self.obj_lat = Some(ObjLat { s: sh, base, m: 0.0, mm: slack });
+                            return;
+                        }
+                    }
+                }
+            }
+        }
         if let Some(l) = ObjLat::of(self.p, &mask, &self.dom.global_lo, &self.dom.global_up) {
             // 試作 `ENOMOTO_MIP_OBJINT` の `l`: 等式から出した粗い格子 (刻みが大きい) は、係数だけの格子で上書きしない
             if objint('l') && self.obj_lat.is_some_and(|o| o.s > l.s * (1.0 + 1e-9)) {
@@ -20512,7 +20553,35 @@ impl<'a, L: MipLp> Solver<'a, L> {
     }
 
     /// 根の被約費用と現在の打ち切り値から、大域的に境界を締める。
+    /// 試作 `ENOMOTO_MIP_OBJINT` の `r` (既定では使わない、analysis/deep_triptim1_20261203 の 8 節): 固定の前に目的の格子を計算し直し
+    /// ([`Self::refresh_obj_lat`]、刈り込みの上限が格子の刻みで下がる)、固定で格子が変わった (刻みが出た・粗くなった・基点が動いた)
+    /// なら、同じ被約費用でもう一度固定する。格子は大域的な境界だけで決まり、固定は増える一方で列は有限なので終わる
     pub(super) fn root_redcost_fixing(&mut self) {
+        if !objint('r') || self.root_redcost.is_none() {
+            return self.root_redcost_fixing_once();
+        }
+        let key = |s: &Self| s.obj_lat.map(|l| (l.s.to_bits(), l.base.to_bits(), l.m.to_bits(), l.mm.to_bits()));
+        let nfix = |s: &Self| (0..s.p.n).filter(|&j| s.dom.global_lo[j] == s.dom.global_up[j]).count();
+        self.refresh_obj_lat();
+        let mut rounds = 0usize;
+        loop {
+            let (k0, f0) = (key(self), nfix(self));
+            self.root_redcost_fixing_once();
+            rounds += 1;
+            let (k1, f1) = (key(self), nfix(self));
+            // 格子は大域的な境界だけで決まるので、固定が増えなければ次の回の格子も同じで止まる
+            let _ = f0;
+            if k1 == k0 || self.root_redcost.is_none() {
+                if self.params.verbose && !self.params.submip && self.snap.is_none() && rounds > 1 {
+                    eprintln!("MIP: OBJINT r: reduced-cost fixing repeated {rounds} times (fixed columns {f1}, lattice {:?})", self.obj_lat.map(|l| l.s));
+                }
+                break;
+            }
+        }
+    }
+
+    /// [`Self::root_redcost_fixing`] の 1 回分。
+    fn root_redcost_fixing_once(&mut self) {
         let Some((z, list)) = self.root_redcost.take() else { return };
         let gap = self.prune_limit() - z;
         if gap.is_finite() && gap >= 0.0 {
