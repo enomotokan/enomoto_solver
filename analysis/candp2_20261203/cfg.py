@@ -5,7 +5,8 @@ BUILD: 全分担をこのコミットの src でビルドして回す (run.py �
 - 候補 (CANDS) は def に 1 つずつ足した形。all は全部を足した形。
 - 片方のスレッドの数でしか道筋が変わらない候補は、そのスレッドの数だけで回す (ONLY)。
   ALNS_TREE0・G5SEQ_SCALE_CAP は 1T だけ (JJTM)、WAITPRUNE は 4T だけ (H7if、1T では何もしない)。
-- CUTMARG (JJTM、値は下見の後に 1 か t) と HYBRID 一式 combo7 (GU3W) は比べの途中。PENDING に置き、決まったら CANDS に移す。"""
+- HYBRID 一式 combo7 (GU3W) は比べの途中。PENDING に置き、決まったら CANDS に移す (VBCLQ=eg も combo7 の結果と合わせて親が決める)。
+- CUTMARG は入れない (親の決定、P の下見で =1・=t とも既定より遅い)。"""
 BUILD = "PENDING"  # 計測を始める前に先端のコミットを入れる
 OBJSTEP = {"ENOMOTO_MIP_OBJSTEP_DEC": "1", "ENOMOTO_MIP_OBJINT": "hfcl"}   # H7if、deep_triptim1_20261203 5・5.4 節 (まとめてよい)
 WAITPRUNE = {"ENOMOTO_MIP_WAITPRUNE": "1"}                               # H7if、deep_triptim1_20261203 6 節 (4T だけ)
@@ -18,8 +19,8 @@ VBCLQ = {"ENOMOTO_MIP_VBCLQ": "eg"}                                      # GU3W�
 LSBO = {"ENOMOTO_MIP_LSBOOST": "o"}                                      # EwwjY、lsboost_20261202 11 節
 CANDS = {"objstep": OBJSTEP, "waitprune": WAITPRUNE, "gap1uw": GAP1UW, "tree0": TREE0, "subfixs": SUBFIXS, "scap": SCAP,
          "rhbsub": RHBSUB, "vbclq": VBCLQ, "lsbo": LSBO}
-PENDING = {"cutmarg": {"ENOMOTO_MIP_CUTMARG": "?"},  # JJTM: 下見の後に 1 か t
-           "combo7": {"ENOMOTO_MIP_HYBRID": "elrapgtufn", "ENOMOTO_MIP_NODEROLE": "rtc", "ENOMOTO_MIP_LCGGAP": "su"},  # GU3W: または n を抜いた elrapgtuf (combo7x)
+# CUTMARG は入れない (親の決定、2026-12-03: P の下見で =1・=t とも既定より遅い。deep_chromatic_20261203 8 節)
+PENDING = {"combo7": {"ENOMOTO_MIP_HYBRID": "elrapgtufn", "ENOMOTO_MIP_NODEROLE": "rtc", "ENOMOTO_MIP_LCGGAP": "su"},  # GU3W: または n を抜いた elrapgtuf (combo7x)
            }
 ONLY = {"tree0": "t1", "scap": "t1", "waitprune": "t4"}
 ALL = {}
