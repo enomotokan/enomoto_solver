@@ -14,11 +14,13 @@ TREE0 = {"ENOMOTO_MIP_ALNS_TREE0": "1"}                                  # JJTM�
 SUBFIXS = {"ENOMOTO_MIP_SUBFIX_SAME": "1"}                               # JJTM、同 7 節
 SCAP = {"ENOMOTO_MIP_G5SEQ_SCALE_CAP": "1"}                              # JJTM、同 3 節 (1T だけ、係数 C=0.1 は入れない)
 RHBSUB = {"ENOMOTO_MIP_RHBUDGET_SUB": "1"}                               # GATE、deep_puriri_20261203 4 節
-VBCLQ = {"ENOMOTO_MIP_VBCLQ": "eg"}                                      # GU3W (確かめ中)
+VBCLQ = {"ENOMOTO_MIP_VBCLQ": "eg"}                                      # GU3W、hybrid_20261202 36 節 (4ad6d3989)
 LSBO = {"ENOMOTO_MIP_LSBOOST": "o"}                                      # EwwjY、lsboost_20261202 11 節
 CANDS = {"objstep": OBJSTEP, "waitprune": WAITPRUNE, "gap1uw": GAP1UW, "tree0": TREE0, "subfixs": SUBFIXS, "scap": SCAP,
          "rhbsub": RHBSUB, "vbclq": VBCLQ, "lsbo": LSBO}
-PENDING = {"cutmarg": {"ENOMOTO_MIP_CUTMARG": "?"}, "combo7": {}}
+PENDING = {"cutmarg": {"ENOMOTO_MIP_CUTMARG": "?"},  # JJTM: 下見の後に 1 か t
+           "combo7": {"ENOMOTO_MIP_HYBRID": "elrapgtufn", "ENOMOTO_MIP_NODEROLE": "rtc", "ENOMOTO_MIP_LCGGAP": "su"},  # GU3W: または n を抜いた elrapgtuf (combo7x)
+           }
 ONLY = {"tree0": "t1", "scap": "t1", "waitprune": "t4"}
 ALL = {}
 for _e in CANDS.values():
