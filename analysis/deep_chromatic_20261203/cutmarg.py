@@ -26,7 +26,7 @@ KEEP = re.compile(r"cut round [0-9]+: [0-9]+ cuts|CUTMARG|cut loop done|root cut
 
 def plan(name):
     if name == "P":
-        sys.path.insert(0, str(REPO / "analysis/confcut_20261124"))
+        sys.path.insert(0, str(REPO / "analysis/cbcimpl_20261029"))
         from probs import PROBS
         return [(p, 1, 1, 60, a, e) for p in PROBS for a, e in (("def", {}), ("cutmarg", CM), ("cutmarg_t", CMT))]
     if name == "puriri":
