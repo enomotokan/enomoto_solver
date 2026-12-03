@@ -4876,13 +4876,14 @@ pub(crate) fn rootcap(c: char) -> bool {
 }
 
 /// [`rootcap`] の `h` 用: 外側の前処理の LP による固定の最初の LP の秒 (期限で止まったものも。f64 のビット、なければ 0)
-/// 試作 `ENOMOTO_MIP_ROOTCAP_SMOOTH` (既定では使わない、analysis/hybrid_20261202 13 節): 既定の `ROOTCAP` の `k` が根のヒューリスティクスに
+/// `ENOMOTO_MIP_ROOTCAP_SMOOTH` (analysis/hybrid_20261202 13 節。**2026-12-03 に既定にした (`ENOMOTO_MIP_MIXSLICE` と組、P の candp の「rcmix」、
+/// 利用者の承認)。`0`・`off` で前の動き。30 節**): 既定の `ROOTCAP` の `k` が根のヒューリスティクスに
 /// 上限をかけるかを「根の LP の壁時計の秒 × EACH > 時間の上限 × EACH_TL」の 0/1 で決めるのをやめる。根の LP の重さを手間 (決定的) で数え、
 /// 重み w = a / (a + b) で上限を割る (連続)。neos-662469 の 4T・60 秒は根の LP が壁時計で 1.01〜1.28 秒とこの境 (1.2 秒) の両側に散り、
 /// 木に入る時刻が 12 秒と 45〜50 秒に分かれていた
 pub(crate) fn rootcap_smooth() -> bool {
     static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *V.get_or_init(|| env_str!("ENOMOTO_MIP_ROOTCAP_SMOOTH").is_some_and(|v| v != "0"))
+    *V.get_or_init(|| env_def!("ENOMOTO_MIP_ROOTCAP_SMOOTH", "1").is_some())
 }
 
 pub(crate) static ROOTCAP_PROBE_SECS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -14947,7 +14948,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 // `k` だけ (`h` を書かない) なら、T の項 (`ENOMOTO_T_MIP_ROOTCAP_EACH` x T) が時間の上限の項 (`ENOMOTO_T_MIP_ROOTCAP_EACH_TL` x 時間の上限)
                 // を上回る (根の LP が重い) 問題だけ上限をかける。根の LP の軽い問題では時間の上限の床で根のサブ MIP を切らない (既定と同じ動き。
                 // 10teams: 床の 1 本 1.2 秒で LP face のサブ MIP が 0 ノードで止まり、既定なら見つかる最適値を逃していた。analysis/biglp_20261121 7.6・7.7 節)
-                // 試作 `ENOMOTO_MIP_ROOTCAP_SMOOTH` ([`rootcap_smooth`]): 根の LP の重さを手間 (`root_lp_ticks`、決定的) で数え、`k` の 0/1 の判定を
+                // `ENOMOTO_MIP_ROOTCAP_SMOOTH` ([`rootcap_smooth`]、既定): 根の LP の重さを手間 (`root_lp_ticks`、決定的) で数え、`k` の 0/1 の判定を
                 // 連続の重みにする (下で上限を重みで割る)
                 let smooth = rootcap_smooth() && rootcap('k');
                 let rc_t_lp = if smooth { self.root_lp_ticks.max(0.0) * 1e-9 } else { self.root_lp_secs.max(f64::from_bits(ROOTCAP_PROBE_SECS.load(std::sync::atomic::Ordering::Relaxed))) };
