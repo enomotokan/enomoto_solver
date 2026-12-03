@@ -5364,6 +5364,11 @@ fn heur_role_count(threads: usize) -> usize {
 }
 
 impl WorkPool {
+    /// 主が従を止める合図 (`stop`・`halt`) が立ったか (従が局所探索の補助のスレッドを待つ間に見る、[`Solver::t1primal_run`])
+    pub(super) fn stop_requested(&self) -> bool {
+        self.stop.load(std::sync::atomic::Ordering::Relaxed) || self.halt.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
     /// `ENOMOTO_MIP_TREE_RESTART` (試作): スレッド `tid` が共有の待ち行列とノードを受け渡したとき、そのスレッドが知らせた未処理の
     /// ノードの重み (`wtree`、64 ノードおきに [`Solver::publish_tree_weight`] で書く) を `dw` だけ動かす。共有の待ち行列の錠の中で
     /// 呼ぶ。動かさないと、出したノードを共有の待ち行列と出した側の古い重みの両方で数え、取ったノードはどちらにも数えない
@@ -10100,8 +10105,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 最初の 1 回は、それまでに引いたほかの腕の 1 回の最大の秒までにする (次の再スタートまでが長すぎる問題がある。supportcase6 の根で
         // 5 秒、親の報告。定数なし)
         let secs = if first && self.hy_max_pull > 0.0 { secs.min(self.hy_max_pull) } else { secs };
+        // 試作 `HYBRID` の `u`: 毎回を自然な単位 (次の再スタートまで) にする。窓の秒は上限だけ (根の直後の窓は根のカットのループの長さに
+        // なり、役の 1 回が 13 秒あまり続いて木に入るのが遅れた。README 26 節)
+        let natural = first || super::hybrid::has('u');
         let used0 = self.lcg_tree_uses();
-        let out = self.lcg_engine_run(&mut eng, f64::INFINITY, secs, if first { 1 } else { u64::MAX });
+        let out = self.lcg_engine_run(&mut eng, f64::INFINITY, secs, if natural { 1 } else { u64::MAX });
         let z2 = self.incumbent.as_ref().map(|(z, _)| *z);
         self.hy_lcg_z = z2;
         let closed = out.end == super::lcg::End::Closed;
@@ -15213,9 +15221,16 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         NODEROLE_STATS[0].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                         let before = self.incumbent.as_ref().map(|(z, _)| *z);
                         // 1 回の LP で分数の列を点数の順にまとめて固定する形 (SCIP の lpsolvefreq 0、`dive_scip`)。1 列ずつでは大きな問題で葉に着かない
+                        // 時間の上限も置く: この求解でここまでに使った秒と同じだけ (反復の上限 W と同じく、根の手間は高々 2 倍)。反復だけでは、
+                        // まとめて固定した LP が重い問題で W 反復に何十秒もかかる (comp07-2idx 4T で 42 秒、GU3W の hybrid_20261202 25.3 節)。
+                        // 名前は「… diving」にして、今のダイビングと同じく ROOTCAP の重いものの扱い ([`rootcap_heavy`]) を受ける
+                        let prev_stop = self.heur_stop;
+                        let stop = Instant::now() + crate::cancel::secs(self.start.elapsed().as_secs_f64());
+                        self.heur_stop = Some(prev_stop.map_or(stop, |d| d.min(stop)));
                         self.dive_scip = true;
-                        heur!("LP dive (NODEROLE)", self.dive(super::heuristics::DiveKind::Fractional, cap, bound));
+                        heur!("NODEROLE LP diving", self.dive(super::heuristics::DiveKind::Fractional, cap, bound));
                         self.dive_scip = false;
+                        self.heur_stop = prev_stop;
                         if self.incumbent.as_ref().map(|(z, _)| *z) != before {
                             NODEROLE_STATS[1].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                         }
@@ -31923,7 +31938,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             match arm {
                 ARM_LS => {
                     self.t1primal_start();
-                    self.t1primal_run(secs, hook == 0, (w, 0.0, 0.0, 0.0, 0.0)).unwrap_or((0.0, false))
+                    self.t1primal_run(secs, hook == 0, (w, 0.0, 0.0, 0.0, 0.0), has('u')).unwrap_or((0.0, false))
                 }
                 ARM_ALNS => {
                     let x = self.lp.col_values();
