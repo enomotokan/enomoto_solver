@@ -471,6 +471,27 @@ pub(super) struct XoOptions<'a> {
     pub ipm_point_only: bool,
 }
 
+/// 試作 `ENOMOTO_XO_INTFIRST` (既定では使わない、analysis/deep_triptim1_20261203 の 7 節): MIP の整数列の印 (構造の列の数の長さ)。
+/// MIP の求解が根の LP の前に置き ([`set_xo_int_hint`])、クロスオーバーは構造の列の数が合うときだけ使う ([`xo_int_hint`])。
+/// どのスレッドで内点法 + クロスオーバーを解いても同じに効くよう、スレッドごとでなくプロセスで 1 つ持つ (順の決め方にだけ使い、
+/// 合わない問題には使わないので、ほかの問題の LP に紛れても正しさは変わらない)
+static XO_INT_HINT: std::sync::RwLock<Option<std::sync::Arc<Vec<bool>>>> = std::sync::RwLock::new(None);
+
+/// [`XO_INT_HINT`] を置く (`None` で消す)。
+pub(crate) fn set_xo_int_hint(h: Option<std::sync::Arc<Vec<bool>>>) {
+    if let Ok(mut g) = XO_INT_HINT.write() {
+        *g = h;
+    }
+}
+
+/// 試作 `ENOMOTO_XO_INTFIRST` が有効で、置いた印の長さが構造の列の数 `n_orig` と合えば、その印。
+fn xo_int_hint(n_orig: usize) -> Option<std::sync::Arc<Vec<bool>>> {
+    if env_str!("ENOMOTO_XO_INTFIRST").is_none() {
+        return None;
+    }
+    XO_INT_HINT.read().ok()?.as_ref().filter(|h| h.len() == n_orig).cloned()
+}
+
 thread_local! {
     /// `vertex_only` で止めたときの (基底 (列番号、長さ m), 基底解 (全列。主実行可能でなければ `None`))。
     static XO_VERTEX: std::cell::RefCell<Option<(Vec<usize>, Option<Vec<f64>>)>> = const { std::cell::RefCell::new(None) };
@@ -1980,6 +2001,18 @@ pub(super) fn solve_ipm_crossover_with(std: &StdForm, xo: &XoOptions) -> Option<
         t0.extend(t1);
         cand_b = t0;
     }
+    // 試作 `ENOMOTO_XO_INTFIRST` ([`xo_int_hint`]): 基底の候補 B・D の中で、連続の列 (スラックを含む) を前に、整数の列を後ろに
+    // (段の中の並びはそのまま)。整数の列が基底に入りにくくなり、基底に選ばれなかった整数の列は境界へ押し出される (下の押し出しの順)
+    let int_hint = xo_int_hint(n_orig);
+    if let Some(h) = &int_hint {
+        let is_int = |j: usize| j < n_orig && h[j];
+        let (mut c0, c1): (Vec<usize>, Vec<usize>) = cand_b.iter().partition(|&&j| !is_int(j));
+        c0.extend(c1);
+        cand_b = c0;
+        let (mut d0, d1): (Vec<usize>, Vec<usize>) = cand_d.iter().partition(|&&j| !is_int(j));
+        d0.extend(d1);
+        cand_d = d0;
+    }
     // 基底の候補 B の列と行の二部マッチングから、B をブロック上三角に並べる順 (各列の非零の行にマッチした列を先に。強連結成分は
     // 1 かたまり) と、優先するピボット行 (マッチした行) を作る。三角の部分では消去もフィルも起きない。従来の順 (非零の少ない順)
     // で消去の手間が予算を超えたときだけ、この順で選び直す (下の `ENOMOTO_T_XO_LI_ELIM_BUDGET`)。
@@ -2218,6 +2251,12 @@ pub(super) fn solve_ipm_crossover_with(std: &StdForm, xo: &XoOptions) -> Option<
         3 => leftover.sort_by(|&a, &b| li_score(b).total_cmp(&li_score(a))),
         4 => leftover.sort_by(|&a, &b| li_score(a).total_cmp(&li_score(b))),
         _ => {}
+    }
+    // 試作 `ENOMOTO_XO_INTFIRST`: 整数の列を先に押し出す (それぞれの中の順は上のまま)
+    if let Some(h) = &int_hint {
+        let (mut a, b): (Vec<usize>, Vec<usize>) = leftover.iter().partition(|&&j| j < n_orig && h[j]);
+        a.extend(b);
+        leftover = a;
     }
     crate::phase_timing::record("xo_leftover", leftover.len() as f64);
     if debug {

@@ -160,7 +160,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let rate = |s: &Self| ints.iter().filter(|&&j| s.dom.lo[j] == s.dom.up[j]).count() as f64 / nint;
         // 試作 `ENOMOTO_MIP_GAP4` の `k`: locks の固定の伝播に前処理の含意 (`conflict_edges`) も使う (写しの定義域で固定し、終わったら戻す)。
         // 行の伝播だけでは、`q` の前処理が含意で見つけた矛盾を見落とし、サブ MIP の前処理ですぐ実行不能になっていた (neos-3216931-puriri)
-        let saved_dom = if label == "locks" && super::solver::gap4('k') && !p.conflict_edges.is_empty() {
+        // 試作 `ENOMOTO_MIP_LOCKS_IMPL` ([`locks_impl`]): `GAP4` の `k` のうち、含意を使った伝播だけ (やり直しはしない)
+        let saved_dom = if label == "locks" && (super::solver::gap4('k') || locks_impl()) && !p.conflict_edges.is_empty() {
             let mut d = self.dom.clone();
             d.add_implications(p.n, &p.conflict_edges);
             if !d.propagate(p) {
@@ -987,7 +988,9 @@ pub(super) fn vb01_fix_dom(p: &MipProblem, dom: &mut Domain, order: &[u32], tigh
 pub(crate) fn vbounds01_on_problem(p: &MipProblem, verbose: bool, time_limit: f64, seed: u64) -> Option<(f64, Vec<f64>)> {
     let t0 = std::time::Instant::now();
     let binary: Vec<bool> = (0..p.n).map(|j| p.is_int[j] && p.col_lo[j] >= 0.0 && p.col_up[j] <= 1.0).collect();
-    let g = super::clique::CliqueGraph::build_with(p.n, &p.rows, &p.row_lo, &p.row_up, &binary, &p.col_lo, &p.col_up, &p.conflict_edges);
+    // 前処理の期限・止めの合図 ([`super::presolve_stop`]) を、グラフを作る途中・固定の途中・変種の間で見る。止めたらそこまでの解を返す
+    // (サブ MIP の時間の上限も前処理の期限までの残りで切る。analysis/hybrid_20261202 35 節)
+    let g = super::clique::CliqueGraph::build_with_stop(p.n, &p.rows, &p.row_lo, &p.row_up, &binary, &p.col_lo, &p.col_up, &p.conflict_edges, &super::presolve_stop)?;
     let fb: Vec<bool> = (0..p.n).map(|j| p.is_int[j] && p.col_lo[j] == 0.0 && p.col_up[j] == 1.0).collect();
     let ints: Vec<usize> = (0..p.n).filter(|&j| p.is_int[j] && p.col_lo[j] < p.col_up[j]).collect();
     let cliques = if vb01_clq() { vb01_cliques(p, &p.col_lo, &p.col_up, &fb) } else { Default::default() };
@@ -1005,10 +1008,26 @@ pub(crate) fn vbounds01_on_problem(p: &MipProblem, verbose: bool, time_limit: f6
     }
     let mut best: Option<(f64, Vec<f64>)> = None;
     let (mut skip1, mut skip2) = (false, false);
-    let stop = || false;
+    let stop = super::presolve_stop;
+    // 試作 `ENOMOTO_MIP_VBCLQ` の `g` (既定オフ、analysis/hybrid_20261202 36 節): 解が出た後は、サブ MIP を回した変種が解を良くしなければ、
+    // 次の変種のサブ MIP は回さない (解が出るまでは回す)。1 本の時間の上限 × 変種の数 (時間の上限の 5% × 5 本) という決め打ちの取り分の代わりに、
+    // 当たり続ける間だけ続ける形 (割合を置かない)
+    let gate = super::solver::vbclq().is_some_and(|v| v.contains('g'));
+    let mut last_hit = true;
     for (tight, obj) in VB01_VARIANTS {
         if (obj == 1 && skip1) || (obj == 2 && skip2) {
             continue;
+        }
+        if super::presolve_stop() {
+            break;
+        }
+        // 解がまだなければ止めない (最初の変種が外れて後の変種が見つける問題がある: splice1k1 は 1 本目が外れ、後の変種が −121 を出す。
+        // 1 本目で止めると −3 で終わった)。解が出た後は、前のサブ MIP が良くしなかったら止める
+        if gate && best.is_some() && !last_hit {
+            if verbose {
+                eprintln!("MIP:   VB01: the previous sub-MIP did not improve the solution; the remaining variants are skipped (VBCLQ g)");
+            }
+            break;
         }
         let (bounds, all1, all2, log) = vb01_fix_dom(p, &mut dom, &order, tight, obj, &ints, &stop);
         if verbose {
@@ -1022,11 +1041,13 @@ pub(crate) fn vbounds01_on_problem(p: &MipProblem, verbose: bool, time_limit: f6
         let mut sub = p.clone();
         sub.col_lo = lo;
         sub.col_up = up;
-        let params = super::solver::MipParams { cutoff: best.as_ref().map_or(f64::INFINITY, |(z, _)| *z), ..super::solver::MipParams::submip_base(time_limit, 500, seed) };
+        let params = super::solver::MipParams { cutoff: best.as_ref().map_or(f64::INFINITY, |(z, _)| *z), ..super::solver::MipParams::submip_base(time_limit.min(super::presolve_secs_left().unwrap_or(f64::INFINITY)), 500, seed) };
         let r = super::solve_problem(&sub, params, true);
+        last_hit = false;
         if let Some(x) = r.x {
             let z = p.objective(&x);
             if p.is_feasible(&x, 1e-6) && best.as_ref().is_none_or(|(b, _)| z < *b) {
+                last_hit = true;
                 if verbose {
                     eprintln!("MIP:   {}: sub-MIP solution {z:.10e}", vb01_label(tight, obj));
                 }
@@ -1070,4 +1091,11 @@ pub(super) fn lpface_count(line: &str) {
 /// ([`super::solver::Solver::fix_then_submip`] の中)
 fn locks_exact() -> bool {
     env_str!("ENOMOTO_MIP_LOCKS_EXACT").is_some_and(|v| v != "0" && v != "off")
+}
+
+/// 試作 `ENOMOTO_MIP_LOCKS_IMPL` (既定オフ、analysis/deep_puriri_20261203): locks の固定の伝播に前処理の含意 (`conflict_edges`) も使う
+/// (`ENOMOTO_MIP_GAP4` の `k` のうちこの部分だけ。固定率を半分にするやり直しはしない)。neos-3216931-puriri では、行の伝播だけでは
+/// 含意と矛盾する固定を積み、locks のサブ MIP が根ですぐ実行不能になっていた (GAP4=k では 3 種とも locks が解を出した)
+fn locks_impl() -> bool {
+    env_str!("ENOMOTO_MIP_LOCKS_IMPL").is_some_and(|v| v != "0" && v != "off")
 }
