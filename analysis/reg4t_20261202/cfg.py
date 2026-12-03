@@ -39,3 +39,6 @@ CFGS = {"v021_t1": {}, "v021_t4": {}, "def_t1": {}, "def_t4": {}}
 CFGS.update({"dist_t1": {}, "dist_t4": {}})
 for t in ("t1", "t4"):
     CFGS.update({f"off-{k}_{t}": v for k, v in OFF.items()})
+# 手順 2 は配る作りで回す (README §4): 名前は dist-off-<外すもの>_tN (頭が dist なので run.py が .distenv で解く)
+for t in ("t1", "t4"):
+    CFGS.update({f"dist-off-{k}_{t}": v for k, v in OFF.items()})
