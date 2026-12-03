@@ -1,5 +1,5 @@
 """rel240b (段階 2) の集計 (analysis/rel240_20261202/summ.py の写し): python analysis/rel240b_20261203/summ.py [res_s*.jsonl ...] → 標準出力 (README の表の元)。
-比べる対: def/v021・sms/def・rseq/def (分子 / 分母、1 より小さければ分子が速い)。スレッド別 (1・4) と集合別 (M 186 問・240 問全部、problems.json)。
+比べる対: def/v021・sms/def (分子 / 分母、1 より小さければ分子が速い)。スレッド別 (1・4) と集合別 (M 186 問・240 問全部、problems.json)。
 計算は analysis/combo3_20261126/s2/summ.py と同じ:
 - 比: ずらし幾何平均の比 (ずらし 10 秒、解けない回 (時間切れ・killed・crash) は上限 600 秒で数える)。問題ごとの log の比の平均と 95% 区間
   (1.96 × 標準誤差)。種は 1 つなので、区間は問題の間のばらつきだけ。
@@ -92,7 +92,7 @@ for (p, c, s), r in sorted(R.items()):
             bad.append(f"{p} {c}: 最適値 {o} が既知の {sol['value']} と違う")
         if sol["kind"] in ("opt", "best") and o is not None and sol["value"] is not None and o < sol["value"] - 1e-6 * max(1.0, abs(sol["value"])):
             bad.append(f"{p} {c}: 解 {o} が既知の値 {sol['value']} より良い (MIPLIB は最小化)")
-PAIRS = [("def", "v021"), ("sms", "def"), ("rseq", "def")]
+PAIRS = [("def", "v021"), ("sms", "def")]
 for th in ("t1", "t4"):
     for a_, b_ in PAIRS:
         for (p, c, s), a in sorted(R.items()):
@@ -162,12 +162,12 @@ for th, name in (("t1", "1 スレッド"), ("t4", "4 スレッド")):
 # 解なしの後退の候補 (親の依頼、2026-12-02): def か cand が解なし (目的値なし、実行不能は除く) で、同じ (問題, スレッド) の v021 に解がある組。
 # de61ce3414 の DLSTRICT の `e` で COMPSPLIT を通る一部の問題が解なしで終わる (lectsched-5-obj・academictimetablesmall の 4T、Gm3w が直す)。
 # 直した版でこの組だけ 3 設定そろえて取り直す予定なので一覧にする
-print("\n== def・sms・rseq が解なしで、v021 に解がある組")
+print("\n== def・sms が解なしで、v021 に解がある組")
 for th in ("t1", "t4"):
     for p in sorted({p for (p, c, s) in R if c == f"v021_{th}"}):
         v = R.get((p, f"v021_{th}", 1))
         if v is None or obj(v) is None: continue
-        miss = [c for c in ("def", "sms", "rseq") if (p, f"{c}_{th}", 1) in R and obj(R[(p, f"{c}_{th}", 1)]) is None and st(R[(p, f"{c}_{th}", 1)]) != "infeasible"]
+        miss = [c for c in ("def", "sms") if (p, f"{c}_{th}", 1) in R and obj(R[(p, f"{c}_{th}", 1)]) is None and st(R[(p, f"{c}_{th}", 1)]) != "infeasible"]
         if miss:
             print(f"   {p} {th}: " + "; ".join(f"{c} {desc(R[(p, f'{c}_{th}', 1)])}" for c in miss) + f" / v021 {desc(v)} 目的値 {obj(v)}")
 

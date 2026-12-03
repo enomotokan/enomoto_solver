@@ -1,4 +1,4 @@
-"""rel240b (段階 2: 新しい既定を 240 問で PyPI 0.2.1 と比べる) の分担を回す (analysis/rel240_20261202/run.py の写し。組を 4 設定にした):
+"""rel240b (段階 2: 新しい既定を 240 問で PyPI 0.2.1 と比べる) の分担を回す (analysis/rel240_20261202/run.py の写し。設定を v021・def・sms にした):
 python analysis/rel240b_20261203/run.py K (shards.json の K 番目の (問題, 設定, 種, 秒) を順に解き、res_sK.jsonl に足す)。
 止めても同じコマンドで続きから回る (同じ (問題, 設定, 種) の行があれば飛ばす。crash・取得失敗の行は次の回にやり直す。
 ただし外から -9 で殺された crash (台のメモリ不足の OOM) が 2 回そろった回は、crash で確定してやり直さない)。
@@ -6,10 +6,10 @@ python analysis/rel240b_20261203/run.py K (shards.json の K 番目の (問題, 
 設定は cfg.py。名前が _t1 で終われば 1 スレッド、_t4 なら 4 スレッド。
 - v021 は `<repo>/.v021env/bin/python` (scripts/setup_pypi.sh 0.2.1 <wheel> で作る) で同じ worker を動かす。始めに版が 0.2.1 かを確かめ、
   違えば止まる。PYTHONPATH は外す (今の版の python/ を読ませない)。
-- def・sms・rseq はこの python (pip install -e . した今の版)。
-- 暫定解の履歴を行の result.trace ([[秒, 値], ...]、秒は求解の呼び出しの始まりから) に残す (ENOMOTO_MIP_TRACE_INC、def・sms・rseq だけ。v021 は空)。
+- def・sms はこの python (pip install -e . した今の版)。
+- 暫定解の履歴を行の result.trace ([[秒, 値], ...]、秒は求解の呼び出しの始まりから) に残す (ENOMOTO_MIP_TRACE_INC、def・sms だけ。v021 は空)。
 
-分担の組み替え: takeover.json に {"K": N} があれば、分担 K の終わりの N 組 (4 設定で 1 組) を手伝いに渡す。
+分担の組み替え: takeover.json に {"K": N} があれば、分担 K の終わりの N 組 (takeover は回の数) を手伝いに渡す。
 - 持ち主 (run.py K): 渡した N 組を回さない。takeover.json は始めるときに読む (書き換えたら、取り込んでから同じコマンドで回し直す)。
 - 手伝い (run.py K --tail): 渡された N 組だけを、終わりの組から逆順に res_sK_tail.jsonl に足す。止めても同じコマンドで続きから回る。"""
 import json, os, subprocess, sys, tempfile, time
@@ -20,7 +20,7 @@ sys.path.insert(0, str(WT / "scripts"))
 sys.path.insert(0, str(D))
 import run_miplib_benchmark as rb  # noqa: E402
 from cfg import CFGS  # noqa: E402
-G = 4  # 1 組の回の数 (v021・def・sms・rseq)
+G = 1  # takeover.json の数は回の数 (組の大きさは問題で違う: v021・def は全問、sms は SMS=p の働く問題だけ)
 TAIL = "--tail" in sys.argv
 # 取り直し (`--retake=印`、例 `--retake=sq47`): 行に "retake": 印 を付ける (summ.py が元の行と差し替える)。分担表と出力は引数で渡す
 RETAKE = next((x.split("=", 1)[1] for x in sys.argv if x.startswith("--retake=")), None)
