@@ -10299,6 +10299,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let mut d = p.cost.clone();
         let mut konst = 0.0f64;
         let mut err = 0.0f64;
+        // 側が無限の行に付いた双対 (LP の数値誤差ほどの値) は 0 として扱う (どんな y でも不等式は成り立つので、正しさは変わらない)
+        let mut dropped_rows = 0usize;
         for (i, &yi) in y.iter().enumerate().take(self.lp.num_rows()) {
             if yi == 0.0 {
                 continue;
@@ -10306,7 +10308,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let (lo, up) = self.lp.row_bounds(i);
             let b = if yi > 0.0 { lo } else { up };
             if !b.is_finite() {
-                return None;
+                dropped_rows += 1;
+                continue;
             }
             konst += yi * b;
             err += yi.abs() * (1.0 + b.abs());
@@ -10317,16 +10320,25 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
         }
         let mut dmax = 0.0f64;
+        let mut inf_cols = 0usize;
         for (j, &dj) in d.iter().enumerate() {
             if dj == 0.0 {
                 continue;
             }
             let b = if dj > 0.0 { dom.lo[j] } else { dom.up[j] };
             if !b.is_finite() {
-                return None;
+                inf_cols += 1;
+                continue;
             }
             err += dj.abs() * (1.0 + b.abs());
             dmax = dmax.max(dj.abs());
+        }
+        if inf_cols > 0 {
+            // 向きの側の境界が無限の列に被約費用が残った: dᵀx に下界が無い (y を作り直す手は無いので、付け直しはしない)
+            if self.params.verbose {
+                eprintln!("MIP: CORE: reduced-cost objective unavailable: {inf_cols} columns with a nonzero reduced cost toward an infinite bound ({dropped_rows} duals on infinite row sides set to 0)");
+            }
+            return None;
         }
         let tol = tunable!("ENOMOTO_T_MIP_PROOF_NUM_TOL", 1e-9, f64);
         let base = p.offset + konst - err * tol;
