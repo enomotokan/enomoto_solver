@@ -66,3 +66,6 @@ for t in ("t1", "t4"):
         CFGS[f"dist-mg0no{n.lower()}_{t}"] = {f"ENOMOTO_MIP_{n}": "0"}
 for t in ("t1", "t4"):
     CFGS[f"dist-mgsrnorowdom_{t}"] = {"ENOMOTO_MIP_MEMGUARD_PRE": "sr", "ENOMOTO_MIP_ROWDOM": "0"}
+for t in ("t1", "t4"):
+    CFGS[f"dist-mgsnorowdom_{t}"] = {"ENOMOTO_MIP_MEMGUARD_PRE": "s", "ENOMOTO_MIP_ROWDOM": "0"}
+    CFGS[f"dist-mgrnorowdom_{t}"] = {"ENOMOTO_MIP_MEMGUARD_PRE": "r", "ENOMOTO_MIP_ROWDOM": "0"}
