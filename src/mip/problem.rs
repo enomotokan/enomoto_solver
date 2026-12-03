@@ -523,8 +523,14 @@ impl MipProblem {
     }
 }
 
-/// 係数 (絶対値) の共通の刻み: 1〜1000 倍 (11 通り) して全部整数になれば、その gcd を倍率で割ったもの。
+/// 係数 (絶対値) の共通の刻み: 1〜1000 倍 (11 通り) して全部整数になれば、その gcd を倍率で割ったもの ([`step_of_coefs_table`])。
+/// 見つからなければ、試作 `ENOMOTO_MIP_OBJSTEP_DEC` なら 10 進表記の形 ([`step_of_coefs_dec`])。
 fn step_of_coefs(coefs: &[f64]) -> Option<f64> {
+    step_of_coefs_table(coefs).or_else(|| if env_str!("ENOMOTO_MIP_OBJSTEP_DEC").is_some() { step_of_coefs_dec(coefs) } else { None })
+}
+
+/// [`step_of_coefs`] の倍率の表の形 (環境変数によらない)。
+fn step_of_coefs_table(coefs: &[f64]) -> Option<f64> {
     if coefs.is_empty() {
         return None;
     }
@@ -545,17 +551,13 @@ fn step_of_coefs(coefs: &[f64]) -> Option<f64> {
         }
     }
     let _ = minc;
-    // 試作 `ENOMOTO_MIP_OBJSTEP_DEC` (既定では使わない、analysis/deep_triptim1_20261203): 上の倍率の表で見つからなければ、係数を
-    // 10 進の最短表記 (Rust の `{}`、例 0.0001・1.3) に戻し、分子の gcd と 10 の冪の分母から刻みを正確に出す (倍率の表に頼らない)。
-    // triptim1 の目的は 0.0001〜1.3 の係数の整数列の和で、刻み 1e-4 が表 (1000 倍まで) から漏れ、4 スレッドで最適値の解があっても
-    // 下界 22.8680875 と 22.8681 の差が閉じなかった
-    if env_str!("ENOMOTO_MIP_OBJSTEP_DEC").is_some() {
-        return step_of_coefs_dec(coefs);
-    }
     None
 }
 
-/// [`step_of_coefs`] の試作 `ENOMOTO_MIP_OBJSTEP_DEC` の形: 各係数を最短の 10 進表記 `m × 10^-k` にし、分母をそろえて分子の gcd を取る。
+/// [`step_of_coefs`] の試作 `ENOMOTO_MIP_OBJSTEP_DEC` (既定では使わない、analysis/deep_triptim1_20261203 の 5 節) の形: 倍率の表で
+/// 見つからないとき、各係数を最短の 10 進表記 `m × 10^-k` (Rust の `{}`、例 0.0001・1.3) にし、分母をそろえて分子の gcd を取る
+/// (倍率の表に頼らない)。triptim1 の目的は 0.0001〜1.3 の係数の整数列の和で、刻み 1e-4 が表 (1000 倍まで) から漏れ、4 スレッドで
+/// 最適値の解があっても下界 22.8680875 と 22.8681 の差が閉じなかった。
 /// 分母の桁 `k` が i128 に収まらない (小数部が 18 桁を超える) 係数があれば `None`。出した刻みで各係数が割り切れることを、
 /// 表の形と同じ許容 (`1e-9 × max(|c / s|, 1)`) で確かめる。
 /// 正の有限な値 `c` の最短の 10 進表記 (Rust の `{:e}`) を `(分子, 小数部の桁数 k)` (c = 分子 × 10^-k) にする。
@@ -689,8 +691,8 @@ mod tests {
     fn step_of_coefs_dec_cases() {
         let s = super::step_of_coefs_dec(&[1.0, 1.0, 1.0, 0.001, 0.001, 0.005, 0.0001, 1.3]).unwrap();
         assert!((s - 1e-4).abs() < 1e-15, "{s}");
-        // 表の形 (1000 倍まで) では出ない
-        assert_eq!(super::step_of_coefs(&[1.0, 0.0001, 1.3]), None);
+        // 表の形 (1000 倍まで) では出ない (環境変数 `ENOMOTO_MIP_OBJSTEP_DEC` によらない形で確かめる)
+        assert_eq!(super::step_of_coefs_table(&[1.0, 0.0001, 1.3]), None);
         assert!((super::step_of_coefs_dec(&[6.0, 9.0, 15.0]).unwrap() - 3.0).abs() < 1e-12);
         assert!((super::step_of_coefs_dec(&[2.5, 0.75]).unwrap() - 0.25).abs() < 1e-12);
         assert!((super::step_of_coefs_dec(&[1e6, 3e6]).unwrap() - 1e6).abs() < 1e-6);
