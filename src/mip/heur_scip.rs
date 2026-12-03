@@ -173,6 +173,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let pos = self.dom.stack_len();
         let work0 = self.dom.debug_work();
         let work_cap = 20 * p.rows.iter().map(|r| r.len() as u64).sum::<u64>() + 1_000_000;
+        // 試作 `ENOMOTO_MIP_LOCKS_EXACT` (既定オフ、analysis/deep_puriri_20261203): 固定を 1 本ずつ積み、伝播の後に固定率を見る。
+        // その 1 本 (と伝播) で目標を越えるなら、その 1 本だけを戻して次の候補へ進み、目標にちょうど届いたら止める (16 本ごとに見る
+        // 前の形は、伝播で一度に多く固まると目標を大きく越え (neos-3216931-puriri で 0.65 → 0.89)、サブ MIP がすぐ実行不能になった)
+        let exact = locks_exact() && label == "locks";
+        let mut counted = if exact { vec![false; p.n] } else { Vec::new() };
+        let mut nfixed = 0usize;
+        let mut fresh: Vec<usize> = Vec::new();
         for (k, &(j, v)) in fixes.iter().enumerate() {
             if k % 64 == 0 && (self.time_up() || self.dom.debug_work() - work0 > work_cap) {
                 break;
@@ -185,6 +192,29 @@ impl<'a, L: MipLp> Solver<'a, L> {
             self.dom.tighten_upper(p, j, v);
             if !self.dom.propagate(p) {
                 self.dom.backtrack_to(p, before);
+                continue;
+            }
+            if exact {
+                // この 1 本と伝播で新たに固定された整数列 (始めに自由だったもの)
+                fresh.clear();
+                for t in before..self.dom.stack_len() {
+                    let c = self.dom.trail_entry(t).0;
+                    if p.is_int[c] && !counted[c] && self.dom.lo[c] == self.dom.up[c] {
+                        counted[c] = true;
+                        fresh.push(c);
+                    }
+                }
+                if (nfixed + fresh.len()) as f64 > stop_rate * nint && nfixed > 0 {
+                    for &c in &fresh {
+                        counted[c] = false;
+                    }
+                    self.dom.backtrack_to(p, before);
+                    continue;
+                }
+                nfixed += fresh.len();
+                if nfixed as f64 >= stop_rate * nint {
+                    break;
+                }
                 continue;
             }
             if k % 16 == 0 && rate(self) >= stop_rate {
@@ -1034,4 +1064,10 @@ pub(super) fn lpface_count(line: &str) {
             let _ = writeln!(w, "{line}");
         }
     }
+}
+
+/// 試作 `ENOMOTO_MIP_LOCKS_EXACT` (既定オフ、analysis/deep_puriri_20261203): locks の固定を 1 本ずつ積み、固定率が目標を越える 1 本は戻す
+/// ([`super::solver::Solver::fix_then_submip`] の中)
+fn locks_exact() -> bool {
+    env_str!("ENOMOTO_MIP_LOCKS_EXACT").is_some_and(|v| v != "0" && v != "off")
 }
