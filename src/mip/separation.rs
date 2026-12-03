@@ -4181,7 +4181,14 @@ impl<'a, L: MipLp> Solver<'a, L> {
             // 試作 `ENOMOTO_MIP_NODEROLE` の `c`: LP の潜りの役も同じ所で回す
             // 試作 `ENOMOTO_MIP_CORE` (`t` のとき): core の役も同じ所で回す
             if (super::hybrid::has('r') || super::hybrid::has('a') || super::solver::noderole('c') || (super::hybrid::has('t') && super::corerole::core_on())) && job.is_none() && self.snap.is_none() && !self.params.submip && !super::solver::proof_only() && !self.time_up() {
+                let c0 = super::cap_clock();
                 self.hybrid_root_tick();
+                // 試作 `ENOMOTO_MIP_NODEROLE` の `c`: 合間の役に使った時間は根のカットの時間の上限に数えない (上の段の除き方と同じ)。数えると、
+                // 根のカットが自分の上限で止まる問題では、合間の潜りの分だけラウンドが減る (comp07-2idx 4T 種 1 の再スタートの後の根:
+                // 潜り 2 本 2.5 秒でラウンド 8 → 7、下界 5.26 → 4.47。analysis/cpsatab_20261202 の 6 節)
+                if super::solver::noderole('c') {
+                    cap_base += super::cap_clock() - c0;
+                }
             }
             // 試作 `ENOMOTO_MIP_RCLOOP` ([`Solver::rcloop_round`]): このラウンドの LP の被約費用と打ち切り値で大域的に固定し、伝播して
             // LP を解き直す。矛盾したら打ち切り値より良い解はないので、下界を打ち切り値にして閉じる
@@ -4899,6 +4906,15 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 super::solver::learned_push(pool, self.pool_tid, super::solver::LearnedItem::Cut(coefs.to_vec(), rhs));
             }
         }
+    }
+
+    /// 試作 `ENOMOTO_MIP_ROOTSAMPLE` ([`super::solver::rootsample_on`]): 点 `x` (今の `self.lp` の LP 解) で分離を 1 回り回し、
+    /// 根のカットの 1 ラウンドと同じ選び方・本数の上限 (`ENOMOTO_T_MIP_ROOT_MAX_CUTS`) で選んだカットを返す (LP にもプールにも足さない)
+    pub(super) fn sample_cut_round(&mut self, x: &[f64]) -> Vec<(Vec<(usize, f64)>, f64, f64)> {
+        let p = self.p;
+        let cands = self.separate(x, false);
+        let nmax = tunable!("ENOMOTO_T_MIP_ROOT_MAX_CUTS", 50usize, usize).min(p.m.max(50));
+        select_cuts(cands, nmax, p).into_iter().map(|c| (c.coefs, f64::NEG_INFINITY, c.rhs)).collect()
     }
 
     /// 伝播専用の行 `sum coefs x <= rhs` をカットプールに印つきで入れる (試作 `ENOMOTO_MIP_DEPDROP`)。LP には戻さず
