@@ -795,7 +795,7 @@ pub(super) struct Solver<'a, L: MipLp> {
     pub(super) face_used: usize,
     /// 試作 `ENOMOTO_MIP_CUTROBUST`: このラウンドの面の頂点の分離で解いた面の頂点 ([`super::separation`] の `cutrobust_rescore` で使う)
     pub(super) face_pts: Vec<Vec<f64>>,
-    /// (削除した試作 `ENOMOTO_MIP_FACE_ADAPT` が立てていた。今は立たない) このカットのループでは面の頂点の分離をもうしない (面の LP が解けなかった)
+    /// このカットのループでは面の頂点の分離をもうしない。`ENOMOTO_MIP_FACEEFF` (既定) が、面の頂点の分離の効率が今の頂点より低いと立てる (削除した試作 `ENOMOTO_MIP_FACE_ADAPT` も立てていた)
     pub(super) face_off_loop: bool,
     /// `ENOMOTO_MIP_FACEEFF` (既定) ([`super::separation`] の `faceeff_on`): 面の頂点の分離 (面の LP とその頂点での分離) に使った手間 ([`crate::ticks::total`]) の合計
     pub(super) face_ticks: f64,
