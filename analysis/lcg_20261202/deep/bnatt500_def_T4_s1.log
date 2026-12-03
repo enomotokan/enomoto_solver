@@ -1,0 +1,460 @@
+MIP: VUBAGG 0 columns x = y from variable upper bound rows (0.00s)
+MIP_FOLD: integer groups: 482 accepted, 0 rejected (V_R rows 2529; rejected for V_R 0, non-±1 0, TU 0; net true accepted by net 0 work 0 over 0, panics 0, cert fails 0)
+MIP_FOLD: n 4500 -> 3025, m 7029 -> 5554 (ints 4500 -> 3025, int groups 482 with 1957 cols, bip cols 0, bip rows 0, neg cols 0, absorbed 5554) in 0.028s
+MIP: presolve: TREE2_FORCEQ added 0 doubleton equalities from forcing rows (0.00s)
+MIP: presolve: FORCEQ_INT added 0 doubleton equalities from forcing rows on a 0-1 column (0.00s)
+MIP: presolve: tightened 2525 coefficients (skipped 0 in rows redundant within tolerance), normalized 0 integer rows
+MIP: presolve: merged 12 parallel rows (12 new equations)
+MIP: presolve: rows 5554 -> 5046, free columns 3025 -> 2529, nonzeros 22778 -> 21266, postsolve steps 0 (parallel columns merged: 0 integer, 0 continuous)
+MIP: presolve: TREE2_FORCEQ added 0 doubleton equalities from forcing rows (0.00s)
+MIP: presolve: FORCEQ_INT added 0 doubleton equalities from forcing rows on a 0-1 column (0.00s)
+MIP: presolve: rows 5046 -> 5034, free columns 2529 -> 2517, nonzeros 21266 -> 21242, postsolve steps 12 (parallel columns merged: 0 integer, 0 continuous)
+MIP: early probing: 64 probed, 6 of 2517 free columns fixed (0.00s), not used
+MIP:   VB01 (loose, best): 177 fixings, 4 backtracks, infeasible, fixing rate 0.35 (all columns 0.46)
+MIP:   VB01 (loose, worst): 28 fixings, 2 backtracks, infeasible, fixing rate 0.19 (all columns 0.32)
+MIP:   VB01 (tight): 40 fixings, 11 backtracks, fixing rate 0.40 (all columns 0.50)
+MIP:   VB01 (tight, best): 35 fixings, 5 backtracks, infeasible, fixing rate 0.19 (all columns 0.33)
+MIP: VB01 on the presolved problem: none (0.00s)
+MIP: VBCLQ e: before the LP probing: no solution (0.00s)
+MIP: LP probing pass 1: 749 candidates, 0 fixings (12 LPs, 2556 iters, 0.80s)
+MIP: LP probing: tried 6 columns, fixed 0, LP 0.0000000000e0 -> 0.0000000000e0 (12 LPs, 2556 iters, 0.80s, PREPAR 4 threads, 2 windows)
+MIP: LP probing: root LP 0.42s (3427 iters, size 29301), tried 6, fixed 0, basis passed false, total 5983 iters 0.80s, ticks first 4.176e8 children 1.805e9
+MIP: ENUM_ADAPT s: stopped the enumeration after 16 of 400 rows: gain 24 in 0.02s (0.87s elapsed at the start)
+MIP: enumeration presolve (after probing): 16 rows, 103 solutions, 24 fixed, 0 bounds tightened, 0 equivalent pairs, 2 new conflict pairs (0.02s)
+MIP: probing: equivalence pass with implications: 20 pairs found (0.06s), not used
+MIP: probing: 2486 of 2517 binaries probed (1 passes), 44 fixed, 11 bounds tightened, 90672 implications (0.13s, cpu 0.00s, work 40356, pwork 41419718, chg 9632)
+MIP: probing: PREPAR 4 threads, 56 windows, 2454 of 2486 probes from the windows
+MIP: probing: 2 equivalent binary pairs
+MIP: probing: CLQPRB=g: the default probing found 44 fixed, 11 tightened, 2 equivalent pairs (0.13s); redoing it with the implications
+MIP: ENUM_ADAPT: enumeration (after probing): gain 24 of 3025 columns in 53.00s (0.87s elapsed): g 0.0079 c 61.1698 s -0.344 f 0.1158 -> continue
+MIP: ENUM_ADAPT s: stopped the enumeration after 16 of 581 rows: gain 24 in 0.02s (1.00s elapsed at the start)
+MIP: enumeration presolve (after probing): 16 rows, 103 solutions, 24 fixed, 0 bounds tightened, 0 equivalent pairs, 0 new conflict pairs (0.02s)
+MIP: probing: equivalence pass with implications: 20 pairs found (0.06s), not used
+MIP: probing: 2486 of 2517 binaries probed (1 passes), 44 fixed, 11 bounds tightened, 102380 implications (0.13s, cpu 0.01s, work 749342, pwork 46518153, chg 233326)
+MIP: probing: 2 equivalent binary pairs
+MIP: probing: CLQPRB=s: gain ratio 1.000
+MIP: probing: CLQPRB=r: the implications found 44 fixed, 11 tightened, 2 equivalent pairs, not enough over the default; the default result is used
+MIP: ENUM_WHERE=loop: round 1: 44 fixed, 11 tightened, 2 new equivalent pairs, 2 new conflict pairs (0.26s)
+MIP: ENUM_ADAPT: loop round 1: gain 48 of 3025 columns in 106.00s (0.82s elapsed): g 0.0159 c 128.8820 s -0.344 f 0.1158 -> continue
+MIP: ENUM_ADAPT: enumeration (after probing): gain 24 of 3025 columns in 53.00s (1.00s elapsed): g 0.0079 c 52.7733 s -0.344 f 0.1158 -> continue
+MIP: ENUM_ADAPT s: stopped the enumeration after 16 of 579 rows: gain 0 in 0.03s (1.12s elapsed at the start)
+MIP: enumeration presolve (after probing): 16 rows, 93 solutions, 0 fixed, 0 bounds tightened, 3 equivalent pairs, 6 new conflict pairs (0.04s)
+MIP: probing: equivalence pass with implications: 42 pairs found (0.05s), not used
+MIP: probing: 2439 of 2439 binaries probed (1 passes), 5 fixed, 0 bounds tightened, 92898 implications (0.12s, cpu 0.00s, work 25572, pwork 24146694, chg 5947)
+MIP: probing: PREPAR 4 threads, 28 windows, 2439 of 2439 probes from the windows
+MIP: probing: 16 equivalent binary pairs
+MIP: ENUM_WHERE=loop: round 2: 5 fixed, 0 tightened, 14 new equivalent pairs, 6 new conflict pairs (0.39s)
+MIP: ENUM_ADAPT: loop round 2: gain 5 of 3025 columns in 50.00s (1.09s elapsed): g 0.0017 c 46.0319 s -1.000 f 0.0007 -> continue
+MIP: ENUM_ADAPT: enumeration (after probing): gain 0 in 50.00s (1.12s elapsed) -> stop
+MIP: probing: equivalence pass with implications: 42 pairs found (0.05s), not used
+MIP: probing: 2434 of 2434 binaries probed (1 passes), 0 fixed, 0 bounds tightened, 93358 implications (0.08s, cpu 0.00s, work 0, pwork 23109571, chg 0)
+MIP: probing: PREPAR 4 threads, 21 windows, 2434 of 2434 probes from the windows
+MIP: probing: 14 equivalent binary pairs
+MIP: ENUM_WHERE=loop: round 3: 0 fixed, 0 tightened, 1 new equivalent pairs, 0 new conflict pairs (0.47s)
+MIP: ENUM_ADAPT: loop round 3: gain 0 in 0.00s (1.21s elapsed) -> stop
+MIP: presolve again after probing (round 1)
+MIP: presolve: TREE2_FORCEQ added 0 doubleton equalities from forcing rows (0.00s)
+MIP: presolve: FORCEQ_INT added 0 doubleton equalities from forcing rows on a 0-1 column (0.00s)
+MIP: presolve: tightened 76 coefficients (skipped 0 in rows redundant within tolerance), normalized 0 integer rows
+MIP: presolve: merged 10 parallel rows (10 new equations)
+MIP: presolve: rows 5034 -> 4880, free columns 2434 -> 2434, nonzeros 21242 -> 20418, postsolve steps 0 (parallel columns merged: 0 integer, 0 continuous)
+MIP: ENUM_ADAPT: enumeration (after probing): gain 0 in 50.00s (1.12s elapsed) -> stop
+MIP: probing: equivalence pass with implications: 36 pairs found (0.06s), not used
+MIP: probing: 2434 of 2434 binaries probed (1 passes), 0 fixed, 0 bounds tightened, 93353 implications (0.09s, cpu 0.00s, work 0, pwork 40658063, chg 0)
+MIP: probing: PREPAR 4 threads, 21 windows, 2434 of 2434 probes from the windows
+MIP: probing: 14 equivalent binary pairs
+MIP: ENUM_WHERE=loop: round 1: 0 fixed, 0 tightened, 14 new equivalent pairs, 0 new conflict pairs (0.09s)
+MIP: ENUM_ADAPT: loop round 1: gain 0 in 0.00s (1.30s elapsed) -> stop
+MIP: presolve: 0 dominated binaries fixed (0.02s)
+MIP: presolve: TREE2_FORCEQ added 0 doubleton equalities from forcing rows (0.00s)
+MIP: presolve: FORCEQ_INT added 0 doubleton equalities from forcing rows on a 0-1 column (0.00s)
+MIP: presolve: tightened 1 coefficients (skipped 0 in rows redundant within tolerance), normalized 0 integer rows
+MIP: presolve: merged 1 parallel rows (0 new equations)
+MIP: presolve: rows 4894 -> 4866, free columns 2434 -> 2422, nonzeros 20446 -> 20384, postsolve steps 12 (parallel columns merged: 0 integer, 0 continuous)
+MIP: ENUM_ADAPT: enumeration (after probing): gain 0 in 50.00s (1.12s elapsed) -> stop
+MIP: probing: equivalence pass with implications: 4 pairs found (0.06s), not used
+MIP: probing: 2422 of 2422 binaries probed (1 passes), 0 fixed, 0 bounds tightened, 92896 implications (0.08s, cpu 0.00s, work 0, pwork 40482122, chg 0)
+MIP: probing: PREPAR 4 threads, 21 windows, 2422 of 2422 probes from the windows
+MIP: probing: 0 equivalent binary pairs
+MIP: ENUM_WHERE=loop: round 1: 0 fixed, 0 tightened, 0 new equivalent pairs, 0 new conflict pairs (0.08s)
+MIP: presolve: 0 dominated binaries fixed (0.02s)
+MIP: presolve again after probing: rows 5034 -> 4866 (less than 10% fewer), the result is not used
+MIP: presolve: sparsified 0 rows (late)
+MIP: sparsify-late stats m 5034 n 3025 bincols 2434 changed 0 binonly 0 shrunk<=1 0 nnz 21242 -> 21242 gate 0.000 (f 0.000 b 0.000)
+MIP: presolve: DUALEQ made 0 rows equations (0 with two columns) (late, 0.00s)
+HNFPRE: round 0 eq 0 int_eq 0 rat_skip 0 comps 0 done 0 gave_up 0 cols 0 rank 0 fixes 0 congs 0 (gen 0, tighten 0, max_mod 0) infeasible false (0.000s) gave_up_why 0/0/0
+HNFPRE: round 0 tightened 0 columns
+CUTMIX clique edges total 52113 rows 7755 implonly 44358 implpairs 93358 bin 2434
+MIP: clique extension: 0 rows extended, 0 nonzeros added, 0 columns fixed, 0 duplicate and 0 dominated rows removed (52113 edges, 0.01s)
+MIP: ROWCLEAN: dropped 144 of 5034 rows implied by the column bounds (0.000s)
+MIP: symmetry: SYMSIGN true SYMSCALE false: flipped 0, scaled 0, tie rows doubled 0 of 4890 rows for the detection
+MIP: symmetry: refinement 0.00s, work 197012 (ENOMOTO_MIP_HO6_SYMWORK: not counted in the caps)
+MIP: symmetry: SYMPRE probe: 15 cells, 15 done as orbits, 23 probes, 23 generators (0.018s)
+MIP: symmetry: refinements stopped by the iteration cap 0 of 39 (ENOMOTO_MIP_HO6_SYMREFINE true)
+MIP: symmetry: PPLEX: 0 of 9 components upgraded, 0 packing orbisacks (0 rows) from 0 generators and 0 new involutions (0.00s)
+MIP: symmetry: orbital fixing with 9 of 23 generators
+MIP: symmetry: ORBPP 0 of 6 orbitopes static (packing, >= 3 rows, >= 10 columns), fixed 0 columns to 0
+MIP: symmetry: 6 full orbitopes (1x3, 1x4, 1x3, 1x3, 1x4, 1x3)
+MIP: symmetry: 23 generators, 15 orbits on 38 columns, 0 lex-leader rows (0.02s, work 854944, search 0, verify 657432, detect 0.02s, refine 0.01s, log work 1341384)
+MIP: objective step with implied integers: Some(1.0) (without: Some(1.0)); costed non-integer columns 0 (e.g. [])
+MIP: OBJINT c: lattice Some(ObjLat { s: 1.0, base: 0.0, m: 0.0, mm: 1e-9 }) (offset 0.0000000000e0), step Some(1.0)
+MIP: root LP basis from the presolve LP probing: none
+MIP: solving the root LP (0.00s)
+MIP: ENUM_ADAPT s: stopped the enumeration after 16 of 400 rows: gain 0 in 0.02s (0.07s elapsed at the start)
+MIP: root LP 0.0000000000e0 (1686 iters, 0.32s)
+MIP: root LP size: rows 4890, free columns 2434, nonzeros 20438
+MIP: root LP work: 0.297675 tick-s (1686 iters, 0.315s)
+CUTMIX types restarts 0 m 4890 n 2434 vbrow 0.000 vbcol 0.000 fc 0 fcnode 0 cont 0.000 genint 0.000 knap 0.498 knaptight 0.090 knapgub 0.000 knapgubcol 0.000 mixknap 0.498 setp 0.502 introw 0.502 intsmall 0.502 flow 0.000
+MIP: clique graph: 52113 edges (7755 from rows, probing implications 93358)
+CLQSIG s 0.6573 sp 0.0000 ed 0.6290 fr 1.0000 vi 1.0000 (rows 4890 bin 3025 edges 52113 frac 735) a 1.8 b 0.41 f 0.6095
+MIP: clique sigmoid: f 0.6095, clique cuts per root round 61
+MIP: robust cut LP cap: size false, double false, progress true
+MCF detect: rows 4890 cols 3025 | flow cands 2456 flow rows 419 commodities 1 cap cands 4233 arcs 576 nodes 419 incons 12.00 undirected | fail 'inconsistent' | networks [] fc_network false | repaired 0 (base fail '') | hidden 0 nets 0 nodes, incons dropped 0 | 0.002s
+MIP: FJ problem (FJ_P3): rows 4890 -> 4862, free columns 2434 -> 2420, 0 continuous bounds tightened (0.43s)
+MIP: cut selection probe: compared at 1 rounds (after round 1), probe wall 0.62s (budget 30.0s)
+MIP: cut selection probe (6 rounds): default 50 cuts gain 0.000000e0 (0.19s), pool 150 cuts gain 0.000000e0 (0.31s) -> default (rule rate, probe 0.50s in total, 0.94s)
+MIP: cut round 0: clique extension of cuts: 35 set packing cuts, 31 extended by 93 literals (0 literals with cut edges)
+MIP: cut round 0: 50 cuts did not move the objective; up to 100 cuts per round from now
+MIP: cut round 0: 50 cuts (of 1563, sep 0.07s, LP 646 iters), LP rows 4940 (cut rows mean nnz 4), obj 0.0000000000e0 (1.18s)
+MIP: OBJPROBE r: round 0: randomized rounding none (incumbent None -> None, 0.00s, 1.18s)
+MIP: cut round 1: root cut time cap check: clock 0.201s of cap 60.00s (min rounds 8)
+MIP: cut round 1: mpsep gate: optimal face width 2433 (threshold 2445, 4890 rows) -> narrow; stop
+MIP: cut round 1: clique extension of cuts: 57 set packing cuts, 49 extended by 123 literals (0 literals with cut edges)
+MIP: cut round 1: 73 cuts (of 600, sep 0.02s, LP 640 iters), LP rows 5012 (cut rows mean nnz 4), obj 0.0000000000e0 (1.37s)
+MIP: OBJPROBE r: round 1: randomized rounding none (incumbent None -> None, 0.00s, 1.37s)
+MIP: cut round 2: root cut time cap check: clock 0.380s of cap 60.00s (min rounds 8)
+MIP: cut round 2: clique extension of cuts: 35 set packing cuts, 30 extended by 69 literals (0 literals with cut edges)
+MIP: cut round 2: 42 cuts (of 463, sep 0.02s, LP 506 iters), LP rows 5051 (cut rows mean nnz 4), obj 0.0000000000e0 (1.51s)
+MIP: OBJPROBE r: round 2: randomized rounding none (incumbent None -> None, 0.00s, 1.51s)
+MIP: cut round 3: root cut time cap check: clock 0.517s of cap 60.00s (min rounds 8)
+MIP: cut round 3: clique extension of cuts: 21 set packing cuts, 19 extended by 43 literals (0 literals with cut edges)
+MIP: cut round 3: 30 cuts (of 424, sep 0.02s, LP 319 iters), LP rows 5078 (cut rows mean nnz 4), obj 0.0000000000e0 (1.62s)
+MIP: OBJPROBE r: round 3: randomized rounding none (incumbent None -> None, 0.00s, 1.62s)
+MIP: cut round 4: root cut time cap check: clock 0.613s of cap 60.00s (min rounds 8)
+MIP: cut round 4: clique extension of cuts: 26 set packing cuts, 19 extended by 50 literals (0 literals with cut edges)
+MIP: cut round 4: 29 cuts (of 417, sep 0.02s, LP 400 iters), LP rows 5103 (cut rows mean nnz 4), obj 0.0000000000e0 (1.73s)
+MIP: OBJPROBE r: round 4: randomized rounding none (incumbent None -> None, 0.00s, 1.73s)
+MIP: cut round 5: root cut time cap check: clock 0.724s of cap 60.00s (min rounds 8)
+MIP: cut round 5: clique extension of cuts: 1 set packing cuts, 0 extended by 0 literals (0 literals with cut edges)
+MIP: cut round 5: 1 cuts (of 393, sep 0.02s, LP 293 iters), LP rows 5097 (cut rows mean nnz 4), obj 0.0000000000e0 (1.82s)
+MIP: OBJPROBE r: round 5: randomized rounding none (incumbent None -> None, 0.00s, 1.82s)
+MIP: cut round 6: root cut time cap check: clock 0.806s of cap 60.00s (min rounds 8)
+MIP: cut round 6: clique extension of cuts: 14 set packing cuts, 11 extended by 20 literals (0 literals with cut edges)
+MIP: cut round 6: 22 cuts (of 410, sep 0.02s, LP 323 iters), LP rows 5111 (cut rows mean nnz 4), obj 0.0000000000e0 (1.92s)
+MIP: OBJPROBE r: round 6: randomized rounding none (incumbent None -> None, 0.00s, 1.92s)
+MIP: cut round 7: root cut time cap check: clock 0.899s of cap 60.00s (min rounds 8)
+MIP: cut round 7: clique extension of cuts: 19 set packing cuts, 14 extended by 26 literals (0 literals with cut edges)
+MIP: cut round 7: 24 cuts (of 346, sep 0.02s, LP 384 iters), LP rows 5132 (cut rows mean nnz 4), obj 0.0000000000e0 (2.04s)
+MIP: OBJPROBE r: round 7: randomized rounding none (incumbent None -> None, 0.00s, 2.04s)
+MIP: cut round 8: root cut time cap check: clock 1.008s of cap 60.00s (min rounds 8)
+MIP: cut round 8: clique extension of cuts: 8 set packing cuts, 8 extended by 25 literals (0 literals with cut edges)
+MIP: cut round 8: 9 cuts (of 333, sep 0.02s, LP 237 iters), LP rows 5138 (cut rows mean nnz 4), obj 0.0000000000e0 (2.12s)
+MIP: OBJPROBE r: round 8: randomized rounding none (incumbent None -> None, 0.00s, 2.12s)
+MIP: cut round 9: root cut time cap check: clock 1.080s of cap 60.00s (min rounds 8)
+MIP: cut round 9: clique extension of cuts: 26 set packing cuts, 16 extended by 34 literals (0 literals with cut edges)
+MIP: cut round 9: 33 cuts (of 319, sep 0.02s, LP 309 iters), LP rows 5167 (cut rows mean nnz 7), obj 0.0000000000e0 (2.22s)
+MIP: OBJPROBE r: round 9: randomized rounding none (incumbent None -> None, 0.00s, 2.22s)
+MIP: cut round 10: root cut time cap check: clock 1.173s of cap 60.00s (min rounds 8)
+MIP: cut round 10: clique extension of cuts: 16 set packing cuts, 10 extended by 19 literals (0 literals with cut edges)
+MIP: cut round 10: 18 cuts (of 284, sep 0.02s, LP 222 iters), LP rows 5182 (cut rows mean nnz 10), obj 0.0000000000e0 (2.31s)
+MIP: mpsep: 0 rounds with extra points, 0 points, 0 extra candidates, chosen 0 cuts (0 do not cut x*), 0.000s
+SEP cmirdelta: calls 6339 with_new 2121 new_deltas 6363 wins 0 (g 0 c 0 l 0, no_old 0) mean_gain 1.000 cands_new 0 chosen 0/331 eff_new 0.0000 eff_all 0.2138 time 0.015s
+MIP: cut loop done: 331 cuts added, 287 in LP, pool 1219 cuts (5530 nonzeros), obj 0.0000000000e0 -> 0.0000000000e0
+MIP: LMBOOST: not used (Local-MIP improvements 0, last at 0.00s, incumbent only from the FJ thread false, gap 0.000, 2.31s)
+MIP: ROOTSTOP b: newly fixed 0 + fixable by reduced costs 0 at the background cut start, restart not expected; background cuts started (2.32s)
+MIP: background cuts: determ BgDeterm { win: 5, eps: 0.0001, unit: 1686, work_iters: 33720, rate: 0.0, cont: true, gap_eps: 0.0 } (root LP 1686 iters)
+MIP: background cuts: basis with the column values not passed (root LP 0.31s)
+MIP: early root reduced costs stored (0 newly fixed integer columns, 2.32s)
+MIP: root heuristic simple rounding: none (0.00s)
+MIP: root heuristic ZI round: none (0.00s)
+MIP: root heuristic rounding: none (0.00s)
+MIP: root heuristic shifting: none (0.00s)
+MIP: root heuristic int shifting: none (0.00s)
+MIP: root heuristic trivial: none (0.00s)
+MIP: root heuristic randomized rounding: none (0.00s)
+CUTMIX types restarts 0 m 4890 n 2434 vbrow 0.000 vbcol 0.000 fc 0 fcnode 0 cont 0.000 genint 0.000 knap 0.498 knaptight 0.039 knapgub 0.000 knapgubcol 0.000 mixknap 0.498 setp 0.502 introw 0.502 intsmall 0.502 flow 0.000
+MCF detect: rows 4890 cols 3025 | flow cands 2456 flow rows 419 commodities 1 cap cands 4233 arcs 576 nodes 419 incons 12.00 undirected | fail 'inconsistent' | networks [] fc_network false | repaired 0 (base fail '') | hidden 0 nets 0 nodes, incons dropped 0 | 0.002s
+MIP:   interior rounding: 1 interior points, vertex true (0.24s)
+MIP:   interior rounding: 6 rounded points tried, found false
+MIP: root heuristic interior rounding: none (0.25s)
+MIP: root heuristic root reduced cost: none (0.00s)
+MIP:   LP face: only 1 of 2434 integer columns fixed
+MIP: root heuristic LP face: none (0.00s)
+MIP:   neighbourhood dive: LP Infeasible at fixing rate 0.65 (105 iterations, limit 2437)
+MIP:   RENS: fixing rate 0.60 (target 0.80, 1 backtracks)
+MIP:   parallel sub-MIP started (RENS): 980 free columns of 3025
+MIP:   no-incumbent RENS (sub-MIP depth 0) try 1: target 0.80, fixing rate 0.60, found false (2.79s)
+MIP: root heuristic RENS: none (0.21s)
+MIP:   parallel sub-MIP started (RENS (LP before cuts)): 735 free columns of 3025
+MIP: root heuristic RENS (LP before cuts): none (0.00s)
+MIP:   locks: fixing rate 0.67
+MIP:   parallel sub-MIP started (locks): 806 free columns of 3025
+MIP:   parallel sub-MIP (RENS (LP before cuts)): status Infeasible, nodes 0, objective None, 0.00s
+MIP: root heuristic locks: none (0.00s)
+MIP: root heuristic clique: none (0.00s)
+MIP: root heuristic vbounds (loose): none (0.00s)
+MIP: root heuristic vbounds (tight): none (0.00s)
+MIP: RHBUDGET: feasibility pump cap 1066 iterations (LP iterations so far 6634)
+MIP:   FP stage 3 LS: cap 10.00s, 3.92s (ticks: the early FJ/Local-MIP line above), 0 free continuous columns, until restart false, accepted false
+MIP:   parallel sub-MIP (RENS): status Infeasible, nodes 0, objective None, 4.21s
+MIP:   parallel sub-MIP (locks): status Infeasible, nodes 0, objective None, 4.21s
+MIP: root heuristic feasibility pump: none (4.21s)
+MIP: RHBUDGET: fractional diving cap 1331 iterations (LP iterations so far 6634)
+MIP:   dive ran out of budget at depth 333 (1333 iterations, 0 backtracks)
+MIP: root heuristic fractional diving: none (0.66s)
+MIP: RHBUDGET: vector length diving cap 1331 iterations (LP iterations so far 6634)
+MIP:   dive ran out of budget at depth 8 (1344 iterations, 0 backtracks)
+MIP: root heuristic vector length diving: none (0.32s)
+MIP: RHBUDGET: coefficient diving cap 1331 iterations (LP iterations so far 6634)
+MIP:   dive ran out of budget at depth 315 (1332 iterations, 0 backtracks)
+MIP: root heuristic coefficient diving: none (0.69s)
+MIP:   shift-and-propagate: gave up (22 decisions, 20 backtracks, 250 rows violated before the LP)
+MIP: root heuristic shift-and-propagate: none (0.00s)
+MIP:   early Local-MIP thread 3: initialized in 0.00s
+MIP:   early Local-MIP thread 3: 513424 steps, least violated rows 22, chain moves 0 (mean length 0.0), 1.17s
+MIP: presolve: early FJ/Local-MIP for the feasibility problem: 4 threads (FJ 3, Local-MIP 1), FJ 91 tries, Local-MIP 513424 steps, found false by none (3.72s, cap 6.00s)
+MIP: root heuristic robust FJ: none (3.72s)
+MIP:   local search: 453239 steps, work 301204875 (14572.8 x nnz 20669), stopped by time false, cap 5.00s
+MIP:   local search: least violation 4.933e0
+MIP: root heuristic local search: none (0.81s)
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 0
+MIP:   repair: 22 violated rows, 99 free columns, remaining violation 6.253e0
+MIP: root heuristic repair: none (0.00s)
+MIP: after root heuristics: incumbent None (13.21s)
+MIP: background cuts: determ: waited 0.00s (safety cap 175.56s, done, background end stalled), 6 rounds, 1199 LP iters (0.71 x 1686 of cap 33720), obj Some(0.0) (13.21s)
+MIP: background cuts: rounds so far [0.0 at 2.58s, 0.0 at 2.63s, 0.0 at 2.68s, 0.0 at 2.73s, 0.0 at 2.82s, 0.0 at 2.88s]
+MIP: background cuts: root LP re-solved before replacing the cuts: Optimal, 1 iters (13.21s)
+MIP: background cuts: 6 rounds, obj 0.0000000000e0 not above 0.0000000000e0; not used (waited 0.00s)
+MIP: restart check: newly fixed 0, integer columns 3025, free at the root 2434, threshold 30.2, root LP 0.31s
+TRSTAT: tree start outer 14.80 solve 13.21 restarts 0 lb 0.0000000000e0 ub inf
+MIP:    13.21s nodes        1 open       0 lb inf ub inf lp_iters 11711 sb_iters 0 sb_lps 0 sb_secs 0.00 node_iters 0 (first 0, lps 0) heur_iters 5744 dive_iters 0 lp_rows 5177 node_cut_secs 0.00
+MIP: 1 of 4 tree threads take the heuristic role once a solution exists
+MIP: tree search with 4 threads (13.76s)
+MIP:    15.21s nodes       19 open      15 lb 0.00000000e0 ub inf lp_iters 23049 sb_iters 6302 sb_lps 38 sb_secs 0.55 node_iters 3805 (first 3805, lps 18) heur_iters 8206 dive_iters 1231 lp_rows 5177 node_cut_secs 0.00 pool_len 0 pool_idle 0
+MIP:    17.21s nodes      100 open      16 lb 0.00000000e0 ub inf lp_iters 32121 sb_iters 6302 sb_lps 38 sb_secs 0.55 node_iters 12877 (first 12877, lps 63) heur_iters 8206 dive_iters 1231 lp_rows 5177 node_cut_secs 0.00 pool_len 0 pool_idle 0
+MIP: NODECNT root gate: cut rows 307, matched root cuts 101, tight 0, tight path 0 (share 0.000); root chosen 331 (path 89); node path aggregation on
+MIP:    19.34s nodes      142 open      36 lb 0.00000000e0 ub inf lp_iters 40537 sb_iters 6302 sb_lps 38 sb_secs 0.56 node_iters 21202 (first 20228, lps 98) heur_iters 8388 dive_iters 1322 lp_rows 5217 node_cut_secs 0.14 pool_len 0 pool_idle 0
+MIP:    21.37s nodes      190 open      20 lb 0.00000000e0 ub inf lp_iters 48942 sb_iters 6302 sb_lps 38 sb_secs 0.56 node_iters 29340 (first 28366, lps 114) heur_iters 8922 dive_iters 1589 lp_rows 5217 node_cut_secs 0.14 pool_len 0 pool_idle 0
+MIP: CW_RAMP (tid 0): conflict weight 0.0000 -> 0.0998 at node 200 (conflicts per node 1.32, smoothed 1.32)
+MIP:    23.39s nodes      230 open      58 lb 0.00000000e0 ub inf lp_iters 58329 sb_iters 6302 sb_lps 38 sb_secs 0.57 node_iters 38727 (first 36679, lps 156) heur_iters 8922 dive_iters 1589 lp_rows 5214 node_cut_secs 0.23 pool_len 0 pool_idle 0
+MIP:    25.41s nodes      309 open      69 lb 0.00000000e0 ub inf lp_iters 68257 sb_iters 6302 sb_lps 38 sb_secs 0.58 node_iters 48655 (first 45646, lps 205) heur_iters 8922 dive_iters 1589 lp_rows 5217 node_cut_secs 0.31 pool_len 0 pool_idle 0
+MIP:    27.43s nodes      367 open      77 lb 0.00000000e0 ub inf lp_iters 76839 sb_iters 6302 sb_lps 38 sb_secs 0.58 node_iters 57237 (first 54228, lps 238) heur_iters 8922 dive_iters 1589 lp_rows 5217 node_cut_secs 0.31 pool_len 0 pool_idle 0
+MIP:    29.45s nodes      412 open      90 lb 0.00000000e0 ub inf lp_iters 85491 sb_iters 6302 sb_lps 38 sb_secs 0.59 node_iters 65883 (first 61570, lps 270) heur_iters 8934 dive_iters 1595 lp_rows 5217 node_cut_secs 0.46 pool_len 0 pool_idle 0
+MIP:    31.50s nodes      474 open      84 lb 0.00000000e0 ub inf lp_iters 94899 sb_iters 6302 sb_lps 38 sb_secs 0.59 node_iters 75291 (first 70978, lps 298) heur_iters 8934 dive_iters 1595 lp_rows 5217 node_cut_secs 0.46 pool_len 0 pool_idle 0
+MIP:    33.53s nodes      527 open      97 lb 0.00000000e0 ub inf lp_iters 104450 sb_iters 6302 sb_lps 38 sb_secs 0.60 node_iters 84739 (first 79662, lps 334) heur_iters 9140 dive_iters 1698 lp_rows 5215 node_cut_secs 0.54 pool_len 0 pool_idle 0
+MIP:    35.70s nodes      602 open     102 lb 0.00000000e0 ub inf lp_iters 114047 sb_iters 6302 sb_lps 38 sb_secs 0.60 node_iters 94336 (first 88332, lps 377) heur_iters 9140 dive_iters 1698 lp_rows 5214 node_cut_secs 0.64 pool_len 0 pool_idle 0
+MIP:    37.76s nodes      672 open     106 lb 0.00000000e0 ub inf lp_iters 124536 sb_iters 6302 sb_lps 38 sb_secs 0.61 node_iters 104821 (first 98817, lps 414) heur_iters 9148 dive_iters 1702 lp_rows 5213 node_cut_secs 0.64 pool_len 0 pool_idle 0
+MIP:    39.80s nodes      714 open     112 lb 0.00000000e0 ub inf lp_iters 133156 sb_iters 6302 sb_lps 38 sb_secs 0.62 node_iters 113203 (first 106273, lps 441) heur_iters 9624 dive_iters 1940 lp_rows 5214 node_cut_secs 0.72 pool_len 0 pool_idle 0
+MIP:    41.81s nodes      773 open     111 lb 0.00000000e0 ub inf lp_iters 143126 sb_iters 6302 sb_lps 38 sb_secs 0.62 node_iters 123173 (first 116243, lps 471) heur_iters 9624 dive_iters 1940 lp_rows 5214 node_cut_secs 0.72 pool_len 0 pool_idle 0
+MIP:    43.82s nodes      804 open     116 lb 0.00000000e0 ub inf lp_iters 151985 sb_iters 6302 sb_lps 38 sb_secs 0.62 node_iters 132032 (first 124117, lps 492) heur_iters 9624 dive_iters 1940 lp_rows 5214 node_cut_secs 0.80 pool_len 0 pool_idle 0
+MIP:    45.83s nodes      865 open     121 lb 0.00000000e0 ub inf lp_iters 162553 sb_iters 6302 sb_lps 38 sb_secs 0.63 node_iters 142600 (first 134685, lps 525) heur_iters 9624 dive_iters 1940 lp_rows 5213 node_cut_secs 0.80 pool_len 0 pool_idle 0
+MIP:    47.91s nodes      907 open     125 lb 0.00000000e0 ub inf lp_iters 171960 sb_iters 6302 sb_lps 38 sb_secs 0.63 node_iters 152007 (first 142987, lps 551) heur_iters 9624 dive_iters 1940 lp_rows 5212 node_cut_secs 0.90 pool_len 0 pool_idle 0
+MIP:    49.96s nodes      970 open     124 lb 0.00000000e0 ub inf lp_iters 181221 sb_iters 6302 sb_lps 38 sb_secs 0.64 node_iters 161268 (first 152248, lps 582) heur_iters 9624 dive_iters 1940 lp_rows 5212 node_cut_secs 0.90 pool_len 0 pool_idle 0
+MIP:    52.05s nodes     1002 open     126 lb 0.00000000e0 ub inf lp_iters 190395 sb_iters 6302 sb_lps 38 sb_secs 0.64 node_iters 170442 (first 160072, lps 602) heur_iters 9624 dive_iters 1940 lp_rows 5213 node_cut_secs 1.00 pool_len 0 pool_idle 0
+MIP:    54.11s nodes     1056 open     134 lb 0.00000000e0 ub inf lp_iters 199376 sb_iters 6302 sb_lps 38 sb_secs 0.65 node_iters 179373 (first 169003, lps 633) heur_iters 9724 dive_iters 1990 lp_rows 5213 node_cut_secs 1.00 pool_len 0 pool_idle 0
+MIP:    56.12s nodes     1105 open     139 lb 0.00000000e0 ub inf lp_iters 209719 sb_iters 6302 sb_lps 38 sb_secs 0.65 node_iters 189716 (first 178529, lps 663) heur_iters 9724 dive_iters 1990 lp_rows 5214 node_cut_secs 1.07 pool_len 0 pool_idle 0
+MIP:    58.20s nodes     1163 open     143 lb 0.00000000e0 ub inf lp_iters 220323 sb_iters 6302 sb_lps 38 sb_secs 0.66 node_iters 200148 (first 188961, lps 694) heur_iters 10068 dive_iters 2162 lp_rows 5213 node_cut_secs 1.07 pool_len 0 pool_idle 0
+MIP:    63.39s nodes     1202 open     144 lb 0.00000000e0 ub inf lp_iters 240841 sb_iters 6302 sb_lps 38 sb_secs 0.66 node_iters 220666 (first 194330, lps 717) heur_iters 10068 dive_iters 2162 lp_rows 5217 node_cut_secs 1.16 pool_len 0 pool_idle 0
+MIP:    65.44s nodes     1247 open     153 lb 0.00000000e0 ub inf lp_iters 249486 sb_iters 6302 sb_lps 38 sb_secs 0.66 node_iters 229311 (first 202975, lps 744) heur_iters 10068 dive_iters 2162 lp_rows 5217 node_cut_secs 1.16 pool_len 0 pool_idle 0
+MIP:    67.73s nodes     1302 open     158 lb 0.00000000e0 ub inf lp_iters 259090 sb_iters 6302 sb_lps 38 sb_secs 0.67 node_iters 238915 (first 211367, lps 777) heur_iters 10068 dive_iters 2162 lp_rows 5217 node_cut_secs 1.26 pool_len 0 pool_idle 0
+MIP:    69.74s nodes     1349 open     161 lb 0.00000000e0 ub inf lp_iters 267154 sb_iters 6302 sb_lps 38 sb_secs 0.67 node_iters 246979 (first 219431, lps 802) heur_iters 10068 dive_iters 2162 lp_rows 5212 node_cut_secs 1.26 pool_len 0 pool_idle 0
+MIP:    74.18s nodes     1402 open     162 lb 0.00000000e0 ub inf lp_iters 286239 sb_iters 6302 sb_lps 38 sb_secs 0.68 node_iters 266064 (first 227119, lps 832) heur_iters 10068 dive_iters 2162 lp_rows 5216 node_cut_secs 1.41 pool_len 0 pool_idle 0
+MIP:    76.23s nodes     1447 open     171 lb 0.00000000e0 ub inf lp_iters 295357 sb_iters 6302 sb_lps 38 sb_secs 0.68 node_iters 275128 (first 236183, lps 859) heur_iters 10176 dive_iters 2216 lp_rows 5214 node_cut_secs 1.41 pool_len 0 pool_idle 0
+MIP:    78.37s nodes     1502 open     172 lb 0.00000000e0 ub inf lp_iters 305332 sb_iters 6302 sb_lps 38 sb_secs 0.69 node_iters 285103 (first 245114, lps 890) heur_iters 10176 dive_iters 2216 lp_rows 5217 node_cut_secs 1.51 pool_len 0 pool_idle 0
+MIP:    80.46s nodes     1549 open     185 lb 0.00000000e0 ub inf lp_iters 314598 sb_iters 6302 sb_lps 38 sb_secs 0.69 node_iters 294361 (first 254372, lps 920) heur_iters 10192 dive_iters 2224 lp_rows 5217 node_cut_secs 1.51 pool_len 0 pool_idle 0
+MIP:    82.80s nodes     1608 open     178 lb 0.00000000e0 ub inf lp_iters 324814 sb_iters 6302 sb_lps 38 sb_secs 0.70 node_iters 304577 (first 263816, lps 949) heur_iters 10192 dive_iters 2224 lp_rows 5252 node_cut_secs 1.58 pool_len 0 pool_idle 0
+MIP:    85.14s nodes     1673 open     163 lb 0.00000000e0 ub inf lp_iters 336712 sb_iters 6302 sb_lps 38 sb_secs 0.70 node_iters 316475 (first 273703, lps 980) heur_iters 10192 dive_iters 2224 lp_rows 5247 node_cut_secs 1.75 pool_len 0 pool_idle 0
+MIP:    87.20s nodes     1723 open     163 lb 0.00000000e0 ub inf lp_iters 348009 sb_iters 6302 sb_lps 38 sb_secs 0.71 node_iters 327768 (first 283969, lps 1008) heur_iters 10200 dive_iters 2228 lp_rows 5248 node_cut_secs 1.84 pool_len 0 pool_idle 0
+MIP:    89.24s nodes     1793 open     113 lb 0.00000000e0 ub inf lp_iters 357240 sb_iters 6302 sb_lps 38 sb_secs 0.71 node_iters 336999 (first 290726, lps 1027) heur_iters 10200 dive_iters 2228 lp_rows 5247 node_cut_secs 2.11 pool_len 0 pool_idle 0
+MIP:    91.46s nodes     1853 open      97 lb 0.00000000e0 ub inf lp_iters 367141 sb_iters 6302 sb_lps 38 sb_secs 0.71 node_iters 346900 (first 299765, lps 1052) heur_iters 10200 dive_iters 2228 lp_rows 5245 node_cut_secs 2.22 pool_len 0 pool_idle 0
+MIP:    93.49s nodes     1884 open      94 lb 0.00000000e0 ub inf lp_iters 374991 sb_iters 6302 sb_lps 38 sb_secs 0.71 node_iters 354660 (first 305644, lps 1072) heur_iters 10380 dive_iters 2318 lp_rows 5244 node_cut_secs 2.46 pool_len 0 pool_idle 0
+MIP:    95.60s nodes     1912 open      94 lb 0.00000000e0 ub inf lp_iters 383571 sb_iters 6302 sb_lps 38 sb_secs 0.72 node_iters 363240 (first 312513, lps 1092) heur_iters 10380 dive_iters 2318 lp_rows 5250 node_cut_secs 2.66 pool_len 0 pool_idle 0
+MIP:    97.60s nodes     1980 open      92 lb 0.00000000e0 ub inf lp_iters 392916 sb_iters 6302 sb_lps 38 sb_secs 0.72 node_iters 372585 (first 321858, lps 1125) heur_iters 10380 dive_iters 2318 lp_rows 5247 node_cut_secs 2.66 pool_len 0 pool_idle 0
+MIP:    99.62s nodes     2024 open      88 lb 0.00000000e0 ub inf lp_iters 401647 sb_iters 6302 sb_lps 38 sb_secs 0.73 node_iters 381316 (first 328748, lps 1151) heur_iters 10380 dive_iters 2318 lp_rows 5239 node_cut_secs 2.86 pool_len 0 pool_idle 0
+MIP:   101.62s nodes     2053 open      93 lb 0.00000000e0 ub inf lp_iters 410689 sb_iters 6302 sb_lps 38 sb_secs 0.73 node_iters 390358 (first 336296, lps 1174) heur_iters 10380 dive_iters 2318 lp_rows 5252 node_cut_secs 3.03 pool_len 0 pool_idle 0
+MIP:   103.75s nodes     2114 open      92 lb 0.00000000e0 ub inf lp_iters 421018 sb_iters 6302 sb_lps 38 sb_secs 0.73 node_iters 400552 (first 346490, lps 1204) heur_iters 10650 dive_iters 2453 lp_rows 5247 node_cut_secs 3.03 pool_len 0 pool_idle 0
+MIP:   105.81s nodes     2160 open      90 lb 0.00000000e0 ub inf lp_iters 430196 sb_iters 6302 sb_lps 38 sb_secs 0.74 node_iters 409730 (first 354201, lps 1233) heur_iters 10650 dive_iters 2453 lp_rows 5218 node_cut_secs 3.08 pool_len 0 pool_idle 0
+MIP:   108.05s nodes     2227 open      81 lb 0.00000000e0 ub inf lp_iters 440698 sb_iters 6302 sb_lps 38 sb_secs 0.74 node_iters 420232 (first 363226, lps 1268) heur_iters 10650 dive_iters 2453 lp_rows 5226 node_cut_secs 3.08 pool_len 0 pool_idle 0
+MIP:   110.09s nodes     2273 open      83 lb 0.00000000e0 ub inf lp_iters 450866 sb_iters 6302 sb_lps 38 sb_secs 0.75 node_iters 430400 (first 371923, lps 1298) heur_iters 10650 dive_iters 2453 lp_rows 5230 node_cut_secs 3.08 pool_len 0 pool_idle 0
+MIP:   112.11s nodes     2322 open      76 lb 0.00000000e0 ub inf lp_iters 459605 sb_iters 6302 sb_lps 38 sb_secs 0.75 node_iters 439139 (first 378992, lps 1324) heur_iters 10650 dive_iters 2453 lp_rows 5232 node_cut_secs 3.16 pool_len 0 pool_idle 0
+MIP:   114.18s nodes     2366 open      82 lb 0.00000000e0 ub inf lp_iters 468778 sb_iters 6302 sb_lps 38 sb_secs 0.75 node_iters 448312 (first 386717, lps 1354) heur_iters 10650 dive_iters 2453 lp_rows 5239 node_cut_secs 3.28 pool_len 0 pool_idle 0
+MIP:   116.19s nodes     2429 open      81 lb 0.00000000e0 ub inf lp_iters 478541 sb_iters 6302 sb_lps 38 sb_secs 0.76 node_iters 458075 (first 396480, lps 1385) heur_iters 10650 dive_iters 2453 lp_rows 5237 node_cut_secs 3.28 pool_len 0 pool_idle 0
+MIP:   118.23s nodes     2486 open      82 lb 0.00000000e0 ub inf lp_iters 489758 sb_iters 6302 sb_lps 38 sb_secs 0.76 node_iters 469181 (first 406873, lps 1418) heur_iters 10872 dive_iters 2564 lp_rows 5227 node_cut_secs 3.28 pool_len 0 pool_idle 0
+MIP:   120.25s nodes     2530 open      82 lb 0.00000000e0 ub inf lp_iters 498691 sb_iters 6302 sb_lps 38 sb_secs 0.77 node_iters 478114 (first 415806, lps 1440) heur_iters 10872 dive_iters 2564 lp_rows 5225 node_cut_secs 3.28 pool_len 0 pool_idle 0
+MIP:   122.25s nodes     2576 open      82 lb 0.00000000e0 ub inf lp_iters 509502 sb_iters 6302 sb_lps 38 sb_secs 0.77 node_iters 488925 (first 425220, lps 1469) heur_iters 10872 dive_iters 2564 lp_rows 5229 node_cut_secs 3.28 pool_len 0 pool_idle 0
+MIP:   124.27s nodes     2629 open      79 lb 0.00000000e0 ub inf lp_iters 519760 sb_iters 6302 sb_lps 38 sb_secs 0.78 node_iters 499183 (first 435478, lps 1494) heur_iters 10872 dive_iters 2564 lp_rows 5229 node_cut_secs 3.28 pool_len 0 pool_idle 0
+MIP:   126.27s nodes     2678 open      78 lb 0.00000000e0 ub inf lp_iters 528733 sb_iters 6302 sb_lps 38 sb_secs 0.78 node_iters 508156 (first 443269, lps 1522) heur_iters 10872 dive_iters 2564 lp_rows 5220 node_cut_secs 3.28 pool_len 0 pool_idle 0
+MIP:   128.30s nodes     2745 open      75 lb 0.00000000e0 ub inf lp_iters 538322 sb_iters 6302 sb_lps 38 sb_secs 0.78 node_iters 517745 (first 451766, lps 1559) heur_iters 10872 dive_iters 2564 lp_rows 5222 node_cut_secs 3.35 pool_len 0 pool_idle 0
+MIP:   130.30s nodes     2796 open      74 lb 0.00000000e0 ub inf lp_iters 547497 sb_iters 6302 sb_lps 38 sb_secs 0.79 node_iters 526920 (first 460206, lps 1588) heur_iters 10872 dive_iters 2564 lp_rows 5238 node_cut_secs 3.42 pool_len 0 pool_idle 0
+MIP:   132.32s nodes     2857 open      67 lb 0.00000000e0 ub inf lp_iters 557072 sb_iters 6302 sb_lps 38 sb_secs 0.79 node_iters 536477 (first 468699, lps 1619) heur_iters 10908 dive_iters 2582 lp_rows 5247 node_cut_secs 3.42 pool_len 0 pool_idle 0
+MIP:   134.35s nodes     2900 open      64 lb 0.00000000e0 ub inf lp_iters 566416 sb_iters 6302 sb_lps 38 sb_secs 0.80 node_iters 545821 (first 476540, lps 1645) heur_iters 10908 dive_iters 2582 lp_rows 5256 node_cut_secs 3.42 pool_len 0 pool_idle 0
+MIP:   136.39s nodes     2932 open      72 lb 0.00000000e0 ub inf lp_iters 575945 sb_iters 6302 sb_lps 38 sb_secs 0.80 node_iters 555350 (first 485244, lps 1667) heur_iters 10908 dive_iters 2582 lp_rows 5215 node_cut_secs 3.42 pool_len 0 pool_idle 0
+MIP:   138.47s nodes     2980 open      72 lb 0.00000000e0 ub inf lp_iters 585941 sb_iters 6302 sb_lps 38 sb_secs 0.80 node_iters 565346 (first 495240, lps 1691) heur_iters 10908 dive_iters 2582 lp_rows 5216 node_cut_secs 3.42 pool_len 0 pool_idle 0
+MIP:   140.49s nodes     3035 open      73 lb 0.00000000e0 ub inf lp_iters 595643 sb_iters 6302 sb_lps 38 sb_secs 0.81 node_iters 575043 (first 504370, lps 1721) heur_iters 10918 dive_iters 2587 lp_rows 5223 node_cut_secs 3.42 pool_len 0 pool_idle 0
+MIP:   142.58s nodes     3091 open      71 lb 0.00000000e0 ub inf lp_iters 605005 sb_iters 6302 sb_lps 38 sb_secs 0.81 node_iters 584405 (first 513732, lps 1748) heur_iters 10918 dive_iters 2587 lp_rows 5221 node_cut_secs 3.42 pool_len 0 pool_idle 0
+MIP:   144.63s nodes     3135 open      77 lb 0.00000000e0 ub inf lp_iters 614808 sb_iters 6302 sb_lps 38 sb_secs 0.82 node_iters 594208 (first 522018, lps 1777) heur_iters 10918 dive_iters 2587 lp_rows 5220 node_cut_secs 3.42 pool_len 0 pool_idle 0
+MIP:   146.66s nodes     3193 open      75 lb 0.00000000e0 ub inf lp_iters 624648 sb_iters 6302 sb_lps 38 sb_secs 0.82 node_iters 604048 (first 531858, lps 1805) heur_iters 10918 dive_iters 2587 lp_rows 5216 node_cut_secs 3.42 pool_len 0 pool_idle 0
+MIP:   148.68s nodes     3243 open      79 lb 0.00000000e0 ub inf lp_iters 634393 sb_iters 6302 sb_lps 38 sb_secs 0.83 node_iters 613783 (first 540720, lps 1835) heur_iters 10938 dive_iters 2597 lp_rows 5246 node_cut_secs 3.49 pool_len 0 pool_idle 0
+MIP:   150.70s nodes     3286 open      82 lb 0.00000000e0 ub inf lp_iters 642879 sb_iters 6302 sb_lps 38 sb_secs 0.83 node_iters 622269 (first 549206, lps 1858) heur_iters 10938 dive_iters 2597 lp_rows 5243 node_cut_secs 3.49 pool_len 0 pool_idle 0
+MIP:   152.72s nodes     3329 open      81 lb 0.00000000e0 ub inf lp_iters 651825 sb_iters 6302 sb_lps 38 sb_secs 0.84 node_iters 631215 (first 557172, lps 1881) heur_iters 10938 dive_iters 2597 lp_rows 5229 node_cut_secs 3.49 pool_len 0 pool_idle 0
+MIP:   154.77s nodes     3373 open      81 lb 0.00000000e0 ub inf lp_iters 661726 sb_iters 6302 sb_lps 38 sb_secs 0.84 node_iters 640885 (first 566090, lps 1905) heur_iters 11400 dive_iters 2828 lp_rows 5229 node_cut_secs 3.49 pool_len 0 pool_idle 0
+MIP:   156.80s nodes     3418 open      80 lb 0.00000000e0 ub inf lp_iters 670203 sb_iters 6302 sb_lps 38 sb_secs 0.84 node_iters 649362 (first 574567, lps 1927) heur_iters 11400 dive_iters 2828 lp_rows 5222 node_cut_secs 3.49 pool_len 0 pool_idle 0
+MIP:   158.87s nodes     3458 open      82 lb 0.00000000e0 ub inf lp_iters 679278 sb_iters 6302 sb_lps 38 sb_secs 0.85 node_iters 658437 (first 582905, lps 1950) heur_iters 11400 dive_iters 2828 lp_rows 5218 node_cut_secs 3.49 pool_len 0 pool_idle 0
+MIP:   160.88s nodes     3500 open      82 lb 0.00000000e0 ub inf lp_iters 687346 sb_iters 6302 sb_lps 38 sb_secs 0.85 node_iters 666505 (first 590310, lps 1973) heur_iters 11400 dive_iters 2828 lp_rows 5264 node_cut_secs 3.49 pool_len 0 pool_idle 0
+MIP:   162.88s nodes     3533 open      83 lb 0.00000000e0 ub inf lp_iters 695334 sb_iters 6302 sb_lps 38 sb_secs 0.85 node_iters 674493 (first 597728, lps 1992) heur_iters 11400 dive_iters 2828 lp_rows 5230 node_cut_secs 3.49 pool_len 0 pool_idle 0
+MIP:   165.00s nodes     3578 open      84 lb 0.00000000e0 ub inf lp_iters 704663 sb_iters 6302 sb_lps 38 sb_secs 0.86 node_iters 683822 (first 607057, lps 2015) heur_iters 11400 dive_iters 2828 lp_rows 5226 node_cut_secs 3.49 pool_len 0 pool_idle 0
+MIP:   167.12s nodes     3629 open      85 lb 0.00000000e0 ub inf lp_iters 713731 sb_iters 6302 sb_lps 38 sb_secs 0.86 node_iters 692890 (first 615380, lps 2043) heur_iters 11400 dive_iters 2828 lp_rows 5229 node_cut_secs 3.49 pool_len 0 pool_idle 0
+MIP:   169.15s nodes     3673 open      93 lb 0.00000000e0 ub inf lp_iters 723300 sb_iters 6302 sb_lps 38 sb_secs 0.87 node_iters 702459 (first 624949, lps 2069) heur_iters 11400 dive_iters 2828 lp_rows 5223 node_cut_secs 3.49 pool_len 0 pool_idle 0
+MIP:   171.22s nodes     3721 open      89 lb 0.00000000e0 ub inf lp_iters 732405 sb_iters 6302 sb_lps 38 sb_secs 0.87 node_iters 711564 (first 634054, lps 2091) heur_iters 11400 dive_iters 2828 lp_rows 5223 node_cut_secs 3.49 pool_len 0 pool_idle 0
+MIP:   173.29s nodes     3748 open      98 lb 0.00000000e0 ub inf lp_iters 740725 sb_iters 6302 sb_lps 38 sb_secs 0.88 node_iters 719884 (first 641735, lps 2111) heur_iters 11400 dive_iters 2828 lp_rows 5229 node_cut_secs 3.49 pool_len 0 pool_idle 0
+MIP:   175.30s nodes     3816 open      94 lb 0.00000000e0 ub inf lp_iters 749487 sb_iters 6302 sb_lps 38 sb_secs 0.88 node_iters 728646 (first 650497, lps 2143) heur_iters 11400 dive_iters 2828 lp_rows 5226 node_cut_secs 3.49 pool_len 0 pool_idle 0
+MIP:   177.40s nodes     3860 open      98 lb 0.00000000e0 ub inf lp_iters 758842 sb_iters 6302 sb_lps 38 sb_secs 0.89 node_iters 738001 (first 659073, lps 2170) heur_iters 11400 dive_iters 2828 lp_rows 5249 node_cut_secs 3.61 pool_len 0 pool_idle 0
+MIP:   179.41s nodes     3907 open      97 lb 0.00000000e0 ub inf lp_iters 768300 sb_iters 6302 sb_lps 38 sb_secs 0.89 node_iters 747459 (first 668531, lps 2193) heur_iters 11400 dive_iters 2828 lp_rows 5249 node_cut_secs 3.61 pool_len 0 pool_idle 0
+MIP:   181.44s nodes     3964 open     100 lb 0.00000000e0 ub inf lp_iters 776666 sb_iters 6302 sb_lps 38 sb_secs 0.90 node_iters 755825 (first 676607, lps 2225) heur_iters 11400 dive_iters 2828 lp_rows 5257 node_cut_secs 3.61 pool_len 0 pool_idle 0
+MIP:   183.47s nodes     4020 open      96 lb 0.00000000e0 ub inf lp_iters 785427 sb_iters 6302 sb_lps 38 sb_secs 0.90 node_iters 764586 (first 683395, lps 2258) heur_iters 11400 dive_iters 2828 lp_rows 5268 node_cut_secs 3.70 pool_len 0 pool_idle 0
+MIP:   185.61s nodes     4077 open      97 lb 0.00000000e0 ub inf lp_iters 795520 sb_iters 6302 sb_lps 38 sb_secs 0.90 node_iters 774625 (first 693434, lps 2287) heur_iters 11508 dive_iters 2882 lp_rows 5264 node_cut_secs 3.70 pool_len 0 pool_idle 0
+MIP:   187.75s nodes     4127 open      93 lb 0.00000000e0 ub inf lp_iters 804725 sb_iters 6302 sb_lps 38 sb_secs 0.91 node_iters 783830 (first 701703, lps 2314) heur_iters 11508 dive_iters 2882 lp_rows 5224 node_cut_secs 3.70 pool_len 0 pool_idle 0
+MIP:   189.77s nodes     4168 open      96 lb 0.00000000e0 ub inf lp_iters 813200 sb_iters 6302 sb_lps 38 sb_secs 0.91 node_iters 792305 (first 709709, lps 2338) heur_iters 11508 dive_iters 2882 lp_rows 5234 node_cut_secs 3.70 pool_len 0 pool_idle 0
+MIP:   191.77s nodes     4225 open      95 lb 0.00000000e0 ub inf lp_iters 821954 sb_iters 6302 sb_lps 38 sb_secs 0.92 node_iters 801059 (first 718463, lps 2366) heur_iters 11508 dive_iters 2882 lp_rows 5228 node_cut_secs 3.70 pool_len 0 pool_idle 0
+MIP:   193.82s nodes     4258 open      94 lb 0.00000000e0 ub inf lp_iters 829374 sb_iters 6302 sb_lps 38 sb_secs 0.92 node_iters 808479 (first 724820, lps 2385) heur_iters 11508 dive_iters 2882 lp_rows 5250 node_cut_secs 3.83 pool_len 0 pool_idle 0
+MIP:   196.08s nodes     4306 open      90 lb 0.00000000e0 ub inf lp_iters 838046 sb_iters 6302 sb_lps 38 sb_secs 0.93 node_iters 817151 (first 732977, lps 2409) heur_iters 11508 dive_iters 2882 lp_rows 5230 node_cut_secs 3.83 pool_len 0 pool_idle 0
+MIP:   198.17s nodes     4361 open      91 lb 0.00000000e0 ub inf lp_iters 847981 sb_iters 6302 sb_lps 38 sb_secs 0.93 node_iters 827086 (first 742912, lps 2437) heur_iters 11508 dive_iters 2882 lp_rows 5225 node_cut_secs 3.83 pool_len 0 pool_idle 0
+MIP:   200.22s nodes     4393 open      93 lb 0.00000000e0 ub inf lp_iters 857173 sb_iters 6302 sb_lps 38 sb_secs 0.93 node_iters 836101 (first 751215, lps 2456) heur_iters 11862 dive_iters 3059 lp_rows 5218 node_cut_secs 3.83 pool_len 0 pool_idle 0
+MIP:   202.22s nodes     4440 open      90 lb 0.00000000e0 ub inf lp_iters 866824 sb_iters 6302 sb_lps 38 sb_secs 0.94 node_iters 845752 (first 760866, lps 2478) heur_iters 11862 dive_iters 3059 lp_rows 5214 node_cut_secs 3.83 pool_len 0 pool_idle 0
+MIP:   204.22s nodes     4488 open      94 lb 0.00000000e0 ub inf lp_iters 876170 sb_iters 6302 sb_lps 38 sb_secs 0.94 node_iters 855098 (first 769937, lps 2506) heur_iters 11862 dive_iters 3059 lp_rows 5249 node_cut_secs 3.83 pool_len 0 pool_idle 0
+MIP:   206.28s nodes     4541 open      95 lb 0.00000000e0 ub inf lp_iters 884436 sb_iters 6302 sb_lps 38 sb_secs 0.95 node_iters 863364 (first 777145, lps 2536) heur_iters 11862 dive_iters 3059 lp_rows 5239 node_cut_secs 3.95 pool_len 0 pool_idle 0
+MIP:   208.42s nodes     4591 open      93 lb 0.00000000e0 ub inf lp_iters 893930 sb_iters 6302 sb_lps 38 sb_secs 0.95 node_iters 872858 (first 786639, lps 2560) heur_iters 11862 dive_iters 3059 lp_rows 5240 node_cut_secs 3.95 pool_len 0 pool_idle 0
+MIP:   210.55s nodes     4632 open      98 lb 0.00000000e0 ub inf lp_iters 902924 sb_iters 6302 sb_lps 38 sb_secs 0.96 node_iters 881852 (first 794332, lps 2587) heur_iters 11862 dive_iters 3059 lp_rows 5223 node_cut_secs 3.95 pool_len 0 pool_idle 0
+MIP:   212.55s nodes     4696 open     102 lb 0.00000000e0 ub inf lp_iters 912256 sb_iters 6302 sb_lps 38 sb_secs 0.96 node_iters 891184 (first 803664, lps 2621) heur_iters 11862 dive_iters 3059 lp_rows 5218 node_cut_secs 3.95 pool_len 0 pool_idle 0
+MIP:   214.64s nodes     4766 open      98 lb 0.00000000e0 ub inf lp_iters 921462 sb_iters 6302 sb_lps 38 sb_secs 0.97 node_iters 900390 (first 811799, lps 2657) heur_iters 11862 dive_iters 3059 lp_rows 5245 node_cut_secs 4.04 pool_len 0 pool_idle 0
+MIP:   216.87s nodes     4817 open      99 lb 0.00000000e0 ub inf lp_iters 930772 sb_iters 6302 sb_lps 38 sb_secs 0.97 node_iters 909700 (first 820416, lps 2685) heur_iters 11862 dive_iters 3059 lp_rows 5218 node_cut_secs 4.04 pool_len 0 pool_idle 0
+MIP:   218.93s nodes     4859 open      97 lb 0.00000000e0 ub inf lp_iters 939605 sb_iters 6302 sb_lps 38 sb_secs 0.98 node_iters 918533 (first 827733, lps 2711) heur_iters 11862 dive_iters 3059 lp_rows 5218 node_cut_secs 4.04 pool_len 0 pool_idle 0
+MIP:   221.01s nodes     4897 open      95 lb 0.00000000e0 ub inf lp_iters 947586 sb_iters 6302 sb_lps 38 sb_secs 0.98 node_iters 926514 (first 834477, lps 2733) heur_iters 11862 dive_iters 3059 lp_rows 5219 node_cut_secs 4.04 pool_len 0 pool_idle 0
+MIP:   223.15s nodes     4956 open      94 lb 0.00000000e0 ub inf lp_iters 957476 sb_iters 6302 sb_lps 38 sb_secs 0.99 node_iters 936404 (first 844367, lps 2762) heur_iters 11862 dive_iters 3059 lp_rows 5216 node_cut_secs 4.04 pool_len 0 pool_idle 0
+MIP:   225.20s nodes     5004 open      96 lb 0.00000000e0 ub inf lp_iters 967764 sb_iters 6302 sb_lps 38 sb_secs 0.99 node_iters 946692 (first 854219, lps 2789) heur_iters 11862 dive_iters 3059 lp_rows 5258 node_cut_secs 4.04 pool_len 0 pool_idle 0
+MIP:   227.24s nodes     5054 open      94 lb 0.00000000e0 ub inf lp_iters 976919 sb_iters 6302 sb_lps 38 sb_secs 0.99 node_iters 955696 (first 862640, lps 2815) heur_iters 12164 dive_iters 3210 lp_rows 5229 node_cut_secs 4.04 pool_len 0 pool_idle 0
+MIP:   229.26s nodes     5098 open      90 lb 0.00000000e0 ub inf lp_iters 985436 sb_iters 6302 sb_lps 38 sb_secs 1.00 node_iters 964213 (first 870474, lps 2837) heur_iters 12164 dive_iters 3210 lp_rows 5215 node_cut_secs 4.04 pool_len 0 pool_idle 0
+MIP:   231.31s nodes     5141 open      89 lb 0.00000000e0 ub inf lp_iters 993858 sb_iters 6302 sb_lps 38 sb_secs 1.00 node_iters 972635 (first 878061, lps 2861) heur_iters 12164 dive_iters 3210 lp_rows 5240 node_cut_secs 4.14 pool_len 0 pool_idle 0
+MIP:   233.36s nodes     5184 open      94 lb 0.00000000e0 ub inf lp_iters 1002573 sb_iters 6302 sb_lps 38 sb_secs 1.01 node_iters 981350 (first 886776, lps 2885) heur_iters 12164 dive_iters 3210 lp_rows 5236 node_cut_secs 4.14 pool_len 0 pool_idle 0
+MIP:   235.45s nodes     5259 open      89 lb 0.00000000e0 ub inf lp_iters 1015294 sb_iters 6302 sb_lps 38 sb_secs 1.01 node_iters 994071 (first 897911, lps 2928) heur_iters 12164 dive_iters 3210 lp_rows 5217 node_cut_secs 4.14 pool_len 0 pool_idle 0
+MIP:   237.48s nodes     5307 open      93 lb 0.00000000e0 ub inf lp_iters 1024665 sb_iters 6302 sb_lps 38 sb_secs 1.02 node_iters 1003442 (first 906485, lps 2956) heur_iters 12164 dive_iters 3210 lp_rows 5231 node_cut_secs 4.14 pool_len 0 pool_idle 0
+MIP:   239.58s nodes     5352 open      92 lb 0.00000000e0 ub inf lp_iters 1032093 sb_iters 6302 sb_lps 38 sb_secs 1.02 node_iters 1010870 (first 913913, lps 2978) heur_iters 12164 dive_iters 3210 lp_rows 5221 node_cut_secs 4.14 pool_len 0 pool_idle 0
+MIP:   241.92s nodes     5390 open      86 lb 0.00000000e0 ub inf lp_iters 1041402 sb_iters 6302 sb_lps 38 sb_secs 1.02 node_iters 1020179 (first 921469, lps 3000) heur_iters 12164 dive_iters 3210 lp_rows 5231 node_cut_secs 4.14 pool_len 0 pool_idle 0
+MIP:   244.03s nodes     5454 open      88 lb 0.00000000e0 ub inf lp_iters 1052322 sb_iters 6302 sb_lps 38 sb_secs 1.03 node_iters 1031099 (first 932389, lps 3033) heur_iters 12164 dive_iters 3210 lp_rows 5225 node_cut_secs 4.14 pool_len 0 pool_idle 0
+MIP:   246.04s nodes     5492 open      88 lb 0.00000000e0 ub inf lp_iters 1061174 sb_iters 6302 sb_lps 38 sb_secs 1.03 node_iters 1039951 (first 940462, lps 3054) heur_iters 12164 dive_iters 3210 lp_rows 5219 node_cut_secs 4.14 pool_len 0 pool_idle 0
+MIP:   248.11s nodes     5537 open      89 lb 0.00000000e0 ub inf lp_iters 1070493 sb_iters 6302 sb_lps 38 sb_secs 1.04 node_iters 1049270 (first 949781, lps 3077) heur_iters 12164 dive_iters 3210 lp_rows 5214 node_cut_secs 4.14 pool_len 0 pool_idle 0
+MIP:   250.15s nodes     5580 open      86 lb 0.00000000e0 ub inf lp_iters 1080348 sb_iters 6302 sb_lps 38 sb_secs 1.04 node_iters 1059125 (first 958312, lps 3100) heur_iters 12164 dive_iters 3210 lp_rows 5252 node_cut_secs 4.25 pool_len 0 pool_idle 0
+MIP:   252.36s nodes     5621 open      91 lb 0.00000000e0 ub inf lp_iters 1090200 sb_iters 6302 sb_lps 38 sb_secs 1.04 node_iters 1068969 (first 968156, lps 3123) heur_iters 12180 dive_iters 3218 lp_rows 5241 node_cut_secs 4.25 pool_len 0 pool_idle 0
+MIP:   254.39s nodes     5673 open      91 lb 0.00000000e0 ub inf lp_iters 1098916 sb_iters 6302 sb_lps 38 sb_secs 1.05 node_iters 1077685 (first 976872, lps 3149) heur_iters 12180 dive_iters 3218 lp_rows 5246 node_cut_secs 4.25 pool_len 0 pool_idle 0
+MIP:   256.46s nodes     5703 open      97 lb 0.00000000e0 ub inf lp_iters 1107348 sb_iters 6302 sb_lps 38 sb_secs 1.05 node_iters 1086117 (first 984351, lps 3170) heur_iters 12180 dive_iters 3218 lp_rows 5253 node_cut_secs 4.33 pool_len 0 pool_idle 0
+MIP:   258.47s nodes     5769 open      97 lb 0.00000000e0 ub inf lp_iters 1118673 sb_iters 6302 sb_lps 38 sb_secs 1.06 node_iters 1097442 (first 995676, lps 3203) heur_iters 12180 dive_iters 3218 lp_rows 5248 node_cut_secs 4.33 pool_len 0 pool_idle 0
+MIP:   260.50s nodes     5806 open     104 lb 0.00000000e0 ub inf lp_iters 1127150 sb_iters 6302 sb_lps 38 sb_secs 1.06 node_iters 1105919 (first 1002859, lps 3229) heur_iters 12180 dive_iters 3218 lp_rows 5227 node_cut_secs 4.33 pool_len 0 pool_idle 0
+MIP:   262.53s nodes     5859 open     111 lb 0.00000000e0 ub inf lp_iters 1135912 sb_iters 6302 sb_lps 38 sb_secs 1.07 node_iters 1114678 (first 1011618, lps 3259) heur_iters 12186 dive_iters 3221 lp_rows 5224 node_cut_secs 4.33 pool_len 0 pool_idle 0
+MIP:   264.56s nodes     5905 open     111 lb 0.00000000e0 ub inf lp_iters 1144681 sb_iters 6302 sb_lps 38 sb_secs 1.07 node_iters 1123447 (first 1019509, lps 3286) heur_iters 12186 dive_iters 3221 lp_rows 5233 node_cut_secs 4.33 pool_len 0 pool_idle 0
+MIP:   266.59s nodes     5943 open     109 lb 0.00000000e0 ub inf lp_iters 1153429 sb_iters 6302 sb_lps 38 sb_secs 1.07 node_iters 1132195 (first 1028257, lps 3304) heur_iters 12186 dive_iters 3221 lp_rows 5226 node_cut_secs 4.33 pool_len 0 pool_idle 0
+MIP:   268.60s nodes     5977 open     111 lb 0.00000000e0 ub inf lp_iters 1161360 sb_iters 6302 sb_lps 38 sb_secs 1.08 node_iters 1140126 (first 1036188, lps 3322) heur_iters 12186 dive_iters 3221 lp_rows 5229 node_cut_secs 4.33 pool_len 0 pool_idle 0
+MIP:   270.71s nodes     6023 open     109 lb 0.00000000e0 ub inf lp_iters 1170136 sb_iters 6302 sb_lps 38 sb_secs 1.08 node_iters 1148902 (first 1043352, lps 3351) heur_iters 12186 dive_iters 3221 lp_rows 5249 node_cut_secs 4.41 pool_len 0 pool_idle 0
+MIP:   272.83s nodes     6084 open     106 lb 0.00000000e0 ub inf lp_iters 1179052 sb_iters 6302 sb_lps 38 sb_secs 1.09 node_iters 1157725 (first 1051688, lps 3382) heur_iters 12372 dive_iters 3314 lp_rows 5240 node_cut_secs 4.41 pool_len 0 pool_idle 0
+MIP:   274.90s nodes     6141 open     103 lb 0.00000000e0 ub inf lp_iters 1188039 sb_iters 6302 sb_lps 38 sb_secs 1.09 node_iters 1166712 (first 1059750, lps 3413) heur_iters 12372 dive_iters 3314 lp_rows 5221 node_cut_secs 4.41 pool_len 0 pool_idle 0
+MIP:   276.94s nodes     6182 open     112 lb 0.00000000e0 ub inf lp_iters 1196937 sb_iters 6302 sb_lps 38 sb_secs 1.10 node_iters 1175610 (first 1067660, lps 3441) heur_iters 12372 dive_iters 3314 lp_rows 5243 node_cut_secs 4.52 pool_len 0 pool_idle 0
+MIP:   278.95s nodes     6234 open     110 lb 0.00000000e0 ub inf lp_iters 1206481 sb_iters 6302 sb_lps 38 sb_secs 1.10 node_iters 1185154 (first 1077204, lps 3466) heur_iters 12372 dive_iters 3314 lp_rows 5242 node_cut_secs 4.52 pool_len 0 pool_idle 0
+MIP:   281.03s nodes     6265 open     121 lb 0.00000000e0 ub inf lp_iters 1214231 sb_iters 6302 sb_lps 38 sb_secs 1.11 node_iters 1192904 (first 1084409, lps 3489) heur_iters 12372 dive_iters 3314 lp_rows 5235 node_cut_secs 4.52 pool_len 0 pool_idle 0
+MIP:   283.07s nodes     6305 open     123 lb 0.00000000e0 ub inf lp_iters 1222549 sb_iters 6302 sb_lps 38 sb_secs 1.11 node_iters 1201222 (first 1092727, lps 3510) heur_iters 12372 dive_iters 3314 lp_rows 5233 node_cut_secs 4.52 pool_len 0 pool_idle 0
+MIP:   285.15s nodes     6346 open     120 lb 0.00000000e0 ub inf lp_iters 1230522 sb_iters 6302 sb_lps 38 sb_secs 1.12 node_iters 1209195 (first 1100700, lps 3529) heur_iters 12372 dive_iters 3314 lp_rows 5209 node_cut_secs 4.52 pool_len 0 pool_idle 0
+MIP:   287.28s nodes     6381 open     115 lb 0.00000000e0 ub inf lp_iters 1238164 sb_iters 6302 sb_lps 38 sb_secs 1.12 node_iters 1216837 (first 1106435, lps 3552) heur_iters 12372 dive_iters 3314 lp_rows 5242 node_cut_secs 4.52 pool_len 0 pool_idle 0
+MIP:   289.29s nodes     6428 open     118 lb 0.00000000e0 ub inf lp_iters 1247150 sb_iters 6302 sb_lps 38 sb_secs 1.12 node_iters 1225823 (first 1115421, lps 3577) heur_iters 12372 dive_iters 3314 lp_rows 5239 node_cut_secs 4.52 pool_len 0 pool_idle 0
+MIP:   291.29s nodes     6463 open     115 lb 0.00000000e0 ub inf lp_iters 1255421 sb_iters 6302 sb_lps 38 sb_secs 1.13 node_iters 1234094 (first 1123392, lps 3595) heur_iters 12372 dive_iters 3314 lp_rows 5240 node_cut_secs 4.52 pool_len 0 pool_idle 0
+MIP:   293.45s nodes     6520 open     108 lb 0.00000000e0 ub inf lp_iters 1263784 sb_iters 6302 sb_lps 38 sb_secs 1.13 node_iters 1242457 (first 1129976, lps 3629) heur_iters 12372 dive_iters 3314 lp_rows 5240 node_cut_secs 4.63 pool_len 0 pool_idle 0
+MIP:   295.45s nodes     6572 open     110 lb 0.00000000e0 ub inf lp_iters 1272218 sb_iters 6302 sb_lps 38 sb_secs 1.14 node_iters 1250813 (first 1138332, lps 3656) heur_iters 12528 dive_iters 3392 lp_rows 5239 node_cut_secs 4.63 pool_len 0 pool_idle 0
+MIP:   297.54s nodes     6604 open     106 lb 0.00000000e0 ub inf lp_iters 1279975 sb_iters 6302 sb_lps 38 sb_secs 1.14 node_iters 1258570 (first 1144841, lps 3674) heur_iters 12528 dive_iters 3392 lp_rows 5246 node_cut_secs 4.63 pool_len 0 pool_idle 0
+MIP:   299.55s nodes     6645 open     103 lb 0.00000000e0 ub inf lp_iters 1288914 sb_iters 6302 sb_lps 38 sb_secs 1.14 node_iters 1267509 (first 1153223, lps 3695) heur_iters 12528 dive_iters 3392 lp_rows 5244 node_cut_secs 4.63 pool_len 0 pool_idle 0
+MIP:   301.56s nodes     6690 open     104 lb 0.00000000e0 ub inf lp_iters 1298127 sb_iters 6302 sb_lps 38 sb_secs 1.15 node_iters 1276722 (first 1162436, lps 3718) heur_iters 12528 dive_iters 3392 lp_rows 5244 node_cut_secs 4.63 pool_len 0 pool_idle 0
+MIP:   303.59s nodes     6738 open     108 lb 0.00000000e0 ub inf lp_iters 1306664 sb_iters 6302 sb_lps 38 sb_secs 1.15 node_iters 1285259 (first 1170973, lps 3744) heur_iters 12528 dive_iters 3392 lp_rows 5244 node_cut_secs 4.63 pool_len 0 pool_idle 0
+MIP:   305.68s nodes     6784 open     104 lb 0.00000000e0 ub inf lp_iters 1314472 sb_iters 6302 sb_lps 38 sb_secs 1.16 node_iters 1293067 (first 1177183, lps 3773) heur_iters 12528 dive_iters 3392 lp_rows 5241 node_cut_secs 4.63 pool_len 0 pool_idle 0
+MIP:   307.69s nodes     6831 open     103 lb 0.00000000e0 ub inf lp_iters 1323446 sb_iters 6302 sb_lps 38 sb_secs 1.16 node_iters 1302041 (first 1183814, lps 3805) heur_iters 12528 dive_iters 3392 lp_rows 5237 node_cut_secs 4.71 pool_len 0 pool_idle 0
+MIP:   309.72s nodes     6877 open     103 lb 0.00000000e0 ub inf lp_iters 1332626 sb_iters 6302 sb_lps 38 sb_secs 1.17 node_iters 1311221 (first 1192994, lps 3828) heur_iters 12528 dive_iters 3392 lp_rows 5235 node_cut_secs 4.71 pool_len 0 pool_idle 0
+MIP:   311.74s nodes     6917 open     101 lb 0.00000000e0 ub inf lp_iters 1340706 sb_iters 6302 sb_lps 38 sb_secs 1.17 node_iters 1319301 (first 1200531, lps 3849) heur_iters 12528 dive_iters 3392 lp_rows 5224 node_cut_secs 4.71 pool_len 0 pool_idle 0
+MIP:   313.89s nodes     6961 open      97 lb 0.00000000e0 ub inf lp_iters 1349221 sb_iters 6302 sb_lps 38 sb_secs 1.17 node_iters 1327816 (first 1208528, lps 3871) heur_iters 12528 dive_iters 3392 lp_rows 5234 node_cut_secs 4.71 pool_len 0 pool_idle 0
+MIP:   315.89s nodes     7006 open     100 lb 0.00000000e0 ub inf lp_iters 1359703 sb_iters 6302 sb_lps 38 sb_secs 1.18 node_iters 1338298 (first 1219010, lps 3895) heur_iters 12528 dive_iters 3392 lp_rows 5228 node_cut_secs 4.71 pool_len 0 pool_idle 0
+MIP:   318.03s nodes     7044 open     102 lb 0.00000000e0 ub inf lp_iters 1369980 sb_iters 6302 sb_lps 38 sb_secs 1.18 node_iters 1348498 (first 1229210, lps 3915) heur_iters 12682 dive_iters 3469 lp_rows 5230 node_cut_secs 4.71 pool_len 0 pool_idle 0
+MIP:   320.04s nodes     7087 open     101 lb 0.00000000e0 ub inf lp_iters 1379541 sb_iters 6302 sb_lps 38 sb_secs 1.18 node_iters 1358059 (first 1237476, lps 3940) heur_iters 12682 dive_iters 3469 lp_rows 5232 node_cut_secs 4.71 pool_len 0 pool_idle 0
+MIP:   322.08s nodes     7130 open     102 lb 0.00000000e0 ub inf lp_iters 1388326 sb_iters 6302 sb_lps 38 sb_secs 1.19 node_iters 1366844 (first 1246261, lps 3962) heur_iters 12682 dive_iters 3469 lp_rows 5232 node_cut_secs 4.71 pool_len 0 pool_idle 0
+MIP:   324.08s nodes     7165 open     103 lb 0.00000000e0 ub inf lp_iters 1395558 sb_iters 6302 sb_lps 38 sb_secs 1.19 node_iters 1374076 (first 1253493, lps 3980) heur_iters 12682 dive_iters 3469 lp_rows 5232 node_cut_secs 4.71 pool_len 0 pool_idle 0
+MIP:   326.11s nodes     7201 open     101 lb 0.00000000e0 ub inf lp_iters 1404186 sb_iters 6302 sb_lps 38 sb_secs 1.20 node_iters 1382704 (first 1260764, lps 4003) heur_iters 12682 dive_iters 3469 lp_rows 5242 node_cut_secs 4.71 pool_len 0 pool_idle 0
+MIP:   328.28s nodes     7246 open     100 lb 0.00000000e0 ub inf lp_iters 1412690 sb_iters 6302 sb_lps 38 sb_secs 1.20 node_iters 1391208 (first 1267780, lps 4030) heur_iters 12682 dive_iters 3469 lp_rows 5261 node_cut_secs 4.84 pool_len 0 pool_idle 0
+MIP:   330.40s nodes     7290 open      98 lb 0.00000000e0 ub inf lp_iters 1421913 sb_iters 6302 sb_lps 38 sb_secs 1.20 node_iters 1400431 (first 1276127, lps 4054) heur_iters 12682 dive_iters 3469 lp_rows 5277 node_cut_secs 4.92 pool_len 0 pool_idle 0
+MIP:   332.51s nodes     7352 open      94 lb 0.00000000e0 ub inf lp_iters 1431391 sb_iters 6302 sb_lps 38 sb_secs 1.21 node_iters 1409909 (first 1284579, lps 4087) heur_iters 12682 dive_iters 3469 lp_rows 5246 node_cut_secs 4.92 pool_len 0 pool_idle 0
+MIP:   334.60s nodes     7407 open      97 lb 0.00000000e0 ub inf lp_iters 1440223 sb_iters 6302 sb_lps 38 sb_secs 1.22 node_iters 1418741 (first 1292893, lps 4118) heur_iters 12682 dive_iters 3469 lp_rows 5252 node_cut_secs 4.92 pool_len 0 pool_idle 0
+MIP:   336.62s nodes     7480 open      94 lb 0.00000000e0 ub inf lp_iters 1451157 sb_iters 6302 sb_lps 38 sb_secs 1.22 node_iters 1429675 (first 1302382, lps 4159) heur_iters 12682 dive_iters 3469 lp_rows 5268 node_cut_secs 4.92 pool_len 0 pool_idle 0
+MIP:   338.70s nodes     7532 open      96 lb 0.00000000e0 ub inf lp_iters 1461109 sb_iters 6302 sb_lps 38 sb_secs 1.23 node_iters 1439624 (first 1310968, lps 4191) heur_iters 12688 dive_iters 3472 lp_rows 5243 node_cut_secs 5.07 pool_len 0 pool_idle 0
+MIP:   340.75s nodes     7577 open      95 lb 0.00000000e0 ub inf lp_iters 1470135 sb_iters 6302 sb_lps 38 sb_secs 1.23 node_iters 1448650 (first 1319994, lps 4213) heur_iters 12688 dive_iters 3472 lp_rows 5238 node_cut_secs 5.07 pool_len 0 pool_idle 0
+MIP:   342.94s nodes     7630 open      94 lb 0.00000000e0 ub inf lp_iters 1480294 sb_iters 6302 sb_lps 38 sb_secs 1.23 node_iters 1458809 (first 1329731, lps 4241) heur_iters 12688 dive_iters 3472 lp_rows 5251 node_cut_secs 5.07 pool_len 0 pool_idle 0
+MIP:   345.06s nodes     7665 open     105 lb 0.00000000e0 ub inf lp_iters 1489115 sb_iters 6302 sb_lps 38 sb_secs 1.24 node_iters 1467630 (first 1338552, lps 4264) heur_iters 12688 dive_iters 3472 lp_rows 5241 node_cut_secs 5.07 pool_len 0 pool_idle 0
+MIP:   347.16s nodes     7704 open     102 lb 0.00000000e0 ub inf lp_iters 1496924 sb_iters 6302 sb_lps 38 sb_secs 1.24 node_iters 1475439 (first 1346361, lps 4282) heur_iters 12688 dive_iters 3472 lp_rows 5239 node_cut_secs 5.07 pool_len 0 pool_idle 0
+MIP:   349.23s nodes     7730 open     100 lb 0.00000000e0 ub inf lp_iters 1502480 sb_iters 6302 sb_lps 38 sb_secs 1.25 node_iters 1480995 (first 1351546, lps 4296) heur_iters 12688 dive_iters 3472 lp_rows 5243 node_cut_secs 5.07 pool_len 0 pool_idle 0
+MIP:   351.24s nodes     7766 open      98 lb 0.00000000e0 ub inf lp_iters 1510815 sb_iters 6302 sb_lps 38 sb_secs 1.25 node_iters 1489324 (first 1358292, lps 4319) heur_iters 12700 dive_iters 3478 lp_rows 5264 node_cut_secs 5.18 pool_len 0 pool_idle 0
+MIP:   353.35s nodes     7811 open      99 lb 0.00000000e0 ub inf lp_iters 1519406 sb_iters 6302 sb_lps 38 sb_secs 1.25 node_iters 1497915 (first 1366268, lps 4344) heur_iters 12700 dive_iters 3478 lp_rows 5243 node_cut_secs 5.18 pool_len 0 pool_idle 0
+MIP:   355.41s nodes     7868 open      98 lb 0.00000000e0 ub inf lp_iters 1529020 sb_iters 6302 sb_lps 38 sb_secs 1.26 node_iters 1507529 (first 1375882, lps 4372) heur_iters 12700 dive_iters 3478 lp_rows 5249 node_cut_secs 5.18 pool_len 0 pool_idle 0
+MIP:   357.52s nodes     7917 open      95 lb 0.00000000e0 ub inf lp_iters 1538898 sb_iters 6302 sb_lps 38 sb_secs 1.26 node_iters 1517407 (first 1384268, lps 4401) heur_iters 12700 dive_iters 3478 lp_rows 5251 node_cut_secs 5.18 pool_len 0 pool_idle 0
+MIP:   359.54s nodes     7971 open      93 lb 0.00000000e0 ub inf lp_iters 1547836 sb_iters 6302 sb_lps 38 sb_secs 1.27 node_iters 1526345 (first 1392142, lps 4431) heur_iters 12700 dive_iters 3478 lp_rows 5249 node_cut_secs 5.18 pool_len 0 pool_idle 0
+MIP:   361.93s nodes     8019 open      89 lb 0.00000000e0 ub inf lp_iters 1558843 sb_iters 6302 sb_lps 38 sb_secs 1.27 node_iters 1537352 (first 1400754, lps 4462) heur_iters 12700 dive_iters 3478 lp_rows 5251 node_cut_secs 5.29 pool_len 0 pool_idle 0
+MIP:   363.94s nodes     8065 open      91 lb 0.00000000e0 ub inf lp_iters 1567521 sb_iters 6302 sb_lps 38 sb_secs 1.27 node_iters 1545976 (first 1408721, lps 4488) heur_iters 12808 dive_iters 3532 lp_rows 5237 node_cut_secs 5.29 pool_len 0 pool_idle 0
+MIP:   365.97s nodes     8122 open      88 lb 0.00000000e0 ub inf lp_iters 1577142 sb_iters 6302 sb_lps 38 sb_secs 1.28 node_iters 1555597 (first 1417936, lps 4517) heur_iters 12808 dive_iters 3532 lp_rows 5237 node_cut_secs 5.29 pool_len 0 pool_idle 0
+MIP:   368.08s nodes     8179 open      87 lb 0.00000000e0 ub inf lp_iters 1586185 sb_iters 6302 sb_lps 38 sb_secs 1.28 node_iters 1564640 (first 1426979, lps 4545) heur_iters 12808 dive_iters 3532 lp_rows 5237 node_cut_secs 5.29 pool_len 0 pool_idle 0
+MIP:   370.20s nodes     8229 open      87 lb 0.00000000e0 ub inf lp_iters 1594973 sb_iters 6302 sb_lps 38 sb_secs 1.29 node_iters 1573428 (first 1435286, lps 4572) heur_iters 12808 dive_iters 3532 lp_rows 5243 node_cut_secs 5.29 pool_len 0 pool_idle 0
+MIP:   372.38s nodes     8279 open      91 lb 0.00000000e0 ub inf lp_iters 1603966 sb_iters 6302 sb_lps 38 sb_secs 1.29 node_iters 1582421 (first 1444279, lps 4599) heur_iters 12808 dive_iters 3532 lp_rows 5247 node_cut_secs 5.29 pool_len 0 pool_idle 0
+MIP:   374.41s nodes     8310 open      84 lb 0.00000000e0 ub inf lp_iters 1611836 sb_iters 6302 sb_lps 38 sb_secs 1.30 node_iters 1590291 (first 1449673, lps 4619) heur_iters 12808 dive_iters 3532 lp_rows 5235 node_cut_secs 5.29 pool_len 0 pool_idle 0
+MIP:   376.53s nodes     8377 open      93 lb 0.00000000e0 ub inf lp_iters 1623745 sb_iters 6302 sb_lps 38 sb_secs 1.30 node_iters 1602200 (first 1461582, lps 4657) heur_iters 12808 dive_iters 3532 lp_rows 5223 node_cut_secs 5.29 pool_len 0 pool_idle 0
+MIP:   378.55s nodes     8439 open      91 lb 0.00000000e0 ub inf lp_iters 1634159 sb_iters 6302 sb_lps 38 sb_secs 1.31 node_iters 1612614 (first 1470871, lps 4691) heur_iters 12808 dive_iters 3532 lp_rows 5236 node_cut_secs 5.29 pool_len 0 pool_idle 0
+MIP:   380.58s nodes     8498 open      90 lb 0.00000000e0 ub inf lp_iters 1644140 sb_iters 6302 sb_lps 38 sb_secs 1.31 node_iters 1622595 (first 1480852, lps 4720) heur_iters 12808 dive_iters 3532 lp_rows 5234 node_cut_secs 5.29 pool_len 0 pool_idle 0
+MIP:   382.60s nodes     8545 open      89 lb 0.00000000e0 ub inf lp_iters 1653238 sb_iters 6302 sb_lps 38 sb_secs 1.32 node_iters 1631658 (first 1489068, lps 4746) heur_iters 12878 dive_iters 3567 lp_rows 5257 node_cut_secs 5.36 pool_len 0 pool_idle 0
+MIP:   384.60s nodes     8585 open      89 lb 0.00000000e0 ub inf lp_iters 1662550 sb_iters 6302 sb_lps 38 sb_secs 1.32 node_iters 1640970 (first 1498380, lps 4766) heur_iters 12878 dive_iters 3567 lp_rows 5257 node_cut_secs 5.36 pool_len 0 pool_idle 0
+MIP:   386.64s nodes     8617 open      91 lb 0.00000000e0 ub inf lp_iters 1671792 sb_iters 6302 sb_lps 38 sb_secs 1.32 node_iters 1650212 (first 1506835, lps 4786) heur_iters 12878 dive_iters 3567 lp_rows 5263 node_cut_secs 5.43 pool_len 0 pool_idle 0
+MIP:   388.72s nodes     8676 open      90 lb 0.00000000e0 ub inf lp_iters 1681248 sb_iters 6302 sb_lps 38 sb_secs 1.33 node_iters 1659668 (first 1516291, lps 4815) heur_iters 12878 dive_iters 3567 lp_rows 5258 node_cut_secs 5.43 pool_len 0 pool_idle 0
+MIP:   390.74s nodes     8718 open      92 lb 0.00000000e0 ub inf lp_iters 1689918 sb_iters 6302 sb_lps 38 sb_secs 1.33 node_iters 1668338 (first 1524582, lps 4839) heur_iters 12878 dive_iters 3567 lp_rows 5251 node_cut_secs 5.43 pool_len 0 pool_idle 0
+MIP:   392.80s nodes     8755 open      97 lb 0.00000000e0 ub inf lp_iters 1698576 sb_iters 6302 sb_lps 38 sb_secs 1.34 node_iters 1676996 (first 1532545, lps 4862) heur_iters 12878 dive_iters 3567 lp_rows 5263 node_cut_secs 5.43 pool_len 0 pool_idle 0
+MIP:   394.90s nodes     8818 open      94 lb 0.00000000e0 ub inf lp_iters 1708250 sb_iters 6302 sb_lps 38 sb_secs 1.34 node_iters 1686670 (first 1542219, lps 4892) heur_iters 12878 dive_iters 3567 lp_rows 5257 node_cut_secs 5.43 pool_len 0 pool_idle 0
+MIP:   396.94s nodes     8868 open      94 lb 0.00000000e0 ub inf lp_iters 1718719 sb_iters 6302 sb_lps 38 sb_secs 1.34 node_iters 1697042 (first 1549272, lps 4930) heur_iters 13072 dive_iters 3664 lp_rows 5278 node_cut_secs 5.51 pool_len 0 pool_idle 0
+MIP:   399.01s nodes     8905 open      93 lb 0.00000000e0 ub inf lp_iters 1726832 sb_iters 6302 sb_lps 38 sb_secs 1.35 node_iters 1705155 (first 1557385, lps 4948) heur_iters 13072 dive_iters 3664 lp_rows 5278 node_cut_secs 5.51 pool_len 0 pool_idle 0
+MIP:   401.10s nodes     8941 open      93 lb 0.00000000e0 ub inf lp_iters 1735197 sb_iters 6302 sb_lps 38 sb_secs 1.35 node_iters 1713520 (first 1565750, lps 4966) heur_iters 13072 dive_iters 3664 lp_rows 5272 node_cut_secs 5.51 pool_len 0 pool_idle 0
+MIP:   403.54s nodes     8975 open      91 lb 0.00000000e0 ub inf lp_iters 1744049 sb_iters 6302 sb_lps 38 sb_secs 1.35 node_iters 1722372 (first 1572643, lps 4989) heur_iters 13072 dive_iters 3664 lp_rows 5304 node_cut_secs 5.63 pool_len 0 pool_idle 0
+MIP:   405.66s nodes     9014 open      92 lb 0.00000000e0 ub inf lp_iters 1753624 sb_iters 6302 sb_lps 38 sb_secs 1.36 node_iters 1731947 (first 1581714, lps 5011) heur_iters 13072 dive_iters 3664 lp_rows 5275 node_cut_secs 5.63 pool_len 0 pool_idle 0
+MIP:   407.74s nodes     9056 open      92 lb 0.00000000e0 ub inf lp_iters 1763276 sb_iters 6302 sb_lps 38 sb_secs 1.36 node_iters 1741599 (first 1591366, lps 5032) heur_iters 13072 dive_iters 3664 lp_rows 5269 node_cut_secs 5.63 pool_len 0 pool_idle 0
+MIP:   409.76s nodes     9088 open      94 lb 0.00000000e0 ub inf lp_iters 1771900 sb_iters 6302 sb_lps 38 sb_secs 1.37 node_iters 1750223 (first 1599461, lps 5051) heur_iters 13072 dive_iters 3664 lp_rows 5247 node_cut_secs 5.63 pool_len 0 pool_idle 0
+MIP:   411.86s nodes     9141 open      93 lb 0.00000000e0 ub inf lp_iters 1781962 sb_iters 6302 sb_lps 38 sb_secs 1.37 node_iters 1760285 (first 1609523, lps 5077) heur_iters 13072 dive_iters 3664 lp_rows 5234 node_cut_secs 5.63 pool_len 0 pool_idle 0
+MIP:   413.88s nodes     9191 open      93 lb 0.00000000e0 ub inf lp_iters 1792015 sb_iters 6302 sb_lps 38 sb_secs 1.37 node_iters 1770338 (first 1619009, lps 5104) heur_iters 13072 dive_iters 3664 lp_rows 5255 node_cut_secs 5.63 pool_len 0 pool_idle 0
+MIP:   415.96s nodes     9232 open      92 lb 0.00000000e0 ub inf lp_iters 1801935 sb_iters 6302 sb_lps 38 sb_secs 1.38 node_iters 1780258 (first 1628488, lps 5126) heur_iters 13072 dive_iters 3664 lp_rows 5253 node_cut_secs 5.63 pool_len 0 pool_idle 0
+MIP:   418.05s nodes     9267 open      95 lb 0.00000000e0 ub inf lp_iters 1810649 sb_iters 6302 sb_lps 38 sb_secs 1.38 node_iters 1788972 (first 1636560, lps 5147) heur_iters 13072 dive_iters 3664 lp_rows 5260 node_cut_secs 5.63 pool_len 0 pool_idle 0
+MIP:   420.05s nodes     9319 open      93 lb 0.00000000e0 ub inf lp_iters 1819379 sb_iters 6302 sb_lps 38 sb_secs 1.39 node_iters 1797702 (first 1645290, lps 5172) heur_iters 13072 dive_iters 3664 lp_rows 5260 node_cut_secs 5.63 pool_len 0 pool_idle 0
+MIP:   422.07s nodes     9373 open      91 lb 0.00000000e0 ub inf lp_iters 1828691 sb_iters 6302 sb_lps 38 sb_secs 1.39 node_iters 1807014 (first 1653792, lps 5202) heur_iters 13072 dive_iters 3664 lp_rows 5255 node_cut_secs 5.63 pool_len 0 pool_idle 0
+MIP:   424.10s nodes     9406 open      98 lb 0.00000000e0 ub inf lp_iters 1836778 sb_iters 6302 sb_lps 38 sb_secs 1.39 node_iters 1815040 (first 1661338, lps 5224) heur_iters 13194 dive_iters 3725 lp_rows 5274 node_cut_secs 5.63 pool_len 0 pool_idle 0
+MIP:   426.15s nodes     9467 open      97 lb 0.00000000e0 ub inf lp_iters 1845950 sb_iters 6302 sb_lps 38 sb_secs 1.40 node_iters 1824212 (first 1670510, lps 5254) heur_iters 13194 dive_iters 3725 lp_rows 5259 node_cut_secs 5.63 pool_len 0 pool_idle 0
+MIP:   428.25s nodes     9518 open      98 lb 0.00000000e0 ub inf lp_iters 1855013 sb_iters 6302 sb_lps 38 sb_secs 1.40 node_iters 1833275 (first 1678510, lps 5285) heur_iters 13194 dive_iters 3725 lp_rows 5277 node_cut_secs 5.72 pool_len 0 pool_idle 0
+MIP:   431.35s nodes     9521 open      97 lb 0.00000000e0 ub inf lp_iters 1868807 sb_iters 6302 sb_lps 38 sb_secs 1.40 node_iters 1847069 (first 1678720, lps 5289) heur_iters 13194 dive_iters 3725 lp_rows 5288 node_cut_secs 5.84 pool_len 0 pool_idle 0
+MIP:   433.49s nodes     9548 open      98 lb 0.00000000e0 ub inf lp_iters 1879165 sb_iters 6302 sb_lps 38 sb_secs 1.41 node_iters 1857427 (first 1689078, lps 5303) heur_iters 13194 dive_iters 3725 lp_rows 5288 node_cut_secs 5.84 pool_len 0 pool_idle 0
+MIP:   435.55s nodes     9576 open     100 lb 0.00000000e0 ub inf lp_iters 1889072 sb_iters 6302 sb_lps 38 sb_secs 1.41 node_iters 1867334 (first 1698985, lps 5318) heur_iters 13194 dive_iters 3725 lp_rows 5282 node_cut_secs 5.84 pool_len 0 pool_idle 0
+MIP:   437.58s nodes     9621 open      97 lb 0.00000000e0 ub inf lp_iters 1900285 sb_iters 6302 sb_lps 38 sb_secs 1.41 node_iters 1878547 (first 1709776, lps 5341) heur_iters 13194 dive_iters 3725 lp_rows 5262 node_cut_secs 5.84 pool_len 0 pool_idle 0
+MIP:   439.58s nodes     9680 open     102 lb 0.00000000e0 ub inf lp_iters 1910078 sb_iters 6302 sb_lps 38 sb_secs 1.42 node_iters 1888340 (first 1719031, lps 5375) heur_iters 13194 dive_iters 3725 lp_rows 5244 node_cut_secs 5.84 pool_len 0 pool_idle 0
+MIP:   441.67s nodes     9740 open     102 lb 0.00000000e0 ub inf lp_iters 1919497 sb_iters 6302 sb_lps 38 sb_secs 1.42 node_iters 1897759 (first 1727969, lps 5407) heur_iters 13194 dive_iters 3725 lp_rows 5246 node_cut_secs 5.84 pool_len 0 pool_idle 0
+MIP:   443.71s nodes     9787 open     101 lb 0.00000000e0 ub inf lp_iters 1927362 sb_iters 6302 sb_lps 38 sb_secs 1.43 node_iters 1905624 (first 1735834, lps 5430) heur_iters 13194 dive_iters 3725 lp_rows 5242 node_cut_secs 5.84 pool_len 0 pool_idle 0
+MIP:   445.75s nodes     9837 open     107 lb 0.00000000e0 ub inf lp_iters 1935819 sb_iters 6302 sb_lps 38 sb_secs 1.43 node_iters 1914075 (first 1743903, lps 5460) heur_iters 13206 dive_iters 3731 lp_rows 5243 node_cut_secs 5.84 pool_len 0 pool_idle 0
+MIP:   447.80s nodes     9896 open     100 lb 0.00000000e0 ub inf lp_iters 1945567 sb_iters 6302 sb_lps 38 sb_secs 1.44 node_iters 1923823 (first 1753651, lps 5486) heur_iters 13206 dive_iters 3731 lp_rows 5241 node_cut_secs 5.84 pool_len 0 pool_idle 0
+MIP:   449.82s nodes     9924 open     102 lb 0.00000000e0 ub inf lp_iters 1954091 sb_iters 6302 sb_lps 38 sb_secs 1.44 node_iters 1932347 (first 1761459, lps 5503) heur_iters 13206 dive_iters 3731 lp_rows 5232 node_cut_secs 5.84 pool_len 0 pool_idle 0
+MIP:   451.86s nodes     9977 open     103 lb 0.00000000e0 ub inf lp_iters 1964175 sb_iters 6302 sb_lps 38 sb_secs 1.45 node_iters 1942431 (first 1771543, lps 5530) heur_iters 13206 dive_iters 3731 lp_rows 5232 node_cut_secs 5.84 pool_len 0 pool_idle 0
+MIP:   453.87s nodes    10018 open     100 lb 0.00000000e0 ub inf lp_iters 1973860 sb_iters 6302 sb_lps 38 sb_secs 1.45 node_iters 1952116 (first 1779853, lps 5555) heur_iters 13206 dive_iters 3731 lp_rows 5236 node_cut_secs 5.84 pool_len 0 pool_idle 0
+MIP:   455.96s nodes    10072 open     102 lb 0.00000000e0 ub inf lp_iters 1983577 sb_iters 6302 sb_lps 38 sb_secs 1.45 node_iters 1961833 (first 1789570, lps 5583) heur_iters 13206 dive_iters 3731 lp_rows 5236 node_cut_secs 5.84 pool_len 0 pool_idle 0
+MIP:   458.04s nodes    10106 open     100 lb 0.00000000e0 ub inf lp_iters 1992132 sb_iters 6302 sb_lps 38 sb_secs 1.46 node_iters 1970376 (first 1796688, lps 5604) heur_iters 13230 dive_iters 3743 lp_rows 5275 node_cut_secs 5.95 pool_len 0 pool_idle 0
+MIP:   460.05s nodes    10152 open      98 lb 0.00000000e0 ub inf lp_iters 2000601 sb_iters 6302 sb_lps 38 sb_secs 1.46 node_iters 1978845 (first 1804718, lps 5628) heur_iters 13230 dive_iters 3743 lp_rows 5243 node_cut_secs 5.95 pool_len 0 pool_idle 0
+MIP:   462.05s nodes    10198 open     100 lb 0.00000000e0 ub inf lp_iters 2009445 sb_iters 6302 sb_lps 38 sb_secs 1.47 node_iters 1987689 (first 1813073, lps 5654) heur_iters 13230 dive_iters 3743 lp_rows 5243 node_cut_secs 5.95 pool_len 0 pool_idle 0
+MIP:   464.20s nodes    10239 open      99 lb 0.00000000e0 ub inf lp_iters 2017668 sb_iters 6302 sb_lps 38 sb_secs 1.47 node_iters 1995912 (first 1821296, lps 5674) heur_iters 13230 dive_iters 3743 lp_rows 5241 node_cut_secs 5.95 pool_len 0 pool_idle 0
+MIP:   466.21s nodes    10294 open      98 lb 0.00000000e0 ub inf lp_iters 2027377 sb_iters 6302 sb_lps 38 sb_secs 1.48 node_iters 2005621 (first 1830099, lps 5705) heur_iters 13230 dive_iters 3743 lp_rows 5256 node_cut_secs 5.95 pool_len 0 pool_idle 0
+MIP:   468.21s nodes    10359 open     101 lb 0.00000000e0 ub inf lp_iters 2037703 sb_iters 6302 sb_lps 38 sb_secs 1.48 node_iters 2015947 (first 1840425, lps 5739) heur_iters 13230 dive_iters 3743 lp_rows 5254 node_cut_secs 5.95 pool_len 0 pool_idle 0
+MIP:   470.37s nodes    10403 open     105 lb 0.00000000e0 ub inf lp_iters 2046885 sb_iters 6302 sb_lps 38 sb_secs 1.49 node_iters 2025129 (first 1848499, lps 5767) heur_iters 13230 dive_iters 3743 lp_rows 5231 node_cut_secs 5.95 pool_len 0 pool_idle 0
+MIP:   472.40s nodes    10451 open     101 lb 0.00000000e0 ub inf lp_iters 2055297 sb_iters 6302 sb_lps 38 sb_secs 1.49 node_iters 2033528 (first 1856898, lps 5789) heur_iters 13256 dive_iters 3756 lp_rows 5231 node_cut_secs 5.95 pool_len 0 pool_idle 0
+MIP:   474.51s nodes    10496 open      98 lb 0.00000000e0 ub inf lp_iters 2065115 sb_iters 6302 sb_lps 38 sb_secs 1.49 node_iters 2043346 (first 1865871, lps 5814) heur_iters 13256 dive_iters 3756 lp_rows 5228 node_cut_secs 5.95 pool_len 0 pool_idle 0
+MIP:   476.53s nodes    10547 open     101 lb 0.00000000e0 ub inf lp_iters 2075922 sb_iters 6302 sb_lps 38 sb_secs 1.50 node_iters 2054153 (first 1876097, lps 5843) heur_iters 13256 dive_iters 3756 lp_rows 5235 node_cut_secs 5.95 pool_len 0 pool_idle 0
+MIP:   478.69s nodes    10606 open     100 lb 0.00000000e0 ub inf lp_iters 2086415 sb_iters 6302 sb_lps 38 sb_secs 1.50 node_iters 2064646 (first 1885810, lps 5875) heur_iters 13256 dive_iters 3756 lp_rows 5313 node_cut_secs 6.06 pool_len 0 pool_idle 0
+MIP:   480.70s nodes    10661 open     105 lb 0.00000000e0 ub inf lp_iters 2095172 sb_iters 6302 sb_lps 38 sb_secs 1.51 node_iters 2073403 (first 1894567, lps 5905) heur_iters 13256 dive_iters 3756 lp_rows 5286 node_cut_secs 6.06 pool_len 0 pool_idle 0
+MIP:   482.76s nodes    10715 open     107 lb 0.00000000e0 ub inf lp_iters 2104375 sb_iters 6302 sb_lps 38 sb_secs 1.51 node_iters 2082606 (first 1903070, lps 5937) heur_iters 13256 dive_iters 3756 lp_rows 5264 node_cut_secs 6.06 pool_len 0 pool_idle 0
+MIP:   484.84s nodes    10760 open     100 lb 0.00000000e0 ub inf lp_iters 2113539 sb_iters 6302 sb_lps 38 sb_secs 1.52 node_iters 2091770 (first 1909967, lps 5965) heur_iters 13256 dive_iters 3756 lp_rows 5258 node_cut_secs 6.14 pool_len 0 pool_idle 0
+MIP:   487.11s nodes    10811 open     101 lb 0.00000000e0 ub inf lp_iters 2123786 sb_iters 6302 sb_lps 38 sb_secs 1.52 node_iters 2101909 (first 1920106, lps 5991) heur_iters 13472 dive_iters 3864 lp_rows 5256 node_cut_secs 6.14 pool_len 0 pool_idle 0
