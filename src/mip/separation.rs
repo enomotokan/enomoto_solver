@@ -4901,6 +4901,15 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
     }
 
+    /// 試作 `ENOMOTO_MIP_ROOTSAMPLE` ([`super::solver::rootsample_on`]): 点 `x` (今の `self.lp` の LP 解) で分離を 1 回り回し、
+    /// 根のカットの 1 ラウンドと同じ選び方・本数の上限 (`ENOMOTO_T_MIP_ROOT_MAX_CUTS`) で選んだカットを返す (LP にもプールにも足さない)
+    pub(super) fn sample_cut_round(&mut self, x: &[f64]) -> Vec<(Vec<(usize, f64)>, f64, f64)> {
+        let p = self.p;
+        let cands = self.separate(x, false);
+        let nmax = tunable!("ENOMOTO_T_MIP_ROOT_MAX_CUTS", 50usize, usize).min(p.m.max(50));
+        select_cuts(cands, nmax, p).into_iter().map(|c| (c.coefs, f64::NEG_INFINITY, c.rhs)).collect()
+    }
+
     /// 伝播専用の行 `sum coefs x <= rhs` をカットプールに印つきで入れる (試作 `ENOMOTO_MIP_DEPDROP`)。LP には戻さず
     /// ([`Self::pool_violated`] などが飛ばす)、カットプールの伝播 ([`Self::propagate_cut_pool`]) にだけ使う。ほかのスレッドには渡さず
     /// (各スレッドが始めに自分で入れる)、プールの非零の上限も見ない。同じカットがすでにあれば何もしない。

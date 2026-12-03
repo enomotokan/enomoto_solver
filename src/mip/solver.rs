@@ -5663,7 +5663,16 @@ pub(crate) fn thread_budget_on() -> bool {
 /// 端数の列が 623 本、二段解法の頂点は 2 本で、4 スレッドだけ解が出なかった。ただし、この試作では 4 スレッドの triptim1 は解けなかった
 /// (頂点は 128 秒で届くが、1 スレッドで効いたのはその頂点の上で分離したカットとの組み合わせだった)。効いたのは `ENOMOTO_MIP_ROOTSEQ`
 pub(crate) fn racevtx_on() -> bool {
-    env_str!("ENOMOTO_MIP_RACEVTX").is_some()
+    env_str!("ENOMOTO_MIP_RACEVTX").is_some() || rootsample_on()
+}
+
+/// 試作 `ENOMOTO_MIP_ROOTSAMPLE` (既定オフ、analysis/rootsample_20261203。Fischetti・Lodi・Monaci・Salvagnin・Tramontani 2016 の
+/// 「根を複数の頂点で回し、カットを持ち寄る」考え): RACEVTX の仕組みで、根の LP の同時実行で負けた二段解法の頂点が届いたら、根の終わりの LP
+/// (カット入り) をその頂点の基底から解き直し、その点で分離を 1 回り回す ([`Solver::rootsample_round`])。破るカットは、根で届けば根の LP に
+/// (木の最初のノードで解き直す)、木で届けばカットプール (ほかの木のスレッドにも流れる) に入れる。解き直した LP 解は丸め・RENS にも渡し、
+/// 整数なら暫定解の候補にする。暫定解があってもカットは作る (RACEVTX だけなら暫定解があれば何もしない)。新しい閾値・待ちの上限は無い
+pub(crate) fn rootsample_on() -> bool {
+    env_str!("ENOMOTO_MIP_ROOTSAMPLE").is_some_and(|v| v != "0" && v != "off")
 }
 
 /// 根のサブ MIP の成果連動の打ち切り (既定で使う。`ENOMOTO_MIP_NO_SUBMIP_OUTCOME_STOP` で使わない。以前の試作名は
@@ -31281,7 +31290,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
             return;
         }
         let nfrac_b = self.fractional(&xb_full[..n]).len();
-        if self.incumbent.is_some() {
+        let sample = rootsample_on();
+        if self.incumbent.is_some() && !sample {
             if self.params.verbose {
                 eprintln!("MIP: RACEVTX: simplex vertex at {secs:.2}s after the race start, {nfrac_b} fractional; incumbent already found ({:.2}s)", self.start.elapsed().as_secs_f64());
             }
@@ -31307,9 +31317,22 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         self.heur_label = "RACEVTX LP";
                         self.try_incumbent(x_use.clone());
                         self.heur_label = "";
+                    } else if sample && !self.time_up() {
+                        // 試作 `ENOMOTO_MIP_ROOTSAMPLE`: この頂点で分離を 1 回り回し、カットを足した LP を解き直す
+                        let (ncuts, how2, xs) = self.rootsample_round(&mut alt, &xa[..n], at_root);
+                        how.push_str(&format!("; ROOTSAMPLE: {ncuts} cuts, {how2}"));
+                        if let Some(xs) = xs {
+                            x_use = xs;
+                        }
                     }
                 }
             }
+        }
+        if self.incumbent.is_some() && sample {
+            if self.params.verbose {
+                eprintln!("MIP: RACEVTX: simplex vertex at {secs:.2}s after the race start, {nfrac_b} fractional; {how}; incumbent already found ({:.2}s)", self.start.elapsed().as_secs_f64());
+            }
+            return;
         }
         if self.incumbent.is_none() && !self.time_up() {
             self.heur_label = "RACEVTX rounding";
@@ -31330,6 +31353,59 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 self.start.elapsed().as_secs_f64()
             );
         }
+    }
+
+    /// 試作 `ENOMOTO_MIP_ROOTSAMPLE` ([`rootsample_on`]): 根の終わりの LP の写し `alt` (二段解法の頂点の基底から解き直して最適、LP 解 `x`) で
+    /// 分離を 1 回り回す。分離は今の LP・定義域を見るので、`self.lp` を `alt` に、`self.dom` を根の定義域 (大域的な境界) に一時的に入れ替える
+    /// (木のノードの局所の境界で分離すると、カットが大域的に正しくない)。行の写しの使い回し (`sep_rows_cache`) は入れ替えの前後で捨てる。
+    /// 選んだカットは `alt` に足して解き直し (整数なら暫定解の候補)、根で届いたなら根の LP にも足し (木の最初のノードで解き直す)、
+    /// カットプールに入れる (木に入っていれば、ほかの木のスレッドにも流れる)。戻り値は (カットの数, 記録, 解き直した LP 解)
+    fn rootsample_round(&mut self, alt: &mut L, x: &[f64], at_root: bool) -> (usize, String, Option<Vec<f64>>) {
+        let p = self.p;
+        let n = p.n;
+        let mut root_dom = self.dom.clone();
+        root_dom.reset_to_root(p);
+        if !root_dom.propagate(p) {
+            return (0, "the root domain is infeasible".to_string(), None);
+        }
+        let t0 = Instant::now();
+        std::mem::swap(&mut self.lp, alt);
+        let saved_dom = std::mem::replace(&mut self.dom, root_dom);
+        let saved_cache = self.sep_rows_cache.take();
+        let rows = self.sample_cut_round(x);
+        self.sep_rows_cache = None;
+        self.dom = saved_dom;
+        std::mem::swap(&mut self.lp, alt);
+        self.sep_rows_cache = saved_cache;
+        let sep_secs = t0.elapsed().as_secs_f64();
+        if rows.is_empty() {
+            return (0, format!("separation {sep_secs:.2}s"), None);
+        }
+        // 頂点の LP に足して解き直す
+        alt.add_rows(&rows);
+        let it0 = alt.total_iterations();
+        let st = alt.solve(&SolveLimits { deadline: self.deadline, ..Default::default() });
+        let mut xs = None;
+        let mut how = format!("separation {sep_secs:.2}s, re-solve {st:?} {} iters", alt.total_iterations() - it0);
+        if st == LpStatus::Optimal {
+            let xa = alt.col_values();
+            let nf = self.fractional(&xa[..n]).len();
+            how.push_str(&format!(" obj {:.10e} {nf} fractional", alt.objective() + p.offset));
+            if nf == 0 {
+                self.heur_label = "ROOTSAMPLE LP";
+                self.try_incumbent(xa[..n].to_vec());
+                self.heur_label = "";
+            }
+            xs = Some(xa[..n].to_vec());
+        }
+        // 根で届いたなら根の LP に足す (根の LP の行の記録 (年齢・番号) と合うように `add_cut_rows` で)。プールにはどちらでも入れる
+        if at_root {
+            self.add_cut_rows(&rows);
+        }
+        for (c, _, r) in &rows {
+            self.add_to_pool(c, *r);
+        }
+        (rows.len(), how, xs)
     }
 
     /// 別スレッドの Feasibility Jump が終わっていれば結果を受け取る (`ENOMOTO_MIP_NO_FJ2` でないとき。根のカットのループの各ラウンドで
