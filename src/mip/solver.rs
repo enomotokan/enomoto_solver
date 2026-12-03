@@ -1230,6 +1230,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     /// 試作 `ENOMOTO_MIP_INFRINS` ([`super::heuristics::infrins_on`]): Feasibility Pump が解なしで終わったときの、LP 解にいちばん近かった
     /// 丸めの点 (実行不能)。暫定解も参照解もないとき、根の RINS の相手に使う
     pub(super) infeas_ref: Option<Vec<f64>>,
+    /// 試作 `ENOMOTO_MIP_SMS` の `q` ([`super::sms`]): 見つけた単一機械 (最初の分離で作る)
+    pub(super) sms_machines: Option<Vec<super::sms::Machine>>,
     /// 根の LP (カットのループの後は最後の LP) の目的値。`ENOMOTO_MIP_FJ_POOR_NOINC` の判定に使う (根の外では -inf)
     pub(super) fj_poor_lb: f64,
     /// サブ MIP の停滞の数え上げ (`ENOMOTO_T_MIP_SUBMIP_STALL`)
@@ -7298,6 +7300,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         inc_only_fj: false,
         ref_sol: None,
         infeas_ref: None,
+        sms_machines: None,
         fj_poor_lb: f64::NEG_INFINITY,
         submip_stall: 0,
         subcap_t1: None,
