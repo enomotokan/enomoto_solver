@@ -11,7 +11,7 @@ rcmix (ROOTCAP_SMOOTH・MIXSLICE) も既定に入った (ea2459437)。
 
 | 設定 | 環境変数 (def に足す) | 担当 | 記録 | cargo test | fuzz | check_default | 備考 |
 |---|---|---|---|---|---|---|---|
-| objstep | `ENOMOTO_MIP_OBJSTEP_DEC=1`・`ENOMOTO_MIP_OBJINT=hfcl` | H7if | deep_triptim1_20261203 5・5.4 節 | 済 (455) | hfcl は 7 本 1T・4T 誤答 0。**OBJSTEP_DEC は未 (計測の前に H7if が回す)** | 済 | まとめてよい (H7if)。OBJINT は hfcl だけ (p・d・r は入れない) |
+| objstep | `ENOMOTO_MIP_OBJSTEP_DEC=1`・`ENOMOTO_MIP_OBJINT=hfcldr` | H7if | deep_triptim1_20261203 5・5.4・8 節 | 済 (455、OBJSTEP_DEC つきで落ちた単体テストは ea1154bdb1 で直した) | この値で 7 本 誤答 0 (H7if)、OBJSTEP_DEC も 7 本 誤答 0 (fuzz_dec.out) | 済 | 親の決定: d・r (8 節、ほぼ中立) も入れる。p は fuzz が済んでいないので入れない |
 | waitprune | `ENOMOTO_MIP_WAITPRUNE=1` | H7if | 同 6 節 | 済 | 4T 7 本 誤答 0 (hfcl と) | 済 | 4T だけ (1T では何もしない)。効き目は未確認 |
 | gap1uw | `ENOMOTO_MIP_GAP1=uw` | JJTM | deep_chromatic_20261203 5 節 | 済 (455) | mip_fuzz_vs_highs 300 誤答 0 (`uwW`+SCALE_CAP) | 済 (41be8cff55) | 既定 u に w を足す |
 | tree0 | `ENOMOTO_MIP_ALNS_TREE0=1` | JJTM | 同 6.2 節 | 済 | 200 本 誤答 0 | 済 | 1T だけ |
@@ -21,7 +21,7 @@ rcmix (ROOTCAP_SMOOTH・MIXSLICE) も既定に入った (ea2459437)。
 | vbclq | `ENOMOTO_MIP_VBCLQ=eg` | GU3W | hybrid_20261202 36 節 (4ad6d3989) | 済 | vbclq36/ 誤答 0 | 済 | 既定は e。ほかに要る変数なし (親の決定で腕に入れる) |
 | lsbo | `ENOMOTO_MIP_LSBOOST=o` | EwwjY | lsboost_20261202 11 節 | 済 (455) | 7 本 誤答 0 (`owax`) | 済 | LSBOOST の既定は空 |
 | ~~cutmarg~~ | `ENOMOTO_MIP_CUTMARG=1` か `t` | JJTM | deep_chromatic_20261203 8 節 | | | | **入れない** (親の決定: P の下見で =1・=t とも既定より遅い、1T 10.33 → 11.97・11.26 秒) |
-| combo7 | `ENOMOTO_MIP_HYBRID=elrapgtufn`・`ENOMOTO_MIP_NODEROLE=rtc`・`ENOMOTO_MIP_LCGGAP=su` | GU3W | hybrid_20261202 39 節 (10 問で 1T 8 勝 3 敗・4T 4 勝 2 敗) | 部品は済 | 組み合わせ (n・u・f 入り) は GU3W が比べの後に回す | 部品は済 | 親の決定で入れる。**BUILD は HJZ2 の 1a607e6e13 (未引きの腕を乱数で選ぶ) 以降** |
+| combo7 | `ENOMOTO_MIP_HYBRID=elrapgtufn`・`ENOMOTO_MIP_NODEROLE=rtc`・`ENOMOTO_MIP_LCGGAP=su`・`ENOMOTO_MIP_LCGPASS=1` | GU3W (LCGPASS は HNG2) | hybrid_20261202 39 節 (10 問で 1T 8 勝 3 敗・4T 4 勝 2 敗)、LCGPASS は treeconf_20261203 5 節 | 部品は済 | LCGPASS は hyb + LCGPASS の 1T・4T で誤答 0。組み合わせ (n・u・f 入り) は GU3W が比べの後に回す | 部品は済 | 親の決定で入れる (Gm3w の HYBRID h は入れない)。**BUILD は 1a607e6e13・c1326d674 以降** |
 | all | 上を全部 (combo7 なし) | | | | | | |
 | allc7 | all + combo7 | | | | | | all と並べる (親の決定) |
 
