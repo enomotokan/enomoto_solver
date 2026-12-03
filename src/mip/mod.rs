@@ -3007,7 +3007,8 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
     // 副の流れの −3 が締め出していた、README 21 節)
     let vb_z = VBCLQ_E_SOL.with(|s| s.borrow().as_ref().is_some_and(|x| x.len() == p.n)).then(|| VBCLQ_E_Z.with(|c| c.get()));
     let (start, side_start) = match side.and_then(|s| s.finish(p)) {
-        Some(x) if start.is_none() && vb_z.is_none_or(|vz| p.objective(&x) < vz) => (Some(x), true),
+        // 診断 `ENOMOTO_MIP_SIDE_NOSTART`: 副の流れの解を開始解にしない (開始解の有無で木の進み方を比べる用、README 24 節)
+        Some(x) if start.is_none() && vb_z.is_none_or(|vz| p.objective(&x) < vz) && env_str!("ENOMOTO_MIP_SIDE_NOSTART").is_none() => (Some(x), true),
         _ => (start, false),
     };
     // `e` のためだけに始めた前処理の記録を片付ける (`FACTOR` なら後で `factor_step` が使って片付ける)
