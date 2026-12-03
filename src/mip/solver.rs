@@ -10188,11 +10188,14 @@ impl<'a, L: MipLp> Solver<'a, L> {
             self.dom.root_dead = true;
         }
         self.hy_lcg = Some(eng);
-        // 当たり: 暫定解の改善・閉じた・学んだ節が入れた時点で大域的な境界を締めた。外れでも、後の木の窓で節が効けば
-        // ([`Self::hybrid_lcg_credit`]) 当たりに直す
-        let hit = closed || z2 != z || self.lcg_tree_uses() > used0;
+        // 当たり: この腕が自分で出した成果だけ (暫定解の改善・閉じた = 実行不能・打ち切り値より良い解なしの証明)。
+        // 「学んだ節が木で効いた」は木の成果と二重に数えることになるので数えない (親の判断、analysis/lcg_20261202 18.5 節)。
+        // 数えていた形 (10 節) では、mzzv42z で LCG の腕が当たり続けて木の時間を取り、HYBRID の w と組むと 60 秒に間に合わなくなった。
+        // 節が木で効いた数は診断として残す (`lcg_tree_uses`)
+        let _ = used0;
+        let hit = closed || z2 != z;
         self.hy_lcg_use = self.lcg_tree_uses();
-        self.hy_lcg_flip = !hit;
+        self.hy_lcg_flip = false;
         (t0.elapsed().as_secs_f64(), hit)
     }
 
@@ -10273,20 +10276,6 @@ impl<'a, L: MipLp> Solver<'a, L> {
         self.lit_conflicts.lcg_stats[0] + self.lit_conflicts.lcg_stats[1]
     }
 
-    /// 試作 `HYBRID` の `g`: 直前の LCG の腕の 1 回が外れだったとき、その後に LCG の節が木で効いていれば、その 1 回を当たりに直す
-    /// (回数 n は増やさない。1 回につき 1 度だけ。定数なし)
-    fn hybrid_lcg_credit(&mut self) {
-        if !self.hy_lcg_flip || self.lcg_tree_uses() <= self.hy_lcg_use {
-            return;
-        }
-        self.hy_lcg_flip = false;
-        if let Some(ts) = self.hy_ts.as_mut() {
-            ts.arms[super::hybrid::ARM_LCG].hits += 1.0;
-        }
-        if self.params.verbose {
-            eprintln!("MIP: HYBRID t: LCG clauses used in the tree ({} -> {}), last LCG pull counted as a hit", self.hy_lcg_use, self.lcg_tree_uses());
-        }
-    }
 
     /// 試作 `ENOMOTO_MIP_LCGF` (analysis/lcg_20261202 9 節): LCG の探索役の葉 (整数列が全部決まった定義域 `d`) の LP を、整数列を固め、
     /// 連続列を `d` の範囲にして解く。
@@ -32175,7 +32164,6 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 }
             }
         }
-        self.hybrid_lcg_credit();
         // 試作 `ENOMOTO_MIP_LCGGAP` ([`super::hybrid::lcggap`]): LCG の腕 (と `s` なら木の腕) の事前を、選ぶたびにその時点の相対ギャップ g で置く
         if super::hybrid::lcggap('l') || super::hybrid::lcggap('s') {
             let g = super::hybrid::rel_gap01(z, lb);
