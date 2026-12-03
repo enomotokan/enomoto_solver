@@ -12222,6 +12222,14 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
 - 確かめ: check_default は 6 問とも基準と一致 (`ref_default.json` は変えていない)。fuzz 1・4 スレッド誤答 0。cargo test 445 通り。
 - 整理: 時間の上限は `Model.solve` の入口から数える (内部の問題を組む時間を含み、MPS の読み込みは含まない)。
 
+## 2026-12-03: 分枝の得点の両側の積を重み付き幾何平均にする (`ENOMOTO_MIP_WPROD` を既定に、`=0`・`off` で以前の積。利用者の判断)
+
+- 中身: 擬似費用の得点と強分岐の実測の得点で、両側の積 D·U を Xpress 10 の重み付き幾何平均 min(D,U)^0.4·max(D,U)^0.6 に替える (Shah & Dey arXiv 2507.09455)。`hybrid_x` の正規化 (平均の積との比) の次数を変えないよう、2 乗した min^0.8·max^1.2 を返す (並びは同じ、`pseudocost::gain_prod`)。推論・打ち切り・衝突の項の積は変えない。新しい閾値はない (0.4・0.6 は経験の値であることを承知のうえ)。
+- 根拠: analysis/survey_20261202 の 3・4 節 (手元の前後比べ、時間 +1 秒の SGM 比は 1T 1.007・0.973、4T 0.913・0.976) と analysis/candp_20261203 の P の計測。
+- 道筋が変わる問題 (check_default): qnet1 (4 → 23)・mik-250-20-75-4 (3969 → 4129)・markshare_4_0 (331871 → 423181) のノード数 (目的値は同じ、2 回解いて同じ)。`ref_default.json` を書き直した。`ENOMOTO_MIP_WPROD=0` で前の基準と全部一致する。
+- 確かめ: cargo test 453 通過。fuzz 7 本 (`analysis/survey_20261202/proto/fuzz_wdef.sh`、既定のまま) は誤答 0。
+- 比の規則 (`=r`、Le Bodic & Nemhauser) は選べる値として残す (既定より悪い、survey 4 節)。
+
 ## 2026-12-03: 前処理の打ち切りと、根の面の頂点の分離の効率の判定を既定にする (`ENOMOTO_MIP_PREMARG` の既定を `rdg` に、`ENOMOTO_MIP_FACEEFF` の既定を `1` に、どちらも `0`・`off` で前の形、利用者の承認)
 
 - きっかけ (analysis/longpre_20261202): supportcase6・turama・mzzv11・nursesched-medium-hint03・splice1k1 で、前処理と根の 1 ラウンド目が長く、最初の解が遅い。
