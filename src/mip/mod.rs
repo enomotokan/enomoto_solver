@@ -148,6 +148,14 @@ pub(crate) fn lcgx(c: char) -> bool {
     V.get_or_init(|| env_str!("ENOMOTO_MIP_LCGX").map(|v| if v == "1" { "ce".to_string() } else { v.to_string() }).unwrap_or_default()).contains(c)
 }
 
+/// 試作 `ENOMOTO_MIP_LCGPHASE` (既定オフ、analysis/lcg_20261202 18 節): LCG の探索役の好む値 (phase) の出所。
+/// - `l`: LP 解を丸めた値 (暫定解でなく)。HYBRID の `g` の腕では、引くたびに今の LP 解で置き直す。下界が最適値に届いていて暫定解だけが
+///   遠い問題 (supportcase18: 下界 48、暫定解 50) で、暫定解のまわりでなく LP 解のまわりを探す
+pub(crate) fn lcgphase(c: char) -> bool {
+    static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    V.get_or_init(|| env_str!("ENOMOTO_MIP_LCGPHASE").unwrap_or_default().to_string()).contains(c)
+}
+
 /// 試作 `ENOMOTO_MIP_DIVENOGOOD` (既定オフ、analysis/divenogood_20261202): ダイビングで行き詰まったときの衝突を衝突のプールに入れ、木と後の
 /// ダイビングで使う。値の文字で部品を選ぶ (`1` = `cfp`)。`c`: 伝播の矛盾から衝突解析 (1-UIP) をして入れる。`f`: LP の実行不能から実行不能の証明
 /// (Farkas) を作り、そこから衝突解析をして入れる。`p`: ダイビングの伝播で衝突のプールも伝播する (後のダイビングが同じ失敗を避ける)

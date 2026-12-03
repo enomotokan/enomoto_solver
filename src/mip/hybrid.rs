@@ -20,6 +20,10 @@
 //! - `u`: `t` の役の 1 回を、その役の自然な単位にする (局所探索は FJ の 1 回か Local-MIP の 1 切れ、LCG は次の再スタートまで)。窓の秒は上限だけ。
 //!   根の直後の窓は根のカットのループの長さ (17〜22 秒) になり、役の 1 回が 13 秒あまり続いて木に入るのが遅れていた (README 25・26 節)。
 //!   ALNS-CP・shaving・LP の潜りは、もともと 1 回が自然な単位である。
+//! - `w`: `t` の役の 1 回の長さを、窓の秒 × (その役の当たりの率の事後の平均 / 木の当たりの率の事後の平均) にする ([`Thompson::mean`])。
+//!   当たり続ける役は窓より長く、外れ続ける役は短く回す (木と同じ率なら窓と同じ長さ)。定数なし。窓と同じ長さだと、当たり続ける役でも時間の
+//!   約半分しか取れなかった (bnatt500 1T: LCG の腕は 37 回すべて当たりで 119 秒、木は 0/37 で 132 秒、analysis/lcg_20261202 18 節)。
+//!   自然な単位の役 (ALNS-CP・shaving・LP の潜り) では上限が伸び縮みするだけ。
 //! - `s`: 目的値の shaving の役 (試作 `ENOMOTO_MIP_OBJSHAVE` の [`super::solver`] の `ShaveShared::try_once`) を、主の木のスレッドが時分けで回す。
 //!   貯えは取り分 s × 木のスレッドの数 × 木に入ってからの秒で数え、全 CPU の手間の s の割合を当てる (スレッド数によらない)。
 //!
@@ -263,6 +267,12 @@ pub(super) struct Thompson {
 impl Thompson {
     pub(super) fn new(seed: u64, z: Option<f64>, lb: f64) -> Self {
         Thompson { rng: seed ^ 0xD1B5_4A32_D192_ED03, arms: [ArmStats::default(); 7], prior: [(1.0, 1.0); 7], secs: [0.0; 7], last_pick: 0.0, len: 0.0, z0: z, lb0: lb }
+    }
+
+    /// 腕 `i` の当たりの率の事後の平均 (当たり + a0) / (回数 + a0 + b0) (事前 [`Self::prior`] つき。一様なら (h + 1) / (n + 2))
+    pub(super) fn mean(&self, i: usize) -> f64 {
+        let (a0, b0) = self.prior[i];
+        (self.arms[i].hits + a0) / (self.arms[i].n + a0 + b0)
     }
 
     /// 呼び口で: 木の窓が `len` 以上なら木の 1 回を記録し、木と `avail` の役から 1 つ選ぶ。役を選んだら Some((役, 窓の秒))

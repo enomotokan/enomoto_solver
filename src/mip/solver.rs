@@ -10065,6 +10065,18 @@ impl<'a, L: MipLp> Solver<'a, L> {
 
     /// LCG の探索役の好む値の初め: 暫定解、なければ今の LP 解、それもなければ列の下限
     fn lcg_phase(&self) -> Vec<f64> {
+        // 試作 `ENOMOTO_MIP_LCGPHASE` の `l`: 暫定解でなく LP 解を丸めた値
+        if super::lcgphase('l') {
+            let mut x = self.lp.col_values();
+            if x.len() == self.p.n {
+                for j in 0..self.p.n {
+                    if self.p.is_int[j] {
+                        x[j] = x[j].round();
+                    }
+                }
+                return x;
+            }
+        }
         let x0: Vec<f64> = match &self.incumbent {
             Some((_, x)) => x.clone(),
             None => self.lp.col_values(),
@@ -10131,9 +10143,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
             self.hy_lcg = Some(super::lcg::Engine::new(p, &dom, phase, true));
         }
         let mut eng = self.hy_lcg.take().unwrap();
-        // 暫定解が変わっていれば好む値をそれに置き直す
+        // 暫定解が変わっていれば好む値をそれに置き直す (試作 `LCGPHASE` の `l` なら、引くたびに今の LP 解を丸めた値で置き直す)
         let z = self.incumbent.as_ref().map(|(z, _)| *z);
-        if z.is_some() && z != self.hy_lcg_z {
+        if super::lcgphase('l') {
+            let x = self.lcg_phase();
+            eng.set_phase(p, &x);
+        } else if z.is_some() && z != self.hy_lcg_z {
             let x = self.incumbent.as_ref().unwrap().1.clone();
             eng.set_phase(p, &x);
         }
@@ -32056,7 +32071,14 @@ impl<'a, L: MipLp> Solver<'a, L> {
             self.hy_ts.as_mut().unwrap().prior[ARM_CORE] = (1.0 + q, 2.0 - q);
         }
         let Some((arm, w)) = self.hy_ts.as_mut().unwrap().decide(now, z, lb, &avail) else { return };
-        let secs = w.min(0.5 * self.secs_left());
+        // 試作 `HYBRID` の `w` ([`super::hybrid`]): 役の 1 回を、窓の秒 × (役の当たりの率 / 木の当たりの率) (事後の平均の比) にする
+        let w_arm = if has('w') {
+            let ts = self.hy_ts.as_ref().unwrap();
+            w * ts.mean(arm) / ts.mean(super::hybrid::ARM_TREE)
+        } else {
+            w
+        };
+        let secs = w_arm.min(0.5 * self.secs_left());
         let (used, hit) = if secs <= 0.0 {
             (0.0, false)
         } else {
@@ -32089,6 +32111,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let lb2 = if hook == 0 { self.global_lower_bound().max(self.root_cut_lb) } else { self.global_lower_bound() };
         let ts = self.hy_ts.as_mut().unwrap();
         ts.after(arm, used, hit, now2, z2, lb2);
+        // `w`: 次の木の窓の長さ (`len`) も比で縮め伸ばす (役の 1 回をそのまま木の窓の下限にすると、役を伸ばした分だけ木の窓も伸び、
+        // 取り分の比が元に戻る)。役と木の当たりの率が同じなら従来どおり
+        if has('w') {
+            ts.len = used * ts.mean(super::hybrid::ARM_TREE) / ts.mean(arm);
+        }
         if self.params.verbose {
             let a = &ts.arms;
             eprintln!(

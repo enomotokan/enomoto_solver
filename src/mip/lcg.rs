@@ -48,6 +48,107 @@ pub enum Leaf {
     Unknown,
 }
 
+/// 決定の列の山 (MiniSat の order heap): 活動度の大きい順 (同じなら番号の小さい順) の二分ヒープ。
+/// 決定のたびに全部の列を走査する (O(列数)) 代わりに O(log 列数) で選ぶ。選ぶ列は走査と同じ (活動度の最大、同じなら番号の最小)。
+/// 固定された列は取り出すときに外し (遅れて外す)、後戻りで固定が外れた列は入れ直す ([`VarHeap::insert`])
+#[derive(Default)]
+struct VarHeap {
+    heap: Vec<usize>,
+    /// 列ごとの山の中の位置 (`usize::MAX` なら山の外)
+    pos: Vec<usize>,
+}
+
+impl VarHeap {
+    fn new(p: &MipProblem, act: &[f64]) -> Self {
+        let mut h = VarHeap { heap: Vec::new(), pos: vec![usize::MAX; p.n] };
+        for j in 0..p.n {
+            if p.is_int[j] {
+                h.insert(j, act);
+            }
+        }
+        h
+    }
+    /// a が b より前 (活動度が大きい、同じなら番号が小さい)
+    fn before(a: usize, b: usize, act: &[f64]) -> bool {
+        act[a] > act[b] || (act[a] == act[b] && a < b)
+    }
+    fn grow(&mut self, n: usize) {
+        if self.pos.len() < n {
+            self.pos.resize(n, usize::MAX);
+        }
+    }
+    fn insert(&mut self, j: usize, act: &[f64]) {
+        if self.pos[j] != usize::MAX {
+            return;
+        }
+        self.pos[j] = self.heap.len();
+        self.heap.push(j);
+        self.up(self.heap.len() - 1, act);
+    }
+    /// 列 `j` の活動度が増えた
+    fn increased(&mut self, j: usize, act: &[f64]) {
+        if let Some(&i) = self.pos.get(j).filter(|&&i| i != usize::MAX) {
+            self.up(i, act);
+        }
+    }
+    fn top(&self) -> Option<usize> {
+        self.heap.first().copied()
+    }
+    fn pop(&mut self, act: &[f64]) {
+        let Some(j) = self.heap.first().copied() else { return };
+        let last = self.heap.pop().unwrap();
+        self.pos[j] = usize::MAX;
+        if last != j {
+            self.heap[0] = last;
+            self.pos[last] = 0;
+            self.down(0, act);
+        }
+    }
+    fn up(&mut self, mut i: usize, act: &[f64]) {
+        let j = self.heap[i];
+        while i > 0 {
+            let par = (i - 1) / 2;
+            if !Self::before(j, self.heap[par], act) {
+                break;
+            }
+            self.heap[i] = self.heap[par];
+            self.pos[self.heap[i]] = i;
+            i = par;
+        }
+        self.heap[i] = j;
+        self.pos[j] = i;
+    }
+    fn down(&mut self, mut i: usize, act: &[f64]) {
+        let j = self.heap[i];
+        let n = self.heap.len();
+        loop {
+            let l = 2 * i + 1;
+            if l >= n {
+                break;
+            }
+            let r = l + 1;
+            let c = if r < n && Self::before(self.heap[r], self.heap[l], act) { r } else { l };
+            if !Self::before(self.heap[c], j, act) {
+                break;
+            }
+            self.heap[i] = self.heap[c];
+            self.pos[self.heap[i]] = i;
+            i = c;
+        }
+        self.heap[i] = j;
+        self.pos[j] = i;
+    }
+}
+
+/// 位置 `target` まで戻す前に、そこから後に変わった整数列を決定の列の山に入れ直す (固定が外れる列を戻す)
+fn heap_reinsert(heap: &mut VarHeap, p: &MipProblem, d: &Domain, target: usize, act: &[f64]) {
+    for (j, _, _) in d.changes_since(target) {
+        if p.is_int[j] {
+            heap.insert(j, act);
+        }
+    }
+}
+
 /// 仮定つきの探索 ([`Engine::solve_under`]、core の段 0) の結果
 #[derive(Debug, Clone, PartialEq)]
 pub enum Under {
@@ -131,6 +232,8 @@ pub struct Engine {
     table: Vec<(Vec<(usize, f64)>, f64)>,
     decs: Vec<(usize, usize)>,
     act: Vec<f64>,
+    /// 決定の列の山 ([`VarHeap`])
+    heap: VarHeap,
     inc: f64,
     phase: Vec<f64>,
     has_cont: bool,
@@ -173,6 +276,7 @@ impl Engine {
             // 決定ごとの (記録の位置, その時点の表の長さ)
             decs: Vec::new(),
             act: vec![0.0; n],
+            heap: VarHeap::new(p, &vec![0.0; n]),
             inc: 1.0,
             phase,
             has_cont,
@@ -234,6 +338,7 @@ impl Engine {
         self.table.clear();
         self.pool.grow(p.n);
         self.act.resize(p.n, 0.0);
+        self.heap = VarHeap::new(p, &self.act);
         for j in self.phase.len()..p.n {
             let v = if d.lo[j].is_finite() { d.lo[j] } else if d.up[j].is_finite() { d.up[j] } else { 0.0 };
             self.phase.push(v);
@@ -278,6 +383,8 @@ impl Engine {
         let mut table = std::mem::take(&mut self.table);
         let mut decs = std::mem::take(&mut self.decs);
         let mut act = std::mem::take(&mut self.act);
+        let mut heap = std::mem::take(&mut self.heap);
+        heap.grow(p.n);
         let mut inc = self.inc;
         let mut phase = std::mem::take(&mut self.phase);
         let has_cont = self.has_cont;
@@ -295,12 +402,15 @@ impl Engine {
         // 仮定つきの呼び出しの前後は写しの始めから (前の仮定の決定を残さない)
         if !assum.is_empty() || self.under {
             let tlen = decs.first().map_or(table.len(), |&(_, t)| t);
+            heap_reinsert(&mut heap, p, &d, base, &act);
             d.backtrack_to(p, base);
             decs.clear();
             table.truncate(tlen);
             prop_pos = base;
         }
         self.under = !assum.is_empty();
+        // 成り立っていると確かめた仮定の数 (前から続けて。後戻りで 0 に戻す)
+        let mut ai0 = 0usize;
         let mut pend_proof: Option<(Vec<(usize, f64)>, f64)> = None;
         let mut last = std::time::Instant::now();
         'main: loop {
@@ -397,9 +507,11 @@ impl Engine {
                 for (j, _) in bumps {
                     act[j] += inc;
                     if act[j] > 1e100 {
+                        // 全部を同じ倍率で縮めるので、山の順は変わらない
                         act.iter_mut().for_each(|a| *a *= 1e-100);
                         inc *= 1e-100;
                     }
+                    heap.increased(j, &act);
                 }
                 inc /= 0.95;
                 // 学んだ節: 最後の段の 1-UIP (なければ決定の否定の組。ノードの中だけで使う)
@@ -430,6 +542,8 @@ impl Engine {
                     }
                 }
                 let tlen = decs.get(keep).map_or(table.len(), |&(_, t)| t);
+                heap_reinsert(&mut heap, p, &d, target, &act);
+                ai0 = 0;
                 d.backtrack_to(p, target);
                 decs.truncate(keep);
                 table.truncate(tlen);
@@ -468,6 +582,8 @@ impl Engine {
                         }
                     }
                     let tlen = decs.first().map_or(table.len(), |&(_, t)| t);
+                    heap_reinsert(&mut heap, p, &d, base, &act);
+                    ai0 = 0;
                     d.backtrack_to(p, base);
                     decs.clear();
                     table.truncate(tlen);
@@ -491,6 +607,8 @@ impl Engine {
                         }
                     }
                     let tlen = decs.first().map_or(table.len(), |&(_, t)| t);
+                    heap_reinsert(&mut heap, p, &d, base, &act);
+                    ai0 = 0;
                     d.backtrack_to(p, base);
                     decs.clear();
                     table.truncate(tlen);
@@ -505,10 +623,16 @@ impl Engine {
             // 仮定: 並びの順に、成り立っていない最初のものを決定として置く。否定が成り立っていれば final conflict の解析で core を返す
             if !assum.is_empty() {
                 let mut next: Option<Lit> = None;
-                for a in assum {
+                // 前から続けて成り立っている仮定は、後戻りまで成り立ち続ける (境界は締まるだけ) ので、`ai0` から見る
+                let mut all_held = true;
+                for (ai, a) in assum.iter().enumerate().skip(ai0) {
                     if lit_holds(p, &d, a) {
+                        if all_held {
+                            ai0 = ai + 1;
+                        }
                         continue;
                     }
+                    all_held = false;
                     let (j, up, v) = *a;
                     let falsified = if up { d.lo[j] > v } else { d.up[j] < v };
                     if !falsified {
@@ -554,12 +678,14 @@ impl Engine {
                 }
             }
             // 決定: 活動度の最も高い自由な整数列 (同じなら番号の小さい方)
-            let mut best: Option<usize> = None;
-            for j in 0..n {
-                if p.is_int[j] && d.lo[j] < d.up[j] && best.is_none_or(|b| act[j] > act[b]) {
-                    best = Some(j);
+            // (山の先頭から固定された列を外し、最初の自由な列。走査と同じ列になる)
+            let best: Option<usize> = loop {
+                match heap.top() {
+                    None => break None,
+                    Some(j) if d.lo[j] < d.up[j] => break Some(j),
+                    Some(_) => heap.pop(&act),
                 }
-            }
+            };
             let Some(j) = best else {
                 // 葉: 整数列が全部決まった
                 let mut bounded_leaf = false;
@@ -617,6 +743,8 @@ impl Engine {
                 }
                 let c: Vec<Lit> = decs.iter().map(|&(k, _)| d.trail_entry(k)).map(|(j, up, v, _)| (j, up, v)).collect();
                 let (k_last, tlen) = *decs.last().unwrap();
+                heap_reinsert(&mut heap, p, &d, k_last, &act);
+                ai0 = 0;
                 d.backtrack_to(p, k_last);
                 decs.pop();
                 table.truncate(tlen);
@@ -668,6 +796,7 @@ impl Engine {
         self.table = table;
         self.decs = decs;
         self.act = act;
+        self.heap = heap;
         self.inc = inc;
         self.phase = phase;
         self.prop_pos = prop_pos;
