@@ -304,8 +304,22 @@ impl Thompson {
         self.secs[ARM_TREE] += w;
         let cand: Vec<usize> = std::iter::once(ARM_TREE).chain(avail.iter().copied()).collect();
         // 多腕バンディットの普通の始め方: 抽出を始める前に、まだ 1 回も引いていない腕をそれぞれ 1 回ずつ引く
-        // (木の腕は今の窓で 1 回引いたので、残りの役の腕の先頭から)
-        let k = match cand.iter().copied().find(|&i| i != ARM_TREE && self.arms[i].n == 0.0) {
+        // (木の腕は今の窓で 1 回引いたので、残りの役の腕から)。未引きの腕が複数あれば、候補の順でなく乱数で等しい確率で選ぶ
+        // (未引きの腕どうしは Beta(1, 1) で区別がないので、抽出と同じ。新しい母数はない)。候補の順で引くと、合間が 1 回しかない問題で
+        // 先頭の腕 (LS・ALNS) が必ずその 1 回を取り、後ろの腕 (LP の潜り) が回らなかった (supportcase6 1T、analysis/cpsatab_20261202 の 6 節)。
+        // LCG の 1 回目の上限は LS の 1 回 (`max_pull`) で決まるので、LS が候補にあって未引きの間は LCG を先に引かない (副の流れの hook)
+        let untried: Vec<usize> = cand
+            .iter()
+            .copied()
+            .filter(|&i| i != ARM_TREE && self.arms[i].n == 0.0)
+            .filter(|&i| !(i == ARM_LCG && cand.contains(&ARM_LS) && self.arms[ARM_LS].n == 0.0))
+            .collect();
+        let first = match untried.len() {
+            0 => None,
+            1 => Some(untried[0]),
+            l => Some(untried[(next_u64(&mut self.rng) % l as u64) as usize]),
+        };
+        let k = match first {
             Some(i) => i,
             None => {
                 let stats: Vec<ArmStats> = cand.iter().map(|&i| self.arms[i]).collect();
