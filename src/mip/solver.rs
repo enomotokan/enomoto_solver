@@ -156,8 +156,8 @@ pub(super) fn shift_heurs_int() -> bool {
 /// 作業者) に当たる「LP の潜り」の役。値の文字:
 /// - `r`: 根のヒューリスティクスで、暫定解があっても LP の潜り (分数ダイビング) を 1 本回す (今は暫定解がない間 (`noinc_like`) だけ回す)。
 /// - `c`: 根のカットのラウンドの合間に、LP の潜りを HYBRID `t` の時分け ([`Solver::hybrid_ts_tick`] の腕 [`super::hybrid::ARM_DIVE`]) で回す。
-///   HYBRID なしなら {木, LP の潜り} の 2 本から Thompson で選ぶ (各腕を先に 1 回ずつ引く、GU3W の 19 節)。1 本は自然な長さ (葉か W 反復まで) で、
-///   その手間が次の木の窓の長さになる。
+///   HYBRID なしなら {木, LP の潜り} の 2 本から Thompson で選ぶ (各腕を先に 1 回ずつ引く、GU3W の 19 節)。1 本の長さはほかの腕と同じ
+///   (窓の秒、`w` なら当たりの率の比で伸び縮み) で、潜りの中の LP の求解ごとにもその期限を見て止める (`nr_stop_lp`)。
 /// - `t`: 木で待ち行列から取ったノード (潜りの始め) ごとに、役 {既定のノード処理, LP の潜り} を Thompson 抽出 ([`super::hybrid::thompson_pick`]) で選ぶ。
 ///   LP の潜りはそのノードの LP 解から分数ダイビングを 1 本回し、ノード自体は今の規則のまま処理する (潜っただけでは閉じない)。
 ///   当たり: 選んでから次に待ち行列から取るまでに、暫定解 (全スレッドの最良) が良くなったか、全体の下界が上がったか。
@@ -1211,6 +1211,9 @@ pub(super) struct Solver<'a, L: MipLp> {
     pub(super) heur_label: &'static str,
     /// 根のヒューリスティクス 1 回の時間の上限 (`ENOMOTO_T_MIP_ROOT_DIVE_TIME_FRAC`。[`Solver::time_up`] が見る)
     pub(super) heur_stop: Option<Instant>,
+    /// 試作 `ENOMOTO_MIP_NODEROLE` の潜りの間だけ真: `heur_stop` を LP の求解の期限にもする ([`Self::limits`])。潜りの中の 1 回の LP が重いと、
+    /// LP の間は止まらず、1 本が窓の秒を大きく越えていた (comp07-2idx 4T で窓 2.01 秒に 13.67 秒、GU3W の hybrid_20261202 33 節)
+    pub(super) nr_stop_lp: bool,
     /// 試作 `ENOMOTO_MIP_ROOTCAP` の `h` ([`rootcap`]): 根のヒューリスティクス全体の期限と 1 本の上限の秒 (外側の根のヒューリスティクスの間だけ)
     pub(super) rootcap_until: Option<Instant>,
     pub(super) rootcap_each: f64,
@@ -1371,6 +1374,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     /// 前回の LCG の腕の 1 回の終わりの、LCG の節が木で効いた回数 ([`Solver::lcg_tree_uses`]) と、その 1 回が外れで当たりに直せるか
     hy_lcg_use: u64,
     hy_lcg_flip: bool,
+    /// 試作 `HYBRID` の `f`: 前に選んだとき (か役の 1 回の後) の大域的な境界の要約 ([`Solver::global_sig`])
+    hy_gsig0: (usize, usize, f64),
     /// `t` で LCG 以外の腕の 1 回が使った秒の最大 (木の腕は呼び口の間隔。LCG の腕の最初の 1 回の上限) と、前の呼び口の時刻
     hy_max_pull: f64,
     hy_prev_tick: Option<f64>,
@@ -7338,6 +7343,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         proof_cmir_stats: [0; 3],
         heur_label: "",
         heur_stop: None,
+        nr_stop_lp: false,
         rootcap_until: None,
         rootcap_each: 0.0,
         rootcap_late: 0.0,
@@ -7422,6 +7428,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         hy_lcg_z: None,
         hy_lcg_use: 0,
         hy_lcg_flip: false,
+        hy_gsig0: (0, 0, 0.0),
         hy_max_pull: 0.0,
         hy_prev_tick: None,
         rens_succ: (0.0, 0),
@@ -8999,7 +9006,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
 
     pub(super) fn limits(&self, iteration_limit: u64) -> SolveLimits {
         // `ENOMOTO_MIP_TREE3_DIVECAP` (試作) のときだけ、根のヒューリスティクスの期限 (`heur_stop`) も LP の期限にする
-        let deadline = match self.heur_stop.filter(|_| tree3_divecap() || self.rootcap_until.is_some()) {
+        // 試作 `ENOMOTO_MIP_NODEROLE` の潜りの間 (`nr_stop_lp`) も同じ
+        let deadline = match self.heur_stop.filter(|_| tree3_divecap() || self.rootcap_until.is_some() || self.nr_stop_lp) {
             Some(h) => Some(self.deadline.map_or(h, |d| d.min(h))),
             None => self.deadline,
         };
@@ -10315,6 +10323,23 @@ impl<'a, L: MipLp> Solver<'a, L> {
         self.hy_core = Some(r);
         let z2 = self.incumbent.as_ref().map(|(z, _)| *z);
         (t0.elapsed().as_secs_f64(), out.raised || z2 != z)
+    }
+
+    /// 大域的な境界の要約 (整数列の大域的に固定された数, 有限の大域的な境界の数, 両側が有限の列の幅の和)。大域的な境界は締まるだけなので、
+    /// 要約が変われば締まった (試作 `HYBRID` の `f` の当たり)
+    pub(super) fn global_sig(&self) -> (usize, usize, f64) {
+        let (glo, gup) = (&self.dom.global_lo, &self.dom.global_up);
+        let (mut fixed, mut finite, mut width) = (0usize, 0usize, 0.0f64);
+        for j in 0..self.p.n {
+            if self.p.is_int[j] && glo[j] == gup[j] {
+                fixed += 1;
+            }
+            finite += glo[j].is_finite() as usize + gup[j].is_finite() as usize;
+            if glo[j].is_finite() && gup[j].is_finite() {
+                width += gup[j] - glo[j];
+            }
+        }
+        (fixed, finite, width)
     }
 
     /// 試作 `ENOMOTO_MIP_CORE=r`: 今の LP の双対 y から、被約費用 d = c − Aᵀy と定数 base = 定数項 + Σ yᵢ bᵢ − 誤差の見積もり を作る
@@ -15481,7 +15506,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         let stop = Instant::now() + crate::cancel::secs(self.start.elapsed().as_secs_f64());
                         self.heur_stop = Some(prev_stop.map_or(stop, |d| d.min(stop)));
                         self.dive_scip = true;
+                        self.nr_stop_lp = true;
                         heur!("NODEROLE LP diving", self.dive(super::heuristics::DiveKind::Fractional, cap, bound));
+                        self.nr_stop_lp = false;
                         self.dive_scip = false;
                         self.heur_stop = prev_stop;
                         if self.incumbent.as_ref().map(|(z, _)| *z) != before {
@@ -32250,6 +32277,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let lb = if hook == 0 { self.global_lower_bound().max(self.root_cut_lb) } else { self.global_lower_bound() };
         if self.hy_ts.is_none() {
             self.hy_ts = Some(super::hybrid::Thompson::new(self.rng, z, lb));
+            if has('f') {
+                self.hy_gsig0 = self.global_sig();
+            }
         }
         // 木の腕の 1 回の手間の目安: 呼び口の間隔 (根ならカットの 1 ラウンド、木ならノードの処理) の最大。LCG の腕の最初の 1 回の上限に
         // 足す ([`Self::hybrid_lcg_run`])。間隔がまだ測れていない (最初の呼び口) 間は LCG の腕を出さない
@@ -32259,7 +32289,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
         self.hy_prev_tick = Some(now);
         let mut avail: Vec<usize> = Vec::new();
         // `g`: LCG の探索役 (根のカットの合間と木のノード。主のスレッドの外側の求解だけ。閉じた後は出さない)
-        if has('g') && self.hy_max_pull > 0.0 && hook <= 1 && self.pool_tid == 0 && !self.params.submip && self.snap.is_none() && self.watch.is_none() && !self.dom.root_dead && !self.hy_lcg.as_ref().is_some_and(|e| e.closed()) {
+        // 診断 `ENOMOTO_MIP_DIAG_NO_ROOT_LCG` (analysis/hybrid_20261202 32.2 節): 根のカットの合間 (hook 0) では LCG の腕を出さない
+        // 試作 `n` ([`super::hybrid`]、親の依頼 (A)): 根のカットの合間 (hook 0) では LCG の腕を出さない (根の LP とカットを変えないため)
+        if has('g') && self.hy_max_pull > 0.0 && hook <= 1 && !(hook == 0 && (has('n') || env_str!("ENOMOTO_MIP_DIAG_NO_ROOT_LCG").is_some())) && self.pool_tid == 0 && !self.params.submip && self.snap.is_none() && self.watch.is_none() && !self.dom.root_dead && !self.hy_lcg.as_ref().is_some_and(|e| e.closed()) {
             avail.push(ARM_LCG);
         }
         // 試作 `ENOMOTO_MIP_CORE`: core の役 (LCG の腕と同じ所。主のスレッドの外側の求解だけ。作れない・終わった後は出さない)
@@ -32297,11 +32329,20 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         // 試作 `ENOMOTO_MIP_LCGGAP` ([`super::hybrid::lcggap`]): LCG の腕 (と `s` なら木の腕) の事前を、選ぶたびにその時点の相対ギャップ g で置く
         if super::hybrid::lcggap('l') || super::hybrid::lcggap('s') {
-            let g = super::hybrid::rel_gap01(z, lb);
+            // 値の文字 `u` (親の依頼 (B)): ギャップが決まらない (暫定解がない・下界が有限でない) ときは g = 1 にせず、一様な Beta(1, 1) にする
+            let gopt = super::hybrid::rel_gap01_opt(z, lb);
             let ts = self.hy_ts.as_mut().unwrap();
-            ts.prior[ARM_LCG] = (1.0 + g, 2.0 - g);
-            if super::hybrid::lcggap('s') {
-                ts.prior[super::hybrid::ARM_TREE] = (2.0 - g, 1.0 + g);
+            if gopt.is_none() && super::hybrid::lcggap('u') {
+                ts.prior[ARM_LCG] = (1.0, 1.0);
+                if super::hybrid::lcggap('s') {
+                    ts.prior[super::hybrid::ARM_TREE] = (1.0, 1.0);
+                }
+            } else {
+                let g = gopt.unwrap_or(1.0);
+                ts.prior[ARM_LCG] = (1.0 + g, 2.0 - g);
+                if super::hybrid::lcggap('s') {
+                    ts.prior[super::hybrid::ARM_TREE] = (2.0 - g, 1.0 + g);
+                }
             }
         }
         // core の腕の事前: q = (目的の係数のうち整数列の項の割合) × 相対ギャップ で Beta(1 + q, 2 − q) (LCGGAP と同じ重さ 2、新しい母数なし)
@@ -32309,7 +32350,25 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let q = super::corerole::CoreRole::int_share(self.p) * super::hybrid::rel_gap01(z, lb);
             self.hy_ts.as_mut().unwrap().prior[ARM_CORE] = (1.0 + q, 2.0 - q);
         }
-        let Some((arm, w)) = self.hy_ts.as_mut().unwrap().decide(now, z, lb, &avail) else { return };
+        // 試作 `HYBRID` の `f` ([`super::hybrid`]): 木の窓・役の 1 回の当たりに「大域的な境界が締まった」を足す (どの腕も同じ定義)
+        let gsig = if has('f') { Some(self.global_sig()) } else { None };
+        let decided = {
+            let ts = self.hy_ts.as_mut().unwrap();
+            if let Some(g) = gsig {
+                let w0 = now - ts.last_pick;
+                if w0 <= 0.0 || w0 < ts.len || avail.is_empty() {
+                    None
+                } else {
+                    let hit = z != ts.z0 || lb > ts.lb0 || g != self.hy_gsig0;
+                    let r = ts.decide_hit(now, hit, z, lb, &avail);
+                    self.hy_gsig0 = g;
+                    r
+                }
+            } else {
+                ts.decide(now, z, lb, &avail)
+            }
+        };
+        let Some((arm, w)) = decided else { return };
         // 試作 `HYBRID` の `w` ([`super::hybrid`]): 役の 1 回を、窓の秒 × (役の当たりの率 / 木の当たりの率) (事後の平均の比) にする
         let w_arm = if has('w') {
             let ts = self.hy_ts.as_ref().unwrap();
@@ -32318,6 +32377,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             w
         };
         let secs = w_arm.min(0.5 * self.secs_left());
+        let gsig_before = gsig;
         let (used, hit) = if secs <= 0.0 {
             (0.0, false)
         } else {
@@ -32331,9 +32391,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     let t0 = Instant::now();
                     self.alns_cp_timed(&x, secs).unwrap_or((t0.elapsed().as_secs_f64(), false))
                 }
-                // LP の潜りは窓の秒で切らず、自然な 1 本 (葉に着くか W 反復まで、残り時間の半分まで) を回す。その手間が次の木の窓の長さになる
-                // ([`super::hybrid::Thompson::after`] の `len`)。最初の窓が「求解の始めからの秒」にならない (親の指示、GU3W の Bank・MIXSLICE と同じ考え)
-                ARM_DIVE => self.noderole_root_dive(0.5 * self.secs_left()),
+                // LP の潜りも、1 回の長さはほかの腕と同じ `secs` (窓の秒、`w` なら当たりの率の比で伸び縮み)。潜りの中の LP の求解ごとにも
+                // その期限を見て止め、そこまでの結果で返す ([`Self::noderole_root_dive`])。前の形 (自然な 1 本、残り時間の半分まで) は
+                // comp07-2idx 4T で 1 本 13.67 秒かかり、根のカットが 15 秒遅れて時間切れになった (GU3W の hybrid_20261202 33 節、親の指示)
+                ARM_DIVE => self.noderole_root_dive(secs),
                 ARM_LCG => self.hybrid_lcg_run(secs),
                 ARM_CORE => self.hybrid_core_run(secs),
                 _ => {
@@ -32345,6 +32406,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if arm != ARM_LCG && arm != ARM_CORE {
             self.hy_max_pull = self.hy_max_pull.max(used);
         }
+        // `f`: 役の 1 回の間に大域的な境界が締まったら当たり (1 回に何本締めたかは数えない)
+        let hit = hit || gsig_before.is_some_and(|g0| {
+            let g1 = self.global_sig();
+            self.hy_gsig0 = g1;
+            g1 != g0
+        });
         let now2 = self.start.elapsed().as_secs_f64();
         let z2 = self.incumbent.as_ref().map(|(z, _)| *z);
         let lb2 = if hook == 0 { self.global_lower_bound().max(self.root_cut_lb) } else { self.global_lower_bound() };
@@ -32380,7 +32447,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
         NODEROLE_STATS[0].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         self.heur_label = "root LP dive (NODEROLE c)";
         self.dive_scip = true;
+        self.nr_stop_lp = true;
         self.dive(super::heuristics::DiveKind::Fractional, cap, bound);
+        self.nr_stop_lp = false;
         self.dive_scip = false;
         self.heur_label = "";
         self.heur_stop = prev_stop;

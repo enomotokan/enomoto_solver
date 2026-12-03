@@ -4181,7 +4181,14 @@ impl<'a, L: MipLp> Solver<'a, L> {
             // 試作 `ENOMOTO_MIP_NODEROLE` の `c`: LP の潜りの役も同じ所で回す
             // 試作 `ENOMOTO_MIP_CORE` (`t` のとき): core の役も同じ所で回す
             if (super::hybrid::has('r') || super::hybrid::has('a') || super::solver::noderole('c') || (super::hybrid::has('t') && super::corerole::core_on())) && job.is_none() && self.snap.is_none() && !self.params.submip && !super::solver::proof_only() && !self.time_up() {
+                let c0 = super::cap_clock();
                 self.hybrid_root_tick();
+                // 試作 `ENOMOTO_MIP_NODEROLE` の `c`: 合間の役に使った時間は根のカットの時間の上限に数えない (上の段の除き方と同じ)。数えると、
+                // 根のカットが自分の上限で止まる問題では、合間の潜りの分だけラウンドが減る (comp07-2idx 4T 種 1 の再スタートの後の根:
+                // 潜り 2 本 2.5 秒でラウンド 8 → 7、下界 5.26 → 4.47。analysis/cpsatab_20261202 の 6 節)
+                if super::solver::noderole('c') {
+                    cap_base += super::cap_clock() - c0;
+                }
             }
             // 試作 `ENOMOTO_MIP_RCLOOP` ([`Solver::rcloop_round`]): このラウンドの LP の被約費用と打ち切り値で大域的に固定し、伝播して
             // LP を解き直す。矛盾したら打ち切り値より良い解はないので、下界を打ち切り値にして閉じる
