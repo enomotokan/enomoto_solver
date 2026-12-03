@@ -32282,7 +32282,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
         self.hy_prev_tick = Some(now);
         let mut avail: Vec<usize> = Vec::new();
         // `g`: LCG の探索役 (根のカットの合間と木のノード。主のスレッドの外側の求解だけ。閉じた後は出さない)
-        if has('g') && self.hy_max_pull > 0.0 && hook <= 1 && self.pool_tid == 0 && !self.params.submip && self.snap.is_none() && self.watch.is_none() && !self.dom.root_dead && !self.hy_lcg.as_ref().is_some_and(|e| e.closed()) {
+        // 診断 `ENOMOTO_MIP_DIAG_NO_ROOT_LCG` (analysis/hybrid_20261202 32.2 節): 根のカットの合間 (hook 0) では LCG の腕を出さない
+        if has('g') && self.hy_max_pull > 0.0 && hook <= 1 && !(hook == 0 && env_str!("ENOMOTO_MIP_DIAG_NO_ROOT_LCG").is_some()) && self.pool_tid == 0 && !self.params.submip && self.snap.is_none() && self.watch.is_none() && !self.dom.root_dead && !self.hy_lcg.as_ref().is_some_and(|e| e.closed()) {
             avail.push(ARM_LCG);
         }
         // 試作 `ENOMOTO_MIP_CORE`: core の役 (LCG の腕と同じ所。主のスレッドの外側の求解だけ。作れない・終わった後は出さない)
