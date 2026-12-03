@@ -1363,6 +1363,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     /// 前回の LCG の腕の 1 回の終わりの、LCG の節が木で効いた回数 ([`Solver::lcg_tree_uses`]) と、その 1 回が外れで当たりに直せるか
     hy_lcg_use: u64,
     hy_lcg_flip: bool,
+    /// 試作 `HYBRID` の `f`: 前に選んだとき (か役の 1 回の後) の大域的な境界の要約 ([`Solver::global_sig`])
+    hy_gsig0: (usize, usize, f64),
     /// `t` で LCG 以外の腕の 1 回が使った秒の最大 (木の腕は呼び口の間隔。LCG の腕の最初の 1 回の上限) と、前の呼び口の時刻
     hy_max_pull: f64,
     hy_prev_tick: Option<f64>,
@@ -7406,6 +7408,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         hy_lcg_z: None,
         hy_lcg_use: 0,
         hy_lcg_flip: false,
+        hy_gsig0: (0, 0, 0.0),
         hy_max_pull: 0.0,
         hy_prev_tick: None,
         rens_succ: (0.0, 0),
@@ -10273,6 +10276,23 @@ impl<'a, L: MipLp> Solver<'a, L> {
         self.hy_core = Some(r);
         let z2 = self.incumbent.as_ref().map(|(z, _)| *z);
         (t0.elapsed().as_secs_f64(), out.raised || z2 != z)
+    }
+
+    /// 大域的な境界の要約 (整数列の大域的に固定された数, 有限の大域的な境界の数, 両側が有限の列の幅の和)。大域的な境界は締まるだけなので、
+    /// 要約が変われば締まった (試作 `HYBRID` の `f` の当たり)
+    pub(super) fn global_sig(&self) -> (usize, usize, f64) {
+        let (glo, gup) = (&self.dom.global_lo, &self.dom.global_up);
+        let (mut fixed, mut finite, mut width) = (0usize, 0usize, 0.0f64);
+        for j in 0..self.p.n {
+            if self.p.is_int[j] && glo[j] == gup[j] {
+                fixed += 1;
+            }
+            finite += glo[j].is_finite() as usize + gup[j].is_finite() as usize;
+            if glo[j].is_finite() && gup[j].is_finite() {
+                width += gup[j] - glo[j];
+            }
+        }
+        (fixed, finite, width)
     }
 
     /// LCG の探索役の印の付いた節が木で効いた回数 (ノード・試しを刈った + 境界を締めた。大域的な境界に直した長さ 1 の節も含む)
@@ -32147,6 +32167,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let lb = if hook == 0 { self.global_lower_bound().max(self.root_cut_lb) } else { self.global_lower_bound() };
         if self.hy_ts.is_none() {
             self.hy_ts = Some(super::hybrid::Thompson::new(self.rng, z, lb));
+            if has('f') {
+                self.hy_gsig0 = self.global_sig();
+            }
         }
         // 木の腕の 1 回の手間の目安: 呼び口の間隔 (根ならカットの 1 ラウンド、木ならノードの処理) の最大。LCG の腕の最初の 1 回の上限に
         // 足す ([`Self::hybrid_lcg_run`])。間隔がまだ測れていない (最初の呼び口) 間は LCG の腕を出さない
@@ -32206,7 +32229,25 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let q = super::corerole::CoreRole::int_share(self.p) * super::hybrid::rel_gap01(z, lb);
             self.hy_ts.as_mut().unwrap().prior[ARM_CORE] = (1.0 + q, 2.0 - q);
         }
-        let Some((arm, w)) = self.hy_ts.as_mut().unwrap().decide(now, z, lb, &avail) else { return };
+        // 試作 `HYBRID` の `f` ([`super::hybrid`]): 木の窓・役の 1 回の当たりに「大域的な境界が締まった」を足す (どの腕も同じ定義)
+        let gsig = if has('f') { Some(self.global_sig()) } else { None };
+        let decided = {
+            let ts = self.hy_ts.as_mut().unwrap();
+            if let Some(g) = gsig {
+                let w0 = now - ts.last_pick;
+                if w0 <= 0.0 || w0 < ts.len || avail.is_empty() {
+                    None
+                } else {
+                    let hit = z != ts.z0 || lb > ts.lb0 || g != self.hy_gsig0;
+                    let r = ts.decide_hit(now, hit, z, lb, &avail);
+                    self.hy_gsig0 = g;
+                    r
+                }
+            } else {
+                ts.decide(now, z, lb, &avail)
+            }
+        };
+        let Some((arm, w)) = decided else { return };
         // 試作 `HYBRID` の `w` ([`super::hybrid`]): 役の 1 回を、窓の秒 × (役の当たりの率 / 木の当たりの率) (事後の平均の比) にする
         let w_arm = if has('w') {
             let ts = self.hy_ts.as_ref().unwrap();
@@ -32215,6 +32256,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             w
         };
         let secs = w_arm.min(0.5 * self.secs_left());
+        let gsig_before = gsig;
         let (used, hit) = if secs <= 0.0 {
             (0.0, false)
         } else {
@@ -32242,6 +32284,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if arm != ARM_LCG && arm != ARM_CORE {
             self.hy_max_pull = self.hy_max_pull.max(used);
         }
+        // `f`: 役の 1 回の間に大域的な境界が締まったら当たり (1 回に何本締めたかは数えない)
+        let hit = hit || gsig_before.is_some_and(|g0| {
+            let g1 = self.global_sig();
+            self.hy_gsig0 = g1;
+            g1 != g0
+        });
         let now2 = self.start.elapsed().as_secs_f64();
         let z2 = self.incumbent.as_ref().map(|(z, _)| *z);
         let lb2 = if hook == 0 { self.global_lower_bound().max(self.root_cut_lb) } else { self.global_lower_bound() };
