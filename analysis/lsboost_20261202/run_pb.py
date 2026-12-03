@@ -17,7 +17,11 @@ K = json.load(open(WT / "analysis/cpsat_20261202/kinds.json"))
 PS = sorted({json.loads(l)["problem"] for l in open(WT / "analysis/pbls_20261202/res_s1.jsonl") if l.strip()})
 BIN = [p for p in PS if K.get(p, {}).get("kind") == "bin"]
 PROBS = KEY + [p for p in BIN + ["comp21-2idx", "30n20b8", "mzzv42z"] if p not in KEY]
-ARMS = {"def": "", "o": "o", "w": "w", "a": "a", "ow": "ow", "owa": "owa"}
+# 腕 → 足す環境変数 (空白区切り)。hyb* は HYBRID の推奨の組 (GU3W、2026-12-03) を土台にして、`x` (局所探索の腕の FJ2 を 0-1 だけの問題で
+# 全体の手間の上限で止めない) を見る
+HYB = "ENOMOTO_MIP_HYBRID=elrapgtu ENOMOTO_MIP_NODEROLE=rtc ENOMOTO_MIP_LCGGAP=s"
+ARMS = {"def": "", **{a: f"ENOMOTO_MIP_LSBOOST={a}" for a in ["o", "w", "a", "ow", "owa", "oa"]},
+        "hyb": HYB, "hybo": HYB + " ENOMOTO_MIP_LSBOOST=o", "hybox": HYB + " ENOMOTO_MIP_LSBOOST=ox", "hybx": HYB + " ENOMOTO_MIP_LSBOOST=x"}
 
 
 def main():
@@ -29,11 +33,13 @@ def main():
         for l in out.read_text().splitlines():
             if l.strip():
                 r = json.loads(l); done.add((r["problem"], r["arm"]))
-    for p in PROBS:
+    # 3 つ目の引数 (任意): 問題を絞る (コンマ区切り)
+    plist = sys.argv[3].split(",") if len(sys.argv) > 3 else PROBS
+    for p in plist:
         for a in arms:
             if (p, a) in done:
                 continue
-            os.environ["CPSAT_OURS_ENV"] = f"ENOMOTO_MIP_LSBOOST={ARMS[a]}" if ARMS[a] else ""
+            os.environ["CPSAT_OURS_ENV"] = ARMS[a]
             w = time.time()
             try:
                 res = worker.ours(str(WT / ".miplib_cache" / f"{p}.mps"), 60.0, 1, 1)
