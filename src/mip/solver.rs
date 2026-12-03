@@ -156,8 +156,8 @@ pub(super) fn shift_heurs_int() -> bool {
 /// 作業者) に当たる「LP の潜り」の役。値の文字:
 /// - `r`: 根のヒューリスティクスで、暫定解があっても LP の潜り (分数ダイビング) を 1 本回す (今は暫定解がない間 (`noinc_like`) だけ回す)。
 /// - `c`: 根のカットのラウンドの合間に、LP の潜りを HYBRID `t` の時分け ([`Solver::hybrid_ts_tick`] の腕 [`super::hybrid::ARM_DIVE`]) で回す。
-///   HYBRID なしなら {木, LP の潜り} の 2 本から Thompson で選ぶ (各腕を先に 1 回ずつ引く、GU3W の 19 節)。1 本は自然な長さ (葉か W 反復まで) で、
-///   その手間が次の木の窓の長さになる。
+///   HYBRID なしなら {木, LP の潜り} の 2 本から Thompson で選ぶ (各腕を先に 1 回ずつ引く、GU3W の 19 節)。1 本の長さはほかの腕と同じ
+///   (窓の秒、`w` なら当たりの率の比で伸び縮み) で、潜りの中の LP の求解ごとにもその期限を見て止める (`nr_stop_lp`)。
 /// - `t`: 木で待ち行列から取ったノード (潜りの始め) ごとに、役 {既定のノード処理, LP の潜り} を Thompson 抽出 ([`super::hybrid::thompson_pick`]) で選ぶ。
 ///   LP の潜りはそのノードの LP 解から分数ダイビングを 1 本回し、ノード自体は今の規則のまま処理する (潜っただけでは閉じない)。
 ///   当たり: 選んでから次に待ち行列から取るまでに、暫定解 (全スレッドの最良) が良くなったか、全体の下界が上がったか。
@@ -1211,6 +1211,9 @@ pub(super) struct Solver<'a, L: MipLp> {
     pub(super) heur_label: &'static str,
     /// 根のヒューリスティクス 1 回の時間の上限 (`ENOMOTO_T_MIP_ROOT_DIVE_TIME_FRAC`。[`Solver::time_up`] が見る)
     pub(super) heur_stop: Option<Instant>,
+    /// 試作 `ENOMOTO_MIP_NODEROLE` の潜りの間だけ真: `heur_stop` を LP の求解の期限にもする ([`Self::limits`])。潜りの中の 1 回の LP が重いと、
+    /// LP の間は止まらず、1 本が窓の秒を大きく越えていた (comp07-2idx 4T で窓 2.01 秒に 13.67 秒、GU3W の hybrid_20261202 33 節)
+    pub(super) nr_stop_lp: bool,
     /// 試作 `ENOMOTO_MIP_ROOTCAP` の `h` ([`rootcap`]): 根のヒューリスティクス全体の期限と 1 本の上限の秒 (外側の根のヒューリスティクスの間だけ)
     pub(super) rootcap_until: Option<Instant>,
     pub(super) rootcap_each: f64,
@@ -3944,6 +3947,14 @@ fn tree_diag() -> bool {
 }
 
 /// `ENOMOTO_MIP_WORKER_HALT`: 主の止める合図を木の探索の従のスレッドの LP の反復にも伝える ([`crate::cancel::with_halt`])
+/// 試作 `ENOMOTO_MIP_WAITPRUNE` (既定では使わない、analysis/deep_triptim1_20261203 の 6 節): 木を分け合う主が待つ間に、ほかのスレッドの
+/// 下界がどれも打ち切り値以上なら探索を終える ([`Solver::pool_acquire`])。従の LP は既存の止める合図 ([`worker_halt`]) で打ち切られる。
+/// triptim1 の 4 スレッドでは、主が最適値の解を見つけた後も、従の 3 本が手元の 1 ノードの LP (約 10 万反復) を解き終えるまで
+/// 約 100 秒待っていた (従の下界 22.8680875 は打ち切り値以上)
+fn waitprune_on() -> bool {
+    env_str!("ENOMOTO_MIP_WAITPRUNE").is_some()
+}
+
 fn worker_halt() -> bool {
     env_def!("ENOMOTO_MIP_WORKER_HALT", "1").is_some()
 }
@@ -7064,7 +7075,36 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
     // 診断 `ENOMOTO_MIP_OBJINT_C_NOSUB` (調べるとき用): サブ MIP では `c` を使わない
     let (obj_lat, obj_lat_mask, obj_step) = if objint('c') && !(params.submip && env_str!("ENOMOTO_MIP_OBJINT_C_NOSUB").is_some()) {
         let mask = std::sync::Arc::new(p.implied_integers_ho2());
-        let lat = ObjLat::of(p, &mask, &dom.lo, &dom.up);
+        let mut lat = ObjLat::of(p, &mask, &dom.lo, &dom.up);
+        // 試作 `ENOMOTO_MIP_OBJINT` の `l` ([`super::hnf::objective_lattice`]): 整数列だけの等式の Hermite 標準形で、目的値の格子
+        // `base + k s` (基点込み) を出す。今の格子が無いか、それより粗い (刻みが大きい) ときだけ置き換える
+        if objint('l') || objlat_diag() {
+            let int_ok = vec![true; p.n];
+            let h = super::hnf::objective_lattice(p, &int_ok);
+            if objlat_diag() && !params.submip {
+                let dec = env_str!("ENOMOTO_MIP_OBJSTEP_DEC").is_some();
+                eprintln!(
+                    "OBJLAT_DIAG {{\"n\":{},\"m\":{},\"step\":{},\"lat_s\":{},\"hnf_s\":{},\"hnf_base\":{},\"hnf_d\":{},\"hnf_cols\":{},\"hnf_secs\":{:.4},\"dec\":{dec}}}",
+                    p.n,
+                    p.m,
+                    obj_step.map_or("null".to_string(), |v| format!("{v:e}")),
+                    lat.map_or("null".to_string(), |l| format!("{:e}", l.s)),
+                    h.map_or("null".to_string(), |v| format!("{:e}", v.1)),
+                    h.map_or("null".to_string(), |v| format!("{:.12e}", v.0)),
+                    h.map_or(0, |v| v.2),
+                    h.map_or(0, |v| v.3),
+                    h.map_or(0.0, |v| v.4)
+                );
+                std::process::exit(0);
+            }
+            if let Some((base, sh, _, _, _)) = h {
+                // 丸めの余裕は [`ObjLat::of`] と同じ形で、幅 (余裕の 2 倍) が刻みよりはっきり小さいときだけ使う (同じ条件)
+                let slack = 1e-9 * (base.abs() + 1.0);
+                if lat.is_none_or(|l| sh > l.s * (1.0 + 1e-9)) && 2.0 * slack < sh * (1.0 - 1e-6) {
+                    lat = Some(ObjLat { s: sh, base, m: 0.0, mm: slack });
+                }
+            }
+        }
         let step = match (obj_step, lat) {
             (Some(s0), _) => Some(s0),
             (None, Some(l)) if l.pure_on(p.offset) => Some(l.s),
@@ -7340,6 +7380,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         proof_cmir_stats: [0; 3],
         heur_label: "",
         heur_stop: None,
+        nr_stop_lp: false,
         rootcap_until: None,
         rootcap_each: 0.0,
         rootcap_late: 0.0,
@@ -9002,7 +9043,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
 
     pub(super) fn limits(&self, iteration_limit: u64) -> SolveLimits {
         // `ENOMOTO_MIP_TREE3_DIVECAP` (試作) のときだけ、根のヒューリスティクスの期限 (`heur_stop`) も LP の期限にする
-        let deadline = match self.heur_stop.filter(|_| tree3_divecap() || self.rootcap_until.is_some()) {
+        // 試作 `ENOMOTO_MIP_NODEROLE` の潜りの間 (`nr_stop_lp`) も同じ
+        let deadline = match self.heur_stop.filter(|_| tree3_divecap() || self.rootcap_until.is_some() || self.nr_stop_lp) {
             Some(h) => Some(self.deadline.map_or(h, |d| d.min(h))),
             None => self.deadline,
         };
@@ -9504,6 +9546,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
     pub(super) fn refresh_obj_lat(&mut self) {
         let Some(mask) = self.obj_lat_mask.clone() else { return };
         if let Some(l) = ObjLat::of(self.p, &mask, &self.dom.global_lo, &self.dom.global_up) {
+            // 試作 `ENOMOTO_MIP_OBJINT` の `l`: 等式から出した粗い格子 (刻みが大きい) は、係数だけの格子で上書きしない
+            if objint('l') && self.obj_lat.is_some_and(|o| o.s > l.s * (1.0 + 1e-9)) {
+                return;
+            }
             if self.params.verbose && !self.params.submip && self.snap.is_none() && self.obj_lat.is_none_or(|o| o.m != l.m || o.mm != l.mm || o.base != l.base) {
                 eprintln!("MIP: OBJINT c: lattice refreshed {:?} -> {l:?}", self.obj_lat);
             }
@@ -15501,7 +15547,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         let stop = Instant::now() + crate::cancel::secs(self.start.elapsed().as_secs_f64());
                         self.heur_stop = Some(prev_stop.map_or(stop, |d| d.min(stop)));
                         self.dive_scip = true;
+                        self.nr_stop_lp = true;
                         heur!("NODEROLE LP diving", self.dive(super::heuristics::DiveKind::Fractional, cap, bound));
+                        self.nr_stop_lp = false;
                         self.dive_scip = false;
                         self.heur_stop = prev_stop;
                         if self.incumbent.as_ref().map(|(z, _)| *z) != before {
@@ -32282,7 +32330,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
         self.hy_prev_tick = Some(now);
         let mut avail: Vec<usize> = Vec::new();
         // `g`: LCG の探索役 (根のカットの合間と木のノード。主のスレッドの外側の求解だけ。閉じた後は出さない)
-        if has('g') && self.hy_max_pull > 0.0 && hook <= 1 && self.pool_tid == 0 && !self.params.submip && self.snap.is_none() && self.watch.is_none() && !self.dom.root_dead && !self.hy_lcg.as_ref().is_some_and(|e| e.closed()) {
+        // 診断 `ENOMOTO_MIP_DIAG_NO_ROOT_LCG` (analysis/hybrid_20261202 32.2 節): 根のカットの合間 (hook 0) では LCG の腕を出さない
+        // 試作 `n` ([`super::hybrid`]、親の依頼 (A)): 根のカットの合間 (hook 0) では LCG の腕を出さない (根の LP とカットを変えないため)
+        if has('g') && self.hy_max_pull > 0.0 && hook <= 1 && !(hook == 0 && (has('n') || env_str!("ENOMOTO_MIP_DIAG_NO_ROOT_LCG").is_some())) && self.pool_tid == 0 && !self.params.submip && self.snap.is_none() && self.watch.is_none() && !self.dom.root_dead && !self.hy_lcg.as_ref().is_some_and(|e| e.closed()) {
             avail.push(ARM_LCG);
         }
         // 試作 `ENOMOTO_MIP_CORE`: core の役 (LCG の腕と同じ所。主のスレッドの外側の求解だけ。作れない・終わった後は出さない)
@@ -32320,11 +32370,20 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         // 試作 `ENOMOTO_MIP_LCGGAP` ([`super::hybrid::lcggap`]): LCG の腕 (と `s` なら木の腕) の事前を、選ぶたびにその時点の相対ギャップ g で置く
         if super::hybrid::lcggap('l') || super::hybrid::lcggap('s') {
-            let g = super::hybrid::rel_gap01(z, lb);
+            // 値の文字 `u` (親の依頼 (B)): ギャップが決まらない (暫定解がない・下界が有限でない) ときは g = 1 にせず、一様な Beta(1, 1) にする
+            let gopt = super::hybrid::rel_gap01_opt(z, lb);
             let ts = self.hy_ts.as_mut().unwrap();
-            ts.prior[ARM_LCG] = (1.0 + g, 2.0 - g);
-            if super::hybrid::lcggap('s') {
-                ts.prior[super::hybrid::ARM_TREE] = (2.0 - g, 1.0 + g);
+            if gopt.is_none() && super::hybrid::lcggap('u') {
+                ts.prior[ARM_LCG] = (1.0, 1.0);
+                if super::hybrid::lcggap('s') {
+                    ts.prior[super::hybrid::ARM_TREE] = (1.0, 1.0);
+                }
+            } else {
+                let g = gopt.unwrap_or(1.0);
+                ts.prior[ARM_LCG] = (1.0 + g, 2.0 - g);
+                if super::hybrid::lcggap('s') {
+                    ts.prior[super::hybrid::ARM_TREE] = (2.0 - g, 1.0 + g);
+                }
             }
         }
         // core の腕の事前: q = (目的の係数のうち整数列の項の割合) × 相対ギャップ で Beta(1 + q, 2 − q) (LCGGAP と同じ重さ 2、新しい母数なし)
@@ -32373,9 +32432,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     let t0 = Instant::now();
                     self.alns_cp_timed(&x, secs).unwrap_or((t0.elapsed().as_secs_f64(), false))
                 }
-                // LP の潜りは窓の秒で切らず、自然な 1 本 (葉に着くか W 反復まで、残り時間の半分まで) を回す。その手間が次の木の窓の長さになる
-                // ([`super::hybrid::Thompson::after`] の `len`)。最初の窓が「求解の始めからの秒」にならない (親の指示、GU3W の Bank・MIXSLICE と同じ考え)
-                ARM_DIVE => self.noderole_root_dive(0.5 * self.secs_left()),
+                // LP の潜りも、1 回の長さはほかの腕と同じ `secs` (窓の秒、`w` なら当たりの率の比で伸び縮み)。潜りの中の LP の求解ごとにも
+                // その期限を見て止め、そこまでの結果で返す ([`Self::noderole_root_dive`])。前の形 (自然な 1 本、残り時間の半分まで) は
+                // comp07-2idx 4T で 1 本 13.67 秒かかり、根のカットが 15 秒遅れて時間切れになった (GU3W の hybrid_20261202 33 節、親の指示)
+                ARM_DIVE => self.noderole_root_dive(secs),
                 ARM_LCG => self.hybrid_lcg_run(secs),
                 ARM_CORE => self.hybrid_core_run(secs),
                 _ => {
@@ -32428,7 +32488,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
         NODEROLE_STATS[0].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         self.heur_label = "root LP dive (NODEROLE c)";
         self.dive_scip = true;
+        self.nr_stop_lp = true;
         self.dive(super::heuristics::DiveKind::Fractional, cap, bound);
+        self.nr_stop_lp = false;
         self.dive_scip = false;
         self.heur_label = "";
         self.heur_stop = prev_stop;
@@ -34468,6 +34530,22 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     g.done = true;
                     pool.fin.store(true, Ordering::Release);
                 }
+                // 試作 `ENOMOTO_MIP_WAITPRUNE` ([`waitprune_on`]): 主が待っていて共有の待ち行列が空のとき、ほかのスレッドの下界
+                // (処理中のノードと手元の待ち行列の最小) がどれも主の打ち切り値以上なら、探索は終わり (従は手元のノードを刈ってよい)。
+                // 従はノードを受け取るとき同じ錠の中で下界を書き、処理の間の書き直しは部分木の中で下がらないので、読む値は本当の値以下 (止めすぎない)。
+                // 競争の立ち上げ (`ENOMOTO_MIP_TREE_RACING`) では各スレッドが錠の外で自分の木を持つので使わない
+                if !g.done && waitprune_on() && self.snap.is_none() && self.incumbent.is_some() && g.nodes.is_empty() && env_str!("ENOMOTO_MIP_TREE_RACING").is_none() {
+                    let lim = self.prune_limit();
+                    let me = self.pool_tid as usize;
+                    let all = pool.slots.iter().enumerate().all(|(t, sl)| t == me || f64::from_bits(sl.lb.load(Ordering::Relaxed)) >= lim);
+                    if all {
+                        if self.params.verbose {
+                            eprintln!("MIP: WAITPRUNE: every other thread's bound is at or above the prune limit {lim:.10e} with {} busy; the search is over ({:.2}s)", g.busy, self.start.elapsed().as_secs_f64());
+                        }
+                        g.done = true;
+                        pool.fin.store(true, Ordering::Release);
+                    }
+                }
                 if g.done {
                     break Ok(None);
                 }
@@ -35870,6 +35948,12 @@ fn obj_step_lattice() -> bool {
 pub(super) fn objint(c: char) -> bool {
     // `1` は計測した形 `hf` (`c` は含めない)
     env_def!("ENOMOTO_MIP_OBJINT", "hfc").is_some_and(|v| v != "0" && v != "off" && (v.contains(c) || (v == "1" && matches!(c, 'h' | 'f'))))
+}
+
+/// 診断 `ENOMOTO_MIP_OBJLAT_DIAG` (analysis/deep_triptim1_20261203): 外側の求解で、目的の刻み (表の形)・格子 ([`ObjLat::of`])・
+/// Hermite 標準形の格子 ([`super::hnf::objective_lattice`]) を `OBJLAT_DIAG {...}` の 1 行で出して、プロセスを終える (数えるだけ)
+fn objlat_diag() -> bool {
+    env_str!("ENOMOTO_MIP_OBJLAT_DIAG").is_some()
 }
 
 fn objint_on() -> bool {
