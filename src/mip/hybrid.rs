@@ -27,6 +27,8 @@
 //! - `f`: `t` の木の窓と役の 1 回の当たりに、「その間に大域的な境界が締まった」(大域的な固定・境界の締め: LCG の単位節、木の根の被約費用による
 //!   固定など) を足す。どの腕も同じ定義 ([`super::solver::Solver::global_sig`] の要約が変わったか)。何本締めたかは数えない (当たりか外れかだけ)。
 //!   閉じるまで暫定解も下界も出さない役 (bnatt500 の LCG) の進みを、二重に数えずに当たりにする (親の判断、analysis/lcg_20261202 18.6 節)。
+//! - `n`: `g` の LCG の腕を、根のカットのラウンドの合間 (hook 0) では出さない (木のノードだけ)。根のカットのループはカットの質を決める段で、
+//!   そこで LCG を回すと根の LP とカットの溜めが変わる (neos-662469 1T、analysis/hybrid_20261202 32.2 節。親の依頼 (A))。
 //! - `s`: 目的値の shaving の役 (試作 `ENOMOTO_MIP_OBJSHAVE` の [`super::solver`] の `ShaveShared::try_once`) を、主の木のスレッドが時分けで回す。
 //!   貯えは取り分 s × 木のスレッドの数 × 木に入ってからの秒で数え、全 CPU の手間の s の割合を当てる (スレッド数によらない)。
 //!
@@ -206,7 +208,9 @@ pub(super) fn thompson_pick_prior(arms: &[ArmStats], prior: &[(f64, f64)], state
 }
 
 /// 試作 `ENOMOTO_MIP_LCGGAP` (既定オフ、利用者の発案、analysis/lcg_20261202 13 節): `t` の LCG の腕の事前をギャップで偏らせる。
-/// 値の文字: `l` (`1` も) = LCG の腕だけ Beta(1 + g, 2 − g)、`s` = 木の腕も対称に Beta(2 − g, 1 + g)。g は相対ギャップ ([`rel_gap01`])
+/// 値の文字: `l` (`1` も) = LCG の腕だけ Beta(1 + g, 2 − g)、`s` = 木の腕も対称に Beta(2 − g, 1 + g)。g は相対ギャップ ([`rel_gap01`])。
+/// `u` (`l`・`s` と一緒に、親の依頼 (B)): ギャップが決まらない (暫定解がない・下界が有限でない) ときは g = 1 にせず、一様な Beta(1, 1) にする
+/// (暫定解がないことは LP が弱いことを意味しない)
 pub(super) fn lcggap(c: char) -> bool {
     static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     V.get_or_init(|| env_str!("ENOMOTO_MIP_LCGGAP").map(|v| if v == "1" { "l".to_string() } else { v.to_string() }).unwrap_or_default()).contains(c)
@@ -214,15 +218,20 @@ pub(super) fn lcggap(c: char) -> bool {
 
 /// 相対ギャップ |上界 − 下界| / max(|上界|, |下界|) を 0〜1 に (暫定解がない・下界が有限でないなら 1、両方 0 なら 0)。定数なし
 pub(super) fn rel_gap01(z: Option<f64>, lb: f64) -> f64 {
-    let Some(z) = z else { return 1.0 };
+    rel_gap01_opt(z, lb).unwrap_or(1.0)
+}
+
+/// [`rel_gap01`] と同じだが、ギャップが決まらない (暫定解がない・上界か下界が有限でない) なら `None`
+pub(super) fn rel_gap01_opt(z: Option<f64>, lb: f64) -> Option<f64> {
+    let z = z?;
     if !lb.is_finite() || !z.is_finite() {
-        return 1.0;
+        return None;
     }
     let m = z.abs().max(lb.abs());
     if m == 0.0 {
-        return 0.0;
+        return Some(0.0);
     }
-    ((z - lb).abs() / m).clamp(0.0, 1.0)
+    Some(((z - lb).abs() / m).clamp(0.0, 1.0))
 }
 
 /// 腕ごとに θ を 1 つずつ引き、最大の腕の番号を返す (Thompson 抽出)
