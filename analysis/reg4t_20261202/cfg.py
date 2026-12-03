@@ -64,3 +64,5 @@ for t in ("t1", "t4"):
 for t in ("t1", "t4"):
     for n in ("ROWDOM", "GFRST", "VB_RELAX"):
         CFGS[f"dist-mg0no{n.lower()}_{t}"] = {f"ENOMOTO_MIP_{n}": "0"}
+for t in ("t1", "t4"):
+    CFGS[f"dist-mgsrnorowdom_{t}"] = {"ENOMOTO_MIP_MEMGUARD_PRE": "sr", "ENOMOTO_MIP_ROWDOM": "0"}
