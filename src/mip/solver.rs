@@ -3934,6 +3934,14 @@ fn tree_diag() -> bool {
 }
 
 /// `ENOMOTO_MIP_WORKER_HALT`: 主の止める合図を木の探索の従のスレッドの LP の反復にも伝える ([`crate::cancel::with_halt`])
+/// 試作 `ENOMOTO_MIP_WAITPRUNE` (既定では使わない、analysis/deep_triptim1_20261203 の 6 節): 木を分け合う主が待つ間に、ほかのスレッドの
+/// 下界がどれも打ち切り値以上なら探索を終える ([`Solver::pool_acquire`])。従の LP は既存の止める合図 ([`worker_halt`]) で打ち切られる。
+/// triptim1 の 4 スレッドでは、主が最適値の解を見つけた後も、従の 3 本が手元の 1 ノードの LP (約 10 万反復) を解き終えるまで
+/// 約 100 秒待っていた (従の下界 22.8680875 は打ち切り値以上)
+fn waitprune_on() -> bool {
+    env_str!("ENOMOTO_MIP_WAITPRUNE").is_some()
+}
+
 fn worker_halt() -> bool {
     env_def!("ENOMOTO_MIP_WORKER_HALT", "1").is_some()
 }
@@ -34360,6 +34368,22 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 if g.busy == 0 {
                     g.done = true;
                     pool.fin.store(true, Ordering::Release);
+                }
+                // 試作 `ENOMOTO_MIP_WAITPRUNE` ([`waitprune_on`]): 主が待っていて共有の待ち行列が空のとき、ほかのスレッドの下界
+                // (処理中のノードと手元の待ち行列の最小) がどれも主の打ち切り値以上なら、探索は終わり (従は手元のノードを刈ってよい)。
+                // 従はノードを受け取るとき同じ錠の中で下界を書き、処理の間の書き直しは部分木の中で下がらないので、読む値は本当の値以下 (止めすぎない)。
+                // 競争の立ち上げ (`ENOMOTO_MIP_TREE_RACING`) では各スレッドが錠の外で自分の木を持つので使わない
+                if !g.done && waitprune_on() && self.snap.is_none() && self.incumbent.is_some() && g.nodes.is_empty() && env_str!("ENOMOTO_MIP_TREE_RACING").is_none() {
+                    let lim = self.prune_limit();
+                    let me = self.pool_tid as usize;
+                    let all = pool.slots.iter().enumerate().all(|(t, sl)| t == me || f64::from_bits(sl.lb.load(Ordering::Relaxed)) >= lim);
+                    if all {
+                        if self.params.verbose {
+                            eprintln!("MIP: WAITPRUNE: every other thread's bound is at or above the prune limit {lim:.10e} with {} busy; the search is over ({:.2}s)", g.busy, self.start.elapsed().as_secs_f64());
+                        }
+                        g.done = true;
+                        pool.fin.store(true, Ordering::Release);
+                    }
                 }
                 if g.done {
                     break Ok(None);
