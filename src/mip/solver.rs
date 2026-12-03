@@ -31368,44 +31368,67 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if !root_dom.propagate(p) {
             return (0, "the root domain is infeasible".to_string(), None);
         }
+        // `ENOMOTO_MIP_ROOTSAMPLE` の値に `m` があれば、新しいカットが出なくなるまで (か LP 解が整数・LP が最適でなくなる・期限) 回りを重ねる。
+        // 既定の値 (`1`) は 1 回り
+        let multi = env_str!("ENOMOTO_MIP_ROOTSAMPLE").is_some_and(|v| v.contains('m'));
         let t0 = Instant::now();
-        std::mem::swap(&mut self.lp, alt);
-        let saved_dom = std::mem::replace(&mut self.dom, root_dom);
-        let saved_cache = self.sep_rows_cache.take();
-        let rows = self.sample_cut_round(x);
-        self.sep_rows_cache = None;
-        self.dom = saved_dom;
-        std::mem::swap(&mut self.lp, alt);
-        self.sep_rows_cache = saved_cache;
-        let sep_secs = t0.elapsed().as_secs_f64();
-        if rows.is_empty() {
-            return (0, format!("separation {sep_secs:.2}s"), None);
-        }
-        // 頂点の LP に足して解き直す
-        alt.add_rows(&rows);
-        let it0 = alt.total_iterations();
-        let st = alt.solve(&SolveLimits { deadline: self.deadline, ..Default::default() });
+        let mut all_rows: Vec<(Vec<(usize, f64)>, f64, f64)> = Vec::new();
+        let mut xcur = x.to_vec();
         let mut xs = None;
-        let mut how = format!("separation {sep_secs:.2}s, re-solve {st:?} {} iters", alt.total_iterations() - it0);
-        if st == LpStatus::Optimal {
+        let mut how = String::new();
+        let mut rounds = 0usize;
+        loop {
+            rounds += 1;
+            let ts = Instant::now();
+            std::mem::swap(&mut self.lp, alt);
+            let saved_dom = std::mem::replace(&mut self.dom, root_dom);
+            let saved_cache = self.sep_rows_cache.take();
+            let rows = self.sample_cut_round(&xcur);
+            self.sep_rows_cache = None;
+            root_dom = std::mem::replace(&mut self.dom, saved_dom);
+            std::mem::swap(&mut self.lp, alt);
+            self.sep_rows_cache = saved_cache;
+            let sep_secs = ts.elapsed().as_secs_f64();
+            if rows.is_empty() {
+                how.push_str(&format!(" r{rounds}: no cut ({sep_secs:.2}s)"));
+                break;
+            }
+            // 頂点の LP に足して解き直す
+            alt.add_rows(&rows);
+            let it0 = alt.total_iterations();
+            let st = alt.solve(&SolveLimits { deadline: self.deadline, ..Default::default() });
+            how.push_str(&format!(" r{rounds}: {} cuts ({sep_secs:.2}s), {st:?} {} iters", rows.len(), alt.total_iterations() - it0));
+            all_rows.extend(rows);
+            if st != LpStatus::Optimal {
+                break;
+            }
             let xa = alt.col_values();
             let nf = self.fractional(&xa[..n]).len();
-            how.push_str(&format!(" obj {:.10e} {nf} fractional", alt.objective() + p.offset));
+            how.push_str(&format!(" obj {:.10e} {nf} fractional;", alt.objective() + p.offset));
+            xcur = xa[..n].to_vec();
+            xs = Some(xcur.clone());
             if nf == 0 {
                 self.heur_label = "ROOTSAMPLE LP";
-                self.try_incumbent(xa[..n].to_vec());
+                self.try_incumbent(xcur.clone());
                 self.heur_label = "";
+                break;
             }
-            xs = Some(xa[..n].to_vec());
+            if !multi || self.time_up() {
+                break;
+            }
+        }
+        how.push_str(&format!(" total {:.2}s", t0.elapsed().as_secs_f64()));
+        if all_rows.is_empty() {
+            return (0, how, None);
         }
         // 根で届いたなら根の LP に足す (根の LP の行の記録 (年齢・番号) と合うように `add_cut_rows` で)。プールにはどちらでも入れる
         if at_root {
-            self.add_cut_rows(&rows);
+            self.add_cut_rows(&all_rows);
         }
-        for (c, _, r) in &rows {
+        for (c, _, r) in &all_rows {
             self.add_to_pool(c, *r);
         }
-        (rows.len(), how, xs)
+        (all_rows.len(), how, xs)
     }
 
     /// 別スレッドの Feasibility Jump が終わっていれば結果を受け取る (`ENOMOTO_MIP_NO_FJ2` でないとき。根のカットのループの各ラウンドで

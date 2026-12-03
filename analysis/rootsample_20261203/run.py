@@ -1,6 +1,6 @@
 """ROOTSAMPLE の確かめ: python run.py 問題:スレッド:種:印 [...] → res.jsonl に 1 行ずつ (同じ名前は飛ばす)。ログは logs/名前.log (コミットしない)。
 呼び方は scripts/run_miplib_benchmark.py の --worker-ours (analysis/deep_triptim1_20261203/run.py と同じ)。`ENOMOTO_MIP_LOG=1 ENOMOTO_MIP_TRACE_INC=1`。
-印: base (既定) / rsm (`ENOMOTO_MIP_ROOTSAMPLE=1`)。秒は TL (既定 600)。同時に 1 つ。"""
+印: base (既定) / rsm (`ENOMOTO_MIP_ROOTSAMPLE=1`、1 回り) / rsmm (`=m`、カットが出なくなるまで回りを重ねる)。秒は TL (既定 600)。同時に 1 つ。"""
 import json, os, subprocess, sys, time
 from pathlib import Path
 D = Path(__file__).resolve().parent
@@ -8,7 +8,7 @@ WT = D.parents[1]
 sys.path.insert(0, str(WT / "scripts"))
 import run_miplib_benchmark as rb  # noqa: E402
 TL = int(os.environ.get("TL", "600"))
-EXTRA = {"base": {}, "rsm": {"ENOMOTO_MIP_ROOTSAMPLE": "1"}}
+EXTRA = {"base": {}, "rsm": {"ENOMOTO_MIP_ROOTSAMPLE": "1"}, "rsmm": {"ENOMOTO_MIP_ROOTSAMPLE": "m"}}
 OUT = D / "res.jsonl"
 done = {json.loads(l)["name"] for l in OUT.read_text().splitlines() if l.strip()} if OUT.exists() else set()
 (D / "logs").mkdir(exist_ok=True)
