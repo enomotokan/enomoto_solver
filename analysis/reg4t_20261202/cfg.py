@@ -46,3 +46,8 @@ for t in ("t1", "t4"):
 for t in ("t1", "t4"):
     CFGS[f"dist-off-z_{t}"] = {"ENOMOTO_MIP_ENUM_ADAPT": "1st"}
     CFGS[f"dist-off-rowclean_{t}"] = {"ENOMOTO_MIP_ROWCLEAN": "0"}
+# hang (止まらない・OOM の直し 7 つ) を 1 つずつに分ける (square47 4T で hang を外すと根の LP が 216 秒で終わり 16 を出した、README §6)
+for t in ("t1", "t4"):
+    for n in ("ENOMOTO_MIP_REFAC_DEADLINE", "ENOMOTO_MIP_MEMGUARD", "ENOMOTO_MIP_DL_SLOW", "ENOMOTO_IPM_ORDER_BUSY", "ENOMOTO_IPM_ORDER_DETACH",
+              "ENOMOTO_MIP_IPM_HEUR_GDL", "ENOMOTO_T_MIP_TAB_MEMCAP"):
+        CFGS[f"dist-off-h{n.split('_', 2)[2].lower()}_{t}"] = {n: "0"}
