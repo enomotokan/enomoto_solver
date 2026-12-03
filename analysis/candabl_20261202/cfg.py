@@ -20,3 +20,8 @@ for th in ("t1", "t4"):
 # 8 節: 消す代わりに LP にだけ自由な行として渡す (`ENOMOTO_MIP_PRESOLVE_DEPEQ=1`、MIP の行・伝播・発見法には残す) 形を、DEPDROP を外して比べる
 for th in ("t1", "t4"):
     CFGS[f"nowD0Q_{th}"] = {"ENOMOTO_MIP_DEPDROP": "0", "ENOMOTO_MIP_PRESOLVE_DEPEQ": "1"}
+# 9 節: A = `ENOMOTO_MIP_DEPDROP=sh` (消した従属な等式を局所探索の問題にだけ足す)、B = 消さずに LP にだけ自由な行 (`DEPDROP=0` + `PRESOLVE_DEPEQ=1`)、
+# 今の既定 now (`DEPDROP=s`) と比べる
+for th in ("t1", "t4"):
+    CFGS[f"nowA_{th}"] = {"ENOMOTO_MIP_DEPDROP": "sh"}
+    CFGS[f"nowB_{th}"] = {"ENOMOTO_MIP_DEPDROP": "0", "ENOMOTO_MIP_PRESOLVE_DEPEQ": "1"}
