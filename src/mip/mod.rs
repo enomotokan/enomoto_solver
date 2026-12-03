@@ -712,6 +712,15 @@ pub fn default_threads() -> usize {
 }
 
 /// (混合) 整数最適化問題を解く。整数変数が 1 つもなければ `solve_lp` を 1 回呼ぶだけ。
+/// `v` を別のスレッドで落とす (大きな問題の解放を、求解の結果を返す道から外す)。スレッドを立てられなければ、ここで落とす
+fn drop_off_thread<T: Send + 'static>(v: T) {
+    let cell = std::sync::Arc::new(std::sync::Mutex::new(Some(v)));
+    let c2 = cell.clone();
+    if std::thread::Builder::new().name("enomoto-drop".into()).spawn(move || drop(c2.lock().ok().and_then(|mut g| g.take()))).is_err() {
+        drop(cell.lock().ok().and_then(|mut g| g.take()));
+    }
+}
+
 pub fn solve_mip(
     variables: &[VariableData],
     objective: &Objective,
@@ -1089,6 +1098,9 @@ pub fn solve_mip(
         MipStatus::NodeLimit => Status::NodeLimit,
         MipStatus::NotSolved => Status::NotSolved,
     };
+    // 大きな問題 (元の問題と、その写し) の解放を返す道から外し、別のスレッドで落とす。関数の終わりで落とすと、square47 (非零 2733 万) の
+    // 1T・60 秒で解放に 0.1〜0.2 秒かかり、時間の上限を越えていた (analysis/hybrid_20261202 31 節)
+    drop_off_thread((p, canon, vub, bigm));
     SolveResult { status, objective: objective_value, x: if unbounded { None } else { r.x }, node_limit_hit: r.status == MipStatus::NodeLimit, mip: Some(summary) }
 }
 
@@ -3682,7 +3694,7 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
             if env_str!("ENOMOTO_MIP_SYMPRE0_DIAG").is_some() && !params.submip && params.restarts == 0 && !early_sol {
                 sympre0::diag(&prob, "after");
             }
-            // 試作 `ENOMOTO_MIP_DEPDROP=s` (既定では使わない、analysis/nodewarm_20261129 の 14 節): 対称性の検出の前に、消す前の行から構造
+            // `ENOMOTO_MIP_DEPDROP=s` (2026-12-03 から既定、analysis/nodewarm_20261129 の 14 節): 対称性の検出の前に、消す前の行から構造
             // (多品種フローの網) を探し、従属な等式を消す ([`solver::depdrop_struct`])。順は ROWCLEAN → 構造の検出 → 従属な等式を消す →
             // 対称性の検出 (利用者の判断: nu25-pr12 では消した後の検出で生成元 13 個、消す前は 1 個)。`sa` は比べ用で、対称性の検出の後に消す
             let dds = solver::depdrop_struct_mode().filter(|_| !early_sol && !params.submip);
@@ -3717,7 +3729,7 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
                 }
             }
             let prob = if dds.is_some_and(|m| !m.contains('a')) { solver::depdrop_struct(prob, &params) } else { prob };
-            // 試作 `ENOMOTO_MIP_ROWDOM` (既定オフ、analysis/rowdom_20261201): 構造の検出の後・対称性の検出の前に、ほかの行の側と列の境界から出る
+            // `ENOMOTO_MIP_ROWDOM` (2026-12-03 から既定、analysis/rowdom_20261201): 構造の検出の後・対称性の検出の前に、ほかの行の側と列の境界から出る
             // 不等式の側を外す ([`rowdom`])。サブ MIP では使わない
             let prob = match rowdom_mode() {
                 Some(m) if !early_sol && !params.submip => rowdom(prob, m, params.verbose),
@@ -4635,10 +4647,10 @@ fn ho6_symrestart_due() -> bool {
     none(SYM_OF_GENS.with(|t| t.borrow().as_ref().map(|g| g.len()))) && none(SYM_LEX_GENS.with(|t| t.borrow().as_ref().map(|g| g.len()))) && none(ORBITOPES.with(|t| t.borrow().as_ref().map(|o| o.len())))
 }
 
-/// 試作 `ENOMOTO_MIP_ROWDOM` (既定オフ、analysis/rowdom_20261201): 支配される不等式の側を外す。`c` は数えるだけ (問題を変えない)、
+/// `ENOMOTO_MIP_ROWDOM` (2026-12-03 から既定 `1`、`0`・`off` で前の形。analysis/rowdom_20261201・candabl_20261202): 支配される不等式の側を外す。`c` は数えるだけ (問題を変えない)、
 /// それ以外 (`1`) は外す
 fn rowdom_mode() -> Option<&'static str> {
-    env_str!("ENOMOTO_MIP_ROWDOM").filter(|v| *v != "0" && *v != "off")
+    env_def!("ENOMOTO_MIP_ROWDOM", "1")
 }
 
 /// 試作 `ENOMOTO_MIP_ROWDOM`: ほかの行の側と列の境界から出る不等式の側 ([`crate::presolve::rowdominance::find_dominated_sides`]) を外す。
@@ -10295,6 +10307,14 @@ fn probe(prob: &mut MipProblem, verbose: bool, submip: bool) -> Option<bool> {
         CLQPRB_SUPPRESS.with(|f| f.set(false));
         let (gf, gt, ge) = PROBE_GAIN.with(|f| f.get());
         if r == Some(false) || gf + gt + ge < tunable!("ENOMOTO_T_MIP_CLQPRB_G_MIN", 1usize, usize) {
+            return r;
+        }
+        // 前処理の期限を過ぎていれば、やり直さず既定の形の結果を使う (やり直しの準備だけで、square47 の 1T・60 秒で期限の後に 0.36 秒
+        // かかり、時間の上限を越えていた。analysis/hybrid_20261202 31 節)
+        if presolve_stop() {
+            if verbose {
+                eprintln!("MIP: probing: CLQPRB=g: the default probing found {gf} fixed, {gt} tightened, {ge} equivalent pairs; past the presolve deadline, so not redoing it");
+            }
             return r;
         }
         if verbose {
