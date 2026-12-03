@@ -30,6 +30,8 @@ struct Cons {
     weight: f64,
     lhs: f64,
     viol_idx: i32,
+    /// 重みの単位 (試作 `ENOMOTO_MIP_LSBOOST` の `w` なら 1 / 行の係数の絶対値の平均、ほかは 1)。重みの初期値と増分に掛ける
+    wscale: f64,
 }
 
 impl Cons {
@@ -63,6 +65,12 @@ struct Fj {
     good: Vec<u32>,
     good_idx: Vec<i32>,
     obj_weight: f64,
+    /// 試作 `ENOMOTO_MIP_LSBOOST` の `a` (NuPBO の同点の崩し): 手のスコアが同じなら、最後に動かしてから長い変数を選ぶ。`last` は列ごとの最後に動かした手の番号
+    age_tie: bool,
+    last: Vec<u64>,
+    nmoves: u64,
+    /// 目的の項の単位 (試作 `ENOMOTO_MIP_LSBOOST` の `o` なら 1 / 費用の絶対値の平均 (非零の費用で)、ほかは 1)
+    obj_scale: f64,
     weight_inc: f64,
     effort: u64,
     eq_tol: f64,
@@ -187,7 +195,7 @@ impl Fj {
         self.update_value(v);
         let mv = self.moves[v].value;
         let d = mv - self.x[v];
-        let mut s = self.obj_sign * self.obj_weight * self.obj[v] * d;
+        let mut s = self.obj_sign * self.obj_weight * self.obj_scale * self.obj[v] * d;
         for &(ci, a) in &self.vcols[v] {
             let c = &self.cons[ci as usize];
             s += c.weight * (c.score(c.lhs + a * d) - c.score(c.lhs));
@@ -207,12 +215,13 @@ impl Fj {
             }
             dt += self.x.len() as u64;
             for v in 0..self.x.len() {
-                self.moves[v].score += self.obj_sign * inc * self.obj[v] * (self.moves[v].value - self.x[v]);
+                self.moves[v].score += self.obj_sign * inc * self.obj_scale * self.obj[v] * (self.moves[v].value - self.x[v]);
             }
         } else {
             let viol = self.violated.clone();
             for ci in viol {
                 let ci = ci as usize;
+                let inc = inc * self.cons[ci].wscale;
                 self.cons[ci].weight += inc;
                 if self.cons[ci].weight > 1e20 {
                     rescale = true;
@@ -254,8 +263,9 @@ impl Fj {
             for _ in 0..sample {
                 let k = (self.next_u64() % self.good.len() as u64) as usize;
                 let v = self.good[k] as usize;
-                if self.moves[v].score > best.0 {
-                    best = (self.moves[v].score, v);
+                let sc = self.moves[v].score;
+                if sc > best.0 || (self.age_tie && sc == best.0 && self.last[v] < self.last[best.1]) {
+                    best = (sc, v);
                 }
             }
             return best.1;
@@ -271,7 +281,7 @@ impl Fj {
             let mut best = (f64::NEG_INFINITY, usize::MAX);
             for &(j, _) in &self.cons[ci].coeffs {
                 let s = self.moves[j as usize].score;
-                if s > best.0 {
+                if s > best.0 || (self.age_tie && s == best.0 && self.last[j as usize] < self.last[best.1]) {
                     best = (s, j as usize);
                 }
             }
@@ -285,6 +295,10 @@ impl Fj {
         let old = self.x[v];
         let delta = new_value - old;
         self.x[v] = new_value;
+        self.nmoves += 1;
+        if self.age_tie {
+            self.last[v] = self.nmoves;
+        }
         self.objective += self.obj[v] * delta;
         for k in 0..self.vcols[v].len() {
             let (ci, a) = self.vcols[v][k];
@@ -324,6 +338,16 @@ impl Fj {
         }
         self.reset_moves(v);
     }
+}
+
+/// 行の重みの単位: 試作 `ENOMOTO_MIP_LSBOOST` の `w` (NuPBO の制約の重みの正規化、analysis/pbls_20261202 の 6・7 節) なら 1 / 係数の絶対値の平均、ほかは 1。
+/// 重みに掛けるので、行の違反を係数の平均で割って数えるのと同じ (違反かどうかの判定は変えない)
+fn row_wscale(row: &[(u32, f64)]) -> f64 {
+    if !super::lsboost('w') || row.is_empty() {
+        return 1.0;
+    }
+    let mean = row.iter().map(|e| e.1.abs()).sum::<f64>() / row.len() as f64;
+    if mean > 0.0 && mean.is_finite() { 1.0 / mean } else { 1.0 }
 }
 
 /// Feasibility Jump で実行可能な点を探す。`lo`/`up` は列の境界、`time_cap` は秒、`stop` が立ったら止める。
@@ -398,9 +422,10 @@ pub(super) fn fj2_search_from(p: &super::problem::MipProblem, lo: &[f64], up: &[
                 vcols[j as usize].push((ci, a));
             }
             nnz += row.len() as u64;
+            let ws = row_wscale(&row);
             row_cons[i].push(ci);
             cons_row.push(i as u32);
-            cons.push(Cons { sense, rhs, coeffs: row.clone(), weight: 1.0, lhs: 0.0, viol_idx: -1 });
+            cons.push(Cons { sense, rhs, coeffs: row.clone(), weight: ws, lhs: 0.0, viol_idx: -1, wscale: ws });
         }
     }
     // 試作 `ENOMOTO_MIP_OBJTARGET` の `f` (analysis/objtarget_20261119/): 目的の行 `c x <= T` を固い行として足す (違反として数える)。
@@ -420,7 +445,8 @@ pub(super) fn fj2_search_from(p: &super::problem::MipProblem, lo: &[f64], up: &[
             obj_ci = Some(ci);
             // 連鎖の手 (`ENOMOTO_MIP_FJ_CHAIN`) では問題の行でないので選ばない (下の `u32::MAX`)
             cons_row.push(u32::MAX);
-            cons.push(Cons { sense: Sense::Lte, rhs: t, coeffs: row, weight: 1.0, lhs: 0.0, viol_idx: -1 });
+            let ws = row_wscale(&row);
+            cons.push(Cons { sense: Sense::Lte, rhs: t, coeffs: row, weight: ws, lhs: 0.0, viol_idx: -1, wscale: ws });
         }
     }
     let mut s = Fj {
@@ -437,6 +463,15 @@ pub(super) fn fj2_search_from(p: &super::problem::MipProblem, lo: &[f64], up: &[
         good: Vec::new(),
         good_idx: vec![-1; n],
         obj_weight: 0.0,
+        age_tie: super::lsboost('a'),
+        last: if super::lsboost('a') { vec![0; n] } else { Vec::new() },
+        nmoves: 0,
+        obj_scale: if super::lsboost('o') {
+            let (sum, k) = p.cost.iter().filter(|c| **c != 0.0).fold((0.0, 0usize), |(s, k), c| (s + c.abs(), k + 1));
+            if k > 0 { k as f64 / sum } else { 1.0 }
+        } else {
+            1.0
+        },
         weight_inc: 1.0,
         effort: 0,
         eq_tol: 1e-9,
