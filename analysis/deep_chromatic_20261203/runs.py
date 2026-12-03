@@ -1,5 +1,6 @@
 """chromaticindex の今の先端での回し (README の 2 節)。{1T, 4T} × 種 1〜3 × 600 秒、ログ (`ENOMOTO_MIP_LOG=1`) の要点の行を残す。
 使い方 (リポジトリの根で): python analysis/deep_chromatic_20261203/runs.py [問題名] [腕名 ENV=値 ...]
+  スレッド数は環境変数 RUNS_THREADS (既定 "1,4") で絞れる。
 結果は res_runs.jsonl に 1 行ずつ追記し、済んだ組は飛ばす (2 時間の上限で止まったら同じコマンドで続ける)。ソルバーは同時に 1 つ。
 """
 import json
@@ -30,7 +31,8 @@ def main():
                 r = json.loads(l)
                 done.add((r["problem"], r["threads"], r["seed"], r["arm"]))
     mps = fetch(prob, REPO / ".miplib_cache")
-    for th in (1, 4):
+    ths = [int(t) for t in os.environ.get("RUNS_THREADS", "1,4").split(",")]
+    for th in ths:
         for s in (1, 2, 3):
             if (prob, th, s, arm) in done:
                 continue
