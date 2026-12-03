@@ -246,6 +246,16 @@ impl LitConflictPool {
 
     /// (列, 側) の見張りの表の番号
     #[inline]
+    /// 列の数を `n` に増やす (列を後ろに足した問題で使い続ける。core の段 0 の [`super::lcg::Engine::rebuild`])
+    pub fn grow(&mut self, n: usize) {
+        if self.col_index.len() < n {
+            self.col_index.resize(n, Vec::new());
+        }
+        if !self.watches.is_empty() && self.watches.len() < 2 * n {
+            self.watches.resize(2 * n, Vec::new());
+        }
+    }
+
     fn wkey(&(j, upper, _): &Lit) -> usize {
         2 * j + usize::from(upper)
     }

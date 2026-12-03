@@ -395,12 +395,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if secs <= 0.0 || secs < min {
             return;
         }
-        self.t1primal_run(secs, at_root, (bank, s, h, f, g));
+        self.t1primal_run(secs, at_root, (bank, s, h, f, g), false);
     }
 
     /// 補助のスレッドを `secs` 秒回し、出た解を暫定解に試す。返り値は (使った秒, 暫定解が良くなったか)。補助のスレッドがなければ None。
     /// `info` は記録用の (貯え, 取り分, h, f, g) (試作 `HYBRID` の `t` から呼ぶときは貯えの代わりに選んだ窓の秒)
-    pub(super) fn t1primal_run(&mut self, secs: f64, at_root: bool, info: (f64, f64, f64, f64, f64)) -> Option<(f64, bool)> {
+    /// `one`: 切れ端を補助のスレッドの自然な単位 (FJ の 1 回か Local-MIP の 1 切れ) で返す (`secs` は上限。試作 `HYBRID` の `u`)
+    pub(super) fn t1primal_run(&mut self, secs: f64, at_root: bool, info: (f64, f64, f64, f64, f64), one: bool) -> Option<(f64, bool)> {
         let (bank, s, h, f, g) = info;
         self.t1p.as_ref()?;
         // `HYBRID` の `l`: 木の暫定解が前回渡したものから変わっていれば渡す
@@ -412,10 +413,26 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if let Some((z, _)) = &inc {
             t.sent_z = Some(*z);
         }
-        if t.tx.send(Msg::Slice(secs, inc.map(|(_, x)| x), false)).is_err() {
+        if t.tx.send(Msg::Slice(secs, inc.map(|(_, x)| x), one)).is_err() {
             return None;
         }
-        let Ok(r) = t.rx.recv() else { return None };
+        // 返事を待つ間も、木の止める合図 (主が従を止める `pool` の `stop`・`halt`) と期限を見る。立ったら補助のスレッドの止める合図を
+        // 立てて、切れ端を打ち切らせる (以後の切れ端もすぐ返る。求解の終わりなので構わない)。従の期限は主の 2 秒後で、切れ端は従の
+        // 残り時間の半分までとれるため、見ないと主が従を待って時間の上限を越えていた (neos-662469 の 4T で 0.2〜1.1 秒、README 25 節)。
+        // 待ちの刻み (10 ミリ秒) は合図に気づくまでの遅れだけで、判定には使わない
+        let r = loop {
+            match self.t1p.as_ref().unwrap().rx.recv_timeout(Duration::from_millis(10)) {
+                Ok(r) => break r,
+                Err(mpsc::RecvTimeoutError::Timeout) => {
+                    let halted = self.pool.as_ref().is_some_and(|p| p.stop_requested()) || self.time_up();
+                    if halted {
+                        self.t1p.as_ref().unwrap().stop.store(true, Ordering::Relaxed);
+                    }
+                }
+                Err(mpsc::RecvTimeoutError::Disconnected) => return None,
+            }
+        };
+        let t = self.t1p.as_mut().unwrap();
         let used = r.used;
         t.spent += r.used;
         t.last_used = r.used;
