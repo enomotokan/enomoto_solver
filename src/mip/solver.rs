@@ -5682,6 +5682,45 @@ pub(crate) fn thread_budget_on() -> bool {
 /// (`ENOMOTO_MIP_G5SEQ`) ので、スレッド数によらず二段解法の頂点を解探しに使えるようにする。triptim1 では内点法 + クロスオーバーの頂点は
 /// 端数の列が 623 本、二段解法の頂点は 2 本で、4 スレッドだけ解が出なかった。ただし、この試作では 4 スレッドの triptim1 は解けなかった
 /// (頂点は 128 秒で届くが、1 スレッドで効いたのはその頂点の上で分離したカットとの組み合わせだった)。効いたのは `ENOMOTO_MIP_ROOTSEQ`
+/// 診断 `ENOMOTO_MIP_TREECONF_DIAG` (analysis/treeconf_20261203、解き方は変えない): 木 (サブ MIP でない求解) が衝突の解析
+/// ([`Solver::add_conflicts_multi`]) と学んだ節のプールの伝播 ([`Solver::lit_prop`]) に使った時間と回数、木の各スレッドが木に入ってから
+/// 終わるまでの時間の和を数え、一番外の求解の終わりに出す ([`treeconf_report`])。
+pub(crate) fn treeconf_diag() -> bool {
+    env_str!("ENOMOTO_MIP_TREECONF_DIAG").is_some()
+}
+
+/// [`treeconf_diag`] の数: [解析の ns, 解析の回数, 伝播の ns, 伝播の回数, 木の ns (スレッドの和), 木のスレッドの数]
+pub(crate) static TREECONF: [std::sync::atomic::AtomicU64; 6] = [const { std::sync::atomic::AtomicU64::new(0) }; 6];
+
+fn treeconf_add(k: usize, t0: Instant) {
+    use std::sync::atomic::Ordering;
+    TREECONF[2 * k].fetch_add(t0.elapsed().as_nanos() as u64, Ordering::Relaxed);
+    TREECONF[2 * k + 1].fetch_add(1, Ordering::Relaxed);
+}
+
+/// 一番外の求解の始めに数を 0 に戻す / 終わりに出す
+pub(crate) fn treeconf_reset() {
+    for a in &TREECONF {
+        a.store(0, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+pub(crate) fn treeconf_report(total_secs: f64) {
+    use std::sync::atomic::Ordering;
+    let v: Vec<u64> = TREECONF.iter().map(|a| a.load(Ordering::Relaxed)).collect();
+    let tree = v[4] as f64 * 1e-9;
+    let (an, pr) = (v[0] as f64 * 1e-9, v[2] as f64 * 1e-9);
+    let pct = |x: f64| if tree > 0.0 { 100.0 * x / tree } else { f64::NAN };
+    eprintln!(
+        "TREECONF: tree {tree:.3}s (sum over {} tree threads, solve {total_secs:.2}s); conflict analysis {an:.3}s ({:.2}%, {} calls); clause pool propagation {pr:.3}s ({:.2}%, {} calls)",
+        v[5],
+        pct(an),
+        v[1],
+        pct(pr),
+        v[3]
+    );
+}
+
 pub(crate) fn racevtx_on() -> bool {
     env_str!("ENOMOTO_MIP_RACEVTX").is_some() || rootsample_on()
 }
@@ -26640,6 +26679,17 @@ pub(super) fn conflict_max_len_of(nint: usize) -> usize {
 impl<'a, L: MipLp> Solver<'a, L> {
     /// HiGHS 式の衝突解析で衝突を作って入れる (入れた数)。`ENOMOTO_MIP_CONFLICT_OLD` なら使わない (0)。
     fn add_conflicts_multi(&mut self, start: super::domain::ConflictStart) -> usize {
+        // 診断 `ENOMOTO_MIP_TREECONF_DIAG` ([`treeconf_diag`]): 木の衝突の解析の時間と回数を数える (解き方は変えない)
+        if treeconf_diag() && !self.params.submip {
+            let t0 = Instant::now();
+            let r = self.add_conflicts_multi_body(start);
+            treeconf_add(0, t0);
+            return r;
+        }
+        self.add_conflicts_multi_body(start)
+    }
+
+    fn add_conflicts_multi_body(&mut self, start: super::domain::ConflictStart) -> usize {
         if super::cutconf::mode().is_some() && self.add_cutconf(&start) && super::cutconf::mode().unwrap_or("").contains('x') {
             // `x`: cut-based の衝突ができたら、グラフ式の衝突は作らない (できなければグラフ式に戻る)
             return 1;
@@ -28534,6 +28584,17 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// 行 `Σ_{x_j >= 1 のリテラル} x_j - Σ_{x_j <= 0 のリテラル} x_j <= (x_j >= 1 のリテラルの数) - 1` にした写しの番号を理由として付け
     /// (カットのプールの伝播の試作 `CONFLICT_PROOF_EXPLAIN` と同じ写しの表)、衝突解析で遡れるようにする。それ以外の衝突は従来どおり外からの変更
     fn lit_prop(&mut self, start: usize) -> Result<usize, ()> {
+        // 診断 `ENOMOTO_MIP_TREECONF_DIAG`: 学んだ節のプールの伝播の時間と回数を数える (解き方は変えない)
+        if treeconf_diag() && !self.params.submip {
+            let t0 = Instant::now();
+            let r = self.lit_prop_body(start);
+            treeconf_add(1, t0);
+            return r;
+        }
+        self.lit_prop_body(start)
+    }
+
+    fn lit_prop_body(&mut self, start: usize) -> Result<usize, ()> {
         if !(lit_explain() || lit_explain_sig() || (lit_explain_auto() && self.cw_dyn_state.0)) {
             return self.lit_conflicts.propagate(self.p, &mut self.dom, start);
         }
@@ -35201,6 +35262,14 @@ impl<'a, L: MipLp> Solver<'a, L> {
     }
 
     fn finish(&mut self, status: MipStatus, best_bound: f64) -> MipResult {
+        // 診断 `ENOMOTO_MIP_TREECONF_DIAG`: このスレッドが木に入ってから終わるまでの時間を足す (木に入らなかった求解は数えない)
+        // 木の従のスレッド (写しから始める) は始めから木の中なので、求解の始めから数える
+        if treeconf_diag() && !self.params.submip && (self.tprof.tree_start_s > 0.0 || self.snap.is_some()) {
+            let ts = if self.snap.is_some() { 0.0 } else { self.tprof.tree_start_s };
+            let el = self.start.elapsed().as_secs_f64() - ts;
+            TREECONF[4].fetch_add((el.max(0.0) * 1e9) as u64, std::sync::atomic::Ordering::Relaxed);
+            TREECONF[5].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
         // 試作 `LCGGAP` の指標の最後の値 (記録だけ)
         if self.params.verbose && self.hy_metrics_on() {
             let z = self.incumbent.as_ref().map(|(z, _)| *z);
