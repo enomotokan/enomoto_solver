@@ -12229,6 +12229,26 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
 - 道筋が変わる問題 (check_default): qnet1 (4 → 23)・mik-250-20-75-4 (3969 → 4129)・markshare_4_0 (331871 → 423181) のノード数 (目的値は同じ、2 回解いて同じ)。`ref_default.json` を書き直した。`ENOMOTO_MIP_WPROD=0` で前の基準と全部一致する。
 - 確かめ: cargo test 453 通過。fuzz 7 本 (`analysis/survey_20261202/proto/fuzz_wdef.sh`、既定のまま) は誤答 0。
 - 比の規則 (`=r`、Le Bodic & Nemhauser) は選べる値として残す (既定より悪い、survey 4 節)。
+## 2026-12-03: 既定の候補 cand4 を既定に (`ENOMOTO_MIP_DEPDROP=s`・`ENOMOTO_MIP_ROWDOM=1`・`ENOMOTO_MIP_GFRST=1`・`ENOMOTO_MIP_VB_RELAX=1`、どれも `0`・`off` で前の形、利用者の判断)
+
+- 4 つの部品:
+  - `DEPDROP=s` (analysis/depdrop3_20261201): 前処理の最後に従属な等式を消し、多品種フローの網とクリークのグラフは消す前の行から作る。
+  - `ROWDOM=1` (analysis/rowdom_20261201): ほかの行の側と列の境界から出る、支配される不等式の側を外す。
+  - `GFRST=1` (analysis/treebound_20261201 §5): 根のノードで GLOBALFIX が足した固定を、従のスレッドを始める前の再スタートの判定に数える。
+  - `VB_RELAX=1` (analysis/treebound_20261201 §7): CMIR の連続列の置き換えを HiGHS の規則 (項が捨てられる向きなら変数上下限で置き換える) にする。
+- 変更: src/mip/solver.rs (`gfrst_on`・`depdrop`・`depdrop_struct_mode`)、src/mip/mod.rs (`rowdom_mode`)、src/mip/cuts.rs (`vb_relax`) の読み方を
+  `env_str!` から既定つきの `env_def!` にした。新しい閾値はない。
+- 計測:
+  - rel240 (MIPLIB 240 問、600 秒、種 1): cand / def は 1T 1.012 [0.995, 1.028]・解けた数 95 → 93、4T 0.986 [0.953, 1.021]・109 → 114。
+  - candp (P 58 問 × 種 1〜3、60 秒): 1T 1.030 [0.930, 1.139]・124 → 122、4T 1.015 [0.974, 1.057]・141 → 141。misc07 が 1T で 10〜15 倍・4T で 3〜4 倍遅い (ノード 10〜19 倍)。
+  - 切り分け (analysis/candabl_20261202、9 問 × 10 設定、130 回): 大きな遅れは、部品が道筋を変え、その組み合わせで木が大きくなる形。
+    道筋が同じ (ノード数が def と同じ) 組の時間は def と同じで、どの部品も効かない問題で手間をかけていない。手間の疑い 2 組は種を足すと消えた。
+  - 利用者の方針 (道筋の変化だけによる揺れは本質的な害ではない) で既定にした。
+- 要観察 (`DEPDROP=s`、candabl 2.2・2.3 節):
+  - netdiversion の根の LP が 2.3 倍 (5.5〜6.5 → 13.4〜15.3 秒、消す等式は 19996 本のうち 2 本。根だけで、木の中のノードあたりの時間は変わらない)。
+  - cbs-cta 4T で、最適値 0 の解を根で見つける道筋を 6 種中 3 種で壊す (def は 6 種とも根で解ける。最初の暫定解が悪くなる、ヒューリスティクスの道筋)。
+- 確かめ (新しい既定): check_default は exp-1-500-5-5・qnet1 のノード数が変わったので `ref_default.json` を書き直した (4 つとも `=0` で前の基準と全部一致)。
+  fuzz 7 本 (1・4 スレッド) 誤答 0 (analysis/candabl_20261202/fuzz_default.out)。cargo test 453 通過・20 無視。
 
 ## 2026-12-03: 前処理の打ち切りと、根の面の頂点の分離の効率の判定を既定にする (`ENOMOTO_MIP_PREMARG` の既定を `rdg` に、`ENOMOTO_MIP_FACEEFF` の既定を `1` に、どちらも `0`・`off` で前の形、利用者の承認)
 
