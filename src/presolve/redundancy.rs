@@ -112,6 +112,39 @@ pub(crate) fn independent_equality_rows(rows: &[(Vec<(usize, f64)>, f64)], n: us
     (keep, work.into_inner())
 }
 
+/// [`independent_equality_rows`] の、止めの合図 `stop` を見る版 (MIP の `ENOMOTO_MIP_DEPDROP`、analysis/candabl_20261202 5 節)。
+/// `stop` には手間を渡す: 密 QR ([`drop_linearly_dependent`]、途中で止められない) は始める前に一度だけ、その見込みの手間 (始めから決まる) を渡す。
+/// 疎な消去は、ピボットを 1 つ取るごとに、それまでの手間を渡す。`true` が返れば判定をやめ、`None` と、それまでに払った手間を返す。
+pub(crate) fn independent_equality_rows_until(rows: &[(Vec<(usize, f64)>, f64)], n: usize, stop: &mut dyn FnMut(u64) -> bool) -> (Option<Vec<usize>>, u64) {
+    if rows.is_empty() {
+        return (Some(Vec::new()), 0);
+    }
+    let nnz: usize = rows.iter().map(|(row, _)| row.len()).sum();
+    let density = nnz as f64 / (rows.len() as f64 * n.max(1) as f64);
+    if density > tunable!("ENOMOTO_T_DENSE_DENSITY_THRESHOLD", DENSE_DENSITY_THRESHOLD, f64) {
+        let p = rows.len() as u64;
+        let c = n as u64 + 1;
+        let w = c * p * p.min(c);
+        if stop(w) {
+            return (None, 0);
+        }
+        return (Some(drop_linearly_dependent(rows, n)), w);
+    }
+    let rows: Vec<Vec<(usize, f64)>> = rows
+        .iter()
+        .map(|(row, rhs)| {
+            let mut r: Vec<(usize, f64)> = row.iter().copied().filter(|&(_, v)| v != 0.0).collect();
+            if *rhs != 0.0 {
+                r.push((n, *rhs));
+            }
+            r
+        })
+        .collect();
+    let mut w = 0u64;
+    let keep = crate::simplex::lu::independent_rows_until(n + 1, &rows, tunable!("ENOMOTO_T_REDEQ_DEP_TOL", DEP_TOL, f64), &mut w, stop);
+    (keep, w)
+}
+
 /// [`reduce_equalities`] の重複行除去 ([`dedupe_rows`]) だけを行い、
 /// ランク判定はしない版。`run_extended` の既定動作
 /// (`ENOMOTO_REDEQ_MODE` で切替)。
