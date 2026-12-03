@@ -104,3 +104,6 @@ Fischetti・Lodi・Monaci・Salvagnin・Tramontani「Improving branch-and-cut pe
   - そのときは、本試作の `rootsample_round` (頂点の LP で分離し、カットを根の LP・プールに持ち寄る) をそのまま使える。
 - **案 1 (尺度を調整した写しの二段解法を、同時実行の走者に足す):** triptim1 に合わせた形になるので、今は作らない。
   - 次に進む条件: 尺度の道の頂点でしか解けない問題が、triptim1 のほかにも見つかったとき。
+- **追記 (2026-12-03、親から):** H7if の試作 XO_INTFIRST (analysis/deep_triptim1_20261203 の README 7 節) で、押し出しの順を変えても頂点はほとんど変わらなかった。
+  - triptim1 の frac は 623 → 599。rail01・mzzv11・mzzv42z は同じ頂点だった。
+  - そのため、案 2 (押し出しの順の違う頂点を標本にする) も見込みが薄いので作らない。ROOTSAMPLE はこれで閉じる。

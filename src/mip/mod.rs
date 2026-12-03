@@ -6049,7 +6049,7 @@ pub(super) fn presolve_secs_left() -> Option<f64> {
     PRESOLVE_DEADLINE.with(|d| d.get()).map(|d| d.saturating_duration_since(std::time::Instant::now()).as_secs_f64())
 }
 
-pub(super) fn presolve_stop() -> bool {
+pub(crate) fn presolve_stop() -> bool {
     // 試作 `HYBRID` の `e`: 1 スレッドの副の流れの時分けの呼び口 ([`sideflow`])
     crate::cancel::poll_yield();
     (crate::cancel::halted() || crate::ticks::over() || PRESOLVE_DEADLINE.with(|d| d.get()).is_some_and(|d| std::time::Instant::now() >= d)) && env_str!("ENOMOTO_MIP_NO_PRESOLVE_STOP").is_none()
@@ -6541,7 +6541,16 @@ fn dual_row_equalities(rows: &[Vec<(usize, f64)>], row_lo: &mut [f64], row_up: &
     let mut used_row = vec![false; m];
     let mut blocked_row = vec![false; m];
     let mut count = 0usize;
+    // 等式にした行の元の両辺 (前処理の期限・止めの合図で止めたら戻し、変化なしにする。analysis/hybrid_20261202 35 節)
+    let mut undo: Vec<(usize, f64, f64)> = Vec::new();
     for j in 0..n {
+        if presolve_stop() {
+            for (r, l, u) in undo.into_iter().rev() {
+                row_lo[r] = l;
+                row_up[r] = u;
+            }
+            return 0;
+        }
         // 1 行にしか出ない列は列シングルトンの縮約 (不等式のまま扱う方が強い) に任せる
         if col_lo[j] >= col_up[j] || cols[j].len() < 2 {
             continue;
@@ -6619,6 +6628,7 @@ fn dual_row_equalities(rows: &[Vec<(usize, f64)>], row_lo: &mut [f64], row_up: &
                     continue;
                 }
             }
+            undo.push((r, row_lo[r], row_up[r]));
             if upper {
                 row_lo[r] = row_up[r];
             } else {
@@ -7196,6 +7206,14 @@ pub(crate) fn presolve_for_fold(p: &MipProblem, verbose: bool) -> Option<(MipPro
 
 fn presolve_mip_depth(p: &MipProblem, verbose: bool, submip: bool, lp_probe_secs: Option<f64>, depth: u32) -> Option<Presolved> {
     use crate::params::simplex::{PRESOLVE_ROUNDS, PROPAGATION_PASSES, ROWSINGLETON_COLSINGLETON_INNER_ROUNDS};
+    // 前処理の期限・止めの合図を過ぎていれば、前処理を (かけ直しも) 始めない。`None` は「変化なし」で、呼び手は今の問題をそのまま使う
+    // (かけ直しは毎回核の前処理とプロービングを最初からやり直すので、期限の後に始めると長く越えていた。analysis/hybrid_20261202 35 節)
+    if presolve_stop() {
+        if verbose {
+            eprintln!("MIP: presolve (depth {depth}): not started (past the presolve deadline or the stop signal)");
+        }
+        return None;
+    }
     let _pt_nest = pretime::nest();
     // サブ MIP の前処理は限界の効率の記録 ([`premarg`]) に入れない
     let _pm = submip.then(premarg::pause);
@@ -8317,7 +8335,17 @@ fn presolve_vbclq_e(prob: &mut MipProblem, verbose: bool, secs: f64) -> usize {
         return 0;
     }
     let binary: Vec<bool> = (0..prob.n).map(|j| prob.is_int[j] && prob.col_lo[j] >= 0.0 && prob.col_up[j] <= 1.0).collect();
-    let g = clique::CliqueGraph::build_with(prob.n, &prob.rows, &prob.row_lo, &prob.row_up, &binary, &prob.col_lo, &prob.col_up, &prob.conflict_edges);
+    // 前処理の期限・止めの合図を過ぎていれば、擬似目的による固定はしない (VB01 の解だけ残す。変化なし。analysis/hybrid_20261202 35 節)
+    let g = if presolve_stop() { None } else { clique::CliqueGraph::build_with_stop(prob.n, &prob.rows, &prob.row_lo, &prob.row_up, &binary, &prob.col_lo, &prob.col_up, &prob.conflict_edges, &presolve_stop) };
+    let Some(g) = g else {
+        if let Some(x) = vb_x {
+            VBCLQ_E_SOL.with(|s| *s.borrow_mut() = Some(x));
+        }
+        if verbose {
+            eprintln!("MIP: VBCLQ e: past the presolve deadline; the pseudo-objective fixing is skipped ({:.2}s)", t0.elapsed().as_secs_f64());
+        }
+        return 0;
+    };
     let o = vbclq::pseudoobj(prob, &mut dom, &g, z - prob.offset);
     vbclq::count_file(&o, "e");
     // 目的の最小値 (pseudoobj の最初の余裕 = 上限 − 目的の最小値) が解の値に届いていれば (|余裕| が許容誤差の内)、その解が最適と
@@ -11590,6 +11618,10 @@ fn quick_probe_fixings(prob: &mut MipProblem, verbose: bool, submip: bool) -> Op
     use domain::Domain;
     let t0 = std::time::Instant::now();
     let n = prob.n;
+    // 前処理の期限・止めの合図を、入口と候補ごとに見る。止めたら固定なし (変化なし。analysis/hybrid_20261202 35 節)
+    if presolve_stop() {
+        return Some(0);
+    }
     let free0 = (0..n).filter(|&j| prob.col_lo[j] < prob.col_up[j]).count();
     let mut dom = Domain::new(prob);
     if !dom.propagate(prob) {
@@ -11602,6 +11634,12 @@ fn quick_probe_fixings(prob: &mut MipProblem, verbose: bool, submip: bool) -> Op
     for &j in &cands {
         if probed >= max_cands {
             break;
+        }
+        if presolve_stop() {
+            if verbose {
+                eprintln!("MIP: early probing: stopped by the presolve deadline or the stop signal after {probed} probes; not used ({:.2}s)", t0.elapsed().as_secs_f64());
+            }
+            return Some(0);
         }
         if dom.lo[j] == dom.up[j] {
             continue;
@@ -13025,7 +13063,10 @@ fn dominated_binary_fixings_with(prob: &MipProblem, pred: bool) -> Vec<(usize, f
     let elig: Vec<bool> = (0..n).map(|j| binary[j] || (gen && prob.col_lo[j] < prob.col_up[j] && prob.col_lo[j].is_finite() && prob.col_up[j].is_finite())).collect();
     // 文字 (j, s) が 0 (top = false) か w (top = true) のときの x の値
     let x_at = |j: usize, s: f64, top: bool| if (s > 0.0) == top { prob.col_up[j] } else { prob.col_lo[j] };
-    let g = clique::CliqueGraph::build_with(n, &prob.rows, &prob.row_lo, &prob.row_up, &binary, &prob.col_lo, &prob.col_up, &prob.conflict_edges);
+    // 前処理の期限・止めの合図を見る (作る途中・各ループの列ごと)。止めたら固定なし (変化なし)。analysis/hybrid_20261202 35 節
+    let Some(g) = clique::CliqueGraph::build_with_stop(n, &prob.rows, &prob.row_lo, &prob.row_up, &binary, &prob.col_lo, &prob.col_up, &prob.conflict_edges, &presolve_stop) else {
+        return Vec::new();
+    };
     let max_pairs = tunable!("ENOMOTO_T_MIP_DOMCOL_MAX_PAIRS", 1_000_000usize, usize);
     let mut cols: Vec<Vec<(usize, f64)>> = prob.cols.clone();
     for c in cols.iter_mut() {
@@ -13144,6 +13185,9 @@ fn dominated_binary_fixings_with(prob: &MipProblem, pred: bool) -> Vec<(usize, f
     let (mut pred_pairs, max_pred_pairs) = (0usize, tunable!("ENOMOTO_T_MIP_DOMCOL_PRED_MAX_PAIRS", 1_000_000usize, usize));
     let mut cand: Vec<(usize, f64, bool)> = Vec::new(); // (k, sk, 衝突しているか)
     'outer: for j in 0..n {
+        if presolve_stop() {
+            return Vec::new();
+        }
         if !elig[j] {
             continue;
         }
@@ -13214,6 +13258,9 @@ fn dominated_binary_fixings_with(prob: &MipProblem, pred: bool) -> Vec<(usize, f
         let max_rev = tunable!("ENOMOTO_T_MIP_DOMCOL_REV_MAX_PAIRS", 50_000_000usize, usize);
         let mut rev_pairs = 0usize;
         'rev: for k in 0..n {
+            if presolve_stop() {
+                return Vec::new();
+            }
             if !elig[k] {
                 continue;
             }

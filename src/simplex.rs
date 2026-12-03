@@ -145,6 +145,8 @@ mod basis_kernel;
 pub(crate) mod slope_intercept_dual;
 /// 内点法 + クロスオーバー (Liu & Lu 2024) による求解 (`RootSolver::IpmCrossover`)。
 mod crossover;
+/// 試作 `ENOMOTO_XO_INTFIRST` の整数列の印を置く ([`crossover::set_xo_int_hint`])
+pub(crate) use crossover::set_xo_int_hint;
 /// 傾き・切片双対二段解法と内点法 + クロスオーバーの同時実行 (`RootSolver::Auto`)。
 mod race;
 mod sifting;
