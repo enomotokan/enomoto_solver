@@ -1,8 +1,8 @@
 """分担表を作る (analysis/rel240_20261202/plan.py を問題ごとの組に直したもの): python analysis/rel240b_20261203/plan.py [分担の数 (既定 12)] → shards.json。
-- 240 問 × {1, 4 スレッド} × {v021, def} × 種 1、上限 600 秒 = 960 回。
-- sms (new_def + ENOMOTO_MIP_SMS=p) は、scan_sms.jsonl で位置の行を 1 本以上足した (SMS=p が働く) 問題だけ × {1, 4 スレッド}。
-  ほかの問題の sms は new_def と同じ道 (検出の手間だけ) なので測らない (README、集計では new_def と同じとして扱う)。
-  scan_sms.jsonl がなければ sms は入れない。
+- 240 問 × {1, 4 スレッド} × {v021, def, sms} × 種 1、上限 600 秒 = 1440 行 (sms は働く問題だけ解く)。
+- sms (new_def + ENOMOTO_MIP_SMS=p) も全問 × {1, 4 スレッド} を表に入れるが、run.py が各台で先に SMS=p の検出だけを短く走らせ、
+  位置の行を足さない問題では解かずに "sms_inactive" の行を残す (new_def と同じ道、README 2 節)。見積りは検出の 30 秒
+  (scan_sms.jsonl で働くと分かっている問題だけ解く時間)。
 - 同じ問題の回 (設定 × 1T・4T) は同じ分担で続けて回す (組。同じ (問題, 種) の構成を同じ機械で測るため)。組の中の設定の順は組の通し番号で回す。
 - 見積り: analysis/rel240_20261202 の同じ (問題, スレッド) の実時間 (wall)。v021 は v021 の行、def・sms は def の行。行がなければ 630 秒。
 - 組を見積りの大きい順に、そのとき (積んだ見積り / 機械の速さ) がいちばん小さい分担へ入れる (LPT)。機械の速さは分担 0 (GGo5、
@@ -28,10 +28,12 @@ for f in glob.glob(str(D.parent / "rel240_20261202" / "res_s*.jsonl")):
             r = json.loads(l)
             if r.get("wall") and r["cfg"].split("_")[0] in ("v021", "def"):
                 W[(r["problem"], r["cfg"])] = r["wall"]
-def est(p, c, th): return W.get((p, f"{'v021' if c == 'v021' else 'def'}_t{th}"), TL + 30.0)
+def est(p, c, th):
+    if c == "sms" and p not in SMS: return 30.0 if th == 1 else 0.0
+    return W.get((p, f"{'v021' if c == 'v021' else 'def'}_t{th}"), TL + 30.0)
 units = []
 for i, p in enumerate(PR):
-    CF = ["v021", "def"] + (["sms"] if p in SMS else [])
+    CF = ["v021", "def", "sms"]
     cf = CF[i % len(CF):] + CF[:i % len(CF)]
     runs = [[p, f"{c}_t{th}", SEED, TL] for th in (1, 4) for c in cf]
     units.append((sum(est(p, c, th) for th in (1, 4) for c in cf), runs))
