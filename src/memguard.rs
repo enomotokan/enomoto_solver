@@ -297,10 +297,45 @@ pub fn room_for_lp(m: usize, n: usize, nnz: usize) -> bool {
     ok
 }
 
+// ---- 診断 `ENOMOTO_MIP_MEMGUARD_TRACE` (既定では出さない、動きは変えない) ----
+
+fn trace_on() -> bool {
+    static V: OnceLock<bool> = OnceLock::new();
+    *V.get_or_init(|| env_str!("ENOMOTO_MIP_MEMGUARD_TRACE").is_some())
+}
+
+fn trace_t0() -> std::time::Instant {
+    static T: OnceLock<std::time::Instant> = OnceLock::new();
+    *T.get_or_init(std::time::Instant::now)
+}
+
+/// 診断 `ENOMOTO_MIP_MEMGUARD_TRACE`: 段の印 `tag` を、経過秒・今の使用量・スレッドの名とともに出す (reg4t §7、bohle の race の育ちの実測)
+pub fn trace(tag: &str) {
+    if !trace_on() {
+        return;
+    }
+    let th = std::thread::current();
+    eprintln!("MEMTRACE {:.2}s {:.3} GB [{}] {tag}", trace_t0().elapsed().as_secs_f64(), current().unwrap_or(0) as f64 / 1e9, th.name().unwrap_or("?"));
+}
+
+/// 診断 `ENOMOTO_MIP_MEMGUARD_TRACE`: 0.5 秒ごとに今の使用量を出すスレッドを 1 本起こす (1 回だけ)
+fn trace_sampler() {
+    static STARTED: OnceLock<()> = OnceLock::new();
+    if !trace_on() || STARTED.set(()).is_err() {
+        return;
+    }
+    let _ = trace_t0();
+    let _ = std::thread::Builder::new().name("enomoto-memtrace".into()).spawn(|| loop {
+        eprintln!("MEMTRACE {:.2}s {:.3} GB [sample]", trace_t0().elapsed().as_secs_f64(), current().unwrap_or(0) as f64 / 1e9);
+        std::thread::sleep(std::time::Duration::from_millis(500));
+    });
+}
+
 // ---- 勘定 ----
 
 /// 外側の求解を始める (前処理の前): 写し 1 つの見積りと、木の従のスレッドの予定の本数 `tree` を置く。入れ子の求解では呼ばない
 pub fn begin(m: usize, n: usize, nnz: usize, tree: usize) {
+    trace_sampler();
     if !on() {
         return;
     }

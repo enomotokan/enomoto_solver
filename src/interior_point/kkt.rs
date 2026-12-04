@@ -129,7 +129,10 @@ fn metis_ordering(pat: &SymbolicSparseColMat<usize>) -> Option<(Vec<usize>, Vec<
 /// 0.818 倍 (nug08-3rd 425 → 160 秒、supportcase10 26 → 18 秒)、Netlib + Kennington 0.998 倍。以前 METIS で悪化した
 /// fome13 は、auto で 8 成分をまとめて 1 つの内点法で解いていたのが原因で、成分ごとに解けば悪化しない。
 fn symbolic_with_ordering(pat: &SymbolicSparseColMat<usize>, dbg: bool, limit: usize) -> Option<SymbolicCholesky<usize>> {
-    let s = symbolic_with_ordering_inner(pat, dbg, limit)?;
+    crate::memguard::trace(&format!("IPM symbolic start (pattern nnz {}, dim {})", pat.compute_nnz(), pat.nrows()));
+    let s = symbolic_with_ordering_inner(pat, dbg, limit);
+    crate::memguard::trace(&format!("IPM symbolic end (factor nnz {:?})", s.as_ref().map(|s| s.len_values())));
+    let s = s?;
     // 試作 `ENOMOTO_MIP_MEMGUARD_PRE` の `b` ([`crate::memguard::factor_room`]): 根の LP の同時実行の内点法側では、数値分解の前に
     // 今の使用量と因子の大きさを上限と比べ、越えるなら分解しない (内点法は失敗として戻り、二段解法だけで続く)
     if !crate::memguard::factor_room(s.len_values()) {
