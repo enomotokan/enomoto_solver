@@ -2587,7 +2587,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
             if round == 0 && probe_pending {
                 let c0 = super::cap_clock();
                 let k = tunable!("ENOMOTO_T_MIP_CUTSEL_PROBE_ROUNDS", 6usize, usize).max(1);
-                let rule = env_def!("ENOMOTO_MIP_CUTSEL_PROBE", "rate").unwrap_or("1");
+                // `ENOMOTO_MIP_CUTSEL_PROBE_WORK` (下の `td_c`) が立っていて、規則を明示していなければ、伸びそのもの (同じラウンド数での伸び) で比べる。
+                // nw04 の 4 本は手間の比 (`rate`) でも pool (伸び 477 対 551) を選んで根で再始動したが、伸びの比べでは default を選び根で解ける
+                // (36.4 → 20.3 秒)。1 本は以前と同じ pool を選ぶ
+                let rule = match env_str!("ENOMOTO_MIP_CUTSEL_PROBE") {
+                    None if env_def!("ENOMOTO_MIP_CUTSEL_PROBE_WORK", "1").is_some() => "gain",
+                    _ => env_def!("ENOMOTO_MIP_CUTSEL_PROBE", "rate").unwrap_or("1"),
+                };
                 let tol = 1e-6 * self.lp.objective().abs().max(1.0);
                 // 早い打ち切り (`rate` のとき): 時間あたりの伸びの比が `ENOMOTO_T_MIP_CUTSEL_PROBE_RATIO` (3) 倍を超えるか、両方とも伸びが 0 なら
                 // 決める。比べの合計時間の上限は全体の `ENOMOTO_T_MIP_CUTSEL_PROBE_TIME_FRAC` (0.05)。既定 3 (計測 23 で既定化)、0 で打ち切らない (§10 の形)
