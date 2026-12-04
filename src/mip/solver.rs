@@ -1851,6 +1851,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     pub(super) cutsel_factor: f64,
     /// 経路集約の始点の行の開始位置 (ラウンドごとにずらす)
     pub(super) path_offset: usize,
+    /// 試作 `ENOMOTO_MIP_LASSOAGG=s` ([`super::lassoagg`]): 次の分離のラウンドで lasso の集約を足す (伸びが鈍って止める判定が出たときだけ立てる)
+    pub(super) lasso_round: bool,
     /// 多品種フローの網 (`ENOMOTO_MIP_SEPA_MCF`、[`super::mcf`]。最初に使うときに探す)
     pub(super) mcf_nets: Option<std::rc::Rc<Vec<super::mcf::McfNetwork>>>,
     /// 試作 `ENOMOTO_MIP_DEPDROP` の `c` ([`DEPDROP_AUX`]): MIP の行から消した従属な等式 (行, 右辺)。LP・伝播には入れず、
@@ -8103,6 +8105,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         cutsel_best: 0.0,
         cutsel_factor: 0.9,
         path_offset: 0,
+        lasso_round: false,
         mcf_nets: None,
         depdrop_aux: None,
         mcf_fc: None,
@@ -18513,6 +18516,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
             // `ENOMOTO_MIP_TREE_SEP`: このノードでのラウンド数 (加わらなければ打ち止め)、最初のラウンドの前と前のラウンドの前の LP の値
             let mut ts_rounds = 0usize;
             let mut ts_forced = false;
+            // 試作 `ENOMOTO_MIP_LASSOAGG=s`: 前のラウンドが lasso の集約を足したラウンドか
+            let mut ts_lasso_last = false;
             // `ENOMOTO_MIP_TREESEP2`: 根の後に LP に入るカット (木の分離・プールから戻したカット) を見分ける番号の境
             if self.ts2_id0 == u64::MAX && node.depth > 0 {
                 self.sync_cut_age();
@@ -20171,7 +20176,23 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         ts_forced = self.ts2_force(node_obj);
                         ts_forced || self.tree_sep_start(node.depth)
                     } else {
-                        node_obj - ts_first > 1.01 * (ts_last - ts_first).max(feastol) && if ts_forced { self.ts2_budget_ok() } else { self.tree_sep_budget_ok() && !self.nca_dense() }
+                        let grow = node_obj - ts_first > 1.01 * (ts_last - ts_first).max(feastol);
+                        let budget = if ts_forced { self.ts2_budget_ok() } else { self.tree_sep_budget_ok() && !self.nca_dense() };
+                        // 試作 `ENOMOTO_MIP_LASSOAGG=s` ([`super::lassoagg`]): 伸びが鈍って打ち切る判定 (上の 1.01 倍の規則そのまま) が出たら、
+                        // 打ち切る代わりに lasso の集約を足したラウンドを 1 回だけ入れる。その後も同じ規則で伸びていなければ打ち切る
+                        if grow {
+                            ts_lasso_last = false;
+                            budget
+                        } else if budget && !ts_lasso_last && super::lassoagg::mode() == Some('s') {
+                            ts_lasso_last = true;
+                            self.lasso_round = true;
+                            if super::lassoagg::log_on() {
+                                eprintln!("LASSOAGG s tree: node obj {node_obj:.6e} first {ts_first:.6e} last {ts_last:.6e} rounds {ts_rounds}");
+                            }
+                            true
+                        } else {
+                            false
+                        }
                     }
                 };
                 if ts_due {
@@ -23280,7 +23301,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let lb = self.global_lower_bound();
         let Some(b) = self.lcgb.as_mut() else {
             let sig = self.global_sig();
-            self.lcgb = Some(super::hybrid::LcgBank { t0: now, last_imp: now, z, lb, win_z: z, win_lb: lb, win_sig: sig, ..Default::default() });
+            let p0 = super::hybrid::p0(self.p);
+            self.lcgb = Some(super::hybrid::LcgBank { t0: now, last_imp: now, z, lb, win_z: z, win_lb: lb, win_sig: sig, p0, ..Default::default() });
             return;
         };
         if z != b.z || lb > b.lb {
@@ -23294,7 +23316,14 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         let f = super::adapt::laplace((now - b.last_imp) / el, b.lcg.n);
         let d = if lcgbank('r') { self.hy_degen } else { self.hy_deg_tree() };
-        let c = self.hy_conflict_rate();
+        // c: `m` は閉じた葉がなければ定まらない (`None`)。`p` (と `pi`) は w と同じならし方
+        // (実行不能で閉じた葉 + 1) / (閉じた葉 + 2) で、葉が 0 枚でも 0.5 として掛ける
+        let c = if lcgbank('m') {
+            self.hy_conflict_rate()
+        } else {
+            let all = self.pc.infeasible_leaves + self.pc.objlim_leaves;
+            Some((self.pc.infeasible_leaves as f64 + 1.0) / (all as f64 + 2.0))
+        };
         let b = self.lcgb.as_ref().unwrap();
         let q = if lcgbank('m') {
             f * match (d, c) {
@@ -23305,6 +23334,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
         } else {
             f * d.unwrap_or(1.0) * c.unwrap_or(1.0)
         };
+        // `i`: 整数の部分の割合 p0 も掛ける
+        let q = if lcgbank('i') { q * b.p0 } else { q };
         let w = b.ratio();
         let left = q * w * el - b.spent;
         if left <= 0.0 || left < b.last_used {
@@ -23333,9 +23364,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if self.params.verbose {
             let fmt = |v: Option<f64>| v.map_or("-".to_string(), |v| format!("{v:.4}"));
             eprintln!(
-                "MIP: LCGBANK: q {q:.4} (f {f:.4} d {} c {}) w {w:.3} -> LCG for {used:.2}s (bank {secs:.2}s), hit {hit}; LCG hits/n {}/{} tree {}/{}; LCG {:.1}s of {el:.1}s ({now:.2}s)",
+                "MIP: LCGBANK: q {q:.4} (f {f:.4} d {} c {} p0 {:.3}) w {w:.3} -> LCG for {used:.2}s (bank {secs:.2}s), hit {hit}; LCG hits/n {}/{} tree {}/{}; LCG {:.1}s of {el:.1}s ({now:.2}s)",
                 fmt(d),
                 fmt(c),
+                b.p0,
                 b.lcg.hits,
                 b.lcg.n,
                 b.tree.hits,
