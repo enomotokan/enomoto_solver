@@ -11100,6 +11100,9 @@ fn probe(prob: &mut MipProblem, verbose: bool, submip: bool) -> Option<bool> {
                             .collect()
                     });
                     premarg::add_helper(&pm_hacc);
+                    if pretime::fine_on() {
+                        pretime::add("prb_win", tw.elapsed().as_secs_f64());
+                    }
                     // 診断 `ENOMOTO_MIP_PREPAR_DEBUG`: 窓ごとの大きさと時間
                     if env_str!("ENOMOTO_MIP_PREPAR_DEBUG").is_some() {
                         eprintln!("PREPAR window at {cnt}: {} blocks of {b}, {:.4}s", blocks.len(), tw.elapsed().as_secs_f64());
@@ -11133,6 +11136,7 @@ fn probe(prob: &mut MipProblem, verbose: bool, submip: bool) -> Option<bool> {
                 derived = r.derived;
                 (r.ok0, r.ch0, r.ok1, r.ch1)
             } else {
+                let _fp = pretime::fine("prb_prop");
                 let u0 = (dom.debug_work(), domain::act_work());
                 let pos = dom.stack_len();
                 // x_j = 0 (変わった境界だけ覚える: 全列の境界を写すと列の多い問題で重い)
@@ -11179,6 +11183,7 @@ fn probe(prob: &mut MipProblem, verbose: bool, submip: bool) -> Option<bool> {
                     }
                 }
                 (true, true) if derived.is_some() => {
+                    let _fd = pretime::fine("prb_derived");
                     // `ENOMOTO_MIP_PREPAR` の `p`: 塊のスレッドで集計した分をそのまま足す (定義域は窓の時点と同じ)
                     let dv = derived.take().unwrap();
                     if want_impl {
@@ -11231,6 +11236,7 @@ fn probe(prob: &mut MipProblem, verbose: bool, submip: bool) -> Option<bool> {
                     }
                 }
                 (true, true) => {
+                    let _fb = pretime::fine("prb_book");
                     for &(i, dc, dl, du) in st_c0.iter().chain(&st_c1) {
                         // 新しい行の係数の絶対値の和 (CglProbing と同じく小さいものを残す)
                         let aj = prob.rows[i].binary_search_by_key(&j, |t| t.0).map_or(0.0, |q| prob.rows[i][q].1);
@@ -11248,11 +11254,13 @@ fn probe(prob: &mut MipProblem, verbose: bool, submip: bool) -> Option<bool> {
                             compact_at = edges.len() + edge_cap / 8;
                         }
                         let e0 = edges.len();
+                        let fi = pretime::fine("prb_impl");
                         add_edges(j, 0, &ch0, &mut edges);
                         add_edges(j, 1, &ch1, &mut edges);
                         if want_pclique {
                             dom.add_implications(n, &edges[e0..]);
                         }
+                        drop(fi);
                         // 試作 `ENOMOTO_MIP_PRB_TABLE` の `a`: 新しい衝突ごとに HiGHS の `processNewEdge` の規則 (固定・同値な組)
                         if prbt {
                             let mut tfix: Vec<u32> = Vec::new();
@@ -12353,6 +12361,7 @@ fn enumerate_rows(prob: &MipProblem, dom: &mut domain::Domain, bin0: &[bool], mu
         v.sort_unstable();
         Some(v)
     };
+    let fs = pretime::fine("enum_sel");
     // 候補の行 (HiGHS は列のプロービングの点数の平均で並べる。ここでは列の行の数の平均)
     let mut rows: Vec<(f64, usize, Vec<usize>)> = (0..prob.m)
         .filter_map(|i| row_vars(dom, i).map(|v| (v.iter().map(|&j| prob.cols[j].len() as f64).sum::<f64>() / v.len() as f64, i, v)))
@@ -12404,6 +12413,7 @@ fn enumerate_rows(prob: &MipProblem, dom: &mut domain::Domain, bin0: &[bool], mu
             }
         }
     }
+    drop(fs);
     // 列挙 (深さ優先、割り当てるたびに伝播)
     fn rec(prob: &MipProblem, dom: &mut domain::Domain, vars: &[usize], idx: usize, pos0: usize, sols: &mut Vec<u32>, wc: &mut Option<std::collections::HashMap<(usize, bool), f64>>) {
         let mut i = idx;
@@ -12411,6 +12421,7 @@ fn enumerate_rows(prob: &MipProblem, dom: &mut domain::Domain, bin0: &[bool], mu
             i += 1;
         }
         if i == vars.len() {
+            let _fl = pretime::fine("enum_leaf");
             let mut mask = 0u32;
             for (t, &j) in vars.iter().enumerate() {
                 if dom.lo[j] >= 0.5 {
@@ -12476,7 +12487,9 @@ fn enumerate_rows(prob: &MipProblem, dom: &mut domain::Domain, bin0: &[bool], mu
         let pos0 = dom.stack_len();
         let mut sols: Vec<u32> = Vec::new();
         let mut wc: Option<std::collections::HashMap<(usize, bool), f64>> = None;
+        let fr = pretime::fine("enum_rec");
         rec(prob, dom, &vars, 0, pos0, &mut sols, &mut wc);
+        drop(fr);
         if sols.is_empty() {
             return None;
         }
