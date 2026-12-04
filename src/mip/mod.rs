@@ -2163,8 +2163,14 @@ fn diag_predump(prob: Option<(&MipProblem, &[crate::presolve::PostsolveStep], &[
             let g = clique::CliqueGraph::build_with(q.n, &q.rows, &q.row_lo, &q.row_up, &binary, &q.col_lo, &q.col_up, &q.conflict_edges);
             let lit = |l: u32| -> u32 { 2 * cp[(l / 2) as usize] as u32 + (l % 2) };
             let _ = writeln!(out, "X edges_all {} long_rows {} conflict_edges {} implied_bounds {}", g.num_edges(), g.num_long_rows(), q.conflict_edges.len(), q.implied_bounds.len());
+            // 衝突の組が `ENOMOTO_T_MIP_DIAG_PREDUMP_MAX_EDGES` (既定 400 万) を超えるなら書かない (書き出しの大きさを抑える。数は `X` 行にある)
+            let max_edges = tunable!("ENOMOTO_T_MIP_DIAG_PREDUMP_MAX_EDGES", 4_000_000usize, usize);
+            let write_edges = g.num_edges() <= max_edges;
+            if !write_edges {
+                let _ = writeln!(out, "X edges_skipped {}", g.num_edges());
+            }
             for u in 0..(2 * q.n) as u32 {
-                if !ok01((u / 2) as usize) {
+                if !write_edges || !ok01((u / 2) as usize) {
                     continue;
                 }
                 for &v in g.neighbors(u) {
