@@ -3964,21 +3964,21 @@ fn tree_diag() -> bool {
     env_str!("ENOMOTO_MIP_TREE_DIAG").is_some()
 }
 
-/// `ENOMOTO_MIP_WORKER_HALT`: 主の止める合図を木の探索の従のスレッドの LP の反復にも伝える ([`crate::cancel::with_halt`])
-/// `ENOMOTO_MIP_WAITPRUNE` (2026-12-04 に既定化、`0`・`off` で切る。analysis/deep_triptim1_20261203 の 6 節、candp2_20261203): 木を分け合う主が待つ間に、ほかのスレッドの
-/// 下界がどれも打ち切り値以上なら探索を終える ([`Solver::pool_acquire`])。従の LP は既存の止める合図 ([`worker_halt`]) で打ち切られる。
-/// triptim1 の 4 スレッドでは、主が最適値の解を見つけた後も、従の 3 本が手元の 1 ノードの LP (約 10 万反復) を解き終えるまで
-/// 約 100 秒待っていた (従の下界 22.8680875 は打ち切り値以上)
 /// `ENOMOTO_MIP_OBJSTEP_DEC` (2026-12-04 に既定化、`0`・`off` で切る。analysis/deep_triptim1_20261203 5 節、candp2_20261203):
 /// 目的の係数の刻みが表 (1〜1000 倍) で見つからなければ 10 進表記の形で探す ([`super::problem`] の `step_of_coefs`)
 pub(super) fn objstep_dec() -> bool {
     env_def!("ENOMOTO_MIP_OBJSTEP_DEC", "1").is_some()
 }
 
+/// `ENOMOTO_MIP_WAITPRUNE` (2026-12-04 に既定化、`0`・`off` で切る。analysis/deep_triptim1_20261203 の 6 節、candp2_20261203): 木を分け合う主が待つ間に、ほかのスレッドの
+/// 下界がどれも打ち切り値以上なら探索を終える ([`Solver::pool_acquire`])。従の LP は既存の止める合図 ([`worker_halt`]) で打ち切られる。
+/// triptim1 の 4 スレッドでは、主が最適値の解を見つけた後も、従の 3 本が手元の 1 ノードの LP (約 10 万反復) を解き終えるまで
+/// 約 100 秒待っていた (従の下界 22.8680875 は打ち切り値以上)
 fn waitprune_on() -> bool {
     env_def!("ENOMOTO_MIP_WAITPRUNE", "1").is_some()
 }
 
+/// `ENOMOTO_MIP_WORKER_HALT`: 主の止める合図を木の探索の従のスレッドの LP の反復にも伝える ([`crate::cancel::with_halt`])
 fn worker_halt() -> bool {
     env_def!("ENOMOTO_MIP_WORKER_HALT", "1").is_some()
 }
