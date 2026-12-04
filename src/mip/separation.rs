@@ -5199,8 +5199,27 @@ impl<'a, L: MipLp> Solver<'a, L> {
 
     /// ノードでの分離 (1 ラウンド)。カットを加えたら LP を解き直し、真を返す。LP の行数の上限を超えたら何もしない。
     pub(super) fn node_cut_round(&mut self, x: &[f64]) -> bool {
+        // `ENOMOTO_MIP_LOCALCUT` の `a`・`b`: 前のラウンドの局所の分離の伸びと秒をしめる (ノードの LP を解き直した後の値で)
+        self.localcut_finish();
         let g = self.node_cut_round_global(x);
-        let l = localcut_on() && !self.params.submip && self.local_cut_round(x);
+        let l = match localcut_mode() {
+            Some(m) if !self.params.submip => {
+                if m == '1' {
+                    self.local_cut_round(x)
+                } else if !g && self.localcut_gate(x, m) {
+                    // `a`・`b`: 大域の分離が何も加えなかったラウンドだけ、判定が通れば局所の分離を 1 ラウンドする (伸びを局所の分離に帰せるように)
+                    self.localcut_begin();
+                    let added = self.local_cut_round(x);
+                    if !added {
+                        self.localcut_finish();
+                    }
+                    added
+                } else {
+                    false
+                }
+            }
+            _ => false,
+        };
         g || l
     }
 
@@ -10828,5 +10847,17 @@ struct CutMarg {
 
 /// 試作 `ENOMOTO_MIP_LOCALCUT` (既定では使わない、[`Solver::local_cut_round`])
 pub(super) fn localcut_on() -> bool {
-    env_str!("ENOMOTO_MIP_LOCALCUT").is_some_and(|v| v != "0" && v != "off")
+    localcut_mode().is_some()
+}
+
+/// `ENOMOTO_MIP_LOCALCUT` の形: `1` (ほかの値も) はノードの分離のたびに局所の分離もする、`a` は限界の効率で比べる
+/// ([`Solver::localcut_gate`])、`b` は木の行き詰まりの割合を確率にする。`0`・`off` で使わない
+pub(super) fn localcut_mode() -> Option<char> {
+    match env_str!("ENOMOTO_MIP_LOCALCUT") {
+        None => None,
+        Some(v) if v == "0" || v == "off" => None,
+        Some(v) if v.contains('a') => Some('a'),
+        Some(v) if v.contains('b') => Some('b'),
+        Some(_) => Some('1'),
+    }
 }
