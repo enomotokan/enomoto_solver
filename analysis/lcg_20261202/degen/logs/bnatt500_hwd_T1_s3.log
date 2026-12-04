@@ -1,0 +1,547 @@
+MIP: VUBAGG 0 columns x = y from variable upper bound rows (0.00s)
+MIP_FOLD: integer groups: 482 accepted, 0 rejected (V_R rows 2529; rejected for V_R 0, non-±1 0, TU 0; net true accepted by net 0 work 0 over 0, panics 0, cert fails 0)
+MIP_FOLD: n 4500 -> 3025, m 7029 -> 5554 (ints 4500 -> 3025, int groups 482 with 1957 cols, bip cols 0, bip rows 0, neg cols 0, absorbed 5554) in 0.763s
+MIP: presolve: TREE2_FORCEQ added 0 doubleton equalities from forcing rows (0.00s)
+MIP: presolve: FORCEQ_INT added 0 doubleton equalities from forcing rows on a 0-1 column (0.00s)
+MIP: presolve: tightened 2525 coefficients (skipped 0 in rows redundant within tolerance), normalized 0 integer rows
+MIP: presolve: merged 12 parallel rows (12 new equations)
+MIP: presolve: rows 5554 -> 5046, free columns 3025 -> 2529, nonzeros 22778 -> 21266, postsolve steps 0 (parallel columns merged: 0 integer, 0 continuous)
+MIP: presolve: TREE2_FORCEQ added 0 doubleton equalities from forcing rows (0.00s)
+MIP: presolve: FORCEQ_INT added 0 doubleton equalities from forcing rows on a 0-1 column (0.00s)
+MIP: presolve: rows 5046 -> 5034, free columns 2529 -> 2517, nonzeros 21266 -> 21242, postsolve steps 12 (parallel columns merged: 0 integer, 0 continuous)
+MIP: early probing: 64 probed, 6 of 2517 free columns fixed (0.08s), not used
+MIP:   VB01 (loose, best): 177 fixings, 4 backtracks, infeasible, fixing rate 0.35 (all columns 0.46)
+MIP:   VB01 (loose, worst): 28 fixings, 2 backtracks, infeasible, fixing rate 0.19 (all columns 0.32)
+MIP:   VB01 (tight): 40 fixings, 11 backtracks, fixing rate 0.40 (all columns 0.50)
+MIP:   VB01 (tight, best): 35 fixings, 5 backtracks, infeasible, fixing rate 0.19 (all columns 0.33)
+MIP: VB01 on the presolved problem: none (0.02s)
+MIP: VBCLQ e: before the LP probing: no solution (0.02s)
+MIP: LP probing pass 1: 749 candidates, 0 fixings (12 LPs, 2617 iters, 3.19s)
+MIP: LP probing: tried 6 columns, fixed 0, LP 0.0000000000e0 -> 0.0000000000e0 (12 LPs, 2617 iters, 3.19s, PREPAR 1 threads, 2 windows)
+MIP: LP probing: root LP 0.83s (1777 iters, size 29301), tried 6, fixed 0, basis passed false, total 4394 iters 3.19s, ticks first 3.189e8 children 1.851e9
+MIP: ENUM_ADAPT s: stopped the enumeration after 16 of 400 rows: gain 24 in 0.05s (4.36s elapsed at the start)
+MIP: enumeration presolve (after probing): 16 rows, 103 solutions, 24 fixed, 0 bounds tightened, 0 equivalent pairs, 2 new conflict pairs (0.06s)
+MIP: probing: equivalence pass with implications: 20 pairs found (0.17s), not used
+MIP: probing: 2486 of 2517 binaries probed (1 passes), 44 fixed, 11 bounds tightened, 90672 implications (0.79s, cpu 0.03s, work 2075993, pwork 78558534, chg 290533)
+MIP: probing: PREPAR 1 threads, 56 windows, 2454 of 2486 probes from the windows
+MIP: probing: 2 equivalent binary pairs
+MIP: probing: CLQPRB=g: the default probing found 44 fixed, 11 tightened, 2 equivalent pairs (0.79s); redoing it with the implications
+MIP: ENUM_ADAPT: enumeration (after probing): gain 24 of 3025 columns in 53.00s (4.36s elapsed): g 0.0079 c 12.1633 s -0.344 f 0.1158 -> continue
+MIP: ENUM_ADAPT s: stopped the enumeration after 16 of 581 rows: gain 24 in 0.05s (4.72s elapsed at the start)
+MIP: enumeration presolve (after probing): 16 rows, 103 solutions, 24 fixed, 0 bounds tightened, 0 equivalent pairs, 0 new conflict pairs (0.06s)
+MIP: probing: equivalence pass with implications: 20 pairs found (0.13s), not used
+MIP: probing: 2486 of 2517 binaries probed (1 passes), 44 fixed, 11 bounds tightened, 102380 implications (0.32s, cpu 0.01s, work 749342, pwork 46518153, chg 233326)
+MIP: probing: 2 equivalent binary pairs
+MIP: probing: CLQPRB=s: gain ratio 1.000
+MIP: probing: CLQPRB=r: the implications found 44 fixed, 11 tightened, 2 equivalent pairs, not enough over the default; the default result is used
+MIP: ENUM_WHERE=loop: round 1: 44 fixed, 11 tightened, 2 new equivalent pairs, 2 new conflict pairs (1.11s)
+MIP: ENUM_ADAPT: loop round 1: gain 48 of 3025 columns in 106.00s (3.81s elapsed): g 0.0159 c 27.8562 s -0.344 f 0.1158 -> continue
+MIP: ENUM_WHERE=loop: PREMARG g: last round 5.160e2 nnz / 9.432e7 ticks vs marginal 1.576e-3 -> stop
+MIP: presolve again after probing (round 1)
+MIP: presolve: TREE2_FORCEQ added 0 doubleton equalities from forcing rows (0.00s)
+MIP: presolve: FORCEQ_INT added 0 doubleton equalities from forcing rows on a 0-1 column (0.00s)
+MIP: presolve: tightened 73 coefficients (skipped 0 in rows redundant within tolerance), normalized 0 integer rows
+MIP: presolve: merged 8 parallel rows (8 new equations)
+MIP: presolve: rows 5034 -> 4887, free columns 2439 -> 2439, nonzeros 21242 -> 20457, postsolve steps 0 (parallel columns merged: 0 integer, 0 continuous)
+MIP: ENUM_ADAPT: enumeration (after probing): gain 24 of 3025 columns in 53.00s (4.72s elapsed): g 0.0079 c 11.2206 s -0.344 f 0.1158 -> continue
+MIP: ENUM_ADAPT s: stopped the enumeration after 16 of 566 rows: gain 0 in 0.04s (5.09s elapsed at the start)
+MIP: enumeration presolve (after probing): 16 rows, 109 solutions, 0 fixed, 0 bounds tightened, 3 equivalent pairs, 7 new conflict pairs (0.05s)
+MIP: probing: equivalence pass with implications: 42 pairs found (0.11s), not used
+MIP: probing: 2439 of 2439 binaries probed (1 passes), 5 fixed, 0 bounds tightened, 92898 implications (0.33s, cpu 0.00s, work 32144, pwork 41477650, chg 7589)
+MIP: probing: PREPAR 1 threads, 28 windows, 2439 of 2439 probes from the windows
+MIP: probing: 16 equivalent binary pairs
+MIP: ENUM_WHERE=loop: round 1: 5 fixed, 0 tightened, 16 new equivalent pairs, 7 new conflict pairs (0.33s)
+MIP: ENUM_ADAPT: loop round 1: gain 0 in 58.00s (4.92s elapsed) -> stop
+MIP: presolve again after probing: PREMARG g: expected 2.000e1 nnz / 3.952e7 ticks vs marginal 6.594e-7 -> skip (round 2)
+MIP: presolve again after probing: rows 5034 -> 4887 (less than 10% fewer), the result is not used
+MIP: HYBRID e (side flow): LCG 2 calls 0.32s, 0 solutions, best None, closed false, longest step 0.005s
+MIP: HYBRID e (side flow): time-shared for 0.32s in 2 slices, 0 solutions, best None, main windows 1/4 (5.23s)
+MIP: presolve: sparsified 0 rows (late)
+MIP: sparsify-late stats m 5034 n 3025 bincols 2439 changed 0 binonly 0 shrunk<=1 0 nnz 21242 -> 21242 gate 0.000 (f 0.000 b 0.000)
+MIP: presolve: DUALEQ made 0 rows equations (0 with two columns) (late, 0.00s)
+HNFPRE: round 0 eq 0 int_eq 0 rat_skip 0 comps 0 done 0 gave_up 0 cols 0 rank 0 fixes 0 congs 0 (gen 0, tighten 0, max_mod 0) infeasible false (0.000s) gave_up_why 0/0/0
+HNFPRE: round 0 tightened 0 columns
+CUTMIX clique edges total 50494 rows 7773 implonly 42721 implpairs 90672 bin 2439
+MIP: clique extension: 0 rows extended, 0 nonzeros added, 0 columns fixed, 0 duplicate and 0 dominated rows removed (50494 edges, 0.02s)
+MIP: ROWCLEAN: dropped 139 of 5034 rows implied by the column bounds (0.000s)
+MIP: SMS: 0 machines (0 jobs), 0 position rows added
+MIP: DEPDROP s: no dependent equations (0.000s)
+MIP: ROWDOM: 0 dominated sides of 4895 rows (0 rows dropped, 0 ranged rows lose one side), 14640 pairs compared (0.006s)
+MIP: symmetry: SYMSIGN true SYMSCALE false: flipped 0, scaled 0, tie rows doubled 0 of 4895 rows for the detection
+MIP: symmetry: refinement 0.00s, work 197192 (ENOMOTO_MIP_HO6_SYMWORK: not counted in the caps)
+MIP: symmetry: SYMPRE probe: 15 cells, 15 done as orbits, 23 probes, 23 generators (0.037s)
+MIP: symmetry: refinements stopped by the iteration cap 0 of 39 (ENOMOTO_MIP_HO6_SYMREFINE true)
+MIP: symmetry: PPLEX: 0 of 9 components upgraded, 0 packing orbisacks (0 rows) from 0 generators and 0 new involutions (0.00s)
+MIP: symmetry: orbital fixing with 9 of 23 generators
+MIP: symmetry: ORBPP 0 of 6 orbitopes static (packing, >= 3 rows, >= 10 columns), fixed 0 columns to 0
+MIP: symmetry: 6 full orbitopes (1x3, 1x4, 1x3, 1x3, 1x4, 1x3)
+MIP: symmetry: 23 generators, 15 orbits on 38 columns, 0 lex-leader rows (0.05s, work 855699, search 0, verify 658007, detect 0.05s, refine 0.01s, log work 1342755)
+MIP: objective step with implied integers: Some(1.0) (without: Some(1.0)); costed non-integer columns 0 (e.g. [])
+MIP: OBJINT c: lattice Some(ObjLat { s: 1.0, base: 0.0, m: 0.0, mm: 1e-9 }) (offset 0.0000000000e0), step Some(1.0)
+MIP: root LP basis from the presolve LP probing: none
+MIP: solving the root LP (0.32s)
+MIP: HYBRID p (root LP): LS 0/1 hits, 0.36s; root LP windows 0/1 (0.39s); 0 solutions, accepted false, incumbent None -> None (1.35s)
+MIP: root LP 0.0000000000e0 (1751 iters, 1.35s)
+MIP: root LP size: rows 4895, free columns 2439, nonzeros 20473
+MIP: root LP work: 0.311439 tick-s (1751 iters, 1.033s)
+MIP: LCGGAP: root LP dual degeneracy d 0.9994 (basic + zero reduced cost / rows 0.4981)
+CUTMIX types restarts 0 m 4895 n 2439 vbrow 0.000 vbcol 0.000 fc 0 fcnode 0 cont 0.000 genint 0.000 knap 0.498 knaptight 0.090 knapgub 0.000 knapgubcol 0.000 mixknap 0.498 setp 0.502 introw 0.502 intsmall 0.502 flow 0.000
+CLQSIG s 0.6556 sp 0.0000 ed 0.6225 fr 1.0000 vi 1.0000 (rows 4895 bin 3025 edges 50494 frac 735) a 1.8 b 0.41 f 0.6088
+MIP: clique sigmoid: f 0.6088, clique cuts per root round 61
+MIP: robust cut LP cap: size false, double false, progress true
+MCF detect: rows 4895 cols 3025 | flow cands 2456 flow rows 419 commodities 1 cap cands 4238 arcs 576 nodes 419 incons 12.00 undirected | fail 'inconsistent' | networks [] fc_network false | repaired 0 (base fail '') | hidden 0 nets 0 nodes, incons dropped 0 | 0.003s
+MIP: cut selection probe: compared at 1 rounds (after round 1), probe wall 1.89s (budget 30.0s)
+MIP: cut selection probe (6 rounds): default 50 cuts gain 0.000000e0 (0.30s), pool 150 cuts gain 0.000000e0 (0.42s) -> default (rule rate, probe 0.72s in total, 3.29s)
+MIP: cut round 0: clique extension of cuts: 34 set packing cuts, 31 extended by 93 literals (0 literals with cut edges)
+MIP: LCGGAP metrics: pick LP dive at 4.02s hook 0: g - d0 0.9994 dt 0.9994 (LPs 1) c - (leaves 0)
+MIP:   dive ran out of budget at depth 43 (3503 iterations, 0 backtracks)
+MIP: HYBRID t: LP dive for 3.07s (window 2.67s), hit false; arms hits/n tree 1/2 LS 0/1 ALNS 0/0 shave 0/0 dive 0/1 LCG 0/0 core 0/0; secs tree 3.1 LS 0.4 ALNS 0.0 shave 0.0 dive 3.1 LCG 0.0 core 0.0 (7.10s)
+MIP: cut round 0: 50 cuts did not move the objective; up to 100 cuts per round from now
+MIP: cut round 0: 50 cuts (of 1565, sep 0.43s, LP 4154 iters), LP rows 4945 (cut rows mean nnz 4), obj 0.0000000000e0 (7.10s)
+MIP: OBJPROBE r: round 0: randomized rounding none (incumbent None -> None, 0.00s, 7.10s)
+MIP: cut round 1: root cut time cap check: clock 0.297s of cap 60.00s (min rounds 8)
+MIP: cut round 1: mpsep gate: optimal face width 2438 (threshold 2448, 4895 rows) -> narrow; stop
+MIP: cut round 1: clique extension of cuts: 60 set packing cuts, 48 extended by 123 literals (0 literals with cut edges)
+MIP: cut round 1: 71 cuts (of 622, sep 0.04s, LP 766 iters), LP rows 5015 (cut rows mean nnz 4), obj 0.0000000000e0 (7.57s)
+MIP: OBJPROBE r: round 1: randomized rounding none (incumbent None -> None, 0.00s, 7.57s)
+MIP: cut round 2: root cut time cap check: clock 0.507s of cap 60.00s (min rounds 8)
+MIP: cut round 2: clique extension of cuts: 40 set packing cuts, 34 extended by 77 literals (0 literals with cut edges)
+MIP: cut round 2: 55 cuts (of 582, sep 0.06s, LP 592 iters), LP rows 5070 (cut rows mean nnz 4), obj 0.0000000000e0 (8.01s)
+MIP: OBJPROBE r: round 2: randomized rounding none (incumbent None -> None, 0.00s, 8.01s)
+MIP: cut round 3: root cut time cap check: clock 0.673s of cap 60.00s (min rounds 8)
+MIP: cut round 3: clique extension of cuts: 3 set packing cuts, 2 extended by 4 literals (0 literals with cut edges)
+MIP: cut round 3: 3 cuts (of 519, sep 0.05s, LP 494 iters), LP rows 5068 (cut rows mean nnz 4), obj 0.0000000000e0 (8.30s)
+MIP: OBJPROBE r: round 3: randomized rounding none (incumbent None -> None, 0.00s, 8.30s)
+MIP: cut round 4: root cut time cap check: clock 0.811s of cap 60.00s (min rounds 8)
+MIP: cut round 4: clique extension of cuts: 22 set packing cuts, 16 extended by 29 literals (0 literals with cut edges)
+MIP: cut round 4: 28 cuts (of 548, sep 0.04s, LP 366 iters), LP rows 5089 (cut rows mean nnz 4), obj 0.0000000000e0 (8.52s)
+MIP: OBJPROBE r: round 4: randomized rounding none (incumbent None -> None, 0.00s, 8.52s)
+MIP: cut round 5: root cut time cap check: clock 0.917s of cap 60.00s (min rounds 8)
+MIP: cut round 5: clique extension of cuts: 24 set packing cuts, 18 extended by 35 literals (0 literals with cut edges)
+MIP: cut round 5: 32 cuts (of 477, sep 0.04s, LP 394 iters), LP rows 5118 (cut rows mean nnz 4), obj 0.0000000000e0 (8.75s)
+MIP: OBJPROBE r: round 5: randomized rounding none (incumbent None -> None, 0.00s, 8.75s)
+MIP: cut round 6: root cut time cap check: clock 1.029s of cap 60.00s (min rounds 8)
+MIP: cut round 6: clique extension of cuts: 42 set packing cuts, 31 extended by 57 literals (0 literals with cut edges)
+MIP: cut round 6: 46 cuts (of 409, sep 0.05s, LP 374 iters), LP rows 5159 (cut rows mean nnz 4), obj 0.0000000000e0 (8.99s)
+MIP: OBJPROBE r: round 6: randomized rounding none (incumbent None -> None, 0.00s, 8.99s)
+MIP: cut round 7: root cut time cap check: clock 1.138s of cap 60.00s (min rounds 8)
+MIP: cut round 7: clique extension of cuts: 30 set packing cuts, 23 extended by 48 literals (0 literals with cut edges)
+MIP: cut round 7: 35 cuts (of 341, sep 0.04s, LP 361 iters), LP rows 5187 (cut rows mean nnz 7), obj 0.0000000000e0 (9.20s)
+MIP: OBJPROBE r: round 7: randomized rounding none (incumbent None -> None, 0.00s, 9.21s)
+MIP: cut round 8: root cut time cap check: clock 1.245s of cap 60.00s (min rounds 8)
+MIP: cut round 8: clique extension of cuts: 10 set packing cuts, 7 extended by 14 literals (0 literals with cut edges)
+MIP: cut round 8: 12 cuts (of 295, sep 0.04s, LP 204 iters), LP rows 5183 (cut rows mean nnz 4), obj 0.0000000000e0 (9.33s)
+MIP: OBJPROBE r: round 8: randomized rounding none (incumbent None -> None, 0.00s, 9.33s)
+MIP: cut round 9: root cut time cap check: clock 1.311s of cap 60.00s (min rounds 8)
+MIP: cut round 9: clique extension of cuts: 14 set packing cuts, 11 extended by 31 literals (0 literals with cut edges)
+MIP: cut round 9: 18 cuts (of 299, sep 0.04s, LP 217 iters), LP rows 5194 (cut rows mean nnz 4), obj 0.0000000000e0 (9.48s)
+MIP: OBJPROBE r: round 9: randomized rounding none (incumbent None -> None, 0.00s, 9.48s)
+MIP: cut round 10: root cut time cap check: clock 1.381s of cap 60.00s (min rounds 8)
+MIP: cut round 10: clique extension of cuts: 46 set packing cuts, 32 extended by 66 literals (0 literals with cut edges)
+MIP: cut round 10: 47 cuts (of 228, sep 0.05s, LP 333 iters), LP rows 5237 (cut rows mean nnz 7), obj 0.0000000000e0 (9.71s)
+MIP: mpsep: 0 rounds with extra points, 0 points, 0 extra candidates, chosen 0 cuts (0 do not cut x*), 0.000s
+SEP cmirdelta: calls 6099 with_new 2295 new_deltas 6885 wins 0 (g 0 c 0 l 0, no_old 0) mean_gain 1.000 cands_new 0 chosen 0/397 eff_new 0.0000 eff_all 0.1927 time 0.017s
+MIP: cut loop done: 397 cuts added, 327 in LP, pool 1328 cuts (5724 nonzeros), obj 0.0000000000e0 -> 0.0000000000e0
+MIP: LMBOOST: not used (Local-MIP improvements 0, last at 0.00s, incumbent only from the FJ thread false, gap 0.000, 9.72s)
+MIP: early root reduced costs stored (0 newly fixed integer columns, 9.72s)
+MIP: ROOTCAP h: root heuristics budget 1185.92s, 474.37s each (root LP 0.31s in ticks, weight 0.025, remaining 583.85s, 9.73s)
+MIP: root heuristic simple rounding: none (0.00s)
+MIP: root heuristic ZI round: none (0.00s)
+MIP: root heuristic rounding: none (0.00s)
+MIP: root heuristic shifting: none (0.00s)
+MIP: root heuristic int shifting: none (0.00s)
+MIP: root heuristic trivial: none (0.00s)
+MIP: root heuristic randomized rounding: none (0.00s)
+MIP:   interior rounding: 1 interior points, vertex true (1.20s)
+MIP:   interior rounding: 6 rounded points tried, found false
+MIP: LCGGAP metrics: pick LCG at 10.94s hook 0: g - d0 0.9994 dt 0.9994 (LPs 1) c - (leaves 0)
+MIP: LCG: Timeout after 0.05s (budget inf ticks): conflicts 100 decisions 1406 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 100 (added 97, skipped 0, pass p None, used 0 of 97 passed), incumbent None, longest step 0.001s
+MIP: HYBRID t: LCG for 0.06s (window 3.84s), hit true; arms hits/n tree 1/3 LS 0/1 ALNS 0/0 shave 0/0 dive 0/1 LCG 1/1 core 0/0; secs tree 6.9 LS 0.4 ALNS 0.0 shave 0.0 dive 3.1 LCG 0.1 core 0.0 (11.00s)
+MIP: root heuristic interior rounding: none (1.26s)
+MIP: root heuristic root reduced cost: none (0.00s)
+MIP:   LP face: only 1 of 2438 integer columns fixed
+MIP: root heuristic LP face: none (0.00s)
+MIP:   RENS: fixing rate 0.65 (target 0.80, 1 backtracks)
+MIP:   sub-MIP: 853 free columns of 3025, status Infeasible, nodes 0, objective None, 0.04s, 0 LP iterations, TICKS cpu 0.007 lp 0 prop 0 sep 0 pre 82405 heur 0 node 0 lpit 0 lu 0 lum 0
+MIP:   no-incumbent RENS (sub-MIP depth 0) try 1: target 0.80, fixing rate 0.65, found false (11.56s)
+MIP: LCGGAP metrics: pick LCG at 11.56s hook 0: g - d0 0.9994 dt 0.9994 (LPs 1) c - (leaves 0)
+MIP: LCG: Timeout after 0.09s (budget inf ticks): conflicts 100 decisions 1297 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 100 (added 100, skipped 0, pass p None, used 0 of 197 passed), incumbent None, longest step 0.001s
+MIP: LCG: Timeout after 0.11s (budget inf ticks): conflicts 200 decisions 1247 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 200 (added 197, skipped 0, pass p None, used 0 of 394 passed), incumbent None, longest step 0.002s
+MIP: LCG: Timeout after 0.06s (budget inf ticks): conflicts 100 decisions 743 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 100 (added 97, skipped 0, pass p None, used 0 of 491 passed), incumbent None, longest step 0.002s
+MIP: LCG: Timeout after 0.07s (budget inf ticks): conflicts 100 decisions 398 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 100 (added 96, skipped 0, pass p None, used 0 of 587 passed), incumbent None, longest step 0.002s
+MIP: LCG: Timeout after 0.18s (budget inf ticks): conflicts 200 decisions 684 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 200 (added 195, skipped 0, pass p None, used 0 of 782 passed), incumbent None, longest step 0.006s
+MIP: LCG: Timeout after 0.45s (budget inf ticks): conflicts 400 decisions 994 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 400 (added 395, skipped 0, pass p None, used 0 of 1177 passed), incumbent None, longest step 0.005s
+MIP: LCG: Timeout after 0.09s (budget inf ticks): conflicts 100 decisions 399 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 100 (added 95, skipped 0, pass p None, used 0 of 1272 passed), incumbent None, longest step 0.005s
+MIP: LCG: Timeout after 0.11s (budget inf ticks): conflicts 100 decisions 282 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 100 (added 98, skipped 0, pass p None, used 0 of 1370 passed), incumbent None, longest step 0.004s
+MIP: LCG: Timeout after 0.34s (budget inf ticks): conflicts 189 decisions 386 restarts 0 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 189 (added 186, skipped 0, pass p None, used 0 of 1556 passed), incumbent None, longest step 0.008s
+MIP: HYBRID t: LCG for 1.49s (window 0.56s), hit true; arms hits/n tree 1/4 LS 0/1 ALNS 0/0 shave 0/0 dive 0/1 LCG 2/2 core 0/0; secs tree 7.5 LS 0.4 ALNS 0.0 shave 0.0 dive 3.1 LCG 1.5 core 0.0 (13.05s)
+MIP: root heuristic RENS: none (2.05s)
+MIP:   sub-MIP: 729 free columns of 3025, status Infeasible, nodes 0, objective None, 0.00s, 0 LP iterations, TICKS cpu 0.000 lp 0 prop 0 sep 0 pre 0 heur 0 node 0 lpit 0 lu 0 lum 0
+MIP: root heuristic RENS (LP before cuts): none (0.01s)
+MIP: RHBUDGET: feasibility pump cap 1109 iterations (LP iterations so far 10908)
+MIP:   FP stage 3 LS: cap 10.00s, 7.88s (ticks: the early FJ/Local-MIP line above), 0 free continuous columns, until restart false, accepted false
+MIP: LCGGAP metrics: pick LCG at 21.54s hook 0: g - d0 0.9994 dt 0.9994 (LPs 1) c - (leaves 0)
+MIP: LCG: Timeout after 0.03s (budget inf ticks): conflicts 11 decisions 14 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 11 (added 11, skipped 0, pass p None, used 0 of 1567 passed), incumbent None, longest step 0.004s
+MIP: LCG: Timeout after 0.12s (budget inf ticks): conflicts 100 decisions 179 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 100 (added 100, skipped 0, pass p None, used 0 of 1667 passed), incumbent None, longest step 0.004s
+MIP: LCG: Timeout after 0.15s (budget inf ticks): conflicts 100 decisions 338 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 100 (added 95, skipped 0, pass p None, used 0 of 1762 passed), incumbent None, longest step 0.005s
+MIP: LCG: Timeout after 0.25s (budget inf ticks): conflicts 200 decisions 396 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 200 (added 196, skipped 0, pass p None, used 0 of 1958 passed), incumbent None, longest step 0.004s
+MIP: LCG: Timeout after 0.49s (budget inf ticks): conflicts 400 decisions 872 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 400 (added 395, skipped 0, pass p None, used 0 of 2353 passed), incumbent None, longest step 0.005s
+MIP: LCG: Timeout after 1.22s (budget inf ticks): conflicts 800 decisions 1340 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 800 (added 792, skipped 0, pass p None, used 0 of 3145 passed), incumbent None, longest step 0.018s
+MIP: LCG: Timeout after 0.14s (budget inf ticks): conflicts 100 decisions 221 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 100 (added 99, skipped 0, pass p None, used 0 of 3244 passed), incumbent None, longest step 0.004s
+MIP: LCG: Timeout after 0.10s (budget inf ticks): conflicts 100 decisions 305 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 100 (added 95, skipped 0, pass p None, used 0 of 3339 passed), incumbent None, longest step 0.003s
+MIP: LCG: Timeout after 0.22s (budget inf ticks): conflicts 200 decisions 471 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 200 (added 192, skipped 0, pass p None, used 0 of 3531 passed), incumbent None, longest step 0.004s
+MIP: LCG: Timeout after 0.09s (budget inf ticks): conflicts 100 decisions 265 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 100 (added 93, skipped 0, pass p None, used 0 of 3624 passed), incumbent None, longest step 0.002s
+MIP: LCG: Timeout after 0.13s (budget inf ticks): conflicts 100 decisions 294 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 100 (added 95, skipped 0, pass p None, used 0 of 3719 passed), incumbent None, longest step 0.003s
+MIP: LCG: Timeout after 0.21s (budget inf ticks): conflicts 200 decisions 411 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 200 (added 194, skipped 0, pass p None, used 0 of 3913 passed), incumbent None, longest step 0.002s
+MIP: LCG: Timeout after 0.46s (budget inf ticks): conflicts 400 decisions 701 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 400 (added 393, skipped 0, pass p None, used 0 of 4306 passed), incumbent None, longest step 0.011s
+MIP: LCG: Timeout after 0.10s (budget inf ticks): conflicts 100 decisions 310 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 100 (added 97, skipped 0, pass p None, used 0 of 4403 passed), incumbent None, longest step 0.002s
+MIP: LCG: Timeout after 0.12s (budget inf ticks): conflicts 100 decisions 200 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 100 (added 96, skipped 0, pass p None, used 0 of 4499 passed), incumbent None, longest step 0.002s
+MIP: LCG: Timeout after 0.19s (budget inf ticks): conflicts 200 decisions 457 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 200 (added 194, skipped 0, pass p None, used 0 of 4693 passed), incumbent None, longest step 0.003s
+MIP: LCG: Timeout after 0.12s (budget inf ticks): conflicts 100 decisions 354 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 100 (added 93, skipped 0, pass p None, used 0 of 4786 passed), incumbent None, longest step 0.003s
+MIP: LCG: Timeout after 0.09s (budget inf ticks): conflicts 100 decisions 363 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 100 (added 95, skipped 0, pass p None, used 0 of 4881 passed), incumbent None, longest step 0.003s
+MIP: LCG: Timeout after 0.25s (budget inf ticks): conflicts 200 decisions 461 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 200 (added 194, skipped 0, pass p None, used 0 of 5075 passed), incumbent None, longest step 0.005s
+MIP: LCG: Timeout after 0.64s (budget inf ticks): conflicts 400 decisions 772 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 400 (added 393, skipped 0, pass p None, used 0 of 5468 passed), incumbent None, longest step 0.022s
+MIP: LCG: Timeout after 1.54s (budget inf ticks): conflicts 800 decisions 1271 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 800 (added 798, skipped 0, pass p None, used 0 of 6266 passed), incumbent None, longest step 0.042s
+MIP: LCG: Timeout after 3.48s (budget inf ticks): conflicts 1600 decisions 2175 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 1600 (added 1593, skipped 0, pass p None, used 0 of 7859 passed), incumbent None, longest step 0.051s
+MIP: LCG: Timeout after 0.28s (budget inf ticks): conflicts 100 decisions 239 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 100 (added 99, skipped 0, pass p None, used 0 of 7958 passed), incumbent None, longest step 0.006s
+MIP: LCG: Timeout after 0.15s (budget inf ticks): conflicts 100 decisions 328 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 100 (added 93, skipped 0, pass p None, used 0 of 8051 passed), incumbent None, longest step 0.005s
+MIP: LCG: Timeout after 0.53s (budget inf ticks): conflicts 200 decisions 279 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 200 (added 198, skipped 0, pass p None, used 0 of 8249 passed), incumbent None, longest step 0.007s
+MIP: LCG: Timeout after 0.23s (budget inf ticks): conflicts 100 decisions 285 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 100 (added 98, skipped 0, pass p None, used 0 of 8347 passed), incumbent None, longest step 0.009s
+MIP: LCG: Timeout after 0.19s (budget inf ticks): conflicts 100 decisions 161 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 100 (added 99, skipped 0, pass p None, used 0 of 8446 passed), incumbent None, longest step 0.006s
+MIP: LCG: Timeout after 0.36s (budget inf ticks): conflicts 200 decisions 367 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 200 (added 194, skipped 0, pass p None, used 0 of 8640 passed), incumbent None, longest step 0.006s
+MIP: LCG: Timeout after 0.83s (budget inf ticks): conflicts 400 decisions 601 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 400 (added 393, skipped 0, pass p None, used 0 of 9033 passed), incumbent None, longest step 0.014s
+MIP: LCG: Timeout after 0.34s (budget inf ticks): conflicts 100 decisions 296 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 100 (added 96, skipped 0, pass p None, used 0 of 9129 passed), incumbent None, longest step 0.070s
+MIP: LCG: Timeout after 0.23s (budget inf ticks): conflicts 100 decisions 263 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 100 (added 97, skipped 0, pass p None, used 0 of 9226 passed), incumbent None, longest step 0.028s
+MIP: LCG: Timeout after 0.32s (budget inf ticks): conflicts 200 decisions 367 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 200 (added 194, skipped 0, pass p None, used 0 of 9420 passed), incumbent None, longest step 0.007s
+MIP: LCG: Timeout after 0.12s (budget inf ticks): conflicts 100 decisions 262 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 100 (added 95, skipped 0, pass p None, used 0 of 9515 passed), incumbent None, longest step 0.004s
+MIP: LCG: Timeout after 0.13s (budget inf ticks): conflicts 100 decisions 262 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 100 (added 96, skipped 0, pass p None, used 0 of 9611 passed), incumbent None, longest step 0.003s
+MIP: LCG: Timeout after 0.30s (budget inf ticks): conflicts 200 decisions 416 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 200 (added 195, skipped 0, pass p None, used 0 of 9806 passed), incumbent None, longest step 0.009s
+MIP: LCG: Timeout after 0.65s (budget inf ticks): conflicts 400 decisions 795 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 400 (added 395, skipped 0, pass p None, used 0 of 10201 passed), incumbent None, longest step 0.004s
+MIP: LCG: Timeout after 1.53s (budget inf ticks): conflicts 800 decisions 1304 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 800 (added 795, skipped 0, pass p None, used 0 of 10996 passed), incumbent None, longest step 0.007s
+MIP: LCG: Timeout after 0.17s (budget inf ticks): conflicts 100 decisions 329 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 100 (added 97, skipped 0, pass p None, used 0 of 11093 passed), incumbent None, longest step 0.006s
+MIP: LCG: Timeout after 0.19s (budget inf ticks): conflicts 100 decisions 256 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 100 (added 96, skipped 0, pass p None, used 0 of 11189 passed), incumbent None, longest step 0.006s
+MIP: LCG: Timeout after 0.32s (budget inf ticks): conflicts 200 decisions 510 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 200 (added 194, skipped 0, pass p None, used 0 of 11383 passed), incumbent None, longest step 0.006s
+MIP: LCG: Timeout after 0.11s (budget inf ticks): conflicts 100 decisions 325 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 100 (added 94, skipped 0, pass p None, used 0 of 11477 passed), incumbent None, longest step 0.003s
+MIP: LCG: Timeout after 0.10s (budget inf ticks): conflicts 100 decisions 357 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 100 (added 93, skipped 0, pass p None, used 0 of 11570 passed), incumbent None, longest step 0.003s
+MIP: LCG: Timeout after 0.32s (budget inf ticks): conflicts 200 decisions 395 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 200 (added 194, skipped 0, pass p None, used 0 of 11764 passed), incumbent None, longest step 0.005s
+MIP: LCG: Timeout after 0.68s (budget inf ticks): conflicts 400 decisions 662 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 400 (added 396, skipped 0, pass p None, used 0 of 12160 passed), incumbent None, longest step 0.006s
+MIP: LCG: Timeout after 0.17s (budget inf ticks): conflicts 100 decisions 294 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 100 (added 96, skipped 0, pass p None, used 0 of 12256 passed), incumbent None, longest step 0.005s
+MIP: LCG: Timeout after 0.17s (budget inf ticks): conflicts 100 decisions 225 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 100 (added 99, skipped 0, pass p None, used 0 of 12355 passed), incumbent None, longest step 0.005s
+MIP: LCG: Timeout after 0.32s (budget inf ticks): conflicts 200 decisions 453 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 200 (added 193, skipped 0, pass p None, used 0 of 12548 passed), incumbent None, longest step 0.005s
+MIP: LCG: Timeout after 0.15s (budget inf ticks): conflicts 100 decisions 306 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 100 (added 95, skipped 0, pass p None, used 0 of 12643 passed), incumbent None, longest step 0.004s
+MIP: LCG: Timeout after 0.11s (budget inf ticks): conflicts 100 decisions 263 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 100 (added 95, skipped 0, pass p None, used 0 of 12738 passed), incumbent None, longest step 0.002s
+MIP: LCG: Timeout after 0.24s (budget inf ticks): conflicts 200 decisions 407 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 200 (added 195, skipped 0, pass p None, used 0 of 12933 passed), incumbent None, longest step 0.003s
+MIP: LCG: Timeout after 0.49s (budget inf ticks): conflicts 400 decisions 772 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 400 (added 395, skipped 0, pass p None, used 0 of 13328 passed), incumbent None, longest step 0.006s
+MIP: LCG: Timeout after 1.16s (budget inf ticks): conflicts 800 decisions 1126 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 800 (added 792, skipped 0, pass p None, used 0 of 14120 passed), incumbent None, longest step 0.007s
+MIP: LCG: Timeout after 2.80s (budget inf ticks): conflicts 1600 decisions 2108 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 1600 (added 1592, skipped 0, pass p None, used 0 of 15712 passed), incumbent None, longest step 0.008s
+MIP: LCG: Timeout after 3.32s (budget inf ticks): conflicts 1992 decisions 2698 restarts 0 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 1992 (added 1986, skipped 0, pass p None, used 0 of 17698 passed), incumbent None, longest step 0.021s
+MIP: HYBRID t: LCG for 27.18s (window 8.49s), hit true; arms hits/n tree 1/5 LS 0/1 ALNS 0/0 shave 0/0 dive 0/1 LCG 3/3 core 0/0; secs tree 16.0 LS 0.4 ALNS 0.0 shave 0.0 dive 3.1 LCG 28.7 core 0.0 (48.72s)
+MIP: root heuristic feasibility pump: none (35.65s)
+MIP: RHBUDGET: fractional diving cap 1545 iterations (LP iterations so far 10908)
+MIP:   dive ran out of budget at depth 89 (1558 iterations, 0 backtracks)
+MIP: root heuristic fractional diving: none (0.70s)
+MIP: RHBUDGET: vector length diving cap 1545 iterations (LP iterations so far 10908)
+MIP:   dive ran out of budget at depth 10 (1689 iterations, 0 backtracks)
+MIP: root heuristic vector length diving: none (0.59s)
+MIP: RHBUDGET: coefficient diving cap 1545 iterations (LP iterations so far 10908)
+MIP:   dive ran out of budget at depth 227 (1548 iterations, 0 backtracks)
+MIP: root heuristic coefficient diving: none (0.89s)
+MIP:   shift-and-propagate: gave up (61 decisions, 20 backtracks, 224 rows violated before the LP)
+MIP: root heuristic shift-and-propagate: none (0.00s)
+MIP:   locks: fixing rate 0.66
+MIP:   sub-MIP: 825 free columns of 3025, status Infeasible, nodes 0, objective None, 0.01s, 0 LP iterations, TICKS cpu 0.000 lp 0 prop 0 sep 0 pre 0 heur 0 node 0 lpit 0 lu 0 lum 0
+MIP: root heuristic locks: none (0.01s)
+MIP: root heuristic clique: none (0.00s)
+MIP: root heuristic vbounds (loose): none (0.00s)
+MIP: root heuristic vbounds (tight): none (0.00s)
+MIP:   early Local-MIP thread 0: initialized in 0.00s
+MIP:   early FJ/Local-MIP (1 thread): FJ 2.68s (3.00s in ticks), Local-MIP 0.87s (3.00s in ticks), budget in ticks true
+MIP: presolve: early FJ/Local-MIP for the feasibility problem: 1 threads (FJ 1, Local-MIP 1), FJ 16 tries, Local-MIP 256800 steps, found false by none (3.55s, cap 6.00s)
+MIP: root heuristic robust FJ: none (3.55s)
+MIP:   local search: 427026 steps, work 301208372 (14558.9 x nnz 20689), stopped by time false, cap 5.00s
+MIP:   local search: least violation 2.622e0
+MIP: root heuristic local search: none (1.28s)
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 0
+MIP:   repair: 14 violated rows, 68 free columns, remaining violation 3.340e0
+MIP: root heuristic repair: none (0.02s)
+MIP: after root heuristics: incumbent None (55.76s)
+MIP: restart check: newly fixed 9, integer columns 3025, free at the root 2439, threshold 30.2, root LP 1.03s
+TRSTAT: tree start outer 62.12 solve 55.77 restarts 0 lb 0.0000000000e0 ub inf
+MIP:    55.77s nodes        1 open       0 lb inf ub inf lp_iters 16813 sb_iters 0 sb_lps 0 sb_secs 0.00 node_iters 0 (first 0, lps 0) heur_iters 10309 dive_iters 0 lp_rows 5222 node_cut_secs 0.00
+MIP: GLOBALFIX a: root node (restart 0): 6 integer bounds made global, newly fixed integers 9 -> 15 (59.41s)
+MIP: GFRST: restart check again after the root node (15 newly fixed integer columns, 59.41s)
+MIP: restart check: newly fixed 15, integer columns 3025, free at the root 2439, threshold 30.2, root LP 1.03s
+MIP:    59.41s nodes        2 open       1 lb 0.00000000e0 ub inf lp_iters 25496 sb_iters 8372 sb_lps 38 sb_secs 3.50 node_iters 311 (first 311, lps 1) heur_iters 10309 dive_iters 0 lp_rows 5222 node_cut_secs 0.00
+MIP: LCGGAP metrics: pick LCG at 59.49s hook 1: g - d0 0.9994 dt 0.9993 (LPs 3) c - (leaves 0)
+MIP: LCG: Timeout after 2.11s (budget inf ticks): conflicts 1208 decisions 1478 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 1208 (added 1208, skipped 0, pass p None, used 0 of 18906 passed), incumbent None, longest step 0.005s
+MIP: LCG: Timeout after 0.17s (budget inf ticks): conflicts 100 decisions 422 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 100 (added 99, skipped 0, pass p None, used 0 of 19005 passed), incumbent None, longest step 0.006s
+MIP: LCG: Timeout after 0.14s (budget inf ticks): conflicts 100 decisions 453 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 100 (added 94, skipped 0, pass p None, used 0 of 19099 passed), incumbent None, longest step 0.004s
+MIP: LCG: Timeout after 0.33s (budget inf ticks): conflicts 200 decisions 501 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 200 (added 195, skipped 0, pass p None, used 0 of 19294 passed), incumbent None, longest step 0.004s
+MIP: LCG: Timeout after 0.14s (budget inf ticks): conflicts 100 decisions 527 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 100 (added 92, skipped 0, pass p None, used 0 of 19386 passed), incumbent None, longest step 0.003s
+MIP: LCG: Timeout after 0.14s (budget inf ticks): conflicts 100 decisions 460 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 100 (added 93, skipped 0, pass p None, used 0 of 19479 passed), incumbent None, longest step 0.004s
+MIP: LCG: Timeout after 0.30s (budget inf ticks): conflicts 200 decisions 534 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 200 (added 193, skipped 0, pass p None, used 0 of 19672 passed), incumbent None, longest step 0.006s
+MIP: LCG: Timeout after 0.67s (budget inf ticks): conflicts 400 decisions 725 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 400 (added 392, skipped 0, pass p None, used 0 of 20064 passed), incumbent None, longest step 0.006s
+MIP: LCG: Timeout after 0.16s (budget inf ticks): conflicts 100 decisions 313 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 100 (added 94, skipped 0, pass p None, used 0 of 20158 passed), incumbent None, longest step 0.004s
+MIP: LCG: Timeout after 0.18s (budget inf ticks): conflicts 100 decisions 260 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 100 (added 94, skipped 0, pass p None, used 0 of 20252 passed), incumbent None, longest step 0.005s
+MIP: LCG: Timeout after 0.40s (budget inf ticks): conflicts 200 decisions 427 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 200 (added 195, skipped 0, pass p None, used 0 of 20447 passed), incumbent None, longest step 0.004s
+MIP: LCG: Timeout after 0.16s (budget inf ticks): conflicts 100 decisions 238 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 100 (added 98, skipped 0, pass p None, used 0 of 20545 passed), incumbent None, longest step 0.005s
+MIP: LCG: Timeout after 0.21s (budget inf ticks): conflicts 100 decisions 235 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 100 (added 97, skipped 0, pass p None, used 0 of 20642 passed), incumbent None, longest step 0.005s
+MIP: LCG: Timeout after 0.34s (budget inf ticks): conflicts 200 decisions 384 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 200 (added 195, skipped 0, pass p None, used 0 of 20837 passed), incumbent None, longest step 0.006s
+MIP: LCG: Timeout after 0.79s (budget inf ticks): conflicts 400 decisions 718 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 400 (added 395, skipped 0, pass p None, used 0 of 21232 passed), incumbent None, longest step 0.005s
+MIP: LCG: Timeout after 1.67s (budget inf ticks): conflicts 800 decisions 1182 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 800 (added 793, skipped 0, pass p None, used 0 of 22025 passed), incumbent None, longest step 0.010s
+MIP: LCG: Timeout after 0.21s (budget inf ticks): conflicts 100 decisions 321 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 100 (added 95, skipped 0, pass p None, used 0 of 22120 passed), incumbent None, longest step 0.009s
+MIP: LCG: Timeout after 0.18s (budget inf ticks): conflicts 100 decisions 251 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 100 (added 97, skipped 0, pass p None, used 0 of 22217 passed), incumbent None, longest step 0.006s
+MIP: LCG: Timeout after 0.37s (budget inf ticks): conflicts 200 decisions 357 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 200 (added 196, skipped 0, pass p None, used 0 of 22413 passed), incumbent None, longest step 0.005s
+MIP: LCG: Timeout after 0.19s (budget inf ticks): conflicts 100 decisions 424 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 100 (added 94, skipped 0, pass p None, used 0 of 22507 passed), incumbent None, longest step 0.014s
+MIP: LCG: Timeout after 0.21s (budget inf ticks): conflicts 100 decisions 277 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 100 (added 96, skipped 0, pass p None, used 0 of 22603 passed), incumbent None, longest step 0.005s
+MIP: LCG: Timeout after 0.30s (budget inf ticks): conflicts 200 decisions 416 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 200 (added 197, skipped 0, pass p None, used 0 of 22800 passed), incumbent None, longest step 0.004s
+MIP: LCG: Timeout after 0.60s (budget inf ticks): conflicts 400 decisions 628 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 400 (added 391, skipped 0, pass p None, used 0 of 23191 passed), incumbent None, longest step 0.005s
+MIP: LCG: Timeout after 0.14s (budget inf ticks): conflicts 100 decisions 387 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 100 (added 94, skipped 0, pass p None, used 0 of 23285 passed), incumbent None, longest step 0.004s
+MIP: LCG: Timeout after 0.13s (budget inf ticks): conflicts 100 decisions 375 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 100 (added 94, skipped 0, pass p None, used 0 of 23379 passed), incumbent None, longest step 0.003s
+MIP: LCG: Timeout after 0.28s (budget inf ticks): conflicts 200 decisions 418 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 200 (added 194, skipped 0, pass p None, used 0 of 23573 passed), incumbent None, longest step 0.004s
+MIP: LCG: Timeout after 0.16s (budget inf ticks): conflicts 100 decisions 236 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 100 (added 96, skipped 0, pass p None, used 0 of 23669 passed), incumbent None, longest step 0.003s
+MIP: LCG: Timeout after 0.17s (budget inf ticks): conflicts 100 decisions 208 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 100 (added 97, skipped 0, pass p None, used 0 of 23766 passed), incumbent None, longest step 0.004s
+MIP: LCG: Timeout after 0.29s (budget inf ticks): conflicts 200 decisions 386 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 200 (added 195, skipped 0, pass p None, used 0 of 23961 passed), incumbent None, longest step 0.005s
+MIP: LCG: Timeout after 0.54s (budget inf ticks): conflicts 400 decisions 676 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 400 (added 398, skipped 0, pass p None, used 0 of 24359 passed), incumbent None, longest step 0.005s
+MIP: LCG: Timeout after 1.37s (budget inf ticks): conflicts 800 decisions 1151 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 800 (added 793, skipped 0, pass p None, used 0 of 25152 passed), incumbent None, longest step 0.005s
+MIP: LCG: Timeout after 2.67s (budget inf ticks): conflicts 1600 decisions 2329 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 1600 (added 1594, skipped 0, pass p None, used 0 of 26746 passed), incumbent None, longest step 0.006s
+MIP: LCG: Timeout after 0.15s (budget inf ticks): conflicts 100 decisions 342 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 100 (added 96, skipped 0, pass p None, used 0 of 26842 passed), incumbent None, longest step 0.006s
+MIP: LCG: Timeout after 0.19s (budget inf ticks): conflicts 100 decisions 157 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 100 (added 100, skipped 0, pass p None, used 0 of 26942 passed), incumbent None, longest step 0.004s
+MIP: LCG: Timeout after 0.42s (budget inf ticks): conflicts 200 decisions 520 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 200 (added 196, skipped 0, pass p None, used 0 of 27138 passed), incumbent None, longest step 0.011s
+MIP: LCG: Timeout after 0.19s (budget inf ticks): conflicts 100 decisions 325 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 100 (added 97, skipped 0, pass p None, used 0 of 27235 passed), incumbent None, longest step 0.005s
+MIP: LCG: Timeout after 0.18s (budget inf ticks): conflicts 100 decisions 250 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 100 (added 99, skipped 0, pass p None, used 0 of 27334 passed), incumbent None, longest step 0.006s
+MIP: LCG: Timeout after 0.41s (budget inf ticks): conflicts 200 decisions 361 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 200 (added 198, skipped 0, pass p None, used 0 of 27532 passed), incumbent None, longest step 0.013s
+MIP: LCG: Timeout after 0.70s (budget inf ticks): conflicts 400 decisions 715 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 400 (added 394, skipped 0, pass p None, used 0 of 27926 passed), incumbent None, longest step 0.005s
+MIP: LCG: Timeout after 0.18s (budget inf ticks): conflicts 100 decisions 210 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 100 (added 95, skipped 0, pass p None, used 0 of 28021 passed), incumbent None, longest step 0.004s
+MIP: LCG: Timeout after 0.16s (budget inf ticks): conflicts 100 decisions 261 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 100 (added 96, skipped 0, pass p None, used 0 of 28117 passed), incumbent None, longest step 0.004s
+MIP: LCG: Timeout after 0.37s (budget inf ticks): conflicts 200 decisions 468 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 200 (added 194, skipped 0, pass p None, used 0 of 28311 passed), incumbent None, longest step 0.017s
+MIP: LCG: Timeout after 0.24s (budget inf ticks): conflicts 100 decisions 142 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 100 (added 100, skipped 0, pass p None, used 0 of 28411 passed), incumbent None, longest step 0.005s
+MIP: LCG: Timeout after 0.19s (budget inf ticks): conflicts 100 decisions 344 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 100 (added 96, skipped 0, pass p None, used 0 of 28507 passed), incumbent None, longest step 0.005s
+MIP: LCG: Timeout after 0.38s (budget inf ticks): conflicts 200 decisions 482 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 200 (added 196, skipped 0, pass p None, used 0 of 28703 passed), incumbent None, longest step 0.006s
+MIP: LCG: Timeout after 0.75s (budget inf ticks): conflicts 400 decisions 532 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 400 (added 400, skipped 0, pass p None, used 0 of 29103 passed), incumbent None, longest step 0.006s
+MIP: LCG: Timeout after 1.41s (budget inf ticks): conflicts 800 decisions 1069 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 800 (added 797, skipped 0, pass p None, used 0 of 29900 passed), incumbent None, longest step 0.005s
+MIP: LCG: Timeout after 0.15s (budget inf ticks): conflicts 100 decisions 275 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 100 (added 98, skipped 0, pass p None, used 0 of 29998 passed), incumbent None, longest step 0.005s
+MIP: LCG: Timeout after 0.16s (budget inf ticks): conflicts 100 decisions 224 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 100 (added 94, skipped 0, pass p None, used 0 of 30092 passed), incumbent None, longest step 0.003s
+MIP: LCG: Timeout after 0.34s (budget inf ticks): conflicts 200 decisions 304 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 200 (added 198, skipped 0, pass p None, used 0 of 30290 passed), incumbent None, longest step 0.005s
+MIP: LCG: Timeout after 0.14s (budget inf ticks): conflicts 100 decisions 417 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 100 (added 97, skipped 0, pass p None, used 0 of 30387 passed), incumbent None, longest step 0.004s
+MIP: LCG: Timeout after 0.13s (budget inf ticks): conflicts 100 decisions 325 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 100 (added 97, skipped 0, pass p None, used 0 of 30484 passed), incumbent None, longest step 0.003s
+MIP: LCG: Timeout after 0.32s (budget inf ticks): conflicts 200 decisions 409 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 200 (added 192, skipped 0, pass p None, used 0 of 30676 passed), incumbent None, longest step 0.005s
+MIP: LCG: Timeout after 0.75s (budget inf ticks): conflicts 400 decisions 601 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 400 (added 396, skipped 0, pass p None, used 0 of 31072 passed), incumbent None, longest step 0.006s
+MIP: LCG: Timeout after 0.16s (budget inf ticks): conflicts 100 decisions 221 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 100 (added 94, skipped 0, pass p None, used 0 of 31166 passed), incumbent None, longest step 0.004s
+MIP: LCG: Timeout after 0.17s (budget inf ticks): conflicts 100 decisions 221 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 100 (added 98, skipped 0, pass p None, used 0 of 31264 passed), incumbent None, longest step 0.005s
+MIP: LCG: Timeout after 0.30s (budget inf ticks): conflicts 200 decisions 433 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 200 (added 194, skipped 0, pass p None, used 0 of 31458 passed), incumbent None, longest step 0.004s
+MIP: LCG: Timeout after 0.19s (budget inf ticks): conflicts 100 decisions 212 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 100 (added 99, skipped 0, pass p None, used 0 of 31557 passed), incumbent None, longest step 0.004s
+MIP: LCG: Timeout after 0.19s (budget inf ticks): conflicts 100 decisions 154 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 100 (added 100, skipped 0, pass p None, used 0 of 31657 passed), incumbent None, longest step 0.005s
+MIP: LCG: Timeout after 0.35s (budget inf ticks): conflicts 200 decisions 370 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 200 (added 196, skipped 0, pass p None, used 0 of 31853 passed), incumbent None, longest step 0.005s
+MIP: LCG: Timeout after 0.72s (budget inf ticks): conflicts 400 decisions 695 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 400 (added 394, skipped 0, pass p None, used 0 of 32247 passed), incumbent None, longest step 0.006s
+MIP: LCG: Timeout after 1.21s (budget inf ticks): conflicts 707 decisions 1072 restarts 0 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 707 (added 699, skipped 0, pass p None, used 0 of 32946 passed), incumbent None, longest step 0.007s
+MIP: HYBRID t: LCG for 26.91s (window 10.76s), hit true; arms hits/n tree 2/6 LS 0/1 ALNS 0/0 shave 0/0 dive 0/1 LCG 4/4 core 0/0; secs tree 26.7 LS 0.4 ALNS 0.0 shave 0.0 dive 3.1 LCG 55.6 core 0.0 (86.39s)
+MIP:    86.40s nodes        3 open       2 lb 0.00000000e0 ub inf lp_iters 25721 sb_iters 8372 sb_lps 38 sb_secs 3.50 node_iters 536 (first 536, lps 2) heur_iters 10309 dive_iters 0 lp_rows 5222 node_cut_secs 0.00
+MIP:    88.41s nodes       19 open      18 lb 0.00000000e0 ub inf lp_iters 30262 sb_iters 8372 sb_lps 38 sb_secs 3.50 node_iters 3962 (first 3962, lps 18) heur_iters 12539 dive_iters 1115 lp_rows 5222 node_cut_secs 0.00
+MIP:    90.53s nodes       78 open      21 lb 0.00000000e0 ub inf lp_iters 35829 sb_iters 8372 sb_lps 38 sb_secs 3.51 node_iters 9496 (first 9496, lps 49) heur_iters 12605 dive_iters 1148 lp_rows 5222 node_cut_secs 0.00
+MIP: NODECNT root gate: cut rows 347, matched root cuts 112, tight 0, tight path 0 (share 0.000); root chosen 397 (path 121); node path aggregation on
+MIP:    94.27s nodes      132 open       9 lb 0.00000000e0 ub inf lp_iters 44427 sb_iters 8372 sb_lps 38 sb_secs 3.52 node_iters 16936 (first 13889, lps 80) heur_iters 13809 dive_iters 2306 lp_rows 5322 node_cut_secs 1.20
+MIP:    96.33s nodes      165 open      26 lb 0.00000000e0 ub inf lp_iters 49722 sb_iters 8372 sb_lps 38 sb_secs 3.52 node_iters 22231 (first 19184, lps 105) heur_iters 13809 dive_iters 2306 lp_rows 5322 node_cut_secs 1.20
+MIP: LCGGAP metrics: pick LCG at 96.90s hook 1: g - d0 0.9994 dt 0.9999 (LPs 114) c 1.0000 (leaves 69)
+MIP: LCG: Timeout after 0.18s (budget inf ticks): conflicts 93 decisions 109 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 93 (added 93, skipped 0, pass p None, used 7 of 33039 passed), incumbent None, longest step 0.006s
+MIP: LCG: Timeout after 3.04s (budget inf ticks): conflicts 1600 decisions 2147 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 1600 (added 1590, skipped 0, pass p None, used 7 of 34629 passed), incumbent None, longest step 0.008s
+MIP: LCG: Timeout after 5.20s (budget inf ticks): conflicts 3200 decisions 4269 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 3200 (added 3194, skipped 0, pass p None, used 7 of 37823 passed), incumbent None, longest step 0.008s
+MIP: LCG: Timeout after 12.44s (budget inf ticks): conflicts 6400 decisions 7870 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 6400 (added 6397, skipped 0, pass p None, used 7 of 44220 passed), incumbent None, longest step 0.014s
+MIP: LCG: Timeout after 0.19s (budget inf ticks): conflicts 100 decisions 237 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 100 (added 100, skipped 0, pass p None, used 7 of 44320 passed), incumbent None, longest step 0.005s
+MIP: LCG: Timeout after 0.18s (budget inf ticks): conflicts 100 decisions 269 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 100 (added 99, skipped 0, pass p None, used 7 of 44419 passed), incumbent None, longest step 0.005s
+MIP: LCG: Timeout after 0.34s (budget inf ticks): conflicts 200 decisions 452 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 200 (added 196, skipped 0, pass p None, used 7 of 44615 passed), incumbent None, longest step 0.005s
+MIP: LCG: Timeout after 0.14s (budget inf ticks): conflicts 100 decisions 325 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 100 (added 96, skipped 0, pass p None, used 7 of 44711 passed), incumbent None, longest step 0.005s
+MIP: LCG: Timeout after 0.15s (budget inf ticks): conflicts 100 decisions 311 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 100 (added 93, skipped 0, pass p None, used 7 of 44804 passed), incumbent None, longest step 0.005s
+MIP: LCG: Timeout after 0.27s (budget inf ticks): conflicts 200 decisions 332 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 200 (added 199, skipped 0, pass p None, used 7 of 45003 passed), incumbent None, longest step 0.006s
+MIP: LCG: Timeout after 0.69s (budget inf ticks): conflicts 400 decisions 771 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 400 (added 393, skipped 0, pass p None, used 7 of 45396 passed), incumbent None, longest step 0.006s
+MIP: LCG: Timeout after 0.17s (budget inf ticks): conflicts 100 decisions 156 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 100 (added 100, skipped 0, pass p None, used 7 of 45496 passed), incumbent None, longest step 0.005s
+MIP: LCG: Timeout after 0.22s (budget inf ticks): conflicts 100 decisions 192 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 100 (added 100, skipped 0, pass p None, used 7 of 45596 passed), incumbent None, longest step 0.007s
+MIP: LCG: Timeout after 0.39s (budget inf ticks): conflicts 200 decisions 469 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 200 (added 191, skipped 0, pass p None, used 7 of 45787 passed), incumbent None, longest step 0.011s
+MIP: LCG: Timeout after 0.15s (budget inf ticks): conflicts 100 decisions 378 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 100 (added 94, skipped 0, pass p None, used 7 of 45881 passed), incumbent None, longest step 0.004s
+MIP: LCG: Timeout after 0.19s (budget inf ticks): conflicts 100 decisions 157 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 100 (added 100, skipped 0, pass p None, used 7 of 45981 passed), incumbent None, longest step 0.004s
+MIP: LCG: Timeout after 0.35s (budget inf ticks): conflicts 200 decisions 518 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 200 (added 193, skipped 0, pass p None, used 7 of 46174 passed), incumbent None, longest step 0.005s
+MIP: LCG: Timeout after 0.65s (budget inf ticks): conflicts 400 decisions 693 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 400 (added 390, skipped 0, pass p None, used 7 of 46564 passed), incumbent None, longest step 0.005s
+MIP: LCG: Timeout after 1.38s (budget inf ticks): conflicts 800 decisions 1136 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 800 (added 793, skipped 0, pass p None, used 7 of 47357 passed), incumbent None, longest step 0.006s
+MIP: LCG: Timeout after 0.16s (budget inf ticks): conflicts 100 decisions 286 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 100 (added 96, skipped 0, pass p None, used 7 of 47453 passed), incumbent None, longest step 0.004s
+MIP: LCG: Timeout after 0.16s (budget inf ticks): conflicts 100 decisions 321 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 100 (added 96, skipped 0, pass p None, used 7 of 47549 passed), incumbent None, longest step 0.004s
+MIP: LCG: Timeout after 0.37s (budget inf ticks): conflicts 200 decisions 400 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 200 (added 196, skipped 0, pass p None, used 7 of 47745 passed), incumbent None, longest step 0.005s
+MIP: LCG: Timeout after 0.18s (budget inf ticks): conflicts 100 decisions 280 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 100 (added 96, skipped 0, pass p None, used 7 of 47841 passed), incumbent None, longest step 0.005s
+MIP: LCG: Timeout after 0.18s (budget inf ticks): conflicts 100 decisions 272 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 100 (added 97, skipped 0, pass p None, used 7 of 47938 passed), incumbent None, longest step 0.007s
+MIP: LCG: Timeout after 0.36s (budget inf ticks): conflicts 200 decisions 405 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 200 (added 193, skipped 0, pass p None, used 7 of 48131 passed), incumbent None, longest step 0.007s
+MIP: LCG: Timeout after 0.75s (budget inf ticks): conflicts 400 decisions 608 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 400 (added 399, skipped 0, pass p None, used 7 of 48530 passed), incumbent None, longest step 0.005s
+MIP: LCG: Timeout after 0.17s (budget inf ticks): conflicts 100 decisions 260 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 100 (added 95, skipped 0, pass p None, used 7 of 48625 passed), incumbent None, longest step 0.005s
+MIP: LCG: Timeout after 0.26s (budget inf ticks): conflicts 100 decisions 156 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 100 (added 100, skipped 0, pass p None, used 7 of 48725 passed), incumbent None, longest step 0.007s
+MIP: LCG: Timeout after 0.45s (budget inf ticks): conflicts 200 decisions 255 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 200 (added 200, skipped 0, pass p None, used 7 of 48925 passed), incumbent None, longest step 0.006s
+MIP: LCG: Timeout after 0.23s (budget inf ticks): conflicts 100 decisions 159 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 100 (added 100, skipped 0, pass p None, used 7 of 49025 passed), incumbent None, longest step 0.006s
+MIP: LCG: Timeout after 0.25s (budget inf ticks): conflicts 100 decisions 348 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 100 (added 95, skipped 0, pass p None, used 7 of 49120 passed), incumbent None, longest step 0.006s
+MIP: LCG: Timeout after 0.18s (budget inf ticks): conflicts 76 decisions 170 restarts 0 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 76 (added 75, skipped 0, pass p None, used 7 of 49195 passed), incumbent None, longest step 0.007s
+MIP: HYBRID t: LCG for 30.01s (window 10.51s), hit false; arms hits/n tree 2/7 LS 0/1 ALNS 0/0 shave 0/0 dive 0/1 LCG 4/5 core 0/0; secs tree 37.2 LS 0.4 ALNS 0.0 shave 0.0 dive 3.1 LCG 85.6 core 0.0 (126.91s)
+MIP:   126.91s nodes      174 open      35 lb 0.00000000e0 ub inf lp_iters 51246 sb_iters 8372 sb_lps 38 sb_secs 3.53 node_iters 23755 (first 20708, lps 114) heur_iters 13809 dive_iters 2306 lp_rows 5322 node_cut_secs 1.20
+MIP: CW_RAMP (tid 0): conflict weight 0.0000 -> 0.0998 at node 200 (conflicts per node 1.31, smoothed 1.31)
+MIP:   128.95s nodes      221 open      38 lb 0.00000000e0 ub inf lp_iters 56519 sb_iters 8372 sb_lps 38 sb_secs 3.53 node_iters 29028 (first 25981, lps 139) heur_iters 13809 dive_iters 2306 lp_rows 5322 node_cut_secs 1.20
+MIP:   130.98s nodes      238 open      45 lb 0.00000000e0 ub inf lp_iters 61700 sb_iters 8372 sb_lps 38 sb_secs 3.54 node_iters 34209 (first 29802, lps 154) heur_iters 13809 dive_iters 2306 lp_rows 5262 node_cut_secs 1.40
+MIP:   133.02s nodes      276 open      71 lb 0.00000000e0 ub inf lp_iters 67184 sb_iters 8372 sb_lps 38 sb_secs 3.55 node_iters 39693 (first 35286, lps 186) heur_iters 13809 dive_iters 2306 lp_rows 5262 node_cut_secs 1.40
+MIP:   135.45s nodes      332 open      57 lb 0.00000000e0 ub inf lp_iters 73042 sb_iters 8372 sb_lps 38 sb_secs 3.56 node_iters 45551 (first 39744, lps 210) heur_iters 13809 dive_iters 2306 lp_rows 5262 node_cut_secs 1.67
+MIP:   137.47s nodes      361 open      82 lb 0.00000000e0 ub inf lp_iters 78644 sb_iters 8372 sb_lps 38 sb_secs 3.57 node_iters 51153 (first 45346, lps 237) heur_iters 13809 dive_iters 2306 lp_rows 5262 node_cut_secs 1.67
+MIP: LCGGAP metrics: pick LCG at 138.93s hook 1: g - d0 0.9994 dt 1.0000 (LPs 257) c 1.0000 (leaves 173)
+MIP: LCG: Timeout after 0.24s (budget inf ticks): conflicts 124 decisions 272 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 124 (added 120, skipped 0, pass p None, used 10 of 49315 passed), incumbent None, longest step 0.005s
+MIP: LCG: Timeout after 0.78s (budget inf ticks): conflicts 400 decisions 652 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 400 (added 396, skipped 0, pass p None, used 10 of 49711 passed), incumbent None, longest step 0.005s
+MIP: LCG: Timeout after 1.65s (budget inf ticks): conflicts 800 decisions 1225 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 800 (added 794, skipped 0, pass p None, used 10 of 50505 passed), incumbent None, longest step 0.007s
+MIP: LCG: Timeout after 2.86s (budget inf ticks): conflicts 1600 decisions 2130 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 1600 (added 1590, skipped 0, pass p None, used 10 of 52095 passed), incumbent None, longest step 0.007s
+MIP: LCG: Timeout after 0.16s (budget inf ticks): conflicts 100 decisions 416 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 100 (added 96, skipped 0, pass p None, used 10 of 52191 passed), incumbent None, longest step 0.006s
+MIP: LCG: Timeout after 0.14s (budget inf ticks): conflicts 100 decisions 321 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 100 (added 90, skipped 0, pass p None, used 10 of 52281 passed), incumbent None, longest step 0.003s
+MIP: LCG: Timeout after 0.32s (budget inf ticks): conflicts 200 decisions 331 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 200 (added 196, skipped 0, pass p None, used 10 of 52477 passed), incumbent None, longest step 0.004s
+MIP: LCG: Timeout after 0.18s (budget inf ticks): conflicts 100 decisions 227 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 100 (added 99, skipped 0, pass p None, used 10 of 52576 passed), incumbent None, longest step 0.004s
+MIP: LCG: Timeout after 0.17s (budget inf ticks): conflicts 100 decisions 161 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 100 (added 100, skipped 0, pass p None, used 10 of 52676 passed), incumbent None, longest step 0.003s
+MIP: LCG: Timeout after 0.34s (budget inf ticks): conflicts 200 decisions 436 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 200 (added 198, skipped 0, pass p None, used 10 of 52874 passed), incumbent None, longest step 0.005s
+MIP: LCG: Timeout after 0.73s (budget inf ticks): conflicts 400 decisions 639 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 400 (added 398, skipped 0, pass p None, used 10 of 53272 passed), incumbent None, longest step 0.005s
+MIP: LCG: Timeout after 0.20s (budget inf ticks): conflicts 100 decisions 188 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 100 (added 100, skipped 0, pass p None, used 10 of 53372 passed), incumbent None, longest step 0.004s
+MIP: LCG: Timeout after 0.21s (budget inf ticks): conflicts 100 decisions 310 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 100 (added 94, skipped 0, pass p None, used 10 of 53466 passed), incumbent None, longest step 0.006s
+MIP: LCG: Timeout after 0.39s (budget inf ticks): conflicts 200 decisions 320 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 200 (added 197, skipped 0, pass p None, used 10 of 53663 passed), incumbent None, longest step 0.007s
+MIP: LCG: Timeout after 0.15s (budget inf ticks): conflicts 100 decisions 450 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 100 (added 94, skipped 0, pass p None, used 10 of 53757 passed), incumbent None, longest step 0.005s
+MIP: LCG: Timeout after 0.15s (budget inf ticks): conflicts 100 decisions 242 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 100 (added 97, skipped 0, pass p None, used 10 of 53854 passed), incumbent None, longest step 0.004s
+MIP: LCG: Timeout after 0.36s (budget inf ticks): conflicts 200 decisions 445 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 200 (added 190, skipped 0, pass p None, used 10 of 54044 passed), incumbent None, longest step 0.006s
+MIP: LCG: Timeout after 0.79s (budget inf ticks): conflicts 400 decisions 673 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 400 (added 399, skipped 0, pass p None, used 10 of 54443 passed), incumbent None, longest step 0.006s
+MIP: LCG: Timeout after 1.48s (budget inf ticks): conflicts 800 decisions 1366 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 800 (added 796, skipped 0, pass p None, used 10 of 55239 passed), incumbent None, longest step 0.006s
+MIP: LCG: Timeout after 0.14s (budget inf ticks): conflicts 100 decisions 424 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 100 (added 93, skipped 0, pass p None, used 10 of 55332 passed), incumbent None, longest step 0.005s
+MIP: LCG: Timeout after 0.16s (budget inf ticks): conflicts 100 decisions 431 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 100 (added 95, skipped 0, pass p None, used 10 of 55427 passed), incumbent None, longest step 0.004s
+MIP: LCG: Timeout after 0.33s (budget inf ticks): conflicts 200 decisions 529 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 200 (added 193, skipped 0, pass p None, used 10 of 55620 passed), incumbent None, longest step 0.004s
+MIP: LCG: Timeout after 0.18s (budget inf ticks): conflicts 100 decisions 149 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 100 (added 100, skipped 0, pass p None, used 10 of 55720 passed), incumbent None, longest step 0.003s
+MIP: LCG: Timeout after 0.14s (budget inf ticks): conflicts 100 decisions 289 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 100 (added 96, skipped 0, pass p None, used 10 of 55816 passed), incumbent None, longest step 0.003s
+MIP: LCG: Timeout after 0.35s (budget inf ticks): conflicts 200 decisions 372 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 200 (added 194, skipped 0, pass p None, used 10 of 56010 passed), incumbent None, longest step 0.004s
+MIP: LCG: Timeout after 0.78s (budget inf ticks): conflicts 400 decisions 676 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 400 (added 391, skipped 0, pass p None, used 10 of 56401 passed), incumbent None, longest step 0.005s
+MIP: LCG: Timeout after 0.23s (budget inf ticks): conflicts 100 decisions 287 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 100 (added 94, skipped 0, pass p None, used 10 of 56495 passed), incumbent None, longest step 0.007s
+MIP: LCG: Timeout after 0.16s (budget inf ticks): conflicts 100 decisions 247 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 100 (added 95, skipped 0, pass p None, used 10 of 56590 passed), incumbent None, longest step 0.004s
+MIP: LCG: Timeout after 0.32s (budget inf ticks): conflicts 200 decisions 416 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 200 (added 191, skipped 0, pass p None, used 10 of 56781 passed), incumbent None, longest step 0.004s
+MIP: LCG: Timeout after 0.16s (budget inf ticks): conflicts 100 decisions 331 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 100 (added 96, skipped 0, pass p None, used 10 of 56877 passed), incumbent None, longest step 0.003s
+MIP: LCG: Timeout after 0.17s (budget inf ticks): conflicts 100 decisions 336 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 100 (added 94, skipped 0, pass p None, used 10 of 56971 passed), incumbent None, longest step 0.005s
+MIP: LCG: Timeout after 0.40s (budget inf ticks): conflicts 200 decisions 530 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 200 (added 193, skipped 0, pass p None, used 10 of 57164 passed), incumbent None, longest step 0.006s
+MIP: LCG: Timeout after 0.83s (budget inf ticks): conflicts 400 decisions 675 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 400 (added 391, skipped 0, pass p None, used 10 of 57555 passed), incumbent None, longest step 0.007s
+MIP: LCG: Timeout after 1.64s (budget inf ticks): conflicts 800 decisions 1173 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 800 (added 796, skipped 0, pass p None, used 10 of 58351 passed), incumbent None, longest step 0.008s
+MIP: LCG: Timeout after 3.24s (budget inf ticks): conflicts 1600 decisions 1990 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 1600 (added 1599, skipped 0, pass p None, used 10 of 59950 passed), incumbent None, longest step 0.006s
+MIP: LCG: Timeout after 6.28s (budget inf ticks): conflicts 3200 decisions 4173 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 3200 (added 3196, skipped 0, pass p None, used 10 of 63146 passed), incumbent None, longest step 0.023s
+MIP: LCG: Timeout after 0.20s (budget inf ticks): conflicts 100 decisions 448 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 100 (added 95, skipped 0, pass p None, used 10 of 63241 passed), incumbent None, longest step 0.005s
+MIP: LCG: Timeout after 0.20s (budget inf ticks): conflicts 100 decisions 251 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 100 (added 98, skipped 0, pass p None, used 10 of 63339 passed), incumbent None, longest step 0.006s
+MIP: LCG: Timeout after 0.35s (budget inf ticks): conflicts 200 decisions 487 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 200 (added 194, skipped 0, pass p None, used 10 of 63533 passed), incumbent None, longest step 0.008s
+MIP: LCG: Timeout after 0.19s (budget inf ticks): conflicts 100 decisions 148 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 100 (added 99, skipped 0, pass p None, used 10 of 63632 passed), incumbent None, longest step 0.007s
+MIP: LCG: Timeout after 0.22s (budget inf ticks): conflicts 100 decisions 197 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 100 (added 99, skipped 0, pass p None, used 10 of 63731 passed), incumbent None, longest step 0.004s
+MIP: LCG: Timeout after 0.34s (budget inf ticks): conflicts 200 decisions 403 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 200 (added 194, skipped 0, pass p None, used 10 of 63925 passed), incumbent None, longest step 0.005s
+MIP: LCG: Timeout after 0.86s (budget inf ticks): conflicts 400 decisions 686 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 400 (added 395, skipped 0, pass p None, used 10 of 64320 passed), incumbent None, longest step 0.005s
+MIP: LCG: Timeout after 0.20s (budget inf ticks): conflicts 100 decisions 281 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 100 (added 95, skipped 0, pass p None, used 10 of 64415 passed), incumbent None, longest step 0.005s
+MIP: LCG: Timeout after 0.19s (budget inf ticks): conflicts 100 decisions 333 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 100 (added 95, skipped 0, pass p None, used 10 of 64510 passed), incumbent None, longest step 0.005s
+MIP: LCG: Timeout after 0.39s (budget inf ticks): conflicts 200 decisions 404 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 200 (added 195, skipped 0, pass p None, used 10 of 64705 passed), incumbent None, longest step 0.004s
+MIP: LCG: Timeout after 0.23s (budget inf ticks): conflicts 100 decisions 276 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 100 (added 97, skipped 0, pass p None, used 10 of 64802 passed), incumbent None, longest step 0.006s
+MIP: LCG: Timeout after 0.18s (budget inf ticks): conflicts 100 decisions 292 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 100 (added 94, skipped 0, pass p None, used 10 of 64896 passed), incumbent None, longest step 0.005s
+MIP: LCG: Timeout after 0.39s (budget inf ticks): conflicts 200 decisions 508 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 200 (added 191, skipped 0, pass p None, used 10 of 65087 passed), incumbent None, longest step 0.006s
+MIP: LCG: Timeout after 0.91s (budget inf ticks): conflicts 400 decisions 599 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 400 (added 396, skipped 0, pass p None, used 10 of 65483 passed), incumbent None, longest step 0.006s
+MIP: LCG: Timeout after 1.39s (budget inf ticks): conflicts 710 decisions 1290 restarts 0 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 710 (added 704, skipped 0, pass p None, used 10 of 66187 passed), incumbent None, longest step 0.011s
+MIP: HYBRID t: LCG for 33.05s (window 12.02s), hit false; arms hits/n tree 2/8 LS 0/1 ALNS 0/0 shave 0/0 dive 0/1 LCG 4/6 core 0/0; secs tree 49.2 LS 0.4 ALNS 0.0 shave 0.0 dive 3.1 LCG 118.7 core 0.0 (171.98s)
+MIP:   171.98s nodes      415 open      68 lb 0.00000000e0 ub inf lp_iters 82696 sb_iters 8372 sb_lps 38 sb_secs 3.58 node_iters 55205 (first 49398, lps 258) heur_iters 13809 dive_iters 2306 lp_rows 5262 node_cut_secs 1.67
+MIP:   174.00s nodes      433 open      84 lb 0.00000000e0 ub inf lp_iters 88317 sb_iters 8372 sb_lps 38 sb_secs 3.58 node_iters 60826 (first 53635, lps 278) heur_iters 13809 dive_iters 2306 lp_rows 5262 node_cut_secs 1.91
+MIP:   176.07s nodes      481 open      98 lb 0.00000000e0 ub inf lp_iters 94972 sb_iters 8372 sb_lps 38 sb_secs 3.60 node_iters 67481 (first 60290, lps 309) heur_iters 13809 dive_iters 2306 lp_rows 5260 node_cut_secs 1.91
+MIP:   184.24s nodes      532 open     121 lb 0.00000000e0 ub inf lp_iters 116475 sb_iters 8372 sb_lps 38 sb_secs 3.61 node_iters 74836 (first 66251, lps 349) heur_iters 27957 dive_iters 16454 lp_rows 5260 node_cut_secs 2.09
+MIP: LCGGAP metrics: pick LCG at 185.51s hook 1: g - d0 0.9994 dt 0.9998 (LPs 361) c 1.0000 (leaves 205)
+MIP: LCG: Timeout after 0.14s (budget inf ticks): conflicts 90 decisions 102 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 90 (added 90, skipped 0, pass p None, used 10 of 66277 passed), incumbent None, longest step 0.002s
+MIP: LCG: Timeout after 0.15s (budget inf ticks): conflicts 100 decisions 222 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 100 (added 98, skipped 0, pass p None, used 10 of 66375 passed), incumbent None, longest step 0.003s
+MIP: LCG: Timeout after 0.17s (budget inf ticks): conflicts 100 decisions 165 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 100 (added 100, skipped 0, pass p None, used 10 of 66475 passed), incumbent None, longest step 0.004s
+MIP: LCG: Timeout after 0.37s (budget inf ticks): conflicts 200 decisions 410 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 200 (added 198, skipped 0, pass p None, used 10 of 66673 passed), incumbent None, longest step 0.008s
+MIP: LCG: Timeout after 0.16s (budget inf ticks): conflicts 100 decisions 249 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 100 (added 96, skipped 0, pass p None, used 10 of 66769 passed), incumbent None, longest step 0.003s
+MIP: LCG: Timeout after 0.22s (budget inf ticks): conflicts 100 decisions 196 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 100 (added 99, skipped 0, pass p None, used 10 of 66868 passed), incumbent None, longest step 0.005s
+MIP: LCG: Timeout after 0.47s (budget inf ticks): conflicts 200 decisions 384 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 200 (added 192, skipped 0, pass p None, used 10 of 67060 passed), incumbent None, longest step 0.009s
+MIP: LCG: Timeout after 0.67s (budget inf ticks): conflicts 400 decisions 674 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 400 (added 394, skipped 0, pass p None, used 10 of 67454 passed), incumbent None, longest step 0.006s
+MIP: LCG: Timeout after 0.15s (budget inf ticks): conflicts 100 decisions 180 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 100 (added 100, skipped 0, pass p None, used 10 of 67554 passed), incumbent None, longest step 0.004s
+MIP: LCG: Timeout after 0.17s (budget inf ticks): conflicts 100 decisions 181 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 100 (added 100, skipped 0, pass p None, used 10 of 67654 passed), incumbent None, longest step 0.005s
+MIP: LCG: Timeout after 0.32s (budget inf ticks): conflicts 200 decisions 553 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 200 (added 195, skipped 0, pass p None, used 10 of 67849 passed), incumbent None, longest step 0.008s
+MIP: LCG: Timeout after 0.15s (budget inf ticks): conflicts 100 decisions 438 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 100 (added 93, skipped 0, pass p None, used 10 of 67942 passed), incumbent None, longest step 0.003s
+MIP: LCG: Timeout after 0.15s (budget inf ticks): conflicts 100 decisions 367 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 100 (added 92, skipped 0, pass p None, used 10 of 68034 passed), incumbent None, longest step 0.004s
+MIP: LCG: Timeout after 0.34s (budget inf ticks): conflicts 200 decisions 649 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 200 (added 190, skipped 0, pass p None, used 10 of 68224 passed), incumbent None, longest step 0.005s
+MIP: LCG: Timeout after 0.68s (budget inf ticks): conflicts 400 decisions 625 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 400 (added 398, skipped 0, pass p None, used 10 of 68622 passed), incumbent None, longest step 0.004s
+MIP: LCG: Timeout after 1.54s (budget inf ticks): conflicts 800 decisions 1007 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 800 (added 800, skipped 0, pass p None, used 10 of 69422 passed), incumbent None, longest step 0.006s
+MIP: LCG: Timeout after 2.35s (budget inf ticks): conflicts 1600 decisions 2378 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 1600 (added 1593, skipped 0, pass p None, used 10 of 71015 passed), incumbent None, longest step 0.007s
+MIP: LCG: Timeout after 0.12s (budget inf ticks): conflicts 100 decisions 387 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 100 (added 94, skipped 0, pass p None, used 10 of 71109 passed), incumbent None, longest step 0.002s
+MIP: LCG: Timeout after 0.12s (budget inf ticks): conflicts 100 decisions 259 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 100 (added 97, skipped 0, pass p None, used 10 of 71206 passed), incumbent None, longest step 0.002s
+MIP: LCG: Timeout after 0.32s (budget inf ticks): conflicts 200 decisions 417 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 200 (added 193, skipped 0, pass p None, used 10 of 71399 passed), incumbent None, longest step 0.005s
+MIP: LCG: Timeout after 0.14s (budget inf ticks): conflicts 100 decisions 218 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 100 (added 96, skipped 0, pass p None, used 10 of 71495 passed), incumbent None, longest step 0.003s
+MIP: LCG: Timeout after 0.11s (budget inf ticks): conflicts 100 decisions 309 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 100 (added 98, skipped 0, pass p None, used 10 of 71593 passed), incumbent None, longest step 0.003s
+MIP: LCG: Timeout after 0.35s (budget inf ticks): conflicts 200 decisions 393 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 200 (added 197, skipped 0, pass p None, used 10 of 71790 passed), incumbent None, longest step 0.013s
+MIP: LCG: Timeout after 0.61s (budget inf ticks): conflicts 400 decisions 863 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 400 (added 394, skipped 0, pass p None, used 10 of 72184 passed), incumbent None, longest step 0.004s
+MIP: LCG: Timeout after 0.26s (budget inf ticks): conflicts 100 decisions 326 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 100 (added 96, skipped 0, pass p None, used 10 of 72280 passed), incumbent None, longest step 0.043s
+MIP: LCG: Timeout after 0.14s (budget inf ticks): conflicts 100 decisions 349 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 100 (added 92, skipped 0, pass p None, used 10 of 72372 passed), incumbent None, longest step 0.003s
+MIP: LCG: Timeout after 0.32s (budget inf ticks): conflicts 200 decisions 327 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 200 (added 194, skipped 0, pass p None, used 10 of 72566 passed), incumbent None, longest step 0.003s
+MIP: LCG: Timeout after 0.18s (budget inf ticks): conflicts 100 decisions 290 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 100 (added 92, skipped 0, pass p None, used 10 of 72658 passed), incumbent None, longest step 0.004s
+MIP: LCG: Timeout after 0.18s (budget inf ticks): conflicts 100 decisions 161 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 100 (added 100, skipped 0, pass p None, used 10 of 72758 passed), incumbent None, longest step 0.004s
+MIP: LCG: Timeout after 0.35s (budget inf ticks): conflicts 200 decisions 464 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 200 (added 195, skipped 0, pass p None, used 10 of 72953 passed), incumbent None, longest step 0.006s
+MIP: LCG: Timeout after 0.67s (budget inf ticks): conflicts 400 decisions 808 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 400 (added 391, skipped 0, pass p None, used 10 of 73344 passed), incumbent None, longest step 0.004s
+MIP: LCG: Timeout after 1.34s (budget inf ticks): conflicts 800 decisions 1296 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 800 (added 792, skipped 0, pass p None, used 10 of 74136 passed), incumbent None, longest step 0.007s
+MIP: LCG: Timeout after 0.14s (budget inf ticks): conflicts 100 decisions 336 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 100 (added 96, skipped 0, pass p None, used 10 of 74232 passed), incumbent None, longest step 0.003s
+MIP: LCG: Timeout after 0.15s (budget inf ticks): conflicts 100 decisions 319 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 100 (added 91, skipped 0, pass p None, used 10 of 74323 passed), incumbent None, longest step 0.003s
+MIP: LCG: Timeout after 0.36s (budget inf ticks): conflicts 200 decisions 284 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 200 (added 198, skipped 0, pass p None, used 10 of 74521 passed), incumbent None, longest step 0.004s
+MIP: LCG: Timeout after 0.18s (budget inf ticks): conflicts 100 decisions 329 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 100 (added 97, skipped 0, pass p None, used 10 of 74618 passed), incumbent None, longest step 0.005s
+MIP: LCG: Timeout after 0.14s (budget inf ticks): conflicts 100 decisions 335 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 100 (added 95, skipped 0, pass p None, used 10 of 74713 passed), incumbent None, longest step 0.003s
+MIP: LCG: Timeout after 0.37s (budget inf ticks): conflicts 200 decisions 262 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 200 (added 200, skipped 0, pass p None, used 10 of 74913 passed), incumbent None, longest step 0.004s
+MIP: LCG: Timeout after 0.89s (budget inf ticks): conflicts 400 decisions 639 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 400 (added 397, skipped 0, pass p None, used 10 of 75310 passed), incumbent None, longest step 0.010s
+MIP: LCG: Timeout after 0.20s (budget inf ticks): conflicts 100 decisions 356 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 100 (added 97, skipped 0, pass p None, used 10 of 75407 passed), incumbent None, longest step 0.005s
+MIP: LCG: Timeout after 0.15s (budget inf ticks): conflicts 100 decisions 159 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 100 (added 100, skipped 0, pass p None, used 10 of 75507 passed), incumbent None, longest step 0.004s
+MIP: LCG: Timeout after 0.33s (budget inf ticks): conflicts 200 decisions 438 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 200 (added 193, skipped 0, pass p None, used 10 of 75700 passed), incumbent None, longest step 0.005s
+MIP: LCG: Timeout after 0.15s (budget inf ticks): conflicts 100 decisions 368 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 100 (added 92, skipped 0, pass p None, used 10 of 75792 passed), incumbent None, longest step 0.003s
+MIP: LCG: Timeout after 0.13s (budget inf ticks): conflicts 100 decisions 306 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 100 (added 90, skipped 0, pass p None, used 10 of 75882 passed), incumbent None, longest step 0.003s
+MIP: LCG: Timeout after 0.31s (budget inf ticks): conflicts 200 decisions 287 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 200 (added 199, skipped 0, pass p None, used 10 of 76081 passed), incumbent None, longest step 0.003s
+MIP: LCG: Timeout after 0.61s (budget inf ticks): conflicts 400 decisions 956 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 400 (added 394, skipped 0, pass p None, used 10 of 76475 passed), incumbent None, longest step 0.003s
+MIP: LCG: Timeout after 1.22s (budget inf ticks): conflicts 800 decisions 1292 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 800 (added 793, skipped 0, pass p None, used 10 of 77268 passed), incumbent None, longest step 0.004s
+MIP: LCG: Closed after 2.02s (budget inf ticks): conflicts 1196 decisions 1839 restarts 0 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 1195 (added 1186, skipped 0, pass p None, used 10 of 78454 passed), incumbent None, longest step 0.005s
+MIP: HYBRID t: LCG for 20.80s (window 13.53s), hit true; arms hits/n tree 2/9 LS 0/1 ALNS 0/0 shave 0/0 dive 0/1 LCG 5/7 core 0/0; secs tree 62.8 LS 0.4 ALNS 0.0 shave 0.0 dive 3.1 LCG 139.5 core 0.0 (206.31s)
+MIP:   206.31s nodes      545 open     134 lb 0.00000000e0 ub inf lp_iters 119856 sb_iters 8372 sb_lps 38 sb_secs 3.61 node_iters 78217 (first 69632, lps 362) heur_iters 27957 dive_iters 16454 lp_rows 5260 node_cut_secs 2.09
+MIP: LCGGAP metrics final: g - d0 0.9994 dt 0.9998 (LPs 377) c 1.0000 (leaves 206, nodes 711)
+MIP: finish start Infeasible (207.05s)
+MIP: MEMCAP: tid 0 limit 13490 MB peak rss 288 MB level-reads 0/0/0 first-at 0.0/0.0/0.0 s; strips 0 local dse 0 basis 0 pool dse 0 basis 0 siblu 0
+MIP:   207.05s nodes      711 open       0 lb inf ub inf lp_iters 122357 sb_iters 8372 sb_lps 38 sb_secs 3.62 node_iters 80718 (first 72133, lps 378) heur_iters 27957 dive_iters 16454 lp_rows 5260 node_cut_secs 2.09
+MIP: TICKS cpu 50.579 total 50579451514 lp 790015868 prop 1717743551 sep 19633592 pre 418222 heur 311709379 node 4443120 lpit 125337 lu 11052081873 lum 3300887771
+MIP: dual proofs and conflicts 4 (conflicts added 0 (from proofs 2), Farkas 2, pruned 0 nodes, tightened 2 bounds, rejected as numerically unreliable 0)
+MIP: propagation conflicts: analysed 220, no 1-UIP 0, 1-UIP not a row 0, no decision set 0, decision set not a row 0; not a row because continuous 0, general integer 0, both sides 0
+MIP: cut pool propagation: calls 742, pruned 6 nodes, tightened 513 bounds, 0.01s, pool 1485 cuts (6147 nonzeros); updated terms 36640, candidates 23236 (70749 nonzeros), rebuilds 2
+MIP: TC r: reduced-cost fixings passed to children 0; child change lists: mean length 27.2 (mean depth 27.2), max 51, open nodes now 0
+MIP: DFSBB4: d 987.0 (frac), L 2961, root fractional 987, integers 3025, mean depth of dive bottoms 37.3 (352 dives)
+MIP: DFSBB: kind 2, W 8755 (root LP iterations 1751), plunges 156, ended by the work limit 5, ended at a leaf or by pruning 151
+MIP: GAP1 u: child selection down 0 up 0; branching selections 0, with ties 0 (candidates in ties 0), changed by the queue counts 0; objective proofs not violated beyond the tolerance 0
+MIP: objective propagation: pruned 0 nodes, tightened 0 bounds; strong branching children infeasible by propagation 0, propagated bounds passed to child LPs 0, node bounds from both children 0 (ENOMOTO_MIP_SB_PROBEBD), chained by node propagation 0, nodes pruned 0 (=2), child gains kept out of the pseudocosts 0, re-entered 0 (same as with propagation 0), re-solves 0.000s 0 iters (ENOMOTO_MIP_SB_PROP_PSKIP)
+MIP: literal conflicts: added 78738, in pool 5000 (aged out 0), pruned 151 nodes, tightened 302 bounds
+MIP: proof CMIR cuts: tried 2, added 2, entered the cut pool 2
+MIP: conflict analysis (HiGHS style): calls 224, conflicts 473, added 284, mean length 8.5, max length 1007, 0.02s
+MIP: conflict score diag: analyses 224, bumped columns per analysis 19.78, analyses without conflict 0.000, lit reasons asked per analysis 0.86 (max 10), used 0.86, analyses cut by the budget 0.000
+MIP: cw ramp diag: scored 355, weight > 0 244, mean weight 9.81e-2, top changed 2, r_bar 1.015
+MIP: lit explain budget (all threads): resolved 192, analyses cut by the budget 72, arena rows 1642, per analysis (0,1,2,3-4,5-8,9-16,17-32,33-64,65-) [160, 9, 33, 13, 5, 4, 0, 0, 0]
+MIP: conflict analysis failures (all calls): no decision 0, too long midway 0, reason row lacks column 0, empty 0, too long at the end 0 (total length 0), max length 50
+MIP: NODECNT root gate (tid 0): decision 1 (root chosen cuts 397, path 121)
+MIP: NODECNT node path aggregation (tid 0): rounds 9, rounds with path cuts 9, path cuts 47 of 180 chosen, still on true
+MIP: branching: 355 selections, 354 without strong branching for dual degeneracy; sb LPs 38 iters 8372
+MIP: DEGEN_BRANCH (tid 0): node LPs measured 355, mean dual degeneracy 0.9999, weight 9.901e-1
+MIP: PAR4ROLE: helpers a 0 b 0, helper solutions 0, accepted as incumbent 0, s heuristics while waiting 0 found 0
+MIP: inference: branchings counted 560, mean bound changes after a branching 186.01 (ENOMOTO_MIP_INF_ALL false)
+MIP: conflict weight FLAT (tid 0): hybrid scores 0, with the flat condition 0; positive gains 4 of 393 observations
+MIP: PLSB (tid 0): undecided 953 (few samples 953, no gap 0, depth>=50 0), continue 0, stop 0, continued past lookahead 0, stopped before lookahead 0; tree gains n 0 zero 19
+MIP: marginal LP infeasibility (all threads, cumulative): checked with a fresh LP 0 no conclusion 0 strong branching children unknown 0 root and LP probing 0 fresh LP feasible 0
+MIP: leaves with all integer columns fixed and no LP result (all threads, cumulative): 0; closed by a fresh LP: infeasible 0 at the prune limit 0 new incumbent 0; left unresolved 0
+MIP: integral-looking node LP solutions outside the domain (LP bounds behind the domain), re-solved: 0
+MIP: LP infeasibility certificates, minimum uniform violation (log10 bins <-12 .. >=-4, other): [0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0]
+MIP: sibling backtracks 201; basis restores 206 (basic count mismatch 0), first LP iterations after a restore 13290
+MIP: RESTORE_MAP: mapped by cut id 0 times (0 rows), kept the current basis 0 times, used the mapped basis 0 times; not mapped: no ids 0, no row log 0, count mismatch 0
+MIP: HL2_D2: protected inactive cuts kept 0 (dropped by the D2a limits 0); D2b: rows stored 211, restores with re-added rows 0 (0 rows), failed for missing rows 0, protection count mismatch 0, still mismatched 0
+MIP: D2BADAPT: threads switched on 0 (all); this thread: on false, queue restores 0 (0.0it), mismatched 0 (0.0it), skipped by the row cap 0 (cut rows at the switch 0), re-added rows removed by r 0
+MIP: mem1 sibling LU (all threads): held at most 1, pushed 354, dropped 318, adopted 33
+MIP: cut small-coefficient floor (all threads): coefficients absorbed only by the floor 0, in cuts 0, cuts emptied 0, cuts dropped (infinite bound) 0
+MIP: cut cancellation check (all threads): residual coefficients 212988, in cuts 4654, of which not absorbed by the small-coefficient rule 0, cuts changed 0, cuts emptied 0
+MIP: GAP4 c: dense cuts kept out of the cut pool propagation (all threads, counted per rebuild): 4
+MIP: memc (all threads): packed nodes 0, changes 0 (0 bytes packed, 0 unpacked), bases 0 (0 bytes packed, 0 unpacked)
+MIP: basis nb diag: tree first LPs restored 37 iters 13290 (359.2/LP), others 320 iters 58843 (183.9/LP); root LPs: submip 1 lps 0 iters (0.0/LP) 0.00s, bgcopy 0 lps 0 iters (0.0/LP) 0.00s, find 0 lps 0 iters (0.0/LP) 0.00s, restart 0 lps 0 iters (0.0/LP) 0.00s, main 1 lps 1751 iters (1751.0/LP) 1.03s; nb hints applied 33 solves, 59614 given, 4241 changed
+MIP: node rows adapt (NODEROWS_ADAPT): leaves infeasible 206 bound 0 (share 0.9952, f now 0.9998, mean f 0.0000); cleanups 5 rows removed 260 kept 0; pool selection rounds 0 (bound raised 0 of 0)
+MIP: NODEROWS_ADAPT u (tid 0): rows removed 260 returned 95 (share 0.3654), f_u 0.9999 (f_phi 0.9998)
+MIP: node diag: nodes 711 node LPs 378 mean rows 5263.4 iters 80718 (213.5/LP) LP secs 28.38 sep rounds 9 added 9 node cut secs 2.09 final rows 5260
+MIP: adaptive node cuts: rounds 9 effective 4 skipped 0 (rate 0.774), node cut secs 2.09, outcomes cutoff/<0.02/<0.1/<0.3/>=0.3 [1, 5, 0, 2, 1], cut nnz Some(4.1619092940064855) (rows mean 4.2)
+MIP: orbital fixing (9 generators): fixed 0 bounds at 0 nodes, pruned 0 nodes
+MIP: orbitopes 6: fixed 0 bounds, pruned 0 nodes
+MIP: finish done (207.05s)
+ALNS-CP summary: calls [0, 0, 0] solved [0, 0, 0] improved [0, 0, 0] d [0.500, 0.500, 0.500] avg gain [0.00e0, 0.00e0, 0.00e0]
+NODEROLE: root dives 1 found 0, tree dives 2 found 0, LCG runs 0 closed 0; roles (hits/n) default 0/4 dive 0/2 lcg 0/0
+MIP: SUBFIX summary: dives 0 sub-MIPs 0 accepted 0 root-infeasible retries 0 below 0.1 0; success 0 (mean rate NaN), infeasible 0 (mean rate NaN)
+MIP: solve returned Infeasible after 213.27s (time limit 600.00s; 213.51s from the entry of solve_mip)
+MIP: solve_mip ends 213.51s after its entry

@@ -56,6 +56,9 @@ pub(crate) struct PreStruct {
     /// 試作 `ENOMOTO_MIP_DEPDROP=s`: クリーク (衝突) のグラフ。従属な等式を消す前の行から作る (割り当て型の問題で消える Σx = 1 のクリークを残す)。
     /// 双子の併合で列を消したら捨てる (併合した列が 0-1 でなくなりうる)。無ければ分離がその場で作る
     pub(crate) clique: Option<std::sync::Arc<super::clique::CliqueGraph>>,
+    /// 試作 `ENOMOTO_MIP_DEPDROP` の `h` (既定オフ、analysis/candabl_20261202 9 節): `s` で MIP の行から消した従属な等式 (係数・右辺)。
+    /// 行の違反を数える局所探索 (FJ・Local-MIP) には、これを足した問題 ([`MipProblem::with_dep_rows`]) を渡す
+    pub(crate) dep_rows: Option<std::sync::Arc<Vec<(Vec<(usize, f64)>, f64)>>>,
 }
 
 impl MipProblem {
@@ -69,6 +72,31 @@ impl MipProblem {
         let mut s = self.pre.as_deref().cloned().unwrap_or_default();
         f(&mut s);
         self.pre = Some(std::sync::Arc::new(s));
+    }
+}
+
+impl MipProblem {
+    /// 試作 `ENOMOTO_MIP_DEPDROP` の `h`: 前処理の最後に消した従属な等式 ([`PreStruct::dep_rows`]) を行の後ろに足した写し。消した行は残りの等式の
+    /// 一次結合なので、実行可能な点の集合は `self` と同じ (列も同じ)。局所探索 (行の違反を数える) の地形だけが消す前に戻る。
+    /// 消した行がない・列の番号が合わない (列を消す段の後) なら `None`
+    pub(crate) fn with_dep_rows(&self) -> Option<MipProblem> {
+        let d = self.pre.as_ref()?.dep_rows.as_ref()?;
+        if d.is_empty() || d.iter().any(|(r, _)| r.iter().any(|&(j, _)| j >= self.n)) {
+            return None;
+        }
+        let mut rows = self.rows.clone();
+        let mut lo = self.row_lo.clone();
+        let mut up = self.row_up.clone();
+        for (r, b) in d.iter() {
+            rows.push(r.clone());
+            lo.push(*b);
+            up.push(*b);
+        }
+        let mut q = MipProblem::from_rows(self.col_lo.clone(), self.col_up.clone(), self.cost.clone(), self.offset, self.sense_sign, self.is_int.clone(), rows, lo, up);
+        q.conflict_edges.clone_from(&self.conflict_edges);
+        q.implied_bounds.clone_from(&self.implied_bounds);
+        q.pre.clone_from(&self.pre);
+        Some(q)
     }
 }
 
@@ -523,8 +551,14 @@ impl MipProblem {
     }
 }
 
-/// 係数 (絶対値) の共通の刻み: 1〜1000 倍 (11 通り) して全部整数になれば、その gcd を倍率で割ったもの。
+/// 係数 (絶対値) の共通の刻み: 1〜1000 倍 (11 通り) して全部整数になれば、その gcd を倍率で割ったもの ([`step_of_coefs_table`])。
+/// 見つからなければ、試作 `ENOMOTO_MIP_OBJSTEP_DEC` なら 10 進表記の形 ([`step_of_coefs_dec`])。
 fn step_of_coefs(coefs: &[f64]) -> Option<f64> {
+    step_of_coefs_table(coefs).or_else(|| if env_str!("ENOMOTO_MIP_OBJSTEP_DEC").is_some() { step_of_coefs_dec(coefs) } else { None })
+}
+
+/// [`step_of_coefs`] の倍率の表の形 (環境変数によらない)。
+fn step_of_coefs_table(coefs: &[f64]) -> Option<f64> {
     if coefs.is_empty() {
         return None;
     }
@@ -545,17 +579,13 @@ fn step_of_coefs(coefs: &[f64]) -> Option<f64> {
         }
     }
     let _ = minc;
-    // 試作 `ENOMOTO_MIP_OBJSTEP_DEC` (既定では使わない、analysis/deep_triptim1_20261203): 上の倍率の表で見つからなければ、係数を
-    // 10 進の最短表記 (Rust の `{}`、例 0.0001・1.3) に戻し、分子の gcd と 10 の冪の分母から刻みを正確に出す (倍率の表に頼らない)。
-    // triptim1 の目的は 0.0001〜1.3 の係数の整数列の和で、刻み 1e-4 が表 (1000 倍まで) から漏れ、4 スレッドで最適値の解があっても
-    // 下界 22.8680875 と 22.8681 の差が閉じなかった
-    if env_str!("ENOMOTO_MIP_OBJSTEP_DEC").is_some() {
-        return step_of_coefs_dec(coefs);
-    }
     None
 }
 
-/// [`step_of_coefs`] の試作 `ENOMOTO_MIP_OBJSTEP_DEC` の形: 各係数を最短の 10 進表記 `m × 10^-k` にし、分母をそろえて分子の gcd を取る。
+/// [`step_of_coefs`] の試作 `ENOMOTO_MIP_OBJSTEP_DEC` (既定では使わない、analysis/deep_triptim1_20261203 の 5 節) の形: 倍率の表で
+/// 見つからないとき、各係数を最短の 10 進表記 `m × 10^-k` (Rust の `{}`、例 0.0001・1.3) にし、分母をそろえて分子の gcd を取る
+/// (倍率の表に頼らない)。triptim1 の目的は 0.0001〜1.3 の係数の整数列の和で、刻み 1e-4 が表 (1000 倍まで) から漏れ、4 スレッドで
+/// 最適値の解があっても下界 22.8680875 と 22.8681 の差が閉じなかった。
 /// 分母の桁 `k` が i128 に収まらない (小数部が 18 桁を超える) 係数があれば `None`。出した刻みで各係数が割り切れることを、
 /// 表の形と同じ許容 (`1e-9 × max(|c / s|, 1)`) で確かめる。
 /// 正の有限な値 `c` の最短の 10 進表記 (Rust の `{:e}`) を `(分子, 小数部の桁数 k)` (c = 分子 × 10^-k) にする。
@@ -689,8 +719,8 @@ mod tests {
     fn step_of_coefs_dec_cases() {
         let s = super::step_of_coefs_dec(&[1.0, 1.0, 1.0, 0.001, 0.001, 0.005, 0.0001, 1.3]).unwrap();
         assert!((s - 1e-4).abs() < 1e-15, "{s}");
-        // 表の形 (1000 倍まで) では出ない
-        assert_eq!(super::step_of_coefs(&[1.0, 0.0001, 1.3]), None);
+        // 表の形 (1000 倍まで) では出ない (環境変数 `ENOMOTO_MIP_OBJSTEP_DEC` によらない形で確かめる)
+        assert_eq!(super::step_of_coefs_table(&[1.0, 0.0001, 1.3]), None);
         assert!((super::step_of_coefs_dec(&[6.0, 9.0, 15.0]).unwrap() - 3.0).abs() < 1e-12);
         assert!((super::step_of_coefs_dec(&[2.5, 0.75]).unwrap() - 0.25).abs() < 1e-12);
         assert!((super::step_of_coefs_dec(&[1e6, 3e6]).unwrap() - 1e6).abs() < 1e-6);
