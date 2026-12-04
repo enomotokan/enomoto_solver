@@ -2110,6 +2110,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let robust_ext = super::solver::robust('s') && !self.params.submip && job.is_none() && !heavy;
         let mut ext_left = 0usize;
         let mut ext_used = 0usize;
+        // 試作 `ENOMOTO_MIP_LASSOAGG=s` ([`super::lassoagg`]): 外側の根で、停滞で止める判定が出たら止める代わりに lasso の集約を足したラウンドを 1 回入れる。
+        // `lasso_left` はその判定を待っているラウンドの数 (0 か 1)
+        let lasso_s = super::lassoagg::mode() == Some('s') && !self.params.submip && job.is_none();
+        let mut lasso_left = 0usize;
         // 既定 (2026-10-30、`ENOMOTO_MIP_CUT_WIDEN_DOUBLE=0` で以前の一気に広げる形): 下の 2 倍ずつ広げる形。58 問 × 2 回 (4 スレッド・60 秒) で
         // SGM -2.0%・-4.5%、解けた数 ±0・+2 (physiciansched6-2・qiu)、解けなくなった問題なし (analysis/halve_submip_20261030.md)
         let widen_double_on = env_def!("ENOMOTO_MIP_CUT_WIDEN_DOUBLE", "1").is_some();
@@ -4578,6 +4582,19 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     break;
                 }
                 let reldiff = if rs == Some(super::rootstop::Rate::Continue) { 1.0 } else { reldiff };
+                // `ENOMOTO_MIP_LASSOAGG=s`: lasso の集約を足したラウンドの後。今の停滞の規則 (目的値の相対変化 1e-4 以下) で伸びていなければ止め、
+                // 伸びていれば停滞を数え直して続ける
+                if lasso_left > 0 {
+                    lasso_left = 0;
+                    if super::lassoagg::log_on() {
+                        eprintln!("LASSOAGG s root round {round}: reldiff {reldiff:.3e} -> {}", if reldiff <= 1e-4 { "stop" } else { "continue" });
+                    }
+                    if reldiff <= 1e-4 {
+                        cutstop = if phase2 { "phase2_lasso_stall" } else { "lasso_stall" };
+                        break;
+                    }
+                    stall = 0;
+                }
                 if phase2 && win_dec.is_some() {
                     // `w`: 第 2 段階も窓で見る (両方停滞なら止める)
                     if win_dec == Some(true) {
@@ -4590,8 +4607,15 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     if reldiff <= 1e-4 {
                         stall += 1;
                         if stall >= tunable!("ENOMOTO_T_MIP_CUT_PHASE2_STALL", 10usize, usize) {
-                            cutstop = "phase2_stall";
-                            break;
+                            if lasso_s {
+                                // `ENOMOTO_MIP_LASSOAGG=s`: 止める代わりに lasso の集約のラウンドを 1 回
+                                lasso_left = 1;
+                                self.lasso_round = true;
+                                stall = 0;
+                            } else {
+                                cutstop = "phase2_stall";
+                                break;
+                            }
                         }
                     } else {
                         stall = 0;
@@ -4690,6 +4714,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
                                 if self.params.verbose {
                                     eprintln!("MIP: cut round {round}: RSTLOOP n: stall stop held (round {round_ctr} of the previous root's {} rounds, obj {:.10e})", RSTLOOP_PREV_ROUNDS.with(|c| c.get()), obj + p.offset);
                                 }
+                            } else if !phase2_on && lasso_s {
+                                // `ENOMOTO_MIP_LASSOAGG=s`: 止める代わりに lasso の集約のラウンドを 1 回
+                                lasso_left = 1;
+                                self.lasso_round = true;
+                                stall = 0;
                             } else if !phase2_on {
                                 if cs_gap.is_some() && self.params.verbose {
                                     eprintln!("MIP: cut round {round}: stall stop (ENOMOTO_MIP_CUTSTALL_GAP, obj {obj:.10e})");
@@ -4847,6 +4876,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
         );
         if self.params.verbose && super::cmirdelta::on() && !self.params.submip {
             eprintln!("{}", super::cmirdelta::summary());
+        }
+        // `ENOMOTO_MIP_LASSOAGG=s`: ループの上限で抜けたときに立ったままの印を、木の分離に持ち越さない
+        if lasso_s {
+            self.lasso_round = false;
         }
         if self.params.verbose && super::hnfcut::on() && !self.params.submip {
             eprintln!("MIP: root {}", super::hnfcut::stats_line());
@@ -8219,11 +8252,24 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let old_only = env_str!("ENOMOTO_MIP_PATH_OLD").is_some() || (light && !node_highs);
             let highs_only = env_str!("ENOMOTO_MIP_PATH_HIGHS_ONLY").is_some();
             let max_starts = alloc_scale(sepprof::SRC_PATH, max_starts);
-            // 試作 `ENOMOTO_MIP_LASSOAGG` ([`Solver::path_aggregation_lasso`]、既定オフ): 根で lasso の集約を使う。`1`・`g` は根の経路集約 2 つの代わりに、`a` は足して使う
-            let lasso = if light { None } else { super::lassoagg::mode() };
+            // 試作 `ENOMOTO_MIP_LASSOAGG` ([`Solver::path_aggregation_lasso`]、既定オフ): 根で lasso の集約を使う。`1`・`g` は根の経路集約 2 つの代わりに、`a` は足して使う。
+            // `s` は伸びが鈍って止める判定が出たときだけ ([`Solver::lasso_round`] が立ったラウンドだけ、根でも木でも)、ほかの分離に足して使う
+            // (木の中のそのラウンドの始点の本数は根と同じ `ENOMOTO_T_MIP_PATH_STARTS`)
+            let lasso_s_round = std::mem::take(&mut self.lasso_round) && super::lassoagg::mode() == Some('s');
+            let lasso = if lasso_s_round {
+                Some('s')
+            } else if light {
+                None
+            } else {
+                super::lassoagg::mode().filter(|&c| c != 's')
+            };
             let lasso_rep = matches!(lasso, Some('1' | 'g'));
-            if lasso.is_some() && alloc_run(sepprof::SRC_PATHH) && self.sep_src_on(sepprof::SRC_PATHH, light) {
-                self.path_aggregation_lasso(&vars, lp_rows, &mut cands, &mut push, max_starts);
+            if lasso.is_some() && (lasso_s_round || alloc_run(sepprof::SRC_PATHH) && self.sep_src_on(sepprof::SRC_PATHH, light)) {
+                let st = if light { tunable!("ENOMOTO_T_MIP_PATH_STARTS", 1000usize, usize) } else { max_starts };
+                self.path_aggregation_lasso(&vars, lp_rows, &mut cands, &mut push, st);
+                if super::lassoagg::log_on() && lasso_s_round {
+                    eprintln!("LASSOAGG s round (light {light})");
+                }
             }
             if !lasso_rep && !old_only && alloc_run(sepprof::SRC_PATHH) && self.sep_src_on(sepprof::SRC_PATHH, light) {
                 self.path_aggregation_highs(&vars, lp_rows, &mut cands, &mut push);

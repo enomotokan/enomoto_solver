@@ -1851,6 +1851,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     pub(super) cutsel_factor: f64,
     /// 経路集約の始点の行の開始位置 (ラウンドごとにずらす)
     pub(super) path_offset: usize,
+    /// 試作 `ENOMOTO_MIP_LASSOAGG=s` ([`super::lassoagg`]): 次の分離のラウンドで lasso の集約を足す (伸びが鈍って止める判定が出たときだけ立てる)
+    pub(super) lasso_round: bool,
     /// 多品種フローの網 (`ENOMOTO_MIP_SEPA_MCF`、[`super::mcf`]。最初に使うときに探す)
     pub(super) mcf_nets: Option<std::rc::Rc<Vec<super::mcf::McfNetwork>>>,
     /// 試作 `ENOMOTO_MIP_DEPDROP` の `c` ([`DEPDROP_AUX`]): MIP の行から消した従属な等式 (行, 右辺)。LP・伝播には入れず、
@@ -8103,6 +8105,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         cutsel_best: 0.0,
         cutsel_factor: 0.9,
         path_offset: 0,
+        lasso_round: false,
         mcf_nets: None,
         depdrop_aux: None,
         mcf_fc: None,
@@ -18503,6 +18506,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
             // `ENOMOTO_MIP_TREE_SEP`: このノードでのラウンド数 (加わらなければ打ち止め)、最初のラウンドの前と前のラウンドの前の LP の値
             let mut ts_rounds = 0usize;
             let mut ts_forced = false;
+            // 試作 `ENOMOTO_MIP_LASSOAGG=s`: 前のラウンドが lasso の集約を足したラウンドか
+            let mut ts_lasso_last = false;
             // `ENOMOTO_MIP_TREESEP2`: 根の後に LP に入るカット (木の分離・プールから戻したカット) を見分ける番号の境
             if self.ts2_id0 == u64::MAX && node.depth > 0 {
                 self.sync_cut_age();
@@ -20161,7 +20166,20 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         ts_forced = self.ts2_force(node_obj);
                         ts_forced || self.tree_sep_start(node.depth)
                     } else {
-                        node_obj - ts_first > 1.01 * (ts_last - ts_first).max(feastol) && if ts_forced { self.ts2_budget_ok() } else { self.tree_sep_budget_ok() && !self.nca_dense() }
+                        let grow = node_obj - ts_first > 1.01 * (ts_last - ts_first).max(feastol);
+                        let budget = if ts_forced { self.ts2_budget_ok() } else { self.tree_sep_budget_ok() && !self.nca_dense() };
+                        // 試作 `ENOMOTO_MIP_LASSOAGG=s` ([`super::lassoagg`]): 伸びが鈍って打ち切る判定 (上の 1.01 倍の規則そのまま) が出たら、
+                        // 打ち切る代わりに lasso の集約を足したラウンドを 1 回だけ入れる。その後も同じ規則で伸びていなければ打ち切る
+                        if grow {
+                            ts_lasso_last = false;
+                            budget
+                        } else if budget && !ts_lasso_last && super::lassoagg::mode() == Some('s') {
+                            ts_lasso_last = true;
+                            self.lasso_round = true;
+                            true
+                        } else {
+                            false
+                        }
                     }
                 };
                 if ts_due {

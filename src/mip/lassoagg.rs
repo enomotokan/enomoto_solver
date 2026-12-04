@@ -18,7 +18,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 /// `ENOMOTO_MIP_LASSOAGG`: `1` で根の経路集約 (HiGHS の移植と Marchand–Wolsey 型の両方) を lasso の集約に置き換える。
 /// `a` で両方を残したまま lasso の集約を足す。`g` は `1` と同じだが bad column を始点に依らず全体で選ぶ (最初に試した形)。
-/// 既定 (未設定・`0`) では使わない
+/// `s` は伸びが鈍って止める判定 (根の停滞の規則・木の中の 1.01 倍の規則) が出たときだけ、止める代わりに lasso の集約を足したラウンドを
+/// 1 回入れ、同じ規則で伸びていなければ止める (利用者の案、2026-12-04)。既定 (未設定・`0`) では使わない
 pub(super) fn mode() -> Option<char> {
     env_str!("ENOMOTO_MIP_LASSOAGG").and_then(|s| s.chars().next()).filter(|&c| c != '0')
 }
