@@ -1114,6 +1114,11 @@ pub(super) fn solve_ipm_crossover_with(std: &StdForm, xo: &XoOptions) -> Option<
     if crate::cancel::is_cancelled() {
         return None;
     }
+    // 試作 `ENOMOTO_MIP_MEMGUARD_PRE` の `b`・`x` ([`crate::memguard::room_for_lp`]): 根の LP の同時実行の内点法側では、クロスオーバーの前に
+    // 今の使用量と LP の写し 1 つ分を上限と比べ、越えるならやめる (二段解法だけで続く)
+    if !crate::memguard::room_for_lp(std.n_rows, std.n_total, std.rows.nnz()) {
+        return None;
+    }
     crate::phase_timing::mark("ipm_end");
     if xo.given_point.is_none() {
         XO_IPM_END.with(|t| t.set(Some(Instant::now())));
