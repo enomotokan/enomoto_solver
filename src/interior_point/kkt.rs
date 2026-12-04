@@ -602,6 +602,7 @@ impl AugKkt {
     }
 
     fn build(a: &FaerCsr, max_nnz: usize) -> Option<Self> {
+        crate::memguard::trace("AugKkt::build start");
         let p = a.nrows();
         let n = a.ncols();
         let dim = n + p;
@@ -626,8 +627,10 @@ impl AugKkt {
             values.push(-1.0);
         }
         let mid_range = mid_start..positions.len();
+        crate::memguard::trace(&format!("AugKkt: positions built ({} entries, dim {dim})", positions.len()));
         let (symbolic_base, order) =
             SymbolicSparseColMat::<usize>::try_new_from_indices(dim, dim, &positions).expect("valid KKT sparsity pattern");
+        crate::memguard::trace("AugKkt: pattern built (try_new_from_indices)");
         // `ENOMOTO_T_AUG_ORDER=1` (既定): 正規方程式と同じ並べ替えの選び方 (AMD と METIS の演算量の少ない方)。0 は AMD だけ。
         let chol_symbolic = if tunable!("ENOMOTO_T_AUG_ORDER", 1u8, u8) == 1 {
             symbolic_with_ordering(&symbolic_base, env_str!("ENOMOTO_DEBUG_IPM").is_some(), max_nnz)?
@@ -1907,8 +1910,11 @@ impl IpmKkt {
             g5cancel_note("kkt (an abandoned ordering is still running)");
             return None;
         }
+        crate::memguard::trace(&format!("IpmKkt::new start (rows {}, columns {}, nonzeros {})", a.nrows(), a.ncols(), a.compute_nnz()));
         if env_str!("ENOMOTO_IPM_AUGMENTED").is_none() {
-            if let Some(nk) = NormalKkt::new(a) {
+            let nk = NormalKkt::new(a);
+            crate::memguard::trace(&format!("IpmKkt::new: NormalKkt::new returned {}", nk.is_some()));
+            if let Some(nk) = nk {
                 // `ENOMOTO_IPM_KKT_AUG_RATIO=r` (既定 4、2026-11-22 から。`=0` で比べない。analysis/rootlp_ipm_fail_20261105.md・analysis/shelved_20261122): 正規方程式の分解の演算量が
                 // 1e9 以上なら拡大系の記号分解もして、正規方程式が拡大系の r 倍より重ければ拡大系を使う。sorrell3 の根の LP
                 // (構造列 1,024 本・行 52,801) は正規方程式 1.8e10 flops (1 反復 15 秒、15 反復で期限)、拡大系 3.5e8 flops (49 反復 38 秒)。

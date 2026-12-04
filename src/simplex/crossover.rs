@@ -946,6 +946,7 @@ pub(super) fn solve_ipm_crossover_with(std: &StdForm, xo: &XoOptions) -> Option<
     let ipm_pc_requested = pc_setting != 0;
     let ipm_pc = if a_j.compute_nnz() >= pc_min_nnz { pc_setting } else { 0 };
     let pc = (ipm_pc != 0 && xo.given_point.is_none()).then(|| ipm_prescaled(&a_j, &b_j, &c_j, &l_j, &u_j, ipm_pc));
+    crate::memguard::trace("crossover: reduced problem built, IPM start");
     crate::phase_timing::mark("xo_ipm_start");
     let mut ipm = if let Some((gx, gy, _)) = xo.given_point {
         BoxIpmResult {
