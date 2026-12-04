@@ -34,6 +34,9 @@ for _e in CANDS.values():
 CANDS["all"] = ALL
 # all の腕は combo7 なし (all) と combo7 あり (allc7) を並べる (親の決定)。combo7 は単独の腕も置く
 CANDS["combo7"] = COMBO7
+# combo7hw: combo7 の HYBRID に h (根のヒューリスティクスの合間の呼び口) と w (腕の 1 回を当たりの率の比で伸ばす) を足す (Gm3w、lcg_20261202 21〜23 節、親の決定。d は入れない)
+COMBO7HW = dict(COMBO7, ENOMOTO_MIP_HYBRID=COMBO7["ENOMOTO_MIP_HYBRID"] + "hw")
+CANDS["combo7hw"] = COMBO7HW
 ALLC7 = dict(ALL)
 for _k, _v in COMBO7.items():
     assert ALLC7.get(_k, _v) == _v, f"{_k} の値が食い違う"
