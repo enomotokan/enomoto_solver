@@ -20176,6 +20176,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         } else if budget && !ts_lasso_last && super::lassoagg::mode() == Some('s') {
                             ts_lasso_last = true;
                             self.lasso_round = true;
+                            if super::lassoagg::log_on() {
+                                eprintln!("LASSOAGG s tree: node obj {node_obj:.6e} first {ts_first:.6e} last {ts_last:.6e} rounds {ts_rounds}");
+                            }
                             true
                         } else {
                             false
