@@ -23285,7 +23285,14 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         let f = super::adapt::laplace((now - b.last_imp) / el, b.lcg.n);
         let d = if lcgbank('r') { self.hy_degen } else { self.hy_deg_tree() };
-        let c = self.hy_conflict_rate();
+        // c: `m` は閉じた葉がなければ定まらない (`None`)。`p` (と `pi`) は w と同じならし方
+        // (実行不能で閉じた葉 + 1) / (閉じた葉 + 2) で、葉が 0 枚でも 0.5 として掛ける
+        let c = if lcgbank('m') {
+            self.hy_conflict_rate()
+        } else {
+            let all = self.pc.infeasible_leaves + self.pc.objlim_leaves;
+            Some((self.pc.infeasible_leaves as f64 + 1.0) / (all as f64 + 2.0))
+        };
         let b = self.lcgb.as_ref().unwrap();
         let q = if lcgbank('m') {
             f * match (d, c) {
