@@ -294,10 +294,10 @@ pub(super) fn vb01(c: char) -> bool {
 /// - `e`: 各求解の最初の LP の直前に、LP を使わない発見法 VB01 の解と、その値を上限にした pseudoobj の固定をかける
 ///   (最初の求解では前処理の LP による固定の前 ([`super::presolve_vbclq_e`])、それ以外は根の LP の前 ([`Solver::vbclq_pseudoobj`]))。
 /// - 試作の値: `1` (根の LP の前の pseudoobj だけ)、`l` (pseudoobj + 前処理の LP による固定をしない)、`eR` (診断: 根の LP の前の道だけ)
-/// - 試作の文字 `g` (既定オフ、`eg` のように足す。analysis/hybrid_20261202 36 節): VB01 の変種のサブ MIP を、解が出た後は、前に回したサブ MIP が
+/// - 文字 `g` (2026-12-04 に既定 `eg` に入れた、candp2_20261203。analysis/hybrid_20261202 36 節): VB01 の変種のサブ MIP を、解が出た後は、前に回したサブ MIP が
 ///   解を良くしたときだけ続ける (解が出るまでは回す。[`super::heur_scip::vbounds01_on_problem`])
 pub(super) fn vbclq() -> Option<&'static str> {
-    env_def!("ENOMOTO_MIP_VBCLQ", "e").filter(|v| !v.is_empty())
+    env_def!("ENOMOTO_MIP_VBCLQ", "eg").filter(|v| !v.is_empty())
 }
 
 /// `ENOMOTO_MIP_RHBUDGET` (analysis/rootlp_20261120): 外側の根の Pump・ダイビングの LP 反復の予算を、
@@ -310,12 +310,12 @@ pub(super) fn rhbudget_on() -> bool {
     env_def!("ENOMOTO_MIP_RHBUDGET", "1").is_some()
 }
 
-/// 試作 `ENOMOTO_MIP_RHBUDGET_SUB` (既定オフ、analysis/deep_puriri_20261203): [`rhbudget_on`] の予算 (その求解で使った LP の反復の割合、
+/// `ENOMOTO_MIP_RHBUDGET_SUB` (2026-12-04 に既定化、`0`・`off` で切る。analysis/deep_puriri_20261203、candp2_20261203): [`rhbudget_on`] の予算 (その求解で使った LP の反復の割合、
 /// SCIP の `maxlpiterquot` と同じ形) を、サブ MIP の根の Pump・ダイビングにも使う (SCIP は入れ子の求解にも同じ規則が効く)。
 /// neos-2746589-doon では、根の並列のサブ MIP (root reduced cost) が自分の根で Pump・ダイビングに約 165 秒を使い (ダイビング 1 本 1.4 万反復)、
 /// 外側の求解はその間 木に入れなかった (サブ MIP の木は入って 8 秒で解を出した)
 pub(super) fn rhbudget_sub() -> bool {
-    env_str!("ENOMOTO_MIP_RHBUDGET_SUB").is_some_and(|v| v != "0" && v != "off")
+    env_def!("ENOMOTO_MIP_RHBUDGET_SUB", "1").is_some()
 }
 
 pub(super) fn rheur(c: char) -> bool {
@@ -3965,12 +3965,18 @@ fn tree_diag() -> bool {
 }
 
 /// `ENOMOTO_MIP_WORKER_HALT`: 主の止める合図を木の探索の従のスレッドの LP の反復にも伝える ([`crate::cancel::with_halt`])
-/// 試作 `ENOMOTO_MIP_WAITPRUNE` (既定では使わない、analysis/deep_triptim1_20261203 の 6 節): 木を分け合う主が待つ間に、ほかのスレッドの
+/// `ENOMOTO_MIP_WAITPRUNE` (2026-12-04 に既定化、`0`・`off` で切る。analysis/deep_triptim1_20261203 の 6 節、candp2_20261203): 木を分け合う主が待つ間に、ほかのスレッドの
 /// 下界がどれも打ち切り値以上なら探索を終える ([`Solver::pool_acquire`])。従の LP は既存の止める合図 ([`worker_halt`]) で打ち切られる。
 /// triptim1 の 4 スレッドでは、主が最適値の解を見つけた後も、従の 3 本が手元の 1 ノードの LP (約 10 万反復) を解き終えるまで
 /// 約 100 秒待っていた (従の下界 22.8680875 は打ち切り値以上)
+/// `ENOMOTO_MIP_OBJSTEP_DEC` (2026-12-04 に既定化、`0`・`off` で切る。analysis/deep_triptim1_20261203 5 節、candp2_20261203):
+/// 目的の係数の刻みが表 (1〜1000 倍) で見つからなければ 10 進表記の形で探す ([`super::problem`] の `step_of_coefs`)
+pub(super) fn objstep_dec() -> bool {
+    env_def!("ENOMOTO_MIP_OBJSTEP_DEC", "1").is_some()
+}
+
 fn waitprune_on() -> bool {
-    env_str!("ENOMOTO_MIP_WAITPRUNE").is_some()
+    env_def!("ENOMOTO_MIP_WAITPRUNE", "1").is_some()
 }
 
 fn worker_halt() -> bool {
@@ -7344,7 +7350,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
             }
             obj_lat_hnf = Some((std::sync::Arc::new(as_int), (0..p.n).filter(|&j| p.col_lo[j] == p.col_up[j]).count()));
             if objlat_diag() && !params.submip {
-                let dec = env_str!("ENOMOTO_MIP_OBJSTEP_DEC").is_some();
+                let dec = objstep_dec();
                 // 暗黙の整数を含めたときの刻み (主の側だけ・双対の側も)
                 let hp = super::hnf::objective_lattice(p, &p.implied_integers_opt(false));
                 let hd = super::hnf::objective_lattice(p, &mask);
@@ -8180,9 +8186,9 @@ fn tree_heur_off() -> bool {
     matches!(crate::simplex::slope_intercept_dual::mip_profile(), 2 | 3)
 }
 
-/// 試作 `ENOMOTO_MIP_ALNS_TREE0` (既定オフ): 1 スレッドの木の大近傍探索の予算を積む起点を木の始まりにする ([`Solver`] の `alns_bank`)
+/// `ENOMOTO_MIP_ALNS_TREE0` (2026-12-04 に既定化、`0`・`off` で切る。candp2_20261203): 1 スレッドの木の大近傍探索の予算を積む起点を木の始まりにする ([`Solver`] の `alns_bank`)
 fn alns_tree0() -> bool {
-    env_str!("ENOMOTO_MIP_ALNS_TREE0").is_some_and(|v| v != "0")
+    env_def!("ENOMOTO_MIP_ALNS_TREE0", "1").is_some()
 }
 
 /// `ENOMOTO_MIP_HIGHS_CONFLICT_SCORE`: 衝突スコアを HiGHS と同じ変更で上げるか ([`Solver::add_conflicts_multi`])。
@@ -36662,7 +36668,7 @@ fn obj_step_lattice() -> bool {
 /// 報告の下界は格子に切り上げ (`ENOMOTO_MIP_BOUND_STEP`、既定)
 pub(super) fn objint(c: char) -> bool {
     // `1` は計測した形 `hf` (`c` は含めない)
-    env_def!("ENOMOTO_MIP_OBJINT", "hfc").is_some_and(|v| v != "0" && v != "off" && (v.contains(c) || (v == "1" && matches!(c, 'h' | 'f'))))
+    env_def!("ENOMOTO_MIP_OBJINT", "hfcldr").is_some_and(|v| v != "0" && v != "off" && (v.contains(c) || (v == "1" && matches!(c, 'h' | 'f'))))
 }
 
 /// 診断 `ENOMOTO_MIP_OBJLAT_DIAG` (analysis/deep_triptim1_20261203): 外側の求解で、目的の刻み (表の形)・格子 ([`ObjLat::of`])・
