@@ -100,4 +100,17 @@
 - check_default: 既定、`ENOMOTO_MIP_ROOTRACE=c` のどちらも 6 問とも一致した (check_default.out・check_default_c.out)。check_default は 1T なので、本試作は働かない。
 - fuzz 7 本 (4T、fuzz.sh → fuzz.out):
   - 初めの回は全部 panic で止まった (fuzz_panic.out)。時間の上限が無いと、最適面の移動の期限 (残り時間 = 無限大) を `Duration` に変えて落ちていた。`optface_alt_ext` で、無限大なら期限なしにした。この関数は既定の道筋では通らない。
-  - 直した後: (FUZZ_RESULT)
+  - 直した後 (fuzz.out):
+
+    | 組 | `=1` | `=c` |
+    |---|---|---|
+    | tiny 400・tiny2 400 | bad 0 | bad 0 |
+    | vs_highs 300 | bad 0 | bad 0 |
+    | objint 1000 | bad 0 | **bad 1** (種 843: 状態 `not_solved`、値 −27.3333 は HiGHS と同じ) |
+    | objint2 1000 | bad 0 | bad 0 |
+    | slack 1000・slack2 1000 | 食い違い 0 | 食い違い 0 |
+
+  - 誤った値・誤った状態 (実行不能など) は無い。`=c` の objint の 1 件は、正しい値を持ったまま「解けなかった」と返した。
+    - 再現しない。種 843 を同じ設定で 1 回ずつ 3 回 + 20 回、続けて 200 回解いて、すべて最適。objint 1000 を `=c` でもう 1 回回して bad 0 (fuzz_objint_c_again.out)。
+    - 正しく解けた回のログでは、写しは 1 スレッドで、手間をそろえた比べでは主が勝つ (値は同じ 26.667)。`c` の続けは 173 反復。その後は根で再始動し、2 回目の根は既定の写しの道 (ROOTSTOP で写しを起こさない)。
+    - 4T の揺れ (1 節) の上で一度だけ起きたもので、原因は突き止めていない。既定オフの試作で、閉じるので、これ以上は追わない。
