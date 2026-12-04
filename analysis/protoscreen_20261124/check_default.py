@@ -63,7 +63,16 @@ exp-1-500-5-5 (9 → 1)・qnet1 (23 → 12、WPROD・PREMARG・FACEEFF の既定
 2026-12-04: ROWDOM の止め方 (analysis/rowdom_mem_20261203 5 節。DEPEQ の密 QR と同じく、見込みの秒が前処理の残りを越えるか、得の上限 ÷ 見込みの手間 が
 前処理の限界の効率を下回るなら始めない) で、qnet1 (12 → 10) のノード数が変わった (目的値は同じ。2 回解いて同じ) ので、`ref_default.json` を書き直した。
 qnet1 の最初の求解で ROWDOM が効率の比べで始まらず、前の形なら外していた 6 側を外さなくなったもの (親の判断 (a)、道筋の違い)。
-`--save` で今の結果を `ref_default.json` に書く (既定の道筋を変えたときだけ。理由をここに書き足す)。"""
+2026-12-04 (2 回目): candp2 の all (`ENOMOTO_MIP_OBJSTEP_DEC=1`・`OBJINT=hfcldr`・`WAITPRUNE=1`・`GAP1=uw`・`ALNS_TREE0=1`・`SUBFIX_SAME=1`・
+`G5SEQ_SCALE_CAP=1`・`RHBUDGET_SUB=1`・`VBCLQ=eg`・`LSBOOST=o`・`COMPSPLIT=1f`) の既定化で mik-250-20-75-4 (4129 → 3615)・markshare_4_0 (423181 → 208456)
+のノード数が変わった (目的値は同じ。2 回解いて同じ) ので、`ref_default.json` を書き直した。主に GAP1 の `w` (両方) と LSBOOST の `o` (markshare)。
+11 個を前の値 (`OBJSTEP_DEC=0 OBJINT=hfc WAITPRUNE=0 GAP1=u ALNS_TREE0=0 SUBFIX_SAME=0 G5SEQ_SCALE_CAP=0 RHBUDGET_SUB=0 VBCLQ=e LSBOOST=0 COMPSPLIT=1`、
+どれも `ENOMOTO_MIP_` を付ける) で引数に渡すと前の基準と全部一致する (analysis/candp2_20261203 7 節)。
+`--save` で今の結果を `ref_default.json` に書く (既定の道筋を変えたときだけ。理由をここに書き足す)。
+2026-12-04: `ENOMOTO_MIP_CUTSEL_PROBE_WORK=1` (カットの選び方の試しを手間で数え、伸びそのもので比べる。B1) の既定化で exp-1-500-5-5 のノード数が変わった
+(1 → 0、目的値は同じ。2 回解いて同じ) ので、`ref_default.json` を書き直した。`ENOMOTO_MIP_CUTSEL_PROBE_WORK=0` を引数で渡すと前の基準と全部一致する
+(同じ日の FEAS_EARLY_SPLIT・BG_DETERM_WAITCUT・PROBE_SEQ は 1 スレッドの道を変えない。analysis/speedup_20261204 7 節)。
+"""
 import json, os, subprocess, sys
 from pathlib import Path
 D = Path(__file__).resolve().parent

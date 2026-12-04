@@ -7,8 +7,9 @@ WT=$1; TAG=$2
 D=$(cd "$(dirname "$0")" && pwd); L=$D/fuzz_logs; mkdir -p $L
 cd "$WT"
 export PATH="$WT/.distenv/bin:$PATH"; unset PYTHONPATH
-export ENOMOTO_MIP_MEMGUARD_PRE=sabxy
-if [ "$TAG" = lim ]; then export ENOMOTO_T_MIP_MEMGUARD_LIMIT=300000000 ENOMOTO_MIP_THREADS=4; fi
+# 試作の文字は MG_PRE で変えられる (既定 sabxy。q の確かめ (§9) は MG_PRE=q、印 q・qlim)
+export ENOMOTO_MIP_MEMGUARD_PRE=${MG_PRE:-sabxy}
+if [ "${TAG%lim}" != "$TAG" ]; then export ENOMOTO_T_MIP_MEMGUARD_LIMIT=300000000 ENOMOTO_MIP_THREADS=4; fi
 python3 -c "import enomoto_solver as e; print(e.__file__)"
 run() { name=$1; shift; echo "== $name ($TAG): $*"; "$@" > $L/${name}_$TAG.log 2>&1; echo "rc=$?"; tail -2 $L/${name}_$TAG.log; }
 run fuzz_tiny env ENOMOTO_MIP_REL_GAP=1e-9 python3 benchmarks/equiv2_bug_20261022/fuzz_tiny.py 400 0

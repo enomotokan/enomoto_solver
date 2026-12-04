@@ -12,7 +12,7 @@
 //! 詰める (固定を含む) だけ、それ以外 (`1` など、試作) = それに加えて分枝と伝播の上下限の丸めにも合同式を使う ([`CongTable`] を
 //! [`super::domain::Domain`] が引く)。
 //!
-//! 試作 `ENOMOTO_MIP_OBJINT` の `l` (既定では使わない、analysis/deep_triptim1_20261203): 同じ消去に目的の行 `Σ D c_j x_j − t = 0` を足し、
+//! `ENOMOTO_MIP_OBJINT` の `l` (2026-12-04 に既定 `hfcldr` に入った、candp2_20261203。analysis/deep_triptim1_20261203): 同じ消去に目的の行 `Σ D c_j x_j − t = 0` を足し、
 //! 合同式と一緒に目的値の格子 (基点つき) を出す ([`analyze`]・[`cached_objective_lattice`]・[`objective_lattice`])。
 
 use super::problem::MipProblem;
@@ -490,7 +490,7 @@ fn int_eq_rows_b(p: &MipProblem, as_int: &[bool], (col_lo, col_up): (&[f64], &[f
 /// 前処理の後の問題 `p` の整数列だけの等式を解析する。`int_ok[j]` は整数列として扱ってよいか (尺度が掛かっていない)。
 /// 試作 `ENOMOTO_MIP_OBJINT` の `l` なら、同じ Hermite 標準形の消去で目的の格子も出して登録する ([`analyze_inner`]、[`cached_objective_lattice`])。
 pub(crate) fn analyze(p: &MipProblem, int_ok: &[bool]) -> HnfResult {
-    let with_obj = env_def!("ENOMOTO_MIP_OBJINT", "hfc").is_some_and(|v| v.contains('l'));
+    let with_obj = env_def!("ENOMOTO_MIP_OBJINT", "hfcldr").is_some_and(|v| v.contains('l'));
     let r = analyze_inner(p, int_ok, with_obj);
     // 目的の行で成分がつながって大きくなり、その成分を諦めたなら、目的の行なしで解き直す (今までの合同式を失わない)
     if r.obj_gave_up {

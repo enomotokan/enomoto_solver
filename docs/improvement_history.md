@@ -12299,3 +12299,22 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
 - 悪くなる問題: timtab1 1T が 1.45 倍遅い (46.8 → 72.4 秒、rel240b)。機械は仕事 3 本だけで下界にはほとんど効かず、行が増えて道筋が変わったもの (deep_murg の 4.3 節でも p は 1T 63.6 → 87.4 秒・4T 19.6 → 23.2 秒)。
 - 確かめ: cargo test 456 通過。check_default は 6 問とも基準と一致 (6 問では検出されない、`ref_default.json` は変えていない)。fuzz 7 本 (`analysis/deep_murg_20261203/fuzz_smsdef.sh`、既定のまま) は誤答 0。時間の越え: murg を既定で 1T・4T の 20 秒で 20.00・20.01 秒、1T 300 秒は 64.1 秒で最適 1600。
 - 直し (同じ日): 根の再スタートの後の前処理でも検出が走り、同じ位置の行を重ねて足していた (timtab1)。再スタートの後の求解では足さない (前の求解の行は引き継がれる) ようにし、念のため同じ列の組で係数が比例し下限が同じか強い行があれば足さない。timtab1 1T の再スタートの後の根の LP は 270 → 267 行。cargo test 456 通過・check_default 一致・fuzz 7 本誤答 0 (analysis/deep_murg_20261203 の 6 節)。
+
+## 2026-12-04: candp2 の all (11 部品) を既定にする (利用者の承認)。HYBRID 一式は入れない
+
+- 中身 (どれも `=0`・`off` で前の動き。値の文字の形は各担当の記録のとおり):
+  - `ENOMOTO_MIP_OBJSTEP_DEC=1` と `ENOMOTO_MIP_OBJINT` の既定 `hfc` → `hfcldr` (目的の刻みを 10 進表記からも探し、格子 `l`・`d`・`r` も使う。H7if、analysis/deep_triptim1_20261203 5・8 節)。
+  - `ENOMOTO_MIP_WAITPRUNE=1` (木を分け合う主が待つ間に、ほかのスレッドの下界がどれも打ち切り値以上なら探索を終える。4T。H7if、同 6 節)。
+  - `ENOMOTO_MIP_GAP1` の既定 `u` → `uw`、`ENOMOTO_MIP_ALNS_TREE0=1`、`ENOMOTO_MIP_SUBFIX_SAME=1`、`ENOMOTO_MIP_G5SEQ_SCALE_CAP=1` (JJTM、analysis/deep_chromatic_20261203 3・5・6.2・7 節)。
+  - `ENOMOTO_MIP_RHBUDGET_SUB=1` (根の Pump・ダイビングの予算の規則をサブ MIP の根にも。GATE、analysis/deep_puriri_20261203 4 節)。
+  - `ENOMOTO_MIP_VBCLQ` の既定 `e` → `eg`、`ENOMOTO_MIP_COMPSPLIT` の既定 `1` → `1f` (GU3W、analysis/hybrid_20261202 36・40 節)。
+  - `ENOMOTO_MIP_LSBOOST` の既定 空 → `o` (EwwjY、analysis/lsboost_20261202 11 節)。
+- 根拠: P の candp2 (analysis/candp2_20261203 6 節、14 台・4698 回、crash 0・誤答 0)。all は 1T 1.003 [0.983, 1.024]・4T 1.006 [0.978, 1.034] で既定と並び、
+  4T の解けた数は 141 → 141。1T の解けた数 124 → 120 は、既定が 50〜59 秒で解いた回の 60 秒の境目の入れ替わり (10teams・mc11・mzzv42z・roll3000・timtab1)。
+- 前の確かめ (親の依頼、candp2 7 節): dcmulti 1T の all の 1.3 倍は手元で再現しない (1 部品ずつ外す回で 1.30〜1.40 秒、既定 1.37 秒、ノード同じ)。
+  subfixs 4T の 1.043 は害の元の 5 問で種 6 × 2 回の比が 0.986 (揺れ、nw04 はノード 0/1 の入れ替わり)。外した部品はない。
+- HYBRID 一式 (combo7 = `HYBRID=elrapgtufn`・`NODEROLE=rtc`・`LCGGAP=su`・`LCGPASS=1`、combo7hw、allc7) は入れない: P で 1.10〜1.15 倍 (1T・4T とも区間の下端 > 1.04)、
+  易しい問題での上乗せ (探索役の手間) が元。両方時間切れの問題の PI は良くなる (1T 12.90 → 11.82) が、時間の損の方が大きい。
+- 確かめ: cargo test 457 通過。check_default は mik-250-20-75-4 (4129 → 3615)・markshare_4_0 (423181 → 208456) のノード数が変わった (目的値は同じ、3 回解いて同じ。
+  主に GAP1 の `w` と LSBOOST の `o`) ので `ref_default.json` を書き直した。11 個を前の値で渡すと前の基準と全部一致する。fuzz 7 本 (1T・4T) 誤答 0。
+  時間の越え: candp2 の all で最大 0.09 秒 (1T)・0.08 秒 (4T)。
