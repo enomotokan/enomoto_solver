@@ -99,3 +99,23 @@ chromaticindex1024 が解けた (C=0.1 込み) ので、余裕があればまと
   1T の解けた数の減りは、既定が 50〜59 秒で解いた回の 60 秒の境目の入れ替わりがほとんど (rhbsub: eil33-2・mzzv42z ×2・timtab1、
   subfixs: eil33-2・timtab1)。tree0 は 10teams・roll3000・timtab1 などで 6 減る。
   4T の subfixs は 1.043 [1.016, 1.070] で遅い。4T の noswot は waitprune・vbclq・lsbo・compf で全種 1.25 倍超の遅れ。
+
+## 7. 既定化 (親の依頼、利用者の承認、2026-12-04)
+
+- 前の確かめ:
+  - dcmulti 1T (all で 3 種とも 1.3 倍、ノード比 1.0): `loo.py` で all から 1 部品ずつ外す回 (種 1〜3 × 3 回、`loo_dcmulti.jsonl`)。中央値は既定 1.37 秒・all 1.30 秒・
+    外した各形 1.31〜1.40 秒で、ノードはどれも同じ (3・5)。**手元では遅れが出ない**。P の 1.3 倍 (1.1〜1.7 秒 → 1.5〜2.3 秒) は、1〜2 秒の問題での 0.4 秒の揺れと見る。
+  - subfixs 4T (1.043 [1.016, 1.070]): 害の元の 5 問で既定と subfixs を種 1〜6 × 2 回 (`loo_sfx4_*.jsonl`)。比は blend2 0.959・mc11 0.949・noswot 1.092・nw04 0.996・
+    rout 0.941、全体 0.986。nw04 は種ごとに 0.42〜2.25 (ノード 0 と 1 の入れ替わり)、noswot は種 2・4 で 1.35〜1.44 (ノード比も同じ向き) だが種 1・5・6 では 0.89〜0.97。
+    **揺れと見る**。
+  - 本物の害と分かった部品はないので、11 部品を全部既定にした。
+- 既定にした形: `OBJSTEP_DEC=1`・`OBJINT=hfcldr`・`WAITPRUNE=1`・`GAP1=uw`・`ALNS_TREE0=1`・`SUBFIX_SAME=1`・`G5SEQ_SCALE_CAP=1`・`RHBUDGET_SUB=1`・
+  `VBCLQ=eg`・`LSBOOST=o`・`COMPSPLIT=1f` (どれも `ENOMOTO_MIP_`、`=0`・`off` で前の動き)。
+- check_default: mik-250-20-75-4 4129 → 3615・markshare_4_0 423181 → 208456 (目的値同じ、3 回同じ)。GAP1=u だけ戻すと 4381・246191、LSBOOST=0 だけ戻すと
+  markshare が 240815 (OBJINT=hfc・OBJSTEP_DEC=0 だけでは変わらない)。11 個を前の値で渡すと前の基準と全部一致。
+- HYBRID 一式は既定に入れない: P で 1.10〜1.15 倍、易しい問題での上乗せが元 (6 節)。
+- 既定化の後の指摘 (2026-12-04):
+  - H7if: 87a7437be で `objstep_dec` を `waitprune_on` の説明文と関数の間に差し込み、説明文が別の関数に付いていた。H7if が直した。
+    OBJINT の `d`・`r` は 240 問でほとんど効かない (d で刻みが粗くなったのは 1 問、r で固定の本数が変わったのは 0 問)。害も見えていない。
+  - GU3W: compsplit.rs の `f` と VBCLQ の見出しの注釈を直した (b1c65acb9)。
+  - EwwjY: `LSBOOST` に値を与えると既定 `o` は置き換わる (`=x` で o が外れ、`=1` にも o は入らない)。ほかの文字を試すときは `ox` のように並べる (lsboost_20261202 12 節)。
