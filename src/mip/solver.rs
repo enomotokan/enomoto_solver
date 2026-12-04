@@ -6971,6 +6971,36 @@ fn depeq_lp_free_rows(p: &MipProblem, params: &MipParams) -> Option<Vec<bool>> {
     dependent_equalities(p, params)
 }
 
+/// 試作 `ENOMOTO_MIP_PRESOLVE_DEPEQ` の `y` (既定オフ、親の依頼、analysis/candabl_20261202 10 節。値に `y` があれば LP の自由な行 ([`depeq_lp_free_rows`]) も働く):
+/// 対称性の検出 ([`super::add_symmetry_rows`]) と再スタートの後の生成元の確かめ ([`super::sym_of_reverify`]) に渡す問題だけ、従属な等式を除いた写しにする。
+/// 従属な行の印は LP の自由な行と同じ判定 ([`dependent_equalities`]、等式の組ごとに 1 回で使い回す)。除いた行はほかの等式の一次結合なので、
+/// 写しと元の問題の実行可能な集合は同じで、写しで見つけた列の置換 (目的も保つ) は元の問題の対称性でもある。対称性を使う側 (orbital fixing・
+/// オービトープ・lex-leader の行) は列の置換だけを使い、行の置換は使わない。従属が無い・使わないときは `None`
+pub(super) fn depeq_sym_view(p: &MipProblem, params: &MipParams) -> Option<MipProblem> {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if !*ON.get_or_init(|| env_str!("ENOMOTO_MIP_PRESOLVE_DEPEQ").is_some_and(|v| v.contains('y'))) {
+        return None;
+    }
+    let dep = depeq_lp_free_rows(p, params)?;
+    let keep: Vec<usize> = (0..p.m).filter(|&i| !dep[i]).collect();
+    let mut q = MipProblem::from_rows(
+        p.col_lo.clone(),
+        p.col_up.clone(),
+        p.cost.clone(),
+        p.offset,
+        p.sense_sign,
+        p.is_int.clone(),
+        keep.iter().map(|&i| p.rows[i].clone()).collect(),
+        keep.iter().map(|&i| p.row_lo[i]).collect(),
+        keep.iter().map(|&i| p.row_up[i]).collect(),
+    );
+    // 含意 (`conflict_edges`・`implied_bounds`) は検出・確かめが使わないので写さない
+    if params.verbose {
+        eprintln!("MIP: DEPEQ y: the symmetry detection sees {} of {} rows (without {} dependent equations)", q.m, p.m, p.m - q.m);
+    }
+    Some(q)
+}
+
 /// `p` の等式のうち、ほかの等式の一次結合 (右辺も含めて) になっている行の印 (従属が無ければ `None`)。判定は LP の前処理と同じ
 /// ([`crate::presolve::redundancy::independent_equality_rows`])。等式の組 (添字・係数・右辺) の指紋ごとに 1 回だけ判定し、結果を使い回す
 /// (木のスレッド、等式の変わらない再スタート)。手間は [`crate::ticks::PRE`] に足す。[`depeq_lp_free_rows`]・[`depdrop`] が使う
