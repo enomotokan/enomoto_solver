@@ -72,6 +72,8 @@ qnet1 の最初の求解で ROWDOM が効率の比べで始まらず、前の形
 2026-12-04: `ENOMOTO_MIP_CUTSEL_PROBE_WORK=1` (カットの選び方の試しを手間で数え、伸びそのもので比べる。B1) の既定化で exp-1-500-5-5 のノード数が変わった
 (1 → 0、目的値は同じ。2 回解いて同じ) ので、`ref_default.json` を書き直した。`ENOMOTO_MIP_CUTSEL_PROBE_WORK=0` を引数で渡すと前の基準と全部一致する
 (同じ日の FEAS_EARLY_SPLIT・BG_DETERM_WAITCUT・PROBE_SEQ は 1 スレッドの道を変えない。analysis/speedup_20261204 7 節)。
+2026-12-04 (2 回目): `ENOMOTO_MIP_LCGBANK=pi` の既定化では 6 問とも基準と一致した (道筋が変わらない。`=0` でも一致) ので、`ref_default.json` は書き直していない
+(analysis/lcg_20261202 26 節)。
 """
 import json, os, subprocess, sys
 from pathlib import Path
