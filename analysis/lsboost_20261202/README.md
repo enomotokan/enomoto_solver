@@ -375,4 +375,5 @@ pbls の kinds が bin の 37 問に、NuPBO が大勝ちした int の 4 問 (c
 - 台本は analysis/candp2_20261203 の写し (`pdg/run.py`・`plan.py`・`cfg.py`)。BUILD は 4f68679dd。
 - 同じ (問題, 種) の 6 設定は同じ分担で続けて回すので、同じ機械になる。
 - 分担: 3 分担、各約 1.5 時間 (`pdg/shards.json`、見積りは candp の既定の実時間から)。
-- 回す前の確かめ: cargo test 457 件通過。結果は後で書く。
+- 回す前の確かめ (4f68679dd): cargo test 457 件通過。check_default は 6 問とも基準と一致 (markshare 208456 など、candp2 の既定化の後の基準)。fuzz 7 本 (`ENOMOTO_MIP_LSBOOST=odg`) は誤答 0 (`fuzz_lsb_odg.out`)。
+- 分担 0 は、src を 4f68679dd にそろえた作業木 (git worktree) で回す。
