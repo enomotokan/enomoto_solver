@@ -4,7 +4,7 @@
 # ログは analysis/lassoagg_20261204/fuzz_logs/ (コミットしない)。
 set -u
 cd "$(dirname "$0")/../.."
-L=analysis/lassoagg_20261204/fuzz_logs; mkdir -p $L
+L=analysis/lassoagg_20261204/fuzz_logs/${LASSOAGG:-1}; mkdir -p $L
 export ENOMOTO_MIP_LASSOAGG=${LASSOAGG:-1}
 run() { name=$1; shift; echo "== $name: $*"; "$@" > $L/$name.log 2>&1; echo "rc=$?"; tail -5 $L/$name.log; }
 run fuzz_tiny env ENOMOTO_MIP_REL_GAP=1e-9 python3 benchmarks/equiv2_bug_20261022/fuzz_tiny.py 400 0
