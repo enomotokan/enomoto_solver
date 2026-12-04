@@ -8193,6 +8193,19 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 push(Some(raw), &mut cands, self);
             }
         }
+        // 試作 `ENOMOTO_MIP_LSCUT` ([`super::lscut`]、analysis/lscut_20261204): ロットサイズの鎖の (l,S) 不等式 (根・木とも)
+        if super::lscut::lscut_on() && !self.params.submip {
+            if self.ls_chains.is_none() {
+                let ch = super::lscut::detect(p);
+                if self.params.verbose {
+                    eprintln!("MIP: LSCUT: {} chains ({} periods)", ch.len(), ch.iter().map(|c| c.periods.len()).sum::<usize>());
+                }
+                self.ls_chains = Some(ch);
+            }
+            for raw in super::lscut::ls_cuts(self.ls_chains.as_ref().unwrap(), &sglo, x) {
+                push(Some(raw), &mut cands, self);
+            }
+        }
         // 試作 `ENOMOTO_MIP_SNFMODK` (既定では使わない): 余裕 0 の行の群全体からの CG カット ([`super::snfmodk::snfmodk_cg_cuts`])
         if super::snfmodk::snfmodk_has('c') && (!light || super::snfmodk::snfmodk_has('t')) && !self.params.submip {
             let t0 = std::time::Instant::now();
