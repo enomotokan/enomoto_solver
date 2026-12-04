@@ -10767,6 +10767,55 @@ impl<'a, L: MipLp> Solver<'a, L> {
         base.is_finite().then_some((d, base, tol * dmax.max(1.0)))
     }
 
+    /// 診断 `ENOMOTO_MIP_SUBPROB_DUMP` (analysis/subprob_20261204): ノード `node` の境界の部分問題を書き出す (深さごとに初めの 1 つだけ)
+    fn subprob_dump(&mut self, pre: &str, node: &OpenNode) {
+        static DONE: std::sync::Mutex<Vec<usize>> = std::sync::Mutex::new(Vec::new());
+        let depths: Vec<usize> = env_str!("ENOMOTO_MIP_SUBPROB_DEPTHS").unwrap_or("3,8,15,25").split(',').filter_map(|v| v.trim().parse().ok()).collect();
+        if !depths.contains(&node.depth) {
+            return;
+        }
+        {
+            let mut g = DONE.lock().unwrap();
+            if g.contains(&node.depth) {
+                return;
+            }
+            g.push(node.depth);
+        }
+        let p = self.p;
+        let (mut lo, mut up) = (self.dom.global_lo.clone(), self.dom.global_up.clone());
+        for c in &node.changes {
+            if c.upper {
+                up[c.col] = up[c.col].min(c.value);
+            } else {
+                lo[c.col] = lo[c.col].max(c.value);
+            }
+        }
+        let nint = p.is_int.iter().filter(|&&b| b).count();
+        let nfix = (0..p.n).filter(|&j| p.is_int[j] && lo[j] >= up[j]).count();
+        let mut sub = p.clone();
+        sub.col_lo = lo;
+        sub.col_up = up;
+        let f = format!("{pre}_d{}.mps", node.depth);
+        let _ = sub.write_mps(&f);
+        let cutoff = self.prune_limit();
+        let line = format!(
+            "{{\"file\": \"{f}\", \"depth\": {}, \"nodes\": {}, \"secs\": {:.3}, \"cutoff\": {}, \"incumbent\": {}, \"node_lb\": {:.12e}, \"nint\": {nint}, \"nfix\": {nfix}, \"m\": {}, \"n\": {}, \"nnz\": {}}}\n",
+            node.depth,
+            self.nodes,
+            self.start.elapsed().as_secs_f64(),
+            if cutoff.is_finite() { format!("{cutoff:.12e}") } else { "null".to_string() },
+            self.incumbent.as_ref().map_or("null".to_string(), |(z, _)| format!("{z:.12e}")),
+            node.lower_bound,
+            p.m,
+            p.n,
+            p.nnz
+        );
+        use std::io::Write as _;
+        if let Ok(mut fh) = std::fs::OpenOptions::new().create(true).append(true).open(format!("{pre}.jsonl")) {
+            let _ = fh.write_all(line.as_bytes());
+        }
+    }
+
     /// LCG の探索役の印の付いた節が木で効いた回数 (ノード・試しを刈った + 境界を締めた。大域的な境界に直した長さ 1 の節も含む)
     fn lcg_tree_uses(&self) -> u64 {
         self.lit_conflicts.lcg_stats[0] + self.lit_conflicts.lcg_stats[1]
@@ -17708,6 +17757,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             first = false;
             self.nodes += 1;
+            // 診断 `ENOMOTO_MIP_SUBPROB_DUMP=接頭辞` (analysis/subprob_20261204、解き方は変えない): 主の木で、深さ `ENOMOTO_MIP_SUBPROB_DEPTHS`
+            // (既定 "3,8,15,25") に初めて来たノードの境界 (大域の境界に根からの分枝の変更を当てたもの) の部分問題を `接頭辞_d深さ.mps` に書き出し、
+            // `接頭辞.jsonl` に (深さ, ノード数, 秒, 打ち切り値, 整数列の数, 固定された整数列の数, 行, 列, 非零) を 1 行足す
+            if let Some(pre) = env_str!("ENOMOTO_MIP_SUBPROB_DUMP").filter(|_| !self.params.submip && self.snap.is_none() && self.pool_tid == 0) {
+                self.subprob_dump(pre, &node);
+            }
             // 診断 `ENOMOTO_MIP_CUTSTOP_LOG` (analysis/cutstop_20261122、振る舞いは変えない): 木の進み (ノード数が 2 の冪のとき)
             if self.nodes >= 16 && self.nodes.is_power_of_two() && !self.params.submip && self.snap.is_none() && env_str!("ENOMOTO_MIP_CUTSTOP_LOG").is_some_and(|v| v != "0") {
                 eprintln!(
