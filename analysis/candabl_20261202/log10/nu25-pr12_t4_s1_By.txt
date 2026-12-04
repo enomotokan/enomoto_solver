@@ -1,0 +1,22 @@
+MIP: LP probing: root LP 0.03s (1487 iters, size 21776), tried 8, fixed 0, basis passed false, total 1578 iters 0.06s, ticks first 6.069e7 children 2.083e8
+MIP: DEPEQ: equations 1620 (nonzeros 9396), independent 1539, freed in the LP 81 (0.002s, work 16080), rows [82, 86, 88, 92, 106, 108, 132, 145], gain bound 9.396e3 nnz, limit Some(1.9987255185517e-5)
+MIP: DEPEQ y: the symmetry detection sees 1616 of 1697 rows (without 81 dependent equations)
+MIP: symmetry: SYMPRE probe: 160 cells, 160 done as orbits, 13 probes, 13 generators (0.016s)
+MIP: symmetry: 1 full orbitopes (22x3)
+MIP: symmetry: 13 generators, 160 orbits on 342 columns, 0 lex-leader rows (0.03s, work 950174, search 0, verify 396006, detect 0.03s, refine 0.01s, log work 2164844)
+MIP: root LP 5.2957500000e4 (2560 iters, 0.03s)
+MIP: root LP size: rows 1697, free columns 4730, nonzeros 14211
+MIP: cut selection probe: compared at 6 rounds (full), probe wall 0.23s (budget 15.0s)
+MIP: TIMEDEP c: probe work 1.055 of budget 5.0 (root LP 2560 iters)
+MIP: cut selection probe (6 rounds): default 82 cuts gain 6.205303e2 (0.45s), pool 57 cuts gain 6.539667e2 (0.43s) -> pool (rule gain, probe 0.88s in total, 0.26s)
+MIP: cut round 0: 19 cuts (of 137, sep 0.01s, LP 100 iters), LP rows 1716 (cut rows mean nnz 59), obj 5.3278880952e4 (0.28s)
+MIP: cut round 1: 6 cuts (of 142, sep 0.01s, LP 26 iters), LP rows 1719 (cut rows mean nnz 62), obj 5.3344013033e4 (0.30s)
+MIP: cut round 2: 9 cuts (of 211, sep 0.01s, LP 25 iters), LP rows 1728 (cut rows mean nnz 56), obj 5.3368247175e4 (0.32s)
+MIP: cut round 3: 4 cuts (of 229, sep 0.01s, LP 32 iters), LP rows 1730 (cut rows mean nnz 54), obj 5.3453544349e4 (0.34s)
+MIP: background cuts: determ BgDeterm { win: 5, eps: 0.0001, unit: 2560, work_iters: 51200, rate: 0.0, cont: true, gap_eps: 0.0 } (root LP 2560 iters)
+MIP: background cuts: basis with the column values not passed (root LP 0.03s)
+MIP: ROOTCAP h: root heuristics budget 1419.55s, 567.82s each (root LP 0.06s in ticks, weight 0.011, remaining 299.34s, 0.51s)
+MIP: BG_DETERM_WAITCUT: waiting for the background cuts at most 0.47s (root cut loop 0.47s, root LP 0.03s; was 89.61s)
+MIP: restart check: newly fixed 30, integer columns 5868, free at the root 4730, threshold 58.7, root LP 0.03s
+MIP: restart check: newly fixed 36, integer columns 5868, free at the root 4730, threshold 58.7, root LP 0.03s
+{"status": "optimal", "objective": 53905.0, "nodes": 1073, "root_lp_time": 0.029597206, "root_bound": 53572.49999999917} 6.0436781409953255
