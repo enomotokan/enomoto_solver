@@ -404,7 +404,14 @@ pub(super) fn fj2_search_from(p: &super::problem::MipProblem, lo: &[f64], up: &[
     let mut cons_row: Vec<u32> = Vec::new();
     let mut vcols: Vec<Vec<(u32, f64)>> = vec![Vec::new(); n];
     let mut nnz = 0u64;
+    // 準備 (行の組み立てと手の点数の初期化、どちらも O(非零)) の間も止めの合図と時間の上限を見る (行・列ごと)。見ないと、大きな問題では
+    // 合図から止まるまで準備の分だけ待たせる (square47 の 4T・60 秒: FJ のスレッドを待つのに 1.61 秒かかり、上限を 1.9 秒越えた。
+    // analysis/hybrid_20261202 41 節)。止まったら解なし (準備の途中の点は使わない)
+    let halt = || stop.is_some_and(|f| f.load(std::sync::atomic::Ordering::Relaxed)) || past_end();
     for i in 0..p.m {
+        if halt() {
+            return None;
+        }
         let row: Vec<(u32, f64)> = p.rows[i].iter().filter(|&&(_, a)| a != 0.0).map(|&(j, a)| (j as u32, a)).collect();
         for (sense, rhs) in [(Sense::Gte, p.row_lo[i]), (Sense::Lte, p.row_up[i])] {
             if !rhs.is_finite() {
@@ -489,6 +496,9 @@ pub(super) fn fj2_search_from(p: &super::problem::MipProblem, lo: &[f64], up: &[
     s.reset_incumbent();
     s.effort += nnz;
     for v in 0..n {
+        if halt() {
+            return None;
+        }
         s.reset_moves(v);
     }
     // 手間の上限 (非零の数 × 1024、最後の改善から × 256)。`ENOMOTO_T_MIP_FJ_EFFORT_MULT` 倍にする (診断用、既定 1)
@@ -581,8 +591,17 @@ pub(super) fn fj2_search_from(p: &super::problem::MipProblem, lo: &[f64], up: &[
                         }
                         s.x = x;
                         s.reset_incumbent();
+                        let mut halted = false;
                         for v in 0..n {
+                            if halt() {
+                                halted = true;
+                                break;
+                            }
                             s.reset_moves(v);
+                        }
+                        if halted {
+                            why = "time/stop";
+                            break;
                         }
                         s.effort += nnz;
                         effort_last_improve = s.effort;

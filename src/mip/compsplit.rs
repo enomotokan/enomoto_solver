@@ -458,7 +458,10 @@ pub(crate) fn try_solve(p: &MipProblem, params: MipParams) -> Option<MipResult> 
             let sizes: Vec<usize> = todo.iter().map(|&c| size(c)).collect();
             crate::simplex::par_components_dedicated(&items, &sizes, params.threads, |(c, b, st)| {
                 let _h = HardScope::enter(hard);
-                let child = MipParams { time_limit: wall, tl_base: wall, threads: 1, restarts: 0, cutoff: f64::INFINITY, node_limit, ..params };
+                // 時間の上限は、この成分を解き始める時点の外側の残り (壁時計の安全網。止まる点は手間の予算 `b` で決まる)。段の始めの残り `wall` を
+                // そのまま渡すと、後から始まる成分 (スレッドより成分が多いとき) が外側の上限を越えた (cygnet の 4T・60 秒で 81 秒、
+                // analysis/hybrid_20261202 41 節)。時間の割合で決まる量の基準 (`tl_base`) は段の始めの残りのまま (スレッド数によらない)
+                let child = MipParams { time_limit: wall_left(t0), tl_base: wall, threads: 1, restarts: 0, cutoff: f64::INFINITY, node_limit, ..params };
                 // 1 スレッドの成分の求解の LP の設定 ([`super::solve_mip`] が 1 スレッドで置くものと同じ)
                 let prev = LpTls { race: 1, seq: crate::simplex::mip_lp::g5seq_on() }.install();
                 // 全体の暫定解の記録で、このスレッドの値がどの成分のものかを分かるようにする

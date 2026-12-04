@@ -6,12 +6,13 @@
 ## 1. 候補の一覧
 
 基準 (def) は計測を始めるときの先端の既定。**時間の越えの直しは既定に入ったので候補ではなく基準に入る**:
-DEPEQ (FinV、94fb546d5)、前処理の各段の期限 (GU3W、25144c3ba・7c621dac7、その前の 6dd32ab64)、LCG の伝播の止め (Gm3w)。
-rcmix (ROOTCAP_SMOOTH・MIXSLICE) も既定に入った (ea2459437)。
+DEPEQ (FinV、94fb546d5)、前処理の各段の期限 (GU3W、25144c3ba・7c621dac7、その前の 6dd32ab64、2171e67c3 までの 3 つ)、LCG の伝播の止め (Gm3w)。
+rcmix (ROOTCAP_SMOOTH・MIXSLICE) も既定に入った (ea2459437)。SMS=p (Fd1i、a9723c1d3、P で働くのは timtab1 だけ) と WPROD (0897e124d) も既定に入ったので基準に含む。
+BUILD は 1a607e6e13・7bc64dbec・ea1154bdb1・c1326d674・2171e67c3・9fd6e0f74・0b359d990・8865fe97d 以降 (cfg.py の注)。ROWDOM の直し (0b359d990、NG9V) は既定の道なので def に含まれる (check_default の qnet1 は 12 → 10 ノード)。
 
 | 設定 | 環境変数 (def に足す) | 担当 | 記録 | cargo test | fuzz | check_default | 備考 |
 |---|---|---|---|---|---|---|---|
-| objstep | `ENOMOTO_MIP_OBJSTEP_DEC=1`・`ENOMOTO_MIP_OBJINT=hfcl` | H7if | deep_triptim1_20261203 5・5.4 節 | 済 (455) | hfcl は 7 本 1T・4T 誤答 0。**OBJSTEP_DEC は未 (計測の前に H7if が回す)** | 済 | まとめてよい (H7if)。OBJINT は hfcl だけ (p・d・r は入れない) |
+| objstep | `ENOMOTO_MIP_OBJSTEP_DEC=1`・`ENOMOTO_MIP_OBJINT=hfcldr` | H7if | deep_triptim1_20261203 5・5.4・8 節 | 済 (455、OBJSTEP_DEC つきで落ちた単体テストは ea1154bdb1 で直した) | この値で 7 本 誤答 0 (H7if)、OBJSTEP_DEC も 7 本 誤答 0 (fuzz_dec.out) | 済 | 親の決定: d・r (8 節、ほぼ中立) も入れる。p は fuzz が済んでいないので入れない |
 | waitprune | `ENOMOTO_MIP_WAITPRUNE=1` | H7if | 同 6 節 | 済 | 4T 7 本 誤答 0 (hfcl と) | 済 | 4T だけ (1T では何もしない)。効き目は未確認 |
 | gap1uw | `ENOMOTO_MIP_GAP1=uw` | JJTM | deep_chromatic_20261203 5 節 | 済 (455) | mip_fuzz_vs_highs 300 誤答 0 (`uwW`+SCALE_CAP) | 済 (41be8cff55) | 既定 u に w を足す |
 | tree0 | `ENOMOTO_MIP_ALNS_TREE0=1` | JJTM | 同 6.2 節 | 済 | 200 本 誤答 0 | 済 | 1T だけ |
@@ -20,8 +21,10 @@ rcmix (ROOTCAP_SMOOTH・MIXSLICE) も既定に入った (ea2459437)。
 | rhbsub | `ENOMOTO_MIP_RHBUDGET_SUB=1` | GATE | deep_puriri_20261203 4 節 | 済 (455) | 7 本 誤答 0 (LOCKS_IMPL と) | 済 | |
 | vbclq | `ENOMOTO_MIP_VBCLQ=eg` | GU3W | hybrid_20261202 36 節 (4ad6d3989) | 済 | vbclq36/ 誤答 0 | 済 | 既定は e。ほかに要る変数なし (親の決定で腕に入れる) |
 | lsbo | `ENOMOTO_MIP_LSBOOST=o` | EwwjY | lsboost_20261202 11 節 | 済 (455) | 7 本 誤答 0 (`owax`) | 済 | LSBOOST の既定は空 |
+| compf | `ENOMOTO_MIP_COMPSPLIT=1f` | GU3W | hybrid_20261202 40 節 | 済 (455) | fuzz28 の 5 生成器 × 25 問・mip_fuzz_components 40 問 × 1・1f・1fp × 1T・4T 誤答 0 (fuzz40/) | 済 | 既定 1 に f (成分を解く前に成分ごとに FJ2 で全体の暫定解を組む)。p は足さない。cygnet 1T で最初の解 55.5 → 21.4 秒 |
 | ~~cutmarg~~ | `ENOMOTO_MIP_CUTMARG=1` か `t` | JJTM | deep_chromatic_20261203 8 節 | | | | **入れない** (親の決定: P の下見で =1・=t とも既定より遅い、1T 10.33 → 11.97・11.26 秒) |
-| combo7 | `ENOMOTO_MIP_HYBRID=elrapgtufn`・`ENOMOTO_MIP_NODEROLE=rtc`・`ENOMOTO_MIP_LCGGAP=su` | GU3W | hybrid_20261202 39 節 (10 問で 1T 8 勝 3 敗・4T 4 勝 2 敗) | 部品は済 | 組み合わせ (n・u・f 入り) は GU3W が比べの後に回す | 部品は済 | 親の決定で入れる。**BUILD は HJZ2 の 1a607e6e13 (未引きの腕を乱数で選ぶ) 以降** |
+| combo7 | `ENOMOTO_MIP_HYBRID=elrapgtufn`・`ENOMOTO_MIP_NODEROLE=rtc`・`ENOMOTO_MIP_LCGGAP=su`・`ENOMOTO_MIP_LCGPASS=1` | GU3W (LCGPASS は HNG2) | hybrid_20261202 39 節 (10 問で 1T 8 勝 3 敗・4T 4 勝 2 敗)、LCGPASS は treeconf_20261203 5 節 | 部品は済 | LCGPASS は hyb + LCGPASS の 1T・4T で誤答 0。組み合わせ (n・u・f 入り) は GU3W が比べの後に回す | 部品は済 | 親の決定で入れる (Gm3w の HYBRID h は入れない)。**BUILD は 1a607e6e13・c1326d674 以降** |
+| combo7hw | combo7 の `ENOMOTO_MIP_HYBRID` を `elrapgtufnhw` に (h・w を足す)、ほかは combo7 と同じ | Gm3w (文字は Gm3w が確認、HYBRID は文字の有無だけを見るので並びは問わない) | lcg_20261202 21〜23 節 (bnatt500 1T 381〜427 → 134〜228 秒、neos-662469 1T 種 1・2・mzzv42z 1T 種 2 で悪化) | h (252f51716) 455・u と w の直し (8865fe97d) 456 通過 (Gm3w)、9bc097c69 以降で 457 | h は HYBRID=etgwfnh LCGGAP=sutm、w は HYBRID=etgwfnhu LCGGAP=sud で誤答 0 (Gm3w)。combo7hw そのもの (LCGPASS=1 込み) は GATE が回す (下の 4 節) | 一致 (Gm3w) | 親の決定で腕を 1 つ足す (2026-12-04)。d は上積みが揺れの内なので入れない。**BUILD は 8865fe97d 以降** |
 | all | 上を全部 (combo7 なし) | | | | | | |
 | allc7 | all + combo7 | | | | | | all と並べる (親の決定) |
 
@@ -30,15 +33,38 @@ chromaticindex1024 が解けた (C=0.1 込み) ので、余裕があればまと
 
 ## 2. 構成の案
 
-- 候補ごとに def に 1 つ足した腕 + all (combo7 なし) + allc7 (all + combo7) + 基準 (def)。片方のスレッドの数でしか道筋が変わらない
+- 候補ごとに def に 1 つ足した腕 + all (combo7 なし) + allc7 (all + combo7) + combo7hw + 基準 (def)。片方のスレッドの数でしか道筋が変わらない
   候補は、そのスレッドの数だけで回す (tree0・scap は 1T だけ、waitprune は 4T だけ)。CUTMARG は入れない (親の決定)。
-- 1T 12 設定 (def・objstep・gap1uw・tree0・subfixs・scap・rhbsub・vbclq・lsbo・all・combo7・allc7)・4T 11 設定 (tree0・scap なし、waitprune あり)
-  = 23 設定、P 58 問 × 種 1〜3 = **4002 回、見積り計 25.5 時間** (candp の既定の実時間で見積る。13 台なら各 2.0 時間、16 台なら各 1.6 時間)。
+- 1T 14 設定 (def・objstep・gap1uw・tree0・subfixs・scap・rhbsub・vbclq・lsbo・compf・all・combo7・combo7hw・allc7)・4T 13 設定 (tree0・scap なし、
+  waitprune あり) = 27 設定、P 58 問 × 種 1〜3 = **4698 回、見積り計 29.9 時間** (candp の既定の実時間で見積る。13 台なら各 2.3 時間、
+  14 台なら各 2.1 時間、16 台なら各 1.9 時間)。
 - 見積りは def の時間を使っている。候補で遅くなる問題 (60 秒で打ち切り) があると少し延びる。
 
 ## 3. 手順 (candp と同じ)
 
-1. 計測を始めるときに cfg.py の BUILD を先端のコミットに決め、`python analysis/candp2_20261203/plan.py <台の数>` で shards.json を作る。
+1. 計測を始めるときに cfg.py の BUILD を先端のコミットに決め、`CANDP2_SLOW=0:1.25 python analysis/candp2_20261203/plan.py 14` で shards.json を作る (分担 0 は 20〜25% 遅い GGo5 用に軽く、J4XT)。
+   結果のファイルは `git add -f`。計測中は fetch・merge・ビルドをしない。台の再起動で機械が変わったら、行の cpu 欄で見分けて分かれた問題だけ取り直す (J4XT、rel240b)。
 2. 各台: ほかの計測が動いていないことを確かめ、`git checkout --detach <BUILD を含む先端>`・`pip install -e .`・check_default、
    `python analysis/candp2_20261203/run.py K` (2 時間の上限で止まったら同じコマンドで続きから)。
 3. 集計は `python analysis/candp2_20261203/summ.py`。
+
+## 4. 始める前の確かめ (2026-12-04、GATE)
+
+- BUILD = **9cda9cdc8** (計測の条件の 8 つ 1a607e6e13・7bc64dbec・ea1154bdb1・c1326d674・2171e67c3・9fd6e0f74・0b359d990・8865fe97d を含む)。
+- check_default: 6 問とも基準と一致 (air03 0・neos8 0・exp-1-500-5-5 1・qnet1 10・mik 4129・markshare 423181 ノード)。
+- combo7hw そのもの (`HYBRID=elrapgtufnhw`・`NODEROLE=rtc`・`LCGGAP=su`・`LCGPASS=1`) の fuzz 7 本: 誤答 0
+  (logs は analysis/comboharm_20261124/logs_fuzz_candp2_c7hw)。cargo test (HYBRID=elrapgtufnhw) 457 通過。
+
+## 5. 分担と台 (J4XT と決めた)
+
+`CANDP2_SLOW=0:1.25 python plan.py 14` (分担 0 は 20〜25% 遅い GGo5 用に軽く)。見積りは各 2.16〜2.17 時間 (candp では実際は 1.5〜2 倍)。
+
+| K | 台 | 回数 | K | 台 | 回数 |
+|---|---|---|---|---|---|
+| 0 | GGo5 | 297 | 7 | FMjE | 351 |
+| 1 | FVbj | 324 | 8 | Gw2y | 324 |
+| 2 | HwBw | 324 | 9 | Ei45 | 324 |
+| 3 | FcsJ | 351 | 10 | EugJ | 351 |
+| 4 | GZRx | 351 | 11 | GtSC | 351 |
+| 5 | GcYE | 351 | 12 | J2Uo | 324 |
+| 6 | FKBv | 351 | 13 | HsTC | 324 |
