@@ -9328,15 +9328,19 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // (`ENOMOTO_MIP_TICKS` の `m` は、呼び手 (`mpsep_extra`) が入れ替えの数で止めるので、ここでは手間の期限を付けない)
         let tk_m = false;
         let _tk_guard = tk_m.then(|| crate::ticks::budget_guard(cap.max(0.0) * 1e9));
-        let d = Instant::now() + Duration::from_secs_f64(cap.max(0.0) * if tk_m { 10.0 } else { 1.0 });
-        let dl = self.deadline.map_or(d, |g| g.min(d));
+        // `cap` は無限大でもよい (ROOTRACE は期限までの安全網だけを渡し、時間の上限が無いと無限大になる)。そのときは期限なし
+        let d = Duration::try_from_secs_f64(cap.max(0.0) * if tk_m { 10.0 } else { 1.0 }).ok().and_then(|x| Instant::now().checked_add(x));
+        let dl = match (self.deadline, d) {
+            (Some(g), Some(d)) => Some(g.min(d)),
+            (g, d) => g.or(d),
+        };
         let it0 = alt.total_iterations();
         // 状態が最適でなければ (行を消した直後など) まず warm start で解き直す
-        let mut st = alt.optface_move(k, sample, mode, seed, &self.p.is_int, Some(dl));
+        let mut st = alt.optface_move(k, sample, mode, seed, &self.p.is_int, dl);
         if st.is_none() {
-            let s0 = alt.solve(&SolveLimits { deadline: Some(dl), ..Default::default() });
+            let s0 = alt.solve(&SolveLimits { deadline: dl, ..Default::default() });
             if s0 == LpStatus::Optimal {
-                st = alt.optface_move(k, sample, mode, seed, &self.p.is_int, Some(dl));
+                st = alt.optface_move(k, sample, mode, seed, &self.p.is_int, dl);
             }
         }
         let Some(st) = st else {
