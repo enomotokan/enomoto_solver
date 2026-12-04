@@ -26,7 +26,7 @@ for p in probs:
             st = "opt" if R.get("status") == "optimal" else ("inf" if R.get("status") == "infeasible" else "TL" if R.get("status") == "time_limit" else R.get("status"))
             rb = R.get("root_bound")
             cells.append(f"s{s} {st} {R.get('time') or 0:6.1f}s rb={rb if rb is None else f'{rb:.6g}'} n={R.get('nodes')} {win(d[s])}")
-        print(f"  {t:4s} " + " | ".join(cells))
+        print(f"  {t:4s} " + (" | ".join(cells)).rstrip())
 print()
 print("印     解けた/回  秒の幾何平均 (時間切れ = 上限)")
 for t in tags:
