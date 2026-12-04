@@ -2702,6 +2702,10 @@ impl TwoStageLp {
         // `ENOMOTO_MIP_MEMGUARD` ([`crate::memguard`]): 内点法側 (問題の写しと KKT 系) を持てなければ、二段解法だけで解く。持った分は内点法側の
         // スレッドの終わりに返す
         let nnz: usize = self.rows.iter().map(|r| r.len()).sum();
+        // 試作 `ENOMOTO_MIP_MEMGUARD_PRE` の `y`: 待つのをやめた並べ替えがまだ回っていれば、内点法側を持たない
+        if crate::memguard::race_blocked() {
+            return self.solve_once(lim);
+        }
         let Some(mg_tok) = crate::memguard::acquire(crate::memguard::Kind::Race, crate::memguard::race_bytes(self.rows.len(), self.n, nnz)) else {
             return self.solve_once(lim);
         };
