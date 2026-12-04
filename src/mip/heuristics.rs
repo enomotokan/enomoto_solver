@@ -2732,6 +2732,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let slice = tunable!("ENOMOTO_T_MIP_SUBHEUR_LM_SLICE", 0.05, f64).max(0.001);
         let seed = self.rng ^ 0x6A09_E667_F3BC_C909;
         let t0 = Instant::now();
+        // 試作 `ENOMOTO_MIP_DEPDROP` の `h`: 消した従属な等式を足した問題 (共有の写し、[`Self::heur_problem`]) で探す
+        let hp = self.heur_problem();
+        let p: &MipProblem = hp.as_deref().unwrap_or(p);
         let Some(mut lm) = super::localmip::LocalMip::new(p, &self.dom.global_lo, &self.dom.global_up, seed, true) else { return false };
         if subheur('s') {
             if let Some((_, inc)) = self.incumbent.as_ref() {
