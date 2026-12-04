@@ -1736,6 +1736,9 @@ pub(super) struct Solver<'a, L: MipLp> {
     symdyn_stats: super::symdyn::DynStats,
     /// 対称性の行・固定を加える前の問題 (なければ `None`)。ヒューリスティクスの解の判定・局所探索に使う。
     pub(super) orig: Option<Rc<MipProblem>>,
+    /// 試作 `ENOMOTO_MIP_DEPDROP` の `h` (既定オフ、analysis/candabl_20261202 9 節): 局所探索 (FJ・Local-MIP) に渡す、消した従属な等式を
+    /// 足した問題 ([`MipProblem::with_dep_rows`])。始めて要るときに 1 つだけ作り、局所探索で共有する ([`Self::heur_problem`])
+    heur_p: std::cell::OnceCell<Option<std::sync::Arc<MipProblem>>>,
     /// オービトープの列 -> (オービトープの番号, 行)。
     orb_col: std::collections::HashMap<usize, (usize, usize)>,
     /// オービトープごとの、生成元が動かすオービトープの外の列 ([`Self::orbitope_propagate`])。
@@ -7132,7 +7135,12 @@ pub(super) fn depdrop_struct(p: MipProblem, params: &MipParams) -> MipProblem {
     // 診断 `ENOMOTO_MIP_DEPDROP_CLQDIAG`: 消す前の行から作ったクリークのグラフと、消した後の行から作ったグラフの辺の数を比べる
     let clq_before = p.pre.as_ref().and_then(|s| s.clique.as_ref()).map(|g| g.num_edges());
     let (m0, nets) = (p.m, p.mcf_pre().map_or(0, |s| s.nets.len()));
-    let q = drop_rows(p, &dep, true);
+    // 試作 `h` (既定オフ、analysis/candabl_20261202 9 節): 消した行を、局所探索に渡す問題のために覚える ([`MipProblem::with_dep_rows`])
+    let keep_rows: Option<Vec<(Vec<(usize, f64)>, f64)>> = depdrop_struct_mode().is_some_and(|m| m.contains('h')).then(|| (0..p.m).filter(|&i| dep[i]).map(|i| (p.rows[i].clone(), p.row_lo[i])).collect());
+    let mut q = drop_rows(p, &dep, true);
+    if let Some(r) = keep_rows {
+        q.update_pre(|s| s.dep_rows = Some(std::sync::Arc::new(r)));
+    }
     if params.verbose {
         eprintln!("MIP: DEPDROP s: dropped {} dependent equations ({} -> {} rows), {} MCF networks keep them as aggregation material ({:.3}s)", m0 - q.m, m0, q.m, nets, t0.elapsed().as_secs_f64());
     }
@@ -7150,7 +7158,7 @@ pub(super) fn depdrop_struct(p: MipProblem, params: &MipParams) -> MipProblem {
 /// 残す行は詰めた番号、網の外の行 (集約の材料 `aux`、番号 >= `base_m`) は新しい行の数 m' の後ろから数え直し、`base_m = m'` にする。
 /// `to_aux` なら消した行 (等式) を `aux` の後ろに足し、網がその行を使っていれば `aux` の番号に付け替える (`DEPDROP=s`)。
 /// そうでなければ網が使う行は消さないこと (呼び出し側で除く、`ROWDOM`)
-pub(super) fn drop_rows(p: MipProblem, drop: &[bool], to_aux: bool) -> MipProblem {
+pub(super) fn drop_rows(mut p: MipProblem, drop: &[bool], to_aux: bool) -> MipProblem {
     let nd = drop.iter().filter(|&&d| d).count();
     if nd == 0 {
         return p;
@@ -7169,17 +7177,29 @@ pub(super) fn drop_rows(p: MipProblem, drop: &[bool], to_aux: bool) -> MipProble
             kd += 1;
         }
     }
-    let keep: Vec<usize> = (0..m).filter(|&i| !drop[i]).collect();
+    // 行は写さずに動かし、古い列方向の表現は先に捨てる (288 万行の neos-3402454-bohle で、問題 2 つ分の行と列を同時に持たないように。
+    // analysis/rowdom_mem_20261203)。`to_aux` で消す行は網の集約の材料に回すので、先に取り出しておく
+    p.cols = Vec::new();
+    let all_rows = std::mem::take(&mut p.rows);
+    let mut dropped_rows: Vec<(Vec<(usize, f64)>, f64)> = Vec::new();
+    let mut kept_rows: Vec<Vec<(usize, f64)>> = Vec::with_capacity(mq);
+    for (i, r) in all_rows.into_iter().enumerate() {
+        if !drop[i] {
+            kept_rows.push(r);
+        } else if to_aux {
+            dropped_rows.push((r, p.row_lo[i]));
+        }
+    }
     let mut q = MipProblem::from_rows(
-        p.col_lo.clone(),
-        p.col_up.clone(),
-        p.cost.clone(),
+        std::mem::take(&mut p.col_lo),
+        std::mem::take(&mut p.col_up),
+        std::mem::take(&mut p.cost),
         p.offset,
         p.sense_sign,
-        p.is_int.clone(),
-        keep.iter().map(|&i| p.rows[i].clone()).collect(),
-        keep.iter().map(|&i| p.row_lo[i]).collect(),
-        keep.iter().map(|&i| p.row_up[i]).collect(),
+        std::mem::take(&mut p.is_int),
+        kept_rows,
+        (0..m).filter(|&i| !drop[i]).map(|i| p.row_lo[i]).collect(),
+        (0..m).filter(|&i| !drop[i]).map(|i| p.row_up[i]).collect(),
     );
     q.conflict_edges = p.conflict_edges;
     q.implied_bounds = p.implied_bounds;
@@ -7199,7 +7219,7 @@ pub(super) fn drop_rows(p: MipProblem, drop: &[bool], to_aux: bool) -> MipProble
         }
         let mut aux: Vec<(Vec<(usize, f64)>, f64)> = (*pre.aux).clone();
         if to_aux {
-            aux.extend((0..m).filter(|&i| drop[i]).map(|i| (p.rows[i].clone(), p.row_lo[i])));
+            aux.extend(std::mem::take(&mut dropped_rows));
         }
         let mcf = std::sync::Arc::new(super::mcf::McfPre { nets, aux: std::sync::Arc::new(aux), base_m: mq });
         q.update_pre(|s| s.mcf = Some(mcf));
@@ -7923,6 +7943,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
             super::symdyn::DynSym::new(p, &plain, &refl).map(Rc::new)
         },
         symdyn_stats: [0; 4],
+        heur_p: std::cell::OnceCell::new(),
         orig: match &snap {
             // 試作 `ENOMOTO_MIP_GAP4` の `o`: 含意を除いて写す (`orig` の含意は使わない)
             Some(sn) => sn.orig.as_ref().map(|o| Rc::new(if gap4('o') { o.clone_without_implications() } else { (**o).clone() })),
@@ -10545,7 +10566,19 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // なり、役の 1 回が 13 秒あまり続いて木に入るのが遅れた。README 26 節)
         let natural = first || super::hybrid::has('u');
         let used0 = self.lcg_tree_uses();
-        let out = self.lcg_engine_run(&mut eng, f64::INFINITY, secs, if natural { 1 } else { u64::MAX });
+        let mut out = self.lcg_engine_run(&mut eng, f64::INFINITY, secs, if natural { 1 } else { u64::MAX });
+        // 試作 `HYBRID` の `u` と `w` が両方あるとき (親の依頼、analysis/lcg_20261202 23 節): 自然な単位 (再スタートの区切り) ごとに止め時を
+        // 見て、使った秒が w の長さ (`secs` = 窓 × 当たりの率の比) に届くまでは次の区切りへ続ける。`u` だけだと 1 回が再スタート 1 回
+        // (chromaticindex512 で約 0.1 秒) で止まり、w で長さを伸ばしても LCG の取り分が増えなかった。最初の 1 回は今までどおり 1 区切り
+        if natural && !first && super::hybrid::has('u') && super::hybrid::has('w') {
+            while out.end != super::lcg::End::Closed && !self.time_up() {
+                let left = secs - t0.elapsed().as_secs_f64();
+                if left <= 0.0 {
+                    break;
+                }
+                out = self.lcg_engine_run(&mut eng, f64::INFINITY, left, 1);
+            }
+        }
         let z2 = self.incumbent.as_ref().map(|(z, _)| *z);
         self.hy_lcg_z = z2;
         let closed = out.end == super::lcg::End::Closed;
@@ -13899,8 +13932,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         let (lo, up) = (q.col_lo.clone(), q.col_up.clone());
                         (std::sync::Arc::new(q), lo, up)
                     }
-                    Some(o) => (std::sync::Arc::new((**o).clone()), o.col_lo.clone(), o.col_up.clone()),
-                    None => (std::sync::Arc::new(self.p.clone()), self.dom.lo.clone(), self.dom.up.clone()),
+                    // 試作 `DEPDROP` の `h`: 消した従属な等式を足した問題で探す ([`MipProblem::with_dep_rows`]、実行可能な点は同じ)
+                    Some(o) => (std::sync::Arc::new(o.with_dep_rows().unwrap_or_else(|| (**o).clone())), o.col_lo.clone(), o.col_up.clone()),
+                    None => (self.heur_problem().unwrap_or_else(|| std::sync::Arc::new(self.p.clone())), self.dom.lo.clone(), self.dom.up.clone()),
                 };
                 let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
                 let stop2 = stop.clone();
@@ -29748,6 +29782,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
     }
 
     /// 根の LP を解く前から新たに大域固定された整数列の数 ([`Self::maybe_restart`] の判定と同じ数え方)。
+    /// 試作 `ENOMOTO_MIP_DEPDROP` の `h` (既定オフ、analysis/candabl_20261202 9 節): 局所探索に渡す問題 (前処理の最後に消した従属な等式を
+    /// `self.p` に足したもの、[`MipProblem::with_dep_rows`])。始めて呼ばれたときに 1 つだけ作って共有する。消した行がなければ `None`
+    pub(super) fn heur_problem(&self) -> Option<std::sync::Arc<MipProblem>> {
+        self.heur_p.get_or_init(|| self.p.with_dep_rows().map(std::sync::Arc::new)).clone()
+    }
+
     pub(super) fn newly_fixed_ints(&self) -> usize {
         let p = self.p;
         let fixed = (0..p.n).filter(|&j| p.is_int[j] && self.dom.global_lo[j] == self.dom.global_up[j]).count();

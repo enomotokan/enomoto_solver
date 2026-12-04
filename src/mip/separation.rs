@@ -677,6 +677,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if self.sep_src_skipped(src, light) {
             return false;
         }
+        // 求解の期限を過ぎたら残りの分離器を回さない (そのラウンドは切除平面のループが捨てる。期限の前は今と同じ)。分離器の 1 つの中では
+        // 期限を見ないので、期限の直前に始まったラウンドの残りの分離器が期限の後も回り、上限を 0.3〜0.7 秒越えていた
+        // (supportcase6 の 4T・60 秒、カットの行の平均の非零 7 万、analysis/hybrid_20261202 41 節)
+        if sep_deadline(self.deadline).is_some_and(|d| std::time::Instant::now() >= d) || crate::cancel::halt_requested() {
+            return false;
+        }
         if !light && self.sep_adapt_on() && SEP_ADAPT_SRCS.contains(&src) {
             self.sep_adapt.ran |= 1 << src;
         }
@@ -3079,6 +3085,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 }
                 _ => false,
             };
+            // 期限を過ぎていれば別の点の分離もしない (下でこのラウンドを捨てる)
+            let mp_go = mp_go && !(sep_deadline(self.deadline).is_some_and(|d| std::time::Instant::now() >= d) || crate::cancel::halt_requested());
             let mp_pts: Vec<Vec<f64>> = match &mpsep {
                 Some(f) if mp_go => self.mpsep_extra(f, &x, round, &mut mp_cands, &mut mp_center, &mut mp_center_tried, &mut mp_stats),
                 _ => Vec::new(),
