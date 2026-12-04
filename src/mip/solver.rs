@@ -7130,6 +7130,8 @@ fn dependent_equalities(p: &MipProblem, params: &MipParams) -> Option<Vec<bool>>
         // - 密 QR (途中で止められない) は、始める前に見込みの手間を秒に直し、前処理の期限までの残りの秒を超えるなら始めない。秒への直しは、
         //   この求解の前処理でここまでに測った手間あたりの秒 ([`super::premarg::secs_per_tick`]) を使う (決め打ちの換算・余裕の値は置かない)。
         //   疎な消去はピボットごとに止めの合図・期限だけを見る
+        // - 密 QR は始める前に、行列 ((列 + 1) × 行 × 8 バイト) がメモリの空き (メモリの見張り [`crate::memguard`] の上限 − 今の使用量) に
+        //   入らなければ始めない (見張りを切っていれば見ない。決め打ちの値は置かない)
         // やめたら「従属なし」と同じ扱い (行を消さない)。新しい閾値はない
         let gain_ub = eq_rows.iter().map(|r| r.0.len()).sum::<usize>() as f64;
         let marg = super::premarg::limit(p.nnz);
@@ -7142,6 +7144,8 @@ fn dependent_equalities(p: &MipProblem, params: &MipParams) -> Option<Vec<bool>>
         // 密 QR は `stop` を始める前に 1 回だけ呼ぶ (見込みの手間を渡す)。疎な消去の最初の呼び出し (手間 0) とは手間の値で分ける
         let nnz_eq: usize = eq_rows.iter().map(|r| r.0.len()).sum();
         let dense_once = nnz_eq as f64 / (eq_rows.len() as f64 * p.n.max(1) as f64) > tunable!("ENOMOTO_T_DENSE_DENSITY_THRESHOLD", crate::params::presolve::DENSE_DENSITY_THRESHOLD, f64);
+        // 密 QR の行列 ((列 + 1) × 行 の f64) の大きさ。始める前に、メモリの上限 ([`crate::memguard::limit`]) と今の使用量の差 (空き) と比べる
+        let dense_bytes = if dense_once { ((p.n as u64) + 1).saturating_mul(eq_rows.len() as u64).saturating_mul(8) } else { 0 };
         let mut stop = |w: u64| {
             if nostop {
                 return false;
@@ -7150,6 +7154,8 @@ fn dependent_equalities(p: &MipProblem, params: &MipParams) -> Option<Vec<bool>>
                 why = Some("the presolve stop or deadline");
             } else if dense_once && w > 0 && super::premarg::secs_per_tick().zip(super::presolve_secs_left()).is_some_and(|(spt, left)| w as f64 * crate::ticks::weight(crate::ticks::PRE) * spt > left) {
                 why = Some("the expected seconds of the dense QR exceed the time left");
+            } else if dense_once && w > 0 && dense_bytes > 0 && crate::memguard::on() && crate::memguard::limit().zip(crate::memguard::current()).is_some_and(|(l, c)| dense_bytes > l.saturating_sub(c)) {
+                why = Some("the dense QR matrix does not fit in the free memory");
             } else if dense_once && w > 0 && marg.is_some_and(|m| gain_ub / (w as f64 * crate::ticks::weight(crate::ticks::PRE)) < m) {
                 why = Some("the efficiency bound fell below the presolve marginal efficiency");
             }
