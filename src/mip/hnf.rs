@@ -12,7 +12,7 @@
 //! 詰める (固定を含む) だけ、それ以外 (`1` など、試作) = それに加えて分枝と伝播の上下限の丸めにも合同式を使う ([`CongTable`] を
 //! [`super::domain::Domain`] が引く)。
 //!
-//! 試作 `ENOMOTO_MIP_OBJINT` の `l` (既定では使わない、analysis/deep_triptim1_20261203): 同じ消去に目的の行 `Σ D c_j x_j − t = 0` を足し、
+//! `ENOMOTO_MIP_OBJINT` の `l` (2026-12-04 に既定 `hfcldr` に入った、candp2_20261203。analysis/deep_triptim1_20261203): 同じ消去に目的の行 `Σ D c_j x_j − t = 0` を足し、
 //! 合同式と一緒に目的値の格子 (基点つき) を出す ([`analyze`]・[`cached_objective_lattice`]・[`objective_lattice`])。
 
 use super::problem::MipProblem;

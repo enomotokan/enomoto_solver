@@ -108,7 +108,7 @@ def run(cfg, seed, mps, tl):
     env["ENOMOTO_MIP_TRACE_INC"] = "1"
     # REG_KEEP=正規表現: ENOMOTO_MIP_LOG=1 (ログだけ、道筋は変えない) で解き、合う stderr の行を result.keep に残す (例 REG_KEEP='locks: fixing rate')。
     # 0.2.1 も同じログの環境変数を読むかは確かめていない (残る行がなければ空)
-    if KEEP: env["ENOMOTO_MIP_LOG"] = "1"
+    if KEEP: env["ENOMOTO_MIP_LOG"] = "1"; env["ENOMOTO_MIP_MEMGUARD_LOG"] = "1"  # 見張りの段の行 (MEMGUARD:) も出す
     py = str(V021) if cfg.startswith("v021") else str(DIST) if cfg.startswith("dist") else sys.executable
     t0 = time.time(); peak = 0.0; killed = False
     with tempfile.TemporaryFile("w+") as ef:  # stderr はファイルへ (パイプが詰まらないように)

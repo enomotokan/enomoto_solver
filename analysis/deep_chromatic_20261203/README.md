@@ -1,5 +1,9 @@
 # chromaticindex512-7 の深掘り (2026-12-03〜、親の依頼・利用者の承認済み。analysis/gap_others_20261203 の候補 3)
 
+**2026-12-04 に既定にした (candp2 の all、87a7437be、親の依頼・利用者の承認済み、作業は GATE)**: `ENOMOTO_MIP_GAP1=uw` (5 節)・`ENOMOTO_MIP_ALNS_TREE0=1` (6.2 節)・
+`ENOMOTO_MIP_SUBFIX_SAME=1` (7 節)・`ENOMOTO_MIP_G5SEQ_SCALE_CAP=1` (3 節)。`=0`・`off` で前の形に戻る (GAP1 は `=u`)。係数 `ENOMOTO_T_MIP_G5SEQ_C=0.1` は
+入れていない。`CUTMARG` (8 節) は既定オフのまま。記録は docs/improvement_history.md と analysis/candp2_20261203 の 7 節。
+
 彩色の問題で、負けは下界の側 (rel240 で def_t4 が解けず、def_t1・cand_t4 は解けた)。今の先端で 1T/4T × 種 1〜3 を回し、
 根の LP・対称性・分枝のどこで時間を使うかを切り分ける。1 問 600 秒以内。
 
