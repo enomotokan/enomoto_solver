@@ -206,10 +206,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let mut found = false;
         let mut tries = 0usize;
         let mut need_lp = false;
-        // 試作 `ENOMOTO_MIP_SUBFIX_SAME` (既定オフ、analysis/deep_chromatic_20261203 の 7 節): LP で実行不能になって捨てた段の固定 (列, 下限, 上限) の並び。
+        // `ENOMOTO_MIP_SUBFIX_SAME` (2026-12-04 に既定化、`0`・`off` で切る。analysis/deep_chromatic_20261203 の 7 節、candp2_20261203): LP で実行不能になって捨てた段の固定 (列, 下限, 上限) の並び。
         // 戻った後の段が同じ並びになったら、同じ LP で同じく実行不能になる (決まった失敗の繰り返し) ので、そこで潜りを終える。
         // chromaticindex512-7 の根の RENS では、深さ 11707 → 11748 の同じ 41 列の段を 10 回繰り返し、1 回 2 秒の LP (1186 反復) で約 20 秒使っていた
-        let same_stop = env_str!("ENOMOTO_MIP_SUBFIX_SAME").is_some_and(|v| v != "0");
+        let same_stop = env_def!("ENOMOTO_MIP_SUBFIX_SAME", "1").is_some();
         let mut failed_stage: Option<Vec<(usize, f64, f64)>> = None;
         let mut cur_stage: Vec<(usize, f64, f64)> = Vec::new();
         'retry: loop {

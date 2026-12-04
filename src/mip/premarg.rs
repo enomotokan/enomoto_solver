@@ -163,6 +163,23 @@ pub(crate) fn marginal_except(prefix: &str) -> Option<f64> {
     })
 }
 
+/// 試作 `ENOMOTO_MIP_NODEPRE` ([`super::solver::nodepre_mode`]): この求解の前処理の (限界の効率, 元の非零 1 あたりの手間)。
+/// 限界の効率は [`marginal`]。成果を出した記録が無ければ `None` (前処理が成果を出した証拠が無いので、かけ直さない。効率 0 とみなすと門が
+/// いつも通り、qiu・mas76 の 1 スレッドではほぼ毎ノードかけ直して時間を使い切った。analysis/subprob_20261204 の 6 節)。
+/// 手間は記録の手間の和 (成果 0 の段も含む。かけ直しもその段を回すので)、元の非零は [`set_base`] の値。記録が無い・手間が 0 でも `None`
+pub(crate) fn totals() -> Option<(f64, f64)> {
+    let nnz0 = BASE.with(|b| b.get()).map(|b| b.1)?;
+    REC.with(|r| {
+        let r = r.borrow();
+        let v = r.as_ref()?;
+        let tk: f64 = v.iter().map(|e| e.1.max(0.0)).sum();
+        if !(tk > 0.0 && nnz0 > 0.0) {
+            return None;
+        }
+        Some((marginal_of(v)?, tk / nnz0))
+    })
+}
+
 /// 今の記録の数 (窓の始めの印、[`since`] に渡す)
 pub(crate) fn count() -> usize {
     REC.with(|r| r.borrow().as_ref().map_or(0, |v| v.len()))

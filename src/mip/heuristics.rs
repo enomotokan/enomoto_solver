@@ -2106,7 +2106,20 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// 加工したサブ MIP (`sub`: 列は元と同じ並び) を解き、見つかった解を元の問題の暫定解の候補にする。
     /// `cutoff` はサブ MIP の目的値の打ち切り値 (`None` なら元の打ち切り値。目的関数を変えたサブ MIP では指定する)。
     /// 戻り値は (サブ MIP の状態, 解を受け入れたか)。
-    pub(super) fn solve_submip_problem(&mut self, mut sub: super::problem::MipProblem, node_limit: u64, cutoff: Option<f64>) -> Option<(super::solver::MipStatus, bool)> {
+    pub(super) fn solve_submip_problem(&mut self, sub: super::problem::MipProblem, node_limit: u64, cutoff: Option<f64>) -> Option<(super::solver::MipStatus, bool)> {
+        // 診断 `ENOMOTO_MIP_SUBNOGOOD_DIAG` (analysis/subprob_20261204 の 5 節、解き方は変えない): 元の目的のサブ MIP (`cutoff` が `None`) が
+        // 解き切った (実行不能、または最適 = その範囲に今の打ち切り値より良い解はもう無い) とき、その範囲 (整数列の境界を大域の境界より締めた所) を
+        // nogood として覚える ([`super::solver::subnogood_record`])
+        let diag = super::solver::subnogood_diag() && !self.params.submip && self.snap.is_none() && cutoff.is_none() && sub.n == self.p.n;
+        let bounds = diag.then(|| (sub.col_lo.clone(), sub.col_up.clone()));
+        let r = self.solve_submip_problem_body(sub, node_limit, cutoff);
+        if let (Some((lo, up)), Some((st, _))) = (bounds, r.as_ref()) {
+            self.subnogood_record(&lo, &up, *st);
+        }
+        r
+    }
+
+    fn solve_submip_problem_body(&mut self, mut sub: super::problem::MipProblem, node_limit: u64, cutoff: Option<f64>) -> Option<(super::solver::MipStatus, bool)> {
         let p = self.p;
         // `ENOMOTO_MIP_MEMGUARD` ([`crate::memguard`]): 解く写しを持てなければ解かない (持った分は解き終わって返す)
         let Some(_mg_tok) = crate::memguard::acquire(crate::memguard::Kind::SubMip, crate::memguard::est_copy(sub.m, sub.n, sub.nnz)) else {
