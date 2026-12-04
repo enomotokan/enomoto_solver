@@ -879,6 +879,11 @@ pub(super) fn solve_ipm_crossover_with(std: &StdForm, xo: &XoOptions) -> Option<
     let mut st = Stats::default();
 
     // ---- 1. 内点法 (固定列 lb == ub を除いた問題) ----
+    // 試作 `ENOMOTO_MIP_MEMGUARD_PRE` の `y` ([`crate::memguard::room_for`]): 縮めた問題を作る前。大きさは縮めた行列 (CSR: 非零ごとに番号 8 B・値 8 B、
+    // 行の先頭 8 B) と列ごとの配列 6 本 (b・l・u・c・自由な列の番号と目的)
+    if !crate::memguard::room_for("reduce_fixed", 16 * std.rows.nnz() as u64 + 8 * m as u64 + 48 * n as u64) {
+        return None;
+    }
     let Reduced { free_cols, a: a_j, b: b_j, l: l_j, u: u_j } = reduce_fixed(std);
     let mut c_j: Vec<f64> = free_cols.iter().map(|&j| std.c[j]).collect();
     // 試験用 (`ENOMOTO_T_IPM_COST_PERTURB=δ`、0 でしない): 内点法だけを費用を微小にずらした問題で解く (双対退化を崩して
@@ -946,6 +951,12 @@ pub(super) fn solve_ipm_crossover_with(std: &StdForm, xo: &XoOptions) -> Option<
     let ipm_pc_requested = pc_setting != 0;
     let ipm_pc = if a_j.compute_nnz() >= pc_min_nnz { pc_setting } else { 0 };
     let pc = (ipm_pc != 0 && xo.given_point.is_none()).then(|| ipm_prescaled(&a_j, &b_j, &c_j, &l_j, &u_j, ipm_pc));
+    crate::memguard::trace("crossover: reduced problem built, IPM start");
+    // 試作 `ENOMOTO_MIP_MEMGUARD_PRE` の `y`: 内点法 (boxed の solve_box_lp_scaled) に入る前。大きさは転置した行列 (非零ごとに 16 B、列の先頭 8 B) と、
+    // 内点法が作る長さ 行 + 列 の f64 の配列 37 本 (solve_box_lp_scaled の中で作る配列の数)
+    if !crate::memguard::room_for("IPM", 16 * a_j.compute_nnz() as u64 + 8 * a_j.ncols() as u64 + 37 * 8 * (a_j.nrows() + a_j.ncols()) as u64) {
+        return None;
+    }
     crate::phase_timing::mark("xo_ipm_start");
     let mut ipm = if let Some((gx, gy, _)) = xo.given_point {
         BoxIpmResult {
@@ -1112,6 +1123,12 @@ pub(super) fn solve_ipm_crossover_with(std: &StdForm, xo: &XoOptions) -> Option<
     st.ipm_iters = ipm.iters;
     crate::phase_timing::record("xo_ipm_iters", ipm.iters as f64);
     if crate::cancel::is_cancelled() {
+        return None;
+    }
+    // 試作 `ENOMOTO_MIP_MEMGUARD_PRE` の `b`・`x` ([`crate::memguard::room_for_lp`]): 根の LP の同時実行の内点法側では、クロスオーバーの前に
+    // 今の使用量と LP の写し 1 つ分を上限と比べ、越えるならやめる (二段解法だけで続く)
+    crate::memguard::trace("IPM end, crossover start");
+    if !crate::memguard::room_for_lp(std.n_rows, std.n_total, std.rows.nnz()) {
         return None;
     }
     crate::phase_timing::mark("ipm_end");

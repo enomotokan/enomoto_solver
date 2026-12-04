@@ -6,9 +6,9 @@ BUILD: 全分担をこのコミットの src でビルドして回す (run.py �
 - 片方のスレッドの数でしか道筋が変わらない候補は、そのスレッドの数だけで回す (ONLY)。
   ALNS_TREE0・G5SEQ_SCALE_CAP は 1T だけ (JJTM)、WAITPRUNE は 4T だけ (H7if、1T では何もしない)。
 - HYBRID 一式 combo7 (GU3W) と VBCLQ=eg は候補の腕に入れる (親の決定)。all は combo7 なし、allc7 は combo7 あり。
-- BUILD は HJZ2 の 1a607e6e13 (HYBRID の未引きの腕を乱数で選ぶ)・7bc64dbec (成分分解の記録の直し)・ea1154bdb1 (H7if の単体テストの直し)・c1326d674 (LCGPASS)・2171e67c3 (時間の上限の越えの直し 3 つ、GU3W 41 節)・9fd6e0f74 (SMS=p・WPROD の既定化)・0b359d990 (ROWDOM のメモリと止め方の直し、NG9V、rowdom_mem_20261203) 以降。
+- BUILD は HJZ2 の 1a607e6e13 (HYBRID の未引きの腕を乱数で選ぶ)・7bc64dbec (成分分解の記録の直し)・ea1154bdb1 (H7if の単体テストの直し)・c1326d674 (LCGPASS)・2171e67c3 (時間の上限の越えの直し 3 つ、GU3W 41 節)・9fd6e0f74 (SMS=p・WPROD の既定化)・0b359d990 (ROWDOM のメモリと止め方の直し、NG9V、rowdom_mem_20261203)・8865fe97d (HYBRID の u と w の直し、combo7hw、Gm3w) 以降。
 - CUTMARG は入れない (親の決定、P の下見で =1・=t とも既定より遅い)。"""
-BUILD = "PENDING"  # 計測を始める前に先端のコミットを入れる
+BUILD = "9cda9cdc8"  # 2026-12-04 00:40 UTC ごろの先端 (src は 1b4064a38 と同じ)。check_default 全部一致 (mik 4129・markshare 423181・qnet1 10)
 OBJSTEP = {"ENOMOTO_MIP_OBJSTEP_DEC": "1", "ENOMOTO_MIP_OBJINT": "hfcldr"}  # H7if、deep_triptim1_20261203 5・5.4・8 節 (親の決定: d・r も入れる、p は入れない)
 WAITPRUNE = {"ENOMOTO_MIP_WAITPRUNE": "1"}                               # H7if、deep_triptim1_20261203 6 節 (4T だけ)
 GAP1UW = {"ENOMOTO_MIP_GAP1": "uw"}                                      # JJTM、deep_chromatic_20261203 5 節 (既定 u に w を足す)
