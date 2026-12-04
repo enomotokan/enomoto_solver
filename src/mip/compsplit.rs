@@ -29,7 +29,8 @@ thread_local! {
     pub(crate) static COMP_LINK: std::cell::RefCell<Option<super::solver::ResumeChild>> = const { std::cell::RefCell::new(None) };
 }
 
-/// `ENOMOTO_MIP_COMPSPLIT` の値 (既定 `1`、2026-12-01 に既定化。`0` か `off` で切る (`None`))。値の文字 `d`・`r`・`w`・`p`・`x` は選べる形で残す
+/// `ENOMOTO_MIP_COMPSPLIT` の値 (既定 `1`、2026-12-01 に既定化。`0` か `off` で切る (`None`))。値の文字 `d`・`r`・`w`・`p`・`x` は選べる形で残す。
+/// 試作 `f` (既定オフ): 成分を解き始める前に成分ごとに FJ2 を 1 回回して全体の暫定解を先に組む ([`try_solve`])
 fn val() -> Option<&'static str> {
     env_def!("ENOMOTO_MIP_COMPSPLIT", "1")
 }
@@ -370,16 +371,9 @@ pub(crate) fn try_solve(p: &MipProblem, params: MipParams) -> Option<MipResult> 
     let iso = iso_classes(p, &comps, &comp_of, params.verbose);
     // 定数: 元の定数 + 固定された列の費用
     let constant = p.offset + (0..p.n).filter(|&j| !free(j)).map(|j| p.cost[j] * p.col_lo[j]).sum::<f64>();
-    // 診断 `ENOMOTO_MIP_TRACE_INC` ([`super::trace_inc_on`]): 成分の暫定解の値を全体の値にまとめるための表 (求解には使わない)
-    let trace = super::trace_inc_on();
-    if trace {
-        super::trace_inc_comp(constant, Some((0..k).map(|c| iso[c].as_ref().map_or(c, |(r, _)| *r)).collect()));
-    }
-    let cur = |c: usize| {
-        if trace {
-            super::trace_inc_cur(c);
-        }
-    };
+    // 全体の暫定解の記録 ([`super::record_incumbent`]・`ENOMOTO_MIP_TRACE_INC`): 成分の暫定解の値を全体の値にまとめるための表 (求解には使わない)
+    super::trace_inc_comp(constant, Some((0..k).map(|c| iso[c].as_ref().map_or(c, |(r, _)| *r)).collect()));
+    let cur = super::trace_inc_cur;
     // 解く順: 代表の成分を小さい順 (非零の数、同点は先頭の列の番号)
     let size = |c: usize| comps[c].sub.nnz + comps[c].sub.n;
     let mut order: Vec<usize> = (0..k).filter(|&c| iso[c].is_none()).collect();
@@ -409,6 +403,33 @@ pub(crate) fn try_solve(p: &MipProblem, params: MipParams) -> Option<MipResult> 
     // スレッドが多ければ早く終わる)
     let mut ticks_left = wall_left(t0) * 1e9;
     let mut res: Vec<Option<MipResult>> = vec![None; k];
+    // 試作: 値に `f` があれば、成分を解き始める前に、解く成分 (代表) ごとに FJ2 を 1 回 (自然な単位: FJ2 が自分で止まるまで、外側の期限まで) 回し、
+    // 見つけた実行可能な点をその成分の暫定解 (成分の求解の開始解) にする。全成分にそろえば、その時点で全体の暫定解が組み上がる
+    // (時間切れで解いていない成分が残っても、全体の解を返せる)。これがないと、各成分の FJ は成分の求解の始めに解を出すのに、全体の暫定解は
+    // 最後の成分を解き始めるまでできない (cygnet の 1T 60 秒で 54.7 秒、analysis/hybrid_20261202 40 節)。新しい閾値なし。並べて解く `p` でも同じ
+    if val().is_some_and(|v| v.contains('f')) {
+        let tf = std::time::Instant::now();
+        let mut got = 0usize;
+        for &c in &order {
+            let left = wall_left(t0);
+            if left <= 0.0 {
+                break;
+            }
+            let sub = &comps[c].sub;
+            let seed = params.seed ^ 0xC0_5711_F1F0_0001 ^ (c as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+            let Some(x) = super::fj::fj2_search(sub, &sub.col_lo, &sub.col_up, left, seed, None).filter(|x| sub.is_feasible(x, 1e-6)) else { continue };
+            let z = sub.objective(&x);
+            cur(c);
+            if !params.submip {
+                super::record_incumbent(z);
+            }
+            res[c] = Some(MipResult { status: MipStatus::TimeLimit, x: Some(x), objective: Some(z), best_bound: f64::NEG_INFINITY, nodes: 0, lp_iterations: 0 });
+            got += 1;
+        }
+        if params.verbose {
+            eprintln!("MIP: COMPSPLIT f: FJ2 found solutions for {got} of {} components to solve ({:.2}s)", order.len(), tf.elapsed().as_secs_f64());
+        }
+    }
     // 値に `r` があれば、先に全成分の根だけを解く (ノードの上限 0 = 根の処理を終えたら止める)。全成分の下界をそろえてから、残りの時間を
     // 最適でない成分の木に配る (短い時間の上限で、どれかの成分が根を終えられずに下界が -inf になるのを避ける)
     let root_first = val().is_some_and(|v| v.contains('r'));
@@ -429,7 +450,7 @@ pub(crate) fn try_solve(p: &MipProblem, params: MipParams) -> Option<MipResult> 
         let starts: Vec<Option<Vec<f64>>> = todo.iter().map(|&c| res[c].as_ref().and_then(|r| r.x.clone())).collect();
         let tr = std::time::Instant::now();
         let out: Vec<(usize, MipResult, f64, f64)> = if par {
-            // 成分を並べて同時に解くときは、どの成分の値か分からないので受け取らない (全体の値は終わりの 1 行だけ)
+            // 成分を並べて同時に解くときは、各スレッドの成分 ([`super::trace_inc_thread_cur`]) で受け取る
             cur(usize::MAX);
             let wsum: usize = todo.iter().map(|&c| size(c)).sum::<usize>().max(1);
             let wall = wall_left(t0);
@@ -437,10 +458,17 @@ pub(crate) fn try_solve(p: &MipProblem, params: MipParams) -> Option<MipResult> 
             let sizes: Vec<usize> = todo.iter().map(|&c| size(c)).collect();
             crate::simplex::par_components_dedicated(&items, &sizes, params.threads, |(c, b, st)| {
                 let _h = HardScope::enter(hard);
-                let child = MipParams { time_limit: wall, tl_base: wall, threads: 1, restarts: 0, cutoff: f64::INFINITY, node_limit, ..params };
+                // 時間の上限は、この成分を解き始める時点の外側の残り (壁時計の安全網。止まる点は手間の予算 `b` で決まる)。段の始めの残り `wall` を
+                // そのまま渡すと、後から始まる成分 (スレッドより成分が多いとき) が外側の上限を越えた (cygnet の 4T・60 秒で 81 秒、
+                // analysis/hybrid_20261202 41 節)。時間の割合で決まる量の基準 (`tl_base`) は段の始めの残りのまま (スレッド数によらない)
+                let child = MipParams { time_limit: wall_left(t0), tl_base: wall, threads: 1, restarts: 0, cutoff: f64::INFINITY, node_limit, ..params };
                 // 1 スレッドの成分の求解の LP の設定 ([`super::solve_mip`] が 1 スレッドで置くものと同じ)
                 let prev = LpTls { race: 1, seq: crate::simplex::mip_lp::g5seq_on() }.install();
+                // 全体の暫定解の記録で、このスレッドの値がどの成分のものかを分かるようにする
+                super::trace_inc_thread_cur(*c);
                 let (r, used) = solve_child(&comps[*c].sub, child, Some(*b), st.clone());
+                record_comp(&r, params.submip);
+                super::trace_inc_thread_cur(usize::MAX);
                 prev.install();
                 (*c, r, used, *b)
             })
@@ -493,6 +521,7 @@ pub(crate) fn try_solve(p: &MipProblem, params: MipParams) -> Option<MipResult> 
                 } else {
                     solve_child(&comps[c].sub, child, None, st)
                 };
+                record_comp(&r, params.submip);
                 let stop = r.status == MipStatus::Infeasible;
                 v.push((c, r, used, budget));
                 if stop {
@@ -578,10 +607,17 @@ pub(crate) fn try_solve(p: &MipProblem, params: MipParams) -> Option<MipResult> 
             res[d] = Some(rd);
         }
     }
-    if trace {
-        super::trace_inc_comp(0.0, None);
-    }
+    super::trace_inc_comp(0.0, None);
     Some(combine(p, &comps, res, constant, t0))
+}
+
+/// 成分の求解の結果の値を、その成分の値として全体の暫定解の記録 ([`super::record_incumbent`]) に入れる (今の成分は呼び出し側が置いたもの)。
+/// 前処理だけで閉じた成分などは成分の求解の中で暫定解を記録しないことがあり、そのままでは全成分がそろわず、全体の値が段の終わりまで
+/// 記録されなかった (supportcase12 の 318 成分、analysis/hybrid_20261202 40 節)
+fn record_comp(r: &MipResult, submip: bool) {
+    if let (Some(z), false) = (r.objective, submip) {
+        super::record_incumbent(z);
+    }
 }
 
 /// 成分を 1 つ解く (中では分け直さない)。`ticks` があればその手間を期限にする ([`crate::ticks::with_budget`])。`start` は最初の暫定解
