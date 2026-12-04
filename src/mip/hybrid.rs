@@ -151,6 +151,54 @@ impl ArmStats {
     }
 }
 
+/// 試作 `ENOMOTO_MIP_LCGBANK` (既定オフ、利用者の発案・親の依頼、analysis/lcg_20261202 24 節): LCG の探索役だけを、木が行き詰まっている兆しで
+/// 決めた取り分で回す (`HYBRID` の腕の Thompson も、最初に各腕を 1 回ずつ引く段も使わない)。値の文字:
+/// - `p` (既定): q = f · d · c。`m`: q = f · max(d, c)。
+/// - f は改善 (暫定解か全体の下界) の止まった時間の割合 (根の後から、LCG を引いた回数でならす。T1PRIMAL の f と同じ量)。
+/// - d は双対退化の度合い (`r` なら根の LP だけ、既定は木の途中も含む平均、[`lcggap`] の `d`・`t`)。
+/// - c は閉じたノードのうち実行不能で閉じた割合。`p` では w と同じならし方 (実行不能で閉じた葉 + 1) / (閉じた葉 + 2) で、
+///   葉が 0 枚でも 0.5 として掛ける (25 節)。そのノードで目的・打ち切り値を使った推論 (目的の伝播、目的の行の乗った双対証明、
+///   局所の被約費用固定) が境界を締めたか刈った葉は、実行不能ではなく打ち切りの側に数える。`m` では [`lcggap`] の `c` のまま (葉がなければ除く)。
+/// - `i`: q に整数の部分の割合 p0 ([`p0`]) も掛ける (連続変数の多い問題では LCG が効きにくい。決定で値が決まらず、行の伝播が弱く、最後は LP が要る)。
+/// - 決まらない指標は除く (積では 1 と同じ。max では残りの方だけ)。
+/// 貯えは [`Bank`] と同じ数え方: LCG の使った秒が q × w × (根の後からの秒) を下回り、その差が直前の 1 回の秒以上のときだけ回す。
+/// w は `HYBRID` の `w` と同じ比 (LCG の当たりの率の事後の平均 / 木の窓の当たりの率の事後の平均、どちらも一様の事前)。役の割合の上限 (0.25) は使わない。
+/// 1 回は再スタートの区切りごとに見て、貯えの秒に届くまで続ける (少なくとも 1 区切り)
+pub(super) fn lcgbank(c: char) -> bool {
+    static V: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    V.get_or_init(|| env_str!("ENOMOTO_MIP_LCGBANK").filter(|v| !v.is_empty() && *v != "0").map(|v| v.to_string())).as_deref().is_some_and(|v| c == '*' || v.contains(c))
+}
+
+/// [`lcgbank`] の状態 (主のスレッドの外側の求解だけ)
+#[derive(Debug, Clone, Default)]
+pub(super) struct LcgBank {
+    /// 根の後の始まりの秒
+    pub(super) t0: f64,
+    /// 最後に暫定解か全体の下界が良くなった秒
+    pub(super) last_imp: f64,
+    pub(super) z: Option<f64>,
+    pub(super) lb: f64,
+    /// LCG の使った秒・直前の 1 回の秒・回数
+    pub(super) spent: f64,
+    pub(super) last_used: f64,
+    /// LCG の 1 回の当たりと、木の窓 (LCG を引く間の木の時間) の当たり
+    pub(super) lcg: ArmStats,
+    pub(super) tree: ArmStats,
+    /// 木の窓の始めの暫定解・下界・大域的な境界の要約
+    pub(super) win_z: Option<f64>,
+    pub(super) win_lb: f64,
+    pub(super) win_sig: (usize, usize, f64),
+    /// 整数の部分の割合 p0 ([`p0`]、作るときに 1 回)
+    pub(super) p0: f64,
+}
+
+impl LcgBank {
+    /// 取り分の比 w = (LCG の当たり + 1)/(回数 + 2) ÷ (木の窓の当たり + 1)/(回数 + 2)
+    pub(super) fn ratio(&self) -> f64 {
+        ((self.lcg.hits + 1.0) / (self.lcg.n + 2.0)) / ((self.tree.hits + 1.0) / (self.tree.n + 2.0))
+    }
+}
+
 /// 決まった種からの乱数 (splitmix64)。1 スレッドの選びを決定的にする
 pub(super) fn next_u64(state: &mut u64) -> u64 {
     *state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
