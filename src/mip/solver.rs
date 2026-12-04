@@ -23288,7 +23288,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let lb = self.global_lower_bound();
         let Some(b) = self.lcgb.as_mut() else {
             let sig = self.global_sig();
-            self.lcgb = Some(super::hybrid::LcgBank { t0: now, last_imp: now, z, lb, win_z: z, win_lb: lb, win_sig: sig, ..Default::default() });
+            let p0 = super::hybrid::p0(self.p);
+            self.lcgb = Some(super::hybrid::LcgBank { t0: now, last_imp: now, z, lb, win_z: z, win_lb: lb, win_sig: sig, p0, ..Default::default() });
             return;
         };
         if z != b.z || lb > b.lb {
@@ -23313,6 +23314,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
         } else {
             f * d.unwrap_or(1.0) * c.unwrap_or(1.0)
         };
+        // `i`: 整数の部分の割合 p0 も掛ける
+        let q = if lcgbank('i') { q * b.p0 } else { q };
         let w = b.ratio();
         let left = q * w * el - b.spent;
         if left <= 0.0 || left < b.last_used {
@@ -23341,9 +23344,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if self.params.verbose {
             let fmt = |v: Option<f64>| v.map_or("-".to_string(), |v| format!("{v:.4}"));
             eprintln!(
-                "MIP: LCGBANK: q {q:.4} (f {f:.4} d {} c {}) w {w:.3} -> LCG for {used:.2}s (bank {secs:.2}s), hit {hit}; LCG hits/n {}/{} tree {}/{}; LCG {:.1}s of {el:.1}s ({now:.2}s)",
+                "MIP: LCGBANK: q {q:.4} (f {f:.4} d {} c {} p0 {:.3}) w {w:.3} -> LCG for {used:.2}s (bank {secs:.2}s), hit {hit}; LCG hits/n {}/{} tree {}/{}; LCG {:.1}s of {el:.1}s ({now:.2}s)",
                 fmt(d),
                 fmt(c),
+                b.p0,
                 b.lcg.hits,
                 b.lcg.n,
                 b.tree.hits,

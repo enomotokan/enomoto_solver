@@ -1,0 +1,1400 @@
+MIP: VUBAGG 0 columns x = y from variable upper bound rows (0.00s)
+MIP_FOLD: integer groups: 0 accepted, 0 rejected (V_R rows 1026; rejected for V_R 0, non-±1 0, TU 0; net true accepted by net 0 work 0 over 0, panics 0, cert fails 0)
+MIP_FOLD: no fold (n 2298 m 1026) in 0.005s (reason line 1109, ratio 1.000)
+MIP: presolve: TREE2_FORCEQ added 0 doubleton equalities from forcing rows (0.00s)
+MIP: presolve: FORCEQ_INT added 0 doubleton equalities from forcing rows on a 0-1 column (0.00s)
+MIP: presolve: rows 1026 -> 822, free columns 2298 -> 1440, nonzeros 4496 -> 3434, postsolve steps 785 (parallel columns merged: 0 integer, 0 continuous)
+MIP: early probing: 64 probed, 0 of 1440 free columns fixed (0.00s), not used
+MIP:   VB01: 0 bound nodes in the implication graph < 0.65 x 170 free integer columns: not used
+MIP: VBCLQ e: before the LP probing: no solution (0.00s)
+MIP: LP probing pass 1: 38 candidates, 0 fixings (16 LPs, 285 iters, 0.03s)
+MIP: LP probing: tried 8 columns, fixed 0, LP 6.6371880269e3 -> 6.6371880269e3 (16 LPs, 285 iters, 0.03s, PREPAR 1 threads, 1 windows)
+MIP: LP probing: root LP 0.01s (538 iters, size 6554), tried 8, fixed 0, basis passed false, total 823 iters 0.03s, ticks first 1.350e7 children 5.725e7
+MIP: enumeration presolve (after probing): 0 rows, 0 solutions, 0 fixed, 0 bounds tightened, 0 equivalent pairs, 0 new conflict pairs (0.00s)
+MIP: probing: equivalence pass with implications: 0 pairs found (0.01s), not used
+MIP: probing: 170 of 170 binaries probed (1 passes), 0 fixed, 0 bounds tightened, 10 implications (0.01s, cpu 0.00s, work 0, pwork 290708, chg 0)
+MIP: probing: PREPAR 1 threads, 3 windows, 170 of 170 probes from the windows
+MIP: probing: 0 equivalent binary pairs
+MIP: ENUM_WHERE=loop: round 1: 0 fixed, 0 tightened, 0 new equivalent pairs, 0 new conflict pairs (0.01s)
+MIP: presolve: 14 dominated binaries fixed (0.00s)
+MIP: presolve: the dominated binary fixings dropped (14 < 0.1 x 1440 free columns)
+MIP: presolve: sparsified 149 rows (late)
+MIP: sparsify-late stats m 822 n 2298 bincols 170 changed 149 binonly 0 shrunk<=1 0 nnz 3434 -> 3285 gate 0.000 (f 0.000 b 0.000)
+MIP: presolve: DUALEQ made 1 rows equations (1 with two columns) (late, 0.00s)
+MIP: presolve: TREE2_FORCEQ added 1 doubleton equalities from forcing rows (0.00s)
+MIP: presolve: FORCEQ_INT added 0 doubleton equalities from forcing rows on a 0-1 column (0.00s)
+MIP: presolve: rows 822 -> 821, free columns 1440 -> 1439, nonzeros 3434 -> 3432, postsolve steps 1 (parallel columns merged: 0 integer, 0 continuous)
+MIP: probing: skipped (PROBREP/PREMARG r: the last probing found nothing and only rows or narrower bounds changed since; 10 implications and 1288 implied bounds kept)
+MIP: ENUM_WHERE=loop: round 1: 0 fixed, 0 tightened, 0 new equivalent pairs, 0 new conflict pairs (0.00s)
+MIP: presolve: 14 dominated binaries fixed (0.00s)
+MIP: presolve: the dominated binary fixings dropped (14 < 0.1 x 1439 free columns)
+MIP: presolve: DUALEQ: presolve again: rows 822 -> 821, free columns 1440 -> 1439 (reduction 0.0012, min 0)
+HNFPRE: round 0 eq 231 int_eq 0 rat_skip 0 comps 0 done 0 gave_up 0 cols 0 rank 0 fixes 0 congs 0 (gen 0, tighten 0, max_mod 0) infeasible false (0.000s) gave_up_why 0/0/0
+HNFPRE: round 0 tightened 0 columns
+CUTMIX clique edges total 10 rows 0 implonly 10 implpairs 10 bin 170
+MIP: clique extension: 0 rows extended, 0 nonzeros added, 0 columns fixed, 0 duplicate and 0 dominated rows removed (10 edges, 0.00s)
+MIP: ROWCLEAN: dropped 0 of 821 rows implied by the column bounds (0.000s)
+MIP: SMS: 0 machines (0 jobs), 0 position rows added
+MIP: DEPEQ: equations 231 (nonzeros 1143), independent 231, freed in the LP 0 (0.000s, work 1234), rows [], gain bound 1.143e3 nnz, limit Some(0.0059692726686832774)
+MIP: DEPDROP s: no dependent equations (0.000s)
+MIP: ROWDOM: stopped by the efficiency bound is below the presolve marginal efficiency after 0 pairs (0.000s, expected Some(0.0005013062421991617)s by the measured seconds per tick, time left Some(59.948125024))
+MIP: symmetry: SYMSIGN true SYMSCALE false: flipped 91, scaled 0, tie rows doubled 0 of 821 rows for the detection
+MIP: symmetry: refinement 0.00s, work 59898 (ENOMOTO_MIP_HO6_SYMWORK: not counted in the caps)
+MIP: symmetry: refinements stopped by the iteration cap 0 of 1 (ENOMOTO_MIP_HO6_SYMREFINE true)
+MIP: symmetry: none (0.00s, work 59898, search 0, verify 0, detect 0.00s, refine 0.00s, log work 132630)
+MIP: objective step with implied integers: None (without: None); costed non-integer columns 1269 (e.g. [(2, 43.650000999999996, 0.0, 1.0, 3), (3, 43.650000999999996, 0.0, 1.0, 3), (4, 43.650000999999996, 0.0, 1.0, 3), (5, 43.650000999999996, 0.0, 1.0, 3), (6, 43.650000999999996, 0.0, 1.0, 3)])
+MIP: OBJINT c: lattice None (offset 1.4208100100e3), step None
+MIP: fixed-charge check: vb rows 16 of 821, continuous with vb 16 of 1269
+MIP: oneopt improved 1.0855920074e4 -> 1.0847600073e4
+MIP: fixed-integer LP dual check: c x 9.4267900630e3, dual bound -1.6001365270e7 -> solve
+MIP: fixed-integer LP improved incumbent 1.0847600073e4 -> 9.4092100510e3
+MIP:   global fixed integers 0 of 170 (newly 0 since the root LP)
+MIP: new incumbent 9.4092100510e3 at node 0 (0.01s) [tree]
+MIP: feasibility jump found a solution (0.01s)
+MIP: root LP basis from the presolve LP probing: none
+MIP: solving the root LP (0.01s)
+MIP: root LP 6.6371880269e3 (546 iters, 0.02s)
+MIP: root LP size: rows 821, free columns 1439, nonzeros 3432
+MIP: root LP work: 0.013860 tick-s (546 iters, 0.007s)
+MIP: LCGGAP: root LP dual degeneracy d 0.0000 (basic + zero reduced cost / rows 0.4726)
+MIP: fixed-charge check: vb rows 16 of 821, continuous with vb 16 of 1269
+MIP: fixed-charge check: vb rows 16 of 821, continuous with vb 16 of 1269
+CUTMIX types restarts 0 m 821 n 1439 vbrow 0.019 vbcol 0.013 fc 0 fcnode 0 cont 0.882 genint 0.000 knap 0.012 knaptight 1.000 knapgub 0.000 knapgubcol 0.000 mixknap 0.012 setp 0.000 introw 0.000 intsmall 0.000 flow 0.281
+CLQSIG s 0.0031 sp 0.0000 ed 0.0124 fr 0.0000 vi 0.0000 (rows 821 bin 170 edges 10 frac 38) a 1.8 b 0.41 f 0.3247
+MIP: clique sigmoid: f 0.3247, clique cuts per root round 32
+MIP: fixed-charge check: vb rows 16 of 821, continuous with vb 16 of 1269
+MIP: robust cut LP cap: size false, double false, progress true
+MIP: fixed-charge check: vb rows 16 of 821, continuous with vb 16 of 1269
+MIP: fixed-charge check: vb rows 16 of 821, continuous with vb 16 of 1269
+MCF detect: rows 821 cols 2298 | flow cands 811 flow rows 368 commodities 5 cap cands 82 arcs 82 nodes 317 incons 1.75 undirected | fail 'inconsistent' | networks [] fc_network false | repaired 0 (base fail '') | hidden 0 nets 0 nodes, incons dropped 0 | 0.001s
+MIP: cut selection probe: compared at 1 rounds (after round 1), probe wall 0.02s (budget 3.0s)
+MIP: cut selection probe (6 rounds): default 9 cuts gain 7.517642e0 (0.01s), pool 3 cuts gain 2.909552e1 (0.01s) -> pool (rule rate, probe 0.02s in total, 0.04s)
+MIP: cut round 0: 3 cuts (of 122, sep 0.01s, LP 36 iters), LP rows 824 (cut rows mean nnz 13), obj 6.6662835510e3 (0.05s)
+MIP: OBJPROBE r: round 0: randomized rounding none (incumbent Some(9409.210050999944) -> Some(9409.210050999944), 0.00s, 0.05s)
+MIP: cut round 1: root cut time cap check: clock 0.010s of cap 6.00s (min rounds 8)
+MIP: cut round 1: 11 cuts (of 121, sep 0.01s, LP 35 iters), LP rows 834 (cut rows mean nnz 21), obj 6.6689956294e3 (0.05s)
+MIP:   global fixed integers 0 of 170 (newly 0 since the root LP)
+MIP: new incumbent 6.9195500361e3 at node 0 (0.06s) [tree]
+MIP: OBJPROBE r: round 1: randomized rounding found a solution (incumbent Some(9409.210050999944) -> Some(6919.550036064566), 0.00s, 0.06s)
+MIP: OBJPROBE p: round 1: gap 3.621e-2, 54 probed, 0 fixed, 0 fixed by reduced costs, LP 6.6689956294e3 -> 6.6689956294e3 (None), cutoff 6.9195500291e3 (0.00s, total 0.00s, 0.06s)
+MIP: cut round 2: root cut time cap check: clock 0.024s of cap 6.00s (min rounds 8)
+MIP: cut round 2: 10 cuts (of 146, sep 0.01s, LP 71 iters), LP rows 836 (cut rows mean nnz 21), obj 6.6820621029e3 (0.07s)
+MIP: OBJPROBE r: round 2: randomized rounding none (incumbent Some(6919.550036064566) -> Some(6919.550036064566), 0.00s, 0.08s)
+MIP: OBJPROBE p: round 2: gap 3.432e-2, 20 probed, 0 fixed, 0 fixed by reduced costs, LP 6.6820621029e3 -> 6.6820621029e3 (None), cutoff 6.9195500291e3 (0.00s, total 0.00s, 0.08s)
+MIP: cut round 3: root cut time cap check: clock 0.042s of cap 6.00s (min rounds 8)
+MIP: cut round 3: 10 cuts (of 184, sep 0.01s, LP 42 iters), LP rows 839 (cut rows mean nnz 14), obj 6.6860441919e3 (0.09s)
+MIP: OBJPROBE r: round 3: randomized rounding none (incumbent Some(6919.550036064566) -> Some(6919.550036064566), 0.00s, 0.09s)
+MIP: OBJPROBE p: round 3: gap 3.375e-2, 5 probed, 0 fixed, 0 fixed by reduced costs, LP 6.6860441919e3 -> 6.6860441919e3 (None), cutoff 6.9195500291e3 (0.00s, total 0.00s, 0.09s)
+MIP: cut round 4: root cut time cap check: clock 0.061s of cap 6.00s (min rounds 8)
+MIP: cut round 4: 9 cuts (of 178, sep 0.02s, LP 48 iters), LP rows 841 (cut rows mean nnz 16), obj 6.6926648196e3 (0.12s)
+MIP: OBJPROBE r: round 4: randomized rounding none (incumbent Some(6919.550036064566) -> Some(6919.550036064566), 0.00s, 0.12s)
+MIP: cut round 5: root cut time cap check: clock 0.082s of cap 6.00s (min rounds 8)
+MIP: cut round 5: 9 cuts (of 178, sep 0.02s, LP 43 iters), LP rows 844 (cut rows mean nnz 16), obj 6.6991677389e3 (0.14s)
+MIP: OBJPROBE r: round 5: randomized rounding none (incumbent Some(6919.550036064566) -> Some(6919.550036064566), 0.00s, 0.14s)
+MIP: cut round 6: root cut time cap check: clock 0.100s of cap 6.00s (min rounds 8)
+MIP: cut round 6: 8 cuts (of 159, sep 0.02s, LP 31 iters), LP rows 848 (cut rows mean nnz 16), obj 6.7037275373e3 (0.16s)
+MIP: OBJPROBE r: round 6: randomized rounding none (incumbent Some(6919.550036064566) -> Some(6919.550036064566), 0.00s, 0.17s)
+MIP: cut round 7: root cut time cap check: clock 0.119s of cap 6.00s (min rounds 8)
+MIP: cut round 7: 7 cuts (of 170, sep 0.02s, LP 35 iters), LP rows 849 (cut rows mean nnz 16), obj 6.7062706721e3 (0.19s)
+MIP: OBJPROBE r: round 7: randomized rounding none (incumbent Some(6919.550036064566) -> Some(6919.550036064566), 0.00s, 0.19s)
+MIP: cut round 8: root cut time cap check: clock 0.136s of cap 6.00s (min rounds 8)
+MIP: cut round 8: 7 cuts (of 157, sep 0.02s, LP 14 iters), LP rows 847 (cut rows mean nnz 16), obj 6.7068120577e3 (0.21s)
+MIP: OBJPROBE r: round 8: randomized rounding none (incumbent Some(6919.550036064566) -> Some(6919.550036064566), 0.00s, 0.21s)
+MIP: cut round 9: root cut time cap check: clock 0.153s of cap 6.00s (min rounds 8)
+MIP: cut round 9: 6 cuts (of 166, sep 0.01s, LP 8 iters), LP rows 849 (cut rows mean nnz 16), obj 6.7071429839e3 (0.23s)
+MIP: OBJPROBE r: round 9: randomized rounding none (incumbent Some(6919.550036064566) -> Some(6919.550036064566), 0.00s, 0.23s)
+MIP: cut round 10: root cut time cap check: clock 0.174s of cap 6.00s (min rounds 8)
+MIP: cut round 10: mpsep gate: optimal face width 0 (threshold 410, 821 rows) -> narrow; stop
+MIP: cut round 10: 7 cuts (of 55, sep 0.01s, LP 12 iters), LP rows 849 (cut rows mean nnz 17), obj 6.7078270239e3 (0.24s)
+MIP: cut round 11: root cut time cap check: clock 0.184s of cap 6.00s (min rounds 8)
+MIP: cut round 11: 6 cuts (of 165, sep 0.01s, LP 14 iters), LP rows 852 (cut rows mean nnz 16), obj 6.7085730007e3 (0.25s)
+MIP: cut round 12: root cut time cap check: clock 0.198s of cap 6.00s (min rounds 8)
+MIP: cut round 12: 6 cuts (of 174, sep 0.01s, LP 34 iters), LP rows 853 (cut rows mean nnz 17), obj 6.7101191425e3 (0.27s)
+MIP: cut round 13: root cut time cap check: clock 0.216s of cap 6.00s (min rounds 8)
+MIP: cut round 13: 8 cuts (of 176, sep 0.01s, LP 15 iters), LP rows 852 (cut rows mean nnz 15), obj 6.7105143302e3 (0.28s)
+MIP: cut round 14: root cut time cap check: clock 0.233s of cap 6.00s (min rounds 8)
+MIP: cut round 14: 8 cuts (of 57, sep 0.01s, LP 30 iters), LP rows 854 (cut rows mean nnz 16), obj 6.7114475274e3 (0.29s)
+MIP: cut round 15: root cut time cap check: clock 0.244s of cap 6.00s (min rounds 8)
+MIP: cut round 15: 4 cuts (of 144, sep 0.01s, LP 11 iters), LP rows 851 (cut rows mean nnz 17), obj 6.7115573408e3 (0.31s)
+MIP: cut round 16: root cut time cap check: clock 0.262s of cap 6.00s (min rounds 8)
+MIP: cut round 16: 2 cuts (of 34, sep 0.01s, LP 18 iters), LP rows 850 (cut rows mean nnz 17), obj 6.7124523416e3 (0.31s)
+MIP: cut round 17: root cut time cap check: clock 0.272s of cap 6.00s (min rounds 8)
+MIP: cut round 17: 4 cuts (of 166, sep 0.01s, LP 9 iters), LP rows 850 (cut rows mean nnz 16), obj 6.7126982268e3 (0.33s)
+MIP: cut round 18: root cut time cap check: clock 0.290s of cap 6.00s (min rounds 8)
+MIP: cut round 18: 2 cuts (of 40, sep 0.01s, LP 6 iters), LP rows 851 (cut rows mean nnz 16), obj 6.7127226211e3 (0.34s)
+MIP: cut round 19: root cut time cap check: clock 0.300s of cap 6.00s (min rounds 8)
+MIP: cut round 19: 2 cuts (of 34, sep 0.01s, LP 7 iters), LP rows 853 (cut rows mean nnz 16), obj 6.7130123109e3 (0.34s)
+MIP: cut round 20: root cut time cap check: clock 0.310s of cap 6.00s (min rounds 8)
+MIP: cut round 20: 1 cuts (of 31, sep 0.01s, LP 2 iters), LP rows 851 (cut rows mean nnz 16), obj 6.7130172252e3 (0.35s)
+MIP: cut round 21: root cut time cap check: clock 0.321s of cap 6.00s (min rounds 8)
+MIP: cut round 21: 1 cuts (of 28, sep 0.01s, LP 6 iters), LP rows 851 (cut rows mean nnz 29), obj 6.7131902892e3 (0.36s)
+MIP: cut round 22: root cut time cap check: clock 0.332s of cap 6.00s (min rounds 8)
+MIP: cut round 22: 1 cuts (of 27, sep 0.03s, LP 7 iters), LP rows 851 (cut rows mean nnz 42), obj 6.7132659372e3 (0.39s)
+MIP: cut round 23: root cut time cap check: clock 0.379s of cap 6.00s (min rounds 8)
+MIP: cut round 23: 5 cuts (of 37, sep 0.05s, LP 12 iters), LP rows 854 (cut rows mean nnz 40), obj 6.7133173143e3 (0.44s)
+MIP: mpsep: 0 rounds with extra points, 0 points, 0 extra candidates, chosen 0 cuts (0 do not cut x*), 0.000s
+SEP cmirdelta: calls 2880 with_new 514 new_deltas 1542 wins 82 (g 0 c 77 l 5, no_old 0) mean_gain 1.394 cands_new 82 chosen 17/137 eff_new 0.0136 eff_all 0.0489 time 0.003s
+MIP: cut loop done: 137 cuts added, 29 in LP, pool 379 cuts (6583 nonzeros), obj 6.6371880269e3 -> 6.7133173143e3
+MIP: LMBOOST: not used (Local-MIP improvements 0, last at 0.00s, incumbent only from the FJ thread false, gap 0.030, 0.44s)
+MIP: early root reduced costs stored (0 newly fixed integer columns, 0.44s)
+MIP: ROOTCAP h: root heuristics budget 262.75s, 105.10s each (root LP 0.01s in ticks, weight 0.011, remaining 59.51s, 0.44s)
+MIP: root heuristic simple rounding: none (0.00s)
+MIP: root heuristic ZI round: none (0.00s)
+MIP: root heuristic rounding: none (0.00s)
+MIP: root heuristic shifting: none (0.00s)
+MIP: root heuristic int shifting: none (0.00s)
+MIP: root heuristic randomized rounding: none (0.00s)
+MIP:   interior rounding: 1 interior points, vertex true (0.02s)
+MIP:   interior rounding: 1 rounded points tried, found false
+MIP: root heuristic interior rounding: none (0.02s)
+MIP:   root reduced cost: 70 lurking bounds, fixing rate 0.41, free columns 0.5957
+CUTMIX clique edges total 46 rows 21 implonly 25 implpairs 61 bin 99
+MIP: fixed-charge check: vb rows 12 of 556, continuous with vb 12 of 765
+CUTMIX clique edges total 12 rows 3 implonly 9 implpairs 16 bin 75
+MIP: fixed-charge check: vb rows 10 of 417, continuous with vb 10 of 582
+MIP:   sub-MIP: 1369 free columns of 2298, status NodeLimit, nodes 51, objective Some(6819.750026000226), 1.33s, 2824 LP iterations, TICKS cpu 1.734 lp 8018706 prop 511681 sep 35257227 pre 184212 heur 0 node 1101234 lpit 11255 lu 77966306 lum 21213394
+MIP: fixed-integer LP dual check: c x 5.3989400160e3, dual bound 5.2925073043e3 -> solve
+MIP:   global fixed integers 0 of 170 (newly 0 since the root LP)
+MIP: new incumbent 6.8197500260e3 at node 0 (1.79s) [root reduced cost]
+MIP: root heuristic root reduced cost: found (1.33s)
+CUTMIX clique edges total 87 rows 51 implonly 36 implpairs 167 bin 81
+MIP: fixed-charge check: vb rows 30 of 114, continuous with vb 23 of 39
+CUTMIX clique edges total 58 rows 38 implonly 20 implpairs 115 bin 63
+MIP: fixed-charge check: vb rows 29 of 98, continuous with vb 21 of 30
+MIP:   sub-MIP: 415 free columns of 2298, status NodeLimit, nodes 53, objective Some(6776.77000999989), 0.24s, 3049 LP iterations, TICKS cpu 0.166 lp 859181 prop 432368 sep 612578 pre 51296 heur 0 node 230864 lpit 4449 lu 16542403 lum 3330092
+MIP: fixed-integer LP dual check: c x 5.3559600000e3, dual bound 5.2925073043e3 -> solve
+MIP:   global fixed integers 2 of 170 (newly 2 since the root LP)
+MIP: new incumbent 6.7767700100e3 at node 0 (2.03s) [LP face]
+MIP:   LP face: 70 of 170 integer columns fixed, found true
+MIP: root heuristic LP face: found (0.24s)
+CUTMIX clique edges total 20 rows 10 implonly 10 implpairs 31 bin 90
+MIP: fixed-charge check: vb rows 17 of 513, continuous with vb 17 of 694
+CUTMIX clique edges total 10 rows 2 implonly 8 implpairs 12 bin 67
+MIP: fixed-charge check: vb rows 8 of 397, continuous with vb 8 of 555
+MIP:   sub-MIP: 1359 free columns of 2298, status NodeLimit, nodes 51, objective Some(6752.710015000105), 1.21s, 2479 LP iterations, TICKS cpu 1.629 lp 5068215 prop 561842 sep 40214125 pre 277838 heur 0 node 491016 lpit 6707 lu 51242856 lum 12410245
+MIP: fixed-integer LP dual check: c x 5.3319000050e3, dual bound 5.2925073043e3 -> solve
+MIP:   global fixed integers 12 of 170 (newly 12 since the root LP)
+MIP: new incumbent 6.7527100150e3 at node 0 (3.24s) [RENS]
+MIP:   SUBFIX RENS try 1: target 0.39, fixing rate 0.46, depth 64, 0 backtracks, 90 free integer columns of 168, status Some(NodeLimit), nodes 51, accepted true, 1.21s (dive+sub 1.21s)
+MIP: root heuristic RENS: found (1.21s)
+MIP:   RINS (HiGHS fill): fixing rate 0.55 from agreeing columns, 0.55 after fill (168 free integer columns)
+CUTMIX clique edges total 14 rows 5 implonly 9 implpairs 20 bin 76
+MIP: fixed-charge check: vb rows 10 of 480, continuous with vb 10 of 638
+CUTMIX clique edges total 11 rows 3 implonly 8 implpairs 14 bin 59
+MIP: fixed-charge check: vb rows 7 of 387, continuous with vb 7 of 543
+MIP:   sub-MIP: 1345 free columns of 2298, status NodeLimit, nodes 52, objective Some(6835.129969262052), 0.50s, 2231 LP iterations, TICKS cpu 0.493 lp 5251601 prop 1459560 sep 1876720 pre 82245 heur 0 node 839871 lpit 8759 lu 43925466 lum 14428104
+MIP: root heuristic RINS: none (0.50s)
+MIP: after root heuristics: incumbent Some(6752.710015000106) (3.74s)
+MIP: root objective probing: skipped (gap 5.834e-3 (LP 6.7133173143e3, incumbent 6.7527100150e3), 75 fractional binaries)
+MIP: GAP1 u: LP probing skipped (gap 5.834e-3)
+MIP: restart check: newly fixed 12, integer columns 170, free at the root 170, threshold 1.7, root LP 0.01s
+MIP: RSTCRIT n: restart skipped (newly fixed columns hold 28 of 3432 nonzeros, 0.8% < 5.0%)
+TRSTAT: tree start outer 3.79 solve 3.74 restarts 0 lb 6.6371880269e3 ub 6.7527100150e3
+MIP:     3.74s nodes        1 open       0 lb inf ub 6.75271002e3 lp_iters 1401 sb_iters 0 sb_lps 0 sb_secs 0.00 node_iters 0 (first 0, lps 0) heur_iters 10891 dive_iters 0 lp_rows 850 node_cut_secs 0.00
+MIP: GLOBALFIX a: root node (restart 0): 1 integer bounds made global, newly fixed integers 12 -> 13 (3.91s)
+MIP: GFRST: restart check again after the root node (13 newly fixed integer columns, 3.91s)
+MIP: restart check: newly fixed 13, integer columns 170, free at the root 170, threshold 1.7, root LP 0.01s
+MIP: RSTCRIT n: restart skipped (newly fixed columns hold 30 of 3432 nonzeros, 0.9% < 5.0%)
+MIP: LCGBANK: q 0.0001 (f 0.5000 d 0.0002 c -) w 1.000 -> LCG for 0.00s (bank 0.00s), hit false; LCG hits/n 0/1 tree 1/1; LCG 0.0s of 0.2s (4.07s)
+MIP: fixed-integer LP dual check: c x 5.3319000050e3, dual bound 5.2694228776e3 -> solve
+MIP: fixed-integer LP dual check: c x 5.1266699988e3, dual bound 5.2694228776e3 -> skip
+MIP: fixed-integer LP dual check: c x 5.0402399971e3, dual bound 5.2694228776e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8350099909e3, dual bound 5.2694228776e3 -> skip
+MIP: fixed-integer LP dual check: c x 5.3761299995e3, dual bound 5.2694228776e3 -> solve
+MIP: fixed-integer LP: Infeasible (27 iters)
+MIP: fixed-integer LP dual check: c x 5.1708999933e3, dual bound 5.2694228776e3 -> skip
+MIP: fixed-integer LP dual check: c x 5.0844699916e3, dual bound 5.2694228776e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8792399854e3, dual bound 5.2694228776e3 -> skip
+MIP: fixed-integer LP dual check: c x 5.1522199978e3, dual bound 5.3144378561e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8605599899e3, dual bound 5.3144378561e3 -> skip
+MIP: fixed-integer LP dual check: c x 5.1964499923e3, dual bound 5.3144378561e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.9047899844e3, dual bound 5.3144378561e3 -> skip
+MIP: fixed-integer LP dual check: c x 5.1522199978e3, dual bound 5.2787703652e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.9469899916e3, dual bound 5.2787703652e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8605599899e3, dual bound 5.2787703652e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6553299837e3, dual bound 5.2787703652e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.9725399906e3, dual bound 5.3237853437e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6808799827e3, dual bound 5.3237853437e3 -> skip
+MIP: fixed-integer LP dual check: c x 5.3539890063e3, dual bound 5.2694228776e3 -> solve
+MIP: fixed-integer LP dual check: c x 5.1487590001e3, dual bound 5.2694228776e3 -> skip
+MIP: fixed-integer LP dual check: c x 5.0623289984e3, dual bound 5.2694228776e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8570989922e3, dual bound 5.2694228776e3 -> skip
+MIP: fixed-integer LP dual check: c x 5.3982190009e3, dual bound 5.2694228776e3 -> solve
+MIP: fixed-integer LP: Infeasible (27 iters)
+MIP: fixed-integer LP dual check: c x 5.1929889947e3, dual bound 5.2694228776e3 -> skip
+MIP: fixed-integer LP dual check: c x 5.1065589930e3, dual bound 5.2694228776e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.9013289868e3, dual bound 5.2694228776e3 -> skip
+MIP: fixed-integer LP dual check: c x 5.1743089991e3, dual bound 5.3144378561e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8826489912e3, dual bound 5.3144378561e3 -> skip
+MIP: fixed-integer LP dual check: c x 5.2185389937e3, dual bound 5.3144378561e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.9268789858e3, dual bound 5.3144378561e3 -> skip
+MIP: fixed-integer LP dual check: c x 5.1743089991e3, dual bound 5.2787703652e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.9690789929e3, dual bound 5.2787703652e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8826489912e3, dual bound 5.2787703652e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6774189850e3, dual bound 5.2787703652e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.9946289919e3, dual bound 5.3237853437e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.7029689840e3, dual bound 5.3237853437e3 -> skip
+MIP: fixed-integer LP dual check: c x 5.3539890063e3, dual bound 5.2694228776e3 -> solve
+MIP: fixed-integer LP dual check: c x 5.1487590001e3, dual bound 5.2694228776e3 -> skip
+MIP: fixed-integer LP dual check: c x 5.0623289984e3, dual bound 5.2694228776e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8570989922e3, dual bound 5.2694228776e3 -> skip
+MIP: fixed-integer LP dual check: c x 5.3982190009e3, dual bound 5.2694228776e3 -> solve
+MIP: fixed-integer LP: Infeasible (27 iters)
+MIP: fixed-integer LP dual check: c x 5.1929889947e3, dual bound 5.2694228776e3 -> skip
+MIP: fixed-integer LP dual check: c x 5.1065589930e3, dual bound 5.2694228776e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.9013289868e3, dual bound 5.2694228776e3 -> skip
+MIP: fixed-integer LP dual check: c x 5.1743089991e3, dual bound 5.3144378561e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8826489912e3, dual bound 5.3144378561e3 -> skip
+MIP: fixed-integer LP dual check: c x 5.2185389937e3, dual bound 5.3144378561e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.9268789858e3, dual bound 5.3144378561e3 -> skip
+MIP: fixed-integer LP dual check: c x 5.1743089991e3, dual bound 5.2787703652e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.9690789929e3, dual bound 5.2787703652e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8826489912e3, dual bound 5.2787703652e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6774189850e3, dual bound 5.2787703652e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.9946289919e3, dual bound 5.3237853437e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.7029689840e3, dual bound 5.3237853437e3 -> skip
+MIP: fixed-integer LP dual check: c x 5.3319000050e3, dual bound 5.2694228776e3 -> solve
+MIP: fixed-integer LP dual check: c x 5.1266699988e3, dual bound 5.2694228776e3 -> skip
+MIP: fixed-integer LP dual check: c x 5.0402399971e3, dual bound 5.2694228776e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8350099909e3, dual bound 5.2694228776e3 -> skip
+MIP: fixed-integer LP dual check: c x 5.3761299995e3, dual bound 5.2694228776e3 -> solve
+MIP: fixed-integer LP: Infeasible (27 iters)
+MIP: fixed-integer LP dual check: c x 5.1708999933e3, dual bound 5.2694228776e3 -> skip
+MIP: fixed-integer LP dual check: c x 5.0844699916e3, dual bound 5.2694228776e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8792399854e3, dual bound 5.2694228776e3 -> skip
+MIP: fixed-integer LP dual check: c x 5.1522199978e3, dual bound 5.3144378561e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8605599899e3, dual bound 5.3144378561e3 -> skip
+MIP: fixed-integer LP dual check: c x 5.1964499923e3, dual bound 5.3144378561e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.9047899844e3, dual bound 5.3144378561e3 -> skip
+MIP: fixed-integer LP dual check: c x 5.1522199978e3, dual bound 5.2787703652e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.9469899916e3, dual bound 5.2787703652e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8605599899e3, dual bound 5.2787703652e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6553299837e3, dual bound 5.2787703652e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.9725399906e3, dual bound 5.3237853437e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6808799827e3, dual bound 5.3237853437e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.9368399957e3, dual bound 5.2694228776e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.7316099895e3, dual bound 5.2694228776e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.9810699902e3, dual bound 5.2694228776e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.7758399840e3, dual bound 5.2694228776e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.7571599885e3, dual bound 5.3144378561e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8013899830e3, dual bound 5.3144378561e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.7571599885e3, dual bound 5.2787703652e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.5519299823e3, dual bound 5.2787703652e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.5774799813e3, dual bound 5.3237853437e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.9589289970e3, dual bound 5.2694228776e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.7536989908e3, dual bound 5.2694228776e3 -> skip
+MIP: fixed-integer LP dual check: c x 5.0031589916e3, dual bound 5.2694228776e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.7979289854e3, dual bound 5.2694228776e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.7792489898e3, dual bound 5.3144378561e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8234789844e3, dual bound 5.3144378561e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.7792489898e3, dual bound 5.2787703652e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.5740189836e3, dual bound 5.2787703652e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.5995689826e3, dual bound 5.3237853437e3 -> skip
+MIP: fixed-integer LP dual check: c x 5.0548099971e3, dual bound 5.2694228776e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8495799909e3, dual bound 5.2694228776e3 -> skip
+MIP: fixed-integer LP dual check: c x 5.0990399916e3, dual bound 5.2694228776e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8938099854e3, dual bound 5.2694228776e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8751299899e3, dual bound 5.3144378561e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.9193599844e3, dual bound 5.3144378561e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8751299899e3, dual bound 5.2787703652e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6698999837e3, dual bound 5.2787703652e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6954499827e3, dual bound 5.3237853437e3 -> skip
+MIP: fixed-integer LP dual check: c x 5.0768989984e3, dual bound 5.2694228776e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8716689922e3, dual bound 5.2694228776e3 -> skip
+MIP: fixed-integer LP dual check: c x 5.1211289930e3, dual bound 5.2694228776e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.9158989868e3, dual bound 5.2694228776e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8972189912e3, dual bound 5.3144378561e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.9414489858e3, dual bound 5.3144378561e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8972189912e3, dual bound 5.2787703652e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6919889850e3, dual bound 5.2787703652e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.7175389840e3, dual bound 5.3237853437e3 -> skip
+MIP: fixed-integer LP dual check: c x 5.0957499918e3, dual bound 5.2694228776e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8905199856e3, dual bound 5.2694228776e3 -> skip
+MIP: fixed-integer LP dual check: c x 5.1399799864e3, dual bound 5.2694228776e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.9347499802e3, dual bound 5.2694228776e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.9160699846e3, dual bound 5.3144378561e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.9602999792e3, dual bound 5.3144378561e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.9160699846e3, dual bound 5.2787703652e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.7108399784e3, dual bound 5.2787703652e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.7363899774e3, dual bound 5.3237853437e3 -> skip
+MIP: fixed-integer LP dual check: c x 5.1178389932e3, dual bound 5.2694228776e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.9126089870e3, dual bound 5.2694228776e3 -> skip
+MIP: fixed-integer LP dual check: c x 5.1620689877e3, dual bound 5.2694228776e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.9568389815e3, dual bound 5.2694228776e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.9381589860e3, dual bound 5.3144378561e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.9823889805e3, dual bound 5.3144378561e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.9381589860e3, dual bound 5.2787703652e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.7329289797e3, dual bound 5.2787703652e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.7584789787e3, dual bound 5.3237853437e3 -> skip
+MIP: fixed-integer LP dual check: c x 5.0625199937e3, dual bound 5.2694228776e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8572899875e3, dual bound 5.2694228776e3 -> skip
+MIP: fixed-integer LP dual check: c x 5.1067499882e3, dual bound 5.2694228776e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.9015199820e3, dual bound 5.2694228776e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8828399865e3, dual bound 5.3144378561e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.9270699810e3, dual bound 5.3144378561e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8828399864e3, dual bound 5.2787703652e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6776099802e3, dual bound 5.2787703652e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.7031599792e3, dual bound 5.3237853437e3 -> skip
+MIP: fixed-integer LP dual check: c x 5.0846089950e3, dual bound 5.2694228776e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8793789888e3, dual bound 5.2694228776e3 -> skip
+MIP: fixed-integer LP dual check: c x 5.1288389895e3, dual bound 5.2694228776e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.9236089833e3, dual bound 5.2694228776e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.9049289878e3, dual bound 5.3144378561e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.9491589823e3, dual bound 5.3144378561e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.9049289878e3, dual bound 5.2787703652e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6996989816e3, dual bound 5.2787703652e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.7252489806e3, dual bound 5.3237853437e3 -> skip
+MIP: fixed-integer LP dual check: c x 5.3651799955e3, dual bound 5.3131195240e3 -> solve
+MIP: fixed-integer LP: Infeasible (16 iters)
+MIP: fixed-integer LP dual check: c x 5.1599499893e3, dual bound 5.3131195240e3 -> skip
+MIP: fixed-integer LP dual check: c x 5.0735199876e3, dual bound 5.3131195240e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8682899814e3, dual bound 5.3131195240e3 -> skip
+MIP: fixed-integer LP dual check: c x 5.1854999883e3, dual bound 5.3581345025e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8938399804e3, dual bound 5.3581345025e3 -> skip
+MIP: fixed-integer LP dual check: c x 5.3872689969e3, dual bound 5.3131195240e3 -> solve
+MIP: fixed-integer LP: Infeasible (16 iters)
+MIP: fixed-integer LP dual check: c x 5.1820389907e3, dual bound 5.3131195240e3 -> skip
+MIP: fixed-integer LP dual check: c x 5.0956089890e3, dual bound 5.3131195240e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8903789828e3, dual bound 5.3131195240e3 -> skip
+MIP: fixed-integer LP dual check: c x 5.2075889897e3, dual bound 5.3581345025e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.9159289818e3, dual bound 5.3581345025e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.9701199862e3, dual bound 5.3131195240e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.7648899800e3, dual bound 5.3131195240e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.7904399790e3, dual bound 5.3581345025e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.9922089876e3, dual bound 5.3131195240e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.7869789814e3, dual bound 5.3131195240e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8125289804e3, dual bound 5.3581345025e3 -> skip
+MIP: fixed-integer LP dual check: c x 5.0880899876e3, dual bound 5.3131195240e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8828599814e3, dual bound 5.3131195240e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.9084099804e3, dual bound 5.3581345025e3 -> skip
+MIP: fixed-integer LP dual check: c x 5.1101789890e3, dual bound 5.3131195240e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.9049489828e3, dual bound 5.3131195240e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.9304989818e3, dual bound 5.3581345025e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.9922099860e3, dual bound 5.3131195240e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.7869799798e3, dual bound 5.3131195240e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8125299788e3, dual bound 5.3581345025e3 -> skip
+MIP: fixed-integer LP dual check: c x 5.0142989874e3, dual bound 5.3131195240e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8090689812e3, dual bound 5.3131195240e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8346189802e3, dual bound 5.3581345025e3 -> skip
+MIP: fixed-integer LP dual check: c x 5.3283799946e3, dual bound 5.3131195240e3 -> solve
+MIP: fixed-integer LP: Infeasible (16 iters)
+MIP: fixed-integer LP dual check: c x 5.1231499884e3, dual bound 5.3131195240e3 -> skip
+MIP: fixed-integer LP dual check: c x 5.0367199867e3, dual bound 5.3131195240e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8314899805e3, dual bound 5.3131195240e3 -> skip
+MIP: fixed-integer LP dual check: c x 5.1486999874e3, dual bound 5.3581345025e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8570399795e3, dual bound 5.3581345025e3 -> skip
+MIP: fixed-integer LP dual check: c x 5.3504689959e3, dual bound 5.3131195240e3 -> solve
+MIP: fixed-integer LP: Infeasible (16 iters)
+MIP: fixed-integer LP dual check: c x 5.1452389897e3, dual bound 5.3131195240e3 -> skip
+MIP: fixed-integer LP dual check: c x 5.0588089880e3, dual bound 5.3131195240e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8535789818e3, dual bound 5.3131195240e3 -> skip
+MIP: fixed-integer LP dual check: c x 5.1707889887e3, dual bound 5.3581345025e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8791289808e3, dual bound 5.3581345025e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.9589799879e3, dual bound 5.3131195240e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.7537499817e3, dual bound 5.3131195240e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.7792999807e3, dual bound 5.3581345025e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.9810689892e3, dual bound 5.3131195240e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.7758389830e3, dual bound 5.3131195240e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8013889820e3, dual bound 5.3581345025e3 -> skip
+MIP: fixed-integer LP dual check: c x 5.1519099988e3, dual bound 5.2859323119e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8602499909e3, dual bound 5.2859323119e3 -> skip
+MIP: fixed-integer LP dual check: c x 5.1961399933e3, dual bound 5.2859323119e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.9044799854e3, dual bound 5.2859323119e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.9722299916e3, dual bound 5.2952797994e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6805699837e3, dual bound 5.2952797994e3 -> skip
+MIP: fixed-integer LP dual check: c x 5.1739990001e3, dual bound 5.2859323119e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8823389922e3, dual bound 5.2859323119e3 -> skip
+MIP: fixed-integer LP dual check: c x 5.2182289947e3, dual bound 5.2859323119e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.9265689868e3, dual bound 5.2859323119e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.9943189929e3, dual bound 5.2952797994e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.7026589850e3, dual bound 5.2952797994e3 -> skip
+MIP: fixed-integer LP dual check: c x 5.1483899884e3, dual bound 5.3296289583e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8567299805e3, dual bound 5.3296289583e3 -> skip
+MIP: fixed-integer LP dual check: c x 5.1704789897e3, dual bound 5.3296289583e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8788189818e3, dual bound 5.3296289583e3 -> skip
+MIP: fixed-integer LP dual check: c x 5.1851899893e3, dual bound 5.3296289583e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8935299814e3, dual bound 5.3296289583e3 -> skip
+MIP: fixed-integer LP dual check: c x 5.2072789907e3, dual bound 5.3296289583e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.9156189828e3, dual bound 5.3296289583e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.9157599856e3, dual bound 5.2859323119e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.9599899802e3, dual bound 5.2859323119e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.7360799784e3, dual bound 5.2952797994e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.9378489870e3, dual bound 5.2859323119e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.9820789815e3, dual bound 5.2859323119e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.7581689797e3, dual bound 5.2952797994e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8825299875e3, dual bound 5.2859323119e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.9267599820e3, dual bound 5.2859323119e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.7028499802e3, dual bound 5.2952797994e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.9046189888e3, dual bound 5.2859323119e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.9488489833e3, dual bound 5.2859323119e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.7249389816e3, dual bound 5.2952797994e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.7568499895e3, dual bound 5.2859323119e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8010799840e3, dual bound 5.2859323119e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.5771699823e3, dual bound 5.2952797994e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.7789389908e3, dual bound 5.2859323119e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8231689854e3, dual bound 5.2859323119e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.5992589836e3, dual bound 5.2952797994e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8748199909e3, dual bound 5.2859323119e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.9190499854e3, dual bound 5.2859323119e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6951399837e3, dual bound 5.2952797994e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8969089922e3, dual bound 5.2859323119e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.9411389868e3, dual bound 5.2859323119e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.7172289850e3, dual bound 5.2952797994e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8122199798e3, dual bound 5.3296289583e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8343089812e3, dual bound 5.3296289583e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.7789899817e3, dual bound 5.3296289583e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8010789830e3, dual bound 5.3296289583e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.7901299800e3, dual bound 5.3296289583e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8122189814e3, dual bound 5.3296289583e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.9080999814e3, dual bound 5.3296289583e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.9301889828e3, dual bound 5.3296289583e3 -> skip
+MIP: fixed-integer LP dual check: c x 5.0193500122e3, dual bound 5.2661382100e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8141200060e3, dual bound 5.2661382100e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.7276900043e3, dual bound 5.2661382100e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.5224599981e3, dual bound 5.2661382100e3 -> skip
+MIP: fixed-integer LP dual check: c x 5.0635800067e3, dual bound 5.2661382100e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8583500005e3, dual bound 5.2661382100e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.7719199988e3, dual bound 5.2661382100e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.5666899926e3, dual bound 5.2661382100e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8396700050e3, dual bound 5.3111531885e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.5480099971e3, dual bound 5.3111531885e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8838999995e3, dual bound 5.3111531885e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.5922399916e3, dual bound 5.3111531885e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8396700050e3, dual bound 5.2754856976e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6344399988e3, dual bound 5.2754856976e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.5480099971e3, dual bound 5.2754856976e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.3427799909e3, dual bound 5.2754856976e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6599899978e3, dual bound 5.3205006761e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.3683299899e3, dual bound 5.3205006761e3 -> skip
+MIP: fixed-integer LP dual check: c x 5.0414390135e3, dual bound 5.2661382100e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8362090073e3, dual bound 5.2661382100e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.7497790056e3, dual bound 5.2661382100e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.5445489994e3, dual bound 5.2661382100e3 -> skip
+MIP: fixed-integer LP dual check: c x 5.0856690081e3, dual bound 5.2661382100e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8804390019e3, dual bound 5.2661382100e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.7940090002e3, dual bound 5.2661382100e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.5887789940e3, dual bound 5.2661382100e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8617590063e3, dual bound 5.3111531885e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.5700989984e3, dual bound 5.3111531885e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.9059890009e3, dual bound 5.3111531885e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6143289930e3, dual bound 5.3111531885e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8617590063e3, dual bound 5.2754856976e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6565290001e3, dual bound 5.2754856976e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.5700989984e3, dual bound 5.2754856976e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.3648689922e3, dual bound 5.2754856976e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6820789991e3, dual bound 5.3205006761e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.3904189912e3, dual bound 5.3205006761e3 -> skip
+MIP: fixed-integer LP dual check: c x 5.0637200106e3, dual bound 5.2758610189e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8584900043e3, dual bound 5.2758610189e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.7720600026e3, dual bound 5.2758610189e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.5668299964e3, dual bound 5.2758610189e3 -> skip
+MIP: fixed-integer LP dual check: c x 5.1079500051e3, dual bound 5.2758610189e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.9027199989e3, dual bound 5.2758610189e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8162899972e3, dual bound 5.2758610189e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6110599910e3, dual bound 5.2758610189e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8873000033e3, dual bound 5.3185159984e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.5956399954e3, dual bound 5.3185159984e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.9315299979e3, dual bound 5.3185159984e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6398699900e3, dual bound 5.3185159984e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8840400033e3, dual bound 5.3208759974e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.5923799954e3, dual bound 5.3208759974e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.9282699979e3, dual bound 5.3208759974e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6366099900e3, dual bound 5.3208759974e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8840400033e3, dual bound 5.2852085065e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6788099971e3, dual bound 5.2852085065e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.5923799954e3, dual bound 5.2852085065e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.3871499892e3, dual bound 5.2852085065e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.7076199961e3, dual bound 5.3278634860e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.4159599882e3, dual bound 5.3278634860e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.7043599961e3, dual bound 5.3302234850e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.4126999882e3, dual bound 5.3302234850e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8393600060e3, dual bound 5.2826476442e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.5476999981e3, dual bound 5.2826476442e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8835900005e3, dual bound 5.2826476442e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.5919299926e3, dual bound 5.2826476442e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6596799988e3, dual bound 5.2919951318e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.3680199909e3, dual bound 5.2919951318e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8614490073e3, dual bound 5.2826476442e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.5697889994e3, dual bound 5.2826476442e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.9056790019e3, dual bound 5.2826476442e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6140189940e3, dual bound 5.2826476442e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6817690001e3, dual bound 5.2919951318e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.3901089922e3, dual bound 5.2919951318e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8837300043e3, dual bound 5.2923704531e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.5920699964e3, dual bound 5.2923704531e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.9279599989e3, dual bound 5.2923704531e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6362999910e3, dual bound 5.2923704531e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.7040499971e3, dual bound 5.3017179407e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.4123899892e3, dual bound 5.3017179407e3 -> skip
+MIP: fixed-integer LP dual check: c x 5.0638600128e3, dual bound 5.2581382277e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8586300066e3, dual bound 5.2581382277e3 -> skip
+MIP: fixed-integer LP dual check: c x 5.0840500138e3, dual bound 5.2596958006e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8788200076e3, dual bound 5.2596958006e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.7722000049e3, dual bound 5.2581382277e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.5669699987e3, dual bound 5.2581382277e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.7923900059e3, dual bound 5.2596958006e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.5871599997e3, dual bound 5.2596958006e3 -> skip
+MIP: fixed-integer LP dual check: c x 5.1080900074e3, dual bound 5.2581382277e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.9028600012e3, dual bound 5.2581382277e3 -> skip
+MIP: fixed-integer LP dual check: c x 5.1282800084e3, dual bound 5.2596958006e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.9230500022e3, dual bound 5.2596958006e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8164299995e3, dual bound 5.2581382277e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6111999932e3, dual bound 5.2581382277e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8366200005e3, dual bound 5.2596958006e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6313899942e3, dual bound 5.2596958006e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8841800056e3, dual bound 5.3031532062e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.9043700066e3, dual bound 5.3047107791e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.5925199977e3, dual bound 5.3031532062e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6127099987e3, dual bound 5.3047107791e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.9284100002e3, dual bound 5.3031532062e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.9486000012e3, dual bound 5.3047107791e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6367499922e3, dual bound 5.3031532062e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6569399932e3, dual bound 5.3047107791e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8841800056e3, dual bound 5.2674857153e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6789499994e3, dual bound 5.2674857153e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.9043700066e3, dual bound 5.2690432882e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6991400004e3, dual bound 5.2690432882e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.5925199977e3, dual bound 5.2674857153e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.3872899915e3, dual bound 5.2674857153e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6127099987e3, dual bound 5.2690432882e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.4074799925e3, dual bound 5.2690432882e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.7044999984e3, dual bound 5.3125006938e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.7246899994e3, dual bound 5.3140582667e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.4128399905e3, dual bound 5.3125006938e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.4330299915e3, dual bound 5.3140582667e3 -> skip
+MIP: fixed-integer LP dual check: c x 5.0859490142e3, dual bound 5.2581382277e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8807190080e3, dual bound 5.2581382277e3 -> skip
+MIP: fixed-integer LP dual check: c x 5.1061390152e3, dual bound 5.2596958006e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.9009090090e3, dual bound 5.2596958006e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.7942890063e3, dual bound 5.2581382277e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.5890590000e3, dual bound 5.2581382277e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8144790073e3, dual bound 5.2596958006e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6092490010e3, dual bound 5.2596958006e3 -> skip
+MIP: fixed-integer LP dual check: c x 5.1301790087e3, dual bound 5.2581382277e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.9249490025e3, dual bound 5.2581382277e3 -> skip
+MIP: fixed-integer LP dual check: c x 5.1503690097e3, dual bound 5.2596958006e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.9451390035e3, dual bound 5.2596958006e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8385190008e3, dual bound 5.2581382277e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6332889946e3, dual bound 5.2581382277e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8587090018e3, dual bound 5.2596958006e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6534789956e3, dual bound 5.2596958006e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.9062690070e3, dual bound 5.3031532062e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.9264590080e3, dual bound 5.3047107791e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6146089990e3, dual bound 5.3031532062e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6347990000e3, dual bound 5.3047107791e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.9504990015e3, dual bound 5.3031532062e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.9706890025e3, dual bound 5.3047107791e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6588389936e3, dual bound 5.3031532062e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6790289946e3, dual bound 5.3047107791e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.9062690070e3, dual bound 5.2674857153e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.7010390008e3, dual bound 5.2674857153e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.9264590080e3, dual bound 5.2690432882e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.7212290018e3, dual bound 5.2690432882e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6146089990e3, dual bound 5.2674857153e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.4093789928e3, dual bound 5.2674857153e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6347990000e3, dual bound 5.2690432882e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.4295689938e3, dual bound 5.2690432882e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.7265889998e3, dual bound 5.3125006938e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.7467790008e3, dual bound 5.3140582667e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.4349289918e3, dual bound 5.3125006938e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.4551189928e3, dual bound 5.3140582667e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8838700066e3, dual bound 5.2746476620e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.9040600076e3, dual bound 5.2762052349e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.5922099987e3, dual bound 5.2746476620e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6123999997e3, dual bound 5.2762052349e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.9281000012e3, dual bound 5.2746476620e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.9482900022e3, dual bound 5.2762052349e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6364399932e3, dual bound 5.2746476620e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6566299942e3, dual bound 5.2762052349e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.7041899994e3, dual bound 5.2839951495e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.7243800004e3, dual bound 5.2855527224e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.4125299915e3, dual bound 5.2839951495e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.4327199925e3, dual bound 5.2855527224e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.9059590080e3, dual bound 5.2746476620e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.9261490090e3, dual bound 5.2762052349e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6142990000e3, dual bound 5.2746476620e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6344890010e3, dual bound 5.2762052349e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.9501890025e3, dual bound 5.2746476620e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.9703790035e3, dual bound 5.2762052349e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6585289946e3, dual bound 5.2746476620e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6787189956e3, dual bound 5.2762052349e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.7262790008e3, dual bound 5.2839951495e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.7464690018e3, dual bound 5.2855527224e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.4346189928e3, dual bound 5.2839951495e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.4548089938e3, dual bound 5.2855527224e3 -> skip
+MIP: fixed-integer LP dual check: c x 5.0784300128e3, dual bound 5.2661382100e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8732000066e3, dual bound 5.2661382100e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.7867700049e3, dual bound 5.2661382100e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.5815399987e3, dual bound 5.2661382100e3 -> skip
+MIP: fixed-integer LP dual check: c x 5.1226600074e3, dual bound 5.2661382100e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.9174300012e3, dual bound 5.2661382100e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8309999995e3, dual bound 5.2661382100e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6257699932e3, dual bound 5.2661382100e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8987500056e3, dual bound 5.3111531885e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6070899977e3, dual bound 5.3111531885e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.9429800002e3, dual bound 5.3111531885e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6513199922e3, dual bound 5.3111531885e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8987500056e3, dual bound 5.2754856976e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6935199994e3, dual bound 5.2754856976e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6070899977e3, dual bound 5.2754856976e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.4018599915e3, dual bound 5.2754856976e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.7190699984e3, dual bound 5.3205006761e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.4274099905e3, dual bound 5.3205006761e3 -> skip
+MIP: fixed-integer LP dual check: c x 5.1005190142e3, dual bound 5.2661382100e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8952890080e3, dual bound 5.2661382100e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8088590063e3, dual bound 5.2661382100e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6036290000e3, dual bound 5.2661382100e3 -> skip
+MIP: fixed-integer LP dual check: c x 5.1447490087e3, dual bound 5.2661382100e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.9395190025e3, dual bound 5.2661382100e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8530890008e3, dual bound 5.2661382100e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6478589946e3, dual bound 5.2661382100e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.9208390070e3, dual bound 5.3111531885e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6291789990e3, dual bound 5.3111531885e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.9650690015e3, dual bound 5.3111531885e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6734089936e3, dual bound 5.3111531885e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.9208390070e3, dual bound 5.2754856976e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.7156090008e3, dual bound 5.2754856976e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6291789990e3, dual bound 5.2754856976e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.4239489928e3, dual bound 5.2754856976e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.7411589998e3, dual bound 5.3205006761e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.4494989918e3, dual bound 5.3205006761e3 -> skip
+MIP: fixed-integer LP dual check: c x 5.0416300119e3, dual bound 5.2758610189e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8364000057e3, dual bound 5.2758610189e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.7499700040e3, dual bound 5.2758610189e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.5447399978e3, dual bound 5.2758610189e3 -> skip
+MIP: fixed-integer LP dual check: c x 5.0858600064e3, dual bound 5.2758610189e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8806300002e3, dual bound 5.2758610189e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.7941999985e3, dual bound 5.2758610189e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.5889699923e3, dual bound 5.2758610189e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8652100047e3, dual bound 5.3185159984e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.5735499968e3, dual bound 5.3185159984e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.9094399992e3, dual bound 5.3185159984e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6177799913e3, dual bound 5.3185159984e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8619500047e3, dual bound 5.3208759974e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.5702899968e3, dual bound 5.3208759974e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.9061799992e3, dual bound 5.3208759974e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6145199913e3, dual bound 5.3208759974e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8619500047e3, dual bound 5.2852085065e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6567199985e3, dual bound 5.2852085065e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.5702899968e3, dual bound 5.2852085065e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.3650599905e3, dual bound 5.2852085065e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6855299975e3, dual bound 5.3278634860e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.3938699895e3, dual bound 5.3278634860e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6822699975e3, dual bound 5.3302234850e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.3906099895e3, dual bound 5.3302234850e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8984400066e3, dual bound 5.2826476442e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6067799987e3, dual bound 5.2826476442e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.9426700012e3, dual bound 5.2826476442e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6510099932e3, dual bound 5.2826476442e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.7187599994e3, dual bound 5.2919951318e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.4270999915e3, dual bound 5.2919951318e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.9205290080e3, dual bound 5.2826476442e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6288690000e3, dual bound 5.2826476442e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.9647590025e3, dual bound 5.2826476442e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6730989946e3, dual bound 5.2826476442e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.7408490008e3, dual bound 5.2919951318e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.4491889928e3, dual bound 5.2919951318e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8616400057e3, dual bound 5.2923704531e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.5699799978e3, dual bound 5.2923704531e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.9058700002e3, dual bound 5.2923704531e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6142099923e3, dual bound 5.2923704531e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6819599985e3, dual bound 5.3017179407e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.3902999905e3, dual bound 5.3017179407e3 -> skip
+MIP: fixed-integer LP dual check: c x 5.0603400024e3, dual bound 5.3018348741e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8551099962e3, dual bound 5.3018348741e3 -> skip
+MIP: fixed-integer LP dual check: c x 5.0805300034e3, dual bound 5.3033924470e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8752999972e3, dual bound 5.3033924470e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.7686799945e3, dual bound 5.3018348741e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.5634499883e3, dual bound 5.3018348741e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.7888699955e3, dual bound 5.3033924470e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.5836399893e3, dual bound 5.3033924470e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8806599952e3, dual bound 5.3468498526e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.9008499962e3, dual bound 5.3484074255e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.5889999873e3, dual bound 5.3468498526e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6091899883e3, dual bound 5.3484074255e3 -> skip
+MIP: fixed-integer LP dual check: c x 5.0824290038e3, dual bound 5.3018348741e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8771989976e3, dual bound 5.3018348741e3 -> skip
+MIP: fixed-integer LP dual check: c x 5.1026190048e3, dual bound 5.3033924470e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8973889986e3, dual bound 5.3033924470e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.7907689959e3, dual bound 5.3018348741e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.5855389896e3, dual bound 5.3018348741e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8109589969e3, dual bound 5.3033924470e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6057289906e3, dual bound 5.3033924470e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.9027489966e3, dual bound 5.3468498526e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.9229389976e3, dual bound 5.3484074255e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6110889886e3, dual bound 5.3468498526e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6312789896e3, dual bound 5.3484074255e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8803499962e3, dual bound 5.3183443084e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.9005399972e3, dual bound 5.3199018812e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.5886899883e3, dual bound 5.3183443084e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6088799893e3, dual bound 5.3199018812e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.9024389976e3, dual bound 5.3183443084e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.9226289986e3, dual bound 5.3199018812e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6107789896e3, dual bound 5.3183443084e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6309689906e3, dual bound 5.3199018812e3 -> skip
+MIP: fixed-integer LP dual check: c x 5.0749100024e3, dual bound 5.3098348564e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8696799962e3, dual bound 5.3098348564e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.7832499945e3, dual bound 5.3098348564e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.5780199883e3, dual bound 5.3098348564e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8952299952e3, dual bound 5.3548498349e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6035699873e3, dual bound 5.3548498349e3 -> skip
+MIP: fixed-integer LP dual check: c x 5.0969990038e3, dual bound 5.3098348564e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8917689976e3, dual bound 5.3098348564e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8053389959e3, dual bound 5.3098348564e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6001089896e3, dual bound 5.3098348564e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.9173189966e3, dual bound 5.3548498349e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6256589886e3, dual bound 5.3548498349e3 -> skip
+MIP: fixed-integer LP dual check: c x 5.0381100015e3, dual bound 5.3195576653e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8328799953e3, dual bound 5.3195576653e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.7464499936e3, dual bound 5.3195576653e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.5412199874e3, dual bound 5.3195576653e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8616899943e3, dual bound 5.3622126448e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.5700299864e3, dual bound 5.3622126448e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8584299943e3, dual bound 5.3645726438e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.5667699864e3, dual bound 5.3645726438e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8949199962e3, dual bound 5.3263442906e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6032599883e3, dual bound 5.3263442906e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.9170089976e3, dual bound 5.3263442906e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6253489896e3, dual bound 5.3263442906e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8581199953e3, dual bound 5.3360670995e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.5664599874e3, dual bound 5.3360670995e3 -> skip
+MIP: fixed-integer LP dual check: c x 5.0971400034e3, dual bound 5.3018348741e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8919099972e3, dual bound 5.3018348741e3 -> skip
+MIP: fixed-integer LP dual check: c x 5.1173300044e3, dual bound 5.3033924470e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.9120999982e3, dual bound 5.3033924470e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8054799955e3, dual bound 5.3018348741e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6002499892e3, dual bound 5.3018348741e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8256699965e3, dual bound 5.3033924470e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6204399902e3, dual bound 5.3033924470e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.9174599962e3, dual bound 5.3468498526e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.9376499972e3, dual bound 5.3484074255e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6257999882e3, dual bound 5.3468498526e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6459899892e3, dual bound 5.3484074255e3 -> skip
+MIP: fixed-integer LP dual check: c x 5.1192290047e3, dual bound 5.3018348741e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.9139989985e3, dual bound 5.3018348741e3 -> skip
+MIP: fixed-integer LP dual check: c x 5.1394190057e3, dual bound 5.3033924470e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.9341889995e3, dual bound 5.3033924470e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8275689968e3, dual bound 5.3018348741e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6223389906e3, dual bound 5.3018348741e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8477589978e3, dual bound 5.3033924470e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6425289916e3, dual bound 5.3033924470e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.9395489975e3, dual bound 5.3468498526e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.9597389985e3, dual bound 5.3484074255e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6478889896e3, dual bound 5.3468498526e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6680789906e3, dual bound 5.3484074255e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.9171499972e3, dual bound 5.3183443084e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.9373399982e3, dual bound 5.3199018812e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6254899892e3, dual bound 5.3183443084e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6456799902e3, dual bound 5.3199018812e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.9392389985e3, dual bound 5.3183443084e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.9594289995e3, dual bound 5.3199018812e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6475789906e3, dual bound 5.3183443084e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6677689916e3, dual bound 5.3199018812e3 -> skip
+MIP: fixed-integer LP dual check: c x 5.0526300027e3, dual bound 5.3098348564e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8473999965e3, dual bound 5.3098348564e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.7609699948e3, dual bound 5.3098348564e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.5557399886e3, dual bound 5.3098348564e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8729499955e3, dual bound 5.3548498349e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.5812899876e3, dual bound 5.3548498349e3 -> skip
+MIP: fixed-integer LP dual check: c x 5.0747190041e3, dual bound 5.3098348564e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8694889979e3, dual bound 5.3098348564e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.7830589962e3, dual bound 5.3098348564e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.5778289900e3, dual bound 5.3098348564e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8950389969e3, dual bound 5.3548498349e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6033789890e3, dual bound 5.3548498349e3 -> skip
+MIP: fixed-integer LP dual check: c x 5.0970000011e3, dual bound 5.3195576653e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8917699949e3, dual bound 5.3195576653e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8053399932e3, dual bound 5.3195576653e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6001099870e3, dual bound 5.3195576653e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.9205799939e3, dual bound 5.3622126448e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6289199860e3, dual bound 5.3622126448e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.9173199939e3, dual bound 5.3645726438e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6256599860e3, dual bound 5.3645726438e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8726399965e3, dual bound 5.3263442906e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.5809799886e3, dual bound 5.3263442906e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8947289979e3, dual bound 5.3263442906e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6030689900e3, dual bound 5.3263442906e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.9170099949e3, dual bound 5.3360670995e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6253499870e3, dual bound 5.3360670995e3 -> skip
+MIP: fixed-integer LP dual check: c x 5.1117100034e3, dual bound 5.3098348564e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.9064799972e3, dual bound 5.3098348564e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8200499955e3, dual bound 5.3098348564e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6148199892e3, dual bound 5.3098348564e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.9320299962e3, dual bound 5.3548498349e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6403699882e3, dual bound 5.3548498349e3 -> skip
+MIP: fixed-integer LP dual check: c x 5.1337990047e3, dual bound 5.3098348564e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.9285689985e3, dual bound 5.3098348564e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8421389968e3, dual bound 5.3098348564e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6369089906e3, dual bound 5.3098348564e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.9541189975e3, dual bound 5.3548498349e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6624589896e3, dual bound 5.3548498349e3 -> skip
+MIP: fixed-integer LP dual check: c x 5.0749100024e3, dual bound 5.3195576653e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8696799962e3, dual bound 5.3195576653e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.7832499945e3, dual bound 5.3195576653e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.5780199883e3, dual bound 5.3195576653e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8984899952e3, dual bound 5.3622126448e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6068299873e3, dual bound 5.3622126448e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8952299952e3, dual bound 5.3645726438e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6035699873e3, dual bound 5.3645726438e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.9317199972e3, dual bound 5.3263442906e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6400599892e3, dual bound 5.3263442906e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.9538089985e3, dual bound 5.3263442906e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6621489906e3, dual bound 5.3263442906e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8949199962e3, dual bound 5.3360670995e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6032599883e3, dual bound 5.3360670995e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8277099997e3, dual bound 5.2581382277e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6224799935e3, dual bound 5.2581382277e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8479000007e3, dual bound 5.2596958006e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6426699945e3, dual bound 5.2596958006e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8719399942e3, dual bound 5.2581382277e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6667099880e3, dual bound 5.2581382277e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8921299952e3, dual bound 5.2596958006e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6868999890e3, dual bound 5.2596958006e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6480299925e3, dual bound 5.3031532062e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6682199935e3, dual bound 5.3047107791e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6922599870e3, dual bound 5.3031532062e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.7124499880e3, dual bound 5.3047107791e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6480299924e3, dual bound 5.2674857153e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.4427999862e3, dual bound 5.2674857153e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6682199934e3, dual bound 5.2690432882e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.4629899872e3, dual bound 5.2690432882e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.4683499852e3, dual bound 5.3125006938e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.4885399862e3, dual bound 5.3140582667e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8497990010e3, dual bound 5.2581382277e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6445689948e3, dual bound 5.2581382277e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8699890020e3, dual bound 5.2596958006e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6647589958e3, dual bound 5.2596958006e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8940289955e3, dual bound 5.2581382277e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6887989893e3, dual bound 5.2581382277e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.9142189965e3, dual bound 5.2596958006e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.7089889903e3, dual bound 5.2596958006e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6701189938e3, dual bound 5.3031532062e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6903089948e3, dual bound 5.3047107791e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.7143489883e3, dual bound 5.3031532062e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.7345389893e3, dual bound 5.3047107791e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6701189938e3, dual bound 5.2674857153e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.4648889876e3, dual bound 5.2674857153e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6903089948e3, dual bound 5.2690432882e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.4850789886e3, dual bound 5.2690432882e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.4904389866e3, dual bound 5.3125006938e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.5106289876e3, dual bound 5.3140582667e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6477199935e3, dual bound 5.2746476620e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6679099945e3, dual bound 5.2762052349e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6919499880e3, dual bound 5.2746476620e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.7121399890e3, dual bound 5.2762052349e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.4680399862e3, dual bound 5.2839951495e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.4882299872e3, dual bound 5.2855527224e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6698089948e3, dual bound 5.2746476620e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6899989958e3, dual bound 5.2762052349e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.7140389893e3, dual bound 5.2746476620e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.7342289903e3, dual bound 5.2762052349e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.4901289876e3, dual bound 5.2839951495e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.5103189886e3, dual bound 5.2855527224e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.7944800015e3, dual bound 5.2581382277e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.5892499953e3, dual bound 5.2581382277e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8146700025e3, dual bound 5.2596958006e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6094399963e3, dual bound 5.2596958006e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8387099960e3, dual bound 5.2581382277e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6334799898e3, dual bound 5.2581382277e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8588999970e3, dual bound 5.2596958006e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6536699908e3, dual bound 5.2596958006e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6147999943e3, dual bound 5.3031532062e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6349899953e3, dual bound 5.3047107791e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6590299888e3, dual bound 5.3031532062e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6792199898e3, dual bound 5.3047107791e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6147999943e3, dual bound 5.2674857153e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.4095699881e3, dual bound 5.2674857153e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6349899953e3, dual bound 5.2690432882e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.4297599891e3, dual bound 5.2690432882e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.4351199871e3, dual bound 5.3125006938e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.4553099881e3, dual bound 5.3140582667e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8165690028e3, dual bound 5.2581382277e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6113389966e3, dual bound 5.2581382277e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8367590038e3, dual bound 5.2596958006e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6315289976e3, dual bound 5.2596958006e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8607989974e3, dual bound 5.2581382277e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6555689912e3, dual bound 5.2581382277e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8809889984e3, dual bound 5.2596958006e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6757589922e3, dual bound 5.2596958006e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6368889956e3, dual bound 5.3031532062e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6570789966e3, dual bound 5.3047107791e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6811189902e3, dual bound 5.3031532062e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.7013089912e3, dual bound 5.3047107791e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6368889956e3, dual bound 5.2674857153e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.4316589894e3, dual bound 5.2674857153e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6570789966e3, dual bound 5.2690432882e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.4518489904e3, dual bound 5.2690432882e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.4572089884e3, dual bound 5.3125006938e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.4773989894e3, dual bound 5.3140582667e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6144899953e3, dual bound 5.2746476620e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6346799963e3, dual bound 5.2762052349e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6587199898e3, dual bound 5.2746476620e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6789099908e3, dual bound 5.2762052349e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.4348099881e3, dual bound 5.2839951495e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.4549999891e3, dual bound 5.2855527224e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6365789966e3, dual bound 5.2746476620e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6567689976e3, dual bound 5.2762052349e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6808089912e3, dual bound 5.2746476620e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.7009989922e3, dual bound 5.2762052349e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.4568989894e3, dual bound 5.2839951495e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.4770889904e3, dual bound 5.2855527224e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.7241699939e3, dual bound 5.3018348741e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.5189399877e3, dual bound 5.3018348741e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.7443599949e3, dual bound 5.3033924470e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.5391299887e3, dual bound 5.3033924470e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.5444899867e3, dual bound 5.3468498526e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.5646799877e3, dual bound 5.3484074255e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.7462589952e3, dual bound 5.3018348741e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.5410289890e3, dual bound 5.3018348741e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.7664489962e3, dual bound 5.3033924470e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.5612189900e3, dual bound 5.3033924470e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.5665789880e3, dual bound 5.3468498526e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.5867689890e3, dual bound 5.3484074255e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.5441799877e3, dual bound 5.3183443084e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.5643699887e3, dual bound 5.3199018812e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.5662689890e3, dual bound 5.3183443084e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.5864589900e3, dual bound 5.3199018812e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6909399957e3, dual bound 5.3018348741e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.4857099895e3, dual bound 5.3018348741e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.7111299967e3, dual bound 5.3033924470e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.5058999905e3, dual bound 5.3033924470e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.5112599885e3, dual bound 5.3468498526e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.5314499895e3, dual bound 5.3484074255e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.7130289971e3, dual bound 5.3018348741e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.5077989908e3, dual bound 5.3018348741e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.7332189981e3, dual bound 5.3033924470e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.5279889918e3, dual bound 5.3033924470e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.5333489898e3, dual bound 5.3468498526e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.5535389908e3, dual bound 5.3484074255e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.5109499895e3, dual bound 5.3183443084e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.5311399905e3, dual bound 5.3199018812e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.5330389908e3, dual bound 5.3183443084e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.5532289918e3, dual bound 5.3199018812e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6688000016e3, dual bound 5.2661382100e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.4635699954e3, dual bound 5.2661382100e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.7130299961e3, dual bound 5.2661382100e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.5077999899e3, dual bound 5.2661382100e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.4891199944e3, dual bound 5.3111531885e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.5333499889e3, dual bound 5.3111531885e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.4891199944e3, dual bound 5.2754856976e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.2838899881e3, dual bound 5.2754856976e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.3094399871e3, dual bound 5.3205006761e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6908890029e3, dual bound 5.2661382100e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.4856589967e3, dual bound 5.2661382100e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.7351189975e3, dual bound 5.2661382100e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.5298889912e3, dual bound 5.2661382100e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.5112089957e3, dual bound 5.3111531885e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.5554389902e3, dual bound 5.3111531885e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.5112089957e3, dual bound 5.2754856976e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.3059789895e3, dual bound 5.2754856976e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.3315289885e3, dual bound 5.3205006761e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.7131699999e3, dual bound 5.2758610189e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.5079399937e3, dual bound 5.2758610189e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.7573999945e3, dual bound 5.2758610189e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.5521699882e3, dual bound 5.2758610189e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.5367499927e3, dual bound 5.3185159984e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.5809799872e3, dual bound 5.3185159984e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.5334899927e3, dual bound 5.3208759974e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.5777199872e3, dual bound 5.3208759974e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.5334899927e3, dual bound 5.2852085065e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.3282599865e3, dual bound 5.2852085065e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.3570699855e3, dual bound 5.3278634860e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.3538099855e3, dual bound 5.3302234850e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.4888099954e3, dual bound 5.2826476442e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.5330399899e3, dual bound 5.2826476442e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.3091299881e3, dual bound 5.2919951318e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.5108989967e3, dual bound 5.2826476442e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.5551289912e3, dual bound 5.2826476442e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.3312189895e3, dual bound 5.2919951318e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.5331799937e3, dual bound 5.2923704531e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.5774099882e3, dual bound 5.2923704531e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.3534999865e3, dual bound 5.3017179407e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8090500015e3, dual bound 5.2661382100e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6038199953e3, dual bound 5.2661382100e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8532799960e3, dual bound 5.2661382100e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6480499898e3, dual bound 5.2661382100e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6293699943e3, dual bound 5.3111531885e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6735999888e3, dual bound 5.3111531885e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6293699943e3, dual bound 5.2754856976e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.4241399881e3, dual bound 5.2754856976e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.4496899871e3, dual bound 5.3205006761e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8311390028e3, dual bound 5.2661382100e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6259089966e3, dual bound 5.2661382100e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8753689974e3, dual bound 5.2661382100e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6701389912e3, dual bound 5.2661382100e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6514589956e3, dual bound 5.3111531885e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6956889902e3, dual bound 5.3111531885e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6514589956e3, dual bound 5.2754856976e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.4462289894e3, dual bound 5.2754856976e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.4717789884e3, dual bound 5.3205006761e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.7722500005e3, dual bound 5.2758610189e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.5670199943e3, dual bound 5.2758610189e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8164799951e3, dual bound 5.2758610189e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6112499889e3, dual bound 5.2758610189e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.5958299933e3, dual bound 5.3185159984e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6400599879e3, dual bound 5.3185159984e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.5925699933e3, dual bound 5.3208759974e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6367999879e3, dual bound 5.3208759974e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.5925699933e3, dual bound 5.2852085065e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.3873399871e3, dual bound 5.2852085065e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.4161499861e3, dual bound 5.3278634860e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.4128899861e3, dual bound 5.3302234850e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6290599953e3, dual bound 5.2826476442e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6732899898e3, dual bound 5.2826476442e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.4493799881e3, dual bound 5.2919951318e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6511489966e3, dual bound 5.2826476442e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6953789912e3, dual bound 5.2826476442e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.4714689894e3, dual bound 5.2919951318e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.5922599943e3, dual bound 5.2923704531e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6364899889e3, dual bound 5.2923704531e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.4125799871e3, dual bound 5.3017179407e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.5652599958e3, dual bound 5.3098348564e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.3600299896e3, dual bound 5.3098348564e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.3855799886e3, dual bound 5.3548498349e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.5873489971e3, dual bound 5.3098348564e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.3821189909e3, dual bound 5.3098348564e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.4076689899e3, dual bound 5.3548498349e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6096299941e3, dual bound 5.3195576653e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.4043999879e3, dual bound 5.3195576653e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.4332099869e3, dual bound 5.3622126448e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.4299499869e3, dual bound 5.3645726438e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.3852699896e3, dual bound 5.3263442906e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.4073589909e3, dual bound 5.3263442906e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.4296399879e3, dual bound 5.3360670995e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.7055099957e3, dual bound 5.3098348564e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.5002799895e3, dual bound 5.3098348564e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.5258299885e3, dual bound 5.3548498349e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.7275989971e3, dual bound 5.3098348564e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.5223689908e3, dual bound 5.3098348564e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.5479189898e3, dual bound 5.3548498349e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6687099948e3, dual bound 5.3195576653e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.4634799886e3, dual bound 5.3195576653e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.4922899876e3, dual bound 5.3622126448e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.4890299876e3, dual bound 5.3645726438e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.5255199895e3, dual bound 5.3263442906e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.5476089908e3, dual bound 5.3263442906e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.4887199886e3, dual bound 5.3360670995e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6688000035e3, dual bound 5.2581382277e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.4635699973e3, dual bound 5.2581382277e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6889900045e3, dual bound 5.2596958006e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.4837599983e3, dual bound 5.2596958006e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.7130299981e3, dual bound 5.2581382277e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.5077999919e3, dual bound 5.2581382277e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.7332199991e3, dual bound 5.2596958006e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.5279899929e3, dual bound 5.2596958006e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.4891199963e3, dual bound 5.3031532062e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.5093099973e3, dual bound 5.3047107791e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.5333499909e3, dual bound 5.3031532062e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.5535399919e3, dual bound 5.3047107791e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.4891199963e3, dual bound 5.2674857153e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.2838899901e3, dual bound 5.2674857153e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.5093099973e3, dual bound 5.2690432882e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.3040799911e3, dual bound 5.2690432882e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.3094399891e3, dual bound 5.3125006938e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.3296299901e3, dual bound 5.3140582667e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6908890049e3, dual bound 5.2581382277e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.4856589987e3, dual bound 5.2581382277e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.7110790059e3, dual bound 5.2596958006e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.5058489997e3, dual bound 5.2596958006e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.7351189994e3, dual bound 5.2581382277e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.5298889932e3, dual bound 5.2581382277e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.7553090004e3, dual bound 5.2596958006e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.5500789942e3, dual bound 5.2596958006e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.5112089977e3, dual bound 5.3031532062e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.5313989987e3, dual bound 5.3047107791e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.5554389922e3, dual bound 5.3031532062e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.5756289932e3, dual bound 5.3047107791e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.5112089977e3, dual bound 5.2674857153e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.3059789915e3, dual bound 5.2674857153e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.5313989987e3, dual bound 5.2690432882e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.3261689925e3, dual bound 5.2690432882e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.3315289905e3, dual bound 5.3125006938e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.3517189915e3, dual bound 5.3140582667e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.4888099973e3, dual bound 5.2746476620e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.5089999983e3, dual bound 5.2762052349e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.5330399919e3, dual bound 5.2746476620e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.5532299929e3, dual bound 5.2762052349e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.3091299901e3, dual bound 5.2839951495e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.3293199911e3, dual bound 5.2855527224e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.5108989987e3, dual bound 5.2746476620e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.5310889997e3, dual bound 5.2762052349e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.5551289932e3, dual bound 5.2746476620e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.5753189942e3, dual bound 5.2762052349e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.3312189915e3, dual bound 5.2839951495e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.3514089925e3, dual bound 5.2855527224e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.7867700049e3, dual bound 5.2581382277e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.5815399987e3, dual bound 5.2581382277e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8069600059e3, dual bound 5.2596958006e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6017299997e3, dual bound 5.2596958006e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8309999995e3, dual bound 5.2581382277e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6257699932e3, dual bound 5.2581382277e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8511900005e3, dual bound 5.2596958006e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6459599942e3, dual bound 5.2596958006e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6070899977e3, dual bound 5.3031532062e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6272799987e3, dual bound 5.3047107791e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6513199922e3, dual bound 5.3031532062e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6715099932e3, dual bound 5.3047107791e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6070899977e3, dual bound 5.2674857153e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.4018599915e3, dual bound 5.2674857153e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6272799987e3, dual bound 5.2690432882e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.4220499925e3, dual bound 5.2690432882e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.4274099905e3, dual bound 5.3125006938e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.4475999915e3, dual bound 5.3140582667e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8088590063e3, dual bound 5.2581382277e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6036290000e3, dual bound 5.2581382277e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8290490073e3, dual bound 5.2596958006e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6238190010e3, dual bound 5.2596958006e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8530890008e3, dual bound 5.2581382277e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6478589946e3, dual bound 5.2581382277e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8732790018e3, dual bound 5.2596958006e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6680489956e3, dual bound 5.2596958006e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6291789990e3, dual bound 5.3031532062e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6493690000e3, dual bound 5.3047107791e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6734089936e3, dual bound 5.3031532062e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6935989946e3, dual bound 5.3047107791e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6291789990e3, dual bound 5.2674857153e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.4239489928e3, dual bound 5.2674857153e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6493690000e3, dual bound 5.2690432882e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.4441389938e3, dual bound 5.2690432882e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.4494989918e3, dual bound 5.3125006938e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.4696889928e3, dual bound 5.3140582667e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6067799987e3, dual bound 5.2746476620e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6269699997e3, dual bound 5.2762052349e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6510099932e3, dual bound 5.2746476620e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6711999942e3, dual bound 5.2762052349e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.4270999915e3, dual bound 5.2839951495e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.4472899925e3, dual bound 5.2855527224e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6288690000e3, dual bound 5.2746476620e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6490590010e3, dual bound 5.2762052349e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6730989946e3, dual bound 5.2746476620e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6932889956e3, dual bound 5.2762052349e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.4491889928e3, dual bound 5.2839951495e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.4693789938e3, dual bound 5.2855527224e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.7020799941e3, dual bound 5.3018348741e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.4968499879e3, dual bound 5.3018348741e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.7222699951e3, dual bound 5.3033924470e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.5170399889e3, dual bound 5.3033924470e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.5223999869e3, dual bound 5.3468498526e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.5425899879e3, dual bound 5.3484074255e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.7241689954e3, dual bound 5.3018348741e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.5189389892e3, dual bound 5.3018348741e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.7443589964e3, dual bound 5.3033924470e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.5391289902e3, dual bound 5.3033924470e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.5444889882e3, dual bound 5.3468498526e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.5646789892e3, dual bound 5.3484074255e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.5220899879e3, dual bound 5.3183443084e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.5422799889e3, dual bound 5.3199018812e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.5441789892e3, dual bound 5.3183443084e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.5643689902e3, dual bound 5.3199018812e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8200499955e3, dual bound 5.3018348741e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6148199892e3, dual bound 5.3018348741e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8402399965e3, dual bound 5.3033924470e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6350099902e3, dual bound 5.3033924470e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6403699882e3, dual bound 5.3468498526e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6605599892e3, dual bound 5.3484074255e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8421389968e3, dual bound 5.3018348741e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6369089906e3, dual bound 5.3018348741e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8623289978e3, dual bound 5.3033924470e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6570989916e3, dual bound 5.3033924470e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6624589896e3, dual bound 5.3468498526e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6826489906e3, dual bound 5.3484074255e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6400599892e3, dual bound 5.3183443084e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6602499902e3, dual bound 5.3199018812e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6621489906e3, dual bound 5.3183443084e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6823389916e3, dual bound 5.3199018812e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.5910600047e3, dual bound 5.2661382100e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.3858299985e3, dual bound 5.2661382100e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6352899993e3, dual bound 5.2661382100e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.4300599931e3, dual bound 5.2661382100e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.4113799975e3, dual bound 5.3111531885e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.4556099921e3, dual bound 5.3111531885e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.4113799975e3, dual bound 5.2754856976e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.2061499913e3, dual bound 5.2754856976e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.2316999903e3, dual bound 5.3205006761e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6131490061e3, dual bound 5.2661382100e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.4079189999e3, dual bound 5.2661382100e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6573790006e3, dual bound 5.2661382100e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.4521489944e3, dual bound 5.2661382100e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.4334689989e3, dual bound 5.3111531885e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.4776989934e3, dual bound 5.3111531885e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.4334689989e3, dual bound 5.2754856976e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.2282389927e3, dual bound 5.2754856976e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.2537889917e3, dual bound 5.3205006761e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6354300031e3, dual bound 5.2758610189e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.4301999969e3, dual bound 5.2758610189e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6796599976e3, dual bound 5.2758610189e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.4744299914e3, dual bound 5.2758610189e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.4590099959e3, dual bound 5.3185159984e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.5032399904e3, dual bound 5.3185159984e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.4557499959e3, dual bound 5.3208759974e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.4999799904e3, dual bound 5.3208759974e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.4557499959e3, dual bound 5.2852085065e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.2505199897e3, dual bound 5.2852085065e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.2793299887e3, dual bound 5.3278634860e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.2760699887e3, dual bound 5.3302234850e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.4110699985e3, dual bound 5.2826476442e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.4552999931e3, dual bound 5.2826476442e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.2313899913e3, dual bound 5.2919951318e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.4331589999e3, dual bound 5.2826476442e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.4773889944e3, dual bound 5.2826476442e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.2534789927e3, dual bound 5.2919951318e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.4554399969e3, dual bound 5.2923704531e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.4996699914e3, dual bound 5.2923704531e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.2757599897e3, dual bound 5.3017179407e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8013400049e3, dual bound 5.2661382100e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.5961099987e3, dual bound 5.2661382100e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8455699995e3, dual bound 5.2661382100e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6403399932e3, dual bound 5.2661382100e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6216599977e3, dual bound 5.3111531885e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6658899922e3, dual bound 5.3111531885e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6216599977e3, dual bound 5.2754856976e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.4164299915e3, dual bound 5.2754856976e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.4419799905e3, dual bound 5.3205006761e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8234290063e3, dual bound 5.2661382100e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6181990000e3, dual bound 5.2661382100e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8676590008e3, dual bound 5.2661382100e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6624289946e3, dual bound 5.2661382100e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6437489990e3, dual bound 5.3111531885e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6879789936e3, dual bound 5.3111531885e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6437489990e3, dual bound 5.2754856976e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.4385189928e3, dual bound 5.2754856976e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.4640689918e3, dual bound 5.3205006761e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.7645400040e3, dual bound 5.2758610189e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.5593099978e3, dual bound 5.2758610189e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.8087699985e3, dual bound 5.2758610189e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6035399923e3, dual bound 5.2758610189e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.5881199968e3, dual bound 5.3185159984e3 -> skip
+MIP: fixed-integer LP dual check: c x 4.6323499913e3, dual bound 5.3185159984e3 -> skip
+MIP: LCGBANK: q 0.1724 (f 0.6034 d 0.0000 c 0.2857) w 0.500 -> LCG for 0.07s (bank 0.07s), hit false; LCG hits/n 0/2 tree 2/2; LCG 0.1s of 0.9s (4.78s)
+CUTMIX clique edges total 13 rows 12 implonly 1 implpairs 26 bin 73
+MIP: fixed-charge check: vb rows 13 of 409, continuous with vb 13 of 566
+CUTMIX clique edges total 7 rows 7 implonly 0 implpairs 14 bin 51
+MIP: fixed-charge check: vb rows 7 of 329, continuous with vb 7 of 452
+MIP:   sub-MIP: 1348 free columns of 2298, status TimeLimit, nodes 160, objective Some(6748.860012998572), 0.28s, 3276 LP iterations, TICKS cpu 0.301 lp 2579749 prop 801602 sep 1535831 pre 96785 heur 0 node 517184 lpit 4599 lu 24535426 lum 7365535
+MIP:   global fixed integers 18 of 170 (newly 18 since the root LP)
+MIP: new incumbent 6.7488600130e3 at node 101 (5.23s) [tree ALNS-CP rins]
+MIP:   ALNS-CP tid 0 rins d 0.500 -> 0.293 relaxed 79/157 TimeLimit improved true z 6.752710e3 -> 6.748860e3 dtick 0.309 (0.29s) calls [1, 0, 0, 0, 0, 0, 0] solved [0, 0, 0, 0, 0, 0, 0] improved [1, 0, 0, 0, 0, 0, 0]
+MIP: NODECNT root gate: cut rows 49, matched root cuts 37, tight 22, tight path 7 (share 0.318); root chosen 137 (path 41); node path aggregation on
+MIP: CW_RAMP (tid 0): conflict weight 0.0000 -> 0.0959 at node 200 (conflicts per node 1.00, smoothed 1.00)
+CUTMIX clique edges total 11 rows 7 implonly 4 implpairs 18 bin 26
+MIP: fixed-charge check: vb rows 8 of 218, continuous with vb 8 of 265
+MIP:   sub-MIP: 1314 free columns of 2298, status Infeasible, nodes 0, objective None, 0.01s, 154 LP iterations, TICKS cpu 0.013 lp 36771 prop 4130 sep 101554 pre 94788 heur 0 node 0 lpit 145 lu 249331 lum 150577
+MIP:   ALNS-CP tid 0 rins d 0.293 -> 0.462 relaxed 45/152 Infeasible improved false z 6.748860e3 -> 6.748860e3 dtick 0.013 (0.01s) calls [2, 0, 0, 0, 0, 0, 0] solved [1, 0, 0, 0, 0, 0, 0] improved [1, 0, 0, 0, 0, 0, 0]
+CUTMIX clique edges total 17 rows 4 implonly 13 implpairs 22 bin 69
+MIP: fixed-charge check: vb rows 10 of 347, continuous with vb 10 of 472
+CUTMIX clique edges total 3 rows 2 implonly 1 implpairs 5 bin 33
+MIP: fixed-charge check: vb rows 5 of 203, continuous with vb 5 of 272
+MIP:   sub-MIP: 1340 free columns of 2298, status TimeLimit, nodes 192, objective Some(6754.170019040193), 0.26s, 3978 LP iterations, TICKS cpu 0.301 lp 2278316 prop 1028408 sep 1549534 pre 216307 heur 0 node 525347 lpit 4461 lu 20246600 lum 6212954
+MIP:   ALNS-CP tid 0 rins d 0.462 -> 0.308 relaxed 71/152 TimeLimit improved false z 6.748860e3 -> 6.748860e3 dtick 0.301 (0.26s) calls [3, 0, 0, 0, 0, 0, 0] solved [1, 0, 0, 0, 0, 0, 0] improved [1, 0, 0, 0, 0, 0, 0]
+CUTMIX clique edges total 15 rows 12 implonly 3 implpairs 28 bin 42
+MIP: fixed-charge check: vb rows 6 of 264, continuous with vb 6 of 342
+MIP:   sub-MIP: 1316 free columns of 2298, status Infeasible, nodes 0, objective None, 0.02s, 208 LP iterations, TICKS cpu 0.024 lp 65205 prop 9964 sep 363903 pre 105204 heur 0 node 0 lpit 199 lu 638906 lum 252632
+MIP:   ALNS-CP tid 0 rins d 0.308 -> 0.446 relaxed 47/152 Infeasible improved false z 6.748860e3 -> 6.748860e3 dtick 0.024 (0.02s) calls [4, 0, 0, 0, 0, 0, 0] solved [2, 0, 0, 0, 0, 0, 0] improved [1, 0, 0, 0, 0, 0, 0]
+CUTMIX clique edges total 16 rows 5 implonly 11 implpairs 22 bin 67
+MIP: fixed-charge check: vb rows 9 of 341, continuous with vb 9 of 463
+CUTMIX clique edges total 9 rows 1 implonly 8 implpairs 10 bin 57
+MIP: fixed-charge check: vb rows 7 of 306, continuous with vb 7 of 409
+MIP:   sub-MIP: 1337 free columns of 2298, status TimeLimit, nodes 146, objective Some(6913.560019000201), 0.29s, 3429 LP iterations, TICKS cpu 0.300 lp 2519447 prop 1083995 sep 1729897 pre 160285 heur 0 node 463414 lpit 4748 lu 24228074 lum 6578839
+MIP:   ALNS-CP tid 0 rins d 0.446 -> 0.317 relaxed 68/152 TimeLimit improved false z 6.748860e3 -> 6.748860e3 dtick 0.300 (0.29s) calls [5, 0, 0, 0, 0, 0, 0] solved [2, 0, 0, 0, 0, 0, 0] improved [1, 0, 0, 0, 0, 0, 0]
+CUTMIX clique edges total 27 rows 17 implonly 10 implpairs 45 bin 42
+MIP: fixed-charge check: vb rows 10 of 230, continuous with vb 10 of 297
+MIP:   sub-MIP: 1318 free columns of 2298, status Infeasible, nodes 0, objective None, 0.02s, 191 LP iterations, TICKS cpu 0.023 lp 52440 prop 9345 sep 294945 pre 122664 heur 0 node 0 lpit 190 lu 600758 lum 203895
+MIP:   ALNS-CP tid 0 rins d 0.317 -> 0.436 relaxed 49/152 Infeasible improved false z 6.748860e3 -> 6.748860e3 dtick 0.023 (0.02s) calls [6, 0, 0, 0, 0, 0, 0] solved [3, 0, 0, 0, 0, 0, 0] improved [1, 0, 0, 0, 0, 0, 0]
+CUTMIX clique edges total 17 rows 4 implonly 13 implpairs 22 bin 67
+MIP: fixed-charge check: vb rows 12 of 332, continuous with vb 12 of 445
+CUTMIX clique edges total 7 rows 2 implonly 5 implpairs 9 bin 45
+MIP: fixed-charge check: vb rows 8 of 267, continuous with vb 8 of 351
+MIP:   sub-MIP: 1336 free columns of 2298, status TimeLimit, nodes 172, objective Some(6746.7600229990485), 0.27s, 3361 LP iterations, TICKS cpu 0.300 lp 2258498 prop 872810 sep 1451677 pre 147686 heur 0 node 547265 lpit 4719 lu 20665203 lum 6588776
+MIP:   global fixed integers 21 of 170 (newly 21 since the root LP)
+MIP: new incumbent 6.7467600230e3 at node 201 (6.32s) [tree ALNS-CP rins]
+MIP:   ALNS-CP tid 0 rins d 0.436 -> 0.322 relaxed 67/152 TimeLimit improved true z 6.748860e3 -> 6.746760e3 dtick 0.309 (0.27s) calls [7, 0, 0, 0, 0, 0, 0] solved [3, 0, 0, 0, 0, 0, 0] improved [2, 0, 0, 0, 0, 0, 0]
+MIP:     6.37s nodes      202 open      49 lb 6.71528164e3 ub 6.74676002e3 lp_iters 23384 sb_iters 17698 sb_lps 958 sb_secs 1.01 node_iters 3255 (first 2792, lps 225) heur_iters 27548 dive_iters 1030 lp_rows 899 node_cut_secs 0.08
+CUTMIX clique edges total 34 rows 15 implonly 19 implpairs 52 bin 48
+MIP: fixed-charge check: vb rows 6 of 254, continuous with vb 6 of 322
+MIP:   sub-MIP: 1318 free columns of 2298, status Optimal, nodes 1, objective Some(6746.760052503348), 0.02s, 220 LP iterations, TICKS cpu 0.022 lp 76177 prop 11696 sep 224901 pre 111153 heur 0 node 2552 lpit 247 lu 715699 lum 307389
+MIP:   ALNS-CP tid 0 rins d 0.322 -> 0.430 relaxed 49/149 Optimal improved false z 6.746760e3 -> 6.746760e3 dtick 0.022 (0.02s) calls [8, 0, 0, 0, 0, 0, 0] solved [4, 0, 0, 0, 0, 0, 0] improved [2, 0, 0, 0, 0, 0, 0]
+CUTMIX clique edges total 31 rows 16 implonly 15 implpairs 48 bin 65
+MIP: fixed-charge check: vb rows 7 of 318, continuous with vb 7 of 420
+CUTMIX clique edges total 23 rows 11 implonly 12 implpairs 34 bin 54
+MIP: fixed-charge check: vb rows 7 of 270, continuous with vb 7 of 350
+MIP:   sub-MIP: 1334 free columns of 2298, status TimeLimit, nodes 142, objective Some(6746.76005285725), 0.27s, 3678 LP iterations, TICKS cpu 0.279 lp 2250019 prop 1198986 sep 1280318 pre 118034 heur 0 node 461352 lpit 5133 lu 21091039 lum 6686922
+MIP:   ALNS-CP tid 0 rins d 0.430 -> 0.326 relaxed 65/149 TimeLimit improved false z 6.746760e3 -> 6.746760e3 dtick 0.279 (0.27s) calls [9, 0, 0, 0, 0, 0, 0] solved [4, 0, 0, 0, 0, 0, 0] improved [2, 0, 0, 0, 0, 0, 0]
+MIP:     8.38s nodes     1181 open     102 lb 6.71966410e3 ub 6.74676002e3 lp_iters 44337 sb_iters 20447 sb_lps 1154 sb_secs 1.23 node_iters 21400 (first 19792, lps 1279) heur_iters 31564 dive_iters 1089 lp_rows 993 node_cut_secs 0.15
+MIP: fixed-integer LP dual check: c x 5.3219900080e3, dual bound 5.3219900080e3 -> skip
+MIP:   global fixed integers 30 of 170 (newly 30 since the root LP)
+MIP: new incumbent 6.7428000180e3 at node 1489 (8.99s) [tree]
+MIP:    10.38s nodes     2075 open     116 lb 6.72149532e3 ub 6.74280002e3 lp_iters 62930 sb_iters 21596 sb_lps 1254 sb_secs 1.35 node_iters 38770 (first 36270, lps 2255) heur_iters 31712 dive_iters 1163 lp_rows 1077 node_cut_secs 0.34
+CUTMIX clique edges total 14 rows 10 implonly 4 implpairs 25 bin 44
+MIP: fixed-charge check: vb rows 8 of 273, continuous with vb 8 of 346
+MIP:   sub-MIP: 1315 free columns of 2298, status Optimal, nodes 0, objective Some(6742.799985273043), 0.02s, 233 LP iterations, TICKS cpu 0.019 lp 86259 prop 9562 sep 168094 pre 106353 heur 0 node 0 lpit 264 lu 566854 lum 319827
+MIP:   ALNS-CP tid 0 rins d 0.326 -> 0.425 relaxed 46/140 Optimal improved false z 6.742800e3 -> 6.742800e3 dtick 0.021 (0.02s) calls [10, 0, 0, 0, 0, 0, 0] solved [5, 0, 0, 0, 0, 0, 0] improved [2, 0, 0, 0, 0, 0, 0]
+CUTMIX clique edges total 8 rows 2 implonly 6 implpairs 11 bin 60
+MIP: fixed-charge check: vb rows 11 of 318, continuous with vb 11 of 411
+CUTMIX clique edges total 14 rows 8 implonly 6 implpairs 22 bin 42
+MIP: fixed-charge check: vb rows 6 of 242, continuous with vb 6 of 318
+MIP:   sub-MIP: 1329 free columns of 2298, status TimeLimit, nodes 164, objective Some(6742.799961714307), 0.30s, 3499 LP iterations, TICKS cpu 0.280 lp 1910630 prop 1012444 sep 1263789 pre 172230 heur 0 node 510304 lpit 4392 lu 19785299 lum 5539297
+MIP:   ALNS-CP tid 0 rins d 0.425 -> 0.330 relaxed 60/140 TimeLimit improved false z 6.742800e3 -> 6.742800e3 dtick 0.289 (0.31s) calls [11, 0, 0, 0, 0, 0, 0] solved [5, 0, 0, 0, 0, 0, 0] improved [2, 0, 0, 0, 0, 0, 0]
+MIP:   global fixed integers 30 of 170 (newly 30 since the root LP)
+MIP: new incumbent 6.7422020240e3 at node 2575 (12.21s) [tree]
+MIP: fixed-integer LP dual check: c x 5.3213900141e3, dual bound 5.3088755934e3 -> solve
+MIP: fixed-integer LP dual check: c x 5.3213896140e3, dual bound 5.3126824554e3 -> solve
+MIP:   global fixed integers 30 of 170 (newly 30 since the root LP)
+MIP: new incumbent 6.7422016246e3 at node 2577 (12.22s) [tree]
+MIP:    12.40s nodes     2644 open     103 lb 6.72584964e3 ub 6.74220162e3 lp_iters 76399 sb_iters 22182 sb_lps 1320 sb_secs 1.44 node_iters 51645 (first 48504, lps 2882) heur_iters 35460 dive_iters 1171 lp_rows 1154 node_cut_secs 0.56
+MIP: LCGGAP metrics final: g 0.0002 d0 0.0000 dt 0.0002 (LPs 1923) c 0.0306 (leaves 1537, nodes 3141)
+MIP: finish start Optimal (13.84s)
+MIP: MEMCAP: tid 0 limit 12363 MB peak rss 90 MB level-reads 0/0/0 first-at 0.0/0.0/0.0 s; strips 0 local dse 0 basis 0 pool dse 0 basis 0 siblu 0
+MIP: ROOTPAR_PH f: final polish 0.002s, leak estimate 2.001e-3 (already added), objective changed by the LP -1.601e-3, tolerance leak bound LP 1.120e-1 MIP 1.121e2
+MIP:    13.84s nodes     3141 open       0 lb inf ub 6.74220002e3 lp_iters 88092 sb_iters 22383 sb_lps 1344 sb_secs 1.47 node_iters 63128 (first 59504, lps 3416) heur_iters 35478 dive_iters 1180 lp_rows 1228 node_cut_secs 0.72
+MIP: TICKS cpu 15.324 total 15324292056 lp 183741291 prop 137547845 sep 129155385 pre 2410050 heur 1520927 node 15487182 lpit 150207 lu 1738032929 lum 441469782
+MIP: dual proofs and conflicts 3175 (conflicts added 0 (from proofs 1589), Farkas 1, pruned 33 nodes, tightened 2568 bounds, rejected as numerically unreliable 107)
+MIP: propagation conflicts: analysed 38, no 1-UIP 0, 1-UIP not a row 0, no decision set 0, decision set not a row 0; not a row because continuous 0, general integer 0, both sides 0
+MIP: cut pool propagation: calls 6236, pruned 3 nodes, tightened 104 bounds, 0.15s, pool 2255 cuts (51286 nonzeros); updated terms 7547754, candidates 164177 (3638768 nonzeros), rebuilds 13
+MIP: TC r: reduced-cost fixings passed to children 5775; child change lists: mean length 15.3 (mean depth 15.3), max 42, open nodes now 0
+MIP: DFSBB4: d 75.0 (frac), L 225, root fractional 75, integers 170, mean depth of dive bottoms 16.9 (1550 dives)
+MIP: DFSBB: kind 2, W 5000 (root LP iterations 546), plunges 173, ended by the work limit 18, ended at a leaf or by pruning 155
+MIP: GAP1 u: child selection down 0 up 0; branching selections 0, with ties 0 (candidates in ties 0), changed by the queue counts 0; objective proofs not violated beyond the tolerance 3
+MIP: objective propagation: pruned 0 nodes, tightened 643 bounds; strong branching children infeasible by propagation 0, propagated bounds passed to child LPs 0, node bounds from both children 0 (ENOMOTO_MIP_SB_PROBEBD), chained by node propagation 0, nodes pruned 0 (=2), child gains kept out of the pseudocosts 0, re-entered 0 (same as with propagation 0), re-solves 0.000s 0 iters (ENOMOTO_MIP_SB_PROP_PSKIP)
+MIP: literal conflicts: added 2025, in pool 818 (aged out 1207), pruned 2 nodes, tightened 207 bounds
+MIP: proof CMIR cuts: tried 1589, added 1586, entered the cut pool 1586
+MIP: conflict analysis (HiGHS style): calls 1630, conflicts 2409, added 2025, mean length 15.5, max length 151, 0.05s
+MIP: conflict score diag: analyses 1630, bumped columns per analysis 26.55, analyses without conflict 0.000, lit reasons asked per analysis 0.01 (max 2), used 0.01, analyses cut by the budget 0.000
+MIP: cw ramp diag: scored 1710, weight > 0 1570, mean weight 6.67e-2, top changed 0, r_bar 0.772
+MIP: lit explain budget (all threads): resolved 17, analyses cut by the budget 14, arena rows 2152, per analysis (0,1,2,3-4,5-8,9-16,17-32,33-64,65-) [1615, 13, 2, 0, 0, 0, 0, 0, 0]
+MIP: conflict analysis failures (all calls): no decision 0, too long midway 0, reason row lacks column 0, empty 0, too long at the end 0 (total length 0), max length 50
+MIP: NODECNT root gate (tid 0): decision 1 (root chosen cuts 137, path 41)
+MIP: NODECNT node path aggregation (tid 0): rounds 63, rounds with path cuts 61, path cuts 244 of 290 chosen, still on true
+MIP: branching: 1710 selections, 0 without strong branching for dual degeneracy; sb LPs 1344 iters 22383
+MIP: DEGEN_BRANCH (tid 0): node LPs measured 1710, mean dual degeneracy 0.0002, weight 1.004e-8
+MIP: PAR4ROLE: helpers a 0 b 0, helper solutions 0, accepted as incumbent 0, s heuristics while waiting 0 found 0
+MIP: inference: branchings counted 3140, mean bound changes after a branching 145.37 (ENOMOTO_MIP_INF_ALL false)
+MIP: conflict weight FLAT (tid 0): hybrid scores 0, with the flat condition 0; positive gains 2818 of 2823 observations
+MIP: PLSB (tid 0): undecided 269 (few samples 10, no gap 258, depth>=50 1), continue 403, stop 1, continued past lookahead 163, stopped before lookahead 1; tree gains n 471 zero 0
+MIP: marginal LP infeasibility (all threads, cumulative): checked with a fresh LP 0 no conclusion 0 strong branching children unknown 0 root and LP probing 0 fresh LP feasible 0
+MIP: leaves with all integer columns fixed and no LP result (all threads, cumulative): 0; closed by a fresh LP: infeasible 0 at the prune limit 0 new incumbent 0; left unresolved 0
+MIP: integral-looking node LP solutions outside the domain (LP bounds behind the domain), re-solved: 0
+MIP: LP infeasibility certificates, minimum uniform violation (log10 bins <-12 .. >=-4, other): [0, 0, 0, 0, 0, 0, 0, 0, 0, 17, 0]
+MIP: sibling backtracks 1395; basis restores 1567 (basic count mismatch 0), first LP iterations after a restore 33294
+MIP: RESTORE_MAP: mapped by cut id 0 times (0 rows), kept the current basis 0 times, used the mapped basis 0 times; not mapped: no ids 0, no row log 0, count mismatch 0
+MIP: HL2_D2: protected inactive cuts kept 0 (dropped by the D2a limits 0); D2b: rows stored 36, restores with re-added rows 95 (97 rows), failed for missing rows 0, protection count mismatch 0, still mismatched 0
+MIP: D2BADAPT: threads switched on 0 (all); this thread: on false, queue restores 0 (0.0it), mismatched 0 (0.0it), skipped by the row cap 0 (cut rows at the switch 0), re-added rows removed by r 79
+MIP: mem1 sibling LU (all threads): held at most 1, pushed 826, dropped 544, adopted 1134
+MIP: cut small-coefficient floor (all threads): coefficients absorbed only by the floor 0, in cuts 0, cuts emptied 0, cuts dropped (infinite bound) 0
+MIP: cut cancellation check (all threads): residual coefficients 72693, in cuts 17873, of which not absorbed by the small-coefficient rule 0, cuts changed 0, cuts emptied 0
+MIP: CMIRGEN high f0 (> 0.995) CMIR cuts (all threads): made 4727 (f0 <= 0.999 267, <= 0.9999 45, above 4415), finished 4689, kept 276, dropped by the coefficient range 0, dropped otherwise 4413; kept coefficient range <= 1e2 234, <= 1e4 42, <= 1e6 0
+MIP: GAP4 c: dense cuts kept out of the cut pool propagation (all threads, counted per rebuild): 26
+MIP: memc (all threads): packed nodes 0, changes 0 (0 bytes packed, 0 unpacked), bases 0 (0 bytes packed, 0 unpacked)
+MIP: basis nb diag: tree first LPs restored 1537 iters 33294 (21.7/LP), others 1558 iters 26210 (16.8/LP); root LPs: submip 25 lps 4804 iters (192.2/LP) 0.05s, bgcopy 0 lps 0 iters (0.0/LP) 0.00s, find 0 lps 0 iters (0.0/LP) 0.00s, restart 0 lps 0 iters (0.0/LP) 0.00s, main 1 lps 546 iters (546.0/LP) 0.01s; nb hints applied 2551 solves, 2202343 given, 28093 changed
+MIP: node rows adapt (NODEROWS_ADAPT): leaves infeasible 40 bound 1511 (share 0.0264, f now 0.0004, mean f 0.0000); cleanups 171 rows removed 0 kept 48299; pool selection rounds 0 (bound raised 0 of 0)
+MIP: NODEROWS_ADAPT u (tid 0): rows removed 0 returned 0 (share 0.0000), f_u 0.0004 (f_phi 0.0004)
+MIP: node diag: nodes 3141 node LPs 3416 mean rows 1031.1 iters 63128 (18.5/LP) LP secs 4.69 sep rounds 65 added 63 node cut secs 0.72 final rows 1228
+MIP: adaptive node cuts: rounds 63 effective 46 skipped 0 (rate 0.816), node cut secs 0.72, outcomes cutoff/<0.02/<0.1/<0.3/>=0.3 [5, 17, 18, 17, 6], cut nnz Some(13.432841403263637) (rows mean 4.2)
+MIP: finish done (13.84s)
+MIP: RCSTRONG: knapsack row (all threads, cumulative): calls 6271, pruned 0, tightened 6050, built 6 (mean length 39.2)
+ALNS-CP summary: calls [11, 0, 0] solved [5, 0, 0] improved [2, 0, 0] d [0.330, 0.500, 0.500] avg gain [6.12e-5, 0.00e0, 0.00e0]
+MIP: SUBFIX summary: dives 1 sub-MIPs 1 accepted 1 root-infeasible retries 0 below 0.1 0; success 2 (mean rate 0.44), infeasible 0 (mean rate NaN)
+MIP: solve returned Optimal after 13.90s (time limit 60.00s; 13.90s from the entry of solve_mip)
+MIP: POLISH_WARM: LPs 1 (replaced 1, not solved 0), leak estimates 43, 0.002s, 321 iters; uncertain estimates in the tree 0; uncertain at the end 0 (returned the verified solution 0, polished without the deadline 0 in 0.000s); final leak estimate 0.000e0 (not added: polished)
+MIP: polished the solution (13.90s)
+MIP: POLISH_STRICT=2: incumbent polishes 0 (replaced 0), 0.000s
+MIP: solve_mip ends 13.90s after its entry
