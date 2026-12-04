@@ -6180,6 +6180,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     let n_before = cands.len();
                     let amax = touched.iter().fold(0.0f64, |mx, &k| mx.max(agg[k].abs()));
                     let base: Vec<(usize, f64)> = touched.iter().filter(|&&k| agg[k].abs() > 1e-9 * amax.max(1.0) || k >= n && agg[k] != 0.0).map(|&k| (k, agg[k])).collect();
+                    if super::lassoagg::log_on() {
+                        super::lassoagg::note(0, base.iter().filter(|&&(k, _)| k < n && !vars.is_int[k] && bound_dist(k) > 0.0).count(), path.len());
+                    }
                     let neg: Vec<(usize, f64)> = base.iter().map(|&(k, a)| (k, -a)).collect();
                     if gen_old() {
                         push(cmir(vars, &base, 0.0), cands, self);
@@ -6294,6 +6297,196 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         if pdiag {
             pd_out(&pd, m);
+        }
+    }
+
+    /// 試作 `ENOMOTO_MIP_LASSOAGG` ([`super::lassoagg`]、既定オフ、analysis/lassoagg_20261204): 集約する行を lasso の LP で決める
+    /// (Xu・Mexi・Bestuzheva 2025、arXiv:2502.01192 の式 (13) と Algorithm 3 の第 1 段)。
+    /// - bad column は境界から離れた連続列 ([`pathh_bound_dist`] > 0)。重み w_j は距離そのもの (論文の式 (6)・(8))
+    /// - 始点ごとに LP を作る (論文の Algorithm 3 は始点ごとに Algorithm 1 の前処理を呼ぶ)。bad column は始点の行のものから、それを含む行の
+    ///   bad column へと順に広げ、50 本まで (論文 6.1 節の上限。同じ段では距離の大きい順)。`ENOMOTO_MIP_LASSOAGG=g` では始点に依らず全体で
+    ///   距離の大きい順に 50 本 (最初に試した形。lotsize で根が大きく下がった、analysis/lassoagg_20261204)
+    /// - 使える行は、その列を含む LP の行 (5000 本まで、論文 6.1 節。超えたら SCIP の行の点数の高い順)。有限の側ごとに 1 列 λ ≥ 0 とし、
+    ///   費用は LP 解でのすき間 (論文の式 (13))
+    /// - 始点は bad column を含む行を点数の高い順に、すき間の小さい側だけ。それまでの集約に使った行は始点にしない (論文 6.1 節)。
+    ///   本数は経路集約と同じ `max_starts`
+    /// - λ の比が 1e4 を超える集約は使わない (Marchand–Wolsey 型の経路集約と同じ数値の安全策)
+    fn path_aggregation_lasso<F>(&mut self, vars: &CutVars, lp_rows: &[Vec<(usize, f64)>], cands: &mut Vec<Candidate>, push: &mut F, max_starts: usize)
+    where
+        F: FnMut(Option<RawCut>, &mut Vec<Candidate>, &Solver<L>),
+    {
+        use super::lassoagg as la;
+        let n = self.p.n;
+        let m = lp_rows.len();
+        let log = la::log_on();
+        let global = la::mode() == Some('g');
+        let bdd: Vec<f64> = (0..n).map(|j| if vars.is_int[j] { 0.0 } else { pathh_bound_dist(vars, j) }).collect();
+        let mut bad_all: Vec<usize> = (0..n).filter(|&j| bdd[j] > 0.0).collect();
+        if bad_all.is_empty() {
+            return;
+        }
+        bad_all.sort_by(|&a, &b| bdd[b].total_cmp(&bdd[a]).then(a.cmp(&b)));
+        // 行の点数 (SCIP の sepa_aggregation.c の |双対値| × 端数の活動量 / ノルム、`ENOMOTO_MIP_AGGRSEL` と同じ)
+        let duals = self.lp.row_duals();
+        let fa = row_frac_activity(vars, lp_rows, n);
+        let score: Vec<f64> = (0..m).map(|i| duals.get(i).map_or(0.0, |d| d.abs()) * fa[i].0 / fa[i].1.sqrt().max(0.1)).collect();
+        // bad column ごとの行
+        let mut col_rows: Vec<Vec<usize>> = vec![Vec::new(); n];
+        for i in 0..m {
+            for &(j, _) in &lp_rows[i] {
+                if bdd[j] > 0.0 {
+                    col_rows[j].push(i);
+                }
+            }
+        }
+        let mut order: Vec<usize> = (0..m).filter(|&i| lp_rows[i].iter().any(|&(j, _)| bdd[j] > 0.0)).collect();
+        order.sort_by(|&a, &b| score[b].total_cmp(&score[a]).then(a.cmp(&b)));
+        let mut jidx = vec![usize::MAX; n];
+        let mut row_in = vec![false; m];
+        let mut used = vec![false; m];
+        let mut agg = vec![0.0f64; n + m];
+        let mut touched: Vec<usize> = Vec::new();
+        let mut in_t = vec![false; n + m];
+        let mut starts = 0usize;
+        for &i0 in &order {
+            if used[i0] {
+                continue;
+            }
+            if starts >= max_starts || self.time_up() {
+                break;
+            }
+            // bad column の集合 J
+            let mut bad: Vec<usize> = Vec::new();
+            if global {
+                bad.extend(bad_all.iter().take(la::MAX_BAD));
+                if !lp_rows[i0].iter().any(|&(j, _)| bad.contains(&j)) {
+                    continue;
+                }
+            } else {
+                let mut layer: Vec<usize> = lp_rows[i0].iter().map(|&(j, _)| j).filter(|&j| bdd[j] > 0.0).collect();
+                while !layer.is_empty() && bad.len() < la::MAX_BAD {
+                    layer.sort_by(|&a, &b| bdd[b].total_cmp(&bdd[a]).then(a.cmp(&b)));
+                    layer.dedup();
+                    layer.truncate(la::MAX_BAD - bad.len());
+                    for &j in &layer {
+                        jidx[j] = 0;
+                    }
+                    bad.extend_from_slice(&layer);
+                    let mut next: Vec<usize> = Vec::new();
+                    for &j in &layer {
+                        for &r in &col_rows[j] {
+                            for &(k, _) in &lp_rows[r] {
+                                if bdd[k] > 0.0 && jidx[k] == usize::MAX {
+                                    next.push(k);
+                                }
+                            }
+                        }
+                    }
+                    layer = next;
+                }
+            }
+            starts += 1;
+            for (t, &j) in bad.iter().enumerate() {
+                jidx[j] = t;
+            }
+            // 使える行 (始点の行は必ず入れる)
+            let mut rows: Vec<usize> = vec![i0];
+            row_in[i0] = true;
+            for &j in &bad {
+                for &r in &col_rows[j] {
+                    if !row_in[r] {
+                        row_in[r] = true;
+                        rows.push(r);
+                    }
+                }
+            }
+            for &r in &rows {
+                row_in[r] = false;
+            }
+            rows[1..].sort_by(|&a, &b| score[b].total_cmp(&score[a]).then(a.cmp(&b)));
+            rows.truncate(la::MAX_ROWS);
+            // 行の側: (行, 向き ±1)、列、費用 (すき間)。向き +1 は a x ≤ 上限、−1 は a x ≥ 下限
+            let mut sides: Vec<(usize, f64)> = Vec::new();
+            let mut cols: Vec<Vec<(usize, f64)>> = Vec::new();
+            let mut cost: Vec<f64> = Vec::new();
+            let mut k0opp: (usize, Option<usize>) = (usize::MAX, None);
+            for &i in &rows {
+                let (l, u, r) = (vars.lo[n + i], vars.up[n + i], vars.x[n + i]);
+                let mut ks: Vec<(usize, f64)> = Vec::new();
+                for (sg, fin, sl) in [(1.0, u.is_finite(), u - r), (-1.0, l.is_finite(), r - l)] {
+                    if !fin {
+                        continue;
+                    }
+                    ks.push((sides.len(), sl.max(0.0)));
+                    sides.push((i, sg));
+                    cols.push(lp_rows[i].iter().filter(|&&(j, _)| jidx[j] != usize::MAX).map(|&(j, a)| (jidx[j], sg * a)).collect());
+                    cost.push(sl.max(0.0));
+                }
+                if i == i0 {
+                    k0opp = match ks.len() {
+                        0 => (usize::MAX, None),
+                        1 => (ks[0].0, None),
+                        _ if ks[1].1 < ks[0].1 => (ks[1].0, Some(ks[0].0)),
+                        _ => (ks[0].0, Some(ks[1].0)),
+                    };
+                }
+            }
+            for &j in &bad {
+                jidx[j] = usize::MAX;
+            }
+            let (k0, opp) = k0opp;
+            if k0 == usize::MAX {
+                continue;
+            }
+            let w: Vec<f64> = bad.iter().map(|&j| bdd[j]).collect();
+            let max_iter = 20 * (cols.len() + 2 * bad.len());
+            let (lam, iters) = la::solve_lasso(bad.len(), &cols, &cost, &w, k0, opp, max_iter);
+            if log {
+                la::note_lp(lam.is_some(), iters);
+            }
+            let Some(lam) = lam else { continue };
+            let sup: Vec<(usize, f64)> = lam.iter().enumerate().filter(|&(_, &v)| v > 1e-9).map(|(k, &v)| (k, v)).collect();
+            let (wmin, wmax) = sup.iter().fold((f64::INFINITY, 0.0f64), |(a, b), &(_, v)| (a.min(v), b.max(v)));
+            for &(k, _) in &sup {
+                used[sides[k].0] = true;
+            }
+            if wmax / wmin > 1e4 {
+                continue;
+            }
+            for &k in &touched {
+                agg[k] = 0.0;
+                in_t[k] = false;
+            }
+            touched.clear();
+            for &(k, v) in &sup {
+                let (i, sg) = sides[k];
+                let wt = sg * v;
+                for &(j, a) in &lp_rows[i] {
+                    if !in_t[j] {
+                        in_t[j] = true;
+                        touched.push(j);
+                    }
+                    agg[j] += wt * a;
+                }
+                if !in_t[n + i] {
+                    in_t[n + i] = true;
+                    touched.push(n + i);
+                }
+                agg[n + i] -= wt;
+            }
+            let amax = touched.iter().fold(0.0f64, |mx, &k| mx.max(agg[k].abs()));
+            let base: Vec<(usize, f64)> = touched.iter().filter(|&&k| agg[k].abs() > 1e-9 * amax.max(1.0) || k >= n && agg[k] != 0.0).map(|&k| (k, agg[k])).collect();
+            if log {
+                la::note(2, base.iter().filter(|&&(k, _)| k < n && bdd[k] > 0.0).count(), sup.len());
+            }
+            let neg: Vec<(usize, f64)> = base.iter().map(|&(k, a)| (k, -a)).collect();
+            for b in [&base, &neg] {
+                let n0 = cands.len();
+                for r in generate_cuts(vars, b, 0.0, use_flow_cover(), false) {
+                    push(Some(r), cands, self);
+                }
+                keep_best(cands, n0, self.p);
+            }
         }
     }
 
@@ -6465,6 +6658,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     }
                     for &(i, w) in &weights {
                         base.push((n + i, -w));
+                    }
+                    if super::lassoagg::log_on() {
+                        super::lassoagg::note(1, base.iter().filter(|&&(k, _)| k < n && !vars.is_int[k] && pathh_bound_dist(vars, k) > 0.0).count(), weights.len());
                     }
                     // 並列の分離: 集約した行を集めるだけにする (カットは呼び出し側でまとめて作る)
                     if let Some(col) = self.path_collect.as_mut() {
@@ -8023,13 +8219,19 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let old_only = env_str!("ENOMOTO_MIP_PATH_OLD").is_some() || (light && !node_highs);
             let highs_only = env_str!("ENOMOTO_MIP_PATH_HIGHS_ONLY").is_some();
             let max_starts = alloc_scale(sepprof::SRC_PATH, max_starts);
-            if !old_only && alloc_run(sepprof::SRC_PATHH) && self.sep_src_on(sepprof::SRC_PATHH, light) {
+            // 試作 `ENOMOTO_MIP_LASSOAGG` ([`Solver::path_aggregation_lasso`]、既定オフ): 根で lasso の集約を使う。`1`・`g` は根の経路集約 2 つの代わりに、`a` は足して使う
+            let lasso = if light { None } else { super::lassoagg::mode() };
+            let lasso_rep = matches!(lasso, Some('1' | 'g'));
+            if lasso.is_some() && alloc_run(sepprof::SRC_PATHH) && self.sep_src_on(sepprof::SRC_PATHH, light) {
+                self.path_aggregation_lasso(&vars, lp_rows, &mut cands, &mut push, max_starts);
+            }
+            if !lasso_rep && !old_only && alloc_run(sepprof::SRC_PATHH) && self.sep_src_on(sepprof::SRC_PATHH, light) {
                 self.path_aggregation_highs(&vars, lp_rows, &mut cands, &mut push);
             }
             tag(&mut cands[nsrc0..], sepprof::SRC_PATHH);
             nsrc0 = cands.len();
             sepprof::lap(sepprof::T_PATHH, &mut lap);
-            if (!highs_only || old_only) && alloc_run(sepprof::SRC_PATH) && self.sep_src_on(sepprof::SRC_PATH, light) {
+            if !lasso_rep && (!highs_only || old_only) && alloc_run(sepprof::SRC_PATH) && self.sep_src_on(sepprof::SRC_PATH, light) {
                 // 根で並列の分離なら、集約した行を順に集めてからカットの生成と仕上げを並列に行う (集約は逐次と同じ順で、
                 // カットの有無で経路を変えないので結果は逐次と同じ。`ENOMOTO_MIP_PATH_STOP_ON_CUT` では逐次)
                 let par_path = self.params.threads > 1
@@ -8057,6 +8259,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         if dbg_sep {
             eprintln!("SEP path {:.3}s cands {}", sep_t0.elapsed().as_secs_f64(), cands.len());
+        }
+        if super::lassoagg::log_on() && !light {
+            super::lassoagg::report();
         }
         tag(&mut cands[nsrc0..], sepprof::SRC_PATH);
         nsrc0 = cands.len();
