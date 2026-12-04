@@ -42,7 +42,8 @@ chromaticindex1024 が解けた (C=0.1 込み) ので、余裕があればまと
 
 ## 3. 手順 (candp と同じ)
 
-1. 計測を始めるときに cfg.py の BUILD を先端のコミットに決め、`python analysis/candp2_20261203/plan.py <台の数>` で shards.json を作る。
+1. 計測を始めるときに cfg.py の BUILD を先端のコミットに決め、`CANDP2_SLOW=0:1.25 python analysis/candp2_20261203/plan.py 14` で shards.json を作る (分担 0 は 20〜25% 遅い GGo5 用に軽く、J4XT)。
+   結果のファイルは `git add -f`。計測中は fetch・merge・ビルドをしない。台の再起動で機械が変わったら、行の cpu 欄で見分けて分かれた問題だけ取り直す (J4XT、rel240b)。
 2. 各台: ほかの計測が動いていないことを確かめ、`git checkout --detach <BUILD を含む先端>`・`pip install -e .`・check_default、
    `python analysis/candp2_20261203/run.py K` (2 時間の上限で止まったら同じコマンドで続きから)。
 3. 集計は `python analysis/candp2_20261203/summ.py`。
