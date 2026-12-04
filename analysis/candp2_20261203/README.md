@@ -8,7 +8,7 @@
 基準 (def) は計測を始めるときの先端の既定。**時間の越えの直しは既定に入ったので候補ではなく基準に入る**:
 DEPEQ (FinV、94fb546d5)、前処理の各段の期限 (GU3W、25144c3ba・7c621dac7、その前の 6dd32ab64、2171e67c3 までの 3 つ)、LCG の伝播の止め (Gm3w)。
 rcmix (ROOTCAP_SMOOTH・MIXSLICE) も既定に入った (ea2459437)。SMS=p (Fd1i、a9723c1d3、P で働くのは timtab1 だけ) と WPROD (0897e124d) も既定に入ったので基準に含む。
-BUILD は 1a607e6e13・7bc64dbec・ea1154bdb1・c1326d674・2171e67c3・9fd6e0f74 以降 (cfg.py の注)。
+BUILD は 1a607e6e13・7bc64dbec・ea1154bdb1・c1326d674・2171e67c3・9fd6e0f74・0b359d990 以降 (cfg.py の注)。ROWDOM の直し (0b359d990、NG9V) は既定の道なので def に含まれる (check_default の qnet1 は 12 → 10 ノード)。
 
 | 設定 | 環境変数 (def に足す) | 担当 | 記録 | cargo test | fuzz | check_default | 備考 |
 |---|---|---|---|---|---|---|---|
@@ -24,6 +24,7 @@ BUILD は 1a607e6e13・7bc64dbec・ea1154bdb1・c1326d674・2171e67c3・9fd6e0f7
 | compf | `ENOMOTO_MIP_COMPSPLIT=1f` | GU3W | hybrid_20261202 40 節 | 済 (455) | fuzz28 の 5 生成器 × 25 問・mip_fuzz_components 40 問 × 1・1f・1fp × 1T・4T 誤答 0 (fuzz40/) | 済 | 既定 1 に f (成分を解く前に成分ごとに FJ2 で全体の暫定解を組む)。p は足さない。cygnet 1T で最初の解 55.5 → 21.4 秒 |
 | ~~cutmarg~~ | `ENOMOTO_MIP_CUTMARG=1` か `t` | JJTM | deep_chromatic_20261203 8 節 | | | | **入れない** (親の決定: P の下見で =1・=t とも既定より遅い、1T 10.33 → 11.97・11.26 秒) |
 | combo7 | `ENOMOTO_MIP_HYBRID=elrapgtufn`・`ENOMOTO_MIP_NODEROLE=rtc`・`ENOMOTO_MIP_LCGGAP=su`・`ENOMOTO_MIP_LCGPASS=1` | GU3W (LCGPASS は HNG2) | hybrid_20261202 39 節 (10 問で 1T 8 勝 3 敗・4T 4 勝 2 敗)、LCGPASS は treeconf_20261203 5 節 | 部品は済 | LCGPASS は hyb + LCGPASS の 1T・4T で誤答 0。組み合わせ (n・u・f 入り) は GU3W が比べの後に回す | 部品は済 | 親の決定で入れる (Gm3w の HYBRID h は入れない)。**BUILD は 1a607e6e13・c1326d674 以降** |
+| combo7hw | combo7 の `ENOMOTO_MIP_HYBRID` を `elrapgtufnhw` に (h・w を足す)、ほかは combo7 と同じ | Gm3w | lcg_20261202 21〜23 節 (bnatt500 1T 381〜427 → 134〜228 秒、neos-662469 1T・mzzv42z 種 2 で悪化) | Gm3w に確認中 | Gm3w に確認中 | Gm3w に確認中 | 親の決定で腕を 1 つ足す (2026-12-04)。d (LCGGAP の d) は上積みが揺れの内なので入れない。文字は Gm3w に確認中 |
 | all | 上を全部 (combo7 なし) | | | | | | |
 | allc7 | all + combo7 | | | | | | all と並べる (親の決定) |
 
@@ -32,11 +33,11 @@ chromaticindex1024 が解けた (C=0.1 込み) ので、余裕があればまと
 
 ## 2. 構成の案
 
-- 候補ごとに def に 1 つ足した腕 + all (combo7 なし) + allc7 (all + combo7) + 基準 (def)。片方のスレッドの数でしか道筋が変わらない
+- 候補ごとに def に 1 つ足した腕 + all (combo7 なし) + allc7 (all + combo7) + combo7hw + 基準 (def)。片方のスレッドの数でしか道筋が変わらない
   候補は、そのスレッドの数だけで回す (tree0・scap は 1T だけ、waitprune は 4T だけ)。CUTMARG は入れない (親の決定)。
-- 1T 13 設定 (def・objstep・gap1uw・tree0・subfixs・scap・rhbsub・vbclq・lsbo・compf・all・combo7・allc7)・4T 12 設定 (tree0・scap なし、
-  waitprune あり) = 25 設定、P 58 問 × 種 1〜3 = **4350 回、見積り計 27.7 時間** (candp の既定の実時間で見積る。13 台なら各 2.1 時間、
-  16 台なら各 1.7 時間)。
+- 1T 14 設定 (def・objstep・gap1uw・tree0・subfixs・scap・rhbsub・vbclq・lsbo・compf・all・combo7・combo7hw・allc7)・4T 13 設定 (tree0・scap なし、
+  waitprune あり) = 27 設定、P 58 問 × 種 1〜3 = **4698 回、見積り計 29.9 時間** (candp の既定の実時間で見積る。13 台なら各 2.3 時間、
+  14 台なら各 2.1 時間、16 台なら各 1.9 時間)。
 - 見積りは def の時間を使っている。候補で遅くなる問題 (60 秒で打ち切り) があると少し延びる。
 
 ## 3. 手順 (candp と同じ)
