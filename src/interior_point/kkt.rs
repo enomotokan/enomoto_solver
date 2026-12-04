@@ -129,7 +129,15 @@ fn metis_ordering(pat: &SymbolicSparseColMat<usize>) -> Option<(Vec<usize>, Vec<
 /// 0.818 倍 (nug08-3rd 425 → 160 秒、supportcase10 26 → 18 秒)、Netlib + Kennington 0.998 倍。以前 METIS で悪化した
 /// fome13 は、auto で 8 成分をまとめて 1 つの内点法で解いていたのが原因で、成分ごとに解けば悪化しない。
 fn symbolic_with_ordering(pat: &SymbolicSparseColMat<usize>, dbg: bool, limit: usize) -> Option<SymbolicCholesky<usize>> {
-    let s = symbolic_with_ordering_inner(pat, dbg, limit)?;
+    crate::memguard::trace(&format!("IPM symbolic start (pattern nnz {}, dim {})", pat.compute_nnz(), pat.nrows()));
+    // 試作 `ENOMOTO_MIP_MEMGUARD_PRE` の `y`: 並べ替え・記号分解の前。大きさは AMD の作業の配列 (対称にしたパターンの番号 8 B × 2 + 消去の木の
+    // 並び 8 B、次元あたり 8 B の配列 10 本) と記号分解の結果 (列の先頭 8 B × 次元)
+    if !crate::memguard::room_for("ordering", 24 * pat.compute_nnz() as u64 + 88 * pat.nrows() as u64) {
+        return None;
+    }
+    let s = symbolic_with_ordering_inner(pat, dbg, limit);
+    crate::memguard::trace(&format!("IPM symbolic end (factor nnz {:?})", s.as_ref().map(|s| s.len_values())));
+    let s = s?;
     // 試作 `ENOMOTO_MIP_MEMGUARD_PRE` の `b` ([`crate::memguard::factor_room`]): 根の LP の同時実行の内点法側では、数値分解の前に
     // 今の使用量と因子の大きさを上限と比べ、越えるなら分解しない (内点法は失敗として戻り、二段解法だけで続く)
     if !crate::memguard::factor_room(s.len_values()) {
@@ -195,6 +203,11 @@ fn symbolic_with_ordering_inner(pat: &SymbolicSparseColMat<usize>, dbg: bool, li
 
 /// 呼び手が待つのをやめて、まだ別スレッドで回っている並べ替え ([`symbolic_with_ordering`]) の数
 static ORDER_ABANDONED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// 待つのをやめた並べ替えがまだ別スレッドで回っているか (試作 `ENOMOTO_MIP_MEMGUARD_PRE` の `y`、[`crate::memguard::race_blocked`])
+pub(crate) fn ordering_abandoned() -> bool {
+    ORDER_ABANDONED.load(std::sync::atomic::Ordering::Acquire) > 0
+}
 
 /// `ENOMOTO_IPM_ORDER_BUSY` (既定オン、`0` か `off` で使わない): 待つのをやめた並べ替えがまだ回っていて、大きさ `size` (パターンの非零の目安) が
 /// 別スレッドで並べ替える下限 (`ENOMOTO_T_CHOL_ORDER_DETACH_NNZ`) 以上か
@@ -599,6 +612,7 @@ impl AugKkt {
     }
 
     fn build(a: &FaerCsr, max_nnz: usize) -> Option<Self> {
+        crate::memguard::trace("AugKkt::build start");
         let p = a.nrows();
         let n = a.ncols();
         let dim = n + p;
@@ -623,8 +637,10 @@ impl AugKkt {
             values.push(-1.0);
         }
         let mid_range = mid_start..positions.len();
+        crate::memguard::trace(&format!("AugKkt: positions built ({} entries, dim {dim})", positions.len()));
         let (symbolic_base, order) =
             SymbolicSparseColMat::<usize>::try_new_from_indices(dim, dim, &positions).expect("valid KKT sparsity pattern");
+        crate::memguard::trace("AugKkt: pattern built (try_new_from_indices)");
         // `ENOMOTO_T_AUG_ORDER=1` (既定): 正規方程式と同じ並べ替えの選び方 (AMD と METIS の演算量の少ない方)。0 は AMD だけ。
         let chol_symbolic = if tunable!("ENOMOTO_T_AUG_ORDER", 1u8, u8) == 1 {
             symbolic_with_ordering(&symbolic_base, env_str!("ENOMOTO_DEBUG_IPM").is_some(), max_nnz)?
@@ -1904,8 +1920,19 @@ impl IpmKkt {
             g5cancel_note("kkt (an abandoned ordering is still running)");
             return None;
         }
+        crate::memguard::trace(&format!("IpmKkt::new start (rows {}, columns {}, nonzeros {})", a.nrows(), a.ncols(), a.compute_nnz()));
+        // 試作 `ENOMOTO_MIP_MEMGUARD_PRE` の `y`: KKT 系の組み立ての前。拡大系の組 (非零 + 次元) ごとに、位置の組 16 B・値 8 B・
+        // パターンの行の番号 8 B・並べ替えの順 8 B と並べ替えの一時領域 24 B、次元ごとに列の先頭 8 B
+        {
+            let (e, d) = ((a.compute_nnz() + a.nrows() + a.ncols()) as u64, (a.nrows() + a.ncols()) as u64);
+            if !crate::memguard::room_for("KKT assembly", 64 * e + 8 * d) {
+                return None;
+            }
+        }
         if env_str!("ENOMOTO_IPM_AUGMENTED").is_none() {
-            if let Some(nk) = NormalKkt::new(a) {
+            let nk = NormalKkt::new(a);
+            crate::memguard::trace(&format!("IpmKkt::new: NormalKkt::new returned {}", nk.is_some()));
+            if let Some(nk) = nk {
                 // `ENOMOTO_IPM_KKT_AUG_RATIO=r` (既定 4、2026-11-22 から。`=0` で比べない。analysis/rootlp_ipm_fail_20261105.md・analysis/shelved_20261122): 正規方程式の分解の演算量が
                 // 1e9 以上なら拡大系の記号分解もして、正規方程式が拡大系の r 倍より重ければ拡大系を使う。sorrell3 の根の LP
                 // (構造列 1,024 本・行 52,801) は正規方程式 1.8e10 flops (1 反復 15 秒、15 反復で期限)、拡大系 3.5e8 flops (49 反復 38 秒)。

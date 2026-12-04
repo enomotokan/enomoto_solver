@@ -29,7 +29,16 @@
 //! - `c`: 木の従のスレッドのために、外側の求解の始めにまとめて取っておかない。従のスレッドを起こす時点 (根の LP が終わり、同時実行の
 //!   写しを返した後) で、そのときの今の使用量と `s` の見積りから起こせる本数を決める (木の従のスレッドの [`acquire_n`] がそのまま
 //!   それをする)。
-//! (`r` (同時実行の写しにだけ取り置きを当てない) は、neos-3402454-bohle の 4 スレッドで OOM になったのでやめた。§7)
+//! - `x`: 根の LP の同時実行の写し ([`Kind::Race`]) にだけ、木の従のスレッドの取り置きを当てない。その代わり、同時実行の内点法側では
+//!   `b` の実測の確かめ (数値分解の前) とクロスオーバーの前の確かめ ([`room_for_lp`]) を必ず通し、越えるなら内点法をやめて二段解法だけで続ける。
+//!   (`b` なしで取り置きだけを外した前の `r` は、neos-3402454-bohle の 4 スレッドで OOM になった。`c` (取り置きを始めに取らない) も
+//!   bohle の 4 スレッドで OOM になった。§7)
+//! - `y`: 同時実行の内点法側の各段の前に実測の確かめ ([`room_for`]) を置く: 縮めた問題を作る前・内点法に入る前・KKT 系を組み立てる前・
+//!   並べ替えの前 (と `b` の数値分解の前・クロスオーバーの前)。段の大きさはその段で作るデータの構造のバイト数だけで出す
+//!   (倍率は置かない)。今の使用量 + 段の大きさが上限を越えるならやめ、二段解法だけで続ける。また、待つのをやめた並べ替えが
+//!   まだ回っている間は、同時実行の内点法側の写しを持たない (`ENOMOTO_IPM_ORDER_BUSY` と同じ判定を写しを持つ前にも見る)。
+//!   bohle の 4 スレッドの実測 (§7): 同時実行の内点法側は記号分解の前までに約 8.5 GB 育ち、止めた並べ替えは別スレッドで回り続けて
+//!   領域を返さなかった
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -249,7 +258,7 @@ thread_local! {
 /// 試作 `ENOMOTO_MIP_MEMGUARD_PRE` の `b`: `f` の間、このスレッドの内点法の数値分解の前に実測の確かめ ([`factor_room`]) をする
 /// (`b` でなければそのまま `f` を呼ぶ)
 pub fn factor_check_scope<R>(f: impl FnOnce() -> R) -> R {
-    if !(on() && pre_has('b')) {
+    if !(on() && (pre_has('b') || pre_has('x') || pre_has('y'))) {
         return f();
     }
     let prev = FACTOR_CHECK.with(|c| c.replace(true));
@@ -276,10 +285,86 @@ pub fn factor_room(nnz_l: usize) -> bool {
     ok
 }
 
+/// 試作 `ENOMOTO_MIP_MEMGUARD_PRE` の `b`・`x`: 同時実行の内点法側で、クロスオーバー (LP の写し 1 つ分、[`est_lp`]) を始める余地があるか。
+/// 今の使用量 + 見積りが上限以下なら真。[`factor_check_scope`] の外・読めないときは常に真
+pub fn room_for_lp(m: usize, n: usize, nnz: usize) -> bool {
+    if !FACTOR_CHECK.with(|c| c.get()) {
+        return true;
+    }
+    let (Some(lim), Some(cur)) = (limit(), current()) else { return true };
+    let need = est_lp(m, n, nnz);
+    let ok = cur.saturating_add(need) <= lim;
+    if !ok {
+        SKIPS[Kind::Race as usize].fetch_add(1, Ordering::Relaxed);
+        if env_str!("ENOMOTO_MIP_MEMGUARD_LOG").is_some() {
+            eprintln!("MEMGUARD: race crossover skipped (LP copy {:.2} GB, in use {:.2} GB, limit {:.2} GB)", need as f64 / 1e9, cur as f64 / 1e9, lim as f64 / 1e9);
+        }
+    }
+    ok
+}
+
+/// 試作 `ENOMOTO_MIP_MEMGUARD_PRE` の `y`: 同時実行の内点法側 ([`factor_check_scope`] の中) で、段 `tag` (作るデータの構造の大きさ
+/// `bytes` バイト) を始める余地があるか。今の使用量 + `bytes` が上限以下なら真。`y` でない・範囲の外・読めないときは常に真
+pub fn room_for(tag: &str, bytes: u64) -> bool {
+    if !pre_has('y') || !FACTOR_CHECK.with(|c| c.get()) {
+        return true;
+    }
+    let (Some(lim), Some(cur)) = (limit(), current()) else { return true };
+    let ok = cur.saturating_add(bytes) <= lim;
+    if !ok {
+        SKIPS[Kind::Race as usize].fetch_add(1, Ordering::Relaxed);
+        if env_str!("ENOMOTO_MIP_MEMGUARD_LOG").is_some() {
+            eprintln!("MEMGUARD: race IPM stopped before {tag} ({:.2} GB, in use {:.2} GB, limit {:.2} GB)", bytes as f64 / 1e9, cur as f64 / 1e9, lim as f64 / 1e9);
+        }
+    }
+    ok
+}
+
+/// 試作 `ENOMOTO_MIP_MEMGUARD_PRE` の `y`: 同時実行の内点法側の写しを持つ前に、待つのをやめた並べ替えがまだ回っているか
+/// ([`crate::interior_point::kkt::ordering_abandoned`])。回っていれば持たない
+pub fn race_blocked() -> bool {
+    on() && pre_has('y') && crate::interior_point::kkt::ordering_abandoned()
+}
+
+// ---- 診断 `ENOMOTO_MIP_MEMGUARD_TRACE` (既定では出さない、動きは変えない) ----
+
+fn trace_on() -> bool {
+    static V: OnceLock<bool> = OnceLock::new();
+    *V.get_or_init(|| env_str!("ENOMOTO_MIP_MEMGUARD_TRACE").is_some())
+}
+
+fn trace_t0() -> std::time::Instant {
+    static T: OnceLock<std::time::Instant> = OnceLock::new();
+    *T.get_or_init(std::time::Instant::now)
+}
+
+/// 診断 `ENOMOTO_MIP_MEMGUARD_TRACE`: 段の印 `tag` を、経過秒・今の使用量・スレッドの名とともに出す (reg4t §7、bohle の race の育ちの実測)
+pub fn trace(tag: &str) {
+    if !trace_on() {
+        return;
+    }
+    let th = std::thread::current();
+    eprintln!("MEMTRACE {:.2}s {:.3} GB [{}] {tag}", trace_t0().elapsed().as_secs_f64(), current().unwrap_or(0) as f64 / 1e9, th.name().unwrap_or("?"));
+}
+
+/// 診断 `ENOMOTO_MIP_MEMGUARD_TRACE`: 0.5 秒ごとに今の使用量を出すスレッドを 1 本起こす (1 回だけ)
+fn trace_sampler() {
+    static STARTED: OnceLock<()> = OnceLock::new();
+    if !trace_on() || STARTED.set(()).is_err() {
+        return;
+    }
+    let _ = trace_t0();
+    let _ = std::thread::Builder::new().name("enomoto-memtrace".into()).spawn(|| loop {
+        eprintln!("MEMTRACE {:.2}s {:.3} GB [sample]", trace_t0().elapsed().as_secs_f64(), current().unwrap_or(0) as f64 / 1e9);
+        std::thread::sleep(std::time::Duration::from_millis(500));
+    });
+}
+
 // ---- 勘定 ----
 
 /// 外側の求解を始める (前処理の前): 写し 1 つの見積りと、木の従のスレッドの予定の本数 `tree` を置く。入れ子の求解では呼ばない
 pub fn begin(m: usize, n: usize, nnz: usize, tree: usize) {
+    trace_sampler();
     if !on() {
         return;
     }
@@ -339,8 +424,9 @@ fn free_bytes(kind: Kind) -> Option<(u64, u64, Arc<AtomicU64>)> {
     let held = st.held.load(Ordering::Acquire);
     // 主の今の使用量: 全体の使用量から、持たれている写しを育った大きさで引いたもの (始めたときより小さくはしない)
     let main = cur.saturating_sub(held).max(st.base);
-    let _ = kind;
-    let reserve = if prio > Prio::Tree { st.tree_reserve as u64 * st.s } else { 0 };
+    // 試作 `ENOMOTO_MIP_MEMGUARD_PRE` の `x`: 根の LP の同時実行の写しには取り置きを当てない (実測の確かめを必ず通すので)
+    let race_free = matches!(kind, Kind::Race) && pre_has('x');
+    let reserve = if prio > Prio::Tree && !race_free { st.tree_reserve as u64 * st.s } else { 0 };
     Some((lim.saturating_sub(main).saturating_sub(held).saturating_sub(reserve), st.s, st.held.clone()))
 }
 

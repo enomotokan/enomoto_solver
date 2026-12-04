@@ -77,3 +77,10 @@ for t in ("t1", "t4"):
 for t in ("t1", "t4"):
     for v in ("sab", "sc", "s"):
         CFGS[f"dist-mg{v}norowdom2_{t}"] = {"ENOMOTO_MIP_MEMGUARD_PRE": v, "ENOMOTO_MIP_ROWDOM": "0"}
+# MEMGUARD_PRE の 3 回目 (sabx: 取り置きは始めに取ったまま、同時実行の写しだけ取り置きの外で、実測の確かめを必ず通す。README §7)
+# 計測の worktree /home/user/es_mg (520595ca2、HNG2 の直しなどを含む先端)。ROWDOM は先端の既定のまま
+for t in ("t1", "t4"):
+    CFGS[f"dist-mgsabx_{t}"] = {"ENOMOTO_MIP_MEMGUARD_PRE": "sabx"}
+# MEMGUARD_PRE の 4 回目 (sabxy、/home/user/es_mg 90f6623f5)
+for t in ("t1", "t4"):
+    CFGS[f"dist-mgsabxy_{t}"] = {"ENOMOTO_MIP_MEMGUARD_PRE": "sabxy"}
