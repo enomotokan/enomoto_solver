@@ -1,10 +1,10 @@
-"""試作の第 1 段のふるい分け (P) の分担を回す: python run.py K (shards.json の K 番目の (問題, 設定, 種, 秒) を順に解き、res_sK.jsonl に足す)。
+"""LCGBANK の P での比べ (analysis/lcg_20261202 25 節) の分担を回す (protoscreen_20261124/run.py の写し): python run.py K (shards.json の K 番目の (問題, 設定, 種, 秒) を順に解き、res_sK.jsonl に足す)。
 途中から再開できる (同じ (問題, 設定, 種) の行があれば飛ばす)。ソルバーは同時に 1 つ。行の形は analysis/slowm_20261119/run.py と同じ (この台本はその写し)。
 設定は cfg.py。名前が _t1 で終われば 1 スレッド、そうでなければ 4 スレッド。"""
 import json, os, subprocess, sys, time
 from pathlib import Path
 D = Path(__file__).resolve().parent
-WT = D.parents[1]
+WT = D.parents[2]
 sys.path.insert(0, str(WT / "scripts"))
 sys.path.insert(0, str(D))
 import run_miplib_benchmark as rb  # noqa: E402
