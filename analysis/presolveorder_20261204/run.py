@@ -1,5 +1,6 @@
 """前処理の順を変えた推論の合わせの計測 (analysis/presolveorder_20261204、親 HEAD5 の依頼):
-python analysis/presolveorder_20261204/run.py dump       前処理だけを回して書き出す (res_dump.jsonl、書き出しは logs/ に gzip で置く。コミットしない)
+python analysis/presolveorder_20261204/run.py dump       前処理だけを回して書き出す (res_dump.jsonl。書き出しは logs/ に gzip で置き、問題の 10 回が
+  そろったら summ.record で数えて summ.jsonl・bounds/ に残し、書き出しは消す)
 python analysis/presolveorder_20261204/run.py solve 名前… 合わせた境界を入れて解く (res_solve.jsonl。境界は bounds/<問題>.txt、summ.py が作る)
 - 問題: P の 58 問 (analysis/cbcimpl_20261029/probs.py) と前処理が長い 6 問。1 スレッド・種 1・時間の上限 60 秒 (前処理の期限はこれに比例)。
 - 形: D = 既定の前処理 (双対の簡約・対称性を含む)、P = 双対の簡約・対称性・被約費用を切った前処理 (PRIMAL_ENV)。
@@ -12,7 +13,9 @@ D = Path(__file__).resolve().parent
 WT = D.parents[1]
 sys.path.insert(0, str(WT / "scripts"))
 sys.path.insert(0, str(WT / "analysis/cbcimpl_20261029"))
+sys.path.insert(0, str(D))
 import run_miplib_benchmark as rb  # noqa: E402
+import summ  # noqa: E402
 from probs import PROBS  # noqa: E402
 LONG = ["ex9", "supportcase6", "neos-3555904-turama", "mzzv11", "nursesched-medium-hint03", "splice1k1"]
 ALL = PROBS + [p for p in LONG if p not in PROBS]
@@ -91,6 +94,17 @@ def dump():
                 if not head: row["err_tail"] = err[-300:]
                 with open(OUT, "a") as fo: fo.write(json.dumps(row) + "\n")
                 print(p, mode, o, row["status"], row["secs"], peak, wall, flush=True)
+        # 10 回そろったら数えて summ.jsonl に足し、書き出しを消す
+        mm = {}
+        for l in OUT.read_text().splitlines():
+            r = json.loads(l)
+            if r["problem"] == p: mm[(r["mode"], r["order"])] = r
+        SUMM = D / "summ.jsonl"
+        have = {json.loads(l)["problem"] for l in SUMM.read_text().splitlines()} if SUMM.exists() else set()
+        if len(mm) == 2 * len(ORDERS) and p not in have:
+            rec = summ.record(p, mm, True)
+            with open(SUMM, "a") as fo: fo.write(json.dumps(rec) + "\n")
+            for f in LOGS.glob(f"{p}_*.txt.gz"): f.unlink()
 
 
 def solve(names):
