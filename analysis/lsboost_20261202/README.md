@@ -362,3 +362,8 @@ pbls の kinds が bin の 37 問に、NuPBO が大勝ちした int の 4 問 (c
 
 - check_default (既定オフ): 6 問とも基準と一致した。
 - fuzz 7 本 (`ENOMOTO_MIP_LSBOOST=owax`): 誤答 0、cargo test 455 件通過 (`fuzz_lsb_owax.out`)。
+
+## 12. `o` の既定化 (2026-12-04、candp2 の all の既定化で、GATE (JhRi)。analysis/candp2_20261203 の 7 節)
+
+- `ENOMOTO_MIP_LSBOOST` の既定は `o` になった。`=0`・`off` で切る。
+- 値は既定に足されるのではなく置き換わる。ほかの文字を試すときは `o` も並べる (例: `ENOMOTO_MIP_LSBOOST=ox`)。`=x` だけだと `o` が外れる。`=1` (`rbdqfgv`) にも `o` は入らない。
