@@ -109,6 +109,16 @@
 - square47 4T (同じ表、dist + 22 部品、種 1): dist と 21 部品は、根の LP (前処理の後 2294 行・35733 列・非零 847 万) が約 545 秒で期限に
   止まり、ノード 0・暫定解なし。**hang (止まらない・OOM の直し 7 つ) を外した回だけ、根の LP が 10816 反復・216.6 秒で終わり、
   root heuristics の後で 16 (最適値) を出した。** → 7 つを 1 つずつ外す回を回している (`plan2c.json` → `res2c.jsonl`、0.2.1 のログつきの回も)。
+- square47 4T の hang の切り分け (`plan2c.json` → `res2c.jsonl`、種 1、7 つを 1 つずつ外す + v021 のログつき):
+  | 外したもの | 根の LP | 暫定解 | max RSS |
+  |---|---|---|---:|
+  | REFAC_DEADLINE・DL_SLOW・IPM_ORDER_BUSY・IPM_ORDER_DETACH・IPM_HEUR_GDL・TAB_MEMCAP (6 つ、どれも) | 541〜546 秒で期限に止まる | なし | 約 5 GB |
+  | **MEMGUARD=0** | 10944 反復・230.3 秒 | 17 (最適 16) | 12.8 GB |
+  | (v021、0.2.1) | 8512 反復・175.7 秒 | 16 | 12.7 GB |
+  - 既定 (MEMGUARD あり) のログ: `MIP: memory guard: copies not made: FJ 1, race 2 (limit 14.34 GB)`。根の LP の同時実行 (race) の写し 2 つと
+    FJ の写し 1 つを、メモリの見積りが上限 14.34 GB (16 GB の台) を越えるとして作らない。その結果、根の LP は残った 1 つの解き方だけで回り、
+    600 秒で終わらない。MEMGUARD=0 では写しを作り、実際の最大 RSS は 12.8 GB で上限に収まっていた (0.2.1 も 12.7 GB)。
+  - **square47 4T の後退の元は MEMGUARD (248891bd0、11-30 に既定化) の写し 1 つの見積りが大きすぎること** と読む (16 GB の台。rel240 の台も 16 GB)。
 - GAP4 (親の知らせ、12-03 12:38): JhRi の訂正で、GAP4=k が効いたのは k (含意) のためでなく、既定の GAP4=rocn の r・o・c・n が外れたためとみられる。
   手順 2 の 22 部品には GAP4 の文字は入っていない (GAP4 の既定は 0.2.1 (74c9e6092) も de61ce3414 も `rocn` で、0.2.1 の後の既定化ではないため)。
   GAP4 の文字ごとの切り分け (puriri 4T 種 1、""・k・ocn・rcn・ron・roc・rocnk) は JhRi (analysis/deep_puriri_20261203) が回し、ここでは回さない。

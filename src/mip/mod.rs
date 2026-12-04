@@ -1026,12 +1026,14 @@ pub fn solve_mip(
             // いれば解かない・期限を渡す) にし、取り替えなければ木の求解の終わりに置いた漏れの見積り ([`WARM_LEAK`]) を足す
             let warm = polish_strict() && polish_warm_mode() > 0;
             let strict = polish_strict() && !warm;
-            let late = !strict && env_def!("ENOMOTO_MIP_LATE_NO_RESOLVE", "1").is_some() && t_solve.elapsed().as_secs_f64() >= params.time_limit;
+            // 期限は solve_mip の入口から数える (求解に渡す残りの秒 `left` と同じ時計。`t_solve` から数えると、入口から `t_solve` までの
+            // 問題の組み立ての秒 (square47 で 1.3 秒) だけ研磨が上限を越えうる。analysis/hybrid_20261202 41 節)
+            let late = !strict && env_def!("ENOMOTO_MIP_LATE_NO_RESOLVE", "1").is_some() && t_entry.elapsed().as_secs_f64() >= params.time_limit;
             // `ENOMOTO_MIP_POLISH_DEADLINE` (既定 1、`=0` で以前の形 = 期限なし): 研磨の LP に求解の期限 (始め + 時間の上限) を渡し、
             // 間に合わなければ研磨しない (整数の丸めと目的値の計算し直しだけ)。dano3_3 では MIP が 50〜52 秒で最適で終わった後、整数を固定した
             // LP を基底なしの単体法で解くのに 16〜17 秒かかり、60 秒の上限を越えて 66〜69 秒で返っていた (analysis/ipmx_harm_20261106.md)
             let dl = (!strict && env_def!("ENOMOTO_MIP_POLISH_DEADLINE", "1").is_some() && params.time_limit.is_finite())
-                .then(|| t_solve + std::time::Duration::from_secs_f64(params.time_limit.clamp(0.0, 1e9)));
+                .then(|| t_entry + std::time::Duration::from_secs_f64(params.time_limit.clamp(0.0, 1e9)));
             let x0 = warm.then(|| x.clone());
             let mut z = crate::cancel::with_deadline(dl, || polish_solution(variables, objective, constraints, &p, x, !late));
             if let Some(x0) = x0 {
@@ -3714,8 +3716,13 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
             if let Some(f) = env_str!("ENOMOTO_MIP_DEBUG_DUMP_PRESOLVED2").filter(|_| !params.submip && params.restarts == 0) {
                 dump_mps(&prob, &f);
             }
-            // 試作 `ENOMOTO_MIP_SMS` の `p` ([`sms`]、analysis/deep_murg_20261203): 単一機械スケジューリングの位置の行を足す
-            let prob = if sms::sms_has('p') && !params.submip {
+            // `ENOMOTO_MIP_SMS` の `p` (既定、[`sms`]、analysis/deep_murg_20261203): 単一機械スケジューリングの位置の行を足す (検出されなければ何もしない)
+            // 根の再スタートの後の求解では足さない: 前の求解で足した行は再スタートの問題に残っていて、再スタートの後の前処理で形が変わる
+            // (係数の強化など) ので、同じ行と分からずに重ねて足していた (timtab1)
+            if sms::sms_has('p') && !params.submip && params.restarts > 0 && params.verbose {
+                eprintln!("MIP: SMS: skipped after the restart (the position rows of the earlier solve are carried over)");
+            }
+            let prob = if sms::sms_has('p') && !params.submip && params.restarts == 0 {
                 let mut q = prob;
                 let mc = sms::detect(&q);
                 let k = sms::add_pos_rows(&mut q, &mc);
@@ -4720,7 +4727,44 @@ fn rowdom(p: MipProblem, mode: &str, _verbose: bool) -> MipProblem {
             }
         }
     }
-    let (sides, npairs) = crate::presolve::rowdominance::find_dominated_sides(p.n, &p.rows, &p.row_lo, &p.row_up, &p.col_lo, &p.col_up, &protect);
+    // 止める合図 (analysis/rowdom_mem_20261203 4 節。neos-3402454-bohle は組が 85 億あり、285 秒かけて外せる側は 0 だった)。DEPEQ の密 QR
+    // (`solver::dependent_equalities`) と同じ形:
+    // - 前処理の止めの合図・期限 ([`presolve_stop`])。
+    // - 始める前に、見込みの手間 (組ごとの 2 本の行の長さの和の総和) を、この求解の前処理で測った手間あたりの秒 ([`premarg::secs_per_tick`]) で
+    //   秒に直し、前処理の期限までの残りの秒を超えるなら始めない。始めた後は、ここまでの歩数と経過秒から残りの秒を見込み、残りを超えるならやめる。
+    // - 始める前に、得の上限 (外しうる行の非零の和) ÷ 見込みの手間 が、前処理の限界の効率 ([`premarg::limit`]) を下回るなら始めない。
+    // 手間の単位は前処理の手間 ([`crate::ticks::PRE`]) の重みで手間に直す。新しい閾値はない。やめたら何も外さない
+    let marg = premarg::limit(p.nnz);
+    let wpre = crate::ticks::weight(crate::ticks::PRE);
+    // 見込みの時計は比べを始める時点 (始める前の 1 回目の呼び出し) から回す (索引作りなどの前準備の秒を、最初の数組の秒に入れない)
+    let mut t_run = std::time::Instant::now();
+    let mut why: Option<&'static str> = None;
+    let mut est_secs: Option<f64> = None;
+    let mut stop = |est: f64, done: f64, gain_ub: f64| -> bool {
+        if presolve_stop() {
+            why = Some("the presolve stop or deadline");
+        } else if done == 0.0 {
+            t_run = std::time::Instant::now();
+            let spt = premarg::secs_per_tick();
+            est_secs = spt.map(|s| est * wpre * s);
+            if est_secs.zip(presolve_secs_left()).is_some_and(|(e, left)| e > left) {
+                why = Some("the expected seconds exceed the presolve time left");
+            } else if est > 0.0 && marg.is_some_and(|m| gain_ub / (est * wpre) < m) {
+                why = Some("the efficiency bound is below the presolve marginal efficiency");
+            }
+        } else {
+            let el = t_run.elapsed().as_secs_f64();
+            if presolve_secs_left().is_some_and(|left| el * ((est - done).max(0.0) / done) > left) {
+                why = Some("the projected seconds exceed the presolve time left");
+            }
+        }
+        why.is_some()
+    };
+    let (sides, npairs) = crate::presolve::rowdominance::find_dominated_sides(p.n, &p.rows, &p.row_lo, &p.row_up, &p.col_lo, &p.col_up, &protect, &mut stop);
+    if let Some(w) = why {
+        eprintln!("MIP: ROWDOM: stopped by {w} after {npairs} pairs ({:.3}s, expected {est_secs:?}s by the measured seconds per tick, time left {:?})", t0.elapsed().as_secs_f64(), presolve_secs_left());
+        return p;
+    }
     // 探している間に期限を過ぎたら、見つけた分も使わない (変化なし)
     if presolve_stop() {
         return p;
@@ -5100,6 +5144,8 @@ fn merge_twin_classes(prob: MipProblem, classes: &[Vec<usize>], postsolve: &mut 
         // (網は行の重みを選ぶだけで、消した従属な等式は残りの等式の一次結合なので、双子の係数は消した行でも等しい)
         if removed.iter().any(|&r| r) {
             s.clique = None;
+            // 試作 `DEPDROP` の `h` の消した行も捨てる (消した列の項が残るので、局所探索の問題に足すと食い違う)
+            s.dep_rows = None;
         }
         if s.vb.is_some() {
             s.vb = Some(std::sync::Arc::new(cuts::VarBounds::from_rows(q.n, &q.is_int, &q.rows, &q.row_lo, &q.row_up)));
@@ -7441,6 +7487,11 @@ fn presolve_mip_depth(p: &MipProblem, verbose: bool, submip: bool, lp_probe_secs
     let shift = p.objective(&x_orig) - (pre.c.iter().zip(&x_red).map(|(c, x)| c * x).sum::<f64>() + p.offset);
     let offset = if shift.is_finite() { p.offset + shift } else { p.offset };
     let mut prob = MipProblem::from_rows(pre.lb.clone(), pre.ub.clone(), pre.c.clone(), offset, p.sense_sign, p.is_int.clone(), rows, row_lo, row_up);
+    // 試作 `ENOMOTO_MIP_MEMGUARD_PRE` の `s` ([`crate::memguard::set_copy`]): 外側の求解の前処理の後で、写し 1 つの見積りを前処理の後の問題の
+    // 大きさに置き直す (写しを作る並列はどれも前処理の後の問題を写すので、木の従のスレッドのために取っておく分もその大きさで数える)
+    if !submip {
+        crate::memguard::set_copy(prob.m, prob.n, prob.nnz);
+    }
     // 診断 `ENOMOTO_MIP_DEBUG_DUMP_PRESOLVED=接頭辞` (振る舞いは変えない): 前処理の後の問題を `接頭辞_番号.mps` に書く (サブ MIP は除く)
     if let Some(f) = env_str!("ENOMOTO_MIP_DEBUG_DUMP_PRESOLVED").filter(|_| !submip) {
         static CNT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);

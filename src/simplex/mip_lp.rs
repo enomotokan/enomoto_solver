@@ -580,6 +580,7 @@ fn lagrange_std_c(std: &StdForm, n: usize, y: &[f64], zero_cost: bool) -> Option
 }
 
 fn ipm_crossover_run(std: &StdForm, sc: Option<&IpmScale>) -> Option<super::SimplexResult> {
+    crate::memguard::trace("race IPM side start");
     let Some(s) = sc else {
         return super::crossover::solve_ipm_crossover(std);
     };
@@ -2701,10 +2702,15 @@ impl TwoStageLp {
         // `ENOMOTO_MIP_MEMGUARD` ([`crate::memguard`]): 内点法側 (問題の写しと KKT 系) を持てなければ、二段解法だけで解く。持った分は内点法側の
         // スレッドの終わりに返す
         let nnz: usize = self.rows.iter().map(|r| r.len()).sum();
-        let Some(mg_tok) = crate::memguard::acquire(crate::memguard::Kind::Race, crate::memguard::est_ipm(self.rows.len(), self.n, nnz)) else {
+        // 試作 `ENOMOTO_MIP_MEMGUARD_PRE` の `y`: 待つのをやめた並べ替えがまだ回っていれば、内点法側を持たない
+        if crate::memguard::race_blocked() {
+            return self.solve_once(lim);
+        }
+        let Some(mg_tok) = crate::memguard::acquire(crate::memguard::Kind::Race, crate::memguard::race_bytes(self.rows.len(), self.n, nnz)) else {
             return self.solve_once(lim);
         };
         let build = |k: usize, name: &'static str| rayon::ThreadPoolBuilder::new().num_threads(k).thread_name(move |i| format!("enomoto-mip-{name}-{i}")).build();
+        crate::memguard::trace(&format!("race start (rows {}, columns {}, nonzeros {nnz})", self.rows.len(), self.n));
         let Ok(pool_s) = build(1, "simplex") else {
             return self.solve_once(lim);
         };
@@ -2800,7 +2806,7 @@ impl TwoStageLp {
                     // 仕上げの二段解法の最適基底と双対を記録させる
                     sid::request_duals(true);
                     let r = crate::cancel::with_deadline(deadline, || {
-                        crate::cancel::with_token(Some(cancel.clone()), || crate::cancel::with_bound((!td).then_some(bound), || ih.clone().run(|| ipm_crossover_run(&std, sc.as_deref()))))
+                        crate::cancel::with_token(Some(cancel.clone()), || crate::cancel::with_bound((!td).then_some(bound), || ih.clone().run(|| crate::memguard::factor_check_scope(|| ipm_crossover_run(&std, sc.as_deref())))))
                     });
                     let duals = sid::take_duals();
                     sid::request_duals(false);
@@ -2844,6 +2850,7 @@ impl TwoStageLp {
             (st, sid::tl_flags(), y_mid, std::array::from_fn(|k| tk1[k].wrapping_sub(tk0[k])))
         });
         sid::set_tl_flags(flags);
+        crate::memguard::trace(&format!("race: main dual simplex ended {st:?}"));
         // 二段解法の手間 (1 スレッドのプールで解いた分) を呼び手のスレッドに数える (試作 `ENOMOTO_MIP_TICKS` の `j` で主の進みを測るため)
         crate::ticks::add_raw(&tk_d);
         let conclusive = matches!(st, LpStatus::Optimal | LpStatus::Infeasible | LpStatus::Unbounded | LpStatus::ObjectiveBound | LpStatus::TimeLimit);
