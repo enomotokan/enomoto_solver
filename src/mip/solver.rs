@@ -16492,6 +16492,16 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 let remaining = self.secs_left();
                 let min_left = tunable!("ENOMOTO_T_MIP_BG_CUTS_WAIT_MIN_LEFT", 0.05, f64) * self.params.frac_tl();
                 let mut cap = (tunable!("ENOMOTO_T_MIP_BG_DETERM_SAFE_FRAC", 0.3, f64) * remaining).min((remaining - min_left).max(0.0));
+                // `ENOMOTO_MIP_BG_DETERM_WAITCUT` (2026-12-04 から既定、`=0` で以前の形。analysis/speedup_20261204 の 5 節): 待ちを、主が根のカットの
+                // ループに使った秒 (根の LP の秒を下限) までにする。裏のカットは 2 本以上のときだけの作業なので、待つ分を根のほかの段 (主のカット) と
+                // つり合わせる。supportcase7 の 4 本は主のカットが 62 秒で終わった後、裏のカットを安全網 (残りの 0.3 倍) の 136 秒まで待っていた
+                if env_def!("ENOMOTO_MIP_BG_DETERM_WAITCUT", "1").is_some() {
+                    let lim = root_cut_secs.max(self.root_lp_secs);
+                    if lim < cap && self.params.verbose {
+                        eprintln!("MIP: BG_DETERM_WAITCUT: waiting for the background cuts at most {lim:.2}s (root cut loop {root_cut_secs:.2}s, root LP {:.2}s; was {cap:.2}s)", self.root_lp_secs);
+                    }
+                    cap = cap.min(lim);
+                }
                 // `ENOMOTO_MIP_LOSE6_3_CUTRESTART` の `w` (試作): 根のカットのループを再スタートの判定で抜けたなら、裏のカットを待たない
                 // (その時点の結果は今まで通り取り込む)
                 if self.l63_cut_left && env_str!("ENOMOTO_MIP_LOSE6_3_CUTRESTART").is_some_and(|v| v.contains('w')) {
