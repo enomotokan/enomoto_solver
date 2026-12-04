@@ -39,6 +39,10 @@
 //!   まだ回っている間は、同時実行の内点法側の写しを持たない (`ENOMOTO_IPM_ORDER_BUSY` と同じ判定を写しを持つ前にも見る)。
 //!   bohle の 4 スレッドの実測 (§7): 同時実行の内点法側は記号分解の前までに約 8.5 GB 育ち、止めた並べ替えは別スレッドで回り続けて
 //!   領域を返さなかった
+//! - `q` (2026-12-04、親 HEAD5 の依頼、reg4t §9): 根の LP の同時実行の写しを持てなかったとき、二段解法だけで解くのでなく、1 スレッドと
+//!   同じ順 (`ENOMOTO_MIP_G5SEQ`: 二段解法を反復の上限まで回し、結論が出なければ同じスレッドで内点法 + クロスオーバー) に落とす
+//!   ([`seq_fallback`])。内点法は二段解法を止めてから始めるので写しは持たず、見積りの勘定 ([`acquire`]) の代わりに、内点法に入る前と
+//!   各段の前に `y` と同じ実測の確かめ ([`room_for`]・[`factor_room`]・[`room_for_lp`]) を通す。越えるなら内点法をやめて二段解法を続ける。
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -258,7 +262,7 @@ thread_local! {
 /// 試作 `ENOMOTO_MIP_MEMGUARD_PRE` の `b`: `f` の間、このスレッドの内点法の数値分解の前に実測の確かめ ([`factor_room`]) をする
 /// (`b` でなければそのまま `f` を呼ぶ)
 pub fn factor_check_scope<R>(f: impl FnOnce() -> R) -> R {
-    if !(on() && (pre_has('b') || pre_has('x') || pre_has('y'))) {
+    if !(on() && (pre_has('b') || pre_has('x') || pre_has('y') || pre_has('q'))) {
         return f();
     }
     let prev = FACTOR_CHECK.with(|c| c.replace(true));
@@ -304,9 +308,10 @@ pub fn room_for_lp(m: usize, n: usize, nnz: usize) -> bool {
 }
 
 /// 試作 `ENOMOTO_MIP_MEMGUARD_PRE` の `y`: 同時実行の内点法側 ([`factor_check_scope`] の中) で、段 `tag` (作るデータの構造の大きさ
-/// `bytes` バイト) を始める余地があるか。今の使用量 + `bytes` が上限以下なら真。`y` でない・範囲の外・読めないときは常に真
+/// `bytes` バイト) を始める余地があるか。今の使用量 + `bytes` が上限以下なら真。`y`・`q` でない・範囲の外・読めないときは常に真
+/// (`q` では順に落とした内点法 ([`seq_fallback`]) の各段にも使う)
 pub fn room_for(tag: &str, bytes: u64) -> bool {
-    if !pre_has('y') || !FACTOR_CHECK.with(|c| c.get()) {
+    if !(pre_has('y') || pre_has('q')) || !FACTOR_CHECK.with(|c| c.get()) {
         return true;
     }
     let (Some(lim), Some(cur)) = (limit(), current()) else { return true };
@@ -324,6 +329,17 @@ pub fn room_for(tag: &str, bytes: u64) -> bool {
 /// ([`crate::interior_point::kkt::ordering_abandoned`])。回っていれば持たない
 pub fn race_blocked() -> bool {
     on() && pre_has('y') && crate::interior_point::kkt::ordering_abandoned()
+}
+
+/// 試作 `ENOMOTO_MIP_MEMGUARD_PRE` の `q`: 根の LP の同時実行の写しを持てなかったとき、1 スレッドと同じ順 (二段解法 → 内点法 +
+/// クロスオーバー) に落とすか
+pub fn seq_fallback() -> bool {
+    on() && pre_has('q')
+}
+
+/// 試作 `ENOMOTO_MIP_MEMGUARD_PRE` の `q`: 待つのをやめた並べ替えがまだ回っているか (回っていれば順に落とした内点法にも入らない)
+pub fn ordering_busy() -> bool {
+    crate::interior_point::kkt::ordering_abandoned()
 }
 
 // ---- 診断 `ENOMOTO_MIP_MEMGUARD_TRACE` (既定では出さない、動きは変えない) ----
