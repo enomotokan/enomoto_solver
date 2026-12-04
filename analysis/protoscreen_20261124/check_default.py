@@ -74,6 +74,8 @@ qnet1 の最初の求解で ROWDOM が効率の比べで始まらず、前の形
 (同じ日の FEAS_EARLY_SPLIT・BG_DETERM_WAITCUT・PROBE_SEQ は 1 スレッドの道を変えない。analysis/speedup_20261204 7 節)。
 2026-12-04 (2 回目): `ENOMOTO_MIP_LCGBANK=pi` の既定化では 6 問とも基準と一致した (道筋が変わらない。`=0` でも一致) ので、`ref_default.json` は書き直していない
 (analysis/lcg_20261202 26 節)。
+2026-12-04 (3 回目): `ENOMOTO_MIP_LSBOOST` の既定 `o` → `od` (Local-MIP の重み上げの DDFW の寄付) の既定化でも 6 問とも基準と一致した
+(`=o` でも一致) ので、`ref_default.json` は書き直していない (analysis/lsboost_20261202 14 節)。
 """
 import json, os, subprocess, sys
 from pathlib import Path
