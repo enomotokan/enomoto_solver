@@ -1,0 +1,45 @@
+HNFPRE: round 0 eq 85 int_eq 85 rat_skip 0 comps 31 done 31 gave_up 0 cols 4745 rank 86 fixes 0 congs 0 (gen 0, tighten 0, max_mod 0) infeasible false (0.002s) gave_up_why 0/0/0
+HNFPRE: round 0 tightened 0 columns
+MIP: ROWDOM: 36 dominated sides of 494 rows (36 rows dropped, 0 ranged rows lose one side), 2974 pairs compared (0.004s)
+MIP: MEMCAP: tid 0 limit 11928 MB peak rss 326 MB level-reads 0/0/0 first-at 0.0/0.0/0.0 s; strips 0 local dse 0 basis 0 pool dse 0 basis 0 siblu 0
+MIP: RCSTRONG: knapsack row (all threads, cumulative): calls 0, pruned 0, tightened 0, built 2 (mean length 0.0)
+NODEPROF time m_prop               15.7 ms        209
+NODEPROF time m_pobj                4.6 ms        209
+NODEPROF time p_enter               3.8 ms        412
+NODEPROF time m_pdual               0.1 ms        209
+NODEPROF time m_plit               51.9 ms        209
+NODEPROF time m_proof               7.7 ms        209
+NODEPROF time m_sync                1.1 ms        194
+NODEPROF time nl_start            215.1 ms        209
+NODEPROF time nl_pre                0.3 ms        209
+NODEPROF time nl_post            9737.7 ms        209
+NODEPROF time m_lpstat              0.5 ms        197
+NODEPROF time m_frac               75.0 ms        197
+NODEPROF time m_redcost             9.8 ms        191
+NODEPROF time m_round              53.1 ms        177
+NODEPROF time m_heur             5991.6 ms        177
+NODEPROF time m_dive              344.2 ms        191
+NODEPROF time m_pool                0.2 ms        181
+NODEPROF time m_sb               5935.5 ms        181
+NODEPROF time m_endlp               7.6 ms        193
+NODEPROF time m_child              13.4 ms        182
+NODEPROF time m_pop                14.8 ms        208
+NODEPROF time p_refresh             1.2 ms        400
+NODEPROF time p_delta               1.9 ms        400
+NODEPROF time p_scan                1.1 ms        400
+NODEPROF time r_pre                 0.1 ms        103
+NODEPROF time r_basis               0.1 ms        103
+NODEPROF time r_d                   7.8 ms        103
+NODEPROF time r_fix                 0.5 ms          9
+NODEPROF time p_rowprop             7.0 ms         27
+NODEPROF time r_prop                0.7 ms          8
+NODEPROF time r_sync                0.0 ms          8
+NODEPROF count dom_undo            59073        9251216
+NODEPROF count dom_undo_nnz        59073       82165355
+NODEPROF count lp_rebuild             43        4761875
+NODEPROF count cl_chk                412         253340
+NODEPROF count cl_live_lits          412      218138847
+NODEPROF count pf_scan               400           2547
+NODEPROF count pf_zero               400             65
+NODEPROF count pf_pool               400           2547
+RESULT {"status": "time_limit", "objective": 502.0, "nodes": 209, "lp_iterations": 111605, "wall": 60.00793232199999}
