@@ -2110,6 +2110,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let robust_ext = super::solver::robust('s') && !self.params.submip && job.is_none() && !heavy;
         let mut ext_left = 0usize;
         let mut ext_used = 0usize;
+        // 試作 `ENOMOTO_MIP_LASSOAGG=s` ([`super::lassoagg`]): 外側の根で、停滞で止める判定が出たら止める代わりに lasso の集約を足したラウンドを 1 回入れる。
+        // `lasso_left` はその判定を待っているラウンドの数 (0 か 1)
+        let lasso_s = super::lassoagg::mode() == Some('s') && !self.params.submip && job.is_none();
+        let mut lasso_left = 0usize;
         // 既定 (2026-10-30、`ENOMOTO_MIP_CUT_WIDEN_DOUBLE=0` で以前の一気に広げる形): 下の 2 倍ずつ広げる形。58 問 × 2 回 (4 スレッド・60 秒) で
         // SGM -2.0%・-4.5%、解けた数 ±0・+2 (physiciansched6-2・qiu)、解けなくなった問題なし (analysis/halve_submip_20261030.md)
         let widen_double_on = env_def!("ENOMOTO_MIP_CUT_WIDEN_DOUBLE", "1").is_some();
@@ -2583,7 +2587,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
             if round == 0 && probe_pending {
                 let c0 = super::cap_clock();
                 let k = tunable!("ENOMOTO_T_MIP_CUTSEL_PROBE_ROUNDS", 6usize, usize).max(1);
-                let rule = env_def!("ENOMOTO_MIP_CUTSEL_PROBE", "rate").unwrap_or("1");
+                // `ENOMOTO_MIP_CUTSEL_PROBE_WORK` (下の `td_c`) が立っていて、規則を明示していなければ、伸びそのもの (同じラウンド数での伸び) で比べる。
+                // nw04 の 4 本は手間の比 (`rate`) でも pool (伸び 477 対 551) を選んで根で再始動したが、伸びの比べでは default を選び根で解ける
+                // (36.4 → 20.3 秒)。1 本は以前と同じ pool を選ぶ
+                let rule = match env_str!("ENOMOTO_MIP_CUTSEL_PROBE") {
+                    None if env_def!("ENOMOTO_MIP_CUTSEL_PROBE_WORK", "1").is_some() => "gain",
+                    _ => env_def!("ENOMOTO_MIP_CUTSEL_PROBE", "rate").unwrap_or("1"),
+                };
                 let tol = 1e-6 * self.lp.objective().abs().max(1.0);
                 // 早い打ち切り (`rate` のとき): 時間あたりの伸びの比が `ENOMOTO_T_MIP_CUTSEL_PROBE_RATIO` (3) 倍を超えるか、両方とも伸びが 0 なら
                 // 決める。比べの合計時間の上限は全体の `ENOMOTO_T_MIP_CUTSEL_PROBE_TIME_FRAC` (0.05)。既定 3 (計測 23 で既定化)、0 で打ち切らない (§10 の形)
@@ -2594,7 +2604,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 let deadline = t_probe0 + std::time::Duration::from_secs_f64(budget.min(1e6));
                 // 試作 `ENOMOTO_MIP_TIMEDEP` の `c` (analysis/timedep_20261114.md): 伸びの速さ・合計の予算を時間でなく手間 (根の LP の反復を 1)
                 // で数える。予算は `ENOMOTO_T_MIP_TIMEDEP_PROBE_WORK` (既定 5) 回分の根の LP
-                let td_c = super::timedep('c');
+                // `ENOMOTO_MIP_CUTSEL_PROBE_WORK` (2026-12-04 から既定、`=0` で以前の形。analysis/speedup_20261204 の 6 節 B1・7 節): `c` と同じく手間で数える。
+                // 時間で数えると、規則 `rate` (伸び ÷ 秒) と早い打ち切りが、スレッドの取り合いや機械の速さで変わる (nw04: 4 本で pool を選び、
+                // 根の LP の値が 16862 → 16796 に下がって根で再始動した)。1 本の道筋も変わる (秒の代わりに手間で比べる)
+                let td_c = super::timedep('c') || env_def!("ENOMOTO_MIP_CUTSEL_PROBE_WORK", "1").is_some();
                 PROBE_WORK.with(|c| c.set((td_c, 0.0, tunable!("ENOMOTO_T_MIP_TIMEDEP_PROBE_WORK", 5.0, f64))));
                 let probe_over = || if td_c { PROBE_WORK.with(|c| { let (_, u, b) = c.get(); u >= b }) } else { std::time::Instant::now() >= deadline };
                 let rate = |g: f64, t: f64| g.max(0.0) / t.max(1e-3);
@@ -2634,7 +2647,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         early = if hd.len().min(hp.len()) < r2 { "tie, stopped early" } else { "tie" };
                     } else if first_ok
                         && env_def!("ENOMOTO_MIP_CUTSEL_PROBE_AFFORD", "1").is_some()
-                        && (hd[0].1 + hp[0].1) * k as f64 > deadline.saturating_duration_since(std::time::Instant::now()).as_secs_f64()
+                        && (hd[0].1 + hp[0].1) * k as f64
+                            > if td_c { PROBE_WORK.with(|c| { let (_, u, b) = c.get(); (b - u).max(0.0) }) } else { deadline.saturating_duration_since(std::time::Instant::now()).as_secs_f64() }
                     {
                         // `ENOMOTO_MIP_CUTSEL_PROBE_AFFORD` (treeclose 9.64 節。cand1119 (9.74 節) で既定にした、`0`・`off` で以前の動き): 1 ラウンド目の両側の時間から、k ラウンドの比べが
                         // 残りの予算に収まらないと見込めるときは、1 ラウンド目の値で決める (tbfp-network: 1 ラウンド 3〜6 秒、k ラウンドの比べに 31 秒使い、
@@ -4578,6 +4592,19 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     break;
                 }
                 let reldiff = if rs == Some(super::rootstop::Rate::Continue) { 1.0 } else { reldiff };
+                // `ENOMOTO_MIP_LASSOAGG=s`: lasso の集約を足したラウンドの後。今の停滞の規則 (目的値の相対変化 1e-4 以下) で伸びていなければ止め、
+                // 伸びていれば停滞を数え直して続ける
+                if lasso_left > 0 {
+                    lasso_left = 0;
+                    if super::lassoagg::log_on() {
+                        eprintln!("LASSOAGG s root round {round}: reldiff {reldiff:.3e} -> {}", if reldiff <= 1e-4 { "stop" } else { "continue" });
+                    }
+                    if reldiff <= 1e-4 {
+                        cutstop = if phase2 { "phase2_lasso_stall" } else { "lasso_stall" };
+                        break;
+                    }
+                    stall = 0;
+                }
                 if phase2 && win_dec.is_some() {
                     // `w`: 第 2 段階も窓で見る (両方停滞なら止める)
                     if win_dec == Some(true) {
@@ -4590,8 +4617,15 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     if reldiff <= 1e-4 {
                         stall += 1;
                         if stall >= tunable!("ENOMOTO_T_MIP_CUT_PHASE2_STALL", 10usize, usize) {
-                            cutstop = "phase2_stall";
-                            break;
+                            if lasso_s {
+                                // `ENOMOTO_MIP_LASSOAGG=s`: 止める代わりに lasso の集約のラウンドを 1 回
+                                lasso_left = 1;
+                                self.lasso_round = true;
+                                stall = 0;
+                            } else {
+                                cutstop = "phase2_stall";
+                                break;
+                            }
                         }
                     } else {
                         stall = 0;
@@ -4690,6 +4724,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
                                 if self.params.verbose {
                                     eprintln!("MIP: cut round {round}: RSTLOOP n: stall stop held (round {round_ctr} of the previous root's {} rounds, obj {:.10e})", RSTLOOP_PREV_ROUNDS.with(|c| c.get()), obj + p.offset);
                                 }
+                            } else if !phase2_on && lasso_s {
+                                // `ENOMOTO_MIP_LASSOAGG=s`: 止める代わりに lasso の集約のラウンドを 1 回
+                                lasso_left = 1;
+                                self.lasso_round = true;
+                                stall = 0;
                             } else if !phase2_on {
                                 if cs_gap.is_some() && self.params.verbose {
                                     eprintln!("MIP: cut round {round}: stall stop (ENOMOTO_MIP_CUTSTALL_GAP, obj {obj:.10e})");
@@ -4847,6 +4886,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
         );
         if self.params.verbose && super::cmirdelta::on() && !self.params.submip {
             eprintln!("{}", super::cmirdelta::summary());
+        }
+        // `ENOMOTO_MIP_LASSOAGG=s`: ループの上限で抜けたときに立ったままの印を、木の分離に持ち越さない
+        if lasso_s {
+            self.lasso_round = false;
         }
         if self.params.verbose && super::hnfcut::on() && !self.params.submip {
             eprintln!("MIP: root {}", super::hnfcut::stats_line());
@@ -5199,6 +5242,100 @@ impl<'a, L: MipLp> Solver<'a, L> {
 
     /// ノードでの分離 (1 ラウンド)。カットを加えたら LP を解き直し、真を返す。LP の行数の上限を超えたら何もしない。
     pub(super) fn node_cut_round(&mut self, x: &[f64]) -> bool {
+        // `ENOMOTO_MIP_LOCALCUT` の `a`・`b`: 前のラウンドの局所の分離の伸びと秒をしめる (ノードの LP を解き直した後の値で)
+        self.localcut_finish();
+        let g = self.node_cut_round_global(x);
+        let l = match localcut_mode() {
+            Some(m) if !self.params.submip => {
+                if m == '1' {
+                    self.local_cut_round(x)
+                } else if !g && self.localcut_gate(x, m) {
+                    // `a`・`b`: 大域の分離が何も加えなかったラウンドだけ、判定が通れば局所の分離を 1 ラウンドする (伸びを局所の分離に帰せるように)
+                    self.localcut_begin();
+                    let added = self.local_cut_round(x);
+                    if !added {
+                        self.localcut_finish();
+                    }
+                    added
+                } else {
+                    false
+                }
+            }
+            _ => false,
+        };
+        g || l
+    }
+
+    /// `ENOMOTO_MIP_LOCALCUT` ([`localcut_on`]、既定では使わない。analysis/localcut_20261204、analysis/cutsurvey_20261204 の案 1): ノードの分離の
+    /// ラウンドで、今のノードの境界 (分枝・伝播で締まった `dom.lo`・`dom.up`) を使ってもう一度分離する (元の行・tableau 行の c-MIR・被覆・
+    /// 流れ被覆と経路集約。経路集約の始点は固定費用網型のノードと同じ `ENOMOTO_T_MIP_NODE_FC_PATH_STARTS`)。大域の分離の候補と同じもの
+    /// (指紋が同じ) は捨て、残りを同じ選び方・同じ本数の上限 (`ENOMOTO_T_MIP_NODE_MAX_CUTS`、`NODE_CUT_MAXLEN`) で選んで LP に加える。
+    /// 局所カットはプールにもスレッド間の共有にも入れず、番号を [`Solver::local_cut_ids`] に控えて、ノードの処理の終わりに外す
+    /// ([`Self::remove_local_cuts`])。LP に局所カットがある間は、LP の行の重みから作る証明 (双対証明・実行不能の証明・強分枝の子の証明・
+    /// LCG の葉・被約費用の説明) を作らない。新しい閾値はない
+    fn local_cut_round(&mut self, x: &[f64]) -> bool {
+        let p = self.p;
+        let max_rows = p.m + (2 * p.m).max(500);
+        if self.lp.num_rows() >= max_rows {
+            return false;
+        }
+        self.localcut_stats[0] += 1;
+        self.sep_local = true;
+        let mut cands = self.separate(x, true);
+        self.sep_local = false;
+        self.node_cut_maxlen(&mut cands);
+        let n0 = cands.len();
+        let gfp = std::mem::take(&mut self.localcut_gfp);
+        cands.retain(|c| !gfp.contains(&cut_fingerprint(&c.coefs, c.rhs)));
+        self.localcut_stats[1] += n0 as u64;
+        self.localcut_stats[2] += (n0 - cands.len()) as u64;
+        if cands.is_empty() {
+            return false;
+        }
+        let room = max_rows - self.lp.num_rows();
+        let max_node = room.min(tunable!("ENOMOTO_T_MIP_NODE_MAX_CUTS", 20usize, usize));
+        let chosen = select_cuts(cands, max_node, p);
+        if chosen.is_empty() {
+            return false;
+        }
+        let rows: Vec<(Vec<(usize, f64)>, f64, f64)> = chosen.into_iter().map(|c| (c.coefs, f64::NEG_INFINITY, c.rhs)).collect();
+        let id0 = self.next_cut_id;
+        self.add_cut_rows(&rows);
+        self.local_cut_ids.extend(id0..self.next_cut_id);
+        self.localcut_stats[3] += rows.len() as u64;
+        true
+    }
+
+    /// `ENOMOTO_MIP_LOCALCUT`: LP に残っている局所カットの行を外す (ノードの処理の終わりに呼ぶ)。外した行の中身は、待ち行列のノードの基底で
+    /// 足し直す控え (`d2b_rows`) からも消す (ほかのノードに戻さない)
+    pub(super) fn remove_local_cuts(&mut self) {
+        if self.local_cut_ids.is_empty() {
+            return;
+        }
+        self.sync_cut_age();
+        let ids: std::collections::HashSet<u64> = std::mem::take(&mut self.local_cut_ids).into_iter().collect();
+        let m0 = self.p.m;
+        let mut remove = vec![false; self.lp.num_rows()];
+        let mut cnt = 0u64;
+        for (k, id) in self.cut_ids.iter().enumerate() {
+            if ids.contains(id) {
+                remove[m0 + k] = true;
+                cnt += 1;
+            }
+        }
+        if cnt > 0 {
+            self.delete_lp_rows(&remove);
+        }
+        self.d2b_rows.retain(|id, _| !ids.contains(id));
+        self.localcut_stats[4] += cnt;
+    }
+
+    /// LP の行に局所カット (`ENOMOTO_MIP_LOCALCUT`) が入っているか
+    pub(super) fn local_rows_in_lp(&self) -> bool {
+        !self.local_cut_ids.is_empty()
+    }
+
+    fn node_cut_round_global(&mut self, x: &[f64]) -> bool {
         let p = self.p;
         let max_rows = p.m + (2 * p.m).max(500);
         if self.lp.num_rows() >= max_rows {
@@ -5214,6 +5351,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         let mut cands = if env_str!("ENOMOTO_MIP_NODE_FACE_SEP").is_some() { self.separate_face(x, true) } else { self.separate(x, true) };
         self.node_cut_maxlen(&mut cands);
+        // `ENOMOTO_MIP_LOCALCUT`: 局所の分離で同じ候補を捨てるため、大域の候補の指紋を控える
+        if localcut_on() && !self.params.submip {
+            self.localcut_gfp = cands.iter().map(|c| cut_fingerprint(&c.coefs, c.rhs)).collect();
+        }
         let room = max_rows - self.lp.num_rows();
         let max_node = room.min(tunable!("ENOMOTO_T_MIP_NODE_MAX_CUTS", 20usize, usize));
         if sl_on {
@@ -6180,6 +6321,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     let n_before = cands.len();
                     let amax = touched.iter().fold(0.0f64, |mx, &k| mx.max(agg[k].abs()));
                     let base: Vec<(usize, f64)> = touched.iter().filter(|&&k| agg[k].abs() > 1e-9 * amax.max(1.0) || k >= n && agg[k] != 0.0).map(|&k| (k, agg[k])).collect();
+                    if super::lassoagg::log_on() {
+                        super::lassoagg::note(0, base.iter().filter(|&&(k, _)| k < n && !vars.is_int[k] && bound_dist(k) > 0.0).count(), path.len());
+                    }
                     let neg: Vec<(usize, f64)> = base.iter().map(|&(k, a)| (k, -a)).collect();
                     if gen_old() {
                         push(cmir(vars, &base, 0.0), cands, self);
@@ -6294,6 +6438,196 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         if pdiag {
             pd_out(&pd, m);
+        }
+    }
+
+    /// 試作 `ENOMOTO_MIP_LASSOAGG` ([`super::lassoagg`]、既定オフ、analysis/lassoagg_20261204): 集約する行を lasso の LP で決める
+    /// (Xu・Mexi・Bestuzheva 2025、arXiv:2502.01192 の式 (13) と Algorithm 3 の第 1 段)。
+    /// - bad column は境界から離れた連続列 ([`pathh_bound_dist`] > 0)。重み w_j は距離そのもの (論文の式 (6)・(8))
+    /// - 始点ごとに LP を作る (論文の Algorithm 3 は始点ごとに Algorithm 1 の前処理を呼ぶ)。bad column は始点の行のものから、それを含む行の
+    ///   bad column へと順に広げ、50 本まで (論文 6.1 節の上限。同じ段では距離の大きい順)。`ENOMOTO_MIP_LASSOAGG=g` では始点に依らず全体で
+    ///   距離の大きい順に 50 本 (最初に試した形。lotsize で根が大きく下がった、analysis/lassoagg_20261204)
+    /// - 使える行は、その列を含む LP の行 (5000 本まで、論文 6.1 節。超えたら SCIP の行の点数の高い順)。有限の側ごとに 1 列 λ ≥ 0 とし、
+    ///   費用は LP 解でのすき間 (論文の式 (13))
+    /// - 始点は bad column を含む行を点数の高い順に、すき間の小さい側だけ。それまでの集約に使った行は始点にしない (論文 6.1 節)。
+    ///   本数は経路集約と同じ `max_starts`
+    /// - λ の比が 1e4 を超える集約は使わない (Marchand–Wolsey 型の経路集約と同じ数値の安全策)
+    fn path_aggregation_lasso<F>(&mut self, vars: &CutVars, lp_rows: &[Vec<(usize, f64)>], cands: &mut Vec<Candidate>, push: &mut F, max_starts: usize)
+    where
+        F: FnMut(Option<RawCut>, &mut Vec<Candidate>, &Solver<L>),
+    {
+        use super::lassoagg as la;
+        let n = self.p.n;
+        let m = lp_rows.len();
+        let log = la::log_on();
+        let global = la::mode() == Some('g');
+        let bdd: Vec<f64> = (0..n).map(|j| if vars.is_int[j] { 0.0 } else { pathh_bound_dist(vars, j) }).collect();
+        let mut bad_all: Vec<usize> = (0..n).filter(|&j| bdd[j] > 0.0).collect();
+        if bad_all.is_empty() {
+            return;
+        }
+        bad_all.sort_by(|&a, &b| bdd[b].total_cmp(&bdd[a]).then(a.cmp(&b)));
+        // 行の点数 (SCIP の sepa_aggregation.c の |双対値| × 端数の活動量 / ノルム、`ENOMOTO_MIP_AGGRSEL` と同じ)
+        let duals = self.lp.row_duals();
+        let fa = row_frac_activity(vars, lp_rows, n);
+        let score: Vec<f64> = (0..m).map(|i| duals.get(i).map_or(0.0, |d| d.abs()) * fa[i].0 / fa[i].1.sqrt().max(0.1)).collect();
+        // bad column ごとの行
+        let mut col_rows: Vec<Vec<usize>> = vec![Vec::new(); n];
+        for i in 0..m {
+            for &(j, _) in &lp_rows[i] {
+                if bdd[j] > 0.0 {
+                    col_rows[j].push(i);
+                }
+            }
+        }
+        let mut order: Vec<usize> = (0..m).filter(|&i| lp_rows[i].iter().any(|&(j, _)| bdd[j] > 0.0)).collect();
+        order.sort_by(|&a, &b| score[b].total_cmp(&score[a]).then(a.cmp(&b)));
+        let mut jidx = vec![usize::MAX; n];
+        let mut row_in = vec![false; m];
+        let mut used = vec![false; m];
+        let mut agg = vec![0.0f64; n + m];
+        let mut touched: Vec<usize> = Vec::new();
+        let mut in_t = vec![false; n + m];
+        let mut starts = 0usize;
+        for &i0 in &order {
+            if used[i0] {
+                continue;
+            }
+            if starts >= max_starts || self.time_up() {
+                break;
+            }
+            // bad column の集合 J
+            let mut bad: Vec<usize> = Vec::new();
+            if global {
+                bad.extend(bad_all.iter().take(la::MAX_BAD));
+                if !lp_rows[i0].iter().any(|&(j, _)| bad.contains(&j)) {
+                    continue;
+                }
+            } else {
+                let mut layer: Vec<usize> = lp_rows[i0].iter().map(|&(j, _)| j).filter(|&j| bdd[j] > 0.0).collect();
+                while !layer.is_empty() && bad.len() < la::MAX_BAD {
+                    layer.sort_by(|&a, &b| bdd[b].total_cmp(&bdd[a]).then(a.cmp(&b)));
+                    layer.dedup();
+                    layer.truncate(la::MAX_BAD - bad.len());
+                    for &j in &layer {
+                        jidx[j] = 0;
+                    }
+                    bad.extend_from_slice(&layer);
+                    let mut next: Vec<usize> = Vec::new();
+                    for &j in &layer {
+                        for &r in &col_rows[j] {
+                            for &(k, _) in &lp_rows[r] {
+                                if bdd[k] > 0.0 && jidx[k] == usize::MAX {
+                                    next.push(k);
+                                }
+                            }
+                        }
+                    }
+                    layer = next;
+                }
+            }
+            starts += 1;
+            for (t, &j) in bad.iter().enumerate() {
+                jidx[j] = t;
+            }
+            // 使える行 (始点の行は必ず入れる)
+            let mut rows: Vec<usize> = vec![i0];
+            row_in[i0] = true;
+            for &j in &bad {
+                for &r in &col_rows[j] {
+                    if !row_in[r] {
+                        row_in[r] = true;
+                        rows.push(r);
+                    }
+                }
+            }
+            for &r in &rows {
+                row_in[r] = false;
+            }
+            rows[1..].sort_by(|&a, &b| score[b].total_cmp(&score[a]).then(a.cmp(&b)));
+            rows.truncate(la::MAX_ROWS);
+            // 行の側: (行, 向き ±1)、列、費用 (すき間)。向き +1 は a x ≤ 上限、−1 は a x ≥ 下限
+            let mut sides: Vec<(usize, f64)> = Vec::new();
+            let mut cols: Vec<Vec<(usize, f64)>> = Vec::new();
+            let mut cost: Vec<f64> = Vec::new();
+            let mut k0opp: (usize, Option<usize>) = (usize::MAX, None);
+            for &i in &rows {
+                let (l, u, r) = (vars.lo[n + i], vars.up[n + i], vars.x[n + i]);
+                let mut ks: Vec<(usize, f64)> = Vec::new();
+                for (sg, fin, sl) in [(1.0, u.is_finite(), u - r), (-1.0, l.is_finite(), r - l)] {
+                    if !fin {
+                        continue;
+                    }
+                    ks.push((sides.len(), sl.max(0.0)));
+                    sides.push((i, sg));
+                    cols.push(lp_rows[i].iter().filter(|&&(j, _)| jidx[j] != usize::MAX).map(|&(j, a)| (jidx[j], sg * a)).collect());
+                    cost.push(sl.max(0.0));
+                }
+                if i == i0 {
+                    k0opp = match ks.len() {
+                        0 => (usize::MAX, None),
+                        1 => (ks[0].0, None),
+                        _ if ks[1].1 < ks[0].1 => (ks[1].0, Some(ks[0].0)),
+                        _ => (ks[0].0, Some(ks[1].0)),
+                    };
+                }
+            }
+            for &j in &bad {
+                jidx[j] = usize::MAX;
+            }
+            let (k0, opp) = k0opp;
+            if k0 == usize::MAX {
+                continue;
+            }
+            let w: Vec<f64> = bad.iter().map(|&j| bdd[j]).collect();
+            let max_iter = 20 * (cols.len() + 2 * bad.len());
+            let (lam, iters) = la::solve_lasso(bad.len(), &cols, &cost, &w, k0, opp, max_iter);
+            if log {
+                la::note_lp(lam.is_some(), iters);
+            }
+            let Some(lam) = lam else { continue };
+            let sup: Vec<(usize, f64)> = lam.iter().enumerate().filter(|&(_, &v)| v > 1e-9).map(|(k, &v)| (k, v)).collect();
+            let (wmin, wmax) = sup.iter().fold((f64::INFINITY, 0.0f64), |(a, b), &(_, v)| (a.min(v), b.max(v)));
+            for &(k, _) in &sup {
+                used[sides[k].0] = true;
+            }
+            if wmax / wmin > 1e4 {
+                continue;
+            }
+            for &k in &touched {
+                agg[k] = 0.0;
+                in_t[k] = false;
+            }
+            touched.clear();
+            for &(k, v) in &sup {
+                let (i, sg) = sides[k];
+                let wt = sg * v;
+                for &(j, a) in &lp_rows[i] {
+                    if !in_t[j] {
+                        in_t[j] = true;
+                        touched.push(j);
+                    }
+                    agg[j] += wt * a;
+                }
+                if !in_t[n + i] {
+                    in_t[n + i] = true;
+                    touched.push(n + i);
+                }
+                agg[n + i] -= wt;
+            }
+            let amax = touched.iter().fold(0.0f64, |mx, &k| mx.max(agg[k].abs()));
+            let base: Vec<(usize, f64)> = touched.iter().filter(|&&k| agg[k].abs() > 1e-9 * amax.max(1.0) || k >= n && agg[k] != 0.0).map(|&k| (k, agg[k])).collect();
+            if log {
+                la::note(2, base.iter().filter(|&&(k, _)| k < n && bdd[k] > 0.0).count(), sup.len());
+            }
+            let neg: Vec<(usize, f64)> = base.iter().map(|&(k, a)| (k, -a)).collect();
+            for b in [&base, &neg] {
+                let n0 = cands.len();
+                for r in generate_cuts(vars, b, 0.0, use_flow_cover(), false) {
+                    push(Some(r), cands, self);
+                }
+                keep_best(cands, n0, self.p);
+            }
         }
     }
 
@@ -6465,6 +6799,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     }
                     for &(i, w) in &weights {
                         base.push((n + i, -w));
+                    }
+                    if super::lassoagg::log_on() {
+                        super::lassoagg::note(1, base.iter().filter(|&&(k, _)| k < n && !vars.is_int[k] && pathh_bound_dist(vars, k) > 0.0).count(), weights.len());
                     }
                     // 並列の分離: 集約した行を集めるだけにする (カットは呼び出し側でまとめて作る)
                     if let Some(col) = self.path_collect.as_mut() {
@@ -7369,9 +7706,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
             Some(a) if a.len() == mr => a,
             _ => self.lp.row_activities(),
         };
-        // カットは木全体で有効にするため、大域的な境界から作る
-        let mut lo = self.dom.global_lo.clone();
-        let mut up = self.dom.global_up.clone();
+        // カットは木全体で有効にするため、大域的な境界から作る (`ENOMOTO_MIP_LOCALCUT` の局所の分離 (`sep_local`) では今のノードの境界から作り、
+        // そのノードだけで使う)
+        let mut lo = if self.sep_local { self.dom.lo.clone() } else { self.dom.global_lo.clone() };
+        let mut up = if self.sep_local { self.dom.up.clone() } else { self.dom.global_up.clone() };
         let mut is_int = self.cut_int.clone();
         // 暗黙の整数列の境界も整数に丸める (整数列は丸め済み)
         for j in 0..n {
@@ -7384,7 +7722,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 同じく丸めたものにする。正しさに要るのは `finish_cut` の係数の締めだけで、それは `ENOMOTO_MIP_TIGHTEN_INTBOUND` (既定) が受け持つ
         // (ゼロ半分は整数でない境界の列を自分で外す。ほかはどんな正しい境界でも妥当)。丸めはカットを変えるだけで、P で約 2% 遅かった
         let round_sep = env_str!("ENOMOTO_MIP_SEP_ROUND_IMPLINT").is_some_and(|v| v != "0");
-        let (sglo, sgup): (Vec<f64>, Vec<f64>) = if round_sep { (lo.clone(), up.clone()) } else { (self.dom.global_lo.clone(), self.dom.global_up.clone()) };
+        let (sglo, sgup): (Vec<f64>, Vec<f64>) = if round_sep || self.sep_local { (lo.clone(), up.clone()) } else { (self.dom.global_lo.clone(), self.dom.global_up.clone()) };
         let mut xv = x.to_vec();
         for i in 0..mr {
             let (l, u) = self.lp.row_bounds(i);
@@ -8010,7 +8348,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
             // 固定費用ネットワーク型ではノードでも経路集約の始点を使う (`ENOMOTO_T_MIP_NODE_FC_PATH_STARTS`、[`Solver::node_cuts_due`])
             let max_starts = if !light {
                 tunable!("ENOMOTO_T_MIP_PATH_STARTS", 1000usize, usize)
-            } else if self.tree_sep_fc && !(self.nc_path_forced && super::solver::nodecnt('r') && !self.nc_root_decide()) {
+            } else if (self.tree_sep_fc && !(self.nc_path_forced && super::solver::nodecnt('r') && !self.nc_root_decide())) || self.sep_local {
+                // `ENOMOTO_MIP_LOCALCUT` の局所の分離でも、固定費用網型のノードと同じ始点の数で経路集約を回す
                 tunable!("ENOMOTO_T_MIP_NODE_FC_PATH_STARTS", 1000usize, usize)
             } else {
                 tunable!("ENOMOTO_T_MIP_NODE_PATH_STARTS", 0usize, usize)
@@ -8023,13 +8362,32 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let old_only = env_str!("ENOMOTO_MIP_PATH_OLD").is_some() || (light && !node_highs);
             let highs_only = env_str!("ENOMOTO_MIP_PATH_HIGHS_ONLY").is_some();
             let max_starts = alloc_scale(sepprof::SRC_PATH, max_starts);
-            if !old_only && alloc_run(sepprof::SRC_PATHH) && self.sep_src_on(sepprof::SRC_PATHH, light) {
+            // 試作 `ENOMOTO_MIP_LASSOAGG` ([`Solver::path_aggregation_lasso`]、既定オフ): 根で lasso の集約を使う。`1`・`g` は根の経路集約 2 つの代わりに、`a` は足して使う。
+            // `s` は伸びが鈍って止める判定が出たときだけ ([`Solver::lasso_round`] が立ったラウンドだけ、根でも木でも)、ほかの分離に足して使う
+            // (木の中のそのラウンドの始点の本数は根と同じ `ENOMOTO_T_MIP_PATH_STARTS`)
+            let lasso_s_round = std::mem::take(&mut self.lasso_round) && super::lassoagg::mode() == Some('s');
+            let lasso = if lasso_s_round {
+                Some('s')
+            } else if light {
+                None
+            } else {
+                super::lassoagg::mode().filter(|&c| c != 's')
+            };
+            let lasso_rep = matches!(lasso, Some('1' | 'g'));
+            if lasso.is_some() && (lasso_s_round || alloc_run(sepprof::SRC_PATHH) && self.sep_src_on(sepprof::SRC_PATHH, light)) {
+                let st = if light { tunable!("ENOMOTO_T_MIP_PATH_STARTS", 1000usize, usize) } else { max_starts };
+                self.path_aggregation_lasso(&vars, lp_rows, &mut cands, &mut push, st);
+                if super::lassoagg::log_on() && lasso_s_round {
+                    eprintln!("LASSOAGG s round (light {light})");
+                }
+            }
+            if !lasso_rep && !old_only && alloc_run(sepprof::SRC_PATHH) && self.sep_src_on(sepprof::SRC_PATHH, light) {
                 self.path_aggregation_highs(&vars, lp_rows, &mut cands, &mut push);
             }
             tag(&mut cands[nsrc0..], sepprof::SRC_PATHH);
             nsrc0 = cands.len();
             sepprof::lap(sepprof::T_PATHH, &mut lap);
-            if (!highs_only || old_only) && alloc_run(sepprof::SRC_PATH) && self.sep_src_on(sepprof::SRC_PATH, light) {
+            if !lasso_rep && (!highs_only || old_only) && alloc_run(sepprof::SRC_PATH) && self.sep_src_on(sepprof::SRC_PATH, light) {
                 // 根で並列の分離なら、集約した行を順に集めてからカットの生成と仕上げを並列に行う (集約は逐次と同じ順で、
                 // カットの有無で経路を変えないので結果は逐次と同じ。`ENOMOTO_MIP_PATH_STOP_ON_CUT` では逐次)
                 let par_path = self.params.threads > 1
@@ -8057,6 +8415,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         if dbg_sep {
             eprintln!("SEP path {:.3}s cands {}", sep_t0.elapsed().as_secs_f64(), cands.len());
+        }
+        if super::lassoagg::log_on() && !light {
+            super::lassoagg::report();
         }
         tag(&mut cands[nsrc0..], sepprof::SRC_PATH);
         nsrc0 = cands.len();
@@ -10743,4 +11104,21 @@ fn cutmarg_travel() -> bool {
 struct CutMarg {
     prev: Option<(f64, f64, Option<f64>)>,
     sum: (f64, f64),
+}
+
+/// 試作 `ENOMOTO_MIP_LOCALCUT` (既定では使わない、[`Solver::local_cut_round`])
+pub(super) fn localcut_on() -> bool {
+    localcut_mode().is_some()
+}
+
+/// `ENOMOTO_MIP_LOCALCUT` の形: `1` (ほかの値も) はノードの分離のたびに局所の分離もする、`a` は限界の効率で比べる
+/// ([`Solver::localcut_gate`])、`b` は木の行き詰まりの割合を確率にする。`0`・`off` で使わない
+pub(super) fn localcut_mode() -> Option<char> {
+    match env_str!("ENOMOTO_MIP_LOCALCUT") {
+        None => None,
+        Some(v) if v == "0" || v == "off" => None,
+        Some(v) if v.contains('a') => Some('a'),
+        Some(v) if v.contains('b') => Some('b'),
+        Some(_) => Some('1'),
+    }
 }
