@@ -1374,6 +1374,9 @@ pub(super) struct Solver<'a, L: MipLp> {
     hy_lcg: Option<super::lcg::Engine>,
     /// 試作 `ENOMOTO_MIP_CORE` ([`super::corerole`]): core の役 (根の定義域から作って持ち続ける) と、作れなかった・終わった印
     hy_core: Option<super::corerole::CoreRole>,
+    /// 診断 `ENOMOTO_MIP_SUBNOGOOD_DIAG`: 覚えた nogood と [サブ MIP の数, 実行不能で解き切った, 最適で解き切った, 調べたノード, 刈れたノード]
+    subnogoods: Vec<SubNogood>,
+    subnogood_stats: [u64; 5],
     /// 試作 `ENOMOTO_MIP_LCGPASS`: 渡すかを決める乱数の通し番号と、[LCG が学んだ節の数, 渡さなかった数]
     lcgpass_ctr: u64,
     lcgpass_stats: [u64; 2],
@@ -5744,6 +5747,15 @@ pub(crate) fn lcgpass_on() -> bool {
     env_str!("ENOMOTO_MIP_LCGPASS").is_some_and(|v| v != "0" && v != "off")
 }
 
+/// 診断 `ENOMOTO_MIP_SUBNOGOOD_DIAG` (analysis/subprob_20261204 の 5 節、解き方は変えない): 発見法のサブ MIP が解き切ったときの範囲を nogood として覚え、
+/// その後の主の木のノードのうち、範囲に入ってしまう (= nogood で刈れた) ノードを数え、一番外の求解の終わりに出す
+pub(crate) fn subnogood_diag() -> bool {
+    env_str!("ENOMOTO_MIP_SUBNOGOOD_DIAG").is_some()
+}
+
+/// [`subnogood_diag`] の nogood: (文字 (列, 上限か, 値) の並び, サブ MIP の状態, 覚えたときの打ち切り値, 刈れたノードの数)
+type SubNogood = (Vec<(usize, bool, f64)>, MipStatus, f64, u64);
+
 pub(crate) fn racevtx_on() -> bool {
     env_str!("ENOMOTO_MIP_RACEVTX").is_some() || rootsample_on()
 }
@@ -7736,6 +7748,8 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         hy_ts: None,
         hy_lcg: None,
         hy_core: None,
+        subnogoods: Vec::new(),
+        subnogood_stats: [0; 5],
         lcgpass_ctr: 0,
         lcgpass_stats: [0; 2],
         hy_core_off: false,
@@ -10771,6 +10785,62 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let tol = tunable!("ENOMOTO_T_MIP_PROOF_NUM_TOL", 1e-9, f64);
         let base = p.offset + konst - err * tol;
         base.is_finite().then_some((d, base, tol * dmax.max(1.0)))
+    }
+
+    /// 診断 `ENOMOTO_MIP_SUBNOGOOD_DIAG`: サブ MIP の範囲 `lo`・`up` と状態 `st` を受け取り、解き切っていれば nogood として覚える
+    /// (文字は、整数列で境界を大域の境界より締めた側。ノード上限・時間切れで止まったものは数だけ数えて覚えない)
+    pub(super) fn subnogood_record(&mut self, lo: &[f64], up: &[f64], st: MipStatus) {
+        let p = self.p;
+        self.subnogood_stats[0] += 1;
+        if !matches!(st, MipStatus::Optimal | MipStatus::Infeasible) {
+            return;
+        }
+        let mut lits = Vec::new();
+        for j in 0..p.n {
+            if !p.is_int[j] {
+                continue;
+            }
+            if lo[j] > self.dom.global_lo[j] {
+                lits.push((j, false, lo[j]));
+            }
+            if up[j] < self.dom.global_up[j] {
+                lits.push((j, true, up[j]));
+            }
+        }
+        if st == MipStatus::Infeasible {
+            self.subnogood_stats[1] += 1;
+        } else {
+            self.subnogood_stats[2] += 1;
+        }
+        let cut = self.prune_limit();
+        self.subnogoods.push((lits, st, cut, 0));
+    }
+
+    /// 診断 `ENOMOTO_MIP_SUBNOGOOD_DIAG`: ノード `node` の範囲 (大域の境界 + 根からの分枝の変更) が、覚えた nogood の範囲に入るかを数える
+    /// (入るなら、そのノードは nogood で刈れた。打ち切り値に頼る nogood でも、打ち切り値は締まるだけなので後のノードに使える)
+    fn subnogood_check(&mut self, node: &OpenNode) {
+        if self.subnogoods.is_empty() {
+            return;
+        }
+        self.subnogood_stats[3] += 1;
+        let (mut lo, mut up) = (self.dom.global_lo.clone(), self.dom.global_up.clone());
+        for c in &node.changes {
+            if c.upper {
+                up[c.col] = up[c.col].min(c.value);
+            } else {
+                lo[c.col] = lo[c.col].max(c.value);
+            }
+        }
+        let mut hit = false;
+        for g in self.subnogoods.iter_mut() {
+            if g.0.iter().all(|&(j, upper, v)| if upper { up[j] <= v } else { lo[j] >= v }) {
+                g.3 += 1;
+                hit = true;
+            }
+        }
+        if hit {
+            self.subnogood_stats[4] += 1;
+        }
     }
 
     /// 診断 `ENOMOTO_MIP_SUBPROB_DUMP` (analysis/subprob_20261204): ノード `node` の境界の部分問題を書き出す (深さごとに初めの 1 つだけ)
@@ -17768,6 +17838,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
             // `接頭辞.jsonl` に (深さ, ノード数, 秒, 打ち切り値, 整数列の数, 固定された整数列の数, 行, 列, 非零) を 1 行足す
             if let Some(pre) = env_str!("ENOMOTO_MIP_SUBPROB_DUMP").filter(|_| !self.params.submip && self.snap.is_none() && self.pool_tid == 0) {
                 self.subprob_dump(pre, &node);
+            }
+            // 診断 `ENOMOTO_MIP_SUBNOGOOD_DIAG`: このノードが、発見法のサブ MIP が解き切った範囲に入るか
+            if subnogood_diag() && !self.params.submip && self.snap.is_none() {
+                self.subnogood_check(&node);
             }
             // 診断 `ENOMOTO_MIP_CUTSTOP_LOG` (analysis/cutstop_20261122、振る舞いは変えない): 木の進み (ノード数が 2 の冪のとき)
             if self.nodes >= 16 && self.nodes.is_power_of_two() && !self.params.submip && self.snap.is_none() && env_str!("ENOMOTO_MIP_CUTSTOP_LOG").is_some_and(|v| v != "0") {
@@ -35560,6 +35634,16 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let el = self.start.elapsed().as_secs_f64() - ts;
             TREECONF[4].fetch_add((el.max(0.0) * 1e9) as u64, std::sync::atomic::Ordering::Relaxed);
             TREECONF[5].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
+        // 診断 `ENOMOTO_MIP_SUBNOGOOD_DIAG`: サブ MIP の nogood の数え
+        if subnogood_diag() && !self.params.submip && self.snap.is_none() {
+            let st = self.subnogood_stats;
+            let sizes: Vec<usize> = self.subnogoods.iter().map(|g| g.0.len()).collect();
+            let hits: Vec<u64> = self.subnogoods.iter().map(|g| g.3).collect();
+            eprintln!(
+                "SUBNOGOOD: sub-MIPs {} solved infeasible {} optimal {}; nodes checked {} hit {}; nogood sizes {:?} hits {:?} (nodes {})",
+                st[0], st[1], st[2], st[3], st[4], sizes, hits, self.nodes
+            );
         }
         // 試作 `LCGGAP` の指標の最後の値 (記録だけ)
         if self.params.verbose && self.hy_metrics_on() {
