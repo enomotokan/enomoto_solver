@@ -46,3 +46,41 @@ for t in ("t1", "t4"):
 for t in ("t1", "t4"):
     CFGS[f"dist-off-z_{t}"] = {"ENOMOTO_MIP_ENUM_ADAPT": "1st"}
     CFGS[f"dist-off-rowclean_{t}"] = {"ENOMOTO_MIP_ROWCLEAN": "0"}
+# hang (止まらない・OOM の直し 7 つ) を 1 つずつに分ける (square47 4T で hang を外すと根の LP が 216 秒で終わり 16 を出した、README §6)
+for t in ("t1", "t4"):
+    for n in ("ENOMOTO_MIP_REFAC_DEADLINE", "ENOMOTO_MIP_MEMGUARD", "ENOMOTO_MIP_DL_SLOW", "ENOMOTO_IPM_ORDER_BUSY", "ENOMOTO_IPM_ORDER_DETACH",
+              "ENOMOTO_MIP_IPM_HEUR_GDL", "ENOMOTO_T_MIP_TAB_MEMCAP"):
+        CFGS[f"dist-off-h{n.split('_', 2)[2].lower()}_{t}"] = {n: "0"}
+# 試作 ENOMOTO_MIP_MEMGUARD_PRE (README §7): 計測の worktree /home/user/es_mg (c68fcae30) の .distenv で解く。mg0 は試作なし (比べの元)
+for t in ("t1", "t4"):
+    CFGS[f"dist-mg0_{t}"] = {}
+    CFGS[f"dist-mgs_{t}"] = {"ENOMOTO_MIP_MEMGUARD_PRE": "s"}
+    CFGS[f"dist-mgsr_{t}"] = {"ENOMOTO_MIP_MEMGUARD_PRE": "sr"}
+# bohle は先端の既定 (DEPDROP=s を含む cand4) では試作のあるなしにかかわらず約 135 秒で -9 (OOM) になるので、DEPDROP=0 でそろえて見張りを比べる
+for t in ("t1", "t4"):
+    CFGS[f"dist-mg0dd_{t}"] = {"ENOMOTO_MIP_DEPDROP": "0"}
+    CFGS[f"dist-mgsrdd_{t}"] = {"ENOMOTO_MIP_MEMGUARD_PRE": "sr", "ENOMOTO_MIP_DEPDROP": "0"}
+# bohle の OOM の元を cand4 の残り 3 つ (ROWDOM・GFRST・VB_RELAX) で切り分ける (DEPDROP=0 でも落ちたため)
+for t in ("t1", "t4"):
+    for n in ("ROWDOM", "GFRST", "VB_RELAX"):
+        CFGS[f"dist-mg0no{n.lower()}_{t}"] = {f"ENOMOTO_MIP_{n}": "0"}
+for t in ("t1", "t4"):
+    CFGS[f"dist-mgsrnorowdom_{t}"] = {"ENOMOTO_MIP_MEMGUARD_PRE": "sr", "ENOMOTO_MIP_ROWDOM": "0"}
+for t in ("t1", "t4"):
+    CFGS[f"dist-mgsnorowdom_{t}"] = {"ENOMOTO_MIP_MEMGUARD_PRE": "s", "ENOMOTO_MIP_ROWDOM": "0"}
+    CFGS[f"dist-mgrnorowdom_{t}"] = {"ENOMOTO_MIP_MEMGUARD_PRE": "r", "ENOMOTO_MIP_ROWDOM": "0"}
+# MEMGUARD_PRE の 2 回目 (a・b・c、r はやめた。README §7): 計測の worktree /home/user/es_mg (b1c737e08)
+for t in ("t1", "t4"):
+    CFGS[f"dist-mgsabc_{t}"] = {"ENOMOTO_MIP_MEMGUARD_PRE": "sabc"}
+    CFGS[f"dist-mgsabcnorowdom_{t}"] = {"ENOMOTO_MIP_MEMGUARD_PRE": "sabc", "ENOMOTO_MIP_ROWDOM": "0"}
+    CFGS[f"dist-mgsbc_{t}"] = {"ENOMOTO_MIP_MEMGUARD_PRE": "sbc"}
+for t in ("t1", "t4"):
+    for v in ("sab", "sc", "s"):
+        CFGS[f"dist-mg{v}norowdom2_{t}"] = {"ENOMOTO_MIP_MEMGUARD_PRE": v, "ENOMOTO_MIP_ROWDOM": "0"}
+# MEMGUARD_PRE の 3 回目 (sabx: 取り置きは始めに取ったまま、同時実行の写しだけ取り置きの外で、実測の確かめを必ず通す。README §7)
+# 計測の worktree /home/user/es_mg (520595ca2、HNG2 の直しなどを含む先端)。ROWDOM は先端の既定のまま
+for t in ("t1", "t4"):
+    CFGS[f"dist-mgsabx_{t}"] = {"ENOMOTO_MIP_MEMGUARD_PRE": "sabx"}
+# MEMGUARD_PRE の 4 回目 (sabxy、/home/user/es_mg 90f6623f5)
+for t in ("t1", "t4"):
+    CFGS[f"dist-mgsabxy_{t}"] = {"ENOMOTO_MIP_MEMGUARD_PRE": "sabxy"}
