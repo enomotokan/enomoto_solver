@@ -166,7 +166,11 @@ pub fn find_dominated_rows(n: usize, a: &FaerCsr, g: &FaerCsr, h: &[f64], lb: &[
 ///   (外す根拠の側が必ず残る)。
 ///
 /// 戻り値: 外せる側 (行の番号, `true` なら `up` の側) の昇順の一覧と、比べた組の数
-pub fn find_dominated_sides(n: usize, rows: &[Vec<(usize, f64)>], row_lo: &[f64], row_up: &[f64], col_lo: &[f64], col_up: &[f64], protect: &[bool], stop: &dyn Fn() -> bool) -> (Vec<(usize, bool)>, u64) {
+/// `stop(見込みの手間, ここまでの手間, 得の上限)` は止めるかを答える (真なら何も外さずに返す)。始める前に (ここまでの手間 0 で) 1 回、
+/// その後は側 p の行ごとに呼ぶ。手間は組を比べるときに 2 本の行を合わせる歩数 (見込みは組ごとの 2 本の行の長さの和の総和)。
+/// 得の上限は外しうる行 (守る行と等式を除く対象の行) の非零の和 (前処理の得の物差し: 外した非零)
+#[allow(clippy::too_many_arguments)]
+pub fn find_dominated_sides(n: usize, rows: &[Vec<(usize, f64)>], row_lo: &[f64], row_up: &[f64], col_lo: &[f64], col_up: &[f64], protect: &[bool], stop: &mut dyn FnMut(f64, f64, f64) -> bool) -> (Vec<(usize, bool)>, u64) {
     // 大きな問題 (neos-3402454-bohle、288 万行) で前処理の最後に数 GB を確保していた (analysis/rowdom_mem_20261203) ので、次のようにしている:
     // - 候補の組を表 (以前は BTreeSet) にためず、側 p ごとに候補を流しながらその場で比べる。外す側は「支配されて、ほかの側を支配していない側」で、
     //   比べる順に依らないので、結果は表にためる形と同じ。
@@ -220,6 +224,38 @@ pub fn find_dominated_sides(n: usize, rows: &[Vec<(usize, f64)>], row_lo: &[f64]
     drop(fill);
     let col_len = |k: usize| start[k + 1] - start[k];
     let droppable = |i: usize| !protect[i] && row_lo[i] != row_up[i];
+    let nside = |i: usize| row_up[i].is_finite() as usize + row_lo[i].is_finite() as usize;
+    // 見込みの手間 (始める前に、O(非零) で): 列 k ごとに A_k = Σ 側の数、B_k = Σ 側の数 × 行の長さ (対象の行) を数えておくと、
+    // 側 p の組の歩数の和は len_p × (A − 自分) + (B − 自分) (anchor の列の行を相手にする)
+    let mut col_a = vec![0f64; n];
+    let mut col_b = vec![0f64; n];
+    for k in 0..n {
+        for &i in &idx[start[k] as usize..start[k + 1] as usize] {
+            let i = i as usize;
+            let (ns, l) = (nside(i) as f64, rows[i].len() as f64);
+            col_a[k] += ns;
+            col_b[k] += ns * l;
+        }
+    }
+    let anchor_of = |pi: usize| row_of(pi).iter().filter(|&&(_, v)| v != 0.0).map(|&(k, _)| k).min_by_key(|&k| col_len(k));
+    let mut est = 0f64;
+    let mut gain_ub = 0f64;
+    for pi in 0..m {
+        if !qual(pi) || !droppable(pi) {
+            continue;
+        }
+        gain_ub += rows[pi].len() as f64;
+        if let Some(k) = anchor_of(pi) {
+            let (ns, l) = (nside(pi) as f64, rows[pi].len() as f64);
+            est += ns * (l * (col_a[k] - ns) + (col_b[k] - ns * l));
+        }
+    }
+    drop(col_a);
+    drop(col_b);
+    if stop(est, 0.0, gain_ub) {
+        return (Vec::new(), 0);
+    }
+    let steps = std::cell::Cell::new(0f64);
     // 側 q が側 p を支配するか。両方の行の列を、行の中で列の番号の順に並べて合わせる (係数 0 の項は飛ばす)
     let dominates = |q: (usize, bool), p: (usize, bool)| -> bool {
         let (sq, sp) = (if q.1 { 1.0 } else { -1.0 }, if p.1 { 1.0 } else { -1.0 });
@@ -228,6 +264,7 @@ pub fn find_dominated_sides(n: usize, rows: &[Vec<(usize, f64)>], row_lo: &[f64]
         // h_q + Σ max(−d_k x_k) <= h_p
         let mut lhs = hq;
         let (rq, rp) = (row_of(q.0), row_of(p.0));
+        steps.set(steps.get() + (rq.len() + rp.len()) as f64);
         let (mut a, mut b) = (0, 0);
         loop {
             while a < rq.len() && rq[a].1 == 0.0 {
@@ -282,11 +319,11 @@ pub fn find_dominated_sides(n: usize, rows: &[Vec<(usize, f64)>], row_lo: &[f64]
         if !qual(pi) || !droppable(pi) {
             continue;
         }
-        if stop() {
+        if stop(est, steps.get(), gain_ub) {
             return (Vec::new(), npairs);
         }
         // anchor: p の行の (係数 0 でない) 列のうち、対象の行の出現が最も少ない列 (同じなら列の番号の小さい方。以前の `min_by_key` と同じ)
-        let Some(anchor) = row_of(pi).iter().filter(|&&(_, v)| v != 0.0).map(|&(k, _)| k).min_by_key(|&k| col_len(k)) else { continue };
+        let Some(anchor) = anchor_of(pi) else { continue };
         for up_p in [true, false] {
             let fin_p = if up_p { row_up[pi].is_finite() } else { row_lo[pi].is_finite() };
             if !fin_p {
@@ -334,14 +371,14 @@ mod tests {
         // row0: x0 + x1 <= 5、row1: x0 + 2 x1 <= 3 (x1 >= 0 なので row1 から row0 が出る)、row2: x0 + x1 == 1 (等式は外さない)
         let rows = vec![vec![(0, 1.0), (1, 1.0)], vec![(0, 1.0), (1, 2.0)], vec![(0, 1.0), (1, 1.0)]];
         let (lo, up) = (vec![f64::NEG_INFINITY, f64::NEG_INFINITY, 1.0], vec![5.0, 3.0, 1.0]);
-        let (d, _) = find_dominated_sides(2, &rows, &lo, &up, &[-10.0, 0.0], &[10.0, 10.0], &[false; 3], &|| false);
+        let (d, _) = find_dominated_sides(2, &rows, &lo, &up, &[-10.0, 0.0], &[10.0, 10.0], &[false; 3], &mut |_, _, _| false);
         // row0 の up は row1 (3 − 1·0 <= 5) と row2 の up (1 <= 5) から出る。row1 の up は row2 (1 + 1·10? いいえ: d = 1 − 2 = −1 < 0 で u = 10、1 + 10 > 3) からは出ない
         assert_eq!(d, vec![(0, true)]);
         // x1 の下限が無限なら row1 からは出ないが、等式の row2 (係数が同じ) からは出る
-        let (d, _) = find_dominated_sides(2, &rows, &lo, &up, &[-10.0, f64::NEG_INFINITY], &[10.0, 10.0], &[false; 3], &|| false);
+        let (d, _) = find_dominated_sides(2, &rows, &lo, &up, &[-10.0, f64::NEG_INFINITY], &[10.0, 10.0], &[false; 3], &mut |_, _, _| false);
         assert_eq!(d, vec![(0, true)]);
         // 守る行は外さない
-        let (d, _) = find_dominated_sides(2, &rows, &lo, &up, &[-10.0, 0.0], &[10.0, 10.0], &[true, false, false], &|| false);
+        let (d, _) = find_dominated_sides(2, &rows, &lo, &up, &[-10.0, 0.0], &[10.0, 10.0], &[true, false, false], &mut |_, _, _| false);
         assert!(d.is_empty());
     }
 
@@ -368,7 +405,7 @@ mod tests {
                 match rnd(3) { 0 => { rlo.push(f64::NEG_INFINITY); rup.push(b) } 1 => { rlo.push(b); rup.push(f64::INFINITY) } _ => { rlo.push(b - rnd(3) as f64); rup.push(b) } }
                 rows.push(r);
             }
-            let (d, _) = find_dominated_sides(n, &rows, &rlo, &rup, &lo, &up, &vec![false; m], &|| false);
+            let (d, _) = find_dominated_sides(n, &rows, &rlo, &rup, &lo, &up, &vec![false; m], &mut |_, _, _| false);
             total += d.len();
             let (mut rlo2, mut rup2) = (rlo.clone(), rup.clone());
             for &(i, u) in &d { if u { rup2[i] = f64::INFINITY } else { rlo2[i] = f64::NEG_INFINITY } }
@@ -624,7 +661,7 @@ mod tests {
                 rows.push(r);
             }
             let protect: Vec<bool> = (0..m).map(|_| rnd(10) == 0).collect();
-            let (a, na) = find_dominated_sides(n, &rows, &rlo, &rup, &col_lo, &col_up, &protect, &|| false);
+            let (a, na) = find_dominated_sides(n, &rows, &rlo, &rup, &col_lo, &col_up, &protect, &mut |_, _, _| false);
             let (b, nb) = find_dominated_sides_ref(n, &rows, &rlo, &rup, &col_lo, &col_up, &protect);
             // 同じ列の重なりがある行では、前の形は組を重ねて数えず、新しい形は重ねて数えるので、組の数は重なりの無い場合だけ比べる
             let dup = rows.iter().any(|r| { let mut c: Vec<usize> = r.iter().filter(|t| t.1 != 0.0).map(|t| t.0).collect(); c.sort_unstable(); c.windows(2).any(|w| w[0] == w[1]) });
