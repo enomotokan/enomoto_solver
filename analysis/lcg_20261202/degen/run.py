@@ -13,10 +13,13 @@ WT = D.parents[2]
 BASE = {"ENOMOTO_MIP_HYBRID": "elrapgtufn", "ENOMOTO_MIP_NODEROLE": "rtc"}
 GAP = {"c7": "su", "d": "sud", "dm": "sudm", "t": "sut", "c": "suc", "cm": "sucm"}
 # 名前の頭に h を付けると HYBRID に h (根のヒューリスティクスの合間にも呼び口、22 節) を足す (例: h = c7 + h、hd = d + h)
+# 頭の w は HYBRID に w (腕の 1 回を当たりの率の比で伸ばす) を足す (例: hw = c7 + h + w、hwd = d + h + w)
 def cfg_env(c):
-    hyb = BASE["ENOMOTO_MIP_HYBRID"] + ("h" if c.startswith("h") else "")
-    form = c[1:] if c.startswith("h") else c
-    form = form or "c7"
+    hyb = BASE["ENOMOTO_MIP_HYBRID"]
+    while c and c[0] in "hw":
+        hyb += c[0]
+        c = c[1:]
+    form = c or "c7"
     return dict(BASE, ENOMOTO_MIP_HYBRID=hyb, ENOMOTO_MIP_LCGGAP=GAP[form])
 jobs = [(a, int(b), float(c)) for a, b, c in (x.split(":") for x in sys.argv[1].split(","))]
 seeds = [int(s) for s in sys.argv[2].split(",")]

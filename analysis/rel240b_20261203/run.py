@@ -178,7 +178,8 @@ for p, cfg, seed, tl in mine:
         if not any(t[2] > 0 for t in SMS_DET[p]):
             with open(OUT, "a") as f:
                 f.write(json.dumps({"problem": p, "cfg": cfg, "seed": seed, "tl": tl, "result": {"status": "sms_inactive", "sms": SMS_DET[p]}, "shard": k,
-                                    "tail": TAIL, "cpu": CPU, "commit": COMMIT, "ver": CUR, "at": time.strftime("%m-%d %H:%M:%S")}) + "\n")
+                                    "tail": TAIL, "cpu": CPU, "commit": COMMIT, "ver": CUR, "at": time.strftime("%m-%d %H:%M:%S"),
+                                    **({"retake": RETAKE} if RETAKE else {})}) + "\n")
             print(p, cfg, seed, "sms_inactive", SMS_DET[p], flush=True)
             continue
     res, peak, wall = run(cfg, seed, mps, tl)
