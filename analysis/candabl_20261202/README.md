@@ -222,3 +222,9 @@ rel240 (analysis/rel240_20261202 §8・summ_before.txt) で、既定の候補 ca
   4T の根の LP の時間に 3 設定の差はなく、LP の安定さは B・B+sym で変わらない。
 - まとめ: B+sym は対称性の検出を戻すという狙いは果たし、害も見えないが、nu25-pr12 の得 (ノード 11) は戻らない。戻すには、カットの分離でも
   LP の自由な行を見ないようにする必要がある (次の候補)。既定は今のまま (DEPDROP=s)。
+
+## 11. B・B+sym は閉じた (2026-12-04、利用者の判断)
+
+- DEPDROP の B (`ENOMOTO_MIP_DEPDROP=0` + `ENOMOTO_MIP_PRESOLVE_DEPEQ=1`) と B+sym (同 `=y`) はここで閉じ、既定は DEPDROP=s のまま。
+  cbs-cta の 4T の遅れは A1 で直った見込み。nu25-pr12 の得は、LP の自由な行がカットの分離を変えるため戻らない (10 節)。カットの分離の側は調べない。
+- `y` の作り (`solver::depeq_sym_view`) は既定で切のまま残る。DEPEQ の密な QR のメモリ確かめ (394d866a2) は既定のまま残す。
