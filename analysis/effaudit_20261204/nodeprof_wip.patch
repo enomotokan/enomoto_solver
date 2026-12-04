@@ -1,0 +1,207 @@
+diff --git a/src/mip/conflict_pool.rs b/src/mip/conflict_pool.rs
+index 741fabc3e..1d81517a8 100644
+--- a/src/mip/conflict_pool.rs
++++ b/src/mip/conflict_pool.rs
+@@ -622,6 +622,15 @@ impl LitConflictPool {
+         if self.wmode {
+             return self.propagate_watch(p, dom, start, tagger);
+         }
++        // 診断 `ENOMOTO_MIP_NODEPROF` (analysis/effaudit_20261204): 調べた衝突の数と、呼んだときに残っていた衝突のリテラルの数
++        if super::nodeprof::on() {
++            let ex0 = self.stats[0][0] + self.stats[1][0];
++            let live = self.live_lits as u64;
++            let r = self.propagate_inner(p, dom, start, tagger);
++            super::nodeprof::count("cl_chk", self.stats[0][0] + self.stats[1][0] - ex0);
++            super::nodeprof::count("cl_live_lits", live);
++            return r;
++        }
+         self.propagate_inner(p, dom, start, tagger)
+     }
+ 
+diff --git a/src/mip/domain.rs b/src/mip/domain.rs
+index b7da3fc15..1ebab159b 100644
+--- a/src/mip/domain.rs
++++ b/src/mip/domain.rs
+@@ -641,6 +641,11 @@ impl Domain {
+     /// 記録を `pos` まで巻き戻す (境界と活動量を戻し、矛盾の印を消す)。
+     pub fn backtrack_to(&mut self, p: &MipProblem, pos: usize) {
+         self.low_water = self.low_water.min(pos);
++        // 診断 `ENOMOTO_MIP_NODEPROF` (analysis/effaudit_20261204): 戻した変更の数とその列の非零の数
++        if super::nodeprof::on() && self.stack.len() > pos {
++            super::nodeprof::count("dom_undo", (self.stack.len() - pos) as u64);
++            super::nodeprof::count("dom_undo_nnz", self.stack[pos..].iter().map(|c| p.cols[c.col].len() as u64).sum());
++        }
+         while self.stack.len() > pos {
+             let c = self.stack.pop().unwrap();
+             let cur = if c.upper { self.up[c.col] } else { self.lo[c.col] };
+diff --git a/src/mip/mod.rs b/src/mip/mod.rs
+index 0abf6a04c..8ae171cd4 100644
+--- a/src/mip/mod.rs
++++ b/src/mip/mod.rs
+@@ -29,6 +29,7 @@ pub(crate) mod logic;
+ pub(crate) mod lcg;
+ pub(crate) mod cutconf;
+ pub(crate) mod queue;
++pub(crate) mod nodeprof;
+ /// 試作 `ENOMOTO_MIP_CWM`: 衝突の重みの倍率を部分木ごとに割り振って対で比べる。
+ pub(crate) mod cwm;
+ pub(crate) mod replay;
+@@ -1010,6 +1011,10 @@ pub fn solve_mip(
+             eprintln!("XPROFW {l:10} {:10.1} ms", ns as f64 / 1e6);
+         }
+     }
++    // 診断 `ENOMOTO_MIP_NODEPROF` (analysis/effaudit_20261204): 外側の求解の木の区間計時と回数 (再スタートで入れ子になれば、出すたびに消すので和が全体)
++    if !params.submip {
++        nodeprof::report();
++    }
+     // 診断 `ENOMOTO_DEBUG_TICKSUM` (analysis/lpgap_20261126 の 9.8 節): このスレッドの分解の数と ticks の部分ごとの数 (lpit は LP の反復) と重み付きの合計
+     if env_str!("ENOMOTO_DEBUG_TICKSUM").is_some() && !params.submip {
+         let raw = crate::ticks::raw();
+diff --git a/src/mip/nodeprof.rs b/src/mip/nodeprof.rs
+new file mode 100644
+index 000000000..6e46d9cee
+--- /dev/null
++++ b/src/mip/nodeprof.rs
+@@ -0,0 +1,89 @@
++//! 診断 `ENOMOTO_MIP_NODEPROF` (既定オフ、解き方は変えない。analysis/effaudit_20261204/tree.md): 外側の求解 (サブ MIP の中でない) の
++//! 木の区間計時と回数。
++//!
++//! [`super::solver`] の区間の印 (`xp` の `m_*`・`p_*`・`r_*`・`nl_*`) を、外側の求解のスレッドで、サブ MIP の外にいるときだけ別の表に貯める。
++//! `ENOMOTO_MIP_XPROF` は LP の中の印やサブ MIP の中の印も同じ表に足すので、外側の区間がそれらの分で欠ける (サブ MIP の木の時間が
++//! `p_scan` などに入る)。ここでは印と印の間の時間を、その間に呼んだ LP・サブ MIP の分も含めて後の印の区間に入れる。
++//! 回数 ([`count`]) は、数えたい所で `(呼んだ回数, 量の和)` を足す。最初の印までの時間 (根) は数えない。
++//! 一番外の求解の終わりに [`report`] で出す (1 スレッドの木を見る用。木を分け合う従のスレッドの分は入らない)。
++
++use std::cell::RefCell;
++use std::time::Instant;
++
++/// 診断が有効か
++pub(crate) fn on() -> bool {
++    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
++    *V.get_or_init(|| std::env::var_os("ENOMOTO_MIP_NODEPROF").is_some())
++}
++
++struct Acc {
++    last: Option<Instant>,
++    /// (区間, ナノ秒, 回数)
++    time: Vec<(&'static str, u128, u64)>,
++    /// (名前, 呼んだ回数, 量の和)
++    cnt: Vec<(&'static str, u64, u64)>,
++}
++
++thread_local! {
++    static ACC: RefCell<Acc> = const { RefCell::new(Acc { last: None, time: Vec::new(), cnt: Vec::new() }) };
++}
++
++fn active() -> bool {
++    on() && !super::solver::in_submip_thread()
++}
++
++/// 前の印からここまでの時間を区間 `label` に足す
++pub(crate) fn mark(label: &'static str) {
++    if !active() {
++        return;
++    }
++    ACC.with(|a| {
++        let mut a = a.borrow_mut();
++        let now = Instant::now();
++        if let Some(t) = a.last {
++            let ns = now.duration_since(t).as_nanos();
++            match a.time.iter_mut().find(|e| e.0 == label) {
++                Some(e) => {
++                    e.1 += ns;
++                    e.2 += 1;
++                }
++                None => a.time.push((label, ns, 1)),
++            }
++        }
++        a.last = Some(now);
++    });
++}
++
++/// 回数 `name` に 1 回と量 `v` を足す
++pub(crate) fn count(name: &'static str, v: u64) {
++    if !active() {
++        return;
++    }
++    ACC.with(|a| {
++        let mut a = a.borrow_mut();
++        match a.cnt.iter_mut().find(|e| e.0 == name) {
++            Some(e) => {
++                e.1 += 1;
++                e.2 += v;
++            }
++            None => a.cnt.push((name, 1, v)),
++        }
++    });
++}
++
++/// 貯めた値を出して消す (一番外の求解の終わりに呼ぶ)
++pub(crate) fn report() {
++    if !on() {
++        return;
++    }
++    ACC.with(|a| {
++        let mut a = a.borrow_mut();
++        for (l, ns, c) in a.time.drain(..) {
++            eprintln!("NODEPROF time {l:12} {:12.1} ms {c:10}", ns as f64 / 1e6);
++        }
++        for (l, c, v) in a.cnt.drain(..) {
++            eprintln!("NODEPROF count {l:12} {c:12} {v:14}");
++        }
++        a.last = None;
++    });
++}
+diff --git a/src/mip/solver.rs b/src/mip/solver.rs
+index 479c17ab2..e76b8be22 100644
+--- a/src/mip/solver.rs
++++ b/src/mip/solver.rs
+@@ -41,8 +41,10 @@ fn proof_min_activity(coefs: &[(usize, f64)], lo: &[f64], up: &[f64]) -> (f64, u
+ }
+ 
+ /// 診断用の区間計時 (`ENOMOTO_MIP_XPROF`)。
++/// 同じ印を診断 `ENOMOTO_MIP_NODEPROF` ([`super::nodeprof`]、外側の求解だけの区間計時) にも足す。
+ fn xp(label: &'static str) {
+     crate::simplex::slope_intercept_dual::xprof(label);
++    super::nodeprof::mark(label);
+ }
+ use std::time::{Duration, Instant};
+ 
+@@ -19805,6 +19807,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
+                         }
+                     }
+                     self.heur_label = "";
++                    // 区間計時 (`ENOMOTO_MIP_NODEPROF`、analysis/effaudit_20261204): 毎ノードの丸め (m_round) と大近傍探索 (m_heur) を分ける
++                    xp("m_round");
+                     let budget = self.lp.total_iterations() / 20 + 10_000;
+                     // 大近傍探索 (サブ MIP) は反復の予算とは別に、経過時間の一定割合までの時間の予算で呼ぶ
+                     // (サブ MIP の反復を共通の予算に数えると、1 回で使い切ってしばらく呼べなくなる)
+@@ -30168,6 +30172,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
+         // 調べる証明: 最初は差分のある証明すべて。締め付けが起きたら、その記録を差分に取り込んで影響を受けた
+         // 証明だけを調べ直す (締め付けの連鎖。全走査の旧方式で先の証明の締め付けが後の証明に効いていたのと同じ)
+         let mut scan: Vec<usize> = self.proof_touched.clone();
++        // 診断 `ENOMOTO_MIP_NODEPROF` (analysis/effaudit_20261204): 調べる証明の数、そのうち差分が 0 (根の状態の境界のまま) のもの、証明の数
++        if super::nodeprof::on() && !full {
++            let z = scan.iter().filter(|&&k| self.proof_hot[k].d == 0.0 && self.proof_hot[k].dinf == 0).count();
++            super::nodeprof::count("pf_scan", scan.len() as u64);
++            super::nodeprof::count("pf_zero", z as u64);
++            super::nodeprof::count("pf_pool", npool as u64);
++        }
+         // 目的の証明の右辺 `U - konst` の U (打ち切り値。調べる間は変わらないので 1 回だけ読む: 共有の最良値の読み込みを
+         // 証明ごとにしない)
+         let obj_lim = self.prune_limit() - self.p.offset;
+diff --git a/src/simplex/mip_lp.rs b/src/simplex/mip_lp.rs
+index da02191f5..bdcbee210 100644
+--- a/src/simplex/mip_lp.rs
++++ b/src/simplex/mip_lp.rs
+@@ -1096,6 +1096,10 @@ impl TwoStageLp {
+ 
+     fn rebuild(&mut self) {
+         sid::xcount("n_rebuild");
++        // 診断 `ENOMOTO_MIP_NODEPROF` (analysis/effaudit_20261204): 標準形を作り直した回数と行の非零の数
++        if crate::mip::nodeprof::on() {
++            crate::mip::nodeprof::count("lp_rebuild", self.rows.iter().map(|r| r.len() as u64).sum());
++        }
+         self.lu_cache = None;
+         let (std, sigma) = Self::build_std(self.n, &self.rows, &self.row_lo, &self.row_up, &self.cost, &self.lo, &self.up, &self.shift);
+         self.std = std;
