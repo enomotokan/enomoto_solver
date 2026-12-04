@@ -490,7 +490,7 @@ fn int_eq_rows_b(p: &MipProblem, as_int: &[bool], (col_lo, col_up): (&[f64], &[f
 /// 前処理の後の問題 `p` の整数列だけの等式を解析する。`int_ok[j]` は整数列として扱ってよいか (尺度が掛かっていない)。
 /// 試作 `ENOMOTO_MIP_OBJINT` の `l` なら、同じ Hermite 標準形の消去で目的の格子も出して登録する ([`analyze_inner`]、[`cached_objective_lattice`])。
 pub(crate) fn analyze(p: &MipProblem, int_ok: &[bool]) -> HnfResult {
-    let with_obj = env_def!("ENOMOTO_MIP_OBJINT", "hfc").is_some_and(|v| v.contains('l'));
+    let with_obj = env_def!("ENOMOTO_MIP_OBJINT", "hfcldr").is_some_and(|v| v.contains('l'));
     let r = analyze_inner(p, int_ok, with_obj);
     // 目的の行で成分がつながって大きくなり、その成分を諦めたなら、目的の行なしで解き直す (今までの合同式を失わない)
     if r.obj_gave_up {

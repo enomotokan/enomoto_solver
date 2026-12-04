@@ -552,9 +552,9 @@ impl MipProblem {
 }
 
 /// 係数 (絶対値) の共通の刻み: 1〜1000 倍 (11 通り) して全部整数になれば、その gcd を倍率で割ったもの ([`step_of_coefs_table`])。
-/// 見つからなければ、試作 `ENOMOTO_MIP_OBJSTEP_DEC` なら 10 進表記の形 ([`step_of_coefs_dec`])。
+/// 見つからなければ 10 進表記の形 ([`step_of_coefs_dec`]、`ENOMOTO_MIP_OBJSTEP_DEC`、2026-12-04 に既定化。`0`・`off` で切る)。
 fn step_of_coefs(coefs: &[f64]) -> Option<f64> {
-    step_of_coefs_table(coefs).or_else(|| if env_str!("ENOMOTO_MIP_OBJSTEP_DEC").is_some() { step_of_coefs_dec(coefs) } else { None })
+    step_of_coefs_table(coefs).or_else(|| if super::solver::objstep_dec() { step_of_coefs_dec(coefs) } else { None })
 }
 
 /// [`step_of_coefs`] の倍率の表の形 (環境変数によらない)。

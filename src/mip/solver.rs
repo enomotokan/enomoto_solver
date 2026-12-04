@@ -294,10 +294,10 @@ pub(super) fn vb01(c: char) -> bool {
 /// - `e`: 各求解の最初の LP の直前に、LP を使わない発見法 VB01 の解と、その値を上限にした pseudoobj の固定をかける
 ///   (最初の求解では前処理の LP による固定の前 ([`super::presolve_vbclq_e`])、それ以外は根の LP の前 ([`Solver::vbclq_pseudoobj`]))。
 /// - 試作の値: `1` (根の LP の前の pseudoobj だけ)、`l` (pseudoobj + 前処理の LP による固定をしない)、`eR` (診断: 根の LP の前の道だけ)
-/// - 試作の文字 `g` (既定オフ、`eg` のように足す。analysis/hybrid_20261202 36 節): VB01 の変種のサブ MIP を、解が出た後は、前に回したサブ MIP が
+/// - 文字 `g` (2026-12-04 に既定 `eg` に入れた、candp2_20261203。analysis/hybrid_20261202 36 節): VB01 の変種のサブ MIP を、解が出た後は、前に回したサブ MIP が
 ///   解を良くしたときだけ続ける (解が出るまでは回す。[`super::heur_scip::vbounds01_on_problem`])
 pub(super) fn vbclq() -> Option<&'static str> {
-    env_def!("ENOMOTO_MIP_VBCLQ", "e").filter(|v| !v.is_empty())
+    env_def!("ENOMOTO_MIP_VBCLQ", "eg").filter(|v| !v.is_empty())
 }
 
 /// `ENOMOTO_MIP_RHBUDGET` (analysis/rootlp_20261120): 外側の根の Pump・ダイビングの LP 反復の予算を、
@@ -310,12 +310,12 @@ pub(super) fn rhbudget_on() -> bool {
     env_def!("ENOMOTO_MIP_RHBUDGET", "1").is_some()
 }
 
-/// 試作 `ENOMOTO_MIP_RHBUDGET_SUB` (既定オフ、analysis/deep_puriri_20261203): [`rhbudget_on`] の予算 (その求解で使った LP の反復の割合、
+/// `ENOMOTO_MIP_RHBUDGET_SUB` (2026-12-04 に既定化、`0`・`off` で切る。analysis/deep_puriri_20261203、candp2_20261203): [`rhbudget_on`] の予算 (その求解で使った LP の反復の割合、
 /// SCIP の `maxlpiterquot` と同じ形) を、サブ MIP の根の Pump・ダイビングにも使う (SCIP は入れ子の求解にも同じ規則が効く)。
 /// neos-2746589-doon では、根の並列のサブ MIP (root reduced cost) が自分の根で Pump・ダイビングに約 165 秒を使い (ダイビング 1 本 1.4 万反復)、
 /// 外側の求解はその間 木に入れなかった (サブ MIP の木は入って 8 秒で解を出した)
 pub(super) fn rhbudget_sub() -> bool {
-    env_str!("ENOMOTO_MIP_RHBUDGET_SUB").is_some_and(|v| v != "0" && v != "off")
+    env_def!("ENOMOTO_MIP_RHBUDGET_SUB", "1").is_some()
 }
 
 pub(super) fn rheur(c: char) -> bool {
@@ -1389,6 +1389,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     /// 試作 `LCGGAP` の指標: これまでに解いた LP (根とノード) の双対退化の度合いの和と数 (単純な平均が木の途中も含む d)
     hy_deg_sum: f64,
     hy_deg_cnt: u64,
+    /// 試作 `ENOMOTO_MIP_LCGBANK` ([`super::hybrid::lcgbank`]) の状態
+    lcgb: Option<super::hybrid::LcgBank>,
     /// `t` で LCG 以外の腕の 1 回が使った秒の最大 (木の腕は呼び口の間隔。LCG の腕の最初の 1 回の上限) と、前の呼び口の時刻
     hy_max_pull: f64,
     hy_prev_tick: Option<f64>,
@@ -3963,12 +3965,18 @@ fn tree_diag() -> bool {
 }
 
 /// `ENOMOTO_MIP_WORKER_HALT`: 主の止める合図を木の探索の従のスレッドの LP の反復にも伝える ([`crate::cancel::with_halt`])
-/// 試作 `ENOMOTO_MIP_WAITPRUNE` (既定では使わない、analysis/deep_triptim1_20261203 の 6 節): 木を分け合う主が待つ間に、ほかのスレッドの
+/// `ENOMOTO_MIP_WAITPRUNE` (2026-12-04 に既定化、`0`・`off` で切る。analysis/deep_triptim1_20261203 の 6 節、candp2_20261203): 木を分け合う主が待つ間に、ほかのスレッドの
 /// 下界がどれも打ち切り値以上なら探索を終える ([`Solver::pool_acquire`])。従の LP は既存の止める合図 ([`worker_halt`]) で打ち切られる。
 /// triptim1 の 4 スレッドでは、主が最適値の解を見つけた後も、従の 3 本が手元の 1 ノードの LP (約 10 万反復) を解き終えるまで
 /// 約 100 秒待っていた (従の下界 22.8680875 は打ち切り値以上)
+/// `ENOMOTO_MIP_OBJSTEP_DEC` (2026-12-04 に既定化、`0`・`off` で切る。analysis/deep_triptim1_20261203 5 節、candp2_20261203):
+/// 目的の係数の刻みが表 (1〜1000 倍) で見つからなければ 10 進表記の形で探す ([`super::problem`] の `step_of_coefs`)
+pub(super) fn objstep_dec() -> bool {
+    env_def!("ENOMOTO_MIP_OBJSTEP_DEC", "1").is_some()
+}
+
 fn waitprune_on() -> bool {
-    env_str!("ENOMOTO_MIP_WAITPRUNE").is_some()
+    env_def!("ENOMOTO_MIP_WAITPRUNE", "1").is_some()
 }
 
 fn worker_halt() -> bool {
@@ -7342,7 +7350,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
             }
             obj_lat_hnf = Some((std::sync::Arc::new(as_int), (0..p.n).filter(|&j| p.col_lo[j] == p.col_up[j]).count()));
             if objlat_diag() && !params.submip {
-                let dec = env_str!("ENOMOTO_MIP_OBJSTEP_DEC").is_some();
+                let dec = objstep_dec();
                 // 暗黙の整数を含めたときの刻み (主の側だけ・双対の側も)
                 let hp = super::hnf::objective_lattice(p, &p.implied_integers_opt(false));
                 let hd = super::hnf::objective_lattice(p, &mask);
@@ -7738,6 +7746,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         hy_degen: None,
         hy_deg_sum: 0.0,
         hy_deg_cnt: 0,
+        lcgb: None,
         hy_max_pull: 0.0,
         hy_prev_tick: None,
         rens_succ: (0.0, 0),
@@ -8177,9 +8186,9 @@ fn tree_heur_off() -> bool {
     matches!(crate::simplex::slope_intercept_dual::mip_profile(), 2 | 3)
 }
 
-/// 試作 `ENOMOTO_MIP_ALNS_TREE0` (既定オフ): 1 スレッドの木の大近傍探索の予算を積む起点を木の始まりにする ([`Solver`] の `alns_bank`)
+/// `ENOMOTO_MIP_ALNS_TREE0` (2026-12-04 に既定化、`0`・`off` で切る。candp2_20261203): 1 スレッドの木の大近傍探索の予算を積む起点を木の始まりにする ([`Solver`] の `alns_bank`)
 fn alns_tree0() -> bool {
-    env_str!("ENOMOTO_MIP_ALNS_TREE0").is_some_and(|v| v != "0")
+    env_def!("ENOMOTO_MIP_ALNS_TREE0", "1").is_some()
 }
 
 /// `ENOMOTO_MIP_HIGHS_CONFLICT_SCORE`: 衝突スコアを HiGHS と同じ変更で上げるか ([`Solver::add_conflicts_multi`])。
@@ -10564,13 +10573,14 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let secs = if first && self.hy_max_pull > 0.0 { secs.min(self.hy_max_pull) } else { secs };
         // 試作 `HYBRID` の `u`: 毎回を自然な単位 (次の再スタートまで) にする。窓の秒は上限だけ (根の直後の窓は根のカットのループの長さに
         // なり、役の 1 回が 13 秒あまり続いて木に入るのが遅れた。README 26 節)
-        let natural = first || super::hybrid::has('u');
+        let natural = first || super::hybrid::has('u') || super::hybrid::lcgbank('*');
         let used0 = self.lcg_tree_uses();
         let mut out = self.lcg_engine_run(&mut eng, f64::INFINITY, secs, if natural { 1 } else { u64::MAX });
         // 試作 `HYBRID` の `u` と `w` が両方あるとき (親の依頼、analysis/lcg_20261202 23 節): 自然な単位 (再スタートの区切り) ごとに止め時を
         // 見て、使った秒が w の長さ (`secs` = 窓 × 当たりの率の比) に届くまでは次の区切りへ続ける。`u` だけだと 1 回が再スタート 1 回
         // (chromaticindex512 で約 0.1 秒) で止まり、w で長さを伸ばしても LCG の取り分が増えなかった。最初の 1 回は今までどおり 1 区切り
-        if natural && !first && super::hybrid::has('u') && super::hybrid::has('w') {
+        // 試作 `LCGBANK` ([`super::hybrid::lcgbank`]) も同じく、貯えの秒に届くまで区切りごとに続ける
+        if (natural && !first && super::hybrid::has('u') && super::hybrid::has('w')) || super::hybrid::lcgbank('*') {
             while out.end != super::lcg::End::Closed && !self.time_up() {
                 let left = secs - t0.elapsed().as_secs_f64();
                 if left <= 0.0 {
@@ -19417,6 +19427,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                             self.t1primal_tick(false);
                         }
                     }
+                    // 試作 `ENOMOTO_MIP_LCGBANK` ([`super::hybrid::lcgbank`]): 木のノードの区切りで、行き詰まりの兆しで決めた取り分の LCG を回す
+                    if super::hybrid::lcgbank('*') && node.depth > 0 && self.hy_metrics_on() && !proof_only() && !self.dom.root_dead {
+                        self.lcg_bank_tick();
+                    }
                     xp("m_heur");
                     // 試作 `ENOMOTO_MIP_NODEROLE` の `t` ([`noderole`]): 待ち行列から取ったノードで役を選び、LP の潜りなら 1 本回す
                     if noderole('t') && heur_ok && node.depth > 0 && plunge_depth == 0 && !self.params.submip && self.snap.is_none() && NR_PREV.with(|c| c.get()).is_none() {
@@ -22920,10 +22934,84 @@ impl<'a, L: MipLp> Solver<'a, L> {
     }
 
     /// reliability 分岐: 信頼できない候補は強分岐で評価し、スコア最大の列を選ぶ。
+    /// 試作 `ENOMOTO_MIP_LCGBANK` ([`super::hybrid::lcgbank`]): 木のノードの区切りで呼ぶ。取り分 q × w × (根の後からの秒) から使った秒を
+    /// 引いた貯えが、直前の 1 回の秒以上 (0 より大きい) なら、LCG の探索役を貯えの秒だけ回す
+    fn lcg_bank_tick(&mut self) {
+        use super::hybrid::lcgbank;
+        let now = self.start.elapsed().as_secs_f64();
+        let z = self.incumbent.as_ref().map(|(z, _)| *z);
+        let lb = self.global_lower_bound();
+        let Some(b) = self.lcgb.as_mut() else {
+            let sig = self.global_sig();
+            self.lcgb = Some(super::hybrid::LcgBank { t0: now, last_imp: now, z, lb, win_z: z, win_lb: lb, win_sig: sig, ..Default::default() });
+            return;
+        };
+        if z != b.z || lb > b.lb {
+            b.z = z;
+            b.lb = lb;
+            b.last_imp = now;
+        }
+        let el = now - b.t0;
+        if el <= 0.0 {
+            return;
+        }
+        let f = super::adapt::laplace((now - b.last_imp) / el, b.lcg.n);
+        let d = if lcgbank('r') { self.hy_degen } else { self.hy_deg_tree() };
+        let c = self.hy_conflict_rate();
+        let b = self.lcgb.as_ref().unwrap();
+        let q = if lcgbank('m') {
+            f * match (d, c) {
+                (Some(d), Some(c)) => d.max(c),
+                (Some(x), None) | (None, Some(x)) => x,
+                (None, None) => 1.0,
+            }
+        } else {
+            f * d.unwrap_or(1.0) * c.unwrap_or(1.0)
+        };
+        let w = b.ratio();
+        let left = q * w * el - b.spent;
+        if left <= 0.0 || left < b.last_used {
+            return;
+        }
+        let secs = left.min(0.5 * self.secs_left());
+        if secs <= 0.0 {
+            return;
+        }
+        // 木の窓 (前の LCG の 1 回の後から今まで) の当たり: 暫定解か下界が良くなったか、大域的な境界が締まった
+        let sig0 = self.global_sig();
+        let tree_hit = z != b.win_z || lb > b.win_lb || sig0 != b.win_sig;
+        let (used, hit) = self.hybrid_lcg_run(secs);
+        let sig1 = self.global_sig();
+        let hit = hit || sig1 != sig0;
+        let z2 = self.incumbent.as_ref().map(|(z, _)| *z);
+        let lb2 = self.global_lower_bound();
+        let b = self.lcgb.as_mut().unwrap();
+        b.tree.record(tree_hit);
+        b.lcg.record(hit);
+        b.spent += used;
+        b.last_used = used;
+        b.win_z = z2;
+        b.win_lb = lb2;
+        b.win_sig = sig1;
+        if self.params.verbose {
+            let fmt = |v: Option<f64>| v.map_or("-".to_string(), |v| format!("{v:.4}"));
+            eprintln!(
+                "MIP: LCGBANK: q {q:.4} (f {f:.4} d {} c {}) w {w:.3} -> LCG for {used:.2}s (bank {secs:.2}s), hit {hit}; LCG hits/n {}/{} tree {}/{}; LCG {:.1}s of {el:.1}s ({now:.2}s)",
+                fmt(d),
+                fmt(c),
+                b.lcg.hits,
+                b.lcg.n,
+                b.tree.hits,
+                b.tree.n,
+                b.spent
+            );
+        }
+    }
+
     /// 試作 `ENOMOTO_MIP_LCGGAP` の指標 (g・根の d・木の途中も含む d・c) を数えるか: `HYBRID` の `t` と `g` (LCG の腕) があり、腕を選ぶ
     /// 主のスレッドの外側の求解。比べの全部の回で記録するため、偏らせる文字によらない (既定の道筋では数えない)
     pub(super) fn hy_metrics_on(&self) -> bool {
-        super::hybrid::has('t') && super::hybrid::has('g') && self.pool_tid == 0 && !self.params.submip && self.snap.is_none()
+        ((super::hybrid::has('t') && super::hybrid::has('g')) || super::hybrid::lcgbank('*')) && self.pool_tid == 0 && !self.params.submip && self.snap.is_none()
     }
 
     /// 試作 `LCGGAP` の `t`: これまでに解いた LP (根とノード) の双対退化の度合いの単純な平均 (まだなければ `None`)
@@ -36580,7 +36668,7 @@ fn obj_step_lattice() -> bool {
 /// 報告の下界は格子に切り上げ (`ENOMOTO_MIP_BOUND_STEP`、既定)
 pub(super) fn objint(c: char) -> bool {
     // `1` は計測した形 `hf` (`c` は含めない)
-    env_def!("ENOMOTO_MIP_OBJINT", "hfc").is_some_and(|v| v != "0" && v != "off" && (v.contains(c) || (v == "1" && matches!(c, 'h' | 'f'))))
+    env_def!("ENOMOTO_MIP_OBJINT", "hfcldr").is_some_and(|v| v != "0" && v != "off" && (v.contains(c) || (v == "1" && matches!(c, 'h' | 'f'))))
 }
 
 /// 診断 `ENOMOTO_MIP_OBJLAT_DIAG` (analysis/deep_triptim1_20261203): 外側の求解で、目的の刻み (表の形)・格子 ([`ObjLat::of`])・

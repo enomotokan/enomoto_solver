@@ -30,9 +30,9 @@ thread_local! {
 }
 
 /// `ENOMOTO_MIP_COMPSPLIT` の値 (既定 `1`、2026-12-01 に既定化。`0` か `off` で切る (`None`))。値の文字 `d`・`r`・`w`・`p`・`x` は選べる形で残す。
-/// 試作 `f` (既定オフ): 成分を解き始める前に成分ごとに FJ2 を 1 回回して全体の暫定解を先に組む ([`try_solve`])
+/// `f` (2026-12-04 に既定 `1f` に入れた、candp2_20261203): 成分を解き始める前に成分ごとに FJ2 を 1 回回して全体の暫定解を先に組む ([`try_solve`])
 fn val() -> Option<&'static str> {
-    env_def!("ENOMOTO_MIP_COMPSPLIT", "1")
+    env_def!("ENOMOTO_MIP_COMPSPLIT", "1f")
 }
 
 /// 成分分解を使うか (既定で使う。`ENOMOTO_MIP_COMPSPLIT=0` で前の形に戻す)
