@@ -868,6 +868,19 @@ pub fn solve_mip(
             solve_portfolio(q, params)
         } else if env_str!("ENOMOTO_MIP_PERMRACE").is_some() && params.threads >= 2 && !params.submip {
             solve_permrace(q, params)
+        } else if let Some(seed) = env_str!("ENOMOTO_MIP_DIAG_SOLVEORDER").and_then(|v| v.parse::<u64>().ok()).filter(|&k| k > 0 && !params.submip) {
+            // 診断 `ENOMOTO_MIP_DIAG_SOLVEORDER=k` (既定オフ、analysis/presolveorder_20261204 の 6 節): 行・列を種 k で並べ替えた同値な問題
+            // ([`permuted_problem`]) を 1 本で解き、解を元の列の並びに戻す (PERMRACE の並べ替えた側だけ)。前処理の結果が順で変わるのを求解で比べる
+            let (pp, cp) = permuted_problem(q, seed);
+            let mut r = solve_problem(&pp, params, env_str!("ENOMOTO_MIP_NO_PRESOLVE").is_none());
+            if let Some(x) = r.x.take() {
+                let mut y = vec![0.0; q.n];
+                for (k, &j) in cp.iter().enumerate() {
+                    y[j] = x[k];
+                }
+                r.x = Some(y);
+            }
+            r
         } else {
             solve_problem(q, params, env_str!("ENOMOTO_MIP_NO_PRESOLVE").is_none())
         }
