@@ -8,7 +8,8 @@
 //! - 流れの行: 等号の行で、在庫の列を 1 本か 2 本 (同じ絶対値 α) 含み、残りの列がすべて「下限 0・段取りあり」の生産の列で、
 //!   生産の列の係数の符号がそろうもの。符号 σ をそろえて α で割ると `Σ c_j x_j + s_前 − s_後 = d` (c_j > 0)。
 //!   在庫の列のうち σ・係数 > 0 が前の期から入る s_前、< 0 が次の期へ出る s_後。
-//! - 鎖: 流れの行 A の s_後 が流れの行 B の s_前 なら A → B。各行の前・後は高々 1 本なので、鎖は道になる。
+//! - 鎖: 流れの行 A の s_後 が流れの行 B の s_前 なら A → B。各行の前・後は高々 1 本なので、鎖は道か輪 (周期の計画。neos-3627168-kasai) になる。
+//!   輪では、各 l から l を含めて T 期までさかのぼる区間で作る (証明は区間の手前の在庫 ≥ 0 しか使わないので、輪のどこで切ってもよい)。
 //!
 //! (l,S) 不等式 (Barany・Van Roy・Wolsey、Pochet・Wolsey 2006): 鎖の期 1..T、l ≤ T、S ⊆ {(期 k ≤ l の生産の列 j)} で d_{kl} = Σ_{t=k}^{l} d_t ≥ 0 のもの:
 //!   Σ_{(j,k)∈S} c_j x_j ≤ Σ_{(j,k)∈S} d_{kl} y_j + s_l      (s_l は期 l の s_後。鎖の終わりで s_後が無ければ 0)
@@ -44,6 +45,8 @@ pub(crate) struct Period {
 #[derive(Clone, Debug)]
 pub(crate) struct Chain {
     pub periods: Vec<Period>,
+    /// 輪 (最後の期の s_後 が最初の期の s_前。周期の計画) か
+    pub cyclic: bool,
 }
 
 /// ロットサイズの鎖を探す (問題の境界 `col_lo`・`col_up` で判定する)。長さ 2 以上の鎖だけを返す
@@ -168,7 +171,30 @@ pub(crate) fn detect(p: &MipProblem) -> Vec<Chain> {
             cur = s_out.and_then(|s| by_in.get(&s).copied());
         }
         if periods.len() >= 2 {
-            out.push(Chain { periods });
+            out.push(Chain { periods, cyclic: false });
+        }
+    }
+    // 残りは輪 (前のない行が無い成分。入り・出が高々 1 本なので、道に入る輪は無い)
+    let mut rest: Vec<usize> = flow.keys().copied().filter(|i| !seen.contains(i)).collect();
+    rest.sort_unstable();
+    for st in rest {
+        if seen.contains(&st) {
+            continue;
+        }
+        let mut periods = Vec::new();
+        let mut cur = Some(st);
+        let mut closed = false;
+        while let Some(i) = cur {
+            if !seen.insert(i) {
+                closed = i == st;
+                break;
+            }
+            let (_, s_out, per) = &flow[&i];
+            periods.push(per.clone());
+            cur = s_out.and_then(|s| by_in.get(&s).copied());
+        }
+        if closed && periods.len() >= 2 {
+            out.push(Chain { periods, cyclic: true });
         }
     }
     out
@@ -188,11 +214,13 @@ pub(crate) fn ls_cuts(chains: &[Chain], lo: &[f64], x: &[f64]) -> Vec<RawCut> {
                 }
             }
             let sv = s_l.map_or(0.0, |s| x[s]);
-            // d_{kl} を k = l から遡って足す
+            // d_{kl} を k = l から遡って足す (輪なら l の前の T − 1 期まで回り込む)
             let mut dkl = 0.0;
             let mut viol = -sv;
             let mut terms: Vec<(usize, usize, f64, f64)> = Vec::new(); // (x の列, y の列, c, d_kl)
-            for k in (0..=l).rev() {
+            let steps = if ch.cyclic { t } else { l + 1 };
+            for back in 0..steps {
+                let k = (l + t - back) % t;
                 dkl += ch.periods[k].d;
                 if dkl < 0.0 {
                     continue;
@@ -264,6 +292,7 @@ mod tests {
         let p = toy();
         let ch = detect(&p);
         assert_eq!(ch.len(), 1);
+        assert!(!ch[0].cyclic);
         assert_eq!(ch[0].periods.len(), 3);
         assert_eq!(ch[0].periods.iter().map(|q| q.d).collect::<Vec<_>>(), vec![2.0, 3.0, 4.0]);
         // LP 解: y1 = 1 (x1 = 9)、在庫で残りをまかなう (s1 = 7、s2 = 4)。y1 = 9/9 なので (l,S) は破れない
