@@ -79,6 +79,7 @@ pub(crate) mod alldiff;
 pub(crate) mod compsplit;
 pub(crate) mod vbclq;
 pub(crate) mod sms;
+pub(crate) mod lscut;
 pub(crate) mod pretime;
 pub(crate) mod tpre;
 pub(crate) mod plsb;
@@ -3971,9 +3972,9 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
             let prob = if env_str!("ENOMOTO_MIP_DOMIMPL").is_some_and(|v| v != "0") && !early_sol && !params.submip { dom_implication_rows(prob, params.verbose) } else { prob };
             let comp_r = if !early_sol && !diag_predump_on() { compsplit::try_solve(&prob, remaining(params)) } else { None };
             let prob = if comp_r.is_none() && !early_sol && (!params.submip || subb::sub_tables()) && params.restarts == 0 && env_str!("ENOMOTO_MIP_NO_SYMMETRY").is_none() && !sym_late {
-                add_symmetry_rows(prob, params.verbose, &mut postsolve, false)
+                add_symmetry_rows(prob, &params, &mut postsolve, false)
             } else if sym_restart {
-                add_symmetry_rows(prob, params.verbose, &mut postsolve, true)
+                add_symmetry_rows(prob, &params, &mut postsolve, true)
             } else {
                 prob
             };
@@ -3984,7 +3985,7 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
                 std::process::exit(0);
             }
             if !params.submip && params.restarts > 0 && !sym_restart {
-                sym_of_reverify(&prob, params.verbose);
+                sym_of_reverify(&prob, &params);
             }
             // 試作 `ENOMOTO_MIP_DEPDROP=sa` (比べ用): 対称性の検出の後に消す (対称性の生成元は列の置換なので、含意される行を消しても使える)
             let prob = if dds.is_some_and(|m| m.contains('a')) { solver::depdrop_struct(prob, &params) } else { prob };
@@ -4145,7 +4146,7 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
                 report_submip_components(p, "after presolve (no reduction)");
             }
             if !params.submip && params.restarts > 0 {
-                sym_of_reverify(p, params.verbose);
+                sym_of_reverify(p, &params);
             }
             if !params.submip && params.restarts == 0 && !compsplit::in_child() && diag_predump_on() {
                 diag_predump(Some((p, &[], &vec![1.0; p.n])), "none", t_pre.elapsed().as_secs_f64(), crate::ticks::total() - tk_pre, false);
@@ -5063,7 +5064,11 @@ fn reverse_rows(p: MipProblem) -> MipProblem {
     q
 }
 
-fn sym_of_reverify(p: &MipProblem, verbose: bool) {
+fn sym_of_reverify(p: &MipProblem, params: &MipParams) {
+    let verbose = params.verbose;
+    // 試作 `ENOMOTO_MIP_PRESOLVE_DEPEQ` の `y` ([`solver::depeq_sym_view`]): 検出と同じく、従属な等式を除いた写しで確かめる
+    let view = solver::depeq_sym_view(p, params);
+    let p = view.as_ref().unwrap_or(p);
     symdyn::reverify(p, verbose);
     let Some(gens) = SYM_OF_GENS.with(|t| t.borrow().clone()) else { return };
     let kept = symmetry::verify_generators(p, &gens);
@@ -5622,7 +5627,8 @@ fn sym_amo_fix(sym: Option<symmetry::Symmetry>, mut prob: MipProblem, verbose: b
     (symmetry::Symmetry::from_generators(n, gens), prob)
 }
 
-fn add_symmetry_rows(prob: MipProblem, verbose: bool, postsolve: &mut Vec<crate::presolve::PostsolveStep>, restart: bool) -> MipProblem {
+fn add_symmetry_rows(prob: MipProblem, params: &MipParams, postsolve: &mut Vec<crate::presolve::PostsolveStep>, restart: bool) -> MipProblem {
+    let verbose = params.verbose;
     let _pt = pretime::guard("sym");
     let t0 = std::time::Instant::now();
     let twin_orb = sym_twin_orbitope();
@@ -5669,21 +5675,24 @@ fn add_symmetry_rows(prob: MipProblem, verbose: bool, postsolve: &mut Vec<crate:
     let symsign = if symnorm { env_def!("ENOMOTO_MIP_SYMSIGN", "1").is_some() } else { env_str!("ENOMOTO_MIP_SYMSIGN").is_some_and(|v| v != "0") };
     let symscale = env_str!("ENOMOTO_MIP_SYMSCALE").is_some();
     let symzero = if symnorm { env_def!("ENOMOTO_MIP_SYMZERO", "1").is_some() } else { env_str!("ENOMOTO_MIP_SYMZERO").is_some_and(|v| v != "0") };
+    // 試作 `ENOMOTO_MIP_PRESOLVE_DEPEQ` の `y` ([`solver::depeq_sym_view`]): 検出に渡す問題だけ、従属な等式を除いた写しにする
+    let view = solver::depeq_sym_view(&prob, params);
+    let det: &MipProblem = view.as_ref().unwrap_or(&prob);
     let normed = if symsign || symscale || symzero {
-        let (q, [flipped, scaled, ties]) = symmetry::detection_copy(&prob, symscale, symsign);
+        let (q, [flipped, scaled, ties]) = symmetry::detection_copy(det, symscale, symsign);
         // 同点の行を二重にした分だけ確かめ ([`symmetry::detect`] の verify) の手間が増え、手間の上限に早く届いて試す組が減る
         // (neos-827175: 生成元 57 -> 46)。手間と時間の上限を写しの大きさ (非零 + 行) の比で広げ、試せる組の数を元の問題と同じくらいにする
         if ties > 0 {
-            let r = (q.nnz + q.m) as f64 / (prob.nnz + prob.m).max(1) as f64;
+            let r = (q.nnz + q.m) as f64 / (det.nnz + det.m).max(1) as f64;
             sym_caps = (((sym_caps.0 as f64) * r).min(u64::MAX as f64) as u64, ((sym_caps.1 as f64) * r).min(u64::MAX as f64) as u64);
             sym_time *= r;
         }
         if verbose {
-            eprintln!("MIP: symmetry: SYMSIGN {symsign} SYMSCALE {symscale}: flipped {flipped}, scaled {scaled}, tie rows doubled {ties} of {} rows for the detection", prob.m);
+            eprintln!("MIP: symmetry: SYMSIGN {symsign} SYMSCALE {symscale}: flipped {flipped}, scaled {scaled}, tie rows doubled {ties} of {} rows for the detection", det.m);
         }
         Some(q)
     } else if symnorm {
-        let mut q = prob.clone();
+        let mut q = det.clone();
         let mut flipped = 0usize;
         for i in 0..q.m {
             let mut a: Vec<f64> = q.rows[i].iter().map(|t| t.1).collect();
@@ -5724,13 +5733,14 @@ fn add_symmetry_rows(prob: MipProblem, verbose: bool, postsolve: &mut Vec<crate:
     } else {
         None
     };
-    let (sym, sym_work) = sympre::detect(normed.as_ref().unwrap_or(&prob), sym_time, tunable!("ENOMOTO_T_MIP_SYM_TRIES", 2000usize, usize), sym_caps.0, sym_caps.1, &twins, verbose);
+    let (sym, sym_work) = sympre::detect(normed.as_ref().unwrap_or(det), sym_time, tunable!("ENOMOTO_T_MIP_SYM_TRIES", 2000usize, usize), sym_caps.0, sym_caps.1, &twins, verbose);
     // 診断用 (`ENOMOTO_MIP_DEBUG_DUMP_SYMGRAPH=ファイル`、analysis/sassy_20261110.md): 最初の検出に渡した問題と生成元を書き出す
     if let Some(f) = env_str!("ENOMOTO_MIP_DEBUG_DUMP_SYMGRAPH").filter(|_| !in_sub && !restart) {
         let gens: &[Vec<usize>] = sym.as_ref().map(|s| &s.generators[..]).unwrap_or(&[]);
-        sympre::dump(normed.as_ref().unwrap_or(&prob), &twins, gens, t0.elapsed().as_secs_f64(), &f);
+        sympre::dump(normed.as_ref().unwrap_or(det), &twins, gens, t0.elapsed().as_secs_f64(), &f);
     }
     drop(normed);
+    drop(view);
     // 双子の組の扱い: 探索で見つけた生成元が動かす組は入れ替えを生成元に足し (対称性で扱う)、ほかは併合する (併合できないもの
     // (下限が無限、整数列で境界が整数でない) も入れ替えを足す)。足す入れ替えは `ENOMOTO_T_MIP_SYM_TWIN_GENS` 個 (既定 500) と、
     // 生成元の大きさ (列の数) の合計 2e7 までに抑える
