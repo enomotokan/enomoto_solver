@@ -1949,6 +1949,17 @@ pub(super) struct Solver<'a, L: MipLp> {
     pub(super) proof_numeric_rejects: u64,
     /// 診断用 (`ENOMOTO_MIP_PROOF_VERIFY`): 直前に [`Self::apply_dual_proofs`] がノードを刈ったときの証明の番号。
     proof_last_prune: Option<usize>,
+    /// 試作 `LCGBANK` の c の数え分け (振る舞いは変えない、analysis/lcg_20261202 25 節): このノードで目的・打ち切り値を使った推論
+    /// (目的の伝播、目的の行の乗った双対証明、局所の被約費用固定) が境界を締めたか (`hy_obj_used`)、刈ったか (`hy_obj_fail`)。
+    /// ノードの伝播の始めに戻す
+    hy_obj_used: bool,
+    hy_obj_fail: bool,
+    /// 同じ試作: `pc.infeasible_leaves` に数えた葉のうち、`hy_obj_used` (広い) / `hy_obj_fail` (狭い) が立っていた葉の数
+    hy_inf_obj_loose: u64,
+    hy_inf_obj_strict: u64,
+    /// 同じ試作: このスレッドで `pc.infeasible_leaves` に数えた葉の数 (`pc` の数は他のスレッドの分も足し込まれるので、
+    /// 目的の効いた葉の割合はこのスレッドの数で取り、全体の数に掛ける)
+    hy_inf_local: u64,
     /// 診断用 (`ENOMOTO_MIP_PROOF_VERIFY`): 直前の刈り込みが、同じ呼び出しの中の証明による締め付け (整数の丸めを含む) の後に
     /// 起きたか (LP の値が打ち切り値未満でも正しい刈り込みでありうる)。
     proof_prune_after_tighten: bool,
@@ -8152,6 +8163,11 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         proof_prunes: 0,
         proof_numeric_rejects: 0,
         proof_last_prune: None,
+        hy_obj_used: false,
+        hy_obj_fail: false,
+        hy_inf_obj_loose: 0,
+        hy_inf_obj_strict: 0,
+        hy_inf_local: 0,
         proof_prune_after_tighten: false,
         proof_verify_stats: [0; 4],
         proof_tightenings: 0,
@@ -18263,6 +18279,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 self.dbg_lost("domain excludes the debug solution before node propagation", dn);
                 self.dbg_explain_exclusion(&node.changes);
             }
+            self.hy_obj_used = false;
+            self.hy_obj_fail = false;
             let prop_ok = self.dom.propagate(self.p);
             if !prop_ok {
                 rp_stage = "p_dom";
@@ -18430,6 +18448,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     self.rp_log(&node, rp_stage, f64::NAN, f64::NAN, -1, &mut rp_stats);
                 }
                 self.pc.infeasible_leaves += 1;
+                self.hy_count_obj_leaf();
                 self.feat[1] += 1;
                 self.nra_leaf(true);
                 if tree_log() && !self.params.submip {
@@ -19003,6 +19022,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         }
                         if st == LpStatus::Infeasible {
                             self.pc.infeasible_leaves += 1;
+                            self.hy_count_obj_leaf();
                         }
                         // 際どい実行不能 (一から作った LP で確かめた) の射線からは証明を作らない (許容誤差の内の解を切りうる)
                         if st == LpStatus::Infeasible {
@@ -19324,6 +19344,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 // 被約費用による局所的な固定。LP 解が新しい境界から外れたら解き直す。
                 let deg_cnt0 = self.hy_deg_cnt;
                 let rc_fixed = self.has_cutoff_value() && self.local_redcost_fixing(node_obj);
+                self.hy_obj_used |= rc_fixed;
                 // 試作 `LCGGAP` の指標: 被約費用の固定の輪が回らなかったノード (打ち切り値がまだない) では、ここで数える
                 if self.hy_deg_cnt == deg_cnt0 && self.hy_metrics_on() {
                     self.hy_deg_sum += self.dual_degeneracy().0;
@@ -23290,8 +23311,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let c = if lcgbank('m') {
             self.hy_conflict_rate()
         } else {
+            // 目的・打ち切り値を使った推論が効いていた葉は、実行不能ではなく打ち切り (objlim) の側に数える (広い数え方)
             let all = self.pc.infeasible_leaves + self.pc.objlim_leaves;
-            Some((self.pc.infeasible_leaves as f64 + 1.0) / (all as f64 + 2.0))
+            let r = if self.hy_inf_local > 0 { self.hy_inf_obj_loose as f64 / self.hy_inf_local as f64 } else { 0.0 };
+            let inf = self.pc.infeasible_leaves as f64 * (1.0 - r);
+            Some((inf + 1.0) / (all as f64 + 2.0))
         };
         let b = self.lcgb.as_ref().unwrap();
         let q = if lcgbank('m') {
@@ -23355,6 +23379,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// 試作 `LCGGAP` の `t`: これまでに解いた LP (根とノード) の双対退化の度合いの単純な平均 (まだなければ `None`)
     fn hy_deg_tree(&self) -> Option<f64> {
         (self.hy_deg_cnt > 0).then(|| self.hy_deg_sum / self.hy_deg_cnt as f64)
+    }
+
+    /// 試作 `LCGBANK` の c の数え分け: 実行不能で閉じた葉を数えたとき、このノードで目的・打ち切り値を使った推論が効いていたかを数える
+    fn hy_count_obj_leaf(&mut self) {
+        self.hy_inf_obj_loose += self.hy_obj_used as u64;
+        self.hy_inf_obj_strict += self.hy_obj_fail as u64;
+        self.hy_inf_local += 1;
     }
 
     /// 試作 `LCGGAP` の `c`: 閉じたノードのうち実行不能 (伝播・衝突・LP の実行不能) で閉じた割合 (木の累計。閉じたノードがなければ `None`)
@@ -28592,6 +28623,18 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// 伝播する。最小活動量が右辺を超えれば矛盾 (この行を証明として衝突解析する)。そうでなければ各列の境界を
     /// 余裕の分だけ締める (締めた境界は外から来た変更として記録)。矛盾なら偽。
     pub(super) fn propagate_objective(&mut self) -> bool {
+        let s0 = self.dom.stack_len();
+        let ok = self.propagate_objective_inner();
+        if !ok {
+            self.hy_obj_fail = true;
+            self.hy_obj_used = true;
+        } else if self.dom.stack_len() > s0 {
+            self.hy_obj_used = true;
+        }
+        ok
+    }
+
+    fn propagate_objective_inner(&mut self) -> bool {
         // 試作 `ENOMOTO_MIP_RCSTRONG` の `k`: 根の被約費用の行も伝播する (src/mip/rcstrong.rs)
         if !self.rcs_propagate() {
             return false;
@@ -29758,6 +29801,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     if super::cutconf::mode().is_some() { let (c, kk, _) = &self.dual_proofs[k]; super::cutconf::note_use(c, *kk, true); }
                     self.proof_used(k);
                     self.proof_last_prune = Some(k);
+                    if self.dual_proofs[k].2 {
+                        self.hy_obj_fail = true;
+                        self.hy_obj_used = true;
+                    }
                     self.proof_prune_after_tighten = tightened;
                     xp("p_scan");
                     return false;
@@ -29807,6 +29854,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         tightened = true;
                         tightened_now = true;
                         used = true;
+                        if self.dual_proofs[k].2 {
+                            self.hy_obj_used = true;
+                        }
                         self.proof_tightenings += 1;
                         self.tprof.proof[org][2] += 1;
                         if super::cutconf::mode().is_some() { let (c, kk, _) = &self.dual_proofs[k]; super::cutconf::note_use(c, *kk, false); }
@@ -29816,6 +29866,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         if super::cutconf::mode().is_some() { let (c, kk, _) = &self.dual_proofs[k]; super::cutconf::note_use(c, *kk, true); }
                         self.proof_used(k);
                         self.proof_last_prune = Some(k);
+                        if self.dual_proofs[k].2 {
+                            self.hy_obj_fail = true;
+                            self.hy_obj_used = true;
+                        }
                         self.proof_prune_after_tighten = true;
                         xp("p_scan");
                         return false;
@@ -35867,6 +35921,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 f(self.hy_conflict_rate()),
                 self.pc.infeasible_leaves + self.pc.objlim_leaves,
                 self.nodes
+            );
+            // 試作 `LCGBANK` の c の数え分け (25 節): 実行不能の葉のうち、目的・打ち切り値を使った推論が効いていた葉
+            eprintln!(
+                "MIP: LCGBANK leaves: infeasible {} objlim {}; this thread infeasible {} with objective reasoning used {} / failed by it {}",
+                self.pc.infeasible_leaves, self.pc.objlim_leaves, self.hy_inf_local, self.hy_inf_obj_loose, self.hy_inf_obj_strict
             );
         }
         // 試作 `ENOMOTO_MIP_OBJSHAVE`: 下界の専任スレッドを止める (待たない)
