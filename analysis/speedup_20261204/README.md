@@ -158,7 +158,7 @@ HEAD5 の依頼 (利用者の承認済み)。
 ### 5.4 確かめ
 
 - check_default: 全部一致 (1T の道は変えていない)。
-- cargo test・fuzz 7 本 (1T・4T): 下の 5.5 に書く。
+- cargo test・fuzz 7 本 (`fuzz_t1.out`・`fuzz_t4.out`、analysis/deep_triptim1_20261203/fuzz.sh を `ENOMOTO_MIP_THREADS=1`・`=4` で): どれも誤答 0、cargo test 457 件通過 (1T・4T とも)。
 - まだしていないこと: P の 4T での確かめ。特に 5.2 は多くの問題で待ちを縮める。
 
 ## 6. 1T と 4T で根の道筋が変わる所の一覧 (直すかは一覧を見てから決める。根の LP の同時実行の頂点の違いは揺れとして除く)
