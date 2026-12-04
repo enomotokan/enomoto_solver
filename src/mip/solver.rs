@@ -30182,8 +30182,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 目的の証明の右辺 `U - konst` の U (打ち切り値。調べる間は変わらないので 1 回だけ読む: 共有の最良値の読み込みを
         // 証明ごとにしない)
         let obj_lim = self.prune_limit() - self.p.offset;
+        // 診断 `ENOMOTO_MIP_NODEPROF`: [回した輪, 調べた証明 (輪の和), 係数の輪に入った証明, 見た係数, 締めを試した数]
+        let npc = super::nodeprof::on();
+        let mut nc = [0u64; 5];
         for pass in 0..8 {
+            nc[0] += 1;
             let mut tightened_now = false;
+            nc[1] += scan.len() as u64;
             for &k in &scan {
                 let rhs = {
                     let (_, konst, obj) = &self.dual_proofs[k];
@@ -30236,6 +30241,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     }
                     self.proof_prune_after_tighten = tightened;
                     xp("p_scan");
+                    if npc { for (nm, v) in ["pf_pass", "pf_exam", "pf_loop", "pf_coef", "pf_try"].iter().zip(nc) { super::nodeprof::count(nm, v); } }
                     return false;
                 }
                 if !full && slack >= self.proof_base[k].2 {
@@ -30244,7 +30250,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 // 整数列の境界を締める: a > 0 なら x_j <= l_j + slack / a
                 let mut changes: Vec<(usize, bool, f64)> = Vec::new();
                 let keys = &self.proof_keys[k];
+                nc[2] += 1;
                 for (i, &(j, a)) in self.dual_proofs[k].0.iter().enumerate() {
+                    nc[3] += 1;
                     // 係数は締め付けの上界の大きい順: 上界が余裕以下なら、この列も残りの列も締まらない (`ENOMOTO_MIP_PROOF_NO_EARLY_STOP` で打ち切らない)
                     if keys[i] <= slack + 1e-9 && env_str!("ENOMOTO_MIP_PROOF_NO_EARLY_STOP").is_none() {
                         break;
@@ -30264,6 +30272,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 }
                 let mut used = false;
                 let mut cc_row = None;
+                nc[4] += changes.len() as u64;
                 for (j, upper, v) in changes {
                     if self.dbg_on {
                         self.proof_diag_tighten(k, j, upper, v, rhs, minact);
@@ -30301,6 +30310,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         }
                         self.proof_prune_after_tighten = true;
                         xp("p_scan");
+                        if npc { for (nm, v) in ["pf_pass", "pf_exam", "pf_loop", "pf_coef", "pf_try"].iter().zip(nc) { super::nodeprof::count(nm, v); } }
                         return false;
                     }
                 }
@@ -30318,6 +30328,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
         }
         xp("p_scan");
+        if npc { for (nm, v) in ["pf_pass", "pf_exam", "pf_loop", "pf_coef", "pf_try"].iter().zip(nc) { super::nodeprof::count(nm, v); } }
         if tightened {
             let r = self.dom.propagate(p);
             xp("p_rowprop");
