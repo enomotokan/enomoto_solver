@@ -1,0 +1,44 @@
+MIP: LP probing: root LP 0.03s (1487 iters, size 21776), tried 8, fixed 0, basis passed false, total 1578 iters 0.05s, ticks first 6.069e7 children 2.083e8
+MIP: DEPEQ: equations 1620 (nonzeros 9396), independent 1539, freed in the LP 81 (0.002s, work 16080), rows [82, 86, 88, 92, 106, 108, 132, 145], gain bound 9.396e3 nnz, limit Some(1.9987255185517e-5)
+MIP: symmetry: SYMPRE probe: 160 cells, 160 done as orbits, 13 probes, 13 generators (0.017s)
+MIP: symmetry: 1 full orbitopes (22x3)
+MIP: symmetry: 13 generators, 160 orbits on 342 columns, 0 lex-leader rows (0.03s, work 950174, search 0, verify 396006, detect 0.02s, refine 0.01s, log work 2164844)
+MIP: root LP 5.2957500000e4 (2560 iters, 0.03s)
+MIP: root LP size: rows 1616, free columns 4730, nonzeros 13603
+MIP: cut selection probe: compared at 6 rounds (full), probe wall 0.31s (budget 15.0s)
+MIP: TIMEDEP c: probe work 1.054 of budget 5.0 (root LP 2560 iters)
+MIP: cut selection probe (6 rounds): default 81 cuts gain 7.369337e2 (0.46s), pool 68 cuts gain 7.861239e2 (0.43s) -> pool (rule gain, probe 0.89s in total, 0.34s)
+MIP: cut round 0: 17 cuts (of 144, sep 0.01s, LP 99 iters), LP rows 1633 (cut rows mean nnz 65), obj 5.3556547619e4 (0.36s)
+MIP: cut round 1: 10 cuts (of 134, sep 0.01s, LP 18 iters), LP rows 1641 (cut rows mean nnz 61), obj 5.3596959064e4 (0.38s)
+MIP: cut round 2: 8 cuts (of 155, sep 0.01s, LP 28 iters), LP rows 1646 (cut rows mean nnz 64), obj 5.3615222222e4 (0.40s)
+MIP: cut round 3: 10 cuts (of 229, sep 0.01s, LP 10 iters), LP rows 1654 (cut rows mean nnz 63), obj 5.3637222222e4 (0.42s)
+MIP: background cuts: determ BgDeterm { win: 5, eps: 0.0001, unit: 2560, work_iters: 51200, rate: 0.0, cont: true, gap_eps: 0.0 } (root LP 2560 iters)
+MIP: background cuts: basis with the column values not passed (root LP 0.03s)
+MIP: ROOTCAP h: root heuristics budget 1483.15s, 593.26s each (root LP 0.06s in ticks, weight 0.010, remaining 299.26s, 0.58s)
+MIP: BG_DETERM_WAITCUT: waiting for the background cuts at most 0.55s (root cut loop 0.55s, root LP 0.03s; was 89.73s)
+MIP: restart check: newly fixed 851, integer columns 5868, free at the root 4730, threshold 58.7, root LP 0.03s
+MIP: DEPEQ: equations 1204 (nonzeros 6071), independent 1124, freed in the LP 80 (0.002s, work 6881), rows [70, 79, 80, 101, 102, 106, 180, 206], gain bound 6.071e3 nnz, limit Some(1.4015908055643154e-6)
+MIP: root LP 5.3768448179e4 (716 iters, 0.03s)
+MIP: root LP size: rows 1244, free columns 3303, nonzeros 10834
+MIP: cut round 0: 4 cuts (of 147, sep 0.02s, LP 13 iters), LP rows 1248 (cut rows mean nnz 21), obj 5.3768448179e4 (0.05s)
+MIP: cut round 1: 3 cuts (of 118, sep 0.01s, LP 7 iters), LP rows 1251 (cut rows mean nnz 23), obj 5.3768448179e4 (0.08s)
+MIP: cut round 2: 3 cuts (of 117, sep 0.01s, LP 15 iters), LP rows 1253 (cut rows mean nnz 26), obj 5.3768448179e4 (0.10s)
+MIP: cut round 3: 5 cuts (of 115, sep 0.01s, LP 3 iters), LP rows 1257 (cut rows mean nnz 31), obj 5.3768448179e4 (0.12s)
+MIP: background cuts: determ BgDeterm { win: 5, eps: 0.0001, unit: 1000, work_iters: 20000, rate: 0.0, cont: true, gap_eps: 0.0 } (root LP 716 iters)
+MIP: background cuts: basis with the column values not passed (root LP 0.02s)
+MIP: ROOTCAP h: root heuristics budget 3951.62s, 1580.65s each (root LP 0.02s in ticks, weight 0.004, remaining 298.61s, 0.16s)
+MIP: BG_DETERM_WAITCUT: waiting for the background cuts at most 0.12s (root cut loop 0.12s, root LP 0.02s; was 89.49s)
+MIP: restart check: newly fixed 144, integer columns 5868, free at the root 3303, threshold 58.7, root LP 0.02s
+MIP: DEPEQ: equations 989 (nonzeros 4857), independent 971, freed in the LP 18 (0.001s, work 5268), rows [81, 88, 92, 312, 332, 338, 475, 750], gain bound 4.857e3 nnz, limit Some(1.1929753521066751e-6)
+MIP: root LP 5.3791774194e4 (1273 iters, 0.04s)
+MIP: root LP size: rows 1112, free columns 2789, nonzeros 9978
+MIP: cut round 0: 4 cuts (of 146, sep 0.01s, LP 7 iters), LP rows 1116 (cut rows mean nnz 19), obj 5.3791774194e4 (0.06s)
+MIP: cut round 1: 2 cuts (of 141, sep 0.01s, LP 16 iters), LP rows 1118 (cut rows mean nnz 19), obj 5.3791774194e4 (0.07s)
+MIP: cut round 2: 2 cuts (of 120, sep 0.01s, LP 15 iters), LP rows 1119 (cut rows mean nnz 34), obj 5.3791774194e4 (0.09s)
+MIP: cut round 3: 1 cuts (of 114, sep 0.01s, LP 5 iters), LP rows 1118 (cut rows mean nnz 38), obj 5.3791774194e4 (0.11s)
+MIP: background cuts: determ BgDeterm { win: 5, eps: 0.0001, unit: 1273, work_iters: 25460, rate: 0.0, cont: true, gap_eps: 0.0 } (root LP 1273 iters)
+MIP: background cuts: basis with the column values not passed (root LP 0.03s)
+MIP: ROOTCAP h: root heuristics budget 3568.51s, 1427.41s each (root LP 0.03s in ticks, weight 0.004, remaining 298.05s, 0.14s)
+MIP: BG_DETERM_WAITCUT: waiting for the background cuts at most 0.10s (root cut loop 0.10s, root LP 0.03s; was 89.04s)
+MIP: restart check: newly fixed 21, integer columns 5868, free at the root 2789, threshold 58.7, root LP 0.03s
+{"status": "optimal", "objective": 53905.0, "nodes": 11, "root_lp_time": 0.030011424, "root_bound": 53801.37090674005} 3.7592873930043424
