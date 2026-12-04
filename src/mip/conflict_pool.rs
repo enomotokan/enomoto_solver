@@ -622,6 +622,15 @@ impl LitConflictPool {
         if self.wmode {
             return self.propagate_watch(p, dom, start, tagger);
         }
+        // 診断 `ENOMOTO_MIP_NODEPROF` (analysis/effaudit_20261204): 調べた衝突の数と、呼んだときに残っていた衝突のリテラルの数
+        if super::nodeprof::on() {
+            let ex0 = self.stats[0][0] + self.stats[1][0];
+            let live = self.live_lits as u64;
+            let r = self.propagate_inner(p, dom, start, tagger);
+            super::nodeprof::count("cl_chk", self.stats[0][0] + self.stats[1][0] - ex0);
+            super::nodeprof::count("cl_live_lits", live);
+            return r;
+        }
         self.propagate_inner(p, dom, start, tagger)
     }
 

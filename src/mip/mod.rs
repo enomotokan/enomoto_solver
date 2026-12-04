@@ -29,6 +29,7 @@ pub(crate) mod logic;
 pub(crate) mod lcg;
 pub(crate) mod cutconf;
 pub(crate) mod queue;
+pub(crate) mod nodeprof;
 /// 試作 `ENOMOTO_MIP_CWM`: 衝突の重みの倍率を部分木ごとに割り振って対で比べる。
 pub(crate) mod cwm;
 pub(crate) mod replay;
@@ -1009,6 +1010,10 @@ pub fn solve_mip(
         for (l, ns) in crate::simplex::slope_intercept_dual::xprof_workers_take() {
             eprintln!("XPROFW {l:10} {:10.1} ms", ns as f64 / 1e6);
         }
+    }
+    // 診断 `ENOMOTO_MIP_NODEPROF` (analysis/effaudit_20261204): 外側の求解の木の区間計時と回数 (再スタートで入れ子になれば、出すたびに消すので和が全体)
+    if !params.submip {
+        nodeprof::report();
     }
     // 診断 `ENOMOTO_DEBUG_TICKSUM` (analysis/lpgap_20261126 の 9.8 節): このスレッドの分解の数と ticks の部分ごとの数 (lpit は LP の反復) と重み付きの合計
     if env_str!("ENOMOTO_DEBUG_TICKSUM").is_some() && !params.submip {
