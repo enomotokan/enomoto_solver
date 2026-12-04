@@ -25,3 +25,5 @@ for th in ("t1", "t4"):
 for th in ("t1", "t4"):
     CFGS[f"nowA_{th}"] = {"ENOMOTO_MIP_DEPDROP": "sh"}
     CFGS[f"nowB_{th}"] = {"ENOMOTO_MIP_DEPDROP": "0", "ENOMOTO_MIP_PRESOLVE_DEPEQ": "1"}
+    # 10 節: B+sym (B に、対称性の検出のときだけ従属な等式を除く `y` を足す)
+    CFGS[f"nowBy_{th}"] = {"ENOMOTO_MIP_DEPDROP": "0", "ENOMOTO_MIP_PRESOLVE_DEPEQ": "y"}
