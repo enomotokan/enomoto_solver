@@ -2125,11 +2125,25 @@ impl TwoStageLp {
     /// L = `ENOMOTO_T_MIP_G5SEQ_C` (既定 0.5) x (行 + 列) で解き、L 以内に結論が出なければ同じスレッドで内点法 + クロスオーバーを解いて
     /// その頂点を採る (TIMEDEP の `r` を 1 スレッドで順に回す形)。頂点が得られなければ二段解法を続ける。
     fn solve_seq_ipm(&mut self, lim: &SolveLimits) -> LpStatus {
-        let debug = env_str!("ENOMOTO_DEBUG_RACE").is_some();
+        self.solve_seq_ipm_ext(lim, false)
+    }
+
+    /// [`Self::solve_seq_ipm`] の本体。`guarded` (試作 `ENOMOTO_MIP_MEMGUARD_PRE` の `q`、根の LP の同時実行の写しを持てなかった 4 スレッドなど
+    /// から落ちてきた) なら、内点法の見積りの勘定 ([`crate::memguard::acquire`]) の代わりに、内点法に入る前と各段の前に実測の確かめ
+    /// ([`crate::memguard::room_for`] など、[`crate::memguard::factor_check_scope`] の中) を通し、越えるなら二段解法を続ける
+    fn solve_seq_ipm_ext(&mut self, lim: &SolveLimits, guarded: bool) -> LpStatus {
+        // `q` の道は `ENOMOTO_MIP_MEMGUARD_LOG` でも G5SEQ の行を出す (道筋は変えない)
+        let debug = env_str!("ENOMOTO_DEBUG_RACE").is_some() || (guarded && env_str!("ENOMOTO_MIP_MEMGUARD_LOG").is_some());
+        if guarded && debug {
+            eprintln!("MEMGUARD: race copy not held; sequential fallback (G5SEQ order, rows {}, columns {})", self.rows.len(), self.n);
+        }
         let l = (tunable!("ENOMOTO_T_MIP_G5SEQ_C", 0.5, f64) * (self.rows.len() + self.n) as f64).max(100.0) as u64;
         let cap = SolveLimits { iteration_limit: lim.iteration_limit.min(l), ..*lim };
         let t0 = std::time::Instant::now();
-        let st = if g5seq_scale_on() && self.tw.is_none() && cap.iteration_limit < lim.iteration_limit {
+        let nnz: usize = self.rows.iter().map(|r| r.len()).sum();
+        // `q`: 尺度つきの写し (LP の写し 1 つ) を作る前にも実測の確かめをする
+        let scale_room = !guarded || crate::memguard::factor_check_scope(|| crate::memguard::room_for("scaled copy", crate::memguard::est_lp(self.rows.len(), self.n, nnz)));
+        let st = if g5seq_scale_on() && self.tw.is_none() && cap.iteration_limit < lim.iteration_limit && scale_room {
             match self.seq_scale_race(lim, l, debug, t0) {
                 Ok(st) => return st,
                 Err(st) => st,
@@ -2144,10 +2158,19 @@ impl TwoStageLp {
             }
             return st;
         }
-        // `ENOMOTO_MIP_MEMGUARD` ([`crate::memguard`]): 内点法の KKT 系を持てなければ、二段解法を続ける
-        let nnz: usize = self.rows.iter().map(|r| r.len()).sum();
-        let Some(_mg_tok) = crate::memguard::acquire(crate::memguard::Kind::Ipm, crate::memguard::est_ipm(self.rows.len(), self.n, nnz)) else {
-            return self.solve_once(lim);
+        // `ENOMOTO_MIP_MEMGUARD` ([`crate::memguard`]): 内点法の KKT 系を持てなければ、二段解法を続ける。`q` では勘定の代わりに、
+        // 待つのをやめた並べ替えが回っていないことと、今の使用量 + KKT 系の見積り ([`crate::memguard::est_ipm`]) が上限以下であることを確かめる
+        let _mg_tok = if guarded {
+            let room = !crate::memguard::ordering_busy() && crate::memguard::factor_check_scope(|| crate::memguard::room_for("IPM entry", crate::memguard::est_ipm(self.rows.len(), self.n, nnz)));
+            if !room {
+                return self.solve_once(lim);
+            }
+            None
+        } else {
+            let Some(t) = crate::memguard::acquire(crate::memguard::Kind::Ipm, crate::memguard::est_ipm(self.rows.len(), self.n, nnz)) else {
+                return self.solve_once(lim);
+            };
+            Some(t)
         };
         let t1 = std::time::Instant::now();
         let sc = self.ipm_scale();
@@ -2157,7 +2180,11 @@ impl TwoStageLp {
             sid::request_duals(true);
             // 共有の下界 (誰も書かない) を付けて、同時実行のときと同じく押し出しの時間の上限をかけない (止める役目は LP の期限が持つ)
             let bound = crate::cancel::SharedBound::new(self.std.n_total, self.std.n_rows);
-            let r = crate::cancel::with_deadline(lim.deadline, || crate::cancel::with_bound(Some(bound), || ih.clone().run(|| ipm_crossover_run(&self.std, sc.as_deref()))));
+            let r = crate::cancel::with_deadline(lim.deadline, || {
+                crate::cancel::with_bound(Some(bound), || {
+                    ih.clone().run(|| if guarded { crate::memguard::factor_check_scope(|| ipm_crossover_run(&self.std, sc.as_deref())) } else { ipm_crossover_run(&self.std, sc.as_deref()) })
+                })
+            });
             let duals = sid::take_duals();
             sid::request_duals(false);
             if debug {
@@ -2703,11 +2730,12 @@ impl TwoStageLp {
         // スレッドの終わりに返す
         let nnz: usize = self.rows.iter().map(|r| r.len()).sum();
         // 試作 `ENOMOTO_MIP_MEMGUARD_PRE` の `y`: 待つのをやめた並べ替えがまだ回っていれば、内点法側を持たない
+        // 試作 `ENOMOTO_MIP_MEMGUARD_PRE` の `q`: 持てなかったときは二段解法だけでなく、1 スレッドと同じ順 (二段解法 → 内点法 + クロスオーバー) に落とす
         if crate::memguard::race_blocked() {
-            return self.solve_once(lim);
+            return if crate::memguard::seq_fallback() { self.solve_seq_ipm_ext(lim, true) } else { self.solve_once(lim) };
         }
         let Some(mg_tok) = crate::memguard::acquire(crate::memguard::Kind::Race, crate::memguard::race_bytes(self.rows.len(), self.n, nnz)) else {
-            return self.solve_once(lim);
+            return if crate::memguard::seq_fallback() { self.solve_seq_ipm_ext(lim, true) } else { self.solve_once(lim) };
         };
         let build = |k: usize, name: &'static str| rayon::ThreadPoolBuilder::new().num_threads(k).thread_name(move |i| format!("enomoto-mip-{name}-{i}")).build();
         crate::memguard::trace(&format!("race start (rows {}, columns {}, nonzeros {nnz})", self.rows.len(), self.n));
