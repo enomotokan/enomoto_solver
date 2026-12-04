@@ -1831,6 +1831,15 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let mut time_cap = if self.params.frac_tl().is_finite() { cut_frac * self.params.frac_tl() } else { f64::INFINITY };
         // 根のヒューリスティクスの間にカットを強める求解: 止めの合図まで続ける (ラウンド数・時間の上限なし)
         let job = super::solver::CUT_JOB.with(|j| j.borrow().clone()).filter(|_| self.snap.is_some());
+        // 試作 `ENOMOTO_MIP_ROOTRACE` ([`super::solver::rootrace_on`]): 主のカットのループと同時に回す写しは、主の 1 ラウンド目が終わる
+        // (カットの選び方の比べ `CUT_PROBE_CHOICE` が決まる) まで待ってから始める (主の進みの速さで写しの道が変わらないように)。
+        // 写しのループの始めの LP の反復の合計を、手間の比べの起点として残す
+        if let Some(j) = &job {
+            while j.rr_wait.load(std::sync::atomic::Ordering::Acquire) && !j.rr_go.load(std::sync::atomic::Ordering::Acquire) && !j.stopped() && !self.time_up() {
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+            let _ = j.loop_it0.compare_exchange(u64::MAX, self.lp.total_iterations(), std::sync::atomic::Ordering::AcqRel, std::sync::atomic::Ordering::Relaxed);
+        }
         // `ENOMOTO_MIP_SYM_CUTS` ([`super::sym_cuts`]): 根のカットの像を作る生成元と、列ごとにその列を動かす生成元の番号
         let sym_gens = if !self.params.submip && self.params.restarts == 0 && self.snap.is_none() && job.is_none() {
             super::SYM_CUT_GENS.with(|t| t.borrow().clone()).filter(|g| g.iter().all(|perm| perm.len() == n))
@@ -4326,6 +4335,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         eprintln!("MIP: cut round {round}: background cuts stop by themselves ({why}, {} LP iters, obj {:.10e})", self.lp.total_iterations(), obj + p.offset);
                     }
                 }
+            }
+            // 試作 `ENOMOTO_MIP_ROOTRACE`: 主のループのラウンドごとの (LP の反復の合計, 目的値) を残し、1 ラウンド目の後で写しを始めさせる
+            if let Some(h) = self.rr_hist.as_mut() {
+                h.push((self.lp.total_iterations(), obj + p.offset));
+            }
+            if let Some(j) = self.rr_signal.take() {
+                j.rr_go.store(true, std::sync::atomic::Ordering::Release);
             }
             // 試作 `ENOMOTO_MIP_BG_CUTS_DETERM` の `c` (主が裏のカットの続きを回す): 直近の窓の伸びで停滞を決める
             if let Some((_, win, eps)) = self.cut_cont {
@@ -8174,6 +8190,19 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 cs.extend(super::sms::triangle_cuts(self.sms_machines.as_ref().unwrap(), x));
             }
             for raw in cs {
+                push(Some(raw), &mut cands, self);
+            }
+        }
+        // 試作 `ENOMOTO_MIP_LSCUT` ([`super::lscut`]、analysis/lscut_20261204): ロットサイズの鎖の (l,S) 不等式 (根・木とも)
+        if super::lscut::lscut_on() && !self.params.submip {
+            if self.ls_chains.is_none() {
+                let ch = super::lscut::detect(p);
+                if self.params.verbose {
+                    eprintln!("MIP: LSCUT: {} chains ({} periods)", ch.len(), ch.iter().map(|c| c.periods.len()).sum::<usize>());
+                }
+                self.ls_chains = Some(ch);
+            }
+            for raw in super::lscut::ls_cuts(self.ls_chains.as_ref().unwrap(), &sglo, x) {
                 push(Some(raw), &mut cands, self);
             }
         }
