@@ -47,3 +47,24 @@ chromaticindex1024 が解けた (C=0.1 込み) ので、余裕があればまと
 2. 各台: ほかの計測が動いていないことを確かめ、`git checkout --detach <BUILD を含む先端>`・`pip install -e .`・check_default、
    `python analysis/candp2_20261203/run.py K` (2 時間の上限で止まったら同じコマンドで続きから)。
 3. 集計は `python analysis/candp2_20261203/summ.py`。
+
+## 4. 始める前の確かめ (2026-12-04、GATE)
+
+- BUILD = **9cda9cdc8** (計測の条件の 8 つ 1a607e6e13・7bc64dbec・ea1154bdb1・c1326d674・2171e67c3・9fd6e0f74・0b359d990・8865fe97d を含む)。
+- check_default: 6 問とも基準と一致 (air03 0・neos8 0・exp-1-500-5-5 1・qnet1 10・mik 4129・markshare 423181 ノード)。
+- combo7hw そのもの (`HYBRID=elrapgtufnhw`・`NODEROLE=rtc`・`LCGGAP=su`・`LCGPASS=1`) の fuzz 7 本: 誤答 0
+  (logs は analysis/comboharm_20261124/logs_fuzz_candp2_c7hw)。cargo test (HYBRID=elrapgtufnhw) 457 通過。
+
+## 5. 分担と台 (J4XT と決めた)
+
+`CANDP2_SLOW=0:1.25 python plan.py 14` (分担 0 は 20〜25% 遅い GGo5 用に軽く)。見積りは各 2.16〜2.17 時間 (candp では実際は 1.5〜2 倍)。
+
+| K | 台 | 回数 | K | 台 | 回数 |
+|---|---|---|---|---|---|
+| 0 | GGo5 | 297 | 7 | FMjE | 351 |
+| 1 | FVbj | 324 | 8 | Gw2y | 324 |
+| 2 | HwBw | 324 | 9 | Ei45 | 324 |
+| 3 | FcsJ | 351 | 10 | EugJ | 351 |
+| 4 | GZRx | 351 | 11 | GtSC | 351 |
+| 5 | GcYE | 351 | 12 | J2Uo | 324 |
+| 6 | FKBv | 351 | 13 | HsTC | 324 |
