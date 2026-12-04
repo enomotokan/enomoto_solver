@@ -1279,6 +1279,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     pub(super) infeas_ref: Option<Vec<f64>>,
     /// 試作 `ENOMOTO_MIP_SMS` の `q` ([`super::sms`]): 見つけた単一機械 (最初の分離で作る)
     pub(super) sms_machines: Option<Vec<super::sms::Machine>>,
+    /// 試作 `ENOMOTO_MIP_LSCUT` ([`super::lscut`]): 見つけたロットサイズの鎖 (最初の分離で作る)
+    pub(super) ls_chains: Option<Vec<super::lscut::Chain>>,
     /// 試作 `ENOMOTO_MIP_LOCALCUT` ([`super::separation::localcut_on`]): 分離を局所の境界 (`dom.lo`・`dom.up`) で行う間だけ真
     pub(super) sep_local: bool,
     /// `ENOMOTO_MIP_LOCALCUT`: LP に入っている局所カットの番号 (そのノードの処理の終わりに外す)。空でない間は LP の行から大域の証明を作らない
@@ -1897,6 +1899,10 @@ pub(super) struct Solver<'a, L: MipLp> {
     cutpool_prop_stats: [u64; 4],
     /// 試作 `ENOMOTO_MIP_OPTFACE_PARCUTS` の `z`: カットプールにだけ入れる他の写しのカット ([`Self::optface_merge`] が置き、呼び出し側が入れる)
     optface_pool_rows: std::cell::RefCell<Vec<(Vec<(usize, f64)>, f64)>>,
+    /// 試作 `ENOMOTO_MIP_ROOTRACE` ([`rootrace_on`]): 主の根のカットのループのラウンドごとの (LP の反復の合計, 目的値 (offset 込み))
+    pub(super) rr_hist: Option<Vec<(u64, f64)>>,
+    /// 試作 `ENOMOTO_MIP_ROOTRACE`: 主の 1 ラウンド目の後で始めさせる写し ([`CutJob::rr_go`])
+    pub(super) rr_signal: Option<std::sync::Arc<CutJob>>,
     /// カットプールの伝播の差分評価の状態 ([`CutPropState`])。
     pub(super) cpp: CutPropState,
     /// 根のカットのループが HiGHS 流のカット管理を有効にしたか (`ENOMOTO_MIP_CUT_STRONG_AUTO`、[`Self::highs_cutmgmt`])。
@@ -6543,6 +6549,12 @@ pub(super) struct CutJob {
     /// 試作 `ENOMOTO_MIP_ERWAIT` の `k` ([`erwait`]): 最後に終わったラウンドの LP のカットの行・目的値 (offset 込み)・ラウンド数・基底
     /// (裏のカットのスレッドが LP が最適になったラウンドごとに置き換える)。止めたときに主はこれで置き換える
     pub(super) last_ok: std::sync::Mutex<Option<(Vec<(Vec<(usize, f64)>, f64, f64)>, f64, usize, super::lp::Basis)>>,
+    /// 試作 `ENOMOTO_MIP_ROOTRACE` ([`rootrace_on`]): 主のカットのループと同時に回す写しか (なら `rr_go` まで待ってからループを始める)
+    pub(super) rr_wait: std::sync::atomic::AtomicBool,
+    /// 試作 `ENOMOTO_MIP_ROOTRACE`: 主の 1 ラウンド目が終わった (主がカットの選び方を決めた) 合図
+    pub(super) rr_go: std::sync::atomic::AtomicBool,
+    /// 写しのカットのループの始めの LP の反復の合計 (`u64::MAX` は未記録)。`prog_it` から引いて、ループの手間にする
+    pub(super) loop_it0: std::sync::atomic::AtomicU64,
 }
 
 /// `ENOMOTO_MIP_BG_CUTS_DETERM` (既定 `c`、`=0` で使わない。bench18 の canddet として既定にした: analysis/canddet_default_20261102.md。analysis/bg_determ_20261102.md): 裏のカットの止め方を、
@@ -6663,6 +6675,9 @@ impl CutJob {
             round_cap: std::sync::atomic::AtomicUsize::new(0),
             race: std::sync::Mutex::new(None),
             boost: std::sync::atomic::AtomicUsize::new(0),
+            rr_wait: std::sync::atomic::AtomicBool::new(false),
+            rr_go: std::sync::atomic::AtomicBool::new(false),
+            loop_it0: std::sync::atomic::AtomicU64::new(u64::MAX),
         }
     }
 
@@ -6821,6 +6836,19 @@ fn optface_mode(v: &str) -> char {
     }
 }
 
+/// 試作 `ENOMOTO_MIP_ROOTRACE` (既定オフ、`0` でも使わない。2026-12-04、親 HEAD5 の依頼・利用者の承認、analysis/rootrace_20261204): 2 スレッド以上の外側の
+/// 根で、裏のカットの写しを主の根のカットのループの前に、根の LP の最適面の上の別の頂点 ([`Solver::optface_alt_ext`]) から起こし、主の
+/// ループと同時に回す (最適面が 1 点で別の頂点が無ければ今まで通り、主のループの後に主の頂点から起こす)。写しは主の 1 ラウンド目が
+/// 終わってから始める。根の終わりに、両方のラウンドごとの (ループの始めからの LP の反復, 下界) の記録から、手間の少ない方の合計の時点の
+/// 下界を比べ (勝ち負けは時刻ではなく手間で決める。同じなら主)、写しが勝てば今の置き換えの道で写しの行と基底を主の LP にし (主のカットは
+/// カットプールへ)、主が勝てば写しのカットをカットプールに入れる。写しの記録がまだ主の手間に届いていなければ、届くか写しが自分で
+/// 終わるまで待つ (期限まで)。新しい数値の閾値は置かない。
+/// 値に `c` を含むと、主が勝ったとき、主のループを裏のカットの続きと同じ止め方 (`ENOMOTO_MIP_BG_CUTS_DETERM` の `c` と同じ手間の上限と
+/// 停滞の窓) で続ける (既定では主のループの後に写しが主の続きを回すので、その分の手間を主の側に戻す)
+pub(crate) fn rootrace_on() -> bool {
+    env_str!("ENOMOTO_MIP_ROOTRACE").is_some_and(|v| v != "0")
+}
+
 pub(crate) fn bg_cuts_wait_on() -> bool {
     env_def!("ENOMOTO_MIP_BG_CUTS_WAIT", "1").is_some()
 }
@@ -6941,6 +6969,36 @@ fn depeq_lp_free_rows(p: &MipProblem, params: &MipParams) -> Option<Vec<bool>> {
         return None;
     }
     dependent_equalities(p, params)
+}
+
+/// 試作 `ENOMOTO_MIP_PRESOLVE_DEPEQ` の `y` (既定オフ、親の依頼、analysis/candabl_20261202 10 節。値に `y` があれば LP の自由な行 ([`depeq_lp_free_rows`]) も働く):
+/// 対称性の検出 ([`super::add_symmetry_rows`]) と再スタートの後の生成元の確かめ ([`super::sym_of_reverify`]) に渡す問題だけ、従属な等式を除いた写しにする。
+/// 従属な行の印は LP の自由な行と同じ判定 ([`dependent_equalities`]、等式の組ごとに 1 回で使い回す)。除いた行はほかの等式の一次結合なので、
+/// 写しと元の問題の実行可能な集合は同じで、写しで見つけた列の置換 (目的も保つ) は元の問題の対称性でもある。対称性を使う側 (orbital fixing・
+/// オービトープ・lex-leader の行) は列の置換だけを使い、行の置換は使わない。従属が無い・使わないときは `None`
+pub(super) fn depeq_sym_view(p: &MipProblem, params: &MipParams) -> Option<MipProblem> {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if !*ON.get_or_init(|| env_str!("ENOMOTO_MIP_PRESOLVE_DEPEQ").is_some_and(|v| v.contains('y'))) {
+        return None;
+    }
+    let dep = depeq_lp_free_rows(p, params)?;
+    let keep: Vec<usize> = (0..p.m).filter(|&i| !dep[i]).collect();
+    let mut q = MipProblem::from_rows(
+        p.col_lo.clone(),
+        p.col_up.clone(),
+        p.cost.clone(),
+        p.offset,
+        p.sense_sign,
+        p.is_int.clone(),
+        keep.iter().map(|&i| p.rows[i].clone()).collect(),
+        keep.iter().map(|&i| p.row_lo[i]).collect(),
+        keep.iter().map(|&i| p.row_up[i]).collect(),
+    );
+    // 含意 (`conflict_edges`・`implied_bounds`) は検出・確かめが使わないので写さない
+    if params.verbose {
+        eprintln!("MIP: DEPEQ y: the symmetry detection sees {} of {} rows (without {} dependent equations)", q.m, p.m, p.m - q.m);
+    }
+    Some(q)
 }
 
 /// `p` の等式のうち、ほかの等式の一次結合 (右辺も含めて) になっている行の印 (従属が無ければ `None`)。判定は LP の前処理と同じ
@@ -7102,6 +7160,8 @@ fn dependent_equalities(p: &MipProblem, params: &MipParams) -> Option<Vec<bool>>
         // - 密 QR (途中で止められない) は、始める前に見込みの手間を秒に直し、前処理の期限までの残りの秒を超えるなら始めない。秒への直しは、
         //   この求解の前処理でここまでに測った手間あたりの秒 ([`super::premarg::secs_per_tick`]) を使う (決め打ちの換算・余裕の値は置かない)。
         //   疎な消去はピボットごとに止めの合図・期限だけを見る
+        // - 密 QR は始める前に、行列 ((列 + 1) × 行 × 8 バイト) がメモリの空き (メモリの見張り [`crate::memguard`] の上限 − 今の使用量) に
+        //   入らなければ始めない (見張りを切っていれば見ない。決め打ちの値は置かない)
         // やめたら「従属なし」と同じ扱い (行を消さない)。新しい閾値はない
         let gain_ub = eq_rows.iter().map(|r| r.0.len()).sum::<usize>() as f64;
         let marg = super::premarg::limit(p.nnz);
@@ -7114,6 +7174,8 @@ fn dependent_equalities(p: &MipProblem, params: &MipParams) -> Option<Vec<bool>>
         // 密 QR は `stop` を始める前に 1 回だけ呼ぶ (見込みの手間を渡す)。疎な消去の最初の呼び出し (手間 0) とは手間の値で分ける
         let nnz_eq: usize = eq_rows.iter().map(|r| r.0.len()).sum();
         let dense_once = nnz_eq as f64 / (eq_rows.len() as f64 * p.n.max(1) as f64) > tunable!("ENOMOTO_T_DENSE_DENSITY_THRESHOLD", crate::params::presolve::DENSE_DENSITY_THRESHOLD, f64);
+        // 密 QR の行列 ((列 + 1) × 行 の f64) の大きさ。始める前に、メモリの上限 ([`crate::memguard::limit`]) と今の使用量の差 (空き) と比べる
+        let dense_bytes = if dense_once { ((p.n as u64) + 1).saturating_mul(eq_rows.len() as u64).saturating_mul(8) } else { 0 };
         let mut stop = |w: u64| {
             if nostop {
                 return false;
@@ -7122,6 +7184,8 @@ fn dependent_equalities(p: &MipProblem, params: &MipParams) -> Option<Vec<bool>>
                 why = Some("the presolve stop or deadline");
             } else if dense_once && w > 0 && super::premarg::secs_per_tick().zip(super::presolve_secs_left()).is_some_and(|(spt, left)| w as f64 * crate::ticks::weight(crate::ticks::PRE) * spt > left) {
                 why = Some("the expected seconds of the dense QR exceed the time left");
+            } else if dense_once && w > 0 && dense_bytes > 0 && crate::memguard::on() && crate::memguard::limit().zip(crate::memguard::current()).is_some_and(|(l, c)| dense_bytes > l.saturating_sub(c)) {
+                why = Some("the dense QR matrix does not fit in the free memory");
             } else if dense_once && w > 0 && marg.is_some_and(|m| gain_ub / (w as f64 * crate::ticks::weight(crate::ticks::PRE)) < m) {
                 why = Some("the efficiency bound fell below the presolve marginal efficiency");
             }
@@ -7792,6 +7856,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         ref_sol: None,
         infeas_ref: None,
         sms_machines: None,
+        ls_chains: None,
         sep_local: false,
         local_cut_ids: Vec::new(),
         localcut_gfp: std::collections::HashSet::new(),
@@ -8157,6 +8222,8 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         ff_minlen: Vec::new(),
         cutpool_prop_stats: [0; 4],
         optface_pool_rows: std::cell::RefCell::new(Vec::new()),
+        rr_hist: None,
+        rr_signal: None,
         cpp: CutPropState::default(),
         hcm_auto: snap.as_ref().is_some_and(|sn| sn.hcm_auto),
         root_obj_probe_stats: [0; 2],
@@ -9176,6 +9243,80 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let move_cap = (tunable!("ENOMOTO_T_MIP_OPTFACE_MOVE_MULT", 0.5, f64) * self.root_lp_secs)
             .clamp(tunable!("ENOMOTO_T_MIP_OPTFACE_MOVE_MIN", 0.05, f64), tunable!("ENOMOTO_T_MIP_OPTFACE_MOVE_MAX", 1.0, f64).max(0.0));
         self.optface_alt_ext(tag, mode, seed, cap.min(move_cap), k, self.params.verbose)
+    }
+
+    /// 試作 `ENOMOTO_MIP_ROOTRACE` ([`rootrace_on`]): 主の根のカットのループの前に、根の LP の最適面の上の別の頂点から裏のカットの写しを起こす。
+    /// 起こす条件は既定の裏のカットの写しと同じ (外側の根・2 スレッド以上・カットあり・端数あり・`ENOMOTO_MIP_BG_CUTS` の設定・見張りの写し)。
+    /// 頂点の移動は既定の入れ替えの上限 (`ENOMOTO_T_MIP_OPTFACE_PIVOTS`) で、時間は期限までの安全網だけ (候補が尽きて止まるので、着く頂点は時刻によらない)。
+    /// 別の頂点が無ければ (最適面が 1 点) 起こさない。写しの設定 (分離のスレッド数・基底と列の値の渡し方) は既定の写しと同じ形
+    fn rootrace_spawn(&mut self, root_iters: u64) -> Option<BgCuts> {
+        if !(self.snap.is_none() && !self.params.submip && self.params.threads > 1 && self.params.restarts == 0 && env_str!("ENOMOTO_MIP_NO_CUTS").is_none() && !self.fractional(&self.lp.col_values()).is_empty()) {
+            return None;
+        }
+        let mode = env_str!("ENOMOTO_MIP_BG_CUTS").or(if env_str!("ENOMOTO_MIP_NO_BG_CUTS").is_none() { Some("1") } else { None })?;
+        if super::rootstop::on('b') && self.rootstop_skip_bg() {
+            return None;
+        }
+        let t0 = Instant::now();
+        let k = tunable!("ENOMOTO_T_MIP_OPTFACE_PIVOTS", 1000usize, usize);
+        let (alt, cands) = self.optface_alt_ext("start of the background cuts (ROOTRACE)", 'f', 1, self.secs_left(), k, self.params.verbose);
+        let Some(alt) = alt else {
+            if self.params.verbose {
+                eprintln!("MIP: ROOTRACE: no other optimal vertex ({cands} candidates); background cuts as usual ({:.3}s)", t0.elapsed().as_secs_f64());
+            }
+            return None;
+        };
+        let mg_tok = crate::memguard::acquire(crate::memguard::Kind::Worker, self.est_copy())?;
+        let determ = BgDeterm::new(root_iters);
+        let start = self.lp.objective() + self.p.offset;
+        let job = std::sync::Arc::new(CutJob::new(mode == "heavy", determ, self.incumbent.as_ref().map_or(f64::INFINITY, |(z, _)| *z), start));
+        job.rr_wait.store(true, std::sync::atomic::Ordering::Release);
+        let snap = self.make_snapshot(&Portfolio::new(), &mut None, false);
+        let remaining = self.secs_left();
+        // 分離のスレッド数は既定の写しと同じ式 (解探索のスレッドはまだ起こしていないので数えない)
+        let mut threads = tunable!("ENOMOTO_T_MIP_BG_CUTS_THREADS", (self.params.threads - 1).max(1), usize);
+        if thread_budget_on() {
+            let used = 1 + submip_par_limit() + (fj_poor_bg_rens() && self.fj_poor()) as usize;
+            threads = self.params.threads.saturating_sub(used).max(1);
+        }
+        if !thread_budget_on() && fj_poor_bg_rens() && self.fj_poor() && threads > 1 {
+            threads -= 1;
+        }
+        let params = MipParams { time_limit: remaining, node_limit: u64::MAX, verbose: env_str!("ENOMOTO_MIP_BG_CUTS_LOG").is_some(), threads, ..self.params };
+        let rls = self.root_lp_secs;
+        let bg_nb = crate::simplex::mip_lp::basis_nb_on('w') && self.root_lp_secs >= tunable!("ENOMOTO_T_MIP_BG_CUTS_BASIS_X_SECS", 1.0, f64);
+        let bg_tab_sig = self.tab_sig;
+        let bx = bg_cuts_basis_x_on() && (env_def!("ENOMOTO_MIP_BG_CUTS_BASIS_X", "lpw") != Some("lpw") || self.root_lp_secs >= tunable!("ENOMOTO_T_MIP_BG_CUTS_BASIS_X_SECS", 1.0, f64));
+        let cb = Some(alt.basis());
+        let cx = if bx { alt.basis_cols().map(|c| (c, alt.col_values())) } else { None };
+        if self.params.verbose {
+            eprintln!("MIP: ROOTRACE: background cuts start at another optimal vertex ({cands} candidates, {} fractional, {threads} threads, {:.3}s)", self.fractional(&alt.col_values()).len(), t0.elapsed().as_secs_f64());
+        }
+        drop(alt);
+        let j2 = job.clone();
+        let halt = erwait('b').then(|| job.halt.clone());
+        let handle = std::thread::Builder::new()
+            .stack_size(64 << 20)
+            .spawn(move || {
+                let _mg_tok = mg_tok;
+                CUT_JOB.with(|j| *j.borrow_mut() = Some(j2));
+                BG_ROOT_ITERS.with(|c| c.set(root_iters));
+                BG_ROOT_LP_SECS.with(|c| c.set(rls));
+                BG_ROOT_NB.with(|c| c.set(bg_nb));
+                BG_TAB_SIG.with(|c| c.set(bg_tab_sig));
+                BG_ROOT_BASIS.with(|b| *b.borrow_mut() = cb);
+                BG_ROOT_X.with(|b| *b.borrow_mut() = cx);
+                if let Some(h) = halt {
+                    let _ = crate::cancel::with_halt(Some(h), || solve_worker(snap, None, params));
+                } else {
+                    let _ = solve_worker(snap, None, params);
+                }
+            })
+            .expect("failed to spawn the cut thread");
+        if env_def!("ENOMOTO_MIP_BG_CUTS_PROOF_STOP", "1").is_some() {
+            self.bg_watch = Some(job.clone());
+        }
+        Some(BgCuts { job, handle: Some(handle) })
     }
 
     /// [`Self::optface_alt`] の本体。入れ替えの上限 `k`、時間の上限 `cap` 秒 (そのまま使う)、`verbose` なら 1 行の記録を出す。
@@ -15309,6 +15450,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
         }
         let cut_job = CUT_JOB.with(|j| j.borrow().clone()).filter(|_| self.snap.is_some());
+        // 試作 `ENOMOTO_MIP_ROOTRACE` ([`rootrace_on`]): 主のループと同時に回す裏のカットの写しと、主のループの記録 (始めの反復・目的値、ラウンドごと)
+        let mut rr_bg: Option<BgCuts> = None;
+        let mut rr_main: Option<(u64, f64, Vec<(u64, f64)>)> = None;
         {
             let x = self.lp.col_values();
             if !self.fractional(&x).is_empty() && (self.snap.is_none() || cut_job.is_some()) {
@@ -15343,9 +15487,26 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         }
                     }
                 }
+                let rr_start = if rootrace_on() && cut_job.is_none() && !self.time_up() {
+                    rr_bg = self.rootrace_spawn(root_iters);
+                    rr_bg.as_ref().map(|b| {
+                        self.rr_hist = Some(Vec::new());
+                        self.rr_signal = Some(b.job.clone());
+                        (self.lp.total_iterations(), self.lp.objective() + self.p.offset)
+                    })
+                } else {
+                    None
+                };
                 let t_cut = Instant::now();
                 super::wc_mark("root LP and setup", self.params.submip);
                 let cut_ok = env_str!("ENOMOTO_MIP_NO_CUTS").is_some() || self.root_cut_loop(root_iters);
+                if let Some((it0, o0)) = rr_start {
+                    // 主のループが 1 ラウンドも記録せずに終わっても写しを始めさせる
+                    if let Some(j) = self.rr_signal.take() {
+                        j.rr_go.store(true, std::sync::atomic::Ordering::Release);
+                    }
+                    rr_main = Some((it0, o0, self.rr_hist.take().unwrap_or_default()));
+                }
                 super::wc_mark("root cut loop", self.params.submip);
                 // 試作 `ENOMOTO_MIP_FACECUT` (既定では使わない、analysis/sepeff_20261120/): 最適面の中の別の頂点で分離したカットを足す
                 if cut_ok && self.snap.is_none() && !self.root_gap_closed() {
@@ -15575,7 +15736,15 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let mut bg_cuts: Option<BgCuts> = None;
         // 試作 `ENOMOTO_MIP_OPTFACE_PARCUTS`: 別の最適基底から始めた裏のカットの写し (2 本目から)
         let mut bg_extra: Vec<BgCuts> = Vec::new();
-        if self.snap.is_none() && !self.params.submip && self.params.threads > 1 && env_str!("ENOMOTO_MIP_NO_CUTS").is_none() && !self.fractional(&self.lp.col_values()).is_empty() {
+        // 試作 `ENOMOTO_MIP_ROOTRACE`: 主のループの前に起こした写しを裏のカットとして使う (ここでは起こし直さない)。主のループの後で端数が無ければ
+        // 既定と同じく裏のカットを持たない (写しは止める)
+        let rr_bg = rr_bg.take().filter(|_| !self.fractional(&self.lp.col_values()).is_empty());
+        if rr_main.is_some() && rr_bg.is_none() {
+            rr_main = None;
+        }
+        if let Some(b) = rr_bg {
+            bg_cuts = Some(b);
+        } else if self.snap.is_none() && !self.params.submip && self.params.threads > 1 && env_str!("ENOMOTO_MIP_NO_CUTS").is_none() && !self.fractional(&self.lp.col_values()).is_empty() {
             let bg_mode = env_str!("ENOMOTO_MIP_BG_CUTS").or(if env_str!("ENOMOTO_MIP_NO_BG_CUTS").is_none() { Some("1") } else { None });
             // 試作 `ENOMOTO_MIP_ROOTSTOP` の `b`: 再スタートが見込まれる根では裏のカットを起こさない
             let bg_mode = bg_mode.filter(|_| !(super::rootstop::on('b') && self.rootstop_skip_bg()));
@@ -16713,6 +16882,31 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     }
                 }
             }
+            // 試作 `ENOMOTO_MIP_ROOTRACE`: 写しの記録 (ループの始めからの LP の反復) が主のループの手間に届くか、写しが自分で終わるまで待つ
+            // (比べる時点の記録を時刻によらずそろえるため。期限までの安全網だけ)
+            if let Some((it0, _, h)) = rr_main.as_ref().filter(|_| !er_halt) {
+                let main_work = h.last().map_or(0, |e| e.0.saturating_sub(*it0));
+                let tw = Instant::now();
+                let why = loop {
+                    if bg.handle.as_ref().is_none_or(|h| h.is_finished()) {
+                        break "done";
+                    }
+                    if bg.job.self_stop.lock().unwrap().is_some() {
+                        break "stopped by itself";
+                    }
+                    let w0 = bg.job.loop_it0.load(std::sync::atomic::Ordering::Acquire);
+                    if w0 != u64::MAX && bg.job.prog_it.lock().unwrap().last().is_some_and(|&i| i.saturating_sub(w0) >= main_work) {
+                        break "reached the work of the main loop";
+                    }
+                    if self.time_up() {
+                        break "time";
+                    }
+                    std::thread::sleep(Duration::from_millis(2));
+                };
+                if self.params.verbose {
+                    eprintln!("MIP: ROOTRACE: waited {:.2}s more for the background cuts ({why}; main loop work {main_work} iters)", tw.elapsed().as_secs_f64());
+                }
+            }
             let res = bg.finish();
             self.er_diag("background cuts joined");
             // `ERWAIT` の `b`: 止めた裏のカットの LP は最適とは限らないので行を置き換えない。終わったラウンドのカットの行 (妥当な不等式) は
@@ -16793,6 +16987,76 @@ impl<'a, L: MipLp> Solver<'a, L> {
             if self.params.verbose {
                 eprintln!("MIP: background cuts: root LP re-solved before replacing the cuts: {st0:?}, {} iters ({:.2}s)", self.lp.total_iterations() - it0, self.start.elapsed().as_secs_f64());
             }
+            // 試作 `ENOMOTO_MIP_ROOTRACE`: 手間をそろえて主と写しの下界を比べる。写しが勝てば下の置き換えの道へ (主のカットはカットプールへ)、
+            // 主が勝てば (同じも主) 写しのカットをカットプールに入れて置き換えない
+            let mut rr_won = false;
+            let res = match rr_main.take() {
+                Some((it0, o0, h)) if !er_halt => {
+                    let w0 = bg.job.loop_it0.load(std::sync::atomic::Ordering::Acquire);
+                    let copy: Vec<(u64, f64)> = if w0 == u64::MAX {
+                        Vec::new()
+                    } else {
+                        let (hi, ho) = (bg.job.prog_it.lock().unwrap().clone(), bg.job.prog.lock().unwrap().clone());
+                        hi.iter().zip(ho.iter()).map(|(&i, &o)| (i.saturating_sub(w0), o)).collect()
+                    };
+                    let main: Vec<(u64, f64)> = h.iter().map(|&(i, o)| (i.saturating_sub(it0), o)).collect();
+                    let (mw, cw) = (main.last().map_or(0, |e| e.0), copy.last().map_or(0, |e| e.0));
+                    let w = mw.min(cw);
+                    let at = |v: &[(u64, f64)]| v.iter().take_while(|e| e.0 <= w).last().map_or(o0, |e| e.1);
+                    let (mb, cb) = (at(&main), at(&copy));
+                    rr_won = cb > mb + 1e-9 * mb.abs().max(1.0);
+                    if self.params.verbose {
+                        eprintln!(
+                            "MIP: ROOTRACE: at work {w} iters: main {mb:.10e} ({} rounds, work {mw}), copy {cb:.10e} ({} rounds, work {cw}); final main {cur:.10e}, copy {:?} -> {} wins",
+                            main.len(),
+                            copy.len(),
+                            res.as_ref().map(|r| r.1),
+                            if rr_won { "copy" } else { "main" }
+                        );
+                    }
+                    if rr_won {
+                        res
+                    } else {
+                        if let Some((rows, _, _)) = &res {
+                            let n0 = self.cut_pool.len();
+                            for (c, l, u) in rows {
+                                if u.is_finite() && !l.is_finite() {
+                                    self.add_to_pool(c, *u);
+                                }
+                            }
+                            if self.params.verbose {
+                                eprintln!("MIP: ROOTRACE: {} cut rows of the copy, {} added to the cut pool", rows.len(), self.cut_pool.len() - n0);
+                            }
+                        }
+                        // `c`: 主が勝ったら、主のループを裏のカットの続きと同じ止め方 (`ENOMOTO_MIP_BG_CUTS_DETERM` の手間の上限と停滞の窓、
+                        // [`Self::cut_cont`]) で続ける (既定では写しが主の続きを回していた分)
+                        if let Some(d) = determ.filter(|_| env_str!("ENOMOTO_MIP_ROOTRACE").is_some_and(|v| v.contains('c')) && st0 == LpStatus::Optimal && !self.time_up()) {
+                            let t2 = Instant::now();
+                            let it2 = self.lp.total_iterations();
+                            self.cut_cont = Some((d.work_iters, d.win, d.eps));
+                            let ok = self.root_cut_loop(root_iters);
+                            self.cut_cont = None;
+                            if !ok {
+                                // カットのループの中で根の下界が打ち切り値に届いたなら最適で終える (上の OPTFACE_PARCUTS の `m` と同じ扱い)
+                                if self.root_gap_closed() {
+                                    self.join_fj_thread();
+                                    return self.finish_root_gap("root bound after the cut loop", self.root_bound_now(root_obj));
+                                }
+                                self.join_fj_thread();
+                                let st = if self.time_up() { MipStatus::TimeLimit } else { MipStatus::NotSolved };
+                                return self.finish(st, root_obj);
+                            }
+                            let new2 = self.lp.objective() + self.p.offset;
+                            if self.params.verbose {
+                                eprintln!("MIP: ROOTRACE c: main cut loop continued: obj {cur:.10e} -> {new2:.10e}, {} iters ({:.2}s)", self.lp.total_iterations() - it2, t2.elapsed().as_secs_f64());
+                            }
+                            root_obj = root_obj.max(new2);
+                        }
+                        None
+                    }
+                }
+                _ => res,
+            };
             match res {
                 Some((rows, obj, rounds)) if obj > cur + 1e-9 * cur.abs().max(1.0) && st0 == LpStatus::Optimal => {
                     let m0 = self.p.m;
@@ -16812,6 +17076,14 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     let saved_state = env_str!("ENOMOTO_MIP_CUT_FAIL_RESTORE").is_some().then(|| self.lp.save_state());
                     self.delete_lp_rows(&remove);
                     self.add_cut_rows(&rows);
+                    // 試作 `ENOMOTO_MIP_ROOTRACE`: 負けた主のカットはカットプールに入れる
+                    if rr_won {
+                        for (c, l, u) in &saved {
+                            if u.is_finite() && !l.is_finite() {
+                                self.add_to_pool(c, *u);
+                            }
+                        }
+                    }
                     if let Some(b) = bg.job.basis.lock().unwrap().take() {
                         if ho4_diag() && !(b.col.len() == self.p.n && b.row.len() == self.lp.num_rows()) {
                             eprintln!("HO4DIAG: background cuts: returned basis not used (cols {} / {}, rows {} / {})", b.col.len(), self.p.n, b.row.len(), self.lp.num_rows());
