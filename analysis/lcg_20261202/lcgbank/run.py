@@ -1,5 +1,5 @@
 """親の依頼 (利用者の発案): LCG だけを行き詰まりの兆しで決めた取り分で回す試作 ENOMOTO_MIP_LCGBANK (analysis/lcg_20261202 24 節) の比べ。
-設定: def (既定)、p (LCGBANK=p、q = f·d·c)、m (LCGBANK=m、q = f·max(d, c))。ほかの HYBRID の腕は付けない。
+設定: def (既定)、p (LCGBANK=p、q = f·d·c)、m (LCGBANK=m、q = f·max(d, c))、pi (LCGBANK=pi、q = p0·f·d·c)。ほかの HYBRID の腕は付けない。
 ENOMOTO_MIP_LOG つきで解き、ログを logs/ に、結果と LCGBANK の行の数・最後の行を res.jsonl に (同じ行は飛ばす)。
 python run.py 問題:スレッド:秒,... 種,... [設定,...]"""
 import json, os, subprocess, sys, time
@@ -7,7 +7,7 @@ from pathlib import Path
 D = Path(__file__).resolve().parent
 WT = D.parents[2]
 (D / "logs").mkdir(exist_ok=True)
-CFG = {"def": {}, "p": {"ENOMOTO_MIP_LCGBANK": "p"}, "m": {"ENOMOTO_MIP_LCGBANK": "m"}}
+CFG = {"def": {}, "p": {"ENOMOTO_MIP_LCGBANK": "p"}, "m": {"ENOMOTO_MIP_LCGBANK": "m"}, "pi": {"ENOMOTO_MIP_LCGBANK": "pi"}}
 jobs = [(a, int(b), float(c)) for a, b, c in (x.split(":") for x in sys.argv[1].split(","))]
 seeds = [int(s) for s in sys.argv[2].split(",")]
 cfgs = sys.argv[3].split(",") if len(sys.argv) > 3 else list(CFG)
