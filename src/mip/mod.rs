@@ -8547,7 +8547,18 @@ fn lp_probe(prob: &mut MipProblem, verbose: bool, secs: f64, try_fix: bool) -> O
         lp.request_scale_once();
     }
     let tk_first0 = crate::ticks::total();
-    match lp.solve(&SolveLimits { deadline: first_deadline, iteration_limit: first_iters, ..Default::default() }) {
+    // `ENOMOTO_MIP_PROBE_SEQ` (2026-12-04 から既定、`=0` で以前の形。analysis/speedup_20261204 の 6 節 A1・7 節): この最初の LP (基底なし) を、
+    // スレッド数によらず 1 スレッドと同じ順 (二段解法 → 内点法 + クロスオーバー、`ENOMOTO_MIP_G5SEQ`) で解く。求解の入口の
+    // [`crate::simplex::mip_lp::set_cold_race_threads`] は前処理の中のこの LP にも効き、2 本以上では同時実行になって、着く頂点と根に渡す基底が
+    // スレッド数で変わっていた (cbs-cta: 1 本 5058 反復、4 本 6507 反復。1 本は根の LP の解が整数で 4 秒、4 本は 31 秒〜時間切れ)
+    let probe_seq = crate::simplex::mip_lp::cold_race_threads() >= 2 && env_def!("ENOMOTO_MIP_PROBE_SEQ", "1").is_some();
+    let prev_cold = probe_seq.then(|| (crate::simplex::mip_lp::set_cold_race_threads(1), crate::simplex::mip_lp::set_seq_ipm(crate::simplex::mip_lp::g5seq_on())));
+    let first_st = lp.solve(&SolveLimits { deadline: first_deadline, iteration_limit: first_iters, ..Default::default() });
+    if let Some((r, s)) = prev_cold {
+        crate::simplex::mip_lp::set_cold_race_threads(r);
+        crate::simplex::mip_lp::set_seq_ipm(s);
+    }
+    match first_st {
         LpStatus::Optimal => {}
         // 際どい実行不能 ([`solver::lp_farkas_marginal`]) は信用しない: 固定をせずに終える (根の LP で解き直す)
         LpStatus::Infeasible if lp_inf_untrusted(&lp, prob.n) => return Some(0),
