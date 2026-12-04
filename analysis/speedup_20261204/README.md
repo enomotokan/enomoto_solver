@@ -245,3 +245,10 @@ HEAD5 の依頼 (利用者の承認済み)。
 - check_default:
   - 既定では exp-1-500-5-5 だけが違う (B1 による 1T の道の変化、ノード 1 → 0・同じ最適値)。
   - `ENOMOTO_MIP_CUTSEL_PROBE_WORK=0` では全部一致 (A1・5 節の 2 つは 1T を変えない)。
+- fuzz 7 本 (`fuzz2_t1.out`・`fuzz2_t4.out`、`ENOMOTO_MIP_THREADS=1`・`=4`): どれも誤答 0。cargo test 459 件通過 (1T・4T とも)。
+
+### 7.4 P の比べ (`prun.py`)
+
+- 直し一式 (FEAS_EARLY_SPLIT・BG_DETERM_WAITCUT・PROBE_SEQ・CUTSEL_PROBE_WORK、既定) の fix と、4 つを全部 `=0` にした off を比べる。
+- P の 58 問 × 種 1〜3、60 秒。4T と、B1 が 1T を変えるので 1T も回す。
+- 同じ (問題, 種) の 2 つの腕は、同じ機械で続けて回す。
