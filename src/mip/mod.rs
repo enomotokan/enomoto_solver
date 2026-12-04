@@ -78,6 +78,7 @@ pub(crate) mod alldiff;
 pub(crate) mod compsplit;
 pub(crate) mod vbclq;
 pub(crate) mod sms;
+pub(crate) mod lscut;
 pub(crate) mod pretime;
 pub(crate) mod tpre;
 pub(crate) mod plsb;
