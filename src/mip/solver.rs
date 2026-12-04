@@ -1279,6 +1279,14 @@ pub(super) struct Solver<'a, L: MipLp> {
     pub(super) infeas_ref: Option<Vec<f64>>,
     /// 試作 `ENOMOTO_MIP_SMS` の `q` ([`super::sms`]): 見つけた単一機械 (最初の分離で作る)
     pub(super) sms_machines: Option<Vec<super::sms::Machine>>,
+    /// 試作 `ENOMOTO_MIP_LOCALCUT` ([`super::separation::localcut_on`]): 分離を局所の境界 (`dom.lo`・`dom.up`) で行う間だけ真
+    pub(super) sep_local: bool,
+    /// `ENOMOTO_MIP_LOCALCUT`: LP に入っている局所カットの番号 (そのノードの処理の終わりに外す)。空でない間は LP の行から大域の証明を作らない
+    pub(super) local_cut_ids: Vec<u64>,
+    /// `ENOMOTO_MIP_LOCALCUT`: このラウンドの大域の分離の候補の指紋 (局所の分離で同じものを捨てる)
+    pub(super) localcut_gfp: std::collections::HashSet<u64>,
+    /// `ENOMOTO_MIP_LOCALCUT` の診断: (局所の分離のラウンド, 局所の候補, 大域の候補と同じで捨てた候補, 加えた局所カット, 外した局所カット)
+    pub(super) localcut_stats: [u64; 5],
     /// 根の LP (カットのループの後は最後の LP) の目的値。`ENOMOTO_MIP_FJ_POOR_NOINC` の判定に使う (根の外では -inf)
     pub(super) fj_poor_lb: f64,
     /// サブ MIP の停滞の数え上げ (`ENOMOTO_T_MIP_SUBMIP_STALL`)
@@ -7763,6 +7771,10 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         ref_sol: None,
         infeas_ref: None,
         sms_machines: None,
+        sep_local: false,
+        local_cut_ids: Vec::new(),
+        localcut_gfp: std::collections::HashSet::new(),
+        localcut_stats: [0; 5],
         fj_poor_lb: f64::NEG_INFINITY,
         submip_stall: 0,
         subcap_t1: None,
@@ -10803,6 +10815,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// 誤差は Σ|yᵢ|(1+|bᵢ|) + Σ|dⱼ|(1+|境界ⱼ|) に双対証明の許容 (`ENOMOTO_T_MIP_PROOF_NUM_TOL`) を掛けたもの。3 つ目の値は、仮定にしない
     /// 小さな係数の幅 (同じ許容 × 係数の最大)。側が無限の行・境界が無限の列に重みがあれば作らない
     fn core_rc_obj(&self, dom: &super::domain::Domain) -> Option<(Vec<f64>, f64, f64)> {
+        if self.local_rows_in_lp() {
+            return None;
+        }
         let p = self.p;
         let y = self.lp.row_duals();
         let mut d = p.cost.clone();
@@ -11156,6 +11171,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// `obj` なら双対証明 (`c - y A`、右辺 `limit - Σ y b`)、そうでなければ Farkas (`-y A`、右辺 `-Σ y b`)。大域的に固定された列と
     /// 極小の係数は大域的な境界で右辺に移す。定義域 `d` で最小活動量が右辺を (数値誤差の見積もりを越えて) 超えていれば返す
     fn lcg_proof_row(&self, y: &[f64], obj: bool, limit: f64, d: &super::domain::Domain) -> Option<(Vec<(usize, f64)>, f64)> {
+        if self.local_rows_in_lp() {
+            return None;
+        }
         let p = self.p;
         let nr = self.lp.num_rows();
         let m = y.iter().take(nr).fold(0.0f64, |m, v| m.max(v.abs()));
@@ -20311,6 +20329,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 }
             };
             xp("m_endlp");
+            // `ENOMOTO_MIP_LOCALCUT`: このノードで加えた局所カットを外す (子・ほかのノードでは成り立たない)
+            self.remove_local_cuts();
             self.ncl_removed_now = false;
             if t4pc_added && matches!(action, None) {
                 self.t4_pc[2] += 1;
@@ -22759,6 +22779,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// 最小活動量 (今の局所の境界) も持つ (固定は最小活動量に効かない側の境界を締めるので、固定の間は変わらない)。
     /// 数値誤差の見積もり `err` は [`Self::add_proof_from`] と同じ形 (Σ |y_i| (1 + |b_i|) + Σ |d'_j| (1 + |境界|)) × 1e-9
     fn rc_expl_row(&self) -> Option<RcExplRow> {
+        if self.local_rows_in_lp() {
+            return None;
+        }
         let p = self.p;
         let y = self.lp.row_duals();
         let mut d = p.cost.clone();
@@ -26539,6 +26562,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// `obj` なら双対証明 (`d = c - y^T A`、`rhs = U - konst`)、そうでなければ実行不能の証明 (`d = -y^T A`、
     /// `rhs = -konst`)。
     fn add_proof_from(&mut self, y: &[f64], obj: bool) -> bool {
+        // `ENOMOTO_MIP_LOCALCUT`: LP に局所カットがある間は、行の重みから作る証明は大域的に成り立たないので作らない
+        if self.local_rows_in_lp() {
+            return false;
+        }
         let p = self.p;
         // 実行不能の証明 (Farkas) は斉次なので、射線を最大の成分で 1 に正規化する (下の数値誤差の見積もりを小さく保つ)
         let y_norm: Vec<f64>;
@@ -36706,6 +36733,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 eprintln!("MIP: node cleanup (NODE_CLEANUP): nodes {} rows removed {} kept (nonbasic) {}", self.ncl_stats[0], self.ncl_stats[1], self.ncl_stats[2]);
             }
             eprintln!("MIP: node diag: nodes {} node LPs {} mean rows {:.1} iters {} ({:.1}/LP) LP secs {:.2} sep rounds {} added {} node cut secs {:.2} final rows {}", self.nodes, self.node_lps, self.node_lp_rows as f64 / self.node_lps.max(1) as f64, self.node_iters, self.node_iters as f64 / self.node_lps.max(1) as f64, self.node_lp_secs, self.node_sep_stats[0], self.node_sep_stats[1], self.node_cut_secs, self.lp.num_rows());
+            if super::separation::localcut_on() {
+                let ls = self.localcut_stats;
+                eprintln!("MIP: LOCALCUT: rounds {} candidates {} same as global {} added {} removed {}", ls[0], ls[1], ls[2], ls[3], ls[4]);
+            }
             if env_str!("ENOMOTO_MIP_DIAG_ROWTYPES").is_some() && self.pool_tid == 0 && self.snap.is_none() {
                 self.diag_rowtypes("end", false);
             }
