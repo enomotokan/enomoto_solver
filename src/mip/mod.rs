@@ -29,6 +29,7 @@ pub(crate) mod logic;
 pub(crate) mod lcg;
 pub(crate) mod cutconf;
 pub(crate) mod queue;
+pub(crate) mod nodeprof;
 /// 試作 `ENOMOTO_MIP_CWM`: 衝突の重みの倍率を部分木ごとに割り振って対で比べる。
 pub(crate) mod cwm;
 pub(crate) mod replay;
@@ -868,6 +869,19 @@ pub fn solve_mip(
             solve_portfolio(q, params)
         } else if env_str!("ENOMOTO_MIP_PERMRACE").is_some() && params.threads >= 2 && !params.submip {
             solve_permrace(q, params)
+        } else if let Some(seed) = env_str!("ENOMOTO_MIP_DIAG_SOLVEORDER").and_then(|v| v.parse::<u64>().ok()).filter(|&k| k > 0 && !params.submip) {
+            // 診断 `ENOMOTO_MIP_DIAG_SOLVEORDER=k` (既定オフ、analysis/presolveorder_20261204 の 6 節): 行・列を種 k で並べ替えた同値な問題
+            // ([`permuted_problem`]) を 1 本で解き、解を元の列の並びに戻す (PERMRACE の並べ替えた側だけ)。前処理の結果が順で変わるのを求解で比べる
+            let (pp, cp) = permuted_problem(q, seed);
+            let mut r = solve_problem(&pp, params, env_str!("ENOMOTO_MIP_NO_PRESOLVE").is_none());
+            if let Some(x) = r.x.take() {
+                let mut y = vec![0.0; q.n];
+                for (k, &j) in cp.iter().enumerate() {
+                    y[j] = x[k];
+                }
+                r.x = Some(y);
+            }
+            r
         } else {
             solve_problem(q, params, env_str!("ENOMOTO_MIP_NO_PRESOLVE").is_none())
         }
@@ -1009,6 +1023,10 @@ pub fn solve_mip(
         for (l, ns) in crate::simplex::slope_intercept_dual::xprof_workers_take() {
             eprintln!("XPROFW {l:10} {:10.1} ms", ns as f64 / 1e6);
         }
+    }
+    // 診断 `ENOMOTO_MIP_NODEPROF` (analysis/effaudit_20261204): 外側の求解の木の区間計時と回数 (再スタートで入れ子になれば、出すたびに消すので和が全体)
+    if !params.submip {
+        nodeprof::report();
     }
     // 診断 `ENOMOTO_DEBUG_TICKSUM` (analysis/lpgap_20261126 の 9.8 節): このスレッドの分解の数と ticks の部分ごとの数 (lpit は LP の反復) と重み付きの合計
     if env_str!("ENOMOTO_DEBUG_TICKSUM").is_some() && !params.submip {
@@ -4584,7 +4602,12 @@ pub(crate) fn feas_fj_lmip_early_from(prob: &MipProblem, threads: usize, cap: f6
     // `ENOMOTO_T_MIP_FEAS_EARLY_LMIP_THREADS`: Local-MIP のスレッドの数 (既定は 4 分の 1 の切り捨てで少なくとも 1 本 = FJ 3 対
     // Local-MIP 1。半分ずつ (4 本で 2 + 2) は ns1116954 で 58 秒、3 + 1 は 6 秒 (analysis/feas_early_lmip_20261102.md)。
     // スレッドが 1 本なら交互)
-    let n_fj = if threads == 1 { 1 } else { threads - tunable!("ENOMOTO_T_MIP_FEAS_EARLY_LMIP_THREADS", (threads / 4).max(1), usize).min(threads) };
+    // 試作 `ENOMOTO_MIP_FEAS_EARLY_MIX` (既定では使わない。analysis/speedup_20261204 の 9 節): 2 本以上でも、各スレッドが 1 本のときと同じ
+    // 手順 (FJ2 を 1 回と Local-MIP の 1 切れを交互、上限 `cap`) を自分の種で回す (スレッド数によらない形。予算は割らない)。
+    // 既定の 2 本以上の形 (FJ 3 本 + Local-MIP 1 本、1 本ごとに `cap`) は、FJ と Local-MIP の手間の数えのずれ (Local-MIP の見当が
+    // 問題により実時間の 0〜19 倍) で、1 本のときと探索の配分が変わる (fhnw-binpack4-4: 1 本は 6.5 秒、4 本の FJ は 33 秒回る)
+    let mix = threads > 1 && env_str!("ENOMOTO_MIP_FEAS_EARLY_MIX").is_some_and(|v| v != "0");
+    let n_fj = if threads == 1 { 1 } else if mix { threads } else { threads - tunable!("ENOMOTO_T_MIP_FEAS_EARLY_LMIP_THREADS", (threads / 4).max(1), usize).min(threads) };
     let stop = AtomicBool::new(false);
     let (fj_tries, lm_steps) = (AtomicU64::new(0), AtomicU64::new(0));
     // 見つけた解と、見つけた方 (1 = FJ、2 = Local-MIP) と時刻
@@ -4673,8 +4696,8 @@ pub(crate) fn feas_fj_lmip_early_from(prob: &MipProblem, threads: usize, cap: f6
                         _ => false,
                     }
                 };
-                if threads == 1 {
-                    // 1 本: FJ2 を 1 回と Local-MIP の 1 切れを交互に (`f` なら全体の上限は手間の期限)
+                if threads == 1 || mix {
+                    // 1 本 (と `mix` の各スレッド): FJ2 を 1 回と Local-MIP の 1 切れを交互に (`f` なら全体の上限は手間の期限)
                     let _tk_all = tk_f.then(|| crate::ticks::budget_guard(cap.max(0.0) * 1e9));
                     // 連鎖の手の手間も数える (数えないと Local-MIP の手間が実時間の 1/8 程度になり、上限の数倍回る。
                     // `ENOMOTO_MIP_FEAS_EARLY_NO_CHAIN_TICKS` で数えない (直す前と同じ、切り分け用))
