@@ -367,3 +367,13 @@ pbls の kinds が bin の 37 問に、NuPBO が大勝ちした int の 4 問 (c
 
 - `ENOMOTO_MIP_LSBOOST` の既定は `o` になった。`=0`・`off` で切る。
 - 値は既定に足されるのではなく置き換わる。ほかの文字を試すときは `o` も並べる (例: `ENOMOTO_MIP_LSBOOST=ox`)。`=x` だけだと `o` が外れる。`=1` (`rbdqfgv`) にも `o` は入らない。
+
+## 13. `d`・`g` を P で比べる (親の依頼、利用者の指示、2026-12-04、`pdg/`)
+
+- 腕は 3 つ: 既定 (`o`)、`ENOMOTO_MIP_LSBOOST=od`、`=og`。値は既定を置き換えるので `o` を並べる。
+- P (58 問) × 種 1・2 × {1T, 4T}、60 秒で、696 回。
+- 台本は analysis/candp2_20261203 の写し (`pdg/run.py`・`plan.py`・`cfg.py`)。BUILD は 4f68679dd。
+- 同じ (問題, 種) の 6 設定は同じ分担で続けて回すので、同じ機械になる。
+- 分担: 3 分担、各約 1.5 時間 (`pdg/shards.json`、見積りは candp の既定の実時間から)。
+- 回す前の確かめ (4f68679dd): cargo test 457 件通過。check_default は 6 問とも基準と一致 (markshare 208456 など、candp2 の既定化の後の基準)。fuzz 7 本 (`ENOMOTO_MIP_LSBOOST=odg`) は誤答 0 (`fuzz_lsb_odg.out`)。
+- 分担 0 は、src を 4f68679dd にそろえた作業木 (git worktree) で回す。
