@@ -74,3 +74,6 @@ for t in ("t1", "t4"):
     CFGS[f"dist-mgsabc_{t}"] = {"ENOMOTO_MIP_MEMGUARD_PRE": "sabc"}
     CFGS[f"dist-mgsabcnorowdom_{t}"] = {"ENOMOTO_MIP_MEMGUARD_PRE": "sabc", "ENOMOTO_MIP_ROWDOM": "0"}
     CFGS[f"dist-mgsbc_{t}"] = {"ENOMOTO_MIP_MEMGUARD_PRE": "sbc"}
+for t in ("t1", "t4"):
+    for v in ("sab", "sc", "s"):
+        CFGS[f"dist-mg{v}norowdom2_{t}"] = {"ENOMOTO_MIP_MEMGUARD_PRE": v, "ENOMOTO_MIP_ROWDOM": "0"}
