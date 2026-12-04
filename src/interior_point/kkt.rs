@@ -129,6 +129,16 @@ fn metis_ordering(pat: &SymbolicSparseColMat<usize>) -> Option<(Vec<usize>, Vec<
 /// 0.818 倍 (nug08-3rd 425 → 160 秒、supportcase10 26 → 18 秒)、Netlib + Kennington 0.998 倍。以前 METIS で悪化した
 /// fome13 は、auto で 8 成分をまとめて 1 つの内点法で解いていたのが原因で、成分ごとに解けば悪化しない。
 fn symbolic_with_ordering(pat: &SymbolicSparseColMat<usize>, dbg: bool, limit: usize) -> Option<SymbolicCholesky<usize>> {
+    let s = symbolic_with_ordering_inner(pat, dbg, limit)?;
+    // 試作 `ENOMOTO_MIP_MEMGUARD_PRE` の `b` ([`crate::memguard::factor_room`]): 根の LP の同時実行の内点法側では、数値分解の前に
+    // 今の使用量と因子の大きさを上限と比べ、越えるなら分解しない (内点法は失敗として戻り、二段解法だけで続く)
+    if !crate::memguard::factor_room(s.len_values()) {
+        return None;
+    }
+    Some(s)
+}
+
+fn symbolic_with_ordering_inner(pat: &SymbolicSparseColMat<usize>, dbg: bool, limit: usize) -> Option<SymbolicCholesky<usize>> {
     // `ENOMOTO_IPM_ORDER_DETACH` (既定オン、2026-11-29、`0` か `off` で前の形): 並べ替え (AMD・METIS) と記号分解は faer・METIS の中で
     // 止めの合図を見ないので、パターンの非零が `ENOMOTO_T_CHOL_ORDER_DETACH_NNZ` (既定 200 万) 以上で、このスレッドに止めの合図
     // (トークンか期限) があるときは、別スレッドで計算して 5 ms ごとに [`crate::cancel::is_cancelled`] を見ながら待つ。合図が立ったら結果を

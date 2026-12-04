@@ -4727,7 +4727,44 @@ fn rowdom(p: MipProblem, mode: &str, _verbose: bool) -> MipProblem {
             }
         }
     }
-    let (sides, npairs) = crate::presolve::rowdominance::find_dominated_sides(p.n, &p.rows, &p.row_lo, &p.row_up, &p.col_lo, &p.col_up, &protect);
+    // 止める合図 (analysis/rowdom_mem_20261203 4 節。neos-3402454-bohle は組が 85 億あり、285 秒かけて外せる側は 0 だった)。DEPEQ の密 QR
+    // (`solver::dependent_equalities`) と同じ形:
+    // - 前処理の止めの合図・期限 ([`presolve_stop`])。
+    // - 始める前に、見込みの手間 (組ごとの 2 本の行の長さの和の総和) を、この求解の前処理で測った手間あたりの秒 ([`premarg::secs_per_tick`]) で
+    //   秒に直し、前処理の期限までの残りの秒を超えるなら始めない。始めた後は、ここまでの歩数と経過秒から残りの秒を見込み、残りを超えるならやめる。
+    // - 始める前に、得の上限 (外しうる行の非零の和) ÷ 見込みの手間 が、前処理の限界の効率 ([`premarg::limit`]) を下回るなら始めない。
+    // 手間の単位は前処理の手間 ([`crate::ticks::PRE`]) の重みで手間に直す。新しい閾値はない。やめたら何も外さない
+    let marg = premarg::limit(p.nnz);
+    let wpre = crate::ticks::weight(crate::ticks::PRE);
+    // 見込みの時計は比べを始める時点 (始める前の 1 回目の呼び出し) から回す (索引作りなどの前準備の秒を、最初の数組の秒に入れない)
+    let mut t_run = std::time::Instant::now();
+    let mut why: Option<&'static str> = None;
+    let mut est_secs: Option<f64> = None;
+    let mut stop = |est: f64, done: f64, gain_ub: f64| -> bool {
+        if presolve_stop() {
+            why = Some("the presolve stop or deadline");
+        } else if done == 0.0 {
+            t_run = std::time::Instant::now();
+            let spt = premarg::secs_per_tick();
+            est_secs = spt.map(|s| est * wpre * s);
+            if est_secs.zip(presolve_secs_left()).is_some_and(|(e, left)| e > left) {
+                why = Some("the expected seconds exceed the presolve time left");
+            } else if est > 0.0 && marg.is_some_and(|m| gain_ub / (est * wpre) < m) {
+                why = Some("the efficiency bound is below the presolve marginal efficiency");
+            }
+        } else {
+            let el = t_run.elapsed().as_secs_f64();
+            if presolve_secs_left().is_some_and(|left| el * ((est - done).max(0.0) / done) > left) {
+                why = Some("the projected seconds exceed the presolve time left");
+            }
+        }
+        why.is_some()
+    };
+    let (sides, npairs) = crate::presolve::rowdominance::find_dominated_sides(p.n, &p.rows, &p.row_lo, &p.row_up, &p.col_lo, &p.col_up, &protect, &mut stop);
+    if let Some(w) = why {
+        eprintln!("MIP: ROWDOM: stopped by {w} after {npairs} pairs ({:.3}s, expected {est_secs:?}s by the measured seconds per tick, time left {:?})", t0.elapsed().as_secs_f64(), presolve_secs_left());
+        return p;
+    }
     // 探している間に期限を過ぎたら、見つけた分も使わない (変化なし)
     if presolve_stop() {
         return p;

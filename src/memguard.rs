@@ -20,9 +20,16 @@
 //!   呼ばれるので、`s` は元の問題の大きさ (square47: 行 61591・非零 2733 万で 8.10 GB) のままだったが、写しを作る並列はどれも前処理の後の
 //!   問題 (同じく行 2294・非零 847 万で 2.90 GB) を写す。木の従のスレッドのために取っておく分 (起こす予定の本数 × `s`) が 3 × 8.10 GB と
 //!   上限 14.34 GB を越え、優先度の低い写しはすべて持てなかった。
-//! - `r`: 根の LP の同時実行の写し ([`Kind::Race`]) には、木の従のスレッドのために取っておく分を当てない。同時実行の写しは根の LP を
-//!   解き終えたところで返し、木の従のスレッドは根の後に起こすので、同じ時に持たれない。今の空き (上限 − 主の使用量 − 持たれている写し) は
-//!   今までどおり見るので、本当に足りない台では持たない。
+//! - `a`: 根の LP の同時実行の内点法側の写しの見積りを、中身から積み上げる: KKT 系 ([`est_ipm`]) に、内点法側が持つ問題の写しと
+//!   クロスオーバーの分 ([`est_lp`]) と、同じ間に主の根の LP (二段解法) の LU・作業の配列が育つ分 ([`est_lp`]) を足す
+//!   ([`race_bytes`])。今までは KKT 系だけを数えていた。
+//! - `b`: 実測の確かめ。同時実行の内点法側 ([`factor_check_scope`] の中) で KKT 系の記号分解が済んだ後、数値分解の前に今の使用量を読み、
+//!   今の使用量 + 因子の大きさ (記号分解で決まる因子の非零 × (値 8 + 行の番号 8 バイト)) が上限を越えるなら、内点法をやめて
+//!   二段解法だけで続ける ([`factor_room`])。
+//! - `c`: 木の従のスレッドのために、外側の求解の始めにまとめて取っておかない。従のスレッドを起こす時点 (根の LP が終わり、同時実行の
+//!   写しを返した後) で、そのときの今の使用量と `s` の見積りから起こせる本数を決める (木の従のスレッドの [`acquire_n`] がそのまま
+//!   それをする)。
+//! (`r` (同時実行の写しにだけ取り置きを当てない) は、neos-3402454-bohle の 4 スレッドで OOM になったのでやめた。§7)
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -223,6 +230,52 @@ pub fn est_ipm(m: usize, n: usize, nnz: usize) -> u64 {
     450 * (nnz + m + n) as u64
 }
 
+/// 根の LP の同時実行の内点法側を持つ大きさの見積り (バイト)。既定は KKT 系だけ ([`est_ipm`])。試作 `ENOMOTO_MIP_MEMGUARD_PRE` の `a` では、
+/// 内点法側が持つ問題の写しとクロスオーバーの分 ([`est_lp`]) と、同じ間に主の根の LP が育つ分 ([`est_lp`]) を足す
+pub fn race_bytes(m: usize, n: usize, nnz: usize) -> u64 {
+    let k = est_ipm(m, n, nnz);
+    if on() && pre_has('a') {
+        k + 2 * est_lp(m, n, nnz)
+    } else {
+        k
+    }
+}
+
+thread_local! {
+    /// 試作 `ENOMOTO_MIP_MEMGUARD_PRE` の `b`: このスレッドで内点法の数値分解の前に実測の確かめをするか ([`factor_check_scope`])
+    static FACTOR_CHECK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// 試作 `ENOMOTO_MIP_MEMGUARD_PRE` の `b`: `f` の間、このスレッドの内点法の数値分解の前に実測の確かめ ([`factor_room`]) をする
+/// (`b` でなければそのまま `f` を呼ぶ)
+pub fn factor_check_scope<R>(f: impl FnOnce() -> R) -> R {
+    if !(on() && pre_has('b')) {
+        return f();
+    }
+    let prev = FACTOR_CHECK.with(|c| c.replace(true));
+    let r = f();
+    FACTOR_CHECK.with(|c| c.set(prev));
+    r
+}
+
+/// 試作 `ENOMOTO_MIP_MEMGUARD_PRE` の `b`: 因子の非零 `nnz_l` の数値分解をする余地があるか。今の使用量 + 因子の大きさ (非零 × (値 8 +
+/// 行の番号 8 バイト)) が上限以下なら真。[`factor_check_scope`] の外・読めないときは常に真。持てなかったら同時実行の写しとして数える
+pub fn factor_room(nnz_l: usize) -> bool {
+    if !FACTOR_CHECK.with(|c| c.get()) {
+        return true;
+    }
+    let (Some(lim), Some(cur)) = (limit(), current()) else { return true };
+    let need = 16 * nnz_l as u64;
+    let ok = cur.saturating_add(need) <= lim;
+    if !ok {
+        SKIPS[Kind::Race as usize].fetch_add(1, Ordering::Relaxed);
+        if env_str!("ENOMOTO_MIP_MEMGUARD_LOG").is_some() {
+            eprintln!("MEMGUARD: race IPM factorization skipped (factor {:.2} GB, in use {:.2} GB, limit {:.2} GB)", need as f64 / 1e9, cur as f64 / 1e9, lim as f64 / 1e9);
+        }
+    }
+    ok
+}
+
 // ---- 勘定 ----
 
 /// 外側の求解を始める (前処理の前): 写し 1 つの見積りと、木の従のスレッドの予定の本数 `tree` を置く。入れ子の求解では呼ばない
@@ -232,6 +285,8 @@ pub fn begin(m: usize, n: usize, nnz: usize, tree: usize) {
     }
     let s = est_copy(m, n, nnz);
     let base = current().unwrap_or(0);
+    // 試作 `ENOMOTO_MIP_MEMGUARD_PRE` の `c`: 木の従のスレッドのために始めに取っておかない (起こす時点の空きで本数を決める)
+    let tree = if pre_has('c') { 0 } else { tree };
     *STATE.lock().unwrap_or_else(|e| e.into_inner()) = Some(State { s, base, tree_reserve: tree, held: Arc::new(AtomicU64::new(0)) });
 }
 
@@ -284,9 +339,8 @@ fn free_bytes(kind: Kind) -> Option<(u64, u64, Arc<AtomicU64>)> {
     let held = st.held.load(Ordering::Acquire);
     // 主の今の使用量: 全体の使用量から、持たれている写しを育った大きさで引いたもの (始めたときより小さくはしない)
     let main = cur.saturating_sub(held).max(st.base);
-    // 試作 `ENOMOTO_MIP_MEMGUARD_PRE` の `r`: 根の LP の同時実行の写しは木の従のスレッドと同じ時に持たれないので、取っておく分を当てない
-    let race_free = matches!(kind, Kind::Race) && pre_has('r');
-    let reserve = if prio > Prio::Tree && !race_free { st.tree_reserve as u64 * st.s } else { 0 };
+    let _ = kind;
+    let reserve = if prio > Prio::Tree { st.tree_reserve as u64 * st.s } else { 0 };
     Some((lim.saturating_sub(main).saturating_sub(held).saturating_sub(reserve), st.s, st.held.clone()))
 }
 
