@@ -3,7 +3,7 @@ python analysis/presolveorder_20261204/run.py dump       前処理だけを回�
   そろったら summ.record で数えて summ.jsonl・bounds/ に残し、書き出しは消す)
 python analysis/presolveorder_20261204/run.py solve 名前… 合わせた境界を入れて解く (res_solve.jsonl。境界は bounds/<問題>.txt、summ.py が作る)
 - 問題: P の 58 問 (analysis/cbcimpl_20261029/probs.py) と前処理が長い 6 問。1 スレッド・種 1・時間の上限 60 秒 (前処理の期限はこれに比例)。
-- 形: D = 既定の前処理 (双対の簡約・対称性を含む。畳み込み ENOMOTO_MIP_FOLD だけは切る)、P = 双対の簡約・対称性・被約費用を切った前処理 (PRIMAL_ENV)。
+- 形: D = 既定の前処理 (双対の簡約・対称性を含む。前処理の前の置き換え ENOMOTO_MIP_FOLD・ENOMOTO_MIP_VUBAGG だけは切る)、P = 双対の簡約・対称性・被約費用を切った前処理 (PRIMAL_ENV)。
   それぞれ並べ替えの種 0 (並べ替えない = 既定の順) と 1〜4 (診断 ENOMOTO_MIP_DIAG_PREORDER、行・列を種から決まる順に並べ替える)。
 - 書き出しは診断 ENOMOTO_MIP_DIAG_PREDUMP (src/mip/mod.rs の diag_predump)。書いたらプロセスが終わるので求解はしない。
 - 止めても同じコマンドで続きから回る。ソルバーは同時に 1 つ。"""
@@ -28,9 +28,13 @@ PRIMAL_ENV = {
     "ENOMOTO_MIP_NO_EARLY_REDCOST": "1", "ENOMOTO_MIP_SYMPRE": "0",
     "ENOMOTO_MIP_VBCLQ": "0",
 }
-# 畳み込み (ENOMOTO_MIP_FOLD、対称性で列をまとめて前処理の前に列を減らす) は元の列の番号に戻せないので、どちらの形でも切る
-NOFOLD = {"ENOMOTO_MIP_FOLD": "0"}
-MODES = {"D": NOFOLD, "P": {**PRIMAL_ENV, **NOFOLD}}
+# 前処理の前の置き換えは、どちらの形でも切る:
+# - 畳み込み (ENOMOTO_MIP_FOLD、対称性で列をまとめて前処理の前に列を減らす) は元の列の番号に戻せない
+# - 双対の集約 (ENOMOTO_MIP_VUBAGG、前処理の前に x_j を y に置き換え、x_j を 0 に固定した形で解く) は、書き出しでは x_j が
+#   「0 に固定」に見え、最適解を切る固定として合わせに入る (切らなかった 1 回目の計測では physiciansched6-2 で 521 列。
+#   合わせた境界で解くと実行不能。old_vubagg_on/ と README)
+PRECHG = {"ENOMOTO_MIP_FOLD": "0", "ENOMOTO_MIP_VUBAGG": "0"}
+MODES = {"D": PRECHG, "P": {**PRIMAL_ENV, **PRECHG}}
 TL = 60
 LOGS = D / "logs"
 
