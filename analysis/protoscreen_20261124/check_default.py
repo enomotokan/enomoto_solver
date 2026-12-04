@@ -68,7 +68,11 @@ qnet1 の最初の求解で ROWDOM が効率の比べで始まらず、前の形
 のノード数が変わった (目的値は同じ。2 回解いて同じ) ので、`ref_default.json` を書き直した。主に GAP1 の `w` (両方) と LSBOOST の `o` (markshare)。
 11 個を前の値 (`OBJSTEP_DEC=0 OBJINT=hfc WAITPRUNE=0 GAP1=u ALNS_TREE0=0 SUBFIX_SAME=0 G5SEQ_SCALE_CAP=0 RHBUDGET_SUB=0 VBCLQ=e LSBOOST=0 COMPSPLIT=1`、
 どれも `ENOMOTO_MIP_` を付ける) で引数に渡すと前の基準と全部一致する (analysis/candp2_20261203 7 節)。
-`--save` で今の結果を `ref_default.json` に書く (既定の道筋を変えたときだけ。理由をここに書き足す)。"""
+`--save` で今の結果を `ref_default.json` に書く (既定の道筋を変えたときだけ。理由をここに書き足す)。
+2026-12-04: `ENOMOTO_MIP_CUTSEL_PROBE_WORK=1` (カットの選び方の試しを手間で数え、伸びそのもので比べる。B1) の既定化で exp-1-500-5-5 のノード数が変わった
+(1 → 0、目的値は同じ。2 回解いて同じ) ので、`ref_default.json` を書き直した。`ENOMOTO_MIP_CUTSEL_PROBE_WORK=0` を引数で渡すと前の基準と全部一致する
+(同じ日の FEAS_EARLY_SPLIT・BG_DETERM_WAITCUT・PROBE_SEQ は 1 スレッドの道を変えない。analysis/speedup_20261204 7 節)。
+"""
 import json, os, subprocess, sys
 from pathlib import Path
 D = Path(__file__).resolve().parent
