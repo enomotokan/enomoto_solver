@@ -84,3 +84,7 @@ for t in ("t1", "t4"):
 # MEMGUARD_PRE の 4 回目 (sabxy、/home/user/es_mg 90f6623f5)
 for t in ("t1", "t4"):
     CFGS[f"dist-mgsabxy_{t}"] = {"ENOMOTO_MIP_MEMGUARD_PRE": "sabxy"}
+# MEMGUARD_PRE の q (同時実行の写しを持てなければ G5SEQ の順に落とす、/home/user/es_mg a1c2783be = 90f6623f5 + q、README §9)。mg0q は同じ作りの試作なし
+for t in ("t1", "t4"):
+    CFGS[f"dist-mgq_{t}"] = {"ENOMOTO_MIP_MEMGUARD_PRE": "q"}
+    CFGS[f"dist-mg0q_{t}"] = {}
