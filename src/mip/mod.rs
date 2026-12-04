@@ -4598,10 +4598,12 @@ pub(crate) fn feas_fj_lmip_early_from(prob: &MipProblem, threads: usize, cap: f6
     // (analysis/hang_20261117/README.md)。`ENOMOTO_MIP_FEAS_EARLY_NO_DEADLINE` で見ない (直す前と同じ、切り分け用)
     // `ENOMOTO_MIP_PAR4` の `f` (既定、[`solver::par4`]): 2 本以上でも、1 本ごとに同じ手間の期限を置く (時間は 10 倍の安全網)
     let tk_f = ticks_on('f') && (threads == 1 || solver::par4('f'));
-    // `ENOMOTO_MIP_FEAS_EARLY_SPLIT` (2026-12-04 から既定、`=0` で以前の形。analysis/speedup_20261204 の 5 節): 2 本以上のとき、
+    // 試作 `ENOMOTO_MIP_FEAS_EARLY_SPLIT` (既定では使わない、`=1` で使う。analysis/speedup_20261204 の 5 節・7.4): 2 本以上のとき、
     // 1 本ごとの手間の期限を `cap / threads` にする (全体の手間は 1 本のときと同じ `cap`、スレッド数によらない)。
-    // 以前は 1 本ごとに `cap` を丸ごと持ち、全体の手間がスレッド数倍になっていた (fhnw-binpack4-4 は実行不能で、1 本 6.5 秒・4 本 35.7 秒)
-    let per_thread = if threads > 1 && env_def!("ENOMOTO_MIP_FEAS_EARLY_SPLIT", "1").is_some() { cap.max(0.0) / threads as f64 } else { cap.max(0.0) };
+    // 既定では 1 本ごとに `cap` を丸ごと持ち、全体の手間はスレッド数倍 (fhnw-binpack4-4 は実行不能で、1 本 6.5 秒・4 本 35.7 秒)。
+    // 2026-12-04 に一度既定にしたが、P の 4T で ns1116954 が 2.5 倍遅くなり (割った予算では FJ が解を見つける前に止まる。1 本は解けない)、
+    // 並列の利点を消すので外した (利用者の判断)。fhnw-binpack4-4 の遅れの元は FJ の手間の数えが実時間より遅いこと (同 8 節)
+    let per_thread = if threads > 1 && env_str!("ENOMOTO_MIP_FEAS_EARLY_SPLIT").is_some_and(|v| v != "0") { cap.max(0.0) / threads as f64 } else { cap.max(0.0) };
     let t_end = if tk_f {
         let safe = t0 + Duration::from_secs_f64(10.0 * cap.max(0.0));
         match deadline {
