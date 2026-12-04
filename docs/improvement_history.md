@@ -12335,4 +12335,4 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
 - 根拠: P の 58 問 × 種 1〜3・60 秒で、4 つ全部の直し / 全部 `=0` が 4T 1.010 [0.988, 1.033]・1T 1.007 [0.996, 1.018]、食い違い 0・crash 0
   (H7if・FVbj・Fd1i・FnawU・FKBv の 6 塊、同 7.4 節)。4T の小さな遅れの切り分けは同 8 節。
 - 確かめ: check_default は CUTSEL_PROBE_WORK で exp-1-500-5-5 のノードが 1 → 0 (目的値同じ、2 回同じ) になったので ref_default.json を書き直した。
-  fuzz 7 本 (1T・4T) 誤答 0、cargo test は push の前に通す。
+  fuzz 7 本 (1T・4T、FEAS_EARLY_SPLIT を外した版で) 誤答 0、cargo test 460 通過。
