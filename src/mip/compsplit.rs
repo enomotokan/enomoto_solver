@@ -30,9 +30,9 @@ thread_local! {
 }
 
 /// `ENOMOTO_MIP_COMPSPLIT` の値 (既定 `1`、2026-12-01 に既定化。`0` か `off` で切る (`None`))。値の文字 `d`・`r`・`w`・`p`・`x` は選べる形で残す。
-/// 試作 `f` (既定オフ): 成分を解き始める前に成分ごとに FJ2 を 1 回回して全体の暫定解を先に組む ([`try_solve`])
+/// `f` (2026-12-04 に既定 `1f` に入れた、candp2_20261203): 成分を解き始める前に成分ごとに FJ2 を 1 回回して全体の暫定解を先に組む ([`try_solve`])
 fn val() -> Option<&'static str> {
-    env_def!("ENOMOTO_MIP_COMPSPLIT", "1")
+    env_def!("ENOMOTO_MIP_COMPSPLIT", "1f")
 }
 
 /// 成分分解を使うか (既定で使う。`ENOMOTO_MIP_COMPSPLIT=0` で前の形に戻す)
@@ -403,7 +403,7 @@ pub(crate) fn try_solve(p: &MipProblem, params: MipParams) -> Option<MipResult> 
     // スレッドが多ければ早く終わる)
     let mut ticks_left = wall_left(t0) * 1e9;
     let mut res: Vec<Option<MipResult>> = vec![None; k];
-    // 試作: 値に `f` があれば、成分を解き始める前に、解く成分 (代表) ごとに FJ2 を 1 回 (自然な単位: FJ2 が自分で止まるまで、外側の期限まで) 回し、
+    // 値に `f` があれば (2026-12-04 から既定 `1f`)、成分を解き始める前に、解く成分 (代表) ごとに FJ2 を 1 回 (自然な単位: FJ2 が自分で止まるまで、外側の期限まで) 回し、
     // 見つけた実行可能な点をその成分の暫定解 (成分の求解の開始解) にする。全成分にそろえば、その時点で全体の暫定解が組み上がる
     // (時間切れで解いていない成分が残っても、全体の解を返せる)。これがないと、各成分の FJ は成分の求解の始めに解を出すのに、全体の暫定解は
     // 最後の成分を解き始めるまでできない (cygnet の 1T 60 秒で 54.7 秒、analysis/hybrid_20261202 40 節)。新しい閾値なし。並べて解く `p` でも同じ

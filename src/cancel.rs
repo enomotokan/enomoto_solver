@@ -72,7 +72,7 @@ impl IterRace {
             turn: std::sync::Mutex::new(0),
             cv: std::sync::Condvar::new(),
             passed: AtomicBool::new(false),
-            cap_after_fail: env_str!("ENOMOTO_MIP_G5SEQ_SCALE_CAP").is_some_and(|v| v != "0"),
+            cap_after_fail: env_def!("ENOMOTO_MIP_G5SEQ_SCALE_CAP", "1").is_some(),
         };
         Arc::new(IterRace { done: [std::sync::atomic::AtomicU64::new(u64::MAX), std::sync::atomic::AtomicU64::new(u64::MAX)], stopped: [AtomicBool::new(false), AtomicBool::new(false)], baton: Some(b) })
     }
