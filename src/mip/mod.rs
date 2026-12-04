@@ -59,6 +59,7 @@ pub(crate) mod symdyn;
 pub(crate) mod cuts;
 pub(crate) mod separation;
 pub(crate) mod snfmodk;
+pub(crate) mod lassoagg;
 pub(crate) mod zerohalf;
 pub(crate) mod hnf;
 pub(crate) mod hnflat;
@@ -4432,6 +4433,10 @@ pub(crate) fn feas_fj_lmip_early_from(prob: &MipProblem, threads: usize, cap: f6
     // (analysis/hang_20261117/README.md)。`ENOMOTO_MIP_FEAS_EARLY_NO_DEADLINE` で見ない (直す前と同じ、切り分け用)
     // `ENOMOTO_MIP_PAR4` の `f` (既定、[`solver::par4`]): 2 本以上でも、1 本ごとに同じ手間の期限を置く (時間は 10 倍の安全網)
     let tk_f = ticks_on('f') && (threads == 1 || solver::par4('f'));
+    // `ENOMOTO_MIP_FEAS_EARLY_SPLIT` (2026-12-04 から既定、`=0` で以前の形。analysis/speedup_20261204 の 5 節): 2 本以上のとき、
+    // 1 本ごとの手間の期限を `cap / threads` にする (全体の手間は 1 本のときと同じ `cap`、スレッド数によらない)。
+    // 以前は 1 本ごとに `cap` を丸ごと持ち、全体の手間がスレッド数倍になっていた (fhnw-binpack4-4 は実行不能で、1 本 6.5 秒・4 本 35.7 秒)
+    let per_thread = if threads > 1 && env_def!("ENOMOTO_MIP_FEAS_EARLY_SPLIT", "1").is_some() { cap.max(0.0) / threads as f64 } else { cap.max(0.0) };
     let t_end = if tk_f {
         let safe = t0 + Duration::from_secs_f64(10.0 * cap.max(0.0));
         match deadline {
@@ -4541,8 +4546,8 @@ pub(crate) fn feas_fj_lmip_early_from(prob: &MipProblem, threads: usize, cap: f6
                         );
                     }
                 } else if t < n_fj {
-                    // `PAR4` の `f`: このスレッドの手間の期限 (1 本のときと同じ上限、連鎖の手も数える)
-                    let _tk_all = tk_f.then(|| crate::ticks::budget_guard(cap.max(0.0) * 1e9));
+                    // `PAR4` の `f`: このスレッドの手間の期限 (`per_thread`、連鎖の手も数える)
+                    let _tk_all = tk_f.then(|| crate::ticks::budget_guard(per_thread * 1e9));
                     let mut k = 0u64;
                     while !over() {
                         if fj_once(k) {
@@ -4554,7 +4559,7 @@ pub(crate) fn feas_fj_lmip_early_from(prob: &MipProblem, threads: usize, cap: f6
                     // `PAR4` の `f`: Local-MIP のスレッドも手間の期限で止める (連鎖の手の手間も数える)
                     lm_new()
                 } {
-                    let _tk_all = tk_f.then(|| crate::ticks::budget_guard(cap.max(0.0) * 1e9));
+                    let _tk_all = tk_f.then(|| crate::ticks::budget_guard(per_thread * 1e9));
                     let _tk_chain = (tk_f && env_str!("ENOMOTO_MIP_FEAS_EARLY_NO_CHAIN_TICKS").is_none()).then(localmip::count_chain_guard);
                     // Local-MIP は中でやり直し (restart) をするので、上限まで 1 本を回し続ける
                     // 試作 `ENOMOTO_MIP_ROBUST` のやり直し (`salt != 0`) では `slice` ごとに見つけたかを見る。1 本で回し続けると、
