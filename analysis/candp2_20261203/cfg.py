@@ -6,7 +6,7 @@ BUILD: 全分担をこのコミットの src でビルドして回す (run.py �
 - 片方のスレッドの数でしか道筋が変わらない候補は、そのスレッドの数だけで回す (ONLY)。
   ALNS_TREE0・G5SEQ_SCALE_CAP は 1T だけ (JJTM)、WAITPRUNE は 4T だけ (H7if、1T では何もしない)。
 - HYBRID 一式 combo7 (GU3W) と VBCLQ=eg は候補の腕に入れる (親の決定)。all は combo7 なし、allc7 は combo7 あり。
-- BUILD は HJZ2 の 1a607e6e13 (HYBRID の未引きの腕を乱数で選ぶ)・7bc64dbec (成分分解の記録の直し)・ea1154bdb1 (H7if の単体テストの直し)・c1326d674 (LCGPASS)・2171e67c3 (時間の上限の越えの直し 3 つ、GU3W 41 節)・9fd6e0f74 (SMS=p・WPROD の既定化) 以降。
+- BUILD は HJZ2 の 1a607e6e13 (HYBRID の未引きの腕を乱数で選ぶ)・7bc64dbec (成分分解の記録の直し)・ea1154bdb1 (H7if の単体テストの直し)・c1326d674 (LCGPASS)・2171e67c3 (時間の上限の越えの直し 3 つ、GU3W 41 節)・9fd6e0f74 (SMS=p・WPROD の既定化)・0b359d990 (ROWDOM のメモリと止め方の直し、NG9V、rowdom_mem_20261203) 以降。
 - CUTMARG は入れない (親の決定、P の下見で =1・=t とも既定より遅い)。"""
 BUILD = "PENDING"  # 計測を始める前に先端のコミットを入れる
 OBJSTEP = {"ENOMOTO_MIP_OBJSTEP_DEC": "1", "ENOMOTO_MIP_OBJINT": "hfcldr"}  # H7if、deep_triptim1_20261203 5・5.4・8 節 (親の決定: d・r も入れる、p は入れない)
