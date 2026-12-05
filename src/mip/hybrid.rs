@@ -199,6 +199,15 @@ pub(super) fn lcgnode(c: char) -> bool {
     V.get_or_init(|| env_str!("ENOMOTO_MIP_LCGNODE").filter(|v| !v.is_empty() && *v != "0" && *v != "off").map(|v| v.to_string())).as_deref().is_some_and(|v| c == '*' || v.contains(c))
 }
 
+/// 試作 `ENOMOTO_MIP_LCGSYM` (既定オフ、親の依頼・利用者の承認、analysis/lcg_20261202 29 節): 全体の LCG (根の定義域から作る `hy_lcg`) に
+/// 対称性を入れる ([`super::lcg::Engine::set_symmetry`])。ノードの下の LCG (`LCGNODE`) では使わない。値の文字:
+/// - `l`: π (LCG が初めて決めた順の列の並び) の辞書式の約束を伝播する。約束に頼る節は印を付けて LCG の中だけで使う。
+/// - `i`: 印のない学んだ節を生成元で写した節も足す (木にも渡す)。
+pub(super) fn lcgsym(c: char) -> bool {
+    static V: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    V.get_or_init(|| env_str!("ENOMOTO_MIP_LCGSYM").filter(|v| !v.is_empty() && *v != "0" && *v != "off").map(|v| v.to_string())).as_deref().is_some_and(|v| c == '*' || v.contains(c))
+}
+
 /// [`lcgbank`] の状態 (主のスレッドの外側の求解だけ)
 #[derive(Debug, Clone, Default)]
 pub(super) struct LcgBank {
