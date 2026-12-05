@@ -100,3 +100,7 @@
 - `ENOMOTO_MIP_G5SEQ_SCALE_CAP` の既定を `0` にした (`=1` で前の形、`=f` は試作)。
 - `ENOMOTO_MIP_G5SEQ_CONT` (4 節) は記録として既定オフのまま残す。上限が立っているとき (`G5SEQ_SCALE_CAP=1`) だけ働く。
 - 失うもの: chromaticindex512-7 1T が 146 → 180 秒 (3 節)。P (candp2 の 11 部品まとめて) では中立だった。
+- 確かめ (新しい既定、`triptim1.jsonl` の `newdef`):
+  - triptim1 1T は 228.9 / 231.2 / 232.7 秒で最適 (戻った)。
+  - check_default は全部一致 (ref_default.json は変わらない)。
+  - cargo test 462 通過。fuzz 7 本 (1T、`fuzz_capoff_t1.out`) 誤答 0。

@@ -12476,4 +12476,4 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
   - 上限で尺度の比べを止めて内点法 + クロスオーバーに切り替えると、根の頂点の端数が 599 本になる。上限なしでは尺度つきの写しが 75585 反復で解き、端数 2 本。
   - 内点法の方が速く着くので、「先に結論を出した方を採る」規則 (試作 `ENOMOTO_MIP_G5SEQ_CONT`、既定オフのまま残す) では取り戻せない。
 - 代わりに失うもの: chromaticindex512-7 1T が 146 → 180 秒。P (candp2 の 11 部品まとめて) では中立だった。
-- 確かめは analysis/regress_20261205/triptim1.md の 5 節。
+- 確かめ: triptim1 1T 228.9〜232.7 秒で最適。check_default 全部一致、cargo test 462 通過、fuzz 7 本 (1T) 誤答 0 (analysis/regress_20261205/triptim1.md の 5 節)。
