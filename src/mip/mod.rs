@@ -3466,7 +3466,7 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
                 }
                 skip
             };
-            // 試作 `ENOMOTO_MIP_PREMARG` の `s` (既定オフ、analysis/regress_20261205/kasai.md): `g` でかけ直しを飛ばすときも、疎化で 1 列以下に縮んだ行は
+            // `ENOMOTO_MIP_PREMARG` の `s` (2026-12-05 から既定、analysis/regress_20261205/kasai.md): `g` でかけ直しを飛ばすときも、疎化で 1 列以下に縮んだ行は
             // 境界に換えて消した疎化の後の問題を使う (かけ直しのうち、行の数だけで決まる安い部分。kasai は 462 行がこれで消え、根の LP が 1652 → 1190 行)
             let unit = if pm_skip && premarg('s') && el > 0 && scaling.d.iter().all(|&d| d == 1.0) { sparsify_unit_rows(&col_lo, &col_up, &is_int, &rows, &row_lo, &row_up) } else { None };
             if k == 0 || !use_it || pm_skip {
@@ -10598,12 +10598,12 @@ pub(crate) fn probrep_on() -> bool {
     env_str!("ENOMOTO_MIP_PROBREP").is_some_and(|v| v != "0")
 }
 
-/// `ENOMOTO_MIP_PREMARG` (2026-12-03 から既定 `rdg`、`=0`・`off` で使わない。利用者の承認、P の candp の `pre`。analysis/longpre_20261202): 前処理のかけ直し (疎化・双対の等式・プロービングの後のかけ直し・
+/// `ENOMOTO_MIP_PREMARG` (2026-12-03 から既定 `rdg`、2026-12-05 から既定 `rdgcvs` (analysis/regress_20261205/kasai.md 6 節)、`=rdg` で前の既定、`=0`・`off` で使わない。利用者の承認、P の candp の `pre`。analysis/longpre_20261202): 前処理のかけ直し (疎化・双対の等式・プロービングの後のかけ直し・
 /// 支配の固定の後など、同じ求解の前処理の中) で、前の回が成果 0 だった重い段を、その後の変化が「行の書き直しと列の範囲を狭めること」だけなら
 /// 回さない。[`probrep_on`] (列の状態が全く同じときだけ省く) を、列の範囲が狭まった場合へ広げたもの。値の文字:
 /// - `r`: プロービング ([`probe`]、中の同値の組の探索・列挙のループを含む)。前の回の含意・含意による境界はそのまま使う (狭めた問題でも成り立つ)。
 /// - `d`: 支配される 0-1 列の固定 ([`dominated_binary_fixings`])。前の回に固定が 0 (または少なくて捨てた) なら回さない。
-/// - `c`・`v`・`s` (試作、既定オフ、analysis/regress_20261205/kasai.md 6 節): `g` の疎化の後のかけ直しの判定の直し。`c` は手間の見込みを、かけ直しで回る段の
+/// - `c`・`v`・`s` (2026-12-05 から既定、analysis/regress_20261205/kasai.md 6 節): `g` の疎化の後のかけ直しの判定の直し。`c` は手間の見込みを、かけ直しで回る段の
 ///   記録の手間だけにする ([`represolve_cost`])。`v` は得の見込みに、疎化で非零 1 本以下に縮んだ行 (かけ直しで行ごと消える) の非零を足す。
 ///   `s` はかけ直しを飛ばしても、縮んだ行を境界に換えて消す ([`sparsify_unit_rows`])。
 /// - `f`: 確かめ用。`r` で、成果のあった回の含意も控えて使い回す (省く道を fuzz で通す。[`probrep_on`] の `f` と同じ)。
@@ -10632,7 +10632,7 @@ fn represolve_cost(prob: &MipProblem, submip: bool) -> f64 {
     premarg::records().iter().filter(|e| matches!(e.0, "reduce_round" | "quick_probe") || (e.0 == "probe" && !probe_skipped)).map(|e| e.1.max(0.0)).sum()
 }
 
-/// 試作 `ENOMOTO_MIP_PREMARG` の `s`: 疎化の後の行のうち、非零が 1 本以下の行を列の境界に換える。返り値は (下限, 上限, 残す行の印)。
+/// `ENOMOTO_MIP_PREMARG` の `s`: 疎化の後の行のうち、非零が 1 本以下の行を列の境界に換える。返り値は (下限, 上限, 残す行の印)。
 /// 非零 0 の行が破れる・境界が交差する (許容誤差 [`domain::FEASTOL`] を越えて) なら `None` (前の形 = 疎化する前の問題を使う)。
 /// 整数列の境界は許容誤差の内で切り上げ・切り捨てる ([`domain::Domain::tighten_lower`] と同じ丸め)
 fn sparsify_unit_rows(col_lo: &[f64], col_up: &[f64], is_int: &[bool], rows: &[Vec<(usize, f64)>], row_lo: &[f64], row_up: &[f64]) -> Option<(Vec<f64>, Vec<f64>, Vec<bool>)> {
@@ -10679,7 +10679,7 @@ fn sparsify_unit_rows(col_lo: &[f64], col_up: &[f64], is_int: &[bool], rows: &[V
 }
 
 pub(crate) fn premarg(c: char) -> bool {
-    env_def!("ENOMOTO_MIP_PREMARG", "rdg").is_some_and(|v| v.contains(c))
+    env_def!("ENOMOTO_MIP_PREMARG", "rdgcvs").is_some_and(|v| v.contains(c))
 }
 
 /// [`premarg`] の `g`: 段の手間 ([`premarg::cost_since`]: このスレッドの手間と、窓のスレッドの手間の和)
