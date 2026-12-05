@@ -10771,6 +10771,19 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let secs = if rem.is_finite() { rem.max(0.0) * tunable!("ENOMOTO_T_MIP_LCG2_FRAC", 0.5, f64) } else { 1.0 };
         // 根の定義域 (木の入口では最初のノードの分枝が当たっていることがあるので、写しを根まで戻して伝播し直す。そのまま探して
         // 「閉じた」を根に当てると、分枝した側だけの話を全体に広げてしまう)
+        // 試作 `LCGSYM` ([`super::hybrid::lcgsym`]) なら、対称性を入れた全体の探索役 (`hy_lcg`) を回す (fuzz で約束・写しを確かめるための入口)
+        if super::hybrid::lcgsym('*') {
+            if !self.hy_lcg_ensure() {
+                return;
+            }
+            let mut eng = self.hy_lcg.take().unwrap();
+            let out = self.lcg_engine_run(&mut eng, secs * 1e9, secs, u64::MAX);
+            self.hy_lcg = Some(eng);
+            if out.end == super::lcg::End::Closed {
+                self.dom.root_dead = true;
+            }
+            return;
+        }
         let mut dom = self.dom.clone();
         dom.reset_to_root(p);
         if !dom.propagate(p) {
