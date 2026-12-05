@@ -124,6 +124,8 @@ thread_local! {
     pub(super) static SUBMIP_CHILD: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     /// このスレッドで解いているサブ MIP の入れ子の深さ (元の問題は 0。[`Solver::solve_submip_problem`] で 1 つ増やす)。
     pub(super) static SUBMIP_DEPTH: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    /// `ENOMOTO_MIP_TREEFAST` の `z`: ZI round の行の活動量の作業用の配列 ([`Solver::zi_round`])
+    static ZI_ACT: std::cell::Cell<Vec<f64>> = const { std::cell::Cell::new(Vec::new()) };
     /// このスレッドで解いているサブ MIP では使わない `ENOMOTO_MIP_SUBMIP_HIGHS` の文字の印 ([`super::submip_hs_bit`] の和。
     /// `ENOMOTO_MIP_SUBMIP_HIGHS_TRIM`・`ENOMOTO_MIP_SUBMIP_HIGHS_RESTART`、[`Solver::hs_drop`])
     pub(super) static SUBMIP_HS_DROP: std::cell::Cell<u16> = const { std::cell::Cell::new(0) };
@@ -4270,9 +4272,22 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// 範囲で動かせるなら、近い整数 (両方動かせれば目的値の良い方) へ動かす、を変化がなくなるまで繰り返す。
     /// 連続列は動かさない。全部整数になったら試す。
     pub(super) fn zi_round(&mut self, x: &[f64]) -> bool {
+        // `ENOMOTO_MIP_TREEFAST` の `z` ([`super::solver::treefast`]): 行の活動量の配列をスレッドごとに使い回す (毎ノード作り直さない。値は同じ)
+        if super::solver::treefast('z') {
+            let mut act = ZI_ACT.with(|c| c.take());
+            let r = self.zi_round_with(x, &mut act);
+            ZI_ACT.with(|c| c.set(act));
+            return r;
+        }
+        self.zi_round_with(x, &mut Vec::new())
+    }
+
+    /// [`Self::zi_round`] の本体 (`act` は作業用、中身は捨てる)
+    fn zi_round_with(&mut self, x: &[f64], act: &mut Vec<f64>) -> bool {
         let p = self.p;
         let mut x = x.to_vec();
-        let mut act = vec![0.0f64; p.m];
+        act.clear();
+        act.resize(p.m, 0.0);
         for (i, r) in p.rows.iter().enumerate() {
             act[i] = r.iter().map(|&(j, a)| a * x[j]).sum();
         }
