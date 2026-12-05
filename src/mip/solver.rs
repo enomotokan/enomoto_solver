@@ -21165,12 +21165,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
             } else {
                 node.inh.clone()
             };
-            // 試作 `ENOMOTO_MIP_GAP1_FFADAPT`: 分枝の選択で記した列がこの分枝の列なら、その種類を子に付ける (強分岐などで別の列になったら 2)
-            let ff_cat = match self.ff_sel.take() {
-                Some((c, k)) if c == col => k,
-                Some(_) => 2,
-                None => 0,
-            };
+            // 試作 `ENOMOTO_MIP_GAP1_FFADAPT`: 分枝の選択で記した種類を子に付ける (同点の並びは強分岐で調べる順も決めるので、
+            // 強分岐で先頭と別の列になっても同じ種類に数える)
+            let ff_cat = self.ff_sel.take().map_or(0, |(_, k)| k);
             let mk = |c: BoundChange| {
                 let mut ch = node.changes.clone();
                 ch.extend_from_slice(&of_fixes);
@@ -24916,13 +24913,17 @@ impl<'a, L: MipLp> Solver<'a, L> {
         r
     }
 
-    /// 試作 `ENOMOTO_MIP_GAP1_FFADAPT` ([`ff_adapt`]): 同点の中で first fail が列を変えるとき、変えた形を使うか。割合は
-    /// (閉じた子 + 1) / (処理した子 + 2) (数が少ない間は 1/2 に寄る、ほかの試作の c と同じ数え方) で比べる。
-    /// - `b`: 列を変えた分枝の子の割合が、変えなかった分枝の子の割合を下回らない間だけ使う。
-    /// - `s`: 列を変えた分枝の子の割合が、「変えるはずだったが使わなかった」分枝の子の割合を上回る間だけ使う (同じ種類の同点どうしの比べ)。
+    /// 試作 `ENOMOTO_MIP_GAP1_FFADAPT` ([`ff_adapt`]): 同点の並びを first fail が変えるとき、変えた並びを使うか。
+    /// 種類 ([`OpenNode::ffc`]) 1 = 並べ替えて使った分枝、2 = 並びが変わらなかった分枝 (同点なしを含む)、3 = 並べ替えるはずだったが使わなかった分枝。
+    /// - `b`: (閉じた子 + 1) / (処理した子 + 2) (数が少ない間は 1/2 に寄る、ほかの試作の c と同じ数え方) で、1 の割合が 2 の割合を下回らない間だけ使う。
+    /// - `s`: 同じ数え方で、1 の割合が 3 の割合を上回る間だけ使う (同じ種類の同点どうしの比べ)。
+    /// - `e`: 閉じた子 / 処理した子 (生の割合) で、1 の割合が 2 の割合を上回る間だけ使う (閉じた子が出ていなければ上回らない)。
+    ///   1 の子がまだ処理されていない間は使う (効き目を一度は見る)。
     fn ff_adapt_use(&self) -> bool {
         let rate = |k: usize| (self.ffa[k][1] + 1) as f64 / (self.ffa[k][0] + 2) as f64;
+        let raw = |k: usize| self.ffa[k][1] as f64 / self.ffa[k][0].max(1) as f64;
         match ff_adapt() {
+            Some(m) if m.contains('e') => self.ffa[1][0] == 0 || raw(1) > raw(2),
             Some(m) if m.contains('s') => rate(1) > rate(3),
             Some(_) => rate(1) >= rate(2),
             None => true,
@@ -25074,8 +25075,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 self.ff_sel = Some((cands[0].0, 2));
             }
             if k > 1 && g1.contains('w') {
-                // 試作 `ENOMOTO_MIP_GAP1_FFADAPT` ([`ff_adapt`]): 並べ替える前の順を取っておき、列が変わるのに使わないと決めたら戻す
-                let orig: Option<Vec<(usize, f64, f64)>> = ff_adapt().is_some().then(|| cands[..k].to_vec());
+                // 試作 `ENOMOTO_MIP_GAP1_FFADAPT` ([`ff_adapt`]): 並べ替える前の順を取っておき、並びが変わるのに使わないと決めたら戻す
+                // (同点の並び全体が強分岐で調べる順を決めるので、先頭の列だけでなく並びが変わったかで分ける)
+                let orig: Vec<(usize, f64, f64)> = cands[..k].to_vec();
                 if self.ff_minlen.is_empty() {
                     self.ff_minlen = (0..self.p.n).map(|j| self.p.cols[j].iter().map(|&(i, _)| self.p.rows[i].len()).min().unwrap_or(usize::MAX) as u32).collect();
                 }
@@ -25094,18 +25096,17 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     let ml = &self.ff_minlen;
                     cands[..k].sort_by_key(|c| ml[c.0]);
                 }
-                let changed = cands[0].0 != first;
-                let cat = match orig {
-                    Some(o) if changed && !self.ff_adapt_use() => {
-                        cands[..k].copy_from_slice(&o);
-                        3
-                    }
-                    _ => {
-                        if changed { 1 } else { 2 }
-                    }
+                let reordered = cands[..k].iter().zip(&orig).any(|(a, b)| a.0 != b.0);
+                let cat = if reordered && ff_adapt().is_some() && !self.ff_adapt_use() {
+                    cands[..k].copy_from_slice(&orig);
+                    3
+                } else if reordered {
+                    1
+                } else {
+                    2
                 };
                 self.ff_sel = Some((cands[0].0, cat));
-                self.gap1_stats[5] += (cat == 1) as u64;
+                self.gap1_stats[5] += (cands[0].0 != first) as u64;
             }
             if k > 1 && !g1.contains('w') && (g1.contains('q') || g1.contains('f')) {
                 let (use_q, use_f) = (g1.contains('q'), g1.contains('f'));
@@ -37654,7 +37655,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             if super::pseudocost::gap1().contains('w') {
                 let f = &self.ffa;
                 eprintln!(
-                    "MIP: GAP1 FF (mode {:?}): children processed / closed infeasible: first fail changed the column {} / {}, unchanged {} / {}, changed but not used {} / {}",
+                    "MIP: GAP1 FF (mode {:?}): children processed / closed infeasible: first fail reordered the ties {} / {}, unchanged {} / {}, reordered but not used {} / {}",
                     ff_adapt(),
                     f[1][0],
                     f[1][1],

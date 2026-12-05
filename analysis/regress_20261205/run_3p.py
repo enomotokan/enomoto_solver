@@ -35,6 +35,7 @@ for name, d in PARTS.items():
 # 試作 ENOMOTO_MIP_GAP1_FFADAPT (neos-933966.md の提案 1、ff_adapt.md): b = 変えなかった分枝と比べる、s = 変えるはずだったが使わなかった分枝と比べる
 CFGS["ffb"] = {"ENOMOTO_MIP_GAP1_FFADAPT": "b"}
 CFGS["ffs"] = {"ENOMOTO_MIP_GAP1_FFADAPT": "s"}
+CFGS["ffe"] = {"ENOMOTO_MIP_GAP1_FFADAPT": "e"}  # e = 生の割合で、閉じた子が出て上回る間だけ
 
 
 def cfg_env(cfg):
