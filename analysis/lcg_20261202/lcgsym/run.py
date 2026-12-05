@@ -1,6 +1,6 @@
 """試作 ENOMOTO_MIP_LCGSYM (analysis/lcg_20261202 29 節) の比べ: python run.py 問題:秒,... 種,... [設定,...]
-設定: def (今の既定)、l (LCGSYM=l、π の辞書式の約束、さかのぼって印を付ける形)、lf (約束の葉の形)、i (LCGSYM=i、学んだ節の写し)、
-li・lif (約束と写しの両方)。1 スレッド。
+設定: def (今の既定)、l (LCGSYM=l、π の辞書式の約束、さかのぼって印を付ける形)、lf (約束の葉の形)、ld (約束の二本立て)、i (LCGSYM=i、学んだ節の写し)、
+li・lif・lid (約束と写しの両方)。1 スレッド。
 ENOMOTO_MIP_LOG つきで解き、ログは logs/ (gzip、コミットしない)。結果は res.jsonl に (同じ (問題, 設定, 種) は飛ばす)。
 環境変数 ENOMOTO_MIP_DEBUG_SOL はそのまま渡す (デバッグ解の確かめ)。"""
 import gzip, json, os, re, subprocess, sys, time
@@ -9,7 +9,8 @@ D = Path(__file__).resolve().parent
 WT = D.parents[2]
 (D / "logs").mkdir(exist_ok=True)
 CFG = {"def": {}, "l": {"ENOMOTO_MIP_LCGSYM": "l"}, "i": {"ENOMOTO_MIP_LCGSYM": "i"}, "li": {"ENOMOTO_MIP_LCGSYM": "li"},
-       "lf": {"ENOMOTO_MIP_LCGSYM": "lf"}, "lif": {"ENOMOTO_MIP_LCGSYM": "lif"}}
+       "lf": {"ENOMOTO_MIP_LCGSYM": "lf"}, "lif": {"ENOMOTO_MIP_LCGSYM": "lif"},
+       "ld": {"ENOMOTO_MIP_LCGSYM": "ld"}, "lid": {"ENOMOTO_MIP_LCGSYM": "lid"}}
 jobs = [(a, float(c)) for a, c in (x.split(":") for x in sys.argv[1].split(","))]
 seeds = [int(s) for s in sys.argv[2].split(",")]
 cfgs = sys.argv[3].split(",") if len(sys.argv) > 3 else list(CFG)

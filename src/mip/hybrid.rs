@@ -187,7 +187,7 @@ pub(super) fn lcgbank_fix(c: char) -> bool {
     env_def!("ENOMOTO_MIP_LCGBANK_FIX", "ac").is_some_and(|v| v.contains(c))
 }
 
-/// 試作 `ENOMOTO_MIP_LCGSHARE` (既定オフ、親の依頼・利用者の承認、analysis/lcg_20261202 の 36 節): 全体の LCG の探索役 (`hybrid_lcg_run` の
+/// 試作 `ENOMOTO_MIP_LCGSHARE` (既定オフ、親の依頼・利用者の承認、analysis/lcg_20261202 の 29 節): 全体の LCG の探索役 (`hybrid_lcg_run` の
 /// [`super::lcg::Engine`]) と木で学んだことを双方向に共有する (今は LCG → 木の節だけ)。LCG を呼ぶたびに、呼ぶ前に木から渡す。値の文字:
 /// - `c`: 木の衝突のプールの節 (大域的に正しいもの) のうち、前回から増えた分を LCG の学んだ節のプールに足す ([`super::lcg::Engine::import_clauses`])
 /// - `b`: 木の大域的な境界が変わっていれば、LCG の写しの始めを木の根の定義域に置き直す ([`super::lcg::Engine::reset_domain`])
@@ -206,8 +206,9 @@ pub(crate) fn lcgshare_diag() -> bool {
 }
 
 /// [`lcgshare_diag`] の数 (主のスレッドの最後の値): [LCG の秒 × 1000, LCG を引いた回数, 当たり, 渡した節, 置き直した回数, 渡した行 (最後),
-/// 渡した節が効いた (矛盾), 同 (締め付け), 渡した行が効いた (矛盾), 同 (締めた数)]
-pub(crate) static LCGSHARE_STATS: [std::sync::atomic::AtomicU64; 10] = [const { std::sync::atomic::AtomicU64::new(0) }; 10];
+/// 渡した節が効いた (矛盾), 同 (締め付け), 渡した行が効いた (矛盾), 同 (締めた数), LCG の通算の衝突, LCG が閉じた (1),
+/// 目的と打ち切りの行が矛盾した回数, 同 (締めた数)]
+pub(crate) static LCGSHARE_STATS: [std::sync::atomic::AtomicU64; 14] = [const { std::sync::atomic::AtomicU64::new(0) }; 14];
 
 /// 試作 `ENOMOTO_MIP_LCGNODE` (既定オフ、利用者の案・親の依頼、analysis/lcg_20261202 28 節): [`lcgbank`] の LCG を、取り分がたまったときの
 /// ノードの下で回す。持ち続ける探索役 (根の定義域から作る `hy_lcg`) に、ノードの整数列の境界のうち大域の境界より締まったものを仮定として渡し
@@ -227,6 +228,8 @@ pub(super) fn lcgnode(c: char) -> bool {
 /// - `i`: 印のない学んだ節を生成元で写した節も足す (木にも渡す)。
 /// - `f`: `l` の葉の形。約束で決まった値を解析でさかのぼらず、決定と同じ葉として節に残す (木の解析が対称性の固定を扱うのと同じ)。
 ///   学んだ節は印なしで木に渡せる (節は少し長くなる)。約束の矛盾そのものから学ぶ節だけは印付き。
+/// - `d`: `l` の二本立て。衝突ごとに解析を 2 通り行い、LCG の中ではさかのぼった強い節 (印付き) を使い、木には葉の形の節を渡す
+///   (印付きの節ごとに大域的に正しい対の節を持ち、木に渡す側の解析はそれでさかのぼる)。`f` と一緒なら `f`。
 pub(super) fn lcgsym(c: char) -> bool {
     static V: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
     V.get_or_init(|| env_str!("ENOMOTO_MIP_LCGSYM").filter(|v| !v.is_empty() && *v != "0" && *v != "off").map(|v| v.to_string())).as_deref().is_some_and(|v| c == '*' || v.contains(c))
