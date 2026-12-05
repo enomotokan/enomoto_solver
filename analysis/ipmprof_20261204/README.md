@@ -317,4 +317,11 @@
 
 ### 9.4 既定にした版の fuzz (fuzz_def.out)
 
-FUZZDEF
+| 組 | 1T | 4T |
+|---|---|---|
+| tiny 400・tiny2 400 | bad 0 | bad 0 |
+| vs_highs 300 | bad 0 | bad 0 |
+| objint 1000・objint2 1000 | bad 0 | bad 0 |
+| slack 1000・slack2 1000 | 食い違い 0 | 食い違い 0 |
+| LP 2000 (`ipm_crossover`、多前線法の下限 0) | bad 0 (既定のスレッドの数) | |
+| LP 2000 (`auto`、多前線法の下限 0) | bad 0 (既定のスレッドの数) | |
