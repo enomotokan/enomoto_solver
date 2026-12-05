@@ -206,8 +206,9 @@ pub(crate) fn lcgshare_diag() -> bool {
 }
 
 /// [`lcgshare_diag`] の数 (主のスレッドの最後の値): [LCG の秒 × 1000, LCG を引いた回数, 当たり, 渡した節, 置き直した回数, 渡した行 (最後),
-/// 渡した節が効いた (矛盾), 同 (締め付け), 渡した行が効いた (矛盾), 同 (締めた数)]
-pub(crate) static LCGSHARE_STATS: [std::sync::atomic::AtomicU64; 10] = [const { std::sync::atomic::AtomicU64::new(0) }; 10];
+/// 渡した節が効いた (矛盾), 同 (締め付け), 渡した行が効いた (矛盾), 同 (締めた数), LCG の通算の衝突, LCG が閉じた (1),
+/// 目的と打ち切りの行が矛盾した回数, 同 (締めた数)]
+pub(crate) static LCGSHARE_STATS: [std::sync::atomic::AtomicU64; 14] = [const { std::sync::atomic::AtomicU64::new(0) }; 14];
 
 /// 試作 `ENOMOTO_MIP_LCGNODE` (既定オフ、利用者の案・親の依頼、analysis/lcg_20261202 28 節): [`lcgbank`] の LCG を、取り分がたまったときの
 /// ノードの下で回す。持ち続ける探索役 (根の定義域から作る `hy_lcg`) に、ノードの整数列の境界のうち大域の境界より締まったものを仮定として渡し

@@ -2892,8 +2892,8 @@ pub(crate) fn solve_problem(p: &MipProblem, params: MipParams, use_presolve: boo
     if outer && hybrid::lcgshare_diag() {
         let v: Vec<u64> = hybrid::LCGSHARE_STATS.iter().map(|a| a.load(std::sync::atomic::Ordering::Relaxed)).collect();
         eprintln!(
-            "LCGSHARE: lcg_secs {:.2} pulls {} hits {} clauses_in {} resets {} rows_in {} clause_conf {} clause_tight {} row_conf {} row_tight {}",
-            v[0] as f64 / 1000.0, v[1], v[2], v[3], v[4], v[5], v[6], v[7], v[8], v[9]
+            "LCGSHARE: lcg_secs {:.2} pulls {} hits {} clauses_in {} resets {} rows_in {} clause_conf {} clause_tight {} row_conf {} row_tight {} lcg_conflicts {} lcg_closed {} obj_conf {} obj_tight {}",
+            v[0] as f64 / 1000.0, v[1], v[2], v[3], v[4], v[5], v[6], v[7], v[8], v[9], v[10], v[11], v[12], v[13]
         );
     }
     // `ENOMOTO_MIP_TREEFAST_CHECK` (analysis/effaudit_20261204): 新旧の形の食い違いの数 (一番外の求解の終わりに)
