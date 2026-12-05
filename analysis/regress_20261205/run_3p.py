@@ -32,6 +32,9 @@ PARTS["candp2y"] = {k: v for k, v in PARTS["candp2x"].items() if k != "ENOMOTO_M
 CFGS = {"tip": {}, "rev_all": {k: v for d in PARTS.values() for k, v in d.items()}}
 for name, d in PARTS.items():
     CFGS[f"rev_{name}"] = dict(d)
+# 試作 ENOMOTO_MIP_GAP1_FFADAPT (neos-933966.md の提案 1、ff_adapt.md): b = 変えなかった分枝と比べる、s = 変えるはずだったが使わなかった分枝と比べる
+CFGS["ffb"] = {"ENOMOTO_MIP_GAP1_FFADAPT": "b"}
+CFGS["ffs"] = {"ENOMOTO_MIP_GAP1_FFADAPT": "s"}
 
 
 def cfg_env(cfg):
