@@ -10923,9 +10923,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if super::hybrid::lcgsym('*') && !self.params.submip && self.pool_tid == 0 {
             let gens = super::SYM_ALL_GENS.with(|t| t.borrow().clone()).unwrap_or_default();
             if let Some(eng) = self.hy_lcg.as_mut() {
-                let k = eng.set_symmetry(self.p, &gens, super::hybrid::lcgsym('l'), super::hybrid::lcgsym('i'));
+                let k = eng.set_symmetry(self.p, &gens, super::hybrid::lcgsym('l'), super::hybrid::lcgsym('i'), super::hybrid::lcgsym('f'));
                 if self.params.verbose {
-                    eprintln!("MIP: LCGSYM: the global LCG uses {k} of {} generators (lex {}, images {})", gens.len(), super::hybrid::lcgsym('l'), super::hybrid::lcgsym('i'));
+                    eprintln!("MIP: LCGSYM: the global LCG uses {k} of {} generators (lex {}, images {}, leaf {})", gens.len(), super::hybrid::lcgsym('l'), super::hybrid::lcgsym('i'), super::hybrid::lcgsym('f'));
                 }
             }
         }

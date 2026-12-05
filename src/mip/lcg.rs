@@ -56,6 +56,9 @@ struct SymLex {
     bup: Vec<f64>,
     lex: bool,
     images: bool,
+    /// 葉の形 (`f`): 約束 (と印付きの節) で決まった変更を解析でさかのぼらず、決定と同じ葉として節に残す (木の解析がオービトープなどの
+    /// 対称性の固定を扱うのと同じ形)。学んだ節は大域的に正しいまま (印なし) で、木にも渡せる。約束の矛盾そのものから学ぶ節だけは印付き
+    leaf: bool,
 }
 
 impl SymLex {
@@ -471,7 +474,7 @@ impl Engine {
     /// 写しの始めの定義域を変えないものを使う。`lex` なら π の辞書式の約束を伝播し、`images` なら印のない学んだ節を写して足す。
     /// 作った直後 (まだ回していない探索役) にだけ呼ぶ。仮定つきの探索 ([`Self::solve_under`]) では使えない (core が約束に頼りうる)。
     /// 戻り値は使う生成元の数
-    pub fn set_symmetry(&mut self, p: &MipProblem, gens: &[Vec<usize>], lex: bool, images: bool) -> usize {
+    pub fn set_symmetry(&mut self, p: &MipProblem, gens: &[Vec<usize>], lex: bool, images: bool, leaf: bool) -> usize {
         let Some(d) = self.d.as_ref() else { return 0 };
         if !lex && !images {
             return 0;
@@ -503,6 +506,7 @@ impl Engine {
             bup,
             lex,
             images,
+            leaf,
         }));
         k
     }
@@ -774,6 +778,7 @@ impl Engine {
                 let obj_lim = u;
                 // 試作 `LCGSYM`: 印付きの行を遡ったか (学ぶ節が約束に頼るか)
                 let sym_used = std::cell::Cell::new(matches!(st, Start::SymLits(_)));
+                let sym_leaf = sym.as_deref().is_some_and(|s| s.leaf);
                 let lookup = |r: i32| -> Option<(Vec<(usize, f64)>, f64)> {
                     if r == OBJ_REASON {
                         return obj_lim.is_finite().then(|| (prm.obj.to_vec(), obj_lim));
@@ -781,6 +786,10 @@ impl Engine {
                     // 下駄より小さい番号は木の求解の表 (この探索役の表ではない): 遡らない
                     let row = super::domain::cut_reason_id(r).and_then(|i| i.checked_sub(TAG_OFF)).and_then(|i| table.get(i).cloned());
                     if row.as_ref().is_some_and(|rw| is_sym_row(rw.1)) {
+                        // 葉の形: さかのぼらない (変更の文字が節に残る)
+                        if sym_leaf {
+                            return None;
+                        }
                         sym_used.set(true);
                     }
                     row
@@ -1126,6 +1135,19 @@ impl Engine {
                     break 'main;
                 }
                 let c: Vec<Lit> = decs.iter().map(|&(k, _)| d.trail_entry(k)).map(|(j, up, v, _)| (j, up, v)).collect();
+                // 試作 `LCGSYM` の約束を伝播していれば、葉の値は約束の締めにも頼りうるので、決定の否定は印付きにする。
+                // 葉の形 (`f`) なら、約束・印付きの節で決まった変更も文字として足した節 (大域的に正しい、印なし) も作る (後戻りの前に集める)。
+                // 最後の決定を反対へ進める理由は、決定だけの否定 (約束に頼る、印付き) のまま
+                let sym_lex = sym.as_deref().is_some_and(|s| s.lex);
+                let full: Option<Vec<Lit>> = sym.as_deref().filter(|s| s.lex && s.leaf).map(|_| {
+                    let mut c2: Vec<Lit> = (base..d.stack_len())
+                        .map(|k| d.trail_entry(k))
+                        .filter(|&(_, _, _, r)| super::domain::cut_reason_id(r).and_then(|i| i.checked_sub(TAG_OFF)).and_then(|i| table.get(i)).is_some_and(|rw| is_sym_row(rw.1)))
+                        .map(|(j, up, v, _)| (j, up, v))
+                        .collect();
+                    c2.extend(c.iter().copied());
+                    c2
+                });
                 let (k_last, tlen) = *decs.last().unwrap();
                 heap_reinsert(&mut heap, p, &d, k_last, &act);
                 ai0 = 0;
@@ -1133,23 +1155,27 @@ impl Engine {
                 decs.pop();
                 table.truncate(tlen);
                 prop_pos = prop_pos.min(k_last);
-                // 試作 `LCGSYM` の約束を伝播していれば、葉の値は約束の締めにも頼りうるので、決定の否定は印付きにする
-                let leaf_marked = sym.as_deref().is_some_and(|s| s.lex);
-                if leaf_marked {
+                if sym_lex {
                     spool.add(&c, false);
                     out.sym[2] += 1;
                 } else {
                     pool.add(&c, false);
                 }
+                if let Some(f) = &full {
+                    pool.add(f, false);
+                }
+                // 木に渡す節: 約束がなければ決定の否定、葉の形なら文字を足した節。さかのぼる形 (印) では渡さない
+                let pass: Option<&Vec<Lit>> = if !sym_lex { Some(&c) } else { full.as_ref() };
                 if bounded_leaf && self.root {
                     // 根から始めた探索役で、良い解がないと示せた葉: 決定の否定は大域的に正しい
-                    if !tainted && !leaf_marked && c.len() <= prm.max_len {
-                        out.learned.push(c.clone());
+                    if let Some(pc) = pass.filter(|pc| !tainted && pc.len() <= prm.max_len) {
+                        out.learned.push(pc.clone());
                     }
                 } else {
                     tainted = true;
                     out.local_leaf += 1;
                 }
+                let leaf_marked = sym_lex;
                 let (j2, up2, v2) = *c.last().unwrap();
                 table.push(if leaf_marked { encode_sym(&c) } else { encode(&c) });
                 d.set_cut_tag(TAG_OFF + table.len() - 1);
@@ -1325,14 +1351,14 @@ mod tests {
     /// ここでは確かめられないが、約束の矛盾・印付きの節が数えられていることを見る)
     #[test]
     fn lcgsym_pigeonhole_closed() {
-        for (lex, images) in [(true, false), (false, true), (true, true)] {
+        for (lex, images, leaf) in [(true, false, false), (false, true, false), (true, true, false), (true, false, true), (true, true, true)] {
             let (p, gens) = php(5, 4, vec![0.0; 20]);
             let mut dom = Domain::new(&p);
             assert!(dom.propagate(&p));
             let prm = Params { budget_ticks: 1e12, deadline: None, max_len: 100, obj: &[], phase: vec![0.0; 20], stop: None, max_restarts: u64::MAX };
             let mut h = TestHost { p: &p, best: f64::INFINITY, step: 0.0, sols: 0 };
             let mut e = Engine::new(&p, &dom, prm.phase.clone(), true);
-            assert_eq!(e.set_symmetry(&p, &gens, lex, images), gens.len());
+            assert_eq!(e.set_symmetry(&p, &gens, lex, images, leaf), gens.len());
             let out = e.run(&p, None, &prm, &mut h);
             assert_eq!(out.end, End::Closed);
             assert_eq!(h.sols, 0);
@@ -1343,7 +1369,7 @@ mod tests {
     /// 目的が対称でない生成元 (巣 0 だけ費用 2) は使わない
     #[test]
     fn lcgsym_feasible_keeps_solution() {
-        for (lex, images) in [(true, false), (false, true), (true, true)] {
+        for (lex, images, leaf) in [(true, false, false), (false, true, false), (true, true, false), (true, false, true), (true, true, true)] {
             let (p, gens) = php(4, 4, vec![1.0; 16]);
             let obj: Vec<(usize, f64)> = (0..16).map(|j| (j, 1.0)).collect();
             let mut dom = Domain::new(&p);
@@ -1351,7 +1377,7 @@ mod tests {
             let prm = Params { budget_ticks: 1e12, deadline: None, max_len: 100, obj: &obj, phase: vec![1.0; 16], stop: None, max_restarts: u64::MAX };
             let mut h = TestHost { p: &p, best: f64::INFINITY, step: 0.5, sols: 0 };
             let mut e = Engine::new(&p, &dom, prm.phase.clone(), true);
-            assert_eq!(e.set_symmetry(&p, &gens, lex, images), gens.len());
+            assert_eq!(e.set_symmetry(&p, &gens, lex, images, leaf), gens.len());
             let out = e.run(&p, None, &prm, &mut h);
             assert_eq!(out.end, End::Closed);
             assert_eq!(h.best, 4.0);
@@ -1361,7 +1387,7 @@ mod tests {
         let dom = Domain::new(&p);
         let mut e = Engine::new(&p, &dom, vec![0.0; 16], true);
         // 鳩の入れ替え 3 本は目的を変えない。巣 0 と 1 の入れ替えは変える
-        assert_eq!(e.set_symmetry(&p, &gens, true, true), 5);
+        assert_eq!(e.set_symmetry(&p, &gens, true, true, false), 5);
     }
 
     /// 小さなナップサック (最大化を最小化に): 最適値を見つけ、打ち切りの下で閉じる
