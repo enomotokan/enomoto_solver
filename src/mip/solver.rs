@@ -10840,6 +10840,18 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if use_logic {
             self.logic = logic;
         }
+        // デバッグ解 (`ENOMOTO_MIP_DEBUG_SOL`) の確かめ: 打ち切りより良いデバッグ解があるのに閉じた・木に渡す節がそれを切る、なら知らせる
+        // (試作 `LCGSYM` の約束は印付きの節にしか入らないので、渡す節と「閉じた」はいつもデバッグ解を残すはず)
+        if self.dbg_on && !self.params.submip {
+            let lim = self.prune_limit();
+            if let Some(x) = DEBUG_SOL.with(|dd| dd.borrow().as_ref().filter(|xd| self.p.objective(xd) < lim - 1e-6).cloned()) {
+                let holds = |&(j, up, v): &super::conflict_pool::Lit| if up { x[j] <= v + 1e-6 } else { x[j] >= v - 1e-6 };
+                let cut = out.learned.iter().filter(|c| c.iter().all(holds)).count();
+                if cut > 0 || out.end == super::lcg::End::Closed || matches!(under, super::lcg::Under::Unsat { .. }) && assum.iter().all(holds) {
+                    eprintln!("MIP_DEBUG_SOL: the LCG lost the debug solution: {cut} passed clauses cut it, end {:?} (debug obj {}, prune limit {lim})", out.end, self.p.objective(&x));
+                }
+            }
+        }
         let mut added = 0usize;
         // 出所の印を付けて入れる (木で効いた分を数える。DIVENOGOOD の `mark_dive` と同じ形)
         self.lit_conflicts.mark_lcg = true;
@@ -10875,6 +10887,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 out.max_step
             );
         }
+        if self.params.verbose && super::hybrid::lcgsym('*') && out.sym != [0; 5] {
+            eprintln!(
+                "MIP: LCGSYM: lex tightenings {} lex conflicts {} marked clauses {} image clauses {} pi {} ({:?})",
+                out.sym[0], out.sym[1], out.sym[2], out.sym[3], out.sym[4], out.end
+            );
+        }
         (under, out)
     }
 
@@ -10884,6 +10902,17 @@ impl<'a, L: MipLp> Solver<'a, L> {
             return true;
         }
         self.hy_lcg = self.lcg_root_engine();
+        // 試作 `ENOMOTO_MIP_LCGSYM` ([`super::hybrid::lcgsym`]): 全体の探索役にだけ対称性を入れる (検出した生成元の全部を、問題と始めの定義域で
+        // 確かめ直して使う)。主のスレッドの外側の求解だけ
+        if super::hybrid::lcgsym('*') && !self.params.submip && self.pool_tid == 0 {
+            let gens = super::SYM_ALL_GENS.with(|t| t.borrow().clone()).unwrap_or_default();
+            if let Some(eng) = self.hy_lcg.as_mut() {
+                let k = eng.set_symmetry(self.p, &gens, super::hybrid::lcgsym('l'), super::hybrid::lcgsym('i'));
+                if self.params.verbose {
+                    eprintln!("MIP: LCGSYM: the global LCG uses {k} of {} generators (lex {}, images {})", gens.len(), super::hybrid::lcgsym('l'), super::hybrid::lcgsym('i'));
+                }
+            }
+        }
         self.hy_lcg.is_some()
     }
 
