@@ -84,6 +84,7 @@ pub enum ConflictSrc {
 }
 
 /// [`Domain::analyze_multi`] の始点: 伝播の矛盾、または破れている証明 `sum coefs x <= rhs`。
+#[derive(Clone, Copy)]
 pub enum ConflictStart<'a> {
     Src(ConflictSrc),
     Proof(&'a [(usize, f64)], f64),
@@ -128,6 +129,9 @@ pub struct Domain {
     /// 試作 `ENOMOTO_MIP_LIT_EXPLAIN=sig` (p2inf_20261119): 衝突解析 1 回で遡ってよいカットの写しの表の理由 (`CUT_REASON_BASE` 以下) の変更の数。
     /// 超えた分は理由のない外からの変更と同じ葉として扱う (遡れる変更に数えない)。既定は無制限
     pub cut_reason_budget: u64,
+    /// 試作 `LCGSYM` の葉の形・二本立て ([`super::lcg`]): カットの写しの表の理由で、解析の行の引き (`proofs`) が `None` を返す変更を、
+    /// 遡れない葉として扱う (既定の偽では遡れる変更に数え、引けなければ解析を打ち切る)。LCG の探索役の写しの定義域でだけ立てる
+    pub cut_none_leaf: bool,
     /// 試作 `ENOMOTO_MIP_PE_SIG` (analysis/slowm_20261119 §17.5): 衝突解析 1 回で遡ってよい双対証明の理由の変更の数 (既定は無制限)
     pub proof_reason_budget: u64,
     /// 試作 `ENOMOTO_MIP_LCGX` の `e` (analysis/lcg_20261202 12 節): 衝突解析で作る節を最小化する (理由が全部、節のより前の文字で
@@ -279,6 +283,7 @@ impl Domain {
             conflict: None,
             cur_reason: -1,
             cut_reason_budget: u64::MAX,
+            cut_none_leaf: false,
             proof_reason_budget: u64::MAX,
             minimize: false,
             final_mode: false,
@@ -1475,6 +1480,9 @@ impl Domain {
                     ok.insert(k);
                     return true;
                 }
+                return false;
+            }
+            if self.cut_none_leaf && proofs.is_some_and(|f| f(r).is_none()) {
                 return false;
             }
             if self.cut_reason_budget == u64::MAX {
