@@ -3475,7 +3475,11 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
                         if params.verbose {
                             eprintln!("MIP: presolve: PREMARG s: dropped {nk} rows shrunk to at most one column by the sparsify (as column bounds) without the re-presolve");
                         }
-                        Some(Presolved::Reduced { prob: MipProblem::from_rows(lo2, up2, cost, offset, sense_sign, is_int, rows2, rlo2, rup2), postsolve, scaling })
+                        // 列は同じなので、前処理が持ち越した衝突の組・含意による境界 (プロービングの結果) もそのまま渡す (実行可能な集合は同じ)
+                        let mut q2 = MipProblem::from_rows(lo2, up2, cost, offset, sense_sign, is_int, rows2, rlo2, rup2);
+                        q2.conflict_edges = prob.conflict_edges.clone();
+                        q2.implied_bounds = prob.implied_bounds.clone();
+                        Some(Presolved::Reduced { prob: q2, postsolve, scaling })
                     }
                     None => Some(Presolved::Reduced { prob, postsolve, scaling }),
                 }
