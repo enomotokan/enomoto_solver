@@ -306,6 +306,41 @@ fn chol_flops(c: &SymbolicCholesky<usize>) -> f64 {
     }
 }
 
+/// 診断 (`ENOMOTO_DEBUG_IPM` のときだけ、analysis/ipmprof_20261204): [`IpmKkt`] の数値分解・三角の代入・反復改良の `K x` の
+/// 回数と累計秒、1 回目の数値分解の秒。[`take_ipm_prof`] で取り出して 0 に戻す。既定の道筋では時刻を取らない
+#[derive(Clone, Copy, Default, Debug)]
+pub struct IpmProf {
+    pub n_factor: usize,
+    pub t_factor: f64,
+    pub t_factor_first: f64,
+    pub n_tri: usize,
+    pub t_tri: f64,
+    pub n_kx: usize,
+    pub t_kx: f64,
+}
+
+fn ipm_prof_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| env_str!("ENOMOTO_DEBUG_IPM").is_some())
+}
+
+thread_local! {
+    static IPM_PROF: std::cell::Cell<IpmProf> = const { std::cell::Cell::new(IpmProf { n_factor: 0, t_factor: 0.0, t_factor_first: 0.0, n_tri: 0, t_tri: 0.0, n_kx: 0, t_kx: 0.0 }) };
+}
+
+/// [`IpmProf`] を取り出して 0 に戻す (この内点法を回したスレッドの分)。
+pub fn take_ipm_prof() -> IpmProf {
+    IPM_PROF.with(|c| c.replace(IpmProf::default()))
+}
+
+fn ipm_prof_add(f: impl FnOnce(&mut IpmProf)) {
+    IPM_PROF.with(|c| {
+        let mut v = c.get();
+        f(&mut v);
+        c.set(v);
+    });
+}
+
 thread_local! {
     /// 計測用: 正規方程式の組み立てと数値分解の累計時間 (秒)。[`take_factor_prof`] で取り出して 0 に戻す。
     static FACTOR_PROF: std::cell::Cell<(f64, f64)> = const { std::cell::Cell::new((0.0, 0.0)) };
@@ -1989,14 +2024,26 @@ impl IpmKkt {
 
     /// 上段 `top`、下段 `-delta` で分解する。
     pub fn factor(&mut self, top: &[f64], delta: f64, mid_buf: &mut [f64]) -> bool {
-        match self {
+        let t0 = ipm_prof_on().then(std::time::Instant::now);
+        let ok = match self {
             IpmKkt::Normal(k) => k.factor(top, delta),
             IpmKkt::Aug(k) => {
                 mid_buf.fill(-delta);
                 k.factor(top, mid_buf);
                 true
             }
+        };
+        if let Some(t0) = t0 {
+            let dt = t0.elapsed().as_secs_f64();
+            ipm_prof_add(|p| {
+                if p.n_factor == 0 {
+                    p.t_factor_first = dt;
+                }
+                p.n_factor += 1;
+                p.t_factor += dt;
+            });
         }
+        ok
     }
 
     /// 反復改良付きで解く (`top`, `delta` は直近の分解のもの)。
@@ -2016,6 +2063,7 @@ impl IpmKkt {
         let refine = tunable!("ENOMOTO_T_IPM_REFINE_STEPS", refine, usize);
         for _ in 0..refine {
             // kx = K rhs
+            let t0 = ipm_prof_on().then(std::time::Instant::now);
             {
                 let (vx, vy) = rhs.split_at(n);
                 let (ox, oy) = kx.split_at_mut(n);
@@ -2027,6 +2075,13 @@ impl IpmKkt {
                 for i in 0..oy.len() {
                     oy[i] -= delta * vy[i];
                 }
+            }
+            if let Some(t0) = t0 {
+                let dt = t0.elapsed().as_secs_f64();
+                ipm_prof_add(|p| {
+                    p.n_kx += 1;
+                    p.t_kx += dt;
+                });
             }
             let mut nrm = 0.0f64;
             for i in 0..dim {
@@ -2053,9 +2108,17 @@ impl IpmKkt {
     }
 
     fn solve_plain(&mut self, a: &FaerCsr, at: &FaerCsr, rhs: &mut [f64]) {
+        let t0 = ipm_prof_on().then(std::time::Instant::now);
         match self {
             IpmKkt::Normal(k) => k.solve_in_place(a, at, rhs),
             IpmKkt::Aug(k) => k.solve_in_place(rhs),
+        }
+        if let Some(t0) = t0 {
+            let dt = t0.elapsed().as_secs_f64();
+            ipm_prof_add(|p| {
+                p.n_tri += 1;
+                p.t_tri += dt;
+            });
         }
     }
 }

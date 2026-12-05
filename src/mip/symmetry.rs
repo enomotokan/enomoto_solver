@@ -289,11 +289,79 @@ pub(crate) fn verify_perm(p: &MipProblem, perm: &[usize], row_counts: &std::coll
     verify(p, perm, row_counts)
 }
 
-/// 置換 `perm` が問題の対称性か確かめる。
+/// 置換 `perm` が問題の対称性か確かめる。`row_counts` は `p` の全部の行の [`row_hash`] の多重集合 (呼び手はみなそう作る)。
+/// `ENOMOTO_MIP_EFFFIX` の `v`: 置換が動かす列と、その列に触れる行だけで同じ判定をする ([`verify_moved`])。手間の数えは前と同じ名目の量
 fn verify(p: &MipProblem, perm: &[usize], row_counts: &std::collections::HashMap<u64, i64>) -> bool {
     add_work(p.nnz + p.m + p.n);
     VWORK.with(|c| c.set(c.get() + (p.nnz + p.m + p.n) as u64));
     LWORK.with(|c| c.set(c.get() + (p.nnz + p.m + p.n) as u64));
+    if super::efffix('v') && p.cols.len() == p.n {
+        let r = verify_moved(p, perm);
+        if super::efffix_check() {
+            let o = verify_all(p, perm, row_counts);
+            super::efffix_report('v', o == r, &|| format!("symmetry verify {o} vs {r}"));
+        }
+        return r;
+    }
+    verify_all(p, perm, row_counts)
+}
+
+/// [`verify`] の `v` の形: 動かない列は自分に写るので、列の比べは動く列だけ、行は動く列に触れる行の集合 R だけで、R の行のハッシュの多重集合と
+/// R の行を置換した行のハッシュの多重集合が等しいかを見る (R の外の行は自分に写るので、全部の行の多重集合の比べ [`verify_all`] と同じ判定)
+fn verify_moved(p: &MipProblem, perm: &[usize]) -> bool {
+    thread_local! {
+        static MARK: std::cell::RefCell<(Vec<u32>, u32)> = const { std::cell::RefCell::new((Vec::new(), 0)) };
+    }
+    let mut rows: Vec<usize> = Vec::new();
+    let ok = MARK.with(|mk| {
+        let mut mk = mk.borrow_mut();
+        let (mark, ep) = &mut *mk;
+        if mark.len() < p.m {
+            mark.resize(p.m, 0);
+        }
+        if *ep == u32::MAX {
+            mark.iter_mut().for_each(|x| *x = 0);
+            *ep = 0;
+        }
+        *ep += 1;
+        for j in 0..p.n {
+            let k = perm[j];
+            if k == j {
+                continue;
+            }
+            if p.cost[j] != p.cost[k] || p.col_lo[j] != p.col_lo[k] || p.col_up[j] != p.col_up[k] || p.is_int[j] != p.is_int[k] {
+                return false;
+            }
+            for &(i, _) in &p.cols[j] {
+                if mark[i] != *ep {
+                    mark[i] = *ep;
+                    rows.push(i);
+                }
+            }
+        }
+        true
+    });
+    if !ok {
+        return false;
+    }
+    let mut tmp: Vec<(usize, f64)> = Vec::new();
+    let mut ha: Vec<u64> = Vec::with_capacity(rows.len());
+    let mut hb: Vec<u64> = Vec::with_capacity(rows.len());
+    for &i in &rows {
+        tmp.clear();
+        tmp.extend_from_slice(&p.rows[i]);
+        ha.push(row_hash(p.row_lo[i], p.row_up[i], &mut tmp));
+        tmp.clear();
+        tmp.extend(p.rows[i].iter().map(|&(j, a)| (perm[j], a)));
+        hb.push(row_hash(p.row_lo[i], p.row_up[i], &mut tmp));
+    }
+    ha.sort_unstable();
+    hb.sort_unstable();
+    ha == hb
+}
+
+/// [`verify`] の前の形 (全部の列と全部の行で比べる)
+fn verify_all(p: &MipProblem, perm: &[usize], row_counts: &std::collections::HashMap<u64, i64>) -> bool {
     for j in 0..p.n {
         let k = perm[j];
         if p.cost[j] != p.cost[k] || p.col_lo[j] != p.col_lo[k] || p.col_up[j] != p.col_up[k] || p.is_int[j] != p.is_int[k] {
