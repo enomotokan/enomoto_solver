@@ -153,6 +153,93 @@ impl IterRace {
 
 }
 
+/// 試作 `ENOMOTO_MIP_G5SEQ_CONT` ([`crate::simplex::mip_lp`] の `solve_seq_ipm_ext`): 2 つの求解 (側 0・側 1、別々のスレッド) を、手間
+/// ([`crate::ticks::total_with_ipm`]、決定的) で交互に進め、先に結論を出した側を採る。遅れている側だけが進み、相手の手間を越えたら番を渡す
+/// (時刻に依らない)。結論を出した側は [`WorkRace::finish`] で印を付け、相手は次の [`is_cancelled`] で止まる
+pub struct WorkRace {
+    prog: [AtomicU64; 2],
+    alive: [AtomicBool; 2],
+    won: [AtomicBool; 2],
+    turn: std::sync::Mutex<usize>,
+    cv: std::sync::Condvar,
+}
+
+impl WorkRace {
+    /// 始めは側 `first` の番
+    pub fn new(first: usize) -> Arc<WorkRace> {
+        Arc::new(WorkRace {
+            prog: [AtomicU64::new(0), AtomicU64::new(0)],
+            alive: [AtomicBool::new(true), AtomicBool::new(true)],
+            won: [AtomicBool::new(false), AtomicBool::new(false)],
+            turn: std::sync::Mutex::new(first),
+            cv: std::sync::Condvar::new(),
+        })
+    }
+    /// 側 `side` が結論を出したか
+    pub fn won(&self, side: usize) -> bool {
+        self.won[side].load(Ordering::Acquire)
+    }
+    fn wait_turn(&self, side: usize) {
+        let o = 1 - side;
+        let mut t = self.turn.lock().unwrap();
+        while *t != side && self.alive[o].load(Ordering::Acquire) && !self.won[o].load(Ordering::Acquire) && !deadline_passed() {
+            t = self.cv.wait_timeout(t, std::time::Duration::from_millis(50)).unwrap().0;
+        }
+    }
+    fn pass_to(&self, side: usize) {
+        *self.turn.lock().unwrap() = side;
+        self.cv.notify_all();
+    }
+    /// 側 `side` の手間が `w`。相手が結論を出していれば止める (真)。相手がまだ動いていて、こちらが相手の手間を越えたら番を渡して待つ
+    fn over(&self, side: usize, w: u64) -> bool {
+        let o = 1 - side;
+        self.prog[side].store(w, Ordering::Release);
+        if self.won[o].load(Ordering::Acquire) {
+            return true;
+        }
+        if self.alive[o].load(Ordering::Acquire) && w > self.prog[o].load(Ordering::Acquire) {
+            self.pass_to(o);
+            self.wait_turn(side);
+        }
+        self.won[o].load(Ordering::Acquire)
+    }
+    /// 側 `side` が終わった (`concluded` なら結論を出した)。相手に番を渡す
+    pub fn finish(&self, side: usize, concluded: bool) {
+        if concluded && !self.won[1 - side].load(Ordering::Acquire) {
+            self.won[side].store(true, Ordering::Release);
+        }
+        self.alive[side].store(false, Ordering::Release);
+        self.pass_to(1 - side);
+    }
+}
+
+thread_local! {
+    static WORK_RACE: std::cell::RefCell<Option<(Arc<WorkRace>, usize, f64)>> = const { std::cell::RefCell::new(None) };
+}
+
+/// `f` を組 `r` の側 `side` として、このスレッドで解く (始める前に番を待つ)。終わったら `concluded(&結果)` で結論の印を付けて番を渡す
+pub fn with_work_race<R>(r: Arc<WorkRace>, side: usize, f: impl FnOnce() -> R, concluded: impl FnOnce(&R) -> bool) -> R {
+    r.wait_turn(side);
+    let base = crate::ticks::total_with_ipm();
+    let prev = WORK_RACE.with(|t| t.borrow_mut().replace((r.clone(), side, base)));
+    let out = f();
+    WORK_RACE.with(|t| *t.borrow_mut() = prev);
+    r.finish(side, concluded(&out));
+    out
+}
+
+#[inline]
+fn work_race_over() -> bool {
+    WORK_RACE.with(|t| {
+        let g = t.borrow();
+        let Some((r, side, base)) = g.as_ref() else { return false };
+        let w = (crate::ticks::total_with_ipm() - base).max(0.0) as u64;
+        let (r, side) = (r.clone(), *side);
+        drop(g);
+        r.over(side, w)
+    })
+}
+
 /// このスレッドの反復の手間の数え (始めからの差)
 fn lpit() -> u64 {
     crate::ticks::raw_one(crate::ticks::LPIT)
@@ -246,7 +333,7 @@ pub fn is_cancelled() -> bool {
     if YIELD_ON.with(|y| y.get()) {
         run_yield();
     }
-    TOKEN.with(|t| t.borrow().as_ref().is_some_and(|a| a.load(Ordering::Relaxed))) || deadline_passed() || (HALT_CANCELS.with(|h| h.get()) && halted()) || iter_race_over()
+    TOKEN.with(|t| t.borrow().as_ref().is_some_and(|a| a.load(Ordering::Relaxed))) || deadline_passed() || (HALT_CANCELS.with(|h| h.get()) && halted()) || iter_race_over() || work_race_over()
 }
 
 /// 合間の呼び口を止めておく見張り ([`suspend_yield`])

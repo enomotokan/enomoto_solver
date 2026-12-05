@@ -271,6 +271,14 @@ pub(crate) fn set_seq_ipm(on: bool) -> bool {
     SEQ_IPM.with(|c| c.replace(on))
 }
 
+/// 試作 `ENOMOTO_MIP_G5SEQ_CONT` (既定では使わない、`=1` で使う。analysis/regress_20261205/triptim1.md の 4 節): G5SEQ の上限に着いたら、内点法 +
+/// クロスオーバーだけに切り替えず、止めた二段解法の続きと手間で交互に回して先に結論を出した方を採る ([`TwoStageLp::seq_ipm_cont`])。
+/// triptim1 の 1 スレッドでは、二段解法が上限の 6.6 倍の反復で端数 2 本の頂点に着くのに、上限で内点法の端数 599 本の頂点に切り替わって
+/// 600 秒で解けなくなっていた。chromaticindex512-7 では内点法 + クロスオーバーが先に着く (上限の得を残す)
+pub(crate) fn g5seq_cont_on() -> bool {
+    env_str!("ENOMOTO_MIP_G5SEQ_CONT").is_some_and(|v| v != "0")
+}
+
 /// `ENOMOTO_MIP_G5SEQ` が有効か (既定で有効、`0`・`off` で無効)。
 pub(crate) fn g5seq_on() -> bool {
     env_def!("ENOMOTO_MIP_G5SEQ", "1").is_some()
@@ -2178,6 +2186,10 @@ impl TwoStageLp {
         };
         let t1 = std::time::Instant::now();
         let sc = self.ipm_scale();
+        // 試作 `ENOMOTO_MIP_G5SEQ_CONT` ([`g5seq_cont_on`]): 内点法 + クロスオーバーと、止めた二段解法の続きを手間で交互に回す
+        if !guarded && g5seq_cont_on() {
+            return self.seq_ipm_cont(lim, l, sc, debug, t0, t1);
+        }
         let pool = rayon::ThreadPoolBuilder::new().num_threads(1).thread_name(|i| format!("enomoto-mip-seqipm-{i}")).build();
         let ih = crate::cancel::inherit();
         let run = || {
@@ -2210,6 +2222,67 @@ impl TwoStageLp {
             return self.solve_once(lim);
         };
         user_log!("Root LP: the two-phase method hit the iteration cap {l}; took the interior-point method + crossover vertex ({:.2}s, G5SEQ)", t0.elapsed().as_secs_f64());
+        self.adopt_ipm_vertex(&x, duals, lim, debug, t0)
+    }
+
+    /// [`g5seq_cont_on`] の本体: G5SEQ の上限 `l` に着いた後、内点法 + クロスオーバー (側 0、標準形の写しで別スレッド) と、止めた二段解法
+    /// (尺度なし、このスレッド) の続き (側 1) を [`crate::cancel::WorkRace`] で手間 ([`crate::ticks::total_with_ipm`]) により交互に進め、
+    /// 先に結論を出した方を採る。どちらも結論を出せなければ二段解法を続ける (今と同じ)
+    fn seq_ipm_cont(&mut self, lim: &SolveLimits, l: u64, sc: Option<Arc<IpmScale>>, debug: bool, t0: std::time::Instant, t1: std::time::Instant) -> LpStatus {
+        let race = crate::cancel::WorkRace::new(0);
+        let std_c = self.std.clone();
+        let flags = sid::tl_flags();
+        let ih = crate::cancel::inherit();
+        let deadline = lim.deadline;
+        let conclusive = |st: &LpStatus| matches!(st, LpStatus::Optimal | LpStatus::Infeasible | LpStatus::Unbounded | LpStatus::ObjectiveBound);
+        let (st, got) = std::thread::scope(|s| {
+            let race2 = race.clone();
+            let (std_c, sc2) = (&std_c, sc.clone());
+            let h = s.spawn(move || {
+                let pool = rayon::ThreadPoolBuilder::new().num_threads(1).thread_name(|i| format!("enomoto-mip-seqcont-{i}")).build();
+                let run = || {
+                    sid::set_tl_flags(flags);
+                    let _ipm_work = crate::ticks::ipm_work_guard();
+                    sid::request_duals(true);
+                    let bound = crate::cancel::SharedBound::new(std_c.n_total, std_c.n_rows);
+                    let r = crate::cancel::with_work_race(
+                        race2.clone(),
+                        0,
+                        || crate::cancel::with_deadline(deadline, || crate::cancel::with_bound(Some(bound), || ih.run(|| ipm_crossover_run(std_c, sc2.as_deref())))),
+                        |r| r.as_ref().is_some_and(|r| r.status == Status::Optimal && r.x.is_some()),
+                    );
+                    let duals = sid::take_duals();
+                    sid::request_duals(false);
+                    r.filter(|r| r.status == Status::Optimal).and_then(|r| r.x).map(|x| (x, duals))
+                };
+                match &pool {
+                    Ok(p) => p.install(run),
+                    Err(_) => run(),
+                }
+            });
+            let st = crate::cancel::with_work_race(race.clone(), 1, || self.solve_once(lim), conclusive);
+            (st, h.join().ok().flatten())
+        });
+        let simplex_won = race.won(1);
+        if debug {
+            eprintln!(
+                "MIP G5SEQ cont: simplex hit the cap {l} at {:.3}s; then {} ({st:?}, ipm_crossover {}) after {:.3}s",
+                t1.duration_since(t0).as_secs_f64(),
+                if simplex_won { "the continued simplex won" } else if race.won(0) { "ipm_crossover won" } else { "no side concluded" },
+                if got.is_some() { "found a vertex" } else { "no vertex" },
+                t1.elapsed().as_secs_f64()
+            );
+        }
+        if simplex_won {
+            return st;
+        }
+        let Some((x, duals)) = got.filter(|_| race.won(0)) else {
+            if lim.deadline.is_some_and(|d| std::time::Instant::now() >= d) {
+                return LpStatus::TimeLimit;
+            }
+            return self.solve_once(lim);
+        };
+        user_log!("Root LP: the two-phase method hit the iteration cap {l}; the interior-point method + crossover concluded first against the continued two-phase method ({:.2}s, G5SEQ_CONT)", t0.elapsed().as_secs_f64());
         self.adopt_ipm_vertex(&x, duals, lim, debug, t0)
     }
 
