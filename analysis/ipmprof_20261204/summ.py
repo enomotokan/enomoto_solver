@@ -10,7 +10,7 @@ HERE = Path(__file__).resolve().parent
 
 
 def ours(r):
-    log = (HERE / "logs" / f"{r['problem']}_{r['tag']}.log").read_text(errors="replace")
+    log = (HERE / "logs" / f"{r['problem']}_{r['tag']}{r.get('suffix', '')}.log").read_text(errors="replace")
     ev = dict((k, v) for k, v in r.get("events", []))
     d = {"t": r.get("t"), "st": r.get("status")}
     m = re.findall(r"IPM kkt=(\w+) nnz\(A\)=(\d+) nnz\(L\)=(\d+) flops=([0-9.e+]+)", log)
@@ -46,7 +46,7 @@ def ours(r):
 
 
 def ipx(r):
-    log = (HERE / "logs" / f"{r['problem']}_{r['tag']}.log").read_text(errors="replace")
+    log = (HERE / "logs" / f"{r['problem']}_{r['tag']}{r.get('suffix', '')}.log").read_text(errors="replace")
     d = {"t": r.get("t"), "st": r.get("status"), "iters": r.get("ipm_iters"), "xo_iters": r.get("xo_iters"), "simplex_iters": r.get("simplex_iters")}
     it = re.findall(r"^\s+(\d+)\*?\s+[-0-9.e+]+\s+[-0-9.e+]+\s+[0-9.e+-]+\s+[0-9.e+-]+\s+[0-9.e+-]+\s+([0-9.]+)\s*$", log, re.M)
     if it:
@@ -89,7 +89,7 @@ for p in probs:
             print(f"| {p} | {r['tag'][4:]} | 失敗: {r['error'][:80]} |"); continue
         d = ours(r)
         other = d["ipm_total"] - d["setup"] - d["tf"] - d["tt"] - d["tk"] if "ipm_total" in d and "setup" in d else None
-        print(f"| {p} | {r['tag'][4:]} | {d['st']}{' (因子が大きすぎ)' if d.get('too_large') else ''} | {f(d['t'])} | {f(d.get('presolve'))} | {f(d.get('setup'))} ({f(d.get('metis'))}) | {d.get('kkt', '-')}{' 切替' + str(d['switch']) if d.get('switch', 0) > 0 else ''} | "
+        print(f"| {p} | {r['tag'][4:]}{r.get('suffix', '')} | {d['st']}{' (因子が大きすぎ)' if d.get('too_large') else ''} | {f(d['t'])} | {f(d.get('presolve'))} | {f(d.get('setup'))} ({f(d.get('metis'))}) | {d.get('kkt', '-')}{' 切替' + str(d['switch']) if d.get('switch', 0) > 0 else ''} | "
               f"{d.get('nnzL', 0) / 1e6:.1f}M | {d.get('flops', 0):.1e} | {d.get('iters', '-')} | {d.get('nf', '-')}/{f(d.get('tf'))} ({f(d.get('tf1'), 2)}) | {d.get('nt', '-')}/{f(d.get('tt'))} | {f(d.get('tk'))} | {f(other)} | {f(d.get('xo'))} ({d.get('xo_parts', '-')}) |")
 print("\n## HiGHS 1.15.1 IPX (run_crossover on、presolve 既定)\n")
 print("| 問題 | T | 状態 | 全体 | 前処理の後の大きさ (行x列x非零) | 密な列 | 反復 | 内点法の秒 (前処理の後) | クロスオーバー | 押し出し | クロスオーバーの状態 | 後の単体法の反復 |")
@@ -101,4 +101,4 @@ for p in probs:
         if "error" in r:
             print(f"| {p} | {r['tag'][3:]} | 失敗: {r['error'][:80]} |"); continue
         d = ipx(r)
-        print(f"| {p} | {r['tag'][3:]} | {d['st']} | {f(d['t'])} | {d.get('size', '-')} | {d.get('dense', '-')} | {d.get('iters')} | {f(d.get('ipm_wall'))} | {f(d.get('xo'))} | {d.get('pushes') or '-'} | {d.get('xo_st', '-')} | {d.get('simplex_iters')} |")
+        print(f"| {p} | {r['tag'][3:]}{r.get('suffix', '')} | {d['st']} | {f(d['t'])} | {d.get('size', '-')} | {d.get('dense', '-')} | {d.get('iters')} | {f(d.get('ipm_wall'))} | {f(d.get('xo'))} | {d.get('pushes') or '-'} | {d.get('xo_st', '-')} | {d.get('simplex_iters')} |")
