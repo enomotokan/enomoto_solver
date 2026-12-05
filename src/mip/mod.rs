@@ -142,6 +142,16 @@ pub(crate) fn lcg1(c: char) -> bool {
     V.get_or_init(|| env_str!("ENOMOTO_MIP_LCG1").map(|v| if v == "1" { "oirkwbl".to_string() } else { v.to_string() }).unwrap_or_default()).contains(c)
 }
 
+/// 試作 `ENOMOTO_MIP_LCGTBL` (既定オフ、`1` で使う。親の依頼、analysis/lcg_20261202 34 節): LCG の探索役 ([`lcg`]) が写しの始めまで戻す
+/// (再スタート・仮定つきの呼び出しの前後・節の取り込み・段の数え違いの安全網) ときに、理由の表を空にする。表の行を指すのは始めより上の
+/// 記録だけ (始めを決めるときに表を空にしている) なので、戻した後は 1 本も指されない。今までは、決定がないときに切り詰める長さを
+/// 「今の長さ」としていたため、根の段で積んだ理由の行が消えずに溜まり続けた (rocI-4-11 1T で 60 秒に 1.9 億本・14.7 GB、MEMCAP で打ち切り)。
+/// 探索の道筋は変えない (行の番号の振り直しだけ)
+pub(crate) fn lcgtbl() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| env_str!("ENOMOTO_MIP_LCGTBL").is_some_and(|v| v == "1"))
+}
+
 /// 試作 `ENOMOTO_MIP_LCGX` (既定オフ、analysis/lcg_20261202 12 節): LCG の探索役 ([`lcg`]) に Exact の案 c・e を定数なしの形で入れる。
 /// 値の文字 (`1` = `ce`):
 /// - `c`: 学んだ節の削除を、再スタートごとに順位 (使われた回数 + 1) / LBD の悪い半分を捨てる形にする ([`conflict_pool::LitConflictPool::reduce_rank`])
