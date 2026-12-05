@@ -10911,10 +10911,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 out.max_step
             );
         }
-        if self.params.verbose && super::hybrid::lcgsym('*') && out.sym != [0; 10] {
+        if self.params.verbose && super::hybrid::lcgsym('*') && out.sym != [0; 15] {
             eprintln!(
-                "MIP: LCGSYM: lex tightenings {} lex conflicts {} marked clauses {} image clauses {} pi {} image tightenings {} image conflicts {}; second analyses {} ({:.3}s) analysis {:.3}s; tree: image clauses passed {} used {}, LCG clauses passed {} used {} ({:?})",
+                "MIP: LCGSYM: lex tightenings {} lex conflicts {} marked clauses {} image clauses {} pi {} image tightenings {} image conflicts {}; second analyses {} ({:.3}s) analysis {:.3}s; lex prop {:.3}s image prop {:.3}s image make {:.3}s run {:.3}s, images used in LCG {}; tree: image clauses passed {} used {}, LCG clauses passed {} used {} ({:?})",
                 out.sym[0], out.sym[1], out.sym[2], out.sym[3], out.sym[4], out.sym[5], out.sym[6], out.sym[7], out.sym[8] as f64 * 1e-6, out.sym[9] as f64 * 1e-6,
+                out.sym[10] as f64 * 1e-6, out.sym[11] as f64 * 1e-6, out.sym[12] as f64 * 1e-6, out.sym[14] as f64 * 1e-6, out.sym[13],
                 self.lit_conflicts.img_stats[0], self.lit_conflicts.img_stats[1], self.lit_conflicts.lcg_stats[2], self.lit_conflicts.lcg_used_n, out.end
             );
         }
