@@ -159,6 +159,10 @@ pub enum Under {
     Unsat { core: Vec<Lit>, cutoff: Option<f64> },
     /// 予算 (手間・期限・止める合図) で止まった。状態は残り、続きから回せる
     Budget,
+    /// 試作 `LCGNODE` の cube の形 ([`Engine::set_cube_rule`]): 整数列を全部決めた葉を確かめられなかった。その枝を諦める節
+    /// (ノードの中だけで正しい) を足す代わりに、仮定の後の決定の前の部分 (cube、決定の文字の並び) を返して止める。
+    /// 呼び出し側は、ノードを cube と、その否定の分け (¬l1、l1∧¬l2、…) の分枝の列に分けて木に返す
+    Cube(Vec<Lit>),
 }
 
 /// 探索の結果
@@ -259,6 +263,8 @@ pub struct Engine {
     /// (列, 下限, 上限)。仮定・学んだ節 (大域的に正しい)・打ち切り値だけから出るので、仮定のノードの部分木で成り立つ (試作 `LCGNODE`)。
     /// 後戻りで仮定の段より下に戻るたびに取り直す (後の方が学んだ節の分だけ強い)
     under_snap: Option<Vec<(usize, f64, f64)>>,
+    /// 試作 `LCGNODE` の cube の形 (0 = 使わない、1 = 案 a、2 = 案 b。[`Engine::set_cube_rule`])
+    cube_rule: u8,
     /// 目的の伝播を使ったことがある (学んだ節が打ち切り値に頼りうる)
     obj_dep: bool,
 }
@@ -297,6 +303,7 @@ impl Engine {
             cutoff: f64::INFINITY,
             under: false,
             under_snap: None,
+            cube_rule: 0,
             obj_dep: false,
         }
     }
@@ -307,6 +314,23 @@ impl Engine {
     }
 
     /// 好む値を置き直す (暫定解が変わったとき、整数列だけ)
+    /// 試作 `LCGNODE` の cube の形を選ぶ。仮定つきの探索で、整数列を全部決めた葉を確かめられないとき ([`Leaf::Unknown`])、
+    /// 決定の否定 (ノードの中だけで正しい節) を足して続ける代わりに [`Under::Cube`] を返して止める。cube は仮定の後の決定の前の部分で、
+    /// どこまでにするかは決め打ちの段数を置かずに決める:
+    /// - 1 (案 a): 伝播で決定のほかに何かを決めた最後の段まで (その後の決定は何も伝えていないので、LP に任せても失うものが少ない)。
+    /// - 2 (案 b): 残りの自由な整数列の数が連続列の数以下になった最初の段まで (そこから先は連続の部分の方が大きく、LP の方が向く)。
+    ///   残りの自由な整数列は、葉では整数列が全部決まっているので、始めから葉までに変わった整数列から、その段までに変わったものを引いて数える。
+    /// どちらでも cube が空 (戻る段がない) なら、cube を返さず予算切れと同じに止める (節は足さない)
+    pub fn set_cube_rule(&mut self, r: u8) {
+        self.cube_rule = r;
+    }
+
+    /// ノードの中だけで正しい節 (確かめられない葉を外す決定の否定・解析で大域の節が作れなかったときの決定の否定) を足したか。
+    /// 足した後は、学ぶ節も仮定の下の矛盾 (`Under::Unsat`) もそれに頼りうるので、ほかのノード (仮定) では正しくない (試作 `LCGNODE`)
+    pub fn is_tainted(&self) -> bool {
+        self.tainted
+    }
+
     /// 直前の仮定つきの探索の、仮定の段の定義域で始めの定義域から締まった列 (列, 下限, 上限)。仮定のノードの部分木でだけ成り立つ
     /// (試作 `LCGNODE`)。仮定を全部置けなかった・仮定なしの呼び出しなら `None`
     pub fn take_under_bounds(&mut self) -> Option<Vec<(usize, f64, f64)>> {
@@ -752,6 +776,50 @@ impl Engine {
                         Leaf::Unknown => {
                             // 確かめられない葉: この枝は諦め、以後は閉じない
                             out.unknown_leaves += 1;
+                            // 試作 `LCGNODE` の cube の形: 節を足さずに cube を返して止める
+                            if self.cube_rule != 0 && !assum.is_empty() {
+                                let lev_end = |i: usize| if i + 1 < decs.len() { decs[i + 1].0 } else { d.stack_len() };
+                                let free: Vec<usize> = (0..decs.len())
+                                    .filter(|&i| {
+                                        let (j, up, v, _) = d.trail_entry(decs[i].0);
+                                        !aset.contains(&(j, up, v.to_bits()))
+                                    })
+                                    .collect();
+                                let cut = if self.cube_rule == 1 {
+                                    free.iter().rposition(|&i| lev_end(i) - decs[i].0 > 1).map_or(0, |k| k + 1)
+                                } else {
+                                    let n_cont = (0..p.n).filter(|&j| !p.is_int[j] && d.lo[j] < d.up[j]).count();
+                                    let mut seen = std::collections::HashSet::new();
+                                    let all: usize = d.changes_since(base).filter(|&(j, _, _)| p.is_int[j] && seen.insert(j)).count();
+                                    let mut seen2 = std::collections::HashSet::new();
+                                    let mut cut = free.len();
+                                    let mut pos = base;
+                                    for (k, &i) in free.iter().enumerate() {
+                                        let e = lev_end(i);
+                                        let touched = d.changes_since(pos).take(e - pos).filter(|&(j, _, _)| p.is_int[j] && seen2.insert(j)).count();
+                                        let _ = touched;
+                                        pos = e;
+                                        if all - seen2.len() <= n_cont {
+                                            cut = k + 1;
+                                            break;
+                                        }
+                                    }
+                                    cut
+                                };
+                                if cut > 0 {
+                                    let cube: Vec<Lit> = free[..cut]
+                                        .iter()
+                                        .map(|&i| {
+                                            let (j, up, v, _) = d.trail_entry(decs[i].0);
+                                            (j, up, v)
+                                        })
+                                        .collect();
+                                    under = Under::Cube(cube);
+                                } else {
+                                    under = Under::Budget;
+                                }
+                                break 'main;
+                            }
                             None
                         }
                     }
