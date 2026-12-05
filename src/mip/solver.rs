@@ -23945,6 +23945,21 @@ impl<'a, L: MipLp> Solver<'a, L> {
         own + shared + others
     }
 
+    /// `ENOMOTO_MIP_LCGBANK_FIX` の `w` ([`super::hybrid::lcgbank_fix`]): 開いたノード (今のノード `cur`、自分の待ち行列、共有の待ち行列) のうち、
+    /// 閉じたと分かるものの重み Σ 0.5^深さ。下界が刈りの上限以上か、分枝の境界が大域的な境界と矛盾するもの
+    fn lcg_closed_weight(&self, cur: &OpenNode) -> f64 {
+        let lim = self.prune_limit();
+        let (glo, gup) = (&self.dom.global_lo, &self.dom.global_up);
+        let wt = |lb: f64, ch: &[BoundChange], depth: usize| {
+            let dead = lb >= lim || ch.iter().any(|c| if c.upper { c.value < glo[c.col] - FEASTOL } else { c.value > gup[c.col] + FEASTOL });
+            if dead { 0.5f64.powi(depth.min(2000) as i32) } else { 0.0 }
+        };
+        let own = wt(cur.lower_bound, &cur.changes, cur.depth) + self.queue.iter().map(|n| wt(n.lower_bound, &n.changes, n.depth)).sum::<f64>();
+        let Some(pool) = &self.pool else { return own };
+        let shared: f64 = pool.inner.lock().unwrap().nodes.iter().map(|n| wt(n.lower_bound, &n.changes, n.depth)).sum();
+        own + shared
+    }
+
     /// reliability 分岐: 信頼できない候補は強分岐で評価し、スコア最大の列を選ぶ。
     /// 試作 `ENOMOTO_MIP_LCGBANK` ([`super::hybrid::lcgbank`]): 木のノードの区切りで呼ぶ。取り分 q × w × (根の後からの秒) から使った秒を
     /// 引いた貯えが、直前の 1 回の秒以上 (0 より大きい) なら、LCG の探索役を貯えの秒だけ回す
@@ -23963,11 +23978,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let lb = self.global_lower_bound();
         // `ENOMOTO_MIP_LCGBANK_FIX` の `c`: 開いたノードの重み (今のノードを含む)
         let fix_c = lcgbank_fix('c');
-        let w_open = if fix_c { self.lcg_open_weight(depth) } else { 0.0 };
+        // `w`・`t`: 守りの試作 (既定に含めない、33 節)
+        let (fix_w, fix_t) = (lcgbank_fix('w'), lcgbank_fix('t'));
+        let w_open = if fix_c || fix_w { self.lcg_open_weight(depth) } else { 0.0 };
         let Some(b) = self.lcgb.as_mut() else {
             let sig = self.global_sig();
             let p0 = super::hybrid::p0(self.p);
-            self.lcgb = Some(super::hybrid::LcgBank { t0: now, last_imp: now, z, lb, win_z: z, win_lb: lb, win_sig: sig, win_w: w_open, p0, ..Default::default() });
+            self.lcgb = Some(super::hybrid::LcgBank { t0: now, last_imp: now, z, lb, win_z: z, win_lb: lb, win_sig: sig, win_w: w_open, p0, win_t: now, ..Default::default() });
             return false;
         };
         if z != b.z || lb > b.lb {
@@ -24012,9 +24029,17 @@ impl<'a, L: MipLp> Solver<'a, L> {
             return false;
         }
         let secs = left.min(0.5 * self.secs_left());
+        // `t`: 最初の 1 回の秒 + 当たった回の秒の累計まで
+        let secs = match b.first_used {
+            Some(u1) if fix_t => secs.min(u1 + b.hit_secs),
+            _ => secs,
+        };
         if secs <= 0.0 {
             return false;
         }
+        // `w`: 直前の木の窓で減った開いた重みの速さと、LCG の前に閉じたと分かるノードの重み
+        let tree_rate = if fix_w { (b.win_w - w_open).max(0.0) / (now - b.win_t).max(f64::MIN_POSITIVE) } else { 0.0 };
+        let closed0 = if fix_w { self.lcg_closed_weight(node) } else { 0.0 };
         // 木の窓 (前の LCG の 1 回の後から今まで) の当たり: 暫定解か下界が良くなったか、大域的な境界が締まった
         let sig0 = self.global_sig();
         // `ENOMOTO_MIP_LCGBANK_FIX` の `c`: 開いたノードの重みが減った (証明が進んだ) のも当たり
@@ -24036,18 +24061,28 @@ impl<'a, L: MipLp> Solver<'a, L> {
         };
         let sig1 = self.global_sig();
         let hit = hit || sig1 != sig0;
+        // `w`: 当たりでも、閉じた重みの増えが木の窓の速さに届かなければ当たりにしない
+        let dw = if fix_w { self.lcg_closed_weight(node) - closed0 } else { 0.0 };
+        let hit = if fix_w { hit && dw > 0.0 && dw / used.max(f64::MIN_POSITIVE) >= tree_rate } else { hit };
         let z2 = self.incumbent.as_ref().map(|(z, _)| *z);
         let lb2 = self.global_lower_bound();
+        let t_end = self.start.elapsed().as_secs_f64();
         let b = self.lcgb.as_mut().unwrap();
         b.tree.record(tree_hit);
         b.lcg.record(hit);
         b.spent += used;
         b.last_used = used;
+        b.win_t = t_end;
+        if b.first_used.is_none() {
+            b.first_used = Some(used);
+        } else if hit {
+            b.hit_secs += used;
+        }
         b.win_z = z2;
         b.win_lb = lb2;
         b.win_sig = sig1;
         let _ = b;
-        if fix_c {
+        if fix_c || fix_w {
             let w1 = self.lcg_open_weight(depth);
             self.lcgb.as_mut().unwrap().win_w = w1;
         }
