@@ -2,7 +2,7 @@
 使い方: python run.py 出力.jsonl 時間の上限 印... -- 問題...
   印: ours<T> (当方 lp_solver="ipm_crossover"、T スレッド)、ipx<T> (HiGHS 1.15.1 の IPX、run_crossover on)、hipo<T> (HiGHS の HiPO)。
   当方は ENOMOTO_DEBUG_IPM・ENOMOTO_DEBUG_CROSSOVER・ENOMOTO_IPM_PROF を立て、stderr を logs/<問題>_<印>.log に残す。
-  HiGHS は presolve を既定 (on) のまま、ログを logs/<問題>_<印>.log に書く。
+  HiGHS は presolve を既定 (on) のまま、ログを logs/<問題>_<印>.log に書く。環境変数 HIGHS_DEV=1 で log_dev_level=1 (IPX の kktiter などを出す)。
   出力の 1 行: 問題・印・状態・目的値・経過秒・最大メモリ (maxrss_mb、MPS の読み込みを含む)・(当方) 節目の時刻 (_core.last_solve_events)・(HiGHS) 反復の数。
 済んだ (問題, 印) は飛ばす (2 時間の上限で止まったら同じコマンドで回し直す)。"""
 import json, os, subprocess, sys, time
@@ -38,6 +38,9 @@ h = highspy.Highs()
 h.setOptionValue("output_flag", True); h.setOptionValue("log_to_console", False); h.setOptionValue("log_file", sys.argv[4])
 h.setOptionValue("solver", sys.argv[5]); h.setOptionValue("run_crossover", "on")
 h.setOptionValue("threads", int(sys.argv[2])); h.setOptionValue("time_limit", float(sys.argv[3]))
+import os
+if os.environ.get("HIGHS_DEV"):
+    h.setOptionValue("log_dev_level", int(os.environ["HIGHS_DEV"]))  # 1: IPX の反復ごとの共役残差法の回数 (kktiter) と基底の入れ替え (pivots)
 h.readModel(sys.argv[1])
 t0 = time.time(); h.run(); t = time.time() - t0
 i = h.getInfo()
