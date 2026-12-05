@@ -41,6 +41,7 @@ h.setOptionValue("threads", int(sys.argv[2])); h.setOptionValue("time_limit", fl
 import os
 if os.environ.get("HIGHS_DEV"):
     h.setOptionValue("log_dev_level", int(os.environ["HIGHS_DEV"]))  # 1: IPX の反復ごとの共役残差法の回数 (kktiter) と基底の入れ替え (pivots)
+    h.setOptionValue("log_to_console", True)  # IPX の Debug は画面への出力にだけ出る (run.py が logs/<問題>_<印>.console に残す)
 h.readModel(sys.argv[1])
 t0 = time.time(); h.run(); t = time.time() - t0
 i = h.getInfo()
@@ -72,6 +73,8 @@ for p in probs:
             so, se = "", "TIMEOUT"
         if kind == "ours":
             log.write_text(se)
+        elif os.environ.get("HIGHS_DEV"):
+            log.with_suffix(".console").write_text(so)
         rec = {"problem": p, "tag": tag, "wall": round(time.time() - t0, 2)}
         if SUF:
             rec["suffix"] = SUF
