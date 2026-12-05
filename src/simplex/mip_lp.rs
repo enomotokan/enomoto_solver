@@ -1096,6 +1096,10 @@ impl TwoStageLp {
 
     fn rebuild(&mut self) {
         sid::xcount("n_rebuild");
+        // 診断 `ENOMOTO_MIP_NODEPROF` (analysis/effaudit_20261204): 標準形を作り直した回数と行の非零の数
+        if crate::mip::nodeprof::on() {
+            crate::mip::nodeprof::count("lp_rebuild", self.rows.iter().map(|r| r.len() as u64).sum());
+        }
         self.lu_cache = None;
         let (std, sigma) = Self::build_std(self.n, &self.rows, &self.row_lo, &self.row_up, &self.cost, &self.lo, &self.up, &self.shift);
         self.std = std;

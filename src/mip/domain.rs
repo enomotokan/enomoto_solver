@@ -390,6 +390,19 @@ impl Domain {
     }
 
     /// 根の状態 (記録を全部巻き戻した境界) を返す。
+    /// [`Self::root_bounds`] を、渡した配列に書く (配列を使い回す。`ENOMOTO_MIP_TREEFAST` の `r`)
+    pub fn root_bounds_into(&self, lo: &mut Vec<f64>, up: &mut Vec<f64>) {
+        lo.clone_from(&self.lo);
+        up.clone_from(&self.up);
+        for c in self.stack.iter().rev() {
+            if c.upper {
+                up[c.col] = c.old;
+            } else {
+                lo[c.col] = c.old;
+            }
+        }
+    }
+
     pub fn root_bounds(&self) -> (Vec<f64>, Vec<f64>) {
         let (mut lo, mut up) = (self.lo.clone(), self.up.clone());
         for c in self.stack.iter().rev() {
@@ -463,6 +476,11 @@ impl Domain {
 
     /// 列 `j` の境界を `old` から `new` に変えたときの活動量の更新。
     fn update_activity(&mut self, p: &MipProblem, j: usize, upper: bool, old: f64, new: f64) {
+        self.update_activity_mark(p, j, upper, old, new, true);
+    }
+
+    /// [`Self::update_activity`] で、`mark` が偽なら行を伝播の待ち行列に積まない (戻しの終わりで待ち行列を全部捨てる [`Self::backtrack_to`] 用)
+    fn update_activity_mark(&mut self, p: &MipProblem, j: usize, upper: bool, old: f64, new: f64, mark: bool) {
         ACT_WORK.with(|w| w.set(w.get() + p.cols[j].len() as u64 + 1));
         crate::ticks::add(crate::ticks::PROP, p.cols[j].len() as u64 + 1);
         CHG_COUNT.with(|w| w.set(w.get() + 1));
@@ -493,7 +511,9 @@ impl Domain {
                     self.max_inf[i] += 1;
                 }
             }
-            self.mark_row(i);
+            if mark {
+                self.mark_row(i);
+            }
         }
     }
 
@@ -641,6 +661,12 @@ impl Domain {
     /// 記録を `pos` まで巻き戻す (境界と活動量を戻し、矛盾の印を消す)。
     pub fn backtrack_to(&mut self, p: &MipProblem, pos: usize) {
         self.low_water = self.low_water.min(pos);
+        // 診断 `ENOMOTO_MIP_NODEPROF` (analysis/effaudit_20261204): 戻した変更の数とその列の非零の数
+        if super::nodeprof::on() && self.stack.len() > pos {
+            super::nodeprof::count("dom_undo", (self.stack.len() - pos) as u64);
+            super::nodeprof::count("dom_undo_nnz", self.stack[pos..].iter().map(|c| p.cols[c.col].len() as u64).sum());
+        }
+        let tf_b = super::solver::treefast('b');
         while self.stack.len() > pos {
             let c = self.stack.pop().unwrap();
             let cur = if c.upper { self.up[c.col] } else { self.lo[c.col] };
@@ -649,7 +675,8 @@ impl Domain {
             } else {
                 self.lo[c.col] = c.old;
             }
-            self.update_activity(p, c.col, c.upper, cur, c.old);
+            // `ENOMOTO_MIP_TREEFAST` の `b`: 行を待ち行列に積まない (下で待ち行列を全部捨てるので、積んでも使われない)
+            self.update_activity_mark(p, c.col, c.upper, cur, c.old, !tf_b);
             self.mark_changed(c.col);
         }
         self.infeasible = false;
