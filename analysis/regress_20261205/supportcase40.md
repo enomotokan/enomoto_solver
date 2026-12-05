@@ -68,6 +68,30 @@ rel240b・rel240c の集計 (res_s*.jsonl) の 0.2.1 の版 (v021_t4) でも、4
 - oldA1 は 4/4、oldA2 は 2/4。原因は oldA1 (ALNS_TREE0・SUBFIX_SAME・G5SEQ_SCALE_CAP・RHBUDGET_SUB・VBCLQ・LSBOOST・COMPSPLIT) の側が濃い。oldA2 も base (0/4) よりは解けているので、2 本の差はぶれの幅に入る。
 - 次に oldA1 を分ける。oldA1a = ALNS_TREE0・SUBFIX_SAME・RHBUDGET_SUB (木の中の部分 MIP)、oldA1b = G5SEQ_SCALE_CAP・VBCLQ・LSBOOST・COMPSPLIT。同じ種 4 つで回す (run6.cmd)。
 
+## oldA1 を分けた回 (種 4・6・8・9、run6)
+
+| 種 | oldA1a (ALNS_TREE0・SUBFIX_SAME・RHBUDGET_SUB) | oldA1b (G5SEQ_SCALE_CAP・VBCLQ・LSBOOST・COMPSPLIT) |
+|---|---|---|
+| 4 | 時間切れ | 503.5 |
+| 6 | 534.8 | 464.5 |
+| 8 | 時間切れ | 450.2 |
+| 9 | 428.2 | 574.0 |
+
+oldA1b が 4/4、oldA1a が 2/4。
+
+## 原因: VBCLQ の g (VB01 の変種を当たり続ける間だけ回す、candp2 で既定 eg に)
+
+ログを全部の回で見ると、組は VBCLQ の値で 2 つにきれいに分かれる (前処理の LP probing の前の行 `VBCLQ e: before the LP probing, bound ...`)。
+
+- VBCLQ=eg (base・oldB・oldA1a・oldA2): VB01 の 1 本目の変種 (loose, best) が 41265.3 を出し、2 本目 (loose, worst) のサブ MIP が良くしなかったので、g の打ち切りで残りの変種を飛ばす。LP probing の前の解は 41265.3 (最適 24256.3 より 70% 上)。0.5〜0.8 秒。
+- VBCLQ=e (oldA・oldA1・oldA1b・old_all): 4 本目の変種 (tight, best) まで回り、24397.9 (最適の 0.6% 上) を出す。8〜12 秒。
+- どの種・どの組でも同じ値になる (前処理の中で、木の順によらない)。
+- 解けた数: VBCLQ=e の組は 20 本中 19 本、VBCLQ=eg の組は 20 本中 9 本。
+
+g の打ち切りは「1 本外れたら止める」で、この問題では外れた変種の後に当たる変種がある (コードの注にある splice1k1 の「解が出るまでは回す」と同じ形が、解が出た後にも起きる)。
+
+確かめとして、先端から VBCLQ=e だけを戻した組 vbclq_e を種 4・6・8・9 で回している (run7.cmd)。
+
 ## 直しの案
 
 今の材料では、決まった 1 つの部分を戻す・直す根拠はない。確かめるなら、次の順にする。
