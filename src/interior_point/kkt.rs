@@ -2368,6 +2368,8 @@ mod mf_variants {
                 for seq in [false, true] {
                     let mut a = make();
                     a.set_variant(pack_bw, false, 0, 128, par_flops, seq_flops);
+                    a.set_stream(false);
+                    a.set_pool_grow(false);
                     let mut b = make();
                     b.set_variant(pack_bw, false, 0, 128, par_flops, seq_flops);
                     b.set_stream(true);
