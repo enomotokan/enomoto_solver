@@ -14,7 +14,7 @@ CFG = {"def": {}, "l": {"ENOMOTO_MIP_LCGSYM": "l"}, "i": {"ENOMOTO_MIP_LCGSYM": 
 jobs = [(a, float(c)) for a, c in (x.split(":") for x in sys.argv[1].split(","))]
 seeds = [int(s) for s in sys.argv[2].split(",")]
 cfgs = sys.argv[3].split(",") if len(sys.argv) > 3 else list(CFG)
-OUT = D / "res.jsonl"
+OUT = D / os.environ.get("LCGSYM_RES", "res.jsonl")  # 計時つきの走りは LCGSYM_RES=res_t.jsonl・LCGSYM_TAG=t で分ける
 done = set()
 if OUT.exists():
     for l in OUT.read_text().splitlines():
@@ -29,7 +29,7 @@ for p, tl in jobs:
                 continue
             env = {k: v for k, v in os.environ.items() if not k.startswith("ENOMOTO_") or k == "ENOMOTO_MIP_DEBUG_SOL"}
             env.update(CFG[c], ENOMOTO_MIP_THREADS="1", ENOMOTO_T_MIP_SEED=str(seed), ENOMOTO_MIP_LOG="1")
-            log = D / "logs" / f"{p}_{c}_s{seed}.log"
+            log = D / "logs" / f"{p}_{c}_s{seed}{os.environ.get('LCGSYM_TAG', '')}.log"
             t0 = time.time()
             with open(log, "w") as f:
                 pr = subprocess.run([sys.executable, str(WT / "scripts/run_miplib_benchmark.py"), "--worker-ours", str(WT / ".miplib_cache" / f"{p}.mps"),

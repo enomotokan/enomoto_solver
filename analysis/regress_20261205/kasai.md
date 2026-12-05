@@ -185,3 +185,12 @@ bash analysis/regress_20261205/run_kasai.sh <名札> <スレッド数> <種> 600
 - まだ見ていないもの:
   - G 集合 (64 問、300 秒) と P の 58 問の全体は回していない。
   - `c` は疎化の後のかけ直しを回す側に倒すことがある (nursesched)。重い問題でかけ直しが増えないかは、G 集合で確かめるのがよい。
+
+## 7. 既定化 (2026-12-05、利用者の判断)
+
+- `ENOMOTO_MIP_PREMARG` の既定を `rdg` → `rdgcvs` にした (`=rdg` で前の既定、`=0`・`off` で切る)。
+- 確かめ
+  - cargo test 462 通過。
+  - check_default は既定・`=rdg` とも 6 問一致した (ref_default.json は変わらない)。
+  - fuzz 7 本 (既定) は 1T・4T とも誤答 0 (`pfix/fuzz_default_t1.out`・`pfix/fuzz_default_t4.out`)。
+- docs/improvement_history.md に節を足した。
