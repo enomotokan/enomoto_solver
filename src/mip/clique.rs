@@ -51,7 +51,22 @@ impl CliqueGraph {
     #[allow(clippy::too_many_arguments)]
     pub fn build_with_stop(n: usize, rows: &[Vec<(usize, f64)>], row_lo: &[f64], row_up: &[f64], binary: &[bool], lo: &[f64], up: &[f64], extra: &[(u32, u32)], stop: &dyn Fn() -> bool) -> Option<Self> {
         let _fc = super::pretime::fine("clq_build");
-        let mut adj: Vec<HashSet<u32>> = vec![HashSet::new(); 2 * n];
+        // `ENOMOTO_MIP_EFFFIX` の `c`: 隣接を Vec に積み、最後に並べ替えて重複を除く (出力は昇順・重複なしで、HashSet の形と同じ)。
+        // 確かめ (`ENOMOTO_MIP_EFFFIX_CHECK`) では両方に積んで比べる
+        let fast = super::efffix('c');
+        let check = fast && super::efffix_check();
+        let mut adj: Vec<HashSet<u32>> = if !fast || check { vec![HashSet::new(); 2 * n] } else { Vec::new() };
+        let mut adjv: Vec<Vec<u32>> = if fast { vec![Vec::new(); 2 * n] } else { Vec::new() };
+        let mut ins = |a: u32, b: u32| {
+            if fast {
+                adjv[a as usize].push(b);
+                adjv[b as usize].push(a);
+            }
+            if !fast || check {
+                adj[a as usize].insert(b);
+                adj[b as usize].insert(a);
+            }
+        };
         let clqrow = clqrow_on();
         let mut crows: Vec<Vec<u32>> = Vec::new();
         for (k, &(a, b)) in extra.iter().enumerate() {
@@ -62,8 +77,7 @@ impl CliqueGraph {
             if ja == jb || ja >= n || jb >= n || !binary[ja] || !binary[jb] || lo[ja] == up[ja] || lo[jb] == up[jb] {
                 continue;
             }
-            adj[a as usize].insert(b);
-            adj[b as usize].insert(a);
+            ins(a, b);
         }
         for (i, r) in rows.iter().enumerate() {
             if i % 64 == 0 && stop() {
@@ -126,8 +140,7 @@ impl CliqueGraph {
                         if lits[u].1 / 2 == lits[v].1 / 2 {
                             continue;
                         }
-                        adj[lits[u].1 as usize].insert(lits[v].1);
-                        adj[lits[v].1 as usize].insert(lits[u].1);
+                        ins(lits[u].1, lits[v].1);
                         edges += 1;
                         if edges >= max_row_edges() {
                             break 'outer;
@@ -136,14 +149,28 @@ impl CliqueGraph {
                 }
             }
         }
-        let adj = adj
-            .into_iter()
-            .map(|s| {
-                let mut v: Vec<u32> = s.into_iter().collect();
+        let old = |adj: Vec<HashSet<u32>>| -> Vec<Vec<u32>> {
+            adj.into_iter()
+                .map(|s| {
+                    let mut v: Vec<u32> = s.into_iter().collect();
+                    v.sort_unstable();
+                    v
+                })
+                .collect()
+        };
+        let adj = if fast {
+            for v in adjv.iter_mut() {
                 v.sort_unstable();
-                v
-            })
-            .collect();
+                v.dedup();
+            }
+            if check {
+                let o = old(adj);
+                super::efffix_report('c', o == adjv, &|| format!("clique graph: {} vs {} edges", o.iter().map(|v| v.len()).sum::<usize>(), adjv.iter().map(|v| v.len()).sum::<usize>()));
+            }
+            adjv
+        } else {
+            old(adj)
+        };
         let mut lit_crows: Vec<Vec<u32>> = if crows.is_empty() { Vec::new() } else { vec![Vec::new(); 2 * n] };
         for (r, l) in crows.iter().enumerate() {
             for &u in l {
