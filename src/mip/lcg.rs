@@ -329,6 +329,9 @@ pub struct Out {
     pub sym: [u64; 15],
     /// 試作 `LCGSYM` の `i`: 学んだ節を写した節のうち木に渡すもの (`learned` とは別。木で効いた数を分けて数えるため)
     pub learned_img: Vec<Vec<Lit>>,
+    /// 試作 `LCGFJ` ([`Engine::set_fj01`]): [0-1 列を全部決め切った点に着いた数, 残りを探した数 ([`Host::search01`]), そこで出た解の数,
+    /// 探した秒 (µs)]
+    pub fj: [u64; 4],
 }
 
 /// 探索の入力
@@ -372,6 +375,11 @@ pub trait Host {
     fn on_solution(&mut self, x: &[f64]);
     /// 連続列のある葉 (整数列が全部決まった定義域) の確かめ
     fn leaf(&mut self, d: &Domain) -> Leaf;
+    /// 試作 `LCGFJ`: 0-1 列が全部決まった定義域 `d` (0-1 でない整数列・連続列は残る) で、残りの列を局所探索で探す (秒の上限 `cap`)。
+    /// 見つけた実行可能解を返す。探すだけで、見つからなくても何も示さない
+    fn search01(&mut self, _d: &Domain, _cap: f64) -> Option<Vec<f64>> {
+        None
+    }
 }
 
 /// 探索の状態 (呼ぶたびに予算の分だけ続きから回す。学んだ節・活動度・phase を持ち続ける)
@@ -409,6 +417,10 @@ pub struct Engine {
     under_snap: Option<Vec<(usize, f64, f64)>>,
     /// 試作 `LCGNODE` の cube の形 (0 = 使わない、1 = 案 a、2 = 案 b。[`Engine::set_cube_rule`])
     cube_rule: u8,
+    /// 試作 `LCGFJ` ([`Engine::set_fj01`]): 0 = 使わない、1 = 0-1 列を先に決める、2 = それに加えて 0-1 列を決め切った点で残りを探す
+    fj01: u8,
+    /// 試作 `LCGFJ`: 前に残りを探してから LCG が探索に使った秒 (呼び出しをまたいで足す。次に探す秒の上限)
+    fj_credit: f64,
     /// 目的の伝播を使ったことがある (学んだ節が打ち切り値に頼りうる)
     obj_dep: bool,
     /// 試作 `ENOMOTO_MIP_LCGSHARE` の `p` ([`Engine::set_rows`]): 木から受け取った行 `Σ a x <= 右辺` (係数, 定数, 目的の証明か)。
@@ -465,6 +477,8 @@ impl Engine {
             under: false,
             under_snap: None,
             cube_rule: 0,
+            fj01: 0,
+            fj_credit: 0.0,
             obj_dep: false,
             rows: std::sync::Arc::new(Vec::new()),
             row_cols: std::sync::Arc::new(Vec::new()),
@@ -575,6 +589,14 @@ impl Engine {
     /// - 2 (案 b): 残りの自由な整数列の数が連続列の数以下になった最初の段まで (そこから先は連続の部分の方が大きく、LP の方が向く)。
     ///   残りの自由な整数列は、葉では整数列が全部決まっているので、始めから葉までに変わった整数列から、その段までに変わったものを引いて数える。
     /// どちらでも cube が空 (戻る段がない) なら、cube を返さず予算切れと同じに止める (節は足さない)
+    /// 試作 `LCGFJ` (analysis/lcg_20261202 32 節): `mode` 1 なら、決定で 0-1 列 (整数で問題の範囲が [0, 1] の中) を先に選ぶ
+    /// (0-1 列が全部決まってから、0-1 でない整数列を選ぶ。探索の範囲は変えない)。2 なら、それに加えて、矛盾なく 0-1 列を全部決め切った
+    /// 点で一度、残りの列を [`Host::search01`] で探す。見つからなくても節は学ばず、そのまま 0-1 でない整数列の決定へ進む (閉じる力は変わらない)。
+    /// 探す秒の上限は、前に探してから LCG が使った秒 (探す秒は LCG の秒を越えない) と期限までの残りの小さい方。仮定つきの探索 (LCGNODE) では探さない
+    pub fn set_fj01(&mut self, mode: u8) {
+        self.fj01 = mode;
+    }
+
     pub fn set_cube_rule(&mut self, r: u8) {
         self.cube_rule = r;
     }
@@ -760,11 +782,11 @@ impl Engine {
         let _ = n;
         if self.closed {
             let u = Under::Unsat { core: Vec::new(), cutoff: (self.obj_dep).then_some(self.cutoff) };
-            return (Out { end: End::Closed, learned: Vec::new(), conflicts: 0, decisions: 0, restarts: 0, solutions: 0, unknown_leaves: 0, proof_leaves: 0, local_anal: 0, local_leaf: 0, max_step: 0.0, prop_halts: 0, sym: [0; 15], learned_img: Vec::new() }, u);
+            return (Out { end: End::Closed, learned: Vec::new(), conflicts: 0, decisions: 0, restarts: 0, solutions: 0, unknown_leaves: 0, proof_leaves: 0, local_anal: 0, local_leaf: 0, max_step: 0.0, prop_halts: 0, sym: [0; 15], learned_img: Vec::new(), fj: [0; 4] }, u);
         }
         // 試作 `LCGSYM`: 約束に頼る締め・節があるので、仮定の core は正しくない。仮定つきでは回さない
         if !assum.is_empty() && self.sym.is_some() {
-            return (Out { end: End::Timeout, learned: Vec::new(), conflicts: 0, decisions: 0, restarts: 0, solutions: 0, unknown_leaves: self.unknown_leaves, proof_leaves: 0, local_anal: 0, local_leaf: 0, max_step: 0.0, prop_halts: 0, sym: [0; 15], learned_img: Vec::new() }, Under::Budget);
+            return (Out { end: End::Timeout, learned: Vec::new(), conflicts: 0, decisions: 0, restarts: 0, solutions: 0, unknown_leaves: self.unknown_leaves, proof_leaves: 0, local_anal: 0, local_leaf: 0, max_step: 0.0, prop_halts: 0, sym: [0; 15], learned_img: Vec::new(), fj: [0; 4] }, Under::Budget);
         }
         let t0 = crate::ticks::total();
         let mut d = self.d.take().expect("the engine domain");
@@ -776,6 +798,10 @@ impl Engine {
         ipool.mark_img = true;
         let img_used0 = ipool.img_stats[1];
         let t_run = std::time::Instant::now();
+        // 試作 `LCGFJ`: 0-1 列の印 (問題の範囲で決める)、この呼び出しで LCG が探索に使った秒の区切りの始め、残りを探した段 (決定の数)
+        let bin: Vec<bool> = if self.fj01 != 0 { (0..p.n).map(|j| p.is_int[j] && p.col_lo[j] >= 0.0 && p.col_up[j] <= 1.0).collect() } else { Vec::new() };
+        let mut fj_seg = std::time::Instant::now();
+        let mut fj_mark: Option<usize> = None;
         let mut sym = self.sym.take();
         // 印付きの表の行の文字の符号 (探索役の節と同じ形で、右辺を [`SYM_MARK`] にする)
         let encode_sym = |c: &[Lit]| -> (Vec<(usize, f64)>, f64) { (c.iter().map(|&(j, up, _)| (j, if up { -1.0 } else { 1.0 })).collect(), f64::from_bits(SYM_MARK)) };
@@ -792,7 +818,7 @@ impl Engine {
         let mut restart_i = self.restart_i;
         let mut next_restart = self.next_restart;
         let c0 = self.conflicts;
-        let mut out = Out { end: End::Timeout, learned: Vec::new(), conflicts: c0, decisions: 0, restarts: 0, solutions: 0, unknown_leaves: self.unknown_leaves, proof_leaves: 0, local_anal: 0, local_leaf: 0, max_step: 0.0, prop_halts: 0, sym: [0; 15], learned_img: Vec::new() };
+        let mut out = Out { end: End::Timeout, learned: Vec::new(), conflicts: c0, decisions: 0, restarts: 0, solutions: 0, unknown_leaves: self.unknown_leaves, proof_leaves: 0, local_anal: 0, local_leaf: 0, max_step: 0.0, prop_halts: 0, sym: [0; 15], learned_img: Vec::new(), fj: [0; 4] };
         // 表の行: 文字の側を係数の符号で (上限の文字は負)、右辺は負の NaN (探索役の節の印。`explain_change` が同じ列の文字も説明に入れる)
         let encode = |c: &[Lit]| -> (Vec<(usize, f64)>, f64) { (c.iter().map(|&(j, up, _)| (j, if up { -1.0 } else { 1.0 })).collect(), -f64::NAN) };
         let cutoff = self.cutoff;
@@ -1336,13 +1362,71 @@ impl Engine {
             }
             // 決定: 活動度の最も高い自由な整数列 (同じなら番号の小さい方)
             // (山の先頭から固定された列を外し、最初の自由な列。走査と同じ列になる)
-            let best: Option<usize> = loop {
+            // 試作 `LCGFJ`: 0-1 でない自由な整数列は脇に置いて 0-1 列を先に選ぶ (脇に置いた列は山に戻す)
+            let mut held: Vec<usize> = Vec::new();
+            let mut best: Option<usize> = loop {
                 match heap.top() {
                     None => break None,
-                    Some(j) if d.lo[j] < d.up[j] => break Some(j),
+                    Some(j) if d.lo[j] < d.up[j] => {
+                        if !bin.is_empty() && !bin[j] {
+                            held.push(j);
+                            heap.pop(&act);
+                            continue;
+                        }
+                        break Some(j);
+                    }
                     Some(_) => heap.pop(&act),
                 }
             };
+            if !bin.is_empty() {
+                for &j in &held {
+                    heap.insert(j, &act);
+                }
+                if fj_mark.is_some_and(|m| decs.len() < m) {
+                    fj_mark = None;
+                }
+                if best.is_none() && !held.is_empty() {
+                    // 0-1 列を矛盾なく全部決め切った (0-1 でない整数列が残る)
+                    if fj_mark.is_none() {
+                        fj_mark = Some(decs.len());
+                        out.fj[0] += 1;
+                        if self.fj01 >= 2 && assum.is_empty() {
+                            let now = std::time::Instant::now();
+                            let credit = self.fj_credit + now.duration_since(fj_seg).as_secs_f64();
+                            let cap = prm.deadline.map_or(credit, |dl| credit.min(dl.saturating_duration_since(now).as_secs_f64()));
+                            let got = if cap > 0.0 {
+                                out.fj[1] += 1;
+                                let x = host.search01(&d, cap);
+                                out.fj[3] += now.elapsed().as_micros() as u64;
+                                self.fj_credit = 0.0;
+                                fj_seg = std::time::Instant::now();
+                                x
+                            } else {
+                                None
+                            };
+                            if let Some(x) = got {
+                                // 解: 暫定解にするかは呼び出し側。打ち切りが締まれば、次の周の目的の伝播で矛盾する
+                                out.fj[2] += 1;
+                                out.solutions += 1;
+                                host.on_solution(&x);
+                                for (k, &v) in x.iter().enumerate() {
+                                    if p.is_int[k] {
+                                        phase[k] = v;
+                                    }
+                                }
+                                continue;
+                            }
+                        }
+                    }
+                    best = loop {
+                        match heap.top() {
+                            None => break None,
+                            Some(j) if d.lo[j] < d.up[j] => break Some(j),
+                            Some(_) => heap.pop(&act),
+                        }
+                    };
+                }
+            }
             let Some(j) = best else {
                 // 葉: 整数列が全部決まった
                 let mut bounded_leaf = false;
@@ -1525,6 +1609,7 @@ impl Engine {
         self.spool = spool;
         out.sym[13] = ipool.img_stats[1] - img_used0;
         out.sym[14] = t_run.elapsed().as_micros() as u64;
+        self.fj_credit += fj_seg.elapsed().as_secs_f64();
         self.ipool = ipool;
         out.sym[4] = sym.as_ref().map_or(0, |s| s.pi.len() as u64);
         self.sym = sym;
@@ -1596,6 +1681,64 @@ mod tests {
         }
         fn leaf(&mut self, _d: &Domain) -> Leaf {
             Leaf::Unknown
+        }
+    }
+
+    /// 試作 `LCGFJ` の試し用: 残りを探すと、0-1 でない整数列を下限から順に上げて最初に実行可能な点を返す (列 `y` は 1 本だけ)
+    struct FjHost<'a> {
+        t: TestHost<'a>,
+        y: usize,
+        calls: usize,
+    }
+
+    impl Host for FjHost<'_> {
+        fn limit(&self) -> f64 {
+            self.t.limit()
+        }
+        fn on_solution(&mut self, x: &[f64]) {
+            self.t.on_solution(x);
+        }
+        fn leaf(&mut self, d: &Domain) -> Leaf {
+            self.t.leaf(d)
+        }
+        fn search01(&mut self, d: &Domain, _cap: f64) -> Option<Vec<f64>> {
+            self.calls += 1;
+            let mut x = d.lo.clone();
+            let mut v = d.lo[self.y];
+            while v <= d.up[self.y] {
+                x[self.y] = v;
+                if self.t.p.is_feasible(&x, 1e-9) {
+                    return Some(x);
+                }
+                v += 1.0;
+            }
+            None
+        }
+    }
+
+    /// 試作 `LCGFJ`: 0-1 列 a, b, c と一般の整数 y ∈ [0, 5]。min -5a - 4b - 3c - y st 2a + 3b + c + y <= 6。最適は a = b = c = 1, y = 0 (-12)。
+    /// 0-1 列を先に決める形 (1)・決め切った点で探す形 (2) とも、最適を見つけて閉じる (探して見つからない点でも節を学ばずに進む)
+    #[test]
+    fn lcgfj_closes_with_optimum() {
+        let n = 4;
+        let p = MipProblem::from_rows(vec![0.0; n], vec![1.0, 1.0, 1.0, 5.0], vec![-5.0, -4.0, -3.0, -1.0], 0.0, 1.0, vec![true; n], vec![vec![(0, 2.0), (1, 3.0), (2, 1.0), (3, 1.0)]], vec![f64::NEG_INFINITY], vec![6.0]);
+        let mut dom = Domain::new(&p);
+        assert!(dom.propagate(&p));
+        let obj: Vec<(usize, f64)> = vec![(0, -5.0), (1, -4.0), (2, -3.0), (3, -1.0)];
+        for mode in [1u8, 2] {
+            let prm = Params { budget_ticks: 1e12, deadline: None, max_len: 100, obj: &obj, phase: vec![0.0; n], stop: None, max_restarts: u64::MAX };
+            let mut h = FjHost { t: TestHost { p: &p, best: f64::INFINITY, step: 1.0, sols: 0 }, y: 3, calls: 0 };
+            let mut e = Engine::new(&p, &dom, vec![0.0; n], true);
+            e.set_fj01(mode);
+            let out = e.run(&p, None, &prm, &mut h);
+            assert_eq!(out.end, End::Closed, "mode {mode}");
+            assert_eq!(h.t.best, -12.0, "mode {mode}");
+            assert!(out.fj[0] > 0, "mode {mode}: 0-1 complete points {:?}", out.fj);
+            if mode == 2 {
+                assert!(h.calls > 0 && out.fj[1] as usize == h.calls);
+            } else {
+                assert_eq!(h.calls, 0);
+            }
         }
     }
 

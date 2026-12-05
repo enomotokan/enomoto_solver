@@ -235,6 +235,16 @@ pub(super) fn lcgsym(c: char) -> bool {
     V.get_or_init(|| env_str!("ENOMOTO_MIP_LCGSYM").filter(|v| !v.is_empty() && *v != "0" && *v != "off").map(|v| v.to_string())).as_deref().is_some_and(|v| c == '*' || v.contains(c))
 }
 
+/// 試作 `ENOMOTO_MIP_LCGFJ` (既定オフ、親の依頼・利用者の承認、analysis/lcg_20261202 32 節): 全体の LCG の決定を 0-1 列から先にし、
+/// 0-1 列を全部決め切った点で残り (0-1 でない整数列・連続列) を局所探索で探す ([`super::lcg::Engine::set_fj01`])。値の文字:
+/// - `b`: 0-1 列を先に決めるだけ (探さない)。
+/// - `f`: `b` に加えて、決め切った点で一度、FJ と Local-MIP で残りを探す。見つかった解は暫定解の候補にする。見つからなくても節は学ばず、
+///   0-1 でない整数列の決定へ進む。探す秒は前に探してから LCG が使った秒までで、LCGBANK の取り分の中に入る。
+pub(super) fn lcgfj(c: char) -> bool {
+    static V: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    V.get_or_init(|| env_str!("ENOMOTO_MIP_LCGFJ").filter(|v| !v.is_empty() && *v != "0" && *v != "off").map(|v| v.to_string())).as_deref().is_some_and(|v| c == '*' || v.contains(c))
+}
+
 /// [`lcgbank`] の状態 (主のスレッドの外側の求解だけ)
 #[derive(Debug, Clone, Default)]
 pub(super) struct LcgBank {
