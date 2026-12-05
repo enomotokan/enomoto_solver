@@ -43,6 +43,11 @@ pub fn ipm_add(n: f64) {
     IPM_EXTRA.with(|e| e.set(e.get() + weights()[HEUR] * n));
 }
 
+/// このスレッドの手間の合計 ([`total`]) に内点法の手間 ([`ipm_add`]) も足したもの (試作 `ENOMOTO_MIP_G5SEQ_CONT` の交互の受け渡しの単位)
+pub fn total_with_ipm() -> f64 {
+    total() + IPM_EXTRA.with(|e| e.get())
+}
+
 /// [`over`] に内点法の手間 ([`ipm_add`]) も足して比べる
 pub fn ipm_over() -> bool {
     over() || total() + IPM_EXTRA.with(|e| e.get()) >= DEADLINE.with(|d| d.get())
