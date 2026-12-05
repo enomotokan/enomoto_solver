@@ -1,0 +1,50 @@
+MIP: VUBAGG 0 columns x = y from variable upper bound rows (0.00s)
+MIP_FOLD: integer groups: 0 accepted, 0 rejected (V_R rows 7; rejected for V_R 0, non-±1 0, TU 0; net true accepted by net 0 work 0 over 0, panics 0, cert fails 0)
+MIP_FOLD: no fold (n 30055 m 15706) in 0.263s (reason line 526, ratio 0.973)
+MIP: presolve: TREE2_FORCEQ added 0 doubleton equalities from forcing rows (0.00s)
+MIP: presolve: FORCEQ_INT added 0 doubleton equalities from forcing rows on a 0-1 column (0.00s)
+MIP: presolve: merged 4782 parallel rows (0 new equations)
+MIP: presolve: rows 15706 -> 15681, free columns 30049 -> 20881, nonzeros 515436 -> 493154, postsolve steps 4808 (parallel columns merged: 0 integer, 0 continuous)
+MIP: early probing: 64 probed, 36 of 20881 free columns fixed (0.05s), not used
+MIP:   VB01: 10734 bound nodes in the implication graph < 0.65 x 20877 free integer columns: not used
+MIP: VBCLQ e: before the LP probing: no solution (0.12s)
+MIP: LP probing: the first LP stopped: IterationLimit (0.50s, limit 30.00s)
+MIP: ENUM_ADAPT s: stopped the enumeration after 16 of 20 rows: gain 0 in 0.05s (7.70s elapsed at the start)
+MIP: enumeration presolve (after probing): 16 rows, 58 solutions, 0 fixed, 4 bounds tightened, 0 equivalent pairs, 0 new conflict pairs (0.11s)
+MIP: probing: equivalence pass with implications: 0 pairs found (0.31s), not used
+MIP: probing: 11498 of 11320 binaries probed (2 passes), 140 fixed, 42 bounds tightened, 961472 implications (7.30s, cpu 0.20s, work 31488836, pwork 1908809057, chg 158116)
+MIP: probing: PREPAR 1 threads, 142 windows, 10986 of 11498 probes from the windows
+MIP: probing: 0 equivalent binary pairs
+MIP: probing: CLQPRB=g: the default probing found 140 fixed, 42 tightened, 0 equivalent pairs (7.31s); redoing it with the implications
+MIP: ENUM_ADAPT: enumeration (after probing): gain 0 in 54.00s (7.70s elapsed) -> stop
+MIP: probing: equivalence pass with implications: 0 pairs found (0.20s), not used
+MIP: probing: 16744 of 11320 binaries probed (2 passes), 168 fixed, 43 bounds tightened, 956311 implications (10.66s, cpu 4.12s, work 523341306, pwork 2859712899, chg 3987818)
+MIP: probing: 0 equivalent binary pairs
+MIP: probing: CLQPRB=s: gain ratio 1.159
+MIP: probing: CLQPRB=r: the implications found 168 fixed, 43 tightened, 0 equivalent pairs, not enough over the default; the default result is used
+MIP: ENUM_WHERE=loop: round 1: 168 fixed, 43 tightened, 0 new equivalent pairs, 0 new conflict pairs (17.98s)
+MIP: ENUM_ADAPT: loop round 1: gain 0 in 54.00s (0.84s elapsed) -> stop
+MIP: presolve again after probing (round 1)
+MIP: presolve: TREE2_FORCEQ added 0 doubleton equalities from forcing rows (0.00s)
+MIP: presolve: FORCEQ_INT added 0 doubleton equalities from forcing rows on a 0-1 column (0.00s)
+MIP: presolve: tightened 0 coefficients (skipped 0 in rows redundant within tolerance), normalized 7 integer rows
+MIP: presolve: merged 4782 parallel rows (0 new equations)
+MIP: presolve: rows 15681 -> 15613, free columns 20741 -> 20741, nonzeros 493154 -> 483910, postsolve steps 0 (parallel columns merged: 0 integer, 0 continuous)
+MIP: ENUM_ADAPT: enumeration (after probing): gain 0 in 54.00s (7.70s elapsed) -> stop
+MIP: probing: equivalence pass with implications: 0 pairs found (0.19s), not used
+MIP: probing: 11182 of 11182 binaries probed (1 passes), 28 fixed, 24 bounds tightened, 955938 implications (5.81s, cpu 0.04s, work 4990649, pwork 1683507178, chg 42652)
+MIP: probing: PREPAR 1 threads, 112 windows, 11054 of 11182 probes from the windows
+MIP: probing: 0 equivalent binary pairs
+MIP: ENUM_WHERE=loop: round 1: 28 fixed, 24 tightened, 0 new equivalent pairs, 0 new conflict pairs (5.81s)
+MIP: ENUM_ADAPT: loop round 1: gain 0 in 0.00s (19.03s elapsed) -> stop
+MIP: presolve again after probing: PREMARG g: expected 1.656e3 nnz / 2.955e9 ticks vs marginal 6.232e-7 -> skip (round 2)
+MIP: presolve again after probing: rows 15681 -> 15613 (less than 10% fewer), the result is not used
+MIP: presolve: sparsified 0 rows (late)
+MIP: sparsify-late stats m 15681 n 30055 bincols 11182 changed 0 binonly 0 shrunk<=1 0 nnz 493154 -> 493154 gate 0.000 (f 0.000 b 0.000)
+MIP: presolve: DUALEQ made 0 rows equations (0 with two columns) (late, 0.01s)
+HNFPRE: round 0 eq 4785 int_eq 4785 rat_skip 0 comps 1 done 1 gave_up 0 cols 20736 rank 4786 fixes 0 congs 1 (gen 1, tighten 0, max_mod 2) infeasible false (0.014s) gave_up_why 0/0/0
+HNFPRE: round 0 tightened 0 columns
+CUTMIX clique edges total 480970 rows 480397 implonly 573 implpairs 961472 bin 11182
+MIP: clique extension: 0 rows extended, 0 nonzeros added, 0 columns fixed, 0 duplicate and 0 dominated rows removed (480970 edges, 0.48s)
+MIP: ROWCLEAN: dropped 4 of 15681 rows implied by the column bounds (0.003s)
+MIP: SMS: 0 machines (0 jobs), 0 position rows added

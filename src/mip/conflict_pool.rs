@@ -193,6 +193,9 @@ pub struct LitConflictPool {
     span: Vec<(u32, u32)>,
     /// 写しを使うか (作ったときの `c` の値)
     flat_on: bool,
+    /// 試作 `ENOMOTO_MIP_LCGSHARE` (analysis/lcg_20261202 の新しい節): 足した衝突の通し番号 (1 から) と、枠ごとのその番号 ([`Self::since`])
+    seq: u64,
+    slot_seq: Vec<u64>,
 }
 
 /// リテラルが今の定義域で成り立つか。整数列は境界が整数なので許容 1e-9 で比べる。連続列は許容なしで比べる
@@ -258,7 +261,63 @@ impl LitConflictPool {
             flat_v: Vec::new(),
             span: Vec::new(),
             flat_on: super::solver::treefast('c'),
+            seq: 0,
+            slot_seq: Vec::new(),
         }
+    }
+
+    /// 試作 `ENOMOTO_MIP_LCGSHARE` の `c`: 通し番号 `after` より後に足して今も生きている衝突 (LCG の探索役から入れたもの (`lcg_slot`) は除く:
+    /// 探索役が自分で学んだ節を返さない) と、今の通し番号。番号の順
+    pub fn since(&self, after: u64) -> (Vec<Vec<Lit>>, u64) {
+        let mut v: Vec<(u64, &Vec<Lit>)> = (0..self.slots.len())
+            .filter(|&s| self.slot_seq.get(s).is_some_and(|&q| q > after) && !self.lcg_slot.get(s).copied().unwrap_or(false))
+            .filter_map(|s| self.slots[s].as_ref().map(|c| (self.slot_seq[s], c)))
+            .collect();
+        v.sort_by_key(|x| x.0);
+        (v.into_iter().map(|(_, c)| c.clone()).collect(), self.seq)
+    }
+
+    /// 試作 `ENOMOTO_MIP_LCGSHARE` の `c`: ほかから受け取った衝突 `lits` (大域的に正しいもの) を、取り込みの印を付けて足す (見張りの形の
+    /// プールで使う)。見張りは今の定義域 `dom` で成り立たない文字を先に、足りなければ成り立つ文字のうち最後に成り立ったものを選ぶ。
+    /// 成り立つ文字を見張れば、記録の始めから伝播を流し直したときに調べられる (呼び手が流し直す)。LBD は長さのまま (解析の段がないので)。
+    /// 足したら真 (同じ衝突があれば偽)
+    pub fn add_import(&mut self, p: &MipProblem, dom: &Domain, lits: &[Lit]) -> bool {
+        if !self.add(lits, true) {
+            return false;
+        }
+        let s = self.last_slot;
+        if !self.wmode {
+            return true;
+        }
+        let Some(c) = self.slots.get(s).and_then(|c| c.as_ref()) else { return true };
+        if c.len() < 2 {
+            return true;
+        }
+        let hold: Vec<bool> = c.iter().map(|l| holds(p, dom, l)).collect();
+        // 成り立たない文字が 2 つ以上なら、その最初の 2 つ。足りなければ、成り立つ文字は最後に成り立った変更の位置の大きい順 (記録をたどるので、要るときだけ)
+        let mut idx: Vec<usize> = (0..c.len()).filter(|&t| !hold[t]).collect();
+        if idx.len() < 2 {
+            let pl = dom.lit_pos_levels(c);
+            let mut h: Vec<usize> = (0..c.len()).filter(|&t| hold[t]).collect();
+            h.sort_by_key(|&t| std::cmp::Reverse(pl[t].0.map_or(0, |k| k + 1)));
+            idx.extend(h);
+        }
+        let neww = [idx[0] as u32, idx[1] as u32];
+        let old = self.slot_w[s];
+        let oldkeys = [Self::wkey(&c[old[0] as usize]), Self::wkey(&c[old[1] as usize])];
+        for &t in &neww {
+            let k = Self::wkey(&c[t as usize]);
+            if !oldkeys.contains(&k) {
+                self.watches[k].push(s as u32);
+            }
+        }
+        self.slot_w[s] = neww;
+        true
+    }
+
+    /// 試作 `ENOMOTO_MIP_LCGSHARE`: 取り込んだ衝突が [矛盾 (刈った), 境界を締めた] に使われた回数 (診断)
+    pub fn imported_uses(&self) -> [u64; 2] {
+        [self.stats[1][1], self.stats[1][2]]
     }
 
     /// `ENOMOTO_MIP_TREEFAST` の `c`: 枠 `slot` の節 `l` を平たい写しの後ろに書き、多すぎれば生きている節だけで作り直す
@@ -532,6 +591,11 @@ impl LitConflictPool {
         self.lbd[slot] = l.len() as u32;
         self.last_slot = slot;
         self.slots[slot] = Some(l);
+        self.seq += 1;
+        if self.slot_seq.len() < self.slots.len() {
+            self.slot_seq.resize(self.slots.len(), 0);
+        }
+        self.slot_seq[slot] = self.seq;
         if self.flat_on {
             self.flat_put(slot);
         }
