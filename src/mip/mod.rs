@@ -3451,7 +3451,14 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
             // かけ直さずに疎化する前の問題を使う
             let pm_skip = use_it && k > 0 && premarg('g') && {
                 let gain = prob.nnz.saturating_sub(rows.iter().map(|r| r.iter().filter(|e| e.1 != 0.0).count()).sum::<usize>()) as f64;
-                let cost = premarg_cost(pm_pre0);
+                // `v` (analysis/regress_20261205/kasai.md 6 節): 疎化で非零 1 本以下に縮んだ行は、かけ直しで行ごと消える (境界になる)。その行の非零も得に足す
+                let gain = if premarg('v') {
+                    gain + rows.iter().enumerate().filter(|(i, r)| **r != prob.rows[*i]).map(|(_, r)| r.iter().filter(|e| e.1 != 0.0).count()).filter(|&c| c <= 1).sum::<usize>() as f64
+                } else {
+                    gain
+                };
+                // `c` (同じ節): 手間の見込みを、かけ直しで実際に回る段の記録の手間だけにする ([`represolve_cost`])。前の形はここまでの前処理の手間全部
+                let cost = if premarg('c') { represolve_cost(&prob, pre_submip) } else { premarg_cost(pm_pre0) };
                 let lim = premarg::marginal_except("sparsify");
                 let skip = cost > 0.0 && lim.is_some_and(|m| gain / cost < m);
                 if params.verbose {
@@ -3486,8 +3493,16 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
             } else {
                 let q = MipProblem::from_rows(col_lo, col_up, cost, offset, sense_sign, is_int, rows, row_lo, row_up);
                 SPARSIFY_REPRESOLVING.with(|f| f.set(true));
+                let pm_r0 = premarg::now();
                 let r = presolve_mip(&q, params.verbose, pre_submip, None);
                 SPARSIFY_REPRESOLVING.with(|f| f.set(false));
+                if params.verbose {
+                    let nz = match &r {
+                        Some(Presolved::Reduced { prob: p2, .. }) => p2.nnz as f64,
+                        _ => f64::NAN,
+                    };
+                    eprintln!("MIP: presolve: PREMARG g: sparsify re-presolve took {:.3e} ticks, nonzeros {} -> {nz} (estimate {:.3e} ticks by `c`)", premarg_cost(pm_r0), q.nnz, represolve_cost(&prob, pre_submip));
+                }
                 match r {
                     Some(Presolved::Infeasible) => Some(Presolved::Infeasible),
                     Some(Presolved::Reduced { prob: prob2, postsolve: post2, scaling: sc2 }) if sc2.d.iter().chain(&scaling.d).all(|&d| d == 1.0) => {
@@ -10588,6 +10603,9 @@ pub(crate) fn probrep_on() -> bool {
 /// 回さない。[`probrep_on`] (列の状態が全く同じときだけ省く) を、列の範囲が狭まった場合へ広げたもの。値の文字:
 /// - `r`: プロービング ([`probe`]、中の同値の組の探索・列挙のループを含む)。前の回の含意・含意による境界はそのまま使う (狭めた問題でも成り立つ)。
 /// - `d`: 支配される 0-1 列の固定 ([`dominated_binary_fixings`])。前の回に固定が 0 (または少なくて捨てた) なら回さない。
+/// - `c`・`v`・`s` (試作、既定オフ、analysis/regress_20261205/kasai.md 6 節): `g` の疎化の後のかけ直しの判定の直し。`c` は手間の見込みを、かけ直しで回る段の
+///   記録の手間だけにする ([`represolve_cost`])。`v` は得の見込みに、疎化で非零 1 本以下に縮んだ行 (かけ直しで行ごと消える) の非零を足す。
+///   `s` はかけ直しを飛ばしても、縮んだ行を境界に換えて消す ([`sparsify_unit_rows`])。
 /// - `f`: 確かめ用。`r` で、成果のあった回の含意も控えて使い回す (省く道を fuzz で通す。[`probrep_on`] の `f` と同じ)。
 /// - `g`: 一般の形 (analysis/longpre_20261202 3 節)。繰り返す段の次の回の見込みの効率 (見込みの得 ÷ 見込みの手間) が、その段を除いた
 ///   前処理の限界の効率 ([`premarg::marginal_except`]: 手間を払って成果を出した段の効率の最小) を下回れば回さない。得の単位は外した非零。
@@ -10601,6 +10619,19 @@ pub(crate) fn probrep_on() -> bool {
 /// 根拠は限界の効率: 成果 0 の段の効率は 0 で、前処理のどの段の効率よりも低い。行の書き直し・列の範囲の狭まりで新しく見つかる分は
 /// あり得るが、かけ直しのきっかけ (疎化で 1〜120 行、固定 0〜13 列) は小さく、段の手間 (supportcase6 でプロービング 7 秒・支配 2 秒) に見合わない。
 /// 新しい閾値は置かない (判定は「成果 0」と「狭めたか」の真偽だけ)。再スタートの前処理には使わない (カットの行で含意が増える。probrep の 2 節)
+/// `ENOMOTO_MIP_PREMARG` の `c`: 疎化の後のかけ直しの手間の見込み。この求解の前処理の記録 ([`premarg::records`]) のうち、かけ直しで回る段の手間の和:
+/// 縮約の回り (`reduce_round`)・早いプロービング (`quick_probe`) と、`r` で飛ばない場合のプロービング (`probe`。中の列挙のループ `probe_round` は
+/// `probe` に含まれるので数えない)。LP プロービング (`lpprobe`) はかけ直しでは回らない (秒を渡さない) ので数えない。入れ子のかけ直し (`represolve`) は
+/// 中の段がそれぞれ記録されているので数えない。かけ直しでプロービングが飛ぶかは、[`probe`] の `r` の判定 (前の回が成果 0 で、列の状態がその範囲を狭めたもの) と同じ
+fn represolve_cost(prob: &MipProblem, submip: bool) -> f64 {
+    let probe_skipped = premarg('r')
+        && !RESTART_PRESOLVE.with(|f| f.get())
+        && !submip
+        && !PRESOLVE_IN_SUBMIP.with(|f| f.get())
+        && PROBREP_LAST.with(|c| c.borrow().as_ref().is_some_and(|sn| premarg_restricts(sn.n, None, &sn.is_int, &sn.col_lo, &sn.col_up, prob)));
+    premarg::records().iter().filter(|e| matches!(e.0, "reduce_round" | "quick_probe") || (e.0 == "probe" && !probe_skipped)).map(|e| e.1.max(0.0)).sum()
+}
+
 /// 試作 `ENOMOTO_MIP_PREMARG` の `s`: 疎化の後の行のうち、非零が 1 本以下の行を列の境界に換える。返り値は (下限, 上限, 残す行の印)。
 /// 非零 0 の行が破れる・境界が交差する (許容誤差 [`domain::FEASTOL`] を越えて) なら `None` (前の形 = 疎化する前の問題を使う)。
 /// 整数列の境界は許容誤差の内で切り上げ・切り捨てる ([`domain::Domain::tighten_lower`] と同じ丸め)
