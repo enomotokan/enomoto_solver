@@ -10779,6 +10779,19 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let secs = if rem.is_finite() { rem.max(0.0) * tunable!("ENOMOTO_T_MIP_LCG2_FRAC", 0.5, f64) } else { 1.0 };
         // 根の定義域 (木の入口では最初のノードの分枝が当たっていることがあるので、写しを根まで戻して伝播し直す。そのまま探して
         // 「閉じた」を根に当てると、分枝した側だけの話を全体に広げてしまう)
+        // 試作 `LCGSYM` ([`super::hybrid::lcgsym`]) なら、対称性を入れた全体の探索役 (`hy_lcg`) を回す (fuzz で約束・写しを確かめるための入口)
+        if super::hybrid::lcgsym('*') {
+            if !self.hy_lcg_ensure() {
+                return;
+            }
+            let mut eng = self.hy_lcg.take().unwrap();
+            let out = self.lcg_engine_run(&mut eng, secs * 1e9, secs, u64::MAX);
+            self.hy_lcg = Some(eng);
+            if out.end == super::lcg::End::Closed {
+                self.dom.root_dead = true;
+            }
+            return;
+        }
         let mut dom = self.dom.clone();
         dom.reset_to_root(p);
         if !dom.propagate(p) {
@@ -10848,6 +10861,18 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if use_logic {
             self.logic = logic;
         }
+        // デバッグ解 (`ENOMOTO_MIP_DEBUG_SOL`) の確かめ: 打ち切りより良いデバッグ解があるのに閉じた・木に渡す節がそれを切る、なら知らせる
+        // (試作 `LCGSYM` の約束は印付きの節にしか入らないので、渡す節と「閉じた」はいつもデバッグ解を残すはず)
+        if self.dbg_on && !self.params.submip {
+            let lim = self.prune_limit();
+            if let Some(x) = DEBUG_SOL.with(|dd| dd.borrow().as_ref().filter(|xd| self.p.objective(xd) < lim - 1e-6).cloned()) {
+                let holds = |&(j, up, v): &super::conflict_pool::Lit| if up { x[j] <= v + 1e-6 } else { x[j] >= v - 1e-6 };
+                let cut = out.learned.iter().chain(out.learned_img.iter()).filter(|c| c.iter().all(holds)).count();
+                if cut > 0 || out.end == super::lcg::End::Closed || matches!(under, super::lcg::Under::Unsat { .. }) && assum.iter().all(holds) {
+                    eprintln!("MIP_DEBUG_SOL: the LCG lost the debug solution: {cut} passed clauses cut it, end {:?} (debug obj {}, prune limit {lim})", out.end, self.p.objective(&x));
+                }
+            }
+        }
         let mut added = 0usize;
         // 出所の印を付けて入れる (木で効いた分を数える。DIVENOGOOD の `mark_dive` と同じ形)
         self.lit_conflicts.mark_lcg = true;
@@ -10856,7 +10881,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 大域の境界になってプールに入らない (伝播の手間がない) ので、いつも渡す。乱数は木の種と通し番号から決める (時刻は使わない)
         let pass_p = lcgpass_on().then(|| (self.lit_conflicts.lcg_used_n as f64 + 1.0) / (self.lit_conflicts.lcg_stats[2] as f64 + 2.0));
         let mut skipped = 0usize;
-        for c in &out.learned {
+        // 試作 `LCGSYM` の `i`: 写した節は印 (`mark_img`) を付けて入れる (木で効いた数を分けて数える)
+        for (c, img) in out.learned.iter().map(|c| (c, false)).chain(out.learned_img.iter().map(|c| (c, true))) {
+            self.lit_conflicts.mark_img = img;
             if let Some(pp) = pass_p.filter(|_| c.len() > 1) {
                 self.lcgpass_ctr = self.lcgpass_ctr.wrapping_add(1);
                 let mut z = (self.rng ^ 0x5DEE_CE66_D1CE_5EED).wrapping_add(self.lcgpass_ctr.wrapping_mul(0x9E37_79B9_7F4A_7C15));
@@ -10872,15 +10899,22 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 added += 1;
             }
         }
-        self.lcgpass_stats[0] += out.learned.len() as u64;
+        self.lcgpass_stats[0] += (out.learned.len() + out.learned_img.len()) as u64;
         self.lcgpass_stats[1] += skipped as u64;
         self.lit_conflicts.mark_lcg = false;
+        self.lit_conflicts.mark_img = false;
         if self.params.verbose && (self.pool_tid == 0 || out.end == super::lcg::End::Closed) && (env_str!("ENOMOTO_MIP_LCG2").is_some() || super::hybrid::has('g') || out.end == super::lcg::End::Closed) {
             eprintln!(
                 "MIP: LCG: {:?} after {:.2}s (budget {:.2e} ticks): conflicts {} decisions {} restarts {} solutions {} unknown leaves {} proof leaves {} local clauses {}+{}, learned {} (added {}, skipped {skipped}, pass p {pass_p:?}, used {} of {} passed), incumbent {:?}, longest step {:.3}s",
                 out.end, t0.elapsed().as_secs_f64(), budget_ticks, out.conflicts, out.decisions, out.restarts, out.solutions, out.unknown_leaves, out.proof_leaves, out.local_anal, out.local_leaf, out.learned.len(), added, self.lit_conflicts.lcg_used_n, self.lit_conflicts.lcg_stats[2],
                 self.incumbent.as_ref().map(|(z, _)| *z),
                 out.max_step
+            );
+        }
+        if self.params.verbose && super::hybrid::lcgsym('*') && out.sym != [0; 7] {
+            eprintln!(
+                "MIP: LCGSYM: lex tightenings {} lex conflicts {} marked clauses {} image clauses {} pi {} image tightenings {} image conflicts {}; tree: image clauses passed {} used {} ({:?})",
+                out.sym[0], out.sym[1], out.sym[2], out.sym[3], out.sym[4], out.sym[5], out.sym[6], self.lit_conflicts.img_stats[0], self.lit_conflicts.img_stats[1], out.end
             );
         }
         (under, out)
@@ -10892,6 +10926,17 @@ impl<'a, L: MipLp> Solver<'a, L> {
             return true;
         }
         self.hy_lcg = self.lcg_root_engine();
+        // 試作 `ENOMOTO_MIP_LCGSYM` ([`super::hybrid::lcgsym`]): 全体の探索役にだけ対称性を入れる (検出した生成元の全部を、問題と始めの定義域で
+        // 確かめ直して使う)。主のスレッドの外側の求解だけ
+        if super::hybrid::lcgsym('*') && !self.params.submip && self.pool_tid == 0 {
+            let gens = super::SYM_ALL_GENS.with(|t| t.borrow().clone()).unwrap_or_default();
+            if let Some(eng) = self.hy_lcg.as_mut() {
+                let k = eng.set_symmetry(self.p, &gens, super::hybrid::lcgsym('l'), super::hybrid::lcgsym('i'), super::hybrid::lcgsym('f'));
+                if self.params.verbose {
+                    eprintln!("MIP: LCGSYM: the global LCG uses {k} of {} generators (lex {}, images {}, leaf {})", gens.len(), super::hybrid::lcgsym('l'), super::hybrid::lcgsym('i'), super::hybrid::lcgsym('f'));
+                }
+            }
+        }
         self.hy_lcg.is_some()
     }
 
