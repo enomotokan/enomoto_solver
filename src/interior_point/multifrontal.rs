@@ -60,6 +60,8 @@ pub struct Multifrontal {
     /// 積んでおく形と同じなので、因子はビットまで同じ。並列の部分 ([`Self::run`]) では、子は並列に分解し、足すのは子の順に
     /// 1 本ずつ (先に終わった子は、順が来るまで待たせる)。
     stream: bool,
+    /// 置き場に足りる配列がなければ、一番大きいものを広げて使う ([`Self::take_buf`]、`ENOMOTO_T_MF_POOL_GROW`)。
+    pool_grow: bool,
     /// 直接書くのは、行の写像が連続な範囲がこれ以下のとき (`ENOMOTO_T_MF_DIRECT_RUNS`)。
     direct_runs: usize,
     /// 直接書くのは、下の行の数がこれ以上のとき (`ENOMOTO_T_MF_DIRECT_MIN_R`)。
@@ -593,6 +595,7 @@ impl Multifrontal {
             pack_bw: if tunable!("ENOMOTO_T_MF_PACKED", 1u8, u8) != 0 { tunable!("ENOMOTO_T_MF_PACK_BW", 128usize, usize).max(1) } else { 0 },
             direct: tunable!("ENOMOTO_T_MF_DIRECT", 0u8, u8) != 0,
             stream: tunable!("ENOMOTO_T_MF_STREAM", 0u8, u8) != 0,
+            pool_grow: tunable!("ENOMOTO_T_MF_POOL_GROW", 0u8, u8) != 0,
             direct_runs: tunable!("ENOMOTO_T_MF_DIRECT_RUNS", 4usize, usize),
             direct_min_r: tunable!("ENOMOTO_T_MF_DIRECT_MIN_R", 0usize, usize),
             chunk: tunable!("ENOMOTO_T_MF_CHUNK", 128usize, usize).max(1),
@@ -615,6 +618,20 @@ impl Multifrontal {
                 b.clear();
                 b.resize(len, 0.0);
                 return b;
+            }
+            // `ENOMOTO_T_MF_POOL_GROW` (analysis/ipmprof_20261204 の 9 節): 足りるものがなければ、置き場で一番大きいものを広げて使う
+            // (古い領域は解放される)。新しく確保して小さいものを置き場に残すと、根に向かって大きくなる更新行列の大きさの数だけ
+            // 置き場に配列がたまる (square41 の拡大系: 4889 本・1.8 GB。因子は 101 MB)。置き場の本数は同時に使う本数を超えない。
+            // 中身は 0 で埋めてから渡すので、因子は変わらない
+            if self.pool_grow {
+                if let Some((i, _)) = p.iter().enumerate().max_by_key(|(_, b)| b.capacity()) {
+                    let mut b = p.swap_remove(i);
+                    drop(p);
+                    b.clear();
+                    b.shrink_to_fit();
+                    b.resize(len, 0.0);
+                    return b;
+                }
             }
         }
         vec![0.0; len]
@@ -654,6 +671,12 @@ impl Multifrontal {
     #[cfg(test)]
     pub fn set_stream(&mut self, on: bool) {
         self.stream = on;
+    }
+
+    /// 試験用: 置き場に足りる配列がなければ一番大きいものを広げて使うか (`ENOMOTO_T_MF_POOL_GROW`)。
+    #[cfg(test)]
+    pub fn set_pool_grow(&mut self, on: bool) {
+        self.pool_grow = on;
     }
 
     /// 試験用: 因子の値 (直近の分解)。
@@ -723,6 +746,12 @@ impl Multifrontal {
     /// 因子の値の数。
     pub fn len_values(&self) -> usize {
         self.l.len()
+    }
+
+    /// 診断用: 使い回しの置き場にある更新行列の配列の要素数の合計 (容量) と本数。
+    pub fn pool_values(&self) -> (usize, usize) {
+        let p = self.pool.lock().unwrap();
+        (p.iter().map(|b| b.capacity()).sum(), p.len())
     }
 
     /// 上三角の列圧縮の値 (`new` に渡した形の順) で数値分解する。ピボットが `eps` 以下なら `delta` に置き換える。

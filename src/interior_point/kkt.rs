@@ -1945,6 +1945,16 @@ pub enum IpmKkt {
 }
 
 impl IpmKkt {
+    /// 診断用 (`ENOMOTO_DEBUG_IPM`): 多前線法を使っていれば (因子の配列の要素数、使い回しの置き場の要素数の合計、その本数)。
+    pub fn mf_stats(&self) -> Option<(usize, usize, usize)> {
+        let mf = match self {
+            IpmKkt::Normal(k) => k.mf.as_ref(),
+            IpmKkt::Aug(k) => k.mf.as_ref(),
+        }?;
+        let (pv, pn) = mf.pool_values();
+        Some((mf.len_values(), pv, pn))
+    }
+
     /// 正規方程式を作れればそれを、だめ (稠密な列・因子が大きすぎる) なら拡大系を使う。
     /// `ENOMOTO_IPM_AUGMENTED=1` で常に拡大系。どちらも因子の非零数が [`MAX_FACTOR_NNZ`] を超えるなら
     /// `None` (内点法を諦める)。
@@ -2035,6 +2045,11 @@ impl IpmKkt {
         };
         if let Some(t0) = t0 {
             let dt = t0.elapsed().as_secs_f64();
+            if IPM_PROF.with(|c| c.get().n_factor) == 0 {
+                if let Some((lv, pv, pn)) = self.mf_stats() {
+                    eprintln!("IPM first factor: multifrontal factor array {lv} values ({:.0} MB), pool {pn} buffers {pv} values ({:.0} MB), {dt:.2}s", lv as f64 * 8.0 / 1048576.0, pv as f64 * 8.0 / 1048576.0);
+                }
+            }
             ipm_prof_add(|p| {
                 if p.n_factor == 0 {
                     p.t_factor_first = dt;
@@ -2345,7 +2360,8 @@ mod mf_variants {
             }
         }
         assert_eq!(n_cases, 3 * 4 * 2 * 3 * 2);
-        // 子の更新行列を親の前線へ子の順に足していく版 (`ENOMOTO_T_MF_STREAM`): 積んでおく版と因子がビットまで同じ
+        // 子の更新行列を親の前線へ子の順に足していく版 (`ENOMOTO_T_MF_STREAM`、台形の幅 5 以外は置き場の配列を広げて使う
+        // `ENOMOTO_T_MF_POOL_GROW` と組み合わせる): 積んでおく版と因子がビットまで同じ
         // (並列の部分・逐次の部分・その混ざり、台形・正方形、2 回目の分解 (使い回した配列) でも)。
         for pack_bw in [0usize, 5, 64] {
             for (par_flops, seq_flops) in [(5e7, 2e6), (0.0, 0.0), (0.0, 1e4)] {
@@ -2355,6 +2371,7 @@ mod mf_variants {
                     let mut b = make();
                     b.set_variant(pack_bw, false, 0, 128, par_flops, seq_flops);
                     b.set_stream(true);
+                    b.set_pool_grow(pack_bw != 5);
                     for rep in 0..2 {
                         let xa = solve(&mut a, seq);
                         let xb = solve(&mut b, seq);
