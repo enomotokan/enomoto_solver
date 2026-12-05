@@ -70,6 +70,9 @@ pub struct OpenNode {
     pub scope: Option<Rc<RowScope>>,
     /// 試作 `ENOMOTO_MIP_POOL_SEL` の `e`: 親のノードでプールから戻したカットが目的値を伸ばさなかった (このノードではプールから戻さない)
     pub nopool: bool,
+    /// 試作 `ENOMOTO_MIP_LCGNODE` の cube の印: ノードの下の LCG が木に渡した cube の番号 (1 から、0 は cube の外)。cube の根のノードに付け、
+    /// 子は親のものを引き継ぐ (cube の部分木で局所カットを使い続ける後の段のため)。共有の待ち行列 (`SnapNode`) を通ると 0 になる
+    pub cube: u32,
 }
 
 /// 試作 `ENOMOTO_MIP_NODE_ROWSCOPE` ([`super::solver`] の `rowscope_sync`): 木の中でノードが LP に加えた行 (カットの番号と中身) の鎖。
@@ -897,7 +900,7 @@ mod tests {
         let mut q = NodeQueue::new();
         q.pack_basis = true;
         let b = Rc::new(Basis { col: vec![VarStatus::Basic, VarStatus::Upper], row: vec![VarStatus::Lower] });
-        let mk = |lb: f64| OpenNode { changes: Vec::new(), lower_bound: lb, estimate: lb, depth: 1, basis: Some(b.clone()), basis_epoch: 0, dse: None, branch: None, prot: None, tags: None, sb: None, inh: None, cwm: None, scope: None, nopool: false };
+        let mk = |lb: f64| OpenNode { changes: Vec::new(), lower_bound: lb, estimate: lb, depth: 1, basis: Some(b.clone()), basis_epoch: 0, dse: None, branch: None, prot: None, tags: None, sb: None, inh: None, cwm: None, scope: None, nopool: false, cube: 0 };
         q.push(mk(1.0));
         q.push(mk(2.0));
         assert!(q.iter().all(|n| n.basis.is_none()));

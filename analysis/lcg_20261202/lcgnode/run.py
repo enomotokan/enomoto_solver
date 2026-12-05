@@ -1,6 +1,6 @@
 """試作 ENOMOTO_MIP_LCGNODE (analysis/lcg_20261202 28 節) の段 0・2 の比べ: python run.py 問題:秒,... 種,... [設定,...]
 設定: def (今の既定の LCGBANK)、n (LCGNODE=nlq、取り分の LCG をノードの下だけで回す)、b (LCGNODE=blq、ノードの下で回して決着で早く終われば
-残りを根からの探索役へ)。`l`・`q` は診断の行だけで道筋は変えない。1 スレッド。
+残りを根からの探索役へ)、nc・nv (n に cube の形の案 a・案 b を足したもの)。`l`・`q` は診断の行だけで道筋は変えない。1 スレッド。
 ENOMOTO_MIP_LOG つきで解き、ログは logs/ (gzip、コミットしない)。結果は res.jsonl、ノードの下の LCG の 1 回ごとの記録 (特徴と結果) は
 rec.jsonl に (同じ (問題, 設定, 種) は飛ばす)。"""
 import gzip, json, os, re, subprocess, sys, time
@@ -8,7 +8,8 @@ from pathlib import Path
 D = Path(__file__).resolve().parent
 WT = D.parents[2]
 (D / "logs").mkdir(exist_ok=True)
-CFG = {"def": {}, "n": {"ENOMOTO_MIP_LCGNODE": "nlq"}, "b": {"ENOMOTO_MIP_LCGNODE": "blq"}}
+CFG = {"def": {}, "n": {"ENOMOTO_MIP_LCGNODE": "nlq"}, "b": {"ENOMOTO_MIP_LCGNODE": "blq"},
+       "nc": {"ENOMOTO_MIP_LCGNODE": "nclq"}, "nv": {"ENOMOTO_MIP_LCGNODE": "nvlq"}}
 jobs = [(a, float(c)) for a, c in (x.split(":") for x in sys.argv[1].split(","))]
 seeds = [int(s) for s in sys.argv[2].split(",")]
 cfgs = sys.argv[3].split(",") if len(sys.argv) > 3 else list(CFG)
@@ -65,13 +66,14 @@ for p, tl in jobs:
             bank = [l for l in txt if "MIP: LCGBANK:" in l]
             node = [l for l in txt if "MIP: LCGNODE:" in l]
             queue = [l for l in txt if "MIP: LCGNODE queue:" in l]
+            totals = [l for l in txt if "MIP: LCGNODE totals:" in l]
             with open(REC, "a") as f:
                 for i, l in enumerate(node):
                     r = parse(l)
                     r.update(problem=p, cfg=c, seed=seed, i=i)
                     f.write(json.dumps(r) + "\n")
             row = {"problem": p, "cfg": c, "seed": seed, "tl": tl, "result": res, "bank_n": len(bank), "bank_last": bank[-1:], "node_n": len(node),
-                   "node_pruned": sum("-> pruned" in l for l in node), "queue_last": queue[-1:],
+                   "node_pruned": sum("-> pruned" in l for l in node), "queue_last": queue[-1:], "totals": totals[-1:],
                    "closed": any("MIP: LCG: Closed" in l for l in txt), "wall": round(time.time() - t0, 1), "commit": commit}
             with open(OUT, "a") as f:
                 f.write(json.dumps(row) + "\n")
