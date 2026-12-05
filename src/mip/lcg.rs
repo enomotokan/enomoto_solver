@@ -27,6 +27,125 @@ use super::problem::MipProblem;
 /// 探索役の表の番号の下駄: 木の求解の写しの表 (カットのプールの写し) の番号と重ならないように、探索役の表の番号はこれ以上にする
 const TAG_OFF: usize = 500_000_000;
 
+/// 試作 `LCGSYM` ([`Engine::set_symmetry`]) の印: 対称性の約束 (π の辞書式) に頼った表の行の右辺。探索役の節の印 (負の NaN) の
+/// 下位の 1 ビットを立てたもの (負の NaN のまま)。解析がこの行を遡ったら、学ぶ節は約束に頼る (印付き) とする
+const SYM_MARK: u64 = 0xFFF8_0000_0000_0001;
+
+fn is_sym_row(r: f64) -> bool {
+    r.to_bits() == SYM_MARK
+}
+
+/// 試作 `LCGSYM`: 全体の LCG の対称性の扱い (親の依頼、利用者の承認。analysis/lcg_20261202 29 節)。
+/// - 並び π: LCG がある整数列を初めて決めたとき末尾に足す (戻り・再スタートでも位置は変えない)。
+/// - 約束 (`lex`): 生成元 γ ごとに、π の順の辞書式で x ≥_lex γ(x) (γ(x)_v = x_{γ(v)}) を伝播する。π は延びるだけなので、
+///   ある時点の π での約束は、最後の π (を残りの列で延ばした全順序) での約束から出る。どの軌道にも辞書式で最大の代表があるので、
+///   約束の下で「閉じた」は、約束なしでも打ち切りより良い解がないことの証明になる (始めの定義域・問題・目的が γ で変わらないことを
+///   [`Engine::set_symmetry`] で確かめる)。約束に頼った締め・節は印を付け、探索役の中だけで使う (木には渡さない)。
+/// - 写し (`images`): 印のない (大域的に正しい) 学んだ節を生成元で写した節も足す (写した節は木にも渡してよい)。写すのは学んだ節
+///   そのものだけで、写した節をさらに写すことはしない (1 本の節から生成元の数までの本数。決め打ちの上限は置かない)
+struct SymLex {
+    gens: Vec<Vec<u32>>,
+    /// 列ごとの、その列を動かす生成元の番号
+    moving: Vec<Vec<u32>>,
+    pi: Vec<u32>,
+    inpi: Vec<bool>,
+    /// 生成元ごとの、それが動かす π の位置 (昇順。π が延びると後ろに足す)
+    gpos: Vec<Vec<u32>>,
+    /// 始めの定義域の境界 (始めから成り立つ文字は理由に入れない)
+    blo: Vec<f64>,
+    bup: Vec<f64>,
+    lex: bool,
+    images: bool,
+    /// 葉の形 (`f`): 約束 (と印付きの節) で決まった変更を解析でさかのぼらず、決定と同じ葉として節に残す (木の解析がオービトープなどの
+    /// 対称性の固定を扱うのと同じ形)。学んだ節は大域的に正しいまま (印なし) で、木にも渡せる。約束の矛盾そのものから学ぶ節だけは印付き
+    leaf: bool,
+}
+
+impl SymLex {
+    fn push_pi(&mut self, j: usize) {
+        if self.inpi[j] {
+            return;
+        }
+        let i = self.pi.len() as u32;
+        self.pi.push(j as u32);
+        self.inpi[j] = true;
+        for &k in &self.moving[j] {
+            self.gpos[k as usize].push(i);
+        }
+    }
+
+    /// 列 j が値 c に固定されていることを表す文字 (始めから成り立つものは除く) を足す
+    fn eq_lits(&self, j: usize, c: f64, out: &mut Vec<Lit>) {
+        if self.bup[j] > c {
+            out.push((j, true, c));
+        }
+        if self.blo[j] < c {
+            out.push((j, false, c));
+        }
+    }
+}
+
+/// [`SymLex`] の約束の伝播 (生成元ごとに π の順で、先頭から両辺が等しく決まっている間は進み、最初に差が出うる位置で
+/// x_v ≥ x_{γ(v)} を締める)。締めた変更には、先頭が等しいことと相手の境界の文字からなる節を理由として付ける (印付き)。
+/// 戻り値は締めた数、矛盾なら全部の文字が成り立つ節 (印付きの始点)
+fn sym_lex_prop(s: &SymLex, p: &MipProblem, d: &mut Domain, table: &mut Vec<(Vec<(usize, f64)>, f64)>) -> Result<usize, Vec<Lit>> {
+    let enc = |c: &[Lit]| -> (Vec<(usize, f64)>, f64) { (c.iter().map(|&(j, up, _)| (j, if up { -1.0 } else { 1.0 })).collect(), f64::from_bits(SYM_MARK)) };
+    let mut changed = 0usize;
+    let mut prefix: Vec<Lit> = Vec::new();
+    for (k, pos) in s.gpos.iter().enumerate() {
+        if pos.is_empty() {
+            continue;
+        }
+        let g = &s.gens[k];
+        prefix.clear();
+        for &i in pos {
+            let v = s.pi[i as usize] as usize;
+            let b = g[v] as usize;
+            let (xl, xu, yl, yu) = (d.lo[v], d.up[v], d.lo[b], d.up[b]);
+            if xl == xu && yl == yu && xl == yl {
+                s.eq_lits(v, xl, &mut prefix);
+                if b != v {
+                    s.eq_lits(b, yl, &mut prefix);
+                }
+                continue;
+            }
+            if xl > yu {
+                break;
+            }
+            if xu < yl {
+                let mut c = prefix.clone();
+                c.push((v, true, xu));
+                c.push((b, false, yl));
+                return Err(c);
+            }
+            // x_v ≥ lo(x_b)
+            if xl < yl {
+                let mut c = prefix.clone();
+                c.push((b, false, yl));
+                c.push((v, true, yl - 1.0));
+                table.push(enc(&c));
+                d.set_cut_tag(TAG_OFF + table.len() - 1);
+                d.tighten_lower(p, v, yl);
+                d.set_external(false);
+                changed += 1;
+            }
+            // x_b ≤ up(x_v)
+            if yu > xu {
+                let mut c = prefix.clone();
+                c.push((v, true, xu));
+                c.push((b, false, xu + 1.0));
+                table.push(enc(&c));
+                d.set_cut_tag(TAG_OFF + table.len() - 1);
+                d.tighten_upper(p, b, xu);
+                d.set_external(false);
+                changed += 1;
+            }
+            break;
+        }
+    }
+    Ok(changed)
+}
+
 /// 探索の終わり方
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum End {
@@ -185,6 +304,11 @@ pub struct Out {
     pub max_step: f64,
     /// 伝播の途中で止める合図・期限により止めた回数
     pub prop_halts: u64,
+    /// 試作 `LCGSYM` ([`Engine::set_symmetry`]): [約束で締めた境界, 約束の矛盾, 印付きで学んだ節, 足した写しの節, π の長さ,
+    /// 写しの節で締めた境界, 写しの節の矛盾]。写しの節は約束の伝播が止まった後にだけ伝播するので、最後の 2 つは約束では刈れなかった分
+    pub sym: [u64; 7],
+    /// 試作 `LCGSYM` の `i`: 学んだ節を写した節のうち木に渡すもの (`learned` とは別。木で効いた数を分けて数えるため)
+    pub learned_img: Vec<Vec<Lit>>,
 }
 
 /// 探索の入力
@@ -267,6 +391,21 @@ pub struct Engine {
     cube_rule: u8,
     /// 目的の伝播を使ったことがある (学んだ節が打ち切り値に頼りうる)
     obj_dep: bool,
+    /// 試作 `ENOMOTO_MIP_LCGSHARE` の `p` ([`Engine::set_rows`]): 木から受け取った行 `Σ a x <= 右辺` (係数, 定数, 目的の証明か)。
+    /// 目的の証明の右辺は (打ち切り値 − 定数)、ほかは定数。伝播の輪で、境界の変わった列を含む行だけ締める
+    rows: std::sync::Arc<Vec<(Vec<(usize, f64)>, f64, bool)>>,
+    /// 列ごとの、その列を含む `rows` の番号
+    row_cols: std::sync::Arc<Vec<Vec<u32>>>,
+    /// 次の伝播で `rows` を全部調べる (置き直した直後)
+    rows_all: bool,
+    /// 試作 `ENOMOTO_MIP_LCGSHARE`: 木から受け取った行が [矛盾 (刈った), 境界を締めた数] に使われた回数
+    pub row_stats: [u64; 2],
+    /// 試作 `LCGSYM` の対称性 ([`SymLex`]、[`Engine::set_symmetry`])。なければ使わない
+    sym: Option<Box<SymLex>>,
+    /// 試作 `LCGSYM`: 印付きの学んだ節 (約束に頼る。探索役の中だけで使い、木には渡さない)
+    spool: LitConflictPool,
+    /// 試作 `LCGSYM` の `i`: 学んだ節を生成元で写した節 (大域的に正しい)。約束の伝播が止まった後にだけ伝播する
+    ipool: LitConflictPool,
 }
 
 impl Engine {
@@ -305,7 +444,94 @@ impl Engine {
             under_snap: None,
             cube_rule: 0,
             obj_dep: false,
+            rows: std::sync::Arc::new(Vec::new()),
+            row_cols: std::sync::Arc::new(Vec::new()),
+            rows_all: false,
+            row_stats: [0; 2],
+            sym: None,
+            spool: LitConflictPool::new_with(n, 10_000, true, true),
+            ipool: LitConflictPool::new_with(n, 10_000, true, true),
         }
+    }
+
+    /// 写しを始め (`base`) まで戻す (決定・表を捨てる。学んだ節・活動度・phase は残す)
+    fn to_base(&mut self, p: &MipProblem) {
+        let Some(d) = self.d.as_mut() else { return };
+        let tlen = self.decs.first().map_or(self.table.len(), |&(_, t)| t);
+        heap_reinsert(&mut self.heap, p, d, self.base, &self.act);
+        d.backtrack_to(p, self.base);
+        self.decs.clear();
+        self.table.truncate(tlen);
+        self.prop_pos = self.prop_pos.min(self.base);
+    }
+
+    /// 試作 `ENOMOTO_MIP_LCGSHARE` の `c`: 木の衝突のプールの節 (大域的に正しいもの) を、取り込みの印を付けて学んだ節のプールに足す。
+    /// 写しを始めまで戻し、伝播を記録の始めから流し直す (見張りが成り立つ文字に置かれた節も調べられる)。足した本数を返す
+    pub fn import_clauses(&mut self, p: &MipProblem, clauses: &[Vec<Lit>]) -> usize {
+        if self.closed || clauses.is_empty() || self.d.is_none() {
+            return 0;
+        }
+        self.to_base(p);
+        let d = self.d.as_ref().unwrap();
+        let mut k = 0usize;
+        for c in clauses {
+            if !c.is_empty() && self.pool.add_import(p, d, c) {
+                k += 1;
+            }
+        }
+        if k > 0 {
+            self.prop_pos = 0;
+        }
+        k
+    }
+
+    /// 試作 `ENOMOTO_MIP_LCGSHARE` の `b`: 写しの始めを、木の根の定義域 `dom` (大域的な境界で伝播し直したもの) に置き直す。学んだ節・活動度・
+    /// phase・打ち切り値・受け取った行は残し、決定・表は捨てる。伝播は記録の始めから流し直す
+    pub fn reset_domain(&mut self, p: &MipProblem, dom: &Domain) {
+        // 試作 `LCGSYM` の対称性があるときは置き直さない (新しい始めの定義域が生成元で変わらないかの確かめ直しと、約束に頼る節 `spool` の
+        // 捨て方を Gm3w の側で足すまでの仮の守り。変わる生成元が残ると、閉じたの判定が正しくなくなりうる)
+        if self.closed || self.d.is_none() || self.sym.is_some() {
+            return;
+        }
+        let old = self.d.take().unwrap();
+        let mut d = dom.clone();
+        d.minimize = old.minimize;
+        d.cut_reason_budget = old.cut_reason_budget;
+        d.proof_reason_budget = old.proof_reason_budget;
+        self.base = d.stack_len();
+        self.prop_pos = 0;
+        self.decs.clear();
+        self.table.clear();
+        self.heap = VarHeap::new(p, &self.act);
+        self.has_cont = (0..p.n).any(|j| !p.is_int[j] && d.lo[j] < d.up[j]);
+        self.under = false;
+        self.rows_all = true;
+        self.d = Some(d);
+    }
+
+    /// 試作 `ENOMOTO_MIP_LCGSHARE` の `p`: 木の双対証明の行 (大域的に正しいもの。係数, 定数, 目的の証明か) を、伝播の行として置き直す
+    /// (前に置いた行は捨てる: 木の証明のプールの整理 (年齢・効いた数) をそのまま使う)。写しを始めまで戻し、次の伝播で全部の行を調べる
+    pub fn set_rows(&mut self, p: &MipProblem, rows: Vec<(Vec<(usize, f64)>, f64, bool)>) {
+        if self.closed || self.d.is_none() {
+            return;
+        }
+        self.to_base(p);
+        let mut cols: Vec<Vec<u32>> = vec![Vec::new(); p.n];
+        for (r, (c, _, _)) in rows.iter().enumerate() {
+            for &(j, _) in c {
+                if j < p.n {
+                    cols[j].push(r as u32);
+                }
+            }
+        }
+        self.rows = std::sync::Arc::new(rows);
+        self.row_cols = std::sync::Arc::new(cols);
+        self.rows_all = true;
+    }
+
+    /// 試作 `ENOMOTO_MIP_LCGSHARE`: 木から受け取った節が [矛盾, 締め付け] に使われた回数
+    pub fn imported_clause_uses(&self) -> [u64; 2] {
+        self.pool.imported_uses()
     }
 
     /// 閉じたか
@@ -337,6 +563,47 @@ impl Engine {
         self.under_snap.take()
     }
 
+    /// 試作 `LCGSYM` ([`SymLex`]): 生成元 `gens` (列の置換) のうち、問題 (行・目的・境界・整数性、[`super::symmetry::verify_generators`]) と
+    /// 写しの始めの定義域を変えないものを使う。`lex` なら π の辞書式の約束を伝播し、`images` なら印のない学んだ節を写して足す。
+    /// 作った直後 (まだ回していない探索役) にだけ呼ぶ。仮定つきの探索 ([`Self::solve_under`]) では使えない (core が約束に頼りうる)。
+    /// 戻り値は使う生成元の数
+    pub fn set_symmetry(&mut self, p: &MipProblem, gens: &[Vec<usize>], lex: bool, images: bool, leaf: bool) -> usize {
+        let Some(d) = self.d.as_ref() else { return 0 };
+        if !lex && !images {
+            return 0;
+        }
+        let (blo, bup) = d.bounds_at(self.base);
+        let ok: Vec<Vec<usize>> = super::symmetry::verify_generators(p, &gens.iter().filter(|g| g.len() == p.n).cloned().collect::<Vec<_>>())
+            .into_iter()
+            .filter(|g| (0..p.n).all(|j| blo[g[j]] == blo[j] && bup[g[j]] == bup[j] && p.is_int[g[j]] == p.is_int[j]) && g.iter().enumerate().any(|(j, &t)| j != t))
+            .collect();
+        if ok.is_empty() {
+            return 0;
+        }
+        let mut moving = vec![Vec::new(); p.n];
+        for (k, g) in ok.iter().enumerate() {
+            for (j, &t) in g.iter().enumerate() {
+                if t != j {
+                    moving[j].push(k as u32);
+                }
+            }
+        }
+        let k = ok.len();
+        self.sym = Some(Box::new(SymLex {
+            gens: ok.into_iter().map(|g| g.into_iter().map(|t| t as u32).collect()).collect(),
+            moving,
+            pi: Vec::new(),
+            inpi: vec![false; p.n],
+            gpos: vec![Vec::new(); k],
+            blo,
+            bup,
+            lex,
+            images,
+            leaf,
+        }));
+        k
+    }
+
     /// 列ごとの活動度 (VSIDS、決定の順に使う値。試作 `LCGNODE` の診断が読む)
     pub fn activity(&self) -> &[f64] {
         &self.act
@@ -358,6 +625,10 @@ impl Engine {
     pub fn rebuild(&mut self, p: &MipProblem) -> f64 {
         let t0 = crate::ticks::total();
         let Some(old) = self.d.take() else { return 0.0 };
+        // 試作 `LCGSYM`: 問題が替わると対称性が成り立つとは限らないので、約束と印付きの節を捨てる
+        self.sym = None;
+        self.spool = LitConflictPool::new_with(p.n, 10_000, true, true);
+        self.ipool = LitConflictPool::new_with(p.n, 10_000, true, true);
         let (lo0, up0) = old.bounds_at(self.base);
         let mut d = Domain::new(p);
         d.cut_reason_budget = old.cut_reason_budget;
@@ -416,12 +687,21 @@ impl Engine {
         let _ = n;
         if self.closed {
             let u = Under::Unsat { core: Vec::new(), cutoff: (self.obj_dep).then_some(self.cutoff) };
-            return (Out { end: End::Closed, learned: Vec::new(), conflicts: 0, decisions: 0, restarts: 0, solutions: 0, unknown_leaves: 0, proof_leaves: 0, local_anal: 0, local_leaf: 0, max_step: 0.0, prop_halts: 0 }, u);
+            return (Out { end: End::Closed, learned: Vec::new(), conflicts: 0, decisions: 0, restarts: 0, solutions: 0, unknown_leaves: 0, proof_leaves: 0, local_anal: 0, local_leaf: 0, max_step: 0.0, prop_halts: 0, sym: [0; 7], learned_img: Vec::new() }, u);
+        }
+        // 試作 `LCGSYM`: 約束に頼る締め・節があるので、仮定の core は正しくない。仮定つきでは回さない
+        if !assum.is_empty() && self.sym.is_some() {
+            return (Out { end: End::Timeout, learned: Vec::new(), conflicts: 0, decisions: 0, restarts: 0, solutions: 0, unknown_leaves: self.unknown_leaves, proof_leaves: 0, local_anal: 0, local_leaf: 0, max_step: 0.0, prop_halts: 0, sym: [0; 7], learned_img: Vec::new() }, Under::Budget);
         }
         let t0 = crate::ticks::total();
         let mut d = self.d.take().expect("the engine domain");
         let base = self.base;
         let mut pool = std::mem::replace(&mut self.pool, LitConflictPool::new(0, 1));
+        let mut spool = std::mem::replace(&mut self.spool, LitConflictPool::new(0, 1));
+        let mut ipool = std::mem::replace(&mut self.ipool, LitConflictPool::new(0, 1));
+        let mut sym = self.sym.take();
+        // 印付きの表の行の文字の符号 (探索役の節と同じ形で、右辺を [`SYM_MARK`] にする)
+        let encode_sym = |c: &[Lit]| -> (Vec<(usize, f64)>, f64) { (c.iter().map(|&(j, up, _)| (j, if up { -1.0 } else { 1.0 })).collect(), f64::from_bits(SYM_MARK)) };
         let mut table = std::mem::take(&mut self.table);
         let mut decs = std::mem::take(&mut self.decs);
         let mut act = std::mem::take(&mut self.act);
@@ -435,11 +715,15 @@ impl Engine {
         let mut restart_i = self.restart_i;
         let mut next_restart = self.next_restart;
         let c0 = self.conflicts;
-        let mut out = Out { end: End::Timeout, learned: Vec::new(), conflicts: c0, decisions: 0, restarts: 0, solutions: 0, unknown_leaves: self.unknown_leaves, proof_leaves: 0, local_anal: 0, local_leaf: 0, max_step: 0.0, prop_halts: 0 };
+        let mut out = Out { end: End::Timeout, learned: Vec::new(), conflicts: c0, decisions: 0, restarts: 0, solutions: 0, unknown_leaves: self.unknown_leaves, proof_leaves: 0, local_anal: 0, local_leaf: 0, max_step: 0.0, prop_halts: 0, sym: [0; 7], learned_img: Vec::new() };
         // 表の行: 文字の側を係数の符号で (上限の文字は負)、右辺は負の NaN (探索役の節の印。`explain_change` が同じ列の文字も説明に入れる)
         let encode = |c: &[Lit]| -> (Vec<(usize, f64)>, f64) { (c.iter().map(|&(j, up, _)| (j, if up { -1.0 } else { 1.0 })).collect(), -f64::NAN) };
         let cutoff = self.cutoff;
         let mut obj_dep = self.obj_dep;
+        // 試作 `ENOMOTO_MIP_LCGSHARE` の `p`: 受け取った行 (共有の参照なので写さない)
+        let rows = self.rows.clone();
+        let row_cols = self.row_cols.clone();
+        let mut rows_all = self.rows_all;
         let mut under = Under::Budget;
         // 仮定つきの呼び出しの前後は写しの始めから (前の仮定の決定を残さない)
         if !assum.is_empty() || self.under {
@@ -459,7 +743,10 @@ impl Engine {
         let mut ai0 = 0usize;
         let mut pend_proof: Option<(Vec<(usize, f64)>, f64)> = None;
         let mut last = std::time::Instant::now();
+        // 試作 `LCGSYM` の `i`: 写しの節の溜めが見終えた記録の位置 (後戻りで `prop_pos` とともに下げる)
+        let mut ipos = prop_pos;
         'main: loop {
+            ipos = ipos.min(prop_pos);
             let now = std::time::Instant::now();
             out.max_step = out.max_step.max((now - last).as_secs_f64());
             last = now;
@@ -499,6 +786,52 @@ impl Engine {
                         break 'prop Some(Start::Src);
                     }
                 }
+                // 試作 `ENOMOTO_MIP_LCGSHARE` の `p`: 木から受け取った行 (境界の変わった列を含むもの。置き直した直後は全部) で締める。締めた変更の
+                // 理由は表の行 (係数, 右辺) にして、解析で遡れるようにする。破れていれば、その行から解析する
+                if !rows.is_empty() {
+                    let mut idx: Vec<u32> = if std::mem::take(&mut rows_all) {
+                        (0..rows.len() as u32).collect()
+                    } else {
+                        let mut v: Vec<u32> = Vec::new();
+                        for (j, _, _) in d.changes_since(prop_pos.min(s0)) {
+                            if let Some(rs) = row_cols.get(j) {
+                                v.extend_from_slice(rs);
+                            }
+                        }
+                        v.sort_unstable();
+                        v.dedup();
+                        v
+                    };
+                    for r in idx.drain(..) {
+                        let (c, k, is_obj) = &rows[r as usize];
+                        let rhs = if *is_obj { u - k } else { *k };
+                        if !rhs.is_finite() {
+                            continue;
+                        }
+                        let tl = &mut table;
+                        match d.tighten_le_row(p, c.iter().copied(), rhs, 0.0, false, |dd| {
+                            tl.push((c.clone(), rhs));
+                            dd.set_cut_tag(TAG_OFF + tl.len() - 1);
+                        }) {
+                            LeRowTighten::Infeasible => {
+                                self.row_stats[0] += 1;
+                                break 'prop Some(Start::Proof(c.clone(), rhs));
+                            }
+                            LeRowTighten::Done(0) => {
+                                table.pop();
+                            }
+                            LeRowTighten::Done(nn) => {
+                                self.row_stats[1] += nn as u64;
+                            }
+                            LeRowTighten::Skip => {}
+                        }
+                        d.set_external(false);
+                        if d.infeasible {
+                            self.row_stats[0] += 1;
+                            break 'prop Some(Start::Src);
+                        }
+                    }
+                }
                 let tl = &mut table;
                 let mut tagger = |c: &[Lit], dd: &mut Domain| {
                     tl.push(encode(c));
@@ -511,6 +844,20 @@ impl Engine {
                         _ => Start::Src,
                     });
                 }
+                if sym.is_some() {
+                    let tl = &mut table;
+                    let mut stagger = |c: &[Lit], dd: &mut Domain| {
+                        tl.push(encode_sym(c));
+                        dd.set_cut_tag(TAG_OFF + tl.len() - 1);
+                    };
+                    if spool.propagate_tag(p, &mut d, prop_pos.min(s0), Some(&mut stagger)).is_err() {
+                        d.set_external(false);
+                        break 'prop Some(match spool.last_conflict.take() {
+                            Some(c) if !d.infeasible => Start::SymLits(c),
+                            _ => Start::Src,
+                        });
+                    }
+                }
                 if let Some(l) = logic.as_deref_mut() {
                     if l.propagate(p, &mut d, prop_pos.min(s0)).is_err() {
                         break 'prop Some(Start::Src);
@@ -518,6 +865,48 @@ impl Engine {
                 }
                 prop_pos = s0;
                 if d.stack_len() == s0 {
+                    // 試作 `LCGSYM`: 固定点で約束を伝播する (締めたら伝播を続ける)
+                    if let Some(s) = sym.as_deref().filter(|s| s.lex) {
+                        match sym_lex_prop(s, p, &mut d, &mut table) {
+                            Err(c) => {
+                                out.sym[1] += 1;
+                                break 'prop Some(Start::SymLits(c));
+                            }
+                            Ok(0) => {}
+                            Ok(k) => {
+                                // 約束の締めの後は、写しの節より先に伝播をやり直す
+                                out.sym[0] += k as u64;
+                                if d.infeasible {
+                                    break 'prop Some(Start::Src);
+                                }
+                                continue 'prop;
+                            }
+                        }
+                    }
+                    // 試作 `LCGSYM` の `i`: 写しの節 (約束の伝播が止まった後だけ)
+                    if sym.as_deref().is_some_and(|s| s.images) {
+                        let tl = &mut table;
+                        let mut ni = 0u64;
+                        let mut itagger = |c: &[Lit], dd: &mut Domain| {
+                            tl.push(encode(c));
+                            dd.set_cut_tag(TAG_OFF + tl.len() - 1);
+                            ni += 1;
+                        };
+                        let r = ipool.propagate_tag(p, &mut d, ipos.min(s0), Some(&mut itagger));
+                        ipos = s0;
+                        out.sym[5] += ni;
+                        if r.is_err() {
+                            d.set_external(false);
+                            out.sym[6] += 1;
+                            break 'prop Some(match ipool.last_conflict.take() {
+                                Some(c) if !d.infeasible => Start::Lits(c),
+                                _ => Start::Src,
+                            });
+                        }
+                        if d.stack_len() != s0 {
+                            continue 'prop;
+                        }
+                    }
                     break 'prop None;
                 }
             };
@@ -530,12 +919,23 @@ impl Engine {
                     break 'main;
                 }
                 let obj_lim = u;
+                // 試作 `LCGSYM`: 印付きの行を遡ったか (学ぶ節が約束に頼るか)
+                let sym_used = std::cell::Cell::new(matches!(st, Start::SymLits(_)));
+                let sym_leaf = sym.as_deref().is_some_and(|s| s.leaf);
                 let lookup = |r: i32| -> Option<(Vec<(usize, f64)>, f64)> {
                     if r == OBJ_REASON {
                         return obj_lim.is_finite().then(|| (prm.obj.to_vec(), obj_lim));
                     }
                     // 下駄より小さい番号は木の求解の表 (この探索役の表ではない): 遡らない
-                    super::domain::cut_reason_id(r).and_then(|i| i.checked_sub(TAG_OFF)).and_then(|i| table.get(i).cloned())
+                    let row = super::domain::cut_reason_id(r).and_then(|i| i.checked_sub(TAG_OFF)).and_then(|i| table.get(i).cloned());
+                    if row.as_ref().is_some_and(|rw| is_sym_row(rw.1)) {
+                        // 葉の形: さかのぼらない (変更の文字が節に残る)
+                        if sym_leaf {
+                            return None;
+                        }
+                        sym_used.set(true);
+                    }
+                    row
                 };
                 let mut bumps: Vec<(usize, bool)> = Vec::new();
                 let obj_row;
@@ -550,7 +950,7 @@ impl Engine {
                         obj_row = prm.obj.to_vec();
                         ConflictStart::Proof(&obj_row, uu)
                     }
-                    Start::Lits(c) => {
+                    Start::Lits(c) | Start::SymLits(c) => {
                         lits_c = c;
                         ConflictStart::Lits(&lits_c)
                     }
@@ -604,19 +1004,37 @@ impl Engine {
                 decs.truncate(keep);
                 table.truncate(tlen);
                 prop_pos = prop_pos.min(target);
-                if global && !tainted && learned.len() <= prm.max_len {
+                let marked = sym_used.get();
+                out.sym[2] += marked as u64;
+                if global && !tainted && !marked && learned.len() <= prm.max_len {
                     out.learned.push(learned.clone());
                 }
                 tainted |= !global;
                 out.local_anal += (!global) as u64;
-                // 節を足し、成り立っていない文字が 1 つなら、その否定を理由つきで課す (戻した後は普通それが UIP)
-                if pool.add(&learned, false) {
-                    pool.rewatch_last(&pl);
+                // 節を足し、成り立っていない文字が 1 つなら、その否定を理由つきで課す (戻した後は普通それが UIP)。
+                // 印付きの節は印付きの溜めに入れる (試作 `LCGSYM`)
+                let tp = if marked { &mut spool } else { &mut pool };
+                if tp.add(&learned, false) {
+                    tp.rewatch_last(&pl);
+                }
+                // 試作 `LCGSYM` の写し: 印のない大域の節を生成元で写した節も足す (写した節は写さない)
+                if let Some(s) = sym.as_deref().filter(|s| s.images && global && !marked) {
+                    for g in &s.gens {
+                        let img: Vec<Lit> = learned.iter().map(|&(j, up, v)| (g[j] as usize, up, v)).collect();
+                        if ipool.add(&img, false) {
+                            let ipl = d.lit_pos_levels(&img);
+                            ipool.rewatch_last(&ipl);
+                            out.sym[3] += 1;
+                            if !tainted && img.len() <= prm.max_len {
+                                out.learned_img.push(img);
+                            }
+                        }
+                    }
                 }
                 let open: Vec<&Lit> = learned.iter().filter(|l| !lit_holds(p, &d, l)).collect();
                 if open.len() == 1 {
                     let (j, up, v) = *open[0];
-                    table.push(encode(&learned));
+                    table.push(if marked { encode_sym(&learned) } else { encode(&learned) });
                     d.set_cut_tag(TAG_OFF + table.len() - 1);
                     let int = p.is_int[j];
                     if up {
@@ -656,6 +1074,10 @@ impl Engine {
                     out.restarts += 1;
                     if super::lcgx('c') {
                         pool.reduce_rank();
+                        if sym.is_some() {
+                            spool.reduce_rank();
+                            ipool.reduce_rank();
+                        }
                     }
                     for (j, _, _) in d.changes_since(base) {
                         if p.is_int[j] && d.lo[j] == d.up[j] {
@@ -856,6 +1278,19 @@ impl Engine {
                     break 'main;
                 }
                 let c: Vec<Lit> = decs.iter().map(|&(k, _)| d.trail_entry(k)).map(|(j, up, v, _)| (j, up, v)).collect();
+                // 試作 `LCGSYM` の約束を伝播していれば、葉の値は約束の締めにも頼りうるので、決定の否定は印付きにする。
+                // 葉の形 (`f`) なら、約束・印付きの節で決まった変更も文字として足した節 (大域的に正しい、印なし) も作る (後戻りの前に集める)。
+                // 最後の決定を反対へ進める理由は、決定だけの否定 (約束に頼る、印付き) のまま
+                let sym_lex = sym.as_deref().is_some_and(|s| s.lex);
+                let full: Option<Vec<Lit>> = sym.as_deref().filter(|s| s.lex && s.leaf).map(|_| {
+                    let mut c2: Vec<Lit> = (base..d.stack_len())
+                        .map(|k| d.trail_entry(k))
+                        .filter(|&(_, _, _, r)| super::domain::cut_reason_id(r).and_then(|i| i.checked_sub(TAG_OFF)).and_then(|i| table.get(i)).is_some_and(|rw| is_sym_row(rw.1)))
+                        .map(|(j, up, v, _)| (j, up, v))
+                        .collect();
+                    c2.extend(c.iter().copied());
+                    c2
+                });
                 let (k_last, tlen) = *decs.last().unwrap();
                 heap_reinsert(&mut heap, p, &d, k_last, &act);
                 ai0 = 0;
@@ -863,18 +1298,29 @@ impl Engine {
                 decs.pop();
                 table.truncate(tlen);
                 prop_pos = prop_pos.min(k_last);
-                pool.add(&c, false);
+                if sym_lex {
+                    spool.add(&c, false);
+                    out.sym[2] += 1;
+                } else {
+                    pool.add(&c, false);
+                }
+                if let Some(f) = &full {
+                    pool.add(f, false);
+                }
+                // 木に渡す節: 約束がなければ決定の否定、葉の形なら文字を足した節。さかのぼる形 (印) では渡さない
+                let pass: Option<&Vec<Lit>> = if !sym_lex { Some(&c) } else { full.as_ref() };
                 if bounded_leaf && self.root {
                     // 根から始めた探索役で、良い解がないと示せた葉: 決定の否定は大域的に正しい
-                    if !tainted && c.len() <= prm.max_len {
-                        out.learned.push(c.clone());
+                    if let Some(pc) = pass.filter(|pc| !tainted && pc.len() <= prm.max_len) {
+                        out.learned.push(pc.clone());
                     }
                 } else {
                     tainted = true;
                     out.local_leaf += 1;
                 }
+                let leaf_marked = sym_lex;
                 let (j2, up2, v2) = *c.last().unwrap();
-                table.push(encode(&c));
+                table.push(if leaf_marked { encode_sym(&c) } else { encode(&c) });
                 d.set_cut_tag(TAG_OFF + table.len() - 1);
                 let int = p.is_int[j2];
                 if up2 {
@@ -887,6 +1333,10 @@ impl Engine {
             };
             let (lo, up) = (d.lo[j], d.up[j]);
             let v = phase.get(j).copied().unwrap_or(lo).round().clamp(lo, up);
+            // 試作 `LCGSYM`: 初めて決める列を π の末尾に足す
+            if let Some(s) = sym.as_deref_mut() {
+                s.push_pi(j);
+            }
             decs.push((d.stack_len(), table.len()));
             out.decisions += 1;
             d.set_external(false);
@@ -907,6 +1357,10 @@ impl Engine {
         self.closed = out.end == End::Closed;
         self.d = Some(d);
         self.pool = pool;
+        self.spool = spool;
+        self.ipool = ipool;
+        out.sym[4] = sym.as_ref().map_or(0, |s| s.pi.len() as u64);
+        self.sym = sym;
         self.table = table;
         self.decs = decs;
         self.act = act;
@@ -914,6 +1368,7 @@ impl Engine {
         self.inc = inc;
         self.phase = phase;
         self.prop_pos = prop_pos;
+        self.rows_all = rows_all;
         self.tainted = tainted;
         self.restart_i = restart_i;
         self.next_restart = next_restart;
@@ -936,6 +1391,8 @@ enum Start {
     Obj(f64),
     /// 学んだ節の全部の文字が成り立った
     Lits(Vec<Lit>),
+    /// 試作 `LCGSYM`: 約束 (印付きの節か π の辞書式) の矛盾。全部の文字が成り立つ節
+    SymLits(Vec<Lit>),
     /// 葉の LP の証明の行 `a x <= b` (Farkas か双対証明、[`Leaf::Infeasible`]) が破れた
     Proof(Vec<(usize, f64)>, f64),
 }
@@ -1006,6 +1463,75 @@ mod tests {
         let out = search(&p, &dom, None, prm, &mut h);
         assert_eq!(out.end, End::Closed);
         assert_eq!(h.sols, 0);
+    }
+
+    /// 鳩 `h` 羽・巣 `k` 個の問題 (列 k·i + j)、目的は `cost`、生成元は隣どうしの鳩の入れ替えと隣どうしの巣の入れ替え
+    fn php(h: usize, k: usize, cost: Vec<f64>) -> (MipProblem, Vec<Vec<usize>>) {
+        let n = h * k;
+        let mut rows = Vec::new();
+        let (mut lo, mut up) = (Vec::new(), Vec::new());
+        for i in 0..h {
+            rows.push((0..k).map(|j| (k * i + j, 1.0)).collect());
+            lo.push(1.0);
+            up.push(f64::INFINITY);
+        }
+        for j in 0..k {
+            rows.push((0..h).map(|i| (k * i + j, 1.0)).collect());
+            lo.push(f64::NEG_INFINITY);
+            up.push(1.0);
+        }
+        let p = MipProblem::from_rows(vec![0.0; n], vec![1.0; n], cost, 0.0, 1.0, vec![true; n], rows, lo, up);
+        let mut gens = Vec::new();
+        for a in 0..h - 1 {
+            gens.push((0..n).map(|c| if c / k == a { c + k } else if c / k == a + 1 { c - k } else { c }).collect());
+        }
+        for b in 0..k - 1 {
+            gens.push((0..n).map(|c| if c % k == b { c + 1 } else if c % k == b + 1 { c - 1 } else { c }).collect());
+        }
+        (p, gens)
+    }
+
+    /// 試作 `LCGSYM`: 鳩の巣 (5 羽・4 巣) を約束と写しで閉じる。印のない節だけを木に渡す (渡した節は鳩の巣の解を切らない: 解がないので
+    /// ここでは確かめられないが、約束の矛盾・印付きの節が数えられていることを見る)
+    #[test]
+    fn lcgsym_pigeonhole_closed() {
+        for (lex, images, leaf) in [(true, false, false), (false, true, false), (true, true, false), (true, false, true), (true, true, true)] {
+            let (p, gens) = php(5, 4, vec![0.0; 20]);
+            let mut dom = Domain::new(&p);
+            assert!(dom.propagate(&p));
+            let prm = Params { budget_ticks: 1e12, deadline: None, max_len: 100, obj: &[], phase: vec![0.0; 20], stop: None, max_restarts: u64::MAX };
+            let mut h = TestHost { p: &p, best: f64::INFINITY, step: 0.0, sols: 0 };
+            let mut e = Engine::new(&p, &dom, prm.phase.clone(), true);
+            assert_eq!(e.set_symmetry(&p, &gens, lex, images, leaf), gens.len());
+            let out = e.run(&p, None, &prm, &mut h);
+            assert_eq!(out.end, End::Closed);
+            assert_eq!(h.sols, 0);
+        }
+    }
+
+    /// 試作 `LCGSYM`: 解のある対称な問題 (4 羽・4 巣、目的は全部 1) で、約束の下でも解を見つけてから閉じる (約束が解を全部切らない)。
+    /// 目的が対称でない生成元 (巣 0 だけ費用 2) は使わない
+    #[test]
+    fn lcgsym_feasible_keeps_solution() {
+        for (lex, images, leaf) in [(true, false, false), (false, true, false), (true, true, false), (true, false, true), (true, true, true)] {
+            let (p, gens) = php(4, 4, vec![1.0; 16]);
+            let obj: Vec<(usize, f64)> = (0..16).map(|j| (j, 1.0)).collect();
+            let mut dom = Domain::new(&p);
+            assert!(dom.propagate(&p));
+            let prm = Params { budget_ticks: 1e12, deadline: None, max_len: 100, obj: &obj, phase: vec![1.0; 16], stop: None, max_restarts: u64::MAX };
+            let mut h = TestHost { p: &p, best: f64::INFINITY, step: 0.5, sols: 0 };
+            let mut e = Engine::new(&p, &dom, prm.phase.clone(), true);
+            assert_eq!(e.set_symmetry(&p, &gens, lex, images, leaf), gens.len());
+            let out = e.run(&p, None, &prm, &mut h);
+            assert_eq!(out.end, End::Closed);
+            assert_eq!(h.best, 4.0);
+        }
+        let cost: Vec<f64> = (0..16).map(|c| if c % 4 == 0 { 2.0 } else { 1.0 }).collect();
+        let (p, gens) = php(4, 4, cost);
+        let dom = Domain::new(&p);
+        let mut e = Engine::new(&p, &dom, vec![0.0; 16], true);
+        // 鳩の入れ替え 3 本は目的を変えない。巣 0 と 1 の入れ替えは変える
+        assert_eq!(e.set_symmetry(&p, &gens, true, true, false), 5);
     }
 
     /// 小さなナップサック (最大化を最小化に): 最適値を見つけ、打ち切りの下で閉じる
