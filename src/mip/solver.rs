@@ -1141,6 +1141,10 @@ pub(super) struct Solver<'a, L: MipLp> {
     /// ノードの LP 解が破れば、その行をカットの行として LP に戻す ([`Self::clq_lazy_restore`])。`clq_lazy_stats` は (外した数, 確かめた回数, 戻した行の数, 解き直した回数)
     clq_lazy: Vec<(usize, Vec<u32>)>,
     clq_lazy_stats: [u64; 4],
+    /// 試作 `ENOMOTO_MIP_TREE0DROP` ([`tree0drop_on`]): 根のカットのループの LP の後に LP にあったカットの番号 (見た) と、
+    /// そのうち双対値が 0 でなかったことのあるカットの番号 (効いた)。木に入る前に、見て一度も効かなかったカットを外す ([`Self::tree0_drop`])
+    pub(super) root_seen_ids: std::collections::HashSet<u64>,
+    pub(super) root_dual_ids: std::collections::HashSet<u64>,
     /// 試作 `ENOMOTO_MIP_GEN_LAZY` ([`genlazy`]): 外した一般の不等式の行。`gen_lazy_stats` は (外した数, 確かめた回数, 戻した行の数,
     /// 解き直した回数, 2 度目以降の戻し, 外した非零の数, 強分岐の子から戻した行, その解き直し, 外し直した行, 外し直しの回数)、`gen_lazy_secs` は確かめの秒
     gen_lazy: genlazy::GenLazy,
@@ -4492,6 +4496,14 @@ thread_local! {
 
 /// 試作 `ENOMOTO_MIP_CLQ_LAZY` (treeclose 9.80 節、既定では使わない): 木に入るとき、根の LP 解で余裕のあるクリーク型の行 (不等式) を LP から
 /// 外し (境界を両側とも無限にする)、ノードの LP 解が破ればカットの行として戻す。
+/// 試作 `ENOMOTO_MIP_TREE0DROP` (既定は切、`1` で使う。analysis/regress_20261205/traininstance6.md): 木に入る前に、根のカットのループで
+/// 見たカットのうち、どの回の LP でも双対値が 0 だったもので、今の基底でもスラックが基底にあり双対値が 0 のものを LP から外す。
+/// 新しい閾値は置かない (「効かなかった」は双対値がちょうど 0 のまま)。外した行はプールに残り、ノードで破れればまた入る
+pub(super) fn tree0drop_on() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| env_str!("ENOMOTO_MIP_TREE0DROP").is_some_and(|v| v != "0" && v != "off"))
+}
+
 fn clq_lazy_on() -> bool {
     env_str!("ENOMOTO_MIP_CLQ_LAZY").is_some_and(|v| v != "0")
 }
@@ -7827,6 +7839,8 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         tr_tk0: 0.0,
         clq_lazy: Vec::new(),
         clq_lazy_stats: [0; 4],
+        root_seen_ids: Default::default(),
+        root_dual_ids: Default::default(),
         gen_lazy: Default::default(),
         gen_lazy_stats: [0; 10],
         gen_lazy_secs: 0.0,
@@ -12137,6 +12151,34 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// スラックが基底にあるクリーク型の元の行を選び、従は写しの一覧を使う (自分の基底でスラックが基底にない行は外さない: 空の行で基底が
     /// 特異にならないように)。選んだ行の LP の境界を両側とも無限にする (行の番号は変えない。標準形では空の行)。外した行は
     /// 問題 (`self.p`) にも衝突グラフにも残るので、伝播・クリークカット・解の実行可能性の確かめ (`try_incumbent`) は今までどおり。
+    /// 試作 `ENOMOTO_MIP_TREE0DROP` ([`tree0drop_on`]): 根で一度も効かなかったカットを LP から外す。
+    /// スラックが基底にある行だけを外すので、残りの基底はそのまま最適 (外す行は双対値 0 で締まっていない)
+    fn tree0_drop(&mut self) {
+        let m0 = self.p.m;
+        let mr = self.lp.num_rows();
+        if mr <= m0 || self.root_seen_ids.is_empty() {
+            return;
+        }
+        self.sync_cut_age();
+        let basis = self.lp.basis();
+        let duals = self.lp.row_duals();
+        let mut remove = vec![false; mr];
+        let mut n = 0usize;
+        for i in m0..mr {
+            let id = self.cut_ids[i - m0];
+            if self.root_seen_ids.contains(&id) && !self.root_dual_ids.contains(&id) && basis.row.get(i).is_some_and(|s| *s == VarStatus::Basic) && duals.get(i).is_some_and(|&y| y == 0.0) {
+                remove[i] = true;
+                n += 1;
+            }
+        }
+        if self.params.verbose {
+            eprintln!("MIP: TREE0DROP: {n} of {} cut rows never active at the root removed before the tree (LP rows {mr} -> {})", mr - m0, mr - n);
+        }
+        if n > 0 {
+            self.delete_lp_rows(&remove);
+        }
+    }
+
     fn clq_lazy_drop(&mut self) {
         let t0 = Instant::now();
         let m0 = self.p.rows.len();
@@ -17833,6 +17875,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         if env_str!("ENOMOTO_MIP_DIAG_ROWTYPES").is_some() && !self.params.submip && self.snap.is_none() && self.watch.is_none() && self.pool_tid == 0 {
             self.diag_rowtypes("tree start", true);
+        }
+        // 試作 `ENOMOTO_MIP_TREE0DROP`: 根で一度も効かなかったカットを、木に入る前に LP から外す (主だけ。従は主の LP の写しを受け取る)
+        if tree0drop_on() && !self.params.submip && self.snap.is_none() && self.watch.is_none() {
+            self.tree0_drop();
         }
         // 試作 `ENOMOTO_MIP_CLQ_LAZY`: 根の LP 解で余裕のあるクリーク型の行を LP から外す (木を分け合う従は写しの一覧を使う)
         if clq_lazy_on() && !self.params.submip && self.watch.is_none() {
