@@ -641,6 +641,11 @@ impl Domain {
     /// 記録を `pos` まで巻き戻す (境界と活動量を戻し、矛盾の印を消す)。
     pub fn backtrack_to(&mut self, p: &MipProblem, pos: usize) {
         self.low_water = self.low_water.min(pos);
+        // 診断 `ENOMOTO_MIP_NODEPROF` (analysis/effaudit_20261204): 戻した変更の数とその列の非零の数
+        if super::nodeprof::on() && self.stack.len() > pos {
+            super::nodeprof::count("dom_undo", (self.stack.len() - pos) as u64);
+            super::nodeprof::count("dom_undo_nnz", self.stack[pos..].iter().map(|c| p.cols[c.col].len() as u64).sum());
+        }
         while self.stack.len() > pos {
             let c = self.stack.pop().unwrap();
             let cur = if c.upper { self.up[c.col] } else { self.lo[c.col] };

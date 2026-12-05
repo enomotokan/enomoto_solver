@@ -622,6 +622,15 @@ impl LitConflictPool {
         if self.wmode {
             return self.propagate_watch(p, dom, start, tagger);
         }
+        // 診断 `ENOMOTO_MIP_NODEPROF` (analysis/effaudit_20261204): 調べた衝突の数と、呼んだときに残っていた衝突のリテラルの数
+        if super::nodeprof::on() {
+            let ex0 = self.stats[0][0] + self.stats[1][0];
+            let live = self.live_lits as u64;
+            let r = self.propagate_inner(p, dom, start, tagger);
+            super::nodeprof::count("cl_chk", self.stats[0][0] + self.stats[1][0] - ex0);
+            super::nodeprof::count("cl_live_lits", live);
+            return r;
+        }
         self.propagate_inner(p, dom, start, tagger)
     }
 
@@ -788,7 +797,12 @@ impl LitConflictPool {
             // 試作 `ENOMOTO_MIP_PROOFPROP` の `l` ([`super::solver::proofprop`]): 境界の変更と同じ向きのリテラル (上限の変更なら `x <= v`) を持つ衝突だけを
             // 調べる (違う向きのリテラルは、この変更では新たに成り立たない)。調べた回数で数える年齢が変わるので道筋は変わりうる
             let side = super::solver::proofprop('l');
+            // 診断 `ENOMOTO_MIP_NODEPROF`: 見た変更の数と、見たリテラルの数
+            let npc = super::nodeprof::on();
+            let mut nlit = 0u64;
+            let mut nchg = 0u64;
             for (j, up, _) in changed {
+                nchg += 1;
                 crate::ticks::add(crate::ticks::PROP, self.col_index[j].len() as u64 + 1);
                 for &e in &self.col_index[j] {
                     if side && (e & 1 == 1) != up {
@@ -805,6 +819,7 @@ impl LitConflictPool {
                     let mut open: Option<&Lit> = None;
                     let mut nopen = 0;
                     for lit in c {
+                        nlit += 1;
                         if !holds(p, dom, lit) {
                             nopen += 1;
                             if nopen > 1 {
@@ -855,6 +870,10 @@ impl LitConflictPool {
                         }
                     }
                 }
+            }
+            if npc {
+                super::nodeprof::count("cl_lits", nlit);
+                super::nodeprof::count("cl_chg", nchg);
             }
             if fixes.is_empty() {
                 break;
