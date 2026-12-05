@@ -497,6 +497,59 @@ thread_local! {
     static XO_VERTEX: std::cell::RefCell<Option<(Vec<usize>, Option<Vec<f64>>)>> = const { std::cell::RefCell::new(None) };
 }
 
+/// 試作 `ENOMOTO_XO_PUSH_RACE` (既定オフ、analysis/ipmprof_20261204 の 8 節): 押し出しを始めたことを、同時に二段解法を一から解く側
+/// ([`super::solve_ipm_crossover_engine`]) に知らせる合図。状態は 0 (待ち)・1 (押し出しを始めた)・2 (クロスオーバーが終わった)。
+pub(super) struct PushSignal {
+    state: std::sync::Mutex<u8>,
+    cv: std::sync::Condvar,
+}
+
+impl PushSignal {
+    pub(super) fn new() -> Self {
+        PushSignal { state: std::sync::Mutex::new(0), cv: std::sync::Condvar::new() }
+    }
+    /// 状態を `s` に進める (戻さない)。
+    pub(super) fn set(&self, s: u8) {
+        let mut g = self.state.lock().unwrap();
+        if *g < s {
+            *g = s;
+        }
+        self.cv.notify_all();
+    }
+    /// 状態が 0 でなくなるまで待って、その状態を返す。
+    pub(super) fn wait(&self) -> u8 {
+        let mut g = self.state.lock().unwrap();
+        while *g == 0 {
+            g = self.cv.wait(g).unwrap();
+        }
+        *g
+    }
+}
+
+thread_local! {
+    /// [`PushSignal`] (置かれていれば、このスレッドのクロスオーバーは二段解法と同時に解いている扱い)。
+    pub(super) static PUSH_SIGNAL: std::cell::RefCell<Option<std::sync::Arc<PushSignal>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// 二段解法と同時に解いているか: 共有の下界がある (`RootSolver::Auto`・MIP の根の同時実行・G5SEQ) か、
+/// 試作 `ENOMOTO_XO_PUSH_RACE` で押し出しの間に二段解法を一から走らせているか。同時に解いているなら、押し出しと修復に
+/// 時間の上限をかけない (止まらないことは、同時に走る二段解法が受け持つ)。
+fn race_like() -> bool {
+    crate::cancel::bound().is_some() || PUSH_SIGNAL.with(|p| p.borrow().is_some())
+}
+
+/// 試作 `ENOMOTO_XO_PUSH_RACE` (既定オフ): [`super::solve_ipm_crossover_engine`] が、押し出しを始めた時点から二段解法を一から同時に解き、
+/// 先に結論を出した側を採る (押し出しと修復に時間の上限をかけない。MIP の根の同時実行と同じ扱い)。
+pub(super) fn push_race_on() -> bool {
+    env_str!("ENOMOTO_XO_PUSH_RACE").is_some_and(|v| v != "0")
+}
+
+/// 試作 `ENOMOTO_XO_PUSH_FINISH` (既定オフ、analysis/ipmprof_20261204 の 8 節): 押し出しが時間切れで超基底を多く残しても
+/// クロスオーバーを諦めず (二段解法を一から解かず)、残りを近い方の境界に置いた基底から修復・仕上げに進む。
+pub(super) fn push_finish_on() -> bool {
+    env_str!("ENOMOTO_XO_PUSH_FINISH").is_some_and(|v| v != "0")
+}
+
 thread_local! {
     /// 押し出しの時間切れ・基底の特異でクロスオーバーを諦めた印 ([`solve_ipm_crossover`] が元の問題で内点法をやり直さないため)。
     static XO_GAVE_UP: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
@@ -2287,7 +2340,13 @@ pub(super) fn solve_ipm_crossover_with(std: &StdForm, xo: &XoOptions) -> Option<
         // 上限をかけない (`ENOMOTO_T_XO_MEGIDDO_TIME_FACTOR_RACE`、既定 0 = 上限なし。頂点の修復の上限と同じ考え方)。
         // neos-5251015 (auto 16 スレッド): 内点法 9 秒の後の超基底 9.3 万本の押し出しに 123 秒かかり、上限 19 秒で諦めると
         // 二段解法も解けず結論なし。上限なしなら 134 秒で最適 (HiGHS 376 秒)。
-        let in_race = crate::cancel::bound().is_some();
+        let in_race = race_like();
+        // 試作 `ENOMOTO_XO_PUSH_RACE`: 押し出しを始めたことを、同時に二段解法を一から解く側に知らせる
+        PUSH_SIGNAL.with(|p| {
+            if let Some(sg) = p.borrow().as_ref() {
+                sg.set(1);
+            }
+        });
         let mfac = if in_race {
             tunable!("ENOMOTO_T_XO_MEGIDDO_TIME_FACTOR_RACE", 0.0f64, f64)
         } else {
@@ -2327,13 +2386,17 @@ pub(super) fn solve_ipm_crossover_with(std: &StdForm, xo: &XoOptions) -> Option<
         // (`ENOMOTO_T_XO_MEGIDDO_GIVEUP`、既定 100、0 で諦めない)。境界に置いた列が基底解を大きく動かし (ex10 を双対化せずに
         // 解いたとき: 残り 330 本で主実行不能 3.3 万)、そこからの修復・仕上げは二段解法を一から解くより遅い (600 秒で終わらない)。
         let giveup = tunable!("ENOMOTO_T_XO_MEGIDDO_GIVEUP", 100usize, usize);
-        if giveup > 0 && ms.timed_out >= giveup {
+        if giveup > 0 && ms.timed_out >= giveup && !push_finish_on() {
             crate::phase_timing::record("xo_megiddo_timed_out", ms.timed_out as f64);
             XO_GAVE_UP.with(|g| g.set(true));
             if debug {
                 eprintln!("CROSSOVER megiddo: {} superbasics left at the deadline; giving up the crossover", ms.timed_out);
             }
             return None;
+        }
+        if ms.timed_out > 0 {
+            // 試作 `ENOMOTO_XO_PUSH_FINISH` で諦めずに仕上げに進んだ (または諦める本数に届かなかった) 時間切れの本数
+            crate::phase_timing::record("xo_megiddo_timed_out_kept", ms.timed_out as f64);
         }
         if debug {
             eprintln!(
@@ -2383,7 +2446,7 @@ pub(super) fn solve_ipm_crossover_with(std: &StdForm, xo: &XoOptions) -> Option<
     // 頂点から仕上げて主単体法が発散していた。
     if let (Some(yi), true) = (&y_ipm, super::slope_intercept_dual::duals_requested() && env_str!("ENOMOTO_XO_MIP_REPAIR").is_some_and(|v| v != "0")) {
         if tunable!("ENOMOTO_T_XO_REPAIR", 1u8, u8) != 0 && vertex_solution(std, &basis_pos, &nb_status, &lu).is_none() {
-            let rfac = if crate::cancel::bound().is_some() {
+            let rfac = if race_like() {
                 tunable!("ENOMOTO_T_XO_REPAIR_TIME_FACTOR_RACE", 0.0f64, f64)
             } else {
                 tunable!("ENOMOTO_T_XO_REPAIR_TIME_FACTOR", 2.0f64, f64)
@@ -2407,7 +2470,7 @@ pub(super) fn solve_ipm_crossover_with(std: &StdForm, xo: &XoOptions) -> Option<
             // 先に結論を出すので上限は要らない。打ち切ると修復した基底からの仕上げに進み、修復を続けるより遅いことがある
             // (irish-electricity、auto 16 スレッド: 修復 16.6 秒が上限 約 15 秒を超え、仕上げ 150 秒超で二段解法に負けた。
             // 上限なしなら 29 秒)。同時実行での倍率は `ENOMOTO_T_XO_REPAIR_TIME_FACTOR_RACE` (既定 0 = 上限なし)。
-            let rfac = if crate::cancel::bound().is_some() {
+            let rfac = if race_like() {
                 tunable!("ENOMOTO_T_XO_REPAIR_TIME_FACTOR_RACE", 0.0f64, f64)
             } else {
                 tunable!("ENOMOTO_T_XO_REPAIR_TIME_FACTOR", 2.0f64, f64)

@@ -187,6 +187,18 @@ pub(super) fn lcgbank_fix(c: char) -> bool {
     env_def!("ENOMOTO_MIP_LCGBANK_FIX", "ac").is_some_and(|v| v.contains(c))
 }
 
+/// 試作 `ENOMOTO_MIP_LCGNODE` (既定オフ、利用者の案・親の依頼、analysis/lcg_20261202 28 節): [`lcgbank`] の LCG を、取り分がたまったときの
+/// ノードの下で回す。持ち続ける探索役 (根の定義域から作る `hy_lcg`) に、ノードの整数列の境界のうち大域の境界より締まったものを仮定として渡し
+/// (`Engine::solve_under`)、仮定の下で矛盾すればノードを刈る (core が空なら木全体を閉じる)。解は暫定解として渡す。学んだ節は今までどおり木に渡す
+/// (解析で作った節だけ。仮定は決定として入るので大域的に正しい)。時間の会計は `LCGBANK` の取り分をそのまま使う。値の文字:
+/// - `n`: 取り分の LCG をノードの下だけで回す (根からの探索役の続きは回さない)。
+/// - `b`: ノードの下で回し、決着 (刈った・解) で早く終われば、残りの秒を今までどおり根からの探索役の続きに回す。
+/// - `l`: 診断。呼ぶたびにノードの特徴と結果を 1 行 (`MIP: LCGNODE:`) 出す (道筋は変えない)。`q` なら待ち行列のノードの特徴の分布も出す。
+pub(super) fn lcgnode(c: char) -> bool {
+    static V: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    V.get_or_init(|| env_str!("ENOMOTO_MIP_LCGNODE").filter(|v| !v.is_empty() && *v != "0" && *v != "off").map(|v| v.to_string())).as_deref().is_some_and(|v| c == '*' || v.contains(c))
+}
+
 /// [`lcgbank`] の状態 (主のスレッドの外側の求解だけ)
 #[derive(Debug, Clone, Default)]
 pub(super) struct LcgBank {
