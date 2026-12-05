@@ -192,6 +192,18 @@ pub(crate) fn lsboost(c: char) -> bool {
     V.get_or_init(|| env_def!("ENOMOTO_MIP_LSBOOST", "o").map(|v| if v == "1" { "rbdqfgv".to_string() } else { v.to_string() }).unwrap_or_default()).contains(c)
 }
 
+/// 試作 `ENOMOTO_MIP_LEARN2` (既定は切、analysis/learn2_20261205): 木の衝突のプールに入った長さ 2 の 0-1 の節 (自前・取り込み・LCG の節。
+/// LCGSYM の写した節は除く) を、構造の表に入れる。どれも大域的に (打ち切り値より良い解で) 成り立つ節。値の文字:
+/// - `r`: 再スタートで、学んだ節を衝突の組 ([`problem::MipProblem::conflict_edges`]) として新しい問題に渡す
+///   (再スタートの後の前処理のプロービング・クリークの拡張・支配の固定・クリークのカットの表が使う)
+/// - `e`: 再スタートで、衝突の組 (前処理の分と学んだ分) のうち「x ∨ y」と「¬x ∨ ¬y」がそろう組から x + y = 1、
+///   「¬x ∨ y」と「x ∨ ¬y」がそろう組から x = y の等式の行を新しい問題に足す (前処理の 2 項の等式の消去が列を代入で消す)
+/// - `p`: 求解の始めに、問題の衝突の組を木の定義域の含意の表 ([`domain::Domain::add_implications`]) に入れる (表を使う伝播)
+/// - `t`: 木の中で、学んだ節をすぐ定義域の含意の表に足し、学んだ節が前の 2 倍になるたびにクリークのカットの表を学んだ節も入れて作り直す
+pub(crate) fn learn2(c: char) -> bool {
+    env_str!("ENOMOTO_MIP_LEARN2").is_some_and(|v| v != "0" && v != "off" && v.contains(c))
+}
+
 /// `ENOMOTO_MIP_EFFFIX` の既定 (全部の文字)。[`efffix`] を見ること
 const EFFFIX_ALL: &str = "cprkmetdjv";
 

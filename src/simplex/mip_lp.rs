@@ -793,6 +793,23 @@ fn ruiz_factors_ext(n: usize, rows: &[Vec<(usize, f64)>], stop: RuizStop) -> ((V
 
 /// 行 `rs`・列 `cs` の尺度をかけた LP の写し (係数 `rs_i a_ij cs_j`、列の値 `x' = x / cs`)
 #[allow(clippy::too_many_arguments)]
+/// 試作 `ENOMOTO_MIP_RACE_SCALED_FRESH` (既定は切、`1` で使う。analysis/regress_20261205/traininstance6.md): 基底のない LP の同時実行
+/// ([`TwoStageLp::solve_race`]) で尺度つきの写しが勝ったとき、尺度なしの二段解法が止められるまでに進めた分 (反復・手間・内部の状態) を捨て、
+/// 同時実行の前の状態から写しの基底で解き直す。traininstance6 の 4 スレッドでは、尺度なしが止められる前に最適まで着いたか (80 反復) どうかで、
+/// 同じ写しの基底からの解き直しが別の頂点に着き、根のカットが 27 本と 1076 本に分かれていた
+pub(crate) fn race_scaled_fresh_on() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| env_str!("ENOMOTO_MIP_RACE_SCALED_FRESH").is_some_and(|v| v != "0" && v != "off" && v != "s"))
+}
+
+/// `ENOMOTO_MIP_RACE_SCALED_FRESH=s` (試作、既定は切): 基底のない LP を、スレッドが 2 本以上でも同時実行せず、1 スレッドと同じ順で解く
+/// (大きさが `ENOMOTO_T_MIP_G5SEQ_SIZE` 以上なら G5SEQ の二段解法 → 内点法 + クロスオーバー、小さければ二段解法だけ)。
+/// 勝ち手を時刻で決めないので、根の頂点がスレッドの数と止まる時刻によらない (大きな LP では内点法の並列を使わない分だけ遅くなりうる)
+pub(crate) fn race_same_1t() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| env_str!("ENOMOTO_MIP_RACE_SCALED_FRESH") == Some("s"))
+}
+
 fn scaled_copy_of(lo: &[f64], up: &[f64], cost: &[f64], rows: &[Vec<(usize, f64)>], row_lo: &[f64], row_up: &[f64], rs: &[f64], cs: &[f64]) -> TwoStageLp {
     let n = lo.len();
     let srows: Vec<Vec<(usize, f64)>> = rows.iter().enumerate().map(|(i, r)| r.iter().map(|&(j, v)| (j, v * rs[i] * cs[j])).collect()).collect();
@@ -2104,13 +2121,18 @@ impl TwoStageLp {
         let cold = !matches!(&self.basis, Some(b) if b.len() == self.rows.len());
         if cold && crate::cancel::current().is_none() {
             let k = COLD_RACE_THREADS.with(|c| c.get());
-            if k >= 2 {
+            // `ENOMOTO_MIP_RACE_SCALED_FRESH=s` ([`race_same_1t`]): 同時実行をせず、1 スレッドと同じ順 (大きければ G5SEQ、小さければ二段解法だけ) で解く
+            let same1 = k >= 2 && race_same_1t();
+            if same1 {
+                let _ = BOTH_REQ.with(|c| c.take());
+            }
+            if k >= 2 && !same1 {
                 if let Some(cfg) = BOTH_REQ.with(|c| c.take()) {
                     return self.solve_race_both(lim, k, cfg);
                 }
                 return self.solve_race(lim, k);
             }
-            if SEQ_IPM.with(|c| c.get()) {
+            if same1 || SEQ_IPM.with(|c| c.get()) {
                 let nnz: usize = self.rows.iter().map(|r| r.len()).sum();
                 let size = self.std.n_total + nnz;
                 if size as f64 >= tunable!("ENOMOTO_T_MIP_G5SEQ_SIZE", 50000.0, f64) {
@@ -2864,6 +2886,9 @@ impl TwoStageLp {
                 let _ = tx.send(if won { r.map(|(x, d)| RootWon::Ipm(x, d)) } else { None });
             });
         }
+        // 試作 `ENOMOTO_MIP_RACE_SCALED_FRESH` ([`race_scaled_fresh_on`]): 尺度つきの写しが勝ったら、尺度なしの二段解法が止められるまでに
+        // 進めた状態 (反復の数・手間・内部の状態) を捨て、同時実行の前の状態から写しの基底で解き直す (止まる時刻で頂点が変わらないように)
+        let pre_race = (scale_race && race_scaled_fresh_on()).then(|| self.clone());
         // 二段解法は 1 スレッドのプールで解く。スレッドごとの設定 (MIP のポートフォリオの設定など) を持ち込み、持ち帰る
         let flags = sid::tl_flags();
         let ihs = crate::cancel::inherit();
@@ -2895,7 +2920,10 @@ impl TwoStageLp {
         sid::set_tl_flags(flags);
         crate::memguard::trace(&format!("race: main dual simplex ended {st:?}"));
         // 二段解法の手間 (1 スレッドのプールで解いた分) を呼び手のスレッドに数える (試作 `ENOMOTO_MIP_TICKS` の `j` で主の進みを測るため)
-        crate::ticks::add_raw(&tk_d);
+        // `RACE_SCALED_FRESH` のときは、勝ち手が決まるまで足さない (写しが勝ったら足さない)
+        if pre_race.is_none() {
+            crate::ticks::add_raw(&tk_d);
+        }
         let conclusive = matches!(st, LpStatus::Optimal | LpStatus::Infeasible | LpStatus::Unbounded | LpStatus::ObjectiveBound | LpStatus::TimeLimit);
         // 尺度つきの写しとの比べ (組): 内点法側が先に勝っていなければ (`pair_stop`)、写しの終わりを待ち (尺度なしが結論を出していれば、
         // 写しはその反復の数を越えたところで止まる)、写しが最適で尺度なしより少ない反復なら写しを、そうでなければ尺度なしの結果を採る
@@ -2906,6 +2934,9 @@ impl TwoStageLp {
                 // `RACE_ITERCAP_NOWAIT` と同じ: 待たずに止めて返す
                 pair_stop.store(true, Ordering::SeqCst);
                 cancel.store(true, Ordering::SeqCst);
+                if pre_race.is_some() {
+                    crate::ticks::add_raw(&tk_d);
+                }
                 return st;
             }
             let ju = ir.done[0].load(Ordering::Acquire);
@@ -2918,6 +2949,9 @@ impl TwoStageLp {
                     Some((w, ks)) if ks < ju => pair_won = Some(Some(w)),
                     _ if conclusive && !stopped0 => {
                         cancel.store(true, Ordering::SeqCst);
+                        if pre_race.is_some() {
+                            crate::ticks::add_raw(&tk_d);
+                        }
                         crate::phase_timing::mark("race_simplex_won");
                         user_log!("Root LP: the two-phase method finished first ({:.2}s, fewer iterations than the scaled copy)", t0.elapsed().as_secs_f64());
                         return st;
@@ -2970,6 +3004,9 @@ impl TwoStageLp {
                 std::thread::sleep(std::time::Duration::from_millis(1));
             }
             t_wait = Some(tw.elapsed().as_secs_f64());
+        }
+        if pre_race.is_some() && !matches!(pair_won, Some(Some(RootWon::Scaled(..)))) {
+            crate::ticks::add_raw(&tk_d);
         }
         let won = if let Some(pw) = pair_won {
             match pw {
@@ -3042,6 +3079,9 @@ impl TwoStageLp {
                 // 尺度つきの写しが先に最適: その基底と解から元の LP を warm start で解き直す ([`Self::solve_scaled`] と同じ)
                 crate::phase_timing::mark("race_scaled_won");
                 let t_won = t0.elapsed().as_secs_f64();
+                if let Some(pre) = pre_race {
+                    *self = pre;
+                }
                 let it1 = self.iters + its;
                 let st = self.adopt_scaled(b, &x, its, lim);
                 user_log!("Root LP: the scaled dual simplex copy finished first ({t_won:.2}s, {its} iters); unscaled warm re-solve {st:?} in {} iters ({:.2}s)", self.iters - it1, t0.elapsed().as_secs_f64());
