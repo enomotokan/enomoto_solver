@@ -205,6 +205,8 @@ pub(super) fn lcgnode(c: char) -> bool {
 /// - `i`: 印のない学んだ節を生成元で写した節も足す (木にも渡す)。
 /// - `f`: `l` の葉の形。約束で決まった値を解析でさかのぼらず、決定と同じ葉として節に残す (木の解析が対称性の固定を扱うのと同じ)。
 ///   学んだ節は印なしで木に渡せる (節は少し長くなる)。約束の矛盾そのものから学ぶ節だけは印付き。
+/// - `d`: `l` の二本立て。衝突ごとに解析を 2 通り行い、LCG の中ではさかのぼった強い節 (印付き) を使い、木には葉の形の節を渡す
+///   (印付きの節ごとに大域的に正しい対の節を持ち、木に渡す側の解析はそれでさかのぼる)。`f` と一緒なら `f`。
 pub(super) fn lcgsym(c: char) -> bool {
     static V: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
     V.get_or_init(|| env_str!("ENOMOTO_MIP_LCGSYM").filter(|v| !v.is_empty() && *v != "0" && *v != "off").map(|v| v.to_string())).as_deref().is_some_and(|v| c == '*' || v.contains(c))
