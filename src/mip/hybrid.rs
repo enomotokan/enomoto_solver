@@ -222,7 +222,7 @@ pub(super) fn lcgnode(c: char) -> bool {
     V.get_or_init(|| env_str!("ENOMOTO_MIP_LCGNODE").filter(|v| !v.is_empty() && *v != "0" && *v != "off").map(|v| v.to_string())).as_deref().is_some_and(|v| c == '*' || v.contains(c))
 }
 
-/// 試作 `ENOMOTO_MIP_LCGSYM` (既定オフ、親の依頼・利用者の承認、analysis/lcg_20261202 29 節): 全体の LCG (根の定義域から作る `hy_lcg`) に
+/// 試作 `ENOMOTO_MIP_LCGSYM` (既定オフ、親の依頼・利用者の承認、analysis/lcg_20261202 31 節): 全体の LCG (根の定義域から作る `hy_lcg`) に
 /// 対称性を入れる ([`super::lcg::Engine::set_symmetry`])。ノードの下の LCG (`LCGNODE`) では使わない。値の文字:
 /// - `l`: π (LCG が初めて決めた順の列の並び) の辞書式の約束を伝播する。約束に頼る節は印を付けて LCG の中だけで使う。
 /// - `i`: 印のない学んだ節を生成元で写した節も足す (木にも渡す)。
@@ -233,6 +233,16 @@ pub(super) fn lcgnode(c: char) -> bool {
 pub(super) fn lcgsym(c: char) -> bool {
     static V: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
     V.get_or_init(|| env_str!("ENOMOTO_MIP_LCGSYM").filter(|v| !v.is_empty() && *v != "0" && *v != "off").map(|v| v.to_string())).as_deref().is_some_and(|v| c == '*' || v.contains(c))
+}
+
+/// 試作 `ENOMOTO_MIP_LCGFJ` (既定オフ、親の依頼・利用者の承認、analysis/lcg_20261202 32 節): 全体の LCG の決定を 0-1 列から先にし、
+/// 0-1 列を全部決め切った点で残り (0-1 でない整数列・連続列) を局所探索で探す ([`super::lcg::Engine::set_fj01`])。値の文字:
+/// - `b`: 0-1 列を先に決めるだけ (探さない)。
+/// - `f`: `b` に加えて、決め切った点で一度、FJ と Local-MIP で残りを探す。見つかった解は暫定解の候補にする。見つからなくても節は学ばず、
+///   0-1 でない整数列の決定へ進む。探す秒は前に探してから LCG が使った秒までで、LCGBANK の取り分の中に入る。
+pub(super) fn lcgfj(c: char) -> bool {
+    static V: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    V.get_or_init(|| env_str!("ENOMOTO_MIP_LCGFJ").filter(|v| !v.is_empty() && *v != "0" && *v != "off").map(|v| v.to_string())).as_deref().is_some_and(|v| c == '*' || v.contains(c))
 }
 
 /// [`lcgbank`] の状態 (主のスレッドの外側の求解だけ)

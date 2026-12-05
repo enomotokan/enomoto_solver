@@ -1,4 +1,4 @@
-"""試作 ENOMOTO_MIP_LCGSYM (analysis/lcg_20261202 29 節) の比べ: python run.py 問題:秒,... 種,... [設定,...]
+"""試作 ENOMOTO_MIP_LCGSYM (analysis/lcg_20261202 31 節) の比べ: python run.py 問題:秒,... 種,... [設定,...]
 設定: def (今の既定)、l (LCGSYM=l、π の辞書式の約束、さかのぼって印を付ける形)、lf (約束の葉の形)、ld (約束の二本立て)、i (LCGSYM=i、学んだ節の写し)、
 li・lif・lid (約束と写しの両方)。1 スレッド。
 ENOMOTO_MIP_LOG つきで解き、ログは logs/ (gzip、コミットしない)。結果は res.jsonl に (同じ (問題, 設定, 種) は飛ばす)。
@@ -14,7 +14,7 @@ CFG = {"def": {}, "l": {"ENOMOTO_MIP_LCGSYM": "l"}, "i": {"ENOMOTO_MIP_LCGSYM": 
 jobs = [(a, float(c)) for a, c in (x.split(":") for x in sys.argv[1].split(","))]
 seeds = [int(s) for s in sys.argv[2].split(",")]
 cfgs = sys.argv[3].split(",") if len(sys.argv) > 3 else list(CFG)
-OUT = D / "res.jsonl"
+OUT = D / os.environ.get("LCGSYM_RES", "res.jsonl")  # 計時つきの走りは LCGSYM_RES=res_t.jsonl・LCGSYM_TAG=t で分ける
 done = set()
 if OUT.exists():
     for l in OUT.read_text().splitlines():
@@ -29,7 +29,7 @@ for p, tl in jobs:
                 continue
             env = {k: v for k, v in os.environ.items() if not k.startswith("ENOMOTO_") or k == "ENOMOTO_MIP_DEBUG_SOL"}
             env.update(CFG[c], ENOMOTO_MIP_THREADS="1", ENOMOTO_T_MIP_SEED=str(seed), ENOMOTO_MIP_LOG="1")
-            log = D / "logs" / f"{p}_{c}_s{seed}.log"
+            log = D / "logs" / f"{p}_{c}_s{seed}{os.environ.get('LCGSYM_TAG', '')}.log"
             t0 = time.time()
             with open(log, "w") as f:
                 pr = subprocess.run([sys.executable, str(WT / "scripts/run_miplib_benchmark.py"), "--worker-ours", str(WT / ".miplib_cache" / f"{p}.mps"),
