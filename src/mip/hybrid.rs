@@ -176,6 +176,17 @@ pub(super) fn lcgbank(c: char) -> bool {
     .is_some_and(|v| c == '*' || v.contains(c))
 }
 
+/// `ENOMOTO_MIP_LCGBANK_FIX` (2026-12-05 から既定 `ac`、`0`・`off` で前の形。利用者の判断、analysis/speedup_20261204 の 10・11 節、
+/// analysis/lcg_20261202): [`lcgbank`] の直し。値の文字:
+/// - `a`: LCG の取り分 q × w を 1 までにする (1 は全部の時間)。貯えは q × w × (根の後からの秒) なので、q × w が 1 を超えると許す秒が
+///   使った秒より速く増え、LCG が時間を食い尽くす (fhnw-binpack4-4 は実行不能で q × w ≒ 1.6〜1.7、300 秒のうち 293.8 秒が LCG)。
+/// - `c`: 木の窓の当たりに証明の進みも数える。窓の間に開いたノードの重み (Σ 0.5^深さ、木の完了率 1 − 重み) が減ったら当たり
+///   (暫定解・下界の改善と同じく、残りの仕事が減ったことを当たりとする。実行不能かどうかは終わるまで分からないので、いつも数える)。
+///   実行不能な問題では、暫定解も下界も最後まで動かず、木の窓が当たらないので w が LCG の 1 回の当たりで 2 に張り付いていた
+pub(super) fn lcgbank_fix(c: char) -> bool {
+    env_def!("ENOMOTO_MIP_LCGBANK_FIX", "ac").is_some_and(|v| v.contains(c))
+}
+
 /// [`lcgbank`] の状態 (主のスレッドの外側の求解だけ)
 #[derive(Debug, Clone, Default)]
 pub(super) struct LcgBank {
@@ -195,6 +206,8 @@ pub(super) struct LcgBank {
     pub(super) win_z: Option<f64>,
     pub(super) win_lb: f64,
     pub(super) win_sig: (usize, usize, f64),
+    /// [`lcgbank_fix`] の `c`: 木の窓の始めの開いたノードの重み (Σ 0.5^深さ、全てのスレッドと共有の待ち行列)
+    pub(super) win_w: f64,
     /// 整数の部分の割合 p0 ([`p0`]、作るときに 1 回)
     pub(super) p0: f64,
 }
