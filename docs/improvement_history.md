@@ -12453,3 +12453,65 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
   - check_default は既定 (新しい形)・前の形の両方で一致。`ref_default.json` は変えていない。check_default は 1T の MIP で、内点法はほとんど通らない。
   - fuzz 7 本 (新しい既定、1T・4T) と LP の fuzz (多前線法の下限を 0 にして必ず通す、`ipm_crossover`・`auto`) は、誤答・食い違い 0。
 - 同じ調べで作った `ENOMOTO_XO_PUSH_RACE` (単独の LP の押し出しの間に二段解法を同時に解く) は既定オフのまま。`ENOMOTO_XO_PUSH_FINISH` は効かなかったので閉じた (同 8 節)。
+
+## 2026-12-05: LSBOOST の d を既定から外す (krka 1T 0.5→36 秒・binpack4-48 0.2→6 秒の後退、analysis/regress_20261205/krka_binpack48.md。`ENOMOTO_MIP_LSBOOST` の既定 `od` → `o`、`=od` で 12-04 の既定、`=0`・`off` で切る。利用者の判断)
+
+- 後退: rel240c (analysis/rel240c_20261204 4 節) で、前の既定 (rel240b) より大きく遅れた 2 問の原因が `d` (Local-MIP の重み上げの DDFW の寄付) と分かった。
+  - neos-3004026-krka: 1T 0.5 → 36 秒、4T 0.3 → 39 秒。
+  - fhnw-binpack4-48: 1T 0.2 → 6 秒。
+  - どちらも目的 0 の実行可能性の問題。前処理の早い Local-MIP が、`o` では 2〜3 万手で解を見つけるのに、`od` では上限まで回っても見つからない。
+  - `d` だけを外す (`=o`) と、種 1〜3・1T/4T のどれでも戻る。
+- `d` の直し方の案 (既定オフの試作として後で比べる、まだ作っていない) は krka_binpack48.md の 4 節。
+- 確かめ:
+  - cargo test 462 通過。
+  - check_default は 6 問全部が基準と一致した。`ref_default.json` は変えていない。
+  - fuzz 7 本 (新しい既定、1T・4T) は誤答 0 (`analysis/lsboost_20261202/fuzz_o_back.sh`)。
+  - krka・binpack4-48 は戻った (`res_krka_after.jsonl`)。
+    - krka: 1T 0.5 秒、4T 0.3 秒。
+    - binpack4-48: 1T 0.2 秒、4T 0.1 秒。
+
+## 2026-12-05: 疎化の後のかけ直しの判定を直す (`ENOMOTO_MIP_PREMARG` の既定 `rdg` → `rdgcvs`、`=rdg` で前の既定、`=0`・`off` で切る。利用者の判断)
+
+- きっかけ: neos-3627168-kasai の後退 (analysis/regress_20261205/kasai.md)。
+  - PyPI 0.2.1 では 1T 82〜95 秒・4T 33〜43 秒で解けた。今の既定では 1T 3 種とも 600 秒で時間切れ、4T は時間切れ / 362 / 184 秒だった。
+  - 原因は `g` (12-03 に既定化) が、疎化の後の前処理のかけ直しを「見込みの効率が低い」として飛ばしていたこと。
+  - そのため、疎化で 1 列以下に縮んだ 462 行が残り、根の LP が 1652 行になった (かけ直せば 1190 行)。
+  - 見込みには 2 つのずれがあった。
+    - 手間の見込みが、前処理全部の手間 (2.8 億 ticks、かけ直しで回らない LP プロービングを含む) だった。実際は 133 万 ticks。
+    - 得の見込みに、行が消えることが入っていなかった。
+- 中身 (新しい閾値はない):
+  - `c`: 手間の見込みを、段ごとの記録のうち、かけ直しで回る段の手間の和にする (`represolve_cost`)。
+  - `v`: 得の見込みに、疎化で非零 1 本以下に縮んだ行の非零を足す。
+  - `s`: かけ直しを飛ばしても、縮んだ行を境界に換えて消す (`sparsify_unit_rows`。衝突の組・含意による境界は持ち越す)。
+  - kasai を直すのは `s`。`c`・`v` は見込みを実際の手間に合わせる直し (kasai 1.58e6 対 実際 1.33e6)。
+- 結果
+  - kasai (600 秒、種 1〜3): 1T 91〜107 秒・4T 51〜83 秒。4T の 0.2.1 との約 1.7 倍の差は、部品 1 つに帰せない差として残る (kasai.md 3 節)。
+  - `g` を入れた理由の 5 問 (supportcase6・turama・mzzv11・nursesched-medium-hint03・splice1k1): `g` の得が残る (前処理の秒はほぼ同じ)。
+  - 見張りの集合 (analysis/pset2_20261205 の guard、19 問・60 秒・種 1〜3): 1T 1.002 [0.999, 1.005]・4T 0.999 [0.991, 1.006]、解けた数 57 → 57、1.25 倍超の遅れなし。
+- 確かめ
+  - cargo test 462 通過。
+  - check_default は既定・`=rdg` とも 6 問一致した (ref_default.json は変わらない)。
+  - fuzz 7 本 (既定) は 1T・4T とも誤答 0。
+- G 集合 (64 問、300 秒) と P の全体は、まだ回していない。
+
+## 2026-12-05: G5SEQ_SCALE_CAP を既定から外す (`ENOMOTO_MIP_G5SEQ_SCALE_CAP` の既定を `0` に、`=1` で前の形。H7if、利用者の判断)
+
+- 後退: triptim1 1T が 230 秒 → 600 秒の時間切れ (rel240b → rel240c、analysis/regress_20261205/triptim1.md)。
+  - 上限で尺度の比べを止めて内点法 + クロスオーバーに切り替えると、根の頂点の端数が 599 本になる。上限なしでは尺度つきの写しが 75585 反復で解き、端数 2 本。
+  - 内点法の方が速く着くので、「先に結論を出した方を採る」規則 (試作 `ENOMOTO_MIP_G5SEQ_CONT`、既定オフのまま残す) では取り戻せない。
+- 代わりに失うもの: chromaticindex512-7 1T が 146 → 180 秒。P (candp2 の 11 部品まとめて) では中立だった。
+- 確かめ: triptim1 1T 228.9〜232.7 秒で最適。check_default 全部一致、cargo test 462 通過、fuzz 7 本 (1T) 誤答 0 (analysis/regress_20261205/triptim1.md の 5 節)。
+
+## 2026-12-05: Python の API に論理の制約を足す (`Model.add_or`・`add_implies`・`add_at_most_one`・`add_exactly_one`・`add_equiv`・`add_xor`、否定の文字 `~x`。H7if、利用者の依頼)
+
+- 中身 (`python/enomoto_solver/logic.py`・`model.py`・`variable.py`。Rust は変えない):
+  - 0-1 変数 (整数で境界が [0, 1] の中) の文字 `x` と否定 `~x` (`Variable.__invert__` が `Literal` を返す) を受ける。
+  - 1 本の 1 次の行に直して `add_constraint` と同じ口で渡す (否定の文字は `1 − x`)。前処理と LCG の LogicView が節・高々 1 つとして見つける。
+  - 文字は可変長の引数で渡し、重複は 1 つとして扱う。空の並び・0-1 でない変数・ほかの Model の変数は ValueError。
+  - `x` と `~x` を両方含む節はいつも成り立つので行を足さない。文字が打ち消し合って成り立たない制約は ValueError。
+  - 戻り値は `add_constraint` と同じく None。`add_and` (全部真 = 固定) と指標制約 (big-M が要る) は作らない。
+- README (英・日) の Usage に「Logical constraints / 論理の制約」の節を足した。
+- 確かめ:
+  - `tests/test_logic.py`: 各メソッドと混ぜた形で 25 問ずつ、全部の 0-1 の割り当ての数え上げと最適値・実行可能性が一致。誤った入力のエラー。Python のテスト全体 80 件通過。
+  - 乱数の 3 文字の節 (0-1 変数 80・節 240 / 340) で HiGHS と答えが一致 (最適値 89 / 実行不能)。
+  - cargo test 462 通過、check_default 全部一致 (Rust は変えていない)。

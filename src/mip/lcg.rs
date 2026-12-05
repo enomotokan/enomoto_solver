@@ -323,8 +323,10 @@ pub struct Out {
     pub prop_halts: u64,
     /// 試作 `LCGSYM` ([`Engine::set_symmetry`]): [約束で締めた境界, 約束の矛盾, 印付きで学んだ節, 足した写しの節, π の長さ,
     /// 写しの節で締めた境界, 写しの節の矛盾]。写しの節は約束の伝播が止まった後にだけ伝播するので、最後の 2 つは約束では刈れなかった分
-    /// [7] 二本立ての 2 回目の解析の数、[8] その秒 (µs)、[9] 衝突の解析 (1 回目) の秒 (µs)
-    pub sym: [u64; 10],
+    /// [7] 二本立ての 2 回目の解析の数、[8] その秒 (µs)、[9] 衝突の解析 (1 回目) の秒 (µs)、
+    /// [10] 約束の伝播の秒 (µs)、[11] 写しの節の伝播の秒 (µs)、[12] 写しの節を作る秒 (µs)、[13] 写しの節のうち LCG の締め付け・矛盾に
+    /// 一度でも使われた本数 (この呼び出しで)、[14] この呼び出し全体の秒 (µs)
+    pub sym: [u64; 15],
     /// 試作 `LCGSYM` の `i`: 学んだ節を写した節のうち木に渡すもの (`learned` とは別。木で効いた数を分けて数えるため)
     pub learned_img: Vec<Vec<Lit>>,
 }
@@ -758,11 +760,11 @@ impl Engine {
         let _ = n;
         if self.closed {
             let u = Under::Unsat { core: Vec::new(), cutoff: (self.obj_dep).then_some(self.cutoff) };
-            return (Out { end: End::Closed, learned: Vec::new(), conflicts: 0, decisions: 0, restarts: 0, solutions: 0, unknown_leaves: 0, proof_leaves: 0, local_anal: 0, local_leaf: 0, max_step: 0.0, prop_halts: 0, sym: [0; 10], learned_img: Vec::new() }, u);
+            return (Out { end: End::Closed, learned: Vec::new(), conflicts: 0, decisions: 0, restarts: 0, solutions: 0, unknown_leaves: 0, proof_leaves: 0, local_anal: 0, local_leaf: 0, max_step: 0.0, prop_halts: 0, sym: [0; 15], learned_img: Vec::new() }, u);
         }
         // 試作 `LCGSYM`: 約束に頼る締め・節があるので、仮定の core は正しくない。仮定つきでは回さない
         if !assum.is_empty() && self.sym.is_some() {
-            return (Out { end: End::Timeout, learned: Vec::new(), conflicts: 0, decisions: 0, restarts: 0, solutions: 0, unknown_leaves: self.unknown_leaves, proof_leaves: 0, local_anal: 0, local_leaf: 0, max_step: 0.0, prop_halts: 0, sym: [0; 10], learned_img: Vec::new() }, Under::Budget);
+            return (Out { end: End::Timeout, learned: Vec::new(), conflicts: 0, decisions: 0, restarts: 0, solutions: 0, unknown_leaves: self.unknown_leaves, proof_leaves: 0, local_anal: 0, local_leaf: 0, max_step: 0.0, prop_halts: 0, sym: [0; 15], learned_img: Vec::new() }, Under::Budget);
         }
         let t0 = crate::ticks::total();
         let mut d = self.d.take().expect("the engine domain");
@@ -770,6 +772,10 @@ impl Engine {
         let mut pool = std::mem::replace(&mut self.pool, LitConflictPool::new(0, 1));
         let mut spool = std::mem::replace(&mut self.spool, LitConflictPool::new(0, 1));
         let mut ipool = std::mem::replace(&mut self.ipool, LitConflictPool::new(0, 1));
+        // 写した節のうち LCG の伝播・矛盾に一度でも使われた本数を数える (数えるためだけ)
+        ipool.mark_img = true;
+        let img_used0 = ipool.img_stats[1];
+        let t_run = std::time::Instant::now();
         let mut sym = self.sym.take();
         // 印付きの表の行の文字の符号 (探索役の節と同じ形で、右辺を [`SYM_MARK`] にする)
         let encode_sym = |c: &[Lit]| -> (Vec<(usize, f64)>, f64) { (c.iter().map(|&(j, up, _)| (j, if up { -1.0 } else { 1.0 })).collect(), f64::from_bits(SYM_MARK)) };
@@ -786,7 +792,7 @@ impl Engine {
         let mut restart_i = self.restart_i;
         let mut next_restart = self.next_restart;
         let c0 = self.conflicts;
-        let mut out = Out { end: End::Timeout, learned: Vec::new(), conflicts: c0, decisions: 0, restarts: 0, solutions: 0, unknown_leaves: self.unknown_leaves, proof_leaves: 0, local_anal: 0, local_leaf: 0, max_step: 0.0, prop_halts: 0, sym: [0; 10], learned_img: Vec::new() };
+        let mut out = Out { end: End::Timeout, learned: Vec::new(), conflicts: c0, decisions: 0, restarts: 0, solutions: 0, unknown_leaves: self.unknown_leaves, proof_leaves: 0, local_anal: 0, local_leaf: 0, max_step: 0.0, prop_halts: 0, sym: [0; 15], learned_img: Vec::new() };
         // 表の行: 文字の側を係数の符号で (上限の文字は負)、右辺は負の NaN (探索役の節の印。`explain_change` が同じ列の文字も説明に入れる)
         let encode = |c: &[Lit]| -> (Vec<(usize, f64)>, f64) { (c.iter().map(|&(j, up, _)| (j, if up { -1.0 } else { 1.0 })).collect(), -f64::NAN) };
         let cutoff = self.cutoff;
@@ -956,7 +962,10 @@ impl Engine {
                 if d.stack_len() == s0 {
                     // 試作 `LCGSYM`: 固定点で約束を伝播する (締めたら伝播を続ける)
                     if let Some(s) = sym.as_deref().filter(|s| s.lex) {
-                        match sym_lex_prop(s, p, &mut d, &mut table) {
+                        let tl0 = std::time::Instant::now();
+                        let rl = sym_lex_prop(s, p, &mut d, &mut table);
+                        out.sym[10] += tl0.elapsed().as_micros() as u64;
+                        match rl {
                             Err(c) => {
                                 out.sym[1] += 1;
                                 break 'prop Some(Start::SymLits(c));
@@ -981,7 +990,9 @@ impl Engine {
                             dd.set_cut_tag(TAG_OFF + tl.len() - 1);
                             ni += 1;
                         };
+                        let ti0 = std::time::Instant::now();
                         let r = ipool.propagate_tag(p, &mut d, ipos.min(s0), Some(&mut itagger));
+                        out.sym[11] += ti0.elapsed().as_micros() as u64;
                         ipos = s0;
                         out.sym[5] += ni;
                         if r.is_err() {
@@ -1155,6 +1166,7 @@ impl Engine {
                 // 写す元: 印のない学んだ節、二本立てなら印付きの節の対の節
                 let src: Option<&Vec<Lit>> = if !marked { Some(&learned) } else { weak.as_ref() };
                 if let (Some(s), Some(src)) = (sym.as_deref().filter(|s| s.images && global), src) {
+                    let tc0 = std::time::Instant::now();
                     for g in &s.gens {
                         let img: Vec<Lit> = src.iter().map(|&(j, up, v)| (g[j] as usize, up, v)).collect();
                         if ipool.add(&img, false) {
@@ -1166,6 +1178,7 @@ impl Engine {
                             }
                         }
                     }
+                    out.sym[12] += tc0.elapsed().as_micros() as u64;
                 }
                 let open: Vec<&Lit> = learned.iter().filter(|l| !lit_holds(p, &d, l)).collect();
                 if open.len() >= 2 && keep < dec_lits.len() {
@@ -1510,6 +1523,8 @@ impl Engine {
         self.d = Some(d);
         self.pool = pool;
         self.spool = spool;
+        out.sym[13] = ipool.img_stats[1] - img_used0;
+        out.sym[14] = t_run.elapsed().as_micros() as u64;
         self.ipool = ipool;
         out.sym[4] = sym.as_ref().map_or(0, |s| s.pi.len() as u64);
         self.sym = sym;
