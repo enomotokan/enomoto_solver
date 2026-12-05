@@ -2016,6 +2016,11 @@ pub(super) struct Solver<'a, L: MipLp> {
     /// 同じ試作: このスレッドで `pc.infeasible_leaves` に数えた葉の数 (`pc` の数は他のスレッドの分も足し込まれるので、
     /// 目的の効いた葉の割合はこのスレッドの数で取り、全体の数に掛ける)
     hy_inf_local: u64,
+    /// 試作 `ENOMOTO_MIP_LCGNODE` ([`super::hybrid::lcgnode`]): 根からの分枝の変更の並びの前の部分 (祖先) ごとの、閉じた葉の数と
+    /// 実行不能で閉じた葉の数 (目的・打ち切り値を使った推論が効いた葉は打ち切りの側)。キーは前の部分の 64 ビットの指紋。空の並び (根) も入れる
+    ln_cnt: std::collections::HashMap<u64, (u32, u32)>,
+    /// 同じ試作: ノードの下で回した回の数え (呼んだ・刈った・解・木全体を閉じた)
+    ln_stats: [u64; 4],
     /// 診断用 (`ENOMOTO_MIP_PROOF_VERIFY`): 直前の刈り込みが、同じ呼び出しの中の証明による締め付け (整数の丸めを含む) の後に
     /// 起きたか (LP の値が打ち切り値未満でも正しい刈り込みでありうる)。
     proof_prune_after_tighten: bool,
@@ -8305,6 +8310,8 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         hy_inf_obj_loose: 0,
         hy_inf_obj_strict: 0,
         hy_inf_local: 0,
+        ln_cnt: std::collections::HashMap::new(),
+        ln_stats: [0; 4],
         proof_prune_after_tighten: false,
         proof_verify_stats: [0; 4],
         proof_tightenings: 0,
@@ -10796,6 +10803,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
 
     /// [`super::lcg::Engine`] を続きから回す ([`Self::lcg_run`] の中身。HYBRID の `g` は根の探索役を持ち続けてこれで少しずつ回す)
     fn lcg_engine_run(&mut self, eng: &mut super::lcg::Engine, budget_ticks: f64, secs: f64, max_restarts: u64) -> super::lcg::Out {
+        self.lcg_engine_run_under(eng, budget_ticks, secs, max_restarts, &[]).1
+    }
+
+    /// [`Self::lcg_engine_run`] を仮定 `assum` のもとで回す (`Engine::solve_under`、試作 `LCGNODE`)。仮定が空なら `Engine::run` と同じ
+    fn lcg_engine_run_under(&mut self, eng: &mut super::lcg::Engine, budget_ticks: f64, secs: f64, max_restarts: u64, assum: &[super::conflict_pool::Lit]) -> (super::lcg::Under, super::lcg::Out) {
         let p = self.p;
         let phase = self.lcg_phase();
         let obj: Vec<(usize, f64)> = (0..p.n).filter(|&j| p.cost[j] != 0.0).map(|j| (j, p.cost[j])).collect();
@@ -10806,9 +10818,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let t0 = Instant::now();
         let dl = Instant::now() + Duration::from_secs_f64(secs.clamp(0.0, 1e9));
         let deadline = Some(self.deadline.map_or(dl, |d| d.min(dl)));
-        let out = {
+        let (under, out) = {
             let mut h = LcgHost { s: self, x0: phase.clone() };
-            eng.run(p, logic.as_mut(), &super::lcg::Params { budget_ticks, deadline, max_len, obj: &obj, phase: Vec::new(), stop: None, max_restarts }, &mut h)
+            eng.solve_under(p, logic.as_mut(), &super::lcg::Params { budget_ticks, deadline, max_len, obj: &obj, phase: Vec::new(), stop: None, max_restarts }, &mut h, assum)
         };
         if use_logic {
             self.logic = logic;
@@ -10848,7 +10860,23 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 out.max_step
             );
         }
-        out
+        (under, out)
+    }
+
+    /// 根の定義域から LCG の探索役 (`hy_lcg`) を作る (まだなければ)。根の定義域が伝播で矛盾すれば作らず `false`
+    fn hy_lcg_ensure(&mut self) -> bool {
+        if self.hy_lcg.is_some() {
+            return true;
+        }
+        let p = self.p;
+        let mut dom = self.dom.clone();
+        dom.reset_to_root(p);
+        if !dom.propagate(p) {
+            return false;
+        }
+        let phase = self.lcg_phase();
+        self.hy_lcg = Some(super::lcg::Engine::new(p, &dom, phase, true));
+        true
     }
 
     /// 試作 `ENOMOTO_MIP_HYBRID` の `g` (`t` の腕 [`super::hybrid::ARM_LCG`]): 根の定義域から始めた LCG の探索役を持ち続け、
@@ -10857,14 +10885,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
     fn hybrid_lcg_run(&mut self, secs: f64) -> (f64, bool) {
         let t0 = Instant::now();
         let p = self.p;
-        if self.hy_lcg.is_none() {
-            let mut dom = self.dom.clone();
-            dom.reset_to_root(p);
-            if !dom.propagate(p) {
-                return (t0.elapsed().as_secs_f64(), false);
-            }
-            let phase = self.lcg_phase();
-            self.hy_lcg = Some(super::lcg::Engine::new(p, &dom, phase, true));
+        if !self.hy_lcg_ensure() {
+            return (t0.elapsed().as_secs_f64(), false);
         }
         let mut eng = self.hy_lcg.take().unwrap();
         // 暫定解が変わっていれば好む値をそれに置き直す (試作 `LCGPHASE` の `l` なら、引くたびに今の LP 解を丸めた値で置き直す)
@@ -18675,6 +18697,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     self.dbg_lost(&format!("node lower bound {}", node.lower_bound), dn);
                 }
                 self.pc.objlim_leaves += 1;
+                self.ln_leaf(&node.changes, false);
                 if replay.is_some() {
                     self.rp_log(&node, "lb", f64::NAN, f64::NAN, -1, &mut rp_stats);
                 }
@@ -18881,6 +18904,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 }
                 self.pc.infeasible_leaves += 1;
                 self.hy_count_obj_leaf();
+                self.ln_leaf(&node.changes, true);
                 self.feat[1] += 1;
                 self.nra_leaf(true);
                 if tree_log() && !self.params.submip {
@@ -19458,6 +19482,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                             self.pc.infeasible_leaves += 1;
                             self.hy_count_obj_leaf();
                         }
+                        self.ln_leaf(&node.changes, st == LpStatus::Infeasible);
                         // 際どい実行不能 (一から作った LP で確かめた) の射線からは証明を作らない (許容誤差の内の解を切りうる)
                         if st == LpStatus::Infeasible {
                             if !lpinf_marg {
@@ -19627,6 +19652,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     }
                     self.add_dual_proof();
                     self.pc.objlim_leaves += 1;
+                    self.ln_leaf(&node.changes, false);
                     if self.dbg_on {
                         self.dbg_lost(&format!("node LP objective {node_obj}"), dn && self.dbg_contains());
                     }
@@ -20213,7 +20239,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     }
                     // 試作 `ENOMOTO_MIP_LCGBANK` ([`super::hybrid::lcgbank`]): 木のノードの区切りで、行き詰まりの兆しで決めた取り分の LCG を回す
                     if super::hybrid::lcgbank('*') && node.depth > 0 && self.hy_metrics_on() && !proof_only() && !self.dom.root_dead {
-                        self.lcg_bank_tick(node.depth);
+                        if self.lcg_bank_tick(node.depth, &node.changes, node.lower_bound, plunge_depth > 0) {
+                            break None;
+                        }
                     }
                     xp("m_heur");
                     // 試作 `ENOMOTO_MIP_NODEROLE` の `t` ([`noderole`]): 待ち行列から取ったノードで役を選び、LP の潜りなら 1 本回す
@@ -23754,7 +23782,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// reliability 分岐: 信頼できない候補は強分岐で評価し、スコア最大の列を選ぶ。
     /// 試作 `ENOMOTO_MIP_LCGBANK` ([`super::hybrid::lcgbank`]): 木のノードの区切りで呼ぶ。取り分 q × w × (根の後からの秒) から使った秒を
     /// 引いた貯えが、直前の 1 回の秒以上 (0 より大きい) なら、LCG の探索役を貯えの秒だけ回す
-    fn lcg_bank_tick(&mut self, depth: usize) {
+    /// 戻り値は、試作 `ENOMOTO_MIP_LCGNODE` ([`super::hybrid::lcgnode`]) のノードの下の LCG がこのノードを刈ったか
+    /// (`ch`・`node_lb`・`plunge` はそのノードの分枝の変更・下界・潜りの途中か)
+    fn lcg_bank_tick(&mut self, depth: usize, ch: &[BoundChange], node_lb: f64, plunge: bool) -> bool {
         use super::hybrid::{lcgbank, lcgbank_fix};
         let now = self.start.elapsed().as_secs_f64();
         let z = self.incumbent.as_ref().map(|(z, _)| *z);
@@ -23766,7 +23796,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let sig = self.global_sig();
             let p0 = super::hybrid::p0(self.p);
             self.lcgb = Some(super::hybrid::LcgBank { t0: now, last_imp: now, z, lb, win_z: z, win_lb: lb, win_sig: sig, win_w: w_open, p0, ..Default::default() });
-            return;
+            return false;
         };
         if z != b.z || lb > b.lb {
             b.z = z;
@@ -23775,7 +23805,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         let el = now - b.t0;
         if el <= 0.0 {
-            return;
+            return false;
         }
         let f = super::adapt::laplace((now - b.last_imp) / el, b.lcg.n);
         let d = if lcgbank('r') { self.hy_degen } else { self.hy_deg_tree() };
@@ -23807,17 +23837,31 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let share = if lcgbank_fix('a') { (q * w).min(1.0) } else { q * w };
         let left = share * el - b.spent;
         if left <= 0.0 || left < b.last_used {
-            return;
+            return false;
         }
         let secs = left.min(0.5 * self.secs_left());
         if secs <= 0.0 {
-            return;
+            return false;
         }
         // 木の窓 (前の LCG の 1 回の後から今まで) の当たり: 暫定解か下界が良くなったか、大域的な境界が締まった
         let sig0 = self.global_sig();
         // `ENOMOTO_MIP_LCGBANK_FIX` の `c`: 開いたノードの重みが減った (証明が進んだ) のも当たり
         let tree_hit = z != b.win_z || lb > b.win_lb || sig0 != b.win_sig || (fix_c && w_open < b.win_w);
-        let (used, hit) = self.hybrid_lcg_run(secs);
+        let mut pruned = false;
+        let (used, hit) = if super::hybrid::lcgnode('n') || super::hybrid::lcgnode('b') {
+            let (u1, h1, pr) = self.lcg_node_run(secs, depth, ch, node_lb, plunge);
+            pruned = pr;
+            // `b`: 決着 (刈った・解) で早く終わったら、残りの秒を根からの探索役の続きに回す
+            let rest = secs - u1;
+            if super::hybrid::lcgnode('b') && rest > 0.0 && !self.time_up() && !self.dom.root_dead {
+                let (u2, h2) = self.hybrid_lcg_run(rest);
+                (u1 + u2, h1 || h2)
+            } else {
+                (u1, h1)
+            }
+        } else {
+            self.hybrid_lcg_run(secs)
+        };
         let sig1 = self.global_sig();
         let hit = hit || sig1 != sig0;
         let z2 = self.incumbent.as_ref().map(|(z, _)| *z);
@@ -23850,6 +23894,190 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 b.spent
             );
         }
+        pruned
+    }
+
+    /// 試作 `ENOMOTO_MIP_LCGNODE` ([`super::hybrid::lcgnode`]): 根からの分枝の変更の並び `ch` の前の部分 (根を含む) ごとに、閉じた葉を数える。
+    /// 実行不能で閉じた葉でも、そのノードで目的・打ち切り値を使った推論が効いていれば打ち切りの側に数える (`LCGBANK` の c と同じ広い数え方)
+    fn ln_leaf(&mut self, ch: &[BoundChange], inf: bool) {
+        if !super::hybrid::lcgnode('*') || !self.hy_metrics_on() {
+            return;
+        }
+        let inf = inf && !self.hy_obj_used;
+        let mut h = LN_SEED;
+        for k in 0..=ch.len() {
+            if k > 0 {
+                h = ln_mix(h, &ch[k - 1]);
+            }
+            let e = self.ln_cnt.entry(h).or_default();
+            e.0 += 1;
+            e.1 += inf as u32;
+        }
+    }
+
+    /// 試作 `LCGNODE` の c_node: 根から順に、1 つ上の段の値を事前 (重み 2、根では 1/2) にして、その祖先の部分木の葉の数でならす
+    /// (c_A = (実行不能の葉 + 2 c_上) / (閉じた葉 + 2))。根の段は `LCGBANK` の c と同じ (実行不能 + 1) / (閉じた + 2)。決め打ちの値なし
+    fn ln_c_node(&self, ch: &[BoundChange]) -> f64 {
+        let mut c = 0.5;
+        let mut h = LN_SEED;
+        for k in 0..=ch.len() {
+            if k > 0 {
+                h = ln_mix(h, &ch[k - 1]);
+            }
+            if let Some(&(a, i)) = self.ln_cnt.get(&h) {
+                c = (i as f64 + 2.0 * c) / (a as f64 + 2.0);
+            }
+        }
+        c
+    }
+
+    /// 試作 `LCGNODE` のノードの特徴 (今の定義域 `self.dom` のノード)。(自由な整数列, 整数列, 自由な列, a_lcg, a_tree)。
+    /// a は自由な整数列の活動度の和 ÷ 全部の整数列の活動度の和 (LCG の VSIDS と木の衝突スコア。和が 0 なら `None`)
+    fn ln_feats(&self) -> (usize, usize, usize, Option<f64>, Option<f64>) {
+        let p = self.p;
+        let (mut fi, mut ni, mut fa) = (0usize, 0usize, 0usize);
+        let act = self.hy_lcg.as_ref().map(|e| e.activity());
+        let (mut al, mut alt, mut at, mut att) = (0.0, 0.0, 0.0, 0.0);
+        for j in 0..p.n {
+            let free = self.dom.lo[j] < self.dom.up[j];
+            fa += free as usize;
+            if p.is_int[j] {
+                ni += 1;
+                let a = act.and_then(|v| v.get(j).copied()).unwrap_or(0.0);
+                let t = self.pc.conflict_col(j);
+                alt += a;
+                att += t;
+                if free {
+                    fi += 1;
+                    al += a;
+                    at += t;
+                }
+            }
+        }
+        (fi, ni, fa, (alt > 0.0).then(|| al / alt), (att > 0.0).then(|| at / att))
+    }
+
+    /// 試作 `LCGNODE`: 持ち続ける LCG の探索役を、今のノードの下 (整数列の境界のうち大域の境界より締まったものを仮定) で `secs` 秒まで回す。
+    /// 戻り値は (使った秒, 当たり, ノードを刈ったか)。当たりは刈った・暫定解が良くなった。
+    /// - 仮定の下で矛盾 (`Under::Unsat`) なら、ノードには (頼った打ち切り値より良い) 解がないので刈る。core が空なら木全体を閉じる (`root_dead`)。
+    /// - 連続列の境界は仮定にしない (緩めるだけなので、矛盾ならノードも矛盾。解は元の問題の解)。
+    /// - 探索役の始めの定義域は根の定義域 (大域の境界より緩いことがある) なので、仮定は今の大域の境界との差で十分 (緩めた問題で矛盾ならノードも矛盾)
+    fn lcg_node_run(&mut self, secs: f64, depth: usize, ch: &[BoundChange], node_lb: f64, plunge: bool) -> (f64, bool, bool) {
+        let t0 = Instant::now();
+        let p = self.p;
+        if !self.hy_lcg_ensure() {
+            return (t0.elapsed().as_secs_f64(), false, false);
+        }
+        // 診断の特徴は呼ぶ前のノードで取る
+        let log = super::hybrid::lcgnode('l') && self.params.verbose;
+        let feats = log.then(|| (self.ln_feats(), self.ln_c_node(ch), self.hy_degen));
+        let mut assum: Vec<super::conflict_pool::Lit> = Vec::new();
+        for j in 0..p.n {
+            if !p.is_int[j] {
+                continue;
+            }
+            if self.dom.lo[j] > self.dom.global_lo[j] {
+                assum.push((j, false, self.dom.lo[j]));
+            }
+            if self.dom.up[j] < self.dom.global_up[j] {
+                assum.push((j, true, self.dom.up[j]));
+            }
+        }
+        let mut eng = self.hy_lcg.take().unwrap();
+        // 好む値: 暫定解が変わっていればそれに、暫定解がなければこのノードの LP 解を丸めた値に置き直す
+        let z = self.incumbent.as_ref().map(|(z, _)| *z);
+        if z.is_some() && z != self.hy_lcg_z {
+            let x = self.incumbent.as_ref().unwrap().1.clone();
+            eng.set_phase(p, &x);
+        } else if z.is_none() {
+            let x = self.lcg_phase();
+            eng.set_phase(p, &x);
+        }
+        let n_learn0 = self.lit_conflicts.lcg_stats[2];
+        let (under, out) = self.lcg_engine_run_under(&mut eng, f64::INFINITY, secs, u64::MAX, &assum);
+        let z2 = self.incumbent.as_ref().map(|(z, _)| *z);
+        self.hy_lcg_z = z2;
+        self.hy_lcg = Some(eng);
+        self.ln_stats[0] += 1;
+        let (pruned, what) = match &under {
+            super::lcg::Under::Unsat { core, cutoff } => {
+                self.ln_stats[1] += 1;
+                if core.is_empty() {
+                    self.ln_stats[3] += 1;
+                    self.dom.root_dead = true;
+                }
+                (true, format!("pruned (core {}{})", core.len(), if cutoff.is_some() { ", by cutoff" } else { "" }))
+            }
+            super::lcg::Under::Sat(_) => {
+                self.ln_stats[2] += 1;
+                (false, "solution".to_string())
+            }
+            super::lcg::Under::Budget => (false, "budget".to_string()),
+        };
+        if out.end == super::lcg::End::Closed {
+            self.dom.root_dead = true;
+        }
+        if pruned && self.dbg_on {
+            let c = self.dbg_contains();
+            self.dbg_lost("LCGNODE: node pruned by the LCG under the node bounds", c);
+        }
+        let used = t0.elapsed().as_secs_f64();
+        let hit = pruned || z2 != z;
+        if let Some(((fi, ni, fa, al, at), cn, dn)) = feats {
+            let gap = match z {
+                Some(z) => {
+                    let g = self.global_lower_bound();
+                    if z - g > 1e-9 { format!("{:.4}", ((z - node_lb) / (z - g)).clamp(0.0, 1.0)) } else { "-".to_string() }
+                }
+                None => "-".to_string(),
+            };
+            let p0 = if fa > 0 { fi as f64 / fa as f64 } else { 0.0 };
+            let fmt = |v: Option<f64>| v.map_or("-".to_string(), |v| format!("{v:.4}"));
+            let q = dn.unwrap_or(1.0) * cn * p0;
+            eprintln!(
+                "MIP: LCGNODE: depth {depth} plunge {} free_int {fi}/{ni} free {fa} gap {gap} d {} c {cn:.4} p0 {p0:.4} q {q:.4} a_lcg {} a_tree {} assum {} -> {what}, hit {hit}, z {:?} -> {:?}, learned {}, conflicts {}, {used:.3}s ({:.2}s)",
+                plunge as u8,
+                fmt(dn),
+                fmt(al),
+                fmt(at),
+                assum.len(),
+                z,
+                z2,
+                self.lit_conflicts.lcg_stats[2] - n_learn0,
+                out.conflicts,
+                self.start.elapsed().as_secs_f64()
+            );
+            if super::hybrid::lcgnode('q') {
+                self.ln_log_queue(cn);
+            }
+        }
+        (used, hit, pruned)
+    }
+
+    /// 試作 `LCGNODE` の診断 `q`: 待ち行列のノードの c_node・深さ・分枝の変更の数の分布 (10・50・90 分位) と、今のノードの c_node の順位
+    fn ln_log_queue(&self, c_now: f64) {
+        let mut cs: Vec<f64> = self.queue.iter().map(|n| self.ln_c_node(&n.changes)).collect();
+        let mut ds: Vec<f64> = self.queue.iter().map(|n| n.depth as f64).collect();
+        if cs.is_empty() {
+            eprintln!("MIP: LCGNODE queue: empty");
+            return;
+        }
+        cs.sort_by(f64::total_cmp);
+        ds.sort_by(f64::total_cmp);
+        let qt = |v: &[f64], f: f64| v[((v.len() - 1) as f64 * f).round() as usize];
+        let rank = cs.iter().filter(|&&c| c < c_now).count() as f64 / cs.len() as f64;
+        eprintln!(
+            "MIP: LCGNODE queue: n {} c p10 {:.4} p50 {:.4} p90 {:.4} max {:.4} (this node's c above {:.3} of them) depth p10 {} p50 {} p90 {}",
+            cs.len(),
+            qt(&cs, 0.1),
+            qt(&cs, 0.5),
+            qt(&cs, 0.9),
+            cs[cs.len() - 1],
+            rank,
+            qt(&ds, 0.1),
+            qt(&ds, 0.5),
+            qt(&ds, 0.9)
+        );
     }
 
     /// 試作 `ENOMOTO_MIP_LCGGAP` の指標 (g・根の d・木の途中も含む d・c) を数えるか: `HYBRID` の `t` と `g` (LCG の腕) があり、腕を選ぶ
@@ -38087,4 +38315,15 @@ fn sbad_u(k: u64, salt: u64) -> f64 {
     h = (h ^ (h >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
     h ^= h >> 31;
     (h >> 11) as f64 / (1u64 << 53) as f64
+}
+
+/// 試作 `ENOMOTO_MIP_LCGNODE` の祖先の指紋の始め (根)
+const LN_SEED: u64 = 0x6A09_E667_F3BC_C909;
+
+/// 試作 `LCGNODE`: 祖先の指紋 `h` に分枝の変更 `c` を 1 つ足す (splitmix64 の混ぜ方)
+fn ln_mix(h: u64, c: &BoundChange) -> u64 {
+    let mut z = h ^ (c.col as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ ((c.upper as u64) << 63) ^ c.value.to_bits().rotate_left(17);
+    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    z ^ (z >> 31)
 }

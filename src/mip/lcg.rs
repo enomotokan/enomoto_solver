@@ -302,6 +302,11 @@ impl Engine {
     }
 
     /// 好む値を置き直す (暫定解が変わったとき、整数列だけ)
+    /// 列ごとの活動度 (VSIDS、決定の順に使う値。試作 `LCGNODE` の診断が読む)
+    pub fn activity(&self) -> &[f64] {
+        &self.act
+    }
+
     pub fn set_phase(&mut self, p: &MipProblem, x: &[f64]) {
         for j in 0..p.n.min(x.len()) {
             if p.is_int[j] {
