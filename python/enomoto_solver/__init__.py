@@ -62,6 +62,7 @@ from .constraint import Constraint
 from .function import Function, quicksum
 from .model import Model, Solution
 from .variable import Variable
+from .logic import Literal
 from ._core import __version__, default_threads, max_threads
 
 # 公開 API
@@ -70,6 +71,7 @@ __all__ = [
     "max_threads",
     "Model",
     "Variable",
+    "Literal",
     "Function",
     "Constraint",
     "Solution",
