@@ -1642,6 +1642,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     pub(super) tab_memo_mode: u8,
     /// (照合した行の数, 同じだった行の数)
     pub(super) tab_memo_stats: (u64, u64),
+    /// 目的係数のノルム √Σ c_j² (`ENOMOTO_MIP_EFFFIX` の `k`、カットの質 [`super::separation`] の `keep_best` 用。`p` は求解器の間変わらない)
+    pub(super) cost_norm: f64,
     /// 目的値の二分探索 ([`Self::objective_bisection`]): 目的値が `bisect_lb` 未満の解はないと証明した値、
     /// 次の目標値の位置 (下界と暫定解の間の割合)、最後に呼んだノード数、使った時間、(呼び出し, 解, 証明) の回数。
     pub(super) bisect_lb: f64,
@@ -8040,6 +8042,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         tab_memo: std::collections::HashMap::new(),
         tab_memo_mode: 0,
         tab_memo_stats: (0, 0),
+        cost_norm: p.cost.iter().map(|c| c * c).sum::<f64>().sqrt(),
         // 試作 `ENOMOTO_MIP_OBJSHAVE`: 同じ一番外の求解の前の求解 (再スタートの前) で下界の専任が示した値を引き継ぐ
         bisect_lb: if !params.submip && snap.is_none() && (objshave_on() || super::hybrid::has('s')) { OBJSHAVE_CARRY.with(|c| c.get()) } else { f64::NEG_INFINITY },
         bisect_frac: 0.5,
