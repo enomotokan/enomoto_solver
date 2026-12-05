@@ -187,6 +187,28 @@ pub(super) fn lcgbank_fix(c: char) -> bool {
     env_def!("ENOMOTO_MIP_LCGBANK_FIX", "ac").is_some_and(|v| v.contains(c))
 }
 
+/// 試作 `ENOMOTO_MIP_LCGSHARE` (既定オフ、親の依頼・利用者の承認、analysis/lcg_20261202 の 36 節): 全体の LCG の探索役 (`hybrid_lcg_run` の
+/// [`super::lcg::Engine`]) と木で学んだことを双方向に共有する (今は LCG → 木の節だけ)。LCG を呼ぶたびに、呼ぶ前に木から渡す。値の文字:
+/// - `c`: 木の衝突のプールの節 (大域的に正しいもの) のうち、前回から増えた分を LCG の学んだ節のプールに足す ([`super::lcg::Engine::import_clauses`])
+/// - `b`: 木の大域的な境界が変わっていれば、LCG の写しの始めを木の根の定義域に置き直す ([`super::lcg::Engine::reset_domain`])
+/// - `p`: 木の双対証明の行を、LCG の伝播の行として置き直す ([`super::lcg::Engine::set_rows`]。木の証明のプールの整理をそのまま使う)
+/// - `F` (確かめ用): 取り分によらず、木のノードごとに LCG を短く (0.002 秒) 回す (fuzz の小さな問題でも共有の道を通す)
+/// 渡すのは大域的に正しいものだけ (木の衝突のプール・双対証明・大域的な境界は、木がどのノードでも使う大域のもの。打ち切り値に頼るものは
+/// LCG も同じ打ち切り値で使う)。LCG から入れた節は木から返さない
+pub(super) fn lcgshare(c: char) -> bool {
+    env_str!("ENOMOTO_MIP_LCGSHARE").is_some_and(|v| v.contains(c))
+}
+
+/// 試作 `ENOMOTO_MIP_LCGSHARE` の診断 `ENOMOTO_MIP_LCGSHARE_DIAG` (既定オフ、解き方は変えない): 一番外の求解の終わりに、LCG に回った秒・当たり・
+/// 木から渡した数と LCG で効いた数を出す ([`LCGSHARE_STATS`])
+pub(crate) fn lcgshare_diag() -> bool {
+    env_str!("ENOMOTO_MIP_LCGSHARE_DIAG").is_some()
+}
+
+/// [`lcgshare_diag`] の数 (主のスレッドの最後の値): [LCG の秒 × 1000, LCG を引いた回数, 当たり, 渡した節, 置き直した回数, 渡した行 (最後),
+/// 渡した節が効いた (矛盾), 同 (締め付け), 渡した行が効いた (矛盾), 同 (締めた数)]
+pub(crate) static LCGSHARE_STATS: [std::sync::atomic::AtomicU64; 10] = [const { std::sync::atomic::AtomicU64::new(0) }; 10];
+
 /// 試作 `ENOMOTO_MIP_LCGNODE` (既定オフ、利用者の案・親の依頼、analysis/lcg_20261202 28 節): [`lcgbank`] の LCG を、取り分がたまったときの
 /// ノードの下で回す。持ち続ける探索役 (根の定義域から作る `hy_lcg`) に、ノードの整数列の境界のうち大域の境界より締まったものを仮定として渡し
 /// (`Engine::solve_under`)、仮定の下で矛盾すればノードを刈る (core が空なら木全体を閉じる)。解は暫定解として渡す。学んだ節は今までどおり木に渡す
@@ -197,6 +219,17 @@ pub(super) fn lcgbank_fix(c: char) -> bool {
 pub(super) fn lcgnode(c: char) -> bool {
     static V: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
     V.get_or_init(|| env_str!("ENOMOTO_MIP_LCGNODE").filter(|v| !v.is_empty() && *v != "0" && *v != "off").map(|v| v.to_string())).as_deref().is_some_and(|v| c == '*' || v.contains(c))
+}
+
+/// 試作 `ENOMOTO_MIP_LCGSYM` (既定オフ、親の依頼・利用者の承認、analysis/lcg_20261202 29 節): 全体の LCG (根の定義域から作る `hy_lcg`) に
+/// 対称性を入れる ([`super::lcg::Engine::set_symmetry`])。ノードの下の LCG (`LCGNODE`) では使わない。値の文字:
+/// - `l`: π (LCG が初めて決めた順の列の並び) の辞書式の約束を伝播する。約束に頼る節は印を付けて LCG の中だけで使う。
+/// - `i`: 印のない学んだ節を生成元で写した節も足す (木にも渡す)。
+/// - `f`: `l` の葉の形。約束で決まった値を解析でさかのぼらず、決定と同じ葉として節に残す (木の解析が対称性の固定を扱うのと同じ)。
+///   学んだ節は印なしで木に渡せる (節は少し長くなる)。約束の矛盾そのものから学ぶ節だけは印付き。
+pub(super) fn lcgsym(c: char) -> bool {
+    static V: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    V.get_or_init(|| env_str!("ENOMOTO_MIP_LCGSYM").filter(|v| !v.is_empty() && *v != "0" && *v != "off").map(|v| v.to_string())).as_deref().is_some_and(|v| c == '*' || v.contains(c))
 }
 
 /// [`lcgbank`] の状態 (主のスレッドの外側の求解だけ)

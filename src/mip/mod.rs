@@ -2832,6 +2832,7 @@ pub(crate) fn solve_problem(p: &MipProblem, params: MipParams, use_presolve: boo
         SYM_LEX_GENS.with(|t| *t.borrow_mut() = None);
         SYM_SST_CHAIN.with(|t| *t.borrow_mut() = None);
         SYM_OF_GENS.with(|t| *t.borrow_mut() = None);
+        SYM_ALL_GENS.with(|t| *t.borrow_mut() = None);
         symdyn::reset();
         SYM_CUT_GENS.with(|t| *t.borrow_mut() = None);
         EQUIV2_USED.with(|f| f.set(false));
@@ -2887,6 +2888,14 @@ pub(crate) fn solve_problem(p: &MipProblem, params: MipParams, use_presolve: boo
     }
     let t0 = std::time::Instant::now();
     let mut r = solve_problem_inner(p, params, use_presolve);
+    // 試作 `ENOMOTO_MIP_LCGSHARE` の診断 (analysis/lcg_20261202 の 36 節): LCG の秒・当たりと、木から渡した数・LCG で効いた数
+    if outer && hybrid::lcgshare_diag() {
+        let v: Vec<u64> = hybrid::LCGSHARE_STATS.iter().map(|a| a.load(std::sync::atomic::Ordering::Relaxed)).collect();
+        eprintln!(
+            "LCGSHARE: lcg_secs {:.2} pulls {} hits {} clauses_in {} resets {} rows_in {} clause_conf {} clause_tight {} row_conf {} row_tight {}",
+            v[0] as f64 / 1000.0, v[1], v[2], v[3], v[4], v[5], v[6], v[7], v[8], v[9]
+        );
+    }
     // `ENOMOTO_MIP_TREEFAST_CHECK` (analysis/effaudit_20261204): 新旧の形の食い違いの数 (一番外の求解の終わりに)
     if outer && solver::treefast_check() {
         eprintln!("TREEFAST_CHECK: {} mismatches", solver::TREEFAST_MISMATCH.load(std::sync::atomic::Ordering::Relaxed));
@@ -2916,6 +2925,7 @@ pub(crate) fn solve_problem(p: &MipProblem, params: MipParams, use_presolve: boo
             SYM_LEX_GENS.with(|t| *t.borrow_mut() = None);
             SYM_SST_CHAIN.with(|t| *t.borrow_mut() = None);
             SYM_OF_GENS.with(|t| *t.borrow_mut() = None);
+        SYM_ALL_GENS.with(|t| *t.borrow_mut() = None);
             symdyn::reset();
             SYM_CUT_GENS.with(|t| *t.borrow_mut() = None);
             RESTART_SOL.with(|s| *s.borrow_mut() = r.x.clone().filter(|x| x.len() == p.n));
@@ -2959,6 +2969,7 @@ pub(crate) fn solve_problem(p: &MipProblem, params: MipParams, use_presolve: boo
         SYM_LEX_GENS.with(|t| *t.borrow_mut() = None);
         SYM_SST_CHAIN.with(|t| *t.borrow_mut() = None);
         SYM_OF_GENS.with(|t| *t.borrow_mut() = None);
+        SYM_ALL_GENS.with(|t| *t.borrow_mut() = None);
         symdyn::reset();
         SYM_CUT_GENS.with(|t| *t.borrow_mut() = None);
         solver::ROOT_BASIS.with(|t| *t.borrow_mut() = None);
@@ -4255,6 +4266,7 @@ fn clear_sym_state() {
     SYM_LEX_GENS.with(|t| *t.borrow_mut() = None);
     SYM_SST_CHAIN.with(|t| *t.borrow_mut() = None);
     SYM_OF_GENS.with(|t| *t.borrow_mut() = None);
+        SYM_ALL_GENS.with(|t| *t.borrow_mut() = None);
     symdyn::reset();
     SYM_CUT_GENS.with(|t| *t.borrow_mut() = None);
 }
@@ -4901,6 +4913,9 @@ thread_local! {
     /// orbital fixing の生成元 ([`sym_of`]。lex-leader の行の代わり。再スタートの後は [`symmetry::verify_generators`] で
     /// 確かめ直したものに置き換える。同じく消す)。
     pub(crate) static SYM_OF_GENS: std::cell::RefCell<Option<std::rc::Rc<Vec<Vec<usize>>>>> = const { std::cell::RefCell::new(None) };
+    /// 試作 `ENOMOTO_MIP_LCGSYM` ([`hybrid::lcgsym`]): 検出した生成元の全部 (オービトープ・lex-leader の行の分も含む)。全体の LCG が
+    /// 問題と始めの定義域で確かめ直してから使う ([`lcg::Engine::set_symmetry`])。同じく消す。
+    pub(crate) static SYM_ALL_GENS: std::cell::RefCell<Option<std::rc::Rc<Vec<Vec<usize>>>>> = const { std::cell::RefCell::new(None) };
     /// 根のカットの像を作る生成元 ([`sym_cuts`]。根の時点で対称性を崩す処理がないときだけ置く。同じく消す)。
     pub(crate) static SYM_CUT_GENS: std::cell::RefCell<Option<std::rc::Rc<Vec<Vec<usize>>>>> = const { std::cell::RefCell::new(None) };
 }
@@ -5978,6 +5993,9 @@ fn add_symmetry_rows(prob: MipProblem, params: &MipParams, postsolve: &mut Vec<c
         }
         return prob;
     };
+    if !in_sub {
+        SYM_ALL_GENS.with(|t| *t.borrow_mut() = Some(std::rc::Rc::new(sym.generators.clone())));
+    }
     // 完全オービトープは探索中の固定 (orbitopal fixing) で扱い、残りの生成元だけ lex-leader の行にする
     let (mut orbs, mut used) = if env_str!("ENOMOTO_MIP_NO_ORBITOPE").is_none() { symmetry::find_orbitopes(&prob, &sym) } else { (Vec::new(), vec![false; sym.generators.len()]) };
     orbs.extend(twin_orbs);
