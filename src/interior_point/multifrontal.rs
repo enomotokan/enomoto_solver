@@ -55,14 +55,14 @@ pub struct Multifrontal {
     /// 逐次に処理する部分木で、子の更新行列を受けていない節点の更新行列を親の前線へ直接書く (試験用 `ENOMOTO_T_MF_DIRECT=1`)。
     direct: bool,
     /// 子の更新行列を、親の前線 (先に用意しておく) へ子の順に足して、すぐ使い回しの置き場に戻す (`ENOMOTO_T_MF_STREAM`、
-    /// analysis/ipmprof_20261204 の 9 節)。子の更新行列を親が終わるまで積んでおかないので、作業領域の最大が小さい
+    /// 既定 1、0 で積んでおく形、analysis/ipmprof_20261204 の 9 節)。子の更新行列を親が終わるまで積んでおかないので、作業領域の最大が小さい
     /// (square41 の拡大系: 構造列の葉の更新行列が数万本同時に生きていた)。各要素に足す順 (元の値、子の順の更新行列) は
     /// 積んでおく形と同じなので、因子はビットまで同じ。並列の部分 ([`Self::run`]) では、子は並列に分解し、足すのは子の順に
     /// 1 本ずつ (先に終わった子は、順が来るまで待たせる)。
     stream: bool,
     /// [`Self::stream`] を並列の部分 ([`Self::run`]) でも使うか (試験用 `ENOMOTO_T_MF_STREAM=2` で逐次の部分だけ)。
     stream_par: bool,
-    /// 置き場に足りる配列がなければ、一番大きいものを広げて使う ([`Self::take_buf`]、`ENOMOTO_T_MF_POOL_GROW`)。最初の分解だけ
+    /// 置き場に足りる配列がなければ、一番大きいものを広げて使う ([`Self::take_buf`]、`ENOMOTO_T_MF_POOL_GROW`、既定 1、0 で使わない)。最初の分解だけ
     /// (置き場が空から育つとき)。2 回目からは今までどおり新しく確保する (4T の waihi では、同時に使う配列の大きさが分解ごとに
     /// 入れ替わり、毎回広げ直すと分解が 3.4 → 7.3 秒になった)。
     pool_grow: bool,
@@ -602,9 +602,9 @@ impl Multifrontal {
             signs: None,
             pack_bw: if tunable!("ENOMOTO_T_MF_PACKED", 1u8, u8) != 0 { tunable!("ENOMOTO_T_MF_PACK_BW", 128usize, usize).max(1) } else { 0 },
             direct: tunable!("ENOMOTO_T_MF_DIRECT", 0u8, u8) != 0,
-            stream: tunable!("ENOMOTO_T_MF_STREAM", 0u8, u8) != 0,
-            stream_par: tunable!("ENOMOTO_T_MF_STREAM", 0u8, u8) == 1,
-            pool_grow: tunable!("ENOMOTO_T_MF_POOL_GROW", 0u8, u8) != 0,
+            stream: tunable!("ENOMOTO_T_MF_STREAM", 1u8, u8) != 0,
+            stream_par: tunable!("ENOMOTO_T_MF_STREAM", 1u8, u8) == 1,
+            pool_grow: tunable!("ENOMOTO_T_MF_POOL_GROW", 1u8, u8) != 0,
             grow_now: false,
             factored_once: false,
             direct_runs: tunable!("ENOMOTO_T_MF_DIRECT_RUNS", 4usize, usize),
