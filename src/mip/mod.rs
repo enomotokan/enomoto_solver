@@ -2888,7 +2888,7 @@ pub(crate) fn solve_problem(p: &MipProblem, params: MipParams, use_presolve: boo
     }
     let t0 = std::time::Instant::now();
     let mut r = solve_problem_inner(p, params, use_presolve);
-    // 試作 `ENOMOTO_MIP_LCGSHARE` の診断 (analysis/lcg_20261202 の 36 節): LCG の秒・当たりと、木から渡した数・LCG で効いた数
+    // 試作 `ENOMOTO_MIP_LCGSHARE` の診断 (analysis/lcg_20261202 の 29 節): LCG の秒・当たりと、木から渡した数・LCG で効いた数
     if outer && hybrid::lcgshare_diag() {
         let v: Vec<u64> = hybrid::LCGSHARE_STATS.iter().map(|a| a.load(std::sync::atomic::Ordering::Relaxed)).collect();
         eprintln!(
