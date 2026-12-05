@@ -458,6 +458,8 @@ pub(super) struct ProbeEnd<S> {
     sel: (f64, f64),
     iters: u64,
     rounds: usize,
+    /// 1 ラウンド目の手間 ([`crate::ticks::raw`] の差。`ENOMOTO_MIP_EFFFIX` の `r` の続きで、やり直したときと同じ量を足す)
+    tk0: [u64; crate::ticks::NK],
     /// 終わりの LP 解の分数の列の数 (試作 `ENOMOTO_MIP_CLIQUE_CUTS=probe` の判定に使う)
     nfrac: usize,
 }
@@ -1514,6 +1516,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 試作 `ENOMOTO_MIP_CUTSEL_PROBE_FIT` の `d`: 時間で数えるとき (手間で数える `TIMEDEP` の `c`・`TICKS` の `c` では使わない) だけ
         let fit_d = cutsel_probe_fit('d') && !td_c && !tk_c;
         let mut r_start = 0;
+        let mut tk_round0 = [0u64; crate::ticks::NK];
         if let Some(rs) = resume {
             let e = rs.end;
             self.lp.add_rows(&e.rows);
@@ -1526,6 +1529,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
             (self.face_secs, self.face_used, self.face_off_loop, self.sep_par_cpu, self.last_cut_lp_secs) = e.face;
             (self.cutsel_best, self.cutsel_factor) = e.sel;
             self.lp.set_total_iterations(e.iters);
+            crate::ticks::add_raw(&e.tk0);
+            tk_round0 = e.tk0;
             PROBE_CLIQUE_ROWS.with(|c| c.set(c.get() + rs.clq));
             w_side = rs.w;
             PROBE_WORK.with(|c| {
@@ -1539,6 +1544,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             r_start = if stop(0, rs.h0.0, rs.h0.1) { k } else { 1 };
         }
         for r in r_start..k {
+            let tk_a = crate::ticks::raw();
             let over = if td_c { PROBE_WORK.with(|c| { let (_, u, b) = c.get(); u >= b }) } else if tk_c { tk_el() >= tk_budget } else { std::time::Instant::now() >= deadline };
             // 試作 `ENOMOTO_MIP_CUTSEL_PROBE_FIT` の `d` ([`cutsel_probe_fit`]): 1 ラウンド目の前にも期限を見る
             if self.time_up() || ((r > 0 || fit_d) && over) {
@@ -1596,6 +1602,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let el = if td_c { w_side } else if tk_c { tk_el() } else { t0.elapsed().as_secs_f64() };
             hist.push((gain, el));
             nadd_hist.push(nadd);
+            if r == 0 {
+                let tk_b = crate::ticks::raw();
+                tk_round0 = std::array::from_fn(|q| tk_b[q].wrapping_sub(tk_a[q]));
+            }
             if stop(r, gain, el) {
                 break;
             }
@@ -1612,6 +1622,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             sel: (self.cutsel_best, self.cutsel_factor),
             iters: self.lp.total_iterations(),
             rounds: hist.len(),
+            tk0: tk_round0,
             nfrac: self.fractional(&self.lp.col_values()).len(),
         });
         let mut remove = vec![false; self.lp.num_rows()];
@@ -2694,14 +2705,15 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 // `ENOMOTO_MIP_EFFFIX` の `r`: 1 ラウンドの比べの終わりの状態を残し、k ラウンドの比べはそこから続ける (手間で数えるときだけ)
                 let reuse = td_c && ratio > 0.0 && k > 1 && super::efffix('r');
                 let clq_r = || PROBE_CLIQUE_ROWS.with(|c| c.get());
-                let (q0, w0) = (clq_r(), PROBE_WORK.with(|c| c.get().1));
+                let q0 = clq_r();
                 let (mut hd, mut nd, ed) = self.probe_cut_mode(false, if ratio > 0.0 { 1 } else { k }, deadline, &never, reuse);
-                let (q1, w1) = (clq_r(), PROBE_WORK.with(|c| c.get().1));
+                let q1 = clq_r();
                 let (mut hp, mut np, ep) = self.probe_cut_mode(true, if ratio > 0.0 { 1 } else { k }, deadline, &never, reuse);
-                let (q2, w2) = (clq_r(), PROBE_WORK.with(|c| c.get().1));
-                let mk = |e: Option<ProbeEnd<L::State>>, h: &[(f64, f64)], n: usize, q: usize, w: f64| e.filter(|_| h.len() == 1).map(|end| ProbeResume { end, h0: h[0], nadd: n, w, clq: q });
-                let mut res_d = mk(ed, &hd, nd, q1 - q0, w1 - w0);
-                let mut res_p = mk(ep, &hp, np, q2 - q1, w2 - w1);
+                let q2 = clq_r();
+                // 1 ラウンド目の手間は記録の値そのもの (手間で数えるときの記録の 2 つ目は、そのラウンドの手間 = 0 + w。差を引き算で取るとビットがずれる)
+                let mk = |e: Option<ProbeEnd<L::State>>, h: &[(f64, f64)], n: usize, q: usize| e.filter(|_| h.len() == 1).map(|end| ProbeResume { end, h0: h[0], nadd: n, w: h[0].1, clq: q });
+                let mut res_d = mk(ed, &hd, nd, q1 - q0);
+                let mut res_p = mk(ep, &hp, np, q2 - q1);
                 if ratio > 0.0 && k > 1 {
                     let first_ok = !hd.is_empty() && !hp.is_empty();
                     if first_ok && decisive(hd[0], hp[0]) {
@@ -2765,7 +2777,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                                 && no == nn
                                 && PROBE_WORK.with(|c| c.get().1).to_bits() == pw_n.1.to_bits()
                                 && clq_r() == pq_n;
-                            super::efffix_report('r', same, &|| format!("cut selection probe (pool {pool}): rounds {} / {}, cuts {no} / {nn}, gains {:?} / {:?}", ho.len(), hn.len(), ho.last(), hn.last()));
+                            super::efffix_report('r', same, &|| format!("cut selection probe (pool {pool}): cuts {no} / {nn}, work {} / {}, clique rows {} / {}, rounds {:?} / {:?}", PROBE_WORK.with(|c| c.get().1), pw_n.1, clq_r(), pq_n, ho, hn));
                             (ho, no)
                         };
                         let (hd2, nd2) = run(self, false, &never, res_d.take());
