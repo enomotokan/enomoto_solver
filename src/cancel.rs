@@ -52,7 +52,9 @@ struct Baton {
     cv: std::sync::Condvar,
     /// 側 0 が一度でも番を譲ったか (譲らずに終われば、側 1 は解かない)
     passed: AtomicBool,
-    /// 試作 `ENOMOTO_MIP_G5SEQ_SCALE_CAP` (既定オフ、analysis/deep_chromatic_20261203 の 3 節): 両方の側を `head` (G5SEQ の上限) で止める
+    /// 試作 `ENOMOTO_MIP_G5SEQ_SCALE_CAP` (既定オフ、`=1` で使う。analysis/deep_chromatic_20261203 の 3 節): 両方の側を `head` (G5SEQ の上限) で止める。
+    /// 2026-12-04 に candp2 で既定にしたが、2026-12-05 に既定から外した (利用者の判断、analysis/regress_20261205/triptim1.md): triptim1 の 1 スレッドが
+    /// 230 秒 → 時間切れ (内点法の頂点の端数 599 本対、上限なしの尺度つきの写しの 2 本)
     /// (どちらも結論を出せなければ内点法に切り替える、尺度の比べのない G5SEQ と同じ形)。今は側 0 に上限がなく、chromaticindex512-7 の
     /// 1 スレッドでは尺度つきの写しが行き詰まった (13888 反復で Error) 後、尺度なしが 45617 反復 (128 秒) まで続いていた
     cap_after_fail: bool,
@@ -84,8 +86,8 @@ impl IterRace {
             turn: std::sync::Mutex::new(0),
             cv: std::sync::Condvar::new(),
             passed: AtomicBool::new(false),
-            cap_after_fail: env_def!("ENOMOTO_MIP_G5SEQ_SCALE_CAP", "1").is_some(),
-            cap_only_after_fail: env_def!("ENOMOTO_MIP_G5SEQ_SCALE_CAP", "1") == Some("f"),
+            cap_after_fail: env_str!("ENOMOTO_MIP_G5SEQ_SCALE_CAP").is_some_and(|v| v != "0" && v != "off"),
+            cap_only_after_fail: env_str!("ENOMOTO_MIP_G5SEQ_SCALE_CAP") == Some("f"),
             cont,
         };
         Arc::new(IterRace { done: [std::sync::atomic::AtomicU64::new(u64::MAX), std::sync::atomic::AtomicU64::new(u64::MAX)], stopped: [AtomicBool::new(false), AtomicBool::new(false)], baton: Some(b) })
