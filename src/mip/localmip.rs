@@ -746,6 +746,7 @@ impl<'a> LocalMip<'a> {
         // 数えないと手間の期限で止める robust FJ・早めの FJ/Local-MIP (`ENOMOTO_MIP_TICKS` の `f`) で手間が実時間の 1/14 になり、
         // 上限 3.6 秒が 10 倍の安全網の 36 秒まで回った
         let score_ticks = env_str!("ENOMOTO_MIP_LMIP_SCORE_TICKS").is_some_and(|v| v != "0");
+        let realticks = env_str!("ENOMOTO_MIP_LMIP_REALTICKS").is_some_and(|v| v != "0");
         let mut col_counted = self.s.col_work.get();
         // `ENOMOTO_MIP_LMIP2=文字` (試作、既定では使わない。本家 Local-MIP に寄せる): `b` = 暫定解の後、目的の行が違反していれば
         // 目的の全部の列の breakthrough move (目的の行の tight move) を毎回 BMS の候補に入れる (`ENOMOTO_T_MIP_LMIP2_BT_COLS` 本まで、
@@ -840,15 +841,25 @@ impl<'a> LocalMip<'a> {
             // 止める合図と時間は 16 手ごとに見る (連鎖の手は 1 手が重く、256 手ごとでは mzzv42z で 2 秒ほど遅れて時間の上限を超えた)
             if step % 16 == 0 {
                 // 手間の単位 ([`crate::ticks`]): 1 手 = (行の平均の長さ + 列の平均の長さ) x 見る列の数 (の見当)
-                crate::ticks::add(crate::ticks::HEUR, 16 * step_work);
-                if score_ticks {
+                // 試作 `ENOMOTO_MIP_LMIP_REALTICKS` (既定では使わない。analysis/speedup_20261204 の 9 節): 見当 `step_work` (64 列を見る前提) の代わりに、
+                // 実際に走査した非零 (列の走査 `col_work` と lift の掃引 `lift_work`) と 1 手 1 を数える。見当は問題により実時間の 0〜19 倍にずれ
+                // (fhnw-binpack4-4 は 1 手 448 の見当に対し実際は違反行が短く 1 手 0.48 µs)、1 本の早い探索で FJ に回る実時間を変えていた
+                if realticks {
+                    let (cw, lw) = (s.col_work.get(), s.lift_work);
+                    crate::ticks::add(crate::ticks::HEUR, 16 + cw.saturating_sub(col_counted) + lw.saturating_sub(lift_counted));
+                    col_counted = cw;
+                    lift_counted = lw;
+                } else {
+                    crate::ticks::add(crate::ticks::HEUR, 16 * step_work);
+                }
+                if score_ticks && !realticks {
                     let cw = s.col_work.get();
                     crate::ticks::add(crate::ticks::HEUR, cw - col_counted);
                     col_counted = cw;
                 }
                 // 門の付いたスレッド (試作 `ENOMOTO_MIP_TPRE` の `g` など) では lift の掃引の手間も数える (数えないと手間の進みが壁時計より
                 // ずっと遅く見え、門で主が待つ。10teams で 1 手 0.5 ms のうち大半が掃引)。門のないスレッドの数えは変えない
-                if crate::ticks::has_gate() {
+                if crate::ticks::has_gate() && !realticks {
                     crate::ticks::add(crate::ticks::HEUR, s.lift_work - lift_counted);
                     lift_counted = s.lift_work;
                 }

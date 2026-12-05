@@ -70,6 +70,9 @@ struct Fj {
     obj_weight: f64,
     /// 試作 `ENOMOTO_MIP_LSBOOST` の `a` (NuPBO の同点の崩し): 手のスコアが同じなら、最後に動かしてから長い変数を選ぶ。`last` は列ごとの最後に動かした手の番号
     age_tie: bool,
+    /// `ENOMOTO_MIP_EFFFIX` の `j` ([`Fj::do_move`] の行で変わらない値を外に出す) と、その確かめ (`ENOMOTO_MIP_EFFFIX_CHECK`)
+    jfast: bool,
+    jcheck: bool,
     last: Vec<u64>,
     nmoves: u64,
     /// 目的の項の単位 (試作 `ENOMOTO_MIP_LSBOOST` の `o` なら 1 / 費用の絶対値の平均 (非零の費用で)、ほかは 1)
@@ -324,6 +327,8 @@ impl Fj {
                 self.cons[ci].viol_idx = -1;
             }
             self.effort += self.cons[ci].coeffs.len() as u64;
+            // `ENOMOTO_MIP_EFFFIX` の `j`: 行の重みと、行の今と前の左辺の点数は、行の中で変わらないので 1 度だけ計る (式は同じでビットで同じ値)
+            let (w0, so, sn) = if self.jfast { (self.cons[ci].weight, self.cons[ci].score(old_lhs), self.cons[ci].score(new_lhs)) } else { (0.0, 0.0, 0.0) };
             for kk in 0..self.cons[ci].coeffs.len() {
                 let (j, b) = self.cons[ci].coeffs[kk];
                 let j = j as usize;
@@ -333,8 +338,16 @@ impl Fj {
                 // 行 ci の左辺の変化を、変数 j の手のスコアに反映する (HiGHS の `modifyMove`)
                 let c = &self.cons[ci];
                 let mv = self.moves[j].value - self.x[j];
-                let old_term = c.weight * (c.score(old_lhs + b * mv) - c.score(old_lhs));
-                let new_term = c.weight * (c.score(new_lhs + b * mv) - c.score(new_lhs));
+                let (old_term, new_term) = if self.jfast {
+                    let t = (w0 * (c.score(old_lhs + b * mv) - so), w0 * (c.score(new_lhs + b * mv) - sn));
+                    if self.jcheck {
+                        let o = (c.weight * (c.score(old_lhs + b * mv) - c.score(old_lhs)), c.weight * (c.score(new_lhs + b * mv) - c.score(new_lhs)));
+                        super::efffix_report('j', o.0.to_bits() == t.0.to_bits() && o.1.to_bits() == t.1.to_bits(), &|| format!("fj do_move terms {o:?} vs {t:?}"));
+                    }
+                    t
+                } else {
+                    (c.weight * (c.score(old_lhs + b * mv) - c.score(old_lhs)), c.weight * (c.score(new_lhs + b * mv) - c.score(new_lhs)))
+                };
                 self.moves[j].score += new_term - old_term;
                 self.update_good(j);
             }
@@ -474,6 +487,8 @@ pub(super) fn fj2_search_from(p: &super::problem::MipProblem, lo: &[f64], up: &[
         good_idx: vec![-1; n],
         obj_weight: 0.0,
         age_tie: super::lsboost('a'),
+        jfast: super::efffix('j'),
+        jcheck: super::efffix('j') && super::efffix_check(),
         last: if super::lsboost('a') { vec![0; n] } else { Vec::new() },
         nmoves: 0,
         obj_scale: if super::lsboost('o') {

@@ -151,9 +151,9 @@ impl ArmStats {
     }
 }
 
-/// 試作 `ENOMOTO_MIP_LCGBANK` (既定オフ、利用者の発案・親の依頼、analysis/lcg_20261202 24 節): LCG の探索役だけを、木が行き詰まっている兆しで
+/// `ENOMOTO_MIP_LCGBANK` (既定 `pi`、`0`・`off` で切。利用者の発案・親の依頼、analysis/lcg_20261202 24・25 節): LCG の探索役だけを、木が行き詰まっている兆しで
 /// 決めた取り分で回す (`HYBRID` の腕の Thompson も、最初に各腕を 1 回ずつ引く段も使わない)。値の文字:
-/// - `p` (既定): q = f · d · c。`m`: q = f · max(d, c)。
+/// - `p`: q = f · d · c (既定の `pi` はこれに `i` を足したもの)。`m`: q = f · max(d, c)。
 /// - f は改善 (暫定解か全体の下界) の止まった時間の割合 (根の後から、LCG を引いた回数でならす。T1PRIMAL の f と同じ量)。
 /// - d は双対退化の度合い (`r` なら根の LP だけ、既定は木の途中も含む平均、[`lcggap`] の `d`・`t`)。
 /// - c は閉じたノードのうち実行不能で閉じた割合。`p` では w と同じならし方 (実行不能で閉じた葉 + 1) / (閉じた葉 + 2) で、
@@ -166,7 +166,14 @@ impl ArmStats {
 /// 1 回は再スタートの区切りごとに見て、貯えの秒に届くまで続ける (少なくとも 1 区切り)
 pub(super) fn lcgbank(c: char) -> bool {
     static V: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
-    V.get_or_init(|| env_str!("ENOMOTO_MIP_LCGBANK").filter(|v| !v.is_empty() && *v != "0").map(|v| v.to_string())).as_deref().is_some_and(|v| c == '*' || v.contains(c))
+    // 既定は `pi` (利用者の判断、25 節)。`0`・`off` で切 (前の既定)、空は既定と同じ
+    V.get_or_init(|| match env_str!("ENOMOTO_MIP_LCGBANK") {
+        Some("0") | Some("off") => None,
+        Some(v) if !v.is_empty() => Some(v.to_string()),
+        _ => Some("pi".to_string()),
+    })
+    .as_deref()
+    .is_some_and(|v| c == '*' || v.contains(c))
 }
 
 /// [`lcgbank`] の状態 (主のスレッドの外側の求解だけ)

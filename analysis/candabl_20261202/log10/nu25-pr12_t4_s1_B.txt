@@ -1,0 +1,20 @@
+MIP: LP probing: root LP 0.03s (1487 iters, size 21776), tried 8, fixed 0, basis passed false, total 1578 iters 0.05s, ticks first 6.069e7 children 2.083e8
+MIP: symmetry: SYMPRE probe: 58 cells, 58 done as orbits, 1 probes, 1 generators (0.002s)
+MIP: symmetry: 1 generators, 58 orbits on 116 columns, 0 lex-leader rows (0.01s, work 642483, search 0, verify 31738, detect 0.01s, refine 0.01s, log work 2056335)
+MIP: DEPEQ: equations 1620 (nonzeros 9396), independent 1539, freed in the LP 81 (0.002s, work 16080), rows [82, 86, 88, 92, 106, 108, 132, 145], gain bound 9.396e3 nnz, limit Some(1.9987255185517e-5)
+MIP: root LP 5.2957500000e4 (2571 iters, 0.04s)
+MIP: root LP size: rows 1697, free columns 4730, nonzeros 14211
+MIP: cut selection probe: compared at 6 rounds (full), probe wall 0.25s (budget 15.0s)
+MIP: TIMEDEP c: probe work 1.053 of budget 5.0 (root LP 2571 iters)
+MIP: cut selection probe (6 rounds): default 82 cuts gain 6.205303e2 (0.45s), pool 57 cuts gain 6.539667e2 (0.43s) -> pool (rule gain, probe 0.88s in total, 0.30s)
+MIP: cut round 0: 19 cuts (of 137, sep 0.01s, LP 100 iters), LP rows 1716 (cut rows mean nnz 59), obj 5.3278880952e4 (0.31s)
+MIP: cut round 1: 6 cuts (of 142, sep 0.01s, LP 26 iters), LP rows 1719 (cut rows mean nnz 62), obj 5.3344013033e4 (0.33s)
+MIP: cut round 2: 9 cuts (of 211, sep 0.01s, LP 25 iters), LP rows 1728 (cut rows mean nnz 56), obj 5.3368247175e4 (0.36s)
+MIP: cut round 3: 4 cuts (of 229, sep 0.01s, LP 32 iters), LP rows 1730 (cut rows mean nnz 54), obj 5.3453544349e4 (0.38s)
+MIP: background cuts: determ BgDeterm { win: 5, eps: 0.0001, unit: 2571, work_iters: 51420, rate: 0.0, cont: true, gap_eps: 0.0 } (root LP 2571 iters)
+MIP: background cuts: basis with the column values not passed (root LP 0.04s)
+MIP: ROOTCAP h: root heuristics budget 1409.70s, 563.88s each (root LP 0.06s in ticks, weight 0.011, remaining 299.30s, 0.56s)
+MIP: BG_DETERM_WAITCUT: waiting for the background cuts at most 0.51s (root cut loop 0.51s, root LP 0.04s; was 89.60s)
+MIP: restart check: newly fixed 30, integer columns 5868, free at the root 4730, threshold 58.7, root LP 0.04s
+MIP: restart check: newly fixed 36, integer columns 5868, free at the root 4730, threshold 58.7, root LP 0.04s
+{"status": "optimal", "objective": 53905.0, "nodes": 585, "root_lp_time": 0.038360076, "root_bound": 53572.49999999917} 4.998943272999895
