@@ -271,6 +271,14 @@ pub(crate) fn set_seq_ipm(on: bool) -> bool {
     SEQ_IPM.with(|c| c.replace(on))
 }
 
+/// 試作 `ENOMOTO_MIP_G5SEQ_CONT` (既定では使わない、`=1` で使う。analysis/regress_20261205/triptim1.md の 4 節): G5SEQ の上限に着いたら、内点法 +
+/// クロスオーバーだけに切り替えず、止めた二段解法の続きと手間で交互に回して先に結論を出した方を採る ([`TwoStageLp::seq_ipm_cont`])。
+/// triptim1 の 1 スレッドでは、二段解法が上限の 6.6 倍の反復で端数 2 本の頂点に着くのに、上限で内点法の端数 599 本の頂点に切り替わって
+/// 600 秒で解けなくなっていた。chromaticindex512-7 では内点法 + クロスオーバーが先に着く (上限の得を残す)
+pub(crate) fn g5seq_cont_on() -> bool {
+    env_str!("ENOMOTO_MIP_G5SEQ_CONT").is_some_and(|v| v != "0")
+}
+
 /// `ENOMOTO_MIP_G5SEQ` が有効か (既定で有効、`0`・`off` で無効)。
 pub(crate) fn g5seq_on() -> bool {
     env_def!("ENOMOTO_MIP_G5SEQ", "1").is_some()
@@ -2148,6 +2156,9 @@ impl TwoStageLp {
         // `q`: 尺度つきの写し (LP の写し 1 つ) を作る前にも実測の確かめをする
         let scale_room = !guarded || crate::memguard::factor_check_scope(|| crate::memguard::room_for("scaled copy", crate::memguard::est_lp(self.rows.len(), self.n, nnz)));
         let st = if g5seq_scale_on() && self.tw.is_none() && cap.iteration_limit < lim.iteration_limit && scale_room {
+            if !guarded && g5seq_cont_on() && env_def!("ENOMOTO_MIP_G5SEQ_SCALE_CAP", "1").is_some() {
+                return self.seq_scale_cont(lim, l, debug, t0);
+            }
             match self.seq_scale_race(lim, l, debug, t0) {
                 Ok(st) => return st,
                 Err(st) => st,
@@ -3059,8 +3070,85 @@ impl TwoStageLp {
     /// [`crate::cancel::IterRace::new_baton`] で交互に解く。側 0 は反復の数が `l` (G5SEQ の上限) に着くまで 1 本で進み、そこで結論が出れば
     /// 写しは解かない (今と同じ)。勝ちは少ない反復で結論を出した側 (同じなら尺度なし)。どちらも結論を出せなければ `Err` (内点法へ)
     fn seq_scale_race(&mut self, lim: &SolveLimits, l: u64, debug: bool, t0: std::time::Instant) -> Result<LpStatus, LpStatus> {
+        self.seq_scale_race_cont(lim, l, debug, t0, None)
+    }
+
+    /// [`g5seq_cont_on`] の本体: 尺度の比べ ([`Self::seq_scale_race`]) を上限 `l` で止めずに続け (比べの規則はそのまま)、上限に着いたら
+    /// 内点法 + クロスオーバー (標準形の写し、別スレッド) と手間 ([`crate::cancel::WorkRace`]) で交互に進め、先に結論を出した方を採る。
+    /// 上限の前に比べが結論を出せば内点法は始めない。どちらも結論を出せなければ二段解法を続ける (今の上限の後と同じ)
+    fn seq_scale_cont(&mut self, lim: &SolveLimits, l: u64, debug: bool, t0: std::time::Instant) -> LpStatus {
+        let race = crate::cancel::WorkRace::new(1);
+        let std_c = self.std.clone();
+        let sc = self.ipm_scale();
+        let flags = sid::tl_flags();
+        let ih = crate::cancel::inherit();
+        let deadline = lim.deadline;
+        let (res, got, t_gate) = std::thread::scope(|s| {
+            let race2 = race.clone();
+            let (std_c, sc2) = (&std_c, sc.clone());
+            let h = s.spawn(move || {
+                if !race2.wait_gate() {
+                    race2.finish(0, false);
+                    return (None, None);
+                }
+                let tg = std::time::Instant::now();
+                let pool = rayon::ThreadPoolBuilder::new().num_threads(1).thread_name(|i| format!("enomoto-mip-seqcont-{i}")).build();
+                let run = || {
+                    sid::set_tl_flags(flags);
+                    let _ipm_work = crate::ticks::ipm_work_guard();
+                    sid::request_duals(true);
+                    let bound = crate::cancel::SharedBound::new(std_c.n_total, std_c.n_rows);
+                    let r = crate::cancel::with_work_race(
+                        race2.clone(),
+                        0,
+                        || crate::cancel::with_deadline(deadline, || crate::cancel::with_bound(Some(bound), || ih.run(|| ipm_crossover_run(std_c, sc2.as_deref())))),
+                        |r| r.as_ref().is_some_and(|r| r.status == Status::Optimal && r.x.is_some()),
+                    );
+                    let duals = sid::take_duals();
+                    sid::request_duals(false);
+                    r.filter(|r| r.status == Status::Optimal).and_then(|r| r.x).map(|x| (x, duals))
+                };
+                let got = match &pool {
+                    Ok(p) => p.install(run),
+                    Err(_) => run(),
+                };
+                (got, Some(tg))
+            });
+            let res = self.seq_scale_race_cont(lim, l, debug, t0, Some(race.clone()));
+            crate::cancel::leave_work_race();
+            race.finish(1, res.is_ok());
+            let (got, tg) = h.join().unwrap_or((None, None));
+            (res, got, tg)
+        });
+        let ipm_won = race.won(0);
+        if debug {
+            eprintln!(
+                "MIP G5SEQ cont: {} ({:?}, ipm_crossover {}, gate {}) at {:.3}s",
+                if ipm_won { "ipm_crossover won" } else if res.is_ok() { "the scale race concluded first" } else { "no side concluded" },
+                res,
+                if got.is_some() { "found a vertex" } else { "no vertex" },
+                t_gate.map_or("closed".to_string(), |t| format!("opened {:.3}s ago", t.elapsed().as_secs_f64())),
+                t0.elapsed().as_secs_f64()
+            );
+        }
+        match res {
+            Ok(st) if !ipm_won => st,
+            _ => {
+                if let (true, Some((x, duals))) = (ipm_won, got) {
+                    user_log!("Root LP: the scale race passed the iteration cap {l}; the interior-point method + crossover concluded first ({:.2}s, G5SEQ_CONT)", t0.elapsed().as_secs_f64());
+                    return self.adopt_ipm_vertex(&x, duals, lim, debug, t0);
+                }
+                if lim.deadline.is_some_and(|d| std::time::Instant::now() >= d) {
+                    return LpStatus::TimeLimit;
+                }
+                self.solve_once(lim)
+            }
+        }
+    }
+
+    fn seq_scale_race_cont(&mut self, lim: &SolveLimits, l: u64, debug: bool, t0: std::time::Instant, cont: Option<Arc<crate::cancel::WorkRace>>) -> Result<LpStatus, LpStatus> {
         use std::sync::atomic::Ordering;
-        let ir = crate::cancel::IterRace::new_baton(l);
+        let ir = crate::cancel::IterRace::new_baton_cont(l, cont.clone());
         let (tx, rx) = std::sync::mpsc::channel::<(Option<(Vec<usize>, Vec<f64>, u64, u64)>, [u64; crate::ticks::NK], LpStatus)>();
         {
             let (lo, up, cost, rows, row_lo, row_up) = (self.lo.clone(), self.up.clone(), self.cost.clone(), self.rows.clone(), self.row_lo.clone(), self.row_up.clone());
@@ -3088,6 +3176,7 @@ impl TwoStageLp {
                         let mut sc = scaled_copy_of(&lo, &up, &cost, &rows, &row_lo, &row_up, &rs, &cs);
                         drop((lo, up, cost, rows, row_lo, row_up));
                         let (st, ks) = crate::cancel::with_iter_race(ir2.clone(), 1, || ih.run(|| sc.solve_inner(&lim2)));
+                        crate::cancel::leave_work_race();
                         let r = match (st, sc.basis.take()) {
                             (LpStatus::Optimal, Some(b)) if !ir2.stopped[1].load(Ordering::Acquire) => {
                                 ir2.done[1].store(ks, Ordering::Release);
