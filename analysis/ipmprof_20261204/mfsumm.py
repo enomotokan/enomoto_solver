@@ -13,7 +13,7 @@ print("| 問題 | T | 形 | 状態 | 目的値 | 全体 秒 | 反復 | 分解の
 print("|---|---|---|---|---|---|---|---|---|---|")
 for p in dict.fromkeys(r["problem"] for r in rows):
     for t in ["ours4", "ours1"]:
-        for suf in ["_base2", "_stream", "_sg"]:
+        for suf in ["_base2", "_stream", "_sg", "_sg1", "_sgf"]:
             for r in rows:
                 if r["problem"] == p and r["tag"] == t and r.get("suffix") == suf:
                     f, it, pool = ipm(r)
