@@ -4054,5 +4054,736 @@
    "presolve: rows 95674 -> 56048, free columns 237904 -> 194005, nonzeros 687112 -> 601879, postsolve steps 43897 (parallel columns merged: 0 integer, 0 continuous)"
   ],
   "lines": 228
+ },
+ "rd-rplusc-21": {
+  "file": "rd-rplusc-21_t1.log.gz",
+  "heur": {
+   "simple rounding": [
+    [
+     "none",
+     0.0
+    ]
+   ],
+   "ZI round": [
+    [
+     "none",
+     0.0
+    ]
+   ],
+   "rounding": [
+    [
+     "none",
+     0.0
+    ]
+   ],
+   "shifting": [
+    [
+     "none",
+     0.0
+    ]
+   ],
+   "int shifting": [
+    [
+     "none",
+     0.0
+    ]
+   ],
+   "trivial": [
+    [
+     "none",
+     0.04
+    ]
+   ],
+   "randomized rounding": [
+    [
+     "none",
+     0.01
+    ]
+   ],
+   "interior rounding": [
+    [
+     "none",
+     0.46
+    ]
+   ],
+   "root reduced cost": [
+    [
+     "none",
+     0.0
+    ]
+   ],
+   "LP face": [
+    [
+     "none",
+     0.0
+    ]
+   ],
+   "RENS": [
+    [
+     "none",
+     0.12
+    ]
+   ],
+   "RENS (LP before cuts)": [
+    [
+     "none",
+     0.01
+    ]
+   ],
+   "feasibility pump": [
+    [
+     "none",
+     4.18
+    ]
+   ],
+   "fractional diving": [
+    [
+     "none",
+     1.05
+    ]
+   ],
+   "vector length diving": [
+    [
+     "none",
+     1.42
+    ]
+   ],
+   "coefficient diving": [
+    [
+     "none",
+     0.85
+    ]
+   ],
+   "shift-and-propagate": [
+    [
+     "none",
+     0.03
+    ]
+   ],
+   "locks": [
+    [
+     "none",
+     0.01
+    ]
+   ],
+   "clique": [
+    [
+     "none",
+     0.02
+    ]
+   ],
+   "vbounds (loose)": [
+    [
+     "none",
+     0.04
+    ]
+   ],
+   "vbounds (tight)": [
+    [
+     "none",
+     0.02
+    ]
+   ],
+   "robust FJ": [
+    [
+     "none",
+     1.79
+    ]
+   ],
+   "local search": [
+    [
+     "none",
+     0.83
+    ]
+   ],
+   "repair": [
+    [
+     "none",
+     0.1
+    ]
+   ]
+  },
+  "inc": [],
+  "notes": [],
+  "t_pre": 0.67,
+  "t_rootlp": 0.95,
+  "rootlp_iters": 353,
+  "t_cuts": 9.96,
+  "t_heur": 20.93,
+  "t_tree": 20.93,
+  "ret": "TimeLimit",
+  "off": 12.369999999999997,
+  "t_end": 587.62,
+  "nodes": 23678,
+  "open": 6403,
+  "lb": "1.00000000e2",
+  "ub": "inf",
+  "restarts": 0,
+  "restart_lines": [],
+  "earlyfj": [
+   "  early FJ/Local-MIP (1 thread): FJ 1.39s (4.63s in ticks), Local-MIP 0.39s (1.37s in ticks), budget in ticks true",
+   "presolve: early FJ/Local-MIP for the feasibility problem: 1 threads (FJ 1, Local-MIP 1), FJ 7 tries, Local-MIP 5136 steps, found false by none (1.79s, cap 6.00s)"
+  ],
+  "lmip_viol": [],
+  "ls_viol": [
+   "1.574e0"
+  ],
+  "repair": [
+   "  repair: 19 violated rows, 51 free columns, remaining violation 7.766e-1"
+  ],
+  "dives": 4,
+  "rens": [
+   "  RENS: fixing rate 0.82 (target 0.80, 0 backtracks)",
+   "  no-incumbent RENS (sub-MIP depth 0) try 1: target 0.80, fixing rate 0.82, found false (10.59s)"
+  ],
+  "alns": [
+   "ALNS-CP summary: calls [0, 0, 0] solved [0, 0, 0] improved [0, 0, 0] d [0.500, 0.500, 0.500] avg gain [0.00e0, 0.00e0, 0.00e0]"
+  ],
+  "alnsncp": {},
+  "lcgbank_n": 0,
+  "lcgbank_last": null,
+  "lcg_other": [],
+  "fp": [
+   "RHBUDGET: feasibility pump cap 1022 iterations (LP iterations so far 2299)",
+   "root heuristic feasibility pump: none (4.18s)"
+  ],
+  "ipm": [
+   "  interior rounding: 1 interior points, vertex true (0.41s)"
+  ],
+  "subfix": [
+   "SUBFIX summary: dives 0 sub-MIPs 0 accepted 0 root-infeasible retries 0 below 0.1 0; success 0 (mean rate NaN), infeasible 0 (mean rate NaN)"
+  ],
+  "lp_first_stop": [
+   "LP probing: root LP 0.46s (368 iters, size 407064), tried 2, fixed 0, basis passed false, total 779 iters 0.97s, ticks first 1.287e10 children 5.025e10"
+  ],
+  "presolve_rows": [
+   "presolve: rows 54598 -> 54169, free columns 619 -> 538, nonzeros 353362 -> 352274, postsolve steps 67 (parallel columns merged: 0 integer, 0 continuous)"
+  ],
+  "lines": 486
+ },
+ "s100": {
+  "file": "s100_t1.log.gz",
+  "heur": {},
+  "inc": [],
+  "notes": [
+   "前処理の秒は終わりの差から"
+  ],
+  "t_pre": 5.7,
+  "t_rootlp": 553.1,
+  "rootlp_iters": 189248,
+  "t_cuts": null,
+  "t_heur": null,
+  "t_tree": null,
+  "ret": "TimeLimit",
+  "off": 25.730000000000018,
+  "t_end": 574.3,
+  "nodes": 0,
+  "open": 0,
+  "lb": "inf",
+  "ub": "inf",
+  "restarts": 0,
+  "restart_lines": [],
+  "earlyfj": [],
+  "lmip_viol": [],
+  "ls_viol": [],
+  "repair": [],
+  "dives": 1,
+  "rens": [],
+  "alns": [
+   "ALNS-CP summary: calls [0, 0, 0] solved [0, 0, 0] improved [0, 0, 0] d [0.500, 0.500, 0.500] avg gain [0.00e0, 0.00e0, 0.00e0]"
+  ],
+  "alnsncp": {},
+  "lcgbank_n": 0,
+  "lcgbank_last": null,
+  "lcg_other": [],
+  "fp": [],
+  "ipm": [],
+  "subfix": [
+   "SUBFIX summary: dives 0 sub-MIPs 0 accepted 0 root-infeasible retries 0 below 0.1 0; success 0 (mean rate NaN), infeasible 0 (mean rate NaN)"
+  ],
+  "lp_first_stop": [
+   "LP probing: the first LP stopped: IterationLimit (1.71s, limit 30.00s)"
+  ],
+  "presolve_rows": [
+   "presolve: rows 14733 -> 14027, free columns 364417 -> 334711, nonzeros 1777917 -> 1296706, postsolve steps 6 (parallel columns merged: 0 integer, 0 continuous)"
+  ],
+  "lines": 132
+ },
+ "square47": {
+  "file": "square47_t4.log.gz",
+  "heur": {},
+  "inc": [],
+  "notes": [
+   "前処理の秒は終わりの差から"
+  ],
+  "t_pre": 1.7,
+  "t_rootlp": null,
+  "rootlp_iters": null,
+  "t_cuts": null,
+  "t_heur": null,
+  "t_tree": null,
+  "ret": "TimeLimit",
+  "off": 55.389999999999986,
+  "t_end": 543.57,
+  "nodes": 0,
+  "open": 0,
+  "lb": "inf",
+  "ub": "inf",
+  "restarts": 0,
+  "restart_lines": [],
+  "earlyfj": [],
+  "lmip_viol": [],
+  "ls_viol": [],
+  "repair": [],
+  "dives": 1,
+  "rens": [],
+  "alns": [
+   "ALNS-CP summary: calls [0, 0, 0] solved [0, 0, 0] improved [0, 0, 0] d [0.500, 0.500, 0.500] avg gain [0.00e0, 0.00e0, 0.00e0]"
+  ],
+  "alnsncp": {},
+  "lcgbank_n": 0,
+  "lcgbank_last": null,
+  "lcg_other": [],
+  "fp": [],
+  "ipm": [],
+  "subfix": [
+   "SUBFIX summary: dives 0 sub-MIPs 0 accepted 0 root-infeasible retries 0 below 0.1 0; success 0 (mean rate NaN), infeasible 0 (mean rate NaN)"
+  ],
+  "lp_first_stop": [
+   "LP probing: the first LP stopped: IterationLimit (0.99s, limit 30.00s)"
+  ],
+  "presolve_rows": [
+   "presolve: rows 61591 -> 2294, free columns 95030 -> 35733, nonzeros 27329856 -> 8471002, postsolve steps 0 (parallel columns merged: 0 integer, 0 continuous)"
+  ],
+  "lines": 102
+ },
+ "supportcase19": {
+  "file": "supportcase19_t4.log.gz",
+  "heur": {},
+  "inc": [],
+  "notes": [
+   "前処理の秒は終わりの差から"
+  ],
+  "t_pre": 0.9,
+  "t_rootlp": null,
+  "rootlp_iters": null,
+  "t_cuts": null,
+  "t_heur": null,
+  "t_tree": null,
+  "ret": "TimeLimit",
+  "off": 57.20999999999992,
+  "t_end": 542.7,
+  "nodes": 0,
+  "open": 0,
+  "lb": "inf",
+  "ub": "inf",
+  "restarts": 0,
+  "restart_lines": [],
+  "earlyfj": [],
+  "lmip_viol": [],
+  "ls_viol": [],
+  "repair": [],
+  "dives": 1,
+  "rens": [],
+  "alns": [
+   "ALNS-CP summary: calls [0, 0, 0] solved [0, 0, 0] improved [0, 0, 0] d [0.500, 0.500, 0.500] avg gain [0.00e0, 0.00e0, 0.00e0]"
+  ],
+  "alnsncp": {},
+  "lcgbank_n": 0,
+  "lcgbank_last": null,
+  "lcg_other": [],
+  "fp": [],
+  "ipm": [],
+  "subfix": [
+   "SUBFIX summary: dives 0 sub-MIPs 0 accepted 0 root-infeasible retries 0 below 0.1 0; success 0 (mean rate NaN), infeasible 0 (mean rate NaN)"
+  ],
+  "lp_first_stop": [
+   "LP probing: the first LP stopped: IterationLimit (0.66s, limit 30.00s)"
+  ],
+  "presolve_rows": [
+   "presolve: rows 10713 -> 10712, free columns 1429098 -> 1428997, nonzeros 4287094 -> 4286991, postsolve steps 100 (parallel columns merged: 0 integer, 0 continuous)"
+  ],
+  "lines": 102
+ },
+ "supportcase22": {
+  "file": "supportcase22_t4.log.gz",
+  "heur": {
+   "simple rounding": [
+    [
+     "none",
+     0.0
+    ]
+   ],
+   "ZI round": [
+    [
+     "none",
+     0.01
+    ]
+   ],
+   "rounding": [
+    [
+     "none",
+     0.01
+    ]
+   ],
+   "shifting": [
+    [
+     "none",
+     0.01
+    ]
+   ],
+   "int shifting": [
+    [
+     "none",
+     0.0
+    ]
+   ],
+   "trivial": [
+    [
+     "none",
+     0.34
+    ]
+   ],
+   "randomized rounding": [
+    [
+     "none",
+     0.16
+    ]
+   ],
+   "interior rounding": [
+    [
+     "none",
+     18.28
+    ]
+   ],
+   "root reduced cost": [
+    [
+     "none",
+     0.07
+    ]
+   ],
+   "LP face": [
+    [
+     "none",
+     0.04
+    ]
+   ],
+   "RENS": [
+    [
+     "none",
+     1.13
+    ]
+   ],
+   "RENS (LP before cuts)": [
+    [
+     "none",
+     0.02
+    ]
+   ],
+   "locks": [
+    [
+     "none",
+     1.44
+    ]
+   ],
+   "clique": [
+    [
+     "none",
+     0.01
+    ]
+   ],
+   "vbounds (loose)": [
+    [
+     "none",
+     0.0
+    ]
+   ],
+   "vbounds (tight)": [
+    [
+     "none",
+     0.0
+    ]
+   ],
+   "feasibility pump": [
+    [
+     "none",
+     17.19
+    ]
+   ],
+   "fractional diving": [
+    [
+     "none",
+     23.38
+    ]
+   ],
+   "vector length diving": [
+    [
+     "none",
+     22.91
+    ]
+   ],
+   "shift-and-propagate": [
+    [
+     "none",
+     0.16
+    ]
+   ],
+   "robust FJ": [
+    [
+     "none",
+     2.99
+    ]
+   ]
+  },
+  "inc": [],
+  "notes": [],
+  "t_pre": 0.18,
+  "t_rootlp": 4.7,
+  "rootlp_iters": 1552,
+  "t_cuts": 170.85,
+  "t_heur": 259.0,
+  "t_tree": 317.15,
+  "ret": "TimeLimit",
+  "off": 6.1299999999999955,
+  "t_end": 594.14,
+  "nodes": 4,
+  "open": 2,
+  "lb": "8.18181818e-2",
+  "ub": "inf",
+  "restarts": 0,
+  "restart_lines": [],
+  "earlyfj": [
+   "presolve: early FJ/Local-MIP for the feasibility problem: 4 threads (FJ 3, Local-MIP 1), FJ 3 tries, Local-MIP 17600 steps, found false by none (2.96s, cap 6.00s)"
+  ],
+  "lmip_viol": [
+   1
+  ],
+  "ls_viol": [],
+  "repair": [],
+  "dives": 1,
+  "rens": [
+   "  RENS: fixing rate 0.93 (target 0.80, 0 backtracks)",
+   "  no-incumbent RENS (sub-MIP depth 0) try 1: target 0.80, fixing rate 0.93, found false (190.89s)",
+   "  parallel sub-MIP (RENS): status Infeasible, nodes 0, objective None, 1.47s",
+   "  parallel sub-MIP (RENS (LP before cuts)): status Infeasible, nodes 0, objective None, 1.44s"
+  ],
+  "alns": [
+   "ALNS-CP summary: calls [0, 0, 0] solved [0, 0, 0] improved [0, 0, 0] d [0.500, 0.500, 0.500] avg gain [0.00e0, 0.00e0, 0.00e0]"
+  ],
+  "alnsncp": {},
+  "lcgbank_n": 0,
+  "lcgbank_last": null,
+  "lcg_other": [],
+  "fp": [
+   "RHBUDGET: feasibility pump cap 1199 iterations (LP iterations so far 19915)",
+   "root heuristic feasibility pump: none (17.19s)"
+  ],
+  "ipm": [
+   "  interior rounding: 1 interior points, vertex true (18.20s)"
+  ],
+  "subfix": [
+   "SUBFIX summary: dives 0 sub-MIPs 0 accepted 0 root-infeasible retries 0 below 0.1 0; success 0 (mean rate NaN), infeasible 1 (mean rate 0.50)"
+  ],
+  "lp_first_stop": [
+   "LP probing: the first LP stopped: IterationLimit (0.38s, limit 30.00s)"
+  ],
+  "presolve_rows": [
+   "presolve: rows 260602 -> 259962, free columns 7129 -> 6489, nonzeros 2228828 -> 2227548, postsolve steps 640 (parallel columns merged: 0 integer, 0 continuous)"
+  ],
+  "lines": 199
+ },
+ "triptim1": {
+  "file": "triptim1_t4.log.gz",
+  "heur": {
+   "simple rounding": [
+    [
+     "none",
+     0.0
+    ]
+   ],
+   "ZI round": [
+    [
+     "none",
+     0.0
+    ]
+   ],
+   "rounding": [
+    [
+     "none",
+     0.0
+    ]
+   ],
+   "shifting": [
+    [
+     "none",
+     0.0
+    ]
+   ],
+   "int shifting": [
+    [
+     "none",
+     0.0
+    ]
+   ],
+   "trivial": [
+    [
+     "none",
+     0.82
+    ]
+   ],
+   "randomized rounding": [
+    [
+     "none",
+     0.44
+    ]
+   ],
+   "interior rounding": [
+    [
+     "none",
+     4.77
+    ]
+   ],
+   "root reduced cost": [
+    [
+     "none",
+     0.25
+    ]
+   ],
+   "LP face": [
+    [
+     "none",
+     0.0
+    ]
+   ],
+   "RENS": [
+    [
+     "none",
+     4.58
+    ]
+   ],
+   "RENS (LP before cuts)": [
+    [
+     "none",
+     0.01
+    ]
+   ],
+   "locks": [
+    [
+     "none",
+     0.24
+    ]
+   ],
+   "clique": [
+    [
+     "none",
+     0.33
+    ]
+   ],
+   "vbounds (loose)": [
+    [
+     "none",
+     0.06
+    ]
+   ],
+   "vbounds (tight)": [
+    [
+     "none",
+     0.04
+    ]
+   ],
+   "feasibility pump": [
+    [
+     "none",
+     4.95
+    ]
+   ],
+   "fractional diving": [
+    [
+     "none",
+     13.55
+    ]
+   ],
+   "vector length diving": [
+    [
+     "none",
+     16.68
+    ]
+   ],
+   "coefficient diving": [
+    [
+     "none",
+     3.93
+    ]
+   ],
+   "shift-and-propagate": [
+    [
+     "none",
+     0.39
+    ]
+   ],
+   "robust FJ": [
+    [
+     "none",
+     6.52
+    ]
+   ]
+  },
+  "inc": [],
+  "notes": [],
+  "t_pre": 0.04,
+  "t_rootlp": 15.32,
+  "rootlp_iters": 16896,
+  "t_cuts": 47.98,
+  "t_heur": 105.56,
+  "t_tree": 111.99,
+  "ret": "TimeLimit",
+  "off": 15.030000000000001,
+  "t_end": 584.98,
+  "nodes": 4,
+  "open": 3,
+  "lb": "2.28680875e1",
+  "ub": "inf",
+  "restarts": 0,
+  "restart_lines": [],
+  "earlyfj": [
+   "presolve: early FJ/Local-MIP for the feasibility problem: 4 threads (FJ 3, Local-MIP 1), FJ 6 tries, Local-MIP 117664 steps, found false by none (6.51s, cap 6.00s)"
+  ],
+  "lmip_viol": [
+   123
+  ],
+  "ls_viol": [],
+  "repair": [],
+  "dives": 3,
+  "rens": [
+   "  RENS: fixing rate 0.65 (target 0.80, 1 backtracks)",
+   "  no-incumbent RENS (sub-MIP depth 0) try 1: target 0.80, fixing rate 0.65, found false (58.85s)",
+   "  parallel sub-MIP (RENS): status Infeasible, nodes 0, objective None, 0.25s",
+   "  parallel sub-MIP (RENS (LP before cuts)): status Infeasible, nodes 0, objective None, 0.24s"
+  ],
+  "alns": [
+   "ALNS-CP summary: calls [0, 0, 0] solved [0, 0, 0] improved [0, 0, 0] d [0.500, 0.500, 0.500] avg gain [0.00e0, 0.00e0, 0.00e0]"
+  ],
+  "alnsncp": {},
+  "lcgbank_n": 0,
+  "lcgbank_last": null,
+  "lcg_other": [],
+  "fp": [
+   "RHBUDGET: feasibility pump cap 1192 iterations (LP iterations so far 19261)",
+   "root heuristic feasibility pump: none (4.95s)"
+  ],
+  "ipm": [
+   "  interior rounding: IPM (cost) failed (4.77s)",
+   "  interior rounding: 0 interior points, vertex false (4.77s)"
+  ],
+  "subfix": [
+   "SUBFIX summary: dives 0 sub-MIPs 0 accepted 0 root-infeasible retries 0 below 0.1 0; success 0 (mean rate NaN), infeasible 0 (mean rate NaN)"
+  ],
+  "lp_first_stop": [
+   "LP probing: the first LP stopped: IterationLimit (0.44s, limit 30.00s)"
+  ],
+  "presolve_rows": [
+   "presolve: rows 15706 -> 15681, free columns 30049 -> 20881, nonzeros 515436 -> 493154, postsolve steps 4808 (parallel columns merged: 0 integer, 0 continuous)"
+  ],
+  "lines": 252
  }
 }
