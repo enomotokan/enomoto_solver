@@ -65,3 +65,8 @@
 4. 早い FJ/Local-MIP の Local-MIP を 2 本に分ける。`d` あり・なしで手間を分け合う (4T は Local-MIP 1 本なので、FJ の 1 本を `d` なしの Local-MIP に回す)。
 - どれも `d` を既定に入れた P (58 問) と、krka・binpack4-48 の両方で比べる必要がある。
 - 今すぐ後退を消すだけなら、`LSBOOST` の既定を `o` に戻す。`d` の得は P でノイズの外の差がなかった (improvement_history 2026-12-04)。
+
+## 5. その後 (2026-12-05)
+
+- 利用者の判断で、LSBOOST の既定を `o` に戻した (docs/improvement_history.md の同じ日の節、analysis/lsboost_20261202 15 節)。
+- 戻した版で、krka (1T 0.5 秒・4T 0.3 秒) と binpack4-48 (1T 0.2 秒・4T 0.1 秒) が戻ったことを確かめた (`res_krka_after.jsonl`)。

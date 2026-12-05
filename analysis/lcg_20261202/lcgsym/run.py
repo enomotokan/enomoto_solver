@@ -1,4 +1,4 @@
-"""試作 ENOMOTO_MIP_LCGSYM (analysis/lcg_20261202 29 節) の比べ: python run.py 問題:秒,... 種,... [設定,...]
+"""試作 ENOMOTO_MIP_LCGSYM (analysis/lcg_20261202 31 節) の比べ: python run.py 問題:秒,... 種,... [設定,...]
 設定: def (今の既定)、l (LCGSYM=l、π の辞書式の約束、さかのぼって印を付ける形)、lf (約束の葉の形)、ld (約束の二本立て)、i (LCGSYM=i、学んだ節の写し)、
 li・lif・lid (約束と写しの両方)。1 スレッド。
 ENOMOTO_MIP_LOG つきで解き、ログは logs/ (gzip、コミットしない)。結果は res.jsonl に (同じ (問題, 設定, 種) は飛ばす)。

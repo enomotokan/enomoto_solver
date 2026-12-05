@@ -745,6 +745,24 @@ impl<L: MipLp> super::lcg::Host for LcgHost<'_, '_, L> {
             super::lcg::Leaf::Unknown
         }
     }
+    /// 試作 `ENOMOTO_MIP_LCGFJ` の `f`: 0-1 列を全部決めた定義域で、残りの列を FJ (前半) と Local-MIP (残りの秒) で探す。
+    /// 出発点は葉の LP と同じ (整数列は好む値、連続列は LP の値を定義域に収めたもの)。秒の分け方は半分ずつ (FJ が早く終われば残りは Local-MIP)
+    fn search01(&mut self, d: &super::domain::Domain, cap: f64) -> Option<Vec<f64>> {
+        let p = self.s.p;
+        let t = Instant::now();
+        let start: Vec<f64> = (0..p.n).map(|j| self.x0.get(j).copied().unwrap_or(d.lo[j]).clamp(d.lo[j], d.up[j])).collect();
+        let seed = self.s.rng ^ 0x1CF7_0F01_5EED_0001 ^ (self.s.lcgfj_n.wrapping_mul(0x9E37_79B9_7F4A_7C15));
+        self.s.lcgfj_n += 1;
+        if let Some(x) = super::fj::fj2_search_from(p, &d.lo, &d.up, Some(&start), 0.5 * cap, seed, None).filter(|x| p.is_feasible(x, FEASTOL)) {
+            return Some(x);
+        }
+        let left = cap - t.elapsed().as_secs_f64();
+        if left <= 0.0 {
+            return None;
+        }
+        let lr = super::localmip::local_mip_opts(p, &d.lo, &d.up, left, seed ^ 0x6A09_E667_F3BC_C909, None, &|_| {}, true);
+        lr.best.filter(|x| p.is_feasible(x, FEASTOL))
+    }
 }
 
 /// 試作 `ENOMOTO_MIP_CORE` ([`super::corerole`]): core の役の探索役から木の求解への問い合わせ。足した列 (OLL の新しい列) を含む解は
@@ -1442,6 +1460,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     subnogood_stats: [u64; 5],
     /// 試作 `ENOMOTO_MIP_LCGPASS`: 渡すかを決める乱数の通し番号と、[LCG が学んだ節の数, 渡さなかった数]
     lcgpass_ctr: u64,
+    /// 試作 `LCGFJ` の `f`: 残りを探した回数 (種をずらす)
+    lcgfj_n: u64,
     lcgpass_stats: [u64; 2],
     hy_core_off: bool,
     hy_lcg_z: Option<f64>,
@@ -7984,6 +8004,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         exact_submip: params.submip && NODEPRE_EXACT.with(|c| c.get()) == Some(super::heuristics::SUBMIP_DEPTH.with(|d| d.get())),
         subnogood_stats: [0; 5],
         lcgpass_ctr: 0,
+        lcgfj_n: 0,
         lcgpass_stats: [0; 2],
         hy_core_off: false,
         hy_lcg_z: None,
@@ -10779,8 +10800,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let secs = if rem.is_finite() { rem.max(0.0) * tunable!("ENOMOTO_T_MIP_LCG2_FRAC", 0.5, f64) } else { 1.0 };
         // 根の定義域 (木の入口では最初のノードの分枝が当たっていることがあるので、写しを根まで戻して伝播し直す。そのまま探して
         // 「閉じた」を根に当てると、分枝した側だけの話を全体に広げてしまう)
-        // 試作 `LCGSYM` ([`super::hybrid::lcgsym`]) なら、対称性を入れた全体の探索役 (`hy_lcg`) を回す (fuzz で約束・写しを確かめるための入口)
-        if super::hybrid::lcgsym('*') {
+        // 試作 `LCGSYM` ([`super::hybrid::lcgsym`])・`LCGFJ` ([`super::hybrid::lcgfj`]) なら、それを入れた全体の探索役 (`hy_lcg`) を回す
+        // (fuzz で約束・写し・0-1 列を先に決める形を確かめるための入口)
+        if super::hybrid::lcgsym('*') || super::hybrid::lcgfj('*') {
             if !self.hy_lcg_ensure() {
                 return;
             }
@@ -10911,6 +10933,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 out.max_step
             );
         }
+        if self.params.verbose && super::hybrid::lcgfj('*') && (self.pool_tid == 0 || out.end == super::lcg::End::Closed) && out.fj != [0; 4] {
+            eprintln!(
+                "MIP: LCGFJ: 0-1 complete points {} searches {} solutions {} search {:.3}s, LCG {:.3}s ({:?})",
+                out.fj[0], out.fj[1], out.fj[2], out.fj[3] as f64 * 1e-6, t0.elapsed().as_secs_f64(), out.end
+            );
+        }
         if self.params.verbose && super::hybrid::lcgsym('*') && out.sym != [0; 15] {
             eprintln!(
                 "MIP: LCGSYM: lex tightenings {} lex conflicts {} marked clauses {} image clauses {} pi {} image tightenings {} image conflicts {}; second analyses {} ({:.3}s) analysis {:.3}s; lex prop {:.3}s image prop {:.3}s image make {:.3}s run {:.3}s, images used in LCG {}; tree: image clauses passed {} used {}, LCG clauses passed {} used {} ({:?})",
@@ -10937,6 +10965,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 if self.params.verbose {
                     eprintln!("MIP: LCGSYM: the global LCG uses {k} of {} generators (lex {}, images {}, leaf {}, dual {})", gens.len(), super::hybrid::lcgsym('l'), super::hybrid::lcgsym('i'), super::hybrid::lcgsym('f'), super::hybrid::lcgsym('d'));
                 }
+            }
+        }
+        // 試作 `ENOMOTO_MIP_LCGFJ` ([`super::hybrid::lcgfj`]): 全体の探索役だけ、0-1 列を先に決め (`b`)、決め切った点で残りを局所探索で探す (`f`)
+        if super::hybrid::lcgfj('*') && !self.params.submip {
+            if let Some(eng) = self.hy_lcg.as_mut() {
+                eng.set_fj01(if super::hybrid::lcgfj('f') { 2 } else { 1 });
             }
         }
         self.hy_lcg.is_some()
