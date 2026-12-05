@@ -9,7 +9,8 @@ G 集合 (上限 300 秒) と見張りの集合 (上限 60 秒) を分けて、�
   PI (Berthold の primal integral: 主ギャップを [0, 上限] で積分して上限で割る。行の result.trace から作る) の平均と、腕の勝ち / 負け (差 1e-3 超)。
 - 勝ち / 負け (回の単位): 両方解けたら時間、片方だけ解けたら解けた方、両方時間切れなら PI。() 内は 1.25 倍超の差だけ。符号検定の両側 p 値。
 - 1.25 倍超の遅れ (問題ごとのずらした比) と、0.8 倍未満の速まりの問題の一覧。
-- 食い違い: 既知の値 (solu.json) との不一致、同じ回の基準と腕の最適値の不一致・最適と実行不能の衝突。"""
+- 食い違い: 既知の値 (solu.json) との不一致、同じ回の基準と腕の最適値の不一致・最適と実行不能の衝突。
+- 揺れの大きい問題 (noisy.json、noise.py の規則。G 集合にも含まれうる): 各比べで、それらを除いた SGM 比 (区間つき) と、それらの問題ごとの比を別に出す。"""
 import collections, glob, json, math, sys
 from pathlib import Path
 D = Path(__file__).resolve().parent
@@ -20,13 +21,15 @@ if "--base" in args:
     i = args.index("--base"); BASE = args[i + 1]; del args[i:i + 2]
 PERPROB = "--perprob" in args
 files = [x for x in args if x != "--perprob"] or [str(D / "res_s*.jsonl")]
-R = {}
+RS = collections.defaultdict(dict)  # 集合 → {(問題, 設定, 種): 行} (同じ問題が G と見張りの両方にあっても分ける)
 for f in files:
     for g in sorted(glob.glob(f)):
         for l in open(g, encoding="utf-8"):
             if l.strip():
-                r = json.loads(l); R[(r["problem"], r["cfg"], r["seed"])] = r
+                r = json.loads(l); RS[r.get("set")][(r["problem"], r["cfg"], r["seed"])] = r
+R = {(k, st): r for st, d in RS.items() for k, r in d.items()}  # 全部の行 (頭の数え上げ用)
 SOLU = json.loads((D / "solu.json").read_text())
+NOISY = json.loads((D / "noisy.json").read_text())["problems"]
 def st(r): return str(r["result"].get("status") or "").lower()
 def TL(r): return float(r["tl"])
 def solved(r): return st(r) in ("optimal", "infeasible") and (r["result"].get("time") or 1e9) <= TL(r) + 1e-6
@@ -55,18 +58,26 @@ def signp(w, l):
     if n == 0: return 1.0
     return min(1.0, 2 * sum(math.comb(n, i) for i in range(min(w, l) + 1)) / 2 ** n)
 
-bad_rows = [(p, c, s, st(r)) for (p, c, s), r in R.items() if st(r) in ("", "crash", "error", "fetch_error", "killed")]
+bad_rows = [(p, c, s, st(r)) for ((p, c, s), _), r in R.items() if st(r) in ("", "crash", "error", "fetch_error", "killed")]
 print(f"行 {len(R)}、crash・取得失敗・打ち切り {len(bad_rows)} {bad_rows[:10]}")
-print(f"設定ごとの行の数: {dict(sorted(collections.Counter(c for _, c, _ in R).items()))}")
+print(f"設定ごとの行の数: {dict(sorted(collections.Counter(c for (_, c, _), _ in R).items()))}")
 print(f"ビルドのコミット: {dict(collections.Counter(r.get('commit') for r in R.values()))}")
 print(f"機械: {dict(collections.Counter(r.get('cpu') for r in R.values()))}")
-over = sorted(((r["result"].get("time") or 0) - TL(r), p, c, s) for (p, c, s), r in R.items() if (r["result"].get("time") or 0) > TL(r))
-print(f"上限を越えた回 {len(over)}: " + ", ".join(f"{p} {c} 種{s} +{d:.2f}s" for d, p, c, s in over[::-1][:8]) + "\n")
+over = sorted(((r["result"].get("time") or 0) - TL(r), p, c, s) for ((p, c, s), _), r in R.items() if (r["result"].get("time") or 0) > TL(r) + 0.5)
+print(f"上限を 0.5 秒より多く越えた回 {len(over)}: " + ", ".join(f"{p} {c} 種{s} +{d:.2f}s" for d, p, c, s in over[::-1][:8]) + "\n")
+
+
+def ratio_ci(logs):
+    n = len(logs); m = mean(logs)
+    sd = (sum((x - m) ** 2 for x in logs) / (n - 1)) ** 0.5 if n > 1 else 0.0
+    h = 1.96 * sd / n ** 0.5 if n else float("nan")
+    return math.exp(m), math.exp(m - h), math.exp(m + h), n
 
 
 def cmp(pset, A, B):
     """A = 腕、B = 基準 (同じスレッド)。"""
-    keys = [(p, s) for (p, c, s), r in R.items() if c == A and r.get("set") == pset and (p, B, s) in R]
+    R = RS[pset]
+    keys = [(p, s) for (p, c, s), r in R.items() if c == A and (p, B, s) in R]
     if not keys: return None
     byp = collections.defaultdict(list)
     for p, s in keys: byp[p].append(s)
@@ -101,17 +112,16 @@ def cmp(pset, A, B):
                 if abs(x - y) > 1e-3:
                     w += x < y; l += x > y; cw += x * 1.25 < y; cl += y * 1.25 < x
                     to["w"] += x < y; to["l"] += x > y
-    n = len(logs); m = mean(logs)
-    sd = (sum((x - m) ** 2 for x in logs) / (n - 1)) ** 0.5 if n > 1 else 0.0
-    h = 1.96 * sd / n ** 0.5
+    ratio, lo, hi, n = ratio_ci(logs)
+    quiet = ratio_ci([math.log(perprob[p]) for p in perprob if p not in NOISY])
     sgm = lambda c: math.exp(mean([math.log(t(R[(p, c, s)]) + SH) for p, s in keys])) - SH
-    return dict(nrun=len(keys), nprob=n, ratio=math.exp(m), lo=math.exp(m - h), hi=math.exp(m + h), sa=sgm(A), sb=sgm(B), na=na, nb=nb, bad=bad,
+    return dict(nrun=len(keys), nprob=n, ratio=ratio, lo=lo, hi=hi, quiet=quiet, sa=sgm(A), sb=sgm(B), na=na, nb=nb, bad=bad,
                 w=w, l=l, cw=cw, cl=cl, p=signp(w, l), to=to, perprob=perprob)
 
 
-arms = sorted({c.rsplit("_t", 1)[0] for _, c, _ in R})
+arms = sorted({c.rsplit("_t", 1)[0] for (_, c, _), _ in R})
 for pset, lab in (("g", "G 集合"), ("guard", "見張りの集合")):
-    tls = {TL(r) for r in R.values() if r.get("set") == pset}
+    tls = {TL(r) for r in RS[pset].values()}
     if not tls: continue
     print(f"#### {lab} (上限 {', '.join(f'{x:g}' for x in sorted(tls))} 秒)\n")
     for th in ("1", "4"):
@@ -136,5 +146,8 @@ for pset, lab in (("g", "G 集合"), ("guard", "見張りの集合")):
             good = " ".join(f"{p} {pp[p]:.2f}" for p in sorted(pp, key=pp.get) if pp[p] < 0.8) or "なし"
             print(f"- {arm}: 1.25 倍超の遅れ: {harm}")
             print(f"  0.8 倍未満の速まり: {good}")
+            q = d["quiet"]; nz = {p: pp[p] for p in pp if p in NOISY}
+            print(f"  揺れの大きい問題を除く ({q[3]} 問): SGM 比 {q[0]:.3f} [{q[1]:.3f}, {q[2]:.3f}]。揺れの大きい問題 ({len(nz)} 問) の比: "
+                  + (" ".join(f"{p} {v:.2f}" for p, v in sorted(nz.items(), key=lambda kv: kv[1])) or "なし"))
             if PERPROB: print("  問題ごと: " + " ".join(f"{p} {pp[p]:.2f}" for p in sorted(pp, key=pp.get)))
         print()

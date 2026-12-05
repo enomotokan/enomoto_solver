@@ -40,7 +40,7 @@ oom = {}
 if OUT.exists():
     for l in OUT.read_text().splitlines():
         if not l.strip(): continue
-        r = json.loads(l); key = (r["problem"], r["cfg"], r["seed"])
+        r = json.loads(l); key = (r["problem"], r.get("set"), r["cfg"], r["seed"])  # 同じ問題が G と見張りの両方にあっても分ける
         if r["result"].get("status") not in ("crash", "fetch_error"):
             done.add(key)
         elif r["result"].get("status") == "crash" and r["result"].get("returncode") == -9:
@@ -96,7 +96,7 @@ def run(cfg, seed, mps, tl):
 
 
 for p, cfg, seed, tl, pset in mine:
-    if (p, cfg, seed) in done: continue
+    if (p, pset, cfg, seed) in done: continue
     for attempt in range(5):
         try: mps = rb.fetch(p, WT / ".miplib_cache"); break
         except Exception as e: err = e; time.sleep(30)  # noqa: BLE001
