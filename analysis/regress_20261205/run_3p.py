@@ -23,6 +23,9 @@ PARTS = {
     "root4t": {"ENOMOTO_MIP_BG_DETERM_WAITCUT": "0", "ENOMOTO_MIP_PROBE_SEQ": "0", "ENOMOTO_MIP_CUTSEL_PROBE_WORK": "0"},
     "fast": {"ENOMOTO_MIP_TREEFAST": "0", "ENOMOTO_MIP_EFFFIX": "0", "ENOMOTO_T_MF_STREAM": "0", "ENOMOTO_T_MF_POOL_GROW": "0"},
 }
+# candp2 の中の切り分け (neos-933966 の二分探索の 3 段目): ALNS_TREE0 だけと、それを除いた 9 部品
+PARTS["alns0"] = {"ENOMOTO_MIP_ALNS_TREE0": "0"}
+PARTS["candp2x"] = {k: v for k, v in PARTS["candp2"].items() if k != "ENOMOTO_MIP_ALNS_TREE0"}
 CFGS = {"tip": {}, "rev_all": {k: v for d in PARTS.values() for k, v in d.items()}}
 for name, d in PARTS.items():
     CFGS[f"rev_{name}"] = dict(d)
