@@ -198,7 +198,11 @@
 | res_dev.jsonl | IPX の開発用ログの回 |
 | summ4.txt・summ_b.txt・cgest.txt・memtrace_square41.txt | 表と追跡の結果 |
 | codecmp.md | コードの読み比べ |
-| logs/・mps/ | コミットしない |
+| res_xo.jsonl・try.jsonl・try2.jsonl | 候補 1・2 の根の LP |
+| res_mip.jsonl・res_mip_re.jsonl・mip.py | 候補 1・2 を MIP として |
+| res_mf*.jsonl・mfsumm.py・mfsumm.txt・memtrace_square41_t1*.txt | 候補 5 |
+| fuzz.sh・fuzz.out・fuzz_grow.out・check_default*.out | 確かめ |
+| logs/・mps/・fuzz_logs/ | コミットしない |
 
 ## 8. 候補 1・2 を作った (2026-12-05、親 HEAD5 の依頼・利用者の承認、既定オフ)
 
@@ -235,6 +239,32 @@
 - **候補 1 は効かない。**
   - 境界に置いた基底は主実行不能が多く (wolgan 4035)、そこからの修復・仕上げは、二段解法を一から解くより遅い。以前の記録 (ex10、crossover.rs の `ENOMOTO_T_XO_MEGIDDO_GIVEUP` の注) と同じ。
   - 押し出しの途中の基底からそのまま単体法で仕上げる形 (境界に寄せない) は、超基底が残る基底が基底解にならないので、今の仕上げの道では扱えない。作っていない。
+
+### 8.3 MIP として解く (4T、300 秒、種 1、mip.py → res_mip.jsonl)
+
+| 問題 | 今の形 | race | finish |
+|---|---|---|---|
+| wolgan | 時間切れ、下界 119.0、291 ノード | 時間切れ、119.0、307 ノード | 時間切れ、119.0、233 ノード |
+| savsched1 | 時間切れ、暫定解 3888.3、0 ノード | 同じ | 同じ |
+| waihi | 時間切れ、暫定解 77.4、根の下界 0.3704、22 ノード | 時間切れ、73.9、0.9939、0 ノード | 時間切れ、77.4、0.3704、26 ノード |
+
+- MIP では、どちらの試作も根の LP の道筋を変えない (8.1)。race・finish の回のログにも、押し出し・二段解法の同時実行の行は出ていない。
+- waihi の race の違いは、4T の根の LP の回ごとの揺れである。根の LP の反復は、今の形 7543、race 7671、今の形の回し直し 7415 で、回し直しは暫定解 65.1 (res_mip_re.jsonl)。根の LP の時間 (7.5〜8.0 秒) によって、カットの選び方の試し (`CUTSEL_PROBE_FIT`) を飛ばすかが変わる。
+
+### 8.4 確かめ (候補 5 と共通)
+
+- cargo test 460 通過 (多前線法の 2 つの単体テストに、因子のビット一致の確かめを足した)。
+- check_default: 今の形、4 つの試作を全部立てた形の両方で全部一致 (check_default.out・check_default_all.out)。
+- fuzz (fuzz.sh → fuzz.out、fuzz_grow.out): 誤答・食い違いはどれも 0。
+  - MIP の fuzz 7 本を、`PUSH_FINISH`・`PUSH_RACE`・`MF_STREAM` を立てて 1T・4T で。
+  - LP の fuzz 2000 本 (`lp_solver=ipm_crossover`) を、次の 6 通りで。
+    - 今の形
+    - stream: 多前線法の下限を 0 にして多前線法を使わせる
+    - race: 小さな問題も 1 スレッドのプールにしない
+    - finish: 押し出しの上限をほぼ 0 にし、諦める本数を 1 にして必ず通す
+    - 全部
+    - stream + pool_grow
+- MIP の fuzz の問題は小さく、内点法・多前線法・押し出しを通ることは少ない。LP の fuzz は、それぞれの道を必ず通す設定で回した。
 
 ## 9. 候補 5 を作った: 多前線法の作業領域 (既定オフ)
 
