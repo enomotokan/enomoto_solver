@@ -1420,6 +1420,11 @@ pub(super) struct Solver<'a, L: MipLp> {
     pub(super) hy_ts: Option<super::hybrid::Thompson>,
     /// 試作 `ENOMOTO_MIP_HYBRID` の `g`: 根の LCG の探索役 ([`Self::hybrid_lcg_run`]) と、前に回したときの暫定解の値
     hy_lcg: Option<super::lcg::Engine>,
+    /// 試作 `ENOMOTO_MIP_LCGSHARE` ([`super::hybrid::lcgshare`]): 木の衝突のプールから LCG に渡した最後の通し番号、最後に置き直したときの
+    /// 大域的な境界の印 ([`Solver::global_sig`])、[渡した節, 置き直した回数, 渡した行 (最後)]
+    lcgs_seq: u64,
+    lcgs_sig: Option<(usize, usize, f64)>,
+    lcgs_n: [u64; 3],
     /// 試作 `LCGNODE` のノードの下の探索役 (根の定義域から作り、仮定でノードを渡す)。全体の探索役 (`hy_lcg`) とは分ける: 全体の探索役は
     /// 確かめられない葉で根の中だけで正しい節を足すので、それを持ち込むと仮定の下の矛盾が正しくなくなる。ノードの中だけで正しい節を
     /// 足した回の後は捨てて作り直す。`hy_lcg_node_z` はその好む値を置いたときの暫定解の値
@@ -8247,6 +8252,9 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         proof_snap_nodes: 0,
         proof_snap_limit: f64::INFINITY,
         proof_hot: Vec::new(),
+        lcgs_seq: 0,
+        lcgs_sig: None,
+        lcgs_n: [0; 3],
         proof_touched: Vec::new(),
         proof_always: Vec::new(),
         proof_val_lo: Vec::new(),
@@ -10909,6 +10917,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
             return (t0.elapsed().as_secs_f64(), false);
         }
         let mut eng = self.hy_lcg.take().unwrap();
+        // 試作 `ENOMOTO_MIP_LCGSHARE`: 木で学んだこと (大域的に正しいもの) を LCG に渡す
+        self.lcgshare_feed(&mut eng);
         // 暫定解が変わっていれば好む値をそれに置き直す (試作 `LCGPHASE` の `l` なら、引くたびに今の LP 解を丸めた値で置き直す)
         let z = self.incumbent.as_ref().map(|(z, _)| *z);
         if super::lcgphase('l') {
@@ -10949,6 +10959,15 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if closed {
             self.dom.root_dead = true;
         }
+        if super::hybrid::lcgshare_diag() && !self.params.submip && self.pool_tid == 0 {
+            use std::sync::atomic::Ordering::Relaxed;
+            let st = &super::hybrid::LCGSHARE_STATS;
+            let u = eng.imported_clause_uses();
+            st[6].store(u[0], Relaxed);
+            st[7].store(u[1], Relaxed);
+            st[8].store(eng.row_stats[0], Relaxed);
+            st[9].store(eng.row_stats[1], Relaxed);
+        }
         self.hy_lcg = Some(eng);
         // 当たり: この腕が自分で出した成果だけ (暫定解の改善・閉じた = 実行不能・打ち切り値より良い解なしの証明)。
         // 「学んだ節が木で効いた」は木の成果と二重に数えることになるので数えない (親の判断、analysis/lcg_20261202 18.5 節)。
@@ -10959,6 +10978,44 @@ impl<'a, L: MipLp> Solver<'a, L> {
         self.hy_lcg_use = self.lcg_tree_uses();
         self.hy_lcg_flip = false;
         (t0.elapsed().as_secs_f64(), hit)
+    }
+
+    /// 試作 `ENOMOTO_MIP_LCGSHARE` ([`super::hybrid::lcgshare`]): LCG の探索役 `eng` を回す前に、木で学んだ大域的に正しいものを渡す。
+    /// `b`: 大域的な境界が前に置き直したときから変わっていれば、写しの始めを木の根の定義域 (大域的な境界で伝播し直したもの) にする。
+    /// `c`: 木の衝突のプールに前回から足された節 (LCG から入れたものを除く) を足す。`p`: 木の双対証明 (捨てたものを除く) を伝播の行として置き直す
+    fn lcgshare_feed(&mut self, eng: &mut super::lcg::Engine) {
+        use super::hybrid::lcgshare;
+        let p = self.p;
+        if lcgshare('b') {
+            let sig = self.global_sig();
+            if self.lcgs_sig != Some(sig) {
+                self.lcgs_sig = Some(sig);
+                let mut dom = self.dom.clone();
+                dom.reset_to_root(p);
+                // 根の定義域が伝播で矛盾するなら置き直さない (木が根に戻ったときに矛盾として扱う)
+                if dom.propagate(p) {
+                    eng.reset_domain(p, &dom);
+                    self.lcgs_n[1] += 1;
+                }
+            }
+        }
+        if lcgshare('c') {
+            let (cl, seq) = self.lit_conflicts.since(self.lcgs_seq);
+            self.lcgs_seq = seq;
+            self.lcgs_n[0] += eng.import_clauses(p, &cl) as u64;
+        }
+        if lcgshare('p') {
+            let rows: Vec<(Vec<(usize, f64)>, f64, bool)> = self.dual_proofs.iter().filter(|(c, k, _)| !c.is_empty() && k.is_finite()).cloned().collect();
+            self.lcgs_n[2] = rows.len() as u64;
+            eng.set_rows(p, rows);
+        }
+        if super::hybrid::lcgshare_diag() && !self.params.submip && self.pool_tid == 0 {
+            use std::sync::atomic::Ordering::Relaxed;
+            let st = &super::hybrid::LCGSHARE_STATS;
+            st[3].store(self.lcgs_n[0], Relaxed);
+            st[4].store(self.lcgs_n[1], Relaxed);
+            st[5].store(self.lcgs_n[2], Relaxed);
+        }
     }
 
     /// 試作 `ENOMOTO_MIP_CORE` (`t` の腕 [`super::hybrid::ARM_CORE`]): core の役を窓の秒 `secs` だけ続きから回す ([`super::corerole::CoreRole::pull`])。
@@ -23806,6 +23863,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// 戻り値は、試作 `ENOMOTO_MIP_LCGNODE` ([`super::hybrid::lcgnode`]) のノードの下の LCG がこのノードを刈ったか
     /// (`ch`・`node_lb`・`plunge` はそのノードの分枝の変更・下界・潜りの途中か)
     fn lcg_bank_tick(&mut self, node: &OpenNode, plunge: bool) -> bool {
+        // 試作 `ENOMOTO_MIP_LCGSHARE` の `F` (確かめ用、fuzz で共有の道を通すため): 取り分によらず、ノードごとに LCG を短く回す
+        if super::hybrid::lcgshare('F') && !self.time_up() && !self.dom.root_dead {
+            let _ = self.hybrid_lcg_run(0.002);
+            return false;
+        }
         let depth = node.depth;
         use super::hybrid::{lcgbank, lcgbank_fix};
         let now = self.start.elapsed().as_secs_f64();
@@ -23902,6 +23964,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
             self.lcgb.as_mut().unwrap().win_w = w1;
         }
         let b = self.lcgb.as_ref().unwrap();
+        if super::hybrid::lcgshare_diag() && !self.params.submip && self.pool_tid == 0 {
+            use std::sync::atomic::Ordering::Relaxed;
+            let st = &super::hybrid::LCGSHARE_STATS;
+            st[0].store((b.spent * 1000.0) as u64, Relaxed);
+            st[1].store(b.lcg.n as u64, Relaxed);
+            st[2].store(b.lcg.hits as u64, Relaxed);
+        }
         if self.params.verbose {
             let fmt = |v: Option<f64>| v.map_or("-".to_string(), |v| format!("{v:.4}"));
             eprintln!(

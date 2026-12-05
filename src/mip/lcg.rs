@@ -267,6 +267,15 @@ pub struct Engine {
     cube_rule: u8,
     /// 目的の伝播を使ったことがある (学んだ節が打ち切り値に頼りうる)
     obj_dep: bool,
+    /// 試作 `ENOMOTO_MIP_LCGSHARE` の `p` ([`Engine::set_rows`]): 木から受け取った行 `Σ a x <= 右辺` (係数, 定数, 目的の証明か)。
+    /// 目的の証明の右辺は (打ち切り値 − 定数)、ほかは定数。伝播の輪で、境界の変わった列を含む行だけ締める
+    rows: std::sync::Arc<Vec<(Vec<(usize, f64)>, f64, bool)>>,
+    /// 列ごとの、その列を含む `rows` の番号
+    row_cols: std::sync::Arc<Vec<Vec<u32>>>,
+    /// 次の伝播で `rows` を全部調べる (置き直した直後)
+    rows_all: bool,
+    /// 試作 `ENOMOTO_MIP_LCGSHARE`: 木から受け取った行が [矛盾 (刈った), 境界を締めた数] に使われた回数
+    pub row_stats: [u64; 2],
 }
 
 impl Engine {
@@ -305,7 +314,89 @@ impl Engine {
             under_snap: None,
             cube_rule: 0,
             obj_dep: false,
+            rows: std::sync::Arc::new(Vec::new()),
+            row_cols: std::sync::Arc::new(Vec::new()),
+            rows_all: false,
+            row_stats: [0; 2],
         }
+    }
+
+    /// 写しを始め (`base`) まで戻す (決定・表を捨てる。学んだ節・活動度・phase は残す)
+    fn to_base(&mut self, p: &MipProblem) {
+        let Some(d) = self.d.as_mut() else { return };
+        let tlen = self.decs.first().map_or(self.table.len(), |&(_, t)| t);
+        heap_reinsert(&mut self.heap, p, d, self.base, &self.act);
+        d.backtrack_to(p, self.base);
+        self.decs.clear();
+        self.table.truncate(tlen);
+        self.prop_pos = self.prop_pos.min(self.base);
+    }
+
+    /// 試作 `ENOMOTO_MIP_LCGSHARE` の `c`: 木の衝突のプールの節 (大域的に正しいもの) を、取り込みの印を付けて学んだ節のプールに足す。
+    /// 写しを始めまで戻し、伝播を記録の始めから流し直す (見張りが成り立つ文字に置かれた節も調べられる)。足した本数を返す
+    pub fn import_clauses(&mut self, p: &MipProblem, clauses: &[Vec<Lit>]) -> usize {
+        if self.closed || clauses.is_empty() || self.d.is_none() {
+            return 0;
+        }
+        self.to_base(p);
+        let d = self.d.as_ref().unwrap();
+        let mut k = 0usize;
+        for c in clauses {
+            if !c.is_empty() && self.pool.add_import(p, d, c) {
+                k += 1;
+            }
+        }
+        if k > 0 {
+            self.prop_pos = 0;
+        }
+        k
+    }
+
+    /// 試作 `ENOMOTO_MIP_LCGSHARE` の `b`: 写しの始めを、木の根の定義域 `dom` (大域的な境界で伝播し直したもの) に置き直す。学んだ節・活動度・
+    /// phase・打ち切り値・受け取った行は残し、決定・表は捨てる。伝播は記録の始めから流し直す
+    pub fn reset_domain(&mut self, p: &MipProblem, dom: &Domain) {
+        if self.closed || self.d.is_none() {
+            return;
+        }
+        let old = self.d.take().unwrap();
+        let mut d = dom.clone();
+        d.minimize = old.minimize;
+        d.cut_reason_budget = old.cut_reason_budget;
+        d.proof_reason_budget = old.proof_reason_budget;
+        self.base = d.stack_len();
+        self.prop_pos = 0;
+        self.decs.clear();
+        self.table.clear();
+        self.heap = VarHeap::new(p, &self.act);
+        self.has_cont = (0..p.n).any(|j| !p.is_int[j] && d.lo[j] < d.up[j]);
+        self.under = false;
+        self.rows_all = true;
+        self.d = Some(d);
+    }
+
+    /// 試作 `ENOMOTO_MIP_LCGSHARE` の `p`: 木の双対証明の行 (大域的に正しいもの。係数, 定数, 目的の証明か) を、伝播の行として置き直す
+    /// (前に置いた行は捨てる: 木の証明のプールの整理 (年齢・効いた数) をそのまま使う)。写しを始めまで戻し、次の伝播で全部の行を調べる
+    pub fn set_rows(&mut self, p: &MipProblem, rows: Vec<(Vec<(usize, f64)>, f64, bool)>) {
+        if self.closed || self.d.is_none() {
+            return;
+        }
+        self.to_base(p);
+        let mut cols: Vec<Vec<u32>> = vec![Vec::new(); p.n];
+        for (r, (c, _, _)) in rows.iter().enumerate() {
+            for &(j, _) in c {
+                if j < p.n {
+                    cols[j].push(r as u32);
+                }
+            }
+        }
+        self.rows = std::sync::Arc::new(rows);
+        self.row_cols = std::sync::Arc::new(cols);
+        self.rows_all = true;
+    }
+
+    /// 試作 `ENOMOTO_MIP_LCGSHARE`: 木から受け取った節が [矛盾, 締め付け] に使われた回数
+    pub fn imported_clause_uses(&self) -> [u64; 2] {
+        self.pool.imported_uses()
     }
 
     /// 閉じたか
@@ -440,6 +531,10 @@ impl Engine {
         let encode = |c: &[Lit]| -> (Vec<(usize, f64)>, f64) { (c.iter().map(|&(j, up, _)| (j, if up { -1.0 } else { 1.0 })).collect(), -f64::NAN) };
         let cutoff = self.cutoff;
         let mut obj_dep = self.obj_dep;
+        // 試作 `ENOMOTO_MIP_LCGSHARE` の `p`: 受け取った行 (共有の参照なので写さない)
+        let rows = self.rows.clone();
+        let row_cols = self.row_cols.clone();
+        let mut rows_all = self.rows_all;
         let mut under = Under::Budget;
         // 仮定つきの呼び出しの前後は写しの始めから (前の仮定の決定を残さない)
         if !assum.is_empty() || self.under {
@@ -497,6 +592,52 @@ impl Engine {
                     d.set_external(false);
                     if d.infeasible {
                         break 'prop Some(Start::Src);
+                    }
+                }
+                // 試作 `ENOMOTO_MIP_LCGSHARE` の `p`: 木から受け取った行 (境界の変わった列を含むもの。置き直した直後は全部) で締める。締めた変更の
+                // 理由は表の行 (係数, 右辺) にして、解析で遡れるようにする。破れていれば、その行から解析する
+                if !rows.is_empty() {
+                    let mut idx: Vec<u32> = if std::mem::take(&mut rows_all) {
+                        (0..rows.len() as u32).collect()
+                    } else {
+                        let mut v: Vec<u32> = Vec::new();
+                        for (j, _, _) in d.changes_since(prop_pos.min(s0)) {
+                            if let Some(rs) = row_cols.get(j) {
+                                v.extend_from_slice(rs);
+                            }
+                        }
+                        v.sort_unstable();
+                        v.dedup();
+                        v
+                    };
+                    for r in idx.drain(..) {
+                        let (c, k, is_obj) = &rows[r as usize];
+                        let rhs = if *is_obj { u - k } else { *k };
+                        if !rhs.is_finite() {
+                            continue;
+                        }
+                        let tl = &mut table;
+                        match d.tighten_le_row(p, c.iter().copied(), rhs, 0.0, false, |dd| {
+                            tl.push((c.clone(), rhs));
+                            dd.set_cut_tag(TAG_OFF + tl.len() - 1);
+                        }) {
+                            LeRowTighten::Infeasible => {
+                                self.row_stats[0] += 1;
+                                break 'prop Some(Start::Proof(c.clone(), rhs));
+                            }
+                            LeRowTighten::Done(0) => {
+                                table.pop();
+                            }
+                            LeRowTighten::Done(nn) => {
+                                self.row_stats[1] += nn as u64;
+                            }
+                            LeRowTighten::Skip => {}
+                        }
+                        d.set_external(false);
+                        if d.infeasible {
+                            self.row_stats[0] += 1;
+                            break 'prop Some(Start::Src);
+                        }
                     }
                 }
                 let tl = &mut table;
@@ -914,6 +1055,7 @@ impl Engine {
         self.inc = inc;
         self.phase = phase;
         self.prop_pos = prop_pos;
+        self.rows_all = rows_all;
         self.tainted = tainted;
         self.restart_i = restart_i;
         self.next_restart = next_restart;
