@@ -187,7 +187,7 @@ pub(super) fn lcgbank_fix(c: char) -> bool {
     env_def!("ENOMOTO_MIP_LCGBANK_FIX", "ac").is_some_and(|v| v.contains(c))
 }
 
-/// 試作 `ENOMOTO_MIP_LCGSHARE` (既定オフ、親の依頼・利用者の承認、analysis/lcg_20261202 の 36 節): 全体の LCG の探索役 (`hybrid_lcg_run` の
+/// 試作 `ENOMOTO_MIP_LCGSHARE` (既定オフ、親の依頼・利用者の承認、analysis/lcg_20261202 の 29 節): 全体の LCG の探索役 (`hybrid_lcg_run` の
 /// [`super::lcg::Engine`]) と木で学んだことを双方向に共有する (今は LCG → 木の節だけ)。LCG を呼ぶたびに、呼ぶ前に木から渡す。値の文字:
 /// - `c`: 木の衝突のプールの節 (大域的に正しいもの) のうち、前回から増えた分を LCG の学んだ節のプールに足す ([`super::lcg::Engine::import_clauses`])
 /// - `b`: 木の大域的な境界が変わっていれば、LCG の写しの始めを木の根の定義域に置き直す ([`super::lcg::Engine::reset_domain`])

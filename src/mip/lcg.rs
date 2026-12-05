@@ -506,9 +506,7 @@ impl Engine {
     /// 試作 `ENOMOTO_MIP_LCGSHARE` の `b`: 写しの始めを、木の根の定義域 `dom` (大域的な境界で伝播し直したもの) に置き直す。学んだ節・活動度・
     /// phase・打ち切り値・受け取った行は残し、決定・表は捨てる。伝播は記録の始めから流し直す
     pub fn reset_domain(&mut self, p: &MipProblem, dom: &Domain) {
-        // 試作 `LCGSYM` の対称性があるときは置き直さない (新しい始めの定義域が生成元で変わらないかの確かめ直しと、約束に頼る節 `spool` の
-        // 捨て方を Gm3w の側で足すまでの仮の守り。変わる生成元が残ると、閉じたの判定が正しくなくなりうる)
-        if self.closed || self.d.is_none() || self.sym.is_some() {
+        if self.closed || self.d.is_none() {
             return;
         }
         let old = self.d.take().unwrap();
@@ -525,6 +523,8 @@ impl Engine {
         self.under = false;
         self.rows_all = true;
         self.d = Some(d);
+        // 試作 `LCGSYM`: 新しい始めの定義域を変える生成元を外し、外れたら約束に頼る節を捨てる (対称性がなければ何もしない)
+        self.recheck_symmetry(p);
     }
 
     /// 試作 `ENOMOTO_MIP_LCGSHARE` の `p`: 木の双対証明の行 (大域的に正しいもの。係数, 定数, 目的の証明か) を、伝播の行として置き直す
