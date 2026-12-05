@@ -2156,7 +2156,7 @@ impl TwoStageLp {
         // `q`: 尺度つきの写し (LP の写し 1 つ) を作る前にも実測の確かめをする
         let scale_room = !guarded || crate::memguard::factor_check_scope(|| crate::memguard::room_for("scaled copy", crate::memguard::est_lp(self.rows.len(), self.n, nnz)));
         let st = if g5seq_scale_on() && self.tw.is_none() && cap.iteration_limit < lim.iteration_limit && scale_room {
-            if !guarded && g5seq_cont_on() && env_def!("ENOMOTO_MIP_G5SEQ_SCALE_CAP", "1").is_some() {
+            if !guarded && g5seq_cont_on() && env_str!("ENOMOTO_MIP_G5SEQ_SCALE_CAP").is_some_and(|v| v != "0" && v != "off") {
                 return self.seq_scale_cont(lim, l, debug, t0);
             }
             match self.seq_scale_race(lim, l, debug, t0) {

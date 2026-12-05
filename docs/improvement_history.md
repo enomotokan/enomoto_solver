@@ -12493,3 +12493,25 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
   - check_default は既定・`=rdg` とも 6 問一致した (ref_default.json は変わらない)。
   - fuzz 7 本 (既定) は 1T・4T とも誤答 0。
 - G 集合 (64 問、300 秒) と P の全体は、まだ回していない。
+
+## 2026-12-05: G5SEQ_SCALE_CAP を既定から外す (`ENOMOTO_MIP_G5SEQ_SCALE_CAP` の既定を `0` に、`=1` で前の形。H7if、利用者の判断)
+
+- 後退: triptim1 1T が 230 秒 → 600 秒の時間切れ (rel240b → rel240c、analysis/regress_20261205/triptim1.md)。
+  - 上限で尺度の比べを止めて内点法 + クロスオーバーに切り替えると、根の頂点の端数が 599 本になる。上限なしでは尺度つきの写しが 75585 反復で解き、端数 2 本。
+  - 内点法の方が速く着くので、「先に結論を出した方を採る」規則 (試作 `ENOMOTO_MIP_G5SEQ_CONT`、既定オフのまま残す) では取り戻せない。
+- 代わりに失うもの: chromaticindex512-7 1T が 146 → 180 秒。P (candp2 の 11 部品まとめて) では中立だった。
+- 確かめ: triptim1 1T 228.9〜232.7 秒で最適。check_default 全部一致、cargo test 462 通過、fuzz 7 本 (1T) 誤答 0 (analysis/regress_20261205/triptim1.md の 5 節)。
+
+## 2026-12-05: Python の API に論理の制約を足す (`Model.add_or`・`add_implies`・`add_at_most_one`・`add_exactly_one`・`add_equiv`・`add_xor`、否定の文字 `~x`。H7if、利用者の依頼)
+
+- 中身 (`python/enomoto_solver/logic.py`・`model.py`・`variable.py`。Rust は変えない):
+  - 0-1 変数 (整数で境界が [0, 1] の中) の文字 `x` と否定 `~x` (`Variable.__invert__` が `Literal` を返す) を受ける。
+  - 1 本の 1 次の行に直して `add_constraint` と同じ口で渡す (否定の文字は `1 − x`)。前処理と LCG の LogicView が節・高々 1 つとして見つける。
+  - 文字は可変長の引数で渡し、重複は 1 つとして扱う。空の並び・0-1 でない変数・ほかの Model の変数は ValueError。
+  - `x` と `~x` を両方含む節はいつも成り立つので行を足さない。文字が打ち消し合って成り立たない制約は ValueError。
+  - 戻り値は `add_constraint` と同じく None。`add_and` (全部真 = 固定) と指標制約 (big-M が要る) は作らない。
+- README (英・日) の Usage に「Logical constraints / 論理の制約」の節を足した。
+- 確かめ:
+  - `tests/test_logic.py`: 各メソッドと混ぜた形で 25 問ずつ、全部の 0-1 の割り当ての数え上げと最適値・実行可能性が一致。誤った入力のエラー。Python のテスト全体 80 件通過。
+  - 乱数の 3 文字の節 (0-1 変数 80・節 240 / 340) で HiGHS と答えが一致 (最適値 89 / 実行不能)。
+  - cargo test 462 通過、check_default 全部一致 (Rust は変えていない)。
