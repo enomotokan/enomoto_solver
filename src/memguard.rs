@@ -459,6 +459,10 @@ pub fn acquire_n(kind: Kind, bytes: u64, n: usize) -> Vec<Token> {
     let Some((free, s, held)) = free_bytes(kind) else { return (0..n).map(|_| Token(0, None)).collect() };
     let u = bytes.max(1);
     let t = ((free / u) as usize).min(n);
+    // 診断 `ENOMOTO_MIP_MEMGUARD_TRACE`: 写しを持つ所の印 (見積りと実際の育ちを比べる。nosol 候補 3)
+    if trace_on() {
+        trace(&format!("acquire {} {t} of {n} (est {:.3} GB each, free {:.3} GB)", NAMES[kind as usize], u as f64 / 1e9, free as f64 / 1e9));
+    }
     if t > 0 {
         held.fetch_add(t as u64 * u, Ordering::AcqRel);
     }

@@ -14936,6 +14936,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         // `ENOMOTO_MIP_MEMGUARD` ([`crate::memguard`]): FJ 用の問題の写しを持てなければ作らない (元の問題で FJ を回す)。持った分は FJ の終わりに返す
                         let mg_fj = crate::memguard::acquire(crate::memguard::Kind::Fj, crate::memguard::est_copy(pc.m, pc.n, pc.nnz));
                         let p3 = if mg_fj.is_some() { crate::cancel::with_halt(halt, || super::with_presolve_deadline(fj_deadline, || super::fj_p3_problem(&pc))) } else { None };
+                        crate::memguard::trace(&format!("FJ: FJ_P3 problem built {} (from rows {}, columns {}, nonzeros {})", p3.is_some(), pc.m, pc.n, pc.nnz));
                         // 診断 (`ENOMOTO_MIP_FJ_DEBUG`): FJ_P3 の前処理の秒と、終わったときに止めの合図が立っていたか (止めに遅れて気づく所の切り分け)
                         if env_str!("ENOMOTO_MIP_FJ_DEBUG").is_some() {
                             eprintln!("MIP:   FJ_P3 presolve {:.2}s (stop {} at the end, {} rows, {} columns)", tp3.elapsed().as_secs_f64(), stop2.load(std::sync::atomic::Ordering::Relaxed), pc.m, pc.n);
