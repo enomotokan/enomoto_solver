@@ -301,8 +301,11 @@ pub struct Out {
     pub max_step: f64,
     /// 伝播の途中で止める合図・期限により止めた回数
     pub prop_halts: u64,
-    /// 試作 `LCGSYM` ([`Engine::set_symmetry`]): [約束で締めた境界, 約束の矛盾, 印付きで学んだ節, 足した写しの節, π の長さ]
-    pub sym: [u64; 5],
+    /// 試作 `LCGSYM` ([`Engine::set_symmetry`]): [約束で締めた境界, 約束の矛盾, 印付きで学んだ節, 足した写しの節, π の長さ,
+    /// 写しの節で締めた境界, 写しの節の矛盾]。写しの節は約束の伝播が止まった後にだけ伝播するので、最後の 2 つは約束では刈れなかった分
+    pub sym: [u64; 7],
+    /// 試作 `LCGSYM` の `i`: 学んだ節を写した節のうち木に渡すもの (`learned` とは別。木で効いた数を分けて数えるため)
+    pub learned_img: Vec<Vec<Lit>>,
 }
 
 /// 探索の入力
@@ -389,6 +392,8 @@ pub struct Engine {
     sym: Option<Box<SymLex>>,
     /// 試作 `LCGSYM`: 印付きの学んだ節 (約束に頼る。探索役の中だけで使い、木には渡さない)
     spool: LitConflictPool,
+    /// 試作 `LCGSYM` の `i`: 学んだ節を生成元で写した節 (大域的に正しい)。約束の伝播が止まった後にだけ伝播する
+    ipool: LitConflictPool,
 }
 
 impl Engine {
@@ -429,6 +434,7 @@ impl Engine {
             obj_dep: false,
             sym: None,
             spool: LitConflictPool::new_with(n, 10_000, true, true),
+            ipool: LitConflictPool::new_with(n, 10_000, true, true),
         }
     }
 
@@ -525,6 +531,7 @@ impl Engine {
         // 試作 `LCGSYM`: 問題が替わると対称性が成り立つとは限らないので、約束と印付きの節を捨てる
         self.sym = None;
         self.spool = LitConflictPool::new_with(p.n, 10_000, true, true);
+        self.ipool = LitConflictPool::new_with(p.n, 10_000, true, true);
         let (lo0, up0) = old.bounds_at(self.base);
         let mut d = Domain::new(p);
         d.cut_reason_budget = old.cut_reason_budget;
@@ -583,17 +590,18 @@ impl Engine {
         let _ = n;
         if self.closed {
             let u = Under::Unsat { core: Vec::new(), cutoff: (self.obj_dep).then_some(self.cutoff) };
-            return (Out { end: End::Closed, learned: Vec::new(), conflicts: 0, decisions: 0, restarts: 0, solutions: 0, unknown_leaves: 0, proof_leaves: 0, local_anal: 0, local_leaf: 0, max_step: 0.0, prop_halts: 0, sym: [0; 5] }, u);
+            return (Out { end: End::Closed, learned: Vec::new(), conflicts: 0, decisions: 0, restarts: 0, solutions: 0, unknown_leaves: 0, proof_leaves: 0, local_anal: 0, local_leaf: 0, max_step: 0.0, prop_halts: 0, sym: [0; 7], learned_img: Vec::new() }, u);
         }
         // 試作 `LCGSYM`: 約束に頼る締め・節があるので、仮定の core は正しくない。仮定つきでは回さない
         if !assum.is_empty() && self.sym.is_some() {
-            return (Out { end: End::Timeout, learned: Vec::new(), conflicts: 0, decisions: 0, restarts: 0, solutions: 0, unknown_leaves: self.unknown_leaves, proof_leaves: 0, local_anal: 0, local_leaf: 0, max_step: 0.0, prop_halts: 0, sym: [0; 5] }, Under::Budget);
+            return (Out { end: End::Timeout, learned: Vec::new(), conflicts: 0, decisions: 0, restarts: 0, solutions: 0, unknown_leaves: self.unknown_leaves, proof_leaves: 0, local_anal: 0, local_leaf: 0, max_step: 0.0, prop_halts: 0, sym: [0; 7], learned_img: Vec::new() }, Under::Budget);
         }
         let t0 = crate::ticks::total();
         let mut d = self.d.take().expect("the engine domain");
         let base = self.base;
         let mut pool = std::mem::replace(&mut self.pool, LitConflictPool::new(0, 1));
         let mut spool = std::mem::replace(&mut self.spool, LitConflictPool::new(0, 1));
+        let mut ipool = std::mem::replace(&mut self.ipool, LitConflictPool::new(0, 1));
         let mut sym = self.sym.take();
         // 印付きの表の行の文字の符号 (探索役の節と同じ形で、右辺を [`SYM_MARK`] にする)
         let encode_sym = |c: &[Lit]| -> (Vec<(usize, f64)>, f64) { (c.iter().map(|&(j, up, _)| (j, if up { -1.0 } else { 1.0 })).collect(), f64::from_bits(SYM_MARK)) };
@@ -610,7 +618,7 @@ impl Engine {
         let mut restart_i = self.restart_i;
         let mut next_restart = self.next_restart;
         let c0 = self.conflicts;
-        let mut out = Out { end: End::Timeout, learned: Vec::new(), conflicts: c0, decisions: 0, restarts: 0, solutions: 0, unknown_leaves: self.unknown_leaves, proof_leaves: 0, local_anal: 0, local_leaf: 0, max_step: 0.0, prop_halts: 0, sym: [0; 5] };
+        let mut out = Out { end: End::Timeout, learned: Vec::new(), conflicts: c0, decisions: 0, restarts: 0, solutions: 0, unknown_leaves: self.unknown_leaves, proof_leaves: 0, local_anal: 0, local_leaf: 0, max_step: 0.0, prop_halts: 0, sym: [0; 7], learned_img: Vec::new() };
         // 表の行: 文字の側を係数の符号で (上限の文字は負)、右辺は負の NaN (探索役の節の印。`explain_change` が同じ列の文字も説明に入れる)
         let encode = |c: &[Lit]| -> (Vec<(usize, f64)>, f64) { (c.iter().map(|&(j, up, _)| (j, if up { -1.0 } else { 1.0 })).collect(), -f64::NAN) };
         let cutoff = self.cutoff;
@@ -634,7 +642,10 @@ impl Engine {
         let mut ai0 = 0usize;
         let mut pend_proof: Option<(Vec<(usize, f64)>, f64)> = None;
         let mut last = std::time::Instant::now();
+        // 試作 `LCGSYM` の `i`: 写しの節の溜めが見終えた記録の位置 (後戻りで `prop_pos` とともに下げる)
+        let mut ipos = prop_pos;
         'main: loop {
+            ipos = ipos.min(prop_pos);
             let now = std::time::Instant::now();
             out.max_step = out.max_step.max((now - last).as_secs_f64());
             last = now;
@@ -716,12 +727,37 @@ impl Engine {
                             }
                             Ok(0) => {}
                             Ok(k) => {
+                                // 約束の締めの後は、写しの節より先に伝播をやり直す
                                 out.sym[0] += k as u64;
                                 if d.infeasible {
                                     break 'prop Some(Start::Src);
                                 }
                                 continue 'prop;
                             }
+                        }
+                    }
+                    // 試作 `LCGSYM` の `i`: 写しの節 (約束の伝播が止まった後だけ)
+                    if sym.as_deref().is_some_and(|s| s.images) {
+                        let tl = &mut table;
+                        let mut ni = 0u64;
+                        let mut itagger = |c: &[Lit], dd: &mut Domain| {
+                            tl.push(encode(c));
+                            dd.set_cut_tag(TAG_OFF + tl.len() - 1);
+                            ni += 1;
+                        };
+                        let r = ipool.propagate_tag(p, &mut d, ipos.min(s0), Some(&mut itagger));
+                        ipos = s0;
+                        out.sym[5] += ni;
+                        if r.is_err() {
+                            d.set_external(false);
+                            out.sym[6] += 1;
+                            break 'prop Some(match ipool.last_conflict.take() {
+                                Some(c) if !d.infeasible => Start::Lits(c),
+                                _ => Start::Src,
+                            });
+                        }
+                        if d.stack_len() != s0 {
+                            continue 'prop;
                         }
                     }
                     break 'prop None;
@@ -833,12 +869,12 @@ impl Engine {
                 if let Some(s) = sym.as_deref().filter(|s| s.images && global && !marked) {
                     for g in &s.gens {
                         let img: Vec<Lit> = learned.iter().map(|&(j, up, v)| (g[j] as usize, up, v)).collect();
-                        if pool.add(&img, false) {
+                        if ipool.add(&img, false) {
                             let ipl = d.lit_pos_levels(&img);
-                            pool.rewatch_last(&ipl);
+                            ipool.rewatch_last(&ipl);
                             out.sym[3] += 1;
                             if !tainted && img.len() <= prm.max_len {
-                                out.learned.push(img);
+                                out.learned_img.push(img);
                             }
                         }
                     }
@@ -888,6 +924,7 @@ impl Engine {
                         pool.reduce_rank();
                         if sym.is_some() {
                             spool.reduce_rank();
+                            ipool.reduce_rank();
                         }
                     }
                     for (j, _, _) in d.changes_since(base) {
@@ -1152,6 +1189,7 @@ impl Engine {
         self.d = Some(d);
         self.pool = pool;
         self.spool = spool;
+        self.ipool = ipool;
         out.sym[4] = sym.as_ref().map_or(0, |s| s.pi.len() as u64);
         self.sym = sym;
         self.table = table;

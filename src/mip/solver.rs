@@ -10846,7 +10846,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let lim = self.prune_limit();
             if let Some(x) = DEBUG_SOL.with(|dd| dd.borrow().as_ref().filter(|xd| self.p.objective(xd) < lim - 1e-6).cloned()) {
                 let holds = |&(j, up, v): &super::conflict_pool::Lit| if up { x[j] <= v + 1e-6 } else { x[j] >= v - 1e-6 };
-                let cut = out.learned.iter().filter(|c| c.iter().all(holds)).count();
+                let cut = out.learned.iter().chain(out.learned_img.iter()).filter(|c| c.iter().all(holds)).count();
                 if cut > 0 || out.end == super::lcg::End::Closed || matches!(under, super::lcg::Under::Unsat { .. }) && assum.iter().all(holds) {
                     eprintln!("MIP_DEBUG_SOL: the LCG lost the debug solution: {cut} passed clauses cut it, end {:?} (debug obj {}, prune limit {lim})", out.end, self.p.objective(&x));
                 }
@@ -10860,7 +10860,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 大域の境界になってプールに入らない (伝播の手間がない) ので、いつも渡す。乱数は木の種と通し番号から決める (時刻は使わない)
         let pass_p = lcgpass_on().then(|| (self.lit_conflicts.lcg_used_n as f64 + 1.0) / (self.lit_conflicts.lcg_stats[2] as f64 + 2.0));
         let mut skipped = 0usize;
-        for c in &out.learned {
+        // 試作 `LCGSYM` の `i`: 写した節は印 (`mark_img`) を付けて入れる (木で効いた数を分けて数える)
+        for (c, img) in out.learned.iter().map(|c| (c, false)).chain(out.learned_img.iter().map(|c| (c, true))) {
+            self.lit_conflicts.mark_img = img;
             if let Some(pp) = pass_p.filter(|_| c.len() > 1) {
                 self.lcgpass_ctr = self.lcgpass_ctr.wrapping_add(1);
                 let mut z = (self.rng ^ 0x5DEE_CE66_D1CE_5EED).wrapping_add(self.lcgpass_ctr.wrapping_mul(0x9E37_79B9_7F4A_7C15));
@@ -10876,9 +10878,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 added += 1;
             }
         }
-        self.lcgpass_stats[0] += out.learned.len() as u64;
+        self.lcgpass_stats[0] += (out.learned.len() + out.learned_img.len()) as u64;
         self.lcgpass_stats[1] += skipped as u64;
         self.lit_conflicts.mark_lcg = false;
+        self.lit_conflicts.mark_img = false;
         if self.params.verbose && (self.pool_tid == 0 || out.end == super::lcg::End::Closed) && (env_str!("ENOMOTO_MIP_LCG2").is_some() || super::hybrid::has('g') || out.end == super::lcg::End::Closed) {
             eprintln!(
                 "MIP: LCG: {:?} after {:.2}s (budget {:.2e} ticks): conflicts {} decisions {} restarts {} solutions {} unknown leaves {} proof leaves {} local clauses {}+{}, learned {} (added {}, skipped {skipped}, pass p {pass_p:?}, used {} of {} passed), incumbent {:?}, longest step {:.3}s",
@@ -10887,10 +10890,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 out.max_step
             );
         }
-        if self.params.verbose && super::hybrid::lcgsym('*') && out.sym != [0; 5] {
+        if self.params.verbose && super::hybrid::lcgsym('*') && out.sym != [0; 7] {
             eprintln!(
-                "MIP: LCGSYM: lex tightenings {} lex conflicts {} marked clauses {} image clauses {} pi {} ({:?})",
-                out.sym[0], out.sym[1], out.sym[2], out.sym[3], out.sym[4], out.end
+                "MIP: LCGSYM: lex tightenings {} lex conflicts {} marked clauses {} image clauses {} pi {} image tightenings {} image conflicts {}; tree: image clauses passed {} used {} ({:?})",
+                out.sym[0], out.sym[1], out.sym[2], out.sym[3], out.sym[4], out.sym[5], out.sym[6], self.lit_conflicts.img_stats[0], self.lit_conflicts.img_stats[1], out.end
             );
         }
         (under, out)
