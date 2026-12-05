@@ -93,3 +93,4 @@
 - 案 (a) (上限を既定から外す) なら triptim1 は戻るが、chromaticindex512-7 の 1T は 146 → 180 秒。
 - 確かめ: `G5SEQ_CONT` は既定オフ。`is_cancelled` に足した確認は、組に入っていないスレッドではすぐ偽を返す。
   - check_default 全部一致。cargo test・fuzz 7 本 (1T) は下に書く。
+  - cargo test・fuzz 7 本 (1T、既定のまま、`fuzz_cont_t1.out`): 誤答 0、cargo test ok. 462 passed。
