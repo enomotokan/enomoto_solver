@@ -12453,3 +12453,27 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
   - check_default は既定 (新しい形)・前の形の両方で一致。`ref_default.json` は変えていない。check_default は 1T の MIP で、内点法はほとんど通らない。
   - fuzz 7 本 (新しい既定、1T・4T) と LP の fuzz (多前線法の下限を 0 にして必ず通す、`ipm_crossover`・`auto`) は、誤答・食い違い 0。
 - 同じ調べで作った `ENOMOTO_XO_PUSH_RACE` (単独の LP の押し出しの間に二段解法を同時に解く) は既定オフのまま。`ENOMOTO_XO_PUSH_FINISH` は効かなかったので閉じた (同 8 節)。
+
+## 2026-12-05: LSBOOST の d を既定から外す (krka 1T 0.5→36 秒・binpack4-48 0.2→6 秒の後退、analysis/regress_20261205/krka_binpack48.md。`ENOMOTO_MIP_LSBOOST` の既定 `od` → `o`、`=od` で 12-04 の既定、`=0`・`off` で切る。利用者の判断)
+
+- 後退: rel240c (analysis/rel240c_20261204 4 節) で、前の既定 (rel240b) より大きく遅れた 2 問の原因が `d` (Local-MIP の重み上げの DDFW の寄付) と分かった。
+  - neos-3004026-krka: 1T 0.5 → 36 秒、4T 0.3 → 39 秒。
+  - fhnw-binpack4-48: 1T 0.2 → 6 秒。
+  - どちらも目的 0 の実行可能性の問題。前処理の早い Local-MIP が、`o` では 2〜3 万手で解を見つけるのに、`od` では上限まで回っても見つからない。
+  - `d` だけを外す (`=o`) と、種 1〜3・1T/4T のどれでも戻る。
+- `d` の直し方の案 (既定オフの試作として後で比べる、まだ作っていない) は krka_binpack48.md の 4 節。
+- 確かめ:
+  - cargo test 462 通過。
+  - check_default は 6 問全部が基準と一致した。`ref_default.json` は変えていない。
+  - fuzz 7 本 (新しい既定、1T・4T) は誤答 0 (`analysis/lsboost_20261202/fuzz_o_back.sh`)。
+  - krka・binpack4-48 は戻った (`res_krka_after.jsonl`)。
+    - krka: 1T 0.5 秒、4T 0.3 秒。
+    - binpack4-48: 1T 0.2 秒、4T 0.1 秒。
+
+## 2026-12-05: G5SEQ_SCALE_CAP を既定から外す (`ENOMOTO_MIP_G5SEQ_SCALE_CAP` の既定を `0` に、`=1` で前の形。H7if、利用者の判断)
+
+- 後退: triptim1 1T が 230 秒 → 600 秒の時間切れ (rel240b → rel240c、analysis/regress_20261205/triptim1.md)。
+  - 上限で尺度の比べを止めて内点法 + クロスオーバーに切り替えると、根の頂点の端数が 599 本になる。上限なしでは尺度つきの写しが 75585 反復で解き、端数 2 本。
+  - 内点法の方が速く着くので、「先に結論を出した方を採る」規則 (試作 `ENOMOTO_MIP_G5SEQ_CONT`、既定オフのまま残す) では取り戻せない。
+- 代わりに失うもの: chromaticindex512-7 1T が 146 → 180 秒。P (candp2 の 11 部品まとめて) では中立だった。
+- 確かめ: triptim1 1T 228.9〜232.7 秒で最適。check_default 全部一致、cargo test 462 通過、fuzz 7 本 (1T) 誤答 0 (analysis/regress_20261205/triptim1.md の 5 節)。
