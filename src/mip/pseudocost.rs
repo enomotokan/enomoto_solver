@@ -205,6 +205,11 @@ impl Pseudocost {
         su(&mut self.objlim_leaves, &mut base.objlim_leaves, &mut shared.objlim_leaves);
     }
 
+    /// 列 `j` の衝突スコア (上・下の向きの和。試作 `LCGNODE` の診断が読む)
+    pub fn conflict_col(&self, j: usize) -> f64 {
+        self.conflict[0].get(j).copied().unwrap_or(0.0) + self.conflict[1].get(j).copied().unwrap_or(0.0)
+    }
+
     /// 衝突 (リテラル (列, 上限か) の組) を衝突スコアに加える。
     pub fn add_conflict(&mut self, lits: &[(usize, bool, f64)]) {
         for &(j, upper, _) in lits {
