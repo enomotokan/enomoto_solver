@@ -994,6 +994,36 @@ impl MirEval {
         }
         Some(viol / norm.sqrt())
     }
+
+    /// `ENOMOTO_MIP_EFFFIX` の `m`: [`Self::efficacy`] と同じ値を、整数の項ごとの `a / δ` の切り捨てと端数 (`pre`、同じ δ で先に計ったもの) から計る
+    /// (除算と切り捨てを省く。足す順と式は同じなので値はビットで同じ)
+    fn efficacy_pre(&self, pre: &[(f64, f64)], beta: f64, delta: f64) -> Option<f64> {
+        let b = beta / delta;
+        let f0 = b - b.floor();
+        if !(MIN_FRAC..=max_frac()).contains(&f0) || b.abs() > MAX_SCALE {
+            return None;
+        }
+        let rb = b.floor();
+        let cs = 1.0 / (delta * (1.0 - f0));
+        let mut act = cs * self.cont_act;
+        let mut norm = cs * cs * self.cont_sq;
+        for (&(_, yv), &(fl, fj)) in self.int_terms.iter().zip(pre) {
+            let cj = fl + (fj - f0).max(0.0) / (1.0 - f0);
+            act += cj * yv;
+            norm += cj * cj;
+        }
+        let viol = act - rb;
+        if viol <= 1e-6 || norm <= 0.0 {
+            return None;
+        }
+        Some(viol / norm.sqrt())
+    }
+}
+
+/// `a / δ` の切り捨てと端数 ([`MirEval::efficacy_pre`] の `pre` の 1 項)
+fn mir_pre(a: f64, delta: f64) -> (f64, f64) {
+    let at = a / delta;
+    (at.floor(), at - at.floor())
 }
 
 /// [`cmir_terms`] の速い版 (`ENOMOTO_MIP_SEP_FAST`): 効き目の評価に [`MirEval`] を使う
@@ -1068,6 +1098,10 @@ fn cmir_terms_fast(vars: &CutVars, terms: Vec<Term>, beta: f64) -> Option<RawCut
     let mut terms = terms;
     let mut beta = beta;
     let mut flips_tried = 0;
+    // `ENOMOTO_MIP_EFFFIX` の `m`: δ は反転の間変わらないので、整数の項の a / δ の切り捨てと端数を先に計り、反転した項だけ計り直す
+    let mfast = super::efffix('m');
+    let mcheck = mfast && super::efffix_check();
+    let mut pre: Vec<(f64, f64)> = if mfast { ev.int_terms.iter().map(|&(a, _)| mir_pre(a, delta)).collect() } else { Vec::new() };
     for idx in 0..terms.len() {
         let t = terms[idx];
         if !t.int || !t.yu.is_finite() || t.yv <= 1e-6 {
@@ -1085,13 +1119,30 @@ fn cmir_terms_fast(vars: &CutVars, terms: Vec<Term>, beta: f64) -> Option<RawCut
         let p = ev.pos[idx];
         let old = ev.int_terms[p];
         ev.int_terms[p] = (t2.a, t2.yv);
-        match ev.efficacy(beta2, delta) {
+        let (e2, old_pre) = if mfast {
+            let op = pre[p];
+            pre[p] = mir_pre(t2.a, delta);
+            let e = ev.efficacy_pre(&pre, beta2, delta);
+            if mcheck {
+                let o = ev.efficacy(beta2, delta);
+                super::efffix_report('m', o.map(f64::to_bits) == e.map(f64::to_bits), &|| format!("cmir flip efficacy {o:?} vs {e:?}"));
+            }
+            (e, Some(op))
+        } else {
+            (ev.efficacy(beta2, delta), None)
+        };
+        match e2 {
             Some(e) if e > eff + 1e-9 => {
                 eff = e;
                 beta = beta2;
                 terms[idx] = t2;
             }
-            _ => ev.int_terms[p] = old,
+            _ => {
+                ev.int_terms[p] = old;
+                if let Some(op) = old_pre {
+                    pre[p] = op;
+                }
+            }
         }
     }
     let (ycoef, ybeta) = mir_coefs(&terms, beta, delta)?;
@@ -1693,6 +1744,12 @@ mod tests {
 /// `sum_{E(C)} y_k <= |C| - 1` (`E(C)` は C と、C の最大係数以上の係数の変数) を作る。
 pub fn extended_cover(vars: &CutVars, base: &[(usize, f64)], rhs: f64) -> Option<RawCut> {
     let (terms, beta) = substitute(vars, base, rhs)?;
+    extended_cover_terms(vars, terms, beta)
+}
+
+/// [`extended_cover`] を、置き換えた項 (`substitute(vars, base, rhs)` の結果) から作る (`ENOMOTO_MIP_EFFFIX` の `e`: [`generate_cuts`] が
+/// CMIR のために置き換えた項を使い回し、置き換えをやり直さない)
+fn extended_cover_terms(vars: &CutVars, terms: Vec<Term>, beta: f64) -> Option<RawCut> {
     // 0-1 変数だけ (連続変数の項が残っていればナップサックではない)
     if terms.is_empty() || terms.iter().any(|t| !t.int || t.yu != 1.0) {
         return None;
@@ -3265,6 +3322,8 @@ fn generate_cuts_impl(vars: &CutVars, base: &[(usize, f64)], rhs: f64, flow_cove
     // δ の探索 (`cmir_terms_multi`) は `ENOMOTO_MIP_CMIR_SEARCH` のときだけ。40 問で、従来 18 問 (sgeomean 28.12) に対し
     // 探索 + 上位 3 本は 16 問 (29.95)、割る数 1..8 だけ (局所探索なし・1 本) は 18 問 (28.86) と悪化した
     // (分離が遅くなり、カットが密になり、根の下界も下がった)。
+    // `ENOMOTO_MIP_EFFFIX` の `e`: 拡張被覆に置き換えた項を渡す (CMIR が項を使い切る前に写す)
+    let ec_terms = (super::efffix('e') && ext_cover && !has_cont).then(|| terms.clone());
     if env_str!("ENOMOTO_MIP_CMIR_SEARCH").is_none() {
         out.extend(cmir_terms_hnfcut(vars, terms, beta));
     } else {
@@ -3275,7 +3334,23 @@ fn generate_cuts_impl(vars: &CutVars, base: &[(usize, f64)], rhs: f64, flow_cove
         gen_rec_note(&out, &mut noted, gen_kind::CMIR, &mut rt0);
     }
     if ext_cover && !has_cont {
-        out.extend(extended_cover(vars, base, rhs).map(|c| RawCut { kind: gen_kind::ECOVER, ..c }));
+        let ec = match ec_terms {
+            Some(t) => {
+                let c = extended_cover_terms(vars, t, beta);
+                if super::efffix_check() {
+                    let o = extended_cover(vars, base, rhs);
+                    let same = match (&o, &c) {
+                        (None, None) => true,
+                        (Some(a), Some(b)) => a.rhs.to_bits() == b.rhs.to_bits() && a.coefs.len() == b.coefs.len() && a.coefs.iter().zip(&b.coefs).all(|(x, y)| x.0 == y.0 && x.1.to_bits() == y.1.to_bits()),
+                        _ => false,
+                    };
+                    super::efffix_report('e', same, &|| format!("extended cover {:?} vs {:?}", o.as_ref().map(|c| c.coefs.len()), c.as_ref().map(|c| c.coefs.len())));
+                }
+                c
+            }
+            None => extended_cover(vars, base, rhs),
+        };
+        out.extend(ec.map(|c| RawCut { kind: gen_kind::ECOVER, ..c }));
     }
     mark(2, &mut prof);
     if rec {
