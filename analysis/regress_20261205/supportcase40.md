@@ -56,6 +56,18 @@ rel240b・rel240c の集計 (res_s*.jsonl) の 0.2.1 の版 (v021_t4) でも、4
 - 根の下界は組によらず種で決まる (同じ形)。時間切れの回の「最後の改善」は目的値の末尾の桁の違い (24256.3122898340x) も含むので、最適値を見つけた時刻はそれより早いことがある。
 - 次に oldA を半分に分ける。oldA1 = ALNS_TREE0・SUBFIX_SAME・G5SEQ_SCALE_CAP・RHBUDGET_SUB・VBCLQ・LSBOOST・COMPSPLIT、oldA2 = DEPEQ_NOSTOP・SMS・OBJSTEP_DEC・OBJINT・WAITPRUNE・GAP1。base が時間切れになった種 4・6・8・9 で回す (run5.cmd)。
 
+## oldA を半分に分けた回 (種 4・6・8・9、run5)
+
+| 種 | base | oldA | oldA1 | oldA2 |
+|---|---|---|---|---|
+| 4 | 時間切れ | 541.6 | 533.6 | 時間切れ |
+| 6 | 時間切れ | 477.4 | 547.3 | 546.5 |
+| 8 | 時間切れ | 466.5 | 472.7 | 554.7 |
+| 9 | 時間切れ | 523.7 | 452.5 | 時間切れ |
+
+- oldA1 は 4/4、oldA2 は 2/4。原因は oldA1 (ALNS_TREE0・SUBFIX_SAME・G5SEQ_SCALE_CAP・RHBUDGET_SUB・VBCLQ・LSBOOST・COMPSPLIT) の側が濃い。oldA2 も base (0/4) よりは解けているので、2 本の差はぶれの幅に入る。
+- 次に oldA1 を分ける。oldA1a = ALNS_TREE0・SUBFIX_SAME・RHBUDGET_SUB (木の中の部分 MIP)、oldA1b = G5SEQ_SCALE_CAP・VBCLQ・LSBOOST・COMPSPLIT。同じ種 4 つで回す (run6.cmd)。
+
 ## 直しの案
 
 今の材料では、決まった 1 つの部分を戻す・直す根拠はない。確かめるなら、次の順にする。
