@@ -105,6 +105,42 @@ impl SymLex {
 /// [`SymLex`] の約束の伝播 (生成元ごとに π の順で、先頭から両辺が等しく決まっている間は進み、最初に差が出うる位置で
 /// x_v ≥ x_{γ(v)} を締める)。締めた変更には、先頭が等しいことと相手の境界の文字からなる節を理由として付ける (印付き)。
 /// 戻り値は締めた数、矛盾なら全部の文字が成り立つ節 (印付きの始点)
+/// 試作 `ENOMOTO_MIP_LCGTBL` (analysis/lcg_20261202 34 節): 理由の表から、写しの始め `base` より上の記録が指さない行を除いて詰め、
+/// 記録の理由と決定の表の長さ (`decs` の 2 つ目) を付け替える。決定のない段で戻すと、後ろの生きた行の前に死んだ行が挟まり、末尾を
+/// 切るだけでは除けない。生きた行の数を返す
+fn compact_table(d: &mut Domain, base: usize, table: &mut Vec<(Vec<(usize, f64)>, f64)>, decs: &mut [(usize, usize)]) -> usize {
+    let mut live = vec![false; table.len()];
+    d.for_cut_tags_since(base, TAG_OFF, |i| {
+        if let Some(l) = live.get_mut(i) {
+            *l = true;
+        }
+    });
+    let mut map = vec![u32::MAX; table.len()];
+    // before[t] = 番号 t より前の生きた行の数 (決定の表の長さの付け替え)
+    let mut before = Vec::with_capacity(table.len() + 1);
+    let mut k = 0u32;
+    for (i, &l) in live.iter().enumerate() {
+        before.push(k as usize);
+        if l {
+            map[i] = k;
+            k += 1;
+        }
+    }
+    before.push(k as usize);
+    let mut i = 0usize;
+    table.retain(|_| {
+        let keep = live[i];
+        i += 1;
+        keep
+    });
+    table.shrink_to_fit();
+    d.remap_cut_tags(base, TAG_OFF, &map);
+    for dc in decs.iter_mut() {
+        dc.1 = before[dc.1.min(before.len() - 1)];
+    }
+    k as usize
+}
+
 fn sym_lex_prop(s: &SymLex, p: &MipProblem, d: &mut Domain, table: &mut Vec<(Vec<(usize, f64)>, f64)>) -> Result<usize, Vec<Lit>> {
     let enc = |c: &[Lit]| -> (Vec<(usize, f64)>, f64) { (c.iter().map(|&(j, up, _)| (j, if up { -1.0 } else { 1.0 })).collect(), f64::from_bits(SYM_MARK)) };
     let mut changed = 0usize;
@@ -494,7 +530,8 @@ impl Engine {
     /// 写しを始め (`base`) まで戻す (決定・表を捨てる。学んだ節・活動度・phase は残す)
     fn to_base(&mut self, p: &MipProblem) {
         let Some(d) = self.d.as_mut() else { return };
-        let tlen = self.decs.first().map_or(self.table.len(), |&(_, t)| t);
+        // 試作 `ENOMOTO_MIP_LCGTBL` (34 節): 始めまで戻すと、表の行を指す記録は残らない (始めを決めるときに表を空にする) ので表を空にする
+        let tlen = if super::lcgtbl() { 0 } else { self.decs.first().map_or(self.table.len(), |&(_, t)| t) };
         heap_reinsert(&mut self.heap, p, d, self.base, &self.act);
         d.backtrack_to(p, self.base);
         self.decs.clear();
@@ -593,6 +630,22 @@ impl Engine {
     /// (0-1 列が全部決まってから、0-1 でない整数列を選ぶ。探索の範囲は変えない)。2 なら、それに加えて、矛盾なく 0-1 列を全部決め切った
     /// 点で一度、残りの列を [`Host::search01`] で探す。見つからなくても節は学ばず、そのまま 0-1 でない整数列の決定へ進む (閉じる力は変わらない)。
     /// 探す秒の上限は、前に探してから LCG が使った秒 (探す秒は LCG の秒を越えない) と期限までの残りの小さい方。仮定つきの探索 (LCGNODE) では探さない
+    /// 診断 `ENOMOTO_MIP_LCGMEM` (analysis/lcg_20261202 34 節): [学んだ節の溜めの本数・文字・バイト, 写しの溜め (spool) の同じ 3 つ,
+    /// 像の溜め (ipool) の同じ 3 つ, 定義域の記録の長さ・バイト, 理由の表の本数・バイト, 記録が指す表の番号の最大 + 1]
+    pub fn mem_stats(&self) -> [u64; 14] {
+        let (a, b, c) = (self.pool.mem_stats(), self.spool.mem_stats(), self.ipool.mem_stats());
+        let (sl, sb) = self.d.as_ref().map_or((0, 0), |d| d.stack_mem());
+        let tb: usize = self.table.capacity() * std::mem::size_of::<(Vec<(usize, f64)>, f64)>() + self.table.iter().map(|(v, _)| v.capacity() * 16).sum::<usize>();
+        let mx = self.d.as_ref().and_then(|d| d.max_cut_tag_since(self.base, TAG_OFF)).map_or(0, |i| i as u64 + 1);
+        let fin = self.table.iter().filter(|r| r.1.is_finite()).count();
+        let mut refd = 0u64;
+        if let Some(d) = self.d.as_ref() {
+            d.for_cut_tags_since(self.base, TAG_OFF, |_| refd += 1);
+        }
+        eprintln!("MIP: LCGMEM table rows: finite rhs (LP rows) {fin}, clause rows {}, trail entries with a table reason {refd}", self.table.len() - fin);
+        [a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2], sl as u64, sb as u64, self.table.len() as u64, tb as u64, mx]
+    }
+
     pub fn set_fj01(&mut self, mode: u8) {
         self.fj01 = mode;
     }
@@ -806,6 +859,9 @@ impl Engine {
         // 印付きの表の行の文字の符号 (探索役の節と同じ形で、右辺を [`SYM_MARK`] にする)
         let encode_sym = |c: &[Lit]| -> (Vec<(usize, f64)>, f64) { (c.iter().map(|&(j, up, _)| (j, if up { -1.0 } else { 1.0 })).collect(), f64::from_bits(SYM_MARK)) };
         let mut table = std::mem::take(&mut self.table);
+        // 試作 `ENOMOTO_MIP_LCGTBL` (34 節): 写しの始めまで戻すときに理由の表を空にする
+        let lcgtbl = super::lcgtbl();
+        let mut tbl_next = 0usize;
         let mut decs = std::mem::take(&mut self.decs);
         let mut act = std::mem::take(&mut self.act);
         let mut heap = std::mem::take(&mut self.heap);
@@ -830,7 +886,7 @@ impl Engine {
         let mut under = Under::Budget;
         // 仮定つきの呼び出しの前後は写しの始めから (前の仮定の決定を残さない)
         if !assum.is_empty() || self.under {
-            let tlen = decs.first().map_or(table.len(), |&(_, t)| t);
+            let tlen = if lcgtbl { 0 } else { decs.first().map_or(table.len(), |&(_, t)| t) };
             heap_reinsert(&mut heap, p, &d, base, &act);
             d.backtrack_to(p, base);
             decs.clear();
@@ -1159,11 +1215,18 @@ impl Engine {
                     }
                 }
                 let tlen = decs.get(keep).map_or(table.len(), |&(_, t)| t);
+                // 試作 `ENOMOTO_MIP_LCGTBL` (34 節): 外す決定がない (決定のない段で戻す) ときも、外す記録が指す表の行から後を捨てる
+                let tlen = if lcgtbl { d.min_cut_tag_since(target, TAG_OFF).map_or(tlen, |i| i.min(tlen)) } else { tlen };
                 heap_reinsert(&mut heap, p, &d, target, &act);
                 ai0 = 0;
                 d.backtrack_to(p, target);
                 decs.truncate(keep);
                 table.truncate(tlen);
+                // 試作 `ENOMOTO_MIP_LCGTBL`: 表が始めより上の記録の 2 倍を超えたら、生きた行だけに詰める (詰める手間は前回から積んだ行の数で償却)
+                if lcgtbl && table.len() > tbl_next {
+                    compact_table(&mut d, base, &mut table, &mut decs);
+                    tbl_next = 2 * (d.stack_len() - base).max(1);
+                }
                 prop_pos = prop_pos.min(target);
                 let marked = sym_used.get();
                 out.sym[2] += marked as u64;
@@ -1246,7 +1309,7 @@ impl Engine {
                             phase[j] = d.lo[j];
                         }
                     }
-                    let tlen = decs.first().map_or(table.len(), |&(_, t)| t);
+                    let tlen = if lcgtbl { 0 } else { decs.first().map_or(table.len(), |&(_, t)| t) };
                     heap_reinsert(&mut heap, p, &d, base, &act);
                     ai0 = 0;
                     d.backtrack_to(p, base);
@@ -1275,7 +1338,7 @@ impl Engine {
                             phase[j] = d.lo[j];
                         }
                     }
-                    let tlen = decs.first().map_or(table.len(), |&(_, t)| t);
+                    let tlen = if lcgtbl { 0 } else { decs.first().map_or(table.len(), |&(_, t)| t) };
                     heap_reinsert(&mut heap, p, &d, base, &act);
                     ai0 = 0;
                     d.backtrack_to(p, base);
@@ -1349,7 +1412,12 @@ impl Engine {
                     self.under_snap = Some(snap);
                 }
                 if let Some((j, up, v)) = next {
-                    decs.push((d.stack_len(), table.len()));
+                    // 試作 `ENOMOTO_MIP_LCGTBL`: 決定の前にも詰める (伝播の中で積んで記録に残らない行も除く)
+            if lcgtbl && table.len() > tbl_next {
+                compact_table(&mut d, base, &mut table, &mut decs);
+                tbl_next = 2 * (d.stack_len() - base).max(1);
+            }
+            decs.push((d.stack_len(), table.len()));
                     out.decisions += 1;
                     d.set_external(false);
                     if up {
@@ -1546,6 +1614,11 @@ impl Engine {
                 d.backtrack_to(p, k_last);
                 decs.pop();
                 table.truncate(tlen);
+                // 試作 `ENOMOTO_MIP_LCGTBL`: 衝突の後と同じく詰める
+                if lcgtbl && table.len() > tbl_next {
+                    compact_table(&mut d, base, &mut table, &mut decs);
+                    tbl_next = 2 * (d.stack_len() - base).max(1);
+                }
                 prop_pos = prop_pos.min(k_last);
                 if sym_lex {
                     spool.add(&c, false);
@@ -1585,6 +1658,11 @@ impl Engine {
             // 試作 `LCGSYM`: 初めて決める列を π の末尾に足す
             if let Some(s) = sym.as_deref_mut() {
                 s.push_pi(j);
+            }
+            // 試作 `ENOMOTO_MIP_LCGTBL`: 決定の前にも詰める (伝播の中で積んで記録に残らない行も除く)
+            if lcgtbl && table.len() > tbl_next {
+                compact_table(&mut d, base, &mut table, &mut decs);
+                tbl_next = 2 * (d.stack_len() - base).max(1);
             }
             decs.push((d.stack_len(), table.len()));
             out.decisions += 1;

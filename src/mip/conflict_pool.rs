@@ -492,6 +492,26 @@ impl LitConflictPool {
         self.slots.iter().enumerate().filter(|(s, c)| c.is_some() && self.dive_slot.get(*s).copied().unwrap_or(false)).count()
     }
 
+    /// 診断 `ENOMOTO_MIP_LCGMEM` (analysis/lcg_20261202 34 節): [生きた衝突の本数, 文字の数, 確保しているバイトの見積もり
+    /// (枠の文字の列・列の索引・見張り・鍵の表・枠ごとの表の容量の和)]
+    pub fn mem_stats(&self) -> [u64; 3] {
+        let lit = std::mem::size_of::<Lit>();
+        let mut b = self.slots.capacity() * std::mem::size_of::<Option<Vec<Lit>>>();
+        let (mut n, mut l) = (0u64, 0u64);
+        for c in self.slots.iter().flatten() {
+            n += 1;
+            l += c.len() as u64;
+            b += c.capacity() * lit;
+        }
+        b += self.col_index.iter().map(|v| v.capacity() * 4 + 24).sum::<usize>();
+        b += self.watches.iter().map(|v| v.capacity() * 4 + 24).sum::<usize>();
+        b += self.keys.capacity() * 16;
+        b += self.used_buf.iter().map(|v| v.capacity() * lit + 24).sum::<usize>();
+        b += (self.slot_key.capacity() + self.seen.capacity() * 4 / 8 + self.ages.capacity() * 4 / 8 + self.lbd.capacity() * 4 / 8) * 8;
+        b += self.deep.capacity() * std::mem::size_of::<SlotDeep>() + self.free.capacity() * 8 + self.slot_w.capacity() * 8;
+        [n, l, b as u64]
+    }
+
     pub fn len(&self) -> usize {
         self.slots.iter().filter(|s| s.is_some()).count()
     }
@@ -855,9 +875,14 @@ impl LitConflictPool {
             }
             dom.set_external_tag(5);
             for (i, (k, upper, v, org, s)) in fixes.into_iter().enumerate() {
-                if let Some(t) = tagger.as_mut() {
-                    if let Some(c) = &self.slots[s] {
-                        t(c, dom);
+                // 試作 `ENOMOTO_MIP_LCGTBL` (analysis/lcg_20261202 34 節): 締まらない (同じ文字を課す節が先に締めた) ときは印を付けない
+                // (LCG では印ごとに理由の表に 1 行積むので、空振りの行が溜まる)
+                let will = if upper { v < dom.up[k] } else { v > dom.lo[k] };
+                if will || !super::lcgtbl() {
+                    if let Some(t) = tagger.as_mut() {
+                        if let Some(c) = &self.slots[s] {
+                            t(c, dom);
+                        }
                     }
                 }
                 let ch = if upper {
@@ -1047,9 +1072,14 @@ impl LitConflictPool {
             }
             dom.set_external_tag(5);
             for (i, (k, upper, v, org, s)) in fixes.into_iter().enumerate() {
-                if let Some(t) = tagger.as_mut() {
-                    if let Some(c) = &self.slots[s] {
-                        t(c, dom);
+                // 試作 `ENOMOTO_MIP_LCGTBL` (analysis/lcg_20261202 34 節): 締まらない (同じ文字を課す節が先に締めた) ときは印を付けない
+                // (LCG では印ごとに理由の表に 1 行積むので、空振りの行が溜まる)
+                let will = if upper { v < dom.up[k] } else { v > dom.lo[k] };
+                if will || !super::lcgtbl() {
+                    if let Some(t) = tagger.as_mut() {
+                        if let Some(c) = &self.slots[s] {
+                            t(c, dom);
+                        }
                     }
                 }
                 let ch = if upper {

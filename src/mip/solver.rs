@@ -24057,6 +24057,26 @@ impl<'a, L: MipLp> Solver<'a, L> {
         own + shared + others
     }
 
+    /// 診断 `ENOMOTO_MIP_LCGMEM` ([`super::hybrid::lcgmem`]): RSS と各部の大きさを 1 行に出す
+    fn lcgmem_line(&self, tag: &str) {
+        let rss = rss_bytes().unwrap_or(0) as f64 / 1e6;
+        let e = self.hy_lcg.as_ref().map(|e| e.mem_stats()).unwrap_or([0; 14]);
+        let t = self.lit_conflicts.mem_stats();
+        let (mut qn, mut qc, mut qb) = (0usize, 0usize, 0usize);
+        for n in self.queue.iter() {
+            qn += 1;
+            qc += n.changes.len();
+            qb += n.changes.capacity() * std::mem::size_of::<BoundChange>();
+        }
+        let mb = |b: u64| b as f64 / 1e6;
+        eprintln!(
+            "MIP: LCGMEM {tag} {:.2}s rss {rss:.0} MB | LCG pool {} cl {} lits {:.1} MB, spool {} cl {:.1} MB, ipool {} cl {:.1} MB, stack {} ({:.1} MB), table {} ({:.1} MB), referenced < {} | tree pool {} cl {} lits {:.1} MB | queue {qn} nodes {qc} changes ({:.1} MB)",
+            self.start.elapsed().as_secs_f64(),
+            e[0], e[1], mb(e[2]), e[3], mb(e[5]), e[6], mb(e[8]), e[9], mb(e[10]), e[11], mb(e[12]), e[13],
+            t[0], t[1], mb(t[2]), qb as f64 / 1e6
+        );
+    }
+
     /// `ENOMOTO_MIP_LCGBANK_FIX` の `w` ([`super::hybrid::lcgbank_fix`]): 開いたノード (今のノード `cur`、自分の待ち行列、共有の待ち行列) のうち、
     /// 閉じたと分かるものの重み Σ 0.5^深さ。下界が刈りの上限以上か、分枝の境界が大域的な境界と矛盾するもの
     fn lcg_closed_weight(&self, cur: &OpenNode) -> f64 {
@@ -24169,8 +24189,14 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 (u1, h1)
             }
         } else {
+            if super::hybrid::lcgmem() {
+                self.lcgmem_line("before");
+            }
             self.hybrid_lcg_run(secs)
         };
+        if super::hybrid::lcgmem() {
+            self.lcgmem_line("after");
+        }
         let sig1 = self.global_sig();
         let hit = hit || sig1 != sig0;
         // `w`: 当たりでも、閉じた重みの増えが木の窓の速さに届かなければ当たりにしない

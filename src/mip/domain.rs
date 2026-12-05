@@ -394,6 +394,43 @@ impl Domain {
         self.stack.len()
     }
 
+    /// 試作 `ENOMOTO_MIP_LCGTBL` (analysis/lcg_20261202 34 節): 記録の `from` から後の変更のうち、カットの写しの表の理由
+    /// ([`Self::set_cut_tag`]) で番号が `off` 以上のものの、番号 − `off` の最小。`from` まで戻すと、表のそれより後の行は指されなくなる
+    pub fn min_cut_tag_since(&self, from: usize, off: usize) -> Option<usize> {
+        self.stack.get(from..)?.iter().filter_map(|c| cut_reason_id(c.reason)).filter(|&i| i >= off).map(|i| i - off).min()
+    }
+
+    /// 試作 `ENOMOTO_MIP_LCGTBL` (analysis/lcg_20261202 34 節): 記録の `from` から後の変更のうち、カットの写しの表の理由で番号が `off` 以上の
+    /// ものを `map` (番号 − `off` → 新しい番号 − `off`) で付け替える。`map` の外・`u32::MAX` は付け替えない (呼ぶ側が生きた番号だけを渡す)
+    pub fn remap_cut_tags(&mut self, from: usize, off: usize, map: &[u32]) {
+        for c in self.stack.iter_mut().skip(from) {
+            if let Some(i) = cut_reason_id(c.reason).filter(|&i| i >= off) {
+                if let Some(&m) = map.get(i - off).filter(|&&m| m != u32::MAX) {
+                    c.reason = CUT_REASON_BASE - (off + m as usize) as i32;
+                }
+            }
+        }
+    }
+
+    /// `from` から後の記録の各変更について、カットの写しの表の理由の番号 (`off` 以上なら番号 − `off`) を `f` に渡す
+    pub fn for_cut_tags_since(&self, from: usize, off: usize, mut f: impl FnMut(usize)) {
+        for c in self.stack.iter().skip(from) {
+            if let Some(i) = cut_reason_id(c.reason).filter(|&i| i >= off) {
+                f(i - off);
+            }
+        }
+    }
+
+    /// 診断 `ENOMOTO_MIP_LCGMEM`: [`Self::min_cut_tag_since`] の最大の側
+    pub fn max_cut_tag_since(&self, from: usize, off: usize) -> Option<usize> {
+        self.stack.get(from..)?.iter().filter_map(|c| cut_reason_id(c.reason)).filter(|&i| i >= off).map(|i| i - off).max()
+    }
+
+    /// 診断 `ENOMOTO_MIP_LCGMEM`: 記録の列の (長さ, 容量のバイト)
+    pub fn stack_mem(&self) -> (usize, usize) {
+        (self.stack.len(), self.stack.capacity() * std::mem::size_of::<Change>())
+    }
+
     /// 根の状態 (記録を全部巻き戻した境界) を返す。
     /// [`Self::root_bounds`] を、渡した配列に書く (配列を使い回す。`ENOMOTO_MIP_TREEFAST` の `r`)
     pub fn root_bounds_into(&self, lo: &mut Vec<f64>, up: &mut Vec<f64>) {
