@@ -20213,7 +20213,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     }
                     // 試作 `ENOMOTO_MIP_LCGBANK` ([`super::hybrid::lcgbank`]): 木のノードの区切りで、行き詰まりの兆しで決めた取り分の LCG を回す
                     if super::hybrid::lcgbank('*') && node.depth > 0 && self.hy_metrics_on() && !proof_only() && !self.dom.root_dead {
-                        self.lcg_bank_tick();
+                        self.lcg_bank_tick(node.depth);
                     }
                     xp("m_heur");
                     // 試作 `ENOMOTO_MIP_NODEROLE` の `t` ([`noderole`]): 待ち行列から取ったノードで役を選び、LP の潜りなら 1 本回す
@@ -23739,18 +23739,33 @@ impl<'a, L: MipLp> Solver<'a, L> {
         Some((j, mid, f64::NEG_INFINITY, vec![(j, mid)]))
     }
 
+    /// `ENOMOTO_MIP_LCGBANK_FIX` の `c` ([`super::hybrid::lcgbank_fix`]): 開いたノードの重み Σ 0.5^深さ (今のノード `depth` を含む)。
+    /// 木を分け合うときは、共有の待ち行列のノードと、各スレッドが書いた自分の待ち行列の重み (`wopen`、64 ノードおき) を足す
+    fn lcg_open_weight(&self, depth: usize) -> f64 {
+        use std::sync::atomic::Ordering;
+        let wt = |d: usize| 0.5f64.powi(d.min(2000) as i32);
+        let own = wt(depth) + self.queue.iter().map(|n| wt(n.depth)).sum::<f64>();
+        let Some(pool) = &self.pool else { return own };
+        let shared: f64 = pool.inner.lock().unwrap().nodes.iter().map(|n| wt(n.depth)).sum();
+        let others: f64 = pool.slots.iter().enumerate().filter(|(i, _)| *i != self.pool_tid as usize).map(|(_, sl)| f64::from_bits(sl.wopen.load(Ordering::Relaxed))).sum();
+        own + shared + others
+    }
+
     /// reliability 分岐: 信頼できない候補は強分岐で評価し、スコア最大の列を選ぶ。
     /// 試作 `ENOMOTO_MIP_LCGBANK` ([`super::hybrid::lcgbank`]): 木のノードの区切りで呼ぶ。取り分 q × w × (根の後からの秒) から使った秒を
     /// 引いた貯えが、直前の 1 回の秒以上 (0 より大きい) なら、LCG の探索役を貯えの秒だけ回す
-    fn lcg_bank_tick(&mut self) {
-        use super::hybrid::lcgbank;
+    fn lcg_bank_tick(&mut self, depth: usize) {
+        use super::hybrid::{lcgbank, lcgbank_fix};
         let now = self.start.elapsed().as_secs_f64();
         let z = self.incumbent.as_ref().map(|(z, _)| *z);
         let lb = self.global_lower_bound();
+        // `ENOMOTO_MIP_LCGBANK_FIX` の `c`: 開いたノードの重み (今のノードを含む)
+        let fix_c = lcgbank_fix('c');
+        let w_open = if fix_c { self.lcg_open_weight(depth) } else { 0.0 };
         let Some(b) = self.lcgb.as_mut() else {
             let sig = self.global_sig();
             let p0 = super::hybrid::p0(self.p);
-            self.lcgb = Some(super::hybrid::LcgBank { t0: now, last_imp: now, z, lb, win_z: z, win_lb: lb, win_sig: sig, p0, ..Default::default() });
+            self.lcgb = Some(super::hybrid::LcgBank { t0: now, last_imp: now, z, lb, win_z: z, win_lb: lb, win_sig: sig, win_w: w_open, p0, ..Default::default() });
             return;
         };
         if z != b.z || lb > b.lb {
@@ -23788,7 +23803,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // `i`: 整数の部分の割合 p0 も掛ける
         let q = if lcgbank('i') { q * b.p0 } else { q };
         let w = b.ratio();
-        let left = q * w * el - b.spent;
+        // `ENOMOTO_MIP_LCGBANK_FIX` の `a`: 取り分 q × w を 1 までに
+        let share = if lcgbank_fix('a') { (q * w).min(1.0) } else { q * w };
+        let left = share * el - b.spent;
         if left <= 0.0 || left < b.last_used {
             return;
         }
@@ -23798,7 +23815,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         // 木の窓 (前の LCG の 1 回の後から今まで) の当たり: 暫定解か下界が良くなったか、大域的な境界が締まった
         let sig0 = self.global_sig();
-        let tree_hit = z != b.win_z || lb > b.win_lb || sig0 != b.win_sig;
+        // `ENOMOTO_MIP_LCGBANK_FIX` の `c`: 開いたノードの重みが減った (証明が進んだ) のも当たり
+        let tree_hit = z != b.win_z || lb > b.win_lb || sig0 != b.win_sig || (fix_c && w_open < b.win_w);
         let (used, hit) = self.hybrid_lcg_run(secs);
         let sig1 = self.global_sig();
         let hit = hit || sig1 != sig0;
@@ -23812,6 +23830,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
         b.win_z = z2;
         b.win_lb = lb2;
         b.win_sig = sig1;
+        let _ = b;
+        if fix_c {
+            let w1 = self.lcg_open_weight(depth);
+            self.lcgb.as_mut().unwrap().win_w = w1;
+        }
+        let b = self.lcgb.as_ref().unwrap();
         if self.params.verbose {
             let fmt = |v: Option<f64>| v.map_or("-".to_string(), |v| format!("{v:.4}"));
             eprintln!(
