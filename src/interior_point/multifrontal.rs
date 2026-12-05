@@ -54,6 +54,12 @@ pub struct Multifrontal {
     pack_bw: usize,
     /// 逐次に処理する部分木で、子の更新行列を受けていない節点の更新行列を親の前線へ直接書く (試験用 `ENOMOTO_T_MF_DIRECT=1`)。
     direct: bool,
+    /// 子の更新行列を、親の前線 (先に用意しておく) へ子の順に足して、すぐ使い回しの置き場に戻す (`ENOMOTO_T_MF_STREAM`、
+    /// analysis/ipmprof_20261204 の 9 節)。子の更新行列を親が終わるまで積んでおかないので、作業領域の最大が小さい
+    /// (square41 の拡大系: 構造列の葉の更新行列が数万本同時に生きていた)。各要素に足す順 (元の値、子の順の更新行列) は
+    /// 積んでおく形と同じなので、因子はビットまで同じ。並列の部分 ([`Self::run`]) では、子は並列に分解し、足すのは子の順に
+    /// 1 本ずつ (先に終わった子は、順が来るまで待たせる)。
+    stream: bool,
     /// 直接書くのは、行の写像が連続な範囲がこれ以下のとき (`ENOMOTO_T_MF_DIRECT_RUNS`)。
     direct_runs: usize,
     /// 直接書くのは、下の行の数がこれ以上のとき (`ENOMOTO_T_MF_DIRECT_MIN_R`)。
@@ -217,6 +223,14 @@ const POOL_MIN: usize = 1 << 14;
 /// 書き込み先が互いに重ならないことが分かっている配列への生ポインタ (並列に別々の範囲へ書く)。
 #[derive(Clone, Copy)]
 struct SyncPtr(*mut f64);
+
+/// [`Multifrontal::commit`] の状態: 次に足す子の番号、先に終わって順を待つ子の更新行列、足す役がいるか、親の更新行列。
+struct Commit {
+    next: usize,
+    pending: std::collections::BTreeMap<usize, (usize, Option<Vec<f64>>)>,
+    busy: bool,
+    u: Option<Vec<f64>>,
+}
 unsafe impl Send for SyncPtr {}
 unsafe impl Sync for SyncPtr {}
 impl SyncPtr {
@@ -578,6 +592,7 @@ impl Multifrontal {
             signs: None,
             pack_bw: if tunable!("ENOMOTO_T_MF_PACKED", 1u8, u8) != 0 { tunable!("ENOMOTO_T_MF_PACK_BW", 128usize, usize).max(1) } else { 0 },
             direct: tunable!("ENOMOTO_T_MF_DIRECT", 0u8, u8) != 0,
+            stream: tunable!("ENOMOTO_T_MF_STREAM", 0u8, u8) != 0,
             direct_runs: tunable!("ENOMOTO_T_MF_DIRECT_RUNS", 4usize, usize),
             direct_min_r: tunable!("ENOMOTO_T_MF_DIRECT_MIN_R", 0usize, usize),
             chunk: tunable!("ENOMOTO_T_MF_CHUNK", 128usize, usize).max(1),
@@ -633,6 +648,18 @@ impl Multifrontal {
     /// [`trsm_rows`] の行のかたまりの大きさ (スレッドあたり 4 つ程度、32 行以上)。
     fn trsm_rows(&self, r: usize) -> usize {
         r.div_ceil(4 * rayon::current_num_threads()).max(32)
+    }
+
+    /// 試験用: 子の更新行列を親の前線へ子の順に足していくか (`ENOMOTO_T_MF_STREAM`)。
+    #[cfg(test)]
+    pub fn set_stream(&mut self, on: bool) {
+        self.stream = on;
+    }
+
+    /// 試験用: 因子の値 (直近の分解)。
+    #[cfg(test)]
+    pub fn factor_values(&self) -> &[f64] {
+        &self.l
     }
 
     /// 試験用: 大きな前線の三角行列の解法と L のかたまりの 0 埋めを並列に行うか。
@@ -737,9 +764,23 @@ impl Multifrontal {
             }
         }
         let bottom = *chain.last().unwrap();
-        let ups: Vec<(usize, Vec<f64>)> = self.children[bottom].par_iter().filter_map(|&c| self.run(c, values, reg, lp, ok).map(|u| (c, u))).collect();
-        self.prepare(bottom, values, lp);
-        let mut u = self.finish(bottom, ups, None, None, reg, lp, ok);
+        let mut u = if self.stream {
+            // 親の前線を先に用意し、子の更新行列を子の順に足していく ([`Self::commit`])
+            self.prepare(bottom, values, lp);
+            let mut ub: Option<Vec<f64>> = None;
+            self.ensure_u(bottom, &mut ub);
+            let st = std::sync::Mutex::new(Commit { next: 0, pending: std::collections::BTreeMap::new(), busy: false, u: ub });
+            self.children[bottom].par_iter().enumerate().for_each(|(i, &c)| {
+                let v = self.run(c, values, reg, lp, ok);
+                self.commit(bottom, &st, i, c, v, lp);
+            });
+            let ub = st.into_inner().unwrap().u;
+            self.finish(bottom, Vec::new(), ub, None, reg, lp, ok)
+        } else {
+            let ups: Vec<(usize, Vec<f64>)> = self.children[bottom].par_iter().filter_map(|&c| self.run(c, values, reg, lp, ok).map(|u| (c, u))).collect();
+            self.prepare(bottom, values, lp);
+            self.finish(bottom, ups, None, None, reg, lp, ok)
+        };
         for w in (0..chain.len() - 1).rev() {
             let node = chain[w];
             self.prepare(node, values, lp);
@@ -747,6 +788,34 @@ impl Multifrontal {
             u = self.finish(node, ups, None, None, reg, lp, ok);
         }
         u
+    }
+
+    /// `ENOMOTO_T_MF_STREAM` の並列の部分: 親 `p` の `i` 番目の子 `c` の更新行列 `v` を受け取り、子の順で次の番のものから
+    /// 親の前線へ足す。足す役は同時に 1 本だけ (`busy`) で、足している間は錠を離す (足すときの rayon の並列の中で、ほかの子の
+    /// 仕事を拾ってここへ戻ってきても、待たせるだけで行き詰まらない)。
+    fn commit(&self, p: usize, st: &std::sync::Mutex<Commit>, i: usize, c: usize, v: Option<Vec<f64>>, lp: SyncPtr) {
+        let mut g = st.lock().unwrap();
+        g.pending.insert(i, (c, v));
+        if g.busy {
+            return;
+        }
+        g.busy = true;
+        loop {
+            let next = g.next;
+            let Some((c, v)) = g.pending.remove(&next) else {
+                g.busy = false;
+                return;
+            };
+            g.next += 1;
+            let mut u = g.u.take();
+            drop(g);
+            if let Some(v) = v {
+                self.extend_add(p, &mut u, lp, c, &v);
+                self.give_back(v);
+            }
+            g = st.lock().unwrap();
+            g.u = u;
+        }
     }
 
     /// 部分木 `s` を後順で逐次に分解し、`s` の更新行列を返す (根なら `None`)。`direct` なら子は終わった時に更新行列を
@@ -788,6 +857,19 @@ impl Multifrontal {
                     let pn = p.node;
                     let res = self.finish(e.node, e.ups, e.u, Some((pn, &mut p.u)), reg, lp, ok);
                     debug_assert!(res.is_none());
+                }
+                Some(p) if self.stream => {
+                    // 親の前線を先に用意し、子が終わるたびに更新行列を足して使い回しの置き場に戻す (子の順は積む形と同じ)
+                    if !p.prepared {
+                        self.prepare(p.node, values, lp);
+                        p.prepared = true;
+                        self.ensure_u(p.node, &mut p.u);
+                    }
+                    if let Some(v) = self.finish(e.node, e.ups, e.u, None, reg, lp, ok) {
+                        let pn = p.node;
+                        self.extend_add(pn, &mut p.u, lp, e.node, &v);
+                        self.give_back(v);
+                    }
                 }
                 Some(p) => {
                     if let Some(v) = self.finish(e.node, e.ups, e.u, None, reg, lp, ok) {

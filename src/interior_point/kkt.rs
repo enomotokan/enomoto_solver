@@ -2345,6 +2345,26 @@ mod mf_variants {
             }
         }
         assert_eq!(n_cases, 3 * 4 * 2 * 3 * 2);
+        // 子の更新行列を親の前線へ子の順に足していく版 (`ENOMOTO_T_MF_STREAM`): 積んでおく版と因子がビットまで同じ
+        // (並列の部分・逐次の部分・その混ざり、台形・正方形、2 回目の分解 (使い回した配列) でも)。
+        for pack_bw in [0usize, 5, 64] {
+            for (par_flops, seq_flops) in [(5e7, 2e6), (0.0, 0.0), (0.0, 1e4)] {
+                for seq in [false, true] {
+                    let mut a = make();
+                    a.set_variant(pack_bw, false, 0, 128, par_flops, seq_flops);
+                    let mut b = make();
+                    b.set_variant(pack_bw, false, 0, 128, par_flops, seq_flops);
+                    b.set_stream(true);
+                    for rep in 0..2 {
+                        let xa = solve(&mut a, seq);
+                        let xb = solve(&mut b, seq);
+                        let same = a.factor_values().iter().zip(b.factor_values()).all(|(u, v)| u.to_bits() == v.to_bits());
+                        assert!(same && a.factor_values().len() == b.factor_values().len(), "stream pack_bw={pack_bw} par={par_flops} seq_flops={seq_flops} seq={seq} rep={rep}: factor differs");
+                        assert!(xa.iter().zip(&xb).all(|(u, v)| u.to_bits() == v.to_bits()), "stream: solution differs");
+                    }
+                }
+            }
+        }
         // 大きな前線の三角行列の解法を行のかたまりごとに並列に・L のかたまりの 0 埋めを並列に。
         for pack_bw in [0usize, 64] {
             for seq in [false, true] {
