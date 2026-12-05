@@ -2888,12 +2888,12 @@ pub(crate) fn solve_problem(p: &MipProblem, params: MipParams, use_presolve: boo
     }
     let t0 = std::time::Instant::now();
     let mut r = solve_problem_inner(p, params, use_presolve);
-    // 試作 `ENOMOTO_MIP_LCGSHARE` の診断 (analysis/lcg_20261202 の 36 節): LCG の秒・当たりと、木から渡した数・LCG で効いた数
+    // 試作 `ENOMOTO_MIP_LCGSHARE` の診断 (analysis/lcg_20261202 の 29 節): LCG の秒・当たりと、木から渡した数・LCG で効いた数
     if outer && hybrid::lcgshare_diag() {
         let v: Vec<u64> = hybrid::LCGSHARE_STATS.iter().map(|a| a.load(std::sync::atomic::Ordering::Relaxed)).collect();
         eprintln!(
-            "LCGSHARE: lcg_secs {:.2} pulls {} hits {} clauses_in {} resets {} rows_in {} clause_conf {} clause_tight {} row_conf {} row_tight {}",
-            v[0] as f64 / 1000.0, v[1], v[2], v[3], v[4], v[5], v[6], v[7], v[8], v[9]
+            "LCGSHARE: lcg_secs {:.2} pulls {} hits {} clauses_in {} resets {} rows_in {} clause_conf {} clause_tight {} row_conf {} row_tight {} lcg_conflicts {} lcg_closed {} obj_conf {} obj_tight {}",
+            v[0] as f64 / 1000.0, v[1], v[2], v[3], v[4], v[5], v[6], v[7], v[8], v[9], v[10], v[11], v[12], v[13]
         );
     }
     // `ENOMOTO_MIP_TREEFAST_CHECK` (analysis/effaudit_20261204): 新旧の形の食い違いの数 (一番外の求解の終わりに)
@@ -3459,8 +3459,26 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
                 }
                 skip
             };
+            // 試作 `ENOMOTO_MIP_PREMARG` の `s` (既定オフ、analysis/regress_20261205/kasai.md): `g` でかけ直しを飛ばすときも、疎化で 1 列以下に縮んだ行は
+            // 境界に換えて消した疎化の後の問題を使う (かけ直しのうち、行の数だけで決まる安い部分。kasai は 462 行がこれで消え、根の LP が 1652 → 1190 行)
+            let unit = if pm_skip && premarg('s') && el > 0 && scaling.d.iter().all(|&d| d == 1.0) { sparsify_unit_rows(&col_lo, &col_up, &is_int, &rows, &row_lo, &row_up) } else { None };
             if k == 0 || !use_it || pm_skip {
-                Some(Presolved::Reduced { prob, postsolve, scaling })
+                match unit {
+                    Some((lo2, up2, keep)) => {
+                        let nk = keep.iter().filter(|&&b| !b).count();
+                        let (rows2, rlo2, rup2): (Vec<_>, Vec<_>, Vec<_>) = (0..rows.len()).filter(|&i| keep[i]).map(|i| (rows[i].clone(), row_lo[i], row_up[i])).fold((Vec::new(), Vec::new(), Vec::new()), |mut a, (r, l, u)| {
+                            a.0.push(r);
+                            a.1.push(l);
+                            a.2.push(u);
+                            a
+                        });
+                        if params.verbose {
+                            eprintln!("MIP: presolve: PREMARG s: dropped {nk} rows shrunk to at most one column by the sparsify (as column bounds) without the re-presolve");
+                        }
+                        Some(Presolved::Reduced { prob: MipProblem::from_rows(lo2, up2, cost, offset, sense_sign, is_int, rows2, rlo2, rup2), postsolve, scaling })
+                    }
+                    None => Some(Presolved::Reduced { prob, postsolve, scaling }),
+                }
             } else {
                 let q = MipProblem::from_rows(col_lo, col_up, cost, offset, sense_sign, is_int, rows, row_lo, row_up);
                 SPARSIFY_REPRESOLVING.with(|f| f.set(true));
@@ -10579,6 +10597,52 @@ pub(crate) fn probrep_on() -> bool {
 /// 根拠は限界の効率: 成果 0 の段の効率は 0 で、前処理のどの段の効率よりも低い。行の書き直し・列の範囲の狭まりで新しく見つかる分は
 /// あり得るが、かけ直しのきっかけ (疎化で 1〜120 行、固定 0〜13 列) は小さく、段の手間 (supportcase6 でプロービング 7 秒・支配 2 秒) に見合わない。
 /// 新しい閾値は置かない (判定は「成果 0」と「狭めたか」の真偽だけ)。再スタートの前処理には使わない (カットの行で含意が増える。probrep の 2 節)
+/// 試作 `ENOMOTO_MIP_PREMARG` の `s`: 疎化の後の行のうち、非零が 1 本以下の行を列の境界に換える。返り値は (下限, 上限, 残す行の印)。
+/// 非零 0 の行が破れる・境界が交差する (許容誤差 [`domain::FEASTOL`] を越えて) なら `None` (前の形 = 疎化する前の問題を使う)。
+/// 整数列の境界は許容誤差の内で切り上げ・切り捨てる ([`domain::Domain::tighten_lower`] と同じ丸め)
+fn sparsify_unit_rows(col_lo: &[f64], col_up: &[f64], is_int: &[bool], rows: &[Vec<(usize, f64)>], row_lo: &[f64], row_up: &[f64]) -> Option<(Vec<f64>, Vec<f64>, Vec<bool>)> {
+    let tol = domain::FEASTOL;
+    let (mut lo, mut up) = (col_lo.to_vec(), col_up.to_vec());
+    let mut keep = vec![true; rows.len()];
+    for (i, r) in rows.iter().enumerate() {
+        let nz: Vec<&(usize, f64)> = r.iter().filter(|e| e.1 != 0.0).collect();
+        match nz.len() {
+            0 => {
+                if row_lo[i] > tol || row_up[i] < -tol {
+                    return None;
+                }
+                keep[i] = false;
+            }
+            1 => {
+                let (j, a) = *nz[0];
+                let (mut l, mut u) = (row_lo[i] / a, row_up[i] / a);
+                if a < 0.0 {
+                    std::mem::swap(&mut l, &mut u);
+                }
+                if is_int[j] {
+                    l = (l - tol).ceil();
+                    u = (u + tol).floor();
+                }
+                if l > lo[j] {
+                    lo[j] = l;
+                }
+                if u < up[j] {
+                    up[j] = u;
+                }
+                if lo[j] > up[j] + tol {
+                    return None;
+                }
+                if lo[j] > up[j] {
+                    up[j] = lo[j];
+                }
+                keep[i] = false;
+            }
+            _ => {}
+        }
+    }
+    Some((lo, up, keep))
+}
+
 pub(crate) fn premarg(c: char) -> bool {
     env_def!("ENOMOTO_MIP_PREMARG", "rdg").is_some_and(|v| v.contains(c))
 }

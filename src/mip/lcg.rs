@@ -418,6 +418,8 @@ pub struct Engine {
     rows_all: bool,
     /// 試作 `ENOMOTO_MIP_LCGSHARE`: 木から受け取った行が [矛盾 (刈った), 境界を締めた数] に使われた回数
     pub row_stats: [u64; 2],
+    /// 診断 `ENOMOTO_MIP_LCGSHARE_DIAG`: 目的と打ち切りの行の伝播が [矛盾した回数, 境界を締めた数]
+    pub obj_stats: [u64; 2],
     /// 試作 `LCGSYM` の対称性 ([`SymLex`]、[`Engine::set_symmetry`])。なければ使わない
     sym: Option<Box<SymLex>>,
     /// 試作 `LCGSYM`: 印付きの学んだ節 (約束に頼る。探索役の中だけで使い、木には渡さない)
@@ -466,6 +468,7 @@ impl Engine {
             row_cols: std::sync::Arc::new(Vec::new()),
             rows_all: false,
             row_stats: [0; 2],
+            obj_stats: [0; 2],
             sym: None,
             spool: LitConflictPool::new_with(n, 10_000, true, true),
             ipool: LitConflictPool::new_with(n, 10_000, true, true),
@@ -506,9 +509,7 @@ impl Engine {
     /// 試作 `ENOMOTO_MIP_LCGSHARE` の `b`: 写しの始めを、木の根の定義域 `dom` (大域的な境界で伝播し直したもの) に置き直す。学んだ節・活動度・
     /// phase・打ち切り値・受け取った行は残し、決定・表は捨てる。伝播は記録の始めから流し直す
     pub fn reset_domain(&mut self, p: &MipProblem, dom: &Domain) {
-        // 試作 `LCGSYM` の対称性があるときは置き直さない (新しい始めの定義域が生成元で変わらないかの確かめ直しと、約束に頼る節 `spool` の
-        // 捨て方を Gm3w の側で足すまでの仮の守り。変わる生成元が残ると、閉じたの判定が正しくなくなりうる)
-        if self.closed || self.d.is_none() || self.sym.is_some() {
+        if self.closed || self.d.is_none() {
             return;
         }
         let old = self.d.take().unwrap();
@@ -525,6 +526,8 @@ impl Engine {
         self.under = false;
         self.rows_all = true;
         self.d = Some(d);
+        // 試作 `LCGSYM`: 新しい始めの定義域を変える生成元を外し、外れたら約束に頼る節を捨てる (対称性がなければ何もしない)
+        self.recheck_symmetry(p);
     }
 
     /// 試作 `ENOMOTO_MIP_LCGSHARE` の `p`: 木の双対証明の行 (大域的に正しいもの。係数, 定数, 目的の証明か) を、伝播の行として置き直す
@@ -550,6 +553,11 @@ impl Engine {
     /// 試作 `ENOMOTO_MIP_LCGSHARE`: 木から受け取った節が [矛盾, 締め付け] に使われた回数
     pub fn imported_clause_uses(&self) -> [u64; 2] {
         self.pool.imported_uses()
+    }
+
+    /// 診断 `ENOMOTO_MIP_LCGSHARE_DIAG`: 通算の衝突の数
+    pub fn total_conflicts(&self) -> u64 {
+        self.conflicts
     }
 
     /// 閉じたか
@@ -841,8 +849,12 @@ impl Engine {
                 }
                 if u.is_finite() && !prm.obj.is_empty() {
                     match d.tighten_le_row(p, prm.obj.iter().copied(), u, 0.0, false, |dd| dd.set_obj_tag()) {
-                        LeRowTighten::Infeasible => break 'prop Some(Start::Obj(u)),
-                        LeRowTighten::Done(_) | LeRowTighten::Skip => {}
+                        LeRowTighten::Infeasible => {
+                            self.obj_stats[0] += 1;
+                            break 'prop Some(Start::Obj(u));
+                        }
+                        LeRowTighten::Done(nn) => self.obj_stats[1] += nn as u64,
+                        LeRowTighten::Skip => {}
                     }
                     d.set_external(false);
                     if d.infeasible {

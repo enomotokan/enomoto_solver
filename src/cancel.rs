@@ -56,6 +56,10 @@ struct Baton {
     /// (どちらも結論を出せなければ内点法に切り替える、尺度の比べのない G5SEQ と同じ形)。今は側 0 に上限がなく、chromaticindex512-7 の
     /// 1 スレッドでは尺度つきの写しが行き詰まった (13888 反復で Error) 後、尺度なしが 45617 反復 (128 秒) まで続いていた
     cap_after_fail: bool,
+    /// `ENOMOTO_MIP_G5SEQ_SCALE_CAP=f` (試作、既定では使わない。analysis/regress_20261205/triptim1.md): 上限 `head` を、相手の側が結論なしで
+    /// 終わった (Error など) 後だけ掛ける (今の版の chromaticindex512-7 では尺度つきの写しが早く行き詰まらないので、`0` と同じ道になる)。今の `1` は失敗がなくても両方を `head` で止め、triptim1 の 1 スレッドでは尺度なしが 151170 反復・
+    /// 206 秒で解いていた根の LP (端数 2 本の頂点) が 22912 反復で止められ、内点法 + クロスオーバーの端数 599 本の頂点に移って 600 秒で解けなくなった
+    cap_only_after_fail: bool,
 }
 
 impl IterRace {
@@ -73,6 +77,7 @@ impl IterRace {
             cv: std::sync::Condvar::new(),
             passed: AtomicBool::new(false),
             cap_after_fail: env_def!("ENOMOTO_MIP_G5SEQ_SCALE_CAP", "1").is_some(),
+            cap_only_after_fail: env_def!("ENOMOTO_MIP_G5SEQ_SCALE_CAP", "1") == Some("f"),
         };
         Arc::new(IterRace { done: [std::sync::atomic::AtomicU64::new(u64::MAX), std::sync::atomic::AtomicU64::new(u64::MAX)], stopped: [AtomicBool::new(false), AtomicBool::new(false)], baton: Some(b) })
     }
@@ -92,7 +97,9 @@ impl IterRace {
             }
             // `ENOMOTO_MIP_G5SEQ_SCALE_CAP`: どちらの側も `head` (G5SEQ の上限) を越えたら止める (番を渡すのはその前)。両方とも結論を出せなければ
             // 呼び出し側 ([`crate::simplex::mip_lp`] の `seq_scale_race`) が内点法 + クロスオーバーに切り替える
-            if b.cap_after_fail && it > b.head {
+            // `f`: 相手の側が結論なしで終わった後だけ (相手がまだ動いているか、結論を出したときは掛けない)
+            let other_failed = !b.alive[o].load(Ordering::Acquire) && self.done[o].load(Ordering::Acquire) == u64::MAX;
+            if b.cap_after_fail && it > b.head && (!b.cap_only_after_fail || other_failed) {
                 self.stopped[side].store(true, Ordering::Release);
                 return true;
             }
