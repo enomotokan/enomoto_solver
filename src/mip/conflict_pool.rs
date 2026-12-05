@@ -193,7 +193,7 @@ pub struct LitConflictPool {
     span: Vec<(u32, u32)>,
     /// 写しを使うか (作ったときの `c` の値)
     flat_on: bool,
-    /// 試作 `ENOMOTO_MIP_LCGSHARE` (analysis/lcg_20261202 の新しい節): 足した衝突の通し番号 (1 から) と、枠ごとのその番号 ([`Self::since`])
+    /// 試作 `ENOMOTO_MIP_LCGSHARE` (analysis/lcg_20261202 の 29 節): 足した衝突の通し番号 (1 から) と、枠ごとのその番号 ([`Self::since`])
     seq: u64,
     slot_seq: Vec<u64>,
 }

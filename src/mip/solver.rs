@@ -10911,10 +10911,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 out.max_step
             );
         }
-        if self.params.verbose && super::hybrid::lcgsym('*') && out.sym != [0; 7] {
+        if self.params.verbose && super::hybrid::lcgsym('*') && out.sym != [0; 10] {
             eprintln!(
-                "MIP: LCGSYM: lex tightenings {} lex conflicts {} marked clauses {} image clauses {} pi {} image tightenings {} image conflicts {}; tree: image clauses passed {} used {} ({:?})",
-                out.sym[0], out.sym[1], out.sym[2], out.sym[3], out.sym[4], out.sym[5], out.sym[6], self.lit_conflicts.img_stats[0], self.lit_conflicts.img_stats[1], out.end
+                "MIP: LCGSYM: lex tightenings {} lex conflicts {} marked clauses {} image clauses {} pi {} image tightenings {} image conflicts {}; second analyses {} ({:.3}s) analysis {:.3}s; tree: image clauses passed {} used {}, LCG clauses passed {} used {} ({:?})",
+                out.sym[0], out.sym[1], out.sym[2], out.sym[3], out.sym[4], out.sym[5], out.sym[6], out.sym[7], out.sym[8] as f64 * 1e-6, out.sym[9] as f64 * 1e-6,
+                self.lit_conflicts.img_stats[0], self.lit_conflicts.img_stats[1], self.lit_conflicts.lcg_stats[2], self.lit_conflicts.lcg_used_n, out.end
             );
         }
         (under, out)
@@ -10931,9 +10932,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if super::hybrid::lcgsym('*') && !self.params.submip && self.pool_tid == 0 {
             let gens = super::SYM_ALL_GENS.with(|t| t.borrow().clone()).unwrap_or_default();
             if let Some(eng) = self.hy_lcg.as_mut() {
-                let k = eng.set_symmetry(self.p, &gens, super::hybrid::lcgsym('l'), super::hybrid::lcgsym('i'), super::hybrid::lcgsym('f'));
+                let k = eng.set_symmetry(self.p, &gens, super::hybrid::lcgsym('l'), super::hybrid::lcgsym('i'), super::hybrid::lcgsym('f'), super::hybrid::lcgsym('d'));
                 if self.params.verbose {
-                    eprintln!("MIP: LCGSYM: the global LCG uses {k} of {} generators (lex {}, images {}, leaf {})", gens.len(), super::hybrid::lcgsym('l'), super::hybrid::lcgsym('i'), super::hybrid::lcgsym('f'));
+                    eprintln!("MIP: LCGSYM: the global LCG uses {k} of {} generators (lex {}, images {}, leaf {}, dual {})", gens.len(), super::hybrid::lcgsym('l'), super::hybrid::lcgsym('i'), super::hybrid::lcgsym('f'), super::hybrid::lcgsym('d'));
                 }
             }
         }
@@ -11012,6 +11013,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
             st[7].store(u[1], Relaxed);
             st[8].store(eng.row_stats[0], Relaxed);
             st[9].store(eng.row_stats[1], Relaxed);
+            st[10].store(eng.total_conflicts(), Relaxed);
+            st[11].store(u64::from(eng.closed()), Relaxed);
+            st[12].store(eng.obj_stats[0], Relaxed);
+            st[13].store(eng.obj_stats[1], Relaxed);
         }
         self.hy_lcg = Some(eng);
         // 当たり: この腕が自分で出した成果だけ (暫定解の改善・閉じた = 実行不能・打ち切り値より良い解なしの証明)。
