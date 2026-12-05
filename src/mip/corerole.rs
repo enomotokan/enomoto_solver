@@ -349,7 +349,8 @@ impl CoreRole {
                 out.sats += 1;
             }
             match u {
-                Under::Budget => break,
+                // `Cube` は試作 `LCGNODE` の形だけで返る (ここでは cube の戻し方を選ばない)
+                Under::Budget | Under::Cube(_) => break,
                 Under::Unsat { core, cutoff } => {
                     self.on_core(&core, cutoff);
                     out.cores += 1;
