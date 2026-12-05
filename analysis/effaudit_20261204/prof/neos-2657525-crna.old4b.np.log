@@ -1,0 +1,64 @@
+HNFPRE: round 0 eq 168 int_eq 168 rat_skip 0 comps 39 done 39 gave_up 0 cols 405 rank 169 fixes 0 congs 0 (gen 0, tighten 0, max_mod 0) infeasible false (0.000s) gave_up_why 0/0/0
+HNFPRE: round 0 tightened 0 columns
+MIP: ROWDOM: 0 dominated sides of 255 rows (0 rows dropped, 0 ranged rows lose one side), 97 pairs compared (0.000s)
+MIP: MEMCAP: tid 2 limit 12642 MB peak rss 237 MB level-reads 0/0/0 first-at 0.0/0.0/0.0 s; strips 0 local dse 0 basis 0 pool dse 0 basis 0 siblu 0
+MIP: MEMCAP: tid 3 limit 12642 MB peak rss 237 MB level-reads 0/0/0 first-at 0.0/0.0/0.0 s; strips 0 local dse 0 basis 0 pool dse 0 basis 0 siblu 0
+MIP: MEMCAP: tid 1 limit 12642 MB peak rss 237 MB level-reads 0/0/0 first-at 0.0/0.0/0.0 s; strips 0 local dse 0 basis 0 pool dse 0 basis 0 siblu 0
+HNFPRE: round 0 eq 168 int_eq 168 rat_skip 0 comps 39 done 39 gave_up 0 cols 405 rank 169 fixes 0 congs 0 (gen 0, tighten 0, max_mod 0) infeasible false (0.000s) gave_up_why 0/0/0
+HNFPRE: round 0 tightened 0 columns
+MIP: ROWDOM: 2 dominated sides of 332 rows (2 rows dropped, 0 ranged rows lose one side), 1069 pairs compared (0.000s)
+MIP: MEMCAP: tid 0 limit 12642 MB peak rss 262 MB level-reads 0/0/0 first-at 0.0/0.0/0.0 s; strips 0 local dse 0 basis 0 pool dse 0 basis 0 siblu 0
+MIP: MEMCAP: tid 2 limit 12642 MB peak rss 262 MB level-reads 0/0/0 first-at 0.0/0.0/0.0 s; strips 0 local dse 0 basis 0 pool dse 0 basis 0 siblu 0
+MIP: MEMCAP: tid 3 limit 12642 MB peak rss 262 MB level-reads 0/0/0 first-at 0.0/0.0/0.0 s; strips 0 local dse 0 basis 0 pool dse 0 basis 0 siblu 0
+MIP: MEMCAP: tid 1 limit 12642 MB peak rss 262 MB level-reads 0/0/0 first-at 0.0/0.0/0.0 s; strips 0 local dse 0 basis 0 pool dse 0 basis 0 siblu 0
+MIP: RCSTRONG: knapsack row (all threads, cumulative): calls 365473, pruned 669, tightened 276751, built 28 (mean length 15.0)
+MIP: RCSTRONG: knapsack row (all threads, cumulative): calls 365473, pruned 669, tightened 276751, built 28 (mean length 15.0)
+NODEPROF time m_prop              887.4 ms      49450
+NODEPROF time m_pobj               76.6 ms      49450
+NODEPROF time p_enter            1256.0 ms      96048
+NODEPROF time m_pdual              16.5 ms      49450
+NODEPROF time m_plit             5502.1 ms      49450
+NODEPROF time m_proof            3020.9 ms      49450
+NODEPROF time m_sync              159.1 ms      29220
+NODEPROF time nl_start           1493.8 ms      32519
+NODEPROF time nl_pre               32.3 ms      32519
+NODEPROF time nl_post           26422.8 ms      32519
+NODEPROF time m_lpstat             25.8 ms      30715
+NODEPROF time m_frac              538.8 ms      30516
+NODEPROF time r_pre                11.5 ms      30516
+NODEPROF time r_basis              12.4 ms      30516
+NODEPROF time r_d                  55.6 ms      30516
+NODEPROF time m_redcost            97.8 ms      29492
+NODEPROF time m_round             374.9 ms      26729
+NODEPROF time m_heur             3405.5 ms      26729
+NODEPROF time m_dive              123.3 ms      29491
+NODEPROF time m_pool               53.0 ms      27122
+NODEPROF time m_sb               1849.6 ms      27122
+NODEPROF time m_endlp             287.2 ms      29219
+NODEPROF time m_child             526.2 ms      27038
+NODEPROF time m_pop              2423.8 ms      49449
+NODEPROF time p_refresh           497.0 ms      95916
+NODEPROF time p_delta            1091.3 ms      95916
+NODEPROF time p_scan             8559.4 ms      95916
+NODEPROF time p_rowprop           372.5 ms      46542
+NODEPROF time r_fix                68.6 ms      10186
+NODEPROF time r_prop               39.8 ms      10013
+NODEPROF time r_sync                6.5 ms      10013
+NODEPROF time p_other               6.0 ms      10735
+NODEPROF time p_conflict          360.8 ms      10735
+NODEPROF count dom_undo            32244       12409737
+NODEPROF count dom_undo_nnz        32244       43689222
+NODEPROF count lp_rebuild           5320       11424922
+NODEPROF count cl_chk              80194       47372076
+NODEPROF count cl_live_lits        80194     2488767068
+NODEPROF count cl_lits             61791      218541548
+NODEPROF count cl_chg              61791        6458745
+NODEPROF count pf_scan             95916       69643799
+NODEPROF count pf_zero             95916         142926
+NODEPROF count pf_pool             95916      121437854
+NODEPROF count pf_pass             95916         212032
+NODEPROF count pf_exam             95916      103778846
+NODEPROF count pf_loop             95916       64659110
+NODEPROF count pf_coef             95916      970050084
+NODEPROF count pf_try              95916        2408226
+RESULT {"status": "time_limit", "objective": 1.810748, "nodes": 60582, "lp_iterations": 1377134, "wall": 60.0090960360003}

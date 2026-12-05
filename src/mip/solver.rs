@@ -41,6 +41,34 @@ fn proof_min_activity(coefs: &[(usize, f64)], lo: &[f64], up: &[f64]) -> (f64, u
 }
 
 /// 診断用の区間計時 (`ENOMOTO_MIP_XPROF`)。
+/// `ENOMOTO_MIP_TREEFAST` (2026-12-05 に既定化、analysis/effaudit_20261204/tree.md 6 節): 木のノードの処理を、結果 (道筋) を変えずに速くする直し。
+/// 部品を文字で選ぶ (既定 `pcrbz`、`0`・`off` で全部前の形、一部の文字だけ書けばその部品だけ):
+/// - `p`: 双対証明の係数の輪を、証明ごとの整数列の max |a|·幅 の上界 (`ProofHot::thr`) が余裕以下なら飛ばす ([`Solver::apply_dual_proofs`])
+/// - `c`: 衝突の節のリテラルを 1 本の平たい配列に詰め、列の索引の古い項目を早く詰める ([`super::conflict_pool::ConflictPool`])
+/// - `r`: 双対証明の基準の取り直しで、列の索引と根の境界の配列を使い回す
+/// - `b`: 定義域を戻すとき、行を伝播の待ち行列に積まない (戻しの終わりで待ち行列は全部捨てる) ([`super::domain::Domain::backtrack_to`])
+/// - `z`: 毎ノードの ZI round の作業用の配列を使い回す
+pub(crate) fn treefast(c: char) -> bool {
+    env_def!("ENOMOTO_MIP_TREEFAST", "pcrbz").is_some_and(|v| v.contains(c))
+}
+
+/// `ENOMOTO_MIP_TREEFAST` の確かめの口 `ENOMOTO_MIP_TREEFAST_CHECK` (既定オフ): 新しい形と前の形を両方計算して比べ、違えば
+/// [`treefast_mismatch`] で標準エラーに出す (`p`: 飛ばす証明でも輪を回し、締め付けが出ないことを見る。`c`: 前の形の節の写しで同じ結果か)
+pub(crate) fn treefast_check() -> bool {
+    env_str!("ENOMOTO_MIP_TREEFAST_CHECK").is_some()
+}
+
+/// `ENOMOTO_MIP_TREEFAST_CHECK` で見つけた食い違いの数
+pub(crate) static TREEFAST_MISMATCH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// `ENOMOTO_MIP_TREEFAST_CHECK` の食い違いを数え、最初の 20 回は中身を標準エラーに出す
+pub(crate) fn treefast_mismatch(part: &str, msg: &str) {
+    let n = TREEFAST_MISMATCH.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    if n < 20 {
+        eprintln!("TREEFAST_CHECK mismatch [{part}]: {msg}");
+    }
+}
+
 /// 同じ印を診断 `ENOMOTO_MIP_NODEPROF` ([`super::nodeprof`]、外側の求解だけの区間計時) にも足す。
 fn xp(label: &'static str) {
     crate::simplex::slope_intercept_dual::xprof(label);
@@ -3440,7 +3468,7 @@ struct ParsbSpec {
 }
 
 /// 双対証明ごとの、差分の更新と走査でよく読み書きする値 ([`Solver::proof_absorb`])。
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy)]
 struct ProofHot {
     /// 最小活動量の差分 (基準から今の境界まで) の有限な部分と、無限の項の数の差
     d: f64,
@@ -3449,6 +3477,15 @@ struct ProofHot {
     mark: u32,
     /// 調べる列 (`proof_touched`) に入れたか
     touched: bool,
+    /// `ENOMOTO_MIP_TREEFAST` の `p` ([`treefast`]): 整数列の max |a_j|·(u_j − l_j) の上界。u・l は差分に反映済みの境界 (`proof_val_*`、今の定義域を
+    /// 含む)。余裕がこれ以上なら係数の輪で締まる列はない。境界が広がると [`Solver::proof_absorb`] で上げ、輪を回すと下げる。無限大は「知らない」
+    thr: f64,
+}
+
+impl Default for ProofHot {
+    fn default() -> Self {
+        ProofHot { d: 0.0, dinf: 0, mark: 0, touched: false, thr: f64::INFINITY }
+    }
 }
 
 /// 双対証明・衝突制約のプールの行の状態。
@@ -27606,7 +27643,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 }
             }
             let k = self.dual_proofs.len();
-            self.proof_hot.push(ProofHot { d: e.0, dinf: e.1, mark: 0, touched: false });
+            // 上界は基準の境界での max |a|·幅 (今の境界は基準の境界の中)
+            self.proof_hot.push(ProofHot { d: e.0, dinf: e.1, mark: 0, touched: false, thr: base.2 });
             if e != (0.0, 0) {
                 self.proof_hot[k].touched = true;
                 self.proof_touched.push(k);
@@ -30108,10 +30146,27 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 基準 (根の状態の境界での最小活動量) を取り直す: 最初と、ノード 200 個ごと (根の境界は締まるだけなので
         // 古い基準でも見積もりは真の最小活動量以下で正しい。取り直すと見積もりが強くなる)
         if self.proof_snap.is_none() || self.nodes >= self.proof_snap_nodes + 200 || self.prune_limit() < self.proof_snap_limit || env_str!("ENOMOTO_MIP_PROOF_FULL_SCAN").is_some() {
-            let (lo, up) = self.dom.root_bounds();
-            self.proof_base = self.dual_proofs.iter().map(|(c, _, _)| proof_min_activity(c, &lo, &up)).collect();
+            // `ENOMOTO_MIP_TREEFAST` の `r`: 根の境界・基準・列の索引の配列を作り直さずに使い回す (中身は同じ)
+            let tf_r = treefast('r');
+            let (lo, up) = if tf_r {
+                let (mut lo, mut up) = self.proof_snap.take().unwrap_or_default();
+                self.dom.root_bounds_into(&mut lo, &mut up);
+                (lo, up)
+            } else {
+                self.dom.root_bounds()
+            };
+            if tf_r {
+                self.proof_base.clear();
+                self.proof_base.extend(self.dual_proofs.iter().map(|(c, _, _)| proof_min_activity(c, &lo, &up)));
+            } else {
+                self.proof_base = self.dual_proofs.iter().map(|(c, _, _)| proof_min_activity(c, &lo, &up)).collect();
+            }
             crate::ticks::add(crate::ticks::PROP, self.dual_proofs.iter().map(|(c, _, _)| 2 * c.len() as u64).sum::<u64>() + p.n as u64);
-            self.proof_col_index = [vec![Vec::new(); p.n], vec![Vec::new(); p.n]];
+            if tf_r && self.proof_col_index[0].len() == p.n && self.proof_col_index[1].len() == p.n {
+                self.proof_col_index.iter_mut().flatten().for_each(|v| v.clear());
+            } else {
+                self.proof_col_index = [vec![Vec::new(); p.n], vec![Vec::new(); p.n]];
+            }
             for (k, (c, _, _)) in self.dual_proofs.iter().enumerate() {
                 let id = self.proof_first_id + k as u64;
                 for &(j, a) in c {
@@ -30141,6 +30196,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
             // (印 `mark` も 0 に戻す。呼び出しの番号は 0 にならないので、前の印と同じ意味)
             self.proof_hot.clear();
             self.proof_hot.resize(npool, ProofHot::default());
+            // `ENOMOTO_MIP_TREEFAST` の `p`: 上界は基準の境界での max |a|·幅 (差分に反映する境界は基準の境界から始める)
+            for (h, b) in self.proof_hot.iter_mut().zip(self.proof_base.iter()) {
+                h.thr = b.2;
+            }
             self.proof_touched.clear();
             crate::simplex::slope_intercept_dual::xcount("c_dirty");
             self.proof_dirty = false;
@@ -30187,6 +30246,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let obj_lim = self.prune_limit() - self.p.offset;
         // 診断 `ENOMOTO_MIP_NODEPROF`: [回した輪, 調べた証明 (輪の和), 係数の輪に入った証明, 見た係数, 締めを試した数]
         let npc = super::nodeprof::on();
+        // `ENOMOTO_MIP_TREEFAST` の `p` (全部の証明を調べる `PROOF_FULL_SCAN` では差分を使わないので使わない) と確かめの口
+        let tf_p = !full && treefast('p');
+        let tf_check = tf_p && treefast_check();
+
         let mut nc = [0u64; 5];
         for pass in 0..8 {
             nc[0] += 1;
@@ -30250,15 +30313,28 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 if !full && slack >= self.proof_base[k].2 {
                     continue; // どの境界も締まらない
                 }
+                // `ENOMOTO_MIP_TREEFAST` の `p`: 整数列の |a|·幅 の上界が余裕以下なら、下の輪で締まる列はない (輪の条件 `|a|·幅 > 余裕 + 1e-9` を満たす列がない)
+                // ので輪を飛ばす。締め付けもその順も変わらない。確かめの口では飛ばさずに輪を回し、締め付けが出ないことを見る
+                let tf_skip = tf_p && self.proof_hot[k].thr <= slack + 1e-9;
+                if tf_skip && !tf_check {
+                    continue;
+                }
                 // 整数列の境界を締める: a > 0 なら x_j <= l_j + slack / a
                 let mut changes: Vec<(usize, bool, f64)> = Vec::new();
                 let keys = &self.proof_keys[k];
                 nc[2] += 1;
+                // `p`: 輪で見た整数列の |a|·(差分に反映済みの境界の幅) の最大と、打ち切った所の `keys` (大域的な境界での |a|·幅、残りの列の上界)
+                let mut tf_max = 0.0f64;
+                let mut tf_cut = 0.0f64;
                 for (i, &(j, a)) in self.dual_proofs[k].0.iter().enumerate() {
                     nc[3] += 1;
                     // 係数は締め付けの上界の大きい順: 上界が余裕以下なら、この列も残りの列も締まらない (`ENOMOTO_MIP_PROOF_NO_EARLY_STOP` で打ち切らない)
                     if keys[i] <= slack + 1e-9 && env_str!("ENOMOTO_MIP_PROOF_NO_EARLY_STOP").is_none() {
+                        tf_cut = keys[i];
                         break;
+                    }
+                    if tf_p && p.is_int[j] {
+                        tf_max = tf_max.max(a.abs() * (self.proof_val_up[j] - self.proof_val_lo[j]));
                     }
                     if !p.is_int[j] || self.dom.lo[j] == self.dom.up[j] {
                         continue;
@@ -30271,6 +30347,15 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         changes.push((j, true, self.dom.lo[j] + slack / a + 1e-6));
                     } else {
                         changes.push((j, false, self.dom.up[j] + slack / a - 1e-6));
+                    }
+                }
+                if tf_p {
+                    if tf_skip && !changes.is_empty() {
+                        treefast_mismatch("p", &format!("proof {k}: skipped by the bound {:.6e} <= slack {slack:.6e} but {} tightenings", self.proof_hot[k].thr, changes.len()));
+                    }
+                    let t = tf_max.max(tf_cut);
+                    if !t.is_nan() {
+                        self.proof_hot[k].thr = t;
                     }
                 }
                 let mut used = false;
@@ -30451,6 +30536,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// 入るので、見積もりは真の最小活動量以下のまま。
     fn proof_absorb(&mut self, cols: &[usize]) -> Vec<usize> {
         let mut changed: Vec<usize> = Vec::new();
+        let tf_p = treefast('p') && env_str!("ENOMOTO_MIP_PROOF_FULL_SCAN").is_none();
         self.proof_chg_stamp = self.proof_chg_stamp.wrapping_add(1);
         if self.proof_chg_stamp == 0 {
             self.proof_hot.iter_mut().for_each(|h| h.mark = 0);
@@ -30460,6 +30546,24 @@ impl<'a, L: MipLp> Solver<'a, L> {
         for &j in cols {
             // 手間の単位 ([`crate::ticks`]): 列に関わる証明の数
             crate::ticks::add(crate::ticks::PROP, (self.proof_col_index[0].get(j).map_or(0, |v| v.len()) + self.proof_col_index[1].get(j).map_or(0, |v| v.len()) + 1) as u64);
+            // `ENOMOTO_MIP_TREEFAST` の `p`: 幅が広がったら、この列を含む証明 (両側の索引) の上界 `thr` を新しい |a|·幅 まで上げる
+            if tf_p {
+                let w = self.dom.up[j] - self.dom.lo[j];
+                if !(w <= self.proof_val_up[j] - self.proof_val_lo[j]) {
+                    for side in 0..2 {
+                        for &(id, a) in &self.proof_col_index[side][j] {
+                            if id < self.proof_first_id {
+                                continue;
+                            }
+                            let h = &mut self.proof_hot[(id - self.proof_first_id) as usize];
+                            let v = a.abs() * w;
+                            if !(v <= h.thr) {
+                                h.thr = v;
+                            }
+                        }
+                    }
+                }
+            }
             for upper in [false, true] {
                 let (old_v, new_v) = if upper { (self.proof_val_up[j], self.dom.up[j]) } else { (self.proof_val_lo[j], self.dom.lo[j]) };
                 if old_v == new_v {

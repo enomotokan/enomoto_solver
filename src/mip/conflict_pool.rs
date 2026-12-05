@@ -180,6 +180,14 @@ pub struct LitConflictPool {
     /// 試作 `ENOMOTO_MIP_LCG2`: 伝播が `Err` で終わったとき、全部の文字が成り立った衝突 (見張りの伝播のときだけ置く。締め付けで定義域が
     /// 空になった矛盾では `None`)
     pub last_conflict: Option<Vec<Lit>>,
+    /// `ENOMOTO_MIP_TREEFAST` の `c` ([`super::solver::treefast`]): 節のリテラルの平たい写し (伝播の輪で、節ごとに別の割り当てをたどらない)。
+    /// `flat_j` は 列 × 2 + (上限の文字なら 1)、`flat_v` は値、`span[枠]` は (始まり, 長さ)。節は足すとき (`slots[枠] = Some`) にだけ書き、
+    /// 中身は変えないので、生きている枠の写しは常に正しい。捨てた節の分は、写しが生きているリテラルの 2 倍を超えたら `slots` から作り直して詰める
+    flat_j: Vec<u32>,
+    flat_v: Vec<f64>,
+    span: Vec<(u32, u32)>,
+    /// 写しを使うか (作ったときの `c` の値)
+    flat_on: bool,
 }
 
 /// リテラルが今の定義域で成り立つか。整数列は境界が整数なので許容 1e-9 で比べる。連続列は許容なしで比べる
@@ -238,6 +246,39 @@ impl LitConflictPool {
             lcg_used_n: 0,
             uses: Vec::new(),
             last_conflict: None,
+            flat_j: Vec::new(),
+            flat_v: Vec::new(),
+            span: Vec::new(),
+            flat_on: super::solver::treefast('c'),
+        }
+    }
+
+    /// `ENOMOTO_MIP_TREEFAST` の `c`: 枠 `slot` の節 `l` を平たい写しの後ろに書き、多すぎれば生きている節だけで作り直す
+    fn flat_put(&mut self, slot: usize) {
+        if self.span.len() < self.slots.len() {
+            self.span.resize(self.slots.len(), (0, 0));
+        }
+        if self.flat_j.len() > 2 * self.live_lits + 1024 {
+            self.flat_j.clear();
+            self.flat_v.clear();
+            for s in 0..self.slots.len() {
+                if s == slot {
+                    continue;
+                }
+                if let Some(c) = &self.slots[s] {
+                    self.span[s] = (self.flat_j.len() as u32, c.len() as u32);
+                    for &(j, up, v) in c {
+                        self.flat_j.push(2 * j as u32 + u32::from(up));
+                        self.flat_v.push(v);
+                    }
+                }
+            }
+        }
+        let c = self.slots[slot].as_ref().unwrap();
+        self.span[slot] = (self.flat_j.len() as u32, c.len() as u32);
+        for &(j, up, v) in c {
+            self.flat_j.push(2 * j as u32 + u32::from(up));
+            self.flat_v.push(v);
         }
     }
 
@@ -483,6 +524,9 @@ impl LitConflictPool {
         self.lbd[slot] = l.len() as u32;
         self.last_slot = slot;
         self.slots[slot] = Some(l);
+        if self.flat_on {
+            self.flat_put(slot);
+        }
         self.ages[slot] = 0;
         self.imported[slot] = imported;
         if self.dive_slot.len() < self.slots.len() {
@@ -799,6 +843,7 @@ impl LitConflictPool {
             let side = super::solver::proofprop('l');
             // 診断 `ENOMOTO_MIP_NODEPROF`: 見た変更の数と、見たリテラルの数
             let npc = super::nodeprof::on();
+            let tf_check = self.flat_on && super::solver::treefast_check();
             let mut nlit = 0u64;
             let mut nchg = 0u64;
             for (j, up, _) in changed {
@@ -818,14 +863,55 @@ impl LitConflictPool {
                     self.stats[org][0] += 1;
                     let mut open: Option<&Lit> = None;
                     let mut nopen = 0;
-                    for lit in c {
-                        nlit += 1;
-                        if !holds(p, dom, lit) {
-                            nopen += 1;
-                            if nopen > 1 {
-                                break;
+                    if self.flat_on {
+                        // `ENOMOTO_MIP_TREEFAST` の `c`: 平たい写しで調べる ([`holds`] と同じ比べ)。成り立たない文字が 1 つだけなら、その位置の文字を節から取る
+                        let (st, ln) = self.span[s];
+                        let (st, ln) = (st as usize, ln as usize);
+                        let mut open_t = usize::MAX;
+                        for t in st..st + ln {
+                            nlit += 1;
+                            let e = self.flat_j[t];
+                            let (j, v) = ((e >> 1) as usize, self.flat_v[t]);
+                            let tol = if p.is_int[j] { 1e-9 * (1.0 + v.abs()) } else { 0.0 };
+                            let h = if e & 1 == 1 { dom.up[j] <= v + tol } else { dom.lo[j] >= v - tol };
+                            if !h {
+                                nopen += 1;
+                                if nopen > 1 {
+                                    break;
+                                }
+                                open_t = t - st;
                             }
-                            open = Some(lit);
+                        }
+                        if nopen == 1 {
+                            open = Some(&c[open_t]);
+                        }
+                        // 確かめの口: 前の形 (節そのものを [`holds`] で調べる) と同じか
+                        if tf_check {
+                            let mut o2: Option<&Lit> = None;
+                            let mut n2 = 0;
+                            for lit in c {
+                                if !holds(p, dom, lit) {
+                                    n2 += 1;
+                                    if n2 > 1 {
+                                        break;
+                                    }
+                                    o2 = Some(lit);
+                                }
+                            }
+                            if n2 != nopen || (nopen == 1 && o2 != open) || ln != c.len() {
+                                super::solver::treefast_mismatch("c", &format!("slot {s}: flat open {nopen} vs clause {n2}"));
+                            }
+                        }
+                    } else {
+                        for lit in c {
+                            nlit += 1;
+                            if !holds(p, dom, lit) {
+                                nopen += 1;
+                                if nopen > 1 {
+                                    break;
+                                }
+                                open = Some(lit);
+                            }
                         }
                     }
                     match (nopen, open) {
