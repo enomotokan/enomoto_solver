@@ -413,3 +413,4 @@ HEAD5 の依頼 (利用者の承認済み)。
 
 - 後退は消え、LCG が効く問題の得は残った。
 - mzzv42z の差は、60 秒の境目 (58〜60 秒) の入れ替わり。
+- 誤答の確かめ: fuzz 7 本 (1T・4T、`fuzz_lcgfix_t1.out`・`fuzz_lcgfix_t4.out`) 誤答 0。cargo test 460 通過。check_default 全部一致 (6 問は LCGBANK の道を通らない)。

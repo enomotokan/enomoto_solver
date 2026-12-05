@@ -1086,3 +1086,4 @@ GU3W の 32.2 節 (hybrid_20261202) を受けた依頼。どちらも既定オ�
     - bnatt500 1T: 直した後 131 / 147 / 137 秒、直す前 131 / 147 / 136 秒、LCG なしは 3 回とも 600 秒の時間切れ。
     - chromaticindex512-7 1T: 直した後 156 秒、直す前 142 秒、LCG なし 301 秒。
   - mzzv42z 1T (60 秒): 解けた回が、直した後 1 回・直す前 2 回・LCG なし 0 回。どれも 58〜60 秒の境目。
+- 誤答の確かめ: fuzz 7 本 (1T・4T、`fuzz_lcgfix_t1.out`・`fuzz_lcgfix_t4.out`) 誤答 0。cargo test 460 通過。check_default 全部一致 (6 問は LCGBANK の道を通らない)。
