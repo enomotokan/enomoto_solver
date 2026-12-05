@@ -11013,6 +11013,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
             st[7].store(u[1], Relaxed);
             st[8].store(eng.row_stats[0], Relaxed);
             st[9].store(eng.row_stats[1], Relaxed);
+            st[10].store(eng.total_conflicts(), Relaxed);
+            st[11].store(u64::from(eng.closed()), Relaxed);
+            st[12].store(eng.obj_stats[0], Relaxed);
+            st[13].store(eng.obj_stats[1], Relaxed);
         }
         self.hy_lcg = Some(eng);
         // 当たり: この腕が自分で出した成果だけ (暫定解の改善・閉じた = 実行不能・打ち切り値より良い解なしの証明)。
