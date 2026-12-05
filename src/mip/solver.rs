@@ -2024,6 +2024,10 @@ pub(super) struct Solver<'a, L: MipLp> {
     sb_new_node: Option<(f64, Vec<(usize, f64)>)>,
     /// 行にできない衝突 (連続列・一般整数列を含む) を境界リテラルのまま持つプール
     lit_conflicts: super::conflict_pool::LitConflictPool,
+    /// 試作 `ENOMOTO_MIP_LEARN2` ([`super::learn2`]): プールに入った長さ 2 の 0-1 の節 (衝突の組の形 (文字, 文字)、小さい方が先。重複あり)
+    pub(super) learned2: Vec<(u32, u32)>,
+    /// `ENOMOTO_MIP_LEARN2` の `t`: クリークのカットの表を最後に作ったときの [`Self::learned2`] の長さ (学んだ節がその 2 倍になったら作り直す)
+    pub(super) learned2_at_build: usize,
     /// [加えた数, 刈ったノード, 締めた境界]
     lit_stats: [u64; 3],
     /// リテラルの衝突で前回調べたときの定義域の記録の長さ
@@ -7535,6 +7539,16 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
     }
     let _alldiff_guard = (!params.submip).then_some(super::alldiff::NodeDiagGuard);
     let mut dom = Domain::new(p);
+    // 試作 `ENOMOTO_MIP_LEARN2` の `p` ([`super::learn2`]): 問題の衝突の組を含意の表に入れ、木の伝播に使う (固定済みの 0-1 列も待ち行列に積む)
+    if super::learn2('p') && !params.submip && !p.conflict_edges.is_empty() {
+        let bin = |j: usize| p.is_int[j] && p.col_lo[j] >= 0.0 && p.col_up[j] <= 1.0;
+        let e: Vec<(u32, u32)> = p.conflict_edges.iter().copied().filter(|&(a, b)| a / 2 != b / 2 && bin((a / 2) as usize) && bin((b / 2) as usize)).collect();
+        dom.add_implications(p.n, &e);
+        dom.queue_fixed_binaries(p);
+        if params.verbose {
+            eprintln!("MIP: LEARN2 p: {} conflict pairs in the implication table of the tree", e.len());
+        }
+    }
     let fail = |status, nodes| MipResult { status, x: None, objective: None, best_bound: f64::INFINITY, nodes, lp_iterations: 0 };
     if let Some(sn) = &snap {
         for j in 0..p.n {
@@ -8368,6 +8382,8 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         sb_fix_resolve_count: 0,
         sb_new_node: None,
         lit_conflicts: super::conflict_pool::LitConflictPool::new(p.n, tunable!("ENOMOTO_T_MIP_LIT_CONFLICT_POOL", 5000usize, usize)),
+        learned2: Vec::new(),
+        learned2_at_build: 0,
         lit_stats: [0; 3],
         lit_pos: 0,
         conf_stats: [0; 8],
@@ -30579,6 +30595,31 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
         }
         let ok = self.lit_conflicts.add(&l, self.importing);
+        // 試作 `ENOMOTO_MIP_LEARN2` ([`super::learn2`]): 長さ 2 の 0-1 の節を衝突の組の形で覚える (LCGSYM の写した節は除く)。
+        // リテラル `x <= v` (v < 1) は x = 0、`x >= v` (v > 0) は x = 1。衝突の組の文字は 2j が x_j = 1、2j + 1 が x_j = 0
+        if ok && l.len() == 2 && !self.lit_conflicts.mark_img && (super::learn2('r') || super::learn2('e') || super::learn2('t')) {
+            let lit = |&(j, upper, v): &(usize, bool, f64)| -> Option<u32> {
+                let bin = self.p.is_int[j] && self.dom.global_lo[j] == 0.0 && self.dom.global_up[j] == 1.0;
+                match (bin, upper) {
+                    (true, true) if v < 1.0 => Some(2 * j as u32 + 1),
+                    (true, false) if v > 0.0 => Some(2 * j as u32),
+                    _ => None,
+                }
+            };
+            if let (Some(a), Some(b)) = (lit(&l[0]), lit(&l[1])) {
+                if a / 2 != b / 2 {
+                    self.learned2.push((a.min(b), a.max(b)));
+                    // `t`: 木の定義域の含意の表にすぐ足す (大域的に成り立つ。足す前に固定された列からは伝播しないが、同じ節はプールが伝播する)。
+                    // 学んだ節が前にクリークのカットの表を作ったときの 2 倍になったら、表を作り直させる ([`Self::clique_graph_get`])
+                    if super::learn2('t') {
+                        self.dom.add_implications(self.p.n, &[(a, b)]);
+                        if self.learned2.len() >= 2 * self.learned2_at_build.max(1) {
+                            self.clique_graph = None;
+                        }
+                    }
+                }
+            }
+        }
         // 試作 `ENOMOTO_MIP_LCG1` の `w`・`b`: 見張る文字を最後に変わった 2 つにし、LBD を置く (今のノードの変更の記録から)
         if ok && (super::lcg1('w') || super::lcg1('b')) {
             if let Some(ll) = self.lit_conflicts.last_lits() {
@@ -32485,12 +32526,67 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let pool_int = self.cut_pool.iter().filter(|(r, _, _)| r.iter().all(|&(j, _)| j < p.n && p.is_int[j])).count();
             eprintln!("RCUT cut pool integer-only {pool_int}");
         }
+        // 試作 `ENOMOTO_MIP_LEARN2` ([`super::learn2`]): 学んだ長さ 2 の節を衝突の組に足し (`r`)、相補の組から等式の行を足す (`e`)
+        let mut learned_edges: Vec<(u32, u32)> = Vec::new();
+        if !self.params.submip && (super::learn2('r') || super::learn2('e')) {
+            let free_bin = |j: usize| p.is_int[j] && glo[j] == 0.0 && gup[j] == 1.0;
+            learned_edges = self.learned2.iter().copied().filter(|&(a, b)| free_bin((a / 2) as usize) && free_bin((b / 2) as usize)).collect();
+            learned_edges.sort_unstable();
+            learned_edges.dedup();
+            if super::learn2('e') {
+                let mut all: Vec<(u32, u32)> = p.conflict_edges.iter().map(|&(a, b)| (a.min(b), a.max(b))).filter(|&(a, b)| a / 2 != b / 2 && free_bin((a / 2) as usize) && free_bin((b / 2) as usize)).collect();
+                all.extend_from_slice(&learned_edges);
+                all.sort_unstable();
+                all.dedup();
+                let has = |a: u32, b: u32| all.binary_search(&(a.min(b), a.max(b))).is_ok();
+                let (mut n_comp, mut n_same, mut n_learned) = (0usize, 0usize, 0usize);
+                let mut done: std::collections::BTreeSet<(u32, u32)> = std::collections::BTreeSet::new();
+                for &(a, b) in &all {
+                    let (ja, jb) = (a / 2, b / 2);
+                    if !done.insert((ja.min(jb), ja.max(jb))) {
+                        continue;
+                    }
+                    let (x1, x0, y1, y0) = (2 * ja, 2 * ja + 1, 2 * jb, 2 * jb + 1);
+                    let in_l = |u: u32, v: u32| learned_edges.binary_search(&(u.min(v), u.max(v))).is_ok();
+                    // ¬x ∨ ¬y (x = 1 と y = 1 が衝突) と x ∨ y (x = 0 と y = 0 が衝突): x + y = 1
+                    if has(x1, y1) && has(x0, y0) {
+                        rows.push(vec![(ja as usize, 1.0), (jb as usize, 1.0)]);
+                        row_lo.push(1.0);
+                        row_up.push(1.0);
+                        n_comp += 1;
+                        n_learned += usize::from(in_l(x1, y1) || in_l(x0, y0));
+                    } else if has(x1, y0) && has(x0, y1) {
+                        // ¬x ∨ y と x ∨ ¬y: x = y
+                        rows.push(vec![(ja as usize, 1.0), (jb as usize, -1.0)]);
+                        row_lo.push(0.0);
+                        row_up.push(0.0);
+                        n_same += 1;
+                        n_learned += usize::from(in_l(x1, y0) || in_l(x0, y1));
+                    }
+                }
+                if self.params.verbose {
+                    eprintln!("MIP: LEARN2 e: restart {}: {} equalities x + y = 1 and {} equalities x = y from the conflict pairs ({} of them use a learned clause)", self.params.restarts + 1, n_comp, n_same, n_learned);
+                }
+            }
+            if self.params.verbose {
+                eprintln!("MIP: LEARN2: restart {}: {} learned 2-literal clauses ({} distinct on free 0-1 columns), {} conflict pairs from the presolve", self.params.restarts + 1, self.learned2.len(), learned_edges.len(), p.conflict_edges.len());
+            }
+        }
         let mut newp = MipProblem::from_rows(glo, gup, p.cost.clone(), p.offset, p.sense_sign, p.is_int.clone(), rows, row_lo, row_up);
         // `ENOMOTO_MIP_PRBWORK` (試作、[`super::prbwork_on`]): 再スタートの後のプロービングを回さないとき (最後のプロービングが成果 0 のまま
         // 上限で打ち切られたとき) は、この問題の含意を渡す (再スタートの問題はこの問題を狭めたものなので、含意はそのまま成り立つ)
         // 試作 `ENOMOTO_MIP_RSTLOOSE` の `i` ([`rstloose`]): プロービングを回すときも含意を渡す (プロービングはそこから足していく)
         if super::prbwork_skip_restart(self.params.submip) || (rstloose('i') && !self.params.submip) {
             newp.conflict_edges = p.conflict_edges.clone();
+        }
+        if super::learn2('r') && !learned_edges.is_empty() {
+            let n0 = newp.conflict_edges.len();
+            newp.conflict_edges.extend_from_slice(&learned_edges);
+            newp.conflict_edges.sort_unstable();
+            newp.conflict_edges.dedup();
+            if self.params.verbose {
+                eprintln!("MIP: LEARN2 r: restart {}: conflict pairs {} -> {} with the learned clauses", self.params.restarts + 1, n0, newp.conflict_edges.len());
+            }
         }
         // 診断用 (`ENOMOTO_MIP_DEBUG_DUMP_RESTART=接頭辞`): 再スタートで渡す問題を `接頭辞_r回数.mps` に書く
         if let Some(f) = env_str!("ENOMOTO_MIP_DEBUG_DUMP_RESTART").filter(|_| !self.params.submip) {
@@ -37806,6 +37902,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 for l in super::conflict_pool::DEEP.lock().unwrap().report() {
                     eprintln!("{l}");
                 }
+            }
+            if super::learn2('r') || super::learn2('e') || super::learn2('t') {
+                let mut d = self.learned2.clone();
+                d.sort_unstable();
+                d.dedup();
+                eprintln!("MIP: LEARN2: learned 2-literal 0-1 clauses {} ({} distinct; ¬x ∨ ¬y {}, x ∨ y {}, mixed {}), conflict pool live {}", self.learned2.len(), d.len(), d.iter().filter(|&&(a, b)| a & 1 == 0 && b & 1 == 0).count(), d.iter().filter(|&&(a, b)| a & 1 == 1 && b & 1 == 1).count(), d.iter().filter(|&&(a, b)| (a ^ b) & 1 == 1).count(), self.lit_conflicts.len());
             }
             eprintln!("MIP: conflict analysis (HiGHS style): calls {}, conflicts {}, added {}, mean length {:.1}, max length {}, {:.2}s", self.multi_stats[0], self.multi_stats[1], self.multi_stats[2], self.multi_stats[3] as f64 / self.multi_stats[1].max(1) as f64, self.conflict_max_len_multi(), self.multi_secs);
             eprintln!("MIP: conflict score diag: analyses {}, bumped columns per analysis {:.2}, analyses without conflict {:.3}, lit reasons asked per analysis {:.2} (max {}), used {:.2}, analyses cut by the budget {:.3}", self.hcs_diag[0], self.hcs_diag[1] as f64 / self.hcs_diag[0].max(1) as f64, self.hcs_diag[2] as f64 / self.hcs_diag[0].max(1) as f64, self.hcs_diag[3] as f64 / self.hcs_diag[0].max(1) as f64, self.hcs_diag[5], self.hcs_diag[4] as f64 / self.hcs_diag[0].max(1) as f64, self.hcs_diag[6] as f64 / self.hcs_diag[0].max(1) as f64);
