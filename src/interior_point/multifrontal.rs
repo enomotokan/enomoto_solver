@@ -60,8 +60,14 @@ pub struct Multifrontal {
     /// 積んでおく形と同じなので、因子はビットまで同じ。並列の部分 ([`Self::run`]) では、子は並列に分解し、足すのは子の順に
     /// 1 本ずつ (先に終わった子は、順が来るまで待たせる)。
     stream: bool,
-    /// 置き場に足りる配列がなければ、一番大きいものを広げて使う ([`Self::take_buf`]、`ENOMOTO_T_MF_POOL_GROW`)。
+    /// 置き場に足りる配列がなければ、一番大きいものを広げて使う ([`Self::take_buf`]、`ENOMOTO_T_MF_POOL_GROW`)。最初の分解だけ
+    /// (置き場が空から育つとき)。2 回目からは今までどおり新しく確保する (4T の waihi では、同時に使う配列の大きさが分解ごとに
+    /// 入れ替わり、毎回広げ直すと分解が 3.4 → 7.3 秒になった)。
     pool_grow: bool,
+    /// 今の分解で [`Self::pool_grow`] を使うか (最初の分解の間だけ真)。
+    grow_now: bool,
+    /// 分解を一度でもしたか。
+    factored_once: bool,
     /// 直接書くのは、行の写像が連続な範囲がこれ以下のとき (`ENOMOTO_T_MF_DIRECT_RUNS`)。
     direct_runs: usize,
     /// 直接書くのは、下の行の数がこれ以上のとき (`ENOMOTO_T_MF_DIRECT_MIN_R`)。
@@ -596,6 +602,8 @@ impl Multifrontal {
             direct: tunable!("ENOMOTO_T_MF_DIRECT", 0u8, u8) != 0,
             stream: tunable!("ENOMOTO_T_MF_STREAM", 0u8, u8) != 0,
             pool_grow: tunable!("ENOMOTO_T_MF_POOL_GROW", 0u8, u8) != 0,
+            grow_now: false,
+            factored_once: false,
             direct_runs: tunable!("ENOMOTO_T_MF_DIRECT_RUNS", 4usize, usize),
             direct_min_r: tunable!("ENOMOTO_T_MF_DIRECT_MIN_R", 0usize, usize),
             chunk: tunable!("ENOMOTO_T_MF_CHUNK", 128usize, usize).max(1),
@@ -623,7 +631,7 @@ impl Multifrontal {
             // (古い領域は解放される)。新しく確保して小さいものを置き場に残すと、根に向かって大きくなる更新行列の大きさの数だけ
             // 置き場に配列がたまる (square41 の拡大系: 4889 本・1.8 GB。因子は 101 MB)。置き場の本数は同時に使う本数を超えない。
             // 中身は 0 で埋めてから渡すので、因子は変わらない
-            if self.pool_grow {
+            if self.grow_now {
                 if let Some((i, _)) = p.iter().enumerate().max_by_key(|(_, b)| b.capacity()) {
                     let mut b = p.swap_remove(i);
                     drop(p);
@@ -756,6 +764,8 @@ impl Multifrontal {
 
     /// 上三角の列圧縮の値 (`new` に渡した形の順) で数値分解する。ピボットが `eps` 以下なら `delta` に置き換える。
     pub fn factor(&mut self, values: &[f64], delta: f64, eps: f64) -> bool {
+        self.grow_now = self.pool_grow && !self.factored_once;
+        self.factored_once = true;
         let lp = SyncPtr(self.l.as_mut_ptr());
         let this = &*self;
         let reg = LltRegularization { dynamic_regularization_delta: delta, dynamic_regularization_epsilon: eps };
@@ -773,6 +783,7 @@ impl Multifrontal {
                 let _ = this.run(r, values, reg, lp, &ok);
             });
         }
+        self.grow_now = false;
         ok.load(std::sync::atomic::Ordering::Relaxed)
     }
 
