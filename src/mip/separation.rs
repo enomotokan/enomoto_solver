@@ -2020,6 +2020,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 第 2 段階が 88 ラウンド回って根が 6 秒伸び、9.2 秒 -> 17.2 秒になった)
         // 上限はこのスレッドの CPU 時間で測る ([`super::cap_clock`]。求解の開始からの分は `cpu0` から)
         let t_loop0 = super::cap_clock();
+        // 試作 `ENOMOTO_MIP_CUTHARD` ([`super::solver::cuthard`]): 時計 (`cap_clock`、既定では手間) と壁時計の比を取るための、ループの始めの壁時計
+        let t_loop0w = std::time::Instant::now();
         // 試作 `ENOMOTO_MIP_CUTLEN` (下の説明): 外側の根の主のループだけ (サブ MIP・裏のカット・続きのループでは使わない)
         let cutlen_on = env_str!("ENOMOTO_MIP_CUTLEN").is_some_and(|v| v != "0") && !self.params.submip && job.is_none() && cont_p2 == 0 && self.snap.is_none();
         let cutlen_at = tunable!("ENOMOTO_T_MIP_CUTLEN_AT", 8usize, usize);
@@ -2275,6 +2277,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // - `ENOMOTO_T_MIP_CUT_LP_WORK` = m (> 0、既定 0.1、2026-11-01 に cs2 として既定化。`0` で使わない): 1 回の LP の上限を反復 (m x 根の LP の反復、最低 1000) で決める。時間の上限は
         //   `ENOMOTO_T_MIP_CUT_LP_WORK_TIME_MULT` 倍 (既定 5) にして安全網として残す (下の `ENOMOTO_T_MIP_CUT_LP_WORK_PREV` も見る)
         let cs_outer = !self.params.submip && job.is_none();
+        // 試作 `ENOMOTO_MIP_CUTHARD` (既定では使わない、analysis/nosol_20261205 の候補 2): 外側の根の主のループで、時間の上限を最低の回り数
+        // (`ENOMOTO_T_MIP_CUT_MIN_ROUNDS`) より優先し (上限を越えたら 1 ラウンド目の後はいつでも止める)、カットを付けた LP の解き直し
+        // (続き・`CUTLPCAP` の `a` の半分ずつの解き直しを含む) にも、その回りの頭で残っている上限までの時間を期限として渡す。
+        // neos-5104907-jarama は 0 ラウンド目の解き直しが TimeLimit を 4 回繰り返して 350 秒、ns1644855 は上限 60 秒に対して 370 秒回り、
+        // 根の解探しに着かないまま 600 秒が過ぎていた
+        let cut_hard = cs_outer && self.snap.is_none() && super::solver::cuthard();
         let flat_stop = if cs_outer { tunable!("ENOMOTO_T_MIP_CUT_FLAT_STOP", 0usize, usize) } else { 0 };
         let flat_eps = tunable!("ENOMOTO_T_MIP_CUT_FLAT_EPS", 1e-9, f64);
         let flat_fail = env_str!("ENOMOTO_MIP_CUT_FLAT_NO_FAIL").is_none();
@@ -2963,6 +2971,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     }
                 }
                 cutmarg.prev = Some((lb, tk, z));
+            }
+            // `CUTHARD`: 上限を越えたら 1 ラウンド目の後は最低の回り数を待たない
+            let min_rounds = if cut_hard { min_rounds.min(1) } else { min_rounds };
+            if cut_hard && self.params.verbose && now - cap_base > time_cap && round >= 1 && round < min_rounds0 {
+                eprintln!("MIP: cut round {round}: CUTHARD: root cut time cap reached ({:.3}s of {time_cap:.2}s) before the minimum rounds {min_rounds0} -> stop", now - cap_base);
             }
             if self.time_up() || (now - cap_base > time_cap && round >= min_rounds) || (phase2 && now - t_loop0 > phase2_deadline && !heavy && !determ_job) || stopped(&job) || cont_stop {
                 cutstop = if self.time_up() { "time_limit" } else if now - cap_base > time_cap && round >= min_rounds { "time_cap" } else if phase2 && now - t_loop0 > phase2_deadline && !heavy && !determ_job { "phase2_time" } else { "stopped" };
@@ -3939,11 +3952,29 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 eprintln!("MIP: cut round {round}: background cut LP time cap {cap:.2}s{}", if bg_work.is_some() { format!(", iteration cap {lim}") } else { String::new() });
             }
             work_rounds += 1;
-            let lp_deadline = if cap.is_finite() {
+            // `CUTHARD`: この回りのカットの LP (解き直しを含む) の期限を、根のカットの時間の上限までの残りで切る。時計 (`cap_clock`) の
+            // 残りを、このループで測った時計と壁時計の比で壁時計の秒に直す
+            let hard_dl: Option<std::time::Instant> = if cut_hard && time_cap.is_finite() {
+                let c = super::cap_clock();
+                let left = (time_cap - (c - cap_base)).max(0.0);
+                let (ec, ew) = (c - t_loop0, t_loop0w.elapsed().as_secs_f64());
+                let ratio = if ec > 1e-3 && ew > 1e-3 { (ew / ec).clamp(0.05, 20.0) } else { 1.0 };
+                if self.params.verbose {
+                    eprintln!("MIP: cut round {round}: CUTHARD: cut LP deadline in {:.2}s ({left:.2}s of the cap left on the clock, wall/clock {ratio:.3})", left * ratio);
+                }
+                Some(std::time::Instant::now() + crate::cancel::secs(left * ratio))
+            } else {
+                None
+            };
+            let hd = |d: Option<std::time::Instant>| match (d, hard_dl) {
+                (Some(a), Some(b)) => Some(a.min(b)),
+                (a, b) => a.or(b),
+            };
+            let lp_deadline = hd(if cap.is_finite() {
                 Some(self.deadline_in(cap))
             } else {
                 self.deadline
-            };
+            });
             // 診断 (`ENOMOTO_MIP_DEBUG_DUMP_CUT_LP=ディレクトリ`): カットを足した LP と出発の基底を、求解の前の状態で
             // `<ディレクトリ>/cutlp_r<ラウンド>_<結果>.mps/.bas` に書き出す (analysis/lp_hang_20261021.md)
             let dump_dir = env_str!("ENOMOTO_MIP_DEBUG_DUMP_CUT_LP").filter(|_| !self.params.submip && job.is_none());
@@ -4000,11 +4031,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     if total >= ho5_gain * prev_lp_obj.abs().max(1.0) {
                         let it1 = self.lp.total_iterations();
                         let mult = tunable!("ENOMOTO_T_MIP_HO5_CUTLP_GAIN_TIME_MULT", 3.0, f64);
-                        let d = if cap.is_finite() {
+                        let d = hd(if cap.is_finite() {
                             Some(self.deadline_in(mult * cap))
                         } else {
                             self.deadline
-                        };
+                        });
                         let lim2 = ((tunable!("ENOMOTO_T_MIP_HO5_CUTLP_GAIN_ITER_MULT", 50.0, f64) * lim as f64) as u64).max(2 * self.lp.num_rows() as u64);
                         let st0 = st;
                         st = self.lp.solve(&SolveLimits { iteration_limit: lim2, cutoff: cut_cutoff, deadline: d });
@@ -4124,7 +4155,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             // `d`: 上限 (反復・時間) に当たったら、上限を倍にして止まったところからもう 1 回だけ続ける
             if rob_d && matches!(st, LpStatus::IterationLimit | LpStatus::TimeLimit) && !self.time_up() && !stopped(&job) {
                 let it1 = self.lp.total_iterations();
-                let d = if cap.is_finite() { Some(self.deadline_in(2.0 * cap)) } else { self.deadline };
+                let d = hd(if cap.is_finite() { Some(self.deadline_in(2.0 * cap)) } else { self.deadline });
                 let st0 = st;
                 st = self.lp.solve(&SolveLimits { iteration_limit: 2 * solve_lim, cutoff: cut_cutoff, deadline: d });
                 if self.params.verbose {
@@ -4168,7 +4199,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     if self.time_up() || stopped(&job) {
                         break;
                     }
-                    let d = Some(self.deadline_in(cap));
+                    let d = hd(Some(self.deadline_in(cap)));
                     st = self.lp.solve(&SolveLimits { iteration_limit: lim, cutoff: cut_cutoff, deadline: d });
                     if self.params.verbose {
                         eprintln!("MIP: cut round {round}: LP continued after the time limit: {st:?}");
@@ -4188,7 +4219,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 retry = 4.0;
             }
             if st == LpStatus::TimeLimit && retry > 0.0 && cap.is_finite() && !self.time_up() {
-                let d = Some(self.deadline_in(retry * cap));
+                let d = hd(Some(self.deadline_in(retry * cap)));
                 st = self.lp.solve(&SolveLimits { iteration_limit: lim, cutoff: cut_cutoff, deadline: d });
                 if self.params.verbose {
                     eprintln!("MIP: cut round {round}: LP hit the time cap; continued for up to {:.2}s more: {st:?}", retry * cap);
@@ -4200,7 +4231,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 let mut order: Vec<usize> = (0..rows.len()).collect();
                 order.sort_by(|&i, &j| row_effs[j].partial_cmp(&row_effs[i]).unwrap_or(std::cmp::Ordering::Equal).then(i.cmp(&j)));
                 let mut keep = rows.len();
-                while matches!(st, LpStatus::IterationLimit | LpStatus::TimeLimit) && keep / 2 >= amin && !self.time_up() && !stopped(&job) {
+                // `CUTHARD`: 期限を過ぎたら半分ずつの解き直しを続けない
+                while matches!(st, LpStatus::IterationLimit | LpStatus::TimeLimit) && keep / 2 >= amin && !self.time_up() && !stopped(&job) && hard_dl.is_none_or(|h| std::time::Instant::now() < h) {
                     keep /= 2;
                     let mut remove = vec![false; self.lp.num_rows()];
                     for r in remove.iter_mut().skip(saved_rows) {
@@ -4220,11 +4252,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         let frac = tunable!("ENOMOTO_T_MIP_CUT_LP_CAP_ROBUST_FRAC", 0.01, f64);
                         crate::simplex::mip_lp::PROGRESS_STOP_ONCE.with(|c| c.set(Some((lim as usize, w, frac, prev_lp_obj))));
                     }
-                    let d = if cap.is_finite() {
+                    let d = hd(if cap.is_finite() {
                         Some(self.deadline_in(cap))
                     } else {
                         self.deadline
-                    };
+                    });
                     let it1 = self.lp.total_iterations();
                     st = self.lp.solve(&SolveLimits { iteration_limit: solve_lim, cutoff: cut_cutoff, deadline: d });
                     crate::simplex::mip_lp::PROGRESS_STOP_ONCE.with(|c| c.set(None));
