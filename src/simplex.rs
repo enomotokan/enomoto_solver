@@ -2673,6 +2673,10 @@ pub(super) fn solve_simplex_block(std: &StdForm, opts: &crate::types::LpOptions)
 /// 内点法 + クロスオーバー ([`solve_one_engine`] の本体)。
 fn solve_ipm_crossover_engine(std: &StdForm, opts: &crate::types::LpOptions) -> SimplexResult {
     crate::phase_timing::mark("xo_engine_start");
+    // 試作 `ENOMOTO_XO_PUSH_RACE` (既定オフ): 2 スレッド以上で、ほかの同時実行の中でなければ、押し出しの間に二段解法を一から同時に解く
+    if crossover::push_race_on() && crate::cancel::bound().is_none() && crate::cancel::current().is_none() && rayon::current_num_threads() > 1 {
+        return solve_ipm_crossover_push_race(std, opts);
+    }
     {
         // 内点法 + クロスオーバー。内点法が収束しない・基底が作れないときは傾き・切片二段解法で解き直す
         // (独立な成分への分割は呼び出し側 ([`solve_presolved`]) で済んでいる)。
@@ -2681,6 +2685,62 @@ fn solve_ipm_crossover_engine(std: &StdForm, opts: &crate::types::LpOptions) -> 
             solve_simplex_block(std, opts)
         })
     }
+}
+
+/// 試作 `ENOMOTO_XO_PUSH_RACE` (既定オフ、analysis/ipmprof_20261204 の 8 節): 内点法 + クロスオーバーを解き、クロスオーバーが押し出しを
+/// 始めた時点 ([`crossover::PushSignal`]) から、別のスレッドで二段解法を一から同時に解く。先に結論を出した側を採り、負けた側は止める。
+///
+/// 押し出しを続けるか諦めるかを、内点法の秒の倍数 (`ENOMOTO_T_XO_MEGIDDO_TIME_FACTOR`) ではなく、実際に走らせた二段解法との
+/// 手間の比べで決める形 (押し出しと修復には時間の上限をかけない)。MIP の根の同時実行 (共有の下界がある) と同じ扱いになる。
+/// 押し出しの間、内点法のプールのほかのスレッドは空いているので、そのうち 1 本を二段解法に使う。
+/// 押し出しの前にクロスオーバーが終われば (諦めたときを含む)、二段解法は走らせない (諦めたなら今までどおり一から解く)。
+fn solve_ipm_crossover_push_race(std: &StdForm, opts: &crate::types::LpOptions) -> SimplexResult {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
+    let sig = Arc::new(crossover::PushSignal::new());
+    let tok_xo = Arc::new(AtomicBool::new(false));
+    let tok_sx = Arc::new(AtomicBool::new(false));
+    let dl = crate::cancel::deadline();
+    std::thread::scope(|sc| {
+        let (sig2, tok_sx2, tok_xo2) = (sig.clone(), tok_sx.clone(), tok_xo.clone());
+        let h = sc.spawn(move || {
+            if sig2.wait() != 1 {
+                return None;
+            }
+            crate::phase_timing::mark("xo_push_race_simplex_start");
+            let r = crate::cancel::with_deadline(dl, || crate::cancel::with_token(Some(tok_sx2), || solve_simplex_block(std, opts)));
+            if r.status != Status::NotSolved {
+                tok_xo2.store(true, Ordering::Relaxed);
+            }
+            Some(r)
+        });
+        let prev = crossover::PUSH_SIGNAL.with(|p| p.replace(Some(sig.clone())));
+        let xo = crate::cancel::with_token(Some(tok_xo.clone()), || crossover::solve_ipm_crossover(std));
+        crossover::PUSH_SIGNAL.with(|p| *p.borrow_mut() = prev);
+        // 二段解法が先に結論を出していれば (止める合図が立っていれば)、クロスオーバーの結果は使わない
+        let xo_won = xo.is_some() && !tok_xo.load(Ordering::Relaxed);
+        if xo_won {
+            tok_sx.store(true, Ordering::Relaxed);
+        }
+        sig.set(2);
+        let sx = h.join().unwrap_or(None);
+        if xo_won {
+            crate::phase_timing::mark("xo_push_race_xo_won");
+            return xo.unwrap();
+        }
+        match sx {
+            Some(r) if r.status != Status::NotSolved => {
+                crate::phase_timing::mark("xo_push_race_simplex_won");
+                r
+            }
+            // 二段解法も結論を出せなかった (期限): クロスオーバーの結果があればそれ、なければ二段解法の結果 (結論なし)
+            Some(r) => xo.unwrap_or(r),
+            None => {
+                crate::phase_timing::mark("crossover_fallback");
+                solve_simplex_block(std, opts)
+            }
+        }
+    })
 }
 
 /// 段階 A を傾き・切片二段解法 (双対単体法) で解き、段階 B に当たる部分を内点法で解く (試験用
