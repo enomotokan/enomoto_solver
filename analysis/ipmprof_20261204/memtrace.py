@@ -31,7 +31,7 @@ while pr.poll() is None:
     time.sleep(0.5)
 th_.join()
 with out.open("w") as f:
-    ev = [(t, "RSS", f"{mb} MB") for t, mb in samples] + [(t, "LOG", l[:160]) for t, l in lines if not l.startswith("IPM it=") and not l.startswith("IPM t=")]
+    ev = [(t, "RSS", f"{mb} MB") for t, mb in samples] + [(t, "LOG", l[:160].rstrip()) for t, l in lines if not l.startswith("IPM it=") and not l.startswith("IPM t=")]
     for t, k, v in sorted(ev):
         f.write(f"{t:8.2f} {k} {v}\n")
 print("max RSS", max(mb for _, mb in samples), "MB")
