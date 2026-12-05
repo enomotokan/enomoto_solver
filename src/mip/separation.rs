@@ -1001,15 +1001,29 @@ impl<'a, L: MipLp> Solver<'a, L> {
     pub(super) fn clique_graph_get(&mut self) -> std::sync::Arc<super::clique::CliqueGraph> {
         let p = self.p;
         // 試作 `ENOMOTO_MIP_DEPDROP=s`: 前処理の最後に、従属な等式を消す前の行から作ったグラフ ([`super::problem::PreStruct::clique`])
-        if self.clique_graph.is_none() {
+        // 試作 `ENOMOTO_MIP_LEARN2` の `t` ([`super::learn2`]): 学んだ長さ 2 の節があれば、それも辺にして作る (前処理の最後の表は使わない)
+        let learned: Vec<(u32, u32)> = if super::learn2('t') && !self.params.submip && !self.learned2.is_empty() && self.clique_graph.is_none() {
+            let mut e = p.conflict_edges.clone();
+            e.extend_from_slice(&self.learned2);
+            e.sort_unstable();
+            e.dedup();
+            self.learned2_at_build = self.learned2.len();
+            e
+        } else {
+            Vec::new()
+        };
+        if self.clique_graph.is_none() && learned.is_empty() {
             if let Some(g) = p.pre.as_ref().and_then(|s| s.clique.clone()) {
                 self.clique_graph = Some(g);
             }
         }
         if self.clique_graph.is_none() {
             let binary: Vec<bool> = (0..p.n).map(|j| p.is_int[j] && self.dom.global_lo[j] >= 0.0 && self.dom.global_up[j] <= 1.0).collect();
-            let g = super::clique::CliqueGraph::build_with(p.n, &p.rows, &p.row_lo, &p.row_up, &binary, &self.dom.global_lo, &self.dom.global_up, &p.conflict_edges);
-            if self.params.verbose && !self.params.submip {
+            let g = super::clique::CliqueGraph::build_with(p.n, &p.rows, &p.row_lo, &p.row_up, &binary, &self.dom.global_lo, &self.dom.global_up, if learned.is_empty() { &p.conflict_edges } else { &learned });
+            if !learned.is_empty() && self.params.verbose {
+                eprintln!("MIP: LEARN2 t: clique graph rebuilt with {} learned 2-literal clauses: {} edges", self.learned2.len(), g.num_edges());
+            }
+            if self.params.verbose && !self.params.submip && learned.is_empty() {
                 let g0 = super::clique::CliqueGraph::build(p.n, &p.rows, &p.row_lo, &p.row_up, &binary, &self.dom.global_lo, &self.dom.global_up);
                 eprintln!("MIP: clique graph: {} edges ({} from rows, probing implications {})", g.num_edges(), g0.num_edges(), p.conflict_edges.len());
                 // 診断 `ENOMOTO_MIP_DEBUG_CLQINF` (調べ C の 12 節): HiGHS のクリークの表の `processNewEdge` の規則に当たる文字の数。
