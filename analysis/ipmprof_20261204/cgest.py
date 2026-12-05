@@ -34,18 +34,15 @@ for r in rs:
     nnzl = int(k[0][2]) if k else 0
     ipx = "-"
     if dev:
-        f = HERE / "logs" / f"{p}_{dev}.log"
+        f = HERE / "logs" / f"{p}_{dev}.console"
         if f.exists():
             t = f.read_text(errors="replace")
-            # 反復の行: Iter ... time  pivots kktiter ... (Debug の列)
-            rows = re.findall(r"^\s+(\d+)\*?\s+[-0-9.e+]+\s+[-0-9.e+]+\s+[0-9.e+-]+\s+[0-9.e+-]+\s+[0-9.e+-]+\s+[0-9.]+\s+(\d+)\s+(\d+)", t, re.M)
-            cut = t.find("Constructing starting basis")
-            pre = [int(c) for (i, a, c) in rows if t.find(f"\n {int(i):3d}") < cut or cut < 0] if rows else []
-            # 前処理の前・後は、starting basis の行の前後で分ける
+            # 反復の行: Iter 主目的 双対目的 pinf dinf gap time 歩幅 2 つ pivots kktiter ... (log_dev_level=1 の Debug の列)。
+            # 前処理の前・後 (対角の前処理・基底の前処理) は「Constructing starting basis」の前後で分ける
             body = t.split("Constructing starting basis")
-            def kk(txt):
-                return [int(c) for (_, _, c) in re.findall(r"^\s+(\d+)\*?\s+[-0-9.e+]+\s+[-0-9.e+]+\s+[0-9.e+-]+\s+[0-9.e+-]+\s+[0-9.e+-]+\s+[0-9.]+\s+(\d+)\s+(\d+)", txt, re.M)]
-            a, b = kk(body[0]), kk("".join(body[1:]))
+            row = r"^\s+\d+\*?\s+[-0-9.e+]+\s+[-0-9.e+]+\s+[0-9.e+-]+\s+[0-9.e+-]+\s+[0-9.e+-]+\s+[0-9.]+\s+[0-9.]+\s+[0-9.]+\s+(\d+)\s+(\d+)"
+            kk = lambda txt: [int(c) for (_, c) in re.findall(row, txt, re.M)]
+            a1, b1 = kk(body[0]), kk("".join(body[1:]))
             med = lambda v: sorted(v)[len(v) // 2] if v else "-"
-            ipx = f"{len(a)} 反復 {med(a)} / {len(b)} 反復 {med(b)}"
+            ipx = f"{len(a1)} 反復 {med(a1)} / {len(b1)} 反復 {med(b1)} (最大 {max(a1 + b1) if a1 + b1 else '-'})"
     print(f"| {p} | {k[0][0] if k else '-'} | {nnzl / 1e6:.1f}M | {nnzl * 8 / 2**20:.0f} | {it} | {f1:.3f} ({tf1:.2f}) | {tri_it:.3f} | {kx * 1e3:.1f} ms | {nstar:.0f} | {share:.2f} | {ipx} |")
