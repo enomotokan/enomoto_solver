@@ -36,7 +36,7 @@
 | 型 | 問題 | 何を直せば解が出そうか |
 |---|---|---|
 | **R. 実行不能 (2)** | cryptanalysiskb128n5obj14・neos-3402454-bohle | 対象から外すべき (MIPLIB で Infeasible)。直すことはない。obj14 は COPT・Optverse・HiGHS が実行不能を証明している |
-| **L. 今回は解が出た (4)** | app1-2・neos-2746589-doon・neos-3656078-kumeu・physiciansched3-3 | 4 問とも Local-MIP が最初の解を出した。rel240c の後の LSBOOST の既定 od → o で直った見込み (§3 で確かめ) |
+| **L. 今回は解が出た (4)** | app1-2・neos-2746589-doon・neos-3656078-kumeu・physiciansched3-3 | 4 問とも Local-MIP が最初の解を出した。doon・kumeu・physiciansched3-3 は、rel240c の後の LSBOOST の既定 od → o で直った (od では 200 秒で解なしと確かめた、§3)。app1-2 は od でも解が出るので揺れ |
 | **A. 根から出られず、解探しが一度も回らない (5)** | neos-5104907-jarama・ns1644855・s100 (1T)・square47・supportcase19 | 根の LP・根のカットが 600 秒を使い切り、早い FJ/Local-MIP を含めて解探しが 1 つも走らない。(1) LP を待たずに FJ/Local-MIP を別スレッドで先に回す、(2) カットの上限を「少なくとも 8 回」より優先する、(3) 根の LP を内点法で速くする (ipmprof)、(4) 4T でメモリの守りが FJ と根の LP の同時実行の写しを断る件 (square47・supportcase19) |
 | **B. 根の解探しが時間に負ける大きい問題 (3)** | rail01・rail02・gfd-schedulen180f7d50m30k18 | 根の LP とカットが重く (rail02 は根の LP 96 秒 + カット 209 秒)、根の解探しは ROOTCAP で削られる。木は 4 ノードしか進まない。根の LP の速さ (内点法・EFFFIX) と、根の解探しの予算の取り方 |
 | **C. 実行可能性が組み合わせとして難しい (9)** | bab2・bab6・cryptanalysiskb128n5obj16・highschool1-aigio・neos-1354092・ns1952667・peg-solitaire-a3・supportcase22・triptim1 | 根も木も回るが、FJ/Local-MIP の違反が残る (最少で 1〜151 行)。RENS の sub-MIP は Infeasible か打ち切り。LCGFJ (全体の LCG で 0-1 の割り当てを作ってから FJ・Local-MIP) が当たりそうなのは crypt16・highschool・peg・ns1952667・bab2/6 (CP-SAT が解く問題を含む)。triptim1 は G5SEQ の後退とは別に 4T でも解なし |
@@ -104,8 +104,19 @@
   - kumeu: 48.6 秒に -12003 を出し、Local-MIP の更新が続いて -12928.6 まで下げた。
   - physiciansched3-3: 79.7 秒に 3278505 を出した。
 - rel240c の後で、Local-MIP にかかわる既定の変更は LSBOOST の od → o (DDFW の寄付 d を外す。c40352b0a、12-05) だけ。
-- 確かめ (lsb.py、LSBOOST=od・4T・種 1・200 秒): LSBOOST_RESULT
-- app1-2 は、rel240c の v021 でも解なしだった。
+- 確かめ (lsb.py → lsb.jsonl、LSBOOST=od・4T・種 1・200 秒、同じ機械・同じ先端):
+
+  | 問題 | od (rel240c の既定) 200 秒 | o (今の既定) 600 秒の最初の解 |
+  |---|---|---|
+  | neos-2746589-doon | 解なし | 17 秒 |
+  | neos-3656078-kumeu | 解なし | 57 秒 |
+  | physiciansched3-3 | 解なし | 104 秒 |
+  | app1-2 | 63 秒に -26 (FP の段 3 の LS) | 56 秒に -41 |
+
+- 読み:
+  - doon・kumeu・physiciansched3-3 の 3 問は、LSBOOST の d を外したことで解が出るようになった。d を外した理由は krka・binpack4-48 の後退だったが、この 3 問では外した方が良い。
+  - app1-2 は、od でも解が出る。rel240c で解なしだったのは、揺れか機械の違い (rel240c は別の機械) と見る。
+  - rel240c の v021 は、app1-2・doon・physiciansched3-3 でも解なし、kumeu の 4T だけ 25 秒で解。
 
 ## 4. 型ごとの所見
 
@@ -229,7 +240,7 @@
 | 6 | 根の LP の内点法の直し (多前線法の分解の速さ、因子の上限、停滞) | ns1644855・square47・supportcase19・rail01・rail02・s100・gfd・irish | ipmprof: square47 の分解 100 秒、ns1644855 は因子が上限を越えて内点法を使えない、supportcase19 は停滞 | ipmprof_20261204、EFFFIX |
 
 - G5SEQ (triptim1): 1T の時間の後退の直しでは、4T の解なしは直らない見込み (4T の根の LP は 15 秒で済んでいる)。
-- LSBOOST の o: 型 L の 4 問は、今の既定ですでに解が出ている (§3)。
+- LSBOOST の o: 型 L の 4 問は、今の既定ですでに解が出ている。うち 3 問は d を外したことによる (§3)。
 
 ## 6. ファイル
 
