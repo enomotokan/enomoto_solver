@@ -1,0 +1,58 @@
+/home/user/enomoto_solver/python/enomoto_solver/__init__.py
+== fuzz_tiny (ROOTRACE=1, 4T): env ENOMOTO_MIP_REL_GAP=1e-9 python3 benchmarks/equiv2_bug_20261022/fuzz_tiny.py 400 0
+rc=1
+    )
+pyo3_runtime.PanicException: cannot convert float seconds to Duration: value is either too big or NaN
+== fuzz_highs (ROOTRACE=1, 4T): env ENOMOTO_MIP_REL_GAP=1e-9 python3 scripts/mip_fuzz_vs_highs.py 300
+rc=1
+    )
+pyo3_runtime.PanicException: cannot convert float seconds to Duration: value is either too big or NaN
+== fuzz_objint (ROOTRACE=1, 4T): python3 analysis/objint_20261112/fuzz_objint.py 1000 0
+rc=1
+    )
+pyo3_runtime.PanicException: cannot convert float seconds to Duration: value is either too big or NaN
+== fuzz_slack (ROOTRACE=1, 4T): python3 analysis/wrongans_20261112/seed14/fuzz_slack.py 1000 0
+rc=1
+    )
+pyo3_runtime.PanicException: cannot convert float seconds to Duration: value is either too big or NaN
+== fuzz_tiny2 (ROOTRACE=1, 4T): env ENOMOTO_MIP_REL_GAP=1e-9 python3 benchmarks/equiv2_bug_20261022/fuzz_tiny.py 400 1000
+rc=1
+    )
+pyo3_runtime.PanicException: cannot convert float seconds to Duration: value is either too big or NaN
+== fuzz_objint2 (ROOTRACE=1, 4T): python3 analysis/objint_20261112/fuzz_objint.py 1000 5000
+rc=1
+    )
+pyo3_runtime.PanicException: cannot convert float seconds to Duration: value is either too big or NaN
+== fuzz_slack2 (ROOTRACE=1, 4T): python3 analysis/wrongans_20261112/seed14/fuzz_slack.py 1000 5000
+rc=1
+    )
+pyo3_runtime.PanicException: cannot convert float seconds to Duration: value is either too big or NaN
+/home/user/enomoto_solver/python/enomoto_solver/__init__.py
+== fuzz_tiny (ROOTRACE=c, 4T): env ENOMOTO_MIP_REL_GAP=1e-9 python3 benchmarks/equiv2_bug_20261022/fuzz_tiny.py 400 0
+rc=1
+    )
+pyo3_runtime.PanicException: cannot convert float seconds to Duration: value is either too big or NaN
+== fuzz_highs (ROOTRACE=c, 4T): env ENOMOTO_MIP_REL_GAP=1e-9 python3 scripts/mip_fuzz_vs_highs.py 300
+rc=1
+    )
+pyo3_runtime.PanicException: cannot convert float seconds to Duration: value is either too big or NaN
+== fuzz_objint (ROOTRACE=c, 4T): python3 analysis/objint_20261112/fuzz_objint.py 1000 0
+rc=1
+    )
+pyo3_runtime.PanicException: cannot convert float seconds to Duration: value is either too big or NaN
+== fuzz_slack (ROOTRACE=c, 4T): python3 analysis/wrongans_20261112/seed14/fuzz_slack.py 1000 0
+rc=1
+    )
+pyo3_runtime.PanicException: cannot convert float seconds to Duration: value is either too big or NaN
+== fuzz_tiny2 (ROOTRACE=c, 4T): env ENOMOTO_MIP_REL_GAP=1e-9 python3 benchmarks/equiv2_bug_20261022/fuzz_tiny.py 400 1000
+rc=1
+    )
+pyo3_runtime.PanicException: cannot convert float seconds to Duration: value is either too big or NaN
+== fuzz_objint2 (ROOTRACE=c, 4T): python3 analysis/objint_20261112/fuzz_objint.py 1000 5000
+rc=1
+    )
+pyo3_runtime.PanicException: cannot convert float seconds to Duration: value is either too big or NaN
+== fuzz_slack2 (ROOTRACE=c, 4T): python3 analysis/wrongans_20261112/seed14/fuzz_slack.py 1000 5000
+rc=1
+    )
+pyo3_runtime.PanicException: cannot convert float seconds to Duration: value is either too big or NaN
