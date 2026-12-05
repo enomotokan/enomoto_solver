@@ -50,6 +50,7 @@ impl CliqueGraph {
     /// [`Self::build_with`] を、`stop` が真を返したら途中でやめる (`None`) 形で作る (`extra` の 65536 組ごと・行の 64 本ごとに見る)。
     #[allow(clippy::too_many_arguments)]
     pub fn build_with_stop(n: usize, rows: &[Vec<(usize, f64)>], row_lo: &[f64], row_up: &[f64], binary: &[bool], lo: &[f64], up: &[f64], extra: &[(u32, u32)], stop: &dyn Fn() -> bool) -> Option<Self> {
+        let _fc = super::pretime::fine("clq_build");
         let mut adj: Vec<HashSet<u32>> = vec![HashSet::new(); 2 * n];
         let clqrow = clqrow_on();
         let mut crows: Vec<Vec<u32>> = Vec::new();
