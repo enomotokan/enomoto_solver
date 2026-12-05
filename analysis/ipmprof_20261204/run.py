@@ -17,7 +17,7 @@ SUF = os.environ.get("SUF", "")
 done = set()
 if out.exists():
     for l in out.read_text().splitlines():
-        r = json.loads(l); done.add((r["problem"], r["tag"]))
+        r = json.loads(l); done.add((r["problem"], r["tag"], r.get("suffix", "")))
 
 OURS = r'''
 import json, sys, time
@@ -55,7 +55,7 @@ for p in probs:
     if not mps.exists():
         print(p, "no mps"); continue
     for tag in tags:
-        if (p, tag) in done:
+        if (p, tag, SUF) in done:
             continue
         kind, th = tag.rstrip("0123456789"), tag[len(tag.rstrip("0123456789")):]
         log = HERE / "logs" / f"{p}_{tag}{SUF}.log"
