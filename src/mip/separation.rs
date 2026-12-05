@@ -645,6 +645,13 @@ impl SepAdapt {
 }
 
 /// 適応的な飛ばしを使う分離器 (tableau 行・一時的な行・プールは使わない)
+/// 試作 `ENOMOTO_MIP_IMPLBD_CLQ` (既定は切、`1` で使う。analysis/regress_20261205/traininstance6.md): implied bound カットのうち、
+/// 同じ列・同じ向きで y の文字が clique の表で互いに隣り合うものを 1 本の持ち上げたカットにまとめ、1 本ずつのカットは入れない
+pub(super) fn implbd_clq_on() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| env_str!("ENOMOTO_MIP_IMPLBD_CLQ").is_some_and(|v| v != "0" && v != "off"))
+}
+
 const SEP_ADAPT_SRCS: [u8; 7] = [sepprof::SRC_ROWS, sepprof::SRC_ZH, sepprof::SRC_CLIQUE, sepprof::SRC_IMPLBD, sepprof::SRC_PATHH, sepprof::SRC_PATH, sepprof::SRC_MCF];
 
 /// `ENOMOTO_MIP_SEP_NO_ROWCLONE` (試作、既定では使わない): [`Solver::separate`] で使う LP の行の写しと、行ごとの「整数の行か」
@@ -1001,15 +1008,31 @@ impl<'a, L: MipLp> Solver<'a, L> {
     pub(super) fn clique_graph_get(&mut self) -> std::sync::Arc<super::clique::CliqueGraph> {
         let p = self.p;
         // 試作 `ENOMOTO_MIP_DEPDROP=s`: 前処理の最後に、従属な等式を消す前の行から作ったグラフ ([`super::problem::PreStruct::clique`])
-        if self.clique_graph.is_none() {
+        // 試作 `ENOMOTO_MIP_LEARN2` の `t` ([`super::learn2`]): 学んだ長さ 2 の節があれば、それも辺にして作る (前処理の最後の表は使わない)
+        let learned: Vec<(u32, u32)> = if super::learn2('t') && !self.params.submip && !self.learned2.is_empty() && self.clique_graph.is_none() {
+            let mut e = p.conflict_edges.clone();
+            e.extend_from_slice(&self.learned2);
+            e.sort_unstable();
+            e.dedup();
+            self.learned2_at_build = self.learned2.len();
+            e
+        } else {
+            Vec::new()
+        };
+        if self.clique_graph.is_none() && learned.is_empty() {
             if let Some(g) = p.pre.as_ref().and_then(|s| s.clique.clone()) {
                 self.clique_graph = Some(g);
             }
         }
         if self.clique_graph.is_none() {
             let binary: Vec<bool> = (0..p.n).map(|j| p.is_int[j] && self.dom.global_lo[j] >= 0.0 && self.dom.global_up[j] <= 1.0).collect();
-            let g = super::clique::CliqueGraph::build_with(p.n, &p.rows, &p.row_lo, &p.row_up, &binary, &self.dom.global_lo, &self.dom.global_up, &p.conflict_edges);
-            if self.params.verbose && !self.params.submip {
+            let g = super::clique::CliqueGraph::build_with(p.n, &p.rows, &p.row_lo, &p.row_up, &binary, &self.dom.global_lo, &self.dom.global_up, if learned.is_empty() { &p.conflict_edges } else { &learned });
+            if !learned.is_empty() && self.params.verbose {
+                // 学んだ節のうち、グラフに無かった辺 (列が大域で固定・0-1 でないものは build_with が飛ばす)
+                let newe = self.learned2.iter().filter(|&&(a, b)| a / 2 != b / 2 && !p.conflict_edges.contains(&(a, b)) && !g0_adjacent(p, &self.dom, a, b)).count();
+                eprintln!("MIP: LEARN2 t: clique graph rebuilt with {} learned 2-literal clauses ({} not implied by a single row or the probing pairs): {} edges", self.learned2.len(), newe, g.num_edges());
+            }
+            if self.params.verbose && !self.params.submip && learned.is_empty() {
                 let g0 = super::clique::CliqueGraph::build(p.n, &p.rows, &p.row_lo, &p.row_up, &binary, &self.dom.global_lo, &self.dom.global_up);
                 eprintln!("MIP: clique graph: {} edges ({} from rows, probing implications {})", g.num_edges(), g0.num_edges(), p.conflict_edges.len());
                 // 診断 `ENOMOTO_MIP_DEBUG_CLQINF` (調べ C の 12 節): HiGHS のクリークの表の `processNewEdge` の規則に当たる文字の数。
@@ -4507,6 +4530,18 @@ impl<'a, L: MipLp> Solver<'a, L> {
             // `ENOMOTO_MIP_PAR4ROLE` の `a`: 主の周の下界を手伝いに知らせる (下界の伸びの止まり方 m を配分に使う)
             if job.is_none() && !self.params.submip {
                 self.par4_publish(obj + p.offset);
+            }
+            // 試作 `ENOMOTO_MIP_TREE0DROP`: この回の LP の後に LP にあるカットを「見た」、双対値が 0 でないものを「効いた」に入れる
+            if job.is_none() && !self.params.submip && super::solver::tree0drop_on() {
+                self.sync_cut_age();
+                let duals = self.lp.row_duals();
+                for i in p.m..self.lp.num_rows() {
+                    let id = self.cut_ids[i - p.m];
+                    self.root_seen_ids.insert(id);
+                    if duals.get(i).is_some_and(|&y| y != 0.0) {
+                        self.root_dual_ids.insert(id);
+                    }
+                }
             }
             if self.params.verbose {
                 let cut_nnz: usize = (p.m..self.lp.num_rows()).map(|i| self.lp.row_ref(i).len()).sum();
@@ -8440,6 +8475,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let (glo, gup) = (&sglo, &sgup);
             let max_ib = tunable!("ENOMOTO_T_MIP_IMPLBD_MAX", 5000usize, usize);
             let mut viol: Vec<(f64, RawCut)> = Vec::new();
+            // 試作 `ENOMOTO_MIP_IMPLBD_CLQ` ([`implbd_clq_on`]): 違反した 1 本ずつのカットの (列, 向き, y の文字) と、まとめ用の含意 (LP 解で文字が 0 より大きいもの)
+            let clq_on = implbd_clq_on();
+            let mut vkey: Vec<(usize, bool, u32)> = Vec::new();
+            let mut ent: Vec<(usize, bool, u32, f64, f64, f64)> = Vec::new();
             // 診断用の手間 ([`crate::ticks::diag_add`]、既定の手間・期限には入れない): 含意の数
             crate::ticks::diag_add(p.implied_bounds.len() as u64);
             for &(y, v, k, upper, b) in &p.implied_bounds {
@@ -8460,11 +8499,92 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 let (cy, rhs) = if v { (d, bound) } else { (-d, imp) };
                 let act = sk * x[k] + cy * x[y];
                 let nrm = (1.0 + cy * cy).sqrt();
+                // 文字 (clique の表の番号): y = v が真
+                let lit = if v { 2 * y as u32 } else { 2 * y as u32 + 1 };
+                if clq_on {
+                    let lval = if v { x[y] } else { 1.0 - x[y] };
+                    if lval > 0.0 {
+                        ent.push((k, upper, lit, d, bound, lval));
+                    }
+                }
                 if act - rhs > 1e-6 * nrm * (1.0 + rhs.abs()) {
                     let coefs = if y < k { vec![(y, cy), (k, sk)] } else { vec![(k, sk), (y, cy)] };
                     viol.push(((act - rhs) / nrm, RawCut { coefs, rhs, kind: 0 }));
+                    if clq_on {
+                        vkey.push((k, upper, lit));
+                    }
                 }
             }
+            // `ENOMOTO_MIP_IMPLBD_CLQ`: 同じ列・同じ向きの含意で、y の文字が clique の表で互いに隣り合う (同時に真にならない) ものは、
+            // 1 本の持ち上げたカット `sk x_k + Σ d_j L_j <= bound` (L_j は文字の値) にまとめる。どの文字も偽なら列の境界、1 つだけ真なら
+            // その含意と同じなので正しい。1 本ずつのカット `sk x_k + d_j L_j <= bound` はこの 1 本から導けるので入れない
+            // (traininstance6 の根: 違反した 1484 本が一般整数の 15 列に集まり、y ごとに 1 本ずつ入って LP の行が 2346 -> 3545。analysis/regress_20261205/traininstance6.md)
+            let mut merged: Vec<(f64, RawCut)> = Vec::new();
+            if clq_on && !viol.is_empty() && ent.len() >= 2 {
+                let g = self.clique_graph_get();
+                let nl = (2 * p.n) as u32;
+                // 列・向きごとに、文字ごとの最大の d だけ残し、d × 文字の値の大きい順に並べる
+                ent.sort_by(|a, b| (a.0, a.1, a.2).cmp(&(b.0, b.1, b.2)).then(b.3.total_cmp(&a.3)));
+                ent.dedup_by(|a, b| a.0 == b.0 && a.1 == b.1 && a.2 == b.2);
+                let mut covered: std::collections::HashSet<(usize, bool, u32)> = std::collections::HashSet::new();
+                let (mut ng, mut nmerged) = (0usize, 0usize);
+                let mut i = 0;
+                while i < ent.len() {
+                    let mut e = i;
+                    while e < ent.len() && ent[e].0 == ent[i].0 && ent[e].1 == ent[i].1 {
+                        e += 1;
+                    }
+                    let mut grp: Vec<&(usize, bool, u32, f64, f64, f64)> = ent[i..e].iter().filter(|t| t.2 < nl).collect();
+                    i = e;
+                    if grp.len() < 2 {
+                        continue;
+                    }
+                    grp.sort_by(|a, b| (b.3 * b.5).total_cmp(&(a.3 * a.5)));
+                    let mut cl: Vec<&(usize, bool, u32, f64, f64, f64)> = Vec::new();
+                    for t in grp {
+                        if cl.iter().all(|c| g.adjacent(c.2, t.2)) {
+                            cl.push(t);
+                        }
+                    }
+                    if cl.len() < 2 {
+                        continue;
+                    }
+                    ng += 1;
+                    let (k, upper, bound) = (cl[0].0, cl[0].1, cl[0].4);
+                    let sk = if upper { 1.0 } else { -1.0 };
+                    let mut rhs = bound;
+                    let mut coefs: Vec<(usize, f64)> = vec![(k, sk)];
+                    let mut act = sk * x[k];
+                    for c in &cl {
+                        let y = (c.2 / 2) as usize;
+                        if c.2 % 2 == 0 {
+                            coefs.push((y, c.3));
+                        } else {
+                            coefs.push((y, -c.3));
+                            rhs -= c.3;
+                        }
+                        act += c.3 * c.5;
+                    }
+                    let nrm = coefs.iter().map(|&(_, a)| a * a).sum::<f64>().sqrt();
+                    if act - bound > 1e-6 * nrm * (1.0 + bound.abs()) {
+                        coefs.sort_by_key(|&(j, _)| j);
+                        merged.push(((act - bound) / nrm, RawCut { coefs, rhs, kind: 0 }));
+                        nmerged += 1;
+                        for c in &cl {
+                            covered.insert((k, upper, c.2));
+                        }
+                    }
+                }
+                if !covered.is_empty() {
+                    let before = viol.len();
+                    let mut it = vkey.iter();
+                    viol.retain(|_| !covered.contains(it.next().unwrap()));
+                    if self.params.verbose && !light {
+                        eprintln!("MIP: IMPLBD_CLQ: {before} violated implied bound cuts, {} covered by {nmerged} lifted cuts ({ng} cliques), {} kept", before - viol.len(), viol.len());
+                    }
+                }
+            }
+            viol.append(&mut merged);
             viol.sort_by(|a, b| b.0.total_cmp(&a.0));
             let n0 = cands.len();
             for (_, raw) in viol.into_iter().take(max_ib) {
@@ -11290,4 +11410,34 @@ pub(super) fn localcut_mode() -> Option<char> {
         Some(v) if v.contains('b') => Some('b'),
         Some(_) => Some('1'),
     }
+}
+
+/// 試作 `ENOMOTO_MIP_LEARN2` の `t` の診断: 文字 a・b (2j が x_j = 1、2j+1 が x_j = 0) が 1 本の行だけで両立しないか
+/// (どちらも真にすると、ほかの列を下限側に置いた最小の活動でも行を破る)
+pub(super) fn g0_adjacent(p: &super::problem::MipProblem, dom: &super::domain::Domain, a: u32, b: u32) -> bool {
+    let (ja, jb) = ((a / 2) as usize, (b / 2) as usize);
+    for (i, r) in p.rows.iter().enumerate() {
+        let (Some(ca), Some(cb)) = (r.iter().find(|t| t.0 == ja).map(|t| t.1), r.iter().find(|t| t.0 == jb).map(|t| t.1)) else { continue };
+        for (sign, bnd) in [(1.0, p.row_up[i]), (-1.0, -p.row_lo[i])] {
+            if !bnd.is_finite() {
+                continue;
+            }
+            let mut minact = 0.0;
+            for &(j, a0) in r {
+                let c = sign * a0;
+                minact += if c > 0.0 { c * dom.global_lo[j] } else { c * dom.global_up[j] };
+            }
+            let inc = |l: u32, c: f64| {
+                let c = sign * c;
+                let j = (l / 2) as usize;
+                let to = if l & 1 == 0 { 1.0 } else { 0.0 };
+                let from = if c > 0.0 { dom.global_lo[j] } else { dom.global_up[j] };
+                c * (to - from)
+            };
+            if minact + inc(a, ca) + inc(b, cb) > bnd + 1e-9 * (1.0 + bnd.abs()) {
+                return true;
+            }
+        }
+    }
+    false
 }
