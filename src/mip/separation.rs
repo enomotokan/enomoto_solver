@@ -1028,7 +1028,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let binary: Vec<bool> = (0..p.n).map(|j| p.is_int[j] && self.dom.global_lo[j] >= 0.0 && self.dom.global_up[j] <= 1.0).collect();
             let g = super::clique::CliqueGraph::build_with(p.n, &p.rows, &p.row_lo, &p.row_up, &binary, &self.dom.global_lo, &self.dom.global_up, if learned.is_empty() { &p.conflict_edges } else { &learned });
             if !learned.is_empty() && self.params.verbose {
-                eprintln!("MIP: LEARN2 t: clique graph rebuilt with {} learned 2-literal clauses: {} edges", self.learned2.len(), g.num_edges());
+                // 学んだ節のうち、グラフに無かった辺 (列が大域で固定・0-1 でないものは build_with が飛ばす)
+                let newe = self.learned2.iter().filter(|&&(a, b)| a / 2 != b / 2 && !p.conflict_edges.contains(&(a, b)) && !g0_adjacent(p, &self.dom, a, b)).count();
+                eprintln!("MIP: LEARN2 t: clique graph rebuilt with {} learned 2-literal clauses ({} not implied by a single row or the probing pairs): {} edges", self.learned2.len(), newe, g.num_edges());
             }
             if self.params.verbose && !self.params.submip && learned.is_empty() {
                 let g0 = super::clique::CliqueGraph::build(p.n, &p.rows, &p.row_lo, &p.row_up, &binary, &self.dom.global_lo, &self.dom.global_up);
@@ -11408,4 +11410,34 @@ pub(super) fn localcut_mode() -> Option<char> {
         Some(v) if v.contains('b') => Some('b'),
         Some(_) => Some('1'),
     }
+}
+
+/// 試作 `ENOMOTO_MIP_LEARN2` の `t` の診断: 文字 a・b (2j が x_j = 1、2j+1 が x_j = 0) が 1 本の行だけで両立しないか
+/// (どちらも真にすると、ほかの列を下限側に置いた最小の活動でも行を破る)
+pub(super) fn g0_adjacent(p: &super::problem::MipProblem, dom: &super::domain::Domain, a: u32, b: u32) -> bool {
+    let (ja, jb) = ((a / 2) as usize, (b / 2) as usize);
+    for (i, r) in p.rows.iter().enumerate() {
+        let (Some(ca), Some(cb)) = (r.iter().find(|t| t.0 == ja).map(|t| t.1), r.iter().find(|t| t.0 == jb).map(|t| t.1)) else { continue };
+        for (sign, bnd) in [(1.0, p.row_up[i]), (-1.0, -p.row_lo[i])] {
+            if !bnd.is_finite() {
+                continue;
+            }
+            let mut minact = 0.0;
+            for &(j, a0) in r {
+                let c = sign * a0;
+                minact += if c > 0.0 { c * dom.global_lo[j] } else { c * dom.global_up[j] };
+            }
+            let inc = |l: u32, c: f64| {
+                let c = sign * c;
+                let j = (l / 2) as usize;
+                let to = if l & 1 == 0 { 1.0 } else { 0.0 };
+                let from = if c > 0.0 { dom.global_lo[j] } else { dom.global_up[j] };
+                c * (to - from)
+            };
+            if minact + inc(a, ca) + inc(b, cb) > bnd + 1e-9 * (1.0 + bnd.abs()) {
+                return true;
+            }
+        }
+    }
+    false
 }
