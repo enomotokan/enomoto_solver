@@ -2021,6 +2021,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     ln_cnt: std::collections::HashMap<u64, (u32, u32)>,
     /// 同じ試作: ノードの下で回した回の数え (呼んだ・刈った・解・木全体を閉じた)
     ln_stats: [u64; 4],
+    /// 同じ試作: ノード (根からの分枝の変更の並びの指紋) ごとの、そのノードの下で LCG に使った秒
+    ln_spent: std::collections::HashMap<u64, f64>,
     /// 診断用 (`ENOMOTO_MIP_PROOF_VERIFY`): 直前の刈り込みが、同じ呼び出しの中の証明による締め付け (整数の丸めを含む) の後に
     /// 起きたか (LP の値が打ち切り値未満でも正しい刈り込みでありうる)。
     proof_prune_after_tighten: bool,
@@ -8312,6 +8314,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         hy_inf_local: 0,
         ln_cnt: std::collections::HashMap::new(),
         ln_stats: [0; 4],
+        ln_spent: std::collections::HashMap::new(),
         proof_prune_after_tighten: false,
         proof_verify_stats: [0; 4],
         proof_tightenings: 0,
@@ -24017,6 +24020,39 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if out.end == super::lcg::End::Closed {
             self.dom.root_dead = true;
         }
+        // 刈れなかったら、仮定の段の伝播で締まった整数列の境界を、子の分枝の列に足す (orbital fixing と同じ口。このノードの部分木だけで使う)
+        let mut n_fix = 0usize;
+        if !pruned {
+            if let Some(snap) = self.hy_lcg.as_mut().and_then(|e| e.take_under_bounds()) {
+                let dbg_x: Option<Vec<f64>> = if self.dbg_on && self.dbg_contains() {
+                    DEBUG_SOL.with(|d| d.borrow().clone()).filter(|x| self.p.objective(x) < self.prune_limit() - 1e-6)
+                } else {
+                    None
+                };
+                for (j, lo, up) in snap {
+                    if !p.is_int[j] {
+                        continue;
+                    }
+                    for (upper, v) in [(false, lo), (true, up)] {
+                        let tighter = if upper { v < self.dom.up[j] - 1e-9 } else { v > self.dom.lo[j] + 1e-9 };
+                        if !tighter {
+                            continue;
+                        }
+                        if let Some(x) = &dbg_x {
+                            if (upper && x[j] > v + 1e-6) || (!upper && x[j] < v - 1e-6) {
+                                eprintln!("MIP_DEBUG_SOL: LCGNODE node bound x{j} {} {v} cuts off the debug solution (x{j} = {})", if upper { "<=" } else { ">=" }, x[j]);
+                            }
+                        }
+                        self.of_node_fixes.push(BoundChange { col: j, upper, value: v, sym: true });
+                        n_fix += 1;
+                    }
+                }
+            }
+        }
+        // このノードの下で使った秒 (祖先の分を足して、診断と手間の見込みに使う)
+        let used_now = t0.elapsed().as_secs_f64();
+        let key = ch.iter().fold(LN_SEED, ln_mix);
+        *self.ln_spent.entry(key).or_insert(0.0) += used_now;
         if pruned && self.dbg_on {
             let c = self.dbg_contains();
             self.dbg_lost("LCGNODE: node pruned by the LCG under the node bounds", c);
@@ -24024,6 +24060,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let used = t0.elapsed().as_secs_f64();
         let hit = pruned || z2 != z;
         if let Some(((fi, ni, fa, al, at), cn, dn)) = feats {
+            let mut h = LN_SEED;
+            let mut anc = self.ln_spent.get(&h).copied().unwrap_or(0.0);
+            for c in &ch[..ch.len().saturating_sub(1)] {
+                h = ln_mix(h, c);
+                anc += self.ln_spent.get(&h).copied().unwrap_or(0.0);
+            }
             let gap = match z {
                 Some(z) => {
                     let g = self.global_lower_bound();
@@ -24035,7 +24077,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let fmt = |v: Option<f64>| v.map_or("-".to_string(), |v| format!("{v:.4}"));
             let q = dn.unwrap_or(1.0) * cn * p0;
             eprintln!(
-                "MIP: LCGNODE: depth {depth} plunge {} free_int {fi}/{ni} free {fa} gap {gap} d {} c {cn:.4} p0 {p0:.4} q {q:.4} a_lcg {} a_tree {} assum {} -> {what}, hit {hit}, z {:?} -> {:?}, learned {}, conflicts {}, {used:.3}s ({:.2}s)",
+                "MIP: LCGNODE: depth {depth} plunge {} free_int {fi}/{ni} free {fa} gap {gap} d {} c {cn:.4} p0 {p0:.4} q {q:.4} a_lcg {} a_tree {} assum {} anc_secs {anc:.3} -> {what}, hit {hit}, fixes {n_fix}, z {:?} -> {:?}, learned {}, conflicts {}, {used:.3}s ({:.2}s)",
                 plunge as u8,
                 fmt(dn),
                 fmt(al),
