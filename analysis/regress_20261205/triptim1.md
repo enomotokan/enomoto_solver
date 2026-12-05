@@ -94,3 +94,9 @@
 - 確かめ: `G5SEQ_CONT` は既定オフ。`is_cancelled` に足した確認は、組に入っていないスレッドではすぐ偽を返す。
   - check_default 全部一致。cargo test・fuzz 7 本 (1T) は下に書く。
   - cargo test・fuzz 7 本 (1T、既定のまま、`fuzz_cont_t1.out`): 誤答 0、cargo test ok. 462 passed。
+
+## 5. 利用者の判断: 案 (a)、G5SEQ_SCALE_CAP を既定から外す (2026-12-05)
+
+- `ENOMOTO_MIP_G5SEQ_SCALE_CAP` の既定を `0` にした (`=1` で前の形、`=f` は試作)。
+- `ENOMOTO_MIP_G5SEQ_CONT` (4 節) は記録として既定オフのまま残す。上限が立っているとき (`G5SEQ_SCALE_CAP=1`) だけ働く。
+- 失うもの: chromaticindex512-7 1T が 146 → 180 秒 (3 節)。P (candp2 の 11 部品まとめて) では中立だった。

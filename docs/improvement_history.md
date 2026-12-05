@@ -12469,3 +12469,11 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
   - krka・binpack4-48 は戻った (`res_krka_after.jsonl`)。
     - krka: 1T 0.5 秒、4T 0.3 秒。
     - binpack4-48: 1T 0.2 秒、4T 0.1 秒。
+
+## 2026-12-05: G5SEQ_SCALE_CAP を既定から外す (`ENOMOTO_MIP_G5SEQ_SCALE_CAP` の既定を `0` に、`=1` で前の形。H7if、利用者の判断)
+
+- 後退: triptim1 1T が 230 秒 → 600 秒の時間切れ (rel240b → rel240c、analysis/regress_20261205/triptim1.md)。
+  - 上限で尺度の比べを止めて内点法 + クロスオーバーに切り替えると、根の頂点の端数が 599 本になる。上限なしでは尺度つきの写しが 75585 反復で解き、端数 2 本。
+  - 内点法の方が速く着くので、「先に結論を出した方を採る」規則 (試作 `ENOMOTO_MIP_G5SEQ_CONT`、既定オフのまま残す) では取り戻せない。
+- 代わりに失うもの: chromaticindex512-7 1T が 146 → 180 秒。P (candp2 の 11 部品まとめて) では中立だった。
+- 確かめは analysis/regress_20261205/triptim1.md の 5 節。
