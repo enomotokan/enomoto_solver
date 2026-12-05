@@ -14949,8 +14949,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     g.stop();
                 }
                 self.fj_gate = gate.map(|g| (g, crate::ticks::total(), crate::ticks::GateState::default()));
-            } else if !self.params.submip && !proof_only() && rootfj('p') {
-                // 試作 `ENOMOTO_MIP_ROOTFJ` の `p` ([`Self::rootfj_pre`]): 1 スレッドで、根の LP の前に FJ + Local-MIP を FJ のスレッドと同じ予算で回す
+            } else if !self.params.submip && !proof_only() && rootfj('p') && self.params.restarts == 0 {
+                // 試作 `ENOMOTO_MIP_ROOTFJ` の `p` ([`Self::rootfj_pre`]): 1 スレッドで、根の LP の前に FJ + Local-MIP を FJ のスレッドと同じ予算で回す。
+                // 最初の求解だけ (再スタートの後の根は打ち切り値より良い解しか受け取れず、見つからないまま上限まで回る。fiber の 1T は再スタート 4 回で 1.3 → 19 秒)
                 self.rootfj_pre();
             } else if !self.params.submip && !proof_only() && self.feasibility_jump(effort, cap) && self.params.verbose {
                 eprintln!("MIP: feasibility jump found a solution ({:.2}s)", self.start.elapsed().as_secs_f64());
