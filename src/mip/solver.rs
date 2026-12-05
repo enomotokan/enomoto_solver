@@ -10999,7 +10999,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 }
             }
         }
-        if lcgshare('c') {
+        // 木の節は、木の対称性の扱い (orbital fixing・オービトープの固定・SYMDYN) の締めを葉 (理由 -5、遡らない) として含むので、対称性の代表の
+        // 規則に頼らず大域的に正しい。ただし試作 `ENOMOTO_MIP_ORBITOPE_REASON`・`ORBITOPE_STATIC=r` ([`orbitope_reason`]) はオービトープの固定に
+        // 遡れる理由の行を付け、節がオービトープの代表の規則に頼りうるので、そのときは渡さない (LCG の対称性の約束と混ぜない)
+        if lcgshare('c') && !orbitope_reason() {
             let (cl, seq) = self.lit_conflicts.since(self.lcgs_seq);
             self.lcgs_seq = seq;
             self.lcgs_n[0] += eng.import_clauses(p, &cl) as u64;
