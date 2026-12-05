@@ -1,0 +1,1349 @@
+{
+ "note": "G 集合 (主、300 秒): analysis/gap_others_20261203/gap.json の 125 問のうち mitt.copt が解けて秒 ≤ 60 (手元の 600 秒相当に直した値) かつ nnz ≤ 1e6。メモリ不足で外した問題はない (README 1 節)。rel240_* は analysis/rel240_20261202 の def の行 (600 秒・種 1)",
+ "problems": [
+  {
+   "problem": "30n20b8",
+   "cat": "B",
+   "typ": "整数",
+   "nnz": 109706,
+   "rows": 576,
+   "cols": 18380,
+   "copt_s": 2.5,
+   "rel240_t1": {
+    "status": "optimal",
+    "time": 371.4,
+    "wall": 371.9,
+    "max_rss_mb": 271
+   },
+   "rel240_t4": {
+    "status": "optimal",
+    "time": 106.4,
+    "wall": 107.1,
+    "max_rss_mb": 707
+   }
+  },
+  {
+   "problem": "CMS750_4",
+   "cat": "A",
+   "typ": "混合",
+   "nnz": 44903,
+   "rows": 16381,
+   "cols": 11697,
+   "copt_s": 29.1,
+   "rel240_t1": {
+    "status": "time_limit",
+    "time": 600.1,
+    "wall": 600.5,
+    "max_rss_mb": 1126
+   },
+   "rel240_t4": {
+    "status": "time_limit",
+    "time": 600.0,
+    "wall": 600.7,
+    "max_rss_mb": 814
+   }
+  },
+  {
+   "problem": "app1-1",
+   "cat": "B",
+   "typ": "混合",
+   "nnz": 18275,
+   "rows": 4926,
+   "cols": 2480,
+   "copt_s": 1.3,
+   "rel240_t1": {
+    "status": "optimal",
+    "time": 37.2,
+    "wall": 37.5,
+    "max_rss_mb": 98
+   },
+   "rel240_t4": {
+    "status": "optimal",
+    "time": 48.9,
+    "wall": 49.5,
+    "max_rss_mb": 196
+   }
+  },
+  {
+   "problem": "app1-2",
+   "cat": "A",
+   "typ": "混合",
+   "nnz": 199175,
+   "rows": 53467,
+   "cols": 26871,
+   "copt_s": 11.4,
+   "rel240_t1": {
+    "status": "time_limit",
+    "time": 600.0,
+    "wall": 601.1,
+    "max_rss_mb": 472
+   },
+   "rel240_t4": {
+    "status": "time_limit",
+    "time": 600.1,
+    "wall": 600.7,
+    "max_rss_mb": 1847
+   }
+  },
+  {
+   "problem": "beasleyC3",
+   "cat": "B",
+   "typ": "混合",
+   "nnz": 5000,
+   "rows": 1750,
+   "cols": 2500,
+   "copt_s": 1.3,
+   "rel240_t1": {
+    "status": "optimal",
+    "time": 28.5,
+    "wall": 29.0,
+    "max_rss_mb": 99
+   },
+   "rel240_t4": {
+    "status": "optimal",
+    "time": 21.0,
+    "wall": 21.5,
+    "max_rss_mb": 254
+   }
+  },
+  {
+   "problem": "bnatt400",
+   "cat": "B",
+   "typ": "0-1",
+   "nnz": 21698,
+   "rows": 5614,
+   "cols": 3600,
+   "copt_s": 2.5,
+   "rel240_t1": {
+    "status": "time_limit",
+    "time": 600.0,
+    "wall": 600.4,
+    "max_rss_mb": 149
+   },
+   "rel240_t4": {
+    "status": "optimal",
+    "time": 262.9,
+    "wall": 263.3,
+    "max_rss_mb": 278
+   }
+  },
+  {
+   "problem": "bnatt500",
+   "cat": "A",
+   "typ": "0-1",
+   "nnz": 27203,
+   "rows": 7029,
+   "cols": 4500,
+   "copt_s": 8.9,
+   "rel240_t1": {
+    "status": "time_limit",
+    "time": 600.0,
+    "wall": 600.5,
+    "max_rss_mb": 208
+   },
+   "rel240_t4": {
+    "status": "time_limit",
+    "time": 600.0,
+    "wall": 600.2,
+    "max_rss_mb": 340
+   }
+  },
+  {
+   "problem": "brazil3",
+   "cat": "A",
+   "typ": "整数",
+   "nnz": 133184,
+   "rows": 14646,
+   "cols": 23968,
+   "copt_s": 17.7,
+   "rel240_t1": {
+    "status": "time_limit",
+    "time": 600.1,
+    "wall": 600.5,
+    "max_rss_mb": 301
+   },
+   "rel240_t4": {
+    "status": "time_limit",
+    "time": 600.0,
+    "wall": 600.7,
+    "max_rss_mb": 1083
+   }
+  },
+  {
+   "problem": "cbs-cta",
+   "cat": "B",
+   "typ": "混合",
+   "nnz": 64388,
+   "rows": 10112,
+   "cols": 24793,
+   "copt_s": 2.5,
+   "rel240_t1": {
+    "status": "optimal",
+    "time": 6.8,
+    "wall": 7.5,
+    "max_rss_mb": 154
+   },
+   "rel240_t4": {
+    "status": "optimal",
+    "time": 55.6,
+    "wall": 56.1,
+    "max_rss_mb": 338
+   }
+  },
+  {
+   "problem": "chromaticindex1024-7",
+   "cat": "A",
+   "typ": "0-1",
+   "nnz": 270324,
+   "rows": 67583,
+   "cols": 73728,
+   "copt_s": 1.3,
+   "rel240_t1": {
+    "status": "time_limit",
+    "time": 600.3,
+    "wall": 601.0,
+    "max_rss_mb": 554
+   },
+   "rel240_t4": {
+    "status": "time_limit",
+    "time": 600.1,
+    "wall": 601.6,
+    "max_rss_mb": 2478
+   }
+  },
+  {
+   "problem": "chromaticindex512-7",
+   "cat": "A",
+   "typ": "0-1",
+   "nnz": 135156,
+   "rows": 33791,
+   "cols": 36864,
+   "copt_s": 1.3,
+   "rel240_t1": {
+    "status": "optimal",
+    "time": 384.9,
+    "wall": 385.3,
+    "max_rss_mb": 319
+   },
+   "rel240_t4": {
+    "status": "time_limit",
+    "time": 600.1,
+    "wall": 600.7,
+    "max_rss_mb": 1401
+   }
+  },
+  {
+   "problem": "comp07-2idx",
+   "cat": "A",
+   "typ": "整数",
+   "nnz": 86577,
+   "rows": 21235,
+   "cols": 17264,
+   "copt_s": 11.4,
+   "rel240_t1": {
+    "status": "time_limit",
+    "time": 600.0,
+    "wall": 600.5,
+    "max_rss_mb": 369
+   },
+   "rel240_t4": {
+    "status": "time_limit",
+    "time": 600.1,
+    "wall": 600.8,
+    "max_rss_mb": 1046
+   }
+  },
+  {
+   "problem": "dano3_5",
+   "cat": "B",
+   "typ": "混合",
+   "nnz": 79655,
+   "rows": 3202,
+   "cols": 13873,
+   "copt_s": 46.8,
+   "rel240_t1": {
+    "status": "time_limit",
+    "time": 600.0,
+    "wall": 600.4,
+    "max_rss_mb": 205
+   },
+   "rel240_t4": {
+    "status": "optimal",
+    "time": 372.7,
+    "wall": 373.4,
+    "max_rss_mb": 593
+   }
+  },
+  {
+   "problem": "ex9",
+   "cat": "B",
+   "typ": "整数",
+   "nnz": 517112,
+   "rows": 40962,
+   "cols": 10404,
+   "copt_s": 3.8,
+   "rel240_t1": {
+    "status": "optimal",
+    "time": 42.4,
+    "wall": 43.0,
+    "max_rss_mb": 331
+   },
+   "rel240_t4": {
+    "status": "optimal",
+    "time": 38.9,
+    "wall": 39.5,
+    "max_rss_mb": 866
+   }
+  },
+  {
+   "problem": "fhnw-binpack4-4",
+   "cat": "B",
+   "typ": "混合",
+   "nnz": 2332,
+   "rows": 620,
+   "cols": 520,
+   "copt_s": 3.8,
+   "rel240_t1": {
+    "status": "infeasible",
+    "time": 14.1,
+    "wall": 14.5,
+    "max_rss_mb": 73
+   },
+   "rel240_t4": {
+    "status": "infeasible",
+    "time": 32.6,
+    "wall": 33.0,
+    "max_rss_mb": 125
+   }
+  },
+  {
+   "problem": "fiball",
+   "cat": "B",
+   "typ": "混合",
+   "nnz": 104792,
+   "rows": 3707,
+   "cols": 34219,
+   "copt_s": 3.8,
+   "rel240_t1": {
+    "status": "optimal",
+    "time": 53.0,
+    "wall": 53.5,
+    "max_rss_mb": 507
+   },
+   "rel240_t4": {
+    "status": "optimal",
+    "time": 26.9,
+    "wall": 27.5,
+    "max_rss_mb": 787
+   }
+  },
+  {
+   "problem": "gen-ip054",
+   "cat": "A",
+   "typ": "整数",
+   "nnz": 532,
+   "rows": 27,
+   "cols": 30,
+   "copt_s": 7.6,
+   "rel240_t1": {
+    "status": "time_limit",
+    "time": 600.0,
+    "wall": 600.6,
+    "max_rss_mb": 135
+   },
+   "rel240_t4": {
+    "status": "time_limit",
+    "time": 600.0,
+    "wall": 600.6,
+    "max_rss_mb": 164
+   }
+  },
+  {
+   "problem": "gmu-35-40",
+   "cat": "B",
+   "typ": "混合",
+   "nnz": 4843,
+   "rows": 424,
+   "cols": 1205,
+   "copt_s": 34.2,
+   "rel240_t1": {
+    "status": "optimal",
+    "time": 503.3,
+    "wall": 503.9,
+    "max_rss_mb": 193
+   },
+   "rel240_t4": {
+    "status": "optimal",
+    "time": 409.6,
+    "wall": 410.0,
+    "max_rss_mb": 729
+   }
+  },
+  {
+   "problem": "graphdraw-domain",
+   "cat": "B",
+   "typ": "混合",
+   "nnz": 2600,
+   "rows": 865,
+   "cols": 254,
+   "copt_s": 50.6,
+   "rel240_t1": {
+    "status": "time_limit",
+    "time": 600.0,
+    "wall": 600.7,
+    "max_rss_mb": 206
+   },
+   "rel240_t4": {
+    "status": "optimal",
+    "time": 307.8,
+    "wall": 308.3,
+    "max_rss_mb": 481
+   }
+  },
+  {
+   "problem": "irp",
+   "cat": "B",
+   "typ": "0-1",
+   "nnz": 98254,
+   "rows": 39,
+   "cols": 20315,
+   "copt_s": 2.5,
+   "rel240_t1": {
+    "status": "optimal",
+    "time": 19.1,
+    "wall": 19.5,
+    "max_rss_mb": 326
+   },
+   "rel240_t4": {
+    "status": "optimal",
+    "time": 21.7,
+    "wall": 22.0,
+    "max_rss_mb": 592
+   }
+  },
+  {
+   "problem": "istanbul-no-cutoff",
+   "cat": "B",
+   "typ": "混合",
+   "nnz": 71477,
+   "rows": 20346,
+   "cols": 5282,
+   "copt_s": 10.1,
+   "rel240_t1": {
+    "status": "optimal",
+    "time": 404.6,
+    "wall": 405.3,
+    "max_rss_mb": 207
+   },
+   "rel240_t4": {
+    "status": "optimal",
+    "time": 242.8,
+    "wall": 243.7,
+    "max_rss_mb": 722
+   }
+  },
+  {
+   "problem": "lectsched-5-obj",
+   "cat": "A",
+   "typ": "整数",
+   "nnz": 239608,
+   "rows": 38884,
+   "cols": 21805,
+   "copt_s": 15.2,
+   "rel240_t1": {
+    "status": "time_limit",
+    "time": 600.0,
+    "wall": 600.5,
+    "max_rss_mb": 612
+   },
+   "rel240_t4": {
+    "status": "time_limit",
+    "time": 600.1,
+    "wall": 600.7,
+    "max_rss_mb": 1074
+   }
+  },
+  {
+   "problem": "map10",
+   "cat": "A",
+   "typ": "混合",
+   "nnz": 549920,
+   "rows": 328818,
+   "cols": 164547,
+   "copt_s": 38.0,
+   "rel240_t1": {
+    "status": "time_limit",
+    "time": 601.3,
+    "wall": 602.6,
+    "max_rss_mb": 528
+   },
+   "rel240_t4": {
+    "status": "time_limit",
+    "time": 600.1,
+    "wall": 601.2,
+    "max_rss_mb": 1534
+   }
+  },
+  {
+   "problem": "mc11",
+   "cat": "B",
+   "typ": "混合",
+   "nnz": 6080,
+   "rows": 1920,
+   "cols": 3040,
+   "copt_s": 3.8,
+   "rel240_t1": {
+    "status": "optimal",
+    "time": 84.2,
+    "wall": 84.6,
+    "max_rss_mb": 149
+   },
+   "rel240_t4": {
+    "status": "optimal",
+    "time": 25.8,
+    "wall": 26.0,
+    "max_rss_mb": 382
+   }
+  },
+  {
+   "problem": "mzzv11",
+   "cat": "B",
+   "typ": "整数",
+   "nnz": 134603,
+   "rows": 9499,
+   "cols": 10240,
+   "copt_s": 11.4,
+   "rel240_t1": {
+    "status": "optimal",
+    "time": 151.0,
+    "wall": 151.6,
+    "max_rss_mb": 463
+   },
+   "rel240_t4": {
+    "status": "optimal",
+    "time": 131.8,
+    "wall": 132.1,
+    "max_rss_mb": 1126
+   }
+  },
+  {
+   "problem": "mzzv42z",
+   "cat": "B",
+   "typ": "整数",
+   "nnz": 151261,
+   "rows": 10460,
+   "cols": 11717,
+   "copt_s": 8.9,
+   "rel240_t1": {
+    "status": "optimal",
+    "time": 63.7,
+    "wall": 64.1,
+    "max_rss_mb": 282
+   },
+   "rel240_t4": {
+    "status": "optimal",
+    "time": 52.4,
+    "wall": 53.1,
+    "max_rss_mb": 770
+   }
+  },
+  {
+   "problem": "n3div36",
+   "cat": "A",
+   "typ": "0-1",
+   "nnz": 340740,
+   "rows": 4484,
+   "cols": 22120,
+   "copt_s": 22.8,
+   "rel240_t1": {
+    "status": "time_limit",
+    "time": 600.1,
+    "wall": 600.5,
+    "max_rss_mb": 706
+   },
+   "rel240_t4": {
+    "status": "time_limit",
+    "time": 600.1,
+    "wall": 600.7,
+    "max_rss_mb": 2476
+   }
+  },
+  {
+   "problem": "neos-1171448",
+   "cat": "B",
+   "typ": "混合",
+   "nnz": 131859,
+   "rows": 13206,
+   "cols": 4914,
+   "copt_s": 1.3,
+   "rel240_t1": {
+    "status": "optimal",
+    "time": 25.7,
+    "wall": 26.0,
+    "max_rss_mb": 196
+   },
+   "rel240_t4": {
+    "status": "optimal",
+    "time": 59.3,
+    "wall": 59.6,
+    "max_rss_mb": 658
+   }
+  },
+  {
+   "problem": "neos-2746589-doon",
+   "cat": "A",
+   "typ": "混合",
+   "nnz": 271072,
+   "rows": 31530,
+   "cols": 50936,
+   "copt_s": 11.4,
+   "rel240_t1": {
+    "status": "time_limit",
+    "time": 600.0,
+    "wall": 600.6,
+    "max_rss_mb": 668
+   },
+   "rel240_t4": {
+    "status": "time_limit",
+    "time": 600.1,
+    "wall": 601.0,
+    "max_rss_mb": 2051
+   }
+  },
+  {
+   "problem": "neos-3046615-murg",
+   "cat": "A",
+   "typ": "混合",
+   "nnz": 1266,
+   "rows": 498,
+   "cols": 274,
+   "copt_s": 2.5,
+   "rel240_t1": {
+    "status": "time_limit",
+    "time": 600.0,
+    "wall": 600.5,
+    "max_rss_mb": 163
+   },
+   "rel240_t4": {
+    "status": "time_limit",
+    "time": 600.0,
+    "wall": 600.2,
+    "max_rss_mb": 245
+   }
+  },
+  {
+   "problem": "neos-3216931-puriri",
+   "cat": "A",
+   "typ": "混合",
+   "nnz": 91691,
+   "rows": 5989,
+   "cols": 3555,
+   "copt_s": 15.2,
+   "rel240_t1": {
+    "status": "time_limit",
+    "time": 600.0,
+    "wall": 600.6,
+    "max_rss_mb": 299
+   },
+   "rel240_t4": {
+    "status": "time_limit",
+    "time": 600.0,
+    "wall": 600.6,
+    "max_rss_mb": 539
+   }
+  },
+  {
+   "problem": "neos-3555904-turama",
+   "cat": "A",
+   "typ": "0-1",
+   "nnz": 793605,
+   "rows": 146493,
+   "cols": 37461,
+   "copt_s": 16.5,
+   "rel240_t1": {
+    "status": "time_limit",
+    "time": 600.2,
+    "wall": 601.5,
+    "max_rss_mb": 1059
+   },
+   "rel240_t4": {
+    "status": "time_limit",
+    "time": 600.2,
+    "wall": 601.1,
+    "max_rss_mb": 2648
+   }
+  },
+  {
+   "problem": "neos-4300652-rahue",
+   "cat": "A",
+   "typ": "混合",
+   "nnz": 183616,
+   "rows": 76992,
+   "cols": 33003,
+   "copt_s": 58.2,
+   "rel240_t1": {
+    "status": "time_limit",
+    "time": 600.0,
+    "wall": 601.0,
+    "max_rss_mb": 744
+   },
+   "rel240_t4": {
+    "status": "time_limit",
+    "time": 600.4,
+    "wall": 600.8,
+    "max_rss_mb": 2949
+   }
+  },
+  {
+   "problem": "neos-4413714-turia",
+   "cat": "B",
+   "typ": "混合",
+   "nnz": 761756,
+   "rows": 2303,
+   "cols": 190402,
+   "copt_s": 20.3,
+   "rel240_t1": {
+    "status": "time_limit",
+    "time": 600.4,
+    "wall": 601.4,
+    "max_rss_mb": 1925
+   },
+   "rel240_t4": {
+    "status": "optimal",
+    "time": 510.7,
+    "wall": 511.5,
+    "max_rss_mb": 7349
+   }
+  },
+  {
+   "problem": "neos-4532248-waihi",
+   "cat": "A",
+   "typ": "混合",
+   "nnz": 525339,
+   "rows": 167322,
+   "cols": 86842,
+   "copt_s": 39.2,
+   "rel240_t1": {
+    "status": "time_limit",
+    "time": 600.1,
+    "wall": 601.0,
+    "max_rss_mb": 1402
+   },
+   "rel240_t4": {
+    "status": "time_limit",
+    "time": 600.3,
+    "wall": 601.6,
+    "max_rss_mb": 3429
+   }
+  },
+  {
+   "problem": "neos-4738912-atrato",
+   "cat": "B",
+   "typ": "整数",
+   "nnz": 19521,
+   "rows": 1947,
+   "cols": 6216,
+   "copt_s": 16.5,
+   "rel240_t1": {
+    "status": "optimal",
+    "time": 356.5,
+    "wall": 357.3,
+    "max_rss_mb": 231
+   },
+   "rel240_t4": {
+    "status": "optimal",
+    "time": 106.7,
+    "wall": 107.1,
+    "max_rss_mb": 911
+   }
+  },
+  {
+   "problem": "neos-4763324-toguru",
+   "cat": "A",
+   "typ": "混合",
+   "nnz": 266805,
+   "rows": 106954,
+   "cols": 53593,
+   "copt_s": 35.4,
+   "rel240_t1": {
+    "status": "time_limit",
+    "time": 600.2,
+    "wall": 601.0,
+    "max_rss_mb": 742
+   },
+   "rel240_t4": {
+    "status": "time_limit",
+    "time": 600.1,
+    "wall": 601.4,
+    "max_rss_mb": 3362
+   }
+  },
+  {
+   "problem": "neos-5107597-kakapo",
+   "cat": "A",
+   "typ": "混合",
+   "nnz": 19392,
+   "rows": 6498,
+   "cols": 3114,
+   "copt_s": 34.2,
+   "rel240_t1": {
+    "status": "time_limit",
+    "time": 600.1,
+    "wall": 600.5,
+    "max_rss_mb": 379
+   },
+   "rel240_t4": {
+    "status": "time_limit",
+    "time": 600.1,
+    "wall": 600.7,
+    "max_rss_mb": 787
+   }
+  },
+  {
+   "problem": "neos-662469",
+   "cat": "B",
+   "typ": "整数",
+   "nnz": 200055,
+   "rows": 1085,
+   "cols": 18235,
+   "copt_s": 43.0,
+   "rel240_t1": {
+    "status": "time_limit",
+    "time": 600.1,
+    "wall": 601.1,
+    "max_rss_mb": 661
+   },
+   "rel240_t4": {
+    "status": "optimal",
+    "time": 393.7,
+    "wall": 394.4,
+    "max_rss_mb": 2797
+   }
+  },
+  {
+   "problem": "net12",
+   "cat": "B",
+   "typ": "混合",
+   "nnz": 80384,
+   "rows": 14021,
+   "cols": 14115,
+   "copt_s": 3.8,
+   "rel240_t1": {
+    "status": "time_limit",
+    "time": 600.0,
+    "wall": 600.5,
+    "max_rss_mb": 201
+   },
+   "rel240_t4": {
+    "status": "optimal",
+    "time": 207.3,
+    "wall": 207.7,
+    "max_rss_mb": 641
+   }
+  },
+  {
+   "problem": "nexp-150-20-8-5",
+   "cat": "A",
+   "typ": "混合",
+   "nnz": 42465,
+   "rows": 4620,
+   "cols": 20115,
+   "copt_s": 35.4,
+   "rel240_t1": {
+    "status": "time_limit",
+    "time": 600.0,
+    "wall": 600.5,
+    "max_rss_mb": 507
+   },
+   "rel240_t4": {
+    "status": "time_limit",
+    "time": 600.0,
+    "wall": 600.6,
+    "max_rss_mb": 1139
+   }
+  },
+  {
+   "problem": "ns1830653",
+   "cat": "B",
+   "typ": "混合",
+   "nnz": 100933,
+   "rows": 2932,
+   "cols": 1629,
+   "copt_s": 15.2,
+   "rel240_t1": {
+    "status": "optimal",
+    "time": 318.9,
+    "wall": 319.3,
+    "max_rss_mb": 184
+   },
+   "rel240_t4": {
+    "status": "optimal",
+    "time": 187.8,
+    "wall": 188.2,
+    "max_rss_mb": 574
+   }
+  },
+  {
+   "problem": "ns1952667",
+   "cat": "A",
+   "typ": "整数",
+   "nnz": 335643,
+   "rows": 41,
+   "cols": 13264,
+   "copt_s": 38.0,
+   "rel240_t1": {
+    "status": "time_limit",
+    "time": 600.0,
+    "wall": 600.5,
+    "max_rss_mb": 276
+   },
+   "rel240_t4": {
+    "status": "time_limit",
+    "time": 600.0,
+    "wall": 600.7,
+    "max_rss_mb": 854
+   }
+  },
+  {
+   "problem": "nursesched-sprint02",
+   "cat": "B",
+   "typ": "整数",
+   "nnz": 204000,
+   "rows": 3522,
+   "cols": 10250,
+   "copt_s": 3.8,
+   "rel240_t1": {
+    "status": "optimal",
+    "time": 32.6,
+    "wall": 33.0,
+    "max_rss_mb": 490
+   },
+   "rel240_t4": {
+    "status": "optimal",
+    "time": 25.4,
+    "wall": 26.0,
+    "max_rss_mb": 941
+   }
+  },
+  {
+   "problem": "nw04",
+   "cat": "B",
+   "typ": "0-1",
+   "nnz": 636666,
+   "rows": 36,
+   "cols": 87482,
+   "copt_s": 3.8,
+   "rel240_t1": {
+    "status": "optimal",
+    "time": 20.6,
+    "wall": 22.0,
+    "max_rss_mb": 637
+   },
+   "rel240_t4": {
+    "status": "optimal",
+    "time": 25.6,
+    "wall": 26.5,
+    "max_rss_mb": 1267
+   }
+  },
+  {
+   "problem": "peg-solitaire-a3",
+   "cat": "A",
+   "typ": "0-1",
+   "nnz": 28387,
+   "rows": 4587,
+   "cols": 4552,
+   "copt_s": 22.8,
+   "rel240_t1": {
+    "status": "time_limit",
+    "time": 600.0,
+    "wall": 600.5,
+    "max_rss_mb": 174
+   },
+   "rel240_t4": {
+    "status": "time_limit",
+    "time": 600.0,
+    "wall": 600.7,
+    "max_rss_mb": 682
+   }
+  },
+  {
+   "problem": "pg5_34",
+   "cat": "B",
+   "typ": "混合",
+   "nnz": 7700,
+   "rows": 225,
+   "cols": 2600,
+   "copt_s": 6.3,
+   "rel240_t1": {
+    "status": "time_limit",
+    "time": 600.0,
+    "wall": 600.4,
+    "max_rss_mb": 246
+   },
+   "rel240_t4": {
+    "status": "optimal",
+    "time": 142.9,
+    "wall": 143.2,
+    "max_rss_mb": 499
+   }
+  },
+  {
+   "problem": "physiciansched6-2",
+   "cat": "B",
+   "typ": "混合",
+   "nnz": 480259,
+   "rows": 168336,
+   "cols": 111827,
+   "copt_s": 2.5,
+   "rel240_t1": {
+    "status": "optimal",
+    "time": 24.3,
+    "wall": 25.0,
+    "max_rss_mb": 441
+   },
+   "rel240_t4": {
+    "status": "optimal",
+    "time": 20.3,
+    "wall": 21.0,
+    "max_rss_mb": 1064
+   }
+  },
+  {
+   "problem": "piperout-08",
+   "cat": "B",
+   "typ": "混合",
+   "nnz": 44959,
+   "rows": 14589,
+   "cols": 10399,
+   "copt_s": 1.3,
+   "rel240_t1": {
+    "status": "optimal",
+    "time": 14.4,
+    "wall": 15.0,
+    "max_rss_mb": 151
+   },
+   "rel240_t4": {
+    "status": "optimal",
+    "time": 12.3,
+    "wall": 12.5,
+    "max_rss_mb": 239
+   }
+  },
+  {
+   "problem": "piperout-27",
+   "cat": "B",
+   "typ": "混合",
+   "nnz": 54662,
+   "rows": 18442,
+   "cols": 11659,
+   "copt_s": 1.3,
+   "rel240_t1": {
+    "status": "optimal",
+    "time": 18.3,
+    "wall": 19.0,
+    "max_rss_mb": 178
+   },
+   "rel240_t4": {
+    "status": "optimal",
+    "time": 16.4,
+    "wall": 17.0,
+    "max_rss_mb": 244
+   }
+  },
+  {
+   "problem": "proteindesign121hz512p9",
+   "cat": "A",
+   "typ": "整数",
+   "nnz": 629449,
+   "rows": 301,
+   "cols": 159145,
+   "copt_s": 51.9,
+   "rel240_t1": {
+    "status": "time_limit",
+    "time": 600.2,
+    "wall": 601.1,
+    "max_rss_mb": 2029
+   },
+   "rel240_t4": {
+    "status": "time_limit",
+    "time": 566.8,
+    "wall": 568.3,
+    "max_rss_mb": 9116
+   }
+  },
+  {
+   "problem": "proteindesign122trx11p8",
+   "cat": "A",
+   "typ": "整数",
+   "nnz": 503427,
+   "rows": 254,
+   "cols": 127326,
+   "copt_s": 10.1,
+   "rel240_t1": {
+    "status": "time_limit",
+    "time": 600.1,
+    "wall": 601.5,
+    "max_rss_mb": 1516
+   },
+   "rel240_t4": {
+    "status": "time_limit",
+    "time": 600.3,
+    "wall": 601.3,
+    "max_rss_mb": 6448
+   }
+  },
+  {
+   "problem": "rail507",
+   "cat": "B",
+   "typ": "混合",
+   "nnz": 468878,
+   "rows": 509,
+   "cols": 63019,
+   "copt_s": 20.3,
+   "rel240_t1": {
+    "status": "optimal",
+    "time": 418.8,
+    "wall": 419.8,
+    "max_rss_mb": 733
+   },
+   "rel240_t4": {
+    "status": "optimal",
+    "time": 151.2,
+    "wall": 151.8,
+    "max_rss_mb": 2419
+   }
+  },
+  {
+   "problem": "rd-rplusc-21",
+   "cat": "A",
+   "typ": "混合",
+   "nnz": 852384,
+   "rows": 125899,
+   "cols": 622,
+   "copt_s": 48.1,
+   "rel240_t1": {
+    "status": "time_limit",
+    "time": 600.0,
+    "wall": 601.1,
+    "max_rss_mb": 457
+   },
+   "rel240_t4": {
+    "status": "time_limit",
+    "time": 600.1,
+    "wall": 601.1,
+    "max_rss_mb": 1677
+   }
+  },
+  {
+   "problem": "roi2alpha3n4",
+   "cat": "B",
+   "typ": "混合",
+   "nnz": 878812,
+   "rows": 1251,
+   "cols": 6816,
+   "copt_s": 29.1,
+   "rel240_t1": {
+    "status": "optimal",
+    "time": 563.1,
+    "wall": 564.0,
+    "max_rss_mb": 847
+   },
+   "rel240_t4": {
+    "status": "optimal",
+    "time": 241.7,
+    "wall": 242.8,
+    "max_rss_mb": 3658
+   }
+  },
+  {
+   "problem": "satellites2-60-fs",
+   "cat": "A",
+   "typ": "混合",
+   "nnz": 125048,
+   "rows": 16516,
+   "cols": 35378,
+   "copt_s": 48.1,
+   "rel240_t1": {
+    "status": "time_limit",
+    "time": 600.0,
+    "wall": 600.6,
+    "max_rss_mb": 490
+   },
+   "rel240_t4": {
+    "status": "time_limit",
+    "time": 600.1,
+    "wall": 600.6,
+    "max_rss_mb": 1174
+   }
+  },
+  {
+   "problem": "sct2",
+   "cat": "A",
+   "typ": "混合",
+   "nnz": 23643,
+   "rows": 2151,
+   "cols": 5885,
+   "copt_s": 34.2,
+   "rel240_t1": {
+    "status": "time_limit",
+    "time": 600.0,
+    "wall": 600.5,
+    "max_rss_mb": 258
+   },
+   "rel240_t4": {
+    "status": "time_limit",
+    "time": 600.1,
+    "wall": 600.7,
+    "max_rss_mb": 1267
+   }
+  },
+  {
+   "problem": "supportcase18",
+   "cat": "A",
+   "typ": "0-1",
+   "nnz": 28920,
+   "rows": 240,
+   "cols": 13410,
+   "copt_s": 5.1,
+   "rel240_t1": {
+    "status": "time_limit",
+    "time": 600.0,
+    "wall": 600.5,
+    "max_rss_mb": 1213
+   },
+   "rel240_t4": {
+    "status": "time_limit",
+    "time": 600.0,
+    "wall": 600.7,
+    "max_rss_mb": 1980
+   }
+  },
+  {
+   "problem": "supportcase33",
+   "cat": "B",
+   "typ": "整数",
+   "nnz": 211915,
+   "rows": 20489,
+   "cols": 20203,
+   "copt_s": 10.1,
+   "rel240_t1": {
+    "status": "optimal",
+    "time": 351.3,
+    "wall": 351.8,
+    "max_rss_mb": 266
+   },
+   "rel240_t4": {
+    "status": "optimal",
+    "time": 95.1,
+    "wall": 95.6,
+    "max_rss_mb": 745
+   }
+  },
+  {
+   "problem": "supportcase6",
+   "cat": "B",
+   "typ": "整数",
+   "nnz": 584976,
+   "rows": 771,
+   "cols": 130052,
+   "copt_s": 32.9,
+   "rel240_t1": {
+    "status": "optimal",
+    "time": 238.1,
+    "wall": 238.7,
+    "max_rss_mb": 1687
+   },
+   "rel240_t4": {
+    "status": "optimal",
+    "time": 231.4,
+    "wall": 232.8,
+    "max_rss_mb": 2954
+   }
+  },
+  {
+   "problem": "traininstance6",
+   "cat": "B",
+   "typ": "混合",
+   "nnz": 32785,
+   "rows": 12309,
+   "cols": 10218,
+   "copt_s": 1.3,
+   "rel240_t1": {
+    "status": "time_limit",
+    "time": 600.0,
+    "wall": 600.4,
+    "max_rss_mb": 214
+   },
+   "rel240_t4": {
+    "status": "optimal",
+    "time": 162.9,
+    "wall": 163.2,
+    "max_rss_mb": 559
+   }
+  },
+  {
+   "problem": "triptim1",
+   "cat": "A",
+   "typ": "混合",
+   "nnz": 515436,
+   "rows": 15706,
+   "cols": 30055,
+   "copt_s": 8.9,
+   "rel240_t1": {
+    "status": "optimal",
+    "time": 195.6,
+    "wall": 196.7,
+    "max_rss_mb": 455
+   },
+   "rel240_t4": {
+    "status": "time_limit",
+    "time": 600.1,
+    "wall": 601.0,
+    "max_rss_mb": 1616
+   }
+  },
+  {
+   "problem": "uccase12",
+   "cat": "A",
+   "typ": "混合",
+   "nnz": 419447,
+   "rows": 121161,
+   "cols": 62529,
+   "copt_s": 25.3,
+   "rel240_t1": {
+    "status": "time_limit",
+    "time": 600.1,
+    "wall": 601.0,
+    "max_rss_mb": 858
+   },
+   "rel240_t4": {
+    "status": "time_limit",
+    "time": 600.2,
+    "wall": 601.7,
+    "max_rss_mb": 3413
+   }
+  },
+  {
+   "problem": "unitcal_7",
+   "cat": "B",
+   "typ": "混合",
+   "nnz": 127595,
+   "rows": 48939,
+   "cols": 25755,
+   "copt_s": 32.9,
+   "rel240_t1": {
+    "status": "optimal",
+    "time": 380.1,
+    "wall": 380.8,
+    "max_rss_mb": 375
+   },
+   "rel240_t4": {
+    "status": "optimal",
+    "time": 241.0,
+    "wall": 241.7,
+    "max_rss_mb": 1297
+   }
+  }
+ ]
+}
