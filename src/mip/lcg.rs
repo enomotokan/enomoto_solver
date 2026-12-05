@@ -255,6 +255,10 @@ pub struct Engine {
     cutoff: f64,
     /// 前の呼び出しが仮定つきだった (次の呼び出しの始めに写しの始めまで戻す)
     under: bool,
+    /// 仮定つきの探索で、仮定を全部置いて伝播が固定点に着いた (自由な決定の前の) ときの、始めの定義域から締まった列の境界
+    /// (列, 下限, 上限)。仮定・学んだ節 (大域的に正しい)・打ち切り値だけから出るので、仮定のノードの部分木で成り立つ (試作 `LCGNODE`)。
+    /// 後戻りで仮定の段より下に戻るたびに取り直す (後の方が学んだ節の分だけ強い)
+    under_snap: Option<Vec<(usize, f64, f64)>>,
     /// 目的の伝播を使ったことがある (学んだ節が打ち切り値に頼りうる)
     obj_dep: bool,
 }
@@ -292,6 +296,7 @@ impl Engine {
             root,
             cutoff: f64::INFINITY,
             under: false,
+            under_snap: None,
             obj_dep: false,
         }
     }
@@ -302,6 +307,17 @@ impl Engine {
     }
 
     /// 好む値を置き直す (暫定解が変わったとき、整数列だけ)
+    /// 直前の仮定つきの探索の、仮定の段の定義域で始めの定義域から締まった列 (列, 下限, 上限)。仮定のノードの部分木でだけ成り立つ
+    /// (試作 `LCGNODE`)。仮定を全部置けなかった・仮定なしの呼び出しなら `None`
+    pub fn take_under_bounds(&mut self) -> Option<Vec<(usize, f64, f64)>> {
+        self.under_snap.take()
+    }
+
+    /// 列ごとの活動度 (VSIDS、決定の順に使う値。試作 `LCGNODE` の診断が読む)
+    pub fn activity(&self) -> &[f64] {
+        &self.act
+    }
+
     pub fn set_phase(&mut self, p: &MipProblem, x: &[f64]) {
         for j in 0..p.n.min(x.len()) {
             if p.is_int[j] {
@@ -411,6 +427,10 @@ impl Engine {
             prop_pos = base;
         }
         self.under = !assum.is_empty();
+        self.under_snap = None;
+        // 仮定の段の定義域を取ったときの衝突の数 (衝突の後の降り直しで取り直す。決定ごとには取らない)
+        let mut snap_c = u64::MAX;
+        let aset: std::collections::HashSet<(usize, bool, u64)> = assum.iter().map(|&(j, up, v)| (j, up, v.to_bits())).collect();
         // 成り立っていると確かめた仮定の数 (前から続けて。後戻りで 0 に戻す)
         let mut ai0 = 0usize;
         let mut pend_proof: Option<(Vec<(usize, f64)>, f64)> = None;
@@ -676,6 +696,20 @@ impl Engine {
                 }
                 if !matches!(under, Under::Budget) {
                     break 'main;
+                }
+                // 置かれている決定が全部仮定のときだけ (衝突の後の後戻りが仮定の段より上で止まると、自由な決定が残っている。
+                // その決定に頼る境界はノードの部分木でも成り立たない)
+                if next.is_none()
+                    && snap_c != out.conflicts
+                    && decs.iter().all(|&(k, _)| {
+                        let (j, up, v, _) = d.trail_entry(k);
+                        aset.contains(&(j, up, v.to_bits()))
+                    })
+                {
+                    snap_c = out.conflicts;
+                    let mut seen = std::collections::HashSet::new();
+                    let snap: Vec<(usize, f64, f64)> = d.changes_since(base).filter(|&(j, _, _)| seen.insert(j)).map(|(j, _, _)| (j, d.lo[j], d.up[j])).collect();
+                    self.under_snap = Some(snap);
                 }
                 if let Some((j, up, v)) = next {
                     decs.push((d.stack_len(), table.len()));
