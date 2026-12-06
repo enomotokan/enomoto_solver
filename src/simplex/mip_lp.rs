@@ -2906,6 +2906,10 @@ impl TwoStageLp {
                 if won {
                     pstop.store(true, Ordering::SeqCst);
                 }
+                // 診断 (`ENOMOTO_DEBUG_RACE`): 内点法側のスレッドの終わりの時刻。負けたときは、勝負がついてから止まるまでの遅れを見るため
+                if debug {
+                    eprintln!("MIP root race: ipm_crossover thread ended at {:.3}s (vertex {}, won {won})", t0.elapsed().as_secs_f64(), r.is_some());
+                }
                 let _ = tx.send(if won { r.map(|(x, d)| RootWon::Ipm(x, d)) } else { None });
             });
         }
@@ -2942,6 +2946,9 @@ impl TwoStageLp {
         });
         sid::set_tl_flags(flags);
         crate::memguard::trace(&format!("race: main dual simplex ended {st:?}"));
+        if debug {
+            eprintln!("MIP root race: main dual simplex returned {st:?} at {:.3}s", t0.elapsed().as_secs_f64());
+        }
         // 二段解法の手間 (1 スレッドのプールで解いた分) を呼び手のスレッドに数える (試作 `ENOMOTO_MIP_TICKS` の `j` で主の進みを測るため)
         // `RACE_SCALED_FRESH` のときは、勝ち手が決まるまで足さない (写しが勝ったら足さない)
         if pre_race.is_none() {
@@ -2967,6 +2974,9 @@ impl TwoStageLp {
                 eprintln!("MIP root race: unscaled ended {st:?} at {:.3}s (iteration work {ju}, stopped {stopped0}); waiting for the scaled copy", t0.elapsed().as_secs_f64());
             }
             let s = rx_s.recv().ok().flatten();
+            if debug {
+                eprintln!("MIP root race: the scaled copy's result received at {:.3}s", t0.elapsed().as_secs_f64());
+            }
             if !pair_stop.load(Ordering::SeqCst) {
                 match s {
                     Some((w, ks)) if ks < ju => pair_won = Some(Some(w)),

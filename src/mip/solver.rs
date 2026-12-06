@@ -8499,6 +8499,12 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
 
 /// 証明だけのスレッドか (ポートフォリオの二分探索のスレッドで `ENOMOTO_MIP_BISECT_NO_HEUR` のとき。ヒューリスティクスを
 /// 一切走らせず、打ち切り値未満に解がないことを示す木の探索とカットに時間を使う)。サブ MIP には及ばない。
+/// `ENOMOTO_MIP_CLOSESTOP` (既定で使う、2026-12-06、親の依頼・利用者の承認。`=0`・`off` で前の動き。analysis/closestop_20261206):
+/// 木が閉じた (`root_dead`) 後は潜りを続けず、複数スレッドでは共有の待ち行列の所で探索を終える
+pub(super) fn closestop_on() -> bool {
+    env_def!("ENOMOTO_MIP_CLOSESTOP", "1").is_some()
+}
+
 pub(super) fn proof_only() -> bool {
     crate::simplex::slope_intercept_dual::mip_profile() == 2
 }
@@ -11024,7 +11030,33 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if self.hy_lcg.is_some() {
             return true;
         }
-        self.hy_lcg = self.lcg_root_engine();
+        // 試作 `ENOMOTO_MIP_PRELCG` ([`super::prelcg`]): 前処理の中で回した探索役を持ち越す (主のスレッドの最初の求解だけ)。
+        // 残した学んだ節は木の衝突の溜めにも入れる (LCG の節の印を付ける)
+        if super::prelcg::on() && !self.params.submip && self.pool_tid == 0 && self.params.restarts == 0 {
+            let p = self.p;
+            let mut dom = self.dom.clone();
+            dom.reset_to_root(p);
+            if dom.propagate(p) {
+                if let Some((eng, cl)) = super::prelcg::take_for_solver(p, &dom, self.params.verbose) {
+                    self.hy_lcg = eng;
+                    self.lit_conflicts.mark_lcg = true;
+                    for c in &cl {
+                        self.add_lit_conflict(c);
+                    }
+                    self.lit_conflicts.mark_lcg = false;
+                    if self.hy_lcg.is_none() {
+                        // 探索役を持ち越さないときは、新しく作った探索役に節を入れる
+                        self.hy_lcg = self.lcg_root_engine();
+                        if let Some(e) = self.hy_lcg.as_mut() {
+                            e.import_clauses(p, &cl);
+                        }
+                    }
+                }
+            }
+        }
+        if self.hy_lcg.is_none() {
+            self.hy_lcg = self.lcg_root_engine();
+        }
         // 試作 `ENOMOTO_MIP_LCGSYM` ([`super::hybrid::lcgsym`]): 全体の探索役にだけ対称性を入れる (検出した生成元の全部を、問題と始めの定義域で
         // 確かめ直して使う)。主のスレッドの外側の求解だけ
         if super::hybrid::lcgsym('*') && !self.params.submip && self.pool_tid == 0 {
@@ -15291,6 +15323,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 }
             }
         }
+        // 試作 `ENOMOTO_MIP_PRELCG`: 前処理で回した探索役と学んだ節を、根の LP の前に受け取る (LCG を回すかは取り分の規則のまま)
+        if super::prelcg::on() && !self.params.submip && self.pool_tid == 0 && self.params.restarts == 0 && self.hy_metrics_on() {
+            let _ = self.hy_lcg_ensure();
+        }
         // 試作 `ENOMOTO_MIP_ROOTLCG`: 根の LP の前 (FJ などの解が出た後) にも全体の LCG を回す
         if self.root_lcg_tick("before the root LP") {
             self.join_fj_thread();
@@ -18459,6 +18495,17 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 }
                 self.pool3_stats[0] += 1;
             }
+            // `ENOMOTO_MIP_CLOSESTOP` ([`closestop_on`]): 木が閉じた (`root_dead`: LCG の Closed・大域の伝播の矛盾など、打ち切り値より良い解が
+            // どこにもない) 後は潜りを続けない。潜りの子は根まで戻さずに処理されるので、`root_dead` に気づかず潜り続けていた
+            // (chromaticindex1024-7 4T で閉じた後 12 秒・80 ノード。analysis/closestop_20261206)。子を待ち行列に戻せば、取り出すときに根まで戻して矛盾で刈られる
+            if closestop_on() && self.dom.root_dead {
+                if self.params.verbose && env_str!("ENOMOTO_MIP_CLOSESTOP_DIAG").is_some() {
+                    eprintln!("MIP: CLOSESTOP diag: node loop top, plunge {}, open {} ({:.2}s)", plunge.is_some(), self.queue.len(), self.start.elapsed().as_secs_f64());
+                }
+                if let Some(n) = plunge.take() {
+                    self.queue.push(n);
+                }
+            }
             let sibling = if force3 {
                 None
             } else if replay.is_some() && plunge.is_none() && !first {
@@ -20569,6 +20616,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
                             break None;
                         }
                     }
+                    // `ENOMOTO_MIP_CLOSESTOP` ([`closestop_on`]): ここまでで木が閉じたら (LCG の Closed など)、このノードの残り (潜り・強分枝・分枝) をしない
+                    if closestop_on() && self.dom.root_dead {
+                        if self.params.verbose && env_str!("ENOMOTO_MIP_CLOSESTOP_DIAG").is_some() {
+                            eprintln!("MIP: CLOSESTOP diag: node ended after the LCG closed the tree ({:.2}s)", self.start.elapsed().as_secs_f64());
+                        }
+                        break None;
+                    }
                     xp("m_heur");
                     // 試作 `ENOMOTO_MIP_NODEROLE` の `t` ([`noderole`]): 待ち行列から取ったノードで役を選び、LP の潜りなら 1 本回す
                     if noderole('t') && heur_ok && node.depth > 0 && plunge_depth == 0 && !self.params.submip && self.snap.is_none() && NR_PREV.with(|c| c.get()).is_none() {
@@ -21500,7 +21554,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 }
             }
             // `ENOMOTO_MIP_TREE_NO_END_CHECK` (診断用): 以前と同じく確かめずに最適と報告する (誤りの再現用)
-            if wlb < lim && !self.unresolved && env_str!("ENOMOTO_MIP_TREE_NO_END_CHECK").is_none() {
+            // `ENOMOTO_MIP_CLOSESTOP` ([`closestop_on`]): 主の定義域で木が閉じていれば (`root_dead`、打ち切り値より良い解がどこにもない証明)、
+            // 残ったノードは調べなくてよい (閉じた後に探索を早く終えると、従の手元のノードが残る)
+            let closed = closestop_on() && self.dom.root_dead;
+            if wlb < lim && !closed && !self.unresolved && env_str!("ENOMOTO_MIP_TREE_NO_END_CHECK").is_none() {
                 eprintln!("MIP: WARNING: nodes with lower bound {wlb:.10e} below the prune limit {lim:.10e} remained when the tree search threads were stopped; not reporting optimality");
                 return self.finish(MipStatus::NotSolved, wlb.min(z));
             }
@@ -37465,6 +37522,16 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     self.pool_busy = false;
                 }
                 if g.busy == 0 {
+                    g.done = true;
+                    pool.fin.store(true, Ordering::Release);
+                }
+                // `ENOMOTO_MIP_CLOSESTOP` ([`closestop_on`]): このスレッドの定義域で木が閉じていたら (`root_dead` は打ち切り値より良い解がどこにもない
+                // ことの証明で、どのスレッドでも成り立つ)、ほかのスレッドの手元のノードを待たずに探索を終える。終わりの確かめ (残ったノードの下界) は
+                // 主の定義域の `root_dead` で省くので、主のスレッドだけで終える
+                if !g.done && closestop_on() && self.dom.root_dead && self.pool_tid == 0 {
+                    if self.params.verbose {
+                        eprintln!("MIP: CLOSESTOP: the tree was closed (root_dead) in thread {}; the search is over ({:.2}s)", self.pool_tid, self.start.elapsed().as_secs_f64());
+                    }
                     g.done = true;
                     pool.fin.store(true, Ordering::Release);
                 }

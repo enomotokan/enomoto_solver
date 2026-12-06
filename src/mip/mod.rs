@@ -14,6 +14,8 @@ pub(crate) mod idxset;
 pub(crate) mod factor;
 // 前処理の限界の効率の記録 (くくり出しの打ち切りの比べ先、analysis/factor_20261202・analysis/longpre_20261202 と共有)
 pub(crate) mod premarg;
+// 試作 `ENOMOTO_MIP_PRELCG` (既定は切、analysis/prelcg_20261206): 前処理の回の区切りで全体の LCG を回し、前処理と教え合う
+pub(crate) mod prelcg;
 /// `ENOMOTO_MIP_FOLD` (既定): 色の細分化で MIP を畳む。
 pub(crate) mod fold;
 /// 完全単模の判定 (fold と implint_tu で共通)。
@@ -3352,6 +3354,8 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
     }
     // 試作 `ENOMOTO_MIP_HYBRID` の `e` ([`sideflow`]): 前処理と並べて、元の問題で FJ + Local-MIP の副の流れを回す (1 スレッドは時分け)
     let side = (use_presolve && !params.submip && params.restarts == 0 && hybrid::has('e') && !compsplit::in_child()).then(|| sideflow::SideFlow::start(p, &params)).flatten();
+    // 試作 `ENOMOTO_MIP_PRELCG` ([`prelcg`]): 主の求解の最初の前処理の間だけ有効にする
+    let _prelcg = prelcg::begin(use_presolve && !params.submip && params.restarts == 0 && !compsplit::in_child());
     let presolved = if use_presolve {
         match side.as_ref().filter(|s| s.time_shared()) {
             Some(s) => crate::cancel::with_yield(s.hook(), || presolve_mip(p, params.verbose, pre_submip, lp_probe_secs)),
@@ -3810,6 +3814,25 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
         }
         (None, Some(x)) if x.len() == p.n => solver::START_SOL.with(|s| *s.borrow_mut() = Some(x)),
         _ => {}
+    }
+    // 試作 `ENOMOTO_MIP_PRELCG` ([`prelcg`]): 前処理の中の LCG が見つけた解 (前処理の途中の問題の列。前処理は列の番号を保つ) を、
+    // 前処理の後の問題で固定の列を固定の値にして、実行可能なら開始解にする (ほかに開始解がないときだけ)
+    if let (Some(Presolved::Reduced { prob, .. }), Some(mut x)) = (&presolved, prelcg::take_solution()) {
+        if x.len() == prob.n && hnf_subst_map.is_empty() && solver::START_SOL.with(|s| s.borrow().is_none()) {
+            for j in 0..prob.n {
+                if prob.col_lo[j] >= prob.col_up[j] {
+                    x[j] = prob.col_lo[j];
+                }
+            }
+            let ok = prob.is_feasible(&x, 1e-6);
+            if params.verbose {
+                eprintln!("MIP: PRELCG: the solution found in the presolve is {} in the presolved problem", if ok { "feasible (the start solution)" } else { "not feasible (dropped)" });
+            }
+            prelcg::set_solution_accepted(ok);
+            if ok {
+                solver::START_SOL.with(|s| *s.borrow_mut() = Some(x));
+            }
+        }
     }
     // `ENOMOTO_MIP_TPRE`: 元の問題で実行可能な解 x_orig が前処理後の問題で直せなかったら、外側で答えの候補として持ち、その目的値 U を
     // 前処理後の問題の打ち切り値にする。前処理の双対の簡約は最適解を少なくとも 1 つ残し、前処理後の問題の目的値は元の問題と同じ
@@ -8010,6 +8033,25 @@ fn presolve_mip_depth(p: &MipProblem, verbose: bool, submip: bool, lp_probe_secs
                 }
                 None => return Some(Presolved::Reduced { prob, postsolve: pre.postsolve_log, scaling: pre.scaling }),
             }
+        }
+    }
+    // 試作 `ENOMOTO_MIP_PRELCG` ([`prelcg::round`]): LP による固定・プロービングの前の回の区切りで全体の LCG を回す。境界を締めたか
+    // 同値の等式を足したら、前処理をかけ直す (かけ直しもここを通り、成果があった間は次の回を回す)
+    if !submip && !PRESOLVE_IN_SUBMIP.with(|f| f.get()) {
+        match prelcg::round(&mut prob, verbose) {
+            prelcg::Round::Infeasible => return Some(Presolved::Infeasible),
+            prelcg::Round::Changed => match presolve_mip_depth(&prob, verbose, submip, lp_probe_secs, depth) {
+                Some(Presolved::Infeasible) => return Some(Presolved::Infeasible),
+                Some(Presolved::Reduced { prob: prob2, postsolve: post2, scaling: sc2 }) => {
+                    debug_assert!(sc2.d.iter().chain(&pre.scaling.d).all(|&d| d == 1.0));
+                    let mut postsolve = pre.postsolve_log;
+                    postsolve.extend(post2);
+                    return Some(Presolved::Reduced { prob: prob2, postsolve, scaling: pre.scaling });
+                }
+                // かけ直しが始まらなかった (期限): 締めた問題のまま、この回の残り (LP による固定・プロービング) へ進む
+                None => {}
+            },
+            prelcg::Round::Same => {}
         }
     }
     if let Some(secs) = lp_probe_secs {
