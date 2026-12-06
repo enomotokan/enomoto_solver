@@ -394,13 +394,13 @@ impl Domain {
         self.stack.len()
     }
 
-    /// 試作 `ENOMOTO_MIP_LCGTBL` (analysis/lcg_20261202 34 節): 記録の `from` から後の変更のうち、カットの写しの表の理由
+    /// `ENOMOTO_MIP_LCGTBL` (既定) (analysis/lcg_20261202 34 節): 記録の `from` から後の変更のうち、カットの写しの表の理由
     /// ([`Self::set_cut_tag`]) で番号が `off` 以上のものの、番号 − `off` の最小。`from` まで戻すと、表のそれより後の行は指されなくなる
     pub fn min_cut_tag_since(&self, from: usize, off: usize) -> Option<usize> {
         self.stack.get(from..)?.iter().filter_map(|c| cut_reason_id(c.reason)).filter(|&i| i >= off).map(|i| i - off).min()
     }
 
-    /// 試作 `ENOMOTO_MIP_LCGTBL` (analysis/lcg_20261202 34 節): 記録の `from` から後の変更のうち、カットの写しの表の理由で番号が `off` 以上の
+    /// `ENOMOTO_MIP_LCGTBL` (既定) (analysis/lcg_20261202 34 節): 記録の `from` から後の変更のうち、カットの写しの表の理由で番号が `off` 以上の
     /// ものを `map` (番号 − `off` → 新しい番号 − `off`) で付け替える。`map` の外・`u32::MAX` は付け替えない (呼ぶ側が生きた番号だけを渡す)
     pub fn remap_cut_tags(&mut self, from: usize, off: usize, map: &[u32]) {
         for c in self.stack.iter_mut().skip(from) {

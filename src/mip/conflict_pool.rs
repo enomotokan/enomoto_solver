@@ -875,7 +875,7 @@ impl LitConflictPool {
             }
             dom.set_external_tag(5);
             for (i, (k, upper, v, org, s)) in fixes.into_iter().enumerate() {
-                // 試作 `ENOMOTO_MIP_LCGTBL` (analysis/lcg_20261202 34 節): 締まらない (同じ文字を課す節が先に締めた) ときは印を付けない
+                // `ENOMOTO_MIP_LCGTBL` (既定) (analysis/lcg_20261202 34 節): 締まらない (同じ文字を課す節が先に締めた) ときは印を付けない
                 // (LCG では印ごとに理由の表に 1 行積むので、空振りの行が溜まる)
                 let will = if upper { v < dom.up[k] } else { v > dom.lo[k] };
                 if will || !super::lcgtbl() {
@@ -1072,7 +1072,7 @@ impl LitConflictPool {
             }
             dom.set_external_tag(5);
             for (i, (k, upper, v, org, s)) in fixes.into_iter().enumerate() {
-                // 試作 `ENOMOTO_MIP_LCGTBL` (analysis/lcg_20261202 34 節): 締まらない (同じ文字を課す節が先に締めた) ときは印を付けない
+                // `ENOMOTO_MIP_LCGTBL` (既定) (analysis/lcg_20261202 34 節): 締まらない (同じ文字を課す節が先に締めた) ときは印を付けない
                 // (LCG では印ごとに理由の表に 1 行積むので、空振りの行が溜まる)
                 let will = if upper { v < dom.up[k] } else { v > dom.lo[k] };
                 if will || !super::lcgtbl() {
