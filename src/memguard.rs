@@ -51,6 +51,9 @@
 //!   当てはめたもので、写しには大きすぎた (square47 の FJ の写し: 見積り 2.90 GB、実際 1.2 GB。supportcase19: 4.06 GB、実際 1.2 GB)。
 //!   主は前処理の後も根の LP などで育つので、写しを 1 つも持っていない間の [`acquire`] のたびに測り直し、大きくなっていれば `s` と比を
 //!   上げる (下げない)。写しを持っている間は、主の分と写しの分を分けられないので測らない。
+//! - `k` (`m` と使う): 根の LP の同時実行・内点法の写し ([`Kind::Race`]・[`Kind::Ipm`]) の取り置きは、`m` で測り直す前の `s` (式の値) で
+//!   数える。`m` だけでは取り置きが小さくなって同時実行の写しを持てるようになり、kasavu・temuka・square41 の 4 スレッドで根の LP が
+//!   遅くなった (§8 の sabxy と同じ形)。
 //!   新しい閾値・倍率は置かない (比は求解ごとの実測で決まる)。
 
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -129,6 +132,8 @@ struct State {
     f: u64,
     /// 試作 `m`: `s` の下限 (前処理の後の問題の [`est_lp`])
     lo: u64,
+    /// 試作 `k`: `m` で測り直す前の `s` (式の値。同時実行・内点法の写しの取り置きはこれで数える)
+    s_formula: u64,
 }
 
 static STATE: Mutex<Option<State>> = Mutex::new(None);
@@ -419,7 +424,7 @@ pub fn begin(m: usize, n: usize, nnz: usize, tree: usize) {
     let base = current().unwrap_or(0);
     // 試作 `ENOMOTO_MIP_MEMGUARD_PRE` の `c`: 木の従のスレッドのために始めに取っておかない (起こす時点の空きで本数を決める)
     let tree = if pre_has('c') { 0 } else { tree };
-    *STATE.lock().unwrap_or_else(|e| e.into_inner()) = Some(State { s, base, tree_reserve: tree, held: Arc::new(AtomicU64::new(0)), main_thread: std::thread::current().id(), f: 0, lo: 0 });
+    *STATE.lock().unwrap_or_else(|e| e.into_inner()) = Some(State { s, base, tree_reserve: tree, held: Arc::new(AtomicU64::new(0)), main_thread: std::thread::current().id(), f: 0, lo: 0, s_formula: s });
 }
 
 /// 試作 `ENOMOTO_MIP_MEMGUARD_PRE` の `s`: 外側の求解の前処理の後の問題 (行 `m`・列 `n`・非零 `nnz`) で、写し 1 つの見積りを置き直す
@@ -440,6 +445,9 @@ pub fn set_copy(m: usize, n: usize, nnz: usize) {
             let Some(cur) = current() else { return };
             let grown = cur.saturating_sub(st.base);
             st.f = f;
+            if pre_has('s') {
+                st.s_formula = f;
+            }
             st.lo = est_lp(m, n, nnz).min(f);
             let s = grown.clamp(st.lo, f);
             COPY_SCALE.store((s as f64 / f as f64).to_bits(), Ordering::Relaxed);
@@ -509,7 +517,10 @@ fn free_bytes(kind: Kind) -> Option<(u64, u64, Arc<AtomicU64>, f64)> {
     let main = cur.saturating_sub(held).max(st.base);
     // 試作 `ENOMOTO_MIP_MEMGUARD_PRE` の `x`: 根の LP の同時実行の写しには取り置きを当てない (実測の確かめを必ず通すので)
     let race_free = matches!(kind, Kind::Race) && pre_has('x');
-    let reserve = if prio > Prio::Tree && !race_free { st.tree_reserve as u64 * st.s } else { 0 };
+    // 試作 `k` (`m` と使う): 同時実行・内点法の写しの取り置きは、`m` で測り直す前の `s` で数える (`m` で取り置きが小さくなると、
+    // 同時実行の写しを持てるようになり、kasavu・temuka・square41 の 4 スレッドで根の LP が遅くなった。analysis/memest_20261205)
+    let s_res = if pre_has('k') && matches!(kind, Kind::Race | Kind::Ipm) { st.s_formula } else { st.s };
+    let reserve = if prio > Prio::Tree && !race_free { st.tree_reserve as u64 * s_res } else { 0 };
     Some((lim.saturating_sub(main).saturating_sub(held).saturating_sub(reserve), st.s, st.held.clone(), rescale))
 }
 
