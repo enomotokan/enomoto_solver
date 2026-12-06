@@ -34484,8 +34484,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let fjl_cap = if self.params.frac_tl().is_finite() { (tunable!("ENOMOTO_T_MIP_LOCALMIP_TIME_FRAC", 0.1, f64) * self.params.frac_tl()).min(10.0) } else { 10.0 };
         let now = Instant::now();
         let t_end = now + std::time::Duration::from_secs_f64(fjl_cap.max(cap));
+        // `L` (PRELCG と組む形): 今の根の FJ のスレッド (`ENOMOTO_MIP_ROOTFJ` の `k`、既定) と同じく、解がない間は根のカットのループの終わりまで続ける
+        let nosol_frac = if super::prechain::has('L') && rootfj('k') { 1.0 } else { tunable!("ENOMOTO_T_MIP_FJ_NOSOL_FRAC", 0.25, f64) };
         let t_ext = if env_def!("ENOMOTO_MIP_FJ_NOSOL_EXTEND", "2").is_some() && self.params.frac_tl().is_finite() {
-            self.start + std::time::Duration::from_secs_f64((tunable!("ENOMOTO_T_MIP_FJ_NOSOL_FRAC", 0.25, f64) * self.params.frac_tl()).max(0.0))
+            self.start + std::time::Duration::from_secs_f64((nosol_frac * self.params.frac_tl()).max(0.0))
         } else {
             t_end
         };
