@@ -65,4 +65,5 @@ F の後の chromaticindex1024-7: 品種を作った回数 12770 → 106、入�
 ## 4. 確かめ
 
 - cargo test 466 通過。
-- check_default・fuzz 7 本 × 1T・4T: `check_default.out`・`fuzz_default.out` (台本 `fuzz_default.sh`)。
+- check_default: 6 問とも基準と一致 (`check_default.out`)。
+- fuzz 7 本 × 1T・4T (台本 `fuzz_default.sh`): 誤答 0・不一致 0 (`fuzz_default.out`)。
