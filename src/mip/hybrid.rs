@@ -236,10 +236,36 @@ pub(super) fn lcgnode(c: char) -> bool {
     V.get_or_init(|| env_str!("ENOMOTO_MIP_LCGNODE").filter(|v| !v.is_empty() && *v != "0" && *v != "off").map(|v| v.to_string())).as_deref().is_some_and(|v| c == '*' || v.contains(c))
 }
 
+/// 試作 `ENOMOTO_MIP_LCGLITE` (既定オフ、利用者の承認・親の依頼、analysis/lcglite_20261206、docs/backlog.md の「LCG と分枝限定の融合」の (A)):
+/// 木のノードで、伝播の後・LP の前に、ノードの下の LCG ([`lcgnode`] と同じ探索役と仮定の渡し方) を軽く回す。仮定の下で矛盾すれば
+/// ノードを刈り (LP を省く)、解は暫定解、学んだ大域の節は木の節の溜めへ (汚れの扱いは `LCGNODE` と同じ)。1 回の長さは秒で、
+/// このスレッドの直前のノードの LP の秒 × 成果の割合 (当たった回 + 1) / (呼んだ回 + 2) (手間 (ticks) は LP と LCG で単位が揃わないので秒)。当たりは、刈れた・暫定解が良くなった・
+/// その回に学んだ節が次の回までに木で効いた (矛盾・締め付けに使われた) のどれか。決め打ちの値は置かない。値の文字:
+/// - `1` (など何でも): 使う。
+/// - `l`: 診断。呼ぶたびに 1 行 (`MIP: LCGLITE:`) 出す (道筋は変えない)。
+pub(super) fn lcglite(c: char) -> bool {
+    static V: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    V.get_or_init(|| env_str!("ENOMOTO_MIP_LCGLITE").filter(|v| !v.is_empty() && *v != "0" && *v != "off").map(|v| v.to_string())).as_deref().is_some_and(|v| c == '*' || v.contains(c))
+}
+
 /// 診断 `ENOMOTO_MIP_LCGMEM` (既定オフ、解き方は変えない。analysis/lcg_20261202 34 節): LCGBANK の 1 回の前後で、RSS と、
 /// LCG の溜め・定義域の記録・理由の表、木の衝突のプール、待ち行列の大きさを出す
 pub(super) fn lcgmem() -> bool {
     env_def!("ENOMOTO_MIP_LCGMEM", "0").is_some_and(|v| v == "1")
+}
+
+/// 試作 `ENOMOTO_MIP_ROOTLCG` (既定は切、親の依頼・利用者の承認、analysis/rootprof_20261206 の候補 1、analysis/rootlcg_20261206): LCGBANK の取り分の時計を
+/// 木に入ったときでなく求解の始め (前処理の後) から数え、根の呼び口 (根の LP の前・根の LP の後・カットのラウンドの合間・根の発見法の後) でも
+/// 木のノードの区切りと同じ勘定 ([`super::solver::Solver`] の `lcg_bank_tick`) で全体の LCG を回す。根で閉じたら下界を刈りの上限にして根の残りを飛ばす。
+/// 取り分の式は今の既定のまま
+/// 値の文字 `l`: 1 スレッドの根の LP の反復の合間にも回す ([`rootlcg_has`])。`t` (`l` と一緒に): LP の合間の区切りを木の窓として数えない。`s` (同): LP の合間の LCG は閉じたときだけ当たりにする (解を見つけただけでは数えない)
+pub(super) fn rootlcg() -> bool {
+    env_str!("ENOMOTO_MIP_ROOTLCG").is_some_and(|v| !v.is_empty() && v != "0" && v != "off")
+}
+
+/// [`rootlcg`] の値に文字 `c` があるか
+pub(super) fn rootlcg_has(c: char) -> bool {
+    rootlcg() && env_str!("ENOMOTO_MIP_ROOTLCG").is_some_and(|v| v.contains(c))
 }
 
 /// 試作 `ENOMOTO_MIP_LCGSYM` (既定オフ、親の依頼・利用者の承認、analysis/lcg_20261202 31 節): 全体の LCG (根の定義域から作る `hy_lcg`) に
