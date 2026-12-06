@@ -221,6 +221,10 @@ pub enum Leaf {
     Infeasible(Option<(Vec<(usize, f64)>, f64)>),
     /// 確かめられなかった
     Unknown,
+    /// 試作 `ENOMOTO_MIP_PRELCG` の口 (段 2 の準備): 葉の LP を待ち行列に出し、答えを待つ (番号はその LP の通し番号)。
+    /// 段 2 では、決定を全部打ち消す仮の節を足して先へ進み、仮の節とそれから学んだ節には頼る LP の番号を持たせ、答えが出るまで外に出さず
+    /// 閉じない (答えが出たら強い節か解に置き換える)。段 1 では [`Leaf::Unknown`] と同じに扱う (以後は閉じず、学ぶ節も外に出さない)
+    Pending(u64),
 }
 
 /// 決定の列の山 (MiniSat の order heap): 活動度の大きい順 (同じなら番号の小さい順) の二分ヒープ。
@@ -1764,7 +1768,7 @@ impl Engine {
                             bounded_leaf = true;
                             None
                         }
-                        Leaf::Unknown => {
+                        Leaf::Unknown | Leaf::Pending(_) => {
                             // 確かめられない葉: この枝は諦め、以後は閉じない
                             out.unknown_leaves += 1;
                             // 試作 `LCGNODE` の cube の形: 節を足さずに cube を返して止める

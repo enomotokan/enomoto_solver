@@ -29,6 +29,7 @@ pub(crate) mod domain;
 pub(crate) mod conflict_pool;
 pub(crate) mod logic;
 pub(crate) mod lcg;
+pub(crate) mod lcgthread;
 pub(crate) mod cutconf;
 pub(crate) mod queue;
 pub(crate) mod nodeprof;
@@ -3364,6 +3365,17 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
     } else {
         None
     };
+    // 試作 `ENOMOTO_MIP_PRECHAIN` の `L` ([`prechain::presolve_retry`]): 前処理の LP による固定が打ち切り値で問題を絞り、前処理が実行不能で
+    // 終わったか、打ち切り値を出した暫定解が前処理の後の問題で実行可能でなければ、打ち切り値を使わずに前処理をやり直す
+    let presolved = match &presolved {
+        Some(Presolved::Infeasible) if prechain::presolve_retry(None) => presolve_mip(p, params.verbose, pre_submip, lp_probe_secs),
+        Some(Presolved::Reduced { prob, .. }) if prechain::presolve_retry(Some(prob)) => presolve_mip(p, params.verbose, pre_submip, lp_probe_secs),
+        _ => presolved,
+    };
+    // PRELCG の印は前処理 (やり直しを含む) の間だけ
+    // 印は前処理の間だけ (求解・再スタートの前処理では回さない。落とし忘れると再スタートの前処理で、最初の前処理の始めからの手間を
+    // 1 回の予算にして回していた: mzzv42z・swath1)
+    drop(_prelcg);
     // 副の流れの解 (元の空間) を、開始解がなければ開始解にする。TPRE の解と同じ扱い (下の `tpre_start`): 前処理の後の問題で実行不能なら
     // FJ で直し、直せなくても元の問題の解として打ち切り値と予備の答えにする (`tpre_orig`)
     // 前処理の中の VB01 の解 (`VBCLQ_E_SOL`、下で開始解の席が空なら使う) の方が良ければ、副の流れの解は使わない (splice1k1 では
@@ -3829,6 +3841,30 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
                 eprintln!("MIP: PRELCG: the solution found in the presolve is {} in the presolved problem", if ok { "feasible (the start solution)" } else { "not feasible (dropped)" });
             }
             prelcg::set_solution_accepted(ok);
+            if ok {
+                solver::START_SOL.with(|s| *s.borrow_mut() = Some(x));
+            }
+        }
+    }
+    // 試作 `ENOMOTO_MIP_PRECHAIN` の `L` ([`prechain::take_presolve_solution`]): 前処理の中で知った最良の解 (1 スレッドの短い FJ の解など) を、
+    // 同じく固定の列をそろえて実行可能なら開始解にする (ほかに開始解がないときだけ)
+    // 打ち切り値で絞った前処理をそのまま使うとき (`prechain::must_start`) は、ほかの開始解の方が悪ければ置き換える (暫定解の値より良い解だけを
+    // 残した問題なので、暫定解かそれより良い解を木に持たせないと、許容誤差の内の点しか残らないとき答えを失う)
+    if let (Some(Presolved::Reduced { prob, .. }), Some(mut x)) = (&presolved, prechain::take_presolve_solution()) {
+        let replace = |s: &Option<Vec<f64>>| match s {
+            None => true,
+            Some(y) => prechain::must_start() && (y.len() != prob.n || prob.objective(y) > prob.objective(&x) + 1e-9 * prob.objective(&x).abs().max(1.0)),
+        };
+        if x.len() == prob.n && hnf_subst_map.is_empty() && solver::START_SOL.with(|s| replace(&s.borrow())) {
+            for j in 0..prob.n {
+                if prob.col_lo[j] >= prob.col_up[j] {
+                    x[j] = prob.col_lo[j];
+                }
+            }
+            let ok = prob.is_feasible(&x, 1e-6);
+            if params.verbose {
+                eprintln!("MIP: PRECHAIN L: the best solution known in the presolve is {} in the presolved problem", if ok { "feasible (the start solution)" } else { "not feasible (dropped)" });
+            }
             if ok {
                 solver::START_SOL.with(|s| *s.borrow_mut() = Some(x));
             }
@@ -8101,6 +8137,24 @@ fn presolve_mip_depth(p: &MipProblem, verbose: bool, submip: bool, lp_probe_secs
             Some(_) => {}
         }
     }
+    // 試作 `ENOMOTO_MIP_PRELCG` ([`prelcg::round`]、補足 3 の (3)): LP による固定の後の区切りで、同じ探索役の続きを回す (LP の解を phase にし、
+    // LP による固定・被約費用の固定を取り込む)。境界を締めたか同値の等式を足したら前処理をかけ直す (LP による固定はもうしない)
+    if lp_probe_secs.is_some() && !submip && !PRESOLVE_IN_SUBMIP.with(|f| f.get()) && !prelcg::has('l') {
+        match prelcg::round(&mut prob, verbose) {
+            prelcg::Round::Infeasible => return Some(Presolved::Infeasible),
+            prelcg::Round::Changed => match presolve_mip_depth(&prob, verbose, submip, None, depth) {
+                Some(Presolved::Infeasible) => return Some(Presolved::Infeasible),
+                Some(Presolved::Reduced { prob: prob2, postsolve: post2, scaling: sc2 }) => {
+                    debug_assert!(sc2.d.iter().chain(&pre.scaling.d).all(|&d| d == 1.0));
+                    let mut postsolve = pre.postsolve_log;
+                    postsolve.extend(post2);
+                    return Some(Presolved::Reduced { prob: prob2, postsolve, scaling: pre.scaling });
+                }
+                None => {}
+            },
+            prelcg::Round::Same => {}
+        }
+    }
     // 試作 `ENOMOTO_MIP_PRR_PRECHECK` (既定では使わない、analysis/slow2_20261117): プロービングの後のかけ直しの前処理で、
     // プロービングの前の時点で行が捨てる割合ほど減っていなければ、ここで返す (呼び手 [`represolve_after_probe`] は行の減り方を見て
     // 結果を捨てる)。mzzv42z ではかけ直しが 10460 -> 10039 -> 10006 行 (4%) で捨てられ、中の 2 回のプロービングに 10.7 秒使っていた
@@ -9006,12 +9060,55 @@ fn lp_probe(prob: &mut MipProblem, verbose: bool, secs: f64, try_fix: bool) -> O
         }
     }
     let z0 = lp.objective() + prob.offset;
+    // 試作 `ENOMOTO_MIP_PRELCG` ([`prelcg::after_first_lp`]): 最初の LP の解を前処理の LCG の phase にし、LCG の解の値で被約費用の固定をかける
+    // (締めた境界は `prob` に書く。LP による固定の後の区切りで前処理をかけ直す)
+    if prelcg::on() && try_fix {
+        let _ = prelcg::after_first_lp(prob, &lp.col_values(), &lp.reduced_costs(), lp.objective(), verbose);
+    }
     let root_secs = t0.elapsed().as_secs_f64();
     if !solver::in_submip_thread() {
         solver::ROOTCAP_PROBE_SECS.store(root_secs.to_bits(), std::sync::atomic::Ordering::Relaxed);
     }
     pretime::add("lpprobe_first", root_secs);
     let root_iters = lp.total_iterations();
+    // 試作 `ENOMOTO_MIP_PRECHAIN` の `L` ([`prechain::lpprobe_cutoff`]): 前処理の中で知った暫定解の値 (目的値、定数項を含む) を打ち切り値にする。
+    // 非厳密 (暫定解の値の解は残す): 最初の LP の被約費用による固定と、子の LP が打ち切り値を越えたら切る。暫定解の値の解は残るので、
+    // 暫定解を開始解として渡さなくても最適値は変わらない
+    let cutoff = if try_fix { prechain::lpprobe_cutoff(prob).map(|u| u + 1e-6 * u.abs().max(1.0)) } else { None };
+    let lpp_objcut = std::sync::atomic::AtomicU64::new(0);
+    let mut rc_fixed = 0usize;
+    // 被約費用の固定は、PRELCG の `R` で目的に刻みがある問題 (FJ の解が LCG の解として置かれ、[`prelcg::after_first_lp`] が同じ値で固定する) では
+    // そちらに任せる (二重に数えない)。子の LP を打ち切り値で切る方はここで続ける
+    let rc_here = !(prelcg::on() && prelcg::has('R') && !prelcg::has('r') && prob.objective_step().is_some());
+    if let Some(u) = cutoff.filter(|_| rc_here) {
+        let gap = u - z0;
+        if gap >= 0.0 {
+            let d = lp.reduced_costs();
+            let x = lp.col_values();
+            for j in 0..prob.n {
+                let (lo, up) = (prob.col_lo[j], prob.col_up[j]);
+                if !prob.is_int[j] || lo >= up || j >= d.len() {
+                    continue;
+                }
+                // 下限にある列: x_j = lo + t なら目的は z0 + d_j t 以上。打ち切り値を越えない t の最大まで上限を下げる (逆も同じ)
+                if d[j] > 1e-7 && lo.is_finite() && x[j] <= lo + 1e-9 {
+                    let nu = lo + (gap / d[j] + 1e-6).floor();
+                    if nu < up {
+                        prob.col_up[j] = nu;
+                        lp.set_col_bounds(j, lo, nu);
+                        rc_fixed += 1;
+                    }
+                } else if d[j] < -1e-7 && up.is_finite() && x[j] >= up - 1e-9 {
+                    let nl = up - (gap / -d[j] + 1e-6).floor();
+                    if nl > lo {
+                        prob.col_lo[j] = nl;
+                        lp.set_col_bounds(j, nl, up);
+                        rc_fixed += 1;
+                    }
+                }
+            }
+        }
+    }
     // 試作 `ENOMOTO_MIP_LPPROBE_TICKS` (既定にせず閉じた、2026-11-21、analysis/scipsym_20261120 の README の「結論」。[`lpprobe_ticks`]): 最初の LP の決定的な手間 (`crate::ticks`) と、子の LP の手間を数え始める点
     let root_ticks = crate::ticks::total() - tk_first0;
     let tk_probe0 = crate::ticks::total();
@@ -9111,7 +9208,7 @@ fn lp_probe(prob: &mut MipProblem, verbose: bool, secs: f64, try_fix: bool) -> O
         let mut fixes: Vec<(usize, bool, f64)> = Vec::new();
         // `ENOMOTO_MIP_PREPAR` の `l`: 塊ごとの LP の写し (この巡の始めの状態) と、窓の結果 (上の子が切れるか, 下の子が切れるか, 反復)
         let mut wk: Vec<crate::simplex::mip_lp::TwoStageLp> = Vec::new();
-        let (mut win, mut win_start): (Vec<(bool, bool, u64, f64)>, usize) = (Vec::new(), 0);
+        let (mut win, mut win_start): (Vec<(bool, bool, u64, f64, bool)>, usize) = (Vec::new(), 0);
         // 塊の大きさ: 最初の窓はあきらめの列の数 (`giveup`) を塊に分けた大きさ、窓ごとに倍 (`ENOMOTO_T_MIP_PREPAR_LP_BSZ_MAX` まで)
         let mut lbsz = (giveup / lpar_blocks).max(1);
         for (ci, &(j, v)) in cands.iter().enumerate() {
@@ -9125,6 +9222,8 @@ fn lp_probe(prob: &mut MipProblem, verbose: bool, secs: f64, try_fix: bool) -> O
             n_tried += 1;
             let (lo, up) = (prob.col_lo[j], prob.col_up[j]);
             let mut cut = [false; 2];
+            // `L`: どちらかの子を打ち切り値で切った
+            let mut objcut = false;
             // `ENOMOTO_MIP_PREPAR` の `l`: 窓の候補の数は、残りの反復の予算 (まだ固定がなければあきらめの反復まで) を 1 列あたりの
             // 反復 (まだなければ 1 列の上限 2 x `per_lp`) で割った数と、まだ固定がなければあきらめまでの列の数までにする。
             // 2 未満なら並べずにこの列を逐次に試す (予算で打ち切る巡で、使われない試しを並べない。数えた量だけで決まる)
@@ -9165,10 +9264,11 @@ fn lp_probe(prob: &mut MipProblem, verbose: bool, secs: f64, try_fix: bool) -> O
                     let per_lp = lpp_cap(per_lp, n_tried - 1, n_fixed + fixes.len());
                     let blocks: Vec<&[(usize, f64)]> = cands[ci..end].chunks((end - ci).div_ceil(nb).max(1)).collect();
                     let (col_lo, col_up, saved_r) = (&prob.col_lo, &prob.col_up, &saved);
+                    let offset = prob.offset;
                     let n_cols = prob.n;
                     // [`premarg`]: 窓のスレッドの手間を数えて、段の手間に足す (主のスレッドの手間には足さない)
                     let pm_hacc = std::sync::atomic::AtomicU64::new(0);
-                    let res: Vec<Vec<(bool, bool, u64, f64)>> = pool.install(|| {
+                    let res: Vec<Vec<(bool, bool, u64, f64, bool)>> = pool.install(|| {
                         use rayon::prelude::*;
                         wk.par_iter_mut()
                             .zip(blocks.par_iter())
@@ -9177,11 +9277,12 @@ fn lp_probe(prob: &mut MipProblem, verbose: bool, secs: f64, try_fix: bool) -> O
                                 if lpp_dse {
                                     crate::simplex::slope_intercept_dual::lpprobe_dse_scope(true);
                                 }
-                                let r: Vec<(bool, bool, u64, f64)> = bl.iter()
+                                let r: Vec<(bool, bool, u64, f64, bool)> = bl.iter()
                                     .map(|&(j, v)| {
                                         let it0 = w.total_iterations();
                                         let tk0 = crate::ticks::total();
                                         let mut c = [false; 2];
+                                        let mut oc = false;
                                         for (side, is_up) in [(0usize, true), (1usize, false)] {
                                             if is_up {
                                                 w.set_col_bounds(j, v.ceil(), col_up[j]);
@@ -9191,13 +9292,18 @@ fn lp_probe(prob: &mut MipProblem, verbose: bool, secs: f64, try_fix: bool) -> O
                                             let (td, itd) = (std::time::Instant::now(), w.total_iterations());
                                             let st = w.solve(&SolveLimits { iteration_limit: per_lp.min(rem), deadline, ..Default::default() });
                                             c[side] = st == LpStatus::Infeasible && !lp_inf_untrusted(&*w, n_cols);
+                                            // `L`: 子の LP の値が打ち切り値を越えたら切る
+                                            if !c[side] && st == LpStatus::Optimal && cutoff.is_some_and(|u| w.objective() + offset > u) {
+                                                c[side] = true;
+                                                oc = true;
+                                            }
                                             if lpprobe_diag() {
                                                 let zc = if st == LpStatus::Optimal || st == LpStatus::IterationLimit { w.objective() } else { f64::NAN };
                                                 eprintln!("LPPDIAG child: col {j} v {v:.4} {} {st:?} iters {} secs {:.4} obj {zc:.6e} (window)", if is_up { "up" } else { "down" }, w.total_iterations() - itd, td.elapsed().as_secs_f64());
                                             }
                                             w.restore_state(saved_r);
                                         }
-                                        (c[0], c[1], w.total_iterations() - it0, crate::ticks::total() - tk0)
+                                        (c[0], c[1], w.total_iterations() - it0, crate::ticks::total() - tk0, oc)
                                     })
                                     .collect();
                                 if lpp_dse {
@@ -9216,7 +9322,8 @@ fn lp_probe(prob: &mut MipProblem, verbose: bool, secs: f64, try_fix: bool) -> O
                     win_start = ci;
                     n_lwin += 1;
                 }
-                let (c0, c1, it, tk) = win[ci - win_start];
+                let (c0, c1, it, tk, oc) = win[ci - win_start];
+                objcut = oc;
                 it_extra.set(it_extra.get() + it);
                 tk_extra.set(tk_extra.get() + tk);
                 it_lc += it;
@@ -9238,6 +9345,11 @@ fn lp_probe(prob: &mut MipProblem, verbose: bool, secs: f64, try_fix: bool) -> O
                     let (td, itd) = (std::time::Instant::now(), lp.total_iterations());
                     let st = lp.solve(&SolveLimits { iteration_limit: lim, deadline, ..Default::default() });
                     cut[side] = st == LpStatus::Infeasible && !lp_inf_untrusted(&lp, prob.n);
+                    // `L`: 子の LP の値が打ち切り値を越えたら切る
+                    if !cut[side] && st == LpStatus::Optimal && cutoff.is_some_and(|u| lp.objective() + prob.offset > u) {
+                        cut[side] = true;
+                        objcut = true;
+                    }
                     if lpprobe_diag() {
                         let zc = if st == LpStatus::Optimal || st == LpStatus::IterationLimit { lp.objective() } else { f64::NAN };
                         eprintln!("LPPDIAG child: col {j} v {v:.4} {} {st:?} iters {} secs {:.4} obj {zc:.6e} (seq, lim {lim})", if is_up { "up" } else { "down" }, lp.total_iterations() - itd, td.elapsed().as_secs_f64());
@@ -9248,7 +9360,12 @@ fn lp_probe(prob: &mut MipProblem, verbose: bool, secs: f64, try_fix: bool) -> O
                 it_lc += lp.total_iterations() - it0;
                 n_lc += 1;
             }
+            if objcut {
+                lpp_objcut.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            }
             match (cut[0], cut[1]) {
+                // `L`: 打ち切り値で切った側があれば、両方切れても実行不能とは言わない (暫定解の値の解が残るはずなので数値の揺れとみなし、固定しない)
+                (true, true) if objcut => {}
                 (true, true) => {
                     ok = false;
                     break;
@@ -9388,7 +9505,14 @@ fn lp_probe(prob: &mut MipProblem, verbose: bool, secs: f64, try_fix: bool) -> O
             solver::ROOT_DSE.with(|s| *s.borrow_mut() = w);
         }
     }
-    Some(n_fixed)
+    if let Some(u) = cutoff {
+        let cut = lpp_objcut.load(std::sync::atomic::Ordering::Relaxed);
+        prechain::lpprobe_count(cut, rc_fixed as u64);
+        if verbose {
+            eprintln!("MIP: LP probing: PRECHAIN L: cutoff {u:.10e} (first LP {z0:.10e}): reduced-cost fixings {rc_fixed}, columns with a child cut by the cutoff {cut}");
+        }
+    }
+    Some(n_fixed + rc_fixed)
 }
 
 /// `ENOMOTO_MIP_PRESOLVE_WORK` (既定 1、`0` で外す。計測 21 で既定化): 前処理の中の打ち切り (LP による固定・プロービング・対称性の検出) を

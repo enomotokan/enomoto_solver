@@ -2,6 +2,7 @@
 # PRELCG の比べ: bash analysis/prelcg_20261206/run.sh  (res.jsonl に足す。済んだ回は飛ばす)
 # 組 A: chromaticindex512-7・1024-7・bnatt400・bnatt500 × 1T・4T × 種 1〜2、600 秒
 # 組 B (損の見張り): mzzv42z・neos17・qiu・swath1 × 1T × 種 1、600 秒
+# THREADS・SEEDS で組 A のスレッド・種を絞る (既定 "1 4"・"1 2")
 # 腕 (ARMS、既定 "def P l Pl"): def = 既定、P = ENOMOTO_MIP_PRELCG=1、l = ENOMOTO_MIP_ROOTLCG=l、Pl = 両方
 # ログ (ENOMOTO_MIP_LOG) は $LLOG (既定 /tmp) に gzip で残す (コミットしない)。RES で結果のファイルを変える
 set -u
@@ -37,5 +38,5 @@ open(rf, "a").write(json.dumps(row, ensure_ascii=False) + "\n")
 print(p, t, arm, s, r.get("status"), r.get("time"), r.get("objective"), r.get("nodes"), flush=True)
 PY
 }
-for p in ${PROBS-chromaticindex512-7 bnatt400 bnatt500 chromaticindex1024-7}; do for t in 1 4; do for s in 1 2; do for arm in ${ARMS:-def P l Pl}; do one $p $t $s $arm; done; done; done; done
+for p in ${PROBS-chromaticindex512-7 bnatt400 bnatt500 chromaticindex1024-7}; do for t in ${THREADS:-1 4}; do for s in ${SEEDS:-1 2}; do for arm in ${ARMS:-def P l Pl}; do one $p $t $s $arm; done; done; done; done
 for p in ${PROBS_B-mzzv42z neos17 qiu swath1}; do for arm in ${ARMS:-def P l Pl}; do one $p 1 1 $arm; done; done
