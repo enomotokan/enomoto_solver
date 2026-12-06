@@ -1,0 +1,1 @@
+bnatt400:1:1:lite2 bnatt500:1:1:lite2 chromaticindex512-7:1:1:lite2 fhnw-binpack4-4:1:1:lite2 mzzv42z:1:1:lite2 neos17:1:1:lite2 qiu:1:1:lite2 swath1:1:1:lite2 bnatt400:1:2:lite2 bnatt500:1:2:lite2 chromaticindex512-7:1:2:lite2 fhnw-binpack4-4:1:2:lite2 mzzv42z:1:2:lite2 neos17:1:2:lite2 qiu:1:2:lite2 swath1:1:2:lite2

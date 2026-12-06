@@ -32,5 +32,5 @@ if [ "${C:-0}" = 1 ]; then
   for p in ${PROBS:-chromaticindex512-7 bnatt400 bnatt500 chromaticindex1024-7} ${PROBS_B:-mzzv42z neos17 qiu swath1}; do for arm in ${ARMS:-def_k l_k}; do one $p 1 1 $arm; done; done
   exit 0
 fi
-for p in ${PROBS:-chromaticindex512-7 bnatt400 bnatt500 chromaticindex1024-7}; do for t in 1 4; do for s in 1 2; do for arm in ${ARMS:-def l}; do one $p $t $s $arm; done; done; done; done
+for p in ${PROBS-chromaticindex512-7 bnatt400 bnatt500 chromaticindex1024-7}; do for t in 1 4; do for s in 1 2; do for arm in ${ARMS:-def l}; do one $p $t $s $arm; done; done; done; done
 for p in ${PROBS_B:-mzzv42z neos17 qiu swath1}; do for arm in ${ARMS:-def l}; do one $p 1 1 $arm; done; done

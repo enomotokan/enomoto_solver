@@ -250,14 +250,17 @@ impl WorkRace {
     fn over(&self, side: usize, dw: u64) -> bool {
         let o = 1 - side;
         let w = self.prog[side].fetch_add(dw, Ordering::AcqRel) + dw;
+        // 相手が結論を出していれば止める。`grace` (`q`) なら猶予の上限までは続ける (待っている間に相手が勝ったときも同じ。
+        // 前は待ちから戻ったところで猶予を見ずに止めていたので、そのとき待っていたスレッドだけが `Error` で止まっていた)
+        let stop_now = |me: &Self| me.won[o].load(Ordering::Acquire) && (!me.grace.load(Ordering::Acquire) || w > me.limit[side].load(Ordering::Acquire));
         if self.won[o].load(Ordering::Acquire) {
-            return !self.grace.load(Ordering::Acquire) || w > self.limit[side].load(Ordering::Acquire);
+            return stop_now(self);
         }
         if self.alive[o].load(Ordering::Acquire) && w > self.prog[o].load(Ordering::Acquire) {
             self.pass_to(o);
             self.wait_turn(side);
         }
-        self.won[o].load(Ordering::Acquire)
+        stop_now(self)
     }
     /// 側 `side` が終わった (`concluded` なら結論を出した)。相手に番を渡す
     pub fn finish(&self, side: usize, concluded: bool) {
