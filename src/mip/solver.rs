@@ -24742,9 +24742,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
             if (z != b.e_z || sig != b.e_sig) && b.e_n > 0.0 {
                 if b.e_pl <= 0.0 && b.e_tl > 0.0 {
                     b.e_tl = 0.0;
+                    b.e_nl = 0.0;
+                    b.e_ql = [0.0; 3];
                 }
                 if b.e_pt <= 0.0 && b.e_tt > 0.0 {
                     b.e_tt = 0.0;
+                    b.e_nt = 0.0;
+                    b.e_qt = [0.0; 3];
                 }
             }
             b.e_z = z;
@@ -24880,8 +24884,14 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 // (a): LCG の 1 回の前後の実質の残りの減り
                 let weff1 = w1 - closed1;
                 let a = (weff0 - weff1).max(0.0);
-                b.e_pt += tree_dp - bpart;
-                b.e_pl += a + bpart;
+                let (pt, pl) = (tree_dp - bpart, a + bpart);
+                b.e_pt += pt;
+                b.e_pl += pl;
+                // `v`: 腕ごとの窓の標本 (成果, 秒)
+                b.e_nl += 1.0;
+                b.e_nt += 1.0;
+                b.e_ql = [b.e_ql[0] + pl * pl, b.e_ql[1] + pl * used, b.e_ql[2] + used * used];
+                b.e_qt = [b.e_qt[0] + pt * pt, b.e_qt[1] + pt * tree_secs, b.e_qt[2] + tree_secs * tree_secs];
                 b.e_a += a;
                 b.e_b += bpart;
                 b.e_tl += used;
@@ -24892,6 +24902,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 b.e_prev_w = w1;
                 b.e_cnt = cnt1;
                 b.e_set = self.dom.n_set;
+                if lcgbank('v') {
+                    if let Some(x) = b.eff_dist() {
+                        b.e_keep = Some(x);
+                    }
+                }
             }
         }
         let b = self.lcgb.as_ref().unwrap();
