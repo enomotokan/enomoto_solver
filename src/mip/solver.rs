@@ -2369,7 +2369,7 @@ pub(crate) fn cuthard() -> bool {
 /// - `k`: 2 スレッド以上で、根の FJ のスレッド (FJ と Local-MIP の交互) を、ほかから暫定解が出ない間は時間の上限の 0.25 倍で止めず、
 ///   根のカットのループの終わり (止める合図) まで続ける (`ENOMOTO_MIP_HYBRID` の `t` と同じ延長。止める合図・ほかの暫定解で止まる)
 /// - `p`: 1 スレッドで、根の LP の前の FJ (FJ2 だけ、0.05 × 時間上限・5 秒まで) を、FJ のスレッドと同じ形 (FJ と Local-MIP の交互) に
-///   替える。持ち時間は、その 5 秒の窓のあいだ良くならなければ止め、良くなり続ける間は `ENOMOTO_T_MIP_FJ_NOSOL_FRAC` × 時間上限まで
+///   替える。持ち時間は、その 5 秒の窓 (解が出た後は最後に良くなった時刻との小さい方) のあいだ良くならなければ止め、良くなり続ける間は `ENOMOTO_T_MIP_FJ_NOSOL_FRAC` × 時間上限まで
 ///   ([`Solver::rootfj_pre`])
 pub(crate) fn rootfj(c: char) -> bool {
     env_str!("ENOMOTO_MIP_ROOTFJ").is_some_and(|v| v != "0" && (v.contains(c) || (v == "1" && "kp".contains(c))))
@@ -34071,7 +34071,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// ほかに解探しが 1 つも回らなかった。
     ///
     /// 持ち時間は新しい定数を置かず、既存の予算から決める: 最後に良くなってから `win` 秒 (この場所の今までの FJ の予算
-    /// `cap` = 0.05 × 時間上限、5 秒まで) 良い解が出なければ止める (`MIX_STALL`)。良くなり続ける間の上限は、多スレッドの FJ の
+    /// `cap` = 0.05 × 時間上限、5 秒まで) 良い解が出なければ止める (`MIX_STALL`)。解が出た後の窓は、最後に良くなった時刻 (始めからの秒) と
+    /// の小さい方 (`MIX_STALL_REL`。0.01 秒で解が出れば 0.01 秒で止まる。見張りの集合の 1T で、窓を待ち切る形は易しい問題がそろって
+    /// 3 秒ずつ遅れた: SGM 1.31)。良くなり続ける間の上限は、多スレッドの FJ の
     /// スレッドの解なしの延長と同じ `ENOMOTO_T_MIP_FJ_NOSOL_FRAC` (0.25) × 時間上限と、期限までの残りの小さい方
     fn rootfj_pre(&mut self, win: f64) {
         let ftl = self.params.frac_tl();
@@ -34098,8 +34100,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let main_inc = (super::lsboost('g') && self.incumbent.is_some()).then(|| (std::sync::Arc::new(std::sync::Mutex::new((1, self.incumbent.as_ref().unwrap().1.clone()))), None));
         let prev_inc = super::heuristics::FJ_MAIN_INC.with(|f| f.replace(main_inc));
         let prev_stall = super::heuristics::MIX_STALL.with(|c| c.replace(win));
+        let prev_rel = super::heuristics::MIX_STALL_REL.with(|c| c.replace(true));
         let _ = super::heuristics::fj_lmip_mix(&q, &lo, &up, cap, seed, &stop, &on_sol);
         super::heuristics::MIX_STALL.with(|c| c.set(prev_stall));
+        super::heuristics::MIX_STALL_REL.with(|c| c.set(prev_rel));
         super::heuristics::FJ_MAIN_INC.with(|f| *f.borrow_mut() = prev_inc);
         let got = found.into_inner().unwrap();
         let n = got.len();
