@@ -14,7 +14,7 @@
 //!
 //! 写しを持てなかった回数は種類ごとに数え、[`summary`] で出す (`ENOMOTO_MIP_LOG`)。`ENOMOTO_MIP_MEMGUARD_LOG` で 1 回ごとに出す。
 //!
-//! 試作 `ENOMOTO_MIP_MEMGUARD_PRE` (既定オフ、2026-12-03、analysis/reg4t_20261202 §7。square47 の 4 スレッドで根の LP の同時実行の写しを持てず、
+//! `ENOMOTO_MIP_MEMGUARD_PRE` (既定 `mk`。2026-12-06 に `m`・`k` を既定にした (利用者の承認)。`=0`・`off` で文字なし。ほかの文字は既定オフの試作。2026-12-03、analysis/reg4t_20261202 §7。square47 の 4 スレッドで根の LP の同時実行の写しを持てず、
 //! 根の LP が 600 秒で終わらなかった件):
 //! - `s`: 外側の求解の前処理の後で、写し 1 つの見積り `s` を前処理の後の問題の大きさで置き直す ([`set_copy`])。[`begin`] は前処理の前に
 //!   呼ばれるので、`s` は元の問題の大きさ (square47: 行 61591・非零 2733 万で 8.10 GB) のままだったが、写しを作る並列はどれも前処理の後の
@@ -43,7 +43,7 @@
 //!   同じ順 (`ENOMOTO_MIP_G5SEQ`: 二段解法を反復の上限まで回し、結論が出なければ同じスレッドで内点法 + クロスオーバー) に落とす
 //!   ([`seq_fallback`])。内点法は二段解法を止めてから始めるので写しは持たず、見積りの勘定 ([`acquire`]) の代わりに、内点法に入る前と
 //!   各段の前に `y` と同じ実測の確かめ ([`room_for`]・[`factor_room`]・[`room_for_lp`]) を通す。越えるなら内点法をやめて二段解法を続ける。
-//! - `m` (2026-12-05、親 HEAD5 の依頼、nosol 候補 3、analysis/memest_20261205): 写し 1 つの見積りを実測に合わせる。外側の求解の
+//! - `m` (既定、2026-12-05、親 HEAD5 の依頼、nosol 候補 3、analysis/memest_20261205): 写し 1 つの見積りを実測に合わせる。外側の求解の
 //!   前処理の後 ([`set_copy`]、主のスレッドから呼ばれたときだけ) で、主が始めから実際に育った分 (今の使用量 − 始めたときの使用量) を
 //!   写し 1 つの大きさ `s` とする (前処理の後の問題の [`est_lp`] から [`est_copy`] の間に収める)。その `s` と式 [`est_copy`] の比を、
 //!   それ以後の写しの見積り ([`est_copy`]: FJ・木の従のスレッド・サブ MIP・解発見など) すべてに掛ける。木の従のスレッドの取り置きも
@@ -51,7 +51,7 @@
 //!   当てはめたもので、写しには大きすぎた (square47 の FJ の写し: 見積り 2.90 GB、実際 1.2 GB。supportcase19: 4.06 GB、実際 1.2 GB)。
 //!   主は前処理の後も根の LP などで育つので、写しを 1 つも持っていない間の [`acquire`] のたびに測り直し、大きくなっていれば `s` と比を
 //!   上げる (下げない)。写しを持っている間は、主の分と写しの分を分けられないので測らない。
-//! - `k` (`m` と使う): 根の LP の同時実行・内点法の写し ([`Kind::Race`]・[`Kind::Ipm`]) の取り置きは、`m` で測り直す前の `s` (式の値) で
+//! - `k` (既定、`m` と使う): 根の LP の同時実行・内点法の写し ([`Kind::Race`]・[`Kind::Ipm`]) の取り置きは、`m` で測り直す前の `s` (式の値) で
 //!   数える。`m` だけでは取り置きが小さくなって同時実行の写しを持てるようになり、kasavu・temuka・square41 の 4 スレッドで根の LP が
 //!   遅くなった (§8 の sabxy と同じ形)。
 //!   新しい閾値・倍率は置かない (比は求解ごとの実測で決まる)。
@@ -59,10 +59,10 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
-/// 試作 `ENOMOTO_MIP_MEMGUARD_PRE` (既定オフ) の文字 `c` を含むか
+/// `ENOMOTO_MIP_MEMGUARD_PRE` (既定 `mk`、2026-12-06 から。`=0`・`off` で文字なし = 前の既定) の文字 `c` を含むか
 fn pre_has(c: char) -> bool {
     static V: OnceLock<String> = OnceLock::new();
-    V.get_or_init(|| env_str!("ENOMOTO_MIP_MEMGUARD_PRE").unwrap_or("").to_string()).contains(c)
+    V.get_or_init(|| env_def!("ENOMOTO_MIP_MEMGUARD_PRE", "mk").unwrap_or("").to_string()).contains(c)
 }
 
 /// 見張りを使うか
