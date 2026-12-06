@@ -4189,7 +4189,8 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
             let prob = if env_str!("ENOMOTO_MIP_DOMIMPL").is_some_and(|v| v != "0") && !early_sol && !params.submip { dom_implication_rows(prob, params.verbose) } else { prob };
             let comp_r = if !early_sol && !diag_predump_on() { compsplit::try_solve(&prob, remaining(params)) } else { None };
             let prob = if comp_r.is_none() && !early_sol && (!params.submip || subb::sub_tables()) && params.restarts == 0 && env_str!("ENOMOTO_MIP_NO_SYMMETRY").is_none() && !sym_late {
-                add_symmetry_rows(prob, &params, &mut postsolve, false)
+                // 試作 `ENOMOTO_MIP_PRELCG` の段 1b: 軌道で広げた同値の行は対称性の処理の後に足す ([`prelcg::take_pending_rows`])
+                prelcg::take_pending_rows(add_symmetry_rows(prob, &params, &mut postsolve, false))
             } else if sym_restart {
                 add_symmetry_rows(prob, &params, &mut postsolve, true)
             } else {
@@ -6113,6 +6114,14 @@ fn add_symmetry_rows(prob: MipProblem, params: &MipParams, postsolve: &mut Vec<c
     // 試作 `ENOMOTO_MIP_SYMREFL` (analysis/symdyn_20261110.md): 反転を含む対称性を列を 2 倍にした写しで探す。lex-leader の行
     // (`ENOMOTO_MIP_NO_SYM_OF`) とは混ぜない。下でオービトープの列を動かすものを除いて置く
     let refl = if symdyn::symrefl() && !in_sub && sym_of() { symdyn::detect_reflections(&prob, tunable!("ENOMOTO_T_MIP_SYMREFL_TIME", 1.0, f64), verbose) } else { Vec::new() };
+    // 試作 `ENOMOTO_MIP_PRELCG` の段 1b ([`prelcg::after_detect`]): 対称性の検出の後・対称性を崩す行を足す前に、前処理の LCG の続きを回し、
+    // 示した固定・同値を生成元で軌道ごとに広げて返す (主の求解の最初の求解だけ)
+    let prob = if prelcg::on() && !in_sub && !restart {
+        let gens: &[Vec<usize>] = sym.as_ref().map_or(&[][..], |s| &s.generators[..]);
+        prelcg::after_detect(prob, gens, !params.submip && params.restarts == 0 && !compsplit::in_child(), verbose)
+    } else {
+        prob
+    };
     let Some(sym) = sym else {
         if !refl.is_empty() {
             symdyn::set_refl(refl);

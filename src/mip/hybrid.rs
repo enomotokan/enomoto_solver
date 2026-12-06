@@ -151,7 +151,7 @@ impl ArmStats {
     }
 }
 
-/// `ENOMOTO_MIP_LCGBANK` (既定 `pi`、`0`・`off` で切。利用者の発案・親の依頼、analysis/lcg_20261202 24・25 節): LCG の探索役だけを、木が行き詰まっている兆しで
+/// `ENOMOTO_MIP_LCGBANK` (既定 `pieqo` (2026-12-06 から、38 節。`pi` で前の既定)、`0`・`off` で切。利用者の発案・親の依頼、analysis/lcg_20261202 24・25 節): LCG の探索役だけを、木が行き詰まっている兆しで
 /// 決めた取り分で回す (`HYBRID` の腕の Thompson も、最初に各腕を 1 回ずつ引く段も使わない)。値の文字:
 /// - `p`: q = f · d · c (既定の `pi` はこれに `i` を足したもの)。`m`: q = f · max(d, c)。
 /// - f は改善 (暫定解か全体の下界) の止まった時間の割合 (根の後から、LCG を引いた回数でならす。T1PRIMAL の f と同じ量)。
@@ -173,6 +173,10 @@ impl ArmStats {
 ///   `s` を足すと (`o` と併せる、39 節)、状態 (暫定解か大域の境界) が変わったとき、成果が 0 の腕のならし (成果と秒) を戻して 1 回だけ試し直す:
 ///   LCG の腕なら、次の区切りで貯えを見ずに、前の LCG の後からの木の秒だけ回す (最初の段の「最初の LCG は木の秒以下」と同じ形)。
 ///   木の腕なら、前の LCG の 1 回と同じ秒だけ木に回してから次の LCG を回す (その窓で木の成果を測り直す)。
+///   `v` を足すと (`o` と併せる、40 節)、両腕の効率の差が区別できる間だけ取り分を動かし、区別できない間は前の取り分 (初めは事前) を保つ。
+///   区別は比の推定 R = Σ成果 / Σ秒 の分散 (窓を 1 つの標本として n/(n−1)·Σ(成果 − R·秒)² / (Σ秒)²) で見て、
+///   (R_L − R_T)² が両腕の分散の和を超えたときだけ区別できるとする (標本が 2 つ未満の腕の分散は無限)。
+///   成果の出た窓が 1 つだけの腕は、秒が揃っていれば差の 2 乗と分散がちょうど等しくなり、区別できない側に入る (1 回のたまたまで寄せない)。
 /// - `i`: q に整数の部分の割合 p0 ([`p0`]) も掛ける (連続変数の多い問題では LCG が効きにくい。決定で値が決まらず、行の伝播が弱く、最後は LP が要る)。
 /// - 決まらない指標は除く (積では 1 と同じ。max では残りの方だけ)。
 /// 貯えは [`Bank`] と同じ数え方: LCG の使った秒が q × w × (根の後からの秒) を下回り、その差が直前の 1 回の秒以上のときだけ回す。
@@ -180,11 +184,11 @@ impl ArmStats {
 /// 1 回は再スタートの区切りごとに見て、貯えの秒に届くまで続ける (少なくとも 1 区切り)
 pub(super) fn lcgbank(c: char) -> bool {
     static V: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
-    // 既定は `pi` (利用者の判断、25 節)。`0`・`off` で切 (前の既定)、空は既定と同じ
+    // 既定は `pieqo` (2026-12-06 から。成果で配る、38 節。利用者の了承)。`pi` で前の既定 (25 節)、`0`・`off` で切、空は既定と同じ
     V.get_or_init(|| match env_str!("ENOMOTO_MIP_LCGBANK") {
         Some("0") | Some("off") => None,
         Some(v) if !v.is_empty() => Some(v.to_string()),
-        _ => Some("pi".to_string()),
+        _ => Some("pieqo".to_string()),
     })
     .as_deref()
     .is_some_and(|v| c == '*' || v.contains(c))
@@ -350,6 +354,12 @@ pub(super) struct LcgBank {
     /// `s`: 状態 (暫定解・大域の境界) を最後に見たときの値 (大域の境界は `Solver::global_sig` の値)
     pub(super) e_z: Option<f64>,
     pub(super) e_sig: (usize, usize, f64),
+    /// `v`: 腕ごとの窓の数と (Σ成果², Σ成果·秒, Σ秒²) (`s` で腕を戻すときは一緒に戻す)、区別できた最後の取り分
+    pub(super) e_nl: f64,
+    pub(super) e_nt: f64,
+    pub(super) e_ql: [f64; 3],
+    pub(super) e_qt: [f64; 3],
+    pub(super) e_keep: Option<f64>,
 }
 
 impl LcgBank {
@@ -367,6 +377,9 @@ impl LcgBank {
             if self.e_tl <= 0.0 || self.e_tt <= 0.0 {
                 return prior;
             }
+            if lcgbank('v') {
+                return self.eff_dist().unwrap_or(self.e_keep.unwrap_or(prior));
+            }
             let el = self.e_pl / self.e_tl.max(f64::MIN_POSITIVE);
             let et = self.e_pt / self.e_tt.max(f64::MIN_POSITIVE);
             return el / (el + et);
@@ -376,6 +389,26 @@ impl LcgBank {
         let el = (self.e_pl + pi) / (self.e_tl + tau);
         let et = (self.e_pt + pi) / (self.e_tt + tau);
         el / (el + et)
+    }
+
+    /// `v`: 両腕の効率 R = Σ成果 / Σ秒 の差が区別できれば取り分 R_L / (R_L + R_T)、できなければ `None`
+    pub(super) fn eff_dist(&self) -> Option<f64> {
+        if self.e_tl <= 0.0 || self.e_tt <= 0.0 || self.e_pl + self.e_pt <= 0.0 {
+            return None;
+        }
+        // 比の推定の分散 n/(n−1)·Σ(p − R t)² / T²。標本が 2 つ未満なら無限
+        let var = |n: f64, p: f64, t: f64, q: &[f64; 3]| {
+            if n < 2.0 {
+                return f64::INFINITY;
+            }
+            let r = p / t;
+            let ss = (q[0] - 2.0 * r * q[1] + r * r * q[2]).max(0.0);
+            n / (n - 1.0) * ss / (t * t)
+        };
+        let rl = self.e_pl / self.e_tl;
+        let rt = self.e_pt / self.e_tt;
+        let v = var(self.e_nl, self.e_pl, self.e_tl, &self.e_ql) + var(self.e_nt, self.e_pt, self.e_tt, &self.e_qt);
+        ((rl - rt) * (rl - rt) > v).then(|| rl / (rl + rt))
     }
 
     /// 取り分の比 w = (LCG の当たり + 1)/(回数 + 2) ÷ (木の窓の当たり + 1)/(回数 + 2)
