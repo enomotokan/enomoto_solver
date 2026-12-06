@@ -67,7 +67,7 @@ def rss_mb(pid):
     return 0.0
 
 
-PAT = re.compile(r"MIP: PRELCG (summary|round \d+: (closed|the problem is infeasible))|MIP: PRELCG: (carried|not carried|the solution)|MIP: PRECHAIN L summary|MIP: PRECHAIN L: (the presolve narrowed|1-thread FJ)")
+PAT = re.compile(r"MIP: PRELCG (summary|round \d+: (closed|the problem is infeasible))|MIP: PRELCG: (carried|not carried|the solution)|MIP: PRECHAIN L summary|MIP: PRECHAIN L: (the presolve narrowed|1-thread FJ)|the presolve LCG continued in the root LP")
 
 
 def pick(lines):
