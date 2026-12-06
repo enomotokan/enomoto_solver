@@ -11030,7 +11030,33 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if self.hy_lcg.is_some() {
             return true;
         }
-        self.hy_lcg = self.lcg_root_engine();
+        // 試作 `ENOMOTO_MIP_PRELCG` ([`super::prelcg`]): 前処理の中で回した探索役を持ち越す (主のスレッドの最初の求解だけ)。
+        // 残した学んだ節は木の衝突の溜めにも入れる (LCG の節の印を付ける)
+        if super::prelcg::on() && !self.params.submip && self.pool_tid == 0 && self.params.restarts == 0 {
+            let p = self.p;
+            let mut dom = self.dom.clone();
+            dom.reset_to_root(p);
+            if dom.propagate(p) {
+                if let Some((eng, cl)) = super::prelcg::take_for_solver(p, &dom, self.params.verbose) {
+                    self.hy_lcg = eng;
+                    self.lit_conflicts.mark_lcg = true;
+                    for c in &cl {
+                        self.add_lit_conflict(c);
+                    }
+                    self.lit_conflicts.mark_lcg = false;
+                    if self.hy_lcg.is_none() {
+                        // 探索役を持ち越さないときは、新しく作った探索役に節を入れる
+                        self.hy_lcg = self.lcg_root_engine();
+                        if let Some(e) = self.hy_lcg.as_mut() {
+                            e.import_clauses(p, &cl);
+                        }
+                    }
+                }
+            }
+        }
+        if self.hy_lcg.is_none() {
+            self.hy_lcg = self.lcg_root_engine();
+        }
         // 試作 `ENOMOTO_MIP_LCGSYM` ([`super::hybrid::lcgsym`]): 全体の探索役にだけ対称性を入れる (検出した生成元の全部を、問題と始めの定義域で
         // 確かめ直して使う)。主のスレッドの外側の求解だけ
         if super::hybrid::lcgsym('*') && !self.params.submip && self.pool_tid == 0 {
@@ -15296,6 +15322,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     self.sync_lp();
                 }
             }
+        }
+        // 試作 `ENOMOTO_MIP_PRELCG`: 前処理で回した探索役と学んだ節を、根の LP の前に受け取る (LCG を回すかは取り分の規則のまま)
+        if super::prelcg::on() && !self.params.submip && self.pool_tid == 0 && self.params.restarts == 0 && self.hy_metrics_on() {
+            let _ = self.hy_lcg_ensure();
         }
         // 試作 `ENOMOTO_MIP_ROOTLCG`: 根の LP の前 (FJ などの解が出た後) にも全体の LCG を回す
         if self.root_lcg_tick("before the root LP") {
