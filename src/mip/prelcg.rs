@@ -227,6 +227,8 @@ pub(crate) fn round(prob: &mut MipProblem, verbose: bool) -> Round {
         ST.with(|s| *s.borrow_mut() = stx);
         return if pend > 0 { Round::Changed } else { Round::Same };
     }
+    // `L`: FJ・Local-MIP の暫定解 (1 スレッドなら最初の回の前にここで短く回す。その手間はこの回の LCG の手間に数えない)
+    let pre_inc = super::prechain::lcg_take_incumbent(prob);
     let tr0 = crate::ticks::total();
     let mut dom = Domain::new(prob);
     if !dom.propagate(prob) {
@@ -288,6 +290,17 @@ pub(crate) fn round(prob: &mut MipProblem, verbose: bool) -> Round {
         }
     };
     s.st.rounds += 1;
+    // 試作 `ENOMOTO_MIP_PRECHAIN` の `L` (受け渡しは prechain.rs の側): FJ・Local-MIP の暫定解を phase に、目的の刻みがあれば打ち切り値にも使う
+    // (刻みがなければ打ち切り値の段に入れないので、解には置かず実行可能性だけの探索を続ける)
+    if let Some(x) = pre_inc {
+        let z = prob.objective(&x);
+        if s.sol.as_ref().is_none_or(|y| z < prob.objective(y) - 1e-9 * z.abs().max(1.0)) {
+            s.eng.set_phase(prob, &x);
+            if prob.objective_step().is_some() {
+                s.sol = Some(x);
+            }
+        }
+    }
     let mut gain = 0.0;
     let mut pout = ProbeOut::default();
     // 手の配分: 前の回までの成果 / 手間の比で分ける (両方の手に記録がそろうまでは半分ずつ)
@@ -324,6 +337,10 @@ pub(crate) fn round(prob: &mut MipProblem, verbose: bool) -> Round {
     let mut conflicts = 0u64;
     let tc0 = crate::ticks::total();
     let mut iters = 0u32;
+    // `L`: 打ち切り値に頼る長さ 1 の衝突 (前処理には使わない。FJ の範囲にだけ渡す)
+    let mut obj_units: Vec<Lit> = Vec::new();
+    // `L`: 打ち切り値の下での衝突と学んだ節の数 (暫定解を使えた量)
+    let mut obj_used = (0u64, 0u64);
     // 目的の刻み (解が出てから打ち切り値を決めるのに使う。1 回だけ求める)
     let step = prob.objective_step();
     // 衝突から学ぶ探索: 解がなければ打ち切り値なし (実行可能性だけ。学んだ節は前処理に使う)。解が出たら、その目的値より厳密に良い格子の点を
@@ -361,6 +378,9 @@ pub(crate) fn round(prob: &mut MipProblem, verbose: bool) -> Round {
             // 打ち切り値に頼る節 (前処理には使わない。根・木には持ち越す)
             s.obj_dep = true;
             s.valid.extend(out.learned.iter().cloned());
+            obj_units.extend(out.learned.iter().filter(|c| c.len() == 1).map(|c| c[0]));
+            obj_used.0 += out.conflicts;
+            obj_used.1 += out.learned.len() as u64;
             for c in &out.learned {
                 if s.long_keys.insert(key(c)) {
                     gain += 0.5f64.powi(c.len() as i32);
@@ -608,6 +628,8 @@ pub(crate) fn round(prob: &mut MipProblem, verbose: bool) -> Round {
             }
         );
     }
+    // `L`: LCG の解を Local-MIP へ、打ち切り値に頼る締めを FJ の範囲へ
+    super::prechain::lcg_give(prob, s.sol.as_deref(), &obj_units, obj_used);
     ST.with(|c| *c.borrow_mut() = Some(s));
     if changed {
         Round::Changed

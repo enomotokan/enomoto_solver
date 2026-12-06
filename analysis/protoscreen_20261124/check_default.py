@@ -78,6 +78,8 @@ qnet1 の最初の求解で ROWDOM が効率の比べで始まらず、前の形
 (`=o` でも一致) ので、`ref_default.json` は書き直していない (analysis/lsboost_20261202 14 節)。
 2026-12-06: `ENOMOTO_MIP_GAP1_FFADAPT=e` の既定化と `ENOMOTO_MIP_VBCLQ` の既定 `eg` → `e` でも 6 問とも基準と一致した
 (道筋が変わらない) ので、`ref_default.json` は書き直していない (analysis/regress_20261205 の ff_adapt.md 6 節)。
+2026-12-06 (2 回目): `ENOMOTO_MIP_IMPLBD_CLQ`・`ENOMOTO_MIP_TREE0DROP` の既定化でも 6 問とも基準と一致した (道筋が変わらない) ので、
+`ref_default.json` は書き直していない (analysis/clqp_20261206)。
 """
 import json, os, subprocess, sys
 from pathlib import Path
