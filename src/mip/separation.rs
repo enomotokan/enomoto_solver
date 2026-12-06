@@ -645,11 +645,11 @@ impl SepAdapt {
 }
 
 /// 適応的な飛ばしを使う分離器 (tableau 行・一時的な行・プールは使わない)
-/// 試作 `ENOMOTO_MIP_IMPLBD_CLQ` (既定は切、`1` で使う。analysis/regress_20261205/traininstance6.md): implied bound カットのうち、
+/// `ENOMOTO_MIP_IMPLBD_CLQ` (2026-12-06 に既定で使う形に。`=0`・`off` で前の形。analysis/regress_20261205/traininstance6_fix.md・analysis/clqp_20261206): implied bound カットのうち、
 /// 同じ列・同じ向きで y の文字が clique の表で互いに隣り合うものを 1 本の持ち上げたカットにまとめ、1 本ずつのカットは入れない
 pub(super) fn implbd_clq_on() -> bool {
     static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *V.get_or_init(|| env_str!("ENOMOTO_MIP_IMPLBD_CLQ").is_some_and(|v| v != "0" && v != "off"))
+    *V.get_or_init(|| env_str!("ENOMOTO_MIP_IMPLBD_CLQ").is_none_or(|v| v != "0" && v != "off"))
 }
 
 const SEP_ADAPT_SRCS: [u8; 7] = [sepprof::SRC_ROWS, sepprof::SRC_ZH, sepprof::SRC_CLIQUE, sepprof::SRC_IMPLBD, sepprof::SRC_PATHH, sepprof::SRC_PATH, sepprof::SRC_MCF];
