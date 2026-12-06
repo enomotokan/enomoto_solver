@@ -3327,6 +3327,8 @@ pub(crate) struct WorkPool {
     /// 試作 `ENOMOTO_MIP_RCSTRONG` の `k`: 主の根の被約費用の表 (従は写しに持たないので、ここから読む。src/mip/rcstrong.rs)
     pub(super) rcs_root: super::rcstrong::SharedRoot,
     inner: std::sync::Mutex<PoolInner>,
+    /// 試作 `ENOMOTO_MIP_LCGTHREAD` の `e` ([`super::lcgthread`]): LCG のスレッドとの受け渡し箱と、入れ替わりのスレッドの番号
+    pub(super) lcgt_swing: std::sync::OnceLock<(std::sync::Arc<super::lcgthread::Shared>, u32)>,
     /// 止める合図 (主が終わるときに立てる)。
     stop: std::sync::atomic::AtomicBool,
     /// `stop` と同時に立てる合図 (`ENOMOTO_MIP_WORKER_HALT` なら従のスレッドの LP の反復が見る。[`crate::cancel::with_halt`])
@@ -5740,6 +5742,7 @@ impl WorkPool {
             pc: std::sync::Mutex::new(pc),
             bounds: std::sync::Mutex::new((lo, up)),
             inner: std::sync::Mutex::new(PoolInner { nodes: PoolNodes::new(), busy: threads, done: false }),
+            lcgt_swing: std::sync::OnceLock::new(),
             slots: (0..threads).map(|_| ThreadSlot { lb: std::sync::atomic::AtomicU64::new(f64::INFINITY.to_bits()), ..Default::default() }).collect(),
             pool3_ms: std::sync::atomic::AtomicU64::new(0),
             stop: std::sync::atomic::AtomicBool::new(false),
@@ -16042,6 +16045,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     rr_main = Some((it0, o0, self.rr_hist.take().unwrap_or_default()));
                 }
                 super::wc_mark("root cut loop", self.params.submip);
+                // 試作 `ENOMOTO_MIP_LCGTHREAD`: カットのループの間に専用のスレッドの LCG が閉じていたら、根のヒューリスティクス・背景のカットを待たずに終える
+                if self.lcgt.is_some() && self.lcgt_drain() {
+                    self.join_fj_thread();
+                    return self.finish_root_gap("LCG thread (after the cut loop)", self.prune_limit());
+                }
                 // 試作 `ENOMOTO_MIP_FACECUT` (既定では使わない、analysis/sepeff_20261120/): 最適面の中の別の頂点で分離したカットを足す
                 if cut_ok && self.snap.is_none() && !self.root_gap_closed() {
                     self.facecut_probe();
@@ -18425,6 +18433,31 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     self.pc_base = Some(base);
                 }
             }
+            // 試作 `ENOMOTO_MIP_LCGTHREAD` の `e`: 入れ替わりのスレッドは、役が LCG になったら手元のノード (潜りの子も) を全部共有の待ち行列へ出し、
+            // ノードを取らずに待つ ([`Self::pool_acquire`])
+            if let Some(pool) = self.pool.clone() {
+                // 出すノードがなければそのまま進む (ノードを選ぶ所で [`Self::pool_acquire`] に入って待つ)
+                if (plunge.is_some() || !self.queue.is_empty())
+                    && pool.lcgt_swing.get().is_some_and(|(sh, t)| *t == self.pool_tid && sh.role_lcg() && !sh.closed.load(std::sync::atomic::Ordering::Relaxed))
+                {
+                    if let Some(n) = plunge.take() {
+                        self.queue.push(n);
+                    }
+                    self.pool_donate_n(self.queue.len());
+                    continue;
+                }
+            }
+            // 試作 `ENOMOTO_MIP_LCGTHREAD` の `e`: 0 番のスレッドがノードごとに成果と秒を数え、木の役なら LCG に戻すかを決める
+            if self.lcgt.is_some() && super::lcgthread::has('e') {
+                let depth = plunge.as_ref().map_or(0, |n| n.depth);
+                let w = self.lcg_open_weight(depth);
+                let cnt = self.lit_conflicts.lcg_stats[0] + self.lit_conflicts.lcg_stats[1];
+                let n_tree = self.pool.as_ref().map_or(1, |p| p.threads);
+                let now = self.start.elapsed().as_secs_f64();
+                if let Some(h) = self.lcgt.as_ref() {
+                    h.sh.account(now, w, cnt, n_tree);
+                }
+            }
             // 木を分け合う: 待っているスレッドがいれば、自分の待ち行列から下界の小さいノードを渡す
             if let Some(pool) = &self.pool {
                 use std::sync::atomic::Ordering;
@@ -19161,6 +19194,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 self.dbg_prev_has = self.dbg_node_has_image(&node);
             }
             self.note_current_lb(node.lower_bound);
+            // 試作 `ENOMOTO_MIP_LCGBANK` の `u` ([`super::hybrid::lcgbank`]): このノードを取り出したときの LCG の節の使われた数
+            if super::hybrid::lcgbank('u') {
+                let c = self.lit_conflicts.lcg_stats[0] + self.lit_conflicts.lcg_stats[1];
+                if let Some(b) = self.lcgb.as_mut() {
+                    b.e_node0 = c;
+                }
+            }
             self.log(false);
             let dn = self.dbg_changes(&node.changes);
             // 診断用 (`ENOMOTO_MIP_DEBUG_TRACE`、デバッグ解のとき): デバッグ解を含むノードの処理の始まりを出す (どのスレッドのどのノードまで続いたか)
@@ -24391,13 +24431,28 @@ impl<'a, L: MipLp> Solver<'a, L> {
         };
         let p = self.p;
         let logic = Some(super::logic::LogicView::build(p, &self.dom.global_lo, &self.dom.global_up));
-        let h = super::lcgthread::spawn(std::sync::Arc::new(p.clone()), eng, logic, self.conflict_max_len_multi(), self.prune_limit() - p.offset, self.deadline, self.start);
+        let Some(h) = super::lcgthread::spawn(std::sync::Arc::new(p.clone()), eng, logic, self.conflict_max_len_multi(), self.prune_limit() - p.offset, self.deadline, self.start, crate::ticks::total()) else {
+            // 写しのメモリを持てない: 今の既定 (取り分の LCG) に戻る
+            if self.params.verbose {
+                eprintln!("MIP: LCGTHREAD: no memory for the LCG thread's copy; using the default LCG");
+            }
+            return false;
+        };
         self.lcgt_z = self.incumbent.as_ref().map(|(z, _)| *z);
         self.lcgt = Some(h);
         if self.params.verbose {
             eprintln!("MIP: LCGTHREAD: started the LCG thread ({:.2}s)", self.start.elapsed().as_secs_f64());
         }
         false
+    }
+
+    /// 試作 `ENOMOTO_MIP_LCGTHREAD`: 専用のスレッドを止めて待ち、残っている解・節を取り込んでから手放す
+    fn lcgt_stop(&mut self) {
+        if let Some(h) = self.lcgt.as_mut() {
+            h.stop_join();
+            let _ = self.lcgt_drain();
+            self.lcgt = None;
+        }
     }
 
     /// 試作 `ENOMOTO_MIP_LCGTHREAD`: 専用のスレッドから見つけた解と学んだ節を取り込み (節は LCG の印を付けて衝突のプールへ、長さ 1 は大域の境界へ)、
@@ -24420,6 +24475,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             self.lit_conflicts.mark_lcg = false;
         }
         sh.post_limit(self.prune_limit() - self.p.offset);
+        sh.post_ticks(crate::ticks::total());
         let z = self.incumbent.as_ref().map(|(z, _)| *z);
         if z != self.lcgt_z {
             self.lcgt_z = z;
@@ -24630,7 +24686,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
 
     /// 試作 `ROOTLCG`: 全体の LCG が閉じた (打ち切り値より良い解はない)
     pub(super) fn rootlcg_closed(&self) -> bool {
-        super::hybrid::rootlcg() && self.hy_lcg.as_ref().is_some_and(|e| e.closed())
+        (super::hybrid::rootlcg() && self.hy_lcg.as_ref().is_some_and(|e| e.closed()))
+            // 試作 `ENOMOTO_MIP_LCGTHREAD`: 専用のスレッドが閉じて、0 番のスレッドが取り込んだ (`root_dead`)
+            || (self.dom.root_dead && self.lcgt.as_ref().is_some_and(|h| h.sh.closed.load(std::sync::atomic::Ordering::Acquire)))
     }
 
     /// 試作 `ENOMOTO_MIP_ROOTLCG` ([`super::hybrid::rootlcg`]) の根の呼び口では `node` が `None` (深さ 0、ノードの下の LCG は使わない)
@@ -24658,7 +24716,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let nset = self.dom.n_set;
             if let Some(b) = self.lcgb.as_mut() {
                 // (b): 前の区切りからの開いた重みの減りの間に LCG の節が効いていれば LCG の成果
-                if w_open < b.e_prev_w && lcg_cnt > b.e_cnt {
+                // `u`: 今のノード (まだ閉じていない) で使われた分は除き、取り出す前までに使われた数で見る
+                let ucnt = if lcgbank('u') { b.e_node0.max(b.e_cnt) } else { lcg_cnt };
+                if w_open < b.e_prev_w && ucnt > b.e_cnt {
                     // `h`: LCG の節の使われた数 / (境界を変えた数 + 1) で按分
                     let frac = if lcgbank('h') { ((lcg_cnt - b.e_cnt) as f64 / (nset.saturating_sub(b.e_set) as f64 + 1.0)).min(1.0) } else { 1.0 };
                     b.e_bwin += (b.e_prev_w - w_open) * frac;
@@ -24678,7 +24738,21 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 return false;
             }
         }
+        // `s` (`e`・`o` と併せる): 状態 (暫定解か大域の境界) が変わったら、成果が 0 の腕のならしを戻す (その腕を 1 回試し直す)
+        let sig_s = (eff && lcgbank('s')).then(|| self.global_sig());
         let b = self.lcgb.as_mut().unwrap();
+        if let Some(sig) = sig_s {
+            if (z != b.e_z || sig != b.e_sig) && b.e_n > 0.0 {
+                if b.e_pl <= 0.0 && b.e_tl > 0.0 {
+                    b.e_tl = 0.0;
+                }
+                if b.e_pt <= 0.0 && b.e_tt > 0.0 {
+                    b.e_tt = 0.0;
+                }
+            }
+            b.e_z = z;
+            b.e_sig = sig;
+        }
         if z != b.z || lb > b.lb {
             b.z = z;
             b.lb = lb;
@@ -24718,8 +24792,14 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let share = if lcgbank_fix('a') { (q * w).min(1.0) } else { q * w };
         // `e`: 効率の比 (事前は `q` なら q、なければ 1/2)
         let share = if eff { b.eff_share(if lcgbank('q') { q.min(1.0) } else { 0.5 }) } else { share };
-        let left = share * el - b.spent;
-        if left <= 0.0 || left < b.last_used {
+        // `s`: ならしを戻した腕の試し直し。木なら前の LCG の 1 回と同じ秒だけ木に回してから、LCG なら貯えを見ずに前の LCG の後からの木の秒だけ
+        let retry = eff && lcgbank('s') && b.e_n > 0.0;
+        let (retry_l, retry_t) = (retry && b.e_tl <= 0.0, retry && b.e_tt <= 0.0);
+        if retry_t && now - b.win_t < b.last_used {
+            return false;
+        }
+        let left = if retry_l { now - b.win_t } else { share * el - b.spent };
+        if left <= 0.0 || (!retry_l && left < b.last_used) {
             return false;
         }
         let secs = left.min(0.5 * self.secs_left());
@@ -33550,6 +33630,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 試作 `ENOMOTO_MIP_GAP4` の `r` (既定では使わない。analysis/gap4_rootstuck_mem_20261109.md): 再スタートの後の求解はこの
         // `Solver` の中から入れ子で呼ぶので、戻るまでこの `Solver` の LP・カットのプール・待ち行列などが残る (neos-957323 は再スタート 2 回で
         // 外側の `Solver` が 3 つ同時に生きたまま木に入る)。戻った後に使うのは反復の数・ノード数・暫定解・根の下界だけなので、先に捨てる
+        // 試作 `ENOMOTO_MIP_LCGTHREAD`: この求解の LCG のスレッドを止める (再スタートの後の求解は自分のスレッドを起こす。止めないと
+        // この `Solver` が戻るまで回り続け、再スタートのたびに 1 本ずつ増えた)
+        self.lcgt_stop();
         let lp_iters_before = self.lp.total_iterations();
         if gap4('r') {
             self.lp = L::new(&[], &[], &[], &[], &[], &[]);
@@ -36070,7 +36153,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let shave_step = self.objshave_step();
         let tt = if shave_step.is_some() && !objshave_dynamic() && tt >= 2 { tt - 1 } else { tt };
         // 試作 `ENOMOTO_MIP_LCGTHREAD`: LCG の専用のスレッドの分だけ木のスレッドを 1 本減らす (使うコアの数を既定と同じにする)
-        let tt = if self.lcgt.is_some() && tt >= 2 { tt - 1 } else { tt };
+        // `e` (段 2) では減らさず、最後の木のスレッドを入れ替わりのスレッドにする (役が LCG の間は待つ)
+        let tt = if self.lcgt.is_some() && !super::lcgthread::has('e') && tt >= 2 { tt - 1 } else { tt };
         // `ENOMOTO_MIP_MEMGUARD` ([`crate::memguard`]): 従のスレッドはそれぞれ問題の写し (LP・ノード) を持つので、持てる写しの数だけ起こす
         // (プールの数 `busy` はこの本数で始めるので、プールを作る前に決める)。持った分は各スレッドが終わるときに返す
         let mut mg_tokens = crate::memguard::acquire_n(crate::memguard::Kind::TreeWorker, crate::memguard::est_copy(self.p.m, self.p.n, self.p.nnz), tt - 1);
@@ -36091,6 +36175,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
         };
         let pool = std::sync::Arc::new(WorkPool::new(tt, self.dom.global_lo.clone(), self.dom.global_up.clone(), self.pc.clone()));
+        // 試作 `ENOMOTO_MIP_LCGTHREAD` の `e`: 入れ替わりのスレッドは番号の最後 (主は 0)
+        if let Some(h) = self.lcgt.as_ref().filter(|_| super::lcgthread::has('e') && tt >= 2) {
+            let _ = pool.lcgt_swing.set((h.sh.clone(), (tt - 1) as u32));
+            h.sh.swing.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
         if let Some((z, x)) = &self.incumbent {
             *pool.best_x.lock().unwrap() = Some((*z, std::sync::Arc::new(x.clone())));
             pool.has_x.store(true, std::sync::atomic::Ordering::Release);
@@ -37710,7 +37799,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 }
                 // 手元の待ち行列は空 (潜りの子もない) なので、知らせた重みは 0 (`ENOMOTO_MIP_TREE_RESTART`、[`WorkPool::wtree_shift`])
                 pool.wtree_clear(self.pool_tid);
-                let got = g.nodes.pop_best();
+                // 試作 `ENOMOTO_MIP_LCGTHREAD` の `e`: 入れ替わりのスレッドは、役が LCG の間はノードを取らない (待っているスレッドとして数える)
+                let parked = pool.lcgt_swing.get().is_some_and(|(sh, t)| *t == self.pool_tid && sh.role_lcg() && !sh.closed.load(Ordering::Relaxed));
+                let got = if parked { None } else { g.nodes.pop_best() };
                 if let Some(sn) = got {
                     pool.wtree_shift(self.pool_tid, snap_weight(std::slice::from_ref(&sn)));
                     // 受け取ったノードの下界を同じ錠の中で書く (共有の待ち行列から消えた後も全体の下界に入るように)
@@ -38026,6 +38117,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
     }
 
     fn finish(&mut self, status: MipStatus, best_bound: f64) -> MipResult {
+        // 試作 `ENOMOTO_MIP_LCGTHREAD`: LCG のスレッドを止める (残りの解は取り込む)
+        self.lcgt_stop();
         // 診断 `ENOMOTO_MIP_LCGLEAF_DIAG`: LCG の葉の LP の数え (このスレッドの分)
         if lcgleaf_diag() && !self.params.submip {
             LCGLEAF.with(|g| {
