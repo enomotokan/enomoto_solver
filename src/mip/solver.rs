@@ -18469,6 +18469,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
             // どこにもない) 後は潜りを続けない。潜りの子は根まで戻さずに処理されるので、`root_dead` に気づかず潜り続けていた
             // (chromaticindex1024-7 4T で閉じた後 12 秒・80 ノード。analysis/closestop_20261206)。子を待ち行列に戻せば、取り出すときに根まで戻して矛盾で刈られる
             if closestop_on() && self.dom.root_dead {
+                if self.params.verbose && env_str!("ENOMOTO_MIP_CLOSESTOP_DIAG").is_some() {
+                    eprintln!("MIP: CLOSESTOP diag: node loop top, plunge {}, open {} ({:.2}s)", plunge.is_some(), self.queue.len(), self.start.elapsed().as_secs_f64());
+                }
                 if let Some(n) = plunge.take() {
                     self.queue.push(n);
                 }
@@ -20585,6 +20588,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     }
                     // `ENOMOTO_MIP_CLOSESTOP` ([`closestop_on`]): ここまでで木が閉じたら (LCG の Closed など)、このノードの残り (潜り・強分枝・分枝) をしない
                     if closestop_on() && self.dom.root_dead {
+                        if self.params.verbose && env_str!("ENOMOTO_MIP_CLOSESTOP_DIAG").is_some() {
+                            eprintln!("MIP: CLOSESTOP diag: node ended after the LCG closed the tree ({:.2}s)", self.start.elapsed().as_secs_f64());
+                        }
                         break None;
                     }
                     xp("m_heur");
