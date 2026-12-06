@@ -4605,12 +4605,12 @@ thread_local! {
 
 /// 試作 `ENOMOTO_MIP_CLQ_LAZY` (treeclose 9.80 節、既定では使わない): 木に入るとき、根の LP 解で余裕のあるクリーク型の行 (不等式) を LP から
 /// 外し (境界を両側とも無限にする)、ノードの LP 解が破ればカットの行として戻す。
-/// 試作 `ENOMOTO_MIP_TREE0DROP` (既定は切、`1` で使う。analysis/regress_20261205/traininstance6.md): 木に入る前に、根のカットのループで
+/// `ENOMOTO_MIP_TREE0DROP` (2026-12-06 に既定で使う形に。`=0`・`off` で前の形。analysis/regress_20261205/traininstance6_fix.md・analysis/clqp_20261206): 木に入る前に、根のカットのループで
 /// 見たカットのうち、どの回の LP でも双対値が 0 だったもので、今の基底でもスラックが基底にあり双対値が 0 のものを LP から外す。
 /// 新しい閾値は置かない (「効かなかった」は双対値がちょうど 0 のまま)。外した行はプールに残り、ノードで破れればまた入る
 pub(super) fn tree0drop_on() -> bool {
     static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *V.get_or_init(|| env_str!("ENOMOTO_MIP_TREE0DROP").is_some_and(|v| v != "0" && v != "off"))
+    *V.get_or_init(|| env_str!("ENOMOTO_MIP_TREE0DROP").is_none_or(|v| v != "0" && v != "off"))
 }
 
 fn clq_lazy_on() -> bool {
