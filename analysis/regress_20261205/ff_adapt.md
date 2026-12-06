@@ -75,3 +75,10 @@ src 69338ae5e。台本は `run_p.py`、結果は `res_p.jsonl`。(問題, 種) �
 - 依頼の例の数え方 (b) は、閉じた子がほとんどない問題で数の少ない側を高く見積もるので切れにくい。e はその点で依頼の形から外れる (生の割合を厳しく比べる)。
 - 確かめ: cargo test 463 通過、check_default 全部一致 (試作は既定切)。
 - 案 2・3 はまだ回していない (案 1 の e で足りたため)。
+
+## 6. 既定にした (2026-12-06、親 HEAD5 経由で利用者の承認)
+
+- `ENOMOTO_MIP_GAP1_FFADAPT` の既定を `e` に (`=0`・`off` で前の形)。同時に `ENOMOTO_MIP_VBCLQ` の既定を `eg` → `e` に戻した (supportcase40.md、HEQ1 の調べ)。
+- check_default: 6 問とも基準と一致 (道筋が変わる問題はない)。`ref_default.json` は書き直していない。
+- cargo test 463 通過。fuzz 7 本 (`fuzz_default_1206.sh`) は 1T・4T とも誤答 0 (ログは fuzz_default_1206_t1・t4、コミットしない)。
+- 記録は docs/improvement_history.md の 2026-12-06 の 2 節。
