@@ -3365,8 +3365,8 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
         } else {
             (tc, u64::MAX, u64::MAX)
         };
-        let (sym, _) = sympre::detect(p, tc, tunable!("ENOMOTO_T_MIP_SYM_TRIES", 2000usize, usize), wc, lc, &[], params.verbose);
-        prelcg::set_front_gens(sym.map(|s| s.generators).unwrap_or_default(), params.verbose);
+        let (sym, _, cols) = sympre::detect_seeded(p, tc, tunable!("ENOMOTO_T_MIP_SYM_TRIES", 2000usize, usize), wc, lc, &[], None, &[], params.verbose);
+        prelcg::set_front_gens(sym.map(|s| s.generators).unwrap_or_default(), cols, params.verbose);
     }
     let presolved = if use_presolve {
         match side.as_ref().filter(|s| s.time_shared()) {
@@ -5983,7 +5983,18 @@ fn add_symmetry_rows(prob: MipProblem, params: &MipParams, postsolve: &mut Vec<c
         None
     };
     symmetry::prof_mark("detection_copy", t0.elapsed().as_secs_f64());
-    let (sym, sym_work) = sympre::detect(normed.as_ref().unwrap_or(det), sym_time, tunable!("ENOMOTO_T_MIP_SYM_TRIES", 2000usize, usize), sym_caps.0, sym_caps.1, &twins, verbose);
+    // 試作 `ENOMOTO_MIP_PRELCG` の `F` ([`prelcg::front_seed`]): 主の求解の最初の検出では、前処理の一番前の検出の生成元 (`C` なら列の色も) を引き継ぐ
+    let seed = (!in_sub && !restart && !params.submip && params.restarts == 0 && !compsplit::in_child()).then(prelcg::front_seed).flatten();
+    let (sym, sym_work) = match &seed {
+        Some((gens, cols)) => {
+            let (sym, w, _) = sympre::detect_seeded(normed.as_ref().unwrap_or(det), sym_time, tunable!("ENOMOTO_T_MIP_SYM_TRIES", 2000usize, usize), sym_caps.0, sym_caps.1, &twins, (!cols.is_empty()).then_some(&cols[..]), gens, verbose);
+            if verbose {
+                eprintln!("MIP: PRELCG F: the symmetry detection at the end of the presolve with {} front generators and {} front column colors: {} generators", gens.len(), cols.len(), sym.as_ref().map_or(0, |s| s.generators.len()));
+            }
+            (sym, w)
+        }
+        None => sympre::detect(normed.as_ref().unwrap_or(det), sym_time, tunable!("ENOMOTO_T_MIP_SYM_TRIES", 2000usize, usize), sym_caps.0, sym_caps.1, &twins, verbose),
+    };
     // 診断用 (`ENOMOTO_MIP_DEBUG_DUMP_SYMGRAPH=ファイル`、analysis/sassy_20261110.md): 最初の検出に渡した問題と生成元を書き出す
     if let Some(f) = env_str!("ENOMOTO_MIP_DEBUG_DUMP_SYMGRAPH").filter(|_| !in_sub && !restart) {
         let gens: &[Vec<usize>] = sym.as_ref().map(|s| &s.generators[..]).unwrap_or(&[]);

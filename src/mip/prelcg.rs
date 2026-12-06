@@ -37,6 +37,8 @@ use std::collections::HashSet;
 /// - `F`: 前処理の一番前で対称性を検出し ([`set_front_gens`])、前処理の回ごとに、その生成元を今の問題で確かめ直して成り立つものだけ使う
 ///   (群を前処理の縮約を保つ部分に絞る)。プロービングの手は軌道の代表 1 本だけ試し、示した固定・同値は軌道ごとに広げて前処理に返す
 ///   (軌道で閉じているので、前処理の終わりの検出を崩さない)。生成元が 1 本も成り立たなくなったら、広げずに返すのもやめる
+///   前処理の終わりの検出には、その生成元を引き継ぐ ([`front_seed`]。今の問題で確かめ直して通ったものを群の最初に入れる)
+/// - `C`: (`F` と) 前処理の一番前の検出の列の色も、前処理の終わりの検出の初めの色に引き継ぐ (比べ用。群が小さくなりうる)
 pub(crate) fn on() -> bool {
     env_str!("ENOMOTO_MIP_PRELCG").is_some_and(|v| !v.is_empty() && v != "0" && v != "off")
 }
@@ -55,6 +57,8 @@ thread_local! {
     static SOL_OK: Cell<bool> = const { Cell::new(false) };
     /// `F`: 前処理の一番前で検出した生成元
     static FRONT_GENS: RefCell<Vec<Vec<usize>>> = const { RefCell::new(Vec::new()) };
+    /// `F`: 前処理の一番前の検出の、最初の細分化の後の列の色 ([`super::sympre::detect_seeded`] の戻り)
+    static FRONT_COLS: RefCell<Vec<u32>> = const { RefCell::new(Vec::new()) };
     /// 求解へ渡したときの、前処理の LCG の最後の回の成果 (根の LP の合間の続きが、回すかを決めるのに使う)
     static LAST_GAIN: Cell<f64> = const { Cell::new(0.0) };
 }
@@ -146,6 +150,7 @@ pub(crate) fn begin(main: bool) -> Guard {
         SOL_OK.with(|f| f.set(false));
         LAST_GAIN.with(|g| g.set(0.0));
         FRONT_GENS.with(|g| g.borrow_mut().clear());
+        FRONT_COLS.with(|c| c.borrow_mut().clear());
         T0.with(|t| t.set(crate::ticks::total()));
     }
     Guard(prev)
@@ -1036,12 +1041,25 @@ pub(crate) fn root_lp_on() -> bool {
     on() && !has('o') && !has('k') && LAST_GAIN.with(|g| g.get()) > 0.0
 }
 
-/// `F`: 前処理の一番前で検出した生成元を置く (主の求解の最初の前処理の入口で、[`super::solve_problem_inner`] から)
-pub(crate) fn set_front_gens(gens: Vec<Vec<usize>>, verbose: bool) {
+/// `F`: 前処理の一番前で検出した生成元と、最初の細分化の後の列の色を置く (主の求解の最初の前処理の入口で、[`super::solve_problem_inner`] から)
+pub(crate) fn set_front_gens(gens: Vec<Vec<usize>>, cols: Vec<u32>, verbose: bool) {
     if verbose {
-        eprintln!("MIP: PRELCG F: symmetry detected at the front of the presolve: {} generators", gens.len());
+        eprintln!("MIP: PRELCG F: symmetry detected at the front of the presolve: {} generators, {} column colors", gens.len(), cols.iter().map(|&c| c as usize + 1).max().unwrap_or(0));
     }
     FRONT_GENS.with(|g| *g.borrow_mut() = gens);
+    FRONT_COLS.with(|c| *c.borrow_mut() = cols);
+}
+
+/// `F`: 前処理の終わりの検出 ([`super::add_symmetry_rows`]) に引き継ぐ前の生成元と列の色 ([`super::sympre::detect_seeded`] に渡す)。
+/// 生成元はいつも渡す (今の問題で確かめ直されて、通ったものだけ群に入る)。列の色は `C` のときだけ渡す: 前処理で初めて同じ形になった
+/// 列が前の色で別のままになると群が小さくなる (結果は正しい) ため。`F` でなければ `None`
+pub(crate) fn front_seed() -> Option<(Vec<Vec<usize>>, Vec<u32>)> {
+    if !(on() && has('F')) {
+        return None;
+    }
+    let gens = FRONT_GENS.with(|g| g.borrow().clone());
+    let cols = if has('C') { FRONT_COLS.with(|c| c.borrow().clone()) } else { Vec::new() };
+    Some((gens, cols))
 }
 
 /// `F`: 前処理の一番前で検出した生成元の数 (記録用)

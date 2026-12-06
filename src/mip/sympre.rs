@@ -88,8 +88,8 @@ pub fn detect(p: &MipProblem, time_cap: f64, max_tries: usize, work_cap: u64, lo
 
 /// [`detect`] に、前の検出から引き継ぐ口 (初めの列の色・前の生成元) を足したもの ([`symmetry::detect_seeded`])。3 つ目の値は最初の
 /// 細分化の後の列の色 (次の検出に渡す)。`ENOMOTO_MIP_SYMPRE` が (1) を含むとき (試作) は引き継ぎを使わず [`detect`] と同じ (色は空)
-/// (呼び出しは試作 F (PRELCG) の側でつなぐ。それまでは使われない)
-#[allow(clippy::too_many_arguments, dead_code)]
+/// (呼び出しは試作 `ENOMOTO_MIP_PRELCG` の `F`: 前処理の一番前の検出と、前処理の終わりの検出への引き継ぎ)
+#[allow(clippy::too_many_arguments)]
 pub fn detect_seeded(
     p: &MipProblem, time_cap: f64, max_tries: usize, work_cap: u64, log_cap: u64, twins: &[Vec<usize>], init_col_colors: Option<&[u32]>, prior_gens: &[Vec<usize>], verbose: bool,
 ) -> (Option<Symmetry>, u64, Vec<u32>) {
