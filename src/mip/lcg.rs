@@ -373,6 +373,23 @@ pub struct Out {
     pub fj: [u64; 4],
 }
 
+/// 試作 `ENOMOTO_MIP_PRELCG` の手 [`Engine::probe_sweep`] の結果 (呼び出しをまたいで足す)
+#[derive(Default, Debug, Clone)]
+pub struct ProbeOut {
+    /// 長さ 1 の衝突 (成り立たない境界の文字)。失敗リテラルと両側に共通の境界
+    pub units: Vec<Lit>,
+    /// 衝突の組 (0-1 列の文字 `2j` = x_j、`2j + 1` = 1 − x_j。同時に 1 にならない。[`MipProblem::conflict_edges`] と同じ形)
+    pub edges: Vec<(u32, u32)>,
+    /// 同値な 0-1 列 (j, k, 否定か): 否定なら x_k = 1 − x_j、でなければ x_k = x_j
+    pub equiv: Vec<(usize, usize, bool)>,
+    /// 調べた列の数
+    pub probed: usize,
+    /// 使った手間
+    pub ticks: f64,
+    /// 問題に解がないと分かった
+    pub infeasible: bool,
+}
+
 /// 探索の入力
 pub struct Params<'a> {
     /// 手間の予算 ([`crate::ticks::total`] の増え)
@@ -560,6 +577,232 @@ impl Engine {
             self.prop_pos = 0;
         }
         k
+    }
+
+    /// 試作 `ENOMOTO_MIP_PRELCG` (analysis/prelcg_20261206): 学んだ節 (大域的に正しい衝突) のうち `keep` が真のものだけ残す
+    /// (前処理で消えた列に触れる節を捨てる)。写しを始めまで戻し、伝播は記録の始めから流し直す。残した本数を返す
+    pub fn retain_clauses(&mut self, p: &MipProblem, keep: impl Fn(&[Lit]) -> bool) -> usize {
+        self.to_base(p);
+        let cl: Vec<Vec<Lit>> = self.pool.live().filter(|c| keep(c)).cloned().collect();
+        self.pool = LitConflictPool::new_with(p.n, POOL_CAP, true, true);
+        let mut k = 0usize;
+        for c in &cl {
+            if self.pool.add(c, false) {
+                k += 1;
+            }
+        }
+        // 対称性の写しの節も捨てる (列が変わると約束が成り立つとは限らない)
+        self.sym = None;
+        self.spool = LitConflictPool::new_with(p.n, POOL_CAP, true, true);
+        self.ipool = LitConflictPool::new_with(p.n, POOL_CAP, true, true);
+        self.prop_pos = 0;
+        k
+    }
+
+    /// 試作 `ENOMOTO_MIP_PRELCG`: 学んだ節の溜めを `clauses` (大域的に正しい衝突) だけで作り直す。確かめられない葉を外したノードの中だけの節
+    /// ([`Self::is_tainted`]) を捨て、その印と確かめられない葉の数も戻す (外した葉はまた探す範囲に戻るので、以後の閉じる判定は正しい)。
+    /// 写しを始めまで戻し、伝播は記録の始めから流し直す
+    pub fn reset_pool(&mut self, p: &MipProblem, clauses: &[Vec<Lit>]) {
+        self.to_base(p);
+        self.pool = LitConflictPool::new_with(p.n, POOL_CAP, true, true);
+        for c in clauses {
+            self.pool.add(c, false);
+        }
+        self.sym = None;
+        self.spool = LitConflictPool::new_with(p.n, POOL_CAP, true, true);
+        self.ipool = LitConflictPool::new_with(p.n, POOL_CAP, true, true);
+        self.tainted = false;
+        self.unknown_leaves = 0;
+        self.prop_pos = 0;
+    }
+
+    /// 試作 `ENOMOTO_MIP_PRELCG`: 生きている学んだ節 (衝突) の写し
+    pub fn live_clauses(&self) -> Vec<Vec<Lit>> {
+        self.pool.live().cloned().collect()
+    }
+
+    /// 試作 `ENOMOTO_MIP_PRELCG` (analysis/prelcg_20261206): プロービングを探索役の手として行う。`cols` の 0-1 列を順に、写しの始めの
+    /// 固定点 (学んだ節の伝播を含む) から深さ 1 の決定 x = 0・x = 1 として置き、行・学んだ節・論理の制約で固定点まで伝播し、戻る前に結果を記録する。
+    /// - 片側が矛盾: 失敗リテラル (深さ 1 の矛盾で学ぶ節 ¬(x = v) と同じ)。長さ 1 の衝突として節の溜めに足し、始めの固定点で締める。
+    /// - 両側が矛盾: 問題に解がない (打ち切り値を使わないので実行不能)。閉じる。
+    /// - 両側とも成り立つ: 両側に共通の整数列の境界は締め (長さ 1 の衝突として足す)、0-1 列の両側の値から同値 x = y・x = 1 − y を出し、
+    ///   片側の含意 (x = v なら y = w) を衝突の組 (x = v と y = 1 − w は同時に成り立たない) として返す。
+    /// `budget_ticks` (手間) を越えたら止める (調べた列の数を返す)。打ち切り値は使わない (前処理の道具は実行可能性の推論だけ)
+    pub fn probe_sweep(&mut self, p: &MipProblem, mut logic: Option<&mut LogicView>, cols: &[usize], budget_ticks: f64, out: &mut ProbeOut) -> usize {
+        if self.closed || self.d.is_none() {
+            return 0;
+        }
+        let t0 = crate::ticks::total();
+        self.to_base(p);
+        let mut d = self.d.take().unwrap();
+        // 固定点まで伝播する (行・学んだ節・論理の制約)。矛盾なら `Some(false)`、手間の予算を越えて途中で止めたら `None`
+        // (連続列の境界の締めが収束しない問題がある。止めたら固定点ではないので何も結論しない)
+        let fix = |d: &mut Domain, pool: &mut LitConflictPool, logic: &mut Option<&mut LogicView>, from: usize| -> Option<bool> {
+            let mut pos = from;
+            let mut halt = || crate::ticks::total() - t0 > budget_ticks;
+            loop {
+                let s0 = d.stack_len();
+                d.set_external(false);
+                match d.propagate_stop(p, &mut halt) {
+                    None => return None,
+                    Some(false) => return Some(false),
+                    Some(true) => {}
+                }
+                if pool.propagate_tag(p, d, pos.min(s0), None).is_err() {
+                    d.set_external(false);
+                    return Some(false);
+                }
+                d.set_external(false);
+                if let Some(l) = logic.as_deref_mut() {
+                    if l.propagate(p, d, pos.min(s0)).is_err() {
+                        return Some(false);
+                    }
+                }
+                pos = s0;
+                if d.infeasible {
+                    return Some(false);
+                }
+                if d.stack_len() == s0 {
+                    return Some(true);
+                }
+                if halt() {
+                    return None;
+                }
+            }
+        };
+        let r0 = fix(&mut d, &mut self.pool, &mut logic, 0);
+        if r0.is_none() {
+            d.backtrack_to(p, self.base);
+            d.infeasible = false;
+            d.conflict = None;
+            self.d = Some(d);
+            out.ticks += crate::ticks::total() - t0;
+            return 0;
+        }
+        if r0 == Some(false) {
+            self.closed = true;
+            out.infeasible = true;
+            d.backtrack_to(p, self.base);
+            self.d = Some(d);
+            return 0;
+        }
+        let mut lvl0 = d.stack_len();
+        let mut done = 0usize;
+        for &j in cols {
+            if crate::ticks::total() - t0 > budget_ticks {
+                break;
+            }
+            if j >= p.n || !p.is_int[j] || !(d.lo[j] == 0.0 && d.up[j] == 1.0) {
+                continue;
+            }
+            done += 1;
+            // side[v]: x_j = v の後に変わった整数列の境界 (列, 下限, 上限)。None は矛盾
+            let mut side: [Option<Vec<(usize, f64, f64)>>; 2] = [None, None];
+            let mut halted = false;
+            for v in 0..2 {
+                let mark = d.stack_len();
+                d.set_external(false);
+                if v == 0 {
+                    d.tighten_upper(p, j, 0.0);
+                } else {
+                    d.tighten_lower(p, j, 1.0);
+                }
+                match fix(&mut d, &mut self.pool, &mut logic, mark) {
+                    Some(true) => {
+                        let mut seen = std::collections::HashSet::new();
+                        let ch: Vec<(usize, f64, f64)> = d.changes_since(mark).filter(|&(k, _, _)| k != j && p.is_int[k] && seen.insert(k)).map(|(k, _, _)| (k, d.lo[k], d.up[k])).collect();
+                        side[v] = Some(ch);
+                    }
+                    Some(false) => {}
+                    None => halted = true,
+                }
+                d.backtrack_to(p, mark);
+                d.infeasible = false;
+                d.conflict = None;
+                if halted {
+                    break;
+                }
+            }
+            // 予算で途中で止めた列からは何も結論しない
+            if halted {
+                done -= 1;
+                break;
+            }
+            let mut units: Vec<Lit> = Vec::new();
+            match (&side[0], &side[1]) {
+                (None, None) => {
+                    self.closed = true;
+                    out.infeasible = true;
+                    break;
+                }
+                (None, Some(_)) => units.push((j, true, 0.0)),
+                (Some(_), None) => units.push((j, false, 1.0)),
+                (Some(a), Some(b)) => {
+                    let bm: std::collections::HashMap<usize, (f64, f64)> = b.iter().map(|&(k, l, u)| (k, (l, u))).collect();
+                    for &(k, l0, u0) in a {
+                        if let Some(&(l1, u1)) = bm.get(&k) {
+                            let (lo, up) = (l0.min(l1), u0.max(u1));
+                            if lo > d.lo[k] {
+                                units.push((k, true, lo - 1.0));
+                            }
+                            if up < d.up[k] {
+                                units.push((k, false, up + 1.0));
+                            }
+                            // 0-1 列の同値: 両側で逆の値に固定 (x = 0 で y = a、x = 1 で y = 1 − a)
+                            if d.lo[k] == 0.0 && d.up[k] == 1.0 && l0 == u0 && l1 == u1 && l0 != l1 {
+                                out.equiv.push((j, k, l0 == 1.0));
+                            }
+                        }
+                    }
+                    // 片側の含意を衝突の組に (0-1 列だけ): x_j = v かつ x_k = 1 − w は成り立たない
+                    for (v, s) in [(0u32, a), (1u32, b)] {
+                        let lj = 2 * j as u32 + (1 - v);
+                        for &(k, l, u) in s {
+                            if d.lo[k] == 0.0 && d.up[k] == 1.0 && l == u {
+                                let w = l as u32;
+                                // x_k = 1 − w の文字: 1 − w = 1 なら 2k、0 なら 2k + 1
+                                let lk = 2 * k as u32 + w;
+                                out.edges.push((lj.min(lk), lj.max(lk)));
+                            }
+                        }
+                    }
+                }
+            }
+            if !units.is_empty() {
+                // 長さ 1 の衝突を足し、始めの固定点で締める
+                d.backtrack_to(p, lvl0);
+                for u in &units {
+                    self.pool.add(&[*u], false);
+                    out.units.push(*u);
+                    let (k, up, v) = *u;
+                    d.set_external(false);
+                    // 衝突 {x_k <= v} なら x_k >= v + 1、{x_k >= v} なら x_k <= v − 1
+                    if up {
+                        d.tighten_lower(p, k, v + 1.0);
+                    } else {
+                        d.tighten_upper(p, k, v - 1.0);
+                    }
+                }
+                match fix(&mut d, &mut self.pool, &mut logic, lvl0) {
+                    Some(false) => {
+                        self.closed = true;
+                        out.infeasible = true;
+                        break;
+                    }
+                    None => break,
+                    Some(true) => {}
+                }
+                lvl0 = d.stack_len();
+            }
+        }
+        out.probed += done;
+        out.ticks += crate::ticks::total() - t0;
+        d.backtrack_to(p, self.base);
+        d.infeasible = false;
+        d.conflict = None;
+        self.d = Some(d);
+        self.prop_pos = 0;
+        done
     }
 
     /// 試作 `ENOMOTO_MIP_LCGSHARE` の `b`: 写しの始めを、木の根の定義域 `dom` (大域的な境界で伝播し直したもの) に置き直す。学んだ節・活動度・
@@ -927,7 +1170,13 @@ impl Engine {
                 let s0 = d.stack_len();
                 // 伝播の途中でも止める合図・期限を見る (1 周が長い問題で時間の上限を越えないため)。止めたら固定点ではないので、
                 // 矛盾とも閉じたとも見ずに打ち切る (締めた境界は正しいまま)
-                let mut halt = || prm.stop.is_some_and(|f| f.load(std::sync::atomic::Ordering::Relaxed)) || prm.deadline.is_some_and(|dl| std::time::Instant::now() >= dl);
+                // 期限を渡さない呼び出し (手間の予算だけ。試作 `PRELCG` の前処理の中) では、伝播の途中でも手間の予算を見る
+                // (連続列の境界の締めが収束しない問題で伝播が終わらなかった: fuzz_slack の種 555)
+                let mut halt = || {
+                    prm.stop.is_some_and(|f| f.load(std::sync::atomic::Ordering::Relaxed))
+                        || prm.deadline.is_some_and(|dl| std::time::Instant::now() >= dl)
+                        || (prm.deadline.is_none() && crate::ticks::total() - t0 > prm.budget_ticks)
+                };
                 match d.propagate_stop(p, &mut halt) {
                     Some(true) => {}
                     Some(false) => break 'prop Some(Start::Src),
