@@ -88,7 +88,7 @@ kasavu 2.18 → 2.45 GB、temuka 1.67 GB、square41 0.61 GB、bohle 6.46 → 6.9
 ## 4. 確かめ
 
 - cargo test 463 通る。
-- fuzz 7 本 × 2 回 (ふつう・上限 3 億バイトの 4T、`MG_PRE=mk`): `fuzz_mk.out`。
+- fuzz 7 本 × 2 回 (ふつう・上限 3 億バイトの 4T、`MG_PRE=mk`、台本 `fuzz_mg.sh`): 誤答 0・不一致 0 (`fuzz_mk.out`)。
 
 ## 5. まとめと案
 
