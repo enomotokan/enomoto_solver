@@ -21524,7 +21524,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 }
             }
             // `ENOMOTO_MIP_TREE_NO_END_CHECK` (診断用): 以前と同じく確かめずに最適と報告する (誤りの再現用)
-            if wlb < lim && !self.unresolved && env_str!("ENOMOTO_MIP_TREE_NO_END_CHECK").is_none() {
+            // `ENOMOTO_MIP_CLOSESTOP` ([`closestop_on`]): 主の定義域で木が閉じていれば (`root_dead`、打ち切り値より良い解がどこにもない証明)、
+            // 残ったノードは調べなくてよい (閉じた後に探索を早く終えると、従の手元のノードが残る)
+            let closed = closestop_on() && self.dom.root_dead;
+            if wlb < lim && !closed && !self.unresolved && env_str!("ENOMOTO_MIP_TREE_NO_END_CHECK").is_none() {
                 eprintln!("MIP: WARNING: nodes with lower bound {wlb:.10e} below the prune limit {lim:.10e} remained when the tree search threads were stopped; not reporting optimality");
                 return self.finish(MipStatus::NotSolved, wlb.min(z));
             }
@@ -37488,8 +37491,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     pool.fin.store(true, Ordering::Release);
                 }
                 // `ENOMOTO_MIP_CLOSESTOP` ([`closestop_on`]): このスレッドの定義域で木が閉じていたら (`root_dead` は打ち切り値より良い解がどこにもない
-                // ことの証明で、どのスレッドでも成り立つ)、ほかのスレッドの手元のノードを待たずに探索を終える
-                if !g.done && closestop_on() && self.dom.root_dead {
+                // ことの証明で、どのスレッドでも成り立つ)、ほかのスレッドの手元のノードを待たずに探索を終える。終わりの確かめ (残ったノードの下界) は
+                // 主の定義域の `root_dead` で省くので、主のスレッドだけで終える
+                if !g.done && closestop_on() && self.dom.root_dead && self.pool_tid == 0 {
                     if self.params.verbose {
                         eprintln!("MIP: CLOSESTOP: the tree was closed (root_dead) in thread {}; the search is over ({:.2}s)", self.pool_tid, self.start.elapsed().as_secs_f64());
                     }
