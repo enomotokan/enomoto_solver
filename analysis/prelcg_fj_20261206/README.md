@@ -119,3 +119,8 @@ chromaticindex512-7 はこの形で、前の結論の外にある例になった
 - 4T で LCG の 1 回目に暫定解を間に合わせる (FJ のスレッドの最初の解を少し待つ、または 1 回目を短くする)。
 - 「LCG の解 → Local-MIP」と「LCG の範囲 → FJ」は 0 回なので、残すかどうかは広い組で働く例があるかで決める。
 - bnatt500 の 4T の PRELCG の遅れは EwwjY に渡す。ROOTFJ p は依頼のとおり既定にしない (保留)。
+
+## 追記: 取り込んだ木での確かめ
+
+他のセッションの変更 (PRELCG の F・対称性ほか) を取り込んだ木 5d6bb8d22 で、cargo test 466 通過・失敗 0、`check_default.py` 全部一致。
+chromaticindex512-7 の 1T・`PRELCG=1 PRECHAIN=ebiL` は 1.7 秒で最適 4 (計測の 1.3 秒と同じ形で閉じる)。
