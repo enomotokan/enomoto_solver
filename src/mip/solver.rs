@@ -11169,6 +11169,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
             if dom.propagate(p) {
                 if let Some((eng, cl)) = super::prelcg::take_for_solver(p, &dom, self.params.verbose) {
                     self.hy_lcg = eng;
+                    // `H`: 活動度・phase・再スタートの間隔を根の問題に合わせて作り直す (学んだ節は残す)
+                    if super::prelcg::has('H') {
+                        let phase = self.lcg_phase();
+                        if let Some(e) = self.hy_lcg.as_mut() {
+                            e.reset_heuristics(p, phase);
+                        }
+                    }
                     // `t`: 木の衝突の溜めには入れない (探索役の中だけで使う)。既定は長さ 1 の節だけ (木が大域的な境界に直す)、`T` なら全部
                     if !super::prelcg::has('t') {
                         self.lit_conflicts.mark_lcg = true;

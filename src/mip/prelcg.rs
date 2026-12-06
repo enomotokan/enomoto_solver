@@ -39,6 +39,10 @@ use std::collections::HashSet;
 ///   (軌道で閉じているので、前処理の終わりの検出を崩さない)。生成元が 1 本も成り立たなくなったら、広げずに返すのもやめる
 ///   前処理の終わりの検出には、その生成元を引き継ぐ ([`front_seed`]。今の問題で確かめ直して通ったものを群の最初に入れる)
 /// - `C`: (`F` と) 前処理の一番前の検出の列の色も、前処理の終わりの検出の初めの色に引き継ぐ (比べ用。群が小さくなりうる)
+/// - `B`: LCG の手間の勘定を前処理全体と切り離す (最初の取り分 1/2、成果があれば回の長さを倍に、成果のない間も倍にして試し続けるが、
+///   成果のない回の合計は LCG 以外の手間を越えない)。前は「1 回の長さ = 前の回から前処理が使った手間」「成果 0 の回の後は回さない」
+/// - `H`: 持ち越した探索役の活動度・phase・再スタートの間隔を根の問題に合わせて作り直してから木で続ける (学んだ節は残す)
+/// - `K`: (`A` と) 2 本以上のスレッドでも探索役を持ち越す (`A` の `k` を外す)
 /// - `A`: まとめた形 (親の依頼、2026-12-06)。`F` を含み、主の求解のスレッドが 2 本以上なら `k` も含む (`K` で外す)。
 ///   PRECHAIN の `L` (`ENOMOTO_MIP_PRECHAIN=ebL` と同じ。FJ・Local-MIP の暫定解を LCG・LP による固定の打ち切り値へ) も入る
 ///   ([`super::prechain`]。`ENOMOTO_MIP_PRECHAIN` を付ければそちらが優先)
@@ -129,6 +133,10 @@ struct State {
     /// 前の LCG の回が終わったときの手間
     last_end: f64,
     last_gain: f64,
+    /// `B`: 前の回の長さ (手間)、前の回に縮約の成果 (境界・組・同値・閉じた) があったか、成果のない回に使った手間の合計
+    last_len: f64,
+    last_hard: bool,
+    nogain_spent: f64,
     tried: Vec<bool>,
     units: HashSet<(usize, bool, u64)>,
     edges: HashSet<(u32, u32)>,
@@ -275,9 +283,22 @@ pub(crate) fn round(prob: &mut MipProblem, verbose: bool) -> Round {
     let t0 = T0.with(|t| t.get());
     let mut stx = ST.with(|s| s.borrow_mut().take());
     // 1 回の手間: 前の LCG の回から後に前処理が使った手間 (最初はそれまでの前処理の手間)
+    // `B` (LCG の勘定を前処理全体と切り離す、親の補足 2026-12-06): 最初の取り分は 1/2 (それまでの LCG 以外の手間と同じ長さ)。
+    // 前の回に縮約の成果があれば 1 回の長さを倍にして伸ばす。成果のない間も、回すたびに長さを倍にして試し続ける (閉じる直前まで
+    // 成果が見えない証明を取りこぼさない)。ただし成果のない回の手間の合計は、LCG 以外に使った手間を越えない
+    let other = (now - t0) - stx.as_ref().map_or(0.0, |s| s.spent);
+    let b_budget = |s: &State| -> f64 {
+        let len = 2.0 * s.last_len.max(f64::MIN_POSITIVE);
+        if s.last_hard {
+            len
+        } else {
+            len.min(other - s.nogain_spent)
+        }
+    };
     let budget = match &stx {
         None => now - t0,
-        Some(s) if s.n == prob.n && s.last_gain > 0.0 && !s.st.infeasible && !s.closed_opt && !s.eng.closed() => now - s.last_end,
+        Some(s) if has('B') && s.n == prob.n && !s.st.infeasible && !s.closed_opt && !s.eng.closed() && b_budget(s) > 0.0 => b_budget(s),
+        Some(s) if !has('B') && s.n == prob.n && s.last_gain > 0.0 && !s.st.infeasible && !s.closed_opt && !s.eng.closed() => now - s.last_end,
         Some(_) => {
             // 回さない回でも、被約費用で締めた境界があれば前処理をかけ直す
             let pend = stx.as_mut().map_or(0, |s| std::mem::take(&mut s.pending_rc));
@@ -336,6 +357,9 @@ pub(crate) fn round(prob: &mut MipProblem, verbose: bool) -> Round {
                 spent: 0.0,
                 last_end: now,
                 last_gain: 0.0,
+                last_len: 0.0,
+                last_hard: false,
+                nogain_spent: 0.0,
                 tried: vec![false; prob.n],
                 units: HashSet::new(),
                 edges: HashSet::new(),
@@ -574,6 +598,8 @@ pub(crate) fn round(prob: &mut MipProblem, verbose: bool) -> Round {
     let mut new_edges: Vec<((u32, u32), bool)> = pout.edges.iter().map(|&e| (e, true)).collect();
     // 打ち切り値に頼る節の分 (上で数えた) は探索の手の成果
     let mut gain_c = gain;
+    // 長い衝突の分 (`B` の「縮約の成果」に数えない)
+    let mut gain_long = 0.0f64;
     for c in &learned {
         match c.len() {
             1 => units.push((c[0], false)),
@@ -590,6 +616,7 @@ pub(crate) fn round(prob: &mut MipProblem, verbose: bool) -> Round {
                 if s.long_keys.insert(key(c)) {
                     gain += 0.5f64.powi(k as i32);
                     gain_c += 0.5f64.powi(k as i32);
+                    gain_long += 0.5f64.powi(k as i32);
                 }
             }
         }
@@ -749,6 +776,12 @@ pub(crate) fn round(prob: &mut MipProblem, verbose: bool) -> Round {
     s.last_gain = gain;
     let used = crate::ticks::total() - tr0;
     s.spent += used;
+    // `B`: 打ち切り値に頼る節の成果 (上の `gain` の始めの分) と境界・組・同値を縮約の成果とし、長い衝突だけの回は成果なしとする
+    s.last_len = budget;
+    s.last_hard = gain - gain_long > 0.0;
+    if !s.last_hard {
+        s.nogain_spent += used;
+    }
     s.st.ticks += used;
     s.last_end = crate::ticks::total();
     s.lo.clone_from(&prob.col_lo);
