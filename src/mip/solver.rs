@@ -19584,7 +19584,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 xp("nl_post");
                 self.node_lp_secs += t_lp.elapsed().as_secs_f64();
                 self.node_lp_ticks += crate::ticks::total() - tk_lp;
-                self.ll.cur_lp_tk += crate::ticks::total() - tk_lp;
+                self.ll.cur_lp_s += t_lp.elapsed().as_secs_f64();
                 if let Some(t) = node_cut_resolve.take() {
                     self.node_cut_secs += t.elapsed().as_secs_f64();
                     self.node_cut_ticks += crate::ticks::total() - nc_res_tk;
@@ -24630,16 +24630,16 @@ impl<'a, L: MipLp> Solver<'a, L> {
     }
 
     /// 試作 `ENOMOTO_MIP_LCGLITE` ([`super::hybrid::lcglite`]): 今のノード (伝播の後・LP の前) の下で LCG を軽く回す。戻り値はノードを刈ったか
-    /// (刈ったら LP を省く)。1 回の手間 (ticks) は、このスレッドの直前のノードの LP の手間 × 成果の割合 (当たった回 + 1) / (呼んだ回 + 2)。
+    /// (刈ったら LP を省く)。1 回の秒は、このスレッドの直前のノードの LP の秒 × 成果の割合 (当たった回 + 1) / (呼んだ回 + 2)。
     /// 当たりの数え方は [`Self::lcglite_hit`] にまとめる (按分の形に乗せ替えるときはそこを替える)
     fn lcglite_tick(&mut self, node: &OpenNode, plunge: bool) -> bool {
-        // 手間の物差し: 前のノードで積んだ LP の手間があれば、それを直前のノードの LP の手間にする
-        if self.ll.cur_lp_tk > 0.0 {
-            self.ll.last_lp_tk = self.ll.cur_lp_tk;
-            self.ll.cur_lp_tk = 0.0;
+        // 物差し: 前のノードで積んだ LP の秒があれば、それを直前のノードの LP の秒にする
+        if self.ll.cur_lp_s > 0.0 {
+            self.ll.last_lp_s = self.ll.cur_lp_s;
+            self.ll.cur_lp_s = 0.0;
         }
-        let lp_tk = self.ll.last_lp_tk;
-        if lp_tk <= 0.0 {
+        let lp_s = self.ll.last_lp_s;
+        if lp_s <= 0.0 {
             return false;
         }
         // 前の回の当たりの決着 (学んだ節が、前の回の後から今までに木で効いたか)
@@ -24651,14 +24651,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
         }
         let r = (self.ll.credit as f64 + 1.0) / (self.ll.calls as f64 + 2.0);
-        let budget = r * lp_tk;
+        let budget = (r * lp_s).min(self.secs_left());
         let z0 = self.incumbent.as_ref().map(|(z, _)| *z);
         let tk0 = crate::ticks::total();
         let t0 = Instant::now();
         let n0 = self.lit_conflicts.node_stats[0];
         self.lit_conflicts.mark_node = true;
-        let secs = self.secs_left();
-        let (_, _, pruned) = self.lcg_node_run(secs, budget, node, plunge);
+        let (_, _, pruned) = self.lcg_node_run(budget, f64::INFINITY, node, plunge);
         self.lit_conflicts.mark_node = false;
         let tk = crate::ticks::total() - tk0;
         let s = t0.elapsed().as_secs_f64();
@@ -24676,11 +24675,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         if super::hybrid::lcglite('l') && self.params.verbose {
             eprintln!(
-                "MIP: LCGLITE: node {} depth {} plunge {} lp ticks {:.3e} share {r:.4} budget {budget:.3e} used {tk:.3e} ({s:.4}s) -> pruned {pruned} solution {sol}, clauses passed {}",
+                "MIP: LCGLITE: node {} depth {} plunge {} lp {:.4}s share {r:.4} budget {budget:.4}s used {s:.4}s ({tk:.3e} ticks) -> pruned {pruned} solution {sol}, clauses passed {}",
                 self.nodes,
                 node.depth,
                 plunge as u8,
-                lp_tk,
+                lp_s,
                 self.lit_conflicts.node_stats[0] - n0
             );
         }
@@ -39405,9 +39404,10 @@ struct LcgLite {
     /// LCG に使った手間 (ticks)・秒
     ticks: f64,
     secs: f64,
-    /// 手間の物差し: 直前に LP を解いたノードの LP の手間 (ticks) と、今のノードで積んでいる分
-    last_lp_tk: f64,
-    cur_lp_tk: f64,
+    /// 手間の物差し: 直前に LP を解いたノードの LP の秒と、今のノードで積んでいる分 (手間 (ticks) は LP と LCG で単位が揃わない:
+    /// 1e9 ticks が LP では約 1 秒、LCG では 6〜11 秒だった。analysis/lcglite_20261206)
+    last_lp_s: f64,
+    cur_lp_s: f64,
     /// 前の回の当たりがまだ決まっていない (刈れず解もなく、学んだ節が後で木で効くかを次の回で見る) か、その時の効いた本数
     pend: bool,
     used_prev: u64,
