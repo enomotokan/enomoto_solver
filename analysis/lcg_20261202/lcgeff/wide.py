@@ -1,4 +1,4 @@
-"""成果で配る試作 pieqo を P (MIPLIB の 58 問、analysis/cbcimpl_20261029/probs.py) で既定 pi と比べる (README 37 節):
+"""成果で配る試作 pieqo を P (MIPLIB の 58 問、analysis/cbcimpl_20261029/probs.py) で既定 pi と比べる (README 38 節):
 python wide.py [秒 (既定 60)]
 - 種 1〜3、1T・4T。同じ (問題, 種) の 4 回 (pi・pieqo × 1T・4T) は同じ機械で続けて解き、組ごとに順を回して入れ替える。
 - 結果は wide.jsonl に 1 行ずつ (同じ (問題, 設定, 種) は飛ばすので、止めても同じコマンドで続きから回る)。
