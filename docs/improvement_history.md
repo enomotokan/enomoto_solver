@@ -12588,6 +12588,22 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
 - 確かめ: cargo test 463 通過。check_default は 6 問とも基準と一致した (道筋は変わらない。`ref_default.json` は書き直していない)。
   fuzz 7 本 (analysis/memest_20261205/fuzz_default_mk.sh、release019 と同じ組) は 1T・4T・上限 3 億バイトの 4T とも誤答 0・不一致 0。
 
+## 2026-12-06: 根の FJ・Local-MIP のスレッドを、解が出ない間は根のカットのループの終わりまで回す (`ENOMOTO_MIP_ROOTFJ` の既定を `k` に、`=0`・`off` で前の形。利用者の承認)
+
+- きっかけ: nosol の候補 1 (analysis/nosol_20261205)。根が重い問題では、根の FJ・Local-MIP のスレッドが解のないまま 0.25 × 時間上限で止まり、根の残りの間は何も解を探していなかった。
+- 中身: 2 スレッド以上で、解が出ない間の FJ のスレッドの延長の上限 `ENOMOTO_T_MIP_FJ_NOSOL_FRAC` (0.25) を 1.0 にする。
+  - スレッドは、根のカットのループの終わり (今までの止める合図) か、ほかからの暫定解で止まる。`ENOMOTO_MIP_HYBRID` の `t` と同じ延長。
+  - 決め打ちの値は足していない。1 スレッドでは FJ のスレッドが立たないので、何も変わらない。
+  - ほかの値を渡すと既定の `k` に代わる。根の LP の前の `p` を足すときは `kp` と書く。
+- 測った結果 (analysis/nosol_20261205/proto/README.md):
+  - 型 A・B の 6 問 (4T・600 秒・種 1):
+    - rail01 で、FJ のスレッドの Local-MIP が 179.6 秒に解を見つけた (既定は解なし、最終 -28.27)。
+    - ほかの 4 問 (jarama・ns1644855・rail02・gfd) は変わらない。
+  - 型 C の 9 問 (4T): 変わらない。8 問は根のカットのループが 150 秒より前に終わるので、延びる時間がない。
+  - 見張りの集合 (pset2 の guard 19 問、4T・60 秒): SGM の比 0.998、解けた数 19・19、1.25 倍超なし。
+- 確かめ: cargo test 463 通過。check_default は 6 問とも基準と一致した (1T の道筋は変わらない。`ref_default.json` は書き直していない)。
+  fuzz 7 本 (analysis/nosol_20261205/proto/fuzz_default_rootfj.sh、release019 と同じ組) は 1T・4T とも誤答 0・不一致 0。
+
 ## 2026-12-06: 木が閉じた後はすぐ探索を終える (`ENOMOTO_MIP_CLOSESTOP` を既定に、`=0`・`off` で前の動き。親の依頼・利用者の承認)
 
 - 件: 4T で LCG などが木を閉じた (`root_dead`) 後も、主のスレッドが潜りを続けていた (chromaticindex1024-7 4T 種 2 で閉じた後 6.9 秒・80 ノード)。
