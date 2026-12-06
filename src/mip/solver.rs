@@ -24252,6 +24252,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let (st2, halt2) = (st.clone(), halt.clone());
         let (start, deadline) = (self.start, self.deadline);
         let (fix_a, use_i) = (super::hybrid::lcgbank_fix('a'), super::hybrid::lcgbank('i'));
+        let no_tree = super::hybrid::rootlcg_has('t');
+        let closed_only = super::hybrid::rootlcg_has('s');
         let hook = Box::new(move || {
             let mut g = st2.borrow_mut();
             if g.closed {
@@ -24308,9 +24310,14 @@ impl<'a, L: MipLp> Solver<'a, L> {
             g.closed = closed;
             let t_end = start.elapsed().as_secs_f64();
             let b = &mut g.bank;
-            // 根の LP の窓は暫定解・下界・大域の境界を変えないので、木の窓の当たりはない
-            b.tree.record(false);
-            let hit = closed || found;
+            // 根の LP の窓は暫定解・下界・大域の境界を変えないので、木の窓の当たりはない。
+            // `t`: LP の途中の区切りは木の窓として数えない (外れの窓が溜まって w = LCG の当たり率 / 木の当たり率が膨らむのを避ける。
+            // mzzv42z では暫定解のない間に LCG が毎回良くなる解を見つけて当たりになり、w が 78 まで上がって取り分がほぼ 1 になった)
+            if !no_tree {
+                b.tree.record(false);
+            }
+            // `s`: 合間の役目は閉じることなので、解を見つけただけでは当たりにしない (mzzv42z で、暫定解のない間に毎回当たりになり取り分が 1 に張り付いた)
+            let hit = closed || (found && !closed_only);
             b.lcg.record(hit);
             b.spent += used;
             b.last_used = used;
