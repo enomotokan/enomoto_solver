@@ -159,6 +159,10 @@ impl ArmStats {
 /// - c は閉じたノードのうち実行不能で閉じた割合。`p` では w と同じならし方 (実行不能で閉じた葉 + 1) / (閉じた葉 + 2) で、
 ///   葉が 0 枚でも 0.5 として掛ける (25 節)。そのノードで目的・打ち切り値を使った推論 (目的の伝播、目的の行の乗った双対証明、
 ///   局所の被約費用固定) が境界を締めたか刈った葉は、実行不能ではなく打ち切りの側に数える。`m` では [`lcggap`] の `c` のまま (葉がなければ除く)。
+/// - `e` (試作、既定に含めない。利用者の方針・親の依頼、analysis/lcg_20261202 35 節): 取り分を成果 (効率) だけで決める ([`LcgBank::eff_share`])。
+///   成果は実質の残りの重み (開いたノードの Σ 0.5^深さ − 下界が刈りの上限以上か分枝の境界が大域の境界と矛盾するノードの重み) の減り。
+///   LCG は (a) 1 回の前後の減り (Closed・大域の境界・暫定解) と (b) 木の窓の中で LCG の節が矛盾・締めに効いたノードの区切りでの開いた重みの減り
+///   (窓の木の減りを上限に、二重に数えない)、木は窓の減りの残り。`q` を足すと、成果が溜まるまでの事前に q を使う (なければ 1/2)
 /// - `i`: q に整数の部分の割合 p0 ([`p0`]) も掛ける (連続変数の多い問題では LCG が効きにくい。決定で値が決まらず、行の伝播が弱く、最後は LP が要る)。
 /// - 決まらない指標は除く (積では 1 と同じ。max では残りの方だけ)。
 /// 貯えは [`Bank`] と同じ数え方: LCG の使った秒が q × w × (根の後からの秒) を下回り、その差が直前の 1 回の秒以上のときだけ回す。
@@ -285,9 +289,40 @@ pub(super) struct LcgBank {
     /// [`lcgbank_fix`] の `t`: 最初の 1 回の秒と、当たった回の秒の累計
     pub(super) first_used: Option<f64>,
     pub(super) hit_secs: f64,
+    /// [`lcgbank`] の `e` (成果で配る): 成果 (実質の残りの重みの減り、根 = 1) と秒と回数。LCG は (a) 直接 + (b) 木で LCG の節が効いて閉じた分
+    pub(super) e_pl: f64,
+    pub(super) e_tl: f64,
+    pub(super) e_pt: f64,
+    pub(super) e_tt: f64,
+    pub(super) e_n: f64,
+    /// 診断: (a)・(b) の累計
+    pub(super) e_a: f64,
+    pub(super) e_b: f64,
+    /// 木の窓の中で、LCG の節が効いた (矛盾・締め) ノードの区切りで減った開いた重みの和
+    pub(super) e_bwin: f64,
+    /// 前のノードの区切りの開いた重みと、木の衝突のプールの LCG の節の使われた数
+    pub(super) e_prev_w: f64,
+    pub(super) e_cnt: u64,
+    /// 前の LCG の 1 回の後の実質の残り (開いた重み − 閉じたと分かる重み)
+    pub(super) e_weff: f64,
 }
 
 impl LcgBank {
+    /// [`lcgbank`] の `e`: LCG の取り分 = 効率の比 e_L / (e_L + e_T)、効率 e = (成果 + π) / (秒 + τ)。
+    /// π・τ は両方の腕の 1 回あたりの平均の成果・秒 (腕を合わせた事前。(当たり + 1)/(回数 + 2) と同じならし方で、決め打ちの値なし)。
+    /// LCG をまだ 1 回も回していないか、どちらの腕も成果がまだないときは、`prior` (`q` の文字なら今の q、なければ 1/2 = LCG に木と同じ秒)
+    pub(super) fn eff_share(&self, prior: f64) -> f64 {
+        let ptot = self.e_pl + self.e_pt;
+        if self.e_n == 0.0 || ptot <= 0.0 {
+            return prior;
+        }
+        let pi = ptot / (2.0 * self.e_n + 2.0);
+        let tau = (self.e_tl + self.e_tt) / (2.0 * self.e_n + 2.0);
+        let el = (self.e_pl + pi) / (self.e_tl + tau);
+        let et = (self.e_pt + pi) / (self.e_tt + tau);
+        el / (el + et)
+    }
+
     /// 取り分の比 w = (LCG の当たり + 1)/(回数 + 2) ÷ (木の窓の当たり + 1)/(回数 + 2)
     pub(super) fn ratio(&self) -> f64 {
         ((self.lcg.hits + 1.0) / (self.lcg.n + 2.0)) / ((self.tree.hits + 1.0) / (self.tree.n + 2.0))

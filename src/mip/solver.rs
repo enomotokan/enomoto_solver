@@ -24113,11 +24113,24 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let fix_c = lcgbank_fix('c');
         // `w`・`t`: 守りの試作 (既定に含めない、33 節)
         let (fix_w, fix_t) = (lcgbank_fix('w'), lcgbank_fix('t'));
-        let w_open = if fix_c || fix_w { self.lcg_open_weight(depth) } else { 0.0 };
+        // `LCGBANK` の `e` (試作、35 節): 成果で配る
+        let eff = lcgbank('e');
+        let w_open = if fix_c || fix_w || eff { self.lcg_open_weight(depth) } else { 0.0 };
+        let lcg_cnt = self.lit_conflicts.lcg_stats[0] + self.lit_conflicts.lcg_stats[1];
+        if eff {
+            if let Some(b) = self.lcgb.as_mut() {
+                // (b): 前の区切りからの開いた重みの減りの間に LCG の節が効いていれば LCG の成果
+                if w_open < b.e_prev_w && lcg_cnt > b.e_cnt {
+                    b.e_bwin += b.e_prev_w - w_open;
+                }
+                b.e_prev_w = w_open;
+                b.e_cnt = lcg_cnt;
+            }
+        }
         let Some(b) = self.lcgb.as_mut() else {
             let sig = self.global_sig();
             let p0 = super::hybrid::p0(self.p);
-            self.lcgb = Some(super::hybrid::LcgBank { t0: now, last_imp: now, z, lb, win_z: z, win_lb: lb, win_sig: sig, win_w: w_open, p0, win_t: now, ..Default::default() });
+            self.lcgb = Some(super::hybrid::LcgBank { t0: now, last_imp: now, z, lb, win_z: z, win_lb: lb, win_sig: sig, win_w: w_open, p0, win_t: now, e_prev_w: w_open, e_cnt: lcg_cnt, e_weff: w_open, ..Default::default() });
             return false;
         };
         if z != b.z || lb > b.lb {
@@ -24157,6 +24170,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let w = b.ratio();
         // `ENOMOTO_MIP_LCGBANK_FIX` の `a`: 取り分 q × w を 1 までに
         let share = if lcgbank_fix('a') { (q * w).min(1.0) } else { q * w };
+        // `e`: 効率の比 (事前は `q` なら q、なければ 1/2)
+        let share = if eff { b.eff_share(if lcgbank('q') { q.min(1.0) } else { 0.5 }) } else { share };
         let left = share * el - b.spent;
         if left <= 0.0 || left < b.last_used {
             return false;
@@ -24171,8 +24186,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
             return false;
         }
         // `w`: 直前の木の窓で減った開いた重みの速さと、LCG の前に閉じたと分かるノードの重み
+        let tree_secs = now - b.win_t;
         let tree_rate = if fix_w { (b.win_w - w_open).max(0.0) / (now - b.win_t).max(f64::MIN_POSITIVE) } else { 0.0 };
-        let closed0 = if fix_w { self.lcg_closed_weight(node) } else { 0.0 };
+        let closed0 = if fix_w || eff { self.lcg_closed_weight(node) } else { 0.0 };
         // 木の窓 (前の LCG の 1 回の後から今まで) の当たり: 暫定解か下界が良くなったか、大域的な境界が締まった
         let sig0 = self.global_sig();
         // `ENOMOTO_MIP_LCGBANK_FIX` の `c`: 開いたノードの重みが減った (証明が進んだ) のも当たり
@@ -24201,7 +24217,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let sig1 = self.global_sig();
         let hit = hit || sig1 != sig0;
         // `w`: 当たりでも、閉じた重みの増えが木の窓の速さに届かなければ当たりにしない
-        let dw = if fix_w { self.lcg_closed_weight(node) - closed0 } else { 0.0 };
+        let closed1 = if fix_w || eff { self.lcg_closed_weight(node) } else { 0.0 };
+        let dw = if fix_w { closed1 - closed0 } else { 0.0 };
         let hit = if fix_w { hit && dw > 0.0 && dw / used.max(f64::MIN_POSITIVE) >= tree_rate } else { hit };
         let z2 = self.incumbent.as_ref().map(|(z, _)| *z);
         let lb2 = self.global_lower_bound();
@@ -24221,9 +24238,31 @@ impl<'a, L: MipLp> Solver<'a, L> {
         b.win_lb = lb2;
         b.win_sig = sig1;
         let _ = b;
-        if fix_c || fix_w {
+        if fix_c || fix_w || eff {
             let w1 = self.lcg_open_weight(depth);
             self.lcgb.as_mut().unwrap().win_w = w1;
+            if eff {
+                let cnt1 = self.lit_conflicts.lcg_stats[0] + self.lit_conflicts.lcg_stats[1];
+                let b = self.lcgb.as_mut().unwrap();
+                // 木の窓: 前の LCG の後から今の LCG の前までの実質の残りの減り。そのうち (b) を LCG に
+                let weff0 = w_open - closed0;
+                let tree_dp = (b.e_weff - weff0).max(0.0);
+                let bpart = b.e_bwin.min(tree_dp);
+                // (a): LCG の 1 回の前後の実質の残りの減り
+                let weff1 = w1 - closed1;
+                let a = (weff0 - weff1).max(0.0);
+                b.e_pt += tree_dp - bpart;
+                b.e_pl += a + bpart;
+                b.e_a += a;
+                b.e_b += bpart;
+                b.e_tl += used;
+                b.e_tt += tree_secs;
+                b.e_n += 1.0;
+                b.e_weff = weff1;
+                b.e_bwin = 0.0;
+                b.e_prev_w = w1;
+                b.e_cnt = cnt1;
+            }
         }
         let b = self.lcgb.as_ref().unwrap();
         if super::hybrid::lcgshare_diag() && !self.params.submip && self.pool_tid == 0 {
@@ -24246,6 +24285,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 b.tree.n,
                 b.spent
             );
+            if eff {
+                eprintln!(
+                    "MIP: LCGBANK eff: share {:.4} LCG progress {:.4e} (a {:.4e} b {:.4e}) in {:.1}s, tree {:.4e} in {:.1}s, open {w_open:.4e}",
+                    b.eff_share(if lcgbank('q') { q.min(1.0) } else { 0.5 }),
+                    b.e_pl, b.e_a, b.e_b, b.e_tl, b.e_pt, b.e_tt
+                );
+            }
         }
         pruned
     }
