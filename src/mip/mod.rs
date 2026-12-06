@@ -3372,6 +3372,10 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
         Some(Presolved::Reduced { prob, .. }) if prechain::presolve_retry(Some(prob)) => presolve_mip(p, params.verbose, pre_submip, lp_probe_secs),
         _ => presolved,
     };
+    // PRELCG の印は前処理 (やり直しを含む) の間だけ
+    // 印は前処理の間だけ (求解・再スタートの前処理では回さない。落とし忘れると再スタートの前処理で、最初の前処理の始めからの手間を
+    // 1 回の予算にして回していた: mzzv42z・swath1)
+    drop(_prelcg);
     // 副の流れの解 (元の空間) を、開始解がなければ開始解にする。TPRE の解と同じ扱い (下の `tpre_start`): 前処理の後の問題で実行不能なら
     // FJ で直し、直せなくても元の問題の解として打ち切り値と予備の答えにする (`tpre_orig`)
     // 前処理の中の VB01 の解 (`VBCLQ_E_SOL`、下で開始解の席が空なら使う) の方が良ければ、副の流れの解は使わない (splice1k1 では
@@ -5855,11 +5859,20 @@ fn add_symmetry_rows(prob: MipProblem, params: &MipParams, postsolve: &mut Vec<c
     let verbose = params.verbose;
     let _pt = pretime::guard("sym");
     let t0 = std::time::Instant::now();
+    // 診断 `ENOMOTO_MIP_SYMPROF` ([`symmetry::symprof`]): 抜けるときに秒の内訳を出す
+    struct SymProfOut(std::time::Instant, bool);
+    impl Drop for SymProfOut {
+        fn drop(&mut self) {
+            symmetry::prof_dump(if self.1 { "restart" } else { "first" }, self.0.elapsed().as_secs_f64());
+        }
+    }
+    let _prof = symmetry::symprof().then(|| SymProfOut(t0, restart));
     let twin_orb = sym_twin_orbitope();
     let twins = if sym_twins() || twin_orb { symmetry::twin_classes(&prob) } else { Vec::new() };
     // 既定 (`ENOMOTO_MIP_NO_SYM_TWIN_ORBITOPE` で止める) で、生成元が動かさない整数列の双子の組から作る 1xk のオービトープ
     let mut twin_orbs: Vec<symmetry::Orbitope> = Vec::new();
     let t_twins = t0.elapsed().as_secs_f64();
+    symmetry::prof_mark("twin_classes", t_twins);
     // `ENOMOTO_MIP_SUBB_SYM` のサブ MIP の検出は小さい上限 (`ENOMOTO_T_MIP_SUBB_SYM_TIME`)
     let in_sub = subb::sub_tables();
     let time_cap = if in_sub {
@@ -5957,12 +5970,14 @@ fn add_symmetry_rows(prob: MipProblem, params: &MipParams, postsolve: &mut Vec<c
     } else {
         None
     };
+    symmetry::prof_mark("detection_copy", t0.elapsed().as_secs_f64());
     let (sym, sym_work) = sympre::detect(normed.as_ref().unwrap_or(det), sym_time, tunable!("ENOMOTO_T_MIP_SYM_TRIES", 2000usize, usize), sym_caps.0, sym_caps.1, &twins, verbose);
     // 診断用 (`ENOMOTO_MIP_DEBUG_DUMP_SYMGRAPH=ファイル`、analysis/sassy_20261110.md): 最初の検出に渡した問題と生成元を書き出す
     if let Some(f) = env_str!("ENOMOTO_MIP_DEBUG_DUMP_SYMGRAPH").filter(|_| !in_sub && !restart) {
         let gens: &[Vec<usize>] = sym.as_ref().map(|s| &s.generators[..]).unwrap_or(&[]);
         sympre::dump(normed.as_ref().unwrap_or(det), &twins, gens, t0.elapsed().as_secs_f64(), &f);
     }
+    symmetry::prof_mark("detect", t0.elapsed().as_secs_f64());
     drop(normed);
     drop(view);
     // 双子の組の扱い: 探索で見つけた生成元が動かす組は入れ替えを生成元に足し (対称性で扱う)、ほかは併合する (併合できないもの
@@ -6111,7 +6126,9 @@ fn add_symmetry_rows(prob: MipProblem, params: &MipParams, postsolve: &mut Vec<c
         SYM_ALL_GENS.with(|t| *t.borrow_mut() = Some(std::rc::Rc::new(sym.generators.clone())));
     }
     // 完全オービトープは探索中の固定 (orbitopal fixing) で扱い、残りの生成元だけ lex-leader の行にする
+    symmetry::prof_mark("twins_amo", t0.elapsed().as_secs_f64());
     let (mut orbs, mut used) = if env_str!("ENOMOTO_MIP_NO_ORBITOPE").is_none() { symmetry::find_orbitopes(&prob, &sym) } else { (Vec::new(), vec![false; sym.generators.len()]) };
+    symmetry::prof_mark("orbitopes", t0.elapsed().as_secs_f64());
     orbs.extend(twin_orbs);
     // `ENOMOTO_MIP_SYM_PPLEX` (既定、`=0` で切る。[`symmetry::packing_orbisacks`]、analysis/scipsym_20261120/): 詰め込みの行に入る対合の多い成分を、
     // 対合ごとの 2 列の静的な詰め込みオービトープ (lex-leader の orbisack) で扱う。根で各オービトープの 1 行目の右の列を 0 に固定し
@@ -8120,6 +8137,24 @@ fn presolve_mip_depth(p: &MipProblem, verbose: bool, submip: bool, lp_probe_secs
             Some(_) => {}
         }
     }
+    // 試作 `ENOMOTO_MIP_PRELCG` ([`prelcg::round`]、補足 3 の (3)): LP による固定の後の区切りで、同じ探索役の続きを回す (LP の解を phase にし、
+    // LP による固定・被約費用の固定を取り込む)。境界を締めたか同値の等式を足したら前処理をかけ直す (LP による固定はもうしない)
+    if lp_probe_secs.is_some() && !submip && !PRESOLVE_IN_SUBMIP.with(|f| f.get()) && !prelcg::has('l') {
+        match prelcg::round(&mut prob, verbose) {
+            prelcg::Round::Infeasible => return Some(Presolved::Infeasible),
+            prelcg::Round::Changed => match presolve_mip_depth(&prob, verbose, submip, None, depth) {
+                Some(Presolved::Infeasible) => return Some(Presolved::Infeasible),
+                Some(Presolved::Reduced { prob: prob2, postsolve: post2, scaling: sc2 }) => {
+                    debug_assert!(sc2.d.iter().chain(&pre.scaling.d).all(|&d| d == 1.0));
+                    let mut postsolve = pre.postsolve_log;
+                    postsolve.extend(post2);
+                    return Some(Presolved::Reduced { prob: prob2, postsolve, scaling: pre.scaling });
+                }
+                None => {}
+            },
+            prelcg::Round::Same => {}
+        }
+    }
     // 試作 `ENOMOTO_MIP_PRR_PRECHECK` (既定では使わない、analysis/slow2_20261117): プロービングの後のかけ直しの前処理で、
     // プロービングの前の時点で行が捨てる割合ほど減っていなければ、ここで返す (呼び手 [`represolve_after_probe`] は行の減り方を見て
     // 結果を捨てる)。mzzv42z ではかけ直しが 10460 -> 10039 -> 10006 行 (4%) で捨てられ、中の 2 回のプロービングに 10.7 秒使っていた
@@ -9025,6 +9060,11 @@ fn lp_probe(prob: &mut MipProblem, verbose: bool, secs: f64, try_fix: bool) -> O
         }
     }
     let z0 = lp.objective() + prob.offset;
+    // 試作 `ENOMOTO_MIP_PRELCG` ([`prelcg::after_first_lp`]): 最初の LP の解を前処理の LCG の phase にし、LCG の解の値で被約費用の固定をかける
+    // (締めた境界は `prob` に書く。LP による固定の後の区切りで前処理をかけ直す)
+    if prelcg::on() && try_fix {
+        let _ = prelcg::after_first_lp(prob, &lp.col_values(), &lp.reduced_costs(), lp.objective(), verbose);
+    }
     let root_secs = t0.elapsed().as_secs_f64();
     if !solver::in_submip_thread() {
         solver::ROOTCAP_PROBE_SECS.store(root_secs.to_bits(), std::sync::atomic::Ordering::Relaxed);
@@ -9037,7 +9077,10 @@ fn lp_probe(prob: &mut MipProblem, verbose: bool, secs: f64, try_fix: bool) -> O
     let cutoff = if try_fix { prechain::lpprobe_cutoff(prob).map(|u| u + 1e-6 * u.abs().max(1.0)) } else { None };
     let lpp_objcut = std::sync::atomic::AtomicU64::new(0);
     let mut rc_fixed = 0usize;
-    if let Some(u) = cutoff {
+    // 被約費用の固定は、PRELCG の `R` で目的に刻みがある問題 (FJ の解が LCG の解として置かれ、[`prelcg::after_first_lp`] が同じ値で固定する) では
+    // そちらに任せる (二重に数えない)。子の LP を打ち切り値で切る方はここで続ける
+    let rc_here = !(prelcg::on() && prelcg::has('R') && !prelcg::has('r') && prob.objective_step().is_some());
+    if let Some(u) = cutoff.filter(|_| rc_here) {
         let gap = u - z0;
         if gap >= 0.0 {
             let d = lp.reduced_costs();

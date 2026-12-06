@@ -53,6 +53,63 @@ thread_local! {
     static VWORK: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
+/// 診断 `ENOMOTO_MIP_SYMPROF` (analysis/symprof_20261206、振る舞いは変えない): 検出の秒を部分ごとに数える。
+/// 秒の番号: 0 最初の細分化、1 準備 (色の組・行のハッシュの多重集合)、2 疎な探り (`SYMPRE` の probe) の全体、3 探索・探りの中の細分化 (`refine_inc`)、
+/// 4 探索・探りの中の色ごとの列の表、5 確かめ (`verify`)、6 近道の置換 (`shortcut_perm`)、7 深い探索 (`search`) の全体、8 色の写し (`to_vec`)。
+/// 回数の番号: 0 深い探索の試し、1 `refine_inc` の呼び、2 確かめの呼び、3 探索の段 (個別化)、4 探りの試し
+pub(crate) fn symprof() -> bool {
+    env_str!("ENOMOTO_MIP_SYMPROF").is_some()
+}
+
+thread_local! {
+    static SYMPROF_T: std::cell::RefCell<[f64; 9]> = const { std::cell::RefCell::new([0.0; 9]) };
+    static SYMPROF_N: std::cell::RefCell<[u64; 5]> = const { std::cell::RefCell::new([0; 5]) };
+    /// `add_symmetry_rows` の区切り (名前、始めからの秒)
+    static SYMPROF_MARKS: std::cell::RefCell<Vec<(&'static str, f64)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// [`symprof`] の秒を足す (`t` からの経過)
+pub(crate) fn prof_t(k: usize, t: Option<std::time::Instant>) {
+    if let Some(t) = t {
+        let e = t.elapsed().as_secs_f64();
+        SYMPROF_T.with(|a| a.borrow_mut()[k] += e);
+    }
+}
+
+/// [`symprof`] の回数を足す
+pub(crate) fn prof_n(k: usize, v: u64) {
+    if symprof() {
+        SYMPROF_N.with(|a| a.borrow_mut()[k] += v);
+    }
+}
+
+/// [`symprof`] なら今の時刻
+pub(crate) fn prof_now() -> Option<std::time::Instant> {
+    symprof().then(std::time::Instant::now)
+}
+
+/// [`symprof`] の区切りを置く
+pub(crate) fn prof_mark(name: &'static str, secs: f64) {
+    if symprof() {
+        SYMPROF_MARKS.with(|m| m.borrow_mut().push((name, secs)));
+    }
+}
+
+/// [`symprof`] の数えを出して空にする
+pub(crate) fn prof_dump(tag: &str, total: f64) {
+    if !symprof() {
+        return;
+    }
+    let t = SYMPROF_T.with(|a| std::mem::take(&mut *a.borrow_mut()));
+    let n = SYMPROF_N.with(|a| std::mem::take(&mut *a.borrow_mut()));
+    let marks = SYMPROF_MARKS.with(|m| std::mem::take(&mut *m.borrow_mut()));
+    let ms: Vec<String> = marks.iter().map(|(k, v)| format!("{k} {v:.3}")).collect();
+    eprintln!(
+        "MIP: SYMPROF {tag}: total {total:.3}s; marks [{}]; detect: refine0 {:.3} setup {:.3} probe {:.3} search {:.3} | inside: refine_inc {:.3} groups {:.3} verify {:.3} shortcut {:.3} copies {:.3} | counts: tries {} refine_inc {} verify {} levels {} probes {}",
+        ms.join(", "), t[0], t[1], t[2], t[7], t[3], t[4], t[5], t[6], t[8], n[0], n[1], n[2], n[3], n[4]
+    );
+}
+
 /// [`LWORK`] の値。
 pub fn log_work() -> u64 {
     LWORK.with(|c| c.get())
@@ -130,6 +187,8 @@ fn refine(p: &MipProblem, col: &mut [u64], row: &mut [u64], max_iter: usize) {
 /// 使うので、同型な組では対応する結果になる (見つけた置換は呼び出し側が [`verify`] で確かめる)
 pub(super) fn refine_inc(p: &MipProblem, col: &mut [u64], row: &mut [u64], seeds: &[usize], max_iter: usize) {
     let tr = std::time::Instant::now();
+    let tp = prof_now();
+    prof_n(1, 1);
     let mut cnt: std::collections::HashMap<u64, u32> = std::collections::HashMap::with_capacity(p.n + p.m);
     for &c in col.iter().chain(row.iter()) {
         *cnt.entry(c).or_insert(0) += 1;
@@ -213,6 +272,7 @@ pub(super) fn refine_inc(p: &MipProblem, col: &mut [u64], row: &mut [u64], seeds
         c.set((a + capped as u64, b + 1));
     });
     RTIME.with(|c| c.set(c.get() + tr.elapsed().as_secs_f64()));
+    prof_t(3, tp);
 }
 
 /// [`refine_inc`] の 1 段: 塗り直した要素 `idx` (新しい値 `new`) のうち、分割を変えるものだけを返す。元の色のクラスの要素が全て
@@ -292,6 +352,14 @@ pub(crate) fn verify_perm(p: &MipProblem, perm: &[usize], row_counts: &std::coll
 /// 置換 `perm` が問題の対称性か確かめる。`row_counts` は `p` の全部の行の [`row_hash`] の多重集合 (呼び手はみなそう作る)。
 /// `ENOMOTO_MIP_EFFFIX` の `v`: 置換が動かす列と、その列に触れる行だけで同じ判定をする ([`verify_moved`])。手間の数えは前と同じ名目の量
 fn verify(p: &MipProblem, perm: &[usize], row_counts: &std::collections::HashMap<u64, i64>) -> bool {
+    let tp = prof_now();
+    prof_n(2, 1);
+    let r = verify_body(p, perm, row_counts);
+    prof_t(5, tp);
+    r
+}
+
+fn verify_body(p: &MipProblem, perm: &[usize], row_counts: &std::collections::HashMap<u64, i64>) -> bool {
     add_work(p.nnz + p.m + p.n);
     VWORK.with(|c| c.set(c.get() + (p.nnz + p.m + p.n) as u64));
     LWORK.with(|c| c.set(c.get() + (p.nnz + p.m + p.n) as u64));
@@ -610,7 +678,10 @@ fn detect_inner(p: &MipProblem, time_cap: f64, max_tries: usize, work_end: (u64,
     }
     let mut row: Vec<u64> = (0..p.m).map(|i| mix(fbits(p.row_lo[i]), fbits(p.row_up[i]))).collect();
     let (rw0, rl0, rt0) = (work(), log_work(), std::time::Instant::now());
+    let tp = prof_now();
     refine(p, &mut col, &mut row, refine_iters());
+    prof_t(0, tp);
+    let tp = prof_now();
     // 前処理の期限・止めの合図で止めたら「対称性なし」(変化なし)。細分化の時間は時間の上限に数えない (下の HO6_SYMWORK) ので、期限の直前に
     // 始めると期限を越えて回っていた (square47 の 4T で 1.7 秒、analysis/hybrid_20261202 34 節)
     if super::presolve_stop() {
@@ -643,6 +714,7 @@ fn detect_inner(p: &MipProblem, time_cap: f64, max_tries: usize, work_end: (u64,
         tmp.extend_from_slice(&p.rows[i]);
         *row_counts.entry(row_hash(p.row_lo[i], p.row_up[i], &mut tmp)).or_insert(0) += 1;
     }
+    prof_t(1, tp);
     let mut uf: Vec<usize> = (0..n).collect();
     // 双子は始めから同じ軌道にしておき、その組は探さない (生成元にはしない。呼び出し側が扱う)
     for t in twins {
@@ -673,7 +745,9 @@ fn detect_inner(p: &MipProblem, time_cap: f64, max_tries: usize, work_end: (u64,
         let part = |end: u64, now: u64| now.saturating_add((end.saturating_sub(now) as f64 * frac).min(u64::MAX as f64) as u64);
         let pend = (part(work_end.0, w0), part(work_end.1, l0));
         let ptime = (time_cap - t0.elapsed().as_secs_f64()).max(0.0) * frac;
+        let tq = prof_now();
         super::sympre::probe(p, &col, &row, &cells, &mut uf, &mut generators, &row_counts, (tp, ptime, pend));
+        prof_t(2, tq);
         work_end = (work_end.0.saturating_add(work() - w0), work_end.1.saturating_add(log_work() - l0));
         t0 += tp.elapsed();
     }
@@ -694,9 +768,13 @@ fn detect_inner(p: &MipProblem, time_cap: f64, max_tries: usize, work_end: (u64,
                 continue;
             }
             tries += 1;
+            prof_n(0, 1);
             // 延長するときは 1 回の探索の中の上限も延長後の値にする (`time_cap` をまたいだ探索が打ち切られて、見つかる生成元が
             // 772 / 773 個と回ごとに変わった)
-            if let Some(perm) = search(p, &col, &row, a, b, t0, time_cap.max(ext), work_end, &row_counts) {
+            let tq = prof_now();
+            let found = search(p, &col, &row, a, b, t0, time_cap.max(ext), work_end, &row_counts);
+            prof_t(7, tq);
+            if let Some(perm) = found {
                 if verify(p, &perm, &row_counts) {
                     for j in 0..n {
                         let (x, y) = (find(&mut uf, j), find(&mut uf, perm[j]));
@@ -784,8 +862,10 @@ fn search(p: &MipProblem, col0: &[u64], row0: &[u64], a: usize, b: usize, t0: st
     }
     let use_shortcut = env_str!("ENOMOTO_MIP_SYM_NO_SHORTCUT").is_none();
     let n = p.n;
+    let tp = prof_now();
     let (mut ca, mut ra) = (col0.to_vec(), row0.to_vec());
     let (mut cb, mut rb) = (col0.to_vec(), row0.to_vec());
+    prof_t(8, tp);
     let mut level: u64 = 1;
     let indiv = |c: &mut [u64], j: usize, level: u64| c[j] = mix(c[j], 0xA5A5_0000 ^ level);
     indiv(&mut ca, a, level);
@@ -805,18 +885,24 @@ fn search(p: &MipProblem, col0: &[u64], row0: &[u64], a: usize, b: usize, t0: st
         add_work(2 * n);
         SWORK.with(|c| c.set(c.get() + 2 * n as u64));
         LWORK.with(|c| c.set(c.get() + 2 * n as u64));
+        prof_n(3, 1);
         // 色ごとの列 (A と B で同じ大きさでなければ失敗)
+        let tp = prof_now();
         let mut ma: std::collections::HashMap<u64, Vec<usize>> = std::collections::HashMap::new();
         let mut mb: std::collections::HashMap<u64, Vec<usize>> = std::collections::HashMap::new();
         for j in 0..n {
             ma.entry(ca[j]).or_default().push(j);
             mb.entry(cb[j]).or_default().push(j);
         }
+        prof_t(4, tp);
         if ma.len() != mb.len() {
             return None;
         }
         if use_shortcut {
-            if let Some(perm) = shortcut_perm(n, &ma, &mb) {
+            let tp = prof_now();
+            let sp = shortcut_perm(n, &ma, &mb);
+            prof_t(6, tp);
+            if let Some(perm) = sp {
                 if verify(p, &perm, row_counts) {
                     return Some(perm);
                 }

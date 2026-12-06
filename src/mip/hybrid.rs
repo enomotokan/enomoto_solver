@@ -320,6 +320,8 @@ pub(super) struct LcgBank {
     pub(super) win_z: Option<f64>,
     pub(super) win_lb: f64,
     pub(super) win_sig: (usize, usize, f64),
+    /// 試作 `ENOMOTO_MIP_PRELCG`: 木の窓の始めの、LCG の節が矛盾・締め付けに使われた回数 (`lcg_stats[0] + lcg_stats[1]`)
+    pub(super) win_lcgc: u64,
     /// [`lcgbank_fix`] の `c`: 木の窓の始めの開いたノードの重み (Σ 0.5^深さ、全てのスレッドと共有の待ち行列)
     pub(super) win_w: f64,
     /// 整数の部分の割合 p0 ([`p0`]、作るときに 1 回)
