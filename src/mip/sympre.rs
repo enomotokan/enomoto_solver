@@ -416,10 +416,14 @@ pub(super) fn probe(
             stopped = true;
             break;
         }
+        let tp = symmetry::prof_now();
         let (mut ca, mut ra) = (col0.to_vec(), row0.to_vec());
+        symmetry::prof_t(8, tp);
         ca[a] = mix(ca[a], 0xA5A5_0000 ^ 1);
         symmetry::refine_inc(p, &mut ca, &mut ra, &[a], symmetry::refine_iters());
+        let tp = symmetry::prof_now();
         let ma = groups(&ca);
+        symmetry::prof_t(4, tp);
         for &b in &cell[1..] {
             if t0.elapsed().as_secs_f64() > time_cap || symmetry::over(work_end) {
                 stopped = true;
@@ -429,14 +433,22 @@ pub(super) fn probe(
                 continue;
             }
             tried += 1;
+            symmetry::prof_n(4, 1);
+            let tp = symmetry::prof_now();
             let (mut cb, mut rb) = (col0.to_vec(), row0.to_vec());
+            symmetry::prof_t(8, tp);
             cb[b] = mix(cb[b], 0xA5A5_0000 ^ 1);
             symmetry::refine_inc(p, &mut cb, &mut rb, &[b], symmetry::refine_iters());
+            let tp = symmetry::prof_now();
             let mb = groups(&cb);
+            symmetry::prof_t(4, tp);
             if ma.len() != mb.len() {
                 continue;
             }
-            if let Some(perm) = symmetry::shortcut_perm(n, &ma, &mb) {
+            let tp = symmetry::prof_now();
+            let sp = symmetry::shortcut_perm(n, &ma, &mb);
+            symmetry::prof_t(6, tp);
+            if let Some(perm) = sp {
                 if symmetry::verify_perm(p, &perm, row_counts) {
                     for j in 0..n {
                         let (x, y) = (find(uf, j), find(uf, perm[j]));

@@ -12636,3 +12636,19 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
   - fuzz 7 本 (1T・4T)・mip_fuzz_clique 300・mip_fuzz_fixed_charge 300 (1T・4T、HiGHS と) は誤答 0 (先端 0f90a0f4c で回し直した、analysis/clqp_20261206/fuzz_tip.out)。
   - P の 1392 回でも、既定との最適値・MIPLIB の既知の値との食い違いは 0。
   - cargo test 463 通過。check_default は 6 問とも基準と一致 (ref_default.json は変わらない)。
+
+## 2026-12-06: LCG と木の時間を成果で配る (`ENOMOTO_MIP_LCGBANK` の既定 `pi` → `pieqo`、`=pi` で前の既定、`=0`・`off` で切。利用者の了承)
+
+- 中身 (`src/mip/hybrid.rs` の `LcgBank::eff_share`、`src/mip/solver.rs` の `lcg_bank_tick`): LCG の取り分を、行き詰まりの兆し q × w の代わりに、両腕の成果の効率の比で決める。
+  - 成果 = 実質の残りの重み (開いた重み Σ0.5^深さ − 閉じたと分かる重み) の減り。LCG は (a) LCG の 1 回の前後の減りと (b) 木の窓で LCG の節が使われて閉じた分、木は残り。
+  - `o`: 効率は腕ごとに自分の成果 / 秒 (両腕の平均でならさない)。取り分 = e_L / (e_L + e_T)。
+  - `q`: 成果がまだない間の事前は今の q (なければ 1/2)。
+  - 新しい閾値はない。
+- 根拠 (analysis/lcg_20261202 35・36・38 節):
+  - 9 問 1T 300 秒: rocI-4-11・qiu・bnatt400 で pi より速く、mzzv42z は同等。
+  - P の 58 問 × 種 3、60 秒: 1T は解けた 125 → 124・ずらし幾何平均の比 0.995、4T は 141 → 141・0.999。中立。1.3 倍を超える差は 10teams・noswot だけで、どちらも pieqo が速い。誤答 0。
+- 弱み (直しは試作 `v`・`s`、既定は切。39・40 節): 両腕とも成果がほぼ 0 のとき、ごく小さい値の比で取り分を片方に寄せる (P の mc11 種 2 で取り分 0.997・LCG 42 秒)。
+- 確かめ:
+  - cargo test 463 通過。
+  - check_default は 6 問とも基準と一致した (道筋が変わらない)。`ref_default.json` は変えていない。
+  - fuzz 7 本 (1T・4T、既定のまま) は誤答 0。
