@@ -1,4 +1,4 @@
-"""試作 ENOMOTO_MIP_G5SEQ_CONT=q の確かめの回し方 (analysis/g5q_20261206/run.py の写し):
+"""試作 ENOMOTO_MIP_G5SEQ_CONT=q の確かめの回し方 (analysis/rootprof_20261206/run.py の写し):
 G5Q_SRC=<コミット> python analysis/g5q_20261206/run.py <スレッド数> <問題,...> <種,...> [上限秒 (既定 600)] [環境変数=値 ...]
 - 今の既定で ENOMOTO_MIP_LOG=1 を付けて解き、stderr を logs/<問題>_t<スレッド>_s<種>_<版>[_<名>].log.gz に置く (コミットしない)。
 - 結果は res.jsonl に 1 行ずつ足す。同じ (問題, スレッド, 種, 版, 名) の行があれば飛ばす (止めても続きから)。
