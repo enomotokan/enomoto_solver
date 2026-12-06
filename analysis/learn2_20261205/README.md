@@ -118,3 +118,14 @@ docs/backlog.md の「学んだ節をまとめる・構造に直す」の (1)・
 
 - `bash analysis/learn2_20261205/run.sh` (KPY で venv の python、LLOG でログの置き場)。
 - 切り分けは `PROBS="bnatt400 chromaticindex512-7" SEEDS=1 ARMS="p t re"` のように絞る。
+
+## 7. 既定の直し: `PREMARG` の `r` で省いたときの組を絞る (2026-12-06、利用者の承認、親 HEAD5 経由)
+
+- 中身 (src/mip/mod.rs の `probe`): `r` (と `ENOMOTO_MIP_PROBREP`) でプロービングを省くとき、次のものを除く。新しい閾値はない。
+  - 前の回の衝突の組 (`conflict_edges`) のうち、前の回に固定でなく今回固定になった列 (代入で消えて置き場として固定された列を含む) に触れるもの。
+  - 含意による境界 (`implied_bounds`) のうち、同じ列に触れるもの。
+- check_default は 6 問とも一致した。既定の道筋は変わらないので、そのまま既定に入れた。
+- 確かめ
+  - `LEARN2` の `p` の側の直し (5 節、固定の列の組を入れない) を一時的に外しても、fuzz_objint の種 143・679・231 は 1T・4T とも誤答 0。この直しだけで、正しくない組が消えている。
+  - fuzz 7 本 (既定): 1T・4T (`ENOMOTO_MIP_THREADS=4`) とも誤答 0 (`fuzz_pmfix_t1.out`・`fuzz_pmfix_t4.out`)。
+  - cargo test 463 通過。
