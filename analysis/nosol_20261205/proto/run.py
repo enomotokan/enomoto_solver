@@ -4,7 +4,8 @@
 - guard: pset2 の見張りの集合 (guard.json) の 22 問、1T・4T、60 秒・種 1、腕 4 つ。ログは残さない。
 - c (2 回目): 型 C の 9 問、4T・600 秒・種 1、腕 def と k (ENOMOTO_MIP_ROOTFJ=k)。ログは logs/ に置く。
 - t (2 回目): 型 T の 5 問、1T・600 秒・種 1、腕 def と p (ENOMOTO_MIP_ROOTFJ=p、持ち時間を「良くなっている間だけ」に直した形)。ログは logs/ に置く。
-- guardp (2 回目): 見張りの集合の 1T の p の腕だけ (既定の腕は guard の行を使う)。結果は res_guard.jsonl に足す。
+- guardp (2 回目): 見張りの集合の 1T の d2 (既定、p と同じ版で回し直す) と p の腕。結果は res_guard.jsonl に足す。
+  p0 は p の最初の形 (窓を待ち切る) の行 (そのときは既定の腕を def の行で比べた)。t も同じく d2 を足す。
 腕: def (既定)、cut (ENOMOTO_MIP_CUTHARD=1)、fj (ENOMOTO_MIP_ROOTFJ=1、k と p)、both (両方)。ほかの ENOMOTO_ は外す。ソルバーは同時に 1 つ。結果は res_{ab|guard}.jsonl。"""
 import gzip, json, os, subprocess, sys, time
 from pathlib import Path
@@ -12,17 +13,17 @@ D = Path(__file__).resolve().parent
 WT = D.parents[2]
 sys.path.insert(0, str(WT / "scripts"))
 import run_miplib_benchmark as rb  # noqa: E402
-ARMS = {"def": {}, "k": {"ENOMOTO_MIP_ROOTFJ": "k"}, "p": {"ENOMOTO_MIP_ROOTFJ": "p"}, "cut": {"ENOMOTO_MIP_CUTHARD": "1"}, "fj": {"ENOMOTO_MIP_ROOTFJ": "1"}, "both": {"ENOMOTO_MIP_CUTHARD": "1", "ENOMOTO_MIP_ROOTFJ": "1"}}
+ARMS = {"def": {}, "d2": {}, "k": {"ENOMOTO_MIP_ROOTFJ": "k"}, "p": {"ENOMOTO_MIP_ROOTFJ": "p"}, "cut": {"ENOMOTO_MIP_CUTHARD": "1"}, "fj": {"ENOMOTO_MIP_ROOTFJ": "1"}, "both": {"ENOMOTO_MIP_CUTHARD": "1", "ENOMOTO_MIP_ROOTFJ": "1"}}
 which = sys.argv[1]
 if which == "ab":
     JOBS = [(p, th, a, 600) for p, th in [("neos-5104907-jarama", 4), ("ns1644855", 4), ("s100", 1), ("rail01", 4), ("rail02", 4), ("gfd-schedulen180f7d50m30k18", 4)] for a in ARMS]
 elif which == "c":
     JOBS = [(p, 4, a, 600) for p in ["bab2", "bab6", "cryptanalysiskb128n5obj16", "highschool1-aigio", "neos-1354092", "ns1952667", "peg-solitaire-a3", "supportcase22", "triptim1"] for a in ("def", "k")]
 elif which == "t":
-    JOBS = [(p, 1, a, 600) for p in ["cmflsp50-24-8-8", "csched008", "germanrr", "irish-electricity", "rd-rplusc-21"] for a in ("def", "p")]
+    JOBS = [(p, 1, a, 600) for p in ["cmflsp50-24-8-8", "csched008", "germanrr", "irish-electricity", "rd-rplusc-21"] for a in ("def", "d2", "p")]
 elif which == "guardp":
     G = json.loads((WT / "analysis/pset2_20261205/guard.json").read_text())["problems"]
-    JOBS = [(g["problem"], 1, "p", 60) for g in G]
+    JOBS = [(g["problem"], 1, a, 60) for g in G for a in ("d2", "p")]
 else:
     G = json.loads((WT / "analysis/pset2_20261205/guard.json").read_text())["problems"]
     JOBS = [(g["problem"], th, a, 60) for g in G for th in (1, 4) for a in ARMS]
