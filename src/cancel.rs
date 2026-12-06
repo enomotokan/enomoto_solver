@@ -110,7 +110,8 @@ impl IterRace {
             // 呼び出し側 ([`crate::simplex::mip_lp`] の `seq_scale_race`) が内点法 + クロスオーバーに切り替える
             // `f`: 相手の側が結論なしで終わった後だけ (相手がまだ動いているか、結論を出したときは掛けない)
             let other_failed = !b.alive[o].load(Ordering::Acquire) && self.done[o].load(Ordering::Acquire) == u64::MAX;
-            if let Some(w) = b.cont.as_ref().filter(|_| b.cap_after_fail && it > b.head) {
+            // (交互の組は `G5SEQ_CONT` のときだけある。前の形 (`=1`) は上限 `G5SEQ_SCALE_CAP` が立っているときだけ組を作る。`q` は上限によらず作る)
+            if let Some(w) = b.cont.as_ref().filter(|_| it > b.head) {
                 // `ENOMOTO_MIP_G5SEQ_CONT`: 止めずに交互の組の側 1 に入り、内点法の門を開ける
                 join_work_race(w, 1);
                 w.open();
@@ -180,6 +181,12 @@ pub struct WorkRace {
     cv: std::sync::Condvar,
     /// 門: 立つまで側 0 は始めない ([`WorkRace::open`]。G5SEQ の上限に着いたとき)
     gate: AtomicBool,
+    /// 試作 `ENOMOTO_MIP_G5SEQ_CONT` の `q` ([`WorkRace::set_grace`]): 相手が結論を出した後も、相手が使ったのと同じ手間だけ続けてよい
+    grace: AtomicBool,
+    /// `grace` のとき、側ごとの手間の上限 (相手が結論を出した時点の自分の手間 + 相手の手間。それまでは `u64::MAX`)
+    limit: [AtomicU64; 2],
+    /// [`WorkRace::set_grace_self`]
+    grace_self: AtomicBool,
 }
 
 impl WorkRace {
@@ -192,7 +199,21 @@ impl WorkRace {
             turn: std::sync::Mutex::new(first),
             cv: std::sync::Condvar::new(),
             gate: AtomicBool::new(false),
+            grace: AtomicBool::new(false),
+            limit: [AtomicU64::new(u64::MAX), AtomicU64::new(u64::MAX)],
+            grace_self: AtomicBool::new(false),
         })
+    }
+    /// 試作 `ENOMOTO_MIP_G5SEQ_CONT` の `q`: 先に結論を出した側があっても、負けた側を止めず、勝った側が使ったのと同じ手間だけ
+    /// 続けさせる (交互に進めるのと同じ手間の等分で、新しい値は要らない)。負けた側もその間に結論を出せば、持ち主が両方の結果を比べる
+    pub fn set_grace(&self) {
+        self.grace.store(true, Ordering::Release);
+    }
+    /// 試作 `ENOMOTO_MIP_G5SEQ_CONT` の `w` (`q` と使う): 猶予を「勝った側の手間」ではなく「負けた側がそれまでに使った手間」だけにする
+    /// (負けた側の手間が倍になるまで)
+    pub fn set_grace_self(&self) {
+        self.grace.store(true, Ordering::Release);
+        self.grace_self.store(true, Ordering::Release);
     }
     /// 門を開ける (側 0 が始められる)
     pub fn open(&self) {
@@ -229,18 +250,27 @@ impl WorkRace {
     fn over(&self, side: usize, dw: u64) -> bool {
         let o = 1 - side;
         let w = self.prog[side].fetch_add(dw, Ordering::AcqRel) + dw;
+        // 相手が結論を出していれば止める。`grace` (`q`) なら猶予の上限までは続ける (待っている間に相手が勝ったときも同じ。
+        // 前は待ちから戻ったところで猶予を見ずに止めていたので、そのとき待っていたスレッドだけが `Error` で止まっていた)
+        let stop_now = |me: &Self| me.won[o].load(Ordering::Acquire) && (!me.grace.load(Ordering::Acquire) || w > me.limit[side].load(Ordering::Acquire));
         if self.won[o].load(Ordering::Acquire) {
-            return true;
+            return stop_now(self);
         }
         if self.alive[o].load(Ordering::Acquire) && w > self.prog[o].load(Ordering::Acquire) {
             self.pass_to(o);
             self.wait_turn(side);
         }
-        self.won[o].load(Ordering::Acquire)
+        stop_now(self)
     }
     /// 側 `side` が終わった (`concluded` なら結論を出した)。相手に番を渡す
     pub fn finish(&self, side: usize, concluded: bool) {
         if concluded && !self.won[1 - side].load(Ordering::Acquire) {
+            if self.grace.load(Ordering::Acquire) {
+                let o = 1 - side;
+                let add = if self.grace_self.load(Ordering::Acquire) { self.prog[o].load(Ordering::Acquire) } else { self.prog[side].load(Ordering::Acquire) };
+                let lim = self.prog[o].load(Ordering::Acquire).saturating_add(add);
+                self.limit[o].store(lim, Ordering::Release);
+            }
             self.won[side].store(true, Ordering::Release);
         }
         self.alive[side].store(false, Ordering::Release);
