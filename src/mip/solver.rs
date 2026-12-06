@@ -15382,6 +15382,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if xolazy_log || ipmrc_u {
             let _ = crate::simplex::mip_lp::take_race_diag();
         }
+        // 試作 `ENOMOTO_MIP_G5SEQ_CONT` の `q` ([`crate::simplex::mip_lp::g5seq_cont_q`]): 根の LP の頂点の端数を比べるため、整数の列を渡す
+        let g5q = matches!(root_kind, Some(3) | Some(4)) && crate::simplex::mip_lp::g5seq_cont_q();
+        if g5q {
+            crate::simplex::mip_lp::set_g5q_int(Some((self.p.is_int.clone(), FEASTOL)));
+        }
         let mut root_st = if let Some(st) = self.rootlp3_solve(rootlp3.as_ref()) {
             st
         } else if let Some(st) = self.rootlp_presolve_solve(root_kind) {
@@ -15394,6 +15399,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
         } else {
             self.lp.solve(&SolveLimits { deadline: self.deadline, ..Default::default() })
         };
+        if g5q {
+            crate::simplex::mip_lp::set_g5q_int(None);
+        }
         self.rootlp3_after(root_kind, rootlp3, root_st, self.lp.total_iterations() - root_it0, t_root_lp);
         let race_d = if xolazy_log || ipmrc_u { crate::simplex::mip_lp::take_race_diag() } else { None };
         if ipmrc_u && root_st == LpStatus::Optimal {

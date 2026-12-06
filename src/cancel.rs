@@ -180,6 +180,10 @@ pub struct WorkRace {
     cv: std::sync::Condvar,
     /// 門: 立つまで側 0 は始めない ([`WorkRace::open`]。G5SEQ の上限に着いたとき)
     gate: AtomicBool,
+    /// 試作 `ENOMOTO_MIP_G5SEQ_CONT` の `q` ([`WorkRace::set_grace`]): 相手が結論を出した後も、相手が使ったのと同じ手間だけ続けてよい
+    grace: AtomicBool,
+    /// `grace` のとき、側ごとの手間の上限 (相手が結論を出した時点の自分の手間 + 相手の手間。それまでは `u64::MAX`)
+    limit: [AtomicU64; 2],
 }
 
 impl WorkRace {
@@ -192,7 +196,14 @@ impl WorkRace {
             turn: std::sync::Mutex::new(first),
             cv: std::sync::Condvar::new(),
             gate: AtomicBool::new(false),
+            grace: AtomicBool::new(false),
+            limit: [AtomicU64::new(u64::MAX), AtomicU64::new(u64::MAX)],
         })
+    }
+    /// 試作 `ENOMOTO_MIP_G5SEQ_CONT` の `q`: 先に結論を出した側があっても、負けた側を止めず、勝った側が使ったのと同じ手間だけ
+    /// 続けさせる (交互に進めるのと同じ手間の等分で、新しい値は要らない)。負けた側もその間に結論を出せば、持ち主が両方の結果を比べる
+    pub fn set_grace(&self) {
+        self.grace.store(true, Ordering::Release);
     }
     /// 門を開ける (側 0 が始められる)
     pub fn open(&self) {
@@ -230,7 +241,7 @@ impl WorkRace {
         let o = 1 - side;
         let w = self.prog[side].fetch_add(dw, Ordering::AcqRel) + dw;
         if self.won[o].load(Ordering::Acquire) {
-            return true;
+            return !self.grace.load(Ordering::Acquire) || w > self.limit[side].load(Ordering::Acquire);
         }
         if self.alive[o].load(Ordering::Acquire) && w > self.prog[o].load(Ordering::Acquire) {
             self.pass_to(o);
@@ -241,6 +252,11 @@ impl WorkRace {
     /// 側 `side` が終わった (`concluded` なら結論を出した)。相手に番を渡す
     pub fn finish(&self, side: usize, concluded: bool) {
         if concluded && !self.won[1 - side].load(Ordering::Acquire) {
+            if self.grace.load(Ordering::Acquire) {
+                let o = 1 - side;
+                let lim = self.prog[o].load(Ordering::Acquire).saturating_add(self.prog[side].load(Ordering::Acquire));
+                self.limit[o].store(lim, Ordering::Release);
+            }
             self.won[side].store(true, Ordering::Release);
         }
         self.alive[side].store(false, Ordering::Release);
