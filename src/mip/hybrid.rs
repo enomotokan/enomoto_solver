@@ -251,6 +251,20 @@ pub(super) fn lcgmem() -> bool {
     env_def!("ENOMOTO_MIP_LCGMEM", "0").is_some_and(|v| v == "1")
 }
 
+/// 試作 `ENOMOTO_MIP_ROOTLCG` (既定は切、親の依頼・利用者の承認、analysis/rootprof_20261206 の候補 1、analysis/rootlcg_20261206): LCGBANK の取り分の時計を
+/// 木に入ったときでなく求解の始め (前処理の後) から数え、根の呼び口 (根の LP の前・根の LP の後・カットのラウンドの合間・根の発見法の後) でも
+/// 木のノードの区切りと同じ勘定 ([`super::solver::Solver`] の `lcg_bank_tick`) で全体の LCG を回す。根で閉じたら下界を刈りの上限にして根の残りを飛ばす。
+/// 取り分の式は今の既定のまま
+/// 値の文字 `l`: 1 スレッドの根の LP の反復の合間にも回す ([`rootlcg_has`])
+pub(super) fn rootlcg() -> bool {
+    env_str!("ENOMOTO_MIP_ROOTLCG").is_some_and(|v| !v.is_empty() && v != "0" && v != "off")
+}
+
+/// [`rootlcg`] の値に文字 `c` があるか
+pub(super) fn rootlcg_has(c: char) -> bool {
+    rootlcg() && env_str!("ENOMOTO_MIP_ROOTLCG").is_some_and(|v| v.contains(c))
+}
+
 /// 試作 `ENOMOTO_MIP_LCGSYM` (既定オフ、親の依頼・利用者の承認、analysis/lcg_20261202 31 節): 全体の LCG (根の定義域から作る `hy_lcg`) に
 /// 対称性を入れる ([`super::lcg::Engine::set_symmetry`])。ノードの下の LCG (`LCGNODE`) では使わない。値の文字:
 /// - `l`: π (LCG が初めて決めた順の列の並び) の辞書式の約束を伝播する。約束に頼る節は印を付けて LCG の中だけで使う。
