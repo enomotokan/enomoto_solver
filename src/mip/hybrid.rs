@@ -255,7 +255,7 @@ pub(super) fn lcgmem() -> bool {
 /// 木に入ったときでなく求解の始め (前処理の後) から数え、根の呼び口 (根の LP の前・根の LP の後・カットのラウンドの合間・根の発見法の後) でも
 /// 木のノードの区切りと同じ勘定 ([`super::solver::Solver`] の `lcg_bank_tick`) で全体の LCG を回す。根で閉じたら下界を刈りの上限にして根の残りを飛ばす。
 /// 取り分の式は今の既定のまま
-/// 値の文字 `l`: 1 スレッドの根の LP の反復の合間にも回す ([`rootlcg_has`])
+/// 値の文字 `l`: 1 スレッドの根の LP の反復の合間にも回す ([`rootlcg_has`])。`t` (`l` と一緒に): LP の合間の区切りを木の窓として数えない。`s` (同): LP の合間の LCG は閉じたときだけ当たりにする (解を見つけただけでは数えない)
 pub(super) fn rootlcg() -> bool {
     env_str!("ENOMOTO_MIP_ROOTLCG").is_some_and(|v| !v.is_empty() && v != "0" && v != "off")
 }
