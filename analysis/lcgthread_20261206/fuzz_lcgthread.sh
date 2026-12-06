@@ -7,7 +7,7 @@ cd "$(dirname "$0")/../.."
 L=analysis/lcgthread_20261206/fuzz_logs; mkdir -p $L
 for k in $(env | grep -o '^ENOMOTO_[A-Z0-9_]*'); do unset "$k"; done
 run() { name=$1; shift; echo "== $name: $*"; "$@" > $L/$name.log 2>&1; echo "rc=$?"; tail -2 $L/$name.log; }
-export ENOMOTO_MIP_LCGTHREAD=1
+export ENOMOTO_MIP_LCGTHREAD=${LCGTHREAD_V:-1}  # 値は LCGTHREAD_V で変える (段 2 は ef)
 for th in 4; do
   export ENOMOTO_MIP_THREADS=$th
   echo "#### ENOMOTO_MIP_THREADS=$th"

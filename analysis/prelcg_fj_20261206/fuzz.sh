@@ -6,7 +6,8 @@ set -u
 cd "$(dirname "$0")/../.."
 export ENOMOTO_MIP_THREADS=${1:-1} ENOMOTO_MIP_PRELCG=1 ENOMOTO_MIP_PRECHAIN=ebiL
 L=analysis/prelcg_fj_20261206/fuzz_t$ENOMOTO_MIP_THREADS; mkdir -p $L
-run() { name=$1; shift; echo "== $name: $*"; "$@" > $L/$name.log 2>&1; echo "rc=$?"; tail -3 $L/$name.log; }
+# メモリの上限 8GB (PRELCG だけで止まらなくなる fuzz_slack の種 5778 (1 スレッド) で機械ごと OOM にしないため)
+run() { name=$1; shift; echo "== $name: $*"; (ulimit -v 8000000; "$@" > $L/$name.log 2>&1); echo "rc=$?"; tail -3 $L/$name.log; }
 run fuzz_tiny env ENOMOTO_MIP_REL_GAP=1e-9 python3 benchmarks/equiv2_bug_20261022/fuzz_tiny.py 400 0
 run fuzz_highs env ENOMOTO_MIP_REL_GAP=1e-9 python3 scripts/mip_fuzz_vs_highs.py 300
 run fuzz_objint python3 analysis/objint_20261112/fuzz_objint.py 1000 0
