@@ -4,7 +4,7 @@
 - clq: 含意の 2 項のカットを clique の表で束ねる (ENOMOTO_MIP_IMPLBD_CLQ=1)。
 - t0d: 根で一度も効かなかったカットの行を木の前に外す (ENOMOTO_MIP_TREE0DROP=1)。
 - clqt0d: 両方。"""
-BUILD = "0686b907b"  # 2026-12-06 の先端の src (check_default 全部一致、cargo test 463)。fuzz は 3c083e38b で回した (違いは PREMARG r の直し・LCGTBL などで、IMPLBD_CLQ・TREE0DROP の道は変わらない)
+BUILD = "6febbe593"  # 2026-12-06 の先端の src (LCGTBL の既定化の後。check_default 全部一致、cargo test 463)。fuzz は 3c083e38b で回した (違いは PREMARG r の直し・LCGTBL などで、IMPLBD_CLQ・TREE0DROP の道は変わらない)
 CANDS = {"clq": {"ENOMOTO_MIP_IMPLBD_CLQ": "1"}, "t0d": {"ENOMOTO_MIP_TREE0DROP": "1"},
          "clqt0d": {"ENOMOTO_MIP_IMPLBD_CLQ": "1", "ENOMOTO_MIP_TREE0DROP": "1"}}
 CFGS = {}
