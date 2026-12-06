@@ -140,9 +140,6 @@ thread_local! {
     /// 試作 `ENOMOTO_MIP_T1MIX` ([`Solver::t1_fj_lmip_mix`]): [`fj_lmip_mix`] を、最後の改善 (始めからは始め) からこの秒数 (時計は
     /// [`fj_lmip_mix`] と同じ) 良い解が出なければ打ち切る (0 = 使わない。並列の FJ のスレッドでは使わない)
     pub(super) static MIX_STALL: std::cell::Cell<f64> = const { std::cell::Cell::new(0.0) };
-    /// 試作 `ENOMOTO_MIP_ROOTFJ` の `p` ([`Solver::rootfj_pre`]): 解が出た後の `MIX_STALL` の窓を、最後に良くなった時刻 (始めからの秒) との
-    /// 小さい方にする (早く解が出た易しい問題では窓を待ち切らずに止め、良くなり続ける間だけ続ける。解が出るまでは `MIX_STALL` のまま)
-    pub(super) static MIX_STALL_REL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// 試作 `ENOMOTO_MIP_LSBOOST` の `g` (analysis/survey_20261202 の案 2): 主の暫定解の受け渡し箱 ((版, 解)、主が新しい暫定解を置く) と、
     /// [`fj_lmip_mix`] の問題の空間への写しの列の尺度 (FJ_P3 の問題なら x / d。`None` なら同じ空間)
     pub(super) static FJ_MAIN_INC: std::cell::RefCell<Option<MainIncBox>> = const { std::cell::RefCell::new(None) };
@@ -4398,7 +4395,6 @@ pub(super) fn fj_lmip_mix(p: &MipProblem, lo: &[f64], up: &[f64], cap: f64, seed
     let ext_all = env_def!("ENOMOTO_MIP_FJ_NOSOL_EXTEND", "2") == Some("2");
     let end_now = |b: &Option<(f64, Vec<f64>)>| if (b.is_none() || ext_all) && !main_has_incumbent() { t_ext } else { t_end };
     let stall = MIX_STALL.with(|c| c.get());
-    let stall_rel = MIX_STALL_REL.with(|c| c.get());
     let mut t_imp = 0.0f64;
     let mut stalled = false;
     // `LSBOOST` の `g`: 主の暫定解 (RENS・RINS などの解も含む全体の最良) が Local-MIP の最良より良ければ、Local-MIP をそこから続ける
@@ -4409,7 +4405,7 @@ pub(super) fn fj_lmip_mix(p: &MipProblem, lo: &[f64], up: &[f64], cap: f64, seed
     let (mixs, mut last_fj) = (mixslice_on(), None::<f64>);
     while now() < end_now(&best) && !stop.load(Ordering::Relaxed) {
         // `MIX_STALL` (`ENOMOTO_MIP_T1MIX`): 最後の改善からその秒数、良い解が出なければ打ち切る
-        if stall > 0.0 && now() - t_imp >= if stall_rel && best.is_some() { stall.min(t_imp) } else { stall } {
+        if stall > 0.0 && now() - t_imp >= stall {
             stalled = true;
             break;
         }
