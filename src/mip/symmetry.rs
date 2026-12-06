@@ -275,6 +275,170 @@ pub(super) fn refine_inc(p: &MipProblem, col: &mut [u64], row: &mut [u64], seeds
     prof_t(3, tp);
 }
 
+/// `ENOMOTO_MIP_SYMFAST` の `r` (既定、`=0` で前の形。analysis/symprof_20261206): 検出の最初の細分化を、分割の細分化
+/// (bliss・Traces と同じ、割り手のセルの待ち行列と Hopcroft の「小さい側」) で行う。
+/// - 頂点は列 0..n と行 n..n+m。初めのセルは今の色 (列と行は別のセル)。
+/// - 待ち行列から割り手のセル S を取り、S の頂点の隣 u ごとに「S への辺の係数の多重集合」のハッシュ (係数のハッシュの和) を数え、
+///   触れたセルを値で割る (触れていない頂点は値 0 の組)。割れたセルは、待ち行列に入っていれば全部の断片を、入っていなければ
+///   最大の断片を除いて待ち行列に入れる (除いた断片への多重集合は、元のセルへの多重集合から他の断片の分を引いたもので決まる)。
+/// - 待ち行列が空になったら、どのセルも全部のセルについて割れない (安定)。これは [`refine`] の不動点 (隣の色と係数の多重集合で
+///   割れなくなる、初めの色の最も粗い細分) と同じ分割。色の値はセルの番号から作り直す (値は前と違う)。
+///
+/// [`refine`] は不動点まで毎回全部の行と列を塗り直すので、区別が 1 回に 1 段しか伝わらない問題 (chromaticindex1024-7 で約 2000 回・12 秒)
+/// で回数が大きさに比例して増える。こちらは全体で非零 × log の手間
+fn refine_pt(p: &MipProblem, col: &mut [u64], row: &mut [u64]) {
+    let tr = std::time::Instant::now();
+    let (n, m) = (p.n, p.m);
+    let nv = n + m;
+    // 初めのセル: (列か行か, 色) で並べる (番号の順は決まった順にする: 色、次に頂点の番号)
+    let key0 = |v: usize| if v < n { (0u8, col[v]) } else { (1u8, row[v - n]) };
+    let mut elem: Vec<usize> = (0..nv).collect();
+    elem.sort_unstable_by_key(|&v| (key0(v), v));
+    let mut pos = vec![0usize; nv];
+    let mut cell = vec![0usize; nv];
+    // セル: 始まりと長さ
+    let mut start: Vec<usize> = Vec::new();
+    let mut len: Vec<usize> = Vec::new();
+    for (k, &v) in elem.iter().enumerate() {
+        pos[v] = k;
+        if k == 0 || key0(elem[k - 1]) != key0(v) {
+            start.push(k);
+            len.push(0);
+        }
+        let c = start.len() - 1;
+        cell[v] = c;
+        len[c] += 1;
+    }
+    let mut queue: std::collections::VecDeque<usize> = (0..start.len()).collect();
+    let mut inq = vec![true; start.len()];
+    let mut acc = vec![0u64; nv];
+    let mut touched: Vec<usize> = Vec::new();
+    let mut work = 0usize;
+    let mut steps = 0usize;
+    let wh = |a: f64| mix(0x5EED_5717_0000_0001, fbits(a)) | 1;
+    while let Some(sc) = queue.pop_front() {
+        inq[sc] = false;
+        steps += 1;
+        if steps & 1023 == 0 && super::presolve_stop() {
+            break;
+        }
+        // 割り手の頂点の隣に、辺の係数のハッシュを足す (割り手を読み終えてから割る。割る間に割り手のセルの並びが変わるため)
+        let (s0, sl) = (start[sc], len[sc]);
+        for k in s0..s0 + sl {
+            let v = elem[k];
+            let adj: &[(usize, f64)] = if v < n { &p.cols[v] } else { &p.rows[v - n] };
+            work += adj.len();
+            for &(w, a) in adj {
+                let u = if v < n { n + w } else { w };
+                if acc[u] == 0 {
+                    touched.push(u);
+                }
+                acc[u] = acc[u].wrapping_add(wh(a));
+                if acc[u] == 0 {
+                    // 和がちょうど 0 になったときは値を変えて「触れた」を保つ (多重集合のハッシュの衝突の扱い)
+                    acc[u] = 1;
+                }
+            }
+        }
+        // 触れたセルを値で割る。触れた頂点だけを (セル、値、番号) で並べ、セルの後ろに寄せる (触れていない頂点は前に残り、値 0 の断片)。
+        // セル全体を並べ替えると、大きなセルに少しだけ触れる回が続く問題で手間が 2 乗になる (neos-873061)
+        touched.sort_unstable_by_key(|&u| (cell[u], acc[u], u));
+        let mut t = 0;
+        while t < touched.len() {
+            let c = cell[touched[t]];
+            let mut te = t + 1;
+            while te < touched.len() && cell[touched[te]] == c {
+                te += 1;
+            }
+            let (c0, cl) = (start[c], len[c]);
+            let nt = te - t;
+            if nt == cl && acc[touched[t]] == acc[touched[te - 1]] {
+                // 全部触れて同じ値: 割れない
+                t = te;
+                continue;
+            }
+            // 触れた頂点を並べた順にセルの後ろへ
+            let base = c0 + cl - nt;
+            for (k, &v) in touched[t..te].iter().enumerate() {
+                let (pv, pt) = (pos[v], base + k);
+                let w = elem[pt];
+                elem.swap(pv, pt);
+                pos[w] = pv;
+                pos[v] = pt;
+            }
+            // 断片: 触れていない頂点 (あれば) と、触れた頂点の同じ値の続き
+            let mut frags: Vec<(usize, usize)> = Vec::new();
+            if nt < cl {
+                frags.push((0, cl - nt));
+            }
+            let mut k = t;
+            while k < te {
+                let mut e = k + 1;
+                while e < te && acc[touched[e]] == acc[touched[k]] {
+                    e += 1;
+                }
+                frags.push((cl - nt + (k - t), e - k));
+                k = e;
+            }
+            // 最初の断片は元のセルの番号を継ぐ。ほかは新しいセル
+            let largest = frags.iter().enumerate().max_by_key(|&(i, &(_, l))| (l, std::cmp::Reverse(i))).map(|(i, _)| i).unwrap();
+            let was_in = inq[c];
+            for (i, &(fs, fl)) in frags.iter().enumerate() {
+                let id = if i == 0 {
+                    len[c] = fl;
+                    c
+                } else {
+                    start.push(c0 + fs);
+                    len.push(fl);
+                    inq.push(false);
+                    let id = start.len() - 1;
+                    for k in c0 + fs..c0 + fs + fl {
+                        cell[elem[k]] = id;
+                    }
+                    id
+                };
+                if (was_in || i != largest) && !inq[id] {
+                    inq[id] = true;
+                    queue.push_back(id);
+                }
+            }
+            t = te;
+        }
+        for &u in &touched {
+            acc[u] = 0;
+        }
+        touched.clear();
+    }
+    // 色をセルの番号から作り直す。セルの番号は列と行を通して重ならないので、一対一の混ぜ方 (murmur3 の fmix64) で違うセルは
+    // 必ず違う値になる。[`mix`] (splitmix64 の形) で種と番号を混ぜると、種が数ビットだけ違う列と行の値が重なり ((a<<6) などの線形の部分)、
+    // 後の [`refine_inc`] が列と行の色を同じ色として数えて、細分化が変わった (chromaticindex512-7 の探りで色の数 39911 -> 39135)
+    let fmix = |x: u64| {
+        let mut z = x ^ 0x5EED_C0C0_5A17_0001;
+        z = (z ^ (z >> 33)).wrapping_mul(0xFF51_AFD7_ED55_8CCD);
+        z = (z ^ (z >> 33)).wrapping_mul(0xC4CE_B9FE_1A85_EC53);
+        z ^ (z >> 33)
+    };
+    for j in 0..n {
+        col[j] = fmix(cell[j] as u64);
+    }
+    for i in 0..m {
+        row[i] = fmix(cell[n + i] as u64);
+    }
+    add_work(work + nv);
+    LWORK.with(|c| c.set(c.get() + (work + nv) as u64));
+    REFINE_CAPPED.with(|c| {
+        let (a, b) = c.get();
+        c.set((a, b + 1));
+    });
+    RTIME.with(|c| c.set(c.get() + tr.elapsed().as_secs_f64()));
+}
+
+/// `ENOMOTO_MIP_SYMFAST` (既定 `r`、`=0`・`off` で前の形): 対称性の検出の速さの直し (analysis/symprof_20261206)。
+/// `r`: 最初の細分化を分割の細分化の形に ([`refine_pt`])
+pub(crate) fn symfast(c: char) -> bool {
+    env_def!("ENOMOTO_MIP_SYMFAST", "r").is_some_and(|v| v.contains(c))
+}
+
 /// [`refine_inc`] の 1 段: 塗り直した要素 `idx` (新しい値 `new`) のうち、分割を変えるものだけを返す。元の色のクラスの要素が全て
 /// 塗り直され、全て同じ新しい値になったなら、それはただの付け替え (分割は変わらない) なので元の値のままにする
 fn relabel_filter(idx: &[usize], new: &[u64], cur: &[u64], cnt: &std::collections::HashMap<u64, u32>) -> Vec<(usize, u64)> {
@@ -679,7 +843,38 @@ fn detect_inner(p: &MipProblem, time_cap: f64, max_tries: usize, work_end: (u64,
     let mut row: Vec<u64> = (0..p.m).map(|i| mix(fbits(p.row_lo[i]), fbits(p.row_up[i]))).collect();
     let (rw0, rl0, rt0) = (work(), log_work(), std::time::Instant::now());
     let tp = prof_now();
-    refine(p, &mut col, &mut row, refine_iters());
+    // `ENOMOTO_MIP_SYMFAST` の `r`: 分割の細分化の形 (分割は同じ)。細分化の手間を上限に数えない `HO6_SYMWORK` のときだけ (数えるときは
+    // 前の形の手間の数えのまま)
+    if symfast('r') && ho6_symwork() {
+        // 診断 `ENOMOTO_MIP_SYMFAST_CHECK`: 前の形でも細分化し、分割が同じかを比べて出す (前の形の手間は数えに入る)
+        let old = env_str!("ENOMOTO_MIP_SYMFAST_CHECK").is_some().then(|| {
+            let (mut c2, mut r2) = (col.clone(), row.clone());
+            let t = std::time::Instant::now();
+            refine(p, &mut c2, &mut r2, refine_iters());
+            (c2, r2, t.elapsed().as_secs_f64())
+        });
+        let t = std::time::Instant::now();
+        refine_pt(p, &mut col, &mut row);
+        if let Some((c2, r2, t_old)) = old {
+            // 2 つの色付けが同じ分割か: 色の対応 (新 -> 旧、旧 -> 新) が両向きで一意
+            let same = |a: &[u64], b: &[u64]| {
+                let (mut f, mut g) = (std::collections::HashMap::new(), std::collections::HashMap::new());
+                a.iter().zip(b).all(|(&x, &y)| *f.entry(x).or_insert(y) == y && *g.entry(y).or_insert(x) == x)
+            };
+            let classes = |a: &[u64]| a.iter().collect::<std::collections::HashSet<_>>().len();
+            eprintln!(
+                "MIP: symmetry: SYMFAST check: partition same {} (columns {} classes, rows {} classes; old {} / {} classes), refine old {t_old:.3}s new {:.3}s",
+                same(&col, &c2) && same(&row, &r2),
+                classes(&col),
+                classes(&row),
+                classes(&c2),
+                classes(&r2),
+                t.elapsed().as_secs_f64()
+            );
+        }
+    } else {
+        refine(p, &mut col, &mut row, refine_iters());
+    }
     prof_t(0, tp);
     let tp = prof_now();
     // 前処理の期限・止めの合図で止めたら「対称性なし」(変化なし)。細分化の時間は時間の上限に数えない (下の HO6_SYMWORK) ので、期限の直前に
