@@ -250,3 +250,13 @@
   - efi も guard で中立 (1.008、区間が 1 をまたぐ)。閉じる型の得 (9 問で 0.505) は ef と同じに保った。
   - `i` の効き目は、guard では見分けられない大きさ。閉じる型では少し速い (chromaticindex512-7)。
 - 既定は切のまま。efi を既定にするかは親 (HEAD5) と利用者の判断に回す。
+
+## 9. 既定にする (`ENOMOTO_MIP_LCGTHREAD` の既定 `efi`、`=0`・`off` で前の形。親の依頼・利用者の承認)
+
+- `val()` を `env_def!` (付けていなければ `efi`、`0`・`off` で切) にした。
+- Linux 以外 (macOS・Windows) や `/proc` が読めないとき:
+  - `idle_core` は `/proc/self/task` が読めなければ「空きあり」を返す。このため `ef` と同じ動きになる。
+  - `std::fs` だけで書いていて、cfg で分けていない。Linux 以外の target はこの環境に入っていないので、そちら向けのコンパイルは試していない。
+- 1T は使わない (`lcgt_active` が threads > 1)。check_default は 6 問とも基準と一致した。
+- fuzz_default.sh: 既定のままで 11 本を 1T・4T・4T のメモリ上限 3 億バイトで回す。結果は fuzz_default.out。
+- 記録: docs/improvement_history.md の 2026-12-06 の項。
