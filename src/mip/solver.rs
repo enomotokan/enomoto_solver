@@ -2068,6 +2068,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     /// 同じ試作: 木に渡した cube の数 (番号の元) と、LCG が刈って取り除いた広さ Σ 2^−深さ、cube を渡した回の数
     ln_cubes: u32,
     ln_removed: f64,
+    /// 試作 `ENOMOTO_MIP_LCGLITE` ([`super::hybrid::lcglite`]): 呼んだ回・成果の数え・手間の物差し
+    ll: LcgLite,
     /// 診断用 (`ENOMOTO_MIP_PROOF_VERIFY`): 直前の刈り込みが、同じ呼び出しの中の証明による締め付け (整数の丸めを含む) の後に
     /// 起きたか (LP の値が打ち切り値未満でも正しい刈り込みでありうる)。
     proof_prune_after_tighten: bool,
@@ -8411,6 +8413,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         ln_spent: std::collections::HashMap::new(),
         ln_cubes: 0,
         ln_removed: 0.0,
+        ll: LcgLite::default(),
         proof_prune_after_tighten: false,
         proof_verify_stats: [0; 4],
         proof_tightenings: 0,
@@ -14681,11 +14684,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 試作 `ENOMOTO_MIP_LCG1` の `k`: 再スタート前のリテラルの衝突 (この問題の空間へ写したもの)
         if let Some(lits) = if self.params.submip { None } else { super::RESTART_LITS.with(|s| s.borrow_mut().take()) } {
             let mut n = 0usize;
+            self.lit_conflicts.mark_carry = true;
             for c in &lits {
                 if c.iter().all(|&(j, _, _)| j < self.p.n) && self.lit_conflicts.add(c, false) {
                     n += 1;
                 }
             }
+            self.lit_conflicts.mark_carry = false;
             if self.params.verbose {
                 eprintln!("MIP: LCG1 k: {n} of {} literal conflicts from before the restart added", lits.len());
             }
@@ -15391,6 +15396,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if xolazy_log || ipmrc_u {
             let _ = crate::simplex::mip_lp::take_race_diag();
         }
+        // 試作 `ENOMOTO_MIP_G5SEQ_CONT` の `q` ([`crate::simplex::mip_lp::g5seq_cont_q`]): 根の LP の頂点の端数を比べるため、整数の列を渡す
+        let g5q = matches!(root_kind, Some(3) | Some(4)) && crate::simplex::mip_lp::g5seq_cont_q();
+        if g5q {
+            crate::simplex::mip_lp::set_g5q_int(Some((self.p.is_int.clone(), FEASTOL)));
+        }
         let mut root_st = if let Some(st) = self.rootlp3_solve(rootlp3.as_ref()) {
             st
         } else if let Some(st) = self.rootlp_presolve_solve(root_kind) {
@@ -15411,6 +15421,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
         } else {
             self.lp.solve(&SolveLimits { deadline: self.deadline, ..Default::default() })
         };
+        if g5q {
+            crate::simplex::mip_lp::set_g5q_int(None);
+        }
         self.rootlp3_after(root_kind, rootlp3, root_st, self.lp.total_iterations() - root_it0, t_root_lp);
         let race_d = if xolazy_log || ipmrc_u { crate::simplex::mip_lp::take_race_diag() } else { None };
         if ipmrc_u && root_st == LpStatus::Optimal {
@@ -19191,6 +19204,19 @@ impl<'a, L: MipLp> Solver<'a, L> {
             } else {
                 prop_ok
             };
+            // 試作 `ENOMOTO_MIP_LCGLITE` ([`super::hybrid::lcglite`]): 伝播の後・LP の前に、ノードの下の LCG を軽く回す。刈れたら LP を省く
+            let prop_ok = if prop_ok && super::hybrid::lcglite('*') && node.depth > 0 && self.hy_metrics_on() && !self.params.submip && !proof_only() && !self.dom.root_dead && !self.time_up() {
+                if self.lcglite_tick(&node, plunge_depth > 0) {
+                    if rp_stage.is_empty() {
+                        rp_stage = "p_lcg";
+                    }
+                    false
+                } else {
+                    true
+                }
+            } else {
+                prop_ok
+            };
             if !prop_ok {
                 if replay.is_some() {
                     self.rp_log(&node, rp_stage, f64::NAN, f64::NAN, -1, &mut rp_stats);
@@ -19558,6 +19584,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 xp("nl_post");
                 self.node_lp_secs += t_lp.elapsed().as_secs_f64();
                 self.node_lp_ticks += crate::ticks::total() - tk_lp;
+                self.ll.cur_lp_tk += crate::ticks::total() - tk_lp;
                 if let Some(t) = node_cut_resolve.take() {
                     self.node_cut_secs += t.elapsed().as_secs_f64();
                     self.node_cut_ticks += crate::ticks::total() - nc_res_tk;
@@ -24183,7 +24210,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
             eng: super::lcg::Engine,
             logic: Option<super::logic::LogicView>,
             bank: super::hybrid::LcgBank,
-            sols: Vec<Vec<f64>>,
+            // 見つけた解のうち最良の 1 本だけ持つ (良くなる解を全部ためると、mzzv42z では 14 万本 × 7720 列になった)
+            sol: Option<Vec<f64>>,
+            n_sol: u64,
             learned: Vec<Vec<super::conflict_pool::Lit>>,
             best: f64,
             closed: bool,
@@ -24192,7 +24221,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
         struct H<'a> {
             p: &'a MipProblem,
             best: &'a mut f64,
-            sols: &'a mut Vec<Vec<f64>>,
+            sol: &'a mut Option<Vec<f64>>,
+            n_sol: &'a mut u64,
         }
         impl super::lcg::Host for H<'_> {
             fn limit(&self) -> f64 {
@@ -24200,10 +24230,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             fn on_solution(&mut self, x: &[f64]) {
                 let z = self.p.objective(x) - self.p.offset;
+                *self.n_sol += 1;
                 if z < *self.best {
                     *self.best = z;
+                    *self.sol = Some(x.to_vec());
                 }
-                self.sols.push(x.to_vec());
             }
             fn leaf(&mut self, d: &super::domain::Domain) -> super::lcg::Leaf {
                 // 連続列のない葉は整数列の値だけで決まる
@@ -24216,7 +24247,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
         }
         let bank = self.lcgb.clone().unwrap();
-        let st = Rc::new(RefCell::new(St { eng, logic, bank, sols: Vec::new(), learned: Vec::new(), best: limit0, closed: false, calls: 0 }));
+        let st = Rc::new(RefCell::new(St { eng, logic, bank, sol: None, n_sol: 0, learned: Vec::new(), best: limit0, closed: false, calls: 0 }));
         let halt = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let (st2, halt2) = (st.clone(), halt.clone());
         let (start, deadline) = (self.start, self.deadline);
@@ -24248,7 +24279,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             let t0 = Instant::now();
             let first = g.bank.lcg.n == 0.0;
-            let St { eng, logic, sols, learned, best, .. } = &mut *g;
+            let St { eng, logic, sol, n_sol, learned, best, .. } = &mut *g;
             let mut closed = false;
             let mut found = false;
             loop {
@@ -24257,10 +24288,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     break;
                 }
                 let dl = Instant::now() + Duration::from_secs_f64(left2.clamp(0.0, 1e9));
-                let n0 = sols.len();
-                let mut h = H { p: &pc, best, sols };
+                let n0 = *n_sol;
+                let mut h = H { p: &pc, best, sol, n_sol };
                 let (_, out) = eng.solve_under(&pc, logic.as_mut(), &super::lcg::Params { budget_ticks: f64::INFINITY, deadline: Some(deadline.map_or(dl, |d| d.min(dl))), max_len, obj: &obj, phase: Vec::new(), stop: None, max_restarts: 1 }, &mut h, &[]);
-                found |= sols.len() > n0;
+                found |= *n_sol > n0;
                 learned.extend(out.learned);
                 learned.extend(out.learned_img);
                 if out.end == super::lcg::End::Closed {
@@ -24297,9 +24328,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let st = Rc::try_unwrap(st).ok().expect("ROOTLCG state still shared").into_inner();
         self.hy_lcg = Some(st.eng);
         self.logic = st.logic;
-        let (n_sol, n_cl, calls, closed) = (st.sols.len(), st.learned.len(), st.calls, st.closed);
+        let (n_sol, n_cl, calls, closed) = (st.n_sol, st.learned.len(), st.calls, st.closed);
         self.lcgb = Some(st.bank);
-        for x in st.sols {
+        if let Some(x) = st.sol {
             self.heur_label = "ROOTLCG";
             let _ = self.try_incumbent(x);
             self.heur_label = "";
@@ -24343,13 +24374,27 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let fix_c = lcgbank_fix('c');
         // `w`・`t`: 守りの試作 (既定に含めない、33 節)
         let (fix_w, fix_t) = (lcgbank_fix('w'), lcgbank_fix('t'));
-        let w_open = if fix_c || fix_w { self.lcg_open_weight(depth) } else { 0.0 };
+        // `LCGBANK` の `e` (試作、35 節): 成果で配る
+        let eff = lcgbank('e');
+        let w_open = if fix_c || fix_w || eff { self.lcg_open_weight(depth) } else { 0.0 };
+        // `k`: (b) を LCG の節が矛盾を示した (ノード・試しを刈った) 区切りだけにする (締めだけの区切りは数えない)
+        let lcg_cnt = self.lit_conflicts.lcg_stats[0] + if lcgbank('k') { 0 } else { self.lit_conflicts.lcg_stats[1] };
+        if eff {
+            if let Some(b) = self.lcgb.as_mut() {
+                // (b): 前の区切りからの開いた重みの減りの間に LCG の節が効いていれば LCG の成果
+                if w_open < b.e_prev_w && lcg_cnt > b.e_cnt {
+                    b.e_bwin += b.e_prev_w - w_open;
+                }
+                b.e_prev_w = w_open;
+                b.e_cnt = lcg_cnt;
+            }
+        }
         if self.lcgb.is_none() {
             let sig = self.global_sig();
             let p0 = super::hybrid::p0(self.p);
             // 試作 `ROOTLCG`: 取り分の時計を求解の始め (前処理の後、`self.start`) から数える。始めの 1 回で止めずに続ける
             let t0 = if super::hybrid::rootlcg() { 0.0 } else { now };
-            self.lcgb = Some(super::hybrid::LcgBank { t0, last_imp: t0, z, lb, win_z: z, win_lb: lb, win_sig: sig, win_w: w_open, p0, win_t: t0, ..Default::default() });
+            self.lcgb = Some(super::hybrid::LcgBank { t0, last_imp: t0, z, lb, win_z: z, win_lb: lb, win_sig: sig, win_w: w_open, p0, win_t: t0, e_prev_w: w_open, e_cnt: lcg_cnt, e_weff: w_open, ..Default::default() });
             if !super::hybrid::rootlcg() {
                 return false;
             }
@@ -24392,6 +24437,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let w = b.ratio();
         // `ENOMOTO_MIP_LCGBANK_FIX` の `a`: 取り分 q × w を 1 までに
         let share = if lcgbank_fix('a') { (q * w).min(1.0) } else { q * w };
+        // `e`: 効率の比 (事前は `q` なら q、なければ 1/2)
+        let share = if eff { b.eff_share(if lcgbank('q') { q.min(1.0) } else { 0.5 }) } else { share };
         let left = share * el - b.spent;
         if left <= 0.0 || left < b.last_used {
             return false;
@@ -24406,9 +24453,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
             return false;
         }
         // `w`: 直前の木の窓で減った開いた重みの速さと、LCG の前に閉じたと分かるノードの重み
+        let tree_secs = now - b.win_t;
         let tree_rate = if fix_w { (b.win_w - w_open).max(0.0) / (now - b.win_t).max(f64::MIN_POSITIVE) } else { 0.0 };
         let closed0 = match node {
-            Some(nd) if fix_w => self.lcg_closed_weight(nd),
+            Some(nd) if fix_w || eff => self.lcg_closed_weight(nd),
             _ => 0.0,
         };
         // 木の窓 (前の LCG の 1 回の後から今まで) の当たり: 暫定解か下界が良くなったか、大域的な境界が締まった
@@ -24417,7 +24465,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let tree_hit = z != b.win_z || lb > b.win_lb || sig0 != b.win_sig || (fix_c && w_open < b.win_w);
         let mut pruned = false;
         let (used, hit) = if let Some(node) = node.filter(|_| super::hybrid::lcgnode('n') || super::hybrid::lcgnode('b')) {
-            let (u1, h1, pr) = self.lcg_node_run(secs, node, plunge);
+            let (u1, h1, pr) = self.lcg_node_run(secs, f64::INFINITY, node, plunge);
             pruned = pr;
             // `b`: 決着 (刈った・解) で早く終わったら、残りの秒を根からの探索役の続きに回す
             let rest = secs - u1;
@@ -24439,10 +24487,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let sig1 = self.global_sig();
         let hit = hit || sig1 != sig0;
         // `w`: 当たりでも、閉じた重みの増えが木の窓の速さに届かなければ当たりにしない
-        let dw = match node {
-            Some(nd) if fix_w => self.lcg_closed_weight(nd) - closed0,
+        let closed1 = match node {
+            Some(nd) if fix_w || eff => self.lcg_closed_weight(nd),
             _ => 0.0,
         };
+        let dw = if fix_w { closed1 - closed0 } else { 0.0 };
         let hit = if fix_w { hit && dw > 0.0 && dw / used.max(f64::MIN_POSITIVE) >= tree_rate } else { hit };
         let z2 = self.incumbent.as_ref().map(|(z, _)| *z);
         let lb2 = self.global_lower_bound();
@@ -24462,9 +24511,31 @@ impl<'a, L: MipLp> Solver<'a, L> {
         b.win_lb = lb2;
         b.win_sig = sig1;
         let _ = b;
-        if fix_c || fix_w {
+        if fix_c || fix_w || eff {
             let w1 = self.lcg_open_weight(depth);
             self.lcgb.as_mut().unwrap().win_w = w1;
+            if eff {
+                let cnt1 = self.lit_conflicts.lcg_stats[0] + if lcgbank('k') { 0 } else { self.lit_conflicts.lcg_stats[1] };
+                let b = self.lcgb.as_mut().unwrap();
+                // 木の窓: 前の LCG の後から今の LCG の前までの実質の残りの減り。そのうち (b) を LCG に
+                let weff0 = w_open - closed0;
+                let tree_dp = (b.e_weff - weff0).max(0.0);
+                let bpart = b.e_bwin.min(tree_dp);
+                // (a): LCG の 1 回の前後の実質の残りの減り
+                let weff1 = w1 - closed1;
+                let a = (weff0 - weff1).max(0.0);
+                b.e_pt += tree_dp - bpart;
+                b.e_pl += a + bpart;
+                b.e_a += a;
+                b.e_b += bpart;
+                b.e_tl += used;
+                b.e_tt += tree_secs;
+                b.e_n += 1.0;
+                b.e_weff = weff1;
+                b.e_bwin = 0.0;
+                b.e_prev_w = w1;
+                b.e_cnt = cnt1;
+            }
         }
         let b = self.lcgb.as_ref().unwrap();
         if super::hybrid::lcgshare_diag() && !self.params.submip && self.pool_tid == 0 {
@@ -24487,6 +24558,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 b.tree.n,
                 b.spent
             );
+            if eff {
+                eprintln!(
+                    "MIP: LCGBANK eff: share {:.4} LCG progress {:.4e} (a {:.4e} b {:.4e}) in {:.1}s, tree {:.4e} in {:.1}s, open {w_open:.4e}",
+                    b.eff_share(if lcgbank('q') { q.min(1.0) } else { 0.5 }),
+                    b.e_pl, b.e_a, b.e_b, b.e_tl, b.e_pt, b.e_tt
+                );
+            }
         }
         pruned
     }
@@ -24551,12 +24629,75 @@ impl<'a, L: MipLp> Solver<'a, L> {
         (fi, ni, fa, (alt > 0.0).then(|| al / alt), (att > 0.0).then(|| at / att))
     }
 
+    /// 試作 `ENOMOTO_MIP_LCGLITE` ([`super::hybrid::lcglite`]): 今のノード (伝播の後・LP の前) の下で LCG を軽く回す。戻り値はノードを刈ったか
+    /// (刈ったら LP を省く)。1 回の手間 (ticks) は、このスレッドの直前のノードの LP の手間 × 成果の割合 (当たった回 + 1) / (呼んだ回 + 2)。
+    /// 当たりの数え方は [`Self::lcglite_hit`] にまとめる (按分の形に乗せ替えるときはそこを替える)
+    fn lcglite_tick(&mut self, node: &OpenNode, plunge: bool) -> bool {
+        // 手間の物差し: 前のノードで積んだ LP の手間があれば、それを直前のノードの LP の手間にする
+        if self.ll.cur_lp_tk > 0.0 {
+            self.ll.last_lp_tk = self.ll.cur_lp_tk;
+            self.ll.cur_lp_tk = 0.0;
+        }
+        let lp_tk = self.ll.last_lp_tk;
+        if lp_tk <= 0.0 {
+            return false;
+        }
+        // 前の回の当たりの決着 (学んだ節が、前の回の後から今までに木で効いたか)
+        let used_now = self.lit_conflicts.node_stats[1];
+        if self.ll.pend {
+            self.ll.pend = false;
+            if self.lcglite_hit(false, false, used_now > self.ll.used_prev) {
+                self.ll.credit += 1;
+            }
+        }
+        let r = (self.ll.credit as f64 + 1.0) / (self.ll.calls as f64 + 2.0);
+        let budget = r * lp_tk;
+        let z0 = self.incumbent.as_ref().map(|(z, _)| *z);
+        let tk0 = crate::ticks::total();
+        let t0 = Instant::now();
+        let n0 = self.lit_conflicts.node_stats[0];
+        self.lit_conflicts.mark_node = true;
+        let secs = self.secs_left();
+        let (_, _, pruned) = self.lcg_node_run(secs, budget, node, plunge);
+        self.lit_conflicts.mark_node = false;
+        let tk = crate::ticks::total() - tk0;
+        let s = t0.elapsed().as_secs_f64();
+        self.ll.calls += 1;
+        self.ll.ticks += tk;
+        self.ll.secs += s;
+        let sol = self.incumbent.as_ref().map(|(z, _)| *z) != z0;
+        self.ll.pruned += u64::from(pruned);
+        self.ll.sols += u64::from(sol);
+        if self.lcglite_hit(pruned, sol, false) {
+            self.ll.credit += 1;
+        } else {
+            self.ll.pend = true;
+            self.ll.used_prev = self.lit_conflicts.node_stats[1];
+        }
+        if super::hybrid::lcglite('l') && self.params.verbose {
+            eprintln!(
+                "MIP: LCGLITE: node {} depth {} plunge {} lp ticks {:.3e} share {r:.4} budget {budget:.3e} used {tk:.3e} ({s:.4}s) -> pruned {pruned} solution {sol}, clauses passed {}",
+                self.nodes,
+                node.depth,
+                plunge as u8,
+                lp_tk,
+                self.lit_conflicts.node_stats[0] - n0
+            );
+        }
+        pruned
+    }
+
+    /// 試作 `LCGLITE` の 1 回の当たり: 刈れた・暫定解が良くなった・学んだ節が次の回までに木で効いた (矛盾・締め付け) のどれか
+    fn lcglite_hit(&self, pruned: bool, sol: bool, clause_used: bool) -> bool {
+        pruned || sol || clause_used
+    }
+
     /// 試作 `LCGNODE`: 持ち続ける LCG の探索役を、今のノードの下 (整数列の境界のうち大域の境界より締まったものを仮定) で `secs` 秒まで回す。
     /// 戻り値は (使った秒, 当たり, ノードを刈ったか)。当たりは刈った・暫定解が良くなった。
     /// - 仮定の下で矛盾 (`Under::Unsat`) なら、ノードには (頼った打ち切り値より良い) 解がないので刈る。core が空なら木全体を閉じる (`root_dead`)。
     /// - 連続列の境界は仮定にしない (緩めるだけなので、矛盾ならノードも矛盾。解は元の問題の解)。
     /// - 探索役の始めの定義域は根の定義域 (大域の境界より緩いことがある) なので、仮定は今の大域の境界との差で十分 (緩めた問題で矛盾ならノードも矛盾)
-    fn lcg_node_run(&mut self, secs: f64, node: &OpenNode, plunge: bool) -> (f64, bool, bool) {
+    fn lcg_node_run(&mut self, secs: f64, ticks: f64, node: &OpenNode, plunge: bool) -> (f64, bool, bool) {
         let (depth, ch, node_lb) = (node.depth, &node.changes[..], node.lower_bound);
         let t0 = Instant::now();
         let p = self.p;
@@ -24594,11 +24735,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
             eng.set_phase(p, &x);
         }
         let n_learn0 = self.lit_conflicts.lcg_stats[2];
-        let (under, out) = self.lcg_engine_run_under(&mut eng, f64::INFINITY, secs, u64::MAX, &assum);
+        let (under, out) = self.lcg_engine_run_under(&mut eng, ticks, secs, u64::MAX, &assum);
         let z2 = self.incumbent.as_ref().map(|(z, _)| *z);
         self.hy_lcg_node_z = z2;
         // ノードの中だけで正しい節を足した回: 矛盾 (刈り)・締め付けはそれに頼りうるので使わず、探索役も捨てる (次は根から作り直す)
         let tainted = eng.is_tainted();
+        self.ll.tainted += u64::from(tainted);
         let snap = if tainted { None } else { eng.take_under_bounds() };
         if !tainted {
             self.hy_lcg_node = Some(eng);
@@ -24663,8 +24805,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         // このノードの下で使った秒 (祖先の分を足して、診断と手間の見込みに使う)
         let used_now = t0.elapsed().as_secs_f64();
-        let key = ch.iter().fold(LN_SEED, ln_mix);
-        *self.ln_spent.entry(key).or_insert(0.0) += used_now;
+        if super::hybrid::lcgnode('*') {
+            let key = ch.iter().fold(LN_SEED, ln_mix);
+            *self.ln_spent.entry(key).or_insert(0.0) += used_now;
+        }
         if pruned && self.dbg_on {
             let c = self.dbg_contains();
             self.dbg_lost("LCGNODE: node pruned by the LCG under the node bounds", c);
@@ -33077,7 +33221,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 if super::lit_vs_bounds(newp.col_lo[j], newp.col_up[j], newp.is_int[j], u, v)? { Ok(None) } else { Ok(Some((j, u, v))) }
             });
             if self.params.verbose {
-                eprintln!("MIP: LCG1 k: literal conflicts carried to the restart: {n1} of {n0}");
+                let cs = self.lit_conflicts.carry_stats;
+                eprintln!("MIP: LCG1 k: literal conflicts carried to the restart: {n1} of {n0} (of those carried into this solve: added {}, used {})", cs[0], cs[1]);
             }
         }
         // 暫定解を引き継ぐ (新しい問題は列が同じ)
@@ -37615,6 +37760,14 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 "MIP: LCGBANK leaves: infeasible {} objlim {}; this thread infeasible {} with objective reasoning used {} / failed by it {}",
                 self.pc.infeasible_leaves, self.pc.objlim_leaves, self.hy_inf_local, self.hy_inf_obj_loose, self.hy_inf_obj_strict
             );
+            if super::hybrid::lcglite('*') {
+                // 試作 `LCGLITE`: 呼んだ・当たった・刈った (LP を省いた)・解・汚れの回、LCG の秒と手間、渡した節と木で効いた節
+                let l = &self.ll;
+                eprintln!(
+                    "MIP: LCGLITE totals: calls {} hits {} pruned (LP skipped) {} solutions {} tainted {} lcg {:.2}s ({:.3e} ticks), clauses passed {} used in the tree {}",
+                    l.calls, l.credit, l.pruned, l.sols, l.tainted, l.secs, l.ticks, self.lit_conflicts.node_stats[0], self.lit_conflicts.node_stats[1]
+                );
+            }
             if super::hybrid::lcgnode('*') {
                 // 試作 `LCGNODE`: 呼んだ・刈った・解・木全体を閉じた・cube の数と、LCG が刈って取り除いた広さ Σ 2^−深さ
                 eprintln!(
@@ -38269,6 +38422,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 eprintln!("MIP: strong branching: tightened {} general integer bounds by convexity (ENOMOTO_MIP_SB_TIGHTEN)", self.sb_tighten_count);
             }
             eprintln!("MIP: literal conflicts: added {}, in pool {} (aged out {}), pruned {} nodes, tightened {} bounds", self.lit_stats[0], self.lit_conflicts.len(), self.lit_conflicts.removed, self.lit_stats[1], self.lit_stats[2]);
+            if super::lcg1('k') {
+                let cs = self.lit_conflicts.carry_stats;
+                eprintln!("MIP: LCG1 k: conflicts carried from before the restart: added {}, used (pruned or tightened at least once) {}", cs[0], cs[1]);
+            }
             if proof_cmir() {
                 eprintln!("MIP: proof CMIR cuts: tried {}, added {}, entered the cut pool {}", self.proof_cmir_stats[0], self.proof_cmir_stats[1], self.proof_cmir_stats[2]);
             }
@@ -39233,6 +39390,27 @@ fn sbad_u(k: u64, salt: u64) -> f64 {
     h = (h ^ (h >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
     h ^= h >> 31;
     (h >> 11) as f64 / (1u64 << 53) as f64
+}
+
+/// 試作 `ENOMOTO_MIP_LCGLITE` ([`super::hybrid::lcglite`]) の数え (このスレッドの分)
+#[derive(Default)]
+struct LcgLite {
+    /// 呼んだ回・当たった回 (刈れた・解・学んだ節が木で効いた)・刈れた回 (LP を省いた)・解が良くなった回
+    calls: u64,
+    credit: u64,
+    pruned: u64,
+    sols: u64,
+    /// 汚れで結果を使わなかった回
+    tainted: u64,
+    /// LCG に使った手間 (ticks)・秒
+    ticks: f64,
+    secs: f64,
+    /// 手間の物差し: 直前に LP を解いたノードの LP の手間 (ticks) と、今のノードで積んでいる分
+    last_lp_tk: f64,
+    cur_lp_tk: f64,
+    /// 前の回の当たりがまだ決まっていない (刈れず解もなく、学んだ節が後で木で効くかを次の回で見る) か、その時の効いた本数
+    pend: bool,
+    used_prev: u64,
 }
 
 /// 試作 `ENOMOTO_MIP_LCGNODE` の祖先の指紋の始め (根)
