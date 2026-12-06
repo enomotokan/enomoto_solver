@@ -24116,7 +24116,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // `LCGBANK` の `e` (試作、35 節): 成果で配る
         let eff = lcgbank('e');
         let w_open = if fix_c || fix_w || eff { self.lcg_open_weight(depth) } else { 0.0 };
-        let lcg_cnt = self.lit_conflicts.lcg_stats[0] + self.lit_conflicts.lcg_stats[1];
+        // `k`: (b) を LCG の節が矛盾を示した (ノード・試しを刈った) 区切りだけにする (締めだけの区切りは数えない)
+        let lcg_cnt = self.lit_conflicts.lcg_stats[0] + if lcgbank('k') { 0 } else { self.lit_conflicts.lcg_stats[1] };
         if eff {
             if let Some(b) = self.lcgb.as_mut() {
                 // (b): 前の区切りからの開いた重みの減りの間に LCG の節が効いていれば LCG の成果
@@ -24242,7 +24243,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let w1 = self.lcg_open_weight(depth);
             self.lcgb.as_mut().unwrap().win_w = w1;
             if eff {
-                let cnt1 = self.lit_conflicts.lcg_stats[0] + self.lit_conflicts.lcg_stats[1];
+                let cnt1 = self.lit_conflicts.lcg_stats[0] + if lcgbank('k') { 0 } else { self.lit_conflicts.lcg_stats[1] };
                 let b = self.lcgb.as_mut().unwrap();
                 // 木の窓: 前の LCG の後から今の LCG の前までの実質の残りの減り。そのうち (b) を LCG に
                 let weff0 = w_open - closed0;
