@@ -184,6 +184,11 @@ pub struct LitConflictPool {
     /// (数えるためだけ。`mark_img` と同じ形)。枠ごとに 0 = 印なし、1 = 未使用、2 = 使われた。`node_stats` は [入れた数, 一度でも矛盾・締め付けに使われた本数]
     pub mark_node: bool,
     node_slot: Vec<u8>,
+    /// 試作 `ENOMOTO_MIP_LCG1` の `k` の診断 (analysis/rootlcg_20261206): 真の間に [`Self::add`] した衝突に「再スタートの前から持ち越した」印を付ける
+    /// (数えるためだけ、`mark_img` と同じ形)。`carry_stats` は [入れた数, 一度でも矛盾・締め付けに使われた本数]
+    pub mark_carry: bool,
+    carry_slot: Vec<u8>,
+    pub carry_stats: [u64; 2],
     pub node_stats: [u64; 2],
     /// 試作 `ENOMOTO_MIP_LCGX` の `c`: 枠ごとの、前の [`Self::reduce_rank`] から矛盾・締め付けに使われた回数 (節の活動度)
     uses: Vec<u32>,
@@ -261,6 +266,9 @@ impl LitConflictPool {
             img_slot: Vec::new(),
             mark_node: false,
             node_slot: Vec::new(),
+            mark_carry: false,
+            carry_slot: Vec::new(),
+            carry_stats: [0; 2],
             node_stats: [0; 2],
             img_stats: [0; 2],
             uses: Vec::new(),
@@ -651,6 +659,11 @@ impl LitConflictPool {
         }
         self.node_slot[slot] = u8::from(self.mark_node);
         self.node_stats[0] += u64::from(self.mark_node);
+        if self.carry_slot.len() < self.slots.len() {
+            self.carry_slot.resize(self.slots.len(), 0);
+        }
+        self.carry_slot[slot] = u8::from(self.mark_carry);
+        self.carry_stats[0] += u64::from(self.mark_carry);
         if self.uses.len() < self.slots.len() {
             self.uses.resize(self.slots.len(), 0);
         }
@@ -862,7 +875,7 @@ impl LitConflictPool {
                         self.stats[org][1] += 1;
                         if self.dive_slot.get(s).copied().unwrap_or(false) { self.dive_stats[0] += 1; dng_add(5, 1); }
                         if self.lcg_slot.get(s).copied().unwrap_or(false) { self.lcg_stats[0] += 1; if !self.lcg_used.get(s).copied().unwrap_or(true) { self.lcg_used[s] = true; self.lcg_used_n += 1; } }
-                    if self.img_slot.get(s) == Some(&1) { self.img_slot[s] = 2; self.img_stats[1] += 1; } if self.node_slot.get(s) == Some(&1) { self.node_slot[s] = 2; self.node_stats[1] += 1; }
+                    if self.img_slot.get(s) == Some(&1) { self.img_slot[s] = 2; self.img_stats[1] += 1; } if self.node_slot.get(s) == Some(&1) { self.node_slot[s] = 2; self.node_stats[1] += 1; } if self.carry_slot.get(s) == Some(&1) { self.carry_slot[s] = 2; self.carry_stats[1] += 1; }
                         if let Some(u) = self.uses.get_mut(s) { *u += 1; }
                         if self.unshared[s] {
                             self.unshared[s] = false;
@@ -909,7 +922,7 @@ impl LitConflictPool {
                     self.stats[org][2] += 1;
                     if self.dive_slot.get(s).copied().unwrap_or(false) { self.dive_stats[1] += 1; dng_add(6, 1); }
                     if self.lcg_slot.get(s).copied().unwrap_or(false) { self.lcg_stats[1] += 1; if !self.lcg_used.get(s).copied().unwrap_or(true) { self.lcg_used[s] = true; self.lcg_used_n += 1; } }
-                    if self.img_slot.get(s) == Some(&1) { self.img_slot[s] = 2; self.img_stats[1] += 1; } if self.node_slot.get(s) == Some(&1) { self.node_slot[s] = 2; self.node_stats[1] += 1; }
+                    if self.img_slot.get(s) == Some(&1) { self.img_slot[s] = 2; self.img_stats[1] += 1; } if self.node_slot.get(s) == Some(&1) { self.node_slot[s] = 2; self.node_stats[1] += 1; } if self.carry_slot.get(s) == Some(&1) { self.carry_slot[s] = 2; self.carry_stats[1] += 1; }
                     if let Some(u) = self.uses.get_mut(s) { *u += 1; }
                     if self.unshared[s] {
                         self.unshared[s] = false;
@@ -926,7 +939,7 @@ impl LitConflictPool {
                     self.stats[org][1] += 1;
                         if self.dive_slot.get(s).copied().unwrap_or(false) { self.dive_stats[0] += 1; dng_add(5, 1); }
                         if self.lcg_slot.get(s).copied().unwrap_or(false) { self.lcg_stats[0] += 1; if !self.lcg_used.get(s).copied().unwrap_or(true) { self.lcg_used[s] = true; self.lcg_used_n += 1; } }
-                    if self.img_slot.get(s) == Some(&1) { self.img_slot[s] = 2; self.img_stats[1] += 1; } if self.node_slot.get(s) == Some(&1) { self.node_slot[s] = 2; self.node_stats[1] += 1; }
+                    if self.img_slot.get(s) == Some(&1) { self.img_slot[s] = 2; self.img_stats[1] += 1; } if self.node_slot.get(s) == Some(&1) { self.node_slot[s] = 2; self.node_stats[1] += 1; } if self.carry_slot.get(s) == Some(&1) { self.carry_slot[s] = 2; self.carry_stats[1] += 1; }
                         if let Some(u) = self.uses.get_mut(s) { *u += 1; }
                     return Err(());
                 }
@@ -1039,7 +1052,7 @@ impl LitConflictPool {
                             self.stats[org][1] += 1;
                         if self.dive_slot.get(s).copied().unwrap_or(false) { self.dive_stats[0] += 1; dng_add(5, 1); }
                         if self.lcg_slot.get(s).copied().unwrap_or(false) { self.lcg_stats[0] += 1; if !self.lcg_used.get(s).copied().unwrap_or(true) { self.lcg_used[s] = true; self.lcg_used_n += 1; } }
-                    if self.img_slot.get(s) == Some(&1) { self.img_slot[s] = 2; self.img_stats[1] += 1; } if self.node_slot.get(s) == Some(&1) { self.node_slot[s] = 2; self.node_stats[1] += 1; }
+                    if self.img_slot.get(s) == Some(&1) { self.img_slot[s] = 2; self.img_stats[1] += 1; } if self.node_slot.get(s) == Some(&1) { self.node_slot[s] = 2; self.node_stats[1] += 1; } if self.carry_slot.get(s) == Some(&1) { self.carry_slot[s] = 2; self.carry_stats[1] += 1; }
                         if let Some(u) = self.uses.get_mut(s) { *u += 1; }
                             if self.unshared[s] {
                                 self.unshared[s] = false;
@@ -1106,7 +1119,7 @@ impl LitConflictPool {
                     self.stats[org][2] += 1;
                     if self.dive_slot.get(s).copied().unwrap_or(false) { self.dive_stats[1] += 1; dng_add(6, 1); }
                     if self.lcg_slot.get(s).copied().unwrap_or(false) { self.lcg_stats[1] += 1; if !self.lcg_used.get(s).copied().unwrap_or(true) { self.lcg_used[s] = true; self.lcg_used_n += 1; } }
-                    if self.img_slot.get(s) == Some(&1) { self.img_slot[s] = 2; self.img_stats[1] += 1; } if self.node_slot.get(s) == Some(&1) { self.node_slot[s] = 2; self.node_stats[1] += 1; }
+                    if self.img_slot.get(s) == Some(&1) { self.img_slot[s] = 2; self.img_stats[1] += 1; } if self.node_slot.get(s) == Some(&1) { self.node_slot[s] = 2; self.node_stats[1] += 1; } if self.carry_slot.get(s) == Some(&1) { self.carry_slot[s] = 2; self.carry_stats[1] += 1; }
                     if let Some(u) = self.uses.get_mut(s) { *u += 1; }
                     if self.unshared[s] {
                         self.unshared[s] = false;
@@ -1123,7 +1136,7 @@ impl LitConflictPool {
                     self.stats[org][1] += 1;
                         if self.dive_slot.get(s).copied().unwrap_or(false) { self.dive_stats[0] += 1; dng_add(5, 1); }
                         if self.lcg_slot.get(s).copied().unwrap_or(false) { self.lcg_stats[0] += 1; if !self.lcg_used.get(s).copied().unwrap_or(true) { self.lcg_used[s] = true; self.lcg_used_n += 1; } }
-                    if self.img_slot.get(s) == Some(&1) { self.img_slot[s] = 2; self.img_stats[1] += 1; } if self.node_slot.get(s) == Some(&1) { self.node_slot[s] = 2; self.node_stats[1] += 1; }
+                    if self.img_slot.get(s) == Some(&1) { self.img_slot[s] = 2; self.img_stats[1] += 1; } if self.node_slot.get(s) == Some(&1) { self.node_slot[s] = 2; self.node_stats[1] += 1; } if self.carry_slot.get(s) == Some(&1) { self.carry_slot[s] = 2; self.carry_stats[1] += 1; }
                         if let Some(u) = self.uses.get_mut(s) { *u += 1; }
                     return Err(());
                 }

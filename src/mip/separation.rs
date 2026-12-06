@@ -4432,6 +4432,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     cap_base += super::cap_clock() - c0;
                 }
             }
+            // 試作 `ENOMOTO_MIP_ROOTLCG` ([`super::hybrid::rootlcg`]): カットのラウンドの合間にも全体の LCG を回す。閉じたら根を閉じる
+            if job.is_none() && self.snap.is_none() && self.root_lcg_tick(&format!("cut round {round}")) {
+                cutstop = "rootlcg_closed";
+                closed_by_cutoff = true;
+                break;
+            }
             // 試作 `ENOMOTO_MIP_RCLOOP` ([`Solver::rcloop_round`]): このラウンドの LP の被約費用と打ち切り値で大域的に固定し、伝播して
             // LP を解き直す。矛盾したら打ち切り値より良い解はないので、下界を打ち切り値にして閉じる
             if job.is_none() && !self.params.submip && self.snap.is_none() && super::solver::rcloop_on() && !self.rcloop_round(obj + p.offset, round) {
