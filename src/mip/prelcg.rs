@@ -166,6 +166,9 @@ impl Host for PHost<'_> {
         // 連続列の残る葉は答え待ちにする (段 1 では葉の LP を解かず、Unknown と同じに扱われる。段 2 で待ち行列に出す口)
         if (0..self.p.n).any(|j| d.lo[j] < d.up[j]) {
             self.leaves[1] += 1;
+            // 段 1 では答えが来ないので、その先は確かめられない葉を外すノードの中だけの節が溜まるだけ (回の終わりに捨てる)。
+            // この回の探索を止める (neos-827175 では答え待ちの葉を外す長い節が溜まり続けて、溜めが 8 GB を越えた)
+            self.stop.store(true, std::sync::atomic::Ordering::Relaxed);
             return Leaf::Pending(self.leaves[1]);
         }
         let x: Vec<f64> = (0..self.p.n).map(|j| d.lo[j]).collect();
