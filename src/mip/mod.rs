@@ -9064,7 +9064,10 @@ fn lp_probe(prob: &mut MipProblem, verbose: bool, secs: f64, try_fix: bool) -> O
     let cutoff = if try_fix { prechain::lpprobe_cutoff(prob).map(|u| u + 1e-6 * u.abs().max(1.0)) } else { None };
     let lpp_objcut = std::sync::atomic::AtomicU64::new(0);
     let mut rc_fixed = 0usize;
-    if let Some(u) = cutoff {
+    // 被約費用の固定は、PRELCG の `R` で目的に刻みがある問題 (FJ の解が LCG の解として置かれ、[`prelcg::after_first_lp`] が同じ値で固定する) では
+    // そちらに任せる (二重に数えない)。子の LP を打ち切り値で切る方はここで続ける
+    let rc_here = !(prelcg::on() && prelcg::has('R') && !prelcg::has('r') && prob.objective_step().is_some());
+    if let Some(u) = cutoff.filter(|_| rc_here) {
         let gap = u - z0;
         if gap >= 0.0 {
             let d = lp.reduced_costs();
