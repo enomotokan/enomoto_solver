@@ -728,9 +728,26 @@ pub fn detect2(p: &MipProblem, time_cap: f64, max_tries: usize, work_cap: u64, l
 /// [`detect2`] で、同じ列の組 `twins` ([`twin_classes`]) を始めから同じ軌道として扱い、その中の組は探さないもの。
 /// 返す生成元は探索で見つけたものだけ (`twins` の入れ替えは含まない。軌道も生成元だけから作る)。
 pub fn detect_skip_twins(p: &MipProblem, time_cap: f64, max_tries: usize, work_cap: u64, log_cap: u64, twins: &[Vec<usize>]) -> (Option<Symmetry>, u64) {
+    let (r, w, _) = detect_seeded(p, time_cap, max_tries, work_cap, log_cap, twins, None, &[]);
+    (r, w)
+}
+
+/// [`detect_skip_twins`] に、前の検出から引き継ぐ 2 つの口を足したもの (試作 F・PRELCG のため。既定の道は `None` と `&[]` で今と同じ)。
+/// - `init_col_colors` (長さ `p.n`、同じ値 = 同じ色): 検出の基本の色 (費用・境界・整数性) に重ねてから細分化する。渡した色が
+///   本当の分割より細かいと群は小さくなる (結果は正しい)。長さが合わなければ使わない。
+/// - `prior_gens`: 前の生成元。今の `p` で確かめ ([`verify`])、通ったものを最初から生成元に入れて軌道を結ぶ (その後の探り・探索は
+///   同じ軌道の組を試さない)。長さが `p.n` でないものは捨てる。
+///
+/// 3 つ目の値は最初の細分化の後の列の色 (列の番号の順に出てきた順に 0 から詰めた番号)。次の検出の `init_col_colors` に渡せる。
+/// 細分化の前に止まったとき (対称性なし) は空
+#[allow(clippy::too_many_arguments)]
+pub fn detect_seeded(
+    p: &MipProblem, time_cap: f64, max_tries: usize, work_cap: u64, log_cap: u64, twins: &[Vec<usize>], init_col_colors: Option<&[u32]>, prior_gens: &[Vec<usize>],
+) -> (Option<Symmetry>, u64, Vec<u32>) {
     let (w0, l0) = (work(), log_work());
-    let r = detect_inner(p, time_cap, max_tries, (w0.saturating_add(work_cap), l0.saturating_add(log_cap)), twins);
-    (r, work() - w0)
+    let mut colors = Vec::new();
+    let r = detect_inner(p, time_cap, max_tries, (w0.saturating_add(work_cap), l0.saturating_add(log_cap)), twins, init_col_colors, prior_gens, &mut colors);
+    (r, work() - w0, colors)
 }
 
 /// 同じ列 (双子) の組: 境界・整数性・費用と、全ての行の (行, 係数) が一致する列 (2 列以上の組だけ、各組は番号の昇順、
@@ -814,7 +831,10 @@ pub(super) fn over(end: (u64, u64)) -> bool {
     work() > end.0 || log_work() > end.1 || crate::cancel::halt_requested()
 }
 
-fn detect_inner(p: &MipProblem, time_cap: f64, max_tries: usize, work_end: (u64, u64), twins: &[Vec<usize>]) -> Option<Symmetry> {
+#[allow(clippy::too_many_arguments)]
+fn detect_inner(
+    p: &MipProblem, time_cap: f64, max_tries: usize, work_end: (u64, u64), twins: &[Vec<usize>], init_col_colors: Option<&[u32]>, prior_gens: &[Vec<usize>], colors_out: &mut Vec<u32>,
+) -> Option<Symmetry> {
     let mut t0 = std::time::Instant::now();
     let mut work_end = work_end;
     let n = p.n;
@@ -838,6 +858,12 @@ fn detect_inner(p: &MipProblem, time_cap: f64, max_tries: usize, work_end: (u64,
             if p.col_lo[j] == p.col_up[j] && (!empty_only || p.cols[j].is_empty()) {
                 col[j] = mix(col[j], mix(0x5EED_F1CE_D000_0000, j as u64));
             }
+        }
+    }
+    // [`detect_seeded`] の初めの色: 基本の色に重ねる
+    if let Some(ic) = init_col_colors.filter(|c| c.len() == n) {
+        for j in 0..n {
+            col[j] = mix(col[j], mix(0x5EED_1417_C010_0000, ic[j] as u64));
         }
     }
     let mut row: Vec<u64> = (0..p.m).map(|i| mix(fbits(p.row_lo[i]), fbits(p.row_up[i]))).collect();
@@ -892,6 +918,15 @@ fn detect_inner(p: &MipProblem, time_cap: f64, max_tries: usize, work_end: (u64,
             eprintln!("MIP: symmetry: refinement {:.2}s, work {} (ENOMOTO_MIP_HO6_SYMWORK: not counted in the caps)", rt0.elapsed().as_secs_f64(), work() - rw0);
         }
     }
+    // [`detect_seeded`] の戻りの色 (列の番号の順に出てきた順に詰めた番号)
+    {
+        let mut ids: std::collections::HashMap<u64, u32> = std::collections::HashMap::new();
+        colors_out.clear();
+        colors_out.extend(col.iter().map(|&c| {
+            let k = ids.len() as u32;
+            *ids.entry(c).or_insert(k)
+        }));
+    }
     // 同じ色の列の組 (2 列以上)
     let mut cells: std::collections::HashMap<u64, Vec<usize>> = std::collections::HashMap::new();
     for j in 0..n {
@@ -921,6 +956,23 @@ fn detect_inner(p: &MipProblem, time_cap: f64, max_tries: usize, work_end: (u64,
         }
     }
     let mut generators: Vec<Vec<usize>> = Vec::new();
+    // [`detect_seeded`] の前の生成元: 今の問題で確かめ、通ったものを最初から入れる
+    for g in prior_gens {
+        // 長さ n の置換 (0..n の一対一) で、恒等でないものだけ
+        let is_perm = g.len() == n && {
+            let mut seen = vec![false; n];
+            g.iter().all(|&k| k < n && !std::mem::replace(&mut seen[k], true))
+        };
+        if is_perm && (0..n).any(|j| g[j] != j) && verify(p, g, &row_counts) {
+            for j in 0..n {
+                let (x, y) = (find(&mut uf, j), find(&mut uf, g[j]));
+                if x != y {
+                    uf[x] = y;
+                }
+            }
+            generators.push(g.clone());
+        }
+    }
     let mut tries = 0usize;
     // `ENOMOTO_T_MIP_SYM_TIME_EXT` = e (> `time_cap`、試作。既定 0 で使わない): 上限 `time_cap` に達した時点で、生成元が
     // `ENOMOTO_T_MIP_SYM_EXT_MIN_GENS` (既定 100) 個以上、試した組の `ENOMOTO_T_MIP_SYM_EXT_RATE` (既定 0.5) 以上で見つかって
@@ -2365,6 +2417,70 @@ mod tests {
             assert!(o.static_pp && o.packing && o.vars.iter().all(|l| l[0] < l[1]));
             assert!(o.vars.windows(2).all(|w| w[0][0] < w[1][0]));
         }
+    }
+
+    /// 2 つの色付けが同じ分割か (色の対応が両向きで一意)
+    fn same_partition(a: &[u64], b: &[u64]) -> bool {
+        let (mut f, mut g) = (std::collections::HashMap::new(), std::collections::HashMap::new());
+        a.iter().zip(b).all(|(&x, &y)| *f.entry(x).or_insert(y) == y && *g.entry(y).or_insert(x) == x)
+    }
+
+    /// Q3 の最大独立集合 (頂点 0..8、Hamming の距離 1 を辺 x_u + x_v <= 1)
+    fn q3() -> MipProblem {
+        let n = 8usize;
+        let mut rows: Vec<Vec<(usize, f64)>> = Vec::new();
+        for u in 0..n {
+            for b in [1usize, 2, 4] {
+                if u < u ^ b {
+                    rows.push(vec![(u, 1.0), (u ^ b, 1.0)]);
+                }
+            }
+        }
+        let m = rows.len();
+        MipProblem::from_rows(vec![0.0; n], vec![1.0; n], vec![-1.0; n], 0.0, 1.0, vec![true; n], rows, vec![-inf(); m], vec![1.0; m])
+    }
+
+    #[test]
+    fn refine_pt_matches_refine() {
+        // `ENOMOTO_MIP_SYMFAST` の `r`: 分割の細分化 (refine_pt) は、毎回全部を塗り直す形 (refine) と同じ分割に着く。
+        // 鎖 (x_0 - x_1 - ... の行、端の列だけ費用が違う) は 1 回に 1 段しか区別が伝わらない形
+        let n = 9usize;
+        let rows: Vec<Vec<(usize, f64)>> = (0..n - 1).map(|i| vec![(i, 1.0), (i + 1, if i % 3 == 0 { 2.0 } else { 1.0 })]).collect();
+        let m = rows.len();
+        let mut cost = vec![1.0; n];
+        cost[0] = 3.0;
+        let chain = MipProblem::from_rows(vec![0.0; n], vec![1.0; n], cost, 0.0, 1.0, vec![true; n], rows, vec![-inf(); m], vec![1.0; m]);
+        for p in [q3(), chain] {
+            let c0: Vec<u64> = (0..p.n).map(|j| mix(mix(fbits(p.cost[j]), fbits(p.col_lo[j])), mix(fbits(p.col_up[j]), p.is_int[j] as u64))).collect();
+            let r0: Vec<u64> = (0..p.m).map(|i| mix(fbits(p.row_lo[i]), fbits(p.row_up[i]))).collect();
+            let (mut ca, mut ra) = (c0.clone(), r0.clone());
+            refine(&p, &mut ca, &mut ra, 100000);
+            let (mut cb, mut rb) = (c0, r0);
+            refine_pt(&p, &mut cb, &mut rb);
+            assert!(same_partition(&ca, &cb) && same_partition(&ra, &rb));
+            // 列と行の色は重ならない (重なると refine_inc が同じ色として数える)
+            let cs: std::collections::HashSet<u64> = cb.iter().copied().collect();
+            assert!(rb.iter().all(|v| !cs.contains(v)));
+        }
+    }
+
+    #[test]
+    fn detect_seeded_uses_valid_prior_gens() {
+        // 前の生成元: 正しいもの (Q3 の平行移動) は最初から群に入り、対称性でない置換と長さの違うものは捨てる
+        let p = q3();
+        let n = p.n;
+        let (s0, _, colors) = detect_seeded(&p, 10.0, 2000, u64::MAX, u64::MAX, &[], None, &[]);
+        let s0 = s0.unwrap();
+        assert_eq!(colors.len(), n);
+        let good: Vec<usize> = (0..n).map(|u| u ^ 1).collect();
+        let mut bad: Vec<usize> = (0..n).collect();
+        bad.swap(0, 3); // 0 と 3 は距離 2 で、入れ替えると辺が写らない
+        let (s1, _, _) = detect_seeded(&p, 10.0, 2000, u64::MAX, u64::MAX, &[], Some(&colors), &[good.clone(), bad.clone(), vec![0, 1]]);
+        let s1 = s1.unwrap();
+        assert_eq!(s1.generators[0], good);
+        assert!(!s1.generators.contains(&bad));
+        assert_eq!(s1.num_orbits, s0.num_orbits);
+        assert_eq!(s1.orbit, s0.orbit);
     }
 
     #[test]
