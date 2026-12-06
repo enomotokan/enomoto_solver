@@ -536,11 +536,11 @@ impl Part {
     }
 }
 
-/// `ENOMOTO_MIP_SYMFAST` (既定 `r`、`=0`・`off` で前の形): 対称性の検出の速さの直し (analysis/symprof_20261206)。
+/// `ENOMOTO_MIP_SYMFAST` (既定 `rp`、`=r` で `p` を外す、`=0`・`off` で前の形): 対称性の検出の速さの直し (analysis/symprof_20261206)。
 /// `r`: 最初の細分化を分割の細分化の形に ([`refine_pt`])。
-/// `p` (試作、既定では使わない): 探り (`sympre::probe`) と深い探索 ([`search_part`]) の個別化と細分化も分割の構造の上で行い、段ごとの色の表を作り直さない
+/// `p` (既定、P の 58 問で中立): 探り (`sympre::probe`) と深い探索 ([`search_part`]) の個別化と細分化も分割の構造の上で行い、段ごとの色の表を作り直さない
 pub(crate) fn symfast(c: char) -> bool {
-    env_def!("ENOMOTO_MIP_SYMFAST", "r").is_some_and(|v| v.contains(c))
+    env_def!("ENOMOTO_MIP_SYMFAST", "rp").is_some_and(|v| v.contains(c))
 }
 
 /// [`refine_inc`] の 1 段: 塗り直した要素 `idx` (新しい値 `new`) のうち、分割を変えるものだけを返す。元の色のクラスの要素が全て
@@ -1090,7 +1090,7 @@ fn detect_inner(
     // `ENOMOTO_MIP_SYMPRE` の (3) (試作): 深い探索の前に、全ての色の組で浅い探り (個別化 1 回と細分化) の疎な置換を集める
     // 探りは自分の上限 (残りの時間・手間の `ENOMOTO_T_MIP_SYMPRE_PROBE_FRAC` 倍、既定 0.5) で止め、使った分は深い探索の上限に足す
     // (探りが上限を先に使うと、深い探索で拾えた生成元を落とす: cod105・mushroom-best。analysis/sassy_20261110.md)
-    // `ENOMOTO_MIP_SYMFAST` の `p` (試作): 探りと深い探索を分割の構造の上で行う。土台は最初の細分化の後の色の分割 (探索の後戻りの `HO3_SYMBT`・
+    // `ENOMOTO_MIP_SYMFAST` の `p` (既定): 探りと深い探索を分割の構造の上で行う。土台は最初の細分化の後の色の分割 (探索の後戻りの `HO3_SYMBT`・
     // 細分化を作業リストにしない `HO6_SYMREFINE=0` のときは使わない)
     let mut part_ctx = (symfast('p') && env_str!("ENOMOTO_MIP_HO3_SYMBT").is_none() && env_def!("ENOMOTO_MIP_HO6_SYMREFINE", "1").is_some()).then(|| {
         let nv = p.n + p.m;

@@ -421,7 +421,7 @@ pub(super) fn probe(
         }
         mm
     };
-    // `ENOMOTO_MIP_SYMFAST` の `p` (試作): 個別化と細分化を分割の構造の上で行い、色の表を作り直さない ([`probe_part`])
+    // `ENOMOTO_MIP_SYMFAST` の `p` (既定): 個別化と細分化を分割の構造の上で行い、色の表を作り直さない ([`probe_part`])
     if let Some((base, sc)) = part {
         let (tried, done, stopped) = probe_part(p, base, sc, cells, uf, generators, row_counts, t0, time_cap, work_end);
         if env_str!("ENOMOTO_MIP_LOG").is_some() {
