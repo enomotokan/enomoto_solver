@@ -28,6 +28,9 @@ def lcg(r):
     amt = f"{float(secs):.1f}s" if secs else (f"{g.get('ticks', 0):.1e}t" if g.get("rounds") else "-")
     closed = next((re.search(r"round (\d+): (closed|the problem is infeasible)", l) for l in ls if re.search(r"round \d+: (closed|the problem is infeasible)", l)), None)
     cl = (f"{closed.group(1)}{'閉' if closed.group(2) == 'closed' else '不能'}" if closed else "-")
+    sm = next((re.search(r"PRELCG summary: .*closed (optimal|infeasible)@round(\d+)", l) for l in ls if "PRELCG summary" in l), None)
+    if sm: cl = f"{sm.group(2)}{'閉' if sm.group(1) == 'optimal' else '不能'}"
+    if any("the presolve LCG continued in the root LP" in l for l in ls): cl += "根"
     m = next((re.search(r"incumbents to the LCG (\d+).*LCG solutions to Local-MIP (\d+), cutoff-based LCG bounds to FJ (\d+), LP probing with a cutoff (\d+)", l) for l in ls if "PRECHAIN L summary" in l), None)
     ho = "/".join(m.groups()) if m else "-"
     if any("presolve narrowed" in l for l in ls): ho += "再"
