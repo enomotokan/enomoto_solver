@@ -2368,8 +2368,9 @@ pub(crate) fn cuthard() -> bool {
 /// 試作 `ENOMOTO_MIP_ROOTFJ` (既定では使わない、analysis/nosol_20261205 の候補 1) の文字 `c` を含むか (`1` は `kp`):
 /// - `k`: 2 スレッド以上で、根の FJ のスレッド (FJ と Local-MIP の交互) を、ほかから暫定解が出ない間は時間の上限の 0.25 倍で止めず、
 ///   根のカットのループの終わり (止める合図) まで続ける (`ENOMOTO_MIP_HYBRID` の `t` と同じ延長。止める合図・ほかの暫定解で止まる)
-/// - `p`: 1 スレッドで、根の LP の前の FJ (FJ2 だけ、0.05 × 時間上限・5 秒まで) を、FJ のスレッドと同じ形・同じ予算
-///   (FJ と Local-MIP の交互、`ENOMOTO_T_MIP_LOCALMIP_TIME_FRAC` × 時間上限・10 秒まで) に替える
+/// - `p`: 1 スレッドで、根の LP の前の FJ (FJ2 だけ、0.05 × 時間上限・5 秒まで) を、FJ のスレッドと同じ形 (FJ と Local-MIP の交互) に
+///   替える。持ち時間は、その 5 秒の窓のあいだ良くならなければ止め、良くなり続ける間は `ENOMOTO_T_MIP_FJ_NOSOL_FRAC` × 時間上限まで
+///   ([`Solver::rootfj_pre`])
 pub(crate) fn rootfj(c: char) -> bool {
     env_str!("ENOMOTO_MIP_ROOTFJ").is_some_and(|v| v != "0" && (v.contains(c) || (v == "1" && "kp".contains(c))))
 }
@@ -14982,9 +14983,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 }
                 self.fj_gate = gate.map(|g| (g, crate::ticks::total(), crate::ticks::GateState::default()));
             } else if !self.params.submip && !proof_only() && rootfj('p') && self.params.restarts == 0 {
-                // 試作 `ENOMOTO_MIP_ROOTFJ` の `p` ([`Self::rootfj_pre`]): 1 スレッドで、根の LP の前に FJ + Local-MIP を FJ のスレッドと同じ予算で回す。
+                // 試作 `ENOMOTO_MIP_ROOTFJ` の `p` ([`Self::rootfj_pre`]): 1 スレッドで、根の LP の前に FJ + Local-MIP を回す (持ち時間は良くなっている間だけ。[`Self::rootfj_pre`] の説明)。
                 // 最初の求解だけ (再スタートの後の根は打ち切り値より良い解しか受け取れず、見つからないまま上限まで回る。fiber の 1T は再スタート 4 回で 1.3 → 19 秒)
-                self.rootfj_pre();
+                self.rootfj_pre(cap);
             } else if !self.params.submip && !proof_only() && self.feasibility_jump(effort, cap) && self.params.verbose {
                 eprintln!("MIP: feasibility jump found a solution ({:.2}s)", self.start.elapsed().as_secs_f64());
             }
@@ -34065,18 +34066,21 @@ impl<'a, L: MipLp> Solver<'a, L> {
     }
 
     /// 試作 `ENOMOTO_MIP_ROOTFJ` の `p` ([`rootfj`]、既定では使わない、analysis/nosol_20261205 の候補 1): 1 スレッドで、根の LP の前の FJ
-    /// (FJ2 だけ、0.05 × 時間上限・5 秒まで) の代わりに、並列の FJ のスレッドと同じ FJ + Local-MIP の組 ([`super::heuristics::fj_lmip_mix`]) を
-    /// 本体で回す。問題は FJ のスレッドと同じ (対称性の行を足す前の問題とその境界)、上限も FJ のスレッドと同じ
-    /// (`ENOMOTO_T_MIP_LOCALMIP_TIME_FRAC` (0.1) × 時間上限、10 秒まで、求解の期限までの残りで切る)。[`Self::t1_fj_lmip_mix`] と違い、
-    /// 根の前なので根までの秒で切らない。前の FJ と同じく最初の解で止める (解がなければ上限まで回る)。
-    /// s100 の 1 スレッドは根の LP が 547 秒かかり、根の前の FJ (5 秒) のほかに解探しが 1 つも回らなかった
-    fn rootfj_pre(&mut self) {
+    /// (FJ2 だけ) の代わりに、並列の FJ のスレッドと同じ FJ + Local-MIP の組 ([`super::heuristics::fj_lmip_mix`]) を本体で回す。
+    /// 問題は FJ のスレッドと同じ (対称性の行を足す前の問題とその境界)。s100 の 1 スレッドは根の LP が 547 秒かかり、根の前の FJ (5 秒) の
+    /// ほかに解探しが 1 つも回らなかった。
+    ///
+    /// 持ち時間は新しい定数を置かず、既存の予算から決める: 最後に良くなってから `win` 秒 (この場所の今までの FJ の予算
+    /// `cap` = 0.05 × 時間上限、5 秒まで) 良い解が出なければ止める (`MIX_STALL`)。良くなり続ける間の上限は、多スレッドの FJ の
+    /// スレッドの解なしの延長と同じ `ENOMOTO_T_MIP_FJ_NOSOL_FRAC` (0.25) × 時間上限と、期限までの残りの小さい方
+    fn rootfj_pre(&mut self, win: f64) {
         let ftl = self.params.frac_tl();
-        let mut cap = if ftl.is_finite() { (tunable!("ENOMOTO_T_MIP_LOCALMIP_TIME_FRAC", 0.1, f64) * ftl).min(10.0) } else { 10.0 };
+        let mut cap = if ftl.is_finite() { tunable!("ENOMOTO_T_MIP_FJ_NOSOL_FRAC", 0.25, f64) * ftl } else { f64::INFINITY };
         if let Some(d) = self.deadline {
             cap = cap.min(d.saturating_duration_since(Instant::now()).as_secs_f64());
         }
-        if cap <= 0.0 {
+        let win = win.min(cap);
+        if cap <= 0.0 || win <= 0.0 {
             return;
         }
         let (q, lo, up) = match &self.orig {
@@ -34087,16 +34091,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
         self.rand();
         let stop = std::sync::atomic::AtomicBool::new(false);
         let found: std::sync::Mutex<Vec<Vec<f64>>> = Default::default();
-        // 最初の解で止める (前の FJ と同じ。予算は解がない間だけ使い、磨くのは根の後のヒューリスティクスに任せる。易しい問題で上限まで回らない)
-        let on_sol = |x: &[f64]| {
-            found.lock().unwrap().push(x.to_vec());
-            stop.store(true, std::sync::atomic::Ordering::Relaxed);
-        };
+        // 良くなった解をすべて積む (止めるのは `MIX_STALL` の窓と上限)
+        let on_sol = |x: &[f64]| found.lock().unwrap().push(x.to_vec());
         let inc0 = self.incumbent.as_ref().map(|(z, _)| *z);
         let t0 = Instant::now();
         let main_inc = (super::lsboost('g') && self.incumbent.is_some()).then(|| (std::sync::Arc::new(std::sync::Mutex::new((1, self.incumbent.as_ref().unwrap().1.clone()))), None));
         let prev_inc = super::heuristics::FJ_MAIN_INC.with(|f| f.replace(main_inc));
-        let prev_stall = super::heuristics::MIX_STALL.with(|c| c.replace(0.0));
+        let prev_stall = super::heuristics::MIX_STALL.with(|c| c.replace(win));
         let _ = super::heuristics::fj_lmip_mix(&q, &lo, &up, cap, seed, &stop, &on_sol);
         super::heuristics::MIX_STALL.with(|c| c.set(prev_stall));
         super::heuristics::FJ_MAIN_INC.with(|f| *f.borrow_mut() = prev_inc);
@@ -34114,7 +34115,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         if self.params.verbose {
             eprintln!(
-                "MIP: ROOTFJ p: FJ + Local-MIP before the root LP {:.2}s (cap {cap:.2}s), {n} improving solutions, accepted {acc}, incumbent {:?} -> {:?} ({:.2}s)",
+                "MIP: ROOTFJ p: FJ + Local-MIP before the root LP {:.2}s (stall window {win:.2}s, cap {cap:.2}s), {n} improving solutions, accepted {acc}, incumbent {:?} -> {:?} ({:.2}s)",
                 t0.elapsed().as_secs_f64(),
                 inc0,
                 self.incumbent.as_ref().map(|(z, _)| *z),

@@ -1,7 +1,10 @@
-"""候補 1 (ENOMOTO_MIP_ROOTFJ)・候補 2 (ENOMOTO_MIP_CUTHARD) の試作の確かめ (2026-12-05): python run.py {ab|guard} (止めても同じコマンドで続きから)。
+"""候補 1 (ENOMOTO_MIP_ROOTFJ)・候補 2 (ENOMOTO_MIP_CUTHARD) の試作の確かめ (2026-12-05): python run.py {ab|guard|c|t|guardp} (止めても同じコマンドで続きから)。
 - ab: 型 A・B の 6 問 (jarama・ns1644855・rail01・rail02・gfd は 4T、s100 は 1T。nosol の計測と同じスレッド数)、600 秒・種 1、腕 4 つ。
   ログは logs/ に gzip で置く (3 MB を超えたら最初の 4000 行と最後の 1000 行だけ)。
 - guard: pset2 の見張りの集合 (guard.json) の 22 問、1T・4T、60 秒・種 1、腕 4 つ。ログは残さない。
+- c (2 回目): 型 C の 9 問、4T・600 秒・種 1、腕 def と k (ENOMOTO_MIP_ROOTFJ=k)。ログは logs/ に置く。
+- t (2 回目): 型 T の 5 問、1T・600 秒・種 1、腕 def と p (ENOMOTO_MIP_ROOTFJ=p、持ち時間を「良くなっている間だけ」に直した形)。ログは logs/ に置く。
+- guardp (2 回目): 見張りの集合の 1T の p の腕だけ (既定の腕は guard の行を使う)。結果は res_guard.jsonl に足す。
 腕: def (既定)、cut (ENOMOTO_MIP_CUTHARD=1)、fj (ENOMOTO_MIP_ROOTFJ=1、k と p)、both (両方)。ほかの ENOMOTO_ は外す。ソルバーは同時に 1 つ。結果は res_{ab|guard}.jsonl。"""
 import gzip, json, os, subprocess, sys, time
 from pathlib import Path
@@ -9,14 +12,21 @@ D = Path(__file__).resolve().parent
 WT = D.parents[2]
 sys.path.insert(0, str(WT / "scripts"))
 import run_miplib_benchmark as rb  # noqa: E402
-ARMS = {"def": {}, "cut": {"ENOMOTO_MIP_CUTHARD": "1"}, "fj": {"ENOMOTO_MIP_ROOTFJ": "1"}, "both": {"ENOMOTO_MIP_CUTHARD": "1", "ENOMOTO_MIP_ROOTFJ": "1"}}
+ARMS = {"def": {}, "k": {"ENOMOTO_MIP_ROOTFJ": "k"}, "p": {"ENOMOTO_MIP_ROOTFJ": "p"}, "cut": {"ENOMOTO_MIP_CUTHARD": "1"}, "fj": {"ENOMOTO_MIP_ROOTFJ": "1"}, "both": {"ENOMOTO_MIP_CUTHARD": "1", "ENOMOTO_MIP_ROOTFJ": "1"}}
 which = sys.argv[1]
 if which == "ab":
     JOBS = [(p, th, a, 600) for p, th in [("neos-5104907-jarama", 4), ("ns1644855", 4), ("s100", 1), ("rail01", 4), ("rail02", 4), ("gfd-schedulen180f7d50m30k18", 4)] for a in ARMS]
+elif which == "c":
+    JOBS = [(p, 4, a, 600) for p in ["bab2", "bab6", "cryptanalysiskb128n5obj16", "highschool1-aigio", "neos-1354092", "ns1952667", "peg-solitaire-a3", "supportcase22", "triptim1"] for a in ("def", "k")]
+elif which == "t":
+    JOBS = [(p, 1, a, 600) for p in ["cmflsp50-24-8-8", "csched008", "germanrr", "irish-electricity", "rd-rplusc-21"] for a in ("def", "p")]
+elif which == "guardp":
+    G = json.loads((WT / "analysis/pset2_20261205/guard.json").read_text())["problems"]
+    JOBS = [(g["problem"], 1, "p", 60) for g in G]
 else:
     G = json.loads((WT / "analysis/pset2_20261205/guard.json").read_text())["problems"]
     JOBS = [(g["problem"], th, a, 60) for g in G for th in (1, 4) for a in ARMS]
-OUT = D / f"res_{which}.jsonl"; LOGS = D / "logs"; LOGS.mkdir(exist_ok=True)
+OUT = D / f"res_{'guard' if which == 'guardp' else which}.jsonl"; LOGS = D / "logs"; LOGS.mkdir(exist_ok=True)
 W = Path("/home/user/nosolwork/proto"); W.mkdir(parents=True, exist_ok=True)
 done = {(r["problem"], r["threads"], r["arm"]) for r in map(json.loads, open(OUT))} if OUT.exists() else set()
 HEAD = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=WT, capture_output=True, text=True).stdout.strip()
@@ -31,7 +41,7 @@ for p, th, arm, tl in JOBS:
     mps = rb.fetch(p, WT / ".miplib_cache")
     env = {k: v for k, v in os.environ.items() if not k.startswith("ENOMOTO_")}
     env.update(ENOMOTO_MIP_THREADS=str(th), ENOMOTO_T_MIP_SEED="1", **ARMS[arm])
-    if which == "ab": env.update(ENOMOTO_MIP_LOG="1", ENOMOTO_MIP_TRACE_INC="1")
+    if which in ("ab", "c", "t"): env.update(ENOMOTO_MIP_LOG="1", ENOMOTO_MIP_TRACE_INC="1")
     logf = W / f"{p}_t{th}_{arm}.log"
     t0 = time.time()
     with open(logf, "w") as lf:
@@ -42,9 +52,9 @@ for p, th, arm, tl in JOBS:
         lf.write(out)
     try: res = json.loads([l for l in out.splitlines() if l.startswith("{")][-1])
     except Exception: res = {"status": "crash", "returncode": pr.returncode}  # noqa: BLE001
-    if which == "ab": keep(logf)
+    if which in ("ab", "c", "t"): keep(logf)
     else: logf.unlink()
-    res.pop("trace", None) if which == "guard" else None
+    res.pop("trace", None) if which.startswith("guard") else None
     with open(OUT, "a") as f:
         f.write(json.dumps({"problem": p, "threads": th, "arm": arm, "tl": tl, "result": res, "wall": round(time.time() - t0, 1), "head": HEAD,
                             "cpu": open("/proc/cpuinfo").read().split("model name\t: ")[1].split("\n")[0], "at": time.strftime("%m-%d %H:%M:%S")}) + "\n")
