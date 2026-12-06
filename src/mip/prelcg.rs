@@ -75,6 +75,8 @@ thread_local! {
     static FRONT_GENS: RefCell<Vec<Vec<usize>>> = const { RefCell::new(Vec::new()) };
     /// `F`: 前処理の一番前の検出の、最初の細分化の後の列の色 ([`super::sympre::detect_seeded`] の戻り)
     static FRONT_COLS: RefCell<Vec<u32>> = const { RefCell::new(Vec::new()) };
+    /// 記録用の集計 ([`Summary`]): 前処理の LCG の壁時計の秒 (回と、`F` の一番前の検出)、回の数、閉じた段
+    static SUM: RefCell<(f64, u32, String, f64)> = const { RefCell::new((0.0, 0, String::new(), 0.0)) };
     /// 求解へ渡したときの、前処理の LCG の最後の回の成果 (根の LP の合間の続きが、回すかを決めるのに使う)
     static LAST_GAIN: Cell<f64> = const { Cell::new(0.0) };
 }
@@ -170,6 +172,7 @@ pub(crate) fn begin(main: bool, threads: usize) -> Guard {
         LAST_GAIN.with(|g| g.set(0.0));
         FRONT_GENS.with(|g| g.borrow_mut().clear());
         FRONT_COLS.with(|c| c.borrow_mut().clear());
+        SUM.with(|m| *m.borrow_mut() = (0.0, 0, String::new(), 0.0));
         T0.with(|t| t.set(crate::ticks::total()));
     }
     Guard(prev)
@@ -290,6 +293,7 @@ pub(crate) fn round(prob: &mut MipProblem, verbose: bool) -> Round {
     // `L`: FJ・Local-MIP の暫定解 (1 スレッドなら最初の回の前にここで短く回す。その手間はこの回の LCG の手間に数えない)
     let pre_inc = super::prechain::lcg_take_incumbent(prob);
     let tr0 = crate::ticks::total();
+    let _wall = WallNote(std::time::Instant::now());
     let mut dom = Domain::new(prob);
     if !dom.propagate(prob) {
         // 前処理の境界だけで矛盾 (前処理が自分で見つける): 何もしない
@@ -353,6 +357,7 @@ pub(crate) fn round(prob: &mut MipProblem, verbose: bool) -> Round {
         }
     };
     s.st.rounds += 1;
+    SUM.with(|m| m.borrow_mut().1 += 1);
     // `F`: 前処理の一番前の生成元のうち、今の問題 (行・目的・境界・整数性) で成り立つものだけ使う
     let fgens: Vec<Vec<usize>> = if has('F') {
         let g0: Vec<Vec<usize>> = FRONT_GENS.with(|g| g.borrow().iter().filter(|g| g.len() == prob.n).cloned().collect());
@@ -538,6 +543,7 @@ pub(crate) fn round(prob: &mut MipProblem, verbose: bool) -> Round {
         if verbose {
             eprintln!("MIP: PRELCG round {}: the problem is infeasible ({} by probing moves, {} by conflict learning)", s.st.rounds, pout.infeasible, end_closed);
         }
+        SUM.with(|m| m.borrow_mut().2 = format!("infeasible@round{}", s.st.rounds));
         ST.with(|c| *c.borrow_mut() = Some(s));
         return Round::Infeasible;
     }
@@ -553,6 +559,7 @@ pub(crate) fn round(prob: &mut MipProblem, verbose: bool) -> Round {
         if verbose {
             eprintln!("MIP: PRELCG round {}: closed: the solution {:.10e} found in the presolve is optimal (no better lattice point); all columns fixed to it", s.st.rounds, prob.objective(&x));
         }
+        SUM.with(|m| m.borrow_mut().2 = format!("optimal@round{}", s.st.rounds));
         s.lo.clone_from(&prob.col_lo);
         s.up.clone_from(&prob.col_up);
         ST.with(|c| *c.borrow_mut() = Some(s));
@@ -1084,4 +1091,36 @@ pub(crate) fn front_seed() -> Option<(Vec<Vec<usize>>, Vec<u32>)> {
 /// `F`: 前処理の一番前で検出した生成元の数 (記録用)
 pub(crate) fn front_gens_len() -> usize {
     FRONT_GENS.with(|g| g.borrow().len())
+}
+
+/// 回の壁時計の秒を [`SUM`] に足す (回のどの抜け方でも、落ちるときに足す)
+struct WallNote(std::time::Instant);
+
+impl Drop for WallNote {
+    fn drop(&mut self) {
+        let e = self.0.elapsed().as_secs_f64();
+        SUM.with(|m| m.borrow_mut().0 += e);
+    }
+}
+
+/// `F`: 一番前の検出の秒を記録に足す
+pub(crate) fn note_front_secs(secs: f64) {
+    SUM.with(|m| m.borrow_mut().3 += secs);
+}
+
+/// 主の求解の終わりに 1 行の集計を出す (`ENOMOTO_MIP_LOG` のとき。計測の台本が拾う):
+/// `MIP: PRELCG summary: secs <回の壁時計の秒> rounds <回の数> closed <閉じた段か -> front_secs <F の一番前の検出の秒>`。
+/// 根の LP の合間の続きで閉じたときは、別の行 (`the presolve LCG continued in the root LP ... closed the gap`) に出る
+pub(crate) struct Summary(pub bool);
+
+impl Drop for Summary {
+    fn drop(&mut self) {
+        if !self.0 || !on() {
+            return;
+        }
+        SUM.with(|m| {
+            let m = m.borrow();
+            eprintln!("MIP: PRELCG summary: secs {:.3} rounds {} closed {} front_secs {:.3}", m.0, m.1, if m.2.is_empty() { "-" } else { &m.2 }, m.3);
+        });
+    }
 }

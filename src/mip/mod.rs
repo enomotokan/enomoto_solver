@@ -3357,6 +3357,8 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
     let side = (use_presolve && !params.submip && params.restarts == 0 && hybrid::has('e') && !compsplit::in_child()).then(|| sideflow::SideFlow::start(p, &params)).flatten();
     // 試作 `ENOMOTO_MIP_PRELCG` ([`prelcg`]): 主の求解の最初の前処理の間だけ有効にする
     let _prelcg = prelcg::begin(use_presolve && !params.submip && params.restarts == 0 && !compsplit::in_child(), params.threads);
+    // 主の求解の終わりに前処理の LCG の集計を 1 行出す ([`prelcg::Summary`])
+    let _prelcg_sum = prelcg::Summary(params.verbose && use_presolve && !params.submip && params.restarts == 0 && !compsplit::in_child());
     // 試作 `ENOMOTO_MIP_PRELCG` の `F` ([`prelcg::set_front_gens`]): 前処理の一番前で、元の問題の対称性を検出する (上限は前処理の終わりの検出と同じ)
     if prelcg::has('F') && use_presolve && !params.submip && params.restarts == 0 && !compsplit::in_child() {
         let tc = tunable!("ENOMOTO_T_MIP_SYM_TIME", 0.3, f64);
@@ -3365,7 +3367,9 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
         } else {
             (tc, u64::MAX, u64::MAX)
         };
+        let tf = std::time::Instant::now();
         let (sym, _, cols) = sympre::detect_seeded(p, tc, tunable!("ENOMOTO_T_MIP_SYM_TRIES", 2000usize, usize), wc, lc, &[], None, &[], params.verbose);
+        prelcg::note_front_secs(tf.elapsed().as_secs_f64());
         prelcg::set_front_gens(sym.map(|s| s.generators).unwrap_or_default(), cols, params.verbose);
     }
     let presolved = if use_presolve {
