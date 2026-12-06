@@ -2371,7 +2371,7 @@ pub(crate) fn cuthard() -> bool {
 /// - `k`: 2 スレッド以上で、根の FJ のスレッド (FJ と Local-MIP の交互) を、ほかから暫定解が出ない間は時間の上限の 0.25 倍で止めず、
 ///   根のカットのループの終わり (止める合図) まで続ける (`ENOMOTO_MIP_HYBRID` の `t` と同じ延長。止める合図・ほかの暫定解で止まる)
 /// - `p`: 1 スレッドで、根の LP の前の FJ (FJ2 だけ、0.05 × 時間上限・5 秒まで) を、FJ のスレッドと同じ形 (FJ と Local-MIP の交互) に
-///   替える。持ち時間は、その 5 秒の窓のあいだ良くならなければ止め、良くなり続ける間は `ENOMOTO_T_MIP_FJ_NOSOL_FRAC` × 時間上限まで
+///   替える。持ち時間は、その 5 秒の窓 (解が出た後は最後に良くなった時刻との小さい方) のあいだ良くならなければ止め、良くなり続ける間は `ENOMOTO_T_MIP_FJ_NOSOL_FRAC` × 時間上限まで
 ///   ([`Solver::rootfj_pre`])
 pub(crate) fn rootfj(c: char) -> bool {
     env_str!("ENOMOTO_MIP_ROOTFJ").is_some_and(|v| v != "0" && (v.contains(c) || (v == "1" && "kp".contains(c))))
@@ -19584,7 +19584,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 xp("nl_post");
                 self.node_lp_secs += t_lp.elapsed().as_secs_f64();
                 self.node_lp_ticks += crate::ticks::total() - tk_lp;
-                self.ll.cur_lp_tk += crate::ticks::total() - tk_lp;
+                self.ll.cur_lp_s += t_lp.elapsed().as_secs_f64();
                 if let Some(t) = node_cut_resolve.take() {
                     self.node_cut_secs += t.elapsed().as_secs_f64();
                     self.node_cut_ticks += crate::ticks::total() - nc_res_tk;
@@ -24637,16 +24637,16 @@ impl<'a, L: MipLp> Solver<'a, L> {
     }
 
     /// 試作 `ENOMOTO_MIP_LCGLITE` ([`super::hybrid::lcglite`]): 今のノード (伝播の後・LP の前) の下で LCG を軽く回す。戻り値はノードを刈ったか
-    /// (刈ったら LP を省く)。1 回の手間 (ticks) は、このスレッドの直前のノードの LP の手間 × 成果の割合 (当たった回 + 1) / (呼んだ回 + 2)。
+    /// (刈ったら LP を省く)。1 回の秒は、このスレッドの直前のノードの LP の秒 × 成果の割合 (当たった回 + 1) / (呼んだ回 + 2)。
     /// 当たりの数え方は [`Self::lcglite_hit`] にまとめる (按分の形に乗せ替えるときはそこを替える)
     fn lcglite_tick(&mut self, node: &OpenNode, plunge: bool) -> bool {
-        // 手間の物差し: 前のノードで積んだ LP の手間があれば、それを直前のノードの LP の手間にする
-        if self.ll.cur_lp_tk > 0.0 {
-            self.ll.last_lp_tk = self.ll.cur_lp_tk;
-            self.ll.cur_lp_tk = 0.0;
+        // 物差し: 前のノードで積んだ LP の秒があれば、それを直前のノードの LP の秒にする
+        if self.ll.cur_lp_s > 0.0 {
+            self.ll.last_lp_s = self.ll.cur_lp_s;
+            self.ll.cur_lp_s = 0.0;
         }
-        let lp_tk = self.ll.last_lp_tk;
-        if lp_tk <= 0.0 {
+        let lp_s = self.ll.last_lp_s;
+        if lp_s <= 0.0 {
             return false;
         }
         // 前の回の当たりの決着 (学んだ節が、前の回の後から今までに木で効いたか)
@@ -24658,14 +24658,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
         }
         let r = (self.ll.credit as f64 + 1.0) / (self.ll.calls as f64 + 2.0);
-        let budget = r * lp_tk;
+        let budget = (r * lp_s).min(self.secs_left());
         let z0 = self.incumbent.as_ref().map(|(z, _)| *z);
         let tk0 = crate::ticks::total();
         let t0 = Instant::now();
         let n0 = self.lit_conflicts.node_stats[0];
         self.lit_conflicts.mark_node = true;
-        let secs = self.secs_left();
-        let (_, _, pruned) = self.lcg_node_run(secs, budget, node, plunge);
+        let (_, _, pruned) = self.lcg_node_run(budget, f64::INFINITY, node, plunge);
         self.lit_conflicts.mark_node = false;
         let tk = crate::ticks::total() - tk0;
         let s = t0.elapsed().as_secs_f64();
@@ -24683,11 +24682,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         if super::hybrid::lcglite('l') && self.params.verbose {
             eprintln!(
-                "MIP: LCGLITE: node {} depth {} plunge {} lp ticks {:.3e} share {r:.4} budget {budget:.3e} used {tk:.3e} ({s:.4}s) -> pruned {pruned} solution {sol}, clauses passed {}",
+                "MIP: LCGLITE: node {} depth {} plunge {} lp {:.4}s share {r:.4} budget {budget:.4}s used {s:.4}s ({tk:.3e} ticks) -> pruned {pruned} solution {sol}, clauses passed {}",
                 self.nodes,
                 node.depth,
                 plunge as u8,
-                lp_tk,
+                lp_s,
                 self.lit_conflicts.node_stats[0] - n0
             );
         }
@@ -34464,7 +34463,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// ほかに解探しが 1 つも回らなかった。
     ///
     /// 持ち時間は新しい定数を置かず、既存の予算から決める: 最後に良くなってから `win` 秒 (この場所の今までの FJ の予算
-    /// `cap` = 0.05 × 時間上限、5 秒まで) 良い解が出なければ止める (`MIX_STALL`)。良くなり続ける間の上限は、多スレッドの FJ の
+    /// `cap` = 0.05 × 時間上限、5 秒まで) 良い解が出なければ止める (`MIX_STALL`)。解が出た後の窓は、最後に良くなった時刻 (始めからの秒) と
+    /// の小さい方 (`MIX_STALL_REL`。0.01 秒で解が出れば 0.01 秒で止まる。見張りの集合の 1T で、窓を待ち切る形は易しい問題がそろって
+    /// 3 秒ずつ遅れた: SGM 1.31)。良くなり続ける間の上限は、多スレッドの FJ の
     /// スレッドの解なしの延長と同じ `ENOMOTO_T_MIP_FJ_NOSOL_FRAC` (0.25) × 時間上限と、期限までの残りの小さい方
     fn rootfj_pre(&mut self, win: f64) {
         let ftl = self.params.frac_tl();
@@ -34491,8 +34492,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let main_inc = (super::lsboost('g') && self.incumbent.is_some()).then(|| (std::sync::Arc::new(std::sync::Mutex::new((1, self.incumbent.as_ref().unwrap().1.clone()))), None));
         let prev_inc = super::heuristics::FJ_MAIN_INC.with(|f| f.replace(main_inc));
         let prev_stall = super::heuristics::MIX_STALL.with(|c| c.replace(win));
+        let prev_rel = super::heuristics::MIX_STALL_REL.with(|c| c.replace(true));
         let _ = super::heuristics::fj_lmip_mix(&q, &lo, &up, cap, seed, &stop, &on_sol);
         super::heuristics::MIX_STALL.with(|c| c.set(prev_stall));
+        super::heuristics::MIX_STALL_REL.with(|c| c.set(prev_rel));
         super::heuristics::FJ_MAIN_INC.with(|f| *f.borrow_mut() = prev_inc);
         let got = found.into_inner().unwrap();
         let n = got.len();
@@ -39412,9 +39415,10 @@ struct LcgLite {
     /// LCG に使った手間 (ticks)・秒
     ticks: f64,
     secs: f64,
-    /// 手間の物差し: 直前に LP を解いたノードの LP の手間 (ticks) と、今のノードで積んでいる分
-    last_lp_tk: f64,
-    cur_lp_tk: f64,
+    /// 手間の物差し: 直前に LP を解いたノードの LP の秒と、今のノードで積んでいる分 (手間 (ticks) は LP と LCG で単位が揃わない:
+    /// 1e9 ticks が LP では約 1 秒、LCG では 6〜11 秒だった。analysis/lcglite_20261206)
+    last_lp_s: f64,
+    cur_lp_s: f64,
     /// 前の回の当たりがまだ決まっていない (刈れず解もなく、学んだ節が後で木で効くかを次の回で見る) か、その時の効いた本数
     pend: bool,
     used_prev: u64,
