@@ -15580,9 +15580,17 @@ impl<'a, L: MipLp> Solver<'a, L> {
             st
         } else if probe_cols_only_warm && root_kind == Some(4) && (probe_basis_guard_has('r') || probe_basis_guard_has('x')) {
             self.probe_basis_guard_solve()
+        } else if super::prelcg::root_lp_on() && !super::hybrid::rootlcg_has('l') && mip_threads() == 1 && !super::hybrid::has('p') && !self.params.submip && self.pool_tid == 0 && self.params.restarts == 0 && self.hy_metrics_on() && !proof_only() && !self.dom.root_dead {
+            // 試作 `ENOMOTO_MIP_PRELCG` の段 1b (補足 2): 1 スレッドの根の LP の反復の合間を、前処理の LCG の続きとして同じ成果報酬の規則で回す
+            let st = self.with_root_lp_lcg(true, |s| s.lp.solve(&SolveLimits { deadline: s.deadline, ..Default::default() }));
+            if self.hy_lcg.as_ref().is_some_and(|e| e.closed()) {
+                self.join_fj_thread();
+                return self.finish_root_gap("the presolve LCG continued in the root LP", self.prune_limit());
+            }
+            st
         } else if super::hybrid::rootlcg_has('l') && mip_threads() == 1 && !super::hybrid::has('p') && super::hybrid::lcgbank('*') && self.hy_metrics_on() && !proof_only() && !self.dom.root_dead {
             // 試作 `ENOMOTO_MIP_ROOTLCG` の `l` ([`Self::with_root_lp_lcg`]): 1 スレッドの根の LP の反復の合間にも全体の LCG を回す
-            let st = self.with_root_lp_lcg(|s| s.lp.solve(&SolveLimits { deadline: s.deadline, ..Default::default() }));
+            let st = self.with_root_lp_lcg(false, |s| s.lp.solve(&SolveLimits { deadline: s.deadline, ..Default::default() }));
             if self.rootlcg_closed() {
                 self.join_fj_thread();
                 return self.finish_root_gap("global LCG in the root LP", self.prune_limit());
@@ -24494,7 +24502,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// 合間では LP が使えないので、連続列の残る葉は確かめられない (`Unknown`、閉じる判定には使わない)。打ち切り値は LP の前の値と、合間で見つけた
     /// 解の目的値の小さい方。閉じたら止める合図で LP を止める (状態は時間切れと同じ。呼び手が [`Self::rootlcg_closed`] で終える)。
     /// 学んだ節・見つけた解・取り分の記録は LP の後でまとめて入れる。HYBRID の `p` ([`Self::with_root_lp_ls`]) とは一緒に使わない
-    fn with_root_lp_lcg<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R {
+    /// `pre_rule` (試作 `ENOMOTO_MIP_PRELCG` の段 1b、補足 2): 取り分の式 (LCGBANK) の代わりに、前処理の LCG の続きとして同じ成果報酬の規則で回す
+    /// (1 回の手間は前の区切りから後に LP が使った手間 (ticks)、前の区切りに成果がなければ回さない。成果 = 新しく学んだ長さ k の衝突ごとに 2^−k、
+    /// 閉じたら 1。取り分の勘定 (`lcgb`) には記録しない)。確かめられない葉 (連続列の残る葉) に着いたら、その区切りの探索を止める
+    fn with_root_lp_lcg<R>(&mut self, pre_rule: bool, f: impl FnOnce(&mut Self) -> R) -> R {
         use std::cell::RefCell;
         use std::rc::Rc;
         if !self.hy_lcg_ensure() {
@@ -24541,12 +24552,17 @@ impl<'a, L: MipLp> Solver<'a, L> {
             best: f64,
             closed: bool,
             calls: u64,
+            // `pre_rule`: 前の区切りの成果・前の区切りが終わったときの手間・数えた衝突の鍵
+            p_gain: f64,
+            p_last: f64,
+            p_keys: std::collections::HashSet<u64>,
         }
         struct H<'a> {
             p: &'a MipProblem,
             best: &'a mut f64,
             sol: &'a mut Option<Vec<f64>>,
             n_sol: &'a mut u64,
+            stop_unknown: Option<&'a std::sync::atomic::AtomicBool>,
         }
         impl super::lcg::Host for H<'_> {
             fn limit(&self) -> f64 {
@@ -24566,12 +24582,16 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 if (0..self.p.n).all(|j| d.lo[j] == d.up[j]) && self.p.is_feasible(&x, FEASTOL) {
                     super::lcg::Leaf::Feasible(x)
                 } else {
+                    // `pre_rule`: 確かめられない葉に着いたら、この区切りの探索を止める (その先はノードの中だけの節が溜まるだけ)
+                    if let Some(f) = self.stop_unknown {
+                        f.store(true, std::sync::atomic::Ordering::Relaxed);
+                    }
                     super::lcg::Leaf::Unknown
                 }
             }
         }
         let bank = self.lcgb.clone().unwrap();
-        let st = Rc::new(RefCell::new(St { eng, logic, bank, sol: None, n_sol: 0, learned: Vec::new(), best: limit0, closed: false, calls: 0 }));
+        let st = Rc::new(RefCell::new(St { eng, logic, bank, sol: None, n_sol: 0, learned: Vec::new(), best: limit0, closed: false, calls: 0 , p_gain: super::prelcg::last_gain(), p_last: crate::ticks::total(), p_keys: std::collections::HashSet::new()}));
         let halt = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let (st2, halt2) = (st.clone(), halt.clone());
         let (start, deadline) = (self.start, self.deadline);
@@ -24581,6 +24601,46 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let hook = Box::new(move || {
             let mut g = st2.borrow_mut();
             if g.closed {
+                return;
+            }
+            if pre_rule {
+                // 前処理の LCG の続き: 前の区切りに成果がなければ回さない。1 回の手間は前の区切りから後に LP が使った手間
+                if !(g.p_gain > 0.0) {
+                    return;
+                }
+                let tnow = crate::ticks::total();
+                let budget = tnow - g.p_last;
+                if !(budget > 0.0) {
+                    return;
+                }
+                let stop = std::sync::atomic::AtomicBool::new(false);
+                let St { eng, logic, sol, n_sol, learned, best, p_keys, .. } = &mut *g;
+                let n0 = learned.len();
+                let mut h = H { p: &pc, best, sol, n_sol, stop_unknown: Some(&stop) };
+                let (_, out) = eng.solve_under(&pc, logic.as_mut(), &super::lcg::Params { budget_ticks: budget, deadline, max_len, obj: &obj, phase: Vec::new(), stop: Some(&stop), max_restarts: u64::MAX }, &mut h, &[]);
+                learned.extend(out.learned);
+                let mut gain = 0.0;
+                for c in &learned[n0..] {
+                    let mut l: Vec<(usize, bool, u64)> = c.iter().map(|&(j, u, v)| (j, u, v.to_bits())).collect();
+                    l.sort_unstable();
+                    use std::hash::{Hash, Hasher};
+                    let mut hs = std::collections::hash_map::DefaultHasher::new();
+                    l.hash(&mut hs);
+                    if p_keys.insert(hs.finish()) {
+                        gain += 0.5f64.powi(c.len() as i32);
+                    }
+                }
+                let closed = out.end == super::lcg::End::Closed && out.unknown_leaves == 0 && !eng.is_tainted();
+                if closed {
+                    gain += 1.0;
+                }
+                g.calls += 1;
+                g.closed = closed;
+                g.p_gain = gain;
+                g.p_last = crate::ticks::total();
+                if closed {
+                    halt2.store(true, std::sync::atomic::Ordering::Relaxed);
+                }
                 return;
             }
             let now = start.elapsed().as_secs_f64();
@@ -24615,7 +24675,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 }
                 let dl = Instant::now() + Duration::from_secs_f64(left2.clamp(0.0, 1e9));
                 let n0 = *n_sol;
-                let mut h = H { p: &pc, best, sol, n_sol };
+                let mut h = H { p: &pc, best, sol, n_sol, stop_unknown: None };
                 let (_, out) = eng.solve_under(&pc, logic.as_mut(), &super::lcg::Params { budget_ticks: f64::INFINITY, deadline: Some(deadline.map_or(dl, |d| d.min(dl))), max_len, obj: &obj, phase: Vec::new(), stop: None, max_restarts: 1 }, &mut h, &[]);
                 found |= *n_sol > n0;
                 learned.extend(out.learned);
