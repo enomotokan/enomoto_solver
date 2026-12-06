@@ -2367,14 +2367,15 @@ pub(crate) fn cuthard() -> bool {
     env_str!("ENOMOTO_MIP_CUTHARD").is_some_and(|v| v != "0")
 }
 
-/// 試作 `ENOMOTO_MIP_ROOTFJ` (既定では使わない、analysis/nosol_20261205 の候補 1) の文字 `c` を含むか (`1` は `kp`):
+/// `ENOMOTO_MIP_ROOTFJ` (analysis/nosol_20261205 の候補 1。2026-12-06 に `k` を既定化、`=0`・`off` で前の形 (どちらも使わない)。
+/// ほかの値を渡すと既定の `k` に代わるので、`p` を足すときは `kp` と書く) の文字 `c` を含むか (`1` は `kp`):
 /// - `k`: 2 スレッド以上で、根の FJ のスレッド (FJ と Local-MIP の交互) を、ほかから暫定解が出ない間は時間の上限の 0.25 倍で止めず、
 ///   根のカットのループの終わり (止める合図) まで続ける (`ENOMOTO_MIP_HYBRID` の `t` と同じ延長。止める合図・ほかの暫定解で止まる)
 /// - `p`: 1 スレッドで、根の LP の前の FJ (FJ2 だけ、0.05 × 時間上限・5 秒まで) を、FJ のスレッドと同じ形 (FJ と Local-MIP の交互) に
 ///   替える。持ち時間は、その 5 秒の窓 (解が出た後は最後に良くなった時刻との小さい方) のあいだ良くならなければ止め、良くなり続ける間は `ENOMOTO_T_MIP_FJ_NOSOL_FRAC` × 時間上限まで
 ///   ([`Solver::rootfj_pre`])
 pub(crate) fn rootfj(c: char) -> bool {
-    env_str!("ENOMOTO_MIP_ROOTFJ").is_some_and(|v| v != "0" && (v.contains(c) || (v == "1" && "kp".contains(c))))
+    env_def!("ENOMOTO_MIP_ROOTFJ", "k").is_some_and(|v| v.contains(c) || (v == "1" && "kp".contains(c)))
 }
 
 /// 対称性の行への並べ替えに失敗した解の値を、打ち切り値にだけ使う (`orig_best`)。既定で使う (`ENOMOTO_MIP_NO_SYM_ORIG_CUT` で
@@ -14885,7 +14886,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 // ない間は解があっても同じ秒数まで続ける (Local-MIP の改善)
                 // 試作 `ENOMOTO_MIP_HYBRID` の `t` (README 16 節): 0.25 の定数で止めず、根のカットのループの終わり (止める合図) まで続ける
                 // (その後は木の中で Thompson 抽出が局所探索の取り分を決める)
-                // 試作 `ENOMOTO_MIP_ROOTFJ` の `k` ([`rootfj`]): 同じく根のカットのループの終わりまで続ける
+                // `ENOMOTO_MIP_ROOTFJ` の `k` ([`rootfj`]、2026-12-06 に既定化): 同じく根のカットのループの終わりまで続ける (根が 0.25 × 時間上限より長い問題で効く。rail01 4T)
                 let nosol_frac = if super::hybrid::has('t') || rootfj('k') { 1.0 } else { tunable!("ENOMOTO_T_MIP_FJ_NOSOL_FRAC", 0.25, f64) };
                 let nosol_cap = if env_def!("ENOMOTO_MIP_FJ_NOSOL_EXTEND", "2").is_some() && ftl.is_finite() {
                     // `j`: スレッドの手間の時計はスレッドの始めから数えるので、主の経過秒は引かない
