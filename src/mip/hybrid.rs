@@ -233,6 +233,18 @@ pub(super) fn lcgnode(c: char) -> bool {
     V.get_or_init(|| env_str!("ENOMOTO_MIP_LCGNODE").filter(|v| !v.is_empty() && *v != "0" && *v != "off").map(|v| v.to_string())).as_deref().is_some_and(|v| c == '*' || v.contains(c))
 }
 
+/// 試作 `ENOMOTO_MIP_LCGLITE` (既定オフ、利用者の承認・親の依頼、analysis/lcglite_20261206、docs/backlog.md の「LCG と分枝限定の融合」の (A)):
+/// 木のノードで、伝播の後・LP の前に、ノードの下の LCG ([`lcgnode`] と同じ探索役と仮定の渡し方) を軽く回す。仮定の下で矛盾すれば
+/// ノードを刈り (LP を省く)、解は暫定解、学んだ大域の節は木の節の溜めへ (汚れの扱いは `LCGNODE` と同じ)。1 回の長さは手間 (ticks) で、
+/// このスレッドの直前のノードの LP の手間 × 成果の割合 (当たった回 + 1) / (呼んだ回 + 2)。当たりは、刈れた・暫定解が良くなった・
+/// その回に学んだ節が次の回までに木で効いた (矛盾・締め付けに使われた) のどれか。決め打ちの値は置かない。値の文字:
+/// - `1` (など何でも): 使う。
+/// - `l`: 診断。呼ぶたびに 1 行 (`MIP: LCGLITE:`) 出す (道筋は変えない)。
+pub(super) fn lcglite(c: char) -> bool {
+    static V: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    V.get_or_init(|| env_str!("ENOMOTO_MIP_LCGLITE").filter(|v| !v.is_empty() && *v != "0" && *v != "off").map(|v| v.to_string())).as_deref().is_some_and(|v| c == '*' || v.contains(c))
+}
+
 /// 診断 `ENOMOTO_MIP_LCGMEM` (既定オフ、解き方は変えない。analysis/lcg_20261202 34 節): LCGBANK の 1 回の前後で、RSS と、
 /// LCG の溜め・定義域の記録・理由の表、木の衝突のプール、待ち行列の大きさを出す
 pub(super) fn lcgmem() -> bool {
