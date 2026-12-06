@@ -33,6 +33,7 @@ use std::collections::HashSet;
 ///   長い節も入れると bnatt500 1T で木の当たりが増えて LCG に時間が回らなかった: 188 秒 → 371〜412 秒)
 /// - `t`: 持ち越した節を木の衝突の溜めに入れない (探索役の中だけ。比べ用)
 /// - `l`: LP による固定の後の区切りでは回さない (LP の解の phase・被約費用の固定も使わない。比べ用)
+/// - `o`: 対称性の検出の後に回さず、軌道で広げて返さない (段 1 の形。比べ用)
 pub(crate) fn on() -> bool {
     env_str!("ENOMOTO_MIP_PRELCG").is_some_and(|v| !v.is_empty() && v != "0" && v != "off")
 }
@@ -49,6 +50,8 @@ thread_local! {
     static ST: RefCell<Option<State>> = const { RefCell::new(None) };
     /// 前処理で見つけた解が前処理の後の問題で開始解になった
     static SOL_OK: Cell<bool> = const { Cell::new(false) };
+    /// 求解へ渡したときの、前処理の LCG の最後の回の成果 (根の LP の合間の続きが、回すかを決めるのに使う)
+    static LAST_GAIN: Cell<f64> = const { Cell::new(0.0) };
 }
 
 #[derive(Default, Clone, Debug)]
@@ -73,6 +76,10 @@ pub(crate) struct Stats {
     pub untainted: u32,
     /// 前処理の LCG が葉に着いた数・そのうち連続列が残って答え待ちにした数
     pub leaves: [u64; 2],
+    /// 対称性の検出の後: 固定 [広げる前, 広げた後, 境界を変えた数]・同値 [広げる前, 広げた後]・使った生成元の数
+    pub orbit_units: [usize; 3],
+    pub orbit_equiv: [usize; 2],
+    pub gens: usize,
     /// LP による固定の後の区切り: LP の解を phase にした回数・被約費用で締めた境界の数
     pub lp_phase: u32,
     pub rc_fixed: usize,
@@ -96,6 +103,11 @@ struct State {
     /// 大域的に正しい学んだ衝突 (探索の `learned` とプロービングの手の長さ 1 の衝突)。探索役の溜めには、確かめられない葉を外す
     /// ノードの中だけの節 ([`Engine::is_tainted`]) も入りうるので、持ち越すのはこちら
     valid: Vec<Vec<Lit>>,
+    /// 実行可能性だけから示した長さ 1 の衝突と同値 (打ち切り値に頼らない。対称性の検出の後に軌道で広げて返す。[`after_detect`])
+    feas_units: Vec<Lit>,
+    feas_equiv: Vec<(usize, usize, bool)>,
+    /// [`after_detect`] が軌道で広げた同値の行 (対称性の処理の後に足す。[`take_pending_rows`])
+    pending_rows: Vec<(usize, usize, bool)>,
     /// 打ち切り値に頼る節を学んだ (前処理の後の問題で解が開始解にならなければ、探索役を持ち越さない)
     obj_dep: bool,
     closed_opt: bool,
@@ -120,6 +132,7 @@ pub(crate) fn begin(main: bool) -> Guard {
     if on_now {
         ST.with(|s| *s.borrow_mut() = None);
         SOL_OK.with(|f| f.set(false));
+        LAST_GAIN.with(|g| g.set(0.0));
         T0.with(|t| t.set(crate::ticks::total()));
     }
     Guard(prev)
@@ -287,6 +300,9 @@ pub(crate) fn round(prob: &mut MipProblem, verbose: bool) -> Round {
                 edges: HashSet::new(),
                 long_keys: HashSet::new(),
                 sol: None,
+                feas_units: Vec::new(),
+                feas_equiv: Vec::new(),
+                pending_rows: Vec::new(),
                 valid: Vec::new(),
                 obj_dep: false,
                 closed_opt: false,
@@ -497,6 +513,7 @@ pub(crate) fn round(prob: &mut MipProblem, verbose: bool) -> Round {
         if j >= prob.n || !prob.is_int[j] || !s.units.insert((j, up, v.to_bits())) {
             continue;
         }
+        s.feas_units.push((j, up, v));
         let was_bin = bin(prob, j);
         if no_return {
             gain += 0.5;
@@ -571,6 +588,7 @@ pub(crate) fn round(prob: &mut MipProblem, verbose: bool) -> Round {
     if !has('g') && !no_return {
         prob.conflict_edges.extend(added_edges.iter().copied());
     }
+    s.feas_equiv.extend(equiv.iter().copied());
     if !has('e') && !no_return {
         let mut seen: HashSet<(usize, usize)> = HashSet::new();
         for (j, k, neg) in equiv {
@@ -674,6 +692,7 @@ pub(crate) fn take_for_solver(p: &MipProblem, dom: &Domain, verbose: bool) -> Op
     let k = cl.len();
     // 確かめられない葉を外した探索役 (溜めにノードの中だけの節がある) は持ち越さない (節だけ渡す。各回の終わりで作り直すので、ふつうは起きない)
     // 閉じた探索役も持ち越さない (前処理の中で閉じたら、実行不能か解に固定して終えている)
+    LAST_GAIN.with(|g| g.set(s.last_gain));
     let tainted = s.eng.is_tainted() || s.eng.closed();
     let eng = (!tainted).then(|| {
         s.eng.reset_domain(p, dom);
@@ -764,4 +783,160 @@ pub(crate) fn after_first_lp(prob: &mut MipProblem, x: &[f64], rc: &[f64], z: f6
         }
         k
     })
+}
+
+/// 試作 `ENOMOTO_MIP_PRELCG` の段 1b (2026-12-06、利用者の承認、analysis/prelcg_20261206 の 7 節): 対称性の検出の後・対称性を崩す行
+/// (オービトープ・辞書順の行など) を足す前に呼ぶ ([`super::add_symmetry_rows`] の中)。
+/// 1. 前処理の LCG の続きを 1 回回す (手間の規則は前処理の回と同じ。この時点の問題には対称性を崩す行がまだないので、LCG はそれを使わない)。
+/// 2. 前処理の段の全部の回で示した主の側の固定 (長さ 1 の衝突) と同値を、検出した生成元 `gens` (列の置換) で軌道ごとに閉じるまで広げ、
+///    固定は `prob` の境界に書く。同値は行にして、対称性の処理の後に足す ([`take_pending_rows`])。
+///    固定・同値は前処理の途中の問題で示した実行可能性だけの推論で、その後の問題 (`prob`) でも成り立ち、生成元は `prob` の対称性なので、
+///    写した先でも成り立つ。打ち切り値に頼る節は広げない。
+/// 主の求解の最初の求解だけ (`main`)。`R` (前処理に返す前の形) では何もしない
+pub(crate) fn after_detect(mut prob: MipProblem, gens: &[Vec<usize>], main: bool, verbose: bool) -> MipProblem {
+    if !on() || !main || has('R') || has('o') {
+        return prob;
+    }
+    // 回す: 印を一時的に立てる
+    let prev = MAIN.with(|m| m.replace(true));
+    let r = round(&mut prob, verbose);
+    MAIN.with(|m| m.set(prev));
+    if matches!(r, Round::Infeasible) {
+        // 実行不能を示した: 列の境界を矛盾させる (前処理の後の求解が実行不能で終える)
+        if prob.n > 0 {
+            prob.col_lo[0] = 1.0;
+            prob.col_up[0] = 0.0;
+        }
+        return prob;
+    }
+    ST.with(|c| {
+        let mut g = c.borrow_mut();
+        let Some(s) = g.as_mut() else { return };
+        if s.n != prob.n {
+            return;
+        }
+        let n = prob.n;
+        let gens: Vec<&Vec<usize>> = gens.iter().filter(|g| g.len() == n).collect();
+        let free = |j: usize| j < n && prob.col_lo[j] < prob.col_up[j];
+        // 固定: 軌道で閉じる
+        let mut seen: HashSet<(usize, bool, u64)> = HashSet::new();
+        let mut q: Vec<Lit> = Vec::new();
+        for &(j, up, v) in &s.feas_units {
+            if free(j) && seen.insert((j, up, v.to_bits())) {
+                q.push((j, up, v));
+            }
+        }
+        let n0 = q.len();
+        let mut i = 0;
+        while i < q.len() {
+            let (j, up, v) = q[i];
+            i += 1;
+            for g in &gens {
+                let t = g[j];
+                if t != j && free(t) && prob.is_int[t] && seen.insert((t, up, v.to_bits())) {
+                    q.push((t, up, v));
+                }
+            }
+        }
+        let mut fixed = 0usize;
+        for &(j, up, v) in &q {
+            // 衝突 {x <= v} なら x >= v + 1、{x >= v} なら x <= v − 1
+            if up {
+                if v + 1.0 > prob.col_lo[j] {
+                    prob.col_lo[j] = v + 1.0;
+                    fixed += 1;
+                }
+            } else if v - 1.0 < prob.col_up[j] {
+                prob.col_up[j] = v - 1.0;
+                fixed += 1;
+            }
+        }
+        // 同値: 軌道で閉じる (組は (小さい番号, 大きい番号, 否定か))
+        let key = |a: usize, b: usize, neg: bool| (a.min(b), a.max(b), neg);
+        let bin = |j: usize| j < n && prob.is_int[j] && prob.col_lo[j] == 0.0 && prob.col_up[j] == 1.0;
+        let mut eseen: HashSet<(usize, usize, bool)> = HashSet::new();
+        let mut eq: Vec<(usize, usize, bool)> = Vec::new();
+        for &(a, b, neg) in &s.feas_equiv {
+            if a != b && bin(a) && bin(b) && eseen.insert(key(a, b, neg)) {
+                eq.push(key(a, b, neg));
+            }
+        }
+        let e0 = eq.len();
+        let mut i = 0;
+        while i < eq.len() {
+            let (a, b, neg) = eq[i];
+            i += 1;
+            for g in &gens {
+                let (ta, tb) = (g[a], g[b]);
+                if (ta != a || tb != b) && ta != tb && bin(ta) && bin(tb) && eseen.insert(key(ta, tb, neg)) {
+                    eq.push(key(ta, tb, neg));
+                }
+            }
+        }
+        s.pending_rows = eq.clone();
+        s.st.orbit_units = [n0, q.len(), fixed];
+        s.st.orbit_equiv = [e0, eq.len()];
+        s.st.gens = gens.len();
+        if verbose {
+            eprintln!(
+                "MIP: PRELCG after the symmetry detection ({} generators): fixings {n0} -> {} by the orbits ({fixed} bounds changed), equivalences {e0} -> {} by the orbits (rows added after the symmetry handling)",
+                gens.len(),
+                q.len(),
+                eq.len()
+            );
+        }
+        // 写し直しの基準の境界を今の問題にそろえる (持ち越しで今回の固定に触れる節を捨てないように)
+        s.lo.clone_from(&prob.col_lo);
+        s.up.clone_from(&prob.col_up);
+        // この回で見つけた解は、前処理の後の開始解を決める所より後に出るので、ここで開始解にする (ほかに開始解がなく、今の問題で実行可能なときだけ)
+        if let Some(x) = s.sol.as_ref().filter(|x| x.len() == n) {
+            let mut x = x.clone();
+            for j in 0..n {
+                if prob.col_lo[j] >= prob.col_up[j] {
+                    x[j] = prob.col_lo[j];
+                }
+            }
+            if super::solver::START_SOL.with(|t| t.borrow().is_none()) && prob.is_feasible(&x, 1e-6) {
+                super::solver::START_SOL.with(|t| *t.borrow_mut() = Some(x));
+                SOL_OK.with(|f| f.set(true));
+                if verbose {
+                    eprintln!("MIP: PRELCG: the solution found in the presolve LCG is the start solution (after the symmetry detection)");
+                }
+            }
+        }
+    });
+    // 境界の矛盾 (固定が反対の値で重なった): 実行不能
+    prob
+}
+
+/// [`after_detect`] が軌道で広げた同値を行にして足す (対称性の処理の後。行は対称性で閉じている)
+pub(crate) fn take_pending_rows(mut prob: MipProblem) -> MipProblem {
+    let rows = ST.with(|c| c.borrow_mut().as_mut().map(|s| std::mem::take(&mut s.pending_rows)).unwrap_or_default());
+    if rows.is_empty() {
+        return prob;
+    }
+    for (a, b, neg) in rows {
+        if a < prob.n && b < prob.n {
+            prob.rows.push(vec![(a, 1.0), (b, if neg { 1.0 } else { -1.0 })]);
+            let r = if neg { 1.0 } else { 0.0 };
+            prob.row_lo.push(r);
+            prob.row_up.push(r);
+        }
+    }
+    let (ce, ib, pre) = (std::mem::take(&mut prob.conflict_edges), std::mem::take(&mut prob.implied_bounds), prob.pre.take());
+    let mut q = MipProblem::from_rows(prob.col_lo, prob.col_up, prob.cost, prob.offset, prob.sense_sign, prob.is_int, prob.rows, prob.row_lo, prob.row_up);
+    q.conflict_edges = ce;
+    q.implied_bounds = ib;
+    q.pre = pre;
+    q
+}
+
+/// 求解へ渡したときの、前処理の LCG の最後の回の成果 (渡していなければ 0)
+pub(crate) fn last_gain() -> f64 {
+    LAST_GAIN.with(|g| g.get())
+}
+
+/// 段 1b (補足 2): 1 スレッドの根の LP の合間を、前処理の LCG の続きとして回すか。`o` (段 1 の形) と `k` (持ち越さない) では回さない
+pub(crate) fn root_lp_on() -> bool {
+    on() && !has('o') && !has('k') && LAST_GAIN.with(|g| g.get()) > 0.0
 }
