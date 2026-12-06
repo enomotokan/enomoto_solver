@@ -37,6 +37,9 @@ EwwjY の ROOTLCG の調べ (analysis/rootlcg_20261206) で挙がった、今の
 2. 共有の待ち行列の所 (ノードを持っていないとき) で、自分の定義域の `root_dead` が立っていれば探索を終える (`g.done`・`pool.fin`)。
    `root_dead` は打ち切り値より良い解がどこにもないことの証明で、どのスレッドでも成り立つ。ほかのスレッドの手元のノードを待たない。
 3. LCGBANK の LCG を回した直後に `root_dead` なら、そのノードの残り (潜り・強分枝・分枝) をしない。
+4. 木の探索の終わりの確かめ (止めた従・共有の待ち行列に残ったノードの下界が打ち切り値より小さければ最適と言わない) を、主の定義域の
+   `root_dead` が立っていれば省く。2 の終わり方では従の手元のノードが残るので、これがないと最適を NotSolved で返した
+   (最初の版の fuzz_objint で 1000 本中 2〜7 本。目的値は正しく状態だけ。`CLOSESTOP=0` では 0 本)。そのため 2 で探索を終えるのも主のスレッドだけにした。
 - 診断 `ENOMOTO_MIP_CLOSESTOP_DIAG` (既定では出さない): 閉じた後のノードの繰り返しの頭と、打ち切ったノードの時刻を出す。
 
 ### 結果 (閉じてから探索を終えるまで、秒)
@@ -56,4 +59,8 @@ EwwjY の ROOTLCG の調べ (analysis/rootlcg_20261206) で挙がった、今の
 ## 3. 確かめ
 
 - cargo test 463 通過。
-- check_default・fuzz 7 本 × 1T・4T: `check_default.out`・`fuzz_default.out` (台本 `fuzz_default.sh`)。
+- check_default: 6 問とも基準と一致 (`check_default.out`。6 問は 1T で、閉じた後の潜りの道を通らない)。
+- fuzz 7 本 × 1T・4T (台本 `fuzz_default.sh`、`fuzz_default.out`): 直し 1〜4 で誤答 0・不一致 0。直し 1〜3 の版は上の 4 の件で
+  fuzz_objint に NotSolved が出た (誤った値はなし)。
+- chromaticindex の 4T × 4 本 (fix3、直し 1〜4): 状態・目的値は同じ、閉じてから終えるまで 0.01 秒以下 (512-7 種 1 は LCG でなく別の道で閉じた)。
+- 道筋が変わる問題: 閉じた後の動きだけが変わる (閉じる前は同じ)。返す値・状態は同じで、閉じた後のノード・LP が減る。
