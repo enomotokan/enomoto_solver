@@ -499,6 +499,13 @@ impl LitConflictPool {
     }
 
     /// 残っている衝突 (試作 `ENOMOTO_MIP_LCG1` の `k` で再スタートへ持ち越す)
+    /// 生きている衝突と順位 ((使われた回数 + 1) / LBD、[`Self::reduce_rank`] と同じ)。試作 `ENOMOTO_MIP_PRELCG` の `S` が渡す順に使う
+    pub fn live_ranked(&self) -> Vec<(&Vec<Lit>, f64)> {
+        (0..self.slots.len())
+            .filter_map(|s| self.slots[s].as_ref().map(|c| (c, (f64::from(self.uses.get(s).copied().unwrap_or(0)) + 1.0) / f64::from(self.lbd.get(s).copied().unwrap_or(c.len() as u32).max(1)))))
+            .collect()
+    }
+
     pub fn live(&self) -> impl Iterator<Item = &Vec<Lit>> + '_ {
         self.slots.iter().flatten()
     }

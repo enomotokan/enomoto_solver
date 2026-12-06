@@ -621,6 +621,11 @@ impl Engine {
     }
 
     /// 試作 `ENOMOTO_MIP_PRELCG`: 生きている学んだ節 (衝突) の写し
+    /// 学んだ節の順位 ([`LitConflictPool::live_ranked`]、節の鍵 → 順位)
+    pub fn clause_ranks(&self) -> Vec<(Vec<Lit>, f64)> {
+        self.pool.live_ranked().into_iter().map(|(c, r)| (c.clone(), r)).collect()
+    }
+
     pub fn live_clauses(&self) -> Vec<Vec<Lit>> {
         self.pool.live().cloned().collect()
     }

@@ -42,6 +42,9 @@ use std::collections::HashSet;
 /// - `B`: LCG の手間の勘定を前処理全体と切り離す (最初の取り分 1/2、成果があれば回の長さを倍に、成果のない間も倍にして試し続けるが、
 ///   成果のない回の合計は LCG 以外の手間を越えない)。前は「1 回の長さ = 前の回から前処理が使った手間」「成果 0 の回の後は回さない」
 /// - `H`: 持ち越した探索役の活動度・phase・再スタートの間隔を根の問題に合わせて作り直してから木で続ける (学んだ節は残す)
+/// - `S`: 持ち越した長さ 2 以上の節を木の衝突の溜めに選んで渡す (LCGPASS の形)。探索役の中でよく使われた・LBD の小さい節から並べ、
+///   木の LCG の 1 回ごとに、その回に学んだ本数 (少なくとも 1) だけ、確率 (木で効いた + 1) / (渡した + 2) で渡す (長さの上限なし)。
+///   長さ 1 の節はいつも渡す。探索役の中には全部残す
 /// - `K`: (`A` と) 2 本以上のスレッドでも探索役を持ち越す (`A` の `k` を外す)
 /// - `A`: まとめた形 (親の依頼、2026-12-06)。`F` を含み、主の求解のスレッドが 2 本以上なら `k` も含む (`K` で外す)。
 ///   PRECHAIN の `L` (`ENOMOTO_MIP_PRECHAIN=ebL` と同じ。FJ・Local-MIP の暫定解を LCG・LP による固定の打ち切り値へ) も入る
@@ -847,7 +850,13 @@ pub(crate) fn take_for_solver(p: &MipProblem, dom: &Domain, verbose: bool) -> Op
     let newfix = |j: usize| s.lo.get(j).is_some_and(|&l| l < s.up[j]) && p.col_lo[j] >= p.col_up[j];
     let keep = |c: &[Lit]| c.iter().all(|&(j, _, _)| j < p.n && !newfix(j));
     let mut seen: HashSet<u64> = HashSet::new();
-    let cl: Vec<Vec<Lit>> = s.valid.iter().filter(|c| keep(c) && seen.insert(key(c))).cloned().collect();
+    let mut cl: Vec<Vec<Lit>> = s.valid.iter().filter(|c| keep(c) && seen.insert(key(c))).cloned().collect();
+    // `S`: 探索役の中でよく使われた節・LBD の小さい節から並べる (木に選んで渡す順。溜めにない節は 1 / 長さ)
+    if has('S') {
+        let rank: std::collections::HashMap<u64, f64> = s.eng.clause_ranks().iter().map(|(c, r)| (key(c), *r)).collect();
+        let r = |c: &Vec<Lit>| rank.get(&key(c)).copied().unwrap_or(1.0 / c.len().max(1) as f64);
+        cl.sort_by(|a, b| r(b).total_cmp(&r(a)));
+    }
     let k = cl.len();
     // 確かめられない葉を外した探索役 (溜めにノードの中だけの節がある) は持ち越さない (節だけ渡す。各回の終わりで作り直すので、ふつうは起きない)
     // 閉じた探索役も持ち越さない (前処理の中で閉じたら、実行不能か解に固定して終えている)
