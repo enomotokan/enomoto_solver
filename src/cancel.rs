@@ -110,7 +110,8 @@ impl IterRace {
             // 呼び出し側 ([`crate::simplex::mip_lp`] の `seq_scale_race`) が内点法 + クロスオーバーに切り替える
             // `f`: 相手の側が結論なしで終わった後だけ (相手がまだ動いているか、結論を出したときは掛けない)
             let other_failed = !b.alive[o].load(Ordering::Acquire) && self.done[o].load(Ordering::Acquire) == u64::MAX;
-            if let Some(w) = b.cont.as_ref().filter(|_| b.cap_after_fail && it > b.head) {
+            // (交互の組は `G5SEQ_CONT` のときだけある。前の形 (`=1`) は上限 `G5SEQ_SCALE_CAP` が立っているときだけ組を作る。`q` は上限によらず作る)
+            if let Some(w) = b.cont.as_ref().filter(|_| it > b.head) {
                 // `ENOMOTO_MIP_G5SEQ_CONT`: 止めずに交互の組の側 1 に入り、内点法の門を開ける
                 join_work_race(w, 1);
                 w.open();
