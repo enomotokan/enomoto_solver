@@ -11166,10 +11166,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
             if dom.propagate(p) {
                 if let Some((eng, cl)) = super::prelcg::take_for_solver(p, &dom, self.params.verbose) {
                     self.hy_lcg = eng;
-                    // `t`: 木の衝突の溜めには入れない (探索役の中だけで使う)
+                    // `t`: 木の衝突の溜めには入れない (探索役の中だけで使う)。既定は長さ 1 の節だけ (木が大域的な境界に直す)、`T` なら全部
                     if !super::prelcg::has('t') {
                         self.lit_conflicts.mark_lcg = true;
-                        for c in &cl {
+                        for c in cl.iter().filter(|c| c.len() == 1 || super::prelcg::has('T')) {
                             self.add_lit_conflict(c);
                         }
                         self.lit_conflicts.mark_lcg = false;
@@ -24741,7 +24741,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 木の窓 (前の LCG の 1 回の後から今まで) の当たり: 暫定解か下界が良くなったか、大域的な境界が締まった
         let sig0 = self.global_sig();
         // `ENOMOTO_MIP_LCGBANK_FIX` の `c`: 開いたノードの重みが減った (証明が進んだ) のも当たり
-        let tree_hit = z != b.win_z || lb > b.win_lb || sig0 != b.win_sig || (fix_c && w_open < b.win_w);
+        // 試作 `ENOMOTO_MIP_PRELCG`: 窓の間に LCG の節 (前処理から持ち越した節を含む) が木の中で矛盾・締め付けに使われていれば、大域の境界の
+        // 変わり (sig) は木の当たりに数えない (LCG の節の成果を木の手柄にすると w = LCG の当たり率 / 木の当たり率が下がり、LCG に時間が
+        // 回らなくなった: bnatt500 1T で木の当たり 27/35、w 0.037)
+        let lcgc_now = self.lit_conflicts.lcg_stats[0] + self.lit_conflicts.lcg_stats[1];
+        let lcg_in_tree = super::prelcg::on() && lcgc_now > b.win_lcgc;
+        let tree_hit = z != b.win_z || lb > b.win_lb || (sig0 != b.win_sig && !lcg_in_tree) || (fix_c && w_open < b.win_w);
         let mut pruned = false;
         let (used, hit) = if let Some(node) = node.filter(|_| super::hybrid::lcgnode('n') || super::hybrid::lcgnode('b')) {
             let (u1, h1, pr) = self.lcg_node_run(secs, f64::INFINITY, node, plunge);
@@ -24789,6 +24794,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         b.win_z = z2;
         b.win_lb = lb2;
         b.win_sig = sig1;
+        b.win_lcgc = self.lit_conflicts.lcg_stats[0] + self.lit_conflicts.lcg_stats[1];
         let _ = b;
         if fix_c || fix_w || eff {
             let w1 = self.lcg_open_weight(depth);

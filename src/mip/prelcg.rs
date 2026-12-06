@@ -25,7 +25,12 @@ use std::collections::HashSet;
 /// - `e`: 同値の代入をしない (比べ用)
 /// - `k`: 探索役を根・木に持ち越さない (比べ用)
 /// - `g`: 0-1 の衝突の組を `conflict_edges` に足さない (比べ用)
-/// - `r`: 結果を前処理に返さない (境界・組・同値・解を問題に書かない。探索役は回して持ち越す。比べ用)
+/// - `r`: 結果を前処理に返さない (境界・組・同値・解を問題に書かない。探索役は回して持ち越す)。2026-12-06 から `R` がなければいつもこの形
+///   (前処理に返した固定・同値の代入で問題の対称性が崩れ、対称性の検出が何も見つけなくなった: bnatt500 は生成元 23 本 → 0 本で、
+///   1T 115 秒 → 時間切れ。長さ 1 の衝突は根・木に渡し、木が大域的な境界に直すので、固定は対称性の検出の後に効く)
+/// - `R`: 結果を前処理に返す (前の形。比べ用)
+/// - `T`: 持ち越した節を全部、木の衝突の溜めに入れる (前の形。既定では長さ 1 の節だけ入れ、長い節は探索役の中だけで使う。
+///   長い節も入れると bnatt500 1T で木の当たりが増えて LCG に時間が回らなかった: 188 秒 → 371〜412 秒)
 /// - `t`: 持ち越した節を木の衝突の溜めに入れない (探索役の中だけ。比べ用)
 /// - `l`: LP による固定の後の区切りでは回さない (LP の解の phase・被約費用の固定も使わない。比べ用)
 pub(crate) fn on() -> bool {
@@ -105,22 +110,24 @@ struct State {
 }
 
 /// 主の求解の前処理の間だけ有効にする印 (落とすと外す)。始めに前の求解の状態を捨てる
-pub(crate) struct Guard;
+/// 主の求解の前処理の間だけ有効にする印。入るときに今の求解で決め直し (主の求解でなければ切)、落とすと前の値に戻す
+/// (成分ごとの子の求解 (compsplit) が外の求解の中で走るとき、外の印が子に漏れて子の前処理で回っていた: fuzz_slack の種 5778)
+pub(crate) struct Guard(bool);
 
-pub(crate) fn begin(main: bool) -> Option<Guard> {
-    if !on() || !main {
-        return None;
+pub(crate) fn begin(main: bool) -> Guard {
+    let on_now = on() && main;
+    let prev = MAIN.with(|m| m.replace(on_now));
+    if on_now {
+        ST.with(|s| *s.borrow_mut() = None);
+        SOL_OK.with(|f| f.set(false));
+        T0.with(|t| t.set(crate::ticks::total()));
     }
-    ST.with(|s| *s.borrow_mut() = None);
-    SOL_OK.with(|f| f.set(false));
-    MAIN.with(|m| m.set(true));
-    T0.with(|t| t.set(crate::ticks::total()));
-    Some(Guard)
+    Guard(prev)
 }
 
 impl Drop for Guard {
     fn drop(&mut self) {
-        MAIN.with(|m| m.set(false));
+        MAIN.with(|m| m.set(self.0));
     }
 }
 
@@ -453,7 +460,7 @@ pub(crate) fn round(prob: &mut MipProblem, verbose: bool) -> Round {
         return Round::Changed;
     }
     // `r`: 結果を前処理に返さない (成果は数える)
-    let no_return = has('r');
+    let no_return = has('r') || !has('R');
     // 成果を集める: 長さ 1 の衝突 (境界)、0-1 の衝突の組、長い衝突。手ごとの成果も数える (真ならプロービングの手から)
     let mut units: Vec<(Lit, bool)> = pout.units.iter().map(|&u| (u, true)).collect();
     let mut new_edges: Vec<((u32, u32), bool)> = pout.edges.iter().map(|&e| (e, true)).collect();
@@ -683,7 +690,7 @@ pub(crate) fn take_for_solver(p: &MipProblem, dom: &Domain, verbose: bool) -> Op
 
 /// 前処理で見つけた解 (前処理の途中の問題の列で。前処理の後の問題で実行可能なときだけ開始解にする)
 pub(crate) fn take_solution() -> Option<Vec<f64>> {
-    if has('r') {
+    if has('r') || !has('R') {
         return None;
     }
     ST.with(|c| c.borrow_mut().as_mut().and_then(|s| s.sol.take()))
@@ -716,7 +723,9 @@ pub(crate) fn after_first_lp(prob: &mut MipProblem, x: &[f64], rc: &[f64], z: f6
         }
         s.eng.set_phase(prob, x);
         s.st.lp_phase += 1;
-        let Some(sol) = s.sol.as_ref().filter(|v| v.len() == prob.n && !has('r')) else { return 0 };
+        // 解が狭い許容誤差でも実行可能なときだけ使う (許容誤差 1e-6 の内でだけ実行可能な点を打ち切り値にすると、その後の前処理が
+        // より狭い許容誤差でその点を実行不能とみて、最適解を失いうる。Gzru の fuzz_tiny の種 1223 と同じ形)
+        let Some(sol) = s.sol.as_ref().filter(|v| v.len() == prob.n && has('R') && !has('r') && prob.is_feasible(v, 1e-9)) else { return 0 };
         let u = prob.objective(sol) - prob.offset;
         // 木の刈り込みの上限と同じ形の許容 (U をわずかに越える値までは残す)
         let tol = 1e-6 * u.abs().max(1.0);
