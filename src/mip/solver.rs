@@ -16039,6 +16039,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     rr_main = Some((it0, o0, self.rr_hist.take().unwrap_or_default()));
                 }
                 super::wc_mark("root cut loop", self.params.submip);
+                // 試作 `ENOMOTO_MIP_LCGTHREAD`: カットのループの間に専用のスレッドの LCG が閉じていたら、根のヒューリスティクス・背景のカットを待たずに終える
+                if self.lcgt.is_some() && self.lcgt_drain() {
+                    self.join_fj_thread();
+                    return self.finish_root_gap("LCG thread (after the cut loop)", self.prune_limit());
+                }
                 // 試作 `ENOMOTO_MIP_FACECUT` (既定では使わない、analysis/sepeff_20261120/): 最適面の中の別の頂点で分離したカットを足す
                 if cut_ok && self.snap.is_none() && !self.root_gap_closed() {
                     self.facecut_probe();
@@ -24627,7 +24632,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
 
     /// 試作 `ROOTLCG`: 全体の LCG が閉じた (打ち切り値より良い解はない)
     pub(super) fn rootlcg_closed(&self) -> bool {
-        super::hybrid::rootlcg() && self.hy_lcg.as_ref().is_some_and(|e| e.closed())
+        (super::hybrid::rootlcg() && self.hy_lcg.as_ref().is_some_and(|e| e.closed()))
+            // 試作 `ENOMOTO_MIP_LCGTHREAD`: 専用のスレッドが閉じて、0 番のスレッドが取り込んだ (`root_dead`)
+            || (self.dom.root_dead && self.lcgt.as_ref().is_some_and(|h| h.sh.closed.load(std::sync::atomic::Ordering::Acquire)))
     }
 
     /// 試作 `ENOMOTO_MIP_ROOTLCG` ([`super::hybrid::rootlcg`]) の根の呼び口では `node` が `None` (深さ 0、ノードの下の LCG は使わない)
