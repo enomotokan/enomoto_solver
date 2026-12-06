@@ -73,7 +73,7 @@ pub struct OpenNode {
     /// 試作 `ENOMOTO_MIP_LCGNODE` の cube の印: ノードの下の LCG が木に渡した cube の番号 (1 から、0 は cube の外)。cube の根のノードに付け、
     /// 子は親のものを引き継ぐ (cube の部分木で局所カットを使い続ける後の段のため)。共有の待ち行列 (`SnapNode`) を通ると 0 になる
     pub cube: u32,
-    /// 試作 `ENOMOTO_MIP_GAP1_FFADAPT` ([`super::solver`] の `ff_adapt`): このノードを作った分枝の種類 (0 = 数えない、1 = `w` の first fail で
+    /// `ENOMOTO_MIP_GAP1_FFADAPT` ([`super::solver`] の `ff_adapt`): このノードを作った分枝の種類 (0 = 数えない、1 = `w` の first fail で
     /// 同点の並びが変わって使った、2 = 並びが変わらなかった、3 = 並びが変わるはずだったが使わなかった)。子だけに付け、孫には引き継がない
     pub ffc: u8,
 }
