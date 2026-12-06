@@ -8499,6 +8499,12 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
 
 /// 証明だけのスレッドか (ポートフォリオの二分探索のスレッドで `ENOMOTO_MIP_BISECT_NO_HEUR` のとき。ヒューリスティクスを
 /// 一切走らせず、打ち切り値未満に解がないことを示す木の探索とカットに時間を使う)。サブ MIP には及ばない。
+/// `ENOMOTO_MIP_CLOSESTOP` (既定で使う、2026-12-06、親の依頼・利用者の承認。`=0`・`off` で前の動き。analysis/closestop_20261206):
+/// 木が閉じた (`root_dead`) 後は潜りを続けず、複数スレッドでは共有の待ち行列の所で探索を終える
+pub(super) fn closestop_on() -> bool {
+    env_def!("ENOMOTO_MIP_CLOSESTOP", "1").is_some()
+}
+
 pub(super) fn proof_only() -> bool {
     crate::simplex::slope_intercept_dual::mip_profile() == 2
 }
@@ -18458,6 +18464,14 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     self.queue.push(n);
                 }
                 self.pool3_stats[0] += 1;
+            }
+            // `ENOMOTO_MIP_CLOSESTOP` ([`closestop_on`]): 木が閉じた (`root_dead`: LCG の Closed・大域の伝播の矛盾など、打ち切り値より良い解が
+            // どこにもない) 後は潜りを続けない。潜りの子は根まで戻さずに処理されるので、`root_dead` に気づかず潜り続けていた
+            // (chromaticindex1024-7 4T で閉じた後 12 秒・80 ノード。analysis/closestop_20261206)。子を待ち行列に戻せば、取り出すときに根まで戻して矛盾で刈られる
+            if closestop_on() && self.dom.root_dead {
+                if let Some(n) = plunge.take() {
+                    self.queue.push(n);
+                }
             }
             let sibling = if force3 {
                 None
@@ -37460,6 +37474,15 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     self.pool_busy = false;
                 }
                 if g.busy == 0 {
+                    g.done = true;
+                    pool.fin.store(true, Ordering::Release);
+                }
+                // `ENOMOTO_MIP_CLOSESTOP` ([`closestop_on`]): このスレッドの定義域で木が閉じていたら (`root_dead` は打ち切り値より良い解がどこにもない
+                // ことの証明で、どのスレッドでも成り立つ)、ほかのスレッドの手元のノードを待たずに探索を終える
+                if !g.done && closestop_on() && self.dom.root_dead {
+                    if self.params.verbose {
+                        eprintln!("MIP: CLOSESTOP: the tree was closed (root_dead) in thread {}; the search is over ({:.2}s)", self.pool_tid, self.start.elapsed().as_secs_f64());
+                    }
                     g.done = true;
                     pool.fin.store(true, Ordering::Release);
                 }
