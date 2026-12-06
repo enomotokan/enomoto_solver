@@ -320,14 +320,14 @@ pub(super) fn vb01(c: char) -> bool {
     env_str!("ENOMOTO_MIP_VB01").is_some_and(|v| v.contains(c) || (c == 'b' && v == "1"))
 }
 
-/// `ENOMOTO_MIP_VBCLQ` の値 (2026-11-20 に既定 `e`、analysis/scipgate_20261120。2026-12-04 から既定 `eg`、candp2_20261203。`=0`・`=off` で使わない (以前の既定))。
+/// `ENOMOTO_MIP_VBCLQ` の値 (2026-11-20 に既定 `e`、analysis/scipgate_20261120。2026-12-04 から 12-06 まで既定 `eg` (candp2_20261203)、12-06 から既定 `e` に戻した (analysis/regress_20261205/supportcase40.md)。`=0`・`=off` で使わない (以前の既定))。
 /// - `e`: 各求解の最初の LP の直前に、LP を使わない発見法 VB01 の解と、その値を上限にした pseudoobj の固定をかける
 ///   (最初の求解では前処理の LP による固定の前 ([`super::presolve_vbclq_e`])、それ以外は根の LP の前 ([`Solver::vbclq_pseudoobj`]))。
 /// - 試作の値: `1` (根の LP の前の pseudoobj だけ)、`l` (pseudoobj + 前処理の LP による固定をしない)、`eR` (診断: 根の LP の前の道だけ)
-/// - 文字 `g` (2026-12-04 に既定 `eg` に入れた、candp2_20261203。analysis/hybrid_20261202 36 節): VB01 の変種のサブ MIP を、解が出た後は、前に回したサブ MIP が
+/// - 文字 `g` (2026-12-04 に既定 `eg` に入れ、12-06 に外した (supportcase40 4T の後退の原因、analysis/regress_20261205/supportcase40.md)。candp2_20261203。analysis/hybrid_20261202 36 節): VB01 の変種のサブ MIP を、解が出た後は、前に回したサブ MIP が
 ///   解を良くしたときだけ続ける (解が出るまでは回す。[`super::heur_scip::vbounds01_on_problem`])
 pub(super) fn vbclq() -> Option<&'static str> {
-    env_def!("ENOMOTO_MIP_VBCLQ", "eg").filter(|v| !v.is_empty())
+    env_def!("ENOMOTO_MIP_VBCLQ", "e").filter(|v| !v.is_empty())
 }
 
 /// `ENOMOTO_MIP_RHBUDGET` (analysis/rootlp_20261120): 外側の根の Pump・ダイビングの LP 反復の予算を、
@@ -1961,7 +1961,7 @@ pub(super) struct Solver<'a, L: MipLp> {
     gap1_stats: [u64; 8],
     /// `ENOMOTO_MIP_GAP1` の `w` (試作): 列ごとの、出る行の最も短い長さ (最初に使うときに作る)
     ff_minlen: Vec<u32>,
-    /// 試作 `ENOMOTO_MIP_GAP1_FFADAPT` ([`ff_adapt`]): 直前の分枝の選択で選んだ列と、その分枝の種類 ([`OpenNode::ffc`])。子を作るときに取り出す
+    /// `ENOMOTO_MIP_GAP1_FFADAPT` ([`ff_adapt`]): 直前の分枝の選択で選んだ列と、その分枝の種類 ([`OpenNode::ffc`])。子を作るときに取り出す
     ff_sel: Option<(usize, u8)>,
     /// 同じ試作: 分枝の種類 ([`OpenNode::ffc`] の 1〜3) ごとの、処理した子の数と、そのうち実行不能 (伝播か LP) で閉じた数
     ffa: [[u64; 2]; 4],
@@ -8531,11 +8531,11 @@ fn alns_tree0() -> bool {
     env_def!("ENOMOTO_MIP_ALNS_TREE0", "1").is_some()
 }
 
-/// 試作 `ENOMOTO_MIP_GAP1_FFADAPT` (既定オフ、analysis/regress_20261205 の neos-933966): `ENOMOTO_MIP_GAP1` の `w` の first fail
-/// (同点の候補を出る行の最短の長さの順に並べる) を、効いている間だけ使う。効き目は「first fail で列が変わった分枝の子が実行不能で閉じた割合」で見る
-/// ([`Solver::ff_adapt_use`])。値の文字で比べ方を選ぶ。
+/// `ENOMOTO_MIP_GAP1_FFADAPT` (2026-12-06 から既定 `e`、analysis/regress_20261205 の neos-933966・ff_adapt.md。`=0`・`=off` で前の既定 (いつも使う)):
+/// `ENOMOTO_MIP_GAP1` の `w` の first fail (同点の候補を出る行の最短の長さの順に並べる) を、効いている間だけ使う。効き目は
+/// 「first fail で同点の並びが変わった分枝の子が実行不能で閉じた割合」で見る ([`Solver::ff_adapt_use`])。値の文字で比べ方を選ぶ (`e`・`s`、ほかは `b`)。
 fn ff_adapt() -> Option<&'static str> {
-    env_str!("ENOMOTO_MIP_GAP1_FFADAPT").filter(|v| !v.is_empty() && *v != "0" && *v != "off")
+    env_def!("ENOMOTO_MIP_GAP1_FFADAPT", "e").filter(|v| !v.is_empty())
 }
 
 /// `ENOMOTO_MIP_HIGHS_CONFLICT_SCORE`: 衝突スコアを HiGHS と同じ変更で上げるか ([`Solver::add_conflicts_multi`])。
@@ -18757,7 +18757,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             first = false;
             self.nodes += 1;
-            // 試作 `ENOMOTO_MIP_GAP1_FFADAPT`: first fail の分枝の種類ごとに、処理した子を数える (閉じたものは実行不能の葉で数える)
+            // `ENOMOTO_MIP_GAP1_FFADAPT`: first fail の分枝の種類ごとに、処理した子を数える (閉じたものは実行不能の葉で数える)
             if node.ffc > 0 {
                 self.ffa[node.ffc as usize][0] += 1;
             }
@@ -21285,7 +21285,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             } else {
                 node.inh.clone()
             };
-            // 試作 `ENOMOTO_MIP_GAP1_FFADAPT`: 分枝の選択で記した種類を子に付ける (同点の並びは強分岐で調べる順も決めるので、
+            // `ENOMOTO_MIP_GAP1_FFADAPT`: 分枝の選択で記した種類を子に付ける (同点の並びは強分岐で調べる順も決めるので、
             // 強分岐で先頭と別の列になっても同じ種類に数える)
             let ff_cat = self.ff_sel.take().map_or(0, |(_, k)| k);
             let mk = |c: BoundChange| {
@@ -25094,7 +25094,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         r
     }
 
-    /// 試作 `ENOMOTO_MIP_GAP1_FFADAPT` ([`ff_adapt`]): 同点の並びを first fail が変えるとき、変えた並びを使うか。
+    /// `ENOMOTO_MIP_GAP1_FFADAPT` ([`ff_adapt`]): 同点の並びを first fail が変えるとき、変えた並びを使うか。
     /// 種類 ([`OpenNode::ffc`]) 1 = 並べ替えて使った分枝、2 = 並びが変わらなかった分枝 (同点なしを含む)、3 = 並べ替えるはずだったが使わなかった分枝。
     /// - `b`: (閉じた子 + 1) / (処理した子 + 2) (数が少ない間は 1/2 に寄る、ほかの試作の c と同じ数え方) で、1 の割合が 2 の割合を下回らない間だけ使う。
     /// - `s`: 同じ数え方で、1 の割合が 3 の割合を上回る間だけ使う (同じ種類の同点どうしの比べ)。
@@ -25256,7 +25256,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 self.ff_sel = Some((cands[0].0, 2));
             }
             if k > 1 && g1.contains('w') {
-                // 試作 `ENOMOTO_MIP_GAP1_FFADAPT` ([`ff_adapt`]): 並べ替える前の順を取っておき、並びが変わるのに使わないと決めたら戻す
+                // `ENOMOTO_MIP_GAP1_FFADAPT` ([`ff_adapt`]): 並べ替える前の順を取っておき、並びが変わるのに使わないと決めたら戻す
                 // (同点の並び全体が強分岐で調べる順を決めるので、先頭の列だけでなく並びが変わったかで分ける)
                 let orig: Vec<(usize, f64, f64)> = cands[..k].to_vec();
                 if self.ff_minlen.is_empty() {
