@@ -476,6 +476,13 @@ struct LcgX {
     lpp_calls: u64,
     lpp_cut: u64,
     lpp_rc: u64,
+    /// LP による固定が打ち切り値で問題を絞った (被約費用の固定か、打ち切り値で切った子による固定があった)。前処理の終わりに確かめる
+    /// ([`presolve_retry`])
+    lpp_used: bool,
+    /// 打ち切り値で絞った前処理をやり直したので、LP による固定に打ち切り値を渡さない
+    lpp_off: bool,
+    /// 前処理の後の開始解を前処理で知った暫定解に置き換えてよい (打ち切り値で絞った前処理をそのまま使うとき)
+    must_start: bool,
     /// 前処理の LCG が打ち切り値の下で出した衝突・学んだ節・長さ 1 の節 (締め) の数
     lcg_obj_conflicts: u64,
     lcg_obj_learned: u64,
@@ -641,7 +648,49 @@ pub(crate) fn lpprobe_cutoff(prob: &MipProblem) -> Option<f64> {
     if !has('L') {
         return None;
     }
+    if LCGX.with(|c| c.borrow().lpp_off) {
+        return None;
+    }
     pre_best(prob).map(|(z, _)| z)
+}
+
+/// `L`: 前処理の終わりに呼ぶ ([`super::solve_problem_inner`])。前処理の LP による固定が打ち切り値 (前処理の中で知った暫定解の値) で
+/// 問題を絞ったときは、その暫定解が答えに残ることを確かめる。打ち切り値は暫定解の値の解を残す非厳密なものだが、残るのが許容誤差
+/// (1e-6) の内でだけ実行可能な点だと、その後の前処理 (より狭い許容誤差) が実行不能と言うことがある (fuzz_tiny の種 1223:
+/// HiGHS の最適 -38.86 に対し実行不能と答えた)。前処理が実行不能 (`final_prob` が `None`) か、暫定解が前処理の後の問題 `final_prob`
+/// で実行可能でなければ真を返す (呼ぶ側は打ち切り値を使わずに前処理をやり直す)。実行可能なら、その解を前処理の後の開始解として置き、
+/// ほかの開始解より悪くても優先させる ([`must_start`])
+pub(crate) fn presolve_retry(final_prob: Option<&MipProblem>) -> bool {
+    if !has('L') || !LCGX.with(|c| c.borrow().lpp_used) {
+        return false;
+    }
+    let keep = final_prob.and_then(pre_best);
+    LCGX.with(|c| {
+        let mut c = c.borrow_mut();
+        match keep {
+            Some((_, y)) => {
+                c.best = Some(y);
+                c.must_start = true;
+                false
+            }
+            None => {
+                if c.verbose {
+                    eprintln!(
+                        "MIP: PRECHAIN L: the presolve narrowed by the cutoff {} the incumbent; presolve again without the cutoff",
+                        if final_prob.is_none() { "ended infeasible without" } else { "lost" }
+                    );
+                }
+                c.lpp_used = false;
+                c.lpp_off = true;
+                true
+            }
+        }
+    })
+}
+
+/// `L`: 前処理の後の開始解を、前処理で知った暫定解に置き換えるべきか (打ち切り値で絞った前処理をそのまま使うとき。[`presolve_retry`])
+pub(crate) fn must_start() -> bool {
+    has('L') && LCGX.with(|c| c.borrow().must_start)
 }
 
 /// `L`: LP による固定が打ち切り値を使えた量を数える (呼んだ回, 打ち切り値で切った子, 被約費用による固定)
@@ -651,6 +700,7 @@ pub(crate) fn lpprobe_count(cut: u64, rc: u64) {
         c.lpp_calls += 1;
         c.lpp_cut += cut;
         c.lpp_rc += rc;
+        c.lpp_used |= cut + rc > 0;
     });
 }
 
