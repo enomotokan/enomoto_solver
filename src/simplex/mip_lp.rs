@@ -3205,7 +3205,7 @@ impl TwoStageLp {
                     c.borrow().as_ref().map(|(is_int, tol)| {
                         let n = self.n.min(is_int.len());
                         let cnt = |v: &dyn Fn(usize) -> f64| (0..n).filter(|&j| is_int[j] && { let a = v(j); (a - a.round()).abs() > *tol }).count();
-                        (cnt(&|j| self.x[j] + self.shift[j]), cnt(&|j| x.get(j).copied().unwrap_or(0.0) + self.shift[j]))
+                        (cnt(&|j| self.x[j]), cnt(&|j| x.get(j).copied().unwrap_or(0.0) + self.shift[j]))
                     })
                 });
                 if g5q_log() || debug {
@@ -3269,6 +3269,9 @@ impl TwoStageLp {
                         drop((lo, up, cost, rows, row_lo, row_up));
                         let (st, ks) = crate::cancel::with_iter_race(ir2.clone(), 1, || ih.run(|| sc.solve_inner(&lim2)));
                         crate::cancel::leave_work_race();
+                        if env_str!("ENOMOTO_DEBUG_RACE").is_some() {
+                            eprintln!("MIP G5SEQ scale: the scaled copy ended {st:?} after {} iters (stopped {})", sc.iters, ir2.stopped[1].load(Ordering::Acquire));
+                        }
                         let r = match (st, sc.basis.take()) {
                             (LpStatus::Optimal, Some(b)) if !ir2.stopped[1].load(Ordering::Acquire) => {
                                 ir2.done[1].store(ks, Ordering::Release);
