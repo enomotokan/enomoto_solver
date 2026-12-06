@@ -24802,7 +24802,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let sig_s = (eff && lcgbank('s')).then(|| self.global_sig());
         let b = self.lcgb.as_mut().unwrap();
         if let Some(sig) = sig_s {
-            if (z != b.e_z || sig != b.e_sig) && b.e_n > 0.0 {
+            // `g`: 戻すかどうかは事前の取り分が分かってから (下で) 決める
+            if (z != b.e_z || sig != b.e_sig) && b.e_n > 0.0 && lcgbank('g') {
+                b.e_chg = true;
+            } else if (z != b.e_z || sig != b.e_sig) && b.e_n > 0.0 {
                 if b.e_pl <= 0.0 && b.e_tl > 0.0 {
                     b.e_tl = 0.0;
                     b.e_nl = 0.0;
@@ -24854,8 +24857,26 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let w = b.ratio();
         // `ENOMOTO_MIP_LCGBANK_FIX` の `a`: 取り分 q × w を 1 までに
         let share = if lcgbank_fix('a') { (q * w).min(1.0) } else { q * w };
+        let prior = if lcgbank('q') { q.min(1.0) } else { 0.5 };
+        // `g` (`s` と併せる): 状態が変わったとき、成果が 0 の腕を戻すのは、その腕の試し直しに使った秒の累計が
+        // 事前の取り分 × 根の後からの秒 (LCG は prior、木は 1 − prior) を下回るときだけ (成果の出ない試し直しを事前の割合までに抑える)
+        if eff && lcgbank('s') && lcgbank('g') && self.lcgb.as_ref().unwrap().e_chg {
+            let b = self.lcgb.as_mut().unwrap();
+            b.e_chg = false;
+            if b.e_pl <= 0.0 && b.e_tl > 0.0 && b.e_rl < prior * el {
+                b.e_tl = 0.0;
+                b.e_nl = 0.0;
+                b.e_ql = [0.0; 3];
+            }
+            if b.e_pt <= 0.0 && b.e_tt > 0.0 && b.e_rt < (1.0 - prior) * el {
+                b.e_tt = 0.0;
+                b.e_nt = 0.0;
+                b.e_qt = [0.0; 3];
+            }
+        }
+        let b = self.lcgb.as_ref().unwrap();
         // `e`: 効率の比 (事前は `q` なら q、なければ 1/2)
-        let share = if eff { b.eff_share(if lcgbank('q') { q.min(1.0) } else { 0.5 }) } else { share };
+        let share = if eff { b.eff_share(prior) } else { share };
         // `s`: ならしを戻した腕の試し直し。木なら前の LCG の 1 回と同じ秒だけ木に回してから、LCG なら貯えを見ずに前の LCG の後からの木の秒だけ
         let retry = eff && lcgbank('s') && b.e_n > 0.0;
         let (retry_l, retry_t) = (retry && b.e_tl <= 0.0, retry && b.e_tt <= 0.0);
@@ -24954,6 +24975,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 let weff1 = w1 - closed1;
                 let a = (weff0 - weff1).max(0.0);
                 let (pt, pl) = (tree_dp - bpart, a + bpart);
+                // `g`: 試し直しの窓 (戻した腕の秒が 0 のまま回った) の秒を腕ごとに溜める
+                if b.e_n > 0.0 && b.e_tl <= 0.0 {
+                    b.e_rl += used;
+                }
+                if b.e_n > 0.0 && b.e_tt <= 0.0 {
+                    b.e_rt += tree_secs;
+                }
                 b.e_pt += pt;
                 b.e_pl += pl;
                 // `v`: 腕ごとの窓の標本 (成果, 秒)
