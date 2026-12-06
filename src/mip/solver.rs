@@ -11039,11 +11039,14 @@ impl<'a, L: MipLp> Solver<'a, L> {
             if dom.propagate(p) {
                 if let Some((eng, cl)) = super::prelcg::take_for_solver(p, &dom, self.params.verbose) {
                     self.hy_lcg = eng;
-                    self.lit_conflicts.mark_lcg = true;
-                    for c in &cl {
-                        self.add_lit_conflict(c);
+                    // `t`: 木の衝突の溜めには入れない (探索役の中だけで使う)
+                    if !super::prelcg::has('t') {
+                        self.lit_conflicts.mark_lcg = true;
+                        for c in &cl {
+                            self.add_lit_conflict(c);
+                        }
+                        self.lit_conflicts.mark_lcg = false;
                     }
-                    self.lit_conflicts.mark_lcg = false;
                     if self.hy_lcg.is_none() {
                         // 探索役を持ち越さないときは、新しく作った探索役に節を入れる
                         self.hy_lcg = self.lcg_root_engine();
