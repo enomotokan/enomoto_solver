@@ -39,13 +39,29 @@ use std::collections::HashSet;
 ///   (軌道で閉じているので、前処理の終わりの検出を崩さない)。生成元が 1 本も成り立たなくなったら、広げずに返すのもやめる
 ///   前処理の終わりの検出には、その生成元を引き継ぐ ([`front_seed`]。今の問題で確かめ直して通ったものを群の最初に入れる)
 /// - `C`: (`F` と) 前処理の一番前の検出の列の色も、前処理の終わりの検出の初めの色に引き継ぐ (比べ用。群が小さくなりうる)
+/// - `A`: まとめた形 (親の依頼、2026-12-06)。`F` を含み、主の求解のスレッドが 2 本以上なら `k` も含む (`K` で外す)。
+///   PRECHAIN の `L` (`ENOMOTO_MIP_PRECHAIN=ebL` と同じ。FJ・Local-MIP の暫定解を LCG・LP による固定の打ち切り値へ) も入る
+///   ([`super::prechain`]。`ENOMOTO_MIP_PRECHAIN` を付ければそちらが優先)
 pub(crate) fn on() -> bool {
     env_str!("ENOMOTO_MIP_PRELCG").is_some_and(|v| !v.is_empty() && v != "0" && v != "off")
 }
 
 pub(crate) fn has(c: char) -> bool {
-    on() && env_str!("ENOMOTO_MIP_PRELCG").is_some_and(|v| v.contains(c))
+    on() && env_str!("ENOMOTO_MIP_PRELCG").is_some_and(|v| v.contains(c) || (v.contains('A') && implied_by_a(c, v)))
 }
+
+/// `A` (まとめた形) が含む文字: `F` と、主の求解のスレッドが 2 本以上なら `k` (`K` を付ければ 2 本以上でも持ち越す)。
+/// PRECHAIN の `L` (`ebL`) は [`super::prechain`] の側で `A` から入れる
+fn implied_by_a(c: char, v: &str) -> bool {
+    match c {
+        'F' => true,
+        'k' => !v.contains('K') && THREADS.load(std::sync::atomic::Ordering::Relaxed) >= 2,
+        _ => false,
+    }
+}
+
+/// 主の求解のスレッドの数 ([`begin`] が置く。`A` の `k` の判定に使う。木のスレッドからも読むので thread_local にしない)
+static THREADS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(1);
 
 thread_local! {
     /// 主の求解の (最初の) 前処理の間か
@@ -142,8 +158,11 @@ struct State {
 /// (成分ごとの子の求解 (compsplit) が外の求解の中で走るとき、外の印が子に漏れて子の前処理で回っていた: fuzz_slack の種 5778)
 pub(crate) struct Guard(bool);
 
-pub(crate) fn begin(main: bool) -> Guard {
+pub(crate) fn begin(main: bool, threads: usize) -> Guard {
     let on_now = on() && main;
+    if on_now {
+        THREADS.store(threads.max(1), std::sync::atomic::Ordering::Relaxed);
+    }
     let prev = MAIN.with(|m| m.replace(on_now));
     if on_now {
         ST.with(|s| *s.borrow_mut() = None);
