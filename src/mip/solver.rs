@@ -24486,7 +24486,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         };
         let p = self.p;
         let logic = Some(super::logic::LogicView::build(p, &self.dom.global_lo, &self.dom.global_up));
-        let Some(h) = super::lcgthread::spawn(std::sync::Arc::new(p.clone()), eng, logic, self.conflict_max_len_multi(), self.prune_limit() - p.offset, self.deadline, self.start, crate::ticks::total()) else {
+        let Some(h) = super::lcgthread::spawn(std::sync::Arc::new(p.clone()), eng, logic, self.conflict_max_len_multi(), self.prune_limit() - p.offset, self.deadline, self.start, crate::ticks::total(), self.params.threads) else {
             // 写しのメモリを持てない: 今の既定 (取り分の LCG) に戻る
             if self.params.verbose {
                 eprintln!("MIP: LCGTHREAD: no memory for the LCG thread's copy; using the default LCG");
