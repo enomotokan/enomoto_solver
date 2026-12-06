@@ -1,4 +1,4 @@
-//! 試作 `ENOMOTO_MIP_LCGTHREAD` (既定は切。親の依頼、利用者の承認。analysis/lcgthread_20261206):
+//! `ENOMOTO_MIP_LCGTHREAD` (既定 `efi`、`=0`・`off` で切 = 前の形。親の依頼、利用者の承認。analysis/lcgthread_20261206):
 //! 複数スレッドの求解で、LCG の探索役 ([`super::lcg::Engine`]) を 1 本の専用のスレッドで回し続ける。
 //!
 //! 値の文字 (`1` だけなら段 1):
@@ -12,6 +12,8 @@
 //! - `i` (`e` と使う): 根の段 (木のスレッドを起こす前) は、空きのコアがあるときだけ回る。自分以外で走っている・走るのを待っている
 //!   スレッド (根の LP の取り合い・FJ / Local-MIP・カットなど) の数が使うコアの数 (スレッド数) に届いている間は休み、前の区切りの
 //!   壁時計の秒だけ待って見直す。決め打ちの値は置かず、空きの有無だけで決める。木の段は `e` の役の入れ替えのまま。
+//!   空きは Linux の `/proc` で数える。Linux 以外 (macOS・Windows) や `/proc` が読めないときは数えられないので「空きあり」とし、
+//!   `ef` と同じ動きになる (cfg で分けず、読めなければそう扱う)。
 //! - `q` (葉の LP を補助のスレッドで解く形、analysis/lcgleafq_20261207): 連続列の残る葉で LP を解かずに待ち行列へ出し、答え待ち
 //!   ([`Leaf::Pending`]、番号は出した順) を返して先へ進む。探索役は決定を全部打ち消す仮の節を足し ([`Engine::set_leaf_queue`])、
 //!   その間に学んだ節は番号を付けて外に出さない。
@@ -47,14 +49,14 @@ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Instant;
 
+/// 値 (既定 `efi`。`0`・`off` で切 = 前の形の取り分の LCG)
 fn val() -> &'static str {
-    static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-    V.get_or_init(|| env_str!("ENOMOTO_MIP_LCGTHREAD").unwrap_or("").to_string())
+    env_def!("ENOMOTO_MIP_LCGTHREAD", "efi").unwrap_or("")
 }
 
-/// 試作を使うか (`ENOMOTO_MIP_LCGTHREAD` が空・`0`・`off` 以外)
+/// 使うか (既定で使う。`ENOMOTO_MIP_LCGTHREAD` が `0`・`off` なら切)
 pub(crate) fn on() -> bool {
-    !matches!(val(), "" | "0" | "off")
+    !val().is_empty()
 }
 
 /// 値に文字 `c` があるか
