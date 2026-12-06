@@ -1505,6 +1505,10 @@ pub(super) struct Solver<'a, L: MipLp> {
     pub(super) hy_ts: Option<super::hybrid::Thompson>,
     /// 試作 `ENOMOTO_MIP_HYBRID` の `g`: 根の LCG の探索役 ([`Self::hybrid_lcg_run`]) と、前に回したときの暫定解の値
     hy_lcg: Option<super::lcg::Engine>,
+    /// 試作 `ENOMOTO_MIP_LCGTHREAD` ([`super::lcgthread`]): LCG の専用のスレッド (0 番のスレッドの外側の求解だけが持つ) と、
+    /// 前に木へ渡した好む値の暫定解の値
+    lcgt: Option<super::lcgthread::Handle>,
+    lcgt_z: Option<f64>,
     /// 試作 `ENOMOTO_MIP_LCGSHARE` ([`super::hybrid::lcgshare`]): 木の衝突のプールから LCG に渡した最後の通し番号、最後に置き直したときの
     /// 大域的な境界の印 ([`Solver::global_sig`])、[渡した節, 置き直した回数, 渡した行 (最後)]
     lcgs_seq: u64,
@@ -8169,6 +8173,8 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         hy_alns: None,
         hy_ts: None,
         hy_lcg: None,
+        lcgt: None,
+        lcgt_z: None,
         hy_lcg_node: None,
         hy_lcg_node_z: None,
         hy_core: None,
@@ -20736,7 +20742,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         }
                     }
                     // 試作 `ENOMOTO_MIP_LCGBANK` ([`super::hybrid::lcgbank`]): 木のノードの区切りで、行き詰まりの兆しで決めた取り分の LCG を回す
-                    if super::hybrid::lcgbank('*') && node.depth > 0 && self.hy_metrics_on() && !proof_only() && !self.dom.root_dead {
+                    // 試作 `ENOMOTO_MIP_LCGTHREAD` があれば、その代わりに専用のスレッドと受け渡しをする (取り分の LCG は回さない)
+                    if self.lcgt.is_some() {
+                        let _ = self.lcgt_drain();
+                    } else if super::hybrid::lcgbank('*') && node.depth > 0 && self.hy_metrics_on() && !proof_only() && !self.dom.root_dead {
                         if self.lcg_bank_tick(Some(&node), plunge_depth > 0) {
                             break None;
                         }
@@ -24335,6 +24344,17 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// 試作 `ENOMOTO_MIP_ROOTLCG` ([`super::hybrid::rootlcg`]): 根の呼び口 `at` で、木のノードの区切りと同じ勘定 ([`Self::lcg_bank_tick`]) で
     /// 全体の LCG を回す。閉じたら (打ち切り値より良い解はない) 真を返す。根の下界は [`Self::rootlcg_closed`] で刈りの上限に届いたとみなす
     pub(super) fn root_lcg_tick(&mut self, at: &str) -> bool {
+        // 試作 `ENOMOTO_MIP_LCGTHREAD` ([`super::lcgthread`]): 専用のスレッドを (まだなければ) 起こし、受け渡しをする。閉じたら根を閉じる
+        if self.lcgt_active() {
+            if self.dom.root_dead || self.dom.infeasible || proof_only() {
+                return false;
+            }
+            let closed = self.lcgt_tick();
+            if self.params.verbose && closed {
+                eprintln!("MIP: LCGTHREAD: closed at {at} ({:.2}s)", self.start.elapsed().as_secs_f64());
+            }
+            return closed;
+        }
         if !super::hybrid::rootlcg() || !super::hybrid::lcgbank('*') || !self.hy_metrics_on() || proof_only() || self.dom.root_dead || self.dom.infeasible || self.time_up() {
             return false;
         }
@@ -24343,6 +24363,69 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let closed = self.rootlcg_closed();
         if self.params.verbose {
             eprintln!("MIP: ROOTLCG: {at}: closed {closed} ({:.2}s in this call, {:.2}s)", t0.elapsed().as_secs_f64(), self.start.elapsed().as_secs_f64());
+        }
+        closed
+    }
+
+    /// 試作 `ENOMOTO_MIP_LCGTHREAD` ([`super::lcgthread`]) を使う求解か: 複数スレッドの外側の求解の 0 番のスレッド
+    /// (1 スレッドでは使わない: 道筋は今のまま)
+    fn lcgt_active(&self) -> bool {
+        super::lcgthread::on() && self.params.threads > 1 && !self.params.submip && self.pool_tid == 0 && self.snap.is_none() && self.watch.is_none()
+    }
+
+    /// 試作 `ENOMOTO_MIP_LCGTHREAD`: 専用のスレッドがなければ起こし (根の定義域から作った探索役、前処理などから持ち越した探索役があればそれ)、
+    /// あれば受け渡しをする ([`Self::lcgt_drain`])。閉じたら `true`
+    fn lcgt_tick(&mut self) -> bool {
+        if self.lcgt.is_some() {
+            return self.lcgt_drain();
+        }
+        let eng = match self.hy_lcg.take() {
+            Some(e) => e,
+            None => match self.lcg_root_engine() {
+                Some(e) => e,
+                None => return false,
+            },
+        };
+        let p = self.p;
+        let logic = Some(super::logic::LogicView::build(p, &self.dom.global_lo, &self.dom.global_up));
+        let h = super::lcgthread::spawn(std::sync::Arc::new(p.clone()), eng, logic, self.conflict_max_len_multi(), self.prune_limit() - p.offset, self.deadline, self.start);
+        self.lcgt_z = self.incumbent.as_ref().map(|(z, _)| *z);
+        self.lcgt = Some(h);
+        if self.params.verbose {
+            eprintln!("MIP: LCGTHREAD: started the LCG thread ({:.2}s)", self.start.elapsed().as_secs_f64());
+        }
+        false
+    }
+
+    /// 試作 `ENOMOTO_MIP_LCGTHREAD`: 専用のスレッドから見つけた解と学んだ節を取り込み (節は LCG の印を付けて衝突のプールへ、長さ 1 は大域の境界へ)、
+    /// 打ち切り値と (暫定解が変わっていれば) 好む値を渡す。閉じていたら `root_dead` を立てて `true`
+    fn lcgt_drain(&mut self) -> bool {
+        let Some(sh) = self.lcgt.as_ref().map(|h| h.sh.clone()) else {
+            return false;
+        };
+        // 閉じた知らせを先に読む (閉じる前に出した解・節は、その後の取り出しで必ず取れる)
+        let closed = sh.closed.load(std::sync::atomic::Ordering::Acquire);
+        let (cl, x) = sh.take();
+        if let Some(x) = x {
+            let _ = self.try_incumbent(x);
+        }
+        if !cl.is_empty() {
+            self.lit_conflicts.mark_lcg = true;
+            for c in &cl {
+                self.add_lit_conflict(c);
+            }
+            self.lit_conflicts.mark_lcg = false;
+        }
+        sh.post_limit(self.prune_limit() - self.p.offset);
+        let z = self.incumbent.as_ref().map(|(z, _)| *z);
+        if z != self.lcgt_z {
+            self.lcgt_z = z;
+            if let Some((_, x)) = self.incumbent.as_ref() {
+                sh.post_phase(x);
+            }
+        }
+        if closed {
+            self.dom.root_dead = true;
         }
         closed
     }
@@ -35977,6 +36060,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 試作 `ENOMOTO_MIP_OBJSHAVE`: 下界の専任スレッドの分だけ木のスレッドを 1 本減らす (目的が整数の刻みを取る問題だけ)
         let shave_step = self.objshave_step();
         let tt = if shave_step.is_some() && !objshave_dynamic() && tt >= 2 { tt - 1 } else { tt };
+        // 試作 `ENOMOTO_MIP_LCGTHREAD`: LCG の専用のスレッドの分だけ木のスレッドを 1 本減らす (使うコアの数を既定と同じにする)
+        let tt = if self.lcgt.is_some() && tt >= 2 { tt - 1 } else { tt };
         // `ENOMOTO_MIP_MEMGUARD` ([`crate::memguard`]): 従のスレッドはそれぞれ問題の写し (LP・ノード) を持つので、持てる写しの数だけ起こす
         // (プールの数 `busy` はこの本数で始めるので、プールを作る前に決める)。持った分は各スレッドが終わるときに返す
         let mut mg_tokens = crate::memguard::acquire_n(crate::memguard::Kind::TreeWorker, crate::memguard::est_copy(self.p.m, self.p.n, self.p.nnz), tt - 1);
