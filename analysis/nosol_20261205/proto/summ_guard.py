@@ -14,7 +14,7 @@ for th in (1, 4):
     for arm in ("cut", "fj", "both") + (("p0", "p") if th == 1 else ()):
         lr, slow, fast, sa, sb = [], [], [], 0, 0
         for p in probs:
-            a, b = R.get((p, th, "def")), R.get((p, th, arm))
+            a, b = R.get((p, th, "d2" if arm == "p" else "def")), R.get((p, th, arm))
             if not a or not b: continue
             ta, tb = t(a), t(b); sa += ta is not None; sb += tb is not None
             ta, tb = ta if ta is not None else 60.0, tb if tb is not None else 60.0

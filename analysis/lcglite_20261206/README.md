@@ -62,3 +62,4 @@ docs/backlog.md の「LCG と分枝限定の融合」の (A)。前の試作 LCGN
   2. 1 回の割合の当たりを、刈れた回の閉じた幅 (Σ 2^−深さ) で重みづけする (深いノードを刈っても割合が伸びにくくなる)。
 - 確かめ: cargo test 463 通過。check_default 6 問一致 (`check_default.out`、既定は切なので道筋は変わらない)。fuzz 7 本を LCGLITE=1 で 1T・4T、誤答 0・不一致 0
   (`fuzz_lite.sh`・`fuzz_lite.out`。ticks で配る版で回した。fuzz_objint 300 問で LCGLITE が 102 問で呼ばれ、2229 回・刈り 290 回)。
+  秒で配る版 (今の版、merge の後) でも check_default 一致 (`check_default2.out`)、fuzz 7 本 × 1T・4T 誤答 0・不一致 0 (`fuzz_lite2.out`)。

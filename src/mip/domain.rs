@@ -151,6 +151,8 @@ pub struct Domain {
     pub dbg_sol: Option<std::sync::Arc<Vec<f64>>>,
     /// 根に戻った回数 (活動量の誤差の蓄積を防ぐための定期的な再計算に使う)。
     resets: u64,
+    /// 境界を変えた回数 (`ENOMOTO_MIP_LCGBANK` の `h`: 木の推論の数として、LCG の節の割合の分母に使う)
+    pub n_set: u64,
     /// 大域的な境界 (根で確定したものと、その後の大域的な締め付けを反映したもの)。
     pub global_lo: Vec<f64>,
     pub global_up: Vec<f64>,
@@ -292,6 +294,7 @@ impl Domain {
             root_dead: false,
             dbg_sol: None,
             resets: 0,
+            n_set: 0,
             global_lo: p.col_lo.clone(),
             global_up: p.col_up.clone(),
             impl_adj: None,
@@ -582,6 +585,7 @@ impl Domain {
         if record {
             self.stack.push(Change { col: j, upper, old, new: v, reason: self.cur_reason });
         }
+        self.n_set += 1;
         self.update_activity(p, j, upper, old, v);
         self.mark_changed(j);
         if self.impl_adj.is_some() && self.lo[j] == self.up[j] && (self.lo[j] == 0.0 || self.lo[j] == 1.0) && p.is_int[j] {

@@ -2371,7 +2371,7 @@ pub(crate) fn cuthard() -> bool {
 /// - `k`: 2 スレッド以上で、根の FJ のスレッド (FJ と Local-MIP の交互) を、ほかから暫定解が出ない間は時間の上限の 0.25 倍で止めず、
 ///   根のカットのループの終わり (止める合図) まで続ける (`ENOMOTO_MIP_HYBRID` の `t` と同じ延長。止める合図・ほかの暫定解で止まる)
 /// - `p`: 1 スレッドで、根の LP の前の FJ (FJ2 だけ、0.05 × 時間上限・5 秒まで) を、FJ のスレッドと同じ形 (FJ と Local-MIP の交互) に
-///   替える。持ち時間は、その 5 秒の窓のあいだ良くならなければ止め、良くなり続ける間は `ENOMOTO_T_MIP_FJ_NOSOL_FRAC` × 時間上限まで
+///   替える。持ち時間は、その 5 秒の窓 (解が出た後は最後に良くなった時刻との小さい方) のあいだ良くならなければ止め、良くなり続ける間は `ENOMOTO_T_MIP_FJ_NOSOL_FRAC` × 時間上限まで
 ///   ([`Solver::rootfj_pre`])
 pub(crate) fn rootfj(c: char) -> bool {
     env_str!("ENOMOTO_MIP_ROOTFJ").is_some_and(|v| v != "0" && (v.contains(c) || (v == "1" && "kp".contains(c))))
@@ -24252,6 +24252,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let (st2, halt2) = (st.clone(), halt.clone());
         let (start, deadline) = (self.start, self.deadline);
         let (fix_a, use_i) = (super::hybrid::lcgbank_fix('a'), super::hybrid::lcgbank('i'));
+        let no_tree = super::hybrid::rootlcg_has('t');
+        let closed_only = super::hybrid::rootlcg_has('s');
         let hook = Box::new(move || {
             let mut g = st2.borrow_mut();
             if g.closed {
@@ -24308,9 +24310,14 @@ impl<'a, L: MipLp> Solver<'a, L> {
             g.closed = closed;
             let t_end = start.elapsed().as_secs_f64();
             let b = &mut g.bank;
-            // 根の LP の窓は暫定解・下界・大域の境界を変えないので、木の窓の当たりはない
-            b.tree.record(false);
-            let hit = closed || found;
+            // 根の LP の窓は暫定解・下界・大域の境界を変えないので、木の窓の当たりはない。
+            // `t`: LP の途中の区切りは木の窓として数えない (外れの窓が溜まって w = LCG の当たり率 / 木の当たり率が膨らむのを避ける。
+            // mzzv42z では暫定解のない間に LCG が毎回良くなる解を見つけて当たりになり、w が 78 まで上がって取り分がほぼ 1 になった)
+            if !no_tree {
+                b.tree.record(false);
+            }
+            // `s`: 合間の役目は閉じることなので、解を見つけただけでは当たりにしない (mzzv42z で、暫定解のない間に毎回当たりになり取り分が 1 に張り付いた)
+            let hit = closed || (found && !closed_only);
             b.lcg.record(hit);
             b.spent += used;
             b.last_used = used;
@@ -24380,13 +24387,17 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // `k`: (b) を LCG の節が矛盾を示した (ノード・試しを刈った) 区切りだけにする (締めだけの区切りは数えない)
         let lcg_cnt = self.lit_conflicts.lcg_stats[0] + if lcgbank('k') { 0 } else { self.lit_conflicts.lcg_stats[1] };
         if eff {
+            let nset = self.dom.n_set;
             if let Some(b) = self.lcgb.as_mut() {
                 // (b): 前の区切りからの開いた重みの減りの間に LCG の節が効いていれば LCG の成果
                 if w_open < b.e_prev_w && lcg_cnt > b.e_cnt {
-                    b.e_bwin += b.e_prev_w - w_open;
+                    // `h`: LCG の節の使われた数 / (境界を変えた数 + 1) で按分
+                    let frac = if lcgbank('h') { ((lcg_cnt - b.e_cnt) as f64 / (nset.saturating_sub(b.e_set) as f64 + 1.0)).min(1.0) } else { 1.0 };
+                    b.e_bwin += (b.e_prev_w - w_open) * frac;
                 }
                 b.e_prev_w = w_open;
                 b.e_cnt = lcg_cnt;
+                b.e_set = nset;
             }
         }
         if self.lcgb.is_none() {
@@ -24535,6 +24546,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 b.e_bwin = 0.0;
                 b.e_prev_w = w1;
                 b.e_cnt = cnt1;
+                b.e_set = self.dom.n_set;
             }
         }
         let b = self.lcgb.as_ref().unwrap();
@@ -34456,7 +34468,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// ほかに解探しが 1 つも回らなかった。
     ///
     /// 持ち時間は新しい定数を置かず、既存の予算から決める: 最後に良くなってから `win` 秒 (この場所の今までの FJ の予算
-    /// `cap` = 0.05 × 時間上限、5 秒まで) 良い解が出なければ止める (`MIX_STALL`)。良くなり続ける間の上限は、多スレッドの FJ の
+    /// `cap` = 0.05 × 時間上限、5 秒まで) 良い解が出なければ止める (`MIX_STALL`)。解が出た後の窓は、最後に良くなった時刻 (始めからの秒) と
+    /// の小さい方 (`MIX_STALL_REL`。0.01 秒で解が出れば 0.01 秒で止まる。見張りの集合の 1T で、窓を待ち切る形は易しい問題がそろって
+    /// 3 秒ずつ遅れた: SGM 1.31)。良くなり続ける間の上限は、多スレッドの FJ の
     /// スレッドの解なしの延長と同じ `ENOMOTO_T_MIP_FJ_NOSOL_FRAC` (0.25) × 時間上限と、期限までの残りの小さい方
     fn rootfj_pre(&mut self, win: f64) {
         let ftl = self.params.frac_tl();
@@ -34483,8 +34497,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let main_inc = (super::lsboost('g') && self.incumbent.is_some()).then(|| (std::sync::Arc::new(std::sync::Mutex::new((1, self.incumbent.as_ref().unwrap().1.clone()))), None));
         let prev_inc = super::heuristics::FJ_MAIN_INC.with(|f| f.replace(main_inc));
         let prev_stall = super::heuristics::MIX_STALL.with(|c| c.replace(win));
+        let prev_rel = super::heuristics::MIX_STALL_REL.with(|c| c.replace(true));
         let _ = super::heuristics::fj_lmip_mix(&q, &lo, &up, cap, seed, &stop, &on_sol);
         super::heuristics::MIX_STALL.with(|c| c.set(prev_stall));
+        super::heuristics::MIX_STALL_REL.with(|c| c.set(prev_rel));
         super::heuristics::FJ_MAIN_INC.with(|f| *f.borrow_mut() = prev_inc);
         let got = found.into_inner().unwrap();
         let n = got.len();
