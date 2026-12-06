@@ -34,6 +34,11 @@ use std::collections::HashSet;
 /// - `t`: 持ち越した節を木の衝突の溜めに入れない (探索役の中だけ。比べ用)
 /// - `l`: LP による固定の後の区切りでは回さない (LP の解の phase・被約費用の固定も使わない。比べ用)
 /// - `o`: 対称性の検出の後に回さず、軌道で広げて返さない (段 1 の形。比べ用)
+/// - `F`: 前処理の一番前で対称性を検出し ([`set_front_gens`])、前処理の回ごとに、その生成元を今の問題で確かめ直して成り立つものだけ使う
+///   (群を前処理の縮約を保つ部分に絞る)。プロービングの手は軌道の代表 1 本だけ試し、示した固定・同値は軌道ごとに広げて前処理に返す
+///   (軌道で閉じているので、前処理の終わりの検出を崩さない)。生成元が 1 本も成り立たなくなったら、広げずに返すのもやめる
+///   前処理の終わりの検出には、その生成元を引き継ぐ ([`front_seed`]。今の問題で確かめ直して通ったものを群の最初に入れる)
+/// - `C`: (`F` と) 前処理の一番前の検出の列の色も、前処理の終わりの検出の初めの色に引き継ぐ (比べ用。群が小さくなりうる)
 pub(crate) fn on() -> bool {
     env_str!("ENOMOTO_MIP_PRELCG").is_some_and(|v| !v.is_empty() && v != "0" && v != "off")
 }
@@ -50,6 +55,10 @@ thread_local! {
     static ST: RefCell<Option<State>> = const { RefCell::new(None) };
     /// 前処理で見つけた解が前処理の後の問題で開始解になった
     static SOL_OK: Cell<bool> = const { Cell::new(false) };
+    /// `F`: 前処理の一番前で検出した生成元
+    static FRONT_GENS: RefCell<Vec<Vec<usize>>> = const { RefCell::new(Vec::new()) };
+    /// `F`: 前処理の一番前の検出の、最初の細分化の後の列の色 ([`super::sympre::detect_seeded`] の戻り)
+    static FRONT_COLS: RefCell<Vec<u32>> = const { RefCell::new(Vec::new()) };
     /// 求解へ渡したときの、前処理の LCG の最後の回の成果 (根の LP の合間の続きが、回すかを決めるのに使う)
     static LAST_GAIN: Cell<f64> = const { Cell::new(0.0) };
 }
@@ -76,6 +85,13 @@ pub(crate) struct Stats {
     pub untainted: u32,
     /// 前処理の LCG が葉に着いた数・そのうち連続列が残って答え待ちにした数
     pub leaves: [u64; 2],
+    /// `F`: 一番前の生成元の数・最後の回で今の問題で成り立った数・代表だけ試して省いたプローブの数・
+    /// 前処理の回で軌道で広げた固定 [広げる前, 広げた後]・同値 [広げる前, 広げた後]
+    pub front_gens: usize,
+    pub front_gens_used: usize,
+    pub rep_skipped: usize,
+    pub front_units: [usize; 2],
+    pub front_equiv: [usize; 2],
     /// 対称性の検出の後: 固定 [広げる前, 広げた後, 境界を変えた数]・同値 [広げる前, 広げた後]・使った生成元の数
     pub orbit_units: [usize; 3],
     pub orbit_equiv: [usize; 2],
@@ -133,6 +149,8 @@ pub(crate) fn begin(main: bool) -> Guard {
         ST.with(|s| *s.borrow_mut() = None);
         SOL_OK.with(|f| f.set(false));
         LAST_GAIN.with(|g| g.set(0.0));
+        FRONT_GENS.with(|g| g.borrow_mut().clear());
+        FRONT_COLS.with(|c| c.borrow_mut().clear());
         T0.with(|t| t.set(crate::ticks::total()));
     }
     Guard(prev)
@@ -316,6 +334,46 @@ pub(crate) fn round(prob: &mut MipProblem, verbose: bool) -> Round {
         }
     };
     s.st.rounds += 1;
+    // `F`: 前処理の一番前の生成元のうち、今の問題 (行・目的・境界・整数性) で成り立つものだけ使う
+    let fgens: Vec<Vec<usize>> = if has('F') {
+        let g0: Vec<Vec<usize>> = FRONT_GENS.with(|g| g.borrow().iter().filter(|g| g.len() == prob.n).cloned().collect());
+        if g0.is_empty() {
+            Vec::new()
+        } else {
+            super::symmetry::verify_generators(prob, &g0)
+                .into_iter()
+                .filter(|g| (0..prob.n).all(|j| prob.col_lo[g[j]] == prob.col_lo[j] && prob.col_up[g[j]] == prob.col_up[j] && prob.is_int[g[j]] == prob.is_int[j]))
+                .collect()
+        }
+    } else {
+        Vec::new()
+    };
+    if has('F') {
+        s.st.front_gens_used = fgens.len();
+        s.st.front_gens = front_gens_len();
+    }
+    // 軌道の代表 (最小の番号)
+    let rep: Option<Vec<usize>> = (!fgens.is_empty()).then(|| {
+        let mut r: Vec<usize> = (0..prob.n).collect();
+        fn find(r: &mut [usize], x: usize) -> usize {
+            let mut x = x;
+            while r[x] != x {
+                r[x] = r[r[x]];
+                x = r[x];
+            }
+            x
+        }
+        for g in &fgens {
+            for j in 0..prob.n {
+                let (a, b) = (find(&mut r, j), find(&mut r, g[j]));
+                if a != b {
+                    let (lo, hi) = (a.min(b), a.max(b));
+                    r[hi] = lo;
+                }
+            }
+        }
+        (0..prob.n).map(|j| find(&mut r, j)).collect()
+    });
     // 試作 `ENOMOTO_MIP_PRECHAIN` の `L` (受け渡しは prechain.rs の側): FJ・Local-MIP の暫定解を phase に、目的の刻みがあれば打ち切り値にも使う
     // (刻みがなければ打ち切り値の段に入れないので、解には置かず実行可能性だけの探索を続ける)
     if let Some(x) = pre_inc {
@@ -345,7 +403,10 @@ pub(crate) fn round(prob: &mut MipProblem, verbose: bool) -> Round {
     let tp0 = crate::ticks::total();
     if share_p > 0.0 {
         let act = s.eng.activity().to_vec();
-        let mut cols: Vec<usize> = (0..prob.n).filter(|&j| bin(prob, j) && !s.tried[j]).collect();
+        let all: Vec<usize> = (0..prob.n).filter(|&j| bin(prob, j) && !s.tried[j]).collect();
+        // `F`: 軌道の代表 1 本だけ試す (代表 = 軌道の中の最小の番号。結果は軌道で広げて返す)
+        let mut cols: Vec<usize> = all.iter().copied().filter(|&j| rep.as_ref().is_none_or(|r| r[j] == j)).collect();
+        s.st.rep_skipped += all.len() - cols.len();
         cols.sort_by(|&a, &b| act[b].total_cmp(&act[a]).then(a.cmp(&b)));
         let k = s.eng.probe_sweep(prob, None, &cols, share_p * budget, &mut pout);
         for &j in &cols[..k.min(cols.len())] {
@@ -479,9 +540,11 @@ pub(crate) fn round(prob: &mut MipProblem, verbose: bool) -> Round {
         return Round::Changed;
     }
     // `r`: 結果を前処理に返さない (成果は数える)
-    let no_return = has('r') || !has('R');
+    // `F` は軌道で広げてから返す (生成元が成り立たなくなったら返さない)
+    let no_return = has('r') || !(has('R') || (has('F') && !fgens.is_empty()));
     // 成果を集める: 長さ 1 の衝突 (境界)、0-1 の衝突の組、長い衝突。手ごとの成果も数える (真ならプロービングの手から)
     let mut units: Vec<(Lit, bool)> = pout.units.iter().map(|&u| (u, true)).collect();
+    let mut units_before = 0usize;
     let mut new_edges: Vec<((u32, u32), bool)> = pout.edges.iter().map(|&e| (e, true)).collect();
     // 打ち切り値に頼る節の分 (上で数えた) は探索の手の成果
     let mut gain_c = gain;
@@ -506,6 +569,24 @@ pub(crate) fn round(prob: &mut MipProblem, verbose: bool) -> Round {
         }
     }
     s.st.learned[0] += learned.iter().filter(|c| c.len() == 1).count() as u64;
+    // `F`: 長さ 1 の衝突を、確かめた生成元で軌道ごとに閉じるまで広げる
+    if !fgens.is_empty() && !no_return {
+        units_before = units.len();
+        let mut seen: HashSet<(usize, bool, u64)> = units.iter().map(|&((j, u, v), _)| (j, u, v.to_bits())).collect();
+        let mut i = 0;
+        while i < units.len() {
+            let ((j, up, v), fp) = units[i];
+            i += 1;
+            for g in &fgens {
+                let t = g[j];
+                if t != j && seen.insert((t, up, v.to_bits())) {
+                    units.push(((t, up, v), fp));
+                }
+            }
+        }
+        s.st.front_units[0] += units_before;
+        s.st.front_units[1] += units.len();
+    }
     s.st.conflicts += conflicts;
     let mut changed = std::mem::take(&mut s.pending_rc) > 0;
     // 境界: 衝突 {x <= v} なら x >= v + 1、{x >= v} なら x <= v − 1 (整数列だけ)
@@ -587,6 +668,25 @@ pub(crate) fn round(prob: &mut MipProblem, verbose: bool) -> Round {
     }
     if !has('g') && !no_return {
         prob.conflict_edges.extend(added_edges.iter().copied());
+    }
+    // `F`: 同値を、確かめた生成元で軌道ごとに閉じるまで広げる
+    if !fgens.is_empty() && !no_return {
+        let key = |a: usize, b: usize, neg: bool| (a.min(b), a.max(b), neg);
+        let mut seen: HashSet<(usize, usize, bool)> = equiv.iter().map(|&(a, b, n)| key(a, b, n)).collect();
+        let e0 = equiv.len();
+        let mut i = 0;
+        while i < equiv.len() {
+            let (a, b, neg) = equiv[i];
+            i += 1;
+            for g in &fgens {
+                let (ta, tb) = (g[a], g[b]);
+                if ta != tb && seen.insert(key(ta, tb, neg)) {
+                    equiv.push((ta, tb, neg));
+                }
+            }
+        }
+        s.st.front_equiv[0] += e0;
+        s.st.front_equiv[1] += equiv.len();
     }
     s.feas_equiv.extend(equiv.iter().copied());
     if !has('e') && !no_return {
@@ -702,9 +802,9 @@ pub(crate) fn take_for_solver(p: &MipProblem, dom: &Domain, verbose: bool) -> Op
     if verbose {
         let st = &s.st;
         eprintln!(
-            "MIP: PRELCG: carried to the solver: {k} learned conflicts, the search engine {}; presolve rounds {}, ticks {:.3e}, probed {}, 0-1 fixed {}, other bounds {}, equivalences {}, pairs {}, conflicts {}, gain {:.4}; leaves {} (pending {}), LP phase {}, reduced cost fixings {}",
+            "MIP: PRELCG: carried to the solver: {k} learned conflicts, the search engine {}; presolve rounds {}, ticks {:.3e}, probed {}, 0-1 fixed {}, other bounds {}, equivalences {}, pairs {}, conflicts {}, gain {:.4}; leaves {} (pending {}), LP phase {}, reduced cost fixings {}; F: front generators {} (holding in the last round {}), probes skipped by the orbit representatives {}, fixings {} -> {} and equivalences {} -> {} by the orbits",
             if tainted { "not carried (it excluded unverified leaves)" } else { "carried" },
-            st.rounds, st.ticks, st.probed, st.fixed01, st.bounds, st.equiv, st.edges, st.conflicts, st.gain, st.leaves[0], st.leaves[1], st.lp_phase, st.rc_fixed
+            st.rounds, st.ticks, st.probed, st.fixed01, st.bounds, st.equiv, st.edges, st.conflicts, st.gain, st.leaves[0], st.leaves[1], st.lp_phase, st.rc_fixed, st.front_gens, st.front_gens_used, st.rep_skipped, st.front_units[0], st.front_units[1], st.front_equiv[0], st.front_equiv[1]
         );
     }
     Some((eng, cl))
@@ -712,7 +812,7 @@ pub(crate) fn take_for_solver(p: &MipProblem, dom: &Domain, verbose: bool) -> Op
 
 /// 前処理で見つけた解 (前処理の途中の問題の列で。前処理の後の問題で実行可能なときだけ開始解にする)
 pub(crate) fn take_solution() -> Option<Vec<f64>> {
-    if has('r') || !has('R') {
+    if has('r') || !(has('R') || has('F')) {
         return None;
     }
     ST.with(|c| c.borrow_mut().as_mut().and_then(|s| s.sol.take()))
@@ -747,7 +847,7 @@ pub(crate) fn after_first_lp(prob: &mut MipProblem, x: &[f64], rc: &[f64], z: f6
         s.st.lp_phase += 1;
         // 解が狭い許容誤差でも実行可能なときだけ使う (許容誤差 1e-6 の内でだけ実行可能な点を打ち切り値にすると、その後の前処理が
         // より狭い許容誤差でその点を実行不能とみて、最適解を失いうる。Gzru の fuzz_tiny の種 1223 と同じ形)
-        let Some(sol) = s.sol.as_ref().filter(|v| v.len() == prob.n && has('R') && !has('r') && prob.is_feasible(v, 1e-9)) else { return 0 };
+        let Some(sol) = s.sol.as_ref().filter(|v| v.len() == prob.n && (has('R') || has('F')) && !has('r') && prob.is_feasible(v, 1e-9)) else { return 0 };
         let u = prob.objective(sol) - prob.offset;
         // 木の刈り込みの上限と同じ形の許容 (U をわずかに越える値までは残す)
         let tol = 1e-6 * u.abs().max(1.0);
@@ -939,4 +1039,30 @@ pub(crate) fn last_gain() -> f64 {
 /// 段 1b (補足 2): 1 スレッドの根の LP の合間を、前処理の LCG の続きとして回すか。`o` (段 1 の形) と `k` (持ち越さない) では回さない
 pub(crate) fn root_lp_on() -> bool {
     on() && !has('o') && !has('k') && LAST_GAIN.with(|g| g.get()) > 0.0
+}
+
+/// `F`: 前処理の一番前で検出した生成元と、最初の細分化の後の列の色を置く (主の求解の最初の前処理の入口で、[`super::solve_problem_inner`] から)
+pub(crate) fn set_front_gens(gens: Vec<Vec<usize>>, cols: Vec<u32>, verbose: bool) {
+    if verbose {
+        eprintln!("MIP: PRELCG F: symmetry detected at the front of the presolve: {} generators, {} column colors", gens.len(), cols.iter().map(|&c| c as usize + 1).max().unwrap_or(0));
+    }
+    FRONT_GENS.with(|g| *g.borrow_mut() = gens);
+    FRONT_COLS.with(|c| *c.borrow_mut() = cols);
+}
+
+/// `F`: 前処理の終わりの検出 ([`super::add_symmetry_rows`]) に引き継ぐ前の生成元と列の色 ([`super::sympre::detect_seeded`] に渡す)。
+/// 生成元はいつも渡す (今の問題で確かめ直されて、通ったものだけ群に入る)。列の色は `C` のときだけ渡す: 前処理で初めて同じ形になった
+/// 列が前の色で別のままになると群が小さくなる (結果は正しい) ため。`F` でなければ `None`
+pub(crate) fn front_seed() -> Option<(Vec<Vec<usize>>, Vec<u32>)> {
+    if !(on() && has('F')) {
+        return None;
+    }
+    let gens = FRONT_GENS.with(|g| g.borrow().clone());
+    let cols = if has('C') { FRONT_COLS.with(|c| c.borrow().clone()) } else { Vec::new() };
+    Some((gens, cols))
+}
+
+/// `F`: 前処理の一番前で検出した生成元の数 (記録用)
+pub(crate) fn front_gens_len() -> usize {
+    FRONT_GENS.with(|g| g.borrow().len())
 }
