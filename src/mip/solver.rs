@@ -19158,6 +19158,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 self.dbg_prev_has = self.dbg_node_has_image(&node);
             }
             self.note_current_lb(node.lower_bound);
+            // 試作 `ENOMOTO_MIP_LCGBANK` の `u` ([`super::hybrid::lcgbank`]): このノードを取り出したときの LCG の節の使われた数
+            if super::hybrid::lcgbank('u') {
+                let c = self.lit_conflicts.lcg_stats[0] + self.lit_conflicts.lcg_stats[1];
+                if let Some(b) = self.lcgb.as_mut() {
+                    b.e_node0 = c;
+                }
+            }
             self.log(false);
             let dn = self.dbg_changes(&node.changes);
             // 診断用 (`ENOMOTO_MIP_DEBUG_TRACE`、デバッグ解のとき): デバッグ解を含むノードの処理の始まりを出す (どのスレッドのどのノードまで続いたか)
@@ -24655,7 +24662,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let nset = self.dom.n_set;
             if let Some(b) = self.lcgb.as_mut() {
                 // (b): 前の区切りからの開いた重みの減りの間に LCG の節が効いていれば LCG の成果
-                if w_open < b.e_prev_w && lcg_cnt > b.e_cnt {
+                // `u`: 今のノード (まだ閉じていない) で使われた分は除き、取り出す前までに使われた数で見る
+                let ucnt = if lcgbank('u') { b.e_node0.max(b.e_cnt) } else { lcg_cnt };
+                if w_open < b.e_prev_w && ucnt > b.e_cnt {
                     // `h`: LCG の節の使われた数 / (境界を変えた数 + 1) で按分
                     let frac = if lcgbank('h') { ((lcg_cnt - b.e_cnt) as f64 / (nset.saturating_sub(b.e_set) as f64 + 1.0)).min(1.0) } else { 1.0 };
                     b.e_bwin += (b.e_prev_w - w_open) * frac;
@@ -24675,7 +24684,21 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 return false;
             }
         }
+        // `s` (`e`・`o` と併せる): 状態 (暫定解か大域の境界) が変わったら、成果が 0 の腕のならしを戻す (その腕を 1 回試し直す)
+        let sig_s = (eff && lcgbank('s')).then(|| self.global_sig());
         let b = self.lcgb.as_mut().unwrap();
+        if let Some(sig) = sig_s {
+            if (z != b.e_z || sig != b.e_sig) && b.e_n > 0.0 {
+                if b.e_pl <= 0.0 && b.e_tl > 0.0 {
+                    b.e_tl = 0.0;
+                }
+                if b.e_pt <= 0.0 && b.e_tt > 0.0 {
+                    b.e_tt = 0.0;
+                }
+            }
+            b.e_z = z;
+            b.e_sig = sig;
+        }
         if z != b.z || lb > b.lb {
             b.z = z;
             b.lb = lb;
@@ -24715,8 +24738,14 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let share = if lcgbank_fix('a') { (q * w).min(1.0) } else { q * w };
         // `e`: 効率の比 (事前は `q` なら q、なければ 1/2)
         let share = if eff { b.eff_share(if lcgbank('q') { q.min(1.0) } else { 0.5 }) } else { share };
-        let left = share * el - b.spent;
-        if left <= 0.0 || left < b.last_used {
+        // `s`: ならしを戻した腕の試し直し。木なら前の LCG の 1 回と同じ秒だけ木に回してから、LCG なら貯えを見ずに前の LCG の後からの木の秒だけ
+        let retry = eff && lcgbank('s') && b.e_n > 0.0;
+        let (retry_l, retry_t) = (retry && b.e_tl <= 0.0, retry && b.e_tt <= 0.0);
+        if retry_t && now - b.win_t < b.last_used {
+            return false;
+        }
+        let left = if retry_l { now - b.win_t } else { share * el - b.spent };
+        if left <= 0.0 || (!retry_l && left < b.last_used) {
             return false;
         }
         let secs = left.min(0.5 * self.secs_left());
