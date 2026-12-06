@@ -24120,13 +24120,17 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // `k`: (b) を LCG の節が矛盾を示した (ノード・試しを刈った) 区切りだけにする (締めだけの区切りは数えない)
         let lcg_cnt = self.lit_conflicts.lcg_stats[0] + if lcgbank('k') { 0 } else { self.lit_conflicts.lcg_stats[1] };
         if eff {
+            let nset = self.dom.n_set;
             if let Some(b) = self.lcgb.as_mut() {
                 // (b): 前の区切りからの開いた重みの減りの間に LCG の節が効いていれば LCG の成果
                 if w_open < b.e_prev_w && lcg_cnt > b.e_cnt {
-                    b.e_bwin += b.e_prev_w - w_open;
+                    // `h`: LCG の節の使われた数 / (境界を変えた数 + 1) で按分
+                    let frac = if lcgbank('h') { ((lcg_cnt - b.e_cnt) as f64 / (nset.saturating_sub(b.e_set) as f64 + 1.0)).min(1.0) } else { 1.0 };
+                    b.e_bwin += (b.e_prev_w - w_open) * frac;
                 }
                 b.e_prev_w = w_open;
                 b.e_cnt = lcg_cnt;
+                b.e_set = nset;
             }
         }
         let Some(b) = self.lcgb.as_mut() else {
@@ -24264,6 +24268,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 b.e_bwin = 0.0;
                 b.e_prev_w = w1;
                 b.e_cnt = cnt1;
+                b.e_set = self.dom.n_set;
             }
         }
         let b = self.lcgb.as_ref().unwrap();
