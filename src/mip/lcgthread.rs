@@ -9,6 +9,9 @@
 //!   スレッドが木の仕事をする。どちらの役にするかは効率 (成果 / 秒) の比べで決める ([`Eff`])。決め打ちの値は置かない。
 //! - `f`: 葉の LP が実行不能・打ち切り以上なら、Farkas の射線・双対値から証明の行を作って返す (試作 `LCGF` の `lcg_leaf_lp` と同じ形)。
 //!   証明が作れなくても、LP が示した葉は「確かめられない」でなく閉じた葉にする (決定の否定を学ぶ。探索役は根から始めたので大域的に正しい)。
+//! - `i` (`e` と使う): 根の段 (木のスレッドを起こす前) は、空きのコアがあるときだけ回る。自分以外で走っている・走るのを待っている
+//!   スレッド (根の LP の取り合い・FJ / Local-MIP・カットなど) の数が使うコアの数 (スレッド数) に届いている間は休み、前の区切りの
+//!   壁時計の秒だけ待って見直す。決め打ちの値は置かず、空きの有無だけで決める。木の段は `e` の役の入れ替えのまま。
 //!
 //! 受け渡し:
 //! - 向きは今の既定と同じ: LCG の学んだ節・見つけた解・閉じたことを木へ (0 番のスレッドが取り込む。長さ 1 の節は大域の境界になり、
@@ -109,7 +112,8 @@ pub(crate) struct Shared {
     /// 診断: [LCG の秒 (µs), 衝突, 再スタート, 区切りの数, 学んだ節, 解, 閉じた時刻 (求解の始めからの ms、閉じなければ 0),
     /// 確かめられない葉, 葉の LP の数, 葉の LP の秒 (µs), 木が取り込んだ節, 木が取り込んだ解, 使った手間 (ticks),
     /// 葉の証明の行 (`f`), 証明の行なしで閉じた葉 (`f`)]
-    pub stats: [AtomicU64; 15],
+    /// 15: 根の段で空きのコアを待って休んだ秒 (µs、`i`)、16: 休んだ回数 (`i`)
+    pub stats: [AtomicU64; 17],
 }
 
 #[derive(Default)]
@@ -203,7 +207,7 @@ fn report(sh: &Shared) {
     let s = |i| sh.stat(i);
     let e = sh.eff.lock().unwrap().clone();
     eprintln!(
-        "LCGTHREAD: {{\"lcg_secs\": {:.3}, \"conflicts\": {}, \"restarts\": {}, \"rounds\": {}, \"learned\": {}, \"solutions\": {}, \"closed_at\": {}, \"unknown_leaves\": {}, \"leaf_lps\": {}, \"leaf_lp_secs\": {:.3}, \"tree_clauses\": {}, \"tree_sols\": {}, \"ticks\": {}, \"leaf_proofs\": {}, \"leaf_closed_noproof\": {}, \"p_lcg\": {:.4e}, \"p_tree\": {:.4e}, \"t_lcg\": {:.3}, \"t_tree\": {:.3}, \"to_tree\": {}, \"to_lcg\": {}}}",
+        "LCGTHREAD: {{\"lcg_secs\": {:.3}, \"conflicts\": {}, \"restarts\": {}, \"rounds\": {}, \"learned\": {}, \"solutions\": {}, \"closed_at\": {}, \"unknown_leaves\": {}, \"leaf_lps\": {}, \"leaf_lp_secs\": {:.3}, \"tree_clauses\": {}, \"tree_sols\": {}, \"ticks\": {}, \"leaf_proofs\": {}, \"leaf_closed_noproof\": {}, \"p_lcg\": {:.4e}, \"p_tree\": {:.4e}, \"t_lcg\": {:.3}, \"t_tree\": {:.3}, \"to_tree\": {}, \"to_lcg\": {}, \"root_wait_secs\": {:.3}, \"root_waits\": {}}}",
         s(0) as f64 * 1e-6,
         s(1),
         s(2),
@@ -224,7 +228,9 @@ fn report(sh: &Shared) {
         e.t_lcg,
         e.t_tree,
         e.flips[0],
-        e.flips[1]
+        e.flips[1],
+        s(15) as f64 * 1e-6,
+        s(16)
     );
 }
 
@@ -399,6 +405,7 @@ pub(crate) fn spawn(
     deadline: Option<Instant>,
     start: Instant,
     ticks0: f64,
+    cores: usize,
 ) -> Option<Handle> {
     let mg = if crate::memguard::on() {
         Some(crate::memguard::acquire(crate::memguard::Kind::Worker, crate::memguard::est_copy(p.m, p.n, p.nnz))?)
@@ -408,6 +415,8 @@ pub(crate) fn spawn(
     let sh = Arc::new(Shared::new(limit, ticks0));
     let sh2 = sh.clone();
     let stage2 = has('e');
+    // `i`: 根の段 (木のスレッドを起こす前) は空きのコアがあるときだけ回る
+    let root_idle = stage2 && has('i');
     let th = std::thread::Builder::new()
         .name("lcg".into())
         .spawn(move || {
@@ -418,10 +427,21 @@ pub(crate) fn spawn(
             let mut seen = 0u64;
             // 1 区切りの手間: 前の区切りの間に 0 番のスレッドが使った手間 (最初は起こすまでの手間)。0 番のスレッドが取り込んでいなければ前のまま
             let mut budget = ticks0.max(f64::MIN_POSITIVE);
+            let me = own_tid();
+            // 根の段で空きを見直す間合い: 前の区切りの壁時計の秒 (最初は見張りと同じ 0.5 ms)
+            let mut wait = std::time::Duration::from_micros(500);
             while !sh.stop.load(Ordering::Relaxed) && deadline.is_none_or(|d| Instant::now() < d) {
                 // 段 2: 木の役の間は待つ
                 if stage2 && !sh.role_lcg() {
                     std::thread::sleep(std::time::Duration::from_micros(500));
+                    continue;
+                }
+                // `i`: 根の段で、ほかのスレッドがコアを全部使っている間は休む (空きの有無だけで決める)
+                if root_idle && !sh.swing.load(Ordering::Relaxed) && !idle_core(me.as_deref(), cores) {
+                    let t = Instant::now();
+                    std::thread::sleep(wait);
+                    sh.stats[15].fetch_add((t.elapsed().as_secs_f64() * 1e6) as u64, Ordering::Relaxed);
+                    sh.stats[16].fetch_add(1, Ordering::Relaxed);
                     continue;
                 }
                 // 区切りの頭で好む値を取り込む
@@ -448,6 +468,7 @@ pub(crate) fn spawn(
                     budget = dtt;
                 }
                 let secs = t.elapsed().as_secs_f64();
+                wait = t.elapsed().max(std::time::Duration::from_micros(500));
                 let st = &sh.stats;
                 st[0].fetch_add((secs * 1e6) as u64, Ordering::Relaxed);
                 st[1].fetch_add(out.conflicts, Ordering::Relaxed);
@@ -479,6 +500,38 @@ pub(crate) fn spawn(
         })
         .expect("LCG のスレッドを起こせない");
     Some(Handle { sh, th: Some(th), _mg: mg })
+}
+
+/// このスレッドの番号 (`/proc/thread-self` の指す先の最後)。読めなければ `None`
+fn own_tid() -> Option<String> {
+    let l = std::fs::read_link("/proc/thread-self").ok()?;
+    Some(l.file_name()?.to_string_lossy().into_owned())
+}
+
+/// `i`: 空きのコアがあるか。自分以外で走っている・走るのを待っている (状態 `R`) スレッドの数がコアの数より少なければ空きあり。
+/// 読めなければ空きありとみなす (今の e と同じ動き)
+fn idle_core(me: Option<&str>, cores: usize) -> bool {
+    let Ok(rd) = std::fs::read_dir("/proc/self/task") else {
+        return true;
+    };
+    let mut busy = 0usize;
+    for e in rd.flatten() {
+        let name = e.file_name();
+        if me.is_some_and(|m| name.to_str() == Some(m)) {
+            continue;
+        }
+        let Ok(st) = std::fs::read_to_string(e.path().join("stat")) else {
+            continue;
+        };
+        // 形: "tid (名前) 状態 ..."。名前に括弧が入りうるので最後の ')' の後を読む
+        if st.rfind(')').and_then(|k| st[k + 1..].trim_start().chars().next()) == Some('R') {
+            busy += 1;
+            if busy >= cores {
+                return false;
+            }
+        }
+    }
+    true
 }
 
 impl Shared {
