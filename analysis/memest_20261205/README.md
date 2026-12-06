@@ -96,3 +96,10 @@ kasavu 2.18 → 2.45 GB、temuka 1.67 GB、square41 0.61 GB、bohle 6.46 → 6.9
 - この 2 問の根の LP を進めるには、見積りではなく同時実行そのもの (内点法の側が CPU を取って主の二段解法を遅くする件) か、
   内点法の速さ (ipmprof) の方を直す必要がある。
 - 既定にするかは親の判断。`mk` を既定にする理由は「断る数が減っても結果は変わらない」だけで、今の材料では速くなった問題がない。
+
+## 6. 既定にした (2026-12-06、親 HEAD5 経由で利用者の承認)
+
+- `ENOMOTO_MIP_MEMGUARD_PRE` の既定を `mk` にした (`=0`・`off` で前の形。ほかの文字は既定オフの試作のまま)。記録は docs/improvement_history.md。
+- 確かめ: cargo test 463 通過。check_default 6 問一致 (`check_default_mk.out`)。fuzz 7 本 × 1T・4T・上限 3 億バイトの 4T で誤答 0・不一致 0
+  (`fuzz_default_mk.sh`、`fuzz_default_mk.out`)。
+- 2 節の気づき (写しを持った直後に主を小さく見る件) は記録に残すだけにした。
