@@ -403,6 +403,7 @@ pub(super) fn probe(
     generators: &mut Vec<Vec<usize>>,
     row_counts: &std::collections::HashMap<u64, i64>,
     caps: (std::time::Instant, f64, (u64, u64)),
+    part: Option<&mut (symmetry::Part, (symmetry::PartScratch, symmetry::PartScratch, Vec<u8>))>,
 ) {
     use symmetry::{find, mix};
     let (t0, time_cap, work_end) = caps;
@@ -420,6 +421,20 @@ pub(super) fn probe(
         }
         mm
     };
+    // `ENOMOTO_MIP_SYMFAST` の `p` (試作): 個別化と細分化を分割の構造の上で行い、色の表を作り直さない ([`probe_part`])
+    if let Some((base, sc)) = part {
+        let (tried, done, stopped) = probe_part(p, base, sc, cells, uf, generators, row_counts, t0, time_cap, work_end);
+        if env_str!("ENOMOTO_MIP_LOG").is_some() {
+            eprintln!(
+                "MIP: symmetry: SYMPRE probe: {} cells, {done} done as orbits, {tried} probes, {} generators ({:.3}s{}, SYMFAST p)",
+                cells.len(),
+                generators.len() - g0,
+                t1.elapsed().as_secs_f64(),
+                if stopped { ", stopped by the caps" } else { "" }
+            );
+        }
+        return;
+    }
     'cells: for cell in cells {
         let a = cell[0];
         if cell[1..].iter().all(|&b| find(uf, a) == find(uf, b)) {
@@ -487,6 +502,80 @@ pub(super) fn probe(
             if stopped { ", stopped by the caps" } else { "" }
         );
     }
+}
+
+/// [`probe`] の分割の形 (`ENOMOTO_MIP_SYMFAST` の `p`)。組の代表の列 a を個別化して細分化した分割を 1 回作り、組の残りの列 b ごとに
+/// 同じことをして形が同じなら ([`symmetry::part_match`])、近道の置換 ([`symmetry::shortcut_part`]) を確かめる。戻り値は (試した数、
+/// 片付いた組の数、上限で止まったか)
+#[allow(clippy::too_many_arguments)]
+fn probe_part(
+    p: &MipProblem,
+    base: &symmetry::Part,
+    sc: &mut (symmetry::PartScratch, symmetry::PartScratch, Vec<u8>),
+    cells: &[Vec<usize>],
+    uf: &mut [usize],
+    generators: &mut Vec<Vec<usize>>,
+    row_counts: &std::collections::HashMap<u64, i64>,
+    t0: std::time::Instant,
+    time_cap: f64,
+    work_end: (u64, u64),
+) -> (usize, usize, bool) {
+    use symmetry::find;
+    let n = p.n;
+    let (mut tried, mut done, mut stopped) = (0usize, 0usize, false);
+    let (sa, sb, mark) = (&mut sc.0, &mut sc.1, &mut sc.2);
+    'cells: for cell in cells {
+        let a = cell[0];
+        if cell[1..].iter().all(|&b| find(uf, a) == find(uf, b)) {
+            done += 1;
+            continue;
+        }
+        if t0.elapsed().as_secs_f64() > time_cap || symmetry::over(work_end) {
+            stopped = true;
+            break;
+        }
+        let tp = symmetry::prof_now();
+        let mut pa = base.clone();
+        symmetry::prof_t(8, tp);
+        symmetry::indiv_refine(p, &mut pa, sa, a);
+        for &b in &cell[1..] {
+            if t0.elapsed().as_secs_f64() > time_cap || symmetry::over(work_end) {
+                stopped = true;
+                break 'cells;
+            }
+            if find(uf, a) == find(uf, b) {
+                continue;
+            }
+            tried += 1;
+            symmetry::prof_n(4, 1);
+            let tp = symmetry::prof_now();
+            let mut pb = base.clone();
+            symmetry::prof_t(8, tp);
+            symmetry::indiv_refine(p, &mut pb, sb, b);
+            let tp = symmetry::prof_now();
+            let ok = symmetry::part_match(&pa, &pb);
+            symmetry::prof_t(4, tp);
+            if !ok {
+                continue;
+            }
+            let tp = symmetry::prof_now();
+            let perm = symmetry::shortcut_part(n, &pa, &pb, mark);
+            symmetry::prof_t(6, tp);
+            if symmetry::verify_perm(p, &perm, row_counts) {
+                for j in 0..n {
+                    let (x, y) = (find(uf, j), find(uf, perm[j]));
+                    if x != y {
+                        uf[x] = y;
+                    }
+                }
+                generators.push(perm);
+            }
+        }
+        if cell[1..].iter().all(|&b| find(uf, a) == find(uf, b)) {
+            done += 1;
+        }
+    }
+    (tried, done, stopped)
 }
 
 #[cfg(test)]
