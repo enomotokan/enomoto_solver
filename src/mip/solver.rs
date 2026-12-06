@@ -20583,6 +20583,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                             break None;
                         }
                     }
+                    // `ENOMOTO_MIP_CLOSESTOP` ([`closestop_on`]): ここまでで木が閉じたら (LCG の Closed など)、このノードの残り (潜り・強分枝・分枝) をしない
+                    if closestop_on() && self.dom.root_dead {
+                        break None;
+                    }
                     xp("m_heur");
                     // 試作 `ENOMOTO_MIP_NODEROLE` の `t` ([`noderole`]): 待ち行列から取ったノードで役を選び、LP の潜りなら 1 本回す
                     if noderole('t') && heur_ok && node.depth > 0 && plunge_depth == 0 && !self.params.submip && self.snap.is_none() && NR_PREV.with(|c| c.get()).is_none() {
