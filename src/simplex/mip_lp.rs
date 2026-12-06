@@ -3142,7 +3142,9 @@ impl TwoStageLp {
     fn seq_scale_cont(&mut self, lim: &SolveLimits, l: u64, debug: bool, t0: std::time::Instant) -> LpStatus {
         let race = crate::cancel::WorkRace::new(1);
         let q = g5seq_cont_q();
-        if q {
+        if q && env_str!("ENOMOTO_MIP_G5SEQ_CONT").is_some_and(|v| v.contains('w')) {
+            race.set_grace_self();
+        } else if q {
             race.set_grace();
         }
         let std_c = self.std.clone();

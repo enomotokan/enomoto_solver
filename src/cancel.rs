@@ -185,6 +185,8 @@ pub struct WorkRace {
     grace: AtomicBool,
     /// `grace` のとき、側ごとの手間の上限 (相手が結論を出した時点の自分の手間 + 相手の手間。それまでは `u64::MAX`)
     limit: [AtomicU64; 2],
+    /// [`WorkRace::set_grace_self`]
+    grace_self: AtomicBool,
 }
 
 impl WorkRace {
@@ -199,12 +201,19 @@ impl WorkRace {
             gate: AtomicBool::new(false),
             grace: AtomicBool::new(false),
             limit: [AtomicU64::new(u64::MAX), AtomicU64::new(u64::MAX)],
+            grace_self: AtomicBool::new(false),
         })
     }
     /// 試作 `ENOMOTO_MIP_G5SEQ_CONT` の `q`: 先に結論を出した側があっても、負けた側を止めず、勝った側が使ったのと同じ手間だけ
     /// 続けさせる (交互に進めるのと同じ手間の等分で、新しい値は要らない)。負けた側もその間に結論を出せば、持ち主が両方の結果を比べる
     pub fn set_grace(&self) {
         self.grace.store(true, Ordering::Release);
+    }
+    /// 試作 `ENOMOTO_MIP_G5SEQ_CONT` の `w` (`q` と使う): 猶予を「勝った側の手間」ではなく「負けた側がそれまでに使った手間」だけにする
+    /// (負けた側の手間が倍になるまで)
+    pub fn set_grace_self(&self) {
+        self.grace.store(true, Ordering::Release);
+        self.grace_self.store(true, Ordering::Release);
     }
     /// 門を開ける (側 0 が始められる)
     pub fn open(&self) {
@@ -255,7 +264,8 @@ impl WorkRace {
         if concluded && !self.won[1 - side].load(Ordering::Acquire) {
             if self.grace.load(Ordering::Acquire) {
                 let o = 1 - side;
-                let lim = self.prog[o].load(Ordering::Acquire).saturating_add(self.prog[side].load(Ordering::Acquire));
+                let add = if self.grace_self.load(Ordering::Acquire) { self.prog[o].load(Ordering::Acquire) } else { self.prog[side].load(Ordering::Acquire) };
+                let lim = self.prog[o].load(Ordering::Acquire).saturating_add(add);
                 self.limit[o].store(lim, Ordering::Release);
             }
             self.won[side].store(true, Ordering::Release);
