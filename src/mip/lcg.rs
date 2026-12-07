@@ -722,6 +722,20 @@ impl Engine {
         self.pool.live_ranked().into_iter().map(|(c, r)| (c.clone(), r)).collect()
     }
 
+    /// 試作 `ENOMOTO_MIP_CLSIMP` ([`super::clause_simp::run`]): 学んだ節の溜めを包摂・vivification で簡単にする。写しを始めまで戻し、
+    /// 伝播は記録の始めから流し直す。`search_gain` は前の呼び出しから後に学んだ節の数。答え待ちの葉がある間 (`q`) は回さない
+    pub fn simplify_clauses(&mut self, p: &MipProblem, logic: Option<&mut LogicView>, search_gain: f64) -> Option<super::clause_simp::Out> {
+        if self.closed || self.d.is_none() || (self.leafq && self.issued > self.confirmed) {
+            return None;
+        }
+        self.to_base(p);
+        let mut d = self.d.take().unwrap();
+        let r = super::clause_simp::run(p, &mut d, &mut self.pool, logic, self.base, search_gain);
+        self.d = Some(d);
+        self.prop_pos = 0;
+        r
+    }
+
     pub fn live_clauses(&self) -> Vec<Vec<Lit>> {
         self.pool.live().cloned().collect()
     }
@@ -1208,6 +1222,8 @@ impl Engine {
         }
         let t0 = crate::ticks::total();
         let mut d = self.d.take().expect("the engine domain");
+        // 衝突解析の出どころは LCG の探索役 (試作 `ENOMOTO_MIP_LIFTEXPL` の `l` と数えの区別)
+        d.conf_src = 1;
         let base = self.base;
         let mut pool = std::mem::replace(&mut self.pool, LitConflictPool::new(0, 1));
         let mut spool = std::mem::replace(&mut self.spool, LitConflictPool::new(0, 1));
@@ -1241,6 +1257,8 @@ impl Engine {
         let mut restart_i = self.restart_i;
         let mut next_restart = self.next_restart;
         let c0 = self.conflicts;
+        // 試作 `ENOMOTO_MIP_CLSIMP` の `r`: 前に簡単にしたときの衝突の数
+        let mut simp_c0 = c0;
         let mut out = Out { end: End::Timeout, learned: Vec::new(), conflicts: c0, decisions: 0, restarts: 0, solutions: 0, unknown_leaves: self.unknown_leaves, proof_leaves: 0, local_anal: 0, local_leaf: 0, max_step: 0.0, prop_halts: 0, sym: [0; 15], learned_img: Vec::new(), fj: [0; 4], learned_lbd: Vec::new() };
         // 表の行: 文字の側を係数の符号で (上限の文字は負)、右辺は負の NaN (探索役の節の印。`explain_change` が同じ列の文字も説明に入れる)
         let encode = |c: &[Lit]| -> (Vec<(usize, f64)>, f64) { (c.iter().map(|&(j, up, _)| (j, if up { -1.0 } else { 1.0 })).collect(), -f64::NAN) };
@@ -1731,6 +1749,13 @@ impl Engine {
                     decs.clear();
                     table.truncate(tlen);
                     prop_pos = base;
+                    // 試作 `ENOMOTO_MIP_CLSIMP` の `r`: 再スタートで学んだ節を簡単にする (答え待ちの葉がある間は回さない)
+                    if super::clause_simp::has('r') && !(leafq && issued > self.confirmed) {
+                        if super::clause_simp::run(p, &mut d, &mut pool, logic.as_deref_mut(), base, (out.conflicts - simp_c0) as f64).is_some() {
+                            prop_pos = 0;
+                        }
+                        simp_c0 = out.conflicts;
+                    }
                     if out.restarts >= prm.max_restarts {
                         out.end = End::Timeout;
                         break 'main;

@@ -31698,7 +31698,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let ok = self.lit_conflicts.add(&l, self.importing);
         // 試作 `ENOMOTO_MIP_LEARN2` ([`super::learn2`]): 長さ 2 の 0-1 の節を衝突の組の形で覚える (LCGSYM の写した節は除く)。
         // リテラル `x <= v` (v < 1) は x = 0、`x >= v` (v > 0) は x = 1。衝突の組の文字は 2j が x_j = 1、2j + 1 が x_j = 0
-        if ok && l.len() == 2 && !self.lit_conflicts.mark_img && (super::learn2('r') || super::learn2('e') || super::learn2('t')) {
+        if ok && l.len() == 2 && !self.lit_conflicts.mark_img && (super::learn2('r') || super::learn2('e') || super::learn2('t') || (super::scceq::has('r') && !self.params.submip)) {
             let lit = |&(j, upper, v): &(usize, bool, f64)| -> Option<u32> {
                 let bin = self.p.is_int[j] && self.dom.global_lo[j] == 0.0 && self.dom.global_up[j] == 1.0;
                 match (bin, upper) {
@@ -33634,7 +33634,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         // 試作 `ENOMOTO_MIP_LEARN2` ([`super::learn2`]): 学んだ長さ 2 の節を衝突の組に足し (`r`)、相補の組から等式の行を足す (`e`)
         let mut learned_edges: Vec<(u32, u32)> = Vec::new();
-        if !self.params.submip && (super::learn2('r') || super::learn2('e')) {
+        if !self.params.submip && (super::learn2('r') || super::learn2('e') || super::scceq::has('r')) {
             let free_bin = |j: usize| p.is_int[j] && glo[j] == 0.0 && gup[j] == 1.0;
             learned_edges = self.learned2.iter().copied().filter(|&(a, b)| free_bin((a / 2) as usize) && free_bin((b / 2) as usize)).collect();
             learned_edges.sort_unstable();
@@ -33676,6 +33676,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             if self.params.verbose {
                 eprintln!("MIP: LEARN2: restart {}: {} learned 2-literal clauses ({} distinct on free 0-1 columns), {} conflict pairs from the presolve", self.params.restarts + 1, self.learned2.len(), learned_edges.len(), p.conflict_edges.len());
+            }
+        }
+        // 試作 `ENOMOTO_MIP_SCCEQ` の `r` ([`super::scceq`]): 学んだ長さ 2 の 0-1 の節を、再スタートの前処理の強連結成分の材料に渡す (木の表・衝突の組には入れない)
+        if super::scceq::has('r') && !self.params.submip {
+            super::scceq::note_pairs(&learned_edges);
+            if self.params.verbose {
+                eprintln!("MIP: SCCEQ r: restart {}: {} learned 2-literal clauses on free 0-1 columns passed", self.params.restarts + 1, learned_edges.len());
             }
         }
         let mut newp = MipProblem::from_rows(glo, gup, p.cost.clone(), p.offset, p.sense_sign, p.is_int.clone(), rows, row_lo, row_up);
@@ -33913,6 +33920,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         let solve_child = |q: &MipProblem, params: MipParams| match super::restart_drop_fixed(q, self.params.verbose) {
             Some(mut df) => {
+                if super::scceq::on() && !self.params.submip {
+                    super::scceq::map_cols(q.n, df.keep());
+                }
                 let r = super::solve_problem(&df.q, params, true);
                 df.expand(r)
             }
