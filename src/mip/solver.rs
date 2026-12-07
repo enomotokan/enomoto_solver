@@ -2263,6 +2263,9 @@ pub(crate) struct Portfolio {
     inbox_n: std::sync::atomic::AtomicU64,
     /// 試作 `ENOMOTO_MIP_LBBOARD` ([`super::lbboard`]): 厳密な下界の共有の口 (既定では無い)。木のスレッドと役が同じ口を見る
     pub(crate) board: Option<std::sync::Arc<super::lbboard::LbBoard>>,
+    /// `ENOMOTO_MIP_LCGTHREAD` の `z` ([`super::lcgthread`]): LCG の専用のスレッドの受け渡し箱 (0 番のスレッドが置く)。
+    /// 最良値が良くなったら、どのスレッドからでもその場で打ち切り値を書く ([`super::lcgthread::Shared::note_incumbent`])
+    pub(crate) lcgt: std::sync::Mutex<Option<std::sync::Arc<super::lcgthread::Shared>>>,
 }
 
 /// 木の探索のスレッドの探索木の写し: 二分探索のスレッドが根を解き直さずに、未処理のノードから打ち切り値 t で探索を
@@ -5851,6 +5854,7 @@ impl Portfolio {
             inbox: std::sync::Mutex::new(Vec::new()),
             inbox_n: std::sync::atomic::AtomicU64::new(0),
             board: super::lbboard::lbboard_on().then(|| std::sync::Arc::new(super::lbboard::LbBoard::new())),
+            lcgt: std::sync::Mutex::new(None),
         }
     }
     /// [`Self::new`] と同じで、厳密な下界の口を `board` にする (木のスレッドを立てるとき、主の口を従と分け合う)。
@@ -5915,6 +5919,9 @@ impl Portfolio {
             match self.best.compare_exchange_weak(cur, z.to_bits(), Ordering::AcqRel, Ordering::Relaxed) {
                 Ok(_) => {
                     self.generation.fetch_add(1, Ordering::Relaxed);
+                    if let Some(sh) = self.lcgt.lock().unwrap().as_ref() {
+                        sh.note_incumbent(z);
+                    }
                     break;
                 }
                 Err(c) => cur = c,
@@ -11014,6 +11021,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 }
             } else if let Some(s) = &self.shared {
                 s.publish(z);
+            }
+            // `ENOMOTO_MIP_LCGTHREAD` の `z`: 0 番のスレッドは共有の最良値がなくても、その場で LCG に打ち切り値を書く
+            if let Some(h) = self.lcgt.as_ref() {
+                h.sh.note_incumbent(z);
             }
             if !self.params.submip {
                 super::record_incumbent(z);
@@ -24708,6 +24719,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
             return false;
         };
         self.lcgt_z = self.incumbent.as_ref().map(|(z, _)| *z);
+        h.sh.set_rule(self.lcgt_rule());
+        if let Some(s) = &self.shared {
+            *s.lcgt.lock().unwrap() = Some(h.sh.clone());
+        }
         self.lcgt = Some(h);
         if self.params.verbose {
             eprintln!("MIP: LCGTHREAD: started the LCG thread ({:.2}s)", self.start.elapsed().as_secs_f64());
@@ -24715,8 +24730,19 @@ impl<'a, L: MipLp> Solver<'a, L> {
         false
     }
 
+    /// `ENOMOTO_MIP_LCGTHREAD` の `z`・`o`: 木と同じ打ち切り値の式 ([`prune_limit_of`] の暫定解の値以外の引数)
+    fn lcgt_rule(&self) -> super::lcgthread::Rule {
+        super::lcgthread::Rule { obj_step: self.obj_step, lat: self.obj_lat, off: self.p.offset, rel_gap: self.params.rel_gap, abs_gap: self.params.abs_gap, cutoff: self.params.cutoff }
+    }
+
     /// 試作 `ENOMOTO_MIP_LCGTHREAD`: 専用のスレッドを止めて待ち、残っている解・節を取り込んでから手放す
     fn lcgt_stop(&mut self) {
+        if let Some(s) = &self.shared {
+            let mut g = s.lcgt.lock().unwrap();
+            if g.as_ref().is_some_and(|a| self.lcgt.as_ref().is_some_and(|h| std::sync::Arc::ptr_eq(a, &h.sh))) {
+                *g = None;
+            }
+        }
         if let Some(h) = self.lcgt.as_mut() {
             h.stop_join();
             let _ = self.lcgt_drain();
@@ -24743,6 +24769,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         if !cl.is_empty() {
             self.add_lcg_clauses(&cl, &lbds);
+        }
+        sh.set_rule(self.lcgt_rule());
+        if let Some((z, _)) = self.incumbent.as_ref() {
+            sh.note_incumbent(*z);
         }
         sh.post_limit(self.prune_limit() - self.p.offset);
         sh.post_ticks(crate::ticks::total());
@@ -36684,6 +36714,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 s
             }
         };
+        if let Some(h) = self.lcgt.as_ref() {
+            *shared.lcgt.lock().unwrap() = Some(h.sh.clone());
+        }
         let pool = std::sync::Arc::new(WorkPool::new(tt, self.dom.global_lo.clone(), self.dom.global_up.clone(), self.pc.clone()));
         // 試作 `ENOMOTO_MIP_LCGTHREAD` の `e`: 入れ替わりのスレッドは番号の最後 (主は 0)
         if let Some(h) = self.lcgt.as_ref().filter(|_| super::lcgthread::has('e') && tt >= 2) {

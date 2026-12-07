@@ -29,6 +29,13 @@
 //!   - 閉じても、答えがそろうまでは閉じたと知らせない (そろえるのは同じ区切りの後なので、閉じた区切りの後に必ずそろう)。
 //!   - 補助の LP の温め (前に解いた基底) はスレッドごとなので、証明の行の中身は誰が解いたかで変わりうる。
 //!
+//! - `z` (既定、analysis/lcgcut_20261207): 木 → LCG の打ち切り値を、暫定解が良くなったその場で書く。今までは 0 番のスレッドが LCG の
+//!   結果を取り込む区切り ([`Shared::post_limit`]) でだけ書いていた。暫定解を受け付けたとき (0 番のスレッドの `try_incumbent`) と、
+//!   どのスレッドでも共有の最良値 ([`super::solver::Portfolio::publish`]) が良くなったときに、木と同じ式 ([`Rule`]) で締めた値を
+//!   受け渡し箱 (atomic) に書く。正しさは変わらない (木が使う打ち切り値と同じ値を早く渡すだけ)。
+//! - `o` (既定、同): LCG 自身が見つけた解の打ち切り値を、木と同じ式 ([`Rule`]、目的の刻み・格子・ギャップ) で締める。今までは解の値 z
+//!   そのものだった (z より良い解だけを探す)。式は 0 番のスレッドが区切りごとに置く (格子は根で締め直されるので)。
+//!
 //! 受け渡し:
 //! - 向きは今の既定と同じ: LCG の学んだ節・見つけた解・閉じたことを木へ (0 番のスレッドが取り込む。長さ 1 の節は大域の境界になり、
 //!   ほかのスレッドへは今の共有の道で伝わる)。木から LCG へは打ち切り値と好む値 (phase、暫定解) だけ。cbp (木の節・双対証明) は入れない。
@@ -51,9 +58,9 @@ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Instant;
 
-/// 値 (既定 `efi`。`0`・`off` で切 = 前の形の取り分の LCG)
+/// 値 (既定 `efizo`。`0`・`off` で切 = 前の形の取り分の LCG)
 fn val() -> &'static str {
-    env_def!("ENOMOTO_MIP_LCGTHREAD", "efi").unwrap_or("")
+    env_def!("ENOMOTO_MIP_LCGTHREAD", "efizo").unwrap_or("")
 }
 
 /// 使うか (既定で使う。`ENOMOTO_MIP_LCGTHREAD` が `0`・`off` なら切)
@@ -137,6 +144,14 @@ pub(crate) struct Shared {
     /// 34 学んだ節 (木へ出す分) の長さの和、35 目的と打ち切りの行の伝播の矛盾、36 同じく締めた境界の数、37 段 2 の木の役で待った秒 (µs)、
     /// 38 LCG の秒のうち暫定解の値が今のもの (打ち切り値が変わってから) の秒 (µs)、39 打ち切り値が変わった回数
     pub pstats: [AtomicU64; 10],
+    /// 打ち切り値の遅れ (診断、`z` の有無によらず数える): 0 木の暫定解が良くなってから LCG が締まった打ち切り値を使い始めるまでの数、
+    /// 1 その遅れの和 (µs)、2 その最大 (µs)、3 LCG 自身の解で追い越して数えなかった数
+    lim_stats: [AtomicU64; 4],
+    /// 木と同じ打ち切り値の式 (0 番のスレッドが置く。[`Rule`])
+    rule: Mutex<Option<Rule>>,
+    /// 遅れの診断: 木の暫定解から出した打ち切り値のうち、LCG がまだ使っていないものの最小と、その最も早い時刻
+    pend: Mutex<Option<(f64, Instant)>>,
+    pend_on: AtomicBool,
     /// `q`: 葉の LP の待ち行列と答え
     q: LeafQ,
     /// `q`: 補助が解くための問題 (LCG のスレッドと同じもの)
@@ -213,6 +228,53 @@ impl Shared {
     }
     fn limit(&self) -> f64 {
         f64::from_bits(self.limit.load(Ordering::Relaxed))
+    }
+    /// 木の側 (0 番のスレッド): 打ち切り値の式を置く (格子・刻みが変わりうるので区切りごとに置き直す)
+    pub(super) fn set_rule(&self, r: Rule) {
+        *self.rule.lock().unwrap() = Some(r);
+    }
+    /// 木の側 (どのスレッドからでも): 目的値 `z` (定数項を含む) の暫定解が見つかった。木と同じ式で締めた打ち切り値を、`z` なら
+    /// その場で書く。遅れの診断のため、LCG がまだ使っていない値と時刻を控える (`z` の有無によらず)
+    pub(crate) fn note_incumbent(&self, z: f64) {
+        let Some(r) = *self.rule.lock().unwrap() else { return };
+        let v = r.limit(z);
+        // 渡し済みの値以上なら何もしない (`z` では、その場で書いた値に届いている)
+        if !(v < self.limit()) {
+            return;
+        }
+        {
+            let mut g = self.pend.lock().unwrap();
+            let now = Instant::now();
+            *g = Some(match *g {
+                Some((v0, t0)) => (v0.min(v), t0),
+                None => (v, now),
+            });
+            self.pend_on.store(true, Ordering::Release);
+        }
+        if has('z') {
+            self.post_limit(v);
+        }
+    }
+    /// LCG の側: 打ち切り値を使うときに、控えた値に届いていれば遅れを数える (`own` は LCG 自身の解の打ち切り値)
+    fn note_use(&self, cur: f64, own: f64) {
+        if !self.pend_on.load(Ordering::Acquire) {
+            return;
+        }
+        let mut g = self.pend.lock().unwrap();
+        let Some((v, t)) = *g else { return };
+        let tol = 1e-12 * v.abs().max(1.0);
+        if cur <= v + tol {
+            let dl = t.elapsed().as_micros() as u64;
+            self.lim_stats[0].fetch_add(1, Ordering::Relaxed);
+            self.lim_stats[1].fetch_add(dl, Ordering::Relaxed);
+            self.lim_stats[2].fetch_max(dl, Ordering::Relaxed);
+        } else if own <= v + tol {
+            self.lim_stats[3].fetch_add(1, Ordering::Relaxed);
+        } else {
+            return;
+        }
+        *g = None;
+        self.pend_on.store(false, Ordering::Release);
     }
     /// 木の側: 0 番のスレッドが使った手間を書く
     pub(crate) fn post_ticks(&self, t: f64) {
@@ -291,9 +353,10 @@ pub(crate) struct Handle {
 /// 診断の行 (`LCGTHREAD: {...}`、標準エラー)。止めて待った後に 1 回出す (再スタートがあれば求解ごとに出る。最後の行が最後の求解)
 fn report(sh: &Shared) {
     let s = |i| sh.stat(i);
+    let l = |i: usize| sh.lim_stats[i].load(Ordering::Relaxed);
     let e = sh.eff.lock().unwrap().clone();
     eprintln!(
-        "LCGTHREAD: {{\"lcg_secs\": {:.3}, \"conflicts\": {}, \"restarts\": {}, \"rounds\": {}, \"learned\": {}, \"solutions\": {}, \"closed_at\": {}, \"unknown_leaves\": {}, \"leaf_lps\": {}, \"leaf_lp_secs\": {:.3}, \"tree_clauses\": {}, \"tree_sols\": {}, \"ticks\": {}, \"leaf_proofs\": {}, \"leaf_closed_noproof\": {}, \"p_lcg\": {:.4e}, \"p_tree\": {:.4e}, \"t_lcg\": {:.3}, \"t_tree\": {:.3}, \"to_tree\": {}, \"to_lcg\": {}, \"root_wait_secs\": {:.3}, \"root_waits\": {}, \"q_jobs\": {}, \"q_helped\": {}, \"q_help_secs\": {:.3}, \"q_self\": {}, \"q_self_secs\": {:.3}, \"q_maxlen\": {}, \"q_delay_avg\": {:.4}, \"q_delay_max\": {:.4}, \"q_nogoods\": {}, \"q_nogood_len_avg\": {:.2}, \"q_unknown\": {}, \"q_wait_secs\": {:.3}, \"q_sols\": {}}}",
+        "LCGTHREAD: {{\"lcg_secs\": {:.3}, \"conflicts\": {}, \"restarts\": {}, \"rounds\": {}, \"learned\": {}, \"solutions\": {}, \"closed_at\": {}, \"unknown_leaves\": {}, \"leaf_lps\": {}, \"leaf_lp_secs\": {:.3}, \"tree_clauses\": {}, \"tree_sols\": {}, \"ticks\": {}, \"leaf_proofs\": {}, \"leaf_closed_noproof\": {}, \"p_lcg\": {:.4e}, \"p_tree\": {:.4e}, \"t_lcg\": {:.3}, \"t_tree\": {:.3}, \"to_tree\": {}, \"to_lcg\": {}, \"root_wait_secs\": {:.3}, \"root_waits\": {}, \"q_jobs\": {}, \"q_helped\": {}, \"q_help_secs\": {:.3}, \"q_self\": {}, \"q_self_secs\": {:.3}, \"q_maxlen\": {}, \"q_delay_avg\": {:.4}, \"q_delay_max\": {:.4}, \"q_nogoods\": {}, \"q_nogood_len_avg\": {:.2}, \"q_unknown\": {}, \"q_wait_secs\": {:.3}, \"q_sols\": {}, \"lim_delays\": {}, \"lim_delay_avg\": {:.4}, \"lim_delay_max\": {:.4}, \"lim_overtaken\": {}}}",
         s(0) as f64 * 1e-6,
         s(1),
         s(2),
@@ -329,7 +392,11 @@ fn report(sh: &Shared) {
         if s(25) > 0 { s(26) as f64 / s(25) as f64 } else { 0.0 },
         s(27),
         s(28) as f64 * 1e-6,
-        s(29)
+        s(29),
+        l(0),
+        if l(0) > 0 { l(1) as f64 * 1e-6 / l(0) as f64 } else { 0.0 },
+        l(2) as f64 * 1e-6,
+        l(3)
     );
 }
 
@@ -354,7 +421,10 @@ struct H<'a> {
     p: &'a MipProblem,
     sh: &'a Shared,
     lp: Option<crate::simplex::mip_lp::TwoStageLp>,
+    /// LCG 自身の解の最良の値 (定数項なし)
     best: f64,
+    /// LCG 自身の解の打ち切り値 (定数項なし。`o` なら木と同じ式で締めた値、そうでなければ `best`)
+    own_lim: f64,
     deadline: Option<Instant>,
     x0: Vec<f64>,
     /// `q`: 葉の LP を待ち行列に出す。出した番号の最大
@@ -469,7 +539,9 @@ impl Host for H<'_> {
         if self.queue && self.sh.stop.load(Ordering::Relaxed) {
             self.rstop.store(true, Ordering::Relaxed);
         }
-        self.sh.limit().min(self.best)
+        let cur = self.sh.limit();
+        self.sh.note_use(cur, self.own_lim);
+        cur.min(self.own_lim)
     }
     fn on_solution(&mut self, x: &[f64]) {
         let p = self.p;
@@ -477,6 +549,8 @@ impl Host for H<'_> {
         self.sh.stats[5].fetch_add(1, Ordering::Relaxed);
         if z < self.best {
             self.best = z;
+            let r = if has('o') { *self.sh.rule.lock().unwrap() } else { None };
+            self.own_lim = self.own_lim.min(r.map_or(z, |r| r.limit(z + p.offset)));
             let mut g = self.sh.out.lock().unwrap();
             if g.sol.as_ref().is_none_or(|(z0, _)| z < *z0) {
                 g.sol = Some((z, x.to_vec()));
@@ -612,7 +686,7 @@ pub(crate) fn spawn(
             let obj: Vec<(usize, f64)> = (0..p.n).filter(|&j| p.cost[j] != 0.0).map(|j| (j, p.cost[j])).collect();
             let rstop = AtomicBool::new(false);
             let window = (cores.saturating_sub(1)).max(1) as u64;
-            let mut h = H { p, sh, lp: None, best: f64::INFINITY, deadline, x0: Vec::new(), queue: leafq, next_t: 0, synced: 0, window, rstop: &rstop };
+            let mut h = H { p, sh, lp: None, best: f64::INFINITY, own_lim: f64::INFINITY, deadline, x0: Vec::new(), queue: leafq, next_t: 0, synced: 0, window, rstop: &rstop };
             let mut seen = 0u64;
             // 1 区切りの手間: 前の区切りの間に 0 番のスレッドが使った手間 (最初は起こすまでの手間)。0 番のスレッドが取り込んでいなければ前のまま
             let mut budget = ticks0.max(f64::MIN_POSITIVE);
@@ -890,5 +964,24 @@ impl Shared {
     fn limit_z(&self) -> Option<f64> {
         let v = self.limit();
         v.is_finite().then_some(v)
+    }
+}
+
+/// 木と同じ打ち切り値の式 ([`super::solver::prune_limit_of`] の引数のうち、暫定解の値でないもの)。木の Solver に依らずに使う
+/// (`z`・`o`)。根のサブ MIP の外側の上限は、LCG のスレッドがサブ MIP では起きないので持たない
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Rule {
+    pub obj_step: Option<f64>,
+    pub lat: Option<super::solver::ObjLat>,
+    pub off: f64,
+    pub rel_gap: f64,
+    pub abs_gap: f64,
+    pub cutoff: f64,
+}
+
+impl Rule {
+    /// 目的値 `z` (定数項を含む) の解があるときの打ち切り値 (定数項なし、LCG の空間)
+    pub(crate) fn limit(&self, z: f64) -> f64 {
+        super::solver::prune_limit_of(Some(z), f64::INFINITY, self.obj_step, self.lat, self.off, self.rel_gap, self.abs_gap, self.cutoff) - self.off
     }
 }
