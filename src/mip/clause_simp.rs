@@ -29,7 +29,8 @@
 //!   木の含意の表には入れない (LEARN2 の落とし穴: 木の伝播の理由が行でなく決定になり、衝突の解析と木の進み方が変わった)。
 //! - 診断 `ENOMOTO_MIP_CLSIMP_CHECK=1`: 縮めた節を、作り直す前の溜めで確かめる (文字を全部置いて伝播し、矛盾が出るか)。
 //!   出なければ別の検算をする: 節の文字を列の境界として入れた問題をサブ MIP で解く。
-//!   - 実行不能なら、節は行だけから出る (正しい)。
+//!   作り直す前の溜めの節も行として足す (0-1 の節はそのまま、他は文字ごとの 0-1 の印と境界の幅の係数で)。
+//!   - 実行不能なら、節は行と溜めの節から出る (正しい)。
 //!   - 点が出て、その点が作り直す前の溜めの節をどれも満たすなら、節は誤り (溜めと行を満たす点を切っている)。
 //!   - 点が溜めの節のどれかを破るなら、決められない (打ち切り値に頼る節を使った導出でありうる)。
 //!   - 時間内に決まらなければ、決められない。`ENOMOTO_MIP_CLSIMP_DIAG=1`: 呼び出しごとに `CLSIMP: {...}` (通算) を標準エラーへ出す。
@@ -530,8 +531,12 @@ pub(crate) fn run(p: &MipProblem, d: &mut Domain, pool: &mut LitConflictPool, mu
     Some(out)
 }
 
-/// 確かめの診断の別の検算 ([`run`] の確かめで矛盾が出なかった節): 節 `c` の文字を列の境界として入れ、`orig` の節のうち
-/// 文字がどれも 0-1 列の節を行 (成り立つ文字の数 <= 長さ − 1) として足した問題を、サブ MIP で解く (時間の上限 30 秒)。
+/// 確かめの診断の別の検算 ([`run`] の確かめで矛盾が出なかった節): 節 `c` の文字を列の境界として入れ、`orig` の節を行として足した問題を
+/// サブ MIP で解く (時間の上限 30 秒)。
+/// - 文字がどれも 0-1 列の節は、成り立つ文字の数 <= 長さ − 1 の行にする。
+/// - それ以外の節は、文字ごとに 0-1 の印 z を足し (z = 0 なら文字は偽: x <= v の否定を x >= v + δ、x >= v の否定を x <= v − δ。
+///   δ は整数列で 1、連続列で 1e-6。境界の幅を大きな係数に使う)、印の和 <= 長さ − 1 にする。境界が無限の列の文字があれば足さない。
+///
 /// 0 = 実行不能 (節は行と溜めの節から出る)、1 = 誤り (出た点が `orig` の節をどれも満たす)、2 = 決められない
 fn submip_check(p: &MipProblem, c: &[Lit], orig: &[(Vec<Lit>, u32)]) -> u8 {
     let (mut lo, mut up) = (p.col_lo.clone(), p.col_up.clone());
@@ -547,29 +552,63 @@ fn submip_check(p: &MipProblem, c: &[Lit], orig: &[(Vec<Lit>, u32)]) -> u8 {
     }
     let bin = |j: usize| p.is_int[j] && p.col_lo[j] >= 0.0 && p.col_up[j] <= 1.0;
     let (mut rows, mut rlo, mut rup) = (p.rows.clone(), p.row_lo.clone(), p.row_up.clone());
+    let (mut cost, mut is_int) = (p.cost.clone(), p.is_int.clone());
     for (oc, _) in orig {
-        if oc.is_empty() || !oc.iter().all(|l| bin(l.0)) {
+        if oc.is_empty() {
             continue;
         }
-        // 文字 x <= 0 は 1 − x、x >= 1 は x が成り立つ印
-        let mut r: Vec<(usize, f64)> = Vec::new();
-        let mut k = 0.0;
-        for &(j, u, v) in oc {
-            match (u, v < 0.5) {
-                (true, true) => {
-                    r.push((j, -1.0));
-                    k += 1.0;
+        if oc.iter().all(|l| bin(l.0)) {
+            // 文字 x <= 0 は 1 − x、x >= 1 は x が成り立つ印
+            let mut r: Vec<(usize, f64)> = Vec::new();
+            let mut k = 0.0;
+            for &(j, u, v) in oc {
+                match (u, v < 0.5) {
+                    (true, true) => {
+                        r.push((j, -1.0));
+                        k += 1.0;
+                    }
+                    (false, false) => r.push((j, 1.0)),
+                    // x <= 1・x >= 0 はいつも成り立つ
+                    _ => k += 1.0,
                 }
-                (false, false) => r.push((j, 1.0)),
-                // x <= 1・x >= 0 はいつも成り立つ
-                _ => k += 1.0,
             }
+            rows.push(r);
+            rlo.push(f64::NEG_INFINITY);
+            rup.push(oc.len() as f64 - 1.0 - k);
+            continue;
         }
-        rows.push(r);
+        if !oc.iter().all(|l| p.col_lo[l.0].is_finite() && p.col_up[l.0].is_finite()) {
+            continue;
+        }
+        let mut sum: Vec<(usize, f64)> = Vec::new();
+        for &(j, u, v) in oc {
+            let z = lo.len();
+            lo.push(0.0);
+            up.push(1.0);
+            cost.push(0.0);
+            is_int.push(true);
+            let dl = if p.is_int[j] { 1.0 } else { 1e-6 };
+            if u {
+                // z = 0 なら x >= v + δ: x + (v + δ − lo) z >= v + δ
+                let w = v + dl;
+                rows.push(vec![(j, 1.0), (z, w - p.col_lo[j])]);
+                rlo.push(w);
+                rup.push(f64::INFINITY);
+            } else {
+                // z = 0 なら x <= v − δ: x − (up − v + δ) z <= v − δ
+                let w = v - dl;
+                rows.push(vec![(j, 1.0), (z, -(p.col_up[j] - w))]);
+                rlo.push(f64::NEG_INFINITY);
+                rup.push(w);
+            }
+            sum.push((z, 1.0));
+        }
+        rows.push(sum);
         rlo.push(f64::NEG_INFINITY);
-        rup.push(oc.len() as f64 - 1.0 - k);
+        rup.push(oc.len() as f64 - 1.0);
     }
-    let q = MipProblem::from_rows(lo, up, p.cost.clone(), p.offset, p.sense_sign, p.is_int.clone(), rows, rlo, rup);
+    let n = p.n;
+    let q = MipProblem::from_rows(lo, up, cost, p.offset, p.sense_sign, is_int, rows, rlo, rup);
     IN_CHECK.with(|f| f.set(true));
     let params = super::solver::MipParams::submip_base(30.0, u64::MAX, 0);
     let r = super::solve_problem(&q, params, true);
@@ -577,6 +616,7 @@ fn submip_check(p: &MipProblem, c: &[Lit], orig: &[(Vec<Lit>, u32)]) -> u8 {
     match (r.status, r.x) {
         (super::solver::MipStatus::Infeasible, _) => 0,
         (_, Some(x)) => {
+            let x = &x[..n];
             let sat = |l: &Lit| if l.1 { x[l.0] <= l.2 + 1e-6 } else { x[l.0] >= l.2 - 1e-6 };
             // 節 (nogood) を満たす = 文字のどれかが成り立たない
             if orig.iter().all(|(oc, _)| !oc.iter().all(sat)) { 1 } else { 2 }
