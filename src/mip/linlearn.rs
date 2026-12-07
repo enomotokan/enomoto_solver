@@ -19,6 +19,10 @@
 //!   cutting planes 型。理由の行を弱めて倍率を掛けて足し、足した後は c-MIR で丸める。余裕が負でなくなれば節に戻す)。1 回の衝突で
 //!   節と線形の制約の両方を作り、線形の制約を溜めに入れるかは成果 (使われた数 / 手間) で決める ([`LinPool::offer`])。
 //!   観察用に `a` (成果によらず入れる)、`n` (足した後の c-MIR をしない) を足せる。
+//! - 段 3 (値に `c` と `d` を含む): 段 2 の理由の行の丸めを RoundingSat の割り算の丸めにする ([`div_round`])。理由の行のうち、偽でない
+//!   (その時点で大域の境界のまま) 項で消す列の係数で割り切れないものを弱めて外し、消す列の係数で割って切り上げてから足す。
+//!   足した後の c-MIR はしない (`d` は `n` を含む)。足した後は飽和 (係数を右辺の不足分で頭打ち) をかける。`e` も含めば、足した後の
+//!   C も、破れている項の係数の最小で割り算の丸めをかける (破れたままのときだけ採る)。
 //! - 診断 `ENOMOTO_MIP_LINLEARN_CHECK` (デバッグ解 `ENOMOTO_MIP_DEBUG_SOL` があるとき): 学んだ行を、元の証明の行を満たすデバッグ解が
 //!   破らないか確かめ、破れば表示して数える。
 
@@ -365,10 +369,10 @@ impl Drop for LinPool {
             if self.s2[s2::CALLS] > 0 {
                 let t = &self.s2;
                 eprintln!(
-                    "LINLEARN2: calls {} out {} no_start {} plain {} rounded {} cmir {} fail_slack {} uip {} assert {} noassert {} len {} root {} kept {} nostep {} drop {} out_len {} clause_len {} shorter {} added {} declined {} clause_like {} card {} general {} us_lin {} us_linprop {} us_clprop {} us_clanal {}",
+                    "LINLEARN2: calls {} out {} no_start {} plain {} rounded {} cmir {} fail_slack {} uip {} assert {} noassert {} len {} root {} kept {} nostep {} drop {} out_len {} clause_len {} shorter {} added {} declined {} clause_like {} card {} card_k {} general {} div {} sat {} cdiv {} us_lin {} us_linprop {} us_clprop {} us_clanal {}",
                     t[s2::CALLS], t[s2::OUT], t[s2::NO_START], t[s2::PLAIN], t[s2::ROUNDED], t[s2::CMIR], t[s2::FAIL_SLACK], t[s2::STOP_UIP], t[s2::STOP_ASSERT],
                     t[s2::STOP_NOASSERT], t[s2::STOP_LEN], t[s2::STOP_ROOT], t[s2::KEPT], t[s2::NO_STEP], t[s2::DROP], t[s2::OUT_LEN], t[s2::CLAUSE_LEN], t[s2::SHORTER],
-                    t[s2::ADDED], t[s2::DECLINED], t[s2::CLAUSE_LIKE], t[s2::CARD], t[s2::GENERAL], self.us[0], self.us[1], self.us[2], self.us[3]
+                    t[s2::ADDED], t[s2::DECLINED], t[s2::CLAUSE_LIKE], t[s2::CARD], t[s2::CARD_K], t[s2::GENERAL], t[s2::DIV], t[s2::SAT], t[s2::CDIV], self.us[0], self.us[1], self.us[2], self.us[3]
                 );
             }
             if check_on() {
@@ -640,7 +644,12 @@ pub(crate) mod s2 {
     pub const CLAUSE_LIKE: usize = 20;
     pub const CARD: usize = 21;
     pub const GENERAL: usize = 22;
-    pub const N: usize = 23;
+    /// 段 3: 理由の行を割り算で丸めて足した段、飽和で係数を下げた段、C を割り算で丸めた段、個数の形の次数 (≥ の形の k) の和
+    pub const DIV: usize = 23;
+    pub const SAT: usize = 24;
+    pub const CDIV: usize = 25;
+    pub const CARD_K: usize = 26;
+    pub const N: usize = 27;
 }
 
 /// 観察用 (値に `a` を含む): 段 2 の線形の制約を成果によらず溜めに入れる
@@ -650,7 +659,17 @@ fn always_add() -> bool {
 
 /// 観察用 (値に `n` を含む): 段 2 で足した後の c-MIR の丸めをしない (理由の行の丸めは、余裕が負でなくなるときだけ)
 fn no_cmir() -> bool {
-    env_str!("ENOMOTO_MIP_LINLEARN").is_some_and(|v| v.contains('n'))
+    env_str!("ENOMOTO_MIP_LINLEARN").is_some_and(|v| v.contains('n') || v.contains('d'))
+}
+
+/// 段 3 (値に `d` を含む): 理由の行を割り算の丸めで足し、足した後は飽和をかける
+fn div_on() -> bool {
+    env_str!("ENOMOTO_MIP_LINLEARN").is_some_and(|v| v.contains('d'))
+}
+
+/// 段 3 (値に `e` を含む): 足した後の C も割り算の丸めで強める
+fn cdiv_on() -> bool {
+    div_on() && env_str!("ENOMOTO_MIP_LINLEARN").is_some_and(|v| v.contains('e'))
 }
 
 const NONE: usize = usize::MAX;
@@ -781,6 +800,131 @@ impl Work {
             let w = self.up_at(d, j, lstart) - self.lo_at(d, j, lstart);
             !w.is_finite() || self.v[j].abs() * w > sl + tol
         })
+    }
+}
+
+impl Work {
+    /// 割り算の丸め (RoundingSat): 大域的に正しい `Σ terms x <= e` を、大域の境界で補った `y >= 0` の形
+    /// `Σ |a_j| y_j >= K - e` (`K` は大域の境界での最大活動量、`y_j = u_j - x_j` (a > 0) か `x_j - l_j` (a < 0)) に直し、
+    /// 位置 `k` の時点で偽でない (最小活動量側の境界が大域のまま) 項のうち `c` で割り切れないもの (`keep` の列のほか) を弱めて外してから、
+    /// `c` で割って係数と右辺を切り上げる。残る列は整数で大域の境界が有限の整数のときだけ (y が非負の整数なので切り上げが正しい)。
+    /// 返すのは元の列の形 `Σ a' x <= e'`。何も残らない・右辺が 0 以下 (自明) なら None
+    fn div_round(&self, p: &MipProblem, d: &Domain, terms: &[(usize, f64)], e: f64, c: f64, k: usize, keep: Option<usize>) -> Option<(Vec<(usize, f64)>, f64)> {
+        if !(c > 0.0 && c.is_finite()) {
+            return None;
+        }
+        let eps = f64::EPSILON;
+        // 割った値が整数に近いかの幅 (割り算の丸め誤差の上限)
+        let near = |q: f64| 4.0 * eps * q.abs().max(1.0);
+        let mut e = e;
+        let mut eabs = e.abs();
+        let mut kept: Vec<(usize, f64)> = Vec::with_capacity(terms.len());
+        for &(j, a) in terms {
+            if a == 0.0 {
+                continue;
+            }
+            let g = if a > 0.0 { self.glo[j] } else { self.gup[j] };
+            let cur = if a > 0.0 { self.lo_at(d, j, k) } else { self.up_at(d, j, k) };
+            let q = a.abs() / c;
+            let divisible = (q - q.round()).abs() <= near(q);
+            if Some(j) != keep && !divisible && g.is_finite() && cur == g {
+                e -= a * g;
+                eabs += (a * g).abs();
+                continue;
+            }
+            let (l, u) = (self.glo[j], self.gup[j]);
+            if !p.is_int[j] || !l.is_finite() || !u.is_finite() || l.fract() != 0.0 || u.fract() != 0.0 {
+                return None;
+            }
+            kept.push((j, a));
+        }
+        if kept.is_empty() {
+            return None;
+        }
+        // K と、y の形の右辺 dd = K - e (誤差の上限を引いて弱める)
+        let mut kk = 0.0;
+        let mut kabs = 0.0;
+        for &(j, a) in &kept {
+            let v = a * if a > 0.0 { self.gup[j] } else { self.glo[j] };
+            kk += v;
+            kabs += v.abs();
+        }
+        let n = terms.len() + kept.len();
+        let dd = kk - e - sum_err(kabs + eabs, n);
+        // 係数を c で割って切り上げる。整数に近いものは丸めて、下げた分 × y の幅を右辺から引く
+        let mut corr = 0.0;
+        let mut out: Vec<(usize, f64)> = Vec::with_capacity(kept.len());
+        for &(j, a) in &kept {
+            let q = a.abs() / c;
+            let r = q.round();
+            let kq = if (q - r).abs() <= near(q) { r } else { q.ceil() };
+            if kq < q {
+                corr += (q - kq + near(q)) * (self.gup[j] - self.glo[j]);
+            }
+            if kq > 0.0 {
+                out.push((j, a.signum() * kq));
+            }
+        }
+        let dq = dd / c;
+        let dq = dq - corr - near(dq);
+        let rk = dq.ceil();
+        if !(rk > 0.0) || !rk.is_finite() || out.is_empty() {
+            return None;
+        }
+        // 元の列の形に戻す: Σ a' x <= K' - rk (整数の和。誤差の上限を足して弱める)
+        let mut k2 = 0.0;
+        let mut k2abs = 0.0;
+        for &(j, a) in &out {
+            let v = a * if a > 0.0 { self.gup[j] } else { self.glo[j] };
+            k2 += v;
+            k2abs += v.abs();
+        }
+        let e2 = k2 - rk + sum_err(k2abs + rk, out.len());
+        Some((out, e2))
+    }
+
+    /// 飽和: 溜めの行 `Σ v x <= b` を `Σ |a_j| y_j >= dd` (dd = K − b) と見て、整数の列の係数 `|a_j| > dd` を `dd` に下げる
+    /// (`y_j >= 1` なら単独で足り、`y_j = 0` なら変わらない)。大域の境界が有限でない項があれば何もしない。下げた列の数と新しい右辺
+    fn saturate(&mut self, p: &MipProblem, b: f64) -> (usize, f64) {
+        let mut kk = 0.0;
+        let mut kabs = b.abs();
+        for &j in &self.nz {
+            let a = self.v[j];
+            if a == 0.0 {
+                continue;
+            }
+            let g = if a > 0.0 { self.gup[j] } else { self.glo[j] };
+            if !g.is_finite() {
+                return (0, b);
+            }
+            kk += a * g;
+            kabs += (a * g).abs();
+        }
+        // 右辺の不足分 (大きめに見積もる = 下げ方を控えめにする)
+        let dd = kk - b + sum_err(kabs, self.nz.len());
+        if !(dd > 0.0) {
+            return (0, b);
+        }
+        let mut cnt = 0;
+        let mut nb = b;
+        for i in 0..self.nz.len() {
+            let j = self.nz[i];
+            let a = self.v[j];
+            if !p.is_int[j] || a.abs() <= dd {
+                continue;
+            }
+            let g = if a > 0.0 { self.gup[j] } else { self.glo[j] };
+            let na = a.signum() * dd;
+            // K が (a − na) g だけ減り、b = K − dd も同じだけ減る
+            nb -= (a - na) * g;
+            kabs += ((a - na) * g).abs();
+            self.v[j] = na;
+            cnt += 1;
+        }
+        if cnt > 0 {
+            nb += sum_err(kabs, self.nz.len());
+        }
+        (cnt, nb)
     }
 }
 
@@ -1009,8 +1153,17 @@ fn run2(
         e += sum_err(eabs, rv.len());
         let cp = ws.v[col];
         let mut ok = false;
-        for attempt in 0..2 {
+        let dv = div_on();
+        // 段 3 では 0: 割り算の丸め、1: そのまま。段 2 では 1: そのまま、2: MIR の丸め
+        for attempt in if dv { 0..2 } else { 1..3 } {
             let (r2, e2) = if attempt == 0 {
+                let ac = rv.iter().find(|&&(j, _)| j == col).map(|&(_, a)| a.abs()).unwrap_or(0.0);
+                let e0e = e0 + sum_err(e0.abs(), rv.len());
+                match ws.div_round(p, d, &rv, e0e, ac, kstar, Some(col)) {
+                    Some(x) => x,
+                    None => continue,
+                }
+            } else if attempt == 1 {
                 (rw.clone(), e)
             } else {
                 if !p.is_int[col] {
@@ -1053,7 +1206,7 @@ fn run2(
             if s < -tol(nb) {
                 b = nb;
                 ok = true;
-                s2[if attempt == 0 { s2::PLAIN } else { s2::ROUNDED }] += 1;
+                s2[[s2::DIV, s2::PLAIN, s2::ROUNDED][attempt]] += 1;
                 break;
             }
             // 戻す
@@ -1069,6 +1222,31 @@ fn run2(
         steps += 1;
         pos = kstar;
         ws.compact();
+        if dv {
+            let (ns, nb) = ws.saturate(p, b);
+            if ns > 0 {
+                b = nb;
+                s2[s2::SAT] += 1;
+            }
+            if cdiv_on() {
+                // 位置 pos で最小活動量を上げている項の係数の最小で割る
+                let g = ws.nz.iter().filter(|&&j| ws.v[j] != 0.0 && ws.rel_change(d, j, ws.v[j], pos).is_some()).map(|&j| ws.v[j].abs()).fold(f64::INFINITY, f64::min);
+                if g.is_finite() && g > 1.0 {
+                    let coefs: Vec<(usize, f64)> = ws.nz.iter().map(|&j| (j, ws.v[j])).collect();
+                    if let Some((c2, b2)) = ws.div_round(p, d, &coefs, b, g, pos, None) {
+                        if ws.slack(d, c2.iter().copied(), b2, pos) < -tol(b2) {
+                            ws.clear_acc();
+                            for &(j, a) in &c2 {
+                                ws.add(j, a);
+                            }
+                            ws.compact();
+                            b = b2;
+                            s2[s2::CDIV] += 1;
+                        }
+                    }
+                }
+            }
+        }
         // c-MIR で丸める (位置 pos の時点の境界で破れたままの δ があれば)。観察用 `n` を含む値では丸めない
         if no_cmir() {
             continue;
@@ -1129,7 +1307,13 @@ fn run2(
             // 文字 (係数が正なら x、負なら 1 − x) の和 <= (rhs + 負の係数の数 m) / m
             let nneg = coefs.iter().filter(|&&(_, a)| a < 0.0).count() as f64;
             let deg = ((rhs + nneg * m) / m + 1e-9).floor();
-            s2[if deg >= coefs.len() as f64 - 1.0 { s2::CLAUSE_LIKE } else { s2::CARD }] += 1;
+            if deg >= coefs.len() as f64 - 1.0 {
+                s2[s2::CLAUSE_LIKE] += 1;
+            } else {
+                s2[s2::CARD] += 1;
+                // ≥ の形 (Σ 補った文字 >= k) の k = 長さ − deg
+                s2[s2::CARD_K] += (coefs.len() as f64 - deg).max(0.0) as u64;
+            }
         } else {
             s2[s2::GENERAL] += 1;
         }
