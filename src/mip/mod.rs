@@ -9095,7 +9095,8 @@ fn lp_probe(prob: &mut MipProblem, verbose: bool, secs: f64, try_fix: bool) -> O
     // 試作 `ENOMOTO_MIP_PRELCG` ([`prelcg::after_first_lp`]): 最初の LP の解を前処理の LCG の phase にし、LCG の解の値で被約費用の固定をかける
     // (締めた境界は `prob` に書く。LP による固定の後の区切りで前処理をかけ直す)
     if prelcg::on() && try_fix {
-        let _ = prelcg::after_first_lp(prob, &lp.col_values(), &lp.reduced_costs(), lp.objective(), verbose);
+        let b = prelcg::has('q').then(|| lp.basis());
+        let _ = prelcg::after_first_lp(prob, &lp.col_values(), &lp.reduced_costs(), lp.objective(), b, verbose);
     }
     let root_secs = t0.elapsed().as_secs_f64();
     if !solver::in_submip_thread() {

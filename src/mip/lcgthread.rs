@@ -346,23 +346,23 @@ struct H<'a> {
     rstop: &'a AtomicBool,
 }
 
-/// 葉の LP の結果 (証明の行は (係数, 右辺, 数値の誤差の見積もり))
-enum LeafLp {
+/// 葉の LP の結果 (証明の行は (係数, 右辺, 数値の誤差の見積もり))。前処理の LCG の葉 ([`super::prelcg`] の `q`) も使う
+pub(crate) enum LeafLp {
     Feas(Vec<f64>),
     Inf(Option<(Vec<(usize, f64)>, f64, f64)>),
     Unk,
 }
 
 /// 葉 (整数列を `lo` に固めた境界 `lo`・`up`) の連続列を LP で解く。`x0` は連続列の初めの値 (LP を解かない問題で使う)。
-/// `f` の形なら連続列も葉の境界にし、実行不能・打ち切り以上なら証明の行を作る
+/// `fp` (`f` の形) なら連続列も葉の境界にし、実行不能・打ち切り以上なら証明の行を作る。`lp_slot` が空なら問題の全部の行で LP を作る
+/// (呼び手が先に入れておけば、その LP (行を絞ったもの・基底を置いたもの) を使う。行は問題の行の部分でよい)
 #[allow(clippy::too_many_arguments)]
-fn solve_leaf(lp_slot: &mut Option<crate::simplex::mip_lp::TwoStageLp>, p: &MipProblem, lo: &[f64], up: &[f64], x0: &[f64], limit: f64, deadline: Option<Instant>, lp_stats: Option<&Shared>) -> LeafLp {
+pub(crate) fn solve_leaf(lp_slot: &mut Option<crate::simplex::mip_lp::TwoStageLp>, p: &MipProblem, lo: &[f64], up: &[f64], x0: &[f64], limit: f64, deadline: Option<Instant>, lp_stats: Option<&Shared>, fp: bool) -> LeafLp {
     let mut x: Vec<f64> = (0..p.n).map(|j| if p.is_int[j] { lo[j] } else { x0.get(j).copied().unwrap_or(lo[j]).clamp(lo[j], up[j]) }).collect();
     if !p.is_int.iter().all(|&b| b) {
         let lp = lp_slot.get_or_insert_with(|| crate::simplex::mip_lp::TwoStageLp::new(&p.col_lo, &p.col_up, &p.cost, &p.rows, &p.row_lo, &p.row_up));
         // `f`: 連続列も葉の定義域の範囲にする (証明の行が葉の境界で破れるように。試作 `LCGF` と同じ)。`f` なしは元の境界
         // (今の既定の `resolve_continuous` と同じ)
-        let fp = has('f');
         for j in 0..p.n {
             let (l, u) = if p.is_int[j] {
                 (lo[j], lo[j])
@@ -478,7 +478,7 @@ impl Host for H<'_> {
             return Leaf::Pending(self.next_t);
         }
         let limit = self.limit();
-        match solve_leaf(&mut self.lp, p, &d.lo, &d.up, &self.x0, limit, self.deadline, Some(self.sh)) {
+        match solve_leaf(&mut self.lp, p, &d.lo, &d.up, &self.x0, limit, self.deadline, Some(self.sh), has('f')) {
             LeafLp::Feas(x) => Leaf::Feasible(x),
             LeafLp::Inf(r) => {
                 self.sh.stats[if r.is_some() { 13 } else { 14 }].fetch_add(1, Ordering::Relaxed);
@@ -801,7 +801,7 @@ impl Shared {
             return false;
         };
         let t = Instant::now();
-        let ans = match solve_leaf(lp, p, &job.lo, &job.up, &[], job.limit, deadline, None) {
+        let ans = match solve_leaf(lp, p, &job.lo, &job.up, &[], job.limit, deadline, None, has('f')) {
             LeafLp::Feas(x) => Ans::Feas(x),
             LeafLp::Inf(r) => Ans::Inf(r.and_then(|(c, rhs, tol)| proof_nogood(p, &c, rhs, tol, &job.lo, &job.up))),
             LeafLp::Unk => Ans::Unk,
