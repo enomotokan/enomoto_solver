@@ -1044,8 +1044,8 @@ pub(crate) fn after_first_lp(prob: &mut MipProblem, x: &[f64], rc: &[f64], z: f6
         s.eng.set_phase(prob, x);
         s.st.lp_phase += 1;
         if has('B') && s.other0.is_none() {
-            let now = crate::ticks::total();
-            s.other0 = Some((now - T0.with(|t| t.get())) - s.spent);
+            // 元点は前の LCG の回の終わり (lpprobe の最初の LP の手間も 2 回目の最初の回の長さに入る。B のない形の 1 回の長さと同じ)
+            s.other0 = Some((s.last_end - T0.with(|t| t.get())) - s.spent);
             s.last_len = 0.0;
             s.last_hard = false;
             s.last_hard_gain = 0.0;
