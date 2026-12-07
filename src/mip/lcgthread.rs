@@ -24,6 +24,8 @@
 //!     実行不能・打ち切り以上なら証明の行から短い節 (整数列の葉の境界のうち、外しても証明の行が破れたままのものを落とす) を作り、
 //!     探索役と木に入れる。実行可能なら解として渡す (打ち切りが締まり、その葉を除く仮の節が正しくなる)。
 //!     答えが全部そろえば仮の節は本物になり、待っていた節を木へ出す。答えの出ない LP があれば以後は外に出さず閉じない。
+//!   - 区切りの長さ: 答え待ちの数が補助のスレッドの数 (スレッド数 − 1 = 並べて解ける数) に届いたら、その区切りを止めて受け取る
+//!     (区切りの終わりまで受け取らないと、強い節・解が届かないまま弱い仮の節で先へ進み、葉が膨らんだ。neos17 で 666 → 16 万葉)。
 //!   - 閉じても、答えがそろうまでは閉じたと知らせない (そろえるのは同じ区切りの後なので、閉じた区切りの後に必ずそろう)。
 //!   - 補助の LP の温め (前に解いた基底) はスレッドごとなので、証明の行の中身は誰が解いたかで変わりうる。
 //!
@@ -331,6 +333,11 @@ struct H<'a> {
     /// `q`: 葉の LP を待ち行列に出す。出した番号の最大
     queue: bool,
     next_t: u64,
+    /// `q`: 前の受け取りでそろえた番号と、受け取りを待たずに出してよい数 (補助のスレッドの数 = 並べて解ける数)。
+    /// 答え待ちがこの数に届いたら、その区切りを止める合図 `rstop` を立てる (答えの強い節・解が LCG に届かないまま先へ進みすぎないように)
+    synced: u64,
+    window: u64,
+    rstop: &'a AtomicBool,
 }
 
 /// 葉の LP の結果 (証明の行は (係数, 右辺, 数値の誤差の見積もり))
@@ -431,6 +438,10 @@ fn proof_nogood(p: &MipProblem, coefs: &[(usize, f64)], rhs: f64, tol: f64, lo: 
 
 impl Host for H<'_> {
     fn limit(&self) -> f64 {
+        // `q`: 全体の止める合図を区切りの合図にも写す (区切りの探索は区切りの合図だけを見る)
+        if self.queue && self.sh.stop.load(Ordering::Relaxed) {
+            self.rstop.store(true, Ordering::Relaxed);
+        }
         self.sh.limit().min(self.best)
     }
     fn on_solution(&mut self, x: &[f64]) {
@@ -455,6 +466,9 @@ impl Host for H<'_> {
             g.push_back(job);
             self.sh.stats[17].fetch_add(1, Ordering::Relaxed);
             self.sh.stats[22].fetch_max(g.len() as u64, Ordering::Relaxed);
+            if self.next_t - self.synced >= self.window {
+                self.rstop.store(true, Ordering::Relaxed);
+            }
             return Leaf::Pending(self.next_t);
         }
         let limit = self.limit();
@@ -568,7 +582,9 @@ pub(crate) fn spawn(
             let p = &*p;
             let sh = &*sh2;
             let obj: Vec<(usize, f64)> = (0..p.n).filter(|&j| p.cost[j] != 0.0).map(|j| (j, p.cost[j])).collect();
-            let mut h = H { p, sh, lp: None, best: f64::INFINITY, deadline, x0: Vec::new(), queue: leafq, next_t: 0 };
+            let rstop = AtomicBool::new(false);
+            let window = (cores.saturating_sub(1)).max(1) as u64;
+            let mut h = H { p, sh, lp: None, best: f64::INFINITY, deadline, x0: Vec::new(), queue: leafq, next_t: 0, synced: 0, window, rstop: &rstop };
             let mut seen = 0u64;
             // 1 区切りの手間: 前の区切りの間に 0 番のスレッドが使った手間 (最初は起こすまでの手間)。0 番のスレッドが取り込んでいなければ前のまま
             let mut budget = ticks0.max(f64::MIN_POSITIVE);
@@ -598,13 +614,16 @@ pub(crate) fn spawn(
                         h.x0 = g.1.clone();
                     }
                 }
+                if leafq {
+                    rstop.store(sh.stop.load(Ordering::Relaxed), Ordering::Relaxed);
+                }
                 let t = Instant::now();
                 let k0 = crate::ticks::total();
                 let tt0 = sh.tree_ticks();
                 let (_, out) = eng.solve_under(
                     p,
                     logic.as_mut(),
-                    &Params { budget_ticks: budget, deadline, max_len, obj: &obj, phase: Vec::new(), stop: Some(&sh.stop), max_restarts: 1 },
+                    &Params { budget_ticks: budget, deadline, max_len, obj: &obj, phase: Vec::new(), stop: Some(if leafq { &rstop } else { &sh.stop }), max_restarts: 1 },
                     &mut h,
                     &[],
                 );
@@ -711,6 +730,7 @@ fn leafq_sync(sh: &Shared, p: &MipProblem, h: &mut H, eng: &mut Engine, upto: u6
             }
         }
     }
+    h.synced = upto;
     let mut give = eng.resolve(upto, ok);
     if !nogoods.is_empty() {
         eng.add_learned(p, &nogoods);
