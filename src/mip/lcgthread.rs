@@ -496,7 +496,8 @@ impl Host for H<'_> {
             LeafLp::Feas(x) => Leaf::Feasible(x),
             LeafLp::Inf(r) => {
                 self.sh.stats[if r.is_some() { 13 } else { 14 }].fetch_add(1, Ordering::Relaxed);
-                Leaf::Infeasible(r.map(|(c, rhs, _)| (c, rhs)))
+                // 試作 `ENOMOTO_MIP_LINLEARN`: 学ぶ行を安全側にするため、右辺に数値誤差の見積もりを足す (証明の行はこの右辺でも破れている)
+                Leaf::Infeasible(r.map(|(c, rhs, tol)| (c, if super::linlearn::on() { rhs + tol } else { rhs })))
             }
             LeafLp::Unk => {
                 self.sh.stats[7].fetch_add(1, Ordering::Relaxed);

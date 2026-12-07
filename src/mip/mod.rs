@@ -16,6 +16,8 @@ pub(crate) mod factor;
 pub(crate) mod premarg;
 // 試作 `ENOMOTO_MIP_PRELCG` (既定は切、analysis/prelcg_20261206): 前処理の回の区切りで全体の LCG を回し、前処理と教え合う
 pub(crate) mod prelcg;
+// 試作 `ENOMOTO_MIP_SCCEQ` (強連結成分による同値の代入、analysis/scceq_20261207)
+pub(crate) mod scceq;
 /// `ENOMOTO_MIP_FOLD` (既定): 色の細分化で MIP を畳む。
 pub(crate) mod fold;
 /// 完全単模の判定 (fold と implint_tu で共通)。
@@ -29,6 +31,7 @@ pub(crate) mod domain;
 pub(crate) mod conflict_pool;
 pub(crate) mod logic;
 pub(crate) mod lcg;
+pub(crate) mod clause_simp;
 pub(crate) mod lcgthread;
 pub(crate) mod lcgwaste;
 pub(crate) mod cutconf;
@@ -72,6 +75,7 @@ pub(crate) mod hnfcut;
 pub(crate) mod hnfsubst;
 pub(crate) mod implint_tu;
 pub(crate) mod cmirdelta;
+pub(crate) mod linlearn;
 pub(crate) mod seplearn;
 pub(crate) mod sepalloc;
 pub(crate) mod treedepth;
@@ -1058,6 +1062,20 @@ pub fn solve_mip(
     let r = if params.submip { r } else { patch_user_cutoff(r, params.cutoff, params.verbose) };
     if !params.submip && trace_inc_on() {
         trace_inc_final(r.objective);
+    }
+    // 診断 (試作 `ENOMOTO_MIP_LIFTEXPL`・`ENOMOTO_MIP_LIFTEXPL_DIAG`、`ENOMOTO_MIP_LOG` のとき): 説明の持ち上げの数と、衝突の長さ・LBD の分布
+    if !params.submip && params.verbose && (env_str!("ENOMOTO_MIP_LIFTEXPL").is_some() || domain::liftexpl_diag()) {
+        use std::sync::atomic::Ordering::Relaxed;
+        for (src, name) in [(0usize, "tree"), (1, "lcg")] {
+            let st: Vec<u64> = domain::LIFT_STATS[src].iter().map(|x| x.load(Relaxed)).collect();
+            let lh: Vec<u64> = domain::LIFT_LEN_HIST[src].iter().map(|x| x.load(Relaxed)).collect();
+            let bh: Vec<u64> = domain::LIFT_LBD_HIST[src].iter().map(|x| x.load(Relaxed)).collect();
+            let nc: Vec<u64> = domain::LIFT_NCONF[src].iter().map(|x| x.load(Relaxed)).collect();
+            eprintln!(
+                "MIP: LIFTEXPL {name}: explains {} lifted {} dropped {} weakened {} check {} failed {}; analyses {} conflicts {}; len hist {:?} lbd hist {:?} (bucket upper bounds {:?})",
+                st[0], st[1], st[2], st[3], st[4], st[5], nc[0], nc[1], lh, bh, domain::LIFT_BUCKETS
+            );
+        }
     }
     // 診断 (試作 `ENOMOTO_MIP_LCG1`、`ENOMOTO_MIP_LOG` のとき): 衝突解析で新しい理由から遡った変更の数
     if !params.submip && params.verbose && env_str!("ENOMOTO_MIP_LCG1").is_some() {
@@ -2836,6 +2854,10 @@ pub(crate) fn solve_problem(p: &MipProblem, params: MipParams, use_presolve: boo
     let _board = outer.then(|| {
         lbboard::BoardScope::enter(lbboard::lbboard_on().then(|| solver::thread_portfolio_board().unwrap_or_else(|| std::sync::Arc::new(lbboard::LbBoard::new()))))
     });
+    // 試作 `ENOMOTO_MIP_LINLEARN` の診断 (`ENOMOTO_MIP_LINLEARN_CHECK`): 前処理なしでは縮約後の空間が `p` と同じなので、デバッグ解をそのまま渡す
+    if outer && !use_presolve {
+        linlearn::set_check_sol_file(p);
+    }
     if outer {
         subb::reset();
         heur_subfix::reset();
@@ -3036,6 +3058,11 @@ pub(crate) struct DropFixed {
 }
 
 impl DropFixed {
+    /// 新しい列 -> 元の列
+    pub(crate) fn keep(&self) -> &[usize] {
+        &self.keep
+    }
+
     pub(crate) fn expand(&mut self, mut r: solver::MipResult) -> solver::MipResult {
         if let Some(o) = self.saved_orig.take() {
             SYM_ORIG.with(|t| *t.borrow_mut() = o);
@@ -3357,8 +3384,13 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
     // 試作 `ENOMOTO_MIP_HYBRID` の `e` ([`sideflow`]): 前処理と並べて、元の問題で FJ + Local-MIP の副の流れを回す (1 スレッドは時分け)
     let side = (use_presolve && !params.submip && params.restarts == 0 && hybrid::has('e') && !compsplit::in_child()).then(|| sideflow::SideFlow::start(p, &params)).flatten();
     // 試作 `ENOMOTO_MIP_PRELCG` ([`prelcg`]): 主の求解の最初の前処理の間だけ有効にする
-    let _prelcg = prelcg::begin(use_presolve && !params.submip && params.restarts == 0 && !compsplit::in_child(), params.threads);
+    let _prelcg = prelcg::begin(use_presolve && !params.submip && (params.restarts == 0 || prelcg::restart_on()) && !compsplit::in_child(), params.threads, params.restarts);
     // 主の求解の終わりに前処理の LCG の集計を 1 行出す ([`prelcg::Summary`])
+    // 試作 `ENOMOTO_MIP_SCCEQ` ([`scceq`]): 最上段の求解の始めに状態 (学んだ節・手数の勘定) を消し、終わりに合計を出す
+    if scceq::on() && !params.submip && params.restarts == 0 && !compsplit::in_child() {
+        scceq::reset();
+    }
+    let _scceq_sum = scceq::Summary(params.verbose && !params.submip && params.restarts == 0 && !compsplit::in_child());
     let _prelcg_sum = prelcg::Summary(params.verbose && use_presolve && !params.submip && params.restarts == 0 && !compsplit::in_child());
     // 試作 `ENOMOTO_MIP_PRELCG` の `F` ([`prelcg::set_front_gens`]): 前処理の一番前で、元の問題の対称性を検出する (上限は前処理の終わりの検出と同じ)
     if prelcg::has('F') && use_presolve && !params.submip && params.restarts == 0 && !compsplit::in_child() {
@@ -3862,6 +3894,12 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
             }
         }
     }
+    // 試作 `ENOMOTO_MIP_PRELCG` の `Z` ([`prelcg::stash_for_restart`]): 再スタートの後の前処理に持ち込む学んだ節を置く (列の置き換えがないときだけ)
+    if let Some(Presolved::Reduced { prob, .. }) = &presolved {
+        if hnf_subst_map.is_empty() {
+            prelcg::stash_for_restart(prob, use_presolve && !params.submip && (params.restarts == 0 || prelcg::restart_on()) && !compsplit::in_child());
+        }
+    }
     // 試作 `ENOMOTO_MIP_PRECHAIN` の `L` ([`prechain::take_presolve_solution`]): 前処理の中で知った最良の解 (1 スレッドの短い FJ の解など) を、
     // 同じく固定の列をそろえて実行可能なら開始解にする (ほかに開始解がないときだけ)
     // 打ち切り値で絞った前処理をそのまま使うとき (`prechain::must_start`) は、ほかの開始解の方が悪ければ置き換える (暫定解の値より良い解だけを
@@ -4237,6 +4275,8 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
                 let x0: Vec<f64> = std::fs::read_to_string(f).unwrap().lines().map(|l| l.trim().parse().unwrap()).collect();
                 let xd: Vec<f64> = (0..prob.n).map(|j| if prob.col_lo[j] == prob.col_up[j] { prob.col_lo[j] } else { x0[j] }).collect();
                 eprintln!("MIP_DEBUG_SOL: reduced objective {} feasible {}", prob.objective(&xd), prob.is_feasible(&xd, 1e-6));
+                // 試作 `ENOMOTO_MIP_LINLEARN` の診断 (`ENOMOTO_MIP_LINLEARN_CHECK`): LCG のスレッドからも見えるように写す
+                linlearn::set_check_sol(&xd);
                 solver::DEBUG_SOL.with(|d| *d.borrow_mut() = Some(xd));
             }
             let outer_level = !params.submip && params.restarts == 0;
@@ -12247,6 +12287,33 @@ fn probe(prob: &mut MipProblem, verbose: bool, submip: bool) -> Option<bool> {
             edges.truncate(cap0);
         }
     }
+    // 試作 `ENOMOTO_MIP_SCCEQ` の `p` ([`scceq::run`]): 行・プロービングの組・学んだ長さ 2 の節の含意のグラフの強連結成分で同値を足し、
+    // 時刻印で出た固定を定義域にかける。`u` なら推移で出る組を捨てる。同値を足したら、境界を締めていても代入まで進む ([`probe_equiv_fix`])
+    if scceq::has('p') && want_equiv {
+        edges.sort_unstable();
+        edges.dedup();
+        let Some(out) = scceq::run(prob, &dom.lo, &dom.up, &mut edges, scceq::has('u'), "probing", verbose) else {
+            return Some(false);
+        };
+        for &(j, v) in &out.fix {
+            let ch = if v == 0.0 { dom.tighten_upper(prob, j, 0.0) } else { dom.tighten_lower(prob, j, 1.0) };
+            fixed += usize::from(ch);
+        }
+        if !out.fix.is_empty() && !dom.propagate(prob) {
+            return Some(false);
+        }
+        if !out.equiv.is_empty() {
+            let known: std::collections::HashSet<(usize, usize)> = equiv.iter().map(|&(j, k, _)| (j.min(k), j.max(k))).collect();
+            let fresh = out.equiv.iter().filter(|&&(j, k, _)| !known.contains(&(j.min(k), j.max(k)))).count();
+            if verbose {
+                eprintln!("MIP: SCCEQ probing applied: {fresh} of {} equivalences not found by the probing itself, {} fixings", out.equiv.len(), out.fix.len());
+            }
+            if fresh > 0 {
+                equiv.extend(out.equiv);
+                PROBE_EQUIV_FORCE.with(|f| f.set(true));
+            }
+        }
+    }
     // 固定した列を含む組は捨てる (固定後は意味がない)
     if verbose && env_str!("ENOMOTO_MIP_DEBUG_PROBE_WORKCUT").is_some() {
         eprintln!("MIP: probing: {} implications collected before the dedup (cap {edge_cap})", edges.len());
@@ -13672,8 +13739,8 @@ fn dual_bound_tightening2(rows: &[Vec<(usize, f64)>], row_lo: &[f64], row_up: &[
     for (i, r) in rows.iter().enumerate() {
         for &(j, a) in r {
             let (lo_c, up_c) = contrib(a, col_lo[j], col_up[j]);
-            if lo_c.is_finite() { mn[i] += lo_c } else { mn_inf[i] += 1 }
-            if up_c.is_finite() { mx[i] += up_c } else { mx_inf[i] += 1 }
+            if domain::act_fin(lo_c) { mn[i] += lo_c } else { mn_inf[i] += 1 }
+            if domain::act_fin(up_c) { mx[i] += up_c } else { mx_inf[i] += 1 }
         }
     }
     let mut count = 0;
@@ -13704,7 +13771,7 @@ fn dual_bound_tightening2(rows: &[Vec<(usize, f64)>], row_lo: &[f64], row_up: &[
                     let (act, inf) = if side > 0.0 { (mx[i], mx_inf[i]) } else { (-mn[i], mn_inf[i]) };
                     let ax = side * a;
                     let own = if ax > 0.0 { ax * col_up[j] } else { ax * col_lo[j] };
-                    let own_inf = !own.is_finite();
+                    let own_inf = !domain::act_fin(own);
                     if inf - own_inf as u32 > 0 {
                         ok = false;
                         break 'rows;
@@ -13724,10 +13791,10 @@ fn dual_bound_tightening2(rows: &[Vec<(usize, f64)>], row_lo: &[f64], row_up: &[
                 for &(i, a) in &cols[j] {
                     let (l0, u0) = contrib(a, ol, ou);
                     let (l1, u1) = contrib(a, col_lo[j], col_up[j]);
-                    if l0.is_finite() { mn[i] -= l0 } else { mn_inf[i] -= 1 }
-                    if u0.is_finite() { mx[i] -= u0 } else { mx_inf[i] -= 1 }
-                    if l1.is_finite() { mn[i] += l1 } else { mn_inf[i] += 1 }
-                    if u1.is_finite() { mx[i] += u1 } else { mx_inf[i] += 1 }
+                    if domain::act_fin(l0) { mn[i] -= l0 } else { mn_inf[i] -= 1 }
+                    if domain::act_fin(u0) { mx[i] -= u0 } else { mx_inf[i] -= 1 }
+                    if domain::act_fin(l1) { mn[i] += l1 } else { mn_inf[i] += 1 }
+                    if domain::act_fin(u1) { mx[i] += u1 } else { mx_inf[i] += 1 }
                 }
                 count += 1;
             }
@@ -13744,8 +13811,8 @@ fn dual_bound_tightening(prob: &mut MipProblem) -> usize {
         for &(j, a) in r {
             let (l, u) = (prob.col_lo[j], prob.col_up[j]);
             let (lo_c, up_c) = if a > 0.0 { (a * l, a * u) } else { (a * u, a * l) };
-            if lo_c.is_finite() { mn[i] += lo_c } else { mn_inf[i] += 1 }
-            if up_c.is_finite() { mx[i] += up_c } else { mx_inf[i] += 1 }
+            if domain::act_fin(lo_c) { mn[i] += lo_c } else { mn_inf[i] += 1 }
+            if domain::act_fin(up_c) { mx[i] += up_c } else { mx_inf[i] += 1 }
         }
     }
     let mut count = 0;
@@ -13785,7 +13852,7 @@ fn dual_bound_tightening(prob: &mut MipProblem) -> usize {
                         let ax = side * a;
                         if ax > 0.0 { ax * prob.col_up[j] } else { ax * prob.col_lo[j] }
                     };
-                    let own_inf = !own.is_finite();
+                    let own_inf = !domain::act_fin(own);
                     if inf - own_inf as u32 > 0 {
                         ok = false;
                         break;
@@ -14012,8 +14079,8 @@ fn identical_col_fixings(prob: &MipProblem) -> Vec<(usize, f64)> {
         for &(j, a) in r {
             let (l, u) = (prob.col_lo[j], prob.col_up[j]);
             let (lo_c, up_c) = if a > 0.0 { (a * l, a * u) } else { (a * u, a * l) };
-            if lo_c.is_finite() { mn[i] += lo_c } else { mn_inf[i] += 1 }
-            if up_c.is_finite() { mx[i] += up_c } else { mx_inf[i] += 1 }
+            if domain::act_fin(lo_c) { mn[i] += lo_c } else { mn_inf[i] += 1 }
+            if domain::act_fin(up_c) { mx[i] += up_c } else { mx_inf[i] += 1 }
         }
     }
     let binary = |j: usize| prob.is_int[j] && prob.col_lo[j] == 0.0 && prob.col_up[j] == 1.0;
@@ -14068,7 +14135,8 @@ fn dominated_binary_fixings_b(prob: &MipProblem, clo: &[f64], cup: &[f64], pred:
     // 最適解がある: y_k を下げた分を y_j に移す) は、移す量が y_j の型に合う限り型によらない。整数の y_j が連続の y_k を支配することは
     // 使わない (HiGHS の dominatedColumns と同じ)。衝突グラフ (候補 (a)) は 0-1 列だけ。
     let gen = pregd('g');
-    let elig: Vec<bool> = (0..n).map(|j| binary[j] || (gen && clo[j] < cup[j] && clo[j].is_finite() && cup[j].is_finite())).collect();
+    // `ENOMOTO_MIP_HUGEACT` ([`domain::act_fin`]): 絶対値が 1e15 を越える境界は無限と同じに見る (9.2e17 のような巨大な有限の境界の列は調べない)
+    let elig: Vec<bool> = (0..n).map(|j| binary[j] || (gen && clo[j] < cup[j] && domain::act_fin(clo[j]) && domain::act_fin(cup[j]))).collect();
     // 文字 (j, s) が 0 (top = false) か w (top = true) のときの x の値
     let x_at = |j: usize, s: f64, top: bool| if (s > 0.0) == top { cup[j] } else { clo[j] };
     // 前処理の期限・止めの合図を見る (作る途中・各ループの列ごと)。止めたら固定なし (変化なし)。analysis/hybrid_20261202 35 節
@@ -14096,8 +14164,8 @@ fn dominated_binary_fixings_b(prob: &MipProblem, clo: &[f64], cup: &[f64], pred:
         for &(j, a) in r {
             let (l, u) = (clo[j], cup[j]);
             let (lo_c, up_c) = if a > 0.0 { (a * l, a * u) } else { (a * u, a * l) };
-            if lo_c.is_finite() { mn[i] += lo_c } else { mn_inf[i] += 1 }
-            if up_c.is_finite() { mx[i] += up_c } else { mx_inf[i] += 1 }
+            if domain::act_fin(lo_c) { mn[i] += lo_c } else { mn_inf[i] += 1 }
+            if domain::act_fin(up_c) { mx[i] += up_c } else { mx_inf[i] += 1 }
         }
     }
     // 文字 (j, s) の上限 1 が行から導けるか (s = +1: x_j <= 1、s = -1: x_j >= 0)。0-1 列の寄与は有限

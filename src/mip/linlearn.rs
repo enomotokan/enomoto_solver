@@ -1,0 +1,590 @@
+//! 試作 `ENOMOTO_MIP_LINLEARN` (既定オフ、docs/backlog.md の末尾「線形の制約で学ぶ衝突解析に c-MIR を援用する」の段 1、
+//! analysis/linlearn_20261207): LCG の探索役が葉の LP から受け取った証明の行 (Farkas か双対証明。行の足し合わせなので大域的に正しい) を
+//! c-MIR の丸めで強め、学んだ線形の制約として持ち、伝播に使う。
+//!
+//! - 値: `1` (または `o` を含まない値) で葉の証明の行から学ぶ。`o` を含めば、目的の行 `c x <= U` が破れた衝突からも同じく学ぶ。`0` で前の形。
+//! - 強め方 ([`strengthen`]):
+//!   1. 整数列は、今の点 (今の境界での最小活動量の点) に近い方の大域の境界で補い (`y = x - l` か `y = u - x`、`y >= 0`)、
+//!      連続列も近い方の境界で補って、係数が正なら外し (緩め)、負なら連続の余り `S >= 0` にまとめる。
+//!   2. 2 の冪 `σ` を掛けて整数の列の係数を切り下げ (y >= 0 なので正しい)、右辺は丸め誤差の見積もりを足して切り上げる。
+//!      `σ` は整数の列の係数の最大が 2^26 (倍精度の仮数の半分) 前後になる 2 の冪 (掛けても誤差が出ない)。
+//!   3. 整数の形の MIR (Exact の `applyMIR` と同じ形): 割る数 `δ` と `B = q δ + r` (`0 < r < δ`) で、
+//!      係数 `⌊C/δ⌋ (δ - r) + max(0, (C mod δ) - r)`、右辺 `q (δ - r)`、`S` の係数はそのまま (1)。整数だけで計算する (i128)。
+//!   4. `δ` の候補は整数の列の係数の絶対値 (違うもの全部)。今の点で破れたまま、破れの幅 (係数の最大で割る) が最も大きいものを採る。
+//!      どの `δ` でも破れなければ作らない (呼び出し側は前と同じ節の道に戻る)。値の閾値は置かない。
+//!   5. 補いを戻して元の列の行 `Σ a x <= b` にする。整数の列の係数は整数。連続列がなければ係数の最大公約数で割って右辺を切り下げる。
+//! - 溜め ([`LinPool`]): 上限は LCG の節の溜めと同じ本数。埋まったら節の溜めの `reduce_rank` と同じ順位
+//!   ((使われた数 + 1) / LBD) の悪い半分を捨てる。
+//! - 診断 `ENOMOTO_MIP_LINLEARN_CHECK` (デバッグ解 `ENOMOTO_MIP_DEBUG_SOL` があるとき): 学んだ行を、元の証明の行を満たすデバッグ解が
+//!   破らないか確かめ、破れば表示して数える。
+
+use super::conflict_pool::Lit;
+use super::domain::Domain;
+use super::problem::MipProblem;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+/// 切り替えが立っているか
+pub(crate) fn on() -> bool {
+    env_str!("ENOMOTO_MIP_LINLEARN").is_some_and(|v| v != "0" && v != "off")
+}
+
+/// 目的の行の衝突からも学ぶか (`o`)
+pub(crate) fn obj_on() -> bool {
+    on() && env_str!("ENOMOTO_MIP_LINLEARN").is_some_and(|v| v.contains('o'))
+}
+
+fn check_on() -> bool {
+    env_str!("ENOMOTO_MIP_LINLEARN_CHECK").is_some()
+}
+
+/// 診断用のデバッグ解 (縮約後の空間。`mod.rs` の `ENOMOTO_MIP_DEBUG_SOL` を読む所で置く)。LCG はほかのスレッドで回るので、
+/// スレッドごとの `DEBUG_SOL` ではなくここに写す
+static CHECK_SOL: std::sync::Mutex<Option<Vec<f64>>> = std::sync::Mutex::new(None);
+/// 診断の数え: [確かめた行, デバッグ解が元の行を満たし学んだ行を破った数]
+static CHECK_STATS: [AtomicU64; 2] = [AtomicU64::new(0), AtomicU64::new(0)];
+
+/// 診断用のデバッグ解を置く
+pub(crate) fn set_check_sol(x: &[f64]) {
+    if on() && check_on() {
+        *CHECK_SOL.lock().unwrap() = Some(x.to_vec());
+    }
+}
+
+/// 診断用のデバッグ解を `ENOMOTO_MIP_DEBUG_SOL` のファイルから読んで置く (前処理なしの求解の始めに呼ぶ。列の数が `p` と同じときだけ)
+pub(crate) fn set_check_sol_file(p: &MipProblem) {
+    if !(on() && check_on()) {
+        return;
+    }
+    let Some(f) = env_str!("ENOMOTO_MIP_DEBUG_SOL") else { return };
+    let Ok(t) = std::fs::read_to_string(f) else { return };
+    let x: Vec<f64> = t.lines().filter_map(|l| l.trim().parse().ok()).collect();
+    if x.len() == p.n {
+        eprintln!("LINLEARN_CHECK: debug solution set (n {}, objective {}, feasible {})", p.n, p.objective(&x), p.is_feasible(&x, 1e-6));
+        *CHECK_SOL.lock().unwrap() = Some(x);
+    } else {
+        *CHECK_SOL.lock().unwrap() = None;
+    }
+}
+
+/// 倍精度の和の丸め誤差の上限 (項の絶対値の和 × (項の数 + 1) × 機械イプシロン)
+fn sum_err(abs_sum: f64, k: usize) -> f64 {
+    abs_sum * (k as f64 + 2.0) * f64::EPSILON
+}
+
+/// i128 を、値以上の倍精度に直す
+fn up_f64(v: i128) -> f64 {
+    let f = v as f64;
+    if (f as i128) < v {
+        f.next_up()
+    } else {
+        f
+    }
+}
+
+/// 整数の列の補い
+#[derive(Clone, Copy)]
+enum Side {
+    /// `y = x - l`
+    Lo(i128),
+    /// `y = u - x`
+    Up(i128),
+}
+
+/// 行 `Σ coefs x <= rhs` (大域的に正しい) を c-MIR で強める。`lo`・`up` は今の境界 (破れを測る点を決める)。
+/// 返すのは (学んだ行の係数, 右辺, 破れの幅 (係数の最大で割ったもの))。今の境界で破れたままの `δ` がなければ None
+pub(crate) fn strengthen(p: &MipProblem, coefs: &[(usize, f64)], rhs: f64, lo: &[f64], up: &[f64]) -> Option<(Vec<(usize, f64)>, f64, f64)> {
+    if !rhs.is_finite() {
+        return None;
+    }
+    // 整数の列の係数の最大から σ (2 の冪) を決める
+    let amax = coefs.iter().filter(|&&(j, _)| p.is_int[j]).fold(0.0f64, |m, &(_, a)| m.max(a.abs()));
+    if !(amax > 0.0 && amax.is_finite()) {
+        return None;
+    }
+    let e = 26 - (amax.log2().ceil() as i32);
+    if !(-900..=900).contains(&e) {
+        return None;
+    }
+    let sigma = 2.0f64.powi(e);
+    // 整数の列: (列, 補い, 切り下げた係数 C, 今の点 y*)
+    let mut ints: Vec<(usize, Side, i128, i128)> = Vec::new();
+    // 連続の余り S の項: (列, 補った変数の係数 h (< 0)、下の補いか, 境界)、と今の点での S* (= Σ |h| z*)
+    let mut conts: Vec<(usize, f64, bool, f64)> = Vec::new();
+    let mut s_star = 0.0f64;
+    // 右辺 σ b - Σ (補いで移す定数) とその誤差
+    let mut bsum = sigma * rhs;
+    let mut babs = bsum.abs();
+    let mut nterm = 1usize;
+    for &(j, a) in coefs {
+        if a == 0.0 {
+            continue;
+        }
+        let (gl, gu) = (p.col_lo[j], p.col_up[j]);
+        let xs = if a > 0.0 { lo[j] } else { up[j] };
+        if !xs.is_finite() {
+            return None;
+        }
+        let sa = sigma * a;
+        if p.is_int[j] {
+            let (gl, gu) = (gl.ceil(), gu.floor());
+            let use_lo = if gl.is_finite() && gu.is_finite() { xs - gl <= gu - xs } else { gl.is_finite() };
+            let (bnd, c) = if use_lo { (gl, sa) } else { (gu, -sa) };
+            if !bnd.is_finite() || bnd.abs() > 1e15 {
+                return None;
+            }
+            let t = sa * bnd;
+            bsum -= t;
+            babs += t.abs();
+            nterm += 1;
+            let cf = c.floor();
+            let ys = if use_lo { xs - gl } else { gu - xs };
+            if !(cf.abs() < 1e30 && (0.0..1e15).contains(&ys)) {
+                return None;
+            }
+            let side = if use_lo { Side::Lo(gl as i128) } else { Side::Up(gu as i128) };
+            if cf != 0.0 {
+                ints.push((j, side, cf as i128, ys.round() as i128));
+            }
+        } else {
+            // 近い方の境界 (同じなら係数が正になる方 = 外せる方)
+            let dl = xs - gl;
+            let du = gu - xs;
+            let use_lo = if gl.is_finite() && gu.is_finite() { if dl == du { a > 0.0 } else { dl < du } } else { gl.is_finite() };
+            let bnd = if use_lo { gl } else { gu };
+            if !bnd.is_finite() {
+                return None;
+            }
+            let t = sa * bnd;
+            bsum -= t;
+            babs += t.abs();
+            nterm += 1;
+            // 補った変数 z の係数 h
+            let h = if use_lo { sa } else { -sa };
+            if h < 0.0 {
+                let zs = if use_lo { xs - gl } else { gu - xs };
+                s_star += -h * zs;
+                conts.push((j, h, use_lo, bnd));
+            }
+        }
+    }
+    if ints.is_empty() || !bsum.is_finite() {
+        return None;
+    }
+    let bmax = bsum + sum_err(babs, nterm);
+    if bmax.abs() > 1e30 {
+        return None;
+    }
+    let b = bmax.ceil() as i128;
+    // 今の点 (S* は丸めの分だけ大きめに見る: 破れを小さめに見て安全側)
+    let s_hi = s_star + sum_err(s_star, conts.len());
+    let fdiv = |x: i128, d: i128| -> i128 { x.div_euclid(d) };
+    // δ の候補
+    let mut deltas: Vec<i128> = ints.iter().map(|t| t.2.abs()).filter(|&v| v > 0).collect();
+    deltas.sort_unstable();
+    deltas.dedup();
+    let hmax = conts.iter().fold(0.0f64, |m, t| m.max(-t.1));
+    let mut best: Option<(f64, i128)> = None;
+    for &dl in &deltas {
+        let q = fdiv(b, dl);
+        let r = b - q * dl;
+        if r == 0 {
+            continue;
+        }
+        let w = dl - r;
+        let mut lhs: i128 = 0;
+        let mut mmax: i128 = 0;
+        for &(_, _, c, ys) in &ints {
+            let m = fdiv(c, dl) * w + (c.rem_euclid(dl) - r).max(0);
+            lhs += m * ys;
+            mmax = mmax.max(m.abs());
+        }
+        let v_int = lhs - q * w;
+        let v = v_int as f64 - s_hi;
+        if !(v > 0.0) {
+            continue;
+        }
+        let norm = (mmax as f64).max(hmax);
+        if !(norm > 0.0) {
+            continue;
+        }
+        let vn = v / norm;
+        if best.is_none_or(|(bv, _)| vn > bv) {
+            best = Some((vn, dl));
+        }
+    }
+    let (vn, dl) = best?;
+    // 選んだ δ で作り、補いを戻す
+    let q = fdiv(b, dl);
+    let r = b - q * dl;
+    let w = dl - r;
+    let mut rr: i128 = q * w;
+    let mut out: Vec<(usize, f64)> = Vec::new();
+    let mut im: Vec<(usize, i128)> = Vec::new();
+    for &(j, side, c, _) in &ints {
+        let m = fdiv(c, dl) * w + (c.rem_euclid(dl) - r).max(0);
+        if m == 0 {
+            continue;
+        }
+        match side {
+            Side::Lo(l) => {
+                // m (x - l)
+                im.push((j, m));
+                rr += m * l;
+            }
+            Side::Up(u) => {
+                // m (u - x)
+                im.push((j, -m));
+                rr -= m * u;
+            }
+        }
+    }
+    if im.iter().any(|&(_, m)| m.abs() > (1i128 << 53)) {
+        return None;
+    }
+    let rhs_out = if conts.is_empty() {
+        // 整数だけ: 最大公約数で割って右辺を切り下げる
+        let g = im.iter().fold(0i128, |g, &(_, m)| gcd(g, m.abs()));
+        let g = g.max(1);
+        let rq = rr.div_euclid(g);
+        for &(j, m) in &im {
+            out.push((j, (m / g) as f64));
+        }
+        if rq.abs() > (1i128 << 100) {
+            return None;
+        }
+        up_f64(rq)
+    } else {
+        for &(j, m) in &im {
+            out.push((j, m as f64));
+        }
+        // 連続の項 h z を戻す: 下の補い z = x - l なら h x、右辺 + h l。上の補い z = u - x なら -h x、右辺 - h u
+        let mut cs = 0.0f64;
+        let mut cabs = 0.0f64;
+        for &(j, h, use_lo, bnd) in &conts {
+            let t = if use_lo { h * bnd } else { -h * bnd };
+            cs += t;
+            cabs += t.abs();
+            out.push((j, if use_lo { h } else { -h }));
+        }
+        let rf = up_f64(rr) + cs;
+        let err = sum_err(rf.abs() + cabs, conts.len() + 1);
+        (rf + err).next_up()
+    };
+    if !rhs_out.is_finite() {
+        return None;
+    }
+    Some((out, rhs_out, vn))
+}
+
+fn gcd(a: i128, b: i128) -> i128 {
+    let (mut a, mut b) = (a, b);
+    while b != 0 {
+        let t = a % b;
+        a = b;
+        b = t;
+    }
+    a
+}
+
+/// 学んだ線形の行
+struct Row {
+    coefs: Vec<(usize, f64)>,
+    rhs: f64,
+    lbd: u32,
+    uses: u32,
+    age: u64,
+    used_ever: bool,
+}
+
+/// 学んだ線形の行の溜め (LCG の探索役が持つ)
+pub(crate) struct LinPool {
+    rows: Vec<Row>,
+    /// 列 → その列を含む行の番号
+    cols: Vec<Vec<u32>>,
+    cap: usize,
+    keys: std::collections::HashSet<u64>,
+    clock: u64,
+    /// 次の伝播で全部の行を調べる (整理で番号が変わったとき)
+    pub all: bool,
+    /// 次の伝播で調べる新しい行
+    pub fresh: Vec<u32>,
+    /// 数え: [葉の証明 (と目的の行) を試した, 学んだ, δ がなく節の道に戻った, 学んだ行を解析の始点にした,
+    ///        学んだ行の矛盾 (伝播で), 学んだ行の締め (境界の数), 一度でも使われた行, 捨てた行, 重なりで捨てた, 試したうち目的の行から,
+    ///        伝播で調べた行の延べ数, 調べたうち何もしなかった (締めなし・無限の項が 2 つ以上),
+    ///        そのうち無限の項が 2 つ以上]
+    pub st: [u64; 13],
+}
+
+impl Default for LinPool {
+    fn default() -> Self {
+        LinPool { rows: Vec::new(), cols: Vec::new(), cap: 0, keys: Default::default(), clock: 0, all: false, fresh: Vec::new(), st: [0; 13] }
+    }
+}
+
+impl Drop for LinPool {
+    fn drop(&mut self) {
+        if self.st[0] > 0 {
+            let s = &self.st;
+            eprintln!(
+                "LINLEARN: tried {} (obj {}) learned {} fallback {} start {} conflicts {} tightened {} used_rows {} removed {} dup {} live {} checks {} idle {} (skip {})",
+                s[0], s[9], s[1], s[2], s[3], s[4], s[5], s[6], s[7], s[8], self.rows.len(), s[10], s[11], s[12]
+            );
+            if check_on() {
+                eprintln!("LINLEARN_CHECK: checked {} bad {}", CHECK_STATS[0].load(Ordering::Relaxed), CHECK_STATS[1].load(Ordering::Relaxed));
+            }
+        }
+    }
+}
+
+impl LinPool {
+    pub(crate) fn new(n: usize, cap: usize) -> Self {
+        let mut q = LinPool::default();
+        q.cols = vec![Vec::new(); n];
+        q.cap = cap;
+        q
+    }
+
+    pub(crate) fn len(&self) -> usize {
+        self.rows.len()
+    }
+
+    /// 番号 `r` の行 (係数, 右辺)
+    pub(crate) fn row(&self, r: u32) -> (&[(usize, f64)], f64) {
+        let w = &self.rows[r as usize];
+        (&w.coefs, w.rhs)
+    }
+
+    /// 列 `j` を含む行
+    pub(crate) fn rows_of(&self, j: usize) -> &[u32] {
+        self.cols.get(j).map_or(&[], |v| v.as_slice())
+    }
+
+    /// 行 `r` が締め (`tightened` 本) か矛盾に使われた
+    pub(crate) fn note_use(&mut self, r: u32, conflict: bool, tightened: usize) {
+        let w = &mut self.rows[r as usize];
+        w.uses = w.uses.saturating_add(1);
+        if !w.used_ever {
+            w.used_ever = true;
+            self.st[6] += 1;
+        }
+        if conflict {
+            self.st[4] += 1;
+        }
+        self.st[5] += tightened as u64;
+    }
+
+    /// 証明の行 `(c, rhs)` (今の定義域 `d` で破れている) から学ぶ。学べたら溜めに入れ、解析の始点にする行を返す
+    /// (学んだ行が今の定義域の矛盾の判定 (`Domain::tighten_le_row` と同じ) でも破れていればそれ、そうでなければ元の行)
+    pub(crate) fn learn(&mut self, p: &MipProblem, d: &Domain, c: Vec<(usize, f64)>, rhs: f64) -> (Vec<(usize, f64)>, f64) {
+        self.st[0] += 1;
+        let Some((lc, lr, _)) = strengthen(p, &c, rhs, &d.lo, &d.up) else {
+            self.st[2] += 1;
+            return (c, rhs);
+        };
+        if check_on() {
+            self.check(p, &c, rhs, &lc, lr);
+        }
+        // LBD: 学んだ行の、今の点を決める境界の文字の段の種類の数
+        let lits: Vec<Lit> = lc.iter().filter(|&&(j, _)| p.is_int[j]).map(|&(j, a)| if a > 0.0 { (j, false, d.lo[j]) } else { (j, true, d.up[j]) }).collect();
+        let mut lv: Vec<u32> = d.lit_pos_levels(&lits).into_iter().map(|(_, l)| l).filter(|&l| l > 0).collect();
+        lv.sort_unstable();
+        lv.dedup();
+        let lbd = lv.len().max(1) as u32;
+        let minact: f64 = lc.iter().map(|&(j, a)| if a > 0.0 { a * d.lo[j] } else { a * d.up[j] }).sum();
+        let violated = minact > lr + 1e-6 * (1.0 + lr.abs());
+        if env_str!("ENOMOTO_MIP_LINLEARN_DEBUG").is_some() && self.st[1] < 5 {
+            let m0: f64 = c.iter().map(|&(j, a)| if a > 0.0 { a * d.lo[j] } else { a * d.up[j] }).sum();
+            eprintln!("LINLEARN_DEBUG: src len {} minact {m0} rhs {rhs} | learned len {} minact {minact} rhs {lr}", c.len(), lc.len());
+            eprintln!("LINLEARN_DEBUG:   src {:?}", &c[..c.len().min(12)]);
+            eprintln!("LINLEARN_DEBUG:   lrn {:?}", &lc[..lc.len().min(12)]);
+            eprintln!("LINLEARN_DEBUG:   bounds {:?}", lc.iter().take(12).map(|&(j, _)| (d.lo[j], d.up[j], p.col_lo[j], p.col_up[j])).collect::<Vec<_>>());
+        }
+        self.add(p, lc.clone(), lr, lbd);
+        if violated {
+            self.st[3] += 1;
+            (lc, lr)
+        } else {
+            (c, rhs)
+        }
+    }
+
+    /// 目的の行 `c x <= u` の矛盾から学ぶ (`o`。[`Self::learn`] と同じ)
+    pub(crate) fn learn_obj(&mut self, p: &MipProblem, d: &Domain, c: Vec<(usize, f64)>, u: f64) -> (Vec<(usize, f64)>, f64) {
+        self.st[9] += 1;
+        self.learn(p, d, c, u)
+    }
+
+    /// 学んだ行は、元の行と列の大域の境界と整数性から導いたものなので、その範囲の点で元の行を満たせば学んだ行も満たすはず。
+    /// デバッグ解がその範囲にない (列の空間が違うなど) ときは確かめない
+    fn check(&self, p: &MipProblem, c: &[(usize, f64)], rhs: f64, lc: &[(usize, f64)], lr: f64) {
+        let g = CHECK_SOL.lock().unwrap();
+        let Some(x) = g.as_ref() else { return };
+        if x.len() != p.n {
+            return;
+        }
+        let inside = |j: usize| x[j] >= p.col_lo[j] - 1e-9 && x[j] <= p.col_up[j] + 1e-9 && (!p.is_int[j] || (x[j] - x[j].round()).abs() <= 1e-9);
+        if !c.iter().chain(lc.iter()).all(|&(j, _)| inside(j)) {
+            return;
+        }
+        let act = |row: &[(usize, f64)]| -> f64 { row.iter().map(|&(j, a)| a * x[j]).sum() };
+        let (a0, a1) = (act(c), act(lc));
+        CHECK_STATS[0].fetch_add(1, Ordering::Relaxed);
+        if a0 <= rhs + 1e-6 * (1.0 + rhs.abs()) && a1 > lr + 1e-6 * (1.0 + lr.abs()) {
+            CHECK_STATS[1].fetch_add(1, Ordering::Relaxed);
+            eprintln!("LINLEARN_CHECK: learned row cuts off the debug solution: source {a0:.10e} <= {rhs:.10e}, learned {a1:.10e} > {lr:.10e}, len {} -> {}", c.len(), lc.len());
+        }
+    }
+
+    fn add(&mut self, p: &MipProblem, coefs: Vec<(usize, f64)>, rhs: f64, lbd: u32) {
+        use std::hash::{Hash, Hasher};
+        let mut hs = std::collections::hash_map::DefaultHasher::new();
+        for &(j, a) in &coefs {
+            (j, a.to_bits()).hash(&mut hs);
+        }
+        rhs.to_bits().hash(&mut hs);
+        if !self.keys.insert(hs.finish()) {
+            self.st[8] += 1;
+            return;
+        }
+        if self.cols.len() < p.n {
+            self.cols.resize(p.n, Vec::new());
+        }
+        if self.cap > 0 && self.rows.len() >= self.cap {
+            self.reduce(p.n);
+        }
+        self.clock += 1;
+        let r = self.rows.len() as u32;
+        for &(j, _) in &coefs {
+            self.cols[j].push(r);
+        }
+        self.rows.push(Row { coefs, rhs, lbd, uses: 0, age: self.clock, used_ever: false });
+        self.st[1] += 1;
+        if !self.all {
+            self.fresh.push(r);
+        }
+    }
+
+    /// 節の溜めの `reduce_rank` と同じ順位 ((使われた数 + 1) / LBD) の悪い半分を捨て (同じ順位は古い方から)、残りの数を 0 に戻す
+    fn reduce(&mut self, n: usize) {
+        let rank = |w: &Row| -> f64 { (f64::from(w.uses) + 1.0) / f64::from(w.lbd.max(1)) };
+        let mut idx: Vec<usize> = (0..self.rows.len()).collect();
+        idx.sort_by(|&a, &b| rank(&self.rows[a]).total_cmp(&rank(&self.rows[b])).then(self.rows[a].age.cmp(&self.rows[b].age)));
+        let k = idx.len() / 2;
+        let mut drop = vec![false; self.rows.len()];
+        for &i in &idx[..k] {
+            drop[i] = true;
+        }
+        let old = std::mem::take(&mut self.rows);
+        self.keys.clear();
+        for (i, mut w) in old.into_iter().enumerate() {
+            if drop[i] {
+                self.st[7] += 1;
+                continue;
+            }
+            use std::hash::{Hash, Hasher};
+            let mut hs = std::collections::hash_map::DefaultHasher::new();
+            for &(j, a) in &w.coefs {
+                (j, a.to_bits()).hash(&mut hs);
+            }
+            w.rhs.to_bits().hash(&mut hs);
+            self.keys.insert(hs.finish());
+            w.uses = 0;
+            self.rows.push(w);
+        }
+        self.cols = vec![Vec::new(); n];
+        for (r, w) in self.rows.iter().enumerate() {
+            for &(j, _) in &w.coefs {
+                self.cols[j].push(r as u32);
+            }
+        }
+        self.all = true;
+        self.fresh.clear();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn prob(n: usize, is_int: Vec<bool>, lo: Vec<f64>, up: Vec<f64>) -> MipProblem {
+        MipProblem::from_rows(lo, up, vec![0.0; n], 0.0, 1.0, is_int, Vec::new(), Vec::new(), Vec::new())
+    }
+
+    /// 0-1 列の行 `-0.6 x0 - 0.6 x1 - 0.6 x2 <= -1` (= x0 + x1 + x2 >= 5/3) を全部 0 の点で強めると、x0 + x1 + x2 >= 2 になる
+    #[test]
+    fn mir_rounds_up_cardinality() {
+        let p = prob(3, vec![true; 3], vec![0.0; 3], vec![1.0; 3]);
+        let c = vec![(0, -0.6), (1, -0.6), (2, -0.6)];
+        let (lc, lr, v) = strengthen(&p, &c, -1.0, &[0.0; 3], &[0.0; 3]).expect("strengthened");
+        assert!(v > 0.0);
+        // -x0 - x1 - x2 <= -2
+        assert_eq!(lc.len(), 3);
+        for &(_, a) in &lc {
+            assert_eq!(a, -1.0);
+        }
+        assert_eq!(lr, -2.0);
+    }
+
+    /// 学んだ行が 0-1 の全部の点で、元の行を満たす点を切らないことを確かめる (小さな乱数の行)
+    #[test]
+    fn mir_valid_on_all_binary_points() {
+        let mut s: u64 = 12345;
+        let mut rnd = || {
+            s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            ((s >> 33) as f64) / ((1u64 << 31) as f64)
+        };
+        for _ in 0..300 {
+            let n = 5;
+            let p = prob(n, vec![true; n], vec![0.0; n], vec![1.0; n]);
+            let c: Vec<(usize, f64)> = (0..n).map(|j| (j, (rnd() - 0.5) * 4.0)).collect();
+            let rhs = (rnd() - 0.7) * 3.0;
+            // 今の点: ランダムな 0-1 の点 (固定)
+            let pt: Vec<f64> = (0..n).map(|_| if rnd() < 0.5 { 0.0 } else { 1.0 }).collect();
+            let Some((lc, lr, _)) = strengthen(&p, &c, rhs, &pt, &pt) else { continue };
+            for mask in 0..(1u32 << n) {
+                let x: Vec<f64> = (0..n).map(|j| f64::from((mask >> j) & 1)).collect();
+                let a0: f64 = c.iter().map(|&(j, a)| a * x[j]).sum();
+                let a1: f64 = lc.iter().map(|&(j, a)| a * x[j]).sum();
+                if a0 <= rhs {
+                    assert!(a1 <= lr + 1e-9, "cut off a feasible point: {c:?} <= {rhs} -> {lc:?} <= {lr}, x {x:?}");
+                }
+            }
+            // 今の点で破れている
+            let a1: f64 = lc.iter().map(|&(j, a)| a * pt[j]).sum();
+            assert!(a1 > lr);
+        }
+    }
+
+    /// 連続列を含む行 (整数 2 本と連続 1 本、整数の格子と連続の格子点で確かめる)
+    #[test]
+    fn mir_valid_mixed() {
+        let mut s: u64 = 999;
+        let mut rnd = || {
+            s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            ((s >> 33) as f64) / ((1u64 << 31) as f64)
+        };
+        for _ in 0..300 {
+            let p = prob(3, vec![true, true, false], vec![0.0, -2.0, 0.0], vec![3.0, 2.0, 5.0]);
+            let c = vec![(0, (rnd() - 0.5) * 6.0), (1, (rnd() - 0.5) * 6.0), (2, (rnd() - 0.5) * 2.0)];
+            let rhs = (rnd() - 0.5) * 6.0;
+            let x0 = (rnd() * 4.0).floor().min(3.0);
+            let x1 = (rnd() * 5.0).floor() - 2.0;
+            let x2 = rnd() * 5.0;
+            let lo = [x0, x1, x2];
+            let up = [x0, x1, x2];
+            let Some((lc, lr, _)) = strengthen(&p, &c, rhs, &lo, &up) else { continue };
+            for a in 0..=3 {
+                for b in -2..=2 {
+                    for k in 0..=50 {
+                        let x = [f64::from(a), f64::from(b), f64::from(k) * 0.1];
+                        let a0: f64 = c.iter().map(|&(j, v)| v * x[j]).sum();
+                        let a1: f64 = lc.iter().map(|&(j, v)| v * x[j]).sum();
+                        if a0 <= rhs {
+                            assert!(a1 <= lr + 1e-9, "cut off: {c:?} <= {rhs} -> {lc:?} <= {lr}, x {x:?}");
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

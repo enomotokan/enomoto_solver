@@ -55,6 +55,13 @@ use std::collections::HashSet;
 ///   `B` は含めない (1T の bnatt500・mzzv42z・chromaticindex1024-7 で遅くなった。`AB` で並べる)。
 ///   PRECHAIN の `L` (`ENOMOTO_MIP_PRECHAIN=ebL` と同じ。FJ・Local-MIP の暫定解を LCG・LP による固定の打ち切り値へ) も入る
 ///   ([`super::prechain`]。`ENOMOTO_MIP_PRECHAIN` を付ければそちらが優先)
+/// - `V`: 回の長さを効率で決める (親の依頼 2026-12-07)。前の回の LCG の効率 (成果 / 手間) が LCG 以外の前処理の効率 (LCG の回の間に
+///   前処理が締めた境界 1 本を 1/2、足した衝突の組 1 本を 1/4 とした成果 / その手間の合計) を上回ったときだけ、倍の長さで次の回を回す。
+///   lpprobe の最初の LP の後は前の回と同じ長さで 1 回試し直す
+/// - `Z`: 再スタートの後の前処理でも前処理の LCG を回す (2026-12-07、利用者の提案)。前の求解の前処理の後の学んだ節を、再スタートの後の
+///   問題の境界で置き直して ([`stash_for_restart`]・[`note_restart`])、最初の回で探索役の溜めに入れ、続きとして回す。
+///   成果は新しい固定・長さ 2 の節・閉じた段だけ数え (持ち込んだ節は数えない)、回の効率が最初の求解の前処理の LCG の効率を下回ったら次の回を回さない。
+///   compsplit の子・submip では回さない
 /// - `q`: 連続列の残る葉で、答え待ち ([`Leaf::Pending`]) にして回を止める代わりに、整数を葉の値に固めた LP を解く
 ///   ([`super::lcgthread::solve_leaf`]、LCGTHREAD の `f` と同じ形)。実行不能・打ち切り値以上なら Farkas・双対値の証明の行
 ///   ([`Leaf::Infeasible`]、数値の守りも `f` と同じ)、実行可能なら解 ([`Leaf::Feasible`]、前処理の LCG の解・打ち切り値になる)。
@@ -145,6 +152,8 @@ pub(crate) struct Stats {
     pub leaf_lp_rows: [usize; 2],
     /// 回ごとの [その回の予算 (ticks), 使った手間, 成果, 葉の LP の数, 葉の LP の秒] (`q` の記録。回を最後まで回した回だけ)
     pub per_round: Vec<[f64; 5]>,
+    /// 試作 `ENOMOTO_MIP_CLSIMP` の `p`: [消えた節, 縮んだ節, 縮んだ文字, 長さ 1 になった節, 長さ 2 になった節]
+    pub clsimp: [usize; 5],
 }
 
 struct State {
@@ -170,6 +179,19 @@ struct State {
     units: HashSet<(usize, bool, u64)>,
     edges: HashSet<(u32, u32)>,
     long_keys: HashSet<u64>,
+    /// `E`: 探索の手 (深さの上限、0 = CDCL) ごとの (上限, 成果 Σ(1/2)^長さ, 手間)。lpprobe の最初の LP の後は成果・手間を 0 に戻す
+    e_arms: Vec<(usize, f64, f64)>,
+    /// `E`: 成果に数えた学んだ節 (同じ節を 2 度数えない)
+    e_keys: HashSet<u64>,
+    /// `Z`: 再スタートの後の前処理の状態か (長い節は成果に数えない)、最初の求解の前処理の LCG の効率 (成果 / 手間)、前の回の手間
+    restart_eff: Option<f64>,
+    last_used: f64,
+    /// `V`: LCG 以外の前処理の成果 (LCG の回の間に前処理が締めた境界 1 本 = 1/2、足した衝突の組 1 本 = 1/4) と手間の合計、
+    /// 前の回の終わりの衝突の組の数、lpprobe の最初の LP の後の試し直しの印
+    pre_gain: f64,
+    pre_ticks: f64,
+    edges_len: usize,
+    v_retry: bool,
     sol: Option<Vec<f64>>,
     /// 大域的に正しい学んだ衝突 (探索の `learned` とプロービングの手の長さ 1 の衝突)。探索役の溜めには、確かめられない葉を外す
     /// ノードの中だけの節 ([`Engine::is_tainted`]) も入りうるので、持ち越すのはこちら
@@ -201,8 +223,13 @@ struct State {
 /// (成分ごとの子の求解 (compsplit) が外の求解の中で走るとき、外の印が子に漏れて子の前処理で回っていた: fuzz_slack の種 5778)
 pub(crate) struct Guard(bool, bool);
 
-pub(crate) fn begin(main: bool, threads: usize) -> Guard {
+pub(crate) fn begin(main: bool, threads: usize, restarts: u32) -> Guard {
     let on_now = on() && main;
+    // `Z`: 再スタートの後の求解なら持ち込む物を受け取る。最初の求解なら前の求解の物を捨てる
+    if on_now {
+        let c = CARRY.with(|c| c.borrow_mut().take());
+        PENDING.with(|p| *p.borrow_mut() = if restarts > 0 && has('Z') { c } else { None });
+    }
     if on_now {
         THREADS.store(threads.max(1), std::sync::atomic::Ordering::Relaxed);
     }
@@ -225,10 +252,11 @@ impl Drop for Guard {
         if self.1 && env_str!("ENOMOTO_MIP_PRELCG_DIAG").is_some_and(|v| v == "1") {
             if let Some(st) = stats() {
                 eprintln!(
-                    "PRELCG: {{\"rounds\": {}, \"ticks\": {:.4e}, \"conflicts\": {}, \"learned\": [{}, {}, {}], \"leaves\": {}, \"pending\": {}, \"leaf_lps\": {}, \"leaf_proofs\": {}, \"leaf_closed_noproof\": {}, \"leaf_sols\": {}, \"leaf_unknown\": {}, \"leaf_lp_secs\": {:.4}, \"leaf_lp_warm\": {}, \"leaf_lp_rows\": [{}, {}], \"sol\": {}, \"closed_opt\": {}, \"infeasible\": {}, \"gain\": {:.4}, \"per_round\": [{}]}}",
+                    "PRELCG: {{\"rounds\": {}, \"ticks\": {:.4e}, \"conflicts\": {}, \"learned\": [{}, {}, {}], \"leaves\": {}, \"pending\": {}, \"leaf_lps\": {}, \"leaf_proofs\": {}, \"leaf_closed_noproof\": {}, \"leaf_sols\": {}, \"leaf_unknown\": {}, \"leaf_lp_secs\": {:.4}, \"leaf_lp_warm\": {}, \"leaf_lp_rows\": [{}, {}], \"sol\": {}, \"closed_opt\": {}, \"infeasible\": {}, \"gain\": {:.4}, \"per_round\": [{}], \"clsimp\": {:?}}}",
                     st.rounds, st.ticks, st.conflicts, st.learned[0], st.learned[1], st.learned[2], st.leaves[0], st.leaves[1], st.leaf_lp[0], st.leaf_lp[1], st.leaf_lp[2], st.leaf_lp[3], st.leaf_lp[4],
                     st.leaf_lp_secs, st.leaf_lp_warm, st.leaf_lp_rows[0], st.leaf_lp_rows[1], st.sol, st.closed_opt, st.infeasible, st.gain,
-                    st.per_round.iter().map(|r| format!("[{:.4e}, {:.4e}, {:.4}, {}, {:.4}]", r[0], r[1], r[2], r[3], r[4])).collect::<Vec<_>>().join(", ")
+                    st.per_round.iter().map(|r| format!("[{:.4e}, {:.4e}, {:.4}, {}, {:.4}]", r[0], r[1], r[2], r[3], r[4])).collect::<Vec<_>>().join(", "),
+                    st.clsimp
                 );
             }
         }
@@ -322,7 +350,7 @@ impl Host for PHost<'_> {
                     }
                     super::lcgthread::LeafLp::Inf(r) => {
                         self.lp_st[if r.is_some() { 1 } else { 2 }] += 1;
-                        return Leaf::Infeasible(r.map(|(c, rhs, _)| (c, rhs)));
+                        return Leaf::Infeasible(r.map(|(c, rhs, tol)| (c, if super::linlearn::on() { rhs + tol } else { rhs })));
                     }
                     super::lcgthread::LeafLp::Unk => {
                         // 確かめられない: 答え待ちと同じく、この回の探索を止める
@@ -407,6 +435,88 @@ fn bin(p: &MipProblem, j: usize) -> bool {
     p.is_int[j] && p.col_lo[j] == 0.0 && p.col_up[j] == 1.0
 }
 
+/// `E`: この回の探索の手の計画 (深さの上限, 取り分の手間)。手は CDCL (上限 0) と深さ 2, 4, … の試行。
+/// - 効率 = 成果 (学んだ節の Σ(1/2)^長さ) / 手間。まだ回していない手の効率は、回した手の効率の平均 (どれも回していなければ同じ)。
+/// - 取り分は効率に比例 (効率 0 の手には配らない。全部 0 なら等分)。
+/// - 一番深い試行の手を回していて、それが深さの試行の手の中で効率が一番高ければ、倍の深さの手を足す (k の候補を倍々に広げる)。
+/// 決め打ちの深さ・取り分はない
+fn e_plan(s: &mut State, rest: f64) -> Vec<(usize, f64)> {
+    if s.e_arms.is_empty() {
+        s.e_arms = vec![(0, 0.0, 0.0), (2, 0.0, 0.0)];
+    }
+    let eff = |a: &(usize, f64, f64)| a.1 / a.2;
+    let dmax = s.e_arms.iter().map(|a| a.0).max().unwrap_or(0);
+    if let Some(top) = s.e_arms.iter().find(|a| a.0 == dmax && a.0 >= 2).copied() {
+        if top.2 > 0.0 && top.1 > 0.0 && s.e_arms.iter().filter(|a| a.0 >= 2 && a.2 > 0.0).all(|a| eff(a) <= eff(&top)) {
+            s.e_arms.push((2 * dmax, 0.0, 0.0));
+        }
+    }
+    let tried: Vec<f64> = s.e_arms.iter().filter(|a| a.2 > 0.0).map(eff).collect();
+    let mean = if tried.is_empty() { 1.0 } else { tried.iter().sum::<f64>() / tried.len() as f64 };
+    let w: Vec<f64> = s.e_arms.iter().map(|a| if a.2 > 0.0 { eff(a) } else { mean }).collect();
+    let tot: f64 = w.iter().sum();
+    let n = w.len() as f64;
+    s.e_arms.iter().zip(&w).map(|(a, &wi)| (a.0, if tot > 0.0 { rest * wi / tot } else { rest / n })).collect()
+}
+
+/// `Z`: 再スタートの後の前処理へ持ち込む物 ([`take_for_solver`] で置き、再スタートで問題の境界を [`note_restart`] で置き直し、
+/// 再スタートの後の求解の [`begin`] で受け取り、その最初の回で探索役の溜めに入れる)
+struct Carry {
+    n: usize,
+    /// 節が正しい問題の境界 (この後に前処理が新しく固定した列を含む節は持ち込まない。代入で消した列は値が変わるので)
+    lo: Vec<f64>,
+    up: Vec<f64>,
+    /// 大域的に正しい学んだ節 (打ち切り値に頼る節は、その解が暫定解になったときだけ)
+    cl: Vec<Vec<Lit>>,
+    /// 最初の求解の前処理の LCG の効率 (成果 / 手間)
+    eff: f64,
+}
+
+thread_local! {
+    static CARRY: RefCell<Option<Carry>> = const { RefCell::new(None) };
+    static PENDING: RefCell<Option<Carry>> = const { RefCell::new(None) };
+}
+
+/// `Z` (2026-12-07、利用者の提案): 再スタートの後の前処理でも前処理の LCG を回す (続きとして。compsplit の子・submip では回さない)
+pub(crate) fn restart_on() -> bool {
+    on() && has('Z')
+}
+
+/// `Z`: 前処理の後 (開始解を決めた後) に呼ぶ。前処理の後の問題 `p` で正しい学んだ節と効率を、再スタートの後の前処理のために置く
+/// (列の番号は前処理の間保たれる。前処理の終わりの段で新しく固定した列を含む節は外す)
+/// `main` は呼び手が決める (主の求解: submip・compsplit の子でない。前処理の区切りの `begin` の印はここでは外れている)
+pub(crate) fn stash_for_restart(p: &MipProblem, main: bool) {
+    if !(main && restart_on()) {
+        return;
+    }
+    let c = ST.with(|c| {
+        let g = c.borrow();
+        let s = g.as_ref()?;
+        if s.n != p.n || s.st.infeasible || (s.obj_dep && !SOL_OK.with(|f| f.get())) {
+            return None;
+        }
+        let newfix = |j: usize| s.lo.get(j).is_some_and(|&l| l < s.up[j]) && p.col_lo[j] >= p.col_up[j];
+        let mut seen: HashSet<u64> = HashSet::new();
+        let cl: Vec<Vec<Lit>> = s.valid.iter().filter(|c| c.iter().all(|&(j, _, _)| j < p.n && !newfix(j)) && seen.insert(key(c))).cloned().collect();
+        Some(Carry { n: p.n, lo: p.col_lo.clone(), up: p.col_up.clone(), cl, eff: s.st.gain / s.st.ticks.max(1.0) })
+    });
+    if env_str!("ENOMOTO_MIP_PRELCG_DIAG").is_some() {
+        eprintln!("MIP: PRELCG Z: stashed {:?} learned conflicts for a restart (columns {})", c.as_ref().map(|c| c.cl.len()), p.n);
+    }
+    CARRY.with(|x| *x.borrow_mut() = c);
+}
+
+/// `Z`: 再スタートの直前に呼ぶ (木の主のスレッド)。持ち込む節の境界を、再スタートの後の問題 `newp` (根の固定が入った境界) に置き直す。
+/// 根の固定は (打ち切り値の下で) 正しいので、節はそのまま正しい
+pub(crate) fn note_restart(newp: &MipProblem) {
+    CARRY.with(|c| {
+        if let Some(c) = c.borrow_mut().as_mut().filter(|c| c.n == newp.n) {
+            c.lo.clone_from(&newp.col_lo);
+            c.up.clone_from(&newp.col_up);
+        }
+    });
+}
+
 fn key(c: &[Lit]) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut l: Vec<(usize, bool, u64)> = c.iter().map(|&(j, u, v)| (j, u, v.to_bits())).collect();
@@ -454,10 +564,41 @@ pub(crate) fn round(prob: &mut MipProblem, verbose: bool) -> Round {
             len.min(other - s.nogain_spent)
         }
     };
+    // `V` (親の依頼 2026-12-07): 回の長さを効率で決める。前の回の LCG の効率 (成果 / 手間、成果は学んだ節・固定の Σ(1/2)^長さ) が、
+    // LCG 以外の前処理の効率 (前の回までの LCG の回の間に前処理が締めた境界・足した衝突の組を同じ物差しで数えた成果 / その手間の合計) を
+    // 上回ったときだけ、前の回の倍の長さで次の回を回す。上回らなければ回さない。lpprobe の最初の LP の後は条件が変わるので、前の回と
+    // 同じ長さで 1 回試し直す。最初の回の長さは今まで通り (それまでの前処理の手間)
+    if has('V') {
+        if let Some(s) = stx.as_mut().filter(|s| s.n == prob.n && s.lo.len() == prob.n) {
+            let tightened = (0..prob.n).filter(|&j| prob.col_lo[j] > s.lo[j] || prob.col_up[j] < s.up[j]).count();
+            let edges = prob.conflict_edges.len().saturating_sub(s.edges_len);
+            s.pre_gain += 0.5 * tightened as f64 + 0.25 * edges as f64;
+            s.pre_ticks += now - s.last_end;
+            s.edges_len = prob.conflict_edges.len();
+        }
+    }
+    let v_budget = |s: &State| -> f64 {
+        if s.v_retry {
+            return s.last_used;
+        }
+        let e_lcg = s.last_gain / s.last_used.max(1.0);
+        let e_pre = s.pre_gain / s.pre_ticks.max(1.0);
+        if s.last_gain > 0.0 && e_lcg > e_pre {
+            2.0 * s.last_used
+        } else {
+            0.0
+        }
+    };
     let budget = match &stx {
         None => now - t0,
+        Some(s) if has('V') && s.n == prob.n && !s.st.infeasible && !s.closed_opt && !s.eng.closed() && v_budget(s) > 0.0 => v_budget(s),
+        Some(_) if has('V') => {
+            let pend = stx.as_mut().map_or(0, |s| std::mem::take(&mut s.pending_rc));
+            ST.with(|s| *s.borrow_mut() = stx);
+            return if pend > 0 { Round::Changed } else { Round::Same };
+        }
         Some(s) if has('B') && s.n == prob.n && !s.st.infeasible && !s.closed_opt && !s.eng.closed() && b_budget(s) > 0.0 => b_budget(s),
-        Some(s) if !has('B') && s.n == prob.n && s.last_gain > 0.0 && !s.st.infeasible && !s.closed_opt && !s.eng.closed() => now - s.last_end,
+        Some(s) if !has('B') && s.n == prob.n && s.last_gain > 0.0 && s.restart_eff.is_none_or(|e| s.last_gain >= e * s.last_used) && !s.st.infeasible && !s.closed_opt && !s.eng.closed() => now - s.last_end,
         Some(_) => {
             // 回さない回でも、被約費用で締めた境界があれば前処理をかけ直す
             let pend = stx.as_mut().map_or(0, |s| std::mem::take(&mut s.pending_rc));
@@ -525,6 +666,14 @@ pub(crate) fn round(prob: &mut MipProblem, verbose: bool) -> Round {
                 units: HashSet::new(),
                 edges: HashSet::new(),
                 long_keys: HashSet::new(),
+                e_arms: Vec::new(),
+                e_keys: HashSet::new(),
+                restart_eff: None,
+                last_used: 0.0,
+                pre_gain: 0.0,
+                pre_ticks: 0.0,
+                edges_len: 0,
+                v_retry: false,
                 sol: None,
                 feas_units: Vec::new(),
                 feas_equiv: Vec::new(),
@@ -543,6 +692,42 @@ pub(crate) fn round(prob: &mut MipProblem, verbose: bool) -> Round {
             }
         }
     };
+    // `Z`: 再スタートの後の最初の回: 前の求解の学んだ節を溜めに入れて続ける (成果には数えない)
+    let pend = PENDING.with(|p| p.borrow_mut().take());
+    if verbose && has('Z') {
+        if let Some(c) = pend.as_ref().filter(|c| c.n != prob.n) {
+            eprintln!("MIP: PRELCG Z: not carried (columns {} -> {})", c.n, prob.n);
+        }
+    }
+    if let Some(c) = pend.filter(|c| c.n == prob.n && s.st.rounds == 0) {
+        let newfix = |j: usize| c.lo[j] < c.up[j] && prob.col_lo[j] >= prob.col_up[j];
+        let kept: Vec<Vec<Lit>> = c.cl.into_iter().filter(|cl| cl.iter().all(|&(j, _, _)| j < prob.n && !newfix(j))).collect();
+        for cl in &kept {
+            match cl.len() {
+                1 => {
+                    s.units.insert((cl[0].0, cl[0].1, cl[0].2.to_bits()));
+                }
+                2 => match (lit01(prob, &cl[0]), lit01(prob, &cl[1])) {
+                    (Some(a), Some(b)) => {
+                        s.edges.insert((a.min(b), a.max(b)));
+                    }
+                    _ => {
+                        s.long_keys.insert(key(cl));
+                    }
+                },
+                _ => {
+                    s.long_keys.insert(key(cl));
+                }
+            }
+        }
+        if verbose {
+            eprintln!("MIP: PRELCG Z: after the restart: {} learned conflicts carried into the presolve LCG (efficiency of the first presolve LCG {:.3e})", kept.len(), c.eff);
+        }
+        s.valid.extend(kept.iter().cloned());
+        let v = s.valid.clone();
+        s.eng.reset_pool(prob, &v);
+        s.restart_eff = Some(c.eff);
+    }
     s.st.rounds += 1;
     SUM.with(|m| m.borrow_mut().1 += 1);
     // `F`: 前処理の一番前の生成元のうち、今の問題 (行・目的・境界・整数性) で成り立つものだけ使う
@@ -646,80 +831,134 @@ pub(crate) fn round(prob: &mut MipProblem, verbose: bool) -> Round {
     let step = prob.objective_step();
     // 衝突から学ぶ探索: 解がなければ打ち切り値なし (実行可能性だけ。学んだ節は前処理に使う)。解が出たら、その目的値より厳密に良い格子の点を
     // 打ち切り値にして続ける (目的の刻みがある問題だけ。学んだ節は打ち切り値に頼るので前処理には使わず、探索役の中と根・木だけで使う)
-    loop {
-        let rest = budget - (crate::ticks::total() - tr0);
-        if has('c') || pout.infeasible || !(rest > 0.0) || s.closed_opt || past_deadline() {
-            break;
-        }
-        let lim = match &s.sol {
-            None => f64::INFINITY,
-            Some(x) => match limit_after(prob, step, x) {
-                Some(l) => l,
-                None => break,
-            },
-        };
-        let obj: Vec<(usize, f64)> = if lim.is_finite() { (0..prob.n).filter(|&j| prob.cost[j] != 0.0).map(|j| (j, prob.cost[j])).collect() } else { Vec::new() };
-        // 目的の項がなければ打ち切り値で刈れない (同じ解を見つけ続ける: mip_fuzz_vs_highs の種 107)
-        if lim.is_finite() && obj.is_empty() {
-            break;
-        }
-        let stop = std::sync::atomic::AtomicBool::new(false);
-        let max_len = super::solver::conflict_max_len_of(prob.nint);
-        let prm = Params { budget_ticks: rest, deadline: None, max_len, obj: &obj, phase: Vec::new(), stop: Some(&stop), max_restarts: u64::MAX };
-        let mut sol = None;
-        let mut h = PHost { p: prob, sol: &mut sol, stop: &stop, lim, leaves: &mut s.st.leaves, leaf: &mut s.leaf, lp_st: &mut s.st.leaf_lp, lp_secs: &mut s.st.leaf_lp_secs, tick_end: tr0 + budget };
-        let tk = crate::ticks::total();
-        let prev = super::lcg::COUNT_OBJ_ROW.with(|c| c.replace(true));
-        let (_, out) = s.eng.solve_under(prob, None, &prm, &mut h, &[]);
-        super::lcg::COUNT_OBJ_ROW.with(|c| c.set(prev));
-        conflicts += out.conflicts;
-        iters += 1;
-        // 手間を使わずに戻った (進めない): 止める
-        let no_work = crate::ticks::total() - tk <= 0.0;
-        let closed = out.end == End::Closed && out.unknown_leaves == 0 && !s.eng.is_tainted();
-        if lim.is_finite() {
-            // 打ち切り値に頼る節 (前処理には使わない。根・木には持ち越す)
-            s.obj_dep = true;
-            s.valid.extend(out.learned.iter().cloned());
-            obj_units.extend(out.learned.iter().filter(|c| c.len() == 1).map(|c| c[0]));
-            obj_used.0 += out.conflicts;
-            obj_used.1 += out.learned.len() as u64;
-            for c in &out.learned {
-                if s.long_keys.insert(key(c)) {
-                    gain += 0.5f64.powi(c.len() as i32);
-                }
-            }
-            if let Some(x) = sol {
-                // 打ち切り値より良い解だけ受け取る (良くならなければ止める。許容誤差の内で同じ点を見つけ続けないように)
-                if prob.objective(&x) - prob.offset <= lim && !no_work {
-                    s.sol = Some(x);
-                    continue;
-                }
-                if prob.objective(&x) - prob.offset <= lim {
-                    s.sol = Some(x);
-                }
-                break;
-            }
-            if closed {
-                // 暫定解より厳密に良い格子の点の解はない: 暫定解が最適
-                closed_opt = true;
-                s.closed_opt = true;
-            }
-            break;
-        }
-        s.valid.extend(out.learned.iter().cloned());
-        learned.extend(out.learned);
-        if let Some(x) = sol {
-            s.st.sol = true;
-            s.sol = Some(x);
-            if no_work {
-                break;
-            }
+    // `E` (深さ k の試行の手): 探索の取り分を、CDCL の手 (深さの上限なし) と深さ k = 2, 4, … の試行の手に、前の回までの効率
+    // (学んだ節の Σ(1/2)^長さ / 手間) で分ける ([`e_plan`])。`E` がなければ CDCL の手だけ (今まで通り)
+    let plan: Vec<(usize, f64)> = if has('E') { e_plan(&mut s, budget - (crate::ticks::total() - tr0)) } else { vec![(0, f64::INFINITY)] };
+    let mut e_log: Vec<(usize, f64, f64)> = Vec::new();
+    for &(cap, slice) in &plan {
+        if !(slice > 0.0) {
             continue;
         }
-        // 解がなく、確かめられない葉もなく閉じた: 実行不能
-        end_closed = closed && out.solutions == 0;
-        break;
+        let arm_t0 = crate::ticks::total();
+        let arm_end = (arm_t0 + slice).min(tr0 + budget);
+        let mut arm_gain = 0.0f64;
+        let prev_cap = super::lcg::DEPTH_CAP.with(|c| c.replace(cap));
+        loop {
+            let rest = arm_end - crate::ticks::total();
+            if has('c') || pout.infeasible || !(rest > 0.0) || s.closed_opt || past_deadline() {
+                break;
+            }
+            let lim = match &s.sol {
+                None => f64::INFINITY,
+                Some(x) => match limit_after(prob, step, x) {
+                    Some(l) => l,
+                    None => break,
+                },
+            };
+            let obj: Vec<(usize, f64)> = if lim.is_finite() { (0..prob.n).filter(|&j| prob.cost[j] != 0.0).map(|j| (j, prob.cost[j])).collect() } else { Vec::new() };
+            // 目的の項がなければ打ち切り値で刈れない (同じ解を見つけ続ける: mip_fuzz_vs_highs の種 107)
+            if lim.is_finite() && obj.is_empty() {
+                break;
+            }
+            let stop = std::sync::atomic::AtomicBool::new(false);
+            let max_len = super::solver::conflict_max_len_of(prob.nint);
+            let prm = Params { budget_ticks: rest, deadline: None, max_len, obj: &obj, phase: Vec::new(), stop: Some(&stop), max_restarts: u64::MAX };
+            let mut sol = None;
+            let mut h = PHost { p: prob, sol: &mut sol, stop: &stop, lim, leaves: &mut s.st.leaves, leaf: &mut s.leaf, lp_st: &mut s.st.leaf_lp, lp_secs: &mut s.st.leaf_lp_secs, tick_end: tr0 + budget };
+            let tk = crate::ticks::total();
+            let prev = super::lcg::COUNT_OBJ_ROW.with(|c| c.replace(true));
+            let (_, out) = s.eng.solve_under(prob, None, &prm, &mut h, &[]);
+            super::lcg::COUNT_OBJ_ROW.with(|c| c.set(prev));
+            if has('E') {
+                for c in &out.learned {
+                    if s.e_keys.insert(key(c)) {
+                        arm_gain += 0.5f64.powi(c.len() as i32);
+                    }
+                }
+            }
+            conflicts += out.conflicts;
+            iters += 1;
+            // 手間を使わずに戻った (進めない): 止める
+            let no_work = crate::ticks::total() - tk <= 0.0;
+            let closed = out.end == End::Closed && out.unknown_leaves == 0 && !s.eng.is_tainted();
+            if lim.is_finite() {
+                // 打ち切り値に頼る節 (前処理には使わない。根・木には持ち越す)
+                s.obj_dep = true;
+                s.valid.extend(out.learned.iter().cloned());
+                obj_units.extend(out.learned.iter().filter(|c| c.len() == 1).map(|c| c[0]));
+                obj_used.0 += out.conflicts;
+                obj_used.1 += out.learned.len() as u64;
+                for c in &out.learned {
+                    if s.long_keys.insert(key(c)) && (s.restart_eff.is_none() || c.len() <= 2) {
+                        gain += 0.5f64.powi(c.len() as i32);
+                    }
+                }
+                if let Some(x) = sol {
+                    // 打ち切り値より良い解だけ受け取る (良くならなければ止める。許容誤差の内で同じ点を見つけ続けないように)
+                    if prob.objective(&x) - prob.offset <= lim && !no_work {
+                        s.sol = Some(x);
+                        continue;
+                    }
+                    if prob.objective(&x) - prob.offset <= lim {
+                        s.sol = Some(x);
+                    }
+                    break;
+                }
+                if closed {
+                    // 暫定解より厳密に良い格子の点の解はない: 暫定解が最適
+                    closed_opt = true;
+                    s.closed_opt = true;
+                }
+                break;
+            }
+            s.valid.extend(out.learned.iter().cloned());
+            learned.extend(out.learned);
+            if let Some(x) = sol {
+                s.st.sol = true;
+                s.sol = Some(x);
+                if no_work {
+                    break;
+                }
+                continue;
+            }
+            // 解がなく、確かめられない葉もなく閉じた: 実行不能
+            end_closed = closed && out.solutions == 0;
+            break;
+        }
+        super::lcg::DEPTH_CAP.with(|c| c.set(prev_cap));
+        let arm_used = crate::ticks::total() - arm_t0;
+        if has('E') {
+            if let Some(a) = s.e_arms.iter_mut().find(|a| a.0 == cap) {
+                a.1 += arm_gain;
+                a.2 += arm_used;
+            }
+            e_log.push((cap, arm_gain, arm_used));
+        }
+        if end_closed || closed_opt || s.closed_opt || pout.infeasible || has('c') {
+            break;
+        }
+    }
+    if verbose && has('E') {
+        let t: Vec<String> = e_log.iter().map(|&(c, g, u)| format!("{}: gain {:.4} in {:.3e} ticks", if c == 0 { "CDCL".to_string() } else { format!("depth {c}") }, g, u)).collect();
+        eprintln!("MIP: PRELCG E round {}: {}; trials without a conflict {}", s.st.rounds, t.join(", "), super::lcg::DEPTH_TRIALS.with(|c| c.get()));
+    }
+    // 試作 `ENOMOTO_MIP_CLSIMP` の `p` ([`super::clause_simp`]): 回の終わりに学んだ節を包摂・vivification で簡単にする。
+    // 溜めに確かめられない葉を外した節があれば回さない。縮んだ節は、打ち切り値に頼る節が溜めになければ (`obj_dep` が偽)
+    // 学んだ節と同じに前処理へ返す (長さ 1 は固定、0-1 の長さ 2 は `conflict_edges`)。頼るなら根・木に持ち越すだけ
+    if super::clause_simp::has('p') && !s.eng.is_tainted() {
+        if let Some(o) = s.eng.simplify_clauses(prob, None, conflicts as f64) {
+            s.st.clsimp[0] += o.removed;
+            s.st.clsimp[1] += o.shrunk;
+            s.st.clsimp[2] += o.shrunk_lits;
+            s.st.clsimp[3] += o.units.len();
+            s.st.clsimp[4] += o.pairs.len();
+            s.valid.extend(o.new_clauses.iter().cloned());
+            if s.obj_dep {
+                obj_units.extend(o.units.iter().copied());
+            } else {
+                learned.extend(o.new_clauses);
+            }
+        }
     }
     // `q`: 葉の LP は回ごとに作り直す (次の回は問題が変わる)
     s.st.leaf_lp_warm += s.leaf.warm;
@@ -762,6 +1001,7 @@ pub(crate) fn round(prob: &mut MipProblem, verbose: bool) -> Round {
         }
         SUM.with(|m| m.borrow_mut().2 = format!("optimal@round{}", s.st.rounds));
         s.lo.clone_from(&prob.col_lo);
+        s.edges_len = prob.conflict_edges.len();
         s.up.clone_from(&prob.col_up);
         ST.with(|c| *c.borrow_mut() = Some(s));
         return Round::Changed;
@@ -790,7 +1030,7 @@ pub(crate) fn round(prob: &mut MipProblem, verbose: bool) -> Round {
             }
             k => {
                 s.st.learned[2] += 1;
-                if s.long_keys.insert(key(c)) {
+                if s.long_keys.insert(key(c)) && s.restart_eff.is_none() {
                     gain += 0.5f64.powi(k as i32);
                     gain_c += 0.5f64.powi(k as i32);
                     gain_long += 0.5f64.powi(k as i32);
@@ -899,6 +1139,50 @@ pub(crate) fn round(prob: &mut MipProblem, verbose: bool) -> Round {
     if !has('g') && !no_return {
         prob.conflict_edges.extend(added_edges.iter().copied());
     }
+    // 試作 `ENOMOTO_MIP_SCCEQ` の `l` ([`super::scceq`]、FcsJ): 長さ 2 の節が増えたら、行・組・学んだ節の含意のグラフの強連結成分で同値と固定を足す。
+    // 同値は上の組の対の同値と同じ道 (軌道で広げる・前処理に返す・対称性の検出の後に返す)、固定は長さ 1 の衝突と同じ扱い (`F` なら軌道で閉じる)
+    if super::scceq::has('l') && !added_edges.is_empty() {
+        super::scceq::note_pairs(&added_edges);
+        let mut ce = prob.conflict_edges.clone();
+        let Some(o) = super::scceq::run(prob, &prob.col_lo, &prob.col_up, &mut ce, false, "PRELCG", verbose) else {
+            s.st.infeasible = true;
+            ST.with(|c| *c.borrow_mut() = Some(s));
+            return Round::Infeasible;
+        };
+        equiv.extend(o.equiv);
+        let mut fix: Vec<(usize, f64)> = o.fix;
+        if !fgens.is_empty() && !no_return {
+            let mut seen: HashSet<usize> = fix.iter().map(|f| f.0).collect();
+            let mut i = 0;
+            while i < fix.len() {
+                let (j, v) = fix[i];
+                i += 1;
+                for g in &fgens {
+                    if seen.insert(g[j]) {
+                        fix.push((g[j], v));
+                    }
+                }
+            }
+        }
+        for (j, v) in fix {
+            let u: Lit = if v == 0.0 { (j, false, 1.0) } else { (j, true, 0.0) };
+            if !bin(prob, j) || !s.units.insert((u.0, u.1, u.2.to_bits())) {
+                continue;
+            }
+            s.feas_units.push(u);
+            gain += 0.5;
+            gain_c += 0.5;
+            if !no_return {
+                if v == 0.0 {
+                    prob.col_up[j] = 0.0;
+                } else {
+                    prob.col_lo[j] = 1.0;
+                }
+                s.st.fixed01 += 1;
+                changed = true;
+            }
+        }
+    }
     // `F`: 同値を、確かめた生成元で軌道ごとに閉じるまで広げる
     if !fgens.is_empty() && !no_return {
         let key = |a: usize, b: usize, neg: bool| (a.min(b), a.max(b), neg);
@@ -953,6 +1237,8 @@ pub(crate) fn round(prob: &mut MipProblem, verbose: bool) -> Round {
     s.last_gain = gain;
     let used = crate::ticks::total() - tr0;
     s.spent += used;
+    s.last_used = used;
+    s.v_retry = false;
     // `B`: 打ち切り値に頼る節の成果 (上の `gain` の始めの分) と境界・組・同値を縮約の成果とし、長い衝突だけの回は成果なしとする
     s.last_len = budget;
     // 倍の長さの回が前の回以上の成果を上げた (手間あたりの成果が前の回の半分を割らない) ときだけ、成果のある回として伸ばす
@@ -966,6 +1252,7 @@ pub(crate) fn round(prob: &mut MipProblem, verbose: bool) -> Round {
     s.last_end = crate::ticks::total();
     s.st.per_round.push([budget, used, gain, (s.st.leaf_lp[0] - lp0.0) as f64, s.st.leaf_lp_secs - lp0.1]);
     s.lo.clone_from(&prob.col_lo);
+    s.edges_len = prob.conflict_edges.len();
     s.up.clone_from(&prob.col_up);
     if verbose {
         eprintln!(
@@ -1096,6 +1383,15 @@ pub(crate) fn after_first_lp(prob: &mut MipProblem, x: &[f64], rc: &[f64], z: f6
         }
         s.eng.set_phase(prob, x);
         s.st.lp_phase += 1;
+        // `V`: 前の回と同じ長さで 1 回試し直す
+        s.v_retry = has('V');
+        // `E`: LP の有無・phase で条件が変わるので、手ごとの効率を引きずらず試し直す
+        if has('E') {
+            for a in s.e_arms.iter_mut() {
+                a.1 = 0.0;
+                a.2 = 0.0;
+            }
+        }
         if has('B') && s.other0.is_none() {
             // 元点は前の LCG の回の終わり (lpprobe の最初の LP の手間も 2 回目の最初の回の長さに入る。B のない形の 1 回の長さと同じ)
             s.other0 = Some((s.last_end - T0.with(|t| t.get())) - s.spent);
@@ -1121,6 +1417,12 @@ pub(crate) fn after_first_lp(prob: &mut MipProblem, x: &[f64], rc: &[f64], z: f6
                 continue;
             }
             let d = rc[j];
+            // 双対の許容誤差の内の被約費用 (数値の揺れ) では締めない。LP による固定の打ち切り値の被約費用の固定 (mod.rs、PRECHAIN の `L`) と同じ
+            // 1e-7。0 に近い被約費用で gap / d が巨大な有限の上限 (nu25-pr12: d = 2.8e-14 で 9.2e17) になり、その後の前処理が数値で崩れて
+            // 誤った最適値を返していた (Gzru の広い計測の A 1T 種 2: 55805、正しくは 53905。analysis/prelcg_20261206 の 13 節)
+            if d.abs() <= 1e-7 {
+                continue;
+            }
             if d > 0.0 && lo.is_finite() && (x[j] - lo).abs() <= 1e-9 * (1.0 + lo.abs()) {
                 let nu = lo + (gap / d + 1e-9).floor();
                 if nu < up {
@@ -1246,6 +1548,7 @@ pub(crate) fn after_detect(mut prob: MipProblem, gens: &[Vec<usize>], main: bool
         }
         // 写し直しの基準の境界を今の問題にそろえる (持ち越しで今回の固定に触れる節を捨てないように)
         s.lo.clone_from(&prob.col_lo);
+        s.edges_len = prob.conflict_edges.len();
         s.up.clone_from(&prob.col_up);
         // この回で見つけた解は、前処理の後の開始解を決める所より後に出るので、ここで開始解にする (ほかに開始解がなく、今の問題で実行可能なときだけ)
         if let Some(x) = s.sol.as_ref().filter(|x| x.len() == n) {

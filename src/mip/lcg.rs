@@ -402,6 +402,14 @@ thread_local! {
     /// を手間に数える。数えないと、目的の項の多い問題 (nw04: 4.6 万) で手間の予算が壁時計に追いつかない (analysis/prelcg_20261206 の 11 節)。
     /// 他の呼び手 (根・木) の手間は変えない
     pub(crate) static COUNT_OBJ_ROW: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// 試作 `ENOMOTO_MIP_PRELCG` の `E` (深さ k の試行の手、[`super::prelcg`] が立てる。0 なら使わない): 仮定のない探索で、決定が k 個置かれて
+    /// 矛盾がなければ、根 (写しの始め) まで戻して次の試行に移る (矛盾すれば普段どおり解析して節を学び、続ける)。
+    /// 試行の最初の決定は、まだ最初に試していない列を活動度の順に選ぶ ([`TRIED_FIRST`]。一巡したら始めから)
+    pub(crate) static DEPTH_CAP: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// `E`: 試行の最初の決定に使った列 (列の数が変わったら作り直す)
+    pub(crate) static TRIED_FIRST: std::cell::RefCell<Vec<bool>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// `E`: 矛盾なく深さ k に着いて戻した試行の数 (診断用)
+    pub(crate) static DEPTH_TRIALS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
 pub struct Params<'a> {
@@ -519,6 +527,8 @@ pub struct Engine {
     held: Vec<(u64, Vec<Lit>)>,
     /// 診断 `ENOMOTO_MIP_LCGWASTE` ([`super::lcgwaste`]): 学んだ大域的に正しい節を、長さの上限で落とす前に全部ためる ([`Self::take_hist`])
     hist: Option<Vec<Vec<Lit>>>,
+    /// 試作 `ENOMOTO_MIP_LINLEARN` ([`super::linlearn`]): 学んだ線形の行の溜め
+    lin: super::linlearn::LinPool,
 }
 
 impl Engine {
@@ -572,6 +582,7 @@ impl Engine {
             confirmed: 0,
             held: Vec::new(),
             hist: super::lcgwaste::on().then(Vec::new),
+            lin: super::linlearn::LinPool::new(n, POOL_CAP),
         }
     }
 
@@ -649,6 +660,8 @@ impl Engine {
         self.decs.clear();
         self.table.truncate(tlen);
         self.prop_pos = self.prop_pos.min(self.base);
+        // 試作 `ENOMOTO_MIP_LINLEARN`: 始めまで戻すと始めの段の締めも消えるので、次の伝播で学んだ行を全部調べる
+        self.lin.all = true;
     }
 
     /// 試作 `ENOMOTO_MIP_LCGSHARE` の `c`: 木の衝突のプールの節 (大域的に正しいもの) を、取り込みの印を付けて学んだ節のプールに足す。
@@ -687,6 +700,8 @@ impl Engine {
         self.sym = None;
         self.spool = LitConflictPool::new_with(p.n, POOL_CAP, true, true);
         self.ipool = LitConflictPool::new_with(p.n, POOL_CAP, true, true);
+        // 試作 `ENOMOTO_MIP_LINLEARN`: 学んだ線形の行も捨てる (列が変わりうる)
+        self.lin = super::linlearn::LinPool::new(p.n, POOL_CAP);
         self.prop_pos = 0;
         k
     }
@@ -712,6 +727,20 @@ impl Engine {
     /// 学んだ節の順位 ([`LitConflictPool::live_ranked`]、節の鍵 → 順位)
     pub fn clause_ranks(&self) -> Vec<(Vec<Lit>, f64)> {
         self.pool.live_ranked().into_iter().map(|(c, r)| (c.clone(), r)).collect()
+    }
+
+    /// 試作 `ENOMOTO_MIP_CLSIMP` ([`super::clause_simp::run`]): 学んだ節の溜めを包摂・vivification で簡単にする。写しを始めまで戻し、
+    /// 伝播は記録の始めから流し直す。`search_gain` は前の呼び出しから後に学んだ節の数。答え待ちの葉がある間 (`q`) は回さない
+    pub fn simplify_clauses(&mut self, p: &MipProblem, logic: Option<&mut LogicView>, search_gain: f64) -> Option<super::clause_simp::Out> {
+        if self.closed || self.d.is_none() || (self.leafq && self.issued > self.confirmed) {
+            return None;
+        }
+        self.to_base(p);
+        let mut d = self.d.take().unwrap();
+        let r = super::clause_simp::run(p, &mut d, &mut self.pool, logic, self.base, search_gain);
+        self.d = Some(d);
+        self.prop_pos = 0;
+        r
     }
 
     pub fn live_clauses(&self) -> Vec<Vec<Lit>> {
@@ -1200,6 +1229,8 @@ impl Engine {
         }
         let t0 = crate::ticks::total();
         let mut d = self.d.take().expect("the engine domain");
+        // 衝突解析の出どころは LCG の探索役 (試作 `ENOMOTO_MIP_LIFTEXPL` の `l` と数えの区別)
+        d.conf_src = 1;
         let base = self.base;
         let mut pool = std::mem::replace(&mut self.pool, LitConflictPool::new(0, 1));
         let mut spool = std::mem::replace(&mut self.spool, LitConflictPool::new(0, 1));
@@ -1233,6 +1264,8 @@ impl Engine {
         let mut restart_i = self.restart_i;
         let mut next_restart = self.next_restart;
         let c0 = self.conflicts;
+        // 試作 `ENOMOTO_MIP_CLSIMP` の `r`: 前に簡単にしたときの衝突の数
+        let mut simp_c0 = c0;
         let mut out = Out { end: End::Timeout, learned: Vec::new(), conflicts: c0, decisions: 0, restarts: 0, solutions: 0, unknown_leaves: self.unknown_leaves, proof_leaves: 0, local_anal: 0, local_leaf: 0, max_step: 0.0, prop_halts: 0, sym: [0; 15], learned_img: Vec::new(), fj: [0; 4], learned_lbd: Vec::new() };
         // 表の行: 文字の側を係数の符号で (上限の文字は負)、右辺は負の NaN (探索役の節の印。`explain_change` が同じ列の文字も説明に入れる)
         let encode = |c: &[Lit]| -> (Vec<(usize, f64)>, f64) { (c.iter().map(|&(j, up, _)| (j, if up { -1.0 } else { 1.0 })).collect(), -f64::NAN) };
@@ -1242,6 +1275,10 @@ impl Engine {
         let rows = self.rows.clone();
         let row_cols = self.row_cols.clone();
         let mut rows_all = self.rows_all;
+        // 試作 `ENOMOTO_MIP_LINLEARN` ([`super::linlearn`]): 葉の証明の行 (`o` なら目的の行の矛盾も) を c-MIR で強めて学び、伝播に使う
+        let lin_on = super::linlearn::on();
+        let lin_obj = super::linlearn::obj_on();
+        let mut lin = std::mem::take(&mut self.lin);
         let mut under = Under::Budget;
         // 仮定つきの呼び出しの前後は写しの始めから (前の仮定の決定を残さない)
         if !assum.is_empty() || self.under {
@@ -1307,6 +1344,10 @@ impl Engine {
                     match d.tighten_le_row(p, prm.obj.iter().copied(), u, 0.0, false, |dd| dd.set_obj_tag()) {
                         LeRowTighten::Infeasible => {
                             self.obj_stats[0] += 1;
+                            if lin_obj {
+                                let (c, r) = lin.learn_obj(p, &d, prm.obj.to_vec(), u);
+                                break 'prop Some(Start::Proof(c, r));
+                            }
                             break 'prop Some(Start::Obj(u));
                         }
                         LeRowTighten::Done(nn) => self.obj_stats[1] += nn as u64,
@@ -1359,6 +1400,56 @@ impl Engine {
                         d.set_external(false);
                         if d.infeasible {
                             self.row_stats[0] += 1;
+                            break 'prop Some(Start::Src);
+                        }
+                    }
+                }
+                // 試作 `ENOMOTO_MIP_LINLEARN`: 学んだ線形の行 (境界の変わった列を含むものと新しいもの。整理の後と始めに戻した後は全部) で締める。
+                // 理由は表の行 (係数, 右辺) にする (受け取った行と同じ形。説明の持ち上げもそのまま使える)。破れていれば、その行から解析する
+                if lin_on && lin.len() > 0 {
+                    let idx: Vec<u32> = if std::mem::take(&mut lin.all) {
+                        lin.fresh.clear();
+                        (0..lin.len() as u32).collect()
+                    } else {
+                        let mut v: Vec<u32> = std::mem::take(&mut lin.fresh);
+                        for (j, _, _) in d.changes_since(prop_pos.min(s0)) {
+                            v.extend_from_slice(lin.rows_of(j));
+                        }
+                        v.sort_unstable();
+                        v.dedup();
+                        v
+                    };
+                    for r in idx {
+                        let res = {
+                            let (c, rhs) = lin.row(r);
+                            let tl = &mut table;
+                            d.tighten_le_row(p, c.iter().copied(), rhs, 0.0, false, |dd| {
+                                tl.push((c.to_vec(), rhs));
+                                dd.set_cut_tag(TAG_OFF + tl.len() - 1);
+                            })
+                        };
+                        lin.st[10] += 1;
+                        if matches!(res, LeRowTighten::Done(0) | LeRowTighten::Skip) {
+                            lin.st[11] += 1;
+                        }
+                        if matches!(res, LeRowTighten::Skip) {
+                            lin.st[12] += 1;
+                        }
+                        match res {
+                            LeRowTighten::Infeasible => {
+                                lin.note_use(r, true, 0);
+                                let (c, rhs) = lin.row(r);
+                                break 'prop Some(Start::Proof(c.to_vec(), rhs));
+                            }
+                            LeRowTighten::Done(0) => {
+                                table.pop();
+                            }
+                            LeRowTighten::Done(nn) => lin.note_use(r, false, nn),
+                            LeRowTighten::Skip => {}
+                        }
+                        d.set_external(false);
+                        if d.infeasible {
+                            lin.note_use(r, true, 0);
                             break 'prop Some(Start::Src);
                         }
                     }
@@ -1723,6 +1814,13 @@ impl Engine {
                     decs.clear();
                     table.truncate(tlen);
                     prop_pos = base;
+                    // 試作 `ENOMOTO_MIP_CLSIMP` の `r`: 再スタートで学んだ節を簡単にする (答え待ちの葉がある間は回さない)
+                    if super::clause_simp::has('r') && !(leafq && issued > self.confirmed) {
+                        if super::clause_simp::run(p, &mut d, &mut pool, logic.as_deref_mut(), base, (out.conflicts - simp_c0) as f64).is_some() {
+                            prop_pos = 0;
+                        }
+                        simp_c0 = out.conflicts;
+                    }
                     if out.restarts >= prm.max_restarts {
                         out.end = End::Timeout;
                         break 'main;
@@ -1806,6 +1904,24 @@ impl Engine {
                     continue;
                 }
             }
+            // 試作 `PRELCG` の `E`: 深さ k の試行。矛盾なく k 個の決定を置けたら根まで戻す (再スタートと同じ戻し方)
+            let depth_cap = DEPTH_CAP.with(|c| c.get());
+            if depth_cap > 0 && assum.is_empty() && decs.len() >= depth_cap {
+                DEPTH_TRIALS.with(|c| c.set(c.get() + 1));
+                for (j, _, _) in d.changes_since(base) {
+                    if p.is_int[j] && d.lo[j] == d.up[j] {
+                        phase[j] = d.lo[j];
+                    }
+                }
+                let tlen = if lcgtbl { 0 } else { decs.first().map_or(table.len(), |&(_, t)| t) };
+                heap_reinsert(&mut heap, p, &d, base, &act);
+                ai0 = 0;
+                d.backtrack_to(p, base);
+                decs.clear();
+                table.truncate(tlen);
+                prop_pos = base;
+                continue;
+            }
             // 決定: 活動度の最も高い自由な整数列 (同じなら番号の小さい方)
             // (山の先頭から固定された列を外し、最初の自由な列。走査と同じ列になる)
             // 試作 `LCGFJ`: 0-1 でない自由な整数列は脇に置いて 0-1 列を先に選ぶ (脇に置いた列は山に戻す)
@@ -1873,6 +1989,39 @@ impl Engine {
                     };
                 }
             }
+            // `E`: 試行の最初の決定は、まだ最初に試していない列から (活動度の順。脇に置いた列は山に戻す)
+            if depth_cap > 0 && assum.is_empty() && decs.is_empty() && best.is_some() {
+                let mut held2: Vec<usize> = Vec::new();
+                TRIED_FIRST.with(|t| {
+                    let mut t = t.borrow_mut();
+                    if t.len() != p.n {
+                        *t = vec![false; p.n];
+                    }
+                    best = loop {
+                        match heap.top() {
+                            None => break None,
+                            Some(j) if d.lo[j] < d.up[j] && !t[j] && (bin.is_empty() || bin[j]) => break Some(j),
+                            Some(j) => {
+                                heap.pop(&act);
+                                if d.lo[j] < d.up[j] {
+                                    held2.push(j);
+                                }
+                            }
+                        }
+                    };
+                    if best.is_none() {
+                        // 一巡した: 始めから
+                        t.iter_mut().for_each(|x| *x = false);
+                        best = held2.iter().copied().find(|&j| bin.is_empty() || bin[j]).or(held2.first().copied());
+                    }
+                    if let Some(j) = best {
+                        t[j] = true;
+                    }
+                });
+                for &j in &held2 {
+                    heap.insert(j, &act);
+                }
+            }
             let Some(j) = best else {
                 // 葉: 整数列が全部決まった
                 let mut bounded_leaf = false;
@@ -1882,7 +2031,7 @@ impl Engine {
                         Leaf::Infeasible(Some(pr)) => {
                             // 証明の行から解析する (次の周の始めで)
                             out.proof_leaves += 1;
-                            pend_proof = Some(pr);
+                            pend_proof = Some(if lin_on { lin.learn(p, &d, pr.0, pr.1) } else { pr });
                             continue;
                         }
                         Leaf::Infeasible(None) => {
@@ -2089,6 +2238,7 @@ impl Engine {
         self.phase = phase;
         self.prop_pos = prop_pos;
         self.rows_all = rows_all;
+        self.lin = lin;
         self.tainted = tainted;
         self.issued = issued;
         // `q`: 答えの揃っていない仮の節があれば、この呼び出しで学んだ節は番号を付けて待たせる
