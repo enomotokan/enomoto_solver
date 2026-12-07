@@ -641,6 +641,25 @@ impl LitConflictPool {
         self.slots.iter().flatten()
     }
 
+    /// 試作 `ENOMOTO_MIP_CLSIMP` ([`super::clause_simp`]): 生きている衝突と、使われた回数・LBD
+    pub fn live_meta(&self) -> Vec<(Vec<Lit>, u32, u32)> {
+        (0..self.slots.len())
+            .filter_map(|s| self.slots[s].as_ref().map(|c| (c.clone(), self.uses.get(s).copied().unwrap_or(0), self.lbd.get(s).copied().unwrap_or(c.len() as u32).max(1))))
+            .collect()
+    }
+
+    /// 試作 `ENOMOTO_MIP_CLSIMP`: 同じ形 (上限・見張り・LBD の扱い・年齢の上限) の新しい溜めに、`clauses` (衝突, LBD) だけを入れて返す
+    pub fn rebuilt(&self, n: usize, clauses: &[(Vec<Lit>, u32)]) -> Self {
+        let mut q = Self::new_with(n, self.cap, self.wmode, self.lbdmode);
+        q.max_age = self.max_age;
+        for (c, lbd) in clauses {
+            if !c.is_empty() && q.add(c, false) {
+                q.set_last_lbd(*lbd);
+            }
+        }
+        q
+    }
+
     /// 試作 `ENOMOTO_MIP_DIVENOGOOD`: 生きている衝突のうちダイビングで学んだものの数
     pub fn live_dive(&self) -> usize {
         self.slots.iter().enumerate().filter(|(s, c)| c.is_some() && self.dive_slot.get(*s).copied().unwrap_or(false)).count()
