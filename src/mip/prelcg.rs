@@ -48,7 +48,8 @@ use std::collections::HashSet;
 ///   木の LCG の 1 回ごとに、その回に学んだ本数 (少なくとも 1) だけ、確率 (木で効いた + 1) / (渡した + 2) で渡す (長さの上限なし)。
 ///   長さ 1 の節はいつも渡す。探索役の中には全部残す
 /// - `K`: (`A` と) 2 本以上のスレッドでも探索役を持ち越す (`A` の `k` を外す)
-/// - `A`: まとめた形 (親の依頼、2026-12-06)。`F` を含み、主の求解のスレッドが 2 本以上なら `k` も含む (`K` で外す)。
+/// - `A`: まとめた形 (親の依頼、2026-12-06)。`F`・`B` を含み (`b` で `B` を外す)、主の求解のスレッドが 2 本以上なら `k` も含む
+///   (`K` で外す。4T の比べで `KH` (持ち越して作り直す) は `k` より遅かった。analysis/prelcg_20261206 の 10 節)。
 ///   PRECHAIN の `L` (`ENOMOTO_MIP_PRECHAIN=ebL` と同じ。FJ・Local-MIP の暫定解を LCG・LP による固定の打ち切り値へ) も入る
 ///   ([`super::prechain`]。`ENOMOTO_MIP_PRECHAIN` を付ければそちらが優先)
 /// - `q`: 連続列の残る葉で、答え待ち ([`Leaf::Pending`]) にして回を止める代わりに、整数を葉の値に固めた LP を解く
@@ -70,6 +71,7 @@ pub(crate) fn has(c: char) -> bool {
 fn implied_by_a(c: char, v: &str) -> bool {
     match c {
         'F' => true,
+        'B' => !v.contains('b'),
         'k' => !v.contains('K') && THREADS.load(std::sync::atomic::Ordering::Relaxed) >= 2,
         _ => false,
     }
