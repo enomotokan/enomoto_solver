@@ -65,6 +65,10 @@
   - 回した問題: fuzz の 7 種を 1T・4T で。`mip_fuzz_clique` 300 問、`mip_fuzz_fixed_charge` 300 問。
   - 検算 (DIAG=1) を入れて、誤答 0、`check failed` 0。
 - `cargo test --release`: 466 件すべて通った (持ち上げの有無とも)。
+- bigbound (ENOMOTO_MIP_HUGEACT、持ち上げの落としの判定にも `act_fin` が入った) を取り込んだ後の確かめ (`fuzz_merge_bigbound.out`)
+  - 回した問題: `mip_fuzz_bigbound.py` 2000 問、`fuzz_rcbig.py big` 1000 問。
+  - 形と回し方: `tl`・`tlc` × 1T・4T、検算を入れて。
+  - 結果: 誤答 0・`check failed` 0。cargo test 474 件すべて通り、check_default は全部一致。
 - `check_default.py`: 全部一致 (既定の道筋は変わらない)。
 - 比べの 196 回 (DIAG=h、検算なし): 最適で終わった回の目的値はすべて一致。bnatt500 は解なしの証明で一致。
 
