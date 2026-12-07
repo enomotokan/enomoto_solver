@@ -21,7 +21,7 @@ for r in rows:
             st[g[0]]["len"] = [int(x) for x in g[9].split(",")]
             st[g[0]]["lbd"] = [int(x) for x in g[10].split(",")]
     res = r["result"]
-    t = res["time"] if res["status"] == "optimal" else TL
+    t = res["time"] if res["status"] in ("optimal", "infeasible") else TL
     D[(r["problem"], r["threads"], r["seed"], r["tag"])] = dict(time=t, status=res["status"], nodes=res.get("nodes"),
                                                                  obj=res.get("objective"), bound=res.get("bound"), st=st)
 
@@ -35,7 +35,7 @@ def mean_bucket(h):
     n = sum(h)
     return sum(a * b for a, b in zip(h, rep)) / n if n else float("nan")
 
-print("## 秒 (最適まで。時間切れは 300 とする。* は時間切れ)。種 1 / 種 2\n")
+print("## 秒 (最適または解なしの証明まで。時間切れは 300 とする。* は時間切れ)。種 1 / 種 2\n")
 print("| 問題 | T | " + " | ".join(TAGS) + " |")
 print("|---|---|" + "---|" * len(TAGS))
 for p in PROBS:
@@ -45,7 +45,7 @@ for p in PROBS:
             v = []
             for s in (1, 2):
                 d = D.get((p, th, s, tg))
-                v.append("—" if d is None else ("%.0f%s" % (d["time"], "" if d["status"] == "optimal" else "*")))
+                v.append("—" if d is None else ("%.0f%s" % (d["time"], "" if d["status"] in ("optimal", "infeasible") else "*")))
             cells.append(" / ".join(v))
         print(f"| {p} | {th} | " + " | ".join(cells) + " |")
 
