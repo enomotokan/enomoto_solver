@@ -16,6 +16,8 @@ pub(crate) mod factor;
 pub(crate) mod premarg;
 // 試作 `ENOMOTO_MIP_PRELCG` (既定は切、analysis/prelcg_20261206): 前処理の回の区切りで全体の LCG を回し、前処理と教え合う
 pub(crate) mod prelcg;
+// 試作 `ENOMOTO_MIP_SCCEQ` (強連結成分による同値の代入、analysis/scceq_20261207)
+pub(crate) mod scceq;
 /// `ENOMOTO_MIP_FOLD` (既定): 色の細分化で MIP を畳む。
 pub(crate) mod fold;
 /// 完全単模の判定 (fold と implint_tu で共通)。
@@ -3036,6 +3038,11 @@ pub(crate) struct DropFixed {
 }
 
 impl DropFixed {
+    /// 新しい列 -> 元の列
+    pub(crate) fn keep(&self) -> &[usize] {
+        &self.keep
+    }
+
     pub(crate) fn expand(&mut self, mut r: solver::MipResult) -> solver::MipResult {
         if let Some(o) = self.saved_orig.take() {
             SYM_ORIG.with(|t| *t.borrow_mut() = o);
@@ -3359,6 +3366,11 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
     // 試作 `ENOMOTO_MIP_PRELCG` ([`prelcg`]): 主の求解の最初の前処理の間だけ有効にする
     let _prelcg = prelcg::begin(use_presolve && !params.submip && params.restarts == 0 && !compsplit::in_child(), params.threads);
     // 主の求解の終わりに前処理の LCG の集計を 1 行出す ([`prelcg::Summary`])
+    // 試作 `ENOMOTO_MIP_SCCEQ` ([`scceq`]): 最上段の求解の始めに状態 (学んだ節・手数の勘定) を消し、終わりに合計を出す
+    if scceq::on() && !params.submip && params.restarts == 0 && !compsplit::in_child() {
+        scceq::reset();
+    }
+    let _scceq_sum = scceq::Summary(params.verbose && !params.submip && params.restarts == 0 && !compsplit::in_child());
     let _prelcg_sum = prelcg::Summary(params.verbose && use_presolve && !params.submip && params.restarts == 0 && !compsplit::in_child());
     // 試作 `ENOMOTO_MIP_PRELCG` の `F` ([`prelcg::set_front_gens`]): 前処理の一番前で、元の問題の対称性を検出する (上限は前処理の終わりの検出と同じ)
     if prelcg::has('F') && use_presolve && !params.submip && params.restarts == 0 && !compsplit::in_child() {
@@ -12245,6 +12257,26 @@ fn probe(prob: &mut MipProblem, verbose: bool, submip: bool) -> Option<bool> {
                 eprintln!("MIP: probing: nothing fixed; implications {} -> {cap0} (CLQPRB=d)", edges.len());
             }
             edges.truncate(cap0);
+        }
+    }
+    // 試作 `ENOMOTO_MIP_SCCEQ` の `p` ([`scceq::run`]): 行・プロービングの組・学んだ長さ 2 の節の含意のグラフの強連結成分で同値を足し、
+    // 時刻印で出た固定を定義域にかける。`u` なら推移で出る組を捨てる。同値を足したら、境界を締めていても代入まで進む ([`probe_equiv_fix`])
+    if scceq::has('p') && want_equiv {
+        edges.sort_unstable();
+        edges.dedup();
+        let Some(out) = scceq::run(prob, &dom.lo, &dom.up, &mut edges, scceq::has('u'), "probing", verbose) else {
+            return Some(false);
+        };
+        for &(j, v) in &out.fix {
+            let ch = if v == 0.0 { dom.tighten_upper(prob, j, 0.0) } else { dom.tighten_lower(prob, j, 1.0) };
+            fixed += usize::from(ch);
+        }
+        if !out.fix.is_empty() && !dom.propagate(prob) {
+            return Some(false);
+        }
+        if !out.equiv.is_empty() {
+            equiv.extend(out.equiv);
+            PROBE_EQUIV_FORCE.with(|f| f.set(true));
         }
     }
     // 固定した列を含む組は捨てる (固定後は意味がない)
