@@ -350,7 +350,7 @@ impl Host for PHost<'_> {
                     }
                     super::lcgthread::LeafLp::Inf(r) => {
                         self.lp_st[if r.is_some() { 1 } else { 2 }] += 1;
-                        return Leaf::Infeasible(r.map(|(c, rhs, _)| (c, rhs)));
+                        return Leaf::Infeasible(r.map(|(c, rhs, tol)| (c, if super::linlearn::on() { rhs + tol } else { rhs })));
                     }
                     super::lcgthread::LeafLp::Unk => {
                         // 確かめられない: 答え待ちと同じく、この回の探索を止める
@@ -952,7 +952,7 @@ pub(crate) fn round(prob: &mut MipProblem, verbose: bool) -> Round {
     // 溜めに確かめられない葉を外した節があれば回さない。縮んだ節は、打ち切り値に頼る節が溜めになければ (`obj_dep` が偽)
     // 学んだ節と同じに前処理へ返す (長さ 1 は固定、0-1 の長さ 2 は `conflict_edges`)。頼るなら根・木に持ち越すだけ
     if super::clause_simp::has('p') && !s.eng.is_tainted() {
-        if let Some(o) = s.eng.simplify_clauses(prob, None, conflicts as f64) {
+        if let Some(o) = s.eng.simplify_clauses(prob, None) {
             s.st.clsimp[0] += o.removed;
             s.st.clsimp[1] += o.shrunk;
             s.st.clsimp[2] += o.shrunk_lits;
