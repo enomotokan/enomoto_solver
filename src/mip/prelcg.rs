@@ -350,7 +350,7 @@ impl Host for PHost<'_> {
                     }
                     super::lcgthread::LeafLp::Inf(r) => {
                         self.lp_st[if r.is_some() { 1 } else { 2 }] += 1;
-                        return Leaf::Infeasible(r.map(|(c, rhs, _)| (c, rhs)));
+                        return Leaf::Infeasible(r.map(|(c, rhs, tol)| (c, if super::linlearn::on() { rhs + tol } else { rhs })));
                     }
                     super::lcgthread::LeafLp::Unk => {
                         // 確かめられない: 答え待ちと同じく、この回の探索を止める

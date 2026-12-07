@@ -380,12 +380,12 @@ impl Domain {
             let (mut mn, mut mni, mut mx, mut mxi) = (0.0, 0u32, 0.0, 0u32);
             for &(j, a) in &p.rows[i] {
                 let (cmin, cmax) = if a > 0.0 { (a * self.lo[j], a * self.up[j]) } else { (a * self.up[j], a * self.lo[j]) };
-                if cmin.is_finite() {
+                if act_fin(cmin) {
                     mn += cmin;
                 } else {
                     mni += 1;
                 }
-                if cmax.is_finite() {
+                if act_fin(cmax) {
                     mx += cmax;
                 } else {
                     mxi += 1;
@@ -605,23 +605,23 @@ impl Domain {
             let affects_min = (a > 0.0) != upper;
             let (oc, nc) = (a * old, a * new);
             if affects_min {
-                if oc.is_finite() {
+                if act_fin(oc) {
                     self.min_act[i] -= oc;
                 } else {
                     self.min_inf[i] -= 1;
                 }
-                if nc.is_finite() {
+                if act_fin(nc) {
                     self.min_act[i] += nc;
                 } else {
                     self.min_inf[i] += 1;
                 }
             } else {
-                if oc.is_finite() {
+                if act_fin(oc) {
                     self.max_act[i] -= oc;
                 } else {
                     self.max_inf[i] -= 1;
                 }
-                if nc.is_finite() {
+                if act_fin(nc) {
                     self.max_act[i] += nc;
                 } else {
                     self.max_inf[i] += 1;
@@ -1158,7 +1158,7 @@ impl Domain {
             let (j, a) = row[k];
             if use_up && self.min_inf[i] <= 1 {
                 let cmin = if a > 0.0 { a * self.lo[j] } else { a * self.up[j] };
-                let rest = if cmin.is_finite() {
+                let rest = if act_fin(cmin) {
                     if self.min_inf[i] == 0 {
                         Some(self.min_act[i] - cmin)
                     } else {
@@ -1183,7 +1183,7 @@ impl Domain {
             }
             if use_lo && self.max_inf[i] <= 1 {
                 let cmax = if a > 0.0 { a * self.up[j] } else { a * self.lo[j] };
-                let rest = if cmax.is_finite() {
+                let rest = if act_fin(cmax) {
                     if self.max_inf[i] == 0 {
                         Some(self.max_act[i] - cmax)
                     } else {
@@ -1210,9 +1210,9 @@ impl Domain {
         true
     }
 
-    /// 伝播で得た上限の候補を、意味のある締め付けなら適用する。
+    /// 伝播で得た上限の候補を、意味のある締め付けなら適用する。絶対値が [`HUGE_ACT`] を越える値は置かない。
     fn propose_upper(&mut self, p: &MipProblem, j: usize, v: f64) {
-        if !v.is_finite() || v.abs() > 1e15 {
+        if !v.is_finite() || v.abs() > HUGE_ACT {
             return;
         }
         let cur = self.up[j];
@@ -1237,7 +1237,7 @@ impl Domain {
     }
 
     fn propose_lower(&mut self, p: &MipProblem, j: usize, v: f64) {
-        if !v.is_finite() || v.abs() > 1e15 {
+        if !v.is_finite() || v.abs() > HUGE_ACT {
             return;
         }
         let cur = self.lo[j];
@@ -1317,7 +1317,7 @@ impl Domain {
         let prod = super::solver::unify_fix('p');
         for (j, c) in row.clone() {
             let b = if c > 0.0 { self.lo[j] } else { self.up[j] };
-            if if prod { (c * b).is_finite() } else { b.is_finite() } {
+            if if prod { act_fin(c * b) } else { b.is_finite() && act_fin(c * b) } {
                 minact += c * b;
             } else {
                 ninf += 1;
@@ -1369,7 +1369,7 @@ impl Domain {
         let (mut minact, mut ninf) = (0.0f64, 0usize);
         // `ENOMOTO_MIP_UNIFY_FIX` の `p`: 無限の項を積 `c b` で見る ([`Self::tighten_le_row`] と同じ)
         let prod = super::solver::unify_fix('p');
-        let fin = |c: f64, b: f64| if prod { (c * b).is_finite() } else { b.is_finite() };
+        let fin = |c: f64, b: f64| if prod { act_fin(c * b) } else { b.is_finite() && act_fin(c * b) };
         for &(j, c) in row {
             let b = if c > 0.0 { self.lo[j] } else { self.up[j] };
             if fin(c, b) {
@@ -1694,7 +1694,7 @@ impl Domain {
                     let c = &self.stack[k];
                     let g = if c.upper { gup(c.col) } else { glo(c.col) };
                     match a_of(k) {
-                        Some(a) if g.is_finite() => a * (c.new - g),
+                        Some(a) if act_fin(a * g) => a * (c.new - g),
                         _ => f64::NEG_INFINITY,
                     }
                 };
@@ -1710,7 +1710,7 @@ impl Domain {
                 let c = &self.stack[k];
                 let l = c.new;
                 let g = if c.upper { gup(c.col) } else { glo(c.col) };
-                if g.is_finite() && a * (l - g) <= s {
+                if act_fin(a * g) && a * (l - g) <= s {
                     s -= a * (l - g);
                     out[i] = None;
                     dropped += 1;
@@ -1795,7 +1795,10 @@ impl Domain {
                     Some(k) => {
                         let l = self.stack[k].new;
                         all.push(k);
-                        if g.is_finite() {
+                        // `ENOMOTO_MIP_HUGEACT` ([`act_fin`]): 大域の境界での寄与が巨大 (絶対値 1e15 超) なら無限の境界と同じに扱う。
+                        // 巨大な a g と a (l − g) を足し引きすると桁落ちで余裕が 64〜128 ずれ、必要な変更を落として正しい解を切る節を学んでいた
+                        // (fuzz_rcbig の big の種 167、LCG のスレッドが打ち切り値 120.0001 より良い解はないとして閉じた。analysis/bigbound_20261207)
+                        if act_fin(a * g) {
                             base += a * g;
                             let d = a * (l - g);
                             if d > 0.0 {
@@ -1805,6 +1808,10 @@ impl Domain {
                                 }
                             }
                         } else {
+                            // 今の値での寄与も巨大なら、確かな説明は作れない
+                            if !act_fin(a * l) {
+                                return None;
+                            }
                             base += a * l;
                             chosen.push(k);
                             if lift_on {
@@ -1813,7 +1820,7 @@ impl Domain {
                         }
                     }
                     None => {
-                        if !g.is_finite() {
+                        if !act_fin(a * g) {
                             return None;
                         }
                         base += a * g;
@@ -2548,4 +2555,22 @@ pub(crate) fn cont_step_frac() -> f64 {
 fn conflict_levels() -> usize {
     static F: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
     *F.get_or_init(|| tunable!("ENOMOTO_T_MIP_CONFLICT_LEVELS", 5usize, usize))
+}
+
+/// 伝播で扱う値の大きさの上限: 絶対値がこれを越える境界の候補は置かず ([`Domain::propose_upper`]・[`Domain::propose_lower`])、
+/// 活動量の寄与はこれを越えると無限と同じに数える ([`act_fin`]、SCIP の `numerics/hugeval` と同じ 1e15)
+pub(crate) const HUGE_ACT: f64 = 1e15;
+
+/// `ENOMOTO_MIP_HUGEACT` (既定で使う、2026-12-07、親の依頼・利用者の承認。`=0`・`off` で前の形。analysis/bigbound_20261207):
+/// 活動量の寄与 `c` を有限の和に足すか。絶対値が [`HUGE_ACT`] を越える寄与 (9.2e17 のような巨大な有限の境界) は、無限と同じに数える。
+/// 和に足すと、倍精度の桁落ちで残りの活動量 (和 − 自分の項) が 64〜128 ずれ、差分で持つ活動量には境界が締まった後も誤差が残って、
+/// ほかの列の境界を誤って締め、正しい解を切り落としていた (fuzz_rcbig の big、既定で 300 問に 4 問の誤答)
+#[inline]
+pub(crate) fn act_fin(c: f64) -> bool {
+    c.is_finite() && (c.abs() <= HUGE_ACT || !hugeact_on())
+}
+
+fn hugeact_on() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| env_def!("ENOMOTO_MIP_HUGEACT", "1").is_some())
 }
