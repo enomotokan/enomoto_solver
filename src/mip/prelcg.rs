@@ -55,6 +55,13 @@ use std::collections::HashSet;
 ///   `B` は含めない (1T の bnatt500・mzzv42z・chromaticindex1024-7 で遅くなった。`AB` で並べる)。
 ///   PRECHAIN の `L` (`ENOMOTO_MIP_PRECHAIN=ebL` と同じ。FJ・Local-MIP の暫定解を LCG・LP による固定の打ち切り値へ) も入る
 ///   ([`super::prechain`]。`ENOMOTO_MIP_PRECHAIN` を付ければそちらが優先)
+/// - `V`: 回の長さを効率で決める (親の依頼 2026-12-07)。前の回の LCG の効率 (成果 / 手間) が LCG 以外の前処理の効率 (LCG の回の間に
+///   前処理が締めた境界 1 本を 1/2、足した衝突の組 1 本を 1/4 とした成果 / その手間の合計) を上回ったときだけ、倍の長さで次の回を回す。
+///   lpprobe の最初の LP の後は前の回と同じ長さで 1 回試し直す
+/// - `Z`: 再スタートの後の前処理でも前処理の LCG を回す (2026-12-07、利用者の提案)。前の求解の前処理の後の学んだ節を、再スタートの後の
+///   問題の境界で置き直して ([`stash_for_restart`]・[`note_restart`])、最初の回で探索役の溜めに入れ、続きとして回す。
+///   成果は新しい固定・長さ 2 の節・閉じた段だけ数え (持ち込んだ節は数えない)、回の効率が最初の求解の前処理の LCG の効率を下回ったら次の回を回さない。
+///   compsplit の子・submip では回さない
 /// - `q`: 連続列の残る葉で、答え待ち ([`Leaf::Pending`]) にして回を止める代わりに、整数を葉の値に固めた LP を解く
 ///   ([`super::lcgthread::solve_leaf`]、LCGTHREAD の `f` と同じ形)。実行不能・打ち切り値以上なら Farkas・双対値の証明の行
 ///   ([`Leaf::Infeasible`]、数値の守りも `f` と同じ)、実行可能なら解 ([`Leaf::Feasible`]、前処理の LCG の解・打ち切り値になる)。
@@ -174,6 +181,15 @@ struct State {
     e_arms: Vec<(usize, f64, f64)>,
     /// `E`: 成果に数えた学んだ節 (同じ節を 2 度数えない)
     e_keys: HashSet<u64>,
+    /// `Z`: 再スタートの後の前処理の状態か (長い節は成果に数えない)、最初の求解の前処理の LCG の効率 (成果 / 手間)、前の回の手間
+    restart_eff: Option<f64>,
+    last_used: f64,
+    /// `V`: LCG 以外の前処理の成果 (LCG の回の間に前処理が締めた境界 1 本 = 1/2、足した衝突の組 1 本 = 1/4) と手間の合計、
+    /// 前の回の終わりの衝突の組の数、lpprobe の最初の LP の後の試し直しの印
+    pre_gain: f64,
+    pre_ticks: f64,
+    edges_len: usize,
+    v_retry: bool,
     sol: Option<Vec<f64>>,
     /// 大域的に正しい学んだ衝突 (探索の `learned` とプロービングの手の長さ 1 の衝突)。探索役の溜めには、確かめられない葉を外す
     /// ノードの中だけの節 ([`Engine::is_tainted`]) も入りうるので、持ち越すのはこちら
@@ -205,8 +221,13 @@ struct State {
 /// (成分ごとの子の求解 (compsplit) が外の求解の中で走るとき、外の印が子に漏れて子の前処理で回っていた: fuzz_slack の種 5778)
 pub(crate) struct Guard(bool, bool);
 
-pub(crate) fn begin(main: bool, threads: usize) -> Guard {
+pub(crate) fn begin(main: bool, threads: usize, restarts: u32) -> Guard {
     let on_now = on() && main;
+    // `Z`: 再スタートの後の求解なら持ち込む物を受け取る。最初の求解なら前の求解の物を捨てる
+    if on_now {
+        let c = CARRY.with(|c| c.borrow_mut().take());
+        PENDING.with(|p| *p.borrow_mut() = if restarts > 0 && has('Z') { c } else { None });
+    }
     if on_now {
         THREADS.store(threads.max(1), std::sync::atomic::Ordering::Relaxed);
     }
@@ -435,6 +456,64 @@ fn e_plan(s: &mut State, rest: f64) -> Vec<(usize, f64)> {
     s.e_arms.iter().zip(&w).map(|(a, &wi)| (a.0, if tot > 0.0 { rest * wi / tot } else { rest / n })).collect()
 }
 
+/// `Z`: 再スタートの後の前処理へ持ち込む物 ([`take_for_solver`] で置き、再スタートで問題の境界を [`note_restart`] で置き直し、
+/// 再スタートの後の求解の [`begin`] で受け取り、その最初の回で探索役の溜めに入れる)
+struct Carry {
+    n: usize,
+    /// 節が正しい問題の境界 (この後に前処理が新しく固定した列を含む節は持ち込まない。代入で消した列は値が変わるので)
+    lo: Vec<f64>,
+    up: Vec<f64>,
+    /// 大域的に正しい学んだ節 (打ち切り値に頼る節は、その解が暫定解になったときだけ)
+    cl: Vec<Vec<Lit>>,
+    /// 最初の求解の前処理の LCG の効率 (成果 / 手間)
+    eff: f64,
+}
+
+thread_local! {
+    static CARRY: RefCell<Option<Carry>> = const { RefCell::new(None) };
+    static PENDING: RefCell<Option<Carry>> = const { RefCell::new(None) };
+}
+
+/// `Z` (2026-12-07、利用者の提案): 再スタートの後の前処理でも前処理の LCG を回す (続きとして。compsplit の子・submip では回さない)
+pub(crate) fn restart_on() -> bool {
+    on() && has('Z')
+}
+
+/// `Z`: 前処理の後 (開始解を決めた後) に呼ぶ。前処理の後の問題 `p` で正しい学んだ節と効率を、再スタートの後の前処理のために置く
+/// (列の番号は前処理の間保たれる。前処理の終わりの段で新しく固定した列を含む節は外す)
+/// `main` は呼び手が決める (主の求解: submip・compsplit の子でない。前処理の区切りの `begin` の印はここでは外れている)
+pub(crate) fn stash_for_restart(p: &MipProblem, main: bool) {
+    if !(main && restart_on()) {
+        return;
+    }
+    let c = ST.with(|c| {
+        let g = c.borrow();
+        let s = g.as_ref()?;
+        if s.n != p.n || s.st.infeasible || (s.obj_dep && !SOL_OK.with(|f| f.get())) {
+            return None;
+        }
+        let newfix = |j: usize| s.lo.get(j).is_some_and(|&l| l < s.up[j]) && p.col_lo[j] >= p.col_up[j];
+        let mut seen: HashSet<u64> = HashSet::new();
+        let cl: Vec<Vec<Lit>> = s.valid.iter().filter(|c| c.iter().all(|&(j, _, _)| j < p.n && !newfix(j)) && seen.insert(key(c))).cloned().collect();
+        Some(Carry { n: p.n, lo: p.col_lo.clone(), up: p.col_up.clone(), cl, eff: s.st.gain / s.st.ticks.max(1.0) })
+    });
+    if env_str!("ENOMOTO_MIP_PRELCG_DIAG").is_some() {
+        eprintln!("MIP: PRELCG Z: stashed {:?} learned conflicts for a restart (columns {})", c.as_ref().map(|c| c.cl.len()), p.n);
+    }
+    CARRY.with(|x| *x.borrow_mut() = c);
+}
+
+/// `Z`: 再スタートの直前に呼ぶ (木の主のスレッド)。持ち込む節の境界を、再スタートの後の問題 `newp` (根の固定が入った境界) に置き直す。
+/// 根の固定は (打ち切り値の下で) 正しいので、節はそのまま正しい
+pub(crate) fn note_restart(newp: &MipProblem) {
+    CARRY.with(|c| {
+        if let Some(c) = c.borrow_mut().as_mut().filter(|c| c.n == newp.n) {
+            c.lo.clone_from(&newp.col_lo);
+            c.up.clone_from(&newp.col_up);
+        }
+    });
+}
+
 fn key(c: &[Lit]) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut l: Vec<(usize, bool, u64)> = c.iter().map(|&(j, u, v)| (j, u, v.to_bits())).collect();
@@ -482,10 +561,41 @@ pub(crate) fn round(prob: &mut MipProblem, verbose: bool) -> Round {
             len.min(other - s.nogain_spent)
         }
     };
+    // `V` (親の依頼 2026-12-07): 回の長さを効率で決める。前の回の LCG の効率 (成果 / 手間、成果は学んだ節・固定の Σ(1/2)^長さ) が、
+    // LCG 以外の前処理の効率 (前の回までの LCG の回の間に前処理が締めた境界・足した衝突の組を同じ物差しで数えた成果 / その手間の合計) を
+    // 上回ったときだけ、前の回の倍の長さで次の回を回す。上回らなければ回さない。lpprobe の最初の LP の後は条件が変わるので、前の回と
+    // 同じ長さで 1 回試し直す。最初の回の長さは今まで通り (それまでの前処理の手間)
+    if has('V') {
+        if let Some(s) = stx.as_mut().filter(|s| s.n == prob.n && s.lo.len() == prob.n) {
+            let tightened = (0..prob.n).filter(|&j| prob.col_lo[j] > s.lo[j] || prob.col_up[j] < s.up[j]).count();
+            let edges = prob.conflict_edges.len().saturating_sub(s.edges_len);
+            s.pre_gain += 0.5 * tightened as f64 + 0.25 * edges as f64;
+            s.pre_ticks += now - s.last_end;
+            s.edges_len = prob.conflict_edges.len();
+        }
+    }
+    let v_budget = |s: &State| -> f64 {
+        if s.v_retry {
+            return s.last_used;
+        }
+        let e_lcg = s.last_gain / s.last_used.max(1.0);
+        let e_pre = s.pre_gain / s.pre_ticks.max(1.0);
+        if s.last_gain > 0.0 && e_lcg > e_pre {
+            2.0 * s.last_used
+        } else {
+            0.0
+        }
+    };
     let budget = match &stx {
         None => now - t0,
+        Some(s) if has('V') && s.n == prob.n && !s.st.infeasible && !s.closed_opt && !s.eng.closed() && v_budget(s) > 0.0 => v_budget(s),
+        Some(_) if has('V') => {
+            let pend = stx.as_mut().map_or(0, |s| std::mem::take(&mut s.pending_rc));
+            ST.with(|s| *s.borrow_mut() = stx);
+            return if pend > 0 { Round::Changed } else { Round::Same };
+        }
         Some(s) if has('B') && s.n == prob.n && !s.st.infeasible && !s.closed_opt && !s.eng.closed() && b_budget(s) > 0.0 => b_budget(s),
-        Some(s) if !has('B') && s.n == prob.n && s.last_gain > 0.0 && !s.st.infeasible && !s.closed_opt && !s.eng.closed() => now - s.last_end,
+        Some(s) if !has('B') && s.n == prob.n && s.last_gain > 0.0 && s.restart_eff.is_none_or(|e| s.last_gain >= e * s.last_used) && !s.st.infeasible && !s.closed_opt && !s.eng.closed() => now - s.last_end,
         Some(_) => {
             // 回さない回でも、被約費用で締めた境界があれば前処理をかけ直す
             let pend = stx.as_mut().map_or(0, |s| std::mem::take(&mut s.pending_rc));
@@ -555,6 +665,12 @@ pub(crate) fn round(prob: &mut MipProblem, verbose: bool) -> Round {
                 long_keys: HashSet::new(),
                 e_arms: Vec::new(),
                 e_keys: HashSet::new(),
+                restart_eff: None,
+                last_used: 0.0,
+                pre_gain: 0.0,
+                pre_ticks: 0.0,
+                edges_len: 0,
+                v_retry: false,
                 sol: None,
                 feas_units: Vec::new(),
                 feas_equiv: Vec::new(),
@@ -573,6 +689,42 @@ pub(crate) fn round(prob: &mut MipProblem, verbose: bool) -> Round {
             }
         }
     };
+    // `Z`: 再スタートの後の最初の回: 前の求解の学んだ節を溜めに入れて続ける (成果には数えない)
+    let pend = PENDING.with(|p| p.borrow_mut().take());
+    if verbose && has('Z') {
+        if let Some(c) = pend.as_ref().filter(|c| c.n != prob.n) {
+            eprintln!("MIP: PRELCG Z: not carried (columns {} -> {})", c.n, prob.n);
+        }
+    }
+    if let Some(c) = pend.filter(|c| c.n == prob.n && s.st.rounds == 0) {
+        let newfix = |j: usize| c.lo[j] < c.up[j] && prob.col_lo[j] >= prob.col_up[j];
+        let kept: Vec<Vec<Lit>> = c.cl.into_iter().filter(|cl| cl.iter().all(|&(j, _, _)| j < prob.n && !newfix(j))).collect();
+        for cl in &kept {
+            match cl.len() {
+                1 => {
+                    s.units.insert((cl[0].0, cl[0].1, cl[0].2.to_bits()));
+                }
+                2 => match (lit01(prob, &cl[0]), lit01(prob, &cl[1])) {
+                    (Some(a), Some(b)) => {
+                        s.edges.insert((a.min(b), a.max(b)));
+                    }
+                    _ => {
+                        s.long_keys.insert(key(cl));
+                    }
+                },
+                _ => {
+                    s.long_keys.insert(key(cl));
+                }
+            }
+        }
+        if verbose {
+            eprintln!("MIP: PRELCG Z: after the restart: {} learned conflicts carried into the presolve LCG (efficiency of the first presolve LCG {:.3e})", kept.len(), c.eff);
+        }
+        s.valid.extend(kept.iter().cloned());
+        let v = s.valid.clone();
+        s.eng.reset_pool(prob, &v);
+        s.restart_eff = Some(c.eff);
+    }
     s.st.rounds += 1;
     SUM.with(|m| m.borrow_mut().1 += 1);
     // `F`: 前処理の一番前の生成元のうち、今の問題 (行・目的・境界・整数性) で成り立つものだけ使う
@@ -734,7 +886,7 @@ pub(crate) fn round(prob: &mut MipProblem, verbose: bool) -> Round {
                 obj_used.0 += out.conflicts;
                 obj_used.1 += out.learned.len() as u64;
                 for c in &out.learned {
-                    if s.long_keys.insert(key(c)) {
+                    if s.long_keys.insert(key(c)) && (s.restart_eff.is_none() || c.len() <= 2) {
                         gain += 0.5f64.powi(c.len() as i32);
                     }
                 }
@@ -828,6 +980,7 @@ pub(crate) fn round(prob: &mut MipProblem, verbose: bool) -> Round {
         }
         SUM.with(|m| m.borrow_mut().2 = format!("optimal@round{}", s.st.rounds));
         s.lo.clone_from(&prob.col_lo);
+        s.edges_len = prob.conflict_edges.len();
         s.up.clone_from(&prob.col_up);
         ST.with(|c| *c.borrow_mut() = Some(s));
         return Round::Changed;
@@ -856,7 +1009,7 @@ pub(crate) fn round(prob: &mut MipProblem, verbose: bool) -> Round {
             }
             k => {
                 s.st.learned[2] += 1;
-                if s.long_keys.insert(key(c)) {
+                if s.long_keys.insert(key(c)) && s.restart_eff.is_none() {
                     gain += 0.5f64.powi(k as i32);
                     gain_c += 0.5f64.powi(k as i32);
                     gain_long += 0.5f64.powi(k as i32);
@@ -1019,6 +1172,8 @@ pub(crate) fn round(prob: &mut MipProblem, verbose: bool) -> Round {
     s.last_gain = gain;
     let used = crate::ticks::total() - tr0;
     s.spent += used;
+    s.last_used = used;
+    s.v_retry = false;
     // `B`: 打ち切り値に頼る節の成果 (上の `gain` の始めの分) と境界・組・同値を縮約の成果とし、長い衝突だけの回は成果なしとする
     s.last_len = budget;
     // 倍の長さの回が前の回以上の成果を上げた (手間あたりの成果が前の回の半分を割らない) ときだけ、成果のある回として伸ばす
@@ -1032,6 +1187,7 @@ pub(crate) fn round(prob: &mut MipProblem, verbose: bool) -> Round {
     s.last_end = crate::ticks::total();
     s.st.per_round.push([budget, used, gain, (s.st.leaf_lp[0] - lp0.0) as f64, s.st.leaf_lp_secs - lp0.1]);
     s.lo.clone_from(&prob.col_lo);
+    s.edges_len = prob.conflict_edges.len();
     s.up.clone_from(&prob.col_up);
     if verbose {
         eprintln!(
@@ -1162,6 +1318,8 @@ pub(crate) fn after_first_lp(prob: &mut MipProblem, x: &[f64], rc: &[f64], z: f6
         }
         s.eng.set_phase(prob, x);
         s.st.lp_phase += 1;
+        // `V`: 前の回と同じ長さで 1 回試し直す
+        s.v_retry = has('V');
         // `E`: LP の有無・phase で条件が変わるので、手ごとの効率を引きずらず試し直す
         if has('E') {
             for a in s.e_arms.iter_mut() {
@@ -1319,6 +1477,7 @@ pub(crate) fn after_detect(mut prob: MipProblem, gens: &[Vec<usize>], main: bool
         }
         // 写し直しの基準の境界を今の問題にそろえる (持ち越しで今回の固定に触れる節を捨てないように)
         s.lo.clone_from(&prob.col_lo);
+        s.edges_len = prob.conflict_edges.len();
         s.up.clone_from(&prob.col_up);
         // この回で見つけた解は、前処理の後の開始解を決める所より後に出るので、ここで開始解にする (ほかに開始解がなく、今の問題で実行可能なときだけ)
         if let Some(x) = s.sol.as_ref().filter(|x| x.len() == n) {

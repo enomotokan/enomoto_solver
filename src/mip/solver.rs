@@ -11188,7 +11188,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         // 試作 `ENOMOTO_MIP_PRELCG` ([`super::prelcg`]): 前処理の中で回した探索役を持ち越す (主のスレッドの最初の求解だけ)。
         // 残した学んだ節は木の衝突の溜めにも入れる (LCG の節の印を付ける)
-        if super::prelcg::on() && !self.params.submip && self.pool_tid == 0 && self.params.restarts == 0 {
+        if super::prelcg::on() && !self.params.submip && self.pool_tid == 0 && (self.params.restarts == 0 || super::prelcg::restart_on()) {
             let p = self.p;
             let mut dom = self.dom.clone();
             dom.reset_to_root(p);
@@ -33699,6 +33699,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let f = format!("{f}_r{}.mps", self.params.restarts + 1);
             super::dump_mps(&newp, &f);
             eprintln!("MIP: restart: dumped the problem to {f} (offset {}, cutoff {}, incumbent {:?})", newp.offset, self.prune_limit().min(self.params.cutoff), self.incumbent.as_ref().map(|(z, _)| *z));
+        }
+        // 試作 `ENOMOTO_MIP_PRELCG` の `Z`: 再スタートの後の前処理に持ち込む節の境界を、再スタートの後の問題に置き直す
+        if super::prelcg::restart_on() && !self.params.submip && self.pool_tid == 0 {
+            super::prelcg::note_restart(&newp);
         }
         let remaining = self.secs_left();
         // `ENOMOTO_MIP_WORK_LIMIT`: この求解の手間を次の求解 (再スタートの後) に引き継ぐ

@@ -3357,7 +3357,7 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
     // 試作 `ENOMOTO_MIP_HYBRID` の `e` ([`sideflow`]): 前処理と並べて、元の問題で FJ + Local-MIP の副の流れを回す (1 スレッドは時分け)
     let side = (use_presolve && !params.submip && params.restarts == 0 && hybrid::has('e') && !compsplit::in_child()).then(|| sideflow::SideFlow::start(p, &params)).flatten();
     // 試作 `ENOMOTO_MIP_PRELCG` ([`prelcg`]): 主の求解の最初の前処理の間だけ有効にする
-    let _prelcg = prelcg::begin(use_presolve && !params.submip && params.restarts == 0 && !compsplit::in_child(), params.threads);
+    let _prelcg = prelcg::begin(use_presolve && !params.submip && (params.restarts == 0 || prelcg::restart_on()) && !compsplit::in_child(), params.threads, params.restarts);
     // 主の求解の終わりに前処理の LCG の集計を 1 行出す ([`prelcg::Summary`])
     let _prelcg_sum = prelcg::Summary(params.verbose && use_presolve && !params.submip && params.restarts == 0 && !compsplit::in_child());
     // 試作 `ENOMOTO_MIP_PRELCG` の `F` ([`prelcg::set_front_gens`]): 前処理の一番前で、元の問題の対称性を検出する (上限は前処理の終わりの検出と同じ)
@@ -3860,6 +3860,12 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
             if ok {
                 solver::START_SOL.with(|s| *s.borrow_mut() = Some(x));
             }
+        }
+    }
+    // 試作 `ENOMOTO_MIP_PRELCG` の `Z` ([`prelcg::stash_for_restart`]): 再スタートの後の前処理に持ち込む学んだ節を置く (列の置き換えがないときだけ)
+    if let Some(Presolved::Reduced { prob, .. }) = &presolved {
+        if hnf_subst_map.is_empty() {
+            prelcg::stash_for_restart(prob, use_presolve && !params.submip && (params.restarts == 0 || prelcg::restart_on()) && !compsplit::in_child());
         }
     }
     // 試作 `ENOMOTO_MIP_PRECHAIN` の `L` ([`prechain::take_presolve_solution`]): 前処理の中で知った最良の解 (1 スレッドの短い FJ の解など) を、
