@@ -41,6 +41,8 @@ use std::collections::HashSet;
 /// - `C`: (`F` と) 前処理の一番前の検出の列の色も、前処理の終わりの検出の初めの色に引き継ぐ (比べ用。群が小さくなりうる)
 /// - `B`: LCG の手間の勘定を前処理全体と切り離す (最初の取り分 1/2、成果があれば回の長さを倍に、成果のない間も倍にして試し続けるが、
 ///   成果のない回の合計は LCG 以外の手間を越えない)。前は「1 回の長さ = 前の回から前処理が使った手間」「成果 0 の回の後は回さない」
+///   lpprobe の最初の LP の後 (2 回目の段) は、1 回目の長さ・成果を引きずらず、その時点から後の LCG 以外の手間を元に同じ規則で
+///   試し直す (親の方針 2026-12-07: 時間は手間あたりの成果だけで配る。連続列の割合などの指標は使わない)。各回の行の終わりに `stage 1|2`
 /// - `H`: 持ち越した探索役の活動度・phase・再スタートの間隔を根の問題に合わせて作り直してから木で続ける (学んだ節は残す)
 /// - `S`: 持ち越した長さ 2 以上の節を木の衝突の溜めに選んで渡す (LCGPASS の形)。探索役の中でよく使われた・LBD の小さい節から並べ、
 ///   木の LCG の 1 回ごとに、その回に学んだ本数 (少なくとも 1) だけ、確率 (木で効いた + 1) / (渡した + 2) で渡す (長さの上限なし)。
@@ -140,6 +142,9 @@ struct State {
     last_len: f64,
     last_hard: bool,
     nogain_spent: f64,
+    /// `B`: lpprobe の最初の LP の後の段 (2 回目) に入ったときの「LCG 以外の手間」。2 回目はこれから後の LCG 以外の手間だけを
+    /// 勘定の元にし、1 回目の長さ・成果を引きずらない (LP の有無・phase・ウォームスタートで条件が変わるので改めて試す)
+    other0: Option<f64>,
     tried: Vec<bool>,
     units: HashSet<(usize, bool, u64)>,
     edges: HashSet<(u32, u32)>,
@@ -290,8 +295,13 @@ pub(crate) fn round(prob: &mut MipProblem, verbose: bool) -> Round {
     // 前の回に縮約の成果があれば 1 回の長さを倍にして伸ばす。成果のない間も、回すたびに長さを倍にして試し続ける (閉じる直前まで
     // 成果が見えない証明を取りこぼさない)。ただし成果のない回の手間の合計は、LCG 以外に使った手間を越えない
     let other = (now - t0) - stx.as_ref().map_or(0.0, |s| s.spent);
+    // 2 回目 (lpprobe の最初の LP の後) は、その時点から後の LCG 以外の手間を元に、最初の回と同じ規則で短く試し直す
     let b_budget = |s: &State| -> f64 {
-        let len = 2.0 * s.last_len.max(f64::MIN_POSITIVE);
+        let other = other - s.other0.unwrap_or(0.0);
+        if s.last_len <= 0.0 {
+            return other;
+        }
+        let len = 2.0 * s.last_len;
         if s.last_hard {
             len
         } else {
@@ -363,6 +373,7 @@ pub(crate) fn round(prob: &mut MipProblem, verbose: bool) -> Round {
                 last_len: 0.0,
                 last_hard: false,
                 nogain_spent: 0.0,
+                other0: None,
                 tried: vec![false; prob.n],
                 units: HashSet::new(),
                 edges: HashSet::new(),
@@ -791,7 +802,7 @@ pub(crate) fn round(prob: &mut MipProblem, verbose: bool) -> Round {
     s.up.clone_from(&prob.col_up);
     if verbose {
         eprintln!(
-            "MIP: PRELCG round {}: budget {:.3e} ticks (probing share {:.3}), used {:.3e} (probing {:.3e}, conflict learning {:.3e}); probing moves {} columns ({} units, {} pairs, {} equivalences), conflict learning {} conflicts in {iters} calls (learned {} units, {} pairs, {} longer); applied: bounds {} (0-1 fixed {}), new pairs {} (known to the row graph {known}), equivalence rows {}; gain {:.4} (probing {gain_p:.4}, conflict learning {gain_c:.4}){}",
+            "MIP: PRELCG round {}: budget {:.3e} ticks (probing share {:.3}), used {:.3e} (probing {:.3e}, conflict learning {:.3e}); probing moves {} columns ({} units, {} pairs, {} equivalences), conflict learning {} conflicts in {iters} calls (learned {} units, {} pairs, {} longer); applied: bounds {} (0-1 fixed {}), new pairs {} (known to the row graph {known}), equivalence rows {}; gain {:.4} (probing {gain_p:.4}, conflict learning {gain_c:.4}){}; stage {}",
             s.st.rounds,
             budget,
             share_p,
@@ -815,7 +826,8 @@ pub(crate) fn round(prob: &mut MipProblem, verbose: bool) -> Round {
                 (Some(x), true) => format!(", solution {:.10e} (searching below it)", prob.objective(x)),
                 (Some(x), false) => format!(", solution {:.10e}", prob.objective(x)),
                 _ => String::new(),
-            }
+            },
+            if s.st.lp_phase > 0 { 2 } else { 1 }
         );
     }
     // `L`: LCG の解を Local-MIP へ、打ち切り値に頼る締めを FJ の範囲へ
@@ -913,6 +925,13 @@ pub(crate) fn after_first_lp(prob: &mut MipProblem, x: &[f64], rc: &[f64], z: f6
         }
         s.eng.set_phase(prob, x);
         s.st.lp_phase += 1;
+        if has('B') && s.other0.is_none() {
+            let now = crate::ticks::total();
+            s.other0 = Some((now - T0.with(|t| t.get())) - s.spent);
+            s.last_len = 0.0;
+            s.last_hard = false;
+            s.nogain_spent = 0.0;
+        }
         // 解が狭い許容誤差でも実行可能なときだけ使う (許容誤差 1e-6 の内でだけ実行可能な点を打ち切り値にすると、その後の前処理が
         // より狭い許容誤差でその点を実行不能とみて、最適解を失いうる。Gzru の fuzz_tiny の種 1223 と同じ形)
         let Some(sol) = s.sol.as_ref().filter(|v| v.len() == prob.n && (has('R') || has('F')) && !has('r') && prob.is_feasible(v, 1e-9)) else { return 0 };
