@@ -1235,6 +1235,8 @@ impl Engine {
         let mut pool = std::mem::replace(&mut self.pool, LitConflictPool::new(0, 1));
         let mut spool = std::mem::replace(&mut self.spool, LitConflictPool::new(0, 1));
         let mut ipool = std::mem::replace(&mut self.ipool, LitConflictPool::new(0, 1));
+        // 試作 `ENOMOTO_MIP_CLSIMP`: 探索の手間を溜めに足す起点
+        let mut simp_s0 = t0;
         // 写した節のうち LCG の伝播・矛盾に一度でも使われた本数を数える (数えるためだけ)
         ipool.mark_img = true;
         let img_used0 = ipool.img_stats[1];
@@ -1844,9 +1846,11 @@ impl Engine {
                     prop_pos = base;
                     // 試作 `ENOMOTO_MIP_CLSIMP` の `r`: 再スタートで学んだ節を簡単にする (答え待ちの葉がある間は回さない)
                     if super::clause_simp::has('r') && !(leafq && issued > self.confirmed) {
+                        pool.simp_search += crate::ticks::total() - simp_s0;
                         if super::clause_simp::run(p, &mut d, &mut pool, logic.as_deref_mut(), base).is_some() {
                             prop_pos = 0;
                         }
+                        simp_s0 = crate::ticks::total();
                     }
                     if out.restarts >= prm.max_restarts {
                         out.end = End::Timeout;
@@ -2249,6 +2253,7 @@ impl Engine {
         out.conflicts -= c0;
         self.closed = out.end == End::Closed;
         self.d = Some(d);
+        pool.simp_search += crate::ticks::total() - simp_s0;
         self.pool = pool;
         self.spool = spool;
         out.sym[13] = ipool.img_stats[1] - img_used0;
