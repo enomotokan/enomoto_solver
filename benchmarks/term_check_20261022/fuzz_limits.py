@@ -2,7 +2,7 @@
 ENOMOTO_MIP_NODE_LIMIT などを環境変数で与えて走らせる。最適と報告したら HiGHS の最適値と一致すること、
 実行不能と報告したら HiGHS も実行不能であること、上限で終わったら下界 <= HiGHS の最適値 であることを確かめる。
 使い方: python fuzz_limits.py N [start]"""
-import sys, time
+import os, sys, time
 from pathlib import Path
 sys.argv_saved = sys.argv; sys.argv = [sys.argv[0], "0"]
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
@@ -20,7 +20,7 @@ def ours(lp):
         else:
             if l > -inf: M.add_constraint(e >= l)
             if u < inf: M.add_constraint(e <= u)
-    s = M.solve(mip_rel_gap=1e-9)
+    s = M.solve(mip_rel_gap=1e-9, threads=int(os.environ.get("ENOMOTO_MIP_THREADS", "0") or 0) or None)
     bb = getattr(s, "best_bound", None)
     if bb is None:
         try: bb = s.mip["best_bound"]
