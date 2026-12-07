@@ -13,7 +13,7 @@
 //! - 導出に使うのは、作り直す前の溜めの節と問題の行・論理の制約だけ (打ち切り値は使わない)。溜めの節が大域的に正しければ縮めた節も正しい。
 //!   溜めにノードの中だけの節 (確かめられない葉を外した節) や打ち切り値に頼る節があれば、縮めた節も同じ性質になる
 //!   (呼ぶ側がその性質に合わせて使う)。
-//! - 手数の配り方 (決め打ちの値・新しい閾値なし): 前の呼び出しから後の探索の手間を、予算 = 探索の手間 × e_簡 / (e_簡 + e_探) で配る。
+//! - 手数の配り方 (決め打ちの値・新しい閾値なし): 前の呼び出しから後の探索の手間 (溜めの持ち主の LCG が探索に使った手間。根の LP や木の手間は入れない。analysis/clsimp_20261207 の 5 節) を、予算 = 探索の手間 × e_簡 / (e_簡 + e_探) で配る。
 //!   成果はどちらも「その後の伝播・矛盾で節が使われた回数」(溜めの `uses`。境界を締めた回数と矛盾を出した回数、つまり刈れた量) で測る。
 //!   - e_簡 = 縮めた節・消した節を包摂した節 (手を入れた節) が、置き直してから使われた回数の増え分 / 簡単にした手間 (通算)。
 //!     増え分は、手を入れる前のその節の使われ方 (前の置き直しからの回数 / その間の探索の手間) を差し引いた分 (0 未満は 0)。
@@ -38,7 +38,7 @@ use super::conflict_pool::{Lit, LitConflictPool};
 use super::domain::Domain;
 use super::logic::LogicView;
 use super::problem::MipProblem;
-use std::cell::{Cell, RefCell};
+use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -65,12 +65,6 @@ fn diag_on() -> bool {
 }
 
 thread_local! {
-    /// このスレッドの通算: 簡単にした手間・成果、前の呼び出しの終わりの手間
-    static SIMP_TICKS: Cell<f64> = const { Cell::new(0.0) };
-    static SIMP_GAIN: Cell<f64> = const { Cell::new(0.0) };
-    static LAST_END: Cell<f64> = const { Cell::new(f64::NAN) };
-    /// 前の置き直しの記録 (成果を後から数える)
-    static TRACK: RefCell<Option<Track>> = const { RefCell::new(None) };
     /// 確かめのサブ MIP の中 (入れ子にしない)
     static IN_CHECK: Cell<bool> = const { Cell::new(false) };
 }
@@ -84,16 +78,20 @@ fn key(c: &[Lit]) -> Key {
     k
 }
 
-/// 置き直したときの記録
-struct Track {
+/// 溜めごとの記録 ([`LitConflictPool::simp_track`]。前処理の LCG と木の LCG の溜めを混ぜない)
+#[derive(Default)]
+pub(crate) struct Track {
     /// 手を入れた節 → 手を入れる前の使われ方 (探索の手間あたりの回数)
     touched: HashMap<Key, f64>,
     /// 置き直した溜めにあった節 (その後に学んだ節と分ける)
     known: HashSet<Key>,
-    /// 置き直した時の手間
-    t0: f64,
+    /// 置き直してからの探索の手間 (溜めの持ち主が数えた分の和)
+    span: f64,
     /// もう成果として足した増え分
     credited: f64,
+    /// 通算: 簡単にした手間・成果 (使われた回数の増え分)
+    simp_ticks: f64,
+    simp_gain: f64,
 }
 
 /// 診断の通算 (全部のスレッド): [呼び出し, 回した呼び出し, 消えた節, 縮んだ節, 縮んだ文字, 長さ 1 になった節, 長さ 2 になった節,
@@ -200,12 +198,11 @@ fn undo(p: &MipProblem, d: &mut Domain, mark: usize) {
 }
 
 /// この呼び出しの予算 (手間)。`search_ticks` は前の呼び出しから後の探索の手間、`e_s` は探索の効率 (使われた回数 / 手間)
-fn budget(search_ticks: f64, e_s: f64) -> f64 {
+fn budget(search_ticks: f64, e_s: f64, tr: &Track) -> f64 {
     if !(search_ticks > 0.0) {
         return 0.0;
     }
-    let (st, sg) = (SIMP_TICKS.with(|c| c.get()), SIMP_GAIN.with(|c| c.get()));
-    let e_c = if st > 0.0 { sg / st } else { e_s };
+    let e_c = if tr.simp_ticks > 0.0 { tr.simp_gain / tr.simp_ticks } else { e_s };
     if !(e_c > 0.0) {
         return 0.0;
     }
@@ -216,44 +213,35 @@ fn budget(search_ticks: f64, e_s: f64) -> f64 {
     search_ticks * e_c / (e_c + e_s)
 }
 
-/// 前の置き直しからの成果を数える: 手を入れた節の使われた回数の増え分のうちまだ足していない分を通算に足し、探索の効率
-/// (その後に学んだ節が使われた回数 / 置き直してからの手間) を返す。置き直していなければ、溜めの全部の節を学んだ節とする
-fn credit(meta: &[(Vec<Lit>, u32, u32)], now: f64, search_ticks: f64) -> f64 {
-    TRACK.with(|t| {
-        let mut t = t.borrow_mut();
-        let (span, mut g_search, mut g_simp) = match t.as_ref() {
-            Some(tr) => (now - tr.t0, 0.0, 0.0),
-            None => (search_ticks, 0.0, 0.0),
-        };
-        for (c, u, _) in meta {
-            let u = f64::from(*u);
-            match t.as_ref() {
-                Some(tr) => {
-                    let k = key(c);
-                    if let Some(&rate) = tr.touched.get(&k) {
-                        g_simp += (u - rate * span).max(0.0);
-                    } else if !tr.known.contains(&k) {
-                        g_search += u;
-                    }
-                }
-                None => g_search += u,
-            }
+/// 前の置き直しからの成果を数える: 手を入れた節の使われた回数の増え分のうちまだ足していない分を `tr` の通算に足し、探索の効率
+/// (その後に学んだ節が使われた回数 / 置き直してからの探索の手間) を返す。置き直していなければ (`known` が空)、溜めの全部の節を学んだ節とする
+fn credit(meta: &[(Vec<Lit>, u32, u32)], tr: &mut Track) -> f64 {
+    let (mut g_search, mut g_simp) = (0.0, 0.0);
+    for (c, u, _) in meta {
+        let u = f64::from(*u);
+        if tr.known.is_empty() {
+            g_search += u;
+            continue;
         }
-        if let Some(tr) = t.as_mut() {
-            let add = g_simp - tr.credited;
-            if add > 0.0 {
-                SIMP_GAIN.with(|c| c.set(c.get() + add));
-                DIAG[12].fetch_add(add as u64, Ordering::Relaxed);
-                tr.credited = g_simp;
-            }
+        let k = key(c);
+        if let Some(&rate) = tr.touched.get(&k) {
+            g_simp += (u - rate * tr.span).max(0.0);
+        } else if !tr.known.contains(&k) {
+            g_search += u;
         }
-        DIAG[13].fetch_add(g_search as u64, Ordering::Relaxed);
-        if span > 0.0 { g_search / span } else { 0.0 }
-    })
+    }
+    let add = g_simp - tr.credited;
+    if add > 0.0 {
+        tr.simp_gain += add;
+        DIAG[12].fetch_add(add as u64, Ordering::Relaxed);
+        tr.credited = g_simp;
+    }
+    DIAG[13].fetch_add(g_search as u64, Ordering::Relaxed);
+    if tr.span > 0.0 { g_search / tr.span } else { 0.0 }
 }
 
 /// 探索役の溜め `pool` を簡単にして置き直す。`d` は探索役の写しで、始め (`base`) まで戻してあること。
-/// 探索の手間は、このスレッドの前の呼び出しの終わりからの手間。成果の物差しは節が使われた回数 ([`credit`])。
+/// 探索の手間は、前の呼び出しから後に溜めの持ち主が足した手間 ([`LitConflictPool::simp_search`])。成果の物差しは節が使われた回数 ([`credit`])。
 /// 予算が 0 なら何もしない (`None`)。`d` は `base` に戻して返す (伝播は呼ぶ側が流し直す)
 pub(crate) fn run(p: &MipProblem, d: &mut Domain, pool: &mut LitConflictPool, mut logic: Option<&mut LogicView>, base: usize) -> Option<Out> {
     if IN_CHECK.with(|c| c.get()) {
@@ -261,15 +249,16 @@ pub(crate) fn run(p: &MipProblem, d: &mut Domain, pool: &mut LitConflictPool, mu
     }
     DIAG[0].fetch_add(1, Ordering::Relaxed);
     let now = crate::ticks::total();
-    let last = LAST_END.with(|c| c.get());
-    let search_ticks = if last.is_finite() { now - last } else { now };
+    let search_ticks = std::mem::take(&mut pool.simp_search);
+    let mut tr = pool.simp_track.take().map_or_else(Track::default, |b| *b);
+    tr.span += search_ticks;
     let meta = pool.live_meta();
-    let e_s = credit(&meta, now, search_ticks);
-    // 手を入れる前の使われ方を測る間 (前の置き直しから、またはこのスレッドの前の呼び出しから)
-    let span_before = TRACK.with(|t| t.borrow().as_ref().map(|tr| now - tr.t0)).unwrap_or(search_ticks);
-    let b = budget(search_ticks, e_s);
-    LAST_END.with(|c| c.set(now));
+    let e_s = credit(&meta, &mut tr);
+    // 手を入れる前の使われ方を測る間 (前の置き直しから)
+    let span_before = tr.span;
+    let b = budget(search_ticks, e_s, &tr);
     if !(b > 0.0) || !(has('s') || has('v')) {
+        pool.simp_track = Some(Box::new(tr));
         return None;
     }
     let t0 = now;
@@ -511,12 +500,12 @@ pub(crate) fn run(p: &MipProblem, d: &mut Domain, pool: &mut LitConflictPool, mu
         let rate = |u: u32| if span_before > 0.0 { f64::from(u) / span_before } else { 0.0 };
         let touched: HashMap<Key, f64> = cl.iter().enumerate().filter(|(i, c)| c.3 && (changed[*i] || subsumer[*i])).map(|(_, c)| (key(&c.0), rate(c.1))).collect();
         let known: HashSet<Key> = newc.iter().map(|c| key(&c.0)).collect();
-        TRACK.with(|t| *t.borrow_mut() = Some(Track { touched, known, t0: crate::ticks::total(), credited: 0.0 }));
+        tr = Track { touched, known, span: 0.0, credited: 0.0, ..tr };
     }
     out.ticks = crate::ticks::total() - t0;
     // 成果 (使われた回数の増え分) は後の呼び出しで足す ([`credit`])
-    SIMP_TICKS.with(|c| c.set(c.get() + out.ticks));
-    LAST_END.with(|c| c.set(crate::ticks::total()));
+    tr.simp_ticks += out.ticks;
+    pool.simp_track = Some(Box::new(tr));
     DIAG[2].fetch_add(out.removed as u64, Ordering::Relaxed);
     DIAG[3].fetch_add(out.shrunk as u64, Ordering::Relaxed);
     DIAG[4].fetch_add(out.shrunk_lits as u64, Ordering::Relaxed);

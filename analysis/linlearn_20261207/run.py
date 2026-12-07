@@ -1,5 +1,5 @@
 """試作 `ENOMOTO_MIP_LINLEARN` の計測 (HEAD5 の依頼、2026-12-07): python analysis/linlearn_20261207/run.py <スレッド数> [種...] [-- 腕...]
-9 問 × 腕 (既定・既定+学び・PRELCG=A・A+学び・A+学び (目的の行からも)) を、上限 300 秒で順に解く。
+9 問 × 腕 (既定・既定+学び・PRELCG=A・A+学び・A+学び (目的の行からも)。段 2 の腕は ARMS の def_c・A_c・A_cn) を、上限 300 秒で順に解く。
 → res.jsonl に 1 行ずつ足す (途中から再開できる)。標準エラーの `LINLEARN:` の行を足し合わせて数えに入れる。"""
 import json, os, re, subprocess, sys
 from pathlib import Path
@@ -11,10 +11,14 @@ ARMS = {
     "A": {"ENOMOTO_MIP_PRELCG": "A"},
     "A_ll": {"ENOMOTO_MIP_PRELCG": "A", "ENOMOTO_MIP_LINLEARN": "1"},
     "A_llo": {"ENOMOTO_MIP_PRELCG": "A", "ENOMOTO_MIP_LINLEARN": "1o"},
+    # 段 2 (衝突を線形の制約のままでも解析する。c: 足した後に c-MIR、成果で溜めに入れる。n: 足した後の c-MIR なし)
+    "def_c": {"ENOMOTO_MIP_LINLEARN": "1c"},
+    "A_c": {"ENOMOTO_MIP_PRELCG": "A", "ENOMOTO_MIP_LINLEARN": "1c"},
+    "A_cn": {"ENOMOTO_MIP_PRELCG": "A", "ENOMOTO_MIP_LINLEARN": "1cn"},
 }
 TL = 300
 args = sys.argv[1:]
-arms = list(ARMS)
+arms = ["def", "def_ll", "A", "A_ll", "A_llo"]  # 段 1 の腕 (段 2 の腕は `-- def_c A_c A_cn` で選ぶ)
 if "--" in args:
     i = args.index("--"); arms = args[i + 1:]; args = args[:i]
 threads = int(args[0]); seeds = [int(s) for s in args[1:]] or [1, 2]
@@ -40,6 +44,15 @@ for prob in PROBS:
                     nums = [int(x) for x in re.findall(r"-?\d+", line)]
                     for k, v in zip(KEYS, nums): ll[k] += v
             ll["engines"] = nl
+            # 段 2 の数え (`LINLEARN2:` の行の、名前と数の組を足し合わせる)
+            l2 = {}
+            for line in pr.stderr.splitlines():
+                if line.startswith("LINLEARN2: "):
+                    t = line.split()[1:]
+                    for k, v in zip(t[0::2], t[1::2]):
+                        l2[k] = l2.get(k, 0) + int(v)
+            if l2:
+                ll["s2"] = l2
             with open(OUT, "a") as f:
                 f.write(json.dumps({"prob": prob, "arm": arm, "threads": threads, "seed": seed, "env": ARMS[arm], "result": res, "linlearn": ll, "commit": commit}) + "\n")
             print(prob, arm, threads, seed, res.get("status"), res.get("time"), res.get("nodes"), ll["tried"], ll["learned"], ll["conflicts"], ll["tightened"], flush=True)

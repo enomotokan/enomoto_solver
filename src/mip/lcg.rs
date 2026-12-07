@@ -1235,6 +1235,8 @@ impl Engine {
         let mut pool = std::mem::replace(&mut self.pool, LitConflictPool::new(0, 1));
         let mut spool = std::mem::replace(&mut self.spool, LitConflictPool::new(0, 1));
         let mut ipool = std::mem::replace(&mut self.ipool, LitConflictPool::new(0, 1));
+        // 試作 `ENOMOTO_MIP_CLSIMP`: 探索の手間を溜めに足す起点
+        let mut simp_s0 = t0;
         // 写した節のうち LCG の伝播・矛盾に一度でも使われた本数を数える (数えるためだけ)
         ipool.mark_img = true;
         let img_used0 = ipool.img_stats[1];
@@ -1276,6 +1278,8 @@ impl Engine {
         // 試作 `ENOMOTO_MIP_LINLEARN` ([`super::linlearn`]): 葉の証明の行 (`o` なら目的の行の矛盾も) を c-MIR で強めて学び、伝播に使う
         let lin_on = super::linlearn::on();
         let lin_obj = super::linlearn::obj_on();
+        // 段 2 (`c`): 衝突を線形の制約のままでも解析する
+        let lin_conf = super::linlearn::conf_on();
         let mut lin = std::mem::take(&mut self.lin);
         let mut under = Under::Budget;
         // 仮定つきの呼び出しの前後は写しの始めから (前の仮定の決定を残さない)
@@ -1404,6 +1408,7 @@ impl Engine {
                 }
                 // 試作 `ENOMOTO_MIP_LINLEARN`: 学んだ線形の行 (境界の変わった列を含むものと新しいもの。整理の後と始めに戻した後は全部) で締める。
                 // 理由は表の行 (係数, 右辺) にする (受け取った行と同じ形。説明の持ち上げもそのまま使える)。破れていれば、その行から解析する
+                let tlin = lin_conf.then(std::time::Instant::now);
                 if lin_on && lin.len() > 0 {
                     let idx: Vec<u32> = if std::mem::take(&mut lin.all) {
                         lin.fresh.clear();
@@ -1452,12 +1457,20 @@ impl Engine {
                         }
                     }
                 }
+                if let Some(t) = tlin {
+                    lin.us[1] += t.elapsed().as_micros() as u64;
+                }
+                let tcl = lin_conf.then(std::time::Instant::now);
                 let tl = &mut table;
                 let mut tagger = |c: &[Lit], dd: &mut Domain| {
                     tl.push(encode(c));
                     dd.set_cut_tag(TAG_OFF + tl.len() - 1);
                 };
-                if pool.propagate_tag(p, &mut d, prop_pos.min(s0), Some(&mut tagger)).is_err() {
+                let pres = pool.propagate_tag(p, &mut d, prop_pos.min(s0), Some(&mut tagger));
+                if let Some(t) = tcl {
+                    lin.us[2] += t.elapsed().as_micros() as u64;
+                }
+                if pres.is_err() {
                     d.set_external(false);
                     break 'prop Some(match pool.last_conflict.take() {
                         Some(c) if !d.infeasible => Start::Lits(c),
@@ -1603,6 +1616,21 @@ impl Engine {
                 let ta = std::time::Instant::now();
                 let confs = d.analyze_multi_bumps(p, start, prm.max_len, false, Some(&mut bumps), Some(&lookup));
                 out.sym[9] += ta.elapsed().as_micros() as u64;
+                // 試作 `ENOMOTO_MIP_LINLEARN` の段 2 (`c`): 同じ衝突を線形の制約のままでも解析する (大域的に正しい節だけの溜めのとき。
+                // 約束 (対称性) の行は遡らない)。溜めに入れるかは、節を決めた後に成果で決める
+                let lin_res = if lin_conf && !tainted && st_kind == 0 {
+                    lin.us[3] += ta.elapsed().as_micros() as u64;
+                    let llook = |r: i32| -> Option<(Vec<(usize, f64)>, f64)> {
+                        if r == OBJ_REASON {
+                            return obj_lim.is_finite().then(|| (prm.obj.to_vec(), obj_lim));
+                        }
+                        let row = super::domain::cut_reason_id(r).and_then(|i| i.checked_sub(TAG_OFF)).and_then(|i| table.get(i))?;
+                        (!is_sym_row(row.1)).then(|| row.clone())
+                    };
+                    lin.analyze(p, &d, &start, &llook, prm.max_len, (prm.obj, obj_lim))
+                } else {
+                    None
+                };
                 // 二本立て: 約束に頼った (印付きの) 節なら、木に渡す側の解析をもう 1 回 (約束の行は葉、対の節があればそれでさかのぼる)。
                 // 約束の矛盾そのものが始点なら、大域的に正しい節は作れないので行わない
                 let weak: Option<Vec<Lit>> = if sym.as_deref().is_some_and(|s| s.dual) && sym_used.get() && !matches!(st_kind, 1) {
@@ -1646,6 +1674,10 @@ impl Engine {
                         (c, false)
                     }
                 };
+                if let Some((lc, lr, lbd)) = lin_res {
+                    let prod = pool.stats[0][1] + pool.stats[0][2];
+                    lin.offer(p, lc, lr, lbd, learned.len(), prod);
+                }
                 // 後戻りの段: 節の文字の段 (今の記録で、その文字を成り立たせた変更の決定の段、1 から)。最も高い段の文字が 1 つ (UIP) なら
                 // 2 番目に高い段まで戻し (その文字が成り立たなくなり、否定を課せる)、2 つ以上 (解析が UIP まで行き着かなかった) なら最も高い段を
                 // 丸ごと外す (否定は課さない)。写しの始めより前には戻さない
@@ -1814,9 +1846,11 @@ impl Engine {
                     prop_pos = base;
                     // 試作 `ENOMOTO_MIP_CLSIMP` の `r`: 再スタートで学んだ節を簡単にする (答え待ちの葉がある間は回さない)
                     if super::clause_simp::has('r') && !(leafq && issued > self.confirmed) {
+                        pool.simp_search += crate::ticks::total() - simp_s0;
                         if super::clause_simp::run(p, &mut d, &mut pool, logic.as_deref_mut(), base).is_some() {
                             prop_pos = 0;
                         }
+                        simp_s0 = crate::ticks::total();
                     }
                     if out.restarts >= prm.max_restarts {
                         out.end = End::Timeout;
@@ -2219,6 +2253,7 @@ impl Engine {
         out.conflicts -= c0;
         self.closed = out.end == End::Closed;
         self.d = Some(d);
+        pool.simp_search += crate::ticks::total() - simp_s0;
         self.pool = pool;
         self.spool = spool;
         out.sym[13] = ipool.img_stats[1] - img_used0;

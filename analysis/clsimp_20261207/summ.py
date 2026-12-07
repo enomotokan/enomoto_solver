@@ -1,4 +1,4 @@
-"""集計: python analysis/clsimp_20261207/summ.py [res_s0.jsonl] → 標準出力。
+"""集計: python analysis/clsimp_20261207/summ.py [res_s0.jsonl ...] → 標準出力 (複数のファイルは後のものが同じ組を上書きする)。
 - 問題 × スレッド数ごとに、4 腕 (def・cls・pa・pacls) の時間 (種 1・2、解けなければ 300 秒) を並べる。
 - 比: cls/def・pa/def・pacls/pa (種ごとの比の幾何平均)。
 - CLSIMP の数 (removed・shrunk・shrunk_lits・units・pairs・vivified・ssr・ticks・calls) と check_fail。
@@ -8,9 +8,9 @@ import json, math, sys
 from collections import defaultdict
 from pathlib import Path
 D = Path(__file__).resolve().parent
-f = Path(sys.argv[1]) if len(sys.argv) > 1 else D / "res_s0.jsonl"
+FS = [Path(a) for a in sys.argv[1:]] or [D / "res_s0.jsonl"]
 R = {}
-for ln in f.read_text().splitlines():
+for ln in (x for f in FS for x in f.read_text().splitlines()):
     if not ln.strip():
         continue
     r = json.loads(ln)

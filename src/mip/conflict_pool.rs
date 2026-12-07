@@ -180,6 +180,10 @@ pub fn clause_key(lits: &[Lit]) -> u64 {
 }
 
 pub struct LitConflictPool {
+    /// 試作 `ENOMOTO_MIP_CLSIMP` ([`super::clause_simp`]): 前に簡単にしてから、この溜めの持ち主が探索に使った手間 (持ち主が足す)と、
+    /// 前に置き直したときの記録 (成果を後から数える)
+    pub(crate) simp_search: f64,
+    pub(crate) simp_track: Option<Box<super::clause_simp::Track>>,
     /// 診断 `ENOMOTO_MIP_LCGWASTE`: 枠が埋まって古い衝突を上書きした数
     pub overwritten: u64,
     /// 試作 `ENOMOTO_MIP_TPOOL` ([`tpool`]): 部分に分けて持つか、枠ごとの部分 (0 = 木の節、1 = LCG の節)、部分ごとの生きた数の見積もり
@@ -353,6 +357,8 @@ impl LitConflictPool {
             node_stats: [0; 2],
             img_stats: [0; 2],
             uses: Vec::new(),
+            simp_search: 0.0,
+            simp_track: None,
             last_conflict: None,
             flat_j: Vec::new(),
             flat_v: Vec::new(),
