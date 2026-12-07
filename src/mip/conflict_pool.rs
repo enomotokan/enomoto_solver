@@ -153,6 +153,15 @@ pub fn tpool_s() -> bool {
     *V.get_or_init(|| tpool() && env_str!("ENOMOTO_MIP_TPOOL").is_some_and(|v| !v.contains('u') && !v.contains('o') && !v.contains('l')))
 }
 
+/// 試作 `ENOMOTO_MIP_FIXSORT` (既定は切、analysis/tpool_20261207): 衝突の節で締めを課す順の文字
+/// - `s`: 列の索引の伝播 (既定) でも、同じ (列, 側) の締めを強い方から課す (`TPOOL` の `s` と同じ順)。不動点は変わらず、理由と締めの回数だけが変わる
+/// - `g`: 診断。`s` の並べ替えのうち「強い方から」だけを取る (同じ (列, 側) の組を最初に現れた位置に置き、組の中を強い方から。ほかの順は今のまま)
+/// - `b`: 同じ (列, 側, 値) の締めが並んだら LBD の小さい節を理由にする (見張りの伝播の `s` にも効く)。既定の道でも木の節の LBD を数える
+pub fn fixsort(c: char) -> bool {
+    static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    V.get_or_init(|| env_str!("ENOMOTO_MIP_FIXSORT").map(|v| if v == "1" { "s".to_string() } else { v.to_string() }).unwrap_or_default()).contains(c)
+}
+
 pub fn tpool() -> bool {
     static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *V.get_or_init(|| env_str!("ENOMOTO_MIP_TPOOL").is_some_and(|v| !matches!(v, "" | "0" | "off")))
@@ -572,7 +581,7 @@ impl LitConflictPool {
         if pl.len() != c.len() {
             return;
         }
-        if self.lbdmode {
+        if self.lbdmode || fixsort('b') {
             let mut lv: Vec<u32> = pl.iter().map(|&(_, l)| l).filter(|&l| l > 0).collect();
             lv.sort_unstable();
             lv.dedup();
@@ -1029,6 +1038,11 @@ impl LitConflictPool {
     /// 試作 `ENOMOTO_MIP_LCG1` の `w`: [`Self::propagate_inner`] と同じ働きを 2 watched literal で行う。変わった (列, 側) を見張る衝突だけを
     /// 見て、見張りの文字が成り立てば成り立たない別の文字に見張りを移す。移せなければ、もう一方の見張りが成り立てば矛盾、成り立たなければその
     /// 否定を課す。年齢は見張りを移した (使われなかった) ときに足す。締め付け・矛盾の後の扱い (統計・共有・行の伝播) は同じ
+    /// `ENOMOTO_MIP_FIXSORT` の `b`: 締めの順で同じ (列, 側, 値) の節を並べる鍵 (LBD、切なら 0 で枠の番号の順のまま)
+    fn lbd_key(&self, s: usize) -> u32 {
+        if fixsort('b') { self.lbd.get(s).copied().unwrap_or(0) } else { 0 }
+    }
+
     fn propagate_watch(&mut self, p: &MipProblem, dom: &mut Domain, start: usize, mut tagger: Option<&mut dyn FnMut(&[Lit], &mut Domain)>) -> Result<usize, ()> {
         self.last_conflict = None;
         let mut pos = start;
@@ -1133,7 +1147,7 @@ impl LitConflictPool {
                     ord.sort_by(|&a, &b| {
                         let (ka, ua, va, _, sa) = fixes[a];
                         let (kb, ub, vb, _, sb) = fixes[b];
-                        (ka, ua).cmp(&(kb, ub)).then(if ua { va.total_cmp(&vb) } else { vb.total_cmp(&va) }).then(sa.cmp(&sb))
+                        (ka, ua).cmp(&(kb, ub)).then(if ua { va.total_cmp(&vb) } else { vb.total_cmp(&va) }).then(self.lbd_key(sa).cmp(&self.lbd_key(sb))).then(sa.cmp(&sb))
                     });
                 } else if tpool_l() {
                     ord.sort_by_key(|&i| (self.slots[fixes[i].4].as_ref().map_or(0, |c| c.len()), fixes[i].4));
@@ -1339,6 +1353,32 @@ impl LitConflictPool {
             }
             if fixes.is_empty() {
                 break;
+            }
+            // 試作 `ENOMOTO_MIP_FIXSORT` の `s`・`b`: 同じ (列, 側) の締めは強い方から、同じ値なら (`b` で) LBD の小さい節から。
+            // `s` なしの `b` は、同じ (列, 側, 値) の組の中だけを並べ替える (組は最初に現れた位置に置き、ほかの順は今のまま)
+            if fixsort('s') || fixsort('b') || fixsort('g') {
+                let mut ord: Vec<usize> = (0..fixes.len()).collect();
+                if fixsort('s') {
+                    ord.sort_by(|&a, &b| {
+                        let (ka, ua, va, _, sa) = fixes[a];
+                        let (kb, ub, vb, _, sb) = fixes[b];
+                        (ka, ua).cmp(&(kb, ub)).then(if ua { va.total_cmp(&vb) } else { vb.total_cmp(&va) }).then(self.lbd_key(sa).cmp(&self.lbd_key(sb))).then(a.cmp(&b))
+                    });
+                } else if fixsort('g') {
+                    let mut first: std::collections::HashMap<(usize, bool), usize> = std::collections::HashMap::new();
+                    let grp: Vec<usize> = (0..fixes.len()).map(|i| *first.entry((fixes[i].0, fixes[i].1)).or_insert(i)).collect();
+                    ord.sort_by(|&a, &b| {
+                        let (_, ua, va, _, sa) = fixes[a];
+                        let (_, _, vb, _, sb) = fixes[b];
+                        grp[a].cmp(&grp[b]).then(if ua { va.total_cmp(&vb) } else { vb.total_cmp(&va) }).then(self.lbd_key(sa).cmp(&self.lbd_key(sb))).then(a.cmp(&b))
+                    });
+                } else {
+                    let mut first: std::collections::HashMap<(usize, bool, u64), usize> = std::collections::HashMap::new();
+                    let grp: Vec<usize> = (0..fixes.len()).map(|i| *first.entry((fixes[i].0, fixes[i].1, fixes[i].2.to_bits())).or_insert(i)).collect();
+                    ord.sort_by_key(|&i| (grp[i], self.lbd_key(fixes[i].4), i));
+                }
+                fixes = ord.iter().map(|&i| fixes[i]).collect();
+                fix_age = ord.iter().map(|&i| fix_age[i]).collect();
             }
             dom.set_external_tag(5);
             for (i, (k, upper, v, org, s)) in fixes.into_iter().enumerate() {
