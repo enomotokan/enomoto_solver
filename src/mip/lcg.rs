@@ -702,6 +702,11 @@ impl Engine {
     }
 
     /// 試作 `ENOMOTO_MIP_PRELCG`: 生きている学んだ節 (衝突) の写し
+    /// 学んだ節の順位 ([`LitConflictPool::live_ranked`]、節の鍵 → 順位)
+    pub fn clause_ranks(&self) -> Vec<(Vec<Lit>, f64)> {
+        self.pool.live_ranked().into_iter().map(|(c, r)| (c.clone(), r)).collect()
+    }
+
     pub fn live_clauses(&self) -> Vec<Vec<Lit>> {
         self.pool.live().cloned().collect()
     }
@@ -1086,6 +1091,20 @@ impl Engine {
     /// 列ごとの活動度 (VSIDS、決定の順に使う値。試作 `LCGNODE` の診断が読む)
     pub fn activity(&self) -> &[f64] {
         &self.act
+    }
+
+    /// 決定の順の状態 (活動度・決定の山・増分) と再スタートの間隔を作り直し、phase を `phase` にする。学んだ節・打ち切り値・閉じたかは残す
+    /// (試作 `ENOMOTO_MIP_PRELCG` の `H`: 前処理で回した探索役を、根の問題に合わせてから木で続ける)
+    pub fn reset_heuristics(&mut self, p: &MipProblem, phase: Vec<f64>) {
+        self.to_base(p);
+        self.act = vec![0.0; p.n];
+        self.heap = VarHeap::new(p, &self.act);
+        self.inc = 1.0;
+        self.restart_i = 1;
+        self.next_restart = self.conflicts + 100 * luby(1);
+        if phase.len() == p.n {
+            self.phase = phase;
+        }
     }
 
     pub fn set_phase(&mut self, p: &MipProblem, x: &[f64]) {

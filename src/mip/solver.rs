@@ -1540,6 +1540,9 @@ pub(super) struct Solver<'a, L: MipLp> {
     /// 試作 `LCGFJ` の `f`: 残りを探した回数 (種をずらす)
     lcgfj_n: u64,
     lcgpass_stats: [u64; 2],
+    /// 試作 `ENOMOTO_MIP_PRELCG` の `S`: 木の衝突の溜めに選んで渡す、前処理の LCG の節の待ち行列 (渡す順) と [渡した, 渡さなかった]
+    prelcg_queue: std::collections::VecDeque<Vec<super::conflict_pool::Lit>>,
+    prelcg_pass: [u64; 2],
     hy_core_off: bool,
     hy_lcg_z: Option<f64>,
     /// 前回の LCG の腕の 1 回の終わりの、LCG の節が木で効いた回数 ([`Solver::lcg_tree_uses`]) と、その 1 回が外れで当たりに直せるか
@@ -8201,6 +8204,8 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         lcgpass_ctr: 0,
         lcgfj_n: 0,
         lcgpass_stats: [0; 2],
+        prelcg_queue: std::collections::VecDeque::new(),
+        prelcg_pass: [0; 2],
         hy_core_off: false,
         hy_lcg_z: None,
         hy_lcg_use: 0,
@@ -11150,6 +11155,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         self.lcgpass_stats[1] += skipped as u64;
         self.lit_conflicts.mark_lcg = false;
         self.lit_conflicts.mark_img = false;
+        self.prelcg_pass_some(out.learned.len().max(1));
         if self.params.verbose && (self.pool_tid == 0 || out.end == super::lcg::End::Closed) && (env_str!("ENOMOTO_MIP_LCG2").is_some() || super::hybrid::has('g') || out.end == super::lcg::End::Closed) {
             eprintln!(
                 "MIP: LCG: {:?} after {:.2}s (budget {:.2e} ticks): conflicts {} decisions {} restarts {} solutions {} unknown leaves {} proof leaves {} local clauses {}+{}, learned {} (added {}, skipped {skipped}, pass p {pass_p:?}, used {} of {} passed), incumbent {:?}, longest step {:.3}s",
@@ -11189,13 +11195,26 @@ impl<'a, L: MipLp> Solver<'a, L> {
             if dom.propagate(p) {
                 if let Some((eng, cl)) = super::prelcg::take_for_solver(p, &dom, self.params.verbose) {
                     self.hy_lcg = eng;
+                    // `H`: 活動度・phase・再スタートの間隔を根の問題に合わせて作り直す (学んだ節は残す)
+                    if super::prelcg::has('H') {
+                        let phase = self.lcg_phase();
+                        if let Some(e) = self.hy_lcg.as_mut() {
+                            e.reset_heuristics(p, phase);
+                        }
+                    }
                     // `t`: 木の衝突の溜めには入れない (探索役の中だけで使う)。既定は長さ 1 の節だけ (木が大域的な境界に直す)、`T` なら全部
                     if !super::prelcg::has('t') {
                         self.lit_conflicts.mark_lcg = true;
+                        self.lit_conflicts.mark_carry = true;
                         for c in cl.iter().filter(|c| c.len() == 1 || super::prelcg::has('T')) {
                             self.add_lit_conflict(c);
                         }
+                        // `S`: 長さ 2 以上の節は待ち行列に置き、木の LCG の回ごとに選んで渡す ([`Self::prelcg_pass_some`])
+                        if super::prelcg::has('S') && !super::prelcg::has('T') {
+                            self.prelcg_queue = cl.iter().filter(|c| c.len() > 1).cloned().collect();
+                        }
                         self.lit_conflicts.mark_lcg = false;
+                        self.lit_conflicts.mark_carry = false;
                     }
                     if self.hy_lcg.is_none() {
                         // 探索役を持ち越さないときは、新しく作った探索役に節を入れる
@@ -11228,6 +11247,34 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
         }
         self.hy_lcg.is_some()
+    }
+
+    /// 試作 `ENOMOTO_MIP_PRELCG` の `S`: 前処理の LCG の節の待ち行列から先頭 `k` 本を、確率 (木で効いた + 1) / (渡した + 2) で木の衝突の溜めに渡す
+    /// (LCGPASS と同じ形。効いた・渡した数は前処理の節だけで数える (持ち越しの印 `mark_carry`)。乱数は木の種と通し番号から)
+    fn prelcg_pass_some(&mut self, k: usize) {
+        if self.prelcg_queue.is_empty() {
+            return;
+        }
+        self.lit_conflicts.mark_lcg = true;
+        self.lit_conflicts.mark_carry = true;
+        for _ in 0..k {
+            let Some(c) = self.prelcg_queue.pop_front() else { break };
+            let cs = self.lit_conflicts.carry_stats;
+            let pp = (cs[1] as f64 + 1.0) / (cs[0] as f64 + 2.0);
+            self.lcgpass_ctr = self.lcgpass_ctr.wrapping_add(1);
+            let mut z = (self.rng ^ 0x5DEE_CE66_D1CE_5EED).wrapping_add(self.lcgpass_ctr.wrapping_mul(0x9E37_79B9_7F4A_7C15));
+            z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+            z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+            z ^= z >> 31;
+            if ((z >> 11) as f64 / (1u64 << 53) as f64) >= pp || !c.iter().all(|&(j, _, _)| j < self.p.n) {
+                self.prelcg_pass[1] += 1;
+                continue;
+            }
+            self.add_lit_conflict(&c);
+            self.prelcg_pass[0] += 1;
+        }
+        self.lit_conflicts.mark_lcg = false;
+        self.lit_conflicts.mark_carry = false;
     }
 
     /// 根の定義域から LCG の探索役を作る (根の定義域が伝播で矛盾すれば `None`)
@@ -38378,6 +38425,14 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 "MIP: LCGBANK leaves: infeasible {} objlim {}; this thread infeasible {} with objective reasoning used {} / failed by it {}",
                 self.pc.infeasible_leaves, self.pc.objlim_leaves, self.hy_inf_local, self.hy_inf_obj_loose, self.hy_inf_obj_strict
             );
+            if super::prelcg::on() && self.pool_tid == 0 && !self.params.submip {
+                // 試作 `ENOMOTO_MIP_PRELCG`: 前処理の LCG の節を木に渡した数と、木で効いた数 (`S` の待ち行列と、持ち越しの印で数える)
+                let cs = self.lit_conflicts.carry_stats;
+                eprintln!(
+                    "MIP: PRELCG tree: clauses passed {} skipped {} left in the queue {}; with the carry mark in the tree pool: added {} used {}",
+                    self.prelcg_pass[0], self.prelcg_pass[1], self.prelcg_queue.len(), cs[0], cs[1]
+                );
+            }
             if super::hybrid::lcglite('*') {
                 // 試作 `LCGLITE`: 呼んだ・当たった・刈った (LP を省いた)・解・汚れの回、LCG の秒と手間、渡した節と木で効いた節
                 let l = &self.ll;

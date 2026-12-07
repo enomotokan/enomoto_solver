@@ -39,6 +39,20 @@ use std::collections::HashSet;
 ///   (軌道で閉じているので、前処理の終わりの検出を崩さない)。生成元が 1 本も成り立たなくなったら、広げずに返すのもやめる
 ///   前処理の終わりの検出には、その生成元を引き継ぐ ([`front_seed`]。今の問題で確かめ直して通ったものを群の最初に入れる)
 /// - `C`: (`F` と) 前処理の一番前の検出の列の色も、前処理の終わりの検出の初めの色に引き継ぐ (比べ用。群が小さくなりうる)
+/// - `B`: LCG の手間の勘定を前処理全体と切り離す (最初の取り分 1/2、成果が前の回以上なら回の長さを倍に (手間あたりの成果が半分を割らない間)、成果のない間も倍にして試し続けるが、
+///   成果のない回の合計は LCG 以外の手間を越えない)。前は「1 回の長さ = 前の回から前処理が使った手間」「成果 0 の回の後は回さない」
+///   lpprobe の最初の LP の後 (2 回目の段) は、1 回目の長さ・成果を引きずらず、その時点から後の LCG 以外の手間を元に同じ規則で
+///   試し直す (親の方針 2026-12-07: 時間は手間あたりの成果だけで配る。連続列の割合などの指標は使わない)。各回の行の終わりに `stage 1|2`
+/// - `H`: 持ち越した探索役の活動度・phase・再スタートの間隔を根の問題に合わせて作り直してから木で続ける (学んだ節は残す)
+/// - `S`: 持ち越した長さ 2 以上の節を木の衝突の溜めに選んで渡す (LCGPASS の形)。探索役の中でよく使われた・LBD の小さい節から並べ、
+///   木の LCG の 1 回ごとに、その回に学んだ本数 (少なくとも 1) だけ、確率 (木で効いた + 1) / (渡した + 2) で渡す (長さの上限なし)。
+///   長さ 1 の節はいつも渡す。探索役の中には全部残す
+/// - `K`: (`A` と) 2 本以上のスレッドでも探索役を持ち越す (`A` の `k` を外す)
+/// - `A`: まとめた形 (親の依頼、2026-12-06)。`F`・`q` (2026-12-07、葉の LP を回の残りの手間で止める直しの後) を含み、主の求解のスレッドが 2 本以上なら `k` も含む
+///   (`K` で外す。4T の比べで `KH` (持ち越して作り直す) は `k` より遅かった。analysis/prelcg_20261206 の 10 節)。
+///   `B` は含めない (1T の bnatt500・mzzv42z・chromaticindex1024-7 で遅くなった。`AB` で並べる)。
+///   PRECHAIN の `L` (`ENOMOTO_MIP_PRECHAIN=ebL` と同じ。FJ・Local-MIP の暫定解を LCG・LP による固定の打ち切り値へ) も入る
+///   ([`super::prechain`]。`ENOMOTO_MIP_PRECHAIN` を付ければそちらが優先)
 /// - `q`: 連続列の残る葉で、答え待ち ([`Leaf::Pending`]) にして回を止める代わりに、整数を葉の値に固めた LP を解く
 ///   ([`super::lcgthread::solve_leaf`]、LCGTHREAD の `f` と同じ形)。実行不能・打ち切り値以上なら Farkas・双対値の証明の行
 ///   ([`Leaf::Infeasible`]、数値の守りも `f` と同じ)、実行可能なら解 ([`Leaf::Feasible`]、前処理の LCG の解・打ち切り値になる)。
@@ -50,8 +64,22 @@ pub(crate) fn on() -> bool {
 }
 
 pub(crate) fn has(c: char) -> bool {
-    on() && env_str!("ENOMOTO_MIP_PRELCG").is_some_and(|v| v.contains(c))
+    on() && env_str!("ENOMOTO_MIP_PRELCG").is_some_and(|v| v.contains(c) || (v.contains('A') && implied_by_a(c, v)))
 }
+
+/// `A` (まとめた形) が含む文字: `F` と、主の求解のスレッドが 2 本以上なら `k` (`K` を付ければ 2 本以上でも持ち越す)。
+/// PRECHAIN の `L` (`ebL`) は [`super::prechain`] の側で `A` から入れる
+fn implied_by_a(c: char, v: &str) -> bool {
+    match c {
+        'F' => true,
+        'q' => true,
+        'k' => !v.contains('K') && THREADS.load(std::sync::atomic::Ordering::Relaxed) >= 2,
+        _ => false,
+    }
+}
+
+/// 主の求解のスレッドの数 ([`begin`] が置く。`A` の `k` の判定に使う。木のスレッドからも読むので thread_local にしない)
+static THREADS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(1);
 
 thread_local! {
     /// 主の求解の (最初の) 前処理の間か
@@ -65,6 +93,8 @@ thread_local! {
     static FRONT_GENS: RefCell<Vec<Vec<usize>>> = const { RefCell::new(Vec::new()) };
     /// `F`: 前処理の一番前の検出の、最初の細分化の後の列の色 ([`super::sympre::detect_seeded`] の戻り)
     static FRONT_COLS: RefCell<Vec<u32>> = const { RefCell::new(Vec::new()) };
+    /// 記録用の集計 ([`Summary`]): 前処理の LCG の壁時計の秒 (回と、`F` の一番前の検出)、回の数、閉じた段
+    static SUM: RefCell<(f64, u32, String, f64)> = const { RefCell::new((0.0, 0, String::new(), 0.0)) };
     /// 求解へ渡したときの、前処理の LCG の最後の回の成果 (根の LP の合間の続きが、回すかを決めるのに使う)
     static LAST_GAIN: Cell<f64> = const { Cell::new(0.0) };
 }
@@ -125,6 +155,15 @@ struct State {
     /// 前の LCG の回が終わったときの手間
     last_end: f64,
     last_gain: f64,
+    /// `B`: 前の回の長さ (手間)、前の回に縮約の成果 (境界・組・同値・閉じた) があったか、成果のない回に使った手間の合計
+    last_len: f64,
+    last_hard: bool,
+    /// `B`: 前の回の縮約の成果 (長い衝突の分を除く)
+    last_hard_gain: f64,
+    nogain_spent: f64,
+    /// `B`: lpprobe の最初の LP の後の段 (2 回目) に入ったときの「LCG 以外の手間」。2 回目はこれから後の LCG 以外の手間だけを
+    /// 勘定の元にし、1 回目の長さ・成果を引きずらない (LP の有無・phase・ウォームスタートで条件が変わるので改めて試す)
+    other0: Option<f64>,
     tried: Vec<bool>,
     units: HashSet<(usize, bool, u64)>,
     edges: HashSet<(u32, u32)>,
@@ -160,8 +199,11 @@ struct State {
 /// (成分ごとの子の求解 (compsplit) が外の求解の中で走るとき、外の印が子に漏れて子の前処理で回っていた: fuzz_slack の種 5778)
 pub(crate) struct Guard(bool, bool);
 
-pub(crate) fn begin(main: bool) -> Guard {
+pub(crate) fn begin(main: bool, threads: usize) -> Guard {
     let on_now = on() && main;
+    if on_now {
+        THREADS.store(threads.max(1), std::sync::atomic::Ordering::Relaxed);
+    }
     let prev = MAIN.with(|m| m.replace(on_now));
     if on_now {
         ST.with(|s| *s.borrow_mut() = None);
@@ -169,6 +211,7 @@ pub(crate) fn begin(main: bool) -> Guard {
         LAST_GAIN.with(|g| g.set(0.0));
         FRONT_GENS.with(|g| g.borrow_mut().clear());
         FRONT_COLS.with(|c| c.borrow_mut().clear());
+        SUM.with(|m| *m.borrow_mut() = (0.0, 0, String::new(), 0.0));
         T0.with(|t| t.set(crate::ticks::total()));
     }
     Guard(prev, on_now)
@@ -382,9 +425,27 @@ pub(crate) fn round(prob: &mut MipProblem, verbose: bool) -> Round {
     let t0 = T0.with(|t| t.get());
     let mut stx = ST.with(|s| s.borrow_mut().take());
     // 1 回の手間: 前の LCG の回から後に前処理が使った手間 (最初はそれまでの前処理の手間)
+    // `B` (LCG の勘定を前処理全体と切り離す、親の補足 2026-12-06): 最初の取り分は 1/2 (それまでの LCG 以外の手間と同じ長さ)。
+    // 前の回に縮約の成果があれば 1 回の長さを倍にして伸ばす。成果のない間も、回すたびに長さを倍にして試し続ける (閉じる直前まで
+    // 成果が見えない証明を取りこぼさない)。ただし成果のない回の手間の合計は、LCG 以外に使った手間を越えない
+    let other = (now - t0) - stx.as_ref().map_or(0.0, |s| s.spent);
+    // 2 回目 (lpprobe の最初の LP の後) は、その時点から後の LCG 以外の手間を元に、最初の回と同じ規則で短く試し直す
+    let b_budget = |s: &State| -> f64 {
+        let other = other - s.other0.unwrap_or(0.0);
+        if s.last_len <= 0.0 {
+            return other;
+        }
+        let len = 2.0 * s.last_len;
+        if s.last_hard {
+            len
+        } else {
+            len.min(other - s.nogain_spent)
+        }
+    };
     let budget = match &stx {
         None => now - t0,
-        Some(s) if s.n == prob.n && s.last_gain > 0.0 && !s.st.infeasible && !s.closed_opt && !s.eng.closed() => now - s.last_end,
+        Some(s) if has('B') && s.n == prob.n && !s.st.infeasible && !s.closed_opt && !s.eng.closed() && b_budget(s) > 0.0 => b_budget(s),
+        Some(s) if !has('B') && s.n == prob.n && s.last_gain > 0.0 && !s.st.infeasible && !s.closed_opt && !s.eng.closed() => now - s.last_end,
         Some(_) => {
             // 回さない回でも、被約費用で締めた境界があれば前処理をかけ直す
             let pend = stx.as_mut().map_or(0, |s| std::mem::take(&mut s.pending_rc));
@@ -400,6 +461,7 @@ pub(crate) fn round(prob: &mut MipProblem, verbose: bool) -> Round {
     // `L`: FJ・Local-MIP の暫定解 (1 スレッドなら最初の回の前にここで短く回す。その手間はこの回の LCG の手間に数えない)
     let pre_inc = super::prechain::lcg_take_incumbent(prob);
     let tr0 = crate::ticks::total();
+    let _wall = WallNote(std::time::Instant::now());
     let mut dom = Domain::new(prob);
     if !dom.propagate(prob) {
         // 前処理の境界だけで矛盾 (前処理が自分で見つける): 何もしない
@@ -442,6 +504,11 @@ pub(crate) fn round(prob: &mut MipProblem, verbose: bool) -> Round {
                 spent: 0.0,
                 last_end: now,
                 last_gain: 0.0,
+                last_len: 0.0,
+                last_hard: false,
+                last_hard_gain: 0.0,
+                nogain_spent: 0.0,
+                other0: None,
                 tried: vec![false; prob.n],
                 units: HashSet::new(),
                 edges: HashSet::new(),
@@ -465,6 +532,7 @@ pub(crate) fn round(prob: &mut MipProblem, verbose: bool) -> Round {
         }
     };
     s.st.rounds += 1;
+    SUM.with(|m| m.borrow_mut().1 += 1);
     // `F`: 前処理の一番前の生成元のうち、今の問題 (行・目的・境界・整数性) で成り立つものだけ使う
     let fgens: Vec<Vec<usize>> = if has('F') {
         let g0: Vec<Vec<usize>> = FRONT_GENS.with(|g| g.borrow().iter().filter(|g| g.len() == prob.n).cloned().collect());
@@ -658,6 +726,7 @@ pub(crate) fn round(prob: &mut MipProblem, verbose: bool) -> Round {
         if verbose {
             eprintln!("MIP: PRELCG round {}: the problem is infeasible ({} by probing moves, {} by conflict learning)", s.st.rounds, pout.infeasible, end_closed);
         }
+        SUM.with(|m| m.borrow_mut().2 = format!("infeasible@round{}", s.st.rounds));
         ST.with(|c| *c.borrow_mut() = Some(s));
         return Round::Infeasible;
     }
@@ -677,6 +746,7 @@ pub(crate) fn round(prob: &mut MipProblem, verbose: bool) -> Round {
         if verbose {
             eprintln!("MIP: PRELCG round {}: closed: the solution {:.10e} found in the presolve is optimal (no better lattice point); all columns fixed to it", s.st.rounds, prob.objective(&x));
         }
+        SUM.with(|m| m.borrow_mut().2 = format!("optimal@round{}", s.st.rounds));
         s.lo.clone_from(&prob.col_lo);
         s.up.clone_from(&prob.col_up);
         ST.with(|c| *c.borrow_mut() = Some(s));
@@ -691,6 +761,8 @@ pub(crate) fn round(prob: &mut MipProblem, verbose: bool) -> Round {
     let mut new_edges: Vec<((u32, u32), bool)> = pout.edges.iter().map(|&e| (e, true)).collect();
     // 打ち切り値に頼る節の分 (上で数えた) は探索の手の成果
     let mut gain_c = gain;
+    // 長い衝突の分 (`B` の「縮約の成果」に数えない)
+    let mut gain_long = 0.0f64;
     for c in &learned {
         match c.len() {
             1 => units.push((c[0], false)),
@@ -707,6 +779,7 @@ pub(crate) fn round(prob: &mut MipProblem, verbose: bool) -> Round {
                 if s.long_keys.insert(key(c)) {
                     gain += 0.5f64.powi(k as i32);
                     gain_c += 0.5f64.powi(k as i32);
+                    gain_long += 0.5f64.powi(k as i32);
                 }
             }
         }
@@ -866,6 +939,15 @@ pub(crate) fn round(prob: &mut MipProblem, verbose: bool) -> Round {
     s.last_gain = gain;
     let used = crate::ticks::total() - tr0;
     s.spent += used;
+    // `B`: 打ち切り値に頼る節の成果 (上の `gain` の始めの分) と境界・組・同値を縮約の成果とし、長い衝突だけの回は成果なしとする
+    s.last_len = budget;
+    // 倍の長さの回が前の回以上の成果を上げた (手間あたりの成果が前の回の半分を割らない) ときだけ、成果のある回として伸ばす
+    let hard = gain - gain_long;
+    s.last_hard = hard > 0.0 && hard >= s.last_hard_gain;
+    s.last_hard_gain = hard;
+    if !s.last_hard {
+        s.nogain_spent += used;
+    }
     s.st.ticks += used;
     s.last_end = crate::ticks::total();
     s.st.per_round.push([budget, used, gain, (s.st.leaf_lp[0] - lp0.0) as f64, s.st.leaf_lp_secs - lp0.1]);
@@ -873,7 +955,7 @@ pub(crate) fn round(prob: &mut MipProblem, verbose: bool) -> Round {
     s.up.clone_from(&prob.col_up);
     if verbose {
         eprintln!(
-            "MIP: PRELCG round {}: budget {:.3e} ticks (probing share {:.3}), used {:.3e} (probing {:.3e}, conflict learning {:.3e}); probing moves {} columns ({} units, {} pairs, {} equivalences), conflict learning {} conflicts in {iters} calls (learned {} units, {} pairs, {} longer); applied: bounds {} (0-1 fixed {}), new pairs {} (known to the row graph {known}), equivalence rows {}; gain {:.4} (probing {gain_p:.4}, conflict learning {gain_c:.4}){}",
+            "MIP: PRELCG round {}: budget {:.3e} ticks (probing share {:.3}), used {:.3e} (probing {:.3e}, conflict learning {:.3e}); probing moves {} columns ({} units, {} pairs, {} equivalences), conflict learning {} conflicts in {iters} calls (learned {} units, {} pairs, {} longer); applied: bounds {} (0-1 fixed {}), new pairs {} (known to the row graph {known}), equivalence rows {}; gain {:.4} (probing {gain_p:.4}, conflict learning {gain_c:.4}){}; stage {}",
             s.st.rounds,
             budget,
             share_p,
@@ -897,7 +979,8 @@ pub(crate) fn round(prob: &mut MipProblem, verbose: bool) -> Round {
                 (Some(x), true) => format!(", solution {:.10e} (searching below it)", prob.objective(x)),
                 (Some(x), false) => format!(", solution {:.10e}", prob.objective(x)),
                 _ => String::new(),
-            }
+            },
+            if s.st.lp_phase > 0 { 2 } else { 1 }
         );
     }
     // `L`: LCG の解を Local-MIP へ、打ち切り値に頼る締めを FJ の範囲へ
@@ -932,7 +1015,13 @@ pub(crate) fn take_for_solver(p: &MipProblem, dom: &Domain, verbose: bool) -> Op
     let newfix = |j: usize| s.lo.get(j).is_some_and(|&l| l < s.up[j]) && p.col_lo[j] >= p.col_up[j];
     let keep = |c: &[Lit]| c.iter().all(|&(j, _, _)| j < p.n && !newfix(j));
     let mut seen: HashSet<u64> = HashSet::new();
-    let cl: Vec<Vec<Lit>> = s.valid.iter().filter(|c| keep(c) && seen.insert(key(c))).cloned().collect();
+    let mut cl: Vec<Vec<Lit>> = s.valid.iter().filter(|c| keep(c) && seen.insert(key(c))).cloned().collect();
+    // `S`: 探索役の中でよく使われた節・LBD の小さい節から並べる (木に選んで渡す順。溜めにない節は 1 / 長さ)
+    if has('S') {
+        let rank: std::collections::HashMap<u64, f64> = s.eng.clause_ranks().iter().map(|(c, r)| (key(c), *r)).collect();
+        let r = |c: &Vec<Lit>| rank.get(&key(c)).copied().unwrap_or(1.0 / c.len().max(1) as f64);
+        cl.sort_by(|a, b| r(b).total_cmp(&r(a)));
+    }
     let k = cl.len();
     // 確かめられない葉を外した探索役 (溜めにノードの中だけの節がある) は持ち越さない (節だけ渡す。各回の終わりで作り直すので、ふつうは起きない)
     // 閉じた探索役も持ち越さない (前処理の中で閉じたら、実行不能か解に固定して終えている)
@@ -993,6 +1082,14 @@ pub(crate) fn after_first_lp(prob: &mut MipProblem, x: &[f64], rc: &[f64], z: f6
         }
         s.eng.set_phase(prob, x);
         s.st.lp_phase += 1;
+        if has('B') && s.other0.is_none() {
+            // 元点は前の LCG の回の終わり (lpprobe の最初の LP の手間も 2 回目の最初の回の長さに入る。B のない形の 1 回の長さと同じ)
+            s.other0 = Some((s.last_end - T0.with(|t| t.get())) - s.spent);
+            s.last_len = 0.0;
+            s.last_hard = false;
+            s.last_hard_gain = 0.0;
+            s.nogain_spent = 0.0;
+        }
         // 解が狭い許容誤差でも実行可能なときだけ使う (許容誤差 1e-6 の内でだけ実行可能な点を打ち切り値にすると、その後の前処理が
         // より狭い許容誤差でその点を実行不能とみて、最適解を失いうる。Gzru の fuzz_tiny の種 1223 と同じ形)
         let Some(sol) = s.sol.as_ref().filter(|v| v.len() == prob.n && (has('R') || has('F')) && !has('r') && prob.is_feasible(v, 1e-9)) else { return 0 };
@@ -1213,4 +1310,36 @@ pub(crate) fn front_seed() -> Option<(Vec<Vec<usize>>, Vec<u32>)> {
 /// `F`: 前処理の一番前で検出した生成元の数 (記録用)
 pub(crate) fn front_gens_len() -> usize {
     FRONT_GENS.with(|g| g.borrow().len())
+}
+
+/// 回の壁時計の秒を [`SUM`] に足す (回のどの抜け方でも、落ちるときに足す)
+struct WallNote(std::time::Instant);
+
+impl Drop for WallNote {
+    fn drop(&mut self) {
+        let e = self.0.elapsed().as_secs_f64();
+        SUM.with(|m| m.borrow_mut().0 += e);
+    }
+}
+
+/// `F`: 一番前の検出の秒を記録に足す
+pub(crate) fn note_front_secs(secs: f64) {
+    SUM.with(|m| m.borrow_mut().3 += secs);
+}
+
+/// 主の求解の終わりに 1 行の集計を出す (`ENOMOTO_MIP_LOG` のとき。計測の台本が拾う):
+/// `MIP: PRELCG summary: secs <回の壁時計の秒> rounds <回の数> closed <閉じた段か -> front_secs <F の一番前の検出の秒>`。
+/// 根の LP の合間の続きで閉じたときは、別の行 (`the presolve LCG continued in the root LP ... closed the gap`) に出る
+pub(crate) struct Summary(pub bool);
+
+impl Drop for Summary {
+    fn drop(&mut self) {
+        if !self.0 || !on() {
+            return;
+        }
+        SUM.with(|m| {
+            let m = m.borrow();
+            eprintln!("MIP: PRELCG summary: secs {:.3} rounds {} closed {} front_secs {:.3}", m.0, m.1, if m.2.is_empty() { "-" } else { &m.2 }, m.3);
+        });
+    }
 }

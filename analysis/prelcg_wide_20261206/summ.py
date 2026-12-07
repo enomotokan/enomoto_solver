@@ -1,15 +1,15 @@
-"""集計: python analysis/prelcg_wide_20261206/summ.py [res_s0.jsonl] → 標準出力。
-- 1T・4T ごとに、P (58 問) と見張り (pset2 の guard 19 問、P に含まれる) を分けて、new / def の解けた数・ずらし 10 秒の幾何平均比
+"""集計: python analysis/prelcg_wide_20261206/summ.py [res_s0.jsonl [腕の名前 ...]] → 標準出力 (腕ごとに既定 def と比べる。腕を省けば def 以外の全部)。
+- 1T・4T ごとに、P (58 問) と見張り (pset2 の guard 19 問、P に含まれる) を分けて、腕 / def の解けた数・ずらし 10 秒の幾何平均比
   (問題ごとに種の平均の log の比、問題の間の平均と 95% 区間)。
-- 1.3 倍超の差の問題 (問題ごとの比、または解けた / 解けないが分かれた回): 種ごとの秒と、new の前処理の LCG (秒、なければ ticks)・閉じた段・
+- 1.3 倍超の差の問題 (問題ごとの比、または解けた / 解けないが分かれた回): 種ごとの秒と、腕の前処理の LCG (秒、なければ ticks)・閉じた段・
   受け渡しの回数 (PRECHAIN L summary の LCG への暫定解・LCG の解 → Local-MIP・打ち切り値つきの lpprobe)。
-- 誤答: 既知の値 (analysis/candp2_20261203/solu.json) との不一致、同じ回の def と new の最適値の不一致・最適と実行不能の衝突。"""
+- 誤答: 既知の値 (analysis/candp2_20261203/solu.json) との不一致、同じ回の def と腕 の最適値の不一致・最適と実行不能の衝突。"""
 import collections, json, math, re, sys
 from pathlib import Path
 D = Path(__file__).resolve().parent
 WT = D.parents[1]
 R = {}
-for l in open(sys.argv[1] if len(sys.argv) > 1 else D / "res_s0.jsonl"):
+for l in open(sys.argv[1] if len(sys.argv) > 1 and sys.argv[1] != "-" else D / "res_s0.jsonl"):
     if l.strip():
         r = json.loads(l); R[(r["problem"], r["cfg"], r["seed"])] = r
 SOLU = json.loads((WT / "analysis" / "candp2_20261203" / "solu.json").read_text())
@@ -21,7 +21,7 @@ def same(a, b): return abs(a - b) <= 1e-6 * max(1.0, abs(a), abs(b))
 
 
 def lcg(r):
-    """new の回の前処理の LCG: (秒または ticks の文字列, 閉じた段, 受け渡しの文字列)"""
+    """腕の回の前処理の LCG: (秒または ticks の文字列, 閉じた段, 受け渡しの文字列)"""
     g = r["result"].get("lcg") or {}
     ls = g.get("lines") or []
     secs = next((m.group(1) for l in ls for m in [re.search(r"PRELCG summary: secs ([0-9.]+)", l)] if m), None)
@@ -38,16 +38,17 @@ def lcg(r):
 
 
 bad = []
-for th in ("t1", "t4"):
-    N, B = f"new_{th}", f"def_{th}"
+ARMS = sys.argv[2:] or sorted({c.rsplit("_", 1)[0] for (_, c, _) in R} - {"def"})
+for arm, th in [(a, th) for a in ARMS for th in ("t1", "t4")]:
+    N, B = f"{arm}_{th}", f"def_{th}"
     keys = sorted({(p, s) for (p, c, s) in R if (p, N, s) in R and (p, B, s) in R})
     if not keys: continue
-    print(f"# {th[1]}T: 組 {len(keys)}、状態 {dict(collections.Counter(st(R[(p, c, s)]) for p, s in keys for c in (N, B)))}\n")
+    print(f"# {arm} 対 def、{th[1]}T: 組 {len(keys)}、状態 {dict(collections.Counter(st(R[(p, c, s)]) for p, s in keys for c in (N, B)))}\n")
     for p, s in keys:
         a, b = R[(p, N, s)], R[(p, B, s)]
         oa, ob = a["result"].get("objective"), b["result"].get("objective")
-        if st(a) == st(b) == "optimal" and oa is not None and ob is not None and not same(oa, ob): bad.append(f"{p} {th} 種{s}: new {oa} 対 def {ob}")
-        if {st(a), st(b)} == {"optimal", "infeasible"}: bad.append(f"{p} {th} 種{s}: new {st(a)} 対 def {st(b)}")
+        if st(a) == st(b) == "optimal" and oa is not None and ob is not None and not same(oa, ob): bad.append(f"{p} {arm} {th} 種{s}: {oa} 対 def {ob}")
+        if {st(a), st(b)} == {"optimal", "infeasible"}: bad.append(f"{p} {arm} {th} 種{s}: {st(a)} 対 def {st(b)}")
         so = SOLU.get(p)
         for x in (a, b):
             ox = x["result"].get("objective")
@@ -63,11 +64,11 @@ for th in ("t1", "t4"):
         m = sum(v) / n
         h = 1.96 * ((sum((x - m) ** 2 for x in v) / (n - 1)) ** 0.5) / n ** 0.5 if n > 1 else float("nan")
         na = sum(solved(R[(p, N, s)]) for p, s in ks); nb = sum(solved(R[(p, B, s)]) for p, s in ks)
-        print(f"## {th[1]}T {lab}: 回 {len(ks)} ({n} 問)、解けた def {nb} → new {na}、ずらし 10 秒の幾何平均比 (new / def) {math.exp(m):.3f} [{math.exp(m - h):.3f}, {math.exp(m + h):.3f}]\n")
+        print(f"## {arm} {th[1]}T {lab}: 回 {len(ks)} ({n} 問)、解けた def {nb} → {arm} {na}、ずらし 10 秒の幾何平均比 ({arm} / def) {math.exp(m):.3f} [{math.exp(m - h):.3f}, {math.exp(m + h):.3f}]\n")
         if lab.startswith("見張り"): continue
         big = [p for p in byp if abs(logs[p]) > math.log(1.3) or any(solved(R[(p, N, s)]) != solved(R[(p, B, s)]) for s in byp[p])]
         if big:
-            print("| 問題 | 比 | def 秒 (種ごと) | new 秒 | new の前処理の LCG (秒か ticks) | 閉じた段 | 受け渡し (LCG へ暫定解 / LCG 解→LM / 範囲→FJ / lpprobe) |")
+            print(f"| 問題 | 比 | def 秒 (種ごと) | {arm} 秒 | {arm} の前処理の LCG (秒か ticks) | 閉じた段 | 受け渡し (LCG へ暫定解 / LCG 解→LM / 範囲→FJ / lpprobe) |")
             print("|---|---:|---|---|---|---|---|")
             for p in sorted(big, key=lambda q: -logs[q]):
                 fs = lambda c: "・".join(f"{t(R[(p, c, s)]):.1f}" + ("" if solved(R[(p, c, s)]) else "未") for s in byp[p])
