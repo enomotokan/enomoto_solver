@@ -204,9 +204,11 @@ pub(crate) fn run(p: &MipProblem, d: &mut Domain, pool: &mut LitConflictPool, mu
         })
         .collect();
     let n0 = cl.len();
+    // 確かめの診断用: 始めの溜めの節 (伝播で年齢が進むと溜めから消える節があるので、始めに写しておく)
+    let orig: Vec<(Vec<Lit>, u32)> = if check_on() { cl.iter().map(|c| (c.0.clone(), c.2)).collect() } else { Vec::new() };
     let mut changed = vec![false; n0];
     // 縮めた順の節 (確かめの診断で、それまでに縮めた節も溜めに足しながら確かめる)
-    let mut deriv: Vec<Vec<Lit>> = Vec::new();
+    let mut deriv: Vec<(Vec<Lit>, &'static str, Vec<Lit>)> = Vec::new();
     // ---- 包摂・自己包摂 ----
     if has('s') && n0 > 1 {
         let mut occ: Vec<Vec<u32>> = vec![Vec::new(); p.n];
@@ -276,10 +278,11 @@ pub(crate) fn run(p: &MipProblem, d: &mut Domain, pool: &mut LitConflictPool, mu
                             continue;
                         }
                         // 同じ列の文字が A に 2 つあると、相補の文字を 2 度使いうる: A の相補でない文字が全部 rest から出ることを上で確かめた
+                        let before = cl[bi].0.clone();
                         cl[bi].0 = rest;
                         changed[bi] = true;
                         if check_on() {
-                            deriv.push(cl[bi].0.clone());
+                            deriv.push((cl[bi].0.clone(), "ssr", before));
                         }
                         out.shrunk_lits += 1;
                         DIAG[8].fetch_add(1, Ordering::Relaxed);
@@ -346,7 +349,7 @@ pub(crate) fn run(p: &MipProblem, d: &mut Domain, pool: &mut LitConflictPool, mu
                 if let Some(r) = res.filter(|r| r.len() < cl[i].0.len() && !r.is_empty()) {
                     out.shrunk_lits += cl[i].0.len() - r.len();
                     if check_on() {
-                        deriv.push(r.clone());
+                        deriv.push((r.clone(), "viv", cl[i].0.clone()));
                     }
                     cl[i].0 = r;
                     changed[i] = true;
@@ -381,33 +384,36 @@ pub(crate) fn run(p: &MipProblem, d: &mut Domain, pool: &mut LitConflictPool, mu
     if check_on() && !deriv.is_empty() {
         // 作り直す前の溜めの写しに、縮めた順に節を足しながら確かめる: 節の文字を全部置いて伝播し、矛盾が出るか
         // (自己包摂で縮めた節からさらに縮めることがあるので、それまでに縮めた節も使う)。手間の予算は数えない
-        let orig: Vec<(Vec<Lit>, u32)> = pool.live_meta().into_iter().map(|(c, _, l)| (c, l)).collect();
         let mut cp = pool.rebuilt(p.n, &orig);
-        for c in &deriv {
+        cp.set_max_age(u32::MAX);
+        for (c, src, before) in &deriv {
             undo(p, d, base);
             if fix(p, d, &mut cp, &mut logic, 0, f64::INFINITY) != Some(true) {
                 break;
             }
             let mark0 = d.stack_len();
             DIAG[10].fetch_add(1, Ordering::Relaxed);
+            // 導いたときと同じに、文字を 1 つ置くたびに伝播する (連続列の境界の締めは置く順と伝播の回数で固定点が変わりうる)
             let mut conflict = false;
             for l in c {
-                if falsified(p, d, l) || !assert_lit(p, d, l) {
+                if holds(p, d, l) {
+                    continue;
+                }
+                let mark = d.stack_len();
+                if falsified(p, d, l) || !assert_lit(p, d, l) || fix(p, d, &mut cp, &mut logic, mark, f64::INFINITY) == Some(false) {
                     conflict = true;
                     break;
                 }
-            }
-            if !conflict {
-                conflict = fix(p, d, &mut cp, &mut logic, mark0, f64::INFINITY) == Some(false);
             }
             undo(p, d, mark0);
             if !conflict {
                 DIAG[9].fetch_add(1, Ordering::Relaxed);
                 if diag_on() {
-                    eprintln!("CLSIMP: check failed: {c:?}");
+                    eprintln!("CLSIMP: check failed ({src}): {c:?} from {before:?}");
                 }
             }
             cp.add(c, false);
+            let _ = (src, before);
         }
         undo(p, d, base);
     }
