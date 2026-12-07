@@ -146,10 +146,11 @@ pub fn tpool_l() -> bool {
     *V.get_or_init(|| env_str!("ENOMOTO_MIP_TPOOL").is_some_and(|v| v.contains('l')))
 }
 
-/// 診断 `ENOMOTO_MIP_TPOOL` の `s`: 見張りの伝播で同じ (列, 側) の締めを強い方から課す
+/// `ENOMOTO_MIP_TPOOL` の `s` (2026-12-07 から `TPOOL=1` の中身。`u` で外す): 見張りの伝播で同じ (列, 側) の締めを強い方から課す
+/// (analysis/tpool_20261207: 弱い締めから課すと理由が積まれ、timtab1 1T が約 4 割遅かった)。`o`・`l` を付けたときはそちらの順
 pub fn tpool_s() -> bool {
     static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *V.get_or_init(|| env_str!("ENOMOTO_MIP_TPOOL").is_some_and(|v| v.contains('s')))
+    *V.get_or_init(|| tpool() && env_str!("ENOMOTO_MIP_TPOOL").is_some_and(|v| !v.contains('u') && !v.contains('o') && !v.contains('l')))
 }
 
 pub fn tpool() -> bool {

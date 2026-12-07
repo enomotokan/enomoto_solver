@@ -122,3 +122,11 @@ LCGWASTE の診断 (analysis/lcgwaste_20261207) で、bnatt500 の木の時間�
 
 - 依頼で 262 行目で止め、timtab1 を調べた後に同じコマンド (`python3 analysis/tpool_20261207/wide.py`) で再開した。tp は `TPOOL=1` (`s` なし) のまま。
 - 結果は下に足す。
+
+## s を TPOOL=1 に含める (2026-12-07、HEAD5 の判断)
+
+- `ENOMOTO_MIP_TPOOL=1` の中身に `s` を含めた。`u` を付けると外れる (前の形)。`o`・`l` を付けたときはそちらの順。
+- P58 は tp (= s を含む) で取り直す。s を入れる前の tp の行は wide.jsonl の中で cfg を `tp0_t1`・`tp0_t4` に改名して残した。def の行は使い回す。
+- 確かめ: cargo test 466 ok、check_default は全部一致。fuzz は TPOOL=1 の 1T・4T とも誤答 0。
+- 遠隔の PRELCG の変更をマージした後のビルドでは、`TPOOL=1` の timtab1 1T 種 1 は 60.2 秒・23,249 ノードだった。
+  マージ前の `TPOOL=s` は 69.8 秒・25,783 ノードで、道が変わっている (既定の道は check_default で変わっていない)。
