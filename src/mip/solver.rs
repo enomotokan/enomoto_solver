@@ -1340,6 +1340,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     /// 試作 `ENOMOTO_MIP_ROOTCAP` の `h` ([`rootcap`]): 根のヒューリスティクス全体の期限と 1 本の上限の秒 (外側の根のヒューリスティクスの間だけ)
     pub(super) rootcap_until: Option<Instant>,
     pub(super) rootcap_each: f64,
+    /// 試作 `ENOMOTO_MIP_STAGEEFF` の `h` ([`stageeff`]): 外側の根のヒューリスティクスの段の状態 (段の間だけ) と、そのときの根の下界
+    pub(super) stage_h: Option<(StageEff, f64)>,
     /// [`rootcap`] の `h`: 全体の期限の後も回す安いヒューリスティクス 1 本の上限の秒
     pub(super) rootcap_late: f64,
     /// 試作 `ENOMOTO_MIP_RHEUR` の `b` ([`rheur`]): 根の Feasibility Pump の LP 反復の予算の上限 (共有の予算の取り分)
@@ -5160,6 +5162,68 @@ pub(crate) fn in_submip_thread() -> bool {
 ///   (`ENOMOTO_MIP_IPM_HEUR_LPGATE` と同じ判定。内点法の準備 (順序付け・記号分解) は止めの合図を見ないので予算を大きく超える:
 ///   sorrell3 (根の LP 46 秒) で予算 30 秒に対して 72 秒使い、失敗していた)。`h` を書かずに `k` だけなら、上限 (と interior rounding の判定) は
 ///   T の項が時間の上限の項を上回る (T > 0.02 x 時間の上限) 問題だけにかける (根の LP の軽い問題は既定と同じ)
+/// 試作 `ENOMOTO_MIP_STAGEEFF` (既定は切。親の依頼・利用者の了承、analysis/stageeff_20261207、型 C「根の後の重い段」): 根の後の重い段を、
+/// 決め打ちの上限ではなく成果で止める。値の文字:
+/// - `g`: GAP1 の `u` (打ち切り値つきの LP のプロービング、[`Solver::lp_probe_cutoff`])
+/// - `h`: 根のヒューリスティクス (1 本ずつの前に見る) と、並列のサブ MIP の待ち ([`Solver::join_submips`]。止めると決めたら待っている
+///   サブ MIP に止めの合図を送る)
+///
+/// 物差しは `LCGBANK` の `o` (腕ごとに自分の成果 / 自分の秒) にそろえる。木の腕は、まだ木がないので、その段の前の求解 (前処理の後の
+/// 始めから段の始めまで。根の LP・カットなど木と同じ LP の仕事) で代える。成果は残りの仕事 W = (相対ギャップ) × (自由な整数列の割合) の
+/// 対数の減り (下界の上がり・暫定解の改善・固定が同じ単位に入る)。段の成果がまだ 0 なら事前 1/2 (段の前と同じ秒まで。LCGBANK の
+/// 「最初の 1 回は相手の腕の秒まで」と同じ)、成果が出たら取り分 e_S / (e_S + e_T) で、段の秒が取り分 × (段の秒 + 前の秒) を越えたら止める
+/// ([`StageEff::over`])。閾値は置かない。既存の上限 (GAP1 の時間の割合、ROOTCAP) はそのまま外側に残す
+pub(crate) fn stageeff(c: char) -> bool {
+    static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    V.get_or_init(|| match env_str!("ENOMOTO_MIP_STAGEEFF") {
+        Some(v) if v != "0" && v != "off" => v.to_string(),
+        _ => String::new(),
+    })
+    .contains(c)
+}
+
+/// [`stageeff`] で段を止めた回数 (診断)
+pub(crate) static STAGEEFF_STOPS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// [`stageeff`] の 1 つの段の状態
+#[derive(Clone, Debug)]
+pub(crate) struct StageEff {
+    /// 段の名前 (ログ用)
+    pub tag: &'static str,
+    /// 段の始め
+    pub t0: Instant,
+    /// 段の前の秒 (求解の始めから段の始めまで) と、その間の成果 (−ln W、W は始めを 1 とする)
+    pub t_before: f64,
+    pub p_before: f64,
+    /// 段の始めの W
+    pub w0: f64,
+    /// 止めると決めたか (1 回だけログを出す)
+    pub stopped: bool,
+}
+
+impl StageEff {
+    /// 段の成果 (W の対数の減り) と秒から、止めるか。`w_now` は今の W
+    pub(crate) fn over(&self, w_now: f64) -> (bool, f64, f64) {
+        let t_s = self.t0.elapsed().as_secs_f64();
+        if !(self.t_before > 0.0 && self.p_before > 0.0 && self.p_before.is_finite()) {
+            // 前の成果がない (木の腕の効率が 0 とみる): 段を止めない
+            return (false, t_s, 0.0);
+        }
+        let p_s = if w_now <= 0.0 { f64::INFINITY } else { (self.w0 / w_now).ln().max(0.0) };
+        if p_s.is_infinite() {
+            return (false, t_s, p_s);
+        }
+        if p_s <= 0.0 {
+            // 事前 1/2: 段の前と同じ秒まで
+            return (t_s > self.t_before, t_s, p_s);
+        }
+        let e_s = p_s / t_s.max(f64::MIN_POSITIVE);
+        let e_t = self.p_before / self.t_before;
+        let share = e_s / (e_s + e_t);
+        (t_s > share * (t_s + self.t_before), t_s, p_s)
+    }
+}
+
 pub(crate) fn rootcap(c: char) -> bool {
     static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     // 未設定は `k` (2026-11-21 採用、analysis/biglp_20261121 7 節)。`=0`・`off` で切る
@@ -8106,6 +8170,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         nr_stop_lp: false,
         rootcap_until: None,
         rootcap_each: 0.0,
+        stage_h: None,
         rootcap_late: 0.0,
         fp_iter_cap: None,
         rootcap_end: None,
@@ -9863,6 +9928,67 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// (1 本の上限と全体の期限までの残りの小さい方)。それ以外は `None`
     pub(super) fn rootcap_left(&self) -> Option<f64> {
         self.rootcap_until.map(|d| self.rootcap_each.min(d.saturating_duration_since(Instant::now()).as_secs_f64().max(self.rootcap_late)))
+    }
+
+    /// 試作 `ENOMOTO_MIP_STAGEEFF` ([`stageeff`]): 残りの仕事 W = g × φ。g は暫定解と下界 `lb` (最小化形、定数項込み) の相対ギャップ
+    /// (暫定解がなければ 1、1 を上限)、φ は大域の範囲で自由な整数列の割合 (`extra_fixed` 本はさらに固定したとみる)
+    pub(super) fn stage_w(&self, lb: f64, extra_fixed: usize) -> f64 {
+        let p = self.p;
+        let g = match self.incumbent.as_ref() {
+            Some((z, _)) => ((*z - lb).max(0.0) / z.abs().max(lb.abs()).max(1.0)).min(1.0),
+            None => 1.0,
+        };
+        let (mut nint, mut free) = (0usize, 0usize);
+        for j in 0..p.n {
+            if p.is_int[j] {
+                nint += 1;
+                free += (self.dom.global_up[j] > self.dom.global_lo[j]) as usize;
+            }
+        }
+        let phi = if nint == 0 { 1.0 } else { free.saturating_sub(extra_fixed) as f64 / nint as f64 };
+        g * phi
+    }
+
+    /// [`stageeff`]: 段を始める (外側の求解の根だけ。サブ MIP・写しでは `None`)
+    pub(super) fn stage_begin(&self, tag: &'static str, lb: f64) -> Option<StageEff> {
+        if self.params.submip || self.snap.is_some() {
+            return None;
+        }
+        let w0 = self.stage_w(lb, 0);
+        let p_before = if w0 > 0.0 { -w0.ln() } else { f64::INFINITY };
+        Some(StageEff { tag, t0: Instant::now(), t_before: self.start.elapsed().as_secs_f64(), p_before, w0, stopped: false })
+    }
+
+    /// [`stageeff`] の `h`: 根のヒューリスティクスの段を止めるか (段の間でなければ偽)
+    pub(super) fn stage_h_over(&mut self) -> bool {
+        let Some((mut st, lb)) = self.stage_h.take() else { return false };
+        let r = self.stage_over(&mut st, lb, 0);
+        self.stage_h = Some((st, lb));
+        r
+    }
+
+    /// [`stageeff`]: 段 `st` を止めるか (止めると決めた最初の 1 回だけログを出す)
+    pub(super) fn stage_over(&self, st: &mut StageEff, lb: f64, extra_fixed: usize) -> bool {
+        if st.stopped {
+            return true;
+        }
+        let w = self.stage_w(lb, extra_fixed);
+        let (stop, t_s, p_s) = st.over(w);
+        if stop {
+            st.stopped = true;
+            STAGEEFF_STOPS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            if self.params.verbose {
+                eprintln!(
+                    "MIP: STAGEEFF {}: stop after {t_s:.2}s (stage progress {p_s:.4} from W {:.3e} to {w:.3e}; before the stage {:.4} in {:.2}s; {:.2}s)",
+                    st.tag,
+                    st.w0,
+                    st.p_before,
+                    st.t_before,
+                    self.start.elapsed().as_secs_f64()
+                );
+            }
+        }
+        stop
     }
 
     /// 診断・計測用 `ENOMOTO_MIP_WORK_LIMIT` = N (analysis/timedep_20261114.md の 5 節・6 節、既定では使わない): 外側の主の求解の手間
@@ -16717,6 +16843,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         eprintln!("MIP: ROOTCAP h: root heuristics budget {tot:.2}s, {each:.2}s each (root LP {t_lp:.2}s{}, remaining {rem:.2}s, {:.2}s)", if smooth { format!(" in ticks, weight {rc_w:.3}") } else { String::new() }, self.start.elapsed().as_secs_f64());
                     }
                 }
+                // 試作 `ENOMOTO_MIP_STAGEEFF` の `h` ([`stageeff`]): 根のヒューリスティクスの段 (並列のサブ MIP の待ちを含む) を成果で止める
+                self.stage_h = if stageeff('h') && !proof_only() {
+                    let lb = self.root_bound_now(root_obj);
+                    self.stage_begin("h", lb).map(|st| (st, lb))
+                } else {
+                    None
+                };
                 let rh_frac = tunable!("ENOMOTO_T_MIP_ROOT_HEUR_TIME_FRAC", 0.0, f64);
                 let rh_frac_noinc = tunable!("ENOMOTO_T_MIP_ROOT_HEUR_TIME_FRAC_NOINC", 0.5, f64);
                 let rh_over = |s: &Self| {
@@ -16745,6 +16878,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         } else if self.rootcap_until.is_some_and(|d| Instant::now() >= d) && rootcap_heavy($name) {
                             if self.params.verbose {
                                 eprintln!("MIP: root heuristic {}: skipped (ROOTCAP budget)", $name);
+                            }
+                        } else if !light_root_heur($name) && self.stage_h_over() {
+                            if self.params.verbose {
+                                eprintln!("MIP: root heuristic {}: skipped (STAGEEFF h)", $name);
                             }
                         } else if self.early_restart {
                             if self.params.verbose {
@@ -17331,6 +17468,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     heur!("sub-MIP Local-MIP", self.subheur_local_mip());
                 }
                 self.rootcap_end = self.rootcap_until.take();
+                self.stage_h = None;
                 // 試作 `ENOMOTO_MIP_PAR4ROLE`: `b` の手伝いを待って受け取り、`a` の手伝いは止めて、届いている解だけ受け取る (待たない、7.6 節)
                 self.par4_poll("a", "b");
                 self.par4_delegated = 0;
@@ -29835,6 +29973,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
             return [0; 3];
         }
         let mut z = z0;
+        // 試作 `ENOMOTO_MIP_STAGEEFF` の `g` ([`stageeff`]): 外側の根の GAP1 u を成果で止める
+        let mut stage = if tag == "GAP1 u" && stageeff('g') { self.stage_begin("g", z0) } else { None };
         'outer: for _ in 0..max_rounds {
             rounds += 1;
             let x = self.lp.col_values();
@@ -29857,7 +29997,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let it0 = self.lp.total_iterations();
             let mut fixes: Vec<(usize, f64)> = Vec::new();
             for &j in &cands {
-                if self.time_up() || t0.elapsed().as_secs_f64() > tmax {
+                // `STAGEEFF` の `g`: この回りで集めた (まだ入れていない) 固定も成果に数える
+                let stage_stop = match stage.as_mut() {
+                    Some(st) => self.stage_over(st, z, fixes.len()),
+                    None => false,
+                };
+                if self.time_up() || t0.elapsed().as_secs_f64() > tmax || stage_stop {
                     // 時間切れ: この回りで集めた固定は入れてから終える
                     timed_out = true;
                     break;
@@ -34253,7 +34398,35 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let p4s = (par4role('s') || par4role('d')) && keep == 0 && !self.params.submip && self.snap.is_none() && self.nodes <= 1 && mip_threads() > 1 && !proof_only();
             // `d` (`s` の直し、6.4 節): 局所探索は自分の時間の枠で走り `time_up` を見ない (待ちより長く根を延ばした) ので外し、ダイビング 3 種と Pump だけを回す
             let mut p4s_k = if par4role('s') { 0usize } else { 1 };
+            // 試作 `ENOMOTO_MIP_STAGEEFF` の `h` ([`stageeff`]): 根のヒューリスティクスの段が成果で止まったら、待っているサブ MIP に止めの合図を送る
+            // (見るのは 20 ミリ秒おき。W を数えるのに列の数だけ手間がかかる)
+            let se_on = keep == 0 && self.nodes <= 1 && self.stage_h.is_some();
+            let mut se_sent = false;
+            let mut se_last = Instant::now();
             while self.pending_submips.len() > keep {
+                if se_on && !se_sent && se_last.elapsed().as_secs_f64() >= 0.02 {
+                    se_last = Instant::now();
+                    if self.stage_h_over() {
+                        se_sent = true;
+                        let mut n = 0usize;
+                        for it in &self.pending_submips {
+                            if let Some(c) = &it.5 {
+                                if !it.0.is_finished() {
+                                    c.abort_now();
+                                    n += 1;
+                                }
+                            }
+                        }
+                        if self.params.verbose {
+                            eprintln!(
+                                "MIP: STAGEEFF h: stopping {n} of {} parallel sub-MIPs after waiting {:.2}s ({:.2}s)",
+                                self.pending_submips.len(),
+                                l63_t0.elapsed().as_secs_f64(),
+                                self.start.elapsed().as_secs_f64()
+                            );
+                        }
+                    }
+                }
                 if sw_k > 0.0 && sw_cap.is_finite() {
                     for it in &self.pending_submips {
                         if let Some(c) = &it.5 {
@@ -34362,7 +34535,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         let item = self.pending_submips.remove(k).unwrap();
                         self.take_submip(item);
                     }
-                    None if p4s && p4s_k < 5 && !self.time_up() => {
+                    None if p4s && p4s_k < 5 && !self.time_up() && !se_sent => {
                         const STEPS: [&str; 5] = ["local search", "fractional diving", "vector length diving", "coefficient diving", "feasibility pump"];
                         let name = STEPS[p4s_k];
                         p4s_k += 1;
