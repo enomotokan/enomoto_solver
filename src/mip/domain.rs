@@ -357,14 +357,35 @@ impl Domain {
 
     /// 試作 `ENOMOTO_MIP_LCG1` の `w`・`b`: リテラル (列, 上限か, 値) ごとの、その (列, 側) を最後に変えた記録の位置 (記録になければ `None`) と
     /// 決定の段 (その位置までの決定 (理由 `-1`) の数。記録になければ 0)
+    /// 文字ごとの (その列・向きの最後の変更の位置, その位置までの決定 (理由 -1) の数)。
+    /// 記録を 1 度だけ前から読む (前は文字ごとに記録を後ろから探し、長い節・長い記録で 文字 × 記録 の手間になっていた。
+    /// 前処理の LCG の nw04 で 1 回に 150 秒。analysis/prelcg_20261206 の 11 節)。返す値は前と同じ
     pub fn lit_pos_levels(&self, lits: &[(usize, bool, f64)]) -> Vec<(Option<usize>, u32)> {
-        let dec: Vec<usize> = (0..self.stack.len()).filter(|&k| self.stack[k].reason == -1).collect();
-        lits.iter()
-            .map(|&(j, upper, _)| {
-                let pos = self.stack.iter().rposition(|c| c.col == j && c.upper == upper);
-                (pos, pos.map_or(0, |k| dec.partition_point(|&d| d <= k) as u32))
-            })
-            .collect()
+        let mut out: Vec<(Option<usize>, u32)> = vec![(None, 0); lits.len()];
+        if lits.is_empty() {
+            return out;
+        }
+        // (列, 向き) → 文字の番号 (同じ列・向きの文字が 2 つあれば両方に同じ値を入れる)
+        let mut key: Vec<((usize, bool), usize)> = lits.iter().enumerate().map(|(i, &(j, up, _))| ((j, up), i)).collect();
+        key.sort_unstable();
+        let (cmin, cmax) = (key[0].0 .0, key[key.len() - 1].0 .0);
+        let mut ndec = 0u32;
+        for (k, c) in self.stack.iter().enumerate() {
+            if c.reason == -1 {
+                ndec += 1;
+            }
+            if c.col < cmin || c.col > cmax {
+                continue;
+            }
+            let lo = key.partition_point(|e| e.0 < (c.col, c.upper));
+            for e in &key[lo..] {
+                if e.0 != (c.col, c.upper) {
+                    break;
+                }
+                out[e.1] = (Some(k), ndec);
+            }
+        }
+        out
     }
 
     pub fn changes_since(&self, pos: usize) -> impl Iterator<Item = (usize, bool, f64)> + '_ {

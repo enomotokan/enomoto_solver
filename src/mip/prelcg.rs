@@ -37,7 +37,9 @@ use std::collections::HashSet;
 /// - `F`: 前処理の一番前で対称性を検出し ([`set_front_gens`])、前処理の回ごとに、その生成元を今の問題で確かめ直して成り立つものだけ使う
 ///   (群を前処理の縮約を保つ部分に絞る)。プロービングの手は軌道の代表 1 本だけ試し、示した固定・同値は軌道ごとに広げて前処理に返す
 ///   (軌道で閉じているので、前処理の終わりの検出を崩さない)。生成元が 1 本も成り立たなくなったら、広げずに返すのもやめる
-///   前処理の終わりの検出には、その生成元を引き継ぐ ([`front_seed`]。今の問題で確かめ直して通ったものを群の最初に入れる)
+/// - `D`: (`F` と) 前処理の終わりの検出に、一番前の生成元を引き継ぐ ([`front_seed`]。今の問題で確かめ直して通ったものを群の最初に入れる)。
+///   引き継ぐと生成元の組が変わり、オービトープを見つけられなくなる問題がある (noswot: 既定は 19×4 の full orbitope、引き継ぐと
+///   オービトープなしで木が 4〜7 倍。analysis/prelcg_20261206 の 11 節)。それで `F` からは外した (2026-12-07)
 /// - `C`: (`F` と) 前処理の一番前の検出の列の色も、前処理の終わりの検出の初めの色に引き継ぐ (比べ用。群が小さくなりうる)
 /// - `B`: LCG の手間の勘定を前処理全体と切り離す (最初の取り分 1/2、成果が前の回以上なら回の長さを倍に (手間あたりの成果が半分を割らない間)、成果のない間も倍にして試し続けるが、
 ///   成果のない回の合計は LCG 以外の手間を越えない)。前は「1 回の長さ = 前の回から前処理が使った手間」「成果 0 の回の後は回さない」
@@ -258,8 +260,18 @@ struct PHost<'a> {
     tick_end: f64,
 }
 
+/// 前処理の期限 (この求解の時間の上限) を過ぎた、または止めの合図 ([`crate::cancel::halted`]) が立った
+fn past_deadline() -> bool {
+    crate::cancel::halted() || super::presolve_secs_left().is_some_and(|t| t <= 0.0)
+}
+
 impl Host for PHost<'_> {
     fn limit(&self) -> f64 {
+        // 探索役は 1 手ごとにここを呼ぶ。前処理の期限 (時間の上限) を過ぎたら止めの合図を立てる (手間の予算は手間で数えない処理に追いつかない
+        // ことがある: nw04 の 4T で 60 秒の上限を 145 秒に越えた。analysis/prelcg_20261206 の 11 節)
+        if past_deadline() {
+            self.stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
         self.lim
     }
     fn on_solution(&mut self, x: &[f64]) {
@@ -418,7 +430,7 @@ fn lit01(p: &MipProblem, &(j, up, v): &Lit) -> Option<u32> {
 
 /// 前処理の回の区切りで 1 回回す ([`super::presolve_mip_depth`] から)。`prob` の境界・行・衝突の組を変えうる
 pub(crate) fn round(prob: &mut MipProblem, verbose: bool) -> Round {
-    if !MAIN.with(|m| m.get()) || prob.n == 0 {
+    if !MAIN.with(|m| m.get()) || prob.n == 0 || past_deadline() {
         return Round::Same;
     }
     let now = crate::ticks::total();
@@ -636,7 +648,7 @@ pub(crate) fn round(prob: &mut MipProblem, verbose: bool) -> Round {
     // 打ち切り値にして続ける (目的の刻みがある問題だけ。学んだ節は打ち切り値に頼るので前処理には使わず、探索役の中と根・木だけで使う)
     loop {
         let rest = budget - (crate::ticks::total() - tr0);
-        if has('c') || pout.infeasible || !(rest > 0.0) || s.closed_opt {
+        if has('c') || pout.infeasible || !(rest > 0.0) || s.closed_opt || past_deadline() {
             break;
         }
         let lim = match &s.sol {
@@ -657,7 +669,9 @@ pub(crate) fn round(prob: &mut MipProblem, verbose: bool) -> Round {
         let mut sol = None;
         let mut h = PHost { p: prob, sol: &mut sol, stop: &stop, lim, leaves: &mut s.st.leaves, leaf: &mut s.leaf, lp_st: &mut s.st.leaf_lp, lp_secs: &mut s.st.leaf_lp_secs, tick_end: tr0 + budget };
         let tk = crate::ticks::total();
+        let prev = super::lcg::COUNT_OBJ_ROW.with(|c| c.replace(true));
         let (_, out) = s.eng.solve_under(prob, None, &prm, &mut h, &[]);
+        super::lcg::COUNT_OBJ_ROW.with(|c| c.set(prev));
         conflicts += out.conflicts;
         iters += 1;
         // 手間を使わずに戻った (進めない): 止める
@@ -1299,7 +1313,7 @@ pub(crate) fn set_front_gens(gens: Vec<Vec<usize>>, cols: Vec<u32>, verbose: boo
 /// 生成元はいつも渡す (今の問題で確かめ直されて、通ったものだけ群に入る)。列の色は `C` のときだけ渡す: 前処理で初めて同じ形になった
 /// 列が前の色で別のままになると群が小さくなる (結果は正しい) ため。`F` でなければ `None`
 pub(crate) fn front_seed() -> Option<(Vec<Vec<usize>>, Vec<u32>)> {
-    if !(on() && has('F')) {
+    if !(on() && has('F') && has('D')) {
         return None;
     }
     let gens = FRONT_GENS.with(|g| g.borrow().clone());

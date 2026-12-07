@@ -397,6 +397,13 @@ pub struct ProbeOut {
 }
 
 /// 探索の入力
+thread_local! {
+    /// 試作 `ENOMOTO_MIP_PRELCG` の前処理の LCG の間だけ立てる ([`super::prelcg`]): 打ち切り値の目的の行の締め (伝播の周ごとに目的の項の数だけ読む)
+    /// を手間に数える。数えないと、目的の項の多い問題 (nw04: 4.6 万) で手間の予算が壁時計に追いつかない (analysis/prelcg_20261206 の 11 節)。
+    /// 他の呼び手 (根・木) の手間は変えない
+    pub(crate) static COUNT_OBJ_ROW: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 pub struct Params<'a> {
     /// 手間の予算 ([`crate::ticks::total`] の増え)
     pub budget_ticks: f64,
@@ -1294,6 +1301,9 @@ impl Engine {
                     }
                 }
                 if u.is_finite() && !prm.obj.is_empty() {
+                    if COUNT_OBJ_ROW.with(|c| c.get()) {
+                        crate::ticks::add(crate::ticks::PROP, prm.obj.len() as u64);
+                    }
                     match d.tighten_le_row(p, prm.obj.iter().copied(), u, 0.0, false, |dd| dd.set_obj_tag()) {
                         LeRowTighten::Infeasible => {
                             self.obj_stats[0] += 1;
