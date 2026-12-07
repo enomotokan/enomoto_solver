@@ -61,6 +61,8 @@
 
 ## 正しさの確かめ
 
+> **断り (2026-12-07 夜):** ここの fuzz の「1T・4T」は、台本が threads を Model.solve に渡していなかったので、木はどちらも 2 スレッドで回っていた (analysis/fuzzthreads_20261207)。本当の 1T・4T での確かめは、既定にする前に `analysis/fuzzthreads_20261207/fuzz_default.sh` の形で回す。比べの 196 回 (run_t.py) は threads を渡しているので、この影響はない。
+
 - `fuzz.sh tl`・`fuzz.sh tlc` (`fuzz_tl.out`・`fuzz_tlc.out`)
   - 回した問題: fuzz の 7 種を 1T・4T で。`mip_fuzz_clique` 300 問、`mip_fuzz_fixed_charge` 300 問。
   - 検算 (DIAG=1) を入れて、誤答 0、`check failed` 0。
