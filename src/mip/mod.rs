@@ -34,6 +34,7 @@ pub(crate) mod lcg;
 pub(crate) mod clause_simp;
 pub(crate) mod lcgthread;
 pub(crate) mod lcgwaste;
+pub(crate) mod submipbank;
 pub(crate) mod cutconf;
 pub(crate) mod queue;
 pub(crate) mod nodeprof;
