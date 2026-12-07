@@ -4,7 +4,7 @@ HiGHS と最適値を突き合わせる。前処理の LCG (ENOMOTO_MIP_PRELCG=A
 python analysis/prelcg_20261206/fuzz_rcbig.py 問題数 [開始seed] [big]
 big: 上限のない列の半分に巨大な有限の上限 9.2e17 を置く (数学的には同じ問題)。2026-12-07 の時点で、既定でも 300 問に 4 問の誤答が出る
 (前処理の LCG と別の、巨大な有限の境界の扱いの弱さ。13 節)"""
-import random, sys, time, highspy
+import os, random, sys, time, highspy
 from enomoto_solver import Model
 inf = float('inf')
 
@@ -67,7 +67,9 @@ def ours(lp):
         else:
             if l > -inf: M.add_constraint(e >= l)
             if u < inf: M.add_constraint(e <= u)
-    s = M.solve(mip_rel_gap=1e-9)
+    # Model.solve は ENOMOTO_MIP_THREADS を見ない (threads を渡さなければ既定 = CPU の数 + 1 の半分) ので、ここで渡す (HEQ1 の指摘)
+    th = int(os.environ.get("ENOMOTO_MIP_THREADS", "0")) or None
+    s = M.solve(mip_rel_gap=1e-9, threads=th)
     return s.status, s.objective
 
 
