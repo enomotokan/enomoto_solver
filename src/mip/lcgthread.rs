@@ -178,9 +178,22 @@ struct LeafQ {
 #[derive(Default)]
 struct Outbox {
     clauses: Vec<Vec<Lit>>,
+    /// 試作 `ENOMOTO_MIP_TPOOL`: `clauses` の節ごとの LCG の側の LBD (足りない分は長さ)
+    lbds: Vec<u32>,
     /// 診断 `ENOMOTO_MIP_LCGWASTE`: 学んだ節の全部 (長さの上限で落とす前)
     hist: Vec<Vec<Lit>>,
     sol: Option<(f64, Vec<f64>)>,
+}
+
+impl Outbox {
+    /// 節を足す (`lbd` は節ごとの LBD、0 なら長さ)
+    fn push(&mut self, cl: Vec<Vec<Lit>>, lbd: Vec<u32>) {
+        for (k, c) in cl.into_iter().enumerate() {
+            let l = lbd.get(k).copied().filter(|&v| v > 0).unwrap_or(c.len() as u32);
+            self.lbds.push(l);
+            self.clauses.push(c);
+        }
+    }
 }
 
 impl Shared {
@@ -211,13 +224,14 @@ impl Shared {
         g.1 = x.to_vec();
     }
     /// 木の側: LCG からの節と解を取り出す
-    pub(crate) fn take(&self) -> (Vec<Vec<Lit>>, Option<Vec<f64>>) {
+    pub(crate) fn take(&self) -> (Vec<Vec<Lit>>, Vec<u32>, Option<Vec<f64>>) {
         let mut g = self.out.lock().unwrap();
         let cl = std::mem::take(&mut g.clauses);
+        let lbds = std::mem::take(&mut g.lbds);
         let x = g.sol.take().map(|(_, x)| x);
         self.stats[10].fetch_add(cl.len() as u64, Ordering::Relaxed);
         self.stats[11].fetch_add(u64::from(x.is_some()), Ordering::Relaxed);
-        (cl, x)
+        (cl, lbds, x)
     }
     pub(crate) fn stat(&self, i: usize) -> u64 {
         self.stats[i].load(Ordering::Relaxed)
@@ -654,8 +668,11 @@ pub(crate) fn spawn(
                 }
                 if !out.learned.is_empty() || !out.learned_img.is_empty() {
                     let mut g = sh.out.lock().unwrap();
-                    g.clauses.extend(out.learned);
-                    g.clauses.extend(out.learned_img);
+                    let mut lb = out.learned_lbd;
+                    lb.resize(out.learned.len(), 0);
+                    g.push(out.learned, lb);
+                    let lb: Vec<u32> = out.learned_img.iter().map(|c| c.len() as u32).collect();
+                    g.push(out.learned_img, lb);
                 }
                 // `q`: 区切りの受け取り。この区切りまでに出した番号の答えを全部そろえて入れる
                 let mut q_failed = false;
@@ -664,7 +681,8 @@ pub(crate) fn spawn(
                     let (ok, extra) = leafq_sync(sh, p, &mut h, &mut eng, upto, max_len, deadline);
                     q_failed = !ok;
                     if !extra.is_empty() {
-                        sh.out.lock().unwrap().clauses.extend(extra);
+                        let lb: Vec<u32> = extra.iter().map(|c| c.len() as u32).collect();
+                        sh.out.lock().unwrap().push(extra, lb);
                     }
                     if sh.stop.load(Ordering::Relaxed) || deadline.is_some_and(|d| Instant::now() >= d) {
                         break;
