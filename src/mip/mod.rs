@@ -30,6 +30,7 @@ pub(crate) mod conflict_pool;
 pub(crate) mod logic;
 pub(crate) mod lcg;
 pub(crate) mod lcgthread;
+pub(crate) mod lcgwaste;
 pub(crate) mod cutconf;
 pub(crate) mod queue;
 pub(crate) mod nodeprof;
