@@ -1352,6 +1352,12 @@ pub(crate) fn after_first_lp(prob: &mut MipProblem, x: &[f64], rc: &[f64], z: f6
                 continue;
             }
             let d = rc[j];
+            // 双対の許容誤差の内の被約費用 (数値の揺れ) では締めない。LP による固定の打ち切り値の被約費用の固定 (mod.rs、PRECHAIN の `L`) と同じ
+            // 1e-7。0 に近い被約費用で gap / d が巨大な有限の上限 (nu25-pr12: d = 2.8e-14 で 9.2e17) になり、その後の前処理が数値で崩れて
+            // 誤った最適値を返していた (Gzru の広い計測の A 1T 種 2: 55805、正しくは 53905。analysis/prelcg_20261206 の 13 節)
+            if d.abs() <= 1e-7 {
+                continue;
+            }
             if d > 0.0 && lo.is_finite() && (x[j] - lo).abs() <= 1e-9 * (1.0 + lo.abs()) {
                 let nu = lo + (gap / d + 1e-9).floor();
                 if nu < up {
