@@ -113,6 +113,20 @@ pub fn dng_add(k: usize, v: u64) {
     }
 }
 
+/// 試作 `ENOMOTO_MIP_TPOOL` (既定は切、analysis/tpool_20261207): 木の学んだ節のプールを LCG の探索役の中のプールと同じ形にする。
+/// - 伝播は 2 watched literal (`ENOMOTO_MIP_LCG1` の `w` と同じ)。列ごとの索引から全部の節を調べる形をやめる。
+/// - LCG の探索役から入れた節 (`mark_lcg`) と木の節 (自前・ほかのスレッドから取り込んだもの) を別の溜め (部分) で持つ。
+///   埋まったら古い順に上書きするのをやめ、その部分だけを順位 (使われた回数 + 1) / LBD の悪い方から半分捨てる
+///   (Glucose の reduceDB、LCG の探索役の `ENOMOTO_MIP_LCGX` の `c` と同じ順位)。互いに押し出さない。
+/// - LBD: 木の節は木の決定の段で数える (`b` と同じ)。LCG の節は LCG の側で学んだときの値をもらう ([`LitConflictPool::set_last_lbd`])。
+///   見張る文字は、木の今の定義域で成り立たない文字を先に選ぶ ([`LitConflictPool::rewatch_last_import`])。
+/// - 部分ごとの上限は今の木のプールの上限 (`ENOMOTO_T_MIP_LIT_CONFLICT_POOL`、5000) のまま、使われない回数で消す年齢の上限 (1000) もそのまま
+///   (LCG の探索役の中のプールも、上限 1 万本と同じ年齢の上限を持つ。上限はメモリを抑えるために要る)
+pub fn tpool() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| env_str!("ENOMOTO_MIP_TPOOL").is_some_and(|v| !matches!(v, "" | "0" | "off")))
+}
+
 /// 衝突の鍵 ([`LitConflictPool::add`] と同じ作り: 文字を並べ替えてからハッシュ)
 pub fn clause_key(lits: &[Lit]) -> u64 {
     let mut l: Vec<Lit> = lits.to_vec();
@@ -128,6 +142,12 @@ pub fn clause_key(lits: &[Lit]) -> u64 {
 pub struct LitConflictPool {
     /// 診断 `ENOMOTO_MIP_LCGWASTE`: 枠が埋まって古い衝突を上書きした数
     pub overwritten: u64,
+    /// 試作 `ENOMOTO_MIP_TPOOL` ([`tpool`]): 部分に分けて持つか、枠ごとの部分 (0 = 木の節、1 = LCG の節)、部分ごとの生きた数の見積もり
+    /// (足すたびに増やし、年齢で消えた分は数えない。上限に届いたら数え直す)、部分ごとに捨てた数 (順位で)
+    part_mode: bool,
+    part_slot: Vec<u8>,
+    part_n: [usize; 2],
+    pub part_reduced: [u64; 2],
     /// 衝突 (枠ごと。古いものから上書きする)。
     slots: Vec<Option<Vec<Lit>>>,
     next: usize,
@@ -241,6 +261,10 @@ impl LitConflictPool {
     pub fn new(n: usize, cap: usize) -> Self {
         LitConflictPool {
             overwritten: 0,
+            part_mode: tpool(),
+            part_slot: Vec::new(),
+            part_n: [0; 2],
+            part_reduced: [0; 2],
             slots: Vec::new(),
             next: 0,
             cap: cap.max(1),
@@ -263,10 +287,10 @@ impl LitConflictPool {
             pending_meta: None,
             deep: Vec::new(),
             calls: 0,
-            wmode: super::lcg1('w'),
-            watches: if super::lcg1('w') { vec![Vec::new(); 2 * n] } else { Vec::new() },
+            wmode: super::lcg1('w') || tpool(),
+            watches: if super::lcg1('w') || tpool() { vec![Vec::new(); 2 * n] } else { Vec::new() },
             slot_w: Vec::new(),
-            lbdmode: super::lcg1('b'),
+            lbdmode: super::lcg1('b') || tpool(),
             lbd: Vec::new(),
             last_slot: usize::MAX,
             mark_dive: false,
@@ -316,13 +340,20 @@ impl LitConflictPool {
         if !self.add(lits, true) {
             return false;
         }
+        self.rewatch_last_import(p, dom);
+        true
+    }
+
+    /// 最後に足した衝突の見張る文字を、定義域 `dom` で成り立たない文字から選び直す ([`Self::add_import`] と同じ選び方。
+    /// 試作 `ENOMOTO_MIP_TPOOL` では、木に入れる LCG の節にも使う: 木の今の定義域は節を学んだ所と関係ないので、最後に変わった文字を見張る形は合わない)
+    pub fn rewatch_last_import(&mut self, p: &MipProblem, dom: &Domain) {
         let s = self.last_slot;
         if !self.wmode {
-            return true;
+            return;
         }
-        let Some(c) = self.slots.get(s).and_then(|c| c.as_ref()) else { return true };
+        let Some(c) = self.slots.get(s).and_then(|c| c.as_ref()) else { return };
         if c.len() < 2 {
-            return true;
+            return;
         }
         let hold: Vec<bool> = c.iter().map(|l| holds(p, dom, l)).collect();
         // 成り立たない文字が 2 つ以上なら、その最初の 2 つ。足りなければ、成り立つ文字は最後に成り立った変更の位置の大きい順 (記録をたどるので、要るときだけ)
@@ -343,7 +374,43 @@ impl LitConflictPool {
             }
         }
         self.slot_w[s] = neww;
-        true
+    }
+
+    /// 試作 `ENOMOTO_MIP_TPOOL`: 最後に足した衝突の LBD を置く (LCG の側で学んだときの値)
+    pub fn set_last_lbd(&mut self, lbd: u32) {
+        if let Some(x) = self.lbd.get_mut(self.last_slot) {
+            *x = lbd.max(1);
+        }
+    }
+
+    /// 試作 `ENOMOTO_MIP_TPOOL`: 部分 `part` の生きた衝突を数え直し、上限に届いていれば順位 (使われた回数 + 1) / LBD の悪い方から半分を捨てる
+    /// (同じ順位は年齢の大きい方から。残りの使われた回数は 0 に戻す)
+    fn reduce_part(&mut self, part: u8) {
+        let count = |me: &Self, q: u8| (0..me.slots.len()).filter(|&s| me.slots[s].is_some() && me.part_slot.get(s).copied().unwrap_or(0) == q).count();
+        self.part_n = [count(self, 0), count(self, 1)];
+        if self.part_n[part as usize] < self.cap {
+            return;
+        }
+        let mut live: Vec<usize> = (0..self.slots.len()).filter(|&s| self.slots[s].is_some() && self.part_slot.get(s).copied().unwrap_or(0) == part).collect();
+        let rank = |s: usize| -> f64 { (f64::from(self.uses.get(s).copied().unwrap_or(0)) + 1.0) / f64::from(self.lbd[s].max(1)) };
+        live.sort_by(|&a, &b| rank(a).total_cmp(&rank(b)).then(self.ages[b].cmp(&self.ages[a])).then(a.cmp(&b)));
+        let k = live.len() / 2;
+        for &s in &live[..k] {
+            if let Some(old) = self.slots[s].take() {
+                self.live_lits -= old.len();
+                self.keys.remove(&self.slot_key[s]);
+                self.deep_remove(s, true, self.slot_key[s]);
+                self.removed += 1;
+                self.free.push(s);
+            }
+        }
+        for &s in &live[k..] {
+            if let Some(u) = self.uses.get_mut(s) {
+                *u = 0;
+            }
+        }
+        self.part_reduced[part as usize] += k as u64;
+        self.part_n[part as usize] -= k;
     }
 
     /// 試作 `ENOMOTO_MIP_LCGSHARE`: 取り込んだ衝突が [矛盾 (刈った), 境界を締めた] に使われた回数 (診断)
@@ -400,6 +467,7 @@ impl LitConflictPool {
         let mut s = Self::new(n, cap);
         s.wmode = wmode;
         s.lbdmode = lbdmode;
+        s.part_mode = false;
         s.watches = if wmode { vec![Vec::new(); 2 * n] } else { Vec::new() };
         s
     }
@@ -594,12 +662,19 @@ impl LitConflictPool {
         if !self.keys.insert(key) {
             return false;
         }
-        if self.lbdmode && self.free.is_empty() && self.slots.len() >= self.cap {
+        // 試作 `ENOMOTO_MIP_TPOOL`: 部分ごとの上限に届いたら、その部分だけ順位で半分捨てる (上書きしない)
+        let part = u8::from(self.mark_lcg);
+        if self.part_mode {
+            if self.part_n[part as usize] >= self.cap {
+                self.reduce_part(part);
+            }
+            self.part_n[part as usize] += 1;
+        } else if self.lbdmode && self.free.is_empty() && self.slots.len() >= self.cap {
             self.reduce_by_lbd();
         }
         let slot = if let Some(f) = self.free.pop() {
             f
-        } else if self.slots.len() < self.cap {
+        } else if self.slots.len() < self.cap || self.part_mode {
             self.slots.push(None);
             self.slot_key.push(0);
             self.seen.push(0);
@@ -676,6 +751,10 @@ impl LitConflictPool {
             self.lcg_slot.resize(self.slots.len(), false);
         }
         self.lcg_slot[slot] = self.mark_lcg;
+        if self.part_slot.len() < self.slots.len() {
+            self.part_slot.resize(self.slots.len(), 0);
+        }
+        self.part_slot[slot] = part;
         if self.lcg_used.len() < self.slots.len() {
             self.lcg_used.resize(self.slots.len(), false);
         }
