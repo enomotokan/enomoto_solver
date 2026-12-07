@@ -63,11 +63,11 @@
 | 遅延した説明・境界リテラルの直接の表し | Feydy & Stuckey, CP 2009 "Lazy Clause Generation Reengineered" (Chuffed の元) | 整数の境界リテラル [x≥k] をその場で作り、説明は要るときだけ作る | 前の LCG より速い | 【ある】(遅延した説明、境界リテラル) | — |
 | 説明の持ち上げ (lifting)・一般化 | Schutt, Feydy, Stuckey, Wallace, Constraints 2011 "Explaining the cumulative propagator"; 線形では Achterberg 2007 (下の 6 節) の弱め | 説明の境界リテラルの値を、その推論にちょうど要る所まで緩める (より一般の節になる) | 節が強くなり、探索が減る | 【一部】大域の境界で足りない分だけを選ぶ。値の持ち上げはない | 線形の行: 余裕 (slack) をリテラルに配って値を緩めるだけ。小〜中。閾値なし。**候補** |
 | 衝突の節の強化 (decision → UIP の選び直し、強い節) | Feydy & Stuckey 2009; Gange, Stuckey ほか | 境界リテラルの節で、同じ列の文字をまとめ、より強い UIP を選ぶ | 中 | 【一部】同じ列・同じ側は一番きつい値 1 つにまとめる | — |
-| 線形の伝播の増分化・watched | Chai & Kuehlmann, DAC 2003 (Galena)・Devriendt, Gleixner? 等 → 確実なのは Devriendt, Gocht, Demirović, Nordström, Stuckey, AAAI 2021? (未確認) | 係数の大きい項だけを見張り、余裕が見張りの係数を下回るまで行を起こさない | 長い 0-1 の行で伝播が速くなる | 【一部】min/max の活動量の増分の更新 (変わった行を待ち行列に) | 長い行が多い問題で効く。中。今の増分の形でどれだけの時間かを先に測る (lcgwaste の診断と同じ形で) |
+| 線形の伝播の増分化・watched | Chai & Kuehlmann, DAC 2003 (Galena); Devriendt, CP 2020 "Watched Propagation of 0-1 Integer Linear Constraints" (年・会議は記憶による) | 係数の大きい項だけを見張り、余裕が見張りの係数を下回るまで行を起こさない | 長い 0-1 の行で伝播が速くなる | 【一部】min/max の活動量の増分の更新 (変わった行を待ち行列に) | 長い行が多い問題で効く。中。今の増分の形でどれだけの時間かを先に測る (lcgwaste の診断と同じ形で) |
 | Chuffed | Chu (Chuffed, 2011〜)、Feydy・Stuckey | LCG の参照の実装。活動度の分枝と探索の注記の交互 | MiniZinc 競技の上位 | 参照 | — |
 | Pumpkin | Demirović と TU Delft のグループ (2023〜、証明の記録つき LCG) | Rust の LCG。証明の記録 (proof logging) と説明の正しさの確かめ | 正しさの確かめ | 【ない】 | 証明の記録は誤答の調べに効く。手間大。既定の速さには効かない |
 | nogood の強化 (backjump の節の短縮) | Katsirelos & Bacchus, AAAI 2005 "Generalized NoGoods in CSPs" | 等号・不等号の文字を使った nogood で、値の割り当てを一般化 | 中 | 【一部】境界リテラル | — |
-| 遅延した節の生成の削減 (説明を学ばない・再計算) | Feydy, Schutt, Stuckey, CP 2011? "Semantic Learning"? (未確認) | 一時の説明節を溜めずに捨てる | メモリを抑える | 【ある】LCGTBL の直し (理由の表の溜まり) | — |
+| 遅延した節の生成の削減 (説明を学ばない・再計算) | Feydy, Schutt, Stuckey の「semantic learning」の一連の仕事 (書誌は未確認) | 一時の説明節を溜めずに捨てる | メモリを抑える | 【ある】LCGTBL の直し (理由の表の溜まり) | — |
 
 ## 4. 疑似ブール・線形の学習
 
@@ -127,7 +127,7 @@ chromaticindex 型で試す価値はあるが大きい)、Pumpkin 型の証明�
 
 ## 8. 注意
 
-- 書誌の一部 (線形の watched 伝播の 2021 年ごろの論文、「Semantic Learning」) は記憶があいまいなので「未確認」と書いた。引くときは原典で確かめること。
+- 書誌の一部 (線形の watched 伝播の Devriendt 2020、「semantic learning」) は記憶があいまいなので、その旨を書いた。引くときは原典で確かめること。
 - 効き目は SAT・PB の競技の問題での報告で、MIP の木と混ぜたときに同じだけ効くとは限らない。LCGX=c・LEARN2 のように、SAT で標準の技法が
   ここでは損だった例がある (節の溜めの方針・含意の表の扱いが木の衝突解析と干渉するため)。入れるときは、bnatt400・bnatt500・timtab1・mzzv42z・
   chromaticindex512-7 の組と P の 58 問で比べる。
