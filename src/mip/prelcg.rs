@@ -145,6 +145,8 @@ pub(crate) struct Stats {
     pub leaf_lp_rows: [usize; 2],
     /// 回ごとの [その回の予算 (ticks), 使った手間, 成果, 葉の LP の数, 葉の LP の秒] (`q` の記録。回を最後まで回した回だけ)
     pub per_round: Vec<[f64; 5]>,
+    /// 試作 `ENOMOTO_MIP_CLSIMP` の `p`: [消えた節, 縮んだ節, 縮んだ文字, 長さ 1 になった節, 長さ 2 になった節]
+    pub clsimp: [usize; 5],
 }
 
 struct State {
@@ -225,10 +227,11 @@ impl Drop for Guard {
         if self.1 && env_str!("ENOMOTO_MIP_PRELCG_DIAG").is_some_and(|v| v == "1") {
             if let Some(st) = stats() {
                 eprintln!(
-                    "PRELCG: {{\"rounds\": {}, \"ticks\": {:.4e}, \"conflicts\": {}, \"learned\": [{}, {}, {}], \"leaves\": {}, \"pending\": {}, \"leaf_lps\": {}, \"leaf_proofs\": {}, \"leaf_closed_noproof\": {}, \"leaf_sols\": {}, \"leaf_unknown\": {}, \"leaf_lp_secs\": {:.4}, \"leaf_lp_warm\": {}, \"leaf_lp_rows\": [{}, {}], \"sol\": {}, \"closed_opt\": {}, \"infeasible\": {}, \"gain\": {:.4}, \"per_round\": [{}]}}",
+                    "PRELCG: {{\"rounds\": {}, \"ticks\": {:.4e}, \"conflicts\": {}, \"learned\": [{}, {}, {}], \"leaves\": {}, \"pending\": {}, \"leaf_lps\": {}, \"leaf_proofs\": {}, \"leaf_closed_noproof\": {}, \"leaf_sols\": {}, \"leaf_unknown\": {}, \"leaf_lp_secs\": {:.4}, \"leaf_lp_warm\": {}, \"leaf_lp_rows\": [{}, {}], \"sol\": {}, \"closed_opt\": {}, \"infeasible\": {}, \"gain\": {:.4}, \"per_round\": [{}], \"clsimp\": {:?}}}",
                     st.rounds, st.ticks, st.conflicts, st.learned[0], st.learned[1], st.learned[2], st.leaves[0], st.leaves[1], st.leaf_lp[0], st.leaf_lp[1], st.leaf_lp[2], st.leaf_lp[3], st.leaf_lp[4],
                     st.leaf_lp_secs, st.leaf_lp_warm, st.leaf_lp_rows[0], st.leaf_lp_rows[1], st.sol, st.closed_opt, st.infeasible, st.gain,
-                    st.per_round.iter().map(|r| format!("[{:.4e}, {:.4e}, {:.4}, {}, {:.4}]", r[0], r[1], r[2], r[3], r[4])).collect::<Vec<_>>().join(", ")
+                    st.per_round.iter().map(|r| format!("[{:.4e}, {:.4e}, {:.4}, {}, {:.4}]", r[0], r[1], r[2], r[3], r[4])).collect::<Vec<_>>().join(", "),
+                    st.clsimp
                 );
             }
         }
@@ -720,6 +723,24 @@ pub(crate) fn round(prob: &mut MipProblem, verbose: bool) -> Round {
         // 解がなく、確かめられない葉もなく閉じた: 実行不能
         end_closed = closed && out.solutions == 0;
         break;
+    }
+    // 試作 `ENOMOTO_MIP_CLSIMP` の `p` ([`super::clause_simp`]): 回の終わりに学んだ節を包摂・vivification で簡単にする。
+    // 溜めに確かめられない葉を外した節があれば回さない。縮んだ節は、打ち切り値に頼る節が溜めになければ (`obj_dep` が偽)
+    // 学んだ節と同じに前処理へ返す (長さ 1 は固定、0-1 の長さ 2 は `conflict_edges`)。頼るなら根・木に持ち越すだけ
+    if super::clause_simp::has('p') && !s.eng.is_tainted() {
+        if let Some(o) = s.eng.simplify_clauses(prob, None, conflicts as f64) {
+            s.st.clsimp[0] += o.removed;
+            s.st.clsimp[1] += o.shrunk;
+            s.st.clsimp[2] += o.shrunk_lits;
+            s.st.clsimp[3] += o.units.len();
+            s.st.clsimp[4] += o.pairs.len();
+            s.valid.extend(o.new_clauses.iter().cloned());
+            if s.obj_dep {
+                obj_units.extend(o.units.iter().copied());
+            } else {
+                learned.extend(o.new_clauses);
+            }
+        }
     }
     // `q`: 葉の LP は回ごとに作り直す (次の回は問題が変わる)
     s.st.leaf_lp_warm += s.leaf.warm;

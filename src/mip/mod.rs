@@ -29,6 +29,7 @@ pub(crate) mod domain;
 pub(crate) mod conflict_pool;
 pub(crate) mod logic;
 pub(crate) mod lcg;
+pub(crate) mod clause_simp;
 pub(crate) mod lcgthread;
 pub(crate) mod lcgwaste;
 pub(crate) mod cutconf;
