@@ -6,7 +6,7 @@ from pathlib import Path
 D = Path(__file__).resolve().parent
 # plan.py は読むと shards.json を書き直すので、見積りの関数だけを写す
 TL = 600
-exec(compile(open(D / "plan.py").read().split("units = []")[0].replace("K = int(sys.argv[1]) if len(sys.argv) > 1 else 12", "K = 12"), "plan.py", "exec"))
+exec(compile(open(D / "plan.py").read().split("units = []")[0].replace("K = int(sys.argv[1]) if len(sys.argv) > 1 else 3", "K = 3"), "plan.py", "exec"))
 SH = json.loads((D / "shards.json").read_text())["shards"]
 TO = json.loads((D / "takeover.json").read_text()) if (D / "takeover.json").exists() else {}
 print("分担  済み/回数  実績の比  残りの見積り(時間)  手伝いに渡した組")

@@ -1,7 +1,6 @@
-"""分担表を作る: python analysis/stuck240_20261207/plan.py [分担の数 (既定 12)] → shards.json。
-- 240 問 (rel240c と同じ) × {def, highs} × {1, 4 スレッド} × 種 1、上限 600 秒 = 960 回。
-  4 スレッドの HiGHS は analysis/vshighs_20261117 に 186 問の記録があるが、機械が違い、ログ (段階の内訳の比べに要る) もないので、
-  全部を同じ機械で回し直す (同じ (問題, 種) の 4 回は同じ分担で続けて回す)。
+"""分担表を作る: python analysis/stuck240_20261207/plan.py [分担の数 (既定 3)] → shards.json。
+- screen.py の候補 (picked.json、53 問) × {def, highs} × {1, 4 スレッド} × 種 1、上限 600 秒 (親の依頼で 240 問全部から絞った)。
+  同じ (問題, 種) の 4 回は同じ分担で続けて回す (同じ機械)。
 - 見積り: def は analysis/rel240c_20261204 の def の wall。HiGHS は vshighs の 4 スレッドの wall (1 スレッドも同じとみる。HiGHS 1.15.1 の
   既定 parallel=choose では木は 1 本)、losses_20261123 の highs_t1 があればそれ。なければ 630 秒。
 - 組 (問題ごとの 4 回) を見積りの大きい順に、そのとき積んだ見積り / 機械の速さがいちばん小さい分担へ入れる (LPT)。"""
@@ -9,10 +8,10 @@ import glob, json, sys
 from pathlib import Path
 D = Path(__file__).resolve().parent
 A = D.parent
-K = int(sys.argv[1]) if len(sys.argv) > 1 else 12
+K = int(sys.argv[1]) if len(sys.argv) > 1 else 3
 SPEED = [1.0] * K
 TL, SEED = 600, 1
-PR = json.loads((D / "problems.json").read_text())["all"]
+PR = list(json.loads((D / "picked.json").read_text())) if (D / "picked.json").exists() else json.loads((D / "problems.json").read_text())["all"]
 W = {}
 def load(pat, f):
     for g in glob.glob(str(A / pat)):
