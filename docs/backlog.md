@@ -811,3 +811,4 @@ LP の伝播・分枝の側で、それは既存の Proximity Search・`ROOT_OBJ
   - どちらも、学んだ線形の制約を伝播する見張り (余裕を数える形) が要る。
 - 先行: Mexi・Berthold・Gleixner・Nordström らの MIP の衝突解析への疑似ブールの推論・MIR の持ち込み (SCIP の新しい版。書誌は要確認)。論文化するなら比べる相手。
 - 時期: lifting・強連結成分・包摂/vivification・回の長さを効率で決める形の結果の後。
+- 2026-12-07: 利用者の依頼で着手 (H7if、段 1 から。新しいファイル src/mip/linlearn.rs の想定)。
