@@ -812,6 +812,7 @@ LP の伝播・分枝の側で、それは既存の Proximity Search・`ROOT_OBJ
 - 先行: Mexi・Berthold・Gleixner・Nordström らの MIP の衝突解析への疑似ブールの推論・MIR の持ち込み (SCIP の新しい版。書誌は要確認)。論文化するなら比べる相手。
 - 時期: lifting・強連結成分・包摂/vivification・回の長さを効率で決める形の結果の後。
 - 2026-12-07: 利用者の依頼で着手 (H7if、段 1 から。新しいファイル src/mip/linlearn.rs の想定)。
+- 2026-12-07: 段 1 済み (`ENOMOTO_MIP_LINLEARN`、既定オフ、analysis/linlearn_20261207)。誤答 0。9 問では葉の LP の証明がほぼ来ず (timtab1 4T だけ、使われた行 136/160)、目的の行の c-MIR は締め 0。効きは段 2 待ち。
 
 ## 推論の強化をまとめて測り、良ければ既定にする (2026-12-07、利用者の方針)
 
