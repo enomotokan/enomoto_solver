@@ -559,4 +559,79 @@ mod tests {
         assert!(out.removed <= 1);
         assert_eq!(pairs.len() + out.removed, 1);
     }
+
+    #[test]
+    fn scc_results_hold_on_all_feasible_points() {
+        // 乱数の小さい問題 (0-1 列 7 本、係数 −3..3 の行と組) で、出した同値・固定が全部の実行可能な点で成り立ち、実行不能と言うのは実行可能な点がないときだけ
+        let mut seed = 12345u64;
+        let mut rnd = |m: u64| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed % m
+        };
+        for _ in 0..3000 {
+            let n = 7;
+            let m = 1 + rnd(4) as usize;
+            let mut rows = Vec::new();
+            let (mut lo, mut up) = (Vec::new(), Vec::new());
+            for _ in 0..m {
+                let k = 2 + rnd(4) as usize;
+                let mut r: Vec<(usize, f64)> = Vec::new();
+                for _ in 0..k {
+                    let j = rnd(n as u64) as usize;
+                    let a = rnd(7) as f64 - 3.0;
+                    if a != 0.0 && !r.iter().any(|t| t.0 == j) {
+                        r.push((j, a));
+                    }
+                }
+                r.sort_by_key(|t| t.0);
+                let b = rnd(4) as f64;
+                match rnd(3) {
+                    0 => {
+                        lo.push(f64::NEG_INFINITY);
+                        up.push(b);
+                    }
+                    1 => {
+                        lo.push(-b);
+                        up.push(f64::INFINITY);
+                    }
+                    _ => {
+                        lo.push(b);
+                        up.push(b + rnd(2) as f64);
+                    }
+                }
+                rows.push(r);
+            }
+            let p = prob(rows, lo, up, n);
+            let mut pairs: Vec<(u32, u32)> = (0..rnd(4)).map(|_| (rnd(2 * n as u64) as u32, rnd(2 * n as u64) as u32)).collect();
+            let feas = |x: &[f64], pairs: &[(u32, u32)]| {
+                let lit = |l: u32| (x[(l / 2) as usize] == 1.0) == (l & 1 == 0);
+                p.rows.iter().enumerate().all(|(i, r)| {
+                    let a: f64 = r.iter().map(|&(j, v)| v * x[j]).sum();
+                    a >= p.row_lo[i] - 1e-9 && a <= p.row_up[i] + 1e-9
+                }) && pairs.iter().all(|&(a, b)| !(lit(a) && lit(b)))
+            };
+            let pts: Vec<Vec<f64>> = (0..1u32 << n).map(|m| (0..n).map(|j| ((m >> j) & 1) as f64).collect()).filter(|x: &Vec<f64>| feas(x, &pairs)).collect();
+            let pairs0 = pairs.clone();
+            reset();
+            let out = run(&p, &p.col_lo, &p.col_up, &mut pairs, true, "test", false);
+            match out {
+                None => assert!(pts.is_empty(), "infeasible claimed with {} feasible points", pts.len()),
+                Some(o) => {
+                    for x in &pts {
+                        for &(j, k, neg) in &o.equiv {
+                            assert_eq!(x[k], if neg { 1.0 - x[j] } else { x[j] });
+                        }
+                        for &(j, v) in &o.fix {
+                            assert_eq!(x[j], v);
+                        }
+                        // 推移簡約で捨てた組は残りの組と行で成り立つ (残りで実行可能な点は元の組でも実行可能)
+                    }
+                    let pts2: Vec<Vec<f64>> = (0..1u32 << n).map(|m| (0..n).map(|j| ((m >> j) & 1) as f64).collect()).filter(|x: &Vec<f64>| feas(x, &pairs)).collect();
+                    assert!(pts2.iter().all(|x| feas(x, &pairs0)));
+                }
+            }
+        }
+    }
 }

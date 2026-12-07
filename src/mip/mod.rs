@@ -12275,8 +12275,15 @@ fn probe(prob: &mut MipProblem, verbose: bool, submip: bool) -> Option<bool> {
             return Some(false);
         }
         if !out.equiv.is_empty() {
-            equiv.extend(out.equiv);
-            PROBE_EQUIV_FORCE.with(|f| f.set(true));
+            let known: std::collections::HashSet<(usize, usize)> = equiv.iter().map(|&(j, k, _)| (j.min(k), j.max(k))).collect();
+            let fresh = out.equiv.iter().filter(|&&(j, k, _)| !known.contains(&(j.min(k), j.max(k)))).count();
+            if verbose {
+                eprintln!("MIP: SCCEQ probing applied: {fresh} of {} equivalences not found by the probing itself, {} fixings", out.equiv.len(), out.fix.len());
+            }
+            if fresh > 0 {
+                equiv.extend(out.equiv);
+                PROBE_EQUIV_FORCE.with(|f| f.set(true));
+            }
         }
     }
     // 固定した列を含む組は捨てる (固定後は意味がない)
