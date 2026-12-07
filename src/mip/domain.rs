@@ -59,6 +59,53 @@ pub const RC_REASON_SPAN: u64 = 800_000;
 /// 試作 `LCGX` の `e` の数: [最小化した組の数, 最小化の前の変更の数, 除いた変更の数]
 pub static LCGX_MIN: [std::sync::atomic::AtomicU64; 3] = [const { std::sync::atomic::AtomicU64::new(0) }; 3];
 pub static LCG1_EXPL: [std::sync::atomic::AtomicU64; 3] = [const { std::sync::atomic::AtomicU64::new(0) }; 3];
+/// 試作 `ENOMOTO_MIP_LIFTEXPL` の数え (出どころ 0 = 木、1 = LCG の探索役): [説明を試した数、持ち上げた説明の数、外した変更の数、
+/// 弱い変更に置き換えた数、検算の数、検算で足りなかった数]
+pub static LIFT_STATS: [[std::sync::atomic::AtomicU64; 6]; 2] = [const { [const { std::sync::atomic::AtomicU64::new(0) }; 6] }; 2];
+/// 診断 `ENOMOTO_MIP_LIFTEXPL_DIAG`: 衝突解析が返した衝突の長さと LBD の分布 (出どころごと)。区切りは [`LIFT_BUCKETS`]。
+/// `LIFT_NCONF` は [解析の呼び出しの数、返した衝突の数]
+pub static LIFT_LEN_HIST: [[std::sync::atomic::AtomicU64; 8]; 2] = [const { [const { std::sync::atomic::AtomicU64::new(0) }; 8] }; 2];
+pub static LIFT_LBD_HIST: [[std::sync::atomic::AtomicU64; 8]; 2] = [const { [const { std::sync::atomic::AtomicU64::new(0) }; 8] }; 2];
+pub static LIFT_NCONF: [[std::sync::atomic::AtomicU64; 2]; 2] = [const { [const { std::sync::atomic::AtomicU64::new(0) }; 2] }; 2];
+/// 長さ・LBD の分布の区切り (この値以下の最初の箱。最後の箱はそれより大きいもの全部)
+pub const LIFT_BUCKETS: [usize; 7] = [1, 2, 3, 5, 10, 20, 50];
+
+/// 試作 `ENOMOTO_MIP_LIFTEXPL` (既定は切、analysis/liftexpl_20261207): 衝突解析で、線形の行で締めた変更の説明 (`explain`) の
+/// 余裕 (説明の組の最小活動量 − 必要量) を説明の文字に配り、文字をちょうど要る所まで弱める (Schutt, Feydy, Stuckey, Wallace 2011 の
+/// 説明の持ち上げの、境界の記録の上での形)。文字は記録の位置で表すので、弱める先は同じ列・同じ側の前の変更 (前の、弱い値) か、
+/// 大域的な境界 (文字を外す)。新しい閾値は置かない (余裕が負にならない範囲で弱める)。
+/// 文字: `t` 木の衝突解析で使う、`l` LCG の探索役の衝突解析で使う。配る順: `d` (既定) 決定の段の深い (記録の新しい) 文字から、
+/// `c` 寄与の大きい文字から。戻り値は (木で使うか、LCG で使うか、順)
+pub fn liftexpl() -> (bool, bool, u8) {
+    static V: std::sync::OnceLock<(bool, bool, u8)> = std::sync::OnceLock::new();
+    *V.get_or_init(|| {
+        let v = env_str!("ENOMOTO_MIP_LIFTEXPL").unwrap_or_default();
+        if v == "0" || v == "off" {
+            return (false, false, b'd');
+        }
+        (v.contains('t'), v.contains('l'), if v.contains('c') { b'c' } else { b'd' })
+    })
+}
+
+/// 診断 `ENOMOTO_MIP_LIFTEXPL_DIAG`: 衝突の長さと LBD の分布を数える (持ち上げの有無によらない。比べの元の既定でも数える)。
+/// `h` は分布だけ (時間を測る回用)。ほかの値 (`1` など) は、持ち上げた説明を行の最小活動量でも検算する (足りなければ数えて標準エラーに出す)
+pub fn liftexpl_diag() -> bool {
+    liftexpl_diag_mode() != 0
+}
+
+fn liftexpl_diag_mode() -> u8 {
+    static V: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
+    *V.get_or_init(|| match env_str!("ENOMOTO_MIP_LIFTEXPL_DIAG") {
+        None => 0,
+        Some(v) if v == "0" || v == "off" => 0,
+        Some(v) if v == "h" => b'h',
+        Some(_) => b'c',
+    })
+}
+
+fn lift_bucket(x: usize) -> usize {
+    LIFT_BUCKETS.iter().position(|&b| x <= b).unwrap_or(LIFT_BUCKETS.len())
+}
 
 /// 理由の値が局所の被約費用固定の行の番号 (の余り) を持てば、その余り
 pub fn rc_reason_id(r: i32) -> Option<u64> {
@@ -84,6 +131,7 @@ pub enum ConflictSrc {
 }
 
 /// [`Domain::analyze_multi`] の始点: 伝播の矛盾、または破れている証明 `sum coefs x <= rhs`。
+#[derive(Clone, Copy)]
 pub enum ConflictStart<'a> {
     Src(ConflictSrc),
     Proof(&'a [(usize, f64)], f64),
@@ -128,6 +176,11 @@ pub struct Domain {
     /// 試作 `ENOMOTO_MIP_LIT_EXPLAIN=sig` (p2inf_20261119): 衝突解析 1 回で遡ってよいカットの写しの表の理由 (`CUT_REASON_BASE` 以下) の変更の数。
     /// 超えた分は理由のない外からの変更と同じ葉として扱う (遡れる変更に数えない)。既定は無制限
     pub cut_reason_budget: u64,
+    /// 試作 `LCGSYM` の葉の形・二本立て ([`super::lcg`]): カットの写しの表の理由で、解析の行の引き (`proofs`) が `None` を返す変更を、
+    /// 遡れない葉として扱う (既定の偽では遡れる変更に数え、引けなければ解析を打ち切る)。LCG の探索役の写しの定義域でだけ立てる
+    pub cut_none_leaf: bool,
+    /// 衝突解析の出どころ (0 = 木、1 = LCG の探索役)。試作 `ENOMOTO_MIP_LIFTEXPL` の切り替えと数えの区別に使う (LCG の探索役が立てる)
+    pub conf_src: u8,
     /// 試作 `ENOMOTO_MIP_PE_SIG` (analysis/slowm_20261119 §17.5): 衝突解析 1 回で遡ってよい双対証明の理由の変更の数 (既定は無制限)
     pub proof_reason_budget: u64,
     /// 試作 `ENOMOTO_MIP_LCGX` の `e` (analysis/lcg_20261202 12 節): 衝突解析で作る節を最小化する (理由が全部、節のより前の文字で
@@ -147,6 +200,8 @@ pub struct Domain {
     pub dbg_sol: Option<std::sync::Arc<Vec<f64>>>,
     /// 根に戻った回数 (活動量の誤差の蓄積を防ぐための定期的な再計算に使う)。
     resets: u64,
+    /// 境界を変えた回数 (`ENOMOTO_MIP_LCGBANK` の `h`: 木の推論の数として、LCG の節の割合の分母に使う)
+    pub n_set: u64,
     /// 大域的な境界 (根で確定したものと、その後の大域的な締め付けを反映したもの)。
     pub global_lo: Vec<f64>,
     pub global_up: Vec<f64>,
@@ -279,6 +334,8 @@ impl Domain {
             conflict: None,
             cur_reason: -1,
             cut_reason_budget: u64::MAX,
+            cut_none_leaf: false,
+            conf_src: 0,
             proof_reason_budget: u64::MAX,
             minimize: false,
             final_mode: false,
@@ -287,6 +344,7 @@ impl Domain {
             root_dead: false,
             dbg_sol: None,
             resets: 0,
+            n_set: 0,
             global_lo: p.col_lo.clone(),
             global_up: p.col_up.clone(),
             impl_adj: None,
@@ -322,12 +380,12 @@ impl Domain {
             let (mut mn, mut mni, mut mx, mut mxi) = (0.0, 0u32, 0.0, 0u32);
             for &(j, a) in &p.rows[i] {
                 let (cmin, cmax) = if a > 0.0 { (a * self.lo[j], a * self.up[j]) } else { (a * self.up[j], a * self.lo[j]) };
-                if cmin.is_finite() {
+                if act_fin(cmin) {
                     mn += cmin;
                 } else {
                     mni += 1;
                 }
-                if cmax.is_finite() {
+                if act_fin(cmax) {
                     mx += cmax;
                 } else {
                     mxi += 1;
@@ -349,14 +407,35 @@ impl Domain {
 
     /// 試作 `ENOMOTO_MIP_LCG1` の `w`・`b`: リテラル (列, 上限か, 値) ごとの、その (列, 側) を最後に変えた記録の位置 (記録になければ `None`) と
     /// 決定の段 (その位置までの決定 (理由 `-1`) の数。記録になければ 0)
+    /// 文字ごとの (その列・向きの最後の変更の位置, その位置までの決定 (理由 -1) の数)。
+    /// 記録を 1 度だけ前から読む (前は文字ごとに記録を後ろから探し、長い節・長い記録で 文字 × 記録 の手間になっていた。
+    /// 前処理の LCG の nw04 で 1 回に 150 秒。analysis/prelcg_20261206 の 11 節)。返す値は前と同じ
     pub fn lit_pos_levels(&self, lits: &[(usize, bool, f64)]) -> Vec<(Option<usize>, u32)> {
-        let dec: Vec<usize> = (0..self.stack.len()).filter(|&k| self.stack[k].reason == -1).collect();
-        lits.iter()
-            .map(|&(j, upper, _)| {
-                let pos = self.stack.iter().rposition(|c| c.col == j && c.upper == upper);
-                (pos, pos.map_or(0, |k| dec.partition_point(|&d| d <= k) as u32))
-            })
-            .collect()
+        let mut out: Vec<(Option<usize>, u32)> = vec![(None, 0); lits.len()];
+        if lits.is_empty() {
+            return out;
+        }
+        // (列, 向き) → 文字の番号 (同じ列・向きの文字が 2 つあれば両方に同じ値を入れる)
+        let mut key: Vec<((usize, bool), usize)> = lits.iter().enumerate().map(|(i, &(j, up, _))| ((j, up), i)).collect();
+        key.sort_unstable();
+        let (cmin, cmax) = (key[0].0 .0, key[key.len() - 1].0 .0);
+        let mut ndec = 0u32;
+        for (k, c) in self.stack.iter().enumerate() {
+            if c.reason == -1 {
+                ndec += 1;
+            }
+            if c.col < cmin || c.col > cmax {
+                continue;
+            }
+            let lo = key.partition_point(|e| e.0 < (c.col, c.upper));
+            for e in &key[lo..] {
+                if e.0 != (c.col, c.upper) {
+                    break;
+                }
+                out[e.1] = (Some(k), ndec);
+            }
+        }
+        out
     }
 
     pub fn changes_since(&self, pos: usize) -> impl Iterator<Item = (usize, bool, f64)> + '_ {
@@ -387,6 +466,43 @@ impl Domain {
 
     pub fn stack_len(&self) -> usize {
         self.stack.len()
+    }
+
+    /// `ENOMOTO_MIP_LCGTBL` (既定) (analysis/lcg_20261202 34 節): 記録の `from` から後の変更のうち、カットの写しの表の理由
+    /// ([`Self::set_cut_tag`]) で番号が `off` 以上のものの、番号 − `off` の最小。`from` まで戻すと、表のそれより後の行は指されなくなる
+    pub fn min_cut_tag_since(&self, from: usize, off: usize) -> Option<usize> {
+        self.stack.get(from..)?.iter().filter_map(|c| cut_reason_id(c.reason)).filter(|&i| i >= off).map(|i| i - off).min()
+    }
+
+    /// `ENOMOTO_MIP_LCGTBL` (既定) (analysis/lcg_20261202 34 節): 記録の `from` から後の変更のうち、カットの写しの表の理由で番号が `off` 以上の
+    /// ものを `map` (番号 − `off` → 新しい番号 − `off`) で付け替える。`map` の外・`u32::MAX` は付け替えない (呼ぶ側が生きた番号だけを渡す)
+    pub fn remap_cut_tags(&mut self, from: usize, off: usize, map: &[u32]) {
+        for c in self.stack.iter_mut().skip(from) {
+            if let Some(i) = cut_reason_id(c.reason).filter(|&i| i >= off) {
+                if let Some(&m) = map.get(i - off).filter(|&&m| m != u32::MAX) {
+                    c.reason = CUT_REASON_BASE - (off + m as usize) as i32;
+                }
+            }
+        }
+    }
+
+    /// `from` から後の記録の各変更について、カットの写しの表の理由の番号 (`off` 以上なら番号 − `off`) を `f` に渡す
+    pub fn for_cut_tags_since(&self, from: usize, off: usize, mut f: impl FnMut(usize)) {
+        for c in self.stack.iter().skip(from) {
+            if let Some(i) = cut_reason_id(c.reason).filter(|&i| i >= off) {
+                f(i - off);
+            }
+        }
+    }
+
+    /// 診断 `ENOMOTO_MIP_LCGMEM`: [`Self::min_cut_tag_since`] の最大の側
+    pub fn max_cut_tag_since(&self, from: usize, off: usize) -> Option<usize> {
+        self.stack.get(from..)?.iter().filter_map(|c| cut_reason_id(c.reason)).filter(|&i| i >= off).map(|i| i - off).max()
+    }
+
+    /// 診断 `ENOMOTO_MIP_LCGMEM`: 記録の列の (長さ, 容量のバイト)
+    pub fn stack_mem(&self) -> (usize, usize) {
+        (self.stack.len(), self.stack.capacity() * std::mem::size_of::<Change>())
     }
 
     /// 根の状態 (記録を全部巻き戻した境界) を返す。
@@ -489,23 +605,23 @@ impl Domain {
             let affects_min = (a > 0.0) != upper;
             let (oc, nc) = (a * old, a * new);
             if affects_min {
-                if oc.is_finite() {
+                if act_fin(oc) {
                     self.min_act[i] -= oc;
                 } else {
                     self.min_inf[i] -= 1;
                 }
-                if nc.is_finite() {
+                if act_fin(nc) {
                     self.min_act[i] += nc;
                 } else {
                     self.min_inf[i] += 1;
                 }
             } else {
-                if oc.is_finite() {
+                if act_fin(oc) {
                     self.max_act[i] -= oc;
                 } else {
                     self.max_inf[i] -= 1;
                 }
-                if nc.is_finite() {
+                if act_fin(nc) {
                     self.max_act[i] += nc;
                 } else {
                     self.max_inf[i] += 1;
@@ -540,6 +656,7 @@ impl Domain {
         if record {
             self.stack.push(Change { col: j, upper, old, new: v, reason: self.cur_reason });
         }
+        self.n_set += 1;
         self.update_activity(p, j, upper, old, v);
         self.mark_changed(j);
         if self.impl_adj.is_some() && self.lo[j] == self.up[j] && (self.lo[j] == 0.0 || self.lo[j] == 1.0) && p.is_int[j] {
@@ -1041,7 +1158,7 @@ impl Domain {
             let (j, a) = row[k];
             if use_up && self.min_inf[i] <= 1 {
                 let cmin = if a > 0.0 { a * self.lo[j] } else { a * self.up[j] };
-                let rest = if cmin.is_finite() {
+                let rest = if act_fin(cmin) {
                     if self.min_inf[i] == 0 {
                         Some(self.min_act[i] - cmin)
                     } else {
@@ -1066,7 +1183,7 @@ impl Domain {
             }
             if use_lo && self.max_inf[i] <= 1 {
                 let cmax = if a > 0.0 { a * self.up[j] } else { a * self.lo[j] };
-                let rest = if cmax.is_finite() {
+                let rest = if act_fin(cmax) {
                     if self.max_inf[i] == 0 {
                         Some(self.max_act[i] - cmax)
                     } else {
@@ -1093,9 +1210,9 @@ impl Domain {
         true
     }
 
-    /// 伝播で得た上限の候補を、意味のある締め付けなら適用する。
+    /// 伝播で得た上限の候補を、意味のある締め付けなら適用する。絶対値が [`HUGE_ACT`] を越える値は置かない。
     fn propose_upper(&mut self, p: &MipProblem, j: usize, v: f64) {
-        if !v.is_finite() || v.abs() > 1e15 {
+        if !v.is_finite() || v.abs() > HUGE_ACT {
             return;
         }
         let cur = self.up[j];
@@ -1120,7 +1237,7 @@ impl Domain {
     }
 
     fn propose_lower(&mut self, p: &MipProblem, j: usize, v: f64) {
-        if !v.is_finite() || v.abs() > 1e15 {
+        if !v.is_finite() || v.abs() > HUGE_ACT {
             return;
         }
         let cur = self.lo[j];
@@ -1200,7 +1317,7 @@ impl Domain {
         let prod = super::solver::unify_fix('p');
         for (j, c) in row.clone() {
             let b = if c > 0.0 { self.lo[j] } else { self.up[j] };
-            if if prod { (c * b).is_finite() } else { b.is_finite() } {
+            if if prod { act_fin(c * b) } else { b.is_finite() && act_fin(c * b) } {
                 minact += c * b;
             } else {
                 ninf += 1;
@@ -1252,7 +1369,7 @@ impl Domain {
         let (mut minact, mut ninf) = (0.0f64, 0usize);
         // `ENOMOTO_MIP_UNIFY_FIX` の `p`: 無限の項を積 `c b` で見る ([`Self::tighten_le_row`] と同じ)
         let prod = super::solver::unify_fix('p');
-        let fin = |c: f64, b: f64| if prod { (c * b).is_finite() } else { b.is_finite() };
+        let fin = |c: f64, b: f64| if prod { act_fin(c * b) } else { b.is_finite() && act_fin(c * b) };
         for &(j, c) in row {
             let b = if c > 0.0 { self.lo[j] } else { self.up[j] };
             if fin(c, b) {
@@ -1477,6 +1594,9 @@ impl Domain {
                 }
                 return false;
             }
+            if self.cut_none_leaf && proofs.is_some_and(|f| f(r).is_none()) {
+                return false;
+            }
             if self.cut_reason_budget == u64::MAX {
                 return true;
             }
@@ -1550,6 +1670,97 @@ impl Domain {
         let budget = std::cell::Cell::new(tunable!("ENOMOTO_T_MIP_CONFLICT_WORK", 200_000usize, usize));
         // `sum_j a_j x_j >= m_req` (x_j は a_j > 0 なら下限、a_j < 0 なら上限) を示す、位置 `before` より前の変更の組。
         // 大域的な境界で足りない分を、寄与の大きい変更から選ぶ。足りなければ関わる変更を全部返す (従来の説明)
+        // 試作 `ENOMOTO_MIP_LIFTEXPL` ([`liftexpl`]): 説明の持ち上げ
+        let src = usize::from(self.conf_src.min(1));
+        let (lift_t, lift_l, lift_ord) = liftexpl();
+        let lift_on = if src == 0 { lift_t } else { lift_l };
+        let lift_chk = lift_on && liftexpl_diag_mode() == b'c';
+        // 選んだ変更の組 `chosen` (係数は `coef`) で、余裕 `slack` (= 組の最小活動量 − 必要量、>= 0 のときだけ配る) を配る。
+        // 変更 k (値 l、係数 a、大域的な境界 g) は、同じ列・同じ側の前の変更 (値 l' は l より弱い) に置き換えると a (l − l') を、
+        // 大域的な境界に戻す (外す) と a (l − g) を余裕から使う。余裕が負にならない範囲で、最も弱い所まで弱める。
+        // 前の変更は位置が小さいので、弱めた文字は浅い段に移る (衝突の段が減り、UIP に届きやすい)
+        let lift = |chosen: Vec<usize>, coef: &[(usize, f64)], slack: f64| -> Vec<usize> {
+            use std::sync::atomic::Ordering::Relaxed;
+            LIFT_STATS[src][0].fetch_add(1, Relaxed);
+            let mut s = slack;
+            if s.partial_cmp(&0.0) != Some(std::cmp::Ordering::Greater) {
+                return chosen;
+            }
+            let a_of = |k: usize| coef.iter().find(|&&(kk, _)| kk == k).map(|&(_, a)| a);
+            let mut order: Vec<usize> = (0..chosen.len()).collect();
+            if lift_ord == b'c' {
+                // 寄与 (大域的な境界からの差、大域的な境界が無限なら最後) の大きい順
+                let contrib = |k: usize| -> f64 {
+                    let c = &self.stack[k];
+                    let g = if c.upper { gup(c.col) } else { glo(c.col) };
+                    match a_of(k) {
+                        Some(a) if act_fin(a * g) => a * (c.new - g),
+                        _ => f64::NEG_INFINITY,
+                    }
+                };
+                order.sort_by(|&x, &y| contrib(chosen[y]).total_cmp(&contrib(chosen[x])));
+            } else {
+                order.sort_by(|&x, &y| chosen[y].cmp(&chosen[x]));
+            }
+            let mut out: Vec<Option<usize>> = chosen.iter().map(|&k| Some(k)).collect();
+            let (mut dropped, mut weakened) = (0u64, 0u64);
+            for i in order {
+                let k = chosen[i];
+                let Some(a) = a_of(k) else { continue };
+                let c = &self.stack[k];
+                let l = c.new;
+                let g = if c.upper { gup(c.col) } else { glo(c.col) };
+                if act_fin(a * g) && a * (l - g) <= s {
+                    s -= a * (l - g);
+                    out[i] = None;
+                    dropped += 1;
+                    continue;
+                }
+                // 同じ列・側の前の変更を、使う余裕が収まる限り遡る (前ほど弱い)
+                let mut best: Option<(usize, f64)> = None;
+                let mut kk = prev[k];
+                while kk != NONE {
+                    let use_ = a * (l - self.stack[kk].new);
+                    if !(use_ <= s) {
+                        break;
+                    }
+                    best = Some((kk, use_));
+                    kk = prev[kk];
+                }
+                if let Some((kb, use_)) = best {
+                    s -= use_;
+                    out[i] = Some(kb);
+                    weakened += 1;
+                }
+            }
+            if dropped + weakened > 0 {
+                LIFT_STATS[src][1].fetch_add(1, Relaxed);
+                LIFT_STATS[src][2].fetch_add(dropped, Relaxed);
+                LIFT_STATS[src][3].fetch_add(weakened, Relaxed);
+            }
+            out.into_iter().flatten().collect()
+        };
+        // 検算 (診断): 持ち上げた組の値 (組にない列は大域的な境界) で、行の最小活動量が必要量に届くか
+        let lift_check = |terms: &[(usize, f64)], chosen: &[usize], m_req: f64, tol: f64| {
+            use std::sync::atomic::Ordering::Relaxed;
+            LIFT_STATS[src][4].fetch_add(1, Relaxed);
+            let mut act = 0.0f64;
+            for &(j, a) in terms {
+                let upper = a < 0.0;
+                let v = chosen
+                    .iter()
+                    .filter(|&&k| self.stack[k].col == j && self.stack[k].upper == upper)
+                    .map(|&k| self.stack[k].new)
+                    .fold(if upper { gup(j) } else { glo(j) }, |acc, x| if upper { acc.min(x) } else { acc.max(x) });
+                act += a * v;
+            }
+            if !(act >= m_req - tol) {
+                let n = LIFT_STATS[src][5].fetch_add(1, Relaxed);
+                if n < 5 {
+                    eprintln!("MIP: LIFTEXPL check failed (src {src}): min activity {act:.12e} < required {m_req:.12e} (tol {tol:.3e}), {} changes", chosen.len());
+                }
+            }
+        };
         let explain = |terms: &mut dyn Iterator<Item = (usize, f64)>, m_req: f64, before: usize, skip: usize, tol_cap: f64| -> Option<Vec<usize>> {
             // 診断用 (デバッグ解): 項を写しておき、説明の後でデバッグ解で確かめる ([`Self::dbg_check_explain`])
             let dbg_terms: Option<Vec<(usize, f64)>> = self.dbg_sol.as_ref().map(|_| (&mut *terms).collect());
@@ -1567,9 +1778,16 @@ impl Domain {
             budget.set(budget.get() - n_terms);
             let mut chosen: Vec<usize> = Vec::new();
             let mut all: Vec<usize> = Vec::new();
+            // 試作 `LIFTEXPL`: 選んだ変更の係数 (向きをそろえた a) を覚える (持ち上げと検算に使う)
+            let mut coef: Vec<(usize, f64)> = Vec::new();
+            // 検算用に項を写す (診断のときだけ)
+            let mut chk_terms: Vec<(usize, f64)> = Vec::new();
             for (j, a) in terms {
                 if j == skip || a == 0.0 {
                     continue;
+                }
+                if lift_chk {
+                    chk_terms.push((j, a));
                 }
                 let upper = a < 0.0;
                 let g = if upper { gup(j) } else { glo(j) };
@@ -1577,19 +1795,32 @@ impl Domain {
                     Some(k) => {
                         let l = self.stack[k].new;
                         all.push(k);
-                        if g.is_finite() {
+                        // `ENOMOTO_MIP_HUGEACT` ([`act_fin`]): 大域の境界での寄与が巨大 (絶対値 1e15 超) なら無限の境界と同じに扱う。
+                        // 巨大な a g と a (l − g) を足し引きすると桁落ちで余裕が 64〜128 ずれ、必要な変更を落として正しい解を切る節を学んでいた
+                        // (fuzz_rcbig の big の種 167、LCG のスレッドが打ち切り値 120.0001 より良い解はないとして閉じた。analysis/bigbound_20261207)
+                        if act_fin(a * g) {
                             base += a * g;
                             let d = a * (l - g);
                             if d > 0.0 {
                                 cands.push((d, k));
+                                if lift_on {
+                                    coef.push((k, a));
+                                }
                             }
                         } else {
+                            // 今の値での寄与も巨大なら、確かな説明は作れない
+                            if !act_fin(a * l) {
+                                return None;
+                            }
                             base += a * l;
                             chosen.push(k);
+                            if lift_on {
+                                coef.push((k, a));
+                            }
                         }
                     }
                     None => {
-                        if !g.is_finite() {
+                        if !act_fin(a * g) {
                             return None;
                         }
                         base += a * g;
@@ -1612,6 +1843,12 @@ impl Domain {
             }
             if base >= m_req - tol {
                 proved.set(true);
+                if lift_on && !chosen.is_empty() {
+                    chosen = lift(chosen, &coef, base - m_req);
+                    if lift_chk {
+                        lift_check(&chk_terms, &chosen, m_req, tol);
+                    }
+                }
                 Some(chosen)
             } else {
                 Some(all)
@@ -1968,6 +2205,41 @@ impl Domain {
             }
             lev -= 1;
         }
+        // 診断 `ENOMOTO_MIP_LIFTEXPL_DIAG`: 返した衝突の長さと LBD (文字が成り立った段の種類の数。成り立っていない文字 (UIP の否定) は 1 段と数える)
+        if liftexpl_diag() {
+            use std::sync::atomic::Ordering::Relaxed;
+            LIFT_NCONF[src][0].fetch_add(1, Relaxed);
+            // LCG の探索役は最初の衝突 (最後の段の 1-UIP) だけを使うので、その 1 本だけを数える
+            let used = if src == 1 { out.len().min(1) } else { out.len() };
+            LIFT_NCONF[src][1].fetch_add(used as u64, Relaxed);
+            for c in &out[..used] {
+                let mut levs: Vec<usize> = Vec::with_capacity(c.len());
+                let mut unsat = false;
+                for &(j, up, v) in c {
+                    // 文字を成り立たせた最初の変更 (同じ列・側の記録を新しい方から遡り、値が文字を満たす間)
+                    let mut k = if up { last_up[j] } else { last_lo[j] };
+                    let mut first: Option<usize> = None;
+                    while k != NONE {
+                        let x = self.stack[k].new;
+                        if if up { x <= v + 1e-9 * (1.0 + v.abs()) } else { x >= v - 1e-9 * (1.0 + v.abs()) } {
+                            first = Some(k);
+                            k = prev[k];
+                        } else {
+                            break;
+                        }
+                    }
+                    match first {
+                        Some(k) => levs.push(dec.partition_point(|&d| d <= k)),
+                        None => unsat = true,
+                    }
+                }
+                levs.sort_unstable();
+                levs.dedup();
+                let lbd = levs.len() + usize::from(unsat);
+                LIFT_LEN_HIST[src][lift_bucket(c.len())].fetch_add(1, Relaxed);
+                LIFT_LBD_HIST[src][lift_bucket(lbd.max(1))].fetch_add(1, Relaxed);
+            }
+        }
         if ld {
             use std::sync::atomic::Ordering::Relaxed;
             CONFLICT_STOP[0].fetch_add(1, Relaxed);
@@ -2283,4 +2555,22 @@ pub(crate) fn cont_step_frac() -> f64 {
 fn conflict_levels() -> usize {
     static F: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
     *F.get_or_init(|| tunable!("ENOMOTO_T_MIP_CONFLICT_LEVELS", 5usize, usize))
+}
+
+/// 伝播で扱う値の大きさの上限: 絶対値がこれを越える境界の候補は置かず ([`Domain::propose_upper`]・[`Domain::propose_lower`])、
+/// 活動量の寄与はこれを越えると無限と同じに数える ([`act_fin`]、SCIP の `numerics/hugeval` と同じ 1e15)
+pub(crate) const HUGE_ACT: f64 = 1e15;
+
+/// `ENOMOTO_MIP_HUGEACT` (既定で使う、2026-12-07、親の依頼・利用者の承認。`=0`・`off` で前の形。analysis/bigbound_20261207):
+/// 活動量の寄与 `c` を有限の和に足すか。絶対値が [`HUGE_ACT`] を越える寄与 (9.2e17 のような巨大な有限の境界) は、無限と同じに数える。
+/// 和に足すと、倍精度の桁落ちで残りの活動量 (和 − 自分の項) が 64〜128 ずれ、差分で持つ活動量には境界が締まった後も誤差が残って、
+/// ほかの列の境界を誤って締め、正しい解を切り落としていた (fuzz_rcbig の big、既定で 300 問に 4 問の誤答)
+#[inline]
+pub(crate) fn act_fin(c: f64) -> bool {
+    c.is_finite() && (c.abs() <= HUGE_ACT || !hugeact_on())
+}
+
+fn hugeact_on() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| env_def!("ENOMOTO_MIP_HUGEACT", "1").is_some())
 }

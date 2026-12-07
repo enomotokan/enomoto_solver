@@ -1,0 +1,30 @@
+"""分担表: python analysis/clsimp_20261207/plan.py → shards.json (回すのは run.py)。
+- 腕: def (今の既定)・cls (ENOMOTO_MIP_CLSIMP=1)・pa (ENOMOTO_MIP_PRELCG=A)・pacls (PRELCG=A と CLSIMP=1)。
+  どれも診断 ENOMOTO_MIP_PRELCG_DIAG=1・ENOMOTO_MIP_CLSIMP_DIAG=1 (解き方は変えない)。
+- 問題: bnatt400・bnatt500・chromaticindex512-7・noswot・timtab1・rocI-4-11・mzzv42z。1T・4T、種 1・2、300 秒。
+- 同じ (問題, スレッド数, 種) の 4 腕は続けて解く。順は組ごとに回す。1 分担 (1 台)。"""
+import json, subprocess
+from pathlib import Path
+D = Path(__file__).resolve().parent
+WT = D.parents[1]
+G = {"ENOMOTO_MIP_PRELCG_DIAG": "1", "ENOMOTO_MIP_CLSIMP_DIAG": "1"}
+CFGS = {}
+for th in ("t1", "t4"):
+    CFGS[f"def_{th}"] = dict(G)
+    CFGS[f"cls_{th}"] = dict(G, ENOMOTO_MIP_CLSIMP="1")
+    CFGS[f"pa_{th}"] = dict(G, ENOMOTO_MIP_PRELCG="A")
+    CFGS[f"pacls_{th}"] = dict(G, ENOMOTO_MIP_PRELCG="A", ENOMOTO_MIP_CLSIMP="1")
+ARMS = ["def", "cls", "pa", "pacls"]
+PROBS = ["bnatt400", "bnatt500", "chromaticindex512-7", "noswot", "timtab1", "rocI-4-11", "mzzv42z"]
+sh = []
+k = 0
+for s in (1, 2):
+    for th in ("t1", "t4"):
+        for p in PROBS:
+            r = k % 4
+            for a in ARMS[r:] + ARMS[:r]:
+                sh.append([p, f"{a}_{th}", s, 300, "clsimp"])
+            k += 1
+build = subprocess.run(["git", "-C", str(WT), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+(D / "shards.json").write_text(json.dumps({"build": build, "cfgs": CFGS, "shards": [sh]}, ensure_ascii=False, indent=0))
+print(len(PROBS), "問、", len(sh), "回、build", build)

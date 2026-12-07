@@ -22,6 +22,11 @@
 //!   良くなったら被約費用による固定をやり直す (`Solver::restchain_w`。連鎖のスレッドとは別に主のスレッドで回す。`e` なしでも動く)。
 //! - `p`: 並列のプロービング (`ENOMOTO_MIP_PREPAR`) と分け合う (FJ・Local-MIP をスレッド数 − 2 本、プロービングに 2 本)。
 //!
+//! - `L` (`i`・`b` を含む。PRELCG と組む、analysis/prelcg_fj_20261206): 前処理の LCG ([`super::prelcg`]) と回の区切りで教え合う。
+//!   FJ・Local-MIP の暫定解 → LCG の打ち切り値・phase ([`lcg_take_incumbent`]) と LP による固定の打ち切り値 ([`lpprobe_cutoff`])、
+//!   LCG の解 → Local-MIP に inject、LCG の打ち切り値に頼る締め → FJ の範囲だけ ([`lcg_give`])。1 スレッドでは連鎖を立てず、
+//!   最初の LCG の回の前に FJ・Local-MIP を短く回す (ROOTFJ p の窓と同じ: 0.05 × 時間上限・5 秒まで、最初の解で止める)。
+//!
 //! 主への解の受け渡しは今の根の FJ のスレッドと同じ受け渡し箱 (根のカットのループの各ラウンドで受け取る) なので、前処理の結果は
 //! スレッドの解に左右されない (前処理は決定的なまま)。
 use super::problem::MipProblem;
@@ -33,10 +38,14 @@ use std::time::{Duration, Instant};
 fn val() -> &'static str {
     static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     V.get_or_init(|| match env_str!("ENOMOTO_MIP_PRECHAIN") {
+        // 試作 `ENOMOTO_MIP_PRELCG` の `A` (まとめた形、[`super::prelcg`]) は `ebL` を含む (この口だけ PRELCG の担当が足した)
+        None if env_str!("ENOMOTO_MIP_PRELCG").is_some_and(|v| v.contains('A')) => "ebLib".to_string(),
         None | Some("0") => String::new(),
         Some("1") => "ebi".to_string(),
         // `R` は `r` を含む
         Some(v) if v.contains('R') => format!("{v}r"),
+        // `L` は `i`・`b` を含む (LCG の解を Local-MIP へ、LCG の締めを FJ の範囲へ)
+        Some(v) if v.contains('L') => format!("{v}ib"),
         Some(v) => v.to_string(),
     })
 }
@@ -453,6 +462,250 @@ impl Chain {
     }
 }
 
+/// `L`: 前処理の LCG との受け渡しの状態 (主のスレッド)
+#[derive(Default)]
+struct LcgX {
+    /// 1 スレッド: 最初の LCG の回の前に回す FJ の用意 (時間上限, 始めの時刻, ログ, 種)
+    pre1t: Option<(f64, Instant, bool, u64)>,
+    /// 前処理の中で知った最良の解 (前処理の途中の問題の列。列の番号は前処理で変わらない)
+    best: Option<Vec<f64>>,
+    verbose: bool,
+    t0: Option<Instant>,
+    first_take: Option<f64>,
+    n_take: u64,
+    n_give_sol: u64,
+    n_give_units: u64,
+    lpp_calls: u64,
+    lpp_cut: u64,
+    lpp_rc: u64,
+    /// LP による固定が打ち切り値で問題を絞った (被約費用の固定か、打ち切り値で切った子による固定があった)。前処理の終わりに確かめる
+    /// ([`presolve_retry`])
+    lpp_used: bool,
+    /// 打ち切り値で絞った前処理をやり直したので、LP による固定に打ち切り値を渡さない
+    lpp_off: bool,
+    /// 前処理の後の開始解を前処理で知った暫定解に置き換えてよい (打ち切り値で絞った前処理をそのまま使うとき)
+    must_start: bool,
+    /// 前処理の LCG が打ち切り値の下で出した衝突・学んだ節・長さ 1 の節 (締め) の数
+    lcg_obj_conflicts: u64,
+    lcg_obj_learned: u64,
+    lcg_obj_units: u64,
+}
+
+thread_local! {
+    static LCGX: std::cell::RefCell<LcgX> = std::cell::RefCell::new(LcgX::default());
+}
+
+/// `x` を問題 `q` に写し、`q` での目的値と並べて返す (写せなければ `None`)
+fn mapped(q: &MipProblem, x: &[f64]) -> Option<(f64, Vec<f64>)> {
+    map_to(q, x).map(|y| (q.objective(&y), y))
+}
+
+/// 1 スレッドの `L`: 最初の LCG の回の前に FJ・Local-MIP を短く回す (ROOTFJ p の窓: 0.05 × 時間上限・5 秒まで。最初の解で止める)
+fn pre1t_fj(prob: &MipProblem) {
+    let Some((tl, t0, verbose, seed)) = LCGX.with(|c| c.borrow_mut().pre1t.take()) else { return };
+    if super::heuristics::fj_feas_extend(prob) || prob.n == 0 {
+        return;
+    }
+    let win = if tl.is_finite() { (tunable!("ENOMOTO_T_MIP_FJ_TIME_FRAC", 0.05, f64) * tl).min(5.0) } else { 5.0 };
+    let cap = if tl.is_finite() { win.min((tl - t0.elapsed().as_secs_f64()).max(0.0)) } else { win };
+    if cap <= 0.0 {
+        return;
+    }
+    let stop = AtomicBool::new(false);
+    let found: Mutex<Option<Vec<f64>>> = Mutex::new(None);
+    let on_sol = |x: &[f64]| {
+        *found.lock().unwrap() = Some(x.to_vec());
+        stop.store(true, Ordering::Relaxed);
+    };
+    let t = Instant::now();
+    let prev_stall = super::heuristics::MIX_STALL.with(|c| c.replace(0.0));
+    let _ = super::heuristics::fj_lmip_mix(prob, &prob.col_lo, &prob.col_up, cap, seed ^ 0x5851_F42D_4C95_7F2D, &stop, &on_sol);
+    super::heuristics::MIX_STALL.with(|c| c.set(prev_stall));
+    let x = found.into_inner().unwrap().filter(|x| prob.is_feasible(x, 1e-6));
+    if verbose {
+        eprintln!(
+            "MIP: PRECHAIN L: 1-thread FJ + Local-MIP before the first presolve LCG round {:.2}s (cap {cap:.2}s): {} ({:.2}s)",
+            t.elapsed().as_secs_f64(),
+            x.as_ref().map_or("no solution".to_string(), |x| format!("solution {:.10e}", prob.objective(x))),
+            t0.elapsed().as_secs_f64()
+        );
+    }
+    if let Some(x) = x {
+        LCGX.with(|c| c.borrow_mut().best = Some(x));
+    }
+}
+
+/// 前処理の中で知った最良の解を問題 `prob` に写して返す (目的値つき)。連鎖のスレッドの最良も見る
+fn pre_best(prob: &MipProblem) -> Option<(f64, Vec<f64>)> {
+    let mut b = LCGX.with(|c| c.borrow().best.as_ref().and_then(|x| mapped(prob, x)));
+    let chain = CUR.with(|c| c.borrow().as_ref().and_then(|c| c.sh.best.lock().unwrap().as_ref().map(|(_, _, x)| x.clone())));
+    if let Some(x) = chain {
+        if let Some((z, y)) = mapped(prob, &x) {
+            if b.as_ref().is_none_or(|(bz, _)| better(z, *bz)) {
+                b = Some((z, y));
+            }
+        }
+    }
+    b
+}
+
+/// `L`: 前処理の LCG の回の始めに呼ぶ ([`super::prelcg::round`])。FJ・Local-MIP の暫定解 (1 スレッドなら最初の回の前に短く回した FJ の解)
+/// を前処理の今の問題 `prob` に写して返す (実行可能なときだけ)。`L` でなければ `None`
+pub(crate) fn lcg_take_incumbent(prob: &MipProblem) -> Option<Vec<f64>> {
+    if !has('L') {
+        return None;
+    }
+    pre1t_fj(prob);
+    let (z, y) = pre_best(prob)?;
+    LCGX.with(|c| {
+        let mut c = c.borrow_mut();
+        c.n_take += 1;
+        if c.first_take.is_none() {
+            c.first_take = c.t0.map(|t| t.elapsed().as_secs_f64());
+        }
+        c.best = Some(y.clone());
+        if c.verbose {
+            eprintln!("MIP: PRECHAIN L: incumbent {z:.10e} to the presolve LCG");
+        }
+    });
+    Some(y)
+}
+
+/// `L`: 前処理の LCG の回の終わりに呼ぶ ([`super::prelcg::round`])。LCG の解 `sol` (前処理の今の問題 `prob` の列) は連鎖の最良として
+/// Local-MIP に渡し (`i`)、打ち切り値に頼る長さ 1 の衝突 `units` (前処理には使わない締め) は FJ の範囲にだけ重ねる (`b`)
+pub(crate) fn lcg_give(prob: &MipProblem, sol: Option<&[f64]>, units: &[super::conflict_pool::Lit], obj_used: (u64, u64)) {
+    if !has('L') {
+        return;
+    }
+    LCGX.with(|c| {
+        let mut c = c.borrow_mut();
+        c.lcg_obj_conflicts += obj_used.0;
+        c.lcg_obj_learned += obj_used.1;
+        c.lcg_obj_units += units.len() as u64;
+    });
+    if let Some(x) = sol.filter(|x| x.len() == prob.n && prob.is_feasible(x, 1e-6)) {
+        let z = prob.objective(x);
+        let better_than_known = LCGX.with(|c| c.borrow().best.as_ref().and_then(|b| mapped(prob, b)).is_none_or(|(bz, _)| better(z, bz)));
+        if better_than_known {
+            LCGX.with(|c| c.borrow_mut().best = Some(x.to_vec()));
+        }
+        CUR.with(|c| {
+            if let Some(c) = c.borrow().as_ref() {
+                let (ver, q) = c.sh.epoch();
+                if let Some(y) = map_to(&q, x) {
+                    if c.sh.offer(ver, &q, &y) {
+                        LCGX.with(|l| l.borrow_mut().n_give_sol += 1);
+                    }
+                }
+            }
+        });
+    }
+    if units.is_empty() {
+        return;
+    }
+    CUR.with(|c| {
+        let c = c.borrow();
+        let Some(c) = c.as_ref() else { return };
+        let (ver, q) = c.sh.epoch();
+        if q.n != prob.n {
+            return;
+        }
+        let mut b = c.sh.bounds.lock().unwrap();
+        let (mut lo, mut up) = match b.as_ref() {
+            Some((v, old)) if *v == ver && old.0.len() == q.n => (old.0.clone(), old.1.clone()),
+            _ => (q.col_lo.clone(), q.col_up.clone()),
+        };
+        let mut k = 0u64;
+        // 衝突 {x <= v} なら x >= v + 1、{x >= v} なら x <= v − 1 (整数列だけ。空になる締めは置かない)
+        for &(j, is_up, v) in units {
+            if j >= q.n || !q.is_int[j] {
+                continue;
+            }
+            if is_up && v + 1.0 > lo[j] && v + 1.0 <= up[j] {
+                lo[j] = v + 1.0;
+                k += 1;
+            } else if !is_up && v - 1.0 < up[j] && v - 1.0 >= lo[j] {
+                up[j] = v - 1.0;
+                k += 1;
+            }
+        }
+        if k > 0 {
+            *b = Some((ver, Arc::new((lo, up))));
+            c.sh.bnd_ser.fetch_add(1, Ordering::Release);
+            LCGX.with(|l| l.borrow_mut().n_give_units += k);
+        }
+    });
+}
+
+/// `L`: 前処理の中で知った最良の解 (前処理の途中の問題の列) を取り出す (前処理の後で開始解にする)
+pub(crate) fn take_presolve_solution() -> Option<Vec<f64>> {
+    if !has('L') {
+        return None;
+    }
+    LCGX.with(|c| c.borrow_mut().best.take())
+}
+
+/// `L`: 前処理の LP による固定 ([`super::lp_probe`]) の打ち切り値 (前処理の今の問題 `prob` の目的値。定数項を含む)。前処理の中で知った最良の解の値
+pub(crate) fn lpprobe_cutoff(prob: &MipProblem) -> Option<f64> {
+    if !has('L') {
+        return None;
+    }
+    if LCGX.with(|c| c.borrow().lpp_off) {
+        return None;
+    }
+    pre_best(prob).map(|(z, _)| z)
+}
+
+/// `L`: 前処理の終わりに呼ぶ ([`super::solve_problem_inner`])。前処理の LP による固定が打ち切り値 (前処理の中で知った暫定解の値) で
+/// 問題を絞ったときは、その暫定解が答えに残ることを確かめる。打ち切り値は暫定解の値の解を残す非厳密なものだが、残るのが許容誤差
+/// (1e-6) の内でだけ実行可能な点だと、その後の前処理 (より狭い許容誤差) が実行不能と言うことがある (fuzz_tiny の種 1223:
+/// HiGHS の最適 -38.86 に対し実行不能と答えた)。前処理が実行不能 (`final_prob` が `None`) か、暫定解が前処理の後の問題 `final_prob`
+/// で実行可能でなければ真を返す (呼ぶ側は打ち切り値を使わずに前処理をやり直す)。実行可能なら、その解を前処理の後の開始解として置き、
+/// ほかの開始解より悪くても優先させる ([`must_start`])
+pub(crate) fn presolve_retry(final_prob: Option<&MipProblem>) -> bool {
+    if !has('L') || !LCGX.with(|c| c.borrow().lpp_used) {
+        return false;
+    }
+    let keep = final_prob.and_then(pre_best);
+    LCGX.with(|c| {
+        let mut c = c.borrow_mut();
+        match keep {
+            Some((_, y)) => {
+                c.best = Some(y);
+                c.must_start = true;
+                false
+            }
+            None => {
+                if c.verbose {
+                    eprintln!(
+                        "MIP: PRECHAIN L: the presolve narrowed by the cutoff {} the incumbent; presolve again without the cutoff",
+                        if final_prob.is_none() { "ended infeasible without" } else { "lost" }
+                    );
+                }
+                c.lpp_used = false;
+                c.lpp_off = true;
+                true
+            }
+        }
+    })
+}
+
+/// `L`: 前処理の後の開始解を、前処理で知った暫定解に置き換えるべきか (打ち切り値で絞った前処理をそのまま使うとき。[`presolve_retry`])
+pub(crate) fn must_start() -> bool {
+    has('L') && LCGX.with(|c| c.borrow().must_start)
+}
+
+/// `L`: LP による固定が打ち切り値を使えた量を数える (呼んだ回, 打ち切り値で切った子, 被約費用による固定)
+pub(crate) fn lpprobe_count(cut: u64, rc: u64) {
+    LCGX.with(|c| {
+        let mut c = c.borrow_mut();
+        c.lpp_calls += 1;
+        c.lpp_cut += cut;
+        c.lpp_rc += rc;
+        c.lpp_used |= cut + rc > 0;
+    });
+}
+
 thread_local! {
     /// 最初の求解の前処理の始めに置く: (スレッドの数, 求解の時間の上限 (秒), 前処理の始めの時刻, ログ, 乱数の種 (`MipParams::seed`))
     static PENDING: std::cell::Cell<Option<(usize, f64, Instant, bool, u64)>> = const { std::cell::Cell::new(None) };
@@ -462,14 +715,37 @@ thread_local! {
 
 /// 最初の求解の始めに呼ぶ ([`super::solve_problem_inner`])
 pub(crate) fn arm(threads: usize, time_limit: f64, verbose: bool, seed: u64) {
+    LCGX.with(|c| *c.borrow_mut() = LcgX { verbose, t0: Some(Instant::now()), ..Default::default() });
     if on() && threads >= 2 {
         PENDING.with(|p| p.set(Some((threads, time_limit, Instant::now(), verbose, seed))));
+    } else if on() && has('L') {
+        LCGX.with(|c| c.borrow_mut().pre1t = Some((time_limit, Instant::now(), verbose, seed)));
     }
 }
 
 /// 最初の求解の終わりに呼ぶ: 残っていれば止める
 pub(crate) fn disarm() {
     PENDING.with(|p| p.set(None));
+    LCGX.with(|c| {
+        let mut c = c.borrow_mut();
+        c.pre1t = None;
+        if c.verbose && (c.n_take > 0 || c.n_give_sol > 0 || c.n_give_units > 0 || c.lpp_calls > 0 || c.lcg_obj_conflicts > 0) {
+            eprintln!(
+                "MIP: PRECHAIN L summary: incumbents to the LCG {} (first at {}), LCG under the cutoff: {} conflicts, {} learned ({} units), LCG solutions to Local-MIP {}, cutoff-based LCG bounds to FJ {}, LP probing with a cutoff {} (children cut by the cutoff {}, reduced-cost fixings {})",
+                c.n_take,
+                c.first_take.map_or("-".to_string(), |t| format!("{t:.2}s")),
+                c.lcg_obj_conflicts,
+                c.lcg_obj_learned,
+                c.lcg_obj_units,
+                c.n_give_sol,
+                c.n_give_units,
+                c.lpp_calls,
+                c.lpp_cut,
+                c.lpp_rc
+            );
+        }
+        c.verbose = false;
+    });
     if let Some(c) = CUR.with(|c| c.borrow_mut().take()) {
         c.finish();
     }

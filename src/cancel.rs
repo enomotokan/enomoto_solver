@@ -52,10 +52,19 @@ struct Baton {
     cv: std::sync::Condvar,
     /// 側 0 が一度でも番を譲ったか (譲らずに終われば、側 1 は解かない)
     passed: AtomicBool,
-    /// 試作 `ENOMOTO_MIP_G5SEQ_SCALE_CAP` (既定オフ、analysis/deep_chromatic_20261203 の 3 節): 両方の側を `head` (G5SEQ の上限) で止める
+    /// 試作 `ENOMOTO_MIP_G5SEQ_SCALE_CAP` (既定オフ、`=1` で使う。analysis/deep_chromatic_20261203 の 3 節): 両方の側を `head` (G5SEQ の上限) で止める。
+    /// 2026-12-04 に candp2 で既定にしたが、2026-12-05 に既定から外した (利用者の判断、analysis/regress_20261205/triptim1.md): triptim1 の 1 スレッドが
+    /// 230 秒 → 時間切れ (内点法の頂点の端数 599 本対、上限なしの尺度つきの写しの 2 本)
     /// (どちらも結論を出せなければ内点法に切り替える、尺度の比べのない G5SEQ と同じ形)。今は側 0 に上限がなく、chromaticindex512-7 の
     /// 1 スレッドでは尺度つきの写しが行き詰まった (13888 反復で Error) 後、尺度なしが 45617 反復 (128 秒) まで続いていた
     cap_after_fail: bool,
+    /// `ENOMOTO_MIP_G5SEQ_SCALE_CAP=f` (試作、既定では使わない。analysis/regress_20261205/triptim1.md): 上限 `head` を、相手の側が結論なしで
+    /// 終わった (Error など) 後だけ掛ける (今の版の chromaticindex512-7 では尺度つきの写しが早く行き詰まらないので、`0` と同じ道になる)。今の `1` は失敗がなくても両方を `head` で止め、triptim1 の 1 スレッドでは尺度なしが 151170 反復・
+    /// 206 秒で解いていた根の LP (端数 2 本の頂点) が 22912 反復で止められ、内点法 + クロスオーバーの端数 599 本の頂点に移って 600 秒で解けなくなった
+    cap_only_after_fail: bool,
+    /// 試作 `ENOMOTO_MIP_G5SEQ_CONT`: 上限 `head` に着いたら止めずに、この組の側 1 に入り (尺度なしと尺度つきの比べの続き全体で側 1)、
+    /// 門を開けて内点法 + クロスオーバー (側 0) と手間で交互に進む
+    cont: Option<Arc<WorkRace>>,
 }
 
 impl IterRace {
@@ -65,6 +74,11 @@ impl IterRace {
 
     /// バトンの形。始めは側 0 の番
     pub fn new_baton(head: u64) -> Arc<IterRace> {
+        Self::new_baton_cont(head, None)
+    }
+
+    /// [`Self::new_baton`] に、上限の後の交互の組 (`ENOMOTO_MIP_G5SEQ_CONT`) を付けた形
+    pub fn new_baton_cont(head: u64, cont: Option<Arc<WorkRace>>) -> Arc<IterRace> {
         let b = Baton {
             head,
             prog: [std::sync::atomic::AtomicU64::new(0), std::sync::atomic::AtomicU64::new(0)],
@@ -72,7 +86,9 @@ impl IterRace {
             turn: std::sync::Mutex::new(0),
             cv: std::sync::Condvar::new(),
             passed: AtomicBool::new(false),
-            cap_after_fail: env_def!("ENOMOTO_MIP_G5SEQ_SCALE_CAP", "1").is_some(),
+            cap_after_fail: env_str!("ENOMOTO_MIP_G5SEQ_SCALE_CAP").is_some_and(|v| v != "0" && v != "off"),
+            cap_only_after_fail: env_str!("ENOMOTO_MIP_G5SEQ_SCALE_CAP") == Some("f"),
+            cont,
         };
         Arc::new(IterRace { done: [std::sync::atomic::AtomicU64::new(u64::MAX), std::sync::atomic::AtomicU64::new(u64::MAX)], stopped: [AtomicBool::new(false), AtomicBool::new(false)], baton: Some(b) })
     }
@@ -92,7 +108,14 @@ impl IterRace {
             }
             // `ENOMOTO_MIP_G5SEQ_SCALE_CAP`: どちらの側も `head` (G5SEQ の上限) を越えたら止める (番を渡すのはその前)。両方とも結論を出せなければ
             // 呼び出し側 ([`crate::simplex::mip_lp`] の `seq_scale_race`) が内点法 + クロスオーバーに切り替える
-            if b.cap_after_fail && it > b.head {
+            // `f`: 相手の側が結論なしで終わった後だけ (相手がまだ動いているか、結論を出したときは掛けない)
+            let other_failed = !b.alive[o].load(Ordering::Acquire) && self.done[o].load(Ordering::Acquire) == u64::MAX;
+            // (交互の組は `G5SEQ_CONT` のときだけある。前の形 (`=1`) は上限 `G5SEQ_SCALE_CAP` が立っているときだけ組を作る。`q` は上限によらず作る)
+            if let Some(w) = b.cont.as_ref().filter(|_| it > b.head) {
+                // `ENOMOTO_MIP_G5SEQ_CONT`: 止めずに交互の組の側 1 に入り、内点法の門を開ける
+                join_work_race(w, 1);
+                w.open();
+            } else if b.cap_after_fail && it > b.head && (!b.cap_only_after_fail || other_failed) {
                 self.stopped[side].store(true, Ordering::Release);
                 return true;
             }
@@ -144,6 +167,160 @@ impl IterRace {
         }
     }
 
+}
+
+/// 試作 `ENOMOTO_MIP_G5SEQ_CONT` ([`crate::simplex::mip_lp`] の `solve_seq_ipm_ext`): 2 つの求解 (側 0・側 1、別々のスレッド) を、手間
+/// ([`crate::ticks::total_with_ipm`]、決定的) で交互に進め、先に結論を出した側を採る。遅れている側だけが進み、相手の手間を越えたら番を渡す
+/// (時刻に依らない)。結論を出した側は [`WorkRace::finish`] で印を付け、相手は次の [`is_cancelled`] で止まる
+pub struct WorkRace {
+    /// 側ごとの手間の合計 (側に入ったスレッドが自分の手間の増えを足す。1 つの側に複数のスレッドが入れる)
+    prog: [AtomicU64; 2],
+    alive: [AtomicBool; 2],
+    won: [AtomicBool; 2],
+    turn: std::sync::Mutex<usize>,
+    cv: std::sync::Condvar,
+    /// 門: 立つまで側 0 は始めない ([`WorkRace::open`]。G5SEQ の上限に着いたとき)
+    gate: AtomicBool,
+    /// 試作 `ENOMOTO_MIP_G5SEQ_CONT` の `q` ([`WorkRace::set_grace`]): 相手が結論を出した後も、相手が使ったのと同じ手間だけ続けてよい
+    grace: AtomicBool,
+    /// `grace` のとき、側ごとの手間の上限 (相手が結論を出した時点の自分の手間 + 相手の手間。それまでは `u64::MAX`)
+    limit: [AtomicU64; 2],
+    /// [`WorkRace::set_grace_self`]
+    grace_self: AtomicBool,
+}
+
+impl WorkRace {
+    /// 始めは側 `first` の番
+    pub fn new(first: usize) -> Arc<WorkRace> {
+        Arc::new(WorkRace {
+            prog: [AtomicU64::new(0), AtomicU64::new(0)],
+            alive: [AtomicBool::new(true), AtomicBool::new(true)],
+            won: [AtomicBool::new(false), AtomicBool::new(false)],
+            turn: std::sync::Mutex::new(first),
+            cv: std::sync::Condvar::new(),
+            gate: AtomicBool::new(false),
+            grace: AtomicBool::new(false),
+            limit: [AtomicU64::new(u64::MAX), AtomicU64::new(u64::MAX)],
+            grace_self: AtomicBool::new(false),
+        })
+    }
+    /// 試作 `ENOMOTO_MIP_G5SEQ_CONT` の `q`: 先に結論を出した側があっても、負けた側を止めず、勝った側が使ったのと同じ手間だけ
+    /// 続けさせる (交互に進めるのと同じ手間の等分で、新しい値は要らない)。負けた側もその間に結論を出せば、持ち主が両方の結果を比べる
+    pub fn set_grace(&self) {
+        self.grace.store(true, Ordering::Release);
+    }
+    /// 試作 `ENOMOTO_MIP_G5SEQ_CONT` の `w` (`q` と使う): 猶予を「勝った側の手間」ではなく「負けた側がそれまでに使った手間」だけにする
+    /// (負けた側の手間が倍になるまで)
+    pub fn set_grace_self(&self) {
+        self.grace.store(true, Ordering::Release);
+        self.grace_self.store(true, Ordering::Release);
+    }
+    /// 門を開ける (側 0 が始められる)
+    pub fn open(&self) {
+        if !self.gate.swap(true, Ordering::AcqRel) {
+            let _g = self.turn.lock().unwrap();
+            self.cv.notify_all();
+        }
+    }
+    /// 門が開くか、側 1 が終わるまで待つ。開いたなら真
+    pub fn wait_gate(&self) -> bool {
+        let mut t = self.turn.lock().unwrap();
+        while !self.gate.load(Ordering::Acquire) && self.alive[1].load(Ordering::Acquire) && !deadline_passed() {
+            t = self.cv.wait_timeout(t, std::time::Duration::from_millis(50)).unwrap().0;
+        }
+        drop(t);
+        self.gate.load(Ordering::Acquire)
+    }
+    /// 側 `side` が結論を出したか
+    pub fn won(&self, side: usize) -> bool {
+        self.won[side].load(Ordering::Acquire)
+    }
+    fn wait_turn(&self, side: usize) {
+        let o = 1 - side;
+        let mut t = self.turn.lock().unwrap();
+        while *t != side && self.alive[o].load(Ordering::Acquire) && !self.won[o].load(Ordering::Acquire) && !deadline_passed() {
+            t = self.cv.wait_timeout(t, std::time::Duration::from_millis(50)).unwrap().0;
+        }
+    }
+    fn pass_to(&self, side: usize) {
+        *self.turn.lock().unwrap() = side;
+        self.cv.notify_all();
+    }
+    /// 側 `side` の手間が `w`。相手が結論を出していれば止める (真)。相手がまだ動いていて、こちらが相手の手間を越えたら番を渡して待つ
+    fn over(&self, side: usize, dw: u64) -> bool {
+        let o = 1 - side;
+        let w = self.prog[side].fetch_add(dw, Ordering::AcqRel) + dw;
+        // 相手が結論を出していれば止める。`grace` (`q`) なら猶予の上限までは続ける (待っている間に相手が勝ったときも同じ。
+        // 前は待ちから戻ったところで猶予を見ずに止めていたので、そのとき待っていたスレッドだけが `Error` で止まっていた)
+        let stop_now = |me: &Self| me.won[o].load(Ordering::Acquire) && (!me.grace.load(Ordering::Acquire) || w > me.limit[side].load(Ordering::Acquire));
+        if self.won[o].load(Ordering::Acquire) {
+            return stop_now(self);
+        }
+        if self.alive[o].load(Ordering::Acquire) && w > self.prog[o].load(Ordering::Acquire) {
+            self.pass_to(o);
+            self.wait_turn(side);
+        }
+        stop_now(self)
+    }
+    /// 側 `side` が終わった (`concluded` なら結論を出した)。相手に番を渡す
+    pub fn finish(&self, side: usize, concluded: bool) {
+        if concluded && !self.won[1 - side].load(Ordering::Acquire) {
+            if self.grace.load(Ordering::Acquire) {
+                let o = 1 - side;
+                let add = if self.grace_self.load(Ordering::Acquire) { self.prog[o].load(Ordering::Acquire) } else { self.prog[side].load(Ordering::Acquire) };
+                let lim = self.prog[o].load(Ordering::Acquire).saturating_add(add);
+                self.limit[o].store(lim, Ordering::Release);
+            }
+            self.won[side].store(true, Ordering::Release);
+        }
+        self.alive[side].store(false, Ordering::Release);
+        self.pass_to(1 - side);
+    }
+}
+
+thread_local! {
+    /// (組, 側, このスレッドの最後に数えた手間)
+    static WORK_RACE: std::cell::RefCell<Option<(Arc<WorkRace>, usize, f64)>> = const { std::cell::RefCell::new(None) };
+}
+
+/// `f` を組 `r` の側 `side` として、このスレッドで解く (始める前に番を待つ)。終わったら `concluded(&結果)` で結論の印を付けて番を渡す
+pub fn with_work_race<R>(r: Arc<WorkRace>, side: usize, f: impl FnOnce() -> R, concluded: impl FnOnce(&R) -> bool) -> R {
+    r.wait_turn(side);
+    let prev = WORK_RACE.with(|t| t.borrow_mut().replace((r.clone(), side, crate::ticks::total_with_ipm())));
+    let out = f();
+    WORK_RACE.with(|t| *t.borrow_mut() = prev);
+    r.finish(side, concluded(&out));
+    out
+}
+
+/// このスレッドを組 `r` の側 `side` に入れる (すでに入っていれば何もしない)。抜けるのは [`leave_work_race`]。終わりの印は持ち主が
+/// [`WorkRace::finish`] で付ける (1 つの側に複数のスレッドが入るとき)
+pub fn join_work_race(r: &Arc<WorkRace>, side: usize) {
+    WORK_RACE.with(|t| {
+        let mut g = t.borrow_mut();
+        if g.is_none() {
+            *g = Some((r.clone(), side, crate::ticks::total_with_ipm()));
+        }
+    });
+}
+
+/// [`join_work_race`] で入った組から抜ける
+pub fn leave_work_race() {
+    WORK_RACE.with(|t| *t.borrow_mut() = None);
+}
+
+#[inline]
+fn work_race_over() -> bool {
+    WORK_RACE.with(|t| {
+        let mut g = t.borrow_mut();
+        let Some((r, side, last)) = g.as_mut() else { return false };
+        let now = crate::ticks::total_with_ipm();
+        let dw = (now - *last).max(0.0) as u64;
+        *last = now;
+        let (r, side) = (r.clone(), *side);
+        drop(g);
+        r.over(side, dw)
+    })
 }
 
 /// このスレッドの反復の手間の数え (始めからの差)
@@ -239,7 +416,7 @@ pub fn is_cancelled() -> bool {
     if YIELD_ON.with(|y| y.get()) {
         run_yield();
     }
-    TOKEN.with(|t| t.borrow().as_ref().is_some_and(|a| a.load(Ordering::Relaxed))) || deadline_passed() || (HALT_CANCELS.with(|h| h.get()) && halted()) || iter_race_over()
+    TOKEN.with(|t| t.borrow().as_ref().is_some_and(|a| a.load(Ordering::Relaxed))) || deadline_passed() || (HALT_CANCELS.with(|h| h.get()) && halted()) || iter_race_over() || work_race_over()
 }
 
 /// 合間の呼び口を止めておく見張り ([`suspend_yield`])

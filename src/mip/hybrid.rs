@@ -151,7 +151,7 @@ impl ArmStats {
     }
 }
 
-/// `ENOMOTO_MIP_LCGBANK` (既定 `pi`、`0`・`off` で切。利用者の発案・親の依頼、analysis/lcg_20261202 24・25 節): LCG の探索役だけを、木が行き詰まっている兆しで
+/// `ENOMOTO_MIP_LCGBANK` (既定 `pieqo` (2026-12-06 から、38 節。`pi` で前の既定)、`0`・`off` で切。利用者の発案・親の依頼、analysis/lcg_20261202 24・25 節): LCG の探索役だけを、木が行き詰まっている兆しで
 /// 決めた取り分で回す (`HYBRID` の腕の Thompson も、最初に各腕を 1 回ずつ引く段も使わない)。値の文字:
 /// - `p`: q = f · d · c (既定の `pi` はこれに `i` を足したもの)。`m`: q = f · max(d, c)。
 /// - f は改善 (暫定解か全体の下界) の止まった時間の割合 (根の後から、LCG を引いた回数でならす。T1PRIMAL の f と同じ量)。
@@ -159,6 +159,26 @@ impl ArmStats {
 /// - c は閉じたノードのうち実行不能で閉じた割合。`p` では w と同じならし方 (実行不能で閉じた葉 + 1) / (閉じた葉 + 2) で、
 ///   葉が 0 枚でも 0.5 として掛ける (25 節)。そのノードで目的・打ち切り値を使った推論 (目的の伝播、目的の行の乗った双対証明、
 ///   局所の被約費用固定) が境界を締めたか刈った葉は、実行不能ではなく打ち切りの側に数える。`m` では [`lcggap`] の `c` のまま (葉がなければ除く)。
+/// - `e` (試作、既定に含めない。利用者の方針・親の依頼、analysis/lcg_20261202 35 節): 取り分を成果 (効率) だけで決める ([`LcgBank::eff_share`])。
+///   成果は実質の残りの重み (開いたノードの Σ 0.5^深さ − 下界が刈りの上限以上か分枝の境界が大域の境界と矛盾するノードの重み) の減り。
+///   LCG は (a) 1 回の前後の減り (Closed・大域の境界・暫定解) と (b) 木の窓の中で LCG の節が矛盾・締めに効いたノードの区切りでの開いた重みの減り
+///   (窓の木の減りを上限に、二重に数えない)、木は窓の減りの残り。`q` を足すと、成果が溜まるまでの事前に q を使う (なければ 1/2)
+///   `h` を足すと、(b) を区切りごとに按分する: 開いた重みの減り × (LCG の節が矛盾・締めに使われた数 / (木の定義域の境界を変えた数 + 1))
+///   (+ 1 はノードを閉じたこと (LP の実行不能・刈り) そのものを 1 つの推論として数える。1 を超えたら 1)。
+///   `o` を足すと、ならしを腕ごとの自分の成果だけにする (成果 / 秒、両腕の平均を足さない)。
+///   `k` を足すと、(b) を LCG の節が矛盾を示した区切りだけにする (締めだけでは数えない。mzzv42z で木の進みの大半が (b) に付いた)
+///   `u` を足すと (`k` とは併せない、39 節)、(b) は閉じたノードの枝で使われた LCG の節だけで数える: 区切り (ノードを取り出して LP を通った後) の
+///   今のノード自身はまだ閉じていない (分枝へ進む) ので、そのノードで使われた LCG の節 (矛盾・締め) は数えず、前の区切りから今のノードを
+///   取り出すまで (前のノードの残りと、その間に取り出して閉じたノード) に使われたものだけを見る。
+///   `s` を足すと (`o` と併せる、39 節)、状態 (暫定解か大域の境界) が変わったとき、成果が 0 の腕のならし (成果と秒) を戻して 1 回だけ試し直す:
+///   LCG の腕なら、次の区切りで貯えを見ずに、前の LCG の後からの木の秒だけ回す (最初の段の「最初の LCG は木の秒以下」と同じ形)。
+///   木の腕なら、前の LCG の 1 回と同じ秒だけ木に回してから次の LCG を回す (その窓で木の成果を測り直す)。
+///   `g` を足すと (`s` と併せる、41 節)、成果が 0 の腕を戻すのは、その腕の試し直しに使った秒の累計が事前の取り分 × 根の後からの秒
+///   (LCG は事前 (`q` なら q、なければ 1/2)、木は 1 − 事前) を下回るときだけにする (z がよく変わる問題で成果の出ない試し直しが続かないように)。
+///   `v` を足すと (`o` と併せる、40 節)、両腕の効率の差が区別できる間だけ取り分を動かし、区別できない間は前の取り分 (初めは事前) を保つ。
+///   区別は比の推定 R = Σ成果 / Σ秒 の分散 (窓を 1 つの標本として n/(n−1)·Σ(成果 − R·秒)² / (Σ秒)²) で見て、
+///   (R_L − R_T)² が両腕の分散の和を超えたときだけ区別できるとする (標本が 2 つ未満の腕の分散は無限)。
+///   成果の出た窓が 1 つだけの腕は、秒が揃っていれば差の 2 乗と分散がちょうど等しくなり、区別できない側に入る (1 回のたまたまで寄せない)。
 /// - `i`: q に整数の部分の割合 p0 ([`p0`]) も掛ける (連続変数の多い問題では LCG が効きにくい。決定で値が決まらず、行の伝播が弱く、最後は LP が要る)。
 /// - 決まらない指標は除く (積では 1 と同じ。max では残りの方だけ)。
 /// 貯えは [`Bank`] と同じ数え方: LCG の使った秒が q × w × (根の後からの秒) を下回り、その差が直前の 1 回の秒以上のときだけ回す。
@@ -166,11 +186,11 @@ impl ArmStats {
 /// 1 回は再スタートの区切りごとに見て、貯えの秒に届くまで続ける (少なくとも 1 区切り)
 pub(super) fn lcgbank(c: char) -> bool {
     static V: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
-    // 既定は `pi` (利用者の判断、25 節)。`0`・`off` で切 (前の既定)、空は既定と同じ
+    // 既定は `pieqo` (2026-12-06 から。成果で配る、38 節。利用者の了承)。`pi` で前の既定 (25 節)、`0`・`off` で切、空は既定と同じ
     V.get_or_init(|| match env_str!("ENOMOTO_MIP_LCGBANK") {
         Some("0") | Some("off") => None,
         Some(v) if !v.is_empty() => Some(v.to_string()),
-        _ => Some("pi".to_string()),
+        _ => Some("pieqo".to_string()),
     })
     .as_deref()
     .is_some_and(|v| c == '*' || v.contains(c))
@@ -183,9 +203,38 @@ pub(super) fn lcgbank(c: char) -> bool {
 /// - `c`: 木の窓の当たりに証明の進みも数える。窓の間に開いたノードの重み (Σ 0.5^深さ、木の完了率 1 − 重み) が減ったら当たり
 ///   (暫定解・下界の改善と同じく、残りの仕事が減ったことを当たりとする。実行不能かどうかは終わるまで分からないので、いつも数える)。
 ///   実行不能な問題では、暫定解も下界も最後まで動かず、木の窓が当たらないので w が LCG の 1 回の当たりで 2 に張り付いていた
+/// - `w` (守りの試作、既定に含めない。親の依頼、analysis/regress_20261205/rocI-4-11.md、analysis/lcg_20261202 33 節): w を上げる LCG の当たりを、
+///   当たりで閉じた開いたノードの重みで決める。LCG の 1 回の前後で、閉じたと分かるノード (下界が刈りの上限以上、または分枝の境界が
+///   大域的な境界と矛盾) の重み Σ 0.5^深さ の増え ΔW を測り、ΔW > 0 かつ ΔW / LCG の秒 が直前の木の窓の重みの減り / 窓の秒 以上のときだけ当たりとする
+///   (木と同じ速さで残りの仕事を減らしたか。決まった値なし)。
+/// - `t` (守りの試作、既定に含めない。同上): 1 回の LCG に配る秒を、最初の 1 回の秒 + それまでに当たった回の秒の累計までにする
+///   (当たったことのない長さの回をいきなり配らない。最初の 1 回をならしの 1 回として数える)
 pub(super) fn lcgbank_fix(c: char) -> bool {
     env_def!("ENOMOTO_MIP_LCGBANK_FIX", "ac").is_some_and(|v| v.contains(c))
 }
+
+/// 試作 `ENOMOTO_MIP_LCGSHARE` (既定オフ、親の依頼・利用者の承認、analysis/lcg_20261202 の 29 節): 全体の LCG の探索役 (`hybrid_lcg_run` の
+/// [`super::lcg::Engine`]) と木で学んだことを双方向に共有する (今は LCG → 木の節だけ)。LCG を呼ぶたびに、呼ぶ前に木から渡す。値の文字:
+/// - `c`: 木の衝突のプールの節 (大域的に正しいもの) のうち、前回から増えた分を LCG の学んだ節のプールに足す ([`super::lcg::Engine::import_clauses`])
+/// - `b`: 木の大域的な境界が変わっていれば、LCG の写しの始めを木の根の定義域に置き直す ([`super::lcg::Engine::reset_domain`])
+/// - `p`: 木の双対証明の行を、LCG の伝播の行として置き直す ([`super::lcg::Engine::set_rows`]。木の証明のプールの整理をそのまま使う)
+/// - `F` (確かめ用): 取り分によらず、木のノードごとに LCG を短く (0.002 秒) 回す (fuzz の小さな問題でも共有の道を通す)
+/// 渡すのは大域的に正しいものだけ (木の衝突のプール・双対証明・大域的な境界は、木がどのノードでも使う大域のもの。打ち切り値に頼るものは
+/// LCG も同じ打ち切り値で使う)。LCG から入れた節は木から返さない
+pub(super) fn lcgshare(c: char) -> bool {
+    env_str!("ENOMOTO_MIP_LCGSHARE").is_some_and(|v| v.contains(c))
+}
+
+/// 試作 `ENOMOTO_MIP_LCGSHARE` の診断 `ENOMOTO_MIP_LCGSHARE_DIAG` (既定オフ、解き方は変えない): 一番外の求解の終わりに、LCG に回った秒・当たり・
+/// 木から渡した数と LCG で効いた数を出す ([`LCGSHARE_STATS`])
+pub(crate) fn lcgshare_diag() -> bool {
+    env_str!("ENOMOTO_MIP_LCGSHARE_DIAG").is_some()
+}
+
+/// [`lcgshare_diag`] の数 (主のスレッドの最後の値): [LCG の秒 × 1000, LCG を引いた回数, 当たり, 渡した節, 置き直した回数, 渡した行 (最後),
+/// 渡した節が効いた (矛盾), 同 (締め付け), 渡した行が効いた (矛盾), 同 (締めた数), LCG の通算の衝突, LCG が閉じた (1),
+/// 目的と打ち切りの行が矛盾した回数, 同 (締めた数)]
+pub(crate) static LCGSHARE_STATS: [std::sync::atomic::AtomicU64; 14] = [const { std::sync::atomic::AtomicU64::new(0) }; 14];
 
 /// 試作 `ENOMOTO_MIP_LCGNODE` (既定オフ、利用者の案・親の依頼、analysis/lcg_20261202 28 節): [`lcgbank`] の LCG を、取り分がたまったときの
 /// ノードの下で回す。持ち続ける探索役 (根の定義域から作る `hy_lcg`) に、ノードの整数列の境界のうち大域の境界より締まったものを仮定として渡し
@@ -199,13 +248,59 @@ pub(super) fn lcgnode(c: char) -> bool {
     V.get_or_init(|| env_str!("ENOMOTO_MIP_LCGNODE").filter(|v| !v.is_empty() && *v != "0" && *v != "off").map(|v| v.to_string())).as_deref().is_some_and(|v| c == '*' || v.contains(c))
 }
 
-/// 試作 `ENOMOTO_MIP_LCGSYM` (既定オフ、親の依頼・利用者の承認、analysis/lcg_20261202 29 節): 全体の LCG (根の定義域から作る `hy_lcg`) に
+/// 試作 `ENOMOTO_MIP_LCGLITE` (既定オフ、利用者の承認・親の依頼、analysis/lcglite_20261206、docs/backlog.md の「LCG と分枝限定の融合」の (A)):
+/// 木のノードで、伝播の後・LP の前に、ノードの下の LCG ([`lcgnode`] と同じ探索役と仮定の渡し方) を軽く回す。仮定の下で矛盾すれば
+/// ノードを刈り (LP を省く)、解は暫定解、学んだ大域の節は木の節の溜めへ (汚れの扱いは `LCGNODE` と同じ)。1 回の長さは秒で、
+/// このスレッドの直前のノードの LP の秒 × 成果の割合 (当たった回 + 1) / (呼んだ回 + 2) (手間 (ticks) は LP と LCG で単位が揃わないので秒)。当たりは、刈れた・暫定解が良くなった・
+/// その回に学んだ節が次の回までに木で効いた (矛盾・締め付けに使われた) のどれか。決め打ちの値は置かない。値の文字:
+/// - `1` (など何でも): 使う。
+/// - `l`: 診断。呼ぶたびに 1 行 (`MIP: LCGLITE:`) 出す (道筋は変えない)。
+pub(super) fn lcglite(c: char) -> bool {
+    static V: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    V.get_or_init(|| env_str!("ENOMOTO_MIP_LCGLITE").filter(|v| !v.is_empty() && *v != "0" && *v != "off").map(|v| v.to_string())).as_deref().is_some_and(|v| c == '*' || v.contains(c))
+}
+
+/// 診断 `ENOMOTO_MIP_LCGMEM` (既定オフ、解き方は変えない。analysis/lcg_20261202 34 節): LCGBANK の 1 回の前後で、RSS と、
+/// LCG の溜め・定義域の記録・理由の表、木の衝突のプール、待ち行列の大きさを出す
+pub(super) fn lcgmem() -> bool {
+    env_def!("ENOMOTO_MIP_LCGMEM", "0").is_some_and(|v| v == "1")
+}
+
+/// 試作 `ENOMOTO_MIP_ROOTLCG` (既定は切、親の依頼・利用者の承認、analysis/rootprof_20261206 の候補 1、analysis/rootlcg_20261206): LCGBANK の取り分の時計を
+/// 木に入ったときでなく求解の始め (前処理の後) から数え、根の呼び口 (根の LP の前・根の LP の後・カットのラウンドの合間・根の発見法の後) でも
+/// 木のノードの区切りと同じ勘定 ([`super::solver::Solver`] の `lcg_bank_tick`) で全体の LCG を回す。根で閉じたら下界を刈りの上限にして根の残りを飛ばす。
+/// 取り分の式は今の既定のまま
+/// 値の文字 `l`: 1 スレッドの根の LP の反復の合間にも回す ([`rootlcg_has`])。`t` (`l` と一緒に): LP の合間の区切りを木の窓として数えない。`s` (同): LP の合間の LCG は閉じたときだけ当たりにする (解を見つけただけでは数えない)
+pub(super) fn rootlcg() -> bool {
+    env_str!("ENOMOTO_MIP_ROOTLCG").is_some_and(|v| !v.is_empty() && v != "0" && v != "off")
+}
+
+/// [`rootlcg`] の値に文字 `c` があるか
+pub(super) fn rootlcg_has(c: char) -> bool {
+    rootlcg() && env_str!("ENOMOTO_MIP_ROOTLCG").is_some_and(|v| v.contains(c))
+}
+
+/// 試作 `ENOMOTO_MIP_LCGSYM` (既定オフ、親の依頼・利用者の承認、analysis/lcg_20261202 31 節): 全体の LCG (根の定義域から作る `hy_lcg`) に
 /// 対称性を入れる ([`super::lcg::Engine::set_symmetry`])。ノードの下の LCG (`LCGNODE`) では使わない。値の文字:
 /// - `l`: π (LCG が初めて決めた順の列の並び) の辞書式の約束を伝播する。約束に頼る節は印を付けて LCG の中だけで使う。
 /// - `i`: 印のない学んだ節を生成元で写した節も足す (木にも渡す)。
+/// - `f`: `l` の葉の形。約束で決まった値を解析でさかのぼらず、決定と同じ葉として節に残す (木の解析が対称性の固定を扱うのと同じ)。
+///   学んだ節は印なしで木に渡せる (節は少し長くなる)。約束の矛盾そのものから学ぶ節だけは印付き。
+/// - `d`: `l` の二本立て。衝突ごとに解析を 2 通り行い、LCG の中ではさかのぼった強い節 (印付き) を使い、木には葉の形の節を渡す
+///   (印付きの節ごとに大域的に正しい対の節を持ち、木に渡す側の解析はそれでさかのぼる)。`f` と一緒なら `f`。
 pub(super) fn lcgsym(c: char) -> bool {
     static V: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
     V.get_or_init(|| env_str!("ENOMOTO_MIP_LCGSYM").filter(|v| !v.is_empty() && *v != "0" && *v != "off").map(|v| v.to_string())).as_deref().is_some_and(|v| c == '*' || v.contains(c))
+}
+
+/// 試作 `ENOMOTO_MIP_LCGFJ` (既定オフ、親の依頼・利用者の承認、analysis/lcg_20261202 32 節): 全体の LCG の決定を 0-1 列から先にし、
+/// 0-1 列を全部決め切った点で残り (0-1 でない整数列・連続列) を局所探索で探す ([`super::lcg::Engine::set_fj01`])。値の文字:
+/// - `b`: 0-1 列を先に決めるだけ (探さない)。
+/// - `f`: `b` に加えて、決め切った点で一度、FJ と Local-MIP で残りを探す。見つかった解は暫定解の候補にする。見つからなくても節は学ばず、
+///   0-1 でない整数列の決定へ進む。探す秒は前に探してから LCG が使った秒までで、LCGBANK の取り分の中に入る。
+pub(super) fn lcgfj(c: char) -> bool {
+    static V: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    V.get_or_init(|| env_str!("ENOMOTO_MIP_LCGFJ").filter(|v| !v.is_empty() && *v != "0" && *v != "off").map(|v| v.to_string())).as_deref().is_some_and(|v| c == '*' || v.contains(c))
 }
 
 /// [`lcgbank`] の状態 (主のスレッドの外側の求解だけ)
@@ -227,13 +322,101 @@ pub(super) struct LcgBank {
     pub(super) win_z: Option<f64>,
     pub(super) win_lb: f64,
     pub(super) win_sig: (usize, usize, f64),
+    /// 試作 `ENOMOTO_MIP_PRELCG`: 木の窓の始めの、LCG の節が矛盾・締め付けに使われた回数 (`lcg_stats[0] + lcg_stats[1]`)
+    pub(super) win_lcgc: u64,
     /// [`lcgbank_fix`] の `c`: 木の窓の始めの開いたノードの重み (Σ 0.5^深さ、全てのスレッドと共有の待ち行列)
     pub(super) win_w: f64,
     /// 整数の部分の割合 p0 ([`p0`]、作るときに 1 回)
     pub(super) p0: f64,
+    /// [`lcgbank_fix`] の `w`: 木の窓の始めの秒
+    pub(super) win_t: f64,
+    /// [`lcgbank_fix`] の `t`: 最初の 1 回の秒と、当たった回の秒の累計
+    pub(super) first_used: Option<f64>,
+    pub(super) hit_secs: f64,
+    /// [`lcgbank`] の `e` (成果で配る): 成果 (実質の残りの重みの減り、根 = 1) と秒と回数。LCG は (a) 直接 + (b) 木で LCG の節が効いて閉じた分
+    pub(super) e_pl: f64,
+    pub(super) e_tl: f64,
+    pub(super) e_pt: f64,
+    pub(super) e_tt: f64,
+    pub(super) e_n: f64,
+    /// 診断: (a)・(b) の累計
+    pub(super) e_a: f64,
+    pub(super) e_b: f64,
+    /// 木の窓の中で、LCG の節が効いた (矛盾・締め) ノードの区切りで減った開いた重みの和
+    pub(super) e_bwin: f64,
+    /// 前のノードの区切りの開いた重みと、木の衝突のプールの LCG の節の使われた数
+    pub(super) e_prev_w: f64,
+    pub(super) e_cnt: u64,
+    /// 前の LCG の 1 回の後の実質の残り (開いた重み − 閉じたと分かる重み)
+    pub(super) e_weff: f64,
+    /// `h`: 前の区切りの木の定義域の境界を変えた回数
+    pub(super) e_set: u64,
+    /// `u`: 今のノードを取り出したときの、木の衝突のプールの LCG の節の使われた数 (矛盾 + 締め)
+    pub(super) e_node0: u64,
+    /// `s`: 状態 (暫定解・大域の境界) を最後に見たときの値 (大域の境界は `Solver::global_sig` の値)
+    pub(super) e_z: Option<f64>,
+    pub(super) e_sig: (usize, usize, f64),
+    /// `v`: 腕ごとの窓の数と (Σ成果², Σ成果·秒, Σ秒²) (`s` で腕を戻すときは一緒に戻す)、区別できた最後の取り分
+    pub(super) e_nl: f64,
+    pub(super) e_nt: f64,
+    pub(super) e_ql: [f64; 3],
+    pub(super) e_qt: [f64; 3],
+    pub(super) e_keep: Option<f64>,
+    /// `g`: 状態が変わった印 (事前が分かってから戻すかを決める) と、腕ごとの試し直しに使った秒の累計
+    pub(super) e_chg: bool,
+    pub(super) e_rl: f64,
+    pub(super) e_rt: f64,
 }
 
 impl LcgBank {
+    /// [`lcgbank`] の `e`: LCG の取り分 = 効率の比 e_L / (e_L + e_T)、効率 e = (成果 + π) / (秒 + τ)。
+    /// π・τ は両方の腕の 1 回あたりの平均の成果・秒 (腕を合わせた事前。(当たり + 1)/(回数 + 2) と同じならし方で、決め打ちの値なし)。
+    /// LCG をまだ 1 回も回していないか、どちらの腕も成果がまだないときは、`prior` (`q` の文字なら今の q、なければ 1/2 = LCG に木と同じ秒)
+    pub(super) fn eff_share(&self, prior: f64) -> f64 {
+        let ptot = self.e_pl + self.e_pt;
+        if self.e_n == 0.0 || ptot <= 0.0 {
+            return prior;
+        }
+        // `o`: 腕ごとに自分の成果だけで (両腕の平均でならさない)。成果のない腕は 0
+        if lcgbank('o') {
+            // `s`: 状態が変わって成果のない腕のならしを戻した (秒が 0) ときは、その腕を試し直すまで事前に戻す
+            if self.e_tl <= 0.0 || self.e_tt <= 0.0 {
+                return prior;
+            }
+            if lcgbank('v') {
+                return self.eff_dist().unwrap_or(self.e_keep.unwrap_or(prior));
+            }
+            let el = self.e_pl / self.e_tl.max(f64::MIN_POSITIVE);
+            let et = self.e_pt / self.e_tt.max(f64::MIN_POSITIVE);
+            return el / (el + et);
+        }
+        let pi = ptot / (2.0 * self.e_n + 2.0);
+        let tau = (self.e_tl + self.e_tt) / (2.0 * self.e_n + 2.0);
+        let el = (self.e_pl + pi) / (self.e_tl + tau);
+        let et = (self.e_pt + pi) / (self.e_tt + tau);
+        el / (el + et)
+    }
+
+    /// `v`: 両腕の効率 R = Σ成果 / Σ秒 の差が区別できれば取り分 R_L / (R_L + R_T)、できなければ `None`
+    pub(super) fn eff_dist(&self) -> Option<f64> {
+        if self.e_tl <= 0.0 || self.e_tt <= 0.0 || self.e_pl + self.e_pt <= 0.0 {
+            return None;
+        }
+        // 比の推定の分散 n/(n−1)·Σ(p − R t)² / T²。標本が 2 つ未満なら無限
+        let var = |n: f64, p: f64, t: f64, q: &[f64; 3]| {
+            if n < 2.0 {
+                return f64::INFINITY;
+            }
+            let r = p / t;
+            let ss = (q[0] - 2.0 * r * q[1] + r * r * q[2]).max(0.0);
+            n / (n - 1.0) * ss / (t * t)
+        };
+        let rl = self.e_pl / self.e_tl;
+        let rt = self.e_pt / self.e_tt;
+        let v = var(self.e_nl, self.e_pl, self.e_tl, &self.e_ql) + var(self.e_nt, self.e_pt, self.e_tt, &self.e_qt);
+        ((rl - rt) * (rl - rt) > v).then(|| rl / (rl + rt))
+    }
+
     /// 取り分の比 w = (LCG の当たり + 1)/(回数 + 2) ÷ (木の窓の当たり + 1)/(回数 + 2)
     pub(super) fn ratio(&self) -> f64 {
         ((self.lcg.hits + 1.0) / (self.lcg.n + 2.0)) / ((self.tree.hits + 1.0) / (self.tree.n + 2.0))
