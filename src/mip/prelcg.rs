@@ -111,8 +111,8 @@ pub(crate) struct Stats {
     pub leaf_lp_secs: f64,
     pub leaf_lp_warm: u32,
     pub leaf_lp_rows: [usize; 2],
-    /// 回ごとの [その回の手間 (ticks), 成果, 葉の LP の数, 葉の LP の秒] (`q` の記録。回を最後まで回した回だけ)
-    pub per_round: Vec<[f64; 4]>,
+    /// 回ごとの [その回の予算 (ticks), 使った手間, 成果, 葉の LP の数, 葉の LP の秒] (`q` の記録。回を最後まで回した回だけ)
+    pub per_round: Vec<[f64; 5]>,
 }
 
 struct State {
@@ -183,7 +183,7 @@ impl Drop for Guard {
                     "PRELCG: {{\"rounds\": {}, \"ticks\": {:.4e}, \"conflicts\": {}, \"learned\": [{}, {}, {}], \"leaves\": {}, \"pending\": {}, \"leaf_lps\": {}, \"leaf_proofs\": {}, \"leaf_closed_noproof\": {}, \"leaf_sols\": {}, \"leaf_unknown\": {}, \"leaf_lp_secs\": {:.4}, \"leaf_lp_warm\": {}, \"leaf_lp_rows\": [{}, {}], \"sol\": {}, \"closed_opt\": {}, \"infeasible\": {}, \"gain\": {:.4}, \"per_round\": [{}]}}",
                     st.rounds, st.ticks, st.conflicts, st.learned[0], st.learned[1], st.learned[2], st.leaves[0], st.leaves[1], st.leaf_lp[0], st.leaf_lp[1], st.leaf_lp[2], st.leaf_lp[3], st.leaf_lp[4],
                     st.leaf_lp_secs, st.leaf_lp_warm, st.leaf_lp_rows[0], st.leaf_lp_rows[1], st.sol, st.closed_opt, st.infeasible, st.gain,
-                    st.per_round.iter().map(|r| format!("[{:.4e}, {:.4}, {}, {:.4}]", r[0], r[1], r[2], r[3])).collect::<Vec<_>>().join(", ")
+                    st.per_round.iter().map(|r| format!("[{:.4e}, {:.4e}, {:.4}, {}, {:.4}]", r[0], r[1], r[2], r[3], r[4])).collect::<Vec<_>>().join(", ")
                 );
             }
         }
@@ -211,6 +211,8 @@ struct PHost<'a> {
     lp: Option<&'a mut Option<crate::simplex::mip_lp::TwoStageLp>>,
     lp_st: &'a mut [u64; 5],
     lp_secs: &'a mut f64,
+    /// `q`: この回の手間の終わり ([`crate::ticks::total`] の値)。葉の LP はここまでの残りの手間で止める
+    tick_end: f64,
 }
 
 impl Host for PHost<'_> {
@@ -234,7 +236,14 @@ impl Host for PHost<'_> {
                 let t = std::time::Instant::now();
                 // 境界を置き直す手間 (列の数) も数える
                 crate::ticks::add(crate::ticks::PRE, self.p.n as u64);
-                let r = super::lcgthread::solve_leaf(slot, self.p, &d.lo, &d.up, &[], self.lim, None, None, true);
+                // 回の残りの手間を LP の手間の期限にする (単体法は反復の合間に期限を見て止まる。最初の分解も含めて残りを越えない)。
+                // 残りがなければ解き始めない。止まった LP は確かめられない葉 (下の `Unk`) になり、この回を止める
+                let rest = self.tick_end - crate::ticks::total();
+                let r = if rest > 0.0 {
+                    crate::ticks::with_budget(rest, || super::lcgthread::solve_leaf(slot, self.p, &d.lo, &d.up, &[], self.lim, None, None, true))
+                } else {
+                    super::lcgthread::LeafLp::Unk
+                };
                 *self.lp_secs += t.elapsed().as_secs_f64();
                 self.lp_st[0] += 1;
                 match r {
@@ -552,7 +561,7 @@ pub(crate) fn round(prob: &mut MipProblem, verbose: bool) -> Round {
         let max_len = super::solver::conflict_max_len_of(prob.nint);
         let prm = Params { budget_ticks: rest, deadline: None, max_len, obj: &obj, phase: Vec::new(), stop: Some(&stop), max_restarts: u64::MAX };
         let mut sol = None;
-        let mut h = PHost { p: prob, sol: &mut sol, stop: &stop, lim, leaves: &mut s.st.leaves, lp: if s.lp.is_some() { Some(&mut s.lp) } else { None }, lp_st: &mut s.st.leaf_lp, lp_secs: &mut s.st.leaf_lp_secs };
+        let mut h = PHost { p: prob, sol: &mut sol, stop: &stop, lim, leaves: &mut s.st.leaves, lp: if s.lp.is_some() { Some(&mut s.lp) } else { None }, lp_st: &mut s.st.leaf_lp, lp_secs: &mut s.st.leaf_lp_secs, tick_end: tr0 + budget };
         let tk = crate::ticks::total();
         let (_, out) = s.eng.solve_under(prob, None, &prm, &mut h, &[]);
         conflicts += out.conflicts;
@@ -830,7 +839,7 @@ pub(crate) fn round(prob: &mut MipProblem, verbose: bool) -> Round {
     s.spent += used;
     s.st.ticks += used;
     s.last_end = crate::ticks::total();
-    s.st.per_round.push([used, gain, (s.st.leaf_lp[0] - lp0.0) as f64, s.st.leaf_lp_secs - lp0.1]);
+    s.st.per_round.push([budget, used, gain, (s.st.leaf_lp[0] - lp0.0) as f64, s.st.leaf_lp_secs - lp0.1]);
     s.lo.clone_from(&prob.col_lo);
     s.up.clone_from(&prob.col_up);
     if verbose {

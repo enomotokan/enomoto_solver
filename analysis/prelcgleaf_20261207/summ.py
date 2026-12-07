@@ -12,14 +12,15 @@ probs = list(dict.fromkeys(p for p, _ in R))
 bad = []
 for th in ("t1", "t4"):
     print(f"## {th[1]}T\n")
-    print("| 問題 | 腕 | 状態・秒 | 葉 (答え待ち) | 葉の LP: 証明 / 証明なし / 解 / 不明 | 葉の LP 秒 | 学んだ節 1/2/長 | 解 | 閉じた | 回ごとの [手間, 成果, 葉の LP, 秒] |")
+    print("| 問題 | 腕 | 状態・秒 | 葉 (答え待ち) | 葉の LP: 証明 / 証明なし / 解 / 不明 | 葉の LP 秒 | 学んだ節 1/2/長 | 解 | 閉じた | 回ごとの [予算 / 使った手間, 成果, 葉の LP, 秒] |")
     print("|---|---|---|---|---|---:|---|---|---|---|")
     for p in probs:
         for arm in ("pre", "preq"):
             r = R.get((p, f"{arm}_{th}"))
             if not r: continue
             x = r["result"]; g = x.get("prelcg") or {}
-            pr = " ".join(f"[{a:.2e}, {b:.3f}, {int(c)}, {d:.3f}]" for a, b, c, d in g.get("per_round", []))
+            # 回ごとの記録は [予算, 使った, 成果, 葉の LP, 秒] (直す前の版は予算なしの 4 つ)
+            pr = " ".join((f"[{r[0]:.2e} / {r[1]:.2e}, {r[2]:.3f}, {int(r[3])}, {r[4]:.3f}]" if len(r) == 5 else f"[{r[0]:.2e}, {r[1]:.3f}, {int(r[2])}, {r[3]:.3f}]") for r in g.get("per_round", []))
             print(f"| {p} | {arm} | {x['status']} {x['time']:.1f} | {g.get('leaves')} ({g.get('pending')}) | {g.get('leaf_lps')}: {g.get('leaf_proofs')} / {g.get('leaf_closed_noproof')} / {g.get('leaf_sols')} / {g.get('leaf_unknown')} | {g.get('leaf_lp_secs', 0):.3f} | {'/'.join(map(str, g.get('learned', [])))} | {g.get('sol')} | {g.get('closed_opt') or g.get('infeasible')} | {pr} |")
         a, b = R.get((p, f"pre_{th}")), R.get((p, f"preq_{th}"))
         if a and b and a["result"]["status"] == b["result"]["status"] == "optimal":
