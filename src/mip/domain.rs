@@ -87,11 +87,20 @@ pub fn liftexpl() -> (bool, bool, u8) {
     })
 }
 
-/// 診断 `ENOMOTO_MIP_LIFTEXPL_DIAG=1`: 持ち上げた説明を行の最小活動量で検算し (足りなければ数えて標準エラーに出す)、
-/// 衝突の長さと LBD の分布を数える (持ち上げの有無によらない。比べの元の既定でも数える)
+/// 診断 `ENOMOTO_MIP_LIFTEXPL_DIAG`: 衝突の長さと LBD の分布を数える (持ち上げの有無によらない。比べの元の既定でも数える)。
+/// `h` は分布だけ (時間を測る回用)。ほかの値 (`1` など) は、持ち上げた説明を行の最小活動量でも検算する (足りなければ数えて標準エラーに出す)
 pub fn liftexpl_diag() -> bool {
-    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *V.get_or_init(|| env_str!("ENOMOTO_MIP_LIFTEXPL_DIAG").is_some_and(|v| v != "0" && v != "off"))
+    liftexpl_diag_mode() != 0
+}
+
+fn liftexpl_diag_mode() -> u8 {
+    static V: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
+    *V.get_or_init(|| match env_str!("ENOMOTO_MIP_LIFTEXPL_DIAG") {
+        None => 0,
+        Some(v) if v == "0" || v == "off" => 0,
+        Some(v) if v == "h" => b'h',
+        Some(_) => b'c',
+    })
 }
 
 fn lift_bucket(x: usize) -> usize {
@@ -1665,7 +1674,7 @@ impl Domain {
         let src = usize::from(self.conf_src.min(1));
         let (lift_t, lift_l, lift_ord) = liftexpl();
         let lift_on = if src == 0 { lift_t } else { lift_l };
-        let lift_chk = lift_on && liftexpl_diag();
+        let lift_chk = lift_on && liftexpl_diag_mode() == b'c';
         // 選んだ変更の組 `chosen` (係数は `coef`) で、余裕 `slack` (= 組の最小活動量 − 必要量、>= 0 のときだけ配る) を配る。
         // 変更 k (値 l、係数 a、大域的な境界 g) は、同じ列・同じ側の前の変更 (値 l' は l より弱い) に置き換えると a (l − l') を、
         // 大域的な境界に戻す (外す) と a (l − g) を余裕から使う。余裕が負にならない範囲で、最も弱い所まで弱める。
