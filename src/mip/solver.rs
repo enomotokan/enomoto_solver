@@ -1510,6 +1510,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     lcgt: Option<super::lcgthread::Handle>,
     /// 試作 `ENOMOTO_MIP_LCGTHREAD` の `q`: このスレッドの補助の LP (LCG の葉の LP を解く。初めて解くときに作る)
     lcgq_help: Option<super::lcgthread::Helper>,
+    /// 診断 `ENOMOTO_MIP_LCGWASTE` ([`super::lcgwaste`]): LCG の節で刈れたはずのノードの数え (0 番のスレッドの外側の求解だけ)
+    lcgw: Option<Box<super::lcgwaste::Waste>>,
     lcgt_z: Option<f64>,
     /// 試作 `ENOMOTO_MIP_LCGSHARE` ([`super::hybrid::lcgshare`]): 木の衝突のプールから LCG に渡した最後の通し番号、最後に置き直したときの
     /// 大域的な境界の印 ([`Solver::global_sig`])、[渡した節, 置き直した回数, 渡した行 (最後)]
@@ -8183,6 +8185,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         hy_lcg: None,
         lcgt: None,
         lcgq_help: None,
+        lcgw: None,
         lcgt_z: None,
         hy_lcg_node: None,
         hy_lcg_node_z: None,
@@ -11091,6 +11094,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let mut h = LcgHost { s: self, x0: phase.clone() };
             eng.solve_under(p, logic.as_mut(), &super::lcg::Params { budget_ticks, deadline, max_len, obj: &obj, phase: Vec::new(), stop: None, max_restarts }, &mut h, assum)
         };
+        // 診断 `ENOMOTO_MIP_LCGWASTE`: 学んだ節の履歴
+        if super::lcgwaste::on() {
+            let hist = eng.take_hist();
+            self.lcgw_add(&hist);
+        }
         if use_logic {
             self.logic = logic;
         }
@@ -19212,6 +19220,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 self.dbg_prev_has = self.dbg_node_has_image(&node);
             }
             self.note_current_lb(node.lower_bound);
+            // 診断 `ENOMOTO_MIP_LCGWASTE` ([`super::lcgwaste`]): 0 番のスレッドが取り出したノードを、それまでに学んだ LCG の節で刈れたかを調べる
+            if self.lcgw_active() {
+                let t = self.start.elapsed().as_secs_f64();
+                let w = self.lcgw.get_or_insert_with(|| Box::new(super::lcgwaste::Waste::new(self.p)));
+                w.begin(self.p, &self.dom.global_lo, &self.dom.global_up, &node.changes, node.depth as u32, t, self.lp.total_iterations(), self.pc.infeasible_leaves + self.pc.objlim_leaves, &self.lit_conflicts);
+            }
             // 試作 `ENOMOTO_MIP_LCGBANK` の `u` ([`super::hybrid::lcgbank`]): このノードを取り出したときの LCG の節の使われた数
             if super::hybrid::lcgbank('u') {
                 let c = self.lit_conflicts.lcg_stats[0] + self.lit_conflicts.lcg_stats[1];
@@ -24430,6 +24444,20 @@ impl<'a, L: MipLp> Solver<'a, L> {
 
     /// 試作 `ENOMOTO_MIP_LCGTHREAD` ([`super::lcgthread`]) を使う求解か: 複数スレッドの外側の求解の 0 番のスレッド
     /// (1 スレッドでは使わない: 道筋は今のまま)
+    fn lcgw_active(&self) -> bool {
+        super::lcgwaste::on() && !self.params.submip && self.pool_tid == 0 && self.snap.is_none()
+    }
+
+    /// 診断 `ENOMOTO_MIP_LCGWASTE`: LCG の探索役が学んだ節を、今の時刻で履歴に足す
+    fn lcgw_add(&mut self, hist: &[Vec<super::conflict_pool::Lit>]) {
+        if hist.is_empty() || !self.lcgw_active() {
+            return;
+        }
+        let t = self.start.elapsed().as_secs_f64();
+        let w = self.lcgw.get_or_insert_with(|| Box::new(super::lcgwaste::Waste::new(self.p)));
+        w.add(self.p, &self.dom.global_lo, &self.dom.global_up, hist, t);
+    }
+
     fn lcgt_active(&self) -> bool {
         super::lcgthread::on() && self.params.threads > 1 && !self.params.submip && self.pool_tid == 0 && self.snap.is_none() && self.watch.is_none()
     }
@@ -24482,6 +24510,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 閉じた知らせを先に読む (閉じる前に出した解・節は、その後の取り出しで必ず取れる)
         let closed = sh.closed.load(std::sync::atomic::Ordering::Acquire);
         let (cl, x) = sh.take();
+        // 診断 `ENOMOTO_MIP_LCGWASTE`: 専用スレッドが学んだ節の履歴
+        if super::lcgwaste::on() {
+            let hist = sh.take_hist();
+            self.lcgw_add(&hist);
+        }
         if let Some(x) = x {
             let _ = self.try_incumbent(x);
         }
@@ -31282,6 +31315,20 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// 行 `Σ_{x_j >= 1 のリテラル} x_j - Σ_{x_j <= 0 のリテラル} x_j <= (x_j >= 1 のリテラルの数) - 1` にした写しの番号を理由として付け
     /// (カットのプールの伝播の試作 `CONFLICT_PROOF_EXPLAIN` と同じ写しの表)、衝突解析で遡れるようにする。それ以外の衝突は従来どおり外からの変更
     fn lit_prop(&mut self, start: usize) -> Result<usize, ()> {
+        // 診断 `ENOMOTO_MIP_LCGWASTE`: 学んだ節のプールの伝播の秒 (0 番のスレッドのノードの数えに入れる)
+        if self.lcgw.is_some() {
+            let t0 = Instant::now();
+            let r = self.lit_prop_inner(start);
+            if let Some(w) = self.lcgw.as_mut() {
+                w.prop_secs += t0.elapsed().as_secs_f64();
+                w.prop_calls += 1;
+            }
+            return r;
+        }
+        self.lit_prop_inner(start)
+    }
+
+    fn lit_prop_inner(&mut self, start: usize) -> Result<usize, ()> {
         // 診断 `ENOMOTO_MIP_TREECONF_DIAG`: 学んだ節のプールの伝播の時間と回数を数える (解き方は変えない)
         if treeconf_diag() && !self.params.submip {
             let t0 = Instant::now();
@@ -38248,6 +38295,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
     fn finish(&mut self, status: MipStatus, best_bound: f64) -> MipResult {
         // 試作 `ENOMOTO_MIP_LCGTHREAD`: LCG のスレッドを止める (残りの解は取り込む)
         self.lcgt_stop();
+        // 診断 `ENOMOTO_MIP_LCGWASTE`: まとめを出す
+        if let Some(mut w) = self.lcgw.take() {
+            let t = self.start.elapsed().as_secs_f64();
+            w.finish(self.p, t, self.lp.total_iterations(), self.pc.infeasible_leaves + self.pc.objlim_leaves, &self.lit_conflicts);
+        }
         // 診断 `ENOMOTO_MIP_LCGLEAF_DIAG`: LCG の葉の LP の数え (このスレッドの分)
         if lcgleaf_diag() && !self.params.submip {
             LCGLEAF.with(|g| {
