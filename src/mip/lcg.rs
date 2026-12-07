@@ -500,6 +500,14 @@ pub struct Engine {
     spool: LitConflictPool,
     /// 試作 `LCGSYM` の `i`: 学んだ節を生成元で写した節 (大域的に正しい)。約束の伝播が止まった後にだけ伝播する
     ipool: LitConflictPool,
+    /// 試作 `ENOMOTO_MIP_LCGTHREAD` の `q` ([`Engine::set_leaf_queue`]): 答え待ちの葉 ([`Leaf::Pending`]) を段 2 の形で扱う
+    leafq: bool,
+    /// `q`: 出した答え待ちの番号の最大と、答えが全部揃って本物になった番号 (これ以下は全部答えた)
+    issued: u64,
+    confirmed: u64,
+    /// `q`: 外に出すのを待っている学んだ節 (頼りうる番号の最大, 節)。番号は、その節を学んだ呼び出しの終わりの `issued`
+    /// (節は学んだ時点までに出した仮の節にしか頼れないので、上から押さえる)
+    held: Vec<(u64, Vec<Lit>)>,
 }
 
 impl Engine {
@@ -548,7 +556,70 @@ impl Engine {
             sym: None,
             spool: LitConflictPool::new_with(n, 10_000, true, true),
             ipool: LitConflictPool::new_with(n, 10_000, true, true),
+            leafq: false,
+            issued: 0,
+            confirmed: 0,
+            held: Vec::new(),
         }
+    }
+
+    /// 試作 `ENOMOTO_MIP_LCGTHREAD` の `q`: 答え待ちの葉 ([`Leaf::Pending`]) を段 2 の形で扱う。
+    /// 葉で決定を全部打ち消す仮の節を足して先へ進み (根から始めた探索役なら、閉じる判定にも使う)、その呼び出しで学んだ節は
+    /// 番号 (呼び出しの終わりの答え待ちの番号の最大) を付けて [`Self::resolve`] まで外に出さない。
+    /// 閉じた ([`Self::closed`]) ときも、[`Self::pending_open`] の間は呼び出し側が閉じたと知らせない
+    pub fn set_leaf_queue(&mut self, on: bool) {
+        self.leafq = on;
+    }
+
+    /// `q`: 答えの揃っていない答え待ちの葉がある (閉じても、それに頼りうる)
+    pub fn pending_open(&self) -> bool {
+        self.issued > self.confirmed
+    }
+
+    /// `q`: 出した答え待ちの番号の最大
+    pub fn issued(&self) -> u64 {
+        self.issued
+    }
+
+    /// `q`: 答えがそろって本物にした番号の最大
+    pub fn confirmed(&self) -> u64 {
+        self.confirmed
+    }
+
+    /// `q`: 番号 `upto` までの答え待ちの葉に答えが揃った。`ok` (どれも実行不能・打ち切り以上・解のどれか) なら仮の節は本物になり、
+    /// 番号 `upto` 以下の待っていた節を返す (外に出してよい)。`ok` でない (答えの出ない LP があった) なら、仮の節に頼った節は正しいとは
+    /// 限らないので、待っていた節を捨て、以後は学ぶ節を外に出さず閉じない (今の「確かめられない葉」と同じ)
+    pub fn resolve(&mut self, upto: u64, ok: bool) -> Vec<Vec<Lit>> {
+        if !ok {
+            self.tainted = true;
+            self.unknown_leaves += 1;
+            self.held.clear();
+            return Vec::new();
+        }
+        self.confirmed = self.confirmed.max(upto);
+        let c = self.confirmed;
+        let (out, keep): (Vec<_>, Vec<_>) = std::mem::take(&mut self.held).into_iter().partition(|(t, _)| *t <= c);
+        self.held = keep;
+        out.into_iter().map(|(_, cl)| cl).collect()
+    }
+
+    /// `q`: 葉の LP の答え (双対の証明) から作った節 (大域的に正しい) を学んだ節の溜めに足す。写しを始めまで戻し、伝播は記録の始めから
+    /// 流し直す。足した本数を返す
+    pub fn add_learned(&mut self, p: &MipProblem, clauses: &[Vec<Lit>]) -> usize {
+        if self.closed || clauses.is_empty() || self.d.is_none() {
+            return 0;
+        }
+        self.to_base(p);
+        let mut k = 0usize;
+        for c in clauses {
+            if !c.is_empty() && self.pool.add(c, false) {
+                k += 1;
+            }
+        }
+        if k > 0 {
+            self.prop_pos = 0;
+        }
+        k
     }
 
     /// 写しを始め (`base`) まで戻す (決定・表を捨てる。学んだ節・活動度・phase は残す)
@@ -1140,6 +1211,8 @@ impl Engine {
         let has_cont = self.has_cont;
         let mut prop_pos = self.prop_pos;
         let mut tainted = self.tainted;
+        let leafq = self.leafq;
+        let mut issued = self.issued;
         let mut restart_i = self.restart_i;
         let mut next_restart = self.next_restart;
         let c0 = self.conflicts;
@@ -1787,6 +1860,13 @@ impl Engine {
                             bounded_leaf = true;
                             None
                         }
+                        Leaf::Pending(t) if leafq => {
+                            // `q`: 答え待ち。決定の否定を仮の節として足して先へ進む (答えが出れば本物になる。出なければ [`Engine::resolve`] で
+                            // 以後は外に出さず閉じない)
+                            issued = issued.max(t);
+                            bounded_leaf = true;
+                            None
+                        }
                         Leaf::Unknown | Leaf::Pending(_) => {
                             // 確かめられない葉: この枝は諦め、以後は閉じない
                             out.unknown_leaves += 1;
@@ -1975,6 +2055,13 @@ impl Engine {
         self.prop_pos = prop_pos;
         self.rows_all = rows_all;
         self.tainted = tainted;
+        self.issued = issued;
+        // `q`: 答えの揃っていない仮の節があれば、この呼び出しで学んだ節は番号を付けて待たせる
+        if leafq && issued > self.confirmed {
+            for c in out.learned.drain(..).chain(out.learned_img.drain(..)) {
+                self.held.push((issued, c));
+            }
+        }
         self.restart_i = restart_i;
         self.next_restart = next_restart;
         (out, under)

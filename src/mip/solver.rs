@@ -1508,6 +1508,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     /// 試作 `ENOMOTO_MIP_LCGTHREAD` ([`super::lcgthread`]): LCG の専用のスレッド (0 番のスレッドの外側の求解だけが持つ) と、
     /// 前に木へ渡した好む値の暫定解の値
     lcgt: Option<super::lcgthread::Handle>,
+    /// 試作 `ENOMOTO_MIP_LCGTHREAD` の `q`: このスレッドの補助の LP (LCG の葉の LP を解く。初めて解くときに作る)
+    lcgq_help: Option<super::lcgthread::Helper>,
     lcgt_z: Option<f64>,
     /// 試作 `ENOMOTO_MIP_LCGSHARE` ([`super::hybrid::lcgshare`]): 木の衝突のプールから LCG に渡した最後の通し番号、最後に置き直したときの
     /// 大域的な境界の印 ([`Solver::global_sig`])、[渡した節, 置き直した回数, 渡した行 (最後)]
@@ -3332,6 +3334,8 @@ pub(crate) struct WorkPool {
     inner: std::sync::Mutex<PoolInner>,
     /// 試作 `ENOMOTO_MIP_LCGTHREAD` の `e` ([`super::lcgthread`]): LCG のスレッドとの受け渡し箱と、入れ替わりのスレッドの番号
     pub(super) lcgt_swing: std::sync::OnceLock<(std::sync::Arc<super::lcgthread::Shared>, u32)>,
+    /// 試作 `ENOMOTO_MIP_LCGTHREAD` の `q`: LCG の葉の LP の待ち行列を持つ受け渡し箱 (木のスレッドがノードの区切りで補助として解く)
+    pub(super) lcgt_q: std::sync::OnceLock<std::sync::Arc<super::lcgthread::Shared>>,
     /// 止める合図 (主が終わるときに立てる)。
     stop: std::sync::atomic::AtomicBool,
     /// `stop` と同時に立てる合図 (`ENOMOTO_MIP_WORKER_HALT` なら従のスレッドの LP の反復が見る。[`crate::cancel::with_halt`])
@@ -5746,6 +5750,7 @@ impl WorkPool {
             bounds: std::sync::Mutex::new((lo, up)),
             inner: std::sync::Mutex::new(PoolInner { nodes: PoolNodes::new(), busy: threads, done: false }),
             lcgt_swing: std::sync::OnceLock::new(),
+            lcgt_q: std::sync::OnceLock::new(),
             slots: (0..threads).map(|_| ThreadSlot { lb: std::sync::atomic::AtomicU64::new(f64::INFINITY.to_bits()), ..Default::default() }).collect(),
             pool3_ms: std::sync::atomic::AtomicU64::new(0),
             stop: std::sync::atomic::AtomicBool::new(false),
@@ -8180,6 +8185,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         hy_ts: None,
         hy_lcg: None,
         lcgt: None,
+        lcgq_help: None,
         lcgt_z: None,
         hy_lcg_node: None,
         hy_lcg_node_z: None,
@@ -18501,6 +18507,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     self.pool_donate_n(self.queue.len());
                     continue;
                 }
+            }
+            // 試作 `ENOMOTO_MIP_LCGTHREAD` の `q`: 木のスレッドは、LCG の効率が木の効率以上の間、ノードの区切りごとに葉の LP を 1 つ解く
+            if let Some(sh) = self.pool.as_ref().and_then(|pl| pl.lcgt_q.get().cloned()) {
+                sh.try_help(&mut self.lcgq_help, self.deadline, true);
             }
             // 試作 `ENOMOTO_MIP_LCGTHREAD` の `e`: 0 番のスレッドがノードごとに成果と秒を数え、木の役なら LCG に戻すかを決める
             if self.lcgt.is_some() && super::lcgthread::has('e') {
@@ -36330,6 +36340,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let _ = pool.lcgt_swing.set((h.sh.clone(), (tt - 1) as u32));
             h.sh.swing.store(true, std::sync::atomic::Ordering::Relaxed);
         }
+        // 試作 `ENOMOTO_MIP_LCGTHREAD` の `q`: 木のスレッドに葉の LP の待ち行列を見せる
+        if let Some(h) = self.lcgt.as_ref().filter(|_| super::lcgthread::has('q')) {
+            let _ = pool.lcgt_q.set(h.sh.clone());
+        }
         if let Some((z, x)) = &self.incumbent {
             *pool.best_x.lock().unwrap() = Some((*z, std::sync::Arc::new(x.clone())));
             pool.has_x.store(true, std::sync::atomic::Ordering::Release);
@@ -38029,6 +38043,18 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 pool.idle.fetch_add(1, Ordering::Relaxed);
                 if ran {
                     continue;
+                }
+            }
+            // 試作 `ENOMOTO_MIP_LCGTHREAD` の `q`: ノードを待っているスレッドは、LCG の葉の LP があれば解く (木の仕事がないので効率は比べない)。
+            // 解く間は待っている数から外す (研磨と同じ)
+            if !self.pool_busy && !pool.stop.load(Ordering::Relaxed) {
+                if let Some(sh) = pool.lcgt_q.get().cloned() {
+                    pool.idle.fetch_sub(1, Ordering::Relaxed);
+                    let ran = sh.try_help(&mut self.lcgq_help, self.deadline, false);
+                    pool.idle.fetch_add(1, Ordering::Relaxed);
+                    if ran {
+                        continue;
+                    }
                 }
             }
             waited = true;

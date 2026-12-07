@@ -1,4 +1,4 @@
-//! 試作 `ENOMOTO_MIP_LCGTHREAD` (既定は切。親の依頼、利用者の承認。analysis/lcgthread_20261206):
+//! `ENOMOTO_MIP_LCGTHREAD` (既定 `efi`、`=0`・`off` で切 = 前の形。親の依頼、利用者の承認。analysis/lcgthread_20261206):
 //! 複数スレッドの求解で、LCG の探索役 ([`super::lcg::Engine`]) を 1 本の専用のスレッドで回し続ける。
 //!
 //! 値の文字 (`1` だけなら段 1):
@@ -12,6 +12,22 @@
 //! - `i` (`e` と使う): 根の段 (木のスレッドを起こす前) は、空きのコアがあるときだけ回る。自分以外で走っている・走るのを待っている
 //!   スレッド (根の LP の取り合い・FJ / Local-MIP・カットなど) の数が使うコアの数 (スレッド数) に届いている間は休み、前の区切りの
 //!   壁時計の秒だけ待って見直す。決め打ちの値は置かず、空きの有無だけで決める。木の段は `e` の役の入れ替えのまま。
+//!   空きは Linux の `/proc` で数える。Linux 以外 (macOS・Windows) や `/proc` が読めないときは数えられないので「空きあり」とし、
+//!   `ef` と同じ動きになる (cfg で分けず、読めなければそう扱う)。
+//! - `q` (葉の LP を補助のスレッドで解く形、analysis/lcgleafq_20261207): 連続列の残る葉で LP を解かずに待ち行列へ出し、答え待ち
+//!   ([`Leaf::Pending`]、番号は出した順) を返して先へ進む。探索役は決定を全部打ち消す仮の節を足し ([`Engine::set_leaf_queue`])、
+//!   その間に学んだ節は番号を付けて外に出さない。
+//!   - 補助: 木のスレッドがノードの区切りで、LCG の効率 (LCG の成果 / (LCG の秒 + 補助が LCG の LP に使った秒)) が木の効率以上の間、
+//!     待ち行列の LP を 1 つ取って解く ([`Shared::try_help`])。補助の LP は問題の行だけの写し (スレッドごと、守りの見積りに入れる)。
+//!   - 受け取りは区切りで: LCG の 1 区切り (`solve_under` の 1 回) の後、残りの LP は LCG のスレッドが自分で解き、解いている途中の LP を
+//!     待って、その区切りで出した番号までの答えを全部そろえて番号の順に入れる (どの答えがどの区切りで入るかは、誰が解いたかによらない)。
+//!     実行不能・打ち切り以上なら証明の行から短い節 (整数列の葉の境界のうち、外しても証明の行が破れたままのものを落とす) を作り、
+//!     探索役と木に入れる。実行可能なら解として渡す (打ち切りが締まり、その葉を除く仮の節が正しくなる)。
+//!     答えが全部そろえば仮の節は本物になり、待っていた節を木へ出す。答えの出ない LP があれば以後は外に出さず閉じない。
+//!   - 区切りの長さ: 答え待ちの数が補助のスレッドの数 (スレッド数 − 1 = 並べて解ける数) に届いたら、その区切りを止めて受け取る
+//!     (区切りの終わりまで受け取らないと、強い節・解が届かないまま弱い仮の節で先へ進み、葉が膨らんだ。neos17 で 666 → 16 万葉)。
+//!   - 閉じても、答えがそろうまでは閉じたと知らせない (そろえるのは同じ区切りの後なので、閉じた区切りの後に必ずそろう)。
+//!   - 補助の LP の温め (前に解いた基底) はスレッドごとなので、証明の行の中身は誰が解いたかで変わりうる。
 //!
 //! 受け渡し:
 //! - 向きは今の既定と同じ: LCG の学んだ節・見つけた解・閉じたことを木へ (0 番のスレッドが取り込む。長さ 1 の節は大域の境界になり、
@@ -28,21 +44,21 @@ use super::conflict_pool::Lit;
 use super::domain::{Domain, FEASTOL};
 use super::lcg::{Engine, Host, Leaf, Params};
 use super::lp::{LpStatus, SolveLimits};
-use super::lp_api::MipLp;
 use super::logic::LogicView;
 use super::problem::MipProblem;
+use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::Instant;
 
+/// 値 (既定 `efi`。`0`・`off` で切 = 前の形の取り分の LCG)
 fn val() -> &'static str {
-    static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-    V.get_or_init(|| env_str!("ENOMOTO_MIP_LCGTHREAD").unwrap_or("").to_string())
+    env_def!("ENOMOTO_MIP_LCGTHREAD", "efi").unwrap_or("")
 }
 
-/// 試作を使うか (`ENOMOTO_MIP_LCGTHREAD` が空・`0`・`off` 以外)
+/// 使うか (既定で使う。`ENOMOTO_MIP_LCGTHREAD` が `0`・`off` なら切)
 pub(crate) fn on() -> bool {
-    !matches!(val(), "" | "0" | "off")
+    !val().is_empty()
 }
 
 /// 値に文字 `c` があるか
@@ -113,7 +129,50 @@ pub(crate) struct Shared {
     /// 確かめられない葉, 葉の LP の数, 葉の LP の秒 (µs), 木が取り込んだ節, 木が取り込んだ解, 使った手間 (ticks),
     /// 葉の証明の行 (`f`), 証明の行なしで閉じた葉 (`f`)]
     /// 15: 根の段で空きのコアを待って休んだ秒 (µs、`i`)、16: 休んだ回数 (`i`)
-    pub stats: [AtomicU64; 17],
+    /// `q`: 17 待ち行列に出した葉の LP、18 補助が解いた数、19 補助の秒 (µs)、20 LCG のスレッドが区切りで自分で解いた数、
+    /// 21 その秒 (µs)、22 待ち行列の長さの最大、23 出してから受け取るまでの遅れの和 (µs)、24 その最大 (µs)、25 証明から作った節の数、
+    /// 26 その長さの和、27 答えの出なかった LP、28 区切りで補助の途中の LP を待った秒 (µs)、29 解の答え
+    pub stats: [AtomicU64; 30],
+    /// `q`: 葉の LP の待ち行列と答え
+    q: LeafQ,
+    /// `q`: 補助が解くための問題 (LCG のスレッドと同じもの)
+    prob: std::sync::OnceLock<Arc<MipProblem>>,
+}
+
+/// `q`: 葉の LP の仕事 (番号, 葉の列の境界, 出したときの打ち切り値, 出した時刻)
+struct Job {
+    t: u64,
+    lo: Vec<f64>,
+    up: Vec<f64>,
+    limit: f64,
+    at: Instant,
+}
+
+/// `q`: 葉の LP の答え
+enum Ans {
+    /// 実行可能な解
+    Feas(Vec<f64>),
+    /// 実行不能・打ち切り以上 (証明の行から作った節があれば添える)
+    Inf(Option<Vec<Lit>>),
+    /// 答えが出なかった
+    Unk,
+}
+
+/// `q`: 木のスレッドの補助の LP (問題の行だけの写し) と、その写しのメモリの守りの札
+pub(crate) struct Helper {
+    lp: Option<crate::simplex::mip_lp::TwoStageLp>,
+    _tok: Option<crate::memguard::Token>,
+}
+
+#[derive(Default)]
+struct LeafQ {
+    jobs: Mutex<VecDeque<Job>>,
+    /// (番号, 答え, 出した時刻)
+    done: Mutex<Vec<(u64, Ans, Instant)>>,
+    /// 補助が解いている途中の数 (`jobs` の錠の下で増やし、`done` に入れてから減らす)
+    inflight: AtomicU64,
+    cv: Condvar,
+    cv_m: Mutex<()>,
 }
 
 #[derive(Default)]
@@ -207,7 +266,7 @@ fn report(sh: &Shared) {
     let s = |i| sh.stat(i);
     let e = sh.eff.lock().unwrap().clone();
     eprintln!(
-        "LCGTHREAD: {{\"lcg_secs\": {:.3}, \"conflicts\": {}, \"restarts\": {}, \"rounds\": {}, \"learned\": {}, \"solutions\": {}, \"closed_at\": {}, \"unknown_leaves\": {}, \"leaf_lps\": {}, \"leaf_lp_secs\": {:.3}, \"tree_clauses\": {}, \"tree_sols\": {}, \"ticks\": {}, \"leaf_proofs\": {}, \"leaf_closed_noproof\": {}, \"p_lcg\": {:.4e}, \"p_tree\": {:.4e}, \"t_lcg\": {:.3}, \"t_tree\": {:.3}, \"to_tree\": {}, \"to_lcg\": {}, \"root_wait_secs\": {:.3}, \"root_waits\": {}}}",
+        "LCGTHREAD: {{\"lcg_secs\": {:.3}, \"conflicts\": {}, \"restarts\": {}, \"rounds\": {}, \"learned\": {}, \"solutions\": {}, \"closed_at\": {}, \"unknown_leaves\": {}, \"leaf_lps\": {}, \"leaf_lp_secs\": {:.3}, \"tree_clauses\": {}, \"tree_sols\": {}, \"ticks\": {}, \"leaf_proofs\": {}, \"leaf_closed_noproof\": {}, \"p_lcg\": {:.4e}, \"p_tree\": {:.4e}, \"t_lcg\": {:.3}, \"t_tree\": {:.3}, \"to_tree\": {}, \"to_lcg\": {}, \"root_wait_secs\": {:.3}, \"root_waits\": {}, \"q_jobs\": {}, \"q_helped\": {}, \"q_help_secs\": {:.3}, \"q_self\": {}, \"q_self_secs\": {:.3}, \"q_maxlen\": {}, \"q_delay_avg\": {:.4}, \"q_delay_max\": {:.4}, \"q_nogoods\": {}, \"q_nogood_len_avg\": {:.2}, \"q_unknown\": {}, \"q_wait_secs\": {:.3}, \"q_sols\": {}}}",
         s(0) as f64 * 1e-6,
         s(1),
         s(2),
@@ -230,7 +289,20 @@ fn report(sh: &Shared) {
         e.flips[0],
         e.flips[1],
         s(15) as f64 * 1e-6,
-        s(16)
+        s(16),
+        s(17),
+        s(18),
+        s(19) as f64 * 1e-6,
+        s(20),
+        s(21) as f64 * 1e-6,
+        s(22),
+        if s(17) > 0 { s(23) as f64 * 1e-6 / s(17) as f64 } else { 0.0 },
+        s(24) as f64 * 1e-6,
+        s(25),
+        if s(25) > 0 { s(26) as f64 / s(25) as f64 } else { 0.0 },
+        s(27),
+        s(28) as f64 * 1e-6,
+        s(29)
     );
 }
 
@@ -258,10 +330,118 @@ struct H<'a> {
     best: f64,
     deadline: Option<Instant>,
     x0: Vec<f64>,
+    /// `q`: 葉の LP を待ち行列に出す。出した番号の最大
+    queue: bool,
+    next_t: u64,
+    /// `q`: 前の受け取りでそろえた番号と、受け取りを待たずに出してよい数 (補助のスレッドの数 = 並べて解ける数)。
+    /// 答え待ちがこの数に届いたら、その区切りを止める合図 `rstop` を立てる (答えの強い節・解が LCG に届かないまま先へ進みすぎないように)
+    synced: u64,
+    window: u64,
+    rstop: &'a AtomicBool,
+}
+
+/// 葉の LP の結果 (証明の行は (係数, 右辺, 数値の誤差の見積もり))。前処理の LCG の葉 ([`super::prelcg`] の `q`) も使う
+pub(crate) enum LeafLp {
+    Feas(Vec<f64>),
+    Inf(Option<(Vec<(usize, f64)>, f64, f64)>),
+    Unk,
+}
+
+/// 葉 (整数列を `lo` に固めた境界 `lo`・`up`) の連続列を LP で解く。`x0` は連続列の初めの値 (LP を解かない問題で使う)。
+/// `fp` (`f` の形) なら連続列も葉の境界にし、実行不能・打ち切り以上なら証明の行を作る。`lp_slot` が空なら問題の全部の行で LP を作る
+/// (呼び手が先に入れておけば、その LP (行を絞ったもの・基底を置いたもの) を使う。行は問題の行の部分でよい)
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn solve_leaf(lp_slot: &mut Option<crate::simplex::mip_lp::TwoStageLp>, p: &MipProblem, lo: &[f64], up: &[f64], x0: &[f64], limit: f64, deadline: Option<Instant>, lp_stats: Option<&Shared>, fp: bool) -> LeafLp {
+    let mut x: Vec<f64> = (0..p.n).map(|j| if p.is_int[j] { lo[j] } else { x0.get(j).copied().unwrap_or(lo[j]).clamp(lo[j], up[j]) }).collect();
+    if !p.is_int.iter().all(|&b| b) {
+        let lp = lp_slot.get_or_insert_with(|| crate::simplex::mip_lp::TwoStageLp::new(&p.col_lo, &p.col_up, &p.cost, &p.rows, &p.row_lo, &p.row_up));
+        // `f`: 連続列も葉の定義域の範囲にする (証明の行が葉の境界で破れるように。試作 `LCGF` と同じ)。`f` なしは元の境界
+        // (今の既定の `resolve_continuous` と同じ)
+        for j in 0..p.n {
+            let (l, u) = if p.is_int[j] {
+                (lo[j], lo[j])
+            } else if fp {
+                (lo[j], up[j])
+            } else {
+                (p.col_lo[j], p.col_up[j])
+            };
+            lp.set_col_bounds(j, l, u);
+        }
+        let t = Instant::now();
+        let st = lp.solve(&SolveLimits { deadline, ..Default::default() });
+        if let Some(sh) = lp_stats {
+            sh.stats[8].fetch_add(1, Ordering::Relaxed);
+            sh.stats[9].fetch_add(t.elapsed().as_micros() as u64, Ordering::Relaxed);
+        }
+        match st {
+            LpStatus::Optimal => {
+                let y = lp.col_values();
+                for j in 0..p.n {
+                    if !p.is_int[j] {
+                        x[j] = y[j];
+                    }
+                }
+                if fp && p.objective(&x) - p.offset >= limit {
+                    return LeafLp::Inf(proof_row(lp, p, &lp.row_duals(), true, limit, lo, up));
+                }
+            }
+            LpStatus::Infeasible if fp => {
+                let r = lp.farkas_ray().and_then(|y| {
+                    let neg: Vec<f64> = y.iter().map(|v| -v).collect();
+                    proof_row(lp, p, &y, false, limit, lo, up).or_else(|| proof_row(lp, p, &neg, false, limit, lo, up))
+                });
+                return LeafLp::Inf(r);
+            }
+            _ => {}
+        }
+    }
+    if p.is_feasible(&x, FEASTOL) {
+        LeafLp::Feas(x)
+    } else {
+        LeafLp::Unk
+    }
+}
+
+/// `q`: 証明の行 `Σ a x <= rhs` (葉の境界 `lo`・`up` で破れている) から節 (成り立たない文字の組) を作る。
+/// 連続列は問題の境界で最小活動量に入れ (無限なら作らない)、整数列は葉の境界の文字 (a > 0 なら x >= lo、a < 0 なら x <= up) から始め、
+/// 外しても (その列を問題の境界に戻しても) 最小活動量が右辺を誤差の見積もりを越えて超えたままのものを、外す幅の小さい順に落とす
+fn proof_nogood(p: &MipProblem, coefs: &[(usize, f64)], rhs: f64, tol: f64, lo: &[f64], up: &[f64]) -> Option<Vec<Lit>> {
+    let mut minact = 0.0f64;
+    let mut cand: Vec<(f64, Lit)> = Vec::new();
+    for &(j, a) in coefs {
+        let (b, g) = if a > 0.0 { (lo[j], p.col_lo[j]) } else { (up[j], p.col_up[j]) };
+        if p.is_int[j] {
+            minact += a * b;
+            let gain = a * b - a * g;
+            if gain > 0.0 {
+                cand.push((gain, (j, a < 0.0, b)));
+            }
+        } else {
+            minact += a * g;
+        }
+    }
+    let mut slack = minact - rhs - tol;
+    if !(slack > 0.0 && slack.is_finite()) {
+        return None;
+    }
+    cand.sort_by(|x, y| x.0.total_cmp(&y.0).then(x.1 .0.cmp(&y.1 .0)));
+    let mut c: Vec<Lit> = Vec::new();
+    for (gain, l) in cand {
+        if gain < slack {
+            slack -= gain;
+        } else {
+            c.push(l);
+        }
+    }
+    (!c.is_empty()).then_some(c)
 }
 
 impl Host for H<'_> {
     fn limit(&self) -> f64 {
+        // `q`: 全体の止める合図を区切りの合図にも写す (区切りの探索は区切りの合図だけを見る)
+        if self.queue && self.sh.stop.load(Ordering::Relaxed) {
+            self.rstop.store(true, Ordering::Relaxed);
+        }
         self.sh.limit().min(self.best)
     }
     fn on_solution(&mut self, x: &[f64]) {
@@ -278,57 +458,30 @@ impl Host for H<'_> {
     }
     fn leaf(&mut self, d: &Domain) -> Leaf {
         let p = self.p;
-        let mut x: Vec<f64> = (0..p.n).map(|j| if p.is_int[j] { d.lo[j] } else { self.x0.get(j).copied().unwrap_or(d.lo[j]).clamp(d.lo[j], d.up[j]) }).collect();
-        if !p.is_int.iter().all(|&b| b) {
-            let limit = self.limit();
-            let lp = self.lp.get_or_insert_with(|| crate::simplex::mip_lp::TwoStageLp::new(&p.col_lo, &p.col_up, &p.cost, &p.rows, &p.row_lo, &p.row_up));
-            // `f`: 連続列も葉の定義域の範囲にする (証明の行が葉の境界で破れるように。試作 `LCGF` と同じ)。`f` なしは元の境界
-            // (今の既定の `resolve_continuous` と同じ)
-            let fp = has('f');
-            for j in 0..p.n {
-                let (lo, up) = if p.is_int[j] {
-                    (d.lo[j], d.lo[j])
-                } else if fp {
-                    (d.lo[j], d.up[j])
-                } else {
-                    (p.col_lo[j], p.col_up[j])
-                };
-                lp.set_col_bounds(j, lo, up);
+        // `q`: 連続列の残る葉は待ち行列に出して先へ進む
+        if self.queue && !p.is_int.iter().all(|&b| b) {
+            self.next_t += 1;
+            let job = Job { t: self.next_t, lo: d.lo.clone(), up: d.up.clone(), limit: self.limit(), at: Instant::now() };
+            let mut g = self.sh.q.jobs.lock().unwrap();
+            g.push_back(job);
+            self.sh.stats[17].fetch_add(1, Ordering::Relaxed);
+            self.sh.stats[22].fetch_max(g.len() as u64, Ordering::Relaxed);
+            if self.next_t - self.synced >= self.window {
+                self.rstop.store(true, Ordering::Relaxed);
             }
-            let t = Instant::now();
-            let st = lp.solve(&SolveLimits { deadline: self.deadline, ..Default::default() });
-            self.sh.stats[8].fetch_add(1, Ordering::Relaxed);
-            self.sh.stats[9].fetch_add(t.elapsed().as_micros() as u64, Ordering::Relaxed);
-            match st {
-                LpStatus::Optimal => {
-                    let y = lp.col_values();
-                    for j in 0..p.n {
-                        if !p.is_int[j] {
-                            x[j] = y[j];
-                        }
-                    }
-                    if fp && p.objective(&x) - p.offset >= limit {
-                        let r = proof_row(lp, p, &lp.row_duals(), true, limit, d);
-                        self.sh.stats[if r.is_some() { 13 } else { 14 }].fetch_add(1, Ordering::Relaxed);
-                        return Leaf::Infeasible(r);
-                    }
-                }
-                LpStatus::Infeasible if fp => {
-                    let r = lp.farkas_ray().and_then(|y| {
-                        let neg: Vec<f64> = y.iter().map(|v| -v).collect();
-                        proof_row(lp, p, &y, false, limit, d).or_else(|| proof_row(lp, p, &neg, false, limit, d))
-                    });
-                    self.sh.stats[if r.is_some() { 13 } else { 14 }].fetch_add(1, Ordering::Relaxed);
-                    return Leaf::Infeasible(r);
-                }
-                _ => {}
-            }
+            return Leaf::Pending(self.next_t);
         }
-        if p.is_feasible(&x, FEASTOL) {
-            Leaf::Feasible(x)
-        } else {
-            self.sh.stats[7].fetch_add(1, Ordering::Relaxed);
-            Leaf::Unknown
+        let limit = self.limit();
+        match solve_leaf(&mut self.lp, p, &d.lo, &d.up, &self.x0, limit, self.deadline, Some(self.sh), has('f')) {
+            LeafLp::Feas(x) => Leaf::Feasible(x),
+            LeafLp::Inf(r) => {
+                self.sh.stats[if r.is_some() { 13 } else { 14 }].fetch_add(1, Ordering::Relaxed);
+                Leaf::Infeasible(r.map(|(c, rhs, _)| (c, rhs)))
+            }
+            LeafLp::Unk => {
+                self.sh.stats[7].fetch_add(1, Ordering::Relaxed);
+                Leaf::Unknown
+            }
         }
     }
 }
@@ -336,7 +489,7 @@ impl Host for H<'_> {
 /// LP の行の重み `y` から証明の行 `coefs x <= rhs` を作る (試作 `LCGF` の `lcg_proof_row` と同じ作り。LP は問題の行だけなので、
 /// 大域の境界の代わりに問題の列の境界を使う)。`obj` なら双対証明 (`c - y A`、右辺 `limit - Σ y b`)、そうでなければ Farkas (`-y A`、右辺 `-Σ y b`)。
 /// 固定された列と極小の係数は境界で右辺に移す。定義域 `d` で最小活動量が右辺を (数値誤差の見積もりを越えて) 超えていれば返す
-fn proof_row(lp: &crate::simplex::mip_lp::TwoStageLp, p: &MipProblem, y: &[f64], obj: bool, limit: f64, d: &Domain) -> Option<(Vec<(usize, f64)>, f64)> {
+fn proof_row(lp: &crate::simplex::mip_lp::TwoStageLp, p: &MipProblem, y: &[f64], obj: bool, limit: f64, lo: &[f64], up: &[f64]) -> Option<(Vec<(usize, f64)>, f64, f64)> {
     let nr = lp.num_rows();
     let m = y.iter().take(nr).fold(0.0f64, |m, v| m.max(v.abs()));
     if !(m > 0.0 && m.is_finite()) {
@@ -381,16 +534,16 @@ fn proof_row(lp: &crate::simplex::mip_lp::TwoStageLp, p: &MipProblem, y: &[f64],
             }
             continue;
         }
-        let b = if dj > 0.0 { d.lo[j] } else { d.up[j] };
+        let b = if dj > 0.0 { lo[j] } else { up[j] };
         if b.is_finite() {
             num_err += dj.abs() * (1.0 + b.abs());
         }
         coefs.push((j, dj));
     }
     let rhs = if obj { limit - konst } else { -konst };
-    let minact: f64 = coefs.iter().map(|&(j, a)| if a > 0.0 { a * d.lo[j] } else { a * d.up[j] }).sum();
+    let minact: f64 = coefs.iter().map(|&(j, a)| if a > 0.0 { a * lo[j] } else { a * up[j] }).sum();
     let tol = num_err * tunable!("ENOMOTO_T_MIP_PROOF_NUM_TOL", 1e-9, f64);
-    (minact.is_finite() && rhs.is_finite() && minact > rhs + tol).then_some((coefs, rhs))
+    (minact.is_finite() && rhs.is_finite() && minact > rhs + tol).then_some((coefs, rhs, tol))
 }
 
 /// 専用のスレッドを起こす。`eng` は始めの探索役 (根の定義域から作ったもの、または外から渡すもの)。`start` は求解の始め (閉じた時刻・
@@ -414,6 +567,12 @@ pub(crate) fn spawn(
     };
     let sh = Arc::new(Shared::new(limit, ticks0));
     let sh2 = sh.clone();
+    // `q`: 葉の LP を待ち行列に出す (連続列のある問題だけ)
+    let leafq = has('q') && !p.is_int.iter().all(|&b| b);
+    if leafq {
+        let _ = sh.prob.set(p.clone());
+        eng.set_leaf_queue(true);
+    }
     let stage2 = has('e');
     // `i`: 根の段 (木のスレッドを起こす前) は空きのコアがあるときだけ回る
     let root_idle = stage2 && has('i');
@@ -423,7 +582,9 @@ pub(crate) fn spawn(
             let p = &*p;
             let sh = &*sh2;
             let obj: Vec<(usize, f64)> = (0..p.n).filter(|&j| p.cost[j] != 0.0).map(|j| (j, p.cost[j])).collect();
-            let mut h = H { p, sh, lp: None, best: f64::INFINITY, deadline, x0: Vec::new() };
+            let rstop = AtomicBool::new(false);
+            let window = (cores.saturating_sub(1)).max(1) as u64;
+            let mut h = H { p, sh, lp: None, best: f64::INFINITY, deadline, x0: Vec::new(), queue: leafq, next_t: 0, synced: 0, window, rstop: &rstop };
             let mut seen = 0u64;
             // 1 区切りの手間: 前の区切りの間に 0 番のスレッドが使った手間 (最初は起こすまでの手間)。0 番のスレッドが取り込んでいなければ前のまま
             let mut budget = ticks0.max(f64::MIN_POSITIVE);
@@ -453,13 +614,16 @@ pub(crate) fn spawn(
                         h.x0 = g.1.clone();
                     }
                 }
+                if leafq {
+                    rstop.store(sh.stop.load(Ordering::Relaxed), Ordering::Relaxed);
+                }
                 let t = Instant::now();
                 let k0 = crate::ticks::total();
                 let tt0 = sh.tree_ticks();
                 let (_, out) = eng.solve_under(
                     p,
                     logic.as_mut(),
-                    &Params { budget_ticks: budget, deadline, max_len, obj: &obj, phase: Vec::new(), stop: Some(&sh.stop), max_restarts: 1 },
+                    &Params { budget_ticks: budget, deadline, max_len, obj: &obj, phase: Vec::new(), stop: Some(if leafq { &rstop } else { &sh.stop }), max_restarts: 1 },
                     &mut h,
                     &[],
                 );
@@ -481,6 +645,23 @@ pub(crate) fn spawn(
                     g.clauses.extend(out.learned);
                     g.clauses.extend(out.learned_img);
                 }
+                // `q`: 区切りの受け取り。この区切りまでに出した番号の答えを全部そろえて入れる
+                let mut q_failed = false;
+                if leafq && eng.pending_open() {
+                    let upto = eng.issued();
+                    let (ok, extra) = leafq_sync(sh, p, &mut h, &mut eng, upto, max_len, deadline);
+                    q_failed = !ok;
+                    if !extra.is_empty() {
+                        sh.out.lock().unwrap().clauses.extend(extra);
+                    }
+                    if sh.stop.load(Ordering::Relaxed) || deadline.is_some_and(|d| Instant::now() >= d) {
+                        break;
+                    }
+                }
+                // `q`: 閉じたが答えの出ない LP に頼りうる: 閉じたと知らせず、LCG を止める
+                if q_failed && out.end == super::lcg::End::Closed {
+                    break;
+                }
                 if out.end == super::lcg::End::Closed {
                     st[6].store(start.elapsed().as_millis().max(1) as u64, Ordering::Relaxed);
                     sh.closed.store(true, Ordering::Release);
@@ -500,6 +681,62 @@ pub(crate) fn spawn(
         })
         .expect("LCG のスレッドを起こせない");
     Some(Handle { sh, th: Some(th), _mg: mg })
+}
+
+/// `q`: LCG のスレッドの区切りの受け取り。残りの仕事を自分で解き、補助が解いている途中の仕事を待ってから、番号 `upto` までの答えを
+/// 番号の順に入れる: 解は打ち切りを締め ([`Host::on_solution`])、証明から作った節は探索役に足す。答えが全部出れば仮の節を本物にし
+/// ([`Engine::resolve`])、待っていた節と証明の節を返す (木へ出す)。答えの出ない LP があれば `false` (証明の節だけ返す)
+fn leafq_sync(sh: &Shared, p: &MipProblem, h: &mut H, eng: &mut Engine, upto: u64, max_len: usize, deadline: Option<Instant>) -> (bool, Vec<Vec<Lit>>) {
+    // 残りを自分で解く (自分の葉の LP を使う)
+    while sh.solve_one(&mut h.lp, deadline, 20, 21) {}
+    // 補助の途中の仕事を待つ
+    let tw = Instant::now();
+    {
+        let mut g = sh.q.cv_m.lock().unwrap();
+        while sh.q.inflight.load(Ordering::Acquire) > 0 && !sh.stop.load(Ordering::Relaxed) && deadline.is_none_or(|d| Instant::now() < d) {
+            g = sh.q.cv.wait_timeout(g, std::time::Duration::from_millis(1)).unwrap().0;
+        }
+    }
+    sh.stats[28].fetch_add(tw.elapsed().as_micros() as u64, Ordering::Relaxed);
+    let mut got: Vec<(u64, Ans, Instant)> = {
+        let mut g = sh.q.done.lock().unwrap();
+        let (now, later): (Vec<_>, Vec<_>) = std::mem::take(&mut *g).into_iter().partition(|(k, _, _)| *k <= upto);
+        *g = later;
+        now
+    };
+    got.sort_by_key(|(k, _, _)| *k);
+    let all = got.len() as u64 == upto - eng.confirmed();
+    let mut ok = all;
+    let mut nogoods: Vec<Vec<Lit>> = Vec::new();
+    let now = Instant::now();
+    for (_, a, at) in got {
+        let dl = now.duration_since(at).as_micros() as u64;
+        sh.stats[23].fetch_add(dl, Ordering::Relaxed);
+        sh.stats[24].fetch_max(dl, Ordering::Relaxed);
+        match a {
+            Ans::Feas(x) => {
+                sh.stats[29].fetch_add(1, Ordering::Relaxed);
+                h.on_solution(&x);
+            }
+            Ans::Inf(Some(c)) => {
+                sh.stats[25].fetch_add(1, Ordering::Relaxed);
+                sh.stats[26].fetch_add(c.len() as u64, Ordering::Relaxed);
+                nogoods.push(c);
+            }
+            Ans::Inf(None) => {}
+            Ans::Unk => {
+                sh.stats[27].fetch_add(1, Ordering::Relaxed);
+                ok = false;
+            }
+        }
+    }
+    h.synced = upto;
+    let mut give = eng.resolve(upto, ok);
+    if !nogoods.is_empty() {
+        eng.add_learned(p, &nogoods);
+        give.extend(nogoods.into_iter().filter(|c| c.len() <= max_len));
+    }
+    (ok, give)
 }
 
 /// このスレッドの番号 (`/proc/thread-self` の指す先の最後)。読めなければ `None`
@@ -535,6 +772,66 @@ fn idle_core(me: Option<&str>, cores: usize) -> bool {
 }
 
 impl Shared {
+    /// `q`: 待ち行列の仕事を 1 つ解いて答えに入れる (補助の秒を `stat_secs`・`stat_n` に数える)。仕事がなければ `false`
+    fn solve_one(&self, lp: &mut Option<crate::simplex::mip_lp::TwoStageLp>, deadline: Option<Instant>, stat_n: usize, stat_secs: usize) -> bool {
+        let Some(p) = self.prob.get() else {
+            return false;
+        };
+        let job = {
+            let mut g = self.q.jobs.lock().unwrap();
+            let j = g.pop_front();
+            if j.is_some() {
+                self.q.inflight.fetch_add(1, Ordering::AcqRel);
+            }
+            j
+        };
+        let Some(job) = job else {
+            return false;
+        };
+        let t = Instant::now();
+        let ans = match solve_leaf(lp, p, &job.lo, &job.up, &[], job.limit, deadline, None, has('f')) {
+            LeafLp::Feas(x) => Ans::Feas(x),
+            LeafLp::Inf(r) => Ans::Inf(r.and_then(|(c, rhs, tol)| proof_nogood(p, &c, rhs, tol, &job.lo, &job.up))),
+            LeafLp::Unk => Ans::Unk,
+        };
+        let secs = t.elapsed().as_secs_f64();
+        self.stats[stat_n].fetch_add(1, Ordering::Relaxed);
+        self.stats[stat_secs].fetch_add((secs * 1e6) as u64, Ordering::Relaxed);
+        // 補助の秒は LCG の秒に足す (LCG の効率 = LCG の成果 / (LCG の秒 + 補助の秒))
+        self.eff.lock().unwrap().t_lcg += secs;
+        self.q.done.lock().unwrap().push((job.t, ans, job.at));
+        {
+            let _g = self.q.cv_m.lock().unwrap();
+            self.q.inflight.fetch_sub(1, Ordering::AcqRel);
+            self.q.cv.notify_all();
+        }
+        true
+    }
+
+    /// `q` (木の側、ノードの区切りで): 待ち行列に葉の LP があり、LCG の効率が木の効率以上 (木が良いと言えない) なら 1 つ解く
+    /// (`check_eff` が偽なら効率は比べない: ノードを待っているスレッド)。
+    /// `lp` はこのスレッドの補助の LP (なければ作る。写しのメモリを守りの見積りで取れなければ解かない)
+    pub(crate) fn try_help(&self, h: &mut Option<Helper>, deadline: Option<Instant>, check_eff: bool) -> bool {
+        if self.closed.load(Ordering::Relaxed) || self.q.jobs.lock().unwrap().is_empty() || (check_eff && self.eff.lock().unwrap().tree_better()) {
+            return false;
+        }
+        let Some(p) = self.prob.get() else {
+            return false;
+        };
+        if h.is_none() {
+            let tok = if crate::memguard::on() {
+                match crate::memguard::acquire(crate::memguard::Kind::Worker, crate::memguard::est_lp(p.m, p.n, p.nnz)) {
+                    Some(t) => Some(t),
+                    None => return false,
+                }
+            } else {
+                None
+            };
+            *h = Some(Helper { lp: None, _tok: tok });
+        }
+        self.solve_one(&mut h.as_mut().unwrap().lp, deadline, 18, 19)
+    }
+
     /// 段 2 の試し直しの目安にする暫定解の値 (打ち切り値で代える。暫定解が変われば打ち切り値も変わる)
     fn limit_z(&self) -> Option<f64> {
         let v = self.limit();
