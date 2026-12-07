@@ -15,11 +15,15 @@
 //!   5. 補いを戻して元の列の行 `Σ a x <= b` にする。整数の列の係数は整数。連続列がなければ係数の最大公約数で割って右辺を切り下げる。
 //! - 溜め ([`LinPool`]): 上限は LCG の節の溜めと同じ本数。埋まったら節の溜めの `reduce_rank` と同じ順位
 //!   ((使われた数 + 1) / LBD) の悪い半分を捨てる。
+//! - 段 2 (値に `c` を含む、[`analyze_in`]): LCG の衝突を、節の解析と並べて線形の制約のままでも解析する (RoundingSat・Exact の
+//!   cutting planes 型。理由の行を弱めて倍率を掛けて足し、足した後は c-MIR で丸める。余裕が負でなくなれば節に戻す)。1 回の衝突で
+//!   節と線形の制約の両方を作り、線形の制約を溜めに入れるかは成果 (使われた数 / 手間) で決める ([`LinPool::offer`])。
+//!   観察用に `a` (成果によらず入れる)、`n` (足した後の c-MIR をしない) を足せる。
 //! - 診断 `ENOMOTO_MIP_LINLEARN_CHECK` (デバッグ解 `ENOMOTO_MIP_DEBUG_SOL` があるとき): 学んだ行を、元の証明の行を満たすデバッグ解が
 //!   破らないか確かめ、破れば表示して数える。
 
 use super::conflict_pool::Lit;
-use super::domain::Domain;
+use super::domain::{cut_reason_id, ConflictSrc, ConflictStart, Domain, OBJ_REASON};
 use super::problem::MipProblem;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -93,6 +97,20 @@ enum Side {
 /// 行 `Σ coefs x <= rhs` (大域的に正しい) を c-MIR で強める。`lo`・`up` は今の境界 (破れを測る点を決める)。
 /// 返すのは (学んだ行の係数, 右辺, 破れの幅 (係数の最大で割ったもの))。今の境界で破れたままの `δ` がなければ None
 pub(crate) fn strengthen(p: &MipProblem, coefs: &[(usize, f64)], rhs: f64, lo: &[f64], up: &[f64]) -> Option<(Vec<(usize, f64)>, f64, f64)> {
+    mir(p, coefs, rhs, &|j| (p.col_lo[j], p.col_up[j]), &|j| (lo[j], up[j]), None)
+}
+
+/// [`strengthen`] の本体。`gb` は列の大域の境界 (補いに使う。正しい境界なら何でもよい)、`cur` は今の境界 (破れを測る点を決める)。
+/// `fixed` が `Some(col)` なら (段 2 の理由の行の丸め)、`δ` を列 `col` の (σ を掛けて切り下げた) 係数の絶対値に決め、破れは求めない
+/// (列 `col` は係数の向きの側の境界で補う: 係数が正なら下の補い)
+pub(crate) fn mir(
+    p: &MipProblem,
+    coefs: &[(usize, f64)],
+    rhs: f64,
+    gb: &dyn Fn(usize) -> (f64, f64),
+    cur: &dyn Fn(usize) -> (f64, f64),
+    fixed: Option<usize>,
+) -> Option<(Vec<(usize, f64)>, f64, f64)> {
     if !rhs.is_finite() {
         return None;
     }
@@ -119,15 +137,16 @@ pub(crate) fn strengthen(p: &MipProblem, coefs: &[(usize, f64)], rhs: f64, lo: &
         if a == 0.0 {
             continue;
         }
-        let (gl, gu) = (p.col_lo[j], p.col_up[j]);
-        let xs = if a > 0.0 { lo[j] } else { up[j] };
+        let (gl, gu) = gb(j);
+        let (cl, cu) = cur(j);
+        let xs = if a > 0.0 { cl } else { cu };
         if !xs.is_finite() {
             return None;
         }
         let sa = sigma * a;
         if p.is_int[j] {
             let (gl, gu) = (gl.ceil(), gu.floor());
-            let use_lo = if gl.is_finite() && gu.is_finite() { xs - gl <= gu - xs } else { gl.is_finite() };
+            let use_lo = if fixed == Some(j) { a > 0.0 } else if gl.is_finite() && gu.is_finite() { xs - gl <= gu - xs } else { gl.is_finite() };
             let (bnd, c) = if use_lo { (gl, sa) } else { (gu, -sa) };
             if !bnd.is_finite() || bnd.abs() > 1e15 {
                 return None;
@@ -184,6 +203,15 @@ pub(crate) fn strengthen(p: &MipProblem, coefs: &[(usize, f64)], rhs: f64, lo: &
     deltas.dedup();
     let hmax = conts.iter().fold(0.0f64, |m, t| m.max(-t.1));
     let mut best: Option<(f64, i128)> = None;
+    if let Some(col) = fixed {
+        // 理由の行の丸め: δ は列 `col` の係数 (破れは求めない)
+        let c = ints.iter().find(|t| t.0 == col)?.2;
+        if c <= 0 {
+            return None;
+        }
+        best = Some((0.0, c));
+        deltas.clear();
+    }
     for &dl in &deltas {
         let q = fdiv(b, dl);
         let r = b - q * dl;
@@ -213,7 +241,7 @@ pub(crate) fn strengthen(p: &MipProblem, coefs: &[(usize, f64)], rhs: f64, lo: &
         }
     }
     let (vn, dl) = best?;
-    // 選んだ δ で作り、補いを戻す
+    // 選んだ δ で作り、補いを戻す (`fixed` で割り切れるとき (r = 0) は w = δ で、行は切り下げたまま)
     let q = fdiv(b, dl);
     let r = b - q * dl;
     let w = dl - r;
@@ -313,22 +341,36 @@ pub(crate) struct LinPool {
     ///        伝播で調べた行の延べ数, 調べたうち何もしなかった (締めなし・無限の項が 2 つ以上),
     ///        そのうち無限の項が 2 つ以上]
     pub st: [u64; 13],
+    /// 段 2 の数え ([`s2`] の番号)
+    pub s2: [u64; s2::N],
+    /// 時間 (マイクロ秒): [線形の解析, 線形の行の伝播, 節の溜めの伝播, 節の解析] (段 2 の成果の比べに使う)
+    pub us: [u64; 4],
+    ws: Work,
 }
 
 impl Default for LinPool {
     fn default() -> Self {
-        LinPool { rows: Vec::new(), cols: Vec::new(), cap: 0, keys: Default::default(), clock: 0, all: false, fresh: Vec::new(), st: [0; 13] }
+        LinPool { rows: Vec::new(), cols: Vec::new(), cap: 0, keys: Default::default(), clock: 0, all: false, fresh: Vec::new(), st: [0; 13], s2: [0; s2::N], us: [0; 4], ws: Work::default() }
     }
 }
 
 impl Drop for LinPool {
     fn drop(&mut self) {
-        if self.st[0] > 0 {
+        if self.st[0] > 0 || self.s2[s2::CALLS] > 0 {
             let s = &self.st;
             eprintln!(
                 "LINLEARN: tried {} (obj {}) learned {} fallback {} start {} conflicts {} tightened {} used_rows {} removed {} dup {} live {} checks {} idle {} (skip {})",
                 s[0], s[9], s[1], s[2], s[3], s[4], s[5], s[6], s[7], s[8], self.rows.len(), s[10], s[11], s[12]
             );
+            if self.s2[s2::CALLS] > 0 {
+                let t = &self.s2;
+                eprintln!(
+                    "LINLEARN2: calls {} out {} no_start {} plain {} rounded {} cmir {} fail_slack {} uip {} assert {} noassert {} len {} root {} kept {} nostep {} drop {} out_len {} clause_len {} shorter {} added {} declined {} clause_like {} card {} general {} us_lin {} us_linprop {} us_clprop {} us_clanal {}",
+                    t[s2::CALLS], t[s2::OUT], t[s2::NO_START], t[s2::PLAIN], t[s2::ROUNDED], t[s2::CMIR], t[s2::FAIL_SLACK], t[s2::STOP_UIP], t[s2::STOP_ASSERT],
+                    t[s2::STOP_NOASSERT], t[s2::STOP_LEN], t[s2::STOP_ROOT], t[s2::KEPT], t[s2::NO_STEP], t[s2::DROP], t[s2::OUT_LEN], t[s2::CLAUSE_LEN], t[s2::SHORTER],
+                    t[s2::ADDED], t[s2::DECLINED], t[s2::CLAUSE_LIKE], t[s2::CARD], t[s2::GENERAL], self.us[0], self.us[1], self.us[2], self.us[3]
+                );
+            }
             if check_on() {
                 eprintln!("LINLEARN_CHECK: checked {} bad {}", CHECK_STATS[0].load(Ordering::Relaxed), CHECK_STATS[1].load(Ordering::Relaxed));
             }
@@ -499,6 +541,625 @@ impl LinPool {
         }
         self.all = true;
         self.fresh.clear();
+    }
+
+    /// 段 2: 衝突を線形の制約のまま解析する ([`analyze_in`])。学べたら (係数, 右辺, LBD)。`obj` は目的の行と打ち切り
+    /// (診断でデバッグ解が打ち切りより良いときだけ確かめる)
+    pub(crate) fn analyze(
+        &mut self,
+        p: &MipProblem,
+        d: &Domain,
+        start: &ConflictStart,
+        look: &dyn Fn(i32) -> Option<(Vec<(usize, f64)>, f64)>,
+        max_len: usize,
+        obj: (&[(usize, f64)], f64),
+    ) -> Option<(Vec<(usize, f64)>, f64, u32)> {
+        let t0 = std::time::Instant::now();
+        self.s2[s2::CALLS] += 1;
+        let mut ws = std::mem::take(&mut self.ws);
+        let r = analyze_in(&mut ws, &mut self.s2, p, d, start, look, max_len, obj);
+        self.ws = ws;
+        self.us[0] += t0.elapsed().as_micros() as u64;
+        r
+    }
+
+    /// 段 2: 1 回の衝突で作った線形の制約を溜めに入れるかを成果で決めて、入れる。成果は「使われた数 / 手間」:
+    /// 線形の行は伝播で何かした (締めたか矛盾) 調べの数 / (線形の解析と伝播の時間)、節は節の溜めの矛盾と締めの数 / (節の解析と伝播の時間)。
+    /// 線形の側が節の側以上なら入れる (どちらも数えがなければ入れる)。節は後戻りの段を決めるので、いつも溜めに入れる
+    pub(crate) fn offer(&mut self, p: &MipProblem, coefs: Vec<(usize, f64)>, rhs: f64, lbd: u32, clause_len: usize, clause_prod: u64) -> bool {
+        self.s2[s2::OUT_LEN] += coefs.len() as u64;
+        self.s2[s2::CLAUSE_LEN] += clause_len as u64;
+        if coefs.len() < clause_len {
+            self.s2[s2::SHORTER] += 1;
+        }
+        let prod_l = self.st[10].saturating_sub(self.st[11]) as f64;
+        let us_l = (self.us[0] + self.us[1]) as f64;
+        let us_c = (self.us[2] + self.us[3]) as f64;
+        // 観察用 `a` を含む値: 成果によらず入れる
+        let take = always_add() || (prod_l + 1.0) / (us_l + 1.0) >= (clause_prod as f64 + 1.0) / (us_c + 1.0);
+        if take {
+            let before = self.st[1];
+            self.add(p, coefs, rhs, lbd);
+            if self.st[1] > before {
+                self.s2[s2::ADDED] += 1;
+            }
+        } else {
+            self.s2[s2::DECLINED] += 1;
+        }
+        take
+    }
+}
+
+/// 段 2 (値に `c` を含む): LCG の衝突解析を線形の制約のまま行う (cutting planes 型、RoundingSat・Exact の形)
+pub(crate) fn conf_on() -> bool {
+    on() && env_str!("ENOMOTO_MIP_LINLEARN").is_some_and(|v| v.contains('c'))
+}
+
+/// 段 2 の数えの番号 ([`LinPool::s2`])
+pub(crate) mod s2 {
+    /// 解析を試した
+    pub const CALLS: usize = 0;
+    /// 始めの制約が線形にできない (一般の整数の文字の節・列の矛盾) か、破れていない
+    pub const NO_START: usize = 1;
+    /// そのまま足して進んだ段
+    pub const PLAIN: usize = 2;
+    /// 理由の行を MIR で丸めて足して進んだ段
+    pub const ROUNDED: usize = 3;
+    /// 足すと余裕が負でなくなり、節に戻した
+    pub const FAIL_SLACK: usize = 4;
+    /// 段の変更が 1 つになって止めた (1-UIP)
+    pub const STOP_UIP: usize = 5;
+    /// 締めを起こす形になって止めた (変更は 2 つ以上)
+    pub const STOP_ASSERT: usize = 6;
+    /// 遡れる変更がなくなり、締めを起こす形にならないので節に戻した
+    pub const STOP_NOASSERT: usize = 7;
+    /// 長さが節の上限を超えて節に戻した
+    pub const STOP_LEN: usize = 8;
+    /// 大域の境界 (と決定の前の変更) だけで破れて止めた
+    pub const STOP_ROOT: usize = 9;
+    /// 遡れない理由 (一般の整数の節・含意・木の表など) の変更を残した
+    pub const KEPT: usize = 10;
+    /// 足した後に c-MIR で丸めた
+    pub const CMIR: usize = 11;
+    /// 学べた (締めを起こす形、今の境界で破れている)
+    pub const OUT: usize = 12;
+    /// 学べたものの長さの和と、同じ衝突の節の長さの和
+    pub const OUT_LEN: usize = 13;
+    pub const CLAUSE_LEN: usize = 14;
+    /// 節より短かった
+    pub const SHORTER: usize = 15;
+    /// 成果で溜めに入れた・入れなかった
+    pub const ADDED: usize = 16;
+    pub const DECLINED: usize = 17;
+    /// 1 段も進まなかった (始めの制約のまま)
+    pub const NO_STEP: usize = 18;
+    /// 長さ・破れの確かめで最後に捨てた
+    pub const DROP: usize = 19;
+    /// 学べたもののうち 0-1 の列だけで、係数の絶対値が同じで節と同じ強さ (k 個の文字のうち k − 1 個まで) のもの、
+    /// 同じ係数で節より強い (個数の制約) もの、係数が違うもの (残りは 0-1 以外の列を含む)
+    pub const CLAUSE_LIKE: usize = 20;
+    pub const CARD: usize = 21;
+    pub const GENERAL: usize = 22;
+    pub const N: usize = 23;
+}
+
+/// 観察用 (値に `a` を含む): 段 2 の線形の制約を成果によらず溜めに入れる
+fn always_add() -> bool {
+    env_str!("ENOMOTO_MIP_LINLEARN").is_some_and(|v| v.contains('a'))
+}
+
+/// 観察用 (値に `n` を含む): 段 2 で足した後の c-MIR の丸めをしない (理由の行の丸めは、余裕が負でなくなるときだけ)
+fn no_cmir() -> bool {
+    env_str!("ENOMOTO_MIP_LINLEARN").is_some_and(|v| v.contains('n'))
+}
+
+const NONE: usize = usize::MAX;
+
+/// 段 2 の作業領域 (解析ごとに使い回す)
+#[derive(Default)]
+pub(crate) struct Work {
+    last_lo: Vec<usize>,
+    last_up: Vec<usize>,
+    prev: Vec<usize>,
+    glo: Vec<f64>,
+    gup: Vec<f64>,
+    v: Vec<f64>,
+    on: Vec<bool>,
+    nz: Vec<usize>,
+    /// 消さずに残した変更 (決定・遡れない理由): (列, 上限か) → 位置。位置を遡っても、この境界は残る
+    kept: std::collections::HashMap<(usize, bool), usize>,
+    dec: Vec<usize>,
+}
+
+impl Work {
+    fn latest_before(&self, j: usize, upper: bool, before: usize) -> Option<usize> {
+        let mut k = if upper { self.last_up[j] } else { self.last_lo[j] };
+        while k != NONE && k >= before {
+            k = self.prev[k];
+        }
+        (k != NONE).then_some(k)
+    }
+
+    fn change_at(&self, j: usize, upper: bool, pos: usize) -> Option<usize> {
+        match self.kept.get(&(j, upper)) {
+            Some(&k) => Some(k),
+            None => self.latest_before(j, upper, pos),
+        }
+    }
+
+    /// 位置 `pos` より前の変更 (と残した変更) を入れた下限 (大域の境界で締める)
+    fn lo_at(&self, d: &Domain, j: usize, pos: usize) -> f64 {
+        match self.change_at(j, false, pos) {
+            Some(k) => d.trail_entry(k).2.max(self.glo[j]),
+            None => self.glo[j],
+        }
+    }
+
+    fn up_at(&self, d: &Domain, j: usize, pos: usize) -> f64 {
+        match self.change_at(j, true, pos) {
+            Some(k) => d.trail_entry(k).2.min(self.gup[j]),
+            None => self.gup[j],
+        }
+    }
+
+    /// 係数 `a` の列 `j` の最小活動量を大域の境界より上げている (位置 `pos` の時点の) 変更 (位置, 残した変更か)
+    fn rel_change(&self, d: &Domain, j: usize, a: f64, pos: usize) -> Option<(usize, bool)> {
+        let upper = a < 0.0;
+        let kept = self.kept.get(&(j, upper)).copied();
+        let k = kept.or_else(|| self.latest_before(j, upper, pos))?;
+        let v = d.trail_entry(k).2;
+        let tighter = if upper { v < self.gup[j] } else { v > self.glo[j] };
+        tighter.then_some((k, kept.is_some()))
+    }
+
+    /// `Σ terms x <= b` の、位置 `pos` の時点の境界での余裕 `b - 最小活動量` (無限なら +inf)
+    fn slack(&self, d: &Domain, terms: impl Iterator<Item = (usize, f64)>, b: f64, pos: usize) -> f64 {
+        let mut act = 0.0;
+        for (j, a) in terms {
+            if a == 0.0 {
+                continue;
+            }
+            let v = if a > 0.0 { self.lo_at(d, j, pos) } else { self.up_at(d, j, pos) };
+            if !v.is_finite() {
+                return f64::INFINITY;
+            }
+            act += a * v;
+        }
+        b - act
+    }
+
+    fn acc_slack(&self, d: &Domain, b: f64, pos: usize) -> f64 {
+        self.slack(d, self.nz.iter().map(|&j| (j, self.v[j])), b, pos)
+    }
+
+    fn add(&mut self, j: usize, a: f64) {
+        if !self.on[j] {
+            self.on[j] = true;
+            self.nz.push(j);
+        }
+        self.v[j] += a;
+    }
+
+    fn compact(&mut self) {
+        let (v, on) = (&self.v, &mut self.on);
+        self.nz.retain(|&j| {
+            if v[j] == 0.0 {
+                on[j] = false;
+                false
+            } else {
+                true
+            }
+        });
+    }
+
+    fn clear_acc(&mut self) {
+        for &j in &self.nz {
+            self.v[j] = 0.0;
+            self.on[j] = false;
+        }
+        self.nz.clear();
+    }
+
+    /// 列 `j` の大きさの上限 (係数の丸め誤差を値の誤差に直す)
+    fn mag(&self, j: usize) -> f64 {
+        self.glo[j].abs().max(self.gup[j].abs())
+    }
+
+    /// 締めを起こす形か: 段 (位置 `lstart` から) を外した境界で、その段の変更のある列のどれかの境界を締める
+    /// (または段を外しても破れている)
+    fn asserting(&self, d: &Domain, b: f64, lstart: usize, rel: &[(usize, bool)]) -> bool {
+        let sl = self.acc_slack(d, b, lstart);
+        if !sl.is_finite() {
+            return false;
+        }
+        let tol = 1e-6 * (1.0 + b.abs());
+        if sl < -tol {
+            return true;
+        }
+        rel.iter().filter(|&&(k, _)| k >= lstart).any(|&(k, _)| {
+            let j = d.trail_entry(k).0;
+            let w = self.up_at(d, j, lstart) - self.lo_at(d, j, lstart);
+            !w.is_finite() || self.v[j].abs() * w > sl + tol
+        })
+    }
+}
+
+fn binary(p: &MipProblem, j: usize) -> bool {
+    p.is_int[j] && p.col_lo[j] >= 0.0 && p.col_up[j] <= 1.0
+}
+
+/// 変更 (列 `col`、上限か `upper`、理由 `reason`) の理由の行 `Σ r x <= e` (変更を起こす向き)。遡れなければ None。
+/// 節 (同時には成り立たない文字の組、係数 +1 は下限の文字、−1 は上限の文字) は、0-1 の列だけなら Σ (文字) <= 文字の数 − 1 の線形の形にする
+fn reason_row(p: &MipProblem, look: &dyn Fn(i32) -> Option<(Vec<(usize, f64)>, f64)>, col: usize, upper: bool, reason: i32) -> Option<(Vec<(usize, f64)>, f64)> {
+    let (rv, e) = if reason >= 0 {
+        let r = reason as usize;
+        let row = p.rows.get(r)?;
+        let rp = row.iter().find(|&&(j, _)| j == col)?.1;
+        let sign = if upper == (rp > 0.0) { 1.0 } else { -1.0 };
+        let e = if sign > 0.0 { p.row_up[r] } else { -p.row_lo[r] };
+        (row.iter().map(|&(j, a)| (j, sign * a)).collect::<Vec<_>>(), e)
+    } else if reason == OBJ_REASON || cut_reason_id(reason).is_some() {
+        let (c, rhs) = look(reason)?;
+        if rhs.is_nan() {
+            if !c.iter().all(|&(j, _)| binary(p, j)) {
+                return None;
+            }
+            let nl = c.iter().filter(|&&(_, a)| a > 0.0).count() as f64;
+            (c, nl - 1.0)
+        } else {
+            (c, rhs)
+        }
+    } else {
+        return None;
+    };
+    if !e.is_finite() {
+        return None;
+    }
+    let a = rv.iter().find(|&&(j, _)| j == col)?.1;
+    ((a > 0.0) == upper).then_some((rv, e))
+}
+
+/// 段 2 の解析 (RoundingSat・Exact の cutting planes 型の衝突解析を、境界の変更の記録の上で行う):
+/// 1. 衝突の制約 `C: Σ c x <= b` (今の境界で余裕が負) から始める。節の矛盾は 0-1 の列なら線形の形にする。
+/// 2. `C` の最小活動量を大域の境界より上げている変更のうち、最も深い段で最も新しいもの (列 `x_p`) を、その理由の行 `R` で消す:
+///    `R` を弱め (その時点で大域の境界のままの列を、その境界で外す)、`λ = -c_p / r_p > 0` を掛けて足す。余裕が負のままなら採る。
+///    負でなくなれば、弱めた `R` を `δ = |r_p|` の MIR で丸めて (列 `p` の係数が 1 の段に近づく) 足し直す。それでも負でなければ節に戻す。
+/// 3. 足した後は、c-MIR ([`mir`]、段 1 と同じ δ の選び方) で丸める (破れたままの δ があれば)。
+/// 4. 最も深い段の変更が 1 つ、またはその段を外した境界で締めを起こす形になったら止める。遡れない理由の変更は残す。
+/// 使う境界は大域の境界 (根の境界と大域の締め) と問題の行・学んだ節・表の行・目的の行 (打ち切り) だけなので、学んだ制約は
+/// 打ち切りより良い解について正しい (節と同じ)。足し算の丸め誤差は右辺に足す (列の大きさの上限 × 係数 × 機械イプシロン)
+#[allow(clippy::too_many_arguments)]
+fn analyze_in(
+    ws: &mut Work,
+    s2: &mut [u64; s2::N],
+    p: &MipProblem,
+    d: &Domain,
+    start: &ConflictStart,
+    look: &dyn Fn(i32) -> Option<(Vec<(usize, f64)>, f64)>,
+    max_len: usize,
+    obj: (&[(usize, f64)], f64),
+) -> Option<(Vec<(usize, f64)>, f64, u32)> {
+    let n = p.n;
+    let end = d.stack_len();
+    if ws.last_lo.len() < n {
+        ws.last_lo.resize(n, NONE);
+        ws.last_up.resize(n, NONE);
+        ws.v.resize(n, 0.0);
+        ws.on.resize(n, false);
+    }
+    ws.prev.clear();
+    ws.prev.resize(end, NONE);
+    ws.dec.clear();
+    ws.kept.clear();
+    for k in 0..end {
+        let (j, upper, _, reason) = d.trail_entry(k);
+        if j >= n {
+            continue;
+        }
+        if reason == -1 {
+            ws.dec.push(k);
+        }
+        let l = if upper { &mut ws.last_up[j] } else { &mut ws.last_lo[j] };
+        ws.prev[k] = *l;
+        *l = k;
+    }
+    d.root_bounds_into(&mut ws.glo, &mut ws.gup);
+    for j in 0..n {
+        ws.glo[j] = ws.glo[j].max(d.global_lo[j]);
+        ws.gup[j] = ws.gup[j].min(d.global_up[j]);
+    }
+    let res = run2(ws, s2, p, d, start, look, max_len, end, obj);
+    for k in 0..end {
+        let (j, upper, _, _) = d.trail_entry(k);
+        if j < n {
+            if upper {
+                ws.last_up[j] = NONE;
+            } else {
+                ws.last_lo[j] = NONE;
+            }
+        }
+    }
+    ws.clear_acc();
+    res
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run2(
+    ws: &mut Work,
+    s2: &mut [u64; s2::N],
+    p: &MipProblem,
+    d: &Domain,
+    start: &ConflictStart,
+    look: &dyn Fn(i32) -> Option<(Vec<(usize, f64)>, f64)>,
+    max_len: usize,
+    end: usize,
+    obj: (&[(usize, f64)], f64),
+) -> Option<(Vec<(usize, f64)>, f64, u32)> {
+    let tol = |b: f64| 1e-6 * (1.0 + b.abs());
+    let eps = f64::EPSILON;
+    let mut b = match *start {
+        ConflictStart::Src(ConflictSrc::Row(i, true)) => {
+            for &(j, a) in &p.rows[i] {
+                ws.add(j, a);
+            }
+            p.row_up[i]
+        }
+        ConflictStart::Src(ConflictSrc::Row(i, false)) => {
+            for &(j, a) in &p.rows[i] {
+                ws.add(j, -a);
+            }
+            -p.row_lo[i]
+        }
+        ConflictStart::Src(ConflictSrc::Col(_)) => f64::NAN,
+        ConflictStart::Proof(c, r) => {
+            for &(j, a) in c {
+                ws.add(j, a);
+            }
+            r
+        }
+        ConflictStart::Lits(lits) => {
+            let mut nl = 0.0;
+            let mut ok = true;
+            for &(j, up, v) in lits {
+                if !binary(p, j) || (up && v >= 1.0) || (!up && v <= 0.0) {
+                    ok = false;
+                    break;
+                }
+                if up {
+                    ws.add(j, -1.0);
+                } else {
+                    ws.add(j, 1.0);
+                    nl += 1.0;
+                }
+            }
+            if ok { nl - 1.0 } else { f64::NAN }
+        }
+    };
+    ws.compact();
+    if !b.is_finite() || ws.nz.is_empty() || !(ws.acc_slack(d, b, end) < -tol(b)) {
+        s2[s2::NO_START] += 1;
+        return None;
+    }
+    let mut pos = end;
+    let mut steps = 0usize;
+    let mut rel: Vec<(usize, bool)> = Vec::new();
+    let mut saved: Vec<(usize, f64)> = Vec::new();
+    loop {
+        rel.clear();
+        for &j in &ws.nz {
+            let a = ws.v[j];
+            if a != 0.0 {
+                if let Some(k) = ws.rel_change(d, j, a, pos) {
+                    rel.push(k);
+                }
+            }
+        }
+        let Some(&(kmax, _)) = rel.iter().max() else {
+            s2[s2::STOP_ROOT] += 1;
+            break;
+        };
+        let lev = ws.dec.partition_point(|&x| x <= kmax);
+        if lev == 0 {
+            s2[s2::STOP_ROOT] += 1;
+            break;
+        }
+        let lstart = ws.dec[lev - 1];
+        let cnt = rel.iter().filter(|&&(k, _)| k >= lstart).count();
+        if cnt <= 1 {
+            s2[s2::STOP_UIP] += 1;
+            break;
+        }
+        if ws.asserting(d, b, lstart, &rel) {
+            s2[s2::STOP_ASSERT] += 1;
+            break;
+        }
+        let Some(&(kstar, _)) = rel.iter().filter(|&&(k, kept)| !kept && k >= lstart).max() else {
+            s2[s2::STOP_NOASSERT] += 1;
+            return None;
+        };
+        if ws.nz.len() > max_len {
+            s2[s2::STOP_LEN] += 1;
+            return None;
+        }
+        let (col, upper, _, reason) = d.trail_entry(kstar);
+        let Some((rv, e0)) = reason_row(p, look, col, upper, reason) else {
+            ws.kept.insert((col, upper), kstar);
+            s2[s2::KEPT] += 1;
+            continue;
+        };
+        // 弱める: 位置 kstar の時点で大域の境界のままの列 (列 col のほか) を、その境界で外す (最小活動量は変わらない)
+        let mut e = e0;
+        let mut eabs = e0.abs();
+        let mut rw: Vec<(usize, f64)> = Vec::with_capacity(rv.len());
+        for &(j, a) in &rv {
+            if a == 0.0 {
+                continue;
+            }
+            if j != col {
+                let g = if a > 0.0 { ws.glo[j] } else { ws.gup[j] };
+                let c = if a > 0.0 { ws.lo_at(d, j, kstar) } else { ws.up_at(d, j, kstar) };
+                if g.is_finite() && c == g {
+                    e -= a * g;
+                    eabs += (a * g).abs();
+                    continue;
+                }
+            }
+            rw.push((j, a));
+        }
+        e += sum_err(eabs, rv.len());
+        let cp = ws.v[col];
+        let mut ok = false;
+        for attempt in 0..2 {
+            let (r2, e2) = if attempt == 0 {
+                (rw.clone(), e)
+            } else {
+                if !p.is_int[col] {
+                    break;
+                }
+                let wsr = &*ws;
+                let gb = |j: usize| (wsr.glo[j], wsr.gup[j]);
+                let cur = |j: usize| (wsr.lo_at(d, j, kstar), wsr.up_at(d, j, kstar));
+                match mir(p, &rw, e, &gb, &cur, Some(col)) {
+                    Some((c, r, _)) => (c, r),
+                    None => break,
+                }
+            };
+            let Some(rho) = r2.iter().find(|&&(j, _)| j == col).map(|&(_, a)| a) else { continue };
+            let lambda = -cp / rho;
+            if !(lambda > 0.0 && lambda.is_finite()) {
+                continue;
+            }
+            saved.clear();
+            let mut err = 0.0f64;
+            let mut fin = true;
+            for &(j, a) in &r2 {
+                saved.push((j, if ws.on[j] { ws.v[j] } else { 0.0 }));
+                let old = if ws.on[j] { ws.v[j] } else { 0.0 };
+                let t = lambda * a;
+                ws.add(j, t);
+                let m = ws.mag(j);
+                if !m.is_finite() {
+                    fin = false;
+                }
+                err += 2.0 * eps * (old.abs() + t.abs()) * m;
+            }
+            // 列 col の係数は 0 にする (残りの丸めの分も誤差に入れる)
+            let resid = ws.v[col];
+            err += resid.abs() * ws.mag(col);
+            ws.v[col] = 0.0;
+            let nb = b + lambda * e2;
+            let nb = nb + err + 2.0 * eps * (b.abs() + (lambda * e2).abs());
+            let s = if fin && nb.is_finite() { ws.acc_slack(d, nb, kstar) } else { f64::INFINITY };
+            if s < -tol(nb) {
+                b = nb;
+                ok = true;
+                s2[if attempt == 0 { s2::PLAIN } else { s2::ROUNDED }] += 1;
+                break;
+            }
+            // 戻す
+            for &(j, old) in saved.iter().rev() {
+                ws.v[j] = old;
+            }
+            ws.v[col] = cp;
+        }
+        if !ok {
+            s2[s2::FAIL_SLACK] += 1;
+            return None;
+        }
+        steps += 1;
+        pos = kstar;
+        ws.compact();
+        // c-MIR で丸める (位置 pos の時点の境界で破れたままの δ があれば)。観察用 `n` を含む値では丸めない
+        if no_cmir() {
+            continue;
+        }
+        let coefs: Vec<(usize, f64)> = ws.nz.iter().map(|&j| (j, ws.v[j])).collect();
+        let rounded = {
+            let wsr = &*ws;
+            let gb = |j: usize| (wsr.glo[j], wsr.gup[j]);
+            let cur = |j: usize| (wsr.lo_at(d, j, pos), wsr.up_at(d, j, pos));
+            mir(p, &coefs, b, &gb, &cur, None)
+        };
+        if let Some((c2, b2, _)) = rounded {
+            if ws.slack(d, c2.iter().copied(), b2, pos) < -tol(b2) {
+                ws.clear_acc();
+                for &(j, a) in &c2 {
+                    ws.add(j, a);
+                }
+                ws.compact();
+                b = b2;
+                s2[s2::CMIR] += 1;
+            }
+        }
+    }
+    if steps == 0 {
+        s2[s2::NO_STEP] += 1;
+        return None;
+    }
+    // 大域で固定の列を右辺に移す
+    let mut coefs: Vec<(usize, f64)> = Vec::with_capacity(ws.nz.len());
+    let mut rhs = b;
+    let mut rabs = b.abs();
+    for &j in &ws.nz {
+        let a = ws.v[j];
+        if a == 0.0 {
+            continue;
+        }
+        if ws.glo[j] == ws.gup[j] && ws.glo[j].is_finite() {
+            rhs -= a * ws.glo[j];
+            rabs += (a * ws.glo[j]).abs();
+        } else {
+            coefs.push((j, a));
+        }
+    }
+    let rhs = rhs + sum_err(rabs, ws.nz.len());
+    if coefs.is_empty() || coefs.len() > max_len || !rhs.is_finite() || !(ws.slack(d, coefs.iter().copied(), rhs, end) < -tol(rhs)) {
+        s2[s2::DROP] += 1;
+        return None;
+    }
+    // LBD: 最小活動量を上げている変更の段の種類の数
+    let mut lv: Vec<usize> = coefs.iter().filter_map(|&(j, a)| ws.rel_change(d, j, a, end)).map(|(k, _)| ws.dec.partition_point(|&x| x <= k)).filter(|&l| l > 0).collect();
+    lv.sort_unstable();
+    lv.dedup();
+    let lbd = lv.len().max(1) as u32;
+    s2[s2::OUT] += 1;
+    if coefs.iter().all(|&(j, _)| binary(p, j)) {
+        let m = coefs.iter().fold(0.0f64, |m, &(_, a)| m.max(a.abs()));
+        if coefs.iter().all(|&(_, a)| a.abs() == m) {
+            // 文字 (係数が正なら x、負なら 1 − x) の和 <= (rhs + 負の係数の数 m) / m
+            let nneg = coefs.iter().filter(|&&(_, a)| a < 0.0).count() as f64;
+            let deg = ((rhs + nneg * m) / m + 1e-9).floor();
+            s2[if deg >= coefs.len() as f64 - 1.0 { s2::CLAUSE_LIKE } else { s2::CARD }] += 1;
+        } else {
+            s2[s2::GENERAL] += 1;
+        }
+    }
+    if check_on() {
+        check2(ws, p, &coefs, rhs, obj);
+    }
+    Some((coefs, rhs, lbd))
+}
+
+/// 段 2 の診断: デバッグ解が打ち切りより良く、学んだ行の列が大域の境界の中 (整数性も) なら、学んだ行を破らないはず
+fn check2(ws: &Work, p: &MipProblem, coefs: &[(usize, f64)], rhs: f64, obj: (&[(usize, f64)], f64)) {
+    let g = CHECK_SOL.lock().unwrap();
+    let Some(x) = g.as_ref() else { return };
+    if x.len() != p.n {
+        return;
+    }
+    let ov: f64 = obj.0.iter().map(|&(j, c)| c * x[j]).sum();
+    if !(ov <= obj.1 - 1e-6 * (1.0 + obj.1.abs())) {
+        return;
+    }
+    let inside = |j: usize| x[j] >= ws.glo[j] - 1e-9 && x[j] <= ws.gup[j] + 1e-9 && (!p.is_int[j] || (x[j] - x[j].round()).abs() <= 1e-9);
+    if !(0..p.n).all(inside) {
+        return;
+    }
+    let act: f64 = coefs.iter().map(|&(j, a)| a * x[j]).sum();
+    CHECK_STATS[0].fetch_add(1, Ordering::Relaxed);
+    if act > rhs + 1e-6 * (1.0 + rhs.abs()) {
+        CHECK_STATS[1].fetch_add(1, Ordering::Relaxed);
+        eprintln!("LINLEARN_CHECK: conflict-learned row cuts off the debug solution: {act:.10e} > {rhs:.10e}, len {}", coefs.len());
     }
 }
 

@@ -1,7 +1,7 @@
 """群 1 の試作 (ENOMOTO_MIP_VUBAGG・ENOMOTO_MIP_ORBPP) の誤答の確かめ: 形を狙った乱数の小さな MIP を HiGHS と突き合わせる。
 python fuzz_g1.py 種類 問題数 [開始seed]。種類 v = VUB の行と被覆の行 (VUBAGG が組を作る形)、c = 彩色・パッキング (パッキングのオービトープ)。
 環境変数は呼ぶ側で付ける (例: ENOMOTO_MIP_VUBAGG=1)。解の実行可能性 (行・境界・整数性) も確かめる。"""
-import random, sys, time, highspy
+import os, random, sys, time, highspy
 from enomoto_solver import Model
 inf = float("inf")
 
@@ -71,7 +71,7 @@ def ours(lp):
         else:
             if l > -inf: M.add_constraint(e >= l)
             if u < inf: M.add_constraint(e <= u)
-    s = M.solve(mip_rel_gap=1e-9)
+    s = M.solve(mip_rel_gap=1e-9, threads=int(os.environ.get("ENOMOTO_MIP_THREADS", "0") or 0) or None)
     return s.status, s.objective, [x.value for x in xs] if s.status == "optimal" else None
 
 def feasible(lp, x):

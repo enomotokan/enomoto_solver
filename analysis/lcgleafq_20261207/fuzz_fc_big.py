@@ -6,7 +6,7 @@
 各辺 (u, v) に連続のフロー x (容量 cap) と、固定費の 0-1 変数 y (x <= cap * y) を持たせる
 (一部の辺は固定費なし)。節点ごとに流入 - 流出 = 需要 (供給は負)。
 """
-import random, sys, time
+import os, random, sys, time
 import highspy
 from enomoto_solver import Model
 
@@ -83,7 +83,7 @@ def ours(lp):
                 M.add_constraint(e >= l)
             if u < inf:
                 M.add_constraint(e <= u)
-    s = M.solve(mip_rel_gap=1e-9, time_limit=120)
+    s = M.solve(mip_rel_gap=1e-9, time_limit=120, threads=int(os.environ.get("ENOMOTO_MIP_THREADS", "0") or 0) or None)
     return s.status, s.objective
 
 
