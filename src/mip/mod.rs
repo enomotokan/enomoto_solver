@@ -13726,8 +13726,8 @@ fn dual_bound_tightening2(rows: &[Vec<(usize, f64)>], row_lo: &[f64], row_up: &[
     for (i, r) in rows.iter().enumerate() {
         for &(j, a) in r {
             let (lo_c, up_c) = contrib(a, col_lo[j], col_up[j]);
-            if lo_c.is_finite() { mn[i] += lo_c } else { mn_inf[i] += 1 }
-            if up_c.is_finite() { mx[i] += up_c } else { mx_inf[i] += 1 }
+            if domain::act_fin(lo_c) { mn[i] += lo_c } else { mn_inf[i] += 1 }
+            if domain::act_fin(up_c) { mx[i] += up_c } else { mx_inf[i] += 1 }
         }
     }
     let mut count = 0;
@@ -13758,7 +13758,7 @@ fn dual_bound_tightening2(rows: &[Vec<(usize, f64)>], row_lo: &[f64], row_up: &[
                     let (act, inf) = if side > 0.0 { (mx[i], mx_inf[i]) } else { (-mn[i], mn_inf[i]) };
                     let ax = side * a;
                     let own = if ax > 0.0 { ax * col_up[j] } else { ax * col_lo[j] };
-                    let own_inf = !own.is_finite();
+                    let own_inf = !domain::act_fin(own);
                     if inf - own_inf as u32 > 0 {
                         ok = false;
                         break 'rows;
@@ -13778,10 +13778,10 @@ fn dual_bound_tightening2(rows: &[Vec<(usize, f64)>], row_lo: &[f64], row_up: &[
                 for &(i, a) in &cols[j] {
                     let (l0, u0) = contrib(a, ol, ou);
                     let (l1, u1) = contrib(a, col_lo[j], col_up[j]);
-                    if l0.is_finite() { mn[i] -= l0 } else { mn_inf[i] -= 1 }
-                    if u0.is_finite() { mx[i] -= u0 } else { mx_inf[i] -= 1 }
-                    if l1.is_finite() { mn[i] += l1 } else { mn_inf[i] += 1 }
-                    if u1.is_finite() { mx[i] += u1 } else { mx_inf[i] += 1 }
+                    if domain::act_fin(l0) { mn[i] -= l0 } else { mn_inf[i] -= 1 }
+                    if domain::act_fin(u0) { mx[i] -= u0 } else { mx_inf[i] -= 1 }
+                    if domain::act_fin(l1) { mn[i] += l1 } else { mn_inf[i] += 1 }
+                    if domain::act_fin(u1) { mx[i] += u1 } else { mx_inf[i] += 1 }
                 }
                 count += 1;
             }
@@ -13798,8 +13798,8 @@ fn dual_bound_tightening(prob: &mut MipProblem) -> usize {
         for &(j, a) in r {
             let (l, u) = (prob.col_lo[j], prob.col_up[j]);
             let (lo_c, up_c) = if a > 0.0 { (a * l, a * u) } else { (a * u, a * l) };
-            if lo_c.is_finite() { mn[i] += lo_c } else { mn_inf[i] += 1 }
-            if up_c.is_finite() { mx[i] += up_c } else { mx_inf[i] += 1 }
+            if domain::act_fin(lo_c) { mn[i] += lo_c } else { mn_inf[i] += 1 }
+            if domain::act_fin(up_c) { mx[i] += up_c } else { mx_inf[i] += 1 }
         }
     }
     let mut count = 0;
@@ -13839,7 +13839,7 @@ fn dual_bound_tightening(prob: &mut MipProblem) -> usize {
                         let ax = side * a;
                         if ax > 0.0 { ax * prob.col_up[j] } else { ax * prob.col_lo[j] }
                     };
-                    let own_inf = !own.is_finite();
+                    let own_inf = !domain::act_fin(own);
                     if inf - own_inf as u32 > 0 {
                         ok = false;
                         break;
@@ -14066,8 +14066,8 @@ fn identical_col_fixings(prob: &MipProblem) -> Vec<(usize, f64)> {
         for &(j, a) in r {
             let (l, u) = (prob.col_lo[j], prob.col_up[j]);
             let (lo_c, up_c) = if a > 0.0 { (a * l, a * u) } else { (a * u, a * l) };
-            if lo_c.is_finite() { mn[i] += lo_c } else { mn_inf[i] += 1 }
-            if up_c.is_finite() { mx[i] += up_c } else { mx_inf[i] += 1 }
+            if domain::act_fin(lo_c) { mn[i] += lo_c } else { mn_inf[i] += 1 }
+            if domain::act_fin(up_c) { mx[i] += up_c } else { mx_inf[i] += 1 }
         }
     }
     let binary = |j: usize| prob.is_int[j] && prob.col_lo[j] == 0.0 && prob.col_up[j] == 1.0;
@@ -14122,7 +14122,8 @@ fn dominated_binary_fixings_b(prob: &MipProblem, clo: &[f64], cup: &[f64], pred:
     // 最適解がある: y_k を下げた分を y_j に移す) は、移す量が y_j の型に合う限り型によらない。整数の y_j が連続の y_k を支配することは
     // 使わない (HiGHS の dominatedColumns と同じ)。衝突グラフ (候補 (a)) は 0-1 列だけ。
     let gen = pregd('g');
-    let elig: Vec<bool> = (0..n).map(|j| binary[j] || (gen && clo[j] < cup[j] && clo[j].is_finite() && cup[j].is_finite())).collect();
+    // `ENOMOTO_MIP_HUGEACT` ([`domain::act_fin`]): 絶対値が 1e15 を越える境界は無限と同じに見る (9.2e17 のような巨大な有限の境界の列は調べない)
+    let elig: Vec<bool> = (0..n).map(|j| binary[j] || (gen && clo[j] < cup[j] && domain::act_fin(clo[j]) && domain::act_fin(cup[j]))).collect();
     // 文字 (j, s) が 0 (top = false) か w (top = true) のときの x の値
     let x_at = |j: usize, s: f64, top: bool| if (s > 0.0) == top { cup[j] } else { clo[j] };
     // 前処理の期限・止めの合図を見る (作る途中・各ループの列ごと)。止めたら固定なし (変化なし)。analysis/hybrid_20261202 35 節
@@ -14150,8 +14151,8 @@ fn dominated_binary_fixings_b(prob: &MipProblem, clo: &[f64], cup: &[f64], pred:
         for &(j, a) in r {
             let (l, u) = (clo[j], cup[j]);
             let (lo_c, up_c) = if a > 0.0 { (a * l, a * u) } else { (a * u, a * l) };
-            if lo_c.is_finite() { mn[i] += lo_c } else { mn_inf[i] += 1 }
-            if up_c.is_finite() { mx[i] += up_c } else { mx_inf[i] += 1 }
+            if domain::act_fin(lo_c) { mn[i] += lo_c } else { mn_inf[i] += 1 }
+            if domain::act_fin(up_c) { mx[i] += up_c } else { mx_inf[i] += 1 }
         }
     }
     // 文字 (j, s) の上限 1 が行から導けるか (s = +1: x_j <= 1、s = -1: x_j >= 0)。0-1 列の寄与は有限
