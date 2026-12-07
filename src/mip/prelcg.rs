@@ -39,7 +39,7 @@ use std::collections::HashSet;
 ///   (軌道で閉じているので、前処理の終わりの検出を崩さない)。生成元が 1 本も成り立たなくなったら、広げずに返すのもやめる
 ///   前処理の終わりの検出には、その生成元を引き継ぐ ([`front_seed`]。今の問題で確かめ直して通ったものを群の最初に入れる)
 /// - `C`: (`F` と) 前処理の一番前の検出の列の色も、前処理の終わりの検出の初めの色に引き継ぐ (比べ用。群が小さくなりうる)
-/// - `B`: LCG の手間の勘定を前処理全体と切り離す (最初の取り分 1/2、成果があれば回の長さを倍に、成果のない間も倍にして試し続けるが、
+/// - `B`: LCG の手間の勘定を前処理全体と切り離す (最初の取り分 1/2、成果が前の回以上なら回の長さを倍に (手間あたりの成果が半分を割らない間)、成果のない間も倍にして試し続けるが、
 ///   成果のない回の合計は LCG 以外の手間を越えない)。前は「1 回の長さ = 前の回から前処理が使った手間」「成果 0 の回の後は回さない」
 ///   lpprobe の最初の LP の後 (2 回目の段) は、1 回目の長さ・成果を引きずらず、その時点から後の LCG 以外の手間を元に同じ規則で
 ///   試し直す (親の方針 2026-12-07: 時間は手間あたりの成果だけで配る。連続列の割合などの指標は使わない)。各回の行の終わりに `stage 1|2`
@@ -155,6 +155,8 @@ struct State {
     /// `B`: 前の回の長さ (手間)、前の回に縮約の成果 (境界・組・同値・閉じた) があったか、成果のない回に使った手間の合計
     last_len: f64,
     last_hard: bool,
+    /// `B`: 前の回の縮約の成果 (長い衝突の分を除く)
+    last_hard_gain: f64,
     nogain_spent: f64,
     /// `B`: lpprobe の最初の LP の後の段 (2 回目) に入ったときの「LCG 以外の手間」。2 回目はこれから後の LCG 以外の手間だけを
     /// 勘定の元にし、1 回目の長さ・成果を引きずらない (LP の有無・phase・ウォームスタートで条件が変わるので改めて試す)
@@ -458,6 +460,7 @@ pub(crate) fn round(prob: &mut MipProblem, verbose: bool) -> Round {
                 last_gain: 0.0,
                 last_len: 0.0,
                 last_hard: false,
+                last_hard_gain: 0.0,
                 nogain_spent: 0.0,
                 other0: None,
                 tried: vec![false; prob.n],
@@ -884,7 +887,10 @@ pub(crate) fn round(prob: &mut MipProblem, verbose: bool) -> Round {
     s.spent += used;
     // `B`: 打ち切り値に頼る節の成果 (上の `gain` の始めの分) と境界・組・同値を縮約の成果とし、長い衝突だけの回は成果なしとする
     s.last_len = budget;
-    s.last_hard = gain - gain_long > 0.0;
+    // 倍の長さの回が前の回以上の成果を上げた (手間あたりの成果が前の回の半分を割らない) ときだけ、成果のある回として伸ばす
+    let hard = gain - gain_long;
+    s.last_hard = hard > 0.0 && hard >= s.last_hard_gain;
+    s.last_hard_gain = hard;
     if !s.last_hard {
         s.nogain_spent += used;
     }
@@ -1026,6 +1032,7 @@ pub(crate) fn after_first_lp(prob: &mut MipProblem, x: &[f64], rc: &[f64], z: f6
             s.other0 = Some((now - T0.with(|t| t.get())) - s.spent);
             s.last_len = 0.0;
             s.last_hard = false;
+            s.last_hard_gain = 0.0;
             s.nogain_spent = 0.0;
         }
         // 解が狭い許容誤差でも実行可能なときだけ使う (許容誤差 1e-6 の内でだけ実行可能な点を打ち切り値にすると、その後の前処理が
