@@ -140,6 +140,8 @@ pub(crate) struct Stats {
     pub leaf_lp_secs: f64,
     pub leaf_lp_warm: u32,
     pub leaf_lp_rows: [usize; 2],
+    /// 回ごとの [その回の手間 (ticks), 成果, 葉の LP の数, 葉の LP の秒] (`q` の記録。回を最後まで回した回だけ)
+    pub per_round: Vec<[f64; 4]>,
 }
 
 struct State {
@@ -220,9 +222,10 @@ impl Drop for Guard {
         if self.1 && env_str!("ENOMOTO_MIP_PRELCG_DIAG").is_some_and(|v| v == "1") {
             if let Some(st) = stats() {
                 eprintln!(
-                    "PRELCG: {{\"rounds\": {}, \"ticks\": {:.4e}, \"conflicts\": {}, \"learned\": [{}, {}, {}], \"leaves\": {}, \"pending\": {}, \"leaf_lps\": {}, \"leaf_proofs\": {}, \"leaf_closed_noproof\": {}, \"leaf_sols\": {}, \"leaf_unknown\": {}, \"leaf_lp_secs\": {:.4}, \"leaf_lp_warm\": {}, \"leaf_lp_rows\": [{}, {}], \"sol\": {}, \"closed_opt\": {}, \"infeasible\": {}, \"gain\": {:.4}}}",
+                    "PRELCG: {{\"rounds\": {}, \"ticks\": {:.4e}, \"conflicts\": {}, \"learned\": [{}, {}, {}], \"leaves\": {}, \"pending\": {}, \"leaf_lps\": {}, \"leaf_proofs\": {}, \"leaf_closed_noproof\": {}, \"leaf_sols\": {}, \"leaf_unknown\": {}, \"leaf_lp_secs\": {:.4}, \"leaf_lp_warm\": {}, \"leaf_lp_rows\": [{}, {}], \"sol\": {}, \"closed_opt\": {}, \"infeasible\": {}, \"gain\": {:.4}, \"per_round\": [{}]}}",
                     st.rounds, st.ticks, st.conflicts, st.learned[0], st.learned[1], st.learned[2], st.leaves[0], st.leaves[1], st.leaf_lp[0], st.leaf_lp[1], st.leaf_lp[2], st.leaf_lp[3], st.leaf_lp[4],
-                    st.leaf_lp_secs, st.leaf_lp_warm, st.leaf_lp_rows[0], st.leaf_lp_rows[1], st.sol, st.closed_opt, st.infeasible, st.gain
+                    st.leaf_lp_secs, st.leaf_lp_warm, st.leaf_lp_rows[0], st.leaf_lp_rows[1], st.sol, st.closed_opt, st.infeasible, st.gain,
+                    st.per_round.iter().map(|r| format!("[{:.4e}, {:.4}, {}, {:.4}]", r[0], r[1], r[2], r[3])).collect::<Vec<_>>().join(", ")
                 );
             }
         }
@@ -271,6 +274,8 @@ impl Host for PHost<'_> {
             // `q`: 整数を固めた LP を解く
             if let Some(slot) = self.lp.as_deref_mut() {
                 let t = std::time::Instant::now();
+                // 境界を置き直す手間 (列の数) も数える
+                crate::ticks::add(crate::ticks::PRE, self.p.n as u64);
                 let r = super::lcgthread::solve_leaf(slot, self.p, &d.lo, &d.up, &[], self.lim, None, None, true);
                 *self.lp_secs += t.elapsed().as_secs_f64();
                 self.lp_st[0] += 1;
@@ -315,7 +320,11 @@ fn leaf_lp(prob: &MipProblem, basis: Option<(usize, usize, super::lp::Basis)>, s
     if !free.iter().any(|&f| f) {
         return None;
     }
-    let full = || crate::simplex::mip_lp::TwoStageLp::new(&prob.col_lo, &prob.col_up, &prob.cost, &prob.rows, &prob.row_lo, &prob.row_up);
+    // LP を作る手間 (写す非零の数) も前処理の LCG の手間に数える (単体法の反復・LU の手間は解くときに数える)
+    let full = || {
+        crate::ticks::add(crate::ticks::PRE, (prob.nnz + prob.n + prob.m) as u64);
+        crate::simplex::mip_lp::TwoStageLp::new(&prob.col_lo, &prob.col_up, &prob.cost, &prob.rows, &prob.row_lo, &prob.row_up)
+    };
     if let Some((_, _, b)) = basis.filter(|(n, m, _)| *n == prob.n && *m == prob.m) {
         let mut lp = full();
         lp.set_basis(&b);
@@ -332,6 +341,7 @@ fn leaf_lp(prob: &MipProblem, basis: Option<(usize, usize, super::lp::Basis)>, s
     }
     st.leaf_lp_rows[0] += keep.len();
     let rows: Vec<Vec<(usize, f64)>> = keep.iter().map(|&i| prob.rows[i].clone()).collect();
+    crate::ticks::add(crate::ticks::PRE, (prob.m + prob.n + rows.iter().map(|r| r.len()).sum::<usize>()) as u64);
     let rlo: Vec<f64> = keep.iter().map(|&i| prob.row_lo[i]).collect();
     let rup: Vec<f64> = keep.iter().map(|&i| prob.row_up[i]).collect();
     Some(crate::simplex::mip_lp::TwoStageLp::new(&prob.col_lo, &prob.col_up, &prob.cost, &rows, &rlo, &rup))
@@ -578,6 +588,7 @@ pub(crate) fn round(prob: &mut MipProblem, verbose: bool) -> Round {
     let tc0 = crate::ticks::total();
     // `q`: この回の葉の LP を今の問題で作る (LP の手間はこの回の手間に入る)
     s.lp = if has('q') { leaf_lp(prob, s.first_basis.take(), &mut s.st) } else { None };
+    let lp0 = (s.st.leaf_lp[0], s.st.leaf_lp_secs);
     let mut iters = 0u32;
     // `L`: 打ち切り値に頼る長さ 1 の衝突 (前処理には使わない。FJ の範囲にだけ渡す)
     let mut obj_units: Vec<Lit> = Vec::new();
@@ -680,6 +691,10 @@ pub(crate) fn round(prob: &mut MipProblem, verbose: bool) -> Round {
         ST.with(|c| *c.borrow_mut() = Some(s));
         return Round::Infeasible;
     }
+    // 見つけた解が狭い許容誤差 (1e-9) で実行可能でなければ (`q` の葉の LP の解は連続列が 1e-6 の内でだけ実行可能なことがある)、
+    // 前処理の中では閉じない (固めた問題が後の前処理のより狭い許容誤差で実行不能になると、誤った実行不能になる。Gzru の指摘)。
+    // 閉じる近道を失うだけで、根・木が同じ答えに着く
+    let closed_opt = closed_opt && s.sol.as_ref().is_some_and(|x| prob.is_feasible(x, 1e-9));
     if closed_opt {
         // 見つけた解が最適: 列をその値に固定して前処理をかけ直す (前処理は空の問題になる。後処理で元の問題の解に戻る)
         let x = s.sol.clone().unwrap();
@@ -896,6 +911,7 @@ pub(crate) fn round(prob: &mut MipProblem, verbose: bool) -> Round {
     }
     s.st.ticks += used;
     s.last_end = crate::ticks::total();
+    s.st.per_round.push([used, gain, (s.st.leaf_lp[0] - lp0.0) as f64, s.st.leaf_lp_secs - lp0.1]);
     s.lo.clone_from(&prob.col_lo);
     s.up.clone_from(&prob.col_up);
     if verbose {

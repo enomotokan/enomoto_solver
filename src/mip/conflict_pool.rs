@@ -113,7 +113,21 @@ pub fn dng_add(k: usize, v: u64) {
     }
 }
 
+/// 衝突の鍵 ([`LitConflictPool::add`] と同じ作り: 文字を並べ替えてからハッシュ)
+pub fn clause_key(lits: &[Lit]) -> u64 {
+    let mut l: Vec<Lit> = lits.to_vec();
+    l.sort_by(|a, b| (a.0, a.1).cmp(&(b.0, b.1)).then(a.2.total_cmp(&b.2)));
+    use std::hash::{Hash, Hasher};
+    let mut hs = std::collections::hash_map::DefaultHasher::new();
+    for &(j, u, v) in &l {
+        (j, u, v.to_bits()).hash(&mut hs);
+    }
+    hs.finish()
+}
+
 pub struct LitConflictPool {
+    /// 診断 `ENOMOTO_MIP_LCGWASTE`: 枠が埋まって古い衝突を上書きした数
+    pub overwritten: u64,
     /// 衝突 (枠ごと。古いものから上書きする)。
     slots: Vec<Option<Vec<Lit>>>,
     next: usize,
@@ -226,6 +240,7 @@ fn holds(p: &MipProblem, dom: &Domain, &(j, upper, v): &Lit) -> bool {
 impl LitConflictPool {
     pub fn new(n: usize, cap: usize) -> Self {
         LitConflictPool {
+            overwritten: 0,
             slots: Vec::new(),
             next: 0,
             cap: cap.max(1),
@@ -366,6 +381,21 @@ impl LitConflictPool {
     }
 
     /// 見張り (`w`) と LBD (`b`) を環境変数によらず選んで作る (試作 `ENOMOTO_MIP_LCG2` の探索役の中の学んだ節)
+    /// 診断 `ENOMOTO_MIP_LCGWASTE`: 同じ衝突 (鍵が同じもの) が生きているか
+    pub fn contains(&self, lits: &[Lit]) -> bool {
+        !lits.is_empty() && self.keys.contains(&clause_key(lits))
+    }
+
+    /// 診断 `ENOMOTO_MIP_LCGWASTE`: 枠の数の上限
+    pub fn cap(&self) -> usize {
+        self.cap
+    }
+
+    /// 診断 `ENOMOTO_MIP_LCGWASTE`: 年齢の上限を置き直す (`u32::MAX` で年齢では消さない)
+    pub fn set_max_age(&mut self, a: u32) {
+        self.max_age = a;
+    }
+
     pub fn new_with(n: usize, cap: usize, wmode: bool, lbdmode: bool) -> Self {
         let mut s = Self::new(n, cap);
         s.wmode = wmode;
@@ -590,6 +620,7 @@ impl LitConflictPool {
             let s = self.next % self.cap;
             self.next += 1;
             if let Some(old) = self.slots[s].take() {
+                self.overwritten += 1;
                 self.live_lits -= old.len();
                 self.keys.remove(&self.slot_key[s]);
                 self.deep_remove(s, false, self.slot_key[s]);

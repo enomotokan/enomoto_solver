@@ -508,6 +508,8 @@ pub struct Engine {
     /// `q`: 外に出すのを待っている学んだ節 (頼りうる番号の最大, 節)。番号は、その節を学んだ呼び出しの終わりの `issued`
     /// (節は学んだ時点までに出した仮の節にしか頼れないので、上から押さえる)
     held: Vec<(u64, Vec<Lit>)>,
+    /// 診断 `ENOMOTO_MIP_LCGWASTE` ([`super::lcgwaste`]): 学んだ大域的に正しい節を、長さの上限で落とす前に全部ためる ([`Self::take_hist`])
+    hist: Option<Vec<Vec<Lit>>>,
 }
 
 impl Engine {
@@ -560,7 +562,13 @@ impl Engine {
             issued: 0,
             confirmed: 0,
             held: Vec::new(),
+            hist: super::lcgwaste::on().then(Vec::new),
         }
+    }
+
+    /// 診断 `ENOMOTO_MIP_LCGWASTE`: 前に取り出してから学んだ大域的に正しい節 (長さの上限で落とす前の全部)
+    pub fn take_hist(&mut self) -> Vec<Vec<Lit>> {
+        self.hist.as_mut().map(std::mem::take).unwrap_or_default()
     }
 
     /// 試作 `ENOMOTO_MIP_LCGTHREAD` の `q`: 答え待ちの葉 ([`Leaf::Pending`]) を段 2 の形で扱う。
@@ -1578,6 +1586,11 @@ impl Engine {
                 prop_pos = prop_pos.min(target);
                 let marked = sym_used.get();
                 out.sym[2] += marked as u64;
+                if global && !tainted && !marked {
+                    if let Some(h) = self.hist.as_mut() {
+                        h.push(learned.clone());
+                    }
+                }
                 if global && !tainted && !marked && learned.len() <= prm.max_len {
                     out.learned.push(learned.clone());
                 }
@@ -1987,6 +2000,9 @@ impl Engine {
                 // 木に渡す節: 約束がなければ決定の否定、葉の形なら文字を足した節。さかのぼる形 (印) では渡さない
                 let pass: Option<&Vec<Lit>> = if !sym_lex { Some(&c) } else { full.as_ref() };
                 if bounded_leaf && self.root {
+                    if let (Some(h), Some(pc)) = (self.hist.as_mut(), pass.filter(|_| !tainted)) {
+                        h.push(pc.clone());
+                    }
                     // 根から始めた探索役で、良い解がないと示せた葉: 決定の否定は大域的に正しい
                     if let Some(pc) = pass.filter(|pc| !tainted && pc.len() <= prm.max_len) {
                         out.learned.push(pc.clone());

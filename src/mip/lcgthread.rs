@@ -178,6 +178,8 @@ struct LeafQ {
 #[derive(Default)]
 struct Outbox {
     clauses: Vec<Vec<Lit>>,
+    /// 診断 `ENOMOTO_MIP_LCGWASTE`: 学んだ節の全部 (長さの上限で落とす前)
+    hist: Vec<Vec<Lit>>,
     sol: Option<(f64, Vec<f64>)>,
 }
 
@@ -219,6 +221,10 @@ impl Shared {
     }
     pub(crate) fn stat(&self, i: usize) -> u64 {
         self.stats[i].load(Ordering::Relaxed)
+    }
+    /// 診断 `ENOMOTO_MIP_LCGWASTE`: 学んだ節の全部を取り出す
+    pub(crate) fn take_hist(&self) -> Vec<Vec<Lit>> {
+        std::mem::take(&mut self.out.lock().unwrap().hist)
     }
     /// 段 2: 役が LCG か (入れ替わりのスレッドが待つべきか)
     pub(crate) fn role_lcg(&self) -> bool {
@@ -640,6 +646,12 @@ pub(crate) fn spawn(
                 st[3].fetch_add(1, Ordering::Relaxed);
                 st[4].fetch_add((out.learned.len() + out.learned_img.len()) as u64, Ordering::Relaxed);
                 st[12].fetch_add((crate::ticks::total() - k0).max(0.0) as u64, Ordering::Relaxed);
+                if super::lcgwaste::on() {
+                    let hist = eng.take_hist();
+                    if !hist.is_empty() {
+                        sh.out.lock().unwrap().hist.extend(hist);
+                    }
+                }
                 if !out.learned.is_empty() || !out.learned_img.is_empty() {
                     let mut g = sh.out.lock().unwrap();
                     g.clauses.extend(out.learned);
