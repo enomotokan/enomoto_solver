@@ -23,16 +23,19 @@ for k in R:
         PROBS.append(k[0])
 
 
+DONE = ("optimal", "infeasible")
+
+
 def tm(r):
     x = r["result"]
-    return x["time"] if x["status"] == "optimal" else 300.0
+    return x["time"] if x["status"] in DONE else 300.0
 
 
 def gm(v):
     return math.exp(sum(math.log(a) for a in v) / len(v)) if v else float("nan")
 
 
-print("時間 (秒、種1/種2、* は 300 秒で解けず)")
+print("時間 (秒、種1/種2、* は 300 秒で解けず。optimal・infeasible を解けたとする)")
 print(f"{'問題':22s} th " + " ".join(f"{a:>15s}" for a in ARMS) + "   cls/def pa/def pacls/pa")
 tot = defaultdict(lambda: defaultdict(list))
 solved = defaultdict(int)
@@ -47,7 +50,7 @@ for th in ("t1", "t4"):
                     s.append("-")
                     continue
                 t[(a, sd)] = tm(r)
-                ok = r["result"]["status"] == "optimal"
+                ok = r["result"]["status"] in DONE
                 solved[(th, a)] += ok
                 s.append(f"{tm(r):.1f}" + ("" if ok else "*"))
             cells.append("/".join(s))
@@ -97,6 +100,13 @@ for (p, th, a, sd), r in R.items():
     for (p2, th2, a2, sd2), r2 in R.items():
         if p2 == p and r2["result"]["status"] == "optimal" and abs(r2["result"]["objective"] - x["objective"]) > 1e-6 * max(1, abs(x["objective"])):
             bad.append((p, th, a, sd, x["objective"], th2, a2, sd2, r2["result"]["objective"]))
-print("誤答 (optimal どうしの目的値の食い違い):", len(bad))
+st = defaultdict(set)
+for (p, th, a, sd), r in R.items():
+    if r["result"]["status"] in DONE:
+        st[p].add(r["result"]["status"])
+for p, v in st.items():
+    if len(v) > 1:
+        bad.append((p, "optimal と infeasible の食い違い"))
+print("誤答 (optimal どうしの目的値、または optimal/infeasible の食い違い):", len(bad))
 for b in bad[:10]:
     print("  ", b)
