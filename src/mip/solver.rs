@@ -960,7 +960,7 @@ pub(super) struct Solver<'a, L: MipLp> {
     pub(super) feat: [u64; 5],
     /// 診断 `ENOMOTO_MIP_LCGPROOF` ([`lcgproof_on`]): 次に `tick` の行を出す秒と、専用の LCG のスレッドの数の最後の読み (秒, 学んだ節, 木へ渡した節)
     lcgp_next: f64,
-    lcgp_last: (f64, u64, u64),
+    lcgp_last: [u64; 40],
     /// 試作 `ENOMOTO_MIP_CONFLICT_WEIGHT_DYN`: (重みを上げたか, 窓の始まりのノード数, 窓の始まりの衝突の数, 上げたときのノード数)
     pub(super) cw_dyn_state: (bool, u64, u64, u64),
     /// 試作 `ENOMOTO_MIP_CONFLICT_WEIGHT_RAMP`: 窓ごとの「作った衝突 / ノード」の移動平均 (負なら未測定)
@@ -7967,7 +7967,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         degen_hist: (0.0, 0),
         feat: [0; 5],
         lcgp_next: 0.0,
-        lcgp_last: (0.0, 0, 0),
+        lcgp_last: [0; 40],
         cw_dyn_state: (false, 0, 0, 0),
         cw_ramp_ema: -1.0,
         cw_ramp_sig: 0.0,
@@ -19430,8 +19430,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
             // 診断 `ENOMOTO_MIP_LCGWASTE` ([`super::lcgwaste`]): 0 番のスレッドが取り出したノードを、それまでに学んだ LCG の節で刈れたかを調べる
             if self.lcgw_active() {
                 let t = self.start.elapsed().as_secs_f64();
+                let lim = self.prune_limit();
                 let w = self.lcgw.get_or_insert_with(|| Box::new(super::lcgwaste::Waste::new(self.p)));
-                w.begin(self.p, &self.dom.global_lo, &self.dom.global_up, &node.changes, node.depth as u32, t, self.lp.total_iterations(), self.pc.infeasible_leaves + self.pc.objlim_leaves, &self.lit_conflicts);
+                w.begin(self.p, &self.dom.global_lo, &self.dom.global_up, &node.changes, node.depth as u32, t, self.lp.total_iterations(), (self.pc.infeasible_leaves + self.pc.objlim_leaves, self.pc.objlim_leaves), lim, &self.lit_conflicts);
             }
             // 試作 `ENOMOTO_MIP_LCGBANK` の `u` ([`super::hybrid::lcgbank`]): このノードを取り出したときの LCG の節の使われた数
             if super::hybrid::lcgbank('u') {
@@ -29584,11 +29585,36 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// 入れた本数、LCG の秒 (専用のスレッドがあればその秒、なければ取り分の LCG の秒)、閉じた印 (`root_dead`・`infeasible`)
     fn lcgp_line(&mut self, tag: &str) {
         if let Some(h) = self.lcgt.as_ref() {
-            self.lcgp_last = (h.sh.stat(0) as f64 * 1e-6, h.sh.stat(4), h.sh.stat(10));
+            for i in 0..40 {
+                self.lcgp_last[i] = h.sh.stat(i);
+            }
         }
         let bank = self.lcgb.as_ref().map_or(0.0, |b| b.spent);
+        let l = &self.lcgp_last;
+        // 開いたノード (自分の待ち行列と共有の待ち行列。ほかのスレッドの手元のノードは見えない) の深さと、下界と刈りの上限の差
+        // (|刈りの上限| と 1 の大きい方で割る) の 10・50・90 % 点
+        let lim = self.prune_limit();
+        let (mut ds, mut gs): (Vec<usize>, Vec<f64>) = (Vec::new(), Vec::new());
+        {
+            let mut put = |depth: usize, lb: f64| {
+                ds.push(depth);
+                if lim.is_finite() {
+                    gs.push(((lim - lb) / lim.abs().max(1.0)).max(0.0));
+                }
+            };
+            self.queue.iter().for_each(|n| put(n.depth, n.lower_bound));
+            if let Some(pool) = &self.pool {
+                pool.inner.lock().unwrap().nodes.iter().for_each(|n| put(n.depth, n.lower_bound));
+            }
+        }
+        ds.sort_unstable();
+        gs.sort_by(f64::total_cmp);
+        let qd = |q: f64| ds.get(((ds.len() as f64 - 1.0) * q).round() as usize).map_or("-".to_string(), |v| v.to_string());
+        let qg = |q: f64| gs.get(((gs.len() as f64 - 1.0) * q).round() as usize).map_or("-".to_string(), |v| format!("{v:.3e}"));
         eprintln!(
-            "MIP: LCGPROOF {tag} t {:.3} z {} nodes {} prune_bound {} prune_infeas {} int_leaves {} lit_pruned {} lit_tight {} lcg_conf {} lcg_tight {} lcg_added {} bank_secs {:.3} lcgt_secs {:.3} lcgt_learned {} lcgt_to_tree {} root_dead {} infeasible {}",
+            "MIP: LCGPROOF {tag} t {:.3} z {} nodes {} prune_bound {} prune_infeas {} int_leaves {} lit_pruned {} lit_tight {} lcg_conf {} lcg_tight {} lcg_added {} bank_secs {:.3} lcgt_secs {:.3} lcgt_learned {} lcgt_to_tree {} root_dead {} infeasible {} \
+             lcgt_conf {} lcgt_dec {} lcgt_dep_sum {} lcgt_dep_n {} lcgt_dep_max {} lcgt_len_sum {} lcgt_obj_conf {} lcgt_obj_tight {} lcgt_parked {:.3} lcgt_samez_secs {:.3} lcgt_zchg {} lcgt_rounds {} lcgt_closed_ms {} lcgt_restarts {} \
+             open {} dq10 {} dq50 {} dq90 {} dmax {} gq10 {} gq50 {} gq90 {}",
             self.start.elapsed().as_secs_f64(),
             self.incumbent.as_ref().map_or("-".to_string(), |(z, _)| format!("{:.10e}", *z)),
             self.nodes,
@@ -29601,11 +29627,33 @@ impl<'a, L: MipLp> Solver<'a, L> {
             self.lit_conflicts.lcg_stats[1],
             self.lit_conflicts.lcg_stats[2],
             bank,
-            self.lcgp_last.0,
-            self.lcgp_last.1,
-            self.lcgp_last.2,
+            l[0] as f64 * 1e-6,
+            l[4],
+            l[10],
             self.dom.root_dead,
-            self.dom.infeasible
+            self.dom.infeasible,
+            l[1],
+            l[30],
+            l[31],
+            l[32],
+            l[33],
+            l[34],
+            l[35],
+            l[36],
+            l[37] as f64 * 1e-6,
+            l[38] as f64 * 1e-6,
+            l[39],
+            l[3],
+            l[6],
+            l[2],
+            ds.len(),
+            qd(0.1),
+            qd(0.5),
+            qd(0.9),
+            ds.last().map_or("-".to_string(), |v| v.to_string()),
+            qg(0.1),
+            qg(0.5),
+            qg(0.9)
         );
     }
 
@@ -38600,7 +38648,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 診断 `ENOMOTO_MIP_LCGWASTE`: まとめを出す
         if let Some(mut w) = self.lcgw.take() {
             let t = self.start.elapsed().as_secs_f64();
-            w.finish(self.p, t, self.lp.total_iterations(), self.pc.infeasible_leaves + self.pc.objlim_leaves, &self.lit_conflicts);
+            w.finish(self.p, t, self.lp.total_iterations(), (self.pc.infeasible_leaves + self.pc.objlim_leaves, self.pc.objlim_leaves), &self.lit_conflicts);
         }
         // 診断 `ENOMOTO_MIP_LCGLEAF_DIAG`: LCG の葉の LP の数え (このスレッドの分)
         if lcgleaf_diag() && !self.params.submip {

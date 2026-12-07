@@ -133,6 +133,10 @@ pub(crate) struct Shared {
     /// 21 その秒 (µs)、22 待ち行列の長さの最大、23 出してから受け取るまでの遅れの和 (µs)、24 その最大 (µs)、25 証明から作った節の数、
     /// 26 その長さの和、27 答えの出なかった LP、28 区切りで補助の途中の LP を待った秒 (µs)、29 解の答え
     pub stats: [AtomicU64; 30],
+    /// 診断 `ENOMOTO_MIP_LCGPROOF` (数えるだけ、[`Self::stat`] では 30 から): 30 決定の数、31 矛盾したときの決定の深さの和、32 その回数、33 その最大、
+    /// 34 学んだ節 (木へ出す分) の長さの和、35 目的と打ち切りの行の伝播の矛盾、36 同じく締めた境界の数、37 段 2 の木の役で待った秒 (µs)、
+    /// 38 LCG の秒のうち暫定解の値が今のもの (打ち切り値が変わってから) の秒 (µs)、39 打ち切り値が変わった回数
+    pub pstats: [AtomicU64; 10],
     /// `q`: 葉の LP の待ち行列と答え
     q: LeafQ,
     /// `q`: 補助が解くための問題 (LCG のスレッドと同じもの)
@@ -234,6 +238,9 @@ impl Shared {
         (cl, lbds, x)
     }
     pub(crate) fn stat(&self, i: usize) -> u64 {
+        if i >= 30 {
+            return self.pstats[i - 30].load(Ordering::Relaxed);
+        }
         self.stats[i].load(Ordering::Relaxed)
     }
     /// 診断 `ENOMOTO_MIP_LCGWASTE`: 学んだ節の全部を取り出す
@@ -615,7 +622,9 @@ pub(crate) fn spawn(
             while !sh.stop.load(Ordering::Relaxed) && deadline.is_none_or(|d| Instant::now() < d) {
                 // 段 2: 木の役の間は待つ
                 if stage2 && !sh.role_lcg() {
+                    let t = Instant::now();
                     std::thread::sleep(std::time::Duration::from_micros(500));
+                    sh.pstats[7].fetch_add(t.elapsed().as_micros() as u64, Ordering::Relaxed);
                     continue;
                 }
                 // `i`: 根の段で、ほかのスレッドがコアを全部使っている間は休む (空きの有無だけで決める)
@@ -641,6 +650,7 @@ pub(crate) fn spawn(
                 let t = Instant::now();
                 let k0 = crate::ticks::total();
                 let tt0 = sh.tree_ticks();
+                let lim0 = sh.limit();
                 let (_, out) = eng.solve_under(
                     p,
                     logic.as_mut(),
@@ -661,6 +671,19 @@ pub(crate) fn spawn(
                 st[3].fetch_add(1, Ordering::Relaxed);
                 st[4].fetch_add((out.learned.len() + out.learned_img.len()) as u64, Ordering::Relaxed);
                 st[12].fetch_add((crate::ticks::total() - k0).max(0.0) as u64, Ordering::Relaxed);
+                // 診断 `ENOMOTO_MIP_LCGPROOF`: 探索役の通しの数は書き写し、区切りの数は足す
+                sh.pstats[0].fetch_add(out.decisions, Ordering::Relaxed);
+                sh.pstats[1].store(eng.dep_stats[0], Ordering::Relaxed);
+                sh.pstats[2].store(eng.dep_stats[1], Ordering::Relaxed);
+                sh.pstats[3].store(eng.dep_stats[2], Ordering::Relaxed);
+                sh.pstats[4].fetch_add(out.learned.iter().chain(out.learned_img.iter()).map(|c| c.len() as u64).sum::<u64>(), Ordering::Relaxed);
+                sh.pstats[5].store(eng.obj_stats[0], Ordering::Relaxed);
+                sh.pstats[6].store(eng.obj_stats[1], Ordering::Relaxed);
+                if sh.limit() != lim0 {
+                    sh.pstats[9].fetch_add(1, Ordering::Relaxed);
+                } else {
+                    sh.pstats[8].fetch_add((secs * 1e6) as u64, Ordering::Relaxed);
+                }
                 if super::lcgwaste::on() {
                     let hist = eng.take_hist();
                     if !hist.is_empty() {
