@@ -1,0 +1,74 @@
+== fuzz_tiny (t1): env ENOMOTO_MIP_REL_GAP=1e-9 python3 benchmarks/equiv2_bug_20261022/fuzz_tiny.py 400 0
+rc=0
+Presolve: the problem is infeasible (0.00s)
+Result: optimal, objective -7.12, best bound -7.12, gap 0.00%, nodes 0 (0.00s)
+bad 0 of 400 time 3.3 (strict 9: 値の一致だけの以前の判定)
+== fuzz_highs (t1): env ENOMOTO_MIP_REL_GAP=1e-9 python3 scripts/mip_fuzz_vs_highs.py 300
+rc=0
+Solving with the slope-intercept dual two-phase method
+Result: optimal, objective -78.37836523, best bound -78.37836523, gap 0.00%, nodes 0 (0.00s)
+bad 0 of 300 time 4.0
+== fuzz_objint (t1): python3 analysis/objint_20261112/fuzz_objint.py 1000 0
+rc=0
+bad 0 of 1000 status {'optimal': 967, 'infeasible': 33} with nodes>0 47 new step 100 new step and nodes>0 0 c range with width 26 c and nodes>0 0 time 47.0
+== fuzz_slack (t1): python3 analysis/wrongans_20261112/seed14/fuzz_slack.py 1000 0
+rc=0
+done 1000 (seeds 0..999): mismatches 0, HiGHS statuses {'Infeasible': 614, 'Optimal': 268, 'Primal infeasible or unbounded': 115, 'Unbounded': 3}
+== fuzz_tiny2 (t1): env ENOMOTO_MIP_REL_GAP=1e-9 python3 benchmarks/equiv2_bug_20261022/fuzz_tiny.py 400 1000
+rc=0
+Solving with the slope-intercept dual two-phase method
+Result: optimal, objective -18.64000127, best bound -18.64000127, gap 0.00%, nodes 0 (0.00s)
+bad 0 of 400 time 3.5 (strict 12: 値の一致だけの以前の判定)
+== fuzz_objint2 (t1): python3 analysis/objint_20261112/fuzz_objint.py 1000 5000
+rc=0
+bad 0 of 1000 status {'optimal': 971, 'infeasible': 29} with nodes>0 50 new step 95 new step and nodes>0 0 c range with width 26 c and nodes>0 0 time 51.6
+== fuzz_slack2 (t1): python3 analysis/wrongans_20261112/seed14/fuzz_slack.py 1000 5000
+rc=0
+done 1000 (seeds 5000..5999): mismatches 0, HiGHS statuses {'Infeasible': 655, 'Unbounded': 4, 'Primal infeasible or unbounded': 101, 'Optimal': 240}
+== fuzz_bigbound (t1): env ENOMOTO_MIP_REL_GAP=1e-9 python3 scripts/mip_fuzz_bigbound.py 1000 0
+rc=0
+MIP: ROWDOM: 0 dominated sides of 1 rows (0 rows dropped, 0 ranged rows lose one side), 0 pairs compared (0.000s)
+MIP: MEMCAP: tid 0 limit 7206 MB peak rss 68 MB level-reads 0/0/0 first-at 0.0/0.0/0.0 s; strips 0 local dse 0 basis 0 pool dse 0 basis 0 siblu 0
+bad 0 of 2000 (problems with a 9.2e17 bound 1748 ) time 23.9
+== fuzz_rcbig (t1): env ENOMOTO_MIP_REL_GAP=1e-9 python3 analysis/prelcg_20261206/fuzz_rcbig.py 1000 0 big
+rc=0
+     0.0s          0         0     1.750000000e2     1.750000000e2     0.00%
+Result: optimal, objective 175, best bound 175, gap 0.00%, nodes 0 (0.01s)
+bad 0 of 1000 time 13.9
+== fuzz_tiny (t4): env ENOMOTO_MIP_REL_GAP=1e-9 python3 benchmarks/equiv2_bug_20261022/fuzz_tiny.py 400 0
+rc=0
+Presolve: the problem is infeasible (0.00s)
+Result: optimal, objective -7.12, best bound -7.12, gap 0.00%, nodes 0 (0.00s)
+bad 0 of 400 time 3.4 (strict 9: 値の一致だけの以前の判定)
+== fuzz_highs (t4): env ENOMOTO_MIP_REL_GAP=1e-9 python3 scripts/mip_fuzz_vs_highs.py 300
+rc=0
+Solving with the slope-intercept dual two-phase method
+Result: optimal, objective -78.37836523, best bound -78.37836523, gap 0.00%, nodes 0 (0.01s)
+bad 0 of 300 time 7.3
+== fuzz_objint (t4): python3 analysis/objint_20261112/fuzz_objint.py 1000 0
+rc=0
+bad 0 of 1000 status {'optimal': 967, 'infeasible': 33} with nodes>0 239 new step 103 new step and nodes>0 3 c range with width 26 c and nodes>0 4 time 91.0
+== fuzz_slack (t4): python3 analysis/wrongans_20261112/seed14/fuzz_slack.py 1000 0
+rc=0
+done 1000 (seeds 0..999): mismatches 0, HiGHS statuses {'Infeasible': 614, 'Optimal': 268, 'Primal infeasible or unbounded': 115, 'Unbounded': 3}
+== fuzz_tiny2 (t4): env ENOMOTO_MIP_REL_GAP=1e-9 python3 benchmarks/equiv2_bug_20261022/fuzz_tiny.py 400 1000
+rc=0
+Solving with the slope-intercept dual two-phase method
+Result: optimal, objective -18.64000127, best bound -18.64000127, gap 0.00%, nodes 0 (0.00s)
+bad 0 of 400 time 3.2 (strict 12: 値の一致だけの以前の判定)
+== fuzz_objint2 (t4): python3 analysis/objint_20261112/fuzz_objint.py 1000 5000
+rc=0
+bad 0 of 1000 status {'optimal': 971, 'infeasible': 29} with nodes>0 238 new step 96 new step and nodes>0 5 c range with width 26 c and nodes>0 2 time 90.9
+== fuzz_slack2 (t4): python3 analysis/wrongans_20261112/seed14/fuzz_slack.py 1000 5000
+rc=0
+done 1000 (seeds 5000..5999): mismatches 0, HiGHS statuses {'Infeasible': 655, 'Unbounded': 4, 'Primal infeasible or unbounded': 101, 'Optimal': 240}
+== fuzz_bigbound (t4): env ENOMOTO_MIP_REL_GAP=1e-9 python3 scripts/mip_fuzz_bigbound.py 1000 0
+rc=0
+LCGTHREAD: {"lcg_secs": 0.000, "conflicts": 5, "restarts": 0, "rounds": 1, "learned": 0, "solutions": 4, "closed_at": 0.001, "unknown_leaves": 0, "leaf_lps": 0, "leaf_lp_secs": 0.000, "tree_clauses": 0, "tree_sols": 1, "ticks": 1653, "leaf_proofs": 0, "leaf_closed_noproof": 0, "p_lcg": 0.0000e0, "p_tree": 0.0000e0, "t_lcg": 0.000, "t_tree": 0.000, "to_tree": 0, "to_lcg": 0, "root_wait_secs": 0.001, "root_waits": 2, "q_jobs": 0, "q_helped": 0, "q_help_secs": 0.000, "q_self": 0, "q_self_secs": 0.000, "q_maxlen": 0, "q_delay_avg": 0.0000, "q_delay_max": 0.0000, "q_nogoods": 0, "q_nogood_len_avg": 0.00, "q_unknown": 0, "q_wait_secs": 0.000, "q_sols": 0}
+MIP: MEMCAP: tid 0 limit 7201 MB peak rss 116 MB level-reads 0/0/0 first-at 0.0/0.0/0.0 s; strips 0 local dse 0 basis 0 pool dse 0 basis 0 siblu 0
+bad 0 of 2000 (problems with a 9.2e17 bound 1748 ) time 32.7
+== fuzz_rcbig (t4): env ENOMOTO_MIP_REL_GAP=1e-9 python3 analysis/prelcg_20261206/fuzz_rcbig.py 1000 0 big
+rc=0
+     0.0s          0         0     1.750000000e2     1.750000000e2     0.00%
+Result: optimal, objective 175, best bound 175, gap 0.00%, nodes 0 (0.00s)
+bad 0 of 1000 time 11.0

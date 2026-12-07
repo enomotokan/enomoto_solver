@@ -527,6 +527,8 @@ pub struct Engine {
     held: Vec<(u64, Vec<Lit>)>,
     /// 診断 `ENOMOTO_MIP_LCGWASTE` ([`super::lcgwaste`]): 学んだ大域的に正しい節を、長さの上限で落とす前に全部ためる ([`Self::take_hist`])
     hist: Option<Vec<Vec<Lit>>>,
+    /// 試作 `ENOMOTO_MIP_LINLEARN` ([`super::linlearn`]): 学んだ線形の行の溜め
+    lin: super::linlearn::LinPool,
 }
 
 impl Engine {
@@ -580,6 +582,7 @@ impl Engine {
             confirmed: 0,
             held: Vec::new(),
             hist: super::lcgwaste::on().then(Vec::new),
+            lin: super::linlearn::LinPool::new(n, POOL_CAP),
         }
     }
 
@@ -657,6 +660,8 @@ impl Engine {
         self.decs.clear();
         self.table.truncate(tlen);
         self.prop_pos = self.prop_pos.min(self.base);
+        // 試作 `ENOMOTO_MIP_LINLEARN`: 始めまで戻すと始めの段の締めも消えるので、次の伝播で学んだ行を全部調べる
+        self.lin.all = true;
     }
 
     /// 試作 `ENOMOTO_MIP_LCGSHARE` の `c`: 木の衝突のプールの節 (大域的に正しいもの) を、取り込みの印を付けて学んだ節のプールに足す。
@@ -695,6 +700,8 @@ impl Engine {
         self.sym = None;
         self.spool = LitConflictPool::new_with(p.n, POOL_CAP, true, true);
         self.ipool = LitConflictPool::new_with(p.n, POOL_CAP, true, true);
+        // 試作 `ENOMOTO_MIP_LINLEARN`: 学んだ線形の行も捨てる (列が変わりうる)
+        self.lin = super::linlearn::LinPool::new(p.n, POOL_CAP);
         self.prop_pos = 0;
         k
     }
@@ -1268,6 +1275,10 @@ impl Engine {
         let rows = self.rows.clone();
         let row_cols = self.row_cols.clone();
         let mut rows_all = self.rows_all;
+        // 試作 `ENOMOTO_MIP_LINLEARN` ([`super::linlearn`]): 葉の証明の行 (`o` なら目的の行の矛盾も) を c-MIR で強めて学び、伝播に使う
+        let lin_on = super::linlearn::on();
+        let lin_obj = super::linlearn::obj_on();
+        let mut lin = std::mem::take(&mut self.lin);
         let mut under = Under::Budget;
         // 仮定つきの呼び出しの前後は写しの始めから (前の仮定の決定を残さない)
         if !assum.is_empty() || self.under {
@@ -1333,6 +1344,10 @@ impl Engine {
                     match d.tighten_le_row(p, prm.obj.iter().copied(), u, 0.0, false, |dd| dd.set_obj_tag()) {
                         LeRowTighten::Infeasible => {
                             self.obj_stats[0] += 1;
+                            if lin_obj {
+                                let (c, r) = lin.learn_obj(p, &d, prm.obj.to_vec(), u);
+                                break 'prop Some(Start::Proof(c, r));
+                            }
                             break 'prop Some(Start::Obj(u));
                         }
                         LeRowTighten::Done(nn) => self.obj_stats[1] += nn as u64,
@@ -1385,6 +1400,56 @@ impl Engine {
                         d.set_external(false);
                         if d.infeasible {
                             self.row_stats[0] += 1;
+                            break 'prop Some(Start::Src);
+                        }
+                    }
+                }
+                // 試作 `ENOMOTO_MIP_LINLEARN`: 学んだ線形の行 (境界の変わった列を含むものと新しいもの。整理の後と始めに戻した後は全部) で締める。
+                // 理由は表の行 (係数, 右辺) にする (受け取った行と同じ形。説明の持ち上げもそのまま使える)。破れていれば、その行から解析する
+                if lin_on && lin.len() > 0 {
+                    let idx: Vec<u32> = if std::mem::take(&mut lin.all) {
+                        lin.fresh.clear();
+                        (0..lin.len() as u32).collect()
+                    } else {
+                        let mut v: Vec<u32> = std::mem::take(&mut lin.fresh);
+                        for (j, _, _) in d.changes_since(prop_pos.min(s0)) {
+                            v.extend_from_slice(lin.rows_of(j));
+                        }
+                        v.sort_unstable();
+                        v.dedup();
+                        v
+                    };
+                    for r in idx {
+                        let res = {
+                            let (c, rhs) = lin.row(r);
+                            let tl = &mut table;
+                            d.tighten_le_row(p, c.iter().copied(), rhs, 0.0, false, |dd| {
+                                tl.push((c.to_vec(), rhs));
+                                dd.set_cut_tag(TAG_OFF + tl.len() - 1);
+                            })
+                        };
+                        lin.st[10] += 1;
+                        if matches!(res, LeRowTighten::Done(0) | LeRowTighten::Skip) {
+                            lin.st[11] += 1;
+                        }
+                        if matches!(res, LeRowTighten::Skip) {
+                            lin.st[12] += 1;
+                        }
+                        match res {
+                            LeRowTighten::Infeasible => {
+                                lin.note_use(r, true, 0);
+                                let (c, rhs) = lin.row(r);
+                                break 'prop Some(Start::Proof(c.to_vec(), rhs));
+                            }
+                            LeRowTighten::Done(0) => {
+                                table.pop();
+                            }
+                            LeRowTighten::Done(nn) => lin.note_use(r, false, nn),
+                            LeRowTighten::Skip => {}
+                        }
+                        d.set_external(false);
+                        if d.infeasible {
+                            lin.note_use(r, true, 0);
                             break 'prop Some(Start::Src);
                         }
                     }
@@ -1966,7 +2031,7 @@ impl Engine {
                         Leaf::Infeasible(Some(pr)) => {
                             // 証明の行から解析する (次の周の始めで)
                             out.proof_leaves += 1;
-                            pend_proof = Some(pr);
+                            pend_proof = Some(if lin_on { lin.learn(p, &d, pr.0, pr.1) } else { pr });
                             continue;
                         }
                         Leaf::Infeasible(None) => {
@@ -2173,6 +2238,7 @@ impl Engine {
         self.phase = phase;
         self.prop_pos = prop_pos;
         self.rows_all = rows_all;
+        self.lin = lin;
         self.tainted = tainted;
         self.issued = issued;
         // `q`: 答えの揃っていない仮の節があれば、この呼び出しで学んだ節は番号を付けて待たせる

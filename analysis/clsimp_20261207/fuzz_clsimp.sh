@@ -13,7 +13,7 @@ if [ -n "${PRELCG_V:-}" ]; then export ENOMOTO_MIP_PRELCG=$PRELCG_V; TAG=pre$PRE
 for th in 1 4; do
   export ENOMOTO_MIP_THREADS=$th
   echo "#### ENOMOTO_MIP_THREADS=$th PRELCG=${PRELCG_V:-}"
-  run() { name=$1; shift; f=$L/${name}_${TAG}_t$th.log; echo "== $name: $*"; "$@" > $f 2>&1; echo "rc=$? 確かめの失敗 $(grep -c 'CLSIMP: check failed' $f) 最後の通算 $(grep '^CLSIMP: {' $f | tail -1 | cut -c9-)"; grep -v '^CLSIMP' $f | grep -E 'bad|mismatches' | tail -1; }
+  run() { name=$1; shift; f=$L/${name}_${TAG}_t$th.log; echo "== $name: $*"; "$@" > $f 2>&1; echo "rc=$? 確かめの失敗 $(grep -c 'CLSIMP: check failed' $f) 最後の通算$(grep '^CLSIMP: {' $f | tail -1 | cut -c8-)"; grep -v '^CLSIMP' $f | grep -E 'bad|mismatches' | tail -1; }
   run fuzz_tiny env ENOMOTO_MIP_REL_GAP=1e-9 python3 benchmarks/equiv2_bug_20261022/fuzz_tiny.py 400 0
   run fuzz_highs env ENOMOTO_MIP_REL_GAP=1e-9 python3 scripts/mip_fuzz_vs_highs.py 300
   run fuzz_objint python3 analysis/objint_20261112/fuzz_objint.py 1000 0

@@ -94,7 +94,8 @@ impl CliqueGraph {
                 for &(j, a0) in r {
                     let a = sign * a0;
                     let m = if a > 0.0 { a * lo[j] } else { a * up[j] };
-                    if !m.is_finite() {
+                    // `ENOMOTO_MIP_HUGEACT` ([`super::domain::act_fin`]): 絶対値が 1e15 を越える寄与は無限と同じ (和に入れると桁落ちで誤った衝突の組を作りうる)
+                    if !super::domain::act_fin(m) {
                         ok = false;
                         break;
                     }
@@ -196,7 +197,8 @@ impl CliqueGraph {
                 for &(j, a0) in r {
                     let a = sign * a0;
                     let m = if a > 0.0 { a * lo[j] } else { a * up[j] };
-                    if !m.is_finite() {
+                    // `ENOMOTO_MIP_HUGEACT` ([`super::domain::act_fin`]): 絶対値が 1e15 を越える寄与は無限と同じ (和に入れると桁落ちで誤った衝突の組を作りうる)
+                    if !super::domain::act_fin(m) {
                         ok = false;
                         break;
                     }
