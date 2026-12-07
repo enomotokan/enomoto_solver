@@ -1512,6 +1512,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     lcgq_help: Option<super::lcgthread::Helper>,
     /// 診断 `ENOMOTO_MIP_LCGWASTE` ([`super::lcgwaste`]): LCG の節で刈れたはずのノードの数え (0 番のスレッドの外側の求解だけ)
     lcgw: Option<Box<super::lcgwaste::Waste>>,
+    /// 試作 `ENOMOTO_MIP_TPOOL`: 次に [`Self::add_lit_conflict`] で入れる LCG の節の LBD (LCG の側の値)
+    lcg_lbd_next: Option<u32>,
     lcgt_z: Option<f64>,
     /// 試作 `ENOMOTO_MIP_LCGSHARE` ([`super::hybrid::lcgshare`]): 木の衝突のプールから LCG に渡した最後の通し番号、最後に置き直したときの
     /// 大域的な境界の印 ([`Solver::global_sig`])、[渡した節, 置き直した回数, 渡した行 (最後)]
@@ -8189,6 +8191,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         lcgt: None,
         lcgq_help: None,
         lcgw: None,
+        lcg_lbd_next: None,
         lcgt_z: None,
         hy_lcg_node: None,
         hy_lcg_node_z: None,
@@ -11128,8 +11131,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let pass_p = lcgpass_on().then(|| (self.lit_conflicts.lcg_used_n as f64 + 1.0) / (self.lit_conflicts.lcg_stats[2] as f64 + 2.0));
         let mut skipped = 0usize;
         // 試作 `LCGSYM` の `i`: 写した節は印 (`mark_img`) を付けて入れる (木で効いた数を分けて数える)
-        for (c, img) in out.learned.iter().map(|c| (c, false)).chain(out.learned_img.iter().map(|c| (c, true))) {
+        for (k, (c, img)) in out.learned.iter().map(|c| (c, false)).chain(out.learned_img.iter().map(|c| (c, true))).enumerate() {
             self.lit_conflicts.mark_img = img;
+            // 試作 `ENOMOTO_MIP_TPOOL`: LCG の側の LBD (写した節は長さ)
+            self.lcg_lbd_next = Some(out.learned_lbd.get(k).copied().filter(|_| !img).unwrap_or(c.len() as u32));
             if let Some(pp) = pass_p.filter(|_| c.len() > 1) {
                 self.lcgpass_ctr = self.lcgpass_ctr.wrapping_add(1);
                 let mut z = (self.rng ^ 0x5DEE_CE66_D1CE_5EED).wrapping_add(self.lcgpass_ctr.wrapping_mul(0x9E37_79B9_7F4A_7C15));
@@ -11145,6 +11150,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 added += 1;
             }
         }
+        self.lcg_lbd_next = None;
         self.lcgpass_stats[0] += (out.learned.len() + out.learned_img.len()) as u64;
         self.lcgpass_stats[1] += skipped as u64;
         self.lit_conflicts.mark_lcg = false;
@@ -24491,6 +24497,21 @@ impl<'a, L: MipLp> Solver<'a, L> {
 
     /// 試作 `ENOMOTO_MIP_LCGTHREAD` ([`super::lcgthread`]) を使う求解か: 複数スレッドの外側の求解の 0 番のスレッド
     /// (1 スレッドでは使わない: 道筋は今のまま)
+    /// LCG の探索役が学んだ節 (大域的に正しいもの) を、LCG の印を付けて木の学んだ節のプールに入れる (長さ 1 は大域の境界)。入れた本数を返す。
+    /// `lbds` は節ごとの LCG の側の LBD (足りない分は長さ)。試作 `ENOMOTO_MIP_TPOOL` では LCG の節の溜めに入り、木の節を押し出さない。
+    /// 前処理の LCG・後の「LCG の残りを木に渡す形」からも、この口で入れる
+    pub(super) fn add_lcg_clauses(&mut self, cl: &[Vec<super::conflict_pool::Lit>], lbds: &[u32]) -> usize {
+        let mut k = 0usize;
+        self.lit_conflicts.mark_lcg = true;
+        for (i, c) in cl.iter().enumerate() {
+            self.lcg_lbd_next = Some(lbds.get(i).copied().unwrap_or(c.len() as u32));
+            k += usize::from(self.add_lit_conflict(c));
+        }
+        self.lcg_lbd_next = None;
+        self.lit_conflicts.mark_lcg = false;
+        k
+    }
+
     fn lcgw_active(&self) -> bool {
         super::lcgwaste::on() && !self.params.submip && self.pool_tid == 0 && self.snap.is_none()
     }
@@ -24556,7 +24577,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         };
         // 閉じた知らせを先に読む (閉じる前に出した解・節は、その後の取り出しで必ず取れる)
         let closed = sh.closed.load(std::sync::atomic::Ordering::Acquire);
-        let (cl, x) = sh.take();
+        let (cl, lbds, x) = sh.take();
         // 診断 `ENOMOTO_MIP_LCGWASTE`: 専用スレッドが学んだ節の履歴
         if super::lcgwaste::on() {
             let hist = sh.take_hist();
@@ -24566,11 +24587,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let _ = self.try_incumbent(x);
         }
         if !cl.is_empty() {
-            self.lit_conflicts.mark_lcg = true;
-            for c in &cl {
-                self.add_lit_conflict(c);
-            }
-            self.lit_conflicts.mark_lcg = false;
+            self.add_lcg_clauses(&cl, &lbds);
         }
         sh.post_limit(self.prune_limit() - self.p.offset);
         sh.post_ticks(crate::ticks::total());
@@ -31704,8 +31721,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 }
             }
         }
-        // 試作 `ENOMOTO_MIP_LCG1` の `w`・`b`: 見張る文字を最後に変わった 2 つにし、LBD を置く (今のノードの変更の記録から)
-        if ok && (super::lcg1('w') || super::lcg1('b')) {
+        // 試作 `ENOMOTO_MIP_TPOOL`: LCG の節は、木の今の定義域で成り立たない文字を見張り、LBD は LCG の側の値 (なければ長さ)
+        if ok && super::conflict_pool::tpool() && self.lit_conflicts.mark_lcg {
+            self.lit_conflicts.rewatch_last_import(self.p, &self.dom);
+            let lbd = self.lcg_lbd_next.unwrap_or(l.len() as u32);
+            self.lit_conflicts.set_last_lbd(lbd);
+        } else if ok && (super::lcg1('w') || super::lcg1('b') || super::conflict_pool::tpool()) {
+            // 試作 `ENOMOTO_MIP_LCG1` の `w`・`b` (と `TPOOL` の木の節): 見張る文字を最後に変わった 2 つにし、LBD を置く (今のノードの変更の記録から)
             if let Some(ll) = self.lit_conflicts.last_lits() {
                 let pl = self.dom.lit_pos_levels(ll);
                 self.lit_conflicts.rewatch_last(&pl);

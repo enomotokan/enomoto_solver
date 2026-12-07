@@ -56,7 +56,7 @@ use std::collections::HashSet;
 /// - `q`: 連続列の残る葉で、答え待ち ([`Leaf::Pending`]) にして回を止める代わりに、整数を葉の値に固めた LP を解く
 ///   ([`super::lcgthread::solve_leaf`]、LCGTHREAD の `f` と同じ形)。実行不能・打ち切り値以上なら Farkas・双対値の証明の行
 ///   ([`Leaf::Infeasible`]、数値の守りも `f` と同じ)、実行可能なら解 ([`Leaf::Feasible`]、前処理の LCG の解・打ち切り値になる)。
-///   LP は回ごとに今の問題で作る ([`leaf_lp`]): LP による固定の最初の LP の基底を預かっていて ([`after_first_lp`])、行と列の数が
+///   LP は回ごとに今の問題で、最初の葉に着いたときに作る ([`leaf_lp`]。回の残りの手間がなければ作らない): LP による固定の最初の LP の基底を預かっていて ([`after_first_lp`])、行と列の数が
 ///   合えば (LP による固定の後の回) 全部の行の LP をその基底から始める。そうでなければ (前の回)、自由な連続列を含む行だけの小さい LP。
 ///   どちらも葉から葉へ前の基底から続けて解く。LP の手間は手間 (ticks) で数えるので、前処理の LCG の回の手間に入る
 pub(crate) fn on() -> bool {
@@ -140,8 +140,8 @@ pub(crate) struct Stats {
     pub leaf_lp_secs: f64,
     pub leaf_lp_warm: u32,
     pub leaf_lp_rows: [usize; 2],
-    /// 回ごとの [その回の手間 (ticks), 成果, 葉の LP の数, 葉の LP の秒] (`q` の記録。回を最後まで回した回だけ)
-    pub per_round: Vec<[f64; 4]>,
+    /// 回ごとの [その回の予算 (ticks), 使った手間, 成果, 葉の LP の数, 葉の LP の秒] (`q` の記録。回を最後まで回した回だけ)
+    pub per_round: Vec<[f64; 5]>,
 }
 
 struct State {
@@ -187,8 +187,8 @@ struct State {
     tp: f64,
     tc: f64,
     st: Stats,
-    /// `q`: この回の葉の LP
-    lp: Option<crate::simplex::mip_lp::TwoStageLp>,
+    /// `q`: この回の葉の LP (最初の葉に着いたときに作る)
+    leaf: LeafSlot,
     /// `q`: LP による固定の最初の LP の基底 (列の数, 行の数, 基底)。次の回 (LP による固定の後の回) で使う
     first_basis: Option<(usize, usize, super::lp::Basis)>,
 }
@@ -225,7 +225,7 @@ impl Drop for Guard {
                     "PRELCG: {{\"rounds\": {}, \"ticks\": {:.4e}, \"conflicts\": {}, \"learned\": [{}, {}, {}], \"leaves\": {}, \"pending\": {}, \"leaf_lps\": {}, \"leaf_proofs\": {}, \"leaf_closed_noproof\": {}, \"leaf_sols\": {}, \"leaf_unknown\": {}, \"leaf_lp_secs\": {:.4}, \"leaf_lp_warm\": {}, \"leaf_lp_rows\": [{}, {}], \"sol\": {}, \"closed_opt\": {}, \"infeasible\": {}, \"gain\": {:.4}, \"per_round\": [{}]}}",
                     st.rounds, st.ticks, st.conflicts, st.learned[0], st.learned[1], st.learned[2], st.leaves[0], st.leaves[1], st.leaf_lp[0], st.leaf_lp[1], st.leaf_lp[2], st.leaf_lp[3], st.leaf_lp[4],
                     st.leaf_lp_secs, st.leaf_lp_warm, st.leaf_lp_rows[0], st.leaf_lp_rows[1], st.sol, st.closed_opt, st.infeasible, st.gain,
-                    st.per_round.iter().map(|r| format!("[{:.4e}, {:.4}, {}, {:.4}]", r[0], r[1], r[2], r[3])).collect::<Vec<_>>().join(", ")
+                    st.per_round.iter().map(|r| format!("[{:.4e}, {:.4e}, {:.4}, {}, {:.4}]", r[0], r[1], r[2], r[3], r[4])).collect::<Vec<_>>().join(", ")
                 );
             }
         }
@@ -249,10 +249,12 @@ struct PHost<'a> {
     lim: f64,
     /// 葉に着いた数・そのうち連続列が残って答え待ち ([`Leaf::Pending`]) にした数
     leaves: &'a mut [u64; 2],
-    /// `q`: 葉の LP (なければ今の形の答え待ち) とその診断 ([`Stats::leaf_lp`]・秒)
-    lp: Option<&'a mut Option<crate::simplex::mip_lp::TwoStageLp>>,
+    /// `q`: 葉の LP の置き場 (`on` でなければ今の形の答え待ち) とその診断 ([`Stats::leaf_lp`]・秒)
+    leaf: &'a mut LeafSlot,
     lp_st: &'a mut [u64; 5],
     lp_secs: &'a mut f64,
+    /// `q`: この回の手間の終わり ([`crate::ticks::total`] の値)。葉の LP はここまでの残りの手間で止める
+    tick_end: f64,
 }
 
 impl Host for PHost<'_> {
@@ -272,11 +274,32 @@ impl Host for PHost<'_> {
         // 連続列の残る葉は答え待ちにする (段 1 では葉の LP を解かず、Unknown と同じに扱われる。段 2 で待ち行列に出す口)
         if (0..self.p.n).any(|j| d.lo[j] < d.up[j]) {
             // `q`: 整数を固めた LP を解く
-            if let Some(slot) = self.lp.as_deref_mut() {
+            if self.leaf.on {
+                // 最初の葉に着いたときに LP を作る (葉に着かない回で作る手間を使わない)。回の残りの手間がなければ作らない
+                if self.leaf.lp.is_none() {
+                    if self.tick_end - crate::ticks::total() <= 0.0 {
+                        self.lp_st[0] += 1;
+                        self.lp_st[4] += 1;
+                        self.stop.store(true, std::sync::atomic::Ordering::Relaxed);
+                        return Leaf::Unknown;
+                    }
+                    let b = self.leaf.basis.take();
+                    self.leaf.lp = leaf_lp(self.p, b, &mut self.leaf.warm, &mut self.leaf.rows);
+                }
+            }
+            if self.leaf.lp.is_some() {
+                let slot = &mut self.leaf.lp;
                 let t = std::time::Instant::now();
                 // 境界を置き直す手間 (列の数) も数える
                 crate::ticks::add(crate::ticks::PRE, self.p.n as u64);
-                let r = super::lcgthread::solve_leaf(slot, self.p, &d.lo, &d.up, &[], self.lim, None, None, true);
+                // 回の残りの手間を LP の手間の期限にする (単体法は反復の合間に期限を見て止まる。最初の分解も含めて残りを越えない)。
+                // 残りがなければ解き始めない。止まった LP は確かめられない葉 (下の `Unk`) になり、この回を止める
+                let rest = self.tick_end - crate::ticks::total();
+                let r = if rest > 0.0 {
+                    crate::ticks::with_budget(rest, || super::lcgthread::solve_leaf(slot, self.p, &d.lo, &d.up, &[], self.lim, None, None, true))
+                } else {
+                    super::lcgthread::LeafLp::Unk
+                };
                 *self.lp_secs += t.elapsed().as_secs_f64();
                 self.lp_st[0] += 1;
                 match r {
@@ -311,11 +334,23 @@ impl Host for PHost<'_> {
     }
 }
 
+/// `q`: 回ごとの葉の LP の置き場。LP は最初の葉に着いたときに作る ([`leaf_lp`])
+#[derive(Default)]
+struct LeafSlot {
+    on: bool,
+    lp: Option<crate::simplex::mip_lp::TwoStageLp>,
+    /// LP による固定の最初の LP の基底 (この回で使う。作ったら取り出す)
+    basis: Option<(usize, usize, super::lp::Basis)>,
+    /// 診断: 基底から始めた数・LP の行の数 [絞った後, 全部]
+    warm: u32,
+    rows: [usize; 2],
+}
+
 /// `q`: この回の葉の LP を今の問題 `prob` で作る。自由な連続列がなければ `None` (葉は整数だけで決まる)。
 /// - `basis` (LP による固定の最初の LP の基底) の列と行の数が `prob` と合えば、全部の行の LP をその基底から始める。
 /// - そうでなければ、自由な連続列を含む行だけの LP (整数・固定の列だけの行は、葉では探索役の伝播が確かめている)。
 ///   そのような行がなければ全部の行の LP にする
-fn leaf_lp(prob: &MipProblem, basis: Option<(usize, usize, super::lp::Basis)>, st: &mut Stats) -> Option<crate::simplex::mip_lp::TwoStageLp> {
+fn leaf_lp(prob: &MipProblem, basis: Option<(usize, usize, super::lp::Basis)>, warm: &mut u32, nrows: &mut [usize; 2]) -> Option<crate::simplex::mip_lp::TwoStageLp> {
     let free: Vec<bool> = (0..prob.n).map(|j| !prob.is_int[j] && prob.col_lo[j] < prob.col_up[j]).collect();
     if !free.iter().any(|&f| f) {
         return None;
@@ -328,18 +363,18 @@ fn leaf_lp(prob: &MipProblem, basis: Option<(usize, usize, super::lp::Basis)>, s
     if let Some((_, _, b)) = basis.filter(|(n, m, _)| *n == prob.n && *m == prob.m) {
         let mut lp = full();
         lp.set_basis(&b);
-        st.leaf_lp_warm += 1;
-        st.leaf_lp_rows[0] += prob.m;
-        st.leaf_lp_rows[1] += prob.m;
+        *warm += 1;
+        nrows[0] += prob.m;
+        nrows[1] += prob.m;
         return Some(lp);
     }
     let keep: Vec<usize> = (0..prob.m).filter(|&i| prob.rows[i].iter().any(|&(j, _)| free[j])).collect();
-    st.leaf_lp_rows[1] += prob.m;
+    nrows[1] += prob.m;
     if keep.is_empty() {
-        st.leaf_lp_rows[0] += prob.m;
+        nrows[0] += prob.m;
         return Some(full());
     }
-    st.leaf_lp_rows[0] += keep.len();
+    nrows[0] += keep.len();
     let rows: Vec<Vec<(usize, f64)>> = keep.iter().map(|&i| prob.rows[i].clone()).collect();
     crate::ticks::add(crate::ticks::PRE, (prob.m + prob.n + rows.iter().map(|r| r.len()).sum::<usize>()) as u64);
     let rlo: Vec<f64> = keep.iter().map(|&i| prob.row_lo[i]).collect();
@@ -490,7 +525,7 @@ pub(crate) fn round(prob: &mut MipProblem, verbose: bool) -> Round {
                 tp: 0.0,
                 tc: 0.0,
                 st: Stats::default(),
-                lp: None,
+                leaf: LeafSlot::default(),
                 first_basis: None,
             }
         }
@@ -587,7 +622,7 @@ pub(crate) fn round(prob: &mut MipProblem, verbose: bool) -> Round {
     let mut conflicts = 0u64;
     let tc0 = crate::ticks::total();
     // `q`: この回の葉の LP を今の問題で作る (LP の手間はこの回の手間に入る)
-    s.lp = if has('q') { leaf_lp(prob, s.first_basis.take(), &mut s.st) } else { None };
+    s.leaf = LeafSlot { on: has('q'), basis: s.first_basis.take(), ..Default::default() };
     let lp0 = (s.st.leaf_lp[0], s.st.leaf_lp_secs);
     let mut iters = 0u32;
     // `L`: 打ち切り値に頼る長さ 1 の衝突 (前処理には使わない。FJ の範囲にだけ渡す)
@@ -619,7 +654,7 @@ pub(crate) fn round(prob: &mut MipProblem, verbose: bool) -> Round {
         let max_len = super::solver::conflict_max_len_of(prob.nint);
         let prm = Params { budget_ticks: rest, deadline: None, max_len, obj: &obj, phase: Vec::new(), stop: Some(&stop), max_restarts: u64::MAX };
         let mut sol = None;
-        let mut h = PHost { p: prob, sol: &mut sol, stop: &stop, lim, leaves: &mut s.st.leaves, lp: if s.lp.is_some() { Some(&mut s.lp) } else { None }, lp_st: &mut s.st.leaf_lp, lp_secs: &mut s.st.leaf_lp_secs };
+        let mut h = PHost { p: prob, sol: &mut sol, stop: &stop, lim, leaves: &mut s.st.leaves, leaf: &mut s.leaf, lp_st: &mut s.st.leaf_lp, lp_secs: &mut s.st.leaf_lp_secs, tick_end: tr0 + budget };
         let tk = crate::ticks::total();
         let (_, out) = s.eng.solve_under(prob, None, &prm, &mut h, &[]);
         conflicts += out.conflicts;
@@ -672,7 +707,10 @@ pub(crate) fn round(prob: &mut MipProblem, verbose: bool) -> Round {
         break;
     }
     // `q`: 葉の LP は回ごとに作り直す (次の回は問題が変わる)
-    s.lp = None;
+    s.st.leaf_lp_warm += s.leaf.warm;
+    s.st.leaf_lp_rows[0] += s.leaf.rows[0];
+    s.st.leaf_lp_rows[1] += s.leaf.rows[1];
+    s.leaf = LeafSlot::default();
     // 確かめられない葉を外したノードの中だけの節が溜めに入ったら、大域的に正しい節だけで溜めを作り直す (残すと次の回のプロービングの手や
     // 探索がそれで伝播し、正しくない固定を出す: fuzz_objint の種 787)
     if s.eng.is_tainted() {
@@ -911,7 +949,7 @@ pub(crate) fn round(prob: &mut MipProblem, verbose: bool) -> Round {
     }
     s.st.ticks += used;
     s.last_end = crate::ticks::total();
-    s.st.per_round.push([used, gain, (s.st.leaf_lp[0] - lp0.0) as f64, s.st.leaf_lp_secs - lp0.1]);
+    s.st.per_round.push([budget, used, gain, (s.st.leaf_lp[0] - lp0.0) as f64, s.st.leaf_lp_secs - lp0.1]);
     s.lo.clone_from(&prob.col_lo);
     s.up.clone_from(&prob.col_up);
     if verbose {

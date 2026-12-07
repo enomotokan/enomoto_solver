@@ -375,6 +375,8 @@ pub struct Out {
     /// 試作 `LCGFJ` ([`Engine::set_fj01`]): [0-1 列を全部決め切った点に着いた数, 残りを探した数 ([`Host::search01`]), そこで出た解の数,
     /// 探した秒 (µs)]
     pub fj: [u64; 4],
+    /// `learned` の節ごとの LBD (学んだときの、文字の決定の段の種類の数。0 の段は数えない、最小 1)。試作 `ENOMOTO_MIP_TPOOL` で木のプールに渡す
+    pub learned_lbd: Vec<u32>,
 }
 
 /// 試作 `ENOMOTO_MIP_PRELCG` の手 [`Engine::probe_sweep`] の結果 (呼び出しをまたいで足す)
@@ -1183,11 +1185,11 @@ impl Engine {
         let _ = n;
         if self.closed {
             let u = Under::Unsat { core: Vec::new(), cutoff: (self.obj_dep).then_some(self.cutoff) };
-            return (Out { end: End::Closed, learned: Vec::new(), conflicts: 0, decisions: 0, restarts: 0, solutions: 0, unknown_leaves: 0, proof_leaves: 0, local_anal: 0, local_leaf: 0, max_step: 0.0, prop_halts: 0, sym: [0; 15], learned_img: Vec::new(), fj: [0; 4] }, u);
+            return (Out { end: End::Closed, learned: Vec::new(), conflicts: 0, decisions: 0, restarts: 0, solutions: 0, unknown_leaves: 0, proof_leaves: 0, local_anal: 0, local_leaf: 0, max_step: 0.0, prop_halts: 0, sym: [0; 15], learned_img: Vec::new(), fj: [0; 4], learned_lbd: Vec::new() }, u);
         }
         // 試作 `LCGSYM`: 約束に頼る締め・節があるので、仮定の core は正しくない。仮定つきでは回さない
         if !assum.is_empty() && self.sym.is_some() {
-            return (Out { end: End::Timeout, learned: Vec::new(), conflicts: 0, decisions: 0, restarts: 0, solutions: 0, unknown_leaves: self.unknown_leaves, proof_leaves: 0, local_anal: 0, local_leaf: 0, max_step: 0.0, prop_halts: 0, sym: [0; 15], learned_img: Vec::new(), fj: [0; 4] }, Under::Budget);
+            return (Out { end: End::Timeout, learned: Vec::new(), conflicts: 0, decisions: 0, restarts: 0, solutions: 0, unknown_leaves: self.unknown_leaves, proof_leaves: 0, local_anal: 0, local_leaf: 0, max_step: 0.0, prop_halts: 0, sym: [0; 15], learned_img: Vec::new(), fj: [0; 4], learned_lbd: Vec::new() }, Under::Budget);
         }
         let t0 = crate::ticks::total();
         let mut d = self.d.take().expect("the engine domain");
@@ -1224,7 +1226,7 @@ impl Engine {
         let mut restart_i = self.restart_i;
         let mut next_restart = self.next_restart;
         let c0 = self.conflicts;
-        let mut out = Out { end: End::Timeout, learned: Vec::new(), conflicts: c0, decisions: 0, restarts: 0, solutions: 0, unknown_leaves: self.unknown_leaves, proof_leaves: 0, local_anal: 0, local_leaf: 0, max_step: 0.0, prop_halts: 0, sym: [0; 15], learned_img: Vec::new(), fj: [0; 4] };
+        let mut out = Out { end: End::Timeout, learned: Vec::new(), conflicts: c0, decisions: 0, restarts: 0, solutions: 0, unknown_leaves: self.unknown_leaves, proof_leaves: 0, local_anal: 0, local_leaf: 0, max_step: 0.0, prop_halts: 0, sym: [0; 15], learned_img: Vec::new(), fj: [0; 4], learned_lbd: Vec::new() };
         // 表の行: 文字の側を係数の符号で (上限の文字は負)、右辺は負の NaN (探索役の節の印。`explain_change` が同じ列の文字も説明に入れる)
         let encode = |c: &[Lit]| -> (Vec<(usize, f64)>, f64) { (c.iter().map(|&(j, up, _)| (j, if up { -1.0 } else { 1.0 })).collect(), -f64::NAN) };
         let cutoff = self.cutoff;
@@ -1593,6 +1595,10 @@ impl Engine {
                 }
                 if global && !tainted && !marked && learned.len() <= prm.max_len {
                     out.learned.push(learned.clone());
+                    let mut lv: Vec<u32> = pl.iter().map(|&(_, l)| l).filter(|&l| l > 0).collect();
+                    lv.sort_unstable();
+                    lv.dedup();
+                    out.learned_lbd.push(lv.len().max(1) as u32);
                 }
                 // 二本立て: 対の節 (大域的に正しい) を覚え、木に渡す (写しの節も作る)
                 if let (Some(w), Some(s)) = (weak.as_ref().filter(|_| global && marked), sym.as_deref_mut()) {
@@ -1602,6 +1608,7 @@ impl Engine {
                     s.pairs.insert(clause_key(&learned), w.clone());
                     if !tainted && w.len() <= prm.max_len {
                         out.learned.push(w.clone());
+                        out.learned_lbd.push(w.len().max(1) as u32);
                     }
                 }
                 tainted |= !global;
@@ -2006,6 +2013,8 @@ impl Engine {
                     // 根から始めた探索役で、良い解がないと示せた葉: 決定の否定は大域的に正しい
                     if let Some(pc) = pass.filter(|pc| !tainted && pc.len() <= prm.max_len) {
                         out.learned.push(pc.clone());
+                        // 決定の否定: 文字ごとに別の決定の段
+                        out.learned_lbd.push(pc.len().max(1) as u32);
                     }
                 } else {
                     tainted = true;
@@ -2074,6 +2083,7 @@ impl Engine {
         self.issued = issued;
         // `q`: 答えの揃っていない仮の節があれば、この呼び出しで学んだ節は番号を付けて待たせる
         if leafq && issued > self.confirmed {
+            out.learned_lbd.clear();
             for c in out.learned.drain(..).chain(out.learned_img.drain(..)) {
                 self.held.push((issued, c));
             }
