@@ -21,4 +21,4 @@ run fuzz_check python3 analysis/linlearn_20261207/fuzz_check.py 1000 0
 grep "LINLEARN_CHECK: checked" $L/fuzz_check.log | awk '{print}' | tail -1
 echo "cut off by learned rows: $(grep -c 'LINLEARN_CHECK: .*cuts off' $L/*.log | awk -F: '{s+=$2} END {print s}')"
 # 段 2 の数え (全部の fuzz の和): 解析を試した・学べた・成果で入れた
-cat $L/*.log | grep "^LINLEARN2: " | awk '{c+=$3; o+=$5; a+=$39; d+=$41} END {print "LINLEARN2 sum: calls", c, "out", o, "added", a, "declined", d}'
+cat $L/*.log | grep "^LINLEARN2: " | awk '{for (i = 2; i < NF; i += 2) s[$i] += $(i+1)} END {print "LINLEARN2 sum: calls", s["calls"], "out", s["out"], "added", s["added"], "declined", s["declined"]}'
