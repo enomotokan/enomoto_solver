@@ -1222,6 +1222,8 @@ impl Engine {
         }
         let t0 = crate::ticks::total();
         let mut d = self.d.take().expect("the engine domain");
+        // 衝突解析の出どころは LCG の探索役 (試作 `ENOMOTO_MIP_LIFTEXPL` の `l` と数えの区別)
+        d.conf_src = 1;
         let base = self.base;
         let mut pool = std::mem::replace(&mut self.pool, LitConflictPool::new(0, 1));
         let mut spool = std::mem::replace(&mut self.spool, LitConflictPool::new(0, 1));

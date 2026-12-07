@@ -986,6 +986,50 @@ pub(crate) fn round(prob: &mut MipProblem, verbose: bool) -> Round {
     if !has('g') && !no_return {
         prob.conflict_edges.extend(added_edges.iter().copied());
     }
+    // 試作 `ENOMOTO_MIP_SCCEQ` の `l` ([`super::scceq`]、FcsJ): 長さ 2 の節が増えたら、行・組・学んだ節の含意のグラフの強連結成分で同値と固定を足す。
+    // 同値は上の組の対の同値と同じ道 (軌道で広げる・前処理に返す・対称性の検出の後に返す)、固定は長さ 1 の衝突と同じ扱い (`F` なら軌道で閉じる)
+    if super::scceq::has('l') && !added_edges.is_empty() {
+        super::scceq::note_pairs(&added_edges);
+        let mut ce = prob.conflict_edges.clone();
+        let Some(o) = super::scceq::run(prob, &prob.col_lo, &prob.col_up, &mut ce, false, "PRELCG", verbose) else {
+            s.st.infeasible = true;
+            ST.with(|c| *c.borrow_mut() = Some(s));
+            return Round::Infeasible;
+        };
+        equiv.extend(o.equiv);
+        let mut fix: Vec<(usize, f64)> = o.fix;
+        if !fgens.is_empty() && !no_return {
+            let mut seen: HashSet<usize> = fix.iter().map(|f| f.0).collect();
+            let mut i = 0;
+            while i < fix.len() {
+                let (j, v) = fix[i];
+                i += 1;
+                for g in &fgens {
+                    if seen.insert(g[j]) {
+                        fix.push((g[j], v));
+                    }
+                }
+            }
+        }
+        for (j, v) in fix {
+            let u: Lit = if v == 0.0 { (j, false, 1.0) } else { (j, true, 0.0) };
+            if !bin(prob, j) || !s.units.insert((u.0, u.1, u.2.to_bits())) {
+                continue;
+            }
+            s.feas_units.push(u);
+            gain += 0.5;
+            gain_c += 0.5;
+            if !no_return {
+                if v == 0.0 {
+                    prob.col_up[j] = 0.0;
+                } else {
+                    prob.col_lo[j] = 1.0;
+                }
+                s.st.fixed01 += 1;
+                changed = true;
+            }
+        }
+    }
     // `F`: 同値を、確かめた生成元で軌道ごとに閉じるまで広げる
     if !fgens.is_empty() && !no_return {
         let key = |a: usize, b: usize, neg: bool| (a.min(b), a.max(b), neg);
