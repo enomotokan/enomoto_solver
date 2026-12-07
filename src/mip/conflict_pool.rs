@@ -122,6 +122,37 @@ pub fn dng_add(k: usize, v: u64) {
 ///   見張る文字は、木の今の定義域で成り立たない文字を先に選ぶ ([`LitConflictPool::rewatch_last_import`])。
 /// - 部分ごとの上限は今の木のプールの上限 (`ENOMOTO_T_MIP_LIT_CONFLICT_POOL`、5000) のまま、使われない回数で消す年齢の上限 (1000) もそのまま
 ///   (LCG の探索役の中のプールも、上限 1 万本と同じ年齢の上限を持つ。上限はメモリを抑えるために要る)
+/// 診断 `ENOMOTO_MIP_TPOOLCHK` (analysis/tpool_20261207): [`LitConflictPool::full_check`] を伝播ごとに回す (遅い)
+pub fn tpoolchk() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| env_str!("ENOMOTO_MIP_TPOOLCHK").is_some_and(|v| !matches!(v, "" | "0" | "off")))
+}
+
+/// 診断 `ENOMOTO_MIP_TPOOL=c` (analysis/tpool_20261207): 部分と LBD で半分捨てるのはそのまま、伝播は見張りでなく列の索引 (既定と同じ) で行う
+pub fn tpool_c() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| env_str!("ENOMOTO_MIP_TPOOL").is_some_and(|v| v.contains('c')))
+}
+
+/// 診断 `ENOMOTO_MIP_TPOOL` の `o`: 見張りの伝播で締めを枠の番号の順に課す
+pub fn tpool_o() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| env_str!("ENOMOTO_MIP_TPOOL").is_some_and(|v| v.contains('o')))
+}
+
+/// 診断 `ENOMOTO_MIP_TPOOL` の `l`: 見張りの伝播で締めを短い節から課す
+pub fn tpool_l() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| env_str!("ENOMOTO_MIP_TPOOL").is_some_and(|v| v.contains('l')))
+}
+
+/// `ENOMOTO_MIP_TPOOL` の `s` (2026-12-07 から `TPOOL=1` の中身。`u` で外す): 見張りの伝播で同じ (列, 側) の締めを強い方から課す
+/// (analysis/tpool_20261207: 弱い締めから課すと理由が積まれ、timtab1 1T が約 4 割遅かった)。`o`・`l` を付けたときはそちらの順
+pub fn tpool_s() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| tpool() && env_str!("ENOMOTO_MIP_TPOOL").is_some_and(|v| !v.contains('u') && !v.contains('o') && !v.contains('l')))
+}
+
 pub fn tpool() -> bool {
     static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *V.get_or_init(|| env_str!("ENOMOTO_MIP_TPOOL").is_some_and(|v| !matches!(v, "" | "0" | "off")))
@@ -145,6 +176,7 @@ pub struct LitConflictPool {
     /// 試作 `ENOMOTO_MIP_TPOOL` ([`tpool`]): 部分に分けて持つか、枠ごとの部分 (0 = 木の節、1 = LCG の節)、部分ごとの生きた数の見積もり
     /// (足すたびに増やし、年齢で消えた分は数えない。上限に届いたら数え直す)、部分ごとに捨てた数 (順位で)
     part_mode: bool,
+    chk: [u64; 4],
     part_slot: Vec<u8>,
     part_n: [usize; 2],
     pub part_reduced: [u64; 2],
@@ -262,6 +294,7 @@ impl LitConflictPool {
         LitConflictPool {
             overwritten: 0,
             part_mode: tpool(),
+            chk: [0; 4],
             part_slot: Vec::new(),
             part_n: [0; 2],
             part_reduced: [0; 2],
@@ -287,7 +320,7 @@ impl LitConflictPool {
             pending_meta: None,
             deep: Vec::new(),
             calls: 0,
-            wmode: super::lcg1('w') || tpool(),
+            wmode: super::lcg1('w') || (tpool() && !tpool_c()),
             watches: if super::lcg1('w') || tpool() { vec![Vec::new(); 2 * n] } else { Vec::new() },
             slot_w: Vec::new(),
             lbdmode: super::lcg1('b') || tpool(),
@@ -904,7 +937,11 @@ impl LitConflictPool {
             return r;
         }
         if self.wmode {
-            return self.propagate_watch(p, dom, start, tagger);
+            let r = self.propagate_watch(p, dom, start, tagger);
+            if r.is_ok() && tpoolchk() {
+                self.full_check(p, dom);
+            }
+            return r;
         }
         // 診断 `ENOMOTO_MIP_NODEPROF` (analysis/effaudit_20261204): 調べた衝突の数と、呼んだときに残っていた衝突のリテラルの数
         if super::nodeprof::on() {
@@ -915,7 +952,59 @@ impl LitConflictPool {
             super::nodeprof::count("cl_live_lits", live);
             return r;
         }
-        self.propagate_inner(p, dom, start, tagger)
+        let r = self.propagate_inner(p, dom, start, tagger);
+        if r.is_ok() && tpoolchk() {
+            self.full_check(p, dom);
+        }
+        r
+    }
+
+    /// 診断 `ENOMOTO_MIP_TPOOLCHK` (analysis/tpool_20261207): 伝播が Ok で終わった後に生きた衝突を全部調べ、伝播が拾わなかった
+    /// [調べた回数, 矛盾 (全部成り立つ), 締め (1 つだけ成り立たず、その否定がまだ課されていない), 調べた衝突の数] を数える
+    fn full_check(&mut self, p: &MipProblem, dom: &Domain) {
+        self.chk[0] += 1;
+        for c in self.slots.iter().flatten() {
+            self.chk[3] += 1;
+            let mut open: Option<&Lit> = None;
+            let mut n = 0;
+            for lit in c {
+                if !holds(p, dom, lit) {
+                    n += 1;
+                    if n > 1 {
+                        break;
+                    }
+                    open = Some(lit);
+                }
+            }
+            match (n, open) {
+                (0, _) => self.chk[1] += 1,
+                (1, Some(&(k, upper, v))) => {
+                    let int = p.is_int[k];
+                    let implied = if upper { dom.lo[k] >= if int { v.floor() + 1.0 } else { v } - 1e-9 } else { dom.up[k] <= if int { v.ceil() - 1.0 } else { v } + 1e-9 };
+                    if !implied {
+                        self.chk[2] += 1;
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// 診断 (ログ): 木の衝突の溜めの中身。生きた衝突の数・長さの平均・LBD の分布 (1, 2, 3-4, 5-8, 9-16, 17-)・使われた回数の分布 (0, 1, 2-3, 4-)、
+    /// 部分ごとの数と半分捨てた数、年齢で捨てた数・上書きした数、`ENOMOTO_MIP_TPOOLCHK` の数
+    pub fn diag_line(&self) -> String {
+        let (mut n, mut l, mut lb, mut us) = (0u64, 0u64, [0u64; 6], [0u64; 4]);
+        for (s, c) in self.slots.iter().enumerate() {
+            let Some(c) = c else { continue };
+            n += 1;
+            l += c.len() as u64;
+            let b = self.lbd.get(s).copied().unwrap_or(0);
+            lb[match b { 0 | 1 => 0, 2 => 1, 3..=4 => 2, 5..=8 => 3, 9..=16 => 4, _ => 5 }] += 1;
+            let u = self.uses.get(s).copied().unwrap_or(0);
+            us[match u { 0 => 0, 1 => 1, 2..=3 => 2, _ => 3 }] += 1;
+        }
+        format!("live {n} len avg {:.1} lbd {lb:?} uses {us:?} part_n {:?} part_reduced {:?} aged_out {} overwritten {} chk {:?} watch_mode {}",
+            l as f64 / n.max(1) as f64, self.part_n, self.part_reduced, self.removed, self.overwritten, self.chk, self.wmode)
     }
 
     /// 試作 `ENOMOTO_MIP_LCG1` の `w`: [`Self::propagate_inner`] と同じ働きを 2 watched literal で行う。変わった (列, 側) を見張る衝突だけを
@@ -1015,6 +1104,25 @@ impl LitConflictPool {
             }
             if fixes.is_empty() {
                 break;
+            }
+            // 診断 `ENOMOTO_MIP_TPOOL` の `o` (analysis/tpool_20261207): 締めを節の枠の番号の順に課す (列の索引の伝播に近い順)
+            // `l`: 短い節の締めから課す (同じ境界を締める節が並べば短い節が理由になる。同じ長さは枠の番号の順)
+            if tpool_o() || tpool_l() || tpool_s() {
+                let mut ord: Vec<usize> = (0..fixes.len()).collect();
+                if tpool_s() {
+                    // `s`: 同じ (列, 側) の締めは強い方から (上限は小さい方、下限は大きい方)。弱い方は `will` で飛ばされ、理由が積まれない
+                    ord.sort_by(|&a, &b| {
+                        let (ka, ua, va, _, sa) = fixes[a];
+                        let (kb, ub, vb, _, sb) = fixes[b];
+                        (ka, ua).cmp(&(kb, ub)).then(if ua { va.total_cmp(&vb) } else { vb.total_cmp(&va) }).then(sa.cmp(&sb))
+                    });
+                } else if tpool_l() {
+                    ord.sort_by_key(|&i| (self.slots[fixes[i].4].as_ref().map_or(0, |c| c.len()), fixes[i].4));
+                } else {
+                    ord.sort_by_key(|&i| fixes[i].4);
+                }
+                fixes = ord.iter().map(|&i| fixes[i]).collect();
+                fix_age = ord.iter().map(|&i| fix_age[i]).collect();
             }
             dom.set_external_tag(5);
             for (i, (k, upper, v, org, s)) in fixes.into_iter().enumerate() {
