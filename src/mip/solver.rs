@@ -31772,7 +31772,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             self.lit_conflicts.rewatch_last_import(self.p, &self.dom);
             let lbd = self.lcg_lbd_next.unwrap_or(l.len() as u32);
             self.lit_conflicts.set_last_lbd(lbd);
-        } else if ok && (super::lcg1('w') || super::lcg1('b') || super::conflict_pool::tpool()) {
+        } else if ok && (super::lcg1('w') || super::lcg1('b') || super::conflict_pool::tpool() || super::conflict_pool::fixsort('b')) {
             // 試作 `ENOMOTO_MIP_LCG1` の `w`・`b` (と `TPOOL` の木の節): 見張る文字を最後に変わった 2 つにし、LBD を置く (今のノードの変更の記録から)
             if let Some(ll) = self.lit_conflicts.last_lits() {
                 let pl = self.dom.lit_pos_levels(ll);
