@@ -1,7 +1,7 @@
 """型 D の試作 (ENOMOTO_MIP_ORDINV) の誤答の確かめ: 前処理の効く形 (平行な列・二項等式・列シングルトン・集合詰め込み行) を
 わざと入れた乱数の MIP を作り、HiGHS の最適値と、ENOMOTO の (行・列を並べ替えた) 解の目的値・実行可能性を突き合わせる。
 python fuzz_d.py 問題数 [開始seed]   (環境変数はそのまま渡る。ENOMOTO_MIP_ORDINV=edpq などを付けて回す)"""
-import random, sys, time
+import os, random, sys, time
 import highspy
 from enomoto_solver import Model
 inf = float("inf")
@@ -84,7 +84,7 @@ def ours(lp, perm):
         else:
             if l > -inf: M.add_constraint(e >= l)
             if u < inf: M.add_constraint(e <= u)
-    s = M.solve(mip_rel_gap=1e-9)
+    s = M.solve(mip_rel_gap=1e-9, threads=int(os.environ.get("ENOMOTO_MIP_THREADS", "0") or 0) or None)
     x = [v.value for v in xs] if s.status == "optimal" else None
     if x is not None:  # 元の問題で実行可能か
         viol = max([0.0] + [max(lo[j] - x[j], x[j] - up[j]) for j in range(n)] + [abs(x[j] - round(x[j])) for j in range(n) if it[j]]

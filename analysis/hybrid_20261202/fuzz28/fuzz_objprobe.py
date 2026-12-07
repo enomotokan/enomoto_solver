@@ -41,7 +41,7 @@ def load(name):
 
 
 WORKER = r'''
-import json, sys, importlib.util
+import json, os, sys, importlib.util
 sys.path.insert(0, "{wt}")
 __file__ = "{me}"
 exec(open("{me}").read().split("WORKER = ")[0])
@@ -58,7 +58,7 @@ for r, l, u in zip(rows, rlo, rup):
     else:
         if l > -inf: M.add_constraint(e >= l)
         if u < inf: M.add_constraint(e <= u)
-s = M.solve(mip_rel_gap=1e-9)
+s = M.solve(mip_rel_gap=1e-9, threads=int(os.environ.get("ENOMOTO_MIP_THREADS", "0") or 0) or None)
 print("RES", json.dumps([s.status, s.objective]))
 '''
 

@@ -3876,8 +3876,11 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
         _ => {}
     }
     // 試作 `ENOMOTO_MIP_PRELCG` ([`prelcg`]): 前処理の中の LCG が見つけた解 (前処理の途中の問題の列。前処理は列の番号を保つ) を、
-    // 前処理の後の問題で固定の列を固定の値にして、実行可能なら開始解にする (ほかに開始解がないときだけ)
-    if let (Some(Presolved::Reduced { prob, .. }), Some(mut x)) = (&presolved, prelcg::take_solution()) {
+    // 前処理の後の問題で固定の列を固定の値にして、実行可能なら開始解にする (ほかに開始解がないときだけ)。
+    // 取り出すのは主の求解だけ (前処理の中の VB01 などの sub-MIP・成分の子が取ると、主の前処理の LCG が暫定解を失い、打ち切り値に
+    // 頼る節の溜めのまま打ち切り値なしで次の回を探す: mzzv42z)
+    let prelcg_sol = if !params.submip && !compsplit::in_child() { prelcg::take_solution() } else { None };
+    if let (Some(Presolved::Reduced { prob, .. }), Some(mut x)) = (&presolved, prelcg_sol) {
         if x.len() == prob.n && hnf_subst_map.is_empty() && solver::START_SOL.with(|s| s.borrow().is_none()) {
             for j in 0..prob.n {
                 if prob.col_lo[j] >= prob.col_up[j] {

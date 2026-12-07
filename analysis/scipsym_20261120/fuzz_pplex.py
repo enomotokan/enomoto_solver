@@ -5,7 +5,7 @@
     一部で重み・目的を対称なまま (全て -1) か、軌道ごとに同じ重みにする (Hamming の重さで重み)。一部で総数の上限 sum x <= K。
  1. 巡回グラフ Z_n (n = 6〜40) の最大独立集合 (辺 x_u + x_v <= 1、または 3 点のクリーク行)。一部で 1 列の境界を変えて対称性を崩す。
  2. 同じ機械への割り当て (行 sum_m x_{i,m} <= 1 か = 1、容量の行)。オービトープを切って (ENOMOTO_MIP_NO_ORBITOPE=1 を外から) 回すと PPLEX に回る。"""
-import random, sys, time, highspy
+import os, random, sys, time, highspy
 from enomoto_solver import Model
 
 inf = float('inf')
@@ -83,7 +83,7 @@ def ours(lp):
         else:
             if l > -inf: M.add_constraint(e >= l)
             if u < inf: M.add_constraint(e <= u)
-    s = M.solve(mip_rel_gap=1e-9)
+    s = M.solve(mip_rel_gap=1e-9, threads=int(os.environ.get("ENOMOTO_MIP_THREADS", "0") or 0) or None)
     return s.status, s.objective, [x.value for x in xs] if s.status == "optimal" else None
 
 

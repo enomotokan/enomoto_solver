@@ -782,6 +782,12 @@ pub(crate) fn round(prob: &mut MipProblem, verbose: bool) -> Round {
         }
     }
     let mut gain = 0.0;
+    // 溜めに打ち切り値に頼る節があり (前の回までに暫定解の打ち切り値の下で探した)、その暫定解をもう持っていなければ、この回の
+    // プロービングと探索の結果も打ち切り値に頼るのに、それを受け止める暫定解がない。前処理には返さず (長さ 1 は打ち切り値に頼る締めとして
+    // FJ の範囲にだけ渡す)、実行不能とも言わない。暫定解は前処理の後に開始解として取り出され `s.sol` が空になるので、対称性の検出の後の回
+    // ([`after_detect`]) がこれに当たる (fuzz_sym 1T の種 24: 頼る固定を大域的な固定として返し、軌道で広げて実行不能と答えた)。
+    // 暫定解を持つ回は今まで通り (打ち切り値で絞った前処理は `prechain::must_start` で暫定解を開始解に持たせる)
+    let dep = s.obj_dep && s.sol.is_none();
     let mut pout = ProbeOut::default();
     // 手の配分: 前の回までの成果 / 手間の比で分ける (両方の手に記録がそろうまでは半分ずつ)
     let (rp, rc) = (s.gp / s.tp.max(1.0), s.gc / s.tc.max(1.0));
@@ -973,7 +979,7 @@ pub(crate) fn round(prob: &mut MipProblem, verbose: bool) -> Round {
         s.eng.reset_pool(prob, &v);
     }
     let tc_used = crate::ticks::total() - tc0;
-    if pout.infeasible || end_closed {
+    if (pout.infeasible || end_closed) && !dep {
         s.st.infeasible = true;
         s.st.ticks += crate::ticks::total() - tr0;
         if verbose {
@@ -1064,6 +1070,16 @@ pub(crate) fn round(prob: &mut MipProblem, verbose: bool) -> Round {
         if j >= prob.n || !prob.is_int[j] || !s.units.insert((j, up, v.to_bits())) {
             continue;
         }
+        if dep {
+            obj_units.push((j, up, v));
+            gain += 0.5;
+            if from_p {
+                gain_p += 0.5;
+            } else {
+                gain_c += 0.5;
+            }
+            continue;
+        }
         s.feas_units.push((j, up, v));
         let was_bin = bin(prob, j);
         if no_return {
@@ -1104,6 +1120,9 @@ pub(crate) fn round(prob: &mut MipProblem, verbose: bool) -> Round {
     // 衝突の組 (固定された列に触れるものは捨てる)。行 (と前からある組) の衝突グラフにすでにある組は数えず足さない (重なりは数えない)。
     // 同じ組は 1 度だけ数える
     let mut added_edges: Vec<(u32, u32)> = Vec::new();
+    if dep {
+        new_edges.clear();
+    }
     let g = (!new_edges.is_empty()).then(|| {
         let binary: Vec<bool> = (0..prob.n).map(|j| bin(prob, j)).collect();
         super::clique::CliqueGraph::build_with(prob.n, &prob.rows, &prob.row_lo, &prob.row_up, &binary, &prob.col_lo, &prob.col_up, &prob.conflict_edges)
@@ -1130,7 +1149,7 @@ pub(crate) fn round(prob: &mut MipProblem, verbose: bool) -> Round {
     }
     s.st.edges += added_edges.len();
     // 同値: 組 (a, b) と (a^1, b^1) がそろえば b = ¬a (0-1 列の値で x_jb = x_ja か 1 − x_ja)
-    let mut equiv: Vec<(usize, usize, bool)> = pout.equiv.clone();
+    let mut equiv: Vec<(usize, usize, bool)> = if dep { Vec::new() } else { pout.equiv.clone() };
     for &(a, b) in &added_edges {
         if s.edges.contains(&((a ^ 1).min(b ^ 1), (a ^ 1).max(b ^ 1))) || g.as_ref().is_some_and(|g| g.adjacent(a ^ 1, b ^ 1)) {
             equiv.push(((a / 2) as usize, (b / 2) as usize, (a & 1) == (b & 1)));

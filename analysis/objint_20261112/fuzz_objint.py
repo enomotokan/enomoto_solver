@@ -171,7 +171,7 @@ def ours(lp):
     sys.stdout.flush()
     fd, path = tempfile.mkstemp(); saved = os.dup(2); saved1 = os.dup(1); os.dup2(fd, 2); os.dup2(fd, 1)
     try:
-        s = M.solve(mip_rel_gap=1e-9)
+        s = M.solve(mip_rel_gap=1e-9, threads=int(os.environ.get("ENOMOTO_MIP_THREADS", "0") or 0) or None)
     finally:
         sys.stdout.flush(); os.dup2(saved, 2); os.dup2(saved1, 1); os.close(saved); os.close(saved1); os.close(fd)
     log = open(path).read(); os.unlink(path); LASTLOG[0] = log
