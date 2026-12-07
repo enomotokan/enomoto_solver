@@ -12,7 +12,8 @@ res_s*.jsonl (今の既定 def と HiGHS 1.15.1、{1, 4} スレッド、種 1、
    ほかに: 当方の根の下界 (root_bound) と HiGHS の根の下界 (木の表で処理済みのノードが正の最初の行の BestBound)、最初の解の時刻、
    最後の上下界、ノード数・ノードあたりの秒、最大 RSS。
 3. 型 (bighighs の A〜H) を規則で付ける (主な型 1 つ + 付く型):
-   段階ごとに「当方 − HiGHS」の秒を出し、いちばん大きい段階で主な型を決める (前処理 → E、根の LP → F、根の残り → C、木 → D)。
+   段階ごとに「当方 − HiGHS」の秒を出し、いちばん大きい段階で主な型を決める (前処理 → E、根の LP → F、根の残り → C、木 → D。
+   いちばん大きい差が 5 秒と当方の全体の 1 割の大きいほうに届かなければ D)。
    付く型: A = 当方の最初の解が HiGHS の最初の解より 30 秒以上かつ 2 倍以上遅い、または解なし。
    B = 根の下界の閉じ方 (|root − z*| の相対) が HiGHS より 0.5% 以上悪い。G = 前処理の後の nnz が HiGHS の 1.3 倍以上。
    H = 最大 RSS が HiGHS の 4 倍以上かつ 4 GB 以上、または -9 の crash。
@@ -136,6 +137,7 @@ for th in ("t1", "t4"):
         na, nb_ = A["size"]["nnz"] if A.get("size") else None, B["size"]["nnz"] if B.get("size") else None
         ex = {"E": A["PRE"] - B["PRE"], "F": A["LP"] - B["LP"], "C": A["ROOT"] - B["ROOT"], "D": A["TREE"] - B["TREE"]}
         main = max(ex, key=ex.get)
+        if ex[main] < max(5.0, 0.1 * A["T"]): main = "D"  # どの段階の差も小さい: 時間は木 (探索の効き) の差とみる
         tags = set()
         if obj(a) is None or (fa is not None and fb is not None and fa >= fb + 30 and fa >= 2 * fb) or (fa is None and fb is not None): tags.add("A")
         if rca is not None and rcb is not None and rca >= rcb + 0.005: tags.add("B")
