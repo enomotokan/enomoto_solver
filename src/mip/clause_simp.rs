@@ -9,7 +9,7 @@
 //!   - 置いた所までで矛盾 → 置いた文字だけの節に縮める。
 //!   - 次の文字が偽になった → 置いた文字とその文字の節に縮める。
 //!   - 次の文字がすでに成り立つ → その文字を除く (置いた文字から出る)。
-//!   対象は順位 ((使われた回数 + 1) / LBD) の高い節から。
+//!   対象は順位 ((使われた回数 + 1) / LBD) の高い節から。文字がすべて整数列の節だけ (連続列の境界の伝播は置く順で結果が変わりうる)。
 //! - 導出に使うのは、作り直す前の溜めの節と問題の行・論理の制約だけ (打ち切り値は使わない)。溜めの節が大域的に正しければ縮めた節も正しい。
 //!   溜めにノードの中だけの節 (確かめられない葉を外した節) や打ち切り値に頼る節があれば、縮めた節も同じ性質になる
 //!   (呼ぶ側がその性質に合わせて使う)。
@@ -204,9 +204,11 @@ pub(crate) fn run(p: &MipProblem, d: &mut Domain, pool: &mut LitConflictPool, mu
         })
         .collect();
     let n0 = cl.len();
+    // 確かめの診断用: 始めの溜めの節 (伝播で年齢が進むと溜めから消える節があるので、始めに写しておく)
+    let orig: Vec<(Vec<Lit>, u32)> = if check_on() { cl.iter().map(|c| (c.0.clone(), c.2)).collect() } else { Vec::new() };
     let mut changed = vec![false; n0];
     // 縮めた順の節 (確かめの診断で、それまでに縮めた節も溜めに足しながら確かめる)
-    let mut deriv: Vec<Vec<Lit>> = Vec::new();
+    let mut deriv: Vec<(Vec<Lit>, &'static str, Vec<Lit>)> = Vec::new();
     // ---- 包摂・自己包摂 ----
     if has('s') && n0 > 1 {
         let mut occ: Vec<Vec<u32>> = vec![Vec::new(); p.n];
@@ -276,10 +278,11 @@ pub(crate) fn run(p: &MipProblem, d: &mut Domain, pool: &mut LitConflictPool, mu
                             continue;
                         }
                         // 同じ列の文字が A に 2 つあると、相補の文字を 2 度使いうる: A の相補でない文字が全部 rest から出ることを上で確かめた
+                        let before = cl[bi].0.clone();
                         cl[bi].0 = rest;
                         changed[bi] = true;
                         if check_on() {
-                            deriv.push(cl[bi].0.clone());
+                            deriv.push((cl[bi].0.clone(), "ssr", before));
                         }
                         out.shrunk_lits += 1;
                         DIAG[8].fetch_add(1, Ordering::Relaxed);
@@ -295,7 +298,9 @@ pub(crate) fn run(p: &MipProblem, d: &mut Domain, pool: &mut LitConflictPool, mu
         let r0 = fix(p, d, pool, &mut logic, 0, end);
         if r0 == Some(true) {
             let mark0 = d.stack_len();
-            let mut idx: Vec<usize> = (0..n0).filter(|&i| cl[i].3 && cl[i].0.len() >= 2).collect();
+            // 文字がすべて整数列の節だけ (連続列の境界の伝播は締める幅の扱いで置く順・回数により結果が変わりうるので、
+            // 連続列の文字を含む節は vivify しない。確かめの診断で再現できない節が出た: fc_big の 4T)
+            let mut idx: Vec<usize> = (0..n0).filter(|&i| cl[i].3 && cl[i].0.len() >= 2 && cl[i].0.iter().all(|l| l.0 < p.n && p.is_int[l.0])).collect();
             // 順位 (使われた回数 + 1) / LBD の高い順 (同じなら短い順)
             idx.sort_by(|&x, &y| {
                 let rx = (f64::from(cl[x].1) + 1.0) / f64::from(cl[x].2);
@@ -346,7 +351,7 @@ pub(crate) fn run(p: &MipProblem, d: &mut Domain, pool: &mut LitConflictPool, mu
                 if let Some(r) = res.filter(|r| r.len() < cl[i].0.len() && !r.is_empty()) {
                     out.shrunk_lits += cl[i].0.len() - r.len();
                     if check_on() {
-                        deriv.push(r.clone());
+                        deriv.push((r.clone(), "viv", cl[i].0.clone()));
                     }
                     cl[i].0 = r;
                     changed[i] = true;
@@ -381,33 +386,36 @@ pub(crate) fn run(p: &MipProblem, d: &mut Domain, pool: &mut LitConflictPool, mu
     if check_on() && !deriv.is_empty() {
         // 作り直す前の溜めの写しに、縮めた順に節を足しながら確かめる: 節の文字を全部置いて伝播し、矛盾が出るか
         // (自己包摂で縮めた節からさらに縮めることがあるので、それまでに縮めた節も使う)。手間の予算は数えない
-        let orig: Vec<(Vec<Lit>, u32)> = pool.live_meta().into_iter().map(|(c, _, l)| (c, l)).collect();
         let mut cp = pool.rebuilt(p.n, &orig);
-        for c in &deriv {
+        cp.set_max_age(u32::MAX);
+        for (c, src, before) in &deriv {
             undo(p, d, base);
             if fix(p, d, &mut cp, &mut logic, 0, f64::INFINITY) != Some(true) {
                 break;
             }
             let mark0 = d.stack_len();
             DIAG[10].fetch_add(1, Ordering::Relaxed);
+            // 導いたときと同じに、文字を 1 つ置くたびに伝播する (連続列の境界の締めは置く順と伝播の回数で固定点が変わりうる)
             let mut conflict = false;
             for l in c {
-                if falsified(p, d, l) || !assert_lit(p, d, l) {
+                if holds(p, d, l) {
+                    continue;
+                }
+                let mark = d.stack_len();
+                if falsified(p, d, l) || !assert_lit(p, d, l) || fix(p, d, &mut cp, &mut logic, mark, f64::INFINITY) == Some(false) {
                     conflict = true;
                     break;
                 }
-            }
-            if !conflict {
-                conflict = fix(p, d, &mut cp, &mut logic, mark0, f64::INFINITY) == Some(false);
             }
             undo(p, d, mark0);
             if !conflict {
                 DIAG[9].fetch_add(1, Ordering::Relaxed);
                 if diag_on() {
-                    eprintln!("CLSIMP: check failed: {c:?}");
+                    eprintln!("CLSIMP: check failed ({src}): {c:?} from {before:?}");
                 }
             }
             cp.add(c, false);
+            let _ = (src, before);
         }
         undo(p, d, base);
     }
