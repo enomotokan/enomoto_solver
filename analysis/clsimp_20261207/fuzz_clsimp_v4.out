@@ -1,0 +1,8 @@
+#### ENOMOTO_MIP_THREADS=1 PRELCG=
+== fuzz_tiny: env ENOMOTO_MIP_REL_GAP=1e-9 python3 benchmarks/equiv2_bug_20261022/fuzz_tiny.py 400 0
+rc=0 確かめの失敗 0 最後の通算
+bad 0 of 400 time 3.5 (strict 9: 値の一致だけの以前の判定)
+== fuzz_highs: env ENOMOTO_MIP_REL_GAP=1e-9 python3 scripts/mip_fuzz_vs_highs.py 300
+rc=0 確かめの失敗 0 最後の通算 {"calls": 218, "ran": 75, "removed": 590, "shrunk": 352, "shrunk_lits": 638, "units": 9, "pairs": 28, "vivified": 216, "ssr": 532, "check_fail": 0, "checked": 609, "ticks": 15377867, "clauses": 28, "budget": 1.1499e5, "gain_simp": 748, "gain_search": 79499, "submip": [0, 0, 0]}
+bad 0 of 300 time 4.4
+== fuzz_objint: python3 analysis/objint_20261112/fuzz_objint.py 1000 0
