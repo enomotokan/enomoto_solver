@@ -39040,6 +39040,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 eprintln!("MIP: strong branching: tightened {} general integer bounds by convexity (ENOMOTO_MIP_SB_TIGHTEN)", self.sb_tighten_count);
             }
             eprintln!("MIP: literal conflicts: added {}, in pool {} (aged out {}), pruned {} nodes, tightened {} bounds", self.lit_stats[0], self.lit_conflicts.len(), self.lit_conflicts.removed, self.lit_stats[1], self.lit_stats[2]);
+            eprintln!("MIP: literal conflict pool: {}", self.lit_conflicts.diag_line());
             if super::lcg1('k') {
                 let cs = self.lit_conflicts.carry_stats;
                 eprintln!("MIP: LCG1 k: conflicts carried from before the restart: added {}, used (pruned or tightened at least once) {}", cs[0], cs[1]);
