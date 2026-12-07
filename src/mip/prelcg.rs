@@ -39,6 +39,12 @@ use std::collections::HashSet;
 ///   (軌道で閉じているので、前処理の終わりの検出を崩さない)。生成元が 1 本も成り立たなくなったら、広げずに返すのもやめる
 ///   前処理の終わりの検出には、その生成元を引き継ぐ ([`front_seed`]。今の問題で確かめ直して通ったものを群の最初に入れる)
 /// - `C`: (`F` と) 前処理の一番前の検出の列の色も、前処理の終わりの検出の初めの色に引き継ぐ (比べ用。群が小さくなりうる)
+/// - `q`: 連続列の残る葉で、答え待ち ([`Leaf::Pending`]) にして回を止める代わりに、整数を葉の値に固めた LP を解く
+///   ([`super::lcgthread::solve_leaf`]、LCGTHREAD の `f` と同じ形)。実行不能・打ち切り値以上なら Farkas・双対値の証明の行
+///   ([`Leaf::Infeasible`]、数値の守りも `f` と同じ)、実行可能なら解 ([`Leaf::Feasible`]、前処理の LCG の解・打ち切り値になる)。
+///   LP は回ごとに今の問題で作る ([`leaf_lp`]): LP による固定の最初の LP の基底を預かっていて ([`after_first_lp`])、行と列の数が
+///   合えば (LP による固定の後の回) 全部の行の LP をその基底から始める。そうでなければ (前の回)、自由な連続列を含む行だけの小さい LP。
+///   どちらも葉から葉へ前の基底から続けて解く。LP の手間は手間 (ticks) で数えるので、前処理の LCG の回の手間に入る
 pub(crate) fn on() -> bool {
     env_str!("ENOMOTO_MIP_PRELCG").is_some_and(|v| !v.is_empty() && v != "0" && v != "off")
 }
@@ -99,6 +105,12 @@ pub(crate) struct Stats {
     /// LP による固定の後の区切り: LP の解を phase にした回数・被約費用で締めた境界の数
     pub lp_phase: u32,
     pub rc_fixed: usize,
+    /// `q`: 葉の LP [解いた数, 証明の行で閉じた, 証明の行なしで閉じた, 解, 確かめられない]・その秒・
+    /// 最初の LP の基底から始めた回の数・行を絞った LP の行の数 (回の通算) と全部の行の数 (回の通算)
+    pub leaf_lp: [u64; 5],
+    pub leaf_lp_secs: f64,
+    pub leaf_lp_warm: u32,
+    pub leaf_lp_rows: [usize; 2],
 }
 
 struct State {
@@ -135,12 +147,16 @@ struct State {
     tp: f64,
     tc: f64,
     st: Stats,
+    /// `q`: この回の葉の LP
+    lp: Option<crate::simplex::mip_lp::TwoStageLp>,
+    /// `q`: LP による固定の最初の LP の基底 (列の数, 行の数, 基底)。次の回 (LP による固定の後の回) で使う
+    first_basis: Option<(usize, usize, super::lp::Basis)>,
 }
 
 /// 主の求解の前処理の間だけ有効にする印 (落とすと外す)。始めに前の求解の状態を捨てる
 /// 主の求解の前処理の間だけ有効にする印。入るときに今の求解で決め直し (主の求解でなければ切)、落とすと前の値に戻す
 /// (成分ごとの子の求解 (compsplit) が外の求解の中で走るとき、外の印が子に漏れて子の前処理で回っていた: fuzz_slack の種 5778)
-pub(crate) struct Guard(bool);
+pub(crate) struct Guard(bool, bool);
 
 pub(crate) fn begin(main: bool) -> Guard {
     let on_now = on() && main;
@@ -153,11 +169,21 @@ pub(crate) fn begin(main: bool) -> Guard {
         FRONT_COLS.with(|c| c.borrow_mut().clear());
         T0.with(|t| t.set(crate::ticks::total()));
     }
-    Guard(prev)
+    Guard(prev, on_now)
 }
 
 impl Drop for Guard {
     fn drop(&mut self) {
+        // 診断 `ENOMOTO_MIP_PRELCG_DIAG=1`: 主の求解の前処理の終わりに、前処理の LCG の成果を 1 行 (`PRELCG: {...}`、標準エラー) 出す
+        if self.1 && env_str!("ENOMOTO_MIP_PRELCG_DIAG").is_some_and(|v| v == "1") {
+            if let Some(st) = stats() {
+                eprintln!(
+                    "PRELCG: {{\"rounds\": {}, \"ticks\": {:.4e}, \"conflicts\": {}, \"learned\": [{}, {}, {}], \"leaves\": {}, \"pending\": {}, \"leaf_lps\": {}, \"leaf_proofs\": {}, \"leaf_closed_noproof\": {}, \"leaf_sols\": {}, \"leaf_unknown\": {}, \"leaf_lp_secs\": {:.4}, \"leaf_lp_warm\": {}, \"leaf_lp_rows\": [{}, {}], \"sol\": {}, \"closed_opt\": {}, \"infeasible\": {}, \"gain\": {:.4}}}",
+                    st.rounds, st.ticks, st.conflicts, st.learned[0], st.learned[1], st.learned[2], st.leaves[0], st.leaves[1], st.leaf_lp[0], st.leaf_lp[1], st.leaf_lp[2], st.leaf_lp[3], st.leaf_lp[4],
+                    st.leaf_lp_secs, st.leaf_lp_warm, st.leaf_lp_rows[0], st.leaf_lp_rows[1], st.sol, st.closed_opt, st.infeasible, st.gain
+                );
+            }
+        }
         MAIN.with(|m| m.set(self.0));
     }
 }
@@ -178,6 +204,10 @@ struct PHost<'a> {
     lim: f64,
     /// 葉に着いた数・そのうち連続列が残って答え待ち ([`Leaf::Pending`]) にした数
     leaves: &'a mut [u64; 2],
+    /// `q`: 葉の LP (なければ今の形の答え待ち) とその診断 ([`Stats::leaf_lp`]・秒)
+    lp: Option<&'a mut Option<crate::simplex::mip_lp::TwoStageLp>>,
+    lp_st: &'a mut [u64; 5],
+    lp_secs: &'a mut f64,
 }
 
 impl Host for PHost<'_> {
@@ -196,6 +226,29 @@ impl Host for PHost<'_> {
         self.leaves[0] += 1;
         // 連続列の残る葉は答え待ちにする (段 1 では葉の LP を解かず、Unknown と同じに扱われる。段 2 で待ち行列に出す口)
         if (0..self.p.n).any(|j| d.lo[j] < d.up[j]) {
+            // `q`: 整数を固めた LP を解く
+            if let Some(slot) = self.lp.as_deref_mut() {
+                let t = std::time::Instant::now();
+                let r = super::lcgthread::solve_leaf(slot, self.p, &d.lo, &d.up, &[], self.lim, None, None, true);
+                *self.lp_secs += t.elapsed().as_secs_f64();
+                self.lp_st[0] += 1;
+                match r {
+                    super::lcgthread::LeafLp::Feas(x) => {
+                        self.lp_st[3] += 1;
+                        return Leaf::Feasible(x);
+                    }
+                    super::lcgthread::LeafLp::Inf(r) => {
+                        self.lp_st[if r.is_some() { 1 } else { 2 }] += 1;
+                        return Leaf::Infeasible(r.map(|(c, rhs, _)| (c, rhs)));
+                    }
+                    super::lcgthread::LeafLp::Unk => {
+                        // 確かめられない: 答え待ちと同じく、この回の探索を止める
+                        self.lp_st[4] += 1;
+                        self.stop.store(true, std::sync::atomic::Ordering::Relaxed);
+                        return Leaf::Unknown;
+                    }
+                }
+            }
             self.leaves[1] += 1;
             // 段 1 では答えが来ないので、その先は確かめられない葉を外すノードの中だけの節が溜まるだけ (回の終わりに捨てる)。
             // この回の探索を止める (neos-827175 では答え待ちの葉を外す長い節が溜まり続けて、溜めが 8 GB を越えた)
@@ -209,6 +262,37 @@ impl Host for PHost<'_> {
             Leaf::Unknown
         }
     }
+}
+
+/// `q`: この回の葉の LP を今の問題 `prob` で作る。自由な連続列がなければ `None` (葉は整数だけで決まる)。
+/// - `basis` (LP による固定の最初の LP の基底) の列と行の数が `prob` と合えば、全部の行の LP をその基底から始める。
+/// - そうでなければ、自由な連続列を含む行だけの LP (整数・固定の列だけの行は、葉では探索役の伝播が確かめている)。
+///   そのような行がなければ全部の行の LP にする
+fn leaf_lp(prob: &MipProblem, basis: Option<(usize, usize, super::lp::Basis)>, st: &mut Stats) -> Option<crate::simplex::mip_lp::TwoStageLp> {
+    let free: Vec<bool> = (0..prob.n).map(|j| !prob.is_int[j] && prob.col_lo[j] < prob.col_up[j]).collect();
+    if !free.iter().any(|&f| f) {
+        return None;
+    }
+    let full = || crate::simplex::mip_lp::TwoStageLp::new(&prob.col_lo, &prob.col_up, &prob.cost, &prob.rows, &prob.row_lo, &prob.row_up);
+    if let Some((_, _, b)) = basis.filter(|(n, m, _)| *n == prob.n && *m == prob.m) {
+        let mut lp = full();
+        lp.set_basis(&b);
+        st.leaf_lp_warm += 1;
+        st.leaf_lp_rows[0] += prob.m;
+        st.leaf_lp_rows[1] += prob.m;
+        return Some(lp);
+    }
+    let keep: Vec<usize> = (0..prob.m).filter(|&i| prob.rows[i].iter().any(|&(j, _)| free[j])).collect();
+    st.leaf_lp_rows[1] += prob.m;
+    if keep.is_empty() {
+        st.leaf_lp_rows[0] += prob.m;
+        return Some(full());
+    }
+    st.leaf_lp_rows[0] += keep.len();
+    let rows: Vec<Vec<(usize, f64)>> = keep.iter().map(|&i| prob.rows[i].clone()).collect();
+    let rlo: Vec<f64> = keep.iter().map(|&i| prob.row_lo[i]).collect();
+    let rup: Vec<f64> = keep.iter().map(|&i| prob.row_up[i]).collect();
+    Some(crate::simplex::mip_lp::TwoStageLp::new(&prob.col_lo, &prob.col_up, &prob.cost, &rows, &rlo, &rup))
 }
 
 /// 解 `x` の目的値より厳密に良い最大の格子の点 (定数項を除いた値)。刻みは [`MipProblem::objective_step`]、形は木の刈り込みの上限
@@ -330,6 +414,8 @@ pub(crate) fn round(prob: &mut MipProblem, verbose: bool) -> Round {
                 tp: 0.0,
                 tc: 0.0,
                 st: Stats::default(),
+                lp: None,
+                first_basis: None,
             }
         }
     };
@@ -423,6 +509,8 @@ pub(crate) fn round(prob: &mut MipProblem, verbose: bool) -> Round {
     let mut closed_opt = false;
     let mut conflicts = 0u64;
     let tc0 = crate::ticks::total();
+    // `q`: この回の葉の LP を今の問題で作る (LP の手間はこの回の手間に入る)
+    s.lp = if has('q') { leaf_lp(prob, s.first_basis.take(), &mut s.st) } else { None };
     let mut iters = 0u32;
     // `L`: 打ち切り値に頼る長さ 1 の衝突 (前処理には使わない。FJ の範囲にだけ渡す)
     let mut obj_units: Vec<Lit> = Vec::new();
@@ -453,7 +541,7 @@ pub(crate) fn round(prob: &mut MipProblem, verbose: bool) -> Round {
         let max_len = super::solver::conflict_max_len_of(prob.nint);
         let prm = Params { budget_ticks: rest, deadline: None, max_len, obj: &obj, phase: Vec::new(), stop: Some(&stop), max_restarts: u64::MAX };
         let mut sol = None;
-        let mut h = PHost { p: prob, sol: &mut sol, stop: &stop, lim, leaves: &mut s.st.leaves };
+        let mut h = PHost { p: prob, sol: &mut sol, stop: &stop, lim, leaves: &mut s.st.leaves, lp: if s.lp.is_some() { Some(&mut s.lp) } else { None }, lp_st: &mut s.st.leaf_lp, lp_secs: &mut s.st.leaf_lp_secs };
         let tk = crate::ticks::total();
         let (_, out) = s.eng.solve_under(prob, None, &prm, &mut h, &[]);
         conflicts += out.conflicts;
@@ -505,6 +593,8 @@ pub(crate) fn round(prob: &mut MipProblem, verbose: bool) -> Round {
         end_closed = closed && out.solutions == 0;
         break;
     }
+    // `q`: 葉の LP は回ごとに作り直す (次の回は問題が変わる)
+    s.lp = None;
     // 確かめられない葉を外したノードの中だけの節が溜めに入ったら、大域的に正しい節だけで溜めを作り直す (残すと次の回のプロービングの手や
     // 探索がそれで伝播し、正しくない固定を出す: fuzz_objint の種 787)
     if s.eng.is_tainted() {
@@ -833,7 +923,7 @@ pub(crate) fn stats() -> Option<Stats> {
 /// - 前処理の LCG が解を見つけていれば、その目的値 U (定数項を除く) を打ち切り値にして被約費用で境界を締める
 ///   (LP の値 z と被約費用 d_j: 下限にある整数列は x_j <= lo + floor((U − z) / d_j)、上限にある列は逆向き)。
 ///   U は実行可能な解の値なので、U 以下の解 (最適解を含む) は残る。締めた境界は `prob` に書き、数を返す
-pub(crate) fn after_first_lp(prob: &mut MipProblem, x: &[f64], rc: &[f64], z: f64, verbose: bool) -> usize {
+pub(crate) fn after_first_lp(prob: &mut MipProblem, x: &[f64], rc: &[f64], z: f64, basis: Option<super::lp::Basis>, verbose: bool) -> usize {
     if !MAIN.with(|m| m.get()) || has('l') || x.len() != prob.n || rc.len() != prob.n {
         return 0;
     }
@@ -842,6 +932,10 @@ pub(crate) fn after_first_lp(prob: &mut MipProblem, x: &[f64], rc: &[f64], z: f6
         let Some(s) = g.as_mut() else { return 0 };
         if s.n != prob.n {
             return 0;
+        }
+        // `q`: 次の回 (LP による固定の後の回) の葉の LP の始めの基底
+        if has('q') {
+            s.first_basis = basis.map(|b| (prob.n, prob.m, b));
         }
         s.eng.set_phase(prob, x);
         s.st.lp_phase += 1;
