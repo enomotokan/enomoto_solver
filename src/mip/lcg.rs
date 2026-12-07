@@ -402,6 +402,14 @@ thread_local! {
     /// を手間に数える。数えないと、目的の項の多い問題 (nw04: 4.6 万) で手間の予算が壁時計に追いつかない (analysis/prelcg_20261206 の 11 節)。
     /// 他の呼び手 (根・木) の手間は変えない
     pub(crate) static COUNT_OBJ_ROW: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// 試作 `ENOMOTO_MIP_PRELCG` の `E` (深さ k の試行の手、[`super::prelcg`] が立てる。0 なら使わない): 仮定のない探索で、決定が k 個置かれて
+    /// 矛盾がなければ、根 (写しの始め) まで戻して次の試行に移る (矛盾すれば普段どおり解析して節を学び、続ける)。
+    /// 試行の最初の決定は、まだ最初に試していない列を活動度の順に選ぶ ([`TRIED_FIRST`]。一巡したら始めから)
+    pub(crate) static DEPTH_CAP: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// `E`: 試行の最初の決定に使った列 (列の数が変わったら作り直す)
+    pub(crate) static TRIED_FIRST: std::cell::RefCell<Vec<bool>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// `E`: 矛盾なく深さ k に着いて戻した試行の数 (診断用)
+    pub(crate) static DEPTH_TRIALS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
 pub struct Params<'a> {
@@ -712,6 +720,20 @@ impl Engine {
     /// 学んだ節の順位 ([`LitConflictPool::live_ranked`]、節の鍵 → 順位)
     pub fn clause_ranks(&self) -> Vec<(Vec<Lit>, f64)> {
         self.pool.live_ranked().into_iter().map(|(c, r)| (c.clone(), r)).collect()
+    }
+
+    /// 試作 `ENOMOTO_MIP_CLSIMP` ([`super::clause_simp::run`]): 学んだ節の溜めを包摂・vivification で簡単にする。写しを始めまで戻し、
+    /// 伝播は記録の始めから流し直す。`search_gain` は前の呼び出しから後に学んだ節の数。答え待ちの葉がある間 (`q`) は回さない
+    pub fn simplify_clauses(&mut self, p: &MipProblem, logic: Option<&mut LogicView>, search_gain: f64) -> Option<super::clause_simp::Out> {
+        if self.closed || self.d.is_none() || (self.leafq && self.issued > self.confirmed) {
+            return None;
+        }
+        self.to_base(p);
+        let mut d = self.d.take().unwrap();
+        let r = super::clause_simp::run(p, &mut d, &mut self.pool, logic, self.base, search_gain);
+        self.d = Some(d);
+        self.prop_pos = 0;
+        r
     }
 
     pub fn live_clauses(&self) -> Vec<Vec<Lit>> {
@@ -1235,6 +1257,8 @@ impl Engine {
         let mut restart_i = self.restart_i;
         let mut next_restart = self.next_restart;
         let c0 = self.conflicts;
+        // 試作 `ENOMOTO_MIP_CLSIMP` の `r`: 前に簡単にしたときの衝突の数
+        let mut simp_c0 = c0;
         let mut out = Out { end: End::Timeout, learned: Vec::new(), conflicts: c0, decisions: 0, restarts: 0, solutions: 0, unknown_leaves: self.unknown_leaves, proof_leaves: 0, local_anal: 0, local_leaf: 0, max_step: 0.0, prop_halts: 0, sym: [0; 15], learned_img: Vec::new(), fj: [0; 4], learned_lbd: Vec::new() };
         // 表の行: 文字の側を係数の符号で (上限の文字は負)、右辺は負の NaN (探索役の節の印。`explain_change` が同じ列の文字も説明に入れる)
         let encode = |c: &[Lit]| -> (Vec<(usize, f64)>, f64) { (c.iter().map(|&(j, up, _)| (j, if up { -1.0 } else { 1.0 })).collect(), -f64::NAN) };
@@ -1725,6 +1749,13 @@ impl Engine {
                     decs.clear();
                     table.truncate(tlen);
                     prop_pos = base;
+                    // 試作 `ENOMOTO_MIP_CLSIMP` の `r`: 再スタートで学んだ節を簡単にする (答え待ちの葉がある間は回さない)
+                    if super::clause_simp::has('r') && !(leafq && issued > self.confirmed) {
+                        if super::clause_simp::run(p, &mut d, &mut pool, logic.as_deref_mut(), base, (out.conflicts - simp_c0) as f64).is_some() {
+                            prop_pos = 0;
+                        }
+                        simp_c0 = out.conflicts;
+                    }
                     if out.restarts >= prm.max_restarts {
                         out.end = End::Timeout;
                         break 'main;
@@ -1808,6 +1839,24 @@ impl Engine {
                     continue;
                 }
             }
+            // 試作 `PRELCG` の `E`: 深さ k の試行。矛盾なく k 個の決定を置けたら根まで戻す (再スタートと同じ戻し方)
+            let depth_cap = DEPTH_CAP.with(|c| c.get());
+            if depth_cap > 0 && assum.is_empty() && decs.len() >= depth_cap {
+                DEPTH_TRIALS.with(|c| c.set(c.get() + 1));
+                for (j, _, _) in d.changes_since(base) {
+                    if p.is_int[j] && d.lo[j] == d.up[j] {
+                        phase[j] = d.lo[j];
+                    }
+                }
+                let tlen = if lcgtbl { 0 } else { decs.first().map_or(table.len(), |&(_, t)| t) };
+                heap_reinsert(&mut heap, p, &d, base, &act);
+                ai0 = 0;
+                d.backtrack_to(p, base);
+                decs.clear();
+                table.truncate(tlen);
+                prop_pos = base;
+                continue;
+            }
             // 決定: 活動度の最も高い自由な整数列 (同じなら番号の小さい方)
             // (山の先頭から固定された列を外し、最初の自由な列。走査と同じ列になる)
             // 試作 `LCGFJ`: 0-1 でない自由な整数列は脇に置いて 0-1 列を先に選ぶ (脇に置いた列は山に戻す)
@@ -1873,6 +1922,39 @@ impl Engine {
                             Some(_) => heap.pop(&act),
                         }
                     };
+                }
+            }
+            // `E`: 試行の最初の決定は、まだ最初に試していない列から (活動度の順。脇に置いた列は山に戻す)
+            if depth_cap > 0 && assum.is_empty() && decs.is_empty() && best.is_some() {
+                let mut held2: Vec<usize> = Vec::new();
+                TRIED_FIRST.with(|t| {
+                    let mut t = t.borrow_mut();
+                    if t.len() != p.n {
+                        *t = vec![false; p.n];
+                    }
+                    best = loop {
+                        match heap.top() {
+                            None => break None,
+                            Some(j) if d.lo[j] < d.up[j] && !t[j] && (bin.is_empty() || bin[j]) => break Some(j),
+                            Some(j) => {
+                                heap.pop(&act);
+                                if d.lo[j] < d.up[j] {
+                                    held2.push(j);
+                                }
+                            }
+                        }
+                    };
+                    if best.is_none() {
+                        // 一巡した: 始めから
+                        t.iter_mut().for_each(|x| *x = false);
+                        best = held2.iter().copied().find(|&j| bin.is_empty() || bin[j]).or(held2.first().copied());
+                    }
+                    if let Some(j) = best {
+                        t[j] = true;
+                    }
+                });
+                for &j in &held2 {
+                    heap.insert(j, &act);
                 }
             }
             let Some(j) = best else {
