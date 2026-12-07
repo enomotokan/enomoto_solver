@@ -624,11 +624,17 @@ pub(crate) fn round(prob: &mut MipProblem, verbose: bool) -> Round {
         return Round::Infeasible;
     }
     if closed_opt {
-        // 見つけた解が最適: 列をその値に固定して前処理をかけ直す (前処理は空の問題になる。後処理で元の問題の解に戻る)
+        // 見つけた解が最適: 列をその値に固定して前処理をかけ直す (前処理は空の問題になる。後処理で元の問題の解に戻る)。
+        // 解が狭い許容誤差 (1e-9) で実行可能でなければ (`q` の葉の LP の解は連続列が 1e-6 の内でだけ実行可能なことがある)、
+        // 整数列だけ固定し、連続列は前処理・LP に任せる (その後の前処理が狭い許容誤差で実行不能と言わないように。Gzru の指摘)。
+        // 整数列をその値に固めても、残る連続の問題にはその解 (許容誤差の内) が入るので、最適値は失わない
         let x = s.sol.clone().unwrap();
+        let strict = prob.is_feasible(&x, 1e-9);
         for j in 0..prob.n {
-            prob.col_lo[j] = x[j];
-            prob.col_up[j] = x[j];
+            if strict || prob.is_int[j] {
+                prob.col_lo[j] = x[j];
+                prob.col_up[j] = x[j];
+            }
         }
         s.st.closed_opt = true;
         s.st.ticks += crate::ticks::total() - tr0;
