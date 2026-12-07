@@ -946,7 +946,7 @@ pub(crate) fn round(prob: &mut MipProblem, verbose: bool) -> Round {
     // 溜めに確かめられない葉を外した節があれば回さない。縮んだ節は、打ち切り値に頼る節が溜めになければ (`obj_dep` が偽)
     // 学んだ節と同じに前処理へ返す (長さ 1 は固定、0-1 の長さ 2 は `conflict_edges`)。頼るなら根・木に持ち越すだけ
     if super::clause_simp::has('p') && !s.eng.is_tainted() {
-        if let Some(o) = s.eng.simplify_clauses(prob, None, conflicts as f64) {
+        if let Some(o) = s.eng.simplify_clauses(prob, None) {
             s.st.clsimp[0] += o.removed;
             s.st.clsimp[1] += o.shrunk;
             s.st.clsimp[2] += o.shrunk_lits;

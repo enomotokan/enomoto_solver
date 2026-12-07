@@ -13,20 +13,32 @@
 //! - 導出に使うのは、作り直す前の溜めの節と問題の行・論理の制約だけ (打ち切り値は使わない)。溜めの節が大域的に正しければ縮めた節も正しい。
 //!   溜めにノードの中だけの節 (確かめられない葉を外した節) や打ち切り値に頼る節があれば、縮めた節も同じ性質になる
 //!   (呼ぶ側がその性質に合わせて使う)。
-//! - 手数の配り方 (決め打ちの値・新しい閾値なし): 成果 (縮んだ文字の数 + 消えた節の数 + 長さ 1 になった節の数) / 手間 を効率とし、
-//!   探索の効率 (学んだ節の数 / 探索の手間) と比べて、前の呼び出しから後の探索の手間を配る
-//!   (予算 = 探索の手間 × e_簡 / (e_簡 + e_探))。まだ回していなければ e_簡 = e_探 (半分)。成果が出なければ効率が下がり、自然に回らなくなる。
+//! - 手数の配り方 (決め打ちの値・新しい閾値なし): 前の呼び出しから後の探索の手間を、予算 = 探索の手間 × e_簡 / (e_簡 + e_探) で配る。
+//!   成果はどちらも「その後の伝播・矛盾で節が使われた回数」(溜めの `uses`。境界を締めた回数と矛盾を出した回数、つまり刈れた量) で測る。
+//!   - e_簡 = 縮めた節・消した節を包摂した節 (手を入れた節) が、置き直してから使われた回数の増え分 / 簡単にした手間 (通算)。
+//!     増え分は、手を入れる前のその節の使われ方 (前の置き直しからの回数 / その間の探索の手間) を差し引いた分 (0 未満は 0)。
+//!     使われた回数は後から積もるので、呼び出しのたびに、まだ数えていない増え分を足す。
+//!   - e_探 = 前の置き直しの後に学んだ節が使われた回数 / その間の探索の手間。
+//!   - まだ回していなければ e_簡 = e_探 (半分)。手を入れた節が使われなければ効率が下がり、自然に回らなくなる
+//!     (回らない間も、残った節が後で使われれば増え分が足されて戻る)。
+//!   - 前は成果を「縮んだ文字の数 + 消えた節の数 + 長さ 1 になった節の数」で測っていた (analysis/clsimp_20261207 の 3 節)。
+//!     探索の成果 (学んだ節の数) と物差しが合わず、bnatt で縮む文字が多いだけで手間を多く配っていた。
 //! - 文字: `s` 包摂・自己包摂、`v` vivification、`p` 前処理の LCG の回の終わりで回す、`r` LCG の探索役の再スタートで回す。
 //!   `1` は `svpr`。
 //! - 長さ 1・2 になった節は、前処理の LCG の回の終わりでは前処理の縮約 (固定・`conflict_edges`) に戻す (呼ぶ側、[`super::prelcg`])。
 //!   木の含意の表には入れない (LEARN2 の落とし穴: 木の伝播の理由が行でなく決定になり、衝突の解析と木の進み方が変わった)。
 //! - 診断 `ENOMOTO_MIP_CLSIMP_CHECK=1`: 縮めた節を、作り直す前の溜めで確かめる (文字を全部置いて伝播し、矛盾が出るか)。
-//!   出なければ数える (誤りの印)。`ENOMOTO_MIP_CLSIMP_DIAG=1`: 呼び出しごとに `CLSIMP: {...}` (通算) を標準エラーへ出す。
+//!   出なければ別の検算をする: 節の文字を列の境界として入れた問題をサブ MIP で解く。
+//!   - 実行不能なら、節は行だけから出る (正しい)。
+//!   - 点が出て、その点が作り直す前の溜めの節をどれも満たすなら、節は誤り (溜めと行を満たす点を切っている)。
+//!   - 点が溜めの節のどれかを破るなら、決められない (打ち切り値に頼る節を使った導出でありうる)。
+//!   - 時間内に決まらなければ、決められない。`ENOMOTO_MIP_CLSIMP_DIAG=1`: 呼び出しごとに `CLSIMP: {...}` (通算) を標準エラーへ出す。
 use super::conflict_pool::{Lit, LitConflictPool};
 use super::domain::Domain;
 use super::logic::LogicView;
 use super::problem::MipProblem;
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 fn val() -> &'static str {
@@ -56,11 +68,38 @@ thread_local! {
     static SIMP_TICKS: Cell<f64> = const { Cell::new(0.0) };
     static SIMP_GAIN: Cell<f64> = const { Cell::new(0.0) };
     static LAST_END: Cell<f64> = const { Cell::new(f64::NAN) };
+    /// 前の置き直しの記録 (成果を後から数える)
+    static TRACK: RefCell<Option<Track>> = const { RefCell::new(None) };
+    /// 確かめのサブ MIP の中 (入れ子にしない)
+    static IN_CHECK: Cell<bool> = const { Cell::new(false) };
+}
+
+/// 節の鍵 (文字を並べたもの。値はビットで比べる)
+type Key = Vec<(usize, bool, u64)>;
+
+fn key(c: &[Lit]) -> Key {
+    let mut k: Key = c.iter().map(|l| (l.0, l.1, l.2.to_bits())).collect();
+    k.sort_unstable();
+    k
+}
+
+/// 置き直したときの記録
+struct Track {
+    /// 手を入れた節 → 手を入れる前の使われ方 (探索の手間あたりの回数)
+    touched: HashMap<Key, f64>,
+    /// 置き直した溜めにあった節 (その後に学んだ節と分ける)
+    known: HashSet<Key>,
+    /// 置き直した時の手間
+    t0: f64,
+    /// もう成果として足した増え分
+    credited: f64,
 }
 
 /// 診断の通算 (全部のスレッド): [呼び出し, 回した呼び出し, 消えた節, 縮んだ節, 縮んだ文字, 長さ 1 になった節, 長さ 2 になった節,
-/// vivify した節, 自己包摂で縮めた節, 確かめで矛盾が出なかった節 (誤りの印), 確かめた節, 手間 (×1)]
-static DIAG: [AtomicU64; 12] = [const { AtomicU64::new(0) }; 12];
+/// vivify した節, 自己包摂で縮めた節, 確かめで矛盾が出なかった節, 確かめた節, 手間 (×1),
+/// 手を入れた節が使われた回数の増え分 (成果), 学んだ節が使われた回数 (探索の成果),
+/// サブ MIP の検算: 実行不能 (正しい), 誤り, 決められない]
+static DIAG: [AtomicU64; 17] = [const { AtomicU64::new(0) }; 17];
 
 /// 呼び出しの結果
 #[derive(Default, Debug)]
@@ -159,12 +198,11 @@ fn undo(p: &MipProblem, d: &mut Domain, mark: usize) {
     d.conflict = None;
 }
 
-/// この呼び出しの予算 (手間)。`search_ticks` は前の呼び出しから後の探索の手間、`search_gain` はその間に学んだ節の数
-fn budget(search_ticks: f64, search_gain: f64) -> f64 {
+/// この呼び出しの予算 (手間)。`search_ticks` は前の呼び出しから後の探索の手間、`e_s` は探索の効率 (使われた回数 / 手間)
+fn budget(search_ticks: f64, e_s: f64) -> f64 {
     if !(search_ticks > 0.0) {
         return 0.0;
     }
-    let e_s = search_gain / search_ticks;
     let (st, sg) = (SIMP_TICKS.with(|c| c.get()), SIMP_GAIN.with(|c| c.get()));
     let e_c = if st > 0.0 { sg / st } else { e_s };
     if !(e_c > 0.0) {
@@ -177,15 +215,58 @@ fn budget(search_ticks: f64, search_gain: f64) -> f64 {
     search_ticks * e_c / (e_c + e_s)
 }
 
+/// 前の置き直しからの成果を数える: 手を入れた節の使われた回数の増え分のうちまだ足していない分を通算に足し、探索の効率
+/// (その後に学んだ節が使われた回数 / 置き直してからの手間) を返す。置き直していなければ、溜めの全部の節を学んだ節とする
+fn credit(meta: &[(Vec<Lit>, u32, u32)], now: f64, search_ticks: f64) -> f64 {
+    TRACK.with(|t| {
+        let mut t = t.borrow_mut();
+        let (span, mut g_search, mut g_simp) = match t.as_ref() {
+            Some(tr) => (now - tr.t0, 0.0, 0.0),
+            None => (search_ticks, 0.0, 0.0),
+        };
+        for (c, u, _) in meta {
+            let u = f64::from(*u);
+            match t.as_ref() {
+                Some(tr) => {
+                    let k = key(c);
+                    if let Some(&rate) = tr.touched.get(&k) {
+                        g_simp += (u - rate * span).max(0.0);
+                    } else if !tr.known.contains(&k) {
+                        g_search += u;
+                    }
+                }
+                None => g_search += u,
+            }
+        }
+        if let Some(tr) = t.as_mut() {
+            let add = g_simp - tr.credited;
+            if add > 0.0 {
+                SIMP_GAIN.with(|c| c.set(c.get() + add));
+                DIAG[12].fetch_add(add as u64, Ordering::Relaxed);
+                tr.credited = g_simp;
+            }
+        }
+        DIAG[13].fetch_add(g_search as u64, Ordering::Relaxed);
+        if span > 0.0 { g_search / span } else { 0.0 }
+    })
+}
+
 /// 探索役の溜め `pool` を簡単にして置き直す。`d` は探索役の写しで、始め (`base`) まで戻してあること。
-/// 探索の手間は、このスレッドの前の呼び出しの終わりからの手間。`search_gain` はその間に学んだ節の数。
+/// 探索の手間は、このスレッドの前の呼び出しの終わりからの手間。成果の物差しは節が使われた回数 ([`credit`])。
 /// 予算が 0 なら何もしない (`None`)。`d` は `base` に戻して返す (伝播は呼ぶ側が流し直す)
-pub(crate) fn run(p: &MipProblem, d: &mut Domain, pool: &mut LitConflictPool, mut logic: Option<&mut LogicView>, base: usize, search_gain: f64) -> Option<Out> {
+pub(crate) fn run(p: &MipProblem, d: &mut Domain, pool: &mut LitConflictPool, mut logic: Option<&mut LogicView>, base: usize) -> Option<Out> {
+    if IN_CHECK.with(|c| c.get()) {
+        return None;
+    }
     DIAG[0].fetch_add(1, Ordering::Relaxed);
     let now = crate::ticks::total();
     let last = LAST_END.with(|c| c.get());
     let search_ticks = if last.is_finite() { now - last } else { now };
-    let b = budget(search_ticks, search_gain);
+    let meta = pool.live_meta();
+    let e_s = credit(&meta, now, search_ticks);
+    // 手を入れる前の使われ方を測る間 (前の置き直しから、またはこのスレッドの前の呼び出しから)
+    let span_before = TRACK.with(|t| t.borrow().as_ref().map(|tr| now - tr.t0)).unwrap_or(search_ticks);
+    let b = budget(search_ticks, e_s);
     LAST_END.with(|c| c.set(now));
     if !(b > 0.0) || !(has('s') || has('v')) {
         return None;
@@ -195,8 +276,7 @@ pub(crate) fn run(p: &MipProblem, d: &mut Domain, pool: &mut LitConflictPool, mu
     DIAG[1].fetch_add(1, Ordering::Relaxed);
     let mut out = Out::default();
     // 節 (文字は列・向き・値で並べる), 使われた回数, LBD, 生きているか
-    let mut cl: Vec<(Vec<Lit>, u32, u32, bool)> = pool
-        .live_meta()
+    let mut cl: Vec<(Vec<Lit>, u32, u32, bool)> = meta
         .into_iter()
         .map(|(mut c, u, l)| {
             c.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)).then(a.2.total_cmp(&b.2)));
@@ -207,6 +287,8 @@ pub(crate) fn run(p: &MipProblem, d: &mut Domain, pool: &mut LitConflictPool, mu
     // 確かめの診断用: 始めの溜めの節 (伝播で年齢が進むと溜めから消える節があるので、始めに写しておく)
     let orig: Vec<(Vec<Lit>, u32)> = if check_on() { cl.iter().map(|c| (c.0.clone(), c.2)).collect() } else { Vec::new() };
     let mut changed = vec![false; n0];
+    // 他の節を包摂して消した節 (成果を数える。手を入れた節に入れる)
+    let mut subsumer = vec![false; n0];
     // 縮めた順の節 (確かめの診断で、それまでに縮めた節も溜めに足しながら確かめる)
     let mut deriv: Vec<(Vec<Lit>, &'static str, Vec<Lit>)> = Vec::new();
     // ---- 包摂・自己包摂 ----
@@ -268,6 +350,7 @@ pub(crate) fn run(p: &MipProblem, d: &mut Domain, pool: &mut LitConflictPool, mu
                     None => {
                         // B は A から出る: 消す
                         cl[bi].3 = false;
+                        subsumer[a] = true;
                         out.removed += 1;
                     }
                     Some(k) => {
@@ -410,8 +493,10 @@ pub(crate) fn run(p: &MipProblem, d: &mut Domain, pool: &mut LitConflictPool, mu
             undo(p, d, mark0);
             if !conflict {
                 DIAG[9].fetch_add(1, Ordering::Relaxed);
+                let v = submip_check(p, c, &orig);
+                DIAG[14 + v as usize].fetch_add(1, Ordering::Relaxed);
                 if diag_on() {
-                    eprintln!("CLSIMP: check failed ({src}): {c:?} from {before:?}");
+                    eprintln!("CLSIMP: check failed ({src}), sub-MIP {}: {c:?} from {before:?}", ["valid", "WRONG", "unknown"][v as usize]);
                 }
             }
             cp.add(c, false);
@@ -421,11 +506,15 @@ pub(crate) fn run(p: &MipProblem, d: &mut Domain, pool: &mut LitConflictPool, mu
     }
     if out.removed > 0 || out.shrunk > 0 {
         *pool = pool.rebuilt(p.n, &newc);
+        // 手を入れた節 (縮めた節・他を包摂した節) と、手を入れる前の使われ方を覚える
+        let rate = |u: u32| if span_before > 0.0 { f64::from(u) / span_before } else { 0.0 };
+        let touched: HashMap<Key, f64> = cl.iter().enumerate().filter(|(i, c)| c.3 && (changed[*i] || subsumer[*i])).map(|(_, c)| (key(&c.0), rate(c.1))).collect();
+        let known: HashSet<Key> = newc.iter().map(|c| key(&c.0)).collect();
+        TRACK.with(|t| *t.borrow_mut() = Some(Track { touched, known, t0: crate::ticks::total(), credited: 0.0 }));
     }
     out.ticks = crate::ticks::total() - t0;
-    let gain = (out.shrunk_lits + out.removed + out.units.len()) as f64;
+    // 成果 (使われた回数の増え分) は後の呼び出しで足す ([`credit`])
     SIMP_TICKS.with(|c| c.set(c.get() + out.ticks));
-    SIMP_GAIN.with(|c| c.set(c.get() + gain));
     LAST_END.with(|c| c.set(crate::ticks::total()));
     DIAG[2].fetch_add(out.removed as u64, Ordering::Relaxed);
     DIAG[3].fetch_add(out.shrunk as u64, Ordering::Relaxed);
@@ -434,9 +523,64 @@ pub(crate) fn run(p: &MipProblem, d: &mut Domain, pool: &mut LitConflictPool, mu
     if diag_on() {
         let g = |i: usize| DIAG[i].load(Ordering::Relaxed);
         eprintln!(
-            "CLSIMP: {{\"calls\": {}, \"ran\": {}, \"removed\": {}, \"shrunk\": {}, \"shrunk_lits\": {}, \"units\": {}, \"pairs\": {}, \"vivified\": {}, \"ssr\": {}, \"check_fail\": {}, \"checked\": {}, \"ticks\": {}, \"clauses\": {}, \"budget\": {:.4e}}}",
-            g(0), g(1), g(2), g(3), g(4), g(5), g(6), g(7), g(8), g(9), g(10), g(11), n0, b
+            "CLSIMP: {{\"calls\": {}, \"ran\": {}, \"removed\": {}, \"shrunk\": {}, \"shrunk_lits\": {}, \"units\": {}, \"pairs\": {}, \"vivified\": {}, \"ssr\": {}, \"check_fail\": {}, \"checked\": {}, \"ticks\": {}, \"clauses\": {}, \"budget\": {:.4e}, \"gain_simp\": {}, \"gain_search\": {}, \"submip\": [{}, {}, {}]}}",
+            g(0), g(1), g(2), g(3), g(4), g(5), g(6), g(7), g(8), g(9), g(10), g(11), n0, b, g(12), g(13), g(14), g(15), g(16)
         );
     }
     Some(out)
+}
+
+/// 確かめの診断の別の検算 ([`run`] の確かめで矛盾が出なかった節): 節 `c` の文字を列の境界として入れ、`orig` の節のうち
+/// 文字がどれも 0-1 列の節を行 (成り立つ文字の数 <= 長さ − 1) として足した問題を、サブ MIP で解く (時間の上限 30 秒)。
+/// 0 = 実行不能 (節は行と溜めの節から出る)、1 = 誤り (出た点が `orig` の節をどれも満たす)、2 = 決められない
+fn submip_check(p: &MipProblem, c: &[Lit], orig: &[(Vec<Lit>, u32)]) -> u8 {
+    let (mut lo, mut up) = (p.col_lo.clone(), p.col_up.clone());
+    for &(j, u, v) in c {
+        if u {
+            up[j] = up[j].min(v);
+        } else {
+            lo[j] = lo[j].max(v);
+        }
+        if lo[j] > up[j] {
+            return 0;
+        }
+    }
+    let bin = |j: usize| p.is_int[j] && p.col_lo[j] >= 0.0 && p.col_up[j] <= 1.0;
+    let (mut rows, mut rlo, mut rup) = (p.rows.clone(), p.row_lo.clone(), p.row_up.clone());
+    for (oc, _) in orig {
+        if oc.is_empty() || !oc.iter().all(|l| bin(l.0)) {
+            continue;
+        }
+        // 文字 x <= 0 は 1 − x、x >= 1 は x が成り立つ印
+        let mut r: Vec<(usize, f64)> = Vec::new();
+        let mut k = 0.0;
+        for &(j, u, v) in oc {
+            match (u, v < 0.5) {
+                (true, true) => {
+                    r.push((j, -1.0));
+                    k += 1.0;
+                }
+                (false, false) => r.push((j, 1.0)),
+                // x <= 1・x >= 0 はいつも成り立つ
+                _ => k += 1.0,
+            }
+        }
+        rows.push(r);
+        rlo.push(f64::NEG_INFINITY);
+        rup.push(oc.len() as f64 - 1.0 - k);
+    }
+    let q = MipProblem::from_rows(lo, up, p.cost.clone(), p.offset, p.sense_sign, p.is_int.clone(), rows, rlo, rup);
+    IN_CHECK.with(|f| f.set(true));
+    let params = super::solver::MipParams::submip_base(30.0, u64::MAX, 0);
+    let r = super::solve_problem(&q, params, true);
+    IN_CHECK.with(|f| f.set(false));
+    match (r.status, r.x) {
+        (super::solver::MipStatus::Infeasible, _) => 0,
+        (_, Some(x)) => {
+            let sat = |l: &Lit| if l.1 { x[l.0] <= l.2 + 1e-6 } else { x[l.0] >= l.2 - 1e-6 };
+            // 節 (nogood) を満たす = 文字のどれかが成り立たない
+            if orig.iter().all(|(oc, _)| !oc.iter().all(sat)) { 1 } else { 2 }
+        }
+        _ => 2,
+    }
 }
