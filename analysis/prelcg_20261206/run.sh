@@ -2,7 +2,7 @@
 # PRELCG の比べ: bash analysis/prelcg_20261206/run.sh  (res.jsonl に足す。済んだ回は飛ばす)
 # 組 A: chromaticindex512-7・1024-7・bnatt400・bnatt500 × 1T・4T × 種 1〜2、600 秒
 # 組 B (損の見張り): mzzv42z・neos17・qiu・swath1 × 1T × 種 1、600 秒
-# THREADS・SEEDS で組 A のスレッド・種を絞る (既定 "1 4"・"1 2")
+# TL で時間の上限 (秒、既定 600)。THREADS・SEEDS で組 A のスレッド・種を絞る (既定 "1 4"・"1 2")
 # 腕 (ARMS、既定 "def P l Pl"): def = 既定、P = ENOMOTO_MIP_PRELCG=1、l = ENOMOTO_MIP_ROOTLCG=l、Pl = 両方
 # ログ (ENOMOTO_MIP_LOG) は $LLOG (既定 /tmp) に gzip で残す (コミットしない)。RES で結果のファイルを変える
 set -u
@@ -23,9 +23,9 @@ one() { # 問題 スレッド 種 腕
   if grep -q "\"problem\": \"$p\", \"threads\": $t, \"arm\": \"$arm\", \"seed\": $s," $R; then return; fi
   local E=$(envof $arm)
   local LOG="$LOGD/prelcg_${p}_t${t}_${arm}_s$s.log.gz"
-  local OUT=$(env $E ENOMOTO_MIP_THREADS=$t ENOMOTO_T_MIP_SEED=$s ENOMOTO_MIP_LOG=1 timeout 900 $PY scripts/run_miplib_benchmark.py --worker-ours .miplib_cache/$p.mps --time-limit 600 --threads $t 2> >(gzip > "$LOG") | tail -1)
+  local OUT=$(env $E ENOMOTO_MIP_THREADS=$t ENOMOTO_T_MIP_SEED=$s ENOMOTO_MIP_LOG=1 timeout $(( ${TL:-600} + 300 )) $PY scripts/run_miplib_benchmark.py --worker-ours .miplib_cache/$p.mps --time-limit ${TL:-600} --threads $t 2> >(gzip > "$LOG") | tail -1)
   sleep 1
-  local L=$(zcat "$LOG" | grep -E "PRELCG|ROOTLCG.*closed true|closed the gap|LCG: Closed|TRSTAT" | head -16 | cut -c1-400 | tr '\n' '|')
+  local L=$(zcat "$LOG" | grep -E "PRELCG|ROOTLCG.*closed true|closed the gap|LCG: Closed|TRSTAT" | head -16 | cut -c1-400 | tr '\n' '|')$(zcat "$LOG" | grep -E "PRELCG summary" | tail -1)
   python3 - "$p" "$t" "$arm" "$s" "$OUT" "$L" "$(git rev-parse --short HEAD)" "$R" <<'PY'
 import json, sys
 p, t, arm, s, out, l, h, rf = sys.argv[1:]
