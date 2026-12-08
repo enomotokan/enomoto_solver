@@ -1746,18 +1746,46 @@ pub(crate) fn probe_compare(p0: &MipProblem, p1: &MipProblem, equiv: &[(usize, u
     cols.sort_by(|&a, &b| p0.cols[b].len().cmp(&p0.cols[a].len()).then(a.cmp(&b)));
     let mut out = ProbeOut::default();
     let mut passes = 0u32;
+    let mut cut = false;
     if root_ok {
+        let te = std::time::Instant::now();
         let mut eng = Engine::new(p0, &dom, phase, true);
+        eprintln!("MIP: PRBCMP engine built ({:.3}s)", te.elapsed().as_secs_f64());
+        let mut seen: HashSet<(usize, bool, u64)> = HashSet::new();
         loop {
-            let u0 = out.units.len();
-            eng.probe_sweep(p0, None, &cols, f64::INFINITY, &mut out);
+            let u0 = seen.len();
+            let tp = std::time::Instant::now();
+            // 診断だけの打ち切り: 列を 256 本ずつ試し、経過が普通のプロービングの 10 倍 + 1 秒を越えたら止める (`cut`。nw04 の 4.6 万列で
+            // 組が溢れて落ちた)
+            let mut k = 0usize;
+            for ch in cols.chunks(256) {
+                k += eng.probe_sweep(p0, None, ch, f64::INFINITY, &mut out);
+                if out.infeasible || t0.elapsed().as_secs_f64() > 10.0 * secs + 1.0 {
+                    cut = !out.infeasible;
+                    break;
+                }
+            }
             passes += 1;
-            if out.infeasible || out.units.len() == u0 {
+            eprintln!(
+                "MIP: PRBCMP pass {passes}: probed {k} of {} ({:.3}s): units {}, edges {}, equiv {}",
+                cols.len(),
+                tp.elapsed().as_secs_f64(),
+                out.units.len(),
+                out.edges.len(),
+                out.equiv.len()
+            );
+            // 前の巡と同じ衝突を出し直すので、重ならない衝突が増えなくなったら止める
+            seen.extend(out.units.iter().map(|&(j, up, v)| (j, up, v.to_bits())));
+            if out.infeasible || cut || seen.len() == u0 {
                 break;
             }
         }
     } else {
         out.infeasible = true;
+    }
+    {
+        let mut s: HashSet<(usize, bool, u64)> = HashSet::new();
+        out.units.retain(|&(j, up, v)| s.insert((j, up, v.to_bits())));
     }
     let s_secs = t0.elapsed().as_secs_f64();
     let s_ticks = crate::ticks::total() - tk0;
@@ -1770,6 +1798,16 @@ pub(crate) fn probe_compare(p0: &MipProblem, p1: &MipProblem, equiv: &[(usize, u
             } else {
                 sup[j] = sup[j].min(v - 1.0);
             }
+        }
+    }
+    // 長さ 1 の衝突を当てた後の行の伝播の波及も入れる (普通のプロービングも固定の後に伝播する)
+    if root_ok && !out.infeasible && !out.units.is_empty() {
+        let mut d2 = Domain::new(&MipProblem { col_lo: slo.clone(), col_up: sup.clone(), ..p0.clone() });
+        if d2.propagate(p0) {
+            slo.clone_from(&d2.lo);
+            sup.clone_from(&d2.up);
+        } else {
+            out.infeasible = true;
         }
     }
     // 普通の締め (列の種類ごと: 0-1 の固定・整数・連続) のうち、LCG の境界が同じかより強いもの。LCG だけが締めた境界も数える
@@ -1829,7 +1867,7 @@ pub(crate) fn probe_compare(p0: &MipProblem, p1: &MipProblem, equiv: &[(usize, u
         }
     }
     eprintln!(
-        "MIP: PRBCMP {{\"n\": {}, \"bins\": {}, \"normal\": {{\"secs\": {:.4}, \"ticks\": {:.4e}, \"bounds\": {:?}, \"edges\": {}, \"equiv\": {}, \"implied\": {:?}}}, \"lcg\": {{\"secs\": {:.4}, \"ticks\": {:.4e}, \"passes\": {}, \"probed\": {}, \"infeasible\": {}, \"units\": {}, \"bounds_only\": {:?}, \"edges\": {}, \"equiv\": {}}}, \"both\": {{\"bounds\": {:?}, \"edges\": {}, \"equiv\": {}, \"implied_bin_as_edge\": {}}}}}",
+        "MIP: PRBCMP {{\"n\": {}, \"bins\": {}, \"normal\": {{\"secs\": {:.4}, \"ticks\": {:.4e}, \"bounds\": {:?}, \"edges\": {}, \"equiv\": {}, \"implied\": {:?}}}, \"lcg\": {{\"secs\": {:.4}, \"ticks\": {:.4e}, \"passes\": {}, \"cut\": {}, \"probed\": {}, \"infeasible\": {}, \"units\": {}, \"bounds_only\": {:?}, \"edges\": {}, \"equiv\": {}}}, \"both\": {{\"bounds\": {:?}, \"edges\": {}, \"equiv\": {}, \"implied_bin_as_edge\": {}}}}}",
         n,
         cols.len(),
         secs,
@@ -1841,6 +1879,7 @@ pub(crate) fn probe_compare(p0: &MipProblem, p1: &MipProblem, equiv: &[(usize, u
         s_secs,
         s_ticks,
         passes,
+        cut,
         out.probed,
         out.infeasible,
         out.units.len(),

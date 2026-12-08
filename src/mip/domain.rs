@@ -211,6 +211,9 @@ pub struct Domain {
     resets: u64,
     /// 境界を変えた回数 (`ENOMOTO_MIP_LCGBANK` の `h`: 木の推論の数として、LCG の節の割合の分母に使う)
     pub n_set: u64,
+    /// `ENOMOTO_MIP_LCGTHREAD` の `g`: [`Self::tighten_global`] で大域的な境界が締まって除いた、列の範囲の割合 ([`vol_cut`]) の和
+    /// (0-1 列の固定 1 本 = 1/2 = 長さ 1 の節と同じ物差し)
+    pub gtight_w: f64,
     /// 大域的な境界 (根で確定したものと、その後の大域的な締め付けを反映したもの)。
     pub global_lo: Vec<f64>,
     pub global_up: Vec<f64>,
@@ -354,6 +357,7 @@ impl Domain {
             dbg_sol: None,
             resets: 0,
             n_set: 0,
+            gtight_w: 0.0,
             global_lo: p.col_lo.clone(),
             global_up: p.col_up.clone(),
             impl_adj: None,
@@ -949,6 +953,7 @@ impl Domain {
             Some(t) if p.is_int[j] => if upper { t.round_down(j, v) } else { t.round_up(j, v) },
             _ => v,
         };
+        let (g0, g1) = (self.global_lo[j], self.global_up[j]);
         // 反対側の大域的な境界を許容誤差の範囲で越えるだけなら、そろえる (`set_bound` と同じ)
         if upper {
             let v = if v < self.global_lo[j] && self.global_lo[j] <= v + bound_tol(self.global_lo[j]) { self.global_lo[j] } else { v };
@@ -956,6 +961,9 @@ impl Domain {
         } else {
             let v = if v > self.global_up[j] && v <= self.global_up[j] + bound_tol(v) { self.global_up[j] } else { v };
             self.global_lo[j] = self.global_lo[j].max(v);
+        }
+        if self.global_lo[j] > g0 || self.global_up[j] < g1 {
+            self.gtight_w += vol_cut(p.is_int[j], g0, g1, self.global_lo[j], self.global_up[j]);
         }
         if self.stack.is_empty() {
             let tighter = if upper { v < self.up[j] } else { v > self.lo[j] };
@@ -2595,4 +2603,17 @@ pub(crate) fn act_fin(c: f64) -> bool {
 fn hugeact_on() -> bool {
     static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *V.get_or_init(|| env_def!("ENOMOTO_MIP_HUGEACT", "1").is_some())
+}
+
+/// `ENOMOTO_MIP_LCGTHREAD` の `g`: 列の範囲 `[l0, u0]` が `[l1, u1]` に締まったとき、除いた割合 (探索の空間のうち除いた割合の見積り)。
+/// 整数列は値の数 (u − l + 1) の比、連続列は幅の比。0-1 列の固定は 1/2 で、長さ 1 の節の (1/2)^1 と同じ。範囲が無限なら 0 (測れない)
+pub(crate) fn vol_cut(int: bool, l0: f64, u0: f64, l1: f64, u1: f64) -> f64 {
+    if !(l0.is_finite() && u0.is_finite()) {
+        return 0.0;
+    }
+    let (w0, w1) = if int { (u0 - l0 + 1.0, (u1.min(u0) - l1.max(l0) + 1.0).max(0.0)) } else { (u0 - l0, (u1.min(u0) - l1.max(l0)).max(0.0)) };
+    if w0 <= 0.0 {
+        return 0.0;
+    }
+    (1.0 - w1 / w0).clamp(0.0, 1.0)
 }
