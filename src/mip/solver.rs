@@ -11495,8 +11495,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
             if !tk {
                 return me.lcg_engine_run(eng, bt, ws, mr);
             }
-            crate::ticks::lcg_count(5, setup);
             let (w0, r0, x0) = (Instant::now(), crate::ticks::raw_parts(), crate::ticks::lcg_raw());
+            crate::ticks::lcg_count(5, setup);
             let out = me.lcg_engine_run(eng, bt, ws, mr);
             let r1 = crate::ticks::raw_parts();
             crate::ticks::lcg_count(6, r1[crate::ticks::PROP] - r0[crate::ticks::PROP]);
