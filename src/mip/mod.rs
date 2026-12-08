@@ -130,9 +130,12 @@ use solver::{MipParams, MipStatus};
 /// `s` = 前処理の期限 ([`presolve_stop`]) を過ぎたら、前処理の後半の任意の段 (遅い疎化 (中でも見る)・DUALEQ の late・HNFPRE・ROWCLEAN・
 /// [`build_prestruct`]) を飛ばし、その時点の問題で続ける、`z` = 外側の求解で残りの時間が 0 の求解 ([`solver::solve`]) は、開始解がなければ
 /// LP・錠・FJ を作らずに時間切れ (解なし) を返す
+/// 2026-12-08 から `1` = `epwfszjl` (analysis/ticksdl_20261208、親 HEAD5 の依頼「重い段で時間の上限を見る」)。`epwfsz` で前の既定:
+/// `j` = FJ のスレッド全体を求解の期限の下で回す ([`crate::cancel::with_deadline`]。Local-MIP の研磨の LP などがスレッドの期限で止まる)、
+/// `l` = LCG のスレッド ([`lcgthread`]) も同じく求解の期限の下で回す
 pub(crate) fn dlstrict(c: char) -> bool {
     static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-    V.get_or_init(|| env_def!("ENOMOTO_MIP_DLSTRICT", "1").map(|v| if v == "1" { "epwfsz".to_string() } else { v.to_string() }).unwrap_or_default()).contains(c)
+    V.get_or_init(|| env_def!("ENOMOTO_MIP_DLSTRICT", "1").map(|v| if v == "1" { "epwfszjl".to_string() } else { v.to_string() }).unwrap_or_default()).contains(c)
 }
 
 /// `ENOMOTO_MIP_DLSTRICT` の `s`: 外側の求解の前処理で期限を過ぎたか (過ぎたら前処理の後半の任意の段を飛ばす)
@@ -2898,6 +2901,7 @@ pub(crate) fn solve_problem(p: &MipProblem, params: MipParams, use_presolve: boo
         PROBREP_LAST.with(|c| *c.borrow_mut() = None);
         prelcg::reset_probe_last();
         PREMARG_DOM.with(|c| *c.borrow_mut() = None);
+        PM_HANDOFF_OK.with(|f| f.set(false));
         FEAS_EARLY_DRY.with(|f| f.set(false));
         cutmix::reset();
     }
@@ -4132,6 +4136,8 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
             solver::MipResult { status: MipStatus::Infeasible, x: None, objective: None, best_bound: f64::INFINITY, nodes: 0, lp_iterations: 0 }
         }
         Some(Presolved::Reduced { mut prob, mut postsolve, scaling }) => {
+            // [`premarg`] の `p`: 外側の最初の求解 (成分に分けた子でもない) の前処理の記録だけを FJ のスレッドに渡す ([`premarg_handoff`])
+            PM_HANDOFF_OK.with(|f| f.set(outer_first(&params) && use_presolve && scaling.d.iter().all(|&d| d == 1.0)));
             if outer_solve(&params) {
                 report_outer_components(&prob, params.restarts, &format!("after presolve ({:.2} s)", t_pre.elapsed().as_secs_f64()));
             }
@@ -4459,6 +4465,84 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
             r
         }
     }
+}
+
+/// 再スタートの後の求解の前処理の間か ([`knowscope::dom_fix`] の数え用)
+pub(crate) fn restart_presolve_now() -> bool {
+    RESTART_PRESOLVE.with(|f| f.get())
+}
+
+/// 動的な orbitope (`ORBITOPES`、木で伝播するもの。ORBPP の静的なものも含む) の列と、その入れ替えが動かす列の印 (長さ `n`)
+pub(crate) fn orbitope_cols(n: usize) -> Vec<bool> {
+    let mut m = vec![false; n];
+    ORBITOPES.with(|t| {
+        for o in t.borrow().iter().flat_map(|v| v.iter()) {
+            for &j in o.vars.iter().flatten() {
+                if j < n {
+                    m[j] = true;
+                }
+            }
+            for (_, _, perm) in &o.swaps {
+                for j in (0..perm.len().min(n)).filter(|&j| perm[j] != j) {
+                    m[j] = true;
+                }
+            }
+        }
+    });
+    m
+}
+
+/// 今の対称性の表 (動的な orbitope の列と、その入れ替えが動かす列・`SYM_LEX_GENS`・`SYM_SST_CHAIN`・orbital fixing の生成元が動かす列) の印 (長さ `n`)
+pub(crate) fn sym_table_cols(n: usize) -> Vec<bool> {
+    let mut m = vec![false; n];
+    let mut set = |j: usize| {
+        if j < n {
+            m[j] = true;
+        }
+    };
+    ORBITOPES.with(|t| {
+        for o in t.borrow().iter().flat_map(|v| v.iter()) {
+            o.vars.iter().flatten().for_each(|&j| set(j));
+            for (_, _, perm) in &o.swaps {
+                (0..perm.len()).filter(|&j| perm[j] != j).for_each(&mut set);
+            }
+        }
+    });
+    for t in [&SYM_LEX_GENS, &SYM_OF_GENS] {
+        t.with(|t| {
+            for g in t.borrow().iter().flat_map(|v| v.iter()) {
+                (0..g.len()).filter(|&j| g[j] != j).for_each(&mut set);
+            }
+        });
+    }
+    SYM_SST_CHAIN.with(|t| {
+        for l in t.borrow().iter().flat_map(|v| v.iter()) {
+            l.moved_cols().for_each(&mut set);
+        }
+    });
+    m
+}
+
+/// 固定 `fixes` (列, 値) が当たった動的な orbitope の行を数える: (行の一部の列だけ、または行の中で値がそろわずに当たった数, 行の全部の列に同じ値で当たった数)
+pub(crate) fn orbitope_row_hits(fixes: &[(usize, f64)]) -> (u64, u64) {
+    let fx: std::collections::HashMap<usize, f64> = fixes.iter().copied().collect();
+    let (mut partial, mut full) = (0u64, 0u64);
+    ORBITOPES.with(|t| {
+        for o in t.borrow().iter().flat_map(|v| v.iter()) {
+            for line in &o.vars {
+                let vals: Vec<Option<f64>> = line.iter().map(|j| fx.get(j).copied()).collect();
+                if vals.iter().all(Option::is_none) {
+                    continue;
+                }
+                if vals.iter().all(|v| v.is_some() && *v == vals[0]) {
+                    full += 1;
+                } else {
+                    partial += 1;
+                }
+            }
+        }
+    });
+    (partial, full)
 }
 
 /// 対称性の検出が置いたスレッドごとの控え (オービトープ・対称性の行を加える前の問題・生成元) を消す
@@ -7749,6 +7833,7 @@ fn presolve_mip(p: &MipProblem, verbose: bool, submip: bool, lp_probe_secs: Opti
     if !submip && INTSING_HOLD.with(|h| h.get()) == 0 && !DOMCOL_REPRESOLVING.with(|f| f.get()) && env_def!("ENOMOTO_MIP_DOMCOL", "1").is_some() && intsing_domfirst() && cost_negating_singleton(p) {
         let t0 = std::time::Instant::now();
         let mut fix = dominated_binary_fixings(p);
+        knowscope::domsym_filter(0, &mut fix, |_| true);
         domcol_net_filter(p, &mut fix, verbose);
         let nfree = (0..p.n).filter(|&j| p.col_lo[j] < p.col_up[j]).count();
         let min_frac = tunable!("ENOMOTO_T_MIP_DOMCOL_MIN_FRAC", 0.1, f64);
@@ -8294,6 +8379,11 @@ fn presolve_mip_depth(p: &MipProblem, verbose: bool, submip: bool, lp_probe_secs
         if verbose {
             eprintln!("MIP: presolve: {} dominated binaries fixed ({:.2}s)", fix.len(), t0.elapsed().as_secs_f64());
         }
+        // DOMCOL の固定は、支配する列との費用の差を持たないので、安全側で全部を同点として数える
+        knowscope::dom_fix(0, prob.n, &fix, |_| true);
+        // Dom-1 の備え ([`knowscope::domsym_filter`]、`ENOMOTO_MIP_DOMSYM`): 再スタートの前処理では、動的な orbitope の列に当てない
+        // (支配する列との費用の差を持たないので、全部を同点として扱う。README 8 節)
+        knowscope::domsym_filter(0, &mut fix, |_| true);
         domcol_net_filter(&prob, &mut fix, verbose);
         // 診断 `ENOMOTO_MIP_DIAG_COSTSHIFT` (analysis/slowm_20261119 §14、振る舞いは変えない): 等式でずらした費用 c' = c − λᵀA_E で固定が増えるか数える
         if env_str!("ENOMOTO_MIP_DIAG_COSTSHIFT").is_some() {
@@ -11004,8 +11094,9 @@ fn sparsify_unit_rows(col_lo: &[f64], col_up: &[f64], is_int: &[bool], rows: &[V
     Some((lo, up, keep))
 }
 
+/// 2026-12-08 から既定に `p` (FJ のスレッドの前処理に主の成果 0 の記録を渡す、[`premarg_handoff`]) を足した。`rdgcvs` で前の既定
 pub(crate) fn premarg(c: char) -> bool {
-    env_def!("ENOMOTO_MIP_PREMARG", "rdgcvs").is_some_and(|v| v.contains(c))
+    env_def!("ENOMOTO_MIP_PREMARG", "rdgcvsp").is_some_and(|v| v.contains(c))
 }
 
 /// [`premarg`] の `g`: 段の手間 ([`premarg::cost_since`]: このスレッドの手間と、窓のスレッドの手間の和)
@@ -11028,6 +11119,7 @@ thread_local! {
 }
 
 /// [`probrep_on`]: 成果 0 だったプロービングに渡した問題の列の状態と、その回の含意・含意による境界
+#[derive(Clone)]
 struct ProbRepSnap {
     n: usize,
     /// 列の対応が変わっていないことの確かめに、境界・整数の印に加えて目的係数も比べる
@@ -11042,6 +11134,37 @@ struct ProbRepSnap {
 thread_local! {
     /// [`probrep_on`]: この求解の最後のプロービングが成果 0 なら、その回の写し (成果があれば消す。最初の求解の始めに消す)
     static PROBREP_LAST: std::cell::RefCell<Option<ProbRepSnap>> = const { std::cell::RefCell::new(None) };
+    /// [`premarg`] の `p`: このスレッドの最後の前処理の記録 ([`PROBREP_LAST`]・[`PREMARG_DOM`]) を、同じ問題に前処理をかけ直す別のスレッド
+    /// (FJ のスレッドの FJ_P3) に渡してよいか (外側の最初の求解の前処理で、尺度が恒等のときだけ真)
+    static PM_HANDOFF_OK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// [`premarg`] の `p` で別のスレッドに渡す、前処理の成果 0 の記録 ([`premarg_handoff`]・[`premarg_install`])
+pub(super) struct PmHandoff {
+    probe: Option<ProbRepSnap>,
+    dom: Option<(usize, Vec<f64>, Vec<bool>, Vec<f64>, Vec<f64>)>,
+}
+
+/// `ENOMOTO_MIP_PREMARG` の `p` (analysis/ticksdl_20261208、親 HEAD5 の依頼の案 4「前処理のかけ直しで、前の回の成果が 0 の重い段を飛ばす」):
+/// FJ のスレッドは、主の前処理の後の問題に前処理 (FJ_P3、[`fj_p3_problem`]) をもう一度かける。プロービング・支配の固定の「前の回が成果 0」の記録
+/// ([`PROBREP_LAST`]・[`PREMARG_DOM`]) はスレッドごとなので、FJ のスレッドは主で成果 0 だった重い段を初めから回し直していた
+/// (eilA101-2 12.5 秒・s250r10 10.9 秒・supportcase6 10.6 秒・kasavu 7.9 秒、行も列もほとんど減らない)。主の記録を写して渡せば、`r`・`d` の判定
+/// (前の回が成果 0 で、その後は列の範囲が狭まっただけ) がそのまま働く。新しい閾値はない。
+/// 代入で消えた列の古い組 (analysis/learn2_20261205 の 7 節) は、飛ばす側の既存の除き方 ([`probe`] の `newfix`) で同じく除かれる。
+/// 主の外側の最初の求解の前処理の後で、尺度が恒等のときだけ渡す (含意による境界の値を、尺度の違う空間で使わないため)
+pub(super) fn premarg_handoff() -> Option<PmHandoff> {
+    if !premarg('p') || !PM_HANDOFF_OK.with(|f| f.get()) {
+        return None;
+    }
+    let probe = PROBREP_LAST.with(|c| c.borrow().clone());
+    let dom = PREMARG_DOM.with(|c| c.borrow().clone());
+    (probe.is_some() || dom.is_some()).then_some(PmHandoff { probe, dom })
+}
+
+/// [`premarg_handoff`] で受け取った記録を、このスレッドの記録にする
+pub(super) fn premarg_install(h: PmHandoff) {
+    PROBREP_LAST.with(|c| *c.borrow_mut() = h.probe);
+    PREMARG_DOM.with(|c| *c.borrow_mut() = h.dom);
 }
 
 /// [`probe`] の `ENOMOTO_MIP_PRBDUAL`: 分岐の伝播の後 (`dom` はその分岐の境界、`pos` は分岐の前の積み上げ) に [`prb_dual_fix`] で
