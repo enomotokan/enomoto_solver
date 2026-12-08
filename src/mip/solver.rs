@@ -33979,7 +33979,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if know_chk && knowscope::verbose() {
             let below: Vec<f64> = self.pool_u.iter().copied().filter(|&u| u < know_ref).collect();
             eprintln!(
-                "KNOWSCOPE_V: restart {} know_ref {know_ref:.10e} prune_limit {:.10e} incumbent {:?} shared {:?} orig_best {:?} cutoff {:.10e} pool {} below {} min {:.10e} max {:.10e}",
+                "KNOWSCOPE_V: restart {} know_ref {know_ref:.17e} prune_limit {:.17e} incumbent {:?} shared {:?} orig_best {:?} cutoff {:.17e} pool {} below {} min {:.17e} max {:.17e}",
                 self.params.restarts,
                 self.prune_limit(),
                 self.incumbent.as_ref().map(|(z, _)| *z),

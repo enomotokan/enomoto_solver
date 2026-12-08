@@ -790,7 +790,7 @@ pub fn run_extended(
         if env_str!("ENOMOTO_DEBUG_DUALFIX").is_some() && !fixes.is_empty() {
             eprintln!("DUALFIX: round {round_idx} int_mask {} fixes {:?}", int_mask().is_some(), fixes.iter().map(|&(j, v)| (j, v, c[j])).collect::<Vec<_>>());
         }
-        crate::mip::knowscope::dom_fix(1, n, &fixes);
+        crate::mip::knowscope::dom_fix(1, n, &fixes, |j| c[j] == 0.0);
         for &(j, value) in &fixes {
             lb[j] = value;
             ub[j] = value;

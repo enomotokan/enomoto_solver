@@ -6,7 +6,7 @@
 cd "$(dirname "$0")/../.."
 N=${1:-300}
 R="ENOMOTO_MIP_KNOWSCOPE=1 ENOMOTO_MIP_TREE_RESTART=force ENOMOTO_T_MIP_RESTART_FIRST_FAC=0 ENOMOTO_T_MIP_RESTART_FAC=0 ENOMOTO_T_MIP_TREE_RESTART_FIRST=20 ENOMOTO_T_MIP_TREE_RESTART_EVERY=10 ENOMOTO_T_MIP_TREE_RESTART_FIX_FRAC=0"
-for t in 1 4; do
+for t in ${THREADS:-1 4}; do
   echo "== symrestart_t$t: $R ENOMOTO_MIP_THREADS=$t python3 analysis/knowstore_20261208/fuzz_symrestart.py $N 0"
   env $R ENOMOTO_MIP_THREADS=$t python3 analysis/knowstore_20261208/fuzz_symrestart.py "$N" 0 2>/dev/null; echo "rc=$?"
   echo "== symmetric2_t$t: $R ENOMOTO_MIP_THREADS=$t ENOMOTO_MIP_REL_GAP=1e-9 python3 scripts/mip_fuzz_symmetric.py $N 0 2"

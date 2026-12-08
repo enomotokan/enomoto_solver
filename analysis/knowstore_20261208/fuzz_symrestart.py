@@ -7,6 +7,9 @@
 - 利益を重さと相関させ、容量を重さの和の 3〜7 割 (を機械の数で割ったもの) にする (根で閉じにくく、木・再スタートまで届く)。
 - 一部の問題では、容量が 2 倍 (再スタートで容量の行が効かなくなりやすい)。
 - 一部の問題では、機械ごとの固定費の 0-1 列 (使えば費用) を足す (機械の入れ替えで一緒に動く列)。
+- 一部の問題 (35%) はビンパッキング (割り当ての列の費用 0、全部を割り当て、機械を開ける費用 1)、一部では仕事の利益を 0 にする。
+  費用の同点の支配 (費用 0 の列の双対の固定、同じ費用の列の DOMCOL・同一の列) は、全部の最適解を残す縮約ではなく代表を選ぶ縮約なので、
+  動的な orbitope の代表の選び方と食い違いうる (README 8 節)。
 再スタートを早める設定は環境変数で外から渡す (fuzz_symrestart.sh)。再スタートの数は診断 `ENOMOTO_MIP_KNOWSCOPE=1` の
 `KNOWSCOPE` の行の `restarts` を標準エラーから読んで数える。"""
 import os, random, re, sys, tempfile, time, highspy
@@ -36,6 +39,14 @@ def gen(seed):
     use_load = g.random() < 0.4
     use_open = g.random() < 0.4
     exact = g.random() < 0.5
+    # 費用が同点の支配 (双対の固定の費用 0 の列・DOMCOL の同じ費用の組) を起こす型:
+    # binpack (割り当ての列の費用 0、全部の仕事を割り当て、機械を開けると費用 1。機械の入れ替えで費用がそろう) と、一部の仕事の利益 0
+    binpack = g.random() < 0.35
+    if binpack:
+        use_open = True; exact = True
+        p = [0] * ni
+    elif g.random() < 0.3:
+        p = [0 if g.random() < 0.4 else pi for pi in p]
     lo, up, c, it = [], [], [], []
     xid = {}
     for i in range(ni):
@@ -49,7 +60,7 @@ def gen(seed):
             lo.append(0.0); up.append(inf); c.append(0.1); it.append(False)
     zid = {}
     if use_open:
-        fc = float(g.randint(1, 15))
+        fc = 1.0 if binpack else float(g.randint(1, 15))
         for m in range(nm):
             zid[m] = len(lo)
             lo.append(0.0); up.append(1.0); c.append(fc); it.append(True)
@@ -112,14 +123,17 @@ def ours(lp):
         txt = f.read()
     m = re.findall(r'"restarts": \[(\d+), (\d+)\]', txt)
     rs = sum(int(a) for a, _ in m)
-    for d in re.findall(r'"dom_restart": \{"domcol": (\d+), "domcol_sym": (\d+), "dualfix": (\d+), "dualfix_sym": (\d+)\}', txt):
-        for k in range(4):
-            DOM[k] += int(d[k])
-        DOMP[0] += int(d[1]) > 0 or int(d[3]) > 0
+    for d in re.findall(r'"dom_restart": \{([^}]*)\}', txt):
+        v = dict((k, int(x)) for k, x in re.findall(r'"(\w+)": (\d+)', d))
+        for k, key in enumerate(("domcol", "domcol_sym", "dualfix", "dualfix_sym", "orb_rows_partial", "orb_rows_full", "tie_sym", "orb_rows_partial_tie")):
+            DOM[k] += v.get(key, 0)
+        DOMP[0] += v.get("domcol_sym", 0) > 0 or v.get("dualfix_sym", 0) > 0
+        DOMP[1] += v.get("orb_rows_partial", 0) > 0
+        DOMP[2] += v.get("orb_rows_partial_tie", 0) > 0
     return s.status, s.objective, rs, s.nodes
 
 
-DOM = [0, 0, 0, 0]; DOMP = [0]
+DOM = [0] * 8; DOMP = [0, 0, 0]
 N = int(sys.argv[1]); start = int(sys.argv[2]) if len(sys.argv) > 2 else 0
 bad = 0; t0 = time.time(); nrs = 0; with_rs = 0; with_nodes = 0
 for seed in range(start, start + N):
@@ -134,4 +148,5 @@ for seed in range(start, start + N):
     elif os.environ.get("FUZZ_SHOW_DOM") and rs:
         print("seed", seed, "restarts", rs, "dom", DOM, flush=True)
 print("bad", bad, "of", N, "with nodes", with_nodes, "with restarts", with_rs, "restarts", nrs,
-      "dom at restarts (domcol, on sym, dualfix, on sym)", DOM, "problems with dom on sym", DOMP[0], "time %.1f" % (time.time() - t0))
+      "dom at restarts (domcol, on sym, dualfix, on sym, orbitope rows partial, full, tie on sym, orbitope rows partial by ties)", DOM,
+      "problems with dom on sym", DOMP[0], "with partial orbitope rows", DOMP[1], "with partial orbitope rows by ties", DOMP[2], "time %.1f" % (time.time() - t0))
