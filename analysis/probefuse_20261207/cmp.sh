@@ -9,7 +9,7 @@ PROBS=${PROBS:-$(python3 -c "import sys; sys.path.insert(0, 'analysis/cbcimpl_20
 for p in $PROBS; do
   if grep -q "\"problem\": \"$p\"," $R; then continue; fi
   ERR=$(mktemp)
-  OUT=$(env ENOMOTO_MIP_PRBCMP=1 ENOMOTO_MIP_THREADS=1 ENOMOTO_T_MIP_SEED=1 ENOMOTO_MIP_LOG=1 timeout $(( ${TL:-60} + 300 )) $PY scripts/run_miplib_benchmark.py --worker-ours .miplib_cache/$p.mps --time-limit ${TL:-60} --threads 1 2>$ERR | tail -1)
+  OUT=$(env ENOMOTO_MIP_PRBCMP=1 ENOMOTO_MIP_PRBCMP_MISS=${MISS:-3} ENOMOTO_MIP_THREADS=1 ENOMOTO_T_MIP_SEED=1 ENOMOTO_MIP_LOG=1 timeout $(( ${TL:-60} + 300 )) $PY scripts/run_miplib_benchmark.py --worker-ours .miplib_cache/$p.mps --time-limit ${TL:-60} --threads 1 2>$ERR | tail -1)
   python3 - "$p" "$OUT" "$ERR" "$R" <<'PY'
 import json, sys
 p, out, err, rf = sys.argv[1:]
@@ -19,15 +19,26 @@ except Exception:
     r = {"status": "crash"}
 cmp = []
 probing = []
+misses = []
+miss = None
 for l in open(err, errors="replace"):
-    if "MIP: PRBCMP " in l:
+    if "MIP: PRBCMP miss {" in l:
+        # 取りこぼしの数 (段 2): 次の比べの行に付ける
+        miss = json.loads(l.split("MIP: PRBCMP miss ", 1)[1])
+    elif "MIP: PRBCMP miss " in l:
+        misses.append(l.strip()[len("MIP: PRBCMP miss "):][:300])
+    elif "MIP: PRBCMP {" in l:
         try:
-            cmp.append(json.loads(l.split("MIP: PRBCMP ", 1)[1]))
+            c = json.loads(l.split("MIP: PRBCMP ", 1)[1])
         except Exception:
-            cmp.append({"bad": l.strip()[:300]})
+            c = {"bad": l.strip()[:300]}
+        if miss is not None:
+            c["miss"] = miss
+            miss = None
+        cmp.append(c)
     elif l.startswith("MIP: probing: ") and "binaries probed" in l:
         probing.append(l.strip()[14:400])
-row = {"problem": p, "status": r.get("status"), "time": r.get("time"), "cmp": cmp, "probing": probing}
+row = {"problem": p, "status": r.get("status"), "time": r.get("time"), "cmp": cmp, "probing": probing, "miss_examples": misses[:200]}
 open(rf, "a").write(json.dumps(row, ensure_ascii=False) + "\n")
 print(p, r.get("status"), r.get("time"), len(cmp), flush=True)
 PY
