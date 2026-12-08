@@ -11484,6 +11484,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // LCG に渡す (手間の予算, 壁時計の秒)
         let lim = move |s: f64| if tk { (s * 1e9, 10.0 * s) } else { (f64::INFINITY, s) };
         let p = self.p;
+        // `tk`: LCG の 1 回ごとの用意 (目的の係数・好む値の組み立てなど、列 + 非零に比例) は手間に数えられていないので、1 回ごとに足す
+        // (足さないと、壁時計の安全網で止まった短い回が手間を使わないまま続き、時間の上限まで回り続けた: neos-960392 1T)
+        let setup = (p.n + p.nnz) as u64;
+        let _lx = crate::ticks::lcg_extra_guard(tk);
         if !self.hy_lcg_ensure() {
             return (spent(), false);
         }
@@ -11511,6 +11515,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let natural = first || super::hybrid::has('u') || super::hybrid::lcgbank('*');
         let used0 = self.lcg_tree_uses();
         let (bt, ws) = lim(secs);
+        if tk {
+            crate::ticks::add(crate::ticks::HEUR, setup);
+        }
         let mut out = self.lcg_engine_run(&mut eng, bt, ws, if natural { 1 } else { u64::MAX });
         // 試作 `HYBRID` の `u` と `w` が両方あるとき (親の依頼、analysis/lcg_20261202 23 節): 自然な単位 (再スタートの区切り) ごとに止め時を
         // 見て、使った秒が w の長さ (`secs` = 窓 × 当たりの率の比) に届くまでは次の区切りへ続ける。`u` だけだと 1 回が再スタート 1 回
@@ -11519,10 +11526,15 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if (natural && !first && super::hybrid::has('u') && super::hybrid::has('w')) || super::hybrid::lcgbank('*') {
             while out.end != super::lcg::End::Closed && !self.time_up() {
                 let left = secs - spent();
-                if left <= 0.0 {
+                // `tk`: 壁時計の安全網は 1 回ごとでなく、この呼び出し全体に (手間の予算の 10 倍の秒)
+                if left <= 0.0 || (tk && t0.elapsed().as_secs_f64() >= 10.0 * secs) {
                     break;
                 }
                 let (bt, ws) = lim(left);
+                let ws = if tk { ws.min(10.0 * secs - t0.elapsed().as_secs_f64()).max(0.0) } else { ws };
+                if tk {
+                    crate::ticks::add(crate::ticks::HEUR, setup);
+                }
                 out = self.lcg_engine_run(&mut eng, bt, ws, 1);
             }
         }
@@ -25426,7 +25438,15 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let mut pruned = false;
         let (used, hit) = if let Some(node) = node.filter(|_| super::hybrid::lcgnode('n') || super::hybrid::lcgnode('b')) {
             let c0 = clock(self);
-            let (u1, h1, pr) = if det_k { self.lcg_node_run(10.0 * secs, secs * 1e9, node, plunge) } else { self.lcg_node_run(secs, f64::INFINITY, node, plunge) };
+            if det_k {
+                crate::ticks::add(crate::ticks::HEUR, (self.p.n + self.p.nnz) as u64);
+            }
+            let (u1, h1, pr) = if det_k {
+                let _lx = crate::ticks::lcg_extra_guard(true);
+                self.lcg_node_run(10.0 * secs, secs * 1e9, node, plunge)
+            } else {
+                self.lcg_node_run(secs, f64::INFINITY, node, plunge)
+            };
             let u1 = if det_k { clock(self) - c0 } else { u1 };
             pruned = pr;
             // `b`: 決着 (刈った・解) で早く終わったら、残りの秒を根からの探索役の続きに回す
