@@ -203,6 +203,9 @@ pub struct Domain {
     /// (どの段でも、伝播による変更を理由で置き換え続け、決定と置き換えられない変更だけの組を 1 つ返す。MiniSat の `analyzeFinal`)。
     /// 頼った打ち切り値は、探索役の側で保守的に決める ([`super::lcg::Under::Unsat`])
     pub final_mode: bool,
+    /// 行の伝播で連続列の境界を採る最小の締め幅 (今の幅に対する割合) を、この定義域だけ [`cont_step_frac`] から置き換える
+    /// (プロービングの融合の段 2、LCG のプロービングの手の両側の伝播で `Some(0.0)`: 固定点まで締める)
+    pub cont_frac: Option<f64>,
     /// [`Self::take_low_water`] から後に変更の記録が最も短くなったときの長さ (巻き戻しで下がる)。
     low_water: usize,
     /// 根に戻ったときに適用する大域的な境界の締め付け (列, 上限か, 値)。
@@ -356,6 +359,7 @@ impl Domain {
             minimize: false,
             int_uip: false,
             final_mode: false,
+            cont_frac: None,
             low_water: 0,
             pending_global: Vec::new(),
             root_dead: false,
@@ -1247,7 +1251,7 @@ impl Domain {
             if cur.is_finite() {
                 let range = cur - self.lo[j];
                 let gain = cur - nv;
-                if !(gain > cont_step_frac() * range.max(1e-9) || (range.is_infinite() && gain > 1e-3 * (1.0 + cur.abs()))) {
+                if !(gain > self.cont_frac.unwrap_or_else(cont_step_frac) * range.max(1e-9) || (range.is_infinite() && gain > 1e-3 * (1.0 + cur.abs()))) {
                     return;
                 }
             }
@@ -1270,7 +1274,7 @@ impl Domain {
             if cur.is_finite() {
                 let range = self.up[j] - cur;
                 let gain = nv - cur;
-                if !(gain > cont_step_frac() * range.max(1e-9) || (range.is_infinite() && gain > 1e-3 * (1.0 + cur.abs()))) {
+                if !(gain > self.cont_frac.unwrap_or_else(cont_step_frac) * range.max(1e-9) || (range.is_infinite() && gain > 1e-3 * (1.0 + cur.abs()))) {
                     return;
                 }
             }
@@ -1642,6 +1646,10 @@ impl Domain {
             return Vec::new();
         }
         let (rlo, rup) = self.root_bounds();
+        // 試作 `ENOMOTO_MIP_DET1T` の `k` (LCGBANK の LCG の間だけ): 下の索引の確保と走査 (列 × 2 + 記録の長さ) を手間に数える
+        if crate::ticks::lcg_extra() {
+            crate::ticks::add(crate::ticks::PROP, (2 * p.n + self.stack.len()) as u64);
+        }
         let glo = |j: usize| rlo[j].max(self.global_lo[j]);
         let gup = |j: usize| rup[j].min(self.global_up[j]);
         // (列, 側) ごとの最後の変更と、各変更の 1 つ前の同じ (列, 側) の変更 (前に辿って `before` より前のものを探す)
@@ -1795,6 +1803,10 @@ impl Domain {
             let dbg_terms: Option<Vec<(usize, f64)>> = self.dbg_sol.as_ref().map(|_| (&mut *terms).collect());
             let mut dbg_it = dbg_terms.iter().flatten().copied();
             let terms: &mut dyn Iterator<Item = (usize, f64)> = if dbg_terms.is_some() { &mut dbg_it } else { terms };
+            // 試作 `ENOMOTO_MIP_DET1T` の `k` (LCGBANK の LCG の間だけ): 説明に読む項の数を数える
+            if crate::ticks::lcg_extra() {
+                crate::ticks::add(crate::ticks::PROP, terms.size_hint().0 as u64 + 1);
+            }
             let proved = std::cell::Cell::new(false);
             let res = (|| -> Option<Vec<usize>> {
             let mut base = 0.0f64;

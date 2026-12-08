@@ -4248,6 +4248,15 @@ fn worker_halt() -> bool {
     env_def!("ENOMOTO_MIP_WORKER_HALT", "1").is_some()
 }
 
+/// `ENOMOTO_MIP_PARKWAIT` (analysis/notsolved_20261208、既定。`0`・`off` で前の形): ノードを待っているスレッドが LCG の役 (`LCGTHREAD` の `e` の
+/// 入れ替わりのスレッド、[`Solver::pool_acquire`] の `parked`) でノードを取らないとき、共有の待ち行列にノードが残っていれば探索の終わりの印を立てない
+/// (主のスレッドは役に就かないので、残ったノードは主かほかの従が取る)。前の形では、入れ替わりのスレッドが役の始めに手元のノードを共有の待ち行列へ
+/// 出した直後、ほかのスレッドがどれも待っていると (`busy` が 0)、ノードが残ったまま終わりの印を立てていた。主は木の終わりの確かめで
+/// 「打ち切り値より下のノードが残った」として最適と言わずに `not_solved` で返す (fuzz_objint の種 5194 の 4T で 2000 回に 6 回、再スタートの後の木の始め)
+fn parkwait_on() -> bool {
+    env_def!("ENOMOTO_MIP_PARKWAIT", "1").is_some()
+}
+
 /// 診断用 `ENOMOTO_MIP_END_DIAG`: 終わり際の時刻 (従を待った時間、`finish` の始めと終わり) を `ENOMOTO_MIP_LOG` なしでも出す
 pub(super) fn end_diag() -> bool {
     env_str!("ENOMOTO_MIP_END_DIAG").is_some()
@@ -5189,10 +5198,10 @@ pub(crate) fn in_submip_thread() -> bool {
 ///   (`ENOMOTO_MIP_IPM_HEUR_LPGATE` と同じ判定。内点法の準備 (順序付け・記号分解) は止めの合図を見ないので予算を大きく超える:
 ///   sorrell3 (根の LP 46 秒) で予算 30 秒に対して 72 秒使い、失敗していた)。`h` を書かずに `k` だけなら、上限 (と interior rounding の判定) は
 ///   T の項が時間の上限の項を上回る (T > 0.02 x 時間の上限) 問題だけにかける (根の LP の軽い問題は既定と同じ)
-/// 試作 `ENOMOTO_MIP_STAGEEFF` (既定は切。親の依頼・利用者の了承、analysis/stageeff_20261207、型 C「根の後の重い段」): 根の後の重い段を、
-/// 決め打ちの上限ではなく成果で止める。値の文字:
+/// `ENOMOTO_MIP_STAGEEFF` (既定 `g`、`0`・`off` で前の形 (切)。2026-12-08 に `g` を既定に (親の依頼・利用者の承認)。`h` は試作のまま。
+/// analysis/stageeff_20261207、型 C「根の後の重い段」): 根の後の重い段を、決め打ちの上限ではなく成果で止める。値の文字:
 /// - `g`: GAP1 の `u` (打ち切り値つきの LP のプロービング、[`Solver::lp_probe_cutoff`])
-/// - `h`: 根のヒューリスティクス (1 本ずつの前に見る) と、並列のサブ MIP の待ち ([`Solver::join_submips`]。止めると決めたら待っている
+/// - `h` (試作): 根のヒューリスティクス (1 本ずつの前に見る) と、並列のサブ MIP の待ち ([`Solver::join_submips`]。止めると決めたら待っている
 ///   サブ MIP に止めの合図を送る)
 ///
 /// 物差しは `LCGBANK` の `o` (腕ごとに自分の成果 / 自分の秒) にそろえる。木の腕は、まだ木がないので、その段の前の求解 (前処理の後の
@@ -5203,8 +5212,9 @@ pub(crate) fn in_submip_thread() -> bool {
 pub(crate) fn stageeff(c: char) -> bool {
     static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     V.get_or_init(|| match env_str!("ENOMOTO_MIP_STAGEEFF") {
-        Some(v) if v != "0" && v != "off" => v.to_string(),
-        _ => String::new(),
+        Some(v) if v == "0" || v == "off" => String::new(),
+        Some(v) => v.to_string(),
+        None => "g".to_string(),
     })
     .contains(c)
 }
@@ -9970,7 +9980,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         self.rootcap_until.map(|d| self.rootcap_each.min(d.saturating_duration_since(Instant::now()).as_secs_f64().max(self.rootcap_late)))
     }
 
-    /// 試作 `ENOMOTO_MIP_STAGEEFF` ([`stageeff`]): 残りの仕事 W = g × φ。g は暫定解と下界 `lb` (最小化形、定数項込み) の相対ギャップ
+    /// `ENOMOTO_MIP_STAGEEFF` ([`stageeff`]): 残りの仕事 W = g × φ。g は暫定解と下界 `lb` (最小化形、定数項込み) の相対ギャップ
     /// (暫定解がなければ 1、1 を上限)、φ は大域の範囲で自由な整数列の割合 (`extra_fixed` 本はさらに固定したとみる)
     pub(super) fn stage_w(&self, lb: f64, extra_fixed: usize) -> f64 {
         let p = self.p;
@@ -11471,10 +11481,25 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// 選ばれるたびに窓の秒 `secs` だけ (最初の 1 回は次の再スタートまで) 続きから回す。閉じたら根に戻るたびに矛盾にする (`root_dead`)。戻り値は (使った秒, 当たり)。
     /// 当たりは暫定解が良くなったか閉じたか
     fn hybrid_lcg_run(&mut self, secs: f64) -> (f64, bool) {
+        self.hybrid_lcg_run_tk(secs, false)
+    }
+
+    /// [`Self::hybrid_lcg_run`] の本体。`tk` (`ENOMOTO_MIP_DET1T` の `k`、[`Self::lcg_bank_tick`] から) なら、`secs` を手間の秒
+    /// (1e9 手間 = 1 秒、主のスレッドの [`crate::ticks::total`]) として LCG を手間の予算で止め (壁時計の期限は 10 倍の安全網)、
+    /// 返す使った量も手間の秒にする (1 スレッドで同じ種なら、LCG の 1 回の長さが時刻によらず決まる。analysis/det1t_20261208)
+    fn hybrid_lcg_run_tk(&mut self, secs: f64, tk: bool) -> (f64, bool) {
         let t0 = Instant::now();
+        let tk0 = crate::ticks::total();
+        let spent = move || if tk { (crate::ticks::total() - tk0) * 1e-9 } else { t0.elapsed().as_secs_f64() };
+        // LCG に渡す (手間の予算, 壁時計の秒)
+        let lim = move |s: f64| if tk { (s * 1e9, 10.0 * s) } else { (f64::INFINITY, s) };
         let p = self.p;
+        // `tk`: LCG の 1 回ごとの用意 (目的の係数・好む値の組み立てなど、列 + 非零に比例) は手間に数えられていないので、1 回ごとに足す
+        // (足さないと、壁時計の安全網で止まった短い回が手間を使わないまま続き、時間の上限まで回り続けた: neos-960392 1T)
+        let setup = (p.n + p.nnz) as u64;
+        let _lx = crate::ticks::lcg_extra_guard(tk);
         if !self.hy_lcg_ensure() {
-            return (t0.elapsed().as_secs_f64(), false);
+            return (spent(), false);
         }
         let mut eng = self.hy_lcg.take().unwrap();
         // 試作 `ENOMOTO_MIP_LCGSHARE`: 木で学んだこと (大域的に正しいもの) を LCG に渡す
@@ -11499,18 +11524,28 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // なり、役の 1 回が 13 秒あまり続いて木に入るのが遅れた。README 26 節)
         let natural = first || super::hybrid::has('u') || super::hybrid::lcgbank('*');
         let used0 = self.lcg_tree_uses();
-        let mut out = self.lcg_engine_run(&mut eng, f64::INFINITY, secs, if natural { 1 } else { u64::MAX });
+        let (bt, ws) = lim(secs);
+        if tk {
+            crate::ticks::add(crate::ticks::HEUR, setup);
+        }
+        let mut out = self.lcg_engine_run(&mut eng, bt, ws, if natural { 1 } else { u64::MAX });
         // 試作 `HYBRID` の `u` と `w` が両方あるとき (親の依頼、analysis/lcg_20261202 23 節): 自然な単位 (再スタートの区切り) ごとに止め時を
         // 見て、使った秒が w の長さ (`secs` = 窓 × 当たりの率の比) に届くまでは次の区切りへ続ける。`u` だけだと 1 回が再スタート 1 回
         // (chromaticindex512 で約 0.1 秒) で止まり、w で長さを伸ばしても LCG の取り分が増えなかった。最初の 1 回は今までどおり 1 区切り
         // 試作 `LCGBANK` ([`super::hybrid::lcgbank`]) も同じく、貯えの秒に届くまで区切りごとに続ける
         if (natural && !first && super::hybrid::has('u') && super::hybrid::has('w')) || super::hybrid::lcgbank('*') {
             while out.end != super::lcg::End::Closed && !self.time_up() {
-                let left = secs - t0.elapsed().as_secs_f64();
-                if left <= 0.0 {
+                let left = secs - spent();
+                // `tk`: 壁時計の安全網は 1 回ごとでなく、この呼び出し全体に (手間の予算の 10 倍の秒)
+                if left <= 0.0 || (tk && t0.elapsed().as_secs_f64() >= 10.0 * secs) {
                     break;
                 }
-                out = self.lcg_engine_run(&mut eng, f64::INFINITY, left, 1);
+                let (bt, ws) = lim(left);
+                let ws = if tk { ws.min(10.0 * secs - t0.elapsed().as_secs_f64()).max(0.0) } else { ws };
+                if tk {
+                    crate::ticks::add(crate::ticks::HEUR, setup);
+                }
+                out = self.lcg_engine_run(&mut eng, bt, ws, 1);
             }
         }
         let z2 = self.incumbent.as_ref().map(|(z, _)| *z);
@@ -11541,7 +11576,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let hit = closed || z2 != z;
         self.hy_lcg_use = self.lcg_tree_uses();
         self.hy_lcg_flip = false;
-        (t0.elapsed().as_secs_f64(), hit)
+        (spent(), hit)
     }
 
     /// 試作 `ENOMOTO_MIP_LCGSHARE` ([`super::hybrid::lcgshare`]): LCG の探索役 `eng` を回す前に、木で学んだ大域的に正しいものを渡す。
@@ -25279,7 +25314,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         let depth = node.map_or(0, |n| n.depth);
         use super::hybrid::{lcgbank, lcgbank_fix};
-        let now = self.start.elapsed().as_secs_f64();
+        // `ENOMOTO_MIP_DET1T` の `k` ([`det1t`]、analysis/det1t_20261208): 時計 (取り分・使った量・木の窓) を壁時計の秒でなく
+        // 求解の始めからの手間の秒 (1e9 手間 = 1 秒) で数え、LCG の 1 回も手間の予算で止める
+        let det_k = det1t('k');
+        let clock = |s: &Self| if det_k { (crate::ticks::total() - s.ticks0) * 1e-9 } else { s.start.elapsed().as_secs_f64() };
+        let now = clock(self);
         let z = self.incumbent.as_ref().map(|(z, _)| *z);
         let lb = self.global_lower_bound();
         // `ENOMOTO_MIP_LCGBANK_FIX` の `c`: 開いたノードの重み (今のノードを含む)
@@ -25433,12 +25472,22 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let tree_hit = z != b.win_z || lb > b.win_lb || (sig0 != b.win_sig && !lcg_in_tree) || (fix_c && w_open < b.win_w);
         let mut pruned = false;
         let (used, hit) = if let Some(node) = node.filter(|_| super::hybrid::lcgnode('n') || super::hybrid::lcgnode('b')) {
-            let (u1, h1, pr) = self.lcg_node_run(secs, f64::INFINITY, node, plunge);
+            let c0 = clock(self);
+            if det_k {
+                crate::ticks::add(crate::ticks::HEUR, (self.p.n + self.p.nnz) as u64);
+            }
+            let (u1, h1, pr) = if det_k {
+                let _lx = crate::ticks::lcg_extra_guard(true);
+                self.lcg_node_run(10.0 * secs, secs * 1e9, node, plunge)
+            } else {
+                self.lcg_node_run(secs, f64::INFINITY, node, plunge)
+            };
+            let u1 = if det_k { clock(self) - c0 } else { u1 };
             pruned = pr;
             // `b`: 決着 (刈った・解) で早く終わったら、残りの秒を根からの探索役の続きに回す
             let rest = secs - u1;
             if super::hybrid::lcgnode('b') && rest > 0.0 && !self.time_up() && !self.dom.root_dead {
-                let (u2, h2) = self.hybrid_lcg_run(rest);
+                let (u2, h2) = self.hybrid_lcg_run_tk(rest, det_k);
                 (u1 + u2, h1 || h2)
             } else {
                 (u1, h1)
@@ -25447,7 +25496,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             if super::hybrid::lcgmem() {
                 self.lcgmem_line("before");
             }
-            self.hybrid_lcg_run(secs)
+            self.hybrid_lcg_run_tk(secs, det_k)
         };
         if super::hybrid::lcgmem() {
             self.lcgmem_line("after");
@@ -25463,7 +25512,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let hit = if fix_w { hit && dw > 0.0 && dw / used.max(f64::MIN_POSITIVE) >= tree_rate } else { hit };
         let z2 = self.incumbent.as_ref().map(|(z, _)| *z);
         let lb2 = self.global_lower_bound();
-        let t_end = self.start.elapsed().as_secs_f64();
+        let t_end = clock(self);
         let b = self.lcgb.as_mut().unwrap();
         b.tree.record(tree_hit);
         b.lcg.record(hit);
@@ -30292,7 +30341,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             return [0; 3];
         }
         let mut z = z0;
-        // 試作 `ENOMOTO_MIP_STAGEEFF` の `g` ([`stageeff`]): 外側の根の GAP1 u を成果で止める
+        // `ENOMOTO_MIP_STAGEEFF` の `g` (既定) ([`stageeff`]): 外側の根の GAP1 u を成果で止める
         let mut stage = if tag == "GAP1 u" && stageeff('g') { self.stage_begin("g", z0) } else { None };
         'outer: for _ in 0..max_rounds {
             rounds += 1;
@@ -38788,8 +38837,16 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     self.pool_busy = false;
                 }
                 if g.busy == 0 {
-                    g.done = true;
-                    pool.fin.store(true, Ordering::Release);
+                    // 入れ替わりのスレッドが LCG の役で待っている (`parked`) ときは、共有の待ち行列が空でなくても `got` は `None`。
+                    // そのとき終わりの印を立てると、残ったノードを誰も探さない ([`parkwait_on`])。診断 `ENOMOTO_MIP_END_DIAG` でこの形の回を 1 行出す
+                    let left = parked && !g.nodes.is_empty();
+                    if left && end_diag() {
+                        eprintln!("MIP: END_DIAG: parked thread {} saw no busy thread with {} nodes left in the shared queue (min bound {:.10e}){} ({:.2}s)", self.pool_tid, g.nodes.len(), g.nodes.min_lower_bound(), if parkwait_on() { "; waiting" } else { "; ending the search" }, self.start.elapsed().as_secs_f64());
+                    }
+                    if !(left && parkwait_on()) {
+                        g.done = true;
+                        pool.fin.store(true, Ordering::Release);
+                    }
                 }
                 // `ENOMOTO_MIP_CLOSESTOP` ([`closestop_on`]): このスレッドの定義域で木が閉じていたら (`root_dead` は打ち切り値より良い解がどこにもない
                 // ことの証明で、どのスレッドでも成り立つ)、ほかのスレッドの手元のノードを待たずに探索を終える。終わりの確かめ (残ったノードの下界) は
@@ -40683,6 +40740,9 @@ pub(super) fn inf_all() -> bool {
 /// `n`: 手間の期限の中で解くサブ MIP は、時間の上限を 10 倍の安全網にする ([`Solver::solve_submip_problem`])
 /// `l`: ノードの LP の 1 回の上限 (平均の 50 倍・最低 0.5 秒) を手間で数える。
 /// `i`: 根の interior rounding の予算を手間で数え、内点法の反復も手間の期限で止める (src/mip/heur_ipm.rs、[`crate::ticks::ipm_work`])
+/// `k` (試作、既定に含めない。analysis/det1t_20261208): 既定の `ENOMOTO_MIP_LCGBANK` ([`Solver::lcg_bank_tick`]) の時計 (取り分の
+/// 経過・前の改善からの間・使った量・木の窓) を手間の秒で数え、LCG の 1 回を手間の予算で止める (壁時計の期限は 10 倍の安全網)。
+/// これがないと、1 スレッド・同じ種でも P の 58 問のうち 6 問で道筋が分かれた
 pub(super) fn det1t(c: char) -> bool {
     env_def!("ENOMOTO_MIP_DET1T", "onil").is_some_and(|v| v.contains(c))
 }

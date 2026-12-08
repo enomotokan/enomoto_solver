@@ -733,6 +733,10 @@ impl LitConflictPool {
         if lits.is_empty() {
             return false;
         }
+        // 試作 `ENOMOTO_MIP_DET1T` の `k` (LCGBANK の LCG の間だけ): 整列・重複の確かめ・見張りの付け直しを節の長さで数える
+        if crate::ticks::lcg_extra() {
+            crate::ticks::add(crate::ticks::PROP, 4 * lits.len() as u64 + 1);
+        }
         let mut l: Vec<Lit> = lits.to_vec();
         l.sort_by(|a, b| (a.0, a.1).cmp(&(b.0, b.1)).then(a.2.total_cmp(&b.2)));
         use std::hash::{Hash, Hasher};

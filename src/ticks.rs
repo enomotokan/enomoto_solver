@@ -73,6 +73,31 @@ impl Drop for IpmWorkGuard {
     }
 }
 
+thread_local! {
+    /// [`lcg_extra_guard`] の間だけ真 (試作 `ENOMOTO_MIP_DET1T` の `k`)
+    static LCG_EXTRA: Cell<bool> = const { Cell::new(false) };
+}
+
+/// 試作 `ENOMOTO_MIP_DET1T` の `k` (analysis/det1t_20261208): LCGBANK が回す LCG の間だけ、ふだん数えない手間 (衝突解析の前置きなど) も
+/// 数えるか。既定の道の手間は変えない (この印が立つのは `k` のときだけ)
+#[inline]
+pub fn lcg_extra() -> bool {
+    LCG_EXTRA.with(|v| v.get())
+}
+
+/// [`lcg_extra`] を真にし、捨てるときに元に戻す見張り
+pub struct LcgExtraGuard(bool);
+
+pub fn lcg_extra_guard(on: bool) -> LcgExtraGuard {
+    LcgExtraGuard(LCG_EXTRA.with(|v| v.replace(on)))
+}
+
+impl Drop for LcgExtraGuard {
+    fn drop(&mut self) {
+        LCG_EXTRA.with(|v| v.set(self.0));
+    }
+}
+
 fn weights() -> &'static [f64; NK] {
     static W: std::sync::OnceLock<[f64; NK]> = std::sync::OnceLock::new();
     W.get_or_init(|| {
