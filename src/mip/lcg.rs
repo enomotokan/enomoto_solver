@@ -1601,6 +1601,8 @@ impl Engine {
                 let obj_row;
                 let lits_c;
                 let proof_c;
+                // 診断 (LIFTEXPL の数えの種類): 目的と打ち切り値の行の矛盾から始める解析か
+                let obj_start = matches!(st, Start::Obj(_));
                 let start = match st {
                     Start::Src => match d.conflict {
                         Some(src) => ConflictStart::Src(src),
@@ -1620,7 +1622,9 @@ impl Engine {
                     }
                 };
                 let ta = std::time::Instant::now();
+                super::domain::LIFT_OBJ_START.with(|c| c.set(obj_start));
                 let confs = d.analyze_multi_bumps(p, start, prm.max_len, false, Some(&mut bumps), Some(&lookup));
+                super::domain::LIFT_OBJ_START.with(|c| c.set(false));
                 out.sym[9] += ta.elapsed().as_micros() as u64;
                 // 試作 `ENOMOTO_MIP_LINLEARN` の段 2 (`c`): 同じ衝突を線形の制約のままでも解析する (大域的に正しい節だけの溜めのとき。
                 // 約束 (対称性) の行は遡らない)。溜めに入れるかは、節を決めた後に成果で決める

@@ -67,6 +67,15 @@ pub static LIFT_STATS: [[std::sync::atomic::AtomicU64; 6]; 2] = [const { [const 
 pub static LIFT_LEN_HIST: [[std::sync::atomic::AtomicU64; 8]; 2] = [const { [const { std::sync::atomic::AtomicU64::new(0) }; 8] }; 2];
 pub static LIFT_LBD_HIST: [[std::sync::atomic::AtomicU64; 8]; 2] = [const { [const { std::sync::atomic::AtomicU64::new(0) }; 8] }; 2];
 pub static LIFT_NCONF: [[std::sync::atomic::AtomicU64; 2]; 2] = [const { [const { std::sync::atomic::AtomicU64::new(0) }; 2] }; 2];
+/// 診断 (試作 `ENOMOTO_MIP_LIFTEXPL` の数えを、説明した行の種類で分けたもの。数えるだけ): [出どころ][種類][説明を試した数、持ち上げた説明の数、
+/// 外した変更の数、弱い変更に置き換えた数]。種類: 0 問題の行 (伝播の理由・矛盾した行)、1 目的と打ち切り値の行の伝播 ([`OBJ_REASON`])、
+/// 2 そのほかの証明・カットの行の伝播、3 目的と打ち切り値の行の矛盾から始めた解析 (LCG の探索役が [`LIFT_OBJ_START`] を立てる)、
+/// 4 そのほかの証明の行の矛盾から始めた解析
+pub static LIFT_KIND: [[[std::sync::atomic::AtomicU64; 4]; 5]; 2] = [const { [const { [const { std::sync::atomic::AtomicU64::new(0) }; 4] }; 5] }; 2];
+thread_local! {
+    /// [`LIFT_KIND`] の種類 3: 次の解析は目的と打ち切り値の行の矛盾から始まる (LCG の探索役が解析の前に立て、後で下ろす)
+    pub static LIFT_OBJ_START: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
 /// 長さ・LBD の分布の区切り (この値以下の最初の箱。最後の箱はそれより大きいもの全部)
 pub const LIFT_BUCKETS: [usize; 7] = [1, 2, 3, 5, 10, 20, 50];
 
@@ -1675,6 +1684,8 @@ impl Domain {
         let (lift_t, lift_l, lift_ord) = liftexpl();
         let lift_on = if src == 0 { lift_t } else { lift_l };
         let lift_chk = lift_on && liftexpl_diag_mode() == b'c';
+        // [`LIFT_KIND`] の種類 (説明している行の種類。数えるだけ)
+        let lkind = std::cell::Cell::new(0usize);
         // 選んだ変更の組 `chosen` (係数は `coef`) で、余裕 `slack` (= 組の最小活動量 − 必要量、>= 0 のときだけ配る) を配る。
         // 変更 k (値 l、係数 a、大域的な境界 g) は、同じ列・同じ側の前の変更 (値 l' は l より弱い) に置き換えると a (l − l') を、
         // 大域的な境界に戻す (外す) と a (l − g) を余裕から使う。余裕が負にならない範囲で、最も弱い所まで弱める。
@@ -1682,6 +1693,8 @@ impl Domain {
         let lift = |chosen: Vec<usize>, coef: &[(usize, f64)], slack: f64| -> Vec<usize> {
             use std::sync::atomic::Ordering::Relaxed;
             LIFT_STATS[src][0].fetch_add(1, Relaxed);
+            let lk = &LIFT_KIND[src][lkind.get()];
+            lk[0].fetch_add(1, Relaxed);
             let mut s = slack;
             if s.partial_cmp(&0.0) != Some(std::cmp::Ordering::Greater) {
                 return chosen;
@@ -1737,6 +1750,9 @@ impl Domain {
                 LIFT_STATS[src][1].fetch_add(1, Relaxed);
                 LIFT_STATS[src][2].fetch_add(dropped, Relaxed);
                 LIFT_STATS[src][3].fetch_add(weakened, Relaxed);
+                lk[1].fetch_add(1, Relaxed);
+                lk[2].fetch_add(dropped, Relaxed);
+                lk[3].fetch_add(weakened, Relaxed);
             }
             out.into_iter().flatten().collect()
         };
@@ -1933,11 +1949,14 @@ impl Domain {
             if c.reason < 0 && !min_side {
                 return None;
             }
-            if min_side {
+            lkind.set(if c.reason >= 0 { 0 } else if c.reason == OBJ_REASON { 1 } else { 2 });
+            let r = if min_side {
                 explain(&mut terms.iter().copied(), row_up - a_c * w, k, c.col, tol_cap)
             } else {
                 explain(&mut terms.iter().map(|&(j, a)| (j, -a)), -row_lo + a_c * w, k, c.col, tol_cap)
-            }
+            };
+            lkind.set(0);
+            r
         };
         let init: Vec<usize> = match start {
             ConflictStart::Src(ConflictSrc::Row(i, true)) => {
@@ -1972,7 +1991,10 @@ impl Domain {
             }
             ConflictStart::Proof(coefs, rhs) => {
                 // 証明 `sum coefs x <= rhs` が破れている: 最小活動量 > rhs
-                match explain(&mut coefs.iter().copied(), rhs + 1e-6 * (1.0 + rhs.abs()), end, usize::MAX, f64::INFINITY) {
+                lkind.set(if LIFT_OBJ_START.with(|c| c.get()) { 3 } else { 4 });
+                let r = explain(&mut coefs.iter().copied(), rhs + 1e-6 * (1.0 + rhs.abs()), end, usize::MAX, f64::INFINITY);
+                lkind.set(0);
+                match r {
                     Some(v) => v,
                     None => return Vec::new(),
                 }
