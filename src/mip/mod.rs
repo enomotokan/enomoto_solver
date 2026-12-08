@@ -3325,7 +3325,10 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
             }
         }
     }
-    let _prechain = Disarm(!params.submip && params.restarts == 0 && prechain::on());
+    // 成分に分けた子の求解 ([`compsplit`]) では立てない: 子は別のスレッドで根だけ解いて一時停止したまま戻らないことがあり、そのとき
+    // `disarm` が走らず、連鎖のスレッドが期限 (時間の上限がなければ 2^30 秒) まで回り続けて溜まる (fuzz_components の PRELCG=A・4T で
+    // 数百本になり止まった。analysis/clsimp_20261207 の 6 節)
+    let _prechain = Disarm(!params.submip && params.restarts == 0 && prechain::on() && !compsplit::in_child());
     if _prechain.0 {
         prechain::arm(params.threads, params.time_limit, params.verbose, params.seed);
     }
