@@ -48,6 +48,10 @@
 //!     共有の道で 0 番のスレッドに入れば数える)。0 番のスレッドで LCG の節が効いた間の重みの減りは、LCG の節を学んだときに数えたので
 //!     どちらにも足さない (二重に数えない)。
 //!   - 効率の比べと試し直しは `e` のまま (成果 / 秒)。
+//! - `u` (`g` と使う、analysis/lcgdup_20261208 の 7 節): LCG の成果を節の重みの和ではなく、除いた割合の和集合の見積りの増分で数える。
+//!   節ごとの除く割合 w を独立と見なし、まだ除いていない割合 r (始め 1) から r·w を成果とし、r ← r·(1 − w)。閉じたら残りの r 全部。
+//!   和は節どうしの重なりを数えるので上限がなく (bnatt500 で 270)、1 を越えない木の成果 (重みの減り) と釣り合わなかった。
+//!   `u` では LCG の成果も 1 回の求解で 1 を越えない。閾値は置かない。
 //!
 //! 受け渡し:
 //! - 向きは今の既定と同じ: LCG の学んだ節・見つけた解・閉じたことを木へ (0 番のスレッドが取り込む。長さ 1 の節は大域の境界になり、
@@ -435,13 +439,33 @@ struct GainW {
     seen: std::collections::HashSet<u64>,
     /// 学び直した (2 回目からの) 節の数 (診断)
     dup: u64,
+    /// `u`: まだ除いていない割合の見積り (始め 1)。節の重み w を独立と見なし、成果を r·w、r ← r·(1 − w) とする
+    rem: f64,
+    union: bool,
 }
 
 impl GainW {
     fn new(p: &MipProblem) -> Self {
-        Self { lo: p.col_lo.clone(), up: p.col_up.clone(), seen: Default::default(), dup: 0 }
+        Self { lo: p.col_lo.clone(), up: p.col_up.clone(), seen: Default::default(), dup: 0, rem: 1.0, union: has('u') }
     }
+    /// 節の成果 (`u` なら和集合の見積りの増分)
     fn weight(&mut self, p: &MipProblem, c: &[Lit]) -> f64 {
+        let w = self.weight0(p, c).clamp(0.0, 1.0);
+        if !self.union {
+            return w;
+        }
+        let d = self.rem * w;
+        self.rem -= d;
+        d
+    }
+    /// 閉じたときの成果 (`u` なら残りの割合の全部、さもなくば 1)
+    fn close(&mut self) -> f64 {
+        if !self.union {
+            return 1.0;
+        }
+        std::mem::replace(&mut self.rem, 0.0)
+    }
+    fn weight0(&mut self, p: &MipProblem, c: &[Lit]) -> f64 {
         use std::hash::{Hash, Hasher};
         let mut ks: Vec<(usize, bool, u64)> = c.iter().map(|&(j, u, v)| (j, u, v.to_bits())).collect();
         ks.sort_unstable();
@@ -961,9 +985,10 @@ pub(crate) fn spawn(
                     if gain_g {
                         let mut e = sh.eff.lock().unwrap();
                         e.t_lcg += secs;
-                        e.p_lcg += gain + 1.0;
+                        let cl = gw.close();
+                        e.p_lcg += gain + cl;
                         e.g_lcg[0] += gain;
-                        e.g_lcg[1] += 1.0;
+                        e.g_lcg[1] += cl;
                     }
                     st[6].store(start.elapsed().as_millis().max(1) as u64, Ordering::Relaxed);
                     sh.closed_u.store(sh.limit().min(h.own_lim).to_bits(), Ordering::Relaxed);

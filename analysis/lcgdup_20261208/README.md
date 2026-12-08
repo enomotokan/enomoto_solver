@@ -88,7 +88,10 @@ lcggain と同じ一式: 本計測 19 問 × {def, c} × 4T × 種 1・2、300 �
 - check_default 6 問とも一致 (既定の道筋は変わらない。LCGCONT は既定で切)。
 - 本当の fuzz (analysis/fuzzthreads_20261207/fuzz_default.sh の一式): 既定と `fuzz_c.sh` (LCGCONT=1)、1T・4T。結果は下。
 
-FUZZ_RESULT
+- 既定 (`fuzz_default.out`、1T・4T): 15 本とも誤答 0 (fuzz_slack・fuzz_slack2 は各ログの末尾で mismatches 0)。
+- LCGCONT=1 (`fuzz_c.out`、1T・4T): 15 本とも誤答 0。
+- (fuzz の問題は小さく、LCG のスレッドが回る前に解けるものが多いので、LCGCONT の通り道を通る回は少ない見込み。正しさの見張りとしては
+  本計測・見張りの 192 回で誤答 0 の方も合わせて見る。)
 
 ## 6. まとめと案
 
