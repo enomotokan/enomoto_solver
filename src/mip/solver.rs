@@ -8,6 +8,7 @@
 //!    片方の子へそのまま潜り (plunge、LP は直前の基底から warm start)、もう片方を待ち行列へ入れる。
 //! 4. 打ち切り値 (暫定解から決まる) 以上の下界のノードは捨てる。
 
+use super::knowscope;
 use super::domain::{Domain, FEASTOL};
 use super::lp::{LpStatus, SolveLimits, VarStatus};
 use super::lp_api::MipLp;
@@ -2133,6 +2134,10 @@ pub(super) struct Solver<'a, L: MipLp> {
     pub(super) learned2: Vec<(u32, u32)>,
     /// `ENOMOTO_MIP_LEARN2` の `t`: クリークのカットの表を最後に作ったときの [`Self::learned2`] の長さ (学んだ節がその 2 倍になったら作り直す)
     pub(super) learned2_at_build: usize,
+    /// `learned2` の組ごとの印 (書いた・取り込んだときの刈りの上限、[`super::knowscope`])。`learned2` と同じ並び
+    pub(super) learned2_u: Vec<f64>,
+    /// 取り込み中の知識の印 (共有の記録・LCG のスレッド・再スタートの持ち越しから入れるとき、その知識の印。自分で学んだときは `None` で今の刈りの上限)
+    pub(super) know_imp_u: Option<f64>,
     /// [加えた数, 刈ったノード, 締めた境界]
     lit_stats: [u64; 3],
     /// リテラルの衝突で前回調べたときの定義域の記録の長さ
@@ -2188,6 +2193,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     /// カットプールの各カットが伝播専用の行か (`cut_pool` と同じ並び。LP には戻さず、カットプールの伝播にだけ使う。
     /// 試作 `ENOMOTO_MIP_DEPDROP` の [`Self::add_prop_row`])
     pub(super) pool_prop: Vec<bool>,
+    /// カットプールの各カットの印 (入れたときの刈りの上限、[`super::knowscope`])。`cut_pool` と同じ並び
+    pub(super) pool_u: Vec<f64>,
     /// カットプールの平坦な (CSR) 複製: 列番号・係数・各カットの開始位置 (長さ プール数 + 1)。違反の走査を 1 本の配列の
     /// 走査にする (`Vec<Vec<..>>` を辿る走査は mik-250 で 40 秒中 1.4-1.9 秒かかっていた)。`add_to_pool` が同期する。
     pub(super) pool_idx: Vec<u32>,
@@ -4251,8 +4258,8 @@ pub(super) fn end_diag() -> bool {
 struct Learned {
     /// 先頭の記録の通し番号。
     first: u64,
-    /// (作ったスレッド, 証明 (係数, 定数, 目的関数の証明か) か、衝突 (リテラルの組))
-    items: std::collections::VecDeque<(u32, LearnedItem)>,
+    /// (作ったスレッド, 作ったスレッドの刈りの上限 (印、[`super::knowscope`]), 証明 (係数, 定数, 目的関数の証明か) か、衝突 (リテラルの組))
+    items: std::collections::VecDeque<(u32, f64, LearnedItem)>,
 }
 
 pub(super) enum LearnedItem {
@@ -4787,10 +4794,11 @@ pub(crate) fn par4(c: char) -> bool {
 }
 
 /// 学習の記録に加える (古いものから捨てて `ENOMOTO_T_MIP_TREE_LEARNED_MAX` 件まで残す)。
-pub(super) fn learned_push(pool: &WorkPool, tid: u32, it: LearnedItem) {
+/// `u`: 書いたスレッドの今の刈りの上限 (知識の印。読み手が自分の上限と比べる、[`super::knowscope`])
+pub(super) fn learned_push(pool: &WorkPool, tid: u32, u: f64, it: LearnedItem) {
     let max = tunable!("ENOMOTO_T_MIP_TREE_LEARNED_MAX", 20000usize, usize);
     let mut g = pool.learned.lock().unwrap();
-    g.items.push_back((tid, it));
+    g.items.push_back((tid, u, it));
     while g.items.len() > max {
         g.items.pop_front();
         g.first += 1;
@@ -8642,6 +8650,8 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         lit_conflicts: super::conflict_pool::LitConflictPool::new(p.n, tunable!("ENOMOTO_T_MIP_LIT_CONFLICT_POOL", 5000usize, usize)),
         learned2: Vec::new(),
         learned2_at_build: 0,
+        learned2_u: Vec::new(),
+        know_imp_u: None,
         lit_stats: [0; 3],
         lit_pos: 0,
         conf_stats: [0; 8],
@@ -8667,6 +8677,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         pool_hash: Vec::new(),
         pool_age: Vec::new(),
         pool_prop: Vec::new(),
+        pool_u: Vec::new(),
         cut_pool_nnz: 0,
         pool_idx: Vec::new(),
         pool_val: Vec::new(),
@@ -15117,7 +15128,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 eprintln!("MIP: LCG1 k: {n} of {} literal conflicts from before the restart added", lits.len());
             }
         }
-        if let Some(cuts) = super::RESTART_CUTS.with(|s| s.borrow_mut().take()) {
+        // 段 0b ([`super::knowscope`]): `RESTART_LITS` と同じく、サブ MIP は再スタートのカットを取らない (同じスレッドの外側の再スタートが
+        // 置いた持ち越しを、打ち切り値の違うサブ MIP が読まないように。`ENOMOTO_MIP_KNOWGUARD=0` で前の形)
+        if let Some(cuts) = if self.params.submip && knowscope::guard_on() { None } else { super::RESTART_CUTS.with(|s| s.borrow_mut().take()) } {
             let n0 = self.cut_pool.len();
             for (c, r) in &cuts {
                 if c.iter().all(|&(j, _)| j < self.p.n) {
@@ -24886,6 +24899,23 @@ impl<'a, L: MipLp> Solver<'a, L> {
     }
 
     /// `ENOMOTO_MIP_LCGTHREAD` の `z`・`o`: 木と同じ打ち切り値の式 ([`prune_limit_of`] の暫定解の値以外の引数)
+    /// 段 0b ([`super::knowscope`]): 再スタートで持ち越すカット `coefs x <= rhs` の印。カットプールにあればその印、なければ (LP にだけある行)
+    /// 安全側で今の刈りの上限。`map` はカットプールの指紋 → 印 (要るときに作る)
+    fn know_cut_u(&self, map: &mut Option<std::collections::HashMap<u64, f64>>, coefs: &[(usize, f64)], rhs: f64) -> f64 {
+        let m = map.get_or_insert_with(|| {
+            (0..self.cut_pool.len())
+                .map(|k| {
+                    let mut c = self.cut_pool[k].0.clone();
+                    c.sort_by_key(|&(j, _)| j);
+                    (super::separation::cut_fingerprint(&c, self.cut_pool[k].1), self.pool_u.get(k).copied().unwrap_or(f64::NEG_INFINITY))
+                })
+                .collect()
+        });
+        let mut c = coefs.to_vec();
+        c.sort_by_key(|&(j, _)| j);
+        m.get(&super::separation::cut_fingerprint(&c, rhs)).copied().unwrap_or_else(|| self.prune_limit())
+    }
+
     fn lcgt_rule(&self) -> super::lcgthread::Rule {
         super::lcgthread::Rule { obj_step: self.obj_step, lat: self.obj_lat, off: self.p.offset, rel_gap: self.params.rel_gap, abs_gap: self.params.abs_gap, cutoff: self.params.cutoff }
     }
@@ -24912,18 +24942,35 @@ impl<'a, L: MipLp> Solver<'a, L> {
             return false;
         };
         // 閉じた知らせを先に読む (閉じる前に出した解・節は、その後の取り出しで必ず取れる)
-        let closed = sh.closed.load(std::sync::atomic::Ordering::Acquire);
-        let (cl, lbds, x) = sh.take();
+        let mut closed = sh.closed.load(std::sync::atomic::Ordering::Acquire);
+        let (cl, lbds, x, cu) = sh.take();
         // 診断 `ENOMOTO_MIP_LCGWASTE`: 専用スレッドが学んだ節の履歴
         if super::lcgwaste::on() {
             let hist = sh.take_hist();
             self.lcgw_add(&hist);
         }
+        // 試し `ENOMOTO_MIP_KNOWTEST` の `r` ([`super::knowscope::test`]、fuzz 用): LCG の解を受け取らない
+        let x = x.filter(|_| !knowscope::test('r'));
         if let Some(x) = x {
             let _ = self.try_incumbent(x);
         }
+        // 知識の印 ([`super::knowscope`]): LCG の節と閉じた印は、LCG の打ち切り値 (自分の解で締めた分を含む) の下で成り立つ。
+        // 木がその解を受け取っていれば、木の刈りの上限はそれ以下。受け取らなかった (木の上限の方が緩い) ときは、段 0b の確かめで使わない
+        let lim = self.prune_limit();
         if !cl.is_empty() {
-            self.add_lcg_clauses(&cl, &lbds);
+            let u = cu + self.p.offset;
+            knowscope::add(knowscope::Store::LcgOut, u, cl.len() as u64);
+            knowscope::read(knowscope::Store::LcgOut, u, lim, cl.len() as u64);
+            if knowscope::keep(knowscope::Store::LcgOut, u, lim) {
+                self.know_imp_u = Some(u);
+                self.add_lcg_clauses(&cl, &lbds);
+                self.know_imp_u = None;
+            }
+        }
+        if closed {
+            let u = f64::from_bits(sh.closed_u.load(std::sync::atomic::Ordering::Relaxed)) + self.p.offset;
+            knowscope::read(knowscope::Store::LcgClosed, u, lim, 1);
+            closed = knowscope::keep(knowscope::Store::LcgClosed, u, lim);
         }
         sh.set_rule(self.lcgt_rule());
         if let Some((z, _)) = self.incumbent.as_ref() {
@@ -29589,13 +29636,22 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if c.len() > tunable!("ENOMOTO_T_MIP_TREE_SHARE_PROOF_LEN", usize::MAX, usize) || (frac > 0.0 && c.len() as f64 > frac * self.p.n as f64) {
             return;
         }
-        learned_push(&pool, self.pool_tid, LearnedItem::Proof(c.clone(), *konst, *obj));
+        learned_push(&pool, self.pool_tid, self.prune_limit(), LearnedItem::Proof(c.clone(), *konst, *obj));
         self.tprof.shared += 1;
     }
 
     /// 双対証明・衝突制約のプールに行 `sum coefs x <= rhs` を加える (`obj` なら `rhs = U - konst`、そうでなければ
     /// `rhs = konst`)。上限を超えたら古いものから捨てる。
     pub(super) fn push_pool_row(&mut self, coefs: Vec<(usize, f64)>, konst: f64, obj: bool) {
+        // 知識の印 ([`super::knowscope`]): 目的の証明 (`obj`) は右辺を今の打ち切り値から計算し直すので、どの読み手にも正しい。
+        // ほかの行 (Farkas・衝突の行・証明の CMIR) は右辺が定数で、安全側で Below(今の刈りの上限)
+        if !self.importing {
+            if obj {
+                knowscope::add_param(knowscope::Store::DualProof, 1);
+            } else {
+                knowscope::add(knowscope::Store::DualProof, self.prune_limit(), 1);
+            }
+        }
         // 係数を締め付けの上界 |a_j| (u_j - l_j) (大域的な境界) の大きい順に並べる
         let (coefs, keys) = {
             let (glo, gup) = (&self.dom.global_lo, &self.dom.global_up);
@@ -29609,7 +29665,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if state == ProofState::Own(0) && env_str!("ENOMOTO_MIP_TREE_SHARE_PROOFS_AT_ONCE").is_some() {
             if let Some(pool) = &self.pool {
                 if env_str!("ENOMOTO_MIP_TREE_NO_SHARED_PROOFS").is_none() {
-                    learned_push(pool, self.pool_tid, LearnedItem::Proof(coefs.clone(), konst, obj));
+                    learned_push(pool, self.pool_tid, self.prune_limit(), LearnedItem::Proof(coefs.clone(), konst, obj));
                 }
             }
             state = ProofState::OwnDone;
@@ -30990,6 +31046,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     new_edges.sort_unstable();
                     new_edges.dedup();
                     n_edges += new_edges.len();
+                    // 知識の印 ([`super::knowscope`]): 打ち切り値で得た含意 (Below(今の刈りの上限))
+                    knowscope::add(knowscope::Store::ObjProbeImpl, self.prune_limit(), new_edges.len() as u64);
                     self.dom.add_implications(p.n, &new_edges);
                     new_edges.clear();
                 }
@@ -32050,7 +32108,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 let frac = tunable!("ENOMOTO_T_MIP_TREE_SHARE_LEN_FRAC", 0.0, f64);
                 for l in used {
                     if l.len() <= max_len && (frac <= 0.0 || l.len() as f64 <= frac * self.p.n as f64) {
-                        learned_push(pool, self.pool_tid, LearnedItem::Lits(l));
+                        learned_push(pool, self.pool_tid, self.prune_limit(), LearnedItem::Lits(l));
                     }
                 }
             }
@@ -32125,6 +32183,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
         }
         let ok = self.lit_conflicts.add(&l, self.importing);
+        // 知識の印 ([`super::knowscope`]): 取り込みなら元の印、自分で学んだなら今の刈りの上限 (木の衝突は目的の行・刈りの上限を理由に使いうるので、
+        // 調べずに安全側で Below(今の上限))
+        let ku = self.know_imp_u.unwrap_or_else(|| self.prune_limit());
+        if ok && !self.importing && self.know_imp_u.is_none() {
+            knowscope::add(if l.len() == 1 { knowscope::Store::LitBound } else { knowscope::Store::TreeLits }, ku, 1);
+        }
         // 試作 `ENOMOTO_MIP_LEARN2` ([`super::learn2`]): 長さ 2 の 0-1 の節を衝突の組の形で覚える (LCGSYM の写した節は除く)。
         // リテラル `x <= v` (v < 1) は x = 0、`x >= v` (v > 0) は x = 1。衝突の組の文字は 2j が x_j = 1、2j + 1 が x_j = 0
         if ok && l.len() == 2 && !self.lit_conflicts.mark_img && (super::learn2('r') || super::learn2('e') || super::learn2('t') || (super::scceq::has('r') && !self.params.submip)) {
@@ -32139,6 +32203,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
             if let (Some(a), Some(b)) = (lit(&l[0]), lit(&l[1])) {
                 if a / 2 != b / 2 {
                     self.learned2.push((a.min(b), a.max(b)));
+                    self.learned2_u.push(ku);
+                    knowscope::add(knowscope::Store::Learned2, ku, 1);
                     // `t`: 木の定義域の含意の表にすぐ足す (大域的に成り立つ。足す前に固定された列からは伝播しないが、同じ節はプールが伝播する)。
                     // 学んだ節が前にクリークのカットの表を作ったときの 2 倍になったら、表を作り直させる ([`Self::clique_graph_get`])
                     if super::learn2('t') {
@@ -32179,7 +32245,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             if !self.importing && env_str!("ENOMOTO_MIP_TREE_SHARE_LITS_AT_ONCE").is_some() {
                 if let Some(pool) = &self.pool {
                     if env_str!("ENOMOTO_MIP_TREE_NO_SHARED_PROOFS").is_none() {
-                        learned_push(pool, self.pool_tid, LearnedItem::Lits(l));
+                        learned_push(pool, self.pool_tid, self.prune_limit(), LearnedItem::Lits(l));
                     }
                 }
             }
@@ -32190,28 +32256,49 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// 木を分け合う: ほかのスレッドが作った双対証明・衝突を取り込む。
     fn sync_learned(&mut self) {
         let Some(pool) = self.pool.clone() else { return };
-        let got: Vec<LearnedItem> = {
+        let got: Vec<(f64, LearnedItem)> = {
             let g = pool.learned.lock().unwrap();
             let start = self.learned_cursor.max(g.first);
             let end = g.first + g.items.len() as u64;
             let out = (start..end)
                 .filter_map(|k| {
-                    let (tid, it) = &g.items[(k - g.first) as usize];
+                    let (tid, u, it) = &g.items[(k - g.first) as usize];
                     if *tid == self.pool_tid {
                         return None;
                     }
-                    Some(match it {
-                        LearnedItem::Proof(c, k, o) => LearnedItem::Proof(c.clone(), *k, *o),
-                        LearnedItem::Lits(l) => LearnedItem::Lits(l.clone()),
-                        LearnedItem::Cut(c, r) => LearnedItem::Cut(c.clone(), *r),
-                    })
+                    Some((
+                        *u,
+                        match it {
+                            LearnedItem::Proof(c, k, o) => LearnedItem::Proof(c.clone(), *k, *o),
+                            LearnedItem::Lits(l) => LearnedItem::Lits(l.clone()),
+                            LearnedItem::Cut(c, r) => LearnedItem::Cut(c.clone(), *r),
+                        },
+                    ))
                 })
                 .collect();
             self.learned_cursor = end;
             out
         };
         self.importing = true;
-        for it in got {
+        // 診断 `ENOMOTO_MIP_KNOWSCOPE`: 取り込む知識の印と自分の刈りの上限を比べる (同じ求解の中なので、緩い読みでも、その印の元の解は
+        // どこかのスレッドが持っている。数えるだけで落とさない。analysis/knowstore_20261208)
+        let lim = self.prune_limit();
+        for (u, it) in got {
+            match &it {
+                LearnedItem::Proof(_, _, true) => {
+                    knowscope::read(knowscope::Store::RingProof, f64::INFINITY, lim, 1);
+                }
+                LearnedItem::Proof(..) => {
+                    knowscope::read(knowscope::Store::RingProof, u, lim, 1);
+                }
+                LearnedItem::Lits(_) => {
+                    knowscope::read(knowscope::Store::RingLits, u, lim, 1);
+                }
+                LearnedItem::Cut(..) => {
+                    knowscope::read(knowscope::Store::RingCut, u, lim, 1);
+                }
+            }
+            self.know_imp_u = Some(u);
             match it {
                 LearnedItem::Proof(c, k, o) => {
                     self.push_pool_row(c, k, o);
@@ -32225,6 +32312,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 LearnedItem::Cut(c, r) => self.add_to_pool(&c, r),
             }
         }
+        self.know_imp_u = None;
         self.importing = false;
     }
 
@@ -33868,11 +33956,42 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let switched_to_rows = readd && big_restart;
         let readd = readd && !big_restart;
         let cuts_as_rows = (env_str!("ENOMOTO_MIP_RESTART_CUTS_TO_POOL").is_none() && !readd) || keep_all;
+        // 段 0b ([`super::knowscope`]、`ENOMOTO_MIP_KNOWGUARD`): 再スタートで持ち越す知識の確かめの基準。`RESTART_LITS` (下の LCG1 `k`) と同じく、
+        // 再スタートの後に引き継ぐもの (自分の暫定解と利用者の打ち切り値。`ENOMOTO_MIP_RESTART_NO_INCUMBENT` なら暫定解は渡さない) だけで決まる
+        // 刈りの上限。印がこれより締まった知識 (共有の最良値など引き継がないもので締まった上限の下で作ったもの) は持ち越さない。
+        // 今は子の求解に打ち切り値 (`prune_limit`) も渡すので、この確かめは打ち切り値を引き継がない読み手への備え
+        let know_ref = prune_limit_of(
+            if env_str!("ENOMOTO_MIP_RESTART_NO_INCUMBENT").is_none() { self.incumbent.as_ref().map(|(z, _)| *z) } else { None },
+            f64::INFINITY,
+            self.obj_step,
+            self.obj_lat,
+            p.offset,
+            self.params.rel_gap,
+            self.params.abs_gap,
+            self.params.cutoff,
+        );
+        if !self.params.submip {
+            knowscope::note_restart(self.prune_limit() < know_ref);
+        }
+        // 印を調べるのは、確かめか数えを使い、かつ落としうる (基準より締まった印がありうる) ときだけ
+        let know_chk = (knowscope::guard_on() || knowscope::on()) && !self.params.submip && (self.prune_limit() < know_ref || self.pool_u.iter().any(|&u| u < know_ref));
+        let mut know_map: Option<std::collections::HashMap<u64, f64>> = None;
         let mut carry: Vec<(Vec<(usize, f64)>, f64)> = Vec::new();
         let act = self.lp.row_activities();
         for i in p.m..self.lp.num_rows() {
             let (l, u) = self.lp.row_bounds(i);
             let tight = (u.is_finite() && act[i] >= u - 1e-6 * (1.0 + u.abs())) || (l.is_finite() && act[i] <= l + 1e-6 * (1.0 + l.abs()));
+            if know_chk && (cuts_as_rows && (keep_all || tight) || !cuts_as_rows && !(readd && !tight)) {
+                let r = self.lp.row(i);
+                let ku = if u.is_finite() { self.know_cut_u(&mut know_map, &r, u) } else { self.know_cut_u(&mut know_map, &r.iter().map(|&(j, v)| (j, -v)).collect::<Vec<_>>(), -l) };
+                knowscope::read(knowscope::Store::RestartCuts, ku, know_ref, 1);
+                if !knowscope::keep(knowscope::Store::RestartCuts, ku, know_ref) {
+                    continue;
+                }
+            } else if cuts_as_rows && (keep_all || tight) || !cuts_as_rows && !(readd && !tight) {
+                // 落としうる印がない (どの印も基準以上): 数えだけ (印は今の刈りの上限とみなす)
+                knowscope::read(knowscope::Store::RestartCuts, self.prune_limit(), know_ref, 1);
+            }
             if !cuts_as_rows {
                 if readd && !tight {
                     continue;
@@ -33927,6 +34046,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 if nra_has('3') && !self.nra_k3_young(fp) {
                     continue;
                 }
+                if know_chk {
+                    let ku = self.pool_u.get(k).copied().unwrap_or_else(|| self.prune_limit());
+                    knowscope::read(knowscope::Store::RestartCuts, ku, know_ref, 1);
+                    if !knowscope::keep(knowscope::Store::RestartCuts, ku, know_ref) {
+                        continue;
+                    }
+                }
                 if cuts_as_rows {
                     rows.push(c);
                     row_lo.push(f64::NEG_INFINITY);
@@ -33955,6 +34081,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             let (mut added, n0) = (0usize, self.root_end_cuts.len());
             for (r, l, u) in std::mem::take(&mut self.root_end_cuts) {
+                if know_chk {
+                    let ku = if u.is_finite() { self.know_cut_u(&mut know_map, &r, u) } else { self.know_cut_u(&mut know_map, &r.iter().map(|&(j, v)| (j, -v)).collect::<Vec<_>>(), -l) };
+                    knowscope::read(knowscope::Store::RestartCuts, ku, know_ref, 1);
+                    if !knowscope::keep(knowscope::Store::RestartCuts, ku, know_ref) {
+                        continue;
+                    }
+                }
                 if cuts_as_rows {
                     if seen.insert(key(&r, l, u)) {
                         rows.push(r);
@@ -34065,7 +34198,19 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let mut learned_edges: Vec<(u32, u32)> = Vec::new();
         if !self.params.submip && (super::learn2('r') || super::learn2('e') || super::scceq::has('r')) {
             let free_bin = |j: usize| p.is_int[j] && glo[j] == 0.0 && gup[j] == 1.0;
-            learned_edges = self.learned2.iter().copied().filter(|&(a, b)| free_bin((a / 2) as usize) && free_bin((b / 2) as usize)).collect();
+            // 段 0b ([`super::knowscope`]): 印が基準 (`know_ref`、引き継ぐものだけで決まる刈りの上限) より締まった組は持ち越さない
+            learned_edges = self
+                .learned2
+                .iter()
+                .zip(&self.learned2_u)
+                .filter(|&(&(a, b), &ku)| {
+                    free_bin((a / 2) as usize) && free_bin((b / 2) as usize) && {
+                        knowscope::read(knowscope::Store::RestartEdges, ku, know_ref, 1);
+                        knowscope::keep(knowscope::Store::RestartEdges, ku, know_ref)
+                    }
+                })
+                .map(|(&e, _)| e)
+                .collect();
             learned_edges.sort_unstable();
             learned_edges.dedup();
             if super::learn2('e') {
@@ -34157,7 +34302,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let params = MipParams {
             time_limit: remaining,
             node_limit: self.params.node_limit.saturating_sub(self.nodes),
-            cutoff: self.prune_limit().min(self.params.cutoff),
+            // 試し `ENOMOTO_MIP_KNOWTEST` の `l` ([`super::knowscope::test`]、fuzz 用): 引き継ぐものだけで決まる上限 (段 0b の基準) を渡す
+            cutoff: if knowscope::test('l') { know_ref.min(self.params.cutoff) } else { self.prune_limit().min(self.params.cutoff) },
             restarts: self.params.restarts + 1,
             // `ENOMOTO_MIP_RESTART_NOINC_HEURS`: 暫定解がなければ飛ばさない (再スタートで固定が増えて問題が締まった後なので、
             // 同じヒューリスティクスでも解が見つかりうる)。60 秒・1 スレッドの 40 問では暫定解のないまま再スタートする問題が
@@ -34204,7 +34350,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 .cut_pool
                 .iter()
                 .zip(&self.pool_prop)
-                .filter(|(_, &pr)| !pr)
+                .zip(&self.pool_u)
+                .filter(|((_, &pr), &ku)| !pr && (!know_chk || (knowscope::read(knowscope::Store::RestartCuts, ku, know_ref, 1) | true) && knowscope::keep(knowscope::Store::RestartCuts, ku, know_ref)))
+                .map(|(cp, _)| cp)
                 .filter_map(|((c, r, _), _)| {
                     let mut rr = *r;
                     let cc: Vec<(usize, f64)> = c.iter().copied().filter(|&(j, v)| if newp.col_lo[j] == newp.col_up[j] { rr -= v * newp.col_lo[j]; false } else { true }).collect();
@@ -34219,7 +34367,14 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         if !cuts_as_rows {
             if !readd {
-                carry.extend(self.cut_pool.iter().zip(&self.pool_prop).filter(|(_, &pr)| !pr).map(|((c, r, _), _)| (c.clone(), *r)));
+                carry.extend(
+                    self.cut_pool
+                        .iter()
+                        .zip(&self.pool_prop)
+                        .zip(&self.pool_u)
+                        .filter(|((_, &pr), &ku)| !pr && (!know_chk || (knowscope::read(knowscope::Store::RestartCuts, ku, know_ref, 1) | true) && knowscope::keep(knowscope::Store::RestartCuts, ku, know_ref)))
+                        .map(|(((c, r, _), _), _)| (c.clone(), *r)),
+                );
             }
             super::RESTART_CUTS.with(|s| *s.borrow_mut() = Some(carry));
             super::RESTART_CUTS_READD.with(|f| f.set(readd && super::restart_cuts_fix()));
@@ -34244,6 +34399,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 持ち越すのは、今の打ち切り値が引き継ぐもの (自分の暫定解と利用者の打ち切り値) だけから決まるときに限る (共有の最良値など
         // 引き継がないものから締まった打ち切り値で作った衝突は、再スタートの後では成り立たないことがある)
         let own_lim = prune_limit_of(self.incumbent.as_ref().map(|(z, _)| *z), f64::INFINITY, self.obj_step, self.obj_lat, p.offset, self.params.rel_gap, self.params.abs_gap, self.params.cutoff);
+        // 診断 `ENOMOTO_MIP_KNOWSCOPE`: 持ち越す (または確かめで持ち越さない) 節の数 (節ごとの印はないので、今の刈りの上限を印とみなす)
+        if super::lcg1('k') && !self.params.submip {
+            let n = self.lit_conflicts.live().count() as u64;
+            knowscope::add(knowscope::Store::RestartLits, self.prune_limit(), n);
+            knowscope::read(knowscope::Store::RestartLits, self.prune_limit(), own_lim, n);
+        }
         if super::lcg1('k') && !self.params.submip && env_str!("ENOMOTO_MIP_RESTART_NO_INCUMBENT").is_none() && !(self.prune_limit() < own_lim) {
             let lits: Vec<Vec<super::conflict_pool::Lit>> = self.lit_conflicts.live().cloned().collect();
             let n0 = lits.len();
@@ -34307,6 +34468,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             self.lp = L::new(&[], &[], &[], &[], &[], &[]);
             self.cut_pool = Vec::new();
             self.pool_prop = Vec::new();
+            self.pool_u = Vec::new();
             self.pool_arena = Vec::new();
             self.dual_proofs = Default::default();
             self.sep_rows_cache = None;

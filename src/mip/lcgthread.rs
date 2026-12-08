@@ -140,6 +140,8 @@ pub(crate) struct Shared {
     pub stop: AtomicBool,
     /// LCG が閉じた (打ち切り値より良い解がない、または実行不能)
     pub closed: AtomicBool,
+    /// 閉じたときの LCG の打ち切り値 (`f64` のビット、定数項を除く)。閉じた印の印 ([`super::knowscope`]、木の側で自分の刈りの上限と比べる)
+    pub closed_u: AtomicU64,
     /// 段 2 の役 ([`ROLE_LCG`]・[`ROLE_TREE`])
     pub role: AtomicU8,
     /// 段 2: 入れ替わりのスレッドがいる (木のスレッドを起こした後に立つ)
@@ -231,11 +233,16 @@ struct Outbox {
     /// 診断 `ENOMOTO_MIP_LCGWASTE`: 学んだ節の全部 (長さの上限で落とす前)
     hist: Vec<Vec<Lit>>,
     sol: Option<(f64, Vec<f64>)>,
+    /// `clauses` の印 ([`super::knowscope`]): 足したときの LCG の打ち切り値の最小 (定数項を除く。どの節もこれより良い解では成り立つ)
+    u: Option<f64>,
 }
 
 impl Outbox {
-    /// 節を足す (`lbd` は節ごとの LBD、0 なら長さ)
-    fn push(&mut self, cl: Vec<Vec<Lit>>, lbd: Vec<u32>) {
+    /// 節を足す (`lbd` は節ごとの LBD、0 なら長さ。`u` は足したときの LCG の打ち切り値)
+    fn push(&mut self, cl: Vec<Vec<Lit>>, lbd: Vec<u32>, u: f64) {
+        if !cl.is_empty() {
+            self.u = Some(self.u.map_or(u, |v| v.min(u)));
+        }
         for (k, c) in cl.into_iter().enumerate() {
             let l = lbd.get(k).copied().filter(|&v| v > 0).unwrap_or(c.len() as u32);
             self.lbds.push(l);
@@ -340,14 +347,16 @@ impl Shared {
         g.1 = x.to_vec();
     }
     /// 木の側: LCG からの節と解を取り出す
-    pub(crate) fn take(&self) -> (Vec<Vec<Lit>>, Vec<u32>, Option<Vec<f64>>) {
+    /// 木の側: 節・LBD・解と、節の印 (LCG の打ち切り値、定数項を除く。節がなければ無限) を取る
+    pub(crate) fn take(&self) -> (Vec<Vec<Lit>>, Vec<u32>, Option<Vec<f64>>, f64) {
         let mut g = self.out.lock().unwrap();
         let cl = std::mem::take(&mut g.clauses);
         let lbds = std::mem::take(&mut g.lbds);
         let x = g.sol.take().map(|(_, x)| x);
+        let u = g.u.take().unwrap_or(f64::INFINITY);
         self.stats[10].fetch_add(cl.len() as u64, Ordering::Relaxed);
         self.stats[11].fetch_add(u64::from(x.is_some()), Ordering::Relaxed);
-        (cl, lbds, x)
+        (cl, lbds, x, u)
     }
     pub(crate) fn stat(&self, i: usize) -> u64 {
         if i >= 30 {
@@ -807,6 +816,7 @@ pub(crate) fn spawn(
         let _ = sh.prob.set(p.clone());
         eng.set_leaf_queue(true);
     }
+    eng.set_dup_who(1);
     let stage2 = has('e');
     let gain_g = stage2 && has('g');
     // `i`: 根の段 (木のスレッドを起こす前) は空きのコアがあるときだけ回る
@@ -920,9 +930,10 @@ pub(crate) fn spawn(
                     let mut g = sh.out.lock().unwrap();
                     let mut lb = out.learned_lbd;
                     lb.resize(out.learned.len(), 0);
-                    g.push(out.learned, lb);
+                    let ku = sh.limit().min(h.own_lim);
+                    g.push(out.learned, lb, ku);
                     let lb: Vec<u32> = out.learned_img.iter().map(|c| c.len() as u32).collect();
-                    g.push(out.learned_img, lb);
+                    g.push(out.learned_img, lb, ku);
                 }
                 // `q`: 区切りの受け取り。この区切りまでに出した番号の答えを全部そろえて入れる
                 let mut q_failed = false;
@@ -935,7 +946,8 @@ pub(crate) fn spawn(
                             gain += extra.iter().map(|c| gw.weight(p, c)).sum::<f64>();
                         }
                         let lb: Vec<u32> = extra.iter().map(|c| c.len() as u32).collect();
-                        sh.out.lock().unwrap().push(extra, lb);
+                        let ku = sh.limit().min(h.own_lim);
+                        sh.out.lock().unwrap().push(extra, lb, ku);
                     }
                     if sh.stop.load(Ordering::Relaxed) || deadline.is_some_and(|d| Instant::now() >= d) {
                         break;
@@ -954,6 +966,7 @@ pub(crate) fn spawn(
                         e.g_lcg[1] += 1.0;
                     }
                     st[6].store(start.elapsed().as_millis().max(1) as u64, Ordering::Relaxed);
+                    sh.closed_u.store(sh.limit().min(h.own_lim).to_bits(), Ordering::Relaxed);
                     sh.closed.store(true, Ordering::Release);
                     break;
                 }

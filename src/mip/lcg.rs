@@ -531,6 +531,63 @@ pub struct Engine {
     hist: Option<Vec<Vec<Lit>>>,
     /// 試作 `ENOMOTO_MIP_LINLEARN` ([`super::linlearn`]): 学んだ線形の行の溜め
     lin: super::linlearn::LinPool,
+    /// 診断 `ENOMOTO_MIP_LCGDUP` ([`DupDiag`])
+    dup: Option<Box<DupDiag>>,
+}
+
+/// 診断 `ENOMOTO_MIP_LCGDUP` (analysis/lcgdup_20261208): LCG の探索役が同じ節を学び直す訳を数える (道筋は変えない)
+pub fn lcgdup() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| env_str!("ENOMOTO_MIP_LCGDUP").is_some_and(|v| !matches!(v, "" | "0" | "off")))
+}
+
+/// 診断 `ENOMOTO_MIP_LCGDUP`: 学んで外に出す節 (大域的に正しい、印なし) を、学んだ時点の溜めと照らして分ける。
+/// 行 `who` (0 = そのほか、1 = 専用スレッド、2 = 前処理)、列: 0 = 初めて、1 = 溜めにある (連続列の文字を含む)、2 = 溜めにある (整数列だけ)、
+/// 3〜7 = 溜めから捨てた (訳 1〜5: 部分の順位・LBD・順位・上書き・年齢、[`LitConflictPool::rm_why`])、8 = 前に学んだが溜めになく捨てた記録もない
+/// (溜めを作り直して失った)、9 = うち葉の決定の否定で学んだ数。エンジンを捨てるときに `LCGDUP:` の行を出す
+#[derive(Default)]
+pub struct DupDiag {
+    pub who: usize,
+    ever: std::collections::HashSet<u64>,
+    pub n: [[u64; 10]; 3],
+    /// 溜めにある (整数列だけ) の例 (最初の数本、診断の行に出す)
+    ex: Vec<Vec<Lit>>,
+}
+
+impl DupDiag {
+    fn note(&mut self, p: &MipProblem, pool: &LitConflictPool, c: &[Lit], leaf: bool) {
+        let k = super::conflict_pool::clause_key(c);
+        let w = self.who;
+        let cat = if self.ever.insert(k) {
+            0
+        } else if pool.contains(c) {
+            if c.iter().any(|&(j, _, _)| !p.is_int[j]) {
+                1
+            } else {
+                if self.ex.len() < 3 {
+                    self.ex.push(c.to_vec());
+                }
+                2
+            }
+        } else {
+            match pool.rm_why.as_ref().and_then(|m| m.get(&k)) {
+                Some(&r) if (1..=5).contains(&r) => 2 + r as usize,
+                _ => 8,
+            }
+        };
+        self.n[w][cat] += 1;
+        if leaf {
+            self.n[w][9] += 1;
+        }
+    }
+}
+
+impl Drop for Engine {
+    fn drop(&mut self) {
+        if let Some(dd) = self.dup.as_ref() {
+            eprintln!("LCGDUP: {{\"n\": {:?}, \"ex\": {:?}}}", dd.n, dd.ex);
+        }
+    }
 }
 
 impl Engine {
@@ -543,7 +600,7 @@ impl Engine {
         d.proof_reason_budget = u64::MAX;
         let base = d.stack_len();
         let has_cont = (0..n).any(|j| !p.is_int[j] && d.lo[j] < d.up[j]);
-        Engine {
+        let mut e = Engine {
             d: Some(d),
             base,
             // 学んだ節で締めた変更の理由の表 (写しの表の番号。記録の順に積み、後戻りで切り詰める)
@@ -586,6 +643,18 @@ impl Engine {
             held: Vec::new(),
             hist: super::lcgwaste::on().then(Vec::new),
             lin: super::linlearn::LinPool::new(n, POOL_CAP),
+            dup: lcgdup().then(|| Box::new(DupDiag::default())),
+        };
+        if e.dup.is_some() {
+            e.pool.rm_why = Some(Default::default());
+        }
+        e
+    }
+
+    /// 診断 `ENOMOTO_MIP_LCGDUP`: これから学ぶ節を数える行 (0 = そのほか、1 = 木と並行の専用スレッド、2 = 前処理)
+    pub fn set_dup_who(&mut self, w: usize) {
+        if let Some(dd) = self.dup.as_mut() {
+            dd.who = w.min(2);
         }
     }
 
@@ -693,6 +762,9 @@ impl Engine {
         self.to_base(p);
         let cl: Vec<Vec<Lit>> = self.pool.live().filter(|c| keep(c)).cloned().collect();
         self.pool = LitConflictPool::new_with(p.n, POOL_CAP, true, true);
+        if self.dup.is_some() {
+            self.pool.rm_why = Some(Default::default());
+        }
         let mut k = 0usize;
         for c in &cl {
             if self.pool.add(c, false) {
@@ -715,6 +787,9 @@ impl Engine {
     pub fn reset_pool(&mut self, p: &MipProblem, clauses: &[Vec<Lit>]) {
         self.to_base(p);
         self.pool = LitConflictPool::new_with(p.n, POOL_CAP, true, true);
+        if self.dup.is_some() {
+            self.pool.rm_why = Some(Default::default());
+        }
         for c in clauses {
             self.pool.add(c, false);
         }
@@ -1305,6 +1380,11 @@ impl Engine {
         let mut next_restart = self.next_restart;
         let c0 = self.conflicts;
         let mut out = Out { end: End::Timeout, learned: Vec::new(), conflicts: c0, decisions: 0, restarts: 0, solutions: 0, unknown_leaves: self.unknown_leaves, proof_leaves: 0, local_anal: 0, local_leaf: 0, max_step: 0.0, prop_halts: 0, sym: [0; 15], learned_img: Vec::new(), fj: [0; 4], learned_lbd: Vec::new() };
+        // 診断 `ENOMOTO_MIP_PRELCG_PROG=1`: 前処理の LCG の中 ([`COUNT_OBJ_ROW`] が立つ間) で、再スタートごとに、前の再スタートから学んだ節の
+        // 長さ・LBD の分布と除いた空間の量を 1 行出す ([`prog_line`])
+        let prog = COUNT_OBJ_ROW.with(|c| c.get()) && env_str!("ENOMOTO_MIP_PRELCG_PROG").is_some_and(|v| v == "1");
+        let mut prog_i = 0usize;
+        let prog_t0 = crate::ticks::total();
         // 表の行: 文字の側を係数の符号で (上限の文字は負)、右辺は負の NaN (探索役の節の印。`explain_change` が同じ列の文字も説明に入れる)
         let encode = |c: &[Lit]| -> (Vec<(usize, f64)>, f64) { (c.iter().map(|&(j, up, _)| (j, if up { -1.0 } else { 1.0 })).collect(), -f64::NAN) };
         let cutoff = self.cutoff;
@@ -1776,6 +1856,11 @@ impl Engine {
                         h.push(learned.clone());
                     }
                 }
+                if global && !tainted && !marked {
+                    if let Some(dd) = self.dup.as_mut() {
+                        dd.note(p, &pool, &learned, false);
+                    }
+                }
                 if global && !tainted && !marked && learned.len() <= prm.max_len {
                     out.learned.push(learned.clone());
                     let mut lv: Vec<u32> = pl.iter().map(|&(_, l)| l).filter(|&l| l > 0).collect();
@@ -1897,6 +1982,9 @@ impl Engine {
                     decs.clear();
                     table.truncate(tlen);
                     prop_pos = base;
+                    if prog {
+                        prog_line(p, &d, base, &out, &mut prog_i, crate::ticks::total() - prog_t0, "restart");
+                    }
                     // 試作 `ENOMOTO_MIP_CLSIMP` の `r`: 再スタートで学んだ節を簡単にする (答え待ちの葉がある間は回さない)
                     if super::clause_simp::has('r') && !(leafq && issued > self.confirmed) {
                         pool.simp_search += crate::ticks::total() - simp_s0;
@@ -2238,6 +2326,12 @@ impl Engine {
                     tbl_next = (2 * (d.stack_len() - base).max(1)).min(TAG_ROOM / 2);
                 }
                 prop_pos = prop_pos.min(k_last);
+                // 診断 `ENOMOTO_MIP_LCGDUP`: 溜めに足す前に照らす (外に出す節だけ)
+                if bounded_leaf && self.root && !tainted {
+                    if let (Some(dd), Some(pc)) = (self.dup.as_mut(), if !sym_lex { Some(&c) } else { full.as_ref() }) {
+                        dd.note(p, &pool, pc, true);
+                    }
+                }
                 if sym_lex {
                     spool.add(&c, false);
                     out.sym[2] += 1;
@@ -2300,6 +2394,12 @@ impl Engine {
             under = Under::Unsat { core: Vec::new(), cutoff: obj_dep.then_some(host.limit().min(cutoff)) };
         }
         self.obj_dep = obj_dep;
+        if prog {
+            prog_line(p, &d, base, &out, &mut prog_i, crate::ticks::total() - prog_t0, match out.end {
+                End::Closed => "closed",
+                _ => "end",
+            });
+        }
         // 状態を戻す (衝突・確かめられない葉の数は通算、返す数はこの呼び出しの分)
         self.conflicts = out.conflicts;
         self.unknown_leaves = out.unknown_leaves;
@@ -2684,4 +2784,57 @@ mod tests {
             other => panic!("expected a solution, got {other:?}"),
         }
     }
+}
+
+
+/// 診断 `ENOMOTO_MIP_PRELCG_PROG` の 1 行 (前処理の LCG の進みの兆し): `out.learned[*i..]` (前の行から後に学んだ節) の長さ・LBD の
+/// 中央値・平均・分布 (1・2・3-4・5-8・9-16・17 以上)、Σ(1/2)^長さ、長さ 1・2 の数と、根 (`base`) で固定の整数列の数。呼び出しの始めからの
+/// 衝突の数・手間も出す
+fn prog_line(p: &MipProblem, d: &Domain, base: usize, out: &Out, i: &mut usize, ticks: f64, what: &str) {
+    let a = (*i).min(out.learned.len());
+    let lens: Vec<usize> = out.learned[a..].iter().map(|c| c.len()).collect();
+    let lbds: Vec<u32> = out.learned_lbd.get(a..).map_or(Vec::new(), |s| s.to_vec());
+    *i = out.learned.len();
+    let med = |mut v: Vec<f64>| -> f64 {
+        if v.is_empty() {
+            return f64::NAN;
+        }
+        v.sort_by(|x, y| x.total_cmp(y));
+        v[v.len() / 2]
+    };
+    let mean = |v: &[f64]| if v.is_empty() { f64::NAN } else { v.iter().sum::<f64>() / v.len() as f64 };
+    let lf: Vec<f64> = lens.iter().map(|&l| l as f64).collect();
+    let bf: Vec<f64> = lbds.iter().map(|&l| l as f64).collect();
+    let mut hist = [0usize; 6];
+    for &l in &lens {
+        let b = match l {
+            0 | 1 => 0,
+            2 => 1,
+            3..=4 => 2,
+            5..=8 => 3,
+            9..=16 => 4,
+            _ => 5,
+        };
+        hist[b] += 1;
+    }
+    let space: f64 = lens.iter().map(|&l| 0.5f64.powi(l as i32)).sum();
+    // 根で固定の整数列 (戻した後の定義域。`base` より上の分は数えない)
+    let _ = base;
+    let fixed = (0..p.n).filter(|&j| p.is_int[j] && d.lo[j] == d.up[j]).count();
+    eprintln!(
+        "MIP: PRELCG PROG {what}: conflicts {} restarts {} ticks {:.4e}: learned {} len med {} mean {:.2} lbd med {} mean {:.2} hist [1, 2, 3-4, 5-8, 9-16, 17+] {:?} space {:.4e} units {} pairs {} fixed {}",
+        out.conflicts,
+        out.restarts,
+        ticks,
+        lens.len(),
+        med(lf.clone()),
+        mean(&lf),
+        med(bf.clone()),
+        mean(&bf),
+        hist,
+        space,
+        hist[0],
+        hist[1],
+        fixed
+    );
 }
