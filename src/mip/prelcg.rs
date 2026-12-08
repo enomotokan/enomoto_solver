@@ -49,9 +49,11 @@ use std::collections::HashSet;
 /// - `S`: 持ち越した長さ 2 以上の節を木の衝突の溜めに選んで渡す (LCGPASS の形)。探索役の中でよく使われた・LBD の小さい節から並べ、
 ///   木の LCG の 1 回ごとに、その回に学んだ本数 (少なくとも 1) だけ、確率 (木で効いた + 1) / (渡した + 2) で渡す (長さの上限なし)。
 ///   長さ 1 の節はいつも渡す。探索役の中には全部残す
-/// - `K`: (`A` と) 2 本以上のスレッドでも探索役を持ち越す (`A` の `k` を外す)
-/// - `A`: まとめた形 (親の依頼、2026-12-06)。`F`・`q` (2026-12-07、葉の LP を回の残りの手間で止める直しの後) を含み、主の求解のスレッドが 2 本以上なら `k` も含む
-///   (`K` で外す。4T の比べで `KH` (持ち越して作り直す) は `k` より遅かった。analysis/prelcg_20261206 の 10 節)。
+/// - `K`: 前は `A` の `k` を外す文字。2026-12-08 から `A` は `k` を含まないので、`A` と並べても変わらない (残した)
+/// - `A`: まとめた形 (親の依頼、2026-12-06)。`F`・`q` (2026-12-07、葉の LP を回の残りの手間で止める直しの後)・`H` を含む。
+///   スレッドの数によらず、探索役を持ち越して作り直す (2026-12-08、利用者の判断。前は 2 本以上のスレッドで `k` (探索役を捨てる) を含んでいた。
+///   今の版の比べで、4T は `KH` が `k` より速く (bnatt500 が時間切れから 90〜100 秒で証明、bnatt400 15 秒→6 秒)、1T でも `H` で
+///   bnatt400 が 24 秒→15 秒。analysis/carrylcg_20261208。それより前の 4T の比べ (analysis/prelcg_20261206 の 10 節) では `KH` が遅かった)。
 ///   `B` は含めない (1T の bnatt500・mzzv42z・chromaticindex1024-7 で遅くなった。`AB` で並べる)。
 ///   PRECHAIN の `L` (`ENOMOTO_MIP_PRECHAIN=ebL` と同じ。FJ・Local-MIP の暫定解を LCG・LP による固定の打ち切り値へ) も入る
 ///   ([`super::prechain`]。`ENOMOTO_MIP_PRECHAIN` を付ければそちらが優先)
@@ -80,21 +82,21 @@ pub(crate) fn on() -> bool {
 }
 
 pub(crate) fn has(c: char) -> bool {
-    on() && env_str!("ENOMOTO_MIP_PRELCG").is_some_and(|v| v.contains(c) || (c == 'V' && (v.contains('W') || v.contains('G'))) || (v.contains('A') && implied_by_a(c, v)))
+    on() && env_str!("ENOMOTO_MIP_PRELCG").is_some_and(|v| v.contains(c) || (c == 'V' && (v.contains('W') || v.contains('G'))) || (v.contains('A') && implied_by_a(c)))
 }
 
-/// `A` (まとめた形) が含む文字: `F` と、主の求解のスレッドが 2 本以上なら `k` (`K` を付ければ 2 本以上でも持ち越す)。
+/// `A` (まとめた形) が含む文字: `F`・`q`・`H` (探索役を持ち越して作り直す。スレッドの数によらない)。
 /// PRECHAIN の `L` (`ebL`) は [`super::prechain`] の側で `A` から入れる
-fn implied_by_a(c: char, v: &str) -> bool {
+fn implied_by_a(c: char) -> bool {
     match c {
         'F' => true,
         'q' => true,
-        'k' => !v.contains('K') && THREADS.load(std::sync::atomic::Ordering::Relaxed) >= 2,
+        'H' => true,
         _ => false,
     }
 }
 
-/// 主の求解のスレッドの数 ([`begin`] が置く。`A` の `k` の判定に使う。木のスレッドからも読むので thread_local にしない)
+/// 主の求解のスレッドの数 ([`begin`] が置く。木のスレッドからも読むので thread_local にしない)
 static THREADS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(1);
 
 thread_local! {
