@@ -1471,6 +1471,7 @@ impl Engine {
                             })
                         };
                         lin.st[10] += 1;
+                        lin.note_check(r, !matches!(res, LeRowTighten::Done(0) | LeRowTighten::Skip));
                         if matches!(res, LeRowTighten::Done(0) | LeRowTighten::Skip) {
                             lin.st[11] += 1;
                         }
@@ -1664,8 +1665,12 @@ impl Engine {
                 out.sym[9] += ta.elapsed().as_micros() as u64;
                 // 試作 `ENOMOTO_MIP_LINLEARN` の段 2 (`c`): 同じ衝突を線形の制約のままでも解析する (大域的に正しい節だけの溜めのとき。
                 // 約束 (対称性) の行は遡らない)。溜めに入れるかは、節を決めた後に成果で決める
-                let lin_res = if lin_conf && !tainted && st_kind == 0 {
-                    lin.us[3] += ta.elapsed().as_micros() as u64;
+                // 段 5 (`g`): 線形の成果が節に及ばない間は、節の解析の時間 × 成果の比の分だけ線形の解析をする
+                let lin_res = if lin_conf && !tainted && st_kind == 0 && {
+                    let cu = ta.elapsed().as_micros() as u64;
+                    lin.us[3] += cu;
+                    lin.gate(cu, pool.stats[0][1] + pool.stats[0][2])
+                } {
                     let llook = |r: i32| -> Option<(Vec<(usize, f64)>, f64)> {
                         if r == OBJ_REASON {
                             return obj_lim.is_finite().then(|| (prm.obj.to_vec(), obj_lim));
@@ -1720,9 +1725,10 @@ impl Engine {
                         (c, false)
                     }
                 };
+                let mut replaced = false;
                 if let Some((lc, lr, lbd)) = lin_res {
                     let prod = pool.stats[0][1] + pool.stats[0][2];
-                    lin.offer(p, lc, lr, lbd, learned.len(), prod);
+                    replaced = lin.offer(p, lc, lr, lbd, learned.len(), prod) == super::linlearn::Offer::Replace;
                 }
                 // 後戻りの段: 節の文字の段 (今の記録で、その文字を成り立たせた変更の決定の段、1 から)。最も高い段の文字が 1 つ (UIP) なら
                 // 2 番目に高い段まで戻し (その文字が成り立たなくなり、否定を課せる)、2 つ以上 (解析が UIP まで行き着かなかった) なら最も高い段を
@@ -1793,7 +1799,8 @@ impl Engine {
                 // 節を足し、成り立っていない文字が 1 つなら、その否定を理由つきで課す (戻した後は普通それが UIP)。
                 // 印付きの節は印付きの溜めに入れる (試作 `LCGSYM`)
                 let tp = if marked { &mut spool } else { &mut pool };
-                if tp.add(&learned, false) {
+                // 段 4 (`LINLEARN` の `r`): 個数の形を節の代わりに入れたら、節は溜めに入れない (後戻りと課す文字には使う)
+                if !(replaced && !marked) && tp.add(&learned, false) {
                     tp.rewatch_last(&pl);
                 }
                 // 試作 `LCGSYM` の写し: 印のない大域の節を生成元で写した節も足す (写した節は写さない)
