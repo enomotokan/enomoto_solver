@@ -5189,10 +5189,10 @@ pub(crate) fn in_submip_thread() -> bool {
 ///   (`ENOMOTO_MIP_IPM_HEUR_LPGATE` と同じ判定。内点法の準備 (順序付け・記号分解) は止めの合図を見ないので予算を大きく超える:
 ///   sorrell3 (根の LP 46 秒) で予算 30 秒に対して 72 秒使い、失敗していた)。`h` を書かずに `k` だけなら、上限 (と interior rounding の判定) は
 ///   T の項が時間の上限の項を上回る (T > 0.02 x 時間の上限) 問題だけにかける (根の LP の軽い問題は既定と同じ)
-/// 試作 `ENOMOTO_MIP_STAGEEFF` (既定は切。親の依頼・利用者の了承、analysis/stageeff_20261207、型 C「根の後の重い段」): 根の後の重い段を、
-/// 決め打ちの上限ではなく成果で止める。値の文字:
+/// `ENOMOTO_MIP_STAGEEFF` (既定 `g`、`0`・`off` で前の形 (切)。2026-12-08 に `g` を既定に (親の依頼・利用者の承認)。`h` は試作のまま。
+/// analysis/stageeff_20261207、型 C「根の後の重い段」): 根の後の重い段を、決め打ちの上限ではなく成果で止める。値の文字:
 /// - `g`: GAP1 の `u` (打ち切り値つきの LP のプロービング、[`Solver::lp_probe_cutoff`])
-/// - `h`: 根のヒューリスティクス (1 本ずつの前に見る) と、並列のサブ MIP の待ち ([`Solver::join_submips`]。止めると決めたら待っている
+/// - `h` (試作): 根のヒューリスティクス (1 本ずつの前に見る) と、並列のサブ MIP の待ち ([`Solver::join_submips`]。止めると決めたら待っている
 ///   サブ MIP に止めの合図を送る)
 ///
 /// 物差しは `LCGBANK` の `o` (腕ごとに自分の成果 / 自分の秒) にそろえる。木の腕は、まだ木がないので、その段の前の求解 (前処理の後の
@@ -5203,8 +5203,9 @@ pub(crate) fn in_submip_thread() -> bool {
 pub(crate) fn stageeff(c: char) -> bool {
     static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     V.get_or_init(|| match env_str!("ENOMOTO_MIP_STAGEEFF") {
-        Some(v) if v != "0" && v != "off" => v.to_string(),
-        _ => String::new(),
+        Some(v) if v == "0" || v == "off" => String::new(),
+        Some(v) => v.to_string(),
+        None => "g".to_string(),
     })
     .contains(c)
 }
@@ -9970,7 +9971,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         self.rootcap_until.map(|d| self.rootcap_each.min(d.saturating_duration_since(Instant::now()).as_secs_f64().max(self.rootcap_late)))
     }
 
-    /// 試作 `ENOMOTO_MIP_STAGEEFF` ([`stageeff`]): 残りの仕事 W = g × φ。g は暫定解と下界 `lb` (最小化形、定数項込み) の相対ギャップ
+    /// `ENOMOTO_MIP_STAGEEFF` ([`stageeff`]): 残りの仕事 W = g × φ。g は暫定解と下界 `lb` (最小化形、定数項込み) の相対ギャップ
     /// (暫定解がなければ 1、1 を上限)、φ は大域の範囲で自由な整数列の割合 (`extra_fixed` 本はさらに固定したとみる)
     pub(super) fn stage_w(&self, lb: f64, extra_fixed: usize) -> f64 {
         let p = self.p;
@@ -30331,7 +30332,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             return [0; 3];
         }
         let mut z = z0;
-        // 試作 `ENOMOTO_MIP_STAGEEFF` の `g` ([`stageeff`]): 外側の根の GAP1 u を成果で止める
+        // `ENOMOTO_MIP_STAGEEFF` の `g` (既定) ([`stageeff`]): 外側の根の GAP1 u を成果で止める
         let mut stage = if tag == "GAP1 u" && stageeff('g') { self.stage_begin("g", z0) } else { None };
         'outer: for _ in 0..max_rounds {
             rounds += 1;
