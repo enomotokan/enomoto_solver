@@ -7,13 +7,16 @@
 //! - 成果: Φ = 主ギャップ g × 開いた重み w の減り。g = (z − 下界)/max(|z|, 1) (0〜1、暫定解がなければ 1)、
 //!   w = 今のノードの 2^−深さ + 開いたノードの 2^−深さ の和 (根では 1)。ALNS-CP の予算 ([`super::solver::Solver::alns_rates`]) の Φ と同じ。
 //!   木が刈って閉じた分も「それ以外」の腕の成果に入る (最適解が出たあと、証明だけが進むときに sub-MIP の取り分が下がる)。
-//! - 手間: [`crate::ticks`] の合計 (1 手間 ≒ 1 ns。ALNS-CP の予算と同じ)。
+//! - 手間: 根のカットのループの上限と同じ時計 ([`super::cap_clock`]、既定では [`crate::ticks`] の合計、1 手間 ≒ 1 ns)。
 //! - 腕は 2 本: sub-MIP (外側の求解の [`super::solver::Solver::solve_submip_problem`] を通るものすべて。既定の根の RENS・RINS・
 //!   木の ALNS-CP も含む) と、それ以外 (カット・木・ほかの解探し。全体の減りと手間から sub-MIP の分を引いたもの)。
 //! - 取り分: LCGBANK の `e` ([`super::hybrid::LcgBank::eff_share`]) と同じ形。効率 e = (成果 + π)/(手間 + τ)、π・τ は測り始めからの
-//!   両腕を合わせた 1 回あたりの平均。成果と手間は、ALNS-CP の予算 (`alns_win`) と同じく暫定解が最後に変わってからの区間で数える
-//!   (変わった直後は両腕とも π/τ で 1/2 から始め、そのあと成果のない腕が下がる)。sub-MIP の取り分 = e_S/(e_S + e_O)。
-//!   まだ 1 回も回していないか、どちらも成果がなければ 1/2。
+//!   両腕を合わせた 1 回あたりの平均。成果と手間は、ALNS-CP の予算 (`alns_win`) と同じく暫定解が最後に変わってからの区間で数え、
+//!   各腕の事前は「その腕の測り始めからの効率 r (上の e の式) で 1 回分 τ 回した」とする: e = (区間の成果 + r·τ)/(区間の手間 + τ)。
+//!   変わった直後は通算の取り分から始め、そのあと区間で成果のない腕が下がる (v2 は事前を両腕で同じ π にしたので、
+//!   暫定解が小刻みに変わる問題で取り分が 1/2 に戻り続けた。analysis/submipbank_20261207)。sub-MIP の取り分 = e_S/(e_S + e_O)。
+//!   まだ sub-MIP を 1 本も回していないか、どちらの腕にも成果がなければ、今までの配り方 (sub-MIP が使った手間の割合) のまま
+//!   (貯えは 0。v2 までは 1/2 で、暫定解のない根で RENS を毎ラウンド回し、根のカットが遅れた)。
 //! - 貯え: 取り分 × 測り始めからの手間 − sub-MIP に使った手間。LCGBANK と同じく、貯えが前の 1 回の手間以上になったら回し、
 //!   1 回の手間の期限は貯えの全部 (残り時間の半分まで)。決め打ちの秒の上限 (6 秒・0.3 秒) と固定率の門は使わない。
 //!   ノードの上限は、既定の 1 回の秒の上限 (`submip_time_max`) に対する期限の比で伸ばす。
@@ -30,6 +33,11 @@ use super::solver::Solver;
 pub(super) fn on(c: char) -> bool {
     static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     V.get_or_init(|| env_str!("ENOMOTO_MIP_SUBMIPBANK").map(|v| if v == "1" { "rht".to_string() } else { v.to_string() }).unwrap_or_default()).contains(c)
+}
+
+/// 手間の時計 (ns)
+fn smb_clock() -> f64 {
+    super::cap_clock() * 1e9
 }
 
 pub(super) fn any() -> bool {
@@ -77,20 +85,25 @@ impl SubmipBank {
 
     /// sub-MIP の取り分 (モジュールの説明の式)
     fn share(&self, phi: f64, tk: f64) -> f64 {
-        let (Some((p0, t0)), Some((_, pw, tw, gw, sw))) = (self.start, self.win) else { return 0.5 };
+        let (Some((p0, t0)), Some((_, pw, tw, gw, sw))) = (self.start, self.win) else { return 0.0 };
         let g_all = (p0 - phi).max(0.0);
         let t_all = (tk - t0).max(1.0);
+        // まだどちらの腕にも成果がなければ、今までの配り方 (既定の sub-MIP が使った割合) のまま: 貯えは 0 で、足して回さない
         if self.n_sub == 0.0 || g_all <= 0.0 {
-            return 0.5;
+            return (self.t_sub / t_all).min(1.0);
         }
         let pi = g_all / (2.0 * self.n_sub + 2.0);
         let tau = t_all / (2.0 * self.n_sub + 2.0);
+        // 測り始めからの各腕の効率 (LCGBANK の e と同じ形)
+        let rs = (self.g_sub + pi) / (self.t_sub + tau);
+        let ro = ((g_all - self.g_sub).max(0.0) + pi) / ((t_all - self.t_sub).max(0.0) + tau);
+        // 今の区間の効率。各腕の事前は「その腕の通算の効率で 1 回分 (τ) 回した」とする
         let gs = (self.g_sub - gw).max(0.0);
         let ts = (self.t_sub - sw).max(0.0);
         let go = ((pw - phi).max(0.0) - gs).max(0.0);
         let to = ((tk - tw).max(0.0) - ts).max(0.0);
-        let es = (gs + pi) / (ts + tau);
-        let eo = (go + pi) / (to + tau);
+        let es = (gs + rs * tau) / (ts + tau);
+        let eo = (go + ro * tau) / (to + tau);
         es / (es + eo)
     }
 
@@ -125,7 +138,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             return;
         }
         let g = self.smb_phi();
-        let tk = crate::ticks::total();
+        let tk = smb_clock();
         self.smb.start.get_or_insert((g, tk));
         self.smb.sync(self.smb_z(), g, tk);
         self.smb.cur = Some((g, tk));
@@ -135,7 +148,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
     pub(super) fn smb_end(&mut self) {
         let Some((g0, t0)) = self.smb.cur.take() else { return };
         let g1 = self.smb_phi();
-        let tk = crate::ticks::total();
+        let tk = smb_clock();
         self.smb.g_sub += (g0 - g1).max(0.0);
         self.smb.t_sub += (tk - t0).max(0.0);
         self.smb.n_sub += 1.0;
@@ -144,7 +157,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
 
     /// 貯えが前の 1 回分以上あれば、その全部を期限にして `f` (sub-MIP を回す) を呼ぶ。`k` は 0 = 根のカットの合間, 1 = 木
     fn smb_spend(&mut self, k: usize, label: &str, f: impl FnOnce(&mut Self) -> bool) -> bool {
-        let tk = crate::ticks::total();
+        let tk = smb_clock();
         // 取り分は 1 以下なので、取り分 1 でも足りなければ Φ (開いたノードの和) を数えずに帰る
         if let Some((_, t0)) = self.smb.start {
             let most = (tk - t0) - self.smb.t_sub;
@@ -170,7 +183,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let r = f(self);
         self.smb.give = None;
         self.submip_node_mult = keep;
-        let used = crate::ticks::total() - tk;
+        let used = smb_clock() - tk;
         self.smb.last_len = used;
         self.smb.calls[k] += 1;
         let z1 = self.incumbent.as_ref().map(|(z, _)| *z);
@@ -232,7 +245,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
 
     pub(super) fn smb_summary(&self) -> String {
         let g = self.smb_phi();
-        let tk = crate::ticks::total();
+        let tk = smb_clock();
         format!(
             "calls (cut rounds, tree) {:?} improved {:?}; sub-MIP arm gain {:.4} in {:.1}s ({} sub-MIPs), others gain {:.4}, last share {:.3}",
             self.smb.calls,
