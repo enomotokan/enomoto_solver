@@ -979,6 +979,13 @@ pub(crate) fn round(prob: &mut MipProblem, verbose: bool) -> Round {
         s.eng.reset_pool(prob, &v);
     }
     let tc_used = crate::ticks::total() - tc0;
+    // 溜めに打ち切り値に頼る節があり暫定解を持つ回で、プロービングの手が矛盾した: 暫定解より厳密に良い点がないだけで、実行不能ではない
+    // (暫定解が実行可能な点)。暫定解が最適として閉じる (下の `closed_opt` と同じ確かめ)。手の成果は打ち切り値の下の矛盾から出たもので、
+    // 返さない (返すと固定が食い違い、実行不能と答える: fuzz_bigbound の rc 種 581 (PRELCG=A)・279 (CLSIMP=1 も))
+    let probe_closed = pout.infeasible && s.obj_dep && s.sol.is_some();
+    if probe_closed {
+        pout = ProbeOut::default();
+    }
     if (pout.infeasible || end_closed) && !dep {
         s.st.infeasible = true;
         s.st.ticks += crate::ticks::total() - tr0;
@@ -992,7 +999,7 @@ pub(crate) fn round(prob: &mut MipProblem, verbose: bool) -> Round {
     // 見つけた解が狭い許容誤差 (1e-9) で実行可能でなければ (`q` の葉の LP の解は連続列が 1e-6 の内でだけ実行可能なことがある)、
     // 前処理の中では閉じない (固めた問題が後の前処理のより狭い許容誤差で実行不能になると、誤った実行不能になる。Gzru の指摘)。
     // 閉じる近道を失うだけで、根・木が同じ答えに着く
-    let closed_opt = closed_opt && s.sol.as_ref().is_some_and(|x| prob.is_feasible(x, 1e-9));
+    let closed_opt = (closed_opt || probe_closed) && s.sol.as_ref().is_some_and(|x| prob.is_feasible(x, 1e-9));
     if closed_opt {
         // 見つけた解が最適: 列をその値に固定して前処理をかけ直す (前処理は空の問題になる。後処理で元の問題の解に戻る)
         let x = s.sol.clone().unwrap();
