@@ -8,7 +8,7 @@ cd "$(dirname "$0")/../.."
 export ENOMOTO_MIP_THREADS=${1:-1}
 export ENOMOTO_MIP_LINLEARN=${2:-1o} ENOMOTO_MIP_PRELCG=A
 L=analysis/linlearn_20261207/fuzz_t$ENOMOTO_MIP_THREADS; [ "${2:-1o}" != 1o ] && L=${L}_$2; mkdir -p $L
-run() { name=$1; shift; echo "== $name: $*"; sc=$(printf '%s\n' "$@" | grep '\.py$' | head -1); [ -n "$sc" ] && python3 analysis/fuzzthreads_20261207/thrcheck.py $sc 2 2>&1 >/dev/null | grep THREADS-SEEN; "$@" > $L/$name.log 2>&1; echo "rc=$?"; tail -3 $L/$name.log | grep -v "^LINLEARN"; grep "^LINLEARN: " $L/$name.log | awk '{t+=$3; l+=$7; c+=$13; g+=$15} END {print "LINLEARN sum: tried", t, "learned", l, "conflicts", c, "tightened", g}'; }
+run() { name=$1; shift; echo "== $name: $*"; sc=$(printf '%s\n' "$@" | grep '\.py$' | head -1); [ -n "$sc" ] && python3 analysis/fuzzthreads_20261207/thrcheck.py $sc 2 2>&1 >/dev/null | grep THREADS-SEEN; "$@" > $L/$name.log 2>&1; echo "rc=$?"; tail -3 $L/$name.log | grep -v "^LINLEARN"; grep "^LINLEARN: " $L/$name.log | awk '{t+=$3; l+=$7; c+=$13; g+=$15} END {print "LINLEARN sum: tried", t+0, "learned", l+0, "conflicts", c+0, "tightened", g+0}'; }
 run fuzz_tiny env ENOMOTO_MIP_REL_GAP=1e-9 python3 benchmarks/equiv2_bug_20261022/fuzz_tiny.py 400 0
 run fuzz_highs env ENOMOTO_MIP_REL_GAP=1e-9 python3 scripts/mip_fuzz_vs_highs.py 300
 run fuzz_objint python3 analysis/objint_20261112/fuzz_objint.py 1000 0
