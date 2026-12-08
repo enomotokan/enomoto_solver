@@ -755,7 +755,7 @@ impl Host for H<'_> {
 /// LP の行の重み `y` から証明の行 `coefs x <= rhs` を作る (試作 `LCGF` の `lcg_proof_row` と同じ作り。LP は問題の行だけなので、
 /// 大域の境界の代わりに問題の列の境界を使う)。`obj` なら双対証明 (`c - y A`、右辺 `limit - Σ y b`)、そうでなければ Farkas (`-y A`、右辺 `-Σ y b`)。
 /// 固定された列と極小の係数は境界で右辺に移す。定義域 `d` で最小活動量が右辺を (数値誤差の見積もりを越えて) 超えていれば返す
-fn proof_row(lp: &crate::simplex::mip_lp::TwoStageLp, p: &MipProblem, y: &[f64], obj: bool, limit: f64, lo: &[f64], up: &[f64]) -> Option<(Vec<(usize, f64)>, f64, f64)> {
+pub(crate) fn proof_row(lp: &crate::simplex::mip_lp::TwoStageLp, p: &MipProblem, y: &[f64], obj: bool, limit: f64, lo: &[f64], up: &[f64]) -> Option<(Vec<(usize, f64)>, f64, f64)> {
     let nr = lp.num_rows();
     let m = y.iter().take(nr).fold(0.0f64, |m, v| m.max(v.abs()));
     if !(m > 0.0 && m.is_finite()) {
