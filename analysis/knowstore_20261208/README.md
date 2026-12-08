@@ -603,7 +603,7 @@ Dom 同士、Dom と Sym は、それぞれ別の最適解を残そうとして�
 - まとめ: 既定の道で誤答になる組み合わせは作れなかった。費用が 0 でない支配の固定は、上の理由で安全。
   同点の支配が動的な orbitope の列に当たる場合は理屈の上で安全と言えない。fuzz では一度も起きていない。
   備えるなら、再スタートの前処理で同点の支配の固定を動的な orbitope の列に当てない (3.8.3 の決まり)。
-  既定の道を変えるので、入れるなら利用者の判断を仰ぐ。
+  既定の道を変えるので、入れるなら利用者の判断を仰ぐ → 利用者の承認を得て既定に入れた (8.4)。
 
 ### 8.2 nu25-pr12 4T の再スタートで持ち越すカット 20 本
 
@@ -627,3 +627,31 @@ KNOWSCOPE_V: restart 1 know_ref 5.39000539179760017e4 prune_limit 5.390005391797
 - cargo test 475 通過。
 - check_default 全部一致 (`check_default2.out`)。足したのは既定で切の診断だけ。
 - 本当の 1T・4T の fuzz: 上の symrestart・symmetric と、fuzzthreads の 15 本 (`fuzz_default2.out`)。
+
+### 8.4 Dom-1 の備えを既定に入れた (`ENOMOTO_MIP_DOMSYM`、12-08、親 HEAD5 経由の利用者の承認)
+
+- 入れたもの (src/mip/knowscope.rs の `domsym_filter`、mod.rs・presolve.rs の呼び出し):
+  - 再スタートの前処理 (外側の再スタートの子の前処理だけ。`restart_presolve_now()`) で、同点の支配の固定のうち動的な orbitope の列
+    (`ORBITOPES` の列と、その入れ替えで動く列) に当たるものを捨てる。
+  - 同点として扱うもの: 費用 0 の列の双対の固定、DOMCOL のすべて (相手の列の情報が無いので、費用が厳密に安い場合も含めて同点とみなす。安全側)。
+    同一の列 (PREGD `p`、`identical_col_fixings`) は DOMCOL (`dominated_binary_fixings`) の中で固定するので、同じく捨てる対象。
+    LP の前処理の平行列の併合は、既定では整数の列を併合しない (`ENOMOTO_PRESOLVE_PARALLEL_INT` は試作で切) ので、orbitope の 0-1 の列には当たらない。
+  - 支配の固定の一部を捨てるのは常に安全 (固定しないだけ)。orbitope の列が無い問題では何もしない。
+  - 既定 `1`、`ENOMOTO_MIP_DOMSYM=0`・`off` で前の形。新しい値は足していない。
+  - 診断 `KNOWSCOPE` の `dom_restart` に、捨てた本数 `guard_domcol`・`guard_dualfix` を足した。
+  - 試し `ENOMOTO_MIP_KNOWTEST=d`: 支配の固定をすべて同点とみなす (仕組みの確かめ用、fuzz だけ)。
+- fuzz (誤答):
+  - `fuzz_symrestart_guard.out`: symrestart 1T・4T 300 問、mip_fuzz_symmetric 1T・4T で誤答 0。捨てた本数 0 (同点が当たらないため、8.1 のとおり)。
+  - `fuzz_symrestart_testd.out` (試し `d`、1T 300 問): 誤答 0、捨てた双対の固定 1001 本 (17 問)。仕組みが働くことの確かめ。
+  - 本当の 1T・4T の fuzzthreads の 15 本 (`fuzz_default3.out`): 30 行とも誤答 0。
+- P58 (60 秒、種 1、1T・4T、def = 既定 + 数え、dsoff = `DOMSYM=0` + 数え、`res_domsym.jsonl`・`runp58_domsym.out`):
+  - 備えが当たった (捨てた) のは 3 問・5 回: neos-911970 (1T 双対 58、4T 双対 270)、nu25-pr12 (1T DOMCOL 4、4T DOMCOL 30・双対 96)、
+    physiciansched6-2 (4T 双対 32)。どれも答えは同じ (neos-911970 1T は両方時間切れで同じ解 54.76、ほかは両方最適で同じ値)。
+  - 状態・目的値の食い違いは、どれも備えの当たっていない問題 (時間で決まる判定による道の違い、60 秒の境目)。
+    - 1T: eil33-2 (def 時間切れ・dsoff 59.0 秒)、misc07 (def 時間切れ・dsoff 48.5 秒)。前の計測 (`res.jsonl`) でも misc07 は def 時間切れ・off 52.7 秒で、同じ揺れ。
+    - 4T: 30n20b8・h80x6320d (def 時間切れ・dsoff 最適、目的値は同じ)、mc11 (def 最適・dsoff `NotSolved`。下の再現の調べ)。
+  - 両方最適の問題の幾何平均比 def / dsoff: 1T 1.000 (37 問)、4T 1.007 (45 問)。揺れの範囲 (中立)。
+  - mc11 4T の dsoff (備えを切った前の形) の `NotSolved` (24.4 秒、下界 11687 < 解 11689): 備えの道ではない。
+    同じ設定を def・dsoff 3 回ずつ回し直すと 6 回とも最適 11689 (`res_mc11rep1〜3.jsonl`、20.5〜35.6 秒) で、再現しなかった。
+    ログは回し直しで上書きして残っていない (logs/ は同じ名前に書く)。4T のまれな終わりの安全網 (最適と言わない) とみられ、親に知らせる。
+- 確かめ: cargo test 475 通過。check_default 全部一致 (`check_default4.out`、備えを入れた版。6 問は orbitope が無いか再スタートが無く、道は同じ)。
