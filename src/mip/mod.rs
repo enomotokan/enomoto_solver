@@ -19,6 +19,9 @@ pub(crate) mod prelcg;
 // 試作 `ENOMOTO_MIP_SCCEQ` (強連結成分による同値の代入、analysis/scceq_20261207)
 pub(crate) mod scceq;
 pub(crate) mod rcrow;
+pub(crate) mod regprobe;
+/// 試作 `ENOMOTO_MIP_REGPROBE` の `l`: 条件つきの下界の溜め
+pub(crate) mod condlb;
 /// `ENOMOTO_MIP_FOLD` (既定): 色の細分化で MIP を畳む。
 pub(crate) mod fold;
 /// 完全単模の判定 (fold と implint_tu で共通)。
@@ -1127,6 +1130,7 @@ pub fn solve_mip(
         crate::memguard::end();
         // 診断 `ENOMOTO_MIP_KNOWSCOPE` ([`knowscope`]): 溜め場所ごとの印の数え
         knowscope::report();
+        regprobe::report();
     }
     crate::simplex::mip_lp::set_cold_race_threads(prev_race);
     crate::simplex::mip_lp::set_seq_ipm(prev_seq);
@@ -9261,6 +9265,8 @@ fn lp_probe(prob: &mut MipProblem, verbose: bool, secs: f64, try_fix: bool) -> O
         let b = prelcg::has('q').then(|| lp.basis());
         let _ = prelcg::after_first_lp(prob, &lp.col_values(), &lp.reduced_costs(), lp.objective(), b, verbose);
     }
+    // 試作 `ENOMOTO_MIP_REGPROBE` の `p` ([`regprobe::after_first_lp`]): 最初の LP の解・被約費用・値を控える (被約費用の固定で LP の境界が変わる前)
+    let rp_first = (regprobe::has('p') && try_fix && !solver::in_submip_thread()).then(|| (lp.col_values(), lp.reduced_costs(), lp.objective()));
     let root_secs = t0.elapsed().as_secs_f64();
     if !solver::in_submip_thread() {
         solver::ROOTCAP_PROBE_SECS.store(root_secs.to_bits(), std::sync::atomic::Ordering::Relaxed);
@@ -9307,6 +9313,16 @@ fn lp_probe(prob: &mut MipProblem, verbose: bool, secs: f64, try_fix: bool) -> O
     }
     // 試作 `ENOMOTO_MIP_LPPROBE_TICKS` (既定にせず閉じた、2026-11-21、analysis/scipsym_20261120 の README の「結論」。[`lpprobe_ticks`]): 最初の LP の決定的な手間 (`crate::ticks`) と、子の LP の手間を数え始める点
     let root_ticks = crate::ticks::total() - tk_first0;
+    // 試作 `ENOMOTO_MIP_REGPROBE` の `p`: 領域のプロービング (打ち切り値は前処理の中で知った暫定解の値。非厳密に使う)
+    if let Some((x, rc, z)) = rp_first {
+        if let Some((u, sol)) = prechain::lpprobe_best(prob) {
+            let k = regprobe::after_first_lp(prob, &mut lp, &x, &rc, z, u - prob.offset, Some(&sol), root_ticks, verbose);
+            if k > 0 {
+                // 打ち切り値で問題を絞った印 (前処理の終わりに暫定解が残ることを確かめる。[`prechain::presolve_retry`])
+                prechain::lpprobe_count(0, k as u64);
+            }
+        }
+    }
     let tk_probe0 = crate::ticks::total();
     let tk_extra = std::cell::Cell::new(0.0f64);
     let lpp_ticks = lpprobe_ticks() && work;
