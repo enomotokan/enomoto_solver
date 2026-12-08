@@ -564,7 +564,9 @@ pub fn lcgcont() -> bool {
 }
 
 /// `ENOMOTO_MIP_LCGCONT` の形: 1 = 決定を打ち消す節を溜めに足し、成り立たない文字が 1 つならその否定を課す、2 = 1 つのときだけ足して課す、
-/// 3 = 溜めに足さず、1 つのときだけ課す (理由の表にだけ置く)。どれも大域でない節 (探索役の中だけで使う節) にも使う
+/// 3 = 溜めに足さず、1 つのときだけ課す (理由の表にだけ置く)。どれも大域でない節 (探索役の中だけで使う節) にも使う。
+/// 4 = 解析で整数列の UIP まで遡る ([`super::domain::Domain::int_uip`])。それでも課す文字が連続列で定義域を締めないとき (連続列の決定がある・
+/// 遡れない理由があるとき) は形 1 と同じに決定を打ち消す節を使う
 pub fn lcgcont_mode() -> u8 {
     static V: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
     *V.get_or_init(|| match env_str!("ENOMOTO_MIP_LCGCONT") {
@@ -592,6 +594,8 @@ pub struct DupDiag {
     pub cont: [u64; 3],
     /// 診断 `ENOMOTO_MIP_LCGCONT_DBG`: 最後に決定を打ち消す節を課したときの記録
     pub last: String,
+    /// 衝突で学んだ大域の節 (印なし) の [本数, 長さの和, LBD の和]、決定を打ち消す節 (`LCGCONT`) の [本数, 長さの和]
+    pub size: [u64; 5],
     /// 溜めにある (整数列だけ) の例 (最初の数本、診断の行に出す)
     ex: Vec<Vec<Lit>>,
 }
@@ -630,7 +634,7 @@ impl DupDiag {
 impl Drop for Engine {
     fn drop(&mut self) {
         if let Some(dd) = self.dup.as_ref() {
-            eprintln!("LCGDUP: {{\"n\": {:?}, \"cont\": {:?}, \"ex\": {:?}}}", dd.n, dd.cont, dd.ex);
+            eprintln!("LCGDUP: {{\"n\": {:?}, \"cont\": {:?}, \"size\": {:?}, \"ex\": {:?}}}", dd.n, dd.cont, dd.size, dd.ex);
         }
     }
 }
@@ -673,6 +677,7 @@ impl Engine {
         let n = p.n;
         let mut d = dom.clone();
         d.minimize = super::lcgx('e');
+        d.int_uip = lcgcont_mode() == 4;
         d.cut_reason_budget = u64::MAX;
         d.proof_reason_budget = u64::MAX;
         let base = d.stack_len();
@@ -1332,6 +1337,7 @@ impl Engine {
         let old = self.d.take().unwrap();
         let mut d = dom.clone();
         d.minimize = old.minimize;
+        d.int_uip = old.int_uip;
         d.cut_reason_budget = old.cut_reason_budget;
         d.proof_reason_budget = old.proof_reason_budget;
         self.base = d.stack_len();
@@ -1595,6 +1601,7 @@ impl Engine {
         d.cut_reason_budget = old.cut_reason_budget;
         d.proof_reason_budget = old.proof_reason_budget;
         d.minimize = old.minimize;
+        d.int_uip = old.int_uip;
         for j in 0..lo0.len().min(p.n) {
             if lo0[j] > d.lo[j] {
                 d.tighten_global(p, j, false, lo0[j]);
@@ -2180,6 +2187,12 @@ impl Engine {
                 }
                 if global && !tainted && !marked {
                     if let Some(dd) = self.dup.as_mut() {
+                        let mut lvs: Vec<u32> = pl.iter().map(|&(_, l)| l).collect();
+                        lvs.sort_unstable();
+                        lvs.dedup();
+                        dd.size[0] += 1;
+                        dd.size[1] += learned.len() as u64;
+                        dd.size[2] += lvs.len() as u64;
                         dd.note(p, &pool, &learned, false);
                     }
                 }
@@ -2261,11 +2274,13 @@ impl Engine {
                     let c = cont_dec;
                     let op: Vec<Lit> = c.iter().filter(|l| !lit_holds(p, &d, l)).copied().collect();
                     let cm = lcgcont_mode();
-                    if (cm == 1 || (cm == 2 && op.len() == 1)) && pool.add(&c, false) {
+                    if (cm == 1 || cm == 4 || (cm == 2 && op.len() == 1)) && pool.add(&c, false) {
                         pool.set_last_lbd(c.len().max(1) as u32);
                         pool.rewatch_last_import(p, &d);
                     }
                     if let Some(dd) = self.dup.as_mut() {
+                        dd.size[3] += 1;
+                        dd.size[4] += c.len() as u64;
                         dd.cont[1] += 1;
                         dd.cont[2] += (op.len() == 1) as u64;
                         if env_str!("ENOMOTO_MIP_LCGCONT_DBG").is_some() {
