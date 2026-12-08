@@ -51,16 +51,53 @@ static CHECK_SOL: std::sync::Mutex<Option<Vec<f64>>> = std::sync::Mutex::new(Non
 /// 診断の数え: [確かめた行, デバッグ解が元の行を満たし学んだ行を破った数]
 static CHECK_STATS: [AtomicU64; 2] = [AtomicU64::new(0), AtomicU64::new(0)];
 
+/// 試作 `ENOMOTO_MIP_RCROW` の検算 (`ENOMOTO_MIP_LINLEARN_CHECK` と同じ形): 外から足す行 `Σ coefs x ≤ rhs` を、目的値 (定数項なし) が
+/// 打ち切り値 `u` 以下のデバッグ解が破らないか確かめる。破れば表示して数える。呼び手 ([`super::solver`] の `rc_row_build`) は、
+/// 元の行 (c x ≥ d x + Σ y b) をデバッグ解が満たすときだけ、u = デバッグ解の目的値で呼ぶ (それより緩い打ち切り値でも破らない)
+pub(crate) fn check_ext(p: &MipProblem, coefs: &[(usize, f64)], rhs: f64, u: f64) {
+    if !check_on() {
+        return;
+    }
+    let g = CHECK_SOL.lock().unwrap();
+    let Some(x) = g.as_ref() else { return };
+    if x.len() != p.n {
+        return;
+    }
+    let z = p.objective(x) - p.offset;
+    if z > u {
+        return;
+    }
+    let a: f64 = coefs.iter().map(|&(j, c)| c * x[j]).sum();
+    CHECK_STATS[0].fetch_add(1, Ordering::Relaxed);
+    if a > rhs + 1e-6 * (1.0 + rhs.abs()) {
+        CHECK_STATS[1].fetch_add(1, Ordering::Relaxed);
+        eprintln!("LINLEARN_CHECK: reduced-cost row cuts off the debug solution (objective {z:.10e} <= limit {u:.10e}): {a:.10e} > {rhs:.10e}, len {}", coefs.len());
+    }
+}
+
+/// 検算に使うデバッグ解の写し (なければ `None`)
+pub(crate) fn check_sol() -> Option<Vec<f64>> {
+    if !check_on() {
+        return None;
+    }
+    CHECK_SOL.lock().unwrap().clone()
+}
+
+/// 検算の数え [確かめた行, 破った数]
+pub(crate) fn check_stats() -> (u64, u64) {
+    (CHECK_STATS[0].load(Ordering::Relaxed), CHECK_STATS[1].load(Ordering::Relaxed))
+}
+
 /// 診断用のデバッグ解を置く
 pub(crate) fn set_check_sol(x: &[f64]) {
-    if on() && check_on() {
+    if (on() || super::rcrow::on()) && check_on() {
         *CHECK_SOL.lock().unwrap() = Some(x.to_vec());
     }
 }
 
 /// 診断用のデバッグ解を `ENOMOTO_MIP_DEBUG_SOL` のファイルから読んで置く (前処理なしの求解の始めに呼ぶ。列の数が `p` と同じときだけ)
 pub(crate) fn set_check_sol_file(p: &MipProblem) {
-    if !(on() && check_on()) {
+    if !((on() || super::rcrow::on()) && check_on()) {
         return;
     }
     let Some(f) = env_str!("ENOMOTO_MIP_DEBUG_SOL") else { return };
@@ -326,6 +363,8 @@ struct Row {
     uses: u32,
     age: u64,
     used_ever: bool,
+    /// 試作 `ENOMOTO_MIP_RCROW` ([`super::rcrow`]): 外から足した行の右辺の式 (σ, base, 右辺を切り下げてよいか)。右辺は σ U − base
+    ext: Option<(f64, f64, bool)>,
 }
 
 /// 学んだ線形の行の溜め (LCG の探索役が持つ)
@@ -350,16 +389,26 @@ pub(crate) struct LinPool {
     /// 時間 (マイクロ秒): [線形の解析, 線形の行の伝播, 節の溜めの伝播, 節の解析] (段 2 の成果の比べに使う)
     pub us: [u64; 4],
     ws: Work,
+    /// 試作 `ENOMOTO_MIP_RCROW`: 外から足した行の数え [足した, 重なりで捨てた, 矛盾, 締め (境界の数), 締め直し, 生きている]
+    pub ext_st: [u64; 6],
+    /// 外から足した行が溜めにある (伝播を回す)
+    pub has_ext: bool,
 }
 
 impl Default for LinPool {
     fn default() -> Self {
-        LinPool { rows: Vec::new(), cols: Vec::new(), cap: 0, keys: Default::default(), clock: 0, all: false, fresh: Vec::new(), st: [0; 13], s2: [0; s2::N], us: [0; 4], ws: Work::default() }
+        LinPool { rows: Vec::new(), cols: Vec::new(), cap: 0, keys: Default::default(), clock: 0, all: false, fresh: Vec::new(), st: [0; 13], s2: [0; s2::N], us: [0; 4], ws: Work::default(), ext_st: [0; 6], has_ext: false }
     }
 }
 
 impl Drop for LinPool {
     fn drop(&mut self) {
+        if self.ext_st[0] > 0 {
+            let e = &self.ext_st;
+            let live = self.rows.iter().filter(|w| w.ext.is_some()).count();
+            let (ck, bad) = check_stats();
+            eprintln!("LINLEARN_EXT: added {} dup {} conflicts {} tightened {} retargets {} live {live} checked {ck} bad {bad}", e[0], e[1], e[2], e[3], e[4]);
+        }
         if self.st[0] > 0 || self.s2[s2::CALLS] > 0 {
             let s = &self.st;
             eprintln!(
@@ -394,6 +443,11 @@ impl LinPool {
         self.rows.len()
     }
 
+    /// 試作 `ENOMOTO_MIP_RCROW`: 溜めにある外の行の数
+    pub(crate) fn ext_live(&self) -> usize {
+        self.rows.iter().filter(|w| w.ext.is_some()).count()
+    }
+
     /// 番号 `r` の行 (係数, 右辺)
     pub(crate) fn row(&self, r: u32) -> (&[(usize, f64)], f64) {
         let w = &self.rows[r as usize];
@@ -408,6 +462,12 @@ impl LinPool {
     /// 行 `r` が締め (`tightened` 本) か矛盾に使われた
     pub(crate) fn note_use(&mut self, r: u32, conflict: bool, tightened: usize) {
         let w = &mut self.rows[r as usize];
+        if w.ext.is_some() {
+            if conflict {
+                self.ext_st[2] += 1;
+            }
+            self.ext_st[3] += tightened as u64;
+        }
         w.uses = w.uses.saturating_add(1);
         if !w.used_ever {
             w.used_ever = true;
@@ -481,13 +541,62 @@ impl LinPool {
         }
     }
 
+    /// 試作 `ENOMOTO_MIP_RCROW` ([`super::rcrow`]): 外から行 `Σ coefs x ≤ σ u − base` を足す (`u` は今の打ち切り値)。重なりの判定・溜めの
+    /// 上限と捨て方は学んだ行と同じ。足せたら `true`
+    pub(crate) fn add_ext(&mut self, p: &MipProblem, coefs: Vec<(usize, f64)>, scale: f64, base: f64, int_rhs: bool, u: f64, lbd: u32) -> bool {
+        let rhs = super::rcrow::rhs_at(scale, base, int_rhs, u);
+        if !rhs.is_finite() {
+            return false;
+        }
+        let before = self.st[1];
+        self.add_with(p, coefs, rhs, lbd, Some((scale, base, int_rhs)));
+        if self.st[1] > before {
+            // 外の行は学んだ数 (st[1]) に入れない
+            self.st[1] -= 1;
+            self.ext_st[0] += 1;
+            self.has_ext = true;
+            true
+        } else {
+            self.ext_st[1] += 1;
+            false
+        }
+    }
+
+    /// 試作 `ENOMOTO_MIP_RCROW`: 外から足した行の右辺を打ち切り値 `u` で締め直す (締まった行は次の伝播で調べる)。締まった行の数を返す
+    pub(crate) fn retarget(&mut self, _p: &MipProblem, u: f64) -> usize {
+        let mut k = 0usize;
+        for (r, w) in self.rows.iter_mut().enumerate() {
+            let Some((scale, base, int_rhs)) = w.ext else { continue };
+            let rhs = super::rcrow::rhs_at(scale, base, int_rhs, u);
+            if rhs < w.rhs {
+                w.rhs = rhs;
+                k += 1;
+                if !self.all {
+                    self.fresh.push(r as u32);
+                }
+            }
+        }
+        if k > 0 {
+            self.ext_st[4] += 1;
+        }
+        k
+    }
+
     fn add(&mut self, p: &MipProblem, coefs: Vec<(usize, f64)>, rhs: f64, lbd: u32) {
+        self.add_with(p, coefs, rhs, lbd, None)
+    }
+
+    fn add_with(&mut self, p: &MipProblem, coefs: Vec<(usize, f64)>, rhs: f64, lbd: u32, ext: Option<(f64, f64, bool)>) {
         use std::hash::{Hash, Hasher};
         let mut hs = std::collections::hash_map::DefaultHasher::new();
         for &(j, a) in &coefs {
             (j, a.to_bits()).hash(&mut hs);
         }
-        rhs.to_bits().hash(&mut hs);
+        // 外の行は右辺が締め直しで変わるので、右辺の代わりに式の (σ, base) で重なりを見る
+        match ext {
+            Some((sc, base, _)) => (sc.to_bits(), base.to_bits()).hash(&mut hs),
+            None => rhs.to_bits().hash(&mut hs),
+        }
         if !self.keys.insert(hs.finish()) {
             self.st[8] += 1;
             return;
@@ -503,7 +612,7 @@ impl LinPool {
         for &(j, _) in &coefs {
             self.cols[j].push(r);
         }
-        self.rows.push(Row { coefs, rhs, lbd, uses: 0, age: self.clock, used_ever: false });
+        self.rows.push(Row { coefs, rhs, lbd, uses: 0, age: self.clock, used_ever: false, ext });
         self.st[1] += 1;
         if !self.all {
             self.fresh.push(r);
@@ -532,7 +641,10 @@ impl LinPool {
             for &(j, a) in &w.coefs {
                 (j, a.to_bits()).hash(&mut hs);
             }
-            w.rhs.to_bits().hash(&mut hs);
+            match w.ext {
+                Some((sc, base, _)) => (sc.to_bits(), base.to_bits()).hash(&mut hs),
+                None => w.rhs.to_bits().hash(&mut hs),
+            }
             self.keys.insert(hs.finish());
             w.uses = 0;
             self.rows.push(w);
@@ -545,6 +657,7 @@ impl LinPool {
         }
         self.all = true;
         self.fresh.clear();
+        self.has_ext = self.rows.iter().any(|w| w.ext.is_some());
     }
 
     /// 段 2: 衝突を線形の制約のまま解析する ([`analyze_in`])。学べたら (係数, 右辺, LBD)。`obj` は目的の行と打ち切り
