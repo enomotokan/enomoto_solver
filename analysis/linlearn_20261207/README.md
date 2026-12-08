@@ -453,7 +453,7 @@ A_de sgm10 17.1 n 18 unsolved 2
   - Replace のとき lcg.rs は節を節の溜めに足さない。節は後戻りの先と、主張する文字の理由には使い、木への書き出しにも使う (証明の道は変わらない)。
 - 確かめ: 本当の 1T・4T の fuzz 7 本 + 対称性 + 既知の解 (`fuzz4_t1_1cdr.out`・`fuzz4_t4_1cdr.out`、THREADS-SEEN で 1・4 を確認)。
   - 誤答は 0。4T の LINLEARN_CHECK は 2804 本を確かめ、切った行は 0。replaced は 1T 292・4T 244、card_decl は 5・25。
-  - FcsJ の受け口 (`ENOMOTO_MIP_RCROW`、9e17cb946) を取り込んだ後のビルドで、4T の fuzz を回し直した (`fuzz4m_t4_1cdr.out`)。cargo test・check_default も通った。
+  - FcsJ の受け口 (`ENOMOTO_MIP_RCROW`、9e17cb946) を取り込んだ後のビルドで、4T の fuzz を回し直した (`fuzz4m_t4_1cdr.out`、誤答 0、LINLEARN_CHECK 2696 本で切った行 0)。cargo test・check_default も通った。
 
 ## 14. 問題の選び方 (run4.py)
 
