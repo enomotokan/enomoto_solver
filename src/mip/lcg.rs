@@ -531,6 +531,63 @@ pub struct Engine {
     hist: Option<Vec<Vec<Lit>>>,
     /// 試作 `ENOMOTO_MIP_LINLEARN` ([`super::linlearn`]): 学んだ線形の行の溜め
     lin: super::linlearn::LinPool,
+    /// 診断 `ENOMOTO_MIP_LCGDUP` ([`DupDiag`])
+    dup: Option<Box<DupDiag>>,
+}
+
+/// 診断 `ENOMOTO_MIP_LCGDUP` (analysis/lcgdup_20261208): LCG の探索役が同じ節を学び直す訳を数える (道筋は変えない)
+pub fn lcgdup() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| env_str!("ENOMOTO_MIP_LCGDUP").is_some_and(|v| !matches!(v, "" | "0" | "off")))
+}
+
+/// 診断 `ENOMOTO_MIP_LCGDUP`: 学んで外に出す節 (大域的に正しい、印なし) を、学んだ時点の溜めと照らして分ける。
+/// 行 `who` (0 = そのほか、1 = 専用スレッド、2 = 前処理)、列: 0 = 初めて、1 = 溜めにある (連続列の文字を含む)、2 = 溜めにある (整数列だけ)、
+/// 3〜7 = 溜めから捨てた (訳 1〜5: 部分の順位・LBD・順位・上書き・年齢、[`LitConflictPool::rm_why`])、8 = 前に学んだが溜めになく捨てた記録もない
+/// (溜めを作り直して失った)、9 = うち葉の決定の否定で学んだ数。エンジンを捨てるときに `LCGDUP:` の行を出す
+#[derive(Default)]
+pub struct DupDiag {
+    pub who: usize,
+    ever: std::collections::HashSet<u64>,
+    pub n: [[u64; 10]; 3],
+    /// 溜めにある (整数列だけ) の例 (最初の数本、診断の行に出す)
+    ex: Vec<Vec<Lit>>,
+}
+
+impl DupDiag {
+    fn note(&mut self, p: &MipProblem, pool: &LitConflictPool, c: &[Lit], leaf: bool) {
+        let k = super::conflict_pool::clause_key(c);
+        let w = self.who;
+        let cat = if self.ever.insert(k) {
+            0
+        } else if pool.contains(c) {
+            if c.iter().any(|&(j, _, _)| !p.is_int[j]) {
+                1
+            } else {
+                if self.ex.len() < 3 {
+                    self.ex.push(c.to_vec());
+                }
+                2
+            }
+        } else {
+            match pool.rm_why.as_ref().and_then(|m| m.get(&k)) {
+                Some(&r) if (1..=5).contains(&r) => 2 + r as usize,
+                _ => 8,
+            }
+        };
+        self.n[w][cat] += 1;
+        if leaf {
+            self.n[w][9] += 1;
+        }
+    }
+}
+
+impl Drop for Engine {
+    fn drop(&mut self) {
+        if let Some(dd) = self.dup.as_ref() {
+            eprintln!("LCGDUP: {{\"n\": {:?}, \"ex\": {:?}}}", dd.n, dd.ex);
+        }
+    }
 }
 
 impl Engine {
@@ -543,7 +600,7 @@ impl Engine {
         d.proof_reason_budget = u64::MAX;
         let base = d.stack_len();
         let has_cont = (0..n).any(|j| !p.is_int[j] && d.lo[j] < d.up[j]);
-        Engine {
+        let mut e = Engine {
             d: Some(d),
             base,
             // 学んだ節で締めた変更の理由の表 (写しの表の番号。記録の順に積み、後戻りで切り詰める)
@@ -586,6 +643,18 @@ impl Engine {
             held: Vec::new(),
             hist: super::lcgwaste::on().then(Vec::new),
             lin: super::linlearn::LinPool::new(n, POOL_CAP),
+            dup: lcgdup().then(|| Box::new(DupDiag::default())),
+        };
+        if e.dup.is_some() {
+            e.pool.rm_why = Some(Default::default());
+        }
+        e
+    }
+
+    /// 診断 `ENOMOTO_MIP_LCGDUP`: これから学ぶ節を数える行 (0 = そのほか、1 = 木と並行の専用スレッド、2 = 前処理)
+    pub fn set_dup_who(&mut self, w: usize) {
+        if let Some(dd) = self.dup.as_mut() {
+            dd.who = w.min(2);
         }
     }
 
@@ -693,6 +762,9 @@ impl Engine {
         self.to_base(p);
         let cl: Vec<Vec<Lit>> = self.pool.live().filter(|c| keep(c)).cloned().collect();
         self.pool = LitConflictPool::new_with(p.n, POOL_CAP, true, true);
+        if self.dup.is_some() {
+            self.pool.rm_why = Some(Default::default());
+        }
         let mut k = 0usize;
         for c in &cl {
             if self.pool.add(c, false) {
@@ -715,6 +787,9 @@ impl Engine {
     pub fn reset_pool(&mut self, p: &MipProblem, clauses: &[Vec<Lit>]) {
         self.to_base(p);
         self.pool = LitConflictPool::new_with(p.n, POOL_CAP, true, true);
+        if self.dup.is_some() {
+            self.pool.rm_why = Some(Default::default());
+        }
         for c in clauses {
             self.pool.add(c, false);
         }
@@ -1776,6 +1851,11 @@ impl Engine {
                         h.push(learned.clone());
                     }
                 }
+                if global && !tainted && !marked {
+                    if let Some(dd) = self.dup.as_mut() {
+                        dd.note(p, &pool, &learned, false);
+                    }
+                }
                 if global && !tainted && !marked && learned.len() <= prm.max_len {
                     out.learned.push(learned.clone());
                     let mut lv: Vec<u32> = pl.iter().map(|&(_, l)| l).filter(|&l| l > 0).collect();
@@ -2238,6 +2318,12 @@ impl Engine {
                     tbl_next = (2 * (d.stack_len() - base).max(1)).min(TAG_ROOM / 2);
                 }
                 prop_pos = prop_pos.min(k_last);
+                // 診断 `ENOMOTO_MIP_LCGDUP`: 溜めに足す前に照らす (外に出す節だけ)
+                if bounded_leaf && self.root && !tainted {
+                    if let (Some(dd), Some(pc)) = (self.dup.as_mut(), if !sym_lex { Some(&c) } else { full.as_ref() }) {
+                        dd.note(p, &pool, pc, true);
+                    }
+                }
                 if sym_lex {
                     spool.add(&c, false);
                     out.sym[2] += 1;
