@@ -195,10 +195,17 @@ pub struct Domain {
     /// 試作 `ENOMOTO_MIP_LCGX` の `e` (analysis/lcg_20261202 12 節): 衝突解析で作る節を最小化する (理由が全部、節のより前の文字で
     /// 覆われる文字を除く。LCG の探索役の写しだけで立てる)
     pub minimize: bool,
+    /// 試作 `ENOMOTO_MIP_LCGCONT=4` (analysis/lcgdup_20261208 の 8 節): 最初の段 (最後の段の 1-UIP) で、UIP が連続列の変更なら止めずに
+    /// 理由で置き換え続け、その段の変更が整数列の変更 1 つになる所 (遅くともその段の決定) で止める。整数列の否定には緩めがないので、
+    /// 学んだ節は後戻りの先で必ず伝播で効く。浅い段の文字はそのまま (LCG の探索役の写しだけで立てる)
+    pub int_uip: bool,
     /// core の段 0 (analysis/lcg_20261202 14 節): 真なら [`Self::analyze_multi_bumps`] は final conflict の解析をする
     /// (どの段でも、伝播による変更を理由で置き換え続け、決定と置き換えられない変更だけの組を 1 つ返す。MiniSat の `analyzeFinal`)。
     /// 頼った打ち切り値は、探索役の側で保守的に決める ([`super::lcg::Under::Unsat`])
     pub final_mode: bool,
+    /// 行の伝播で連続列の境界を採る最小の締め幅 (今の幅に対する割合) を、この定義域だけ [`cont_step_frac`] から置き換える
+    /// (プロービングの融合の段 2、LCG のプロービングの手の両側の伝播で `Some(0.0)`: 固定点まで締める)
+    pub cont_frac: Option<f64>,
     /// [`Self::take_low_water`] から後に変更の記録が最も短くなったときの長さ (巻き戻しで下がる)。
     low_water: usize,
     /// 根に戻ったときに適用する大域的な境界の締め付け (列, 上限か, 値)。
@@ -350,7 +357,9 @@ impl Domain {
             conf_src: 0,
             proof_reason_budget: u64::MAX,
             minimize: false,
+            int_uip: false,
             final_mode: false,
+            cont_frac: None,
             low_water: 0,
             pending_global: Vec::new(),
             root_dead: false,
@@ -1242,7 +1251,7 @@ impl Domain {
             if cur.is_finite() {
                 let range = cur - self.lo[j];
                 let gain = cur - nv;
-                if !(gain > cont_step_frac() * range.max(1e-9) || (range.is_infinite() && gain > 1e-3 * (1.0 + cur.abs()))) {
+                if !(gain > self.cont_frac.unwrap_or_else(cont_step_frac) * range.max(1e-9) || (range.is_infinite() && gain > 1e-3 * (1.0 + cur.abs()))) {
                     return;
                 }
             }
@@ -1265,7 +1274,7 @@ impl Domain {
             if cur.is_finite() {
                 let range = self.up[j] - cur;
                 let gain = nv - cur;
-                if !(gain > cont_step_frac() * range.max(1e-9) || (range.is_infinite() && gain > 1e-3 * (1.0 + cur.abs()))) {
+                if !(gain > self.cont_frac.unwrap_or_else(cont_step_frac) * range.max(1e-9) || (range.is_infinite() && gain > 1e-3 * (1.0 + cur.abs()))) {
                     return;
                 }
             }
@@ -2105,7 +2114,11 @@ impl Domain {
             // この段の変更が 1 つになるまで、最も新しい伝播による変更を理由で置き換える
             let mut resolved = 0usize;
             let mut cnt = set.range(lo..hi).count();
-            while cnt > 1 {
+            // `int_uip`: 最初の段では、残った 1 つが連続列の変更なら続けて置き換える
+            let more = |set: &std::collections::BTreeSet<usize>, cnt: usize| -> bool {
+                cnt > 1 || (self.int_uip && done == 0 && cnt == 1 && set.range(lo..hi).next().is_some_and(|&k| !p.is_int[self.stack[k].col]))
+            };
+            while more(&set, cnt) {
                 if set.len() > cap {
                     stop_k = 2;
                     break 'outer;
