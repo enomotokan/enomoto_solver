@@ -24912,7 +24912,6 @@ impl<'a, L: MipLp> Solver<'a, L> {
         row
     }
 
-    /// `ENOMOTO_MIP_LCGTHREAD` の `z`・`o`: 木と同じ打ち切り値の式 ([`prune_limit_of`] の暫定解の値以外の引数)
     /// 段 0b ([`super::knowscope`]): 再スタートで持ち越すカット `coefs x <= rhs` の印。カットプールにあればその印、なければ (LP にだけある行)
     /// 安全側で今の刈りの上限。`map` はカットプールの指紋 → 印 (要るときに作る)
     fn know_cut_u(&self, map: &mut Option<std::collections::HashMap<u64, f64>>, coefs: &[(usize, f64)], rhs: f64) -> f64 {
@@ -24930,6 +24929,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         m.get(&super::separation::cut_fingerprint(&c, rhs)).copied().unwrap_or_else(|| self.prune_limit())
     }
 
+    /// `ENOMOTO_MIP_LCGTHREAD` の `z`・`o`: 木と同じ打ち切り値の式 ([`prune_limit_of`] の暫定解の値以外の引数)
     fn lcgt_rule(&self) -> super::lcgthread::Rule {
         super::lcgthread::Rule { obj_step: self.obj_step, lat: self.obj_lat, off: self.p.offset, rel_gap: self.params.rel_gap, abs_gap: self.params.abs_gap, cutoff: self.params.cutoff }
     }
@@ -33989,6 +33989,23 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         // 印を調べるのは、確かめか数えを使い、かつ落としうる (基準より締まった印がありうる) ときだけ
         let know_chk = (knowscope::guard_on() || knowscope::on()) && !self.params.submip && (self.prune_limit() < know_ref || self.pool_u.iter().any(|&u| u < know_ref));
+        // 診断 `ENOMOTO_MIP_KNOWSCOPE=v`: 基準より締まった印のカットが溜めにあるとき、上限の元 (暫定解・共有の最良値・`orig_best`・打ち切り値) を出す
+        if know_chk && knowscope::verbose() {
+            let below: Vec<f64> = self.pool_u.iter().copied().filter(|&u| u < know_ref).collect();
+            eprintln!(
+                "KNOWSCOPE_V: restart {} know_ref {know_ref:.17e} prune_limit {:.17e} incumbent {:?} shared {:?} orig_best {:?} cutoff {:.17e} pool {} below {} min {:.17e} max {:.17e}",
+                self.params.restarts,
+                self.prune_limit(),
+                self.incumbent.as_ref().map(|(z, _)| *z),
+                self.shared.as_ref().map(|s| s.best()),
+                self.orig_best.as_ref().map(|(z, _)| *z),
+                self.params.cutoff,
+                self.pool_u.len(),
+                below.len(),
+                below.iter().copied().fold(f64::INFINITY, f64::min),
+                below.iter().copied().fold(f64::NEG_INFINITY, f64::max)
+            );
+        }
         let mut know_map: Option<std::collections::HashMap<u64, f64>> = None;
         let mut carry: Vec<(Vec<(usize, f64)>, f64)> = Vec::new();
         let act = self.lp.row_activities();
