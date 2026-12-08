@@ -11522,6 +11522,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let out = me.lcg_engine_run(eng, bt, ws, mr);
             let r1 = crate::ticks::raw_parts();
             crate::ticks::lcg_count(6, r1[crate::ticks::PROP] - r0[crate::ticks::PROP]);
+            for (x, k) in [(8, crate::ticks::LP), (9, crate::ticks::LPIT), (10, crate::ticks::LU), (11, crate::ticks::LUM)] {
+                crate::ticks::lcg_count(x, r1[k] - r0[k]);
+            }
             if lcgtk_diag {
                 let x1 = crate::ticks::lcg_raw();
                 let dr: Vec<u64> = (0..crate::ticks::NK).map(|k| r1[k] - r0[k]).collect();
@@ -25526,9 +25529,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let (u1, h1, pr) = if det_k {
                 let _lx = crate::ticks::lcg_extra_guard(true);
                 crate::ticks::lcg_count(5, (self.p.n + self.p.nnz) as u64);
-                let r0 = crate::ticks::raw_parts()[crate::ticks::PROP];
+                let r0 = crate::ticks::raw_parts();
                 let r = self.lcg_node_run(10.0 * secs, secs * 1e9, node, plunge);
-                crate::ticks::lcg_count(6, crate::ticks::raw_parts()[crate::ticks::PROP] - r0);
+                let r1 = crate::ticks::raw_parts();
+                for (x, k) in [(6, crate::ticks::PROP), (8, crate::ticks::LP), (9, crate::ticks::LPIT), (10, crate::ticks::LU), (11, crate::ticks::LUM)] {
+                    crate::ticks::lcg_count(x, r1[k] - r0[k]);
+                }
                 r
             } else {
                 self.lcg_node_run(secs, f64::INFINITY, node, plunge)
