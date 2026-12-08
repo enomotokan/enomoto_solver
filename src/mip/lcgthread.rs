@@ -174,6 +174,13 @@ pub(crate) struct Shared {
     /// 遅れの診断: 木の暫定解から出した打ち切り値のうち、LCG がまだ使っていないものの最小と、その最も早い時刻
     pend: Mutex<Option<(f64, Instant)>>,
     pend_on: AtomicBool,
+    /// 試作 `ENOMOTO_MIP_RCROW` ([`super::rcrow`]): 木のスレッドが作った被約費用の行 (LCG のスレッドが区切りの頭で取り込む)
+    rc_in: Mutex<Vec<super::rcrow::RcRow>>,
+    /// `RCROW` の数え: 0 作った行、1 作るのに使った秒 (µs、全スレッドの和)、2〜7 LCG の溜めの外の行の数え
+    /// ([`super::lcg::Engine::lin_ext_stats`]: 足した, 重なり, 矛盾, 締め, 締め直し, 生きている。LCG のスレッドが区切りごとに写す)
+    rc_st: [AtomicU64; 8],
+    /// `RCROW`: 使うコアの数 (取り分の秒の勘定に使う)
+    cores: AtomicU64,
     /// `q`: 葉の LP の待ち行列と答え
     q: LeafQ,
     /// `q`: 補助が解くための問題 (LCG のスレッドと同じもの)
@@ -277,6 +284,27 @@ impl Shared {
             self.post_limit(v);
         }
     }
+    /// 試作 `ENOMOTO_MIP_RCROW` (木の側、どのスレッドからでも): 行を作ってよいか。作る秒の和が、(外の行が LCG で使われた数 + 1) /
+    /// (それ + LCG の矛盾の数 + 1) × `budget_secs` (求解の秒 × スレッド数) 以下のときだけ (閾値なし)
+    pub(crate) fn rc_allow(&self, elapsed: f64) -> bool {
+        let budget_secs = elapsed * self.cores.load(Ordering::Relaxed).max(1) as f64;
+        if self.closed.load(Ordering::Relaxed) {
+            return false;
+        }
+        let used = (self.rc_st[4].load(Ordering::Relaxed) + self.rc_st[5].load(Ordering::Relaxed)) as f64;
+        let conf = self.stats[1].load(Ordering::Relaxed) as f64;
+        let spent = self.rc_st[1].load(Ordering::Relaxed) as f64 * 1e-6;
+        spent <= (used + 1.0) / (used + conf + 1.0) * budget_secs
+    }
+    /// 試作 `ENOMOTO_MIP_RCROW` (木の側): 作った行を渡す (`us` は作るのに使った µs。行がなくても秒は数える)
+    pub(crate) fn rc_push(&self, row: Option<super::rcrow::RcRow>, us: u64) {
+        self.rc_st[1].fetch_add(us, Ordering::Relaxed);
+        if let Some(r) = row {
+            self.rc_st[0].fetch_add(1, Ordering::Relaxed);
+            self.rc_in.lock().unwrap().push(r);
+        }
+    }
+
     /// LCG の側: 打ち切り値を使うときに、控えた値に届いていれば遅れを数える (`own` は LCG 自身の解の打ち切り値)
     fn note_use(&self, cur: f64, own: f64) {
         if !self.pend_on.load(Ordering::Acquire) {
@@ -443,9 +471,10 @@ pub(crate) struct Handle {
 fn report(sh: &Shared) {
     let s = |i| sh.stat(i);
     let l = |i: usize| sh.lim_stats[i].load(Ordering::Relaxed);
+    let r = |i: usize| sh.rc_st[i].load(Ordering::Relaxed);
     let e = sh.eff.lock().unwrap().clone();
     eprintln!(
-        "LCGTHREAD: {{\"lcg_secs\": {:.3}, \"conflicts\": {}, \"restarts\": {}, \"rounds\": {}, \"learned\": {}, \"solutions\": {}, \"closed_at\": {}, \"unknown_leaves\": {}, \"leaf_lps\": {}, \"leaf_lp_secs\": {:.3}, \"tree_clauses\": {}, \"tree_sols\": {}, \"ticks\": {}, \"leaf_proofs\": {}, \"leaf_closed_noproof\": {}, \"p_lcg\": {:.4e}, \"p_tree\": {:.4e}, \"t_lcg\": {:.3}, \"t_tree\": {:.3}, \"to_tree\": {}, \"to_lcg\": {}, \"root_wait_secs\": {:.3}, \"root_waits\": {}, \"q_jobs\": {}, \"q_helped\": {}, \"q_help_secs\": {:.3}, \"q_self\": {}, \"q_self_secs\": {:.3}, \"q_maxlen\": {}, \"q_delay_avg\": {:.4}, \"q_delay_max\": {:.4}, \"q_nogoods\": {}, \"q_nogood_len_avg\": {:.2}, \"q_unknown\": {}, \"q_wait_secs\": {:.3}, \"q_sols\": {}, \"lim_delays\": {}, \"lim_delay_avg\": {:.4}, \"lim_delay_max\": {:.4}, \"lim_overtaken\": {}, \"g_lcg\": [{:.4e}, {:.4e}], \"g_tree\": [{:.4e}, {:.4e}], \"g_dup\": {}}}",
+        "LCGTHREAD: {{\"lcg_secs\": {:.3}, \"conflicts\": {}, \"restarts\": {}, \"rounds\": {}, \"learned\": {}, \"solutions\": {}, \"closed_at\": {}, \"unknown_leaves\": {}, \"leaf_lps\": {}, \"leaf_lp_secs\": {:.3}, \"tree_clauses\": {}, \"tree_sols\": {}, \"ticks\": {}, \"leaf_proofs\": {}, \"leaf_closed_noproof\": {}, \"p_lcg\": {:.4e}, \"p_tree\": {:.4e}, \"t_lcg\": {:.3}, \"t_tree\": {:.3}, \"to_tree\": {}, \"to_lcg\": {}, \"root_wait_secs\": {:.3}, \"root_waits\": {}, \"q_jobs\": {}, \"q_helped\": {}, \"q_help_secs\": {:.3}, \"q_self\": {}, \"q_self_secs\": {:.3}, \"q_maxlen\": {}, \"q_delay_avg\": {:.4}, \"q_delay_max\": {:.4}, \"q_nogoods\": {}, \"q_nogood_len_avg\": {:.2}, \"q_unknown\": {}, \"q_wait_secs\": {:.3}, \"q_sols\": {}, \"lim_delays\": {}, \"lim_delay_avg\": {:.4}, \"lim_delay_max\": {:.4}, \"lim_overtaken\": {}, \"g_lcg\": [{:.4e}, {:.4e}], \"g_tree\": [{:.4e}, {:.4e}], \"g_dup\": {}, \"rc_made\": {}, \"rc_make_secs\": {:.3}, \"rc_added\": {}, \"rc_dup\": {}, \"rc_conflicts\": {}, \"rc_tightened\": {}, \"rc_retargets\": {}, \"rc_live\": {}}}",
         s(0) as f64 * 1e-6,
         s(1),
         s(2),
@@ -490,7 +519,15 @@ fn report(sh: &Shared) {
         e.g_lcg[1],
         e.g_tree[0],
         e.g_tree[1],
-        e.g_dup
+        e.g_dup,
+        r(0),
+        r(1) as f64 * 1e-6,
+        r(2),
+        r(3),
+        r(4),
+        r(5),
+        r(6),
+        r(7)
     );
 }
 
@@ -762,6 +799,7 @@ pub(crate) fn spawn(
         None
     };
     let sh = Arc::new(Shared::new(limit, ticks0));
+    sh.cores.store(cores as u64, Ordering::Relaxed);
     let sh2 = sh.clone();
     // `q`: 葉の LP を待ち行列に出す (連続列のある問題だけ)
     let leafq = has('q') && !p.is_int.iter().all(|&b| b);
@@ -814,6 +852,17 @@ pub(crate) fn spawn(
                         h.x0 = g.1.clone();
                     }
                 }
+                // 試作 `ENOMOTO_MIP_RCROW`: 木が作った被約費用の行を取り込み、外の行の右辺を今の打ち切り値で締め直す
+                if super::rcrow::on() {
+                    let rows = std::mem::take(&mut *sh.rc_in.lock().unwrap());
+                    let u = h.limit();
+                    if u.is_finite() {
+                        if !rows.is_empty() {
+                            eng.add_lin_rows(p, rows, u);
+                        }
+                        eng.lin_retarget(p, u);
+                    }
+                }
                 if leafq {
                     rstop.store(sh.stop.load(Ordering::Relaxed), Ordering::Relaxed);
                 }
@@ -841,6 +890,11 @@ pub(crate) fn spawn(
                 st[3].fetch_add(1, Ordering::Relaxed);
                 st[4].fetch_add((out.learned.len() + out.learned_img.len()) as u64, Ordering::Relaxed);
                 st[12].fetch_add((crate::ticks::total() - k0).max(0.0) as u64, Ordering::Relaxed);
+                if super::rcrow::on() {
+                    for (i, v) in eng.lin_ext_stats().into_iter().enumerate() {
+                        sh.rc_st[2 + i].store(v, Ordering::Relaxed);
+                    }
+                }
                 // 診断 `ENOMOTO_MIP_LCGPROOF`: 探索役の通しの数は書き写し、区切りの数は足す
                 sh.pstats[0].fetch_add(out.decisions, Ordering::Relaxed);
                 sh.pstats[1].store(eng.dep_stats[0], Ordering::Relaxed);
