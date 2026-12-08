@@ -538,8 +538,17 @@ pub struct Engine {
 /// 試作 `ENOMOTO_MIP_LCGCONT` (analysis/lcgdup_20261208): 学んだ節の課す文字が連続列で、緩めた否定が定義域を締めないとき、
 /// 決定を全部打ち消す節で代える (同じ衝突の学び直しの輪を断つ)
 pub fn lcgcont() -> bool {
-    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *V.get_or_init(|| env_str!("ENOMOTO_MIP_LCGCONT").is_some_and(|v| !matches!(v, "" | "0" | "off")))
+    lcgcont_mode() != 0
+}
+
+/// `ENOMOTO_MIP_LCGCONT` の形: 1 = 決定を打ち消す節を溜めに足し、成り立たない文字が 1 つならその否定を課す、2 = 1 つのときだけ足して課す、
+/// 3 = 溜めに足さず、1 つのときだけ課す (理由の表にだけ置く)。どれも大域でない節 (探索役の中だけで使う節) にも使う
+pub fn lcgcont_mode() -> u8 {
+    static V: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
+    *V.get_or_init(|| match env_str!("ENOMOTO_MIP_LCGCONT") {
+        None | Some("") | Some("0") | Some("off") => 0,
+        Some(v) => v.parse().unwrap_or(1),
+    })
 }
 
 /// 診断 `ENOMOTO_MIP_LCGDUP` (analysis/lcgdup_20261208): LCG の探索役が同じ節を学び直す訳を数える (道筋は変えない)
@@ -1845,7 +1854,7 @@ impl Engine {
                 };
                 // 試作 `ENOMOTO_MIP_LCGCONT` (analysis/lcgdup_20261208): 連続列の文字を含む大域の節を学んだら、戻す前の決定の文字を全部覚える
                 // (課す文字の否定が緩めた形で定義域を変えないとき、決定の否定の節で代える)
-                let cont_dec: Vec<Lit> = if (lcgcont() || self.dup.is_some()) && global && !tainted && learned.iter().any(|&(j, _, _)| !p.is_int[j]) {
+                let cont_dec: Vec<Lit> = if (lcgcont() || self.dup.is_some()) && learned.iter().any(|&(j, _, _)| !p.is_int[j]) {
                     let v: Vec<Lit> = decs.iter().map(|&(k, _)| d.trail_entry(k)).map(|(j, up, v, _)| (j, up, v)).collect();
                     if v.iter().all(|&(j, _, _)| p.is_int[j]) { v } else { Vec::new() }
                 } else {
@@ -1959,11 +1968,12 @@ impl Engine {
                     noop && lcgcont() && !marked && !cont_dec.is_empty()
                 } {
                     let c = cont_dec;
-                    if pool.add(&c, false) {
+                    let op: Vec<Lit> = c.iter().filter(|l| !lit_holds(p, &d, l)).copied().collect();
+                    let cm = lcgcont_mode();
+                    if (cm == 1 || (cm == 2 && op.len() == 1)) && pool.add(&c, false) {
                         pool.set_last_lbd(c.len().max(1) as u32);
                         pool.rewatch_last_import(p, &d);
                     }
-                    let op: Vec<Lit> = c.iter().filter(|l| !lit_holds(p, &d, l)).copied().collect();
                     if let Some(dd) = self.dup.as_mut() {
                         dd.cont[1] += 1;
                         dd.cont[2] += (op.len() == 1) as u64;
