@@ -4465,6 +4465,26 @@ pub(crate) fn restart_presolve_now() -> bool {
     RESTART_PRESOLVE.with(|f| f.get())
 }
 
+/// 動的な orbitope (`ORBITOPES`、木で伝播するもの。ORBPP の静的なものも含む) の列と、その入れ替えが動かす列の印 (長さ `n`)
+pub(crate) fn orbitope_cols(n: usize) -> Vec<bool> {
+    let mut m = vec![false; n];
+    ORBITOPES.with(|t| {
+        for o in t.borrow().iter().flat_map(|v| v.iter()) {
+            for &j in o.vars.iter().flatten() {
+                if j < n {
+                    m[j] = true;
+                }
+            }
+            for (_, _, perm) in &o.swaps {
+                for j in (0..perm.len().min(n)).filter(|&j| perm[j] != j) {
+                    m[j] = true;
+                }
+            }
+        }
+    });
+    m
+}
+
 /// 今の対称性の表 (動的な orbitope の列と、その入れ替えが動かす列・`SYM_LEX_GENS`・`SYM_SST_CHAIN`・orbital fixing の生成元が動かす列) の印 (長さ `n`)
 pub(crate) fn sym_table_cols(n: usize) -> Vec<bool> {
     let mut m = vec![false; n];
@@ -7806,6 +7826,7 @@ fn presolve_mip(p: &MipProblem, verbose: bool, submip: bool, lp_probe_secs: Opti
     if !submip && INTSING_HOLD.with(|h| h.get()) == 0 && !DOMCOL_REPRESOLVING.with(|f| f.get()) && env_def!("ENOMOTO_MIP_DOMCOL", "1").is_some() && intsing_domfirst() && cost_negating_singleton(p) {
         let t0 = std::time::Instant::now();
         let mut fix = dominated_binary_fixings(p);
+        knowscope::domsym_filter(0, &mut fix, |_| true);
         domcol_net_filter(p, &mut fix, verbose);
         let nfree = (0..p.n).filter(|&j| p.col_lo[j] < p.col_up[j]).count();
         let min_frac = tunable!("ENOMOTO_T_MIP_DOMCOL_MIN_FRAC", 0.1, f64);
@@ -8353,6 +8374,9 @@ fn presolve_mip_depth(p: &MipProblem, verbose: bool, submip: bool, lp_probe_secs
         }
         // DOMCOL の固定は、支配する列との費用の差を持たないので、安全側で全部を同点として数える
         knowscope::dom_fix(0, prob.n, &fix, |_| true);
+        // Dom-1 の備え ([`knowscope::domsym_filter`]、`ENOMOTO_MIP_DOMSYM`): 再スタートの前処理では、動的な orbitope の列に当てない
+        // (支配する列との費用の差を持たないので、全部を同点として扱う。README 8 節)
+        knowscope::domsym_filter(0, &mut fix, |_| true);
         domcol_net_filter(&prob, &mut fix, verbose);
         // 診断 `ENOMOTO_MIP_DIAG_COSTSHIFT` (analysis/slowm_20261119 §14、振る舞いは変えない): 等式でずらした費用 c' = c − λᵀA_E で固定が増えるか数える
         if env_str!("ENOMOTO_MIP_DIAG_COSTSHIFT").is_some() {

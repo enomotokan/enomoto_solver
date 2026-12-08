@@ -785,12 +785,15 @@ pub fn run_extended(
 
         debug_presolve_dump(round_idx, "opp", &lb, &ub);
         // 双対による固定: 目的係数の向きを妨げる行がない変数を上下限に固定する。
-        let fixes = if dbg_skip("dualfix") { Vec::new() } else { timed_step!("dualfix", dualfix::fix_by_lock_count(n, &a, &cur_real_rows, &c, &lb, &ub)) };
+        let mut fixes = if dbg_skip("dualfix") { Vec::new() } else { timed_step!("dualfix", dualfix::fix_by_lock_count(n, &a, &cur_real_rows, &c, &lb, &ub)) };
         // 診断 `ENOMOTO_DEBUG_DUALFIX`: 固定した列と値・費用
         if env_str!("ENOMOTO_DEBUG_DUALFIX").is_some() && !fixes.is_empty() {
             eprintln!("DUALFIX: round {round_idx} int_mask {} fixes {:?}", int_mask().is_some(), fixes.iter().map(|&(j, v)| (j, v, c[j])).collect::<Vec<_>>());
         }
         crate::mip::knowscope::dom_fix(1, n, &fixes, |j| c[j] == 0.0);
+        // Dom-1 の備え (`ENOMOTO_MIP_DOMSYM`、既定で使う): MIP の再スタートの前処理では、費用 0 の列の双対の固定 (目的値を変えずに代表を選ぶ固定) を
+        // 動的な orbitope の列に当てない (analysis/knowstore_20261208 の 8 節)。費用が 0 でない列の固定は、どの最適解も満たすので当ててよい
+        crate::mip::knowscope::domsym_filter(1, &mut fixes, |j| c[j] == 0.0);
         for &(j, value) in &fixes {
             lb[j] = value;
             ub[j] = value;

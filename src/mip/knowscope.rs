@@ -71,12 +71,37 @@ static RESTARTS: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
 /// 再スタートの前処理の支配の固定 (Dom-1 の前提): [DOMCOL (同一の列を含む) の本数, そのうち対称性の表の列, 双対の固定の本数, そのうち対称性の表の列,
 /// 固定が当たった動的な orbitope の行のうち、行の一部の列だけに (または値がそろわずに) 当たった数, 行の全部の列に同じ値で当たった数,
 /// 同点の固定 (費用 0 の列の双対の固定・DOMCOL) のうち対称性の表の列, 同点の固定だけで数えた「行の一部だけ」の orbitope の行]
-static DOMSYM: [AtomicU64; 8] = [const { AtomicU64::new(0) }; 8];
+/// [8], [9]: [`domsym_filter`] が除いた DOMCOL・双対の固定の数
+static DOMSYM: [AtomicU64; 10] = [const { AtomicU64::new(0) }; 10];
 
 /// 診断 `ENOMOTO_MIP_KNOWSCOPE`
 pub(crate) fn on() -> bool {
     static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *V.get_or_init(|| env_str!("ENOMOTO_MIP_KNOWSCOPE").is_some_and(|v| !matches!(v, "" | "0" | "off")))
+}
+
+/// Dom-1 の備え `ENOMOTO_MIP_DOMSYM` (既定で使う、`=0`・`off` で前の形。README 8 節、利用者の承認): 再スタートの前処理で、同点の支配の固定
+/// (費用 0 の列の双対の固定・DOMCOL (同一の列を含む)) を、動的な orbitope の列に当てない
+pub(crate) fn domsym_guard_on() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| env_def!("ENOMOTO_MIP_DOMSYM", "1").is_some())
+}
+
+/// [`domsym_guard_on`] の備え: 再スタートの前処理なら、`fixes` のうち `tie(j)` (同点の支配) で動的な orbitope の列に当たる固定を除く。除いた数を数える
+pub(crate) fn domsym_filter(kind: usize, fixes: &mut Vec<(usize, f64)>, tie: impl Fn(usize) -> bool) {
+    if fixes.is_empty() || !super::restart_presolve_now() || !domsym_guard_on() {
+        return;
+    }
+    let n = fixes.iter().map(|&(j, _)| j + 1).max().unwrap_or(0);
+    let orb = super::orbitope_cols(n);
+    if !orb.iter().any(|&b| b) {
+        return;
+    }
+    let before = fixes.len();
+    fixes.retain(|&(j, _)| !(orb[j] && tie(j)));
+    if on() {
+        DOMSYM[8 + kind].fetch_add((before - fixes.len()) as u64, Ordering::Relaxed);
+    }
 }
 
 /// 診断 `ENOMOTO_MIP_KNOWSCOPE` の値に `v` があるか (再スタートで落とすカットの印の元を出す)
@@ -188,8 +213,8 @@ pub(crate) fn report() {
     let ds: Vec<u64> = DOMSYM.iter().map(|v| v.swap(0, Ordering::Relaxed)).collect();
     if ds.iter().any(|&v| v > 0) {
         parts.push(format!(
-            "\"dom_restart\": {{\"domcol\": {}, \"domcol_sym\": {}, \"dualfix\": {}, \"dualfix_sym\": {}, \"orb_rows_partial\": {}, \"orb_rows_full\": {}, \"tie_sym\": {}, \"orb_rows_partial_tie\": {}}}",
-            ds[0], ds[1], ds[2], ds[3], ds[4], ds[5], ds[6], ds[7]
+            "\"dom_restart\": {{\"domcol\": {}, \"domcol_sym\": {}, \"dualfix\": {}, \"dualfix_sym\": {}, \"orb_rows_partial\": {}, \"orb_rows_full\": {}, \"tie_sym\": {}, \"orb_rows_partial_tie\": {}, \"guard_domcol\": {}, \"guard_dualfix\": {}}}",
+            ds[0], ds[1], ds[2], ds[3], ds[4], ds[5], ds[6], ds[7], ds[8], ds[9]
         ));
     }
     eprintln!("KNOWSCOPE: {{{}}}", parts.join(", "));

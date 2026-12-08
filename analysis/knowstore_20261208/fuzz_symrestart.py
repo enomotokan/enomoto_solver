@@ -125,7 +125,7 @@ def ours(lp):
     rs = sum(int(a) for a, _ in m)
     for d in re.findall(r'"dom_restart": \{([^}]*)\}', txt):
         v = dict((k, int(x)) for k, x in re.findall(r'"(\w+)": (\d+)', d))
-        for k, key in enumerate(("domcol", "domcol_sym", "dualfix", "dualfix_sym", "orb_rows_partial", "orb_rows_full", "tie_sym", "orb_rows_partial_tie")):
+        for k, key in enumerate(("domcol", "domcol_sym", "dualfix", "dualfix_sym", "orb_rows_partial", "orb_rows_full", "tie_sym", "orb_rows_partial_tie", "guard_domcol", "guard_dualfix")):
             DOM[k] += v.get(key, 0)
         DOMP[0] += v.get("domcol_sym", 0) > 0 or v.get("dualfix_sym", 0) > 0
         DOMP[1] += v.get("orb_rows_partial", 0) > 0
@@ -133,7 +133,7 @@ def ours(lp):
     return s.status, s.objective, rs, s.nodes
 
 
-DOM = [0] * 8; DOMP = [0, 0, 0]
+DOM = [0] * 10; DOMP = [0, 0, 0]
 N = int(sys.argv[1]); start = int(sys.argv[2]) if len(sys.argv) > 2 else 0
 bad = 0; t0 = time.time(); nrs = 0; with_rs = 0; with_nodes = 0
 for seed in range(start, start + N):
@@ -148,5 +148,5 @@ for seed in range(start, start + N):
     elif os.environ.get("FUZZ_SHOW_DOM") and rs:
         print("seed", seed, "restarts", rs, "dom", DOM, flush=True)
 print("bad", bad, "of", N, "with nodes", with_nodes, "with restarts", with_rs, "restarts", nrs,
-      "dom at restarts (domcol, on sym, dualfix, on sym, orbitope rows partial, full, tie on sym, orbitope rows partial by ties)", DOM,
+      "dom at restarts (domcol, on sym, dualfix, on sym, orbitope rows partial, full, tie on sym, orbitope rows partial by ties, DOMSYM dropped domcol, dualfix)", DOM,
       "problems with dom on sym", DOMP[0], "with partial orbitope rows", DOMP[1], "with partial orbitope rows by ties", DOMP[2], "time %.1f" % (time.time() - t0))
