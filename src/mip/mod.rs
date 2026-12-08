@@ -18,6 +18,7 @@ pub(crate) mod premarg;
 pub(crate) mod prelcg;
 // 試作 `ENOMOTO_MIP_SCCEQ` (強連結成分による同値の代入、analysis/scceq_20261207)
 pub(crate) mod scceq;
+pub(crate) mod rcrow;
 /// `ENOMOTO_MIP_FOLD` (既定): 色の細分化で MIP を畳む。
 pub(crate) mod fold;
 /// 完全単模の判定 (fold と implint_tu で共通)。
@@ -34,6 +35,8 @@ pub(crate) mod lcg;
 pub(crate) mod clause_simp;
 pub(crate) mod lcgthread;
 pub(crate) mod lcgwaste;
+// 知識の有効の範囲の印と数え (段 0・段 0b、analysis/knowstore_20261208)
+pub(crate) mod knowscope;
 pub(crate) mod cutconf;
 pub(crate) mod queue;
 pub(crate) mod nodeprof;
@@ -1119,6 +1122,8 @@ pub fn solve_mip(
             crate::memguard::summary();
         }
         crate::memguard::end();
+        // 診断 `ENOMOTO_MIP_KNOWSCOPE` ([`knowscope`]): 溜め場所ごとの印の数え
+        knowscope::report();
     }
     crate::simplex::mip_lp::set_cold_race_threads(prev_race);
     crate::simplex::mip_lp::set_seq_ipm(prev_seq);
@@ -12412,6 +12417,10 @@ fn probe(prob: &mut MipProblem, verbose: bool, submip: bool) -> Option<bool> {
     }
     if !submip && env_str!("ENOMOTO_MIP_DEBUG_IMPLCLASS").is_some() {
         implclass_diag(prob, &edges, e_init, &dom.lo, &dom.up);
+    }
+    // 診断 `ENOMOTO_MIP_KNOWSCOPE`: プロービングの組は打ち切り値を使わないので Global
+    if !submip {
+        knowscope::add(knowscope::Store::ProbeEdges, f64::INFINITY, edges.len().saturating_sub(e_init) as u64);
     }
     prob.conflict_edges = edges;
     if want_equiv {
