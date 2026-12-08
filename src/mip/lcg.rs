@@ -1270,6 +1270,11 @@ impl Engine {
         let mut next_restart = self.next_restart;
         let c0 = self.conflicts;
         let mut out = Out { end: End::Timeout, learned: Vec::new(), conflicts: c0, decisions: 0, restarts: 0, solutions: 0, unknown_leaves: self.unknown_leaves, proof_leaves: 0, local_anal: 0, local_leaf: 0, max_step: 0.0, prop_halts: 0, sym: [0; 15], learned_img: Vec::new(), fj: [0; 4], learned_lbd: Vec::new() };
+        // 診断 `ENOMOTO_MIP_PRELCG_PROG=1`: 前処理の LCG の中 ([`COUNT_OBJ_ROW`] が立つ間) で、再スタートごとに、前の再スタートから学んだ節の
+        // 長さ・LBD の分布と除いた空間の量を 1 行出す ([`prog_line`])
+        let prog = COUNT_OBJ_ROW.with(|c| c.get()) && env_str!("ENOMOTO_MIP_PRELCG_PROG").is_some_and(|v| v == "1");
+        let mut prog_i = 0usize;
+        let prog_t0 = crate::ticks::total();
         // 表の行: 文字の側を係数の符号で (上限の文字は負)、右辺は負の NaN (探索役の節の印。`explain_change` が同じ列の文字も説明に入れる)
         let encode = |c: &[Lit]| -> (Vec<(usize, f64)>, f64) { (c.iter().map(|&(j, up, _)| (j, if up { -1.0 } else { 1.0 })).collect(), -f64::NAN) };
         let cutoff = self.cutoff;
@@ -1854,6 +1859,9 @@ impl Engine {
                     decs.clear();
                     table.truncate(tlen);
                     prop_pos = base;
+                    if prog {
+                        prog_line(p, &d, base, &out, &mut prog_i, crate::ticks::total() - prog_t0, "restart");
+                    }
                     // 試作 `ENOMOTO_MIP_CLSIMP` の `r`: 再スタートで学んだ節を簡単にする (答え待ちの葉がある間は回さない)
                     if super::clause_simp::has('r') && !(leafq && issued > self.confirmed) {
                         pool.simp_search += crate::ticks::total() - simp_s0;
@@ -2257,6 +2265,12 @@ impl Engine {
             under = Under::Unsat { core: Vec::new(), cutoff: obj_dep.then_some(host.limit().min(cutoff)) };
         }
         self.obj_dep = obj_dep;
+        if prog {
+            prog_line(p, &d, base, &out, &mut prog_i, crate::ticks::total() - prog_t0, match out.end {
+                End::Closed => "closed",
+                _ => "end",
+            });
+        }
         // 状態を戻す (衝突・確かめられない葉の数は通算、返す数はこの呼び出しの分)
         self.conflicts = out.conflicts;
         self.unknown_leaves = out.unknown_leaves;
@@ -2641,4 +2655,57 @@ mod tests {
             other => panic!("expected a solution, got {other:?}"),
         }
     }
+}
+
+
+/// 診断 `ENOMOTO_MIP_PRELCG_PROG` の 1 行 (前処理の LCG の進みの兆し): `out.learned[*i..]` (前の行から後に学んだ節) の長さ・LBD の
+/// 中央値・平均・分布 (1・2・3-4・5-8・9-16・17 以上)、Σ(1/2)^長さ、長さ 1・2 の数と、根 (`base`) で固定の整数列の数。呼び出しの始めからの
+/// 衝突の数・手間も出す
+fn prog_line(p: &MipProblem, d: &Domain, base: usize, out: &Out, i: &mut usize, ticks: f64, what: &str) {
+    let a = (*i).min(out.learned.len());
+    let lens: Vec<usize> = out.learned[a..].iter().map(|c| c.len()).collect();
+    let lbds: Vec<u32> = out.learned_lbd.get(a..).map_or(Vec::new(), |s| s.to_vec());
+    *i = out.learned.len();
+    let med = |mut v: Vec<f64>| -> f64 {
+        if v.is_empty() {
+            return f64::NAN;
+        }
+        v.sort_by(|x, y| x.total_cmp(y));
+        v[v.len() / 2]
+    };
+    let mean = |v: &[f64]| if v.is_empty() { f64::NAN } else { v.iter().sum::<f64>() / v.len() as f64 };
+    let lf: Vec<f64> = lens.iter().map(|&l| l as f64).collect();
+    let bf: Vec<f64> = lbds.iter().map(|&l| l as f64).collect();
+    let mut hist = [0usize; 6];
+    for &l in &lens {
+        let b = match l {
+            0 | 1 => 0,
+            2 => 1,
+            3..=4 => 2,
+            5..=8 => 3,
+            9..=16 => 4,
+            _ => 5,
+        };
+        hist[b] += 1;
+    }
+    let space: f64 = lens.iter().map(|&l| 0.5f64.powi(l as i32)).sum();
+    // 根で固定の整数列 (戻した後の定義域。`base` より上の分は数えない)
+    let _ = base;
+    let fixed = (0..p.n).filter(|&j| p.is_int[j] && d.lo[j] == d.up[j]).count();
+    eprintln!(
+        "MIP: PRELCG PROG {what}: conflicts {} restarts {} ticks {:.4e}: learned {} len med {} mean {:.2} lbd med {} mean {:.2} hist [1, 2, 3-4, 5-8, 9-16, 17+] {:?} space {:.4e} units {} pairs {} fixed {}",
+        out.conflicts,
+        out.restarts,
+        ticks,
+        lens.len(),
+        med(lf.clone()),
+        mean(&lf),
+        med(bf.clone()),
+        mean(&bf),
+        hist,
+        space,
+        hist[0],
+        hist[1],
+        fixed
+    );
 }
