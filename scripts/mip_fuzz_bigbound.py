@@ -5,7 +5,7 @@
   直す前の版はこの型で誤答になった (伝播の活動量・衝突の説明の桁落ち)。
 数学的には同じ問題なので、上限を無限に戻した問題の HiGHS の最適値と突き合わせる (HiGHS 自身は巨大な有限の境界で誤ることがあるので、
 巨大な境界の問題は HiGHS に解かせない)。こちらの解は、巨大な境界つきの問題で実行可能かも確かめる。ENOMOTO_MIP_REL_GAP=1e-9 で回す。
-スレッド数は ENOMOTO_MIP_THREADS (なければ 1) を Model.solve に渡す。"""
+スレッド数は ENOMOTO_MIP_THREADS (なければライブラリの既定) を Model.solve に渡す。"""
 import os, random, sys, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 # 土台の台本は import しただけで自分の fuzz を回すので、問題数 0 にして読み込む
@@ -16,7 +16,7 @@ sys.stdout = _out; sys.argv = _argv
 from enomoto_solver import Model  # noqa: E402
 BIG = 9.2e17
 INF = float("inf")
-THREADS = int(os.environ.get("ENOMOTO_MIP_THREADS", "1"))
+THREADS = int(os.environ.get("ENOMOTO_MIP_THREADS", "0") or 0) or None
 
 
 

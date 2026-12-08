@@ -72,7 +72,9 @@ fuzz_rcbig 300 big: 直す前 2、直した後 0 (環境変数 THREADS=1 の有�
 - cargo test 471 通過。
 - check_default: 6 問とも基準と一致 (`check_default.out`)。
 - fuzz 9 本 (release019 の 7 本、mip_fuzz_bigbound 1000 種 (2000 問)、fuzz_rcbig 1000 big) × 1T・4T: 誤答 0・不一致 0 (`fuzz_default.out`)。
-  - fuzz_objint の nodes>0 が以前の約 340 から約 55 に減っていた。`HUGEACT=0` でも 57 (既定 53) なので、この直しでなく、取り込んだほかの変更による。
+  - fuzz_objint の nodes>0 が以前の約 340 から約 55 に減っていた。`HUGEACT=0` でも 57 (既定 53) なので、この直しによるものではない。
+  - 注 (12-07 の後で分かったこと、analysis/fuzzthreads_20261207): この節の fuzz の「1T・4T」は、台本が threads を渡していなかったため、
+    どちらも既定の 2 スレッドの木で解いていた。本当の 1T・4T で回し直した結果は analysis/fuzzthreads_20261207 にある (誤答 0)。
 
 ## 6. P58 での中立 (60 秒、種 1、def と off、`res.jsonl`・`runp58.out`)
 

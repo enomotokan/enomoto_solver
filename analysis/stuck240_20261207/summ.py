@@ -14,7 +14,9 @@ res_s*.jsonl (今の既定 def と HiGHS 1.15.1、{1, 4} スレッド、種 1、
 3. 型 (bighighs の A〜H) を規則で付ける (主な型 1 つ + 付く型):
    段階ごとに「当方 − HiGHS」の秒を出し、いちばん大きい段階で主な型を決める (前処理 → E、根の LP → F、根の残り → C、木 → D。
    いちばん大きい差が 5 秒と当方の全体の 1 割の大きいほうに届かなければ D)。
-   付く型: A = 当方の最初の解が HiGHS の最初の解より 30 秒以上かつ 2 倍以上遅い、または解なし。
+   付く型: A = 当方の最初の解が HiGHS の最初の解より 30 秒以上かつ 2 倍以上遅い、または解なし、
+   または最適 (相対 1e-4) に届いた時刻が HiGHS の 2 倍以上かつ 10 秒以上遅く当方の全体の半分以上 (届かなかったも含む)。
+   A が付き、当方の時間の半分以上が最適の解を見つける前なら主な型を A にする (解けた回も)。
    B = 根の下界の閉じ方 (|root − z*| の相対) が HiGHS より 0.5% 以上悪い。G = 前処理の後の nnz が HiGHS の 1.3 倍以上。
    H = 最大 RSS が HiGHS の 4 倍以上かつ 4 GB 以上、または -9 の crash。
    時間切れの回 (ギャップ負け・HiGHS だけ解けた) は、A が付けば主な型を A に、根の閉じ方の差 (B) が付けば次に B とする。"""
@@ -57,11 +59,14 @@ def hlog(p):
     """HiGHS のログの木の表から、根の下界 (処理済みのノードが正の最初の行の BestBound) と最初の解の時刻。"""
     f = D / "logs" / f"{p}.log.gz"
     if not f.exists(): return {}
-    out = {"rootbound": None, "first": None}
+    out = {"rootbound": None, "first": None, "sols": []}
     for ln in bh.text(str(f)).splitlines():
         m = re.match(r"^ ([A-Za-z ]) +(\d+) +(\d+) +(\d+) +[0-9.]+% +(\S+) +(\S+) +.* ([0-9.]+)s$", ln)
         if not m: continue
-        if out["first"] is None and m.group(6) not in ("inf", "-inf"): out["first"] = float(m.group(7))
+        if m.group(6) not in ("inf", "-inf"):
+            if out["first"] is None: out["first"] = float(m.group(7))
+            try: out["sols"].append((float(m.group(7)), float(m.group(6))))
+            except ValueError: pass
         if out["rootbound"] is None and int(m.group(2)) > 0 and m.group(5) not in ("inf", "-inf"):
             try: out["rootbound"] = float(m.group(5))
             except ValueError: pass
@@ -123,8 +128,8 @@ for th in ("t1", "t4"):
     print(f"(候補の中で勝った {len(win)}: " + ", ".join(f"{p} {x}" for p, x in win) + ")")
     losers = [(p, "slow") for p, _ in slow] + [(p, "honly") for p in honly] + [(p, "gap") for p, _, _ in gapl]
     print(f"\n## {th[1]} スレッドの負けた回の段階の秒 (当方 / HiGHS、時間切れは 600)\n")
-    print("| 問題 | 負け方 | 全体 | 前処理 | 根の LP | 根の残り | 木 | ノード | ms/ノード | 根の閉じ (当方/HiGHS) | 最初の解 s | 終わりの上界 / 下界 (当方; HiGHS) | 前処理後 nnz | 最大 RSS MB | 型 |")
-    print("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|")
+    print("| 問題 | 負け方 | 全体 | 前処理 | 根の LP | 根の残り | 木 | ノード | ms/ノード | 根の閉じ (当方/HiGHS) | 最初の解 s | 最適に届いた s | 終わりの上界 / 下界 (当方; HiGHS) | 前処理後 nnz | 最大 RSS MB | 型 |")
+    print("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|")
     for p, how in losers:
         a, b = R[(p, f"def_{th}")], R[(p, f"highs_{th}")]
         A, B = stg(p, f"def_{th}"), stg(p, f"highs_{th}")
@@ -134,27 +139,40 @@ for th in ("t1", "t4"):
         rca = rgap(a["result"].get("root_bound"), z) if z is not None and a["result"].get("root_bound") is not None else None
         rcb = rgap(B.get("rootbound"), z) if z is not None and B.get("rootbound") is not None else None
         fa = a["result"].get("first_solution_time"); fb = B.get("first")
+        # 最適 (相対 1e-4) に届いた時刻: z* (なければ 2 回の終わりの目的値の良いほう) との相対の差が 1e-4 以下になった最初の時刻
+        zr = z
+        if zr is None:
+            zz = [v for v in (obj(a), obj(b)) if v is not None]; bd = a["result"].get("bound")
+            zr = min(zz, key=lambda v: abs(v - bd)) if zz and isinstance(bd, (int, float)) else None
+        near = lambda v: zr is not None and abs(v - zr) <= 1e-4 * max(1.0, abs(zr))
+        oa = next((tt for tt, v in a["result"].get("trace") or [] if near(v)), None)
+        if oa is None and obj(a) is not None and near(obj(a)) and solved(a): oa = A["T"]
+        ob = next((tt for tt, v in B.get("sols") or [] if near(v)), None)
+        if ob is None and obj(b) is not None and near(obj(b)) and solved(b): ob = B["T"]
         na, nb_ = A["size"]["nnz"] if A.get("size") else None, B["size"]["nnz"] if B.get("size") else None
         ex = {"E": A["PRE"] - B["PRE"], "F": A["LP"] - B["LP"], "C": A["ROOT"] - B["ROOT"], "D": A["TREE"] - B["TREE"]}
         main = max(ex, key=ex.get)
         if ex[main] < max(5.0, 0.1 * A["T"]): main = "D"  # どの段階の差も小さい: 時間は木 (探索の効き) の差とみる
         tags = set()
         if obj(a) is None or (fa is not None and fb is not None and fa >= fb + 30 and fa >= 2 * fb) or (fa is None and fb is not None): tags.add("A")
+        # 最適の解を見つけるのが遅く、その後すぐ終わる (時間の大半が良い解の待ち): A
+        if ob is not None and (oa is None or (oa >= max(2 * ob, ob + 10) and oa >= 0.5 * A["T"])): tags.add("A")
         if rca is not None and rcb is not None and rca >= rcb + 0.005: tags.add("B")
         if na and nb_ and na >= 1.3 * nb_: tags.add("G")
         if (a["max_rss_mb"] or 0) >= max(4 * (b["max_rss_mb"] or 1), 4096) or (st(a) == "crash" and a["result"].get("returncode") == -9): tags.add("H")
+        if "A" in tags and (how != "slow" or (oa is not None and oa >= 0.5 * A["T"])): main = "A"
         if how != "slow":
-            if "A" in tags: main = "A"
+            if main == "A": pass
             elif "B" in tags and main in ("D", "C"): main = "B"
         typ = main + ("+" + "".join(sorted(tags - {main})) if tags - {main} else "")
         spn = lambda S: "—" if not S["nodes"] or S["nodes"] <= 1 or S["TREE"] <= 0 else f"{S['TREE'] / S['nodes'] * 1000:.0f}"
         fmt = lambda x: "—" if x is None else f"{x:.4g}"
         ta = f"{f1(A['T'])}{'' if solved(a) else '*'} / {f1(B['T'])}{'' if solved(b) else '*'}"
         print(f"| {p} | {how} | {ta} | {f1(A['PRE'])} / {f1(B['PRE'])} | {f1(A['LP'])} / {f1(B['LP'])} | {f1(A['ROOT'])} / {f1(B['ROOT'])} | {f1(A['TREE'])} / {f1(B['TREE'])} | "
-              f"{A['nodes']} / {B['nodes']} | {spn(A)} / {spn(B)} | {fmt(rca)} / {fmt(rcb)} | {f1(fa)} / {f1(fb)} | {fmt(obj(a))} / {fmt(a['result'].get('bound'))}; {fmt(obj(b))} / {fmt(b['result'].get('bound'))} | "
+              f"{A['nodes']} / {B['nodes']} | {spn(A)} / {spn(B)} | {fmt(rca)} / {fmt(rcb)} | {f1(fa)} / {f1(fb)} | {f1(oa)} / {f1(ob)} | {fmt(obj(a))} / {fmt(a['result'].get('bound'))}; {fmt(obj(b))} / {fmt(b['result'].get('bound'))} | "
               f"{na or '—'} / {nb_ or '—'} | {a['max_rss_mb']} / {b['max_rss_mb']} | {typ} |")
         out_json.append(dict(p=p, th=th, how=how, typ=typ, main=main, ex=ex, A={k: A[k] for k in ("T", "PRE", "LP", "ROOT", "TREE", "nodes", "cuts", "heur", "rest", "restarts")},
-                             B={k: B[k] for k in ("T", "PRE", "LP", "ROOT", "TREE", "nodes")}, rca=rca, rcb=rcb, fa=fa, fb=fb, rss=[a["max_rss_mb"], b["max_rss_mb"]]))
+                             B={k: B[k] for k in ("T", "PRE", "LP", "ROOT", "TREE", "nodes")}, rca=rca, rcb=rcb, fa=fa, fb=fb, oa=oa, ob=ob, rss=[a["max_rss_mb"], b["max_rss_mb"]]))
     print("\n(* は時間切れ。負け方: slow = 遅い、honly = HiGHS だけ解けた、gap = 時間切れで主ギャップ負け。根の閉じ = 根の下界の z* からの相対の差。"
           "当方の「根の残り」の内訳 (カット・発見法・残り) は stages.json。)")
 json.dump(out_json, open(D / "stages.json", "w"), ensure_ascii=False, indent=0, default=float)
@@ -165,3 +183,13 @@ for th in ("t1", "t4"):
     for o in out_json:
         if o["th"] == th: c[o["main"]] = c.get(o["main"], []) + [o["p"]]
     print(f"{th}: " + "; ".join(f"{k} {len(v)} ({', '.join(v)})" for k, v in sorted(c.items())))
+# 型ごとの寄与: 負けた回の log((当方+10)/(HiGHS+10)) の和を候補の数で割り、その型の負けが HiGHS と並んだときに候補の比がどれだけ下がるか
+print("\n# 型ごとの寄与 (その型の負けを HiGHS と同じにしたときの、候補の中のずらし幾何平均の比の掛け目と、解けるようになる問題の数)\n")
+for th in ("t1", "t4"):
+    n = sum(1 for p in PICK if (p, f"def_{th}") in R and (p, f"highs_{th}") in R)
+    c = {}
+    for o in out_json:
+        if o["th"] != th: continue
+        x = c.setdefault(o["main"], [0.0, 0, 0])
+        x[0] += math.log((o["A"]["T"] + SH) / (o["B"]["T"] + SH)); x[1] += 1; x[2] += o["how"] == "honly"
+    print(f"{th}: " + "; ".join(f"{k} {v[1]} 回 掛け目 {math.exp(-v[0] / n):.3f} 解ける +{v[2]}" for k, v in sorted(c.items(), key=lambda kv: -kv[1][0])))

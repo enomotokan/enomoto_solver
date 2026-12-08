@@ -511,6 +511,8 @@ pub struct Engine {
     pub row_stats: [u64; 2],
     /// 診断 `ENOMOTO_MIP_LCGSHARE_DIAG`: 目的と打ち切りの行の伝播が [矛盾した回数, 境界を締めた数]
     pub obj_stats: [u64; 2],
+    /// 診断 `ENOMOTO_MIP_LCGPROOF`: 矛盾したときの決定の深さ [和, 回数, 最大] (数えるだけで道筋は変えない)
+    pub dep_stats: [u64; 3],
     /// 試作 `LCGSYM` の対称性 ([`SymLex`]、[`Engine::set_symmetry`])。なければ使わない
     sym: Option<Box<SymLex>>,
     /// 試作 `LCGSYM`: 印付きの学んだ節 (約束に頼る。探索役の中だけで使い、木には渡さない)
@@ -574,6 +576,7 @@ impl Engine {
             rows_all: false,
             row_stats: [0; 2],
             obj_stats: [0; 2],
+            dep_stats: [0; 3],
             sym: None,
             spool: LitConflictPool::new_with(n, 10_000, true, true),
             ipool: LitConflictPool::new_with(n, 10_000, true, true),
@@ -1565,6 +1568,9 @@ impl Engine {
             prop_pos = d.stack_len();
             if let Some(st) = conflict {
                 out.conflicts += 1;
+                self.dep_stats[0] += decs.len() as u64;
+                self.dep_stats[1] += 1;
+                self.dep_stats[2] = self.dep_stats[2].max(decs.len() as u64);
                 if decs.is_empty() {
                     // 決定なしで矛盾: ノードの範囲と打ち切りだけから矛盾が出た
                     out.end = if out.unknown_leaves == 0 { End::Closed } else { End::Timeout };
