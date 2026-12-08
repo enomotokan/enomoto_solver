@@ -12863,3 +12863,23 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
   - cargo test 477 通過。
   - check_default 全部一致。6 問は 1T の LCGBANK の道を通らないので、基準は書き直していない。
   - fuzzthreads の 15 本 × 本当の 1T・4T で誤答 0 (既定 `onilk`、analysis/det1t_20261208/fuzz_default_k.out)。
+
+## 2026-12-08: LCG の衝突解析で線形の制約も学ぶ (`ENOMOTO_MIP_LINLEARN` の既定を `1cdrg` に、`0`・`off` で前の形。親の依頼・利用者の承認)
+
+- 中身 (src/mip/linlearn.rs、lcg.rs。analysis/linlearn_20261207 の 1〜21 節):
+  - LCG の探索役が、葉の LP の証明の行を学ぶ (`1`)。
+  - 衝突を節と並べて線形の制約のまま解析し (`c`)、理由の行を RoundingSat の割り算で丸めて足す (`d`)。
+  - 個数の形の行は、節と成果を比べて片方だけ溜めに入れる (`r`)。
+  - 線形の解析の成果 ÷ 手間が節より低いときは、その比の分だけ解析に時間を回し、残りは飛ばす (`g`、閾値なし)。
+- 根拠 (P58、種 1・2、60 秒、既定と既定 + `1cdrg`。analysis/linlearn_20261207 の 22 節):
+  - 4T: 解けた回は 93 → 96 (片方だけ解けた回は L だけ 3、既定だけ 0)。(秒+1) の幾何平均の比は 0.962 [0.918, 1.004]。
+    - 問題ごとに 5% 以上の差は、速い 17 問、遅い 10 問。
+    - 大きな負けは blend2 (0.8 秒 → 1.1・2.9 秒) だけ。
+    - 大きな勝ちは noswot・neos-911970・nu25-pr12・30n20b8 (既定は両方の種で時間切れ、L は 37・41 秒で解いた)。
+  - 1T: 比 1.000 [0.991, 1.010]、解けた回は 80 / 80。既定の 1T では木の LCG がほとんど動かず、線形の学びは 116 回中 24 回しか動かない。
+  - lcgproof の 19 問 (PRELCG A の上、300 秒) では、sgm10 が 1T 73.09 → 67.48、4T 53.86 → 47.20 (20 節)。
+  - 注意: P58 の計測の版には、後で既定になった `ENOMOTO_MIP_DET1T=onilk` (主に 1T の LCGBANK の時計) が入っていない。
+- 既定の実行の標準エラーを汚さないよう、数えの行 (`LINLEARN:`・`LINLEARN2:`) は、環境変数を明示したときか `ENOMOTO_MIP_LINLEARN_CHECK` のときだけ出す。
+- 確かめ:
+  - cargo test 477 通過。check_default 全部一致。
+  - 既定のままの本当の 1T・4T の fuzz (analysis/linlearn_20261207/fuzz_default.sh → fuzzdef_t1.out・fuzzdef_t4.out): 結果は下に書く。
