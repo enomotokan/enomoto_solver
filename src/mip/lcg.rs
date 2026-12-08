@@ -566,7 +566,8 @@ pub fn lcgcont() -> bool {
 /// `ENOMOTO_MIP_LCGCONT` の形: 1 = 決定を打ち消す節を溜めに足し、成り立たない文字が 1 つならその否定を課す、2 = 1 つのときだけ足して課す、
 /// 3 = 溜めに足さず、1 つのときだけ課す (理由の表にだけ置く)。どれも大域でない節 (探索役の中だけで使う節) にも使う。
 /// 4 = 解析で整数列の UIP まで遡る ([`super::domain::Domain::int_uip`])。それでも課す文字が連続列で定義域を締めないとき (連続列の決定がある・
-/// 遡れない理由があるとき) は形 1 と同じに決定を打ち消す節を使う
+/// 遡れない理由があるとき) は形 1 と同じに決定を打ち消す節を使う。5 = 4 に加えて、学んだ節の浅い段の文字を再帰の自己包摂で縮める
+/// ([`super::domain::Domain::rec_min`])
 pub fn lcgcont_mode() -> u8 {
     static V: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
     *V.get_or_init(|| match env_str!("ENOMOTO_MIP_LCGCONT") {
@@ -634,7 +635,9 @@ impl DupDiag {
 impl Drop for Engine {
     fn drop(&mut self) {
         if let Some(dd) = self.dup.as_ref() {
-            eprintln!("LCGDUP: {{\"n\": {:?}, \"cont\": {:?}, \"size\": {:?}, \"ex\": {:?}}}", dd.n, dd.cont, dd.size, dd.ex);
+            // `rm`: 形 5 の縮約の数 (縮約した組、縮約の前の変更、除いた変更。プロセス全体の累計)
+            let rm: Vec<u64> = super::domain::REC_MIN.iter().map(|a| a.load(std::sync::atomic::Ordering::Relaxed)).collect();
+            eprintln!("LCGDUP: {{\"n\": {:?}, \"cont\": {:?}, \"size\": {:?}, \"rm\": {:?}, \"ex\": {:?}}}", dd.n, dd.cont, dd.size, rm, dd.ex);
         }
     }
 }
@@ -677,7 +680,8 @@ impl Engine {
         let n = p.n;
         let mut d = dom.clone();
         d.minimize = super::lcgx('e');
-        d.int_uip = lcgcont_mode() == 4;
+        d.int_uip = matches!(lcgcont_mode(), 4 | 5);
+        d.rec_min = lcgcont_mode() == 5;
         d.cut_reason_budget = u64::MAX;
         d.proof_reason_budget = u64::MAX;
         let base = d.stack_len();
@@ -1338,6 +1342,7 @@ impl Engine {
         let mut d = dom.clone();
         d.minimize = old.minimize;
         d.int_uip = old.int_uip;
+        d.rec_min = old.rec_min;
         d.cut_reason_budget = old.cut_reason_budget;
         d.proof_reason_budget = old.proof_reason_budget;
         self.base = d.stack_len();
@@ -1602,6 +1607,7 @@ impl Engine {
         d.proof_reason_budget = old.proof_reason_budget;
         d.minimize = old.minimize;
         d.int_uip = old.int_uip;
+        d.rec_min = old.rec_min;
         for j in 0..lo0.len().min(p.n) {
             if lo0[j] > d.lo[j] {
                 d.tighten_global(p, j, false, lo0[j]);
@@ -2274,7 +2280,7 @@ impl Engine {
                     let c = cont_dec;
                     let op: Vec<Lit> = c.iter().filter(|l| !lit_holds(p, &d, l)).copied().collect();
                     let cm = lcgcont_mode();
-                    if (cm == 1 || cm == 4 || (cm == 2 && op.len() == 1)) && pool.add(&c, false) {
+                    if (cm == 1 || cm == 4 || cm == 5 || (cm == 2 && op.len() == 1)) && pool.add(&c, false) {
                         pool.set_last_lbd(c.len().max(1) as u32);
                         pool.rewatch_last_import(p, &d);
                     }
