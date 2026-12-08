@@ -471,8 +471,15 @@ pub struct Engine {
     /// プロービングの融合の段 2 (親の方針 2026-12-08): [`Engine::probe_sweep`] で、出した衝突の組を長さ 2 の節として溜めに入れて後の列の
     /// 伝播に使い、連続列の両側に共通の境界 ([`ProbeOut::cont`]) と、相手が一般整数・連続列の片側の含意 ([`ProbeOut::implied`]) も出す
     pub probe_full: bool,
+    /// `probe_full`: 次の [`Self::probe_sweep`] の始めに、短い 0-1 行の解を全部並べる列挙 (普通のプロービングの列挙の前処理
+    /// `enumerate_rows` と同じ手) を 1 回回す (呼ぶ側が巡ごとに立てる。回したら下ろす)
+    pub probe_enum: bool,
+    /// `probe_full`: 普通のプロービングと同じ手間の上限 ([`ProbeCap`])。`None` なら上限なし
+    pub probe_cap: Option<ProbeCap>,
     /// `probe_full`: プロービングの手が見つけた長さ 1 の衝突 (次の呼び出しの始めに当てる)
     probe_units: Vec<Lit>,
+    /// `probe_full`: 見つけた連続列の両側に共通の境界 (列, 下限, 上限)。呼び出しの始めに当て直す
+    probe_cont: Vec<(usize, f64, f64)>,
     /// [`Self::add_conflict_pairs`]・`probe_full` のプロービングの手が定義域の含意の表に入れた組
     impl_edges: Vec<(u32, u32)>,
     impl_seen: std::collections::HashSet<(u32, u32)>,
@@ -628,6 +635,38 @@ impl Drop for Engine {
     }
 }
 
+/// プロービングの融合の段 2: LCG のプロービングの手の手間の上限。主の求解の普通のプロービング ([`super::probe`]) と同じ考え方と値
+/// ([`super::probe_cap_values`]): 手間は同じ重み (およそナノ秒) で数え (`pwork` = 重み · (行の走査, 活動の更新, 境界の変更, 足した含意))、
+/// 成果 (固定・締め) が出るまでは `cap0`、出た後は `cap1` で止める。試す列の数の予算は候補の数 × 倍率から始め、1 列で出た成果の数だけ増やす
+/// (HiGHS の `runProbing` と同じ)。呼び出しをまたいで足す (1 回のプロービング = 何巡かの間)
+#[derive(Clone, Debug)]
+pub struct ProbeCap {
+    pub w: [f64; 4],
+    pub cap0: f64,
+    pub cap1: f64,
+    pub contingent: f64,
+    pub probed: usize,
+    pub gained: bool,
+    pub stopped: bool,
+    /// 始めの数え (行の走査, 活動の更新, 境界の変更, 含意の数)
+    pub start: (u64, u64, u64, usize),
+}
+
+impl ProbeCap {
+    pub fn new(cands: usize) -> Self {
+        let (w, cap0, cap1, mult, _) = super::probe_cap_values();
+        ProbeCap { w, cap0, cap1, contingent: mult * cands as f64, probed: 0, gained: false, stopped: false, start: (u64::MAX, 0, 0, 0) }
+    }
+
+    pub fn pwork(&self, d: &Domain, n_impl: usize) -> f64 {
+        let s = self.start;
+        self.w[0] * d.debug_work().saturating_sub(s.0) as f64
+            + self.w[1] * super::domain::act_work().saturating_sub(s.1) as f64
+            + self.w[2] * super::domain::chg_count().saturating_sub(s.2) as f64
+            + self.w[3] * n_impl.saturating_sub(s.3) as f64
+    }
+}
+
 impl Engine {
     /// ノードの定義域 `dom` (伝播済み) の写しで始める。`phase` は列ごとの好む値の初め
     pub fn new(p: &MipProblem, dom: &Domain, phase: Vec<f64>, root: bool) -> Self {
@@ -640,7 +679,10 @@ impl Engine {
         let has_cont = (0..n).any(|j| !p.is_int[j] && d.lo[j] < d.up[j]);
         let mut e = Engine {
             probe_full: false,
+            probe_enum: false,
+            probe_cap: None,
             probe_units: Vec::new(),
+            probe_cont: Vec::new(),
             impl_edges: Vec::new(),
             impl_seen: std::collections::HashSet::new(),
             d: Some(d),
@@ -877,6 +919,14 @@ impl Engine {
     /// 衝突の組 (0-1 列の文字 `2j` = x_j、`2j + 1` = 1 − x_j。同時に 1 にならない。[`MipProblem::conflict_edges`] と同じ形) を、探索役の定義域の
     /// 含意の表 ([`Domain::add_implications`]。理由は衝突の解析で説明できる) に入れ、伝播に使う (プロービングの融合の段 2: 普通のプロービングが
     /// 含意として伝播に使う組を、探索役も知る)。学んだ節の溜めには入れない (本数の上限で上書きされる)。入れた数を返す
+    /// `probe_cap` の今の手間 (診断)
+    pub fn probe_pwork(&self) -> f64 {
+        match (self.probe_cap.as_ref(), self.d.as_ref()) {
+            (Some(c), Some(d)) if c.start.0 != u64::MAX => c.pwork(d, self.impl_edges.len()),
+            _ => 0.0,
+        }
+    }
+
     pub fn add_conflict_pairs(&mut self, p: &MipProblem, pairs: &[(u32, u32)]) -> usize {
         let Some(d) = self.d.as_mut() else { return 0 };
         let ok: Vec<(u32, u32)> = pairs.iter().map(|&(a, b)| (a.min(b), a.max(b))).filter(|&(a, b)| a / 2 != b / 2 && ((b / 2) as usize) < p.n && self.impl_seen.insert((a, b))).collect();
@@ -895,18 +945,33 @@ impl Engine {
         let t0 = crate::ticks::total();
         self.to_base(p);
         let mut d = self.d.take().unwrap();
+        // `probe_full`: 両側の伝播では連続列も細かい締めを採る (固定点まで。既定の伝播は幅の 30% 以上の締めだけ採るので、締めの順で
+        // 止まる所が変わり、普通のプロービングの締め・含意を取りこぼす。固定点はどの順の途中よりも強い)。返す前に戻す
+        let cont_frac0 = d.cont_frac;
+        if self.probe_full {
+            // 診断 `ENOMOTO_MIP_PRBCMP_FRAC=x`: 両側の伝播の連続列の締め幅を x にする (既定 0 = 固定点まで)
+            d.cont_frac = Some(env_str!("ENOMOTO_MIP_PRBCMP_FRAC").and_then(|v| v.parse().ok()).unwrap_or(0.0));
+        }
         // 固定点まで伝播する (行・学んだ節・論理の制約)。矛盾なら `Some(false)`、手間の予算を越えて途中で止めたら `None`
         // (連続列の境界の締めが収束しない問題がある。止めたら固定点ではないので何も結論しない)
+        // `probe_full`: 行の伝播が 1 回の手間の上限 (`ENOMOTO_T_DOMAIN_PROP_WORK_MULT`) で途中で止まったら、そこまでの締めで止める
+        // (普通のプロービングも各側の伝播は 1 回で、上限で止まった残りは回さない。繰り返すと連続列の長い締めの連鎖を最後までたどり、
+        // supportcase26 で普通の 50 倍の手間になった)。途中まででも締めは正しい
+        let full = self.probe_full;
         let fix = |d: &mut Domain, pool: &mut LitConflictPool, logic: &mut Option<&mut LogicView>, from: usize| -> Option<bool> {
             let mut pos = from;
             let mut halt = || crate::ticks::total() - t0 > budget_ticks;
             loop {
                 let s0 = d.stack_len();
                 d.set_external(false);
+                let wc0 = super::domain::work_cuts();
                 match d.propagate_stop(p, &mut halt) {
                     None => return None,
                     Some(false) => return Some(false),
                     Some(true) => {}
+                }
+                if full && super::domain::work_cuts() != wc0 {
+                    return Some(true);
                 }
                 if pool.propagate_tag(p, d, pos.min(s0), None).is_err() {
                     d.set_external(false);
@@ -935,7 +1000,8 @@ impl Engine {
             d.backtrack_to(p, self.base);
             d.infeasible = false;
             d.conflict = None;
-            self.d = Some(d);
+            d.cont_frac = cont_frac0;
+        self.d = Some(d);
             out.ticks += crate::ticks::total() - t0;
             return 0;
         }
@@ -943,11 +1009,12 @@ impl Engine {
             self.closed = true;
             out.infeasible = true;
             d.backtrack_to(p, self.base);
-            self.d = Some(d);
+            d.cont_frac = cont_frac0;
+        self.d = Some(d);
             return 0;
         }
         // `probe_full`: 前の呼び出しで見つけた長さ 1 の衝突を当てる
-        if self.probe_full && !self.probe_units.is_empty() {
+        if self.probe_full && !(self.probe_units.is_empty() && self.probe_cont.is_empty()) {
             for &(k, up, v) in &self.probe_units {
                 d.set_external(false);
                 if up {
@@ -956,33 +1023,123 @@ impl Engine {
                     d.tighten_upper(p, k, v - 1.0);
                 }
             }
+            // 連続列の両側に共通の境界も当て直す (普通のプロービングも締めた境界から後の列を試す)
+            for &(k, l, u) in &self.probe_cont {
+                d.set_external(false);
+                if l > d.lo[k] {
+                    d.tighten_lower(p, k, l);
+                }
+                if u < d.up[k] {
+                    d.tighten_upper(p, k, u);
+                }
+            }
             match fix(&mut d, &mut self.pool, &mut logic, 0) {
                 Some(true) => {}
                 Some(false) => {
                     self.closed = true;
                     out.infeasible = true;
                     d.backtrack_to(p, self.base);
-                    self.d = Some(d);
+                    d.cont_frac = cont_frac0;
+        self.d = Some(d);
                     return 0;
                 }
                 None => {
                     d.backtrack_to(p, self.base);
                     d.infeasible = false;
                     d.conflict = None;
-                    self.d = Some(d);
+                    d.cont_frac = cont_frac0;
+        self.d = Some(d);
                     out.ticks += crate::ticks::total() - t0;
                     return 0;
                 }
             }
         }
+        // `probe_enum`: 短い 0-1 行の列挙 (写しの定義域で回し、どの解でも成り立つ境界は長さ 1 の衝突 (連続列は共通の境界)、
+        // どの解にも現れない文字の組は含意の表、どの解でも同じ・逆の列の組は同値として、探索役に入れる)
+        if self.probe_full && std::mem::take(&mut self.probe_enum) {
+            let bin0: Vec<bool> = (0..p.n).map(|j| p.is_int[j] && d.lo[j] == 0.0 && d.up[j] == 1.0).collect();
+            let (mut eq, mut ed) = (Vec::new(), Vec::new());
+            let mut d2 = d.clone();
+            let res = super::enumerate_rows(p, &mut d2, &bin0, Some(&mut eq), Some(&mut ed));
+            drop(d2);
+            let ok = match res {
+                None => false,
+                Some((wc, _, _)) => {
+                    let l0 = d.stack_len();
+                    for (k, upper, v) in wc {
+                        d.set_external(false);
+                        if p.is_int[k] {
+                            // 上限 v は {x_k >= v + 1} が偽、下限 v は {x_k <= v − 1} が偽
+                            let u: Lit = if upper { (k, false, v + 1.0) } else { (k, true, v - 1.0) };
+                            if (upper && v < d.up[k]) || (!upper && v > d.lo[k]) {
+                                self.pool.add(&[u], false);
+                                out.units.push(u);
+                                self.probe_units.push(u);
+                            }
+                        } else {
+                            let (l, h) = if upper { (d.lo[k], v) } else { (v, d.up[k]) };
+                            out.cont.push((k, l, h));
+                            self.probe_cont.push((k, l, h));
+                        }
+                        if upper {
+                            d.tighten_upper(p, k, v);
+                        } else {
+                            d.tighten_lower(p, k, v);
+                        }
+                    }
+                    let mut new_pairs: Vec<(u32, u32)> = Vec::new();
+                    for (a, b) in ed {
+                        let e = (a.min(b), a.max(b));
+                        out.edges.push(e);
+                        if self.impl_seen.insert(e) {
+                            new_pairs.push(e);
+                        }
+                    }
+                    if !new_pairs.is_empty() {
+                        d.add_implications(p.n, &new_pairs);
+                        self.impl_edges.extend_from_slice(&new_pairs);
+                    }
+                    out.equiv.extend(eq);
+                    fix(&mut d, &mut self.pool, &mut logic, l0) != Some(false)
+                }
+            };
+            if !ok {
+                self.closed = true;
+                out.infeasible = true;
+                d.backtrack_to(p, self.base);
+                d.cont_frac = cont_frac0;
+                self.d = Some(d);
+                return 0;
+            }
+        }
         let mut lvl0 = d.stack_len();
         let mut done = 0usize;
+        // 列ごとの印 (重複を除く) と、x_j = 1 の側の境界の密な配列
+        let mut marks: Vec<u32> = vec![0; p.n];
+        let mut side_b: Vec<(f64, f64)> = vec![(0.0, 0.0); p.n];
+        let mut stamp = 0u32;
+        if let Some(c) = self.probe_cap.as_mut() {
+            if c.start.0 == u64::MAX {
+                c.start = (d.debug_work(), super::domain::act_work(), super::domain::chg_count(), self.impl_edges.len());
+            }
+        }
         for &j in cols {
             if crate::ticks::total() - t0 > budget_ticks {
                 break;
             }
             if j >= p.n || !p.is_int[j] || !(d.lo[j] == 0.0 && d.up[j] == 1.0) {
                 continue;
+            }
+            // `probe_cap`: 普通のプロービングと同じ上限で止める (普通と同じく 16 列ごとに見る)
+            if let Some(c) = self.probe_cap.as_mut() {
+                if env_str!("ENOMOTO_MIP_PRBCMP_CAPDBG").is_some() && c.probed % 16 == 0 {
+                    eprintln!("MIP: PRBCMP capdbg probed {} pwork {:.3e} contingent {} ticks {:.3e}", c.probed, c.pwork(&d, self.impl_edges.len()), c.contingent, crate::ticks::total() - t0);
+                }
+                if c.stopped || (c.probed % 16 == 0 && (c.probed as f64 >= c.contingent || c.pwork(&d, self.impl_edges.len()) > if c.gained { c.cap1 } else { c.cap0 })) {
+                    c.stopped = true;
+                    break;
+                }
+                c.probed += 1;
             }
             done += 1;
             // side[v]: x_j = v の後に変わった整数列の境界 (列, 下限, 上限)。None は矛盾
@@ -998,9 +1155,16 @@ impl Engine {
                 }
                 match fix(&mut d, &mut self.pool, &mut logic, mark) {
                     Some(true) => {
-                        let mut seen = std::collections::HashSet::new();
+                        // 変わった列を 1 回ずつ (印の配列で重複を除く。普通のプロービングの密な配列と同じ形)
+                        stamp += 1;
                         let full = self.probe_full;
-                        let ch: Vec<(usize, f64, f64)> = d.changes_since(mark).filter(|&(k, _, _)| k != j && (full || p.is_int[k]) && seen.insert(k)).map(|(k, _, _)| (k, d.lo[k], d.up[k])).collect();
+                        let mut ch: Vec<(usize, f64, f64)> = Vec::new();
+                        for (k, _, _) in d.changes_since(mark) {
+                            if k != j && (full || p.is_int[k]) && marks[k] != stamp {
+                                marks[k] = stamp;
+                                ch.push((k, d.lo[k], d.up[k]));
+                            }
+                        }
                         side[v] = Some(ch);
                     }
                     Some(false) => {}
@@ -1018,7 +1182,13 @@ impl Engine {
                 done -= 1;
                 break;
             }
+            // 診断 `ENOMOTO_MIP_PRBCMP_DBG=列`: その列の両側の変化を出す
+            if self.probe_full && env_str!("ENOMOTO_MIP_PRBCMP_DBG").and_then(|v| v.parse::<usize>().ok()) == Some(j) {
+                eprintln!("MIP: PRBCMP dbg col {j}: side0 {:?} side1 {:?}", side[0], side[1]);
+            }
             let mut units: Vec<Lit> = Vec::new();
+            // 連続列の両側に共通の境界 (`probe_full`): その場で定義域に入れ、後の列はそこから試す (普通のプロービングと同じ)
+            let mut conts: Vec<(usize, f64, f64)> = Vec::new();
             match (&side[0], &side[1]) {
                 (None, None) => {
                     self.closed = true;
@@ -1028,9 +1198,15 @@ impl Engine {
                 (None, Some(_)) => units.push((j, true, 0.0)),
                 (Some(_), None) => units.push((j, false, 1.0)),
                 (Some(a), Some(b)) => {
-                    let bm: std::collections::HashMap<usize, (f64, f64)> = b.iter().map(|&(k, l, u)| (k, (l, u))).collect();
+                    // x_j = 1 の側の変化を密な配列に (印が今の値の列だけ有効)
+                    stamp += 1;
+                    for &(k, l, u) in b {
+                        marks[k] = stamp;
+                        side_b[k] = (l, u);
+                    }
                     for &(k, l0, u0) in a {
-                        if let Some(&(l1, u1)) = bm.get(&k) {
+                        if marks[k] == stamp {
+                            let (l1, u1) = side_b[k];
                             let (lo, up) = (l0.min(l1), u0.max(u1));
                             // 連続列 (`probe_full` のときだけ記録される): 両側に共通の境界は前処理の縮約として返す
                             if !p.is_int[k] {
@@ -1039,6 +1215,7 @@ impl Engine {
                                 let nup = if up < d.up[k] - tol(d.up[k]) { up } else { d.up[k] };
                                 if nlo > d.lo[k] || nup < d.up[k] {
                                     out.cont.push((k, nlo, nup));
+                                    conts.push((k, nlo, nup));
                                 }
                                 continue;
                             }
@@ -1081,15 +1258,30 @@ impl Engine {
                     }
                     // `probe_full`: 組を定義域の含意の表に入れ、後の列の伝播に使う (普通のプロービングの CLQPRB の `g`・EQUIV2 に当たる。
                     // 今の列 j と相手はどちらも決まっていないので、待ち行列に積まなくてよい)
-                    if !new_pairs.is_empty() {
+                    if !new_pairs.is_empty() && env_str!("ENOMOTO_MIP_PRBCMP_NOIMPL").is_none() {
                         d.add_implications(p.n, &new_pairs);
                         self.impl_edges.extend_from_slice(&new_pairs);
                     }
                 }
             }
-            if !units.is_empty() {
+            if let Some(c) = self.probe_cap.as_mut() {
+                let g = units.len() + conts.len();
+                c.contingent += g as f64;
+                c.gained |= g > 0;
+            }
+            if !units.is_empty() || !conts.is_empty() {
                 // 長さ 1 の衝突を足し、始めの固定点で締める
                 d.backtrack_to(p, lvl0);
+                for &(k, l, u) in &conts {
+                    self.probe_cont.push((k, l, u));
+                    d.set_external(false);
+                    if l > d.lo[k] {
+                        d.tighten_lower(p, k, l);
+                    }
+                    if u < d.up[k] {
+                        d.tighten_upper(p, k, u);
+                    }
+                }
                 for u in &units {
                     self.pool.add(&[*u], false);
                     out.units.push(*u);
@@ -1125,6 +1317,7 @@ impl Engine {
         d.backtrack_to(p, self.base);
         d.infeasible = false;
         d.conflict = None;
+        d.cont_frac = cont_frac0;
         self.d = Some(d);
         self.prop_pos = 0;
         done
