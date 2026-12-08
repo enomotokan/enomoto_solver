@@ -12752,3 +12752,12 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
   - cargo test 475 通過。
   - check_default 一致。
   - fuzzthreads の 15 本 × 1T・4T で誤答 0。
+
+## 2026-12-08: HNF の合同式を、根の境界だけでなく伝播と分枝の丸めにも使う (`ENOMOTO_MIP_HNFPRE` の既定を `bounds` → `full` に、`=bounds` で前の既定、`=0`・`off` で切。親の依頼・利用者の判断)
+
+- 変えたこと: src/mip/hnf.rs の `mode_env()` の既定を `full` にした。`full` は `hnf_register_final` で登録した合同式の表で、Domain の伝播と分枝の境界を丸める。コメントも直した (mod.rs・domain.rs・solver.rs)。
+- 確かめ (analysis/hnffull_20261208):
+  - cargo test 475 通過。check_default は 6 問とも一致 (bounds と同じ)。
+  - fuzzthreads の 15 本 × 1T・4T、fuzz_hnf.py 4000 問、PRELCG=A の mip_fuzz_vs_highs 300 × 1T・4T で、すべて誤答 0。
+- P58 (60 秒、種 1・2): 幾何平均比 full / bounds は 1T 0.992、4T 0.991 (中立)。解けた数は同じ、食い違い 0。
+  - 合同式の出る flugpl (1T の節点 55 → 1) と neos-3083819-nubu (比 1T 0.88・4T 0.83) は同じ最適値。
