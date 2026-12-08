@@ -1,5 +1,5 @@
 """試作 `ENOMOTO_MIP_LINLEARN` の計測 (HEAD5 の依頼、2026-12-07): python analysis/linlearn_20261207/run.py <スレッド数> [種...] [-- 腕...]
-9 問 × 腕 (既定・既定+学び・PRELCG=A・A+学び・A+学び (目的の行からも)。段 2 の腕は ARMS の def_c・A_c・A_cn) を、上限 300 秒で順に解く。
+9 問 × 腕 (既定・既定+学び・PRELCG=A・A+学び・A+学び (目的の行からも)。段 2 の腕は ARMS の def_c・A_c・A_cn、段 3 は def_d・A_d・A_de) を、上限 300 秒で順に解く。
 → res.jsonl に 1 行ずつ足す (途中から再開できる)。標準エラーの `LINLEARN:` の行を足し合わせて数えに入れる。"""
 import json, os, re, subprocess, sys
 from pathlib import Path
@@ -15,6 +15,9 @@ ARMS = {
     "def_c": {"ENOMOTO_MIP_LINLEARN": "1c"},
     "A_c": {"ENOMOTO_MIP_PRELCG": "A", "ENOMOTO_MIP_LINLEARN": "1c"},
     "A_cn": {"ENOMOTO_MIP_PRELCG": "A", "ENOMOTO_MIP_LINLEARN": "1cn"},
+    "def_d": {"ENOMOTO_MIP_LINLEARN": "1cd"},
+    "A_d": {"ENOMOTO_MIP_PRELCG": "A", "ENOMOTO_MIP_LINLEARN": "1cd"},
+    "A_de": {"ENOMOTO_MIP_PRELCG": "A", "ENOMOTO_MIP_LINLEARN": "1cde"},
 }
 TL = 300
 args = sys.argv[1:]
