@@ -1520,6 +1520,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     /// 試作 `ENOMOTO_MIP_TPOOL`: 次に [`Self::add_lit_conflict`] で入れる LCG の節の LBD (LCG の側の値)
     lcg_lbd_next: Option<u32>,
     lcgt_z: Option<f64>,
+    /// `ENOMOTO_MIP_LCGTHREAD` の `g`: LCG の節を取り込んで大域的な境界が締まった分 ([`Domain::gtight_w`] のうち LCG の分。木の成果から引く)
+    lcgt_gtight_lcg: f64,
     /// 試作 `ENOMOTO_MIP_LCGSHARE` ([`super::hybrid::lcgshare`]): 木の衝突のプールから LCG に渡した最後の通し番号、最後に置き直したときの
     /// 大域的な境界の印 ([`Solver::global_sig`])、[渡した節, 置き直した回数, 渡した行 (最後)]
     lcgs_seq: u64,
@@ -8270,6 +8272,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         lcgw: None,
         lcg_lbd_next: None,
         lcgt_z: None,
+        lcgt_gtight_lcg: 0.0,
         hy_lcg_node: None,
         hy_lcg_node_z: None,
         hy_core: None,
@@ -18690,8 +18693,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 let cnt = self.lit_conflicts.lcg_stats[0] + self.lit_conflicts.lcg_stats[1];
                 let n_tree = self.pool.as_ref().map_or(1, |p| p.threads);
                 let now = self.start.elapsed().as_secs_f64();
+                // `g`: 木が締めた大域の境界の数 (LCG の節から入った分を除く)
+                let gt = (self.dom.gtight_w - self.lcgt_gtight_lcg).max(0.0);
                 if let Some(h) = self.lcgt.as_ref() {
-                    h.sh.account(now, w, cnt, n_tree);
+                    h.sh.account(now, w, cnt, n_tree, gt);
                 }
             }
             // 木を分け合う: 待っているスレッドがいれば、自分の待ち行列から下界の小さいノードを渡す
@@ -24667,6 +24672,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// `lbds` は節ごとの LCG の側の LBD (足りない分は長さ)。試作 `ENOMOTO_MIP_TPOOL` では LCG の節の溜めに入り、木の節を押し出さない。
     /// 前処理の LCG・後の「LCG の残りを木に渡す形」からも、この口で入れる
     pub(super) fn add_lcg_clauses(&mut self, cl: &[Vec<super::conflict_pool::Lit>], lbds: &[u32]) -> usize {
+        let g0 = self.dom.gtight_w;
         let mut k = 0usize;
         self.lit_conflicts.mark_lcg = true;
         for (i, c) in cl.iter().enumerate() {
@@ -24675,6 +24681,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         self.lcg_lbd_next = None;
         self.lit_conflicts.mark_lcg = false;
+        self.lcgt_gtight_lcg += (self.dom.gtight_w - g0).max(0.0);
         k
     }
 
