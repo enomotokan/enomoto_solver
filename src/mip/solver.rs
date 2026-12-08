@@ -20616,6 +20616,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         self.robust_tstall_tick(&x);
                     }
                     // 試作 `ENOMOTO_MIP_SUBMIPBANK` の `t` ([`super::submipbank`]): 貯えが前の 1 回分たまっていれば、このノードの LP の解との RINS
+                    if super::submipbank::any() {
+                        self.smb.depth = node.depth;
+                    }
                     if heur_ok && node.depth > 0 && plunge_depth == 0 && super::submipbank::on('t') {
                         self.smb_tree_tick(&x);
                     }
