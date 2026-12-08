@@ -594,6 +594,8 @@ impl LitConflictPool {
         if pl.len() != c.len() {
             return;
         }
+        // `ENOMOTO_MIP_DET1T` の `k` (既定) (LCGBANK の LCG の間だけ): 並べる文字の数
+        crate::ticks::lcg_count(3, c.len() as u64);
         if self.lbdmode || fixsort('b') {
             let mut lv: Vec<u32> = pl.iter().map(|&(_, l)| l).filter(|&l| l > 0).collect();
             lv.sort_unstable();
@@ -733,10 +735,8 @@ impl LitConflictPool {
         if lits.is_empty() {
             return false;
         }
-        // 試作 `ENOMOTO_MIP_DET1T` の `k` (LCGBANK の LCG の間だけ): 整列・重複の確かめ・見張りの付け直しを節の長さで数える
-        if crate::ticks::lcg_extra() {
-            crate::ticks::add(crate::ticks::PROP, 4 * lits.len() as u64 + 1);
-        }
+        // `ENOMOTO_MIP_DET1T` の `k` (既定) (LCGBANK の LCG の間だけ): 整列・重複の確かめ・見張りの付け直しを節の長さで数える
+        crate::ticks::lcg_count(2, lits.len() as u64 + 1);
         let mut l: Vec<Lit> = lits.to_vec();
         l.sort_by(|a, b| (a.0, a.1).cmp(&(b.0, b.1)).then(a.2.total_cmp(&b.2)));
         use std::hash::{Hash, Hasher};
@@ -1103,7 +1103,10 @@ impl LitConflictPool {
                         continue;
                     }
                     // 成り立たない別の文字へ見張りを移す
-                    if let Some(t) = (0..c.len()).find(|&t| t != me && t != other && !holds(p, dom, &c[t])) {
+                    let found = (0..c.len()).find(|&t| t != me && t != other && !holds(p, dom, &c[t]));
+                    // `ENOMOTO_MIP_DET1T` の `k` (既定) (LCGBANK の LCG の間だけ): 節の中を調べた文字の数
+                    crate::ticks::lcg_count(4, found.map_or(c.len(), |t| t + 1) as u64);
+                    if let Some(t) = found {
                         let nk = Self::wkey(&c[t]);
                         self.slot_w[s][w] = t as u32;
                         if nk != key {

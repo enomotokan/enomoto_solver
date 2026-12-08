@@ -12834,3 +12834,32 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
   - cargo test 475 通過。
   - check_default 全部一致。答えの変わる問題はない。
   - fuzzthreads の 15 本 × 本当の 1T・4T で誤答 0・不一致 0。THREADS-SEEN は 1 と 4 (analysis/stageeff_20261207/default_g/)。
+
+## 2026-12-08: 1 スレッドの再現性を戻す: 既定の LCGBANK の時計を手間で数える (`ENOMOTO_MIP_DET1T` の既定 `onil` → `onilk`、`=onil` で前の形。親の依頼・利用者の承認)
+
+- 起きていたこと (analysis/det1t_20261208 の結果の節):
+  - P58 を 1 スレッド・種 1・60 秒で 2 回ずつ解くと、58 問中 6 問 (neos5・misc07・10teams・noswot・30n20b8・timtab1) で道筋が分かれた。
+  - 例: noswot は 14807 と 18035 ノード。misc07 は 1 回目が解け、2 回目は時間切れ。
+  - `ENOMOTO_MIP_LCGBANK=0` では 6 問とも一致した。
+  - 元は、既定の LCGBANK (`pieqo`) が壁時計を 3 か所で読んでいること。取り分の経過と前の改善からの間、LCG の 1 回の秒の上限、使った量の終わりの時刻。
+- 直し (src/mip/solver.rs の `lcg_bank_tick`・`hybrid_lcg_run_tk`、src/ticks.rs の `lcg_count`・`lx_weights`、src/mip/domain.rs、src/mip/conflict_pool.rs):
+  - LCGBANK の時計を、求解の始めからの手間の秒 (`(ticks::total() − ticks0) × 1e-9`) にした。
+  - LCG の 1 回は手間の予算で止める。壁時計は予算の 10 倍を、区切り全体の安全網にする。
+  - LCG の中のふだん数えない手間を、LCG の間だけ 7 種類の数で数える。
+    - 衝突解析の索引・説明の項・節の足し・見張りの付け直し・節の中の走査・1 回の用意・LCG の間の PROP。
+    - 重みは測った値。P58 と lcgproof の 19 問 (69 問) で、LCG の 1 回 2973 回の壁時計の秒に、非負の最小二乗で当てはめた。新しい決め打ちの値は置いていない。
+    - 既存の部分の重みは変えていない。LCG の外では数は 0 のまま。
+  - 4T では、LCG の専用スレッド (LCGTHREAD) が立つと LCGBANK は動かないので、変わるのは主に 1T。
+- 根拠 (analysis/det1t_20261208 の 3 版目の節):
+  - LCG の 1 回の「手間の秒 / 壁時計の秒」: 当てはめる前は中央値 0.128。重みを入れて解き直すと中央値 1.216、幾何平均 0.976。
+    - 外れ: net12 5.6 (LCG の葉の LP の LU の数え)、bnatt500 0.57、mc11 0.12。
+  - 決定性 (P58、1T、種 1、60 秒、2 回ずつ): 58 / 58 が一致。
+  - 速さ (P58、種 1・2、60 秒、`onilk` / `onil`、(秒+1) の幾何平均の比):
+    - 1T 0.993 [0.981, 1.006]、解けた数 82 / 82。
+    - 4T 0.978 [0.941, 1.016]、解けた数 95 / 94。
+    - 誤答 0。misc07 の 1T は 2 種とも解ける。
+  - 1 版目・2 版目 (数えを足す前) は、LCG の手間を壁時計の 1/9〜1/4 にしか数えず、misc07 の 1T を失った。neos-960392 では、LCG の 1 回の用意が数えられないため、時間の上限まで繰り返した。
+- 確かめ:
+  - cargo test 477 通過。
+  - check_default 全部一致。6 問は 1T の LCGBANK の道を通らないので、基準は書き直していない。
+  - fuzzthreads の 15 本 × 本当の 1T・4T で誤答 0 (既定 `onilk`、analysis/det1t_20261208/fuzz_default_k.out)。
