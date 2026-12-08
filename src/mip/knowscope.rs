@@ -98,7 +98,7 @@ pub(crate) fn domsym_filter(kind: usize, fixes: &mut Vec<(usize, f64)>, tie: imp
         return;
     }
     let before = fixes.len();
-    fixes.retain(|&(j, _)| !(orb[j] && tie(j)));
+    fixes.retain(|&(j, _)| !(orb[j] && (tie(j) || test('d'))));
     if on() {
         DOMSYM[8 + kind].fetch_add((before - fixes.len()) as u64, Ordering::Relaxed);
     }
@@ -117,6 +117,7 @@ pub(crate) fn guard_on() -> bool {
 
 /// 試しの切り替え `ENOMOTO_MIP_KNOWTEST` (既定は切、fuzz 用。解き方を壊して、段 0b の確かめが誤答を防ぐかを見る):
 /// - `r`: 木が LCG の専用スレッドの解を受け取らない (LCG の打ち切り値が木より締まった状態を作る)。
+/// - `d`: Dom-1 の備え ([`domsym_filter`]) で、全部の支配の固定を同点として扱う (備えが働く道を fuzz で通すため)。
 /// - `l`: 再スタートの後の求解に、打ち切り値として引き継ぐものだけで決まる上限 (段 0b の基準) を渡す (共有の最良値などで締まった上限を渡さない)。
 pub(crate) fn test(c: char) -> bool {
     static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
