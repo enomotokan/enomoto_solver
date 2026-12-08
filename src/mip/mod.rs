@@ -3692,7 +3692,7 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
         }
         other => other,
     };
-    // 試作 `ENOMOTO_MIP_HNFPRE` (既定では使わない): 整数列だけの等式の Hermite 標準形 ([`hnf`])
+    // `ENOMOTO_MIP_HNFPRE` (既定 `full`、`=bounds` で根の上下限だけ、`=0` で使わない): 整数列だけの等式の Hermite 標準形 ([`hnf`])
     let presolved = match presolved {
         Some(Presolved::Reduced { prob, postsolve, scaling }) if (hnf::mode().is_some() || hnfsubst::on()) && !params.submip && !late_skip(&params) => {
             let _pt = pretime::guard("hnfpre");
@@ -7433,11 +7433,11 @@ enum Presolved {
 thread_local! {
     /// 試作 `ENOMOTO_MIP_HNFPRE_LAT`: 書き直した問題を解いている間 (入れ子で書き直さない)
     static HNF_LAT_ACTIVE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-    /// 試作 `ENOMOTO_MIP_HNFPRE`: 前処理で合同式が見つかり、解く直前に表を作ることになっているか
+    /// `ENOMOTO_MIP_HNFPRE` (既定 `full`): 前処理で合同式が見つかり、解く直前に表を作ることになっているか
     static HNF_PENDING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-/// 試作 `ENOMOTO_MIP_HNFPRE`: 解く直前の問題 `prob` で整数列だけの等式を解析し直し、合同式の表を登録する (分枝・伝播の丸めに使う)。
+/// `ENOMOTO_MIP_HNFPRE` (既定 `full`): 解く直前の問題 `prob` で整数列だけの等式を解析し直し、合同式の表を登録する (分枝・伝播の丸めに使う)。
 fn hnf_register_final(prob: &MipProblem, d: &[f64]) {
     let int_ok: Vec<bool> = (0..prob.n).map(|j| d.get(j).is_none_or(|&d| d == 1.0)).collect();
     let res = hnf::analyze(prob, &int_ok);
@@ -7450,8 +7450,8 @@ fn hnf_register_final(prob: &MipProblem, d: &[f64]) {
     }
 }
 
-/// 試作 `ENOMOTO_MIP_HNFPRE`: 前処理の後の問題の整数列だけの等式を Hermite 標準形で解析し ([`hnf::analyze`])、実行不能なら
-/// `Infeasible`、固定・合同式で上下限が詰まれば詰めて前処理をかけ直す (尺度が掛かっていなければ。最大 3 回)。`Full` なら最後の
+/// `ENOMOTO_MIP_HNFPRE` (既定 `full`): 前処理の後の問題の整数列だけの等式を Hermite 標準形で解析し ([`hnf::analyze`])、実行不能なら
+/// `Infeasible`、固定・合同式で上下限が詰まれば詰めて前処理をかけ直す (尺度が掛かっていなければ。最大 3 回)。`Full` (既定) なら最後の
 /// 問題の合同式を登録する (分枝・伝播の丸めに使う、[`hnf::table_for`])。
 fn hnf_presolve(mut prob: MipProblem, mut postsolve: Vec<crate::presolve::PostsolveStep>, scaling: crate::presolve::scaling::Scaling, pre_submip: bool) -> Option<Presolved> {
     // `ENOMOTO_MIP_HNFSUBST` だけなら `bounds` と同じ (実行不能・固定・上下限の丸め) をしてから置き換える

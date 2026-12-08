@@ -1,4 +1,5 @@
-//! `ENOMOTO_MIP_HNFPRE` (既定 `bounds`、analysis/cand1108zd_default_20261109.md で既定にした。`=0` で使わない): 整数列だけの等式の
+//! `ENOMOTO_MIP_HNFPRE` (既定 `full`。`bounds` は analysis/cand1108zd_default_20261109.md で既定にし、`full` は analysis/hnffull_20261208 で
+//! 既定にした。`=bounds` で前の既定、`=0` で使わない): 整数列だけの等式の
 //! Hermite 標準形による前処理 (Aardal–Hurkens–Lenstra 2000 の格子の書き直しの考えの一部)。
 //!
 //! 前処理の後の問題から、固定されていない列がすべて整数列で、係数と右辺が (小さい分母の) 有理数の等式を集め、
@@ -8,9 +9,9 @@
 //! - 持てば整数解の全体は `x = x0 + N λ` (N は U の残りの列 = 整数の核の基底) で、列 j について N の j 行の gcd を g とすると
 //!   g = 0 なら `x_j = x0_j` に固定、g > 1 なら `x_j ≡ x0_j (mod g)` の合同式が出る。
 //!
-//! 使い方 (`ENOMOTO_MIP_HNFPRE`): `count` = 数えてログに出すだけ (問題は変えない)、`bounds` (既定) = 根で上下限を合同式に合う値まで
-//! 詰める (固定を含む) だけ、それ以外 (`1` など、試作) = それに加えて分枝と伝播の上下限の丸めにも合同式を使う ([`CongTable`] を
-//! [`super::domain::Domain`] が引く)。
+//! 使い方 (`ENOMOTO_MIP_HNFPRE`): `count` = 数えてログに出すだけ (問題は変えない)、`bounds` (2026-12-08 までの既定) = 根で上下限を
+//! 合同式に合う値まで詰める (固定を含む) だけ、`full` (既定。`1` などほかの値も同じ) = それに加えて分枝と伝播の上下限の丸めにも
+//! 合同式を使う ([`CongTable`] を [`super::domain::Domain`] が引く)。
 //!
 //! `ENOMOTO_MIP_OBJINT` の `l` (2026-12-04 に既定 `hfcldr` に入った、candp2_20261203。analysis/deep_triptim1_20261203): 同じ消去に目的の行 `Σ D c_j x_j − t = 0` を足し、
 //! 合同式と一緒に目的値の格子 (基点つき) を出す ([`analyze`]・[`cached_objective_lattice`]・[`objective_lattice`])。
@@ -18,7 +19,7 @@
 use super::problem::MipProblem;
 use std::sync::{Arc, Mutex};
 
-/// 動き方。`None` = 使わない (既定)。
+/// 動き方。`None` = 使わない (`ENOMOTO_MIP_HNFPRE=0`)。既定は `Full`。
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Mode {
     Count,
@@ -37,11 +38,12 @@ pub(crate) fn mode() -> Option<Mode> {
 }
 
 fn mode_env() -> Option<Mode> {
-    match env_def!("ENOMOTO_MIP_HNFPRE", "bounds") {
+    match env_def!("ENOMOTO_MIP_HNFPRE", "full") {
         // 試作 `ENOMOTO_MIP_HNFCUT` ([`super::hnfcut`])・`ENOMOTO_MIP_HNFBR` ([`super::solver::hnfbr_on`]) だけなら `1` と同じ
         None | Some("") | Some("0") => (super::hnfcut::on() || super::solver::hnfbr_on()).then_some(Mode::Full),
         Some("count") => Some(Mode::Count),
         Some("bounds") => Some(Mode::Bounds),
+        // `full` (既定)・`1` など
         Some(_) => Some(Mode::Full),
     }
 }
