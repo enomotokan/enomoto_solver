@@ -87,7 +87,8 @@ def main():
             if r["threads"] == th:
                 cpus[(r.get("cpu", "?"), r.get("commit", "?"))] += 1
         print("機械・版: " + ", ".join(f"{c} {v} 本" for c, v in cpus.items()))
-        print()
+        if th != min(r["threads"] for r in rows):
+            print()
 
 
 if __name__ == "__main__":
