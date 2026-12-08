@@ -73,3 +73,25 @@ P58 では g はほとんど働かず (neos-860300 の 1 回)、働いたのは 
 
 - run_t.py (analysis/liftexpl_20261207/run_t.py の写し、KEEP に STAGEEFF・GAP1 u・根の発見法・木の始まり)、tags.json、args.sh (600 秒の 80 回)、args_p58.sh (P58 の 696 回)、summary.py、p58_summary.py、fuzz.sh。
 - logs/ と fuzz_logs/ はコミットしない。
+
+## 7. `g` を既定にした (2026-12-08、親の依頼・利用者の承認)
+
+- `ENOMOTO_MIP_STAGEEFF` の既定を `g` にした。`0`・`off` で前の形、`gh` などは今までどおり指定で入る。`h` は試作のままで、Gm3w の型 A の結果の後に作り直す。
+- 確かめ:
+  - cargo test 475 通過。
+  - check_default 全部一致。
+  - 本当の 1T・4T の fuzzthreads 15 本で誤答 0・不一致 0 (default_g/fuzz_default_t1.out・t4.out)。
+- P58 (60 秒、種 1、既定 (`g`) と `off`、res_p58g.jsonl、`python p58_summary.py res_p58g.jsonl off def`):
+
+| | 解けた off | 解けた def | ずらし幾何平均 off | def | 比 |
+|---|---|---|---|---|---|
+| 1T (58) | 41 | 41 | 10.84 | 10.88 | 1.004 |
+| 4T (58) | 48 | 47 | 7.16 | 7.43 | 1.033 |
+
+  - `g` が GAP1 u を止めた回は 0。GAP1 u が回ったのは beavma・exp-1-500-5-5・gt2・khb05250・neos-3083819-nubu で、どれも自分で終わった。
+  - 1T は、解けた 41 問のうち 39 問で節点数まで同じ。違った misc07・timtab1 は GAP1 u が回っていない (時間で決まる道の揺れ)。
+  - 4T の悪い側 5 問 (mas76 ×2.5・noswot・30n20b8 (解けた→時間切れ)・dcmulti・physiciansched6-2) を種 1〜3 で回し直した (res_p58g_re.jsonl)。結果は両方向に出た。
+    - mas76 は 12.1/11.8、10.6/7.5、8.9/12.7 秒 (def/off)。
+    - 30n20b8 は、種 2 で off が時間切れ、種 3 で def が時間切れ。
+    - 15 組のずらし幾何平均比は 1.112。どの組でも `g` は止めていない (physiciansched6-2 種 2 の GAP1 u は 5.6 秒で自分で終わった)。
+  - よって 4T の差は揺れで、`g` は P58 では働かない (中立)。

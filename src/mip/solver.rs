@@ -4258,6 +4258,15 @@ fn worker_halt() -> bool {
     env_def!("ENOMOTO_MIP_WORKER_HALT", "1").is_some()
 }
 
+/// `ENOMOTO_MIP_PARKWAIT` (analysis/notsolved_20261208、既定。`0`・`off` で前の形): ノードを待っているスレッドが LCG の役 (`LCGTHREAD` の `e` の
+/// 入れ替わりのスレッド、[`Solver::pool_acquire`] の `parked`) でノードを取らないとき、共有の待ち行列にノードが残っていれば探索の終わりの印を立てない
+/// (主のスレッドは役に就かないので、残ったノードは主かほかの従が取る)。前の形では、入れ替わりのスレッドが役の始めに手元のノードを共有の待ち行列へ
+/// 出した直後、ほかのスレッドがどれも待っていると (`busy` が 0)、ノードが残ったまま終わりの印を立てていた。主は木の終わりの確かめで
+/// 「打ち切り値より下のノードが残った」として最適と言わずに `not_solved` で返す (fuzz_objint の種 5194 の 4T で 2000 回に 6 回、再スタートの後の木の始め)
+fn parkwait_on() -> bool {
+    env_def!("ENOMOTO_MIP_PARKWAIT", "1").is_some()
+}
+
 /// 診断用 `ENOMOTO_MIP_END_DIAG`: 終わり際の時刻 (従を待った時間、`finish` の始めと終わり) を `ENOMOTO_MIP_LOG` なしでも出す
 pub(super) fn end_diag() -> bool {
     env_str!("ENOMOTO_MIP_END_DIAG").is_some()
@@ -39287,8 +39296,16 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     self.pool_busy = false;
                 }
                 if g.busy == 0 {
-                    g.done = true;
-                    pool.fin.store(true, Ordering::Release);
+                    // 入れ替わりのスレッドが LCG の役で待っている (`parked`) ときは、共有の待ち行列が空でなくても `got` は `None`。
+                    // そのとき終わりの印を立てると、残ったノードを誰も探さない ([`parkwait_on`])。診断 `ENOMOTO_MIP_END_DIAG` でこの形の回を 1 行出す
+                    let left = parked && !g.nodes.is_empty();
+                    if left && end_diag() {
+                        eprintln!("MIP: END_DIAG: parked thread {} saw no busy thread with {} nodes left in the shared queue (min bound {:.10e}){} ({:.2}s)", self.pool_tid, g.nodes.len(), g.nodes.min_lower_bound(), if parkwait_on() { "; waiting" } else { "; ending the search" }, self.start.elapsed().as_secs_f64());
+                    }
+                    if !(left && parkwait_on()) {
+                        g.done = true;
+                        pool.fin.store(true, Ordering::Release);
+                    }
                 }
                 // `ENOMOTO_MIP_CLOSESTOP` ([`closestop_on`]): このスレッドの定義域で木が閉じていたら (`root_dead` は打ち切り値より良い解がどこにもない
                 // ことの証明で、どのスレッドでも成り立つ)、ほかのスレッドの手元のノードを待たずに探索を終える。終わりの確かめ (残ったノードの下界) は
