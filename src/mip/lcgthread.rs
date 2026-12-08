@@ -816,6 +816,7 @@ pub(crate) fn spawn(
         let _ = sh.prob.set(p.clone());
         eng.set_leaf_queue(true);
     }
+    eng.set_dup_who(1);
     let stage2 = has('e');
     let gain_g = stage2 && has('g');
     // `i`: 根の段 (木のスレッドを起こす前) は空きのコアがあるときだけ回る

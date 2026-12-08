@@ -713,8 +713,10 @@ pub(crate) fn round(prob: &mut MipProblem, verbose: bool) -> Round {
                     }
                 })
                 .collect();
+            let mut eng = Engine::new(prob, &dom, phase, true);
+            eng.set_dup_who(2);
             State {
-                eng: Engine::new(prob, &dom, phase, true),
+                eng,
                 n: prob.n,
                 lo: Vec::new(),
                 up: Vec::new(),
@@ -1807,6 +1809,7 @@ pub(crate) fn probe_compare(p0: &MipProblem, p1: &MipProblem, equiv: &[(usize, u
     if root_ok {
         let te = std::time::Instant::now();
         let mut eng = Engine::new(p0, &dom, phase, true);
+        eng.set_dup_who(2);
         // 段 2 の形 (`ENOMOTO_MIP_PRBCMP_FULL=0` で段 1 の形)
         eng.probe_full = env_str!("ENOMOTO_MIP_PRBCMP_FULL").is_none_or(|v| v != "0");
         if eng.probe_full {

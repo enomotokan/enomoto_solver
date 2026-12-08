@@ -3870,17 +3870,13 @@ pub(super) fn gap4_rss_start() {
 
 impl<L: MipLp> Drop for Solver<'_, L> {
     fn drop(&mut self) {
-        // 試作 `ENOMOTO_MIP_TICKS` の `j`: 門で止まって待っている FJ のスレッドを残さない
-        if let Some((g, _, _)) = self.fj_gate.take() {
-            g.stop();
-        }
         if let Some(b) = self.gap4_live {
             GAP4_LIVE[b as usize].fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
         }
-        // 試作 `ENOMOTO_MIP_PAR4ROLE`: 根の途中で返したときに残った手伝いを止める (待たない)
-        for (_, _, st, _) in &self.par4_helpers {
-            st.store(true, std::sync::atomic::Ordering::Relaxed);
-        }
+        // 補助スレッドが残っていれば止めて待つ ([`Self::stop_helper_threads`]。求解が途中で戻った・木を分け合う従が先に終わったなど。
+        // いつもの終わり方ではどれも受け取り済みなので何もしない。analysis/unify_20261208 の 5 節)。今までは試作 `ENOMOTO_MIP_TICKS` の `j` の
+        // 門を止めることと、試作 `ENOMOTO_MIP_PAR4ROLE` の手伝いに止めの合図を出すこと (待たない) だけをしていた
+        self.stop_helper_threads();
     }
 }
 
@@ -27925,6 +27921,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
             Some(h) => h,
             None => return false,
         };
+        // 一時停止の間 (呼び手が継続か止めを決めるまで。戻らないこともある) に補助スレッドが回り続けないよう、ここで止める
+        // (解は受け取ってから渡す。analysis/unify_20261208 の 5 節。木の中では普通どれも残っていないので、そのときは何もしない)
+        self.quiesce_helper_threads();
         let mut lb = self.queue.best_lower_bound();
         if let Some(n) = current {
             lb = lb.min(n.lower_bound);
@@ -35912,6 +35911,49 @@ impl<'a, L: MipLp> Solver<'a, L> {
             *last = now;
             g.grant(add);
         }
+    }
+
+    /// 補助スレッド (FJ・解探し・par4 の手伝い・別スレッドのサブ MIP・LCG の専用スレッド) が残っていれば止めて待つ。
+    /// FJ と別スレッドのサブ MIP はいつもの受け取り ([`Self::join_fj_thread`]・[`Self::join_submips`]) を通し、見つけた解を受け取る
+    fn quiesce_helper_threads(&mut self) {
+        if self.fj_thread.is_some() {
+            self.join_fj_thread();
+        }
+        if !self.pending_submips.is_empty() {
+            self.join_submips(0);
+        }
+        self.stop_helper_threads();
+    }
+
+    /// 補助スレッドが残っていれば、止めの合図を出して待つ (結果は捨てる)。[`Drop`] と [`Self::quiesce_helper_threads`] から呼ぶ。
+    /// 一時停止したサブ MIP は受け渡しを捨てると止めの合図になる ([`ResumeChild::pause`] が `None` を返す) ので、捨ててから待つ
+    fn stop_helper_threads(&mut self) {
+        use std::sync::atomic::Ordering;
+        if let Some((g, _, _)) = self.fj_gate.take() {
+            g.stop();
+        }
+        if let Some((h, stop)) = self.fj_thread.take() {
+            stop.store(true, Ordering::Relaxed);
+            let _ = h.join();
+        }
+        if let Some(h) = self.find_thread.take() {
+            if let Some(st) = self.find_stop.as_ref() {
+                st.store(true, Ordering::Relaxed);
+            }
+            let _ = h.join();
+        }
+        for (_, h, st, _) in std::mem::take(&mut self.par4_helpers) {
+            st.store(true, Ordering::Relaxed);
+            let _ = h.join();
+        }
+        while let Some((h, _, _, _, _, ctl, _, rp)) = self.pending_submips.pop_front() {
+            if let Some(c) = ctl {
+                c.abort_now();
+            }
+            drop(rp);
+            let _ = h.join();
+        }
+        self.lcgt = None;
     }
 
     fn join_fj_thread(&mut self) {

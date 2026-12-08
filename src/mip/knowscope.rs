@@ -152,5 +152,6 @@ pub(crate) fn report() {
         }
     }
     let rs = [RESTARTS[0].swap(0, Ordering::Relaxed), RESTARTS[1].swap(0, Ordering::Relaxed)];
-    eprintln!("KNOWSCOPE: {{{}, \"restarts\": [{}, {}]}}", parts.join(", "), rs[0], rs[1]);
+    parts.push(format!("\"restarts\": [{}, {}]", rs[0], rs[1]));
+    eprintln!("KNOWSCOPE: {{{}}}", parts.join(", "));
 }

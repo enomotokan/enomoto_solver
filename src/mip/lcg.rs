@@ -546,6 +546,86 @@ pub struct Engine {
     hist: Option<Vec<Vec<Lit>>>,
     /// 試作 `ENOMOTO_MIP_LINLEARN` ([`super::linlearn`]): 学んだ線形の行の溜め
     lin: super::linlearn::LinPool,
+    /// 診断 `ENOMOTO_MIP_LCGDUP` ([`DupDiag`])
+    dup: Option<Box<DupDiag>>,
+}
+
+/// 試作 `ENOMOTO_MIP_LCGCONT` (analysis/lcgdup_20261208): 学んだ節の課す文字が連続列で、緩めた否定が定義域を締めないとき、
+/// 決定を全部打ち消す節で代える (同じ衝突の学び直しの輪を断つ)
+pub fn lcgcont() -> bool {
+    lcgcont_mode() != 0
+}
+
+/// `ENOMOTO_MIP_LCGCONT` の形: 1 = 決定を打ち消す節を溜めに足し、成り立たない文字が 1 つならその否定を課す、2 = 1 つのときだけ足して課す、
+/// 3 = 溜めに足さず、1 つのときだけ課す (理由の表にだけ置く)。どれも大域でない節 (探索役の中だけで使う節) にも使う
+pub fn lcgcont_mode() -> u8 {
+    static V: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
+    *V.get_or_init(|| match env_str!("ENOMOTO_MIP_LCGCONT") {
+        None | Some("") | Some("0") | Some("off") => 0,
+        Some(v) => v.parse().unwrap_or(1),
+    })
+}
+
+/// 診断 `ENOMOTO_MIP_LCGDUP` (analysis/lcgdup_20261208): LCG の探索役が同じ節を学び直す訳を数える (道筋は変えない)
+pub fn lcgdup() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| env_str!("ENOMOTO_MIP_LCGDUP").is_some_and(|v| !matches!(v, "" | "0" | "off")))
+}
+
+/// 診断 `ENOMOTO_MIP_LCGDUP`: 学んで外に出す節 (大域的に正しい、印なし) を、学んだ時点の溜めと照らして分ける。
+/// 行 `who` (0 = そのほか、1 = 専用スレッド、2 = 前処理)、列: 0 = 初めて、1 = 溜めにある (連続列の文字を含む)、2 = 溜めにある (整数列だけ)、
+/// 3〜7 = 溜めから捨てた (訳 1〜5: 部分の順位・LBD・順位・上書き・年齢、[`LitConflictPool::rm_why`])、8 = 前に学んだが溜めになく捨てた記録もない
+/// (溜めを作り直して失った)、9 = うち葉の決定の否定で学んだ数。エンジンを捨てるときに `LCGDUP:` の行を出す
+#[derive(Default)]
+pub struct DupDiag {
+    pub who: usize,
+    ever: std::collections::HashSet<u64>,
+    pub n: [[u64; 10]; 3],
+    /// 連続列の文字を課す否定が定義域を締めなかった回数、そのうち決定を打ち消す節を足した回数 (`LCGCONT`)、そのうち否定を課した回数
+    pub cont: [u64; 3],
+    /// 診断 `ENOMOTO_MIP_LCGCONT_DBG`: 最後に決定を打ち消す節を課したときの記録
+    pub last: String,
+    /// 溜めにある (整数列だけ) の例 (最初の数本、診断の行に出す)
+    ex: Vec<Vec<Lit>>,
+}
+
+impl DupDiag {
+    fn note(&mut self, p: &MipProblem, pool: &LitConflictPool, c: &[Lit], leaf: bool) {
+        let k = super::conflict_pool::clause_key(c);
+        let w = self.who;
+        let cat = if self.ever.insert(k) {
+            0
+        } else if pool.contains(c) {
+            if c.iter().any(|&(j, _, _)| !p.is_int[j]) {
+                1
+            } else {
+                if self.ex.len() < 3 {
+                    self.ex.push(c.to_vec());
+                    if env_str!("ENOMOTO_MIP_LCGCONT_DBG").is_some() {
+                        eprintln!("LCGCONT_DBG relearn {:?} last_cont {}", c, self.last);
+                    }
+                }
+                2
+            }
+        } else {
+            match pool.rm_why.as_ref().and_then(|m| m.get(&k)) {
+                Some(&r) if (1..=5).contains(&r) => 2 + r as usize,
+                _ => 8,
+            }
+        };
+        self.n[w][cat] += 1;
+        if leaf {
+            self.n[w][9] += 1;
+        }
+    }
+}
+
+impl Drop for Engine {
+    fn drop(&mut self) {
+        if let Some(dd) = self.dup.as_ref() {
+            eprintln!("LCGDUP: {{\"n\": {:?}, \"cont\": {:?}, \"ex\": {:?}}}", dd.n, dd.cont, dd.ex);
+        }
+    }
 }
 
 impl Engine {
@@ -558,7 +638,7 @@ impl Engine {
         d.proof_reason_budget = u64::MAX;
         let base = d.stack_len();
         let has_cont = (0..n).any(|j| !p.is_int[j] && d.lo[j] < d.up[j]);
-        Engine {
+        let mut e = Engine {
             probe_full: false,
             probe_units: Vec::new(),
             impl_edges: Vec::new(),
@@ -605,6 +685,18 @@ impl Engine {
             held: Vec::new(),
             hist: super::lcgwaste::on().then(Vec::new),
             lin: super::linlearn::LinPool::new(n, POOL_CAP),
+            dup: lcgdup().then(|| Box::new(DupDiag::default())),
+        };
+        if e.dup.is_some() {
+            e.pool.rm_why = Some(Default::default());
+        }
+        e
+    }
+
+    /// 診断 `ENOMOTO_MIP_LCGDUP`: これから学ぶ節を数える行 (0 = そのほか、1 = 木と並行の専用スレッド、2 = 前処理)
+    pub fn set_dup_who(&mut self, w: usize) {
+        if let Some(dd) = self.dup.as_mut() {
+            dd.who = w.min(2);
         }
     }
 
@@ -712,6 +804,9 @@ impl Engine {
         self.to_base(p);
         let cl: Vec<Vec<Lit>> = self.pool.live().filter(|c| keep(c)).cloned().collect();
         self.pool = LitConflictPool::new_with(p.n, POOL_CAP, true, true);
+        if self.dup.is_some() {
+            self.pool.rm_why = Some(Default::default());
+        }
         let mut k = 0usize;
         for c in &cl {
             if self.pool.add(c, false) {
@@ -734,6 +829,9 @@ impl Engine {
     pub fn reset_pool(&mut self, p: &MipProblem, clauses: &[Vec<Lit>]) {
         self.to_base(p);
         self.pool = LitConflictPool::new_with(p.n, POOL_CAP, true, true);
+        if self.dup.is_some() {
+            self.pool.rm_why = Some(Default::default());
+        }
         for c in clauses {
             self.pool.add(c, false);
         }
@@ -1852,6 +1950,14 @@ impl Engine {
                 } else {
                     Vec::new()
                 };
+                // 試作 `ENOMOTO_MIP_LCGCONT` (analysis/lcgdup_20261208): 連続列の文字を含む大域の節を学んだら、戻す前の決定の文字を全部覚える
+                // (課す文字の否定が緩めた形で定義域を変えないとき、決定の否定の節で代える)
+                let cont_dec: Vec<Lit> = if (lcgcont() || self.dup.is_some()) && learned.iter().any(|&(j, _, _)| !p.is_int[j]) {
+                    let v: Vec<Lit> = decs.iter().map(|&(k, _)| d.trail_entry(k)).map(|(j, up, v, _)| (j, up, v)).collect();
+                    if v.iter().all(|&(j, _, _)| p.is_int[j]) { v } else { Vec::new() }
+                } else {
+                    Vec::new()
+                };
                 // phase を覚える (外す 0-1 列の値)
                 for (j, _, _) in d.changes_since(target) {
                     if p.is_int[j] && d.lo[j] == d.up[j] {
@@ -1877,6 +1983,11 @@ impl Engine {
                 if global && !tainted && !marked {
                     if let Some(h) = self.hist.as_mut() {
                         h.push(learned.clone());
+                    }
+                }
+                if global && !tainted && !marked {
+                    if let Some(dd) = self.dup.as_mut() {
+                        dd.note(p, &pool, &learned, false);
                     }
                 }
                 if global && !tainted && !marked && learned.len() <= prm.max_len {
@@ -1941,6 +2052,46 @@ impl Engine {
                         d.tighten_upper(p, j, if int { v.ceil() - 1.0 } else { v });
                     }
                     d.set_external(false);
+                } else if open.len() == 1 && {
+                    // 課す文字が連続列で、その否定 (緩めた形 x >= v・x <= v) が今の定義域を締めない: このままでは同じ決定に戻って同じ衝突を
+                    // 学び直す (analysis/lcgdup_20261208)。`LCGCONT` では、決定を全部打ち消す節 (大域的に正しい。衝突は決定と大域の事実から出た)
+                    // を溜めに足し、成り立たない文字が 1 つならその否定を課す
+                    let (j, up, v) = *open[0];
+                    let noop = !p.is_int[j] && if up { d.lo[j] >= v } else { d.up[j] <= v };
+                    if noop {
+                        if let Some(dd) = self.dup.as_mut() {
+                            dd.cont[0] += 1;
+                        }
+                    }
+                    noop && lcgcont() && !marked && !cont_dec.is_empty()
+                } {
+                    let c = cont_dec;
+                    let op: Vec<Lit> = c.iter().filter(|l| !lit_holds(p, &d, l)).copied().collect();
+                    let cm = lcgcont_mode();
+                    if (cm == 1 || (cm == 2 && op.len() == 1)) && pool.add(&c, false) {
+                        pool.set_last_lbd(c.len().max(1) as u32);
+                        pool.rewatch_last_import(p, &d);
+                    }
+                    if let Some(dd) = self.dup.as_mut() {
+                        dd.cont[1] += 1;
+                        dd.cont[2] += (op.len() == 1) as u64;
+                        if env_str!("ENOMOTO_MIP_LCGCONT_DBG").is_some() {
+                            let ld: Vec<(usize, bool, f64, f64, f64)> = learned.iter().map(|&(j, u, v)| (j, u, v, d.lo[j], d.up[j])).collect();
+                            let cd: Vec<(usize, bool, f64, f64, f64, bool)> = c.iter().map(|&(j, u, v)| (j, u, v, d.lo[j], d.up[j], p.is_int[j])).collect();
+                            dd.last = format!("learned {ld:?} dec {cd:?} op {op:?}");
+                        }
+                    }
+                    if op.len() == 1 {
+                        let (j, up, v) = op[0];
+                        table.push(encode(&c));
+                        d.set_cut_tag(TAG_OFF + table.len() - 1);
+                        if up {
+                            d.tighten_lower(p, j, v.floor() + 1.0);
+                        } else {
+                            d.tighten_upper(p, j, v.ceil() - 1.0);
+                        }
+                        d.set_external(false);
+                    }
                 } else if open.len() == 1 {
                     let (j, up, v) = *open[0];
                     table.push(if marked { encode_sym(&learned) } else { encode(&learned) });
@@ -2344,6 +2495,12 @@ impl Engine {
                     tbl_next = (2 * (d.stack_len() - base).max(1)).min(TAG_ROOM / 2);
                 }
                 prop_pos = prop_pos.min(k_last);
+                // 診断 `ENOMOTO_MIP_LCGDUP`: 溜めに足す前に照らす (外に出す節だけ)
+                if bounded_leaf && self.root && !tainted {
+                    if let (Some(dd), Some(pc)) = (self.dup.as_mut(), if !sym_lex { Some(&c) } else { full.as_ref() }) {
+                        dd.note(p, &pool, pc, true);
+                    }
+                }
                 if sym_lex {
                     spool.add(&c, false);
                     out.sym[2] += 1;

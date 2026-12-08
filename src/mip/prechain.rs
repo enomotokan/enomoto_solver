@@ -438,15 +438,20 @@ impl Chain {
         self.handles.iter().all(|h| h.is_finished())
     }
 
-    /// 止めて待つ
-    pub(crate) fn finish(self) {
+    /// 止めの合図を出し、スレッドが終わるのを待つ (2 回目からは何もしない)
+    fn stop_join(&mut self) {
         self.sh.stop.store(true, Ordering::Relaxed);
         for w in &self.sh.wstop {
             w.store(true, Ordering::Relaxed);
         }
-        for h in self.handles {
+        for h in self.handles.drain(..) {
             let _ = h.join();
         }
+    }
+
+    /// 止めて待つ
+    pub(crate) fn finish(mut self) {
+        self.stop_join();
         let sh = &self.sh;
         if sh.verbose {
             eprintln!(
@@ -459,6 +464,14 @@ impl Chain {
                 sh.n_seed.load(Ordering::Relaxed)
             );
         }
+    }
+}
+
+/// [`Chain::finish`] を通らずに捨てられたとき (求解が途中で戻った、スレッドローカルの置き場がスレッドの終わりで片付けられたなど) も、
+/// スレッドを止めて待つ (analysis/unify_20261208 の 5 節。`finish` の後は空なので何もしない)
+impl Drop for Chain {
+    fn drop(&mut self) {
+        self.stop_join();
     }
 }
 
