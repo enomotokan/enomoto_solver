@@ -18,6 +18,7 @@ pub(crate) mod premarg;
 pub(crate) mod prelcg;
 // 試作 `ENOMOTO_MIP_SCCEQ` (強連結成分による同値の代入、analysis/scceq_20261207)
 pub(crate) mod scceq;
+pub(crate) mod rcrow;
 /// `ENOMOTO_MIP_FOLD` (既定): 色の細分化で MIP を畳む。
 pub(crate) mod fold;
 /// 完全単模の判定 (fold と implint_tu で共通)。
@@ -1075,6 +1076,8 @@ pub fn solve_mip(
                 "MIP: LIFTEXPL {name}: explains {} lifted {} dropped {} weakened {} check {} failed {}; analyses {} conflicts {}; len hist {:?} lbd hist {:?} (bucket upper bounds {:?})",
                 st[0], st[1], st[2], st[3], st[4], st[5], nc[0], nc[1], lh, bh, domain::LIFT_BUCKETS
             );
+            let kd: Vec<Vec<u64>> = domain::LIFT_KIND[src].iter().map(|k| k.iter().map(|x| x.load(Relaxed)).collect()).collect();
+            eprintln!("MIP: LIFTEXPL {name} by kind [explains, lifted, dropped, weakened]: row {:?} obj_prop {:?} proof_prop {:?} obj_conflict {:?} proof_conflict {:?}", kd[0], kd[1], kd[2], kd[3], kd[4]);
         }
     }
     // 診断 (試作 `ENOMOTO_MIP_LCG1`、`ENOMOTO_MIP_LOG` のとき): 衝突解析で新しい理由から遡った変更の数
@@ -3325,7 +3328,10 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
             }
         }
     }
-    let _prechain = Disarm(!params.submip && params.restarts == 0 && prechain::on());
+    // 成分に分けた子の求解 ([`compsplit`]) では立てない: 子は別のスレッドで根だけ解いて一時停止したまま戻らないことがあり、そのとき
+    // `disarm` が走らず、連鎖のスレッドが期限 (時間の上限がなければ 2^30 秒) まで回り続けて溜まる (fuzz_components の PRELCG=A・4T で
+    // 数百本になり止まった。analysis/clsimp_20261207 の 6 節)
+    let _prechain = Disarm(!params.submip && params.restarts == 0 && prechain::on() && !compsplit::in_child());
     if _prechain.0 {
         prechain::arm(params.threads, params.time_limit, params.verbose, params.seed);
     }
@@ -3385,6 +3391,7 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
     let side = (use_presolve && !params.submip && params.restarts == 0 && hybrid::has('e') && !compsplit::in_child()).then(|| sideflow::SideFlow::start(p, &params)).flatten();
     // 試作 `ENOMOTO_MIP_PRELCG` ([`prelcg`]): 主の求解の最初の前処理の間だけ有効にする
     let _prelcg = prelcg::begin(use_presolve && !params.submip && (params.restarts == 0 || prelcg::restart_on()) && !compsplit::in_child(), params.threads, params.restarts);
+    prelcg::note_original(p);
     // 主の求解の終わりに前処理の LCG の集計を 1 行出す ([`prelcg::Summary`])
     // 試作 `ENOMOTO_MIP_SCCEQ` ([`scceq`]): 最上段の求解の始めに状態 (学んだ節・手数の勘定) を消し、終わりに合計を出す
     if scceq::on() && !params.submip && params.restarts == 0 && !compsplit::in_child() {
@@ -5065,6 +5072,8 @@ thread_local! {
     static DOMCOL_REPRESOLVING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// [`presolve_mip`] の `ENOMOTO_MIP_SPARSIFY` のかけ直しの中か。
     static SPARSIFY_REPRESOLVING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// 診断 `ENOMOTO_MIP_PRBCMP` の比べの中か ([`probe`])
+    static PRBCMP_IN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// [`probe`] が見つけた同値な 0-1 列の組 (j, k, 否定か) (`ENOMOTO_MIP_NO_PROBE_EQUIV` で使わない)。
     static PROBE_EQUIV: std::cell::RefCell<Vec<(usize, usize, bool)>> = const { std::cell::RefCell::new(Vec::new()) };
     /// 同値な列による前処理のかけ直しの深さ。
@@ -11224,6 +11233,20 @@ fn impl_coef_tighten(prob: &mut MipProblem, lo: &[f64], up: &[f64]) -> usize {
 }
 
 fn probe(prob: &mut MipProblem, verbose: bool, submip: bool) -> Option<bool> {
+    // 診断 `ENOMOTO_MIP_PRBCMP=1` ([`prelcg::probe_compare`]): 主の求解の普通のプロービング (列挙のループを含めた 1 回) の前の問題で
+    // LCG のプロービングの手を回し、成果を比べて 1 行出す (求解は変えない)
+    if !submip && !PRBCMP_IN.with(|f| f.get()) && env_str!("ENOMOTO_MIP_PRBCMP").is_some_and(|v| v == "1") {
+        PRBCMP_IN.with(|f| f.set(true));
+        let p0 = prob.clone();
+        let t0 = std::time::Instant::now();
+        let tk0 = crate::ticks::total();
+        let r = probe(prob, verbose, submip);
+        let (secs, ticks) = (t0.elapsed().as_secs_f64(), crate::ticks::total() - tk0);
+        PRBCMP_IN.with(|f| f.set(false));
+        let eq = PROBE_EQUIV.with(|e| e.borrow().clone());
+        prelcg::probe_compare(&p0, prob, &eq, secs, ticks);
+        return r;
+    }
     let _pt = pretime::guard("probe");
     if enum_presolve_mode().is_some() && enum_where() == "loop" && !submip && !ENUM_LOOP_IN.with(|f| f.get()) {
         ENUM_LOOP_IN.with(|f| f.set(true));

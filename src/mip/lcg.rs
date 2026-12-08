@@ -1146,6 +1146,41 @@ impl Engine {
         }
     }
 
+    /// 試作 `ENOMOTO_MIP_RCROW` ([`super::rcrow`]): 外の行 (被約費用の行) を線形の行の溜めに足す (`u` は今の打ち切り値、定数項なし)。
+    /// 写しを始めまで戻し、次の伝播で溜めの行を全部調べる。足した本数を返す
+    pub fn add_lin_rows(&mut self, p: &MipProblem, rows: Vec<super::rcrow::RcRow>, u: f64) -> usize {
+        if self.closed || rows.is_empty() || self.d.is_none() {
+            return 0;
+        }
+        self.to_base(p);
+        let mut k = 0usize;
+        for r in rows {
+            if self.lin.add_ext(p, r.coefs, r.scale, r.base, r.int_rhs, u, 1) {
+                k += 1;
+            }
+        }
+        k
+    }
+
+    /// 試作 `ENOMOTO_MIP_RCROW`: 外の行の右辺を打ち切り値 `u` で締め直す。締まった行があれば写しを始めまで戻す。締まった行の数を返す
+    pub fn lin_retarget(&mut self, p: &MipProblem, u: f64) -> usize {
+        if self.closed || !self.lin.has_ext || self.d.is_none() {
+            return 0;
+        }
+        let k = self.lin.retarget(p, u);
+        if k > 0 {
+            self.to_base(p);
+        }
+        k
+    }
+
+    /// 試作 `ENOMOTO_MIP_RCROW`: 外の行の数え [足した, 重なり, 矛盾, 締め, 締め直し, 生きている]
+    pub fn lin_ext_stats(&self) -> [u64; 6] {
+        let mut e = self.lin.ext_st;
+        e[5] = self.lin.ext_live() as u64;
+        e
+    }
+
     pub fn set_phase(&mut self, p: &MipProblem, x: &[f64]) {
         for j in 0..p.n.min(x.len()) {
             if p.is_int[j] {
@@ -1279,7 +1314,8 @@ impl Engine {
         let row_cols = self.row_cols.clone();
         let mut rows_all = self.rows_all;
         // 試作 `ENOMOTO_MIP_LINLEARN` ([`super::linlearn`]): 葉の証明の行 (`o` なら目的の行の矛盾も) を c-MIR で強めて学び、伝播に使う
-        let lin_on = super::linlearn::on();
+        // 試作 `ENOMOTO_MIP_RCROW`: 外から足した行 (被約費用の行) があれば、線形の行の伝播を回す
+        let lin_on = super::linlearn::on() || self.lin.has_ext;
         let lin_obj = super::linlearn::obj_on();
         // 段 2 (`c`): 衝突を線形の制約のままでも解析する
         let lin_conf = super::linlearn::conf_on();
@@ -1602,6 +1638,8 @@ impl Engine {
                 let obj_row;
                 let lits_c;
                 let proof_c;
+                // 診断 (LIFTEXPL の数えの種類): 目的と打ち切り値の行の矛盾から始める解析か
+                let obj_start = matches!(st, Start::Obj(_));
                 let start = match st {
                     Start::Src => match d.conflict {
                         Some(src) => ConflictStart::Src(src),
@@ -1621,7 +1659,9 @@ impl Engine {
                     }
                 };
                 let ta = std::time::Instant::now();
+                super::domain::LIFT_OBJ_START.with(|c| c.set(obj_start));
                 let confs = d.analyze_multi_bumps(p, start, prm.max_len, false, Some(&mut bumps), Some(&lookup));
+                super::domain::LIFT_OBJ_START.with(|c| c.set(false));
                 out.sym[9] += ta.elapsed().as_micros() as u64;
                 // 試作 `ENOMOTO_MIP_LINLEARN` の段 2 (`c`): 同じ衝突を線形の制約のままでも解析する (大域的に正しい節だけの溜めのとき。
                 // 約束 (対称性) の行は遡らない)。溜めに入れるかは、節を決めた後に成果で決める
