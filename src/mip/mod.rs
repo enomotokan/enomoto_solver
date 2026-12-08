@@ -2899,6 +2899,7 @@ pub(crate) fn solve_problem(p: &MipProblem, params: MipParams, use_presolve: boo
         PRBWORK_DRY.with(|f| f.set(false));
         PRB_RESUME_TRIED.with(|t| t.borrow_mut().clear());
         PROBREP_LAST.with(|c| *c.borrow_mut() = None);
+        prelcg::reset_probe_last();
         PREMARG_DOM.with(|c| *c.borrow_mut() = None);
         PM_HANDOFF_OK.with(|f| f.set(false));
         FEAS_EARLY_DRY.with(|f| f.set(false));
@@ -9718,6 +9719,25 @@ pub(crate) fn presolve_work() -> bool {
     env_def!("ENOMOTO_MIP_PRESOLVE_WORK", "1").is_some()
 }
 
+/// プロービングの融合の段 2 ([`lcg::Engine::probe_sweep`] の [`lcg::ProbeCap`]): 主の求解の [`probe`] の成果連動の上限と同じ値
+/// (同じつまみ・同じ既定)。(手間の重み (行の走査, 活動の更新, 境界の変更, 含意), 成果 0 の間の手間の上限, 成果の後の上限,
+/// 予算の候補の数の倍率 (`CLQPRB` なら `ENOMOTO_T_MIP_CLQPRB_BASE_MULT`), 巡の上限)
+pub(crate) fn probe_cap_values() -> ([f64; 4], f64, f64, f64, usize) {
+    let w = [
+        tunable!("ENOMOTO_T_MIP_PRESOLVE_WORK_PROBE_W_ROW", 2.5, f64),
+        tunable!("ENOMOTO_T_MIP_PRESOLVE_WORK_PROBE_W_ACT", 5.0, f64),
+        tunable!("ENOMOTO_T_MIP_PRESOLVE_WORK_PROBE_W_CHG", 68.0, f64),
+        tunable!("ENOMOTO_T_MIP_PRESOLVE_WORK_PROBE_W_IMPL", 190.0, f64),
+    ];
+    let (c0, c1) = if presolve_work() {
+        (tunable!("ENOMOTO_T_MIP_PRESOLVE_WORK_PROBE0", 1.15e9, f64), tunable!("ENOMOTO_T_MIP_PRESOLVE_WORK_PROBE", 3.0e9, f64))
+    } else {
+        (f64::INFINITY, f64::INFINITY)
+    };
+    let base_mult = if clqprb_on() { tunable!("ENOMOTO_T_MIP_CLQPRB_BASE_MULT", 2.0, f64) } else { 1.0 };
+    (w, c0, c1, base_mult, tunable!("ENOMOTO_T_MIP_PROBE_PASSES", 10usize, usize).max(1))
+}
+
 /// [`presolve_work`] のとき、元の時間の上限を何倍の安全網にするか (`ENOMOTO_T_MIP_PRESOLVE_WORK_SAFE`、既定 10 倍)。
 pub(crate) fn presolve_work_safe() -> f64 {
     tunable!("ENOMOTO_T_MIP_PRESOLVE_WORK_SAFE", 10.0, f64)
@@ -11415,6 +11435,8 @@ fn probe(prob: &mut MipProblem, verbose: bool, submip: bool) -> Option<bool> {
                 })
         });
         if let Some((edges, implied)) = same {
+            // 診断 `ENOMOTO_MIP_PRBCMP` ([`prelcg::probe_compare`]): LCG の手も同じ回で使い回す
+            prelcg::note_normal_reused();
             if verbose {
                 eprintln!(
                     "MIP: probing: skipped (PROBREP/PREMARG r: the last probing found nothing and only rows or narrower bounds changed since; {} implications and {} implied bounds kept)",

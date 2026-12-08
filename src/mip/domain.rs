@@ -199,6 +199,9 @@ pub struct Domain {
     /// (どの段でも、伝播による変更を理由で置き換え続け、決定と置き換えられない変更だけの組を 1 つ返す。MiniSat の `analyzeFinal`)。
     /// 頼った打ち切り値は、探索役の側で保守的に決める ([`super::lcg::Under::Unsat`])
     pub final_mode: bool,
+    /// 行の伝播で連続列の境界を採る最小の締め幅 (今の幅に対する割合) を、この定義域だけ [`cont_step_frac`] から置き換える
+    /// (プロービングの融合の段 2、LCG のプロービングの手の両側の伝播で `Some(0.0)`: 固定点まで締める)
+    pub cont_frac: Option<f64>,
     /// [`Self::take_low_water`] から後に変更の記録が最も短くなったときの長さ (巻き戻しで下がる)。
     low_water: usize,
     /// 根に戻ったときに適用する大域的な境界の締め付け (列, 上限か, 値)。
@@ -351,6 +354,7 @@ impl Domain {
             proof_reason_budget: u64::MAX,
             minimize: false,
             final_mode: false,
+            cont_frac: None,
             low_water: 0,
             pending_global: Vec::new(),
             root_dead: false,
@@ -1242,7 +1246,7 @@ impl Domain {
             if cur.is_finite() {
                 let range = cur - self.lo[j];
                 let gain = cur - nv;
-                if !(gain > cont_step_frac() * range.max(1e-9) || (range.is_infinite() && gain > 1e-3 * (1.0 + cur.abs()))) {
+                if !(gain > self.cont_frac.unwrap_or_else(cont_step_frac) * range.max(1e-9) || (range.is_infinite() && gain > 1e-3 * (1.0 + cur.abs()))) {
                     return;
                 }
             }
@@ -1265,7 +1269,7 @@ impl Domain {
             if cur.is_finite() {
                 let range = self.up[j] - cur;
                 let gain = nv - cur;
-                if !(gain > cont_step_frac() * range.max(1e-9) || (range.is_infinite() && gain > 1e-3 * (1.0 + cur.abs()))) {
+                if !(gain > self.cont_frac.unwrap_or_else(cont_step_frac) * range.max(1e-9) || (range.is_infinite() && gain > 1e-3 * (1.0 + cur.abs()))) {
                     return;
                 }
             }

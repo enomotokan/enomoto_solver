@@ -12753,6 +12753,28 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
   - check_default 一致。
   - fuzzthreads の 15 本 × 1T・4T で誤答 0。
 
+## 2026-12-08: 再スタートの前処理で、同点の支配の固定を動的な orbitope の列に当てない (`ENOMOTO_MIP_DOMSYM` の既定を `1` に、`0`・`off` で前の形。正しさの備え、親の依頼・利用者の承認)
+
+- 起きうること (analysis/knowstore_20261208 の 8.1。Dom-1):
+  - 再スタートで持ち越す対称性の表のうち、動的な orbitope (`ORBITOPES`) だけは子の前処理の後で確かめ直さない。
+  - 子の前処理の支配の固定のうち、費用 0 の列の双対の固定・同じ費用の DOMCOL・同一の列 (同点の支配) は、目的値を変えずに代表を選ぶ。
+    これが orbitope の行の一部の列にだけ当たると、代表の選び方が orbitope と食い違い、最適解の像を全部消しうる (理屈の上で。例は作れていない)。
+  - 費用が 0 でない双対の固定と、費用が厳密に安い DOMCOL は、どの最適解も満たすので安全。
+- 直し (src/mip/knowscope.rs の `domsym_filter`、mod.rs・presolve.rs の呼び出し):
+  - 外側の再スタートの子の前処理で、費用 0 の列の双対の固定と DOMCOL (同一の列を含む。相手の列が分からないので全部を同点とみなす、安全側) のうち、
+    動的な orbitope の列に当たるものを捨てる (README 3.8.3 の決まり)。支配の固定を捨てるのは常に安全。orbitope の列が無い問題では何もしない。
+  - 新しい値は足していない。診断 `ENOMOTO_MIP_KNOWSCOPE=1` の `dom_restart` に捨てた本数を足した。試し `ENOMOTO_MIP_KNOWTEST=d` (支配の固定を全部同点とみなす)。
+- 根拠:
+  - 再スタートを早めた対称な fuzz (`fuzz_symrestart`、1T・4T 300 問) と mip_fuzz_symmetric 1T・4T で誤答 0。捨てた本数 0 (自然な問題では同点が当たらない)。
+    試し `d` (1T 300 問) で 1001 本捨てて誤答 0。
+  - P58 (60 秒、種 1、def / `DOMSYM=0`): 備えが当たったのは 3 問・5 回 (neos-911970 1T 58・4T 270、nu25-pr12 1T 4・4T 126、physiciansched6-2 4T 32)。どれも答えは同じ。
+    状態の食い違いは備えの当たっていない問題だけ (60 秒の境目の揺れ)。両方最適の幾何平均比 def / off は 1T 1.000、4T 1.007 (中立)。
+    mc11 4T の dsoff (前の形) で 1 回 `NotSolved` が出たが、3 回ずつの回し直しでは再現しない (備えの道ではない)。
+- 確かめ:
+  - cargo test 475 通過。
+  - check_default 一致。
+  - fuzzthreads の 15 本 × 1T・4T で誤答 0。
+
 ## 2026-12-08: HNF の合同式を、根の境界だけでなく伝播と分枝の丸めにも使う (`ENOMOTO_MIP_HNFPRE` の既定を `bounds` → `full` に、`=bounds` で前の既定、`=0`・`off` で切。親の依頼・利用者の判断)
 
 - 変えたこと: src/mip/hnf.rs の `mode_env()` の既定を `full` にした。`full` は `hnf_register_final` で登録した合同式の表で、Domain の伝播と分枝の境界を丸める。コメントも直した (mod.rs・domain.rs・solver.rs)。
