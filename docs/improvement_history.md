@@ -12761,3 +12761,17 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
   - fuzzthreads の 15 本 × 1T・4T、fuzz_hnf.py 4000 問、PRELCG=A の mip_fuzz_vs_highs 300 × 1T・4T で、すべて誤答 0。
 - P58 (60 秒、種 1・2): 幾何平均比 full / bounds は 1T 0.992、4T 0.991 (中立)。解けた数は同じ、食い違い 0。
   - 合同式の出る flugpl (1T の節点 55 → 1) と neos-3083819-nubu (比 1T 0.88・4T 0.83) は同じ最適値。
+
+## 2026-12-08: 重い段で求解の期限を見る・手間の数え漏れを埋める・前処理のかけ直しで成果 0 の段を飛ばす (`ENOMOTO_MIP_DLSTRICT` の既定 `epwfsz` → `epwfszjl`、`ENOMOTO_MIP_TICKFILL` の既定 `csd` (新、`0`・`off` で前の形)、`ENOMOTO_MIP_PREMARG` の既定 `rdgcvs` → `rdgcvsp`。親の依頼 (analysis/unify_20261208 の案 2・4)・利用者の承認)
+
+- 起きていたこと (analysis/ticksdl_20261208):
+  - 4T で上限を数秒越えていた。kasavu +8.4 秒 (FJ のスレッドの Local-MIP の研磨の LP が、期限の後に 1 回数秒の用意を繰り返す)、buildingenergy +4.3 秒 (LCG のスレッドの葉の LP)。
+  - 手間で上限を数える段が、Local-MIP の連鎖の手・列の走査を数えず、上限より何倍も回っていた (app1-1 4T の FP stage 3 LS が上限 5.7 秒に 32.6 秒)。
+  - FJ のスレッドの前処理のかけ直し (FJ_P3) が、主で成果 0 だったプロービング・支配の固定を回し直していた (eilA101-2 12.5 秒など)。
+- 直し:
+  - DLSTRICT の `j`・`l`: FJ のスレッドと LCG のスレッドを、求解の期限をスレッドの期限にして回す。`ContLp::polish` は期限を過ぎたら LP を作らない。
+  - TICKFILL `c`・`s`・`d`: Local-MIP の連鎖の手、列の走査の非零、診断だけの分離器の手間を数える (既存の試作の数えをそろえたもの、新しい閾値なし)。`f` は check_default が変わるので既定に入れない。
+  - PREMARG の `p`: 外側の最初の求解で尺度が恒等のとき、主の前処理の成果 0 の記録を FJ のスレッドに写す (飛ばす条件は `r`・`d` と同じ)。
+- 根拠: 24 問 × 1T・4T の超過の最大は 1T 1.6 → 0.8 秒、4T 8.4 → 2.9 秒。FJ_P3 は eilA101-2 12.5 → 0.4 秒。
+  P58 (60 秒、種 1): 4T は解けた数同じ・ずらし幾何平均 4.43 → 4.26・gap 良 8 / 悪 0。1T は揺れの範囲 (中立)。
+- 確かめ: cargo test 475 通過。check_default 一致。fuzzthreads の 15 本 × 1T・4T で誤答 0。

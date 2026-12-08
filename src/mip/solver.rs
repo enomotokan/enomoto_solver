@@ -15341,7 +15341,18 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 // `j`: 最初に許す手間は下限の分 (根の LP の手間は、`r` で別スレッドで解いても主のスレッドに数える)
                 let gate = tk_j.then(|| crate::ticks::Gate::new(tunable!("ENOMOTO_T_MIP_FJDET_MIN", 2e6, f64)));
                 let gate2 = gate.clone();
-                let h = std::thread::spawn(move || {
+                // `ENOMOTO_MIP_DLSTRICT` の `j` ([`super::dlstrict`]、analysis/ticksdl_20261208): FJ のスレッドに求解の期限をスレッドの期限として渡す
+                // ([`crate::cancel::with_deadline`])。Local-MIP の研磨の LP (`ContLp`) は Local-MIP の上限 (`t_end`) しか見ず、止めの合図も見ないので、
+                // neos-5114902-kasavu の 4T では期限の後に 70 万列の LP を 8〜14 秒解き続け、主の join を待たせていた。期限の前の動きは変えない
+                // (LP の用意だけで 1 回数秒かかるので、`ContLp::polish` もこのスレッドの期限を過ぎたら LP を作らない)
+                let dl_j = if super::dlstrict('j') { fj_deadline } else { None };
+                // `ENOMOTO_MIP_PREMARG` の `p` ([`super::premarg_handoff`]): 主の前処理の成果 0 の記録を FJ のスレッドに写し、FJ_P3 の前処理で
+                // 主が成果 0 だったプロービング・支配の固定を回し直さない
+                let pm_h = if fj_p3 { super::premarg_handoff() } else { None };
+                let h = std::thread::spawn(move || crate::cancel::with_deadline(dl_j, move || {
+                    if let Some(h) = pm_h {
+                        super::premarg_install(h);
+                    }
                     crate::ticks::set_vclock(gate2.is_some());
                     let _gate = gate2.map(crate::ticks::install_gate);
                     super::heuristics::FJ_NOSOL_CAP.with(|c| c.set(nosol_cap.max(0.0)));
@@ -15421,7 +15432,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     }
                     let fb = |q2: &super::problem::MipProblem, lo: &[f64], up: &[f64]| fb_run(q2, lo, up, &|x| x);
                     super::heuristics::fj_search_fb(&pc, &lo, &up, effort, cap, seed, Some(&stop2), if fjl { Some(&fb) } else { None })
-                });
+                }));
                 self.fj_thread = Some((h, stop));
                 if let Some((g, _, _)) = self.fj_gate.take() {
                     g.stop();
