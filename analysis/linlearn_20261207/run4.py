@@ -20,6 +20,7 @@ if "--" in args:
 threads = int(args[0]); seeds = [int(s) for s in args[1:]] or [1, 2]
 OUT = D / "res4.jsonl"
 done = {(r["prob"], r["arm"], r["threads"], r["seed"]) for r in map(json.loads, OUT.read_text().splitlines())} if OUT.exists() else set()
+CPU = next((l.split(":", 1)[1].strip() for l in open("/proc/cpuinfo") if l.startswith("model name")), "?")
 commit = subprocess.run(["git", "rev-parse", "--short=9", "HEAD"], cwd=WT, capture_output=True, text=True).stdout.strip()
 KEYS = ["tried", "obj", "learned", "fallback", "start", "conflicts", "tightened", "used_rows", "removed", "dup", "live", "checks", "idle", "skip"]
 for prob in PROBS:
@@ -49,5 +50,5 @@ for prob in PROBS:
                     for k, v in zip(t[0::2], t[1::2]): l2[k] = l2.get(k, 0) + int(v)
             if l2: ll["s2"] = l2
             with open(OUT, "a") as f:
-                f.write(json.dumps({"prob": prob, "arm": arm, "threads": threads, "seed": seed, "env": ARMS[arm], "result": res, "linlearn": ll, "commit": commit}) + "\n")
+                f.write(json.dumps({"prob": prob, "arm": arm, "threads": threads, "seed": seed, "env": ARMS[arm], "result": res, "linlearn": ll, "commit": commit, "cpu": CPU}) + "\n")
             q = res; print(prob, arm, threads, seed, q.get("status"), q.get("time"), q.get("nodes"), ll["conflicts"], ll["used_rows"], flush=True)
