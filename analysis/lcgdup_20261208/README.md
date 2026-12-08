@@ -197,9 +197,10 @@ lcggain の文字 `g` (同じ物差しの成果) では、LCG の節の成果が
 
 ### 8.2 確かめ
 
-- cargo test 475 通過・失敗 0 (db48e8c85 の src、形 4 を含む)。
-- check_default 6 問とも一致 (LCGCONT は既定で切なので、既定の道筋は変わらない)。
-- 本当の fuzz (`fuzz_c4.sh`、LCGCONT=4、1T・4T、`fuzz_c4.out`): (回している途中。結果は後で書く)
+- cargo test: db48e8c85 の src (形 4 を含む) で 475 通過・失敗 0。他の変更を合流した後の 1dd486808 で 477 通過・失敗 0。
+- check_default 6 問とも一致 (db48e8c85 と 1dd486808 の両方。LCGCONT は既定で切なので、既定の道筋は変わらない)。
+- 本当の fuzz (`fuzz_c4.sh`、LCGCONT=4、1T・4T、`fuzz_c4.out`、ビルド db48e8c85): 15 本とも 1T・4T で誤答 0
+  (fuzz_slack・fuzz_slack2 は mismatches 0)。THREADS-SEEN で 1T・4T が渡ったことを確かめた。
 
 ## 9. まとめと案 (更新)
 
