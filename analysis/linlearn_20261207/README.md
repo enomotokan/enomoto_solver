@@ -298,7 +298,7 @@ A_cn sgm10 14.61 n 18 unsolved 2
   値 1cde (d の道筋を含む) と PRELCG=A、`fuzz.sh` の 10 本: 誤答 0、既知の解を切る行 0 (`fuzz3_t1_1cde.out`・`fuzz3_t4_1cde.out`)。
   - 4T の fuzz_check で LINLEARN_CHECK 3733 本を確かめ、切る行 0。段 3 の数え (4T の和): div 107600、sat 76020、cdiv 20298。
   - 1T の fuzz_check では LCG の線形の学びが動かない (確かめた行 0)。1T で動いたのは対称性の fuzz (学んだ行 8792・14046)。
-- cargo test・check_default: push の前に回す (下の報告の通り)。
+- cargo test 474 通過、check_default 一致 (既定の道筋は基準と同じ)。
 
 ## 11. 計測 (段 2 と同じ 9 問、1T・4T、種 1・2、上限 300 秒、腕 def_d={LINLEARN:1cd}・A_d={PRELCG:A, LINLEARN:1cd}・A_de={PRELCG:A, LINLEARN:1cde}、集計 `sum3.py` → `sum3.out`)
 
