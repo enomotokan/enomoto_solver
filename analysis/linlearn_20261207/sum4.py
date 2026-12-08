@@ -52,7 +52,7 @@ def main():
                 st = "".join("" if r["result"]["status"] == "optimal" else "*" for r in rs)
                 tot[a] += [r["result"]["time"] for r in rs]
                 line += f"{t:10.1f}{n:11.0f}{pf:8.1f}{st:1s}"
-            print(line)
+            print(line.rstrip())
         print("sgm10 (秒): " + "  ".join(f"{a} {sgm(tot[a]):.2f}" for a in ARMS) + f"  ({len(full)} 問)")
         print("段 4 の数え (種の和): replaced card_decl card_chk card_did card_prod | added used_rows conflicts tightened | us_lin (秒)")
         for pr in full:
@@ -74,7 +74,8 @@ def main():
             if r["threads"] == th:
                 cpus[r.get("cpu", "(記録なし: 再起動の前の機械)")] += 1
         print("機械: " + ", ".join(f"{k} {v} 本" for k, v in cpus.items()))
-        print()
+        if th != max(r["threads"] for r in rows):
+            print()
 
 
 if __name__ == "__main__":
