@@ -12732,3 +12732,46 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
   - check_default 一致。
   - fuzz 9 本 × 1T・4T で誤答 0・不一致 0。
   - P58 (60 秒、種 1) の 1T・4T: 状態・目的値はすべて同じ。幾何平均比 def / off は 1T 1.012、4T 0.991 で揺れの範囲 (中立)。
+
+## 2026-12-08: 打ち切り値つきの知識に印を付け、緩い上限の読み手に渡さない (`ENOMOTO_MIP_KNOWGUARD` の既定を `1` に、`0`・`off` で前の形。正しさ、親の依頼・利用者の承認)
+
+- 起きていたこと (analysis/knowstore_20261208 の 2.3・7):
+  - LCG の専用スレッドは、自分の解で締めた上限で節と「閉じた」印を作り、木へ渡す。
+    木がその解を受け取らない (または受け取る前) と、木の持たない上限で刈ることになる。
+  - 木が LCG の解を受け取らない試し (`ENOMOTO_MIP_KNOWTEST=r`) の 4T の fuzz で誤答 85/1000・41/500・33/500。
+- 直し (src/mip/knowscope.rs (新)・solver.rs・separation.rs・lcgthread.rs):
+  - 学んだ節・行・辺・カットに、書いた時点の刈りの上限 `u` を印として付ける (無限なら Global)。読み手は自分の上限 `l` が `u` 以下のときだけ使う。
+  - LCG → 木の節の束と「閉じた」印、再スタートで持ち越すカット・溜めのカット・`learned2` の辺 (LEARN2 `r`/`e`・SCCEQ `r`) を確かめる。
+    基準は `RESTART_LITS` と同じ (自分の暫定解と利用者の打ち切り値で決まる上限)。サブ MIP の再スタートでは `RESTART_CUTS` を取り込まない。
+  - 新しい値は足していない。診断 `ENOMOTO_MIP_KNOWSCOPE=1` (既定は切) で、溜め場所ごと・印ごとの本数と緩い読みの数を出す。
+- 根拠:
+  - 上の fuzz は確かめで 0。再スタートの型 (暫定解を渡さず、子に引き継ぐ上限だけを渡す) は前後とも 0。
+  - P58 (60 秒、種 1): 1T で落とした知識は 0。4T で LCG の束 32 を 9 問で落とした。状態・最適値の食い違いは無い。
+    幾何平均比 def / off は 1T 1.017、4T 1.047 (落とした 9 問だけでは 0.996)。揺れの範囲 (中立)。
+- 確かめ:
+  - cargo test 475 通過。
+  - check_default 一致。
+  - fuzzthreads の 15 本 × 1T・4T で誤答 0。
+
+## 2026-12-08: HNF の合同式を、根の境界だけでなく伝播と分枝の丸めにも使う (`ENOMOTO_MIP_HNFPRE` の既定を `bounds` → `full` に、`=bounds` で前の既定、`=0`・`off` で切。親の依頼・利用者の判断)
+
+- 変えたこと: src/mip/hnf.rs の `mode_env()` の既定を `full` にした。`full` は `hnf_register_final` で登録した合同式の表で、Domain の伝播と分枝の境界を丸める。コメントも直した (mod.rs・domain.rs・solver.rs)。
+- 確かめ (analysis/hnffull_20261208):
+  - cargo test 475 通過。check_default は 6 問とも一致 (bounds と同じ)。
+  - fuzzthreads の 15 本 × 1T・4T、fuzz_hnf.py 4000 問、PRELCG=A の mip_fuzz_vs_highs 300 × 1T・4T で、すべて誤答 0。
+- P58 (60 秒、種 1・2): 幾何平均比 full / bounds は 1T 0.992、4T 0.991 (中立)。解けた数は同じ、食い違い 0。
+  - 合同式の出る flugpl (1T の節点 55 → 1) と neos-3083819-nubu (比 1T 0.88・4T 0.83) は同じ最適値。
+
+## 2026-12-08: 重い段で求解の期限を見る・手間の数え漏れを埋める・前処理のかけ直しで成果 0 の段を飛ばす (`ENOMOTO_MIP_DLSTRICT` の既定 `epwfsz` → `epwfszjl`、`ENOMOTO_MIP_TICKFILL` の既定 `csd` (新、`0`・`off` で前の形)、`ENOMOTO_MIP_PREMARG` の既定 `rdgcvs` → `rdgcvsp`。親の依頼 (analysis/unify_20261208 の案 2・4)・利用者の承認)
+
+- 起きていたこと (analysis/ticksdl_20261208):
+  - 4T で上限を数秒越えていた。kasavu +8.4 秒 (FJ のスレッドの Local-MIP の研磨の LP が、期限の後に 1 回数秒の用意を繰り返す)、buildingenergy +4.3 秒 (LCG のスレッドの葉の LP)。
+  - 手間で上限を数える段が、Local-MIP の連鎖の手・列の走査を数えず、上限より何倍も回っていた (app1-1 4T の FP stage 3 LS が上限 5.7 秒に 32.6 秒)。
+  - FJ のスレッドの前処理のかけ直し (FJ_P3) が、主で成果 0 だったプロービング・支配の固定を回し直していた (eilA101-2 12.5 秒など)。
+- 直し:
+  - DLSTRICT の `j`・`l`: FJ のスレッドと LCG のスレッドを、求解の期限をスレッドの期限にして回す。`ContLp::polish` は期限を過ぎたら LP を作らない。
+  - TICKFILL `c`・`s`・`d`: Local-MIP の連鎖の手、列の走査の非零、診断だけの分離器の手間を数える (既存の試作の数えをそろえたもの、新しい閾値なし)。`f` は check_default が変わるので既定に入れない。
+  - PREMARG の `p`: 外側の最初の求解で尺度が恒等のとき、主の前処理の成果 0 の記録を FJ のスレッドに写す (飛ばす条件は `r`・`d` と同じ)。
+- 根拠: 24 問 × 1T・4T の超過の最大は 1T 1.6 → 0.8 秒、4T 8.4 → 2.9 秒。FJ_P3 は eilA101-2 12.5 → 0.4 秒。
+  P58 (60 秒、種 1): 4T は解けた数同じ・ずらし幾何平均 4.43 → 4.26・gap 良 8 / 悪 0。1T は揺れの範囲 (中立)。
+- 確かめ: cargo test 475 通過。check_default 一致。fuzzthreads の 15 本 × 1T・4T で誤答 0。

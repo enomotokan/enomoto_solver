@@ -2323,6 +2323,11 @@ pub struct SstLevel {
 }
 
 impl SstLevel {
+    /// 段の生成元が動かす列と leader (重なりあり)
+    pub(crate) fn moved_cols(&self) -> impl Iterator<Item = usize> + '_ {
+        std::iter::once(self.leader).chain(self.gens.iter().flat_map(|g| g.iter().flat_map(|&(a, b)| [a as usize, b as usize])))
+    }
+
     fn new(leader: usize, gens: &[Vec<usize>]) -> Self {
         let gens = gens.iter().map(|g| (0..g.len()).filter(|&j| g[j] != j).map(|j| (j as u32, g[j] as u32)).collect()).collect();
         SstLevel { leader, gens }

@@ -2495,8 +2495,8 @@ pub(crate) fn sym_orig_cut_on() -> bool {
 }
 
 /// 試作 `ENOMOTO_MIP_HNFBR` (改良 11-08、既定では使わない): HNFPRE の合同式の表 (`dom.cong`) のある列の分枝を、置き換えずに
-/// y = (x - r)/m の刻みで扱う (候補 [`Solver::fractional`]、強分岐の子の境界、擬似費用の距離と分数部分)。表は `ENOMOTO_MIP_HNFPRE=1` と
-/// 同じに作る ([`super::hnf::mode`])
+/// y = (x - r)/m の刻みで扱う (候補 [`Solver::fractional`]、強分岐の子の境界、擬似費用の距離と分数部分)。表は `ENOMOTO_MIP_HNFPRE` の既定
+/// (`full`) と同じに作る ([`super::hnf::mode`])
 pub(crate) fn hnfbr_on() -> bool {
     !matches!(env_str!("ENOMOTO_MIP_HNFBR"), None | Some("") | Some("0"))
 }
@@ -15366,7 +15366,18 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 // `j`: 最初に許す手間は下限の分 (根の LP の手間は、`r` で別スレッドで解いても主のスレッドに数える)
                 let gate = tk_j.then(|| crate::ticks::Gate::new(tunable!("ENOMOTO_T_MIP_FJDET_MIN", 2e6, f64)));
                 let gate2 = gate.clone();
-                let h = std::thread::spawn(move || {
+                // `ENOMOTO_MIP_DLSTRICT` の `j` ([`super::dlstrict`]、analysis/ticksdl_20261208): FJ のスレッドに求解の期限をスレッドの期限として渡す
+                // ([`crate::cancel::with_deadline`])。Local-MIP の研磨の LP (`ContLp`) は Local-MIP の上限 (`t_end`) しか見ず、止めの合図も見ないので、
+                // neos-5114902-kasavu の 4T では期限の後に 70 万列の LP を 8〜14 秒解き続け、主の join を待たせていた。期限の前の動きは変えない
+                // (LP の用意だけで 1 回数秒かかるので、`ContLp::polish` もこのスレッドの期限を過ぎたら LP を作らない)
+                let dl_j = if super::dlstrict('j') { fj_deadline } else { None };
+                // `ENOMOTO_MIP_PREMARG` の `p` ([`super::premarg_handoff`]): 主の前処理の成果 0 の記録を FJ のスレッドに写し、FJ_P3 の前処理で
+                // 主が成果 0 だったプロービング・支配の固定を回し直さない
+                let pm_h = if fj_p3 { super::premarg_handoff() } else { None };
+                let h = std::thread::spawn(move || crate::cancel::with_deadline(dl_j, move || {
+                    if let Some(h) = pm_h {
+                        super::premarg_install(h);
+                    }
                     crate::ticks::set_vclock(gate2.is_some());
                     let _gate = gate2.map(crate::ticks::install_gate);
                     super::heuristics::FJ_NOSOL_CAP.with(|c| c.set(nosol_cap.max(0.0)));
@@ -15446,7 +15457,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     }
                     let fb = |q2: &super::problem::MipProblem, lo: &[f64], up: &[f64]| fb_run(q2, lo, up, &|x| x);
                     super::heuristics::fj_search_fb(&pc, &lo, &up, effort, cap, seed, Some(&stop2), if fjl { Some(&fb) } else { None })
-                });
+                }));
                 self.fj_thread = Some((h, stop));
                 if let Some((g, _, _)) = self.fj_gate.take() {
                     g.stop();
@@ -21755,7 +21766,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let est_gain: f64 = frac.iter().map(|&(j, v)| self.pc.estimate_gain(j, self.bfr(j, v))).sum();
             let estimate = node_obj + est_gain;
             let f = self.bfr(col, value);
-            // 試作 `ENOMOTO_MIP_HNFPRE`: 合同式があれば子の上下限を合同式に合う値まで詰める
+            // `ENOMOTO_MIP_HNFPRE` (既定 `full`): 合同式があれば子の上下限を合同式に合う値まで詰める
             let (vdn, vup) = match &self.dom.cong {
                 Some(t) => (t.round_down(col, value.floor()), t.round_up(col, value.ceil())),
                 None => (value.floor(), value.ceil()),
@@ -24732,6 +24743,20 @@ impl<'a, L: MipLp> Solver<'a, L> {
             if self.params.verbose && closed {
                 eprintln!("MIP: LCGTHREAD: closed at {at} ({:.2}s)", self.start.elapsed().as_secs_f64());
             }
+            // 診断 `ENOMOTO_MIP_LCGT_STAGE=1`: 根の呼び口ごとに、それまでの LCG のスレッドの秒・空きのコアを待って休んだ秒 (`i`)・衝突の数を出す
+            // (段の間の差が、その段で LCG が回った秒)
+            if self.params.verbose && env_str!("ENOMOTO_MIP_LCGT_STAGE").is_some_and(|v| v == "1") {
+                if let Some(h) = self.lcgt.as_ref() {
+                    eprintln!(
+                        "MIP: LCGT STAGE {at}: wall {:.3}s, lcg {:.3}s, root wait {:.3}s ({} waits), conflicts {}",
+                        self.start.elapsed().as_secs_f64(),
+                        h.sh.stat(0) as f64 * 1e-6,
+                        h.sh.stat(15) as f64 * 1e-6,
+                        h.sh.stat(16),
+                        h.sh.stat(1)
+                    );
+                }
+            }
             return closed;
         }
         if !super::hybrid::rootlcg() || !super::hybrid::lcgbank('*') || !self.hy_metrics_on() || proof_only() || self.dom.root_dead || self.dom.infeasible || self.time_up() {
@@ -24923,7 +24948,6 @@ impl<'a, L: MipLp> Solver<'a, L> {
         row
     }
 
-    /// `ENOMOTO_MIP_LCGTHREAD` の `z`・`o`: 木と同じ打ち切り値の式 ([`prune_limit_of`] の暫定解の値以外の引数)
     /// 段 0b ([`super::knowscope`]): 再スタートで持ち越すカット `coefs x <= rhs` の印。カットプールにあればその印、なければ (LP にだけある行)
     /// 安全側で今の刈りの上限。`map` はカットプールの指紋 → 印 (要るときに作る)
     fn know_cut_u(&self, map: &mut Option<std::collections::HashMap<u64, f64>>, coefs: &[(usize, f64)], rhs: f64) -> f64 {
@@ -24941,6 +24965,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         m.get(&super::separation::cut_fingerprint(&c, rhs)).copied().unwrap_or_else(|| self.prune_limit())
     }
 
+    /// `ENOMOTO_MIP_LCGTHREAD` の `z`・`o`: 木と同じ打ち切り値の式 ([`prune_limit_of`] の暫定解の値以外の引数)
     fn lcgt_rule(&self) -> super::lcgthread::Rule {
         super::lcgthread::Rule { obj_step: self.obj_step, lat: self.obj_lat, off: self.p.offset, rel_gap: self.params.rel_gap, abs_gap: self.params.abs_gap, cutoff: self.params.cutoff }
     }
@@ -34014,6 +34039,23 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         // 印を調べるのは、確かめか数えを使い、かつ落としうる (基準より締まった印がありうる) ときだけ
         let know_chk = (knowscope::guard_on() || knowscope::on()) && !self.params.submip && (self.prune_limit() < know_ref || self.pool_u.iter().any(|&u| u < know_ref));
+        // 診断 `ENOMOTO_MIP_KNOWSCOPE=v`: 基準より締まった印のカットが溜めにあるとき、上限の元 (暫定解・共有の最良値・`orig_best`・打ち切り値) を出す
+        if know_chk && knowscope::verbose() {
+            let below: Vec<f64> = self.pool_u.iter().copied().filter(|&u| u < know_ref).collect();
+            eprintln!(
+                "KNOWSCOPE_V: restart {} know_ref {know_ref:.17e} prune_limit {:.17e} incumbent {:?} shared {:?} orig_best {:?} cutoff {:.17e} pool {} below {} min {:.17e} max {:.17e}",
+                self.params.restarts,
+                self.prune_limit(),
+                self.incumbent.as_ref().map(|(z, _)| *z),
+                self.shared.as_ref().map(|s| s.best()),
+                self.orig_best.as_ref().map(|(z, _)| *z),
+                self.params.cutoff,
+                self.pool_u.len(),
+                below.len(),
+                below.iter().copied().fold(f64::INFINITY, f64::min),
+                below.iter().copied().fold(f64::NEG_INFINITY, f64::max)
+            );
+        }
         let mut know_map: Option<std::collections::HashMap<u64, f64>> = None;
         let mut carry: Vec<(Vec<(usize, f64)>, f64)> = Vec::new();
         let act = self.lp.row_activities();
