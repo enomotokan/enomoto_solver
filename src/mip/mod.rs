@@ -18,6 +18,7 @@ pub(crate) mod premarg;
 pub(crate) mod prelcg;
 // 試作 `ENOMOTO_MIP_SCCEQ` (強連結成分による同値の代入、analysis/scceq_20261207)
 pub(crate) mod scceq;
+pub(crate) mod rcrow;
 /// `ENOMOTO_MIP_FOLD` (既定): 色の細分化で MIP を畳む。
 pub(crate) mod fold;
 /// 完全単模の判定 (fold と implint_tu で共通)。

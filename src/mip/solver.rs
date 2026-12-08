@@ -859,6 +859,24 @@ impl<L: MipLp> super::lcg::Host for CoreHost<'_, '_, L> {
     }
 }
 
+/// 試作 `ENOMOTO_MIP_RCROW`: 専用のスレッドのない求解 (1 スレッド) で、0 番のスレッドが取り分の LCG に渡す行と数え
+#[derive(Default)]
+struct Rc1 {
+    /// 行を作った問題の印 (問題の番地と列の数)。渡すときに今の問題と違う行は捨てる (コンポーネントの子の求解・再スタートの問題と混ぜない)
+    rows: Vec<((usize, usize), super::rcrow::RcRow)>,
+    made_us: u64,
+    made: u64,
+    /// 取り分の LCG の外の行が使われた数 (矛盾と締め) と、LCG の矛盾の数 (渡すときに読む)
+    uses: u64,
+    conf: u64,
+}
+
+thread_local! {
+    static RC1: std::cell::RefCell<Rc1> = std::cell::RefCell::new(Rc1::default());
+    /// 試作 `ENOMOTO_MIP_RCROW`: LCG の専用のスレッドを起こす前に、根の LP (カットの前) から作った被約費用の行 ([`Solver::rcrow_offer`])
+    static RC_PEND: std::cell::RefCell<Option<((usize, usize), super::rcrow::RcRow)>> = const { std::cell::RefCell::new(None) };
+}
+
 /// 試作 `ENOMOTO_MIP_LCG1` の `r`: 局所の被約費用固定の根拠の行 `Σ d_j x_j <= rhs` ([`Solver::rc_expl_row`])
 struct RcExplRow {
     /// 係数 (列の数だけ)
@@ -7749,6 +7767,11 @@ pub(super) static DEPDROP_AUX: std::sync::Mutex<Option<std::sync::Arc<Vec<(Vec<(
 fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::sync::Arc<TreeSnapshot>>, pool: Option<std::sync::Arc<WorkPool>>) -> MipResult {
     let start = Instant::now();
     let deadline = if params.time_limit.is_finite() { Some(start + Duration::from_secs_f64(params.time_limit.max(0.0))) } else { None };
+    // 試作 `ENOMOTO_MIP_RCROW`: 前の求解の行と数えを捨てる (行には問題の印もあり、違う問題の行は渡さない)
+    if super::rcrow::on() && !params.submip && snap.is_none() && pool.is_none() {
+        RC1.with(|c| *c.borrow_mut() = Rc1::default());
+        RC_PEND.with(|c| *c.borrow_mut() = None);
+    }
     // 試作 `ENOMOTO_MIP_NODEPRE` ([`nodepre_mode`]): 前処理の記録が残るこのスレッドで、木のノードの前処理のかけ直しの基準を置く
     if nodepre_mode().is_some() && !params.submip && snap.is_none() {
         nodepre_set_base(p);
@@ -11520,6 +11543,25 @@ impl<'a, L: MipLp> Solver<'a, L> {
     fn lcgshare_feed(&mut self, eng: &mut super::lcg::Engine) {
         use super::hybrid::lcgshare;
         let p = self.p;
+        // 試作 `ENOMOTO_MIP_RCROW` (1 スレッド): 溜めた被約費用の行を渡し、外の行の右辺を今の打ち切り値で締め直す
+        if super::rcrow::on() && !self.params.submip && self.pool.is_none() {
+            let u = self.prune_limit() - p.offset;
+            let tag = self.rc_tag();
+            let rows: Vec<super::rcrow::RcRow> = RC1.with(|c| std::mem::take(&mut c.borrow_mut().rows)).into_iter().filter(|(t, _)| *t == tag).map(|(_, r)| r).collect();
+            if u.is_finite() {
+                if !rows.is_empty() {
+                    eng.add_lin_rows(p, rows, u);
+                }
+                eng.lin_retarget(p, u);
+            }
+            let e = eng.lin_ext_stats();
+            let conf = eng.total_conflicts();
+            RC1.with(|c| {
+                let mut g = c.borrow_mut();
+                g.uses = e[2] + e[3];
+                g.conf = conf;
+            });
+        }
         if lcgshare('b') {
             let sig = self.global_sig();
             if self.lcgs_sig != Some(sig) {
@@ -16000,6 +16042,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
             LpStatus::Optimal => {
                 self.cur_lb = self.lp.objective() + self.p.offset;
                 self.root_lb = self.cur_lb;
+                // 試作 `ENOMOTO_MIP_RCROW`: 根の LP (カットの前) の被約費用の行
+                self.rcrow_offer();
                 if !self.params.submip && rootrestart2('e') {
                     RR2_LP0.with(|c| c.set(self.cur_lb));
                 }
@@ -16378,6 +16422,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 }
                 root_obj = self.lp.objective() + self.p.offset;
                 self.root_lb = root_obj;
+                // 試作 `ENOMOTO_MIP_RCROW`: 根の LP (カットの後) の被約費用の行
+                self.rcrow_offer();
                 if self.snap.is_none() {
                     self.fj_poor_lb = root_obj;
                 }
@@ -24727,6 +24773,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
         };
         self.lcgt_z = self.incumbent.as_ref().map(|(z, _)| *z);
         h.sh.set_rule(self.lcgt_rule());
+        // 試作 `ENOMOTO_MIP_RCROW`: 起こす前に控えた根の LP (カットの前) の行を渡す
+        if let Some((tag, r)) = RC_PEND.with(|c| c.borrow_mut().take()) {
+            if tag == self.rc_tag() {
+                h.sh.rc_push(Some(r), 0);
+            }
+        }
         if let Some(s) = &self.shared {
             *s.lcgt.lock().unwrap() = Some(h.sh.clone());
         }
@@ -24735,6 +24787,106 @@ impl<'a, L: MipLp> Solver<'a, L> {
             eprintln!("MIP: LCGTHREAD: started the LCG thread ({:.2}s)", self.start.elapsed().as_secs_f64());
         }
         false
+    }
+
+    /// 試作 `ENOMOTO_MIP_RCROW` ([`super::rcrow`]): 今の LP の双対から被約費用の行を作り、LCG の専用のスレッドの受け渡し箱に入れる
+    /// (どのスレッドからでも。取り分は [`super::lcgthread::Shared::rc_allow`])。LCG のスレッドがまだなければ、0 番のスレッドは 1 本だけ
+    /// 控えて ([`RC_PEND`])、起こしたときに渡す
+    pub(super) fn rcrow_offer(&mut self) {
+        if !super::rcrow::on() || self.params.submip || self.snap.is_some() {
+            return;
+        }
+        let sh = match self.lcgt.as_ref() {
+            Some(h) => Some(h.sh.clone()),
+            None => self.shared.as_ref().and_then(|s| s.lcgt.lock().unwrap().clone()),
+        };
+        let Some(sh) = sh else {
+            if self.pool_tid == 0 && self.pool.is_none() {
+                if super::lcgthread::on() && self.params.threads > 1 {
+                    if let Some(r) = self.rc_row_build() {
+                        let tag = self.rc_tag();
+                        RC_PEND.with(|c| *c.borrow_mut() = Some((tag, r)));
+                    }
+                } else {
+                    // LCG の専用のスレッドがない (1 スレッド): 0 番のスレッドの取り分の LCG ([`Self::lcgshare_feed`]) に渡す分を溜める。
+                    // 取り分は専用のスレッドと同じ式 (作る秒 ≤ (使われた数 + 1) / (それ + 矛盾 + 1) × 求解の秒)
+                    let el = self.start.elapsed().as_secs_f64();
+                    let ok = RC1.with(|c| {
+                        let g = c.borrow();
+                        (g.made_us as f64 * 1e-6) <= (g.uses as f64 + 1.0) / (g.uses as f64 + g.conf as f64 + 1.0) * el
+                    });
+                    if ok {
+                        let t = Instant::now();
+                        let r = self.rc_row_build();
+                        let tag = self.rc_tag();
+                        RC1.with(|c| {
+                            let mut g = c.borrow_mut();
+                            g.made_us += t.elapsed().as_micros() as u64;
+                            if let Some(r) = r {
+                                g.made += 1;
+                                g.rows.push((tag, r));
+                            }
+                        });
+                    }
+                }
+            }
+            return;
+        };
+        if !sh.rc_allow(self.start.elapsed().as_secs_f64()) {
+            return;
+        }
+        let t = Instant::now();
+        let row = self.rc_row_build();
+        sh.rc_push(row, t.elapsed().as_micros() as u64);
+    }
+
+    /// 試作 `ENOMOTO_MIP_RCROW`: 行を作った問題の印 (問題の番地と列の数)
+    fn rc_tag(&self) -> (usize, usize) {
+        (self.p as *const MipProblem as usize, self.p.n)
+    }
+
+    /// 試作 `ENOMOTO_MIP_RCROW`: 今の LP の双対 y から被約費用 d = c − Aᵀy と Σ yᵢ bᵢ を作り ([`Self::core_rc_obj`] と同じ形。側が無限の行の
+    /// 双対は 0 とする)、安全に丸めた行にする ([`super::rcrow::build`])。LP の行が局所の行を含むとき・LP に問題の外の列があるときは作らない
+    fn rc_row_build(&self) -> Option<super::rcrow::RcRow> {
+        if self.local_rows_in_lp() {
+            return None;
+        }
+        let p = self.p;
+        let y = self.lp.row_duals();
+        let mut d = p.cost.clone();
+        let mut konst = 0.0f64;
+        let mut err = 0.0f64;
+        for (i, &yi) in y.iter().enumerate().take(self.lp.num_rows()) {
+            if yi == 0.0 {
+                continue;
+            }
+            let (lo, up) = self.lp.row_bounds(i);
+            let b = if yi > 0.0 { lo } else { up };
+            if !b.is_finite() {
+                continue;
+            }
+            konst += yi * b;
+            err += yi.abs() * (1.0 + b.abs());
+            for &(j, a) in self.lp.row_ref(i) {
+                if j >= p.n {
+                    return None;
+                }
+                d[j] -= yi * a;
+            }
+        }
+        let row = super::rcrow::build(p, &d, konst, err);
+        // 検算 (`ENOMOTO_MIP_LINLEARN_CHECK` とデバッグ解があるとき): 元の行 c x ≥ d x + Σ y b をデバッグ解が満たすなら (LP の行をデバッグ解が
+        // 満たさない空間では確かめない)、打ち切り値をデバッグ解の目的値にしたときの丸めた行がデバッグ解を切らないか確かめる
+        if let (Some(r), Some(x)) = (row.as_ref(), super::linlearn::check_sol().filter(|x| x.len() == p.n)) {
+            let cx: f64 = (0..p.n).map(|j| p.cost[j] * x[j]).sum();
+            let dx: f64 = (0..p.n).map(|j| d[j] * x[j]).sum();
+            if dx + konst <= cx + 1e-9 * (1.0 + cx.abs()) {
+                super::linlearn::check_ext(p, &r.coefs, super::rcrow::rhs_at(r.scale, r.base, r.int_rhs, cx), cx);
+            } else if env_str!("ENOMOTO_MIP_RCROW_DEBUG").is_some() {
+                eprintln!("RCROW_DEBUG: the debug solution violates the LP rows (cx {cx} < dx {dx} + konst {konst}); not checked");
+            }
+        }
+        row
     }
 
     /// `ENOMOTO_MIP_LCGTHREAD` の `z`・`o`: 木と同じ打ち切り値の式 ([`prune_limit_of`] の暫定解の値以外の引数)
@@ -27806,6 +27958,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// 改善解で成り立つ (行は大域的に成り立つ元の行かカット)。今のノードの境界ではこれが破れている。
     /// 係数の小さい列と大域的に固定された列は大域的な境界で右辺に移す。密すぎるものは捨てる。
     pub(super) fn add_dual_proof(&mut self) {
+        // 試作 `ENOMOTO_MIP_RCROW`: 打ち切り値で刈ったノードの LP から被約費用の行を作り、LCG のスレッドに渡す
+        self.rcrow_offer();
         // サブ MIP では既定で使わない (`ENOMOTO_MIP_SUBMIP_PROOFS` で使う。HiGHS のサブ MIP は本体と同じく使う)
         if self.params.submip && env_str!("ENOMOTO_MIP_SUBMIP_PROOFS").is_none() && !super::submip_highs('f') || env_str!("ENOMOTO_MIP_NO_DUAL_PROOF").is_some() {
             return;
