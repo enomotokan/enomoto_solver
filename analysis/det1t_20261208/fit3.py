@@ -1,4 +1,5 @@
-"""LCG の手間の重みを、LCG の 1 回ごとの行で当てはめる (12 種類版): python analysis/det1t_20261208/fit3.py lcgtk_<名前>.jsonl → 標準出力
+"""LCG の手間の重みを、LCG の 1 回ごとの行で当てはめる (12 種類版): python analysis/det1t_20261208/fit3.py lcgtk_<名前>.jsonl [...] → 標準出力
+(複数のファイルを合わせて当てはめる。同じ問題でも別の回として扱う)
 fit2.py の続き。違い:
 - 数は ticks.rs の LX の 12 種類 (7 tight = 行を締めるときに読む項、8〜11 = LCG の間の LP・LPIT・LU・LUM の生の数)。setup は診断に出る。
 - LP の部分 (8〜11) は、LCG の間の重み全体を当てはめ (非負)、既存の重みとの差 (負もありうる) を出す (LCG の葉の LP を、木で当てはめた
@@ -11,10 +12,11 @@ NAMES = ["anal", "expl", "add", "rewatch", "scan", "setup", "prop", "tight", "lp
 PART = {6: 1, 8: 0, 9: 6, 10: 7, 11: 8}  # LX の番号 → 部分の番号
 KNOWN = [2, 3, 4, 5]
 rows = []
-for l in open(sys.argv[1]):
-    r = json.loads(l)
-    for wall, raw, lx in r["calls"]:
-        rows.append((r["problem"], wall, raw, lx))
+for f in sys.argv[1:]:
+    for l in open(f):
+        r = json.loads(l)
+        for wall, raw, lx in r["calls"]:
+            rows.append((r["problem"], wall, raw, lx))
 def nnls(A, b, iters=5000):
     x = np.zeros(A.shape[1]); AtA = A.T @ A; Atb = A.T @ b
     for _ in range(iters):

@@ -115,13 +115,15 @@ pub fn raw_parts() -> [u64; NK] {
 }
 
 /// [`lcg_count`] の数の重み (1 単位あたりの手間)。`ENOMOTO_T_TICKS_W_LX_<名前>` で変えられる。
-/// 既定は analysis/det1t_20261208 (`fit2.py`、`lcgtk_w0.jsonl`: P58 と lcgproof の 19 問、1 スレッド・種 1・60 秒の LCG の 1 回 2973 回) で、
-/// LCG の 1 回の壁時計の秒に非負の最小二乗で当てはめた値。`prop` は、既存の PROP の重み ([`weights`]) に足す分。
-/// 当てはめた後の「手間の秒 / 壁時計の秒」は問題ごとの中央値 1.10 (当てはめる前 0.13)
+/// 既定は analysis/det1t_20261208 (`fit3.py`、`lcgtk_w2.jsonl` + `lcgtk_w3.jsonl`: P58 と lcgproof の 19 問、1 スレッド・種 1・60 秒の
+/// LCG の 1 回 3696 回、29 問) で、LCG の 1 回の壁時計の秒に非負の最小二乗で当てはめた値。
+/// `prop`・`lp`・`lpit`・`lu`・`lum` は既存の重み ([`weights`]) との差。PROP は減らさず、LP の部分は LCG の葉の LP を木の重みで数えると
+/// 多すぎた (net12 で 6 倍) ので負もありうる。当てはめた後の「手間の秒 / 壁時計の秒」は問題ごとの中央値 1.03・幾何平均 1.00
+/// (LCG の数を足す前は中央値 0.13)
 fn lx_weights() -> &'static [f64; LX_N] {
     static W: std::sync::OnceLock<[f64; LX_N]> = std::sync::OnceLock::new();
     W.get_or_init(|| {
-        let mut w = [2.247, 0.0, 584.3, 475.2, 3.32, 175.1, 8.644, 0.0, 0.0, 0.0, 0.0, 0.0];
+        let mut w = [0.0, 0.0, 1018.0, 121.0, 1.826, 7.545, 10.1, 2.087, -3.48, 2927.0, -1.994, -1.44];
         for (k, n) in LX_NAMES.iter().enumerate() {
             if let Ok(v) = std::env::var(format!("ENOMOTO_T_TICKS_W_LX_{}", n.to_uppercase())) {
                 if let Ok(x) = v.parse::<f64>() {
