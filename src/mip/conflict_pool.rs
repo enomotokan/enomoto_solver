@@ -594,7 +594,7 @@ impl LitConflictPool {
         if pl.len() != c.len() {
             return;
         }
-        // 試作 `ENOMOTO_MIP_DET1T` の `k` (LCGBANK の LCG の間だけ): 並べる文字の数
+        // `ENOMOTO_MIP_DET1T` の `k` (既定) (LCGBANK の LCG の間だけ): 並べる文字の数
         crate::ticks::lcg_count(3, c.len() as u64);
         if self.lbdmode || fixsort('b') {
             let mut lv: Vec<u32> = pl.iter().map(|&(_, l)| l).filter(|&l| l > 0).collect();
@@ -735,7 +735,7 @@ impl LitConflictPool {
         if lits.is_empty() {
             return false;
         }
-        // 試作 `ENOMOTO_MIP_DET1T` の `k` (LCGBANK の LCG の間だけ): 整列・重複の確かめ・見張りの付け直しを節の長さで数える
+        // `ENOMOTO_MIP_DET1T` の `k` (既定) (LCGBANK の LCG の間だけ): 整列・重複の確かめ・見張りの付け直しを節の長さで数える
         crate::ticks::lcg_count(2, lits.len() as u64 + 1);
         let mut l: Vec<Lit> = lits.to_vec();
         l.sort_by(|a, b| (a.0, a.1).cmp(&(b.0, b.1)).then(a.2.total_cmp(&b.2)));
@@ -1104,7 +1104,7 @@ impl LitConflictPool {
                     }
                     // 成り立たない別の文字へ見張りを移す
                     let found = (0..c.len()).find(|&t| t != me && t != other && !holds(p, dom, &c[t]));
-                    // 試作 `ENOMOTO_MIP_DET1T` の `k` (LCGBANK の LCG の間だけ): 節の中を調べた文字の数
+                    // `ENOMOTO_MIP_DET1T` の `k` (既定) (LCGBANK の LCG の間だけ): 節の中を調べた文字の数
                     crate::ticks::lcg_count(4, found.map_or(c.len(), |t| t + 1) as u64);
                     if let Some(t) = found {
                         let nk = Self::wkey(&c[t]);

@@ -182,3 +182,11 @@ LCG の中の手間の数えを足し、重みは測った値から決めた。�
   - 1 スレッドの再現性が戻り (既定では 58 問中 6 問で分かれていた)、速さは中立。
   - 4T では LCGBANK がほぼ動かないので、変わるのは主に 1T。
   - 決めるのは利用者。
+
+## 既定にした (2026-12-08、親の依頼・利用者の承認)
+
+- `ENOMOTO_MIP_DET1T` の既定を `onil` から `onilk` にした。`ENOMOTO_MIP_DET1T=onil` で前の形に戻る。docs/improvement_history.md に記録した。
+- 確かめ:
+  - cargo test 477 通過。
+  - check_default 全部一致。6 問は 1T の LCGBANK の道を通らないので、基準は書き直していない。
+  - 既定 (環境変数なし) で、本当の 1T・4T の fuzz 15 本 × 2 が誤答 0 (`fuzz_default_k.out`)。

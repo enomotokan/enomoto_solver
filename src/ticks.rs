@@ -74,11 +74,11 @@ impl Drop for IpmWorkGuard {
 }
 
 thread_local! {
-    /// [`lcg_extra_guard`] の間だけ真 (試作 `ENOMOTO_MIP_DET1T` の `k`)
+    /// [`lcg_extra_guard`] の間だけ真 (`ENOMOTO_MIP_DET1T` の `k` (既定))
     static LCG_EXTRA: Cell<bool> = const { Cell::new(false) };
 }
 
-/// 試作 `ENOMOTO_MIP_DET1T` の `k` (analysis/det1t_20261208): LCGBANK が回す LCG の間だけ、ふだん数えない手間 (衝突解析の前置きなど) も
+/// `ENOMOTO_MIP_DET1T` の `k` (既定) (analysis/det1t_20261208): LCGBANK が回す LCG の間だけ、ふだん数えない手間 (衝突解析の前置きなど) も
 /// 数えるか。既定の道の手間は変えない (この印が立つのは `k` のときだけ)
 #[inline]
 pub fn lcg_extra() -> bool {
@@ -204,7 +204,7 @@ pub fn total() -> f64 {
     let w = weights();
     let wd = diag_weight();
     let base: f64 = RAW.with(|r| (0..NK).map(|k| w[k] * r[k].get() as f64).sum());
-    // 試作 `ENOMOTO_MIP_DET1T` の `k` の LCG の数 (それ以外では 0 のまま)
+    // `ENOMOTO_MIP_DET1T` の `k` (既定) の LCG の数 (それ以外では 0 のまま)
     let lw = lx_weights();
     let base = base + LX.with(|x| (0..LX_N).map(|k| lw[k] * x[k].get() as f64).sum::<f64>());
     if wd > 0.0 {

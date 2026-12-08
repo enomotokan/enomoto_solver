@@ -1646,7 +1646,7 @@ impl Domain {
             return Vec::new();
         }
         let (rlo, rup) = self.root_bounds();
-        // 試作 `ENOMOTO_MIP_DET1T` の `k` (LCGBANK の LCG の間だけ): 下の索引の確保と走査 (列 × 2 + 記録の長さ) を手間に数える
+        // `ENOMOTO_MIP_DET1T` の `k` (既定) (LCGBANK の LCG の間だけ): 下の索引の確保と走査 (列 × 2 + 記録の長さ) を手間に数える
         crate::ticks::lcg_count(0, (2 * p.n + self.stack.len()) as u64);
         let glo = |j: usize| rlo[j].max(self.global_lo[j]);
         let gup = |j: usize| rup[j].min(self.global_up[j]);
@@ -1801,7 +1801,7 @@ impl Domain {
             let dbg_terms: Option<Vec<(usize, f64)>> = self.dbg_sol.as_ref().map(|_| (&mut *terms).collect());
             let mut dbg_it = dbg_terms.iter().flatten().copied();
             let terms: &mut dyn Iterator<Item = (usize, f64)> = if dbg_terms.is_some() { &mut dbg_it } else { terms };
-            // 試作 `ENOMOTO_MIP_DET1T` の `k` (LCGBANK の LCG の間だけ): 説明に読む項の数を数える
+            // `ENOMOTO_MIP_DET1T` の `k` (既定) (LCGBANK の LCG の間だけ): 説明に読む項の数を数える
             crate::ticks::lcg_count(1, terms.size_hint().0 as u64 + 1);
             let proved = std::cell::Cell::new(false);
             let res = (|| -> Option<Vec<usize>> {
