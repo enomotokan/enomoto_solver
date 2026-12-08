@@ -24711,6 +24711,20 @@ impl<'a, L: MipLp> Solver<'a, L> {
             if self.params.verbose && closed {
                 eprintln!("MIP: LCGTHREAD: closed at {at} ({:.2}s)", self.start.elapsed().as_secs_f64());
             }
+            // 診断 `ENOMOTO_MIP_LCGT_STAGE=1`: 根の呼び口ごとに、それまでの LCG のスレッドの秒・空きのコアを待って休んだ秒 (`i`)・衝突の数を出す
+            // (段の間の差が、その段で LCG が回った秒)
+            if self.params.verbose && env_str!("ENOMOTO_MIP_LCGT_STAGE").is_some_and(|v| v == "1") {
+                if let Some(h) = self.lcgt.as_ref() {
+                    eprintln!(
+                        "MIP: LCGT STAGE {at}: wall {:.3}s, lcg {:.3}s, root wait {:.3}s ({} waits), conflicts {}",
+                        self.start.elapsed().as_secs_f64(),
+                        h.sh.stat(0) as f64 * 1e-6,
+                        h.sh.stat(15) as f64 * 1e-6,
+                        h.sh.stat(16),
+                        h.sh.stat(1)
+                    );
+                }
+            }
             return closed;
         }
         if !super::hybrid::rootlcg() || !super::hybrid::lcgbank('*') || !self.hy_metrics_on() || proof_only() || self.dom.root_dead || self.dom.infeasible || self.time_up() {

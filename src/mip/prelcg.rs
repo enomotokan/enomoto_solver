@@ -1807,10 +1807,16 @@ pub(crate) fn probe_compare(p0: &MipProblem, p1: &MipProblem, equiv: &[(usize, u
     if root_ok {
         let te = std::time::Instant::now();
         let mut eng = Engine::new(p0, &dom, phase, true);
+        // 段 2 の形 (`ENOMOTO_MIP_PRBCMP_FULL=0` で段 1 の形)
+        eng.probe_full = env_str!("ENOMOTO_MIP_PRBCMP_FULL").is_none_or(|v| v != "0");
+        if eng.probe_full {
+            eng.add_conflict_pairs(p0, &p0.conflict_edges);
+        }
         eprintln!("MIP: PRBCMP engine built ({:.3}s)", te.elapsed().as_secs_f64());
         let mut seen: HashSet<(usize, bool, u64)> = HashSet::new();
+        let mut seen_eq: HashSet<(usize, usize, bool)> = HashSet::new();
         loop {
-            let u0 = seen.len();
+            let u0 = seen.len() + seen_eq.len();
             let tp = std::time::Instant::now();
             // 診断だけの打ち切り: 列を 256 本ずつ試し、経過が普通のプロービングの 10 倍 + 1 秒を越えたら止める (`cut`。nw04 の 4.6 万列で
             // 組が溢れて落ちた)
@@ -1833,7 +1839,8 @@ pub(crate) fn probe_compare(p0: &MipProblem, p1: &MipProblem, equiv: &[(usize, u
             );
             // 前の巡と同じ衝突を出し直すので、重ならない衝突が増えなくなったら止める
             seen.extend(out.units.iter().map(|&(j, up, v)| (j, up, v.to_bits())));
-            if out.infeasible || cut || seen.len() == u0 {
+            seen_eq.extend(out.equiv.iter().map(|&(a, b, s)| (a.min(b), a.max(b), s)));
+            if out.infeasible || cut || seen.len() + seen_eq.len() == u0 {
                 break;
             }
         }
@@ -1857,8 +1864,22 @@ pub(crate) fn probe_compare(p0: &MipProblem, p1: &MipProblem, equiv: &[(usize, u
             }
         }
     }
+    // 段 2 の形: 探索役の終わりの根の境界 (長さ 1 の衝突と組で伝播した後)
+    if let Some((lo, up)) = out.root.as_ref().filter(|(lo, _)| lo.len() == n) {
+        for j in 0..n {
+            slo[j] = slo[j].max(lo[j]);
+            sup[j] = sup[j].min(up[j]);
+        }
+    }
+    // 連続列の両側に共通の境界 (段 2 の形)
+    for &(j, l, u) in &out.cont {
+        if j < n {
+            slo[j] = slo[j].max(l);
+            sup[j] = sup[j].min(u);
+        }
+    }
     // 長さ 1 の衝突を当てた後の行の伝播の波及も入れる (普通のプロービングも固定の後に伝播する)
-    if root_ok && !out.infeasible && !out.units.is_empty() {
+    if root_ok && !out.infeasible && !(out.units.is_empty() && out.cont.is_empty()) {
         let mut d2 = Domain::new(&MipProblem { col_lo: slo.clone(), col_up: sup.clone(), ..p0.clone() });
         if d2.propagate(p0) {
             slo.clone_from(&d2.lo);
@@ -1901,11 +1922,28 @@ pub(crate) fn probe_compare(p0: &MipProblem, p1: &MipProblem, equiv: &[(usize, u
     let e_both = en.intersection(&el).count();
     // 同値
     let qn: HashSet<(usize, usize, bool)> = equiv.iter().map(|&(a, b, s)| (a.min(b), a.max(b), s)).collect();
-    let ql: HashSet<(usize, usize, bool)> = out.equiv.iter().map(|&(a, b, s)| (a.min(b), a.max(b), s)).collect();
+    let mut ql: HashSet<(usize, usize, bool)> = out.equiv.iter().map(|&(a, b, s)| (a.min(b), a.max(b), s)).collect();
+    // 組から同値 (前処理の LCG の回と同じ: 組 (a, b) と (a^1, b^1) がそろえば b = ¬a。0-1 列の値で x_b = x_a か 1 − x_a)。前からある組も使う
+    {
+        let all: HashSet<(u32, u32)> = out.edges.iter().chain(p0.conflict_edges.iter()).map(|&(a, b)| norm(a, b)).collect();
+        for &(a, b) in &all {
+            if a / 2 != b / 2 && all.contains(&norm(a ^ 1, b ^ 1)) && free1(a) && free1(b) {
+                let (ja, jb) = ((a / 2) as usize, (b / 2) as usize);
+                ql.insert((ja.min(jb), ja.max(jb), (a & 1) == (b & 1)));
+            }
+        }
+    }
     let q_both = qn.intersection(&ql).count();
     // 含意の境界 (implied_bounds): 相手の列の種類ごと。相手が 0-1 なら LCG の組で表せるかも見る (x_j = v ⇒ x_k = w は組 (j の v の文字, k の 1 − w の文字))
     let mut ib = [0usize; 3];
     let mut ib_bin_by_edge = 0usize;
+    // LCG の片側の含意 (段 2 の形): (j, v, k, 上限か) ごとに最も強い値
+    let mut lim: std::collections::HashMap<(u32, bool, u32, bool), f64> = std::collections::HashMap::new();
+    for &(j, v, k, upper, val) in &out.implied {
+        let e = lim.entry((j, v, k, upper)).or_insert(val);
+        *e = if upper { e.min(val) } else { e.max(val) };
+    }
+    let mut ib_by_lcg = [0usize; 3];
     for &(j, v, k, upper, val) in &p1.implied_bounds {
         let (j, k) = (j as usize, k as usize);
         if k >= n || j >= n {
@@ -1913,6 +1951,11 @@ pub(crate) fn probe_compare(p0: &MipProblem, p1: &MipProblem, equiv: &[(usize, u
         }
         let kk = kind(k);
         ib[kk] += 1;
+        if let Some(&w) = lim.get(&(j as u32, v, k as u32, upper)) {
+            if (upper && w <= val + tol(val)) || (!upper && w >= val - tol(val)) {
+                ib_by_lcg[kk] += 1;
+            }
+        }
         if kk == 0 {
             // 含意 x_k の上限 0 (upper かつ val <= 0.5) なら x_k = 0、下限 1 なら x_k = 1
             let w = if upper { val > 0.5 } else { val > 0.5 };
@@ -1924,7 +1967,7 @@ pub(crate) fn probe_compare(p0: &MipProblem, p1: &MipProblem, equiv: &[(usize, u
         }
     }
     eprintln!(
-        "MIP: PRBCMP {{\"n\": {}, \"bins\": {}, \"normal\": {{\"secs\": {:.4}, \"ticks\": {:.4e}, \"bounds\": {:?}, \"edges\": {}, \"equiv\": {}, \"implied\": {:?}}}, \"lcg\": {{\"secs\": {:.4}, \"ticks\": {:.4e}, \"passes\": {}, \"cut\": {}, \"probed\": {}, \"infeasible\": {}, \"units\": {}, \"bounds_only\": {:?}, \"edges\": {}, \"equiv\": {}}}, \"both\": {{\"bounds\": {:?}, \"edges\": {}, \"equiv\": {}, \"implied_bin_as_edge\": {}}}}}",
+        "MIP: PRBCMP {{\"n\": {}, \"bins\": {}, \"normal\": {{\"secs\": {:.4}, \"ticks\": {:.4e}, \"bounds\": {:?}, \"edges\": {}, \"equiv\": {}, \"implied\": {:?}}}, \"lcg\": {{\"secs\": {:.4}, \"ticks\": {:.4e}, \"passes\": {}, \"cut\": {}, \"probed\": {}, \"infeasible\": {}, \"units\": {}, \"bounds_only\": {:?}, \"edges\": {}, \"equiv\": {}}}, \"both\": {{\"bounds\": {:?}, \"edges\": {}, \"equiv\": {}, \"implied_bin_as_edge\": {}, \"implied\": {:?}}}, \"lcg_extra\": {{\"cont\": {}, \"implied\": {}}}}}",
         n,
         cols.len(),
         secs,
@@ -1946,7 +1989,10 @@ pub(crate) fn probe_compare(p0: &MipProblem, p1: &MipProblem, equiv: &[(usize, u
         b_both,
         e_both,
         q_both,
-        ib_bin_by_edge
+        ib_bin_by_edge,
+        ib_by_lcg,
+        out.cont.len(),
+        out.implied.len()
     );
 }
 
