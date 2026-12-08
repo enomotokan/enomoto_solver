@@ -1665,8 +1665,12 @@ impl Engine {
                 out.sym[9] += ta.elapsed().as_micros() as u64;
                 // 試作 `ENOMOTO_MIP_LINLEARN` の段 2 (`c`): 同じ衝突を線形の制約のままでも解析する (大域的に正しい節だけの溜めのとき。
                 // 約束 (対称性) の行は遡らない)。溜めに入れるかは、節を決めた後に成果で決める
-                let lin_res = if lin_conf && !tainted && st_kind == 0 {
-                    lin.us[3] += ta.elapsed().as_micros() as u64;
+                // 段 5 (`g`): 線形の成果が節に及ばない間は、節の解析の時間 × 成果の比の分だけ線形の解析をする
+                let lin_res = if lin_conf && !tainted && st_kind == 0 && {
+                    let cu = ta.elapsed().as_micros() as u64;
+                    lin.us[3] += cu;
+                    lin.gate(cu, pool.stats[0][1] + pool.stats[0][2])
+                } {
                     let llook = |r: i32| -> Option<(Vec<(usize, f64)>, f64)> {
                         if r == OBJ_REASON {
                             return obj_lim.is_finite().then(|| (prm.obj.to_vec(), obj_lim));

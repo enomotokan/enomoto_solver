@@ -26,6 +26,8 @@
 //! - 段 4 (値に `r` も含む): 学んだ行が個数の形 (0-1 の列だけ、係数が同じ、≥ の形の k が 2 以上) なら、同じ衝突の節と二重に持たず、
 //!   どちらか一方を溜めに入れる。選びは成果 (個数の形の行の、矛盾と締めの数 / その行に使った手間) と節の成果 (節の溜めの矛盾と締めの数 /
 //!   節の手間) の比べ (しきい値なし)。節は溜めに入れなくても、後戻りの段と課す文字を決めるのに使う。
+//! - 段 5 (値に `g` も含む): 線形の成果が節の成果に及ばない間は線形の解析を間引く。節の解析の時間に成果の比を掛けた分だけを
+//!   線形の解析に回す (使った時間は引く)。断られ続ければ間隔が伸び、行が使われれば戻る (しきい値なし)。
 //! - 診断 `ENOMOTO_MIP_LINLEARN_CHECK` (デバッグ解 `ENOMOTO_MIP_DEBUG_SOL` があるとき): 学んだ行を、元の証明の行を満たすデバッグ解が
 //!   破らないか確かめ、破れば表示して数える。
 
@@ -400,11 +402,13 @@ pub(crate) struct LinPool {
     pub ext_st: [u64; 6],
     /// 外から足した行が溜めにある (伝播を回す)
     pub has_ext: bool,
+    /// 段 5 (`g`): 線形の解析に使ってよい時間の残り (マイクロ秒、負なら飛ばす)
+    credit: f64,
 }
 
 impl Default for LinPool {
     fn default() -> Self {
-        LinPool { rows: Vec::new(), cols: Vec::new(), cap: 0, keys: Default::default(), clock: 0, all: false, fresh: Vec::new(), st: [0; 13], s2: [0; s2::N], us: [0; 4], cs: [0; 3], ws: Work::default(), ext_st: [0; 6], has_ext: false }
+        LinPool { rows: Vec::new(), cols: Vec::new(), cap: 0, keys: Default::default(), clock: 0, all: false, fresh: Vec::new(), st: [0; 13], s2: [0; s2::N], us: [0; 4], cs: [0; 3], ws: Work::default(), ext_st: [0; 6], has_ext: false, credit: 0.0 }
     }
 }
 
@@ -425,10 +429,10 @@ impl Drop for LinPool {
             if self.s2[s2::CALLS] > 0 {
                 let t = &self.s2;
                 eprintln!(
-                    "LINLEARN2: calls {} out {} no_start {} plain {} rounded {} cmir {} fail_slack {} uip {} assert {} noassert {} len {} root {} kept {} nostep {} drop {} out_len {} clause_len {} shorter {} added {} declined {} clause_like {} card {} card_k {} general {} div {} sat {} cdiv {} replaced {} card_decl {} card_chk {} card_did {} card_prod {} us_lin {} us_linprop {} us_clprop {} us_clanal {}",
+                    "LINLEARN2: calls {} out {} no_start {} plain {} rounded {} cmir {} fail_slack {} uip {} assert {} noassert {} len {} root {} kept {} nostep {} drop {} out_len {} clause_len {} shorter {} added {} declined {} clause_like {} card {} card_k {} general {} div {} sat {} cdiv {} replaced {} card_decl {} card_chk {} card_did {} card_prod {} skip {} us_lin {} us_linprop {} us_clprop {} us_clanal {}",
                     t[s2::CALLS], t[s2::OUT], t[s2::NO_START], t[s2::PLAIN], t[s2::ROUNDED], t[s2::CMIR], t[s2::FAIL_SLACK], t[s2::STOP_UIP], t[s2::STOP_ASSERT],
                     t[s2::STOP_NOASSERT], t[s2::STOP_LEN], t[s2::STOP_ROOT], t[s2::KEPT], t[s2::NO_STEP], t[s2::DROP], t[s2::OUT_LEN], t[s2::CLAUSE_LEN], t[s2::SHORTER],
-                    t[s2::ADDED], t[s2::DECLINED], t[s2::CLAUSE_LIKE], t[s2::CARD], t[s2::CARD_K], t[s2::GENERAL], t[s2::DIV], t[s2::SAT], t[s2::CDIV], t[s2::REPLACED], t[s2::CARD_DECL], self.cs[0], self.cs[1], self.cs[2], self.us[0], self.us[1], self.us[2], self.us[3]
+                    t[s2::ADDED], t[s2::DECLINED], t[s2::CLAUSE_LIKE], t[s2::CARD], t[s2::CARD_K], t[s2::GENERAL], t[s2::DIV], t[s2::SAT], t[s2::CDIV], t[s2::REPLACED], t[s2::CARD_DECL], self.cs[0], self.cs[1], self.cs[2], t[s2::SKIP], self.us[0], self.us[1], self.us[2], self.us[3]
                 );
             }
             if check_on() {
@@ -695,8 +699,41 @@ impl LinPool {
         let mut ws = std::mem::take(&mut self.ws);
         let r = analyze_in(&mut ws, &mut self.s2, p, d, start, look, max_len, obj);
         self.ws = ws;
-        self.us[0] += t0.elapsed().as_micros() as u64;
+        let us = t0.elapsed().as_micros() as u64;
+        self.us[0] += us;
+        self.gate_spent(us);
         r
+    }
+
+    /// 段 5 (`g`): この衝突で線形の解析をするか。節の解析に使った時間 `clause_us` に、線形の成果 / 節の成果 (offer と同じ量) を掛けた分を
+    /// 線形の解析に使ってよい時間として貯め、残りが負でなければ解析する (使った時間は [`LinPool::gate_spent`] で引く)。
+    /// 線形の成果が節以上なら毎回解析する。断られ続けて線形の成果が下がると解析の間隔が伸び、行が使われて成果が上がると戻る (閾値は置かない)
+    pub(crate) fn gate(&mut self, clause_us: u64, clause_prod: u64) -> bool {
+        if !gate_on() {
+            return true;
+        }
+        let prod_l = self.st[10].saturating_sub(self.st[11]) as f64;
+        let us_l = (self.us[0] + self.us[1]) as f64;
+        let us_c = (self.us[2] + self.us[3]) as f64;
+        let ratio = ((prod_l + 1.0) / (us_l + 1.0)) / ((clause_prod as f64 + 1.0) / (us_c + 1.0));
+        if ratio >= 1.0 {
+            self.credit = self.credit.max(0.0);
+            return true;
+        }
+        self.credit += clause_us as f64 * ratio;
+        if self.credit >= 0.0 {
+            true
+        } else {
+            self.s2[s2::SKIP] += 1;
+            false
+        }
+    }
+
+    /// 段 5: 線形の解析に使った時間を [`LinPool::gate`] の残りから引く
+    fn gate_spent(&mut self, us: u64) {
+        if gate_on() {
+            self.credit -= us as f64;
+        }
     }
 
     /// 段 2: 1 回の衝突で作った線形の制約を溜めに入れるかを成果で決めて、入れる。成果は「使われた数 / 手間」:
@@ -831,7 +868,9 @@ pub(crate) mod s2 {
     /// 段 4: 個数の形を節の代わりに入れた・個数の形より節を選んだ
     pub const REPLACED: usize = 27;
     pub const CARD_DECL: usize = 28;
-    pub const N: usize = 29;
+    /// 段 5: 成果が足りず線形の解析を飛ばした衝突
+    pub const SKIP: usize = 29;
+    pub const N: usize = 30;
 }
 
 /// 観察用 (値に `a` を含む): 段 2 の線形の制約を成果によらず溜めに入れる
@@ -847,6 +886,11 @@ fn no_cmir() -> bool {
 /// 段 3 (値に `d` を含む): 理由の行を割り算の丸めで足し、足した後は飽和をかける
 fn div_on() -> bool {
     env_str!("ENOMOTO_MIP_LINLEARN").is_some_and(|v| v.contains('d'))
+}
+
+/// 段 5 (値に `g` を含む): 成果が節に及ばない間は線形の解析を間引く ([`LinPool::gate`])
+fn gate_on() -> bool {
+    env_str!("ENOMOTO_MIP_LINLEARN").is_some_and(|v| v.contains('g'))
 }
 
 /// 段 3 (値に `e` を含む): 足した後の C も割り算の丸めで強める
