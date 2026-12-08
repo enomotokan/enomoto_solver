@@ -559,6 +559,8 @@ pub struct DupDiag {
     pub n: [[u64; 10]; 3],
     /// 連続列の文字を課す否定が定義域を締めなかった回数、そのうち決定を打ち消す節を足した回数 (`LCGCONT`)、そのうち否定を課した回数
     pub cont: [u64; 3],
+    /// 診断 `ENOMOTO_MIP_LCGCONT_DBG`: 最後に決定を打ち消す節を課したときの記録
+    pub last: String,
     /// 溜めにある (整数列だけ) の例 (最初の数本、診断の行に出す)
     ex: Vec<Vec<Lit>>,
 }
@@ -575,6 +577,9 @@ impl DupDiag {
             } else {
                 if self.ex.len() < 3 {
                     self.ex.push(c.to_vec());
+                    if env_str!("ENOMOTO_MIP_LCGCONT_DBG").is_some() {
+                        eprintln!("LCGCONT_DBG relearn {:?} last_cont {}", c, self.last);
+                    }
                 }
                 2
             }
@@ -1962,6 +1967,11 @@ impl Engine {
                     if let Some(dd) = self.dup.as_mut() {
                         dd.cont[1] += 1;
                         dd.cont[2] += (op.len() == 1) as u64;
+                        if env_str!("ENOMOTO_MIP_LCGCONT_DBG").is_some() {
+                            let ld: Vec<(usize, bool, f64, f64, f64)> = learned.iter().map(|&(j, u, v)| (j, u, v, d.lo[j], d.up[j])).collect();
+                            let cd: Vec<(usize, bool, f64, f64, f64, bool)> = c.iter().map(|&(j, u, v)| (j, u, v, d.lo[j], d.up[j], p.is_int[j])).collect();
+                            dd.last = format!("learned {ld:?} dec {cd:?} op {op:?}");
+                        }
                     }
                     if op.len() == 1 {
                         let (j, up, v) = op[0];
