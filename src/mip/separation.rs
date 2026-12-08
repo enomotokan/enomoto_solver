@@ -5178,6 +5178,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
         self.pool_age.push(0);
         self.pool_prop.push(false);
         self.pool_arena.push(u32::MAX);
+        // 知識の印 ([`super::knowscope`]): 取り込みなら元の印、自分で作ったなら今の刈りの上限 (カットは打ち切り値で締めた大域の境界の上で
+        // 作りうるので、調べずに安全側で Below(今の上限)。上限がまだ無限なら Global)
+        let ku = self.know_imp_u.unwrap_or_else(|| self.prune_limit());
+        self.pool_u.push(ku);
+        if !self.importing {
+            super::knowscope::add(super::knowscope::Store::CutPool, ku, 1);
+        }
         let norm = coefs.iter().map(|&(_, v)| v * v).sum::<f64>().sqrt();
         self.cut_pool_nnz += coefs.len();
         self.cut_pool.push((coefs.to_vec(), rhs, norm));
@@ -5199,7 +5206,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let main_tree = self.snap.is_none() && self.nodes > 0 && !self.params.submip && super::solver::par4('m');
         if !self.importing && (self.snap.is_some() || main_tree) && super::solver::tree_share_cuts() {
             if let Some(pool) = &self.pool {
-                super::solver::learned_push(pool, self.pool_tid, super::solver::LearnedItem::Cut(coefs.to_vec(), rhs));
+                super::solver::learned_push(pool, self.pool_tid, self.prune_limit(), super::solver::LearnedItem::Cut(coefs.to_vec(), rhs));
             }
         }
     }
@@ -5262,6 +5269,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let (hash, age) = (std::mem::take(&mut self.pool_hash), std::mem::take(&mut self.pool_age));
         let prop = std::mem::take(&mut self.pool_prop);
         let arena = std::mem::take(&mut self.pool_arena);
+        let pu = std::mem::take(&mut self.pool_u);
         self.cut_pool_keys.clear();
         self.pool_idx.clear();
         self.pool_val.clear();
@@ -5277,6 +5285,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             self.pool_age.push(age[k]);
             self.pool_prop.push(prop[k]);
             self.pool_arena.push(arena[k]);
+            self.pool_u.push(pu[k]);
             self.cut_pool_nnz += c.0.len();
             for &(j, v) in &c.0 {
                 self.pool_idx.push(j as u32);
