@@ -12882,4 +12882,7 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
 - 既定の実行の標準エラーを汚さないよう、数えの行 (`LINLEARN:`・`LINLEARN2:`) は、環境変数を明示したときか `ENOMOTO_MIP_LINLEARN_CHECK` のときだけ出す。
 - 確かめ:
   - cargo test 477 通過。check_default 全部一致。
-  - 既定のままの本当の 1T・4T の fuzz (analysis/linlearn_20261207/fuzz_default.sh → fuzzdef_t1.out・fuzzdef_t4.out): 結果は下に書く。
+  - 既定のままの本当の 1T・4T の fuzz (analysis/linlearn_20261207/fuzz_default.sh → fuzzdef_t1.out・fuzzdef_t4.out):
+    - 10 本とも誤答 0。THREADS-SEEN はそれぞれ 1 と 4。
+    - 4T の既知の解での確かめ (fuzz_check、1000 問): LINLEARN_CHECK は学んだ行 2526 本を調べて誤り 0。デバッグ解を切った行は 0。学んだ行は 4374、締めは 1032684。
+    - 1T の fuzz_check では、前処理なしの小さい問題で木の LCG が動かず、線形の学びは 0 回 (既定の 1T で動く回が少ないのと同じ)。
