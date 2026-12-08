@@ -811,9 +811,13 @@ pub(crate) fn spawn(
     let gain_g = stage2 && has('g');
     // `i`: 根の段 (木のスレッドを起こす前) は空きのコアがあるときだけ回る
     let root_idle = stage2 && has('i');
+    // `ENOMOTO_MIP_DLSTRICT` の `l` ([`super::dlstrict`]、analysis/ticksdl_20261208): 求解の期限をこのスレッドの期限にする ([`crate::cancel::with_deadline`])。
+    // 葉の LP は `SolveLimits` の期限を見るが、基底のない大きい LP の始めの用意 (同時実行の写し・分解) はスレッドの期限しか見ず、
+    // buildingenergy の 4T では期限の後に葉の LP が 2〜4 秒回って主の join を待たせていた。期限の前の動きは変えない
+    let dl_l = if super::dlstrict('l') { deadline } else { None };
     let th = std::thread::Builder::new()
         .name("lcg".into())
-        .spawn(move || {
+        .spawn(move || crate::cancel::with_deadline(dl_l, move || {
             let p = &*p;
             let sh = &*sh2;
             let obj: Vec<(usize, f64)> = (0..p.n).filter(|&j| p.cost[j] != 0.0).map(|j| (j, p.cost[j])).collect();
@@ -973,7 +977,7 @@ pub(crate) fn spawn(
                     sh.role.store(ROLE_TREE, Ordering::Release);
                 }
             }
-        })
+        }))
         .expect("LCG のスレッドを起こせない");
     Some(Handle { sh, th: Some(th), _mg: mg })
 }

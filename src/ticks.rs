@@ -96,10 +96,27 @@ pub fn add(k: usize, n: u64) {
     RAW.with(|r| r[k].set(r[k].get().wrapping_add(n)));
 }
 
-/// 試作 `ENOMOTO_MIP_SUBMIP_TICKS` の文字 `c` (analysis/workcount_20261125、既定では使わない)。`1` は全部の文字
+/// 試作 `ENOMOTO_MIP_SUBMIP_TICKS` の文字 `c` (analysis/workcount_20261125、既定では使わない)。`1` は全部の文字。
+/// [`tickfill`] の `f` は `c` と、`d` は `d` と同じ
 pub fn submip_ticks(c: char) -> bool {
     static V: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
     V.get_or_init(|| std::env::var("ENOMOTO_MIP_SUBMIP_TICKS").ok().filter(|v| !v.is_empty() && v != "0")).as_deref().is_some_and(|v| v.contains(c) || v.contains('1'))
+        || (c == 'c' && tickfill('f'))
+        || (c == 'd' && tickfill('d'))
+}
+
+/// `ENOMOTO_MIP_TICKFILL` (analysis/ticksdl_20261208、既定 `csd`、`0`・`off` で使わない。親 HEAD5 の依頼「ticks の既知の数え漏れを埋める」、
+/// analysis/unify_20261208 の 2.2 節の表): 手間の数え漏れを埋める部品を文字で選ぶ。`1` は全部。新しい閾値・重みはない (既存の試作の数えをそろえたもの)。
+/// 既定の `csd` は文字ごとにも合わせても check_default が一致し、P58 の 1T・4T でばらつきの中 (4T はやや良い)。app1-1 の 4T では、手間で数える
+/// FP stage 3 LS の上限 5.7 秒に対し、数え漏れで 32.6 秒回っていた (csd では 1.7 秒)。`f` は check_default の mik-250-20-75-4 のノード数が変わるので既定に入れない
+/// - `c`: Local-MIP の連鎖の手 (`localmip::chain_move`) の手間を、どの道でも数える (今は早めの探索の 1 スレッドの上限の中と手間の時計のときだけ。
+///   analysis/hang_20261117 の 2 節: 数えないと Local-MIP の手間が実時間の 1/8〜1/19)
+/// - `s`: Local-MIP の列の走査で実際に見た非零を手間と仕事の上限に足す (`ENOMOTO_MIP_LMIP_SCORE_TICKS` と同じ。app1-1 では見当だけで予算の 55 倍回った、
+///   analysis/workcount_20261125 の 2 節)
+/// - `f`: カットの仕上げ (`finish_cut_impl`) の手間を分離の手間に足す (`ENOMOTO_MIP_SUBMIP_TICKS` の `c` と同じ。CPU / 手間 2.16 → 0.99、workcount 1.3 節)
+/// - `d`: 診断用にしか数えていない分離器 (zero-half・clique・implied bound の [`diag_add`]) の手間も合計に入れる (`SUBMIP_TICKS` の `d` と同じ)
+pub fn tickfill(c: char) -> bool {
+    env_def!("ENOMOTO_MIP_TICKFILL", "csd").is_some_and(|v| v.contains(c) || v.contains('1'))
 }
 
 /// 試作 `ENOMOTO_MIP_SUBMIP_TICKS` の `d`: 診断用の手間 ([`diag_add`]、zero-half・clique・implied bound の分離器) も合計に入れる重み (入れないなら 0)
