@@ -394,6 +394,13 @@ pub struct ProbeOut {
     pub ticks: f64,
     /// 問題に解がないと分かった
     pub infeasible: bool,
+    /// [`Engine::probe_full`] のとき: 連続列の両側に共通の境界 (列, 下限, 上限)。前処理の縮約 (大域の境界) として返す
+    pub cont: Vec<(usize, f64, f64)>,
+    /// [`Engine::probe_full`] のとき: 片側の含意 (j, v, k, 上限か, 値): x_j = v なら列 k (一般整数・連続) の境界がその値に締まる
+    /// ([`super::problem::MipProblem::implied_bounds`] と同じ形)
+    pub implied: Vec<(u32, bool, u32, bool, f64)>,
+    /// [`Engine::probe_full`] のとき: 呼び出しの終わりの根の境界 (見つけた長さ 1 の衝突と組で伝播した後。下限, 上限)
+    pub root: Option<(Vec<f64>, Vec<f64>)>,
 }
 
 /// 探索の入力
@@ -461,6 +468,14 @@ pub trait Host {
 
 /// 探索の状態 (呼ぶたびに予算の分だけ続きから回す。学んだ節・活動度・phase を持ち続ける)
 pub struct Engine {
+    /// プロービングの融合の段 2 (親の方針 2026-12-08): [`Engine::probe_sweep`] で、出した衝突の組を長さ 2 の節として溜めに入れて後の列の
+    /// 伝播に使い、連続列の両側に共通の境界 ([`ProbeOut::cont`]) と、相手が一般整数・連続列の片側の含意 ([`ProbeOut::implied`]) も出す
+    pub probe_full: bool,
+    /// `probe_full`: プロービングの手が見つけた長さ 1 の衝突 (次の呼び出しの始めに当てる)
+    probe_units: Vec<Lit>,
+    /// [`Self::add_conflict_pairs`]・`probe_full` のプロービングの手が定義域の含意の表に入れた組
+    impl_edges: Vec<(u32, u32)>,
+    impl_seen: std::collections::HashSet<(u32, u32)>,
     d: Option<Domain>,
     base: usize,
     pool: LitConflictPool,
@@ -511,6 +526,8 @@ pub struct Engine {
     pub row_stats: [u64; 2],
     /// 診断 `ENOMOTO_MIP_LCGSHARE_DIAG`: 目的と打ち切りの行の伝播が [矛盾した回数, 境界を締めた数]
     pub obj_stats: [u64; 2],
+    /// 診断 `ENOMOTO_MIP_LCGPROOF`: 矛盾したときの決定の深さ [和, 回数, 最大] (数えるだけで道筋は変えない)
+    pub dep_stats: [u64; 3],
     /// 試作 `LCGSYM` の対称性 ([`SymLex`]、[`Engine::set_symmetry`])。なければ使わない
     sym: Option<Box<SymLex>>,
     /// 試作 `LCGSYM`: 印付きの学んだ節 (約束に頼る。探索役の中だけで使い、木には渡さない)
@@ -529,6 +546,86 @@ pub struct Engine {
     hist: Option<Vec<Vec<Lit>>>,
     /// 試作 `ENOMOTO_MIP_LINLEARN` ([`super::linlearn`]): 学んだ線形の行の溜め
     lin: super::linlearn::LinPool,
+    /// 診断 `ENOMOTO_MIP_LCGDUP` ([`DupDiag`])
+    dup: Option<Box<DupDiag>>,
+}
+
+/// 試作 `ENOMOTO_MIP_LCGCONT` (analysis/lcgdup_20261208): 学んだ節の課す文字が連続列で、緩めた否定が定義域を締めないとき、
+/// 決定を全部打ち消す節で代える (同じ衝突の学び直しの輪を断つ)
+pub fn lcgcont() -> bool {
+    lcgcont_mode() != 0
+}
+
+/// `ENOMOTO_MIP_LCGCONT` の形: 1 = 決定を打ち消す節を溜めに足し、成り立たない文字が 1 つならその否定を課す、2 = 1 つのときだけ足して課す、
+/// 3 = 溜めに足さず、1 つのときだけ課す (理由の表にだけ置く)。どれも大域でない節 (探索役の中だけで使う節) にも使う
+pub fn lcgcont_mode() -> u8 {
+    static V: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
+    *V.get_or_init(|| match env_str!("ENOMOTO_MIP_LCGCONT") {
+        None | Some("") | Some("0") | Some("off") => 0,
+        Some(v) => v.parse().unwrap_or(1),
+    })
+}
+
+/// 診断 `ENOMOTO_MIP_LCGDUP` (analysis/lcgdup_20261208): LCG の探索役が同じ節を学び直す訳を数える (道筋は変えない)
+pub fn lcgdup() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| env_str!("ENOMOTO_MIP_LCGDUP").is_some_and(|v| !matches!(v, "" | "0" | "off")))
+}
+
+/// 診断 `ENOMOTO_MIP_LCGDUP`: 学んで外に出す節 (大域的に正しい、印なし) を、学んだ時点の溜めと照らして分ける。
+/// 行 `who` (0 = そのほか、1 = 専用スレッド、2 = 前処理)、列: 0 = 初めて、1 = 溜めにある (連続列の文字を含む)、2 = 溜めにある (整数列だけ)、
+/// 3〜7 = 溜めから捨てた (訳 1〜5: 部分の順位・LBD・順位・上書き・年齢、[`LitConflictPool::rm_why`])、8 = 前に学んだが溜めになく捨てた記録もない
+/// (溜めを作り直して失った)、9 = うち葉の決定の否定で学んだ数。エンジンを捨てるときに `LCGDUP:` の行を出す
+#[derive(Default)]
+pub struct DupDiag {
+    pub who: usize,
+    ever: std::collections::HashSet<u64>,
+    pub n: [[u64; 10]; 3],
+    /// 連続列の文字を課す否定が定義域を締めなかった回数、そのうち決定を打ち消す節を足した回数 (`LCGCONT`)、そのうち否定を課した回数
+    pub cont: [u64; 3],
+    /// 診断 `ENOMOTO_MIP_LCGCONT_DBG`: 最後に決定を打ち消す節を課したときの記録
+    pub last: String,
+    /// 溜めにある (整数列だけ) の例 (最初の数本、診断の行に出す)
+    ex: Vec<Vec<Lit>>,
+}
+
+impl DupDiag {
+    fn note(&mut self, p: &MipProblem, pool: &LitConflictPool, c: &[Lit], leaf: bool) {
+        let k = super::conflict_pool::clause_key(c);
+        let w = self.who;
+        let cat = if self.ever.insert(k) {
+            0
+        } else if pool.contains(c) {
+            if c.iter().any(|&(j, _, _)| !p.is_int[j]) {
+                1
+            } else {
+                if self.ex.len() < 3 {
+                    self.ex.push(c.to_vec());
+                    if env_str!("ENOMOTO_MIP_LCGCONT_DBG").is_some() {
+                        eprintln!("LCGCONT_DBG relearn {:?} last_cont {}", c, self.last);
+                    }
+                }
+                2
+            }
+        } else {
+            match pool.rm_why.as_ref().and_then(|m| m.get(&k)) {
+                Some(&r) if (1..=5).contains(&r) => 2 + r as usize,
+                _ => 8,
+            }
+        };
+        self.n[w][cat] += 1;
+        if leaf {
+            self.n[w][9] += 1;
+        }
+    }
+}
+
+impl Drop for Engine {
+    fn drop(&mut self) {
+        if let Some(dd) = self.dup.as_ref() {
+            eprintln!("LCGDUP: {{\"n\": {:?}, \"cont\": {:?}, \"ex\": {:?}}}", dd.n, dd.cont, dd.ex);
+        }
+    }
 }
 
 impl Engine {
@@ -541,7 +638,11 @@ impl Engine {
         d.proof_reason_budget = u64::MAX;
         let base = d.stack_len();
         let has_cont = (0..n).any(|j| !p.is_int[j] && d.lo[j] < d.up[j]);
-        Engine {
+        let mut e = Engine {
+            probe_full: false,
+            probe_units: Vec::new(),
+            impl_edges: Vec::new(),
+            impl_seen: std::collections::HashSet::new(),
             d: Some(d),
             base,
             // 学んだ節で締めた変更の理由の表 (写しの表の番号。記録の順に積み、後戻りで切り詰める)
@@ -574,6 +675,7 @@ impl Engine {
             rows_all: false,
             row_stats: [0; 2],
             obj_stats: [0; 2],
+            dep_stats: [0; 3],
             sym: None,
             spool: LitConflictPool::new_with(n, 10_000, true, true),
             ipool: LitConflictPool::new_with(n, 10_000, true, true),
@@ -583,6 +685,18 @@ impl Engine {
             held: Vec::new(),
             hist: super::lcgwaste::on().then(Vec::new),
             lin: super::linlearn::LinPool::new(n, POOL_CAP),
+            dup: lcgdup().then(|| Box::new(DupDiag::default())),
+        };
+        if e.dup.is_some() {
+            e.pool.rm_why = Some(Default::default());
+        }
+        e
+    }
+
+    /// 診断 `ENOMOTO_MIP_LCGDUP`: これから学ぶ節を数える行 (0 = そのほか、1 = 木と並行の専用スレッド、2 = 前処理)
+    pub fn set_dup_who(&mut self, w: usize) {
+        if let Some(dd) = self.dup.as_mut() {
+            dd.who = w.min(2);
         }
     }
 
@@ -690,6 +804,9 @@ impl Engine {
         self.to_base(p);
         let cl: Vec<Vec<Lit>> = self.pool.live().filter(|c| keep(c)).cloned().collect();
         self.pool = LitConflictPool::new_with(p.n, POOL_CAP, true, true);
+        if self.dup.is_some() {
+            self.pool.rm_why = Some(Default::default());
+        }
         let mut k = 0usize;
         for c in &cl {
             if self.pool.add(c, false) {
@@ -712,6 +829,9 @@ impl Engine {
     pub fn reset_pool(&mut self, p: &MipProblem, clauses: &[Vec<Lit>]) {
         self.to_base(p);
         self.pool = LitConflictPool::new_with(p.n, POOL_CAP, true, true);
+        if self.dup.is_some() {
+            self.pool.rm_why = Some(Default::default());
+        }
         for c in clauses {
             self.pool.add(c, false);
         }
@@ -754,6 +874,20 @@ impl Engine {
     /// - 両側とも成り立つ: 両側に共通の整数列の境界は締め (長さ 1 の衝突として足す)、0-1 列の両側の値から同値 x = y・x = 1 − y を出し、
     ///   片側の含意 (x = v なら y = w) を衝突の組 (x = v と y = 1 − w は同時に成り立たない) として返す。
     /// `budget_ticks` (手間) を越えたら止める (調べた列の数を返す)。打ち切り値は使わない (前処理の道具は実行可能性の推論だけ)
+    /// 衝突の組 (0-1 列の文字 `2j` = x_j、`2j + 1` = 1 − x_j。同時に 1 にならない。[`MipProblem::conflict_edges`] と同じ形) を、探索役の定義域の
+    /// 含意の表 ([`Domain::add_implications`]。理由は衝突の解析で説明できる) に入れ、伝播に使う (プロービングの融合の段 2: 普通のプロービングが
+    /// 含意として伝播に使う組を、探索役も知る)。学んだ節の溜めには入れない (本数の上限で上書きされる)。入れた数を返す
+    pub fn add_conflict_pairs(&mut self, p: &MipProblem, pairs: &[(u32, u32)]) -> usize {
+        let Some(d) = self.d.as_mut() else { return 0 };
+        let ok: Vec<(u32, u32)> = pairs.iter().map(|&(a, b)| (a.min(b), a.max(b))).filter(|&(a, b)| a / 2 != b / 2 && ((b / 2) as usize) < p.n && self.impl_seen.insert((a, b))).collect();
+        self.impl_edges.extend_from_slice(&ok);
+        let all = std::mem::take(&mut self.impl_edges);
+        d.reset_implications(p, &all);
+        self.impl_edges = all;
+        self.prop_pos = 0;
+        ok.len()
+    }
+
     pub fn probe_sweep(&mut self, p: &MipProblem, mut logic: Option<&mut LogicView>, cols: &[usize], budget_ticks: f64, out: &mut ProbeOut) -> usize {
         if self.closed || self.d.is_none() {
             return 0;
@@ -812,6 +946,35 @@ impl Engine {
             self.d = Some(d);
             return 0;
         }
+        // `probe_full`: 前の呼び出しで見つけた長さ 1 の衝突を当てる
+        if self.probe_full && !self.probe_units.is_empty() {
+            for &(k, up, v) in &self.probe_units {
+                d.set_external(false);
+                if up {
+                    d.tighten_lower(p, k, v + 1.0);
+                } else {
+                    d.tighten_upper(p, k, v - 1.0);
+                }
+            }
+            match fix(&mut d, &mut self.pool, &mut logic, 0) {
+                Some(true) => {}
+                Some(false) => {
+                    self.closed = true;
+                    out.infeasible = true;
+                    d.backtrack_to(p, self.base);
+                    self.d = Some(d);
+                    return 0;
+                }
+                None => {
+                    d.backtrack_to(p, self.base);
+                    d.infeasible = false;
+                    d.conflict = None;
+                    self.d = Some(d);
+                    out.ticks += crate::ticks::total() - t0;
+                    return 0;
+                }
+            }
+        }
         let mut lvl0 = d.stack_len();
         let mut done = 0usize;
         for &j in cols {
@@ -836,7 +999,8 @@ impl Engine {
                 match fix(&mut d, &mut self.pool, &mut logic, mark) {
                     Some(true) => {
                         let mut seen = std::collections::HashSet::new();
-                        let ch: Vec<(usize, f64, f64)> = d.changes_since(mark).filter(|&(k, _, _)| k != j && p.is_int[k] && seen.insert(k)).map(|(k, _, _)| (k, d.lo[k], d.up[k])).collect();
+                        let full = self.probe_full;
+                        let ch: Vec<(usize, f64, f64)> = d.changes_since(mark).filter(|&(k, _, _)| k != j && (full || p.is_int[k]) && seen.insert(k)).map(|(k, _, _)| (k, d.lo[k], d.up[k])).collect();
                         side[v] = Some(ch);
                     }
                     Some(false) => {}
@@ -868,6 +1032,16 @@ impl Engine {
                     for &(k, l0, u0) in a {
                         if let Some(&(l1, u1)) = bm.get(&k) {
                             let (lo, up) = (l0.min(l1), u0.max(u1));
+                            // 連続列 (`probe_full` のときだけ記録される): 両側に共通の境界は前処理の縮約として返す
+                            if !p.is_int[k] {
+                                let tol = |x: f64| 1e-9 * (1.0 + x.abs());
+                                let nlo = if lo > d.lo[k] + tol(d.lo[k]) { lo } else { d.lo[k] };
+                                let nup = if up < d.up[k] - tol(d.up[k]) { up } else { d.up[k] };
+                                if nlo > d.lo[k] || nup < d.up[k] {
+                                    out.cont.push((k, nlo, nup));
+                                }
+                                continue;
+                            }
                             if lo > d.lo[k] {
                                 units.push((k, true, lo - 1.0));
                             }
@@ -881,16 +1055,35 @@ impl Engine {
                         }
                     }
                     // 片側の含意を衝突の組に (0-1 列だけ): x_j = v かつ x_k = 1 − w は成り立たない
+                    let mut new_pairs: Vec<(u32, u32)> = Vec::new();
                     for (v, s) in [(0u32, a), (1u32, b)] {
                         let lj = 2 * j as u32 + (1 - v);
                         for &(k, l, u) in s {
-                            if d.lo[k] == 0.0 && d.up[k] == 1.0 && l == u {
+                            if p.is_int[k] && d.lo[k] == 0.0 && d.up[k] == 1.0 && l == u {
                                 let w = l as u32;
                                 // x_k = 1 − w の文字: 1 − w = 1 なら 2k、0 なら 2k + 1
                                 let lk = 2 * k as u32 + w;
                                 out.edges.push((lj.min(lk), lj.max(lk)));
+                                if self.probe_full && self.impl_seen.insert((lj.min(lk), lj.max(lk))) {
+                                    new_pairs.push((lj.min(lk), lj.max(lk)));
+                                }
+                            } else if self.probe_full && !(p.is_int[k] && d.lo[k] == 0.0 && d.up[k] == 1.0) {
+                                // 相手が一般整数・連続列の片側の含意 (x_j = v なら k の境界が締まる)
+                                let tol = |x: f64| 1e-6 * (1.0 + x.abs());
+                                if u < d.up[k] - tol(d.up[k]) {
+                                    out.implied.push((j as u32, v == 1, k as u32, true, u));
+                                }
+                                if l > d.lo[k] + tol(d.lo[k]) {
+                                    out.implied.push((j as u32, v == 1, k as u32, false, l));
+                                }
                             }
                         }
+                    }
+                    // `probe_full`: 組を定義域の含意の表に入れ、後の列の伝播に使う (普通のプロービングの CLQPRB の `g`・EQUIV2 に当たる。
+                    // 今の列 j と相手はどちらも決まっていないので、待ち行列に積まなくてよい)
+                    if !new_pairs.is_empty() {
+                        d.add_implications(p.n, &new_pairs);
+                        self.impl_edges.extend_from_slice(&new_pairs);
                     }
                 }
             }
@@ -900,6 +1093,9 @@ impl Engine {
                 for u in &units {
                     self.pool.add(&[*u], false);
                     out.units.push(*u);
+                    if self.probe_full {
+                        self.probe_units.push(*u);
+                    }
                     let (k, up, v) = *u;
                     d.set_external(false);
                     // 衝突 {x_k <= v} なら x_k >= v + 1、{x_k >= v} なら x_k <= v − 1
@@ -923,6 +1119,9 @@ impl Engine {
         }
         out.probed += done;
         out.ticks += crate::ticks::total() - t0;
+        if self.probe_full && !out.infeasible {
+            out.root = Some((d.lo.clone(), d.up.clone()));
+        }
         d.backtrack_to(p, self.base);
         d.infeasible = false;
         d.conflict = None;
@@ -1143,6 +1342,41 @@ impl Engine {
         }
     }
 
+    /// 試作 `ENOMOTO_MIP_RCROW` ([`super::rcrow`]): 外の行 (被約費用の行) を線形の行の溜めに足す (`u` は今の打ち切り値、定数項なし)。
+    /// 写しを始めまで戻し、次の伝播で溜めの行を全部調べる。足した本数を返す
+    pub fn add_lin_rows(&mut self, p: &MipProblem, rows: Vec<super::rcrow::RcRow>, u: f64) -> usize {
+        if self.closed || rows.is_empty() || self.d.is_none() {
+            return 0;
+        }
+        self.to_base(p);
+        let mut k = 0usize;
+        for r in rows {
+            if self.lin.add_ext(p, r.coefs, r.scale, r.base, r.int_rhs, u, 1) {
+                k += 1;
+            }
+        }
+        k
+    }
+
+    /// 試作 `ENOMOTO_MIP_RCROW`: 外の行の右辺を打ち切り値 `u` で締め直す。締まった行があれば写しを始めまで戻す。締まった行の数を返す
+    pub fn lin_retarget(&mut self, p: &MipProblem, u: f64) -> usize {
+        if self.closed || !self.lin.has_ext || self.d.is_none() {
+            return 0;
+        }
+        let k = self.lin.retarget(p, u);
+        if k > 0 {
+            self.to_base(p);
+        }
+        k
+    }
+
+    /// 試作 `ENOMOTO_MIP_RCROW`: 外の行の数え [足した, 重なり, 矛盾, 締め, 締め直し, 生きている]
+    pub fn lin_ext_stats(&self) -> [u64; 6] {
+        let mut e = self.lin.ext_st;
+        e[5] = self.lin.ext_live() as u64;
+        e
+    }
+
     pub fn set_phase(&mut self, p: &MipProblem, x: &[f64]) {
         for j in 0..p.n.min(x.len()) {
             if p.is_int[j] {
@@ -1267,6 +1501,11 @@ impl Engine {
         let mut next_restart = self.next_restart;
         let c0 = self.conflicts;
         let mut out = Out { end: End::Timeout, learned: Vec::new(), conflicts: c0, decisions: 0, restarts: 0, solutions: 0, unknown_leaves: self.unknown_leaves, proof_leaves: 0, local_anal: 0, local_leaf: 0, max_step: 0.0, prop_halts: 0, sym: [0; 15], learned_img: Vec::new(), fj: [0; 4], learned_lbd: Vec::new() };
+        // 診断 `ENOMOTO_MIP_PRELCG_PROG=1`: 前処理の LCG の中 ([`COUNT_OBJ_ROW`] が立つ間) で、再スタートごとに、前の再スタートから学んだ節の
+        // 長さ・LBD の分布と除いた空間の量を 1 行出す ([`prog_line`])
+        let prog = COUNT_OBJ_ROW.with(|c| c.get()) && env_str!("ENOMOTO_MIP_PRELCG_PROG").is_some_and(|v| v == "1");
+        let mut prog_i = 0usize;
+        let prog_t0 = crate::ticks::total();
         // 表の行: 文字の側を係数の符号で (上限の文字は負)、右辺は負の NaN (探索役の節の印。`explain_change` が同じ列の文字も説明に入れる)
         let encode = |c: &[Lit]| -> (Vec<(usize, f64)>, f64) { (c.iter().map(|&(j, up, _)| (j, if up { -1.0 } else { 1.0 })).collect(), -f64::NAN) };
         let cutoff = self.cutoff;
@@ -1276,7 +1515,8 @@ impl Engine {
         let row_cols = self.row_cols.clone();
         let mut rows_all = self.rows_all;
         // 試作 `ENOMOTO_MIP_LINLEARN` ([`super::linlearn`]): 葉の証明の行 (`o` なら目的の行の矛盾も) を c-MIR で強めて学び、伝播に使う
-        let lin_on = super::linlearn::on();
+        // 試作 `ENOMOTO_MIP_RCROW`: 外から足した行 (被約費用の行) があれば、線形の行の伝播を回す
+        let lin_on = super::linlearn::on() || self.lin.has_ext;
         let lin_obj = super::linlearn::obj_on();
         // 段 2 (`c`): 衝突を線形の制約のままでも解析する
         let lin_conf = super::linlearn::conf_on();
@@ -1432,6 +1672,7 @@ impl Engine {
                             })
                         };
                         lin.st[10] += 1;
+                        lin.note_check(r, !matches!(res, LeRowTighten::Done(0) | LeRowTighten::Skip));
                         if matches!(res, LeRowTighten::Done(0) | LeRowTighten::Skip) {
                             lin.st[11] += 1;
                         }
@@ -1565,6 +1806,9 @@ impl Engine {
             prop_pos = d.stack_len();
             if let Some(st) = conflict {
                 out.conflicts += 1;
+                self.dep_stats[0] += decs.len() as u64;
+                self.dep_stats[1] += 1;
+                self.dep_stats[2] = self.dep_stats[2].max(decs.len() as u64);
                 if decs.is_empty() {
                     // 決定なしで矛盾: ノードの範囲と打ち切りだけから矛盾が出た
                     out.end = if out.unknown_leaves == 0 { End::Closed } else { End::Timeout };
@@ -1595,6 +1839,8 @@ impl Engine {
                 let obj_row;
                 let lits_c;
                 let proof_c;
+                // 診断 (LIFTEXPL の数えの種類): 目的と打ち切り値の行の矛盾から始める解析か
+                let obj_start = matches!(st, Start::Obj(_));
                 let start = match st {
                     Start::Src => match d.conflict {
                         Some(src) => ConflictStart::Src(src),
@@ -1614,12 +1860,18 @@ impl Engine {
                     }
                 };
                 let ta = std::time::Instant::now();
+                super::domain::LIFT_OBJ_START.with(|c| c.set(obj_start));
                 let confs = d.analyze_multi_bumps(p, start, prm.max_len, false, Some(&mut bumps), Some(&lookup));
+                super::domain::LIFT_OBJ_START.with(|c| c.set(false));
                 out.sym[9] += ta.elapsed().as_micros() as u64;
                 // 試作 `ENOMOTO_MIP_LINLEARN` の段 2 (`c`): 同じ衝突を線形の制約のままでも解析する (大域的に正しい節だけの溜めのとき。
                 // 約束 (対称性) の行は遡らない)。溜めに入れるかは、節を決めた後に成果で決める
-                let lin_res = if lin_conf && !tainted && st_kind == 0 {
-                    lin.us[3] += ta.elapsed().as_micros() as u64;
+                // 段 5 (`g`): 線形の成果が節に及ばない間は、節の解析の時間 × 成果の比の分だけ線形の解析をする
+                let lin_res = if lin_conf && !tainted && st_kind == 0 && {
+                    let cu = ta.elapsed().as_micros() as u64;
+                    lin.us[3] += cu;
+                    lin.gate(cu, pool.stats[0][1] + pool.stats[0][2])
+                } {
                     let llook = |r: i32| -> Option<(Vec<(usize, f64)>, f64)> {
                         if r == OBJ_REASON {
                             return obj_lim.is_finite().then(|| (prm.obj.to_vec(), obj_lim));
@@ -1674,9 +1926,10 @@ impl Engine {
                         (c, false)
                     }
                 };
+                let mut replaced = false;
                 if let Some((lc, lr, lbd)) = lin_res {
                     let prod = pool.stats[0][1] + pool.stats[0][2];
-                    lin.offer(p, lc, lr, lbd, learned.len(), prod);
+                    replaced = lin.offer(p, lc, lr, lbd, learned.len(), prod) == super::linlearn::Offer::Replace;
                 }
                 // 後戻りの段: 節の文字の段 (今の記録で、その文字を成り立たせた変更の決定の段、1 から)。最も高い段の文字が 1 つ (UIP) なら
                 // 2 番目に高い段まで戻し (その文字が成り立たなくなり、否定を課せる)、2 つ以上 (解析が UIP まで行き着かなかった) なら最も高い段を
@@ -1694,6 +1947,14 @@ impl Engine {
                 // 葉の形: 戻す前の決定の文字 (学んだ節が何も課せないときに、外した段の決定の否定を印付きで課すため)
                 let dec_lits: Vec<Lit> = if sym.as_deref().is_some_and(|s| s.lex && s.leaf) {
                     decs.iter().map(|&(k, _)| d.trail_entry(k)).map(|(j, up, v, _)| (j, up, v)).collect()
+                } else {
+                    Vec::new()
+                };
+                // 試作 `ENOMOTO_MIP_LCGCONT` (analysis/lcgdup_20261208): 連続列の文字を含む大域の節を学んだら、戻す前の決定の文字を全部覚える
+                // (課す文字の否定が緩めた形で定義域を変えないとき、決定の否定の節で代える)
+                let cont_dec: Vec<Lit> = if (lcgcont() || self.dup.is_some()) && learned.iter().any(|&(j, _, _)| !p.is_int[j]) {
+                    let v: Vec<Lit> = decs.iter().map(|&(k, _)| d.trail_entry(k)).map(|(j, up, v, _)| (j, up, v)).collect();
+                    if v.iter().all(|&(j, _, _)| p.is_int[j]) { v } else { Vec::new() }
                 } else {
                     Vec::new()
                 };
@@ -1724,6 +1985,11 @@ impl Engine {
                         h.push(learned.clone());
                     }
                 }
+                if global && !tainted && !marked {
+                    if let Some(dd) = self.dup.as_mut() {
+                        dd.note(p, &pool, &learned, false);
+                    }
+                }
                 if global && !tainted && !marked && learned.len() <= prm.max_len {
                     out.learned.push(learned.clone());
                     let mut lv: Vec<u32> = pl.iter().map(|&(_, l)| l).filter(|&l| l > 0).collect();
@@ -1747,7 +2013,8 @@ impl Engine {
                 // 節を足し、成り立っていない文字が 1 つなら、その否定を理由つきで課す (戻した後は普通それが UIP)。
                 // 印付きの節は印付きの溜めに入れる (試作 `LCGSYM`)
                 let tp = if marked { &mut spool } else { &mut pool };
-                if tp.add(&learned, false) {
+                // 段 4 (`LINLEARN` の `r`): 個数の形を節の代わりに入れたら、節は溜めに入れない (後戻りと課す文字には使う)
+                if !(replaced && !marked) && tp.add(&learned, false) {
                     tp.rewatch_last(&pl);
                 }
                 // 試作 `LCGSYM` の写し: 印のない大域の節を生成元で写した節も足す (写した節は写さない)
@@ -1785,6 +2052,46 @@ impl Engine {
                         d.tighten_upper(p, j, if int { v.ceil() - 1.0 } else { v });
                     }
                     d.set_external(false);
+                } else if open.len() == 1 && {
+                    // 課す文字が連続列で、その否定 (緩めた形 x >= v・x <= v) が今の定義域を締めない: このままでは同じ決定に戻って同じ衝突を
+                    // 学び直す (analysis/lcgdup_20261208)。`LCGCONT` では、決定を全部打ち消す節 (大域的に正しい。衝突は決定と大域の事実から出た)
+                    // を溜めに足し、成り立たない文字が 1 つならその否定を課す
+                    let (j, up, v) = *open[0];
+                    let noop = !p.is_int[j] && if up { d.lo[j] >= v } else { d.up[j] <= v };
+                    if noop {
+                        if let Some(dd) = self.dup.as_mut() {
+                            dd.cont[0] += 1;
+                        }
+                    }
+                    noop && lcgcont() && !marked && !cont_dec.is_empty()
+                } {
+                    let c = cont_dec;
+                    let op: Vec<Lit> = c.iter().filter(|l| !lit_holds(p, &d, l)).copied().collect();
+                    let cm = lcgcont_mode();
+                    if (cm == 1 || (cm == 2 && op.len() == 1)) && pool.add(&c, false) {
+                        pool.set_last_lbd(c.len().max(1) as u32);
+                        pool.rewatch_last_import(p, &d);
+                    }
+                    if let Some(dd) = self.dup.as_mut() {
+                        dd.cont[1] += 1;
+                        dd.cont[2] += (op.len() == 1) as u64;
+                        if env_str!("ENOMOTO_MIP_LCGCONT_DBG").is_some() {
+                            let ld: Vec<(usize, bool, f64, f64, f64)> = learned.iter().map(|&(j, u, v)| (j, u, v, d.lo[j], d.up[j])).collect();
+                            let cd: Vec<(usize, bool, f64, f64, f64, bool)> = c.iter().map(|&(j, u, v)| (j, u, v, d.lo[j], d.up[j], p.is_int[j])).collect();
+                            dd.last = format!("learned {ld:?} dec {cd:?} op {op:?}");
+                        }
+                    }
+                    if op.len() == 1 {
+                        let (j, up, v) = op[0];
+                        table.push(encode(&c));
+                        d.set_cut_tag(TAG_OFF + table.len() - 1);
+                        if up {
+                            d.tighten_lower(p, j, v.floor() + 1.0);
+                        } else {
+                            d.tighten_upper(p, j, v.ceil() - 1.0);
+                        }
+                        d.set_external(false);
+                    }
                 } else if open.len() == 1 {
                     let (j, up, v) = *open[0];
                     table.push(if marked { encode_sym(&learned) } else { encode(&learned) });
@@ -1844,6 +2151,9 @@ impl Engine {
                     decs.clear();
                     table.truncate(tlen);
                     prop_pos = base;
+                    if prog {
+                        prog_line(p, &d, base, &out, &mut prog_i, crate::ticks::total() - prog_t0, "restart");
+                    }
                     // 試作 `ENOMOTO_MIP_CLSIMP` の `r`: 再スタートで学んだ節を簡単にする (答え待ちの葉がある間は回さない)
                     if super::clause_simp::has('r') && !(leafq && issued > self.confirmed) {
                         pool.simp_search += crate::ticks::total() - simp_s0;
@@ -2185,6 +2495,12 @@ impl Engine {
                     tbl_next = (2 * (d.stack_len() - base).max(1)).min(TAG_ROOM / 2);
                 }
                 prop_pos = prop_pos.min(k_last);
+                // 診断 `ENOMOTO_MIP_LCGDUP`: 溜めに足す前に照らす (外に出す節だけ)
+                if bounded_leaf && self.root && !tainted {
+                    if let (Some(dd), Some(pc)) = (self.dup.as_mut(), if !sym_lex { Some(&c) } else { full.as_ref() }) {
+                        dd.note(p, &pool, pc, true);
+                    }
+                }
                 if sym_lex {
                     spool.add(&c, false);
                     out.sym[2] += 1;
@@ -2247,6 +2563,12 @@ impl Engine {
             under = Under::Unsat { core: Vec::new(), cutoff: obj_dep.then_some(host.limit().min(cutoff)) };
         }
         self.obj_dep = obj_dep;
+        if prog {
+            prog_line(p, &d, base, &out, &mut prog_i, crate::ticks::total() - prog_t0, match out.end {
+                End::Closed => "closed",
+                _ => "end",
+            });
+        }
         // 状態を戻す (衝突・確かめられない葉の数は通算、返す数はこの呼び出しの分)
         self.conflicts = out.conflicts;
         self.unknown_leaves = out.unknown_leaves;
@@ -2631,4 +2953,57 @@ mod tests {
             other => panic!("expected a solution, got {other:?}"),
         }
     }
+}
+
+
+/// 診断 `ENOMOTO_MIP_PRELCG_PROG` の 1 行 (前処理の LCG の進みの兆し): `out.learned[*i..]` (前の行から後に学んだ節) の長さ・LBD の
+/// 中央値・平均・分布 (1・2・3-4・5-8・9-16・17 以上)、Σ(1/2)^長さ、長さ 1・2 の数と、根 (`base`) で固定の整数列の数。呼び出しの始めからの
+/// 衝突の数・手間も出す
+fn prog_line(p: &MipProblem, d: &Domain, base: usize, out: &Out, i: &mut usize, ticks: f64, what: &str) {
+    let a = (*i).min(out.learned.len());
+    let lens: Vec<usize> = out.learned[a..].iter().map(|c| c.len()).collect();
+    let lbds: Vec<u32> = out.learned_lbd.get(a..).map_or(Vec::new(), |s| s.to_vec());
+    *i = out.learned.len();
+    let med = |mut v: Vec<f64>| -> f64 {
+        if v.is_empty() {
+            return f64::NAN;
+        }
+        v.sort_by(|x, y| x.total_cmp(y));
+        v[v.len() / 2]
+    };
+    let mean = |v: &[f64]| if v.is_empty() { f64::NAN } else { v.iter().sum::<f64>() / v.len() as f64 };
+    let lf: Vec<f64> = lens.iter().map(|&l| l as f64).collect();
+    let bf: Vec<f64> = lbds.iter().map(|&l| l as f64).collect();
+    let mut hist = [0usize; 6];
+    for &l in &lens {
+        let b = match l {
+            0 | 1 => 0,
+            2 => 1,
+            3..=4 => 2,
+            5..=8 => 3,
+            9..=16 => 4,
+            _ => 5,
+        };
+        hist[b] += 1;
+    }
+    let space: f64 = lens.iter().map(|&l| 0.5f64.powi(l as i32)).sum();
+    // 根で固定の整数列 (戻した後の定義域。`base` より上の分は数えない)
+    let _ = base;
+    let fixed = (0..p.n).filter(|&j| p.is_int[j] && d.lo[j] == d.up[j]).count();
+    eprintln!(
+        "MIP: PRELCG PROG {what}: conflicts {} restarts {} ticks {:.4e}: learned {} len med {} mean {:.2} lbd med {} mean {:.2} hist [1, 2, 3-4, 5-8, 9-16, 17+] {:?} space {:.4e} units {} pairs {} fixed {}",
+        out.conflicts,
+        out.restarts,
+        ticks,
+        lens.len(),
+        med(lf.clone()),
+        mean(&lf),
+        med(bf.clone()),
+        mean(&bf),
+        hist,
+        space,
+        hist[0],
+        hist[1],
+        fixed
+    );
 }
