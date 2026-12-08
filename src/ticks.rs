@@ -85,6 +85,51 @@ pub fn lcg_extra() -> bool {
     LCG_EXTRA.with(|v| v.get())
 }
 
+/// `k` の LCG の数の種類 ([`lcg_count`])。0 衝突解析の索引 (列 × 2 + 記録の長さ)、1 説明が読む項、2 節の溜めに足した文字、
+/// 3 見張りの付け直しで並べた文字、4 見張りを移すときに節の中を調べた文字、5 LCG の 1 回の用意 (列 + 非零)、
+/// 6 LCG の間に PROP に足された生の数 (呼び手が前後の差で足す)
+pub const LX_N: usize = 7;
+pub const LX_NAMES: [&str; LX_N] = ["anal", "expl", "add", "rewatch", "scan", "setup", "prop"];
+
+thread_local! {
+    static LX: [Cell<u64>; LX_N] = const { [const { Cell::new(0) }; LX_N] };
+}
+
+/// `k` の LCG の間 ([`lcg_extra`]) だけ、種類 `k` の数を `n` 足す (重み [`lx_weights`] で [`total`] に入る)
+#[inline]
+pub fn lcg_count(k: usize, n: u64) {
+    if lcg_extra() {
+        LX.with(|x| x[k].set(x[k].get().wrapping_add(n)));
+    }
+}
+
+/// [`lcg_count`] の数の今の値 (診断と当てはめ用)
+pub fn lcg_raw() -> [u64; LX_N] {
+    LX.with(|x| std::array::from_fn(|k| x[k].get()))
+}
+
+/// 部分ごとの生の数の今の値 (診断と当てはめ用)
+pub fn raw_parts() -> [u64; NK] {
+    RAW.with(|r| std::array::from_fn(|k| r[k].get()))
+}
+
+/// [`lcg_count`] の数の重み (1 単位あたりの手間)。`ENOMOTO_T_TICKS_W_LX_<名前>` で変えられる。
+/// 既定は analysis/det1t_20261208 で LCG の 1 回の壁時計の秒に当てはめた値
+fn lx_weights() -> &'static [f64; LX_N] {
+    static W: std::sync::OnceLock<[f64; LX_N]> = std::sync::OnceLock::new();
+    W.get_or_init(|| {
+        let mut w = [0.0; LX_N];
+        for (k, n) in LX_NAMES.iter().enumerate() {
+            if let Ok(v) = std::env::var(format!("ENOMOTO_T_TICKS_W_LX_{}", n.to_uppercase())) {
+                if let Ok(x) = v.parse::<f64>() {
+                    w[k] = x;
+                }
+            }
+        }
+        w
+    })
+}
+
 /// [`lcg_extra`] を真にし、捨てるときに元に戻す見張り
 pub struct LcgExtraGuard(bool);
 
@@ -157,6 +202,9 @@ pub fn total() -> f64 {
     let w = weights();
     let wd = diag_weight();
     let base: f64 = RAW.with(|r| (0..NK).map(|k| w[k] * r[k].get() as f64).sum());
+    // 試作 `ENOMOTO_MIP_DET1T` の `k` の LCG の数 (それ以外では 0 のまま)
+    let lw = lx_weights();
+    let base = base + LX.with(|x| (0..LX_N).map(|k| lw[k] * x[k].get() as f64).sum::<f64>());
     if wd > 0.0 {
         base + wd * DIAG.with(|c| c.get()) as f64
     } else {

@@ -1638,9 +1638,7 @@ impl Domain {
         }
         let (rlo, rup) = self.root_bounds();
         // 試作 `ENOMOTO_MIP_DET1T` の `k` (LCGBANK の LCG の間だけ): 下の索引の確保と走査 (列 × 2 + 記録の長さ) を手間に数える
-        if crate::ticks::lcg_extra() {
-            crate::ticks::add(crate::ticks::PROP, (2 * p.n + self.stack.len()) as u64);
-        }
+        crate::ticks::lcg_count(0, (2 * p.n + self.stack.len()) as u64);
         let glo = |j: usize| rlo[j].max(self.global_lo[j]);
         let gup = |j: usize| rup[j].min(self.global_up[j]);
         // (列, 側) ごとの最後の変更と、各変更の 1 つ前の同じ (列, 側) の変更 (前に辿って `before` より前のものを探す)
@@ -1795,9 +1793,7 @@ impl Domain {
             let mut dbg_it = dbg_terms.iter().flatten().copied();
             let terms: &mut dyn Iterator<Item = (usize, f64)> = if dbg_terms.is_some() { &mut dbg_it } else { terms };
             // 試作 `ENOMOTO_MIP_DET1T` の `k` (LCGBANK の LCG の間だけ): 説明に読む項の数を数える
-            if crate::ticks::lcg_extra() {
-                crate::ticks::add(crate::ticks::PROP, terms.size_hint().0 as u64 + 1);
-            }
+            crate::ticks::lcg_count(1, terms.size_hint().0 as u64 + 1);
             let proved = std::cell::Cell::new(false);
             let res = (|| -> Option<Vec<usize>> {
             let mut base = 0.0f64;
