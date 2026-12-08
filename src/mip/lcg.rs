@@ -535,6 +535,13 @@ pub struct Engine {
     dup: Option<Box<DupDiag>>,
 }
 
+/// 試作 `ENOMOTO_MIP_LCGCONT` (analysis/lcgdup_20261208): 学んだ節の課す文字が連続列で、緩めた否定が定義域を締めないとき、
+/// 決定を全部打ち消す節で代える (同じ衝突の学び直しの輪を断つ)
+pub fn lcgcont() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| env_str!("ENOMOTO_MIP_LCGCONT").is_some_and(|v| !matches!(v, "" | "0" | "off")))
+}
+
 /// 診断 `ENOMOTO_MIP_LCGDUP` (analysis/lcgdup_20261208): LCG の探索役が同じ節を学び直す訳を数える (道筋は変えない)
 pub fn lcgdup() -> bool {
     static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
@@ -550,6 +557,8 @@ pub struct DupDiag {
     pub who: usize,
     ever: std::collections::HashSet<u64>,
     pub n: [[u64; 10]; 3],
+    /// 連続列の文字を課す否定が定義域を締めなかった回数、そのうち決定を打ち消す節を足した回数 (`LCGCONT`)、そのうち否定を課した回数
+    pub cont: [u64; 3],
     /// 溜めにある (整数列だけ) の例 (最初の数本、診断の行に出す)
     ex: Vec<Vec<Lit>>,
 }
@@ -585,7 +594,7 @@ impl DupDiag {
 impl Drop for Engine {
     fn drop(&mut self) {
         if let Some(dd) = self.dup.as_ref() {
-            eprintln!("LCGDUP: {{\"n\": {:?}, \"ex\": {:?}}}", dd.n, dd.ex);
+            eprintln!("LCGDUP: {{\"n\": {:?}, \"cont\": {:?}, \"ex\": {:?}}}", dd.n, dd.cont, dd.ex);
         }
     }
 }
@@ -1829,6 +1838,14 @@ impl Engine {
                 } else {
                     Vec::new()
                 };
+                // 試作 `ENOMOTO_MIP_LCGCONT` (analysis/lcgdup_20261208): 連続列の文字を含む大域の節を学んだら、戻す前の決定の文字を全部覚える
+                // (課す文字の否定が緩めた形で定義域を変えないとき、決定の否定の節で代える)
+                let cont_dec: Vec<Lit> = if (lcgcont() || self.dup.is_some()) && global && !tainted && learned.iter().any(|&(j, _, _)| !p.is_int[j]) {
+                    let v: Vec<Lit> = decs.iter().map(|&(k, _)| d.trail_entry(k)).map(|(j, up, v, _)| (j, up, v)).collect();
+                    if v.iter().all(|&(j, _, _)| p.is_int[j]) { v } else { Vec::new() }
+                } else {
+                    Vec::new()
+                };
                 // phase を覚える (外す 0-1 列の値)
                 for (j, _, _) in d.changes_since(target) {
                     if p.is_int[j] && d.lo[j] == d.up[j] {
@@ -1923,6 +1940,40 @@ impl Engine {
                         d.tighten_upper(p, j, if int { v.ceil() - 1.0 } else { v });
                     }
                     d.set_external(false);
+                } else if open.len() == 1 && {
+                    // 課す文字が連続列で、その否定 (緩めた形 x >= v・x <= v) が今の定義域を締めない: このままでは同じ決定に戻って同じ衝突を
+                    // 学び直す (analysis/lcgdup_20261208)。`LCGCONT` では、決定を全部打ち消す節 (大域的に正しい。衝突は決定と大域の事実から出た)
+                    // を溜めに足し、成り立たない文字が 1 つならその否定を課す
+                    let (j, up, v) = *open[0];
+                    let noop = !p.is_int[j] && if up { d.lo[j] >= v } else { d.up[j] <= v };
+                    if noop {
+                        if let Some(dd) = self.dup.as_mut() {
+                            dd.cont[0] += 1;
+                        }
+                    }
+                    noop && lcgcont() && !marked && !cont_dec.is_empty()
+                } {
+                    let c = cont_dec;
+                    if pool.add(&c, false) {
+                        pool.set_last_lbd(c.len().max(1) as u32);
+                        pool.rewatch_last_import(p, &d);
+                    }
+                    let op: Vec<Lit> = c.iter().filter(|l| !lit_holds(p, &d, l)).copied().collect();
+                    if let Some(dd) = self.dup.as_mut() {
+                        dd.cont[1] += 1;
+                        dd.cont[2] += (op.len() == 1) as u64;
+                    }
+                    if op.len() == 1 {
+                        let (j, up, v) = op[0];
+                        table.push(encode(&c));
+                        d.set_cut_tag(TAG_OFF + table.len() - 1);
+                        if up {
+                            d.tighten_lower(p, j, v.floor() + 1.0);
+                        } else {
+                            d.tighten_upper(p, j, v.ceil() - 1.0);
+                        }
+                        d.set_external(false);
+                    }
                 } else if open.len() == 1 {
                     let (j, up, v) = *open[0];
                     table.push(if marked { encode_sym(&learned) } else { encode(&learned) });
