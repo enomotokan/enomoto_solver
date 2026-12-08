@@ -357,6 +357,27 @@ impl SideFlow {
     }
 }
 
+/// [`SideFlow::finish`] を通らずに捨てられたとき (求解が途中で戻ったなど) も、止めの合図と終わりの知らせを送ってスレッドを待つ
+/// (analysis/unify_20261208 の 5 節)。`finish` はスレッドの手を取り出す (時間の上限を過ぎたときは待たずに手放す) ので、その後は何もしない
+impl Drop for SideFlow {
+    fn drop(&mut self) {
+        if self.handle.is_none() && self.lcg_handle.is_none() {
+            return;
+        }
+        self.stop.store(true, Ordering::Relaxed);
+        if let Some(h) = self.lcg_handle.take() {
+            let _ = h.join();
+        }
+        // FJ のスレッドは終わりの知らせ (`Msg::Quit`) で抜ける。送れないときは待たない (待つと止まりうる)
+        let sent = self.st.try_borrow().is_ok_and(|s| s.tx.send(Msg::Quit).is_ok());
+        if let Some(h) = self.handle.take() {
+            if sent || h.is_finished() {
+                let _ = h.join();
+            }
+        }
+    }
+}
+
 /// 副の流れで出た解のうち元の問題 `q` で実行可能な一番良いものの目的値を、その時点で全体の暫定解の記録 ([`super::record_incumbent`]:
 /// 最初の解の時刻・`ENOMOTO_MIP_TRACE_INC`) に入れる。解そのものは前処理の終わりに [`SideFlow::finish`] で開始解の経路に渡す (今と同じ)。
 /// それまでは、前処理の始めに見つけた解も前処理の後でしか記録されず、最初の解の時刻が前処理の長さだけ遅れて見えた

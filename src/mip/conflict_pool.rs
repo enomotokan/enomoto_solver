@@ -203,6 +203,9 @@ pub struct LitConflictPool {
     index_len: usize,
     live_lits: usize,
     keys: std::collections::HashSet<u64>,
+    /// 診断 `ENOMOTO_MIP_LCGDUP` ([`super::lcg::lcgdup`]): 捨てた衝突の鍵 → 捨てた訳 (1 = 部分の順位、2 = LBD、3 = 順位 (使われた回数 + 1) / LBD、
+    /// 4 = 枠の上書き、5 = 年齢)。`Some` のときだけ記録する
+    pub rm_why: Option<std::collections::HashMap<u64, u8>>,
     slot_key: Vec<u64>,
     /// 評価済みの印 (呼び出しごとに `stamp` を進める)。
     seen: Vec<u32>,
@@ -318,6 +321,7 @@ impl LitConflictPool {
             index_len: 0,
             live_lits: 0,
             keys: std::collections::HashSet::new(),
+            rm_why: None,
             slot_key: Vec::new(),
             seen: Vec::new(),
             stamp: 0,
@@ -446,6 +450,7 @@ impl LitConflictPool {
         for &s in &live[..k] {
             if let Some(old) = self.slots[s].take() {
                 self.live_lits -= old.len();
+                if let Some(m) = self.rm_why.as_mut() { m.insert(self.slot_key[s], 1); }
                 self.keys.remove(&self.slot_key[s]);
                 self.deep_remove(s, true, self.slot_key[s]);
                 self.removed += 1;
@@ -544,6 +549,7 @@ impl LitConflictPool {
         for &s in &live[..k] {
             if let Some(old) = self.slots[s].take() {
                 self.live_lits -= old.len();
+                if let Some(m) = self.rm_why.as_mut() { m.insert(self.slot_key[s], 2); }
                 self.keys.remove(&self.slot_key[s]);
                 self.deep_remove(s, true, self.slot_key[s]);
                 self.removed += 1;
@@ -563,6 +569,7 @@ impl LitConflictPool {
         for &s in &live[..k] {
             if let Some(old) = self.slots[s].take() {
                 self.live_lits -= old.len();
+                if let Some(m) = self.rm_why.as_mut() { m.insert(self.slot_key[s], 3); }
                 self.keys.remove(&self.slot_key[s]);
                 self.deep_remove(s, true, self.slot_key[s]);
                 self.removed += 1;
@@ -667,6 +674,7 @@ impl LitConflictPool {
     pub fn rebuilt(&self, n: usize, clauses: &[(Vec<Lit>, u32)]) -> Self {
         let mut q = Self::new_with(n, self.cap, self.wmode, self.lbdmode);
         q.max_age = self.max_age;
+        q.rm_why = self.rm_why.clone();
         for (c, lbd) in clauses {
             if !c.is_empty() && q.add(c, false) {
                 q.set_last_lbd(*lbd);
@@ -764,6 +772,7 @@ impl LitConflictPool {
             if let Some(old) = self.slots[s].take() {
                 self.overwritten += 1;
                 self.live_lits -= old.len();
+                if let Some(m) = self.rm_why.as_mut() { m.insert(self.slot_key[s], 4); }
                 self.keys.remove(&self.slot_key[s]);
                 self.deep_remove(s, false, self.slot_key[s]);
             }
@@ -1103,6 +1112,7 @@ impl LitConflictPool {
                         if self.ages[s] > self.max_age {
                             if let Some(old) = self.slots[s].take() {
                                 self.live_lits -= old.len();
+                                if let Some(m) = self.rm_why.as_mut() { m.insert(self.slot_key[s], 5); }
                                 self.keys.remove(&self.slot_key[s]);
                                 self.deep_remove(s, true, self.slot_key[s]);
                                 self.removed += 1;
@@ -1342,6 +1352,7 @@ impl LitConflictPool {
                             if self.ages[s] > self.max_age {
                                 if let Some(old) = self.slots[s].take() {
                                     self.live_lits -= old.len();
+                                    if let Some(m) = self.rm_why.as_mut() { m.insert(self.slot_key[s], 5); }
                                     self.keys.remove(&self.slot_key[s]);
                                     self.deep_remove(s, true, self.slot_key[s]);
                                     self.removed += 1;
