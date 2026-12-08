@@ -58,6 +58,10 @@ use std::collections::HashSet;
 /// - `V`: 回の長さを効率で決める (親の依頼 2026-12-07)。前の回の LCG の効率 (成果 / 手間) が LCG 以外の前処理の効率 (LCG の回の間に
 ///   前処理が締めた境界 1 本を 1/2、足した衝突の組 1 本を 1/4 とした成果 / その手間の合計) を上回ったときだけ、倍の長さで次の回を回す。
 ///   lpprobe の最初の LP の後は前の回と同じ長さで 1 回試し直す
+/// - `G` (`V` を含む。親の依頼 2026-12-08): 進みの兆しで回を続ける。`V` の規則で止まる回でも、前の回と比べて、学んだ節の長さの中央値・
+///   LBD の中央値が下がった、または手間あたりの除いた空間 (学んだ節の重みの和) が増えたなら、倍の長さで続ける (閾値は置かない)。
+///   兆しだけで続けた回の手間の合計は LCG 以外の手間を越えない (`B` の上限と同じ)
+/// - `I` (親の依頼 2026-12-08): 学んだ節の成果の重みを、(1/2)^長さ の代わりに、文字ごとの成り立つ範囲の割合の積にする ([`clause_weight`])
 /// - `W` (`V` を含む。親の依頼 2026-12-07): `V` の比べる相手 (LCG 以外の前処理の効率) に、最初の回の前の前処理の成果と手間も入れる。
 ///   成果は前処理の前の問題 ([`note_original`]) から締めた境界 1 本を 1/2・足した衝突の組 1 本を 1/4、手間はそれまでの前処理の手間。
 ///   前処理が出し尽くした後 (回の間の成果が 0 に近い) でも、比べる相手が 0 に寄らない
@@ -76,7 +80,7 @@ pub(crate) fn on() -> bool {
 }
 
 pub(crate) fn has(c: char) -> bool {
-    on() && env_str!("ENOMOTO_MIP_PRELCG").is_some_and(|v| v.contains(c) || (c == 'V' && v.contains('W')) || (v.contains('A') && implied_by_a(c, v)))
+    on() && env_str!("ENOMOTO_MIP_PRELCG").is_some_and(|v| v.contains(c) || (c == 'V' && (v.contains('W') || v.contains('G'))) || (v.contains('A') && implied_by_a(c, v)))
 }
 
 /// `A` (まとめた形) が含む文字: `F` と、主の求解のスレッドが 2 本以上なら `k` (`K` を付ければ 2 本以上でも持ち越す)。
@@ -197,6 +201,13 @@ struct State {
     pre_ticks: f64,
     edges_len: usize,
     v_retry: bool,
+    /// `G`: 回ごとの進みの兆し (学んだ節の長さの中央値・LBD の中央値・手間あたりの除いた空間)。前の回と今の回
+    g_prev: Option<(f64, f64, f64)>,
+    g_last: Option<(f64, f64, f64)>,
+    /// `G`: 進みの兆しだけで続けた回の手間の合計 (LCG 以外の手間を越えない)
+    g_spent: f64,
+    /// `G`: この回は兆しだけで続けた
+    g_cont: bool,
     sol: Option<Vec<f64>>,
     /// 大域的に正しい学んだ衝突 (探索の `learned` とプロービングの手の長さ 1 の衝突)。探索役の溜めには、確かめられない葉を外す
     /// ノードの中だけの節 ([`Engine::is_tainted`]) も入りうるので、持ち越すのはこちら
@@ -598,6 +609,13 @@ pub(crate) fn round(prob: &mut MipProblem, verbose: bool) -> Round {
         let e_pre = s.pre_gain / s.pre_ticks.max(1.0);
         if s.last_gain > 0.0 && e_lcg > e_pre {
             2.0 * s.last_used
+        } else if has('G') {
+            // `G`: 見える成果で続けられなくても、前の回より学んだ節の長さ・LBD の中央値が下がった、または手間あたりの除いた空間が
+            // 増えたなら、倍の長さで続ける。ただし兆しだけで続けた回の手間の合計は LCG 以外の手間 (`other`) を越えない
+            match (s.g_prev, s.g_last) {
+                (Some((l0, b0, r0)), Some((l1, b1, r1))) if l1 < l0 || b1 < b0 || r1 > r0 => (2.0 * s.last_used).min(other - s.g_spent).max(0.0),
+                _ => 0.0,
+            }
         } else {
             0.0
         }
@@ -633,6 +651,12 @@ pub(crate) fn round(prob: &mut MipProblem, verbose: bool) -> Round {
             return if pend > 0 { Round::Changed } else { Round::Same };
         }
     };
+    // `G`: この回が兆しだけで続けた回か (V の規則だけなら止まる回)
+    if has('G') {
+        if let Some(s) = stx.as_mut() {
+            s.g_cont = !s.v_retry && !(s.last_gain > 0.0 && s.last_gain / s.last_used.max(1.0) > s.pre_gain / s.pre_ticks.max(1.0));
+        }
+    }
     if !(budget > 0.0) {
         let pend = stx.as_mut().map_or(0, |s| std::mem::take(&mut s.pending_rc));
         ST.with(|s| *s.borrow_mut() = stx);
@@ -716,6 +740,10 @@ pub(crate) fn round(prob: &mut MipProblem, verbose: bool) -> Round {
                 pre_ticks: w0.1,
                 edges_len: 0,
                 v_retry: false,
+                g_prev: None,
+                g_last: None,
+                g_spent: 0.0,
+                g_cont: false,
                 sol: None,
                 feas_units: Vec::new(),
                 feas_equiv: Vec::new(),
@@ -883,6 +911,10 @@ pub(crate) fn round(prob: &mut MipProblem, verbose: bool) -> Round {
     // (学んだ節の Σ(1/2)^長さ / 手間) で分ける ([`e_plan`])。`E` がなければ CDCL の手だけ (今まで通り)
     let plan: Vec<(usize, f64)> = if has('E') { e_plan(&mut s, budget - (crate::ticks::total() - tr0)) } else { vec![(0, f64::INFINITY)] };
     let mut e_log: Vec<(usize, f64, f64)> = Vec::new();
+    // `G`: この回に学んだ節の長さ・LBD と除いた空間 (`I` なら文字の重みは範囲の割合)
+    let mut g_lens: Vec<f64> = Vec::new();
+    let mut g_lbds: Vec<f64> = Vec::new();
+    let mut g_space = 0.0f64;
     for &(cap, slice) in &plan {
         if !(slice > 0.0) {
             continue;
@@ -917,6 +949,11 @@ pub(crate) fn round(prob: &mut MipProblem, verbose: bool) -> Round {
             let prev = super::lcg::COUNT_OBJ_ROW.with(|c| c.replace(true));
             let (_, out) = s.eng.solve_under(prob, None, &prm, &mut h, &[]);
             super::lcg::COUNT_OBJ_ROW.with(|c| c.set(prev));
+            if has('G') {
+                g_lens.extend(out.learned.iter().map(|c| c.len() as f64));
+                g_lbds.extend(out.learned_lbd.iter().map(|&b| b as f64));
+                g_space += out.learned.iter().map(|c| clause_weight(prob, c)).sum::<f64>();
+            }
             if has('E') {
                 for c in &out.learned {
                     if s.e_keys.insert(key(c)) {
@@ -938,7 +975,7 @@ pub(crate) fn round(prob: &mut MipProblem, verbose: bool) -> Round {
                 obj_used.1 += out.learned.len() as u64;
                 for c in &out.learned {
                     if s.long_keys.insert(key(c)) && (s.restart_eff.is_none() || c.len() <= 2) {
-                        gain += 0.5f64.powi(c.len() as i32);
+                        gain += clause_weight(prob, c);
                     }
                 }
                 if let Some(x) = sol {
@@ -1084,9 +1121,10 @@ pub(crate) fn round(prob: &mut MipProblem, verbose: bool) -> Round {
             k => {
                 s.st.learned[2] += 1;
                 if s.long_keys.insert(key(c)) && s.restart_eff.is_none() {
-                    gain += 0.5f64.powi(k as i32);
-                    gain_c += 0.5f64.powi(k as i32);
-                    gain_long += 0.5f64.powi(k as i32);
+                    let w = clause_weight(prob, c);
+                    gain += w;
+                    gain_c += w;
+                    gain_long += w;
                 }
             }
         }
@@ -1304,6 +1342,25 @@ pub(crate) fn round(prob: &mut MipProblem, verbose: bool) -> Round {
     let used = crate::ticks::total() - tr0;
     s.spent += used;
     s.last_used = used;
+    if has('G') {
+        let med = |mut v: Vec<f64>| -> f64 {
+            if v.is_empty() {
+                return f64::INFINITY;
+            }
+            v.sort_by(|a, b| a.total_cmp(b));
+            v[v.len() / 2]
+        };
+        // 兆しだけで続けた回 (V の規則では止まる回) の手間を数える
+        if s.g_cont {
+            s.g_spent += used;
+        }
+        s.g_prev = s.g_last;
+        s.g_last = Some((med(g_lens), med(g_lbds), g_space / used.max(1.0)));
+        if verbose {
+            let (l, b, r) = s.g_last.unwrap();
+            eprintln!("MIP: PRELCG G: round {}: learned len med {l} lbd med {b} space {:.4e} per tick {:.4e}; continued by the sign {} (sign rounds {:.3e} ticks)", s.st.rounds, g_space, r, s.g_cont, s.g_spent);
+        }
+    }
     s.v_retry = false;
     // `B`: 打ち切り値に頼る節の成果 (上の `gain` の始めの分) と境界・組・同値を縮約の成果とし、長い衝突だけの回は成果なしとする
     s.last_len = budget;
@@ -1894,4 +1951,25 @@ pub(crate) fn probe_compare(p0: &MipProblem, p1: &MipProblem, equiv: &[(usize, u
         q_both,
         ib_bin_by_edge
     );
+}
+
+
+/// 学んだ節が除く空間の割合 (成果の重み)。既定は Σ の項 (1/2)^長さ。`I` (親の依頼 2026-12-08) では、文字ごとに、その文字が成り立つ範囲の
+/// 割合を掛ける (整数列の文字 {x <= v} は (v − lo + 1) / (up − lo + 1)、{x >= v} は (up − v + 1) / (up − lo + 1)。0-1 列は 1/2 で今と同じ。
+/// 境界が無限の列・連続列は 1/2)
+fn clause_weight(p: &MipProblem, c: &[Lit]) -> f64 {
+    if !has('I') {
+        return 0.5f64.powi(c.len() as i32);
+    }
+    c.iter()
+        .map(|&(j, up, v)| {
+            if j >= p.n || !p.is_int[j] || !p.col_lo[j].is_finite() || !p.col_up[j].is_finite() {
+                return 0.5;
+            }
+            let (lo, hi) = (p.col_lo[j], p.col_up[j]);
+            let w = hi - lo + 1.0;
+            let f = if up { (v - lo + 1.0) / w } else { (hi - v + 1.0) / w };
+            f.clamp(0.0, 1.0)
+        })
+        .product()
 }
