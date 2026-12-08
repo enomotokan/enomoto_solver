@@ -511,6 +511,8 @@ pub struct Engine {
     pub row_stats: [u64; 2],
     /// 診断 `ENOMOTO_MIP_LCGSHARE_DIAG`: 目的と打ち切りの行の伝播が [矛盾した回数, 境界を締めた数]
     pub obj_stats: [u64; 2],
+    /// 診断 `ENOMOTO_MIP_LCGPROOF`: 矛盾したときの決定の深さ [和, 回数, 最大] (数えるだけで道筋は変えない)
+    pub dep_stats: [u64; 3],
     /// 試作 `LCGSYM` の対称性 ([`SymLex`]、[`Engine::set_symmetry`])。なければ使わない
     sym: Option<Box<SymLex>>,
     /// 試作 `LCGSYM`: 印付きの学んだ節 (約束に頼る。探索役の中だけで使い、木には渡さない)
@@ -574,6 +576,7 @@ impl Engine {
             rows_all: false,
             row_stats: [0; 2],
             obj_stats: [0; 2],
+            dep_stats: [0; 3],
             sym: None,
             spool: LitConflictPool::new_with(n, 10_000, true, true),
             ipool: LitConflictPool::new_with(n, 10_000, true, true),
@@ -1565,6 +1568,9 @@ impl Engine {
             prop_pos = d.stack_len();
             if let Some(st) = conflict {
                 out.conflicts += 1;
+                self.dep_stats[0] += decs.len() as u64;
+                self.dep_stats[1] += 1;
+                self.dep_stats[2] = self.dep_stats[2].max(decs.len() as u64);
                 if decs.is_empty() {
                     // 決定なしで矛盾: ノードの範囲と打ち切りだけから矛盾が出た
                     out.end = if out.unknown_leaves == 0 { End::Closed } else { End::Timeout };
@@ -1595,6 +1601,8 @@ impl Engine {
                 let obj_row;
                 let lits_c;
                 let proof_c;
+                // 診断 (LIFTEXPL の数えの種類): 目的と打ち切り値の行の矛盾から始める解析か
+                let obj_start = matches!(st, Start::Obj(_));
                 let start = match st {
                     Start::Src => match d.conflict {
                         Some(src) => ConflictStart::Src(src),
@@ -1614,7 +1622,9 @@ impl Engine {
                     }
                 };
                 let ta = std::time::Instant::now();
+                super::domain::LIFT_OBJ_START.with(|c| c.set(obj_start));
                 let confs = d.analyze_multi_bumps(p, start, prm.max_len, false, Some(&mut bumps), Some(&lookup));
+                super::domain::LIFT_OBJ_START.with(|c| c.set(false));
                 out.sym[9] += ta.elapsed().as_micros() as u64;
                 // 試作 `ENOMOTO_MIP_LINLEARN` の段 2 (`c`): 同じ衝突を線形の制約のままでも解析する (大域的に正しい節だけの溜めのとき。
                 // 約束 (対称性) の行は遡らない)。溜めに入れるかは、節を決めた後に成果で決める

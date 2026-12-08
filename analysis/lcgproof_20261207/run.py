@@ -67,7 +67,7 @@ def rss_mb(pid):
     return 0.0
 
 
-PAT = re.compile(r"MIP: PRELCG summary|MIP: PRELCG round \d+: (closed|the problem is infeasible)|the presolve LCG continued in the root LP|closed the gap to the prune limit|LCGTHREAD: closed at|ROOTLCG: .*closed true|CLOSESTOP: the tree was closed|objective bisection closed|^LCGTHREAD: \{|MIP: LCGBANK leaves|MIP: literal conflicts: added|MIP: restart")
+PAT = re.compile(r"MIP: PRELCG summary|MIP: PRELCG round \d+: (closed|the problem is infeasible)|the presolve LCG continued in the root LP|closed the gap to the prune limit|LCGTHREAD: closed at|ROOTLCG: .*closed true|CLOSESTOP: the tree was closed|objective bisection closed|^LCGTHREAD: \{|MIP: LCGBANK leaves|MIP: literal conflicts: added|MIP: restart|^LCGWASTE: \{")
 PROOF = "MIP: LCGPROOF "
 
 
@@ -75,7 +75,7 @@ def pick(lines):
     """診断 LCGPROOF の行 (全部、多ければ頭と尻) と、閉じた理由・LCG の勘定の行"""
     pf = [l.strip() for l in lines if l.startswith(PROOF)]
     if len(pf) > 400: pf = pf[:100] + pf[-300:]
-    keep = [l.strip()[:900] for l in lines if PAT.search(l)]
+    keep = [l.strip()[:4000 if l.startswith("LCGWASTE") else 900] for l in lines if PAT.search(l)]
     return {"proof": pf, "lines": keep[-40:]}
 
 
