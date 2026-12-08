@@ -2495,8 +2495,8 @@ pub(crate) fn sym_orig_cut_on() -> bool {
 }
 
 /// 試作 `ENOMOTO_MIP_HNFBR` (改良 11-08、既定では使わない): HNFPRE の合同式の表 (`dom.cong`) のある列の分枝を、置き換えずに
-/// y = (x - r)/m の刻みで扱う (候補 [`Solver::fractional`]、強分岐の子の境界、擬似費用の距離と分数部分)。表は `ENOMOTO_MIP_HNFPRE=1` と
-/// 同じに作る ([`super::hnf::mode`])
+/// y = (x - r)/m の刻みで扱う (候補 [`Solver::fractional`]、強分岐の子の境界、擬似費用の距離と分数部分)。表は `ENOMOTO_MIP_HNFPRE` の既定
+/// (`full`) と同じに作る ([`super::hnf::mode`])
 pub(crate) fn hnfbr_on() -> bool {
     !matches!(env_str!("ENOMOTO_MIP_HNFBR"), None | Some("") | Some("0"))
 }
@@ -21730,7 +21730,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let est_gain: f64 = frac.iter().map(|&(j, v)| self.pc.estimate_gain(j, self.bfr(j, v))).sum();
             let estimate = node_obj + est_gain;
             let f = self.bfr(col, value);
-            // 試作 `ENOMOTO_MIP_HNFPRE`: 合同式があれば子の上下限を合同式に合う値まで詰める
+            // `ENOMOTO_MIP_HNFPRE` (既定 `full`): 合同式があれば子の上下限を合同式に合う値まで詰める
             let (vdn, vup) = match &self.dom.cong {
                 Some(t) => (t.round_down(col, value.floor()), t.round_up(col, value.ceil())),
                 None => (value.floor(), value.ceil()),
@@ -24706,6 +24706,20 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let closed = self.lcgt_tick();
             if self.params.verbose && closed {
                 eprintln!("MIP: LCGTHREAD: closed at {at} ({:.2}s)", self.start.elapsed().as_secs_f64());
+            }
+            // 診断 `ENOMOTO_MIP_LCGT_STAGE=1`: 根の呼び口ごとに、それまでの LCG のスレッドの秒・空きのコアを待って休んだ秒 (`i`)・衝突の数を出す
+            // (段の間の差が、その段で LCG が回った秒)
+            if self.params.verbose && env_str!("ENOMOTO_MIP_LCGT_STAGE").is_some_and(|v| v == "1") {
+                if let Some(h) = self.lcgt.as_ref() {
+                    eprintln!(
+                        "MIP: LCGT STAGE {at}: wall {:.3}s, lcg {:.3}s, root wait {:.3}s ({} waits), conflicts {}",
+                        self.start.elapsed().as_secs_f64(),
+                        h.sh.stat(0) as f64 * 1e-6,
+                        h.sh.stat(15) as f64 * 1e-6,
+                        h.sh.stat(16),
+                        h.sh.stat(1)
+                    );
+                }
             }
             return closed;
         }
