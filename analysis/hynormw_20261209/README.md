@@ -10,7 +10,7 @@
 
 | 分担 | 台 |
 |---|---|
-| 0 | Gzru |
+| 0 | 1beed (KDx、Gzru から付け替え) |
 | 1 | Fd1i (FVbj から付け替え) |
 | 2 | Gm3w (Fd1i から付け替え) |
 | 3 | GATE (JhRi) |
