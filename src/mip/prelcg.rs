@@ -261,12 +261,8 @@ struct State {
     first_basis: Option<(usize, usize, super::lp::Basis)>,
     /// 試作 `N` (ポートフォリオ型、[`Helper`]): 補助の探索役
     helpers: Vec<Helper>,
-    /// `N`: 次の回に立てる補助の探索役の数 (連鎖のスレッドがあれば、成果で貸し借りする。[`n_plan`])
-    n_help: usize,
     /// `N`: 学んだ節の鍵 (補助の探索役の新しい節の成果を数える)
     n_keys: HashSet<u64>,
-    /// `N`: 連鎖 (FJ・Local-MIP) の最良が良くなった通算の回数 (前の回の終わり)
-    n_fj_ser: u64,
     /// `N` の数え: [回, 補助の探索役を回した切れの延べ, 補助の衝突, 補助の学んだ節, うち新しい節, 補助が閉じた, 補助の解, 主へ渡した節, 補助へ渡した節, 借りたスレッドの延べ]
     n_st: [u64; 10],
 }
@@ -326,21 +322,11 @@ fn lbd_better_half(cl: &[Vec<Lit>], lbd: &[u32]) -> Vec<Vec<Lit>> {
     out
 }
 
-/// `N`: 次の回の補助の探索役の数。連鎖 (FJ・Local-MIP) のスレッドがなければ、主の分を除いた全部 (空いている)。あれば、前の回の成果で
-/// 貸し借りする: 補助の探索役が新しい節を学び、連鎖の最良が良くならなかったら 1 本増やし、その逆なら 1 本減らす (どちらも成果か、
-/// どちらも成果なしなら同じ)。比べるのは成果のあるなしだけで、閾値は置かない。測るため、連鎖があるときも 1 本は残す
-fn n_plan(cur: usize, chain: Option<usize>, help_new: bool, fj_better: bool, threads: usize) -> usize {
-    match chain {
-        None => threads.saturating_sub(1),
-        Some(k) => {
-            let next = match (help_new, fj_better) {
-                (true, false) => cur + 1,
-                (false, true) => cur.saturating_sub(1),
-                _ => cur,
-            };
-            next.clamp(1, k.max(1))
-        }
-    }
+/// `N`: 補助の探索役の数 (利用者の指示 2026-12-09 で固定の形): 連鎖 (FJ・Local-MIP) が立っていれば、連鎖に 1 本を残し、
+/// 主の前処理の流れ (主の探索役を兼ねる) のほかの残りを補助に当てる (4T なら補助 2 本・連鎖 1 本)。連鎖がなければ主のほかの全部。
+/// 2T で連鎖があれば 0 本 (主と連鎖だけ)
+fn n_plan(threads: usize, chain: bool) -> usize {
+    if chain { threads.saturating_sub(2) } else { threads.saturating_sub(1) }
 }
 
 /// `N`: 回の間だけ連鎖のスレッドを借り、抜けるときに返す
@@ -999,9 +985,7 @@ fn round_inner(prob: &mut MipProblem, verbose: bool) -> Round {
                 leaf: LeafSlot::default(),
                 first_basis: None,
                 helpers: Vec::new(),
-                n_help: 0,
                 n_keys: HashSet::new(),
-                n_fj_ser: 0,
                 n_st: [0; 10],
             }
         }
@@ -1170,19 +1154,13 @@ fn round_inner(prob: &mut MipProblem, verbose: bool) -> Round {
     // 試作 `N` (ポートフォリオ型): この回に並べる補助の探索役の数を決め、連鎖 (FJ・Local-MIP) のスレッドを回の間だけ借りる
     let n_threads = THREADS.load(std::sync::atomic::Ordering::Relaxed);
     let n_chain = super::prechain::chain_state();
-    let n_new0 = s.n_st[4];
     let _n_lend = LendGuard;
     let n_active = if has('N') && n_threads >= 2 && !has('c') {
-        if s.n_help == 0 {
-            s.n_help = match n_chain {
-                None => n_threads - 1,
-                Some((k, _)) => k.div_ceil(2).max(1),
-            };
-            s.n_fj_ser = n_chain.map_or(0, |c| c.1);
-        }
+        let want = n_plan(n_threads, n_chain.is_some());
+        // 連鎖があれば、補助の数だけ連鎖のスレッドを回の間だけ借りる (連鎖には 1 本残る)
         let k = match n_chain {
-            None => s.n_help,
-            Some(_) => super::prechain::lend(s.n_help),
+            None => want,
+            Some(_) => super::prechain::lend(want),
         };
         s.n_st[9] += k as u64;
         while s.helpers.len() < k {
@@ -1405,13 +1383,9 @@ fn round_inner(prob: &mut MipProblem, verbose: bool) -> Round {
             s.st.leaf_lp_secs += std::mem::take(&mut hp.lp_secs);
             hp.leaf = LeafSlot::default();
         }
-        let fj_ser = super::prechain::chain_state().map_or(s.n_fj_ser, |c| c.1);
-        let next = n_plan(s.n_help, n_chain.map(|c| c.0), s.n_st[4] > n_new0, fj_ser > s.n_fj_ser, n_threads);
-        s.n_fj_ser = fj_ser;
-        s.n_help = next;
         eprintln!(
-            "PRELCG_N: round {} helpers {} next {} chain {:?} slices {} conflicts {} learned {} new {} closed {} sols {} to_main {} to_helpers {} lent {}",
-            s.st.rounds, n_active, next, n_chain.map(|c| c.0), s.n_st[1], s.n_st[2], s.n_st[3], s.n_st[4], s.n_st[5], s.n_st[6], s.n_st[7], s.n_st[8], s.n_st[9]
+            "PRELCG_N: round {} helpers {} chain {:?} slices {} conflicts {} learned {} new {} closed {} sols {} to_main {} to_helpers {} lent {}",
+            s.st.rounds, n_active, n_chain.map(|c| c.0), s.n_st[1], s.n_st[2], s.n_st[3], s.n_st[4], s.n_st[5], s.n_st[6], s.n_st[7], s.n_st[8], s.n_st[9]
         );
     }
     if verbose && has('E') {
