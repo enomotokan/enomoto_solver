@@ -362,3 +362,10 @@ HNG2 の試作 `ENOMOTO_MIP_PRBORD` (既定は切) を、P の側からも使え
   - P (置き換え) は neos8・neos-960392・roll3000・rout で速くなりました。
   - 一方で neos-860300・swath1・graph20-20-1rand・nw04 では遅くなりました。
   - この 1 本の計測だけでは、既定を変える根拠にはなりません。
+
+### 4.9 `APQJ` の fuzz (2026-12-09)
+
+FcsJ の既定を決める計測の腕 `APQJ` を、57c53f460 の版 (`$S/pyW7`) で本当の 1T・4T の fuzz にかけました (`eqfuzz/fuzz_APQJ.out`)。
+
+- 結果: 22 本すべて誤り 0 でした。cargo test は 493 通過しました。
+- comboharm の strict 9・12 は、値の一致だけの以前の判定の数です。`APQ` の時と同じ数です。
