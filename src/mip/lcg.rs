@@ -500,6 +500,8 @@ pub struct Engine {
     tainted: bool,
     restart_i: u64,
     next_restart: u64,
+    /// 再スタートの間隔の単位 (衝突の数、Luby 列に掛ける。既定 100。試作 PRELCG の `N` の補助の探索役で変える)
+    restart_unit: u64,
     /// 通算の衝突の数 (再スタートの間隔に使う)
     conflicts: u64,
     /// 通算の確かめられない葉の数 (1 以上なら閉じない)
@@ -749,6 +751,7 @@ impl Engine {
             tainted: false,
             restart_i: 1,
             next_restart: 100 * luby(1),
+            restart_unit: 100,
             conflicts: 0,
             unknown_leaves: 0,
             closed: false,
@@ -1543,6 +1546,12 @@ impl Engine {
 
     /// ノードの中だけで正しい節 (確かめられない葉を外す決定の否定・解析で大域の節が作れなかったときの決定の否定) を足したか。
     /// 足した後は、学ぶ節も仮定の下の矛盾 (`Under::Unsat`) もそれに頼りうるので、ほかのノード (仮定) では正しくない (試作 `LCGNODE`)
+    /// 試作 PRELCG の `N` ([`super::prelcg`]、ポートフォリオ型の補助の探索役): 再スタートの間隔の単位を変える (次の再スタートから)
+    pub(crate) fn set_restart_unit(&mut self, u: u64) {
+        self.restart_unit = u.max(1);
+        self.next_restart = self.conflicts + self.restart_unit * luby(self.restart_i);
+    }
+
     /// 試作 `ENOMOTO_MIP_LINPRE` ([`super::linpre`]): これから学ぶ線形の行に、打ち切り値に頼る印を付けるか
     pub(crate) fn lin_set_dep(&mut self, on: bool) {
         self.lin.dep_mode = on;
@@ -1662,7 +1671,7 @@ impl Engine {
         self.heap = VarHeap::new(p, &self.act);
         self.inc = 1.0;
         self.restart_i = 1;
-        self.next_restart = self.conflicts + 100 * luby(1);
+        self.next_restart = self.conflicts + self.restart_unit * luby(1);
         if phase.len() == p.n {
             self.phase = phase;
         }
@@ -2474,7 +2483,7 @@ impl Engine {
                 // 再スタート
                 if out.conflicts >= next_restart {
                     restart_i += 1;
-                    next_restart = out.conflicts + 100 * luby(restart_i);
+                    next_restart = out.conflicts + self.restart_unit * luby(restart_i);
                     out.restarts += 1;
                     if super::lcgx('c') {
                         pool.reduce_rank();
