@@ -12,6 +12,8 @@ G="env ENOMOTO_MIP_REL_GAP=1e-9"
 # run 名前 台本 問題数 [残りの引数...]
 run() {
   name=$1; sc=$2; n=$3; shift 3
+  # 続きから: 出力 ($OUT) に結果まで出た本は飛ばす (コンテナの再起動に備える)
+  if [ -n "${OUT:-}" ] && awk -v n="== $name " 'index($0,n)==1{f=1;next} f&&/^(bad|done) /{print "x";exit} /^== /{f=0}' "$OUT" | grep -q x; then return; fi
   echo "== $name (t$ENOMOTO_MIP_THREADS): $sc $n $*"
   $G python3 analysis/fuzzthreads_20261207/thrcheck.py $sc 2 "$@" 2>&1 >/dev/null | grep THREADS-SEEN
   $G python3 $sc $n "$@" > $L/$name.log 2>&1; echo "rc=$?"; tail -1 $L/$name.log
