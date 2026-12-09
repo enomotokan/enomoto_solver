@@ -571,7 +571,8 @@ pub fn lcgcont() -> bool {
 /// 3 = 溜めに足さず、1 つのときだけ課す (理由の表にだけ置く)。どれも大域でない節 (探索役の中だけで使う節) にも使う。
 /// 4 = 解析で整数列の UIP まで遡る ([`super::domain::Domain::int_uip`])。それでも課す文字が連続列で定義域を締めないとき (連続列の決定がある・
 /// 遡れない理由があるとき) は形 1 と同じに決定を打ち消す節を使う。5 = 4 に加えて、学んだ節の浅い段の文字を再帰の自己包摂で縮める
-/// ([`super::domain::Domain::rec_min`])。
+/// ([`super::domain::Domain::rec_min`])。長さの上限は縮約の前の長さで比べ、最初の段の節だけを縮める (12 節で直した)。6 = 5 の初めの形 (上限を縮約の後の長さで比べ、どの段の節も縮める、
+/// [`super::domain::Domain::rec_min_post`])。
 /// 2026-12-09 に既定を 4 にした (analysis/lcgdup_20261208 の 11 節、親の依頼・利用者の承認)。`0`・`off` で前の既定 (何もしない) に戻る
 pub fn lcgcont_mode() -> u8 {
     static V: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
@@ -686,8 +687,9 @@ impl Engine {
         let n = p.n;
         let mut d = dom.clone();
         d.minimize = super::lcgx('e');
-        d.int_uip = matches!(lcgcont_mode(), 4 | 5);
-        d.rec_min = lcgcont_mode() == 5;
+        d.int_uip = matches!(lcgcont_mode(), 4..=6);
+        d.rec_min = matches!(lcgcont_mode(), 5 | 6);
+        d.rec_min_post = lcgcont_mode() == 6;
         d.cut_reason_budget = u64::MAX;
         d.proof_reason_budget = u64::MAX;
         let base = d.stack_len();
@@ -1357,6 +1359,7 @@ impl Engine {
         d.minimize = old.minimize;
         d.int_uip = old.int_uip;
         d.rec_min = old.rec_min;
+        d.rec_min_post = old.rec_min_post;
         d.cut_reason_budget = old.cut_reason_budget;
         d.proof_reason_budget = old.proof_reason_budget;
         self.base = d.stack_len();
@@ -1673,6 +1676,7 @@ impl Engine {
         d.minimize = old.minimize;
         d.int_uip = old.int_uip;
         d.rec_min = old.rec_min;
+        d.rec_min_post = old.rec_min_post;
         for j in 0..lo0.len().min(p.n) {
             if lo0[j] > d.lo[j] {
                 d.tighten_global(p, j, false, lo0[j]);
@@ -2350,7 +2354,7 @@ impl Engine {
                     let c = cont_dec;
                     let op: Vec<Lit> = c.iter().filter(|l| !lit_holds(p, &d, l)).copied().collect();
                     let cm = lcgcont_mode();
-                    if (cm == 1 || cm == 4 || cm == 5 || (cm == 2 && op.len() == 1)) && pool.add(&c, false) {
+                    if (cm == 1 || (4..=6).contains(&cm) || (cm == 2 && op.len() == 1)) && pool.add(&c, false) {
                         pool.set_last_lbd(c.len().max(1) as u32);
                         pool.rewatch_last_import(p, &d);
                     }
