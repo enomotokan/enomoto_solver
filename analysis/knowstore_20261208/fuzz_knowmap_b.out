@@ -50,3 +50,5 @@ bad 0 of 300 time 9.9
 rc=0
 bad 0 of 200 {'optimal': 189, 'infeasible': 11} time 18.7
 == symrestart_t4 (b): ENOMOTO_MIP_THREADS=4 python3 analysis/knowstore_20261208/fuzz_symrestart.py 200 0
+rc=0
+bad 0 of 200 with nodes 24 with restarts 7 restarts 11 dom at restarts (domcol, on sym, dualfix, on sym, orbitope rows partial, full, tie on sym, orbitope rows partial by ties, DOMSYM dropped domcol, dualfix) [0, 0, 376, 255, 32, 86, 0, 0, 0, 0] problems with dom on sym 7 with partial orbitope rows 1 with partial orbitope rows by ties 0 time 173.8
