@@ -44,3 +44,9 @@ done 1000 (seeds 0..999): mismatches 0, HiGHS statuses {'Infeasible': 614, 'Opti
 rc=0
 bad 0 of 500 time 6.5
 == clique_t4 (b): ENOMOTO_MIP_THREADS=4 ENOMOTO_MIP_REL_GAP=1e-9 python3 scripts/mip_fuzz_clique.py 300 0
+rc=0
+bad 0 of 300 time 9.9
+== mcf_t4 (b): ENOMOTO_MIP_THREADS=4 ENOMOTO_MIP_REL_GAP=1e-9 python3 scripts/mip_fuzz_mcf.py 200 0
+rc=0
+bad 0 of 200 {'optimal': 189, 'infeasible': 11} time 18.7
+== symrestart_t4 (b): ENOMOTO_MIP_THREADS=4 python3 analysis/knowstore_20261208/fuzz_symrestart.py 200 0
