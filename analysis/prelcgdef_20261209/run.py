@@ -21,6 +21,10 @@ CFGS = {
     "AJ": {"ENOMOTO_MIP_PRELCG": "AJ"},
     "APJ": {"ENOMOTO_MIP_PRELCG": "APJ"},
     "APQJ": {"ENOMOTO_MIP_PRELCG": "APQJ"},
+    # H7if のポートフォリオ型 (N、4T 以上で補助の探索役を並べる。1T・2T は N なしと同じ)。H7if の台で A と並べて 4T だけ回す
+    "AN": {"ENOMOTO_MIP_PRELCG": "AN"},
+    "AJN": {"ENOMOTO_MIP_PRELCG": "AJN"},
+    "APQJN": {"ENOMOTO_MIP_PRELCG": "APQJN"},
 }
 sys.path.insert(0, str(D.parent / "cbcimpl_20261029"))
 import probs as _p58  # noqa: E402

@@ -67,8 +67,10 @@ python analysis/protoscreen_20261124/check_default.py          # 「全部一致
 git fetch origin wheels-v021
 git show FETCH_HEAD:enomoto_solver-0.2.1-cp39-abi3-manylinux_2_28_x86_64.whl > /tmp/enomoto_solver-0.2.1-cp39-abi3-manylinux_2_28_x86_64.whl
 sha256sum /tmp/enomoto_solver-0.2.1-cp39-abi3-manylinux_2_28_x86_64.whl   # 50372d9388e7f685252dad0057679f9136161410e9c8d7464d4b1f2513751d3f
-python3 -m venv .v021env && .v021env/bin/pip install --no-index /tmp/enomoto_solver-0.2.1-cp39-abi3-manylinux_2_28_x86_64.whl
-#   (scripts/setup_pypi.sh 0.2.1 <wheel> でもよい。こちらは venv に highspy も PyPI から入れるが、v021 の腕は highspy を使わない)
+python3 -m venv --system-site-packages .v021env && .v021env/bin/pip install --no-index /tmp/enomoto_solver-0.2.1-cp39-abi3-manylinux_2_28_x86_64.whl
+#   --system-site-packages: 0.2.1 の worker (enomoto_solver.benchmark_highs) は import highspy をするので、system の highspy 1.15.1 を見せる
+#   (venv の enomoto_solver 0.2.1 が system の今の版より先に読まれる。run.py が e.__file__ に .v021env があるかを確かめる)。
+#   scripts/setup_pypi.sh 0.2.1 <wheel> でもよい (こちらは venv に highspy==1.15.1 を PyPI から入れる)
 # 5. 計測 (2 時間の上限で止まったら同じコマンドで回し直す。setsid・nohup は使わない)
 timeout 6900 python analysis/rel240d_20261209/run.py K         # → analysis/rel240d_20261209/res_sK.jsonl (作業木の中)
 ```
@@ -80,4 +82,38 @@ timeout 6900 python analysis/rel240d_20261209/run.py K         # → analysis/re
 
 ## 3. 見積りと台の数
 
-(試しの後で書く)
+`plan.py K` の見積り (速さ 1 の機械、1 問の 9 回を 1 組として LPT で詰める):
+
+| 腕 | 見積り (時間) | 見積りの出どころ (問題の数、残りは 630 秒) |
+|---|---:|---|
+| def_t1・nolcg_t1 | 26.9 ずつ | rel240c の def_t1 (240) |
+| def_t4・nolcg_t4 | 23.8 ずつ | rel240c の def_t4 (240) |
+| v021_t1 / v021_t4 | 28.4 / 24.4 | rel240c の v021 (240) |
+| highs_t1 / highs_t4 | 29.8 / 30.2 | highs_t4: vshighs (186)。highs_t1: losses_20261123 (42)、ほかは highs_t4 の値 |
+| scip_t1 | 30.8 | vsscip (186) |
+| **計** | **245.0** (2160 回) | nolcg を外すと 194.3 (1680 回) |
+
+- 台の数と 1 台あたりの時間 (速さ 1 の機械。2 時間の上限ごとに回し直す手間は入れていない):
+
+| 台の数 | 9 腕 (2160 回) | nolcg なし (1680 回) |
+|---:|---:|---:|
+| 12 | 20.4 時間 | 16.2 時間 |
+| 16 | 15.3 時間 | 12.1 時間 |
+| 20 | 12.3 時間 | 9.7 時間 |
+| 24 | 10.2 時間 | 8.1 時間 |
+
+- rel240c (4 腕、960 回) は 12 台で 1 台約 9 時間だった。今回はその約 2.3 倍。
+- HiGHS・SCIP は 54 問 (Mittelmann 以外) の実時間が分からず 630 秒で見積もった。解ける問題があれば実際は短くなる。
+- rel240c の def の見積りは前の版 (3ebfad861) の値。今の既定はそれより速い問題が多いので、少し多めの見積り。
+
+## 4. 試し (版 2e707e01c、2026-12-09)
+
+`shards_try.json` (3 問 × 9 腕、上限 20 秒) → `res_try.jsonl`。markshare_4_0・neos8・bnatt500、1 台 (この台、Gzru)。
+
+- 全 9 腕が動き、行の `ver` は腕ごとに `cur-2e707e01c`・`pypi-0.2.1`・`highspy-1.15.1`・`pyscipopt-6.3.0-scip-10.0.2` になった。
+- 版の確かめは通った (今の版・0.2.1 の venv・highspy・pyscipopt / SCIP)。
+- 最初の試しでは、v021 が 6 回とも crash した。
+  - 原因: 0.2.1 の worker が `import highspy` をするのに、venv に highspy がなかった。
+  - 直し: venv を `--system-site-packages` で作り直した (2 節の 4)。
+- nolcg で LCG が止まることを確かめた: neos8 を `ENOMOTO_MIP_LOG=1` で回すと、LCG を含む行は def では 1T 3 行・4T 5 行、nolcg では 1T・4T とも 0 行。
+- 結果の値 (20 秒): neos8 は全腕で最適 (def 1T 7.6 秒・nolcg 6.7・v021 6.7・HiGHS 4.4・SCIP 2.3 秒)。markshare_4_0 は当方 3 腕だけが解く。bnatt500 は全腕が上限。
