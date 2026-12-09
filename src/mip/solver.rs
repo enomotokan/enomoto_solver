@@ -32583,6 +32583,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         for &(a, b) in &new_edges {
                             super::know::k2_note(a, b, scope, super::know::Src::ObjProbe);
                         }
+                        if super::know::read_has('c') && super::know::k2_len() >= 2 * self.learned2_at_build.max(1) {
+                            self.clique_graph = None;
+                        }
                     }
                     self.dom.add_implications(p.n, &new_edges);
                     new_edges.clear();
@@ -33759,6 +33762,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 if a / 2 != b / 2 {
                     let src = if self.lit_conflicts.mark_lcg { super::know::Src::Lcg } else { super::know::Src::Conflict };
                     super::know::k2_note(a, b, super::know::tree_scope(super::know::Scope::below(ku.min(self.prune_limit()))), src);
+                    // KNOWREAD `c`: K2 がクリークのカットの表を作ったときの 2 倍になったら作り直させる ([`Self::clique_graph_get`])
+                    if super::know::read_has('c') && super::know::k2_len() >= 2 * self.learned2_at_build.max(1) {
+                        self.clique_graph = None;
+                    }
                 }
             }
         }

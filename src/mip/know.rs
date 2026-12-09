@@ -183,6 +183,7 @@ pub(crate) fn on() -> bool {
 /// - `b`: 再スタートの子の木の問題に、K1 (境界) と K2 (衝突の組) のうち子の打ち切り値で使えるものを入れる (`mod.rs` の `know_read_into`)
 /// - `T` (試し、fuzz の力を上げる用): 再スタートの前に全部の列の大域の境界を K1 に書く
 /// - `X` (試し、fuzz の力を確かめる用。誤答を出しうる): 再スタートの子の前処理の後の写し (`rebase`) を飛ばす
+/// - `c`: クリークのカットの表 (`clique_graph_get`) を、問題の衝突の組 + K2 の使える組で作る (LEARN2 `t` の代わり)
 /// - `r`: 再スタートで持ち越す長さ 2 の節 (LEARN2 `r`・`e`、SCCEQ `r` の材料) を、自分のスレッドの `learned2` の代わりに K2 から読む
 ///   (札が基準で使えるもの、対称性・支配の札は除く)
 pub(crate) fn read_has(c: char) -> bool {
@@ -334,6 +335,11 @@ pub(crate) fn k1_since(pos: &mut usize) -> Vec<K1> {
 /// K2 の位置 `pos` から先の追記を返し、`pos` を進める
 pub(crate) fn k2_since(pos: &mut usize) -> Vec<K2> {
     with(|s| s.k2_since(pos)).unwrap_or_default()
+}
+
+/// K2 の件数 (倉庫を使っていなければ 0)
+pub(crate) fn k2_len() -> usize {
+    with(|s| s.k2.len()).unwrap_or(0)
 }
 
 /// K1 のうち、刈りの上限 `limit` の読み手が使ってよい境界を列ごとに締めた (下限, 上限)。倉庫を使っていなければ `None`
