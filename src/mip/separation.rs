@@ -10370,6 +10370,33 @@ fn finish_cut(
     incumbent: Option<&[f64]>,
     scratch: &mut [f64],
 ) -> Option<Candidate> {
+    // 診断 `ENOMOTO_MIP_CLQDIAG` ([`super::cutclq::diag_on`]): クリークを使ったカットの印を外し、仕上がったカットの効きと LP の行との平行度を数える
+    if super::cutclq::diag_on() {
+        let marked = raw.kind & super::cutclq::CLQ_MARK != 0;
+        raw.kind &= !super::cutclq::CLQ_MARK;
+        super::cutclq::LAST_TIGHTENED.with(|c| c.set(false));
+        let r = finish_cut_inner(raw, n, lp_rows, is_int, lo, up, x, incumbent, scratch);
+        if let Some(c) = &r {
+            let marked = marked || super::cutclq::LAST_TIGHTENED.with(|c| c.get());
+            super::cutclq::diag_note(marked, &c.coefs, c.efficacy, lp_rows, n);
+        }
+        return r;
+    }
+    finish_cut_inner(raw, n, lp_rows, is_int, lo, up, x, incumbent, scratch)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn finish_cut_inner(
+    mut raw: RawCut,
+    n: usize,
+    lp_rows: &[Vec<(usize, f64)>],
+    is_int: &[bool],
+    lo: &[f64],
+    up: &[f64],
+    x: &[f64],
+    incumbent: Option<&[f64]>,
+    scratch: &mut [f64],
+) -> Option<Candidate> {
     // `ENOMOTO_MIP_CMIRGEN` の診断の印 ([`super::cuts::HIGH_F0`]) を外し、行方を数える
     if raw.kind & super::cuts::HIGH_F0 != 0 {
         use std::sync::atomic::Ordering::Relaxed;
@@ -10667,7 +10694,10 @@ fn finish_cut_impl(
     // 表を引く手間は、仕上げたカットの手間 (生のカットの項・代入した LP の行の非零と、仕上げた係数の数) の合計まで ([`super::cutclq::tighten`])
     if super::cutclq::on() {
         let fw = fin_work + coefs.len() as u64;
-        super::cutclq::tighten(&mut coefs, &mut rhs, is_int, lo, up, fw);
+        let t = super::cutclq::tighten(&mut coefs, &mut rhs, is_int, lo, up, fw);
+        if t && super::cutclq::diag_on() {
+            super::cutclq::LAST_TIGHTENED.with(|c| c.set(true));
+        }
     }
     // 試作 `ENOMOTO_MIP_GAP4` の `l` (既定では使わない。analysis/gap4_rootstuck_mem_20261109.md): HiGHS の `HighsCutGeneration::postprocessCut`
     // と同じく、カットの非零を 100 + 0.15 × 列 までにする。超えた分は、LP の解が大域の境界にある列の項 (係数が正なら下限、負なら上限) を

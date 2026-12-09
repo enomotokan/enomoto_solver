@@ -3631,6 +3631,8 @@ fn generate_cuts_impl(vars: &CutVars, base: &[(usize, f64)], rhs: f64, flow_cove
     let Some((terms, beta)) = sub else {
         return out;
     };
+    // 診断 `ENOMOTO_MIP_CLQDIAG`: クリークの余りに置き換えた行 (`ENOMOTO_MIP_CMIRCLQ`) から作ったカットに印をつける (flow cover は元の行から作るので除く)
+    let clq_used = super::cutclq::diag_on() && terms.iter().any(|t| matches!(t.sub, Sub::Clq(_)));
     if let Some((_, ok)) = prof.as_mut() {
         **ok = true;
     }
@@ -3683,7 +3685,8 @@ fn generate_cuts_impl(vars: &CutVars, base: &[(usize, f64)], rhs: f64, flow_cove
     // 試作 `ENOMOTO_MIP_GUBCOVER` ([`super::cutclq::gub_on`]): クリークで同時に 1 になれない組をまとめた GUB 被覆を候補に足す
     // (どれを残すかは呼び出し側の選び (`keep_best`) に任せる)
     if super::cutclq::gub_on() {
-        out.extend(gub_cover_terms(vars, &terms, beta).map(|c| RawCut { kind: gen_kind::LCOVER, ..c }));
+        let mk = if super::cutclq::diag_on() { super::cutclq::CLQ_MARK } else { 0 };
+        out.extend(gub_cover_terms(vars, &terms, beta).map(|c| RawCut { kind: gen_kind::LCOVER | mk, ..c }));
     }
     if env_str!("ENOMOTO_MIP_LIFTED_COVER").is_some() || (ext_cover && (env_str!("ENOMOTO_MIP_ROW_LIFTED_COVER").is_some() || super::cutmix::lifted_cover_on())) {
         let a = out.len();
@@ -3759,6 +3762,9 @@ fn generate_cuts_impl(vars: &CutVars, base: &[(usize, f64)], rhs: f64, flow_cove
     mark(3, &mut prof);
     if rec {
         gen_rec_note(&out, &mut noted, gen_kind::FLOWC, &mut rt0);
+    }
+    if clq_used {
+        out.iter_mut().filter(|c| c.kind != gen_kind::FLOWC).for_each(|c| c.kind |= super::cutclq::CLQ_MARK);
     }
     out
 }

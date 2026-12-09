@@ -41608,6 +41608,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 let st: Vec<u64> = super::cutclq::STATS.iter().map(|a| a.load(std::sync::atomic::Ordering::Relaxed)).collect();
                 eprintln!("MIP: CUTCLQ (all threads): cuts seen {}, tightened {}, coefficients lowered {}, raised {}, removed {}, neighbor lookups {}, debug solution cut off {}, stopped by the work budget {}", st[0], st[1], st[2], st[3], st[4], st[5], st[6], st[7]);
             }
+            if super::cutclq::diag_on() {
+                for (k, name) in ["other", "clique"].iter().enumerate() {
+                    let d: Vec<u64> = super::cutclq::DIAG[k].iter().map(|a| a.load(std::sync::atomic::Ordering::Relaxed)).collect();
+                    let m = d[0].max(1) as f64;
+                    eprintln!("MIP: CLQDIAG {name}: finished cuts {}, mean efficacy {:.6}, mean max parallelism to LP rows {:.4}, >= 0.99 {}, >= 0.9 {}, mean nonzeros {:.1}", d[0], d[1] as f64 / 1e6 / m, d[2] as f64 / 1e6 / m, d[3], d[4], d[5] as f64 / m);
+                }
+            }
             if gap4('l') {
                 eprintln!("MIP: GAP4 l: cuts shortened to 100 + 0.15 n nonzeros (all threads): {}", super::separation::GAP4_CUT_SHORTENED.load(std::sync::atomic::Ordering::Relaxed));
             }
