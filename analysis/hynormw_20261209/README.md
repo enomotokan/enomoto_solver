@@ -10,9 +10,9 @@
 
 | 分担 | 台 |
 |---|---|
-| 0 | Gzru |
-| 1 | FVbj |
-| 2 | Fd1i |
+| 0 | 1beed (KDx、Gzru から付け替え) |
+| 1 | Fd1i (FVbj から付け替え) |
+| 2 | Gm3w (Fd1i から付け替え) |
 | 3 | GATE (JhRi) |
 
 misc07・rout・bnatt400 の 1T の振れは、GATE が種 4〜8 を足して確かめる (`res_wx_t1.jsonl`)。
@@ -37,3 +37,17 @@ cp analysis/lcgtree_20261209/res_wK_t1.jsonl analysis/lcgtree_20261209/res_wK_t4
 cd /home/user/enomoto_solver && git add -f analysis/lcgtree_20261209/res_wK_t*.jsonl && git commit -m "hynormw: 分担 K の結果" && bash scripts/push_checked.sh ccr-1beed81b-ex0uhq
 ```
 集計: `cat res_w?_t1.jsonl > res_wall_t1.jsonl` (4T も同じ) にして `python analysis/lcgtree_20261209/summ.py wall_t1`。
+
+## LCGACT の 4T の計測 (親の追加、利用者の承認)
+
+1T では LCG の活動度を置ける区切りが少ない (71 問で 120 回) ので、LCG のスレッドが動く 4T で測る。腕: def・actc (`LCGACT=c`)・act (`LCGACT=s`)
+(cr は 1T で一番悪かったので外す)。P58 は 4T・種 1,2・60 秒、lcgproof 19 問 (lcgdup の picked.json) は 4T・種 1,2・300 秒。版は HYNORM と同じ BUILD。
+`plan_act.py 4` → `shards_act.json` (見積り各約 2 時間、問題ごとの 6 回は同じ分担)。手順は上と同じ作業木で、計測だけ
+`bash analysis/hynormw_20261209/runa.sh K` (結果は `res_aK_p.jsonl`・`res_aK_l.jsonl`)。活動度を置いた区切りの数は各行の `lcgtree` の `lcgact_sets` (スレッドごと)。
+
+| 分担 | 台 |
+|---|---|
+| a0 | Gzru |
+| a1 | Gzru (a0 の後、a0・a1 はコマンドで直接渡した) |
+| a2 | GATE (JhRi、HYNORM 分担 3 の後) |
+| a3 | Gm3w (HYNORM 分担 2 の後、コマンドで直接渡した) |
