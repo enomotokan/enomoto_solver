@@ -377,6 +377,9 @@ struct Row {
     card: bool,
     /// 試作 `ENOMOTO_MIP_RCROW` ([`super::rcrow`]): 外から足した行の右辺の式 (σ, base, 右辺を切り下げてよいか)。右辺は σ U − base
     ext: Option<(f64, f64, bool)>,
+    /// 打ち切り値 (目的の上界) に頼って学んだかもしれない行 (入れたときの [`LinPool::dep_mode`]。外の行も立てる)。
+    /// 試作 `ENOMOTO_MIP_LINPRE` ([`super::linpre`]) は、立っていない行だけを前処理に返す
+    dep: bool,
 }
 
 /// 学んだ線形の行の溜め (LCG の探索役が持つ)
@@ -409,11 +412,14 @@ pub(crate) struct LinPool {
     pub has_ext: bool,
     /// 段 5 (`g`): 線形の解析に使ってよい時間の残り (マイクロ秒、負なら飛ばす)
     credit: f64,
+    /// これから入れる行を打ち切り値に頼るものとして印を付ける (前処理の LCG が、打ち切り値で探す間と、溜めの節が打ち切り値に頼る間に立てる)。
+    /// 印のない行は、元の行と列の境界・整数性だけから導いた行 (実行可能性だけの推論)
+    pub(crate) dep_mode: bool,
 }
 
 impl Default for LinPool {
     fn default() -> Self {
-        LinPool { rows: Vec::new(), cols: Vec::new(), cap: 0, keys: Default::default(), clock: 0, all: false, fresh: Vec::new(), st: [0; 13], s2: [0; s2::N], us: [0; 4], cs: [0; 3], ws: Work::default(), ext_st: [0; 6], has_ext: false, credit: 0.0 }
+        LinPool { rows: Vec::new(), cols: Vec::new(), cap: 0, keys: Default::default(), clock: 0, all: false, fresh: Vec::new(), st: [0; 13], s2: [0; s2::N], us: [0; 4], cs: [0; 3], ws: Work::default(), ext_st: [0; 6], has_ext: false, credit: 0.0, dep_mode: false }
     }
 }
 
@@ -610,6 +616,11 @@ impl LinPool {
         k
     }
 
+    /// 打ち切り値に頼らない行 (印のない行。外の行を除く) を、(係数, 右辺, 一度でも使われたか) で返す (試作 `ENOMOTO_MIP_LINPRE`)
+    pub(crate) fn feas_rows(&self) -> Vec<(Vec<(usize, f64)>, f64, bool)> {
+        self.rows.iter().filter(|w| !w.dep && w.ext.is_none()).map(|w| (w.coefs.clone(), w.rhs, w.used_ever)).collect()
+    }
+
     fn add(&mut self, p: &MipProblem, coefs: Vec<(usize, f64)>, rhs: f64, lbd: u32) {
         self.add_with(p, coefs, rhs, lbd, None)
     }
@@ -641,7 +652,8 @@ impl LinPool {
             self.cols[j].push(r);
         }
         let card = ext.is_none() && card_k(p, &coefs, rhs).is_some();
-        self.rows.push(Row { coefs, rhs, lbd, uses: 0, age: self.clock, used_ever: false, card, ext });
+        let dep = self.dep_mode || ext.is_some();
+        self.rows.push(Row { coefs, rhs, lbd, uses: 0, age: self.clock, used_ever: false, card, ext, dep });
         self.st[1] += 1;
         if !self.all {
             self.fresh.push(r);
@@ -1170,6 +1182,8 @@ fn reason_row(p: &MipProblem, look: &dyn Fn(i32) -> Option<(Vec<(usize, f64)>, f
     let (rv, e) = if reason >= 0 {
         let r = reason as usize;
         let row = p.rows.get(r)?;
+        // `ENOMOTO_MIP_DET1T` の `k` (既定) (LCGBANK の LCG の間だけ): 引いた理由の行の長さ
+        crate::ticks::lcg_count(12, row.len() as u64);
         let rp = row.iter().find(|&&(j, _)| j == col)?.1;
         let sign = if upper == (rp > 0.0) { 1.0 } else { -1.0 };
         let e = if sign > 0.0 { p.row_up[r] } else { -p.row_lo[r] };
@@ -1217,6 +1231,8 @@ fn analyze_in(
 ) -> Option<(Vec<(usize, f64)>, f64, u32)> {
     let n = p.n;
     let end = d.stack_len();
+    // `ENOMOTO_MIP_DET1T` の `k` (既定) (LCGBANK の LCG の間だけ): 下の索引の確保と走査、後片付け (列 × 2 + 記録の長さ × 2)
+    crate::ticks::lcg_count(12, (2 * n + 2 * end) as u64);
     if ws.last_lo.len() < n {
         ws.last_lo.resize(n, NONE);
         ws.last_up.resize(n, NONE);

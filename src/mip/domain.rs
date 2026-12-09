@@ -204,6 +204,10 @@ pub struct Domain {
     /// 試作 `ENOMOTO_MIP_LCGCONT=5` (analysis/lcgdup_20261208 の 10 節): `int_uip` に加えて、学んだ節の浅い段の文字を再帰の自己包摂で縮める
     /// (MiniSat の再帰の最小化の境界の文字の版。理由を遡って、節のほかの文字で覆われる文字を除く)
     pub rec_min: bool,
+    /// 試作 `ENOMOTO_MIP_LCGCONT=6` (analysis/lcgdup_20261208 の 12 節): `rec_min` で、長さの上限を縮約の後の長さで比べる (10 節の形 5 の初めの形)。
+    /// 偽なら縮約の前の長さで比べ、上限を越える節は縮めずに捨てる (形 4 で溜めに入る節だけを縮める)。また最初の段 (1-UIP) の節だけを縮め、
+    /// 覆えなかった変更を覚えて同じたどりを繰り返さない
+    pub rec_min_post: bool,
     /// core の段 0 (analysis/lcg_20261202 14 節): 真なら [`Self::analyze_multi_bumps`] は final conflict の解析をする
     /// (どの段でも、伝播による変更を理由で置き換え続け、決定と置き換えられない変更だけの組を 1 つ返す。MiniSat の `analyzeFinal`)。
     /// 頼った打ち切り値は、探索役の側で保守的に決める ([`super::lcg::Under::Unsat`])
@@ -364,6 +368,7 @@ impl Domain {
             minimize: false,
             int_uip: false,
             rec_min: false,
+            rec_min_post: false,
             final_mode: false,
             cont_frac: None,
             low_water: 0,
@@ -2096,6 +2101,8 @@ impl Domain {
         let rec_minimize = |set: &std::collections::BTreeSet<usize>, lo: usize| -> std::collections::BTreeSet<usize> {
             let mut out = set.clone();
             let mut yes: std::collections::HashSet<usize> = std::collections::HashSet::new();
+            // 覆えなかった変更 (12 節で足した)。k が増えると覆えるようになることもあるが、覚えて諦める (除く文字が減るだけで、正しさは変わらない)
+            let mut no: std::collections::HashSet<usize> = std::collections::HashSet::new();
             let mut visits = 0usize;
             let vcap = 20 * set.len() + 100;
             let cands: Vec<usize> = set.range(..lo).copied().collect();
@@ -2134,7 +2141,8 @@ impl Domain {
                         continue;
                     }
                     visits += 1;
-                    if visits > vcap || on_path.contains(&e) || self.stack[e].reason == -1 || !resolvable(e) {
+                    if visits > vcap || (!self.rec_min_post && no.contains(&e)) || on_path.contains(&e) || self.stack[e].reason == -1 || !resolvable(e) {
+                        no.insert(e);
                         ok = false;
                         break 'dfs;
                     }
@@ -2144,10 +2152,15 @@ impl Domain {
                             stack.push((e, ex, 0));
                         }
                         _ => {
+                            no.insert(e);
                             ok = false;
                             break 'dfs;
                         }
                     }
+                }
+                if !ok {
+                    // 道の上の変更も覆えない (道の先の変更が覆えないので)
+                    no.extend(on_path.iter().copied());
                 }
                 if ok {
                     out.remove(&k);
@@ -2274,11 +2287,18 @@ impl Domain {
             let lits = if self.minimize {
                 to_lits(&minimize(&set))
             } else if self.rec_min {
-                // 縮約の手間は解析の予算から借りて、終わったら戻す (縮約で予算を使い切っても、続く段の解析は止めない)
-                let saved = budget.get();
-                let m = rec_minimize(&set, lo);
-                budget.set(saved);
-                to_lits(&m)
+                let raw = to_lits(&set);
+                if !self.rec_min_post && (raw.len() > max_len || done > 1) {
+                    // 縮約の前に上限を越える節は縮めない (形 4 と同じに捨てる)。縮めるのは最初の段 (1-UIP) の節だけ
+                    // (1 回の衝突で段ごとに縮めると手間が段の数だけ増える。12 節)
+                    raw
+                } else {
+                    // 縮約の手間は解析の予算から借りて、終わったら戻す (縮約で予算を使い切っても、続く段の解析は止めない)
+                    let saved = budget.get();
+                    let m = rec_minimize(&set, lo);
+                    budget.set(saved);
+                    to_lits(&m)
+                }
             } else {
                 to_lits(&set)
             };
