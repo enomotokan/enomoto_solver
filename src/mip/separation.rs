@@ -5192,18 +5192,113 @@ impl<'a, L: MipLp> Solver<'a, L> {
 
     /// カットをプールに加える。係数と右辺が (丸めて) 同じものは加えない。プールの非零数は問題の非零数の
     /// 20 倍 (最低 20 万) までにする。
+    /// 試作 `ENOMOTO_MIP_GCUTTIGHT` (既定は切、analysis/finclean_20261209): 大域の境界が締まった時点で、境界が変わった列を持つカットに
+    /// [`retighten_cut`] (finish_cut と同じ係数の締め) を今の大域の境界でかけ直す。
+    /// - プール: 係数・右辺・ノルム・CSR の値・重複判定のキーを直す。締めた後の形が既にあれば重複なので、キーは入れず年齢を上げて追い出しに任せる。
+    ///   大域の境界は打ち切り値による固定を含みうるので、知識の印は今の刈りの上限まで (`add_to_pool` と同じ安全側)。伝播専用の行は見ない。
+    /// - `lp_too` なら LP のカットの行 (片側 `<=`) も差し替える ([`MipLp::replace_rows`]、番号・基底はそのまま)。スラックが基底にある (効いていない)
+    ///   行だけで、効いている行は飛ばす (基底行列が変わり双対実行可能でなくなりうるため)。待ち行列のノードの基底と食い違わないよう、根の終わりだけで使う
+    pub(super) fn gcut_retighten(&mut self, lp_too: bool, site: &str) {
+        let n = self.p.n;
+        if self.gct_lo.len() != n {
+            self.gct_lo = vec![f64::NEG_INFINITY; n];
+            self.gct_up = vec![f64::INFINITY; n];
+        }
+        let (gl, gu) = (self.dom.global_lo.clone(), self.dom.global_up.clone());
+        let chg: Vec<bool> = (0..n).map(|j| gl[j] != self.gct_lo[j] || gu[j] != self.gct_up[j]).collect();
+        self.gct_st[0] += 1;
+        let st0 = self.gct_st;
+        if chg.iter().any(|&c| c) {
+            let is_int = self.cut_int.clone();
+            let plim = self.prune_limit();
+            let mut touched = false;
+            for k in 0..self.cut_pool.len() {
+                if self.pool_prop.get(k).copied().unwrap_or(false) || !self.cut_pool[k].0.iter().any(|&(j, _)| chg[j]) {
+                    continue;
+                }
+                self.gct_st[1] += 1;
+                let (mut c, mut r) = (self.cut_pool[k].0.clone(), self.cut_pool[k].1);
+                let (nk, _) = retighten_cut(&mut c, &mut r, &is_int, &gl, &gu);
+                if nk == 0 {
+                    continue;
+                }
+                self.gct_st[2] += 1;
+                self.gct_st[3] += nk as u64;
+                touched = true;
+                let old = self.pool_hash[k];
+                if self.cut_pool_keys.get(&old) == Some(&k) {
+                    self.cut_pool_keys.remove(&old);
+                }
+                let key = pool_key(&c, r);
+                if let std::collections::hash_map::Entry::Vacant(e) = self.cut_pool_keys.entry(key) {
+                    e.insert(k);
+                } else {
+                    self.gct_st[7] += 1;
+                    self.pool_age[k] = u32::MAX / 2;
+                }
+                self.pool_hash[k] = key;
+                let (s0, s1) = (self.pool_start[k] as usize, self.pool_start[k + 1] as usize);
+                if s1 - s0 == c.len() {
+                    for (t, &(_, v)) in c.iter().enumerate() {
+                        self.pool_val[s0 + t] = v;
+                    }
+                }
+                self.pool_arena[k] = u32::MAX;
+                if let Some(u) = self.pool_u.get_mut(k) {
+                    *u = u.min(plim);
+                }
+                let norm = c.iter().map(|&(_, v)| v * v).sum::<f64>().sqrt();
+                self.cut_pool[k] = (c, r, norm);
+            }
+            if touched {
+                self.cpp.valid = false;
+            }
+            if lp_too {
+                let m0 = self.p.m;
+                let basis = self.lp.basis_ref().into_owned();
+                let mut ch: Vec<(usize, Vec<(usize, f64)>, f64, f64)> = Vec::new();
+                for i in m0..self.lp.num_rows() {
+                    let (l, u) = self.lp.row_bounds(i);
+                    if l != f64::NEG_INFINITY || !u.is_finite() || !self.lp.row_ref(i).iter().any(|&(j, _)| chg[j]) {
+                        continue;
+                    }
+                    let (mut c, mut r) = (self.lp.row(i), u);
+                    let (nk, _) = retighten_cut(&mut c, &mut r, &is_int, &gl, &gu);
+                    if nk == 0 {
+                        continue;
+                    }
+                    if basis.row.get(i) != Some(&super::lp::VarStatus::Basic) {
+                        self.gct_st[6] += 1;
+                        continue;
+                    }
+                    self.gct_st[4] += 1;
+                    self.gct_st[5] += nk as u64;
+                    if let Some(&id) = self.cut_ids.get(i - m0) {
+                        let norm = c.iter().map(|&(_, v)| v * v).sum::<f64>().sqrt();
+                        self.cut_norm.insert(id, norm);
+                    }
+                    ch.push((i, c, l, r));
+                }
+                if !ch.is_empty() {
+                    self.lp.replace_rows(&ch);
+                }
+            }
+        }
+        self.gct_lo = gl;
+        self.gct_up = gu;
+        if self.params.verbose && self.gct_st[1..] != st0[1..] {
+            let d: Vec<u64> = (0..8).map(|t| self.gct_st[t] - st0[t]).collect();
+            eprintln!(
+                "MIP: GCUTTIGHT {site}: pool cuts seen {} tightened {} (coefficients {}, duplicates {}), LP rows replaced {} (coefficients {}), tight LP rows skipped {}; totals {:?} ({:.2}s)",
+                d[1], d[2], d[3], d[7], d[4], d[5], d[6], self.gct_st, self.start.elapsed().as_secs_f64()
+            );
+        }
+    }
+
     pub(super) fn add_to_pool(&mut self, coefs: &[(usize, f64)], rhs: f64) {
         let nnz_cap = (tunable!("ENOMOTO_T_MIP_CUT_POOL_NNZ_MULT", 20usize, usize) * self.p.nnz).max(200_000);
-        // 最大係数 1 に揃えて 1e-9 の格子で丸めたもののハッシュ
-        use std::hash::{Hash, Hasher};
-        let cmax = coefs.iter().fold(0.0f64, |m, &(_, v)| m.max(v.abs())).max(1e-300);
-        let mut hs = std::collections::hash_map::DefaultHasher::new();
-        for &(j, v) in coefs {
-            j.hash(&mut hs);
-            ((v / cmax) * 1e9).round().to_bits().hash(&mut hs);
-        }
-        ((rhs / cmax) * 1e9).round().to_bits().hash(&mut hs);
-        let key = hs.finish();
+        // 最大係数 1 に揃えて 1e-9 の格子で丸めたもののハッシュ ([`pool_key`])
+        let key = pool_key(coefs, rhs);
         if let Some(&k) = self.cut_pool_keys.get(&key) {
             // 既にある: 使われたので年齢を戻す
             self.pool_age[k] = 0;
@@ -10246,6 +10341,60 @@ thread_local! {
     static FINISH_DYN_REJ: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// [`finish_cut_impl`] の係数の幅 (最大 / 最小、同じ診断)
     static FINISH_DYN: std::cell::Cell<f64> = const { std::cell::Cell::new(0.0) };
+}
+
+/// 試作 `ENOMOTO_MIP_GCUTTIGHT` ([`Solver::gcut_retighten`]): [`finish_cut_impl`] の係数の締め付け (HiGHS の `tightenCoefficients`) と同じ式を、
+/// 境界 `lo`・`up` (今の大域の境界) でカット `Σ c x <= rhs` にかけ直す。条件 (`delta > 1e-6 (1 + |rhs|)`、整数列、使う境界が整数
+/// (`ENOMOTO_MIP_TIGHTEN_INTBOUND`)、`|c| > delta + 1e-9`) も同じ。新しい閾値はない。締めた係数の数と、係数の変化の絶対値の和を返す
+pub(super) fn retighten_cut(coefs: &mut [(usize, f64)], rhs: &mut f64, is_int: &[bool], lo: &[f64], up: &[f64]) -> (usize, f64) {
+    if env_str!("ENOMOTO_MIP_NO_CUT_TIGHTEN").is_some() {
+        return (0, 0.0);
+    }
+    let mut maxact = 0.0;
+    for &(j, c) in coefs.iter() {
+        let m = if c > 0.0 { c * up[j] } else { c * lo[j] };
+        if !m.is_finite() {
+            return (0, 0.0);
+        }
+        maxact += m;
+    }
+    let delta = maxact - *rhs;
+    if !(delta > 1e-6 * (1.0 + rhs.abs())) {
+        return (0, 0.0);
+    }
+    let intb = env_def!("ENOMOTO_MIP_TIGHTEN_INTBOUND", "1").is_some();
+    let integral = |b: f64| (b - b.round()).abs() <= 1e-9;
+    let (mut k, mut dc) = (0usize, 0.0f64);
+    for (j, c) in coefs.iter_mut() {
+        if intb && !integral(if *c > 0.0 { up[*j] } else { lo[*j] }) {
+            continue;
+        }
+        if is_int[*j] && c.abs() > delta + 1e-9 {
+            dc += c.abs() - delta;
+            k += 1;
+            if *c > 0.0 {
+                *rhs -= (*c - delta) * up[*j];
+                *c = delta;
+            } else {
+                *rhs += (-*c - delta) * lo[*j];
+                *c = -delta;
+            }
+        }
+    }
+    (k, dc)
+}
+
+/// [`Solver::add_to_pool`] の重複判定のキー (最大係数 1 に揃えて 1e-9 の格子で丸めたもののハッシュ)
+fn pool_key(coefs: &[(usize, f64)], rhs: f64) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let cmax = coefs.iter().fold(0.0f64, |m, &(_, v)| m.max(v.abs())).max(1e-300);
+    let mut hs = std::collections::hash_map::DefaultHasher::new();
+    for &(j, v) in coefs {
+        j.hash(&mut hs);
+        ((v / cmax) * 1e9).round().to_bits().hash(&mut hs);
+    }
+    ((rhs / cmax) * 1e9).round().to_bits().hash(&mut hs);
+    hs.finish()
 }
 
 #[allow(clippy::too_many_arguments)]
