@@ -1878,6 +1878,471 @@ pub fn find_orbitopes(p: &MipProblem, sym: &Symmetry) -> (Vec<Orbitope>, Vec<boo
     (out, used)
 }
 
+/// 試作 `ENOMOTO_MIP_ORBGRP` (既定は切、`1` で使う。HEAD5 の依頼、analysis/orbgrp_20261209): 生成元の形に頼らず、群の構造から完全オービトープを見つける
+/// ([`find_orbitopes_grp`])。[`find_orbitopes`] が使わなかった成分だけに当てる。
+pub(crate) fn orbgrp() -> bool {
+    env_str!("ENOMOTO_MIP_ORBGRP").is_some_and(|v| v != "0" && v != "off")
+}
+
+/// `ENOMOTO_MIP_ORBGRP` に `m` (例 `=1m`・`=m`): 軌道の大きさがそろわない成分でも、一番多い大きさの軌道だけを行にした部分の行列を試す ([`find_orbitopes_grp`])。
+pub(crate) fn orbgrp_sub() -> bool {
+    env_str!("ENOMOTO_MIP_ORBGRP").is_some_and(|v| v.contains('m'))
+}
+
+/// 列 (s 点) の上の置換群の Schreier–Sims (基は 0, 1, ..., s-1)。強い生成元は列の置換と、問題全体の置換 (その列の置換を実現する対称性) の組。
+/// 全体の置換は、要るときだけ (余りが出たとき・最後の入れ替え) 作る。
+struct ColGroup {
+    s: usize,
+    /// 強い生成元: (列の置換、問題全体の置換、基の先頭から固定する点の数)
+    sg: Vec<(Vec<u16>, std::rc::Rc<Vec<usize>>, usize)>,
+    /// 段 i の軌道: 点 → (列の置換 u (u(i) = 点)、親の点、使った強い生成元)。u = sg[k] ∘ T[親]
+    tr: Vec<Vec<Option<(Vec<u16>, usize, usize)>>>,
+    /// 段 i の全体の置換の控え (点ごと)
+    memo: Vec<Vec<Option<std::rc::Rc<Vec<usize>>>>>,
+    work: u64,
+    /// 列に恒等に働く群の元 (Schreier 生成元のうち篩って列の上で恒等になったものの全体の置換。`want_kernel` のときだけ、高々 `KERNEL_MAX` 本)
+    kernel: Vec<Vec<usize>>,
+    want_kernel: bool,
+}
+
+const KERNEL_MAX: usize = 32;
+
+impl ColGroup {
+    fn comp_c(f: &[u16], g: &[u16]) -> Vec<u16> {
+        g.iter().map(|&x| f[x as usize]).collect()
+    }
+    fn inv_c(f: &[u16]) -> Vec<u16> {
+        let mut r = vec![0u16; f.len()];
+        for (i, &x) in f.iter().enumerate() {
+            r[x as usize] = i as u16;
+        }
+        r
+    }
+    fn comp_f(f: &[usize], g: &[usize]) -> Vec<usize> {
+        g.iter().map(|&x| f[x]).collect()
+    }
+    fn inv_f(f: &[usize]) -> Vec<usize> {
+        let mut r = vec![0usize; f.len()];
+        for (i, &x) in f.iter().enumerate() {
+            r[x] = i;
+        }
+        r
+    }
+    fn fixlvl(c: &[u16]) -> usize {
+        c.iter().enumerate().position(|(i, &x)| x as usize != i).unwrap_or(c.len())
+    }
+    /// 段 i の軌道と横断を作り直す
+    fn build(&mut self, i: usize) {
+        let s = self.s;
+        let gens: Vec<usize> = (0..self.sg.len()).filter(|&k| self.sg[k].2 >= i).collect();
+        let mut t: Vec<Option<(Vec<u16>, usize, usize)>> = vec![None; s];
+        t[i] = Some(((0..s as u16).collect(), i, usize::MAX));
+        let mut queue = std::collections::VecDeque::from([i]);
+        while let Some(q) = queue.pop_front() {
+            for &k in &gens {
+                let p = self.sg[k].0[q] as usize;
+                if t[p].is_none() {
+                    let u = Self::comp_c(&self.sg[k].0, &t[q].as_ref().unwrap().0);
+                    self.work += s as u64;
+                    t[p] = Some((u, q, k));
+                    queue.push_back(p);
+                }
+            }
+        }
+        self.tr[i] = t;
+        self.memo[i] = vec![None; s];
+    }
+    /// 段 i の点 p の横断の全体の置換
+    fn label(&mut self, i: usize, p: usize) -> std::rc::Rc<Vec<usize>> {
+        if let Some(l) = &self.memo[i][p] {
+            return l.clone();
+        }
+        let (_, q, k) = self.tr[i][p].as_ref().map(|x| (0, x.1, x.2)).unwrap();
+        let l = if k == usize::MAX {
+            let n = self.sg.first().map_or(0, |g| g.1.len());
+            std::rc::Rc::new((0..n).collect::<Vec<usize>>())
+        } else {
+            let lq = self.label(i, q);
+            self.work += lq.len() as u64;
+            std::rc::Rc::new(Self::comp_f(&self.sg[k].1, &lq))
+        };
+        self.memo[i][p] = Some(l.clone());
+        l
+    }
+    /// 段 from から先へ篩う。戻り値は (余りの列の置換、止まった段、通った (段, 点))
+    fn sift(&mut self, mut x: Vec<u16>, from: usize) -> (Vec<u16>, usize, Vec<(usize, usize)>) {
+        let mut path = Vec::new();
+        for m in from..self.s {
+            let q = x[m] as usize;
+            let Some((u, _, _)) = self.tr[m][q].as_ref() else { return (x, m, path) };
+            x = Self::comp_c(&Self::inv_c(u), &x);
+            self.work += 2 * self.s as u64;
+            path.push((m, q));
+        }
+        (x, self.s, path)
+    }
+    /// 生成元 (列の置換、全体の置換) から群を作る。手間が `cap` を越えたら `None`
+    fn new(s: usize, gens: Vec<(Vec<u16>, std::rc::Rc<Vec<usize>>)>, cap: u64, want_kernel: bool) -> Option<ColGroup> {
+        let mut g = ColGroup { s, sg: Vec::new(), tr: vec![Vec::new(); s], memo: vec![Vec::new(); s], work: 0, kernel: Vec::new(), want_kernel };
+        for (c, f) in gens {
+            let l = Self::fixlvl(&c);
+            if l < s {
+                g.sg.push((c, f, l));
+            } else if want_kernel && g.kernel.len() < KERNEL_MAX && f.iter().enumerate().any(|(j, &x)| x != j) {
+                g.kernel.push((*f).clone());
+            }
+        }
+        if g.sg.is_empty() {
+            return Some(g);
+        }
+        for i in 0..s {
+            g.build(i);
+        }
+        let mut i = s as isize - 1;
+        while i >= 0 {
+            let iu = i as usize;
+            g.build(iu);
+            let gens_i: Vec<usize> = (0..g.sg.len()).filter(|&k| g.sg[k].2 >= iu).collect();
+            let orbit: Vec<usize> = (0..s).filter(|&p| g.tr[iu][p].is_some()).collect();
+            let mut restart = None;
+            'p: for &p in &orbit {
+                for &k in &gens_i {
+                    if g.work > cap {
+                        return None;
+                    }
+                    let gp = g.sg[k].0[p] as usize;
+                    let tp = g.tr[iu][p].as_ref().unwrap().0.clone();
+                    let tgp = g.tr[iu][gp].as_ref().unwrap().0.clone();
+                    let h = Self::comp_c(&Self::inv_c(&tgp), &Self::comp_c(&g.sg[k].0, &tp));
+                    g.work += 3 * s as u64;
+                    let (res, j, path) = g.sift(h, iu + 1);
+                    let nontriv = Self::fixlvl(&res) < s;
+                    if !nontriv && g.want_kernel && g.kernel.len() < KERNEL_MAX {
+                        // 列の上で恒等に篩えた Schreier 生成元の全体の置換は、列に恒等に働く群の元 (行の外の列だけを動かしうる)
+                        let lp = g.label(iu, p);
+                        let lgp = g.label(iu, gp);
+                        let mut f = Self::comp_f(&Self::inv_f(&lgp), &Self::comp_f(&g.sg[k].1, &lp));
+                        for &(m, q) in &path {
+                            let lq = g.label(m, q);
+                            f = Self::comp_f(&Self::inv_f(&lq), &f);
+                        }
+                        g.work += (3 + path.len() as u64) * f.len() as u64;
+                        if f.iter().enumerate().any(|(j, &x)| x != j) && !g.kernel.contains(&f) {
+                            g.kernel.push(f);
+                        }
+                    }
+                    if nontriv {
+                        // 余りの全体の置換: inv(T_path...) ∘ inv(T_i[g p]) ∘ g ∘ T_i[p]
+                        let lp = g.label(iu, p);
+                        let lgp = g.label(iu, gp);
+                        let mut f = Self::comp_f(&Self::inv_f(&lgp), &Self::comp_f(&g.sg[k].1, &lp));
+                        for &(m, q) in &path {
+                            let lq = g.label(m, q);
+                            f = Self::comp_f(&Self::inv_f(&lq), &f);
+                        }
+                        g.work += (3 + path.len() as u64) * f.len() as u64;
+                        let l = Self::fixlvl(&res);
+                        debug_assert!(l >= j.min(s));
+                        g.sg.push((res, std::rc::Rc::new(f), l));
+                        restart = Some(l);
+                        break 'p;
+                    }
+                }
+            }
+            match restart {
+                Some(l) => {
+                    // 段 l から下を作り直す (段 l より上は変わらない)
+                    for m in (iu + 1..=l.min(s - 1)).rev() {
+                        g.build(m);
+                    }
+                    i = l.min(s - 1) as isize;
+                }
+                None => i -= 1,
+            }
+        }
+        Some(g)
+    }
+    /// 群が列の対称群 S_s か (段 i の軌道の大きさが s - i)
+    fn is_full(&self) -> bool {
+        (0..self.s.saturating_sub(1)).all(|i| self.tr[i].iter().filter(|x| x.is_some()).count() == self.s - i)
+    }
+    /// 列の置換 t を実現する全体の置換 (群になければ `None`)
+    fn realize(&mut self, t: &[u16]) -> Option<Vec<usize>> {
+        let (res, _, path) = self.sift(t.to_vec(), 0);
+        if Self::fixlvl(&res) < self.s {
+            return None;
+        }
+        // t = T_0[q0] ∘ T_1[q1] ∘ ...
+        let mut f: Option<Vec<usize>> = None;
+        for &(m, q) in path.iter().rev() {
+            let l = self.label(m, q);
+            f = Some(match f {
+                None => (*l).clone(),
+                Some(g) => Self::comp_f(&l, &g),
+            });
+        }
+        f
+    }
+}
+
+/// `f` に、`kernel` の生む群の元 k を後ろから掛けた f∘k で、`outside` の列を全て動かさないものを探す (行の外の列への働きだけで幅優先、高々 4096 通り)。
+fn fix_outside(f: Vec<usize>, kernel: &[Vec<usize>], outside: &[usize], work: &mut u64) -> Option<Vec<usize>> {
+    if kernel.is_empty() {
+        return None;
+    }
+    let key = |g: &[usize]| -> Vec<usize> { outside.iter().map(|&j| g[j]).collect() };
+    let mut seen: std::collections::HashSet<Vec<usize>> = std::collections::HashSet::new();
+    let mut queue = std::collections::VecDeque::new();
+    seen.insert(key(&f));
+    queue.push_back(f);
+    while let Some(g) = queue.pop_front() {
+        if outside.iter().all(|&j| g[j] == j) {
+            return Some(g);
+        }
+        if seen.len() > 4096 {
+            return None;
+        }
+        for k in kernel {
+            let h: Vec<usize> = k.iter().map(|&x| g[x]).collect(); // g ∘ k
+            *work += h.len() as u64;
+            if seen.insert(key(&h)) {
+                queue.push_back(h);
+            }
+        }
+    }
+    None
+}
+
+/// 試作 `ENOMOTO_MIP_ORBGRP` ([`orbgrp`]): 生成元の取り方に頼らず、群の成分の構造から完全オービトープを作る。
+/// [`find_orbitopes`] の印 `used` が付いた生成元を含む成分には触らない。戻り値は (オービトープ、使った生成元の番号)。
+///
+/// 成分 (動かす列を共有する生成元のまとまり) ごとに:
+/// 1. 動く 0-1 列の軌道 (成分の生成元での) を行の候補にする。全て同じ大きさ s (2 以上) でなければ捨てる。
+/// 2. 最初の行 O0 (最小の列番号を含む軌道) から各行への写像 φ を、全ての生成元と可換 (g(φ(x)) = φ(g(x))) になるように作る
+///    (φ(O0 の最初) の行き先を順に試し、O0 の上を生成元でたどって決める)。作れない行があれば捨てる。0-1 でない整数列の軌道も同じ形で行に加える
+///    (加えられなければ捨てる。[`find_orbitopes`] の rout の注意と同じ)。
+/// 3. 生成元の列 (O0 の位置) への作用で、列の上の置換群を Schreier–Sims で作り、それが列の対称群 S_s かを確かめる。
+/// 4. S_s なら、隣の列の入れ替え (c, c+1) を実現する問題全体の置換 (生成元の積なので対称性) を作り、`swaps` にする。行の上で列を入れ替えるだけかを確かめる。
+pub fn find_orbitopes_grp(p: &MipProblem, sym: &Symmetry, used: &[bool], work_cap: u64, max_s: usize) -> (Vec<Orbitope>, Vec<usize>) {
+    let n = p.n;
+    let binary = |j: usize| p.is_int[j] && p.col_lo[j] >= 0.0 && p.col_up[j] <= 1.0;
+    let dbg = env_str!("ENOMOTO_MIP_SYM_DEBUG").is_some();
+    // 成分: 生成元の動かす列で union-find
+    let mut uf: Vec<usize> = (0..n).collect();
+    for g in &sym.generators {
+        let mut first = usize::MAX;
+        for j in 0..n {
+            if g[j] != j {
+                if first == usize::MAX {
+                    first = j;
+                }
+                let (x, y) = (find(&mut uf, j), find(&mut uf, first));
+                if x != y {
+                    uf[x] = y;
+                }
+                let (x, y) = (find(&mut uf, j), find(&mut uf, g[j]));
+                if x != y {
+                    uf[x] = y;
+                }
+            }
+        }
+    }
+    let mut comps: std::collections::BTreeMap<usize, Vec<usize>> = std::collections::BTreeMap::new();
+    for (k, g) in sym.generators.iter().enumerate() {
+        if let Some(j) = (0..n).find(|&j| g[j] != j) {
+            comps.entry(find(&mut uf, j)).or_default().push(k);
+        }
+    }
+    let mut out = Vec::new();
+    let mut used_new = Vec::new();
+    let mut work: u64 = 0;
+    'comp: for gens in comps.values() {
+        if gens.iter().any(|&k| k < used.len() && used[k]) || work > work_cap {
+            continue;
+        }
+        // 成分の軌道 (成分の生成元だけで)
+        let mut ouf: Vec<usize> = (0..n).collect();
+        let mut moved = vec![false; n];
+        for &k in gens {
+            let g = &sym.generators[k];
+            for j in 0..n {
+                if g[j] != j {
+                    moved[j] = true;
+                    let (x, y) = (find(&mut ouf, j), find(&mut ouf, g[j]));
+                    if x != y {
+                        ouf[x] = y;
+                    }
+                }
+            }
+            work += n as u64;
+        }
+        let mut orb_map: std::collections::BTreeMap<usize, Vec<usize>> = std::collections::BTreeMap::new();
+        let mut int_map: std::collections::BTreeMap<usize, Vec<usize>> = std::collections::BTreeMap::new();
+        for j in 0..n {
+            if moved[j] {
+                if binary(j) {
+                    orb_map.entry(find(&mut ouf, j)).or_default().push(j);
+                } else if p.is_int[j] {
+                    int_map.entry(find(&mut ouf, j)).or_default().push(j);
+                }
+            }
+        }
+        if orb_map.is_empty() {
+            continue;
+        }
+        let mut rows: Vec<Vec<usize>> = orb_map.into_values().collect();
+        rows.sort_by_key(|r| r[0]);
+        let mut irows: Vec<Vec<usize>> = int_map.into_values().collect();
+        irows.sort_by_key(|r| r[0]);
+        // 部分の行列 (`ENOMOTO_MIP_ORBGRP=m`): 軌道の大きさがそろわない成分で、0-1 列の数が一番多い大きさ s (3 以上) の軌道だけを行にする。
+        // 行にしない整数列 (`outside`) は、列の入れ替えを実現する置換がどれも動かさないことを後で確かめる (動かすなら捨てる。rout の注意)
+        let mut outside: Vec<usize> = Vec::new();
+        if orbgrp_sub() && rows.iter().chain(irows.iter()).any(|r| r.len() != rows[0].len()) {
+            let mut tot: std::collections::BTreeMap<usize, usize> = std::collections::BTreeMap::new();
+            for r in &rows {
+                if r.len() >= 3 {
+                    *tot.entry(r.len()).or_insert(0) += r.len();
+                }
+            }
+            if let Some((&sz, _)) = tot.iter().max_by_key(|&(&sz, &t)| (t, sz)) {
+                let (keep, out): (Vec<Vec<usize>>, Vec<Vec<usize>>) = rows.into_iter().partition(|r| r.len() == sz);
+                rows = keep;
+                outside.extend(out.into_iter().flatten());
+                let (ikeep, iout): (Vec<Vec<usize>>, Vec<Vec<usize>>) = irows.into_iter().partition(|r| r.len() == sz);
+                irows = ikeep;
+                outside.extend(iout.into_iter().flatten());
+            }
+        }
+        let s = rows[0].len();
+        // 全体の置換の控えは段ごとに高々 s 本 (列 n 本ずつ) なので、s * s * n で記憶を抑える
+        let mem_ok = (s as u64) * (s as u64) * (n as u64) <= tunable!("ENOMOTO_T_MIP_ORBGRP_MEM", 10_000_000u64, u64);
+        // 2 列 (群 S_2 = 生成元 1 本の対合) は [`find_orbitopes`] と同じく `ENOMOTO_MIP_NO_ORBITOPE_TWO_COL=0` のときだけ (0.1.7 から既定で止めている形)
+        if s < 2 || (s == 2 && !orbitope_two_col()) || s > max_s || !mem_ok || rows.iter().chain(irows.iter()).any(|r| r.len() != s) {
+            if dbg {
+                eprintln!("SYM ORBGRP reject: {} gens, row sizes {:?}", gens.len(), rows.iter().chain(irows.iter()).map(|r| r.len()).collect::<std::collections::BTreeSet<_>>());
+            }
+            continue;
+        }
+        let o0 = rows[0].clone();
+        let mut pos0 = std::collections::HashMap::with_capacity(s);
+        for (c, &j) in o0.iter().enumerate() {
+            pos0.insert(j, c);
+        }
+        // 各行への可換な写像 φ (O0 の位置 c → 行の列)
+        let mut mat: Vec<Vec<usize>> = Vec::with_capacity(rows.len() + irows.len());
+        for r in rows.iter().chain(irows.iter()) {
+            let mut found = None;
+            for &y0 in r {
+                let mut phi = vec![usize::MAX; s];
+                phi[0] = y0;
+                let mut queue = std::collections::VecDeque::from([0usize]);
+                let mut ok = true;
+                'bfs: while let Some(c) = queue.pop_front() {
+                    for &k in gens {
+                        let g = &sym.generators[k];
+                        let Some(&c2) = pos0.get(&g[o0[c]]) else {
+                            ok = false;
+                            break 'bfs;
+                        };
+                        let y2 = g[phi[c]];
+                        work += 1;
+                        if phi[c2] == usize::MAX {
+                            phi[c2] = y2;
+                            queue.push_back(c2);
+                        } else if phi[c2] != y2 {
+                            ok = false;
+                            break 'bfs;
+                        }
+                    }
+                }
+                if !ok || phi.iter().any(|&y| y == usize::MAX) {
+                    continue;
+                }
+                // 単射で、行の中に収まる
+                let mut v = phi.clone();
+                v.sort_unstable();
+                v.dedup();
+                if v.len() != s || v != *r {
+                    continue;
+                }
+                found = Some(phi);
+                break;
+            }
+            let Some(phi) = found else {
+                // 部分の行列では、可換に写せない行は行の外 (`outside`) に回す (0 番の行は恒等で必ず写せる)
+                if orbgrp_sub() {
+                    outside.extend(r.iter().copied());
+                    continue;
+                }
+                if dbg {
+                    eprintln!("SYM ORBGRP reject: {} gens, row {} not equivariant to row 0 (s {s})", gens.len(), r[0]);
+                }
+                continue 'comp;
+            };
+            mat.push(phi);
+            if work > work_cap {
+                continue 'comp;
+            }
+        }
+        // 列の上の群
+        let cgens: Vec<(Vec<u16>, std::rc::Rc<Vec<usize>>)> = gens
+            .iter()
+            .map(|&k| {
+                let g = &sym.generators[k];
+                (o0.iter().map(|&j| pos0[&g[j]] as u16).collect(), std::rc::Rc::new(g.clone()))
+            })
+            .collect();
+        let Some(mut cg) = ColGroup::new(s, cgens, work_cap.saturating_sub(work), !outside.is_empty()) else {
+            if dbg {
+                eprintln!("SYM ORBGRP reject: {} gens, s {s}: Schreier-Sims over the work cap", gens.len());
+            }
+            work = work_cap + 1;
+            continue;
+        };
+        work += cg.work;
+        if !cg.is_full() {
+            if dbg {
+                let sizes: Vec<usize> = (0..s).map(|i| cg.tr[i].iter().filter(|x| x.is_some()).count()).collect();
+                eprintln!("SYM ORBGRP reject: {} gens, s {s}: column group is not S_s (basic orbits {:?})", gens.len(), sizes);
+            }
+            continue;
+        }
+        let mut swaps = Vec::with_capacity(s - 1);
+        for c in 0..s - 1 {
+            let mut t: Vec<u16> = (0..s as u16).collect();
+            t.swap(c, c + 1);
+            let Some(f) = cg.realize(&t) else { continue 'comp };
+            work += (s * n) as u64;
+            // 行の上で列 c と c+1 だけを入れ替える
+            if mat.iter().any(|line| (0..s).any(|d| f[line[d]] != line[if d == c { c + 1 } else if d == c + 1 { c } else { d }])) {
+                if dbg {
+                    eprintln!("SYM ORBGRP reject: realized transposition does not act as a column swap");
+                }
+                continue 'comp;
+            }
+            // 行の外の整数列は動かさない (動かすと、それへの分枝で道の領域が列の入れ替えで閉じない)。動かすなら、列に恒等に働く元
+            // (`cg.kernel` の生む群) を後ろから掛けて、行の外の動きを消せるか幅優先で探す (行の上の働きは変わらない)
+            let f = if outside.iter().any(|&j| f[j] != j) { fix_outside(f, &cg.kernel, &outside, &mut work).unwrap_or_default() } else { f };
+            if f.is_empty() || outside.iter().any(|&j| f[j] != j) {
+                if dbg {
+                    // f が空 (fix_outside が見つけられなかった) なら、動く列の数は数えない (空の f を引くと範囲外になる)
+                    let moved = if f.is_empty() { "some".to_string() } else { outside.iter().filter(|&&j| f[j] != j).count().to_string() };
+                    eprintln!("SYM ORBGRP reject: {} gens, {}x{s}: the column swap also moves {moved} integer columns outside the matrix", gens.len(), mat.len());
+                }
+                continue 'comp;
+            }
+            swaps.push((c, c + 1, std::sync::Arc::new(f)));
+        }
+        if dbg {
+            eprintln!("SYM ORBGRP orbitope: {} rows x {s} cols from {} generators", mat.len(), gens.len());
+        }
+        let nrows = mat.len();
+        used_new.extend(gens.iter().copied());
+        out.push(Orbitope { vars: mat, packing: false, row_packing: vec![false; nrows], swaps, local: false, static_pp: false });
+    }
+    (out, used_new)
+}
+
 /// `w` 以下 (辞書式) で固定 `fix` を満たす最大の 0-1 列ベクトル (`w` が `None` なら上限なし)。なければ `None`。
 fn lexmax_le(w: Option<&[u8]>, fix: &[Option<u8>]) -> Option<Vec<u8>> {
     let r = fix.len();
@@ -2868,6 +3333,48 @@ mod tests {
         assert_eq!(orbs.len(), 1);
         assert_eq!(orbs[0].vars, vec![vec![0, 1, 2], vec![3, 4, 5]]);
         assert!(used.iter().all(|&u| u));
+    }
+
+    #[test]
+    fn orbgrp_finds_orbitope_from_cycle_generators() {
+        // 4 台の同じ機械 m に 2 つの仕事 t: 列 4t+m。生成元を 4-巡回 (m → m+1) と 3-巡回 (0 1 2) にすると、どれも 2-巡回の形でないので
+        // find_orbitopes は使えないが、列の上の群は S_4 なので ORBGRP では 2x4 のオービトープになる
+        let mut rows = vec![vec![(0, 1.0), (1, 1.0), (2, 1.0), (3, 1.0)], vec![(4, 1.0), (5, 1.0), (6, 1.0), (7, 1.0)]];
+        for m in 0..4 {
+            rows.push(vec![(m, 3.0), (4 + m, 2.0)]);
+        }
+        let mut lo = vec![1.0, 1.0];
+        lo.extend(vec![-inf(); 4]);
+        let mut up = vec![1.0, 1.0];
+        up.extend(vec![4.0; 4]);
+        let p = MipProblem::from_rows(vec![0.0; 8], vec![1.0; 8], vec![1.0, 1.0, 1.0, 1.0, 2.0, 2.0, 2.0, 2.0], 0.0, 1.0, vec![true; 8], rows, lo, up);
+        let row_perm = |f: &dyn Fn(usize) -> usize| -> Vec<usize> { (0..8).map(|j| 4 * (j / 4) + f(j % 4)).collect() };
+        let c4 = row_perm(&|m| (m + 1) % 4);
+        let c3 = row_perm(&|m| if m < 3 { (m + 1) % 3 } else { 3 });
+        let sym = Symmetry::from_generators(8, vec![c4.clone(), c3]).expect("sym");
+        assert!(find_orbitopes(&p, &sym).0.is_empty());
+        let (orbs, used) = find_orbitopes_grp(&p, &sym, &[false, false], u64::MAX, 64);
+        assert_eq!(orbs.len(), 1);
+        assert_eq!(orbs[0].vars, vec![vec![0, 1, 2, 3], vec![4, 5, 6, 7]]);
+        assert_eq!(used, vec![0, 1]);
+        // 隣の列の入れ替えは、列 c, c+1 をどの行でも入れ替える問題の対称性
+        for &(a, b, ref f) in &orbs[0].swaps {
+            assert_eq!(b, a + 1);
+            for line in &orbs[0].vars {
+                assert_eq!(f[line[a]], line[b]);
+                assert_eq!(f[line[b]], line[a]);
+            }
+            assert_eq!(verify_generators(&p, &[(**f).clone()]).len(), 1);
+        }
+        // 解の列を辞書式で降順に並べ替えられる
+        let mut x = vec![0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
+        assert!(orbs[0].canonicalize(&mut x));
+        assert_eq!(x, vec![1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0]);
+        // 4-巡回だけ (巡回群 C_4) なら対称群でないのでオービトープにしない
+        let sym4 = Symmetry::from_generators(8, vec![c4]).expect("sym");
+        assert!(find_orbitopes_grp(&p, &sym4, &[false], u64::MAX, 64).0.is_empty());
+        // find_orbitopes が使った生成元を含む成分には触らない
+        assert!(find_orbitopes_grp(&p, &sym, &[true, false], u64::MAX, 64).0.is_empty());
     }
 
     #[test]
