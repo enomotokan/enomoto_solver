@@ -25,6 +25,9 @@ CFGS = {
     "AU": {"ENOMOTO_MIP_PRELCG": "AU"},
     "AJU": {"ENOMOTO_MIP_PRELCG": "AJU"},
     "APQJU": {"ENOMOTO_MIP_PRELCG": "APQJU"},
+    # 仮説 2 の確かめ (木と並行の LCG スレッドを切る): 既定と APQJ
+    "D0": {"ENOMOTO_MIP_LCGTHREAD": "0"},
+    "APQJ0": {"ENOMOTO_MIP_PRELCG": "APQJ", "ENOMOTO_MIP_LCGTHREAD": "0"},
     # H7if のポートフォリオ型 (N、4T 以上で補助の探索役を並べる。1T・2T は N なしと同じ)。H7if の台で A と並べて 4T だけ回す
     "AN": {"ENOMOTO_MIP_PRELCG": "AN"},
     "AJN": {"ENOMOTO_MIP_PRELCG": "AJN"},
