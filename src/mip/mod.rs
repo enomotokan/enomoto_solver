@@ -19,6 +19,7 @@ pub(crate) mod prelcg;
 // 試作 `ENOMOTO_MIP_SCCEQ` (強連結成分による同値の代入、analysis/scceq_20261207)
 pub(crate) mod scceq;
 pub(crate) mod eqlit;
+pub(crate) mod symkeep;
 pub(crate) mod rcrow;
 pub(crate) mod regprobe;
 /// 試作 `ENOMOTO_MIP_REGPROBE` の `l`: 条件つきの下界の溜め
@@ -3438,7 +3439,8 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
     let _eqlit_sum = eqlit::Summary(outer_first(&params));
     let _prelcg_sum = prelcg::Summary(params.verbose && use_presolve && outer_first(&params));
     // 試作 `ENOMOTO_MIP_PRELCG` の `F` ([`prelcg::set_front_gens`]): 前処理の一番前で、元の問題の対称性を検出する (上限は前処理の終わりの検出と同じ)
-    if prelcg::has('F') && use_presolve && outer_first(&params) {
+    // 試作 `ENOMOTO_MIP_SYMKEEP` ([`symkeep`]): 同じ検出で元の群を置き、前処理の段ごとに数える
+    if (prelcg::has('F') || symkeep::on()) && use_presolve && outer_first(&params) {
         let tc = tunable!("ENOMOTO_T_MIP_SYM_TIME", 0.3, f64);
         let (tc, wc, lc) = if presolve_work() {
             (tc * presolve_work_safe(), tunable!("ENOMOTO_T_MIP_PRESOLVE_WORK_SYM", 2.5e7, f64) as u64, tunable!("ENOMOTO_T_MIP_PRESOLVE_WORK_SYM_LOG", 1.3e8, f64) as u64)
@@ -3447,8 +3449,15 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
         };
         let tf = std::time::Instant::now();
         let (sym, _, cols) = sympre::detect_seeded(p, tc, tunable!("ENOMOTO_T_MIP_SYM_TRIES", 2000usize, usize), wc, lc, &[], None, &[], params.verbose);
-        prelcg::note_front_secs(tf.elapsed().as_secs_f64());
-        prelcg::set_front_gens(sym.map(|s| s.generators).unwrap_or_default(), cols, params.verbose);
+        let gens = sym.map(|s| s.generators).unwrap_or_default();
+        if symkeep::on() {
+            symkeep::set_front(p.n, gens.clone());
+            symkeep::stage("original problem", p);
+        }
+        if prelcg::has('F') {
+            prelcg::note_front_secs(tf.elapsed().as_secs_f64());
+            prelcg::set_front_gens(gens, cols, params.verbose);
+        }
     }
     let presolved = if use_presolve {
         match side.as_ref().filter(|s| s.time_shared()) {
@@ -6168,7 +6177,21 @@ fn add_symmetry_rows(prob: MipProblem, params: &MipParams, postsolve: &mut Vec<c
     };
     symmetry::prof_mark("detection_copy", t0.elapsed().as_secs_f64());
     // 試作 `ENOMOTO_MIP_PRELCG` の `F` ([`prelcg::front_seed`]): 主の求解の最初の検出では、前処理の一番前の検出の生成元 (`C` なら列の色も) を引き継ぐ
-    let seed = (!in_sub && !restart && outer_first(&params)).then(prelcg::front_seed).flatten();
+    let mut seed = (!in_sub && !restart && outer_first(&params)).then(prelcg::front_seed).flatten();
+    // 試作 `ENOMOTO_MIP_SYMKEEP` の `c` ([`symkeep`]): 元の群の生成元を種として渡す (今の問題で確かめて通ったものだけ群に入る)。
+    // 再スタートの検出でも、列の数が元と同じなら渡す
+    if symkeep::has('c') && !in_sub {
+        let g = symkeep::seed(prob.n);
+        if !g.is_empty() {
+            match &mut seed {
+                Some((gens, _)) => gens.extend(g),
+                None => seed = Some((g, Vec::new())),
+            }
+        }
+    }
+    if symkeep::on() && !in_sub {
+        symkeep::stage(if restart { "before the detection at a restart" } else { "before the detection" }, &prob);
+    }
     let (sym, sym_work) = match &seed {
         Some((gens, cols)) => {
             let (sym, w, _) = sympre::detect_seeded(normed.as_ref().unwrap_or(det), sym_time, tunable!("ENOMOTO_T_MIP_SYM_TRIES", 2000usize, usize), sym_caps.0, sym_caps.1, &twins, (!cols.is_empty()).then_some(&cols[..]), gens, verbose);
@@ -6185,6 +6208,14 @@ fn add_symmetry_rows(prob: MipProblem, params: &MipParams, postsolve: &mut Vec<c
         sympre::dump(normed.as_ref().unwrap_or(det), &twins, gens, t0.elapsed().as_secs_f64(), &f);
     }
     symmetry::prof_mark("detect", t0.elapsed().as_secs_f64());
+    // 試作 `ENOMOTO_MIP_SYMKEEP`: 検出した群の大きさ (自由な列の上) と、種の生成元のうち通ったもの
+    if symkeep::on() && !in_sub {
+        let free: Vec<bool> = (0..prob.n).map(|j| prob.col_lo[j] < prob.col_up[j]).collect();
+        let gens: &[Vec<usize>] = sym.as_ref().map(|s| &s.generators[..]).unwrap_or(&[]);
+        let (g, m, o, mx) = symkeep::group_stats(prob.n, gens, Some(&free));
+        let held = if symkeep::has('c') { symkeep::valid_on(&prob).len() } else { 0 };
+        eprintln!("MIP: SYMKEEP detected{}: {g} generators, {m} moved free columns, {o} orbits (largest {mx}); original generators holding and passed as seeds {held}", if restart { " at a restart" } else { "" });
+    }
     drop(normed);
     drop(view);
     // 双子の組の扱い: 探索で見つけた生成元が動かす組は入れ替えを生成元に足し (対称性で扱う)、ほかは併合する (併合できないもの
@@ -7861,6 +7892,7 @@ fn presolve_mip(p: &MipProblem, verbose: bool, submip: bool, lp_probe_secs: Opti
         let mut fix = dominated_binary_fixings(p);
         knowscope::domsym_filter(0, &mut fix, |_| true);
         domcol_net_filter(p, &mut fix, verbose);
+        symkeep::note_dom(0, p.n, &fix, |_| true);
         let nfree = (0..p.n).filter(|&j| p.col_lo[j] < p.col_up[j]).count();
         let min_frac = tunable!("ENOMOTO_T_MIP_DOMCOL_MIN_FRAC", 0.1, f64);
         let keep = !fix.is_empty() && (domcol_all().is_some() || (fix.len() as f64) >= min_frac * nfree as f64);
@@ -7940,6 +7972,10 @@ pub(crate) fn presolve_for_fold(p: &MipProblem, verbose: bool) -> Option<(MipPro
 }
 
 fn presolve_mip_depth(p: &MipProblem, verbose: bool, submip: bool, lp_probe_secs: Option<f64>, depth: u32) -> Option<Presolved> {
+    // 試作 `ENOMOTO_MIP_SYMKEEP` の `d` ([`symkeep::stage`]): 前処理の呼び出し (かけ直しを含む) の入口で、元の群が成り立つかを数える
+    if symkeep::has('d') && !submip {
+        symkeep::stage(&format!("presolve call (depth {depth}{})", if restart_presolve_now() { ", restart" } else { "" }), p);
+    }
     use crate::params::simplex::{PRESOLVE_ROUNDS, PROPAGATION_PASSES, ROWSINGLETON_COLSINGLETON_INNER_ROUNDS};
     // 前処理の期限・止めの合図を過ぎていれば、前処理を (かけ直しも) 始めない。`None` は「変化なし」で、呼び手は今の問題をそのまま使う
     // (かけ直しは毎回核の前処理とプロービングを最初からやり直すので、期限の後に始めると長く越えていた。analysis/hybrid_20261202 35 節)
@@ -8411,6 +8447,7 @@ fn presolve_mip_depth(p: &MipProblem, verbose: bool, submip: bool, lp_probe_secs
         // (支配する列との費用の差を持たないので、全部を同点として扱う。README 8 節)
         knowscope::domsym_filter(0, &mut fix, |_| true);
         domcol_net_filter(&prob, &mut fix, verbose);
+        symkeep::note_dom(0, prob.n, &fix, |_| true);
         // 診断 `ENOMOTO_MIP_DIAG_COSTSHIFT` (analysis/slowm_20261119 §14、振る舞いは変えない): 等式でずらした費用 c' = c − λᵀA_E で固定が増えるか数える
         if env_str!("ENOMOTO_MIP_DIAG_COSTSHIFT").is_some() {
             diag_costshift(&prob, fix.len());
