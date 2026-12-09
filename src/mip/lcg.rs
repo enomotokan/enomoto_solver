@@ -679,12 +679,25 @@ pub struct ProbeCap {
     pub stopped: bool,
     /// 始めの数え (行の走査, 活動の更新, 境界の変更, 含意の数)
     pub start: (u64, u64, u64, usize),
+    /// 組の本数の上限 (成果 0 の間, 成果の後)。[`Self::with_edge_cap`]
+    pub edge_cap: (usize, usize),
 }
 
 impl ProbeCap {
     pub fn new(cands: usize) -> Self {
         let (w, cap0, cap1, mult, _) = super::probe_cap_values();
-        ProbeCap { w, cap0, cap1, contingent: mult * cands as f64, probed: 0, gained: false, stopped: false, start: (u64::MAX, 0, 0, 0) }
+        ProbeCap { w, cap0, cap1, contingent: mult * cands as f64, probed: 0, gained: false, stopped: false, start: (u64::MAX, 0, 0, 0), edge_cap: (usize::MAX, usize::MAX) }
+    }
+
+    /// 組の本数の上限 (普通のプロービングと同じ: 成果が出るまでは含意を使わない形の `ENOMOTO_T_MIP_PROBE_EDGE_CAP_MULT` · 非零数 + 1 万、
+    /// 出た後は CLQPRB の形の上限)。上限に届いたら、列は試し続けるが組は記録しない (普通と同じ)
+    pub fn with_edge_cap(mut self, nnz: usize) -> Self {
+        self.edge_cap = super::probe_edge_caps(nnz);
+        self
+    }
+
+    fn edge_room(&self, n_impl: usize) -> bool {
+        n_impl.saturating_sub(self.start.3) < if self.gained { self.edge_cap.1 } else { self.edge_cap.0 }
     }
 
     pub fn pwork(&self, d: &Domain, n_impl: usize) -> f64 {
@@ -1354,6 +1367,10 @@ impl Engine {
                                 let w = l as u32;
                                 // x_k = 1 − w の文字: 1 − w = 1 なら 2k、0 なら 2k + 1
                                 let lk = 2 * k as u32 + w;
+                                // `probe_cap` の組の上限に届いたら記録しない (普通のプロービングと同じ)
+                                if self.probe_cap.as_ref().is_some_and(|c| !c.edge_room(self.impl_edges.len() + new_pairs.len())) {
+                                    continue;
+                                }
                                 out.edges.push((lj.min(lk), lj.max(lk)));
                                 if self.probe_full && self.impl_seen.insert((lj.min(lk), lj.max(lk))) {
                                     new_pairs.push((lj.min(lk), lj.max(lk)));
