@@ -85,6 +85,7 @@ pub(crate) mod hnf;
 pub(crate) mod hnflat;
 pub(crate) mod hnfcut;
 pub(crate) mod cutclq;
+pub(crate) mod lcgclq;
 pub(crate) mod hnfsubst;
 pub(crate) mod implint_tu;
 pub(crate) mod cmirdelta;
