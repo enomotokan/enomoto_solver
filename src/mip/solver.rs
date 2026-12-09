@@ -35784,18 +35784,35 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if !self.params.submip && (super::learn2('r') || super::learn2('e') || super::scceq::has('r')) {
             let free_bin = |j: usize| p.is_int[j] && glo[j] == 0.0 && gup[j] == 1.0;
             // 段 0b ([`super::knowscope`]): 印が基準 (`know_ref`、引き継ぐものだけで決まる刈りの上限) より締まった組は持ち越さない
-            learned_edges = self
-                .learned2
-                .iter()
-                .zip(&self.learned2_u)
-                .filter(|&(&(a, b), &ku)| {
-                    free_bin((a / 2) as usize) && free_bin((b / 2) as usize) && {
-                        knowscope::read(knowscope::Store::RestartEdges, ku, know_ref, 1);
-                        knowscope::keep(knowscope::Store::RestartEdges, ku, know_ref)
-                    }
-                })
-                .map(|(&e, _)| e)
-                .collect();
+            // 試作 `ENOMOTO_MIP_KNOWREAD` の `r` ([`super::know`]): 自分のスレッドの `learned2` の代わりに、知識の倉庫の K2 (全部のスレッドの
+            // 学んだ長さ 2 の節・LCG の節・目的のプロービングの組) から、札が基準 (`know_ref`) で使えるものを持ち越す。対称性・支配の札は持ち越さない
+            // (子の問題は対称性を検出し直して別の代表を選びうる。安全な側)
+            if super::know::read_has('r') && super::know::cols() == p.n {
+                let mut pos = 0usize;
+                learned_edges = super::know::k2_since(&mut pos)
+                    .into_iter()
+                    .filter(|e| {
+                        free_bin((e.a / 2) as usize) && free_bin((e.b / 2) as usize) && {
+                            knowscope::read(knowscope::Store::RestartEdges, e.scope.below, know_ref, 1);
+                            e.scope.usable(know_ref, false, false)
+                        }
+                    })
+                    .map(|e| (e.a, e.b))
+                    .collect();
+            } else {
+                learned_edges = self
+                    .learned2
+                    .iter()
+                    .zip(&self.learned2_u)
+                    .filter(|&(&(a, b), &ku)| {
+                        free_bin((a / 2) as usize) && free_bin((b / 2) as usize) && {
+                            knowscope::read(knowscope::Store::RestartEdges, ku, know_ref, 1);
+                            knowscope::keep(knowscope::Store::RestartEdges, ku, know_ref)
+                        }
+                    })
+                    .map(|(&e, _)| e)
+                    .collect();
+            }
             learned_edges.sort_unstable();
             learned_edges.dedup();
             if super::learn2('e') {
