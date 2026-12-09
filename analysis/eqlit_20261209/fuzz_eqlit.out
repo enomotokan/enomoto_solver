@@ -3,3 +3,37 @@ bad 0 of 300 status {'optimal': 246, 'infeasible': 54} problems with EQLIT runs 
 == fuzz_eqlit PRELCG=A EQLIT=1 t4
 bad 0 of 300 status {'optimal': 246, 'infeasible': 54} problems with EQLIT runs 214 with equivalences 192 EQLIT {"runs": 896, "equiv": 3015, "fixed": 8, "contradictions": 0, "clauses_rewritten": 48651, "removed_taut": 1872, "removed_dup": 36, "removed_subsumed": 15076, "eq_rows": 7721, "rows_rewritten": 2398, "returned_equiv": 0, "returned_fixed": 0, "kept_inside": 1197, "no_input": 351, "lines": 300} time 332.1
 == fuzz_eqlit PRELCG=AR EQLIT=1 t1
+seed 4 highs Optimal -97.0 ours optimal -92.0
+seed 47 highs Optimal -123.0 ours optimal -122.0
+seed 67 highs Optimal -61.0 ours optimal -46.0
+seed 72 highs Optimal -72.0 ours optimal -71.0
+seed 90 highs Optimal -19.000000000000497 ours optimal -6.0
+seed 107 highs Optimal -95.0 ours optimal -94.0
+seed 157 highs Optimal -128.0 ours optimal -115.0
+seed 208 highs Optimal -116.0 ours optimal -109.0
+seed 232 highs Optimal -177.0 ours optimal -175.0
+seed 250 highs Optimal -142.0 ours optimal -132.0
+bad 11 of 300 status {'optimal': 246, 'infeasible': 54} problems with EQLIT runs 188 with equivalences 160 EQLIT {"runs": 859, "equiv": 1488, "fixed": 11, "contradictions": 0, "clauses_rewritten": 40103, "removed_taut": 1596, "removed_dup": 43, "removed_subsumed": 11595, "eq_rows": 3237, "rows_rewritten": 2014, "returned_equiv": 221, "returned_fixed": 0, "kept_inside": 637, "no_input": 284, "lines": 300} time 582.3
+== fuzz_eqlit PRELCG=AR EQLIT=1 t4
+seed 52 highs Optimal -90.00000000000006 ours optimal -85.0
+seed 67 highs Optimal -61.0 ours optimal -58.0
+seed 76 highs Optimal -89.00000000000061 ours optimal -84.0
+seed 114 highs Optimal -90.0 ours optimal -82.0
+bad 4 of 300 status {'optimal': 246, 'infeasible': 54} problems with EQLIT runs 222 with equivalences 185 EQLIT {"runs": 1044, "equiv": 1994, "fixed": 6, "contradictions": 0, "clauses_rewritten": 45163, "removed_taut": 2607, "removed_dup": 37, "removed_subsumed": 15054, "eq_rows": 4030, "rows_rewritten": 2298, "returned_equiv": 441, "returned_fixed": 0, "kept_inside": 634, "no_input": 327, "lines": 300} time 352.6
+== fuzz_eqlit PRELCG=AR (EQLIT なし) t1
+seed 4 highs Optimal -97.0 ours optimal -92.0
+seed 52 highs Optimal -90.00000000000006 ours optimal -85.0
+seed 67 highs Optimal -61.0 ours optimal -46.0
+seed 72 highs Optimal -72.0 ours optimal -71.0
+seed 76 highs Optimal -89.00000000000061 ours optimal -84.0
+seed 97 highs Optimal -141.0 ours optimal -139.0
+seed 157 highs Optimal -128.0 ours optimal -115.0
+seed 159 highs Optimal -78.99999999999999 ours optimal -51.0
+seed 208 highs Optimal -116.0 ours optimal -109.0
+seed 250 highs Optimal -142.0 ours optimal -136.0
+bad 10 of 300 status {'optimal': 246, 'infeasible': 54} problems with EQLIT runs 0 with equivalences 0 EQLIT {"runs": 0, "equiv": 0, "fixed": 0, "contradictions": 0, "clauses_rewritten": 0, "removed_taut": 0, "removed_dup": 0, "removed_subsumed": 0, "eq_rows": 0, "rows_rewritten": 0, "returned_equiv": 0, "returned_fixed": 0, "kept_inside": 0, "no_input": 0, "lines": 0} time 607.1
+== fuzz_eqlit PRELCG=AR (EQLIT なし) t4
+seed 52 highs Optimal -90.00000000000006 ours optimal -85.0
+seed 67 highs Optimal -61.0 ours optimal -58.0
+seed 150 highs Optimal -135.99999999999818 ours optimal -124.0
+bad 3 of 300 status {'optimal': 246, 'infeasible': 54} problems with EQLIT runs 0 with equivalences 0 EQLIT {"runs": 0, "equiv": 0, "fixed": 0, "contradictions": 0, "clauses_rewritten": 0, "removed_taut": 0, "removed_dup": 0, "removed_subsumed": 0, "eq_rows": 0, "rows_rewritten": 0, "returned_equiv": 0, "returned_fixed": 0, "kept_inside": 0, "no_input": 0, "lines": 0} time 346.8
