@@ -165,6 +165,8 @@ struct Store {
     restart_ref: Option<f64>,
     /// 再スタートの子の前処理で、列が固定・消去・併合された (意味が変わった) ので捨てた件数
     dropped_pre: u64,
+    /// 読み手 `e` の数 (読んだ組, 探索役に足した組)
+    read_e: [u64; 2],
 }
 
 static STORE: Mutex<Option<Store>> = Mutex::new(None);
@@ -183,10 +185,21 @@ pub(crate) fn on() -> bool {
 /// - `b`: 再スタートの子の木の問題に、K1 (境界) と K2 (衝突の組) のうち子の打ち切り値で使えるものを入れる (`mod.rs` の `know_read_into`)
 /// - `T` (試し、fuzz の力を上げる用): 再スタートの前に全部の列の大域の境界を K1 に書く
 /// - `X` (試し、fuzz の力を確かめる用。誤答を出しうる): 再スタートの子の前処理の後の写し (`rebase`) を飛ばす
+/// - `c`: クリークのカットの表 (`clique_graph_get`) を、問題の衝突の組 + K2 の使える組で作る (LEARN2 `t` の代わり)
 /// - `r`: 再スタートで持ち越す長さ 2 の節 (LEARN2 `r`・`e`、SCCEQ `r` の材料) を、自分のスレッドの `learned2` の代わりに K2 から読む
 ///   (札が基準で使えるもの、対称性・支配の札は除く)
+/// - `e`: 木の LCG の探索役 (`hy_lcg`) を回す前に、K2 の組のうち今の刈りの上限で使えるもの (対称性・支配の札は除く) を、探索役の含意の表
+///   (`impl_edges`。EQLIT の材料も兼ねる) に足す (`Solver::lcgshare_feed`)
 pub(crate) fn read_has(c: char) -> bool {
     env_str!("ENOMOTO_MIP_KNOWREAD").is_some_and(|v| v.contains(c))
+}
+
+/// 読み手 `e` の数を足す (読んだ組, 探索役に足した組)
+pub(crate) fn note_read_e(got: u64, added: u64) {
+    with(|s| {
+        s.read_e[0] += got;
+        s.read_e[1] += added;
+    });
 }
 
 /// 一番外の求解の始め (前処理の前) に倉庫を空にする。列の数はまだ置かない (書き手も読み手も [`begin`] までは何もしない)
@@ -274,6 +287,9 @@ impl Store {
         }
         let d: Vec<Option<f64>> = (0..n).map(col).collect();
         let before = self.k1.len() + self.k2.len();
+        // 対称性の札の知識は再スタートの子へ持ち越さない (`map_cols` と同じ。列を詰めない再スタートもここを通る)
+        self.k1.retain(|e| !e.scope.sym);
+        self.k2.retain(|e| !e.scope.sym);
         self.k1 = self.k1.iter().filter_map(|e| d[e.col as usize].map(|dj| K1 { val: e.val / dj, ..*e })).collect();
         // K2 は 0-1 の文字なので、尺度が 1 の列だけ残す
         self.k2.retain(|e| d[(e.a / 2) as usize] == Some(1.0) && d[(e.b / 2) as usize] == Some(1.0));
@@ -298,6 +314,10 @@ impl Store {
             }
         }
         let before = self.k1.len() + self.k2.len();
+        // 対称性の札 (`sym`) の知識は、それを作った木の対称性の扱い (代表の選び方) の下でだけ成り立つ。再スタートの子は対称性を検出し直して
+        // 別の代表を選びうるので、ここで捨てる (`sym_active` は落とさない: 子の木も親の対称性の表を使い続けうるので、子で出た知識にも札を付ける)
+        self.k1.retain(|e| !e.scope.sym);
+        self.k2.retain(|e| !e.scope.sym);
         self.k1 = self.k1.iter().filter_map(|e| (map[e.col as usize] != u32::MAX).then(|| K1 { col: map[e.col as usize], ..*e })).collect();
         let lit = |l: u32| -> Option<u32> {
             let m = map[(l / 2) as usize];
@@ -327,6 +347,11 @@ pub(crate) fn k1_since(pos: &mut usize) -> Vec<K1> {
 /// K2 の位置 `pos` から先の追記を返し、`pos` を進める
 pub(crate) fn k2_since(pos: &mut usize) -> Vec<K2> {
     with(|s| s.k2_since(pos)).unwrap_or_default()
+}
+
+/// K2 の件数 (倉庫を使っていなければ 0)
+pub(crate) fn k2_len() -> usize {
+    with(|s| s.k2.len()).unwrap_or(0)
 }
 
 /// K1 のうち、刈りの上限 `limit` の読み手が使ってよい境界を列ごとに締めた (下限, 上限)。倉庫を使っていなければ `None`
@@ -376,7 +401,7 @@ pub(crate) fn summary() -> Option<String> {
                 .join(", ")
         };
         format!(
-            "{{\"k1\": {{{}}}, \"k1_total\": {}, \"k1_fixed\": {}, \"k2\": {{{}}}, \"k2_total\": {}, \"sym_active\": {}, \"dropped_by_restart\": {}, \"dropped_by_presolve\": {}}}",
+            "{{\"k1\": {{{}}}, \"k1_total\": {}, \"k1_fixed\": {}, \"k2\": {{{}}}, \"k2_total\": {}, \"sym_active\": {}, \"dropped_by_restart\": {}, \"dropped_by_presolve\": {}, \"read_e\": {:?}}}",
             per(&s.k1_count),
             s.k1.len(),
             s.k1_fixed,
@@ -384,7 +409,8 @@ pub(crate) fn summary() -> Option<String> {
             s.k2.len(),
             s.sym_active,
             s.dropped,
-            s.dropped_pre
+            s.dropped_pre,
+            s.read_e
         )
     })
 }
@@ -440,6 +466,22 @@ mod tests {
         let mut q = 0usize;
         assert!(s.k2_since(&mut q).is_empty());
         assert_eq!(s.dropped, 2);
+    }
+
+    #[test]
+    fn restart_drops_sym_tagged_knowledge() {
+        let mut s = Store { n: 2, ..Default::default() };
+        let sym = Scope { sym: true, ..Scope::GLOBAL };
+        s.k1_note(0, true, 0.0, sym, Src::Conflict, true);
+        s.k1_note(1, true, 0.0, Scope::GLOBAL, Src::Conflict, true);
+        s.k2_note(0, 2, sym, Src::Conflict);
+        s.map_cols(2, &[0, 1]);
+        assert_eq!(s.k1.len(), 1);
+        assert_eq!(s.k1[0].col, 1);
+        assert!(s.k2.is_empty());
+        s.k1_note(0, true, 0.0, sym, Src::Conflict, true);
+        s.rebase(2, &|_| Some(1.0));
+        assert_eq!(s.k1.len(), 1);
     }
 
     #[test]
