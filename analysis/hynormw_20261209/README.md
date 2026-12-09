@@ -51,3 +51,24 @@ cd /home/user/enomoto_solver && git add -f analysis/lcgtree_20261209/res_wK_t*.j
 | a1 | Gzru (a0 の後、a0・a1 はコマンドで直接渡した) |
 | a2 | GATE (JhRi、HYNORM 分担 3 の後) |
 | a3 | Gm3w (HYNORM 分担 2 の後、コマンドで直接渡した) |
+
+## 結果: HYNORM の広げた計測 (99 問、種 1〜3、120 秒、版 2ca459bcc、4 分担そろい)
+
+分担 0 は 1beed、1 は Fd1i、2 は Gm3w (`cargo build` した .so を作業木の python に写し `PYTHONPATH` で読む形、check_default 一致を確かめた)、
+3 は GATE。どの分担も crash 0、同じ問題の最適値の食い違い 0 (bnatt500 は infeasible が正しい)。集計は
+`for k in 0 1 2 3; do cat res_w${k}_t1.jsonl; done > res_wall_t1.jsonl` (4T も同じ) → `summ.py wall_t1`。
+
+| | 比 [95% 区間] | 解けた (def → norm) | ノード比 |
+|---|---|---|---|
+| 1T | 0.990 [0.963, 1.018] | 177 → 171 | 0.977 |
+| 4T | 0.988 [0.962, 1.015] | 208 → 209 | 0.940 |
+
+- 区間はどちらも 1 をまたぐ。1T では解けた数が 6 減る (30n20b8 が 3 つの種とも def だけ解け、ns1116954 も 2 つ)。粗い計測 (71 問・60 秒) の
+  0.98 は、問題を広げて 120 秒にすると 0.99 に縮んだ。
+- 問題ごと (1T・4T の全部の回、両方打ち切りの回を除く幾何平均) で負けが続く: 30n20b8 1.44、neos859080 1.42、supportcase33 1.42、markshare_4_0 1.30、
+  ns1116954 1.27、fastxgemm-n2r6s0t2 1.25、neos-631710 1.25、swath1 1.23。勝ちが続く: glass4 0.41、neos-3046615-murg 0.57、10teams 0.63、
+  swath3 0.67、lectsched-5-obj 0.73、neos-3083819-nubu 0.76、mcsched 0.76、physiciansched6-2 0.81、h80x6320d 0.82。
+  負ける型ははっきりしない (目的の係数が少数の列にしかない問題 (30n20b8・markshare・swath1) で、擬似費用の平均が小さく比べ方が変わる形が考えられるが未確認)。
+- misc07・rout・bnatt400 の 1T を種 4〜8 で足した (`res_wx_t1.jsonl`): 15 組で 1.014 [0.809, 1.270]。misc07 は 0.56〜2.10、rout は 0.53〜1.90 と
+  種で大きく振れ、bnatt400 は 1.30・1.34 (r3t1 の 1.13〜1.50 と同じ向き)。
+- 案: 既定化しない (中立)。
