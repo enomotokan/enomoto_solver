@@ -7,6 +7,11 @@
   - 2 つの y の形: s_i + p_i ≤ s_j + M(1 − y_ij)、s_j + p_j ≤ s_i + M(1 − y_ji)、y_ij + y_ji = 1 (まれに ≥ 1)
 - 機械を使う仕事だけ選ぶ形 (z_i、s_i ≤ U z_i の vub と、M(2 − y − z) の multi の形) も混ぜる。
 - 目的は重みつきの完了時刻の和 (と、選んだ仕事の報酬)。時間窓が狭いと実行不能になる。
+比べ方: HiGHS を既定と、前処理なし・許容 1e-9 の 2 通りで解き、どちらの解も元の行で確かめる (整数列は丸める、行の許容は 1e-6 × (1 + |右辺|))。
+既定の HiGHS は、整数列の上限が小数の問題で前処理が実行不能と誤り (seed 16)、M = 1e7 では整数の許容の内側の y (1e-6) で
+行を破る解を返していた (seed 34)。前処理なしの HiGHS も最適を逃すことがある (seed 9 で 168、最適は 135 以下)。
+当方の解が破れている、確かめた HiGHS の解のどれかより悪い、確かめた HiGHS の解があるのに実行不能と言った、のどれかなら誤り (bad) とする。
+当方の答えがどの HiGHS とも合わないが誤りでないもの (HiGHS が劣る・誤る) は ref_bad として別に数える。
 """
 import os, random, sys, time
 import highspy
@@ -85,9 +90,23 @@ def gen(seed):
     return lo, up, c, it, rows, rlo, rup
 
 
-def highs(lp):
+def viol(lp, x):
+    """解 x (整数列は丸める) の破れ (行・境界) の最大。行の破れは 1 + |右辺| で割る"""
+    lo, up, c, it, rows, rlo, rup = lp
+    x = [round(v) if it[j] else v for j, v in enumerate(x)]
+    w = max([max(lo[j] - x[j], x[j] - up[j], 0.0) for j in range(len(x))] + [0.0])
+    for r, l, u in zip(rows, rlo, rup):
+        a = sum(v * x[j] for j, v in r)
+        if l > -inf: w = max(w, (l - a) / (1 + abs(l)))
+        if u < inf: w = max(w, (a - u) / (1 + abs(u)))
+    return w, sum(cc * xx for cc, xx in zip(c, x))
+
+
+def highs(lp, strict=False):
     lo, up, c, it, rows, rlo, rup = lp
     h = highspy.Highs(); h.setOptionValue("output_flag", False); h.setOptionValue("mip_rel_gap", 1e-9)
+    if strict:
+        h.setOptionValue("presolve", "off"); h.setOptionValue("mip_feasibility_tolerance", 1e-9); h.setOptionValue("primal_feasibility_tolerance", 1e-9)
     K = highspy.kHighsInf
     for j in range(len(lo)):
         h.addVar(lo[j] if lo[j] > -inf else -K, up[j] if up[j] < inf else K); h.changeColCost(j, c[j])
@@ -96,7 +115,8 @@ def highs(lp):
     for r, l, u in zip(rows, rlo, rup):
         h.addRow(l if l > -inf else -K, u if u < inf else K, len(r), [a for a, _ in r], [b for _, b in r])
     h.run()
-    return h.modelStatusToString(h.getModelStatus()), h.getInfo().objective_function_value
+    st = h.modelStatusToString(h.getModelStatus())
+    return st, h.getInfo().objective_function_value, (list(h.getSolution().col_value) if st == "Optimal" else None)
 
 
 def ours(lp):
@@ -113,20 +133,30 @@ def ours(lp):
             if u < inf:
                 M.add_constraint(e <= u)
     s = M.solve(mip_rel_gap=1e-9, threads=int(os.environ.get("ENOMOTO_MIP_THREADS", "0") or 0) or None)
-    return s.status, s.objective
+    return s.status, s.objective, ([x.value for x in xs] if s.status == "optimal" else None)
 
 
 if __name__ == "__main__":
     N = int(sys.argv[1]); start = int(sys.argv[2]) if len(sys.argv) > 2 else 0
-    bad = 0; t0 = time.time(); stats = {}
+    bad = 0; refbad = 0; t0 = time.time(); stats = {}
     for seed in range(start, start + N):
         lp = gen(seed)
-        hs, ho = highs(lp); os_, oo = ours(lp)
-        hmap = {"Optimal": "optimal", "Infeasible": "infeasible", "Unbounded": "unbounded"}.get(hs, hs)
+        H = [highs(lp), highs(lp, True)]; os_, oo, ox = ours(lp)
+        hmap = {"Optimal": "optimal", "Infeasible": "infeasible", "Unbounded": "unbounded"}.get(H[0][0], H[0][0])
         stats[hmap] = stats.get(hmap, 0) + 1
-        ok = (hmap == os_) and (hmap != "optimal" or abs(ho - oo) <= 1e-6 * (1 + abs(ho)))
-        if not ok:
+        agree = lambda h: {"Optimal": "optimal", "Infeasible": "infeasible"}.get(h[0], h[0]) == os_ and (os_ != "optimal" or abs(h[1] - oo) <= 1e-6 * (1 + abs(h[1])))
+        if agree(H[0]) or agree(H[1]):
+            continue
+        hv = [viol(lp, h[2]) for h in H if h[2]]
+        hv = [v for v in hv if v[0] <= 1e-6]
+        best = min((v[1] for v in hv), default=None)
+        ov = viol(lp, ox) if ox else None
+        if (ov is not None and ov[0] > 1e-6) or (best is not None and (os_ != "optimal" or ov[1] > best + 1e-6 * (1 + abs(best)))):
             bad += 1
             if bad <= 10:
-                print("seed", seed, "highs", hs, ho, "ours", os_, oo)
-    print("bad", bad, "of", N, stats, "time %.1f" % (time.time() - t0))
+                print("seed", seed, "highs", [(h[0], h[1]) for h in H], "verified best", best, "ours", os_, oo, "viol", ov)
+        else:
+            refbad += 1
+            if refbad <= 5:
+                print("ref seed", seed, "highs", [(h[0], h[1]) for h in H], "verified best", best, "ours", os_, oo, "viol", ov)
+    print("bad", bad, "of", N, stats, "ref_bad", refbad, "time %.1f" % (time.time() - t0))
