@@ -158,7 +158,7 @@ struct Store {
     /// 数え: K1 の [札の分類][出どころ] の本数、締めた固定の数
     k1_count: [[u64; NSRC]; 4],
     k1_fixed: u64,
-    k2_count: [u64; 4],
+    k2_count: [[u64; NSRC]; 4],
     /// 再スタートで列を詰めて捨てた件数
     dropped: u64,
 }
@@ -225,7 +225,7 @@ impl Store {
             return;
         }
         self.k2.push(K2 { a: a.min(b), b: a.max(b), scope, src });
-        self.k2_count[scope.class()] += 1;
+        self.k2_count[scope.class()][src_idx(src)] += 1;
     }
 
     fn k1_since(&self, pos: &mut usize) -> Vec<K1> {
@@ -310,20 +310,23 @@ pub(crate) fn map_cols(n: usize, keep: &[usize]) {
 pub(crate) fn summary() -> Option<String> {
     with(|s| {
         let cls = ["global", "below", "sym", "dom"];
-        let mut parts: Vec<String> = Vec::new();
-        for (c, name) in cls.iter().enumerate() {
-            let per: Vec<String> = (0..NSRC).filter(|&k| s.k1_count[c][k] > 0).map(|k| format!("\"{}\": {}", src_name(SRCS[k]), s.k1_count[c][k])).collect();
-            parts.push(format!("\"{name}\": {{{}}}", per.join(", ")));
-        }
+        let per = |cnt: &[[u64; NSRC]; 4]| -> String {
+            cls.iter()
+                .enumerate()
+                .map(|(c, name)| {
+                    let v: Vec<String> = (0..NSRC).filter(|&k| cnt[c][k] > 0).map(|k| format!("\"{}\": {}", src_name(SRCS[k]), cnt[c][k])).collect();
+                    format!("\"{name}\": {{{}}}", v.join(", "))
+                })
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
         format!(
-            "{{\"k1\": {{{}}}, \"k1_total\": {}, \"k1_fixed\": {}, \"k2\": {{\"global\": {}, \"below\": {}, \"sym\": {}, \"dom\": {}}}, \"sym_active\": {}, \"dropped_by_restart\": {}}}",
-            parts.join(", "),
+            "{{\"k1\": {{{}}}, \"k1_total\": {}, \"k1_fixed\": {}, \"k2\": {{{}}}, \"k2_total\": {}, \"sym_active\": {}, \"dropped_by_restart\": {}}}",
+            per(&s.k1_count),
             s.k1.len(),
             s.k1_fixed,
-            s.k2_count[0],
-            s.k2_count[1],
-            s.k2_count[2],
-            s.k2_count[3],
+            per(&s.k2_count),
+            s.k2.len(),
             s.sym_active,
             s.dropped
         )

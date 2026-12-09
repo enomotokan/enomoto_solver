@@ -10961,8 +10961,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let (l0, u0) = (self.dom.global_lo[j], self.dom.global_up[j]);
         self.dom.tighten_global(p, j, upper, v);
         let (l1, u1) = (self.dom.global_lo[j], self.dom.global_up[j]);
-        if (l1 > l0 || u1 < u0) && !self.params.submip && super::know::cols() == p.n {
-            let scope = super::know::tree_scope(super::know::Scope::below(self.prune_limit()));
+        // (ほかのスレッドの記録から取り込んだ節の締めは、元のスレッドが書いたので書かない)
+        if (l1 > l0 || u1 < u0) && !self.params.submip && !self.importing && super::know::cols() == p.n {
+            // 取り込んだ知識 (`know_imp_u` が元の印) なら、元の印と今の刈りの上限の締まった方 (緩く書かない)
+            let pl = self.prune_limit();
+            let scope = super::know::tree_scope(super::know::Scope::below(self.know_imp_u.map_or(pl, |u| u.min(pl))));
             super::know::k1_note(j, upper, if upper { u1 } else { l1 }, scope, src, l1 == u1 && l0 < u0);
         }
     }
@@ -32533,6 +32536,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     n_edges += new_edges.len();
                     // 知識の印 ([`super::knowscope`]): 打ち切り値で得た含意 (Below(今の刈りの上限))
                     knowscope::add(knowscope::Store::ObjProbeImpl, self.prune_limit(), new_edges.len() as u64);
+                    // 知識の倉庫 ([`super::know`]) の K2 に写す (札は同じ Below(今の刈りの上限))
+                    if !self.params.submip && super::know::cols() == p.n {
+                        let scope = super::know::tree_scope(super::know::Scope::below(self.prune_limit()));
+                        for &(a, b) in &new_edges {
+                            super::know::k2_note(a, b, scope, super::know::Src::ObjProbe);
+                        }
+                    }
                     self.dom.add_implications(p.n, &new_edges);
                     new_edges.clear();
                 }
@@ -33691,6 +33701,25 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         if ok && !self.importing && self.know_imp_u.is_none() {
             knowscope::add(if l.len() == 1 { knowscope::Store::LitBound } else { knowscope::Store::TreeLits }, ku, 1);
+        }
+        // 知識の倉庫 ([`super::know`]) の K2: 自分で学んだ長さ 2 の 0-1 の節を衝突の組として写す (LEARN2 の印によらない。取り込み・LCGSYM の写した節は
+        // 元の書き手が書くので書かない)。LCG の節・条件つきの下界の節など、元の印 (`know_imp_u`) つきで自分で入れる節は、元の印と今の刈りの上限の締まった方。
+        // 文字の作り方は下の LEARN2 と同じ
+        if ok && l.len() == 2 && !self.importing && !self.lit_conflicts.mark_img && !self.params.submip && super::know::cols() == self.p.n {
+            let lit = |&(j, upper, v): &(usize, bool, f64)| -> Option<u32> {
+                let bin = self.p.is_int[j] && self.dom.global_lo[j] == 0.0 && self.dom.global_up[j] == 1.0;
+                match (bin, upper) {
+                    (true, true) if v < 1.0 => Some(2 * j as u32 + 1),
+                    (true, false) if v > 0.0 => Some(2 * j as u32),
+                    _ => None,
+                }
+            };
+            if let (Some(a), Some(b)) = (lit(&l[0]), lit(&l[1])) {
+                if a / 2 != b / 2 {
+                    let src = if self.lit_conflicts.mark_lcg { super::know::Src::Lcg } else { super::know::Src::Conflict };
+                    super::know::k2_note(a, b, super::know::tree_scope(super::know::Scope::below(ku.min(self.prune_limit()))), src);
+                }
+            }
         }
         // 試作 `ENOMOTO_MIP_LEARN2` ([`super::learn2`]): 長さ 2 の 0-1 の節を衝突の組の形で覚える (LCGSYM の写した節は除く)。
         // リテラル `x <= v` (v < 1) は x = 0、`x >= v` (v > 0) は x = 1。衝突の組の文字は 2j が x_j = 1、2j + 1 が x_j = 0
