@@ -5,7 +5,8 @@ SCC_SRC=<コミット> python analysis/regprobe_20261208/run.py [設定,...] [�
 - 止めても同じコマンドで続きから回る (同じ (問題, 設定, スレッド数, 種, 版) の行があれば飛ばす)。
 - 1 回の求解は scripts/run_miplib_benchmark.py --worker-ours、上限 + 300 秒で打ち切り。stderr から次を結果に残す:
   診断 LCGPROOF の行と閉じた理由の行 (analysis/lcgproof_20261207/run.py の pick と同じ形、result.lcg)、LINLEARN_EXT の行 (result.ext)。
-  暫定解の履歴は result.trace (ENOMOTO_MIP_TRACE_INC)。行の cfg は「設定_t スレッド数」(lcgproof の summ.py と同じ形)。ログは logs/ (コミットしない)。"""
+  暫定解の履歴は result.trace (ENOMOTO_MIP_TRACE_INC)。行の cfg は「設定_t スレッド数」(lcgproof の summ.py と同じ形)。ログは logs/ (コミットしない)。
+- 環境変数 RP_PROBS (問題名のカンマ区切り) で問題を絞る。RP_OUT で結果のファイル名を変える (既定 res.jsonl)。"""
 import gzip, json, os, re, subprocess, sys, tempfile, time
 from pathlib import Path
 D = Path(__file__).resolve().parent
@@ -29,7 +30,8 @@ cfgs = sys.argv[1].split(",") if len(sys.argv) > 1 else list(CFGS)
 ths = sys.argv[2].split(",") if len(sys.argv) > 2 else ["4", "1"]
 seeds = [int(s) for s in sys.argv[3].split(",")] if len(sys.argv) > 3 else [1, 2]
 TL = int(sys.argv[4]) if len(sys.argv) > 4 else 60
-OUT = D / "res.jsonl"
+OUT = D / os.environ.get("RP_OUT", "res.jsonl")
+if os.environ.get("RP_PROBS"): PROBS = [p for p in PROBS if p in os.environ["RP_PROBS"].split(",")]
 LOGS = D / "logs"; LOGS.mkdir(exist_ok=True)
 
 done = set()

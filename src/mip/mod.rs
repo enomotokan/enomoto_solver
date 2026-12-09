@@ -9316,7 +9316,7 @@ fn lp_probe(prob: &mut MipProblem, verbose: bool, secs: f64, try_fix: bool) -> O
     // 試作 `ENOMOTO_MIP_REGPROBE` の `p`: 領域のプロービング (打ち切り値は前処理の中で知った暫定解の値。非厳密に使う)
     if let Some((x, rc, z)) = rp_first {
         if let Some((u, sol)) = prechain::lpprobe_best(prob) {
-            let k = regprobe::after_first_lp(prob, &mut lp, &x, &rc, z, u - prob.offset, Some(&sol), root_ticks, verbose);
+            let k = regprobe::after_first_lp(prob, &mut lp, &x, &rc, z, u - prob.offset, Some(&sol), root_ticks, root_secs, deadline, verbose);
             if k > 0 {
                 // 打ち切り値で問題を絞った印 (前処理の終わりに暫定解が残ることを確かめる。[`prechain::presolve_retry`])
                 prechain::lpprobe_count(0, k as u64);

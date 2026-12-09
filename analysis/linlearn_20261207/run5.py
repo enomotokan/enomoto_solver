@@ -1,4 +1,5 @@
-"""段 5 の計測 (HEAD5 の依頼、2026-12-08): python analysis/linlearn_20261207/run5.py <出力> <問題,...|lcgproof> <スレッド数> [種...] [-- 腕...]
+"""段 5 の計測 (HEAD5 の依頼、2026-12-08): python analysis/linlearn_20261207/run5.py <出力> <問題,...|lcgproof|p58> <スレッド数> [種...] [tl=秒] [-- 腕...]
+p58 は analysis/cbcimpl_20261029/probs.py の 58 問。上限は既定 300 秒で、tl= で変える。腕 def (既定のまま) と L0 (既定 + LINLEARN 1cdrg、PRELCG なし) は P58 の計測用。
 run4.py の写しで、問題・出力・腕を引数で選ぶ (lcgproof は analysis/lcgproof_20261207/picked.json の 19 問)。LINLEARN_EXT の行も残す。
 以下は run4.py の説明:
 木を開く純整数 (またはほぼ純整数) の 12 問 × 腕 (A・A_d・A_dr) を、上限 300 秒で順に解く。→ res4.jsonl に 1 行ずつ足す (途中から再開できる)。
@@ -10,8 +11,15 @@ D = Path(__file__).resolve().parent; WT = D.parents[1]
 args = sys.argv[1:]
 OUT = Path(args.pop(0)).resolve()
 _pp = args.pop(0)
-PROBS = ([p["problem"] for p in json.load(open(WT / "analysis/lcgproof_20261207/picked.json"))["picked"]] if _pp == "lcgproof" else _pp.split(","))
+if _pp == "p58":
+    sys.path.insert(0, str(WT / "analysis/cbcimpl_20261029"))
+    import probs as _p58  # noqa: E402
+    PROBS = list(_p58.PROBS)
+else:
+    PROBS = ([p["problem"] for p in json.load(open(WT / "analysis/lcgproof_20261207/picked.json"))["picked"]] if _pp == "lcgproof" else _pp.split(","))
 ARMS = {
+    "def": {},
+    "L0": {"ENOMOTO_MIP_LINLEARN": "1cdrg"},
     "A": {"ENOMOTO_MIP_PRELCG": "A"},
     "A_d": {"ENOMOTO_MIP_PRELCG": "A", "ENOMOTO_MIP_LINLEARN": "1cd"},
     "A_dr": {"ENOMOTO_MIP_PRELCG": "A", "ENOMOTO_MIP_LINLEARN": "1cdr"},
@@ -22,6 +30,8 @@ ARMS = {
     "RL": {"ENOMOTO_MIP_PRELCG": "A", "ENOMOTO_MIP_RCROW": "1", "ENOMOTO_MIP_LINLEARN": "1cdrg"},
 }
 TL = 300
+for a in list(args):
+    if a.startswith("tl="): TL = int(a[3:]); args.remove(a)
 arms = ["A", "R", "L", "RL"]
 if "--" in args:
     i = args.index("--"); arms = args[i + 1:]; args = args[:i]
@@ -59,5 +69,5 @@ for prob in PROBS:
             ext = [l for l in err if l.startswith("LINLEARN_EXT")]
             if ext: ll["ext"] = ext
             with open(OUT, "a") as f:
-                f.write(json.dumps({"prob": prob, "arm": arm, "threads": threads, "seed": seed, "env": ARMS[arm], "result": res, "linlearn": ll, "commit": commit, "cpu": CPU}) + "\n")
+                f.write(json.dumps({"prob": prob, "arm": arm, "threads": threads, "seed": seed, "env": ARMS[arm], "result": res, "linlearn": ll, "commit": commit, "cpu": CPU, "tl": TL}) + "\n")
             q = res; print(prob, arm, threads, seed, q.get("status"), q.get("time"), q.get("nodes"), ll["conflicts"], ll["used_rows"], flush=True)
