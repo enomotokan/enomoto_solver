@@ -1989,6 +1989,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
         }
         let mut avg_pending: Vec<(Vec<(usize, f64)>, f64)> = Vec::new();
+        // 試作 `ENOMOTO_MIP_LINPRE` の `b` ([`super::linpre::take_cuts`]): 前処理の LCG が打ち切り値に頼らずに学んだ線形の行 (最初の求解の根だけ)
+        let mut linpre_pending: Vec<(Vec<(usize, f64)>, f64)> = if super::linpre::has('b') && !self.params.submip && self.params.restarts == 0 {
+            super::linpre::take_cuts(p).map(|a| (*a).clone()).unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        let _linpre_report = if linpre_pending.is_empty() { None } else { Some(super::linpre::RootReport) };
         let (mut avg_made, mut avg_added) = (0usize, 0usize);
         let sym_cap = tunable!("ENOMOTO_T_MIP_SYM_CUTS_MAX", 5000usize, usize);
         let mut sym_images = 0usize;
@@ -3313,6 +3320,22 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     }
                 }
             }
+            // 試作 `ENOMOTO_MIP_LINPRE` の `b`: LP の解が破る学んだ行を候補に足す (破れの判定はカットの溜めと同じ。選ぶかは既存のカット選択に任せる)
+            if !linpre_pending.is_empty() {
+                let mut offered = 0usize;
+                for (c, r) in std::mem::take(&mut linpre_pending) {
+                    let act: f64 = c.iter().map(|&(j, a)| a * x[j]).sum();
+                    let nrm = c.iter().map(|&(_, a)| a * a).sum::<f64>().sqrt().max(1e-12);
+                    let eff = (act - r) / nrm;
+                    if eff > 1e-4 && act - r > 1e-6 * (1.0 + r.abs()) {
+                        offered += 1;
+                        cands.push(Candidate { coefs: c, rhs: r, efficacy: eff, forced: false, src: sepprof::SRC_POOL, sub: super::linpre::SUB, kind: 0 });
+                    } else {
+                        linpre_pending.push((c, r));
+                    }
+                }
+                super::linpre::note(offered, 0);
+            }
             if !sym_pool.is_empty() {
                 for (eff, k) in self.pool_violated(&x) {
                     if !sym_pool.contains(&k) {
@@ -3578,6 +3601,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 chosen
             };
             let mut chosen = chosen;
+            if super::linpre::on() {
+                super::linpre::note(0, chosen.iter().filter(|c| c.src == sepprof::SRC_POOL && c.sub == super::linpre::SUB).count());
+            }
             // `ENOMOTO_MIP_FACEEFF` (既定): 選ばれたカットの本数を (面の頂点だけから, それ以外) に分け、手間あたりの本数を比べる。
             // 下界の伸びは両方に共通 (このラウンドの LP で一緒に効く) なので、本数の割合で分けると効率の比べでは約せる。面の頂点の方が
             // 低ければ、このループの以後のラウンドでは面の頂点の分離をしない (今の頂点の分離は必ず払う手間なので、比べ先にする)
