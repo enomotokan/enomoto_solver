@@ -12931,3 +12931,20 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
   - 既定のままの本当の 1T・4T の fuzz (analysis/lcgdup_20261208/fuzz_def4.sh → fuzz_def4.out): 15 本とも誤答 0。
     THREADS-SEEN はそれぞれ 1 と 4。
   - 形 4 を指定した fuzz (fuzz_c4.out) も 1T・4T で誤答 0。
+
+## 2026-12-09: LINLEARN の門と溜めの判定の時間を手間で数える (`ENOMOTO_MIP_DET1T` の `w`) を既定に入れたが、LINLEARN を止めてしまったので、直しが入るまでの一時的な戻し (`ENOMOTO_MIP_DET1T` の既定 `onilkw` → `onilk`、`=onilkw` で `w` が入る。親の依頼・利用者の承認)
+
+- 起きていたこと (analysis/det1t_20261208 の 5 版目の節): `ENOMOTO_MIP_LINLEARN` の既定 `1cdrg` が入った後、P58 の 1T・同じ種で graph20-20-1rand の道筋が回ごとに分かれた (3 組とも 697・976・1213 ノードなど)。
+  - LINLEARN の段 5 の門 (`LinPool::gate`) と溜めの判定 (`LinPool::offer`) が、壁時計のマイクロ秒 (`us[0..3]`) で決めているため。
+- 入れたもの (cd9875af5、src/ticks.rs の `work_clock`、src/mip/linlearn.rs の `LinClock`、src/mip/lcg.rs):
+  - `us[0..3]` を手間の時計で数える `DET1T` の `w` を、既定 `onilkw` で入れた。
+  - P58 の 1T の決定性は 58 / 58 になった。
+- 外した理由 (H7if の知らせ):
+  - 手間の時計では、節の解析 (`analyze_multi_bumps`) を数える重み (LCG の当てはめで 0 だった anal・expl) がほぼ 0 だった。
+  - そのため、門の節の側の時間がほぼ 0 になり、線形の解析がほぼ止まった (misc07 4T で 1514 → 1 回、mas76 4T で 3323 → 16 回)。
+  - P58 の 4T でも、既定と `ENOMOTO_MIP_LINLEARN=0` の比が 0.996 [0.964, 1.029] で、LINLEARN が止まった形と合っていた。
+- 今の既定 (直しが入るまでの一時的な戻し、利用者の承認): `ENOMOTO_MIP_DET1T` の既定を `onilk` に戻した。`=onilkw` で `w` が入る。
+  - LINLEARN は動くが、1 スレッドの決定性は LINLEARN の分だけ崩れる (graph20-20-1rand)。
+  - 門の直し (節の側も同じ物差しで、決定的な数で比べる) は、段 5 の担当 (H7if) が入れる。
+  - 直しが入ったら、`w` を既定に戻すかを、決定性・速さの結果を見て改めて決める。
+- 確かめ: cargo test 483 通過。check_default 全部一致。
