@@ -14,14 +14,26 @@ from pathlib import Path
 D = Path(__file__).resolve().parent
 TL, SH = 60.0, 1.0
 PERPROB = "--perprob" in sys.argv
-files = [a for a in sys.argv[1:] if a != "--perprob"] or [str(D / "res_s*.jsonl")]
+# --int: 整数だけの問題 (plan.py の INTS) を集計する。既定は P の 58 問だけ
+INT = "--int" in sys.argv
+files = [a for a in sys.argv[1:] if a not in ("--perprob", "--int")] or [str(D / "res_s*.jsonl")]
 R = {}
 for f in files:
     for g in glob.glob(f):
         for l in open(g, encoding="utf-8"):
             if l.strip():
                 r = json.loads(l); R[(r["problem"], r["cfg"], r["seed"])] = r
+sys.path.insert(0, str(D.parents[1] / "cbcimpl_20261029"))
+from probs import PROBS  # noqa: E402
+_keep = set(PROBS)
+if INT:
+    _kinds = json.loads((D.parents[1] / "cpsat_20261202" / "kinds.json").read_text())
+    _keep = {p for p, v in _kinds.items() if v["kind"] in ("bin", "int") and p not in _keep}
+R = {k: v for k, v in R.items() if k[0] in _keep}
 SOLU = json.loads((D / "solu.json").read_text())
+if INT:
+    _s2 = json.loads((D.parents[1] / "combo2_20261125" / "s2" / "solu.json").read_text())
+    SOLU.update({k: v for k, v in _s2.items() if k not in SOLU})
 def st(r): return str(r["result"].get("status") or "").lower()
 def solved(r): return st(r) in ("optimal", "infeasible")
 def t(r): return min(r["result"].get("time") or TL, TL) if solved(r) else TL
