@@ -652,6 +652,37 @@ impl<'a> LocalMip<'a> {
         self.s.vset.len()
     }
 
+    /// 試作 `ENOMOTO_MIP_LSUNIFY` ([`super::lsunify`]): 今の点
+    pub(super) fn x(&self) -> &[f64] {
+        &self.s.x
+    }
+
+    /// 試作 `ENOMOTO_MIP_LSUNIFY`: 外 (FJ の腕) で動いた列の値を当てる (境界に収める。同じ値なら何もしない)。手を当てたのと同じに
+    /// 活動量・違反の集合・タブーを直す (手間は列の長さ)
+    pub(super) fn set_values(&mut self, ch: &[(usize, f64)]) {
+        for &(j, v) in ch {
+            let v = v.clamp(self.s.lo[j], self.s.up[j]);
+            if v != self.s.x[j] {
+                self.s.apply(j, v, self.step);
+            }
+        }
+    }
+
+    /// 試作 `ENOMOTO_MIP_LSUNIFY`: 問題の行 `r` の重み
+    pub(super) fn row_weight(&self, r: usize) -> f64 {
+        self.s.w[r]
+    }
+
+    /// 試作 `ENOMOTO_MIP_LSUNIFY`: 問題の行 `r` の重みを `dw` 増やす (FJ の腕で上がった分を分け合う)
+    pub(super) fn add_row_weight(&mut self, r: usize, dw: f64) {
+        self.s.w[r] += dw;
+    }
+
+    /// 試作 `ENOMOTO_MIP_LSUNIFY`: 今の点の違反の量の和 (問題の行ごとに `scale[r]` を掛ける。目的の行は数えない)
+    pub(super) fn scaled_violation(&self, scale: &[f64]) -> f64 {
+        (0..self.s.p.m).map(|r| self.s.viol_at(r, self.s.act[r]) * scale[r]).sum()
+    }
+
     /// やり直し (restart) の回数
     pub(super) fn restarts(&self) -> u64 {
         self.restarts
@@ -720,6 +751,13 @@ impl<'a> LocalMip<'a> {
         let secs = secs.clamp(0.0, 1e9);
         let tk_end = crate::ticks::vclock().then(|| crate::ticks::total() + secs * 1e9);
         self.run_to(Instant::now() + std::time::Duration::from_secs_f64(secs), tk_end, stop, on_sol);
+    }
+
+    /// 試作 `ENOMOTO_MIP_LSUNIFY` の `r` ([`super::lsunify`]): 手間 ([`crate::ticks::total`]) を `work` だけ使うまで (か `stop` まで) 探す。
+    /// 壁時計を見ないので、止まる点は手間だけで決まる (1 スレッドの決定性を保つ)
+    pub(super) fn run_work(&mut self, work: f64, stop: Option<&std::sync::atomic::AtomicBool>, on_sol: &dyn Fn(&[f64])) {
+        let tk_end = crate::ticks::total() + work.max(0.0);
+        self.run_to(Instant::now() + std::time::Duration::from_secs(86_400), Some(tk_end), stop, on_sol);
     }
 
     fn run_to(&mut self, t_end: Instant, tk_end: Option<f64>, stop: Option<&std::sync::atomic::AtomicBool>, on_sol: &dyn Fn(&[f64])) {
