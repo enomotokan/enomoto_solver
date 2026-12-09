@@ -1796,6 +1796,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     lcgs_seq: u64,
     lcgs_sig: Option<(usize, usize, f64)>,
     lcgs_n: [u64; 3],
+    /// 試作 `ENOMOTO_MIP_KNOWREAD` の `e` ([`super::know`]): 倉庫の K2 を読んだ位置 (この求解の木の LCG の探索役に渡した所まで)
+    know_lcg_pos: usize,
     /// 試作 `LCGNODE` のノードの下の探索役 (根の定義域から作り、仮定でノードを渡す)。全体の探索役 (`hy_lcg`) とは分ける: 全体の探索役は
     /// 確かめられない葉で根の中だけで正しい節を足すので、それを持ち込むと仮定の下の矛盾が正しくなくなる。ノードの中だけで正しい節を
     /// 足した回の後は捨てて作り直す。`hy_lcg_node_z` はその好む値を置いたときの暫定解の値
@@ -2403,6 +2405,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     pub(super) learned2_at_build: usize,
     /// `learned2` の組ごとの印 (書いた・取り込んだときの刈りの上限、[`super::knowscope`])。`learned2` と同じ並び
     pub(super) learned2_u: Vec<f64>,
+    /// 試作 `ENOMOTO_MIP_LCGCLQ` ([`super::lcgclq`]): 元のクリークのグラフ ∪ 大域の学んだ組 で作ったグラフと、そのときの大域の学んだ組の数
+    pub(super) lcgclq_graph: Option<(std::sync::Arc<super::clique::CliqueGraph>, usize)>,
     /// 取り込み中の知識の印 (共有の記録・LCG のスレッド・再スタートの持ち越しから入れるとき、その知識の印。自分で学んだときは `None` で今の刈りの上限)
     pub(super) know_imp_u: Option<f64>,
     /// [加えた数, 刈ったノード, 締めた境界]
@@ -8969,6 +8973,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         proof_snap_limit: f64::INFINITY,
         proof_hot: Vec::new(),
         lcgs_seq: 0,
+        know_lcg_pos: 0,
         lcgs_sig: None,
         lcgs_n: [0; 3],
         proof_touched: Vec::new(),
@@ -9044,6 +9049,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         learned2: Vec::new(),
         learned2_at_build: 0,
         learned2_u: Vec::new(),
+        lcgclq_graph: None,
         know_imp_u: None,
         lit_stats: [0; 3],
         lit_pos: 0,
@@ -12159,6 +12165,17 @@ impl<'a, L: MipLp> Solver<'a, L> {
     fn lcgshare_feed(&mut self, eng: &mut super::lcg::Engine) {
         use super::hybrid::lcgshare;
         let p = self.p;
+        // 試作 `ENOMOTO_MIP_KNOWREAD` の `e` ([`super::know`]、既定は切): 倉庫の K2 に前回から足された組のうち、今の刈りの上限で使えるもの
+        // (札の上限が今の上限以上。対称性・支配の札は除く: 探索役は木と別の対称性の約束 (LCGSYM) を使いうる) を、探索役の含意の表に足す
+        // (EQLIT の材料も兼ねる)。探索役の打ち切り値は木の刈りの上限以下で、締まるだけなので、足した組は探索役の中でずっと正しい。
+        // 探索役が学んで木に返す節は探索役の打ち切り値の印で返る ([`Self::add_lcg_clauses`] の呼び手)。その時に使えなかった組は読み直さない (安全な側)
+        if super::know::read_has('e') && !self.params.submip && super::know::cols() == p.n {
+            let lim = self.prune_limit();
+            let got = super::know::k2_since(&mut self.know_lcg_pos);
+            let pairs: Vec<(u32, u32)> = got.iter().filter(|e| e.scope.usable(lim, false, false)).map(|e| (e.a, e.b)).collect();
+            let added = if pairs.is_empty() { 0 } else { eng.add_conflict_pairs(p, &pairs) };
+            super::know::note_read_e(got.len() as u64, added as u64);
+        }
         // 試作 `ENOMOTO_MIP_RCROW` (1 スレッド): 溜めた被約費用の行を渡し、外の行の右辺を今の打ち切り値で締め直す
         if super::rcrow::on() && !self.params.submip && self.pool.is_none() {
             let u = self.prune_limit() - p.offset;
@@ -33772,7 +33789,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         // 試作 `ENOMOTO_MIP_LEARN2` ([`super::learn2`]): 長さ 2 の 0-1 の節を衝突の組の形で覚える (LCGSYM の写した節は除く)。
         // リテラル `x <= v` (v < 1) は x = 0、`x >= v` (v > 0) は x = 1。衝突の組の文字は 2j が x_j = 1、2j + 1 が x_j = 0
-        if ok && l.len() == 2 && !self.lit_conflicts.mark_img && (super::learn2('r') || super::learn2('e') || super::learn2('t') || (super::scceq::has('r') && !self.params.submip)) {
+        if ok && l.len() == 2 && !self.lit_conflicts.mark_img && (super::learn2('r') || super::learn2('e') || super::learn2('t') || (super::scceq::has('r') && !self.params.submip) || super::lcgclq::on()) {
             let lit = |&(j, upper, v): &(usize, bool, f64)| -> Option<u32> {
                 let bin = self.p.is_int[j] && self.dom.global_lo[j] == 0.0 && self.dom.global_up[j] == 1.0;
                 match (bin, upper) {
@@ -33785,6 +33802,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 if a / 2 != b / 2 {
                     self.learned2.push((a.min(b), a.max(b)));
                     self.learned2_u.push(ku);
+                    if super::lcgclq::on() {
+                        super::lcgclq::STATS[0].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        if ku.is_infinite() {
+                            super::lcgclq::STATS[1].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        }
+                    }
                     knowscope::add(knowscope::Store::Learned2, ku, 1);
                     // `t`: 木の定義域の含意の表にすぐ足す (大域的に成り立つ。足す前に固定された列からは伝播しないが、同じ節はプールが伝播する)。
                     // 学んだ節が前にクリークのカットの表を作ったときの 2 倍になったら、表を作り直させる ([`Self::clique_graph_get`])
@@ -41648,9 +41671,28 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     eprintln!("MIP: CMIRGEN high f0 (> 0.995) CMIR cuts (all threads): made {} (f0 <= 0.999 {}, <= 0.9999 {}, above {}), finished {}, kept {}, dropped by the coefficient range {}, dropped otherwise {}; kept coefficient range <= 1e2 {}, <= 1e4 {}, <= 1e6 {}", hf[0], hf[1], hf[2], hf[3], hf[4], hf[5], hf[6], hf[7], hf[8], hf[9], hf[10]);
                 }
             }
+            if super::lcgclq::on() {
+                let st: Vec<u64> = super::lcgclq::STATS.iter().map(|a| a.load(std::sync::atomic::Ordering::Relaxed)).collect();
+                eprintln!("MIP: LCGCLQ (all threads): learned 2-literal 0-1 clauses {} (global {}), graph rebuilds {}, global learned pairs used {} (not in the clique graph {}), cliques separated {}, candidates (>= 3 literals with a new pair) {}, candidate literals {}", st[0], st[1], st[2], st[3], st[4], st[5], st[6], st[7]);
+            }
+            if super::cuts::cmirclq_on() {
+                let st: Vec<u64> = super::cuts::CMIRCLQ_STATS.iter().map(|a| a.load(std::sync::atomic::Ordering::Relaxed)).collect();
+                eprintln!("MIP: CMIRCLQ (all threads): 0-1 terms seen {}, substituted by a clique {}, clique literals {}, neighbor lookups {}", st[0], st[1], st[2], st[3]);
+            }
+            if super::cutclq::gub_on() {
+                let st: Vec<u64> = super::cutclq::GUB_STATS.iter().map(|a| a.load(std::sync::atomic::Ordering::Relaxed)).collect();
+                eprintln!("MIP: GUBCOVER (all threads): knapsacks tried {}, GUB covers made {}, merged groups {}, adjacency checks {}", st[0], st[1], st[2], st[3]);
+            }
             if super::cutclq::on() {
                 let st: Vec<u64> = super::cutclq::STATS.iter().map(|a| a.load(std::sync::atomic::Ordering::Relaxed)).collect();
                 eprintln!("MIP: CUTCLQ (all threads): cuts seen {}, tightened {}, coefficients lowered {}, raised {}, removed {}, neighbor lookups {}, debug solution cut off {}, stopped by the work budget {}", st[0], st[1], st[2], st[3], st[4], st[5], st[6], st[7]);
+            }
+            if super::cutclq::diag_on() {
+                for (k, name) in ["other", "clique"].iter().enumerate() {
+                    let d: Vec<u64> = super::cutclq::DIAG[k].iter().map(|a| a.load(std::sync::atomic::Ordering::Relaxed)).collect();
+                    let m = d[0].max(1) as f64;
+                    eprintln!("MIP: CLQDIAG {name}: finished cuts {}, mean efficacy {:.6}, mean max parallelism to LP rows {:.4}, >= 0.99 {}, >= 0.9 {}, mean nonzeros {:.1}", d[0], d[1] as f64 / 1e6 / m, d[2] as f64 / 1e6 / m, d[3], d[4], d[5] as f64 / m);
+                }
             }
             if gap4('l') {
                 eprintln!("MIP: GAP4 l: cuts shortened to 100 + 0.15 n nonzeros (all threads): {}", super::separation::GAP4_CUT_SHORTENED.load(std::sync::atomic::Ordering::Relaxed));
