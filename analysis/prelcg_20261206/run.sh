@@ -25,7 +25,7 @@ one() { # 問題 スレッド 種 腕
   local LOG="$LOGD/prelcg_${p}_t${t}_${arm}_s$s.log.gz"
   local OUT=$(env $E ENOMOTO_MIP_THREADS=$t ENOMOTO_T_MIP_SEED=$s ENOMOTO_MIP_LOG=1 timeout $(( ${TL:-600} + 300 )) $PY scripts/run_miplib_benchmark.py --worker-ours .miplib_cache/$p.mps --time-limit ${TL:-600} --threads $t 2> >(gzip > "$LOG") | tail -1)
   sleep 1
-  local L=$(zcat "$LOG" | grep -E "PRELCG|ROOTLCG.*closed true|closed the gap|LCG: Closed|TRSTAT" | head -16 | cut -c1-400 | tr '\n' '|')$(zcat "$LOG" | grep -E "PRELCG summary" | tail -1)
+  local L=$(zcat "$LOG" | grep -E "PRELCG|ROOTLCG.*closed true|closed the gap|LCG: Closed|TRSTAT" | head -16 | cut -c1-400 | tr '\n' '|')$(zcat "$LOG" | grep -E "PRELCG summary|PRELCG Q:" | tail -2 | tr '\n' '|')
   python3 - "$p" "$t" "$arm" "$s" "$OUT" "$L" "$(git rev-parse --short HEAD)" "$R" <<'PY'
 import json, sys
 p, t, arm, s, out, l, h, rf = sys.argv[1:]
