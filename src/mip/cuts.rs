@@ -289,6 +289,7 @@ pub fn intvub_debug_row(vars: &CutVars, base: &[(usize, f64)], rhs: f64) -> Stri
             Sub::Vub(z, d, e) => format!(" vub z{z}[{:.3}] {d} {e}", vars.x[z]),
             Sub::Vlb(z, d, e) => format!(" vlb z{z}[{:.3}] {d} {e}", vars.x[z]),
             Sub::Cong(r, g, lz, uz) => format!(" cong {r} {g} {lz} {uz}"),
+            Sub::Clq(id) => format!(" clq {id}"),
         };
         let _ = write!(o, " ({}{} {:+.3} y={:.3} u={}{})", if t.int { "i" } else { "c" }, t.k, t.a, t.yv, t.yu, sub);
     }
@@ -314,7 +315,29 @@ enum Sub {
     Vlb(usize, f64, f64),
     /// 試作 `ENOMOTO_MIP_HNFCUT`: 整数列の合同式 `x = r + g z` (`r`, `g`, `lz`, `uz`)。項の変数は `z - lz` (`comp` なら `uz - z`)
     Cong(f64, f64, f64, f64),
+    /// 試作 `ENOMOTO_MIP_CMIRCLQ`: クリーク C (文字の並び、[`CLQ_TAB`] の番号) の余り `s = 1 − Σ_{ℓ∈C} val(ℓ)` (0-1 の整数)。項の変数は `s`
+    Clq(u32),
 }
+
+thread_local! {
+    /// 試作 `ENOMOTO_MIP_CMIRCLQ`: 置き換えに使ったクリークの文字の並び ([`Sub::Clq`] の番号で引く)。カットを元の変数に戻すまで要るので、
+    /// 置き換えの始めに長さが大きくなっていたら空にする (1 回の置き換えとカット作りは同じスレッドで続けて終わる)
+    static CLQ_TAB: std::cell::RefCell<Vec<Vec<u32>>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// 試験用: [`cmirclq_on`] を環境変数なしで真にする
+    static CMIRCLQ_FORCE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// `ENOMOTO_MIP_CMIRCLQ` (試作、既定は切。analysis/cutclq_20261209 の 7 節): c-MIR の境界の置き換えで、0-1 列 x_k を境界で補変数化する前に、
+/// クリークの表 ([`super::cutclq::current`]、CUTCLQ と同じ表・同じ条件) から、x_k の文字 ℓ を含むクリーク C を LP 値の大きい順に貪欲に作り、
+/// その余り s = 1 − Σ_C val(ℓ) が境界までの距離 (min(x_k, 1 − x_k)) より小さければ val(ℓ) = 1 − Σ_{C∖ℓ} val − s で置き換える
+/// (連続列の変数上下限の置き換えを、0-1 列のクリークに広げたもの。どちらを使うかは LP 解での余りの小ささで決める。新しい閾値なし)
+pub(crate) fn cmirclq_on() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| env_str!("ENOMOTO_MIP_CMIRCLQ").is_some_and(|v| v != "0" && v != "off") && !super::learn2('t') && !super::learn2('r'))
+}
+
+/// `ENOMOTO_MIP_CMIRCLQ` の数え (全スレッド): [0] 見た 0-1 の項、[1] クリークで置き換えた項、[2] 置き換えたクリークの文字の数の合計、[3] 隣を引いた数
+pub static CMIRCLQ_STATS: [std::sync::atomic::AtomicU64; 4] = [const { std::sync::atomic::AtomicU64::new(0) }; 4];
 
 /// 生成した切除平面 `sum coef_k v_k <= rhs` と、その効き目 (違反量 / 係数のノルム)。
 #[derive(Clone)]
@@ -650,7 +673,7 @@ fn substitute_with(vars: &CutVars, base: &[(usize, f64)], terms: &mut Vec<Term>,
                 }
                 terms.push(Term { k, a, comp: false, int: false, yv: best.0.max(0.0), yu: f64::INFINITY, sub: best.1 });
             }
-            Sub::Cong(..) => unreachable!(),
+            Sub::Cong(..) | Sub::Clq(..) => unreachable!(),
         }
     }
     *beta_ref = beta;
@@ -805,7 +828,7 @@ fn substitute_finish(vars: &CutVars, mut terms: Vec<Term>, mut beta: f64, int_co
                         terms.push(Term { k, a, comp: false, int: true, yv, yu, sub });
                     }
                 }
-                Sub::Simple | Sub::Cong(..) => unreachable!(),
+                Sub::Simple | Sub::Cong(..) | Sub::Clq(..) => unreachable!(),
             }
         }
         if !extra.is_empty() {
@@ -819,6 +842,12 @@ fn substitute_finish(vars: &CutVars, mut terms: Vec<Term>, mut beta: f64, int_co
                     }
                 }
             }
+        }
+    }
+    // 試作 `ENOMOTO_MIP_CMIRCLQ` ([`cmirclq_on`]): 0-1 列をクリークの余りで置き換える (置き換えた列の係数は 0 にし、クリークのほかの列の係数を足す)
+    if cmirclq_on() || CMIRCLQ_FORCE.with(|f| f.get()) {
+        if let Some((g, bin)) = super::cutclq::current() {
+            cmirclq_subst(vars, &g, &bin, &mut terms, &mut beta, &mut int_coef);
         }
     }
     for (k, a) in int_coef {
@@ -850,6 +879,104 @@ fn substitute_finish(vars: &CutVars, mut terms: Vec<Term>, mut beta: f64, int_co
     Some((terms, beta))
 }
 
+/// [`cmirclq_on`] の置き換え: `int_coef` の 0-1 列ごとに、文字 x_k = 1 (val = x_k) と x_k = 0 (val = 1 − x_k) のそれぞれから、隣の文字のうち
+/// LP 値が正のものを LP 値の大きい順に、それまでの全員と隣なら加えて (クリークの分離 [`super::clique::CliqueGraph::separate`] と同じ貪欲)
+/// クリーク C を作り、余り s* = 1 − Σ_C val が min(x_k, 1 − x_k) より小さい方で置き換える。
+/// 文字 ℓ が x_k = 1 なら a x_k = a − a Σ_{C∖ℓ} val − a s、x_k = 0 なら a x_k = a Σ_{C∖ℓ} val + a s (val(m) = x_j か 1 − x_j)
+fn cmirclq_subst(vars: &CutVars, g: &super::clique::CliqueGraph, bin: &[bool], terms: &mut Vec<Term>, beta: &mut f64, int_coef: &mut Vec<(usize, f64)>) {
+    use std::sync::atomic::Ordering::Relaxed;
+    const FEAS: f64 = 1e-6;
+    let st = &CMIRCLQ_STATS;
+    let is_bin = |j: usize| j < bin.len() && bin[j] && j < vars.lo.len() && vars.lo[j] == 0.0 && vars.up[j] == 1.0 && 2 * j + 1 < g.num_lits();
+    let val = |l: u32| -> f64 {
+        let j = (l / 2) as usize;
+        if l % 2 == 0 { vars.x[j] } else { 1.0 - vars.x[j] }
+    };
+    CLQ_TAB.with(|t| {
+        let mut t = t.borrow_mut();
+        if t.len() > 100_000 {
+            t.clear();
+        }
+    });
+    let mut extra: Vec<(usize, f64)> = Vec::new();
+    let mut work = 0u64;
+    for idx in 0..int_coef.len() {
+        let (k, a) = int_coef[idx];
+        if a.abs() < 1e-12 || !is_bin(k) {
+            continue;
+        }
+        st[0].fetch_add(1, Relaxed);
+        let x = vars.x[k];
+        let simple = x.min(1.0 - x);
+        if simple <= FEAS {
+            continue; // 境界に乗っている: 単純な補変数化で余り 0
+        }
+        let mut best: Option<(f64, Vec<u32>)> = None;
+        for l in [2 * k as u32, 2 * k as u32 + 1] {
+            let nb = g.neighbors(l);
+            work += nb.len() as u64;
+            let mut cand: Vec<u32> = nb.iter().copied().filter(|&m| is_bin((m / 2) as usize) && val(m) > 1e-9).collect();
+            cand.sort_by(|&p, &q| val(q).total_cmp(&val(p)).then(p.cmp(&q)));
+            let mut c = vec![l];
+            let mut w = val(l);
+            for m in cand {
+                work += c.len() as u64;
+                if c.iter().skip(1).all(|&q| g.adjacent(q, m)) {
+                    c.push(m);
+                    w += val(m);
+                }
+            }
+            let sres = (1.0 - w).max(0.0);
+            if c.len() >= 2 && sres < simple - FEAS && best.as_ref().is_none_or(|b| sres < b.0) {
+                best = Some((sres, c));
+            }
+        }
+        let Some((sres, c)) = best else { continue };
+        st[1].fetch_add(1, Relaxed);
+        st[2].fetch_add(c.len() as u64, Relaxed);
+        let id = CLQ_TAB.with(|t| {
+            let mut t = t.borrow_mut();
+            t.push(c.clone());
+            (t.len() - 1) as u32
+        });
+        int_coef[idx].1 = 0.0;
+        let l = c[0];
+        // 符号: ℓ が x_k = 1 なら x_k = 1 − Σ − s (sg = −1)、x_k = 0 なら x_k = Σ + s (sg = +1)
+        let sg = if l % 2 == 0 { -1.0 } else { 1.0 };
+        if l % 2 == 0 {
+            *beta -= a;
+        }
+        for &m in &c[1..] {
+            let j = (m / 2) as usize;
+            // sg a val(m): val = x_j なら係数 sg a、val = 1 − x_j なら定数 sg a (右辺から引く) と係数 −sg a
+            if m % 2 == 0 {
+                extra.push((j, sg * a));
+            } else {
+                *beta -= sg * a;
+                extra.push((j, -sg * a));
+            }
+        }
+        // s の項 (係数 sg a)。負なら残し、正なら捨てる (s ≥ 0 なので <= を緩めるだけ。INTVUB の整数の余りと同じ)
+        if sg * a < 0.0 {
+            terms.push(Term { k, a: sg * a, comp: false, int: true, yv: sres, yu: 1.0, sub: Sub::Clq(id) });
+        }
+    }
+    crate::ticks::add(crate::ticks::SEP, work);
+    st[3].fetch_add(work, Relaxed);
+    if !extra.is_empty() {
+        let mut pos: std::collections::HashMap<usize, usize> = int_coef.iter().enumerate().map(|(i, &(k, _))| (k, i)).collect();
+        for (z, cz) in extra {
+            match pos.get(&z) {
+                Some(&i) => int_coef[i].1 += cz,
+                None => {
+                    pos.insert(z, int_coef.len());
+                    int_coef.push((z, cz));
+                }
+            }
+        }
+    }
+}
+
 /// 置き換えた項 `c * (項の変数)` を元の変数の式に戻して `coefs` に足し、右辺の変化を返す
 /// (戻り値を右辺に足す)。
 fn unsubstitute(vars: &CutVars, t: &Term, c: f64, coefs: &mut Vec<(usize, f64)>) -> f64 {
@@ -863,6 +990,26 @@ fn unsubstitute(vars: &CutVars, t: &Term, c: f64, coefs: &mut Vec<(usize, f64)>)
         }
         coefs.push((t.k, c / g));
         return c * (r / g + lz);
+    }
+    // 試作 `ENOMOTO_MIP_CMIRCLQ`: s = 1 − Σ_C val(m)。c s = c − c Σ val(m): val = x_j なら係数 −c、val = 1 − x_j なら定数 −c と係数 +c
+    if let Sub::Clq(id) = t.sub {
+        if t.comp {
+            // s' = 1 − s
+            let t2 = Term { comp: false, ..*t };
+            return -c * t.yu + unsubstitute(vars, &t2, -c, coefs);
+        }
+        let c_lits = CLQ_TAB.with(|tb| tb.borrow()[id as usize].clone());
+        let mut konst = c;
+        for m in c_lits {
+            let j = (m / 2) as usize;
+            if m % 2 == 0 {
+                coefs.push((j, -c));
+            } else {
+                konst -= c;
+                coefs.push((j, c));
+            }
+        }
+        return -konst;
     }
     if t.comp && t.sub != Sub::Simple {
         let t2 = Term { comp: false, ..*t };
@@ -893,7 +1040,7 @@ fn unsubstitute(vars: &CutVars, t: &Term, c: f64, coefs: &mut Vec<(usize, f64)>)
             coefs.push((y, -c * d));
             c * e
         }
-        Sub::Cong(..) => unreachable!(),
+        Sub::Cong(..) | Sub::Clq(..) => unreachable!(),
     }
 }
 
@@ -2489,7 +2636,7 @@ mod highs_dump {
                 match substitute(&vars_b, b, 0.0) {
                     None => println!("   substitute: None"),
                     Some((terms, beta)) => {
-                        let tt: Vec<String> = terms.iter().map(|t| format!("{}{}:{:.6}{}(y={:.4},u={:.4}{})", t.k, if t.int { "i" } else { "c" }, t.a, if t.comp { "C" } else { "" }, t.yv, t.yu, match t.sub { Sub::Simple => String::new(), Sub::Vub(y, d, e) => format!(",vub {y} {d:.4} {e:.4}"), Sub::Vlb(y, d, e) => format!(",vlb {y} {d:.4} {e:.4}"), Sub::Cong(r, g, lz, uz) => format!(",cong {r} {g} {lz} {uz}") })).collect();
+                        let tt: Vec<String> = terms.iter().map(|t| format!("{}{}:{:.6}{}(y={:.4},u={:.4}{})", t.k, if t.int { "i" } else { "c" }, t.a, if t.comp { "C" } else { "" }, t.yv, t.yu, match t.sub { Sub::Simple => String::new(), Sub::Vub(y, d, e) => format!(",vub {y} {d:.4} {e:.4}"), Sub::Vlb(y, d, e) => format!(",vlb {y} {d:.4} {e:.4}"), Sub::Cong(r, g, lz, uz) => format!(",cong {r} {g} {lz} {uz}"), Sub::Clq(id) => format!(",clq {id}") })).collect();
                         println!("   substitute: beta {beta:.6} terms {}", tt.join(" "));
                         for t in terms.iter().filter(|t| t.int) {
                             let d = t.a.abs();
@@ -2956,9 +3103,254 @@ fn lifted_cover_terms(vars: &CutVars, terms: Vec<Term>, beta: f64) -> Option<Raw
     Some(RawCut { coefs, rhs: r, kind: 0 })
 }
 
+/// 試作 `ENOMOTO_MIP_GUBCOVER`: 置き換え後の 0-1 のナップサック `sum a_k y_k <= beta` (整数の項は 0-1 だけ、係数は補変数化で正に。
+/// 連続の項と一般整数の項があれば作らない) の 0-1 の項を、クリークの表 (分離の間だけ置く [`super::cutclq::current`]) で、
+/// 同時に 1 になれない組 G_1, ... に分ける (文字は補変数化を反映: y = x なら x = 1、y = 1 - x なら x = 0)。
+/// 組 g ごとに代表の係数 r_g を「LP 値が正の項の係数の最小」(LP 値が正の項がなければ係数の最大) にし、組を LP の量の多い順に
+/// Σ r_g > beta となるまで選ぶ (被覆)。カットは Σ_{g ∈ 被覆} Σ_{k ∈ G_g, a_k ≥ r_g} y_k ≤ |被覆| − 1。
+/// 妥当: どの組でも 1 になるのは高々 1 つなので、被覆の全部の組で a_k ≥ r_g の項が 1 になれば Σ a_k y_k ≥ Σ r_g > beta (係数は全部非負)。
+/// 2 つ以上の項をまとめた組がなければ作らない (ふつうの被覆は既存の持ち上げつきの被覆の受け持ち)。LP 解を切らなければ作らない
+fn gub_cover_terms(vars: &CutVars, terms: &[Term], beta: f64) -> Option<RawCut> {
+    use std::sync::atomic::Ordering::Relaxed;
+    const FEAS: f64 = 1e-6;
+    let (g, bin) = super::cutclq::current()?;
+    let st = &super::cutclq::GUB_STATS;
+    let mut beta = beta;
+    // (項の位置, 係数, LP 値, 文字)
+    let mut el: Vec<(usize, f64, f64, u32)> = Vec::new();
+    for (i, t) in terms.iter().enumerate() {
+        if t.a == 0.0 {
+            continue;
+        }
+        if !t.int {
+            if t.a < 0.0 {
+                return None; // 連続の項 (負の係数) があれば作らない
+            }
+            continue; // 正の係数の連続の項は捨ててある
+        }
+        if t.sub != Sub::Simple || t.yu != 1.0 || !bin.get(t.k).copied().unwrap_or(false) || vars.lo[t.k] != 0.0 || vars.up[t.k] != 1.0 || 2 * t.k + 1 >= g.num_lits() {
+            return None;
+        }
+        // 係数を正に (y' = 1 - y)
+        let (a, yv, comp) = if t.a < 0.0 {
+            beta -= t.a;
+            (-t.a, 1.0 - t.yv, !t.comp)
+        } else {
+            (t.a, t.yv, t.comp)
+        };
+        // y = x (comp でない、下限 0) なら x = 1、y = 1 - x (comp) なら x = 0
+        let lit = if comp { 2 * t.k as u32 + 1 } else { 2 * t.k as u32 };
+        el.push((i, a, yv, lit));
+    }
+    if el.len() < 3 || beta <= 10.0 * FEAS {
+        return None;
+    }
+    st[0].fetch_add(1, Relaxed);
+    // LP 値の大きい順 (同じなら係数の大きい順) にクリークへ分ける
+    el.sort_by(|x, y| y.2.total_cmp(&x.2).then(y.1.total_cmp(&x.1)));
+    let mut groups: Vec<Vec<usize>> = Vec::new();
+    let mut work = 0u64;
+    for e in 0..el.len() {
+        let mut placed = false;
+        for q in groups.iter_mut() {
+            work += q.len() as u64;
+            if q.iter().all(|&f| g.adjacent(el[e].3, el[f].3)) {
+                q.push(e);
+                placed = true;
+                break;
+            }
+        }
+        if !placed {
+            groups.push(vec![e]);
+        }
+    }
+    crate::ticks::add(crate::ticks::SEP, work);
+    st[3].fetch_add(work, Relaxed);
+    if groups.iter().all(|q| q.len() < 2) {
+        return None;
+    }
+    // 組ごとの代表の係数と LP の量
+    let mut gs: Vec<(f64, f64, usize)> = Vec::with_capacity(groups.len()); // (LP の量, 代表の係数, 組)
+    for (qi, q) in groups.iter().enumerate() {
+        let pos: Vec<usize> = q.iter().copied().filter(|&e| el[e].2 > FEAS).collect();
+        let r = if pos.is_empty() { q.iter().fold(0.0f64, |m, &e| m.max(el[e].1)) } else { pos.iter().fold(f64::INFINITY, |m, &e| m.min(el[e].1)) };
+        let mass: f64 = q.iter().filter(|&&e| el[e].1 >= r - FEAS * r.max(1.0)).map(|&e| el[e].2).sum();
+        gs.push((mass, r, qi));
+    }
+    gs.sort_by(|x, y| y.0.total_cmp(&x.0).then(y.1.total_cmp(&x.1)));
+    let minlambda = (10.0 * FEAS).max(FEAS * beta.abs());
+    let mut sum = 0.0;
+    let mut cover: Vec<usize> = Vec::new();
+    for &(_, r, qi) in &gs {
+        if sum > beta + minlambda {
+            break;
+        }
+        sum += r;
+        cover.push(qi);
+    }
+    if sum <= beta + minlambda || cover.len() < 2 {
+        return None;
+    }
+    let mut cvals = vec![0.0; terms.len()];
+    let mut lhs = 0.0;
+    let mut merged = 0u64;
+    for &qi in &cover {
+        let r = gs.iter().find(|x| x.2 == qi).unwrap().1;
+        let mut cnt = 0;
+        for &e in &groups[qi] {
+            let (i, a, yv, _) = el[e];
+            if a >= r - FEAS * r.max(1.0) {
+                // 係数を正にした項 y' = 1 - y なら、元の項 y の係数は −1 (右辺は下で直す)
+                cvals[i] = if terms[i].a < 0.0 { -1.0 } else { 1.0 };
+                lhs += yv;
+                cnt += 1;
+            }
+        }
+        if cnt >= 2 {
+            merged += 1;
+        }
+    }
+    let mut crhs = cover.len() as f64 - 1.0;
+    if merged == 0 || lhs <= crhs + FEAS {
+        return None;
+    }
+    // y' = 1 - y の項: y' の係数 1 → y の係数 −1、右辺から 1 を引く
+    for (i, c) in cvals.iter().enumerate() {
+        if *c < 0.0 {
+            crhs -= 1.0;
+        }
+        let _ = i;
+    }
+    let mut coefs: Vec<(usize, f64)> = Vec::new();
+    let mut rr = crhs;
+    for (t, &c) in terms.iter().zip(&cvals) {
+        if c == 0.0 {
+            continue;
+        }
+        rr += unsubstitute(vars, t, c, &mut coefs);
+    }
+    if coefs.is_empty() || !rr.is_finite() {
+        return None;
+    }
+    st[1].fetch_add(1, Relaxed);
+    st[2].fetch_add(merged, Relaxed);
+    Some(RawCut { coefs, rhs: rr, kind: 0 })
+}
+
 #[cfg(test)]
 mod lifted_cover_tests {
     use super::*;
+
+    /// c-MIR のクリークの置き換え ([`cmirclq_subst`]): 乱数の 0-1 の行とクリークの行で、置き換えを使って作った c-MIR と
+    /// 持ち上げつきの被覆が、行とクリークを満たす全ての 0-1 の点を満たし、置き換えが 1 回以上起きる
+    #[test]
+    fn cmirclq_cuts_are_valid() {
+        let mut seed: u64 = 4242;
+        let mut rnd = |m: u64| {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (seed >> 33) % m
+        };
+        let n = 7usize;
+        CMIRCLQ_FORCE.with(|f| f.set(true));
+        let before = CMIRCLQ_STATS[1].load(std::sync::atomic::Ordering::Relaxed);
+        let mut cuts = 0;
+        for _ in 0..4000 {
+            let mut crow: Vec<(Vec<(usize, f64)>, f64)> = Vec::new();
+            for _ in 0..2 {
+                let mut r = Vec::new();
+                for j in 0..n {
+                    if rnd(3) == 0 {
+                        r.push((j, if rnd(5) == 0 { -1.0 } else { 1.0 }));
+                    }
+                }
+                if r.len() >= 2 {
+                    let neg = r.iter().filter(|&&(_, a)| a < 0.0).count() as f64;
+                    crow.push((r, 1.0 - neg));
+                }
+            }
+            let rows: Vec<Vec<(usize, f64)>> = crow.iter().map(|(r, _)| r.clone()).collect();
+            let rup: Vec<f64> = crow.iter().map(|&(_, u)| u).collect();
+            let g = super::super::clique::CliqueGraph::build(n, &rows, &vec![f64::NEG_INFINITY; rows.len()], &rup, &[true; 7], &[0.0; 7], &[1.0; 7]);
+            super::super::cutclq::set_current_for_test(Some((std::sync::Arc::new(g), std::sync::Arc::new(vec![true; n]))));
+            let base: Vec<(usize, f64)> = (0..n).map(|j| (j, rnd(13) as f64 / 2.0 - 3.0)).filter(|&(_, a)| a != 0.0).collect();
+            let rhs = rnd(9) as f64 / 2.0 + 0.5;
+            let x: Vec<f64> = (0..n).map(|_| rnd(101) as f64 / 100.0).collect();
+            let (lo, up, is_int) = (vec![0.0; n], vec![1.0; n], vec![true; n]);
+            let vars = CutVars { lo: &lo, up: &up, is_int: &is_int, x: &x, vb: None, imp: None };
+            for cut in [cmir(&vars, &base, rhs), lifted_cover(&vars, &base, rhs)].into_iter().flatten() {
+                cuts += 1;
+                for m in 0..(1u32 << n) {
+                    let p: Vec<f64> = (0..n).map(|j| ((m >> j) & 1) as f64).collect();
+                    if base.iter().map(|&(j, a)| a * p[j]).sum::<f64>() > rhs + 1e-9 {
+                        continue;
+                    }
+                    if crow.iter().any(|(r, u)| r.iter().map(|&(j, a)| a * p[j]).sum::<f64>() > u + 1e-9) {
+                        continue;
+                    }
+                    let lhs: f64 = cut.coefs.iter().map(|&(j, c)| c * p[j]).sum();
+                    assert!(lhs <= cut.rhs + 1e-6, "妥当な点を切った: {p:?} 行 {base:?} <= {rhs} x {x:?} カット {:?} <= {}", cut.coefs, cut.rhs);
+                }
+            }
+        }
+        CMIRCLQ_FORCE.with(|f| f.set(false));
+        super::super::cutclq::set_current_for_test(None);
+        let used = CMIRCLQ_STATS[1].load(std::sync::atomic::Ordering::Relaxed) - before;
+        assert!(cuts > 0 && used > 0, "カット {cuts}、置き換え {used}");
+    }
+
+    /// GUB 被覆 ([`gub_cover_terms`]): 乱数の 0-1 のナップサック (負の係数も) とクリークの行で、ナップサックとクリークを満たす
+    /// 全ての 0-1 の点がカットを満たす
+    #[test]
+    fn gub_cover_is_valid() {
+        let mut seed: u64 = 777;
+        let mut rnd = |m: u64| {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (seed >> 33) % m
+        };
+        let n = 7usize;
+        let mut made = 0;
+        for _ in 0..4000 {
+            // クリークの行 (x_i + x_j + ... <= 1、補った文字も)
+            let mut crow: Vec<(Vec<(usize, f64)>, f64)> = Vec::new();
+            for _ in 0..2 {
+                let mut r = Vec::new();
+                for j in 0..n {
+                    if rnd(3) == 0 {
+                        r.push((j, if rnd(5) == 0 { -1.0 } else { 1.0 }));
+                    }
+                }
+                if r.len() >= 2 {
+                    let neg = r.iter().filter(|&&(_, a)| a < 0.0).count() as f64;
+                    crow.push((r, 1.0 - neg));
+                }
+            }
+            let rows: Vec<Vec<(usize, f64)>> = crow.iter().map(|(r, _)| r.clone()).collect();
+            let rup: Vec<f64> = crow.iter().map(|&(_, u)| u).collect();
+            let g = super::super::clique::CliqueGraph::build(n, &rows, &vec![f64::NEG_INFINITY; rows.len()], &rup, &[true; 7], &[0.0; 7], &[1.0; 7]);
+            super::super::cutclq::set_current_for_test(Some((std::sync::Arc::new(g), std::sync::Arc::new(vec![true; n]))));
+            let base: Vec<(usize, f64)> = (0..n).map(|j| (j, rnd(9) as f64 - 2.0)).filter(|&(_, a)| a != 0.0).collect();
+            let rhs = rnd(8) as f64 + 1.0;
+            let x: Vec<f64> = (0..n).map(|_| rnd(101) as f64 / 100.0).collect();
+            let (lo, up, is_int) = (vec![0.0; n], vec![1.0; n], vec![true; n]);
+            let vars = CutVars { lo: &lo, up: &up, is_int: &is_int, x: &x, vb: None, imp: None };
+            let Some((terms, beta)) = substitute(&vars, &base, rhs) else { continue };
+            let Some(cut) = gub_cover_terms(&vars, &terms, beta) else { continue };
+            made += 1;
+            for m in 0..(1u32 << n) {
+                let p: Vec<f64> = (0..n).map(|j| ((m >> j) & 1) as f64).collect();
+                if base.iter().map(|&(j, a)| a * p[j]).sum::<f64>() > rhs + 1e-9 {
+                    continue;
+                }
+                if crow.iter().any(|(r, u)| r.iter().map(|&(j, a)| a * p[j]).sum::<f64>() > u + 1e-9) {
+                    continue;
+                }
+                let lhs: f64 = cut.coefs.iter().map(|&(j, c)| c * p[j]).sum();
+                assert!(lhs <= cut.rhs + 1e-9, "妥当な点を切った: {p:?} 行 {base:?} <= {rhs} カット {:?} <= {}", cut.coefs, cut.rhs);
+            }
+        }
+        super::super::cutclq::set_current_for_test(None);
+        assert!(made > 0, "GUB 被覆が 1 本も作られなかった");
+    }
 
     /// 小さな乱数の行 `sum a_j x_j + g s <= b` (x は 0-1 / 一般整数、s >= 0 は連続) に対し、lifted cover が
     /// 全ての整数点 (s は最小の実行可能な値) を満たすことを確かめる。
@@ -3249,6 +3641,8 @@ fn generate_cuts_impl(vars: &CutVars, base: &[(usize, f64)], rhs: f64, flow_cove
     let Some((terms, beta)) = sub else {
         return out;
     };
+    // 診断 `ENOMOTO_MIP_CLQDIAG`: クリークの余りに置き換えた行 (`ENOMOTO_MIP_CMIRCLQ`) から作ったカットに印をつける (flow cover は元の行から作るので除く)
+    let clq_used = super::cutclq::diag_on() && terms.iter().any(|t| matches!(t.sub, Sub::Clq(_)));
     if let Some((_, ok)) = prof.as_mut() {
         **ok = true;
     }
@@ -3297,6 +3691,12 @@ fn generate_cuts_impl(vars: &CutVars, base: &[(usize, f64)], rhs: f64, flow_cove
     // 差はばらつきの範囲なので既定では使わない
     if rec {
         gen_rec_note(&out, &mut noted, gen_kind::CMIR, &mut rt0);
+    }
+    // 試作 `ENOMOTO_MIP_GUBCOVER` ([`super::cutclq::gub_on`]): クリークで同時に 1 になれない組をまとめた GUB 被覆を候補に足す
+    // (どれを残すかは呼び出し側の選び (`keep_best`) に任せる)
+    if super::cutclq::gub_on() {
+        let mk = if super::cutclq::diag_on() { super::cutclq::CLQ_MARK } else { 0 };
+        out.extend(gub_cover_terms(vars, &terms, beta).map(|c| RawCut { kind: gen_kind::LCOVER | mk, ..c }));
     }
     if env_str!("ENOMOTO_MIP_LIFTED_COVER").is_some() || (ext_cover && (env_str!("ENOMOTO_MIP_ROW_LIFTED_COVER").is_some() || super::cutmix::lifted_cover_on())) {
         let a = out.len();
@@ -3372,6 +3772,9 @@ fn generate_cuts_impl(vars: &CutVars, base: &[(usize, f64)], rhs: f64, flow_cove
     mark(3, &mut prof);
     if rec {
         gen_rec_note(&out, &mut noted, gen_kind::FLOWC, &mut rt0);
+    }
+    if clq_used {
+        out.iter_mut().filter(|c| c.kind != gen_kind::FLOWC).for_each(|c| c.kind |= super::cutclq::CLQ_MARK);
     }
     out
 }
