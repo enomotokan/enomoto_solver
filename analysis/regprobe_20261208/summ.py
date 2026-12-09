@@ -54,7 +54,7 @@ def endline(r):
 
 
 bad = []
-ARMS = ["Apic", "Apiclu"]
+ARMS = [a for a in ("Apic", "Apiclu", "AP") if any(c.startswith(a + "_") for (_, c, _) in R)]
 print("# 領域のプロービング (REGPROBE) の計測の集計\n")
 for th in ("t4", "t1"):
     print(f"## {th[1]}T\n")
@@ -93,8 +93,8 @@ for th in ("t4", "t1"):
     print()
     # 秒が A と 20% 以上 (かつ 2 秒以上) 違う問題 (種の平均)
     print(f"### {th[1]}T 秒が A と大きく違う問題 (種の平均、ずらし 10 秒で 20% 以上)\n")
-    print("| 問題 | A | Apic | Apiclu |")
-    print("|---|---|---|---|")
+    print("| 問題 | A | " + " | ".join(ARMS) + " |")
+    print("|---|---|" + "---|" * len(ARMS))
     for p in sorted({p for (p, c, s) in R if c.endswith(th)}):
         av = {}
         for arm in ["A"] + ARMS:
@@ -106,7 +106,7 @@ for th in ("t4", "t1"):
     print()
     # REGPROBE の数え
     print(f"### {th[1]}T REGPROBE の数え (腕ごとの和、回数 = 行のある回)\n")
-    for arm in ARMS:
+    for arm in [a for a in ARMS if a != "AP"]:
         S = collections.Counter(); L = {k: [0] * 6 for k in ("l_gap1", "l_region", "l_strong")}; n = 0; act = collections.Counter()
         K = collections.Counter()
         for (p, c, s), r in R.items():
@@ -136,6 +136,29 @@ for th in ("t4", "t1"):
             print(f"  - l {k[2:]}: 溜めた {v[0]} (u0 が有限 {v[1]})、取り出した {tk} (長さ 1: {v[2]}、2: {v[3]}、3 以上: {v[4]})、更新あたり {tk / upd if upd else 0:.2f}、手間 {v[5]:.3e} ticks")
         print(f"  - l: 暫定解の更新 (取り出しを試みた) {upd}、取り出しのあった回 {act['l_taken']}")
         print(f"  - KNOWSCOPE: cond_lb {K['cond_lb']} (回 {act['cond_lb']})、gap1_lits {K['gap1_lits']} (回 {act['gap1_lits']})")
+        if "p_chain" in S or "c_int_fixed" in S:
+            print(f"  - 連鎖: p {S['p_chain']}、c {S['c_chain']}、i {S['i_chain']} (組を消して伝播した回数)。段 c が新たに固定した整数列 {S['c_int_fixed']}、"
+                  f"段 c の固定がある根での再スタート {S['c_restarts']} (そのうち段 c の固定を除くと閾値に届かない {S['c_restarts_pivotal']})")
+    print()
+    # 再スタート (HEAD5 の依頼その 4): 回ごとの再スタートの数 (「MIP: restart N (」の行の最大)、A と比べて再スタートが増えた組の秒
+    def nrst(r):
+        ls = (r["result"].get("lcg") or {}).get("lines") or []
+        ns = [int(l.split()[2]) for l in ls if l.startswith("MIP: restart ") and len(l.split()) > 3 and l.split()[2].isdigit() and l.split()[3].startswith("(")]
+        return max(ns, default=0)
+    print(f"### {th[1]}T 再スタート (A と比べる。回数は「MIP: restart N (」の行から)\n")
+    print("| 腕 | 再スタートの和 (A → 腕) | 再スタートした回 (A → 腕) | 腕で増えた組 | その組の秒 A → 腕 (ずらし 10 秒の幾何平均) | 腕で減った組 |")
+    print("|---|---|---|---:|---|---:|")
+    for arm in ARMS:
+        N, B = f"{arm}_{th}", f"A_{th}"
+        keys = sorted({(p, s) for (p, c, s) in R if (p, N, s) in R and (p, B, s) in R})
+        if not keys: continue
+        ra = [nrst(R[(p, N, s)]) for p, s in keys]; rb = [nrst(R[(p, B, s)]) for p, s in keys]
+        more = [(p, s) for (p, s), a, b in zip(keys, ra, rb) if a > b]
+        less = sum(a < b for a, b in zip(ra, rb))
+        g = lambda arm_, ks: math.exp(sum(math.log(T(R[(p, f"{arm_}_{th}", s)]) + 10) for p, s in ks) / len(ks)) - 10 if ks else float("nan")
+        print(f"| {arm} | {sum(rb)} → {sum(ra)} | {sum(x > 0 for x in rb)} → {sum(x > 0 for x in ra)} | {len(more)} | {g('A', more):.1f} → {g(arm, more):.1f} | {less} |")
+        if more:
+            print("|  | 増えた組: " + "、".join(f"{p} 種{s} ({T(R[(p, B, s)]):.0f} → {T(R[(p, N, s)]):.0f} 秒)" for p, s in more[:12]) + " | | | | |")
     print()
     # 木の刈り
     print(f"### {th[1]}T 木の刈り (0 番のスレッドの LCGPROOF の最後の行の和)\n")
