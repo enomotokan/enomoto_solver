@@ -1059,6 +1059,9 @@ pub(crate) fn round(prob: &mut MipProblem, verbose: bool) -> Round {
         let v = s.valid.clone();
         s.eng.reset_pool(prob, &v);
     }
+    // 試作 `ENOMOTO_MIP_EQLIT` の `p` ([`super::eqlit`]): 回の終わりに、探索役の溜め・含意の表の組・行の含意のグラフで同値の文字をまとめ、
+    // 溜めを代表の文字で書き直し、同値の行を置く (溜めは上で大域的に正しい節だけになっている)。前処理へ返すかは下で決める
+    let eq_res = if super::eqlit::has('p') { s.eng.eq_round(prob) } else { None };
     let tc_used = crate::ticks::total() - tc0;
     // 溜めが打ち切り値に頼り (暫定解より厳密に良い解についてだけ正しい節がある)、暫定解を持つ回の矛盾は、「暫定解より厳密に良い解はない」
     // (暫定解が最適) の意味で、実行不能ではない (fuzz_rcbig 1T の種 86、`AW`: lpprobe の最初の LP の後の回のプロービングが矛盾し、
@@ -1287,6 +1290,49 @@ pub(crate) fn round(prob: &mut MipProblem, verbose: bool) -> Round {
                 s.st.fixed01 += 1;
                 changed = true;
             }
+        }
+    }
+    // 試作 `ENOMOTO_MIP_EQLIT` の `p`: 探索役の中でまとめた同値・固定は、溜めが打ち切り値に頼らない (`dep` が偽) ときだけ、SCCEQ `l` と同じ道
+    // (同値は上の `equiv`、固定は長さ 1 の衝突と同じ扱い) で前処理へ返す。頼るなら返さず探索役の中だけで使う (`Below(U)` の印で前処理に
+    // 渡す道はまだないため。安全側)
+    if let Some(r) = eq_res {
+        if dep || no_return {
+            super::eqlit::note_returned(0, 0, r.equiv.len() + r.fix.len());
+        } else {
+            let mut fix: Vec<(usize, f64)> = r.fix;
+            let mut nfix = 0usize;
+            if !fgens.is_empty() {
+                let mut seen: HashSet<usize> = fix.iter().map(|f| f.0).collect();
+                let mut i = 0;
+                while i < fix.len() {
+                    let (j, v) = fix[i];
+                    i += 1;
+                    for g in &fgens {
+                        if seen.insert(g[j]) {
+                            fix.push((g[j], v));
+                        }
+                    }
+                }
+            }
+            for (j, v) in fix {
+                let u: Lit = if v == 0.0 { (j, false, 1.0) } else { (j, true, 0.0) };
+                if !bin(prob, j) || !s.units.insert((u.0, u.1, u.2.to_bits())) {
+                    continue;
+                }
+                s.feas_units.push(u);
+                gain += 0.5;
+                gain_c += 0.5;
+                if v == 0.0 {
+                    prob.col_up[j] = 0.0;
+                } else {
+                    prob.col_lo[j] = 1.0;
+                }
+                s.st.fixed01 += 1;
+                nfix += 1;
+                changed = true;
+            }
+            super::eqlit::note_returned(r.equiv.len(), nfix, 0);
+            equiv.extend(r.equiv);
         }
     }
     // `F`: 同値を、確かめた生成元で軌道ごとに閉じるまで広げる
