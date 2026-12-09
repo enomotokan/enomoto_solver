@@ -868,8 +868,10 @@ impl Engine {
         self.sym = None;
         self.spool = LitConflictPool::new_with(p.n, POOL_CAP, true, true);
         self.ipool = LitConflictPool::new_with(p.n, POOL_CAP, true, true);
-        // 試作 `ENOMOTO_MIP_LINLEARN`: 学んだ線形の行も捨てる (列が変わりうる)
+        // 試作 `ENOMOTO_MIP_LINLEARN`: 学んだ線形の行も捨てる (列が変わりうる)。打ち切り値に頼る印の向き (`dep_mode`) は引き継ぐ
+        let dm = self.lin.dep_mode;
         self.lin = super::linlearn::LinPool::new(p.n, POOL_CAP);
+        self.lin.dep_mode = dm;
         self.prop_pos = 0;
         k
     }
@@ -1431,6 +1433,16 @@ impl Engine {
 
     /// ノードの中だけで正しい節 (確かめられない葉を外す決定の否定・解析で大域の節が作れなかったときの決定の否定) を足したか。
     /// 足した後は、学ぶ節も仮定の下の矛盾 (`Under::Unsat`) もそれに頼りうるので、ほかのノード (仮定) では正しくない (試作 `LCGNODE`)
+    /// 試作 `ENOMOTO_MIP_LINPRE` ([`super::linpre`]): これから学ぶ線形の行に、打ち切り値に頼る印を付けるか
+    pub(crate) fn lin_set_dep(&mut self, on: bool) {
+        self.lin.dep_mode = on;
+    }
+
+    /// 試作 `ENOMOTO_MIP_LINPRE`: 打ち切り値に頼らずに学んだ線形の行 ([`super::linlearn::LinPool::feas_rows`])
+    pub(crate) fn lin_feas_rows(&self) -> Vec<(Vec<(usize, f64)>, f64, bool)> {
+        self.lin.feas_rows()
+    }
+
     pub fn is_tainted(&self) -> bool {
         self.tainted
     }

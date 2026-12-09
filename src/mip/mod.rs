@@ -82,6 +82,7 @@ pub(crate) mod hnfsubst;
 pub(crate) mod implint_tu;
 pub(crate) mod cmirdelta;
 pub(crate) mod linlearn;
+pub(crate) mod linpre;
 pub(crate) mod seplearn;
 pub(crate) mod sepalloc;
 pub(crate) mod treedepth;
@@ -4287,6 +4288,15 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
             } else {
                 prob
             };
+            // 試作 `ENOMOTO_MIP_LINPRE` の `b` ([`linpre::stash_cuts`]): 前処理の LCG が打ち切り値に頼らずに学んだ線形の行を、根のカットの候補に預ける
+            if linpre::on() && !params.submip && params.restarts == 0 {
+                if linpre::has('b') {
+                    if let Some(rows) = prelcg::linpre_rows(&prob) {
+                        linpre::stash_cuts(&prob, rows);
+                    }
+                }
+                linpre::report("pre");
+            }
             // 診断用 (`ENOMOTO_MIP_DEBUG_STOP_AFTER_SYM`、analysis/symsign_20261106.md): 最初の対称性の検出の後でプロセスを終える
             // (検出の生成元・軌道・時間だけを数える計測用)
             if !params.submip && params.restarts == 0 && env_str!("ENOMOTO_MIP_DEBUG_STOP_AFTER_SYM").is_some() {
