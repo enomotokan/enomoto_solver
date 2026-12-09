@@ -82,7 +82,9 @@ use std::collections::HashSet;
 ///   LP は回ごとに今の問題で、最初の葉に着いたときに作る ([`leaf_lp`]。回の残りの手間がなければ作らない): LP による固定の最初の LP の基底を預かっていて ([`after_first_lp`])、行と列の数が
 ///   合えば (LP による固定の後の回) 全部の行の LP をその基底から始める。そうでなければ (前の回)、自由な連続列を含む行だけの小さい LP。
 ///   どちらも葉から葉へ前の基底から続けて解く。LP の手間は手間 (ticks) で数えるので、前処理の LCG の回の手間に入る
-/// - `P` (既定は切、analysis/regprobe_20261208 の 7 節): PRECHAIN の `L` で受け取った FJ・Local-MIP の暫定解を phase に置かない (値だけ打ち切り値に使う)。
+/// - `M` (既定は切、probefuse の (ii)、analysis/lpmove_20261209): LP による固定の最初の LP の後の回で、探索役の途中の段で LP を伝播子として使う
+///   ([`NodeSlot`]、[`super::lcg::Host::node_lp`])。実行不能・打ち切り以上なら Farkas・双対の証明の行から節を学ぶ。
+/// - `J` (既定は切、analysis/regprobe_20261208 の 7 節): PRECHAIN の `L` で受け取った FJ・Local-MIP の暫定解を phase に置かない (値だけ打ち切り値に使う)。
 ///   どのスレッドがどの解を先に見つけたかで探索の道が変わるのを止める
 pub(crate) fn on() -> bool {
     env_str!("ENOMOTO_MIP_PRELCG").is_some_and(|v| !v.is_empty() && v != "0" && v != "off")
@@ -257,6 +259,8 @@ struct State {
     st: Stats,
     /// `q`: この回の葉の LP (最初の葉に着いたときに作る)
     leaf: LeafSlot,
+    /// `M`: この回の途中の段の LP の置き場と数え ([`NodeSlot`])
+    node: NodeSlot,
     /// `q`: LP による固定の最初の LP の基底 (列の数, 行の数, 基底)。次の回 (LP による固定の後の回) で使う
     first_basis: Option<(usize, usize, super::lp::Basis)>,
     /// 試作 `N` (ポートフォリオ型、[`Helper`]): 補助の探索役
@@ -414,6 +418,8 @@ struct PHost<'a> {
     leaves: &'a mut [u64; 2],
     /// `q`: 葉の LP の置き場 (`on` でなければ今の形の答え待ち) とその診断 ([`Stats::leaf_lp`]・秒)
     leaf: &'a mut LeafSlot,
+    /// `M`: 途中の段の LP ([`Host::node_lp`])
+    node: &'a mut NodeSlot,
     lp_st: &'a mut [u64; 5],
     lp_secs: &'a mut f64,
     /// `q`: この回の手間の終わり ([`crate::ticks::total`] の値)。葉の LP はここまでの残りの手間で止める
@@ -441,6 +447,86 @@ impl Host for PHost<'_> {
         }
         // 解が出たら止め、呼び手がその目的値から打ち切り値を決め直して続ける
         self.stop.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+    fn node_lp(&mut self, d: &Domain, conflicts: u64) -> Leaf {
+        let nd = &mut *self.node;
+        if !nd.on {
+            return Leaf::Unknown;
+        }
+        // 成果 ÷ 手間: 最初の 1 回は呼ぶ。以後は LP の手の (証明 + 1) / 手間 が探索の手の (矛盾 + 1) / 手間 以上の間、回の手間の半分まで
+        let now = crate::ticks::total();
+        let search = (now - nd.t0 - nd.used).max(1.0);
+        if nd.st[0] > 0 && ((nd.st[1] as f64 + 1.0) / nd.used.max(1.0) < (conflicts as f64 + 1.0) / search || nd.used >= 0.5 * nd.budget) {
+            return Leaf::Unknown;
+        }
+        if self.tick_end - now <= 0.0 {
+            return Leaf::Unknown;
+        }
+        if nd.lp.is_none() {
+            let Some((n, m, b)) = nd.basis.take() else {
+                nd.on = false;
+                return Leaf::Unknown;
+            };
+            if n != self.p.n || m != self.p.m {
+                nd.on = false;
+                return Leaf::Unknown;
+            }
+            crate::ticks::add(crate::ticks::PRE, (self.p.nnz + self.p.n + self.p.m) as u64);
+            let mut lp = crate::simplex::mip_lp::TwoStageLp::new(&self.p.col_lo, &self.p.col_up, &self.p.cost, &self.p.rows, &self.p.row_lo, &self.p.row_up);
+            lp.set_basis(&b);
+            nd.lp = Some(lp);
+        }
+        let lp = nd.lp.as_mut().unwrap();
+        nd.st[0] += 1;
+        // 境界を今の定義域に置く (置く手間 = 列の数)。打ち切り値で止める
+        crate::ticks::add(crate::ticks::PRE, self.p.n as u64);
+        for j in 0..self.p.n {
+            lp.set_col_bounds(j, d.lo[j], d.up[j]);
+        }
+        let lim = self.lim;
+        let rest = (self.tick_end - crate::ticks::total()).min(0.5 * nd.budget - nd.used);
+        let st = if rest > 0.0 {
+            crate::ticks::with_budget(rest, || lp.solve(&super::lp::SolveLimits { cutoff: lim, ..Default::default() }))
+        } else {
+            super::lp::LpStatus::TimeLimit
+        };
+        let proof = match st {
+            super::lp::LpStatus::Infeasible => Some(lp.farkas_ray().and_then(|y| {
+                let neg: Vec<f64> = y.iter().map(|v| -v).collect();
+                super::lcgthread::proof_row(lp, self.p, &y, false, lim, &d.lo, &d.up).or_else(|| super::lcgthread::proof_row(lp, self.p, &neg, false, lim, &d.lo, &d.up))
+            })),
+            super::lp::LpStatus::ObjectiveBound => Some(super::lcgthread::proof_row(lp, self.p, &lp.row_duals(), true, lim, &d.lo, &d.up)),
+            super::lp::LpStatus::Optimal if lp.objective() >= lim => Some(super::lcgthread::proof_row(lp, self.p, &lp.row_duals(), true, lim, &d.lo, &d.up)),
+            super::lp::LpStatus::Optimal => {
+                nd.st[3] += 1;
+                None
+            }
+            _ => {
+                nd.st[4] += 1;
+                None
+            }
+        };
+        let used = (crate::ticks::total() - now).max(0.0);
+        nd.used += used;
+        MSTAT[5].fetch_add(used as u64, std::sync::atomic::Ordering::Relaxed);
+        let k = match &proof {
+            Some(Some(_)) => 1,
+            Some(None) => 2,
+            None => if matches!(st, super::lp::LpStatus::Optimal) { 3 } else { 4 },
+        };
+        MSTAT[0].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        MSTAT[k].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        match proof {
+            Some(Some((c, rhs, tol))) => {
+                nd.st[1] += 1;
+                Leaf::Infeasible(Some((c, if super::linlearn::on() { rhs + tol } else { rhs })))
+            }
+            Some(None) => {
+                nd.st[2] += 1;
+                Leaf::Unknown
+            }
+            None => Leaf::Unknown,
+        }
     }
     fn leaf(&mut self, d: &Domain) -> Leaf {
         self.leaves[0] += 1;
@@ -505,6 +591,30 @@ impl Host for PHost<'_> {
             Leaf::Unknown
         }
     }
+}
+
+/// `M` の数え (全スレッドの和): [呼んだ, 証明の行を返した, 実行不能・打ち切り以上だが証明の行なし, 打ち切りより下の値, 答えなし・手間切れ, LP の手間]。
+/// 主の求解の終わりのまとめの行 ([`Summary`]) で出して 0 に戻す
+static MSTAT: [std::sync::atomic::AtomicU64; 6] = [const { std::sync::atomic::AtomicU64::new(0) }; 6];
+
+/// `M` (既定は切、probefuse の (ii)「lpprobe の後の LP の手」、analysis/lpmove_20261209): 回ごとの途中の段の LP の置き場と数え。
+/// LP は LP による固定の最初の LP の基底 (行と列の数が今の問題と合うとき) から、問題の全部の行で作る (その回だけ。回の間で問題が変わるので持ち越さない)。
+/// 呼ぶかは成果 ÷ 手間で決める (新しい閾値なし): LP の手の (証明の数 + 1) / LP の手間 が、探索の手の (矛盾の数 + 1) / 探索の手間 以上の間。
+/// 最初の 1 回はいつも呼ぶ。回の手間の半分 (プロービングの手との取り分の始めと同じ) を越えない
+#[derive(Default)]
+struct NodeSlot {
+    on: bool,
+    lp: Option<crate::simplex::mip_lp::TwoStageLp>,
+    basis: Option<(usize, usize, super::lp::Basis)>,
+    /// この回の LP の手間・探索の始めの手間 (`crate::ticks::total`)・回の手間の予算
+    used: f64,
+    t0: f64,
+    budget: f64,
+    /// 数え [呼んだ, 証明の行を返した, 実行不能・打ち切り以上だが証明の行なし, 打ち切りより下の値 (下界だけ), 答えなし・手間切れ]
+    st: [u64; 5],
+    /// 通しの数え (回をまたぐ) と LP の手間の和
+    tot: [u64; 5],
+    tot_ticks: f64,
 }
 
 /// `q`: 回ごとの葉の LP の置き場。LP は最初の葉に着いたときに作る ([`leaf_lp`])
@@ -983,6 +1093,7 @@ fn round_inner(prob: &mut MipProblem, verbose: bool) -> Round {
                 tc: 0.0,
                 st: Stats::default(),
                 leaf: LeafSlot::default(),
+                node: NodeSlot::default(),
                 first_basis: None,
                 helpers: Vec::new(),
                 n_keys: HashSet::new(),
@@ -1073,9 +1184,10 @@ fn round_inner(prob: &mut MipProblem, verbose: bool) -> Round {
     if let Some(x) = pre_inc {
         let z = prob.objective(&x);
         if s.sol.as_ref().is_none_or(|y| z < prob.objective(y) - 1e-9 * z.abs().max(1.0)) {
-            // `P` (既定は切、analysis/regprobe_20261208 の 7 節): 暫定解を phase に置かない (値だけ打ち切り値に使う)。どの FJ のスレッドが
-            // どの解を先に見つけたかで探索の道が変わらないようにする (chromaticindex1024-7 の 4T で前処理の LCG の秒が 6〜63 秒に揺れた)
-            if !has('P') {
+            // `J` (既定は切、analysis/regprobe_20261208 の 7 節): 暫定解を phase に置かない (値だけ打ち切り値に使う)。どの FJ のスレッドが
+            // どの解を先に見つけたかで探索の道が変わらないようにする (chromaticindex1024-7 の 4T で前処理の LCG の秒が 6〜63 秒に揺れた)。
+            // 初めは `P` にしたが、EwwjY の段 2 の `P` (プロービングを LCG の手に置き換える) と重なっていたので `J` に移した
+            if !has('J') {
                 s.eng.set_phase(prob, &x);
             }
             if prob.objective_step().is_some() {
@@ -1130,6 +1242,14 @@ fn round_inner(prob: &mut MipProblem, verbose: bool) -> Round {
     let mut conflicts = 0u64;
     let tc0 = crate::ticks::total();
     // `q`: この回の葉の LP を今の問題で作る (LP の手間はこの回の手間に入る)
+    // `M`: 途中の段の LP は、LP による固定の最初の LP の基底がある回だけ (基底は葉の LP が取り出す前に写す)
+    s.node.lp = None;
+    s.node.basis = if has('M') { s.first_basis.clone() } else { None };
+    s.node.on = s.node.basis.is_some();
+    s.node.used = 0.0;
+    s.node.st = [0; 5];
+    s.node.t0 = crate::ticks::total();
+    s.node.budget = budget;
     s.leaf = LeafSlot { on: has('q'), basis: s.first_basis.take(), ..Default::default() };
     let lp0 = (s.st.leaf_lp[0], s.st.leaf_lp_secs);
     let mut iters = 0u32;
@@ -1206,7 +1326,7 @@ fn round_inner(prob: &mut MipProblem, verbose: bool) -> Round {
             let max_len = super::solver::conflict_max_len_of(prob.nint);
             let prm = Params { budget_ticks: rest, deadline: None, max_len, obj: &obj, phase: Vec::new(), stop: Some(&stop), max_restarts: u64::MAX };
             let mut sol = None;
-            let mut h = PHost { p: prob, sol: &mut sol, stop: &stop, lim, leaves: &mut s.st.leaves, leaf: &mut s.leaf, lp_st: &mut s.st.leaf_lp, lp_secs: &mut s.st.leaf_lp_secs, tick_end: tr0 + budget };
+            let mut h = PHost { p: prob, sol: &mut sol, stop: &stop, lim, leaves: &mut s.st.leaves, leaf: &mut s.leaf, node: &mut s.node, lp_st: &mut s.st.leaf_lp, lp_secs: &mut s.st.leaf_lp_secs, tick_end: tr0 + budget };
             let tk = crate::ticks::total();
             let prev = super::lcg::COUNT_OBJ_ROW.with(|c| c.replace(true));
             // 試作 `ENOMOTO_MIP_LINPRE`: 打ち切り値で探す間と、溜めの節が打ち切り値に頼る間に学ぶ線形の行には印を付ける
@@ -1229,7 +1349,9 @@ fn round_inner(prob: &mut MipProblem, verbose: bool) -> Round {
                             let hprm = Params { budget_ticks: rest, deadline: None, max_len, obj, phase: Vec::new(), stop: Some(hstop), max_restarts: u64::MAX };
                             let mut hsol = None;
                             let te = crate::ticks::total() + rest;
-                            let mut hh = PHost { p: pr, sol: &mut hsol, stop: hstop, lim, leaves: &mut hp.leaves, leaf: &mut hp.leaf, lp_st: &mut hp.lp_st, lp_secs: &mut hp.lp_secs, tick_end: te };
+                            // 補助の探索役は `M` (途中の段の LP) を使わない (何もしない置き場を渡す)
+                            let mut nslot = NodeSlot::default();
+                            let mut hh = PHost { p: pr, sol: &mut hsol, stop: hstop, lim, leaves: &mut hp.leaves, leaf: &mut hp.leaf, node: &mut nslot, lp_st: &mut hp.lp_st, lp_secs: &mut hp.lp_secs, tick_end: te };
                             let (_, o) = hp.eng.solve_under(pr, None, &hprm, &mut hh, &[]);
                             let closed = o.end == End::Closed && o.unknown_leaves == 0 && !hp.eng.is_tainted();
                             (o, hsol, closed)
@@ -2243,6 +2365,11 @@ impl Drop for Summary {
             let m = m.borrow();
             eprintln!("MIP: PRELCG summary: secs {:.3} rounds {} closed {} front_secs {:.3}", m.0, m.1, if m.2.is_empty() { "-" } else { &m.2 }, m.3);
         });
+        // `M`: 途中の段の LP の数え
+        if has('M') {
+            let v: Vec<u64> = MSTAT.iter().map(|a| a.swap(0, std::sync::atomic::Ordering::Relaxed)).collect();
+            eprintln!("MIP: PRELCG M: node LPs {} (proof rows {}, beyond the cutoff without a proof {}, below the cutoff {}, no answer {}), LP ticks {:.3e}", v[0], v[1], v[2], v[3], v[4], v[5] as f64);
+        }
         // `Q`: LCG の探索役の定義域で、片側の含意が締めた回数と、衝突の解析での説明の回数 (全スレッドの合計)
         if engine_knowledge() {
             use std::sync::atomic::Ordering::Relaxed;
