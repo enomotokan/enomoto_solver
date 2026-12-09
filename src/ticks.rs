@@ -95,14 +95,29 @@ pub const LX_NAMES: [&str; LX_N] = ["anal", "expl", "add", "rewatch", "scan", "s
 
 thread_local! {
     static LX: [Cell<u64>; LX_N] = const { [const { Cell::new(0) }; LX_N] };
+    /// [`lcg_count`] の数を、[`lcg_extra`] によらずいつも数えたもの ([`work_clock`] 用。[`total`] には入らない)
+    static LXA: [Cell<u64>; LX_N] = const { [const { Cell::new(0) }; LX_N] };
 }
 
-/// `k` の LCG の間 ([`lcg_extra`]) だけ、種類 `k` の数を `n` 足す (重み [`lx_weights`] で [`total`] に入る)
+/// 種類 `k` の数を `n` 足す。`k` の LCG の間 ([`lcg_extra`]) だけ [`total`] に入る数 (重み [`lx_weights`]) に足し、
+/// [`work_clock`] 用の数にはいつも足す
 #[inline]
 pub fn lcg_count(k: usize, n: u64) {
+    LXA.with(|x| x[k].set(x[k].get().wrapping_add(n)));
     if lcg_extra() {
         LX.with(|x| x[k].set(x[k].get().wrapping_add(n)));
     }
+}
+
+/// 手間の時計 (1 ≒ 1 ns、決定的): このスレッドの部分ごとの生の数の重み付きの和に、[`lcg_count`] の数のうち直接数える種類
+/// (衝突解析の索引・説明の項・節の足し・付け直し・走査・用意・行の締め・LINLEARN の解析) を [`lx_weights`] の重みで足したもの。
+/// [`total`] と違い、`k` の LCG の外でも同じ数え方になる (LCG の専用スレッドなどでも同じ単位)。手間の予算には使わず、区間の長さを
+/// 比べるのに使う (`ENOMOTO_MIP_DET1T` の `w`: LINLEARN の門と溜めの判定、[`crate::mip::linlearn`])
+pub fn work_clock() -> f64 {
+    let w = weights();
+    let lw = lx_weights();
+    let base: f64 = RAW.with(|r| (0..NK).map(|k| w[k] * r[k].get() as f64).sum());
+    base + LXA.with(|x| [0usize, 1, 2, 3, 4, 5, 7, 12].iter().map(|&k| lw[k] * x[k].get() as f64).sum::<f64>())
 }
 
 /// [`lcg_count`] の数の今の値 (診断と当てはめ用)
