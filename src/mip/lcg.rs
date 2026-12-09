@@ -1928,7 +1928,7 @@ impl Engine {
                 }
                 // 試作 `ENOMOTO_MIP_LINLEARN`: 学んだ線形の行 (境界の変わった列を含むものと新しいもの。整理の後と始めに戻した後は全部) で締める。
                 // 理由は表の行 (係数, 右辺) にする (受け取った行と同じ形。説明の持ち上げもそのまま使える)。破れていれば、その行から解析する
-                let tlin = lin_conf.then(std::time::Instant::now);
+                let tlin = lin_conf.then(super::linlearn::LinClock::start);
                 if lin_on && lin.len() > 0 {
                     let idx: Vec<u32> = if std::mem::take(&mut lin.all) {
                         lin.fresh.clear();
@@ -1979,9 +1979,9 @@ impl Engine {
                     }
                 }
                 if let Some(t) = tlin {
-                    lin.us[1] += t.elapsed().as_micros() as u64;
+                    lin.us[1] += t.us();
                 }
-                let tcl = lin_conf.then(std::time::Instant::now);
+                let tcl = lin_conf.then(super::linlearn::LinClock::start);
                 let tl = &mut table;
                 let mut tagger = |c: &[Lit], dd: &mut Domain| {
                     tl.push(encode(c));
@@ -1989,7 +1989,7 @@ impl Engine {
                 };
                 let pres = pool.propagate_tag(p, &mut d, prop_pos.min(s0), Some(&mut tagger));
                 if let Some(t) = tcl {
-                    lin.us[2] += t.elapsed().as_micros() as u64;
+                    lin.us[2] += t.us();
                 }
                 if pres.is_err() {
                     d.set_external(false);
@@ -2140,6 +2140,8 @@ impl Engine {
                     }
                 };
                 let ta = std::time::Instant::now();
+                // LINLEARN の門 (段 5) に渡す節の解析の時間 ([`super::linlearn::LinClock`]。`ENOMOTO_MIP_DET1T` の `w` なら手間)
+                let ta_lin = super::linlearn::LinClock::start();
                 super::domain::LIFT_OBJ_START.with(|c| c.set(obj_start));
                 let confs = d.analyze_multi_bumps(p, start, prm.max_len, false, Some(&mut bumps), Some(&lookup));
                 super::domain::LIFT_OBJ_START.with(|c| c.set(false));
@@ -2148,7 +2150,7 @@ impl Engine {
                 // 約束 (対称性) の行は遡らない)。溜めに入れるかは、節を決めた後に成果で決める
                 // 段 5 (`g`): 線形の成果が節に及ばない間は、節の解析の時間 × 成果の比の分だけ線形の解析をする
                 let lin_res = if lin_conf && !tainted && st_kind == 0 && {
-                    let cu = ta.elapsed().as_micros() as u64;
+                    let cu = ta_lin.us();
                     lin.us[3] += cu;
                     lin.gate(cu, pool.stats[0][1] + pool.stats[0][2])
                 } {
