@@ -1,4 +1,4 @@
-//! 試作 `ENOMOTO_MIP_LINLEARN` (既定オフ、docs/backlog.md の末尾「線形の制約で学ぶ衝突解析に c-MIR を援用する」の段 1、
+//! `ENOMOTO_MIP_LINLEARN` (2026-12-08 から既定で `1cdrg`、`0`・`off` で切。もとは試作、docs/backlog.md の末尾「線形の制約で学ぶ衝突解析に c-MIR を援用する」の段 1、
 //! analysis/linlearn_20261207): LCG の探索役が葉の LP から受け取った証明の行 (Farkas か双対証明。行の足し合わせなので大域的に正しい) を
 //! c-MIR の丸めで強め、学んだ線形の制約として持ち、伝播に使う。
 //!
@@ -36,14 +36,19 @@ use super::domain::{cut_reason_id, ConflictSrc, ConflictStart, Domain, OBJ_REASO
 use super::problem::MipProblem;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+/// 切り替えの値。既定は `1cdrg` (2026-12-08、親の依頼・利用者の承認。analysis/linlearn_20261207 の 22 節)。`0`・`off` で前の形 (切)
+fn mode() -> Option<&'static str> {
+    env_def!("ENOMOTO_MIP_LINLEARN", "1cdrg")
+}
+
 /// 切り替えが立っているか
 pub(crate) fn on() -> bool {
-    env_str!("ENOMOTO_MIP_LINLEARN").is_some_and(|v| v != "0" && v != "off")
+    mode().is_some()
 }
 
 /// 目的の行の衝突からも学ぶか (`o`)
 pub(crate) fn obj_on() -> bool {
-    on() && env_str!("ENOMOTO_MIP_LINLEARN").is_some_and(|v| v.contains('o'))
+    on() && mode().is_some_and(|v| v.contains('o'))
 }
 
 fn check_on() -> bool {
@@ -420,7 +425,8 @@ impl Drop for LinPool {
             let (ck, bad) = check_stats();
             eprintln!("LINLEARN_EXT: added {} dup {} conflicts {} tightened {} retargets {} live {live} checked {ck} bad {bad}", e[0], e[1], e[2], e[3], e[4]);
         }
-        if self.st[0] > 0 || self.s2[s2::CALLS] > 0 {
+        // 既定で入った後は、数えの行は環境変数を明示したとき (と LINLEARN_CHECK のとき) だけ出す (既定の実行の標準エラーを汚さない)
+        if (env_str!("ENOMOTO_MIP_LINLEARN").is_some() || check_on()) && (self.st[0] > 0 || self.s2[s2::CALLS] > 0) {
             let s = &self.st;
             eprintln!(
                 "LINLEARN: tried {} (obj {}) learned {} fallback {} start {} conflicts {} tightened {} used_rows {} removed {} dup {} live {} checks {} idle {} (skip {})",
@@ -792,7 +798,7 @@ pub(crate) enum Offer {
 
 /// 段 4 (値に `r` を含む): 個数の形を節の代わりに入れる (成果で選ぶ)
 fn replace_on() -> bool {
-    div_on() && env_str!("ENOMOTO_MIP_LINLEARN").is_some_and(|v| v.contains('r'))
+    div_on() && mode().is_some_and(|v| v.contains('r'))
 }
 
 /// 個数の形なら ≥ の形 `Σ 補った文字 >= k` の k (2 以上): 0-1 の列だけで、係数の絶対値が全部同じ
@@ -812,7 +818,7 @@ fn card_k(p: &MipProblem, coefs: &[(usize, f64)], rhs: f64) -> Option<f64> {
 
 /// 段 2 (値に `c` を含む): LCG の衝突解析を線形の制約のまま行う (cutting planes 型、RoundingSat・Exact の形)
 pub(crate) fn conf_on() -> bool {
-    on() && env_str!("ENOMOTO_MIP_LINLEARN").is_some_and(|v| v.contains('c'))
+    on() && mode().is_some_and(|v| v.contains('c'))
 }
 
 /// 段 2 の数えの番号 ([`LinPool::s2`])
@@ -875,27 +881,27 @@ pub(crate) mod s2 {
 
 /// 観察用 (値に `a` を含む): 段 2 の線形の制約を成果によらず溜めに入れる
 fn always_add() -> bool {
-    env_str!("ENOMOTO_MIP_LINLEARN").is_some_and(|v| v.contains('a'))
+    mode().is_some_and(|v| v.contains('a'))
 }
 
 /// 観察用 (値に `n` を含む): 段 2 で足した後の c-MIR の丸めをしない (理由の行の丸めは、余裕が負でなくなるときだけ)
 fn no_cmir() -> bool {
-    env_str!("ENOMOTO_MIP_LINLEARN").is_some_and(|v| v.contains('n') || v.contains('d'))
+    mode().is_some_and(|v| v.contains('n') || v.contains('d'))
 }
 
 /// 段 3 (値に `d` を含む): 理由の行を割り算の丸めで足し、足した後は飽和をかける
 fn div_on() -> bool {
-    env_str!("ENOMOTO_MIP_LINLEARN").is_some_and(|v| v.contains('d'))
+    mode().is_some_and(|v| v.contains('d'))
 }
 
 /// 段 5 (値に `g` を含む): 成果が節に及ばない間は線形の解析を間引く ([`LinPool::gate`])
 fn gate_on() -> bool {
-    env_str!("ENOMOTO_MIP_LINLEARN").is_some_and(|v| v.contains('g'))
+    mode().is_some_and(|v| v.contains('g'))
 }
 
 /// 段 3 (値に `e` を含む): 足した後の C も割り算の丸めで強める
 fn cdiv_on() -> bool {
-    div_on() && env_str!("ENOMOTO_MIP_LINLEARN").is_some_and(|v| v.contains('e'))
+    div_on() && mode().is_some_and(|v| v.contains('e'))
 }
 
 const NONE: usize = usize::MAX;

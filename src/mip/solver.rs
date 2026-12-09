@@ -11510,6 +11510,26 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // (足さないと、壁時計の安全網で止まった短い回が手間を使わないまま続き、時間の上限まで回り続けた: neos-960392 1T)
         let setup = (p.n + p.nnz) as u64;
         let _lx = crate::ticks::lcg_extra_guard(tk);
+        // LCG の 1 回: 用意を数え、PROP の生の数の増えを LCG の数 6 に足す。診断 `ENOMOTO_MIP_LCGTK_DIAG` なら 1 回ごとに
+        // 壁時計の秒・部分ごとの生の数の増え・LCG の数の増えを出す (重みの当てはめ用、analysis/det1t_20261208)
+        let lcgtk_diag = tk && env_str!("ENOMOTO_MIP_LCGTK_DIAG").is_some();
+        let run1 = move |me: &mut Self, eng: &mut super::lcg::Engine, bt: f64, ws: f64, mr: u64| -> super::lcg::Out {
+            if !tk {
+                return me.lcg_engine_run(eng, bt, ws, mr);
+            }
+            let (w0, r0, x0) = (Instant::now(), crate::ticks::raw_parts(), crate::ticks::lcg_raw());
+            crate::ticks::lcg_count(5, setup);
+            let out = me.lcg_engine_run(eng, bt, ws, mr);
+            let r1 = crate::ticks::raw_parts();
+            crate::ticks::lcg_count(6, r1[crate::ticks::PROP] - r0[crate::ticks::PROP]);
+            if lcgtk_diag {
+                let x1 = crate::ticks::lcg_raw();
+                let dr: Vec<u64> = (0..crate::ticks::NK).map(|k| r1[k] - r0[k]).collect();
+                let dx: Vec<u64> = (0..crate::ticks::LX_N).map(|k| x1[k] - x0[k]).collect();
+                eprintln!("LCGTK: wall {:.6} raw {:?} lx {:?}", w0.elapsed().as_secs_f64(), dr, dx);
+            }
+            out
+        };
         if !self.hy_lcg_ensure() {
             return (spent(), false);
         }
@@ -11537,10 +11557,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let natural = first || super::hybrid::has('u') || super::hybrid::lcgbank('*');
         let used0 = self.lcg_tree_uses();
         let (bt, ws) = lim(secs);
-        if tk {
-            crate::ticks::add(crate::ticks::HEUR, setup);
-        }
-        let mut out = self.lcg_engine_run(&mut eng, bt, ws, if natural { 1 } else { u64::MAX });
+        let mut out = run1(self, &mut eng, bt, ws, if natural { 1 } else { u64::MAX });
         // 試作 `HYBRID` の `u` と `w` が両方あるとき (親の依頼、analysis/lcg_20261202 23 節): 自然な単位 (再スタートの区切り) ごとに止め時を
         // 見て、使った秒が w の長さ (`secs` = 窓 × 当たりの率の比) に届くまでは次の区切りへ続ける。`u` だけだと 1 回が再スタート 1 回
         // (chromaticindex512 で約 0.1 秒) で止まり、w で長さを伸ばしても LCG の取り分が増えなかった。最初の 1 回は今までどおり 1 区切り
@@ -11554,10 +11571,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 }
                 let (bt, ws) = lim(left);
                 let ws = if tk { ws.min(10.0 * secs - t0.elapsed().as_secs_f64()).max(0.0) } else { ws };
-                if tk {
-                    crate::ticks::add(crate::ticks::HEUR, setup);
-                }
-                out = self.lcg_engine_run(&mut eng, bt, ws, 1);
+                out = run1(self, &mut eng, bt, ws, 1);
             }
         }
         let z2 = self.incumbent.as_ref().map(|(z, _)| *z);
@@ -25509,12 +25523,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let mut pruned = false;
         let (used, hit) = if let Some(node) = node.filter(|_| super::hybrid::lcgnode('n') || super::hybrid::lcgnode('b')) {
             let c0 = clock(self);
-            if det_k {
-                crate::ticks::add(crate::ticks::HEUR, (self.p.n + self.p.nnz) as u64);
-            }
             let (u1, h1, pr) = if det_k {
                 let _lx = crate::ticks::lcg_extra_guard(true);
-                self.lcg_node_run(10.0 * secs, secs * 1e9, node, plunge)
+                crate::ticks::lcg_count(5, (self.p.n + self.p.nnz) as u64);
+                let r0 = crate::ticks::raw_parts()[crate::ticks::PROP];
+                let r = self.lcg_node_run(10.0 * secs, secs * 1e9, node, plunge);
+                crate::ticks::lcg_count(6, crate::ticks::raw_parts()[crate::ticks::PROP] - r0);
+                r
             } else {
                 self.lcg_node_run(secs, f64::INFINITY, node, plunge)
             };
@@ -41195,16 +41210,18 @@ pub(super) fn inf_all() -> bool {
 }
 
 /// `ENOMOTO_MIP_DET1T` の文字 (analysis/det1t_20261120): 1 スレッドで同じ種の結果を再現させるため、時間で決めている所を手間で決める。
-/// 既定 `onil` (2026-11-21 に既定化、`=0` で以前の形。`ENOMOTO_MIP_TIMEDEP` の既定 `b` と組)。
+/// 既定 `onilk` (`onil` は 2026-11-21 に既定化、`k` は 2026-12-08 に既定化 (親の依頼・利用者の承認)。`=onil` で `k` の前の形、`=0` で以前の形。
+/// `ENOMOTO_MIP_TIMEDEP` の既定 `b` と組)。
 /// `o`: 根のカットのループの乱択丸め (OBJPROBE `r`) の枠を、使った壁時計の秒でなく手間で数える。
 /// `n`: 手間の期限の中で解くサブ MIP は、時間の上限を 10 倍の安全網にする ([`Solver::solve_submip_problem`])
 /// `l`: ノードの LP の 1 回の上限 (平均の 50 倍・最低 0.5 秒) を手間で数える。
 /// `i`: 根の interior rounding の予算を手間で数え、内点法の反復も手間の期限で止める (src/mip/heur_ipm.rs、[`crate::ticks::ipm_work`])
-/// `k` (試作、既定に含めない。analysis/det1t_20261208): 既定の `ENOMOTO_MIP_LCGBANK` ([`Solver::lcg_bank_tick`]) の時計 (取り分の
+/// `k` (2026-12-08 に既定化。analysis/det1t_20261208): 既定の `ENOMOTO_MIP_LCGBANK` ([`Solver::lcg_bank_tick`]) の時計 (取り分の
 /// 経過・前の改善からの間・使った量・木の窓) を手間の秒で数え、LCG の 1 回を手間の予算で止める (壁時計の期限は 10 倍の安全網)。
+/// LCG の中のふだん数えない手間は、LCG の間だけ [`crate::ticks::lcg_count`] で数える (重みは LCG の 1 回の壁時計の秒に当てはめた値)。
 /// これがないと、1 スレッド・同じ種でも P の 58 問のうち 6 問で道筋が分かれた
 pub(super) fn det1t(c: char) -> bool {
-    env_def!("ENOMOTO_MIP_DET1T", "onil").is_some_and(|v| v.contains(c))
+    env_def!("ENOMOTO_MIP_DET1T", "onilk").is_some_and(|v| v.contains(c))
 }
 
 /// 試作 `ENOMOTO_MIP_LIT_EXPLAIN` (p2inf_20261119、既定では使わない): リテラルの衝突のプールの伝播で締めた変更を、衝突を行にしたものから
