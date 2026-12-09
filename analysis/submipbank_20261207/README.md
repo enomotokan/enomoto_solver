@@ -152,6 +152,23 @@ HiGHS は根のカットの間と木の中で RINS・RENS を何度も回して�
 - analysis/partree_race_20261021.md の §6 に「この警告が出たら §1 のほかにまだ見つけていない経路がある」とある。
   ノードを持つのに busy に数えられていないスレッドの経路が、まだどこかに残っている。
   ログは logs/pg_smb_t4_s2.log.gz。再現できていないので、原因はまだ突き止めていない。
+- 追記 (2026-12-09): 原因は新しい経路ではなく、PARKWAIT (analysis/notsolved_20261208、e38c036f4) が直した経路だった。
+  - v3 を測った版 963952e03 は e38c036f4 を含んでいない (`git merge-base --is-ancestor` で確かめた)。
+    ログでは LCGTHREAD の振り替えが動いていた (to_tree 8、to_lcg 7)。
+    LCG 役で parked のスレッドが、共有の待ち行列にノードが残ったまま busy 0 を見て done を立てる、という経路にあたる。
+  - 取り込んだ版 049de5053 で、pg 4T 種 2 (120 秒、ENOMOTO_MIP_END_DIAG=1) を回して確かめた。
+
+    | PARKWAIT | SUBMIPBANK | 回数 | not_solved | parked の待ち/終わり |
+    |---|---|---|---|---|
+    | 0 (旧) | 1 | 250 | 2 | 0 / 3 |
+    | 0 (旧) | 0 | 250 | 2 | 0 / 3 |
+    | 既定 (オン) | 1 | 250 | 0 | 1 / 0 |
+    | 既定 (オン) | 0 | 250 | 0 | 2 / 0 |
+
+    PARKWAIT=0 の not_solved 4 回は、どれも「END_DIAG: parked … ending the search」と警告が同じ回に出た。
+    「ending」が出ても、そのときのノードが打ち切り値以上だった 2 回は optimal のまま。
+    既定 (PARKWAIT オン) では 500 回すべて optimal で、parked が待った回 (3 回) も正しく最適で終わった。
+  - したがって新しい修正は要らない。partree_race_20261021.md §6 の「まだ見つけていない経路」は、PARKWAIT の経路のことだった。
 
 ## 6. 測り方の注意
 
