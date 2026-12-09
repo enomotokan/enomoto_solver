@@ -19,6 +19,7 @@ pub(crate) mod prelcg;
 // 試作 `ENOMOTO_MIP_SCCEQ` (強連結成分による同値の代入、analysis/scceq_20261207)
 pub(crate) mod scceq;
 pub(crate) mod eqlit;
+pub(crate) mod symkeep;
 pub(crate) mod rcrow;
 pub(crate) mod regprobe;
 /// 試作 `ENOMOTO_MIP_REGPROBE` の `l`: 条件つきの下界の溜め
@@ -2952,6 +2953,9 @@ pub(crate) fn solve_problem(p: &MipProblem, params: MipParams, use_presolve: boo
     if outer && solver::nodepre_mode().is_some() {
         solver::nodepre_reset();
     }
+    if outer && (solver::heurstat_on() || solver::heurcl('d') || solver::heurcl('r') || solver::heurcl('n') || solver::heurcl('s')) {
+        solver::heurstat_reset();
+    }
     let t0 = std::time::Instant::now();
     let mut r = solve_problem_inner(p, params, use_presolve);
     // 試作 `ENOMOTO_MIP_LCGSHARE` の診断 (analysis/lcg_20261202 の 29 節): LCG の秒・当たりと、木から渡した数・LCG で効いた数
@@ -2971,6 +2975,9 @@ pub(crate) fn solve_problem(p: &MipProblem, params: MipParams, use_presolve: boo
     }
     if outer && solver::nodepre_mode().is_some() {
         solver::nodepre_report();
+    }
+    if outer {
+        solver::heurstat_report();
     }
     // `ENOMOTO_MIP_PROBE_REPRESOLVE` (試作) の安全網 (既定では通らない): かけ直した問題の根の LP が二段解法でも内点法でも解けずに
     // 諦めた (`NotSolved`) なら、かけ直しをせずに残りの時間で解き直す (暫定解は引き継ぐ)。momentum1 はかけ直した問題 (行 24303 ->
@@ -3432,7 +3439,8 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
     let _eqlit_sum = eqlit::Summary(outer_first(&params));
     let _prelcg_sum = prelcg::Summary(params.verbose && use_presolve && outer_first(&params));
     // 試作 `ENOMOTO_MIP_PRELCG` の `F` ([`prelcg::set_front_gens`]): 前処理の一番前で、元の問題の対称性を検出する (上限は前処理の終わりの検出と同じ)
-    if prelcg::has('F') && use_presolve && outer_first(&params) {
+    // 試作 `ENOMOTO_MIP_SYMKEEP` ([`symkeep`]): 同じ検出で元の群を置き、前処理の段ごとに数える
+    if (prelcg::has('F') || symkeep::on()) && use_presolve && outer_first(&params) {
         let tc = tunable!("ENOMOTO_T_MIP_SYM_TIME", 0.3, f64);
         let (tc, wc, lc) = if presolve_work() {
             (tc * presolve_work_safe(), tunable!("ENOMOTO_T_MIP_PRESOLVE_WORK_SYM", 2.5e7, f64) as u64, tunable!("ENOMOTO_T_MIP_PRESOLVE_WORK_SYM_LOG", 1.3e8, f64) as u64)
@@ -3441,8 +3449,15 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
         };
         let tf = std::time::Instant::now();
         let (sym, _, cols) = sympre::detect_seeded(p, tc, tunable!("ENOMOTO_T_MIP_SYM_TRIES", 2000usize, usize), wc, lc, &[], None, &[], params.verbose);
-        prelcg::note_front_secs(tf.elapsed().as_secs_f64());
-        prelcg::set_front_gens(sym.map(|s| s.generators).unwrap_or_default(), cols, params.verbose);
+        let gens = sym.map(|s| s.generators).unwrap_or_default();
+        if symkeep::on() {
+            symkeep::set_front(p.n, gens.clone());
+            symkeep::stage("original problem", p);
+        }
+        if prelcg::has('F') {
+            prelcg::note_front_secs(tf.elapsed().as_secs_f64());
+            prelcg::set_front_gens(gens, cols, params.verbose);
+        }
     }
     let presolved = if use_presolve {
         match side.as_ref().filter(|s| s.time_shared()) {
@@ -6162,7 +6177,21 @@ fn add_symmetry_rows(prob: MipProblem, params: &MipParams, postsolve: &mut Vec<c
     };
     symmetry::prof_mark("detection_copy", t0.elapsed().as_secs_f64());
     // 試作 `ENOMOTO_MIP_PRELCG` の `F` ([`prelcg::front_seed`]): 主の求解の最初の検出では、前処理の一番前の検出の生成元 (`C` なら列の色も) を引き継ぐ
-    let seed = (!in_sub && !restart && outer_first(&params)).then(prelcg::front_seed).flatten();
+    let mut seed = (!in_sub && !restart && outer_first(&params)).then(prelcg::front_seed).flatten();
+    // 試作 `ENOMOTO_MIP_SYMKEEP` の `c` ([`symkeep`]): 元の群の生成元を種として渡す (今の問題で確かめて通ったものだけ群に入る)。
+    // 再スタートの検出でも、列の数が元と同じなら渡す
+    if symkeep::has('c') && !in_sub {
+        let g = symkeep::seed(prob.n);
+        if !g.is_empty() {
+            match &mut seed {
+                Some((gens, _)) => gens.extend(g),
+                None => seed = Some((g, Vec::new())),
+            }
+        }
+    }
+    if symkeep::on() && !in_sub {
+        symkeep::stage(if restart { "before the detection at a restart" } else { "before the detection" }, &prob);
+    }
     let (sym, sym_work) = match &seed {
         Some((gens, cols)) => {
             let (sym, w, _) = sympre::detect_seeded(normed.as_ref().unwrap_or(det), sym_time, tunable!("ENOMOTO_T_MIP_SYM_TRIES", 2000usize, usize), sym_caps.0, sym_caps.1, &twins, (!cols.is_empty()).then_some(&cols[..]), gens, verbose);
@@ -6179,6 +6208,14 @@ fn add_symmetry_rows(prob: MipProblem, params: &MipParams, postsolve: &mut Vec<c
         sympre::dump(normed.as_ref().unwrap_or(det), &twins, gens, t0.elapsed().as_secs_f64(), &f);
     }
     symmetry::prof_mark("detect", t0.elapsed().as_secs_f64());
+    // 試作 `ENOMOTO_MIP_SYMKEEP`: 検出した群の大きさ (自由な列の上) と、種の生成元のうち通ったもの
+    if symkeep::on() && !in_sub {
+        let free: Vec<bool> = (0..prob.n).map(|j| prob.col_lo[j] < prob.col_up[j]).collect();
+        let gens: &[Vec<usize>] = sym.as_ref().map(|s| &s.generators[..]).unwrap_or(&[]);
+        let (g, m, o, mx) = symkeep::group_stats(prob.n, gens, Some(&free));
+        let held = if symkeep::has('c') { symkeep::valid_on(&prob).len() } else { 0 };
+        eprintln!("MIP: SYMKEEP detected{}: {g} generators, {m} moved free columns, {o} orbits (largest {mx}); original generators holding and passed as seeds {held}", if restart { " at a restart" } else { "" });
+    }
     drop(normed);
     drop(view);
     // 双子の組の扱い: 探索で見つけた生成元が動かす組は入れ替えを生成元に足し (対称性で扱う)、ほかは併合する (併合できないもの
@@ -7855,6 +7892,7 @@ fn presolve_mip(p: &MipProblem, verbose: bool, submip: bool, lp_probe_secs: Opti
         let mut fix = dominated_binary_fixings(p);
         knowscope::domsym_filter(0, &mut fix, |_| true);
         domcol_net_filter(p, &mut fix, verbose);
+        symkeep::note_dom(0, p.n, &fix, |_| true);
         let nfree = (0..p.n).filter(|&j| p.col_lo[j] < p.col_up[j]).count();
         let min_frac = tunable!("ENOMOTO_T_MIP_DOMCOL_MIN_FRAC", 0.1, f64);
         let keep = !fix.is_empty() && (domcol_all().is_some() || (fix.len() as f64) >= min_frac * nfree as f64);
@@ -7934,6 +7972,10 @@ pub(crate) fn presolve_for_fold(p: &MipProblem, verbose: bool) -> Option<(MipPro
 }
 
 fn presolve_mip_depth(p: &MipProblem, verbose: bool, submip: bool, lp_probe_secs: Option<f64>, depth: u32) -> Option<Presolved> {
+    // 試作 `ENOMOTO_MIP_SYMKEEP` の `d` ([`symkeep::stage`]): 前処理の呼び出し (かけ直しを含む) の入口で、元の群が成り立つかを数える
+    if symkeep::has('d') && !submip {
+        symkeep::stage(&format!("presolve call (depth {depth}{})", if restart_presolve_now() { ", restart" } else { "" }), p);
+    }
     use crate::params::simplex::{PRESOLVE_ROUNDS, PROPAGATION_PASSES, ROWSINGLETON_COLSINGLETON_INNER_ROUNDS};
     // 前処理の期限・止めの合図を過ぎていれば、前処理を (かけ直しも) 始めない。`None` は「変化なし」で、呼び手は今の問題をそのまま使う
     // (かけ直しは毎回核の前処理とプロービングを最初からやり直すので、期限の後に始めると長く越えていた。analysis/hybrid_20261202 35 節)
@@ -8405,6 +8447,7 @@ fn presolve_mip_depth(p: &MipProblem, verbose: bool, submip: bool, lp_probe_secs
         // (支配する列との費用の差を持たないので、全部を同点として扱う。README 8 節)
         knowscope::domsym_filter(0, &mut fix, |_| true);
         domcol_net_filter(&prob, &mut fix, verbose);
+        symkeep::note_dom(0, prob.n, &fix, |_| true);
         // 診断 `ENOMOTO_MIP_DIAG_COSTSHIFT` (analysis/slowm_20261119 §14、振る舞いは変えない): 等式でずらした費用 c' = c − λᵀA_E で固定が増えるか数える
         if env_str!("ENOMOTO_MIP_DIAG_COSTSHIFT").is_some() {
             diag_costshift(&prob, fix.len());
@@ -11438,6 +11481,23 @@ fn probe(prob: &mut MipProblem, verbose: bool, submip: bool) -> Option<bool> {
         prelcg::probe_compare(&p0, prob, &eq, secs, ticks);
         return r;
     }
+    // 試作 `ENOMOTO_MIP_PRELCG` の `P` ([`prelcg::probe_replace`]、プロービングの融合の段 3): LCG のプロービングの手に置き換える
+    // (列挙・使い回し・手間の上限も中で同じ規則で回す)。サブ MIP では普通のまま
+    if !submip && !PRBCMP_IN.with(|f| f.get()) && prelcg::has('P') {
+        let _pt = pretime::guard("probe");
+        let (r, eq, fx, tg) = prelcg::probe_replace(prob, verbose);
+        let ne = eq.len();
+        PROBE_EQUIV.with(|e| *e.borrow_mut() = eq);
+        PROBE_FIXED.with(|f| f.set(fx));
+        PROBE_GAIN.with(|g| g.set((fx, tg, ne)));
+        if r == Some(true) {
+            let tiny = fix_tiny_width_columns(&prob.rows, &mut prob.row_lo, &mut prob.row_up, &mut prob.col_lo, &mut prob.col_up, &prob.is_int, submip, "probe");
+            if verbose && tiny > 0 {
+                eprintln!("MIP: probing: fixed {tiny} columns of width within tolerance");
+            }
+        }
+        return r;
+    }
     let _pt = pretime::guard("probe");
     if enum_presolve_mode().is_some() && enum_where() == "loop" && !submip && !ENUM_LOOP_IN.with(|f| f.get()) {
         ENUM_LOOP_IN.with(|f| f.set(true));
@@ -13240,7 +13300,7 @@ fn enum_presolve_step(prob: &MipProblem, dom: &mut domain::Domain, bin0: &[bool]
     // 列挙の前の境界 ([`enumerate_rows`] は見つけた締め付けをその場で `dom` に入れるので、下で入れ直すときに「締まった」と数えるため)
     let (pre_lo, pre_up) = (dom.lo.clone(), dom.up.clone());
     let w0 = ENUM_Z_WORK.with(|w| w.get());
-    let res = enumerate_rows(prob, d2.as_mut().unwrap_or(dom), bin0, if want_equiv { Some(&mut *equiv) } else { None }, Some(&mut new_edges));
+    let res = enumerate_rows(prob, d2.as_mut().unwrap_or(dom), bin0, if want_equiv { Some(&mut *equiv) } else { None }, Some(&mut new_edges), None);
     let have: std::collections::HashSet<(u32, u32)> = edges.iter().map(|&(a, b)| (a.min(b), a.max(b))).collect();
     new_edges.sort_unstable();
     new_edges.dedup();
@@ -13291,7 +13351,32 @@ fn enum_presolve_step(prob: &MipProblem, dom: &mut domain::Domain, bin0: &[bool]
     Some((fixed, tightened))
 }
 
-fn enumerate_rows(prob: &MipProblem, dom: &mut domain::Domain, bin0: &[bool], mut equiv: Option<&mut Vec<(usize, usize, bool)>>, mut edges: Option<&mut Vec<(u32, u32)>>) -> Option<(Vec<(usize, bool, f64)>, usize, usize)> {
+/// 列挙の葉で解を捨てる学んだ節 (プロービングの融合の段 3 の `P`、[`prelcg::lcg_probe`]): 節 (文字 (列, 上限の文字か, 値) の組。全部は
+/// 成り立たない) と、列ごとの節の番号
+pub(crate) struct EnumClauses<'a> {
+    cl: &'a [Vec<(usize, bool, f64)>],
+    by_col: std::collections::HashMap<usize, Vec<u32>>,
+}
+
+impl<'a> EnumClauses<'a> {
+    pub(crate) fn new(cl: &'a [Vec<(usize, bool, f64)>]) -> Self {
+        let mut by_col: std::collections::HashMap<usize, Vec<u32>> = std::collections::HashMap::new();
+        for (i, c) in cl.iter().enumerate() {
+            for &(j, _, _) in c {
+                by_col.entry(j).or_default().push(i as u32);
+            }
+        }
+        EnumClauses { cl, by_col }
+    }
+
+    /// 今の定義域 (葉: 行の列は全部固定) で、`vars` の列に触れる節のどれかの文字が全部成り立つ (この解は節に反する)
+    fn violated(&self, dom: &domain::Domain, vars: &[usize]) -> bool {
+        let holds = |&(j, up, v): &(usize, bool, f64)| if up { dom.up[j] <= v } else { dom.lo[j] >= v };
+        vars.iter().filter_map(|j| self.by_col.get(j)).flatten().any(|&i| self.cl[i as usize].iter().all(holds))
+    }
+}
+
+fn enumerate_rows(prob: &MipProblem, dom: &mut domain::Domain, bin0: &[bool], mut equiv: Option<&mut Vec<(usize, usize, bool)>>, mut edges: Option<&mut Vec<(u32, u32)>>, conf: Option<&EnumClauses>) -> Option<(Vec<(usize, bool, f64)>, usize, usize)> {
     const MAX_ROW: usize = 8;
     // `ENOMOTO_MIP_ENUM_PRESOLVE=all` (試作、analysis/cutgap_20261123 の 2 節): 行の数の上限と空振りでやめる規則を外し、候補の行を全部列挙する
     // (止めるのは前処理の時間の止め [`presolve_stop`] だけ)。net12 は上限つきでは 30 行で空振り 6 回に当たって何も見つけず、全部 (953 行・0.05 秒) で
@@ -13375,12 +13460,16 @@ fn enumerate_rows(prob: &MipProblem, dom: &mut domain::Domain, bin0: &[bool], mu
     }
     drop(fs);
     // 列挙 (深さ優先、割り当てるたびに伝播)
-    fn rec(prob: &MipProblem, dom: &mut domain::Domain, vars: &[usize], idx: usize, pos0: usize, sols: &mut Vec<u32>, wc: &mut Option<std::collections::HashMap<(usize, bool), f64>>) {
+    fn rec(prob: &MipProblem, dom: &mut domain::Domain, vars: &[usize], idx: usize, pos0: usize, sols: &mut Vec<u32>, wc: &mut Option<std::collections::HashMap<(usize, bool), f64>>, conf: Option<&EnumClauses>) {
         let mut i = idx;
         while i < vars.len() && dom.lo[vars[i]] == dom.up[vars[i]] {
             i += 1;
         }
         if i == vars.len() {
+            // `P`: 学んだ節に反する解は捨てる
+            if conf.is_some_and(|c| c.violated(dom, vars)) {
+                return;
+            }
             let _fl = pretime::fine("enum_leaf");
             let mut mask = 0u32;
             for (t, &j) in vars.iter().enumerate() {
@@ -13418,7 +13507,7 @@ fn enumerate_rows(prob: &MipProblem, dom: &mut domain::Domain, bin0: &[bool], mu
                 dom.tighten_lower(prob, j, 1.0);
             }
             if dom.propagate(prob) {
-                rec(prob, dom, vars, i + 1, pos0, sols, wc);
+                rec(prob, dom, vars, i + 1, pos0, sols, wc, conf);
             }
             dom.backtrack_to(prob, pos);
         }
@@ -13448,7 +13537,7 @@ fn enumerate_rows(prob: &MipProblem, dom: &mut domain::Domain, bin0: &[bool], mu
         let mut sols: Vec<u32> = Vec::new();
         let mut wc: Option<std::collections::HashMap<(usize, bool), f64>> = None;
         let fr = pretime::fine("enum_rec");
-        rec(prob, dom, &vars, 0, pos0, &mut sols, &mut wc);
+        rec(prob, dom, &vars, 0, pos0, &mut sols, &mut wc, conf);
         drop(fr);
         if sols.is_empty() {
             return None;
