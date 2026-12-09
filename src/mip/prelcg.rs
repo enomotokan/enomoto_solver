@@ -88,11 +88,25 @@ use std::collections::HashSet;
 ///   ([`NodeSlot`]、[`super::lcg::Host::node_lp`])。実行不能・打ち切り以上なら Farkas・双対の証明の行から節を学ぶ。
 /// - `J` (既定は切、analysis/regprobe_20261208 の 7 節): PRECHAIN の `L` で受け取った FJ・Local-MIP の暫定解を phase に置かない (値だけ打ち切り値に使う)。
 ///   どのスレッドがどの解を先に見つけたかで探索の道が変わるのを止める
+/// - `U` (既定は切、analysis/prelcgeff_20261209): `A` の回の長さの規則 (前の回から後に LCG 以外の前処理が使った手間) に、成果 ÷ 手間の止めと
+///   長さの上限を足す。(1) 次の回の長さは、それまでの回で使った手間の最大の 2 倍まで (根の LP の後は LP の手間が回の長さに入り、
+///   LCG の手間に直すと 1 桁以上長い回になっていた)。(2) 前の回の成果 ÷ 手間が、それより前の回をまとめた成果 ÷ 手間を下回ったら回さない
+///   (成果の増え方が落ちた所で止める。閾値は置かない)。`B`・`V` を付けたときはそちらの規則のまま
+/// - `K` (既定は切、analysis/prelcgeff_20261209 の K 節、親の依頼 2026-12-09): LP による固定 (lpprobe) の最初の LP の後の回を前処理では回さない
+///   (lpprobe の前の回と、最初の LP の解を phase にする・被約費用で締めるのはそのまま)。探索役と学んだ節は今までどおり求解へ持ち越し、
+///   根の LP の後に続ける: 2 スレッド以上では LCGTHREAD の専用のスレッド (`i`: 根の段から空いたコアで回る) が、1 スレッドでは
+///   `ENOMOTO_MIP_ROOTLCG` (根の呼び口と LCGBANK の取り分の勘定) を合わせて使う。
 pub(crate) fn on() -> bool {
     env_str!("ENOMOTO_MIP_PRELCG").is_some_and(|v| !v.is_empty() && v != "0" && v != "off")
 }
 
 /// 段 3 の `P` の列挙に当てる学んだ節 (親の依頼 2026-12-09 の (A)): 前処理の LCG の大域的に正しい学んだ節 (`valid`、長さ 2 以上)。
+/// 回の長さの勘定に使う手間の時計: 全体の手間から、試作 PRECHAIN の `Y` の 1 スレッドの一切れ (回の終わりに回す Local-MIP) の手間を除く
+/// (除かないと、一切れの手間を「LCG 以外の前処理の手間」に数え、次の回の長さが膨らむ。air03 1T で 1.1e8 → 1.9e10)。`Y` でなければ全体の手間
+fn clk() -> f64 {
+    crate::ticks::total() - super::prechain::y_ticks()
+}
+
 /// 打ち切り値に頼る節を学んだ状態 (`obj_dep`) や、列の数が変わった後は使わない (空)
 pub(crate) fn learned_for_enum(n: usize) -> Vec<Vec<Lit>> {
     // `X` のときだけ (2026-12-09 から。`P` の既定から外した。初めは `O` だったが、N の比べ用の `O` とぶつかったので `X` に移した): 前処理の LCG の `valid` の節を当てると、fuzz_genlazy の種 200 (`AP`、1T・4T) で
@@ -380,7 +394,7 @@ pub(crate) fn begin(main: bool, threads: usize, restarts: u32) -> Guard {
         FRONT_GENS.with(|g| g.borrow_mut().clear());
         FRONT_COLS.with(|c| c.borrow_mut().clear());
         SUM.with(|m| *m.borrow_mut() = (0.0, 0, String::new(), 0.0));
-        T0.with(|t| t.set(crate::ticks::total()));
+        T0.with(|t| t.set(clk()));
         ORIG.with(|o| *o.borrow_mut() = None);
     }
     Guard(prev, on_now)
@@ -898,11 +912,27 @@ pub(crate) fn linpre_rows(prob: &MipProblem) -> Option<Vec<(Vec<(usize, f64)>, f
     })
 }
 
+/// `U` の (2): 最後の回の成果 ÷ 手間が、それより前の回をまとめた成果 ÷ 手間を下回らないか (回が 1 つなら続ける)
+fn u_more(s: &State) -> bool {
+    let r = &s.st.per_round;
+    let Some((last, before)) = r.split_last() else { return true };
+    if before.is_empty() {
+        return true;
+    }
+    let (g, u) = before.iter().fold((0.0, 0.0), |(g, u), x| (g + x[2], u + x[1]));
+    last[2] / last[1].max(1.0) >= g / u.max(1.0)
+}
+
 fn round_inner(prob: &mut MipProblem, verbose: bool) -> Round {
     if !MAIN.with(|m| m.get()) || prob.n == 0 || past_deadline() {
         return Round::Same;
     }
-    let now = crate::ticks::total();
+    // `K`: lpprobe の最初の LP の後の回は前処理では回さない (根の LP の後に続ける)
+    if has('K') && ST.with(|s| s.borrow().as_ref().is_some_and(|s| s.st.lp_phase > 0)) {
+        let pend = ST.with(|s| s.borrow_mut().as_mut().map_or(0, |s| std::mem::take(&mut s.pending_rc)));
+        return if pend > 0 { Round::Changed } else { Round::Same };
+    }
+    let now = clk();
     let t0 = T0.with(|t| t.get());
     let mut stx = ST.with(|s| s.borrow_mut().take());
     // 1 回の手間: 前の LCG の回から後に前処理が使った手間 (最初はそれまでの前処理の手間)
@@ -978,7 +1008,13 @@ fn round_inner(prob: &mut MipProblem, verbose: bool) -> Round {
             return if pend > 0 { Round::Changed } else { Round::Same };
         }
         Some(s) if has('B') && s.n == prob.n && !s.st.infeasible && !s.closed_opt && !s.eng.closed() && b_budget(s) > 0.0 => b_budget(s),
-        Some(s) if !has('B') && s.n == prob.n && s.last_gain > 0.0 && s.restart_eff.is_none_or(|e| s.last_gain >= e * s.last_used) && !s.st.infeasible && !s.closed_opt && !s.eng.closed() => now - s.last_end,
+        Some(s) if !has('B') && s.n == prob.n && s.last_gain > 0.0 && s.restart_eff.is_none_or(|e| s.last_gain >= e * s.last_used) && !s.st.infeasible && !s.closed_opt && !s.eng.closed() && (!has('U') || u_more(s)) => {
+            if has('U') {
+                (now - s.last_end).min(2.0 * s.st.per_round.iter().map(|r| r[1]).fold(0.0, f64::max))
+            } else {
+                now - s.last_end
+            }
+        }
         Some(_) => {
             // 回さない回でも、被約費用で締めた境界があれば前処理をかけ直す
             let pend = stx.as_mut().map_or(0, |s| std::mem::take(&mut s.pending_rc));
@@ -1954,7 +1990,7 @@ fn round_inner(prob: &mut MipProblem, verbose: bool) -> Round {
         s.nogain_spent += used;
     }
     s.st.ticks += used;
-    s.last_end = crate::ticks::total();
+    s.last_end = clk();
     s.st.per_round.push([budget, used, gain, (s.st.leaf_lp[0] - lp0.0) as f64, s.st.leaf_lp_secs - lp0.1]);
     // 試作 `ENOMOTO_MIP_PRBORD` の `l` ([`super::prbord`]、HNG2): 回の終わりの探索役の活動度 (VSIDS) を、プロービングの並べ方に渡す
     if super::prbord::has('l') {

@@ -9,7 +9,7 @@ rows = [json.loads(l) for l in open(F) if l.strip()]
 R = defaultdict(dict)
 for r in rows:
     R[r["problem"]][r["tag"]] = r
-tags = [t for t in ("cq", "cm", "gb") if any(r["tag"] == t for r in rows)]
+tags = [t for t in ("cq", "cm", "gb", "lc", "kc") if any(r["tag"] == t for r in rows)]
 for t in tags:
     ks = [p for p in R if "def" in R[p] and t in R[p] and R[p]["def"]["result"].get("status") != "crash" and R[p][t]["result"].get("status") != "crash"]
     def tm(r):
@@ -48,7 +48,7 @@ except FileNotFoundError:
     sys.exit()
 pat = re.compile(r"CLQDIAG (\w+): finished cuts (\d+), mean efficacy ([\d.]+), mean max parallelism to LP rows ([\d.]+), >= 0.99 (\d+), >= 0.9 (\d+), mean nonzeros ([\d.]+)")
 print("\n診断 (TL 20): 印 種類 問題 カット 効きの平均 平行度の平均 ≥0.99 の割合 ≥0.9 の割合 非零の平均 | 問題ごとの効きの比 (clique/other) の幾何平均")
-for t in ["ddef", "dcq", "dcm", "dgb"]:
+for t in ["ddef", "dcq", "dcm", "dgb", "dlc", "dkc"]:
     agg = defaultdict(lambda: [0, 0.0, 0.0, 0, 0, 0.0, 0])
     ratio = []
     for r in drows:
