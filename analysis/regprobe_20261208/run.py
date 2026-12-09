@@ -21,6 +21,7 @@ CFGS = {
     "Apicl": {"ENOMOTO_MIP_PRELCG": "A", "ENOMOTO_MIP_REGPROBE": "picl"},
     "Apiclu": {"ENOMOTO_MIP_PRELCG": "A", "ENOMOTO_MIP_REGPROBE": "piclu"},
     "Apicluw": {"ENOMOTO_MIP_PRELCG": "A", "ENOMOTO_MIP_REGPROBE": "picluw"},
+    "AP": {"ENOMOTO_MIP_PRELCG": "AP"},
 }
 sys.path.insert(0, str(D.parent / "cbcimpl_20261029"))
 import probs as _p58  # noqa: E402
