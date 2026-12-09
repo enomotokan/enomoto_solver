@@ -2325,7 +2325,9 @@ pub fn find_orbitopes_grp(p: &MipProblem, sym: &Symmetry, used: &[bool], work_ca
             let f = if outside.iter().any(|&j| f[j] != j) { fix_outside(f, &cg.kernel, &outside, &mut work).unwrap_or_default() } else { f };
             if f.is_empty() || outside.iter().any(|&j| f[j] != j) {
                 if dbg {
-                    eprintln!("SYM ORBGRP reject: {} gens, {}x{s}: the column swap also moves {} integer columns outside the matrix", gens.len(), mat.len(), outside.iter().filter(|&&j| f[j] != j).count());
+                    // f が空 (fix_outside が見つけられなかった) なら、動く列の数は数えない (空の f を引くと範囲外になる)
+                    let moved = if f.is_empty() { "some".to_string() } else { outside.iter().filter(|&&j| f[j] != j).count().to_string() };
+                    eprintln!("SYM ORBGRP reject: {} gens, {}x{s}: the column swap also moves {moved} integer columns outside the matrix", gens.len(), mat.len());
                 }
                 continue 'comp;
             }
