@@ -21,5 +21,6 @@ for p in sys.argv[6:]:
           or ("MIP: symmetry:" in l and "generators," in l)][:12]
     row = {"p": p, "arm": arm, "tl": tl, "th": th, "seed": seed, "commit": commit, "status": res.get("status"), "time": round(res.get("time") or 0, 2),
            "nodes": res.get("nodes"), "obj": res.get("objective"), "bound": res.get("bound"), "sym": sl, "wall": round(time.time() - t0, 1)}
+    if res.get("status") == "crash": row.update(rc=res["rc"], err=res["err"])
     print(json.dumps({k: row[k] for k in ("p", "arm", "status", "time", "nodes")}, ensure_ascii=False), flush=True)
     with open(out, "a") as f: f.write(json.dumps(row, ensure_ascii=False) + "\n")

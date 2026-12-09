@@ -418,6 +418,16 @@ pub enum PostsolveStep {
 }
 
 impl PostsolveStep {
+    /// この段で値の決まり方が変わる列 (消去した列と、平行列の併合で残した列。残した列は 2 列の和の意味になる)
+    pub fn cols(&self) -> Vec<usize> {
+        match self {
+            PostsolveStep::Sub(sub) => vec![sub.var],
+            PostsolveStep::ParallelCol(sub) => vec![sub.var, sub.kept],
+            PostsolveStep::Forcing(fc) => vec![fc.var],
+            PostsolveStep::Slack(sc) => vec![sc.var],
+        }
+    }
+
     /// 後処理を 1 段適用する (ログを逆順に適用する呼び出し側が使う)。
     pub fn apply(&self, x: &mut [f64]) {
         match self {
@@ -1683,6 +1693,29 @@ fn presolve_output_hash(a: &FaerCsr, b: &[f64], g: &FaerCsr, h: &[f64], c: &[f64
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// [`PostsolveStep::cols`] が、後処理の 1 段が値を書く列をすべて含む (知識の倉庫の写し `know::rebase` は、これに出ない列の値が
+    /// 尺度 d の掛け算だけで戻ると仮定する)。どの段も、`cols` に出ない列の値を変えない
+    #[test]
+    fn postsolve_step_cols_cover_written_columns() {
+        let steps = vec![
+            PostsolveStep::Sub(colsingleton::Substitution { var: 1, terms: vec![(0, 2.0), (3, -1.0)], rhs: 5.0, coeff: 4.0 }),
+            PostsolveStep::ParallelCol(parallelcols::Substitution { var: 2, kept: 4, s: 3.0, var_lb: 0.0, var_ub: 2.0, kept_lb: -1.0 }),
+            PostsolveStep::Forcing(forcingcol::ForcingCol { var: 5, lb: 0.0, ub: f64::INFINITY, rows: vec![(vec![(0, 1.0), (3, 1.0)], 4.0, -1.0)], int: false }),
+            PostsolveStep::Slack(slackcol::SlackCol { var: 6, lb: 0.0, ub: 3.0, rows: vec![(vec![(0, 1.0)], 2.0, 1.0)] }),
+        ];
+        for st in &steps {
+            let x0 = vec![0.5, 1.5, 0.25, 2.0, 3.0, 0.75, 1.25];
+            let mut x = x0.clone();
+            st.apply(&mut x);
+            let c = st.cols();
+            for j in 0..x.len() {
+                if !c.contains(&j) {
+                    assert_eq!(x[j], x0[j], "列 {j} は cols に出ないのに値が変わった");
+                }
+            }
+        }
+    }
 
     /// 整数最適化の前処理の入口 ([`run_extended_mip`]) が、余裕の残る行を強制行とみなして実行可能な問題を実行不能と
     /// しない (h80x6320d の再スタート 2 の問題と同じ形、`analysis/presolve_infeasible_20261101.md`)。

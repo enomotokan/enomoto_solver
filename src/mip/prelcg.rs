@@ -88,6 +88,10 @@ use std::collections::HashSet;
 ///   ([`NodeSlot`]、[`super::lcg::Host::node_lp`])。実行不能・打ち切り以上なら Farkas・双対の証明の行から節を学ぶ。
 /// - `J` (既定は切、analysis/regprobe_20261208 の 7 節): PRECHAIN の `L` で受け取った FJ・Local-MIP の暫定解を phase に置かない (値だけ打ち切り値に使う)。
 ///   どのスレッドがどの解を先に見つけたかで探索の道が変わるのを止める
+/// - `U` (既定は切、analysis/prelcgeff_20261209): `A` の回の長さの規則 (前の回から後に LCG 以外の前処理が使った手間) に、成果 ÷ 手間の止めと
+///   長さの上限を足す。(1) 次の回の長さは、それまでの回で使った手間の最大の 2 倍まで (根の LP の後は LP の手間が回の長さに入り、
+///   LCG の手間に直すと 1 桁以上長い回になっていた)。(2) 前の回の成果 ÷ 手間が、それより前の回をまとめた成果 ÷ 手間を下回ったら回さない
+///   (成果の増え方が落ちた所で止める。閾値は置かない)。`B`・`V` を付けたときはそちらの規則のまま
 pub(crate) fn on() -> bool {
     env_str!("ENOMOTO_MIP_PRELCG").is_some_and(|v| !v.is_empty() && v != "0" && v != "off")
 }
@@ -898,6 +902,17 @@ pub(crate) fn linpre_rows(prob: &MipProblem) -> Option<Vec<(Vec<(usize, f64)>, f
     })
 }
 
+/// `U` の (2): 最後の回の成果 ÷ 手間が、それより前の回をまとめた成果 ÷ 手間を下回らないか (回が 1 つなら続ける)
+fn u_more(s: &State) -> bool {
+    let r = &s.st.per_round;
+    let Some((last, before)) = r.split_last() else { return true };
+    if before.is_empty() {
+        return true;
+    }
+    let (g, u) = before.iter().fold((0.0, 0.0), |(g, u), x| (g + x[2], u + x[1]));
+    last[2] / last[1].max(1.0) >= g / u.max(1.0)
+}
+
 fn round_inner(prob: &mut MipProblem, verbose: bool) -> Round {
     if !MAIN.with(|m| m.get()) || prob.n == 0 || past_deadline() {
         return Round::Same;
@@ -978,7 +993,13 @@ fn round_inner(prob: &mut MipProblem, verbose: bool) -> Round {
             return if pend > 0 { Round::Changed } else { Round::Same };
         }
         Some(s) if has('B') && s.n == prob.n && !s.st.infeasible && !s.closed_opt && !s.eng.closed() && b_budget(s) > 0.0 => b_budget(s),
-        Some(s) if !has('B') && s.n == prob.n && s.last_gain > 0.0 && s.restart_eff.is_none_or(|e| s.last_gain >= e * s.last_used) && !s.st.infeasible && !s.closed_opt && !s.eng.closed() => now - s.last_end,
+        Some(s) if !has('B') && s.n == prob.n && s.last_gain > 0.0 && s.restart_eff.is_none_or(|e| s.last_gain >= e * s.last_used) && !s.st.infeasible && !s.closed_opt && !s.eng.closed() && (!has('U') || u_more(s)) => {
+            if has('U') {
+                (now - s.last_end).min(2.0 * s.st.per_round.iter().map(|r| r[1]).fold(0.0, f64::max))
+            } else {
+                now - s.last_end
+            }
+        }
         Some(_) => {
             // 回さない回でも、被約費用で締めた境界があれば前処理をかけ直す
             let pend = stx.as_mut().map_or(0, |s| std::mem::take(&mut s.pending_rc));

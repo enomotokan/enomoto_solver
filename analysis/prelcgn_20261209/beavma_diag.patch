@@ -1,0 +1,169 @@
+diff --git a/src/mip/domain.rs b/src/mip/domain.rs
+index 55ffa4c8c4..45a5974412 100644
+--- a/src/mip/domain.rs
++++ b/src/mip/domain.rs
+@@ -809,6 +809,37 @@ impl Domain {
+         }
+     }
+ 
++    /// 診断 (仮): 含意の表がデバッグ解で破れている数
++    pub fn debug_check_impl(&self, x: &[f64]) -> String {
++        let lt = |l: usize| { let j = l / 2; if l % 2 == 0 { x[j] > 0.5 } else { x[j] < 0.5 } };
++        let mut bad = Vec::new();
++        if let Some(adj) = &self.impl_adj {
++            for (l, v) in adj.iter().enumerate() {
++                if l / 2 < x.len() && lt(l) {
++                    for &c in v {
++                        if lt(c as usize) {
++                            bad.push((l, c));
++                        }
++                    }
++                }
++            }
++        }
++        let mut badb = Vec::new();
++        if let Some(b) = &self.bimpl {
++            for (l, v) in b.by_lit.iter().enumerate() {
++                if l / 2 < x.len() && ((l % 2 == 1) == (x[l / 2] > 0.5)) {
++                    for &(y, up, val) in v {
++                        let xy = x[y as usize];
++                        if (up && xy > val + 1e-6) || (!up && xy < val - 1e-6) {
++                            badb.push((l, y, up, val, xy));
++                        }
++                    }
++                }
++            }
++        }
++        format!("impl_adj violated {bad:?}; bimpl violated {badb:?}")
++    }
++
+     /// [`Self::bimpl`] の含意の本数
+     pub fn bound_implication_count(&self) -> usize {
+         self.bimpl.as_ref().map_or(0, |b| b.by_lit.iter().map(|l| l.len()).sum())
+diff --git a/src/mip/mod.rs b/src/mip/mod.rs
+index 12d7d78234..ea6dbd94e8 100644
+--- a/src/mip/mod.rs
++++ b/src/mip/mod.rs
+@@ -4107,6 +4107,20 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
+         (Some(Presolved::Reduced { prob, scaling, postsolve }), Some(cuts)) if prob.n == p.n && restart_cuts_subst() => {
+             let n0 = cuts.len();
+             let pairs: Vec<(usize, (Vec<(usize, f64)>, f64))> = cuts.iter().enumerate().filter_map(|(i, (c, r))| map_restart_cut_subst(c, *r, p, prob, postsolve, &scaling.d).map(|m| (i, m))).collect();
++            // 診断 (`ENOMOTO_MIP_DEBUG_SOL`、仮): 写す前のカットと写した後のカットがデバッグ解を切るか
++            if let Some(xd) = solver::DEBUG_SOL.with(|d| d.borrow().clone()).filter(|x| x.len() == p.n) {
++                let cutoff = |c: &[(usize, f64)], r: f64, x: &[f64]| c.iter().map(|&(j, v)| v * x[j]).sum::<f64>() > r + 1e-6 * (1.0 + r.abs());
++                for (i, (c, r)) in cuts.iter().enumerate() {
++                    if cutoff(c, *r, &xd) {
++                        eprintln!("MIP_DEBUG_SOL: restart cut {i} before the mapping cuts off the debug solution: {c:?} <= {r}");
++                    }
++                }
++                for (i, (m, mr)) in &pairs {
++                    if m.len() <= 2 {
++                        eprintln!("MIP_DEBUG_SOL: restart cut {i} mapped to a short cut {m:?} <= {mr} (before {:?} <= {})", cuts[*i].0, cuts[*i].1);
++                    }
++                }
++            }
+             // 診断用 (`ENOMOTO_MIP_DEBUG_RESTART_CUT_USE`): 写したカットの確かめ。前処理後の暫定解 x' での写したカットの余裕と、
+             // 後処理で戻した解での元のカットの余裕は (代入が線形なので) 一致するはず
+             if env_str!("ENOMOTO_MIP_DEBUG_RESTART_CUT_USE").is_some() {
+diff --git a/src/mip/separation.rs b/src/mip/separation.rs
+index 17f6455fd4..cd2c921b73 100644
+--- a/src/mip/separation.rs
++++ b/src/mip/separation.rs
+@@ -3480,6 +3480,42 @@ impl<'a, L: MipLp> Solver<'a, L> {
+                     if c.src % sepprof::SRC_FACE == sepprof::SRC_TAB && c.coefs.len() > tab_maxlen {
+                         continue;
+                     }
++                    if c.coefs.len() <= 2 {
++                        if let Some(xd) = super::solver::DEBUG_SOL.with(|d| d.borrow().clone()).filter(|x| x.len() == self.p.n) {
++                            if c.coefs.iter().map(|&(j, v)| v * xd[j]).sum::<f64>() > c.rhs + 1e-6 * (1.0 + c.rhs.abs()) {
++                                eprintln!("MIP_DEBUG_SOL: candidate cut src {} cuts off the debug solution: {:?} <= {}", c.src, c.coefs, c.rhs);
++                                let out: Vec<(usize, f64, f64, f64)> = (0..self.p.n).filter(|&j| xd[j] < self.dom.global_lo[j] - 1e-6 || xd[j] > self.dom.global_up[j] + 1e-6).map(|j| (j, xd[j], self.dom.global_lo[j], self.dom.global_up[j])).collect();
++                                let lout: Vec<(usize, f64, f64, f64)> = (0..self.p.n).filter(|&j| xd[j] < self.dom.lo[j] - 1e-6 || xd[j] > self.dom.up[j] + 1e-6).map(|j| (j, xd[j], self.dom.lo[j], self.dom.up[j])).collect();
++                                let pout: Vec<(usize, f64, f64, f64)> = (0..self.p.n).filter(|&j| xd[j] < self.p.col_lo[j] - 1e-6 || xd[j] > self.p.col_up[j] + 1e-6).map(|j| (j, xd[j], self.p.col_lo[j], self.p.col_up[j])).collect();
++                                let bad_rows: Vec<usize> = (0..self.p.m).filter(|&i| { let a: f64 = self.p.rows[i].iter().map(|&(j, v)| v * xd[j]).sum(); a < self.p.row_lo[i] - 1e-6 * (1.0 + self.p.row_lo[i].abs()) || a > self.p.row_up[i] + 1e-6 * (1.0 + self.p.row_up[i].abs()) }).collect();
++                                eprintln!("MIP_DEBUG_SOL:   global bounds out {out:?}; local out {lout:?}; problem bounds out {pout:?}; rows violated {bad_rows:?}");
++                                let lt = |l: u32| { let j = (l / 2) as usize; if l % 2 == 0 { xd[j] > 0.5 } else { xd[j] < 0.5 } };
++                                let bad_e: Vec<(u32, u32)> = self.p.conflict_edges.iter().copied().filter(|&(a, b)| lt(a) && lt(b)).collect();
++                                let bad_ib: Vec<(u32, bool, u32, bool, f64)> = self.p.implied_bounds.iter().copied().filter(|&(j, v, k, up, b)| (xd[j as usize] > 0.5) == v && if up { xd[k as usize] > b + 1e-6 } else { xd[k as usize] < b - 1e-6 }).collect();
++                                let nonint: Vec<(usize, f64)> = (0..self.p.n).filter(|&j| self.cut_int[j] && (xd[j] - xd[j].round()).abs() > 1e-6).map(|j| (j, xd[j])).collect();
++                                let mut badvb = Vec::new();
++                                if let Some(vb) = &self.vbounds {
++                                    for k in 0..self.p.n.min(vb.vub.len()) {
++                                        for &(y, d, e) in &vb.vub[k] { if xd[k] > d * xd[y] + e + 1e-6 { badvb.push(("vub", k, y, d, e)); } }
++                                        for &(y, d, e) in &vb.vlb[k] { if xd[k] < d * xd[y] + e - 1e-6 { badvb.push(("vlb", k, y, d, e)); } }
++                                    }
++                                }
++                                let (lrc, _) = self.sep_lp_rows();
++                                let mut badlp = Vec::new();
++                                for (i, row) in lrc.iter().enumerate() {
++                                    let (l, u) = self.lp.row_bounds(i);
++                                    let a: f64 = row.iter().map(|&(j, v)| v * xd[j]).sum();
++                                    let pi = if i < self.p.m { (self.p.row_lo[i], self.p.row_up[i], self.p.rows[i].len() == row.len()) } else { (f64::NAN, f64::NAN, false) };
++                                    if a < l - 1e-6 * (1.0 + l.abs()) || a > u + 1e-6 * (1.0 + u.abs()) || (i < self.p.m && (l != pi.0 || u != pi.1 || !pi.2)) {
++                                        badlp.push((i, l, u, a, pi));
++                                    }
++                                }
++                                eprintln!("MIP_DEBUG_SOL:   LP rows violated or differing from the problem {badlp:?} (of {})", lrc.len());
++                                eprintln!("MIP_DEBUG_SOL:   cut_int non-integral {nonint:?}; vbounds violated {badvb:?}; pre {}", self.p.pre.is_some());
++                                eprintln!("MIP_DEBUG_SOL:   conflict edges violated {bad_e:?} (of {}); implied bounds violated {bad_ib:?} (of {}); domain {}", self.p.conflict_edges.len(), self.p.implied_bounds.len(), self.dom.debug_check_impl(&xd));
++                            }
++                        }
++                    }
+                     self.add_to_pool(&c.coefs, c.rhs);
+                 }
+             }
+@@ -5299,6 +5335,16 @@ impl<'a, L: MipLp> Solver<'a, L> {
+         let nnz_cap = (tunable!("ENOMOTO_T_MIP_CUT_POOL_NNZ_MULT", 20usize, usize) * self.p.nnz).max(200_000);
+         // 最大係数 1 に揃えて 1e-9 の格子で丸めたもののハッシュ ([`pool_key`])
+         let key = pool_key(coefs, rhs);
++        // 診断 (仮): プールに入るカットがデバッグ解を切るなら、呼び出し元を表示する
++        if coefs.len() <= 2 {
++            if let Some(x) = super::solver::DEBUG_SOL.with(|d| d.borrow().clone()).filter(|x| x.len() == self.p.n) {
++                if coefs.iter().map(|&(j, v)| v * x[j]).sum::<f64>() > rhs + 1e-6 * (1.0 + rhs.abs()) {
++                    let bt = std::backtrace::Backtrace::force_capture().to_string();
++                    let fr: Vec<&str> = bt.lines().filter(|l| l.contains("mip::") || l.contains("at ./src") || l.contains("at src")).take(30).collect();
++                    eprintln!("MIP_DEBUG_SOL: pool cut cuts off the debug solution: {coefs:?} <= {rhs}\n{}", fr.join("\n"));
++                }
++            }
++        }
+         if let Some(&k) = self.cut_pool_keys.get(&key) {
+             // 既にある: 使われたので年齢を戻す
+             self.pool_age[k] = 0;
+@@ -8278,7 +8324,19 @@ impl<'a, L: MipLp> Solver<'a, L> {
+                 } else {
+                     None
+                 };
++                let raw_keep = (raw.coefs.clone(), raw.rhs, raw.kind);
+                 let fin = finish_cut(raw, n, lp_rows, &s.cut_int, &sglo, &sgup, x, s.incumbent.as_ref().map(|(_, v)| v.as_slice()), &mut finish_scratch);
++                if let Some(c) = fin.as_ref().filter(|c| c.coefs.len() <= 1) {
++                    if let Some(xd) = super::solver::DEBUG_SOL.with(|d| d.borrow().clone()).filter(|x| x.len() == n) {
++                        let act: f64 = c.coefs.iter().map(|&(j, a)| a * xd[j]).sum();
++                        if act > c.rhs + 1e-6 * (1.0 + c.rhs.abs()) {
++                            let xe = |j: usize| if j < n { xd[j] } else { lp_rows[j - n].iter().map(|&(k, a)| a * xd[k]).sum() };
++                            let ract: f64 = raw_keep.0.iter().map(|&(j, a)| a * xe(j)).sum();
++                            eprintln!("MIP_DEBUG_SOL: SEPRAW kind {} raw act {ract:.9e} rhs {:.9e} -> finished {:?} <= {} act {act}", raw_keep.2, raw_keep.1, c.coefs, c.rhs);
++                            eprintln!("MIP_DEBUG_SOL: SEPRAW raw terms {:?}", raw_keep.0.iter().map(|&(j, a)| (j, a, sglo.get(j).copied().unwrap_or(f64::NAN), sgup.get(j).copied().unwrap_or(f64::NAN), xe(j), x.get(j).copied().unwrap_or(f64::NAN), j < n && s.cut_int[j])).collect::<Vec<_>>());
++                        }
++                    }
++                }
+                 if let (Some((ra, rr, rc, rk)), Some(c), Some(xd)) = (raw_dbg.as_ref(), fin.as_ref(), dbg_x.as_ref()) {
+                     let act: f64 = c.coefs.iter().map(|&(j, a)| a * xd[j]).sum();
+                     if act > c.rhs + 1e-6 * (1.0 + c.rhs.abs()) {
+@@ -8446,6 +8504,17 @@ impl<'a, L: MipLp> Solver<'a, L> {
+                     if r.is_finite() {
+                         let n0 = cands.len();
+                         let gc = generate_cuts(&vars, b, r, use_flow_cover(), true);
++                        if gc.iter().any(|c| c.coefs.len() <= 3) {
++                            if let Some(xd) = super::solver::DEBUG_SOL.with(|d| d.borrow().clone()).filter(|x| x.len() == n) {
++                                for c in gc.iter().filter(|c| c.coefs.len() <= 3) {
++                                    let xe = |j: usize| if j < n { xd[j] } else { lp_rows[j - n].iter().map(|&(k, a)| a * xd[k]).sum() };
++                                    let act: f64 = c.coefs.iter().map(|&(j, a)| a * xe(j)).sum();
++                                    if act > c.rhs + 1e-6 * (1.0 + c.rhs.abs()) {
++                                        eprintln!("MIP_DEBUG_SOL: GENROW row {i} rhs {r} row {:?} -> raw {:?} <= {} kind {} act {act}", b.iter().map(|&(j, a)| (j, a, sglo[j], sgup[j], xd[j])).collect::<Vec<_>>(), c.coefs, c.rhs, c.kind);
++                                    }
++                                }
++                            }
++                        }
+                         let kinds = gen_rec.as_ref().map(|g| g.take_kinds()).unwrap_or_default();
+                         for (q, c) in gc.into_iter().enumerate() {
+                             let before = cands.len();

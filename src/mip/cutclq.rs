@@ -25,6 +25,32 @@ use std::sync::Arc;
 
 use super::clique::CliqueGraph;
 
+/// 試作 `ENOMOTO_MIP_GUBCOVER` (既定は切、`1` で使う。analysis/cutclq_20261209 の 7 節): ナップサックの被覆カットを作るときに、
+/// クリークの表 (この模組の表、同じ条件) で同時に 1 になれない組をまとめた GUB 被覆を、c-MIR の候補に足す ([`super::cuts`] の `gub_cover_terms`)
+pub(crate) fn gub_on() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| env_str!("ENOMOTO_MIP_GUBCOVER").is_some_and(|v| v != "0" && v != "off") && !super::learn2('t') && !super::learn2('r'))
+}
+
+/// 表を分離の間に置くか (CUTCLQ・GUBCOVER・CMIRCLQ のどれか)
+pub(crate) fn table_on() -> bool {
+    on() || gub_on() || super::cuts::cmirclq_on()
+}
+
+/// 試験用: 今のスレッドに表を置く (戻さない)
+#[cfg(test)]
+pub(crate) fn set_current_for_test(s: State) {
+    CUR.with(|c| *c.borrow_mut() = s);
+}
+
+/// 今のスレッドに置かれた表 (GUBCOVER が読む)
+pub(crate) fn current() -> State {
+    CUR.with(|c| c.borrow().clone())
+}
+
+/// GUBCOVER の数え (全スレッド): [0] 試したナップサック、[1] 作った GUB 被覆、[2] 2 つ以上の文字をまとめた組の数 (延べ)、[3] 表を引いた数
+pub(crate) static GUB_STATS: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
+
 /// `ENOMOTO_MIP_CUTCLQ` が入っているか
 pub(crate) fn on() -> bool {
     static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
@@ -58,7 +84,7 @@ pub(crate) struct Guard(Option<State>);
 
 impl Guard {
     pub fn new(g: State) -> Guard {
-        if !on() {
+        if !table_on() {
             return Guard(None);
         }
         Guard(Some(CUR.with(|c| c.replace(g))))
@@ -332,6 +358,82 @@ pub(crate) fn tighten_with(g: &CliqueGraph, coefs: &mut Vec<(usize, f64)>, rhs: 
     STATS[3].fetch_add(nup, Relaxed);
     STATS[4].fetch_add(nzero, Relaxed);
     true
+}
+
+/// 診断 `ENOMOTO_MIP_CLQDIAG` (既定は切。analysis/cutclq_20261209 の 7 節): クリークを使って作った・締めたカット (CUTCLQ で締めた、CMIRCLQ で
+/// クリークの余りに置き換えた行から作った、GUBCOVER の GUB 被覆) とほかのカットについて、仕上げたカットの効き (違反 / ノルム) と
+/// LP の行との平行度の最大 (|cos|) を数える。解き方は変えない (表を引く手間だけ増える)
+pub(crate) fn diag_on() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| env_str!("ENOMOTO_MIP_CLQDIAG").is_some_and(|v| v != "0" && v != "off"))
+}
+
+/// 生のカットの `kind` の印 (診断 [`diag_on`] のときだけ付ける): クリークを使って作ったカット。仕上げの入口 (`finish_cut`) で外す
+pub(crate) const CLQ_MARK: u8 = 0x40;
+
+/// 診断の数え (全スレッド)。[種類][項目]、種類 0 = ほかのカット、1 = クリークを使ったカット。項目: [0] 仕上がったカット、[1] 効きの和 (1e6 倍)、
+/// [2] LP の行との平行度の最大の和 (1e6 倍)、[3] 平行度 ≥ 0.99、[4] 平行度 ≥ 0.9、[5] 非零の和
+pub(crate) static DIAG: [[AtomicU64; 6]; 2] = [const { [const { AtomicU64::new(0) }; 6] }; 2];
+
+/// 種類ごとに数えるカットの上限 (表を引く手間を抑える)
+const DIAG_CAP: u64 = 200_000;
+
+thread_local! {
+    /// 今の仕上げで CUTCLQ が係数を締めたか (`finish_cut` が読む)
+    pub(crate) static LAST_TIGHTENED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// LP の行の列ごとの索引 (行の並びの先頭の番地・行の数・非零の数で見分ける): 列 → (行, 係数)、行のノルム
+    static COLIDX: RefCell<(usize, usize, usize, Vec<Vec<(u32, f64)>>, Vec<f64>)> = const { RefCell::new((0, 0, 0, Vec::new(), Vec::new())) };
+}
+
+/// 仕上げたカット (`coefs`、効き `eff`) を数える。`marked` はクリークを使ったカットか
+pub(crate) fn diag_note(marked: bool, coefs: &[(usize, f64)], eff: f64, lp_rows: &[Vec<(usize, f64)>], n: usize) {
+    use std::sync::atomic::Ordering::Relaxed;
+    let d = &DIAG[marked as usize];
+    if lp_rows.is_empty() || d[0].load(Relaxed) >= DIAG_CAP {
+        return;
+    }
+    let nnz: usize = lp_rows.iter().map(|r| r.len()).sum();
+    let maxpar = COLIDX.with(|c| {
+        let mut c = c.borrow_mut();
+        let key = (lp_rows.as_ptr() as usize, lp_rows.len(), nnz);
+        if (c.0, c.1, c.2) != key {
+            let mut cols: Vec<Vec<(u32, f64)>> = vec![Vec::new(); n];
+            let mut norms = Vec::with_capacity(lp_rows.len());
+            for (i, r) in lp_rows.iter().enumerate() {
+                let mut s = 0.0;
+                for &(j, a) in r {
+                    if j < n {
+                        cols[j].push((i as u32, a));
+                        s += a * a;
+                    }
+                }
+                norms.push(s.sqrt());
+            }
+            *c = (key.0, key.1, key.2, cols, norms);
+        }
+        let mut dot: std::collections::HashMap<u32, f64> = std::collections::HashMap::new();
+        let mut cn = 0.0;
+        for &(j, a) in coefs {
+            cn += a * a;
+            if j < n {
+                for &(i, b) in &c.3[j] {
+                    *dot.entry(i).or_insert(0.0) += a * b;
+                }
+            }
+        }
+        let cn = cn.sqrt();
+        dot.iter().map(|(&i, &v)| if c.4[i as usize] > 0.0 && cn > 0.0 { v.abs() / (c.4[i as usize] * cn) } else { 0.0 }).fold(0.0f64, f64::max)
+    });
+    d[0].fetch_add(1, Relaxed);
+    d[1].fetch_add((eff.max(0.0) * 1e6) as u64, Relaxed);
+    d[2].fetch_add((maxpar * 1e6) as u64, Relaxed);
+    if maxpar >= 0.99 {
+        d[3].fetch_add(1, Relaxed);
+    }
+    if maxpar >= 0.9 {
+        d[4].fetch_add(1, Relaxed);
+    }
+    d[5].fetch_add(coefs.len() as u64, Relaxed);
 }
 
 #[cfg(test)]
