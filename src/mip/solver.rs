@@ -1570,6 +1570,9 @@ pub(super) struct Solver<'a, L: MipLp> {
     /// (木の溜めの通し番号, 選んだ本数, Global だけか)
     pub(super) hc_pool: Option<super::conflict_pool::LitConflictPool>,
     pub(super) hc_at: Option<(u64, usize, bool)>,
+    /// `l`: 節の行を足した写し (作ったときの `hc_at` の通し番号, 写し) と、作った回数 (足す本数を倍にする)
+    pub(super) hc_lm: Option<(u64, std::sync::Arc<MipProblem>)>,
+    pub(super) hc_lm_round: u64,
     /// 前処理の LCG ([`super::prelcg::take_for_solver`]) から受け取った長さ 2 以上の節 (木の溜めに入れないもの) と、Global か
     /// (打ち切り値に頼らずに学んだか)。解探しの候補に混ぜる (順位は溜めにない節の `S` と同じ 1 / 長さ)
     pub(super) hc_extra: Vec<(Vec<super::conflict_pool::Lit>, bool)>,
@@ -5280,9 +5283,18 @@ pub(crate) fn divesel(c: char) -> bool {
 /// 良い解でだけ成り立つ節を含む。解探しも刈りの上限より良い解だけを探すので正しい)。候補を溜めの順位 ([`super::conflict_pool::LitConflictPool::reduce_rank`]
 /// と同じ (使われた回数 + 1) / LBD) で並べ、残す側の半分だけにする。選び直すのは、木の溜めに選んだ本数 (最小 1) だけ節が足されたとき
 /// (クリークのグラフを学んだ節が倍になったら作り直すのと同じ形) と、段が変わったとき。サブ MIP の中では使わない
+/// - `f` (HEURCL2、親の依頼 12-09): 前処理の LCG (`PRELCG` の `A`・PRECHAIN の `L`) の回ごとに学んだ節を FJ・Local-MIP の連鎖へ渡し
+///   ([`super::prechain::lcg_give_clauses`])、連鎖は区切りで 0-1 の節を行にして足した写しで探す ([`super::prechain::clause_rows`])
+/// - `l` (HEURCL2): 木の Local-MIP の役 ([`Solver::role_lmip_slice`]) を、選んだ節の 0-1 の節を行にして足した写しで回す
+/// `2` = `drnsfl` (`1` に `f`・`l` を足したもの)
 pub(crate) fn heurcl(c: char) -> bool {
     static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-    V.get_or_init(|| env_str!("ENOMOTO_MIP_HEURCL").filter(|v| *v != "0" && *v != "off").map(|v| if v == "1" { "drns".to_string() } else { v.to_string() }).unwrap_or_default()).contains(c)
+    V.get_or_init(|| env_str!("ENOMOTO_MIP_HEURCL").filter(|v| *v != "0" && *v != "off").map(|v| match v { "1" => "drns".to_string(), "2" => "drnsfl".to_string(), _ => v.to_string() }).unwrap_or_default()).contains(c)
+}
+
+/// [`heurcl`] のどれかの文字があるか
+pub(crate) fn heurcl_any() -> bool {
+    "drnsfl".chars().any(heurcl)
 }
 
 /// 診断 `ENOMOTO_MIP_HEURSTAT` (動きは変えない、analysis/heurcl_20261209): 外側の求解のヒューリスティクスごとの
@@ -5297,8 +5309,10 @@ pub(crate) static HEURSTAT: std::sync::Mutex<std::collections::BTreeMap<&'static
 
 /// `ENOMOTO_MIP_HEURCL` の数え (全スレッドの和): [0] 選び直した回数, [1] 選んだ節の本数の和, [2] 伝播を呼んだ回数, [3] 節で矛盾した (LP の前に引き返した) 回数,
 /// [4] 節で締めた境界の数, [5] 解く前に捨てたサブ MIP, [6] サブ MIP に行で渡した節の本数, [7] 行で渡したサブ MIP の数,
-/// [8] [`Solver::dive_propagate`] で節で矛盾した回数 (`d`), [9] 丸め (`r`) で, [10] 近傍の固定 (`n`) で
-pub(crate) static HC: [std::sync::atomic::AtomicU64; 11] = [const { std::sync::atomic::AtomicU64::new(0) }; 11];
+/// [8] [`Solver::dive_propagate`] で節で矛盾した回数 (`d`), [9] 丸め (`r`) で, [10] 近傍の固定 (`n`) で,
+/// `f` (FJ・Local-MIP): [11] 前処理の LCG から連鎖へ渡した節, [12] 0-1 でない文字を含むので行にしなかった節 (作るたびに数える),
+/// [13] 節の行を足した問題を作った回数, [14] 足した行の数の和, [15] 木の Local-MIP (`l`) で節の行を足して回した回数
+pub(crate) static HC: [std::sync::atomic::AtomicU64; 16] = [const { std::sync::atomic::AtomicU64::new(0) }; 16];
 
 pub(crate) fn hc_add(k: usize, v: u64) {
     HC[k].fetch_add(v, std::sync::atomic::Ordering::Relaxed);
@@ -8500,6 +8514,8 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         heur_label: "",
         hc_pool: None,
         hc_at: None,
+        hc_lm: None,
+        hc_lm_round: 0,
         hc_extra: Vec::new(),
         heur_stop: None,
         nr_stop_lp: false,
@@ -11695,7 +11711,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         }
                     }
                     // 試作 `ENOMOTO_MIP_HEURCL`: 木の溜めに入れない長さ 2 以上の節を解探しの候補に取っておく
-                    if heurcl('d') || heurcl('r') || heurcl('n') || heurcl('s') {
+                    if heurcl_any() {
                         let g = !super::prelcg::taken_obj_dep();
                         self.hc_extra = cl.iter().filter(|c| c.len() > 1).map(|c| (c.clone(), g)).collect();
                     }
@@ -23625,6 +23641,41 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// 良い解が出れば暫定解にする
     fn role_lmip_slice(&mut self) {
         let p = self.p;
+        // 試作 `ENOMOTO_MIP_HEURCL` の `l` ([`heurcl`]): 選んだ節 ([`Self::hc_use`]) の 0-1 の節を行にして足した写しで、その回だけの Local-MIP を回す
+        // (写しは選び直したときに作り直し、足す本数は作り直すたびに倍。続きからは回さず、暫定解から始める)
+        if self.hc_use('l') {
+            let key = self.hc_at.map_or(0, |a| a.0);
+            if self.hc_lm.as_ref().is_none_or(|(k, _)| *k != key) {
+                let cl: Vec<(Vec<super::conflict_pool::Lit>, f64)> = self.hc_pool.as_ref().map(|q| q.live().map(|c| (c.clone(), f64::INFINITY)).collect()).unwrap_or_default();
+                let k = 1usize.checked_shl(self.hc_lm_round.min(62) as u32).unwrap_or(usize::MAX);
+                self.hc_lm_round += 1;
+                self.hc_lm = super::prechain::clause_rows(p, &cl, f64::INFINITY, k).map(|q| (key, std::sync::Arc::new(q)));
+            }
+            if let Some((_, q)) = self.hc_lm.clone() {
+                let seed = self.rng ^ 0x6A09_E667_F3BC_C909 ^ u64::from(self.pool_tid) ^ self.hc_lm_round;
+                if let Some(mut lm) = super::localmip::LocalMip::new(&q, &self.dom.global_lo, &self.dom.global_up, seed, true) {
+                    if let Some((_, x)) = self.incumbent.clone() {
+                        lm.inject(&x);
+                    }
+                    let slice = tunable!("ENOMOTO_T_MIP_ROLE_LMIP_SLICE", 0.5, f64).max(0.01);
+                    let mut t_end = Instant::now() + Duration::from_secs_f64(slice);
+                    if let Some(d) = self.deadline {
+                        t_end = t_end.min(d);
+                    }
+                    lm.run(t_end, None, &|_| {});
+                    hc_add(15, 1);
+                    if let Some(x) = lm.res.best.clone() {
+                        let z = p.objective(&x);
+                        if p.is_feasible(&x, 1e-6) && self.incumbent.as_ref().is_none_or(|(zi, _)| better_obj(z, *zi, *zi)) {
+                            self.heur_label = "Local-MIP (heuristic role, clauses)";
+                            self.try_incumbent(x);
+                            self.heur_label = "";
+                        }
+                    }
+                    return;
+                }
+            }
+        }
         if self.role_lm.is_none() {
             let seed = self.rng ^ 0x6A09_E667_F3BC_C909 ^ u64::from(self.pool_tid);
             self.role_lm = super::localmip::LocalMip::new(p, &self.dom.global_lo, &self.dom.global_up, seed, true);
