@@ -35555,6 +35555,23 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if !self.params.submip {
             knowscope::note_restart(self.prune_limit() < know_ref);
         }
+        // 知識の倉庫 ([`super::know`]): 子の読み手 (KNOWREAD `b`) の門に、引き継ぐものだけで決まる刈りの上限を渡す
+        if !self.params.submip {
+            super::know::set_restart_ref(know_ref);
+        }
+        // 試し `ENOMOTO_MIP_KNOWREAD` の `T` (fuzz の力を上げる用): 再スタートの前に、全部の列の今の大域の境界を K1 に書く (正しい知識。
+        // 列の意味が変わる前処理の後で写しを誤ると、子の問題が誤って締まる)
+        if super::know::read_has('T') && !self.params.submip && super::know::cols() == p.n {
+            let scope = super::know::tree_scope(super::know::Scope::below(self.prune_limit()));
+            for j in 0..p.n {
+                if self.dom.global_lo[j].is_finite() {
+                    super::know::k1_note(j, false, self.dom.global_lo[j], scope, super::know::Src::Other, false);
+                }
+                if self.dom.global_up[j].is_finite() {
+                    super::know::k1_note(j, true, self.dom.global_up[j], scope, super::know::Src::Other, false);
+                }
+            }
+        }
         // 印を調べるのは、確かめか数えを使い、かつ落としうる (基準より締まった印がありうる) ときだけ
         let know_chk = (knowscope::guard_on() || knowscope::on()) && !self.params.submip && (self.prune_limit() < know_ref || self.pool_u.iter().any(|&u| u < know_ref));
         // 診断 `ENOMOTO_MIP_KNOWSCOPE=v`: 基準より締まった印のカットが溜めにあるとき、上限の元 (暫定解・共有の最良値・`orig_best`・打ち切り値) を出す
@@ -36160,6 +36177,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     super::RESTART_SOL.with(|s| *s.borrow_mut() = start);
                     RESTART_BASIS.with(|s| *s.borrow_mut() = None);
                     RESTART_X.with(|s| *s.borrow_mut() = None);
+                    // 知識の倉庫 ([`super::know`]): 先の子の木が書いた知識は先の子の前処理の後の列の空間にあり、この解き直しの前処理とは
+                    // 対応が付かないので、倉庫を空にして以後使わない (列の数 0 = 書きも読みもしない。安全な側)
+                    if !self.params.submip {
+                        super::know::reset();
+                    }
                     let r2 = solve_child(&q, MipParams { time_limit: left, ..params });
                     // 解き直しが暫定解を失ったときは先の暫定解を残す
                     if r2.x.is_some() || r.x.is_none() {
