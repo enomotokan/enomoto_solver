@@ -1900,7 +1900,12 @@ struct ColGroup {
     /// 段 i の全体の置換の控え (点ごと)
     memo: Vec<Vec<Option<std::rc::Rc<Vec<usize>>>>>,
     work: u64,
+    /// 列に恒等に働く群の元 (Schreier 生成元のうち篩って列の上で恒等になったものの全体の置換。`want_kernel` のときだけ、高々 `KERNEL_MAX` 本)
+    kernel: Vec<Vec<usize>>,
+    want_kernel: bool,
 }
+
+const KERNEL_MAX: usize = 32;
 
 impl ColGroup {
     fn comp_c(f: &[u16], g: &[u16]) -> Vec<u16> {
@@ -1977,12 +1982,14 @@ impl ColGroup {
         (x, self.s, path)
     }
     /// 生成元 (列の置換、全体の置換) から群を作る。手間が `cap` を越えたら `None`
-    fn new(s: usize, gens: Vec<(Vec<u16>, std::rc::Rc<Vec<usize>>)>, cap: u64) -> Option<ColGroup> {
-        let mut g = ColGroup { s, sg: Vec::new(), tr: vec![Vec::new(); s], memo: vec![Vec::new(); s], work: 0 };
+    fn new(s: usize, gens: Vec<(Vec<u16>, std::rc::Rc<Vec<usize>>)>, cap: u64, want_kernel: bool) -> Option<ColGroup> {
+        let mut g = ColGroup { s, sg: Vec::new(), tr: vec![Vec::new(); s], memo: vec![Vec::new(); s], work: 0, kernel: Vec::new(), want_kernel };
         for (c, f) in gens {
             let l = Self::fixlvl(&c);
             if l < s {
                 g.sg.push((c, f, l));
+            } else if want_kernel && g.kernel.len() < KERNEL_MAX && f.iter().enumerate().any(|(j, &x)| x != j) {
+                g.kernel.push((*f).clone());
             }
         }
         if g.sg.is_empty() {
@@ -2009,7 +2016,22 @@ impl ColGroup {
                     let h = Self::comp_c(&Self::inv_c(&tgp), &Self::comp_c(&g.sg[k].0, &tp));
                     g.work += 3 * s as u64;
                     let (res, j, path) = g.sift(h, iu + 1);
-                    if Self::fixlvl(&res) < s {
+                    let nontriv = Self::fixlvl(&res) < s;
+                    if !nontriv && g.want_kernel && g.kernel.len() < KERNEL_MAX {
+                        // 列の上で恒等に篩えた Schreier 生成元の全体の置換は、列に恒等に働く群の元 (行の外の列だけを動かしうる)
+                        let lp = g.label(iu, p);
+                        let lgp = g.label(iu, gp);
+                        let mut f = Self::comp_f(&Self::inv_f(&lgp), &Self::comp_f(&g.sg[k].1, &lp));
+                        for &(m, q) in &path {
+                            let lq = g.label(m, q);
+                            f = Self::comp_f(&Self::inv_f(&lq), &f);
+                        }
+                        g.work += (3 + path.len() as u64) * f.len() as u64;
+                        if f.iter().enumerate().any(|(j, &x)| x != j) && !g.kernel.contains(&f) {
+                            g.kernel.push(f);
+                        }
+                    }
+                    if nontriv {
                         // 余りの全体の置換: inv(T_path...) ∘ inv(T_i[g p]) ∘ g ∘ T_i[p]
                         let lp = g.label(iu, p);
                         let lgp = g.label(iu, gp);
@@ -2061,6 +2083,34 @@ impl ColGroup {
         }
         f
     }
+}
+
+/// `f` に、`kernel` の生む群の元 k を後ろから掛けた f∘k で、`outside` の列を全て動かさないものを探す (行の外の列への働きだけで幅優先、高々 4096 通り)。
+fn fix_outside(f: Vec<usize>, kernel: &[Vec<usize>], outside: &[usize], work: &mut u64) -> Option<Vec<usize>> {
+    if kernel.is_empty() {
+        return None;
+    }
+    let key = |g: &[usize]| -> Vec<usize> { outside.iter().map(|&j| g[j]).collect() };
+    let mut seen: std::collections::HashSet<Vec<usize>> = std::collections::HashSet::new();
+    let mut queue = std::collections::VecDeque::new();
+    seen.insert(key(&f));
+    queue.push_back(f);
+    while let Some(g) = queue.pop_front() {
+        if outside.iter().all(|&j| g[j] == j) {
+            return Some(g);
+        }
+        if seen.len() > 4096 {
+            return None;
+        }
+        for k in kernel {
+            let h: Vec<usize> = k.iter().map(|&x| g[x]).collect(); // g ∘ k
+            *work += h.len() as u64;
+            if seen.insert(key(&h)) {
+                queue.push_back(h);
+            }
+        }
+    }
+    None
 }
 
 /// 試作 `ENOMOTO_MIP_ORBGRP` ([`orbgrp`]): 生成元の取り方に頼らず、群の成分の構造から完全オービトープを作る。
@@ -2242,7 +2292,7 @@ pub fn find_orbitopes_grp(p: &MipProblem, sym: &Symmetry, used: &[bool], work_ca
                 (o0.iter().map(|&j| pos0[&g[j]] as u16).collect(), std::rc::Rc::new(g.clone()))
             })
             .collect();
-        let Some(mut cg) = ColGroup::new(s, cgens, work_cap.saturating_sub(work)) else {
+        let Some(mut cg) = ColGroup::new(s, cgens, work_cap.saturating_sub(work), !outside.is_empty()) else {
             if dbg {
                 eprintln!("SYM ORBGRP reject: {} gens, s {s}: Schreier-Sims over the work cap", gens.len());
             }
@@ -2270,8 +2320,10 @@ pub fn find_orbitopes_grp(p: &MipProblem, sym: &Symmetry, used: &[bool], work_ca
                 }
                 continue 'comp;
             }
-            // 行の外の整数列は動かさない (動かすと、それへの分枝で道の領域が列の入れ替えで閉じない)
-            if outside.iter().any(|&j| f[j] != j) {
+            // 行の外の整数列は動かさない (動かすと、それへの分枝で道の領域が列の入れ替えで閉じない)。動かすなら、列に恒等に働く元
+            // (`cg.kernel` の生む群) を後ろから掛けて、行の外の動きを消せるか幅優先で探す (行の上の働きは変わらない)
+            let f = if outside.iter().any(|&j| f[j] != j) { fix_outside(f, &cg.kernel, &outside, &mut work).unwrap_or_default() } else { f };
+            if f.is_empty() || outside.iter().any(|&j| f[j] != j) {
                 if dbg {
                     eprintln!("SYM ORBGRP reject: {} gens, {}x{s}: the column swap also moves {} integer columns outside the matrix", gens.len(), mat.len(), outside.iter().filter(|&&j| f[j] != j).count());
                 }
