@@ -561,7 +561,7 @@ pub struct Engine {
     ext_rows: std::sync::Arc<Vec<(Vec<(usize, f64)>, f64, bool)>>,
 }
 
-/// 試作 `ENOMOTO_MIP_LCGCONT` (analysis/lcgdup_20261208): 学んだ節の課す文字が連続列で、緩めた否定が定義域を締めないとき、
+/// `ENOMOTO_MIP_LCGCONT` (analysis/lcgdup_20261208、既定は形 4): 学んだ節の課す文字が連続列で、緩めた否定が定義域を締めないとき、
 /// 決定を全部打ち消す節で代える (同じ衝突の学び直しの輪を断つ)
 pub fn lcgcont() -> bool {
     lcgcont_mode() != 0
@@ -571,11 +571,13 @@ pub fn lcgcont() -> bool {
 /// 3 = 溜めに足さず、1 つのときだけ課す (理由の表にだけ置く)。どれも大域でない節 (探索役の中だけで使う節) にも使う。
 /// 4 = 解析で整数列の UIP まで遡る ([`super::domain::Domain::int_uip`])。それでも課す文字が連続列で定義域を締めないとき (連続列の決定がある・
 /// 遡れない理由があるとき) は形 1 と同じに決定を打ち消す節を使う。5 = 4 に加えて、学んだ節の浅い段の文字を再帰の自己包摂で縮める
-/// ([`super::domain::Domain::rec_min`])
+/// ([`super::domain::Domain::rec_min`])。
+/// 2026-12-09 に既定を 4 にした (analysis/lcgdup_20261208 の 11 節、親の依頼・利用者の承認)。`0`・`off` で前の既定 (何もしない) に戻る
 pub fn lcgcont_mode() -> u8 {
     static V: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
     *V.get_or_init(|| match env_str!("ENOMOTO_MIP_LCGCONT") {
-        None | Some("") | Some("0") | Some("off") => 0,
+        None | Some("") => 4,
+        Some("0") | Some("off") => 0,
         Some(v) => v.parse().unwrap_or(1),
     })
 }
