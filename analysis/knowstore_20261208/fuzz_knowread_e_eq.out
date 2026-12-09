@@ -17,3 +17,18 @@ bad 0 of 500 time 10.0
 rc=0
 bad 0 of 300 with nodes 35 with restarts 0 restarts 0 dom at restarts (domcol, on sym, dualfix, on sym, orbitope rows partial, full, tie on sym, orbitope rows partial by ties, DOMSYM dropped domcol, dualfix) [0, 0, 0, 0, 0, 0, 0, 0, 0, 0] problems with dom on sym 0 with partial orbitope rows 0 with partial orbitope rows by ties 0 time 1286.2
 == eqlit_t4 (eq): ENOMOTO_MIP_THREADS=4 python3 analysis/eqlit_20261209/fuzz_eqlit.py 300 0
+rc=0
+bad 0 of 300 status {'optimal': 246, 'infeasible': 54} problems with EQLIT runs 209 with equivalences 189 EQLIT {"runs": 911, "equiv": 3007, "fixed": 13, "contradictions": 0, "clauses_rewritten": 38555, "removed_taut": 4391, "removed_dup": 104, "removed_subsumed": 17632, "eq_rows": 7517, "rows_rewritten": 2273, "returned_equiv": 0, "returned_fixed": 0, "kept_inside": 1236, "no_input": 340, "lines": 300} time 384.6
+== highs_t4 (eq): ENOMOTO_MIP_THREADS=4 ENOMOTO_MIP_REL_GAP=1e-9 python3 scripts/mip_fuzz_vs_highs.py 300 0
+rc=0
+bad 0 of 300 time 7.1
+== objint_t4 (eq): ENOMOTO_MIP_THREADS=4 python3 analysis/objint_20261112/fuzz_objint.py 1000 0
+rc=0
+bad 0 of 1000 status {'optimal': 967, 'infeasible': 33} with nodes>0 23 new step 131 new step and nodes>0 0 c range with width 13 c and nodes>0 0 time 65.8
+== clique_t4 (eq): ENOMOTO_MIP_THREADS=4 ENOMOTO_MIP_REL_GAP=1e-9 python3 scripts/mip_fuzz_clique.py 500 0
+rc=0
+bad 0 of 500 time 22.7
+== rcbig_t4 (eq): ENOMOTO_MIP_THREADS=4 ENOMOTO_MIP_REL_GAP=1e-9 python3 analysis/prelcg_20261206/fuzz_rcbig.py 500 0
+rc=0
+bad 0 of 500 time 9.9
+== symrestart_t4 (eq): ENOMOTO_MIP_TREE_RESTART=force ENOMOTO_T_MIP_RESTART_FIRST_FAC=0 ENOMOTO_T_MIP_RESTART_FAC=0 ENOMOTO_T_MIP_TREE_RESTART_FIRST=20 ENOMOTO_T_MIP_TREE_RESTART_EVERY=10 ENOMOTO_T_MIP_TREE_RESTART_FIX_FRAC=0 ENOMOTO_MIP_THREADS=4 python3 analysis/knowstore_20261208/fuzz_symrestart.py 300 0
