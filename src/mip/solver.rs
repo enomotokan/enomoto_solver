@@ -32387,6 +32387,16 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             if let Some(k) = bad {
                 self.cutpool_prop_stats[1] += 1;
+                // 診断 (試作 `ENOMOTO_MIP_LINPRE` の誤答の切り分け): 刈ったカット
+                if super::linpre::on() && env_str!("ENOMOTO_MIP_LINPRE_DBG").is_some() {
+                    let (c, r, _) = &self.cut_pool[k];
+                    let from = super::linpre::take_cuts(self.p).is_some_and(|v| v.iter().any(|(cc, rr)| cc == c && rr == r));
+                    let inc = self.incumbent.as_ref().map(|(z, x)| (*z, c.iter().map(|&(j, a)| a * x[j]).sum::<f64>()));
+                    if let (Some(f), Some((_, x))) = (env_str!("ENOMOTO_MIP_LINPRE_DUMP"), self.incumbent.as_ref()) {
+                        let _ = std::fs::write(f, x.iter().map(|v| format!("{v:?}\n")).collect::<String>());
+                    }
+                    eprintln!("LINPRE dbg: pool cut {k} pruned the node (from LINPRE {from}), len {}, rhs {r:.6e}, incumbent (objective, activity) {inc:?}: {:?}", c.len(), &c[..c.len().min(12)]);
+                }
                 if self.dom.infeasible {
                     if self.dom.conflict.is_some() && env_str!("ENOMOTO_MIP_NO_EXTRA_CONFLICTS").is_none() {
                         self.add_conflict();
