@@ -67,6 +67,25 @@ pub struct Pseudocost {
     /// S_f は今の点数 (端数 f を掛けた伸びの積を平均の積 × 0.25 で割ったもの)、S_u は単位あたりの伸びの積だけ (f を使わない) を平均の積で割ったもの。
     /// 0.25 は今の正規化 (`ps_avg`) にある値で、新しい定数ではない。端数を 0.5 に寄せる形 (`=1`) は使わない
     pub degen_lin: bool,
+    /// 試作 `ENOMOTO_MIP_LCGACT` ([`lcgact`]): LCG の探索役の列ごとの活動度 (VSIDS、[`super::lcg::Engine::activity`]) の写しと、
+    /// 整数列の活動度の平均 (問題ごとの正規化)。[`Self::hybrid`] で SCIP の hybrid branching の衝突の項と同じ形 `w s(a_j, 平均)` を足す。
+    /// 写しは 1 スレッドでは LCG を回した後、複数スレッドでは LCG のスレッドが区切りごとに置いたものを木のスレッドが読む ([`super::solver`])
+    pub lcg_act: Option<std::sync::Arc<Vec<f64>>>,
+    pub lcg_act_avg: f64,
+}
+
+/// 試作 `ENOMOTO_MIP_LCGACT` (既定は切。親の依頼、analysis/lcgtree_20261209): 分枝の点数 ([`Pseudocost::hybrid`]) に LCG の活動度の項を混ぜる。
+/// 値の文字:
+/// - `s` (`1` も同じ): 重みは SCIP の hybrid branching の衝突の重み (`branching/relpscost/conflictweight` = 0.01)。
+/// - `i`: 重みを推論の項と同じ (`ENOMOTO_T_MIP_HY_INF_W`、既定 1e-4。同点を崩す程度)。
+/// どちらも活動度を整数列の平均で割って `s(v, 平均) = 1 − 1/(1 + v/平均)` で 0〜1 に正規化する (ほかの項と同じ形)。新しい決め打ちの値は置かない
+pub fn lcgact() -> Option<char> {
+    static V: std::sync::OnceLock<Option<char>> = std::sync::OnceLock::new();
+    *V.get_or_init(|| match std::env::var("ENOMOTO_MIP_LCGACT") {
+        Ok(v) if v.contains('i') => Some('i'),
+        Ok(v) if !v.is_empty() && v != "0" && v != "off" => Some('s'),
+        _ => None,
+    })
 }
 
 impl Pseudocost {
@@ -103,6 +122,8 @@ impl Pseudocost {
             degen_fac: 1.0,
             degen_w: 0.0,
             degen_lin: false,
+            lcg_act: None,
+            lcg_act_avg: 0.0,
         }
     }
 
@@ -476,6 +497,16 @@ impl Pseudocost {
         let a = self.degen_w;
         let (w_inf, w_cut) = (w_inf + a * (1.0 - w_inf), w_cut + a * (1.0 - w_cut));
         let conf_term = if a > 0.0 && self.conflict_total > 0.0 { (wc + a * (1.0 - wc)) * s(conf, conf_avg * conf_avg) } else { conf_term };
+        // 試作 `ENOMOTO_MIP_LCGACT` ([`lcgact`]): LCG の活動度の項 (SCIP の衝突の項と同じ形、平均で正規化)
+        let lcg_term = match (lcgact(), &self.lcg_act) {
+            (Some(m), Some(a)) if self.lcg_act_avg > 0.0 => {
+                let w = if m == 'i' { w_inf } else { 0.01 };
+                // `s` の床 0.1 は使わない (活動度の大きさは問題・増分で変わるので、平均だけで割る)
+                w * (1.0 - 1.0 / (1.0 + a.get(j).copied().unwrap_or(0.0).max(0.0) / self.lcg_act_avg))
+            }
+            _ => 0.0,
+        };
+        let conf_term = conf_term + lcg_term;
         let fl = if g1.contains('s') { 1e-6 } else { ps_floor };
         if let Some((cd, cu)) = unit {
             // `=l`: S_f = ps / ps_avg (今の比)、S_u = c_down c_up / (平均の積)。平均の積は ps_avg / 0.25 (同じ下限で)

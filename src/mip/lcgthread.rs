@@ -191,6 +191,9 @@ pub(crate) struct Shared {
     q: LeafQ,
     /// `q`: 補助が解くための問題 (LCG のスレッドと同じもの)
     prob: std::sync::OnceLock<Arc<MipProblem>>,
+    /// 試作 `ENOMOTO_MIP_LCGACT` ([`super::pseudocost::lcgact`]): LCG の探索役の活動度の写し (区切りごとに置く) と、その版
+    act: std::sync::Mutex<Option<Arc<Vec<f64>>>>,
+    act_ver: AtomicU64,
 }
 
 /// `q`: 葉の LP の仕事 (番号, 葉の列の境界, 出したときの打ち切り値, 出した時刻)
@@ -268,6 +271,15 @@ impl Shared {
     }
     fn limit(&self) -> f64 {
         f64::from_bits(self.limit.load(Ordering::Relaxed))
+    }
+    /// 試作 `ENOMOTO_MIP_LCGACT`: 木の側。版 `ver` より新しい活動度の写しがあれば返して `ver` を進める
+    pub(crate) fn act_since(&self, ver: &mut u64) -> Option<Arc<Vec<f64>>> {
+        let v = self.act_ver.load(Ordering::Acquire);
+        if v == *ver {
+            return None;
+        }
+        *ver = v;
+        self.act.lock().unwrap().clone()
     }
     /// 木の側 (0 番のスレッド): 打ち切り値の式を置く (格子・刻みが変わりうるので区切りごとに置き直す)
     pub(super) fn set_rule(&self, r: Rule) {
@@ -918,6 +930,11 @@ pub(crate) fn spawn(
                 let dtt = sh.tree_ticks() - tt0;
                 if dtt > 0.0 {
                     budget = dtt;
+                }
+                // 試作 `ENOMOTO_MIP_LCGACT`: 区切りごとに活動度の写しを置く (木のスレッドが分枝の前に読む)
+                if super::pseudocost::lcgact().is_some() {
+                    *sh.act.lock().unwrap() = Some(Arc::new(eng.activity().to_vec()));
+                    sh.act_ver.fetch_add(1, Ordering::Release);
                 }
                 let secs = t.elapsed().as_secs_f64();
                 wait = t.elapsed().max(std::time::Duration::from_micros(500));
