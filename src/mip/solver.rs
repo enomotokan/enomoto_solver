@@ -35559,6 +35559,19 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if !self.params.submip {
             super::know::set_restart_ref(know_ref);
         }
+        // 試し `ENOMOTO_MIP_KNOWREAD` の `T` (fuzz の力を上げる用): 再スタートの前に、全部の列の今の大域の境界を K1 に書く (正しい知識。
+        // 列の意味が変わる前処理の後で写しを誤ると、子の問題が誤って締まる)
+        if super::know::read_has('T') && !self.params.submip && super::know::cols() == p.n {
+            let scope = super::know::tree_scope(super::know::Scope::below(self.prune_limit()));
+            for j in 0..p.n {
+                if self.dom.global_lo[j].is_finite() {
+                    super::know::k1_note(j, false, self.dom.global_lo[j], scope, super::know::Src::Other, false);
+                }
+                if self.dom.global_up[j].is_finite() {
+                    super::know::k1_note(j, true, self.dom.global_up[j], scope, super::know::Src::Other, false);
+                }
+            }
+        }
         // 印を調べるのは、確かめか数えを使い、かつ落としうる (基準より締まった印がありうる) ときだけ
         let know_chk = (knowscope::guard_on() || knowscope::on()) && !self.params.submip && (self.prune_limit() < know_ref || self.pool_u.iter().any(|&u| u < know_ref));
         // 診断 `ENOMOTO_MIP_KNOWSCOPE=v`: 基準より締まった印のカットが溜めにあるとき、上限の元 (暫定解・共有の最良値・`orig_best`・打ち切り値) を出す
