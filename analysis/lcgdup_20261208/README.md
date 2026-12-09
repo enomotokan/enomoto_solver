@@ -499,3 +499,13 @@ lcggain の文字 `g` (同じ物差しの成果) では、LCG の節の成果が
   - 戻り道は `ENOMOTO_MIP_LCGCONT=4` (今の既定、形 4) と `=0` (前の形)。
   - 既定にするときは、check_default の確かめと、既定を変えた版での cargo test・本当の fuzz をし直す。
   - 区間が 1 をまたぐので、安全側をとるなら既定のまま (形 4) とし、選択肢として残す道もある。決めるのは親・利用者。
+
+## 14. 直した形 5 を既定にする (2026-12-09、親の依頼・利用者の承認、コミット c403a10ce)
+
+- 13.4 節の案 A。`ENOMOTO_MIP_LCGCONT` の既定を 5 にした (k は付けない)。`=4` で形 4、`=0`・`off` で前の形に戻る。
+- 確かめ (既定を 5 にした版 c403a10ce、作業木 /home/user/wt_g1):
+  - cargo test: 489 通過・失敗 0。
+  - check_default (`check_default_def5.out`): 既定のまま 2 回と `ENOMOTO_MIP_LCGCONT=4` の 1 回、3 回とも 6 問が基準と全部一致。
+    6 問では形 5 でも道筋が変わらない。`ref_default.json` は書き直していない。
+  - 本当の fuzz (`fuzz_def5.sh`、既定のまま、1T・4T → `fuzz_def5.out`): 15 本とも 1T・4T で誤答 0、終わりの値はすべて 0。
+    fuzz_slack・fuzz_slack2 は mismatches 0。THREADS-SEEN は 1T・4T の通り。

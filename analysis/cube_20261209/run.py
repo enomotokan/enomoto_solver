@@ -100,7 +100,7 @@ def run(cfg, seed, mps, tl):
         lines = ef.readlines()
         tr = [[float(t), float(z)] for _, t, z in (l.split() for l in lines if l.startswith("MIP-INC ") and len(l.split()) == 3)]
         lcg = pick(lines)
-        cube = [l.strip()[:400] for l in lines if l.startswith("MIP: CUBEDIAG")]
+        cube = [l.strip()[:400] for l in lines if l.startswith("MIP: CUBE")]
     try: res = json.loads([l for l in out.splitlines() if l.startswith("{")][-1])
     except Exception: res = {"status": "killed" if killed else "crash", "returncode": pr.returncode}  # noqa: BLE001
     obj = res.get("objective")
