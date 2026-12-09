@@ -74,18 +74,29 @@ pub struct Pseudocost {
     pub lcg_act_avg: f64,
 }
 
-/// 試作 `ENOMOTO_MIP_LCGACT` (既定は切。親の依頼、analysis/lcgtree_20261209): 分枝の点数 ([`Pseudocost::hybrid`]) に LCG の活動度の項を混ぜる。
-/// 値の文字:
-/// - `s` (`1` も同じ): 重みは SCIP の hybrid branching の衝突の重み (`branching/relpscost/conflictweight` = 0.01)。
-/// - `i`: 重みを推論の項と同じ (`ENOMOTO_T_MIP_HY_INF_W`、既定 1e-4。同点を崩す程度)。
-/// どちらも活動度を整数列の平均で割って `s(v, 平均) = 1 − 1/(1 + v/平均)` で 0〜1 に正規化する (ほかの項と同じ形)。新しい決め打ちの値は置かない
-pub fn lcgact() -> Option<char> {
-    static V: std::sync::OnceLock<Option<char>> = std::sync::OnceLock::new();
-    *V.get_or_init(|| match std::env::var("ENOMOTO_MIP_LCGACT") {
-        Ok(v) if v.contains('i') => Some('i'),
-        Ok(v) if !v.is_empty() && v != "0" && v != "off" => Some('s'),
+/// 試作 `ENOMOTO_MIP_LCGACT` (既定は切。親の依頼、analysis/lcgtree_20261209): 分枝の点数 ([`Pseudocost::hybrid`]) に LCG の活動度を使う。
+/// 値の文字 (組み合わせてよい):
+/// - `c`: 今の衝突の点数 (木の衝突、`conflict`) に LCG の活動度を足す。向きごとの点数を x_d = 木の衝突 / 木の平均 + a_j / ā (どちらも自分の平均で割る)
+///   とし、衝突の項を w_c s(x_0 x_1, m²) にする (m は x_d の平均 = 木の衝突があれば 2、なければ 1)。重み w_c は今の衝突の項のまま
+///   (既定の `CONFLICT_WEIGHT_RAMP` の 0.1 σ)。
+/// - `r`: `CONFLICT_WEIGHT_RAMP` の r̄ (窓ごとの「作った衝突 / ノード」) の数えに、窓の間に木に入った LCG の節の数を足す ([`super::solver`])。
+/// - `s`: 比べの形。衝突の項とは別に w s(a_j, ā) を足す。w は SCIP の hybrid branching の衝突の重み (`branching/relpscost/conflictweight` = 0.01)。
+/// - `i`: `s` と同じ形で、重みを推論の項と同じ (`ENOMOTO_T_MIP_HY_INF_W`、既定 1e-4。同点を崩す程度)。
+/// - `1` は `c` と同じ。
+/// s(v, 平均) = 1 − 1/(1 + v/平均)。新しい決め打ちの値は置かない
+pub fn lcgact() -> Option<&'static str> {
+    static V: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    V.get_or_init(|| match std::env::var("ENOMOTO_MIP_LCGACT") {
+        Ok(v) if v == "1" => Some("c".to_string()),
+        Ok(v) if !v.is_empty() && v != "0" && v != "off" => Some(v),
         _ => None,
     })
+    .as_deref()
+}
+
+/// [`lcgact`] の文字 `c` があるか
+pub fn lcgact_has(c: char) -> bool {
+    lcgact().is_some_and(|v| v.contains(c))
 }
 
 impl Pseudocost {
@@ -477,6 +488,19 @@ impl Pseudocost {
             wc = wc.max(wflat);
         }
         let conf_term = if self.conflict_total > 0.0 { wc * s(conf, conf_avg * conf_avg) } else { 0.0 };
+        // 試作 `ENOMOTO_MIP_LCGACT` の `c` ([`lcgact`]): 衝突の点数に LCG の活動度を足す (自分の平均で割ってから足し、同じ重み w_c で)
+        let (conf, conf_avg, conf_term) = match (&self.lcg_act, lcgact_has('c')) {
+            (Some(a), true) if self.lcg_act_avg > 0.0 => {
+                let al = a.get(j).copied().unwrap_or(0.0).max(0.0) / self.lcg_act_avg;
+                let t = self.conflict_total > 0.0;
+                let (x0, x1) = if t { (self.conflict[0][j] / conf_avg + al, self.conflict[1][j] / conf_avg + al) } else { (al, al) };
+                let m = if t { 2.0 } else { 1.0 };
+                let v = x0.max(eps) * x1.max(eps);
+                // `s` の床 0.1 は使わない (どちらも平均で割った後の比なので、平均の 2 乗 m² で割る)
+                (v, m, wc * (1.0 - 1.0 / (1.0 + v / (m * m))))
+            }
+            _ => (conf, conf_avg, conf_term),
+        };
         // `ENOMOTO_MIP_GAP1` (試作、既定では使わない。analysis/gap1_tree_20261109.md): 文字で部品を選ぶ。
         // `s`: 擬似費用の項の正規化の下限を 0.1 から 1e-6 にする (HiGHS の `getScore` は `max(1e-6, cost_total^2)`)。目的値の刻みが
         // 1e-4 程度の問題 (neos-957323) では、0.1 の下限で擬似費用の項が 1e-9 程度に潰れ、推論の項 (1e-4) だけで列を選んでいた。
@@ -498,9 +522,9 @@ impl Pseudocost {
         let (w_inf, w_cut) = (w_inf + a * (1.0 - w_inf), w_cut + a * (1.0 - w_cut));
         let conf_term = if a > 0.0 && self.conflict_total > 0.0 { (wc + a * (1.0 - wc)) * s(conf, conf_avg * conf_avg) } else { conf_term };
         // 試作 `ENOMOTO_MIP_LCGACT` ([`lcgact`]): LCG の活動度の項 (SCIP の衝突の項と同じ形、平均で正規化)
-        let lcg_term = match (lcgact(), &self.lcg_act) {
+        let lcg_term = match (lcgact().filter(|m| m.contains('s') || m.contains('i')), &self.lcg_act) {
             (Some(m), Some(a)) if self.lcg_act_avg > 0.0 => {
-                let w = if m == 'i' { w_inf } else { 0.01 };
+                let w = if m.contains('i') { w_inf } else { 0.01 };
                 // `s` の床 0.1 は使わない (活動度の大きさは問題・増分で変わるので、平均だけで割る)
                 w * (1.0 - 1.0 / (1.0 + a.get(j).copied().unwrap_or(0.0).max(0.0) / self.lcg_act_avg))
             }

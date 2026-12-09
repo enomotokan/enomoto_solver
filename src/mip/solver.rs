@@ -1199,6 +1199,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     pub(super) cw_dyn_state: (bool, u64, u64, u64),
     /// 試作 `ENOMOTO_MIP_CONFLICT_WEIGHT_RAMP`: 窓ごとの「作った衝突 / ノード」の移動平均 (負なら未測定)
     pub(super) cw_ramp_ema: f64,
+    /// 試作 `ENOMOTO_MIP_LCGACT` の `r`: RAMP の窓の始めの、木に入った LCG の節の数
+    pub(super) cw_lcg0: u64,
     /// RAMP の今の σ (床の下は 0)。`ENOMOTO_MIP_LIT_EXPLAIN=sig` の解析ごとの予算に使う
     pub(super) cw_ramp_sig: f64,
     /// `ENOMOTO_MIP_PLSB` の `g`: 木全体 (このスレッドの求解) の強分岐の利得の統計
@@ -8265,6 +8267,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         lcgp_last: [0; 40],
         cw_dyn_state: (false, 0, 0, 0),
         cw_ramp_ema: -1.0,
+        cw_lcg0: 0,
         cw_ramp_sig: 0.0,
         plsb_tree: super::plsb::GainStats::new(),
         plsb_stats: [0; 8],
@@ -19922,7 +19925,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
             if let Some(w) = cw_ramp().filter(|_| !self.params.submip) {
                 let win = tunable!("ENOMOTO_T_MIP_CW_DYN_WINDOW", 200u64, u64).max(1);
                 if self.nodes >= self.cw_dyn_state.1 + win {
-                    let made = self.multi_stats[1].saturating_sub(self.cw_dyn_state.2);
+                    let mut made = self.multi_stats[1].saturating_sub(self.cw_dyn_state.2);
+                    // 試作 `ENOMOTO_MIP_LCGACT` の `r` ([`super::pseudocost::lcgact`]): 窓の間に木に入った LCG の節も衝突に数える
+                    let lcg_in = self.lit_conflicts.lcg_stats[2];
+                    if super::pseudocost::lcgact_has('r') {
+                        made += lcg_in.saturating_sub(self.cw_lcg0);
+                    }
+                    self.cw_lcg0 = lcg_in;
                     let r = made as f64 / (self.nodes - self.cw_dyn_state.1) as f64;
                     self.cw_ramp_ema = if self.cw_ramp_ema < 0.0 { r } else { 0.5 * self.cw_ramp_ema + 0.5 * r };
                     let (mid, sl) = (tunable!("ENOMOTO_T_MIP_CW_RAMP_MID", 0.69, f64), tunable!("ENOMOTO_T_MIP_CW_RAMP_S", 0.1, f64).max(1e-9));
