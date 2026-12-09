@@ -513,10 +513,14 @@ pub(crate) fn drive<S: Stage>(st: &mut S, cands: &mut [Cand], est: &mut Est, lim
         }
     }
     // 候補 1 つを今の判定で決める。決まれば真 (固定・全部消えた・矛盾)
+    let dbg = env_str!("ENOMOTO_MIP_REGPROBE_DEBUG").is_some();
     let decide = |st: &mut S, c: &mut Cand, v: &Verdict, est: &mut Est, out: &mut DriveOut, by_lp: bool| -> bool {
         let alive: Vec<usize> = (0..c.regions.len()).filter(|&i| !v.dead[i]).collect();
         if alive.len() > 1 {
             return false;
+        }
+        if dbg {
+            eprintln!("REGPROBE_DEBUG decide lim {lim} by_lp {by_lp} alive {alive:?} bound {:?} lpb {:?} empty {:?} lits {:?}", v.bound, c.regions.iter().map(|r| r.lpb).collect::<Vec<_>>(), c.regions.iter().map(|r| r.empty).collect::<Vec<_>>(), c.regions.iter().map(|r| r.lits.clone()).collect::<Vec<_>>());
         }
         c.alive = false;
         out.x[5] += v.by_empty as u64;
