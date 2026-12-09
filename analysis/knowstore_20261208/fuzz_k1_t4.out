@@ -28,3 +28,7 @@ rc=0
 done 1000 (seeds 5000..5999): mismatches 0, HiGHS statuses {'Infeasible': 655, 'Unbounded': 4, 'Primal infeasible or unbounded': 101, 'Optimal': 240}
 == fuzz_bigbound (t4): scripts/mip_fuzz_bigbound.py 1000 0
 THREADS-SEEN {4: 4}
+rc=0
+bad 0 of 2000 (problems with a 9.2e17 bound 1748 ) time 29.7
+== fuzz_rcbig (t4): analysis/prelcg_20261206/fuzz_rcbig.py 1000 0 big
+THREADS-SEEN {4: 2}
