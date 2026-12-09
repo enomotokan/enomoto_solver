@@ -1,1 +1,4 @@
 == eqlit_t1 (eq): ENOMOTO_MIP_THREADS=1 python3 analysis/eqlit_20261209/fuzz_eqlit.py 300 0
+rc=0
+bad 0 of 300 status {'optimal': 246, 'infeasible': 54} problems with EQLIT runs 177 with equivalences 170 EQLIT {"runs": 707, "equiv": 2433, "fixed": 14, "contradictions": 0, "clauses_rewritten": 39228, "removed_taut": 3649, "removed_dup": 209, "removed_subsumed": 17981, "eq_rows": 6470, "rows_rewritten": 1891, "returned_equiv": 0, "returned_fixed": 0, "kept_inside": 978, "no_input": 248, "lines": 300} time 604.8
+== highs_t1 (eq): ENOMOTO_MIP_THREADS=1 ENOMOTO_MIP_REL_GAP=1e-9 python3 scripts/mip_fuzz_vs_highs.py 300 0
