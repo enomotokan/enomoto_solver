@@ -2,69 +2,15 @@
 THREADS-SEEN {4: 2}
 rc=0
 Presolve: the problem is infeasible (0.00s)
-Result: optimal, objective -7.12, best bound -7.12, gap 0.00%, nodes 0 (0.00s)
-bad 0 of 400 time 4.1 (strict 9: 値の一致だけの以前の判定)
-LINLEARN sum: tried 0 learned 44 conflicts 2 tightened 15
+Result: optimal, objective -7.12, best bound -7.12, gap 0.00%, nodes 0 (0.01s)
+bad 0 of 400 time 4.4 (strict 9: 値の一致だけの以前の判定)
+LINLEARN sum: tried 0 learned 47 conflicts 4 tightened 19
 == fuzz_highs: env ENOMOTO_MIP_REL_GAP=1e-9 python3 scripts/mip_fuzz_vs_highs.py 300
 THREADS-SEEN {4: 2}
 rc=0
 Solving with the slope-intercept dual two-phase method
-Result: optimal, objective -78.37836523, best bound -78.37836523, gap 0.00%, nodes 0 (0.02s)
-bad 0 of 300 time 6.6
-LINLEARN sum: tried 110 learned 859 conflicts 2899 tightened 96432
+Result: optimal, objective -78.37836523, best bound -78.37836523, gap 0.00%, nodes 0 (0.01s)
+bad 0 of 300 time 8.6
+LINLEARN sum: tried 75 learned 1046 conflicts 3414 tightened 118351
 == fuzz_objint: python3 analysis/objint_20261112/fuzz_objint.py 1000 0
 THREADS-SEEN {4: 2}
-rc=0
-0 (obj 0) learned 1 fallback 0 start 0 conflicts 3 tightened 0 used_rows 1 removed 0 dup 0 live 1 checks 3 idle 0 (skip 0)
-bad 0 of 1000 status {'optimal': 967, 'infeasible': 33} with nodes>0 43 new step 140 new step and nodes>0 0 c range with width 15 c and nodes>0 1 time 64.0
-LINLEARN sum: tried 0 learned 0 conflicts 0 tightened 0
-== fuzz_slack: python3 analysis/wrongans_20261112/seed14/fuzz_slack.py 1000 0
-THREADS-SEEN {4: 2}
-rc=0
- noassert 0 len 0 root 3 kept 0 nostep 2 drop 3 out_len 7 clause_len 6 shorter 1 added 3 declined 0 clause_like 0 card 0 card_k 0 general 0 div 2 sat 2 cdiv 0 replaced 0 card_decl 0 card_chk 0 card_did 0 card_prod 0 skip 0 us_lin 10 us_linprop 0 us_clprop 1 us_clanal 15
-done 1000 (seeds 0..999): mismatches 0, HiGHS statuses {'Infeasible': 614, 'Optimal': 268, 'Primal infeasible or unbounded': 115, 'Unbounded': 3}
-LINLEARN sum: tried 0 learned 13 conflicts 3 tightened 9
-== fuzz_tiny2: env ENOMOTO_MIP_REL_GAP=1e-9 python3 benchmarks/equiv2_bug_20261022/fuzz_tiny.py 400 1000
-THREADS-SEEN {4: 2}
-rc=0
-Solving with the slope-intercept dual two-phase method
-Result: optimal, objective -18.64000127, best bound -18.64000127, gap 0.00%, nodes 0 (0.00s)
-bad 0 of 400 time 4.5 (strict 12: 値の一致だけの以前の判定)
-LINLEARN sum: tried 0 learned 87 conflicts 7 tightened 13
-== fuzz_objint2: python3 analysis/objint_20261112/fuzz_objint.py 1000 5000
-THREADS-SEEN {4: 2}
-rc=0
-bad 0 of 1000 status {'optimal': 971, 'infeasible': 29} with nodes>0 33 new step 142 new step and nodes>0 0 c range with width 12 c and nodes>0 0 time 58.7
-LINLEARN sum: tried 0 learned 0 conflicts 0 tightened 0
-== fuzz_slack2: python3 analysis/wrongans_20261112/seed14/fuzz_slack.py 1000 5000
-THREADS-SEEN {4: 2}
-rc=0
-done 1000 (seeds 5000..5999): mismatches 0, HiGHS statuses {'Infeasible': 655, 'Unbounded': 4, 'Primal infeasible or unbounded': 101, 'Optimal': 240}
-LINLEARN sum: tried 0 learned 14 conflicts 9 tightened 9
-== fuzz_sym: env ENOMOTO_MIP_REL_GAP=1e-9 python3 scripts/mip_fuzz_symmetric.py 300 0
-THREADS-SEEN {4: 2}
-rc=0
-Presolve: the problem is infeasible (0.00s)
-Result: infeasible, objective -, best bound inf, gap -, nodes 0 (0.00s)
-bad 0 of 300 time 11.3
-LINLEARN sum: tried 0 learned 2903 conflicts 1136 tightened inf
-== fuzz_sym2: env ENOMOTO_MIP_REL_GAP=1e-9 python3 scripts/mip_fuzz_symmetric.py 100 0 2
-THREADS-SEEN {4: 2}
-rc=0
-Solving with the slope-intercept dual two-phase method
-Result: optimal, objective -123.4, best bound -123.4, gap 0.00%, nodes 197 (0.24s)
-bad 0 of 100 time 5.0
-LINLEARN sum: tried 0 learned 9208 conflicts 3998 tightened 30960
-== fuzz_check: python3 analysis/linlearn_20261207/fuzz_check.py 1000 0
-THREADS-SEEN {4: 2}
-rc=0
-Solving with the slope-intercept dual two-phase method
-Result: optimal, objective -537.6970721, best bound -537.6970721, gap 0.00%, nodes 0 (0.01s)
-bad 0 of 1000 time 27.6
-LINLEARN sum: tried 13835 learned 4337 conflicts 96102 tightened 1506765
-LINLEARN_CHECK: checked 2833 bad 0
-cut off by learned rows: 0
-LINLEARN2 sum: calls 399940 out 19170 added 17059 declined 1648 div 78780 sat 46589 cdiv 0 clause_like 2736 card 238 general 9712
-LINPRE sums (all fuzz logs):
-LINPRE pre sum: rows_checked 820 dominating 6 replaced 1 stashed 197 sol_checked 313 sol_bad 0
-LINPRE root sum: offered 5 chosen 4
