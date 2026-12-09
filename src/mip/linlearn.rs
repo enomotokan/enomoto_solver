@@ -702,7 +702,7 @@ impl LinPool {
     }
 
     /// 段 2: 衝突を線形の制約のまま解析する ([`analyze_in`])。学べたら (係数, 右辺, LBD)。`obj` は目的の行と打ち切り
-    /// (使った時間は [`LinClock`] で数える。`ENOMOTO_MIP_DET1T` の `w` (既定) なら手間で、なければ壁時計のマイクロ秒で)
+    /// (使った時間は [`LinClock`] で数える。`ENOMOTO_MIP_DET1T` の `w` (試作) なら手間で、なければ壁時計のマイクロ秒で)
     /// (診断でデバッグ解が打ち切りより良いときだけ確かめる)
     pub(crate) fn analyze(
         &mut self,
@@ -908,7 +908,7 @@ fn div_on() -> bool {
 }
 
 /// 段 5 (値に `g` を含む): 成果が節に及ばない間は線形の解析を間引く ([`LinPool::gate`])
-/// LINLEARN の門 ([`LinPool::gate`]) と溜めの判定 ([`LinPool::offer`]) に使う時間 (`us[0..3]`) の時計。`ENOMOTO_MIP_DET1T` の `w` (既定) なら
+/// LINLEARN の門 ([`LinPool::gate`]) と溜めの判定 ([`LinPool::offer`]) に使う時間 (`us[0..3]`) の時計。`ENOMOTO_MIP_DET1T` の `w` (試作、既定から外した) なら
 /// 手間の時計 ([`crate::ticks::work_clock`]、1e3 手間 = 1 単位で、マイクロ秒と同じ桁) で数え、1 スレッドで同じ種なら判定が時刻によらず決まる
 /// (壁時計のマイクロ秒で数えると、graph20-20-1rand が 1 スレッド・同じ種で回ごとに分かれた。analysis/det1t_20261208 の 5・6 版目の節)。
 /// `w` がなければ前の形 (壁時計のマイクロ秒)
