@@ -17,3 +17,6 @@ bad 0 of 500 time 10.0
 rc=0
 bad 0 of 300 with nodes 35 with restarts 0 restarts 0 dom at restarts (domcol, on sym, dualfix, on sym, orbitope rows partial, full, tie on sym, orbitope rows partial by ties, DOMSYM dropped domcol, dualfix) [0, 0, 0, 0, 0, 0, 0, 0, 0, 0] problems with dom on sym 0 with partial orbitope rows 0 with partial orbitope rows by ties 0 time 1286.2
 == eqlit_t4 (eq): ENOMOTO_MIP_THREADS=4 python3 analysis/eqlit_20261209/fuzz_eqlit.py 300 0
+rc=0
+bad 0 of 300 status {'optimal': 246, 'infeasible': 54} problems with EQLIT runs 209 with equivalences 189 EQLIT {"runs": 911, "equiv": 3007, "fixed": 13, "contradictions": 0, "clauses_rewritten": 38555, "removed_taut": 4391, "removed_dup": 104, "removed_subsumed": 17632, "eq_rows": 7517, "rows_rewritten": 2273, "returned_equiv": 0, "returned_fixed": 0, "kept_inside": 1236, "no_input": 340, "lines": 300} time 384.6
+== highs_t4 (eq): ENOMOTO_MIP_THREADS=4 ENOMOTO_MIP_REL_GAP=1e-9 python3 scripts/mip_fuzz_vs_highs.py 300 0
