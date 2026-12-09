@@ -20,6 +20,7 @@ pub(crate) mod prelcg;
 pub(crate) mod scceq;
 pub(crate) mod eqlit;
 pub(crate) mod symkeep;
+pub(crate) mod know;
 pub(crate) mod rcrow;
 pub(crate) mod regprobe;
 /// 試作 `ENOMOTO_MIP_REGPROBE` の `l`: 条件つきの下界の溜め
@@ -1134,6 +1135,11 @@ pub fn solve_mip(
         crate::memguard::end();
         // 診断 `ENOMOTO_MIP_KNOWSCOPE` ([`knowscope`]): 溜め場所ごとの印の数え
         knowscope::report();
+        if params.verbose && outer_first(&params) && !compsplit::in_child() {
+            if let Some(line) = know::summary() {
+                eprintln!("MIP: KNOW {line}");
+            }
+        }
         regprobe::report();
     }
     crate::simplex::mip_lp::set_cold_race_threads(prev_race);
@@ -3461,6 +3467,10 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
     if scceq::on() && outer_first(&params) {
         scceq::reset();
     }
+    // 知識の倉庫 ([`know`]、analysis/knowstore_20261208): 最上段の求解の始めに空にし、木の問題が決まったら列の数を置く
+    if outer_first(&params) && !compsplit::in_child() {
+        know::reset();
+    }
     let _scceq_sum = scceq::Summary(params.verbose && outer_first(&params));
     // 試作 `ENOMOTO_MIP_EQLIT` ([`eqlit`]): 最上段の求解の始めに通算を消し、終わりに 1 行出す (印が立っていればログの設定によらず出す)
     if eqlit::on() && outer_first(&params) {
@@ -4339,6 +4349,10 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
             } else {
                 prob
             };
+            // 知識の倉庫 ([`know`]): 最初の木の問題の列の数を置く (再スタートの子は `know::map_cols` で付け替えた数と合う)
+            if comp_r.is_none() && outer_first(&params) && !compsplit::in_child() {
+                know::begin(prob.n);
+            }
             // 試作 `ENOMOTO_MIP_LINPRE` の `b` ([`linpre::stash_cuts`]): 前処理の LCG が打ち切り値に頼らずに学んだ線形の行を、根のカットの候補に預ける
             if linpre::on() && !params.submip && params.restarts == 0 {
                 if linpre::has('b') {
@@ -6400,6 +6414,9 @@ fn add_symmetry_rows(prob: MipProblem, params: &MipParams, postsolve: &mut Vec<c
     let Some(sym) = sym else {
         if !refl.is_empty() {
             symdyn::set_refl(refl);
+            if !params.submip {
+                know::set_sym_active();
+            }
         }
         if verbose {
             eprintln!("MIP: symmetry: none ({:.2}s, work {sym_work}, search {}, verify {}, {sym_diag})", t0.elapsed().as_secs_f64(), symmetry::search_work() - sw0, symmetry::verify_work() - vw0);
@@ -6408,6 +6425,9 @@ fn add_symmetry_rows(prob: MipProblem, params: &MipParams, postsolve: &mut Vec<c
     };
     if !in_sub {
         SYM_ALL_GENS.with(|t| *t.borrow_mut() = Some(std::rc::Rc::new(sym.generators.clone())));
+    }
+    if !params.submip {
+        know::set_sym_active();
     }
     // 完全オービトープは探索中の固定 (orbitopal fixing) で扱い、残りの生成元だけ lex-leader の行にする
     symmetry::prof_mark("twins_amo", t0.elapsed().as_secs_f64());

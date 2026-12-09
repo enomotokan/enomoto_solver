@@ -322,3 +322,87 @@ pub(crate) fn ex_line() -> Option<String> {
         Some(parts.join("; "))
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 0-1 の点 `x` が問題の行と境界を満たすか
+    fn feasible(p: &MipProblem, x: &[f64]) -> bool {
+        (0..p.n).all(|j| x[j] >= p.col_lo[j] && x[j] <= p.col_up[j])
+            && (0..p.m).all(|i| {
+                let a: f64 = p.rows[i].iter().map(|&(j, c)| c * x[j]).sum();
+                a >= p.row_lo[i] - 1e-9 && a <= p.row_up[i] + 1e-9
+            })
+    }
+
+    /// `x` の確かめ: 2 つの同じ形の塊 (列 0..k と k..2k を入れ替える対称性) の乱数の 0-1 問題で、全部の点を並べて、どの点でも 0 (か 1) の
+    /// 列を片側の塊だけで固定した「段」の後に軌道で広げ、広げた境界が段の前の問題のどの実行可能点も切らないことを確かめる
+    #[test]
+    fn expansion_keeps_every_feasible_point_of_the_problem_before_the_step() {
+        let mut seed = 12345u64;
+        let mut rnd = |m: u64| {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (seed >> 33) % m
+        };
+        let mut checked = 0;
+        for _ in 0..300 {
+            let k = 2 + rnd(3) as usize;
+            let n = 2 * k;
+            // 塊ごとに同じ行 (係数 −2..2、右辺 0..2) と、塊をまたぐ対称な行 (列 j と j + k の和)
+            let mut rows: Vec<Vec<(usize, f64)>> = Vec::new();
+            let (mut lo, mut up) = (Vec::new(), Vec::new());
+            for _ in 0..(1 + rnd(3)) {
+                let r: Vec<(usize, f64)> = (0..k).map(|j| (j, rnd(5) as f64 - 2.0)).filter(|&(_, a)| a != 0.0).collect();
+                if r.is_empty() {
+                    continue;
+                }
+                let b = rnd(3) as f64;
+                for off in [0, k] {
+                    rows.push(r.iter().map(|&(j, a)| (j + off, a)).collect());
+                    lo.push(f64::NEG_INFINITY);
+                    up.push(b);
+                }
+            }
+            if rnd(2) == 0 {
+                let j = rnd(k as u64) as usize;
+                rows.push(vec![(j, 1.0), (j + k, 1.0)]);
+                lo.push(f64::NEG_INFINITY);
+                up.push(1.0);
+            }
+            let p = MipProblem::from_rows(vec![0.0; n], vec![1.0; n], vec![1.0; n], 0.0, 1.0, vec![true; n], rows, lo, up);
+            let g: Vec<usize> = (0..n).map(|j| if j < k { j + k } else { j - k }).collect();
+            if super::super::symmetry::verify_generators(&p, std::slice::from_ref(&g)).is_empty() {
+                continue;
+            }
+            let pts: Vec<Vec<f64>> = (0..(1u32 << n)).map(|m| (0..n).map(|j| f64::from((m >> j) & 1)).collect::<Vec<f64>>()).filter(|x| feasible(&p, x)).collect();
+            if pts.is_empty() {
+                continue;
+            }
+            // 段: 片側の塊 (列 0..k) だけで、どの実行可能点でも同じ値の列を固定する (推論で出る固定)
+            let mut q = p.clone();
+            let mut any = false;
+            for j in 0..k {
+                for v in [0.0, 1.0] {
+                    if pts.iter().all(|x| x[j] == v) {
+                        q.col_lo[j] = v;
+                        q.col_up[j] = v;
+                        any = true;
+                    }
+                }
+            }
+            if !any {
+                continue;
+            }
+            let b = Before { name: "test", gens: vec![g.clone()], lo: p.col_lo.clone(), up: p.col_up.clone() };
+            after_step(b, &mut q);
+            for x in &pts {
+                assert!((0..n).all(|j| x[j] >= q.col_lo[j] && x[j] <= q.col_up[j]), "an expanded bound cuts a feasible point {x:?}");
+            }
+            // 広げた後は対称 (像の列も同じ境界)
+            assert!((0..n).all(|j| q.col_lo[g[j]] == q.col_lo[j] && q.col_up[g[j]] == q.col_up[j]));
+            checked += 1;
+        }
+        assert!(checked > 20, "too few problems checked ({checked})");
+    }
+}

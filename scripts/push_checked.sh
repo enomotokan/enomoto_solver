@@ -1,7 +1,7 @@
 #!/bin/bash
 # push の前に必ず cargo test を通す (親 HEAD5 の指示、2026-12-09。merge の後の cargo test より前の push が 3 回あったため)。
 # リポジトリの根から: bash scripts/push_checked.sh <ブランチ> [diff --check で見るパス ...]
-# 手順: fetch → merge → (最後に cargo test が通ったコミットから src/・Cargo.* が変わっていれば) cargo test → diff --check → push。
+# 手順: fetch → (今の HEAD に) merge → (最後に cargo test が通ったコミットから src/・Cargo.* が変わっていれば) cargo test → diff --check → HEAD を遠隔の <ブランチ> に push。
 # cargo test が通らなければ (終了コードが 0 でないか、"test result: ok" がないか、FAILED があれば) push せずに止める。
 # 通ったコミットは .git/push_checked_tested に書く (コミットしない)。計測を回している間は呼ばないこと (ビルドが走る)。
 set -u
@@ -28,8 +28,12 @@ fi
 if [ $# -gt 0 ]; then
   git diff --check FETCH_HEAD HEAD -- "$@" || { echo "push_checked: diff --check で空白の誤り"; exit 1; }
 fi
+# 手元の HEAD を遠隔の $B に push する (切り離した HEAD で作業している台でも、手元のブランチではなく今の HEAD を送る)。
+# 上流の設定 (-u) はブランチの上にいるときだけ
+up=""
+git symbolic-ref -q HEAD > /dev/null && up="-u"
 for i in 1 2 3 4; do
-  git push -q -u origin "$B" && { git log --oneline -1; exit 0; }
+  git push -q $up origin "HEAD:$B" && { git log --oneline -1; exit 0; }
   sleep $((2 ** i))
 done
 echo "push_checked: push に失敗"

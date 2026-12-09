@@ -425,6 +425,16 @@ impl Default for LinPool {
 
 impl Drop for LinPool {
     fn drop(&mut self) {
+        if lc_diag() {
+            LC_SUM.with(|m| {
+                let m = m.borrow();
+                eprintln!(
+                    "LINCLOCK: {:?} {}",
+                    std::thread::current().id(),
+                    m.iter().enumerate().map(|(s, (ns, c))| format!("{s}:{ns}:{}:{}", c[0], c[1])).collect::<Vec<_>>().join(" ")
+                );
+            });
+        }
         if self.ext_st[0] > 0 {
             let e = &self.ext_st;
             let live = self.rows.iter().filter(|w| w.ext.is_some()).count();
@@ -916,9 +926,11 @@ fn div_on() -> bool {
 /// (前の形は手間の時計 [`crate::ticks::work_clock`] で、節の解析の数 `anal`・`expl` の重みが当てはめで 0 になっており、節の側がほぼ 0 に
 /// 数えられて門の比がほぼ 0 になり、線形の解析がほとんど止まっていた: misc07 の 4T で 1514 回 → 1 回。README 26 節)。
 /// `w` がなければ前の形 (壁時計のマイクロ秒)
-pub(crate) enum LinClock {
-    Count(&'static [usize], u64),
-    Wall(std::time::Instant),
+pub(crate) struct LinClock {
+    kinds: &'static [usize],
+    c0: [u64; 2],
+    t0: std::time::Instant,
+    work: bool,
 }
 
 /// [`LinClock`] の数の種類 ([`crate::ticks::LX_NAMES`] の番号)
@@ -933,20 +945,85 @@ pub(crate) mod clock_kind {
     pub const CL_ANAL: &[usize] = &[0, 1];
 }
 
+/// [`LinClock`] の数の 1 単位あたりの重さ (マイクロ秒、[`crate::ticks::LX_NAMES`] の番号ごと)。`ENOMOTO_T_LINCLOCK_W_<名前>` で変えられる。
+/// 区間ごと (線形の解析・線形の伝播・節の伝播・節の解析) の壁時計のマイクロ秒に、その区間の数を非負の最小二乗で当てはめた値
+/// (analysis/det1t_20261208 の 7 版目、`fitlc.py`)。重さが区間で違う (節の解析の 1 単位は線形の伝播の 1 単位よりずっと重い) ので、
+/// 生の数のまま比べると門の比が壁時計のときから 3〜5 倍ずれた
+fn lc_weights() -> &'static [f64; crate::ticks::LX_N] {
+    static W: std::sync::OnceLock<[f64; crate::ticks::LX_N]> = std::sync::OnceLock::new();
+    W.get_or_init(|| {
+        // `fitlc.py` (`lc_t1.jsonl` + `lc_t4.jsonl`: P58 の 1T・4T・種 1・30 秒、DET1T=onilk の壁時計の回、区間ごとに 44〜59 問) で当てはめ、
+        // 区間ごとに「予測 / 壁時計」の中央値を 1 にそろえた値。番号は [`crate::ticks::LX_NAMES`] (0 anal、1 expl、3 rewatch、4 scan、7 tight、12 lin)。
+        // ほかの番号は使わない。当てはめた後の「線形/節」の比は、壁時計に対して幾何平均 0.84 (生の数では 2.14)
+        let mut w = [1.0; crate::ticks::LX_N];
+        for (k, x) in [(0, 0.006833), (1, 0.03895), (3, 0.0), (4, 0.01903), (7, 0.006282), (12, 0.01228)] {
+            w[k] = x;
+        }
+        for (k, n) in crate::ticks::LX_NAMES.iter().enumerate() {
+            if let Ok(v) = std::env::var(format!("ENOMOTO_T_LINCLOCK_W_{}", n.to_uppercase())) {
+                if let Ok(x) = v.parse::<f64>() {
+                    w[k] = x;
+                }
+            }
+        }
+        w
+    })
+}
+
+/// 診断 `ENOMOTO_MIP_LINCLOCK_DIAG` (振る舞いは変えない): 区間ごとに、壁時計のナノ秒と種類ごとの数を溜める (当てはめ用)。
+/// [`LinPool`] を捨てるときに、このスレッドの通算を `LINCLOCK:` の行で出す
+fn lc_diag() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| env_str!("ENOMOTO_MIP_LINCLOCK_DIAG").is_some_and(|v| v != "0"))
+}
+
+thread_local! {
+    static LC_SUM: std::cell::RefCell<[(u128, [u64; 2]); 4]> = const { std::cell::RefCell::new([(0, [0; 2]); 4]) };
+}
+
+fn lc_sec(kinds: &'static [usize]) -> usize {
+    use clock_kind::*;
+    if std::ptr::eq(kinds, LIN_ANAL) {
+        0
+    } else if std::ptr::eq(kinds, LIN_PROP) {
+        1
+    } else if std::ptr::eq(kinds, CL_PROP) {
+        2
+    } else {
+        3
+    }
+}
+
 impl LinClock {
     pub(crate) fn start(kinds: &'static [usize]) -> Self {
-        if super::solver::det1t('w') {
-            LinClock::Count(kinds, crate::ticks::lcg_raw_always(kinds))
-        } else {
-            LinClock::Wall(std::time::Instant::now())
+        let mut c0 = [0u64; 2];
+        for (i, &k) in kinds.iter().take(2).enumerate() {
+            c0[i] = crate::ticks::lcg_raw_always(&[k]);
         }
+        LinClock { kinds, c0, t0: std::time::Instant::now(), work: super::solver::det1t('w') }
     }
 
-    /// 始めからの手間 (触った項・文字の数か、壁時計のマイクロ秒)
+    /// 始めからの手間 (`w` なら、触った項・文字の数に 1 単位あたりの重さ [`lc_weights`] を掛けたマイクロ秒相当。なければ壁時計のマイクロ秒)
     pub(crate) fn us(&self) -> u64 {
-        match self {
-            LinClock::Count(k, c0) => crate::ticks::lcg_raw_always(k).wrapping_sub(*c0),
-            LinClock::Wall(t) => t.elapsed().as_micros() as u64,
+        let mut d = [0u64; 2];
+        for (i, &k) in self.kinds.iter().take(2).enumerate() {
+            d[i] = crate::ticks::lcg_raw_always(&[k]).wrapping_sub(self.c0[i]);
+        }
+        if lc_diag() {
+            let ns = self.t0.elapsed().as_nanos();
+            let s = lc_sec(self.kinds);
+            LC_SUM.with(|m| {
+                let mut m = m.borrow_mut();
+                m[s].0 += ns;
+                m[s].1[0] += d[0];
+                m[s].1[1] += d[1];
+            });
+        }
+        if self.work {
+            let w = lc_weights();
+            self.kinds.iter().take(2).enumerate().map(|(i, &k)| w[k] * d[i] as f64).sum::<f64>() as u64
+        } else {
+            self.t0.elapsed().as_micros() as u64
         }
     }
 }
