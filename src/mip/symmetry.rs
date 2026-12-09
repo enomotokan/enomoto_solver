@@ -2142,7 +2142,8 @@ pub fn find_orbitopes_grp(p: &MipProblem, sym: &Symmetry, used: &[bool], work_ca
         let s = rows[0].len();
         // 全体の置換の控えは段ごとに高々 s 本 (列 n 本ずつ) なので、s * s * n で記憶を抑える
         let mem_ok = (s as u64) * (s as u64) * (n as u64) <= tunable!("ENOMOTO_T_MIP_ORBGRP_MEM", 10_000_000u64, u64);
-        if s < 2 || s > max_s || !mem_ok || rows.iter().chain(irows.iter()).any(|r| r.len() != s) {
+        // 2 列 (群 S_2 = 生成元 1 本の対合) は [`find_orbitopes`] と同じく `ENOMOTO_MIP_NO_ORBITOPE_TWO_COL=0` のときだけ (0.1.7 から既定で止めている形)
+        if s < 2 || (s == 2 && !orbitope_two_col()) || s > max_s || !mem_ok || rows.iter().chain(irows.iter()).any(|r| r.len() != s) {
             if dbg {
                 eprintln!("SYM ORBGRP reject: {} gens, row sizes {:?}", gens.len(), rows.iter().chain(irows.iter()).map(|r| r.len()).collect::<std::collections::BTreeSet<_>>());
             }
