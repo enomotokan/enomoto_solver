@@ -600,14 +600,20 @@ impl LitConflictPool {
     /// 試作 `ENOMOTO_MIP_HEURCL`: 解探しに渡す衝突 (文字, LBD)。`global_only` なら印が Global (`u` が無限) の節だけ。
     /// 候補を [`Self::reduce_rank`] と同じ順位 ((使われた回数 + 1) / LBD、同じ順位は新しい方を上) で並べ、reduce_rank が残す側の半分
     /// (切り上げ) だけを返す (新しい閾値は置かない)
-    pub fn heur_select(&self, global_only: bool) -> Vec<(Vec<Lit>, u32)> {
-        let mut live: Vec<usize> = (0..self.slots.len())
+    /// `extra` (呼び手の節と順位、溜めの外の節。前処理の LCG の節) も同じ並べに混ぜる
+    pub fn heur_select(&self, global_only: bool, extra: &[(Vec<Lit>, f64)]) -> Vec<(Vec<Lit>, u32)> {
+        let live: Vec<usize> = (0..self.slots.len())
             .filter(|&s| self.slots[s].is_some() && (!global_only || self.slot_u.get(s).is_some_and(|&u| u == f64::INFINITY)))
             .collect();
         let rank = |s: usize| -> f64 { (f64::from(self.uses.get(s).copied().unwrap_or(0)) + 1.0) / f64::from(self.lbd.get(s).copied().unwrap_or(1).max(1)) };
-        live.sort_by(|&a, &b| rank(b).total_cmp(&rank(a)).then(self.ages[a].cmp(&self.ages[b])).then(a.cmp(&b)));
-        live.truncate(live.len().div_ceil(2));
-        live.into_iter().filter_map(|s| self.slots[s].as_ref().map(|c| (c.clone(), self.lbd[s]))).collect()
+        // (順位, 年齢, 溜めの枠 または usize::MAX − 混ぜた節の番号)
+        let mut cand: Vec<(f64, u32, usize)> = live.iter().map(|&s| (rank(s), self.ages[s], s)).collect();
+        cand.extend(extra.iter().enumerate().filter(|(_, (c, _))| !self.contains(c)).map(|(i, (_, r))| (*r, 0, usize::MAX - i)));
+        cand.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)).then(a.2.cmp(&b.2)));
+        cand.truncate(cand.len().div_ceil(2));
+        cand.into_iter()
+            .filter_map(|(_, _, s)| if s < self.slots.len() { self.slots[s].as_ref().map(|c| (c.clone(), self.lbd[s])) } else { extra.get(usize::MAX - s).map(|(c, _)| (c.clone(), c.len() as u32)) })
+            .collect()
     }
 
     /// 最後に [`Self::add`] した衝突の文字 (並べ替えた後の順)
