@@ -12975,4 +12975,3 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
   - fuzzthreads の 16 本 × 1T・4T (fuzz_bigbound を含む) で誤答 0、安全網が働いた回 0。
   - check_default 一致 (答えは変わらない)。
   - cargo test 485 通過。
-
