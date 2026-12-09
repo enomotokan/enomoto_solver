@@ -16,6 +16,8 @@ for a in rest:
     if k == "tag": tag = v
     else: ov[k] = v
 env = {k: v for k, v in os.environ.items() if not k.startswith("ENOMOTO_")}
+if tag and not ov and (D / "tags.json").exists():
+    ov = dict(json.loads((D / "tags.json").read_text()).get(tag, {}))
 env.update(ov); env["ENOMOTO_MIP_THREADS"] = th; env["ENOMOTO_T_MIP_SEED"] = seed
 mps = WT / ".miplib_cache" / f"{p}.mps"
 t0 = time.time()
