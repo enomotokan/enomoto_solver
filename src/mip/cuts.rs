@@ -377,6 +377,16 @@ fn max_frac() -> f64 {
     }
 }
 
+/// `ENOMOTO_MIP_CMIRABS` (既定は入、`=0` で切。analysis/prelcgn_20261209 の 8 節、beavma の誤答): f0 の幅に加えて、
+/// 丸めで捨てる右辺の端 `δ (1 − f0)` (元の行の単位) が許容誤差 ([`super::domain::FEASTOL`]) 以上であることを求める。
+/// 元の行を許容誤差の内で破る点 (前処理の丸めでずれた行の最適解など) も、右辺が `δ (1 − f0)` 未満のずれなら切らない。
+/// [`max_frac`] の `u` の上限は `1 − f0` (δ 倍した行の単位) で見ていたので、変数上下限の置き換えで係数と右辺が桁落ちして δ が
+/// 小さくなる (beavma: δ ≈ 8e-8) と、1.5e-13 のずれが f0 の差 2e-6 になって最適解を切った (`x330 <= 0`)
+fn f0_ok(f0: f64, delta: f64) -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    (MIN_FRAC..=max_frac()).contains(&f0) && (!*ON.get_or_init(|| env_def!("ENOMOTO_MIP_CMIRABS", "1").is_some()) || (1.0 - f0) * delta.abs() >= super::domain::FEASTOL)
+}
+
 /// `ENOMOTO_MIP_CMIRGEN` の診断 (`ENOMOTO_MIP_LOG` で全体の最後に出す): 今の上限 (0.995) を超える f0 で作った CMIR の数と f0 の分布、
 /// その `finish_cut` での行方。[0] 作った数、[1] f0 ∈ (0.995, 0.999]、[2] (0.999, 0.9999]、[3] (0.9999, 1)、[4] finish_cut に来た数、
 /// [5] 通った数、[6] 係数の幅 (1e6) で外れた数、[7] ほかの理由で外れた数、[8]〜[10] 通ったカットの係数の幅 (≤ 1e2、≤ 1e4、≤ 1e6)。カットの `kind` の上位ビット ([`HIGH_F0`]) で印をつける
@@ -974,7 +984,7 @@ impl MirEval {
     fn efficacy(&self, beta: f64, delta: f64) -> Option<f64> {
         let b = beta / delta;
         let f0 = b - b.floor();
-        if !(MIN_FRAC..=max_frac()).contains(&f0) || b.abs() > MAX_SCALE {
+        if !f0_ok(f0, delta) || b.abs() > MAX_SCALE {
             return None;
         }
         let rb = b.floor();
@@ -1000,7 +1010,7 @@ impl MirEval {
     fn efficacy_pre(&self, pre: &[(f64, f64)], beta: f64, delta: f64) -> Option<f64> {
         let b = beta / delta;
         let f0 = b - b.floor();
-        if !(MIN_FRAC..=max_frac()).contains(&f0) || b.abs() > MAX_SCALE {
+        if !f0_ok(f0, delta) || b.abs() > MAX_SCALE {
             return None;
         }
         let rb = b.floor();
@@ -1431,7 +1441,7 @@ fn cmir_build(vars: &CutVars, terms: Vec<Term>, beta: f64, delta: f64, eff: f64)
 fn mir_coefs(terms: &[Term], beta: f64, delta: f64) -> Option<(Vec<f64>, f64)> {
     let b = beta / delta;
     let f0 = b - b.floor();
-    if !(MIN_FRAC..=max_frac()).contains(&f0) || b.abs() > MAX_SCALE {
+    if !f0_ok(f0, delta) || b.abs() > MAX_SCALE {
         return None;
     }
     let mut c = Vec::with_capacity(terms.len());
@@ -1453,7 +1463,7 @@ fn mir_efficacy(terms: &[Term], beta: f64, delta: f64) -> Option<f64> {
     // mir_coefs と同じ計算を、係数の配列を作らずに行う (呼び出しが多いので。結果は同じ)
     let b = beta / delta;
     let f0 = b - b.floor();
-    if !(MIN_FRAC..=max_frac()).contains(&f0) || b.abs() > MAX_SCALE {
+    if !f0_ok(f0, delta) || b.abs() > MAX_SCALE {
         return None;
     }
     let rb = b.floor();
