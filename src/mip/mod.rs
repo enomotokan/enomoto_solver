@@ -2869,14 +2869,15 @@ fn know_read_into(mut prob: MipProblem, limit: f64, verbose: bool) -> MipProblem
             tight += 1;
         }
     }
-    if (0..n).any(|j| nlo[j] > nup[j] + 1e-9) {
+    // 試し `X` (写しを飛ばす) では、この備えも外す (写しの誤りを答えの誤りとして表に出すため)
+    if !know::read_has('X') && (0..n).any(|j| nlo[j] > nup[j] + 1e-9) {
         if verbose {
             eprintln!("MIP: KNOWREAD b: the store bounds cross on the restart problem; not applied");
         }
         return prob;
     }
     for j in 0..n {
-        prob.col_lo[j] = nlo[j].min(nup[j]);
+        prob.col_lo[j] = if know::read_has('X') { nlo[j] } else { nlo[j].min(nup[j]) };
         prob.col_up[j] = nup[j];
     }
     let bin = |j: usize| prob.is_int[j] && prob.col_lo[j] == 0.0 && prob.col_up[j] == 1.0;
@@ -4219,6 +4220,14 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
                     let ok = p.col_lo[j] < p.col_up[j] && prob.col_lo[j] < prob.col_up[j] && !moved[j] && d > 0.0 && (!prob.is_int[j] || d == 1.0);
                     ok.then_some(d)
                 });
+                if params.verbose {
+                    let par = postsolve.iter().filter(|st| matches!(st, crate::presolve::PostsolveStep::ParallelCol(_))).count();
+                    let free = |j: &usize| p.col_lo[*j] < p.col_up[*j];
+                    let nmoved = (0..p.n).filter(|j| free(j) && moved[*j]).count();
+                    let nfix = (0..p.n).filter(|j| free(j) && !moved[*j] && !(prob.col_lo[*j] < prob.col_up[*j])).count();
+                    let nscaled = (0..p.n).filter(|j| free(j) && scaling.d.get(*j).is_some_and(|&d| d != 1.0)).count();
+                    eprintln!("MIP: KNOW rebase (restart {}): columns in postsolve steps {nmoved} (parallel merges {par}), newly fixed {nfix}, scaled {nscaled}", params.restarts);
+                }
             }
             Some(Presolved::Reduced { prob, .. }) => know::clear(prob.n),
             _ => {}
