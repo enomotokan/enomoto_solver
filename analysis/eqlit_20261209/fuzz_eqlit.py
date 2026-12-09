@@ -17,7 +17,7 @@ inf = float('inf')
 
 def gen(seed):
     g = random.Random(seed)
-    nb = g.randint(12, 45)
+    nb = g.randint(40, 160)
     lo, up, c, it = [], [], [], []
     for _ in range(nb):
         lo.append(0.0); up.append(1.0); c.append(float(g.randint(-10, 10))); it.append(True)
@@ -36,7 +36,7 @@ def gen(seed):
         rows.append(r); rlo.append(1.0 - k); rup.append(inf)
 
     # 同値の輪
-    for _ in range(g.randint(1, 6)):
+    for _ in range(g.randint(2, max(3, nb // 6))):
         x, y = g.sample(range(nb), 2)
         neg = g.random() < 0.4
         if g.random() < 0.5:
@@ -57,7 +57,7 @@ def gen(seed):
                 clause([(y, neg), (w, False), (x, True)])
                 clause([(y, neg), (w, True), (x, True)])
     # 3 文字の節
-    for _ in range(g.randint(0, nb)):
+    for _ in range(g.randint(nb, 4 * nb)):
         vs = g.sample(range(nb), 3)
         clause([(j, g.random() < 0.5) for j in vs])
     # ナップサック
@@ -90,7 +90,7 @@ def highs(lp):
     h.run(); return h.modelStatusToString(h.getModelStatus()), h.getInfo().objective_function_value
 
 
-KEYS = ("runs", "equiv", "fixed", "contradictions", "clauses_rewritten", "removed_taut", "removed_dup", "removed_subsumed", "eq_rows", "rows_rewritten", "returned_equiv", "returned_fixed", "kept_inside")
+KEYS = ("runs", "equiv", "fixed", "contradictions", "clauses_rewritten", "removed_taut", "removed_dup", "removed_subsumed", "eq_rows", "rows_rewritten", "returned_equiv", "returned_fixed", "kept_inside", "no_input", "lines")
 TOT = dict((k, 0) for k in KEYS)
 WITH = {"runs": 0, "equiv": 0}
 
@@ -118,6 +118,7 @@ def ours(lp):
     got = {"runs": 0, "equiv": 0}
     for m in re.findall(r'MIP: EQLIT (\{[^}]*\})', txt):
         d = json.loads(m)
+        d["lines"] = 1
         for k in KEYS:
             TOT[k] += d.get(k, 0)
         got["runs"] += d.get("runs", 0); got["equiv"] += d.get("equiv", 0)
