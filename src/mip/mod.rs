@@ -4202,7 +4202,8 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
     // 前処理は列の番号を保ち、尺度 d を掛ける (x = d x')。前処理の前から固定の列・前処理で固定された列・後処理の段 (代入・併合・強制列・
     // スラック列) に出る列・尺度が正でない列・尺度が 1 でない整数列の知識は捨て、残りは値を d で割る。置き換え (`hnf_subst_map`) があるか、
     // 列の数が変わったら全部捨てる
-    if outer_solve(&params) && params.restarts > 0 && know::cols() == p.n {
+    // 試し `ENOMOTO_MIP_KNOWREAD` の `X` (fuzz の力を確かめる用、誤答を出しうる): 写しを飛ばして、前処理の前の知識をそのまま使う
+    if outer_solve(&params) && params.restarts > 0 && know::cols() == p.n && !know::read_has('X') {
         match &presolved {
             Some(Presolved::Reduced { prob, scaling, postsolve }) if prob.n == p.n && hnf_subst_map.is_empty() => {
                 let mut moved = vec![false; p.n];
