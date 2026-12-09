@@ -32,3 +32,11 @@ rc=0
 bad 0 of 2000 (problems with a 9.2e17 bound 1748 ) time 29.7
 == fuzz_rcbig (t4): analysis/prelcg_20261206/fuzz_rcbig.py 1000 0 big
 THREADS-SEEN {4: 2}
+rc=0
+bad 0 of 1000 time 13.6
+== fuzz_clique (t4): scripts/mip_fuzz_clique.py 500 0
+THREADS-SEEN {4: 2}
+rc=0
+bad 0 of 500 time 17.9
+== fuzz_fixed_charge (t4): scripts/mip_fuzz_fixed_charge.py 500 0
+THREADS-SEEN {4: 2}
