@@ -11406,6 +11406,23 @@ fn probe(prob: &mut MipProblem, verbose: bool, submip: bool) -> Option<bool> {
         prelcg::probe_compare(&p0, prob, &eq, secs, ticks);
         return r;
     }
+    // 試作 `ENOMOTO_MIP_PRELCG` の `P` ([`prelcg::probe_replace`]、プロービングの融合の段 3): LCG のプロービングの手に置き換える
+    // (列挙・使い回し・手間の上限も中で同じ規則で回す)。サブ MIP では普通のまま
+    if !submip && !PRBCMP_IN.with(|f| f.get()) && prelcg::has('P') {
+        let _pt = pretime::guard("probe");
+        let (r, eq, fx, tg) = prelcg::probe_replace(prob, verbose);
+        let ne = eq.len();
+        PROBE_EQUIV.with(|e| *e.borrow_mut() = eq);
+        PROBE_FIXED.with(|f| f.set(fx));
+        PROBE_GAIN.with(|g| g.set((fx, tg, ne)));
+        if r == Some(true) {
+            let tiny = fix_tiny_width_columns(&prob.rows, &mut prob.row_lo, &mut prob.row_up, &mut prob.col_lo, &mut prob.col_up, &prob.is_int, submip, "probe");
+            if verbose && tiny > 0 {
+                eprintln!("MIP: probing: fixed {tiny} columns of width within tolerance");
+            }
+        }
+        return r;
+    }
     let _pt = pretime::guard("probe");
     if enum_presolve_mode().is_some() && enum_where() == "loop" && !submip && !ENUM_LOOP_IN.with(|f| f.get()) {
         ENUM_LOOP_IN.with(|f| f.set(true));

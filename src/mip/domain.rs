@@ -600,6 +600,17 @@ impl Domain {
         std::mem::take(&mut self.changed_p)
     }
 
+    /// 記録の位置 `pos` より後に境界が変わった列の行を、伝播の待ち行列に積み直す (プロービングの融合の段 2: 締めの規則を変えて
+    /// 伝播を続けるため)
+    pub fn requeue_since(&mut self, p: &MipProblem, pos: usize) {
+        let cols: Vec<usize> = self.stack[pos.min(self.stack.len())..].iter().map(|c| c.col).collect();
+        for j in cols {
+            for &(i, _) in &p.cols[j] {
+                self.mark_row(i);
+            }
+        }
+    }
+
     fn mark_row(&mut self, i: usize) {
         if !self.in_queue[i] {
             self.in_queue[i] = true;
