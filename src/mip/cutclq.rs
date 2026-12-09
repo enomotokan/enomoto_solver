@@ -383,4 +383,67 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn random_cuts_stay_valid_and_dominate() {
+        // 乱数の小さな問題: 0-1 列 6 本と連続列 1 本、クリークの行 3 本、乱数のカット。クリークを満たす 0-1 の点 (連続列は端) で
+        // 元のカットを満たす点は新しいカットも満たす (妥当)、箱の中の点で新しいカットの違反は元以上 (強い)
+        let mut seed = 12345u64;
+        let mut rnd = || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+        let n = 7usize;
+        for _ in 0..3000 {
+            let mut rows = Vec::new();
+            for _ in 0..3 {
+                let mut r: Vec<(usize, f64)> = Vec::new();
+                for j in 0..6 {
+                    if rnd() % 3 == 0 {
+                        r.push((j, if rnd() % 4 == 0 { -1.0 } else { 1.0 }));
+                    }
+                }
+                if r.len() >= 2 {
+                    let neg = r.iter().filter(|&&(_, a)| a < 0.0).count() as f64;
+                    rows.push((r, 1.0 - neg));
+                }
+            }
+            let rr: Vec<Vec<(usize, f64)>> = rows.iter().map(|(r, _)| r.clone()).collect();
+            let up_r: Vec<f64> = rows.iter().map(|&(_, u)| u).collect();
+            let binary = [true, true, true, true, true, true, false];
+            let g = CliqueGraph::build(n, &rr, &vec![f64::NEG_INFINITY; rr.len()], &up_r, &binary, &[0.0; 7], &[1.0; 7]);
+            let mut c: Vec<(usize, f64)> = Vec::new();
+            for j in 0..n {
+                let a = (rnd() % 9) as f64 - 3.0;
+                if rnd() % 4 != 0 && a != 0.0 {
+                    c.push((j, a));
+                }
+            }
+            let mut r = (rnd() % 8) as f64;
+            let (c0, r0) = (c.clone(), r);
+            if !tighten_with(&g, &mut c, &mut r, &|j| binary[j], &[0.0; 7], &[1.0; 7], u64::MAX, &mut 0) {
+                continue;
+            }
+            let lhs = |cc: &[(usize, f64)], x: &[f64]| cc.iter().map(|&(j, a)| a * x[j]).sum::<f64>();
+            for m in 0..64u32 {
+                let mut x: Vec<f64> = (0..6).map(|j| ((m >> j) & 1) as f64).collect();
+                if rows.iter().any(|(row, u)| row.iter().map(|&(j, a)| a * x[j]).sum::<f64>() > u + 1e-9) {
+                    continue;
+                }
+                for &y in &[0.0, 1.0] {
+                    x.truncate(6);
+                    x.push(y);
+                    if lhs(&c0, &x) <= r0 + 1e-9 {
+                        assert!(lhs(&c, &x) <= r + 1e-9, "妥当な点を切った: {x:?} 元 {c0:?} <= {r0} 新 {c:?} <= {r}");
+                    }
+                }
+            }
+            for _ in 0..20 {
+                let x: Vec<f64> = (0..n).map(|_| (rnd() % 101) as f64 / 100.0).collect();
+                assert!(lhs(&c, &x) - r >= lhs(&c0, &x) - r0 - 1e-9, "弱くなった: {x:?} 元 {c0:?} <= {r0} 新 {c:?} <= {r}");
+            }
+        }
+    }
 }
