@@ -53,13 +53,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         // 整数の幅: x_j - llo <= g / d_j。丸めの余裕 1e-9 (相対) を足す
                         let v = llo + (g / d[j] * (1.0 + 1e-9) + 1e-9).floor();
                         if v < up {
-                            self.dom.tighten_global(p, j, true, v.max(lo));
+                            self.tighten_global_k1(j, true, v.max(lo), crate::mip::know::Src::RedCost);
                             if self.dom.global_up[j] <= lo { nlo += 1 } else { nlt += 1 }
                         }
                     } else if d[j] < 0.0 && lup.is_finite() {
                         let v = lup - (g / -d[j] * (1.0 + 1e-9) + 1e-9).floor();
                         if v > lo {
-                            self.dom.tighten_global(p, j, false, v.min(up));
+                            self.tighten_global_k1(j, false, v.min(up), crate::mip::know::Src::RedCost);
                             if self.dom.global_lo[j] >= up { nup += 1 } else { nut += 1 }
                         }
                     }
@@ -232,11 +232,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         for &(j, at_lo) in &cands {
                             if at_lo {
                                 let v = self.dom.global_lo[j];
-                                self.dom.tighten_global(p, j, true, v);
+                                self.tighten_global_k1(j, true, v, crate::mip::know::Src::RedCost);
                                 nlo += 1;
                             } else {
                                 let v = self.dom.global_up[j];
-                                self.dom.tighten_global(p, j, false, v);
+                                self.tighten_global_k1(j, false, v, crate::mip::know::Src::RedCost);
                                 nup += 1;
                             }
                         }

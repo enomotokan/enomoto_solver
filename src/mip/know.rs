@@ -1,0 +1,385 @@
+//! 知識の倉庫 (KnowStore、analysis/knowstore_20261208 の設計、2026-12-09 から段 1、親の依頼・利用者の承認)。
+//! 求解の間に分かった知識を、長さで分けた段に、有効の範囲の印 (札 [`Scope`]) と出どころ ([`Src`]) をつけて 1 か所に溜める。
+//! 今ばらばらに持っている所 (大域の境界・`conflict_edges`・含意の表・LCG の溜め・SCCEQ・EQLIT など) の読み書きの口を、段ごとにここへ寄せる。
+//!
+//! # 段
+//! - **K1 (境界の倉庫)**: 根で成り立つ (木のどのノードでも成り立つ) 列の境界の締め・固定。
+//! - **K2 (含意のグラフ)**: 0-1 列の文字の衝突の組 (長さ 2 の節)。文字は [`super::problem::MipProblem::conflict_edges`] と同じ
+//!   (`2j` は x_j = 1、`2j + 1` は x_j = 0)。組 (a, b) は「a と b は同時に真にならない」。SCCEQ のグラフ ([`super::scceq::analyze`]) を土台にする。
+//! - K3 (長い節)・K4 (線形の行) は後の段。
+//!
+//! # 札 ([`Scope`])
+//! 有効の範囲を、打ち切り値の上限 `below` と 2 つの印で持つ。
+//! - `below = +∞`: Global (この求解の問題のどの解でも成り立つ)。有限の U なら Below(U) (目的値 (定数項を除く内部の値) が U より良い解でだけ成り立つ。
+//!   U は刈りの上限 ([`super::solver`] の `prune_limit`) と同じ物差し)。
+//! - `sym`: 対称性の扱い (lex・orbitope の行、orbital fixing、ORBPP の根の固定など) に頼る (代表を選ぶ約束の下でだけ成り立つ)。
+//! - `dom`: 支配の議論 (同点の支配・双対の固定) に頼る (最適解を 1 つ残すだけ)。
+//! - 組み合わせ ([`Scope::and`]): `below` は小さい方 (両方が成り立つのは目的値が両方より良い解だけ)、印は「または」。
+//! - 使ってよいか ([`Scope::usable`]): 読み手の今の刈りの上限 L が U 以下 (L ≤ U) で、`sym`・`dom` は読み手がその約束を守ると言うときだけ。
+//! - 「この求解の問題」は、木が解く問題 (前処理の後、対称性の扱いを足す前)。前処理の縮約 (支配を含む) はこの問題の土台に入っているので印を付けない。
+//!   木の問題に対称性の扱いを足した求解では、木で出た知識はすべて `sym` を持つ ([`set_sym_active`]。安全側)。
+//!
+//! # 口 (API。ほかの作業もこの形で読み書きする)
+//! - 書く: [`k1_note`] (列 `j` の上限か下限を値 `v` に締めた。札・出どころつき)、[`k2_note`] (組 (a, b)、札・出どころつき)。
+//! - 読む: [`k1_since`]・[`k2_since`] (読み手ごとの位置 `pos` から先の追記を取り出す。位置は呼び手が持つ)、[`k1_bounds`] (使ってよい境界を列ごとに)。
+//! - 区切り: [`reset`] (一番外の求解の始め、前処理の前。倉庫を空にする)、[`begin`] (木の問題が決まったところで列の数を置く)、
+//!   [`map_cols`] (再スタートで列を詰めたとき)、[`set_sym_active`]。書き手は [`cols`] が自分の問題の列の数と同じときだけ書く。
+//! - 数え: [`summary`] (求解の終わりに `MIP: KNOW {...}` を 1 行)。
+//! - 書くのはどのスレッドからでもよい (錠 1 つ。書く回数は境界の締めの回数で、多くない)。サブ MIP・ヒューリスティクスの写しの定義域・
+//!   ほかのスレッドから写した境界は書かない (呼び手が書かない)。
+//!
+//! # 段 1 (今): K1 の写しだけ
+//! - 木の大域の境界を締める所 (`Solver::tighten_global_k1` を通る所) で、締まったときだけ K1 に書く。読み手はまだない (道筋は変わらない)。
+//! - `ENOMOTO_MIP_KNOW` (既定 `1`。`0`・`off` で書かない)。
+use std::sync::Mutex;
+
+/// 有効の範囲の札 (上の説明)
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Scope {
+    /// 打ち切り値の上限 U (Global は +∞)
+    pub below: f64,
+    /// 対称性の扱いに頼る
+    pub sym: bool,
+    /// 支配の議論に頼る
+    pub dom: bool,
+}
+
+impl Scope {
+    pub(crate) const GLOBAL: Scope = Scope { below: f64::INFINITY, sym: false, dom: false };
+
+    pub(crate) fn below(u: f64) -> Scope {
+        Scope { below: if u.is_nan() { f64::NEG_INFINITY } else { u }, sym: false, dom: false }
+    }
+
+    /// 両方に頼って導いたものの札
+    pub(crate) fn and(self, o: Scope) -> Scope {
+        Scope { below: self.below.min(o.below), sym: self.sym || o.sym, dom: self.dom || o.dom }
+    }
+
+    pub(crate) fn is_global(&self) -> bool {
+        self.below == f64::INFINITY && !self.sym && !self.dom
+    }
+
+    /// 刈りの上限 `limit` の読み手が使ってよいか (`sym`・`dom` は、読み手がその約束を守るときだけ `allow_*` を真にする)
+    pub(crate) fn usable(&self, limit: f64, allow_sym: bool, allow_dom: bool) -> bool {
+        limit <= self.below && (allow_sym || !self.sym) && (allow_dom || !self.dom)
+    }
+
+    fn class(&self) -> usize {
+        // 数えの分け方: 0 Global、1 Below、2 sym を含む、3 dom を含む
+        if self.dom {
+            3
+        } else if self.sym {
+            2
+        } else if self.below.is_finite() || self.below == f64::NEG_INFINITY {
+            1
+        } else {
+            0
+        }
+    }
+}
+
+/// 出どころ (数えと調べのため。札とは別)
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Src {
+    /// 根の被約費用の固定 (根・カットの各ラウンド・IPM・RCSTRONG)
+    RedCost,
+    /// 打ち切り値つきの目的の伝播
+    ObjProp,
+    /// 打ち切り値つきの LP プロービング (GAP1 u など)
+    LpProbe,
+    /// 目的のプロービング (OBJPROBE)
+    ObjProbe,
+    /// 学んだ長さ 1 の節 (木の衝突の解析)
+    Conflict,
+    /// 根で成り立つ全部の開いたノード・溜めの大域の伝播 (TC)
+    TreeCommon,
+    /// 領域のプロービング (regprobe)
+    RegProbe,
+    /// 手伝いのスレッドの固定 (PAR4ROLE)
+    Helper,
+    /// プロービング
+    Probe,
+    /// LCG
+    Lcg,
+    /// そのほか (木の固定をまとめて入れる所など)
+    Other,
+}
+
+const NSRC: usize = 11;
+
+fn src_name(s: Src) -> &'static str {
+    match s {
+        Src::RedCost => "redcost",
+        Src::ObjProp => "objprop",
+        Src::LpProbe => "lpprobe",
+        Src::ObjProbe => "objprobe",
+        Src::Conflict => "conflict",
+        Src::TreeCommon => "treecommon",
+        Src::RegProbe => "regprobe",
+        Src::Helper => "helper",
+        Src::Probe => "probe",
+        Src::Lcg => "lcg",
+        Src::Other => "other",
+    }
+}
+
+fn src_idx(s: Src) -> usize {
+    s as usize
+}
+
+/// K1 の 1 件: 列 `col` の上限 (`upper`) か下限を `val` に締めた
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct K1 {
+    pub col: u32,
+    pub upper: bool,
+    pub val: f64,
+    pub scope: Scope,
+    pub src: Src,
+}
+
+/// K2 の 1 件: 文字 `a` と `b` は同時に真にならない
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct K2 {
+    pub a: u32,
+    pub b: u32,
+    pub scope: Scope,
+    pub src: Src,
+}
+
+#[derive(Default)]
+struct Store {
+    /// 列の数 (0 なら使っていない)
+    n: usize,
+    k1: Vec<K1>,
+    k2: Vec<K2>,
+    /// 木の問題に対称性の扱いがある
+    sym_active: bool,
+    /// 数え: K1 の [札の分類][出どころ] の本数、締めた固定の数
+    k1_count: [[u64; NSRC]; 4],
+    k1_fixed: u64,
+    k2_count: [u64; 4],
+    /// 再スタートで列を詰めて捨てた件数
+    dropped: u64,
+}
+
+static STORE: Mutex<Option<Store>> = Mutex::new(None);
+
+fn with<R>(f: impl FnOnce(&mut Store) -> R) -> Option<R> {
+    let mut g = STORE.lock().unwrap_or_else(|e| e.into_inner());
+    g.as_mut().filter(|s| s.n > 0).map(f)
+}
+
+/// 倉庫を使うか (`ENOMOTO_MIP_KNOW`、既定で使う。`0`・`off` で使わない)
+pub(crate) fn on() -> bool {
+    env_def!("ENOMOTO_MIP_KNOW", "1").is_some()
+}
+
+/// 一番外の求解の始め (前処理の前) に倉庫を空にする。列の数はまだ置かない (書き手も読み手も [`begin`] までは何もしない)
+pub(crate) fn reset() {
+    let mut g = STORE.lock().unwrap_or_else(|e| e.into_inner());
+    *g = on().then(Store::default);
+}
+
+/// 木の問題 (前処理と対称性の扱いの後) が決まったところで列の数 `n` を置く。[`reset`] の後の最初の 1 回だけ効く
+/// (成分分解の子・サブ MIP が後から呼んでも上書きしない)
+pub(crate) fn begin(n: usize) {
+    let mut g = STORE.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(s) = g.as_mut().filter(|s| s.n == 0) {
+        s.n = n;
+    }
+}
+
+/// 倉庫の列の数 (使っていなければ 0)。書き手は自分の問題の列の数と同じときだけ書く
+pub(crate) fn cols() -> usize {
+    with(|s| s.n).unwrap_or(0)
+}
+
+/// 木の問題に対称性の扱い (lex・orbitope の行、orbital fixing、鏡映など) を足した (以後、木で出た知識は `sym` を持つ)。
+/// [`begin`] の前に呼ばれるので、列の数を置く前の倉庫にも立てる。一度立てたら落とさない (安全な側)
+pub(crate) fn set_sym_active() {
+    let mut g = STORE.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(s) = g.as_mut() {
+        s.sym_active = true;
+    }
+}
+
+/// 木で出た知識の札: `base` に、対称性の扱いがあれば `sym` を足す
+pub(crate) fn tree_scope(base: Scope) -> Scope {
+    let sym = with(|s| s.sym_active).unwrap_or(false);
+    Scope { sym: base.sym || sym, ..base }
+}
+
+impl Store {
+    fn k1_note(&mut self, j: usize, upper: bool, v: f64, scope: Scope, src: Src, fixed: bool) {
+        if j >= self.n {
+            return;
+        }
+        self.k1.push(K1 { col: j as u32, upper, val: v, scope, src });
+        self.k1_count[scope.class()][src_idx(src)] += 1;
+        self.k1_fixed += u64::from(fixed);
+    }
+
+    fn k2_note(&mut self, a: u32, b: u32, scope: Scope, src: Src) {
+        if (a / 2) as usize >= self.n || (b / 2) as usize >= self.n {
+            return;
+        }
+        self.k2.push(K2 { a: a.min(b), b: a.max(b), scope, src });
+        self.k2_count[scope.class()] += 1;
+    }
+
+    fn k1_since(&self, pos: &mut usize) -> Vec<K1> {
+        let v = self.k1.get(*pos..).map(|x| x.to_vec()).unwrap_or_default();
+        *pos = self.k1.len();
+        v
+    }
+
+    fn k2_since(&self, pos: &mut usize) -> Vec<K2> {
+        let v = self.k2.get(*pos..).map(|x| x.to_vec()).unwrap_or_default();
+        *pos = self.k2.len();
+        v
+    }
+
+    fn k1_bounds(&self, limit: f64, allow_sym: bool, allow_dom: bool) -> (Vec<f64>, Vec<f64>) {
+        let mut lo = vec![f64::NEG_INFINITY; self.n];
+        let mut up = vec![f64::INFINITY; self.n];
+        for e in self.k1.iter().filter(|e| e.scope.usable(limit, allow_sym, allow_dom)) {
+            let j = e.col as usize;
+            if e.upper {
+                up[j] = up[j].min(e.val);
+            } else {
+                lo[j] = lo[j].max(e.val);
+            }
+        }
+        (lo, up)
+    }
+
+    fn map_cols(&mut self, n: usize, keep: &[usize]) {
+        if self.n != n {
+            return;
+        }
+        let mut map = vec![u32::MAX; n];
+        for (k, &j) in keep.iter().enumerate() {
+            if j < n {
+                map[j] = k as u32;
+            }
+        }
+        let before = self.k1.len() + self.k2.len();
+        self.k1 = self.k1.iter().filter_map(|e| (map[e.col as usize] != u32::MAX).then(|| K1 { col: map[e.col as usize], ..*e })).collect();
+        let lit = |l: u32| -> Option<u32> {
+            let m = map[(l / 2) as usize];
+            (m != u32::MAX).then_some(2 * m + (l & 1))
+        };
+        self.k2 = self.k2.iter().filter_map(|e| Some(K2 { a: lit(e.a)?, b: lit(e.b)?, ..*e })).collect();
+        self.dropped += (before - self.k1.len() - self.k2.len()) as u64;
+        self.n = keep.len();
+    }
+}
+
+/// K1 に書く (列 `j` の上限 (`upper`) か下限を `v` に締めた。`fixed` はこれで固定になったか)
+pub(crate) fn k1_note(j: usize, upper: bool, v: f64, scope: Scope, src: Src, fixed: bool) {
+    with(|s| s.k1_note(j, upper, v, scope, src, fixed));
+}
+
+/// K2 に書く (組 (a, b))
+pub(crate) fn k2_note(a: u32, b: u32, scope: Scope, src: Src) {
+    with(|s| s.k2_note(a, b, scope, src));
+}
+
+/// K1 の位置 `pos` から先の追記を返し、`pos` を進める
+pub(crate) fn k1_since(pos: &mut usize) -> Vec<K1> {
+    with(|s| s.k1_since(pos)).unwrap_or_default()
+}
+
+/// K2 の位置 `pos` から先の追記を返し、`pos` を進める
+pub(crate) fn k2_since(pos: &mut usize) -> Vec<K2> {
+    with(|s| s.k2_since(pos)).unwrap_or_default()
+}
+
+/// K1 のうち、刈りの上限 `limit` の読み手が使ってよい境界を列ごとに締めた (下限, 上限)。倉庫を使っていなければ `None`
+pub(crate) fn k1_bounds(limit: f64, allow_sym: bool, allow_dom: bool) -> Option<(Vec<f64>, Vec<f64>)> {
+    with(|s| s.k1_bounds(limit, allow_sym, allow_dom))
+}
+
+/// 再スタートで列を詰めたとき (`keep` は新しい列 → 元の列、`n` は元の列の数): K1・K2 を詰めた番号に写し、消えた列に触れるものは捨てる
+pub(crate) fn map_cols(n: usize, keep: &[usize]) {
+    with(|s| s.map_cols(n, keep));
+}
+
+/// 数えの 1 行 (`MIP: KNOW {...}`)。倉庫を使っていなければ `None`
+pub(crate) fn summary() -> Option<String> {
+    with(|s| {
+        let cls = ["global", "below", "sym", "dom"];
+        let mut parts: Vec<String> = Vec::new();
+        for (c, name) in cls.iter().enumerate() {
+            let per: Vec<String> = (0..NSRC).filter(|&k| s.k1_count[c][k] > 0).map(|k| format!("\"{}\": {}", src_name(SRCS[k]), s.k1_count[c][k])).collect();
+            parts.push(format!("\"{name}\": {{{}}}", per.join(", ")));
+        }
+        format!(
+            "{{\"k1\": {{{}}}, \"k1_total\": {}, \"k1_fixed\": {}, \"k2\": {{\"global\": {}, \"below\": {}, \"sym\": {}, \"dom\": {}}}, \"sym_active\": {}, \"dropped_by_restart\": {}}}",
+            parts.join(", "),
+            s.k1.len(),
+            s.k1_fixed,
+            s.k2_count[0],
+            s.k2_count[1],
+            s.k2_count[2],
+            s.k2_count[3],
+            s.sym_active,
+            s.dropped
+        )
+    })
+}
+
+const SRCS: [Src; NSRC] = [Src::RedCost, Src::ObjProp, Src::LpProbe, Src::ObjProbe, Src::Conflict, Src::TreeCommon, Src::RegProbe, Src::Helper, Src::Probe, Src::Lcg, Src::Other];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn scope_combines_and_gates_readers() {
+        let g = Scope::GLOBAL;
+        let b10 = Scope::below(10.0);
+        let b5 = Scope::below(5.0);
+        assert!(g.is_global() && !b10.is_global());
+        // Global と Below(U) は Below(U)、Below(10) と Below(5) は Below(5)
+        assert_eq!(g.and(b10), b10);
+        assert_eq!(b10.and(b5), b5);
+        let s = Scope { sym: true, ..b10 };
+        assert!(s.and(b5).sym && s.and(b5).below == 5.0);
+        // 刈りの上限 L の読み手は L ≤ U のときだけ使う
+        assert!(b10.usable(10.0, false, false) && b10.usable(3.0, false, false) && !b10.usable(11.0, false, false));
+        assert!(g.usable(f64::INFINITY, false, false));
+        assert!(!s.usable(1.0, false, false) && s.usable(1.0, true, false));
+        let d = Scope { dom: true, ..g };
+        assert!(!d.usable(1.0, true, false) && d.usable(1.0, false, true));
+    }
+
+    #[test]
+    fn store_logs_reads_and_maps() {
+        // 大域の倉庫ではなく手元の倉庫で確かめる (ほかの確かめの求解と並んで走っても壊れないよう)
+        let mut s = Store { n: 4, ..Default::default() };
+        s.k1_note(1, true, 0.0, Scope::GLOBAL, Src::Probe, true);
+        s.k1_note(2, false, 1.0, Scope::below(7.0), Src::RedCost, true);
+        s.k2_note(1, 6, Scope::GLOBAL, Src::Probe);
+        let mut p1 = 0usize;
+        assert_eq!(s.k1_since(&mut p1).len(), 2);
+        assert_eq!(p1, 2);
+        assert!(s.k1_since(&mut p1).is_empty());
+        let (lo, up) = s.k1_bounds(8.0, false, false);
+        // 上限 8 の読み手は Below(7) を使えない
+        assert_eq!(up[1], 0.0);
+        assert_eq!(lo[2], f64::NEG_INFINITY);
+        let (lo, _) = s.k1_bounds(7.0, false, false);
+        assert_eq!(lo[2], 1.0);
+        // 列 0 と 2 を残して詰める: 列 1 の K1 と組 (1, 6) (列 0 と 3) は捨てる
+        s.map_cols(4, &[0, 2]);
+        let mut p = 0usize;
+        let k = s.k1_since(&mut p);
+        assert_eq!(k.len(), 1);
+        assert_eq!(k[0].col, 1);
+        let mut q = 0usize;
+        assert!(s.k2_since(&mut q).is_empty());
+        assert_eq!(s.dropped, 2);
+    }
+}
