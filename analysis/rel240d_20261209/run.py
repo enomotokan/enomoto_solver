@@ -1,0 +1,168 @@
+"""rel240d (240 問の比べ直し: 既定・LCG 全切・PyPI 0.2.1・HiGHS・SCIP) の分担を回す (analysis/rel240c_20261204/run.py の写し。sms の部分を外し、
+HiGHS・SCIP の腕を足した): python analysis/rel240d_20261209/run.py K [分担表] [出力]
+(分担表 (既定 shards.json) の K 番目の (問題, 設定, 種, 秒) を順に解き、res_sK.jsonl に足す)。
+止めても同じコマンドで続きから回る (同じ (問題, 設定, 種) の行があれば飛ばす。crash・取得失敗の行は次の回にやり直す。
+ただし外から -9 で殺された crash (台のメモリ不足の OOM) が 2 回そろった回は、crash で確定してやり直さない)。
+ソルバーは同時に 1 つ (4 スレッドの回は 4 コアを使うので、ほかの計測と並べない)。上限 + 300 秒を過ぎたら打ち切って killed とする。
+設定は cfg.py。名前が _t1 で終われば 1 スレッド、_t4 なら 4 スレッド。
+- def・nolcg: この python (pip install -e . した BUILD)。--worker-ours。
+- v021: `<repo>/.v021env/bin/python` (scripts/setup_pypi.sh 0.2.1 <wheel> で作る) で --worker-ours。始めに版が 0.2.1 かを確かめ、違えば止まる。
+  PYTHONPATH は外す (今の版の python/ を読ませない)。
+- highs: この python の highspy で --worker-highs (threads、mip_rel_gap = 0)。始めに highspy が 1.15.1 かを確かめる。
+- scip: この python の pyscipopt で --worker-scip (逐次、limits/gap = 0、ENOMOTO_BENCH_SCIP_SEED = 種)。始めに pyscipopt が 6.3.0 かを確かめる。
+- 暫定解の履歴を行の result.trace ([[秒, 値], ...]) に残す (ENOMOTO_MIP_TRACE_INC、def・nolcg だけ。ほかは空)。
+- 版の確かめ: 入っている enomoto_solver のチェックアウトの src・python・Cargo.*・pyproject.toml が cfg.BUILD と同じか。
+  道は ":/src" のようにリポジトリの根から書く (git -C <パッケージの場所> では "src" が python/enomoto_solver/src と読まれ、比べずに通る)。
+
+分担の組み替え: takeover.json に {"K": N} があれば、分担 K の終わりの N 回を手伝いに渡す (rel240c と同じ)。
+- 持ち主 (run.py K): 渡した N 回を回さない。手伝い (run.py K --tail): 渡された N 回だけを、終わりから問題の組ごとに逆順に res_sK_tail.jsonl に足す。
+取り直し (`--retake=印`): 行に "retake": 印 を付ける。分担表と出力は引数で渡す。"""
+import json, os, subprocess, sys, tempfile, time
+from pathlib import Path
+D = Path(__file__).resolve().parent
+WT = D.parents[1]
+sys.path.insert(0, str(WT / "scripts"))
+sys.path.insert(0, str(D))
+import run_miplib_benchmark as rb  # noqa: E402
+from cfg import CFGS, BUILD, KIND  # noqa: E402
+TAIL = "--tail" in sys.argv
+RETAKE = next((x.split("=", 1)[1] for x in sys.argv if x.startswith("--retake=")), None)
+argv = [x for x in sys.argv if x != "--tail" and not x.startswith("--retake=")]
+k = int(argv[1])
+SH = Path(argv[2]) if len(argv) > 2 else D / "shards.json"
+mine = json.loads(SH.read_text())["shards"][k]
+TO = D / "takeover.json"
+n_tail = int(json.loads(TO.read_text()).get(str(k), 0)) if TO.exists() else 0
+assert n_tail <= len(mine)
+if TAIL:
+    assert n_tail > 0, f"takeover.json で分担 {k} の回が渡されていない"
+    tail = mine[len(mine) - n_tail:]
+    # 問題の組 (同じ問題の続いた回) ごとに、終わりの組から逆順に回す。組の中の順はそのまま
+    groups = []
+    for r in tail:
+        if groups and groups[-1][0][0] == r[0]: groups[-1].append(r)
+        else: groups.append([r])
+    mine = [r for g in reversed(groups) for r in g]
+else:
+    mine = mine[:len(mine) - n_tail]
+OUT = Path(argv[3]) if len(argv) > 3 else D / (f"res_s{k}_tail.jsonl" if TAIL else f"res_s{k}.jsonl")
+V021 = WT / ".v021env/bin/python"
+KINDS = {KIND(c) for _, c, _, _ in mine}
+
+
+def env_base(cfg):
+    env = {key: v for key, v in os.environ.items() if not key.startswith("ENOMOTO_")}
+    if KIND(cfg) == "v021":
+        env.pop("PYTHONPATH", None)
+    return env
+
+
+def pyver(py, code, cfg):
+    return subprocess.run([str(py), "-c", code], capture_output=True, text=True, env=env_base(cfg), cwd="/").stdout.strip()
+
+
+VER = {"cur": pyver(sys.executable, "import importlib.metadata as m, enomoto_solver as e; print(m.version('enomoto-solver'), e.__file__)", "def")}
+_cur = VER["cur"].split(" ", 1)[-1]
+_g = ["git", "-C", str(Path(_cur).parent)]
+_paths = ["--", ":/src", ":/python", ":/Cargo.toml", ":/Cargo.lock", ":/pyproject.toml"]
+if KINDS & {"def", "nolcg"}:
+    if subprocess.run(_g + ["diff", "--quiet", BUILD] + _paths).returncode != 0:
+        sys.exit(f"入っている enomoto_solver ({_cur}) の src などが cfg.BUILD {BUILD[:9]} と違う (作業木の変更も含む)。README の手順で作り直してから回す")
+    if ".v021env" in _cur:
+        sys.exit(f"今の版の python が 0.2.1 の venv を読んでいる ({_cur})")
+CUR = f"cur-{BUILD[:9]}"
+if "v021" in KINDS:
+    VER["v021"] = pyver(V021, "import importlib.metadata as m, enomoto_solver as e; print(m.version('enomoto-solver'), e.__file__)", "v021") if V021.exists() else ""
+    if not (VER["v021"].startswith("0.2.1 ") and ".v021env" in VER["v021"]):
+        sys.exit(f"v021 の venv が 0.2.1 でない ({V021}: {VER['v021']!r})。sh scripts/setup_pypi.sh 0.2.1 <wheel> で作る (README)")
+if "highs" in KINDS:
+    VER["highs"] = pyver(sys.executable, "import importlib.metadata as m; print(m.version('highspy'))", "highs")
+    if VER["highs"] != "1.15.1":
+        sys.exit(f"highspy が 1.15.1 でない ({VER['highs']!r})")
+if "scip" in KINDS:
+    VER["scip"] = pyver(sys.executable, "import pyscipopt as s; m = s.Model(); print(s.__version__, f'{m.getMajorVersion()}.{m.getMinorVersion()}.{m.getTechVersion()}')", "scip")
+    if VER["scip"] != "6.3.0 10.0.2":
+        sys.exit(f"pyscipopt・SCIP が 6.3.0・10.0.2 でない ({VER['scip']!r})")
+print("版:", VER, CUR, flush=True)
+SOLVER_VER = {"def": CUR, "nolcg": CUR, "v021": "pypi-0.2.1", "highs": f"highspy-{VER.get('highs')}", "scip": f"pyscipopt-{VER.get('scip', '').replace(' ', '-scip-')}"}
+done = set()
+oom = {}
+for F in ({OUT} if RETAKE else {OUT, D / f"res_s{k}.jsonl", D / f"res_s{k}_tail.jsonl"}):
+    if not F.exists(): continue
+    for l in F.read_text().splitlines():
+        if not l.strip(): continue
+        r = json.loads(l); key = (r["problem"], r["cfg"], r["seed"])
+        if r["result"].get("status") not in ("crash", "fetch_error"):
+            done.add(key)
+        elif r["result"].get("status") == "crash" and r["result"].get("returncode") == -9:
+            oom[key] = oom.get(key, 0) + 1
+            if oom[key] >= 2: done.add(key)
+COMMIT = subprocess.run(["git", "-C", str(WT), "rev-parse", "--short", "HEAD"], capture_output=True, text=True).stdout.strip()
+
+
+def _cpu():
+    try:
+        m = next(l.split(":", 1)[1].strip() for l in open("/proc/cpuinfo") if l.startswith("model name"))
+        g = int(next(l.split()[1] for l in open("/proc/meminfo") if l.startswith("MemTotal:"))) / 2**20
+        return f"{m} / {g:.0f} GB"
+    except Exception:  # noqa: BLE001
+        return "?"
+CPU = _cpu()
+
+
+def rss_mb(pid):
+    try:
+        for l in open(f"/proc/{pid}/status"):
+            if l.startswith("VmRSS:"): return int(l.split()[1]) / 1024
+    except OSError:
+        pass
+    return 0.0
+
+
+def TH(cfg):
+    return "1" if cfg.endswith("_t1") else "4"
+
+
+def run(cfg, seed, mps, tl):
+    kind = KIND(cfg)
+    env = env_base(cfg)
+    env.update(CFGS[cfg]); env["ENOMOTO_MIP_THREADS"] = TH(cfg); env["ENOMOTO_T_MIP_SEED"] = str(seed)
+    if kind == "scip":
+        env["ENOMOTO_BENCH_SCIP_SEED"] = str(seed)  # vsscip_20261117 と同じ (randomization/randomseedshift = 種)
+    # 暫定解の履歴: 診断 `ENOMOTO_MIP_TRACE_INC` (道筋は変えない) の stderr の `MIP-INC 秒 値` 行。0.2.1・HiGHS・SCIP は空
+    env["ENOMOTO_MIP_TRACE_INC"] = "1"
+    py = str(V021) if kind == "v021" else sys.executable
+    worker = {"highs": "--worker-highs", "scip": "--worker-scip"}.get(kind, "--worker-ours")
+    t0 = time.time(); peak = 0.0; killed = False
+    with tempfile.TemporaryFile("w+") as ef:  # stderr はファイルへ (パイプが詰まらないように)
+        pr = subprocess.Popen([py, str(WT / "scripts/run_miplib_benchmark.py"), worker, str(mps), "--time-limit", str(tl), "--threads", TH(cfg)],
+                              cwd=WT, env=env, stdout=subprocess.PIPE, stderr=ef, text=True)
+        while pr.poll() is None:
+            peak = max(peak, rss_mb(pr.pid)); time.sleep(0.5)
+            if time.time() - t0 > tl + 300: pr.kill(); killed = True; break
+        out, _ = pr.communicate()
+        ef.seek(0)
+        tr = [[float(t), float(z)] for _, t, z in (l.split() for l in ef if l.startswith("MIP-INC ") and len(l.split()) == 3)]
+    try: res = json.loads([l for l in out.splitlines() if l.startswith("{")][-1])
+    except Exception: res = {"status": "killed" if killed else "crash", "returncode": pr.returncode}  # noqa: BLE001
+    obj = res.get("objective")
+    if tr and isinstance(obj, (int, float)) and abs(obj + tr[-1][1]) < abs(obj - tr[-1][1]):
+        tr = [[t, -z] for t, z in tr]
+    res["trace"] = tr
+    return res, round(peak), round(time.time() - t0, 1)
+
+
+for p, cfg, seed, tl in mine:
+    if (p, cfg, seed) in done: continue
+    for attempt in range(5):
+        try: mps = rb.fetch(p, WT / ".miplib_cache"); break
+        except Exception as e: err = e; time.sleep(30)  # noqa: BLE001
+    else:
+        with open(OUT, "a") as f: f.write(json.dumps({"problem": p, "cfg": cfg, "seed": seed, "tl": tl, "result": {"status": "fetch_error", "error": str(err)[:200]}, "shard": k}) + "\n")
+        continue
+    res, peak, wall = run(cfg, seed, mps, tl)
+    with open(OUT, "a") as f:
+        f.write(json.dumps({"problem": p, "cfg": cfg, "seed": seed, "tl": tl, "result": res, "max_rss_mb": peak, "wall": wall, "shard": k, "tail": TAIL,
+                            "nproc": os.cpu_count(), "cpu": CPU, "commit": COMMIT, "ver": SOLVER_VER[KIND(cfg)],
+                            "at": time.strftime("%m-%d %H:%M:%S"), **({"retake": RETAKE} if RETAKE else {})}) + "\n")
+    print(p, cfg, seed, res.get("status"), res.get("time"), peak, flush=True)
