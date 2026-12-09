@@ -1292,11 +1292,12 @@ pub(crate) fn round(prob: &mut MipProblem, verbose: bool) -> Round {
             }
         }
     }
-    // 試作 `ENOMOTO_MIP_EQLIT` の `p`: 探索役の中でまとめた同値・固定は、溜めが打ち切り値に頼らない (`dep` が偽) ときだけ、SCCEQ `l` と同じ道
-    // (同値は上の `equiv`、固定は長さ 1 の衝突と同じ扱い) で前処理へ返す。頼るなら返さず探索役の中だけで使う (`Below(U)` の印で前処理に
-    // 渡す道はまだないため。安全側)
+    // 試作 `ENOMOTO_MIP_EQLIT` の `p`: 探索役の中でまとめた同値・固定は、溜めが打ち切り値に頼らない (`s.obj_dep` が偽) ときだけ、SCCEQ `l` と
+    // 同じ道 (同値は上の `equiv`、固定は長さ 1 の衝突と同じ扱い) で前処理へ返す。頼るなら、暫定解を持つ回 (`dep` が偽) でも返さず、
+    // 探索役の中だけで使う (`Below(U)` の印で前処理に渡す道はまだないため。安全側。比べ用の `R` の fuzz では、EQLIT なしでも溜めに
+    // 今の問題で正しくない節が入って誤答が出る: analysis/eqlit_20261209 の README)
     if let Some(r) = eq_res {
-        if dep || no_return {
+        if dep || s.obj_dep || no_return {
             super::eqlit::note_returned(0, 0, r.equiv.len() + r.fix.len());
         } else {
             let mut fix: Vec<(usize, f64)> = r.fix;

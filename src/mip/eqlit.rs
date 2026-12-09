@@ -469,6 +469,9 @@ pub(crate) fn reduce(p: &MipProblem, pool: &mut LitConflictPool, impl_edges: &[(
     } else {
         st.work[2] += work;
     }
+    if diag() && !res.equiv.is_empty() {
+        eprintln!("MIP: EQLIT run {}: new equivalences (representative, column, negated) {:?} fixed {:?}", st.runs, res.equiv, res.fix);
+    }
     if diag() {
         eprintln!(
             "MIP: EQLIT run {}: pairs {} (pool {np}, table {}), equivalences {} (new {}), fixed {}, clauses rewritten {n_rw}, removed {n_taut}/{n_dup}/{n_sub}, rows {}, work {work} ({:.3}s)",
