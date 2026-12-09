@@ -24,7 +24,25 @@ LCG を全部切った腕 (アブレーション) も並べる。**ここでは�
 
 ### 1.1 nolcg の印
 
-(下調べの後で書く)
+`cfg.NOLCG` = `LCGTHREAD=0`・`LCGBANK=0`・`LCGBANK_FIX=0`・`LCGCONT=0`・`LINLEARN=0`。
+
+コードを読んで決めた (ビルドなし)。読み方の決まりは src/lib.rs。`env_def!` は `0`・`off` で切、`env_str!` は呼ぶ側の書き方で決まる。
+
+- **既定で動く LCG の入口は 2 つ**。探索役 (Engine) を作る道のうち、既定で入っているのはこの 2 つだけ:
+  - `LCGTHREAD` (既定 `efizo`): 2 スレッド以上の外側の求解で、LCG の専用スレッドを立てる (lcgthread.rs:83-93)。
+  - `LCGBANK` (既定 `pieqo`): 1 スレッドの木の取り分の LCG (hybrid.rs:187-197)。専用スレッドが立たないとき (メモリ不足など) は 4T でもこちらに戻る (solver.rs:25500-25504)。
+  - 前例: analysis/lcgproof_20261207/plan.py の `nolcg` もこの 2 つだけを `0` にしている。
+- **既定で入っている子の印** (親を切れば働かない。念のため明示して切る):
+  - `LCGBANK_FIX` (既定 `ac`、LCGBANK の中だけ)。
+  - `LCGCONT` (既定 5) と `LINLEARN` (既定 `1cdrg`): Engine の中だけ。`LINLEARN` は空文字では入ったままなので `0` を置く。
+- **切らないもの**:
+  - `LCGTBL`: 木の衝突の溜めの印付きの伝播でも読まれる (conflict_pool.rs:1227・1451、既定の `LIT_EXPLAIN=sig`)。`0` にすると LCG と関係ない木の動きまで変わる。
+  - `DET1T` の `k`・`DLSTRICT` の `l`・`PARKWAIT`: LCG の部分は親を切れば働かない。印にはほかの部品も含まれる。
+  - `KNOW`・`KNOWGUARD`・`CLOSESTOP`・`LIT_EXPLAIN`: LCG 専用ではなく、木全体の仕組み。
+- **既定で切の印** (`PRELCG`・`LCG2`・`LCGF`・`HYBRID`・`CORE`・`CUBE` など): 置かない。`0` を置くと入るものがある (`LCG2`・`LCGF`・診断の印の多く)。
+  run.py は `ENOMOTO_` の環境変数を全部外してから腕の印を足すので、未設定になる。
+- **未確認**:
+  - `LCGBANK=0` では、hy_metrics_on による退化度などの数え (solver.rs:16779・21326・24756) も止まる。数えるだけで道筋は変えないと見ている。
 
 ## 2. 手順
 
