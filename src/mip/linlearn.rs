@@ -412,6 +412,8 @@ pub(crate) struct LinPool {
     pub has_ext: bool,
     /// 段 5 (`g`): 線形の解析に使ってよい時間の残り (マイクロ秒、負なら飛ばす)
     credit: f64,
+    /// 試作 `u`: 門に来た衝突の数 (探索の項の N)
+    gate_n: u64,
     /// これから入れる行を打ち切り値に頼るものとして印を付ける (前処理の LCG が、打ち切り値で探す間と、溜めの節が打ち切り値に頼る間に立てる)。
     /// 印のない行は、元の行と列の境界・整数性だけから導いた行 (実行可能性だけの推論)
     pub(crate) dep_mode: bool,
@@ -419,7 +421,7 @@ pub(crate) struct LinPool {
 
 impl Default for LinPool {
     fn default() -> Self {
-        LinPool { rows: Vec::new(), cols: Vec::new(), cap: 0, keys: Default::default(), clock: 0, all: false, fresh: Vec::new(), st: [0; 13], s2: [0; s2::N], us: [0; 4], cs: [0; 3], ws: Work::default(), ext_st: [0; 6], has_ext: false, credit: 0.0, dep_mode: false }
+        LinPool { rows: Vec::new(), cols: Vec::new(), cap: 0, keys: Default::default(), clock: 0, all: false, fresh: Vec::new(), st: [0; 13], s2: [0; s2::N], us: [0; 4], cs: [0; 3], ws: Work::default(), ext_st: [0; 6], has_ext: false, credit: 0.0, gate_n: 0, dep_mode: false }
     }
 }
 
@@ -734,6 +736,24 @@ impl LinPool {
         r
     }
 
+    /// 門と offer の比べ: 線形の成果の率 / 節の成果の率 (1 以上なら線形の側が節以上)。
+    /// 率は (成果の数 + 1) / (手間 + 1)。試作 `u` (`ENOMOTO_MIP_LINLEARN` の値に `u`) では、どちらの率にも数の揺れの分の探索の項を足す
+    /// (UCB: 成果の数 k の率を (k + 1 + √(2 (k + 1) ln N)) / (手間 + 1) と見る。N は門に来た衝突の数)。
+    /// 成果の数が少ない側ほど上乗せの割合が大きいので、行が入らず成果が 0 のまま絞りきるのを防ぐ。項は数だけから決まり、閾値は置かない
+    fn lin_vs_clause(&self, clause_prod: u64) -> f64 {
+        let prod_l = self.st[10].saturating_sub(self.st[11]) as f64;
+        let us_l = (self.us[0] + self.us[1]) as f64;
+        let us_c = (self.us[2] + self.us[3]) as f64;
+        let (kl, kc) = (prod_l + 1.0, clause_prod as f64 + 1.0);
+        let (kl, kc) = if ucb_on() {
+            let l2 = 2.0 * ((self.gate_n + 1) as f64).ln();
+            (kl + (kl * l2).sqrt(), kc + (kc * l2).sqrt())
+        } else {
+            (kl, kc)
+        };
+        (kl / (us_l + 1.0)) / (kc / (us_c + 1.0))
+    }
+
     /// 段 5 (`g`): この衝突で線形の解析をするか。節の解析に使った時間 `clause_us` に、線形の成果 / 節の成果 (offer と同じ量) を掛けた分を
     /// 線形の解析に使ってよい時間として貯め、残りが負でなければ解析する (使った時間は [`LinPool::gate_spent`] で引く)。
     /// 線形の成果が節以上なら毎回解析する。断られ続けて線形の成果が下がると解析の間隔が伸び、行が使われて成果が上がると戻る (閾値は置かない)
@@ -741,10 +761,8 @@ impl LinPool {
         if !gate_on() {
             return true;
         }
-        let prod_l = self.st[10].saturating_sub(self.st[11]) as f64;
-        let us_l = (self.us[0] + self.us[1]) as f64;
-        let us_c = (self.us[2] + self.us[3]) as f64;
-        let ratio = ((prod_l + 1.0) / (us_l + 1.0)) / ((clause_prod as f64 + 1.0) / (us_c + 1.0));
+        self.gate_n += 1;
+        let ratio = self.lin_vs_clause(clause_prod);
         if ratio >= 1.0 {
             self.credit = self.credit.max(0.0);
             return true;
@@ -778,7 +796,6 @@ impl LinPool {
         if coefs.len() < clause_len {
             self.s2[s2::SHORTER] += 1;
         }
-        let prod_l = self.st[10].saturating_sub(self.st[11]) as f64;
         let us_l = (self.us[0] + self.us[1]) as f64;
         let us_c = (self.us[2] + self.us[3]) as f64;
         if replace_on() && card_k(p, &coefs, rhs).is_some() {
@@ -793,7 +810,7 @@ impl LinPool {
             return Offer::No;
         }
         // 観察用 `a` を含む値: 成果によらず入れる
-        let take = always_add() || (prod_l + 1.0) / (us_l + 1.0) >= (clause_prod as f64 + 1.0) / (us_c + 1.0);
+        let take = always_add() || self.lin_vs_clause(clause_prod) >= 1.0;
         if take {
             let before = self.st[1];
             self.add(p, coefs, rhs, lbd);
@@ -1030,6 +1047,11 @@ impl LinClock {
 
 fn gate_on() -> bool {
     mode().is_some_and(|v| v.contains('g'))
+}
+
+/// 試作 (値に `u` を含む。既定は切): 門と offer の成果の比べに、成果の数から決まる探索の項を足す ([`LinPool::lin_vs_clause`])
+fn ucb_on() -> bool {
+    mode().is_some_and(|v| v.contains('u'))
 }
 
 /// 段 3 (値に `e` を含む): 足した後の C も割り算の丸めで強める

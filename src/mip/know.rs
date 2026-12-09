@@ -158,7 +158,7 @@ struct Store {
     /// 数え: K1 の [札の分類][出どころ] の本数、締めた固定の数
     k1_count: [[u64; NSRC]; 4],
     k1_fixed: u64,
-    k2_count: [u64; 4],
+    k2_count: [[u64; NSRC]; 4],
     /// 再スタートで列を詰めて捨てた件数
     dropped: u64,
 }
@@ -173,6 +173,13 @@ fn with<R>(f: impl FnOnce(&mut Store) -> R) -> Option<R> {
 /// 倉庫を使うか (`ENOMOTO_MIP_KNOW`、既定で使う。`0`・`off` で使わない)
 pub(crate) fn on() -> bool {
     env_def!("ENOMOTO_MIP_KNOW", "1").is_some()
+}
+
+/// 試作 `ENOMOTO_MIP_KNOWREAD` (既定は切): 読み手を倉庫に移す。文字ごとに 1 つの読み手。
+/// - `r`: 再スタートで持ち越す長さ 2 の節 (LEARN2 `r`・`e`、SCCEQ `r` の材料) を、自分のスレッドの `learned2` の代わりに K2 から読む
+///   (札が基準で使えるもの、対称性・支配の札は除く)
+pub(crate) fn read_has(c: char) -> bool {
+    env_str!("ENOMOTO_MIP_KNOWREAD").is_some_and(|v| v.contains(c))
 }
 
 /// 一番外の求解の始め (前処理の前) に倉庫を空にする。列の数はまだ置かない (書き手も読み手も [`begin`] までは何もしない)
@@ -225,7 +232,7 @@ impl Store {
             return;
         }
         self.k2.push(K2 { a: a.min(b), b: a.max(b), scope, src });
-        self.k2_count[scope.class()] += 1;
+        self.k2_count[scope.class()][src_idx(src)] += 1;
     }
 
     fn k1_since(&self, pos: &mut usize) -> Vec<K1> {
@@ -310,20 +317,23 @@ pub(crate) fn map_cols(n: usize, keep: &[usize]) {
 pub(crate) fn summary() -> Option<String> {
     with(|s| {
         let cls = ["global", "below", "sym", "dom"];
-        let mut parts: Vec<String> = Vec::new();
-        for (c, name) in cls.iter().enumerate() {
-            let per: Vec<String> = (0..NSRC).filter(|&k| s.k1_count[c][k] > 0).map(|k| format!("\"{}\": {}", src_name(SRCS[k]), s.k1_count[c][k])).collect();
-            parts.push(format!("\"{name}\": {{{}}}", per.join(", ")));
-        }
+        let per = |cnt: &[[u64; NSRC]; 4]| -> String {
+            cls.iter()
+                .enumerate()
+                .map(|(c, name)| {
+                    let v: Vec<String> = (0..NSRC).filter(|&k| cnt[c][k] > 0).map(|k| format!("\"{}\": {}", src_name(SRCS[k]), cnt[c][k])).collect();
+                    format!("\"{name}\": {{{}}}", v.join(", "))
+                })
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
         format!(
-            "{{\"k1\": {{{}}}, \"k1_total\": {}, \"k1_fixed\": {}, \"k2\": {{\"global\": {}, \"below\": {}, \"sym\": {}, \"dom\": {}}}, \"sym_active\": {}, \"dropped_by_restart\": {}}}",
-            parts.join(", "),
+            "{{\"k1\": {{{}}}, \"k1_total\": {}, \"k1_fixed\": {}, \"k2\": {{{}}}, \"k2_total\": {}, \"sym_active\": {}, \"dropped_by_restart\": {}}}",
+            per(&s.k1_count),
             s.k1.len(),
             s.k1_fixed,
-            s.k2_count[0],
-            s.k2_count[1],
-            s.k2_count[2],
-            s.k2_count[3],
+            per(&s.k2_count),
+            s.k2.len(),
             s.sym_active,
             s.dropped
         )

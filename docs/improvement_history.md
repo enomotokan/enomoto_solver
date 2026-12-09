@@ -12932,6 +12932,23 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
     THREADS-SEEN はそれぞれ 1 と 4。
   - 形 4 を指定した fuzz (fuzz_c4.out) も 1T・4T で誤答 0。
 
+## 2026-12-09: LCG の探索役の学んだ節を、浅い段の文字の再帰の自己包摂で縮める (`ENOMOTO_MIP_LCGCONT` の既定を 5 に。親の依頼・利用者の承認)
+
+- 入れたもの (src/mip/domain.rs の `rec_minimize`・`Domain::rec_min`、src/mip/lcg.rs の `lcgcont_mode`。analysis/lcgdup_20261208 の 12〜14 節):
+  - 形 4 (整数列の UIP まで遡る解析) に加えて、最初の段 (1-UIP) の節の浅い段の文字を、理由で置き換えて落とせるか再帰で調べて縮める。
+  - 長さの上限は縮約の前の長さで比べる。落とせなかった変更は覚えて、調べ直さない。
+  - `ENOMOTO_MIP_LCGCONT=4` で形 4 (前の既定)、`=0` (または `off`) でその前の形に戻る。
+- 根拠 (どれも c5 / 形 4):
+  - 19 問 × 種 1〜3 × 4T × 300 秒: 0.965 [0.898, 1.036]、解けた数 45 / 45。bnatt500 は 0.27〜0.36 倍 (節の長さ 166〜173 → 49〜51)。
+  - P58 × 種 1〜3 × 4T × 60 秒: 0.988 [0.959, 1.019]、解けた数 144 / 143。
+  - P58 × 種 1 × 1T × 60 秒: 0.992 [0.975, 1.009]、解けた数 39 / 40 (misc07 が 60 秒の際で解けない)。
+  - 遅いのは wachplan (4T で平均 1.2 倍)。揺れが大きく、時間切れの回は木の中の再スタートが起きた回 (腕によらない)。
+  - 配分の物差しを衝突だけで数える案 (LCGTHREAD の文字 `k`) は bnatt500 で負けたので止めた (13.3 節)。
+- 確かめ (c403a10ce):
+  - cargo test 489 通過。
+  - check_default 全部一致 (`ENOMOTO_MIP_LCGCONT=4` でも一致)。
+  - 既定のままの本当の 1T・4T の fuzz (analysis/lcgdup_20261208/fuzz_def5.sh → fuzz_def5.out): 15 本とも誤答 0。THREADS-SEEN はそれぞれ 1 と 4。
+
 ## 2026-12-09: LINLEARN の門と溜めの判定の時間を手間で数える (`ENOMOTO_MIP_DET1T` の `w`) を既定に入れたが、LINLEARN を止めてしまったので、直しが入るまでの一時的な戻し (`ENOMOTO_MIP_DET1T` の既定 `onilkw` → `onilk`、`=onilkw` で `w` が入る。親の依頼・利用者の承認)
 
 - 起きていたこと (analysis/det1t_20261208 の 5 版目の節): `ENOMOTO_MIP_LINLEARN` の既定 `1cdrg` が入った後、P58 の 1T・同じ種で graph20-20-1rand の道筋が回ごとに分かれた (3 組とも 697・976・1213 ノードなど)。
@@ -12975,3 +12992,9 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
   - fuzzthreads の 16 本 × 1T・4T (fuzz_bigbound を含む) で誤答 0、安全網が働いた回 0。
   - check_default 一致 (答えは変わらない)。
   - cargo test 485 通過。
+
+## 2026-12-09: `ENOMOTO_MIP_LMBOOST` のコメントを実際の既定に合わせた (振る舞いは変えない。親の依頼)
+
+- `lmboost_on` は `env_def!("ENOMOTO_MIP_LMBOOST", "1")` で、2026-11-17 の 87c698345 から既定で使われている (`0`・`off` で使わない)。
+  コメント 2 か所 (src/mip/solver.rs の `lmboost_on` と `lmip_boost`) が「既定では使わない」のままだったので、「既定で使う」に直した。
+- 見つけたのは analysis/lsunify_20261209 の調べ (FJ・Local-MIP の呼ばれ方の一覧)。コードの振る舞いは変えていない。

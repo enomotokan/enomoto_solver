@@ -380,7 +380,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             // 外側の根の RINS は、既定の `ENOMOTO_MIP_S4_RINSRATE` (0.5) と同じく固定率がそれ未満ならサブ MIP にしない
             // (1 回目の計測で cod105 の根の RINS が固定率 0.32 (一致する列が尽きた) で 87 秒回った。既定はこの判定で飛ばす)
-            if inc.is_some() && self.nodes <= 1 {
+            // (試作 `ENOMOTO_MIP_SUBMIPBANK` の `h` では外す)
+            if inc.is_some() && self.nodes <= 1 && !super::submipbank::on('h') {
                 if let Some(r) = env_def!("ENOMOTO_MIP_S4_RINSRATE", "0.5").map(|v| v.parse::<f64>().unwrap_or(0.5)) {
                     if fr < r {
                         if verbose {

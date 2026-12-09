@@ -698,3 +698,31 @@ KNOWSCOPE_V: restart 1 know_ref 5.39000539179760017e4 prune_limit 5.390005391797
 - fuzz (本当の 1T・4T、fuzzthreads の 15 本、`fuzz_k1.sh`): 30 行とも誤答 0 (`fuzz_k1_t1.out`・`fuzz_k1_t4.out`)。
 - cargo test 491 通過 (`scripts/push_checked.sh`)。
 - 数えの例 (`MIP: KNOW`): mik-250-20-75-4 1T では被約費用の固定 100 件が Below で入り、再スタートで列を詰めたとき全部捨てた (固定した列は詰めて消えるので)。
+
+## 10. 段 1 の続き: K2 (衝突の組) の写し (12-09)
+
+- 書く所 (どれも木の主の求解だけ、サブ MIP・ほかのスレッドから取り込んだ節は書かない):
+  - 自分で入れた長さ 2 の 0-1 の節 (`add_lit_conflict`、LEARN2 の印によらない。LCGSYM の写した節は除く)。出どころは LCG の節なら `Lcg`、ほかは `Conflict`。
+    札は Below(元の印 (`know_imp_u`) と今の刈りの上限の締まった方)。
+  - 根の目的のプロービングが `impl_adj` に足す含意の辺 (`ObjProbe`、Below(今の刈りの上限))。
+- 写さないもの: 問題の `conflict_edges` (前処理のプロービング・クリークの組)。木の問題の土台 (Global) なので、写しを持たずに問題から読む
+  (大きなクリークの問題で組が数百万になり、写すとメモリが倍になるため)。K2 の読み手は「`p.conflict_edges` (土台) + `k2_since` (追記)」と読む。
+- K1 の直し: 取り込んだ節の締め (`importing`) は書かない (元のスレッドが書く)。元の印つきで自分で入れる節 (LCG・条件つきの下界) は、
+  元の印と今の刈りの上限の締まった方を札にする (前は今の刈りの上限だけで、元の印の方が締まっていると札が緩くなっていた)。
+- 数えは K2 も出どころごと (`MIP: KNOW` の `k2`)。例: qnet1 4T で objprobe 2264・lcg 2、exp-1-500-5-5 1T で objprobe 218・conflict 1。どれも Below (暫定解の後に出る)。
+- 確かめ: check_default 全部一致 (`check_default_k2.out`)。fuzz (本当の 1T・4T、fuzzthreads の 15 本、`fuzz_k2_t1.out`・`fuzz_k2_t4.out`): 30 行とも誤答 0。cargo test 491 通過。
+
+## 11. 段 2 の始め: 読み手 `ENOMOTO_MIP_KNOWREAD=r` (既定は切、12-09)
+
+- 再スタートで持ち越す長さ 2 の節 (LEARN2 `r`・`e`、SCCEQ `r` の材料。どれも既定は切) を、自分のスレッドの `learned2` の代わりに K2 から読む。
+  - 札が基準 (`know_ref`、引き継ぐものだけで決まる刈りの上限) で使えるもの (`usable(know_ref, false, false)`) だけ。段 0b の確かめと同じ門。
+  - 対称性・支配の札は持ち越さない。前の形 (`learned2`) は、木に対称性の扱いがあっても持ち越していた (子は対称性を検出し直して別の代表を選びうるので、
+    対称性に頼った節を子に渡すのは危ない側。fuzz では誤答は出ていないが、こちらが安全な側)。
+  - K2 は全部のスレッドの節・LCG の節・根の目的のプロービングの組を含むので、前の形より持ち越す組が多い
+    (qnet1 1T、再スタートを早めた設定 + LEARN2 re + SCCEQ r: 2 回目の再スタートで前の形 0 組、`r` は 455 組 (目的のプロービングの組)。答えは同じ)。
+- fuzz (`fuzz_knowread.sh`、本当の 1T・4T、LEARN2 re + SCCEQ r で持ち越しの道を開けたうえで、再スタートを早めた symrestart・symmetric と、
+  暫定解を渡さず子に引き継ぐものだけの打ち切り値を渡す型の objint・highs・rcbig・clique): `r` 12 行・前の形 12 行とも誤答 0
+  (`fuzz_knowread_r.out`・`fuzz_knowread_old.out`)。
+  - 注: symrestart の行の「restarts 0」は KNOWSCOPE の数えを付けずに回したため (数えは KNOWSCOPE のときだけ)。再スタートを早める設定は 8 節の fuzz と同じ。
+- 道筋: 既定 (KNOWREAD なし) は変わらない。`r` は既定で切の試作 (LEARN2・SCCEQ `r`) の材料を変えるだけなので、単独では既定の道を変えない。
+  P58 の計測は、LEARN2・SCCEQ の持ち越しを既定に入れる話が出たときに、その組で行う (今は既定化の案なし)。

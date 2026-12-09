@@ -1200,6 +1200,9 @@ pub(super) struct Solver<'a, L: MipLp> {
     lcgp_last: [u64; 40],
     /// 診断 `ENOMOTO_MIP_CUBEDIAG` ([`cubediag_on`]): 証明の段の開いたノードの写し [最初, 最後] (道筋は変えない。analysis/cube_20261209)
     cube_snaps: [Option<CubeSnap>; 2],
+    /// 試作 `ENOMOTO_MIP_CUBE` ([`super::lcgthread::cube_on`]): ノードの数え (4 ノードごとに見る) と、依頼に出したノードの印
+    cube_n: u64,
+    cube_sent: std::collections::HashSet<u64>,
     /// 試作 `ENOMOTO_MIP_CONFLICT_WEIGHT_DYN`: (重みを上げたか, 窓の始まりのノード数, 窓の始まりの衝突の数, 上げたときのノード数)
     pub(super) cw_dyn_state: (bool, u64, u64, u64),
     /// 試作 `ENOMOTO_MIP_CONFLICT_WEIGHT_RAMP`: 窓ごとの「作った衝突 / ノード」の移動平均 (負なら未測定)
@@ -1279,6 +1282,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     /// `ENOMOTO_MIP_ALNS` (既定) の `b` ([`super::alns_cp::budget_on`]): 測り始め (暫定解があって初めて予算を決めた時) の (主ギャップ, 手間, 大近傍探索の手間) と、
     /// その後に ALNS-CP が出した相対改善の合計
     pub(super) alns_bud0: Option<(f64, f64, f64)>,
+    /// 試作 `ENOMOTO_MIP_SUBMIPBANK` ([`super::submipbank`]): sub-MIP の手数を成果で配る貯え
+    pub(super) smb: super::submipbank::SubmipBank,
     /// ALNS-CP が出した Φ の減りの合計 (主ギャップの減り × その時の未処理の重み [`Self::alns_w`])
     pub(super) alns_lns_gain: f64,
     /// 今のノードでの未処理の重み (Σ 0.5^深さ、[`Self::alns_rates`] が書く。ALNS-CP の改善の重み付けに使う)
@@ -2208,6 +2213,13 @@ pub(super) struct Solver<'a, L: MipLp> {
     /// 同じ試作: プールの各カットの写しの番号 (`u32::MAX` はまだ写していない)。`cut_pool` と同じ並びで持ち、`add_to_pool` が足し、
     /// `evict_pool` の詰め直しで一緒に並べ替える。伝播の候補ごとに表を引いて係数を比べていた手間をなくす (analysis/sc26pe_20261121)
     pub(super) pool_arena: Vec<u32>,
+    /// 試作 `ENOMOTO_MIP_GCUTTIGHT` ([`Solver::gcut_retighten`]): 前回締め直したときの大域の境界 (境界が変わった列を持つカットだけを見る)
+    pub(super) gct_lo: Vec<f64>,
+    pub(super) gct_up: Vec<f64>,
+    /// 同じ試作: 暫定解の更新の後の被約費用の固定で大域の境界が締まったので、木のループの頭で締め直す
+    pub(super) gct_due: bool,
+    /// 同じ試作の数え: [呼んだ回数, 見たプールのカット, 締めたプールのカット, 締めた係数 (プール), 差し替えた LP の行, 締めた係数 (LP), 効いていて飛ばした LP の行, 重複になったプールのカット]
+    pub(super) gct_st: [u64; 8],
     /// 試作 [`orbitope_reason`]: 写しの表に入れた理由の行の数と非零の数。
     orbitope_reason_rows: u64,
     orbitope_reason_nnz: usize,
@@ -4509,6 +4521,12 @@ fn worker_halt() -> bool {
     env_def!("ENOMOTO_MIP_WORKER_HALT", "1").is_some()
 }
 
+/// 試作 `ENOMOTO_MIP_GCUTTIGHT` (既定は切、analysis/finclean_20261209): 大域の境界が締まった時点で、カットのプール (と根の終わりは LP のカットの行) に
+/// [`finish_cut`](super::separation) と同じ係数の締めを今の大域の境界でかけ直す ([`Solver::gcut_retighten`])
+pub(super) fn gcuttight_on() -> bool {
+    env_str!("ENOMOTO_MIP_GCUTTIGHT").is_some_and(|v| v != "0" && v != "off")
+}
+
 /// `ENOMOTO_MIP_PARKWAIT` (analysis/notsolved_20261208、既定。`0`・`off` で前の形): ノードを待っているスレッドが LCG の役 (`LCGTHREAD` の `e` の
 /// 入れ替わりのスレッド、[`Solver::pool_acquire`] の `parked`) でノードを取らないとき、共有の待ち行列にノードが残っていれば探索の終わりの印を立てない
 /// (主のスレッドは役に就かないので、残ったノードは主かほかの従が取る)。前の形では、入れ替わりのスレッドが役の始めに手元のノードを共有の待ち行列へ
@@ -6693,7 +6711,7 @@ mod rr2_letters_tests {
     }
 }
 
-/// 試作 `ENOMOTO_MIP_LMBOOST` (COMP07、既定では使わない): [`Solver::lmip_boost`]。
+/// `ENOMOTO_MIP_LMBOOST` (COMP07、**既定で使う** (`env_def!` の既定 `1`、2026-11-17 の 87c698345 から)。`0`・`off` で使わない): [`Solver::lmip_boost`]。
 fn lmboost_on() -> bool {
     env_def!("ENOMOTO_MIP_LMBOOST", "1").is_some()
 }
@@ -8285,6 +8303,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
             gap4_rss_start();
         }
     }
+    let (gct_lo, gct_up) = if gcuttight_on() { (dom.global_lo.clone(), dom.global_up.clone()) } else { (Vec::new(), Vec::new()) };
     let mut s: Solver<L> = Solver {
         p,
         params,
@@ -8346,6 +8365,8 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         lcgp_next: 0.0,
         lcgp_last: [0; 40],
         cube_snaps: [None, None],
+        cube_n: 0,
+        cube_sent: std::collections::HashSet::new(),
         cw_dyn_state: (false, 0, 0, 0),
         cw_ramp_ema: -1.0,
         cw_lcg0: 0,
@@ -8396,6 +8417,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         alns_reward: [0.0; 6],
         alns_count: [0; 6],
         alns_bud0: None,
+        smb: Default::default(),
         alns_lns_gain: 0.0,
         alns_w: 1.0,
         alns_win: (f64::NAN, (0.0, 0.0), (0.0, 0.0)),
@@ -8918,6 +8940,10 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         cut_arena: Vec::new(),
         cut_arena_idx: std::collections::HashMap::new(),
         pool_arena: Vec::new(),
+        gct_lo,
+        gct_up,
+        gct_due: false,
+        gct_st: [0; 8],
         orbitope_reason_rows: 0,
         orbitope_reason_nnz: 0,
         dual_proofs: std::collections::VecDeque::new(),
@@ -10956,8 +10982,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let (l0, u0) = (self.dom.global_lo[j], self.dom.global_up[j]);
         self.dom.tighten_global(p, j, upper, v);
         let (l1, u1) = (self.dom.global_lo[j], self.dom.global_up[j]);
-        if (l1 > l0 || u1 < u0) && !self.params.submip && super::know::cols() == p.n {
-            let scope = super::know::tree_scope(super::know::Scope::below(self.prune_limit()));
+        // (ほかのスレッドの記録から取り込んだ節の締めは、元のスレッドが書いたので書かない)
+        if (l1 > l0 || u1 < u0) && !self.params.submip && !self.importing && super::know::cols() == p.n {
+            // 取り込んだ知識 (`know_imp_u` が元の印) なら、元の印と今の刈りの上限の締まった方 (緩く書かない)
+            let pl = self.prune_limit();
+            let scope = super::know::tree_scope(super::know::Scope::below(self.know_imp_u.map_or(pl, |u| u.min(pl))));
             super::know::k1_note(j, upper, if upper { u1 } else { l1 }, scope, src, l1 == u1 && l0 < u0);
         }
     }
@@ -11631,6 +11660,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             if !late && !late_o {
                 self.root_redcost_fixing();
+                // 試作 `ENOMOTO_MIP_GCUTTIGHT`: 木のループの頭で、締まった大域の境界でプールのカットを締め直す
+                self.gct_due = gcuttight_on() && !self.params.submip;
             }
             lap("root_redcost_fixing", &mut tt);
             self.tree_restart_check = true;
@@ -18954,6 +18985,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     eprintln!("MIP: RESTART_ROOT_CUTS: {} tight cut rows at the end of the root kept for a restart in the tree", self.root_end_cuts.len());
                 }
             }
+            // 試作 `ENOMOTO_MIP_GCUTTIGHT` (既定は切、[`Solver::gcut_retighten`]): 根の終わりに、大域の境界が締まったカットをプールと LP の行で締め直す
+            if gcuttight_on() && !self.params.submip {
+                self.gcut_retighten(true, "root_end");
+            }
             // 試作 `ENOMOTO_MIP_PDLRC`: 裏の PDLP の双対の固定を、再スタートの判断の前に足す
             self.pdlrc_apply("root_end");
             if let Some(r) = self.maybe_restart() {
@@ -19170,6 +19205,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
             // (`TREEMULT` は既定 0 = 見ない。rococoC10-001000 の早い時期の再スタートの効き目も消えたため、9.66 節)
             // 仕事量の条件 `ENOMOTO_T_MIP_TREE_RESTART_INC2_WORKMULT` (既定 1、9.67 節): この求解で木に入ってからの主の木の LP の反復 (ノード + 強分枝) が、
             // 木に入るまでの LP の反復 (根の LP・カット・ヒューリスティクス、再スタートでやり直す仕事の目安) の c 倍に満たなければ使わない
+            if std::mem::take(&mut self.gct_due) {
+                self.gcut_retighten(false, "incumbent");
+            }
             let inc2_tree_ok = || {
                 let now = super::outer_elapsed().unwrap_or(f64::NAN);
                 let time_ok = !(now - self.tr_outer0 < tunable!("ENOMOTO_T_MIP_TREE_RESTART_INC2_TREEMULT", 0.0, f64) * self.tr_outer0);
@@ -19923,6 +19961,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
             // 診断 `ENOMOTO_MIP_CUBEDIAG`: 証明の段に入ったら開いたノードを写す (道筋は変えない)
             if cubediag_on() && !self.params.submip {
                 self.cube_snap_tick();
+            }
+            // 試作 `ENOMOTO_MIP_CUBE`: 返ってきた core を節にし、証明の段なら依頼を出す
+            if super::lcgthread::cube_on() && self.params.threads > 1 && !self.params.submip {
+                self.cube_tick();
             }
             // `ENOMOTO_MIP_GAP1_FFADAPT`: first fail の分枝の種類ごとに、処理した子を数える (閉じたものは実行不能の葉で数える)
             if node.ffc > 0 {
@@ -21438,6 +21480,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     // `ENOMOTO_MIP_ROBUST_TSTALL` (試作、既定では使わない): 最良値が長く良くならないとき、時間で改善ヒューリスティクスを呼ぶ
                     if node.depth > 0 && plunge_depth == 0 && robust_tstall_on() {
                         self.robust_tstall_tick(&x);
+                    }
+                    // 試作 `ENOMOTO_MIP_SUBMIPBANK` の `t` ([`super::submipbank`]): 貯えが前の 1 回分たまっていれば、このノードの LP の解との RINS
+                    if super::submipbank::any() {
+                        self.smb.depth = node.depth;
+                    }
+                    if heur_ok && node.depth > 0 && plunge_depth == 0 && super::submipbank::on('t') {
+                        self.smb_tree_tick(&x);
                     }
                     if heur_ok && node.depth > 0 && (plunge_depth == 0 || robust_stall('l')) && self.incumbent.is_some() && self.nodes >= self.last_rins + lns_freq && lns_ok {
                         self.last_rins = self.nodes;
@@ -25442,7 +25491,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
         };
         let p = self.p;
         let logic = Some(super::logic::LogicView::build(p, &self.dom.global_lo, &self.dom.global_up));
-        let Some(h) = super::lcgthread::spawn(std::sync::Arc::new(p.clone()), eng, logic, self.conflict_max_len_multi(), self.prune_limit() - p.offset, self.deadline, self.start, crate::ticks::total(), self.params.threads) else {
+        // 試作 `ENOMOTO_MIP_CUBE`: 依頼を試す探索役の始めの定義域 (根の定義域。伝播で矛盾すれば渡さない)
+        let cube_dom = super::lcgthread::cube_on().then(|| {
+            let mut d = self.dom.clone();
+            d.reset_to_root(p);
+            d.propagate(p).then_some(d)
+        }).flatten();
+        let Some(h) = super::lcgthread::spawn(std::sync::Arc::new(p.clone()), eng, logic, self.conflict_max_len_multi(), self.prune_limit() - p.offset, self.deadline, self.start, crate::ticks::total(), self.params.threads, cube_dom) else {
             // 写しのメモリを持てない: 今の既定 (取り分の LCG) に戻る
             if self.params.verbose {
                 eprintln!("MIP: LCGTHREAD: no memory for the LCG thread's copy; using the default LCG");
@@ -25606,6 +25661,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         if let Some(h) = self.lcgt.as_mut() {
             h.stop_join();
+            if super::lcgthread::cube_on() && self.params.verbose {
+                let c: Vec<u64> = h.sh.cube_st.iter().map(|a| a.load(std::sync::atomic::Ordering::Relaxed)).collect();
+                eprintln!(
+                    "MIP: CUBE requests {} tried {} unsat {} budget {} tainted {} sat {} unsat_secs {:.3} tried_secs {:.3} clauses_added {} all_closed {}",
+                    c[0], c[1], c[2], c[3], c[4], c[5], c[6] as f64 * 1e-6, c[7] as f64 * 1e-6, c[8], c[9]
+                );
+            }
             let _ = self.lcgt_drain();
             self.lcgt = None;
         }
@@ -30614,6 +30676,100 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
     }
 
+    /// 試作 `ENOMOTO_MIP_CUBE` ([`super::lcgthread::cube_on`]、木のスレッドのノードの区切りで 4 ノードごと): 専用のスレッドが閉じた
+    /// このスレッドの依頼の core を、LCG の節として衝突のプールに入れる (頼った打ち切り値がこのスレッドの刈りの上限より緩くないものだけ)。
+    /// 証明の段 ([`Self::cube_snap_tick`] と同じ合図) で依頼の待ちがスレッドの数の 2 倍より少なければ、手元の待ち行列から、まだ出していない
+    /// ノードのうち刈りの上限との差の小さいものの仮定を、空きの数だけ依頼に出す (4 ノードごとに見る)
+    fn cube_tick(&mut self) {
+        self.cube_n += 1;
+        if self.cube_n % 4 != 0 {
+            return;
+        }
+        let sh = match self.lcgt.as_ref() {
+            Some(h) => h.sh.clone(),
+            None => match self.shared.as_ref().and_then(|s| s.lcgt.lock().unwrap().clone()) {
+                Some(s) => s,
+                None => return,
+            },
+        };
+        let tid = self.pool_tid as usize;
+        let mine: Vec<(Vec<super::conflict_pool::Lit>, f64)> = {
+            let mut g = sh.cube_ret.lock().unwrap();
+            if g.iter().any(|r| r.0 == tid) {
+                let (a, b): (Vec<_>, Vec<_>) = std::mem::take(&mut *g).into_iter().partition(|r| r.0 == tid);
+                *g = b;
+                a.into_iter().map(|(_, c, u)| (c, u)).collect()
+            } else {
+                Vec::new()
+            }
+        };
+        if !mine.is_empty() {
+            let lim = self.prune_limit() - self.p.offset;
+            let mut k = 0u64;
+            for (c, u) in mine {
+                // 頼った打ち切り値 u がこのスレッドの上限より締まっている (木がまだ受け取っていない解に頼る) なら使わない
+                if lim > u + 1e-9 * u.abs().max(1.0) {
+                    continue;
+                }
+                self.know_imp_u = Some(u + self.p.offset);
+                k += self.add_lcg_clauses(std::slice::from_ref(&c), &[c.len() as u32]) as u64;
+                self.know_imp_u = None;
+            }
+            sh.cube_st[8].fetch_add(k, std::sync::atomic::Ordering::Relaxed);
+        }
+        let room = (2 * self.params.threads.max(1)).saturating_sub(sh.cube_req.lock().unwrap().len());
+        if room == 0 {
+            return;
+        }
+        let t = super::outer_elapsed().unwrap_or_else(|| self.start.elapsed().as_secs_f64());
+        let since = super::secs_since_last_incumbent().unwrap_or(t);
+        if since < (0.1 * t).max(10.0) {
+            return;
+        }
+        let lim = self.prune_limit();
+        let key = |n: &OpenNode| {
+            use std::hash::{Hash, Hasher};
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            (n.depth, n.lower_bound.to_bits(), n.estimate.to_bits(), n.changes.len()).hash(&mut h);
+            if let Some(c) = n.changes.last() {
+                (c.col, c.upper, c.value.to_bits()).hash(&mut h);
+            }
+            h.finish()
+        };
+        // まだ出していないノードを、差の小さい順 (同じなら浅い順) に空きの数だけ選ぶ
+        let mut cand: Vec<(f64, usize, u64, usize)> = Vec::new();
+        for (i, n) in self.queue.iter().enumerate() {
+            let kk = key(n);
+            if self.cube_sent.contains(&kk) {
+                continue;
+            }
+            cand.push((lim - n.lower_bound, n.depth, kk, i));
+        }
+        if cand.is_empty() {
+            return;
+        }
+        cand.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+        cand.truncate(room);
+        cand.sort_by_key(|c| c.3);
+        let mut reqs = Vec::new();
+        let mut it = self.queue.iter().enumerate();
+        for &(_, depth, kk, i) in &cand {
+            let Some((_, n)) = it.by_ref().find(|(k, _)| *k == i) else { break };
+            self.cube_sent.insert(kk);
+            let assum = self.cube_assum(&flat_changes(n));
+            if !assum.is_empty() {
+                reqs.push(super::lcgthread::CubeReq { tid, depth, assum });
+            }
+        }
+        if reqs.is_empty() {
+            return;
+        }
+        let k = reqs.len() as u64;
+        sh.cube_req.lock().unwrap().extend(reqs);
+        sh.cube_kick.store(true, std::sync::atomic::Ordering::Relaxed);
+        sh.cube_st[0].fetch_add(k, std::sync::atomic::Ordering::Relaxed);
+    }
+
     /// 診断 `ENOMOTO_MIP_CUBEDIAG` ([`cubediag_on`]): ノードの変更の並びから、整数列の境界のうち今の大域の境界より締まったものを仮定にする
     /// (列の順。引き継ぎの鎖を落とした共有の待ち行列のノードでは仮定が緩いだけで、閉じたならノードも閉じる)
     fn cube_assum(&self, ch: &[BoundChange]) -> Vec<super::conflict_pool::Lit> {
@@ -32417,6 +32573,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     n_edges += new_edges.len();
                     // 知識の印 ([`super::knowscope`]): 打ち切り値で得た含意 (Below(今の刈りの上限))
                     knowscope::add(knowscope::Store::ObjProbeImpl, self.prune_limit(), new_edges.len() as u64);
+                    // 知識の倉庫 ([`super::know`]) の K2 に写す (札は同じ Below(今の刈りの上限))
+                    if !self.params.submip && super::know::cols() == p.n {
+                        let scope = super::know::tree_scope(super::know::Scope::below(self.prune_limit()));
+                        for &(a, b) in &new_edges {
+                            super::know::k2_note(a, b, scope, super::know::Src::ObjProbe);
+                        }
+                    }
                     self.dom.add_implications(p.n, &new_edges);
                     new_edges.clear();
                 }
@@ -33575,6 +33738,25 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         if ok && !self.importing && self.know_imp_u.is_none() {
             knowscope::add(if l.len() == 1 { knowscope::Store::LitBound } else { knowscope::Store::TreeLits }, ku, 1);
+        }
+        // 知識の倉庫 ([`super::know`]) の K2: 自分で学んだ長さ 2 の 0-1 の節を衝突の組として写す (LEARN2 の印によらない。取り込み・LCGSYM の写した節は
+        // 元の書き手が書くので書かない)。LCG の節・条件つきの下界の節など、元の印 (`know_imp_u`) つきで自分で入れる節は、元の印と今の刈りの上限の締まった方。
+        // 文字の作り方は下の LEARN2 と同じ
+        if ok && l.len() == 2 && !self.importing && !self.lit_conflicts.mark_img && !self.params.submip && super::know::cols() == self.p.n {
+            let lit = |&(j, upper, v): &(usize, bool, f64)| -> Option<u32> {
+                let bin = self.p.is_int[j] && self.dom.global_lo[j] == 0.0 && self.dom.global_up[j] == 1.0;
+                match (bin, upper) {
+                    (true, true) if v < 1.0 => Some(2 * j as u32 + 1),
+                    (true, false) if v > 0.0 => Some(2 * j as u32),
+                    _ => None,
+                }
+            };
+            if let (Some(a), Some(b)) = (lit(&l[0]), lit(&l[1])) {
+                if a / 2 != b / 2 {
+                    let src = if self.lit_conflicts.mark_lcg { super::know::Src::Lcg } else { super::know::Src::Conflict };
+                    super::know::k2_note(a, b, super::know::tree_scope(super::know::Scope::below(ku.min(self.prune_limit()))), src);
+                }
+            }
         }
         // 試作 `ENOMOTO_MIP_LEARN2` ([`super::learn2`]): 長さ 2 の 0-1 の節を衝突の組の形で覚える (LCGSYM の写した節は除く)。
         // リテラル `x <= v` (v < 1) は x = 0、`x >= v` (v > 0) は x = 1。衝突の組の文字は 2j が x_j = 1、2j + 1 が x_j = 0
@@ -35612,18 +35794,35 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if !self.params.submip && (super::learn2('r') || super::learn2('e') || super::scceq::has('r')) {
             let free_bin = |j: usize| p.is_int[j] && glo[j] == 0.0 && gup[j] == 1.0;
             // 段 0b ([`super::knowscope`]): 印が基準 (`know_ref`、引き継ぐものだけで決まる刈りの上限) より締まった組は持ち越さない
-            learned_edges = self
-                .learned2
-                .iter()
-                .zip(&self.learned2_u)
-                .filter(|&(&(a, b), &ku)| {
-                    free_bin((a / 2) as usize) && free_bin((b / 2) as usize) && {
-                        knowscope::read(knowscope::Store::RestartEdges, ku, know_ref, 1);
-                        knowscope::keep(knowscope::Store::RestartEdges, ku, know_ref)
-                    }
-                })
-                .map(|(&e, _)| e)
-                .collect();
+            // 試作 `ENOMOTO_MIP_KNOWREAD` の `r` ([`super::know`]): 自分のスレッドの `learned2` の代わりに、知識の倉庫の K2 (全部のスレッドの
+            // 学んだ長さ 2 の節・LCG の節・目的のプロービングの組) から、札が基準 (`know_ref`) で使えるものを持ち越す。対称性・支配の札は持ち越さない
+            // (子の問題は対称性を検出し直して別の代表を選びうる。安全な側)
+            if super::know::read_has('r') && super::know::cols() == p.n {
+                let mut pos = 0usize;
+                learned_edges = super::know::k2_since(&mut pos)
+                    .into_iter()
+                    .filter(|e| {
+                        free_bin((e.a / 2) as usize) && free_bin((e.b / 2) as usize) && {
+                            knowscope::read(knowscope::Store::RestartEdges, e.scope.below, know_ref, 1);
+                            e.scope.usable(know_ref, false, false)
+                        }
+                    })
+                    .map(|e| (e.a, e.b))
+                    .collect();
+            } else {
+                learned_edges = self
+                    .learned2
+                    .iter()
+                    .zip(&self.learned2_u)
+                    .filter(|&(&(a, b), &ku)| {
+                        free_bin((a / 2) as usize) && free_bin((b / 2) as usize) && {
+                            knowscope::read(knowscope::Store::RestartEdges, ku, know_ref, 1);
+                            knowscope::keep(knowscope::Store::RestartEdges, ku, know_ref)
+                        }
+                    })
+                    .map(|(&e, _)| e)
+                    .collect();
+            }
             learned_edges.sort_unstable();
             learned_edges.dedup();
             if super::learn2('e') {
@@ -37037,7 +37236,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         self.poll_lmip_thread();
     }
 
-    /// 試作 `ENOMOTO_MIP_LMBOOST` (COMP07、analysis/comp07_20261111.md、既定では使わない): 根のカットのループの終わりで、暫定解が
+    /// `ENOMOTO_MIP_LMBOOST` (COMP07、analysis/comp07_20261111.md、既定で使う ([`lmboost_on`])): 根のカットのループの終わりで、暫定解が
     /// FJ のスレッドの Local-MIP の解だけで、それがまだ下がり続けている (Local-MIP の改善が 2 回以上あり、最後の改善がループの後半) なら、
     /// 根のヒューリスティクスの前に Local-MIP を増やして回す: FJ のスレッドは止めず、スレッド数 − 2 本 (`ENOMOTO_T_MIP_LMBOOST_THREADS`) の
     /// Local-MIP を足し (対称性の行を足す前の問題で、暫定解から種を変えて磨く。スレッドの間で最良の解を分け合う)、主は待って受け取る。
@@ -41211,6 +41410,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             eprintln!("MIP: literal conflicts: added {}, in pool {} (aged out {}), pruned {} nodes, tightened {} bounds", self.lit_stats[0], self.lit_conflicts.len(), self.lit_conflicts.removed, self.lit_stats[1], self.lit_stats[2]);
             eprintln!("MIP: literal conflict pool: {}", self.lit_conflicts.diag_line());
+            if super::domain::bigmprop('y') || super::domain::bigmprop('c') {
+                eprintln!("MIP: BIGMPROP: fixed {} big-M binaries by the row violation, {} of them not fixed by the rounding of the usual propagation (all threads, process total)", super::domain::BIGMPROP_FIX.load(std::sync::atomic::Ordering::Relaxed), super::domain::BIGMPROP_EXTRA.load(std::sync::atomic::Ordering::Relaxed));
+            }
+            if super::submipbank::any() && !self.params.submip {
+                eprintln!("MIP: SUBMIPBANK: {}", self.smb_summary());
+            }
             if super::lcg1('k') {
                 let cs = self.lit_conflicts.carry_stats;
                 eprintln!("MIP: LCG1 k: conflicts carried from before the restart: added {}, used (pruned or tightened at least once) {}", cs[0], cs[1]);

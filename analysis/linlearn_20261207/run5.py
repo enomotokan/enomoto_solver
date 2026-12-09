@@ -25,6 +25,10 @@ ARMS = {
     "A_ps": {"ENOMOTO_MIP_PRELCG": "A", "ENOMOTO_MIP_PROBE_STRENGTHEN": "1"},
     "A_ia": {"ENOMOTO_MIP_PRELCG": "A", "ENOMOTO_MIP_IMPLAGG": "1"},
     "A_all": {"ENOMOTO_MIP_PRELCG": "A", "ENOMOTO_MIP_LINPRE": "1", "ENOMOTO_MIP_PROBE_STRENGTHEN": "1", "ENOMOTO_MIP_IMPLAGG": "1"},
+    # 前処理の LCG のポートフォリオ型 (PRELCG の N、analysis/prelcgn_20261209) と基準 (A・AP)
+    "AN": {"ENOMOTO_MIP_PRELCG": "AN"},
+    "AP": {"ENOMOTO_MIP_PRELCG": "AP"},
+    "APN": {"ENOMOTO_MIP_PRELCG": "APN"},
     # PROBE_STRENGTHEN と IMPLAGG を一緒に立てると、LINPRE によらず bnatt500・net12 が誤って実行不能になる (README 24 節)。そのため組は片方ずつ
     "A_lpps": {"ENOMOTO_MIP_PRELCG": "A", "ENOMOTO_MIP_LINPRE": "1", "ENOMOTO_MIP_PROBE_STRENGTHEN": "1"},
     "A_lpia": {"ENOMOTO_MIP_PRELCG": "A", "ENOMOTO_MIP_LINPRE": "1", "ENOMOTO_MIP_IMPLAGG": "1"},
@@ -86,6 +90,8 @@ for prob in PROBS:
             ll["ps_rows"] = sum(int(m.group(1)) for m in (re.search(r"strengthened (\d+) rows \(PROBE_STRENGTHEN\)", l) for l in err) if m)
             ll["ia_coefs"] = sum(int(m.group(1)) for m in (re.search(r"IMPLAGG: (\d+) coefficients", l) for l in err) if m)
             ll["linpre_bad"] = [l for l in err if l.startswith("LINPRE: not stashed")][:3]
+            pn = [l for l in err if l.startswith("PRELCG_N:")]
+            if pn: ll["prelcg_n"] = dict(zip(pn[-1].split()[1::2], pn[-1].split()[2::2]))
             with open(OUT, "a") as f:
                 f.write(json.dumps({"prob": prob, "arm": arm, "threads": threads, "seed": seed, "env": ARMS[arm], "result": res, "linlearn": ll, "commit": commit, "cpu": CPU, "tl": TL}) + "\n")
             q = res; print(prob, arm, threads, seed, q.get("status"), q.get("time"), q.get("nodes"), ll["conflicts"], ll["used_rows"], flush=True)
