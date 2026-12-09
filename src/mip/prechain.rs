@@ -27,6 +27,16 @@
 //!   LCG の解 → Local-MIP に inject、LCG の打ち切り値に頼る締め → FJ の範囲だけ ([`lcg_give`])。1 スレッドでは連鎖を立てず、
 //!   最初の LCG の回の前に FJ・Local-MIP を短く回す (ROOTFJ p の窓と同じ: 0.05 × 時間上限・5 秒まで、最初の解で止める)。
 //!
+//! - `Y` (試作、既定では使わない。`L` と使う。docs/backlog.md の 2026-12-09 の承認): 前処理の途中の縮みで FJ・Local-MIP を乗り換えさせる。
+//!   - 2 スレッド以上: [`refresh`] の乗り換えの判定を、決め打ちの比 (`ENOMOTO_T_MIP_PRECHAIN_REFRESH`) から、縮んだ量と乗り換えの手間の比に
+//!     替える。縮み `s` = 1 − (新しい問題の自由な列の非零) / (今の版の問題の自由な列の非零)、手間 `c` = スレッドが版を替えて探し始めるまでの
+//!     用意の秒 (これまでの最大)。今の版で回った秒 `t` に対し `s t >= c` なら乗り換える (今の版の残りの秒を、ここまでの秒で見積もる
+//!     「借りるか買うか」の形。閾値なし)。前処理の LCG の各回の終わりにも判定する ([`lcg_give`])。
+//!   - 1 スレッド: 前処理の LCG の各回の終わりに、今の問題の上で Local-MIP (暫定解がなければ FJ・Local-MIP) を一切れ回す。一切れの秒は
+//!     「直前の回の秒 × θ」、θ は一切れが暫定解を良くした・良くしなかった数のベータ分布 (始めは Beta(1, 1)) から引く (Thompson 抽出の
+//!     時分け)。使う秒の総量は最初の FJ の窓 (0.05 × 時間上限・5 秒まで) に収める。良くなった解は前処理の LCG と LP による固定の打ち切り値に
+//!     使う (今の `L` と同じ渡し方)。
+//!
 //! 主への解の受け渡しは今の根の FJ のスレッドと同じ受け渡し箱 (根のカットのループの各ラウンドで受け取る) なので、前処理の結果は
 //! スレッドの解に左右されない (前処理は決定的なまま)。
 use super::problem::MipProblem;
@@ -114,6 +124,9 @@ pub(crate) struct Shared {
     n_inject: AtomicU64,
     /// `R`: 範囲の外の主の暫定解から探し直させた数
     n_seed: AtomicU64,
+    /// `Y`: 今の版を置いた時刻と、スレッドが版を替えて探し始めるまでの用意の秒 (ナノ秒、これまでの最大。0 なら未だ測っていない)
+    ep_t: Mutex<Instant>,
+    setup_ns: AtomicU64,
     verbose: bool,
 }
 
@@ -195,6 +208,7 @@ impl Shared {
             // 主の暫定解は根の問題ごとに渡し直す (再スタートの後の主は新しい問題の空間で渡す)
             *self.main_inc.lock().unwrap() = None;
         }
+        *self.ep_t.lock().unwrap() = Instant::now();
         self.epoch_ver.store(ver, Ordering::Release);
         if let Some((_, _, x)) = old {
             match map_to(&q, &x) {
@@ -273,6 +287,7 @@ fn worker(sh: Arc<Shared>, id: usize, seed: u64) {
     let mut cl_round = 0u64;
     'epochs: loop {
         n_ep += 1;
+        let t_setup = Instant::now();
         let (ver, q) = sh.epoch();
         let is_root = ver == sh.root_ver.load(Ordering::Acquire);
         // 根の問題: 番号 0 のスレッドが FJ_P3 の問題を作る (止める合図・求解の期限で打ち切る)
@@ -320,6 +335,8 @@ fn worker(sh: Arc<Shared>, id: usize, seed: u64) {
         };
         let (lo0, up0) = (sp.col_lo.clone(), sp.col_up.clone());
         let mut lm = super::localmip::LocalMip::new(sp, &lo0, &up0, seed ^ 0x6A09_E667_F3BC_C909 ^ ver, true);
+        // `Y`: 版を替えて探し始めるまでの秒 (乗り換えの手間の見積もり、[`refresh`])
+        sh.setup_ns.fetch_max(t_setup.elapsed().as_nanos().min(u64::MAX as u128) as u64, Ordering::Relaxed);
         let (mut fj_lo, mut fj_up) = (lo0.clone(), up0.clone());
         let (mut seen_best, mut seen_main, mut seen_bnd) = (u64::MAX, u64::MAX, u64::MAX);
         let mut my_best = f64::INFINITY;
@@ -533,6 +550,17 @@ struct LcgX {
     lcg_obj_conflicts: u64,
     lcg_obj_learned: u64,
     lcg_obj_units: u64,
+    /// `Y` の 1 スレッド: (時間上限, 始めの時刻, 種)。立てたときだけ
+    y1t: Option<(f64, Instant, u64)>,
+    /// `Y` の 1 スレッド: 使った秒・一切れの成功と失敗の数・回数・乱数の状態・前の回の終わりの時刻
+    y_used: f64,
+    y_succ: u32,
+    y_fail: u32,
+    y_slices: u32,
+    y_rng: u64,
+    y_last: Option<Instant>,
+    /// `Y` の 1 スレッド: 一切れが使った手間 ([`crate::ticks::total`]) の合計 ([`y_ticks`])
+    y_ticks: f64,
 }
 
 thread_local! {
@@ -566,6 +594,7 @@ fn pre1t_fj(prob: &MipProblem) {
     let _ = super::heuristics::fj_lmip_mix(prob, &prob.col_lo, &prob.col_up, cap, seed ^ 0x5851_F42D_4C95_7F2D, &stop, &on_sol);
     super::heuristics::MIX_STALL.with(|c| c.set(prev_stall));
     let x = found.into_inner().unwrap().filter(|x| prob.is_feasible(x, 1e-6));
+    LCGX.with(|c| c.borrow_mut().y_used += t.elapsed().as_secs_f64());
     if verbose {
         eprintln!(
             "MIP: PRECHAIN L: 1-thread FJ + Local-MIP before the first presolve LCG round {:.2}s (cap {cap:.2}s): {} ({:.2}s)",
@@ -621,6 +650,11 @@ pub(crate) fn lcg_give(prob: &MipProblem, sol: Option<&[f64]>, units: &[super::c
     if !has('L') {
         return;
     }
+    // `Y`: 回の終わりにも乗り換えを判定する (2 スレッド以上) / 一切れ回す (1 スレッド。LCG の解を受け取った後)
+    if has('Y') {
+        refresh(prob);
+    }
+    let _y = YSlice(prob);
     LCGX.with(|c| {
         let mut c = c.borrow_mut();
         c.lcg_obj_conflicts += obj_used.0;
@@ -679,6 +713,116 @@ pub(crate) fn lcg_give(prob: &MipProblem, sol: Option<&[f64]>, units: &[super::c
             LCGX.with(|l| l.borrow_mut().n_give_units += k);
         }
     });
+}
+
+/// `Y` の 1 スレッド: [`lcg_give`] の終わり (LCG の解を最良に入れた後) に一切れ回すための印
+struct YSlice<'a>(&'a MipProblem);
+
+impl Drop for YSlice<'_> {
+    fn drop(&mut self) {
+        if has('Y') {
+            y1t_slice(self.0);
+        }
+    }
+}
+
+/// `Y` の 1 スレッドの一切れが使った手間の合計 (前処理の LCG の回の長さの勘定から除く、[`super::prelcg`])
+pub(crate) fn y_ticks() -> f64 {
+    LCGX.with(|c| c.borrow().y_ticks)
+}
+
+/// [0, 1) の一様乱数 (xorshift64*)
+fn y_unif(s: &mut u64) -> f64 {
+    *s ^= *s >> 12;
+    *s ^= *s << 25;
+    *s ^= *s >> 27;
+    (s.wrapping_mul(0x2545_F491_4F6C_DD1D) >> 11) as f64 / (1u64 << 53) as f64
+}
+
+/// Beta(a, b) (a, b は正の整数) を引く: (a + b − 1) 個の一様乱数の a 番目に小さい値
+fn y_beta(s: &mut u64, a: u32, b: u32) -> f64 {
+    let mut u: Vec<f64> = (0..(a + b - 1)).map(|_| y_unif(s)).collect();
+    u.sort_by(|x, y| x.total_cmp(y));
+    u[(a - 1) as usize]
+}
+
+/// `Y` の 1 スレッド: 前処理の LCG の回の終わりに、今の問題 `prob` の上で Local-MIP を一切れ回す (上の `Y` の説明)
+fn y1t_slice(prob: &MipProblem) {
+    let Some((tl, t0, seed)) = LCGX.with(|c| c.borrow().y1t) else { return };
+    if prob.n == 0 || super::heuristics::fj_feas_extend(prob) {
+        return;
+    }
+    let budget = if tl.is_finite() { (tunable!("ENOMOTO_T_MIP_FJ_TIME_FRAC", 0.05, f64) * tl).min(5.0) } else { 5.0 };
+    let (round_secs, left, theta, k) = LCGX.with(|c| {
+        let mut c = c.borrow_mut();
+        let now = Instant::now();
+        let r = now.duration_since(c.y_last.unwrap_or(t0)).as_secs_f64();
+        c.y_last = Some(now);
+        let (a, b) = (c.y_succ + 1, c.y_fail + 1);
+        let th = y_beta(&mut c.y_rng, a, b);
+        (r, budget - c.y_used, th, c.y_slices)
+    });
+    let mut secs = (round_secs * theta).min(left);
+    if tl.is_finite() {
+        secs = secs.min((tl - t0.elapsed().as_secs_f64()).max(0.0));
+    }
+    if secs <= 1e-3 {
+        return;
+    }
+    let verbose = LCGX.with(|c| c.borrow().verbose);
+    let best = pre_best(prob);
+    let found: Mutex<Option<Vec<f64>>> = Mutex::new(None);
+    let bz = best.as_ref().map_or(f64::INFINITY, |b| b.0);
+    let on_sol = |x: &[f64]| {
+        if prob.is_feasible(x, 1e-6) && better(prob.objective(x), found.lock().unwrap().as_ref().map_or(bz, |y| prob.objective(y))) {
+            *found.lock().unwrap() = Some(x.to_vec());
+        }
+    };
+    let t = Instant::now();
+    let tk0 = crate::ticks::total();
+    let salt = seed ^ 0x3C6E_F372_FE94_F82B ^ (k as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    match &best {
+        Some((_, y)) => {
+            if let Some(mut lm) = super::localmip::LocalMip::new(prob, &prob.col_lo, &prob.col_up, salt, true) {
+                lm.inject(y);
+                lm.run_secs(secs, None, &on_sol);
+            }
+        }
+        None => {
+            let stop = AtomicBool::new(false);
+            let prev_stall = super::heuristics::MIX_STALL.with(|c| c.replace(0.0));
+            let _ = super::heuristics::fj_lmip_mix(prob, &prob.col_lo, &prob.col_up, secs, salt, &stop, &on_sol);
+            super::heuristics::MIX_STALL.with(|c| c.set(prev_stall));
+        }
+    }
+    let used = t.elapsed().as_secs_f64();
+    let x = found.into_inner().unwrap();
+    let ok = x.is_some();
+    LCGX.with(|c| {
+        let mut c = c.borrow_mut();
+        c.y_used += used;
+        c.y_ticks += crate::ticks::total() - tk0;
+        c.y_slices += 1;
+        if ok {
+            c.y_succ += 1;
+        } else {
+            c.y_fail += 1;
+        }
+        if let Some(x) = &x {
+            c.best = Some(x.clone());
+        }
+        // 一切れの秒は次の回の秒に数えない
+        c.y_last = Some(Instant::now());
+    });
+    if verbose {
+        eprintln!(
+            "MIP: PRECHAIN Y: 1-thread slice {} on {} free columns: {used:.3}s (round {round_secs:.3}s x theta {theta:.3}, left {:.3}s): {}",
+            k + 1,
+            (0..prob.n).filter(|&j| prob.col_lo[j] < prob.col_up[j]).count(),
+            left - used,
+            x.as_ref().map_or("no better solution".to_string(), |x| format!("solution {:.10e}", prob.objective(x)))
+        );
+    }
 }
 
 /// 試作 `ENOMOTO_MIP_HEURCL` の `f` ([`super::solver::heurcl`]): 前処理の LCG の回の終わりに、その回に学んだ長さ 2 以上の節 (文字, 印 `u`) を
@@ -881,7 +1025,14 @@ pub(crate) fn arm(threads: usize, time_limit: f64, verbose: bool, seed: u64) {
     if on() && threads >= 2 {
         PENDING.with(|p| p.set(Some((threads, time_limit, Instant::now(), verbose, seed))));
     } else if on() && has('L') {
-        LCGX.with(|c| c.borrow_mut().pre1t = Some((time_limit, Instant::now(), verbose, seed)));
+        LCGX.with(|c| {
+            let mut c = c.borrow_mut();
+            c.pre1t = Some((time_limit, Instant::now(), verbose, seed));
+            if has('Y') {
+                c.y1t = Some((time_limit, Instant::now(), seed));
+                c.y_rng = seed ^ 0x2545_F491_4F6C_DD1D;
+            }
+        });
     }
 }
 
@@ -891,6 +1042,8 @@ pub(crate) fn disarm() {
     LCGX.with(|c| {
         let mut c = c.borrow_mut();
         c.pre1t = None;
+        // `Y` の 1 スレッドの一切れは最初の求解の前処理の間だけ (手間の合計 `y_ticks` は残す。前処理の LCG の時計が戻らないように)
+        c.y1t = None;
         if c.verbose && (c.n_take > 0 || c.n_give_sol > 0 || c.n_give_units > 0 || c.lpp_calls > 0 || c.lcg_obj_conflicts > 0) {
             eprintln!(
                 "MIP: PRECHAIN L summary: incumbents to the LCG {} (first at {}), LCG under the cutoff: {} conflicts, {} learned ({} units), LCG solutions to Local-MIP {}, cutoff-based LCG bounds to FJ {}, LP probing with a cutoff {} (children cut by the cutoff {}, reduced-cost fixings {})",
@@ -952,6 +1105,8 @@ fn spawn(q: Arc<MipProblem>, k: usize, deadline: (Instant, Instant), t0: Instant
         n_tight: AtomicU64::new(0),
         n_inject: AtomicU64::new(0),
         n_seed: AtomicU64::new(0),
+        ep_t: Mutex::new(Instant::now()),
+        setup_ns: AtomicU64::new(0),
         verbose,
     });
     let base = seed.wrapping_mul(0xD1B5_4A32_D192_ED03) ^ 0x5851_F42D_4C95_7F2D ^ salt.wrapping_mul(0xA076_1D64_78BD_642F);
@@ -994,13 +1149,27 @@ pub(crate) fn refresh(prob: &MipProblem) {
         }
         let free = |q: &MipProblem| (0..q.n).filter(|&j| q.col_lo[j] < q.col_up[j]).count();
         let (f0, f1) = (free(&q0), free(prob));
-        if (f1 as f64) <= tunable!("ENOMOTO_T_MIP_PRECHAIN_REFRESH", 0.8, f64) * f0 as f64 || prob.m as f64 <= 0.8 * q0.m as f64 {
+        let go = if has('Y') {
+            // 縮んだ量と乗り換えの手間の比 (上の `Y` の説明)
+            let (w0, w1) = (free_nnz(&q0), free_nnz(prob));
+            let c_set = c.sh.setup_ns.load(Ordering::Relaxed) as f64 * 1e-9;
+            let t_ep = c.sh.ep_t.lock().unwrap().elapsed().as_secs_f64();
+            w0 > 0 && w1 < w0 && c_set > 0.0 && (1.0 - w1 as f64 / w0 as f64) * t_ep >= c_set
+        } else {
+            (f1 as f64) <= tunable!("ENOMOTO_T_MIP_PRECHAIN_REFRESH", 0.8, f64) * f0 as f64 || prob.m as f64 <= 0.8 * q0.m as f64
+        };
+        if go {
             if c.sh.verbose {
                 eprintln!("MIP: PRECHAIN: the FJ/Local-MIP threads move to the smaller problem in the presolve ({} -> {} rows, {f0} -> {f1} free columns, {:.2}s)", q0.m, prob.m, c.sh.t0.elapsed().as_secs_f64());
             }
             c.sh.publish(Arc::new(prob.clone()), false);
         }
     });
+}
+
+/// `Y`: 自由な列 (下限 < 上限) の非零の数 (FJ・Local-MIP の手の重さの目安)
+fn free_nnz(q: &MipProblem) -> usize {
+    q.rows.iter().map(|r| r.iter().filter(|&&(j, _)| q.col_lo[j] < q.col_up[j]).count()).sum()
 }
 
 /// 根に入るときに主が呼ぶ: 走っている連鎖があれば根の問題 `q` を渡し、分け合う状態を返す (`None` なら今までどおり主が FJ のスレッドを

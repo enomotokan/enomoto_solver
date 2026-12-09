@@ -1796,6 +1796,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     lcgs_seq: u64,
     lcgs_sig: Option<(usize, usize, f64)>,
     lcgs_n: [u64; 3],
+    /// 試作 `ENOMOTO_MIP_KNOWREAD` の `e` ([`super::know`]): 倉庫の K2 を読んだ位置 (この求解の木の LCG の探索役に渡した所まで)
+    know_lcg_pos: usize,
     /// 試作 `LCGNODE` のノードの下の探索役 (根の定義域から作り、仮定でノードを渡す)。全体の探索役 (`hy_lcg`) とは分ける: 全体の探索役は
     /// 確かめられない葉で根の中だけで正しい節を足すので、それを持ち込むと仮定の下の矛盾が正しくなくなる。ノードの中だけで正しい節を
     /// 足した回の後は捨てて作り直す。`hy_lcg_node_z` はその好む値を置いたときの暫定解の値
@@ -2403,6 +2405,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     pub(super) learned2_at_build: usize,
     /// `learned2` の組ごとの印 (書いた・取り込んだときの刈りの上限、[`super::knowscope`])。`learned2` と同じ並び
     pub(super) learned2_u: Vec<f64>,
+    /// 試作 `ENOMOTO_MIP_LCGCLQ` ([`super::lcgclq`]): 元のクリークのグラフ ∪ 大域の学んだ組 で作ったグラフと、そのときの大域の学んだ組の数
+    pub(super) lcgclq_graph: Option<(std::sync::Arc<super::clique::CliqueGraph>, usize)>,
     /// 取り込み中の知識の印 (共有の記録・LCG のスレッド・再スタートの持ち越しから入れるとき、その知識の印。自分で学んだときは `None` で今の刈りの上限)
     pub(super) know_imp_u: Option<f64>,
     /// [加えた数, 刈ったノード, 締めた境界]
@@ -5530,6 +5534,25 @@ pub(crate) static SUBCAP_PROBE_SECS: std::sync::atomic::AtomicU64 = std::sync::a
 /// 今のスレッドがサブ MIP を解いているか (入れ子の深さ > 0)
 pub(crate) fn in_submip_thread() -> bool {
     super::heuristics::SUBMIP_DEPTH.with(|d| d.get()) > 0
+}
+
+/// 試作 `ENOMOTO_MIP_ROOTLPP` (既定は切、HEAD5 の依頼 2026-12-09): 根のカットのループと根のヒューリスティクスの後に、GAP1 u と同じ
+/// 打ち切り値つきの LP プロービング ([`Solver::lp_probe_cutoff`]) を、ギャップの門 (1e-3) なしで回す。止めるのは `STAGEEFF` と同じ
+/// 成果 ÷ 手間 (段の名 `r`、新しい閾値なし)。候補は根の LP の解で端数の 0-1 列 (整数に近い順)。固定は大域の境界に入れ、問題を縮める分は
+/// 直後の根の再スタートの判定に任せる。これを使うときは GAP1 u は回さない。文字:
+/// - 何か値があれば入 (`1` など)。`0`・`off` で切
+/// - `b`: 両側を試す (既定は遠い側だけ)
+/// - `p`: 子の LP の値を擬似費用の観測に入れ、打ち切り・実行不能の側は打ち切りの記録に入れる (強分枝の前の初期値)
+/// - 条件つきの下界の溜め (`ENOMOTO_MIP_CONDLB`) が入なら、生き残った子の値を溜める (GAP1 u と同じ)
+pub(crate) fn rootlpp(c: char) -> bool {
+    static V: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    V.get_or_init(|| match env_str!("ENOMOTO_MIP_ROOTLPP") {
+        Some(v) if v.is_empty() || v == "0" || v == "off" => None,
+        Some(v) => Some(v.to_string()),
+        None => None,
+    })
+    .as_ref()
+    .is_some_and(|v| c == '*' || v.contains(c))
 }
 
 /// 試作 `ENOMOTO_MIP_ROOTCAP=<文字>` (課題 ROOTCAP、analysis/rootcap_20261111.md。**未設定は `k` で既定で使う** (2026-11-21 採用、analysis/biglp_20261121 7 節)、`=0` で切る。ほかの文字は試作): 外側の根で、根のヒューリスティクス・サブ MIP・
@@ -8969,6 +8992,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         proof_snap_limit: f64::INFINITY,
         proof_hot: Vec::new(),
         lcgs_seq: 0,
+        know_lcg_pos: 0,
         lcgs_sig: None,
         lcgs_n: [0; 3],
         proof_touched: Vec::new(),
@@ -9044,6 +9068,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         learned2: Vec::new(),
         learned2_at_build: 0,
         learned2_u: Vec::new(),
+        lcgclq_graph: None,
         know_imp_u: None,
         lit_stats: [0; 3],
         lit_pos: 0,
@@ -12159,6 +12184,17 @@ impl<'a, L: MipLp> Solver<'a, L> {
     fn lcgshare_feed(&mut self, eng: &mut super::lcg::Engine) {
         use super::hybrid::lcgshare;
         let p = self.p;
+        // 試作 `ENOMOTO_MIP_KNOWREAD` の `e` ([`super::know`]、既定は切): 倉庫の K2 に前回から足された組のうち、今の刈りの上限で使えるもの
+        // (札の上限が今の上限以上。対称性・支配の札は除く: 探索役は木と別の対称性の約束 (LCGSYM) を使いうる) を、探索役の含意の表に足す
+        // (EQLIT の材料も兼ねる)。探索役の打ち切り値は木の刈りの上限以下で、締まるだけなので、足した組は探索役の中でずっと正しい。
+        // 探索役が学んで木に返す節は探索役の打ち切り値の印で返る ([`Self::add_lcg_clauses`] の呼び手)。その時に使えなかった組は読み直さない (安全な側)
+        if super::know::read_has('e') && !self.params.submip && super::know::cols() == p.n {
+            let lim = self.prune_limit();
+            let got = super::know::k2_since(&mut self.know_lcg_pos);
+            let pairs: Vec<(u32, u32)> = got.iter().filter(|e| e.scope.usable(lim, false, false)).map(|e| (e.a, e.b)).collect();
+            let added = if pairs.is_empty() { 0 } else { eng.add_conflict_pairs(p, &pairs) };
+            super::know::note_read_e(got.len() as u64, added as u64);
+        }
         // 試作 `ENOMOTO_MIP_RCROW` (1 スレッド): 溜めた被約費用の行を渡し、外の行の右辺を今の打ち切り値で締め直す
         if super::rcrow::on() && !self.params.submip && self.pool.is_none() {
             let u = self.prune_limit() - p.offset;
@@ -18941,8 +18977,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
         }
         // `ENOMOTO_MIP_GAP1` の `u` (試作、既定では使わない。analysis/gap1_tree_20261109.md): LP を解く打ち切り値つきのプロービング
-        if super::pseudocost::gap1().contains('u') && self.snap.is_none() && !self.params.submip && self.has_cutoff_value() {
-            self.gap1_lp_probe();
+        let rlpp = rootlpp('*') && self.snap.is_none() && !self.params.submip && self.has_cutoff_value();
+        if rlpp || (super::pseudocost::gap1().contains('u') && self.snap.is_none() && !self.params.submip && self.has_cutoff_value()) {
+            if rlpp {
+                self.rootlpp_probe();
+            } else {
+                self.gap1_lp_probe();
+            }
             if self.dom.infeasible {
                 if let Some(z) = self.incumbent.as_ref().map(|(z, _)| *z) {
                     if self.shared.as_ref().is_none_or(|s| !(s.best() < z)) {
@@ -31353,6 +31394,39 @@ impl<'a, L: MipLp> Solver<'a, L> {
         self.lp_probe_cutoff(tmax, max_gap, itlim, "GAP1 u");
     }
 
+    /// 試作 `ENOMOTO_MIP_ROOTLPP` ([`rootlpp`]): 根の後の LP プロービング。時間と子の反復の上限は GAP1 u と同じ (外側の上限)、ギャップの門なし、
+    /// 止めるのは STAGEEFF の `r`。計測用に、固定した整数列のうち根の LP の解で端数だった数・根の下界の変化・秒を 1 行出す
+    fn rootlpp_probe(&mut self) {
+        let p = self.p;
+        let t0 = Instant::now();
+        let x0 = self.lp.col_values();
+        let z0 = self.lp.objective() + p.offset;
+        let free0: Vec<bool> = (0..p.n).map(|j| p.is_int[j] && self.dom.global_lo[j] < self.dom.global_up[j]).collect();
+        let tmax = tunable!("ENOMOTO_T_MIP_GAP1_PROBE_TIME_FRAC", 0.1, f64) * if self.params.frac_tl().is_finite() { self.params.frac_tl() } else { 300.0 };
+        let iter_mult = tunable!("ENOMOTO_T_MIP_GAP1_PROBE_ITERMULT", 2.0, f64);
+        let itlim = (iter_mult * (self.root_lp_iters as f64 / 10.0).max(100.0)) as u64;
+        let pc0 = self.pc.observation_counts();
+        let [probed, lps, fixed] = self.lp_probe_cutoff(tmax, f64::INFINITY, itlim, "ROOTLPP");
+        let (mut nfix, mut nfrac) = (0usize, 0usize);
+        for j in 0..p.n {
+            if free0[j] && self.dom.global_lo[j] >= self.dom.global_up[j] {
+                nfix += 1;
+                nfrac += (j < x0.len() && (x0[j] - x0[j].round()).abs() > FEASTOL) as usize;
+            }
+        }
+        let z1 = if self.dom.infeasible { f64::INFINITY } else { self.lp.objective() + p.offset };
+        let secs = t0.elapsed().as_secs_f64();
+        let pc1 = self.pc.observation_counts();
+        if self.params.verbose {
+            eprintln!(
+                "MIP: ROOTLPP: probed {probed} columns ({lps} LPs), fixed by the probing {fixed}; integer columns fixed globally {nfix} (fractional in the root LP {nfrac}); root bound {z0:.10e} -> {z1:.10e}; pseudocost observations {:?} -> {:?}; {secs:.3}s (restarts {})",
+                (pc0.3, pc0.4),
+                (pc1.3, pc1.4),
+                self.params.restarts
+            );
+        }
+    }
+
     /// 試作 `ENOMOTO_MIP_REGPROBE` の診断 (HEAD5 の依頼): 今の大域の境界での問題の大きさを 1 行出す。行 = 自由な列を含む行、列・整数列 =
     /// 自由な列、非零 = 自由な列の非零、端数 = LP の解 `x` で端数 (1e-6 より) を取る自由な整数列。`fixed` は (固定した整数列の数, そのうち `x` で端数だった数)
     fn regp_size_line(&self, tag: &str, x: &[f64], fixed: Option<(usize, usize)>) {
@@ -31727,7 +31801,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let cut_z = self.incumbent.as_ref().map_or(self.prune_limit(), |(z, _)| *z).min(self.shared.as_ref().map_or(f64::INFINITY, |s| s.best()));
         let rel_gap = (cut_z - z0).max(0.0) / cut_z.abs().max(z0.abs()).max(1.0);
         // 試作 `ENOMOTO_MIP_REGPROBE` の `u`: ギャップの閾値を使わず、手数は `STAGEEFF` の `g` の止め方に任せる (外側の根の GAP1 u のときだけ)
-        let no_gap_gate = super::regprobe::has('u') && tag == "GAP1 u" && stageeff('g') && !self.params.submip && self.snap.is_none();
+        let no_gap_gate = (super::regprobe::has('u') && tag == "GAP1 u" && stageeff('g') && !self.params.submip && self.snap.is_none()) || tag == "ROOTLPP";
+        let rlpp = tag == "ROOTLPP";
+        let both = both || (rlpp && rootlpp('b'));
+        let rlpp_pc = rlpp && rootlpp('p');
         if !(rel_gap <= max_gap) && !no_gap_gate {
             if self.params.verbose {
                 eprintln!("MIP: {tag}: LP probing skipped (gap {rel_gap:.3e})");
@@ -31745,7 +31822,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // [節 (長さ 2 以上), 節が固定と同じ, 証明の行が作れない, 連鎖の回数, 連鎖した固定, 溜めた下界, RCROW の行]
         let mut rp = [0usize; 7];
         // `ENOMOTO_MIP_STAGEEFF` の `g` (既定) ([`stageeff`]): 外側の根の GAP1 u を成果で止める
-        let mut stage = if tag == "GAP1 u" && stageeff('g') { self.stage_begin("g", z0) } else { None };
+        let mut stage = if tag == "GAP1 u" && stageeff('g') {
+            self.stage_begin("g", z0)
+        } else if rlpp {
+            self.stage_begin("r", z0)
+        } else {
+            None
+        };
         'outer: for _ in 0..max_rounds {
             rounds += 1;
             let x = self.lp.col_values();
@@ -31766,6 +31849,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             cands.sort_by(|&a, &b| (0.5 - (x[b] - x[b].floor())).abs().total_cmp(&(0.5 - (x[a] - x[a].floor())).abs()));
             let mut saved = self.lp.save_state();
             let it0 = self.lp.total_iterations();
+            let z_round = self.lp.objective();
             let mut fixes: Vec<(usize, f64)> = Vec::new();
             let mut applied = 0usize;
             for &j in &cands {
@@ -31799,6 +31883,17 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     st_cnt[match st { LpStatus::Optimal => 0, LpStatus::Infeasible => 1, LpStatus::ObjectiveBound => 2, _ => 3 }] += 1;
                     if st == LpStatus::Optimal {
                         max_rise = max_rise.max(self.lp.objective() + p.offset - z);
+                    }
+                    // `ROOTLPP` の `p`: 子の LP の値を擬似費用の観測に (打ち切り・実行不能は打ち切りの記録に)。上限で止まった LP は使わない
+                    if rlpp_pc && !genint {
+                        match st {
+                            LpStatus::Optimal => {
+                                let delta = if k == 1 { ce - x[j] } else { x[j] - fl };
+                                self.pc.add_observation(j, k == 1, delta, self.lp.objective() - z_round);
+                            }
+                            LpStatus::Infeasible | LpStatus::ObjectiveBound if !self.lpinf_untrusted(st) => self.pc.add_cutoff(j, k == 1),
+                            _ => {}
+                        }
                     }
                     // 際どい実行不能 ([`lp_farkas_marginal`]) は信用しない (固定しない)
                     let untrusted = self.lpinf_untrusted(st);
@@ -33772,7 +33867,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         // 試作 `ENOMOTO_MIP_LEARN2` ([`super::learn2`]): 長さ 2 の 0-1 の節を衝突の組の形で覚える (LCGSYM の写した節は除く)。
         // リテラル `x <= v` (v < 1) は x = 0、`x >= v` (v > 0) は x = 1。衝突の組の文字は 2j が x_j = 1、2j + 1 が x_j = 0
-        if ok && l.len() == 2 && !self.lit_conflicts.mark_img && (super::learn2('r') || super::learn2('e') || super::learn2('t') || (super::scceq::has('r') && !self.params.submip)) {
+        if ok && l.len() == 2 && !self.lit_conflicts.mark_img && (super::learn2('r') || super::learn2('e') || super::learn2('t') || (super::scceq::has('r') && !self.params.submip) || super::lcgclq::on()) {
             let lit = |&(j, upper, v): &(usize, bool, f64)| -> Option<u32> {
                 let bin = self.p.is_int[j] && self.dom.global_lo[j] == 0.0 && self.dom.global_up[j] == 1.0;
                 match (bin, upper) {
@@ -33785,6 +33880,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 if a / 2 != b / 2 {
                     self.learned2.push((a.min(b), a.max(b)));
                     self.learned2_u.push(ku);
+                    if super::lcgclq::on() {
+                        super::lcgclq::STATS[0].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        if ku.is_infinite() {
+                            super::lcgclq::STATS[1].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        }
+                    }
                     knowscope::add(knowscope::Store::Learned2, ku, 1);
                     // `t`: 木の定義域の含意の表にすぐ足す (大域的に成り立つ。足す前に固定された列からは伝播しないが、同じ節はプールが伝播する)。
                     // 学んだ節が前にクリークのカットの表を作ったときの 2 倍になったら、表を作り直させる ([`Self::clique_graph_get`])
@@ -41648,9 +41749,28 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     eprintln!("MIP: CMIRGEN high f0 (> 0.995) CMIR cuts (all threads): made {} (f0 <= 0.999 {}, <= 0.9999 {}, above {}), finished {}, kept {}, dropped by the coefficient range {}, dropped otherwise {}; kept coefficient range <= 1e2 {}, <= 1e4 {}, <= 1e6 {}", hf[0], hf[1], hf[2], hf[3], hf[4], hf[5], hf[6], hf[7], hf[8], hf[9], hf[10]);
                 }
             }
+            if super::lcgclq::on() {
+                let st: Vec<u64> = super::lcgclq::STATS.iter().map(|a| a.load(std::sync::atomic::Ordering::Relaxed)).collect();
+                eprintln!("MIP: LCGCLQ (all threads): learned 2-literal 0-1 clauses {} (global {}), graph rebuilds {}, global learned pairs used {} (not in the clique graph {}), cliques separated {}, candidates (>= 3 literals with a new pair) {}, candidate literals {}", st[0], st[1], st[2], st[3], st[4], st[5], st[6], st[7]);
+            }
+            if super::cuts::cmirclq_on() {
+                let st: Vec<u64> = super::cuts::CMIRCLQ_STATS.iter().map(|a| a.load(std::sync::atomic::Ordering::Relaxed)).collect();
+                eprintln!("MIP: CMIRCLQ (all threads): 0-1 terms seen {}, substituted by a clique {}, clique literals {}, neighbor lookups {}", st[0], st[1], st[2], st[3]);
+            }
+            if super::cutclq::gub_on() {
+                let st: Vec<u64> = super::cutclq::GUB_STATS.iter().map(|a| a.load(std::sync::atomic::Ordering::Relaxed)).collect();
+                eprintln!("MIP: GUBCOVER (all threads): knapsacks tried {}, GUB covers made {}, merged groups {}, adjacency checks {}", st[0], st[1], st[2], st[3]);
+            }
             if super::cutclq::on() {
                 let st: Vec<u64> = super::cutclq::STATS.iter().map(|a| a.load(std::sync::atomic::Ordering::Relaxed)).collect();
                 eprintln!("MIP: CUTCLQ (all threads): cuts seen {}, tightened {}, coefficients lowered {}, raised {}, removed {}, neighbor lookups {}, debug solution cut off {}, stopped by the work budget {}", st[0], st[1], st[2], st[3], st[4], st[5], st[6], st[7]);
+            }
+            if super::cutclq::diag_on() {
+                for (k, name) in ["other", "clique"].iter().enumerate() {
+                    let d: Vec<u64> = super::cutclq::DIAG[k].iter().map(|a| a.load(std::sync::atomic::Ordering::Relaxed)).collect();
+                    let m = d[0].max(1) as f64;
+                    eprintln!("MIP: CLQDIAG {name}: finished cuts {}, mean efficacy {:.6}, mean max parallelism to LP rows {:.4}, >= 0.99 {}, >= 0.9 {}, mean nonzeros {:.1}", d[0], d[1] as f64 / 1e6 / m, d[2] as f64 / 1e6 / m, d[3], d[4], d[5] as f64 / m);
+                }
             }
             if gap4('l') {
                 eprintln!("MIP: GAP4 l: cuts shortened to 100 + 0.15 n nonzeros (all threads): {}", super::separation::GAP4_CUT_SHORTENED.load(std::sync::atomic::Ordering::Relaxed));
