@@ -12,7 +12,7 @@
 |---|---|
 | 0 | Gzru |
 | 1 | FVbj |
-| 2 | Fd1i |
+| 2 | Gm3w (Fd1i から付け替え) |
 | 3 | GATE (JhRi) |
 
 misc07・rout・bnatt400 の 1T の振れは、GATE が種 4〜8 を足して確かめる (`res_wx_t1.jsonl`)。
