@@ -13207,13 +13207,6 @@ fn probe(prob: &mut MipProblem, verbose: bool, submip: bool) -> Option<bool> {
         eprintln!("MIP: probing: {} implied bounds kept", implied.len());
     }
     prob.implied_bounds = implied;
-    // 試作 `ENOMOTO_MIP_IMPLAGG` ([`impl_coef_tighten`]、既定では使わない。analysis/survey_20261202 の案 7): 含意で締めた境界による 0-1 列の係数の強化
-    if env_str!("ENOMOTO_MIP_IMPLAGG").is_some() && !submip {
-        let k = impl_coef_tighten(prob, &dom.lo, &dom.up);
-        if verbose {
-            eprintln!("MIP: probing: IMPLAGG: {k} coefficients of binaries tightened with {} implied bounds", prob.implied_bounds.len());
-        }
-    }
     // `ENOMOTO_MIP_PROBE_STRENGTHEN`: 集めた行の置き換えを当てる (列 j が固定された行は飛ばす。固定で行から消える)
     if want_strengthen && !st_best.is_empty() {
         let mut rows_sorted: Vec<(usize, (f64, usize, f64, f64, f64))> = st_best.into_iter().collect();
@@ -13251,6 +13244,16 @@ fn probe(prob: &mut MipProblem, verbose: bool, submip: bool) -> Option<bool> {
         }
         if verbose {
             eprintln!("MIP: probing: strengthened {k} rows (PROBE_STRENGTHEN)");
+        }
+    }
+    // 試作 `ENOMOTO_MIP_IMPLAGG` ([`impl_coef_tighten`]、既定では使わない。analysis/survey_20261202 の案 7): 含意で締めた境界による 0-1 列の係数の強化。
+    // `PROBE_STRENGTHEN` の置き換えの後に当てる: 置き換えは行の増分を元の行で測っているので、先に係数・右辺を変えた行へ足すと
+    // 同じ行を 2 回締めることになり正しくない (両方を立てると bnatt500・net12 を実行不能と誤った。analysis/probefuse_20261207 4.11)。
+    // この締めは今の行から測り直すので、後なら正しい
+    if env_str!("ENOMOTO_MIP_IMPLAGG").is_some() && !submip {
+        let k = impl_coef_tighten(prob, &dom.lo, &dom.up);
+        if verbose {
+            eprintln!("MIP: probing: IMPLAGG: {k} coefficients of binaries tightened with {} implied bounds", prob.implied_bounds.len());
         }
     }
     PROBE_GAIN.with(|f| f.set((fixed, tightened, if want_equiv { PROBE_EQUIV.with(|e| e.borrow().len()) } else { 0 })));
