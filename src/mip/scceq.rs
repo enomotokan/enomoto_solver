@@ -300,6 +300,112 @@ pub(crate) fn run(p: &MipProblem, lo: &[f64], up: &[f64], pairs: &mut Vec<(u32, 
     }
     add_rows(p, lo, up, &free, &mut g);
     let nn = g.nodes;
+    let core = match solve(&g, n, &free, pairs.len()) {
+        Ok(c) => c,
+        Err((_, why)) => {
+            if verbose {
+                eprintln!("MIP: SCCEQ {place}: {why}");
+            }
+            return None;
+        }
+    };
+    let Core { equiv, fix, ncomp, disc, fin, tree_pair } = core;
+    let desc = |a: u32, b: u32| -> bool { disc[a as usize] < disc[b as usize] && fin[b as usize] < fin[a as usize] };
+    // 推移簡約: どちらの向きも木の辺でなく、木の上の別の道で着く組を捨てる
+    let mut removed = 0usize;
+    if prune {
+        let mut keep = vec![true; pairs.len()];
+        for (k, &(a, b)) in pairs.iter().enumerate() {
+            let (ja, jb) = ((a / 2) as usize, (b / 2) as usize);
+            if tree_pair[k] || ja >= n || jb >= n || !free[ja] || !free[jb] || a == b || ja == jb {
+                continue;
+            }
+            if desc(a, b ^ 1) || desc(b, a ^ 1) {
+                keep[k] = false;
+                removed += 1;
+            }
+        }
+        if removed > 0 {
+            let mut it = keep.iter();
+            pairs.retain(|_| *it.next().unwrap());
+        }
+    }
+    let work = (nn + g.edges.len()) as u64;
+    let gain = equiv.len() + fix.len();
+    ST.with(|s| {
+        let mut s = s.borrow_mut();
+        if s.runs == 0 {
+            s.work[3] = work;
+        }
+        s.work[0] += work;
+        if gain > 0 {
+            s.work[1] += work;
+        } else {
+            s.work[2] += work;
+        }
+        s.runs += 1;
+        s.last = Some(sig);
+        s.tot[0] += equiv.len();
+        s.tot[1] += fix.len();
+        s.tot[2] += removed;
+    });
+    if verbose {
+        eprintln!(
+            "MIP: SCCEQ {place}: {} free binaries, {} aux nodes, {} edges ({} pairs, {} learned); {} components; equivalences {}, fixings {}, transitive pairs removed {}; work {work} ({:.3}s)",
+            nfree,
+            nn - 2 * n,
+            g.edges.len(),
+            pairs.len() + removed,
+            extra.len(),
+            ncomp,
+            equiv.len(),
+            fix.len(),
+            removed,
+            t0.elapsed().as_secs_f64()
+        );
+    }
+    Some(Out { equiv, fix, removed })
+}
+
+/// 試作 `ENOMOTO_MIP_EQLIT` ([`super::eqlit`]): 状態 (手数の配り・材料の印・覚えた組) を使わずに、衝突の組 `pairs` と
+/// (`rows` なら) 問題の行から含意のグラフを作り、固定と同値を出す (推移簡約はしない)。`lo`・`up` は列の境界 (自由な 0-1 列を決め、
+/// 行の衝突の判定に使う)。実行不能なら `Err((列, 理由))`。手数 (節点 + 辺の数) も返す
+pub(crate) fn analyze(p: &MipProblem, lo: &[f64], up: &[f64], pairs: &[(u32, u32)], rows: bool) -> (Result<Out, (usize, String)>, u64) {
+    let n = p.n;
+    let free: Vec<bool> = (0..n).map(|j| p.is_int[j] && lo[j] == 0.0 && up[j] == 1.0).collect();
+    let mut g = G { nodes: 2 * n, edges: Vec::new() };
+    for &(a, b) in pairs {
+        let (ja, jb) = ((a / 2) as usize, (b / 2) as usize);
+        if ja >= n || jb >= n || !free[ja] || !free[jb] || (ja == jb && a != b) {
+            continue;
+        }
+        g.add(a, b ^ 1, u32::MAX);
+        if a != b {
+            g.add(b, a ^ 1, u32::MAX);
+        }
+    }
+    if rows {
+        add_rows(p, lo, up, &free, &mut g);
+    }
+    let work = (g.nodes + g.edges.len()) as u64;
+    let r = solve(&g, n, &free, 0).map(|c| Out { equiv: c.equiv, fix: c.fix, removed: 0 });
+    (r, work)
+}
+
+/// [`solve`] の結果: 固定・同値と、推移簡約に使う時刻印 (入った・出た時刻) と木の辺に使われた組
+struct Core {
+    equiv: Vec<(usize, usize, bool)>,
+    fix: Vec<(usize, f64)>,
+    ncomp: usize,
+    disc: Vec<u32>,
+    fin: Vec<u32>,
+    tree_pair: Vec<bool>,
+}
+
+/// 含意のグラフ `g` (文字の節点 0..2n と補助の節点) の強連結成分 (反復の Tarjan)・時刻印から、固定と同値を出す。
+/// `free` の列の文字だけから探す。`npairs` は出どころが組の番号の辺の組の数。実行不能なら (列, 理由) を返す
+fn solve(g: &G, n: usize, free: &[bool], npairs: usize) -> Result<Core, (usize, String)> {
+    let nn = g.nodes;
     // 隣接 (CSR)
     let mut start = vec![0u32; nn + 1];
     for &(u, _, _) in &g.edges {
@@ -323,7 +429,7 @@ pub(crate) fn run(p: &MipProblem, lo: &[f64], up: &[f64], pairs: &mut Vec<(u32, 
     let mut on_stack = vec![false; nn];
     let mut stack: Vec<u32> = Vec::new();
     let mut call: Vec<(u32, u32)> = Vec::new(); // (節点, 次に見る辺)
-    let mut tree_pair = vec![false; pairs.len()];
+    let mut tree_pair = vec![false; npairs];
     let mut comp_root: Vec<u32> = Vec::new();
     let mut clock = 0u32;
     // 文字の節点から始める (補助の節点は文字から着く分だけで足りる)
@@ -390,10 +496,7 @@ pub(crate) fn run(p: &MipProblem, lo: &[f64], up: &[f64], pairs: &mut Vec<(u32, 
         }
         let c = comp[l as usize];
         if comp[(l ^ 1) as usize] == c {
-            if verbose {
-                eprintln!("MIP: SCCEQ {place}: x{} and its negation are in one component: infeasible", l / 2);
-            }
-            return None;
+            return Err(((l / 2) as usize, format!("x{} and its negation are in one component: infeasible", l / 2)));
         }
         let r = comp_root[c as usize];
         if r == l ^ 1 || desc(r, l ^ 1) {
@@ -408,10 +511,7 @@ pub(crate) fn run(p: &MipProblem, lo: &[f64], up: &[f64], pairs: &mut Vec<(u32, 
         let (f1, f0) = (falsec[comp[2 * j] as usize], falsec[comp[2 * j + 1] as usize]);
         match (f1, f0) {
             (true, true) => {
-                if verbose {
-                    eprintln!("MIP: SCCEQ {place}: x{j} implies both values false: infeasible");
-                }
-                return None;
+                return Err((j, format!("x{j} implies both values false: infeasible")));
             }
             (true, false) => fix.push((j, 0.0)),
             (false, true) => fix.push((j, 1.0)),
@@ -442,60 +542,7 @@ pub(crate) fn run(p: &MipProblem, lo: &[f64], up: &[f64], pairs: &mut Vec<(u32, 
         // r の成分に ¬ がつく形も、正の文字 l の成分で 1 度だけ数える (l と r の否定が同じ成分なら、¬l と ¬r の成分の代表は別の列)
         equiv.push(((r / 2) as usize, j, (r & 1) == 1));
     }
-    // 推移簡約: どちらの向きも木の辺でなく、木の上の別の道で着く組を捨てる
-    let mut removed = 0usize;
-    if prune {
-        let mut keep = vec![true; pairs.len()];
-        for (k, &(a, b)) in pairs.iter().enumerate() {
-            let (ja, jb) = ((a / 2) as usize, (b / 2) as usize);
-            if tree_pair[k] || ja >= n || jb >= n || !free[ja] || !free[jb] || a == b || ja == jb {
-                continue;
-            }
-            if desc(a, b ^ 1) || desc(b, a ^ 1) {
-                keep[k] = false;
-                removed += 1;
-            }
-        }
-        if removed > 0 {
-            let mut it = keep.iter();
-            pairs.retain(|_| *it.next().unwrap());
-        }
-    }
-    let work = (nn + g.edges.len()) as u64;
-    let gain = equiv.len() + fix.len();
-    ST.with(|s| {
-        let mut s = s.borrow_mut();
-        if s.runs == 0 {
-            s.work[3] = work;
-        }
-        s.work[0] += work;
-        if gain > 0 {
-            s.work[1] += work;
-        } else {
-            s.work[2] += work;
-        }
-        s.runs += 1;
-        s.last = Some(sig);
-        s.tot[0] += equiv.len();
-        s.tot[1] += fix.len();
-        s.tot[2] += removed;
-    });
-    if verbose {
-        eprintln!(
-            "MIP: SCCEQ {place}: {} free binaries, {} aux nodes, {} edges ({} pairs, {} learned); {} components; equivalences {}, fixings {}, transitive pairs removed {}; work {work} ({:.3}s)",
-            nfree,
-            nn - 2 * n,
-            g.edges.len(),
-            pairs.len() + removed,
-            extra.len(),
-            ncomp,
-            equiv.len(),
-            fix.len(),
-            removed,
-            t0.elapsed().as_secs_f64()
-        );
-    }
-    Some(Out { equiv, fix, removed })
+    Ok(Core { equiv, fix, ncomp, disc, fin, tree_pair })
 }
 
 #[cfg(test)]

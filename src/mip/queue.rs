@@ -687,6 +687,12 @@ impl NodeQueue {
         }
     }
 
+    /// 試作 `ENOMOTO_MIP_QREPRUNE` ([`super::solver`] の `qreprune_tick`): `dead` が真のノードを外して返す (下界の順)
+    pub fn remove_if(&mut self, mut dead: impl FnMut(&OpenNode) -> bool) -> Vec<OpenNode> {
+        let ids: Vec<usize> = self.by_lb.iter().map(|&(_, id)| id).filter(|&id| self.nodes[id].as_ref().is_some_and(&mut dead)).collect();
+        ids.into_iter().map(|id| self.remove(id)).collect()
+    }
+
     /// ノードをすべて取り出す (枠の世代は保つので、取り出す前の (枠, 世代) ではもう取り出せない)。
     pub fn take_all(&mut self) -> Vec<OpenNode> {
         let ids: Vec<usize> = self.by_lb.iter().map(|&(_, id)| id).collect();

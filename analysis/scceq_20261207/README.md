@@ -68,6 +68,24 @@
   - PRELCG の回の同値は F の軌道で広げ、固定は軌道で閉じる。
   - 対称の fuzz でも誤答はない。
 
+### 2.1 本当のスレッド数の fuzz (2026-12-07 追記)
+
+- 経緯: 上の fuzz の「1T・4T」は、台本が threads を Model.solve に渡していなかったので、木はどちらも 2 スレッドだった
+  (analysis/fuzzthreads_20261207)。
+- 回し方: `fuzz_threads.sh` で回し直した。既定の 15 本を写して SCCEQ=1 を足したもので、各本の THREADS-SEEN が指定と合うことを確かめた。
+- 結果:
+  - SCCEQ=1 は 1T・4T とも誤答 0。
+  - SCCEQ=1 + PRELCG=A は 4T で誤答 0 (最後の 2 本、components と mcf は回す時間の上限で止まった)。
+  - SCCEQ=1 + PRELCG=A の 1T で誤答が 1 つ出た。rcbig と bigbound の同じ問題、rc 型の種 581 で、HiGHS が最適 270 なのに、こちらは「不能」と答えた。
+- 種 581 の切り分け
+  - PRELCG=A だけ (SCCEQ なし) の 1T でも同じ誤答が出る。4T と SCCEQ=1 だけでは正しい。p・l・r・u の文字それぞれでも変わらない。
+  - なので SCCEQ の誤りではない。PRELCG の被約費用の固定 (after_first_lp) の問題。
+  - ログでは、round 1 で解 270 を見つけ (searching below it)、最初の LP の後の被約費用の固定で 16 の境界を締める。
+    round 2 で「不能」になり、そのまま不能と答えている。
+    解 270 が最適の証しになるはずのところで、解を持ったまま「不能」を返しているように見える。
+  - PRELCG の担当 (EwwjY) に知らせた。
+- 時間: PRELCG=A の 4T は genlazy が遅い (60 問で 38 秒、SCCEQ=1 だけなら 4.6 秒)。A と A+SCC は同じ (37.9 と 38.3 秒) なので、PRELCG=A の側の遅さ。
+
 ## 3. 計測
 
 - 条件: src 14ef9f103、上限 300 秒。8 問 × 1T・4T × 種 1・2 × 4 設定。

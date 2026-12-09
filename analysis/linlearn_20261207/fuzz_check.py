@@ -5,8 +5,9 @@ python analysis/linlearn_20261207/fuzz_check.py 問題数 [開始seed] 2> 標準
 環境変数 ENOMOTO_MIP_LINLEARN (既定 1o)・ENOMOTO_MIP_PRELCG (既定 A)・ENOMOTO_MIP_THREADS はそのまま渡る。"""
 import os, sys, tempfile, time
 from pathlib import Path
-os.environ.setdefault("ENOMOTO_MIP_LINLEARN", "1o")
-os.environ.setdefault("ENOMOTO_MIP_PRELCG", "A")
+if not os.environ.get("LINLEARN_FUZZ_DEFAULT"):  # 1 なら既定のまま (LINLEARN・PRELCG を足さない。既定化の確かめ用)
+    os.environ.setdefault("ENOMOTO_MIP_LINLEARN", "1o")
+    os.environ.setdefault("ENOMOTO_MIP_PRELCG", "A")
 os.environ["ENOMOTO_MIP_LINLEARN_CHECK"] = "1"
 os.environ["ENOMOTO_MIP_NO_PRESOLVE"] = "1"
 os.environ["ENOMOTO_MIP_REL_GAP"] = "1e-9"

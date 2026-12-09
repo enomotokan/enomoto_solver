@@ -34,6 +34,8 @@ struct Rec {
     iters: u64,
     prop: f64,
     closed: bool,
+    /// 閉じたうち、打ち切り値 (LP の下界) で閉じた葉が増えた (診断 `ENOMOTO_MIP_LCGPROOF` の分け)
+    bound: bool,
     /// 取り出したときに刈れた: (刈る節が木のプールにあったか, その節を学んだ時刻)
     at_pop: Option<(bool, f64)>,
 }
@@ -44,19 +46,22 @@ pub(crate) struct Waste {
     learn_t: HashMap<u64, f64>,
     dom: Option<Domain>,
     recs: Vec<Rec>,
-    /// 今のノード: (記録の番号, 取り出した時刻, LP の反復, 閉じた葉の数, 伝播の秒)
-    cur: Option<(usize, f64, u64, u64, f64)>,
+    /// 今のノード: (記録の番号, 取り出した時刻, LP の反復, 閉じた葉の数, 伝播の秒, 打ち切り値で閉じた葉の数)
+    cur: Option<(usize, f64, u64, u64, f64, u64)>,
     hist_lits: u64,
     /// 木の学んだ節のプールの伝播の秒と回数 (`lit_prop` で足す)
     pub prop_secs: f64,
     pub prop_calls: u64,
+    /// 取り出したときに見た刈りの上限と、それが最後に締まった時刻 (0 番のスレッドが見た暫定解の改善)
+    last_lim: f64,
+    t_inc: f64,
 }
 
 impl Waste {
     pub(crate) fn new(p: &MipProblem) -> Self {
         let mut pool = LitConflictPool::new_with(p.n, usize::MAX >> 4, true, false);
         pool.set_max_age(u32::MAX);
-        Waste { pool, learn_t: HashMap::new(), dom: None, recs: Vec::new(), cur: None, hist_lits: 0, prop_secs: 0.0, prop_calls: 0 }
+        Waste { pool, learn_t: HashMap::new(), dom: None, recs: Vec::new(), cur: None, hist_lits: 0, prop_secs: 0.0, prop_calls: 0, last_lim: f64::INFINITY, t_inc: 0.0 }
     }
 
     fn dom_mut(&mut self, p: &MipProblem, glo: &[f64], gup: &[f64]) -> &mut Domain {
@@ -134,8 +139,14 @@ impl Waste {
 
     /// 0 番のスレッドがノードを取り出した (前のノードを締めくくってから、このノードを調べる)
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn begin(&mut self, p: &MipProblem, glo: &[f64], gup: &[f64], changes: &[BoundChange], depth: u32, t: f64, iters: u64, leaves: u64, tree: &LitConflictPool) {
+    /// `lim` は今の刈りの上限
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn begin(&mut self, p: &MipProblem, glo: &[f64], gup: &[f64], changes: &[BoundChange], depth: u32, t: f64, iters: u64, leaves: (u64, u64), lim: f64, tree: &LitConflictPool) {
         self.end(t, iters, leaves);
+        if lim < self.last_lim {
+            self.last_lim = lim;
+            self.t_inc = t;
+        }
         self.dom_mut(p, glo, gup);
         let ch: Vec<(usize, bool, f64)> = changes.iter().map(|c| (c.col, c.upper, c.value)).collect();
         let at_pop = if self.learn_t.is_empty() {
@@ -151,25 +162,30 @@ impl Waste {
             })
         };
         let changes = at_pop.is_none().then_some(ch);
-        self.recs.push(Rec { changes, depth, pop_t: t, end_t: t, secs: 0.0, iters: 0, prop: 0.0, closed: false, at_pop });
-        self.cur = Some((self.recs.len() - 1, t, iters, leaves, self.prop_secs));
+        self.recs.push(Rec { changes, depth, pop_t: t, end_t: t, secs: 0.0, iters: 0, prop: 0.0, closed: false, bound: false, at_pop });
+        self.cur = Some((self.recs.len() - 1, t, iters, leaves.0, self.prop_secs, leaves.1));
     }
 
-    /// 今のノードを締めくくる (次の取り出し・探索の終わり)
-    pub(crate) fn end(&mut self, t: f64, iters: u64, leaves: u64) {
-        if let Some((i, t0, it0, l0, pr0)) = self.cur.take() {
+    /// 今のノードを締めくくる (次の取り出し・探索の終わり)。`leaves` は (閉じた葉の数, そのうち打ち切り値で閉じた数)
+    pub(crate) fn end(&mut self, t: f64, iters: u64, leaves: (u64, u64)) {
+        if let Some((i, t0, it0, l0, pr0, b0)) = self.cur.take() {
             let r = &mut self.recs[i];
             r.end_t = t;
             r.secs = t - t0;
             r.iters = iters.saturating_sub(it0);
-            r.closed = leaves > l0;
+            r.closed = leaves.0 > l0;
+            r.bound = leaves.1 > b0;
             r.prop = self.prop_secs - pr0;
         }
     }
 
     /// 探索の終わり: 取り出したときに刈れなかったノードを全部の履歴で調べ直し、まとめを 1 行で出す
-    pub(crate) fn finish(&mut self, p: &MipProblem, t: f64, iters: u64, leaves: u64, tree: &LitConflictPool) {
+    /// 最後に刈りの上限が締まった (暫定解が良くなった) 後に取り出したノードを別に数える (診断 `ENOMOTO_MIP_LCGPROOF`)
+    pub(crate) fn finish(&mut self, p: &MipProblem, t: f64, iters: u64, leaves: (u64, u64), tree: &LitConflictPool) {
         self.end(t, iters, leaves);
+        let t_inc = self.t_inc;
+        // 最後の暫定解の後: [打ち切り値で閉じた, 実行不能で閉じた, 分枝した] × [全部, 取り出したときに LCG の節で刈れた, 後で学んだ節で刈れる]
+        let mut aft = [[0u64; 3]; 3];
         // [閉じた, 分枝した] × [全部, (i), (ii), (iii)] × [数, 重み, 秒, 反復, 伝播の秒]、遅れの和 [(i)+(ii) の閉じた時刻 − 学んだ時刻, (iii) の学んだ時刻 − 取り出した時刻] と数
         let mut a = [[[0f64; 5]; 4]; 2];
         let mut gap = [[0f64; 2]; 2];
@@ -197,6 +213,15 @@ impl Waste {
                     gap[0][1] += 1.0;
                 }
             }
+            if r.pop_t >= t_inc {
+                let k3 = if !r.closed { 2 } else if r.bound { 0 } else { 1 };
+                aft[k3][0] += 1;
+                match cat {
+                    1 | 2 => aft[k3][1] += 1,
+                    3 => aft[k3][2] += 1,
+                    _ => {}
+                }
+            }
             let w = 0.5f64.powi(r.depth as i32);
             let cats: &[usize] = if cat == 0 { &[0] } else { &[0, cat] };
             for &c in cats {
@@ -212,7 +237,7 @@ impl Waste {
         let cls = |k: usize| format!("{{\"all\": {}, \"i_not_in_pool\": {}, \"ii_in_pool\": {}, \"iii_learned_later\": {}}}", fmt(&a[k][0]), fmt(&a[k][1]), fmt(&a[k][2]), fmt(&a[k][3]));
         let n_hist = self.learn_t.len();
         eprintln!(
-            "LCGWASTE: {{\"hist\": {}, \"hist_len_avg\": {:.2}, \"closed\": {}, \"branched\": {}, \"gap_avail_to_closed_avg\": {:.3}, \"gap_n\": {}, \"gap_pop_to_learned_avg\": {:.3}, \"gap_later_n\": {}, \"tree_pool_live\": {}, \"tree_pool_cap\": {}, \"tree_pool_aged_out\": {}, \"tree_pool_overwritten\": {}, \"tree_pool_lcg_added\": {}, \"tree_pool_lcg_used\": {}, \"tree_prop_secs\": {:.3}, \"tree_prop_calls\": {}, \"nodes\": {}}}",
+            "LCGWASTE: {{\"hist\": {}, \"hist_len_avg\": {:.2}, \"closed\": {}, \"branched\": {}, \"gap_avail_to_closed_avg\": {:.3}, \"gap_n\": {}, \"gap_pop_to_learned_avg\": {:.3}, \"gap_later_n\": {}, \"tree_pool_live\": {}, \"tree_pool_cap\": {}, \"tree_pool_aged_out\": {}, \"tree_pool_overwritten\": {}, \"tree_pool_lcg_added\": {}, \"tree_pool_lcg_used\": {}, \"tree_prop_secs\": {:.3}, \"tree_prop_calls\": {}, \"nodes\": {}, \"t_inc\": {:.3}, \"after_inc\": {{\"bound\": {:?}, \"infeas\": {:?}, \"branched\": {:?}}}}}",
             n_hist,
             if n_hist > 0 { self.hist_lits as f64 / n_hist as f64 } else { 0.0 },
             cls(0),
@@ -229,7 +254,11 @@ impl Waste {
             tree.lcg_used_n,
             self.prop_secs,
             self.prop_calls,
-            recs.len()
+            recs.len(),
+            t_inc,
+            aft[0],
+            aft[1],
+            aft[2]
         );
     }
 }

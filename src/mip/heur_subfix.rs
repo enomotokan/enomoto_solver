@@ -126,6 +126,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// RENS (`inc` が `None`)・RINS (`inc` が暫定解) のダイブ ([モジュールの説明](self) を参照)。今の LP 解から始める。
     /// 解を受け入れたら真。定義域と LP は元に戻す。
     pub(super) fn subfix_dive(&mut self, inc: Option<&[f64]>, label: &'static str) -> bool {
+        self.hs_run(label, |s| s.subfix_dive_hs(inc, label))
+    }
+
+    fn subfix_dive_hs(&mut self, inc: Option<&[f64]>, label: &'static str) -> bool {
         self.subfix_dive_with(inc, label, None)
     }
 
@@ -280,13 +284,14 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     if same_stop {
                         cur_stage.push((j, nl, nu));
                     }
+                    let b0 = self.dom.stack_len();
                     if nl > lo {
                         self.dom.tighten_lower(p, j, nl);
                     }
                     if nu < up {
                         self.dom.tighten_upper(p, j, nu);
                     }
-                    if !self.dom.propagate(p) {
+                    if !self.heur_propagate(b0, 'n') {
                         conflict = true;
                         break;
                     }
@@ -312,9 +317,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         }
                         branch_pos.push(self.dom.stack_len());
                         branched += 1;
+                        let b0 = self.dom.stack_len();
                         self.dom.tighten_lower(p, j, f);
                         self.dom.tighten_upper(p, j, f);
-                        if !self.dom.propagate(p) {
+                        if !self.heur_propagate(b0, 'n') {
                             conflict = true;
                             break;
                         }

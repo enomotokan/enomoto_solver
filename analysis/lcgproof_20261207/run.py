@@ -26,10 +26,11 @@ _r = subprocess.run([sys.executable, "-c", "import enomoto_solver as e; print(e.
                     env={kk: v for kk, v in os.environ.items() if not kk.startswith("ENOMOTO_")})
 _pkg = Path(_r.stdout.strip()).parent
 COMMIT = subprocess.run(["git", "-C", str(_pkg), "rev-parse", "--short=9", "HEAD"], capture_output=True, text=True).stdout.strip()
-_dirty = subprocess.run(["git", "-C", str(_pkg), "status", "--porcelain", "--untracked-files=no", "--", "src", "Cargo.toml", "Cargo.lock"],
+_dirty = subprocess.run(["git", "-C", str(_pkg), "status", "--porcelain", "--untracked-files=no", "--", ":/src", ":/Cargo.toml", ":/Cargo.lock"],
                         capture_output=True, text=True).stdout.strip()
-# src・Cargo.* が BUILD と同じか (台本の直しのコミットに進んでいてもよい。src が違えば止まる)
-_diff = subprocess.run(["git", "-C", str(_pkg), "diff", "--quiet", BUILD, "HEAD", "--", "src", "Cargo.toml", "Cargo.lock"]).returncode
+# src・Cargo.* が BUILD と同じか (台本の直しのコミットに進んでいてもよい。src が違えば止まる)。
+# 道は ":/src" のようにリポジトリの根から書く (git -C <パッケージの場所> では "src" が python/enomoto_solver/src と読まれ、比べずに通っていた)
+_diff = subprocess.run(["git", "-C", str(_pkg), "diff", "--quiet", BUILD, "HEAD", "--", ":/src", ":/Cargo.toml", ":/Cargo.lock"]).returncode
 if _diff != 0 or _dirty:
     sys.exit(f"入っている enomoto_solver ({_pkg}) のコミット {COMMIT} の src が 分担表の build {BUILD} と違う、または src に変更がある ({_dirty!r})。"
              f" README の手順で checkout してビルドし直してから回す")
@@ -67,7 +68,7 @@ def rss_mb(pid):
     return 0.0
 
 
-PAT = re.compile(r"MIP: PRELCG summary|MIP: PRELCG round \d+: (closed|the problem is infeasible)|the presolve LCG continued in the root LP|closed the gap to the prune limit|LCGTHREAD: closed at|ROOTLCG: .*closed true|CLOSESTOP: the tree was closed|objective bisection closed|^LCGTHREAD: \{|MIP: LCGBANK leaves|MIP: literal conflicts: added|MIP: restart")
+PAT = re.compile(r"MIP: PRELCG summary|MIP: PRELCG round \d+: (closed|the problem is infeasible)|the presolve LCG continued in the root LP|closed the gap to the prune limit|LCGTHREAD: closed at|ROOTLCG: .*closed true|CLOSESTOP: the tree was closed|objective bisection closed|^LCGTHREAD: \{|MIP: LCGBANK leaves|MIP: literal conflicts: added|MIP: restart|^LCGWASTE: \{")
 PROOF = "MIP: LCGPROOF "
 
 
@@ -75,7 +76,7 @@ def pick(lines):
     """診断 LCGPROOF の行 (全部、多ければ頭と尻) と、閉じた理由・LCG の勘定の行"""
     pf = [l.strip() for l in lines if l.startswith(PROOF)]
     if len(pf) > 400: pf = pf[:100] + pf[-300:]
-    keep = [l.strip()[:900] for l in lines if PAT.search(l)]
+    keep = [l.strip()[:4000 if l.startswith("LCGWASTE") else 900] for l in lines if PAT.search(l)]
     return {"proof": pf, "lines": keep[-40:]}
 
 
