@@ -1317,12 +1317,22 @@ fn round_inner(prob: &mut MipProblem, verbose: bool) -> Round {
     }
     s.st.conflicts += conflicts;
     let mut changed = std::mem::take(&mut s.pending_rc) > 0;
+    // 溜めが打ち切り値に頼り、暫定解を持つ回 (`dep` が偽): 前処理へ返すのは、暫定解が満たすものだけ (返した結果は「暫定解より良い解」で
+    // 成り立つが、暫定解そのものを破ることがある。破るものを返すと、前処理の後の問題で暫定解が実行不能になって捨てられ、最適解を失う。
+    // 比べ用の `R` の fuzz_eqlit の種 4: FJ の暫定解 −97 (最適) の下で学んだ同値を返し、−97 が捨てられて −92 と答えた)。破る境界は
+    // 打ち切り値に頼る境界と同じく FJ の範囲にだけ渡し、組・同値は返さない
+    let solx: Option<Vec<f64>> = if s.obj_dep { s.sol.clone().filter(|x| x.len() == prob.n) } else { None };
+    let unit_ok = |j: usize, up: bool, v: f64| solx.as_ref().is_none_or(|x| if up { x[j] >= v + 1.0 - 1e-6 } else { x[j] <= v - 1.0 + 1e-6 });
+    let lit_true = |x: &[f64], l: u32| {
+        let j = (l / 2) as usize;
+        if l % 2 == 0 { x[j] >= 0.5 } else { x[j] < 0.5 }
+    };
     // 境界: 衝突 {x <= v} なら x >= v + 1、{x >= v} なら x <= v − 1 (整数列だけ)
     for &((j, up, v), from_p) in &units {
         if j >= prob.n || !prob.is_int[j] || !s.units.insert((j, up, v.to_bits())) {
             continue;
         }
-        if dep {
+        if dep || !unit_ok(j, up, v) {
             obj_units.push((j, up, v));
             gain += 0.5;
             if from_p {
@@ -1375,6 +1385,9 @@ fn round_inner(prob: &mut MipProblem, verbose: bool) -> Round {
     if dep {
         new_edges.clear();
     }
+    if let Some(x) = solx.as_ref() {
+        new_edges.retain(|&((a, b), _)| !(lit_true(x, a) && lit_true(x, b)));
+    }
     let g = (!new_edges.is_empty()).then(|| {
         let binary: Vec<bool> = (0..prob.n).map(|j| bin(prob, j)).collect();
         super::clique::CliqueGraph::build_with(prob.n, &prob.rows, &prob.row_lo, &prob.row_up, &binary, &prob.col_lo, &prob.col_up, &prob.conflict_edges)
@@ -1406,6 +1419,9 @@ fn round_inner(prob: &mut MipProblem, verbose: bool) -> Round {
         if s.edges.contains(&((a ^ 1).min(b ^ 1), (a ^ 1).max(b ^ 1))) || g.as_ref().is_some_and(|g| g.adjacent(a ^ 1, b ^ 1)) {
             equiv.push(((a / 2) as usize, (b / 2) as usize, (a & 1) == (b & 1)));
         }
+    }
+    if let Some(x) = solx.as_ref() {
+        equiv.retain(|&(a, b, neg)| if neg { (x[a] >= 0.5) != (x[b] >= 0.5) } else { (x[a] >= 0.5) == (x[b] >= 0.5) });
     }
     if !has('g') && !no_return {
         prob.conflict_edges.extend(added_edges.iter().copied());
@@ -2010,6 +2026,19 @@ impl Drop for Summary {
             let m = m.borrow();
             eprintln!("MIP: PRELCG summary: secs {:.3} rounds {} closed {} front_secs {:.3}", m.0, m.1, if m.2.is_empty() { "-" } else { &m.2 }, m.3);
         });
+        // `Q`: LCG の探索役の定義域で、片側の含意が締めた回数と、衝突の解析での説明の回数 (全スレッドの合計)
+        if engine_knowledge() {
+            use std::sync::atomic::Ordering::Relaxed;
+            let b = &super::domain::BIMPL_COUNT;
+            eprintln!(
+                "MIP: PRELCG Q: implied-bound propagations {} (direction) + {} (contrapositive), explained in conflicts {} (unexplained {}), implication-table explanations {}",
+                b[0].load(Relaxed),
+                b[1].load(Relaxed),
+                b[2].load(Relaxed),
+                b[3].load(Relaxed),
+                super::domain::LCG1_EXPL[1].load(Relaxed)
+            );
+        }
     }
 }
 
@@ -2227,10 +2256,14 @@ pub(crate) fn lcg_probe(p0: &MipProblem, time_cut: Option<f64>, allow_reuse: boo
             passes += 1;
             if verbose {
             eprintln!(
-                "MIP: {tag} pass {passes}: probed {k} of {} ({:.3}s, pwork {:.3e}): units {}, edges {}, equiv {}",
+                "MIP: {tag} pass {passes}: probed {k} of {} ({:.3}s, pwork {:.3e}; so far: propagation {:.3}s + fine {:.3}s, enumeration {:.3}s, sweeps {:.3}s): units {}, edges {}, equiv {}",
                 cols.len(),
                 tp.elapsed().as_secs_f64(),
                 eng.probe_pwork(),
+                out.secs[0],
+                out.secs[1],
+                out.secs[2],
+                out.secs[3],
                 out.units.len(),
                 out.edges.len(),
                 out.equiv.len()
