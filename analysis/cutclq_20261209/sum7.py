@@ -48,7 +48,7 @@ except FileNotFoundError:
     sys.exit()
 pat = re.compile(r"CLQDIAG (\w+): finished cuts (\d+), mean efficacy ([\d.]+), mean max parallelism to LP rows ([\d.]+), >= 0.99 (\d+), >= 0.9 (\d+), mean nonzeros ([\d.]+)")
 print("\n診断 (TL 20): 印 種類 問題 カット 効きの平均 平行度の平均 ≥0.99 の割合 ≥0.9 の割合 非零の平均 | 問題ごとの効きの比 (clique/other) の幾何平均")
-for t in ["ddef", "dcq", "dcm", "dgb"]:
+for t in ["ddef", "dcq", "dcm", "dgb", "dlc", "dkc"]:
     agg = defaultdict(lambda: [0, 0.0, 0.0, 0, 0, 0.0, 0])
     ratio = []
     for r in drows:
