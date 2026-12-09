@@ -1413,8 +1413,11 @@ fn round_inner(prob: &mut MipProblem, verbose: bool) -> Round {
                 for c in &out.learned {
                     s.n_keys.insert(key(c));
                 }
-                let to_main: Vec<Vec<Lit>> = help_share.iter().flatten().cloned().collect();
-                s.n_st[7] += s.eng.import_clauses(prob, &to_main) as u64;
+                // `O` (比べ用): 補助の節を主の探索役 (木へ持ち越す) に渡さない (前処理への成果の和と、補助どうしの渡し合いはそのまま)
+                if !has('O') {
+                    let to_main: Vec<Vec<Lit>> = help_share.iter().flatten().cloned().collect();
+                    s.n_st[7] += s.eng.import_clauses(prob, &to_main) as u64;
+                }
                 for (i, hp) in s.helpers[..nh].iter_mut().enumerate() {
                     let mut give = main_share.clone();
                     for (k, hsh) in help_share.iter().enumerate() {
