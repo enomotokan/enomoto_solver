@@ -25502,6 +25502,16 @@ impl<'a, L: MipLp> Solver<'a, L> {
             if self.params.verbose && closed {
                 eprintln!("MIP: LCGTHREAD: closed at {at} ({:.2}s)", self.start.elapsed().as_secs_f64());
             }
+            // 試作 `ENOMOTO_MIP_PRELCG` の `K` ([`super::prelcg`]): 根の LP が解けたら、その解を専用のスレッドの探索役の phase にする
+            // (前処理の lpprobe の後の回の代わりに、根の LP の情報で続ける)
+            if !closed && at == "after the root LP" && super::prelcg::has('K') {
+                let x = self.lp.col_values();
+                if x.len() == self.p.n {
+                    if let Some(h) = self.lcgt.as_ref() {
+                        h.sh.post_phase(&x);
+                    }
+                }
+            }
             // 診断 `ENOMOTO_MIP_LCGT_STAGE=1`: 根の呼び口ごとに、それまでの LCG のスレッドの秒・空きのコアを待って休んだ秒 (`i`)・衝突の数を出す
             // (段の間の差が、その段で LCG が回った秒)
             if self.params.verbose && env_str!("ENOMOTO_MIP_LCGT_STAGE").is_some_and(|v| v == "1") {
