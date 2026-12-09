@@ -73,6 +73,9 @@ pub(crate) struct Shared {
     active: AtomicUsize,
     /// 走っているスレッドの数 (抜けるときに減らす)
     running: AtomicUsize,
+    /// 試作 PRELCG の `N` (前処理の LCG のポートフォリオ型、[`lend`]): 前処理の LCG の回の間、補助の探索役に貸しているスレッドの数。
+    /// 番号が `active − lent` 以上のスレッドは、区切りごとに休んで待つ
+    lent: AtomicUsize,
     /// スレッドごとの止める合図 (全体を止めるときと、根に入って減らすときに立てる。FJ・Local-MIP・FJ_P3 の前処理に渡す)
     wstop: Vec<Arc<AtomicBool>>,
     /// 打ち切りの時刻 (根に入るまでは求解の時間の上限、根に入ったら今の FJ のスレッドと同じ秒数)
@@ -323,6 +326,13 @@ fn worker(sh: Arc<Shared>, id: usize, seed: u64) {
         let (mut t_fj, mut t_lm) = (0.0f64, 0.0f64);
         let mut leader = 0u8;
         loop {
+            if sh.quit(id) {
+                break 'epochs;
+            }
+            // 試作 PRELCG の `N` ([`lend`]): 前処理の LCG の補助の探索役にスレッドを貸している間は休む
+            while id + sh.lent.load(Ordering::Relaxed) >= sh.active.load(Ordering::Relaxed) && !sh.quit(id) {
+                std::thread::sleep(Duration::from_millis(2));
+            }
             if sh.quit(id) {
                 break 'epochs;
             }
@@ -839,6 +849,32 @@ thread_local! {
     static CUR: std::cell::RefCell<Option<Chain>> = const { std::cell::RefCell::new(None) };
 }
 
+/// 試作 PRELCG の `N` ([`super::prelcg`]): 連鎖のスレッドを `n` 本まで前処理の LCG の補助の探索役に貸す (番号の大きい方から休ませる)。
+/// 貸した数 (走っている数を越えない) を返す。連鎖がなければ 0
+pub(crate) fn lend(n: usize) -> usize {
+    CUR.with(|c| {
+        let c = c.borrow();
+        let Some(c) = c.as_ref() else { return 0 };
+        let k = n.min(c.sh.active.load(Ordering::Relaxed)).min(c.sh.running.load(Ordering::Relaxed));
+        c.sh.lent.store(k, Ordering::Relaxed);
+        k
+    })
+}
+
+/// 試作 PRELCG の `N`: 貸したスレッドを返す ([`lend`])
+pub(crate) fn unlend() {
+    CUR.with(|c| {
+        if let Some(c) = c.borrow().as_ref() {
+            c.sh.lent.store(0, Ordering::Relaxed);
+        }
+    })
+}
+
+/// 試作 PRELCG の `N`: 連鎖が立っていれば (走っているスレッドの数, 最良が良くなった通算の回数)
+pub(crate) fn chain_state() -> Option<(usize, u64)> {
+    CUR.with(|c| c.borrow().as_ref().map(|c| (c.sh.running.load(Ordering::Relaxed).min(c.sh.active.load(Ordering::Relaxed)), c.sh.best_ser.load(Ordering::Relaxed))))
+}
+
 /// 最初の求解の始めに呼ぶ ([`super::solve_problem_inner`])
 pub(crate) fn arm(threads: usize, time_limit: f64, verbose: bool, seed: u64) {
     LCGX.with(|c| *c.borrow_mut() = LcgX { verbose, t0: Some(Instant::now()), ..Default::default() });
@@ -890,6 +926,7 @@ fn spawn(q: Arc<MipProblem>, k: usize, deadline: (Instant, Instant), t0: Instant
         stop: Arc::new(AtomicBool::new(false)),
         active: AtomicUsize::new(k),
         running: AtomicUsize::new(k),
+        lent: AtomicUsize::new(0),
         wstop: (0..k).map(|_| Arc::new(AtomicBool::new(false))).collect(),
         deadline: Mutex::new(deadline),
         epoch: Mutex::new(Epoch { ver: 0, prob: q }),
