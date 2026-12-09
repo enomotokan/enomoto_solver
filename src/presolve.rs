@@ -418,6 +418,16 @@ pub enum PostsolveStep {
 }
 
 impl PostsolveStep {
+    /// この段で値の決まり方が変わる列 (消去した列と、平行列の併合で残した列。残した列は 2 列の和の意味になる)
+    pub fn cols(&self) -> Vec<usize> {
+        match self {
+            PostsolveStep::Sub(sub) => vec![sub.var],
+            PostsolveStep::ParallelCol(sub) => vec![sub.var, sub.kept],
+            PostsolveStep::Forcing(fc) => vec![fc.var],
+            PostsolveStep::Slack(sc) => vec![sc.var],
+        }
+    }
+
     /// 後処理を 1 段適用する (ログを逆順に適用する呼び出し側が使う)。
     pub fn apply(&self, x: &mut [f64]) {
         match self {
