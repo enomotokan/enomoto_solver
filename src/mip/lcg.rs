@@ -357,6 +357,8 @@ pub struct Out {
     pub unknown_leaves: u64,
     /// 葉の LP の証明の行から解析した回数
     pub proof_leaves: u64,
+    /// 途中の段の LP ([`Host::node_lp`]) の証明の行から解析した回数
+    pub node_lp_proofs: u64,
     /// ノードの中だけで正しい節 (決定の否定) を足した回数: 解析で節ができなかった、打ち切りが締まらない・確かめられない葉
     pub local_anal: u64,
     pub local_leaf: u64,
@@ -466,6 +468,12 @@ pub trait Host {
     fn search01(&mut self, _d: &Domain, _cap: f64) -> Option<Vec<f64>> {
         None
     }
+    /// 試作 `ENOMOTO_MIP_PRELCG` の `M` (probefuse の (ii)「lpprobe の後の LP の手」、既定は何もしない): 伝播が矛盾なく終わった途中の段
+    /// (決定が 1 つ以上) の定義域 `d` で LP を解き、実行不能・打ち切り以上なら証明の行を返す ([`Leaf::Infeasible`] の `Some`。今の境界で破れている)。
+    /// `conflicts` はこの呼び出しの探索の矛盾の数 (呼び手が LP の手と探索の手の成果 ÷ 手間を比べるのに使う)。ほかは何もしない
+    fn node_lp(&mut self, _d: &Domain, _conflicts: u64) -> Leaf {
+        Leaf::Unknown
+    }
 }
 
 /// 探索の状態 (呼ぶたびに予算の分だけ続きから回す。学んだ節・活動度・phase を持ち続ける)
@@ -502,6 +510,8 @@ pub struct Engine {
     tainted: bool,
     restart_i: u64,
     next_restart: u64,
+    /// 再スタートの間隔の単位 (衝突の数、Luby 列に掛ける。既定 100。試作 PRELCG の `N` の補助の探索役で変える)
+    restart_unit: u64,
     /// 通算の衝突の数 (再スタートの間隔に使う)
     conflicts: u64,
     /// 通算の確かめられない葉の数 (1 以上なら閉じない)
@@ -565,7 +575,7 @@ pub struct Engine {
     ext_rows: std::sync::Arc<Vec<(Vec<(usize, f64)>, f64, bool)>>,
 }
 
-/// `ENOMOTO_MIP_LCGCONT` (analysis/lcgdup_20261208、既定は形 4): 学んだ節の課す文字が連続列で、緩めた否定が定義域を締めないとき、
+/// `ENOMOTO_MIP_LCGCONT` (analysis/lcgdup_20261208、既定は形 5): 学んだ節の課す文字が連続列で、緩めた否定が定義域を締めないとき、
 /// 決定を全部打ち消す節で代える (同じ衝突の学び直しの輪を断つ)
 pub fn lcgcont() -> bool {
     lcgcont_mode() != 0
@@ -577,11 +587,12 @@ pub fn lcgcont() -> bool {
 /// 遡れない理由があるとき) は形 1 と同じに決定を打ち消す節を使う。5 = 4 に加えて、学んだ節の浅い段の文字を再帰の自己包摂で縮める
 /// ([`super::domain::Domain::rec_min`])。長さの上限は縮約の前の長さで比べ、最初の段の節だけを縮める (12 節で直した)。6 = 5 の初めの形 (上限を縮約の後の長さで比べ、どの段の節も縮める、
 /// [`super::domain::Domain::rec_min_post`])。
-/// 2026-12-09 に既定を 4 にした (analysis/lcgdup_20261208 の 11 節、親の依頼・利用者の承認)。`0`・`off` で前の既定 (何もしない) に戻る
+/// 2026-12-09 に既定を 4 にし (analysis/lcgdup_20261208 の 11 節)、同じ日に 5 にした (13 節。どちらも親の依頼・利用者の承認)。
+/// `4` で形 4 に、`0`・`off` で前の既定 (何もしない) に戻る
 pub fn lcgcont_mode() -> u8 {
     static V: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
     *V.get_or_init(|| match env_str!("ENOMOTO_MIP_LCGCONT") {
-        None | Some("") => 4,
+        None | Some("") => 5,
         Some("0") | Some("off") => 0,
         Some(v) => v.parse().unwrap_or(1),
     })
@@ -764,6 +775,7 @@ impl Engine {
             tainted: false,
             restart_i: 1,
             next_restart: 100 * luby(1),
+            restart_unit: 100,
             conflicts: 0,
             unknown_leaves: 0,
             closed: false,
@@ -1590,6 +1602,12 @@ impl Engine {
 
     /// ノードの中だけで正しい節 (確かめられない葉を外す決定の否定・解析で大域の節が作れなかったときの決定の否定) を足したか。
     /// 足した後は、学ぶ節も仮定の下の矛盾 (`Under::Unsat`) もそれに頼りうるので、ほかのノード (仮定) では正しくない (試作 `LCGNODE`)
+    /// 試作 PRELCG の `N` ([`super::prelcg`]、ポートフォリオ型の補助の探索役): 再スタートの間隔の単位を変える (次の再スタートから)
+    pub(crate) fn set_restart_unit(&mut self, u: u64) {
+        self.restart_unit = u.max(1);
+        self.next_restart = self.conflicts + self.restart_unit * luby(self.restart_i);
+    }
+
     /// 試作 `ENOMOTO_MIP_LINPRE` ([`super::linpre`]): これから学ぶ線形の行に、打ち切り値に頼る印を付けるか
     pub(crate) fn lin_set_dep(&mut self, on: bool) {
         self.lin.dep_mode = on;
@@ -1709,7 +1727,7 @@ impl Engine {
         self.heap = VarHeap::new(p, &self.act);
         self.inc = 1.0;
         self.restart_i = 1;
-        self.next_restart = self.conflicts + 100 * luby(1);
+        self.next_restart = self.conflicts + self.restart_unit * luby(1);
         if phase.len() == p.n {
             self.phase = phase;
         }
@@ -1833,11 +1851,11 @@ impl Engine {
         let _ = n;
         if self.closed {
             let u = Under::Unsat { core: Vec::new(), cutoff: (self.obj_dep).then_some(self.cutoff) };
-            return (Out { end: End::Closed, learned: Vec::new(), conflicts: 0, decisions: 0, restarts: 0, solutions: 0, unknown_leaves: 0, proof_leaves: 0, local_anal: 0, local_leaf: 0, max_step: 0.0, prop_halts: 0, sym: [0; 15], learned_img: Vec::new(), fj: [0; 4], learned_lbd: Vec::new() }, u);
+            return (Out { end: End::Closed, learned: Vec::new(), conflicts: 0, decisions: 0, restarts: 0, solutions: 0, unknown_leaves: 0, proof_leaves: 0, node_lp_proofs: 0, local_anal: 0, local_leaf: 0, max_step: 0.0, prop_halts: 0, sym: [0; 15], learned_img: Vec::new(), fj: [0; 4], learned_lbd: Vec::new() }, u);
         }
         // 試作 `LCGSYM`: 約束に頼る締め・節があるので、仮定の core は正しくない。仮定つきでは回さない
         if !assum.is_empty() && self.sym.is_some() {
-            return (Out { end: End::Timeout, learned: Vec::new(), conflicts: 0, decisions: 0, restarts: 0, solutions: 0, unknown_leaves: self.unknown_leaves, proof_leaves: 0, local_anal: 0, local_leaf: 0, max_step: 0.0, prop_halts: 0, sym: [0; 15], learned_img: Vec::new(), fj: [0; 4], learned_lbd: Vec::new() }, Under::Budget);
+            return (Out { end: End::Timeout, learned: Vec::new(), conflicts: 0, decisions: 0, restarts: 0, solutions: 0, unknown_leaves: self.unknown_leaves, proof_leaves: 0, node_lp_proofs: 0, local_anal: 0, local_leaf: 0, max_step: 0.0, prop_halts: 0, sym: [0; 15], learned_img: Vec::new(), fj: [0; 4], learned_lbd: Vec::new() }, Under::Budget);
         }
         let t0 = crate::ticks::total();
         let mut d = self.d.take().expect("the engine domain");
@@ -1878,7 +1896,7 @@ impl Engine {
         let mut restart_i = self.restart_i;
         let mut next_restart = self.next_restart;
         let c0 = self.conflicts;
-        let mut out = Out { end: End::Timeout, learned: Vec::new(), conflicts: c0, decisions: 0, restarts: 0, solutions: 0, unknown_leaves: self.unknown_leaves, proof_leaves: 0, local_anal: 0, local_leaf: 0, max_step: 0.0, prop_halts: 0, sym: [0; 15], learned_img: Vec::new(), fj: [0; 4], learned_lbd: Vec::new() };
+        let mut out = Out { end: End::Timeout, learned: Vec::new(), conflicts: c0, decisions: 0, restarts: 0, solutions: 0, unknown_leaves: self.unknown_leaves, proof_leaves: 0, node_lp_proofs: 0, local_anal: 0, local_leaf: 0, max_step: 0.0, prop_halts: 0, sym: [0; 15], learned_img: Vec::new(), fj: [0; 4], learned_lbd: Vec::new() };
         // 診断 `ENOMOTO_MIP_PRELCG_PROG=1`: 前処理の LCG の中 ([`COUNT_OBJ_ROW`] が立つ間) で、再スタートごとに、前の再スタートから学んだ節の
         // 長さ・LBD の分布と除いた空間の量を 1 行出す ([`prog_line`])
         let prog = COUNT_OBJ_ROW.with(|c| c.get()) && env_str!("ENOMOTO_MIP_PRELCG_PROG").is_some_and(|v| v == "1");
@@ -2521,7 +2539,7 @@ impl Engine {
                 // 再スタート
                 if out.conflicts >= next_restart {
                     restart_i += 1;
-                    next_restart = out.conflicts + 100 * luby(restart_i);
+                    next_restart = out.conflicts + self.restart_unit * luby(restart_i);
                     out.restarts += 1;
                     if super::lcgx('c') {
                         pool.reduce_rank();
@@ -2669,6 +2687,14 @@ impl Engine {
                 table.truncate(tlen);
                 prop_pos = base;
                 continue;
+            }
+            // 試作 `PRELCG` の `M` ([`Host::node_lp`]): 途中の段で LP を伝播子として使う。証明の行があれば、葉の LP の証明と同じ道で解析する
+            if !decs.is_empty() {
+                if let Leaf::Infeasible(Some(pr)) = host.node_lp(&d, out.conflicts) {
+                    out.node_lp_proofs += 1;
+                    pend_proof = Some(if lin_on { lin.learn(p, &d, pr.0, pr.1) } else { pr });
+                    continue;
+                }
             }
             // 決定: 活動度の最も高い自由な整数列 (同じなら番号の小さい方)
             // (山の先頭から固定された列を外し、最初の自由な列。走査と同じ列になる)
