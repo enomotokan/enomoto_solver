@@ -6457,6 +6457,26 @@ fn add_symmetry_rows(prob: MipProblem, params: &MipParams, postsolve: &mut Vec<c
     // 完全オービトープは探索中の固定 (orbitopal fixing) で扱い、残りの生成元だけ lex-leader の行にする
     symmetry::prof_mark("twins_amo", t0.elapsed().as_secs_f64());
     let (mut orbs, mut used) = if env_str!("ENOMOTO_MIP_NO_ORBITOPE").is_none() { symmetry::find_orbitopes(&prob, &sym) } else { (Vec::new(), vec![false; sym.generators.len()]) };
+    // 試作 `ENOMOTO_MIP_ORBGRP` (既定は切、[`symmetry::find_orbitopes_grp`]、analysis/orbgrp_20261209): 上で使わなかった成分を、群の構造から
+    // 完全オービトープにする (生成元が 2-巡回の形でなくても、列の上の群が対称群なら)
+    if symmetry::orbgrp() && env_str!("ENOMOTO_MIP_NO_ORBITOPE").is_none() {
+        let tg = std::time::Instant::now();
+        let (go, gused) = symmetry::find_orbitopes_grp(
+            &prob,
+            &sym,
+            &used,
+            tunable!("ENOMOTO_T_MIP_ORBGRP_WORK", 50_000_000u64, u64),
+            tunable!("ENOMOTO_T_MIP_ORBGRP_MAXS", 256usize, usize),
+        );
+        for &k in &gused {
+            used[k] = true;
+        }
+        if verbose {
+            let rows: usize = go.iter().map(|o| o.vars.len()).sum();
+            eprintln!("MIP: symmetry: ORBGRP: {} orbitopes ({rows} rows) from {} generators ({:.2}s)", go.len(), gused.len(), tg.elapsed().as_secs_f64());
+        }
+        orbs.extend(go);
+    }
     symmetry::prof_mark("orbitopes", t0.elapsed().as_secs_f64());
     orbs.extend(twin_orbs);
     // `ENOMOTO_MIP_SYM_PPLEX` (既定、`=0` で切る。[`symmetry::packing_orbisacks`]、analysis/scipsym_20261120/): 詰め込みの行に入る対合の多い成分を、
