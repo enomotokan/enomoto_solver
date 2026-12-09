@@ -302,7 +302,10 @@ lcggain の文字 `g` (同じ物差しの成果) では、LCG の節の成果が
 
 ### 10.3 確かめ
 
-(fuzz と check_default の結果をここに書く)
+- 本当の fuzz (`fuzz_c5.sh`、LCGCONT=5、1T・4T、`fuzz_c5.out`、ビルド 38c01cfe1): 15 本とも 1T・4T で誤答 0
+  (fuzz_slack・fuzz_slack2 は mismatches 0)。THREADS-SEEN で 1T・4T が渡ったことを確かめた。
+- check_default 6 問とも一致 (38c01cfe1。LCGCONT は既定で切なので、既定の道筋は変わらない)。
+- cargo test: 38c01cfe1 で 477 通過・失敗 0。他の変更を合流した後の 75f6c398d で 481 通過・失敗 0。
 
 ### 10.4 まとめと案
 
