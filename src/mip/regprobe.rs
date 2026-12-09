@@ -238,6 +238,8 @@ impl Est {
 pub(crate) struct Region {
     /// 領域を決める文字 (固定するときに置く)
     pub lits: Vec<Lit>,
+    /// `lits` の列ごとの区間 (作るときに 1 回だけ求める)
+    pub bx: Vec<(usize, f64, f64)>,
     /// (b) 伝播で広げた列ごとの区間 (`lits` を含む)。空なら `lits` の区間だけ
     pub exp: Vec<(usize, f64, f64)>,
     /// (b) 伝播で空になった (またはもともと文字どうしが矛盾する)
@@ -248,29 +250,31 @@ pub(crate) struct Region {
 
 impl Region {
     pub(crate) fn new(lits: Vec<Lit>) -> Self {
-        Region { lits, exp: Vec::new(), empty: false, lpb: f64::NEG_INFINITY }
+        let bx = lit_boxes(&lits);
+        Region { lits, bx, exp: Vec::new(), empty: false, lpb: f64::NEG_INFINITY }
     }
 
     /// 列ごとの区間 (伝播で広げていればそれ、なければ文字の区間を列ごとに重ねたもの)
-    pub(crate) fn boxes(&self) -> Vec<(usize, f64, f64)> {
+    pub(crate) fn boxes(&self) -> &[(usize, f64, f64)] {
         if !self.exp.is_empty() {
-            return self.exp.clone();
+            return &self.exp;
         }
-        lit_boxes(&self.lits)
+        &self.bx
     }
 }
 
-/// 文字の並びを列ごとの区間に
+/// 文字の並びを列ごとの区間に (列の順に並べて重ねる)
 pub(crate) fn lit_boxes(lits: &[Lit]) -> Vec<(usize, f64, f64)> {
-    let mut v: Vec<(usize, f64, f64)> = Vec::with_capacity(lits.len());
-    for &(j, is_up, b) in lits {
-        let (l, u) = if is_up { (f64::NEG_INFINITY, b) } else { (b, f64::INFINITY) };
-        match v.iter_mut().find(|t| t.0 == j) {
-            Some(t) => {
-                t.1 = t.1.max(l);
-                t.2 = t.2.min(u);
+    let mut t: Vec<(usize, f64, f64)> = lits.iter().map(|&(j, is_up, b)| if is_up { (j, f64::NEG_INFINITY, b) } else { (j, b, f64::INFINITY) }).collect();
+    t.sort_by(|a, b| a.0.cmp(&b.0));
+    let mut v: Vec<(usize, f64, f64)> = Vec::with_capacity(t.len());
+    for (j, l, u) in t {
+        match v.last_mut() {
+            Some(x) if x.0 == j => {
+                x.1 = x.1.max(l);
+                x.2 = x.2.min(u);
             }
-            None => v.push((j, l, u)),
+            _ => v.push((j, l, u)),
         }
     }
     v
@@ -292,7 +296,7 @@ pub(crate) fn cands_of_pairs(cand: &[Pair]) -> Vec<Cand> {
         .map(|pr| {
             let mk = |s: usize| match &pr.side[s] {
                 Some(v) => Region::new(lits_of(v)),
-                None => Region { lits: vec![if s == 0 { (pr.j, false, 1.0) } else { (pr.j, true, 0.0) }], exp: Vec::new(), empty: true, lpb: f64::NEG_INFINITY },
+                None => Region { empty: true, ..Region::new(vec![if s == 0 { (pr.j, false, 1.0) } else { (pr.j, true, 0.0) }]) },
             };
             Cand { regions: vec![mk(0), mk(1)], learned: false, alive: true }
         })
@@ -376,7 +380,7 @@ pub(crate) fn judge(est: &Est, c: &Cand, lim: f64, strict: bool, other: &dyn Fn(
             v.bound[i] = f64::INFINITY;
             continue;
         }
-        let plain = est.region(&lit_boxes(&r.lits));
+        let plain = est.region(&r.bx);
         let ex = if r.exp.is_empty() { plain } else { est.region(&r.exp).max(plain) };
         let ot = other(r);
         let b = ex.max(ot).max(r.lpb);
@@ -415,7 +419,7 @@ pub(crate) fn score(c: &Cand, bound: &[f64], z: f64, lim: f64, x: &[f64], is_int
     }
     let rest = &c.regions[ord[k - 1]];
     let (mut frac, mut ints) = (0usize, 0usize);
-    for (j, l, u) in rest.boxes() {
+    for &(j, l, u) in rest.boxes() {
         if j < is_int.len() && is_int[j] && l == u {
             ints += 1;
             if j < x.len() && (x[j] - x[j].round()).abs() > 1e-6 && (x[j] - l).abs() > 1e-6 {
@@ -494,7 +498,7 @@ pub(crate) fn drive<S: Stage>(st: &mut S, cands: &mut [Cand], est: &mut Est, lim
         let mut ord: Vec<(usize, f64)> = cands
             .iter()
             .enumerate()
-            .map(|(k, c)| (k, c.regions.iter().map(|r| est.region(&lit_boxes(&r.lits))).fold(f64::NEG_INFINITY, f64::max)))
+            .map(|(k, c)| (k, c.regions.iter().map(|r| est.region(&r.bx)).fold(f64::NEG_INFINITY, f64::max)))
             .collect();
         ord.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
         let mut n_empty = 0usize;
@@ -603,7 +607,7 @@ pub(crate) fn drive<S: Stage>(st: &mut S, cands: &mut [Cand], est: &mut Est, lim
             if v.dead[i] {
                 continue;
             }
-            let bx = cands[k].regions[i].boxes();
+            let bx = cands[k].regions[i].boxes().to_vec();
             let (dead, b) = st.lp(&bx);
             out.lp_tries += 1;
             let r = &mut cands[k].regions[i];
@@ -865,8 +869,8 @@ pub(crate) fn after_first_lp(
         unit: first_ticks.max(1.0),
         first_secs: first_secs.max(0.01),
         cap: lp_cap(),
-        t_lp: std::time::Instant::now(),
-        tk0: crate::ticks::total(),
+        t_lp: None,
+        t_exp: None,
         gain: 0,
     };
     let out = if ok0 {
@@ -878,7 +882,7 @@ pub(crate) fn after_first_lp(
     } else {
         DriveOut { contra: true, ..Default::default() }
     };
-    let spent = crate::ticks::total() - st.tk0;
+    let spent = st.t_lp.map_or(0.0, |(_, tk0)| crate::ticks::total() - tk0);
     let prob = st.prob;
     let lp = st.lp;
     let (contra, both_dead) = (out.contra, out.all_dead);
@@ -949,8 +953,9 @@ struct PStage<'a> {
     unit: f64,
     first_secs: f64,
     cap: f64,
-    t_lp: std::time::Instant,
-    tk0: f64,
+    /// 手間の数えの始め (LP と (b) 伝播で広げるのとで別々。最初に試すときに置く。ふるいの手間は数えない)
+    t_lp: Option<(std::time::Instant, f64)>,
+    t_exp: Option<(std::time::Instant, f64)>,
     /// (b) で空になった領域の数 (手間の上限にも足す)
     gain: usize,
 }
@@ -967,12 +972,12 @@ impl PStage<'_> {
         }
     }
 
-    /// 手間の上限: 始めからの手間 (LP と伝播で広げた分) と秒が min(成果 + 1, 倍率) × 最初の LP の手間・秒 以下で、締め切りの前
-    fn budget(&self, gain: usize) -> bool {
+    /// 手間の上限 (LP と (b) で別々): 始めからの手間と秒が min(成果 + 1, 倍率) × 最初の LP の手間・秒 以下で、締め切りの前
+    fn budget(&mut self, gain: usize, exp: bool) -> bool {
+        let slot = if exp { &mut self.t_exp } else { &mut self.t_lp };
+        let (t0, tk0) = *slot.get_or_insert_with(|| (std::time::Instant::now(), crate::ticks::total()));
         let k = (gain as f64 + 1.0).min(self.cap);
-        crate::ticks::total() - self.tk0 <= k * self.unit
-            && self.t_lp.elapsed().as_secs_f64() <= k * self.first_secs
-            && !self.deadline.is_some_and(|d| std::time::Instant::now() > d)
+        crate::ticks::total() - tk0 <= k * self.unit && t0.elapsed().as_secs_f64() <= k * self.first_secs && !self.deadline.is_some_and(|d| std::time::Instant::now() > d)
     }
 }
 
@@ -1031,11 +1036,11 @@ impl Stage for PStage<'_> {
         }
     }
     fn lp_ok(&mut self, lp_dead: usize) -> bool {
-        self.budget(lp_dead + self.gain)
+        self.budget(lp_dead + self.gain, false)
     }
     fn expand_ok(&mut self, dead: usize) -> bool {
         self.gain = dead;
-        self.budget(dead)
+        self.budget(dead, true)
     }
     fn expand(&mut self, r: &mut Region) {
         expand(&mut self.dom, self.prob, r);

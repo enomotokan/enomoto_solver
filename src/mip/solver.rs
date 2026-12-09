@@ -869,7 +869,8 @@ struct RegStageC<'s, 'a, L: MipLp> {
     unit: f64,
     itlim: u64,
     cap: f64,
-    t_exp: Instant,
+    /// (b) の手間の数えの始め (最初に広げるときに置く)
+    t_exp: Option<Instant>,
     root_secs: f64,
     /// (b) で空になった領域の数 (LP の手間の上限にも足す)
     gain: usize,
@@ -944,7 +945,8 @@ impl<L: MipLp> super::regprobe::Stage for RegStageC<'_, '_, L> {
     }
     fn expand_ok(&mut self, dead: usize) -> bool {
         self.gain = dead;
-        self.t_exp.elapsed().as_secs_f64() <= (dead as f64 + 1.0).min(self.cap) * self.root_secs.max(0.01) && !self.s.time_up()
+        let t = *self.t_exp.get_or_insert_with(Instant::now);
+        t.elapsed().as_secs_f64() <= (dead as f64 + 1.0).min(self.cap) * self.root_secs.max(0.01) && !self.s.time_up()
     }
     fn expand(&mut self, r: &mut super::regprobe::Region) {
         let p = self.s.p;
@@ -979,7 +981,7 @@ fn regp_other(cl: &super::condlb::CondLb, r: &super::regprobe::Region) -> f64 {
         return f64::NEG_INFINITY;
     }
     let mut b = f64::NEG_INFINITY;
-    for (j, l, u) in r.boxes() {
+    for &(j, l, u) in r.boxes() {
         for lit in [(j, false, l), (j, true, u)] {
             if lit.2.is_finite() {
                 if let Some(v) = cl.single_bound(&lit) {
@@ -30692,7 +30694,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let it0 = self.lp.total_iterations();
             let saved = self.lp.save_state();
             let root_secs = self.root_lp_secs;
-            let mut st = RegStageC { s: self, chain, saved, it0, unit, itlim, cap: super::regprobe::lp_cap(), t_exp: Instant::now(), root_secs, gain: 0, d: None, edges: if opt.expand { edges.clone() } else { Vec::new() }, dirty: false };
+            let mut st = RegStageC { s: self, chain, saved, it0, unit, itlim, cap: super::regprobe::lp_cap(), t_exp: None, root_secs, gain: 0, d: None, edges: if opt.expand { edges.clone() } else { Vec::new() }, dirty: false };
             out = super::regprobe::drive(&mut st, &mut cands, &mut est, lim, z, &x, &p.is_int, &opt);
             let dirty = st.dirty;
             drop(st);
