@@ -401,6 +401,8 @@ pub struct ProbeOut {
     pub implied: Vec<(u32, bool, u32, bool, f64)>,
     /// [`Engine::probe_full`] のとき: 呼び出しの終わりの根の境界 (見つけた長さ 1 の衝突と組で伝播した後。下限, 上限)
     pub root: Option<(Vec<f64>, Vec<f64>)>,
+    /// 診断 (`probe_full`): 壁時計の秒の内訳 [両側の伝播の 1 段目, 2 段目 (細かい締め), 列挙, 呼び出し全体]
+    pub secs: [f64; 4],
 }
 
 /// 探索の入力
@@ -1018,7 +1020,11 @@ impl Engine {
         let full = self.probe_full;
         // `side`: プロービングの片側の伝播か。2 段目はそこでだけ回す (根の伝播で細かく締めると、根の連続列の幅が細かく狭まり、各側の
         // 1 段目 (幅の割合で決まる締め) が小さな締めを長く続ける。supportcase26 で 1 列あたり普通の約 600 倍の手間になった)
-        let fix = |d: &mut Domain, pool: &mut LitConflictPool, logic: &mut Option<&mut LogicView>, from: usize, side: bool| -> Option<bool> {
+        // 診断の内訳: 2 段目を始めた時刻と、段ごとの秒
+        let fine_at: std::cell::Cell<Option<std::time::Instant>> = std::cell::Cell::new(None);
+        let phase_secs: std::cell::Cell<[f64; 2]> = std::cell::Cell::new([0.0; 2]);
+        let sweep_t0 = std::time::Instant::now();
+        let fix_inner = |d: &mut Domain, pool: &mut LitConflictPool, logic: &mut Option<&mut LogicView>, from: usize, side: bool| -> Option<bool> {
             let mut pos = from;
             let mut halt = || crate::ticks::total() - t0 > budget_ticks;
             let mut fine = false;
@@ -1060,6 +1066,7 @@ impl Engine {
                 if d.stack_len() == s0 {
                     if full && side && !fine {
                         fine = true;
+                        fine_at.set(Some(std::time::Instant::now()));
                         w_fine = (d.debug_work(), d.debug_work() - w_start);
                         d.cont_frac = Some(fine_frac);
                         d.requeue_since(p, from);
@@ -1071,6 +1078,21 @@ impl Engine {
                     return None;
                 }
             }
+        };
+        let fix = |d: &mut Domain, pool: &mut LitConflictPool, logic: &mut Option<&mut LogicView>, from: usize, side: bool| -> Option<bool> {
+            let t = std::time::Instant::now();
+            fine_at.set(None);
+            let r = fix_inner(d, pool, logic, from, side);
+            let mut ps = phase_secs.get();
+            match fine_at.get() {
+                Some(tf) => {
+                    ps[0] += tf.duration_since(t).as_secs_f64();
+                    ps[1] += tf.elapsed().as_secs_f64();
+                }
+                None => ps[0] += t.elapsed().as_secs_f64(),
+            }
+            phase_secs.set(ps);
+            r
         };
         let r0 = fix(&mut d, &mut self.pool, &mut logic, 0, false);
         if r0.is_none() {
@@ -1133,6 +1155,7 @@ impl Engine {
         }
         // `probe_enum`: 短い 0-1 行の列挙 (写しの定義域で回し、どの解でも成り立つ境界は長さ 1 の衝突 (連続列は共通の境界)、
         // どの解にも現れない文字の組は含意の表、どの解でも同じ・逆の列の組は同値として、探索役に入れる)
+        let enum_t0 = std::time::Instant::now();
         if self.probe_full && std::mem::take(&mut self.probe_enum) {
             let bin0: Vec<bool> = (0..p.n).map(|j| p.is_int[j] && d.lo[j] == 0.0 && d.up[j] == 1.0).collect();
             let (mut eq, mut ed) = (Vec::new(), Vec::new());
@@ -1190,6 +1213,7 @@ impl Engine {
                 return 0;
             }
         }
+        out.secs[2] += enum_t0.elapsed().as_secs_f64();
         let mut lvl0 = d.stack_len();
         let mut done = 0usize;
         // 列ごとの印 (重複を除く) と、x_j = 1 の側の境界の密な配列
@@ -1389,6 +1413,12 @@ impl Engine {
         }
         out.probed += done;
         out.ticks += crate::ticks::total() - t0;
+        {
+            let ps = phase_secs.get();
+            out.secs[0] += ps[0];
+            out.secs[1] += ps[1];
+            out.secs[3] += sweep_t0.elapsed().as_secs_f64();
+        }
         if self.probe_full && !out.infeasible {
             out.root = Some((d.lo.clone(), d.up.clone()));
         }
