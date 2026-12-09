@@ -27,7 +27,9 @@ use crate::simplex::mip_lp::TwoStageLp;
 /// 切り替え (`ENOMOTO_MIP_REGPROBE`、既定は切)。文字: `p` 前処理の最初の LP の直後、`c` 根のカットのループの後 (木の空間で組を作り直す)、
 /// `i` 暫定解が良くなるたびに溜めた組の下界と打ち切り値を比べる、`l` 条件つきの下界の溜め ([`super::condlb`])、
 /// `u` GAP1 の LP プロービングを LCG の形に (子の証明の行から節、すぐ伝播で連鎖、生き残った子の値を `l` に)、
-/// `w` GAP1 の子の双対の証明の行を RCROW の行として LCG に渡す (`1` は `pic`)
+/// `w` GAP1 の子の双対の証明の行を RCROW の行として LCG に渡す (`1` は `pic`)。
+/// HEAD5 の依頼 (既定は切): `n` 連鎖をしない (直し前の形、比べ用)、`k` (a) 学んだ節からの領域、`e` (b) 領域を伝播で広げて見積もる、
+/// `o` (c) 並べ順を消せる見込み × 縮みに、`d` (d) 条件つきの下界の溜め (強分枝の子を含む) の下界も使う
 pub(crate) fn on() -> bool {
     env_str!("ENOMOTO_MIP_REGPROBE").is_some_and(|v| !v.is_empty() && v != "0" && v != "off")
 }
@@ -129,12 +131,60 @@ pub(crate) struct Est {
     up: Vec<f64>,
     dcum: Vec<f64>,
     dsum: f64,
+    /// z + Σ_j rc_min(始めの区間) − 誤差の見積もり ([`build`] の `z + base − err` と同じ。[`Self::region`] が使う。作れなければ −∞)
+    zb0: f64,
 }
 
 impl Est {
     /// [`build`] に渡したのと同じ LP の解・被約費用・境界から始める
     pub(crate) fn new(x: &[f64], rc: &[f64], lo: &[f64], up: &[f64]) -> Self {
-        Est { x: x.to_vec(), rc: rc.to_vec(), lo: lo.to_vec(), up: up.to_vec(), dcum: vec![0.0; lo.len()], dsum: 0.0 }
+        Est { x: x.to_vec(), rc: rc.to_vec(), lo: lo.to_vec(), up: up.to_vec(), dcum: vec![0.0; lo.len()], dsum: 0.0, zb0: f64::NEG_INFINITY }
+    }
+
+    /// [`Self::new`] に LP の値 `z` (定数項なし) を足して、一般の領域の見積もり ([`Self::region`]) も使えるようにする
+    pub(crate) fn with_z(x: &[f64], rc: &[f64], lo: &[f64], up: &[f64], z: f64) -> Self {
+        let mut e = Self::new(x, rc, lo, up);
+        let n = lo.len().min(x.len()).min(rc.len());
+        let (mut base, mut err) = (0.0f64, 0.0f64);
+        let mut ok = z.is_finite();
+        for j in 0..n {
+            let d = rc[j];
+            if d == 0.0 {
+                continue;
+            }
+            let m = rc_min(d, x[j], lo[j], up[j]);
+            if !m.is_finite() {
+                ok = false;
+                break;
+            }
+            base += m;
+            err += d.abs() * (1.0 + x[j].abs() + lo[j].abs().min(up[j].abs()));
+        }
+        if ok {
+            e.zb0 = z + base - (err * 1e-9 + 1e-9 * (1.0 + z.abs()));
+        }
+        e
+    }
+
+    /// 一般の領域 (列ごとの区間の「かつ」、[`Region::boxes`]) の今の見積もり: z + Σ_j rc_min(今の区間) + Σ_{領域の列} (rc_min(領域の区間 ∩ 今の区間) − rc_min(今の区間))。
+    /// 領域が今の境界と矛盾すれば無限大 (空)。[`Self::with_z`] で作っていなければ −∞ (見積もらない)
+    pub(crate) fn region(&self, boxes: &[(usize, f64, f64)]) -> f64 {
+        if !self.zb0.is_finite() {
+            return f64::NEG_INFINITY;
+        }
+        let mut s = self.zb0 + self.dsum;
+        for &(j, l, u) in boxes {
+            let (l, u) = (l.max(self.lo[j]), u.min(self.up[j]));
+            if l > u {
+                return f64::INFINITY;
+            }
+            let (d, xs) = (self.rc[j], self.x[j]);
+            let (a, b) = (rc_min(d, xs, l, u), rc_min(d, xs, self.lo[j], self.up[j]));
+            if a.is_finite() && b.is_finite() {
+                s += a - b;
+            }
+        }
+        s
     }
 
     /// 新しい境界 (締まる向きだけ取る) に合わせる。変わった列の数を返す
@@ -163,7 +213,8 @@ impl Est {
         k
     }
 
-    /// 側 `side` ([`build`] のときの見積もり `est0`) の今の見積もり。側がない・側の文字が今の境界と矛盾すれば無限大 (その側は空)
+    /// 側 `side` ([`build`] のときの見積もり `est0`) の今の見積もり (テストで [`Self::region`] の元の形と比べる)。側がない・側の文字が今の境界と矛盾すれば無限大 (その側は空)
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn side(&self, est0: f64, side: Option<&[u32]>) -> f64 {
         let Some(side) = side else { return f64::INFINITY };
         if !est0.is_finite() {
@@ -181,11 +232,407 @@ impl Est {
     }
 }
 
+/// 一般の領域 (HEAD5 の依頼 (a)〜(d)): 文字の「かつ」。候補 ([`Cand`]) は空間を覆う領域の並び (0-1 の列の組は 2 つ、学んだ節は節の長さの数)。
+/// 1 つを除いて全部の領域に打ち切り値より良い解がなければ、残りの領域の文字を固定する。全部なければ打ち切り値より良い解はない
+#[derive(Clone, Debug)]
+pub(crate) struct Region {
+    /// 領域を決める文字 (固定するときに置く)
+    pub lits: Vec<Lit>,
+    /// (b) 伝播で広げた列ごとの区間 (`lits` を含む)。空なら `lits` の区間だけ
+    pub exp: Vec<(usize, f64, f64)>,
+    /// (b) 伝播で空になった (またはもともと文字どうしが矛盾する)
+    pub empty: bool,
+    /// LP で確かめた下界 (なければ −∞。境界が締まっても下界のまま)
+    pub lpb: f64,
+}
+
+impl Region {
+    pub(crate) fn new(lits: Vec<Lit>) -> Self {
+        Region { lits, exp: Vec::new(), empty: false, lpb: f64::NEG_INFINITY }
+    }
+
+    /// 列ごとの区間 (伝播で広げていればそれ、なければ文字の区間を列ごとに重ねたもの)
+    pub(crate) fn boxes(&self) -> Vec<(usize, f64, f64)> {
+        if !self.exp.is_empty() {
+            return self.exp.clone();
+        }
+        lit_boxes(&self.lits)
+    }
+}
+
+/// 文字の並びを列ごとの区間に
+pub(crate) fn lit_boxes(lits: &[Lit]) -> Vec<(usize, f64, f64)> {
+    let mut v: Vec<(usize, f64, f64)> = Vec::with_capacity(lits.len());
+    for &(j, is_up, b) in lits {
+        let (l, u) = if is_up { (f64::NEG_INFINITY, b) } else { (b, f64::INFINITY) };
+        match v.iter_mut().find(|t| t.0 == j) {
+            Some(t) => {
+                t.1 = t.1.max(l);
+                t.2 = t.2.min(u);
+            }
+            None => v.push((j, l, u)),
+        }
+    }
+    v
+}
+
+/// 候補 (空間を覆う領域の並び)
+#[derive(Clone, Debug)]
+pub(crate) struct Cand {
+    pub regions: Vec<Region>,
+    /// (a) 学んだ節から作った候補
+    pub learned: bool,
+    /// まだ決着していない
+    pub alive: bool,
+}
+
+/// 0-1 の列の組 ([`build`]) を候補に (空の側は空の領域)
+pub(crate) fn cands_of_pairs(cand: &[Pair]) -> Vec<Cand> {
+    cand.iter()
+        .map(|pr| {
+            let mk = |s: usize| match &pr.side[s] {
+                Some(v) => Region::new(lits_of(v)),
+                None => Region { lits: vec![if s == 0 { (pr.j, false, 1.0) } else { (pr.j, true, 0.0) }], exp: Vec::new(), empty: true, lpb: f64::NEG_INFINITY },
+            };
+            Cand { regions: vec![mk(0), mk(1)], learned: false, alive: true }
+        })
+        .collect()
+}
+
+/// (a) 衝突の溜めの短い節 (成り立たない文字の組 {l_1, …, l_k}、k = 2・3、整数列の文字だけ) を候補に: 領域は ¬l_i (x ≤ v の否定は x ≥ v + 1)
+pub(crate) fn cands_of_nogoods<'a>(nogoods: impl Iterator<Item = &'a [Lit]>, is_int: &[bool]) -> Vec<Cand> {
+    let mut out = Vec::new();
+    for c in nogoods {
+        if !(2..=3).contains(&c.len()) || c.iter().any(|&(j, _, _)| j >= is_int.len() || !is_int[j]) {
+            continue;
+        }
+        let regions = c.iter().map(|&(j, is_up, v)| Region::new(vec![if is_up { (j, false, v + 1.0) } else { (j, true, v - 1.0) }])).collect();
+        out.push(Cand { regions, learned: true, alive: true });
+    }
+    out
+}
+
+/// (b) 領域の文字を定義域 `d` (今の境界) に置いて伝播し、締まった区間を `exp` に、矛盾なら `empty` にする。定義域は元に戻す
+pub(crate) fn expand(d: &mut super::domain::Domain, p: &MipProblem, r: &mut Region) {
+    if r.empty || d.infeasible {
+        return;
+    }
+    let pos = d.stack_len();
+    let mut ok = true;
+    for &(j, is_up, v) in &r.lits {
+        if is_up {
+            if v < d.lo[j] {
+                ok = false;
+                break;
+            }
+            d.tighten_upper(p, j, v);
+        } else {
+            if v > d.up[j] {
+                ok = false;
+                break;
+            }
+            d.tighten_lower(p, j, v);
+        }
+        if d.infeasible {
+            ok = false;
+            break;
+        }
+    }
+    ok = ok && d.propagate(p);
+    if !ok {
+        r.empty = true;
+    } else {
+        let mut cols: Vec<usize> = d.changes_since(pos).map(|(j, _, _)| j).collect();
+        cols.sort_unstable();
+        cols.dedup();
+        r.exp = cols.into_iter().map(|j| (j, d.lo[j], d.up[j])).collect();
+    }
+    d.backtrack_to(p, pos);
+}
+
+/// 候補の判定の結果 (領域ごとの下界と、消えた理由)
+pub(crate) struct Verdict {
+    /// 消えた領域
+    pub dead: Vec<bool>,
+    /// 伝播で空 (b)・文字だけの見積もりで消えた・広げた見積もりで初めて消えた (b)・ほかの下界で初めて消えた (d)・LP の下界で消えた
+    pub by_empty: usize,
+    pub by_plain: usize,
+    pub by_exp: usize,
+    pub by_other: usize,
+    pub by_lp: usize,
+    /// 領域ごとの今の下界 (並べ順に使う)
+    pub bound: Vec<f64>,
+}
+
+/// 候補を今の見積もりで判定する。`strict` なら下界が `lim` を越える領域だけ、でなければ `lim` 以上を消す。`other` は (d) ほかの溜めの下界
+pub(crate) fn judge(est: &Est, c: &Cand, lim: f64, strict: bool, other: &dyn Fn(&Region) -> f64) -> Verdict {
+    let over = |v: f64| if strict { v > lim } else { v >= lim };
+    let k = c.regions.len();
+    let mut v = Verdict { dead: vec![false; k], by_empty: 0, by_plain: 0, by_exp: 0, by_other: 0, by_lp: 0, bound: vec![f64::NEG_INFINITY; k] };
+    for (i, r) in c.regions.iter().enumerate() {
+        if r.empty {
+            v.dead[i] = true;
+            v.by_empty += 1;
+            v.bound[i] = f64::INFINITY;
+            continue;
+        }
+        let plain = est.region(&lit_boxes(&r.lits));
+        let ex = if r.exp.is_empty() { plain } else { est.region(&r.exp).max(plain) };
+        let ot = other(r);
+        let b = ex.max(ot).max(r.lpb);
+        v.bound[i] = b;
+        if over(plain) {
+            v.dead[i] = true;
+            v.by_plain += 1;
+        } else if over(ex) {
+            v.dead[i] = true;
+            v.by_exp += 1;
+        } else if over(ot) {
+            v.dead[i] = true;
+            v.by_other += 1;
+        } else if over(r.lpb) {
+            v.dead[i] = true;
+            v.by_lp += 1;
+        }
+    }
+    v
+}
+
+/// (c) 並べ順の値: 消せる見込み × 消せたときの縮み。領域を下界の大きい順に並べ、最後の 1 つを除いて全部消えたら最後の領域を固定する。
+/// 見込みは消す側の領域ごとの (下界 − z) / (打ち切り値 − z) (0〜1 に切る。根の LP からの距離のうち見積もりが埋めた割合) の積、
+/// 縮みは残る領域の文字 (広げていれば広げた区間) で固定される整数列のうち LP の解 `x` で端数の列の数 (分枝の対象が減る数)。
+/// 端数の列がなければ、固定される整数列の数を、その問題の整数列の数で割った値 (端数の列 1 本より小さい) を使う (重みの決め打ちはしない)
+pub(crate) fn score(c: &Cand, bound: &[f64], z: f64, lim: f64, x: &[f64], is_int: &[bool]) -> f64 {
+    let k = c.regions.len();
+    if k < 2 || !(lim > z) {
+        return 0.0;
+    }
+    let mut ord: Vec<usize> = (0..k).collect();
+    ord.sort_by(|&a, &b| bound[b].total_cmp(&bound[a]));
+    let mut q = 1.0f64;
+    for &i in &ord[..k - 1] {
+        q *= ((bound[i] - z) / (lim - z)).clamp(0.0, 1.0);
+    }
+    let rest = &c.regions[ord[k - 1]];
+    let (mut frac, mut ints) = (0usize, 0usize);
+    for (j, l, u) in rest.boxes() {
+        if j < is_int.len() && is_int[j] && l == u {
+            ints += 1;
+            if j < x.len() && (x[j] - x[j].round()).abs() > 1e-6 && (x[j] - l).abs() > 1e-6 {
+                frac += 1;
+            }
+        }
+    }
+    let shrink = if frac > 0 { frac as f64 } else { ints as f64 / (is_int.len().max(1) as f64 + 1.0) };
+    q * shrink
+}
+
+/// 段 (p・c・i) ごとの操作 ([`drive`] が使う)
+pub(crate) trait Stage {
+    /// 文字を固定する (連鎖なら伝播も)。矛盾なら偽
+    fn fix(&mut self, lits: &[Lit]) -> bool;
+    /// 今の境界 (見積もりの更新に使う)
+    fn bounds(&self) -> (Vec<f64>, Vec<f64>);
+    /// LP で領域 (列ごとの区間) を確かめる: (消えたか, 下界)。答えが出なければ (偽, −∞)
+    fn lp(&mut self, boxes: &[(usize, f64, f64)]) -> (bool, f64);
+    /// LP をもう 1 組試してよいか (LP で消せた候補の数 `lp_dead` で手間の上限を決める)
+    fn lp_ok(&mut self, lp_dead: usize) -> bool;
+    /// (b) 伝播で広げてよいか (手間の上限)
+    fn expand_ok(&mut self, dead: usize) -> bool;
+    /// (b) 伝播で広げる (定義域は元に戻す)
+    fn expand(&mut self, r: &mut Region);
+    /// (d) ほかの溜めの下界 (なければ −∞)
+    fn other(&self, r: &Region) -> f64;
+}
+
+/// [`drive`] の設定
+pub(crate) struct DriveOpt {
+    /// 下界が打ち切り値を越える領域だけ消す (p)。偽なら以上を消す (c・i)
+    pub strict: bool,
+    /// 連鎖 (固定ごとに見積もりを直す。伝播は [`Stage::fix`] の側)
+    pub chain: bool,
+    /// (b) 伝播で広げる
+    pub expand: bool,
+    /// (c) 並べ順を消せる見込み × 縮みに
+    pub order: bool,
+    /// LP を使う
+    pub use_lp: bool,
+}
+
+/// [`drive`] の結果と数え
+#[derive(Default, Debug)]
+pub(crate) struct DriveOut {
+    pub sieve: usize,
+    pub lp_tries: usize,
+    pub lp_dead: usize,
+    /// 全部の領域が消えた候補があった (打ち切り値より良い解はない)
+    pub all_dead: bool,
+    /// 固定の後の伝播で矛盾した
+    pub contra: bool,
+    /// 固定した (伝播を数えない) 候補の数
+    pub chain: usize,
+    /// 固定した文字の整数列のうち、LP の解で端数だった列
+    pub frac: usize,
+    /// (a)〜(d) の数え ([`XNAMES`] の順)
+    pub x: [u64; NX],
+}
+
+/// (a)〜(d) の数えの名前 (段ごと)
+pub(crate) const NX: usize = 10;
+const XNAMES: [&str; NX] = [
+    "a_cands", "a_sieve", "a_lp", "a_fixed", "a_frac", "b_empty", "b_exp", "d_other", "b_decided", "d_decided",
+];
+
+/// 候補を回す: ふるい (連鎖つき、周回は 3 回まで) → LP (並べ順は (c) なら [`score`]、でなければ下界の大きい側が打ち切り値に近い順)。
+/// 1 つを除いて領域が消えた候補は残りの領域の文字を固定し、全部消えた候補があれば止める (`all_dead`)
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn drive<S: Stage>(st: &mut S, cands: &mut [Cand], est: &mut Est, lim: f64, z: f64, x: &[f64], is_int: &[bool], opt: &DriveOpt) -> DriveOut {
+    let mut out = DriveOut::default();
+    out.x[0] = cands.iter().filter(|c| c.learned).count() as u64;
+    // (b): 見積もりの大きい候補から、手間の上限まで広げる
+    if opt.expand {
+        let mut ord: Vec<(usize, f64)> = cands
+            .iter()
+            .enumerate()
+            .map(|(k, c)| (k, c.regions.iter().map(|r| est.region(&lit_boxes(&r.lits))).fold(f64::NEG_INFINITY, f64::max)))
+            .collect();
+        ord.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
+        let mut n_empty = 0usize;
+        for (k, _) in ord {
+            if !st.expand_ok(n_empty) {
+                break;
+            }
+            for r in cands[k].regions.iter_mut() {
+                st.expand(r);
+                n_empty += usize::from(r.empty);
+            }
+        }
+    }
+    // 候補 1 つを今の判定で決める。決まれば真 (固定・全部消えた・矛盾)
+    let decide = |st: &mut S, c: &mut Cand, v: &Verdict, est: &mut Est, out: &mut DriveOut, by_lp: bool| -> bool {
+        let alive: Vec<usize> = (0..c.regions.len()).filter(|&i| !v.dead[i]).collect();
+        if alive.len() > 1 {
+            return false;
+        }
+        c.alive = false;
+        out.x[5] += v.by_empty as u64;
+        out.x[6] += v.by_exp as u64;
+        out.x[7] += v.by_other as u64;
+        out.x[8] += u64::from(v.by_empty + v.by_exp > 0);
+        out.x[9] += u64::from(v.by_other > 0);
+        if by_lp {
+            out.lp_dead += 1;
+        } else {
+            out.sieve += 1;
+        }
+        if c.learned {
+            out.x[if by_lp { 2 } else { 1 }] += 1;
+        }
+        if alive.is_empty() {
+            out.all_dead = true;
+            return true;
+        }
+        let lits = c.regions[alive[0]].lits.clone();
+        let mut cols: Vec<usize> = lits.iter().map(|l| l.0).collect();
+        cols.sort_unstable();
+        cols.dedup();
+        let fr = cols.iter().filter(|&&j| j < is_int.len() && is_int[j] && j < x.len() && (x[j] - x[j].round()).abs() > 1e-6).count();
+        out.frac += fr;
+        if c.learned {
+            out.x[3] += cols.len() as u64;
+            out.x[4] += fr as u64;
+        }
+        out.chain += 1;
+        if !st.fix(&lits) {
+            out.contra = true;
+            return true;
+        }
+        if opt.chain {
+            let (lo, up) = st.bounds();
+            est.update(&lo, &up);
+        }
+        true
+    };
+    // ふるい
+    for _ in 0..3 {
+        let before = out.chain + out.sieve;
+        for k in 0..cands.len() {
+            if !cands[k].alive {
+                continue;
+            }
+            let v = judge(est, &cands[k], lim, opt.strict, &|r| st.other(r));
+            let _ = decide(st, &mut cands[k], &v, est, &mut out, false);
+            if out.all_dead || out.contra {
+                return out;
+            }
+        }
+        if out.chain + out.sieve == before || !opt.chain {
+            break;
+        }
+    }
+    if !opt.use_lp {
+        return out;
+    }
+    // LP: 並べる
+    let mut ord: Vec<(usize, f64, f64)> = Vec::new();
+    for (k, c) in cands.iter().enumerate() {
+        if !c.alive {
+            continue;
+        }
+        let v = judge(est, c, lim, opt.strict, &|r| st.other(r));
+        let mx = v.bound.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+        let sc = if opt.order { score(c, &v.bound, z, lim, x, is_int) } else { 0.0 };
+        ord.push((k, sc, mx));
+    }
+    ord.sort_by(|a, b| b.1.total_cmp(&a.1).then(b.2.total_cmp(&a.2)).then(a.0.cmp(&b.0)));
+    for (k, _, _) in ord {
+        if !cands[k].alive {
+            continue;
+        }
+        let mut v = judge(est, &cands[k], lim, opt.strict, &|r| st.other(r));
+        if decide(st, &mut cands[k], &v, est, &mut out, false) {
+            if out.all_dead || out.contra {
+                return out;
+            }
+            continue;
+        }
+        if !st.lp_ok(out.lp_dead) {
+            break;
+        }
+        for i in 0..cands[k].regions.len() {
+            if v.dead[i] {
+                continue;
+            }
+            let bx = cands[k].regions[i].boxes();
+            let (dead, b) = st.lp(&bx);
+            out.lp_tries += 1;
+            let r = &mut cands[k].regions[i];
+            r.lpb = r.lpb.max(b);
+            if dead {
+                v.dead[i] = true;
+                v.by_lp += 1;
+            }
+        }
+        if decide(st, &mut cands[k], &v, est, &mut out, true) && (out.all_dead || out.contra) {
+            return out;
+        }
+    }
+    out
+}
+
+/// 段ごとの (a)〜(d) の数えを足す (`stage` は 0 = p、1 = c、2 = i)
+pub(crate) fn st_add_x(stage: usize, x: &[u64; NX]) {
+    for (i, &v) in x.iter().enumerate() {
+        st_add(X0 + NX * stage + i, v);
+    }
+}
+
 /// 領域の組 (列 `j` の R1 = x_j = 1 側、R2 = x_j = 0 側。文字の番号は 2j: x_j = 1、2j + 1: x_j = 0) と、被約費用の行の下界の見積もり
 /// (定数項なし)。空の領域 (含意どうしが矛盾) は `None`
 pub(crate) struct Pair {
     pub j: usize,
     pub side: [Option<Vec<u32>>; 2],
+    #[cfg_attr(not(test), allow(dead_code))]
     pub est: [f64; 2],
 }
 
@@ -360,6 +807,7 @@ pub(crate) fn lits_of(side: &[u32]) -> Vec<Lit> {
 }
 
 /// 領域の文字 (番号) を (列, 値) に
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn fixes_of(side: &[u32]) -> Vec<(usize, f64)> {
     side.iter().map(|&c| lit_of(c)).collect()
 }
@@ -395,129 +843,46 @@ pub(crate) fn after_first_lp(
     let Some(cand) = build(n, &isb, &imp, &prob.col_lo, &prob.col_up, x, rc, z) else { return 0 };
     let n_pairs = cand.len();
     let t_build = t0.elapsed().as_secs_f64();
-    // 連鎖 (HEAD5 の依頼その 3): 組を 1 つ消して固定するたびに、前処理の定義域で伝播し、締めた境界を `prob`・`lp` に書き、残りの組の見積もりを
-    // 締めた境界で更新してから次の組を試す ([`Est`])。伝播で矛盾したら、安全側で何もしない (始めの境界に戻す)
+    // 候補を回す ([`drive`])。連鎖 (`n` でなければ): 固定ごとに前処理の定義域で伝播し、締めた境界を `prob`・`lp` に書き、見積もりを直す。
+    // 伝播で矛盾したら、安全側で何もしない (始めの境界に戻す)。(a) は前処理に学んだ節の溜めがないので使わない。(d) も溜めがないので使わない
     let (lo0, up0) = (prob.col_lo.clone(), prob.col_up.clone());
+    let mut cands = cands_of_pairs(&cand);
+    let mut est = Est::with_z(x, rc, &prob.col_lo, &prob.col_up, z);
+    let chain = !has('n');
+    let opt = DriveOpt { strict: true, chain, expand: has('e'), order: has('o'), use_lp: true };
     let mut dom = super::domain::Domain::new(prob);
-    let mut est = Est::new(x, rc, &prob.col_lo, &prob.col_up);
-    let mut contra = !dom.propagate(prob);
-    let mut chain_props = 0usize;
-    // 定義域の境界を `prob`・`lp`・見積もりに写す
-    let sync = |prob: &mut MipProblem, lp: &mut TwoStageLp, dom: &super::domain::Domain, est: &mut Est| {
-        for j in 0..prob.n {
-            if dom.lo[j] > prob.col_lo[j] || dom.up[j] < prob.col_up[j] {
-                prob.col_lo[j] = prob.col_lo[j].max(dom.lo[j]);
-                prob.col_up[j] = prob.col_up[j].min(dom.up[j]);
-                lp.set_col_bounds(j, prob.col_lo[j], prob.col_up[j]);
-            }
-        }
-        est.update(&prob.col_lo, &prob.col_up);
+    if opt.expand {
+        dom.add_implications(n, &edges);
+    }
+    let ok0 = dom.propagate(prob);
+    let mut st = PStage {
+        prob,
+        lp,
+        dom,
+        chain,
+        lim,
+        deadline,
+        unit: first_ticks.max(1.0),
+        first_secs: first_secs.max(0.01),
+        cap: lp_cap(),
+        t_lp: std::time::Instant::now(),
+        tk0: crate::ticks::total(),
+        gain: 0,
     };
-    if !contra {
-        sync(prob, lp, &dom, &mut est);
-    }
-    // 片側 `side` の文字を固定して伝播する。矛盾なら偽
-    let apply = |prob: &mut MipProblem, lp: &mut TwoStageLp, dom: &mut super::domain::Domain, est: &mut Est, side: &[u32]| -> bool {
-        for (j, v) in fixes_of(side) {
-            if v < dom.lo[j] || v > dom.up[j] {
-                return false;
-            }
-            dom.tighten_lower(prob, j, v);
-            dom.tighten_upper(prob, j, v);
-            if dom.infeasible {
-                return false;
-            }
+    let out = if ok0 {
+        if chain {
+            st.sync();
         }
-        if !dom.propagate(prob) {
-            return false;
-        }
-        sync(prob, lp, dom, est);
-        true
+        let is_int = st.prob.is_int.clone();
+        drive(&mut st, &mut cands, &mut est, lim, z, x, &is_int, &opt)
+    } else {
+        DriveOut { contra: true, ..Default::default() }
     };
-    let mut alive = vec![true; cand.len()];
-    let mut both_dead = false;
-    let mut sieve_dead = 0usize;
-    // ふるい (連鎖つき): 見積もりで片側が消える組を固定し、固定で見積もりが上がった組を次の周回で拾う (周回は 3 回まで)
-    for _ in 0..3 {
-        if contra || both_dead {
-            break;
-        }
-        let before = sieve_dead;
-        for (k, pr) in cand.iter().enumerate() {
-            if !alive[k] {
-                continue;
-            }
-            let e = [est.side(pr.est[0], pr.side[0].as_deref()), est.side(pr.est[1], pr.side[1].as_deref())];
-            let (d1, d0) = (e[0] > lim, e[1] > lim);
-            if d1 && d0 {
-                both_dead = true;
-                break;
-            }
-            if d1 || d0 {
-                alive[k] = false;
-                sieve_dead += 1;
-                chain_props += 1;
-                if !apply(prob, lp, &mut dom, &mut est, pr.side[if d1 { 1 } else { 0 }].as_ref().unwrap()) {
-                    contra = true;
-                    break;
-                }
-            }
-        }
-        if sieve_dead == before {
-            break;
-        }
-    }
-    // 本番: 見積もりの大きい方が打ち切り値に近い組から。LP の手間の和が min(消せた組 + 1, 上限の倍率) × 最初の LP の手間 以下で、
-    // LP プロービングの締め切りの前の間 (倍率の上限がないと、消せる組が多い問題 (air03・nw04) で全部の組を回して時間切れまで止まらない)。
-    // 秒も同じ倍率で最初の LP の秒 (0.01 秒以上) に揃える (nw04 では 1 回の LP の境界の付け外しが重く、手間の数えより秒が 4 倍ほど延びる)。
-    // 試す前に今の見積もりで消えていれば、LP なしで固定する (連鎖で見積もりが上がった組)
-    let (mut lp_tries, mut lp_dead, mut spent) = (0usize, 0usize, 0.0f64);
-    if !both_dead && !contra {
-        let mut order: Vec<usize> = (0..cand.len()).filter(|&k| alive[k]).collect();
-        order.sort_by(|&a, &b| {
-            let (pa, pb) = (&cand[a], &cand[b]);
-            pb.est[0].max(pb.est[1]).total_cmp(&pa.est[0].max(pa.est[1])).then(pa.j.cmp(&pb.j))
-        });
-        let unit = first_ticks.max(1.0);
-        let cap = lp_cap();
-        let t_lp = std::time::Instant::now();
-        for k in order {
-            let pr = &cand[k];
-            let e = [est.side(pr.est[0], pr.side[0].as_deref()), est.side(pr.est[1], pr.side[1].as_deref())];
-            let mut dead = [e[0] > lim, e[1] > lim];
-            let by_est = dead[0] || dead[1];
-            if !by_est {
-                let kk = (lp_dead as f64 + 1.0).min(cap);
-                if spent > kk * unit || t_lp.elapsed().as_secs_f64() > kk * first_secs.max(0.01) || deadline.is_some_and(|d| std::time::Instant::now() > d) {
-                    break;
-                }
-                for s in 0..2 {
-                    let (r, tk) = lp_try(lp, prob, &lits_of(pr.side[s].as_ref().unwrap()), lim, deadline);
-                    spent += tk;
-                    lp_tries += 1;
-                    dead[s] = matches!(r, LpTry::Infeasible(_) | LpTry::Cutoff(_));
-                }
-            }
-            if dead[0] && dead[1] {
-                both_dead = true;
-                break;
-            }
-            if dead[0] || dead[1] {
-                alive[k] = false;
-                if by_est {
-                    sieve_dead += 1;
-                } else {
-                    lp_dead += 1;
-                }
-                chain_props += 1;
-                if !apply(prob, lp, &mut dom, &mut est, pr.side[if dead[0] { 1 } else { 0 }].as_ref().unwrap()) {
-                    contra = true;
-                    break;
-                }
-            }
-        }
-    }
-    // 書く: 矛盾なら始めの境界に戻す (安全側)。両側とも消えた組があれば、暫定解が始めの問題で実行可能なら列をその値に固定する
+    let spent = crate::ticks::total() - st.tk0;
+    let prob = st.prob;
+    let lp = st.lp;
+    let (contra, both_dead) = (out.contra, out.all_dead);
+    // 書く: 矛盾なら始めの境界に戻す (安全側)。全部の領域が消えた候補があれば、暫定解が始めの問題で実行可能なら列をその値に固定する
     let restore = |prob: &mut MipProblem, lp: &mut TwoStageLp| {
         for j in 0..prob.n {
             if prob.col_lo[j] != lo0[j] || prob.col_up[j] != up0[j] {
@@ -553,23 +918,136 @@ pub(crate) fn after_first_lp(
         let fr = (0..n).filter(|&j| prob.is_int[j] && lo0[j] < up0[j] && prob.col_lo[j] == prob.col_up[j] && (x[j] - x[j].round()).abs() > 1e-6).count();
         st_add(P_FRAC, fr as u64);
     }
-    st_add(P_CHAIN, chain_props as u64);
-    for (i, v) in [n_pairs, sieve_dead, lp_tries, lp_dead, k, usize::from(both_dead)].into_iter().enumerate() {
+    st_add(P_CHAIN, out.chain as u64);
+    st_add_x(0, &out.x);
+    for (i, v) in [n_pairs, out.sieve, out.lp_tries, out.lp_dead, k, usize::from(both_dead)].into_iter().enumerate() {
         st_add(P0 + i, v as u64);
     }
     if verbose {
         eprintln!(
-            "MIP: REGPROBE p: {n_pairs} region pairs ({} pairs of literals), sieve removed {sieve_dead}, LP {lp_tries} tries removed {lp_dead} ({spent:.3e} ticks, unit {first_ticks:.3e}), both sides gone {both_dead}, contradiction {contra}; tightened {k} columns after {chain_props} chained fixings ({:.3}s, of which building the pairs {t_build:.3}s)",
+            "MIP: REGPROBE p: {n_pairs} region pairs ({} pairs of literals), sieve decided {}, LP {} tries decided {} ({spent:.3e} ticks, unit {first_ticks:.3e}), all regions gone {both_dead}, contradiction {contra}; tightened {k} columns after {} fixings ({:.3}s, of which building the pairs {t_build:.3}s); x {:?}",
             edges.len(),
-            t0.elapsed().as_secs_f64()
+            out.sieve,
+            out.lp_tries,
+            out.lp_dead,
+            out.chain,
+            t0.elapsed().as_secs_f64(),
+            out.x
         );
     }
     k
 }
 
+/// 段 p ([`Stage`]): 前処理の問題・最初の LP で候補を回す
+struct PStage<'a> {
+    prob: &'a mut MipProblem,
+    lp: &'a mut TwoStageLp,
+    dom: super::domain::Domain,
+    chain: bool,
+    lim: f64,
+    deadline: Option<std::time::Instant>,
+    unit: f64,
+    first_secs: f64,
+    cap: f64,
+    t_lp: std::time::Instant,
+    tk0: f64,
+    /// (b) で空になった領域の数 (手間の上限にも足す)
+    gain: usize,
+}
+
+impl PStage<'_> {
+    /// 定義域の境界を `prob`・`lp` に写す
+    fn sync(&mut self) {
+        for j in 0..self.prob.n {
+            if self.dom.lo[j] > self.prob.col_lo[j] || self.dom.up[j] < self.prob.col_up[j] {
+                self.prob.col_lo[j] = self.prob.col_lo[j].max(self.dom.lo[j]);
+                self.prob.col_up[j] = self.prob.col_up[j].min(self.dom.up[j]);
+                self.lp.set_col_bounds(j, self.prob.col_lo[j], self.prob.col_up[j]);
+            }
+        }
+    }
+
+    /// 手間の上限: 始めからの手間 (LP と伝播で広げた分) と秒が min(成果 + 1, 倍率) × 最初の LP の手間・秒 以下で、締め切りの前
+    fn budget(&self, gain: usize) -> bool {
+        let k = (gain as f64 + 1.0).min(self.cap);
+        crate::ticks::total() - self.tk0 <= k * self.unit
+            && self.t_lp.elapsed().as_secs_f64() <= k * self.first_secs
+            && !self.deadline.is_some_and(|d| std::time::Instant::now() > d)
+    }
+}
+
+impl Stage for PStage<'_> {
+    fn fix(&mut self, lits: &[Lit]) -> bool {
+        for &(j, is_up, v) in lits {
+            if is_up {
+                if v < self.dom.lo[j] {
+                    return false;
+                }
+                self.dom.tighten_upper(self.prob, j, v);
+            } else {
+                if v > self.dom.up[j] {
+                    return false;
+                }
+                self.dom.tighten_lower(self.prob, j, v);
+            }
+            if self.dom.infeasible {
+                return false;
+            }
+        }
+        if self.chain && !self.dom.propagate(self.prob) {
+            return false;
+        }
+        if !self.chain {
+            // 連鎖なし (`n`、直し前の形): 文字の境界だけ書く (伝播しない)
+            for &(j, _, _) in lits {
+                let (l, u) = (self.dom.lo[j].max(self.prob.col_lo[j]), self.dom.up[j].min(self.prob.col_up[j]));
+                self.prob.col_lo[j] = l;
+                self.prob.col_up[j] = u;
+                self.lp.set_col_bounds(j, l, u);
+            }
+            return true;
+        }
+        self.sync();
+        true
+    }
+    fn bounds(&self) -> (Vec<f64>, Vec<f64>) {
+        (self.prob.col_lo.clone(), self.prob.col_up.clone())
+    }
+    fn lp(&mut self, boxes: &[(usize, f64, f64)]) -> (bool, f64) {
+        let mut lits: Vec<Lit> = Vec::with_capacity(2 * boxes.len());
+        for &(j, l, u) in boxes {
+            if l > self.prob.col_lo[j] {
+                lits.push((j, false, l));
+            }
+            if u < self.prob.col_up[j] {
+                lits.push((j, true, u));
+            }
+        }
+        let (r, _) = lp_try(self.lp, self.prob, &lits, self.lim, self.deadline);
+        match r {
+            LpTry::Infeasible(_) | LpTry::Cutoff(_) => (true, f64::INFINITY),
+            LpTry::Bound(z) => (false, z),
+            LpTry::Unknown => (false, f64::NEG_INFINITY),
+        }
+    }
+    fn lp_ok(&mut self, lp_dead: usize) -> bool {
+        self.budget(lp_dead + self.gain)
+    }
+    fn expand_ok(&mut self, dead: usize) -> bool {
+        self.gain = dead;
+        self.budget(dead)
+    }
+    fn expand(&mut self, r: &mut Region) {
+        expand(&mut self.dom, self.prob, r);
+    }
+    fn other(&self, _r: &Region) -> f64 {
+        f64::NEG_INFINITY
+    }
+}
+
 /// 診断の数え (全スレッドの和。外側の求解の終わりに [`report`] が 1 行出して 0 に戻す)。番号は [`NAMES`]
 pub(crate) static ST: [AtomicU64; NST] = [const { AtomicU64::new(0) }; NST];
-pub(crate) const NST: usize = 47;
+pub(crate) const NST: usize = 77;
 const NAMES: [&str; 20] = [
     "p_pairs", "p_sieve", "p_lp", "p_lp_dead", "p_fixed", "p_both",
     "c_pairs", "c_sieve", "c_lp", "c_lp_dead", "c_fixed", "i_updates", "i_fixed",
@@ -593,6 +1071,8 @@ pub(crate) const C_RST_PIVOT: usize = 44;
 /// 段 p・c で固定した整数列のうち、その段の LP の解 (p: 前処理の最初の LP、c: 根のカットの後の LP) で端数だった数 (HEAD5 の依頼)
 pub(crate) const P_FRAC: usize = 45;
 pub(crate) const C_FRAC: usize = 46;
+/// (a)〜(d) の数え: 段 p・c・i ごとに [`NX`] 個 ([`XNAMES`])
+pub(crate) const X0: usize = 47;
 const NAMES2: [(&str, usize); 8] = [
     ("p_chain", P_CHAIN), ("c_chain", C_CHAIN), ("i_chain", I_CHAIN), ("c_int_fixed", C_INTFIX), ("c_restarts", C_RST), ("c_restarts_pivotal", C_RST_PIVOT),
     ("p_fixed_frac", P_FRAC), ("c_fixed_frac", C_FRAC),
@@ -619,6 +1099,10 @@ pub(crate) fn report() {
     parts.push(format!("\"l_updates\": {}", v[L_UPD]));
     for (n, i) in NAMES2 {
         parts.push(format!("\"{n}\": {}", v[i]));
+    }
+    for (si, sn) in ["p", "c", "i"].iter().enumerate() {
+        let b = X0 + NX * si;
+        parts.push(format!("\"x_{sn}\": {{{}}}", XNAMES.iter().enumerate().map(|(i, n)| format!("\"{n}\": {}", v[b + i])).collect::<Vec<_>>().join(", ")));
     }
     eprintln!("REGPROBE: {{{}}}", parts.join(", "));
 }
