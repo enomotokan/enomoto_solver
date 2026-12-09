@@ -12992,3 +12992,9 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
   - fuzzthreads の 16 本 × 1T・4T (fuzz_bigbound を含む) で誤答 0、安全網が働いた回 0。
   - check_default 一致 (答えは変わらない)。
   - cargo test 485 通過。
+
+## 2026-12-09: `ENOMOTO_MIP_LMBOOST` のコメントを実際の既定に合わせた (振る舞いは変えない。親の依頼)
+
+- `lmboost_on` は `env_def!("ENOMOTO_MIP_LMBOOST", "1")` で、2026-11-17 の 87c698345 から既定で使われている (`0`・`off` で使わない)。
+  コメント 2 か所 (src/mip/solver.rs の `lmboost_on` と `lmip_boost`) が「既定では使わない」のままだったので、「既定で使う」に直した。
+- 見つけたのは analysis/lsunify_20261209 の調べ (FJ・Local-MIP の呼ばれ方の一覧)。コードの振る舞いは変えていない。
