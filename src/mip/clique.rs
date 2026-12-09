@@ -243,6 +243,11 @@ impl CliqueGraph {
         self.adj.iter().map(|a| a.len()).sum::<usize>() / 2
     }
 
+    /// 文字の数 (2 × 列の数)。
+    pub fn num_lits(&self) -> usize {
+        self.adj.len()
+    }
+
     /// 文字 `u` に隣接する文字 (昇順)。
     pub fn neighbors(&self, u: u32) -> &[u32] {
         &self.adj[u as usize]
