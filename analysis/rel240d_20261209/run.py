@@ -30,7 +30,12 @@ RETAKE = next((x.split("=", 1)[1] for x in sys.argv if x.startswith("--retake=")
 argv = [x for x in sys.argv if x != "--tail" and not x.startswith("--retake=")]
 k = int(argv[1])
 SH = Path(argv[2]) if len(argv) > 2 else D / "shards.json"
-mine = json.loads(SH.read_text())["shards"][k]
+_plan = json.loads(SH.read_text())
+mine = _plan["shards"][k]
+# 分担表に "build" があればそれを使う (試しの分担表 shards_try.json 用)。なければ cfg.BUILD
+BUILD = _plan.get("build") or BUILD
+if BUILD == "PLACEHOLDER":
+    sys.exit("cfg.BUILD が決まっていない (README 2 節の 1)")
 TO = D / "takeover.json"
 n_tail = int(json.loads(TO.read_text()).get(str(k), 0)) if TO.exists() else 0
 assert n_tail <= len(mine)
