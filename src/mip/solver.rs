@@ -5536,6 +5536,25 @@ pub(crate) fn in_submip_thread() -> bool {
     super::heuristics::SUBMIP_DEPTH.with(|d| d.get()) > 0
 }
 
+/// 試作 `ENOMOTO_MIP_ROOTLPP` (既定は切、HEAD5 の依頼 2026-12-09): 根のカットのループと根のヒューリスティクスの後に、GAP1 u と同じ
+/// 打ち切り値つきの LP プロービング ([`Solver::lp_probe_cutoff`]) を、ギャップの門 (1e-3) なしで回す。止めるのは `STAGEEFF` と同じ
+/// 成果 ÷ 手間 (段の名 `r`、新しい閾値なし)。候補は根の LP の解で端数の 0-1 列 (整数に近い順)。固定は大域の境界に入れ、問題を縮める分は
+/// 直後の根の再スタートの判定に任せる。これを使うときは GAP1 u は回さない。文字:
+/// - 何か値があれば入 (`1` など)。`0`・`off` で切
+/// - `b`: 両側を試す (既定は遠い側だけ)
+/// - `p`: 子の LP の値を擬似費用の観測に入れ、打ち切り・実行不能の側は打ち切りの記録に入れる (強分枝の前の初期値)
+/// - 条件つきの下界の溜め (`ENOMOTO_MIP_CONDLB`) が入なら、生き残った子の値を溜める (GAP1 u と同じ)
+pub(crate) fn rootlpp(c: char) -> bool {
+    static V: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    V.get_or_init(|| match env_str!("ENOMOTO_MIP_ROOTLPP") {
+        Some(v) if v.is_empty() || v == "0" || v == "off" => None,
+        Some(v) => Some(v.to_string()),
+        None => None,
+    })
+    .as_ref()
+    .is_some_and(|v| c == '*' || v.contains(c))
+}
+
 /// 試作 `ENOMOTO_MIP_ROOTCAP=<文字>` (課題 ROOTCAP、analysis/rootcap_20261111.md。**未設定は `k` で既定で使う** (2026-11-21 採用、analysis/biglp_20261121 7 節)、`=0` で切る。ほかの文字は試作): 外側の根で、根のヒューリスティクス・サブ MIP・
 /// LP プロービングの最初の LP に時間を使いすぎて木に入るのが遅れるのを防ぐ。
 /// - `h`: 根のヒューリスティクスの時間を根の LP の重さ T (根の LP の秒と、前処理の LP による固定の最初の LP の秒 (打ち切られたものも) の大きい方) に
@@ -18958,8 +18977,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
         }
         // `ENOMOTO_MIP_GAP1` の `u` (試作、既定では使わない。analysis/gap1_tree_20261109.md): LP を解く打ち切り値つきのプロービング
-        if super::pseudocost::gap1().contains('u') && self.snap.is_none() && !self.params.submip && self.has_cutoff_value() {
-            self.gap1_lp_probe();
+        let rlpp = rootlpp('*') && self.snap.is_none() && !self.params.submip && self.has_cutoff_value();
+        if rlpp || (super::pseudocost::gap1().contains('u') && self.snap.is_none() && !self.params.submip && self.has_cutoff_value()) {
+            if rlpp {
+                self.rootlpp_probe();
+            } else {
+                self.gap1_lp_probe();
+            }
             if self.dom.infeasible {
                 if let Some(z) = self.incumbent.as_ref().map(|(z, _)| *z) {
                     if self.shared.as_ref().is_none_or(|s| !(s.best() < z)) {
@@ -31370,6 +31394,39 @@ impl<'a, L: MipLp> Solver<'a, L> {
         self.lp_probe_cutoff(tmax, max_gap, itlim, "GAP1 u");
     }
 
+    /// 試作 `ENOMOTO_MIP_ROOTLPP` ([`rootlpp`]): 根の後の LP プロービング。時間と子の反復の上限は GAP1 u と同じ (外側の上限)、ギャップの門なし、
+    /// 止めるのは STAGEEFF の `r`。計測用に、固定した整数列のうち根の LP の解で端数だった数・根の下界の変化・秒を 1 行出す
+    fn rootlpp_probe(&mut self) {
+        let p = self.p;
+        let t0 = Instant::now();
+        let x0 = self.lp.col_values();
+        let z0 = self.lp.objective() + p.offset;
+        let free0: Vec<bool> = (0..p.n).map(|j| p.is_int[j] && self.dom.global_lo[j] < self.dom.global_up[j]).collect();
+        let tmax = tunable!("ENOMOTO_T_MIP_GAP1_PROBE_TIME_FRAC", 0.1, f64) * if self.params.frac_tl().is_finite() { self.params.frac_tl() } else { 300.0 };
+        let iter_mult = tunable!("ENOMOTO_T_MIP_GAP1_PROBE_ITERMULT", 2.0, f64);
+        let itlim = (iter_mult * (self.root_lp_iters as f64 / 10.0).max(100.0)) as u64;
+        let pc0 = self.pc.observation_counts();
+        let [probed, lps, fixed] = self.lp_probe_cutoff(tmax, f64::INFINITY, itlim, "ROOTLPP");
+        let (mut nfix, mut nfrac) = (0usize, 0usize);
+        for j in 0..p.n {
+            if free0[j] && self.dom.global_lo[j] >= self.dom.global_up[j] {
+                nfix += 1;
+                nfrac += (j < x0.len() && (x0[j] - x0[j].round()).abs() > FEASTOL) as usize;
+            }
+        }
+        let z1 = if self.dom.infeasible { f64::INFINITY } else { self.lp.objective() + p.offset };
+        let secs = t0.elapsed().as_secs_f64();
+        let pc1 = self.pc.observation_counts();
+        if self.params.verbose {
+            eprintln!(
+                "MIP: ROOTLPP: probed {probed} columns ({lps} LPs), fixed by the probing {fixed}; integer columns fixed globally {nfix} (fractional in the root LP {nfrac}); root bound {z0:.10e} -> {z1:.10e}; pseudocost observations {:?} -> {:?}; {secs:.3}s (restarts {})",
+                (pc0.3, pc0.4),
+                (pc1.3, pc1.4),
+                self.params.restarts
+            );
+        }
+    }
+
     /// 試作 `ENOMOTO_MIP_REGPROBE` の診断 (HEAD5 の依頼): 今の大域の境界での問題の大きさを 1 行出す。行 = 自由な列を含む行、列・整数列 =
     /// 自由な列、非零 = 自由な列の非零、端数 = LP の解 `x` で端数 (1e-6 より) を取る自由な整数列。`fixed` は (固定した整数列の数, そのうち `x` で端数だった数)
     fn regp_size_line(&self, tag: &str, x: &[f64], fixed: Option<(usize, usize)>) {
@@ -31744,7 +31801,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let cut_z = self.incumbent.as_ref().map_or(self.prune_limit(), |(z, _)| *z).min(self.shared.as_ref().map_or(f64::INFINITY, |s| s.best()));
         let rel_gap = (cut_z - z0).max(0.0) / cut_z.abs().max(z0.abs()).max(1.0);
         // 試作 `ENOMOTO_MIP_REGPROBE` の `u`: ギャップの閾値を使わず、手数は `STAGEEFF` の `g` の止め方に任せる (外側の根の GAP1 u のときだけ)
-        let no_gap_gate = super::regprobe::has('u') && tag == "GAP1 u" && stageeff('g') && !self.params.submip && self.snap.is_none();
+        let no_gap_gate = (super::regprobe::has('u') && tag == "GAP1 u" && stageeff('g') && !self.params.submip && self.snap.is_none()) || tag == "ROOTLPP";
+        let rlpp = tag == "ROOTLPP";
+        let both = both || (rlpp && rootlpp('b'));
+        let rlpp_pc = rlpp && rootlpp('p');
         if !(rel_gap <= max_gap) && !no_gap_gate {
             if self.params.verbose {
                 eprintln!("MIP: {tag}: LP probing skipped (gap {rel_gap:.3e})");
@@ -31762,7 +31822,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // [節 (長さ 2 以上), 節が固定と同じ, 証明の行が作れない, 連鎖の回数, 連鎖した固定, 溜めた下界, RCROW の行]
         let mut rp = [0usize; 7];
         // `ENOMOTO_MIP_STAGEEFF` の `g` (既定) ([`stageeff`]): 外側の根の GAP1 u を成果で止める
-        let mut stage = if tag == "GAP1 u" && stageeff('g') { self.stage_begin("g", z0) } else { None };
+        let mut stage = if tag == "GAP1 u" && stageeff('g') {
+            self.stage_begin("g", z0)
+        } else if rlpp {
+            self.stage_begin("r", z0)
+        } else {
+            None
+        };
         'outer: for _ in 0..max_rounds {
             rounds += 1;
             let x = self.lp.col_values();
@@ -31783,6 +31849,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             cands.sort_by(|&a, &b| (0.5 - (x[b] - x[b].floor())).abs().total_cmp(&(0.5 - (x[a] - x[a].floor())).abs()));
             let mut saved = self.lp.save_state();
             let it0 = self.lp.total_iterations();
+            let z_round = self.lp.objective();
             let mut fixes: Vec<(usize, f64)> = Vec::new();
             let mut applied = 0usize;
             for &j in &cands {
@@ -31816,6 +31883,17 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     st_cnt[match st { LpStatus::Optimal => 0, LpStatus::Infeasible => 1, LpStatus::ObjectiveBound => 2, _ => 3 }] += 1;
                     if st == LpStatus::Optimal {
                         max_rise = max_rise.max(self.lp.objective() + p.offset - z);
+                    }
+                    // `ROOTLPP` の `p`: 子の LP の値を擬似費用の観測に (打ち切り・実行不能は打ち切りの記録に)。上限で止まった LP は使わない
+                    if rlpp_pc && !genint {
+                        match st {
+                            LpStatus::Optimal => {
+                                let delta = if k == 1 { ce - x[j] } else { x[j] - fl };
+                                self.pc.add_observation(j, k == 1, delta, self.lp.objective() - z_round);
+                            }
+                            LpStatus::Infeasible | LpStatus::ObjectiveBound if !self.lpinf_untrusted(st) => self.pc.add_cutoff(j, k == 1),
+                            _ => {}
+                        }
                     }
                     // 際どい実行不能 ([`lp_farkas_marginal`]) は信用しない (固定しない)
                     let untrusted = self.lpinf_untrusted(st);
