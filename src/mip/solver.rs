@@ -5536,6 +5536,37 @@ pub(crate) fn in_submip_thread() -> bool {
     super::heuristics::SUBMIP_DEPTH.with(|d| d.get()) > 0
 }
 
+/// [`rootlpp`] の `t`: 主と手伝いが分け合う箱
+pub(super) struct RlppShared {
+    /// 手伝いが出した固定 (列, 下限, 上限, そのとき使った打ち切り値)
+    fixes: std::sync::Mutex<Vec<(usize, f64, f64, f64)>>,
+    /// [回した写しの数, 試した列, 子の LP, 固定, LCG に渡した行]
+    stat: [std::sync::atomic::AtomicU64; 5],
+    /// `w`: LCG の専用のスレッドの受け口
+    lcg: Option<std::sync::Arc<super::lcgthread::Shared>>,
+}
+
+/// [`rootlpp`] の `t`: 主の側の状態 (外側の根ごと)
+struct RlppMain {
+    sh: std::sync::Arc<RlppShared>,
+    h: Option<std::thread::JoinHandle<MipResult>>,
+    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    /// 今の手伝いを起こしたときの下界 (最小化形)
+    lb_spawn: f64,
+    /// [起こした数, 取り込んだ境界, 見送った (打ち切り値), 先送りした (伝播で矛盾)]
+    st: [usize; 4],
+    /// 伝播で矛盾した固定 (根の終わりで入れて、暫定解が最適の判定に回す)
+    pending: Vec<(usize, f64, f64, f64)>,
+    /// 並べて回した (根の後の一括の LP プロービングは回さない)
+    ran: bool,
+}
+
+thread_local! {
+    static RLPP_MAIN: std::cell::RefCell<Option<RlppMain>> = const { std::cell::RefCell::new(None) };
+    /// 手伝いのスレッドの中: 箱
+    static RLPP_SH: std::cell::RefCell<Option<std::sync::Arc<RlppShared>>> = const { std::cell::RefCell::new(None) };
+}
+
 /// 試作 `ENOMOTO_MIP_ROOTLPP` (既定は切、HEAD5 の依頼 2026-12-09): 根のカットのループと根のヒューリスティクスの後に、GAP1 u と同じ
 /// 打ち切り値つきの LP プロービング ([`Solver::lp_probe_cutoff`]) を、ギャップの門 (1e-3) なしで回す。止めるのは `STAGEEFF` と同じ
 /// 成果 ÷ 手間 (段の名 `r`、新しい閾値なし)。候補は根の LP の解で端数の 0-1 列 (整数に近い順)。固定は大域の境界に入れ、問題を縮める分は
@@ -5543,6 +5574,12 @@ pub(crate) fn in_submip_thread() -> bool {
 /// - 何か値があれば入 (`1` など)。`0`・`off` で切
 /// - `b`: 両側を試す (既定は遠い側だけ)
 /// - `p`: 子の LP の値を擬似費用の観測に入れ、打ち切り・実行不能の側は打ち切りの記録に入れる (強分枝の前の初期値)
+/// - `t` (4T の本命、HEAD5 の 2026-12-09 の追加): 空いたコア (スレッド数 − 主 − FJ・Local-MIP − LCG の専用のスレッド) があれば、根のカットの
+///   ループと並べて手伝い 1 本で回す ([`Solver::rlpp_round`])。手伝いは根の写し (その時点のカット入りの LP・大域の境界・暫定解) で端数の 0-1 列の
+///   子の LP を解き、固定を共有の箱に入れる。主はカットの周ごとに固定を大域の境界に取り込み (手伝いの打ち切り値が主の打ち切り値以上のものだけ)、
+///   手伝いが終わっていて下界が動いていれば新しい写しで起こし直す。根の終わり (再スタートの判定の前) で止めて残りを取り込む。空いたコアが
+///   なければ、カットのループの後に回す形 (上) になる
+/// - `w`: 手伝いの子の LP が打ち切り値を越えたら、その双対から被約費用の行 (RCROW の形) を作り LCG の専用のスレッドに渡す (FcsJ の M の口)
 /// - 条件つきの下界の溜め (`ENOMOTO_MIP_CONDLB`) が入なら、生き残った子の値を溜める (GAP1 u と同じ)
 pub(crate) fn rootlpp(c: char) -> bool {
     static V: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
@@ -6055,6 +6092,8 @@ pub(super) fn par4role(c: char) -> bool {
 const PAR4_B_STEPS: [(&str, u32); 3] = [("int shifting", 1), ("randomized rounding", 2), ("interior rounding", 4)];
 /// [`PAR4_STEPS`] のビット: `a` の手伝い (1 切れごとに解探しと下界側を [`Par4Shared::primal_share`] で選ぶ)
 const PAR4_ALLOC: u32 = 0x100;
+/// [`PAR4_STEPS`] のビット: 試作 `ENOMOTO_MIP_ROOTLPP` の `t` の手伝い (LP プロービングだけ、[`Solver::rlpp_helper`])
+const RLPP_PROBE: u32 = 0x200;
 
 /// `ENOMOTO_MIP_PAR4ROLE` の `a` (7 節): 主と手伝いが分け合う配分の量。手伝いは 1 切れごとに、解探し (ダイビング 3 種・Pump を 1 つ) と
 /// 下界側 (打ち切り値つきの LP の探り [`Solver::lp_probe_cutoff`] を 1 回) のどちらをするかを、解探しの割合 π で決める:
@@ -17487,7 +17526,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                             // 試作 `ENOMOTO_MIP_PAR4ROLE` ([`par4role`]): `b` の手伝いは指定の根のヒューリスティクス (LP 解からの丸め) だけを回し、
                             // `a` の手伝いは並びの始めを手伝いごとにずらす
                             let (p4mask, p4rot) = PAR4_STEPS.with(|c| c.get());
-                            if p4mask & PAR4_ALLOC != 0 {
+                            if p4mask & RLPP_PROBE != 0 {
+                                self.rlpp_helper();
+                                steps.clear();
+                            } else if p4mask & PAR4_ALLOC != 0 {
                                 self.par4_alloc_loop(&x, budget, riters, p4rot);
                                 steps.clear();
                             } else if p4mask != 0 {
@@ -18977,9 +19019,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
         }
         // `ENOMOTO_MIP_GAP1` の `u` (試作、既定では使わない。analysis/gap1_tree_20261109.md): LP を解く打ち切り値つきのプロービング
-        let rlpp = rootlpp('*') && self.snap.is_none() && !self.params.submip && self.has_cutoff_value();
-        if rlpp || (super::pseudocost::gap1().contains('u') && self.snap.is_none() && !self.params.submip && self.has_cutoff_value()) {
-            if rlpp {
+        // `ROOTLPP` の `t`: 並べて回した手伝いを止め、残りの固定を入れる (並べて回したなら、下の一括の LP プロービングは回さない)
+        let rlpp_par = self.snap.is_none() && !self.params.submip && self.rlpp_finish();
+        let rlpp = rootlpp('*') && !rlpp_par && self.snap.is_none() && !self.params.submip && self.has_cutoff_value();
+        if rlpp_par || rlpp || (super::pseudocost::gap1().contains('u') && self.snap.is_none() && !self.params.submip && self.has_cutoff_value()) {
+            if rlpp_par {
+            } else if rlpp {
                 self.rootlpp_probe();
             } else {
                 self.gap1_lp_probe();
@@ -31427,6 +31472,201 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
     }
 
+    /// 試作 `ENOMOTO_MIP_ROOTLPP` の `t` ([`rootlpp`]): 根のカットの周の終わりに主が呼ぶ。手伝いの固定を大域の境界に取り込み、手伝いがいなければ
+    /// (終わっていて下界が動いていれば) 今の根の写しで起こす。外側の根で、空いたコアがあるときだけ
+    pub(super) fn rlpp_round(&mut self, lb: f64) {
+        if !rootlpp('t') || self.params.submip || self.snap.is_some() || self.pool_tid != 0 || !self.has_cutoff_value() || self.dom.stack_len() != 0 {
+            return;
+        }
+        let lcg_thread = (super::lcgthread::on() && self.params.threads > 1) as usize;
+        let free = self.params.threads.saturating_sub(1 + self.fj_thread.is_some() as usize + lcg_thread);
+        if free == 0 {
+            return;
+        }
+        let mut m = RLPP_MAIN.with(|c| c.borrow_mut().take()).unwrap_or_else(|| RlppMain {
+            sh: std::sync::Arc::new(RlppShared {
+                fixes: std::sync::Mutex::new(Vec::new()),
+                stat: Default::default(),
+                lcg: if rootlpp('w') { self.lcgt.as_ref().map(|h| h.sh.clone()).or_else(|| self.shared.as_ref().and_then(|s| s.lcgt.lock().unwrap().clone())) } else { None },
+            }),
+            h: None,
+            stop: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            lb_spawn: f64::NEG_INFINITY,
+            st: [0; 4],
+            pending: Vec::new(),
+            ran: false,
+        });
+        let n_in = self.rlpp_take(&mut m, false);
+        let done = m.h.as_ref().is_none_or(|h| h.is_finished());
+        if done {
+            if let Some(h) = m.h.take() {
+                let _ = h.join();
+            }
+            let moved = lb > m.lb_spawn + 1e-9 * lb.abs().max(1.0) || n_in > 0;
+            if moved && !self.fractional(&self.lp.col_values()).is_empty() && !self.time_up() {
+                m.stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+                m.h = self.rlpp_spawn(m.sh.clone(), m.stop.clone());
+                if m.h.is_some() {
+                    m.lb_spawn = lb;
+                    m.st[0] += 1;
+                    m.ran = true;
+                }
+            }
+        }
+        RLPP_MAIN.with(|c| *c.borrow_mut() = Some(m));
+    }
+
+    /// `t`: 箱の固定を取り込む。`last` (根の終わり) なら伝播で矛盾したものも入れる (呼び手が暫定解を最適とする)。取り込んだ境界の数を返す
+    fn rlpp_take(&mut self, m: &mut RlppMain, last: bool) -> usize {
+        let p = self.p;
+        let mut fx = std::mem::take(&mut *m.sh.fixes.lock().unwrap());
+        fx.append(&mut m.pending);
+        if fx.is_empty() {
+            return 0;
+        }
+        let lim = self.prune_limit();
+        let mut keep: Vec<(usize, f64, f64, f64)> = Vec::new();
+        for f in fx {
+            if !(f.3 >= lim) {
+                m.st[2] += 1;
+                continue;
+            }
+            if f.1 > self.dom.global_lo[f.0] || f.2 < self.dom.global_up[f.0] {
+                keep.push(f);
+            }
+        }
+        if keep.is_empty() {
+            return 0;
+        }
+        // 先に写しの定義域で伝播を確かめる (矛盾するなら途中では入れず、根の終わりまで先送り)
+        let pos = self.dom.stack_len();
+        for &(j, lo, up, _) in &keep {
+            if lo > self.dom.lo[j] {
+                self.dom.tighten_lower(p, j, lo);
+            }
+            if up < self.dom.up[j] {
+                self.dom.tighten_upper(p, j, up);
+            }
+        }
+        let ok = !self.dom.infeasible && self.dom.propagate(p);
+        self.dom.backtrack_to(p, pos);
+        if !ok && !last {
+            m.st[3] += keep.len();
+            m.pending = keep;
+            return 0;
+        }
+        let mut n = 0usize;
+        for &(j, lo, up, _) in &keep {
+            if lo > self.dom.global_lo[j] {
+                self.tighten_global_k1(j, false, lo, super::know::Src::LpProbe);
+                n += 1;
+            }
+            if up < self.dom.global_up[j] {
+                self.tighten_global_k1(j, true, up, super::know::Src::LpProbe);
+                n += 1;
+            }
+        }
+        m.st[1] += n;
+        if !self.dom.propagate(p) {
+            self.dom.infeasible = true;
+        } else {
+            self.sync_lp();
+        }
+        n
+    }
+
+    /// `t`: 手伝いを 1 本起こす (根の写し。[`Self::par4_spawn`] と同じ形で、LP プロービングだけをする)
+    fn rlpp_spawn(&mut self, sh: std::sync::Arc<RlppShared>, stop: std::sync::Arc<std::sync::atomic::AtomicBool>) -> Option<std::thread::JoinHandle<MipResult>> {
+        let mg_tok = crate::memguard::acquire(crate::memguard::Kind::Worker, self.est_copy())?;
+        let snap = self.make_snapshot(&Portfolio::new(), &mut None, false);
+        let params = MipParams { time_limit: self.secs_left().min(1e6), node_limit: u64::MAX, verbose: env_str!("ENOMOTO_MIP_ROOTLPP_LOG").is_some(), threads: 1, ..self.params };
+        let root_iters = self.root_lp_iters;
+        let basis = self.lp.basis();
+        let s2 = stop.clone();
+        std::thread::Builder::new()
+            .stack_size(64 << 20)
+            .spawn(move || {
+                let _mg_tok = mg_tok;
+                DIVE_ONLY.with(|d| d.set((5, 2 * root_iters + 1000, root_iters)));
+                PAR4_STEPS.with(|c| c.set((RLPP_PROBE, 0)));
+                RLPP_SH.with(|c| *c.borrow_mut() = Some(sh));
+                FIND_STOP.with(|o| *o.borrow_mut() = Some(s2.clone()));
+                BG_ROOT_BASIS.with(|b| *b.borrow_mut() = Some(basis));
+                crate::cancel::with_halt(Some(s2), || solve_worker(snap, None, params))
+            })
+            .ok()
+    }
+
+    /// `t`: 手伝いの本体 (写しの根で): 打ち切り値つきの LP プロービングを 1 回 ([`Self::lp_probe_cutoff`]、時間・反復の上限は GAP1 u と同じ) し、
+    /// 締まった整数列の境界を箱に入れる
+    fn rlpp_helper(&mut self) {
+        let Some(sh) = RLPP_SH.with(|c| c.borrow().clone()) else { return };
+        use std::sync::atomic::Ordering;
+        let p = self.p;
+        let (lo0, up0) = (self.dom.lo.clone(), self.dom.up.clone());
+        let tmax = tunable!("ENOMOTO_T_MIP_GAP1_PROBE_TIME_FRAC", 0.1, f64) * if self.params.frac_tl().is_finite() { self.params.frac_tl() } else { 300.0 };
+        let itlim = (tunable!("ENOMOTO_T_MIP_GAP1_PROBE_ITERMULT", 2.0, f64) * (self.root_lp_iters as f64 / 10.0).max(100.0)) as u64;
+        let cut = self.prune_limit();
+        let [probed, lps, fixed] = self.lp_probe_cutoff(tmax, f64::INFINITY, itlim, "ROOTLPP t");
+        sh.stat[0].fetch_add(1, Ordering::Relaxed);
+        sh.stat[1].fetch_add(probed as u64, Ordering::Relaxed);
+        sh.stat[2].fetch_add(lps as u64, Ordering::Relaxed);
+        sh.stat[3].fetch_add(fixed as u64, Ordering::Relaxed);
+        if self.dom.infeasible {
+            // どちらの値でも打ち切り値より良い解がない列があった: 主に矛盾として渡す (0-1 列の両方の境界)
+            let j = (0..p.n).find(|&j| p.is_int[j] && lo0[j] < up0[j]).unwrap_or(0);
+            sh.fixes.lock().unwrap().push((j, up0[j], lo0[j], cut));
+            return;
+        }
+        if fixed > 0 {
+            let mut fx = sh.fixes.lock().unwrap();
+            for j in 0..p.n {
+                if p.is_int[j] && (self.dom.lo[j] > lo0[j] || self.dom.up[j] < up0[j]) {
+                    fx.push((j, self.dom.lo[j], self.dom.up[j], cut));
+                }
+            }
+        }
+    }
+
+    /// `t`: 根の終わり (再スタートの判定の前) に手伝いを止めて残りを取り込む。並べて回したなら真
+    fn rlpp_finish(&mut self) -> bool {
+        let Some(mut m) = RLPP_MAIN.with(|c| c.borrow_mut().take()) else { return false };
+        m.stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        if let Some(h) = m.h.take() {
+            let _ = h.join();
+        }
+        let p = self.p;
+        let x0 = self.lp.col_values();
+        let free0: Vec<bool> = (0..p.n).map(|j| p.is_int[j] && self.dom.global_lo[j] < self.dom.global_up[j]).collect();
+        let z0 = self.lp.objective() + p.offset;
+        self.rlpp_take(&mut m, true);
+        let (mut nfix, mut nfrac) = (0usize, 0usize);
+        for j in 0..p.n {
+            if free0[j] && self.dom.global_lo[j] >= self.dom.global_up[j] {
+                nfix += 1;
+                nfrac += (j < x0.len() && (x0[j] - x0[j].round()).abs() > FEASTOL) as usize;
+            }
+        }
+        if !self.dom.infeasible && nfix > 0 {
+            let st = self.lp.solve(&self.limits(u64::MAX));
+            if matches!(st, LpStatus::Infeasible | LpStatus::ObjectiveBound) && !self.lpinf_untrusted(st) {
+                self.dom.infeasible = true;
+            }
+        }
+        if self.params.verbose {
+            let s: Vec<u64> = m.sh.stat.iter().map(|a| a.load(std::sync::atomic::Ordering::Relaxed)).collect();
+            eprintln!(
+                "MIP: ROOTLPP t: helpers {} (copies probed {}), columns probed {}, child LPs {}, helper fixes {}, rows to the LCG {}; bounds taken {} (skipped by the cutoff {}, deferred {}); at the end: integer columns fixed {nfix} (fractional in the root LP {nfrac}), root bound {z0:.10e} -> {:.10e}, infeasible {} (restarts {}, {:.2}s)",
+                m.st[0], s[0], s[1], s[2], s[3], s[4], m.st[1], m.st[2], m.st[3],
+                if self.dom.infeasible { f64::INFINITY } else { self.lp.objective() + p.offset },
+                self.dom.infeasible,
+                self.params.restarts,
+                self.start.elapsed().as_secs_f64()
+            );
+        }
+        m.ran
+    }
+
     /// 試作 `ENOMOTO_MIP_REGPROBE` の診断 (HEAD5 の依頼): 今の大域の境界での問題の大きさを 1 行出す。行 = 自由な列を含む行、列・整数列 =
     /// 自由な列、非零 = 自由な列の非零、端数 = LP の解 `x` で端数 (1e-6 より) を取る自由な整数列。`fixed` は (固定した整数列の数, そのうち `x` で端数だった数)
     fn regp_size_line(&self, tag: &str, x: &[f64], fixed: Option<(usize, usize)>) {
@@ -31801,10 +32041,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let cut_z = self.incumbent.as_ref().map_or(self.prune_limit(), |(z, _)| *z).min(self.shared.as_ref().map_or(f64::INFINITY, |s| s.best()));
         let rel_gap = (cut_z - z0).max(0.0) / cut_z.abs().max(z0.abs()).max(1.0);
         // 試作 `ENOMOTO_MIP_REGPROBE` の `u`: ギャップの閾値を使わず、手数は `STAGEEFF` の `g` の止め方に任せる (外側の根の GAP1 u のときだけ)
-        let no_gap_gate = (super::regprobe::has('u') && tag == "GAP1 u" && stageeff('g') && !self.params.submip && self.snap.is_none()) || tag == "ROOTLPP";
-        let rlpp = tag == "ROOTLPP";
+        let no_gap_gate = (super::regprobe::has('u') && tag == "GAP1 u" && stageeff('g') && !self.params.submip && self.snap.is_none()) || tag.starts_with("ROOTLPP");
+        let rlpp = tag.starts_with("ROOTLPP");
+        // `ROOTLPP` の `w` (手伝いの中): 打ち切り値を越えた子の LP の双対から行を作って LCG に渡す
+        let rl_lcg = if tag == "ROOTLPP t" && rootlpp('w') { RLPP_SH.with(|c| c.borrow().as_ref().and_then(|s| s.lcg.clone())) } else { None };
         let both = both || (rlpp && rootlpp('b'));
-        let rlpp_pc = rlpp && rootlpp('p');
+        let rlpp_pc = tag == "ROOTLPP" && rootlpp('p');
         if !(rel_gap <= max_gap) && !no_gap_gate {
             if self.params.verbose {
                 eprintln!("MIP: {tag}: LP probing skipped (gap {rel_gap:.3e})");
@@ -31906,6 +32148,18 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         LpStatus::Optimal => self.lp.objective() + p.offset >= self.prune_limit(),
                         _ => false,
                     };
+                    if let Some(l) = rl_lcg.as_ref().filter(|_| bad[k] && !genint && matches!(st, LpStatus::ObjectiveBound | LpStatus::Optimal)) {
+                        let t = Instant::now();
+                        let r = self.rc_row_build();
+                        if r.is_some() {
+                            RLPP_SH.with(|c| {
+                                if let Some(s) = c.borrow().as_ref() {
+                                    s.stat[4].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                                }
+                            });
+                        }
+                        l.rc_push(r, t.elapsed().as_micros() as u64);
+                    }
                     if (rp_u || rp_w) && bad[k] && !genint {
                         self.gap1_child_proof(j, k == 1, l, u, st != LpStatus::Infeasible, rp_u, rp_w, &mut rp);
                     }

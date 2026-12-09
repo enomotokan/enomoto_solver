@@ -21,6 +21,8 @@ CFGS = {
     "R": {"ENOMOTO_MIP_ROOTLPP": "1"},
     # 両側を試し、子の LP の値を擬似費用に入れる
     "Rbp": {"ENOMOTO_MIP_ROOTLPP": "bp"},
+    # 4T の本命: 根のカットのループと並べて手伝い 1 本で回し、打ち切り値を越えた子の LP の行を LCG に渡す (空いたコアがなければ R と同じ)
+    "Rtw": {"ENOMOTO_MIP_ROOTLPP": "tw"},
 }
 sys.path.insert(0, str(D.parent / "cbcimpl_20261029"))
 import probs as _p58  # noqa: E402
