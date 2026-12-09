@@ -124,6 +124,11 @@ pub(crate) struct Pair {
     pub est: [f64; 2],
 }
 
+/// 段 p・c の LP の手間の上限 (最初の LP・根の LP の手間の何倍まで。`ENOMOTO_T_MIP_REGPROBE_LP_CAP`、既定 20)
+pub(crate) fn lp_cap() -> f64 {
+    tunable!("ENOMOTO_T_MIP_REGPROBE_LP_CAP", 20.0, f64)
+}
+
 /// 長さ 2 の組 (a, b) (「a と b は同時に成り立たない」) から、1 段の含意 a → ¬b、b → ¬a を作る (0-1 の列だけ)
 pub(crate) fn implications(n: usize, is_bin: &dyn Fn(usize) -> bool, pairs: &[(u32, u32)]) -> Vec<Vec<u32>> {
     let mut imp: Vec<Vec<u32>> = vec![Vec::new(); 2 * n];
@@ -307,6 +312,8 @@ pub(crate) fn after_first_lp(
     u: f64,
     sol: Option<&[f64]>,
     first_ticks: f64,
+    first_secs: f64,
+    deadline: Option<std::time::Instant>,
     verbose: bool,
 ) -> usize {
     let n = prob.n;
@@ -322,6 +329,7 @@ pub(crate) fn after_first_lp(
     let imp = implications(n, &isb, &edges);
     let Some(cand) = build(n, &isb, &imp, &prob.col_lo, &prob.col_up, x, rc, z) else { return 0 };
     let n_pairs = cand.len();
+    let t_build = t0.elapsed().as_secs_f64();
     let mut fix: Vec<(usize, f64)> = Vec::new();
     let mut both_dead = false;
     let mut sieve_dead = 0usize;
@@ -339,18 +347,23 @@ pub(crate) fn after_first_lp(
             rest.push(pr);
         }
     }
-    // 本番: 見積もりの大きい方が打ち切り値に近い組から。LP の手間の和が (消せた組 + 1) × 最初の LP の手間 以下の間
+    // 本番: 見積もりの大きい方が打ち切り値に近い組から。LP の手間の和が min(消せた組 + 1, 上限の倍率) × 最初の LP の手間 以下で、
+    // LP プロービングの締め切りの前の間 (倍率の上限がないと、消せる組が多い問題 (air03・nw04) で全部の組を回して時間切れまで止まらない)。
+    // 秒も同じ倍率で最初の LP の秒 (0.01 秒以上) に揃える (nw04 では 1 回の LP の境界の付け外しが重く、手間の数えより秒が 4 倍ほど延びる)
     let (mut lp_tries, mut lp_dead, mut spent) = (0usize, 0usize, 0.0f64);
     if !both_dead {
         rest.sort_by(|a, b| b.est[0].max(b.est[1]).total_cmp(&a.est[0].max(a.est[1])).then(a.j.cmp(&b.j)));
         let unit = first_ticks.max(1.0);
+        let cap = lp_cap();
+        let t_lp = std::time::Instant::now();
         for pr in rest {
-            if spent > (lp_dead as f64 + 1.0) * unit {
+            let k = (lp_dead as f64 + 1.0).min(cap);
+            if spent > k * unit || t_lp.elapsed().as_secs_f64() > k * first_secs.max(0.01) || deadline.is_some_and(|d| std::time::Instant::now() > d) {
                 break;
             }
             let mut dead = [false; 2];
             for s in 0..2 {
-                let (r, tk) = lp_try(lp, prob, &lits_of(pr.side[s].as_ref().unwrap()), lim, None);
+                let (r, tk) = lp_try(lp, prob, &lits_of(pr.side[s].as_ref().unwrap()), lim, deadline);
                 spent += tk;
                 lp_tries += 1;
                 dead[s] = matches!(r, LpTry::Infeasible(_) | LpTry::Cutoff(_));
@@ -404,7 +417,7 @@ pub(crate) fn after_first_lp(
     }
     if verbose {
         eprintln!(
-            "MIP: REGPROBE p: {n_pairs} region pairs ({} pairs of literals), sieve removed {sieve_dead}, LP {lp_tries} tries removed {lp_dead} ({spent:.3e} ticks, unit {first_ticks:.3e}), both sides gone {both_dead}; fixed {k} columns ({:.3}s)",
+            "MIP: REGPROBE p: {n_pairs} region pairs ({} pairs of literals), sieve removed {sieve_dead}, LP {lp_tries} tries removed {lp_dead} ({spent:.3e} ticks, unit {first_ticks:.3e}), both sides gone {both_dead}; fixed {k} columns ({:.3}s, of which building the pairs {t_build:.3}s)",
             edges.len(),
             t0.elapsed().as_secs_f64()
         );
