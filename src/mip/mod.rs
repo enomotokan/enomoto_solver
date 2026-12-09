@@ -55,6 +55,7 @@ pub(crate) mod lbboard;
 pub(crate) mod corerole;
 pub(crate) mod fj;
 pub(crate) mod localmip;
+pub(crate) mod lsunify;
 pub(crate) mod fjsub;
 mod heuristics;
 mod t1primal;

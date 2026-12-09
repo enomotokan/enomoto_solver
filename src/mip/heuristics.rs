@@ -1504,9 +1504,18 @@ impl<'a, L: MipLp> Solver<'a, L> {
     pub(super) fn feasibility_jump(&mut self, effort: u64, time_cap: f64) -> bool {
         let seed = self.rng ^ 0x9E37_79B9_7F4A_7C15;
         self.rand();
-        let found = match self.orig.clone() {
-            Some(o) => fj_search(&o, &o.col_lo, &o.col_up, effort, time_cap, seed, None),
-            None => fj_search(self.p, &self.dom.lo, &self.dom.up, effort, time_cap, seed, None),
+        // 試作 `ENOMOTO_MIP_LSUNIFY` の `r` (analysis/lsunify_20261209): FJ と Local-MIP を 1 つの点・1 組の重みで、秒の上限 × 1e9 の手間だけ回す
+        let found = if super::lsunify::on_1t() {
+            let budget = time_cap.max(0.0) * 1e9;
+            match self.orig.clone() {
+                Some(o) => super::lsunify::mix_work(&o, &o.col_lo, &o.col_up, seed, budget),
+                None => super::lsunify::mix_work(self.p, &self.dom.lo, &self.dom.up, seed, budget),
+            }
+        } else {
+            match self.orig.clone() {
+                Some(o) => fj_search(&o, &o.col_lo, &o.col_up, effort, time_cap, seed, None),
+                None => fj_search(self.p, &self.dom.lo, &self.dom.up, effort, time_cap, seed, None),
+            }
         };
         match found {
             Some(x) => {
@@ -4518,6 +4527,12 @@ pub(super) fn fj_lmip_mix(p: &MipProblem, lo: &[f64], up: &[f64], cap: f64, seed
     // (Local-MIP の改善を根のカットのループの終わりまで)
     let ext_all = env_def!("ENOMOTO_MIP_FJ_NOSOL_EXTEND", "2") == Some("2");
     let end_now = |b: &Option<(f64, Vec<f64>)>| if (b.is_none() || ext_all) && !main_has_incumbent() { t_ext } else { t_end };
+    // 試作 `ENOMOTO_MIP_LSUNIFY` (analysis/lsunify_20261209): FJ と Local-MIP を 1 つの点・1 組の重みで回す形に置き換える
+    if super::lsunify::on() {
+        let r = super::lsunify::mix(p, lo, up, seed, stop, on_sol, &now, &|has: bool| if (!has || ext_all) && !main_has_incumbent() { t_ext } else { t_end });
+        super::fj::SKIP_REPAIR_ON_STOP.with(|c| c.set(false));
+        return r;
+    }
     let stall = MIX_STALL.with(|c| c.get());
     let mut t_imp = 0.0f64;
     let mut stalled = false;
