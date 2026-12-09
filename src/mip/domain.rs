@@ -58,6 +58,8 @@ pub const RC_REASON_SPAN: u64 = 800_000;
 /// 診断 (試作 `ENOMOTO_MIP_LCG1`): 衝突解析で遡った変更の数 ([目的の伝播, 含意表, 局所の被約費用固定])。全スレッドの合計
 /// 試作 `LCGX` の `e` の数: [最小化した組の数, 最小化の前の変更の数, 除いた変更の数]
 pub static LCGX_MIN: [std::sync::atomic::AtomicU64; 3] = [const { std::sync::atomic::AtomicU64::new(0) }; 3];
+/// 試作 `ENOMOTO_MIP_LCGCONT=5` の縮約の数 (縮約した組の数、縮約の前の変更の数、除いた変更の数)
+pub static REC_MIN: [std::sync::atomic::AtomicU64; 3] = [const { std::sync::atomic::AtomicU64::new(0) }; 3];
 pub static LCG1_EXPL: [std::sync::atomic::AtomicU64; 3] = [const { std::sync::atomic::AtomicU64::new(0) }; 3];
 /// 試作 `ENOMOTO_MIP_LIFTEXPL` の数え (出どころ 0 = 木、1 = LCG の探索役): [説明を試した数、持ち上げた説明の数、外した変更の数、
 /// 弱い変更に置き換えた数、検算の数、検算で足りなかった数]
@@ -195,10 +197,24 @@ pub struct Domain {
     /// 試作 `ENOMOTO_MIP_LCGX` の `e` (analysis/lcg_20261202 12 節): 衝突解析で作る節を最小化する (理由が全部、節のより前の文字で
     /// 覆われる文字を除く。LCG の探索役の写しだけで立てる)
     pub minimize: bool,
+    /// 試作 `ENOMOTO_MIP_LCGCONT=4` (analysis/lcgdup_20261208 の 8 節): 最初の段 (最後の段の 1-UIP) で、UIP が連続列の変更なら止めずに
+    /// 理由で置き換え続け、その段の変更が整数列の変更 1 つになる所 (遅くともその段の決定) で止める。整数列の否定には緩めがないので、
+    /// 学んだ節は後戻りの先で必ず伝播で効く。浅い段の文字はそのまま (LCG の探索役の写しだけで立てる)
+    pub int_uip: bool,
+    /// 試作 `ENOMOTO_MIP_LCGCONT=5` (analysis/lcgdup_20261208 の 10 節): `int_uip` に加えて、学んだ節の浅い段の文字を再帰の自己包摂で縮める
+    /// (MiniSat の再帰の最小化の境界の文字の版。理由を遡って、節のほかの文字で覆われる文字を除く)
+    pub rec_min: bool,
+    /// 試作 `ENOMOTO_MIP_LCGCONT=6` (analysis/lcgdup_20261208 の 12 節): `rec_min` で、長さの上限を縮約の後の長さで比べる (10 節の形 5 の初めの形)。
+    /// 偽なら縮約の前の長さで比べ、上限を越える節は縮めずに捨てる (形 4 で溜めに入る節だけを縮める)。また最初の段 (1-UIP) の節だけを縮め、
+    /// 覆えなかった変更を覚えて同じたどりを繰り返さない
+    pub rec_min_post: bool,
     /// core の段 0 (analysis/lcg_20261202 14 節): 真なら [`Self::analyze_multi_bumps`] は final conflict の解析をする
     /// (どの段でも、伝播による変更を理由で置き換え続け、決定と置き換えられない変更だけの組を 1 つ返す。MiniSat の `analyzeFinal`)。
     /// 頼った打ち切り値は、探索役の側で保守的に決める ([`super::lcg::Under::Unsat`])
     pub final_mode: bool,
+    /// 行の伝播で連続列の境界を採る最小の締め幅 (今の幅に対する割合) を、この定義域だけ [`cont_step_frac`] から置き換える
+    /// (プロービングの融合の段 2、LCG のプロービングの手の両側の伝播で `Some(0.0)`: 固定点まで締める)
+    pub cont_frac: Option<f64>,
     /// [`Self::take_low_water`] から後に変更の記録が最も短くなったときの長さ (巻き戻しで下がる)。
     low_water: usize,
     /// 根に戻ったときに適用する大域的な境界の締め付け (列, 上限か, 値)。
@@ -220,7 +236,7 @@ pub struct Domain {
     /// 行ごとの `max_j |a_ij| (u_j - l_j)` (作ったときの境界で。境界は締まるだけなので以後も上界)。
     /// 行の余裕がこれ以上なら、その行からはどの境界も締まらないので走査を省く (HiGHS の capacity threshold)。
     row_cap: Vec<f64>,
-    /// 試作 `ENOMOTO_MIP_HNFPRE`: 整数列の合同式 (上下限の丸めに使う、[`super::hnf::CongTable`])。
+    /// `ENOMOTO_MIP_HNFPRE` (既定 `full`。`=bounds`・`=0` では `None`): 整数列の合同式 (上下限の丸めに使う、[`super::hnf::CongTable`])。
     pub cong: Option<std::sync::Arc<super::hnf::CongTable>>,
     /// 含意による伝播 (プロービングの `ENOMOTO_MIP_PROBE_CLIQUE`・`CLQPRB` が [`Self::add_implications`] で入れる): 文字 (`2j` は `x_j = 1`、`2j+1` は `x_j = 0`) ごとの、同時には成り立たない
     /// 文字 ([`MipProblem::conflict_edges`] から作る)。HiGHS のクリーク表の伝播に当たる (行の伝播では見えない、
@@ -350,7 +366,11 @@ impl Domain {
             conf_src: 0,
             proof_reason_budget: u64::MAX,
             minimize: false,
+            int_uip: false,
+            rec_min: false,
+            rec_min_post: false,
             final_mode: false,
+            cont_frac: None,
             low_water: 0,
             pending_global: Vec::new(),
             root_dead: false,
@@ -1242,7 +1262,7 @@ impl Domain {
             if cur.is_finite() {
                 let range = cur - self.lo[j];
                 let gain = cur - nv;
-                if !(gain > cont_step_frac() * range.max(1e-9) || (range.is_infinite() && gain > 1e-3 * (1.0 + cur.abs()))) {
+                if !(gain > self.cont_frac.unwrap_or_else(cont_step_frac) * range.max(1e-9) || (range.is_infinite() && gain > 1e-3 * (1.0 + cur.abs()))) {
                     return;
                 }
             }
@@ -1265,7 +1285,7 @@ impl Domain {
             if cur.is_finite() {
                 let range = self.up[j] - cur;
                 let gain = nv - cur;
-                if !(gain > cont_step_frac() * range.max(1e-9) || (range.is_infinite() && gain > 1e-3 * (1.0 + cur.abs()))) {
+                if !(gain > self.cont_frac.unwrap_or_else(cont_step_frac) * range.max(1e-9) || (range.is_infinite() && gain > 1e-3 * (1.0 + cur.abs()))) {
                     return;
                 }
             }
@@ -1326,6 +1346,8 @@ impl Domain {
         int_only: bool,
         before: impl FnOnce(&mut Self),
     ) -> LeRowTighten {
+        // `ENOMOTO_MIP_DET1T` の `k` (既定) (LCGBANK の LCG の間だけ): 読む項の数 (下で 1 回、締めるときにもう 1 回読む)
+        crate::ticks::lcg_count(7, row.size_hint().0 as u64 + 1);
         let mut minact = 0.0f64;
         let mut ninf = 0usize;
         let mut infj = usize::MAX;
@@ -1637,6 +1659,8 @@ impl Domain {
             return Vec::new();
         }
         let (rlo, rup) = self.root_bounds();
+        // `ENOMOTO_MIP_DET1T` の `k` (既定) (LCGBANK の LCG の間だけ): 下の索引の確保と走査 (列 × 2 + 記録の長さ) を手間に数える
+        crate::ticks::lcg_count(0, (2 * p.n + self.stack.len()) as u64);
         let glo = |j: usize| rlo[j].max(self.global_lo[j]);
         let gup = |j: usize| rup[j].min(self.global_up[j]);
         // (列, 側) ごとの最後の変更と、各変更の 1 つ前の同じ (列, 側) の変更 (前に辿って `before` より前のものを探す)
@@ -1790,6 +1814,8 @@ impl Domain {
             let dbg_terms: Option<Vec<(usize, f64)>> = self.dbg_sol.as_ref().map(|_| (&mut *terms).collect());
             let mut dbg_it = dbg_terms.iter().flatten().copied();
             let terms: &mut dyn Iterator<Item = (usize, f64)> = if dbg_terms.is_some() { &mut dbg_it } else { terms };
+            // `ENOMOTO_MIP_DET1T` の `k` (既定) (LCGBANK の LCG の間だけ): 説明に読む項の数を数える
+            crate::ticks::lcg_count(1, terms.size_hint().0 as u64 + 1);
             let proved = std::cell::Cell::new(false);
             let res = (|| -> Option<Vec<usize>> {
             let mut base = 0.0f64;
@@ -2067,6 +2093,87 @@ impl Domain {
             LCGX_MIN[2].fetch_add(removed, std::sync::atomic::Ordering::Relaxed);
             out
         };
+        // 試作 `LCGCONT=5` ([`Self::rec_min`]): 再帰の自己包摂。位置 `lo` (今の段の始め) より前の組の変更 k を、位置の小さい順に調べる。
+        // k の理由の変更 e が全部「覆われる」なら k を除く。e が覆われるのは、組に同じ列・側で位置が e 以上 k 未満の変更があるとき
+        // (それは e 以上にきつい)、または e が伝播による変更で、その理由の変更が全部 (同じ k に対して) 覆われるとき。
+        // 頼るものは全部 k より前なので、位置についての帰納で除いた文字は残りから導ける (輪にならない)。
+        // 覆われると分かった変更は覚える (k が増えると覆いは広がるだけなので、真の結果は使い回せる)。訪れる数は組の長さの 20 倍 + 100 まで
+        let rec_minimize = |set: &std::collections::BTreeSet<usize>, lo: usize| -> std::collections::BTreeSet<usize> {
+            let mut out = set.clone();
+            let mut yes: std::collections::HashSet<usize> = std::collections::HashSet::new();
+            // 覆えなかった変更 (12 節で足した)。k が増えると覆えるようになることもあるが、覚えて諦める (除く文字が減るだけで、正しさは変わらない)
+            let mut no: std::collections::HashSet<usize> = std::collections::HashSet::new();
+            let mut visits = 0usize;
+            let vcap = 20 * set.len() + 100;
+            let cands: Vec<usize> = set.range(..lo).copied().collect();
+            for &k in &cands {
+                if self.stack[k].reason == -1 || !resolvable(k) {
+                    continue;
+                }
+                // 深さ優先 (再帰を避けて明示の山で): (変更, 理由の変更の並び, 次に見る添字)
+                let Some(ex0) = explain_change(k) else { continue };
+                if ex0.is_empty() {
+                    continue;
+                }
+                let covered_direct = |e: usize| -> bool {
+                    let ce = &self.stack[e];
+                    set.range(e..k).any(|&k2| {
+                        let c2 = &self.stack[k2];
+                        c2.col == ce.col && c2.upper == ce.upper
+                    })
+                };
+                let mut stack: Vec<(usize, Vec<usize>, usize)> = vec![(k, ex0, 0)];
+                let mut on_path: std::collections::HashSet<usize> = std::collections::HashSet::new();
+                let mut ok = true;
+                'dfs: while let Some(top) = stack.last_mut() {
+                    if top.2 >= top.1.len() {
+                        // この変更の理由は全部覆われた
+                        let (e, _, _) = stack.pop().unwrap();
+                        on_path.remove(&e);
+                        if !stack.is_empty() {
+                            yes.insert(e);
+                        }
+                        continue;
+                    }
+                    let e = top.1[top.2];
+                    top.2 += 1;
+                    if yes.contains(&e) || covered_direct(e) {
+                        continue;
+                    }
+                    visits += 1;
+                    if visits > vcap || (!self.rec_min_post && no.contains(&e)) || on_path.contains(&e) || self.stack[e].reason == -1 || !resolvable(e) {
+                        no.insert(e);
+                        ok = false;
+                        break 'dfs;
+                    }
+                    match explain_change(e) {
+                        Some(ex) if !ex.is_empty() => {
+                            on_path.insert(e);
+                            stack.push((e, ex, 0));
+                        }
+                        _ => {
+                            no.insert(e);
+                            ok = false;
+                            break 'dfs;
+                        }
+                    }
+                }
+                if !ok {
+                    // 道の上の変更も覆えない (道の先の変更が覆えないので)
+                    no.extend(on_path.iter().copied());
+                }
+                if ok {
+                    out.remove(&k);
+                    REC_MIN[2].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                }
+                if visits > vcap {
+                    break;
+                }
+            }
+            REC_MIN[0].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            REC_MIN[1].fetch_add(set.len() as u64, std::sync::atomic::Ordering::Relaxed);
+            out
+        };
         let cap = 4 * max_len + 100;
         let mut set: std::collections::BTreeSet<usize> = init.into_iter().collect();
         let mut out: Vec<Vec<(usize, bool, f64)>> = Vec::new();
@@ -2101,7 +2208,11 @@ impl Domain {
             // この段の変更が 1 つになるまで、最も新しい伝播による変更を理由で置き換える
             let mut resolved = 0usize;
             let mut cnt = set.range(lo..hi).count();
-            while cnt > 1 {
+            // `int_uip`: 最初の段では、残った 1 つが連続列の変更なら続けて置き換える
+            let more = |set: &std::collections::BTreeSet<usize>, cnt: usize| -> bool {
+                cnt > 1 || (self.int_uip && done == 0 && cnt == 1 && set.range(lo..hi).next().is_some_and(|&k| !p.is_int[self.stack[k].col]))
+            };
+            while more(&set, cnt) {
                 if set.len() > cap {
                     stop_k = 2;
                     break 'outer;
@@ -2173,7 +2284,24 @@ impl Domain {
                 stop_k = 1;
                 break;
             }
-            let lits = if self.minimize { to_lits(&minimize(&set)) } else { to_lits(&set) };
+            let lits = if self.minimize {
+                to_lits(&minimize(&set))
+            } else if self.rec_min {
+                let raw = to_lits(&set);
+                if !self.rec_min_post && (raw.len() > max_len || done > 1) {
+                    // 縮約の前に上限を越える節は縮めない (形 4 と同じに捨てる)。縮めるのは最初の段 (1-UIP) の節だけ
+                    // (1 回の衝突で段ごとに縮めると手間が段の数だけ増える。12 節)
+                    raw
+                } else {
+                    // 縮約の手間は解析の予算から借りて、終わったら戻す (縮約で予算を使い切っても、続く段の解析は止めない)
+                    let saved = budget.get();
+                    let m = rec_minimize(&set, lo);
+                    budget.set(saved);
+                    to_lits(&m)
+                }
+            } else {
+                to_lits(&set)
+            };
             if resolved > 0 && !lits.is_empty() && lits.len() <= max_len {
                 out.push(lits);
                 if deep {

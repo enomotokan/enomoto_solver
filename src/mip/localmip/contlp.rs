@@ -97,6 +97,13 @@ impl ContLp {
     /// 実行可能な点 `x` (目的値 `z`、定数項なし) の連続の列を、整数の列を固定した LP の最適値に置き換える。良くなったら真。
     /// `lo`/`up` は局所探索の境界 (連続の列はこの範囲で動かす)、`best` は局所探索の最良 (なければ +inf)
     pub(super) fn polish(&mut self, p: &MipProblem, lo: &[f64], up: &[f64], x: &mut [f64], z: f64, best: f64, t_end: Instant) -> bool {
+        // このスレッドの期限 ([`crate::cancel::with_deadline`]、FJ のスレッドでは DLSTRICT の `j`) を過ぎていれば LP を作らない。
+        // 大きな問題では LP の用意 (TwoStageLp の構築・列の表・価格の表・解の確定) だけで 1 回に数秒かかり、単体法の反復の中の期限の確かめに
+        // 届く前に期限を越える (neos-5114902-kasavu の 4 スレッド、93 万行で、止める合図の後 7〜10 秒。analysis/ticksdl_20261208)。期限の前は変えない
+        if crate::cancel::deadline_passed() {
+            self.skipped += 1;
+            return false;
+        }
         let now = crate::ticks::total();
         if self.cost > self.frac * (now - self.t0) {
             self.skipped += 1;

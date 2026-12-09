@@ -73,6 +73,99 @@ impl Drop for IpmWorkGuard {
     }
 }
 
+thread_local! {
+    /// [`lcg_extra_guard`] の間だけ真 (`ENOMOTO_MIP_DET1T` の `k` (既定))
+    static LCG_EXTRA: Cell<bool> = const { Cell::new(false) };
+}
+
+/// `ENOMOTO_MIP_DET1T` の `k` (既定) (analysis/det1t_20261208): LCGBANK が回す LCG の間だけ、ふだん数えない手間 (衝突解析の前置きなど) も
+/// 数えるか。既定の道の手間は変えない (この印が立つのは `k` のときだけ)
+#[inline]
+pub fn lcg_extra() -> bool {
+    LCG_EXTRA.with(|v| v.get())
+}
+
+/// `k` の LCG の数の種類 ([`lcg_count`])。0 衝突解析の索引 (列 × 2 + 記録の長さ)、1 説明が読む項、2 節の溜めに足した文字、
+/// 3 見張りの付け直しで並べた文字、4 見張りを移すときに節の中を調べた文字、5 LCG の 1 回の用意 (列 + 非零)、
+/// 6 LCG の間に PROP に足された生の数 (呼び手が前後の差で足す)、7 行を締める ([`crate::mip::domain::Domain::tighten_le_row`]) ときに読む項、
+/// 8〜11 LCG の間に LP・LPIT・LU・LUM に足された生の数 (呼び手が前後の差で足す。重みは既存の重みとの差で、負なら LCG の間だけ減らす)、
+/// 12 線形の制約を学ぶ衝突解析 (`ENOMOTO_MIP_LINLEARN`、[`crate::mip::linlearn`]) の索引 (列 × 2 + 記録の長さ × 2) と、引いた理由の行の長さ
+pub const LX_N: usize = 13;
+pub const LX_NAMES: [&str; LX_N] = ["anal", "expl", "add", "rewatch", "scan", "setup", "prop", "tight", "lp", "lpit", "lu", "lum", "lin"];
+
+thread_local! {
+    static LX: [Cell<u64>; LX_N] = const { [const { Cell::new(0) }; LX_N] };
+    /// [`lcg_count`] の数を、[`lcg_extra`] によらずいつも数えたもの ([`work_clock`] 用。[`total`] には入らない)
+    static LXA: [Cell<u64>; LX_N] = const { [const { Cell::new(0) }; LX_N] };
+}
+
+/// 種類 `k` の数を `n` 足す。`k` の LCG の間 ([`lcg_extra`]) だけ [`total`] に入る数 (重み [`lx_weights`]) に足し、
+/// [`work_clock`] 用の数にはいつも足す
+#[inline]
+pub fn lcg_count(k: usize, n: u64) {
+    LXA.with(|x| x[k].set(x[k].get().wrapping_add(n)));
+    if lcg_extra() {
+        LX.with(|x| x[k].set(x[k].get().wrapping_add(n)));
+    }
+}
+
+/// 手間の時計 (1 ≒ 1 ns、決定的): このスレッドの部分ごとの生の数の重み付きの和に、[`lcg_count`] の数のうち直接数える種類
+/// (衝突解析の索引・説明の項・節の足し・付け直し・走査・用意・行の締め・LINLEARN の解析) を [`lx_weights`] の重みで足したもの。
+/// [`total`] と違い、`k` の LCG の外でも同じ数え方になる (LCG の専用スレッドなどでも同じ単位)。手間の予算には使わず、区間の長さを
+/// 比べるのに使う (`ENOMOTO_MIP_DET1T` の `w`: LINLEARN の門と溜めの判定、[`crate::mip::linlearn`])
+pub fn work_clock() -> f64 {
+    let w = weights();
+    let lw = lx_weights();
+    let base: f64 = RAW.with(|r| (0..NK).map(|k| w[k] * r[k].get() as f64).sum());
+    base + LXA.with(|x| [0usize, 1, 2, 3, 4, 5, 7, 12].iter().map(|&k| lw[k] * x[k].get() as f64).sum::<f64>())
+}
+
+/// [`lcg_count`] の数の今の値 (診断と当てはめ用)
+pub fn lcg_raw() -> [u64; LX_N] {
+    LX.with(|x| std::array::from_fn(|k| x[k].get()))
+}
+
+/// 部分ごとの生の数の今の値 (診断と当てはめ用)
+pub fn raw_parts() -> [u64; NK] {
+    RAW.with(|r| std::array::from_fn(|k| r[k].get()))
+}
+
+/// [`lcg_count`] の数の重み (1 単位あたりの手間)。`ENOMOTO_T_TICKS_W_LX_<名前>` で変えられる。
+/// 既定は analysis/det1t_20261208 (`fit3.py`、`lcgtk_w2.jsonl` + `lcgtk_w3.jsonl`: P58 と lcgproof の 19 問、1 スレッド・種 1・60 秒の
+/// LCG の 1 回 3696 回、29 問) で、LCG の 1 回の壁時計の秒に非負の最小二乗で当てはめた値。
+/// `prop`・`lp`・`lpit`・`lu`・`lum` は既存の重み ([`weights`]) との差。PROP は減らさず、LP の部分は LCG の葉の LP を木の重みで数えると
+/// 多すぎた (net12 で 6 倍) ので負もありうる。当てはめた後の「手間の秒 / 壁時計の秒」は問題ごとの中央値 1.03・幾何平均 1.00
+/// (LCG の数を足す前は中央値 0.13)
+fn lx_weights() -> &'static [f64; LX_N] {
+    static W: std::sync::OnceLock<[f64; LX_N]> = std::sync::OnceLock::new();
+    W.get_or_init(|| {
+        // tight (7) と lin (12) は、LINLEARN が既定に入った後 (`fitlin.py`、`lcgtk_w6.jsonl`: LCG の 1 回 455 回、25 問) に当てはめ直した値
+        // (4 版目の tight は 2.087。LinPool の行を締め直す仕事が増え、wachplan で手間の秒 / 壁時計の秒が 0.47 に下がっていた)
+        let mut w = [0.0, 0.0, 1018.0, 121.0, 1.826, 7.545, 10.1, 4.988, -3.48, 2927.0, -1.994, -1.44, 9.252];
+        for (k, n) in LX_NAMES.iter().enumerate() {
+            if let Ok(v) = std::env::var(format!("ENOMOTO_T_TICKS_W_LX_{}", n.to_uppercase())) {
+                if let Ok(x) = v.parse::<f64>() {
+                    w[k] = x;
+                }
+            }
+        }
+        w
+    })
+}
+
+/// [`lcg_extra`] を真にし、捨てるときに元に戻す見張り
+pub struct LcgExtraGuard(bool);
+
+pub fn lcg_extra_guard(on: bool) -> LcgExtraGuard {
+    LcgExtraGuard(LCG_EXTRA.with(|v| v.replace(on)))
+}
+
+impl Drop for LcgExtraGuard {
+    fn drop(&mut self) {
+        LCG_EXTRA.with(|v| v.set(self.0));
+    }
+}
+
 fn weights() -> &'static [f64; NK] {
     static W: std::sync::OnceLock<[f64; NK]> = std::sync::OnceLock::new();
     W.get_or_init(|| {
@@ -96,10 +189,27 @@ pub fn add(k: usize, n: u64) {
     RAW.with(|r| r[k].set(r[k].get().wrapping_add(n)));
 }
 
-/// 試作 `ENOMOTO_MIP_SUBMIP_TICKS` の文字 `c` (analysis/workcount_20261125、既定では使わない)。`1` は全部の文字
+/// 試作 `ENOMOTO_MIP_SUBMIP_TICKS` の文字 `c` (analysis/workcount_20261125、既定では使わない)。`1` は全部の文字。
+/// [`tickfill`] の `f` は `c` と、`d` は `d` と同じ
 pub fn submip_ticks(c: char) -> bool {
     static V: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
     V.get_or_init(|| std::env::var("ENOMOTO_MIP_SUBMIP_TICKS").ok().filter(|v| !v.is_empty() && v != "0")).as_deref().is_some_and(|v| v.contains(c) || v.contains('1'))
+        || (c == 'c' && tickfill('f'))
+        || (c == 'd' && tickfill('d'))
+}
+
+/// `ENOMOTO_MIP_TICKFILL` (analysis/ticksdl_20261208、既定 `csd`、`0`・`off` で使わない。親 HEAD5 の依頼「ticks の既知の数え漏れを埋める」、
+/// analysis/unify_20261208 の 2.2 節の表): 手間の数え漏れを埋める部品を文字で選ぶ。`1` は全部。新しい閾値・重みはない (既存の試作の数えをそろえたもの)。
+/// 既定の `csd` は文字ごとにも合わせても check_default が一致し、P58 の 1T・4T でばらつきの中 (4T はやや良い)。app1-1 の 4T では、手間で数える
+/// FP stage 3 LS の上限 5.7 秒に対し、数え漏れで 32.6 秒回っていた (csd では 1.7 秒)。`f` は check_default の mik-250-20-75-4 のノード数が変わるので既定に入れない
+/// - `c`: Local-MIP の連鎖の手 (`localmip::chain_move`) の手間を、どの道でも数える (今は早めの探索の 1 スレッドの上限の中と手間の時計のときだけ。
+///   analysis/hang_20261117 の 2 節: 数えないと Local-MIP の手間が実時間の 1/8〜1/19)
+/// - `s`: Local-MIP の列の走査で実際に見た非零を手間と仕事の上限に足す (`ENOMOTO_MIP_LMIP_SCORE_TICKS` と同じ。app1-1 では見当だけで予算の 55 倍回った、
+///   analysis/workcount_20261125 の 2 節)
+/// - `f`: カットの仕上げ (`finish_cut_impl`) の手間を分離の手間に足す (`ENOMOTO_MIP_SUBMIP_TICKS` の `c` と同じ。CPU / 手間 2.16 → 0.99、workcount 1.3 節)
+/// - `d`: 診断用にしか数えていない分離器 (zero-half・clique・implied bound の [`diag_add`]) の手間も合計に入れる (`SUBMIP_TICKS` の `d` と同じ)
+pub fn tickfill(c: char) -> bool {
+    env_def!("ENOMOTO_MIP_TICKFILL", "csd").is_some_and(|v| v.contains(c) || v.contains('1'))
 }
 
 /// 試作 `ENOMOTO_MIP_SUBMIP_TICKS` の `d`: 診断用の手間 ([`diag_add`]、zero-half・clique・implied bound の分離器) も合計に入れる重み (入れないなら 0)
@@ -115,6 +225,9 @@ pub fn total() -> f64 {
     let w = weights();
     let wd = diag_weight();
     let base: f64 = RAW.with(|r| (0..NK).map(|k| w[k] * r[k].get() as f64).sum());
+    // `ENOMOTO_MIP_DET1T` の `k` (既定) の LCG の数 (それ以外では 0 のまま)
+    let lw = lx_weights();
+    let base = base + LX.with(|x| (0..LX_N).map(|k| lw[k] * x[k].get() as f64).sum::<f64>());
     if wd > 0.0 {
         base + wd * DIAG.with(|c| c.get()) as f64
     } else {

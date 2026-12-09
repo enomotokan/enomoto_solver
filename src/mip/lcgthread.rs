@@ -48,6 +48,10 @@
 //!     共有の道で 0 番のスレッドに入れば数える)。0 番のスレッドで LCG の節が効いた間の重みの減りは、LCG の節を学んだときに数えたので
 //!     どちらにも足さない (二重に数えない)。
 //!   - 効率の比べと試し直しは `e` のまま (成果 / 秒)。
+//! - `u` (`g` と使う、analysis/lcgdup_20261208 の 7 節): LCG の成果を節の重みの和ではなく、除いた割合の和集合の見積りの増分で数える。
+//!   節ごとの除く割合 w を独立と見なし、まだ除いていない割合 r (始め 1) から r·w を成果とし、r ← r·(1 − w)。閉じたら残りの r 全部。
+//!   和は節どうしの重なりを数えるので上限がなく (bnatt500 で 270)、1 を越えない木の成果 (重みの減り) と釣り合わなかった。
+//!   `u` では LCG の成果も 1 回の求解で 1 を越えない。閾値は置かない。
 //!
 //! 受け渡し:
 //! - 向きは今の既定と同じ: LCG の学んだ節・見つけた解・閉じたことを木へ (0 番のスレッドが取り込む。長さ 1 の節は大域の境界になり、
@@ -435,13 +439,33 @@ struct GainW {
     seen: std::collections::HashSet<u64>,
     /// 学び直した (2 回目からの) 節の数 (診断)
     dup: u64,
+    /// `u`: まだ除いていない割合の見積り (始め 1)。節の重み w を独立と見なし、成果を r·w、r ← r·(1 − w) とする
+    rem: f64,
+    union: bool,
 }
 
 impl GainW {
     fn new(p: &MipProblem) -> Self {
-        Self { lo: p.col_lo.clone(), up: p.col_up.clone(), seen: Default::default(), dup: 0 }
+        Self { lo: p.col_lo.clone(), up: p.col_up.clone(), seen: Default::default(), dup: 0, rem: 1.0, union: has('u') }
     }
+    /// 節の成果 (`u` なら和集合の見積りの増分)
     fn weight(&mut self, p: &MipProblem, c: &[Lit]) -> f64 {
+        let w = self.weight0(p, c).clamp(0.0, 1.0);
+        if !self.union {
+            return w;
+        }
+        let d = self.rem * w;
+        self.rem -= d;
+        d
+    }
+    /// 閉じたときの成果 (`u` なら残りの割合の全部、さもなくば 1)
+    fn close(&mut self) -> f64 {
+        if !self.union {
+            return 1.0;
+        }
+        std::mem::replace(&mut self.rem, 0.0)
+    }
+    fn weight0(&mut self, p: &MipProblem, c: &[Lit]) -> f64 {
         use std::hash::{Hash, Hasher};
         let mut ks: Vec<(usize, bool, u64)> = c.iter().map(|&(j, u, v)| (j, u, v.to_bits())).collect();
         ks.sort_unstable();
@@ -731,7 +755,7 @@ impl Host for H<'_> {
 /// LP の行の重み `y` から証明の行 `coefs x <= rhs` を作る (試作 `LCGF` の `lcg_proof_row` と同じ作り。LP は問題の行だけなので、
 /// 大域の境界の代わりに問題の列の境界を使う)。`obj` なら双対証明 (`c - y A`、右辺 `limit - Σ y b`)、そうでなければ Farkas (`-y A`、右辺 `-Σ y b`)。
 /// 固定された列と極小の係数は境界で右辺に移す。定義域 `d` で最小活動量が右辺を (数値誤差の見積もりを越えて) 超えていれば返す
-fn proof_row(lp: &crate::simplex::mip_lp::TwoStageLp, p: &MipProblem, y: &[f64], obj: bool, limit: f64, lo: &[f64], up: &[f64]) -> Option<(Vec<(usize, f64)>, f64, f64)> {
+pub(crate) fn proof_row(lp: &crate::simplex::mip_lp::TwoStageLp, p: &MipProblem, y: &[f64], obj: bool, limit: f64, lo: &[f64], up: &[f64]) -> Option<(Vec<(usize, f64)>, f64, f64)> {
     let nr = lp.num_rows();
     let m = y.iter().take(nr).fold(0.0f64, |m, v| m.max(v.abs()));
     if !(m > 0.0 && m.is_finite()) {
@@ -821,9 +845,13 @@ pub(crate) fn spawn(
     let gain_g = stage2 && has('g');
     // `i`: 根の段 (木のスレッドを起こす前) は空きのコアがあるときだけ回る
     let root_idle = stage2 && has('i');
+    // `ENOMOTO_MIP_DLSTRICT` の `l` ([`super::dlstrict`]、analysis/ticksdl_20261208): 求解の期限をこのスレッドの期限にする ([`crate::cancel::with_deadline`])。
+    // 葉の LP は `SolveLimits` の期限を見るが、基底のない大きい LP の始めの用意 (同時実行の写し・分解) はスレッドの期限しか見ず、
+    // buildingenergy の 4T では期限の後に葉の LP が 2〜4 秒回って主の join を待たせていた。期限の前の動きは変えない
+    let dl_l = if super::dlstrict('l') { deadline } else { None };
     let th = std::thread::Builder::new()
         .name("lcg".into())
-        .spawn(move || {
+        .spawn(move || crate::cancel::with_deadline(dl_l, move || {
             let p = &*p;
             let sh = &*sh2;
             let obj: Vec<(usize, f64)> = (0..p.n).filter(|&j| p.cost[j] != 0.0).map(|j| (j, p.cost[j])).collect();
@@ -961,9 +989,10 @@ pub(crate) fn spawn(
                     if gain_g {
                         let mut e = sh.eff.lock().unwrap();
                         e.t_lcg += secs;
-                        e.p_lcg += gain + 1.0;
+                        let cl = gw.close();
+                        e.p_lcg += gain + cl;
                         e.g_lcg[0] += gain;
-                        e.g_lcg[1] += 1.0;
+                        e.g_lcg[1] += cl;
                     }
                     st[6].store(start.elapsed().as_millis().max(1) as u64, Ordering::Relaxed);
                     sh.closed_u.store(sh.limit().min(h.own_lim).to_bits(), Ordering::Relaxed);
@@ -986,7 +1015,7 @@ pub(crate) fn spawn(
                     sh.role.store(ROLE_TREE, Ordering::Release);
                 }
             }
-        })
+        }))
         .expect("LCG のスレッドを起こせない");
     Some(Handle { sh, th: Some(th), _mg: mg })
 }

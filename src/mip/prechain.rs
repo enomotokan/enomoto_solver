@@ -669,6 +669,14 @@ pub(crate) fn lpprobe_cutoff(prob: &MipProblem) -> Option<f64> {
     pre_best(prob).map(|(z, _)| z)
 }
 
+/// 試作 `ENOMOTO_MIP_REGPROBE` ([`super::regprobe`]): [`lpprobe_cutoff`] と同じ条件で、前処理の中で知った最良の解 (値は定数項を含む) と解
+pub(crate) fn lpprobe_best(prob: &MipProblem) -> Option<(f64, Vec<f64>)> {
+    if !has('L') || LCGX.with(|c| c.borrow().lpp_off) {
+        return None;
+    }
+    pre_best(prob)
+}
+
 /// `L`: 前処理の終わりに呼ぶ ([`super::solve_problem_inner`])。前処理の LP による固定が打ち切り値 (前処理の中で知った暫定解の値) で
 /// 問題を絞ったときは、その暫定解が答えに残ることを確かめる。打ち切り値は暫定解の値の解を残す非厳密なものだが、残るのが許容誤差
 /// (1e-6) の内でだけ実行可能な点だと、その後の前処理 (より狭い許容誤差) が実行不能と言うことがある (fuzz_tiny の種 1223:
