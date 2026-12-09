@@ -698,3 +698,16 @@ KNOWSCOPE_V: restart 1 know_ref 5.39000539179760017e4 prune_limit 5.390005391797
 - fuzz (本当の 1T・4T、fuzzthreads の 15 本、`fuzz_k1.sh`): 30 行とも誤答 0 (`fuzz_k1_t1.out`・`fuzz_k1_t4.out`)。
 - cargo test 491 通過 (`scripts/push_checked.sh`)。
 - 数えの例 (`MIP: KNOW`): mik-250-20-75-4 1T では被約費用の固定 100 件が Below で入り、再スタートで列を詰めたとき全部捨てた (固定した列は詰めて消えるので)。
+
+## 10. 段 1 の続き: K2 (衝突の組) の写し (12-09)
+
+- 書く所 (どれも木の主の求解だけ、サブ MIP・ほかのスレッドから取り込んだ節は書かない):
+  - 自分で入れた長さ 2 の 0-1 の節 (`add_lit_conflict`、LEARN2 の印によらない。LCGSYM の写した節は除く)。出どころは LCG の節なら `Lcg`、ほかは `Conflict`。
+    札は Below(元の印 (`know_imp_u`) と今の刈りの上限の締まった方)。
+  - 根の目的のプロービングが `impl_adj` に足す含意の辺 (`ObjProbe`、Below(今の刈りの上限))。
+- 写さないもの: 問題の `conflict_edges` (前処理のプロービング・クリークの組)。木の問題の土台 (Global) なので、写しを持たずに問題から読む
+  (大きなクリークの問題で組が数百万になり、写すとメモリが倍になるため)。K2 の読み手は「`p.conflict_edges` (土台) + `k2_since` (追記)」と読む。
+- K1 の直し: 取り込んだ節の締め (`importing`) は書かない (元のスレッドが書く)。元の印つきで自分で入れる節 (LCG・条件つきの下界) は、
+  元の印と今の刈りの上限の締まった方を札にする (前は今の刈りの上限だけで、元の印の方が締まっていると札が緩くなっていた)。
+- 数えは K2 も出どころごと (`MIP: KNOW` の `k2`)。例: qnet1 4T で objprobe 2264・lcg 2、exp-1-500-5-5 1T で objprobe 218・conflict 1。どれも Below (暫定解の後に出る)。
+- 確かめ: check_default 全部一致 (`check_default_k2.out`)。fuzz (`fuzz_k2_t1.out`・`fuzz_k2_t4.out`) は下に足す。
