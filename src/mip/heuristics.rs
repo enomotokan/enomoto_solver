@@ -2141,6 +2141,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
             Some(l) => time_limit.min(l.max(0.05)),
             None => time_limit,
         };
+        // 試作 `ENOMOTO_MIP_SUBMIPBANK`: 貯えから回す 1 回は、貯えの全部 (秒に直したもの) を上限にする
+        let time_limit = match self.smb.give {
+            Some(g) => (g * 1e-9).min(remaining),
+            None => time_limit,
+        };
         (time_limit, nosol)
     }
 
@@ -2153,7 +2158,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // nogood として覚える ([`super::solver::subnogood_record`])
         let diag = super::solver::subnogood_diag() && !self.params.submip && self.snap.is_none() && cutoff.is_none() && sub.n == self.p.n;
         let bounds = diag.then(|| (sub.col_lo.clone(), sub.col_up.clone()));
+        // 試作 `ENOMOTO_MIP_SUBMIPBANK` ([`super::submipbank`]): 外側の求解の sub-MIP の 1 本ごとに、主ギャップの減りと手間を数える
+        self.smb_begin();
         let r = self.solve_submip_problem_body(sub, node_limit, cutoff);
+        self.smb_end();
         if let (Some((lo, up)), Some((st, _))) = (bounds, r.as_ref()) {
             self.subnogood_record(&lo, &up, *st);
         }
@@ -2358,6 +2366,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
             // 4 スレッドでは同じ RENS が 50〜89 ノードで 577.44・576.92 (最適) を出していた
             let cap = match env_str!("ENOMOTO_MIP_T1RENS").and_then(|v| v.parse::<f64>().ok()).filter(|_| self.submip_is_rens && self.nodes <= 1) {
                 Some(f) => cap.max(f * (self.params.frac_tl() - el)),
+                None => cap,
+            };
+            // 試作 `ENOMOTO_MIP_SUBMIPBANK`: 貯えから回す 1 回は、貯えの全部を期限にする
+            let cap = match self.smb.give {
+                Some(g) => g * 1e-9,
                 None => cap,
             };
             Some(cap.max(0.05) * 1e9)
@@ -3883,7 +3896,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 未満ならサブ MIP にしない。cod105 は根の RINS が固定率 0.32 (1024 列中 700 列が自由、密な行) で 113 ノード・76 秒回り、
         // 外側の暫定解 (-12、0.35 秒で既に最適値) を良くしなかった
         if let Some(r) = env_def!("ENOMOTO_MIP_S4_RINSRATE", "0.5").map(|v| v.parse::<f64>().unwrap_or(0.5)) {
-            if !self.params.submip && self.nodes <= 1 && fr < r {
+            // 試作 `ENOMOTO_MIP_SUBMIPBANK` の `h`: 門を外す (sub-MIP の回数は貯えで抑える)
+            if !self.params.submip && self.nodes <= 1 && fr < r && !super::submipbank::on('h') {
                 if self.params.verbose {
                     eprintln!("MIP:   RINS skipped: fixing rate {fr:.2} below {r:.2} (S4_RINSRATE)");
                 }

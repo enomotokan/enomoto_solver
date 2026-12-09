@@ -1282,6 +1282,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     /// `ENOMOTO_MIP_ALNS` (既定) の `b` ([`super::alns_cp::budget_on`]): 測り始め (暫定解があって初めて予算を決めた時) の (主ギャップ, 手間, 大近傍探索の手間) と、
     /// その後に ALNS-CP が出した相対改善の合計
     pub(super) alns_bud0: Option<(f64, f64, f64)>,
+    /// 試作 `ENOMOTO_MIP_SUBMIPBANK` ([`super::submipbank`]): sub-MIP の手数を成果で配る貯え
+    pub(super) smb: super::submipbank::SubmipBank,
     /// ALNS-CP が出した Φ の減りの合計 (主ギャップの減り × その時の未処理の重み [`Self::alns_w`])
     pub(super) alns_lns_gain: f64,
     /// 今のノードでの未処理の重み (Σ 0.5^深さ、[`Self::alns_rates`] が書く。ALNS-CP の改善の重み付けに使う)
@@ -8415,6 +8417,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         alns_reward: [0.0; 6],
         alns_count: [0; 6],
         alns_bud0: None,
+        smb: Default::default(),
         alns_lns_gain: 0.0,
         alns_w: 1.0,
         alns_win: (f64::NAN, (0.0, 0.0), (0.0, 0.0)),
@@ -21477,6 +21480,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     // `ENOMOTO_MIP_ROBUST_TSTALL` (試作、既定では使わない): 最良値が長く良くならないとき、時間で改善ヒューリスティクスを呼ぶ
                     if node.depth > 0 && plunge_depth == 0 && robust_tstall_on() {
                         self.robust_tstall_tick(&x);
+                    }
+                    // 試作 `ENOMOTO_MIP_SUBMIPBANK` の `t` ([`super::submipbank`]): 貯えが前の 1 回分たまっていれば、このノードの LP の解との RINS
+                    if super::submipbank::any() {
+                        self.smb.depth = node.depth;
+                    }
+                    if heur_ok && node.depth > 0 && plunge_depth == 0 && super::submipbank::on('t') {
+                        self.smb_tree_tick(&x);
                     }
                     if heur_ok && node.depth > 0 && (plunge_depth == 0 || robust_stall('l')) && self.incumbent.is_some() && self.nodes >= self.last_rins + lns_freq && lns_ok {
                         self.last_rins = self.nodes;
@@ -41383,6 +41393,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             eprintln!("MIP: literal conflicts: added {}, in pool {} (aged out {}), pruned {} nodes, tightened {} bounds", self.lit_stats[0], self.lit_conflicts.len(), self.lit_conflicts.removed, self.lit_stats[1], self.lit_stats[2]);
             eprintln!("MIP: literal conflict pool: {}", self.lit_conflicts.diag_line());
+            if super::submipbank::any() && !self.params.submip {
+                eprintln!("MIP: SUBMIPBANK: {}", self.smb_summary());
+            }
             if super::lcg1('k') {
                 let cs = self.lit_conflicts.carry_stats;
                 eprintln!("MIP: LCG1 k: conflicts carried from before the restart: added {}, used (pruned or tightened at least once) {}", cs[0], cs[1]);

@@ -4473,6 +4473,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     cap_base += super::cap_clock() - c0;
                 }
             }
+            // 試作 `ENOMOTO_MIP_SUBMIPBANK` の `r` ([`super::submipbank`]): カットのラウンドの合間に、貯えがあれば sub-MIP (RINS か RENS) を回す。
+            // 使った時間は根のカットの時間の上限に数えない (NODEROLE の `c` と同じ)
+            if super::submipbank::on('r') && job.is_none() && self.snap.is_none() && !self.params.submip && !super::solver::proof_only() && !self.time_up() {
+                let c0 = super::cap_clock();
+                self.smb_root_tick(round);
+                cap_base += super::cap_clock() - c0;
+            }
             // 試作 `ENOMOTO_MIP_ROOTLCG` ([`super::hybrid::rootlcg`]): カットのラウンドの合間にも全体の LCG を回す。閉じたら根を閉じる
             if job.is_none() && self.snap.is_none() && self.root_lcg_tick(&format!("cut round {round}")) {
                 cutstop = "rootlcg_closed";
