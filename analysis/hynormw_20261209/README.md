@@ -48,6 +48,6 @@ cd /home/user/enomoto_solver && git add -f analysis/lcgtree_20261209/res_wK_t*.j
 | 分担 | 台 |
 |---|---|
 | a0 | Gzru |
-| a1 | Gzru (a0 の後) |
-| a2 | 1beed (HYNORM 分担 0 の後) |
-| a3 | Gm3w (HYNORM 分担 2 の後) |
+| a1 | Gzru (a0 の後、a0・a1 はコマンドで直接渡した) |
+| a2 | GATE (JhRi、HYNORM 分担 3 の後) |
+| a3 | Gm3w (HYNORM 分担 2 の後、コマンドで直接渡した) |
