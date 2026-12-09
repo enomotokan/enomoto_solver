@@ -15164,6 +15164,26 @@ fn merge_parallel_rows(rows: &mut Vec<Vec<(usize, f64)>>, row_lo: &mut Vec<f64>,
 
 #[cfg(test)]
 mod tests {
+    /// 安全網 `ENOMOTO_MIP_FINALCHECK` ([`final_check`]): 元の問題で実行不能な解は返さず、最適と言わない (下界は残す)。実行可能な解はそのまま
+    /// (fuzz_bigbound の rc 種 72 の形: 行 x0 − x1 <= 0 を x0 = 1、x1 = 0 で 1 破る解)
+    #[test]
+    fn final_check_drops_solutions_infeasible_in_the_original_problem() {
+        let p = MipProblem::from_rows(vec![0.0; 2], vec![1.0; 2], vec![1.0, 1.0], 0.0, 1.0, vec![true; 2], vec![vec![(0, 1.0), (1, -1.0)]], vec![f64::NEG_INFINITY], vec![0.0]);
+        let r = |status, x: Vec<f64>| solver::MipResult { status, objective: Some(x.iter().sum()), x: Some(x), best_bound: 0.5, nodes: 0, lp_iterations: 0 };
+        let mut a = r(MipStatus::Optimal, vec![1.0, 0.0]);
+        final_check(&p, &mut a);
+        assert_eq!(a.status, MipStatus::NotSolved);
+        assert!(a.x.is_none() && a.objective.is_none() && a.best_bound == 0.5);
+        let mut b = r(MipStatus::TimeLimit, vec![1.0, 0.0]);
+        final_check(&p, &mut b);
+        assert_eq!(b.status, MipStatus::TimeLimit);
+        assert!(b.x.is_none());
+        let mut c = r(MipStatus::Optimal, vec![1.0, 1.0]);
+        final_check(&p, &mut c);
+        assert_eq!(c.status, MipStatus::Optimal);
+        assert_eq!(c.x, Some(vec![1.0, 1.0]));
+    }
+
     /// 利用者の打ち切り値より良くない解は返さない ([`patch_user_cutoff`]、analysis/ti6_20261124 の再現: misc07 に打ち切り値 1000 を与えると
     /// 3670 を「最適」と返していた)。最適で終わっていれば「実行不能 (打ち切り値より良い解はない)」、時間切れなら解なし、良い解はそのまま。
     #[test]
