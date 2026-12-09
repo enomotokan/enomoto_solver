@@ -10,7 +10,7 @@
 //!
 //! # 札 ([`Scope`])
 //! 有効の範囲を、打ち切り値の上限 `below` と 2 つの印で持つ。
-//! - `below = +∞`: Global (この求解の問題のどの解でも成り立つ)。有限の U なら Below(U) (目的値 (定数項を除く内部の値) が U より良い解でだけ成り立つ。
+//! - `below = +∞`: Global (この求解の問題のどの解でも成り立つ)。有限の U なら Below(U) (目的値 (定数項を含む内部の最小化の値。前処理で変わらない) が U より良い解でだけ成り立つ。
 //!   U は刈りの上限 ([`super::solver`] の `prune_limit`) と同じ物差し)。
 //! - `sym`: 対称性の扱い (lex・orbitope の行、orbital fixing、ORBPP の根の固定など) に頼る (代表を選ぶ約束の下でだけ成り立つ)。
 //! - `dom`: 支配の議論 (同点の支配・双対の固定) に頼る (最適解を 1 つ残すだけ)。
@@ -161,6 +161,10 @@ struct Store {
     k2_count: [[u64; NSRC]; 4],
     /// 再スタートで列を詰めて捨てた件数
     dropped: u64,
+    /// 再スタートで子に渡す刈りの上限 (親が引き継ぐものだけで決めた `know_ref`)。子の読み手の門に使う
+    restart_ref: Option<f64>,
+    /// 再スタートの子の前処理で、列が固定・消去・併合された (意味が変わった) ので捨てた件数
+    dropped_pre: u64,
 }
 
 static STORE: Mutex<Option<Store>> = Mutex::new(None);
@@ -176,6 +180,8 @@ pub(crate) fn on() -> bool {
 }
 
 /// 試作 `ENOMOTO_MIP_KNOWREAD` (既定は切): 読み手を倉庫に移す。文字ごとに 1 つの読み手。
+/// - `b`: 再スタートの子の木の問題に、K1 (境界) と K2 (衝突の組) のうち子の打ち切り値で使えるものを入れる (`mod.rs` の `know_read_into`)
+/// - `X` (試し、fuzz の力を確かめる用。誤答を出しうる): 再スタートの子の前処理の後の写し (`rebase`) を飛ばす
 /// - `r`: 再スタートで持ち越す長さ 2 の節 (LEARN2 `r`・`e`、SCCEQ `r` の材料) を、自分のスレッドの `learned2` の代わりに K2 から読む
 ///   (札が基準で使えるもの、対称性・支配の札は除く)
 pub(crate) fn read_has(c: char) -> bool {
@@ -261,6 +267,25 @@ impl Store {
         (lo, up)
     }
 
+    fn rebase(&mut self, n: usize, col: &dyn Fn(usize) -> Option<f64>) {
+        if self.n != n {
+            return;
+        }
+        let d: Vec<Option<f64>> = (0..n).map(col).collect();
+        let before = self.k1.len() + self.k2.len();
+        self.k1 = self.k1.iter().filter_map(|e| d[e.col as usize].map(|dj| K1 { val: e.val / dj, ..*e })).collect();
+        // K2 は 0-1 の文字なので、尺度が 1 の列だけ残す
+        self.k2.retain(|e| d[(e.a / 2) as usize] == Some(1.0) && d[(e.b / 2) as usize] == Some(1.0));
+        self.dropped_pre += (before - self.k1.len() - self.k2.len()) as u64;
+    }
+
+    fn clear(&mut self, n: usize) {
+        self.dropped_pre += (self.k1.len() + self.k2.len()) as u64;
+        self.k1.clear();
+        self.k2.clear();
+        self.n = n;
+    }
+
     fn map_cols(&mut self, n: usize, keep: &[usize]) {
         if self.n != n {
             return;
@@ -313,6 +338,28 @@ pub(crate) fn map_cols(n: usize, keep: &[usize]) {
     with(|s| s.map_cols(n, keep));
 }
 
+/// 再スタートの子の前処理の後 (列の番号は保つ前処理): 列 `j` の知識を、`col(j)` が `Some(d)` なら尺度 d で写し (x = d x' なので値を d で割る)、
+/// `None` なら捨てる (前処理で固定・消去された列、平行列の併合で残した列 (意味が変わる)、整数列で尺度が 1 でない列など。呼び手が決める)。
+/// `n` は前処理の前後の列の数 (倉庫の列の数と違えば何もしない)
+pub(crate) fn rebase(n: usize, col: impl Fn(usize) -> Option<f64>) {
+    with(|s| s.rebase(n, &col));
+}
+
+/// 再スタートの親が、子に引き継ぐもの (自分の暫定解・利用者の打ち切り値) だけで決まる刈りの上限を置く (子の読み手が門に使う)
+pub(crate) fn set_restart_ref(u: f64) {
+    with(|s| s.restart_ref = Some(u));
+}
+
+/// [`set_restart_ref`] で置いた値 (なければ `None`)
+pub(crate) fn restart_ref() -> Option<f64> {
+    with(|s| s.restart_ref).flatten()
+}
+
+/// 列の意味の対応が分からない書き換え (列の番号を保たない前処理など) の後: 倉庫の中身を全部捨て、列の数を `n` に置き直す
+pub(crate) fn clear(n: usize) {
+    with(|s| s.clear(n));
+}
+
 /// 数えの 1 行 (`MIP: KNOW {...}`)。倉庫を使っていなければ `None`
 pub(crate) fn summary() -> Option<String> {
     with(|s| {
@@ -328,14 +375,15 @@ pub(crate) fn summary() -> Option<String> {
                 .join(", ")
         };
         format!(
-            "{{\"k1\": {{{}}}, \"k1_total\": {}, \"k1_fixed\": {}, \"k2\": {{{}}}, \"k2_total\": {}, \"sym_active\": {}, \"dropped_by_restart\": {}}}",
+            "{{\"k1\": {{{}}}, \"k1_total\": {}, \"k1_fixed\": {}, \"k2\": {{{}}}, \"k2_total\": {}, \"sym_active\": {}, \"dropped_by_restart\": {}, \"dropped_by_presolve\": {}}}",
             per(&s.k1_count),
             s.k1.len(),
             s.k1_fixed,
             per(&s.k2_count),
             s.k2.len(),
             s.sym_active,
-            s.dropped
+            s.dropped,
+            s.dropped_pre
         )
     })
 }
@@ -391,5 +439,35 @@ mod tests {
         let mut q = 0usize;
         assert!(s.k2_since(&mut q).is_empty());
         assert_eq!(s.dropped, 2);
+    }
+
+    #[test]
+    fn rebase_scales_and_drops_changed_columns() {
+        let mut s = Store { n: 3, ..Default::default() };
+        let g = Scope::GLOBAL;
+        s.k1_note(0, true, 4.0, g, Src::RedCost, false); // 連続列 0: 尺度 2 → 値 2
+        s.k1_note(1, false, 1.0, g, Src::Conflict, false); // 列 1: 意味が変わった → 捨てる
+        s.k1_note(2, true, 0.0, g, Src::Conflict, true); // 0-1 列 2: 尺度 1
+        s.k2_note(0, 4, g, Src::Conflict); // 列 0 (尺度 2) と列 2: 0-1 の文字ではないので捨てる
+        s.k2_note(5, 4, g, Src::Conflict); // 列 2 どうし (同じ列の組はここでは試さない): 残る
+        s.rebase(3, &|j| match j {
+            0 => Some(2.0),
+            1 => None,
+            _ => Some(1.0),
+        });
+        let mut p = 0usize;
+        let k = s.k1_since(&mut p);
+        assert_eq!(k.len(), 2);
+        assert_eq!((k[0].col, k[0].val), (0, 2.0));
+        assert_eq!(k[1].col, 2);
+        let mut q = 0usize;
+        assert_eq!(s.k2_since(&mut q).len(), 1);
+        assert_eq!(s.dropped_pre, 2);
+        // 列の数が違えば何もしない
+        s.rebase(4, &|_| None);
+        assert_eq!(s.k1.len(), 2);
+        s.clear(5);
+        assert!(s.k1.is_empty() && s.k2.is_empty());
+        assert_eq!((s.n, s.dropped_pre), (5, 5));
     }
 }
