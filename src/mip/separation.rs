@@ -8431,6 +8431,15 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 }
             }
         }
+        // 試作 `ENOMOTO_MIP_BIGMCYC` の `c` ([`super::bigmcyc_sep`]、analysis/bigm_20261209 の 7 節): 大 M の順序の式から作った 2 つ・3 つの節のうち、
+        // 今の点が破るものを候補に入れる (行で全部足す `2`・`3` の代わり)
+        if super::bigmcyc_sep() {
+            for (c, r) in super::bigmcyc_violated(p, x) {
+                if let Some(cand) = conf_candidate(c, r, x) {
+                    cands.push(cand);
+                }
+            }
+        }
         tag(&mut cands, sepprof::SRC_EXTRA);
         let mut nsrc0 = cands.len();
         // 元の行 1 本ずつ (診断用 `ENOMOTO_MIP_DEBUG_NO_ROW_CUTS`: 使わない)
