@@ -711,3 +711,18 @@ KNOWSCOPE_V: restart 1 know_ref 5.39000539179760017e4 prune_limit 5.390005391797
   元の印と今の刈りの上限の締まった方を札にする (前は今の刈りの上限だけで、元の印の方が締まっていると札が緩くなっていた)。
 - 数えは K2 も出どころごと (`MIP: KNOW` の `k2`)。例: qnet1 4T で objprobe 2264・lcg 2、exp-1-500-5-5 1T で objprobe 218・conflict 1。どれも Below (暫定解の後に出る)。
 - 確かめ: check_default 全部一致 (`check_default_k2.out`)。fuzz (本当の 1T・4T、fuzzthreads の 15 本、`fuzz_k2_t1.out`・`fuzz_k2_t4.out`): 30 行とも誤答 0。cargo test 491 通過。
+
+## 11. 段 2 の始め: 読み手 `ENOMOTO_MIP_KNOWREAD=r` (既定は切、12-09)
+
+- 再スタートで持ち越す長さ 2 の節 (LEARN2 `r`・`e`、SCCEQ `r` の材料。どれも既定は切) を、自分のスレッドの `learned2` の代わりに K2 から読む。
+  - 札が基準 (`know_ref`、引き継ぐものだけで決まる刈りの上限) で使えるもの (`usable(know_ref, false, false)`) だけ。段 0b の確かめと同じ門。
+  - 対称性・支配の札は持ち越さない。前の形 (`learned2`) は、木に対称性の扱いがあっても持ち越していた (子は対称性を検出し直して別の代表を選びうるので、
+    対称性に頼った節を子に渡すのは危ない側。fuzz では誤答は出ていないが、こちらが安全な側)。
+  - K2 は全部のスレッドの節・LCG の節・根の目的のプロービングの組を含むので、前の形より持ち越す組が多い
+    (qnet1 1T、再スタートを早めた設定 + LEARN2 re + SCCEQ r: 2 回目の再スタートで前の形 0 組、`r` は 455 組 (目的のプロービングの組)。答えは同じ)。
+- fuzz (`fuzz_knowread.sh`、本当の 1T・4T、LEARN2 re + SCCEQ r で持ち越しの道を開けたうえで、再スタートを早めた symrestart・symmetric と、
+  暫定解を渡さず子に引き継ぐものだけの打ち切り値を渡す型の objint・highs・rcbig・clique): `r` 12 行・前の形 12 行とも誤答 0
+  (`fuzz_knowread_r.out`・`fuzz_knowread_old.out`)。
+  - 注: symrestart の行の「restarts 0」は KNOWSCOPE の数えを付けずに回したため (数えは KNOWSCOPE のときだけ)。再スタートを早める設定は 8 節の fuzz と同じ。
+- 道筋: 既定 (KNOWREAD なし) は変わらない。`r` は既定で切の試作 (LEARN2・SCCEQ `r`) の材料を変えるだけなので、単独では既定の道を変えない。
+  P58 の計測は、LEARN2・SCCEQ の持ち越しを既定に入れる話が出たときに、その組で行う (今は既定化の案なし)。
