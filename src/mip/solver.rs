@@ -6711,7 +6711,7 @@ mod rr2_letters_tests {
     }
 }
 
-/// 試作 `ENOMOTO_MIP_LMBOOST` (COMP07、既定では使わない): [`Solver::lmip_boost`]。
+/// `ENOMOTO_MIP_LMBOOST` (COMP07、**既定で使う** (`env_def!` の既定 `1`、2026-11-17 の 87c698345 から)。`0`・`off` で使わない): [`Solver::lmip_boost`]。
 fn lmboost_on() -> bool {
     env_def!("ENOMOTO_MIP_LMBOOST", "1").is_some()
 }
@@ -35794,18 +35794,35 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if !self.params.submip && (super::learn2('r') || super::learn2('e') || super::scceq::has('r')) {
             let free_bin = |j: usize| p.is_int[j] && glo[j] == 0.0 && gup[j] == 1.0;
             // 段 0b ([`super::knowscope`]): 印が基準 (`know_ref`、引き継ぐものだけで決まる刈りの上限) より締まった組は持ち越さない
-            learned_edges = self
-                .learned2
-                .iter()
-                .zip(&self.learned2_u)
-                .filter(|&(&(a, b), &ku)| {
-                    free_bin((a / 2) as usize) && free_bin((b / 2) as usize) && {
-                        knowscope::read(knowscope::Store::RestartEdges, ku, know_ref, 1);
-                        knowscope::keep(knowscope::Store::RestartEdges, ku, know_ref)
-                    }
-                })
-                .map(|(&e, _)| e)
-                .collect();
+            // 試作 `ENOMOTO_MIP_KNOWREAD` の `r` ([`super::know`]): 自分のスレッドの `learned2` の代わりに、知識の倉庫の K2 (全部のスレッドの
+            // 学んだ長さ 2 の節・LCG の節・目的のプロービングの組) から、札が基準 (`know_ref`) で使えるものを持ち越す。対称性・支配の札は持ち越さない
+            // (子の問題は対称性を検出し直して別の代表を選びうる。安全な側)
+            if super::know::read_has('r') && super::know::cols() == p.n {
+                let mut pos = 0usize;
+                learned_edges = super::know::k2_since(&mut pos)
+                    .into_iter()
+                    .filter(|e| {
+                        free_bin((e.a / 2) as usize) && free_bin((e.b / 2) as usize) && {
+                            knowscope::read(knowscope::Store::RestartEdges, e.scope.below, know_ref, 1);
+                            e.scope.usable(know_ref, false, false)
+                        }
+                    })
+                    .map(|e| (e.a, e.b))
+                    .collect();
+            } else {
+                learned_edges = self
+                    .learned2
+                    .iter()
+                    .zip(&self.learned2_u)
+                    .filter(|&(&(a, b), &ku)| {
+                        free_bin((a / 2) as usize) && free_bin((b / 2) as usize) && {
+                            knowscope::read(knowscope::Store::RestartEdges, ku, know_ref, 1);
+                            knowscope::keep(knowscope::Store::RestartEdges, ku, know_ref)
+                        }
+                    })
+                    .map(|(&e, _)| e)
+                    .collect();
+            }
             learned_edges.sort_unstable();
             learned_edges.dedup();
             if super::learn2('e') {
@@ -37219,7 +37236,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         self.poll_lmip_thread();
     }
 
-    /// 試作 `ENOMOTO_MIP_LMBOOST` (COMP07、analysis/comp07_20261111.md、既定では使わない): 根のカットのループの終わりで、暫定解が
+    /// `ENOMOTO_MIP_LMBOOST` (COMP07、analysis/comp07_20261111.md、既定で使う ([`lmboost_on`])): 根のカットのループの終わりで、暫定解が
     /// FJ のスレッドの Local-MIP の解だけで、それがまだ下がり続けている (Local-MIP の改善が 2 回以上あり、最後の改善がループの後半) なら、
     /// 根のヒューリスティクスの前に Local-MIP を増やして回す: FJ のスレッドは止めず、スレッド数 − 2 本 (`ENOMOTO_T_MIP_LMBOOST_THREADS`) の
     /// Local-MIP を足し (対称性の行を足す前の問題で、暫定解から種を変えて磨く。スレッドの間で最良の解を分け合う)、主は待って受け取る。
