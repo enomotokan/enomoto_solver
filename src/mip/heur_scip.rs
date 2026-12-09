@@ -151,6 +151,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// 固定 (列, 値) を順に積んで伝播し (矛盾したものは飛ばす)、整数列の固定率が `stop_rate` に達したら止める。
     /// 固定率が `min_rate` 以上ならその定義域でサブ MIP を解く。定義域は戻す。
     fn fix_then_submip(&mut self, fixes: &[(usize, f64)], stop_rate: f64, min_rate: f64, label: &str) -> bool {
+        self.hs_run("fix_then_submip", |s| s.fix_then_submip_hs(fixes, stop_rate, min_rate, label))
+    }
+
+    fn fix_then_submip_hs(&mut self, fixes: &[(usize, f64)], stop_rate: f64, min_rate: f64, label: &str) -> bool {
         let p = self.p;
         let ints: Vec<usize> = (0..p.n).filter(|&j| p.is_int[j] && self.dom.lo[j] < self.dom.up[j]).collect();
         if ints.is_empty() || fixes.is_empty() {
@@ -208,7 +212,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let before = self.dom.stack_len();
             self.dom.tighten_lower(p, j, v);
             self.dom.tighten_upper(p, j, v);
-            if !self.dom.propagate(p) {
+            if !self.heur_propagate(before, 'n') {
                 self.dom.backtrack_to(p, before);
                 continue;
             }
@@ -450,6 +454,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// 悪い側だけ、締める型の目的を見ない・良い側だけ・悪い側だけ (費用 >= 0 なら 0 が良い側。目的で選ばない列は固定せず残す)。
     /// 手間: グラフの辺の数に比例する並べ替えと、型ごとの伝播 (`fix_then_submip` と同じ手間の上限) とサブ MIP (500 ノード)。
     pub(super) fn vbounds01_heur(&mut self) -> bool {
+        self.hs_run("vbounds01_heur", |s| s.vbounds01_heur_hs())
+    }
+
+    fn vbounds01_heur_hs(&mut self) -> bool {
         let p = self.p;
         if self.params.submip {
             return false;

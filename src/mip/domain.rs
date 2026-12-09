@@ -37,6 +37,10 @@ pub const OBJ_REASON: i32 = -1000;
 /// 試作 `ENOMOTO_MIP_LCG1` の `i`: 含意表 (クリークの含意) の伝播で締めた変更の理由。解析では、締めた文字と同時に成り立たない文字のうち
 /// 変更より前に成り立っていたもの 1 つで説明する
 pub const IMPL_REASON: i32 = -999;
+/// プロービングの融合の段 3 (`ENOMOTO_MIP_PRELCG` の `P`): 片側の含意の表 ([`Domain::add_bound_implications`]) の伝播で締めた変更の理由
+/// ([`Domain::bimpl_reason`] が立つ定義域だけ)。解析では、含意の前提の文字 (x_j = v) を成り立たせた変更 (向き)、または相手の境界を
+/// 含意の値の外に出した変更 (対偶) 1 つで説明する
+pub const BIMPL_REASON: i32 = -998;
 /// カットのプールの伝播の、写しの表の番号を入れた理由の値の始まり ([`Domain::set_cut_tag`])。
 const CUT_REASON_BASE: i32 = -1_000_000_001;
 
@@ -215,6 +219,8 @@ pub struct Domain {
     /// 行の伝播で連続列の境界を採る最小の締め幅 (今の幅に対する割合) を、この定義域だけ [`cont_step_frac`] から置き換える
     /// (プロービングの融合の段 2、LCG のプロービングの手の両側の伝播で `Some(0.0)`: 固定点まで締める)
     pub cont_frac: Option<f64>,
+    /// 片側の含意の表の伝播の変更に理由 [`BIMPL_REASON`] を付ける (LCG の探索役の定義域だけで立てる。既定の偽では理由を記録しない)
+    pub bimpl_reason: bool,
     /// [`Self::take_low_water`] から後に変更の記録が最も短くなったときの長さ (巻き戻しで下がる)。
     low_water: usize,
     /// 根に戻ったときに適用する大域的な境界の締め付け (列, 上限か, 値)。
@@ -371,6 +377,7 @@ impl Domain {
             rec_min_post: false,
             final_mode: false,
             cont_frac: None,
+            bimpl_reason: false,
             low_water: 0,
             pending_global: Vec::new(),
             root_dead: false,
@@ -614,6 +621,17 @@ impl Domain {
             self.changed_p_mark[j] = false;
         }
         std::mem::take(&mut self.changed_p)
+    }
+
+    /// 記録の位置 `pos` より後に境界が変わった列の行を、伝播の待ち行列に積み直す (プロービングの融合の段 2: 締めの規則を変えて
+    /// 伝播を続けるため)
+    pub fn requeue_since(&mut self, p: &MipProblem, pos: usize) {
+        let cols: Vec<usize> = self.stack[pos.min(self.stack.len())..].iter().map(|c| c.col).collect();
+        for j in cols {
+            for &(i, _) in &p.cols[j] {
+                self.mark_row(i);
+            }
+        }
     }
 
     fn mark_row(&mut self, i: usize) {
@@ -1045,8 +1063,8 @@ impl Domain {
                     let saved_reason = self.cur_reason;
                     if env_str!("ENOMOTO_MIP_DEBUG_IMPL_TAG").is_some() {
                         self.cur_reason = -9;
-                    } else if super::lcg1('i') {
-                        // 試作 `ENOMOTO_MIP_LCG1` の `i`: 決定と区別し、衝突解析で相手の文字から説明する ([`IMPL_REASON`])
+                    } else if super::lcg1('i') || self.bimpl_reason {
+                        // 試作 `ENOMOTO_MIP_LCG1` の `i` (と、片側の含意に理由を付ける定義域 [`Self::bimpl_reason`]): 決定と区別し、衝突解析で相手の文字から説明する ([`IMPL_REASON`])
                         self.cur_reason = IMPL_REASON;
                     }
                     for &c in &adj[lit] {
@@ -1080,6 +1098,10 @@ impl Domain {
             }
             // 試作 `ENOMOTO_MIP_ROOT_OBJ_PROBE_HULL=2`: 0-1 列の値から列の境界への含意 (理由は含意と同じく記録しない)
             if let Some(b) = self.bimpl.clone() {
+                let saved_reason = self.cur_reason;
+                if self.bimpl_reason {
+                    self.cur_reason = BIMPL_REASON;
+                }
                 while let Some(k) = self.bimpl_queue.pop() {
                     // 向き: x_k = v に固定されていれば、y の境界を締める
                     if p.is_int[k] && self.lo[k] == self.up[k] && (self.lo[k] == 0.0 || self.lo[k] == 1.0) {
@@ -1115,6 +1137,7 @@ impl Domain {
                         break;
                     }
                 }
+                self.cur_reason = saved_reason;
                 if self.infeasible {
                     break;
                 }
@@ -1612,7 +1635,7 @@ impl Domain {
             if r == OBJ_REASON {
                 return proofs.is_some();
             }
-            if r == IMPL_REASON {
+            if r == IMPL_REASON || r == BIMPL_REASON {
                 return true;
             }
             if proofs.is_none() || r > PROOF_REASON_BASE {
@@ -1706,7 +1729,71 @@ impl Domain {
             }
             found.map(Some)
         };
-        let resolvable = |k: usize| -> bool { resolvable(k) && (self.stack[k].reason != IMPL_REASON || impl_expl(k).is_some()) };
+        // プロービングの融合の段 3 (`P`): 片側の含意の表の伝播による変更 `k` の説明 ([`BIMPL_REASON`])。向き (締めた列 y の含意
+        // x_j = v ⇒ y の境界のうち、値が変更以上に強いもの) なら、x_j = v を成り立たせた変更。対偶 (0-1 列 x_j を 1 − v に締めた) なら、
+        // 含意 x_j = v ⇒ y の境界の値の外に y を出した変更。大域的に成り立てば説明は空 (`Some(None)`)、見つからなければ `None` (遡れない変更)
+        let bimpl_expl = |k: usize| -> Option<Option<usize>> {
+            let c = &self.stack[k];
+            let b = self.bimpl.as_ref()?;
+            let y = c.col;
+            for &(lit, upper, val) in &b.by_col[y] {
+                if upper != c.upper {
+                    continue;
+                }
+                // 締めた値 (整数列は丸める。[`Self::tighten_upper`] と同じ)
+                let w = if p.is_int[y] { if upper { (val + FEASTOL).floor() } else { (val - FEASTOL).ceil() } } else { val };
+                if if upper { w > c.new + bound_tol(c.new) } else { w < c.new - bound_tol(c.new) } {
+                    continue;
+                }
+                let (j, v) = ((lit / 2) as usize, lit % 2);
+                // x_j = v: v = 1 なら下限 1 以上、v = 0 なら上限 0 以下
+                let want_upper = v == 0;
+                if if want_upper { gup(j) <= 0.0 } else { glo(j) >= 1.0 } {
+                    return Some(None);
+                }
+                if let Some(k2) = latest_before(j, want_upper, k) {
+                    let x = self.stack[k2].new;
+                    if if want_upper { x <= 0.0 } else { x >= 1.0 } {
+                        return Some(Some(k2));
+                    }
+                }
+            }
+            if p.is_int[y] {
+                let v = if c.upper && c.new <= 0.0 {
+                    1
+                } else if !c.upper && c.new >= 1.0 {
+                    0
+                } else {
+                    return None;
+                };
+                for &(z, upper, val) in &b.by_lit[2 * y + v] {
+                    let z = z as usize;
+                    if upper {
+                        if glo(z) > val + bound_tol(val) {
+                            return Some(None);
+                        }
+                        if let Some(k2) = latest_before(z, false, k) {
+                            if self.stack[k2].new > val + bound_tol(val) {
+                                return Some(Some(k2));
+                            }
+                        }
+                    } else {
+                        if gup(z) < val - bound_tol(val) {
+                            return Some(None);
+                        }
+                        if let Some(k2) = latest_before(z, true, k) {
+                            if self.stack[k2].new < val - bound_tol(val) {
+                                return Some(Some(k2));
+                            }
+                        }
+                    }
+                }
+            }
+            None
+        };
+        let resolvable = |k: usize| -> bool {
+            resolvable(k) && (self.stack[k].reason != IMPL_REASON || impl_expl(k).is_some()) && (self.stack[k].reason != BIMPL_REASON || bimpl_expl(k).is_some())
+        };
         // 1 回の解析で調べる行の項の数の上限 (長い行の問題で解析が重くなりすぎないように)
         let budget = std::cell::Cell::new(tunable!("ENOMOTO_T_MIP_CONFLICT_WORK", 200_000usize, usize));
         // `sum_j a_j x_j >= m_req` (x_j は a_j > 0 なら下限、a_j < 0 なら上限) を示す、位置 `before` より前の変更の組。
@@ -1921,6 +2008,8 @@ impl Domain {
             } else if c.reason == IMPL_REASON {
                 LCG1_EXPL[1].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 return impl_expl(k).map(|e| e.into_iter().collect());
+            } else if c.reason == BIMPL_REASON {
+                return bimpl_expl(k).map(|e| e.into_iter().collect());
             } else {
                 if c.reason == OBJ_REASON {
                     LCG1_EXPL[0].fetch_add(1, std::sync::atomic::Ordering::Relaxed);

@@ -22,6 +22,10 @@ CFGS = {
     "Apiclu": {"ENOMOTO_MIP_PRELCG": "A", "ENOMOTO_MIP_REGPROBE": "piclu"},
     "Apicluw": {"ENOMOTO_MIP_PRELCG": "A", "ENOMOTO_MIP_REGPROBE": "picluw"},
     "AP": {"ENOMOTO_MIP_PRELCG": "AP"},
+    # HEAD5 の依頼 (a)〜(d) の比べ: n = 連鎖なし (直し前の形)、k = (a) 学んだ節の領域、e = (b) 伝播で広げる、o = (c) 並べ順、d = (d) ほかの下界
+    "Apicn": {"ENOMOTO_MIP_PRELCG": "A", "ENOMOTO_MIP_REGPROBE": "picn"},
+    "Apickeo": {"ENOMOTO_MIP_PRELCG": "A", "ENOMOTO_MIP_REGPROBE": "pickeo"},
+    "Apiclukeod": {"ENOMOTO_MIP_PRELCG": "A", "ENOMOTO_MIP_REGPROBE": "piclukeod"},
 }
 sys.path.insert(0, str(D.parent / "cbcimpl_20261029"))
 import probs as _p58  # noqa: E402
