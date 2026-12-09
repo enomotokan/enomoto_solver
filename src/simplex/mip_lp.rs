@@ -1251,6 +1251,43 @@ impl TwoStageLp {
         }
     }
 
+    /// 試作 `ENOMOTO_MIP_GCUTTIGHT` (既定は切、analysis/finclean_20261209): 行の係数と境界をその場で差し替える (行の番号・基底はそのまま)。
+    /// 呼び出し側は、スラックが基底にある行 (効いていない行) だけを渡す (基底行列が変わらず、双対実行可能なまま)。
+    /// LU・DSE の重みは捨てる (重みは差し替えた行の分だけ古くなるので、作り直しに任せる)
+    pub fn replace_rows(&mut self, ch: &[(usize, Vec<(usize, f64)>, f64, f64)]) {
+        if ch.is_empty() {
+            return;
+        }
+        for (i, r, lo, up) in ch {
+            let mut r: Vec<(usize, f64)> = r.iter().filter(|&&(_, v)| v != 0.0).cloned().collect();
+            r.sort_unstable_by_key(|&(j, _)| j);
+            self.rows[*i] = r;
+            self.row_lo[*i] = *lo;
+            self.row_up[*i] = *up;
+        }
+        self.has_free_rows = (0..self.rows.len()).any(|i| self.free_row(i));
+        self.rebuild();
+        self.lu = None;
+        self.lu_cache = None;
+        self.lu_ext = None;
+        self.dse_cache = None;
+        self.status = None;
+        let sync = self.tw_sync;
+        self.clear_memo();
+        if self.tw.is_some() {
+            let cs = self.tw_cs.clone();
+            let ch2: Vec<(usize, Vec<(usize, f64)>, f64, f64)> = ch
+                .iter()
+                .map(|(i, _, _, _)| {
+                    let r = self.tw_rs.get(*i).copied().unwrap_or(1.0);
+                    (*i, self.rows[*i].iter().map(|&(j, v)| (j, v * r * cs[j])).collect(), self.row_lo[*i] * r, self.row_up[*i] * r)
+                })
+                .collect();
+            self.tw.as_mut().unwrap().replace_rows(&ch2);
+            self.tw_sync = sync;
+        }
+    }
+
     pub fn set_row_bounds(&mut self, i: usize, lo: f64, up: f64) {
         self.row_lo[i] = lo;
         self.row_up[i] = up;
