@@ -1884,6 +1884,11 @@ pub(crate) fn orbgrp() -> bool {
     env_str!("ENOMOTO_MIP_ORBGRP").is_some_and(|v| v != "0" && v != "off")
 }
 
+/// `ENOMOTO_MIP_ORBGRP` に `m` (例 `=1m`・`=m`): 軌道の大きさがそろわない成分でも、一番多い大きさの軌道だけを行にした部分の行列を試す ([`find_orbitopes_grp`])。
+pub(crate) fn orbgrp_sub() -> bool {
+    env_str!("ENOMOTO_MIP_ORBGRP").is_some_and(|v| v.contains('m'))
+}
+
 /// 列 (s 点) の上の置換群の Schreier–Sims (基は 0, 1, ..., s-1)。強い生成元は列の置換と、問題全体の置換 (その列の置換を実現する対称性) の組。
 /// 全体の置換は、要るときだけ (余りが出たとき・最後の入れ替え) 作る。
 struct ColGroup {
@@ -2139,6 +2144,25 @@ pub fn find_orbitopes_grp(p: &MipProblem, sym: &Symmetry, used: &[bool], work_ca
         rows.sort_by_key(|r| r[0]);
         let mut irows: Vec<Vec<usize>> = int_map.into_values().collect();
         irows.sort_by_key(|r| r[0]);
+        // 部分の行列 (`ENOMOTO_MIP_ORBGRP=m`): 軌道の大きさがそろわない成分で、0-1 列の数が一番多い大きさ s (3 以上) の軌道だけを行にする。
+        // 行にしない整数列 (`outside`) は、列の入れ替えを実現する置換がどれも動かさないことを後で確かめる (動かすなら捨てる。rout の注意)
+        let mut outside: Vec<usize> = Vec::new();
+        if orbgrp_sub() && rows.iter().chain(irows.iter()).any(|r| r.len() != rows[0].len()) {
+            let mut tot: std::collections::BTreeMap<usize, usize> = std::collections::BTreeMap::new();
+            for r in &rows {
+                if r.len() >= 3 {
+                    *tot.entry(r.len()).or_insert(0) += r.len();
+                }
+            }
+            if let Some((&sz, _)) = tot.iter().max_by_key(|&(&sz, &t)| (t, sz)) {
+                let (keep, out): (Vec<Vec<usize>>, Vec<Vec<usize>>) = rows.into_iter().partition(|r| r.len() == sz);
+                rows = keep;
+                outside.extend(out.into_iter().flatten());
+                let (ikeep, iout): (Vec<Vec<usize>>, Vec<Vec<usize>>) = irows.into_iter().partition(|r| r.len() == sz);
+                irows = ikeep;
+                outside.extend(iout.into_iter().flatten());
+            }
+        }
         let s = rows[0].len();
         // 全体の置換の控えは段ごとに高々 s 本 (列 n 本ずつ) なので、s * s * n で記憶を抑える
         let mem_ok = (s as u64) * (s as u64) * (n as u64) <= tunable!("ENOMOTO_T_MIP_ORBGRP_MEM", 10_000_000u64, u64);
@@ -2195,6 +2219,11 @@ pub fn find_orbitopes_grp(p: &MipProblem, sym: &Symmetry, used: &[bool], work_ca
                 break;
             }
             let Some(phi) = found else {
+                // 部分の行列では、可換に写せない行は行の外 (`outside`) に回す (0 番の行は恒等で必ず写せる)
+                if orbgrp_sub() {
+                    outside.extend(r.iter().copied());
+                    continue;
+                }
                 if dbg {
                     eprintln!("SYM ORBGRP reject: {} gens, row {} not equivariant to row 0 (s {s})", gens.len(), r[0]);
                 }
@@ -2238,6 +2267,13 @@ pub fn find_orbitopes_grp(p: &MipProblem, sym: &Symmetry, used: &[bool], work_ca
             if mat.iter().any(|line| (0..s).any(|d| f[line[d]] != line[if d == c { c + 1 } else if d == c + 1 { c } else { d }])) {
                 if dbg {
                     eprintln!("SYM ORBGRP reject: realized transposition does not act as a column swap");
+                }
+                continue 'comp;
+            }
+            // 行の外の整数列は動かさない (動かすと、それへの分枝で道の領域が列の入れ替えで閉じない)
+            if outside.iter().any(|&j| f[j] != j) {
+                if dbg {
+                    eprintln!("SYM ORBGRP reject: {} gens, {}x{s}: the column swap also moves {} integer columns outside the matrix", gens.len(), mat.len(), outside.iter().filter(|&&j| f[j] != j).count());
                 }
                 continue 'comp;
             }
