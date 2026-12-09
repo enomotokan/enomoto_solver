@@ -68,7 +68,7 @@ def rss_mb(pid):
     return 0.0
 
 
-PAT = re.compile(r"MIP: PRELCG summary|MIP: PRELCG round \d+: (closed|the problem is infeasible)|the presolve LCG continued in the root LP|closed the gap to the prune limit|LCGTHREAD: closed at|ROOTLCG: .*closed true|CLOSESTOP: the tree was closed|objective bisection closed|^LCGTHREAD: \{|MIP: LCGBANK leaves|MIP: literal conflicts: added|MIP: restart|^LCGWASTE: \{|MIP: BIGMPROP")
+PAT = re.compile(r"MIP: PRELCG summary|MIP: PRELCG round \d+: (closed|the problem is infeasible)|the presolve LCG continued in the root LP|closed the gap to the prune limit|LCGTHREAD: closed at|ROOTLCG: .*closed true|CLOSESTOP: the tree was closed|objective bisection closed|^LCGTHREAD: \{|MIP: LCGBANK leaves|MIP: literal conflicts: added|MIP: restart|^LCGWASTE: \{|MIP: BIGMPROP|MIP: BIGMCYC")
 PROOF = "MIP: LCGPROOF "
 
 
