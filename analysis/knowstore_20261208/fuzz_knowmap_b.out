@@ -32,3 +32,6 @@ bad 0 of 500 time 9.3
 rc=0
 bad 0 of 300 {'optimal': 214, 'infeasible': 86} time 3.8
 == bigm_t4 (b): ENOMOTO_MIP_THREADS=4 ENOMOTO_MIP_REL_GAP=1e-9 python3 scripts/mip_fuzz_bigm.py 300 0
+rc=0
+bad 0 of 300 {'optimal': 275, 'infeasible': 25} ref_bad 9 time 32.4
+== objint_t4 (b): ENOMOTO_MIP_THREADS=4 python3 analysis/objint_20261112/fuzz_objint.py 1000 0
