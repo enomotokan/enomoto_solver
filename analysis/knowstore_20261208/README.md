@@ -695,4 +695,6 @@ KNOWSCOPE_V: restart 1 know_ref 5.39000539179760017e4 prune_limit 5.390005391797
 ### 9.3 確かめ
 
 - check_default 全部一致 (`check_default_k1.out`)。
-- fuzz (本当の 1T・4T、fuzzthreads の 16 本、`fuzz_k1.sh`): `fuzz_k1_t1.out`・`fuzz_k1_t4.out`。
+- fuzz (本当の 1T・4T、fuzzthreads の 15 本、`fuzz_k1.sh`): 30 行とも誤答 0 (`fuzz_k1_t1.out`・`fuzz_k1_t4.out`)。
+- cargo test 491 通過 (`scripts/push_checked.sh`)。
+- 数えの例 (`MIP: KNOW`): mik-250-20-75-4 1T では被約費用の固定 100 件が Below で入り、再スタートで列を詰めたとき全部捨てた (固定した列は詰めて消えるので)。
