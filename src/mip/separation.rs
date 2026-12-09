@@ -1009,7 +1009,28 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let p = self.p;
         // 試作 `ENOMOTO_MIP_DEPDROP=s`: 前処理の最後に、従属な等式を消す前の行から作ったグラフ ([`super::problem::PreStruct::clique`])
         // 試作 `ENOMOTO_MIP_LEARN2` の `t` ([`super::learn2`]): 学んだ長さ 2 の節があれば、それも辺にして作る (前処理の最後の表は使わない)
-        let learned: Vec<(u32, u32)> = if super::learn2('t') && !self.params.submip && !self.learned2.is_empty() && self.clique_graph.is_none() {
+        // 試作 `ENOMOTO_MIP_KNOWREAD` の `c` ([`super::know`]、既定は切): LEARN2 `t` の代わりに、知識の倉庫の K2 (全部のスレッドの学んだ長さ 2 の節・
+        // LCG の節・目的のプロービングの組) のうち、今の刈りの上限で使えるもの (支配の札は除く。対称性の札は同じ木の対称性の扱いの下で成り立つので使う)
+        // も辺にして作る。K2 が前に作ったときの 2 倍になったら作り直す (`learned2_at_build` を K2 の件数に使う)
+        let know_c = super::know::read_has('c') && !self.params.submip && super::know::cols() == p.n;
+        let learned: Vec<(u32, u32)> = if know_c && self.clique_graph.is_none() {
+            let mut pos = 0usize;
+            let k2 = super::know::k2_since(&mut pos);
+            self.learned2_at_build = k2.len();
+            let lim = self.prune_limit();
+            let mut e = p.conflict_edges.clone();
+            e.extend(k2.iter().filter(|x| x.scope.usable(lim, true, false)).map(|x| (x.a, x.b)));
+            e.sort_unstable();
+            e.dedup();
+            if self.params.verbose {
+                let nu = k2.iter().filter(|x| x.scope.usable(lim, true, false)).count();
+                let base: std::collections::HashSet<(u32, u32)> = p.conflict_edges.iter().map(|&(a, b)| (a.min(b), a.max(b))).collect();
+                let fresh = k2.iter().filter(|x| x.scope.usable(lim, true, false) && !base.contains(&(x.a, x.b))).count();
+                eprintln!("MIP: KNOWREAD c: K2 pairs not among the conflict pairs: {fresh} (distinct conflict pairs {})", base.len());
+                eprintln!("MIP: KNOWREAD c: clique graph from {} conflict pairs + {} pairs of K2 ({nu} usable at the limit {lim:.6e}, {} new edges)", p.conflict_edges.len(), k2.len(), e.len().saturating_sub(p.conflict_edges.len()));
+            }
+            if e.len() == p.conflict_edges.len() { Vec::new() } else { e }
+        } else if super::learn2('t') && !self.params.submip && !self.learned2.is_empty() && self.clique_graph.is_none() {
             let mut e = p.conflict_edges.clone();
             e.extend_from_slice(&self.learned2);
             e.sort_unstable();
