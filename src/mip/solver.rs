@@ -920,12 +920,12 @@ impl<L: MipLp> super::regprobe::Stage for RegStageC<'_, '_, L> {
     }
     fn lp(&mut self, boxes: &[(usize, f64, f64)]) -> (bool, f64) {
         let off = self.s.p.offset;
+        // 先に全部の列で空でないかを見る (途中で抜けると、置いた境界が LP に残って次の確かめを誤らせる。qnet1・dcmulti の 1T で誤答)
+        if boxes.iter().any(|&(j, l, u)| l.max(self.s.dom.global_lo[j]) > u.min(self.s.dom.global_up[j])) {
+            return (true, f64::INFINITY);
+        }
         for &(j, l, u) in boxes {
-            let (l, u) = (l.max(self.s.dom.global_lo[j]), u.min(self.s.dom.global_up[j]));
-            if l > u {
-                return (true, f64::INFINITY);
-            }
-            self.s.lp.set_col_bounds(j, l, u);
+            self.s.lp.set_col_bounds(j, l.max(self.s.dom.global_lo[j]), u.min(self.s.dom.global_up[j]));
         }
         let st = self.s.lp.solve(&self.s.limits_k(self.itlim, 1));
         let untrusted = self.s.lpinf_untrusted(st);
@@ -936,6 +936,9 @@ impl<L: MipLp> super::regprobe::Stage for RegStageC<'_, '_, L> {
             LpStatus::Optimal => (obj + off >= self.s.prune_limit(), obj),
             _ => (false, f64::NEG_INFINITY),
         };
+        if env_str!("ENOMOTO_MIP_REGPROBE_DEBUG").is_some() {
+            eprintln!("REGPROBE_DEBUG lp st {st:?} obj {obj} untrusted {untrusted} prune {} boxes {boxes:?}", self.s.prune_limit() - off);
+        }
         self.s.lp.restore_state(&self.saved);
         res
     }
@@ -30808,6 +30811,19 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
         }
         let imp = super::regprobe::implications(p.n, &isb, &edges);
+        // 見積もりに使う LP の解・被約費用・値は、今の大域の境界で解き直して最適と出たものだけ (根のヒューリスティクス・GAP1 などが LP を
+        // 動かした後の解を読むと、被約費用の見積もりが下界にならない。qnet1 1T の種 1 で誤答: 早い再スタートの後に読んだ解で領域を消した)
+        self.sync_lp();
+        for j in 0..p.n {
+            self.lp.set_col_bounds(j, self.dom.global_lo[j], self.dom.global_up[j]);
+        }
+        let st0 = self.lp.solve(&self.limits(u64::MAX));
+        if st0 != LpStatus::Optimal || self.lpinf_untrusted(st0) {
+            if self.params.verbose {
+                eprintln!("MIP: REGPROBE c: the root LP is not optimal ({st0:?}); skipped");
+            }
+            return;
+        }
         let x = self.lp.col_values();
         let rc = self.lp.reduced_costs();
         let z = self.lp.objective();
