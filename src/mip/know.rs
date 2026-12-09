@@ -165,6 +165,8 @@ struct Store {
     restart_ref: Option<f64>,
     /// 再スタートの子の前処理で、列が固定・消去・併合された (意味が変わった) ので捨てた件数
     dropped_pre: u64,
+    /// 読み手 `e` の数 (読んだ組, 探索役に足した組)
+    read_e: [u64; 2],
 }
 
 static STORE: Mutex<Option<Store>> = Mutex::new(None);
@@ -186,8 +188,18 @@ pub(crate) fn on() -> bool {
 /// - `c`: クリークのカットの表 (`clique_graph_get`) を、問題の衝突の組 + K2 の使える組で作る (LEARN2 `t` の代わり)
 /// - `r`: 再スタートで持ち越す長さ 2 の節 (LEARN2 `r`・`e`、SCCEQ `r` の材料) を、自分のスレッドの `learned2` の代わりに K2 から読む
 ///   (札が基準で使えるもの、対称性・支配の札は除く)
+/// - `e`: 木の LCG の探索役 (`hy_lcg`) を回す前に、K2 の組のうち今の刈りの上限で使えるもの (対称性・支配の札は除く) を、探索役の含意の表
+///   (`impl_edges`。EQLIT の材料も兼ねる) に足す (`Solver::lcgshare_feed`)
 pub(crate) fn read_has(c: char) -> bool {
     env_str!("ENOMOTO_MIP_KNOWREAD").is_some_and(|v| v.contains(c))
+}
+
+/// 読み手 `e` の数を足す (読んだ組, 探索役に足した組)
+pub(crate) fn note_read_e(got: u64, added: u64) {
+    with(|s| {
+        s.read_e[0] += got;
+        s.read_e[1] += added;
+    });
 }
 
 /// 一番外の求解の始め (前処理の前) に倉庫を空にする。列の数はまだ置かない (書き手も読み手も [`begin`] までは何もしない)
@@ -389,7 +401,7 @@ pub(crate) fn summary() -> Option<String> {
                 .join(", ")
         };
         format!(
-            "{{\"k1\": {{{}}}, \"k1_total\": {}, \"k1_fixed\": {}, \"k2\": {{{}}}, \"k2_total\": {}, \"sym_active\": {}, \"dropped_by_restart\": {}, \"dropped_by_presolve\": {}}}",
+            "{{\"k1\": {{{}}}, \"k1_total\": {}, \"k1_fixed\": {}, \"k2\": {{{}}}, \"k2_total\": {}, \"sym_active\": {}, \"dropped_by_restart\": {}, \"dropped_by_presolve\": {}, \"read_e\": {:?}}}",
             per(&s.k1_count),
             s.k1.len(),
             s.k1_fixed,
@@ -397,7 +409,8 @@ pub(crate) fn summary() -> Option<String> {
             s.k2.len(),
             s.sym_active,
             s.dropped,
-            s.dropped_pre
+            s.dropped_pre,
+            s.read_e
         )
     })
 }
