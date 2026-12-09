@@ -887,7 +887,7 @@ impl<L: MipLp> super::regprobe::Stage for RegStageC<'_, '_, L> {
             if (is_up && v < self.s.dom.global_lo[j]) || (!is_up && v > self.s.dom.global_up[j]) {
                 return false;
             }
-            self.s.dom.tighten_global(p, j, is_up, v);
+            self.s.tighten_global_k1(j, is_up, v, super::know::Src::RegProbe);
         }
         self.dirty = true;
         if let Some(d) = self.d.as_mut() {
@@ -1016,7 +1016,7 @@ impl<L: MipLp> super::regprobe::Stage for RegStageI<'_, '_, L> {
         if !self.chain {
             for &(j, is_up, v) in lits {
                 let free = self.s.dom.global_lo[j] < self.s.dom.global_up[j];
-                self.s.dom.tighten_global(p, j, is_up, v);
+                self.s.tighten_global_k1(j, is_up, v, super::know::Src::RegProbe);
                 self.k += usize::from(free && p.is_int[j] && self.s.dom.global_lo[j] == self.s.dom.global_up[j]);
             }
             return true;
@@ -1051,10 +1051,10 @@ impl<L: MipLp> super::regprobe::Stage for RegStageI<'_, '_, L> {
             let (glo, gup) = (self.s.dom.global_lo[j], self.s.dom.global_up[j]);
             let free = glo < gup;
             if d.lo[j] > glo + 1e-9 * (1.0 + glo.abs()) {
-                self.s.dom.tighten_global(p, j, false, d.lo[j]);
+                self.s.tighten_global_k1(j, false, d.lo[j], super::know::Src::RegProbe);
             }
             if d.up[j] < gup - 1e-9 * (1.0 + gup.abs()) {
-                self.s.dom.tighten_global(p, j, true, d.up[j]);
+                self.s.tighten_global_k1(j, true, d.up[j], super::know::Src::RegProbe);
             }
             self.k += usize::from(free && self.s.dom.global_lo[j] == self.s.dom.global_up[j]);
         }
@@ -10946,6 +10946,20 @@ impl<'a, L: MipLp> Solver<'a, L> {
 
     pub(super) fn prune_limit(&self) -> f64 {
         self.prune_limit_ex(true)
+    }
+
+    /// 大域の境界を締め、締まったら知識の倉庫 K1 に札つきで写す ([`super::know`] の段 1。読み手はまだなく、道筋は変えない)。
+    /// 札は、打ち切り値に頼るとして `Below(今の刈りの上限)` (Global は Below に含まれるので安全側。暫定解も利用者の打ち切り値もなければ +∞ で Global と同じ)、
+    /// 木の問題に対称性の扱いがあれば `sym` も付ける ([`super::know::tree_scope`])。サブ MIP と、倉庫と列の数が違う求解 (畳み込みなど) では写さない
+    pub(super) fn tighten_global_k1(&mut self, j: usize, upper: bool, v: f64, src: super::know::Src) {
+        let p = self.p;
+        let (l0, u0) = (self.dom.global_lo[j], self.dom.global_up[j]);
+        self.dom.tighten_global(p, j, upper, v);
+        let (l1, u1) = (self.dom.global_lo[j], self.dom.global_up[j]);
+        if (l1 > l0 || u1 < u0) && !self.params.submip && super::know::cols() == p.n {
+            let scope = super::know::tree_scope(super::know::Scope::below(self.prune_limit()));
+            super::know::k1_note(j, upper, if upper { u1 } else { l1 }, scope, src, l1 == u1 && l0 < u0);
+        }
     }
 
     /// 刈り込みの上限。`with_orig` が偽なら `orig_best` (`ENOMOTO_MIP_SYM_ORIG_CUT`) を数えない (「暫定解なし」の判定に使う)
@@ -23061,10 +23075,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 // (暗黙の整数の連続列は試作 `ENOMOTO_MIP_RCSTRONG` で切り捨てる、src/mip/rcstrong.rs)
                 if at_lower {
                     if let Some(v) = self.rcs_root_round(j, true, bound + gap / d) {
-                        self.dom.tighten_global(self.p, j, true, v);
+                        self.tighten_global_k1(j, true, v, super::know::Src::RedCost);
                     }
                 } else if let Some(v) = self.rcs_root_round(j, false, bound - gap / (-d)) {
-                    self.dom.tighten_global(self.p, j, false, v);
+                    self.tighten_global_k1(j, false, v, super::know::Src::RedCost);
                 }
             }
             if kroot_first {
@@ -23084,9 +23098,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 }
                 for &(j, at_lower, d, bound) in list {
                     if at_lower {
-                        self.dom.tighten_global(self.p, j, true, bound + gap / d);
+                        self.tighten_global_k1(j, true, bound + gap / d, super::know::Src::RedCost);
                     } else {
-                        self.dom.tighten_global(self.p, j, false, bound - gap / (-d));
+                        self.tighten_global_k1(j, false, bound - gap / (-d), super::know::Src::RedCost);
                     }
                 }
             }
@@ -23183,11 +23197,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let (glo, gup) = (self.dom.global_lo[j], self.dom.global_up[j]);
             let mut ch = false;
             if d.lo[j] > glo + 1e-9 * (1.0 + glo.abs()) {
-                self.dom.tighten_global(p, j, false, d.lo[j]);
+                self.tighten_global_k1(j, false, d.lo[j], super::know::Src::ObjProp);
                 ch = true;
             }
             if d.up[j] < gup - 1e-9 * (1.0 + gup.abs()) {
-                self.dom.tighten_global(p, j, true, d.up[j]);
+                self.tighten_global_k1(j, true, d.up[j], super::know::Src::ObjProp);
                 ch = true;
             }
             if ch {
@@ -31666,9 +31680,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 if rp_chain && fixes.len() > applied {
                     for &(j, v) in &fixes[applied..] {
                         if v >= 0.0 {
-                            self.dom.tighten_global(p, j, false, v);
+                            self.tighten_global_k1(j, false, v, super::know::Src::LpProbe);
                         } else {
-                            self.dom.tighten_global(p, j, true, -1.0 - v);
+                            self.tighten_global_k1(j, true, -1.0 - v, super::know::Src::LpProbe);
                         }
                     }
                     rp[4] += fixes.len() - applied;
@@ -31691,9 +31705,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
             // fixes の値: 0 以上なら下限、負なら上限 −1 − v (0-1 列では (j, 1) が x_j = 1、(j, −1) が x_j = 0 の固定)
             for &(j, v) in &fixes {
                 if v >= 0.0 {
-                    self.dom.tighten_global(p, j, false, v);
+                    self.tighten_global_k1(j, false, v, super::know::Src::LpProbe);
                 } else {
-                    self.dom.tighten_global(p, j, true, -1.0 - v);
+                    self.tighten_global_k1(j, true, -1.0 - v, super::know::Src::LpProbe);
                 }
             }
             if !self.dom.propagate(p) {
@@ -31770,7 +31784,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let (mut nb, mut nfix, mut shrink) = (0usize, 0usize, 0.0f64);
         for (&(c, upper), &v) in &best {
             let (l0, u0) = (self.dom.global_lo[c], self.dom.global_up[c]);
-            self.dom.tighten_global(p, c, upper, v);
+            self.tighten_global_k1(c, upper, v, super::know::Src::ObjProp);
             let (l1, u1) = (self.dom.global_lo[c], self.dom.global_up[c]);
             if l1 == l0 && u1 == u0 {
                 continue;
@@ -32214,7 +32228,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
         }
         for &(j, upper, v) in &list {
-            self.dom.tighten_global(p, j, upper, v);
+            self.tighten_global_k1(j, upper, v, super::know::Src::RedCost);
         }
         list.len()
     }
@@ -32414,7 +32428,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     }
                     [true, false] | [false, true] => {
                         let v = if bad[0] { 1.0 } else { 0.0 };
-                        self.dom.tighten_global(p, j, v == 0.0, v);
+                        self.tighten_global_k1(j, v == 0.0, v, super::know::Src::ObjProbe);
                         if v == 0.0 {
                             self.dom.tighten_upper(p, j, 0.0);
                         } else {
@@ -32493,7 +32507,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         }
                         for &(c, upper, v) in &tight {
                             let (l0, u0) = (self.dom.global_lo[c], self.dom.global_up[c]);
-                            self.dom.tighten_global(p, c, upper, v);
+                            self.tighten_global_k1(c, upper, v, super::know::Src::ObjProbe);
                             // 大域的な境界に入った値 (整数列は丸め後) を今の定義域にも置く
                             let (l1, u1) = (self.dom.global_lo[c], self.dom.global_up[c]);
                             if l1 == l0 && u1 == u0 {
@@ -32588,10 +32602,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     }
                     // x >= b (upper=false) が矛盾 => 上限 b - 1。x <= b (upper=true) が矛盾 => 下限 b + 1
                     if upper {
-                        self.dom.tighten_global(p, j, false, b + 1.0);
+                        self.tighten_global_k1(j, false, b + 1.0, super::know::Src::ObjProbe);
                         self.dom.tighten_lower(p, j, b + 1.0);
                     } else {
-                        self.dom.tighten_global(p, j, true, b - 1.0);
+                        self.tighten_global_k1(j, true, b - 1.0, super::know::Src::ObjProbe);
                         self.dom.tighten_upper(p, j, b - 1.0);
                     }
                     gi_tight += 1;
@@ -33541,9 +33555,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 super::domain::GF_STATS[8].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             }
             if upper {
-                self.dom.tighten_global(self.p, j, false, if int { v.floor() + 1.0 } else { v });
+                self.tighten_global_k1(j, false, if int { v.floor() + 1.0 } else { v }, super::know::Src::Conflict);
             } else {
-                self.dom.tighten_global(self.p, j, true, if int { v.ceil() - 1.0 } else { v });
+                self.tighten_global_k1(j, true, if int { v.ceil() - 1.0 } else { v }, super::know::Src::Conflict);
             }
             super::domain::GF_STATS[7].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             // LCG の探索役の節なら、木で効いた分 (大域的な境界を締めた) に数える ([`Self::hybrid_lcg_run`] の当たり)
@@ -34369,11 +34383,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             let (lo, up) = (self.dom.lo[j], self.dom.up[j]);
             if lo > self.dom.global_lo[j] {
-                self.dom.tighten_global(p, j, false, lo);
+                self.tighten_global_k1(j, false, lo, super::know::Src::Other);
                 nt += 1;
             }
             if up < self.dom.global_up[j] {
-                self.dom.tighten_global(p, j, true, up);
+                self.tighten_global_k1(j, true, up, super::know::Src::Other);
                 nt += 1;
             }
         }
@@ -34903,10 +34917,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let (l, u) = (d.lo[j].max(gl), d.up[j].min(gu));
             if l > gl + 0.5 || u < gu - 0.5 {
                 if l > gl + 0.5 {
-                    self.dom.tighten_global(p, j, false, l);
+                    self.tighten_global_k1(j, false, l, super::know::Src::TreeCommon);
                 }
                 if u < gu - 0.5 {
-                    self.dom.tighten_global(p, j, true, u);
+                    self.tighten_global_k1(j, true, u, super::know::Src::TreeCommon);
                 }
                 nt += 1;
                 if self.dom.global_lo[j] == self.dom.global_up[j] {
@@ -34997,13 +35011,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let mut k = 0usize;
             for (j, (cnt, v)) in super::hm_entries(&lo_cnt) {
                 if cnt == valid && v > self.dom.global_lo[j] + 0.5 {
-                    self.dom.tighten_global(p, j, false, v);
+                    self.tighten_global_k1(j, false, v, super::know::Src::TreeCommon);
                     k += 1;
                 }
             }
             for (j, (cnt, v)) in super::hm_entries(&up_cnt) {
                 if cnt == valid && v < self.dom.global_up[j] - 0.5 {
-                    self.dom.tighten_global(p, j, true, v);
+                    self.tighten_global_k1(j, true, v, super::know::Src::TreeCommon);
                     k += 1;
                 }
             }
@@ -35916,6 +35930,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
             Some(mut df) => {
                 if super::scceq::on() && !self.params.submip {
                     super::scceq::map_cols(q.n, df.keep());
+                }
+                if !self.params.submip {
+                    super::know::map_cols(q.n, df.keep());
                 }
                 let r = super::solve_problem(&df.q, params, true);
                 df.expand(r)
@@ -37718,11 +37735,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 continue;
             }
             if lo > self.dom.lo[j] {
-                self.dom.tighten_global(p, j, false, lo);
+                self.tighten_global_k1(j, false, lo, super::know::Src::Helper);
                 n += 1;
             }
             if up < self.dom.up[j] {
-                self.dom.tighten_global(p, j, true, up);
+                self.tighten_global_k1(j, true, up, super::know::Src::Helper);
                 n += 1;
             }
         }
