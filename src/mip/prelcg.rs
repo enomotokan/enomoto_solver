@@ -97,6 +97,12 @@ pub(crate) fn on() -> bool {
 }
 
 /// 段 3 の `P` の列挙に当てる学んだ節 (親の依頼 2026-12-09 の (A)): 前処理の LCG の大域的に正しい学んだ節 (`valid`、長さ 2 以上)。
+/// 回の長さの勘定に使う手間の時計: 全体の手間から、試作 PRECHAIN の `Y` の 1 スレッドの一切れ (回の終わりに回す Local-MIP) の手間を除く
+/// (除かないと、一切れの手間を「LCG 以外の前処理の手間」に数え、次の回の長さが膨らむ。air03 1T で 1.1e8 → 1.9e10)。`Y` でなければ全体の手間
+fn clk() -> f64 {
+    crate::ticks::total() - super::prechain::y_ticks()
+}
+
 /// 打ち切り値に頼る節を学んだ状態 (`obj_dep`) や、列の数が変わった後は使わない (空)
 pub(crate) fn learned_for_enum(n: usize) -> Vec<Vec<Lit>> {
     // `X` のときだけ (2026-12-09 から。`P` の既定から外した。初めは `O` だったが、N の比べ用の `O` とぶつかったので `X` に移した): 前処理の LCG の `valid` の節を当てると、fuzz_genlazy の種 200 (`AP`、1T・4T) で
@@ -384,7 +390,7 @@ pub(crate) fn begin(main: bool, threads: usize, restarts: u32) -> Guard {
         FRONT_GENS.with(|g| g.borrow_mut().clear());
         FRONT_COLS.with(|c| c.borrow_mut().clear());
         SUM.with(|m| *m.borrow_mut() = (0.0, 0, String::new(), 0.0));
-        T0.with(|t| t.set(crate::ticks::total()));
+        T0.with(|t| t.set(clk()));
         ORIG.with(|o| *o.borrow_mut() = None);
     }
     Guard(prev, on_now)
@@ -917,7 +923,7 @@ fn round_inner(prob: &mut MipProblem, verbose: bool) -> Round {
     if !MAIN.with(|m| m.get()) || prob.n == 0 || past_deadline() {
         return Round::Same;
     }
-    let now = crate::ticks::total();
+    let now = clk();
     let t0 = T0.with(|t| t.get());
     let mut stx = ST.with(|s| s.borrow_mut().take());
     // 1 回の手間: 前の LCG の回から後に前処理が使った手間 (最初はそれまでの前処理の手間)
@@ -1975,7 +1981,7 @@ fn round_inner(prob: &mut MipProblem, verbose: bool) -> Round {
         s.nogain_spent += used;
     }
     s.st.ticks += used;
-    s.last_end = crate::ticks::total();
+    s.last_end = clk();
     s.st.per_round.push([budget, used, gain, (s.st.leaf_lp[0] - lp0.0) as f64, s.st.leaf_lp_secs - lp0.1]);
     // 試作 `ENOMOTO_MIP_PRBORD` の `l` ([`super::prbord`]、HNG2): 回の終わりの探索役の活動度 (VSIDS) を、プロービングの並べ方に渡す
     if super::prbord::has('l') {
