@@ -9,7 +9,7 @@ rows = [json.loads(l) for l in open(F) if l.strip()]
 R = defaultdict(dict)
 for r in rows:
     R[r["problem"]][r["tag"]] = r
-tags = [t for t in ("cq", "cm", "gb") if any(r["tag"] == t for r in rows)]
+tags = [t for t in ("cq", "cm", "gb", "lc", "kc") if any(r["tag"] == t for r in rows)]
 for t in tags:
     ks = [p for p in R if "def" in R[p] and t in R[p] and R[p]["def"]["result"].get("status") != "crash" and R[p][t]["result"].get("status") != "crash"]
     def tm(r):
