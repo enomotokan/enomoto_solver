@@ -1570,6 +1570,9 @@ pub(super) struct Solver<'a, L: MipLp> {
     /// (木の溜めの通し番号, 選んだ本数, Global だけか)
     pub(super) hc_pool: Option<super::conflict_pool::LitConflictPool>,
     pub(super) hc_at: Option<(u64, usize, bool)>,
+    /// 前処理の LCG ([`super::prelcg::take_for_solver`]) から受け取った長さ 2 以上の節 (木の溜めに入れないもの) と、Global か
+    /// (打ち切り値に頼らずに学んだか)。解探しの候補に混ぜる (順位は溜めにない節の `S` と同じ 1 / 長さ)
+    pub(super) hc_extra: Vec<(Vec<super::conflict_pool::Lit>, bool)>,
     /// 根のヒューリスティクス 1 回の時間の上限 (`ENOMOTO_T_MIP_ROOT_DIVE_TIME_FRAC`。[`Solver::time_up`] が見る)
     pub(super) heur_stop: Option<Instant>,
     /// 試作 `ENOMOTO_MIP_NODEROLE` の潜りの間だけ真: `heur_stop` を LP の求解の期限にもする ([`Self::limits`])。潜りの中の 1 回の LP が重いと、
@@ -8497,6 +8500,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         heur_label: "",
         hc_pool: None,
         hc_at: None,
+        hc_extra: Vec::new(),
         heur_stop: None,
         nr_stop_lp: false,
         rootcap_until: None,
@@ -11679,6 +11683,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         if let Some(e) = self.hy_lcg.as_mut() {
                             e.reset_heuristics(p, phase);
                         }
+                    }
+                    // 試作 `ENOMOTO_MIP_HEURCL`: 木の溜めに入れない長さ 2 以上の節を解探しの候補に取っておく
+                    if heurcl('d') || heurcl('r') || heurcl('n') || heurcl('s') {
+                        let g = !super::prelcg::taken_obj_dep();
+                        self.hc_extra = cl.iter().filter(|c| c.len() > 1).map(|c| (c.clone(), g)).collect();
                     }
                     // `t`: 木の衝突の溜めには入れない (探索役の中だけで使う)。既定は長さ 1 の節だけ (木が大域的な境界に直す)、`T` なら全部
                     if !super::prelcg::has('t') {
@@ -29568,7 +29577,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 return;
             }
         }
-        let cl = self.lit_conflicts.heur_select(global);
+        let extra: Vec<(Vec<super::conflict_pool::Lit>, f64)> =
+            self.hc_extra.iter().filter(|(_, g)| *g || !global).map(|(c, _)| (c.clone(), 1.0 / c.len().max(1) as f64)).collect();
+        let cl = self.lit_conflicts.heur_select(global, &extra);
         hc_add(0, 1);
         hc_add(1, cl.len() as u64);
         self.hc_at = Some((seq, cl.len(), global));
