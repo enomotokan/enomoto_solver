@@ -1,11 +1,12 @@
 """ORBGRP の確かめ (HEAD5 の依頼、2026-12-09): 1 問を 1 回解き、対称性のログ (ENOMOTO_MIP_LOG の "MIP: symmetry" と SYM ORBGRP の行) と結果を 1 行の JSON に残す。
 python analysis/orbgrp_20261209/scan.py 出力.jsonl 秒 スレッド 種 腕 問題 [問題 ...]
-腕: def (既定)、grp (ORBGRP=1)、cx (SYMKEEP=cx)、cxg (SYMKEEP=cx・ORBGRP=1)。WT (既定は /home/user/es_rel240b) の版で解く。"""
+腕: def (既定)、grp (ORBGRP=1)、cx (SYMKEEP=cx)、cxg (SYMKEEP=cx・ORBGRP=1)、grpm (ORBGRP=m)、cxgm (SYMKEEP=cx・ORBGRP=m)。WT (既定は /home/user/es_rel240b) の版で解く。"""
 import json, os, subprocess, sys, time
 from pathlib import Path
 WT = Path(os.environ.get("WT", "/home/user/es_rel240b"))
 ARMS = {"def": {}, "grp": {"ENOMOTO_MIP_ORBGRP": "1"}, "cx": {"ENOMOTO_MIP_SYMKEEP": "cx"},
-        "cxg": {"ENOMOTO_MIP_SYMKEEP": "cx", "ENOMOTO_MIP_ORBGRP": "1"}}
+        "cxg": {"ENOMOTO_MIP_SYMKEEP": "cx", "ENOMOTO_MIP_ORBGRP": "1"},
+        "grpm": {"ENOMOTO_MIP_ORBGRP": "m"}, "cxgm": {"ENOMOTO_MIP_SYMKEEP": "cx", "ENOMOTO_MIP_ORBGRP": "m"}}
 out, tl, th, seed, arm = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5]
 commit = subprocess.run(["git", "-C", str(WT), "rev-parse", "--short", "HEAD"], capture_output=True, text=True).stdout.strip()
 for p in sys.argv[6:]:
