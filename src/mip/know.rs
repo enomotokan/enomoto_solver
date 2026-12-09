@@ -175,6 +175,13 @@ pub(crate) fn on() -> bool {
     env_def!("ENOMOTO_MIP_KNOW", "1").is_some()
 }
 
+/// 試作 `ENOMOTO_MIP_KNOWREAD` (既定は切): 読み手を倉庫に移す。文字ごとに 1 つの読み手。
+/// - `r`: 再スタートで持ち越す長さ 2 の節 (LEARN2 `r`・`e`、SCCEQ `r` の材料) を、自分のスレッドの `learned2` の代わりに K2 から読む
+///   (札が基準で使えるもの、対称性・支配の札は除く)
+pub(crate) fn read_has(c: char) -> bool {
+    env_str!("ENOMOTO_MIP_KNOWREAD").is_some_and(|v| v.contains(c))
+}
+
 /// 一番外の求解の始め (前処理の前) に倉庫を空にする。列の数はまだ置かない (書き手も読み手も [`begin`] までは何もしない)
 pub(crate) fn reset() {
     let mut g = STORE.lock().unwrap_or_else(|e| e.into_inner());
