@@ -61,7 +61,7 @@ _cur = VER["cur"].split(" ", 1)[-1]
 CUR = "cur-" + subprocess.run(["git", "-C", str(Path(_cur).parent), "rev-parse", "--short", "HEAD"], capture_output=True, text=True).stdout.strip()
 # 入れた enomoto_solver のチェックアウトの src・python・Cargo.*・pyproject.toml が cfg.BUILD と同じか (違えば止まる。台本の直しのコミットに進んでいてもよい)
 _g = ["git", "-C", str(Path(_cur).parent)]
-_paths = ["--", "src", "python", "Cargo.toml", "Cargo.lock", "pyproject.toml"]
+_paths = ["--", ":/src", ":/python", ":/Cargo.toml", ":/Cargo.lock", ":/pyproject.toml"]
 if subprocess.run(_g + ["diff", "--quiet", BUILD] + _paths).returncode != 0:
     sys.exit(f"入っている enomoto_solver ({_cur}) の src などが cfg.BUILD {BUILD[:9]} と違う (作業木の変更も含む)。README の手順で作り直してから回す")
 CUR = f"cur-{BUILD[:9]}"
