@@ -1,4 +1,4 @@
-"""LINPRE と係数の締め (PROBE_STRENGTHEN・IMPLAGG) の比べ res7b.jsonl をまとめる: python analysis/linlearn_20261207/sum7.py
+"""LINPRE と係数の締め (PROBE_STRENGTHEN・IMPLAGG) の比べ res7c.jsonl をまとめる: python analysis/linlearn_20261207/sum7.py
 
 lcgproof の 19 問、1T、種 1、60 秒、ENOMOTO_MIP_LOG=1 (数えを取るため。秒の比べには使わない)。問題ごとに、腕ごとの秒 (* は時間切れ)・根の下界と、
 LINPRE の数え (置き換え・預け・候補・選ばれ・解を切った行)、PROBE_STRENGTHEN が置き換えた行、IMPLAGG が締めた係数、組にしたときの各数えを並べる。
@@ -14,7 +14,7 @@ ARMS = ["A", "A_lp", "A_ps", "A_ia", "A_lpps", "A_lpia"]
 
 def main():
     by = defaultdict(dict)
-    for l in open(os.path.join(HERE, "res7b.jsonl")):
+    for l in open(os.path.join(HERE, "res7c.jsonl")):
         r = json.loads(l)
         by[r["prob"]][r["arm"]] = r
     print(f"{'問題':22s}" + "".join(f"{a:>18s}" for a in ARMS))

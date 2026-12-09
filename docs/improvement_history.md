@@ -12931,3 +12931,47 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
   - 既定のままの本当の 1T・4T の fuzz (analysis/lcgdup_20261208/fuzz_def4.sh → fuzz_def4.out): 15 本とも誤答 0。
     THREADS-SEEN はそれぞれ 1 と 4。
   - 形 4 を指定した fuzz (fuzz_c4.out) も 1T・4T で誤答 0。
+
+## 2026-12-09: LINLEARN の門と溜めの判定の時間を手間で数える (`ENOMOTO_MIP_DET1T` の `w`) を既定に入れたが、LINLEARN を止めてしまったので、直しが入るまでの一時的な戻し (`ENOMOTO_MIP_DET1T` の既定 `onilkw` → `onilk`、`=onilkw` で `w` が入る。親の依頼・利用者の承認)
+
+- 起きていたこと (analysis/det1t_20261208 の 5 版目の節): `ENOMOTO_MIP_LINLEARN` の既定 `1cdrg` が入った後、P58 の 1T・同じ種で graph20-20-1rand の道筋が回ごとに分かれた (3 組とも 697・976・1213 ノードなど)。
+  - LINLEARN の段 5 の門 (`LinPool::gate`) と溜めの判定 (`LinPool::offer`) が、壁時計のマイクロ秒 (`us[0..3]`) で決めているため。
+- 入れたもの (cd9875af5、src/ticks.rs の `work_clock`、src/mip/linlearn.rs の `LinClock`、src/mip/lcg.rs):
+  - `us[0..3]` を手間の時計で数える `DET1T` の `w` を、既定 `onilkw` で入れた。
+  - P58 の 1T の決定性は 58 / 58 になった。
+- 外した理由 (H7if の知らせ):
+  - 手間の時計では、節の解析 (`analyze_multi_bumps`) を数える重み (LCG の当てはめで 0 だった anal・expl) がほぼ 0 だった。
+  - そのため、門の節の側の時間がほぼ 0 になり、線形の解析がほぼ止まった (misc07 4T で 1514 → 1 回、mas76 4T で 3323 → 16 回)。
+  - P58 の 4T でも、既定と `ENOMOTO_MIP_LINLEARN=0` の比が 0.996 [0.964, 1.029] で、LINLEARN が止まった形と合っていた。
+- 今の既定 (直しが入るまでの一時的な戻し、利用者の承認): `ENOMOTO_MIP_DET1T` の既定を `onilk` に戻した。`=onilkw` で `w` が入る。
+  - LINLEARN は動くが、1 スレッドの決定性は LINLEARN の分だけ崩れる (graph20-20-1rand)。
+  - 門の直し (節の側も同じ物差しで、決定的な数で比べる) は、段 5 の担当 (H7if) が入れる。
+  - 直しが入ったら、`w` を既定に戻すかを、決定性・速さの結果を見て改めて決める。
+- 確かめ: cargo test 483 通過。check_default 全部一致。
+
+## 2026-12-09: 暫定解の受け取りの oneopt が、確かめに落ちた解を暫定解に残していたのを直す (既定の 4T の誤答。親の依頼)
+
+- 起きていたこと (analysis/oneopt72_20261209、再現は FVbj の analysis/finclean_20261209): fuzz_bigbound の rc 型の種 72 を既定の 4T で解くと、
+  HiGHS の 390 に対して optimal 355 を返すことがあった (1164 回中 2 回)。返す解は行 1・6 を 3・6 破る。
+- 原因: `Solver::try_incumbent` の oneopt は x をその場で動かし、後の確かめ (今の問題で実行可能か) に落ちても動かした x を暫定解にしていた。
+  FJ のスレッドの Local-MIP が渡した解 (上限 9.2e17 の列が 9.2e17、実行可能) で、oneopt が x9 を 0 まで下げる幅を、
+  行の余裕 9.2e17 − 3 が浮動小数で 9.2e17 に丸まるので許し、行を破る解 (目的値 355) を作った。前処理なしの解き直しでも同じ道で返った。
+- 直し (src/mip/solver.rs): oneopt を写しの上で回し、実行可能で目的値が良くなったときだけ取り替える (twoopt と同じ形)。新しい閾値はない。
+- 確かめ:
+  - 種 72 の 4T 1000 回で誤答 0 (前は 57 回中 2 回)。
+  - fuzz_bigbound の本当の 4T 10000 問で誤答 0。
+  - fuzzthreads の 15 本 × 1T・4T で誤答 0。
+  - check_default 一致。
+  - cargo test 483 通過。
+
+## 2026-12-09: 安全網: 返す解を一番外の求解の終わりで元の問題で確かめ直す (`ENOMOTO_MIP_FINALCHECK` を既定で入れる (新)、`0`・`off` で前の形。親の依頼・利用者の承認)
+
+- ねらい (analysis/finalcheck_20261209): 既定の 4T の誤答 (oneopt72) では、受け取りの誤りの解が、前処理なしの解き直しの道を通って元の問題で確かめられずに返った。
+  洗い出すと、前処理なしの解き直しの道と、前処理で何も縮まなかった道は、返す前に元の問題で確かめていなかった。
+- 変えたこと (src/mip/mod.rs の `final_check`): 一番外の求解の終わりで、返す解を元の問題で確かめる (許容は後処理の後の確かめと同じ `p.is_feasible(x, 1e-6)`。新しい閾値はない)。
+  落ちたら解を返さず、最適なら解けず (`NotSolved`) にする (下界はそのまま)。全部の返り道がここを通る。
+- 確かめ:
+  - 単体の確かめ 1 本を足した。
+  - fuzzthreads の 16 本 × 1T・4T (fuzz_bigbound を含む) で誤答 0、安全網が働いた回 0。
+  - check_default 一致 (答えは変わらない)。
+  - cargo test 485 通過。

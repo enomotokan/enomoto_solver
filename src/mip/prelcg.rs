@@ -1657,6 +1657,7 @@ pub(crate) fn take_for_solver(p: &MipProblem, dom: &Domain, verbose: bool) -> Op
         }
         return None;
     }
+    TAKEN_OBJ_DEP.with(|f| f.set(s.obj_dep));
     let mut s = s;
     let newfix = |j: usize| s.lo.get(j).is_some_and(|&l| l < s.up[j]) && p.col_lo[j] >= p.col_up[j];
     let keep = |c: &[Lit]| c.iter().all(|&(j, _, _)| j < p.n && !newfix(j));
@@ -1687,6 +1688,16 @@ pub(crate) fn take_for_solver(p: &MipProblem, dom: &Domain, verbose: bool) -> Op
         );
     }
     Some((eng, cl))
+}
+
+thread_local! {
+    /// 試作 `ENOMOTO_MIP_HEURCL`: [`take_for_solver`] で渡した節が打ち切り値に頼る状態で学ばれたか (頼るなら Below、頼らなければ Global)
+    static TAKEN_OBJ_DEP: Cell<bool> = const { Cell::new(true) };
+}
+
+/// [`take_for_solver`] で渡した節が打ち切り値に頼るか (分からなければ真 = 安全側)
+pub(crate) fn taken_obj_dep() -> bool {
+    TAKEN_OBJ_DEP.with(|f| f.get())
 }
 
 /// 前処理で見つけた解 (前処理の途中の問題の列で。前処理の後の問題で実行可能なときだけ開始解にする)

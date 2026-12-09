@@ -125,6 +125,11 @@ pub fn lcg_raw() -> [u64; LX_N] {
     LX.with(|x| std::array::from_fn(|k| x[k].get()))
 }
 
+/// [`lcg_count`] の数を、種類 `kinds` について足した今の値 (いつも数える方。[`crate::mip::linlearn`] の門の時計用。重みは掛けない)
+pub fn lcg_raw_always(kinds: &[usize]) -> u64 {
+    LXA.with(|x| kinds.iter().map(|&k| x[k].get()).fold(0u64, |a, b| a.wrapping_add(b)))
+}
+
 /// 部分ごとの生の数の今の値 (診断と当てはめ用)
 pub fn raw_parts() -> [u64; NK] {
     RAW.with(|r| std::array::from_fn(|k| r[k].get()))
