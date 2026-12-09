@@ -4875,7 +4875,8 @@ fn tree_restart_on() -> bool {
 ///   根の始めに自由な整数列 × `ENOMOTO_T_MIP_RESTART_FAC`)。最初の求解でも当てる。`g` より先に見る。
 /// - `f` (試作、既定では使わない。analysis/wachrst_20261209): ガード `R` の再スタートの費用を、根のやり直し + r × 木の全体の秒の見込み
 ///   (木の秒 / q。r は [`Solver::tree_restart_due`] と同じ、まだ自由な割合の 2 乗) にする。子の求解は木を全体からやり直すので、
-///   木の残りが「r 倍に縮んだ木の全体」より短ければ再スタートしない (q ≥ 1 − r なら止まる)。`w` より先に見る。
+///   木の残り (木の秒 × (1 − q) / q。前の判定からの q の伸びでなく全体の平均) が「r 倍に縮んだ木の全体」より短ければ再スタートしない
+///   (根のやり直しを除けば q ≥ 1 − r なら止まる)。`w` より先に見る。
 /// 試作 `ENOMOTO_MIP_CONFCUT=文字` (既定では使わない、analysis/confcut_20261124/README.md): 衝突・双対証明のうち今の LP 解が破るものを
 /// 分離のカットの候補に入れる ([`Solver::confcut_rows`])。`1`・`c`: 衝突 (証明のプールの衝突の行と、リテラルのプールの 0-1 だけの衝突)。
 /// `p`: 衝突の行でない証明 (打ち切り値の証明・Farkas の証明など)。`n`: ノードの分離をしない取り出したノードでも、この候補だけで
@@ -40201,7 +40202,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     let tw = treeeff('w') || tf;
                     let rr = (1.0 - newly as f64 / free0 as f64).clamp(0.0, 1.0).powi(2);
                     let cost = if tf { root_cost + rr * tree_t / q } else if tw { root_cost + rr * tree_t } else { root_cost };
-                    (est_r < tunable!("ENOMOTO_T_MIP_TREE_RESTART_GUARD_COST", 1.0, f64) * cost || (stalled && self.tr_rstop))
+                    // `f`: 費用と同じく木の全体の平均の進み (木の秒 × (1 − q) / q) で残りを見る (前の判定からの q の伸びで見ると、伸びの遅い
+                    // 短い区間で残りが大きく出て、1 回目に止めた再スタートが直後の判定で通る。wachplan 種 5・6)
+                    let rest = if tf { est_left } else { est_r };
+                    (rest < tunable!("ENOMOTO_T_MIP_TREE_RESTART_GUARD_COST", 1.0, f64) * cost || (stalled && self.tr_rstop))
                         && !rowdrop_ok
                         && !(treeeff('r') && !(tw && newly == 0) && (tcuts as f64) >= tunable!("ENOMOTO_T_MIP_TREEEFF_CRATIO", 0.3, f64) * self.p.m as f64)
                 }
