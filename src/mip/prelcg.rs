@@ -1349,7 +1349,9 @@ fn round_inner(prob: &mut MipProblem, verbose: bool) -> Round {
                             let hprm = Params { budget_ticks: rest, deadline: None, max_len, obj, phase: Vec::new(), stop: Some(hstop), max_restarts: u64::MAX };
                             let mut hsol = None;
                             let te = crate::ticks::total() + rest;
-                            let mut hh = PHost { p: pr, sol: &mut hsol, stop: hstop, lim, leaves: &mut hp.leaves, leaf: &mut hp.leaf, lp_st: &mut hp.lp_st, lp_secs: &mut hp.lp_secs, tick_end: te };
+                            // 補助の探索役は `M` (途中の段の LP) を使わない (何もしない置き場を渡す)
+                            let mut nslot = NodeSlot::default();
+                            let mut hh = PHost { p: pr, sol: &mut hsol, stop: hstop, lim, leaves: &mut hp.leaves, leaf: &mut hp.leaf, node: &mut nslot, lp_st: &mut hp.lp_st, lp_secs: &mut hp.lp_secs, tick_end: te };
                             let (_, o) = hp.eng.solve_under(pr, None, &hprm, &mut hh, &[]);
                             let closed = o.end == End::Closed && o.unknown_leaves == 0 && !hp.eng.is_tainted();
                             (o, hsol, closed)
