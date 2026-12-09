@@ -41343,6 +41343,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 let st: Vec<u64> = super::lcgclq::STATS.iter().map(|a| a.load(std::sync::atomic::Ordering::Relaxed)).collect();
                 eprintln!("MIP: LCGCLQ (all threads): learned 2-literal 0-1 clauses {} (global {}), graph rebuilds {}, global learned pairs used {} (not in the clique graph {}), cliques separated {}, candidates (>= 3 literals with a new pair) {}, candidate literals {}", st[0], st[1], st[2], st[3], st[4], st[5], st[6], st[7]);
             }
+            if super::cutclq::gub_on() {
+                let st: Vec<u64> = super::cutclq::GUB_STATS.iter().map(|a| a.load(std::sync::atomic::Ordering::Relaxed)).collect();
+                eprintln!("MIP: GUBCOVER (all threads): knapsacks tried {}, GUB covers made {}, merged groups {}, adjacency checks {}", st[0], st[1], st[2], st[3]);
+            }
             if super::cutclq::on() {
                 let st: Vec<u64> = super::cutclq::STATS.iter().map(|a| a.load(std::sync::atomic::Ordering::Relaxed)).collect();
                 eprintln!("MIP: CUTCLQ (all threads): cuts seen {}, tightened {}, coefficients lowered {}, raised {}, removed {}, neighbor lookups {}, debug solution cut off {}, stopped by the work budget {}", st[0], st[1], st[2], st[3], st[4], st[5], st[6], st[7]);

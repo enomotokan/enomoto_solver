@@ -7964,9 +7964,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let mut lap = std::time::Instant::now();
         // 試作 `ENOMOTO_MIP_HNFCUT`: 合同式の表を分離の間だけ置く ([`super::hnfcut`])
         let _hnfcut = if super::hnfcut::on() { super::hnfcut::Guard::new(super::hnfcut::state_for(self.dom.cong.clone(), 'a')) } else { super::hnfcut::Guard::none() };
-        // 試作 `ENOMOTO_MIP_CUTCLQ`: クリークのグラフ (クリークのカットと同じもの、作ってあれば) と 0-1 列の印を分離の間だけ置く
+        // 試作 `ENOMOTO_MIP_CUTCLQ`・`ENOMOTO_MIP_GUBCOVER`: クリークのグラフ (クリークのカットと同じもの、作ってあれば) と 0-1 列の印を分離の間だけ置く
         // (グラフはクリークのカットが根で一度だけ作るものを使う。まだなければここで作る)
-        let _cutclq = super::cutclq::Guard::new(if super::cutclq::on() {
+        let _cutclq = super::cutclq::Guard::new(if super::cutclq::table_on() {
             let g = self.clique_graph_get();
             let p = self.p;
             Some((g, std::sync::Arc::new((0..p.n).map(|j| p.is_int[j] && self.dom.global_lo[j] == 0.0 && self.dom.global_up[j] == 1.0).collect::<Vec<bool>>())))

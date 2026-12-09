@@ -2946,9 +2946,197 @@ fn lifted_cover_terms(vars: &CutVars, terms: Vec<Term>, beta: f64) -> Option<Raw
     Some(RawCut { coefs, rhs: r, kind: 0 })
 }
 
+/// 試作 `ENOMOTO_MIP_GUBCOVER`: 置き換え後の 0-1 のナップサック `sum a_k y_k <= beta` (整数の項は 0-1 だけ、係数は補変数化で正に。
+/// 連続の項と一般整数の項があれば作らない) の 0-1 の項を、クリークの表 (分離の間だけ置く [`super::cutclq::current`]) で、
+/// 同時に 1 になれない組 G_1, ... に分ける (文字は補変数化を反映: y = x なら x = 1、y = 1 - x なら x = 0)。
+/// 組 g ごとに代表の係数 r_g を「LP 値が正の項の係数の最小」(LP 値が正の項がなければ係数の最大) にし、組を LP の量の多い順に
+/// Σ r_g > beta となるまで選ぶ (被覆)。カットは Σ_{g ∈ 被覆} Σ_{k ∈ G_g, a_k ≥ r_g} y_k ≤ |被覆| − 1。
+/// 妥当: どの組でも 1 になるのは高々 1 つなので、被覆の全部の組で a_k ≥ r_g の項が 1 になれば Σ a_k y_k ≥ Σ r_g > beta (係数は全部非負)。
+/// 2 つ以上の項をまとめた組がなければ作らない (ふつうの被覆は既存の持ち上げつきの被覆の受け持ち)。LP 解を切らなければ作らない
+fn gub_cover_terms(vars: &CutVars, terms: &[Term], beta: f64) -> Option<RawCut> {
+    use std::sync::atomic::Ordering::Relaxed;
+    const FEAS: f64 = 1e-6;
+    let (g, bin) = super::cutclq::current()?;
+    let st = &super::cutclq::GUB_STATS;
+    let mut beta = beta;
+    // (項の位置, 係数, LP 値, 文字)
+    let mut el: Vec<(usize, f64, f64, u32)> = Vec::new();
+    for (i, t) in terms.iter().enumerate() {
+        if t.a == 0.0 {
+            continue;
+        }
+        if !t.int {
+            if t.a < 0.0 {
+                return None; // 連続の項 (負の係数) があれば作らない
+            }
+            continue; // 正の係数の連続の項は捨ててある
+        }
+        if t.sub != Sub::Simple || t.yu != 1.0 || !bin.get(t.k).copied().unwrap_or(false) || vars.lo[t.k] != 0.0 || vars.up[t.k] != 1.0 || 2 * t.k + 1 >= g.num_lits() {
+            return None;
+        }
+        // 係数を正に (y' = 1 - y)
+        let (a, yv, comp) = if t.a < 0.0 {
+            beta -= t.a;
+            (-t.a, 1.0 - t.yv, !t.comp)
+        } else {
+            (t.a, t.yv, t.comp)
+        };
+        // y = x (comp でない、下限 0) なら x = 1、y = 1 - x (comp) なら x = 0
+        let lit = if comp { 2 * t.k as u32 + 1 } else { 2 * t.k as u32 };
+        el.push((i, a, yv, lit));
+    }
+    if el.len() < 3 || beta <= 10.0 * FEAS {
+        return None;
+    }
+    st[0].fetch_add(1, Relaxed);
+    // LP 値の大きい順 (同じなら係数の大きい順) にクリークへ分ける
+    el.sort_by(|x, y| y.2.total_cmp(&x.2).then(y.1.total_cmp(&x.1)));
+    let mut groups: Vec<Vec<usize>> = Vec::new();
+    let mut work = 0u64;
+    for e in 0..el.len() {
+        let mut placed = false;
+        for q in groups.iter_mut() {
+            work += q.len() as u64;
+            if q.iter().all(|&f| g.adjacent(el[e].3, el[f].3)) {
+                q.push(e);
+                placed = true;
+                break;
+            }
+        }
+        if !placed {
+            groups.push(vec![e]);
+        }
+    }
+    crate::ticks::add(crate::ticks::SEP, work);
+    st[3].fetch_add(work, Relaxed);
+    if groups.iter().all(|q| q.len() < 2) {
+        return None;
+    }
+    // 組ごとの代表の係数と LP の量
+    let mut gs: Vec<(f64, f64, usize)> = Vec::with_capacity(groups.len()); // (LP の量, 代表の係数, 組)
+    for (qi, q) in groups.iter().enumerate() {
+        let pos: Vec<usize> = q.iter().copied().filter(|&e| el[e].2 > FEAS).collect();
+        let r = if pos.is_empty() { q.iter().fold(0.0f64, |m, &e| m.max(el[e].1)) } else { pos.iter().fold(f64::INFINITY, |m, &e| m.min(el[e].1)) };
+        let mass: f64 = q.iter().filter(|&&e| el[e].1 >= r - FEAS * r.max(1.0)).map(|&e| el[e].2).sum();
+        gs.push((mass, r, qi));
+    }
+    gs.sort_by(|x, y| y.0.total_cmp(&x.0).then(y.1.total_cmp(&x.1)));
+    let minlambda = (10.0 * FEAS).max(FEAS * beta.abs());
+    let mut sum = 0.0;
+    let mut cover: Vec<usize> = Vec::new();
+    for &(_, r, qi) in &gs {
+        if sum > beta + minlambda {
+            break;
+        }
+        sum += r;
+        cover.push(qi);
+    }
+    if sum <= beta + minlambda || cover.len() < 2 {
+        return None;
+    }
+    let mut cvals = vec![0.0; terms.len()];
+    let mut lhs = 0.0;
+    let mut merged = 0u64;
+    for &qi in &cover {
+        let r = gs.iter().find(|x| x.2 == qi).unwrap().1;
+        let mut cnt = 0;
+        for &e in &groups[qi] {
+            let (i, a, yv, _) = el[e];
+            if a >= r - FEAS * r.max(1.0) {
+                // 係数を正にした項 y' = 1 - y なら、元の項 y の係数は −1 (右辺は下で直す)
+                cvals[i] = if terms[i].a < 0.0 { -1.0 } else { 1.0 };
+                lhs += yv;
+                cnt += 1;
+            }
+        }
+        if cnt >= 2 {
+            merged += 1;
+        }
+    }
+    let mut crhs = cover.len() as f64 - 1.0;
+    if merged == 0 || lhs <= crhs + FEAS {
+        return None;
+    }
+    // y' = 1 - y の項: y' の係数 1 → y の係数 −1、右辺から 1 を引く
+    for (i, c) in cvals.iter().enumerate() {
+        if *c < 0.0 {
+            crhs -= 1.0;
+        }
+        let _ = i;
+    }
+    let mut coefs: Vec<(usize, f64)> = Vec::new();
+    let mut rr = crhs;
+    for (t, &c) in terms.iter().zip(&cvals) {
+        if c == 0.0 {
+            continue;
+        }
+        rr += unsubstitute(vars, t, c, &mut coefs);
+    }
+    if coefs.is_empty() || !rr.is_finite() {
+        return None;
+    }
+    st[1].fetch_add(1, Relaxed);
+    st[2].fetch_add(merged, Relaxed);
+    Some(RawCut { coefs, rhs: rr, kind: 0 })
+}
+
 #[cfg(test)]
 mod lifted_cover_tests {
     use super::*;
+
+    /// GUB 被覆 ([`gub_cover_terms`]): 乱数の 0-1 のナップサック (負の係数も) とクリークの行で、ナップサックとクリークを満たす
+    /// 全ての 0-1 の点がカットを満たす
+    #[test]
+    fn gub_cover_is_valid() {
+        let mut seed: u64 = 777;
+        let mut rnd = |m: u64| {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (seed >> 33) % m
+        };
+        let n = 7usize;
+        let mut made = 0;
+        for _ in 0..4000 {
+            // クリークの行 (x_i + x_j + ... <= 1、補った文字も)
+            let mut crow: Vec<(Vec<(usize, f64)>, f64)> = Vec::new();
+            for _ in 0..2 {
+                let mut r = Vec::new();
+                for j in 0..n {
+                    if rnd(3) == 0 {
+                        r.push((j, if rnd(5) == 0 { -1.0 } else { 1.0 }));
+                    }
+                }
+                if r.len() >= 2 {
+                    let neg = r.iter().filter(|&&(_, a)| a < 0.0).count() as f64;
+                    crow.push((r, 1.0 - neg));
+                }
+            }
+            let rows: Vec<Vec<(usize, f64)>> = crow.iter().map(|(r, _)| r.clone()).collect();
+            let rup: Vec<f64> = crow.iter().map(|&(_, u)| u).collect();
+            let g = super::super::clique::CliqueGraph::build(n, &rows, &vec![f64::NEG_INFINITY; rows.len()], &rup, &[true; 7], &[0.0; 7], &[1.0; 7]);
+            super::super::cutclq::set_current_for_test(Some((std::sync::Arc::new(g), std::sync::Arc::new(vec![true; n]))));
+            let base: Vec<(usize, f64)> = (0..n).map(|j| (j, rnd(9) as f64 - 2.0)).filter(|&(_, a)| a != 0.0).collect();
+            let rhs = rnd(8) as f64 + 1.0;
+            let x: Vec<f64> = (0..n).map(|_| rnd(101) as f64 / 100.0).collect();
+            let (lo, up, is_int) = (vec![0.0; n], vec![1.0; n], vec![true; n]);
+            let vars = CutVars { lo: &lo, up: &up, is_int: &is_int, x: &x, vb: None, imp: None };
+            let Some((terms, beta)) = substitute(&vars, &base, rhs) else { continue };
+            let Some(cut) = gub_cover_terms(&vars, &terms, beta) else { continue };
+            made += 1;
+            for m in 0..(1u32 << n) {
+                let p: Vec<f64> = (0..n).map(|j| ((m >> j) & 1) as f64).collect();
+                if base.iter().map(|&(j, a)| a * p[j]).sum::<f64>() > rhs + 1e-9 {
+                    continue;
+                }
+                if crow.iter().any(|(r, u)| r.iter().map(|&(j, a)| a * p[j]).sum::<f64>() > u + 1e-9) {
+                    continue;
+                }
+                let lhs: f64 = cut.coefs.iter().map(|&(j, c)| c * p[j]).sum();
+                assert!(lhs <= cut.rhs + 1e-9, "妥当な点を切った: {p:?} 行 {base:?} <= {rhs} カット {:?} <= {}", cut.coefs, cut.rhs);
+            }
+        }
+        super::super::cutclq::set_current_for_test(None);
+        assert!(made > 0, "GUB 被覆が 1 本も作られなかった");
+    }
 
     /// 小さな乱数の行 `sum a_j x_j + g s <= b` (x は 0-1 / 一般整数、s >= 0 は連続) に対し、lifted cover が
     /// 全ての整数点 (s は最小の実行可能な値) を満たすことを確かめる。
@@ -3287,6 +3475,11 @@ fn generate_cuts_impl(vars: &CutVars, base: &[(usize, f64)], rhs: f64, flow_cove
     // 差はばらつきの範囲なので既定では使わない
     if rec {
         gen_rec_note(&out, &mut noted, gen_kind::CMIR, &mut rt0);
+    }
+    // 試作 `ENOMOTO_MIP_GUBCOVER` ([`super::cutclq::gub_on`]): クリークで同時に 1 になれない組をまとめた GUB 被覆を候補に足す
+    // (どれを残すかは呼び出し側の選び (`keep_best`) に任せる)
+    if super::cutclq::gub_on() {
+        out.extend(gub_cover_terms(vars, &terms, beta).map(|c| RawCut { kind: gen_kind::LCOVER, ..c }));
     }
     if env_str!("ENOMOTO_MIP_LIFTED_COVER").is_some() || (ext_cover && (env_str!("ENOMOTO_MIP_ROW_LIFTED_COVER").is_some() || super::cutmix::lifted_cover_on())) {
         let a = out.len();

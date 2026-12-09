@@ -25,6 +25,32 @@ use std::sync::Arc;
 
 use super::clique::CliqueGraph;
 
+/// 試作 `ENOMOTO_MIP_GUBCOVER` (既定は切、`1` で使う。analysis/cutclq_20261209 の 7 節): ナップサックの被覆カットを作るときに、
+/// クリークの表 (この模組の表、同じ条件) で同時に 1 になれない組をまとめた GUB 被覆を、c-MIR の候補に足す ([`super::cuts`] の `gub_cover_terms`)
+pub(crate) fn gub_on() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| env_str!("ENOMOTO_MIP_GUBCOVER").is_some_and(|v| v != "0" && v != "off") && !super::learn2('t') && !super::learn2('r'))
+}
+
+/// 表を分離の間に置くか (CUTCLQ か GUBCOVER のどちらか)
+pub(crate) fn table_on() -> bool {
+    on() || gub_on()
+}
+
+/// 試験用: 今のスレッドに表を置く (戻さない)
+#[cfg(test)]
+pub(crate) fn set_current_for_test(s: State) {
+    CUR.with(|c| *c.borrow_mut() = s);
+}
+
+/// 今のスレッドに置かれた表 (GUBCOVER が読む)
+pub(crate) fn current() -> State {
+    CUR.with(|c| c.borrow().clone())
+}
+
+/// GUBCOVER の数え (全スレッド): [0] 試したナップサック、[1] 作った GUB 被覆、[2] 2 つ以上の文字をまとめた組の数 (延べ)、[3] 表を引いた数
+pub(crate) static GUB_STATS: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
+
 /// `ENOMOTO_MIP_CUTCLQ` が入っているか
 pub(crate) fn on() -> bool {
     static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
@@ -58,7 +84,7 @@ pub(crate) struct Guard(Option<State>);
 
 impl Guard {
     pub fn new(g: State) -> Guard {
-        if !on() {
+        if !table_on() {
             return Guard(None);
         }
         Guard(Some(CUR.with(|c| c.replace(g))))
