@@ -561,7 +561,7 @@ pub struct Engine {
     ext_rows: std::sync::Arc<Vec<(Vec<(usize, f64)>, f64, bool)>>,
 }
 
-/// 試作 `ENOMOTO_MIP_LCGCONT` (analysis/lcgdup_20261208): 学んだ節の課す文字が連続列で、緩めた否定が定義域を締めないとき、
+/// `ENOMOTO_MIP_LCGCONT` (analysis/lcgdup_20261208、既定は形 4): 学んだ節の課す文字が連続列で、緩めた否定が定義域を締めないとき、
 /// 決定を全部打ち消す節で代える (同じ衝突の学び直しの輪を断つ)
 pub fn lcgcont() -> bool {
     lcgcont_mode() != 0
@@ -571,11 +571,14 @@ pub fn lcgcont() -> bool {
 /// 3 = 溜めに足さず、1 つのときだけ課す (理由の表にだけ置く)。どれも大域でない節 (探索役の中だけで使う節) にも使う。
 /// 4 = 解析で整数列の UIP まで遡る ([`super::domain::Domain::int_uip`])。それでも課す文字が連続列で定義域を締めないとき (連続列の決定がある・
 /// 遡れない理由があるとき) は形 1 と同じに決定を打ち消す節を使う。5 = 4 に加えて、学んだ節の浅い段の文字を再帰の自己包摂で縮める
-/// ([`super::domain::Domain::rec_min`])
+/// ([`super::domain::Domain::rec_min`])。長さの上限は縮約の前の長さで比べ、最初の段の節だけを縮める (12 節で直した)。6 = 5 の初めの形 (上限を縮約の後の長さで比べ、どの段の節も縮める、
+/// [`super::domain::Domain::rec_min_post`])。
+/// 2026-12-09 に既定を 4 にした (analysis/lcgdup_20261208 の 11 節、親の依頼・利用者の承認)。`0`・`off` で前の既定 (何もしない) に戻る
 pub fn lcgcont_mode() -> u8 {
     static V: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
     *V.get_or_init(|| match env_str!("ENOMOTO_MIP_LCGCONT") {
-        None | Some("") | Some("0") | Some("off") => 0,
+        None | Some("") => 4,
+        Some("0") | Some("off") => 0,
         Some(v) => v.parse().unwrap_or(1),
     })
 }
@@ -684,8 +687,9 @@ impl Engine {
         let n = p.n;
         let mut d = dom.clone();
         d.minimize = super::lcgx('e');
-        d.int_uip = matches!(lcgcont_mode(), 4 | 5);
-        d.rec_min = lcgcont_mode() == 5;
+        d.int_uip = matches!(lcgcont_mode(), 4..=6);
+        d.rec_min = matches!(lcgcont_mode(), 5 | 6);
+        d.rec_min_post = lcgcont_mode() == 6;
         d.cut_reason_budget = u64::MAX;
         d.proof_reason_budget = u64::MAX;
         let base = d.stack_len();
@@ -874,8 +878,10 @@ impl Engine {
         self.sym = None;
         self.spool = LitConflictPool::new_with(p.n, POOL_CAP, true, true);
         self.ipool = LitConflictPool::new_with(p.n, POOL_CAP, true, true);
-        // 試作 `ENOMOTO_MIP_LINLEARN`: 学んだ線形の行も捨てる (列が変わりうる)
+        // 試作 `ENOMOTO_MIP_LINLEARN`: 学んだ線形の行も捨てる (列が変わりうる)。打ち切り値に頼る印の向き (`dep_mode`) は引き継ぐ
+        let dm = self.lin.dep_mode;
         self.lin = super::linlearn::LinPool::new(p.n, POOL_CAP);
+        self.lin.dep_mode = dm;
         // 試作 `ENOMOTO_MIP_EQLIT`: 同値の行も捨てる (溜めの節から出たもの。列も変わりうる)
         self.eq_clear(p);
         self.prop_pos = 0;
@@ -1353,6 +1359,7 @@ impl Engine {
         d.minimize = old.minimize;
         d.int_uip = old.int_uip;
         d.rec_min = old.rec_min;
+        d.rec_min_post = old.rec_min_post;
         d.cut_reason_budget = old.cut_reason_budget;
         d.proof_reason_budget = old.proof_reason_budget;
         self.base = d.stack_len();
@@ -1482,6 +1489,16 @@ impl Engine {
 
     /// ノードの中だけで正しい節 (確かめられない葉を外す決定の否定・解析で大域の節が作れなかったときの決定の否定) を足したか。
     /// 足した後は、学ぶ節も仮定の下の矛盾 (`Under::Unsat`) もそれに頼りうるので、ほかのノード (仮定) では正しくない (試作 `LCGNODE`)
+    /// 試作 `ENOMOTO_MIP_LINPRE` ([`super::linpre`]): これから学ぶ線形の行に、打ち切り値に頼る印を付けるか
+    pub(crate) fn lin_set_dep(&mut self, on: bool) {
+        self.lin.dep_mode = on;
+    }
+
+    /// 試作 `ENOMOTO_MIP_LINPRE`: 打ち切り値に頼らずに学んだ線形の行 ([`super::linlearn::LinPool::feas_rows`])
+    pub(crate) fn lin_feas_rows(&self) -> Vec<(Vec<(usize, f64)>, f64, bool)> {
+        self.lin.feas_rows()
+    }
+
     pub fn is_tainted(&self) -> bool {
         self.tainted
     }
@@ -1659,6 +1676,7 @@ impl Engine {
         d.minimize = old.minimize;
         d.int_uip = old.int_uip;
         d.rec_min = old.rec_min;
+        d.rec_min_post = old.rec_min_post;
         for j in 0..lo0.len().min(p.n) {
             if lo0[j] > d.lo[j] {
                 d.tighten_global(p, j, false, lo0[j]);
@@ -2336,7 +2354,7 @@ impl Engine {
                     let c = cont_dec;
                     let op: Vec<Lit> = c.iter().filter(|l| !lit_holds(p, &d, l)).copied().collect();
                     let cm = lcgcont_mode();
-                    if (cm == 1 || cm == 4 || cm == 5 || (cm == 2 && op.len() == 1)) && pool.add(&c, false) {
+                    if (cm == 1 || (4..=6).contains(&cm) || (cm == 2 && op.len() == 1)) && pool.add(&c, false) {
                         pool.set_last_lbd(c.len().max(1) as u32);
                         pool.rewatch_last_import(p, &d);
                     }

@@ -19,6 +19,12 @@ else:
     PROBS = ([p["problem"] for p in json.load(open(WT / "analysis/lcgproof_20261207/picked.json"))["picked"]] if _pp == "lcgproof" else _pp.split(","))
 ARMS = {
     "def": {},
+    # 試作 ENOMOTO_MIP_LINPRE (README 23 節〜) と、比べる係数の締め (PROBE_STRENGTHEN・IMPLAGG。どれも既定は切)
+    "A_lp": {"ENOMOTO_MIP_PRELCG": "A", "ENOMOTO_MIP_LINPRE": "1"},
+    "A_lpa": {"ENOMOTO_MIP_PRELCG": "A", "ENOMOTO_MIP_LINPRE": "a"},
+    "A_ps": {"ENOMOTO_MIP_PRELCG": "A", "ENOMOTO_MIP_PROBE_STRENGTHEN": "1"},
+    "A_ia": {"ENOMOTO_MIP_PRELCG": "A", "ENOMOTO_MIP_IMPLAGG": "1"},
+    "A_all": {"ENOMOTO_MIP_PRELCG": "A", "ENOMOTO_MIP_LINPRE": "1", "ENOMOTO_MIP_PROBE_STRENGTHEN": "1", "ENOMOTO_MIP_IMPLAGG": "1"},
     "L0": {"ENOMOTO_MIP_LINLEARN": "1cdrg"},
     "A": {"ENOMOTO_MIP_PRELCG": "A"},
     "A_d": {"ENOMOTO_MIP_PRELCG": "A", "ENOMOTO_MIP_LINLEARN": "1cd"},
@@ -30,8 +36,10 @@ ARMS = {
     "RL": {"ENOMOTO_MIP_PRELCG": "A", "ENOMOTO_MIP_RCROW": "1", "ENOMOTO_MIP_LINLEARN": "1cdrg"},
 }
 TL = 300
+LOG = False
 for a in list(args):
     if a.startswith("tl="): TL = int(a[3:]); args.remove(a)
+    if a == "log": LOG = True; args.remove(a)  # ENOMOTO_MIP_LOG=1 (PROBE_STRENGTHEN・IMPLAGG の数えを取る。秒の比べには使わない)
 arms = ["A", "R", "L", "RL"]
 if "--" in args:
     i = args.index("--"); arms = args[i + 1:]; args = args[:i]
@@ -46,6 +54,7 @@ for prob in PROBS:
             if (prob, arm, threads, seed) in done: continue
             env = {k: v for k, v in os.environ.items() if not k.startswith("ENOMOTO_")}
             env.update({"ENOMOTO_MIP_THREADS": str(threads), "ENOMOTO_T_MIP_SEED": str(seed), "ENOMOTO_MIP_TRACE_INC": "1", **ARMS[arm]})
+            if LOG: env["ENOMOTO_MIP_LOG"] = "1"
             with tempfile.TemporaryFile("w+") as ef:  # 標準エラーはファイルへ (パイプが詰まらないように)
                 pr = subprocess.run([sys.executable, str(WT / "scripts/run_miplib_benchmark.py"), "--worker-ours", str(WT / f".miplib_cache/{prob}.mps"), "--time-limit", str(TL), "--threads", str(threads)],
                                     cwd=WT, env=env, stdout=subprocess.PIPE, stderr=ef, text=True, timeout=TL * 3 + 300)
@@ -68,6 +77,12 @@ for prob in PROBS:
             if l2: ll["s2"] = l2
             ext = [l for l in err if l.startswith("LINLEARN_EXT")]
             if ext: ll["ext"] = ext
+            # LINPRE の数え (最後の行が全体)、PROBE_STRENGTHEN が置き換えた行・IMPLAGG が締めた係数 (前処理のかけ直しごとの和)
+            lp = [l for l in err if l.startswith("LINPRE pre:") or l.startswith("LINPRE root:")]
+            if lp: ll["linpre"] = dict(zip(lp[-1].split()[2::2], map(int, lp[-1].split()[3::2])))
+            ll["ps_rows"] = sum(int(m.group(1)) for m in (re.search(r"strengthened (\d+) rows \(PROBE_STRENGTHEN\)", l) for l in err) if m)
+            ll["ia_coefs"] = sum(int(m.group(1)) for m in (re.search(r"IMPLAGG: (\d+) coefficients", l) for l in err) if m)
+            ll["linpre_bad"] = [l for l in err if l.startswith("LINPRE: not stashed")][:3]
             with open(OUT, "a") as f:
                 f.write(json.dumps({"prob": prob, "arm": arm, "threads": threads, "seed": seed, "env": ARMS[arm], "result": res, "linlearn": ll, "commit": commit, "cpu": CPU, "tl": TL}) + "\n")
             q = res; print(prob, arm, threads, seed, q.get("status"), q.get("time"), q.get("nodes"), ll["conflicts"], ll["used_rows"], flush=True)

@@ -21,6 +21,7 @@ CFGS = {
     "Apicl": {"ENOMOTO_MIP_PRELCG": "A", "ENOMOTO_MIP_REGPROBE": "picl"},
     "Apiclu": {"ENOMOTO_MIP_PRELCG": "A", "ENOMOTO_MIP_REGPROBE": "piclu"},
     "Apicluw": {"ENOMOTO_MIP_PRELCG": "A", "ENOMOTO_MIP_REGPROBE": "picluw"},
+    "AP": {"ENOMOTO_MIP_PRELCG": "AP"},
 }
 sys.path.insert(0, str(D.parent / "cbcimpl_20261029"))
 import probs as _p58  # noqa: E402
@@ -55,13 +56,16 @@ def parse(err):
     ext = [l.strip() for l in lines if l.startswith("LINLEARN_EXT") or l.startswith("REGPROBE: ") or l.startswith("KNOWSCOPE")
            or l.startswith("MIP: REGPROBE") or "GAP1 u: LP probing" in l or l.startswith("MIP: STAGEEFF g")][-60:]
     tr = [[float(t), float(z)] for _, t, z in (l.split() for l in lines if l.startswith("MIP-INC ") and len(l.split()) == 3)]
-    return {"lcg": {"proof": pf, "lines": keep[-40:]}, "ext": ext, "trace": tr}
+    # 問題の大きさの行 (MIP: REGPROBE size) と再スタートの判定・開始の行は全部残す (HEAD5 の依頼その 4 と大きさの追加)
+    size = [l.strip() for l in lines if l.startswith("MIP: REGPROBE size")][:40]
+    rst = [l.strip()[:400] for l in lines if l.startswith("MIP: restart check") or re.match(r"MIP: restart \d+ \(", l)][:40]
+    return {"lcg": {"proof": pf, "lines": keep[-40:]}, "ext": ext, "trace": tr, "size": size, "rst": rst}
 
 
 def run(cfg, th, seed, mps):
     env = {key: v for key, v in os.environ.items() if not key.startswith("ENOMOTO_")}
     env.update(CFGS[cfg]); env["ENOMOTO_MIP_THREADS"] = th; env["ENOMOTO_T_MIP_SEED"] = str(seed)
-    env["ENOMOTO_MIP_LOG"] = "1"; env["ENOMOTO_MIP_TRACE_INC"] = "1"; env["ENOMOTO_MIP_LCGPROOF"] = "1"; env["ENOMOTO_MIP_KNOWSCOPE"] = "1"
+    env["ENOMOTO_MIP_LOG"] = "1"; env["ENOMOTO_MIP_TRACE_INC"] = "1"; env["ENOMOTO_MIP_LCGPROOF"] = "1"; env["ENOMOTO_MIP_KNOWSCOPE"] = "1"; env["ENOMOTO_MIP_REGPROBE_SIZE"] = "1"
     t0 = time.time(); killed = False
     with tempfile.TemporaryFile("w+") as ef:
         pr = subprocess.Popen([sys.executable, str(WT / "scripts/run_miplib_benchmark.py"), "--worker-ours", str(mps), "--time-limit", str(TL), "--threads", th],

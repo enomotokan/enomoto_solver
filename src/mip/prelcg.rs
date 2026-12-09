@@ -77,6 +77,8 @@ use std::collections::HashSet;
 ///   LP は回ごとに今の問題で、最初の葉に着いたときに作る ([`leaf_lp`]。回の残りの手間がなければ作らない): LP による固定の最初の LP の基底を預かっていて ([`after_first_lp`])、行と列の数が
 ///   合えば (LP による固定の後の回) 全部の行の LP をその基底から始める。そうでなければ (前の回)、自由な連続列を含む行だけの小さい LP。
 ///   どちらも葉から葉へ前の基底から続けて解く。LP の手間は手間 (ticks) で数えるので、前処理の LCG の回の手間に入る
+/// - `P` (既定は切、analysis/regprobe_20261208 の 7 節): PRECHAIN の `L` で受け取った FJ・Local-MIP の暫定解を phase に置かない (値だけ打ち切り値に使う)。
+///   どのスレッドがどの解を先に見つけたかで探索の道が変わるのを止める
 pub(crate) fn on() -> bool {
     env_str!("ENOMOTO_MIP_PRELCG").is_some_and(|v| !v.is_empty() && v != "0" && v != "off")
 }
@@ -102,6 +104,8 @@ static THREADS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize:
 thread_local! {
     /// 主の求解の (最初の) 前処理の間か
     static MAIN: Cell<bool> = const { Cell::new(false) };
+    /// 試作 `ENOMOTO_MIP_LINPRE`: 再スタートの前の最初の求解か (前の求解の節を持ち込んだ探索役の行は前処理に返さない)
+    static FIRST: Cell<bool> = const { Cell::new(false) };
     /// 前処理の始めの手間 ([`crate::ticks::total`])
     static T0: Cell<f64> = const { Cell::new(0.0) };
     static ST: RefCell<Option<State>> = const { RefCell::new(None) };
@@ -221,6 +225,11 @@ struct State {
     pending_rows: Vec<(usize, usize, bool)>,
     /// 打ち切り値に頼る節を学んだ (前処理の後の問題で解が開始解にならなければ、探索役を持ち越さない)
     obj_dep: bool,
+    /// 試作 `ENOMOTO_MIP_LINPRE`: 各回の終わりに集めた、打ち切り値に頼らずに学んだ線形の行 (列の数 `linpre_n` の問題の列で。
+    /// 探索役の線形の行の溜めは回の間で作り直されるので、ここにためる)
+    linpre_acc: Vec<(Vec<(usize, f64)>, f64, bool)>,
+    linpre_n: usize,
+    linpre_keys: HashSet<u64>,
     closed_opt: bool,
     /// 手ごとの成果と手間 (プロービングの手 p、衝突から学ぶ探索 c)
     gp: f64,
@@ -253,6 +262,10 @@ pub(crate) fn begin(main: bool, threads: usize, restarts: u32) -> Guard {
     }
     let prev = MAIN.with(|m| m.replace(on_now));
     if on_now {
+        FIRST.with(|f| f.set(restarts == 0));
+        if restarts == 0 {
+            super::linpre::reset();
+        }
         ST.with(|s| *s.borrow_mut() = None);
         SOL_OK.with(|f| f.set(false));
         LAST_GAIN.with(|g| g.set(0.0));
@@ -566,6 +579,65 @@ fn lit01(p: &MipProblem, &(j, up, v): &Lit) -> Option<u32> {
 
 /// 前処理の回の区切りで 1 回回す ([`super::presolve_mip_depth`] から)。`prob` の境界・行・衝突の組を変えうる
 pub(crate) fn round(prob: &mut MipProblem, verbose: bool) -> Round {
+    let r = round_inner(prob, verbose);
+    if matches!(r, Round::Infeasible) || !super::linpre::on() || !FIRST.with(|f| f.get()) || !MAIN.with(|m| m.get()) {
+        return r;
+    }
+    // 試作 `ENOMOTO_MIP_LINPRE`: 打ち切り値に頼らずに学んだ線形の行をためる (列の数が変われば列の番号が変わるので捨てる)
+    let rows = ST.with(|c| {
+        let mut g = c.borrow_mut();
+        let s = g.as_mut().filter(|s| s.n == prob.n)?;
+        if s.linpre_n != prob.n {
+            s.linpre_acc.clear();
+            s.linpre_keys.clear();
+            s.linpre_n = prob.n;
+        }
+        for (c, r, u) in s.eng.lin_feas_rows() {
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            use std::hash::{Hash, Hasher};
+            for &(j, a) in &c {
+                (j, a.to_bits()).hash(&mut h);
+            }
+            r.to_bits().hash(&mut h);
+            if s.linpre_keys.insert(h.finish()) {
+                s.linpre_acc.push((c, r, u));
+            }
+        }
+        // 確かめ: 前処理の LCG の解 (今の問題で実行可能なもの) は、打ち切り値に頼らずに学んだどの行も満たすはず。破る行は数えて捨てる
+        if let Some(x) = s.sol.as_ref().filter(|x| x.len() == prob.n && prob.is_feasible(x, 1e-9)) {
+            let before = s.linpre_acc.len();
+            s.linpre_acc.retain(|(c, r, _)| c.iter().map(|&(j, a)| a * x[j]).sum::<f64>() <= r + 1e-6 * (1.0 + r.abs()));
+            super::linpre::note_check(before as u64, (before - s.linpre_acc.len()) as u64);
+        }
+        Some(s.linpre_acc.clone())
+    });
+    // `a` ([`super::linpre::replace`]): ためた行で、支配される元の行を置き換える
+    match rows {
+        Some(rows) if super::linpre::has('a') && super::linpre::replace(prob, &rows, verbose) > 0 => Round::Changed,
+        _ => r,
+    }
+}
+
+/// 試作 `ENOMOTO_MIP_LINPRE` の `b`: 前処理の終わりの問題 `prob` の列で、打ち切り値に頼らずに学んだ線形の行 (ためた行の列が `prob` と同じとき)
+/// (前処理の後では主の求解の印 `MAIN` は落ちているので見ない。呼び手が最初の外の求解に限る)
+pub(crate) fn linpre_rows(prob: &MipProblem) -> Option<Vec<(Vec<(usize, f64)>, f64, bool)>> {
+    if !FIRST.with(|f| f.get()) {
+        return None;
+    }
+    ST.with(|c| {
+        let g = c.borrow();
+        let s = g.as_ref()?;
+        if s.linpre_n != prob.n || s.st.infeasible {
+            if super::linpre::on() && !s.linpre_acc.is_empty() {
+                eprintln!("LINPRE: not stashed (columns of the learned rows {} / of the problem {}, infeasible {})", s.linpre_n, prob.n, s.st.infeasible);
+            }
+            return None;
+        }
+        Some(s.linpre_acc.clone())
+    })
+}
+
+fn round_inner(prob: &mut MipProblem, verbose: bool) -> Round {
     if !MAIN.with(|m| m.get()) || prob.n == 0 || past_deadline() {
         return Round::Same;
     }
@@ -666,6 +738,8 @@ pub(crate) fn round(prob: &mut MipProblem, verbose: bool) -> Round {
     }
     // `L`: FJ・Local-MIP の暫定解 (1 スレッドなら最初の回の前にここで短く回す。その手間はこの回の LCG の手間に数えない)
     let pre_inc = super::prechain::lcg_take_incumbent(prob);
+    // 診断: 暫定解の指紋 (値の並びの FNV)。閉じた行に出す
+    let pre_fp = pre_inc.as_ref().map(|x| x.iter().fold(0xcbf2_9ce4_8422_2325u64, |h, v| (h ^ v.to_bits()).wrapping_mul(0x100_0000_01b3)));
     let tr0 = crate::ticks::total();
     let _wall = WallNote(std::time::Instant::now());
     let mut dom = Domain::new(prob);
@@ -752,6 +826,9 @@ pub(crate) fn round(prob: &mut MipProblem, verbose: bool) -> Round {
                 pending_rows: Vec::new(),
                 valid: Vec::new(),
                 obj_dep: false,
+                linpre_acc: Vec::new(),
+                linpre_n: 0,
+                linpre_keys: HashSet::new(),
                 closed_opt: false,
                 gp: 0.0,
                 gc: 0.0,
@@ -847,7 +924,11 @@ pub(crate) fn round(prob: &mut MipProblem, verbose: bool) -> Round {
     if let Some(x) = pre_inc {
         let z = prob.objective(&x);
         if s.sol.as_ref().is_none_or(|y| z < prob.objective(y) - 1e-9 * z.abs().max(1.0)) {
-            s.eng.set_phase(prob, &x);
+            // `P` (既定は切、analysis/regprobe_20261208 の 7 節): 暫定解を phase に置かない (値だけ打ち切り値に使う)。どの FJ のスレッドが
+            // どの解を先に見つけたかで探索の道が変わらないようにする (chromaticindex1024-7 の 4T で前処理の LCG の秒が 6〜63 秒に揺れた)
+            if !has('P') {
+                s.eng.set_phase(prob, &x);
+            }
             if prob.objective_step().is_some() {
                 s.sol = Some(x);
             }
@@ -882,6 +963,8 @@ pub(crate) fn round(prob: &mut MipProblem, verbose: bool) -> Round {
         let mut cols: Vec<usize> = all.iter().copied().filter(|&j| rep.as_ref().is_none_or(|r| r[j] == j)).collect();
         s.st.rep_skipped += all.len() - cols.len();
         cols.sort_by(|&a, &b| act[b].total_cmp(&act[a]).then(a.cmp(&b)));
+        // 試作 `ENOMOTO_MIP_LINPRE`: 溜めの節が打ち切り値に頼る間に学ぶ線形の行には印を付ける
+        s.eng.lin_set_dep(s.obj_dep);
         let k = s.eng.probe_sweep(prob, None, &cols, share_p * budget, &mut pout);
         for &j in &cols[..k.min(cols.len())] {
             s.tried[j] = true;
@@ -949,6 +1032,8 @@ pub(crate) fn round(prob: &mut MipProblem, verbose: bool) -> Round {
             let mut h = PHost { p: prob, sol: &mut sol, stop: &stop, lim, leaves: &mut s.st.leaves, leaf: &mut s.leaf, lp_st: &mut s.st.leaf_lp, lp_secs: &mut s.st.leaf_lp_secs, tick_end: tr0 + budget };
             let tk = crate::ticks::total();
             let prev = super::lcg::COUNT_OBJ_ROW.with(|c| c.replace(true));
+            // 試作 `ENOMOTO_MIP_LINPRE`: 打ち切り値で探す間と、溜めの節が打ち切り値に頼る間に学ぶ線形の行には印を付ける
+            s.eng.lin_set_dep(s.obj_dep || lim.is_finite());
             let (_, out) = s.eng.solve_under(prob, None, &prm, &mut h, &[]);
             super::lcg::COUNT_OBJ_ROW.with(|c| c.set(prev));
             if has('G') {
@@ -1093,6 +1178,15 @@ pub(crate) fn round(prob: &mut MipProblem, verbose: bool) -> Round {
         s.st.ticks += crate::ticks::total() - tr0;
         if verbose {
             eprintln!("MIP: PRELCG round {}: closed: the solution {:.10e} found in the presolve is optimal (no better lattice point); all columns fixed to it", s.st.rounds, prob.objective(&x));
+            // 診断: この回の手間・矛盾・秒と、phase に置いた暫定解の指紋 (前処理の LCG の揺れの調べ、analysis/regprobe_20261208 の 7 節)
+            let fp = pre_fp.unwrap_or(0);
+            eprintln!(
+                "MIP: PRELCG round {}: closed after {:.3e} ticks (budget {:.3e}), {conflicts} conflicts, {:.2}s; phase incumbent fingerprint {fp:016x}",
+                s.st.rounds,
+                crate::ticks::total() - tr0,
+                budget,
+                _wall.0.elapsed().as_secs_f64()
+            );
         }
         SUM.with(|m| m.borrow_mut().2 = format!("optimal@round{}", s.st.rounds));
         s.lo.clone_from(&prob.col_lo);
