@@ -18,6 +18,7 @@ pub(crate) mod premarg;
 pub(crate) mod prelcg;
 // 試作 `ENOMOTO_MIP_SCCEQ` (強連結成分による同値の代入、analysis/scceq_20261207)
 pub(crate) mod scceq;
+pub(crate) mod eqlit;
 pub(crate) mod rcrow;
 pub(crate) mod regprobe;
 /// 試作 `ENOMOTO_MIP_REGPROBE` の `l`: 条件つきの下界の溜め
@@ -3423,6 +3424,11 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
         scceq::reset();
     }
     let _scceq_sum = scceq::Summary(params.verbose && outer_first(&params));
+    // 試作 `ENOMOTO_MIP_EQLIT` ([`eqlit`]): 最上段の求解の始めに通算を消し、終わりに 1 行出す (印が立っていればログの設定によらず出す)
+    if eqlit::on() && outer_first(&params) {
+        eqlit::reset();
+    }
+    let _eqlit_sum = eqlit::Summary(outer_first(&params));
     let _prelcg_sum = prelcg::Summary(params.verbose && use_presolve && outer_first(&params));
     // 試作 `ENOMOTO_MIP_PRELCG` の `F` ([`prelcg::set_front_gens`]): 前処理の一番前で、元の問題の対称性を検出する (上限は前処理の終わりの検出と同じ)
     if prelcg::has('F') && use_presolve && outer_first(&params) {

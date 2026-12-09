@@ -1341,6 +1341,8 @@ impl Domain {
         int_only: bool,
         before: impl FnOnce(&mut Self),
     ) -> LeRowTighten {
+        // `ENOMOTO_MIP_DET1T` の `k` (既定) (LCGBANK の LCG の間だけ): 読む項の数 (下で 1 回、締めるときにもう 1 回読む)
+        crate::ticks::lcg_count(7, row.size_hint().0 as u64 + 1);
         let mut minact = 0.0f64;
         let mut ninf = 0usize;
         let mut infj = usize::MAX;
