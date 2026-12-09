@@ -1,0 +1,58 @@
+
+## 1T
+- air03: def opt 3.6, ENOMOTO_MIP_PRELCG=Pc opt 4.3, ENOMOTO_MIP_PRELCG=PcQ opt 3.3
+- binkar10_1: def opt 14.6, ENOMOTO_MIP_PRELCG=Pc opt 18.9, ENOMOTO_MIP_PRELCG=PcQ opt 13.9
+- dcmulti: def opt 1.8, ENOMOTO_MIP_PRELCG=Pc opt 2.0, ENOMOTO_MIP_PRELCG=PcQ opt 1.4
+- drayage-25-23: def opt 1.1, ENOMOTO_MIP_PRELCG=Pc opt 2.8, ENOMOTO_MIP_PRELCG=PcQ opt 2.5
+- fiber: def opt 1.9, ENOMOTO_MIP_PRELCG=Pc opt 2.5, ENOMOTO_MIP_PRELCG=PcQ opt 1.6
+- graph20-20-1rand: def opt 7.0, ENOMOTO_MIP_PRELCG=Pc opt 6.7, ENOMOTO_MIP_PRELCG=PcQ opt 5.3
+- markshare_4_0: def opt 10.1, ENOMOTO_MIP_PRELCG=Pc opt 10.1, ENOMOTO_MIP_PRELCG=PcQ opt 6.8
+- mas76: def opt 15.6, ENOMOTO_MIP_PRELCG=Pc opt 15.5, ENOMOTO_MIP_PRELCG=PcQ opt 10.9
+- neos-960392: def opt 4.9, ENOMOTO_MIP_PRELCG=Pc opt 1.8, ENOMOTO_MIP_PRELCG=PcQ opt 1.6
+- neos8: def opt 5.3, ENOMOTO_MIP_PRELCG=Pc opt 3.5, ENOMOTO_MIP_PRELCG=PcQ opt 3.1
+- noswot: def opt 15.7, ENOMOTO_MIP_PRELCG=Pc opt 23.0, ENOMOTO_MIP_PRELCG=PcQ opt 12.6
+- nu25-pr12: def opt 6.5, ENOMOTO_MIP_PRELCG=Pc opt 8.5, ENOMOTO_MIP_PRELCG=PcQ opt 6.5
+- nw04: def opt 18.0, ENOMOTO_MIP_PRELCG=Pc opt 16.2, ENOMOTO_MIP_PRELCG=PcQ opt 13.3
+- p0201: def opt 0.8, ENOMOTO_MIP_PRELCG=Pc opt 1.0, ENOMOTO_MIP_PRELCG=PcQ opt 0.7
+- qiu: def opt 40.5, ENOMOTO_MIP_PRELCG=Pc opt 38.7, ENOMOTO_MIP_PRELCG=PcQ opt 27.1
+- qnet1: def opt 4.5, ENOMOTO_MIP_PRELCG=Pc opt 6.1, ENOMOTO_MIP_PRELCG=PcQ opt 4.0
+- roll3000: def opt 59.0, ENOMOTO_MIP_PRELCG=Pc opt 38.7, ENOMOTO_MIP_PRELCG=PcQ opt 33.5
+- rout: def opt 14.4, ENOMOTO_MIP_PRELCG=Pc opt 10.0, ENOMOTO_MIP_PRELCG=PcQ opt 6.8
+- 計 def: 解けた 40 / 58、時間の合計 1589 秒、幾何平均 (+1) 12.38 秒
+- 計 ENOMOTO_MIP_PRELCG=Pc: 解けた 39 / 58、時間の合計 1587 秒、幾何平均 (+1) 12.55 秒
+- 計 ENOMOTO_MIP_PRELCG=PcQ: 解けた 40 / 58、時間の合計 1498 秒、幾何平均 (+1) 11.09 秒
+- 目的値の食い違い: なし
+
+## 4T
+- 10teams: def opt 3.5, ENOMOTO_MIP_PRELCG=Pc opt 4.2, ENOMOTO_MIP_PRELCG=PcQ opt 3.2
+- 30n20b8: def tim 60.1, ENOMOTO_MIP_PRELCG=Pc opt 59.9, ENOMOTO_MIP_PRELCG=PcQ opt 28.1
+- air03: def opt 2.2, ENOMOTO_MIP_PRELCG=Pc opt 4.4, ENOMOTO_MIP_PRELCG=PcQ opt 4.0
+- drayage-25-23: def opt 1.1, ENOMOTO_MIP_PRELCG=Pc opt 1.0, ENOMOTO_MIP_PRELCG=PcQ opt 0.6
+- eil33-2: def opt 16.1, ENOMOTO_MIP_PRELCG=Pc opt 27.0, ENOMOTO_MIP_PRELCG=PcQ opt 23.5
+- exp-1-500-5-5: def opt 4.6, ENOMOTO_MIP_PRELCG=Pc opt 5.3, ENOMOTO_MIP_PRELCG=PcQ opt 3.4
+- graph20-20-1rand: def opt 3.8, ENOMOTO_MIP_PRELCG=Pc opt 4.0, ENOMOTO_MIP_PRELCG=PcQ opt 2.6
+- h80x6320d: def opt 44.9, ENOMOTO_MIP_PRELCG=Pc tim 60.1, ENOMOTO_MIP_PRELCG=PcQ opt 41.6
+- hypothyroid-k1: def opt 1.1, ENOMOTO_MIP_PRELCG=Pc opt 1.1, ENOMOTO_MIP_PRELCG=PcQ opt 0.8
+- markshare_4_0: def opt 4.0, ENOMOTO_MIP_PRELCG=Pc opt 3.9, ENOMOTO_MIP_PRELCG=PcQ opt 2.6
+- mas76: def opt 15.4, ENOMOTO_MIP_PRELCG=Pc opt 7.8, ENOMOTO_MIP_PRELCG=PcQ opt 10.2
+- mc11: def opt 24.5, ENOMOTO_MIP_PRELCG=Pc opt 32.3, ENOMOTO_MIP_PRELCG=PcQ opt 21.2
+- mik-250-20-75-4: def opt 4.2, ENOMOTO_MIP_PRELCG=Pc opt 4.5, ENOMOTO_MIP_PRELCG=PcQ opt 3.4
+- misc07: def opt 9.5, ENOMOTO_MIP_PRELCG=Pc opt 6.6, ENOMOTO_MIP_PRELCG=PcQ opt 7.0
+- neos-3083819-nubu: def opt 3.7, ENOMOTO_MIP_PRELCG=Pc opt 3.8, ENOMOTO_MIP_PRELCG=PcQ opt 2.6
+- neos-827175: def opt 4.3, ENOMOTO_MIP_PRELCG=Pc opt 4.4, ENOMOTO_MIP_PRELCG=PcQ opt 3.2
+- neos-860300: def opt 15.9, ENOMOTO_MIP_PRELCG=Pc opt 21.8, ENOMOTO_MIP_PRELCG=PcQ opt 16.1
+- neos-911970: def opt 32.0, ENOMOTO_MIP_PRELCG=Pc opt 15.3, ENOMOTO_MIP_PRELCG=PcQ opt 13.2
+- neos-960392: def opt 1.2, ENOMOTO_MIP_PRELCG=Pc opt 1.0, ENOMOTO_MIP_PRELCG=PcQ opt 0.8
+- neos17: def opt 4.1, ENOMOTO_MIP_PRELCG=Pc opt 4.4, ENOMOTO_MIP_PRELCG=PcQ opt 3.2
+- neos5: def opt 28.8, ENOMOTO_MIP_PRELCG=Pc opt 39.8, ENOMOTO_MIP_PRELCG=PcQ opt 25.2
+- noswot: def opt 5.0, ENOMOTO_MIP_PRELCG=Pc opt 5.8, ENOMOTO_MIP_PRELCG=PcQ opt 4.1
+- nu25-pr12: def opt 5.3, ENOMOTO_MIP_PRELCG=Pc opt 3.9, ENOMOTO_MIP_PRELCG=PcQ opt 3.1
+- physiciansched6-2: def opt 22.0, ENOMOTO_MIP_PRELCG=Pc opt 19.1, ENOMOTO_MIP_PRELCG=PcQ opt 27.2
+- qnet1: def opt 2.1, ENOMOTO_MIP_PRELCG=Pc opt 3.0, ENOMOTO_MIP_PRELCG=PcQ opt 1.7
+- roll3000: def opt 40.4, ENOMOTO_MIP_PRELCG=Pc opt 33.0, ENOMOTO_MIP_PRELCG=PcQ opt 26.1
+- rout: def opt 5.2, ENOMOTO_MIP_PRELCG=Pc opt 5.7, ENOMOTO_MIP_PRELCG=PcQ opt 4.0
+- timtab1: def opt 20.2, ENOMOTO_MIP_PRELCG=Pc opt 27.6, ENOMOTO_MIP_PRELCG=PcQ opt 15.4
+- 計 def: 解けた 47 / 58、時間の合計 1098 秒、幾何平均 (+1) 8.01 秒
+- 計 ENOMOTO_MIP_PRELCG=Pc: 解けた 47 / 58、時間の合計 1129 秒、幾何平均 (+1) 8.21 秒
+- 計 ENOMOTO_MIP_PRELCG=PcQ: 解けた 48 / 58、時間の合計 1000 秒、幾何平均 (+1) 7.03 秒
+- 目的値の食い違い: なし
