@@ -52,6 +52,9 @@
 //!   節ごとの除く割合 w を独立と見なし、まだ除いていない割合 r (始め 1) から r·w を成果とし、r ← r·(1 − w)。閉じたら残りの r 全部。
 //!   和は節どうしの重なりを数えるので上限がなく (bnatt500 で 270)、1 を越えない木の成果 (重みの減り) と釣り合わなかった。
 //!   `u` では LCG の成果も 1 回の求解で 1 を越えない。閾値は置かない。
+//! - `k` (`e` と使う、`g` なしの物差し。analysis/lcgdup_20261208 の 13 節): 0 番のスレッドのノードで重みが減ったとき、LCG の成果に数えるのは、
+//!   そのノードで LCG の節が矛盾 (ノードを切った) に使われたときだけにする。締めに使われただけなら木の成果に数える。
+//!   形 5 の短い節が締めに何度も使われ、木の進みが全部 LCG の成果になって LCG に時間を回しすぎた (wachplan) のを抑える。
 //!
 //! 受け渡し:
 //! - 向きは今の既定と同じ: LCG の学んだ節・見つけた解・閉じたことを木へ (0 番のスレッドが取り込む。長さ 1 の節は大域の境界になり、
@@ -191,6 +194,9 @@ pub(crate) struct Shared {
     q: LeafQ,
     /// `q`: 補助が解くための問題 (LCG のスレッドと同じもの)
     prob: std::sync::OnceLock<Arc<MipProblem>>,
+    /// 試作 `ENOMOTO_MIP_LCGACT` ([`super::pseudocost::lcgact`]): LCG の探索役の活動度の写し (区切りごとに置く) と、その版
+    act: std::sync::Mutex<Option<Arc<Vec<f64>>>>,
+    act_ver: AtomicU64,
 }
 
 /// `q`: 葉の LP の仕事 (番号, 葉の列の境界, 出したときの打ち切り値, 出した時刻)
@@ -268,6 +274,15 @@ impl Shared {
     }
     fn limit(&self) -> f64 {
         f64::from_bits(self.limit.load(Ordering::Relaxed))
+    }
+    /// 試作 `ENOMOTO_MIP_LCGACT`: 木の側。版 `ver` より新しい活動度の写しがあれば返して `ver` を進める
+    pub(crate) fn act_since(&self, ver: &mut u64) -> Option<Arc<Vec<f64>>> {
+        let v = self.act_ver.load(Ordering::Acquire);
+        if v == *ver {
+            return None;
+        }
+        *ver = v;
+        self.act.lock().unwrap().clone()
     }
     /// 木の側 (0 番のスレッド): 打ち切り値の式を置く (格子・刻みが変わりうるので区切りごとに置き直す)
     pub(super) fn set_rule(&self, r: Rule) {
@@ -918,6 +933,11 @@ pub(crate) fn spawn(
                 let dtt = sh.tree_ticks() - tt0;
                 if dtt > 0.0 {
                     budget = dtt;
+                }
+                // 試作 `ENOMOTO_MIP_LCGACT`: 区切りごとに活動度の写しを置く (木のスレッドが分枝の前に読む)
+                if super::pseudocost::lcgact().is_some() {
+                    *sh.act.lock().unwrap() = Some(Arc::new(eng.activity().to_vec()));
+                    sh.act_ver.fetch_add(1, Ordering::Release);
                 }
                 let secs = t.elapsed().as_secs_f64();
                 wait = t.elapsed().max(std::time::Duration::from_micros(500));
