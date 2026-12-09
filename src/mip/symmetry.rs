@@ -2071,7 +2071,6 @@ impl ColGroup {
 pub fn find_orbitopes_grp(p: &MipProblem, sym: &Symmetry, used: &[bool], work_cap: u64, max_s: usize) -> (Vec<Orbitope>, Vec<usize>) {
     let n = p.n;
     let binary = |j: usize| p.is_int[j] && p.col_lo[j] >= 0.0 && p.col_up[j] <= 1.0;
-    let ng = sym.generators.len();
     let dbg = env_str!("ENOMOTO_MIP_SYM_DEBUG").is_some();
     // 成分: 生成元の動かす列で union-find
     let mut uf: Vec<usize> = (0..n).collect();
