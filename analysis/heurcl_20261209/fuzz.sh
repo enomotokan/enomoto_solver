@@ -5,7 +5,7 @@
 set -u
 cd "$(dirname "$0")/../.."
 for k in $(env | grep -o '^ENOMOTO_[A-Z0-9_]*'); do unset $k; done
-export ENOMOTO_MIP_HEURCL=${HC:-1}
+export ENOMOTO_MIP_HEURCL=${HC:-1} ENOMOTO_MIP_HEURSTAT=1
 L=analysis/heurcl_20261209/fuzz_logs; mkdir -p $L
 run() { name=$1; shift; echo "== $name: $*"; env "$@" > $L/$name.log 2>&1; echo "rc=$?"; grep -vE "^(MIP|HEURSTAT)" $L/$name.log | tail -1; }
 for t in 1 4; do
