@@ -561,7 +561,7 @@ pub struct Engine {
     ext_rows: std::sync::Arc<Vec<(Vec<(usize, f64)>, f64, bool)>>,
 }
 
-/// 試作 `ENOMOTO_MIP_LCGCONT` (analysis/lcgdup_20261208): 学んだ節の課す文字が連続列で、緩めた否定が定義域を締めないとき、
+/// `ENOMOTO_MIP_LCGCONT` (analysis/lcgdup_20261208、既定は形 4): 学んだ節の課す文字が連続列で、緩めた否定が定義域を締めないとき、
 /// 決定を全部打ち消す節で代える (同じ衝突の学び直しの輪を断つ)
 pub fn lcgcont() -> bool {
     lcgcont_mode() != 0
@@ -571,11 +571,14 @@ pub fn lcgcont() -> bool {
 /// 3 = 溜めに足さず、1 つのときだけ課す (理由の表にだけ置く)。どれも大域でない節 (探索役の中だけで使う節) にも使う。
 /// 4 = 解析で整数列の UIP まで遡る ([`super::domain::Domain::int_uip`])。それでも課す文字が連続列で定義域を締めないとき (連続列の決定がある・
 /// 遡れない理由があるとき) は形 1 と同じに決定を打ち消す節を使う。5 = 4 に加えて、学んだ節の浅い段の文字を再帰の自己包摂で縮める
-/// ([`super::domain::Domain::rec_min`])
+/// ([`super::domain::Domain::rec_min`])。長さの上限は縮約の前の長さで比べ、最初の段の節だけを縮める (12 節で直した)。6 = 5 の初めの形 (上限を縮約の後の長さで比べ、どの段の節も縮める、
+/// [`super::domain::Domain::rec_min_post`])。
+/// 2026-12-09 に既定を 4 にした (analysis/lcgdup_20261208 の 11 節、親の依頼・利用者の承認)。`0`・`off` で前の既定 (何もしない) に戻る
 pub fn lcgcont_mode() -> u8 {
     static V: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
     *V.get_or_init(|| match env_str!("ENOMOTO_MIP_LCGCONT") {
-        None | Some("") | Some("0") | Some("off") => 0,
+        None | Some("") => 4,
+        Some("0") | Some("off") => 0,
         Some(v) => v.parse().unwrap_or(1),
     })
 }
@@ -684,8 +687,9 @@ impl Engine {
         let n = p.n;
         let mut d = dom.clone();
         d.minimize = super::lcgx('e');
-        d.int_uip = matches!(lcgcont_mode(), 4 | 5);
-        d.rec_min = lcgcont_mode() == 5;
+        d.int_uip = matches!(lcgcont_mode(), 4..=6);
+        d.rec_min = matches!(lcgcont_mode(), 5 | 6);
+        d.rec_min_post = lcgcont_mode() == 6;
         d.cut_reason_budget = u64::MAX;
         d.proof_reason_budget = u64::MAX;
         let base = d.stack_len();
@@ -1355,6 +1359,7 @@ impl Engine {
         d.minimize = old.minimize;
         d.int_uip = old.int_uip;
         d.rec_min = old.rec_min;
+        d.rec_min_post = old.rec_min_post;
         d.cut_reason_budget = old.cut_reason_budget;
         d.proof_reason_budget = old.proof_reason_budget;
         self.base = d.stack_len();
@@ -1671,6 +1676,7 @@ impl Engine {
         d.minimize = old.minimize;
         d.int_uip = old.int_uip;
         d.rec_min = old.rec_min;
+        d.rec_min_post = old.rec_min_post;
         for j in 0..lo0.len().min(p.n) {
             if lo0[j] > d.lo[j] {
                 d.tighten_global(p, j, false, lo0[j]);
@@ -1922,7 +1928,7 @@ impl Engine {
                 }
                 // 試作 `ENOMOTO_MIP_LINLEARN`: 学んだ線形の行 (境界の変わった列を含むものと新しいもの。整理の後と始めに戻した後は全部) で締める。
                 // 理由は表の行 (係数, 右辺) にする (受け取った行と同じ形。説明の持ち上げもそのまま使える)。破れていれば、その行から解析する
-                let tlin = lin_conf.then(std::time::Instant::now);
+                let tlin = lin_conf.then(super::linlearn::LinClock::start);
                 if lin_on && lin.len() > 0 {
                     let idx: Vec<u32> = if std::mem::take(&mut lin.all) {
                         lin.fresh.clear();
@@ -1973,9 +1979,9 @@ impl Engine {
                     }
                 }
                 if let Some(t) = tlin {
-                    lin.us[1] += t.elapsed().as_micros() as u64;
+                    lin.us[1] += t.us();
                 }
-                let tcl = lin_conf.then(std::time::Instant::now);
+                let tcl = lin_conf.then(super::linlearn::LinClock::start);
                 let tl = &mut table;
                 let mut tagger = |c: &[Lit], dd: &mut Domain| {
                     tl.push(encode(c));
@@ -1983,7 +1989,7 @@ impl Engine {
                 };
                 let pres = pool.propagate_tag(p, &mut d, prop_pos.min(s0), Some(&mut tagger));
                 if let Some(t) = tcl {
-                    lin.us[2] += t.elapsed().as_micros() as u64;
+                    lin.us[2] += t.us();
                 }
                 if pres.is_err() {
                     d.set_external(false);
@@ -2134,6 +2140,8 @@ impl Engine {
                     }
                 };
                 let ta = std::time::Instant::now();
+                // LINLEARN の門 (段 5) に渡す節の解析の時間 ([`super::linlearn::LinClock`]。`ENOMOTO_MIP_DET1T` の `w` なら手間)
+                let ta_lin = super::linlearn::LinClock::start();
                 super::domain::LIFT_OBJ_START.with(|c| c.set(obj_start));
                 let confs = d.analyze_multi_bumps(p, start, prm.max_len, false, Some(&mut bumps), Some(&lookup));
                 super::domain::LIFT_OBJ_START.with(|c| c.set(false));
@@ -2142,7 +2150,7 @@ impl Engine {
                 // 約束 (対称性) の行は遡らない)。溜めに入れるかは、節を決めた後に成果で決める
                 // 段 5 (`g`): 線形の成果が節に及ばない間は、節の解析の時間 × 成果の比の分だけ線形の解析をする
                 let lin_res = if lin_conf && !tainted && st_kind == 0 && {
-                    let cu = ta.elapsed().as_micros() as u64;
+                    let cu = ta_lin.us();
                     lin.us[3] += cu;
                     lin.gate(cu, pool.stats[0][1] + pool.stats[0][2])
                 } {
@@ -2348,7 +2356,7 @@ impl Engine {
                     let c = cont_dec;
                     let op: Vec<Lit> = c.iter().filter(|l| !lit_holds(p, &d, l)).copied().collect();
                     let cm = lcgcont_mode();
-                    if (cm == 1 || cm == 4 || cm == 5 || (cm == 2 && op.len() == 1)) && pool.add(&c, false) {
+                    if (cm == 1 || (4..=6).contains(&cm) || (cm == 2 && op.len() == 1)) && pool.add(&c, false) {
                         pool.set_last_lbd(c.len().max(1) as u32);
                         pool.rewatch_last_import(p, &d);
                     }
