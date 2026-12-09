@@ -19,7 +19,8 @@
 //! - `f`: flip の腕を足す (`t` と組で使う)。
 //! - `j`: jump の腕だけ (段 1 の確かめ用。FJ を作り直さずに続ける)。
 //! - `r`: 1 スレッドの根の同期の FJ2 ([`super::solver::Solver::feasibility_jump`]) の代わりにも回す (`m`・`t` の配分で)。
-//!   切れの長さと終わりは手間 ([`crate::ticks::total`]) で決め、壁時計を見ないので 1 スレッドの決定性を保つ。予算は FJ2 の秒の上限 × 1e9 の手間。
+//!   切れの長さと終わりは手間で決め、壁時計を見ないので 1 スレッドの決定性を保つ。止めるのは FJ2 と同じ手間の上限 (全体で非零 × 1024、
+//!   最後の改善 (解の改善か違反の行の数の最少の更新) から非零 × 256)。FJ2 の秒の上限 × 1e9 の手間は安全網。
 //! `1` は `tf`。
 
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -132,6 +133,10 @@ fn mix_impl(p: &MipProblem, lo: &[f64], up: &[f64], seed: u64, stop: &AtomicBool
     let mut work_unit: Option<f64> = None;
     let (mut n_sync_cols, mut n_sync_rows) = (0u64, 0u64);
     let t_start = now();
+    // `r` (手間で回す 1 スレッドの根): FJ2 と同じ手間の上限で止める (全体で非零 × 1024、最後の改善から非零 × 256)。
+    // 秒の上限 × 1e9 の手間は安全網。Local-MIP の切れは直前の jump の切れと同じ手間として数える (同じ量の手間で回すので)
+    let (mut work, mut work_imp, mut last_jump_eff) = (0u64, 0u64, 0u64);
+    let mut least_nv = usize::MAX;
     loop {
         let has_best = best.is_some();
         let t_end = end_now(has_best);
@@ -172,6 +177,7 @@ fn mix_impl(p: &MipProblem, lo: &[f64], up: &[f64], seed: u64, stop: &AtomicBool
         let tk0 = crate::ticks::total();
         let v0 = match lm.as_ref() { Some(l) => l.scaled_violation(&scale), None => fj.n_violated() as f64 };
         let z0 = best.as_ref().map(|b| b.0);
+        let eff0 = fj.effort();
         let got: Option<Vec<f64>> = if arm == LM {
             let l = lm.as_mut().unwrap();
             let before = l.best_obj();
@@ -220,10 +226,12 @@ fn mix_impl(p: &MipProblem, lo: &[f64], up: &[f64], seed: u64, stop: &AtomicBool
             got
         };
         used[arm] += now() - t;
+        let mut got_new = false;
         if let Some(x) = got {
             let z = p.objective(&x);
             if best.as_ref().is_none_or(|(bz, _)| super::solver::better_obj(z, *bz, *bz)) {
                 wins[arm] += 1;
+                got_new = true;
                 leader = if arm == LM { 2 } else { 1 };
                 on_sol(&x);
                 fj.note_best(z - p.offset);
@@ -263,6 +271,21 @@ fn mix_impl(p: &MipProblem, lo: &[f64], up: &[f64], seed: u64, stop: &AtomicBool
             a.q += r * r;
         }
         arms[arm].tried += 1;
+        if det.is_some() {
+            let w = if arm == LM { last_jump_eff } else { fj.effort() - eff0 };
+            if arm != LM {
+                last_jump_eff = w;
+            }
+            work += w;
+            let nv = fj.n_violated();
+            if got_new || nv < least_nv {
+                work_imp = work;
+                least_nv = least_nv.min(nv);
+            }
+            if work > nnz << 10 || work - work_imp > nnz << 8 {
+                break;
+            }
+        }
         if lm.as_ref().is_none_or(|l| l.done) && end_now(best.is_some()) - now() < 1e-3 {
             break;
         }
