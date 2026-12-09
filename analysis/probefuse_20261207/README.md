@@ -321,3 +321,14 @@ FcsJ は `AP`・`APQ` の fuzz で誤答を報告しました。見つかった�
      - `A`・`AP`・`APQ` とも 22 本すべて誤り 0 でした (`eqfuzz/fuzz_gone_{A,AP,APQ}.out`)。
      - cargo test は 488 通過しました。
    - check_default・check_nu25 (`A`) の結果は `eqfuzz/check_default_gone.out`・`check_nu25_gone.out` にあります。
+
+### 4.7 HNG2 の PRBORD (プロービングの並べ方) の、P の側への組み込み (2026-12-09)
+
+HNG2 の試作 `ENOMOTO_MIP_PRBORD` (既定は切) を、P の側からも使えるようにしました。どちらも PRBORD が立っているときだけ働きます。
+
+- `lcg_probe` が置き換え (`P`) のときは、候補の列を `prbord::order` で並べます。比べ用の診断では並べません。
+  - `Queue` (試した後に並びを入れ替える仕組み) はまだ入れていません。`probe_sweep` の中の二段の固定と組の記録に絡むので、別にします。
+- `l`: 前処理の LCG の回の終わりに、探索役の活動度 (VSIDS) を `prbord::note_lcg_activity` に渡します。
+- 確かめ (`$S/pyW5`):
+  - `AP` + `PRBORD=1` で、本当の 1T・4T の fuzz 22 本すべて誤り 0 でした (`eqfuzz/fuzz_prbord_AP.out`)。cargo test も通過しました。
+  - air03 (1T) では、並べ方 3 回、LCG の活動度を 2 回使いました。

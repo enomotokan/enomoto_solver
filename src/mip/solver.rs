@@ -41422,6 +41422,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             eprintln!("MIP: literal conflicts: added {}, in pool {} (aged out {}), pruned {} nodes, tightened {} bounds", self.lit_stats[0], self.lit_conflicts.len(), self.lit_conflicts.removed, self.lit_stats[1], self.lit_stats[2]);
             eprintln!("MIP: literal conflict pool: {}", self.lit_conflicts.diag_line());
+            if super::domain::bigmprop('y') || super::domain::bigmprop('c') {
+                eprintln!("MIP: BIGMPROP: fixed {} big-M binaries by the row violation, {} of them not fixed by the rounding of the usual propagation (all threads, process total)", super::domain::BIGMPROP_FIX.load(std::sync::atomic::Ordering::Relaxed), super::domain::BIGMPROP_EXTRA.load(std::sync::atomic::Ordering::Relaxed));
+            }
             if super::submipbank::any() && !self.params.submip {
                 eprintln!("MIP: SUBMIPBANK: {}", self.smb_summary());
             }
