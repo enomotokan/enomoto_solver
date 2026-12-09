@@ -2869,14 +2869,15 @@ fn know_read_into(mut prob: MipProblem, limit: f64, verbose: bool) -> MipProblem
             tight += 1;
         }
     }
-    if (0..n).any(|j| nlo[j] > nup[j] + 1e-9) {
+    // 試し `X` (写しを飛ばす) では、この備えも外す (写しの誤りを答えの誤りとして表に出すため)
+    if !know::read_has('X') && (0..n).any(|j| nlo[j] > nup[j] + 1e-9) {
         if verbose {
             eprintln!("MIP: KNOWREAD b: the store bounds cross on the restart problem; not applied");
         }
         return prob;
     }
     for j in 0..n {
-        prob.col_lo[j] = nlo[j].min(nup[j]);
+        prob.col_lo[j] = if know::read_has('X') { nlo[j] } else { nlo[j].min(nup[j]) };
         prob.col_up[j] = nup[j];
     }
     let bin = |j: usize| prob.is_int[j] && prob.col_lo[j] == 0.0 && prob.col_up[j] == 1.0;
