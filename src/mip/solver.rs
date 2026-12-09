@@ -30441,7 +30441,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 rest.push((k, pr.est));
             }
         }
-        // LP で確かめる (打ち切り値に近い組から)。反復の和が (消せた組 + 1) × 根の LP の反復 以下の間
+        // LP で確かめる (打ち切り値に近い組から)。反復の和が min(消せた組 + 1, 上限の倍率) × 根の LP の反復 以下の間 ([`super::regprobe::lp_cap`])
         let mut lpb: std::collections::HashMap<usize, [f64; 2]> = std::collections::HashMap::new();
         if use_c && !both && !rest.is_empty() {
             rest.sort_by(|a, b| b.1[0].max(b.1[1]).total_cmp(&a.1[0].max(a.1[1])).then(a.0.cmp(&b.0)));
@@ -30449,9 +30449,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let saved = self.lp.save_state();
             let it0 = self.lp.total_iterations();
             let itlim = self.root_lp_iters.max(100);
+            let cap = super::regprobe::lp_cap();
             for &(k, _) in &rest {
                 let spent = (self.lp.total_iterations() - it0) as f64;
-                if spent > (lp_dead as f64 + 1.0) * unit || self.time_up() {
+                if spent > (lp_dead as f64 + 1.0).min(cap) * unit || self.time_up() {
                     break;
                 }
                 let pr = &cand[k];
