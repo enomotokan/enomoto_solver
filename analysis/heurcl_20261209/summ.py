@@ -37,7 +37,7 @@ for f in sys.argv[1:]:
         r = json.loads(l)
         rows[(r["problem"], r["threads"], r["seed"], r["tag"])] = r
 heur = {t: defaultdict(lambda: [0, 0, 0]) for t in TAGS}
-hc = {t: [0] * 11 for t in TAGS}
+hc = {t: [0] * 16 for t in TAGS}
 probs = sorted({(p, th, s) for p, th, s, _ in rows})
 print(f"{'問題':28s} {'th':>2s} {'種':>2s} | {'base 状態':>10s} {'秒':>6s} {'最初':>6s} {'pint':>6s} | {'hc 状態':>10s} {'秒':>6s} {'最初':>6s} {'pint':>6s} | 目的値 base / hc")
 agg = {t: [] for t in TAGS}

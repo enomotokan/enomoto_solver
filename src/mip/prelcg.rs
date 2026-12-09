@@ -1049,6 +1049,8 @@ fn round_inner(prob: &mut MipProblem, verbose: bool) -> Round {
     let mut iters = 0u32;
     // `L`: 打ち切り値に頼る長さ 1 の衝突 (前処理には使わない。FJ の範囲にだけ渡す)
     let mut obj_units: Vec<Lit> = Vec::new();
+    // 試作 `ENOMOTO_MIP_HEURCL` の `f` ([`super::prechain::lcg_give`]): この回に打ち切り値の下で学んだ節と、その打ち切り値 (定数項を含む目的値)
+    let mut obj_cl: Vec<(Vec<Lit>, f64)> = Vec::new();
     // `L`: 打ち切り値の下での衝突と学んだ節の数 (暫定解を使えた量)
     let mut obj_used = (0u64, 0u64);
     // 目的の刻み (解が出てから打ち切り値を決めるのに使う。1 回だけ求める)
@@ -1121,6 +1123,9 @@ fn round_inner(prob: &mut MipProblem, verbose: bool) -> Round {
                 s.obj_dep = true;
                 s.valid.extend(out.learned.iter().cloned());
                 obj_units.extend(out.learned.iter().filter(|c| c.len() == 1).map(|c| c[0]));
+                if super::solver::heurcl('f') {
+                    obj_cl.extend(out.learned.iter().filter(|c| c.len() > 1).map(|c| (c.clone(), lim + prob.offset)));
+                }
                 obj_used.0 += out.conflicts;
                 obj_used.1 += out.learned.len() as u64;
                 for c in &out.learned {
@@ -1615,6 +1620,13 @@ fn round_inner(prob: &mut MipProblem, verbose: bool) -> Round {
     }
     // `L`: LCG の解を Local-MIP へ、打ち切り値に頼る締めを FJ の範囲へ
     super::prechain::lcg_give(prob, s.sol.as_deref(), &obj_units, obj_used);
+    // 試作 `ENOMOTO_MIP_HEURCL` の `f`: この回に学んだ長さ 2 以上の節を FJ・Local-MIP の連鎖へ (打ち切り値に頼らない節は Global)
+    if super::solver::heurcl('f') {
+        // 溜めに打ち切り値に頼る節がある間 (`obj_dep`) に学んだ節は、どの打ち切り値に頼るか分からないので渡さない (安全側)
+        let mut cl: Vec<(Vec<Lit>, f64)> = if s.obj_dep { Vec::new() } else { learned.iter().filter(|c| c.len() > 1).map(|c| (c.clone(), f64::INFINITY)).collect() };
+        cl.extend(obj_cl);
+        super::prechain::lcg_give_clauses(prob, cl);
+    }
     ST.with(|c| *c.borrow_mut() = Some(s));
     if changed {
         Round::Changed
