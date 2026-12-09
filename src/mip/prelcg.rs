@@ -24,6 +24,8 @@ use std::collections::HashSet;
 /// - `P` (プロービングの融合の段 3、親の依頼 2026-12-09): 主の求解のプロービング ([`super::probe`]) を LCG のプロービングの手に置き換える
 ///   ([`probe_replace`]。普通のプロービングの仕組みを足した形、analysis/probefuse_20261207 の 3 節)。前処理の LCG の回の中のプロービングの手は
 ///   使わない (`p` と同じ)。`Pc` (衝突から学ぶ探索も使わない) で、普通のプロービングと同じ条件の置き換えになる (前処理の LCG の回は何もしない)
+/// - `Q` (`P` と): LCG の探索役 (前処理の LCG・LCGTHREAD・LCGBANK) の定義域に、問題の衝突の組 (含意の表) と片側の含意 (`implied_bounds`、
+///   理由 [`super::domain::BIMPL_REASON`] つきの伝播子) を入れる ([`engine_knowledge`])。木の定義域には入れない。2 値の含意の伝播にも理由を付ける
 /// - `c`: 衝突から学ぶ探索を使わない (プロービングの手だけ。比べ用)
 /// - `e`: 同値の代入をしない (比べ用)
 /// - `k`: 探索役を根・木に持ち越さない (比べ用)
@@ -82,6 +84,17 @@ use std::collections::HashSet;
 ///   どちらも葉から葉へ前の基底から続けて解く。LP の手間は手間 (ticks) で数えるので、前処理の LCG の回の手間に入る
 pub(crate) fn on() -> bool {
     env_str!("ENOMOTO_MIP_PRELCG").is_some_and(|v| !v.is_empty() && v != "0" && v != "off")
+}
+
+/// 段 3 の `P` の列挙に当てる学んだ節 (親の依頼 2026-12-09 の (A)): 前処理の LCG の大域的に正しい学んだ節 (`valid`、長さ 2 以上)。
+/// 打ち切り値に頼る節を学んだ状態 (`obj_dep`) や、列の数が変わった後は使わない (空)
+pub(crate) fn learned_for_enum(n: usize) -> Vec<Vec<Lit>> {
+    ST.with(|st| st.borrow().as_ref().filter(|s| s.n == n && !s.obj_dep).map(|s| s.valid.iter().filter(|c| c.len() >= 2).cloned().collect()).unwrap_or_default())
+}
+
+/// `PQ` (プロービングの融合の段 3): LCG の探索役の定義域に、問題の衝突の組と片側の含意 (理由つき) を入れる ([`super::lcg::Engine::new`])
+pub(crate) fn engine_knowledge() -> bool {
+    has('P') && has('Q')
 }
 
 pub(crate) fn has(c: char) -> bool {
@@ -1964,6 +1977,10 @@ pub(crate) fn lcg_probe(p0: &MipProblem, time_cut: Option<f64>, allow_reuse: boo
         eng.probe_full = time_cut.is_none() || env_str!("ENOMOTO_MIP_PRBCMP_FULL").is_none_or(|v| v != "0");
         if eng.probe_full {
             eng.add_conflict_pairs(p0, &p0.conflict_edges);
+        }
+        // 置き換え (`P`) の列挙には、前処理の LCG が学んだ節も当てる (親の依頼 2026-12-09 の (A))
+        if time_cut.is_none() {
+            eng.enum_clauses = learned_for_enum(n);
         }
         if verbose {
             eprintln!("MIP: {tag} engine built ({:.3}s)", te.elapsed().as_secs_f64());

@@ -474,6 +474,8 @@ pub struct Engine {
     /// `probe_full`: 次の [`Self::probe_sweep`] の始めに、短い 0-1 行の解を全部並べる列挙 (普通のプロービングの列挙の前処理
     /// `enumerate_rows` と同じ手) を 1 回回す (呼ぶ側が巡ごとに立てる。回したら下ろす)
     pub probe_enum: bool,
+    /// `probe_enum` の列挙の葉で解を捨てる学んだ節 (段 3 の `P`: 前処理の LCG が学んだ大域的に正しい節。[`super::prelcg::learned_for_enum`])
+    pub enum_clauses: Vec<Vec<Lit>>,
     /// `probe_full`: 普通のプロービングと同じ手間の上限 ([`ProbeCap`])。`None` なら上限なし
     pub probe_cap: Option<ProbeCap>,
     /// `probe_full`: プロービングの手が見つけた長さ 1 の衝突 (次の呼び出しの始めに当てる)
@@ -667,6 +669,33 @@ impl ProbeCap {
     }
 }
 
+/// プロービングの融合の段 3 (`ENOMOTO_MIP_PRELCG` の `PQ`、[`super::prelcg::engine_knowledge`]): 問題の衝突の組を含意の表に、片側の含意
+/// (`implied_bounds`) を理由つきの伝播子 ([`super::domain::BIMPL_REASON`]) として、探索役の定義域 `d` に入れる (前処理の LCG・LCGTHREAD・
+/// LCGBANK の探索役。木の定義域には入れない)。固定の列に触れるものは入れない。`PQ` でなければ何もしない
+fn add_engine_knowledge(p: &MipProblem, d: &mut Domain) {
+    if !super::prelcg::engine_knowledge() {
+        return;
+    }
+    let n = p.n;
+    let free = |d: &Domain, j: usize| d.lo[j] < d.up[j];
+    let bin = |d: &Domain, j: usize| p.is_int[j] && d.lo[j] >= 0.0 && d.up[j] <= 1.0 && free(d, j);
+    let e: Vec<(u32, u32)> = p.conflict_edges.iter().copied().filter(|&(a, b)| a / 2 != b / 2 && bin(d, (a / 2) as usize) && bin(d, (b / 2) as usize)).collect();
+    let ib: Vec<(usize, usize, usize, bool, f64)> = p
+        .implied_bounds
+        .iter()
+        .filter(|&&(j, _, k, _, _)| (j as usize) < n && (k as usize) < n && bin(d, j as usize) && free(d, k as usize))
+        .map(|&(j, v, k, upper, val)| (j as usize, usize::from(v), k as usize, upper, val))
+        .collect();
+    d.bimpl_reason = true;
+    if !e.is_empty() {
+        d.add_implications(n, &e);
+        d.queue_fixed_binaries(p);
+    }
+    if !ib.is_empty() {
+        d.add_bound_implications(p, &ib);
+    }
+}
+
 impl Engine {
     /// ノードの定義域 `dom` (伝播済み) の写しで始める。`phase` は列ごとの好む値の初め
     pub fn new(p: &MipProblem, dom: &Domain, phase: Vec<f64>, root: bool) -> Self {
@@ -675,11 +704,13 @@ impl Engine {
         d.minimize = super::lcgx('e');
         d.cut_reason_budget = u64::MAX;
         d.proof_reason_budget = u64::MAX;
+        add_engine_knowledge(p, &mut d);
         let base = d.stack_len();
         let has_cont = (0..n).any(|j| !p.is_int[j] && d.lo[j] < d.up[j]);
         let mut e = Engine {
             probe_full: false,
             probe_enum: false,
+            enum_clauses: Vec::new(),
             probe_cap: None,
             probe_units: Vec::new(),
             probe_cont: Vec::new(),
@@ -1081,7 +1112,8 @@ impl Engine {
             let bin0: Vec<bool> = (0..p.n).map(|j| p.is_int[j] && d.lo[j] == 0.0 && d.up[j] == 1.0).collect();
             let (mut eq, mut ed) = (Vec::new(), Vec::new());
             let mut d2 = d.clone();
-            let res = super::enumerate_rows(p, &mut d2, &bin0, Some(&mut eq), Some(&mut ed));
+            let ec = (!self.enum_clauses.is_empty()).then(|| super::EnumClauses::new(&self.enum_clauses));
+            let res = super::enumerate_rows(p, &mut d2, &bin0, Some(&mut eq), Some(&mut ed), ec.as_ref());
             drop(d2);
             let ok = match res {
                 None => false,
@@ -1352,6 +1384,7 @@ impl Engine {
         }
         let old = self.d.take().unwrap();
         let mut d = dom.clone();
+        add_engine_knowledge(p, &mut d);
         d.minimize = old.minimize;
         d.cut_reason_budget = old.cut_reason_budget;
         d.proof_reason_budget = old.proof_reason_budget;
