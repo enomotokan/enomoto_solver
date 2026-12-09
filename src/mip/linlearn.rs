@@ -713,7 +713,7 @@ impl LinPool {
         max_len: usize,
         obj: (&[(usize, f64)], f64),
     ) -> Option<(Vec<(usize, f64)>, f64, u32)> {
-        let t0 = LinClock::start();
+        let t0 = LinClock::start(clock_kind::LIN_ANAL);
         self.s2[s2::CALLS] += 1;
         let mut ws = std::mem::take(&mut self.ws);
         let r = analyze_in(&mut ws, &mut self.s2, p, d, start, look, max_len, obj);
@@ -908,28 +908,44 @@ fn div_on() -> bool {
 }
 
 /// 段 5 (値に `g` を含む): 成果が節に及ばない間は線形の解析を間引く ([`LinPool::gate`])
-/// LINLEARN の門 ([`LinPool::gate`]) と溜めの判定 ([`LinPool::offer`]) に使う時間 (`us[0..3]`) の時計。`ENOMOTO_MIP_DET1T` の `w` (既定) なら
-/// 手間の時計 ([`crate::ticks::work_clock`]、1e3 手間 = 1 単位で、マイクロ秒と同じ桁) で数え、1 スレッドで同じ種なら判定が時刻によらず決まる
-/// (壁時計のマイクロ秒で数えると、graph20-20-1rand が 1 スレッド・同じ種で回ごとに分かれた。analysis/det1t_20261208 の 5・6 版目の節)。
+/// LINLEARN の門 ([`LinPool::gate`]) と溜めの判定 ([`LinPool::offer`]) に使う手間 (`us[0..3]`) の時計。
+/// `ENOMOTO_MIP_DET1T` の `w` (既定) なら、線形と節の両方を同じ物差しの決定的な数 (触った項・文字の数。LCG の数 [`crate::ticks::lcg_count`] の
+/// 重みを掛けない生の数) で数え、1 スレッドで同じ種なら判定が時刻によらず決まる:
+/// - 線形の解析 `us[0]`: `lin` (索引と理由の行の項)、線形の行の伝播 `us[1]`: `tight` (行で締めるときの項)、
+/// - 節の伝播 `us[2]`: `rewatch`・`scan` (見張りの付け直しと節の中の走査)、節の解析 `us[3]`: `anal`・`expl` (索引と説明の項)。
+/// (前の形は手間の時計 [`crate::ticks::work_clock`] で、節の解析の数 `anal`・`expl` の重みが当てはめで 0 になっており、節の側がほぼ 0 に
+/// 数えられて門の比がほぼ 0 になり、線形の解析がほとんど止まっていた: misc07 の 4T で 1514 回 → 1 回。README 26 節)。
 /// `w` がなければ前の形 (壁時計のマイクロ秒)
 pub(crate) enum LinClock {
-    Work(f64),
+    Count(&'static [usize], u64),
     Wall(std::time::Instant),
 }
 
+/// [`LinClock`] の数の種類 ([`crate::ticks::LX_NAMES`] の番号)
+pub(crate) mod clock_kind {
+    /// 線形の解析 (`lin`)
+    pub const LIN_ANAL: &[usize] = &[12];
+    /// 線形の行の伝播 (`tight`)
+    pub const LIN_PROP: &[usize] = &[7];
+    /// 節の伝播 (`rewatch`・`scan`)
+    pub const CL_PROP: &[usize] = &[3, 4];
+    /// 節の解析 (`anal`・`expl`)
+    pub const CL_ANAL: &[usize] = &[0, 1];
+}
+
 impl LinClock {
-    pub(crate) fn start() -> Self {
+    pub(crate) fn start(kinds: &'static [usize]) -> Self {
         if super::solver::det1t('w') {
-            LinClock::Work(crate::ticks::work_clock())
+            LinClock::Count(kinds, crate::ticks::lcg_raw_always(kinds))
         } else {
             LinClock::Wall(std::time::Instant::now())
         }
     }
 
-    /// 始めからの時間 (マイクロ秒か、1e3 手間を 1 とした手間。どちらも切り捨て)
+    /// 始めからの手間 (触った項・文字の数か、壁時計のマイクロ秒)
     pub(crate) fn us(&self) -> u64 {
         match self {
-            LinClock::Work(w0) => ((crate::ticks::work_clock() - w0).max(0.0) * 1e-3) as u64,
+            LinClock::Count(k, c0) => crate::ticks::lcg_raw_always(k).wrapping_sub(*c0),
             LinClock::Wall(t) => t.elapsed().as_micros() as u64,
         }
     }
