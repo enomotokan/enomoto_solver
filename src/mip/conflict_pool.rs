@@ -288,6 +288,9 @@ pub struct LitConflictPool {
     /// 試作 `ENOMOTO_MIP_LCGSHARE` (analysis/lcg_20261202 の 29 節): 足した衝突の通し番号 (1 から) と、枠ごとのその番号 ([`Self::since`])
     seq: u64,
     slot_seq: Vec<u64>,
+    /// 試作 `ENOMOTO_MIP_HEURCL` ([`super::solver::heurcl`]、analysis/heurcl_20261209): 枠ごとの知識の印 ([`super::knowscope`] の `u`。
+    /// 無限なら Global、有限なら Below(u)、NaN は印の分からない節 (呼び手が [`Self::set_last_u`] を呼ばなかった。Global には数えない)
+    slot_u: Vec<f64>,
 }
 
 /// リテラルが今の定義域で成り立つか。整数列は境界が整数なので許容 1e-9 で比べる。連続列は許容なしで比べる
@@ -370,6 +373,7 @@ impl LitConflictPool {
             flat_on: super::solver::treefast('c'),
             seq: 0,
             slot_seq: Vec::new(),
+            slot_u: Vec::new(),
         }
     }
 
@@ -581,6 +585,31 @@ impl LitConflictPool {
         }
     }
 
+    /// 試作 `ENOMOTO_MIP_HEURCL`: 最後に [`Self::add`] した衝突の知識の印 `u` (無限なら Global) を置く
+    pub fn set_last_u(&mut self, u: f64) {
+        if let Some(x) = self.slot_u.get_mut(self.last_slot) {
+            *x = u;
+        }
+    }
+
+    /// 足した衝突の通し番号 (今まで足した本数)
+    pub fn seq(&self) -> u64 {
+        self.seq
+    }
+
+    /// 試作 `ENOMOTO_MIP_HEURCL`: 解探しに渡す衝突 (文字, LBD)。`global_only` なら印が Global (`u` が無限) の節だけ。
+    /// 候補を [`Self::reduce_rank`] と同じ順位 ((使われた回数 + 1) / LBD、同じ順位は新しい方を上) で並べ、reduce_rank が残す側の半分
+    /// (切り上げ) だけを返す (新しい閾値は置かない)
+    pub fn heur_select(&self, global_only: bool) -> Vec<(Vec<Lit>, u32)> {
+        let mut live: Vec<usize> = (0..self.slots.len())
+            .filter(|&s| self.slots[s].is_some() && (!global_only || self.slot_u.get(s).is_some_and(|&u| u == f64::INFINITY)))
+            .collect();
+        let rank = |s: usize| -> f64 { (f64::from(self.uses.get(s).copied().unwrap_or(0)) + 1.0) / f64::from(self.lbd.get(s).copied().unwrap_or(1).max(1)) };
+        live.sort_by(|&a, &b| rank(b).total_cmp(&rank(a)).then(self.ages[a].cmp(&self.ages[b])).then(a.cmp(&b)));
+        live.truncate(live.len().div_ceil(2));
+        live.into_iter().filter_map(|s| self.slots[s].as_ref().map(|c| (c.clone(), self.lbd[s]))).collect()
+    }
+
     /// 最後に [`Self::add`] した衝突の文字 (並べ替えた後の順)
     pub fn last_lits(&self) -> Option<&[Lit]> {
         self.slots.get(self.last_slot).and_then(|c| c.as_deref())
@@ -594,6 +623,8 @@ impl LitConflictPool {
         if pl.len() != c.len() {
             return;
         }
+        // `ENOMOTO_MIP_DET1T` の `k` (既定) (LCGBANK の LCG の間だけ): 並べる文字の数
+        crate::ticks::lcg_count(3, c.len() as u64);
         if self.lbdmode || fixsort('b') {
             let mut lv: Vec<u32> = pl.iter().map(|&(_, l)| l).filter(|&l| l > 0).collect();
             lv.sort_unstable();
@@ -733,10 +764,8 @@ impl LitConflictPool {
         if lits.is_empty() {
             return false;
         }
-        // 試作 `ENOMOTO_MIP_DET1T` の `k` (LCGBANK の LCG の間だけ): 整列・重複の確かめ・見張りの付け直しを節の長さで数える
-        if crate::ticks::lcg_extra() {
-            crate::ticks::add(crate::ticks::PROP, 4 * lits.len() as u64 + 1);
-        }
+        // `ENOMOTO_MIP_DET1T` の `k` (既定) (LCGBANK の LCG の間だけ): 整列・重複の確かめ・見張りの付け直しを節の長さで数える
+        crate::ticks::lcg_count(2, lits.len() as u64 + 1);
         let mut l: Vec<Lit> = lits.to_vec();
         l.sort_by(|a, b| (a.0, a.1).cmp(&(b.0, b.1)).then(a.2.total_cmp(&b.2)));
         use std::hash::{Hash, Hasher};
@@ -825,6 +854,10 @@ impl LitConflictPool {
             self.slot_seq.resize(self.slots.len(), 0);
         }
         self.slot_seq[slot] = self.seq;
+        if self.slot_u.len() < self.slots.len() {
+            self.slot_u.resize(self.slots.len(), f64::NAN);
+        }
+        self.slot_u[slot] = f64::NAN;
         if self.flat_on {
             self.flat_put(slot);
         }
@@ -1103,7 +1136,10 @@ impl LitConflictPool {
                         continue;
                     }
                     // 成り立たない別の文字へ見張りを移す
-                    if let Some(t) = (0..c.len()).find(|&t| t != me && t != other && !holds(p, dom, &c[t])) {
+                    let found = (0..c.len()).find(|&t| t != me && t != other && !holds(p, dom, &c[t]));
+                    // `ENOMOTO_MIP_DET1T` の `k` (既定) (LCGBANK の LCG の間だけ): 節の中を調べた文字の数
+                    crate::ticks::lcg_count(4, found.map_or(c.len(), |t| t + 1) as u64);
+                    if let Some(t) = found {
                         let nk = Self::wkey(&c[t]);
                         self.slot_w[s][w] = t as u32;
                         if nk != key {

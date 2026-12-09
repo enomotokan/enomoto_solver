@@ -557,20 +557,30 @@ pub struct Engine {
     lin: super::linlearn::LinPool,
     /// 診断 `ENOMOTO_MIP_LCGDUP` ([`DupDiag`])
     dup: Option<Box<DupDiag>>,
+    /// 試作 `ENOMOTO_MIP_EQLIT` ([`super::eqlit`]): 同値の文字のまとめの状態 (置いている同値・固定・書き直した行)。行は `rows` の後ろに並べる
+    eq: super::eqlit::State,
+    /// `rows` のうち [`Self::set_rows`] で置いた行 (前に並べる)
+    ext_rows: std::sync::Arc<Vec<(Vec<(usize, f64)>, f64, bool)>>,
 }
 
-/// 試作 `ENOMOTO_MIP_LCGCONT` (analysis/lcgdup_20261208): 学んだ節の課す文字が連続列で、緩めた否定が定義域を締めないとき、
+/// `ENOMOTO_MIP_LCGCONT` (analysis/lcgdup_20261208、既定は形 4): 学んだ節の課す文字が連続列で、緩めた否定が定義域を締めないとき、
 /// 決定を全部打ち消す節で代える (同じ衝突の学び直しの輪を断つ)
 pub fn lcgcont() -> bool {
     lcgcont_mode() != 0
 }
 
 /// `ENOMOTO_MIP_LCGCONT` の形: 1 = 決定を打ち消す節を溜めに足し、成り立たない文字が 1 つならその否定を課す、2 = 1 つのときだけ足して課す、
-/// 3 = 溜めに足さず、1 つのときだけ課す (理由の表にだけ置く)。どれも大域でない節 (探索役の中だけで使う節) にも使う
+/// 3 = 溜めに足さず、1 つのときだけ課す (理由の表にだけ置く)。どれも大域でない節 (探索役の中だけで使う節) にも使う。
+/// 4 = 解析で整数列の UIP まで遡る ([`super::domain::Domain::int_uip`])。それでも課す文字が連続列で定義域を締めないとき (連続列の決定がある・
+/// 遡れない理由があるとき) は形 1 と同じに決定を打ち消す節を使う。5 = 4 に加えて、学んだ節の浅い段の文字を再帰の自己包摂で縮める
+/// ([`super::domain::Domain::rec_min`])。長さの上限は縮約の前の長さで比べ、最初の段の節だけを縮める (12 節で直した)。6 = 5 の初めの形 (上限を縮約の後の長さで比べ、どの段の節も縮める、
+/// [`super::domain::Domain::rec_min_post`])。
+/// 2026-12-09 に既定を 4 にした (analysis/lcgdup_20261208 の 11 節、親の依頼・利用者の承認)。`0`・`off` で前の既定 (何もしない) に戻る
 pub fn lcgcont_mode() -> u8 {
     static V: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
     *V.get_or_init(|| match env_str!("ENOMOTO_MIP_LCGCONT") {
-        None | Some("") | Some("0") | Some("off") => 0,
+        None | Some("") => 4,
+        Some("0") | Some("off") => 0,
         Some(v) => v.parse().unwrap_or(1),
     })
 }
@@ -594,6 +604,8 @@ pub struct DupDiag {
     pub cont: [u64; 3],
     /// 診断 `ENOMOTO_MIP_LCGCONT_DBG`: 最後に決定を打ち消す節を課したときの記録
     pub last: String,
+    /// 衝突で学んだ大域の節 (印なし) の [本数, 長さの和, LBD の和]、決定を打ち消す節 (`LCGCONT`) の [本数, 長さの和]
+    pub size: [u64; 5],
     /// 溜めにある (整数列だけ) の例 (最初の数本、診断の行に出す)
     ex: Vec<Vec<Lit>>,
 }
@@ -632,7 +644,9 @@ impl DupDiag {
 impl Drop for Engine {
     fn drop(&mut self) {
         if let Some(dd) = self.dup.as_ref() {
-            eprintln!("LCGDUP: {{\"n\": {:?}, \"cont\": {:?}, \"ex\": {:?}}}", dd.n, dd.cont, dd.ex);
+            // `rm`: 形 5 の縮約の数 (縮約した組、縮約の前の変更、除いた変更。プロセス全体の累計)
+            let rm: Vec<u64> = super::domain::REC_MIN.iter().map(|a| a.load(std::sync::atomic::Ordering::Relaxed)).collect();
+            eprintln!("LCGDUP: {{\"n\": {:?}, \"cont\": {:?}, \"size\": {:?}, \"rm\": {:?}, \"ex\": {:?}}}", dd.n, dd.cont, dd.size, rm, dd.ex);
         }
     }
 }
@@ -702,6 +716,9 @@ impl Engine {
         let n = p.n;
         let mut d = dom.clone();
         d.minimize = super::lcgx('e');
+        d.int_uip = matches!(lcgcont_mode(), 4..=6);
+        d.rec_min = matches!(lcgcont_mode(), 5 | 6);
+        d.rec_min_post = lcgcont_mode() == 6;
         d.cut_reason_budget = u64::MAX;
         d.proof_reason_budget = u64::MAX;
         add_engine_knowledge(p, &mut d);
@@ -746,6 +763,8 @@ impl Engine {
             rows: std::sync::Arc::new(Vec::new()),
             row_cols: std::sync::Arc::new(Vec::new()),
             rows_all: false,
+            eq: super::eqlit::State::default(),
+            ext_rows: std::sync::Arc::new(Vec::new()),
             row_stats: [0; 2],
             obj_stats: [0; 2],
             dep_stats: [0; 3],
@@ -890,8 +909,12 @@ impl Engine {
         self.sym = None;
         self.spool = LitConflictPool::new_with(p.n, POOL_CAP, true, true);
         self.ipool = LitConflictPool::new_with(p.n, POOL_CAP, true, true);
-        // 試作 `ENOMOTO_MIP_LINLEARN`: 学んだ線形の行も捨てる (列が変わりうる)
+        // 試作 `ENOMOTO_MIP_LINLEARN`: 学んだ線形の行も捨てる (列が変わりうる)。打ち切り値に頼る印の向き (`dep_mode`) は引き継ぐ
+        let dm = self.lin.dep_mode;
         self.lin = super::linlearn::LinPool::new(p.n, POOL_CAP);
+        self.lin.dep_mode = dm;
+        // 試作 `ENOMOTO_MIP_EQLIT`: 同値の行も捨てる (溜めの節から出たもの。列も変わりうる)
+        self.eq_clear(p);
         self.prop_pos = 0;
         k
     }
@@ -913,6 +936,8 @@ impl Engine {
         self.ipool = LitConflictPool::new_with(p.n, POOL_CAP, true, true);
         self.tainted = false;
         self.unknown_leaves = 0;
+        // 試作 `ENOMOTO_MIP_EQLIT`: 同値の行も捨てる (前の溜めの節から出たもの)
+        self.eq_clear(p);
         self.prop_pos = 0;
     }
 
@@ -1386,6 +1411,9 @@ impl Engine {
         let mut d = dom.clone();
         add_engine_knowledge(p, &mut d);
         d.minimize = old.minimize;
+        d.int_uip = old.int_uip;
+        d.rec_min = old.rec_min;
+        d.rec_min_post = old.rec_min_post;
         d.cut_reason_budget = old.cut_reason_budget;
         d.proof_reason_budget = old.proof_reason_budget;
         self.base = d.stack_len();
@@ -1397,6 +1425,8 @@ impl Engine {
         self.under = false;
         self.rows_all = true;
         self.d = Some(d);
+        // 試作 `ENOMOTO_MIP_EQLIT`: 同値の行も捨てる (始めの定義域が替わる)
+        self.eq_clear(p);
         // 試作 `LCGSYM`: 新しい始めの定義域を変える生成元を外し、外れたら約束に頼る節を捨てる (対称性がなければ何もしない)
         self.recheck_symmetry(p);
     }
@@ -1408,6 +1438,17 @@ impl Engine {
             return;
         }
         self.to_base(p);
+        self.ext_rows = std::sync::Arc::new(rows);
+        self.install_rows(p);
+    }
+
+    /// `rows` を [`Self::set_rows`] の行と、試作 `ENOMOTO_MIP_EQLIT` の行 (後ろ) を並べたものに置き直す。次の伝播で全部の行を調べる
+    fn install_rows(&mut self, p: &MipProblem) {
+        let rows: Vec<(Vec<(usize, f64)>, f64, bool)> = if self.eq.rows.is_empty() {
+            (*self.ext_rows).clone()
+        } else {
+            self.ext_rows.iter().chain(self.eq.rows.iter()).cloned().collect()
+        };
         let mut cols: Vec<Vec<u32>> = vec![Vec::new(); p.n];
         for (r, (c, _, _)) in rows.iter().enumerate() {
             for &(j, _) in c {
@@ -1419,6 +1460,34 @@ impl Engine {
         self.rows = std::sync::Arc::new(rows);
         self.row_cols = std::sync::Arc::new(cols);
         self.rows_all = true;
+    }
+
+    /// 試作 `ENOMOTO_MIP_EQLIT`: 置いている同値の行を捨てる (溜め・定義域・問題を置き換えたとき)
+    fn eq_clear(&mut self, p: &MipProblem) {
+        if self.eq.rows.is_empty() && self.eq.equiv.is_empty() && self.eq.fix.is_empty() {
+            self.eq.clear();
+            return;
+        }
+        self.eq.clear();
+        self.install_rows(p);
+    }
+
+    /// 試作 `ENOMOTO_MIP_EQLIT` の `p` ([`super::eqlit::reduce`]): 前処理の LCG の回の終わりに、学んだ節の溜め・含意の表の組・行の含意の
+    /// グラフで同値の文字をまとめる。写しを始めまで戻し、溜めを書き直したら伝播を記録の始めから流し直す。回さなければ `None`。
+    /// 答え待ちの葉がある間 (`q`) と、対称性の約束を使う間は回さない
+    pub fn eq_round(&mut self, p: &MipProblem) -> Option<super::eqlit::Res> {
+        if self.closed || self.d.is_none() || (self.leafq && self.issued > self.confirmed) || self.sym.is_some() {
+            return None;
+        }
+        self.to_base(p);
+        let r = super::eqlit::reduce(p, &mut self.pool, &self.impl_edges, &mut self.eq)?;
+        if r.rows_changed {
+            self.install_rows(p);
+        }
+        if r.pool_changed {
+            self.prop_pos = 0;
+        }
+        Some(r)
     }
 
     /// 試作 `ENOMOTO_MIP_LCGSHARE`: 木から受け取った節が [矛盾, 締め付け] に使われた回数
@@ -1474,6 +1543,16 @@ impl Engine {
 
     /// ノードの中だけで正しい節 (確かめられない葉を外す決定の否定・解析で大域の節が作れなかったときの決定の否定) を足したか。
     /// 足した後は、学ぶ節も仮定の下の矛盾 (`Under::Unsat`) もそれに頼りうるので、ほかのノード (仮定) では正しくない (試作 `LCGNODE`)
+    /// 試作 `ENOMOTO_MIP_LINPRE` ([`super::linpre`]): これから学ぶ線形の行に、打ち切り値に頼る印を付けるか
+    pub(crate) fn lin_set_dep(&mut self, on: bool) {
+        self.lin.dep_mode = on;
+    }
+
+    /// 試作 `ENOMOTO_MIP_LINPRE`: 打ち切り値に頼らずに学んだ線形の行 ([`super::linlearn::LinPool::feas_rows`])
+    pub(crate) fn lin_feas_rows(&self) -> Vec<(Vec<(usize, f64)>, f64, bool)> {
+        self.lin.feas_rows()
+    }
+
     pub fn is_tainted(&self) -> bool {
         self.tainted
     }
@@ -1649,6 +1728,9 @@ impl Engine {
         d.cut_reason_budget = old.cut_reason_budget;
         d.proof_reason_budget = old.proof_reason_budget;
         d.minimize = old.minimize;
+        d.int_uip = old.int_uip;
+        d.rec_min = old.rec_min;
+        d.rec_min_post = old.rec_min_post;
         for j in 0..lo0.len().min(p.n) {
             if lo0[j] > d.lo[j] {
                 d.tighten_global(p, j, false, lo0[j]);
@@ -1674,6 +1756,8 @@ impl Engine {
         self.has_cont = (0..p.n).any(|j| !p.is_int[j] && d.lo[j] < d.up[j]);
         self.under = false;
         self.d = Some(d);
+        // 試作 `ENOMOTO_MIP_EQLIT`: 問題が替わるので同値の行も捨てる
+        self.eq_clear(p);
         crate::ticks::total() - t0
     }
 
@@ -1758,9 +1842,12 @@ impl Engine {
         let cutoff = self.cutoff;
         let mut obj_dep = self.obj_dep;
         // 試作 `ENOMOTO_MIP_LCGSHARE` の `p`: 受け取った行 (共有の参照なので写さない)
-        let rows = self.rows.clone();
-        let row_cols = self.row_cols.clone();
+        let mut rows = self.rows.clone();
+        let mut row_cols = self.row_cols.clone();
         let mut rows_all = self.rows_all;
+        // 試作 `ENOMOTO_MIP_EQLIT`: 同値の行を置いている間は、写しの始めから伝播し直すたびに行を全部調べる (始めの段の締めは後戻りで消え、
+        // 境界の変わった列を含む行だけを調べる形では、動かない列の固定・同値の行が働かないため)
+        let mut eq_rows = !self.eq.rows.is_empty();
         // 試作 `ENOMOTO_MIP_LINLEARN` ([`super::linlearn`]): 葉の証明の行 (`o` なら目的の行の矛盾も) を c-MIR で強めて学び、伝播に使う
         // 試作 `ENOMOTO_MIP_RCROW`: 外から足した行 (被約費用の行) があれば、線形の行の伝播を回す
         let lin_on = super::linlearn::on() || self.lin.has_ext;
@@ -1850,7 +1937,7 @@ impl Engine {
                 // 試作 `ENOMOTO_MIP_LCGSHARE` の `p`: 木から受け取った行 (境界の変わった列を含むもの。置き直した直後は全部) で締める。締めた変更の
                 // 理由は表の行 (係数, 右辺) にして、解析で遡れるようにする。破れていれば、その行から解析する
                 if !rows.is_empty() {
-                    let mut idx: Vec<u32> = if std::mem::take(&mut rows_all) {
+                    let mut idx: Vec<u32> = if std::mem::take(&mut rows_all) || (eq_rows && prop_pos.min(s0) <= base) {
                         (0..rows.len() as u32).collect()
                     } else {
                         let mut v: Vec<u32> = Vec::new();
@@ -1895,7 +1982,7 @@ impl Engine {
                 }
                 // 試作 `ENOMOTO_MIP_LINLEARN`: 学んだ線形の行 (境界の変わった列を含むものと新しいもの。整理の後と始めに戻した後は全部) で締める。
                 // 理由は表の行 (係数, 右辺) にする (受け取った行と同じ形。説明の持ち上げもそのまま使える)。破れていれば、その行から解析する
-                let tlin = lin_conf.then(std::time::Instant::now);
+                let tlin = lin_conf.then(super::linlearn::LinClock::start);
                 if lin_on && lin.len() > 0 {
                     let idx: Vec<u32> = if std::mem::take(&mut lin.all) {
                         lin.fresh.clear();
@@ -1946,9 +2033,9 @@ impl Engine {
                     }
                 }
                 if let Some(t) = tlin {
-                    lin.us[1] += t.elapsed().as_micros() as u64;
+                    lin.us[1] += t.us();
                 }
-                let tcl = lin_conf.then(std::time::Instant::now);
+                let tcl = lin_conf.then(super::linlearn::LinClock::start);
                 let tl = &mut table;
                 let mut tagger = |c: &[Lit], dd: &mut Domain| {
                     tl.push(encode(c));
@@ -1956,7 +2043,7 @@ impl Engine {
                 };
                 let pres = pool.propagate_tag(p, &mut d, prop_pos.min(s0), Some(&mut tagger));
                 if let Some(t) = tcl {
-                    lin.us[2] += t.elapsed().as_micros() as u64;
+                    lin.us[2] += t.us();
                 }
                 if pres.is_err() {
                     d.set_external(false);
@@ -2107,6 +2194,8 @@ impl Engine {
                     }
                 };
                 let ta = std::time::Instant::now();
+                // LINLEARN の門 (段 5) に渡す節の解析の時間 ([`super::linlearn::LinClock`]。`ENOMOTO_MIP_DET1T` の `w` なら手間)
+                let ta_lin = super::linlearn::LinClock::start();
                 super::domain::LIFT_OBJ_START.with(|c| c.set(obj_start));
                 let confs = d.analyze_multi_bumps(p, start, prm.max_len, false, Some(&mut bumps), Some(&lookup));
                 super::domain::LIFT_OBJ_START.with(|c| c.set(false));
@@ -2115,7 +2204,7 @@ impl Engine {
                 // 約束 (対称性) の行は遡らない)。溜めに入れるかは、節を決めた後に成果で決める
                 // 段 5 (`g`): 線形の成果が節に及ばない間は、節の解析の時間 × 成果の比の分だけ線形の解析をする
                 let lin_res = if lin_conf && !tainted && st_kind == 0 && {
-                    let cu = ta.elapsed().as_micros() as u64;
+                    let cu = ta_lin.us();
                     lin.us[3] += cu;
                     lin.gate(cu, pool.stats[0][1] + pool.stats[0][2])
                 } {
@@ -2234,6 +2323,12 @@ impl Engine {
                 }
                 if global && !tainted && !marked {
                     if let Some(dd) = self.dup.as_mut() {
+                        let mut lvs: Vec<u32> = pl.iter().map(|&(_, l)| l).collect();
+                        lvs.sort_unstable();
+                        lvs.dedup();
+                        dd.size[0] += 1;
+                        dd.size[1] += learned.len() as u64;
+                        dd.size[2] += lvs.len() as u64;
                         dd.note(p, &pool, &learned, false);
                     }
                 }
@@ -2315,11 +2410,13 @@ impl Engine {
                     let c = cont_dec;
                     let op: Vec<Lit> = c.iter().filter(|l| !lit_holds(p, &d, l)).copied().collect();
                     let cm = lcgcont_mode();
-                    if (cm == 1 || (cm == 2 && op.len() == 1)) && pool.add(&c, false) {
+                    if (cm == 1 || (4..=6).contains(&cm) || (cm == 2 && op.len() == 1)) && pool.add(&c, false) {
                         pool.set_last_lbd(c.len().max(1) as u32);
                         pool.rewatch_last_import(p, &d);
                     }
                     if let Some(dd) = self.dup.as_mut() {
+                        dd.size[3] += 1;
+                        dd.size[4] += c.len() as u64;
                         dd.cont[1] += 1;
                         dd.cont[2] += (op.len() == 1) as u64;
                         if env_str!("ENOMOTO_MIP_LCGCONT_DBG").is_some() {
@@ -2408,6 +2505,22 @@ impl Engine {
                             prop_pos = 0;
                         }
                         simp_s0 = crate::ticks::total();
+                    }
+                    // 試作 `ENOMOTO_MIP_EQLIT` の `r` ([`super::eqlit`]): 再スタートで、途中で学んだ長さ 2 の節も材料にして同値の文字をまとめる
+                    // (答え待ちの葉がある間と、対称性の約束を使う間は回さない)
+                    if super::eqlit::has('r') && !(leafq && issued > self.confirmed) && sym.is_none() {
+                        if let Some(r) = super::eqlit::reduce(p, &mut pool, &self.impl_edges, &mut self.eq) {
+                            if r.pool_changed {
+                                prop_pos = 0;
+                            }
+                            if r.rows_changed {
+                                self.install_rows(p);
+                                rows = self.rows.clone();
+                                row_cols = self.row_cols.clone();
+                                rows_all = true;
+                                eq_rows = !self.eq.rows.is_empty();
+                            }
+                        }
                     }
                     if out.restarts >= prm.max_restarts {
                         out.end = End::Timeout;

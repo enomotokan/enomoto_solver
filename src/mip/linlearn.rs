@@ -1,4 +1,4 @@
-//! 試作 `ENOMOTO_MIP_LINLEARN` (既定オフ、docs/backlog.md の末尾「線形の制約で学ぶ衝突解析に c-MIR を援用する」の段 1、
+//! `ENOMOTO_MIP_LINLEARN` (2026-12-08 から既定で `1cdrg`、`0`・`off` で切。もとは試作、docs/backlog.md の末尾「線形の制約で学ぶ衝突解析に c-MIR を援用する」の段 1、
 //! analysis/linlearn_20261207): LCG の探索役が葉の LP から受け取った証明の行 (Farkas か双対証明。行の足し合わせなので大域的に正しい) を
 //! c-MIR の丸めで強め、学んだ線形の制約として持ち、伝播に使う。
 //!
@@ -36,14 +36,19 @@ use super::domain::{cut_reason_id, ConflictSrc, ConflictStart, Domain, OBJ_REASO
 use super::problem::MipProblem;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+/// 切り替えの値。既定は `1cdrg` (2026-12-08、親の依頼・利用者の承認。analysis/linlearn_20261207 の 22 節)。`0`・`off` で前の形 (切)
+fn mode() -> Option<&'static str> {
+    env_def!("ENOMOTO_MIP_LINLEARN", "1cdrg")
+}
+
 /// 切り替えが立っているか
 pub(crate) fn on() -> bool {
-    env_str!("ENOMOTO_MIP_LINLEARN").is_some_and(|v| v != "0" && v != "off")
+    mode().is_some()
 }
 
 /// 目的の行の衝突からも学ぶか (`o`)
 pub(crate) fn obj_on() -> bool {
-    on() && env_str!("ENOMOTO_MIP_LINLEARN").is_some_and(|v| v.contains('o'))
+    on() && mode().is_some_and(|v| v.contains('o'))
 }
 
 fn check_on() -> bool {
@@ -372,6 +377,9 @@ struct Row {
     card: bool,
     /// 試作 `ENOMOTO_MIP_RCROW` ([`super::rcrow`]): 外から足した行の右辺の式 (σ, base, 右辺を切り下げてよいか)。右辺は σ U − base
     ext: Option<(f64, f64, bool)>,
+    /// 打ち切り値 (目的の上界) に頼って学んだかもしれない行 (入れたときの [`LinPool::dep_mode`]。外の行も立てる)。
+    /// 試作 `ENOMOTO_MIP_LINPRE` ([`super::linpre`]) は、立っていない行だけを前処理に返す
+    dep: bool,
 }
 
 /// 学んだ線形の行の溜め (LCG の探索役が持つ)
@@ -404,11 +412,14 @@ pub(crate) struct LinPool {
     pub has_ext: bool,
     /// 段 5 (`g`): 線形の解析に使ってよい時間の残り (マイクロ秒、負なら飛ばす)
     credit: f64,
+    /// これから入れる行を打ち切り値に頼るものとして印を付ける (前処理の LCG が、打ち切り値で探す間と、溜めの節が打ち切り値に頼る間に立てる)。
+    /// 印のない行は、元の行と列の境界・整数性だけから導いた行 (実行可能性だけの推論)
+    pub(crate) dep_mode: bool,
 }
 
 impl Default for LinPool {
     fn default() -> Self {
-        LinPool { rows: Vec::new(), cols: Vec::new(), cap: 0, keys: Default::default(), clock: 0, all: false, fresh: Vec::new(), st: [0; 13], s2: [0; s2::N], us: [0; 4], cs: [0; 3], ws: Work::default(), ext_st: [0; 6], has_ext: false, credit: 0.0 }
+        LinPool { rows: Vec::new(), cols: Vec::new(), cap: 0, keys: Default::default(), clock: 0, all: false, fresh: Vec::new(), st: [0; 13], s2: [0; s2::N], us: [0; 4], cs: [0; 3], ws: Work::default(), ext_st: [0; 6], has_ext: false, credit: 0.0, dep_mode: false }
     }
 }
 
@@ -420,7 +431,8 @@ impl Drop for LinPool {
             let (ck, bad) = check_stats();
             eprintln!("LINLEARN_EXT: added {} dup {} conflicts {} tightened {} retargets {} live {live} checked {ck} bad {bad}", e[0], e[1], e[2], e[3], e[4]);
         }
-        if self.st[0] > 0 || self.s2[s2::CALLS] > 0 {
+        // 既定で入った後は、数えの行は環境変数を明示したとき (と LINLEARN_CHECK のとき) だけ出す (既定の実行の標準エラーを汚さない)
+        if (env_str!("ENOMOTO_MIP_LINLEARN").is_some() || check_on()) && (self.st[0] > 0 || self.s2[s2::CALLS] > 0) {
             let s = &self.st;
             eprintln!(
                 "LINLEARN: tried {} (obj {}) learned {} fallback {} start {} conflicts {} tightened {} used_rows {} removed {} dup {} live {} checks {} idle {} (skip {})",
@@ -604,6 +616,11 @@ impl LinPool {
         k
     }
 
+    /// 打ち切り値に頼らない行 (印のない行。外の行を除く) を、(係数, 右辺, 一度でも使われたか) で返す (試作 `ENOMOTO_MIP_LINPRE`)
+    pub(crate) fn feas_rows(&self) -> Vec<(Vec<(usize, f64)>, f64, bool)> {
+        self.rows.iter().filter(|w| !w.dep && w.ext.is_none()).map(|w| (w.coefs.clone(), w.rhs, w.used_ever)).collect()
+    }
+
     fn add(&mut self, p: &MipProblem, coefs: Vec<(usize, f64)>, rhs: f64, lbd: u32) {
         self.add_with(p, coefs, rhs, lbd, None)
     }
@@ -635,7 +652,8 @@ impl LinPool {
             self.cols[j].push(r);
         }
         let card = ext.is_none() && card_k(p, &coefs, rhs).is_some();
-        self.rows.push(Row { coefs, rhs, lbd, uses: 0, age: self.clock, used_ever: false, card, ext });
+        let dep = self.dep_mode || ext.is_some();
+        self.rows.push(Row { coefs, rhs, lbd, uses: 0, age: self.clock, used_ever: false, card, ext, dep });
         self.st[1] += 1;
         if !self.all {
             self.fresh.push(r);
@@ -684,6 +702,7 @@ impl LinPool {
     }
 
     /// 段 2: 衝突を線形の制約のまま解析する ([`analyze_in`])。学べたら (係数, 右辺, LBD)。`obj` は目的の行と打ち切り
+    /// (使った時間は [`LinClock`] で数える。`ENOMOTO_MIP_DET1T` の `w` (既定) なら手間で、なければ壁時計のマイクロ秒で)
     /// (診断でデバッグ解が打ち切りより良いときだけ確かめる)
     pub(crate) fn analyze(
         &mut self,
@@ -694,12 +713,12 @@ impl LinPool {
         max_len: usize,
         obj: (&[(usize, f64)], f64),
     ) -> Option<(Vec<(usize, f64)>, f64, u32)> {
-        let t0 = std::time::Instant::now();
+        let t0 = LinClock::start();
         self.s2[s2::CALLS] += 1;
         let mut ws = std::mem::take(&mut self.ws);
         let r = analyze_in(&mut ws, &mut self.s2, p, d, start, look, max_len, obj);
         self.ws = ws;
-        let us = t0.elapsed().as_micros() as u64;
+        let us = t0.us();
         self.us[0] += us;
         self.gate_spent(us);
         r
@@ -792,7 +811,7 @@ pub(crate) enum Offer {
 
 /// 段 4 (値に `r` を含む): 個数の形を節の代わりに入れる (成果で選ぶ)
 fn replace_on() -> bool {
-    div_on() && env_str!("ENOMOTO_MIP_LINLEARN").is_some_and(|v| v.contains('r'))
+    div_on() && mode().is_some_and(|v| v.contains('r'))
 }
 
 /// 個数の形なら ≥ の形 `Σ 補った文字 >= k` の k (2 以上): 0-1 の列だけで、係数の絶対値が全部同じ
@@ -812,7 +831,7 @@ fn card_k(p: &MipProblem, coefs: &[(usize, f64)], rhs: f64) -> Option<f64> {
 
 /// 段 2 (値に `c` を含む): LCG の衝突解析を線形の制約のまま行う (cutting planes 型、RoundingSat・Exact の形)
 pub(crate) fn conf_on() -> bool {
-    on() && env_str!("ENOMOTO_MIP_LINLEARN").is_some_and(|v| v.contains('c'))
+    on() && mode().is_some_and(|v| v.contains('c'))
 }
 
 /// 段 2 の数えの番号 ([`LinPool::s2`])
@@ -875,27 +894,54 @@ pub(crate) mod s2 {
 
 /// 観察用 (値に `a` を含む): 段 2 の線形の制約を成果によらず溜めに入れる
 fn always_add() -> bool {
-    env_str!("ENOMOTO_MIP_LINLEARN").is_some_and(|v| v.contains('a'))
+    mode().is_some_and(|v| v.contains('a'))
 }
 
 /// 観察用 (値に `n` を含む): 段 2 で足した後の c-MIR の丸めをしない (理由の行の丸めは、余裕が負でなくなるときだけ)
 fn no_cmir() -> bool {
-    env_str!("ENOMOTO_MIP_LINLEARN").is_some_and(|v| v.contains('n') || v.contains('d'))
+    mode().is_some_and(|v| v.contains('n') || v.contains('d'))
 }
 
 /// 段 3 (値に `d` を含む): 理由の行を割り算の丸めで足し、足した後は飽和をかける
 fn div_on() -> bool {
-    env_str!("ENOMOTO_MIP_LINLEARN").is_some_and(|v| v.contains('d'))
+    mode().is_some_and(|v| v.contains('d'))
 }
 
 /// 段 5 (値に `g` を含む): 成果が節に及ばない間は線形の解析を間引く ([`LinPool::gate`])
+/// LINLEARN の門 ([`LinPool::gate`]) と溜めの判定 ([`LinPool::offer`]) に使う時間 (`us[0..3]`) の時計。`ENOMOTO_MIP_DET1T` の `w` (既定) なら
+/// 手間の時計 ([`crate::ticks::work_clock`]、1e3 手間 = 1 単位で、マイクロ秒と同じ桁) で数え、1 スレッドで同じ種なら判定が時刻によらず決まる
+/// (壁時計のマイクロ秒で数えると、graph20-20-1rand が 1 スレッド・同じ種で回ごとに分かれた。analysis/det1t_20261208 の 5・6 版目の節)。
+/// `w` がなければ前の形 (壁時計のマイクロ秒)
+pub(crate) enum LinClock {
+    Work(f64),
+    Wall(std::time::Instant),
+}
+
+impl LinClock {
+    pub(crate) fn start() -> Self {
+        if super::solver::det1t('w') {
+            LinClock::Work(crate::ticks::work_clock())
+        } else {
+            LinClock::Wall(std::time::Instant::now())
+        }
+    }
+
+    /// 始めからの時間 (マイクロ秒か、1e3 手間を 1 とした手間。どちらも切り捨て)
+    pub(crate) fn us(&self) -> u64 {
+        match self {
+            LinClock::Work(w0) => ((crate::ticks::work_clock() - w0).max(0.0) * 1e-3) as u64,
+            LinClock::Wall(t) => t.elapsed().as_micros() as u64,
+        }
+    }
+}
+
 fn gate_on() -> bool {
-    env_str!("ENOMOTO_MIP_LINLEARN").is_some_and(|v| v.contains('g'))
+    mode().is_some_and(|v| v.contains('g'))
 }
 
 /// 段 3 (値に `e` を含む): 足した後の C も割り算の丸めで強める
 fn cdiv_on() -> bool {
-    div_on() && env_str!("ENOMOTO_MIP_LINLEARN").is_some_and(|v| v.contains('e'))
+    div_on() && mode().is_some_and(|v| v.contains('e'))
 }
 
 const NONE: usize = usize::MAX;
@@ -1164,6 +1210,8 @@ fn reason_row(p: &MipProblem, look: &dyn Fn(i32) -> Option<(Vec<(usize, f64)>, f
     let (rv, e) = if reason >= 0 {
         let r = reason as usize;
         let row = p.rows.get(r)?;
+        // `ENOMOTO_MIP_DET1T` の `k` (既定) (LCGBANK の LCG の間だけ): 引いた理由の行の長さ
+        crate::ticks::lcg_count(12, row.len() as u64);
         let rp = row.iter().find(|&&(j, _)| j == col)?.1;
         let sign = if upper == (rp > 0.0) { 1.0 } else { -1.0 };
         let e = if sign > 0.0 { p.row_up[r] } else { -p.row_lo[r] };
@@ -1211,6 +1259,8 @@ fn analyze_in(
 ) -> Option<(Vec<(usize, f64)>, f64, u32)> {
     let n = p.n;
     let end = d.stack_len();
+    // `ENOMOTO_MIP_DET1T` の `k` (既定) (LCGBANK の LCG の間だけ): 下の索引の確保と走査、後片付け (列 × 2 + 記録の長さ × 2)
+    crate::ticks::lcg_count(12, (2 * n + 2 * end) as u64);
     if ws.last_lo.len() < n {
         ws.last_lo.resize(n, NONE);
         ws.last_up.resize(n, NONE);
