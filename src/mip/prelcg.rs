@@ -2232,7 +2232,7 @@ pub(crate) fn lcg_probe(p0: &MipProblem, time_cut: Option<f64>, allow_reuse: boo
         let capped = eng.probe_full && env_str!("ENOMOTO_MIP_PRBCMP_CAP").is_none_or(|v| v != "0");
         let max_pass = super::probe_cap_values().4;
         if capped {
-            eng.probe_cap = Some(super::lcg::ProbeCap::new(cols.len()));
+            eng.probe_cap = Some(super::lcg::ProbeCap::new(cols.len()).with_edge_cap(p0.nnz));
         }
         let mut seen: HashSet<(usize, bool, u64)> = HashSet::new();
         let mut seen_eq: HashSet<(usize, usize, bool)> = HashSet::new();
