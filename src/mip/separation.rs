@@ -1056,6 +1056,64 @@ impl<'a, L: MipLp> Solver<'a, L> {
         self.clique_graph.clone().unwrap()
     }
 
+    /// 試作 `ENOMOTO_MIP_LCGCLQ` ([`super::lcgclq`]): 元のクリークのグラフ ∪ 大域の学んだ長さ 2 の節 (印が無限) で LP 解 `x` を切るクリークを探し、
+    /// 元のグラフにない組を含む 3 文字以上のものを返す
+    pub(super) fn lcgclq_separate(&mut self, x: &[f64]) -> Vec<RawCut> {
+        use std::sync::atomic::Ordering::Relaxed;
+        let st = &super::lcgclq::STATS;
+        let p = self.p;
+        let binary: Vec<bool> = (0..p.n).map(|j| p.is_int[j] && self.dom.global_lo[j] == 0.0 && self.dom.global_up[j] == 1.0).collect();
+        let free_bin = |j: usize| binary[j];
+        let mut ge: Vec<(u32, u32)> = self
+            .learned2
+            .iter()
+            .zip(&self.learned2_u)
+            .filter(|&(&(a, b), &u)| u.is_infinite() && a / 2 != b / 2 && free_bin((a / 2) as usize) && free_bin((b / 2) as usize))
+            .map(|(&e, _)| e)
+            .collect();
+        if ge.is_empty() {
+            return Vec::new();
+        }
+        ge.sort_unstable();
+        ge.dedup();
+        let base = self.clique_graph_get();
+        let need = match &self.lcgclq_graph {
+            None => true,
+            Some((_, k)) => ge.len() >= 2 * (*k).max(1),
+        };
+        if need {
+            let fresh = ge.iter().filter(|&&(a, b)| !base.adjacent(a, b)).count();
+            // 元のグラフ (クリークのカットと同じもの) に組を足す (行から作り直すと、前処理の最後の表 `p.pre.clique` の辺を落とす)
+            let g = base.with_extra(&ge);
+            st[2].fetch_add(1, Relaxed);
+            st[3].fetch_add(ge.len() as u64, Relaxed);
+            st[4].fetch_add(fresh as u64, Relaxed);
+            if self.params.verbose {
+                eprintln!("MIP: LCGCLQ: clique graph rebuilt with {} global learned pairs ({} not in the clique graph): {} edges (clique graph {})", ge.len(), fresh, g.num_edges(), base.num_edges());
+            }
+            self.lcgclq_graph = Some((std::sync::Arc::new(g), ge.len()));
+        }
+        let g = self.lcgclq_graph.as_ref().unwrap().0.clone();
+        let raws = g.separate(x, tunable!("ENOMOTO_T_MIP_CLIQUE_MAX", 100usize, usize));
+        st[5].fetch_add(raws.len() as u64, Relaxed);
+        let mut out = Vec::new();
+        for raw in raws {
+            // 文字に直す (係数 +1 は x_j = 1、-1 は x_j = 0)
+            let lits: Vec<u32> = raw.coefs.iter().filter(|&&(j, _)| j < p.n).map(|&(j, c)| if c > 0.0 { 2 * j as u32 } else { 2 * j as u32 + 1 }).collect();
+            if lits.len() < 3 {
+                continue;
+            }
+            let new_pair = (0..lits.len()).any(|i| (i + 1..lits.len()).any(|k| !base.adjacent(lits[i], lits[k])));
+            if !new_pair {
+                continue;
+            }
+            st[6].fetch_add(1, Relaxed);
+            st[7].fetch_add(lits.len() as u64, Relaxed);
+            out.push(raw);
+        }
+        out
+    }
+
     /// `ENOMOTO_MIP_CLIQUE_CUTS=auto` の判定 (試作): 根の LP 解で破れる clique カットだけを LP に入れて解き直し、目的値の伸びが
     /// `ENOMOTO_T_MIP_CLIQUE_AUTO_GAIN` (既定 1e-3) x max(1, |目的値|) を超えれば使う。試した行は外し、LP の状態を戻す。
     /// drayage-25-23 では 99718.79 -> 100121.99 (4e-3、HiGHS の根の下界と同じ)。clique カットを常に使うと misc07 の根は
@@ -8511,6 +8569,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
         } else if clique_on {
             let g = self.clique_graph_get();
             for raw in g.separate(x, self.clique_sig_max().unwrap_or_else(|| tunable!("ENOMOTO_T_MIP_CLIQUE_MAX", 100usize, usize))) {
+                push(Some(raw), &mut cands, self);
+            }
+        }
+        // 試作 `ENOMOTO_MIP_LCGCLQ` ([`super::lcgclq`]): 学んだ大域の長さ 2 の節を足したグラフで、元のグラフにない組を含む 3 文字以上の
+        // クリークを候補にする (根だけ)
+        if super::lcgclq::on() && !light {
+            for raw in self.lcgclq_separate(x) {
                 push(Some(raw), &mut cands, self);
             }
         }

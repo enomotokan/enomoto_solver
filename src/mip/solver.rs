@@ -2388,6 +2388,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     pub(super) learned2_at_build: usize,
     /// `learned2` の組ごとの印 (書いた・取り込んだときの刈りの上限、[`super::knowscope`])。`learned2` と同じ並び
     pub(super) learned2_u: Vec<f64>,
+    /// 試作 `ENOMOTO_MIP_LCGCLQ` ([`super::lcgclq`]): 元のクリークのグラフ ∪ 大域の学んだ組 で作ったグラフと、そのときの大域の学んだ組の数
+    pub(super) lcgclq_graph: Option<(std::sync::Arc<super::clique::CliqueGraph>, usize)>,
     /// 取り込み中の知識の印 (共有の記録・LCG のスレッド・再スタートの持ち越しから入れるとき、その知識の印。自分で学んだときは `None` で今の刈りの上限)
     pub(super) know_imp_u: Option<f64>,
     /// [加えた数, 刈ったノード, 締めた境界]
@@ -8997,6 +8999,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         learned2: Vec::new(),
         learned2_at_build: 0,
         learned2_u: Vec::new(),
+        lcgclq_graph: None,
         know_imp_u: None,
         lit_stats: [0; 3],
         lit_pos: 0,
@@ -33513,7 +33516,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         // 試作 `ENOMOTO_MIP_LEARN2` ([`super::learn2`]): 長さ 2 の 0-1 の節を衝突の組の形で覚える (LCGSYM の写した節は除く)。
         // リテラル `x <= v` (v < 1) は x = 0、`x >= v` (v > 0) は x = 1。衝突の組の文字は 2j が x_j = 1、2j + 1 が x_j = 0
-        if ok && l.len() == 2 && !self.lit_conflicts.mark_img && (super::learn2('r') || super::learn2('e') || super::learn2('t') || (super::scceq::has('r') && !self.params.submip)) {
+        if ok && l.len() == 2 && !self.lit_conflicts.mark_img && (super::learn2('r') || super::learn2('e') || super::learn2('t') || (super::scceq::has('r') && !self.params.submip) || super::lcgclq::on()) {
             let lit = |&(j, upper, v): &(usize, bool, f64)| -> Option<u32> {
                 let bin = self.p.is_int[j] && self.dom.global_lo[j] == 0.0 && self.dom.global_up[j] == 1.0;
                 match (bin, upper) {
@@ -33526,6 +33529,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 if a / 2 != b / 2 {
                     self.learned2.push((a.min(b), a.max(b)));
                     self.learned2_u.push(ku);
+                    if super::lcgclq::on() {
+                        super::lcgclq::STATS[0].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        if ku.is_infinite() {
+                            super::lcgclq::STATS[1].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        }
+                    }
                     knowscope::add(knowscope::Store::Learned2, ku, 1);
                     // `t`: 木の定義域の含意の表にすぐ足す (大域的に成り立つ。足す前に固定された列からは伝播しないが、同じ節はプールが伝播する)。
                     // 学んだ節が前にクリークのカットの表を作ったときの 2 倍になったら、表を作り直させる ([`Self::clique_graph_get`])
@@ -41329,6 +41338,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 if hf[0] > 0 {
                     eprintln!("MIP: CMIRGEN high f0 (> 0.995) CMIR cuts (all threads): made {} (f0 <= 0.999 {}, <= 0.9999 {}, above {}), finished {}, kept {}, dropped by the coefficient range {}, dropped otherwise {}; kept coefficient range <= 1e2 {}, <= 1e4 {}, <= 1e6 {}", hf[0], hf[1], hf[2], hf[3], hf[4], hf[5], hf[6], hf[7], hf[8], hf[9], hf[10]);
                 }
+            }
+            if super::lcgclq::on() {
+                let st: Vec<u64> = super::lcgclq::STATS.iter().map(|a| a.load(std::sync::atomic::Ordering::Relaxed)).collect();
+                eprintln!("MIP: LCGCLQ (all threads): learned 2-literal 0-1 clauses {} (global {}), graph rebuilds {}, global learned pairs used {} (not in the clique graph {}), cliques separated {}, candidates (>= 3 literals with a new pair) {}, candidate literals {}", st[0], st[1], st[2], st[3], st[4], st[5], st[6], st[7]);
             }
             if super::cutclq::on() {
                 let st: Vec<u64> = super::cutclq::STATS.iter().map(|a| a.load(std::sync::atomic::Ordering::Relaxed)).collect();
