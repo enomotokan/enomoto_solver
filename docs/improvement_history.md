@@ -12963,4 +12963,3 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
   - fuzzthreads の 15 本 × 1T・4T で誤答 0。
   - check_default 一致。
   - cargo test 483 通過。
-
