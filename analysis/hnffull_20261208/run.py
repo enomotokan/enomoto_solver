@@ -27,10 +27,10 @@ _r = subprocess.run([sys.executable, "-c", "import enomoto_solver as e; print(e.
                     env={kk: v for kk, v in os.environ.items() if not kk.startswith("ENOMOTO_")})
 _pkg = Path(_r.stdout.strip()).parent
 COMMIT = subprocess.run(["git", "-C", str(_pkg), "rev-parse", "--short=9", "HEAD"], capture_output=True, text=True).stdout.strip()
-_dirty = subprocess.run(["git", "-C", str(_pkg), "status", "--porcelain", "--untracked-files=no", "--", "src", "Cargo.toml", "Cargo.lock"],
+_dirty = subprocess.run(["git", "-C", str(_pkg), "status", "--porcelain", "--untracked-files=no", "--", ":/src", ":/Cargo.toml", ":/Cargo.lock"],
                         capture_output=True, text=True).stdout.strip()
 # src・Cargo.* が BUILD と同じか (台本の直しのコミットに進んでいてもよい。src が違えば止まる)
-_diff = subprocess.run(["git", "-C", str(_pkg), "diff", "--quiet", BUILD, "HEAD", "--", "src", "Cargo.toml", "Cargo.lock"]).returncode
+_diff = subprocess.run(["git", "-C", str(_pkg), "diff", "--quiet", BUILD, "HEAD", "--", ":/src", ":/Cargo.toml", ":/Cargo.lock"]).returncode
 if _diff != 0 or _dirty:
     sys.exit(f"入っている enomoto_solver ({_pkg}) のコミット {COMMIT} の src が cfg.BUILD {BUILD} と違う、または src に変更がある ({_dirty!r})。"
              f" README の手順で checkout してビルドし直してから回す")

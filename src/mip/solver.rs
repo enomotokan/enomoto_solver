@@ -1573,6 +1573,9 @@ pub(super) struct Solver<'a, L: MipLp> {
     /// (木の溜めの通し番号, 選んだ本数, Global だけか)
     pub(super) hc_pool: Option<super::conflict_pool::LitConflictPool>,
     pub(super) hc_at: Option<(u64, usize, bool)>,
+    /// 前処理の LCG ([`super::prelcg::take_for_solver`]) から受け取った長さ 2 以上の節 (木の溜めに入れないもの) と、Global か
+    /// (打ち切り値に頼らずに学んだか)。解探しの候補に混ぜる (順位は溜めにない節の `S` と同じ 1 / 長さ)
+    pub(super) hc_extra: Vec<(Vec<super::conflict_pool::Lit>, bool)>,
     /// 根のヒューリスティクス 1 回の時間の上限 (`ENOMOTO_T_MIP_ROOT_DIVE_TIME_FRAC`。[`Solver::time_up`] が見る)
     pub(super) heur_stop: Option<Instant>,
     /// 試作 `ENOMOTO_MIP_NODEROLE` の潜りの間だけ真: `heur_stop` を LP の求解の期限にもする ([`Self::limits`])。潜りの中の 1 回の LP が重いと、
@@ -8500,6 +8503,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         heur_label: "",
         hc_pool: None,
         hc_at: None,
+        hc_extra: Vec::new(),
         heur_stop: None,
         nr_stop_lp: false,
         rootcap_until: None,
@@ -11196,13 +11200,23 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     *tt = Instant::now();
                 }
             };
-            if !late_o && !orig_only && env_str!("ENOMOTO_MIP_NO_ONEOPT").is_none() && self.one_opt(&mut x) {
-                let z2 = self.p.objective(&x);
-                if z2 < z && self.p.is_feasible(&x, FEASTOL) {
-                    if self.params.verbose {
-                        eprintln!("MIP: oneopt improved {z:.10e} -> {z2:.10e}");
+            // oneopt は写しの上で動かし、今の問題で実行可能で目的値が良くなったときだけ取り替える。前は `x` をその場で動かし、確かめに
+            // 落ちても動かした `x` を暫定解にしていた (既定の 4T の誤答、fuzz_bigbound の rc 種 72: 上限 9.2e17 の列の値 9.2e17 を 0 に
+            // 下げる幅を、活動量 −9.2e17 + 3 の行の余裕 9.2e17 − 3 が浮動小数で 9.2e17 に丸まるので許し、行を 3 破る解を返した。
+            // analysis/finclean_20261209 の README)
+            if !late_o && !orig_only && env_str!("ENOMOTO_MIP_NO_ONEOPT").is_none() {
+                let mut y = x.clone();
+                if self.one_opt(&mut y) {
+                    let z2 = self.p.objective(&y);
+                    if z2 < z && self.p.is_feasible(&y, FEASTOL) {
+                        if self.params.verbose {
+                            eprintln!("MIP: oneopt improved {z:.10e} -> {z2:.10e}");
+                        }
+                        x = y;
+                        z = z2;
+                    } else if self.params.verbose && !self.p.is_feasible(&y, FEASTOL) {
+                        eprintln!("MIP: oneopt result infeasible in the current problem ({z2:.10e}); kept the solution {z:.10e}");
                     }
-                    z = z2;
                 }
             }
             // `ENOMOTO_MIP_TWOOPT`: twoopt (SCIP の heur_twoopt、[`Self::two_opt`]) で 2 列を同時に動かし、動いたら oneopt をもう一度
@@ -11682,6 +11696,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         if let Some(e) = self.hy_lcg.as_mut() {
                             e.reset_heuristics(p, phase);
                         }
+                    }
+                    // 試作 `ENOMOTO_MIP_HEURCL`: 木の溜めに入れない長さ 2 以上の節を解探しの候補に取っておく
+                    if heurcl('d') || heurcl('r') || heurcl('n') || heurcl('s') {
+                        let g = !super::prelcg::taken_obj_dep();
+                        self.hc_extra = cl.iter().filter(|c| c.len() > 1).map(|c| (c.clone(), g)).collect();
                     }
                     // `t`: 木の衝突の溜めには入れない (探索役の中だけで使う)。既定は長さ 1 の節だけ (木が大域的な境界に直す)、`T` なら全部
                     if !super::prelcg::has('t') {
@@ -19121,7 +19140,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
             if self.lcgt.is_some() && super::lcgthread::has('e') {
                 let depth = plunge.as_ref().map_or(0, |n| n.depth);
                 let w = self.lcg_open_weight(depth);
-                let cnt = self.lit_conflicts.lcg_stats[0] + self.lit_conflicts.lcg_stats[1];
+                // `k`: LCG の節が矛盾に使われた数だけ (締めに使われた数は数えない)
+                let cnt = self.lit_conflicts.lcg_stats[0] + if super::lcgthread::has('k') { 0 } else { self.lit_conflicts.lcg_stats[1] };
                 let n_tree = self.pool.as_ref().map_or(1, |p| p.threads);
                 let now = self.start.elapsed().as_secs_f64();
                 // `g`: 木が締めた大域の境界の数 (LCG の節から入った分を除く)
@@ -29571,7 +29591,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 return;
             }
         }
-        let cl = self.lit_conflicts.heur_select(global);
+        let extra: Vec<(Vec<super::conflict_pool::Lit>, f64)> =
+            self.hc_extra.iter().filter(|(_, g)| *g || !global).map(|(c, _)| (c.clone(), 1.0 / c.len().max(1) as f64)).collect();
+        let cl = self.lit_conflicts.heur_select(global, &extra);
         hc_add(0, 1);
         hc_add(1, cl.len() as u64);
         self.hc_at = Some((seq, cl.len(), global));
@@ -41613,8 +41635,9 @@ pub(super) fn inf_all() -> bool {
 }
 
 /// `ENOMOTO_MIP_DET1T` の文字 (analysis/det1t_20261120): 1 スレッドで同じ種の結果を再現させるため、時間で決めている所を手間で決める。
-/// 既定 `onilkw` (`onil` は 2026-11-21 に既定化、`k` は 2026-12-08 に既定化 (親の依頼・利用者の承認)、`w` は 2026-12-09 に既定化 (親の依頼、
-/// 利用者の承認済みの DET1T の方針)。`=onilk` で `w` の前の形、`=onil` で `k` の前の形、`=0` で以前の形。
+/// 既定 `onilk` (`onil` は 2026-11-21 に既定化、`k` は 2026-12-08 に既定化 (親の依頼・利用者の承認)。`=onil` で `k` の前の形、`=0` で以前の形。
+/// `w` は 2026-12-09 に既定に入れたが、既定の LINLEARN の門を止めてしまった (節の側の手間がほぼ 0 に数えられた) ので、直すまで既定から外した
+/// (`=onilkw` で入る)。
 /// `ENOMOTO_MIP_TIMEDEP` の既定 `b` と組)。
 /// `o`: 根のカットのループの乱択丸め (OBJPROBE `r`) の枠を、使った壁時計の秒でなく手間で数える。
 /// `n`: 手間の期限の中で解くサブ MIP は、時間の上限を 10 倍の安全網にする ([`Solver::solve_submip_problem`])
@@ -41624,10 +41647,11 @@ pub(super) fn inf_all() -> bool {
 /// 経過・前の改善からの間・使った量・木の窓) を手間の秒で数え、LCG の 1 回を手間の予算で止める (壁時計の期限は 10 倍の安全網)。
 /// LCG の中のふだん数えない手間は、LCG の間だけ [`crate::ticks::lcg_count`] で数える (重みは LCG の 1 回の壁時計の秒に当てはめた値)。
 /// これがないと、1 スレッド・同じ種でも P の 58 問のうち 6 問で道筋が分かれた
-/// `w` (analysis/det1t_20261208 の 6 版目): `ENOMOTO_MIP_LINLEARN` の門と溜めの判定の時間 (`us[0..3]`) を、壁時計のマイクロ秒でなく
-/// 手間の時計 ([`crate::ticks::work_clock`]) で数える ([`super::linlearn::LinClock`])。これがないと graph20-20-1rand が 1 スレッドで分かれた
+/// `w` (試作、既定から外した。analysis/det1t_20261208 の 6 版目): `ENOMOTO_MIP_LINLEARN` の門と溜めの判定の時間 (`us[0..3]`) を、壁時計のマイクロ秒でなく
+/// 手間の時計 ([`crate::ticks::work_clock`]) で数える ([`super::linlearn::LinClock`])。これがないと graph20-20-1rand が 1 スレッドで分かれた。
+/// 今の形では節の解析の手間がほぼ 0 に数えられ、LINLEARN の線形の解析がほぼ止まる (misc07 4T で 1514 → 1 回、H7if の知らせ)
 pub(super) fn det1t(c: char) -> bool {
-    env_def!("ENOMOTO_MIP_DET1T", "onilkw").is_some_and(|v| v.contains(c))
+    env_def!("ENOMOTO_MIP_DET1T", "onilk").is_some_and(|v| v.contains(c))
 }
 
 /// 試作 `ENOMOTO_MIP_LIT_EXPLAIN` (p2inf_20261119、既定では使わない): リテラルの衝突のプールの伝播で締めた変更を、衝突を行にしたものから
