@@ -197,6 +197,36 @@ pub(crate) struct Shared {
     /// 試作 `ENOMOTO_MIP_LCGACT` ([`super::pseudocost::lcgact`]): LCG の探索役の活動度の写し (区切りごとに置く) と、その版
     act: std::sync::Mutex<Option<Arc<Vec<f64>>>>,
     act_ver: AtomicU64,
+    /// 試作 `ENOMOTO_MIP_CUBE` ([`cube_on`]): 木のスレッドが出した依頼 (証明の段の開いたノードの仮定)
+    pub(crate) cube_req: Mutex<VecDeque<CubeReq>>,
+    /// 同: 閉じたノードの core (依頼したスレッドの番号, core, 頼った打ち切り値 (定数項を除く))。依頼したスレッドが取り出して衝突の節にする
+    pub(crate) cube_ret: Mutex<Vec<(usize, Vec<Lit>, f64)>>,
+    /// 同の数: 0 依頼, 1 試した, 2 閉じた (Unsat), 3 予算で止まった, 4 汚れ, 5 解, 6 閉じた回の秒 (µs), 7 試した秒 (µs), 8 木が節を入れた数, 9 core が空 (全体が閉じた)
+    pub(crate) cube_st: [AtomicU64; 10],
+    /// 同: 木が依頼を出したら立てる。専用のスレッドの探索の区切りを止める合図 (止めるときにも立てる)
+    pub(crate) cube_kick: AtomicBool,
+}
+
+/// 試作 `ENOMOTO_MIP_CUBE` の依頼 1 つ
+pub(crate) struct CubeReq {
+    /// 依頼した木のスレッドの番号 (`pool_tid`)
+    pub tid: usize,
+    /// ノードの深さ (成果の物差し `g` の重み 0.5^深さ)
+    pub depth: usize,
+    /// 仮定 (整数列の境界のうち大域の境界より締まったもの)
+    pub assum: Vec<Lit>,
+}
+
+/// 試作 `ENOMOTO_MIP_CUBE` (既定は切、analysis/cube_20261209 の段 1。親の依頼・利用者の案): 証明の段 (最後の暫定解の改善から
+/// max(10 秒, 経過の 1 割) が過ぎた。暫定解がなければ求解の始めから) に、木のスレッドが手元の待ち行列の開いたノードのうち刈りの上限との差の
+/// 小さいもの (LP では閉じにくいもの) の仮定を依頼に出す ([`Shared::cube_req`])。専用のスレッドは区切りを 1 つおきに依頼に使い、
+/// 別の探索役 (根の定義域から作る。汚れたら作り直す) で `solve_under` を回す。閉じたら (Unsat) core を依頼したスレッドに返し
+/// ([`Shared::cube_ret`])、そのスレッドは core を衝突の節にする (ノードを取り出したときに節の伝播で刈れる。ほかのノードにも効く)。
+/// core が空なら全体が閉じた。学んだ節は今までどおり木へ出す。成果の物差し `g` には閉じたノードの 0.5^深さ を足す。
+/// 値の文字はまだない (`1` など何でも)
+pub(crate) fn cube_on() -> bool {
+    static F: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *F.get_or_init(|| env_str!("ENOMOTO_MIP_CUBE").is_some_and(|v| !v.is_empty() && v != "0" && v != "off"))
 }
 
 /// `q`: 葉の LP の仕事 (番号, 葉の列の境界, 出したときの打ち切り値, 出した時刻)
@@ -582,6 +612,7 @@ fn report(sh: &Shared) {
 impl Handle {
     pub(crate) fn stop_join(&mut self) {
         self.sh.stop.store(true, Ordering::Relaxed);
+        self.sh.cube_kick.store(true, Ordering::Relaxed);
         if let Some(t) = self.th.take() {
             let _ = t.join();
             report(&self.sh);
@@ -840,6 +871,7 @@ pub(crate) fn spawn(
     start: Instant,
     ticks0: f64,
     cores: usize,
+    cube_dom: Option<Domain>,
 ) -> Option<Handle> {
     let mg = if crate::memguard::on() {
         Some(crate::memguard::acquire(crate::memguard::Kind::Worker, crate::memguard::est_copy(p.m, p.n, p.nnz))?)
@@ -878,6 +910,11 @@ pub(crate) fn spawn(
             // 1 区切りの手間: 前の区切りの間に 0 番のスレッドが使った手間 (最初は起こすまでの手間)。0 番のスレッドが取り込んでいなければ前のまま
             let mut budget = ticks0.max(f64::MIN_POSITIVE);
             let me = own_tid();
+            // 試作 `ENOMOTO_MIP_CUBE`: 依頼を試す探索役 (根の定義域から作る) と、区切りを 1 つおきに依頼に使う印
+            let mut ceng: Option<Engine> = None;
+            // 依頼に使った秒と、依頼があってからの探索の秒 (依頼と探索に秒をおおよそ半分ずつ回す)
+            let (mut cube_t, mut main_t) = (0.0f64, 0.0f64);
+            let mut clogic: Option<LogicView> = cube_dom.as_ref().map(|d| LogicView::build(p, &d.global_lo, &d.global_up));
             // 根の段で空きを見直す間合い: 前の区切りの壁時計の秒 (最初は見張りと同じ 0.5 ms)
             let mut wait = std::time::Duration::from_micros(500);
             while !sh.stop.load(Ordering::Relaxed) && deadline.is_none_or(|d| Instant::now() < d) {
@@ -923,13 +960,104 @@ pub(crate) fn spawn(
                 let k0 = crate::ticks::total();
                 let tt0 = sh.tree_ticks();
                 let lim0 = sh.limit();
-                let (_, out) = eng.solve_under(
-                    p,
-                    logic.as_mut(),
-                    &Params { budget_ticks: budget, deadline, max_len, obj: &obj, phase: Vec::new(), stop: Some(if leafq { &rstop } else { &sh.stop }), max_restarts: 1 },
-                    &mut h,
-                    &[],
-                );
+                // 試作 `ENOMOTO_MIP_CUBE`: 依頼があり、依頼に使った秒が探索の秒以下なら、この区切りを依頼に使う。
+                // 依頼に使った秒が探索の秒以下の間は、探索の区切りを依頼の合図 (`cube_kick`) で止める (秒を半分ずつに寄せる)
+                let creq = if cube_dom.is_some() && cube_t <= main_t { sh.cube_req.lock().unwrap().pop_front() } else { None };
+                let kickable = cube_dom.is_some() && creq.is_none() && cube_t <= main_t;
+                if kickable {
+                    sh.cube_kick.store(false, Ordering::Relaxed);
+                    // 合図を下ろす前に来た依頼は、次の区切りで受ける
+                    if !sh.cube_req.lock().unwrap().is_empty() {
+                        sh.cube_kick.store(true, Ordering::Relaxed);
+                    }
+                }
+                let is_cube = creq.is_some();
+                let mut cube_gain = 0.0f64;
+                let out = if let Some(rq) = creq {
+                    if ceng.is_none() {
+                        // 好む値: 暫定解があればそれ、なければ列の下限 (なければ上限、0) (探索役は並びが列の数だけあると見る)
+                        let d0 = cube_dom.as_ref().unwrap();
+                        let ph: Vec<f64> = if h.x0.len() == p.n {
+                            h.x0.clone()
+                        } else {
+                            (0..p.n).map(|j| if d0.lo[j].is_finite() { d0.lo[j] } else if d0.up[j].is_finite() { d0.up[j] } else { 0.0 }).collect()
+                        };
+                        let mut e = Engine::new(p, d0, ph, true);
+                        e.set_dup_who(1);
+                        ceng = Some(e);
+                    }
+                    let e = ceng.as_mut().unwrap();
+                    let ku = sh.limit().min(h.own_lim);
+                    let tc = Instant::now();
+                    let (u, mut o) = e.solve_under(
+                        p,
+                        clogic.as_mut(),
+                        &Params { budget_ticks: budget, deadline, max_len, obj: &obj, phase: Vec::new(), stop: Some(&sh.stop), max_restarts: 1 },
+                        &mut h,
+                        &rq.assum,
+                    );
+                    let us = tc.elapsed().as_micros() as u64;
+                    let tainted = e.is_tainted();
+                    let cs = &sh.cube_st;
+                    cs[1].fetch_add(1, Ordering::Relaxed);
+                    cs[7].fetch_add(us, Ordering::Relaxed);
+                    let mut all_closed = false;
+                    if tainted {
+                        // ノードの中だけの節を足した探索役: 閉じた・学んだ節はそれに頼りうるので使わず、探索役を作り直す
+                        ceng = None;
+                        o.learned.clear();
+                        o.learned_img.clear();
+                        o.learned_lbd.clear();
+                        cs[4].fetch_add(1, Ordering::Relaxed);
+                    } else {
+                        match u {
+                            super::lcg::Under::Unsat { core, .. } => {
+                                cs[2].fetch_add(1, Ordering::Relaxed);
+                                cs[6].fetch_add(us, Ordering::Relaxed);
+                                if core.is_empty() {
+                                    cs[9].fetch_add(1, Ordering::Relaxed);
+                                    all_closed = true;
+                                } else {
+                                    sh.cube_ret.lock().unwrap().push((rq.tid, core, ku));
+                                    cube_gain += 0.5f64.powi(rq.depth.min(1000) as i32);
+                                }
+                            }
+                            super::lcg::Under::Sat(_) => {
+                                cs[5].fetch_add(1, Ordering::Relaxed);
+                            }
+                            _ => {
+                                cs[3].fetch_add(1, Ordering::Relaxed);
+                            }
+                        }
+                    }
+                    // 仮定つきの探索の「閉じた」は仮定の下の話。全体が閉じたのは core が空のときだけ
+                    o.end = if all_closed {
+                        super::lcg::End::Closed
+                    } else if o.end == super::lcg::End::Closed {
+                        super::lcg::End::Timeout
+                    } else {
+                        o.end
+                    };
+                    o
+                } else {
+                    eng.solve_under(
+                        p,
+                        logic.as_mut(),
+                        &Params { budget_ticks: budget, deadline, max_len, obj: &obj, phase: Vec::new(), stop: Some(if leafq { &rstop } else if kickable { &sh.cube_kick } else { &sh.stop }), max_restarts: 1 },
+                        &mut h,
+                        &[],
+                    )
+                    .1
+                };
+                if cube_dom.is_some() {
+                    let el = t.elapsed().as_secs_f64();
+                    if is_cube {
+                        cube_t += el;
+                    } else if !sh.cube_req.lock().unwrap().is_empty() || (kickable && sh.cube_kick.load(Ordering::Relaxed)) {
+                        // 依頼が来た区切りの探索の秒 (証明の段の前の探索は数えない)
+                        main_t += el;
+                    }
+                }
                 let dtt = sh.tree_ticks() - tt0;
                 if dtt > 0.0 {
                     budget = dtt;
@@ -974,6 +1102,9 @@ pub(crate) fn spawn(
                 }
                 // `g`: この区切りで学んだ節の重み (木へ出す節。`q` の受け取りの節は下で足す)
                 let mut gain = if gain_g { out.learned.iter().chain(out.learned_img.iter()).map(|c| gw.weight(p, c)).sum::<f64>() } else { 0.0 };
+                if gain_g {
+                    gain += cube_gain;
+                }
                 if !out.learned.is_empty() || !out.learned_img.is_empty() {
                     let mut g = sh.out.lock().unwrap();
                     let mut lb = out.learned_lbd;
@@ -1026,6 +1157,10 @@ pub(crate) fn spawn(
                     e.p_lcg += gain;
                     e.g_lcg[0] += gain;
                     e.g_dup = gw.dup;
+                }
+                // 試作 `ENOMOTO_MIP_CUBE`: 閉じたノードの重み (木の成果と同じ 0.5^深さ) を LCG の成果に足す (`g` では上の gain に入っている)
+                if !gain_g {
+                    e.p_lcg += cube_gain;
                 }
                 if stage2 && sh.swing.load(Ordering::Relaxed) && e.tree_better() {
                     let now = start.elapsed().as_secs_f64();
