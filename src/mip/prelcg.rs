@@ -1413,8 +1413,11 @@ fn round_inner(prob: &mut MipProblem, verbose: bool) -> Round {
                 for c in &out.learned {
                     s.n_keys.insert(key(c));
                 }
-                let to_main: Vec<Vec<Lit>> = help_share.iter().flatten().cloned().collect();
-                s.n_st[7] += s.eng.import_clauses(prob, &to_main) as u64;
+                // `O` (比べ用): 補助の節を主の探索役 (木へ持ち越す) に渡さない (前処理への成果の和と、補助どうしの渡し合いはそのまま)
+                if !has('O') {
+                    let to_main: Vec<Vec<Lit>> = help_share.iter().flatten().cloned().collect();
+                    s.n_st[7] += s.eng.import_clauses(prob, &to_main) as u64;
+                }
                 for (i, hp) in s.helpers[..nh].iter_mut().enumerate() {
                     let mut give = main_share.clone();
                     for (k, hsh) in help_share.iter().enumerate() {
@@ -1952,6 +1955,11 @@ fn round_inner(prob: &mut MipProblem, verbose: bool) -> Round {
     s.st.ticks += used;
     s.last_end = crate::ticks::total();
     s.st.per_round.push([budget, used, gain, (s.st.leaf_lp[0] - lp0.0) as f64, s.st.leaf_lp_secs - lp0.1]);
+    // 試作 `ENOMOTO_MIP_PRBORD` の `l` ([`super::prbord`]、HNG2): 回の終わりの探索役の活動度 (VSIDS) を、プロービングの並べ方に渡す
+    if super::prbord::has('l') {
+        let act: Vec<(usize, f64)> = s.eng.activity().iter().copied().enumerate().filter(|&(j, a)| j < prob.n && a > 0.0).collect();
+        super::prbord::note_lcg_activity(prob.n, &act);
+    }
     s.lo.clone_from(&prob.col_lo);
     s.edges_len = prob.conflict_edges.len();
     s.up.clone_from(&prob.col_up);
@@ -2562,6 +2570,10 @@ pub(crate) fn lcg_probe(p0: &MipProblem, time_cut: Option<f64>, allow_reuse: boo
     // 候補: 始めの伝播の後に 0-1 の整数列 (普通のプロービングと同じ。一般整数の列も伝播で [0, 1] になれば試す)
     let mut cols: Vec<usize> = (0..n).filter(|&j| p0.is_int[j] && dom.lo[j] == 0.0 && dom.up[j] == 1.0).collect();
     cols.sort_by(|&a, &b| p0.cols[b].len().cmp(&p0.cols[a].len()).then(a.cmp(&b)));
+    // 試作 `ENOMOTO_MIP_PRBORD` ([`super::prbord`]、HNG2): 置き換え (`P`) のときは、普通のプロービングと同じ並べ方で並べる (比べの診断では並べない)
+    if time_cut.is_none() && super::prbord::on() {
+        super::prbord::order(p0, &mut cols);
+    }
     let mut out = ProbeOut::default();
     let mut passes = 0u32;
     let mut cut = false;
