@@ -2954,7 +2954,7 @@ pub(crate) fn solve_problem(p: &MipProblem, params: MipParams, use_presolve: boo
     if outer && solver::nodepre_mode().is_some() {
         solver::nodepre_reset();
     }
-    if outer && (solver::heurstat_on() || solver::heurcl('d') || solver::heurcl('r') || solver::heurcl('n') || solver::heurcl('s')) {
+    if outer && (solver::heurstat_on() || solver::heurcl_any()) {
         solver::heurstat_reset();
     }
     let t0 = std::time::Instant::now();
