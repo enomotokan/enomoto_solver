@@ -1170,6 +1170,8 @@ fn reason_row(p: &MipProblem, look: &dyn Fn(i32) -> Option<(Vec<(usize, f64)>, f
     let (rv, e) = if reason >= 0 {
         let r = reason as usize;
         let row = p.rows.get(r)?;
+        // `ENOMOTO_MIP_DET1T` の `k` (既定) (LCGBANK の LCG の間だけ): 引いた理由の行の長さ
+        crate::ticks::lcg_count(12, row.len() as u64);
         let rp = row.iter().find(|&&(j, _)| j == col)?.1;
         let sign = if upper == (rp > 0.0) { 1.0 } else { -1.0 };
         let e = if sign > 0.0 { p.row_up[r] } else { -p.row_lo[r] };
@@ -1217,6 +1219,8 @@ fn analyze_in(
 ) -> Option<(Vec<(usize, f64)>, f64, u32)> {
     let n = p.n;
     let end = d.stack_len();
+    // `ENOMOTO_MIP_DET1T` の `k` (既定) (LCGBANK の LCG の間だけ): 下の索引の確保と走査、後片付け (列 × 2 + 記録の長さ × 2)
+    crate::ticks::lcg_count(12, (2 * n + 2 * end) as u64);
     if ws.last_lo.len() < n {
         ws.last_lo.resize(n, NONE);
         ws.last_up.resize(n, NONE);

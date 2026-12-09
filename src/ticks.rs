@@ -88,9 +88,10 @@ pub fn lcg_extra() -> bool {
 /// `k` の LCG の数の種類 ([`lcg_count`])。0 衝突解析の索引 (列 × 2 + 記録の長さ)、1 説明が読む項、2 節の溜めに足した文字、
 /// 3 見張りの付け直しで並べた文字、4 見張りを移すときに節の中を調べた文字、5 LCG の 1 回の用意 (列 + 非零)、
 /// 6 LCG の間に PROP に足された生の数 (呼び手が前後の差で足す)、7 行を締める ([`crate::mip::domain::Domain::tighten_le_row`]) ときに読む項、
-/// 8〜11 LCG の間に LP・LPIT・LU・LUM に足された生の数 (呼び手が前後の差で足す。重みは既存の重みとの差で、負なら LCG の間だけ減らす)
-pub const LX_N: usize = 12;
-pub const LX_NAMES: [&str; LX_N] = ["anal", "expl", "add", "rewatch", "scan", "setup", "prop", "tight", "lp", "lpit", "lu", "lum"];
+/// 8〜11 LCG の間に LP・LPIT・LU・LUM に足された生の数 (呼び手が前後の差で足す。重みは既存の重みとの差で、負なら LCG の間だけ減らす)、
+/// 12 線形の制約を学ぶ衝突解析 (`ENOMOTO_MIP_LINLEARN`、[`crate::mip::linlearn`]) の索引 (列 × 2 + 記録の長さ × 2) と、引いた理由の行の長さ
+pub const LX_N: usize = 13;
+pub const LX_NAMES: [&str; LX_N] = ["anal", "expl", "add", "rewatch", "scan", "setup", "prop", "tight", "lp", "lpit", "lu", "lum", "lin"];
 
 thread_local! {
     static LX: [Cell<u64>; LX_N] = const { [const { Cell::new(0) }; LX_N] };
@@ -123,7 +124,7 @@ pub fn raw_parts() -> [u64; NK] {
 fn lx_weights() -> &'static [f64; LX_N] {
     static W: std::sync::OnceLock<[f64; LX_N]> = std::sync::OnceLock::new();
     W.get_or_init(|| {
-        let mut w = [0.0, 0.0, 1018.0, 121.0, 1.826, 7.545, 10.1, 2.087, -3.48, 2927.0, -1.994, -1.44];
+        let mut w = [0.0, 0.0, 1018.0, 121.0, 1.826, 7.545, 10.1, 2.087, -3.48, 2927.0, -1.994, -1.44, 0.0];
         for (k, n) in LX_NAMES.iter().enumerate() {
             if let Ok(v) = std::env::var(format!("ENOMOTO_T_TICKS_W_LX_{}", n.to_uppercase())) {
                 if let Ok(x) = v.parse::<f64>() {
