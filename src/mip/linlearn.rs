@@ -1017,7 +1017,7 @@ impl LinClock {
         for (i, &k) in kinds.iter().take(2).enumerate() {
             c0[i] = crate::ticks::lcg_raw_always(&[k]);
         }
-        LinClock { kinds, c0, t0: std::time::Instant::now(), work: super::solver::det1t('w') }
+        LinClock { kinds, c0, t0: std::time::Instant::now(), work: super::solver::det1t_lin_work() }
     }
 
     /// 始めからの手間 (`w` なら、触った項・文字の数に 1 単位あたりの重さ [`lc_weights`] を掛けたマイクロ秒相当。なければ壁時計のマイクロ秒)
