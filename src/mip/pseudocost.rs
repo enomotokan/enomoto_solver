@@ -72,6 +72,24 @@ pub struct Pseudocost {
     /// 写しは 1 スレッドでは LCG を回した後、複数スレッドでは LCG のスレッドが区切りごとに置いたものを木のスレッドが読む ([`super::solver`])
     pub lcg_act: Option<std::sync::Arc<Vec<f64>>>,
     pub lcg_act_avg: f64,
+    /// 試作 `ENOMOTO_MIP_HYNORM` ([`hynorm`]): 観測のある列 (分枝の観測か打ち切りが 1 つでもある列) の、打ち切りの率の両向きの積の和と、その列の数。
+    /// 観測・打ち切りを足すたびに差で直し、スレッドの間の共有・再スタートの写しの後は数え直す ([`Self::cut_recount`])
+    cut_sum: f64,
+    cut_cols: u64,
+    /// 試作 `ENOMOTO_MIP_HYNORM` ([`hynorm`]) を使うか (作るときに読む。テストで切り替える)
+    pub norm: bool,
+}
+
+/// 試作 `ENOMOTO_MIP_HYNORM` (既定は切。親の依頼 (3)、analysis/lcgtree_20261209 の 3 節): [`Pseudocost::hybrid`] の項の正規化をそろえる。
+/// 全部の項を s(v, 平均) = 1 − 1/(1 + v/平均) (平均が 0 なら 0) の同じ形にし、絶対値の下限・定数で割るのをやめる:
+/// - 擬似費用の項: 下限 0.1 (`ENOMOTO_T_MIP_HY_PS_FLOOR`、絶対値) を使わず、平均の積 × 0.25 で割る。向きの値の下限も平均の 1e-6 倍 (相対)。
+///   観測のない向きの平均は他方の平均、両方なければ項は 0 (今は 1.0 を平均にしていた)。目的を定数倍しても点数は変わらない。
+/// - 打ち切りの項: 定数 0.01 で割るのをやめ、観測のある列の打ち切りの率の両向きの積の平均で割る。
+/// - 推論・衝突の項: 今と同じく平均の 2 乗で割るが、`s` の床 0.1 を使わない (平均が 0 なら 0)。
+/// 重み (推論・打ち切り 1e-4、衝突の RAMP、dynw) は変えない
+pub fn hynorm() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| std::env::var("ENOMOTO_MIP_HYNORM").is_ok_and(|v| !v.is_empty() && v != "0" && v != "off"))
 }
 
 /// 試作 `ENOMOTO_MIP_LCGACT` (既定は切。親の依頼、analysis/lcgtree_20261209): 分枝の点数 ([`Pseudocost::hybrid`]) に LCG の活動度を使う。
@@ -135,6 +153,9 @@ impl Pseudocost {
             degen_lin: false,
             lcg_act: None,
             lcg_act_avg: 0.0,
+            cut_sum: 0.0,
+            cut_cols: 0,
+            norm: hynorm(),
         }
     }
 
@@ -186,6 +207,39 @@ impl Pseudocost {
         self.inf_total = self.inf_sum.iter().flatten().sum();
         self.inf_total_n = self.inf_n.iter().flatten().map(|&k| k as u64).sum();
         self.conflict_total = self.conflict.iter().flatten().sum();
+        self.cut_recount();
+    }
+
+    /// 試作 `ENOMOTO_MIP_HYNORM`: 列 `j` に観測 (分枝の観測か打ち切り) があるか
+    fn cut_has(&self, j: usize) -> bool {
+        self.n_up[j] + self.n_down[j] + self.cutoff_up[j] + self.cutoff_down[j] > 0
+    }
+
+    /// 試作 `ENOMOTO_MIP_HYNORM`: 列 `j` の打ち切りの率の両向きの積
+    fn cut_prod(&self, j: usize) -> f64 {
+        self.cutoff_rate(j, false) * self.cutoff_rate(j, true)
+    }
+
+    /// 試作 `ENOMOTO_MIP_HYNORM`: 打ち切りの率の積の和と列の数を数え直す
+    fn cut_recount(&mut self) {
+        let (mut s, mut k) = (0.0, 0u64);
+        for j in 0..self.len() {
+            if self.cut_has(j) {
+                s += self.cut_prod(j);
+                k += 1;
+            }
+        }
+        self.cut_sum = s;
+        self.cut_cols = k;
+    }
+
+    /// 試作 `ENOMOTO_MIP_HYNORM`: 列 `j` を変える前の (積, 観測があったか) を引き、`f` で変えた後のものを足す
+    fn cut_update(&mut self, j: usize, f: impl FnOnce(&mut Self)) {
+        let (p0, h0) = (self.cut_prod(j), self.cut_has(j));
+        f(self);
+        let (p1, h1) = (self.cut_prod(j), self.cut_has(j));
+        self.cut_sum += p1 - p0;
+        self.cut_cols = self.cut_cols + u64::from(h1) - u64::from(h0);
     }
 
     /// スレッドの間での共有: 前回の共有の時点の自分 `base` から増えた観測を共有の `shared` に足し、自分を `shared` の
@@ -235,6 +289,9 @@ impl Pseudocost {
         su(&mut self.inf_total_n, &mut base.inf_total_n, &mut shared.inf_total_n);
         su(&mut self.infeasible_leaves, &mut base.infeasible_leaves, &mut shared.infeasible_leaves);
         su(&mut self.objlim_leaves, &mut base.objlim_leaves, &mut shared.objlim_leaves);
+        self.cut_recount();
+        base.cut_recount();
+        shared.cut_recount();
     }
 
     /// 列 `j` の衝突スコア (上・下の向きの和。試作 `LCGNODE` の診断が読む)
@@ -289,6 +346,10 @@ impl Pseudocost {
         if gain > 1e-9 {
             self.n_pos_gain += 1;
         }
+        self.cut_update(j, |s| s.add_observation_unit(j, up, unit));
+    }
+
+    fn add_observation_unit(&mut self, j: usize, up: bool, unit: f64) {
         if up {
             self.sq_up[j] += unit * unit;
             self.sum_up[j] += unit;
@@ -306,11 +367,13 @@ impl Pseudocost {
 
     /// 片側が実行不能/打ち切りになった記録。
     pub fn add_cutoff(&mut self, j: usize, up: bool) {
-        if up {
-            self.cutoff_up[j] += 1;
-        } else {
-            self.cutoff_down[j] += 1;
-        }
+        self.cut_update(j, |s| {
+            if up {
+                s.cutoff_up[j] += 1;
+            } else {
+                s.cutoff_down[j] += 1;
+            }
+        });
     }
 
     fn avg_up(&self) -> f64 {
@@ -489,6 +552,7 @@ impl Pseudocost {
         }
         let conf_term = if self.conflict_total > 0.0 { wc * s(conf, conf_avg * conf_avg) } else { 0.0 };
         // 試作 `ENOMOTO_MIP_LCGACT` の `c` ([`lcgact`]): 衝突の点数に LCG の活動度を足す (自分の平均で割ってから足し、同じ重み w_c で)
+        let lcgc = self.lcg_act.is_some() && self.lcg_act_avg > 0.0 && lcgact_has('c');
         let (conf, conf_avg, conf_term) = match (&self.lcg_act, lcgact_has('c')) {
             (Some(a), true) if self.lcg_act_avg > 0.0 => {
                 let al = a.get(j).copied().unwrap_or(0.0).max(0.0) / self.lcg_act_avg;
@@ -531,6 +595,34 @@ impl Pseudocost {
             _ => 0.0,
         };
         let conf_term = conf_term + lcg_term;
+        // 試作 `ENOMOTO_MIP_HYNORM` ([`hynorm`]): 全部の項を s(v, 平均) の同じ形にする (絶対値の下限・定数で割るのをやめる。重みは同じ)
+        if self.norm {
+            let sn = |v: f64, avg: f64| if avg > 0.0 && avg.is_finite() { 1.0 - 1.0 / (1.0 + v.max(0.0) / avg) } else { 0.0 };
+            let ad = (self.total_n_down > 0).then(|| self.total_down / self.total_n_down as f64);
+            let au = (self.total_n_up > 0).then(|| self.total_up / self.total_n_up as f64);
+            let (ad, au) = match (ad, au) {
+                (Some(d), Some(u)) => (d, u),
+                (Some(d), None) => (d, d),
+                (None, Some(u)) => (u, u),
+                (None, None) => (0.0, 0.0),
+            };
+            let psn = gain_prod(down.max(eps * ad), up.max(eps * au));
+            let psa = gain_prod(ad, au) * 0.25;
+            let inf_n = if self.inf_total_n > 0 { (self.inf_total / self.inf_total_n as f64).powi(2) } else { 0.0 };
+            let infv = self.inference(j, false) * self.inference(j, true);
+            let cut_avg = if self.cut_cols > 0 { self.cut_sum / self.cut_cols as f64 } else { 0.0 };
+            let cutv = self.cut_prod(j);
+            // 衝突: `LCGACT` の `c` なら (conf, conf_avg) は合わせた値と m (どちらも平均で割った後)
+            let conf_s = if lcgc || self.conflict_total > 0.0 { sn(conf, conf_avg * conf_avg) } else { 0.0 };
+            let wcf = if a > 0.0 { wc + a * (1.0 - wc) } else { wc };
+            let other = dynw * (w_inf * sn(infv, inf_n) + w_cut * sn(cutv, cut_avg) + wcf * conf_s + lcg_term);
+            if let Some((cd, cu)) = unit {
+                let x = if psa > 0.0 { (1.0 - a) * psn / psa + a * cd.max(eps * ad) * cu.max(eps * au) / (4.0 * psa) } else { 0.0 };
+                let ps_s = 1.0 - 1.0 / (1.0 + x);
+                return other + ps_s / (dynw * self.degen_fac.max(1.0));
+            }
+            return other + (1.0 - a) * sn(psn, psa) / (dynw * self.degen_fac.max(1.0));
+        }
         let fl = if g1.contains('s') { 1e-6 } else { ps_floor };
         if let Some((cd, cu)) = unit {
             // `=l`: S_f = ps / ps_avg (今の比)、S_u = c_down c_up / (平均の積)。平均の積は ps_avg / 0.25 (同じ下限で)
@@ -656,5 +748,52 @@ mod ratio_rule_tests {
             s += ratio_rule_y(1e-6 + (k as f64) * 1e-5);
         }
         eprintln!("ratio_rule_y: {:.0} ns per call ({s:.3})", t.elapsed().as_nanos() as f64 / 1e5);
+    }
+}
+
+#[cfg(test)]
+mod hynorm_tests {
+    use super::Pseudocost;
+
+    /// 試作 `ENOMOTO_MIP_HYNORM`: 目的を定数倍 (k = 1e-4・1e4) しても、点数の順位 (と値) が変わらない。今の形 (下限 0.1) では k = 1e-4 で変わる
+    #[test]
+    fn hynorm_score_is_scale_free() {
+        let build = |k: f64, norm: bool| {
+            let mut pc = Pseudocost::new(5);
+            pc.norm = norm;
+            let gains = [(0, 3.0, 1.0), (1, 0.5, 0.4), (2, 2.0, 2.0), (3, 0.1, 5.0), (4, 1.0, 0.2)];
+            for &(j, d, u) in &gains {
+                for r in 0..3 {
+                    pc.add_observation(j, false, 0.5, k * d * (1.0 + 0.1 * r as f64));
+                    pc.add_observation(j, true, 0.5, k * u * (1.0 + 0.2 * r as f64));
+                }
+            }
+            pc.add_cutoff(1, true);
+            pc.add_cutoff(3, false);
+            pc.add_cutoff(3, true);
+            for j in 0..5 {
+                pc.add_inference(j, true, (j + 1) as f64);
+                pc.add_inference(j, false, (5 - j) as f64);
+            }
+            pc
+        };
+        let rank = |pc: &Pseudocost| {
+            let sc: Vec<f64> = (0..5).map(|j| pc.hybrid_score(j, 0.3 + 0.1 * j as f64)).collect();
+            let mut ix: Vec<usize> = (0..5).collect();
+            ix.sort_by(|&a, &b| sc[b].total_cmp(&sc[a]));
+            (ix, sc)
+        };
+        let (r1, s1) = rank(&build(1.0, true));
+        for k in [1e-4, 1e4] {
+            let (rk, sk) = rank(&build(k, true));
+            assert_eq!(r1, rk, "rank changed with scale {k}");
+            for (a, b) in s1.iter().zip(&sk) {
+                assert!((a - b).abs() <= 1e-9 * a.abs().max(1.0), "score changed with scale {k}: {a} vs {b}");
+            }
+        }
+        // 今の形では、尺度を小さくすると擬似費用の項が下限 0.1 で潰れて点数が変わる (この試作の動機)
+        let (_, o1) = rank(&build(1.0, false));
+        let (_, ok) = rank(&build(1e-4, false));
+        assert!(o1.iter().zip(&ok).any(|(a, b)| (a - b).abs() > 1e-6));
     }
 }
