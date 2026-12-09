@@ -28,7 +28,9 @@
 ## 4. 確かめ
 
 - 種 72 を既定の 4T で 1000 回: 1000 回とも optimal 390 (直す前は 57 回中 2 回が 355)。
-FUZZ_PLACEHOLDER
+- fuzz_bigbound (`scripts/mip_fuzz_bigbound.py`、gen・rc の 2 型) を本当の 4T で 5000 種 (10000 問、`fuzz_bigbound_t4.out`): 誤答 0。
+- fuzzthreads の 15 本 (既定、本当の 1T・4T、`fuzz_default_t1.out`・`fuzz_default_t4.out`): 30 行とも誤答 0。
+- check_default 全部一致 (`check_default.out`)。cargo test 483 通過 (push の前に `scripts/push_checked.sh` で回した)。
 
 ## 5. 気づいたこと (直していない)
 
