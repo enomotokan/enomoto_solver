@@ -25,8 +25,8 @@ def relearn(r):
     n = 0; tot = 0
     for k in r.get('keep', []):
         if k.startswith('LCGDUP: '):
-            d = json.loads(k[len('LCGDUP: '):])
-            for row in d['n']:
+            m = re.search(r'"n": (\[\[[^"]*\]\])', k)
+            for row in (json.loads(m.group(1)) if m else []):
                 n += sum(row[1:9]); tot += sum(row[0:9])
     return n, tot
 

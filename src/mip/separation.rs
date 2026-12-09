@@ -3323,12 +3323,27 @@ impl<'a, L: MipLp> Solver<'a, L> {
             // 試作 `ENOMOTO_MIP_LINPRE` の `b`: LP の解が破る学んだ行を候補に足す (破れの判定はカットの溜めと同じ。選ぶかは既存のカット選択に任せる)
             if !linpre_pending.is_empty() {
                 let mut offered = 0usize;
+                // 安全網: 今の暫定解 (この問題の実行可能な解) を破る行は捨てて数える (正しい行は破らない)
+                if let Some((_, xi)) = self.incumbent.as_ref() {
+                    let before = linpre_pending.len();
+                    linpre_pending.retain(|(c, r)| c.iter().map(|&(j, a)| a * xi[j]).sum::<f64>() <= r + 1e-6 * (1.0 + r.abs()));
+                    super::linpre::note_check(0, (before - linpre_pending.len()) as u64);
+                }
                 for (c, r) in std::mem::take(&mut linpre_pending) {
                     let act: f64 = c.iter().map(|&(j, a)| a * x[j]).sum();
                     let nrm = c.iter().map(|&(_, a)| a * a).sum::<f64>().sqrt().max(1e-12);
                     let eff = (act - r) / nrm;
                     if eff > 1e-4 && act - r > 1e-6 * (1.0 + r.abs()) {
                         offered += 1;
+                        // 診断 `ENOMOTO_MIP_LINPRE_XSOL`: 既知の解 (元の列の順) で候補を確かめる
+                        if let Some(f) = env_str!("ENOMOTO_MIP_LINPRE_XSOL") {
+                            let xs: Vec<f64> = std::fs::read_to_string(f).unwrap_or_default().lines().filter_map(|l| l.trim().parse().ok()).collect();
+                            if xs.len() == p.n {
+                                let a: f64 = c.iter().map(|&(j, v)| v * xs[j]).sum();
+                                let inb = c.iter().all(|&(j, _)| xs[j] >= p.col_lo[j] - 1e-6 && xs[j] <= p.col_up[j] + 1e-6);
+                                eprintln!("LINPRE xsol root: candidate act at the known solution {a:.6e} rhs {r:.6e} (cut off {}), in the box {inb}, len {}", a > r + 1e-6 * (1.0 + r.abs()), c.len());
+                            }
+                        }
                         cands.push(Candidate { coefs: c, rhs: r, efficacy: eff, forced: false, src: sepprof::SRC_POOL, sub: super::linpre::SUB, kind: 0 });
                     } else {
                         linpre_pending.push((c, r));

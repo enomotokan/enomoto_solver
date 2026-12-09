@@ -74,6 +74,13 @@ impl CondLb {
         self.heap.len()
     }
 
+    /// 長さ 1 の条件 `l` の下界 (定数項なし。なければ `None`)。領域が `l` を含意するなら、その領域の下界にも使える
+    /// (HEAD5 の依頼 (d)、[`super::regprobe::Stage::other`])
+    pub(crate) fn single_bound(&self, l: &Lit) -> Option<f64> {
+        let k = *self.single.get(&(l.0, l.1, l.2.to_bits()))?;
+        self.items.get(k).and_then(|o| o.as_ref()).map(|it| it.bound)
+    }
+
     /// 手間を数える
     pub(crate) fn note_ticks(&mut self, src: Src, ticks: f64) {
         self.st[src as usize][5] += ticks.max(0.0) as u64;

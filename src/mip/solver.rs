@@ -860,13 +860,219 @@ impl<L: MipLp> super::lcg::Host for CoreHost<'_, '_, L> {
     }
 }
 
-/// 試作 `ENOMOTO_MIP_REGPROBE` の `i`: 根で作った領域の組 (2 つの領域の文字の番号) と領域ごとの下界 (定数項なし)
-struct RegStore {
-    side: [Vec<u32>; 2],
-    /// 段 c の LP で確かめた側の下界 (確かめていなければ −∞。境界が締まっても下界のまま)
-    lpb: [f64; 2],
-    /// 段 c のときの見積もり ([`super::regprobe::build`]。今の見積もりは [`Solver::regp_est`] で直す)
-    est0: [f64; 2],
+/// 試作 `ENOMOTO_MIP_REGPROBE` の段 c ([`super::regprobe::Stage`]): 根の大域の境界・根の LP で候補を回す
+struct RegStageC<'s, 'a, L: MipLp> {
+    s: &'s mut Solver<'a, L>,
+    chain: bool,
+    saved: L::State,
+    it0: u64,
+    unit: f64,
+    itlim: u64,
+    cap: f64,
+    /// (b) の手間の数えの始め (最初に広げるときに置く)
+    t_exp: Option<Instant>,
+    root_secs: f64,
+    /// (b) で空になった領域の数 (LP の手間の上限にも足す)
+    gain: usize,
+    /// (b) 伝播で広げるための写しの定義域 (大域の境界から作り、固定を重ねる)
+    d: Option<super::domain::Domain>,
+    edges: Vec<(u32, u32)>,
+    dirty: bool,
+}
+
+impl<L: MipLp> super::regprobe::Stage for RegStageC<'_, '_, L> {
+    fn fix(&mut self, lits: &[super::conflict_pool::Lit]) -> bool {
+        let p = self.s.p;
+        for &(j, is_up, v) in lits {
+            if (is_up && v < self.s.dom.global_lo[j]) || (!is_up && v > self.s.dom.global_up[j]) {
+                return false;
+            }
+            self.s.dom.tighten_global(p, j, is_up, v);
+        }
+        self.dirty = true;
+        if let Some(d) = self.d.as_mut() {
+            for &(j, is_up, v) in lits {
+                if is_up {
+                    d.tighten_upper(p, j, v);
+                } else {
+                    d.tighten_lower(p, j, v);
+                }
+            }
+            if d.infeasible || !d.propagate(p) {
+                self.d = None;
+            }
+        }
+        if !self.chain {
+            return !self.s.dom.infeasible;
+        }
+        if self.s.dom.infeasible || !self.s.dom.propagate(p) {
+            return false;
+        }
+        if self.s.dom.stack_len() != 0 {
+            self.s.dom.commit_root();
+        }
+        self.s.sync_lp();
+        self.saved = self.s.lp.save_state();
+        true
+    }
+    fn bounds(&self) -> (Vec<f64>, Vec<f64>) {
+        (self.s.dom.global_lo.clone(), self.s.dom.global_up.clone())
+    }
+    fn lp(&mut self, boxes: &[(usize, f64, f64)]) -> (bool, f64) {
+        let off = self.s.p.offset;
+        for &(j, l, u) in boxes {
+            let (l, u) = (l.max(self.s.dom.global_lo[j]), u.min(self.s.dom.global_up[j]));
+            if l > u {
+                return (true, f64::INFINITY);
+            }
+            self.s.lp.set_col_bounds(j, l, u);
+        }
+        let st = self.s.lp.solve(&self.s.limits_k(self.itlim, 1));
+        let untrusted = self.s.lpinf_untrusted(st);
+        let obj = self.s.lp.objective();
+        let res = match st {
+            _ if untrusted => (false, f64::NEG_INFINITY),
+            LpStatus::Infeasible | LpStatus::ObjectiveBound => (true, f64::INFINITY),
+            LpStatus::Optimal => (obj + off >= self.s.prune_limit(), obj),
+            _ => (false, f64::NEG_INFINITY),
+        };
+        self.s.lp.restore_state(&self.saved);
+        res
+    }
+    fn lp_ok(&mut self, lp_dead: usize) -> bool {
+        let spent = (self.s.lp.total_iterations() - self.it0) as f64;
+        spent <= ((lp_dead + self.gain) as f64 + 1.0).min(self.cap) * self.unit && !self.s.time_up()
+    }
+    fn expand_ok(&mut self, dead: usize) -> bool {
+        self.gain = dead;
+        let t = *self.t_exp.get_or_insert_with(Instant::now);
+        t.elapsed().as_secs_f64() <= (dead as f64 + 1.0).min(self.cap) * self.root_secs.max(0.01) && !self.s.time_up()
+    }
+    fn expand(&mut self, r: &mut super::regprobe::Region) {
+        let p = self.s.p;
+        if self.d.is_none() {
+            let mut d = super::domain::Domain::new(p);
+            for j in 0..p.n {
+                if self.s.dom.global_lo[j] > d.lo[j] {
+                    d.tighten_lower(p, j, self.s.dom.global_lo[j]);
+                }
+                if self.s.dom.global_up[j] < d.up[j] {
+                    d.tighten_upper(p, j, self.s.dom.global_up[j]);
+                }
+            }
+            d.add_implications(p.n, &self.edges);
+            if d.infeasible || !d.propagate(p) {
+                return;
+            }
+            self.d = Some(d);
+        }
+        if let Some(d) = self.d.as_mut() {
+            super::regprobe::expand(d, p, r);
+        }
+    }
+    fn other(&self, r: &super::regprobe::Region) -> f64 {
+        regp_other(&self.s.condlb, r)
+    }
+}
+
+/// (d) 条件つきの下界の溜めの長さ 1 の条件で、領域が含意する文字の下界の最大 (`d` のときだけ。なければ −∞)
+fn regp_other(cl: &super::condlb::CondLb, r: &super::regprobe::Region) -> f64 {
+    if !super::regprobe::has('d') || cl.len() == 0 {
+        return f64::NEG_INFINITY;
+    }
+    let mut b = f64::NEG_INFINITY;
+    for &(j, l, u) in r.boxes() {
+        for lit in [(j, false, l), (j, true, u)] {
+            if lit.2.is_finite() {
+                if let Some(v) = cl.single_bound(&lit) {
+                    b = b.max(v);
+                }
+            }
+        }
+    }
+    b
+}
+
+/// 試作 `ENOMOTO_MIP_REGPROBE` の段 i ([`super::regprobe::Stage`]): 溜めた候補をふるいだけで判定し直す。固定は写しの定義域で伝播する
+struct RegStageI<'s, 'a, L: MipLp> {
+    s: &'s mut Solver<'a, L>,
+    chain: bool,
+    d: Option<super::domain::Domain>,
+    /// 新たに固定した整数列の数
+    k: usize,
+}
+
+impl<L: MipLp> super::regprobe::Stage for RegStageI<'_, '_, L> {
+    fn fix(&mut self, lits: &[super::conflict_pool::Lit]) -> bool {
+        let p = self.s.p;
+        for &(j, is_up, v) in lits {
+            if (is_up && v < self.s.dom.global_lo[j]) || (!is_up && v > self.s.dom.global_up[j]) {
+                return false;
+            }
+        }
+        if !self.chain {
+            for &(j, is_up, v) in lits {
+                let free = self.s.dom.global_lo[j] < self.s.dom.global_up[j];
+                self.s.dom.tighten_global(p, j, is_up, v);
+                self.k += usize::from(free && p.is_int[j] && self.s.dom.global_lo[j] == self.s.dom.global_up[j]);
+            }
+            return true;
+        }
+        if self.d.is_none() {
+            let mut d = super::domain::Domain::new(p);
+            for j in 0..p.n {
+                if self.s.dom.global_lo[j] > d.lo[j] {
+                    d.tighten_lower(p, j, self.s.dom.global_lo[j]);
+                }
+                if self.s.dom.global_up[j] < d.up[j] {
+                    d.tighten_upper(p, j, self.s.dom.global_up[j]);
+                }
+            }
+            self.d = Some(d);
+        }
+        let d = self.d.as_mut().unwrap();
+        for &(j, is_up, v) in lits {
+            if is_up {
+                d.tighten_upper(p, j, v);
+            } else {
+                d.tighten_lower(p, j, v);
+            }
+        }
+        if d.infeasible || !d.propagate(p) {
+            return false;
+        }
+        for j in 0..p.n {
+            if !p.is_int[j] {
+                continue;
+            }
+            let (glo, gup) = (self.s.dom.global_lo[j], self.s.dom.global_up[j]);
+            let free = glo < gup;
+            if d.lo[j] > glo + 1e-9 * (1.0 + glo.abs()) {
+                self.s.dom.tighten_global(p, j, false, d.lo[j]);
+            }
+            if d.up[j] < gup - 1e-9 * (1.0 + gup.abs()) {
+                self.s.dom.tighten_global(p, j, true, d.up[j]);
+            }
+            self.k += usize::from(free && self.s.dom.global_lo[j] == self.s.dom.global_up[j]);
+        }
+        true
+    }
+    fn bounds(&self) -> (Vec<f64>, Vec<f64>) {
+        (self.s.dom.global_lo.clone(), self.s.dom.global_up.clone())
+    }
+    fn lp(&mut self, _boxes: &[(usize, f64, f64)]) -> (bool, f64) {
+        (false, f64::NEG_INFINITY)
+    }
+    fn lp_ok(&mut self, _lp_dead: usize) -> bool {
+        false
+    }
+    fn expand_ok(&mut self, _dead: usize) -> bool {
+        false
+    }
+    fn expand(&mut self, _r: &mut super::regprobe::Region) {}
+    fn other(&self, r: &super::regprobe::Region) -> f64 {
+        regp_other(&self.s.condlb, r)
+    }
 }
 
 /// 試作 `ENOMOTO_MIP_RCROW`: 専用のスレッドのない求解 (1 スレッド) で、0 番のスレッドが取り分の LCG に渡す行と数え
@@ -1360,6 +1566,10 @@ pub(super) struct Solver<'a, L: MipLp> {
     pub(super) submip_fix_rate: Option<f64>,
     /// いま走らせているヒューリスティクスの名前 (ログで暫定解の出どころを示すため)
     pub(super) heur_label: &'static str,
+    /// 試作 `ENOMOTO_MIP_HEURCL` ([`heurcl`]): 解探しの伝播に使う学んだ節の溜め (木の溜めから選んだ写し) と、作ったときの
+    /// (木の溜めの通し番号, 選んだ本数, Global だけか)
+    pub(super) hc_pool: Option<super::conflict_pool::LitConflictPool>,
+    pub(super) hc_at: Option<(u64, usize, bool)>,
     /// 根のヒューリスティクス 1 回の時間の上限 (`ENOMOTO_T_MIP_ROOT_DIVE_TIME_FRAC`。[`Solver::time_up`] が見る)
     pub(super) heur_stop: Option<Instant>,
     /// 試作 `ENOMOTO_MIP_NODEROLE` の潜りの間だけ真: `heur_stop` を LP の求解の期限にもする ([`Self::limits`])。潜りの中の 1 回の LP が重いと、
@@ -2140,7 +2350,7 @@ pub(super) struct Solver<'a, L: MipLp> {
     /// 行にできない衝突 (連続列・一般整数列を含む) を境界リテラルのまま持つプール
     lit_conflicts: super::conflict_pool::LitConflictPool,
     /// 試作 `ENOMOTO_MIP_REGPROBE` の `i` ([`super::regprobe`]): 根で作った領域の組と、領域ごとの下界 (定数項なし。消えた側は捨てる)
-    regp: Vec<RegStore>,
+    regp: Vec<super::regprobe::Cand>,
     /// 試作 `ENOMOTO_MIP_REGPROBE` の `c`: この求解で段 c (伝播を含む) が新たに固定した整数列の数 (再スタートの判定で分けて数える。HEAD5 の依頼その 4)
     regp_c_intfix: usize,
     /// 同 `i`: 溜めた組の見積もりを締めた大域の境界で直す部品 (段 c の根の LP の解・被約費用から。HEAD5 の依頼その 3)
@@ -5054,6 +5264,60 @@ pub(crate) fn divebudget_on() -> bool {
 ///   暫定解がない間はギャップ 1 で 2(n + 1)/(n + 2) < 2 になり、振り切れない。MINLPITER の最低保証はそのまま。
 pub(crate) fn divesel(c: char) -> bool {
     env_str!("ENOMOTO_MIP_DIVESEL").is_some_and(|v| v != "0" && v != "off" && v.contains(c))
+}
+
+/// 試作 `ENOMOTO_MIP_HEURCL=<文字>` (既定は切。analysis/heurcl_20261209): 解探しに木の学んだ節 (衝突の溜め `lit_conflicts`。LCG の節・
+/// ほかのスレッドから取り込んだ節を含む) を使う。`1` = `drns`。
+/// - `d`: ダイビングの各固定の後の伝播に節を入れる (強制された側に従い、矛盾なら LP の前に引き返す。[`Solver::dive_propagate`])
+/// - `r`: 丸め (Feasibility Pump の伝播つき丸め・`propagate_rounding`、shift-and-propagate) の各固定の後の伝播に節を入れる
+///   (丸めた点が節に反するなら、後の列は締まった定義域の中で丸めるので反しない側へ直る)
+/// - `n`: サブ MIP の近傍の固定 (RENS・RINS の固定、近傍のダイビング、subfix、fix-then-submip、vbounds、lpbox) の伝播に節を入れる
+/// - `s`: サブ MIP を解く前に、近傍の境界で全部の文字が成り立つ節があれば解かずに捨てる。0-1 列だけの節は行にしてサブ MIP に渡す
+/// 使う節: 暫定解がない (刈りの上限が無限、または暫定解なし) 間は印が Global の節だけ、暫定解があれば全部 (木と同じく、今の刈りの上限より
+/// 良い解でだけ成り立つ節を含む。解探しも刈りの上限より良い解だけを探すので正しい)。候補を溜めの順位 ([`super::conflict_pool::LitConflictPool::reduce_rank`]
+/// と同じ (使われた回数 + 1) / LBD) で並べ、残す側の半分だけにする。選び直すのは、木の溜めに選んだ本数 (最小 1) だけ節が足されたとき
+/// (クリークのグラフを学んだ節が倍になったら作り直すのと同じ形) と、段が変わったとき。サブ MIP の中では使わない
+pub(crate) fn heurcl(c: char) -> bool {
+    static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    V.get_or_init(|| env_str!("ENOMOTO_MIP_HEURCL").filter(|v| *v != "0" && *v != "off").map(|v| if v == "1" { "drns".to_string() } else { v.to_string() }).unwrap_or_default()).contains(c)
+}
+
+/// 診断 `ENOMOTO_MIP_HEURSTAT` (動きは変えない、analysis/heurcl_20261209): 外側の求解のヒューリスティクスごとの
+/// [呼んだ回数, 解を出した回数 (呼び出しが真), 暫定解を更新した回数] と、`HEURCL` の伝播の数え ([`HC`]) を求解の終わりに 1 行で出す
+pub(crate) fn heurstat_on() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| env_str!("ENOMOTO_MIP_HEURSTAT").is_some_and(|v| v != "0"))
+}
+
+/// `ENOMOTO_MIP_HEURSTAT` のヒューリスティクスごとの数え (名前 → [呼んだ, 解を出した, 暫定解を更新した])
+pub(crate) static HEURSTAT: std::sync::Mutex<std::collections::BTreeMap<&'static str, [u64; 3]>> = std::sync::Mutex::new(std::collections::BTreeMap::new());
+
+/// `ENOMOTO_MIP_HEURCL` の数え (全スレッドの和): [0] 選び直した回数, [1] 選んだ節の本数の和, [2] 伝播を呼んだ回数, [3] 節で矛盾した (LP の前に引き返した) 回数,
+/// [4] 節で締めた境界の数, [5] 解く前に捨てたサブ MIP, [6] サブ MIP に行で渡した節の本数, [7] 行で渡したサブ MIP の数,
+/// [8] [`Solver::dive_propagate`] で節で矛盾した回数 (`d`), [9] 丸め (`r`) で, [10] 近傍の固定 (`n`) で
+pub(crate) static HC: [std::sync::atomic::AtomicU64; 11] = [const { std::sync::atomic::AtomicU64::new(0) }; 11];
+
+pub(crate) fn hc_add(k: usize, v: u64) {
+    HC[k].fetch_add(v, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// 外側の求解の始めに数えを消す
+pub(crate) fn heurstat_reset() {
+    HEURSTAT.lock().unwrap().clear();
+    for a in &HC {
+        a.store(0, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+/// 外側の求解の終わりに `HEURSTAT: {...}` の 1 行 (JSON) を標準エラーへ
+pub(crate) fn heurstat_report() {
+    if !heurstat_on() {
+        return;
+    }
+    let h = HEURSTAT.lock().unwrap();
+    let items: Vec<String> = h.iter().map(|(k, v)| format!("\"{k}\": [{}, {}, {}]", v[0], v[1], v[2])).collect();
+    let hc: Vec<String> = HC.iter().map(|a| a.load(std::sync::atomic::Ordering::Relaxed).to_string()).collect();
+    eprintln!("HEURSTAT: {{\"heur\": {{{}}}, \"hc\": [{}]}}", items.join(", "), hc.join(", "));
 }
 
 /// SCIP の `MINLPITER` (src/scip/heuristics.c): ダイビングの LP 1 回に許す最低の反復
@@ -8231,6 +8495,8 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         proof_cmir_x: None,
         proof_cmir_stats: [0; 3],
         heur_label: "",
+        hc_pool: None,
+        hc_at: None,
         heur_stop: None,
         nr_stop_lp: false,
         rootcap_until: None,
@@ -29241,6 +29507,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// 木のノードと同じく、プールの伝播の後にも定義域を伝播する ([`super::conflict_pool::LitConflictPool::propagate_tag`] の中)。
     /// 衝突は大域的に (打ち切り値より良い解で) 成り立つので、ダイビングの中で使っても正しい
     pub(super) fn dive_propagate(&mut self, start: usize) -> bool {
+        // 試作 `ENOMOTO_MIP_HEURCL` の `d` ([`heurcl`]): 選んだ節で伝播する (`DIVENOGOOD` の `p` より先)
+        if self.hc_use('d') {
+            return self.heur_propagate(start, 'd');
+        }
         if !self.dom.propagate(self.p) {
             return false;
         }
@@ -29256,6 +29526,79 @@ impl<'a, L: MipLp> Solver<'a, L> {
             return false;
         }
         true
+    }
+
+    /// 診断 `ENOMOTO_MIP_HEURSTAT` ([`heurstat_on`]): ヒューリスティクス `name` を呼び、[呼んだ, 解を出した, 暫定解を更新した] を数える
+    /// (外側の求解だけ。動きは変えない)
+    pub(super) fn hs_run(&mut self, name: &'static str, f: impl FnOnce(&mut Self) -> bool) -> bool {
+        if !heurstat_on() || self.params.submip {
+            return f(self);
+        }
+        let z0 = self.incumbent.as_ref().map(|(z, _)| *z);
+        let r = f(self);
+        let z1 = self.incumbent.as_ref().map(|(z, _)| *z);
+        let better = match (z0, z1) {
+            (None, Some(_)) => true,
+            (Some(a), Some(b)) => b < a,
+            _ => false,
+        };
+        let mut h = HEURSTAT.lock().unwrap();
+        let e = h.entry(name).or_insert([0; 3]);
+        e[0] += 1;
+        e[1] += u64::from(r);
+        e[2] += u64::from(better);
+        r
+    }
+
+    /// 試作 `ENOMOTO_MIP_HEURCL` ([`heurcl`]): この場所 (`site`) で解探しに節を使うか。使うなら選んだ節の溜めを今の段に合わせる
+    pub(super) fn hc_use(&mut self, site: char) -> bool {
+        if self.params.submip || !heurcl(site) {
+            return false;
+        }
+        self.hc_refresh();
+        self.hc_pool.is_some()
+    }
+
+    /// 選んだ節の溜めを作り直す (要るときだけ)。暫定解がない・刈りの上限が無限の間は Global の節だけ
+    fn hc_refresh(&mut self) {
+        let global = self.incumbent.is_none() || self.prune_limit() == f64::INFINITY;
+        let seq = self.lit_conflicts.seq();
+        if let Some((s0, n0, g0)) = self.hc_at {
+            if g0 == global && seq.saturating_sub(s0) < n0.max(1) as u64 {
+                return;
+            }
+        }
+        let cl = self.lit_conflicts.heur_select(global);
+        hc_add(0, 1);
+        hc_add(1, cl.len() as u64);
+        self.hc_at = Some((seq, cl.len(), global));
+        self.hc_pool = if cl.is_empty() { None } else { Some(self.lit_conflicts.rebuilt(self.p.n, &cl)) };
+    }
+
+    /// 試作 `ENOMOTO_MIP_HEURCL`: 解探しの伝播。定義域の伝播 (含意の表を含む) の後、[`Self::hc_use`] が真なら選んだ節で伝播する
+    /// (記録の位置 `start` より後の変更から。節の伝播の後にも定義域を伝播する)。矛盾なら偽 (呼び手が戻す)
+    pub(super) fn heur_propagate(&mut self, start: usize, site: char) -> bool {
+        if !self.dom.propagate(self.p) {
+            return false;
+        }
+        if !self.hc_use(site) {
+            return true;
+        }
+        let Some(mut pool) = self.hc_pool.take() else { return true };
+        let r = pool.propagate(self.p, &mut self.dom, start);
+        self.hc_pool = Some(pool);
+        hc_add(2, 1);
+        match r {
+            Ok(k) if !self.dom.infeasible => {
+                hc_add(4, k as u64);
+                true
+            }
+            _ => {
+                hc_add(3, 1);
+                hc_add(match site { 'd' => 8, 'r' => 9, _ => 10 }, 1);
+                false
+            }
+        }
     }
 
     /// ダイビングの伝播が矛盾したとき (定義域を戻す前に呼ぶ): `ENOMOTO_MIP_DIVENOGOOD` の `c` なら衝突解析 ([`Self::add_conflict`]、1-UIP。
@@ -30423,12 +30766,14 @@ impl<'a, L: MipLp> Solver<'a, L> {
     }
 
     /// 試作 `ENOMOTO_MIP_REGPROBE` の `c`・`i` ([`super::regprobe`]): 根のカットのループの後 (根の定義域・根の LP を最適に解いた後) に、
-    /// 木の空間で領域の組を作り直す。含意は問題の長さ 2 の組と木の学んだ長さ 2 の節 (LCG の節を取り込んだものを含む)。
-    /// - `c`: カットの後の被約費用の行でふるい (下界の見積もりが刈り込みの上限以上の領域を消す)、残りは見積もりが刈り込みの上限に近い組から
-    ///   カットの後の基底で温めた LP で両側を確かめる (反復の和が (消せた組 + 1) × 根の LP の反復 以下の間)。片方が消えたら、もう片方の
-    ///   文字を大域の境界に置く (刈り込みの上限 = 打ち切り値つきの知識。木の大域の境界の共有の道で全スレッドに渡り、再スタートの前処理にも入る)。
-    ///   両方消えたら `dom.infeasible` を立てる (呼び手が暫定解を最適とする)。
-    /// - `i`: 残った組を領域ごとの下界 (見積もりか LP の値の大きい方) と一緒に溜める ([`Self::regprobe_refix`])
+    /// 木の空間で領域の候補を作り直して回す ([`super::regprobe::drive`])。含意は問題の長さ 2 の組と木の学んだ長さ 2 の節 (LCG の節を取り込んだものを含む)。
+    /// - 候補: 0-1 の列の組 (x = 1 側と x = 0 側、1 段の含意つき)。`k` (a) なら衝突の溜めの短い節 (長さ 2・3) の否定の領域も足す。
+    /// - `c`: カットの後の被約費用の行の見積もりでふるい、残りはカットの後の基底で温めた LP で確かめる (反復の和が min(消せた候補 + 1, 倍率) ×
+    ///   根の LP の反復 以下の間)。1 つを除いて消えたら残りの領域の文字を大域の境界に置く (刈り込みの上限 = 打ち切り値つきの知識)。
+    ///   連鎖 (`n` でなければ): 固定ごとに `dom.propagate` し、見積もりを直す。全部消えた・伝播で矛盾したら `dom.infeasible` を立てる
+    ///   (呼び手が暫定解を最適とする)。`e` (b) なら領域を写しの定義域の伝播で広げ、`o` (c) なら並べ順を消せる見込み × 縮みに、
+    ///   `d` (d) なら条件つきの下界の溜め (強分枝の子を含む) の長さ 1 の下界も使う。
+    /// - `i`: 残った候補を LP の下界と一緒に溜める ([`Self::regprobe_refix`])
     fn regprobe_root(&mut self) {
         let p = self.p;
         if self.pool_tid != 0 || self.dom.stack_len() != 0 || self.dom.infeasible {
@@ -30437,6 +30782,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let t0 = Instant::now();
         let off = p.offset;
         let lim = self.prune_limit() - off;
+        let has = super::regprobe::has;
         // 含意: 問題の組と木の学んだ長さ 2 の節 (0-1 の列の文字だけ。文字の番号は 2j: x_j = 1、2j + 1: x_j = 0)
         let (glo, gup) = (self.dom.global_lo.clone(), self.dom.global_up.clone());
         let isb = |j: usize| p.is_int[j] && glo[j] == 0.0 && gup[j] == 1.0;
@@ -30465,152 +30811,55 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let x = self.lp.col_values();
         let rc = self.lp.reduced_costs();
         let z = self.lp.objective();
-        let Some(cand) = super::regprobe::build(p.n, &isb, &imp, &glo, &gup, &x, &rc, z) else { return };
-        let n_pairs = cand.len();
-        let mut fix: Vec<(usize, f64)> = Vec::new();
-        let (mut sieve_dead, mut lp_tries, mut lp_dead, mut both) = (0usize, 0usize, 0usize, false);
-        let mut keep: Vec<RegStore> = Vec::new();
-        let use_c = super::regprobe::has('c') && lim.is_finite();
+        let Some(pairs) = super::regprobe::build(p.n, &isb, &imp, &glo, &gup, &x, &rc, z) else { return };
+        let mut cands = super::regprobe::cands_of_pairs(&pairs);
+        let n_pairs = cands.len();
+        if has('k') {
+            let ng: Vec<Vec<super::conflict_pool::Lit>> = self.lit_conflicts.live().map(|c| c.to_vec()).collect();
+            cands.extend(super::regprobe::cands_of_nogoods(ng.iter().map(|c| c.as_slice()), &p.is_int));
+        }
+        let use_c = has('c') && lim.is_finite();
         let int_fixed0 = (0..p.n).filter(|&j| p.is_int[j] && self.dom.global_lo[j] == self.dom.global_up[j]).count();
         let was_fixed: Vec<bool> = (0..p.n).map(|j| self.dom.global_lo[j] == self.dom.global_up[j]).collect();
-        // 連鎖 (HEAD5 の依頼その 3): 組を 1 つ消して固定するたびに、その場で `dom.propagate` し、締めた大域の境界で残りの組の見積もりを
-        // 直してから ([`super::regprobe::Est`]) 次の組を試す。伝播で矛盾したら、刈り込みの上限より良い解はない (両側とも消えたのと同じ扱い)
-        let mut est = super::regprobe::Est::new(&x, &rc, &glo, &gup);
-        let mut alive = vec![true; cand.len()];
-        let mut chain = 0usize;
-        let mut lp_dirty = false;
-        // 片側の文字を固定して伝播する。矛盾なら偽
-        let apply = |me: &mut Self, est: &mut super::regprobe::Est, fix: &mut Vec<(usize, f64)>, side: &[u32]| -> bool {
-            for (j, v) in super::regprobe::fixes_of(side) {
-                if v < me.dom.global_lo[j] || v > me.dom.global_up[j] {
-                    return false;
-                }
-                me.dom.tighten_global(p, j, false, v);
-                me.dom.tighten_global(p, j, true, v);
-                fix.push((j, v));
-            }
-            if me.dom.infeasible || !me.dom.propagate(p) {
-                return false;
-            }
-            if me.dom.stack_len() != 0 {
-                me.dom.commit_root();
-            }
-            est.update(&me.dom.global_lo, &me.dom.global_up);
-            true
-        };
-        // ふるい (連鎖つき、周回は 3 回まで)
+        let mut est = super::regprobe::Est::with_z(&x, &rc, &glo, &gup, z);
+        let chain = !has('n');
+        let opt = super::regprobe::DriveOpt { strict: false, chain, expand: has('e'), order: has('o'), use_lp: true };
+        let mut out = super::regprobe::DriveOut::default();
         if use_c {
-            'pass: for _ in 0..3 {
-                let before = sieve_dead;
-                for (k, pr) in cand.iter().enumerate() {
-                    if !alive[k] {
-                        continue;
-                    }
-                    let e = [est.side(pr.est[0], pr.side[0].as_deref()), est.side(pr.est[1], pr.side[1].as_deref())];
-                    let dead = [e[0] >= lim, e[1] >= lim];
-                    if dead[0] && dead[1] {
-                        both = true;
-                        break 'pass;
-                    }
-                    if dead[0] || dead[1] {
-                        alive[k] = false;
-                        sieve_dead += 1;
-                        chain += 1;
-                        lp_dirty = true;
-                        if !apply(self, &mut est, &mut fix, pr.side[if dead[0] { 1 } else { 0 }].as_ref().unwrap()) {
-                            both = true;
-                            break 'pass;
-                        }
-                    }
-                }
-                if sieve_dead == before {
-                    break;
-                }
-            }
-        }
-        // LP で確かめる (打ち切り値に近い組から)。反復の和が min(消せた組 + 1, 上限の倍率) × 根の LP の反復 以下の間 ([`super::regprobe::lp_cap`])。
-        // 試す前に今の見積もりで片側が消えていれば LP なしで固定する。固定の後は LP の境界を定義域に合わせ、温めの状態を取り直す
-        let mut lpb: std::collections::HashMap<usize, [f64; 2]> = std::collections::HashMap::new();
-        let mut rest: Vec<usize> = (0..cand.len()).filter(|&k| alive[k] && cand[k].side[0].is_some() && cand[k].side[1].is_some()).collect();
-        if use_c && !both && !rest.is_empty() {
-            rest.sort_by(|&a, &b| cand[b].est[0].max(cand[b].est[1]).total_cmp(&cand[a].est[0].max(cand[a].est[1])).then(a.cmp(&b)));
             let unit = self.root_lp_iters.max(1) as f64;
-            if lp_dirty {
-                self.sync_lp();
-                lp_dirty = false;
-            }
-            let mut saved = self.lp.save_state();
-            let it0 = self.lp.total_iterations();
             let itlim = self.root_lp_iters.max(100);
-            let cap = super::regprobe::lp_cap();
-            for &k in &rest {
-                let pr = &cand[k];
-                let e = [est.side(pr.est[0], pr.side[0].as_deref()), est.side(pr.est[1], pr.side[1].as_deref())];
-                let mut dead = [e[0] >= lim, e[1] >= lim];
-                let by_est = dead[0] || dead[1];
-                let mut val = e;
-                if !by_est {
-                    let spent = (self.lp.total_iterations() - it0) as f64;
-                    if spent > (lp_dead as f64 + 1.0).min(cap) * unit || self.time_up() {
-                        break;
-                    }
-                    for s in 0..2 {
-                        for &(j, v) in &super::regprobe::fixes_of(pr.side[s].as_ref().unwrap()) {
-                            self.lp.set_col_bounds(j, v, v);
-                        }
-                        let st = self.lp.solve(&self.limits_k(itlim, 1));
-                        lp_tries += 1;
-                        let untrusted = self.lpinf_untrusted(st);
-                        dead[s] = match st {
-                            _ if untrusted => false,
-                            LpStatus::Infeasible | LpStatus::ObjectiveBound => true,
-                            LpStatus::Optimal => self.lp.objective() + off >= self.prune_limit(),
-                            _ => false,
-                        };
-                        if st == LpStatus::Optimal {
-                            val[s] = val[s].max(self.lp.objective());
-                        }
-                        self.lp.restore_state(&saved);
-                    }
-                }
-                if dead[0] && dead[1] {
-                    both = true;
-                    break;
-                }
-                if dead[0] || dead[1] {
-                    alive[k] = false;
-                    if by_est {
-                        sieve_dead += 1;
-                    } else {
-                        lp_dead += 1;
-                    }
-                    chain += 1;
-                    if !apply(self, &mut est, &mut fix, pr.side[if dead[0] { 1 } else { 0 }].as_ref().unwrap()) {
-                        both = true;
-                        break;
+            let it0 = self.lp.total_iterations();
+            let saved = self.lp.save_state();
+            let root_secs = self.root_lp_secs;
+            let mut st = RegStageC { s: self, chain, saved, it0, unit, itlim, cap: super::regprobe::lp_cap(), t_exp: None, root_secs, gain: 0, d: None, edges: if opt.expand { edges.clone() } else { Vec::new() }, dirty: false };
+            out = super::regprobe::drive(&mut st, &mut cands, &mut est, lim, z, &x, &p.is_int, &opt);
+            let dirty = st.dirty;
+            drop(st);
+            self.lp.set_total_iterations(it0);
+            if out.all_dead || out.contra {
+                self.dom.infeasible = true;
+            } else if dirty {
+                // 連鎖なしの形 (`n`): 固定の後に 1 回だけ伝播する (直し前と同じ)
+                if !chain && !self.dom.propagate(p) {
+                    self.dom.infeasible = true;
+                } else {
+                    if self.dom.stack_len() != 0 {
+                        self.dom.commit_root();
                     }
                     self.sync_lp();
-                    saved = self.lp.save_state();
-                } else {
-                    lpb.insert(k, val);
+                    let st = self.lp.solve(&self.limits(u64::MAX));
+                    if matches!(st, LpStatus::Infeasible | LpStatus::ObjectiveBound) && !self.lpinf_untrusted(st) {
+                        self.dom.infeasible = true;
+                    }
                 }
             }
-            self.lp.set_total_iterations(it0);
         }
-        if both {
-            self.dom.infeasible = true;
-        } else if !fix.is_empty() {
-            self.sync_lp();
-            let st = self.lp.solve(&self.limits(u64::MAX));
-            if matches!(st, LpStatus::Infeasible | LpStatus::ObjectiveBound) && !self.lpinf_untrusted(st) {
-                self.dom.infeasible = true;
-            }
-        }
-        fix.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)));
-        fix.dedup();
         // 再スタートとの関係 (HEAD5 の依頼その 4): この段 (伝播を含む) で新たに固定した整数列の数 (次の再スタートの判定で分けて数える)
         let int_fixed = (0..p.n).filter(|&j| p.is_int[j] && self.dom.global_lo[j] == self.dom.global_up[j]).count().saturating_sub(int_fixed0);
         self.regp_c_intfix += int_fixed;
+        super::regprobe::st_add(super::regprobe::C_CHAIN, out.chain as u64);
+        super::regprobe::st_add(super::regprobe::C_INTFIX, int_fixed as u64);
+        super::regprobe::st_add_x(1, &out.x);
         // 診断 (HEAD5 の依頼): 段 c の後の大きさと、段 c (伝播を含む) で固定した整数列のうち根の LP の解 (カットの後) で端数だった数
         if self.params.verbose {
             let nf = (0..p.n).filter(|&j| p.is_int[j] && !was_fixed[j] && self.dom.global_lo[j] == self.dom.global_up[j]);
@@ -30618,55 +30867,55 @@ impl<'a, L: MipLp> Solver<'a, L> {
             super::regprobe::st_add(super::regprobe::C_FRAC, b as u64);
             self.regp_size_line("after the root region probing", &x, Some((a, b)));
         }
-        super::regprobe::st_add(super::regprobe::C_CHAIN, chain as u64);
-        super::regprobe::st_add(super::regprobe::C_INTFIX, int_fixed as u64);
-        // `i`: 残った組を下界と一緒に溜める (固定で定まった列の組は捨てる)
+        // `i`: 残った候補を LP の下界と一緒に溜める (`l` なら LP で確かめた領域の下界を条件つきの下界にも)
         if super::regprobe::has('i') && !self.dom.infeasible {
-            let fixed: std::collections::HashSet<usize> = fix.iter().map(|&(j, _)| j).collect();
-            for (k, pr) in cand.iter().enumerate() {
-                if fixed.contains(&pr.j) || !alive[k] {
-                    continue;
-                }
-                if let (Some(a), Some(b)) = (pr.side[0].as_ref(), pr.side[1].as_ref()) {
-                    let now = [est.side(pr.est[0], Some(a)), est.side(pr.est[1], Some(b))];
-                    let bd = lpb.get(&k).copied().unwrap_or(now);
-                    if !(use_c && (bd[0] >= lim || bd[1] >= lim)) {
-                        keep.push(RegStore { side: [a.clone(), b.clone()], lpb: lpb.get(&k).copied().unwrap_or([f64::NEG_INFINITY; 2]), est0: pr.est });
-                    }
-                    // `l`: LP で確かめた側の下界を条件つきの下界として溜める (領域の文字の「かつ」が条件)
-                    if super::condlb::on() && lpb.contains_key(&k) {
-                        let u0 = self.prune_limit();
-                        for (s, side) in [a, b].into_iter().enumerate() {
-                            if let Some(c) = super::condlb::simplify(&super::regprobe::lits_of(side), &self.dom.global_lo, &self.dom.global_up) {
-                                if !c.is_empty() {
-                                    self.condlb.push(super::condlb::Item { cond: c, bound: bd[s], u0, src: super::condlb::Src::Region });
+            let mut keep = Vec::new();
+            for c in cands.into_iter().filter(|c| c.alive) {
+                if super::condlb::on() {
+                    let u0 = self.prune_limit();
+                    for r in &c.regions {
+                        if r.lpb.is_finite() && !r.empty {
+                            if let Some(cd) = super::condlb::simplify(&r.lits, &self.dom.global_lo, &self.dom.global_up) {
+                                if !cd.is_empty() {
+                                    self.condlb.push(super::condlb::Item { cond: cd, bound: r.lpb, u0, src: super::condlb::Src::Region });
                                 }
                             }
                         }
                     }
                 }
+                keep.push(c);
             }
             self.regp = keep;
             self.regp_est = Some(est);
         }
         if self.params.verbose {
             eprintln!(
-                "MIP: REGPROBE c: {n_pairs} region pairs ({} problem pairs + {} learned), sieve removed {sieve_dead}, LP {lp_tries} tries removed {lp_dead}, both sides gone {both}; fixed {} columns, kept {} pairs for incumbent updates ({:.3}s)",
+                "MIP: REGPROBE c: {} candidates ({n_pairs} column pairs from {} problem pairs + {} learned, {} from learned clauses), sieve decided {}, LP {} tries decided {}, all regions gone {}, contradiction {}; {} fixings, {} fractional columns fixed, kept {} candidates for incumbent updates ({:.3}s); x {:?}",
+                n_pairs + out.x[0] as usize,
                 n_prob,
                 edges.len() - n_prob,
-                fix.len(),
+                out.x[0],
+                out.sieve,
+                out.lp_tries,
+                out.lp_dead,
+                out.all_dead,
+                out.contra,
+                out.chain,
+                out.frac,
                 self.regp.len(),
-                t0.elapsed().as_secs_f64()
+                t0.elapsed().as_secs_f64(),
+                out.x
             );
         }
-        for (i, v) in [n_pairs, sieve_dead, lp_tries, lp_dead, fix.len()].into_iter().enumerate() {
+        for (i, v) in [n_pairs, out.sieve, out.lp_tries, out.lp_dead, out.chain].into_iter().enumerate() {
             super::regprobe::st_add(super::regprobe::C0 + i, v as u64);
         }
     }
 
-    /// 試作 `ENOMOTO_MIP_REGPROBE` の `i`: 打ち切り値が締まったとき ([`Self::root_redcost_fixing_once`] から)、溜めた領域の組の下界と今の
-    /// 刈り込みの上限を比べる。片方の領域の下界が上限以上なら、もう片方の文字を大域の境界に置く (LP は解き直さない。根の被約費用の固定を
-    /// 暫定解の更新ごとにかけ直すのと同じ形)。両方なら何もしない (木が刈って閉じる)
+    /// 試作 `ENOMOTO_MIP_REGPROBE` の `i`: 打ち切り値が締まったとき ([`Self::root_redcost_fixing_once`] から)、溜めた候補を今の刈り込みの上限と
+    /// 見積もり (締めた大域の境界で直す) で判定し直す ([`super::regprobe::drive`] のふるいだけ。LP は解き直さない)。
+    /// 固定は大域の境界から作った写しの定義域で伝播し ([`Self::global_obj_prop_ex`] と同じ形。木のどの深さで呼ばれても木の定義域を乱さない)、
+    /// 締まった整数列を大域の境界に書く。写しの伝播が矛盾した・全部の領域が消えた候補があれば、ここでは何もしない (木が刈って閉じる。安全側)
     fn regprobe_refix(&mut self) {
         if self.regp.is_empty() || self.pool_tid != 0 || self.params.submip || self.snap.is_some() || self.dom.infeasible {
             return;
@@ -30676,101 +30925,34 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if !lim.is_finite() {
             return;
         }
-        // 連鎖 (HEAD5 の依頼その 3): 1 組を固定するたびに伝播し、締めた大域の境界で残りの組の見積もりを直して ([`super::regprobe::Est`])
-        // 次の組を見る。新しい固定がなくなるまで回す。伝播は木の定義域ではなく、大域の境界から作った写しの定義域でする
-        // ([`Self::global_obj_prop_ex`] と同じ形。木のどの深さで呼ばれても木の定義域を乱さない)。締まった整数列を大域の境界に書く。
-        // 写しの伝播が矛盾したら、刈り込みの上限より良い解はないが、ここでは何もしない (木が刈って閉じる。安全側)
         let Some(mut est) = self.regp_est.take() else { return };
         est.update(&self.dom.global_lo, &self.dom.global_up);
-        let (mut k, mut chain) = (0usize, 0usize);
-        let mut contra = false;
-        let mut d: Option<super::domain::Domain> = None;
-        let mut regp = std::mem::take(&mut self.regp);
-        loop {
-            let mut again = false;
-            let mut rest = Vec::with_capacity(regp.len());
-            for r in regp {
-                if contra {
-                    rest.push(r);
-                    continue;
-                }
-                let bd = [r.lpb[0].max(est.side(r.est0[0], Some(&r.side[0]))), r.lpb[1].max(est.side(r.est0[1], Some(&r.side[1])))];
-                let dead = [bd[0] >= lim, bd[1] >= lim];
-                if dead[0] && dead[1] {
-                    // 両方: 何もしない (木が刈って閉じる)
-                    continue;
-                }
-                if !(dead[0] || dead[1]) {
-                    rest.push(r);
-                    continue;
-                }
-                let dd = d.get_or_insert_with(|| {
-                    let mut d = super::domain::Domain::new(p);
-                    for j in 0..p.n {
-                        if self.dom.global_lo[j] > d.lo[j] {
-                            d.tighten_lower(p, j, self.dom.global_lo[j]);
-                        }
-                        if self.dom.global_up[j] < d.up[j] {
-                            d.tighten_upper(p, j, self.dom.global_up[j]);
-                        }
-                    }
-                    d
-                });
-                let mut ok = !dd.infeasible;
-                for (j, v) in super::regprobe::fixes_of(&r.side[if dead[0] { 1 } else { 0 }]) {
-                    if !ok {
-                        break;
-                    }
-                    if v < dd.lo[j] || v > dd.up[j] {
-                        ok = false;
-                        break;
-                    }
-                    dd.tighten_lower(p, j, v);
-                    dd.tighten_upper(p, j, v);
-                    ok = !dd.infeasible;
-                }
-                ok = ok && dd.propagate(p);
-                chain += 1;
-                if !ok {
-                    contra = true;
-                    continue;
-                }
-                again = true;
-                for j in 0..p.n {
-                    if !p.is_int[j] {
-                        continue;
-                    }
-                    let (glo, gup) = (self.dom.global_lo[j], self.dom.global_up[j]);
-                    let was_free = glo < gup;
-                    if dd.lo[j] > glo + 1e-9 * (1.0 + glo.abs()) {
-                        self.dom.tighten_global(p, j, false, dd.lo[j]);
-                    }
-                    if dd.up[j] < gup - 1e-9 * (1.0 + gup.abs()) {
-                        self.dom.tighten_global(p, j, true, dd.up[j]);
-                    }
-                    if was_free && self.dom.global_lo[j] == self.dom.global_up[j] {
-                        k += 1;
-                    }
-                }
-                est.update(&self.dom.global_lo, &self.dom.global_up);
-            }
-            regp = rest;
-            if !again || contra {
-                break;
-            }
-        }
-        self.regp = regp;
+        let mut cands = std::mem::take(&mut self.regp);
+        let chain = !super::regprobe::has('n');
+        let opt = super::regprobe::DriveOpt { strict: false, chain, expand: false, order: false, use_lp: false };
+        let x: Vec<f64> = Vec::new();
+        let (out, k) = {
+            let mut st = RegStageI { s: self, chain, d: None, k: 0 };
+            let out = super::regprobe::drive(&mut st, &mut cands, &mut est, lim, f64::NEG_INFINITY, &x, &p.is_int, &opt);
+            (out, st.k)
+        };
+        self.regp = cands.into_iter().filter(|c| c.alive).collect();
         self.regp_est = Some(est);
-        if k > 0 || contra {
+        if out.chain > 0 || out.contra || out.all_dead {
             super::regprobe::st_add(super::regprobe::C0 + 5, 1);
             super::regprobe::st_add(super::regprobe::C0 + 6, k as u64);
-            super::regprobe::st_add(super::regprobe::I_CHAIN, chain as u64);
+            super::regprobe::st_add(super::regprobe::I_CHAIN, out.chain as u64);
+            super::regprobe::st_add_x(2, &out.x);
             if self.params.verbose {
                 eprintln!(
-                    "MIP: REGPROBE i: cutoff {:.10e}: fixed {k} integer columns from {chain} stored region pairs with propagation (contradiction {contra}; {} left, {:.2}s)",
+                    "MIP: REGPROBE i: cutoff {:.10e}: {} candidates decided, {k} integer columns fixed (all regions gone {}, contradiction {}; {} left, {:.2}s); x {:?}",
                     lim + p.offset,
+                    out.chain,
+                    out.all_dead,
+                    out.contra,
                     self.regp.len(),
-                    self.start.elapsed().as_secs_f64()
+                    self.start.elapsed().as_secs_f64(),
+                    out.x
                 );
             }
         }
@@ -32387,6 +32569,16 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             if let Some(k) = bad {
                 self.cutpool_prop_stats[1] += 1;
+                // 診断 (試作 `ENOMOTO_MIP_LINPRE` の誤答の切り分け): 刈ったカット
+                if super::linpre::on() && env_str!("ENOMOTO_MIP_LINPRE_DBG").is_some() {
+                    let (c, r, _) = &self.cut_pool[k];
+                    let from = super::linpre::take_cuts(self.p).is_some_and(|v| v.iter().any(|(cc, rr)| cc == c && rr == r));
+                    let inc = self.incumbent.as_ref().map(|(z, x)| (*z, c.iter().map(|&(j, a)| a * x[j]).sum::<f64>()));
+                    if let (Some(f), Some((_, x))) = (env_str!("ENOMOTO_MIP_LINPRE_DUMP"), self.incumbent.as_ref()) {
+                        let _ = std::fs::write(f, x.iter().map(|v| format!("{v:?}\n")).collect::<String>());
+                    }
+                    eprintln!("LINPRE dbg: pool cut {k} pruned the node (from LINPRE {from}), len {}, rhs {r:.6e}, incumbent (objective, activity) {inc:?}: {:?}", c.len(), &c[..c.len().min(12)]);
+                }
                 if self.dom.infeasible {
                     if self.dom.conflict.is_some() && env_str!("ENOMOTO_MIP_NO_EXTRA_CONFLICTS").is_none() {
                         self.add_conflict();
@@ -32913,6 +33105,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 知識の印 ([`super::knowscope`]): 取り込みなら元の印、自分で学んだなら今の刈りの上限 (木の衝突は目的の行・刈りの上限を理由に使いうるので、
         // 調べずに安全側で Below(今の上限))
         let ku = self.know_imp_u.unwrap_or_else(|| self.prune_limit());
+        // 試作 `ENOMOTO_MIP_HEURCL` ([`heurcl`]): 枠に印を置く (解探しが最初の解の段で Global の節だけを選ぶため。数えるだけで伝播は変えない)
+        if ok {
+            self.lit_conflicts.set_last_u(ku);
+        }
         if ok && !self.importing && self.know_imp_u.is_none() {
             knowscope::add(if l.len() == 1 { knowscope::Store::LitBound } else { knowscope::Store::TreeLits }, ku, 1);
         }
