@@ -40925,7 +40925,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             if super::cutclq::on() {
                 let st: Vec<u64> = super::cutclq::STATS.iter().map(|a| a.load(std::sync::atomic::Ordering::Relaxed)).collect();
-                eprintln!("MIP: CUTCLQ (all threads): cuts seen {}, tightened {}, coefficients lowered {}, raised {}, removed {}, neighbor lookups {}, debug solution cut off {}", st[0], st[1], st[2], st[3], st[4], st[5], st[6]);
+                eprintln!("MIP: CUTCLQ (all threads): cuts seen {}, tightened {}, coefficients lowered {}, raised {}, removed {}, neighbor lookups {}, debug solution cut off {}, stopped by the work budget {}", st[0], st[1], st[2], st[3], st[4], st[5], st[6], st[7]);
             }
             if gap4('l') {
                 eprintln!("MIP: GAP4 l: cuts shortened to 100 + 0.15 n nonzeros (all threads): {}", super::separation::GAP4_CUT_SHORTENED.load(std::sync::atomic::Ordering::Relaxed));

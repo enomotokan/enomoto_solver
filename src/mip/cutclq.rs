@@ -32,8 +32,8 @@ pub(crate) fn on() -> bool {
 }
 
 /// 数え (全スレッド): [0] 見たカット、[1] 締めたカット、[2] 下げた係数、[3] 上げた係数、[4] 消えた係数 (0 まで下がった)、
-/// [5] 隣を引いた数、[6] デバッグ解を切った (あってはならない)
-pub(crate) static STATS: [AtomicU64; 7] = [const { AtomicU64::new(0) }; 7];
+/// [5] 隣を引いた数、[6] デバッグ解を切った (あってはならない)、[7] 手間の枠を越えてやめたカット
+pub(crate) static STATS: [AtomicU64; 8] = [const { AtomicU64::new(0) }; 8];
 
 /// 分離の間だけ置く表: クリークのグラフと、本当の 0-1 列か (問題の整数列で、大域の境界が 0 と 1。カットの整数列 `cut_int` は
 /// 暗黙の整数の連続列を含むので、それとは別に持つ)
@@ -41,6 +41,11 @@ pub(crate) type State = Option<(Arc<CliqueGraph>, Arc<Vec<bool>>)>;
 
 thread_local! {
     static CUR: RefCell<State> = const { RefCell::new(None) };
+    /// 手間の残高 (スレッドごと): 仕上げたカットの手間を足し、締められなかったカットで表を引いた手間を引く。締めたカットの手間は引かない
+    /// (成果の出た手間は返す)。残高が正のときだけ次のカットを試す。締められないカットの手間の合計は、カットの仕上げの手間の合計
+    /// (と最後の 1 本の分) までになる (LCGBANK の事前 1/2 と同じ「相手と同じ手間まで」。決め打ちの上限は置かない)。
+    /// クリークの分け方はカットの文字の数の 2 乗の手間がかかるので、締まらない問題では試すカットがまばらになる
+    static BANK: std::cell::Cell<i64> = const { std::cell::Cell::new(0) };
 }
 
 /// 今のスレッドの表の写し (並列の分離のスレッドに渡す)
@@ -69,16 +74,32 @@ impl Drop for Guard {
 }
 
 /// 表が置かれていれば `coefs`・`rhs` (Σ c x ≤ rhs、`lo`・`up` は大域の境界) を締める。締めたら真
-pub(crate) fn tighten(coefs: &mut Vec<(usize, f64)>, rhs: &mut f64, is_int: &[bool], lo: &[f64], up: &[f64]) -> bool {
+/// `fin_work` は呼ぶ側の、そのカットの仕上げの手間 (残高 [`BANK`] に足す)。表を引く手間は残高の分まで
+pub(crate) fn tighten(coefs: &mut Vec<(usize, f64)>, rhs: &mut f64, is_int: &[bool], lo: &[f64], up: &[f64], fin_work: u64) -> bool {
     if !on() {
         return false;
     }
     let Some((g, bin)) = CUR.with(|c| c.borrow().clone()) else { return false };
-    tighten_with(&g, coefs, rhs, &|j| is_int[j] && bin.get(j).copied().unwrap_or(false), lo, up)
+    let bank = BANK.with(|b| {
+        b.set(b.get().saturating_add(fin_work as i64));
+        b.get()
+    });
+    if bank <= 0 {
+        return false;
+    }
+    // 1 本は途中でやめずに最後まで引く (残高は負になりうる。負の間は次のカットを試さず、仕上げの手間で戻るのを待つ)
+    let mut used = 0u64;
+    let ok = tighten_with(&g, coefs, rhs, &|j| is_int[j] && bin.get(j).copied().unwrap_or(false), lo, up, u64::MAX, &mut used);
+    if !ok {
+        BANK.with(|b| b.set(b.get() - used as i64));
+    }
+    ok
 }
 
 /// [`tighten`] の本体 (表と 0-1 列の判定を引数で受ける。試験とカットのプールの締め直しでも使える形)
-pub(crate) fn tighten_with(g: &CliqueGraph, coefs: &mut Vec<(usize, f64)>, rhs: &mut f64, is_bin: &dyn Fn(usize) -> bool, lo: &[f64], up: &[f64]) -> bool {
+/// `budget` を越えたら締めずにやめる。`used` に表を引いた手間を返す
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn tighten_with(g: &CliqueGraph, coefs: &mut Vec<(usize, f64)>, rhs: &mut f64, is_bin: &dyn Fn(usize) -> bool, lo: &[f64], up: &[f64], budget: u64, used: &mut u64) -> bool {
     STATS[0].fetch_add(1, Relaxed);
     let nlit_all = g.num_lits();
     // 文字の形に直す: 0-1 列は (文字, 重み)、ほかは最大の寄与を右辺へ移す
@@ -116,22 +137,57 @@ pub(crate) fn tighten_with(g: &CliqueGraph, coefs: &mut Vec<(usize, f64)>, rhs: 
         pos.insert(l, i);
     }
     let mut work = 0u64;
+    // 文字 `lit` と衝突するカットの文字 (位置)。隣の数がカットの文字の数に比べて多ければ (集合分割型の問題では 1 文字に数万〜数十万)、
+    // カットの文字ごとに隣接を二分探索で確かめる (どちらの形も同じ組を返す。手間は少ない方を数える)
+    let lits_l: Vec<u32> = lits.iter().map(|&(l, _, _)| l).collect();
+    let cut_nbrs = |lit: u32, out: &mut Vec<usize>, work: &mut u64| {
+        out.clear();
+        let nb = g.neighbors(lit);
+        let lg = (usize::BITS - nb.len().leading_zeros()) as usize + 1;
+        if nb.len() <= nl * lg {
+            *work += nb.len() as u64;
+            for &m in nb {
+                if let Some(&k) = pos.get(&m) {
+                    out.push(k);
+                }
+            }
+        } else {
+            *work += (nl * lg) as u64;
+            for (k, &m) in lits_l.iter().enumerate() {
+                if nb.binary_search(&m).is_ok() {
+                    out.push(k);
+                }
+            }
+        }
+    };
+    let mut nbuf: Vec<usize> = Vec::new();
     let mut grp = vec![usize::MAX; nl];
     let mut groups: Vec<Vec<usize>> = Vec::new();
     let mut cnt: Vec<usize> = Vec::new();
+    let mut over = |work: u64| -> bool {
+        if work > budget {
+            crate::ticks::add(crate::ticks::SEP, work);
+            STATS[5].fetch_add(work, Relaxed);
+            STATS[7].fetch_add(1, Relaxed);
+            *used = work;
+            true
+        } else {
+            false
+        }
+    };
     for i in 0..nl {
-        let nb = g.neighbors(lits[i].0);
-        work += nb.len() as u64;
+        if over(work) {
+            return false;
+        }
+        cut_nbrs(lits[i].0, &mut nbuf, &mut work);
         let mut touched: Vec<usize> = Vec::new();
-        for &m in nb {
-            if let Some(&k) = pos.get(&m) {
-                if k < i {
-                    let q = grp[k];
-                    if cnt[q] == 0 {
-                        touched.push(q);
-                    }
-                    cnt[q] += 1;
+        for &k in &nbuf {
+            if k < i {
+                let q = grp[k];
+                if cnt[q] == 0 {
+                    touched.push(q);
                 }
+                cnt[q] += 1;
             }
         }
         let mut chosen = usize::MAX;
@@ -165,21 +221,19 @@ pub(crate) fn tighten_with(g: &CliqueGraph, coefs: &mut Vec<(usize, f64)>, rhs: 
         // どの点でも締まらない (緩い) カット: 触らない
         crate::ticks::add(crate::ticks::SEP, work);
         STATS[5].fetch_add(work, Relaxed);
+        *used = work;
         return false;
     }
     // 文字 i を除き、衝突する文字 (`lit` と同時に真になれない文字) も除いたときの、ほかの重みの和の最大
     let mut mark = vec![false; nl];
-    let rest_max = |i: usize, lit: u32, w: &[f64], gm: &[f64], total: f64, mark: &mut Vec<bool>, work: &mut u64| -> f64 {
-        let nb = g.neighbors(lit);
-        *work += nb.len() as u64;
+    let rest_max = |i: usize, lit: u32, w: &[f64], gm: &[f64], total: f64, mark: &mut Vec<bool>, nbuf: &mut Vec<usize>, work: &mut u64| -> f64 {
+        cut_nbrs(lit, nbuf, work);
         let mut hit: Vec<usize> = vec![i];
         mark[i] = true;
-        for &m in nb {
-            if let Some(&k) = pos.get(&m) {
-                if !mark[k] {
-                    mark[k] = true;
-                    hit.push(k);
-                }
+        for &k in nbuf.iter() {
+            if !mark[k] {
+                mark[k] = true;
+                hit.push(k);
             }
         }
         let mut qs: Vec<usize> = hit.iter().map(|&k| grp[k]).collect();
@@ -197,9 +251,12 @@ pub(crate) fn tighten_with(g: &CliqueGraph, coefs: &mut Vec<(usize, f64)>, rhs: 
     };
     let (mut ndown, mut nup, mut nzero) = (0u64, 0u64, 0u64);
     for i in 0..nl {
+        if over(work) {
+            return false;
+        }
         let l = lits[i].0;
         // ℓ が偽 (¬ℓ が真) のとき
-        let m0 = rest_max(i, l ^ 1, &w, &gm, total, &mut mark, &mut work);
+        let m0 = rest_max(i, l ^ 1, &w, &gm, total, &mut mark, &mut nbuf, &mut work);
         let d = (r - m0).min(w[i]);
         if d > tol {
             w[i] -= d;
@@ -212,7 +269,7 @@ pub(crate) fn tighten_with(g: &CliqueGraph, coefs: &mut Vec<(usize, f64)>, rhs: 
         }
         // ℓ が真のとき
         if w[i] > 0.0 {
-            let m1 = rest_max(i, l, &w, &gm, total, &mut mark, &mut work);
+            let m1 = rest_max(i, l, &w, &gm, total, &mut mark, &mut nbuf, &mut work);
             if w[i] + m1 < r - tol {
                 w[i] = r - m1;
                 nup += 1;
@@ -226,6 +283,7 @@ pub(crate) fn tighten_with(g: &CliqueGraph, coefs: &mut Vec<(usize, f64)>, rhs: 
     }
     crate::ticks::add(crate::ticks::SEP, work);
     STATS[5].fetch_add(work, Relaxed);
+    *used = work;
     if ndown + nup == 0 {
         return false;
     }
@@ -287,7 +345,7 @@ mod tests {
         let g = CliqueGraph::build(3, &rows, &[f64::NEG_INFINITY], &[1.0], &[true; 3], &[0.0; 3], &[1.0; 3]);
         let mut c = vec![(0usize, 3.0), (1, 2.0), (2, 2.0)];
         let mut r = 4.0;
-        assert!(tighten_with(&g, &mut c, &mut r, &|_| true, &[0.0; 3], &[1.0; 3]));
+        assert!(tighten_with(&g, &mut c, &mut r, &|_| true, &[0.0; 3], &[1.0; 3], u64::MAX, &mut 0));
         // すべての 0-1 の点で、クリークを満たす点の元の式と新しい式が同じ可否
         for m in 0..8u32 {
             let x: Vec<f64> = (0..3).map(|j| ((m >> j) & 1) as f64).collect();
@@ -311,7 +369,7 @@ mod tests {
         let mut c = vec![(0usize, -2.0), (1, 3.0), (2, 3.0), (3, 1.0)];
         let mut r = 3.0;
         let is_int = [true, true, true, false];
-        let _ = tighten_with(&g, &mut c, &mut r, &|j| is_int[j], &[0.0; 4], &[1.0; 4]);
+        let _ = tighten_with(&g, &mut c, &mut r, &|j| is_int[j], &[0.0; 4], &[1.0; 4], u64::MAX, &mut 0);
         for m in 0..8u32 {
             let x: Vec<f64> = (0..3).map(|j| ((m >> j) & 1) as f64).collect();
             if x[1] + x[2] > 1.0 || x[1] > x[0] {
