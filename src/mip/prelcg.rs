@@ -24,6 +24,7 @@ use std::collections::HashSet;
 /// - `P` (プロービングの融合の段 3、親の依頼 2026-12-09): 主の求解のプロービング ([`super::probe`]) を LCG のプロービングの手に置き換える
 ///   ([`probe_replace`]。普通のプロービングの仕組みを足した形、analysis/probefuse_20261207 の 3 節)。前処理の LCG の回の中のプロービングの手は
 ///   使わない (`p` と同じ)。`Pc` (衝突から学ぶ探索も使わない) で、普通のプロービングと同じ条件の置き換えになる (前処理の LCG の回は何もしない)
+/// - `O` (`P` と、比べ用。既定の `P` では使わない): `P` の列挙に、前処理の LCG が学んだ節を当てる ([`learned_for_enum`]。誤答が出たので外した)
 /// - `Q` (`P` と): LCG の探索役 (前処理の LCG・LCGTHREAD・LCGBANK) の定義域に、問題の衝突の組 (含意の表) と片側の含意 (`implied_bounds`、
 ///   理由 [`super::domain::BIMPL_REASON`] つきの伝播子) を入れる ([`engine_knowledge`])。木の定義域には入れない。2 値の含意の伝播にも理由を付ける
 /// - `c`: 衝突から学ぶ探索を使わない (プロービングの手だけ。比べ用)
@@ -93,6 +94,12 @@ pub(crate) fn on() -> bool {
 /// 段 3 の `P` の列挙に当てる学んだ節 (親の依頼 2026-12-09 の (A)): 前処理の LCG の大域的に正しい学んだ節 (`valid`、長さ 2 以上)。
 /// 打ち切り値に頼る節を学んだ状態 (`obj_dep`) や、列の数が変わった後は使わない (空)
 pub(crate) fn learned_for_enum(n: usize) -> Vec<Vec<Lit>> {
+    // `O` のときだけ (2026-12-09 から。`P` の既定から外した): 前処理の LCG の `valid` の節を当てると、fuzz_genlazy の種 200 (`AP`、1T・4T) で
+    // 誤答 (−1361.97、正しくは −1374.83)。前処理が回の間に列を代入・集約すると、`valid` の節が今の問題で正しくなくなる所があるとみられる
+    // (回の後に固定された列を含む節しか捨てていない)。原因を確かめるまで安全側
+    if !has('O') {
+        return Vec::new();
+    }
     ST.with(|st| st.borrow().as_ref().filter(|s| s.n == n && !s.obj_dep).map(|s| s.valid.iter().filter(|c| c.len() >= 2).cloned().collect()).unwrap_or_default())
 }
 
@@ -239,6 +246,9 @@ struct State {
     /// 実行可能性だけから示した長さ 1 の衝突と同値 (打ち切り値に頼らない。対称性の検出の後に軌道で広げて返す。[`after_detect`])
     feas_units: Vec<Lit>,
     feas_equiv: Vec<(usize, usize, bool)>,
+    /// [`after_detect`] が写し直しの基準の境界 (`lo`・`up`) を今の問題にそろえる前に、前の回で自由で固定になっていた列
+    /// (代入で消えた列の置き場を含む)。そろえた後の `lo`・`up` では見分けられないので、ここに残して持ち越しで節を捨てる
+    gone: Vec<bool>,
     /// [`after_detect`] が軌道で広げた同値の行 (対称性の処理の後に足す。[`take_pending_rows`])
     pending_rows: Vec<(usize, usize, bool)>,
     /// 打ち切り値に頼る節を学んだ (前処理の後の問題で解が開始解にならなければ、探索役を持ち越さない)
@@ -737,7 +747,7 @@ pub(crate) fn stash_for_restart(p: &MipProblem, main: bool) {
         if s.n != p.n || s.st.infeasible || (s.obj_dep && !SOL_OK.with(|f| f.get())) {
             return None;
         }
-        let newfix = |j: usize| s.lo.get(j).is_some_and(|&l| l < s.up[j]) && p.col_lo[j] >= p.col_up[j];
+        let newfix = |j: usize| (s.lo.get(j).is_some_and(|&l| l < s.up[j]) && p.col_lo[j] >= p.col_up[j]) || s.gone.get(j).copied().unwrap_or(false);
         let mut seen: HashSet<u64> = HashSet::new();
         let cl: Vec<Vec<Lit>> = s.valid.iter().filter(|c| c.iter().all(|&(j, _, _)| j < p.n && !newfix(j)) && seen.insert(key(c))).cloned().collect();
         Some(Carry { n: p.n, lo: p.col_lo.clone(), up: p.col_up.clone(), cl, eff: s.st.gain / s.st.ticks.max(1.0) })
@@ -1014,7 +1024,7 @@ fn round_inner(prob: &mut MipProblem, verbose: bool) -> Round {
     // 作る・写し直す
     let mut s = match stx.take() {
         Some(mut s) => {
-            let newfix = |j: usize| s.lo[j] < s.up[j] && prob.col_lo[j] >= prob.col_up[j];
+            let newfix = |j: usize| (s.lo[j] < s.up[j] && prob.col_lo[j] >= prob.col_up[j]) || s.gone.get(j).copied().unwrap_or(false);
             // 先に写しの始めを新しい問題の定義域に置き直す (古い定義域は古い問題の行の数で作ってあり、新しい問題で巻き戻せない)
             s.eng.reset_domain(prob, &dom);
             let keep = s.eng.retain_clauses(prob, |c| c.iter().all(|&(j, _, _)| j < prob.n && !newfix(j)));
@@ -1026,6 +1036,7 @@ fn round_inner(prob: &mut MipProblem, verbose: bool) -> Round {
                 hp.eng.retain_clauses(prob, |c| c.iter().all(|&(j, _, _)| j < prob.n && !nf[j]));
             }
             s.valid.retain(|c| c.iter().all(|&(j, _, _)| j < prob.n && !newfix(j)));
+            s.gone.clear();
             s
         }
         None => {
@@ -1079,6 +1090,7 @@ fn round_inner(prob: &mut MipProblem, verbose: bool) -> Round {
                 sol: None,
                 feas_units: Vec::new(),
                 feas_equiv: Vec::new(),
+                gone: Vec::new(),
                 pending_rows: Vec::new(),
                 valid: Vec::new(),
                 obj_dep: false,
@@ -1940,6 +1952,11 @@ fn round_inner(prob: &mut MipProblem, verbose: bool) -> Round {
     s.st.ticks += used;
     s.last_end = crate::ticks::total();
     s.st.per_round.push([budget, used, gain, (s.st.leaf_lp[0] - lp0.0) as f64, s.st.leaf_lp_secs - lp0.1]);
+    // 試作 `ENOMOTO_MIP_PRBORD` の `l` ([`super::prbord`]、HNG2): 回の終わりの探索役の活動度 (VSIDS) を、プロービングの並べ方に渡す
+    if super::prbord::has('l') {
+        let act: Vec<(usize, f64)> = s.eng.activity().iter().copied().enumerate().filter(|&(j, a)| j < prob.n && a > 0.0).collect();
+        super::prbord::note_lcg_activity(prob.n, &act);
+    }
     s.lo.clone_from(&prob.col_lo);
     s.edges_len = prob.conflict_edges.len();
     s.up.clone_from(&prob.col_up);
@@ -2010,10 +2027,11 @@ pub(crate) fn take_for_solver(p: &MipProblem, dom: &Domain, verbose: bool) -> Op
     }
     TAKEN_OBJ_DEP.with(|f| f.set(s.obj_dep));
     let mut s = s;
-    let newfix = |j: usize| s.lo.get(j).is_some_and(|&l| l < s.up[j]) && p.col_lo[j] >= p.col_up[j];
+    let newfix = |j: usize| (s.lo.get(j).is_some_and(|&l| l < s.up[j]) && p.col_lo[j] >= p.col_up[j]) || s.gone.get(j).copied().unwrap_or(false);
     let keep = |c: &[Lit]| c.iter().all(|&(j, _, _)| j < p.n && !newfix(j));
     let mut seen: HashSet<u64> = HashSet::new();
     let mut cl: Vec<Vec<Lit>> = s.valid.iter().filter(|c| keep(c) && seen.insert(key(c))).cloned().collect();
+    let any_new = (0..p.n).any(newfix);
     // `S`: 探索役の中でよく使われた節・LBD の小さい節から並べる (木に選んで渡す順。溜めにない節は 1 / 長さ)
     if has('S') {
         let rank: std::collections::HashMap<u64, f64> = s.eng.clause_ranks().iter().map(|(c, r)| (key(c), *r)).collect();
@@ -2021,12 +2039,24 @@ pub(crate) fn take_for_solver(p: &MipProblem, dom: &Domain, verbose: bool) -> Op
         cl.sort_by(|a, b| r(b).total_cmp(&r(a)));
     }
     let k = cl.len();
+    // 診断 (`ENOMOTO_MIP_DEBUG_SOL`): 持ち越す節が既知の解を切っていないか
+    if let Some(x) = &dom.dbg_sol {
+        for c in &cl {
+            if c.iter().all(|&(j, up, v)| if up { x[j] <= v + 1e-6 } else { x[j] >= v - 1e-6 }) {
+                eprintln!("MIP_DEBUG_SOL: PRELCG carried clause cuts off the debug solution: {:?} (obj_dep {})", c, s.obj_dep);
+            }
+        }
+    }
     // 確かめられない葉を外した探索役 (溜めにノードの中だけの節がある) は持ち越さない (節だけ渡す。各回の終わりで作り直すので、ふつうは起きない)
     // 閉じた探索役も持ち越さない (前処理の中で閉じたら、実行不能か解に固定して終えている)
     LAST_GAIN.with(|g| g.set(s.last_gain));
     let tainted = s.eng.is_tainted() || s.eng.closed();
     let eng = (!tainted).then(|| {
         s.eng.reset_domain(p, dom);
+        // 新しく固定になった列があれば、溜めの外の学んだもの (線形の行など) も捨てる ([`Engine::retain_clauses`])
+        if any_new {
+            s.eng.retain_clauses(p, |_| false);
+        }
         s.eng.reset_pool(p, &cl);
         s.eng
     });
@@ -2184,6 +2214,16 @@ pub(crate) fn after_detect(mut prob: MipProblem, gens: &[Vec<usize>], main: bool
             return;
         }
         let n = prob.n;
+        // 前の回の後に固定になった列 (前処理の終わりの段の代入・置き場を含む。上の回が始めで除けずに戻ったとき) を、基準の境界を
+        // そろえる前に残す (軌道の固定より前。軌道の固定は解を絞るだけなので、それに触れる節は捨てない)
+        if s.lo.len() == n {
+            s.gone.resize(n, false);
+            for j in 0..n {
+                if s.lo[j] < s.up[j] && prob.col_lo[j] >= prob.col_up[j] {
+                    s.gone[j] = true;
+                }
+            }
+        }
         let gens: Vec<&Vec<usize>> = gens.iter().filter(|g| g.len() == n).collect();
         let free = |j: usize| j < n && prob.col_lo[j] < prob.col_up[j];
         // 固定: 軌道で閉じる
@@ -2527,6 +2567,10 @@ pub(crate) fn lcg_probe(p0: &MipProblem, time_cut: Option<f64>, allow_reuse: boo
     // 候補: 始めの伝播の後に 0-1 の整数列 (普通のプロービングと同じ。一般整数の列も伝播で [0, 1] になれば試す)
     let mut cols: Vec<usize> = (0..n).filter(|&j| p0.is_int[j] && dom.lo[j] == 0.0 && dom.up[j] == 1.0).collect();
     cols.sort_by(|&a, &b| p0.cols[b].len().cmp(&p0.cols[a].len()).then(a.cmp(&b)));
+    // 試作 `ENOMOTO_MIP_PRBORD` ([`super::prbord`]、HNG2): 置き換え (`P`) のときは、普通のプロービングと同じ並べ方で並べる (比べの診断では並べない)
+    if time_cut.is_none() && super::prbord::on() {
+        super::prbord::order(p0, &mut cols);
+    }
     let mut out = ProbeOut::default();
     let mut passes = 0u32;
     let mut cut = false;
@@ -2538,10 +2582,13 @@ pub(crate) fn lcg_probe(p0: &MipProblem, time_cut: Option<f64>, allow_reuse: boo
         PRB_LAST.with(|c| {
             c.borrow().as_ref().filter(|(n0, ii, lo, up, _)| super::premarg_restricts(*n0, None, ii, lo, up, p0)).map(|(_, _, lo, up, o)| {
                 let newfix = |j: usize| lo[j] < up[j] && p0.col_lo[j] >= p0.col_up[j];
-                let mut o = o.clone();
-                o.edges.retain(|&(a, b)| !newfix((a / 2) as usize) && !newfix((b / 2) as usize));
-                o.implied.retain(|&(y, _, k, _, _)| !newfix(y as usize) && !newfix(k as usize));
-                o
+                // 使い回すのは組と片側の含意だけ (普通のプロービングと同じ)。境界・長さ 1 の衝突・連続列の境界・同値・根の境界は使わない
+                // (前の回の後に前処理が列を代入・集約すると、前の回の境界は今の問題で正しくない。fuzz_bigbound の種 437 (`AP`) で、
+                // 使い回した根の境界で実行不能と答えた)
+                let mut o2 = ProbeOut::default();
+                o2.edges = o.edges.iter().copied().filter(|&(a, b)| !newfix((a / 2) as usize) && !newfix((b / 2) as usize)).collect();
+                o2.implied = o.implied.iter().copied().filter(|&(y, _, k, _, _)| !newfix(y as usize) && !newfix(k as usize)).collect();
+                o2
             })
         })
     } else {
@@ -2576,7 +2623,7 @@ pub(crate) fn lcg_probe(p0: &MipProblem, time_cut: Option<f64>, allow_reuse: boo
         let capped = eng.probe_full && env_str!("ENOMOTO_MIP_PRBCMP_CAP").is_none_or(|v| v != "0");
         let max_pass = super::probe_cap_values().4;
         if capped {
-            eng.probe_cap = Some(super::lcg::ProbeCap::new(cols.len()));
+            eng.probe_cap = Some(super::lcg::ProbeCap::new(cols.len()).with_edge_cap(p0.nnz));
         }
         let mut seen: HashSet<(usize, bool, u64)> = HashSet::new();
         let mut seen_eq: HashSet<(usize, usize, bool)> = HashSet::new();
@@ -2636,7 +2683,9 @@ pub(crate) fn lcg_probe(p0: &MipProblem, time_cut: Option<f64>, allow_reuse: boo
             let frac = super::domain::cont_step_frac();
             (l > lo && (!lo.is_finite() || !w.is_finite() || l - lo > frac * w)) || (u < up && (!up.is_finite() || !w.is_finite() || up - u > frac * w))
         };
-        let gain = out.infeasible || !out.units.is_empty() || out.cont.iter().any(|&(j, l, u)| j < n && big(j, l, u));
+        // 根の伝播・片側の含意から出た境界の締め (普通のプロービングの「固定・締め」に当たる) と同値も成果に数える
+        let root_gain = out.root.as_ref().is_some_and(|(lo, up)| lo.len() == n && (0..n).any(|j| (lo[j] > p0.col_lo[j] && (p0.is_int[j] || big(j, lo[j], p0.col_up[j]))) || (up[j] < p0.col_up[j] && (p0.is_int[j] || big(j, p0.col_lo[j], up[j])))));
+        let gain = out.infeasible || !out.units.is_empty() || !out.equiv.is_empty() || root_gain || out.cont.iter().any(|&(j, l, u)| j < n && big(j, l, u));
         PRB_LAST.with(|c| *c.borrow_mut() = if gain { None } else { Some((n, p0.is_int.clone(), p0.col_lo.clone(), p0.col_up.clone(), out.clone())) });
     }
     {
@@ -2907,3 +2956,4 @@ fn clause_weight(p: &MipProblem, c: &[Lit]) -> f64 {
         })
         .product()
 }
+
