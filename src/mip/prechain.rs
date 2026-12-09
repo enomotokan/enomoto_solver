@@ -73,6 +73,9 @@ pub(crate) struct Shared {
     active: AtomicUsize,
     /// 走っているスレッドの数 (抜けるときに減らす)
     running: AtomicUsize,
+    /// 試作 PRELCG の `N` (前処理の LCG のポートフォリオ型、[`lend`]): 前処理の LCG の回の間、補助の探索役に貸しているスレッドの数。
+    /// 番号が `active − lent` 以上のスレッドは、区切りごとに休んで待つ
+    lent: AtomicUsize,
     /// スレッドごとの止める合図 (全体を止めるときと、根に入って減らすときに立てる。FJ・Local-MIP・FJ_P3 の前処理に渡す)
     wstop: Vec<Arc<AtomicBool>>,
     /// 打ち切りの時刻 (根に入るまでは求解の時間の上限、根に入ったら今の FJ のスレッドと同じ秒数)
@@ -91,6 +94,10 @@ pub(crate) struct Shared {
     bounds: Mutex<Option<(u64, Arc<(Vec<f64>, Vec<f64>)>)>>,
     bnd_ser: AtomicU64,
     bnd_busy: AtomicBool,
+    /// 試作 `ENOMOTO_MIP_HEURCL` の `f`: 前処理の LCG の学んだ長さ 2 以上の節と、その印 `u` (無限なら Global、有限なら Below(u)、定数項を含む目的値)。
+    /// 鍵で重複を除いて足していく。`cl_ser` は足すたびに増える
+    clauses: Mutex<(Vec<(Vec<super::conflict_pool::Lit>, f64)>, std::collections::HashSet<u64>)>,
+    cl_ser: AtomicU64,
     /// 根の問題の FJ_P3 の問題 (版, 作れなければ `None`)。`p3_ser` は置くたびに増える
     p3: Mutex<Option<(u64, Option<P3>)>>,
     p3_ser: AtomicU64,
@@ -263,6 +270,7 @@ fn worker(sh: Arc<Shared>, id: usize, seed: u64) {
     let fj_p3 = super::fj_p3_on();
     let mut k = 0u64;
     let (mut n_fj, mut n_lm, mut n_ep) = (0u64, 0u64, 0u64);
+    let mut cl_round = 0u64;
     'epochs: loop {
         n_ep += 1;
         let (ver, q) = sh.epoch();
@@ -287,6 +295,19 @@ fn worker(sh: Arc<Shared>, id: usize, seed: u64) {
         let p3: Option<P3> = if is_root { sh.p3.lock().unwrap().as_ref().filter(|(v, _)| *v == ver).and_then(|(_, p)| p.clone()) } else { None };
         // 探す問題 `sp` (FJ_P3 があればそれ) と、その解を版 `ver` の問題 `q` に戻す写し
         let sp: &MipProblem = p3.as_ref().map_or(&*q, |t| &t.0);
+        // 試作 `ENOMOTO_MIP_HEURCL` の `f`: 前処理の LCG の節を行にして足した写しで探す (区切りで節が増えたら作り直す。足す本数は作り直すたびに倍)。
+        // FJ_P3 の問題は目的の定数が変わりうるので Global の節だけ
+        let seen_cl = sh.cl_ser.load(Ordering::Acquire);
+        let sp_cl: Option<MipProblem> = if super::solver::heurcl('f') && seen_cl > 0 {
+            let best = if p3.is_some() { f64::INFINITY } else { sh.best.lock().unwrap().as_ref().filter(|(bv, _, _)| *bv == ver).map_or(f64::INFINITY, |(_, z, _)| *z) };
+            let k = 1usize.checked_shl(cl_round.min(62) as u32).unwrap_or(usize::MAX);
+            cl_round += 1;
+            let g = sh.clauses.lock().unwrap();
+            clause_rows(sp, &g.0, best, k)
+        } else {
+            None
+        };
+        let sp: &MipProblem = sp_cl.as_ref().unwrap_or(sp);
         let to_q = |x: Vec<f64>| match &p3 {
             Some(t) => super::fj_p3_solution(x, &t.1, &t.2),
             None => x,
@@ -308,7 +329,17 @@ fn worker(sh: Arc<Shared>, id: usize, seed: u64) {
             if sh.quit(id) {
                 break 'epochs;
             }
+            // 試作 PRELCG の `N` ([`lend`]): 前処理の LCG の補助の探索役にスレッドを貸している間は休む
+            while id + sh.lent.load(Ordering::Relaxed) >= sh.active.load(Ordering::Relaxed) && !sh.quit(id) {
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            if sh.quit(id) {
+                break 'epochs;
+            }
             if sh.epoch_ver.load(Ordering::Acquire) != ver || (is_root && p3.is_none() && sh.p3_ser.load(Ordering::Acquire) != seen_p3) {
+                continue 'epochs;
+            }
+            if super::solver::heurcl('f') && sh.cl_ser.load(Ordering::Acquire) != seen_cl {
                 continue 'epochs;
             }
             // `i`: ほかのスレッドの最良・主の暫定解を Local-MIP に渡す (版 `ver` の問題の空間から探す問題の空間へ写す)
@@ -650,6 +681,90 @@ pub(crate) fn lcg_give(prob: &MipProblem, sol: Option<&[f64]>, units: &[super::c
     });
 }
 
+/// 試作 `ENOMOTO_MIP_HEURCL` の `f` ([`super::solver::heurcl`]): 前処理の LCG の回の終わりに、その回に学んだ長さ 2 以上の節 (文字, 印 `u`) を
+/// 連鎖へ渡す (列の番号は前処理の間で同じ)。連鎖は区切りで 0-1 列だけの節を行にして FJ・Local-MIP の問題に足す ([`clause_rows`])
+pub(crate) fn lcg_give_clauses(prob: &MipProblem, cl: Vec<(Vec<super::conflict_pool::Lit>, f64)>) {
+    if !has('L') || cl.is_empty() {
+        return;
+    }
+    CUR.with(|c| {
+        let c = c.borrow();
+        let Some(c) = c.as_ref() else { return };
+        let mut g = c.sh.clauses.lock().unwrap();
+        let mut k = 0;
+        for (l, u) in cl {
+            if l.iter().all(|&(j, _, _)| j < prob.n) && g.1.insert(super::conflict_pool::clause_key(&l)) {
+                g.0.push((l, u));
+                k += 1;
+            }
+        }
+        if k > 0 {
+            c.sh.cl_ser.fetch_add(1, Ordering::Release);
+            super::solver::hc_add(11, k);
+        }
+    });
+}
+
+/// 試作 `ENOMOTO_MIP_HEURCL` の `f`: 問題 `sp` に、節 `cl` (文字, 印) のうち使えるものを行にして足した写しを返す (足す行がなければ `None`)。
+/// 使える節: 印が Global、または `best` (知っている最良の目的値) があってそれ以上の印 (Below(u) の節は u より良い解でだけ成り立つ。
+/// 最良より良い解を探すので正しい)。0-1 列 (`sp` で 0..1 の整数列) の文字だけの節を、短い順 (同じ長さは来た順) に並べて上から `k` 本。
+/// 行は Σ(x = 0 の文字の列) − Σ(x = 1 の文字の列) ≥ 1 − (x = 1 の文字の数)。0-1 でない文字を含む節は数えるだけ (`hc` の 12)
+pub(crate) fn clause_rows(sp: &MipProblem, cl: &[(Vec<super::conflict_pool::Lit>, f64)], best: f64, k: usize) -> Option<MipProblem> {
+    let mut cand: Vec<(usize, usize, Vec<(usize, f64)>, f64)> = Vec::new();
+    let mut nonbin = 0u64;
+    for (i, (c, u)) in cl.iter().enumerate() {
+        if !(*u == f64::INFINITY || (best.is_finite() && *u >= best)) {
+            continue;
+        }
+        let mut row = Vec::with_capacity(c.len());
+        let mut n1 = 0.0;
+        let mut ok = true;
+        for &(j, upper, v) in c {
+            if j >= sp.n || !(sp.is_int[j] && sp.col_lo[j] >= 0.0 && sp.col_up[j] <= 1.0) {
+                ok = false;
+                break;
+            }
+            match (upper, v) {
+                (true, v) if v < 1.0 => row.push((j, 1.0)),
+                (false, v) if v > 0.0 => {
+                    row.push((j, -1.0));
+                    n1 += 1.0;
+                }
+                _ => {
+                    ok = false;
+                    break;
+                }
+            }
+        }
+        if !ok {
+            nonbin += 1;
+            continue;
+        }
+        row.sort_by_key(|e| e.0);
+        cand.push((c.len(), i, row, 1.0 - n1));
+    }
+    super::solver::hc_add(12, nonbin);
+    cand.sort_by_key(|a| (a.0, a.1));
+    cand.truncate(k);
+    if cand.is_empty() {
+        return None;
+    }
+    super::solver::hc_add(13, 1);
+    super::solver::hc_add(14, cand.len() as u64);
+    let mut rows = sp.rows.clone();
+    let mut row_lo = sp.row_lo.clone();
+    let mut row_up = sp.row_up.clone();
+    for (_, _, r, l) in cand {
+        rows.push(r);
+        row_lo.push(l);
+        row_up.push(f64::INFINITY);
+    }
+    let mut q = MipProblem::from_rows(sp.col_lo.clone(), sp.col_up.clone(), sp.cost.clone(), sp.offset, sp.sense_sign, sp.is_int.clone(), rows, row_lo, row_up);
+    q.conflict_edges = sp.conflict_edges.clone();
+    q.implied_bounds = sp.implied_bounds.clone();
+    Some(q)
+}
+
 /// `L`: 前処理の中で知った最良の解 (前処理の途中の問題の列) を取り出す (前処理の後で開始解にする)
 pub(crate) fn take_presolve_solution() -> Option<Vec<f64>> {
     if !has('L') {
@@ -734,6 +849,32 @@ thread_local! {
     static CUR: std::cell::RefCell<Option<Chain>> = const { std::cell::RefCell::new(None) };
 }
 
+/// 試作 PRELCG の `N` ([`super::prelcg`]): 連鎖のスレッドを `n` 本まで前処理の LCG の補助の探索役に貸す (番号の大きい方から休ませる)。
+/// 貸した数 (走っている数を越えない) を返す。連鎖がなければ 0
+pub(crate) fn lend(n: usize) -> usize {
+    CUR.with(|c| {
+        let c = c.borrow();
+        let Some(c) = c.as_ref() else { return 0 };
+        let k = n.min(c.sh.active.load(Ordering::Relaxed)).min(c.sh.running.load(Ordering::Relaxed));
+        c.sh.lent.store(k, Ordering::Relaxed);
+        k
+    })
+}
+
+/// 試作 PRELCG の `N`: 貸したスレッドを返す ([`lend`])
+pub(crate) fn unlend() {
+    CUR.with(|c| {
+        if let Some(c) = c.borrow().as_ref() {
+            c.sh.lent.store(0, Ordering::Relaxed);
+        }
+    })
+}
+
+/// 試作 PRELCG の `N`: 連鎖が立っていれば (走っているスレッドの数, 最良が良くなった通算の回数)
+pub(crate) fn chain_state() -> Option<(usize, u64)> {
+    CUR.with(|c| c.borrow().as_ref().map(|c| (c.sh.running.load(Ordering::Relaxed).min(c.sh.active.load(Ordering::Relaxed)), c.sh.best_ser.load(Ordering::Relaxed))))
+}
+
 /// 最初の求解の始めに呼ぶ ([`super::solve_problem_inner`])
 pub(crate) fn arm(threads: usize, time_limit: f64, verbose: bool, seed: u64) {
     LCGX.with(|c| *c.borrow_mut() = LcgX { verbose, t0: Some(Instant::now()), ..Default::default() });
@@ -785,6 +926,7 @@ fn spawn(q: Arc<MipProblem>, k: usize, deadline: (Instant, Instant), t0: Instant
         stop: Arc::new(AtomicBool::new(false)),
         active: AtomicUsize::new(k),
         running: AtomicUsize::new(k),
+        lent: AtomicUsize::new(0),
         wstop: (0..k).map(|_| Arc::new(AtomicBool::new(false))).collect(),
         deadline: Mutex::new(deadline),
         epoch: Mutex::new(Epoch { ver: 0, prob: q }),
@@ -797,6 +939,8 @@ fn spawn(q: Arc<MipProblem>, k: usize, deadline: (Instant, Instant), t0: Instant
         bounds: Mutex::new(None),
         bnd_ser: AtomicU64::new(0),
         bnd_busy: AtomicBool::new(false),
+        clauses: Mutex::new((Vec::new(), std::collections::HashSet::new())),
+        cl_ser: AtomicU64::new(0),
         p3: Mutex::new(None),
         p3_ser: AtomicU64::new(0),
         mailbox: Default::default(),

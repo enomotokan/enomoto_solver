@@ -1,0 +1,37 @@
+問題                           th  種 |    base 状態      秒     最初   pint |      hc 状態      秒     最初   pint | 目的値 base / hc
+bnatt500                      4  1 | time_limit   60.0   None      - | time_limit   60.0   None      - | None / None
+chromaticindex1024-7          4  1 |    optimal    8.6    8.5  0.142 |    optimal   53.5   53.4  0.891 | 4.0 / 4.0
+chromaticindex512-7           4  1 |    optimal    4.3    4.2  0.071 |    optimal    3.6    3.5  0.059 | 4.0 / 4.0
+glass-sc                      4  1 | time_limit   60.0    1.0  0.017 | time_limit   60.0    1.2  0.021 | 23.0 / 23.0
+milo-v12-6-r2-40-1            4  1 | time_limit   60.0   17.3  0.328 | time_limit   60.0   17.6  0.336 | 327399.9653379289 / 327750.55408295937
+neos-2978193-inde             4  1 |    optimal   35.8    0.7  0.011 |    optimal   23.0    0.6  0.012 | -2.388061685999999 / -2.388061685999999
+neos-3555904-turama           4  1 | time_limit   77.7   None  1.000 | time_limit   62.8   None  1.000 | -34.7 / -34.7
+neos859080                    4  1 | infeasible    5.4   None      - | infeasible    4.6   None      - | None / None
+net12                         4  1 |    optimal    3.5    3.5  0.058 |    optimal    3.7    3.6  0.060 | 214.0 / 214.0
+ns1208400                     4  1 |    optimal    7.1    6.7  0.111 |    optimal    3.8    3.8  0.063 | 2.0 / 2.0
+wachplan                      4  1 | time_limit   60.0    4.9  0.081 | time_limit   60.0    4.5  0.075 | -8.0 / -8.0
+
+A: 組 11 解けた 5 秒 SGM(1) 20.61 最初の解あり 8 最初の解の秒 SGM(1) 4.29 pint 平均 0.2023 (問題 9)
+A2: 組 11 解けた 5 秒 SGM(1) 21.26 最初の解あり 8 最初の解の秒 SGM(1) 5.14 pint 平均 0.2796 (問題 9)
+最初の解の秒 (両方ある 8 組) SGM(1) base 4.29 / hc 5.14
+pint の差 (hc − base) が大きい組: [('ns1208400', -0.048), ('chromaticindex512-7', -0.012), ('wachplan', -0.006), ('milo-v12-6-r2-40-1', 0.008), ('chromaticindex1024-7', 0.748)]
+
+ヒューリスティクスごと [呼んだ, 解を出した, 暫定解を更新した] (base / hc)
+  RENS                         [3, 0, 0] / [3, 0, 0]
+  dive coefficient             [24, 0, 0] / [24, 0, 0]
+  dive conflict                [18, 0, 0] / [16, 0, 0]
+  dive farkas                  [18, 0, 0] / [17, 0, 0]
+  dive fractional              [31, 0, 0] / [28, 0, 0]
+  dive guided                  [7, 0, 0] / [6, 0, 0]
+  dive pseudocost              [19, 0, 0] / [19, 0, 0]
+  dive vectorlength            [28, 1, 1] / [27, 0, 0]
+  feasibility_pump             [5, 1, 1] / [5, 1, 1]
+  fix_then_submip              [10, 0, 0] / [10, 0, 0]
+  randomized_rounding          [546, 5, 5] / [424, 4, 4]
+  rens                         [9, 0, 0] / [9, 0, 0]
+  rins                         [4, 0, 0] / [4, 0, 0]
+  shift_and_propagate          [2, 0, 0] / [2, 0, 0]
+  simple_rounding              [13990, 3, 3] / [11577, 3, 3]
+  zi_round                     [13984, 0, 0] / [11571, 0, 0]
+HEURCL の数え (hc): 選び直し, 選んだ本数の和, 伝播, 矛盾 (LP の前に引き返し), 締めた境界, 捨てたサブ MIP, 行で渡した節, 行を渡したサブ MIP, 矛盾 d, r, n
+   [452, 56027, 175113, 484, 3927, 1, 7923, 29, 77, 317, 90, 13300, 30403, 46, 94, 0]

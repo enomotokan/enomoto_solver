@@ -1,4 +1,5 @@
-"""P58 で def と L0 (既定 + LINLEARN 1cdrg) を比べる (HEAD5 の依頼、2026-12-08): python analysis/linlearn_20261207/sum6.py [res6.jsonl]
+"""P58 で def と L0 (既定 + LINLEARN 1cdrg) を比べる (HEAD5 の依頼、2026-12-08): python analysis/linlearn_20261207/sum6.py [res6.jsonl [腕A 腕B]]
+(LINPRE の粗い見は python analysis/linlearn_20261207/sum6.py analysis/linlearn_20261207/res8.jsonl A A_lp)
 
 スレッド数ごとに次を出す。
 - 解けた回の数 (optimal か infeasible で、上限以内)。片方だけ解けた回とその 2 項の p 値。
@@ -20,7 +21,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 import benchlib as bl  # noqa: E402
 
-A, B = "def", "L0"
+A, B = (sys.argv[2], sys.argv[3]) if len(sys.argv) > 3 else ("def", "L0")
 
 
 def solved(r, tl):

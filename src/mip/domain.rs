@@ -65,6 +65,9 @@ pub static LCGX_MIN: [std::sync::atomic::AtomicU64; 3] = [const { std::sync::ato
 /// 試作 `ENOMOTO_MIP_LCGCONT=5` の縮約の数 (縮約した組の数、縮約の前の変更の数、除いた変更の数)
 pub static REC_MIN: [std::sync::atomic::AtomicU64; 3] = [const { std::sync::atomic::AtomicU64::new(0) }; 3];
 pub static LCG1_EXPL: [std::sync::atomic::AtomicU64; 3] = [const { std::sync::atomic::AtomicU64::new(0) }; 3];
+/// 診断 (`ENOMOTO_MIP_PRELCG` の `Q`、[`Domain::bimpl_reason`] の定義域だけ): [片側の含意の表の向きで締めた回数, 対偶で締めた回数,
+/// 衝突の解析で [`BIMPL_REASON`] の変更を説明した回数, 説明できなかった回数]。全スレッドの合計 (数えるだけ)
+pub static BIMPL_COUNT: [std::sync::atomic::AtomicU64; 4] = [const { std::sync::atomic::AtomicU64::new(0) }; 4];
 /// 試作 `ENOMOTO_MIP_LIFTEXPL` の数え (出どころ 0 = 木、1 = LCG の探索役): [説明を試した数、持ち上げた説明の数、外した変更の数、
 /// 弱い変更に置き換えた数、検算の数、検算で足りなかった数]
 pub static LIFT_STATS: [[std::sync::atomic::AtomicU64; 6]; 2] = [const { [const { std::sync::atomic::AtomicU64::new(0) }; 6] }; 2];
@@ -1111,6 +1114,9 @@ impl Domain {
                             let y = y as usize;
                             let t = if upper { self.tighten_upper(p, y, val) } else { self.tighten_lower(p, y, val) };
                             self.bimpl_stats[0] += t as u64;
+                            if t && self.bimpl_reason {
+                                BIMPL_COUNT[0].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                            }
                             if self.infeasible {
                                 break;
                             }
@@ -1128,6 +1134,9 @@ impl Domain {
                             let (j, v) = ((lit / 2) as usize, (lit % 2) as f64);
                             let t = if v == 1.0 { self.tighten_upper(p, j, 0.0) } else { self.tighten_lower(p, j, 1.0) };
                             self.bimpl_stats[1] += t as u64;
+                            if t && self.bimpl_reason {
+                                BIMPL_COUNT[1].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                            }
                             if self.infeasible {
                                 break;
                             }
@@ -2009,7 +2018,9 @@ impl Domain {
                 LCG1_EXPL[1].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 return impl_expl(k).map(|e| e.into_iter().collect());
             } else if c.reason == BIMPL_REASON {
-                return bimpl_expl(k).map(|e| e.into_iter().collect());
+                let e = bimpl_expl(k);
+                BIMPL_COUNT[if e.is_some() { 2 } else { 3 }].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                return e.map(|e| e.into_iter().collect());
             } else {
                 if c.reason == OBJ_REASON {
                     LCG1_EXPL[0].fetch_add(1, std::sync::atomic::Ordering::Relaxed);

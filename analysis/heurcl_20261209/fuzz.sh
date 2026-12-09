@@ -6,7 +6,9 @@ set -u
 cd "$(dirname "$0")/../.."
 for k in $(env | grep -o '^ENOMOTO_[A-Z0-9_]*'); do unset $k; done
 export ENOMOTO_MIP_HEURCL=${HC:-1} ENOMOTO_MIP_HEURSTAT=1
-L=analysis/heurcl_20261209/fuzz_logs; mkdir -p $L
+[ -n "${PRE:-}" ] && export ENOMOTO_MIP_PRELCG=$PRE
+L=${L:-analysis/heurcl_20261209/fuzz_logs}
+mkdir -p $L
 run() { name=$1; shift; echo "== $name: $*"; env "$@" > $L/$name.log 2>&1; echo "rc=$?"; grep -vE "^(MIP|HEURSTAT)" $L/$name.log | tail -1; }
 for t in 1 4; do
   run tiny_t$t ENOMOTO_MIP_THREADS=$t ENOMOTO_MIP_REL_GAP=1e-9 python3 benchmarks/equiv2_bug_20261022/fuzz_tiny.py 400 0

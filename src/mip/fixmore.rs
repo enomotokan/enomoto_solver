@@ -146,11 +146,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 }
                 let (glo, gup) = (self.dom.global_lo[j], self.dom.global_up[j]);
                 if d.lo[j] > glo + 1e-9 * (1.0 + glo.abs()) {
-                    self.dom.tighten_global(p, j, false, d.lo[j]);
+                    self.tighten_global_k1(j, false, d.lo[j], crate::mip::know::Src::Other);
                     nt += 1;
                 }
                 if d.up[j] < gup - 1e-9 * (1.0 + gup.abs()) {
-                    self.dom.tighten_global(p, j, true, d.up[j]);
+                    self.tighten_global_k1(j, true, d.up[j], crate::mip::know::Src::Other);
                     nt += 1;
                 }
             }
