@@ -1,4 +1,4 @@
-"""集計: python analysis/prelcgdef_20261209/summ.py res_a.jsonl [res_b.jsonl ...] → 標準出力 (Markdown)。
+"""集計: python analysis/prelcgdef_20261209/summ.py res_a.jsonl[+res_b.jsonl] ... → 標準出力 (Markdown)。
 analysis/regprobe_20261208/summ.py をもとにした、PRELCG を既定にするかの判断材料の表。
 - 比べる相手は同じファイル (= 同じ計算機) の中の D (既定)。D の無いファイル (N の腕だけのもの) は A を相手にする。
 - 1 回ごと: 解く秒 T (解けなければ上限)。
@@ -28,11 +28,13 @@ def plsecs(r):
 bad = []
 rows = []
 for fn in sys.argv[1:]:
+    # 「a.jsonl+b.jsonl」は 1 つにまとめて数える (同じ (問題, 種) の腕は同じ計算機なので、組の比べは崩れない)
     R = {}
-    for l in open(fn):
-        if l.strip():
-            r = json.loads(l); R[(r["problem"], r["cfg"], r["seed"])] = r
-    name = Path(fn).name
+    for f1 in fn.split("+"):
+        for l in open(f1):
+            if l.strip():
+                r = json.loads(l); R[(r["problem"], r["cfg"], r["seed"])] = r
+    name = "+".join(Path(f1).name for f1 in fn.split("+"))
     for (p, c, s), r in R.items():
         so = SOLU.get(p, {})
         if st(r) == "optimal" and so.get("kind") == "opt" and not same(r["result"]["objective"], so["value"], 1e-6):

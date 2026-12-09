@@ -32584,6 +32584,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         for &(a, b) in &new_edges {
                             super::know::k2_note(a, b, scope, super::know::Src::ObjProbe);
                         }
+                        if super::know::read_has('c') && super::know::k2_len() >= 2 * self.learned2_at_build.max(1) {
+                            self.clique_graph = None;
+                        }
                     }
                     self.dom.add_implications(p.n, &new_edges);
                     new_edges.clear();
@@ -33760,6 +33763,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 if a / 2 != b / 2 {
                     let src = if self.lit_conflicts.mark_lcg { super::know::Src::Lcg } else { super::know::Src::Conflict };
                     super::know::k2_note(a, b, super::know::tree_scope(super::know::Scope::below(ku.min(self.prune_limit()))), src);
+                    // KNOWREAD `c`: K2 がクリークのカットの表を作ったときの 2 倍になったら作り直させる ([`Self::clique_graph_get`])
+                    if super::know::read_has('c') && super::know::k2_len() >= 2 * self.learned2_at_build.max(1) {
+                        self.clique_graph = None;
+                    }
                 }
             }
         }
@@ -35559,6 +35566,19 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 知識の倉庫 ([`super::know`]): 子の読み手 (KNOWREAD `b`) の門に、引き継ぐものだけで決まる刈りの上限を渡す
         if !self.params.submip {
             super::know::set_restart_ref(know_ref);
+        }
+        // 試し `ENOMOTO_MIP_KNOWREAD` の `T` (fuzz の力を上げる用): 再スタートの前に、全部の列の今の大域の境界を K1 に書く (正しい知識。
+        // 列の意味が変わる前処理の後で写しを誤ると、子の問題が誤って締まる)
+        if super::know::read_has('T') && !self.params.submip && super::know::cols() == p.n {
+            let scope = super::know::tree_scope(super::know::Scope::below(self.prune_limit()));
+            for j in 0..p.n {
+                if self.dom.global_lo[j].is_finite() {
+                    super::know::k1_note(j, false, self.dom.global_lo[j], scope, super::know::Src::Other, false);
+                }
+                if self.dom.global_up[j].is_finite() {
+                    super::know::k1_note(j, true, self.dom.global_up[j], scope, super::know::Src::Other, false);
+                }
+            }
         }
         // 印を調べるのは、確かめか数えを使い、かつ落としうる (基準より締まった印がありうる) ときだけ
         let know_chk = (knowscope::guard_on() || knowscope::on()) && !self.params.submip && (self.prune_limit() < know_ref || self.pool_u.iter().any(|&u| u < know_ref));
