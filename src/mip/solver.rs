@@ -1200,7 +1200,7 @@ pub(super) struct Solver<'a, L: MipLp> {
     lcgp_last: [u64; 40],
     /// 診断 `ENOMOTO_MIP_CUBEDIAG` ([`cubediag_on`]): 証明の段の開いたノードの写し [最初, 最後] (道筋は変えない。analysis/cube_20261209)
     cube_snaps: [Option<CubeSnap>; 2],
-    /// 試作 `ENOMOTO_MIP_CUBE` ([`super::lcgthread::cube_on`]): ノードの数え (32 ノードごとに見る) と、依頼に出したノードの印
+    /// 試作 `ENOMOTO_MIP_CUBE` ([`super::lcgthread::cube_on`]): ノードの数え (4 ノードごとに見る) と、依頼に出したノードの印
     cube_n: u64,
     cube_sent: std::collections::HashSet<u64>,
     /// 試作 `ENOMOTO_MIP_CONFLICT_WEIGHT_DYN`: (重みを上げたか, 窓の始まりのノード数, 窓の始まりの衝突の数, 上げたときのノード数)
@@ -30622,13 +30622,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
     }
 
-    /// 試作 `ENOMOTO_MIP_CUBE` ([`super::lcgthread::cube_on`]、木のスレッドのノードの区切りで 32 ノードごと): 専用のスレッドが閉じた
+    /// 試作 `ENOMOTO_MIP_CUBE` ([`super::lcgthread::cube_on`]、木のスレッドのノードの区切りで 4 ノードごと): 専用のスレッドが閉じた
     /// このスレッドの依頼の core を、LCG の節として衝突のプールに入れる (頼った打ち切り値がこのスレッドの刈りの上限より緩くないものだけ)。
-    /// 証明の段 ([`Self::cube_snap_tick`] と同じ合図) で依頼の待ちがスレッドの数より少なければ、手元の待ち行列から、まだ出していないノードのうち
-    /// 刈りの上限との差の最も小さいものの仮定を 1 つ依頼に出す
+    /// 証明の段 ([`Self::cube_snap_tick`] と同じ合図) で依頼の待ちがスレッドの数の 2 倍より少なければ、手元の待ち行列から、まだ出していない
+    /// ノードのうち刈りの上限との差の小さいものの仮定を、空きの数だけ依頼に出す (4 ノードごとに見る)
     fn cube_tick(&mut self) {
         self.cube_n += 1;
-        if self.cube_n % 32 != 0 {
+        if self.cube_n % 4 != 0 {
             return;
         }
         let sh = match self.lcgt.as_ref() {
@@ -30663,7 +30663,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             sh.cube_st[8].fetch_add(k, std::sync::atomic::Ordering::Relaxed);
         }
-        if sh.cube_req.lock().unwrap().len() >= self.params.threads.max(1) {
+        let room = (2 * self.params.threads.max(1)).saturating_sub(sh.cube_req.lock().unwrap().len());
+        if room == 0 {
             return;
         }
         let t = super::outer_elapsed().unwrap_or_else(|| self.start.elapsed().as_secs_f64());
@@ -30681,27 +30682,38 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             h.finish()
         };
-        let mut best: Option<(f64, usize, u64, usize)> = None;
+        // まだ出していないノードを、差の小さい順 (同じなら浅い順) に空きの数だけ選ぶ
+        let mut cand: Vec<(f64, usize, u64, usize)> = Vec::new();
         for (i, n) in self.queue.iter().enumerate() {
             let kk = key(n);
             if self.cube_sent.contains(&kk) {
                 continue;
             }
-            let g = lim - n.lower_bound;
-            if best.is_none_or(|b| g < b.0 || (g == b.0 && n.depth < b.1)) {
-                best = Some((g, n.depth, kk, i));
-            }
+            cand.push((lim - n.lower_bound, n.depth, kk, i));
         }
-        let Some((_, depth, kk, i)) = best else { return };
-        let Some(n) = self.queue.iter().nth(i) else { return };
-        let assum = self.cube_assum(&flat_changes(n));
-        self.cube_sent.insert(kk);
-        if assum.is_empty() {
+        if cand.is_empty() {
             return;
         }
-        sh.cube_req.lock().unwrap().push_back(super::lcgthread::CubeReq { tid, depth, assum });
+        cand.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+        cand.truncate(room);
+        cand.sort_by_key(|c| c.3);
+        let mut reqs = Vec::new();
+        let mut it = self.queue.iter().enumerate();
+        for &(_, depth, kk, i) in &cand {
+            let Some((_, n)) = it.by_ref().find(|(k, _)| *k == i) else { break };
+            self.cube_sent.insert(kk);
+            let assum = self.cube_assum(&flat_changes(n));
+            if !assum.is_empty() {
+                reqs.push(super::lcgthread::CubeReq { tid, depth, assum });
+            }
+        }
+        if reqs.is_empty() {
+            return;
+        }
+        let k = reqs.len() as u64;
+        sh.cube_req.lock().unwrap().extend(reqs);
         sh.cube_kick.store(true, std::sync::atomic::Ordering::Relaxed);
-        sh.cube_st[0].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        sh.cube_st[0].fetch_add(k, std::sync::atomic::Ordering::Relaxed);
     }
 
     /// 診断 `ENOMOTO_MIP_CUBEDIAG` ([`cubediag_on`]): ノードの変更の並びから、整数列の境界のうち今の大域の境界より締まったものを仮定にする

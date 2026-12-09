@@ -975,7 +975,14 @@ pub(crate) fn spawn(
                 let mut cube_gain = 0.0f64;
                 let out = if let Some(rq) = creq {
                     if ceng.is_none() {
-                        let mut e = Engine::new(p, cube_dom.as_ref().unwrap(), h.x0.clone(), true);
+                        // 好む値: 暫定解があればそれ、なければ列の下限 (なければ上限、0) (探索役は並びが列の数だけあると見る)
+                        let d0 = cube_dom.as_ref().unwrap();
+                        let ph: Vec<f64> = if h.x0.len() == p.n {
+                            h.x0.clone()
+                        } else {
+                            (0..p.n).map(|j| if d0.lo[j].is_finite() { d0.lo[j] } else if d0.up[j].is_finite() { d0.up[j] } else { 0.0 }).collect()
+                        };
+                        let mut e = Engine::new(p, d0, ph, true);
                         e.set_dup_who(1);
                         ceng = Some(e);
                     }
