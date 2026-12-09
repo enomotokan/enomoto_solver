@@ -794,6 +794,7 @@ pub fn run_extended(
         // Dom-1 の備え (`ENOMOTO_MIP_DOMSYM`、既定で使う): MIP の再スタートの前処理では、費用 0 の列の双対の固定 (目的値を変えずに代表を選ぶ固定) を
         // 動的な orbitope の列に当てない (analysis/knowstore_20261208 の 8 節)。費用が 0 でない列の固定は、どの最適解も満たすので当ててよい
         crate::mip::knowscope::domsym_filter(1, &mut fixes, |j| c[j] == 0.0);
+        crate::mip::symkeep::note_dom(1, n, &fixes, |j| c[j] == 0.0);
         for &(j, value) in &fixes {
             lb[j] = value;
             ub[j] = value;
