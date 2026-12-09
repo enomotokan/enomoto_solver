@@ -655,3 +655,46 @@ KNOWSCOPE_V: restart 1 know_ref 5.39000539179760017e4 prune_limit 5.390005391797
     同じ設定を def・dsoff 3 回ずつ回し直すと 6 回とも最適 11689 (`res_mc11rep1〜3.jsonl`、20.5〜35.6 秒) で、再現しなかった。
     ログは回し直しで上書きして残っていない (logs/ は同じ名前に書く)。4T のまれな終わりの安全網 (最適と言わない) とみられ、親に知らせる。
 - 確かめ: cargo test 475 通過。check_default 全部一致 (`check_default4.out`、備えを入れた版。6 問は orbitope が無いか再スタートが無く、道は同じ)。
+
+## 9. 段 1: 倉庫の口 (API) の確定と K1 の写し (12-09、親 HEAD5 経由の利用者の承認)
+
+依頼: K1 (境界の倉庫) と K2 (含意のグラフ) を作り、今の持ち主から写し、読み手を 1 つずつ移す。段ごとに答えが変わらないことを確かめる。
+道筋の変わらない段は既定に入れ、道筋の変わる段は既定は切の印の後ろに置く。この節は最初の区切り (口の確定と K1 の写し) まで。
+
+### 9.1 口 (`src/mip/know.rs`、ほかの作業もこの形で読み書きする)
+
+- 札 `Scope { below: f64, sym: bool, dom: bool }` (3.2・3.8 の印を 1 つにした形)
+  - `below = +∞` が Global、有限の U が Below(U)。U は刈りの上限 (`Solver::prune_limit`、定数項を除く内部の最小化の値) と同じ物差し。
+  - `sym`: 対称性の扱いに頼る。`dom`: 支配の議論 (同点の支配・双対の固定) に頼る。
+  - 組み合わせ `Scope::and`: `below` は小さい方、印は「または」。
+  - 使ってよいか `Scope::usable(limit, allow_sym, allow_dom)`: `limit ≤ below`、かつ `sym`・`dom` は読み手がその約束を守るときだけ。
+  - 「この求解の問題」は木が解く問題 (前処理の後、対称性の扱いを足す前)。前処理の縮約 (支配を含む) は問題の土台なので印を付けない。
+    木の問題に対称性の扱い (lex・orbitope の行、orbital fixing、鏡映) を足した求解では、木で出た知識はすべて `sym` を持つ (`set_sym_active`。安全側。
+    対称性の表はスレッドごとなので、倉庫の側に 1 つ印を持つ)。
+- 出どころ `Src` (数えと調べのため、札とは別): `RedCost`・`ObjProp`・`LpProbe`・`ObjProbe`・`Conflict`・`TreeCommon`・`RegProbe`・`Helper`・`Probe`・`Lcg`・`Other`。
+- 書く: `k1_note(j, upper, v, scope, src, fixed)` (列 j の上限か下限を v に締めた)、`k2_note(a, b, scope, src)`
+  (文字 a・b は同時に真にならない。文字は `conflict_edges` と同じ `2j` = x_j = 1、`2j + 1` = x_j = 0)。
+- 読む: `k1_since(&mut pos)`・`k2_since(&mut pos)` (追記だけの列を、読み手ごとの位置から先だけ取り出す。位置は読み手が持つ)、
+  `k1_bounds(limit, allow_sym, allow_dom)` (使ってよい境界を列ごとに締めた (下限, 上限))。
+- 区切り: `reset()` (一番外の求解の始め、前処理の前)、`begin(n)` (木の問題が決まったところで列の数を置く。成分分解の子・サブ MIP は上書きしない)、
+  `map_cols(n, keep)` (再スタートで列を詰めたとき。消えた列に触れる件は捨てる)、`set_sym_active()`。
+  書き手は `cols()` が自分の問題の列の数と同じときだけ書く (サブ MIP・成分分解の子・前処理の中の小さな問題は書かない)。
+- 数え: `summary()` → 求解の終わりに `MIP: KNOW {...}` を 1 行 (`ENOMOTO_MIP_LOG` のとき)。
+- 錠 1 つ (`Mutex`)。書く回数は境界の締めの回数で、木のノードごとの仕事には入らない。
+- `ENOMOTO_MIP_KNOW` (既定 `1`、`0`・`off` で倉庫を作らない)。
+
+### 9.2 K1 の写し
+
+- 書く所: 木の大域の境界を締める `Domain::tighten_global` の呼び出し 30 か所 (solver.rs と treefix・rcstrong・fixmore・heur_ipm) を
+  `Solver::tighten_global_k1(j, upper, v, src)` に置き換えた。締める前後の大域の境界を比べ、締まったときだけ K1 に書く。
+  札は `tree_scope(Scope::below(prune_limit()))` (打ち切り値がまだなければ Global。対称性の扱いがあれば `sym`)。
+  打ち切り値に頼ったかどうかは調べず、安全側で今の刈りの上限を印にする (段 0 と同じ約束)。
+- 書かない所: `sync_global_bounds` (ほかのスレッドから写した境界。元の書き手が書く)、サブ MIP、LCG・ヒューリスティクスの写しの定義域。
+- 読み手はまだない。道筋は変わらない (下の確かめ)。
+
+### 9.3 確かめ
+
+- check_default 全部一致 (`check_default_k1.out`)。
+- fuzz (本当の 1T・4T、fuzzthreads の 15 本、`fuzz_k1.sh`): 30 行とも誤答 0 (`fuzz_k1_t1.out`・`fuzz_k1_t4.out`)。
+- cargo test 491 通過 (`scripts/push_checked.sh`)。
+- 数えの例 (`MIP: KNOW`): mik-250-20-75-4 1T では被約費用の固定 100 件が Below で入り、再スタートで列を詰めたとき全部捨てた (固定した列は詰めて消えるので)。
