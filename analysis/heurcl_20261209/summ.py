@@ -29,20 +29,22 @@ def pint(tr, ref, tl, obj):
     return area / tl
 
 
+import os
+TAGS = tuple(os.environ.get("TAGS", "base hc").split())
 rows = {}
 for f in sys.argv[1:]:
     for l in open(f):
         r = json.loads(l)
         rows[(r["problem"], r["threads"], r["seed"], r["tag"])] = r
-heur = {t: defaultdict(lambda: [0, 0, 0]) for t in ("base", "hc")}
-hc = {t: [0] * 11 for t in ("base", "hc")}
+heur = {t: defaultdict(lambda: [0, 0, 0]) for t in TAGS}
+hc = {t: [0] * 11 for t in TAGS}
 probs = sorted({(p, th, s) for p, th, s, _ in rows})
 print(f"{'問題':28s} {'th':>2s} {'種':>2s} | {'base 状態':>10s} {'秒':>6s} {'最初':>6s} {'pint':>6s} | {'hc 状態':>10s} {'秒':>6s} {'最初':>6s} {'pint':>6s} | 目的値 base / hc")
-agg = {t: [] for t in ("base", "hc")}
+agg = {t: [] for t in TAGS}
 for p, th, s in probs:
     line = f"{p:28s} {th:2d} {s:2d} |"
     objs = []
-    for t in ("base", "hc"):
+    for t in TAGS:
         r = rows.get((p, th, s, t))
         if r is None:
             line += f" {'-':>10s} {'':>6s} {'':>6s} {'':>6s} |"
@@ -67,10 +69,10 @@ for p, th, s in probs:
                     hc[t][i] += v
     print(line + f" {objs[0]} / {objs[1]}")
 print()
-common = [(a, b) for a in agg["base"] for b in agg["hc"] if a[:3] == b[:3]]
+common = [(a, b) for a in agg[TAGS[0]] for b in agg[TAGS[1]] if a[:3] == b[:3]]
 def sgm(xs, sh=1.0):
     return math.exp(sum(math.log(x + sh) for x in xs) / len(xs)) - sh if xs else float("nan")
-for t, i in (("base", 0), ("hc", 1)):
+for t, i in ((TAGS[0], 0), (TAGS[1], 1)):
     xs = [c[i] for c in common]
     solved = sum(1 for x in xs if x[3] == "optimal")
     pis = [x[6] for x in xs if x[6] is not None]
@@ -84,7 +86,7 @@ dp = [(b[6] - a[6], a[0]) for a, b in common if a[6] is not None and b[6] is not
 print("pint の差 (hc − base) が大きい組:", [(p, round(d, 3)) for d, p in sorted(dp) if abs(d) >= 0.005])
 print()
 print("ヒューリスティクスごと [呼んだ, 解を出した, 暫定解を更新した] (base / hc)")
-for name in sorted(set(heur["base"]) | set(heur["hc"])):
-    print(f"  {name:28s} {heur['base'][name]} / {heur['hc'][name]}")
+for name in sorted(set(heur[TAGS[0]]) | set(heur[TAGS[1]])):
+    print(f"  {name:28s} {heur[TAGS[0]][name]} / {heur[TAGS[1]][name]}")
 print("HEURCL の数え (hc): 選び直し, 選んだ本数の和, 伝播, 矛盾 (LP の前に引き返し), 締めた境界, 捨てたサブ MIP, 行で渡した節, 行を渡したサブ MIP, 矛盾 d, r, n")
-print("  ", hc["hc"])
+print("  ", hc[TAGS[1]])

@@ -32,7 +32,7 @@ HV, _cur = (r.stdout.split("\n") + ["", ""])[:2]
 if HV.strip() != "1.15.1":
     sys.exit(f"highspy が 1.15.1 でない ({HV!r})。pip install highspy==1.15.1")
 _g = ["git", "-C", str(Path(_cur).parent)]
-if subprocess.run(_g + ["diff", "--quiet", BUILD, "--", "src", "python", "Cargo.toml", "Cargo.lock", "pyproject.toml"]).returncode != 0:
+if subprocess.run(_g + ["diff", "--quiet", BUILD, "--", ":/src", ":/python", ":/Cargo.toml", ":/Cargo.lock", ":/pyproject.toml"]).returncode != 0:
     sys.exit(f"入っている enomoto_solver ({_cur}) の src などが cfg.BUILD {BUILD[:9]} と違う。README の手順で作り直してから回す")
 CUR = f"cur-{BUILD[:9]}"
 COMMIT = subprocess.run(["git", "-C", str(WT), "rev-parse", "--short", "HEAD"], capture_output=True, text=True).stdout.strip()
