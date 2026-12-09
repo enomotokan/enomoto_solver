@@ -82,7 +82,9 @@ use std::collections::HashSet;
 ///   LP は回ごとに今の問題で、最初の葉に着いたときに作る ([`leaf_lp`]。回の残りの手間がなければ作らない): LP による固定の最初の LP の基底を預かっていて ([`after_first_lp`])、行と列の数が
 ///   合えば (LP による固定の後の回) 全部の行の LP をその基底から始める。そうでなければ (前の回)、自由な連続列を含む行だけの小さい LP。
 ///   どちらも葉から葉へ前の基底から続けて解く。LP の手間は手間 (ticks) で数えるので、前処理の LCG の回の手間に入る
-/// - `P` (既定は切、analysis/regprobe_20261208 の 7 節): PRECHAIN の `L` で受け取った FJ・Local-MIP の暫定解を phase に置かない (値だけ打ち切り値に使う)。
+/// - `M` (既定は切、probefuse の (ii)、analysis/lpmove_20261209): LP による固定の最初の LP の後の回で、探索役の途中の段で LP を伝播子として使う
+///   ([`NodeSlot`]、[`super::lcg::Host::node_lp`])。実行不能・打ち切り以上なら Farkas・双対の証明の行から節を学ぶ。
+/// - `J` (既定は切、analysis/regprobe_20261208 の 7 節): PRECHAIN の `L` で受け取った FJ・Local-MIP の暫定解を phase に置かない (値だけ打ち切り値に使う)。
 ///   どのスレッドがどの解を先に見つけたかで探索の道が変わるのを止める
 pub(crate) fn on() -> bool {
     env_str!("ENOMOTO_MIP_PRELCG").is_some_and(|v| !v.is_empty() && v != "0" && v != "off")
@@ -257,8 +259,87 @@ struct State {
     st: Stats,
     /// `q`: この回の葉の LP (最初の葉に着いたときに作る)
     leaf: LeafSlot,
+    /// `M`: この回の途中の段の LP の置き場と数え ([`NodeSlot`])
+    node: NodeSlot,
     /// `q`: LP による固定の最初の LP の基底 (列の数, 行の数, 基底)。次の回 (LP による固定の後の回) で使う
     first_basis: Option<(usize, usize, super::lp::Basis)>,
+    /// 試作 `N` (ポートフォリオ型、[`Helper`]): 補助の探索役
+    helpers: Vec<Helper>,
+    /// `N`: 学んだ節の鍵 (補助の探索役の新しい節の成果を数える)
+    n_keys: HashSet<u64>,
+    /// `N` の数え: [回, 補助の探索役を回した切れの延べ, 補助の衝突, 補助の学んだ節, うち新しい節, 補助が閉じた, 補助の解, 主へ渡した節, 補助へ渡した節, 借りたスレッドの延べ]
+    n_st: [u64; 10],
+}
+
+/// 試作 `N` (親の依頼 2026-12-09、利用者の了承済み、docs/backlog.md の「前処理の LCG の並列化」の 1): ポートフォリオ型の補助の探索役。
+/// 4T 以上で、主の探索役と同じ問題・同じ取り分を、phase と再スタートの間隔を変えて並べて回す。学んだ節 (大域的に正しいもの) は
+/// 主の結果に足して前処理へ返し (全スレッドの和)、LBD の順位の良い半分を主と互いに渡し合う。1T では立てない (1T の結果は変わらない)
+struct Helper {
+    eng: Engine,
+    /// 葉の LP の置き場 (`q`。回ごとに作り直す) と葉の数え (主の数えに足す)
+    leaf: LeafSlot,
+    leaves: [u64; 2],
+    lp_st: [u64; 5],
+    lp_secs: f64,
+}
+
+/// `N`: 補助の探索役 `i` (0 から) の phase と再スタートの間隔の単位。主 (目的を良くする向き・単位 100) と違う向き・速さにする:
+/// 偶数番は主と反対の境界、奇数番は列ごとに種で決めた向き。単位は 25・400・6・1600 … (主の 100 の 1/4 と 4 倍を交互に広げる)
+fn helper_style(prob: &MipProblem, i: usize) -> (Vec<f64>, u64) {
+    let phase: Vec<f64> = (0..prob.n)
+        .map(|j| {
+            let (l, u) = (prob.col_lo[j], prob.col_up[j]);
+            let main_up = prob.cost[j] < 0.0;
+            let up = if i % 2 == 0 {
+                !main_up
+            } else {
+                let h = (j as u64 ^ ((i as u64 + 1) << 32)).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+                (h >> 63) == 1
+            };
+            let v = if up { u } else { l };
+            if v.is_finite() {
+                v
+            } else if l.is_finite() {
+                l
+            } else if u.is_finite() {
+                u
+            } else {
+                0.0
+            }
+        })
+        .collect();
+    let k = (i / 2 + 1) as u32;
+    let unit = if i % 2 == 0 { 100u64 >> (2 * k).min(6) } else { 100u64 << (2 * k).min(20) };
+    (phase, unit.max(1))
+}
+
+/// `N`: 学んだ節のうち、LBD が中央値以下のもの (渡す量を LBD の順位で決める。閾値を置かない)
+fn lbd_better_half(cl: &[Vec<Lit>], lbd: &[u32]) -> Vec<Vec<Lit>> {
+    if cl.is_empty() {
+        return Vec::new();
+    }
+    let mut v: Vec<u32> = cl.iter().enumerate().map(|(i, c)| lbd.get(i).copied().unwrap_or(c.len() as u32)).collect();
+    let mut s = v.clone();
+    s.sort_unstable();
+    let med = s[(s.len() - 1) / 2];
+    let out = cl.iter().zip(v.iter_mut()).filter(|(_, b)| **b <= med).map(|(c, _)| c.clone()).collect();
+    out
+}
+
+/// `N`: 補助の探索役の数 (利用者の指示 2026-12-09 で固定の形): 連鎖 (FJ・Local-MIP) が立っていれば、連鎖に 1 本を残し、
+/// 主の前処理の流れ (主の探索役を兼ねる) のほかの残りを補助に当てる (4T なら補助 2 本・連鎖 1 本)。連鎖がなければ主のほかの全部。
+/// 2T で連鎖があれば 0 本 (主と連鎖だけ)
+fn n_plan(threads: usize, chain: bool) -> usize {
+    if chain { threads.saturating_sub(2) } else { threads.saturating_sub(1) }
+}
+
+/// `N`: 回の間だけ連鎖のスレッドを借り、抜けるときに返す
+struct LendGuard;
+
+impl Drop for LendGuard {
+    fn drop(&mut self) {
+        super::prechain::unlend();
+    }
 }
 
 /// 主の求解の前処理の間だけ有効にする印 (落とすと外す)。始めに前の求解の状態を捨てる
@@ -337,6 +418,8 @@ struct PHost<'a> {
     leaves: &'a mut [u64; 2],
     /// `q`: 葉の LP の置き場 (`on` でなければ今の形の答え待ち) とその診断 ([`Stats::leaf_lp`]・秒)
     leaf: &'a mut LeafSlot,
+    /// `M`: 途中の段の LP ([`Host::node_lp`])
+    node: &'a mut NodeSlot,
     lp_st: &'a mut [u64; 5],
     lp_secs: &'a mut f64,
     /// `q`: この回の手間の終わり ([`crate::ticks::total`] の値)。葉の LP はここまでの残りの手間で止める
@@ -364,6 +447,86 @@ impl Host for PHost<'_> {
         }
         // 解が出たら止め、呼び手がその目的値から打ち切り値を決め直して続ける
         self.stop.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+    fn node_lp(&mut self, d: &Domain, conflicts: u64) -> Leaf {
+        let nd = &mut *self.node;
+        if !nd.on {
+            return Leaf::Unknown;
+        }
+        // 成果 ÷ 手間: 最初の 1 回は呼ぶ。以後は LP の手の (証明 + 1) / 手間 が探索の手の (矛盾 + 1) / 手間 以上の間、回の手間の半分まで
+        let now = crate::ticks::total();
+        let search = (now - nd.t0 - nd.used).max(1.0);
+        if nd.st[0] > 0 && ((nd.st[1] as f64 + 1.0) / nd.used.max(1.0) < (conflicts as f64 + 1.0) / search || nd.used >= 0.5 * nd.budget) {
+            return Leaf::Unknown;
+        }
+        if self.tick_end - now <= 0.0 {
+            return Leaf::Unknown;
+        }
+        if nd.lp.is_none() {
+            let Some((n, m, b)) = nd.basis.take() else {
+                nd.on = false;
+                return Leaf::Unknown;
+            };
+            if n != self.p.n || m != self.p.m {
+                nd.on = false;
+                return Leaf::Unknown;
+            }
+            crate::ticks::add(crate::ticks::PRE, (self.p.nnz + self.p.n + self.p.m) as u64);
+            let mut lp = crate::simplex::mip_lp::TwoStageLp::new(&self.p.col_lo, &self.p.col_up, &self.p.cost, &self.p.rows, &self.p.row_lo, &self.p.row_up);
+            lp.set_basis(&b);
+            nd.lp = Some(lp);
+        }
+        let lp = nd.lp.as_mut().unwrap();
+        nd.st[0] += 1;
+        // 境界を今の定義域に置く (置く手間 = 列の数)。打ち切り値で止める
+        crate::ticks::add(crate::ticks::PRE, self.p.n as u64);
+        for j in 0..self.p.n {
+            lp.set_col_bounds(j, d.lo[j], d.up[j]);
+        }
+        let lim = self.lim;
+        let rest = (self.tick_end - crate::ticks::total()).min(0.5 * nd.budget - nd.used);
+        let st = if rest > 0.0 {
+            crate::ticks::with_budget(rest, || lp.solve(&super::lp::SolveLimits { cutoff: lim, ..Default::default() }))
+        } else {
+            super::lp::LpStatus::TimeLimit
+        };
+        let proof = match st {
+            super::lp::LpStatus::Infeasible => Some(lp.farkas_ray().and_then(|y| {
+                let neg: Vec<f64> = y.iter().map(|v| -v).collect();
+                super::lcgthread::proof_row(lp, self.p, &y, false, lim, &d.lo, &d.up).or_else(|| super::lcgthread::proof_row(lp, self.p, &neg, false, lim, &d.lo, &d.up))
+            })),
+            super::lp::LpStatus::ObjectiveBound => Some(super::lcgthread::proof_row(lp, self.p, &lp.row_duals(), true, lim, &d.lo, &d.up)),
+            super::lp::LpStatus::Optimal if lp.objective() >= lim => Some(super::lcgthread::proof_row(lp, self.p, &lp.row_duals(), true, lim, &d.lo, &d.up)),
+            super::lp::LpStatus::Optimal => {
+                nd.st[3] += 1;
+                None
+            }
+            _ => {
+                nd.st[4] += 1;
+                None
+            }
+        };
+        let used = (crate::ticks::total() - now).max(0.0);
+        nd.used += used;
+        MSTAT[5].fetch_add(used as u64, std::sync::atomic::Ordering::Relaxed);
+        let k = match &proof {
+            Some(Some(_)) => 1,
+            Some(None) => 2,
+            None => if matches!(st, super::lp::LpStatus::Optimal) { 3 } else { 4 },
+        };
+        MSTAT[0].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        MSTAT[k].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        match proof {
+            Some(Some((c, rhs, tol))) => {
+                nd.st[1] += 1;
+                Leaf::Infeasible(Some((c, if super::linlearn::on() { rhs + tol } else { rhs })))
+            }
+            Some(None) => {
+                nd.st[2] += 1;
+                Leaf::Unknown
+            }
+            None => Leaf::Unknown,
+        }
     }
     fn leaf(&mut self, d: &Domain) -> Leaf {
         self.leaves[0] += 1;
@@ -428,6 +591,30 @@ impl Host for PHost<'_> {
             Leaf::Unknown
         }
     }
+}
+
+/// `M` の数え (全スレッドの和): [呼んだ, 証明の行を返した, 実行不能・打ち切り以上だが証明の行なし, 打ち切りより下の値, 答えなし・手間切れ, LP の手間]。
+/// 主の求解の終わりのまとめの行 ([`Summary`]) で出して 0 に戻す
+static MSTAT: [std::sync::atomic::AtomicU64; 6] = [const { std::sync::atomic::AtomicU64::new(0) }; 6];
+
+/// `M` (既定は切、probefuse の (ii)「lpprobe の後の LP の手」、analysis/lpmove_20261209): 回ごとの途中の段の LP の置き場と数え。
+/// LP は LP による固定の最初の LP の基底 (行と列の数が今の問題と合うとき) から、問題の全部の行で作る (その回だけ。回の間で問題が変わるので持ち越さない)。
+/// 呼ぶかは成果 ÷ 手間で決める (新しい閾値なし): LP の手の (証明の数 + 1) / LP の手間 が、探索の手の (矛盾の数 + 1) / 探索の手間 以上の間。
+/// 最初の 1 回はいつも呼ぶ。回の手間の半分 (プロービングの手との取り分の始めと同じ) を越えない
+#[derive(Default)]
+struct NodeSlot {
+    on: bool,
+    lp: Option<crate::simplex::mip_lp::TwoStageLp>,
+    basis: Option<(usize, usize, super::lp::Basis)>,
+    /// この回の LP の手間・探索の始めの手間 (`crate::ticks::total`)・回の手間の予算
+    used: f64,
+    t0: f64,
+    budget: f64,
+    /// 数え [呼んだ, 証明の行を返した, 実行不能・打ち切り以上だが証明の行なし, 打ち切りより下の値 (下界だけ), 答えなし・手間切れ]
+    st: [u64; 5],
+    /// 通しの数え (回をまたぐ) と LP の手間の和
+    tot: [u64; 5],
+    tot_ticks: f64,
 }
 
 /// `q`: 回ごとの葉の LP の置き場。LP は最初の葉に着いたときに作る ([`leaf_lp`])
@@ -832,6 +1019,12 @@ fn round_inner(prob: &mut MipProblem, verbose: bool) -> Round {
             s.eng.reset_domain(prob, &dom);
             let keep = s.eng.retain_clauses(prob, |c| c.iter().all(|&(j, _, _)| j < prob.n && !newfix(j)));
             let _ = keep;
+            // `N`: 補助の探索役も同じに写し直す
+            let nf: Vec<bool> = (0..prob.n).map(newfix).collect();
+            for hp in s.helpers.iter_mut() {
+                hp.eng.reset_domain(prob, &dom);
+                hp.eng.retain_clauses(prob, |c| c.iter().all(|&(j, _, _)| j < prob.n && !nf[j]));
+            }
             s.valid.retain(|c| c.iter().all(|&(j, _, _)| j < prob.n && !newfix(j)));
             s
         }
@@ -900,7 +1093,11 @@ fn round_inner(prob: &mut MipProblem, verbose: bool) -> Round {
                 tc: 0.0,
                 st: Stats::default(),
                 leaf: LeafSlot::default(),
+                node: NodeSlot::default(),
                 first_basis: None,
+                helpers: Vec::new(),
+                n_keys: HashSet::new(),
+                n_st: [0; 10],
             }
         }
     };
@@ -987,9 +1184,10 @@ fn round_inner(prob: &mut MipProblem, verbose: bool) -> Round {
     if let Some(x) = pre_inc {
         let z = prob.objective(&x);
         if s.sol.as_ref().is_none_or(|y| z < prob.objective(y) - 1e-9 * z.abs().max(1.0)) {
-            // `P` (既定は切、analysis/regprobe_20261208 の 7 節): 暫定解を phase に置かない (値だけ打ち切り値に使う)。どの FJ のスレッドが
-            // どの解を先に見つけたかで探索の道が変わらないようにする (chromaticindex1024-7 の 4T で前処理の LCG の秒が 6〜63 秒に揺れた)
-            if !has('P') {
+            // `J` (既定は切、analysis/regprobe_20261208 の 7 節): 暫定解を phase に置かない (値だけ打ち切り値に使う)。どの FJ のスレッドが
+            // どの解を先に見つけたかで探索の道が変わらないようにする (chromaticindex1024-7 の 4T で前処理の LCG の秒が 6〜63 秒に揺れた)。
+            // 初めは `P` にしたが、EwwjY の段 2 の `P` (プロービングを LCG の手に置き換える) と重なっていたので `J` に移した
+            if !has('J') {
                 s.eng.set_phase(prob, &x);
             }
             if prob.objective_step().is_some() {
@@ -1044,6 +1242,14 @@ fn round_inner(prob: &mut MipProblem, verbose: bool) -> Round {
     let mut conflicts = 0u64;
     let tc0 = crate::ticks::total();
     // `q`: この回の葉の LP を今の問題で作る (LP の手間はこの回の手間に入る)
+    // `M`: 途中の段の LP は、LP による固定の最初の LP の基底がある回だけ (基底は葉の LP が取り出す前に写す)
+    s.node.lp = None;
+    s.node.basis = if has('M') { s.first_basis.clone() } else { None };
+    s.node.on = s.node.basis.is_some();
+    s.node.used = 0.0;
+    s.node.st = [0; 5];
+    s.node.t0 = crate::ticks::total();
+    s.node.budget = budget;
     s.leaf = LeafSlot { on: has('q'), basis: s.first_basis.take(), ..Default::default() };
     let lp0 = (s.st.leaf_lp[0], s.st.leaf_lp_secs);
     let mut iters = 0u32;
@@ -1065,6 +1271,32 @@ fn round_inner(prob: &mut MipProblem, verbose: bool) -> Round {
     let mut g_lens: Vec<f64> = Vec::new();
     let mut g_lbds: Vec<f64> = Vec::new();
     let mut g_space = 0.0f64;
+    // 試作 `N` (ポートフォリオ型): この回に並べる補助の探索役の数を決め、連鎖 (FJ・Local-MIP) のスレッドを回の間だけ借りる
+    let n_threads = THREADS.load(std::sync::atomic::Ordering::Relaxed);
+    let n_chain = super::prechain::chain_state();
+    let _n_lend = LendGuard;
+    let n_active = if has('N') && n_threads >= 2 && !has('c') {
+        let want = n_plan(n_threads, n_chain.is_some());
+        // 連鎖があれば、補助の数だけ連鎖のスレッドを回の間だけ借りる (連鎖には 1 本残る)
+        let k = match n_chain {
+            None => want,
+            Some(_) => super::prechain::lend(want),
+        };
+        s.n_st[9] += k as u64;
+        while s.helpers.len() < k {
+            let (ph, unit) = helper_style(prob, s.helpers.len());
+            let mut e = Engine::new(prob, &dom, ph, true);
+            e.set_restart_unit(unit);
+            e.import_clauses(prob, &s.valid);
+            s.helpers.push(Helper { eng: e, leaf: LeafSlot::default(), leaves: [0; 2], lp_st: [0; 5], lp_secs: 0.0 });
+        }
+        for hp in s.helpers.iter_mut() {
+            hp.leaf = LeafSlot { on: has('q'), ..Default::default() };
+        }
+        k
+    } else {
+        0
+    };
     for &(cap, slice) in &plan {
         if !(slice > 0.0) {
             continue;
@@ -1094,13 +1326,93 @@ fn round_inner(prob: &mut MipProblem, verbose: bool) -> Round {
             let max_len = super::solver::conflict_max_len_of(prob.nint);
             let prm = Params { budget_ticks: rest, deadline: None, max_len, obj: &obj, phase: Vec::new(), stop: Some(&stop), max_restarts: u64::MAX };
             let mut sol = None;
-            let mut h = PHost { p: prob, sol: &mut sol, stop: &stop, lim, leaves: &mut s.st.leaves, leaf: &mut s.leaf, lp_st: &mut s.st.leaf_lp, lp_secs: &mut s.st.leaf_lp_secs, tick_end: tr0 + budget };
+            let mut h = PHost { p: prob, sol: &mut sol, stop: &stop, lim, leaves: &mut s.st.leaves, leaf: &mut s.leaf, node: &mut s.node, lp_st: &mut s.st.leaf_lp, lp_secs: &mut s.st.leaf_lp_secs, tick_end: tr0 + budget };
             let tk = crate::ticks::total();
             let prev = super::lcg::COUNT_OBJ_ROW.with(|c| c.replace(true));
             // 試作 `ENOMOTO_MIP_LINPRE`: 打ち切り値で探す間と、溜めの節が打ち切り値に頼る間に学ぶ線形の行には印を付ける
             s.eng.lin_set_dep(s.obj_dep || lim.is_finite());
-            let (_, out) = s.eng.solve_under(prob, None, &prm, &mut h, &[]);
+            // 試作 `N`: 補助の探索役を同じ取り分で並べて回す (主が終わったら止める)。補助の結果は下で主の結果に足す
+            let nh = n_active.min(s.helpers.len());
+            let dep_now = s.obj_dep || lim.is_finite();
+            let hstops: Vec<std::sync::atomic::AtomicBool> = (0..nh).map(|_| std::sync::atomic::AtomicBool::new(false)).collect();
+            let pr: &MipProblem = &*prob;
+            let (mut out, hres) = std::thread::scope(|sc| {
+                let hs: Vec<_> = s.helpers[..nh]
+                    .iter_mut()
+                    .zip(hstops.iter())
+                    .map(|(hp, hstop)| {
+                        let obj = &obj;
+                        sc.spawn(move || {
+                            super::lcg::COUNT_OBJ_ROW.with(|c| c.set(true));
+                            super::lcg::DEPTH_CAP.with(|c| c.set(cap));
+                            hp.eng.lin_set_dep(dep_now);
+                            let hprm = Params { budget_ticks: rest, deadline: None, max_len, obj, phase: Vec::new(), stop: Some(hstop), max_restarts: u64::MAX };
+                            let mut hsol = None;
+                            let te = crate::ticks::total() + rest;
+                            // 補助の探索役は `M` (途中の段の LP) を使わない (何もしない置き場を渡す)
+                            let mut nslot = NodeSlot::default();
+                            let mut hh = PHost { p: pr, sol: &mut hsol, stop: hstop, lim, leaves: &mut hp.leaves, leaf: &mut hp.leaf, node: &mut nslot, lp_st: &mut hp.lp_st, lp_secs: &mut hp.lp_secs, tick_end: te };
+                            let (_, o) = hp.eng.solve_under(pr, None, &hprm, &mut hh, &[]);
+                            let closed = o.end == End::Closed && o.unknown_leaves == 0 && !hp.eng.is_tainted();
+                            (o, hsol, closed)
+                        })
+                    })
+                    .collect();
+                let (_, o) = s.eng.solve_under(pr, None, &prm, &mut h, &[]);
+                for hstop in &hstops {
+                    hstop.store(true, std::sync::atomic::Ordering::Relaxed);
+                }
+                let r: Vec<_> = hs.into_iter().map(|t| t.join().expect("PRELCG N helper")).collect();
+                (o, r)
+            });
             super::lcg::COUNT_OBJ_ROW.with(|c| c.set(prev));
+            let mut help_closed = false;
+            if nh > 0 {
+                s.n_st[1] += nh as u64;
+                // 主の学んだ節の良い半分を補助へ、補助の学んだ節の良い半分を主と、ほかの補助へ
+                let main_share = lbd_better_half(&out.learned, &out.learned_lbd);
+                let mut help_share: Vec<Vec<Vec<Lit>>> = Vec::new();
+                for (o, hsol, closed) in hres {
+                    s.n_st[2] += o.conflicts;
+                    s.n_st[3] += o.learned.len() as u64;
+                    for c in &o.learned {
+                        if s.n_keys.insert(key(c)) {
+                            s.n_st[4] += 1;
+                        }
+                    }
+                    help_share.push(lbd_better_half(&o.learned, &o.learned_lbd));
+                    // 前処理への成果は全スレッドの和 (大域的に正しい節。打ち切り値の下なら主と同じく打ち切り値に頼る節として扱われる)
+                    out.conflicts += o.conflicts;
+                    out.learned_lbd.extend(o.learned_lbd.iter().copied());
+                    out.learned.extend(o.learned);
+                    if closed {
+                        s.n_st[5] += 1;
+                        help_closed = true;
+                    }
+                    // 補助の解: 主に解がなければ、補助の解のうち一番良いもの (どれも打ち切り値以下)
+                    if let Some(x) = hsol {
+                        s.n_st[6] += 1;
+                        let better = sol.as_ref().is_none_or(|y: &Vec<f64>| prob.objective(&x) < prob.objective(y));
+                        if better {
+                            sol = Some(x);
+                        }
+                    }
+                }
+                for c in &out.learned {
+                    s.n_keys.insert(key(c));
+                }
+                let to_main: Vec<Vec<Lit>> = help_share.iter().flatten().cloned().collect();
+                s.n_st[7] += s.eng.import_clauses(prob, &to_main) as u64;
+                for (i, hp) in s.helpers[..nh].iter_mut().enumerate() {
+                    let mut give = main_share.clone();
+                    for (k, hsh) in help_share.iter().enumerate() {
+                        if k != i {
+                            give.extend(hsh.iter().cloned());
+                        }
+                    }
+                    s.n_st[8] += hp.eng.import_clauses(prob, &give) as u64;
+                }
+            }
             if has('G') {
                 g_lens.extend(out.learned.iter().map(|c| c.len() as f64));
                 g_lbds.extend(out.learned_lbd.iter().map(|&b| b as f64));
@@ -1117,7 +1429,8 @@ fn round_inner(prob: &mut MipProblem, verbose: bool) -> Round {
             iters += 1;
             // 手間を使わずに戻った (進めない): 止める
             let no_work = crate::ticks::total() - tk <= 0.0;
-            let closed = out.end == End::Closed && out.unknown_leaves == 0 && !s.eng.is_tainted();
+            // `N`: 補助の探索役が閉じた (同じ問題・同じ打ち切り値で、確かめられない葉なしに探し切った) なら、主が閉じたのと同じ
+            let closed = (out.end == End::Closed && out.unknown_leaves == 0 && !s.eng.is_tainted()) || help_closed;
             if lim.is_finite() {
                 // 打ち切り値に頼る節 (前処理には使わない。根・木には持ち越す)
                 s.obj_dep = true;
@@ -1178,6 +1491,25 @@ fn round_inner(prob: &mut MipProblem, verbose: bool) -> Round {
             break;
         }
     }
+    // `N`: 借りたスレッドを返し、補助の探索役の葉の数えを主に足し、次の回の数を成果で決める
+    drop(_n_lend);
+    if n_active > 0 {
+        s.n_st[0] += 1;
+        for hp in s.helpers.iter_mut() {
+            for k in 0..2 {
+                s.st.leaves[k] += std::mem::take(&mut hp.leaves[k]);
+            }
+            for k in 0..5 {
+                s.st.leaf_lp[k] += std::mem::take(&mut hp.lp_st[k]);
+            }
+            s.st.leaf_lp_secs += std::mem::take(&mut hp.lp_secs);
+            hp.leaf = LeafSlot::default();
+        }
+        eprintln!(
+            "PRELCG_N: round {} helpers {} chain {:?} slices {} conflicts {} learned {} new {} closed {} sols {} to_main {} to_helpers {} lent {}",
+            s.st.rounds, n_active, n_chain.map(|c| c.0), s.n_st[1], s.n_st[2], s.n_st[3], s.n_st[4], s.n_st[5], s.n_st[6], s.n_st[7], s.n_st[8], s.n_st[9]
+        );
+    }
     if verbose && has('E') {
         let t: Vec<String> = e_log.iter().map(|&(c, g, u)| format!("{}: gain {:.4} in {:.3e} ticks", if c == 0 { "CDCL".to_string() } else { format!("depth {c}") }, g, u)).collect();
         eprintln!("MIP: PRELCG E round {}: {}; trials without a conflict {}", s.st.rounds, t.join(", "), super::lcg::DEPTH_TRIALS.with(|c| c.get()));
@@ -1211,6 +1543,13 @@ fn round_inner(prob: &mut MipProblem, verbose: bool) -> Round {
         s.st.untainted += 1;
         let v = s.valid.clone();
         s.eng.reset_pool(prob, &v);
+    }
+    // `N`: 補助の探索役も同じに作り直す
+    if s.helpers.iter().any(|hp| hp.eng.is_tainted()) {
+        let v = s.valid.clone();
+        for hp in s.helpers.iter_mut().filter(|hp| hp.eng.is_tainted()) {
+            hp.eng.reset_pool(prob, &v);
+        }
     }
     // 試作 `ENOMOTO_MIP_EQLIT` の `p` ([`super::eqlit`]): 回の終わりに、探索役の溜め・含意の表の組・行の含意のグラフで同値の文字をまとめ、
     // 溜めを代表の文字で書き直し、同値の行を置く (溜めは上で大域的に正しい節だけになっている)。前処理へ返すかは下で決める
@@ -1317,12 +1656,22 @@ fn round_inner(prob: &mut MipProblem, verbose: bool) -> Round {
     }
     s.st.conflicts += conflicts;
     let mut changed = std::mem::take(&mut s.pending_rc) > 0;
+    // 溜めが打ち切り値に頼り、暫定解を持つ回 (`dep` が偽): 前処理へ返すのは、暫定解が満たすものだけ (返した結果は「暫定解より良い解」で
+    // 成り立つが、暫定解そのものを破ることがある。破るものを返すと、前処理の後の問題で暫定解が実行不能になって捨てられ、最適解を失う。
+    // 比べ用の `R` の fuzz_eqlit の種 4: FJ の暫定解 −97 (最適) の下で学んだ同値を返し、−97 が捨てられて −92 と答えた)。破る境界は
+    // 打ち切り値に頼る境界と同じく FJ の範囲にだけ渡し、組・同値は返さない
+    let solx: Option<Vec<f64>> = if s.obj_dep { s.sol.clone().filter(|x| x.len() == prob.n) } else { None };
+    let unit_ok = |j: usize, up: bool, v: f64| solx.as_ref().is_none_or(|x| if up { x[j] >= v + 1.0 - 1e-6 } else { x[j] <= v - 1.0 + 1e-6 });
+    let lit_true = |x: &[f64], l: u32| {
+        let j = (l / 2) as usize;
+        if l % 2 == 0 { x[j] >= 0.5 } else { x[j] < 0.5 }
+    };
     // 境界: 衝突 {x <= v} なら x >= v + 1、{x >= v} なら x <= v − 1 (整数列だけ)
     for &((j, up, v), from_p) in &units {
         if j >= prob.n || !prob.is_int[j] || !s.units.insert((j, up, v.to_bits())) {
             continue;
         }
-        if dep {
+        if dep || !unit_ok(j, up, v) {
             obj_units.push((j, up, v));
             gain += 0.5;
             if from_p {
@@ -1375,6 +1724,9 @@ fn round_inner(prob: &mut MipProblem, verbose: bool) -> Round {
     if dep {
         new_edges.clear();
     }
+    if let Some(x) = solx.as_ref() {
+        new_edges.retain(|&((a, b), _)| !(lit_true(x, a) && lit_true(x, b)));
+    }
     let g = (!new_edges.is_empty()).then(|| {
         let binary: Vec<bool> = (0..prob.n).map(|j| bin(prob, j)).collect();
         super::clique::CliqueGraph::build_with(prob.n, &prob.rows, &prob.row_lo, &prob.row_up, &binary, &prob.col_lo, &prob.col_up, &prob.conflict_edges)
@@ -1406,6 +1758,9 @@ fn round_inner(prob: &mut MipProblem, verbose: bool) -> Round {
         if s.edges.contains(&((a ^ 1).min(b ^ 1), (a ^ 1).max(b ^ 1))) || g.as_ref().is_some_and(|g| g.adjacent(a ^ 1, b ^ 1)) {
             equiv.push(((a / 2) as usize, (b / 2) as usize, (a & 1) == (b & 1)));
         }
+    }
+    if let Some(x) = solx.as_ref() {
+        equiv.retain(|&(a, b, neg)| if neg { (x[a] >= 0.5) != (x[b] >= 0.5) } else { (x[a] >= 0.5) == (x[b] >= 0.5) });
     }
     if !has('g') && !no_return {
         prob.conflict_edges.extend(added_edges.iter().copied());
@@ -2010,6 +2365,24 @@ impl Drop for Summary {
             let m = m.borrow();
             eprintln!("MIP: PRELCG summary: secs {:.3} rounds {} closed {} front_secs {:.3}", m.0, m.1, if m.2.is_empty() { "-" } else { &m.2 }, m.3);
         });
+        // `M`: 途中の段の LP の数え
+        if has('M') {
+            let v: Vec<u64> = MSTAT.iter().map(|a| a.swap(0, std::sync::atomic::Ordering::Relaxed)).collect();
+            eprintln!("MIP: PRELCG M: node LPs {} (proof rows {}, beyond the cutoff without a proof {}, below the cutoff {}, no answer {}), LP ticks {:.3e}", v[0], v[1], v[2], v[3], v[4], v[5] as f64);
+        }
+        // `Q`: LCG の探索役の定義域で、片側の含意が締めた回数と、衝突の解析での説明の回数 (全スレッドの合計)
+        if engine_knowledge() {
+            use std::sync::atomic::Ordering::Relaxed;
+            let b = &super::domain::BIMPL_COUNT;
+            eprintln!(
+                "MIP: PRELCG Q: implied-bound propagations {} (direction) + {} (contrapositive), explained in conflicts {} (unexplained {}), implication-table explanations {}",
+                b[0].load(Relaxed),
+                b[1].load(Relaxed),
+                b[2].load(Relaxed),
+                b[3].load(Relaxed),
+                super::domain::LCG1_EXPL[1].load(Relaxed)
+            );
+        }
     }
 }
 
@@ -2227,10 +2600,14 @@ pub(crate) fn lcg_probe(p0: &MipProblem, time_cut: Option<f64>, allow_reuse: boo
             passes += 1;
             if verbose {
             eprintln!(
-                "MIP: {tag} pass {passes}: probed {k} of {} ({:.3}s, pwork {:.3e}): units {}, edges {}, equiv {}",
+                "MIP: {tag} pass {passes}: probed {k} of {} ({:.3}s, pwork {:.3e}; so far: propagation {:.3}s + fine {:.3}s, enumeration {:.3}s, sweeps {:.3}s): units {}, edges {}, equiv {}",
                 cols.len(),
                 tp.elapsed().as_secs_f64(),
                 eng.probe_pwork(),
+                out.secs[0],
+                out.secs[1],
+                out.secs[2],
+                out.secs[3],
                 out.units.len(),
                 out.edges.len(),
                 out.equiv.len()
