@@ -24,7 +24,8 @@ use std::collections::HashSet;
 /// - `P` (プロービングの融合の段 3、親の依頼 2026-12-09): 主の求解のプロービング ([`super::probe`]) を LCG のプロービングの手に置き換える
 ///   ([`probe_replace`]。普通のプロービングの仕組みを足した形、analysis/probefuse_20261207 の 3 節)。前処理の LCG の回の中のプロービングの手は
 ///   使わない (`p` と同じ)。`Pc` (衝突から学ぶ探索も使わない) で、普通のプロービングと同じ条件の置き換えになる (前処理の LCG の回は何もしない)
-/// - `O` (`P` と、比べ用。既定の `P` では使わない): `P` の列挙に、前処理の LCG が学んだ節を当てる ([`learned_for_enum`]。誤答が出たので外した)
+/// - `X` (`P` と、比べ用。既定の `P` では使わない): `P` の列挙に、前処理の LCG が学んだ節を当てる ([`learned_for_enum`]。誤答が出たので外した。初めは `O`)
+/// - `O` (比べ用): 補助の探索役の節を主の探索役 (木へ持ち越す) に渡さない
 /// - `Q` (`P` と): LCG の探索役 (前処理の LCG・LCGTHREAD・LCGBANK) の定義域に、問題の衝突の組 (含意の表) と片側の含意 (`implied_bounds`、
 ///   理由 [`super::domain::BIMPL_REASON`] つきの伝播子) を入れる ([`engine_knowledge`])。木の定義域には入れない。2 値の含意の伝播にも理由を付ける
 /// - `c`: 衝突から学ぶ探索を使わない (プロービングの手だけ。比べ用)
@@ -94,10 +95,10 @@ pub(crate) fn on() -> bool {
 /// 段 3 の `P` の列挙に当てる学んだ節 (親の依頼 2026-12-09 の (A)): 前処理の LCG の大域的に正しい学んだ節 (`valid`、長さ 2 以上)。
 /// 打ち切り値に頼る節を学んだ状態 (`obj_dep`) や、列の数が変わった後は使わない (空)
 pub(crate) fn learned_for_enum(n: usize) -> Vec<Vec<Lit>> {
-    // `O` のときだけ (2026-12-09 から。`P` の既定から外した): 前処理の LCG の `valid` の節を当てると、fuzz_genlazy の種 200 (`AP`、1T・4T) で
+    // `X` のときだけ (2026-12-09 から。`P` の既定から外した。初めは `O` だったが、N の比べ用の `O` とぶつかったので `X` に移した): 前処理の LCG の `valid` の節を当てると、fuzz_genlazy の種 200 (`AP`、1T・4T) で
     // 誤答 (−1361.97、正しくは −1374.83)。前処理が回の間に列を代入・集約すると、`valid` の節が今の問題で正しくなくなる所があるとみられる
     // (回の後に固定された列を含む節しか捨てていない)。原因を確かめるまで安全側
-    if !has('O') {
+    if !has('X') {
         return Vec::new();
     }
     ST.with(|st| st.borrow().as_ref().filter(|s| s.n == n && !s.obj_dep).map(|s| s.valid.iter().filter(|c| c.len() >= 2).cloned().collect()).unwrap_or_default())
@@ -1413,8 +1414,11 @@ fn round_inner(prob: &mut MipProblem, verbose: bool) -> Round {
                 for c in &out.learned {
                     s.n_keys.insert(key(c));
                 }
-                let to_main: Vec<Vec<Lit>> = help_share.iter().flatten().cloned().collect();
-                s.n_st[7] += s.eng.import_clauses(prob, &to_main) as u64;
+                // `O` (比べ用): 補助の節を主の探索役 (木へ持ち越す) に渡さない (前処理への成果の和と、補助どうしの渡し合いはそのまま)
+                if !has('O') {
+                    let to_main: Vec<Vec<Lit>> = help_share.iter().flatten().cloned().collect();
+                    s.n_st[7] += s.eng.import_clauses(prob, &to_main) as u64;
+                }
                 for (i, hp) in s.helpers[..nh].iter_mut().enumerate() {
                     let mut give = main_share.clone();
                     for (k, hsh) in help_share.iter().enumerate() {
@@ -1952,6 +1956,11 @@ fn round_inner(prob: &mut MipProblem, verbose: bool) -> Round {
     s.st.ticks += used;
     s.last_end = crate::ticks::total();
     s.st.per_round.push([budget, used, gain, (s.st.leaf_lp[0] - lp0.0) as f64, s.st.leaf_lp_secs - lp0.1]);
+    // 試作 `ENOMOTO_MIP_PRBORD` の `l` ([`super::prbord`]、HNG2): 回の終わりの探索役の活動度 (VSIDS) を、プロービングの並べ方に渡す
+    if super::prbord::has('l') {
+        let act: Vec<(usize, f64)> = s.eng.activity().iter().copied().enumerate().filter(|&(j, a)| j < prob.n && a > 0.0).collect();
+        super::prbord::note_lcg_activity(prob.n, &act);
+    }
     s.lo.clone_from(&prob.col_lo);
     s.edges_len = prob.conflict_edges.len();
     s.up.clone_from(&prob.col_up);
@@ -2562,6 +2571,10 @@ pub(crate) fn lcg_probe(p0: &MipProblem, time_cut: Option<f64>, allow_reuse: boo
     // 候補: 始めの伝播の後に 0-1 の整数列 (普通のプロービングと同じ。一般整数の列も伝播で [0, 1] になれば試す)
     let mut cols: Vec<usize> = (0..n).filter(|&j| p0.is_int[j] && dom.lo[j] == 0.0 && dom.up[j] == 1.0).collect();
     cols.sort_by(|&a, &b| p0.cols[b].len().cmp(&p0.cols[a].len()).then(a.cmp(&b)));
+    // 試作 `ENOMOTO_MIP_PRBORD` ([`super::prbord`]、HNG2): 置き換え (`P`) のときは、普通のプロービングと同じ並べ方で並べる (比べの診断では並べない)
+    if time_cut.is_none() && super::prbord::on() {
+        super::prbord::order(p0, &mut cols);
+    }
     let mut out = ProbeOut::default();
     let mut passes = 0u32;
     let mut cut = false;
