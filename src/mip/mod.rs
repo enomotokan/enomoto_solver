@@ -15736,6 +15736,32 @@ mod tests {
         assert!(solve_with(false) > -15.0 + 1e-6, "写しを飛ばしても最適値が変わらない (この確かめに力がない)");
     }
 
+    /// 知識の倉庫の写しの決まり ([`know_col_map`]) の尺度の扱い: MIP の前処理は Ruiz の反復を 0 回で呼ぶので尺度はいつも 1 で、前処理から
+    /// d ≠ 1 の場面は作れない (analysis/knowstore_20261208 の 12.4)。そこで尺度を与えて決まりだけを確かめる: 連続列は正の尺度なら d で写し、
+    /// 正でなければ捨てる。整数列は尺度 1 だけ写す。前処理の後で固定された列は捨てる。あわせて、前処理の尺度が 1 であることも確かめる
+    /// (尺度を掛けるように変わったら、この試験と 12.4 の記録を見直すこと)
+    #[test]
+    fn know_col_map_scaling_rule() {
+        let p = MipProblem::from_rows(
+            vec![0.0; 5],
+            vec![10.0, 10.0, 5.0, 5.0, 10.0],
+            vec![1.0, 1.0, 1.0, 1.0, 1.0],
+            0.0,
+            1.0,
+            vec![false, false, true, true, false],
+            vec![vec![(0, 1.0), (1, 2.0), (2, 3.0), (3, 1.0), (4, 1.0)]],
+            vec![1.0],
+            vec![20.0],
+        );
+        let mut q = p.clone();
+        q.col_up[4] = 0.0;
+        let map = know_col_map(&p, &q, &[2.0, -1.0, 1.0, 3.0, 1.0], &[]);
+        assert_eq!(map, vec![Some(2.0), None, Some(1.0), None, None]);
+        if let Some(Presolved::Reduced { scaling, .. }) = presolve_mip(&p, false, false, None) {
+            assert!(scaling.d.iter().all(|&d| d == 1.0), "MIP の前処理が列に尺度を掛けた: {:?}", scaling.d);
+        }
+    }
+
     /// TREE2_FORCEQ ([`tree2_forceq_rows`]): 本当に強制される行 (`x_a + x_b = 1000 y`、x_a・x_b ∈ [0, 500]) は 2 項等式を作り、
     /// 上限との差が小さいだけの行 (x_b の上限 1.002e-6、unitcal_7 の DUALEQ の後の行) は作らない (作ると y = 1, x_b = 0 の点を切る)
     #[test]
