@@ -192,7 +192,7 @@
   - 当方の解がどちらの HiGHS の解より良い (HiGHS が最適を逃した) 回は `ref_bad` として別に数える。
 - 結果 (500 問、ビルド 4296a5e21): 既定・`BIGMPROP=y` とも 1T・4T で誤り 0。`ref_bad` はどれも 12 (同じ問題)。
 
-## 6. 試作 (ii) `ENOMOTO_MIP_BIGMCYC` (既定は切、コミット 1fe68f7ec の前の試作の分)
+## 6. 試作 (ii) `ENOMOTO_MIP_BIGMCYC` (既定は切、push は 12a6c1a99)
 
 - 置き場所: src/mip/mod.rs の `bigm_cycle_problem`。前処理の前の問題に行を足す (BIGM_SPLIT と同じ入口)。列は変えない。
 - 3 列の大 M の順序の式 a s_u − a s_v + c y ≤ b (≥ の行は符号を変える) から、含意を読んで、向きの辺のグラフを作る。
