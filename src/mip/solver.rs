@@ -11197,13 +11197,23 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     *tt = Instant::now();
                 }
             };
-            if !late_o && !orig_only && env_str!("ENOMOTO_MIP_NO_ONEOPT").is_none() && self.one_opt(&mut x) {
-                let z2 = self.p.objective(&x);
-                if z2 < z && self.p.is_feasible(&x, FEASTOL) {
-                    if self.params.verbose {
-                        eprintln!("MIP: oneopt improved {z:.10e} -> {z2:.10e}");
+            // oneopt は写しの上で動かし、今の問題で実行可能で目的値が良くなったときだけ取り替える。前は `x` をその場で動かし、確かめに
+            // 落ちても動かした `x` を暫定解にしていた (既定の 4T の誤答、fuzz_bigbound の rc 種 72: 上限 9.2e17 の列の値 9.2e17 を 0 に
+            // 下げる幅を、活動量 −9.2e17 + 3 の行の余裕 9.2e17 − 3 が浮動小数で 9.2e17 に丸まるので許し、行を 3 破る解を返した。
+            // analysis/finclean_20261209 の README)
+            if !late_o && !orig_only && env_str!("ENOMOTO_MIP_NO_ONEOPT").is_none() {
+                let mut y = x.clone();
+                if self.one_opt(&mut y) {
+                    let z2 = self.p.objective(&y);
+                    if z2 < z && self.p.is_feasible(&y, FEASTOL) {
+                        if self.params.verbose {
+                            eprintln!("MIP: oneopt improved {z:.10e} -> {z2:.10e}");
+                        }
+                        x = y;
+                        z = z2;
+                    } else if self.params.verbose && !self.p.is_feasible(&y, FEASTOL) {
+                        eprintln!("MIP: oneopt result infeasible in the current problem ({z2:.10e}); kept the solution {z:.10e}");
                     }
-                    z = z2;
                 }
             }
             // `ENOMOTO_MIP_TWOOPT`: twoopt (SCIP の heur_twoopt、[`Self::two_opt`]) で 2 列を同時に動かし、動いたら oneopt をもう一度
