@@ -6711,7 +6711,7 @@ mod rr2_letters_tests {
     }
 }
 
-/// 試作 `ENOMOTO_MIP_LMBOOST` (COMP07、既定では使わない): [`Solver::lmip_boost`]。
+/// `ENOMOTO_MIP_LMBOOST` (COMP07、**既定で使う** (`env_def!` の既定 `1`、2026-11-17 の 87c698345 から)。`0`・`off` で使わない): [`Solver::lmip_boost`]。
 fn lmboost_on() -> bool {
     env_def!("ENOMOTO_MIP_LMBOOST", "1").is_some()
 }
@@ -37219,7 +37219,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         self.poll_lmip_thread();
     }
 
-    /// 試作 `ENOMOTO_MIP_LMBOOST` (COMP07、analysis/comp07_20261111.md、既定では使わない): 根のカットのループの終わりで、暫定解が
+    /// `ENOMOTO_MIP_LMBOOST` (COMP07、analysis/comp07_20261111.md、既定で使う ([`lmboost_on`])): 根のカットのループの終わりで、暫定解が
     /// FJ のスレッドの Local-MIP の解だけで、それがまだ下がり続けている (Local-MIP の改善が 2 回以上あり、最後の改善がループの後半) なら、
     /// 根のヒューリスティクスの前に Local-MIP を増やして回す: FJ のスレッドは止めず、スレッド数 − 2 本 (`ENOMOTO_T_MIP_LMBOOST_THREADS`) の
     /// Local-MIP を足し (対称性の行を足す前の問題で、暫定解から種を変えて磨く。スレッドの間で最良の解を分け合う)、主は待って受け取る。
