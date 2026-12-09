@@ -77,6 +77,8 @@ use std::collections::HashSet;
 ///   LP は回ごとに今の問題で、最初の葉に着いたときに作る ([`leaf_lp`]。回の残りの手間がなければ作らない): LP による固定の最初の LP の基底を預かっていて ([`after_first_lp`])、行と列の数が
 ///   合えば (LP による固定の後の回) 全部の行の LP をその基底から始める。そうでなければ (前の回)、自由な連続列を含む行だけの小さい LP。
 ///   どちらも葉から葉へ前の基底から続けて解く。LP の手間は手間 (ticks) で数えるので、前処理の LCG の回の手間に入る
+/// - `P` (既定は切、analysis/regprobe_20261208 の 7 節): PRECHAIN の `L` で受け取った FJ・Local-MIP の暫定解を phase に置かない (値だけ打ち切り値に使う)。
+///   どのスレッドがどの解を先に見つけたかで探索の道が変わるのを止める
 pub(crate) fn on() -> bool {
     env_str!("ENOMOTO_MIP_PRELCG").is_some_and(|v| !v.is_empty() && v != "0" && v != "off")
 }
@@ -666,6 +668,8 @@ pub(crate) fn round(prob: &mut MipProblem, verbose: bool) -> Round {
     }
     // `L`: FJ・Local-MIP の暫定解 (1 スレッドなら最初の回の前にここで短く回す。その手間はこの回の LCG の手間に数えない)
     let pre_inc = super::prechain::lcg_take_incumbent(prob);
+    // 診断: 暫定解の指紋 (値の並びの FNV)。閉じた行に出す
+    let pre_fp = pre_inc.as_ref().map(|x| x.iter().fold(0xcbf2_9ce4_8422_2325u64, |h, v| (h ^ v.to_bits()).wrapping_mul(0x100_0000_01b3)));
     let tr0 = crate::ticks::total();
     let _wall = WallNote(std::time::Instant::now());
     let mut dom = Domain::new(prob);
@@ -847,7 +851,11 @@ pub(crate) fn round(prob: &mut MipProblem, verbose: bool) -> Round {
     if let Some(x) = pre_inc {
         let z = prob.objective(&x);
         if s.sol.as_ref().is_none_or(|y| z < prob.objective(y) - 1e-9 * z.abs().max(1.0)) {
-            s.eng.set_phase(prob, &x);
+            // `P` (既定は切、analysis/regprobe_20261208 の 7 節): 暫定解を phase に置かない (値だけ打ち切り値に使う)。どの FJ のスレッドが
+            // どの解を先に見つけたかで探索の道が変わらないようにする (chromaticindex1024-7 の 4T で前処理の LCG の秒が 6〜63 秒に揺れた)
+            if !has('P') {
+                s.eng.set_phase(prob, &x);
+            }
             if prob.objective_step().is_some() {
                 s.sol = Some(x);
             }
@@ -1059,6 +1067,9 @@ pub(crate) fn round(prob: &mut MipProblem, verbose: bool) -> Round {
         let v = s.valid.clone();
         s.eng.reset_pool(prob, &v);
     }
+    // 試作 `ENOMOTO_MIP_EQLIT` の `p` ([`super::eqlit`]): 回の終わりに、探索役の溜め・含意の表の組・行の含意のグラフで同値の文字をまとめ、
+    // 溜めを代表の文字で書き直し、同値の行を置く (溜めは上で大域的に正しい節だけになっている)。前処理へ返すかは下で決める
+    let eq_res = if super::eqlit::has('p') { s.eng.eq_round(prob) } else { None };
     let tc_used = crate::ticks::total() - tc0;
     // 溜めが打ち切り値に頼り (暫定解より厳密に良い解についてだけ正しい節がある)、暫定解を持つ回の矛盾は、「暫定解より厳密に良い解はない」
     // (暫定解が最適) の意味で、実行不能ではない (fuzz_rcbig 1T の種 86、`AW`: lpprobe の最初の LP の後の回のプロービングが矛盾し、
@@ -1090,6 +1101,15 @@ pub(crate) fn round(prob: &mut MipProblem, verbose: bool) -> Round {
         s.st.ticks += crate::ticks::total() - tr0;
         if verbose {
             eprintln!("MIP: PRELCG round {}: closed: the solution {:.10e} found in the presolve is optimal (no better lattice point); all columns fixed to it", s.st.rounds, prob.objective(&x));
+            // 診断: この回の手間・矛盾・秒と、phase に置いた暫定解の指紋 (前処理の LCG の揺れの調べ、analysis/regprobe_20261208 の 7 節)
+            let fp = pre_fp.unwrap_or(0);
+            eprintln!(
+                "MIP: PRELCG round {}: closed after {:.3e} ticks (budget {:.3e}), {conflicts} conflicts, {:.2}s; phase incumbent fingerprint {fp:016x}",
+                s.st.rounds,
+                crate::ticks::total() - tr0,
+                budget,
+                _wall.0.elapsed().as_secs_f64()
+            );
         }
         SUM.with(|m| m.borrow_mut().2 = format!("optimal@round{}", s.st.rounds));
         s.lo.clone_from(&prob.col_lo);
@@ -1287,6 +1307,49 @@ pub(crate) fn round(prob: &mut MipProblem, verbose: bool) -> Round {
                 s.st.fixed01 += 1;
                 changed = true;
             }
+        }
+    }
+    // 試作 `ENOMOTO_MIP_EQLIT` の `p`: 探索役の中でまとめた同値・固定は、溜めが打ち切り値に頼らない (`dep` が偽) ときだけ、SCCEQ `l` と同じ道
+    // (同値は上の `equiv`、固定は長さ 1 の衝突と同じ扱い) で前処理へ返す。頼るなら返さず探索役の中だけで使う (`Below(U)` の印で前処理に
+    // 渡す道はまだないため。安全側)
+    if let Some(r) = eq_res {
+        if dep || no_return {
+            super::eqlit::note_returned(0, 0, r.equiv.len() + r.fix.len());
+        } else {
+            let mut fix: Vec<(usize, f64)> = r.fix;
+            let mut nfix = 0usize;
+            if !fgens.is_empty() {
+                let mut seen: HashSet<usize> = fix.iter().map(|f| f.0).collect();
+                let mut i = 0;
+                while i < fix.len() {
+                    let (j, v) = fix[i];
+                    i += 1;
+                    for g in &fgens {
+                        if seen.insert(g[j]) {
+                            fix.push((g[j], v));
+                        }
+                    }
+                }
+            }
+            for (j, v) in fix {
+                let u: Lit = if v == 0.0 { (j, false, 1.0) } else { (j, true, 0.0) };
+                if !bin(prob, j) || !s.units.insert((u.0, u.1, u.2.to_bits())) {
+                    continue;
+                }
+                s.feas_units.push(u);
+                gain += 0.5;
+                gain_c += 0.5;
+                if v == 0.0 {
+                    prob.col_up[j] = 0.0;
+                } else {
+                    prob.col_lo[j] = 1.0;
+                }
+                s.st.fixed01 += 1;
+                nfix += 1;
+                changed = true;
+            }
+            super::eqlit::note_returned(r.equiv.len(), nfix, 0);
+            equiv.extend(r.equiv);
         }
     }
     // `F`: 同値を、確かめた生成元で軌道ごとに閉じるまで広げる

@@ -74,11 +74,11 @@ impl Drop for IpmWorkGuard {
 }
 
 thread_local! {
-    /// [`lcg_extra_guard`] の間だけ真 (試作 `ENOMOTO_MIP_DET1T` の `k`)
+    /// [`lcg_extra_guard`] の間だけ真 (`ENOMOTO_MIP_DET1T` の `k` (既定))
     static LCG_EXTRA: Cell<bool> = const { Cell::new(false) };
 }
 
-/// 試作 `ENOMOTO_MIP_DET1T` の `k` (analysis/det1t_20261208): LCGBANK が回す LCG の間だけ、ふだん数えない手間 (衝突解析の前置きなど) も
+/// `ENOMOTO_MIP_DET1T` の `k` (既定) (analysis/det1t_20261208): LCGBANK が回す LCG の間だけ、ふだん数えない手間 (衝突解析の前置きなど) も
 /// 数えるか。既定の道の手間は変えない (この印が立つのは `k` のときだけ)
 #[inline]
 pub fn lcg_extra() -> bool {
@@ -87,9 +87,10 @@ pub fn lcg_extra() -> bool {
 
 /// `k` の LCG の数の種類 ([`lcg_count`])。0 衝突解析の索引 (列 × 2 + 記録の長さ)、1 説明が読む項、2 節の溜めに足した文字、
 /// 3 見張りの付け直しで並べた文字、4 見張りを移すときに節の中を調べた文字、5 LCG の 1 回の用意 (列 + 非零)、
-/// 6 LCG の間に PROP に足された生の数 (呼び手が前後の差で足す)
-pub const LX_N: usize = 7;
-pub const LX_NAMES: [&str; LX_N] = ["anal", "expl", "add", "rewatch", "scan", "setup", "prop"];
+/// 6 LCG の間に PROP に足された生の数 (呼び手が前後の差で足す)、7 行を締める ([`crate::mip::domain::Domain::tighten_le_row`]) ときに読む項、
+/// 8〜11 LCG の間に LP・LPIT・LU・LUM に足された生の数 (呼び手が前後の差で足す。重みは既存の重みとの差で、負なら LCG の間だけ減らす)
+pub const LX_N: usize = 12;
+pub const LX_NAMES: [&str; LX_N] = ["anal", "expl", "add", "rewatch", "scan", "setup", "prop", "tight", "lp", "lpit", "lu", "lum"];
 
 thread_local! {
     static LX: [Cell<u64>; LX_N] = const { [const { Cell::new(0) }; LX_N] };
@@ -114,13 +115,15 @@ pub fn raw_parts() -> [u64; NK] {
 }
 
 /// [`lcg_count`] の数の重み (1 単位あたりの手間)。`ENOMOTO_T_TICKS_W_LX_<名前>` で変えられる。
-/// 既定は analysis/det1t_20261208 (`fit2.py`、`lcgtk_w0.jsonl`: P58 と lcgproof の 19 問、1 スレッド・種 1・60 秒の LCG の 1 回 2973 回) で、
-/// LCG の 1 回の壁時計の秒に非負の最小二乗で当てはめた値。`prop` は、既存の PROP の重み ([`weights`]) に足す分。
-/// 当てはめた後の「手間の秒 / 壁時計の秒」は問題ごとの中央値 1.10 (当てはめる前 0.13)
+/// 既定は analysis/det1t_20261208 (`fit3.py`、`lcgtk_w2.jsonl` + `lcgtk_w3.jsonl`: P58 と lcgproof の 19 問、1 スレッド・種 1・60 秒の
+/// LCG の 1 回 3696 回、29 問) で、LCG の 1 回の壁時計の秒に非負の最小二乗で当てはめた値。
+/// `prop`・`lp`・`lpit`・`lu`・`lum` は既存の重み ([`weights`]) との差。PROP は減らさず、LP の部分は LCG の葉の LP を木の重みで数えると
+/// 多すぎた (net12 で 6 倍) ので負もありうる。当てはめた後の「手間の秒 / 壁時計の秒」は問題ごとの中央値 1.03・幾何平均 1.00
+/// (LCG の数を足す前は中央値 0.13)
 fn lx_weights() -> &'static [f64; LX_N] {
     static W: std::sync::OnceLock<[f64; LX_N]> = std::sync::OnceLock::new();
     W.get_or_init(|| {
-        let mut w = [2.247, 0.0, 584.3, 475.2, 3.32, 175.1, 8.644];
+        let mut w = [0.0, 0.0, 1018.0, 121.0, 1.826, 7.545, 10.1, 2.087, -3.48, 2927.0, -1.994, -1.44];
         for (k, n) in LX_NAMES.iter().enumerate() {
             if let Ok(v) = std::env::var(format!("ENOMOTO_T_TICKS_W_LX_{}", n.to_uppercase())) {
                 if let Ok(x) = v.parse::<f64>() {
@@ -204,7 +207,7 @@ pub fn total() -> f64 {
     let w = weights();
     let wd = diag_weight();
     let base: f64 = RAW.with(|r| (0..NK).map(|k| w[k] * r[k].get() as f64).sum());
-    // 試作 `ENOMOTO_MIP_DET1T` の `k` の LCG の数 (それ以外では 0 のまま)
+    // `ENOMOTO_MIP_DET1T` の `k` (既定) の LCG の数 (それ以外では 0 のまま)
     let lw = lx_weights();
     let base = base + LX.with(|x| (0..LX_N).map(|k| lw[k] * x[k].get() as f64).sum::<f64>());
     if wd > 0.0 {

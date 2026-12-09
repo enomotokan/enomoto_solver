@@ -5,7 +5,8 @@ SCC_SRC=<コミット> python analysis/regprobe_20261208/run.py [設定,...] [�
 - 止めても同じコマンドで続きから回る (同じ (問題, 設定, スレッド数, 種, 版) の行があれば飛ばす)。
 - 1 回の求解は scripts/run_miplib_benchmark.py --worker-ours、上限 + 300 秒で打ち切り。stderr から次を結果に残す:
   診断 LCGPROOF の行と閉じた理由の行 (analysis/lcgproof_20261207/run.py の pick と同じ形、result.lcg)、LINLEARN_EXT の行 (result.ext)。
-  暫定解の履歴は result.trace (ENOMOTO_MIP_TRACE_INC)。行の cfg は「設定_t スレッド数」(lcgproof の summ.py と同じ形)。ログは logs/ (コミットしない)。"""
+  暫定解の履歴は result.trace (ENOMOTO_MIP_TRACE_INC)。行の cfg は「設定_t スレッド数」(lcgproof の summ.py と同じ形)。ログは logs/ (コミットしない)。
+- 環境変数 RP_PROBS (問題名のカンマ区切り) で問題を絞る。RP_OUT で結果のファイル名を変える (既定 res.jsonl)。"""
 import gzip, json, os, re, subprocess, sys, tempfile, time
 from pathlib import Path
 D = Path(__file__).resolve().parent
@@ -20,6 +21,7 @@ CFGS = {
     "Apicl": {"ENOMOTO_MIP_PRELCG": "A", "ENOMOTO_MIP_REGPROBE": "picl"},
     "Apiclu": {"ENOMOTO_MIP_PRELCG": "A", "ENOMOTO_MIP_REGPROBE": "piclu"},
     "Apicluw": {"ENOMOTO_MIP_PRELCG": "A", "ENOMOTO_MIP_REGPROBE": "picluw"},
+    "AP": {"ENOMOTO_MIP_PRELCG": "AP"},
 }
 sys.path.insert(0, str(D.parent / "cbcimpl_20261029"))
 import probs as _p58  # noqa: E402
@@ -29,7 +31,8 @@ cfgs = sys.argv[1].split(",") if len(sys.argv) > 1 else list(CFGS)
 ths = sys.argv[2].split(",") if len(sys.argv) > 2 else ["4", "1"]
 seeds = [int(s) for s in sys.argv[3].split(",")] if len(sys.argv) > 3 else [1, 2]
 TL = int(sys.argv[4]) if len(sys.argv) > 4 else 60
-OUT = D / "res.jsonl"
+OUT = D / os.environ.get("RP_OUT", "res.jsonl")
+if os.environ.get("RP_PROBS"): PROBS = [p for p in PROBS if p in os.environ["RP_PROBS"].split(",")]
 LOGS = D / "logs"; LOGS.mkdir(exist_ok=True)
 
 done = set()
@@ -53,13 +56,16 @@ def parse(err):
     ext = [l.strip() for l in lines if l.startswith("LINLEARN_EXT") or l.startswith("REGPROBE: ") or l.startswith("KNOWSCOPE")
            or l.startswith("MIP: REGPROBE") or "GAP1 u: LP probing" in l or l.startswith("MIP: STAGEEFF g")][-60:]
     tr = [[float(t), float(z)] for _, t, z in (l.split() for l in lines if l.startswith("MIP-INC ") and len(l.split()) == 3)]
-    return {"lcg": {"proof": pf, "lines": keep[-40:]}, "ext": ext, "trace": tr}
+    # 問題の大きさの行 (MIP: REGPROBE size) と再スタートの判定・開始の行は全部残す (HEAD5 の依頼その 4 と大きさの追加)
+    size = [l.strip() for l in lines if l.startswith("MIP: REGPROBE size")][:40]
+    rst = [l.strip()[:400] for l in lines if l.startswith("MIP: restart check") or re.match(r"MIP: restart \d+ \(", l)][:40]
+    return {"lcg": {"proof": pf, "lines": keep[-40:]}, "ext": ext, "trace": tr, "size": size, "rst": rst}
 
 
 def run(cfg, th, seed, mps):
     env = {key: v for key, v in os.environ.items() if not key.startswith("ENOMOTO_")}
     env.update(CFGS[cfg]); env["ENOMOTO_MIP_THREADS"] = th; env["ENOMOTO_T_MIP_SEED"] = str(seed)
-    env["ENOMOTO_MIP_LOG"] = "1"; env["ENOMOTO_MIP_TRACE_INC"] = "1"; env["ENOMOTO_MIP_LCGPROOF"] = "1"; env["ENOMOTO_MIP_KNOWSCOPE"] = "1"
+    env["ENOMOTO_MIP_LOG"] = "1"; env["ENOMOTO_MIP_TRACE_INC"] = "1"; env["ENOMOTO_MIP_LCGPROOF"] = "1"; env["ENOMOTO_MIP_KNOWSCOPE"] = "1"; env["ENOMOTO_MIP_REGPROBE_SIZE"] = "1"
     t0 = time.time(); killed = False
     with tempfile.TemporaryFile("w+") as ef:
         pr = subprocess.Popen([sys.executable, str(WT / "scripts/run_miplib_benchmark.py"), "--worker-ours", str(mps), "--time-limit", str(TL), "--threads", th],
