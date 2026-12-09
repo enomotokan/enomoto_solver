@@ -193,8 +193,8 @@ pub(crate) struct Queue {
     /// 列ごとの状態: 0 = 未、1 = 前へ出した、2 = 取り出した、3 = 冷えた (本体で順番が来たら後ろへ)
     st: Vec<u8>,
     dyn_on: bool,
-    /// 前の回の成果の記録 (`p`)
-    gain: Vec<f64>,
+    /// `p`: 成果を記録するか
+    rec: bool,
 }
 
 impl Queue {
@@ -206,7 +206,7 @@ impl Queue {
                 st[j] = 0;
             }
         }
-        Queue { main: cands, pos: 0, front: std::collections::VecDeque::new(), cold_tail: Vec::new(), cold_pos: 0, st, dyn_on: has('d'), gain: if has('p') { vec![0.0; n] } else { Vec::new() } }
+        Queue { main: cands, pos: 0, front: std::collections::VecDeque::new(), cold_tail: Vec::new(), cold_pos: 0, st, dyn_on: has('d'), rec: has('p') }
     }
 
     /// 次に試す列 (なければ `None`)
@@ -266,15 +266,24 @@ impl Queue {
         out
     }
 
-    /// 列 `j` を試した結果: `gain` (固定・締め付けの数)。`d` なら同じ行の列を前へ (成果あり)・冷えた印 (成果なし)
+    /// 列 `j` を試した結果: `gain` (固定・締め付けの数)。`p` なら成果をすぐ記録に足す (途中で打ち切られても残る)。
+    /// `d` なら同じ行の列を前へ (成果あり)・冷えた印 (成果なし)
     pub(crate) fn note(&mut self, prob: &MipProblem, j: usize, gain: usize) {
-        if !self.gain.is_empty() && gain > 0 {
-            self.gain[j] += gain as f64;
-            for &(i, _) in &prob.cols[j] {
-                for &(k, _) in &prob.rows[i] {
-                    self.gain[k] += gain as f64 / prob.rows[i].len().max(1) as f64;
+        if self.rec && gain > 0 {
+            let n = prob.n;
+            PREV.with(|p| {
+                let mut p = p.borrow_mut();
+                if p.as_ref().is_none_or(|(m, _)| *m != n) {
+                    *p = Some((n, vec![0.0; n]));
                 }
-            }
+                let v = &mut p.as_mut().unwrap().1;
+                v[j] += gain as f64;
+                for &(i, _) in &prob.cols[j] {
+                    for &(k, _) in &prob.rows[i] {
+                        v[k] += gain as f64 / prob.rows[i].len().max(1) as f64;
+                    }
+                }
+            });
         }
         if !self.dyn_on {
             return;
@@ -297,23 +306,6 @@ impl Queue {
         }
     }
 
-    /// `p`: この回の成果を次の回へ残す
-    pub(crate) fn finish(self, n: usize) {
-        if self.gain.is_empty() {
-            return;
-        }
-        PREV.with(|p| {
-            let mut p = p.borrow_mut();
-            match p.as_mut() {
-                Some((m, v)) if *m == n => {
-                    for (a, b) in v.iter_mut().zip(&self.gain) {
-                        *a += b;
-                    }
-                }
-                _ => *p = Some((n, self.gain)),
-            }
-        });
-    }
 }
 
 /// 診断: 数えの 1 行
