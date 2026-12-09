@@ -1305,6 +1305,7 @@ impl Domain {
     fn bigm_fix_y(&mut self, p: &MipProblem, i: usize, j: usize, a: f64, use_up: bool, use_lo: bool) -> bool {
         let (lo_r, up_r) = (p.row_lo[i], p.row_up[i]);
         let mut fix: Option<f64> = None;
+        let mut extra = false;
         if use_up && up_r.is_finite() && self.min_inf[i] == 0 {
             // 残り (y を除く) の最小の活動量
             let rest = self.min_act[i] - if a > 0.0 { a * self.lo[j] } else { a * self.up[j] };
@@ -1312,6 +1313,9 @@ impl Domain {
             let (v_act, b_act) = if a > 0.0 { (1.0, up_r - a) } else { (0.0, up_r) };
             if rest > b_act + row_tol(b_act, rest) {
                 fix = Some(1.0 - v_act);
+                // 今の伝播 (`propose_upper`・`propose_lower`) でも決まるか: y の候補 (up_r − rest) / a を 1e-6 の余裕で丸める
+                let v = (up_r - rest) / a;
+                extra = if a > 0.0 { (v + FEASTOL).floor() >= 1.0 } else { (v - FEASTOL).ceil() <= 0.0 };
             }
         }
         if fix.is_none() && use_lo && lo_r.is_finite() && self.max_inf[i] == 0 {
@@ -1320,10 +1324,15 @@ impl Domain {
             let (v_act, b_act) = if a > 0.0 { (0.0, lo_r) } else { (1.0, lo_r + a) };
             if rest < b_act - row_tol(b_act, rest) {
                 fix = Some(1.0 - v_act);
+                let v = (lo_r - rest) / a;
+                extra = if a > 0.0 { (v - FEASTOL).ceil() <= 0.0 } else { (v + FEASTOL).floor() >= 1.0 };
             }
         }
         if let Some(v) = fix {
             BIGMPROP_FIX.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            if extra {
+                BIGMPROP_EXTRA.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            }
             if v == 0.0 {
                 self.set_bound(p, j, true, 0.0, true);
             } else {
@@ -2878,6 +2887,8 @@ fn bigmprop_frac() -> f64 {
 
 /// 試作 `ENOMOTO_MIP_BIGMPROP` の `y` で決めた y の数 (全スレッドの合計、診断用)
 pub static BIGMPROP_FIX: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// そのうち、今の伝播では決まらない (y の候補を 1e-6 の余裕で丸めると決まらない) 数
+pub static BIGMPROP_EXTRA: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// [`bigmprop`] の表: 行ごとの大 M の 0-1 列 (列の番号 + 1、なければ 0)。印がなければ `None`
 fn bigm_table(p: &MipProblem) -> Option<std::sync::Arc<Vec<u32>>> {
