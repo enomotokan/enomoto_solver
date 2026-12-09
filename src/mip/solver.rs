@@ -16185,6 +16185,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
             super::record_root_bound(root_obj);
         }
         let root_iters = self.lp.total_iterations();
+        // 試作 `ENOMOTO_MIP_REGPROBE` の診断 (HEAD5 の依頼): 根の最初の LP の後の問題の大きさ (再スタートの後の求解ではその後の大きさ)
+        // (`ENOMOTO_MIP_REGPROBE_SIZE` があれば REGPROBE が切でも出す。比べる腕 A のため)
+        if (super::regprobe::on() || env_str!("ENOMOTO_MIP_REGPROBE_SIZE").is_some()) && self.params.verbose && self.pool_tid == 0 && !self.params.submip && self.snap.is_none() {
+            let x = self.lp.col_values();
+            self.regp_size_line(if self.params.restarts == 0 { "presolved" } else { "restarted" }, &x, None);
+        }
         // 試作 `ENOMOTO_MIP_P2RIT` (既定では使わない、analysis/par4slow_20261119/README.md): 根の LP を前処理の LP の基底から温め直したときは、
         // 予算の物差しの「根の LP の反復」に前処理の LP の最初の LP の反復 ([`super::HO4_PROBE_ITERS`]) を使う (温め直しの数百反復だと
         // 潜りの手間の上限・LNS の予算などが数分の 1 に縮む。ns1208400 は 4 スレッドだけ基底が渡って 1782 → 388 反復)
@@ -30390,6 +30396,26 @@ impl<'a, L: MipLp> Solver<'a, L> {
         self.lp_probe_cutoff(tmax, max_gap, itlim, "GAP1 u");
     }
 
+    /// 試作 `ENOMOTO_MIP_REGPROBE` の診断 (HEAD5 の依頼): 今の大域の境界での問題の大きさを 1 行出す。行 = 自由な列を含む行、列・整数列 =
+    /// 自由な列、非零 = 自由な列の非零、端数 = LP の解 `x` で端数 (1e-6 より) を取る自由な整数列。`fixed` は (固定した整数列の数, そのうち `x` で端数だった数)
+    fn regp_size_line(&self, tag: &str, x: &[f64], fixed: Option<(usize, usize)>) {
+        let p = self.p;
+        let free = |j: usize| self.dom.global_lo[j] < self.dom.global_up[j];
+        let (mut rows, mut nnz) = (0usize, 0usize);
+        for row in &p.rows {
+            let k = row.iter().filter(|&&(j, _)| free(j)).count();
+            if k > 0 {
+                rows += 1;
+                nnz += k;
+            }
+        }
+        let cols = (0..p.n).filter(|&j| free(j)).count();
+        let ints = (0..p.n).filter(|&j| free(j) && p.is_int[j]).count();
+        let frac = (0..p.n.min(x.len())).filter(|&j| free(j) && p.is_int[j] && (x[j] - x[j].round()).abs() > 1e-6).count();
+        let fx = fixed.map_or(String::new(), |(a, b)| format!(", fixed integer columns {a} (fractional in the LP solution {b})"));
+        eprintln!("MIP: REGPROBE size {tag}: rows {rows}, columns {cols}, nonzeros {nnz}, integer columns {ints}, fractional integer columns {frac}{fx}");
+    }
+
     /// 試作 `ENOMOTO_MIP_REGPROBE` の `c`・`i` ([`super::regprobe`]): 根のカットのループの後 (根の定義域・根の LP を最適に解いた後) に、
     /// 木の空間で領域の組を作り直す。含意は問題の長さ 2 の組と木の学んだ長さ 2 の節 (LCG の節を取り込んだものを含む)。
     /// - `c`: カットの後の被約費用の行でふるい (下界の見積もりが刈り込みの上限以上の領域を消す)、残りは見積もりが刈り込みの上限に近い組から
@@ -30440,6 +30466,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let mut keep: Vec<RegStore> = Vec::new();
         let use_c = super::regprobe::has('c') && lim.is_finite();
         let int_fixed0 = (0..p.n).filter(|&j| p.is_int[j] && self.dom.global_lo[j] == self.dom.global_up[j]).count();
+        let was_fixed: Vec<bool> = (0..p.n).map(|j| self.dom.global_lo[j] == self.dom.global_up[j]).collect();
         // 連鎖 (HEAD5 の依頼その 3): 組を 1 つ消して固定するたびに、その場で `dom.propagate` し、締めた大域の境界で残りの組の見積もりを
         // 直してから ([`super::regprobe::Est`]) 次の組を試す。伝播で矛盾したら、刈り込みの上限より良い解はない (両側とも消えたのと同じ扱い)
         let mut est = super::regprobe::Est::new(&x, &rc, &glo, &gup);
@@ -30578,6 +30605,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 再スタートとの関係 (HEAD5 の依頼その 4): この段 (伝播を含む) で新たに固定した整数列の数 (次の再スタートの判定で分けて数える)
         let int_fixed = (0..p.n).filter(|&j| p.is_int[j] && self.dom.global_lo[j] == self.dom.global_up[j]).count().saturating_sub(int_fixed0);
         self.regp_c_intfix += int_fixed;
+        // 診断 (HEAD5 の依頼): 段 c の後の大きさと、段 c (伝播を含む) で固定した整数列のうち根の LP の解 (カットの後) で端数だった数
+        if self.params.verbose {
+            let nf = (0..p.n).filter(|&j| p.is_int[j] && !was_fixed[j] && self.dom.global_lo[j] == self.dom.global_up[j]);
+            let (a, b) = nf.fold((0usize, 0usize), |(a, b), j| (a + 1, b + usize::from(j < x.len() && (x[j] - x[j].round()).abs() > 1e-6)));
+            super::regprobe::st_add(super::regprobe::C_FRAC, b as u64);
+            self.regp_size_line("after the root region probing", &x, Some((a, b)));
+        }
         super::regprobe::st_add(super::regprobe::C_CHAIN, chain as u64);
         super::regprobe::st_add(super::regprobe::C_INTFIX, int_fixed as u64);
         // `i`: 残った組を下界と一緒に溜める (固定で定まった列の組は捨てる)

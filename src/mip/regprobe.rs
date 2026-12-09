@@ -549,6 +549,9 @@ pub(crate) fn after_first_lp(
         }
     } else {
         k = (0..n).filter(|&j| prob.col_lo[j] > lo0[j] || prob.col_up[j] < up0[j]).count();
+        // 診断 (HEAD5 の依頼): 固定した整数列のうち最初の LP の解で端数だった数
+        let fr = (0..n).filter(|&j| prob.is_int[j] && lo0[j] < up0[j] && prob.col_lo[j] == prob.col_up[j] && (x[j] - x[j].round()).abs() > 1e-6).count();
+        st_add(P_FRAC, fr as u64);
     }
     st_add(P_CHAIN, chain_props as u64);
     for (i, v) in [n_pairs, sieve_dead, lp_tries, lp_dead, k, usize::from(both_dead)].into_iter().enumerate() {
@@ -566,7 +569,7 @@ pub(crate) fn after_first_lp(
 
 /// 診断の数え (全スレッドの和。外側の求解の終わりに [`report`] が 1 行出して 0 に戻す)。番号は [`NAMES`]
 pub(crate) static ST: [AtomicU64; NST] = [const { AtomicU64::new(0) }; NST];
-pub(crate) const NST: usize = 45;
+pub(crate) const NST: usize = 47;
 const NAMES: [&str; 20] = [
     "p_pairs", "p_sieve", "p_lp", "p_lp_dead", "p_fixed", "p_both",
     "c_pairs", "c_sieve", "c_lp", "c_lp_dead", "c_fixed", "i_updates", "i_fixed",
@@ -587,7 +590,13 @@ pub(crate) const C_INTFIX: usize = 42;
 /// 段 c の固定がある根で、再スタートした回数 / そのうち段 c の固定を除くと閾値に届かなかった回数
 pub(crate) const C_RST: usize = 43;
 pub(crate) const C_RST_PIVOT: usize = 44;
-const NAMES2: [(&str, usize); 6] = [("p_chain", P_CHAIN), ("c_chain", C_CHAIN), ("i_chain", I_CHAIN), ("c_int_fixed", C_INTFIX), ("c_restarts", C_RST), ("c_restarts_pivotal", C_RST_PIVOT)];
+/// 段 p・c で固定した整数列のうち、その段の LP の解 (p: 前処理の最初の LP、c: 根のカットの後の LP) で端数だった数 (HEAD5 の依頼)
+pub(crate) const P_FRAC: usize = 45;
+pub(crate) const C_FRAC: usize = 46;
+const NAMES2: [(&str, usize); 8] = [
+    ("p_chain", P_CHAIN), ("c_chain", C_CHAIN), ("i_chain", I_CHAIN), ("c_int_fixed", C_INTFIX), ("c_restarts", C_RST), ("c_restarts_pivotal", C_RST_PIVOT),
+    ("p_fixed_frac", P_FRAC), ("c_fixed_frac", C_FRAC),
+];
 
 #[inline]
 pub(crate) fn st_add(i: usize, v: u64) {

@@ -160,6 +160,39 @@ for th in ("t4", "t1"):
         if more:
             print("|  | 増えた組: " + "、".join(f"{p} 種{s} ({T(R[(p, B, s)]):.0f} → {T(R[(p, N, s)]):.0f} 秒)" for p, s in more[:12]) + " | | | | |")
     print()
+    # 問題の大きさ (HEAD5 の依頼): 「MIP: REGPROBE size」の行 (presolved = 最初の求解の根の最初の LP の後、after = 段 c の後、restarted = 再スタートの後の
+    # 求解の根の最初の LP の後)。腕ごとに、3 つの時点の行・列・非零・整数列・端数の整数列の和 (全部の時点の行がある組だけでなく、その時点の行がある回の和)
+    def sizes(r):
+        out = {}
+        for l in r["result"].get("size") or []:
+            tag = l.split(":")[1].replace("REGPROBE size", "").strip()
+            nums = [int(t.rstrip(",)")) for t in l.split(":", 2)[2].replace("(", " ").split() if t.rstrip(",)").isdigit()]
+            key = "after" if tag.startswith("after") else tag
+            out.setdefault(key, []).append(nums)
+        return out
+    rows_ = []
+    for arm in ["A"] + ARMS:
+        agg = {k: [0] * 7 for k in ("presolved", "after", "restarted")}; cnt = collections.Counter()
+        for (p, c, s_), r in R.items():
+            if c != f"{arm}_{th}": continue
+            sz = sizes(r)
+            for k in agg:
+                if k in sz:
+                    v = sz[k][0] if k != "restarted" else sz[k][-1]
+                    cnt[k] += 1
+                    for i in range(min(7, len(v))): agg[k][i] += v[i]
+        rows_.append((arm, agg, cnt))
+    if any(c for _, _, c in rows_):
+        print(f"### {th[1]}T 問題の大きさ (腕ごとの和。presolved = 前処理の後の根の最初の LP、after = 根の段 c の後、restarted = 最後の再スタートの後の根の最初の LP)\n")
+        print("| 腕 | 時点 | 回 | 行 | 列 | 非零 | 整数列 | 端数の整数列 | 段 c で固定した整数列 (うち端数) |")
+        print("|---|---|---:|---:|---:|---:|---:|---:|---|")
+        for arm, agg, cnt in rows_:
+            for k in ("presolved", "after", "restarted"):
+                if not cnt[k]: continue
+                v = agg[k]
+                fx = f"{v[5]} ({v[6]})" if k == "after" else ""
+                print(f"| {arm} | {k} | {cnt[k]} | {v[0]} | {v[1]} | {v[2]} | {v[3]} | {v[4]} | {fx} |")
+        print()
     # 木の刈り
     print(f"### {th[1]}T 木の刈り (0 番のスレッドの LCGPROOF の最後の行の和)\n")
     print("| 腕 | 回 | ノード | lit_pruned | 割合 | prune_bound | lcg_conf |")
