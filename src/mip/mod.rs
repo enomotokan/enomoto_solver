@@ -4381,6 +4381,21 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
             }
             // 試作 `ENOMOTO_MIP_DEPDROP=sa` (比べ用): 対称性の検出の後に消す (対称性の生成元は列の置換なので、含意される行を消しても使える)
             let prob = if dds.is_some_and(|m| m.contains('a')) { solver::depdrop_struct(prob, &params) } else { prob };
+            // 試作 `ENOMOTO_MIP_FINCLEAN` (既定は切、[`finclean`]): 対称性の行・同値の行などを足した後に、伝播・固定列の畳み出し・冗長な行の削除・
+            // 係数の締めをまとめてかけ直す (初回・再スタートの後・成分の子の求解。サブ MIP では使わない)
+            let prob = if env_str!("ENOMOTO_MIP_FINCLEAN").is_some_and(|v| v != "0" && v != "off") && comp_r.is_none() && !early_sol && !params.submip && !late_skip(&params) {
+                let (m0, nnz0, t0) = (prob.m, prob.nnz, std::time::Instant::now());
+                let (q, st) = finclean(prob);
+                if params.verbose {
+                    eprintln!(
+                        "MIP: FINCLEAN: fixed {} columns, folded fixed columns out of {} rows, dropped {} rows, tightened {} coefficients, normalized {} rows in {} rounds (rows {} -> {}, nonzeros {} -> {}, {:.3}s)",
+                        st[0], st[1], st[2], st[3], st[4], st[5], m0, q.m, nnz0, q.nnz, t0.elapsed().as_secs_f64()
+                    );
+                }
+                q
+            } else {
+                prob
+            };
             // 診断用: 対称性の行を加えた後の問題 (`ENOMOTO_MIP_DEBUG_DUMP_PRESOLVED3=ファイル`)。`ENOMOTO_MIP_DEBUG_STOP_PRESOLVED` なら
             // 書き出した後にプロセスを終える (前処理の結果の再現性の確かめ用。前処理の時間は書き出しの前に出す)
             if let Some(f) = env_str!("ENOMOTO_MIP_DEBUG_DUMP_PRESOLVED3").filter(|_| !params.submip && params.restarts == 0) {
@@ -8783,6 +8798,146 @@ fn orbpp_reprobe(prob: &mut MipProblem, orbs: &[symmetry::Orbitope]) -> [usize; 
         st[0] += 1000 * dropped;
     }
     st
+}
+
+/// 試作 `ENOMOTO_MIP_FINCLEAN` (既定は切、analysis/finclean_20261209): 前処理の最後の仕上げの片付け。対称性の行・前処理の LCG の同値の行
+/// ([`prelcg::take_pending_rows`]) など、前処理の本体の片付けの後に問題を変える段のさらに後 (solver に渡す前) に置く。
+/// (1) 全行の伝播で整数列の境界を締め、固定された列を書く (連続列は固定されたときだけ書く。含意された境界を LP に入れない) →
+/// (2) 固定列の項を行から畳み出す (列は残す。列の番号は対称性の表・後処理・再スタートの写しが持つので詰めない) →
+/// (3) 列の境界だけで両辺が満たされる行を消す → (4) 係数の締め ([`tighten_coefficients`]) と整数行の正規化 ([`normalize_integer_rows`]) →
+/// 固定・締めが出たら (1) から繰り返す (上限は [`orbpp_reprobe`] と同じ `ENOMOTO_T_MIP_ORBPP_REPROBE_ROUNDS` 回)。
+/// どれも推論だけ (実行可能な集合、係数の締めは整数解の集合を変えない) で、支配・双対の固定は使わない (対称性の行と食い違うため、DOMSYM と同じ考え)。
+/// 前の片付けから何も変わっていなければ何も変えない (閾値なし)。MCF の網の行 ([`super::mcf`]) は網が係数を持つので触らない。
+/// 伝播で実行不能と分かったら何も変えずに返す (求解が改めて見つける)。返すのは問題と [固定した列, 畳んだ項, 消した行, 締めた係数, 正規化した行, 回数]
+fn finclean(mut prob: MipProblem) -> (MipProblem, [usize; 6]) {
+    let mut st = [0usize; 6];
+    let max_rounds = tunable!("ENOMOTO_T_MIP_ORBPP_REPROBE_ROUNDS", 5usize, usize);
+    let general = env_str!("ENOMOTO_MIP_COEF_TIGHTEN_GENERAL").is_some();
+    for _ in 0..max_rounds {
+        if presolve_stop() {
+            break;
+        }
+        st[5] += 1;
+        let mut protect = vec![false; prob.m];
+        if let Some(pre) = prob.mcf_pre() {
+            for g in &pre.nets {
+                for r in g.rows_used() {
+                    if r < prob.m {
+                        protect[r] = true;
+                    }
+                }
+            }
+        }
+        // (1) 伝播
+        let mut dom = domain::Domain::new(&prob);
+        if !dom.propagate(&prob) || dom.infeasible {
+            break;
+        }
+        let mut fixed = 0;
+        for j in 0..prob.n {
+            let (l, u) = (prob.col_lo[j].max(dom.lo[j]), prob.col_up[j].min(dom.up[j]));
+            if l > u {
+                continue;
+            }
+            if prob.is_int[j] || l == u {
+                if l == u && prob.col_lo[j] < prob.col_up[j] {
+                    fixed += 1;
+                }
+                prob.col_lo[j] = l;
+                prob.col_up[j] = u;
+            }
+        }
+        st[0] += fixed;
+        // (2) 固定列の項を畳み出す
+        let mut folded = 0;
+        for i in 0..prob.m {
+            if protect[i] || !prob.rows[i].iter().any(|&(j, _)| prob.col_lo[j] == prob.col_up[j]) {
+                continue;
+            }
+            let mut shift = 0.0;
+            let (lo, up) = (&prob.col_lo, &prob.col_up);
+            prob.rows[i].retain(|&(j, a)| {
+                if lo[j] == up[j] {
+                    shift += a * lo[j];
+                    false
+                } else {
+                    true
+                }
+            });
+            folded += 1;
+            if prob.row_lo[i].is_finite() {
+                prob.row_lo[i] -= shift;
+            }
+            if prob.row_up[i].is_finite() {
+                prob.row_up[i] -= shift;
+            }
+        }
+        st[1] += folded;
+        // (3) 冗長な行 (列の境界だけで両辺が満たされる行。空の行を含む)
+        let redundant = |p: &MipProblem, i: usize| {
+            let (mut lo, mut hi) = (0.0f64, 0.0f64);
+            for &(j, a) in &p.rows[i] {
+                let (l, u) = (p.col_lo[j], p.col_up[j]);
+                if a > 0.0 {
+                    lo += a * l;
+                    hi += a * u;
+                } else {
+                    lo += a * u;
+                    hi += a * l;
+                }
+            }
+            let tol = 1e-9 * (1.0 + lo.abs().max(hi.abs()));
+            lo.is_finite() && hi.is_finite() && lo >= p.row_lo[i] - tol && hi <= p.row_up[i] + tol
+        };
+        let drop: Vec<bool> = (0..prob.m).map(|i| !protect[i] && redundant(&prob, i)).collect();
+        let dropped = drop.iter().filter(|&&d| d).count();
+        st[2] += dropped;
+        // (4) 係数の締め・正規化 (網の行と消す行は除く)
+        let idx: Vec<usize> = (0..prob.m).filter(|&i| !protect[i] && !drop[i]).collect();
+        let mut rows: Vec<Vec<(usize, f64)>> = idx.iter().map(|&i| std::mem::take(&mut prob.rows[i])).collect();
+        let mut rlo: Vec<f64> = idx.iter().map(|&i| prob.row_lo[i]).collect();
+        let mut rup: Vec<f64> = idx.iter().map(|&i| prob.row_up[i]).collect();
+        let tightened = if env_str!("ENOMOTO_MIP_NO_COEF_TIGHTEN").is_none() {
+            tighten_coefficients(&mut rows, &mut rlo, &mut rup, &prob.col_lo, &prob.col_up, &prob.is_int, general)
+        } else {
+            0
+        };
+        let before: Vec<(f64, f64)> = rlo.iter().copied().zip(rup.iter().copied()).collect();
+        let normalized = if fz2_fix('n') { normalize_integer_rows(&mut rows, &mut rlo, &mut rup, &prob.is_int) } else { 0 };
+        // 正規化は割った・丸めた行を数える。同じ行を毎回数えないよう、右辺が変わった行だけを繰り返しの理由にする
+        let renorm = before.iter().zip(rlo.iter().zip(rup.iter())).filter(|((a, b), (c, d))| a != *c || b != *d).count();
+        for (k, &i) in idx.iter().enumerate() {
+            prob.rows[i] = std::mem::take(&mut rows[k]);
+            prob.rows[i].retain(|&(_, a)| a != 0.0);
+            prob.row_lo[i] = rlo[k];
+            prob.row_up[i] = rup[k];
+        }
+        st[3] += tightened;
+        st[4] += normalized.min(renorm);
+        let changed = fixed + folded + dropped + tightened + renorm > 0;
+        if changed {
+            // 列方向の表現と非零の数を作り直す (含意・前処理の最後の構造は持ち越す)。行を消すのは網の行の番号を付け替える [`solver::drop_rows`] で
+            let mut q = MipProblem::from_rows(
+                std::mem::take(&mut prob.col_lo),
+                std::mem::take(&mut prob.col_up),
+                std::mem::take(&mut prob.cost),
+                prob.offset,
+                prob.sense_sign,
+                std::mem::take(&mut prob.is_int),
+                std::mem::take(&mut prob.rows),
+                std::mem::take(&mut prob.row_lo),
+                std::mem::take(&mut prob.row_up),
+            );
+            q.conflict_edges = std::mem::take(&mut prob.conflict_edges);
+            q.implied_bounds = std::mem::take(&mut prob.implied_bounds);
+            q.pre = prob.pre.take();
+            prob = solver::drop_rows(q, &drop, false);
+        }
+        if fixed + tightened + renorm == 0 {
+            break;
+        }
+    }
+    (prob, st)
 }
 
 /// 試作 `ENOMOTO_MIP_BIGM_SPLIT`: 0-1 の列だけで係数が全て正の「≤」の行 `a y + Σ c_i x_i ≤ b` のうち、y = 0 なら冗長 (`Σ c_i ≤ b`)、

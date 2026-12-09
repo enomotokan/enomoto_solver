@@ -22,6 +22,11 @@ CFGS = {
     "Apiclu": {"ENOMOTO_MIP_PRELCG": "A", "ENOMOTO_MIP_REGPROBE": "piclu"},
     "Apicluw": {"ENOMOTO_MIP_PRELCG": "A", "ENOMOTO_MIP_REGPROBE": "picluw"},
     "AP": {"ENOMOTO_MIP_PRELCG": "AP"},
+    # 前処理の LCG の暫定解を phase に置かない文字は J (P は EwwjY の段 2 の文字と重なっていた。腕 AP は両方が入っていた)
+    "AJ": {"ENOMOTO_MIP_PRELCG": "AJ"},
+    "AP2": {"ENOMOTO_MIP_PRELCG": "AP"},
+    # probefuse の (ii) LP の手 (PRELCG の M、analysis/lpmove_20261209)。基準は AP
+    "APM": {"ENOMOTO_MIP_PRELCG": "APM"},
     # HEAD5 の依頼 (a)〜(d) の比べ: n = 連鎖なし (直し前の形)、k = (a) 学んだ節の領域、e = (b) 伝播で広げる、o = (c) 並べ順、d = (d) ほかの下界
     "Apicn": {"ENOMOTO_MIP_PRELCG": "A", "ENOMOTO_MIP_REGPROBE": "picn"},
     "Apickeo": {"ENOMOTO_MIP_PRELCG": "A", "ENOMOTO_MIP_REGPROBE": "pickeo"},
@@ -58,7 +63,7 @@ def parse(err):
     if len(pf) > 400: pf = pf[:100] + pf[-300:]
     keep = [l.strip()[:900] for l in lines if PAT.search(l)]
     ext = [l.strip() for l in lines if l.startswith("LINLEARN_EXT") or l.startswith("REGPROBE: ") or l.startswith("KNOWSCOPE")
-           or l.startswith("MIP: REGPROBE") or "GAP1 u: LP probing" in l or l.startswith("MIP: STAGEEFF g")][-60:]
+           or l.startswith("MIP: REGPROBE") or l.startswith("MIP: PRELCG M:") or l.startswith("MIP: PRELCG summary") or "GAP1 u: LP probing" in l or l.startswith("MIP: STAGEEFF g")][-60:]
     tr = [[float(t), float(z)] for _, t, z in (l.split() for l in lines if l.startswith("MIP-INC ") and len(l.split()) == 3)]
     # 問題の大きさの行 (MIP: REGPROBE size) と再スタートの判定・開始の行は全部残す (HEAD5 の依頼その 4 と大きさの追加)
     size = [l.strip() for l in lines if l.startswith("MIP: REGPROBE size")][:40]

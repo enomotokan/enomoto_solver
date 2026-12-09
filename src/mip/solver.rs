@@ -2211,6 +2211,13 @@ pub(super) struct Solver<'a, L: MipLp> {
     /// 同じ試作: プールの各カットの写しの番号 (`u32::MAX` はまだ写していない)。`cut_pool` と同じ並びで持ち、`add_to_pool` が足し、
     /// `evict_pool` の詰め直しで一緒に並べ替える。伝播の候補ごとに表を引いて係数を比べていた手間をなくす (analysis/sc26pe_20261121)
     pub(super) pool_arena: Vec<u32>,
+    /// 試作 `ENOMOTO_MIP_GCUTTIGHT` ([`Solver::gcut_retighten`]): 前回締め直したときの大域の境界 (境界が変わった列を持つカットだけを見る)
+    pub(super) gct_lo: Vec<f64>,
+    pub(super) gct_up: Vec<f64>,
+    /// 同じ試作: 暫定解の更新の後の被約費用の固定で大域の境界が締まったので、木のループの頭で締め直す
+    pub(super) gct_due: bool,
+    /// 同じ試作の数え: [呼んだ回数, 見たプールのカット, 締めたプールのカット, 締めた係数 (プール), 差し替えた LP の行, 締めた係数 (LP), 効いていて飛ばした LP の行, 重複になったプールのカット]
+    pub(super) gct_st: [u64; 8],
     /// 試作 [`orbitope_reason`]: 写しの表に入れた理由の行の数と非零の数。
     orbitope_reason_rows: u64,
     orbitope_reason_nnz: usize,
@@ -4510,6 +4517,12 @@ fn waitprune_on() -> bool {
 /// `ENOMOTO_MIP_WORKER_HALT`: 主の止める合図を木の探索の従のスレッドの LP の反復にも伝える ([`crate::cancel::with_halt`])
 fn worker_halt() -> bool {
     env_def!("ENOMOTO_MIP_WORKER_HALT", "1").is_some()
+}
+
+/// 試作 `ENOMOTO_MIP_GCUTTIGHT` (既定は切、analysis/finclean_20261209): 大域の境界が締まった時点で、カットのプール (と根の終わりは LP のカットの行) に
+/// [`finish_cut`](super::separation) と同じ係数の締めを今の大域の境界でかけ直す ([`Solver::gcut_retighten`])
+pub(super) fn gcuttight_on() -> bool {
+    env_str!("ENOMOTO_MIP_GCUTTIGHT").is_some_and(|v| v != "0" && v != "off")
 }
 
 /// `ENOMOTO_MIP_PARKWAIT` (analysis/notsolved_20261208、既定。`0`・`off` で前の形): ノードを待っているスレッドが LCG の役 (`LCGTHREAD` の `e` の
@@ -8288,6 +8301,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
             gap4_rss_start();
         }
     }
+    let (gct_lo, gct_up) = if gcuttight_on() { (dom.global_lo.clone(), dom.global_up.clone()) } else { (Vec::new(), Vec::new()) };
     let mut s: Solver<L> = Solver {
         p,
         params,
@@ -8923,6 +8937,10 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         cut_arena: Vec::new(),
         cut_arena_idx: std::collections::HashMap::new(),
         pool_arena: Vec::new(),
+        gct_lo,
+        gct_up,
+        gct_due: false,
+        gct_st: [0; 8],
         orbitope_reason_rows: 0,
         orbitope_reason_nnz: 0,
         dual_proofs: std::collections::VecDeque::new(),
@@ -10961,8 +10979,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let (l0, u0) = (self.dom.global_lo[j], self.dom.global_up[j]);
         self.dom.tighten_global(p, j, upper, v);
         let (l1, u1) = (self.dom.global_lo[j], self.dom.global_up[j]);
-        if (l1 > l0 || u1 < u0) && !self.params.submip && super::know::cols() == p.n {
-            let scope = super::know::tree_scope(super::know::Scope::below(self.prune_limit()));
+        // (ほかのスレッドの記録から取り込んだ節の締めは、元のスレッドが書いたので書かない)
+        if (l1 > l0 || u1 < u0) && !self.params.submip && !self.importing && super::know::cols() == p.n {
+            // 取り込んだ知識 (`know_imp_u` が元の印) なら、元の印と今の刈りの上限の締まった方 (緩く書かない)
+            let pl = self.prune_limit();
+            let scope = super::know::tree_scope(super::know::Scope::below(self.know_imp_u.map_or(pl, |u| u.min(pl))));
             super::know::k1_note(j, upper, if upper { u1 } else { l1 }, scope, src, l1 == u1 && l0 < u0);
         }
     }
@@ -11636,6 +11657,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             if !late && !late_o {
                 self.root_redcost_fixing();
+                // 試作 `ENOMOTO_MIP_GCUTTIGHT`: 木のループの頭で、締まった大域の境界でプールのカットを締め直す
+                self.gct_due = gcuttight_on() && !self.params.submip;
             }
             lap("root_redcost_fixing", &mut tt);
             self.tree_restart_check = true;
@@ -18959,6 +18982,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     eprintln!("MIP: RESTART_ROOT_CUTS: {} tight cut rows at the end of the root kept for a restart in the tree", self.root_end_cuts.len());
                 }
             }
+            // 試作 `ENOMOTO_MIP_GCUTTIGHT` (既定は切、[`Solver::gcut_retighten`]): 根の終わりに、大域の境界が締まったカットをプールと LP の行で締め直す
+            if gcuttight_on() && !self.params.submip {
+                self.gcut_retighten(true, "root_end");
+            }
             // 試作 `ENOMOTO_MIP_PDLRC`: 裏の PDLP の双対の固定を、再スタートの判断の前に足す
             self.pdlrc_apply("root_end");
             if let Some(r) = self.maybe_restart() {
@@ -19175,6 +19202,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
             // (`TREEMULT` は既定 0 = 見ない。rococoC10-001000 の早い時期の再スタートの効き目も消えたため、9.66 節)
             // 仕事量の条件 `ENOMOTO_T_MIP_TREE_RESTART_INC2_WORKMULT` (既定 1、9.67 節): この求解で木に入ってからの主の木の LP の反復 (ノード + 強分枝) が、
             // 木に入るまでの LP の反復 (根の LP・カット・ヒューリスティクス、再スタートでやり直す仕事の目安) の c 倍に満たなければ使わない
+            if std::mem::take(&mut self.gct_due) {
+                self.gcut_retighten(false, "incumbent");
+            }
             let inc2_tree_ok = || {
                 let now = super::outer_elapsed().unwrap_or(f64::NAN);
                 let time_ok = !(now - self.tr_outer0 < tunable!("ENOMOTO_T_MIP_TREE_RESTART_INC2_TREEMULT", 0.0, f64) * self.tr_outer0);
@@ -32533,6 +32563,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     n_edges += new_edges.len();
                     // 知識の印 ([`super::knowscope`]): 打ち切り値で得た含意 (Below(今の刈りの上限))
                     knowscope::add(knowscope::Store::ObjProbeImpl, self.prune_limit(), new_edges.len() as u64);
+                    // 知識の倉庫 ([`super::know`]) の K2 に写す (札は同じ Below(今の刈りの上限))
+                    if !self.params.submip && super::know::cols() == p.n {
+                        let scope = super::know::tree_scope(super::know::Scope::below(self.prune_limit()));
+                        for &(a, b) in &new_edges {
+                            super::know::k2_note(a, b, scope, super::know::Src::ObjProbe);
+                        }
+                    }
                     self.dom.add_implications(p.n, &new_edges);
                     new_edges.clear();
                 }
@@ -33691,6 +33728,25 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         if ok && !self.importing && self.know_imp_u.is_none() {
             knowscope::add(if l.len() == 1 { knowscope::Store::LitBound } else { knowscope::Store::TreeLits }, ku, 1);
+        }
+        // 知識の倉庫 ([`super::know`]) の K2: 自分で学んだ長さ 2 の 0-1 の節を衝突の組として写す (LEARN2 の印によらない。取り込み・LCGSYM の写した節は
+        // 元の書き手が書くので書かない)。LCG の節・条件つきの下界の節など、元の印 (`know_imp_u`) つきで自分で入れる節は、元の印と今の刈りの上限の締まった方。
+        // 文字の作り方は下の LEARN2 と同じ
+        if ok && l.len() == 2 && !self.importing && !self.lit_conflicts.mark_img && !self.params.submip && super::know::cols() == self.p.n {
+            let lit = |&(j, upper, v): &(usize, bool, f64)| -> Option<u32> {
+                let bin = self.p.is_int[j] && self.dom.global_lo[j] == 0.0 && self.dom.global_up[j] == 1.0;
+                match (bin, upper) {
+                    (true, true) if v < 1.0 => Some(2 * j as u32 + 1),
+                    (true, false) if v > 0.0 => Some(2 * j as u32),
+                    _ => None,
+                }
+            };
+            if let (Some(a), Some(b)) = (lit(&l[0]), lit(&l[1])) {
+                if a / 2 != b / 2 {
+                    let src = if self.lit_conflicts.mark_lcg { super::know::Src::Lcg } else { super::know::Src::Conflict };
+                    super::know::k2_note(a, b, super::know::tree_scope(super::know::Scope::below(ku.min(self.prune_limit()))), src);
+                }
+            }
         }
         // 試作 `ENOMOTO_MIP_LEARN2` ([`super::learn2`]): 長さ 2 の 0-1 の節を衝突の組の形で覚える (LCGSYM の写した節は除く)。
         // リテラル `x <= v` (v < 1) は x = 0、`x >= v` (v > 0) は x = 1。衝突の組の文字は 2j が x_j = 1、2j + 1 が x_j = 0
