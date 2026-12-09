@@ -32,9 +32,9 @@ pub(crate) fn gub_on() -> bool {
     *V.get_or_init(|| env_str!("ENOMOTO_MIP_GUBCOVER").is_some_and(|v| v != "0" && v != "off") && !super::learn2('t') && !super::learn2('r'))
 }
 
-/// 表を分離の間に置くか (CUTCLQ か GUBCOVER のどちらか)
+/// 表を分離の間に置くか (CUTCLQ・GUBCOVER・CMIRCLQ のどれか)
 pub(crate) fn table_on() -> bool {
-    on() || gub_on()
+    on() || gub_on() || super::cuts::cmirclq_on()
 }
 
 /// 試験用: 今のスレッドに表を置く (戻さない)
