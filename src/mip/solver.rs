@@ -40727,6 +40727,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     eprintln!("MIP: CMIRGEN high f0 (> 0.995) CMIR cuts (all threads): made {} (f0 <= 0.999 {}, <= 0.9999 {}, above {}), finished {}, kept {}, dropped by the coefficient range {}, dropped otherwise {}; kept coefficient range <= 1e2 {}, <= 1e4 {}, <= 1e6 {}", hf[0], hf[1], hf[2], hf[3], hf[4], hf[5], hf[6], hf[7], hf[8], hf[9], hf[10]);
                 }
             }
+            if super::cutclq::on() {
+                let st: Vec<u64> = super::cutclq::STATS.iter().map(|a| a.load(std::sync::atomic::Ordering::Relaxed)).collect();
+                eprintln!("MIP: CUTCLQ (all threads): cuts seen {}, tightened {}, coefficients lowered {}, raised {}, removed {}, neighbor lookups {}, debug solution cut off {}", st[0], st[1], st[2], st[3], st[4], st[5], st[6]);
+            }
             if gap4('l') {
                 eprintln!("MIP: GAP4 l: cuts shortened to 100 + 0.15 n nonzeros (all threads): {}", super::separation::GAP4_CUT_SHORTENED.load(std::sync::atomic::Ordering::Relaxed));
             }

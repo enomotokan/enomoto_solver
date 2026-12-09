@@ -7891,6 +7891,15 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let mut lap = std::time::Instant::now();
         // 試作 `ENOMOTO_MIP_HNFCUT`: 合同式の表を分離の間だけ置く ([`super::hnfcut`])
         let _hnfcut = if super::hnfcut::on() { super::hnfcut::Guard::new(super::hnfcut::state_for(self.dom.cong.clone(), 'a')) } else { super::hnfcut::Guard::none() };
+        // 試作 `ENOMOTO_MIP_CUTCLQ`: クリークのグラフ (クリークのカットと同じもの、作ってあれば) と 0-1 列の印を分離の間だけ置く
+        // (グラフはクリークのカットが根で一度だけ作るものを使う。まだなければここで作る)
+        let _cutclq = super::cutclq::Guard::new(if super::cutclq::on() {
+            let g = self.clique_graph_get();
+            let p = self.p;
+            Some((g, std::sync::Arc::new((0..p.n).map(|j| p.is_int[j] && self.dom.global_lo[j] == 0.0 && self.dom.global_up[j] == 1.0).collect::<Vec<bool>>())))
+        } else {
+            None
+        });
         if let (true, Some(t)) = (super::hnfcut::on() && !self.params.submip, self.dom.cong.as_deref()) {
             super::hnfcut::note_lp_point(t, x, &self.dom.global_lo, &self.dom.global_up);
         }
@@ -9062,6 +9071,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
             && env_str!("ENOMOTO_MIP_SEP_SEQ").is_none();
         super::hnfcut::set_kind('c');
         let hnfcut_st = super::hnfcut::snapshot();
+        let cutclq_st = super::cutclq::snapshot();
+        let cutclq_ref = &cutclq_st;
         if par {
             // 集約行を全部ためてからスレッドに配る形 (以前) は、密な tableau 行の問題で集約行を一度に全部持っていた
             // (rail01 の 4 スレッドで約 2.2 GB、analysis/biglp_20261121 4 節)。ここでは、この (主の) スレッドが今までと同じ順で
@@ -9179,6 +9190,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     Vec::new()
                 } else {
                     let _hc = super::hnfcut::Guard::new(hnfcut_ref.clone());
+                    let _cq = super::cutclq::Guard::new(cutclq_ref.clone());
                     work_ref(&base, side, &mut main_scratch)
                 };
                 put(pending, k, side, cs);
@@ -9191,6 +9203,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         let res_tx = res_tx.clone();
                         sc.spawn(move || {
                             let _hc = super::hnfcut::Guard::new(hnfcut_ref.clone());
+                            let _cq = super::cutclq::Guard::new(cutclq_ref.clone());
                             let c0 = super::cap_clock();
                             let mut scratch = vec![0.0f64; n];
                             loop {
@@ -9825,11 +9838,14 @@ fn sep_parallel_parts(c: &SepParCtx, row_m: usize, zh_on: bool, clique: Option<&
     let timed = AtomicBool::new(false);
     let nth = nth.clamp(1, ntask);
     let hnfcut_st = super::hnfcut::snapshot();
+    let cutclq_st = super::cutclq::snapshot();
+    let cutclq_ref = &cutclq_st;
     let parts: Vec<(Vec<(usize, Vec<Candidate>)>, f64)> = std::thread::scope(|sc| {
         let hs: Vec<_> = (0..nth)
             .map(|_| {
                 sc.spawn(|| {
                     let _hc = super::hnfcut::Guard::new(hnfcut_st.clone());
+                    let _cq = super::cutclq::Guard::new(cutclq_ref.clone());
                     let c0 = super::cap_clock();
                     let mut scratch = vec![0.0f64; n];
                     let mut out: Vec<(usize, Vec<Candidate>)> = Vec::new();
@@ -10085,6 +10101,8 @@ fn gen_cuts_parallel(
     let nb = bases.len();
     let nth = nth.min(nb.max(1));
     let hnfcut_st = super::hnfcut::snapshot();
+    let cutclq_st = super::cutclq::snapshot();
+    let cutclq_ref = &cutclq_st;
     let hnfcut_ref = &hnfcut_st;
     let halt_flag = crate::cancel::inherit().flag();
     let halt_ref = &halt_flag;
@@ -10098,6 +10116,7 @@ fn gen_cuts_parallel(
             .map(|t| {
                 sc.spawn(move || {
                     let _hc = super::hnfcut::Guard::new(hnfcut_ref.clone());
+                    let _cq = super::cutclq::Guard::new(cutclq_ref.clone());
                     let c0 = super::cap_clock();
                     let mut scratch = vec![0.0f64; n];
                     let mut out = Vec::new();
@@ -10407,6 +10426,10 @@ fn finish_cut_impl(
                 }
             }
         }
+    }
+    // 試作 `ENOMOTO_MIP_CUTCLQ` (既定は切、[`super::cutclq`]): 上の 1 行の締めの後、0-1 列の係数をクリークの表で締める
+    if super::cutclq::on() {
+        super::cutclq::tighten(&mut coefs, &mut rhs, is_int, lo, up);
     }
     // 試作 `ENOMOTO_MIP_GAP4` の `l` (既定では使わない。analysis/gap4_rootstuck_mem_20261109.md): HiGHS の `HighsCutGeneration::postprocessCut`
     // と同じく、カットの非零を 100 + 0.15 × 列 までにする。超えた分は、LP の解が大域の境界にある列の項 (係数が正なら下限、負なら上限) を
