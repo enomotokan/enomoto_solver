@@ -4876,7 +4876,8 @@ fn tree_restart_on() -> bool {
 /// - `f` (試作、既定では使わない。analysis/wachrst_20261209): ガード `R` の再スタートの費用を、根のやり直し + r × 木の全体の秒の見込み
 ///   (木の秒 / q。r は [`Solver::tree_restart_due`] と同じ、まだ自由な割合の 2 乗) にする。子の求解は木を全体からやり直すので、
 ///   木の残り (木の秒 × (1 − q) / q。前の判定からの q の伸びでなく全体の平均) が「r 倍に縮んだ木の全体」より短ければ再スタートしない
-///   (根のやり直しを除けば q ≥ 1 − r なら止まる)。`w` より先に見る。
+///   (根のやり直しを除けば q ≥ 1 − r なら止まる)。`w` より先に見る。効いているカットが多い再スタート (`ENOMOTO_T_MIP_TREEEFF_CRATIO`) は
+///   `w` と違って固定がなくても通す (カットで木が縮む分は費用に入れていないため)。
 /// 試作 `ENOMOTO_MIP_CONFCUT=文字` (既定では使わない、analysis/confcut_20261124/README.md): 衝突・双対証明のうち今の LP 解が破るものを
 /// 分離のカットの候補に入れる ([`Solver::confcut_rows`])。`1`・`c`: 衝突 (証明のプールの衝突の行と、リテラルのプールの 0-1 だけの衝突)。
 /// `p`: 衝突の行でない証明 (打ち切り値の証明・Farkas の証明など)。`n`: ノードの分離をしない取り出したノードでも、この候補だけで
@@ -40236,7 +40237,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     let rest = if tf { est_left } else { est_r };
                     (rest < tunable!("ENOMOTO_T_MIP_TREE_RESTART_GUARD_COST", 1.0, f64) * cost || (stalled && self.tr_rstop))
                         && !rowdrop_ok
-                        && !(treeeff('r') && !(tw && newly == 0) && (tcuts as f64) >= tunable!("ENOMOTO_T_MIP_TREEEFF_CRATIO", 0.3, f64) * self.p.m as f64)
+                        // 固定のない再スタートでカットの例外を外すのは `w` だけ (`f` は固定による木の縮みだけを費用に入れるので、カットを持ち込む
+                        // 再スタートは今のまま通す。外すと rococoC10-001000 (固定 0・効くカット 254 / 544 行) の 4T 種 2 が 142 秒 → 時間切れ、
+                        // timtab1 の 1T 種 1 が 55 秒 → 時間切れ。analysis/treef_20261209)
+                        && !(treeeff('r') && !(treeeff('w') && newly == 0) && (tcuts as f64) >= tunable!("ENOMOTO_T_MIP_TREEEFF_CRATIO", 0.3, f64) * self.p.m as f64)
                 }
                 'g' => gap < tunable!("ENOMOTO_T_MIP_TREE_RESTART_GUARD_GAP", 1e-3, f64),
                 'q' => q >= tunable!("ENOMOTO_T_MIP_TREE_RESTART_GUARD_Q", 0.5, f64),
