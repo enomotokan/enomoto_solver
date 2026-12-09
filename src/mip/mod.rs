@@ -3052,7 +3052,36 @@ pub(crate) fn solve_problem(p: &MipProblem, params: MipParams, use_presolve: boo
         solver::ROOT_BASIS_SAVED.with(|t| *t.borrow_mut() = None);
         solver::RESTART_X.with(|t| *t.borrow_mut() = None);
     }
+    // 安全網 `ENOMOTO_MIP_FINALCHECK` (2026-12-09 から既定、`0`・`off` で前の形。親の依頼・利用者の承認、analysis/oneopt72_20261209):
+    // 一番外の求解の終わりで、返す解を元の問題で確かめ直す ([`final_check`])。前処理なしの解き直しの道 (後処理で戻した解が元の問題で
+    // 実行不能だったとき) と、前処理で何も縮まなかった道は、返す前に元の問題で確かめていなかった。ここで全部の返り道をまとめて確かめる
+    if outer && final_check_on() {
+        final_check(p, &mut r);
+    }
     r
+}
+
+/// 安全網 `ENOMOTO_MIP_FINALCHECK` を使うか (既定で使う。`0`・`off` で使わない)
+fn final_check_on() -> bool {
+    env_def!("ENOMOTO_MIP_FINALCHECK", "1").is_some()
+}
+
+/// 返す解が元の問題 `p` で実行可能かを確かめる (許容は後処理の後の確かめと同じ `p.is_feasible(x, 1e-6)`)。落ちたら解を返さず、
+/// 最適と言わない (`Optimal` なら `NotSolved`。下界はそのまま)。新しい閾値はない
+fn final_check(p: &MipProblem, r: &mut solver::MipResult) {
+    let Some(x) = r.x.as_ref() else { return };
+    if x.len() == p.n && p.is_feasible(x, 1e-6) {
+        return;
+    }
+    eprintln!(
+        "MIP: FINALCHECK: the solution to be returned (status {:?}, objective {:?}) is infeasible in the original problem; returning it as not solved (bound {:e} kept)",
+        r.status, r.objective, r.best_bound
+    );
+    r.x = None;
+    r.objective = None;
+    if r.status == MipStatus::Optimal {
+        r.status = MipStatus::NotSolved;
+    }
 }
 
 /// `ENOMOTO_MIP_RESTART_LPFAIL_NOCUTS` (analysis/ab72_20261121。**既定で使う: `=0`・`off` で使わない (前の形)**): 再スタートでカットを
