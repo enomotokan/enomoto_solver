@@ -952,7 +952,13 @@ pub(crate) mod clock_kind {
 fn lc_weights() -> &'static [f64; crate::ticks::LX_N] {
     static W: std::sync::OnceLock<[f64; crate::ticks::LX_N]> = std::sync::OnceLock::new();
     W.get_or_init(|| {
+        // `fitlc.py` (`lc_t1.jsonl` + `lc_t4.jsonl`: P58 の 1T・4T・種 1・30 秒、DET1T=onilk の壁時計の回、区間ごとに 44〜59 問) で当てはめ、
+        // 区間ごとに「予測 / 壁時計」の中央値を 1 にそろえた値。番号は [`crate::ticks::LX_NAMES`] (0 anal、1 expl、3 rewatch、4 scan、7 tight、12 lin)。
+        // ほかの番号は使わない。当てはめた後の「線形/節」の比は、壁時計に対して幾何平均 0.84 (生の数では 2.14)
         let mut w = [1.0; crate::ticks::LX_N];
+        for (k, x) in [(0, 0.006833), (1, 0.03895), (3, 0.0), (4, 0.01903), (7, 0.006282), (12, 0.01228)] {
+            w[k] = x;
+        }
         for (k, n) in crate::ticks::LX_NAMES.iter().enumerate() {
             if let Ok(v) = std::env::var(format!("ENOMOTO_T_LINCLOCK_W_{}", n.to_uppercase())) {
                 if let Ok(x) = v.parse::<f64>() {

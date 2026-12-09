@@ -2,6 +2,8 @@
 - 区間ごと (0 線形の解析 lin、1 線形の伝播 tight、2 節の伝播 rewatch・scan、3 節の解析 anal・expl) に、問題ごとの壁時計のマイクロ秒を、
   その区間の数で非負の最小二乗で当てはめる。各行をその問題の壁時計のマイクロ秒で割り、相対の誤差でそろえる (少数の重い問題に引かれない)。
 - 区間の壁時計が 1 ミリ秒未満の問題は、その区間の当てはめから外す (時計の粗さ)。
+- 相対の誤差の最小二乗は、重い裾があると小さめに当てはめ、その度合いが区間で違う (区間ごとの「予測 / 壁時計」の中央値が 0.37〜0.91 と
+  ばらついた)。門と溜めの判定は区間の間の比だけを使うので、区間ごとに重さを「予測 / 壁時計」の中央値で割り、どの区間も中央値 1 にそろえる。
 - 当てはめた後、問題ごとに「線形 (区間 0+1) / 節 (区間 2+3)」を、壁時計と重みを掛けた数で比べる (比の比が 1 に近いほどよい)。
   重みを掛けない生の数 (H7if の版) の比も並べる。"""
 import json, sys
@@ -30,6 +32,7 @@ for s, (nm, kinds) in enumerate(SEC):
             ys.append(ns * 1e-3); Xs.append([c1, c2][:len(kinds)])
     y = np.array(ys); X = np.array(Xs, float)
     v = nnls(X / y[:, None], np.ones_like(y))
+    v = v / np.median((X @ v) / y)
     for k, w in zip(kinds, v):
         W[k] = w
     pred = X @ v
@@ -49,7 +52,7 @@ for r in rows:
         continue
     ra = (a[0] + a[1]) / (a[2] + a[3]); rb = (b[0] + b[1]) / (b[2] + b[3])
     out.append((r["problem"], r["threads"], rw, ra / rw, rb / rw))
-qa = np.array([o[3] for o in out]); qb = np.array([o[4] for o in out])
+qa = np.array([o[3] for o in out if o[3] > 0 and o[4] > 0]); qb = np.array([o[4] for o in out if o[3] > 0 and o[4] > 0])
 print(f"「線形/節」の比の、壁時計に対する比 ({len(out)} 回): 重みあり 幾何平均 {np.exp(np.mean(np.log(qa))):.3f} 中央値 {np.median(qa):.3f} 範囲 [{qa.min():.3f}, {qa.max():.3f}]、"
       f"生の数 幾何平均 {np.exp(np.mean(np.log(qb))):.3f} 中央値 {np.median(qb):.3f}")
 for p, th, rw, a, b in sorted(out, key=lambda o: (o[0], o[1])):
