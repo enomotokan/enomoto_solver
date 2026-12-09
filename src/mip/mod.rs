@@ -4662,7 +4662,12 @@ fn fixed_nnz(p: &MipProblem) -> usize {
 fn pre_staged<T>(name: &'static str, prob: &mut MipProblem, f: impl FnOnce(&mut MipProblem) -> T) -> T {
     let on = premarg::is_on();
     let (mk, z0) = (premarg::begin(name), if on { fixed_nnz(prob) } else { 0 });
+    // 試作 `ENOMOTO_MIP_SYMKEEP` の `x` ([`symkeep::after_step`]): 推論の段が締めた境界を、段の前に成り立っていた元の群の軌道で広げる
+    let sk = symkeep::before_step(name, prob);
     let r = f(prob);
+    if let Some(b) = sk {
+        symkeep::after_step(b, prob);
+    }
     if on {
         premarg::end(mk, fixed_nnz(prob) as f64 - z0 as f64);
     }
@@ -6215,6 +6220,9 @@ fn add_symmetry_rows(prob: MipProblem, params: &MipParams, postsolve: &mut Vec<c
         let (g, m, o, mx) = symkeep::group_stats(prob.n, gens, Some(&free));
         let held = if symkeep::has('c') { symkeep::valid_on(&prob).len() } else { 0 };
         eprintln!("MIP: SYMKEEP detected{}: {g} generators, {m} moved free columns, {o} orbits (largest {mx}); original generators holding and passed as seeds {held}", if restart { " at a restart" } else { "" });
+        if let Some(l) = symkeep::ex_line() {
+            eprintln!("MIP: SYMKEEP expanded{}: {l}", if restart { " at a restart" } else { "" });
+        }
     }
     drop(normed);
     drop(view);
@@ -7893,6 +7901,7 @@ fn presolve_mip(p: &MipProblem, verbose: bool, submip: bool, lp_probe_secs: Opti
         knowscope::domsym_filter(0, &mut fix, |_| true);
         domcol_net_filter(p, &mut fix, verbose);
         symkeep::note_dom(0, p.n, &fix, |_| true);
+        symkeep::filter_dom(p.n, &mut fix);
         let nfree = (0..p.n).filter(|&j| p.col_lo[j] < p.col_up[j]).count();
         let min_frac = tunable!("ENOMOTO_T_MIP_DOMCOL_MIN_FRAC", 0.1, f64);
         let keep = !fix.is_empty() && (domcol_all().is_some() || (fix.len() as f64) >= min_frac * nfree as f64);
@@ -8448,6 +8457,7 @@ fn presolve_mip_depth(p: &MipProblem, verbose: bool, submip: bool, lp_probe_secs
         knowscope::domsym_filter(0, &mut fix, |_| true);
         domcol_net_filter(&prob, &mut fix, verbose);
         symkeep::note_dom(0, prob.n, &fix, |_| true);
+        symkeep::filter_dom(prob.n, &mut fix);
         // 診断 `ENOMOTO_MIP_DIAG_COSTSHIFT` (analysis/slowm_20261119 §14、振る舞いは変えない): 等式でずらした費用 c' = c − λᵀA_E で固定が増えるか数える
         if env_str!("ENOMOTO_MIP_DIAG_COSTSHIFT").is_some() {
             diag_costshift(&prob, fix.len());
