@@ -592,6 +592,11 @@ impl LitConflictPool {
         }
     }
 
+    /// 診断 `ENOMOTO_MIP_LRNDIAG` ([`super::lrncut`]): 生きている衝突と、その知識の印 `u` (無限なら Global、有限なら Below(u)、NaN は印なし)
+    pub fn live_tagged(&self) -> Vec<(&Vec<Lit>, f64)> {
+        (0..self.slots.len()).filter_map(|s| self.slots[s].as_ref().map(|c| (c, self.slot_u.get(s).copied().unwrap_or(f64::NAN)))).collect()
+    }
+
     /// 足した衝突の通し番号 (今まで足した本数)
     pub fn seq(&self) -> u64 {
         self.seq
