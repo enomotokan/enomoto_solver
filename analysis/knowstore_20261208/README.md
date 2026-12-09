@@ -710,4 +710,4 @@ KNOWSCOPE_V: restart 1 know_ref 5.39000539179760017e4 prune_limit 5.390005391797
 - K1 の直し: 取り込んだ節の締め (`importing`) は書かない (元のスレッドが書く)。元の印つきで自分で入れる節 (LCG・条件つきの下界) は、
   元の印と今の刈りの上限の締まった方を札にする (前は今の刈りの上限だけで、元の印の方が締まっていると札が緩くなっていた)。
 - 数えは K2 も出どころごと (`MIP: KNOW` の `k2`)。例: qnet1 4T で objprobe 2264・lcg 2、exp-1-500-5-5 1T で objprobe 218・conflict 1。どれも Below (暫定解の後に出る)。
-- 確かめ: check_default 全部一致 (`check_default_k2.out`)。fuzz (`fuzz_k2_t1.out`・`fuzz_k2_t4.out`) は下に足す。
+- 確かめ: check_default 全部一致 (`check_default_k2.out`)。fuzz (本当の 1T・4T、fuzzthreads の 15 本、`fuzz_k2_t1.out`・`fuzz_k2_t4.out`): 30 行とも誤答 0。cargo test 491 通過。
