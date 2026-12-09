@@ -7,5 +7,6 @@ D = Path(__file__).resolve().parent
 PS = ["neos-1456979", "supportcase26", "glass4", "neos-3004026-krka", "neos-4338804-snowy", "neos-3046615-murg", "traininstance2",
       "traininstance6", "supportcase33", "fhnw-binpack4-48", "graphdraw-domain", "neos-5107597-kakapo"]
 cfgs = {"def_t1": {}, "cf0_t1": {"ENOMOTO_T_MIP_S3PROP_CONT_FRAC": "0"}}
-rows = [[p, c, 1, 60, "prec"] for p in PS for c in cfgs]
-(D / "shards_cf.json").write_text(json.dumps({"build": sys.argv[1], "cfgs": cfgs, "shards": [rows]}, ensure_ascii=False, indent=1))
+if __name__ == "__main__":
+    rows = [[p, c, 1, 60, "prec"] for p in PS for c in cfgs]
+    (D / "shards_cf.json").write_text(json.dumps({"build": sys.argv[1], "cfgs": cfgs, "shards": [rows]}, ensure_ascii=False, indent=1))

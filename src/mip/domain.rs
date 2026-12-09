@@ -245,6 +245,8 @@ pub struct Domain {
     /// 行ごとの `max_j |a_ij| (u_j - l_j)` (作ったときの境界で。境界は締まるだけなので以後も上界)。
     /// 行の余裕がこれ以上なら、その行からはどの境界も締まらないので走査を省く (HiGHS の capacity threshold)。
     row_cap: Vec<f64>,
+    /// 試作 `ENOMOTO_MIP_BIGMPROP` ([`bigmprop`]、analysis/bigm_20261209): 行ごとの大 M の 0-1 列 y (列の番号 + 1、大 M の行でなければ 0)
+    bigm: Option<std::sync::Arc<Vec<u32>>>,
     /// `ENOMOTO_MIP_HNFPRE` (既定 `full`。`=bounds`・`=0` では `None`): 整数列の合同式 (上下限の丸めに使う、[`super::hnf::CongTable`])。
     pub cong: Option<std::sync::Arc<super::hnf::CongTable>>,
     /// 含意による伝播 (プロービングの `ENOMOTO_MIP_PROBE_CLIQUE`・`CLQPRB` が [`Self::add_implications`] で入れる): 文字 (`2j` は `x_j = 1`、`2j+1` は `x_j = 0`) ごとの、同時には成り立たない
@@ -396,6 +398,7 @@ impl Domain {
             bimpl_queue: Vec::new(),
             bimpl_stats: [0; 2],
             cong: super::hnf::table_for(p),
+            bigm: bigm_table(p),
             row_cap: if env_str!("ENOMOTO_MIP_NO_ROWCAP").is_some() { vec![f64::INFINITY; p.m] } else { p.rows.iter().map(|r| r.iter().map(|&(j, a)| a.abs() * (p.col_up[j] - p.col_lo[j])).fold(0.0f64, f64::max)).collect() },
         };
         // 問題の境界が許容誤差の範囲で交差していたら (前処理の丸め。h80x6320d で下限 21.0、上限 20.999999999999932)
@@ -1223,8 +1226,22 @@ impl Domain {
             return true;
         }
         let row = &p.rows[i];
+        // 試作 `ENOMOTO_MIP_BIGMPROP`: 大 M の行の y と、y が決まったときの連続列の細かい締め
+        let by = self.bigm.as_ref().map_or(0, |t| t[i]) as usize;
+        let fine = by > 0 && bigmprop('c') && self.lo[by - 1] == self.up[by - 1];
+        let saved_frac = self.cont_frac;
+        if fine {
+            self.cont_frac = Some(bigmprop_frac());
+        }
         for k in 0..row.len() {
             let (j, a) = row[k];
+            if by == j + 1 && bigmprop('y') && self.lo[j] < self.up[j] {
+                // y を、M で割らずに、y を効く値に置いた行の破れで決める (行の許容は y を置いた後の右辺の大きさで取る)
+                if !self.bigm_fix_y(p, i, j, a, use_up, use_lo) {
+                    self.cont_frac = saved_frac;
+                    return false;
+                }
+            }
             if use_up && self.min_inf[i] <= 1 {
                 let cmin = if a > 0.0 { a * self.lo[j] } else { a * self.up[j] };
                 let rest = if act_fin(cmin) {
@@ -1246,6 +1263,7 @@ impl Domain {
                         self.propose_lower(p, j, v);
                     }
                     if self.infeasible {
+                        self.cont_frac = saved_frac;
                         return false;
                     }
                 }
@@ -1271,9 +1289,48 @@ impl Domain {
                         self.propose_upper(p, j, v);
                     }
                     if self.infeasible {
+                        self.cont_frac = saved_frac;
                         return false;
                     }
                 }
+            }
+        }
+        self.cont_frac = saved_frac;
+        true
+    }
+
+    /// 試作 `ENOMOTO_MIP_BIGMPROP` の `y`: 行 `i` の 0-1 列 `j` (係数 `a`) を、効く値に置くと行が許容を越えて破れるなら、緩む値に決める。
+    /// 今の伝播 (`propose_upper`) は y の候補 (右辺 − 残り) / a を 1e-6 の余裕で丸めるので、破れが |a| × 1e-6 を越えないと決まらない
+    /// (M = 1e7 なら 10)。ここでは破れを行の単位で比べる。理由は行 `i` (今の `cur_reason`)。矛盾なら偽
+    fn bigm_fix_y(&mut self, p: &MipProblem, i: usize, j: usize, a: f64, use_up: bool, use_lo: bool) -> bool {
+        let (lo_r, up_r) = (p.row_lo[i], p.row_up[i]);
+        let mut fix: Option<f64> = None;
+        if use_up && up_r.is_finite() && self.min_inf[i] == 0 {
+            // 残り (y を除く) の最小の活動量
+            let rest = self.min_act[i] - if a > 0.0 { a * self.lo[j] } else { a * self.up[j] };
+            // a > 0 なら y = 1 で、a < 0 なら y = 0 で、行 (≤ up_r) が効く
+            let (v_act, b_act) = if a > 0.0 { (1.0, up_r - a) } else { (0.0, up_r) };
+            if rest > b_act + row_tol(b_act, rest) {
+                fix = Some(1.0 - v_act);
+            }
+        }
+        if fix.is_none() && use_lo && lo_r.is_finite() && self.max_inf[i] == 0 {
+            let rest = self.max_act[i] - if a > 0.0 { a * self.up[j] } else { a * self.lo[j] };
+            // a > 0 なら y = 0 で、a < 0 なら y = 1 で、行 (≥ lo_r) が効く
+            let (v_act, b_act) = if a > 0.0 { (0.0, lo_r) } else { (1.0, lo_r + a) };
+            if rest < b_act - row_tol(b_act, rest) {
+                fix = Some(1.0 - v_act);
+            }
+        }
+        if let Some(v) = fix {
+            BIGMPROP_FIX.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            if v == 0.0 {
+                self.set_bound(p, j, true, 0.0, true);
+            } else {
+                self.set_bound(p, j, false, 1.0, true);
+            }
+            if self.infeasible {
+                return false;
             }
         }
         true
@@ -2804,6 +2861,44 @@ fn gfix_log() -> bool {
 /// 試作 `ENOMOTO_T_MIP_S3PROP_CONT_FRAC` (既定 0.3。analysis/vsscip_slow_20261118/small3/ 11 節): 行の伝播で連続列の境界を採る最小の締め幅
 /// (今の幅に対する割合)。SCIP の numerics/boundstreps は 0.05。swath1 は MTZ 型の行 (u_i - u_j + 20 x_ij <= 19) が多く、
 /// 連続列の小さい締め付けが積み重なって 0-1 列が固定・矛盾になる (SCIP は 141 ノードで行の伝播の打ち切り 258)
+/// 試作 `ENOMOTO_MIP_BIGMPROP` (analysis/bigm_20261209、既定では使わない): 大 M の行 (0-1 列 y の係数が、ほかの列の係数の
+/// `ENOMOTO_T_MIP_BIGMPROP_RATIO` (10) 倍以上で、0-1 でない列を含む行) の伝播を足す。文字:
+/// - `y`: y を効く値に置くと行が許容を越えて破れるなら、y を緩む値に決める ([`Domain::bigm_fix_y`]。M で割らずに行の単位で比べる)
+/// - `c`: y が決まった大 M の行では、連続列の締めを幅の `ENOMOTO_T_MIP_BIGMPROP_FRAC` (1e-4) 以上で採る (既定の伝播は幅の 30% 以上だけ)
+/// 木と LCG の探索役は同じ [`Domain`] の伝播を使うので、どちらにも効く。理由は元の行
+pub fn bigmprop(c: char) -> bool {
+    static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    V.get_or_init(|| env_str!("ENOMOTO_MIP_BIGMPROP").map(|v| if v == "1" { "yc".to_string() } else { v.to_string() }).unwrap_or_default()).contains(c)
+}
+
+fn bigmprop_frac() -> f64 {
+    static V: std::sync::OnceLock<f64> = std::sync::OnceLock::new();
+    *V.get_or_init(|| tunable!("ENOMOTO_T_MIP_BIGMPROP_FRAC", 1e-4, f64))
+}
+
+/// 試作 `ENOMOTO_MIP_BIGMPROP` の `y` で決めた y の数 (全スレッドの合計、診断用)
+pub static BIGMPROP_FIX: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// [`bigmprop`] の表: 行ごとの大 M の 0-1 列 (列の番号 + 1、なければ 0)。印がなければ `None`
+fn bigm_table(p: &MipProblem) -> Option<std::sync::Arc<Vec<u32>>> {
+    if !bigmprop('y') && !bigmprop('c') {
+        return None;
+    }
+    let ratio = tunable!("ENOMOTO_T_MIP_BIGMPROP_RATIO", 10.0, f64);
+    let bin = |j: usize| p.is_int[j] && p.col_lo[j] >= 0.0 && p.col_up[j] <= 1.0 && p.col_lo[j] < p.col_up[j];
+    let t: Vec<u32> = p
+        .rows
+        .iter()
+        .map(|r| {
+            let Some(&(y, ay)) = r.iter().filter(|&&(j, _)| bin(j)).max_by(|a, b| a.1.abs().total_cmp(&b.1.abs())) else { return 0 };
+            let other = r.iter().filter(|&&(j, _)| j != y).map(|&(_, a)| a.abs()).fold(0.0f64, f64::max);
+            let nonbin = r.iter().any(|&(j, _)| !bin(j));
+            if nonbin && ay.abs() >= ratio * other { y as u32 + 1 } else { 0 }
+        })
+        .collect();
+    t.iter().any(|&v| v > 0).then(|| std::sync::Arc::new(t))
+}
+
 pub(crate) fn cont_step_frac() -> f64 {
     tunable!("ENOMOTO_T_MIP_S3PROP_CONT_FRAC", 0.3, f64)
 }
