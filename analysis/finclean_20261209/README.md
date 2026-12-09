@@ -34,7 +34,7 @@
   - 最後のプロービング・列挙の固定
   - DOMCOL の少数の固定 (`REPRESOLVE_FRAC` 未満)
   - HNF の round 3
-  
+
   これらの残りを拾うのが ROWCLEAN (`drop_redundant_rows`) で、冗長な行だけを消す。伝播・固定列の畳み出し・係数の締めはしない。
 - `presolve_mip` の後の SPARSIFY_LATE・DUALEQ・HNFPRE は、締めた後に `presolve_mip` をかけ直すので、片付けは効いている。
   例外は HNF の round 3 と、HNFSUBST (既定は切) の後。
