@@ -274,6 +274,9 @@ impl Store {
         }
         let d: Vec<Option<f64>> = (0..n).map(col).collect();
         let before = self.k1.len() + self.k2.len();
+        // 対称性の札の知識は再スタートの子へ持ち越さない (`map_cols` と同じ。列を詰めない再スタートもここを通る)
+        self.k1.retain(|e| !e.scope.sym);
+        self.k2.retain(|e| !e.scope.sym);
         self.k1 = self.k1.iter().filter_map(|e| d[e.col as usize].map(|dj| K1 { val: e.val / dj, ..*e })).collect();
         // K2 は 0-1 の文字なので、尺度が 1 の列だけ残す
         self.k2.retain(|e| d[(e.a / 2) as usize] == Some(1.0) && d[(e.b / 2) as usize] == Some(1.0));
@@ -298,6 +301,10 @@ impl Store {
             }
         }
         let before = self.k1.len() + self.k2.len();
+        // 対称性の札 (`sym`) の知識は、それを作った木の対称性の扱い (代表の選び方) の下でだけ成り立つ。再スタートの子は対称性を検出し直して
+        // 別の代表を選びうるので、ここで捨てる (`sym_active` は落とさない: 子の木も親の対称性の表を使い続けうるので、子で出た知識にも札を付ける)
+        self.k1.retain(|e| !e.scope.sym);
+        self.k2.retain(|e| !e.scope.sym);
         self.k1 = self.k1.iter().filter_map(|e| (map[e.col as usize] != u32::MAX).then(|| K1 { col: map[e.col as usize], ..*e })).collect();
         let lit = |l: u32| -> Option<u32> {
             let m = map[(l / 2) as usize];
@@ -440,6 +447,22 @@ mod tests {
         let mut q = 0usize;
         assert!(s.k2_since(&mut q).is_empty());
         assert_eq!(s.dropped, 2);
+    }
+
+    #[test]
+    fn restart_drops_sym_tagged_knowledge() {
+        let mut s = Store { n: 2, ..Default::default() };
+        let sym = Scope { sym: true, ..Scope::GLOBAL };
+        s.k1_note(0, true, 0.0, sym, Src::Conflict, true);
+        s.k1_note(1, true, 0.0, Scope::GLOBAL, Src::Conflict, true);
+        s.k2_note(0, 2, sym, Src::Conflict);
+        s.map_cols(2, &[0, 1]);
+        assert_eq!(s.k1.len(), 1);
+        assert_eq!(s.k1[0].col, 1);
+        assert!(s.k2.is_empty());
+        s.k1_note(0, true, 0.0, sym, Src::Conflict, true);
+        s.rebase(2, &|_| Some(1.0));
+        assert_eq!(s.k1.len(), 1);
     }
 
     #[test]
