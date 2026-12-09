@@ -1200,6 +1200,9 @@ pub(super) struct Solver<'a, L: MipLp> {
     lcgp_last: [u64; 40],
     /// 診断 `ENOMOTO_MIP_CUBEDIAG` ([`cubediag_on`]): 証明の段の開いたノードの写し [最初, 最後] (道筋は変えない。analysis/cube_20261209)
     cube_snaps: [Option<CubeSnap>; 2],
+    /// 試作 `ENOMOTO_MIP_CUBE` ([`super::lcgthread::cube_on`]): ノードの数え (4 ノードごとに見る) と、依頼に出したノードの印
+    cube_n: u64,
+    cube_sent: std::collections::HashSet<u64>,
     /// 試作 `ENOMOTO_MIP_CONFLICT_WEIGHT_DYN`: (重みを上げたか, 窓の始まりのノード数, 窓の始まりの衝突の数, 上げたときのノード数)
     pub(super) cw_dyn_state: (bool, u64, u64, u64),
     /// 試作 `ENOMOTO_MIP_CONFLICT_WEIGHT_RAMP`: 窓ごとの「作った衝突 / ノード」の移動平均 (負なら未測定)
@@ -8346,6 +8349,8 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         lcgp_next: 0.0,
         lcgp_last: [0; 40],
         cube_snaps: [None, None],
+        cube_n: 0,
+        cube_sent: std::collections::HashSet::new(),
         cw_dyn_state: (false, 0, 0, 0),
         cw_ramp_ema: -1.0,
         cw_lcg0: 0,
@@ -19924,6 +19929,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
             if cubediag_on() && !self.params.submip {
                 self.cube_snap_tick();
             }
+            // 試作 `ENOMOTO_MIP_CUBE`: 返ってきた core を節にし、証明の段なら依頼を出す
+            if super::lcgthread::cube_on() && self.params.threads > 1 && !self.params.submip {
+                self.cube_tick();
+            }
             // `ENOMOTO_MIP_GAP1_FFADAPT`: first fail の分枝の種類ごとに、処理した子を数える (閉じたものは実行不能の葉で数える)
             if node.ffc > 0 {
                 self.ffa[node.ffc as usize][0] += 1;
@@ -25442,7 +25451,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
         };
         let p = self.p;
         let logic = Some(super::logic::LogicView::build(p, &self.dom.global_lo, &self.dom.global_up));
-        let Some(h) = super::lcgthread::spawn(std::sync::Arc::new(p.clone()), eng, logic, self.conflict_max_len_multi(), self.prune_limit() - p.offset, self.deadline, self.start, crate::ticks::total(), self.params.threads) else {
+        // 試作 `ENOMOTO_MIP_CUBE`: 依頼を試す探索役の始めの定義域 (根の定義域。伝播で矛盾すれば渡さない)
+        let cube_dom = super::lcgthread::cube_on().then(|| {
+            let mut d = self.dom.clone();
+            d.reset_to_root(p);
+            d.propagate(p).then_some(d)
+        }).flatten();
+        let Some(h) = super::lcgthread::spawn(std::sync::Arc::new(p.clone()), eng, logic, self.conflict_max_len_multi(), self.prune_limit() - p.offset, self.deadline, self.start, crate::ticks::total(), self.params.threads, cube_dom) else {
             // 写しのメモリを持てない: 今の既定 (取り分の LCG) に戻る
             if self.params.verbose {
                 eprintln!("MIP: LCGTHREAD: no memory for the LCG thread's copy; using the default LCG");
@@ -25606,6 +25621,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         if let Some(h) = self.lcgt.as_mut() {
             h.stop_join();
+            if super::lcgthread::cube_on() && self.params.verbose {
+                let c: Vec<u64> = h.sh.cube_st.iter().map(|a| a.load(std::sync::atomic::Ordering::Relaxed)).collect();
+                eprintln!(
+                    "MIP: CUBE requests {} tried {} unsat {} budget {} tainted {} sat {} unsat_secs {:.3} tried_secs {:.3} clauses_added {} all_closed {}",
+                    c[0], c[1], c[2], c[3], c[4], c[5], c[6] as f64 * 1e-6, c[7] as f64 * 1e-6, c[8], c[9]
+                );
+            }
             let _ = self.lcgt_drain();
             self.lcgt = None;
         }
@@ -30612,6 +30634,100 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 }
             }
         }
+    }
+
+    /// 試作 `ENOMOTO_MIP_CUBE` ([`super::lcgthread::cube_on`]、木のスレッドのノードの区切りで 4 ノードごと): 専用のスレッドが閉じた
+    /// このスレッドの依頼の core を、LCG の節として衝突のプールに入れる (頼った打ち切り値がこのスレッドの刈りの上限より緩くないものだけ)。
+    /// 証明の段 ([`Self::cube_snap_tick`] と同じ合図) で依頼の待ちがスレッドの数の 2 倍より少なければ、手元の待ち行列から、まだ出していない
+    /// ノードのうち刈りの上限との差の小さいものの仮定を、空きの数だけ依頼に出す (4 ノードごとに見る)
+    fn cube_tick(&mut self) {
+        self.cube_n += 1;
+        if self.cube_n % 4 != 0 {
+            return;
+        }
+        let sh = match self.lcgt.as_ref() {
+            Some(h) => h.sh.clone(),
+            None => match self.shared.as_ref().and_then(|s| s.lcgt.lock().unwrap().clone()) {
+                Some(s) => s,
+                None => return,
+            },
+        };
+        let tid = self.pool_tid as usize;
+        let mine: Vec<(Vec<super::conflict_pool::Lit>, f64)> = {
+            let mut g = sh.cube_ret.lock().unwrap();
+            if g.iter().any(|r| r.0 == tid) {
+                let (a, b): (Vec<_>, Vec<_>) = std::mem::take(&mut *g).into_iter().partition(|r| r.0 == tid);
+                *g = b;
+                a.into_iter().map(|(_, c, u)| (c, u)).collect()
+            } else {
+                Vec::new()
+            }
+        };
+        if !mine.is_empty() {
+            let lim = self.prune_limit() - self.p.offset;
+            let mut k = 0u64;
+            for (c, u) in mine {
+                // 頼った打ち切り値 u がこのスレッドの上限より締まっている (木がまだ受け取っていない解に頼る) なら使わない
+                if lim > u + 1e-9 * u.abs().max(1.0) {
+                    continue;
+                }
+                self.know_imp_u = Some(u + self.p.offset);
+                k += self.add_lcg_clauses(std::slice::from_ref(&c), &[c.len() as u32]) as u64;
+                self.know_imp_u = None;
+            }
+            sh.cube_st[8].fetch_add(k, std::sync::atomic::Ordering::Relaxed);
+        }
+        let room = (2 * self.params.threads.max(1)).saturating_sub(sh.cube_req.lock().unwrap().len());
+        if room == 0 {
+            return;
+        }
+        let t = super::outer_elapsed().unwrap_or_else(|| self.start.elapsed().as_secs_f64());
+        let since = super::secs_since_last_incumbent().unwrap_or(t);
+        if since < (0.1 * t).max(10.0) {
+            return;
+        }
+        let lim = self.prune_limit();
+        let key = |n: &OpenNode| {
+            use std::hash::{Hash, Hasher};
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            (n.depth, n.lower_bound.to_bits(), n.estimate.to_bits(), n.changes.len()).hash(&mut h);
+            if let Some(c) = n.changes.last() {
+                (c.col, c.upper, c.value.to_bits()).hash(&mut h);
+            }
+            h.finish()
+        };
+        // まだ出していないノードを、差の小さい順 (同じなら浅い順) に空きの数だけ選ぶ
+        let mut cand: Vec<(f64, usize, u64, usize)> = Vec::new();
+        for (i, n) in self.queue.iter().enumerate() {
+            let kk = key(n);
+            if self.cube_sent.contains(&kk) {
+                continue;
+            }
+            cand.push((lim - n.lower_bound, n.depth, kk, i));
+        }
+        if cand.is_empty() {
+            return;
+        }
+        cand.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+        cand.truncate(room);
+        cand.sort_by_key(|c| c.3);
+        let mut reqs = Vec::new();
+        let mut it = self.queue.iter().enumerate();
+        for &(_, depth, kk, i) in &cand {
+            let Some((_, n)) = it.by_ref().find(|(k, _)| *k == i) else { break };
+            self.cube_sent.insert(kk);
+            let assum = self.cube_assum(&flat_changes(n));
+            if !assum.is_empty() {
+                reqs.push(super::lcgthread::CubeReq { tid, depth, assum });
+            }
+        }
+        if reqs.is_empty() {
+            return;
+        }
+        let k = reqs.len() as u64;
+        sh.cube_req.lock().unwrap().extend(reqs);
+        sh.cube_kick.store(true, std::sync::atomic::Ordering::Relaxed);
+        sh.cube_st[0].fetch_add(k, std::sync::atomic::Ordering::Relaxed);
     }
 
     /// 診断 `ENOMOTO_MIP_CUBEDIAG` ([`cubediag_on`]): ノードの変更の並びから、整数列の境界のうち今の大域の境界より締まったものを仮定にする
