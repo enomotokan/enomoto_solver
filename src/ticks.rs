@@ -124,7 +124,9 @@ pub fn raw_parts() -> [u64; NK] {
 fn lx_weights() -> &'static [f64; LX_N] {
     static W: std::sync::OnceLock<[f64; LX_N]> = std::sync::OnceLock::new();
     W.get_or_init(|| {
-        let mut w = [0.0, 0.0, 1018.0, 121.0, 1.826, 7.545, 10.1, 2.087, -3.48, 2927.0, -1.994, -1.44, 0.0];
+        // tight (7) と lin (12) は、LINLEARN が既定に入った後 (`fitlin.py`、`lcgtk_w6.jsonl`: LCG の 1 回 455 回、25 問) に当てはめ直した値
+        // (4 版目の tight は 2.087。LinPool の行を締め直す仕事が増え、wachplan で手間の秒 / 壁時計の秒が 0.47 に下がっていた)
+        let mut w = [0.0, 0.0, 1018.0, 121.0, 1.826, 7.545, 10.1, 4.988, -3.48, 2927.0, -1.994, -1.44, 9.252];
         for (k, n) in LX_NAMES.iter().enumerate() {
             if let Ok(v) = std::env::var(format!("ENOMOTO_T_TICKS_W_LX_{}", n.to_uppercase())) {
                 if let Ok(x) = v.parse::<f64>() {
