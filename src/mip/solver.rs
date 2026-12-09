@@ -1566,6 +1566,10 @@ pub(super) struct Solver<'a, L: MipLp> {
     pub(super) submip_fix_rate: Option<f64>,
     /// いま走らせているヒューリスティクスの名前 (ログで暫定解の出どころを示すため)
     pub(super) heur_label: &'static str,
+    /// 試作 `ENOMOTO_MIP_HEURCL` ([`heurcl`]): 解探しの伝播に使う学んだ節の溜め (木の溜めから選んだ写し) と、作ったときの
+    /// (木の溜めの通し番号, 選んだ本数, Global だけか)
+    pub(super) hc_pool: Option<super::conflict_pool::LitConflictPool>,
+    pub(super) hc_at: Option<(u64, usize, bool)>,
     /// 根のヒューリスティクス 1 回の時間の上限 (`ENOMOTO_T_MIP_ROOT_DIVE_TIME_FRAC`。[`Solver::time_up`] が見る)
     pub(super) heur_stop: Option<Instant>,
     /// 試作 `ENOMOTO_MIP_NODEROLE` の潜りの間だけ真: `heur_stop` を LP の求解の期限にもする ([`Self::limits`])。潜りの中の 1 回の LP が重いと、
@@ -5262,6 +5266,60 @@ pub(crate) fn divesel(c: char) -> bool {
     env_str!("ENOMOTO_MIP_DIVESEL").is_some_and(|v| v != "0" && v != "off" && v.contains(c))
 }
 
+/// 試作 `ENOMOTO_MIP_HEURCL=<文字>` (既定は切。analysis/heurcl_20261209): 解探しに木の学んだ節 (衝突の溜め `lit_conflicts`。LCG の節・
+/// ほかのスレッドから取り込んだ節を含む) を使う。`1` = `drns`。
+/// - `d`: ダイビングの各固定の後の伝播に節を入れる (強制された側に従い、矛盾なら LP の前に引き返す。[`Solver::dive_propagate`])
+/// - `r`: 丸め (Feasibility Pump の伝播つき丸め・`propagate_rounding`、shift-and-propagate) の各固定の後の伝播に節を入れる
+///   (丸めた点が節に反するなら、後の列は締まった定義域の中で丸めるので反しない側へ直る)
+/// - `n`: サブ MIP の近傍の固定 (RENS・RINS の固定、近傍のダイビング、subfix、fix-then-submip、vbounds、lpbox) の伝播に節を入れる
+/// - `s`: サブ MIP を解く前に、近傍の境界で全部の文字が成り立つ節があれば解かずに捨てる。0-1 列だけの節は行にしてサブ MIP に渡す
+/// 使う節: 暫定解がない (刈りの上限が無限、または暫定解なし) 間は印が Global の節だけ、暫定解があれば全部 (木と同じく、今の刈りの上限より
+/// 良い解でだけ成り立つ節を含む。解探しも刈りの上限より良い解だけを探すので正しい)。候補を溜めの順位 ([`super::conflict_pool::LitConflictPool::reduce_rank`]
+/// と同じ (使われた回数 + 1) / LBD) で並べ、残す側の半分だけにする。選び直すのは、木の溜めに選んだ本数 (最小 1) だけ節が足されたとき
+/// (クリークのグラフを学んだ節が倍になったら作り直すのと同じ形) と、段が変わったとき。サブ MIP の中では使わない
+pub(crate) fn heurcl(c: char) -> bool {
+    static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    V.get_or_init(|| env_str!("ENOMOTO_MIP_HEURCL").filter(|v| *v != "0" && *v != "off").map(|v| if v == "1" { "drns".to_string() } else { v.to_string() }).unwrap_or_default()).contains(c)
+}
+
+/// 診断 `ENOMOTO_MIP_HEURSTAT` (動きは変えない、analysis/heurcl_20261209): 外側の求解のヒューリスティクスごとの
+/// [呼んだ回数, 解を出した回数 (呼び出しが真), 暫定解を更新した回数] と、`HEURCL` の伝播の数え ([`HC`]) を求解の終わりに 1 行で出す
+pub(crate) fn heurstat_on() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| env_str!("ENOMOTO_MIP_HEURSTAT").is_some_and(|v| v != "0"))
+}
+
+/// `ENOMOTO_MIP_HEURSTAT` のヒューリスティクスごとの数え (名前 → [呼んだ, 解を出した, 暫定解を更新した])
+pub(crate) static HEURSTAT: std::sync::Mutex<std::collections::BTreeMap<&'static str, [u64; 3]>> = std::sync::Mutex::new(std::collections::BTreeMap::new());
+
+/// `ENOMOTO_MIP_HEURCL` の数え (全スレッドの和): [0] 選び直した回数, [1] 選んだ節の本数の和, [2] 伝播を呼んだ回数, [3] 節で矛盾した (LP の前に引き返した) 回数,
+/// [4] 節で締めた境界の数, [5] 解く前に捨てたサブ MIP, [6] サブ MIP に行で渡した節の本数, [7] 行で渡したサブ MIP の数,
+/// [8] [`Solver::dive_propagate`] で節で矛盾した回数 (`d`), [9] 丸め (`r`) で, [10] 近傍の固定 (`n`) で
+pub(crate) static HC: [std::sync::atomic::AtomicU64; 11] = [const { std::sync::atomic::AtomicU64::new(0) }; 11];
+
+pub(crate) fn hc_add(k: usize, v: u64) {
+    HC[k].fetch_add(v, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// 外側の求解の始めに数えを消す
+pub(crate) fn heurstat_reset() {
+    HEURSTAT.lock().unwrap().clear();
+    for a in &HC {
+        a.store(0, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+/// 外側の求解の終わりに `HEURSTAT: {...}` の 1 行 (JSON) を標準エラーへ
+pub(crate) fn heurstat_report() {
+    if !heurstat_on() {
+        return;
+    }
+    let h = HEURSTAT.lock().unwrap();
+    let items: Vec<String> = h.iter().map(|(k, v)| format!("\"{k}\": [{}, {}, {}]", v[0], v[1], v[2])).collect();
+    let hc: Vec<String> = HC.iter().map(|a| a.load(std::sync::atomic::Ordering::Relaxed).to_string()).collect();
+    eprintln!("HEURSTAT: {{\"heur\": {{{}}}, \"hc\": [{}]}}", items.join(", "), hc.join(", "));
+}
+
 /// SCIP の `MINLPITER` (src/scip/heuristics.c): ダイビングの LP 1 回に許す最低の反復
 pub(crate) const DIVE_MINLPITER: u64 = 10_000;
 
@@ -8437,6 +8495,8 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         proof_cmir_x: None,
         proof_cmir_stats: [0; 3],
         heur_label: "",
+        hc_pool: None,
+        hc_at: None,
         heur_stop: None,
         nr_stop_lp: false,
         rootcap_until: None,
@@ -29447,6 +29507,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// 木のノードと同じく、プールの伝播の後にも定義域を伝播する ([`super::conflict_pool::LitConflictPool::propagate_tag`] の中)。
     /// 衝突は大域的に (打ち切り値より良い解で) 成り立つので、ダイビングの中で使っても正しい
     pub(super) fn dive_propagate(&mut self, start: usize) -> bool {
+        // 試作 `ENOMOTO_MIP_HEURCL` の `d` ([`heurcl`]): 選んだ節で伝播する (`DIVENOGOOD` の `p` より先)
+        if self.hc_use('d') {
+            return self.heur_propagate(start, 'd');
+        }
         if !self.dom.propagate(self.p) {
             return false;
         }
@@ -29462,6 +29526,79 @@ impl<'a, L: MipLp> Solver<'a, L> {
             return false;
         }
         true
+    }
+
+    /// 診断 `ENOMOTO_MIP_HEURSTAT` ([`heurstat_on`]): ヒューリスティクス `name` を呼び、[呼んだ, 解を出した, 暫定解を更新した] を数える
+    /// (外側の求解だけ。動きは変えない)
+    pub(super) fn hs_run(&mut self, name: &'static str, f: impl FnOnce(&mut Self) -> bool) -> bool {
+        if !heurstat_on() || self.params.submip {
+            return f(self);
+        }
+        let z0 = self.incumbent.as_ref().map(|(z, _)| *z);
+        let r = f(self);
+        let z1 = self.incumbent.as_ref().map(|(z, _)| *z);
+        let better = match (z0, z1) {
+            (None, Some(_)) => true,
+            (Some(a), Some(b)) => b < a,
+            _ => false,
+        };
+        let mut h = HEURSTAT.lock().unwrap();
+        let e = h.entry(name).or_insert([0; 3]);
+        e[0] += 1;
+        e[1] += u64::from(r);
+        e[2] += u64::from(better);
+        r
+    }
+
+    /// 試作 `ENOMOTO_MIP_HEURCL` ([`heurcl`]): この場所 (`site`) で解探しに節を使うか。使うなら選んだ節の溜めを今の段に合わせる
+    pub(super) fn hc_use(&mut self, site: char) -> bool {
+        if self.params.submip || !heurcl(site) {
+            return false;
+        }
+        self.hc_refresh();
+        self.hc_pool.is_some()
+    }
+
+    /// 選んだ節の溜めを作り直す (要るときだけ)。暫定解がない・刈りの上限が無限の間は Global の節だけ
+    fn hc_refresh(&mut self) {
+        let global = self.incumbent.is_none() || self.prune_limit() == f64::INFINITY;
+        let seq = self.lit_conflicts.seq();
+        if let Some((s0, n0, g0)) = self.hc_at {
+            if g0 == global && seq.saturating_sub(s0) < n0.max(1) as u64 {
+                return;
+            }
+        }
+        let cl = self.lit_conflicts.heur_select(global);
+        hc_add(0, 1);
+        hc_add(1, cl.len() as u64);
+        self.hc_at = Some((seq, cl.len(), global));
+        self.hc_pool = if cl.is_empty() { None } else { Some(self.lit_conflicts.rebuilt(self.p.n, &cl)) };
+    }
+
+    /// 試作 `ENOMOTO_MIP_HEURCL`: 解探しの伝播。定義域の伝播 (含意の表を含む) の後、[`Self::hc_use`] が真なら選んだ節で伝播する
+    /// (記録の位置 `start` より後の変更から。節の伝播の後にも定義域を伝播する)。矛盾なら偽 (呼び手が戻す)
+    pub(super) fn heur_propagate(&mut self, start: usize, site: char) -> bool {
+        if !self.dom.propagate(self.p) {
+            return false;
+        }
+        if !self.hc_use(site) {
+            return true;
+        }
+        let Some(mut pool) = self.hc_pool.take() else { return true };
+        let r = pool.propagate(self.p, &mut self.dom, start);
+        self.hc_pool = Some(pool);
+        hc_add(2, 1);
+        match r {
+            Ok(k) if !self.dom.infeasible => {
+                hc_add(4, k as u64);
+                true
+            }
+            _ => {
+                hc_add(3, 1);
+                hc_add(match site { 'd' => 8, 'r' => 9, _ => 10 }, 1);
+                false
+            }
+        }
     }
 
     /// ダイビングの伝播が矛盾したとき (定義域を戻す前に呼ぶ): `ENOMOTO_MIP_DIVENOGOOD` の `c` なら衝突解析 ([`Self::add_conflict`]、1-UIP。
@@ -32432,6 +32569,16 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             if let Some(k) = bad {
                 self.cutpool_prop_stats[1] += 1;
+                // 診断 (試作 `ENOMOTO_MIP_LINPRE` の誤答の切り分け): 刈ったカット
+                if super::linpre::on() && env_str!("ENOMOTO_MIP_LINPRE_DBG").is_some() {
+                    let (c, r, _) = &self.cut_pool[k];
+                    let from = super::linpre::take_cuts(self.p).is_some_and(|v| v.iter().any(|(cc, rr)| cc == c && rr == r));
+                    let inc = self.incumbent.as_ref().map(|(z, x)| (*z, c.iter().map(|&(j, a)| a * x[j]).sum::<f64>()));
+                    if let (Some(f), Some((_, x))) = (env_str!("ENOMOTO_MIP_LINPRE_DUMP"), self.incumbent.as_ref()) {
+                        let _ = std::fs::write(f, x.iter().map(|v| format!("{v:?}\n")).collect::<String>());
+                    }
+                    eprintln!("LINPRE dbg: pool cut {k} pruned the node (from LINPRE {from}), len {}, rhs {r:.6e}, incumbent (objective, activity) {inc:?}: {:?}", c.len(), &c[..c.len().min(12)]);
+                }
                 if self.dom.infeasible {
                     if self.dom.conflict.is_some() && env_str!("ENOMOTO_MIP_NO_EXTRA_CONFLICTS").is_none() {
                         self.add_conflict();
@@ -32958,6 +33105,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 知識の印 ([`super::knowscope`]): 取り込みなら元の印、自分で学んだなら今の刈りの上限 (木の衝突は目的の行・刈りの上限を理由に使いうるので、
         // 調べずに安全側で Below(今の上限))
         let ku = self.know_imp_u.unwrap_or_else(|| self.prune_limit());
+        // 試作 `ENOMOTO_MIP_HEURCL` ([`heurcl`]): 枠に印を置く (解探しが最初の解の段で Global の節だけを選ぶため。数えるだけで伝播は変えない)
+        if ok {
+            self.lit_conflicts.set_last_u(ku);
+        }
         if ok && !self.importing && self.know_imp_u.is_none() {
             knowscope::add(if l.len() == 1 { knowscope::Store::LitBound } else { knowscope::Store::TreeLits }, ku, 1);
         }
@@ -41446,8 +41597,9 @@ pub(super) fn inf_all() -> bool {
 }
 
 /// `ENOMOTO_MIP_DET1T` の文字 (analysis/det1t_20261120): 1 スレッドで同じ種の結果を再現させるため、時間で決めている所を手間で決める。
-/// 既定 `onilkw` (`onil` は 2026-11-21 に既定化、`k` は 2026-12-08 に既定化 (親の依頼・利用者の承認)、`w` は 2026-12-09 に既定化 (親の依頼、
-/// 利用者の承認済みの DET1T の方針)。`=onilk` で `w` の前の形、`=onil` で `k` の前の形、`=0` で以前の形。
+/// 既定 `onilk` (`onil` は 2026-11-21 に既定化、`k` は 2026-12-08 に既定化 (親の依頼・利用者の承認)。`=onil` で `k` の前の形、`=0` で以前の形。
+/// `w` は 2026-12-09 に既定に入れたが、既定の LINLEARN の門を止めてしまった (節の側の手間がほぼ 0 に数えられた) ので、直すまで既定から外した
+/// (`=onilkw` で入る)。
 /// `ENOMOTO_MIP_TIMEDEP` の既定 `b` と組)。
 /// `o`: 根のカットのループの乱択丸め (OBJPROBE `r`) の枠を、使った壁時計の秒でなく手間で数える。
 /// `n`: 手間の期限の中で解くサブ MIP は、時間の上限を 10 倍の安全網にする ([`Solver::solve_submip_problem`])
@@ -41457,10 +41609,11 @@ pub(super) fn inf_all() -> bool {
 /// 経過・前の改善からの間・使った量・木の窓) を手間の秒で数え、LCG の 1 回を手間の予算で止める (壁時計の期限は 10 倍の安全網)。
 /// LCG の中のふだん数えない手間は、LCG の間だけ [`crate::ticks::lcg_count`] で数える (重みは LCG の 1 回の壁時計の秒に当てはめた値)。
 /// これがないと、1 スレッド・同じ種でも P の 58 問のうち 6 問で道筋が分かれた
-/// `w` (analysis/det1t_20261208 の 6 版目): `ENOMOTO_MIP_LINLEARN` の門と溜めの判定の時間 (`us[0..3]`) を、壁時計のマイクロ秒でなく
-/// 手間の時計 ([`crate::ticks::work_clock`]) で数える ([`super::linlearn::LinClock`])。これがないと graph20-20-1rand が 1 スレッドで分かれた
+/// `w` (試作、既定から外した。analysis/det1t_20261208 の 6 版目): `ENOMOTO_MIP_LINLEARN` の門と溜めの判定の時間 (`us[0..3]`) を、壁時計のマイクロ秒でなく
+/// 手間の時計 ([`crate::ticks::work_clock`]) で数える ([`super::linlearn::LinClock`])。これがないと graph20-20-1rand が 1 スレッドで分かれた。
+/// 今の形では節の解析の手間がほぼ 0 に数えられ、LINLEARN の線形の解析がほぼ止まる (misc07 4T で 1514 → 1 回、H7if の知らせ)
 pub(super) fn det1t(c: char) -> bool {
-    env_def!("ENOMOTO_MIP_DET1T", "onilkw").is_some_and(|v| v.contains(c))
+    env_def!("ENOMOTO_MIP_DET1T", "onilk").is_some_and(|v| v.contains(c))
 }
 
 /// 試作 `ENOMOTO_MIP_LIT_EXPLAIN` (p2inf_20261119、既定では使わない): リテラルの衝突のプールの伝播で締めた変更を、衝突を行にしたものから

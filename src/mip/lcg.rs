@@ -474,6 +474,8 @@ pub struct Engine {
     /// `probe_full`: 次の [`Self::probe_sweep`] の始めに、短い 0-1 行の解を全部並べる列挙 (普通のプロービングの列挙の前処理
     /// `enumerate_rows` と同じ手) を 1 回回す (呼ぶ側が巡ごとに立てる。回したら下ろす)
     pub probe_enum: bool,
+    /// `probe_enum` の列挙の葉で解を捨てる学んだ節 (段 3 の `P`: 前処理の LCG が学んだ大域的に正しい節。[`super::prelcg::learned_for_enum`])
+    pub enum_clauses: Vec<Vec<Lit>>,
     /// `probe_full`: 普通のプロービングと同じ手間の上限 ([`ProbeCap`])。`None` なら上限なし
     pub probe_cap: Option<ProbeCap>,
     /// `probe_full`: プロービングの手が見つけた長さ 1 の衝突 (次の呼び出しの始めに当てる)
@@ -681,6 +683,33 @@ impl ProbeCap {
     }
 }
 
+/// プロービングの融合の段 3 (`ENOMOTO_MIP_PRELCG` の `PQ`、[`super::prelcg::engine_knowledge`]): 問題の衝突の組を含意の表に、片側の含意
+/// (`implied_bounds`) を理由つきの伝播子 ([`super::domain::BIMPL_REASON`]) として、探索役の定義域 `d` に入れる (前処理の LCG・LCGTHREAD・
+/// LCGBANK の探索役。木の定義域には入れない)。固定の列に触れるものは入れない。`PQ` でなければ何もしない
+fn add_engine_knowledge(p: &MipProblem, d: &mut Domain) {
+    if !super::prelcg::engine_knowledge() {
+        return;
+    }
+    let n = p.n;
+    let free = |d: &Domain, j: usize| d.lo[j] < d.up[j];
+    let bin = |d: &Domain, j: usize| p.is_int[j] && d.lo[j] >= 0.0 && d.up[j] <= 1.0 && free(d, j);
+    let e: Vec<(u32, u32)> = p.conflict_edges.iter().copied().filter(|&(a, b)| a / 2 != b / 2 && bin(d, (a / 2) as usize) && bin(d, (b / 2) as usize)).collect();
+    let ib: Vec<(usize, usize, usize, bool, f64)> = p
+        .implied_bounds
+        .iter()
+        .filter(|&&(j, _, k, _, _)| (j as usize) < n && (k as usize) < n && bin(d, j as usize) && free(d, k as usize))
+        .map(|&(j, v, k, upper, val)| (j as usize, usize::from(v), k as usize, upper, val))
+        .collect();
+    d.bimpl_reason = true;
+    if !e.is_empty() {
+        d.add_implications(n, &e);
+        d.queue_fixed_binaries(p);
+    }
+    if !ib.is_empty() {
+        d.add_bound_implications(p, &ib);
+    }
+}
+
 impl Engine {
     /// ノードの定義域 `dom` (伝播済み) の写しで始める。`phase` は列ごとの好む値の初め
     pub fn new(p: &MipProblem, dom: &Domain, phase: Vec<f64>, root: bool) -> Self {
@@ -692,11 +721,13 @@ impl Engine {
         d.rec_min_post = lcgcont_mode() == 6;
         d.cut_reason_budget = u64::MAX;
         d.proof_reason_budget = u64::MAX;
+        add_engine_knowledge(p, &mut d);
         let base = d.stack_len();
         let has_cont = (0..n).any(|j| !p.is_int[j] && d.lo[j] < d.up[j]);
         let mut e = Engine {
             probe_full: false,
             probe_enum: false,
+            enum_clauses: Vec::new(),
             probe_cap: None,
             probe_units: Vec::new(),
             probe_cont: Vec::new(),
@@ -973,20 +1004,34 @@ impl Engine {
         // `probe_full`: 両側の伝播では連続列も細かい締めを採る (固定点まで。既定の伝播は幅の 30% 以上の締めだけ採るので、締めの順で
         // 止まる所が変わり、普通のプロービングの締め・含意を取りこぼす。固定点はどの順の途中よりも強い)。返す前に戻す
         let cont_frac0 = d.cont_frac;
-        if self.probe_full {
-            // 診断 `ENOMOTO_MIP_PRBCMP_FRAC=x`: 両側の伝播の連続列の締め幅を x にする (既定 0 = 固定点まで)
-            d.cont_frac = Some(env_str!("ENOMOTO_MIP_PRBCMP_FRAC").and_then(|v| v.parse().ok()).unwrap_or(0.0));
-        }
+        // 診断 `ENOMOTO_MIP_PRBCMP_FRAC=x`: 2 段目の連続列の締め幅を x にする (既定 0 = 固定点まで)
+        let fine_frac: f64 = env_str!("ENOMOTO_MIP_PRBCMP_FRAC").and_then(|v| v.parse().ok()).unwrap_or(0.0);
         // 固定点まで伝播する (行・学んだ節・論理の制約)。矛盾なら `Some(false)`、手間の予算を越えて途中で止めたら `None`
         // (連続列の境界の締めが収束しない問題がある。止めたら固定点ではないので何も結論しない)
         // `probe_full`: 行の伝播が 1 回の手間の上限 (`ENOMOTO_T_DOMAIN_PROP_WORK_MULT`) で途中で止まったら、そこまでの締めで止める
         // (普通のプロービングも各側の伝播は 1 回で、上限で止まった残りは回さない。繰り返すと連続列の長い締めの連鎖を最後までたどり、
         // supportcase26 で普通の 50 倍の手間になった)。途中まででも締めは正しい
+        // `probe_full` の伝播は 2 段: 1 段目は既定の締めの規則 (連続列は幅の 30% 以上の締めだけ。普通のプロービングと同じ) で固定点まで。
+        // 1 段目が手間の上限で止まらずに終わったら、2 段目として連続列も細かい締めを採り (`fine_frac`)、1 段目で変わった列の行から伝播を
+        // 続ける。1 段目は普通の側と同じ所まで締め、2 段目はその先 (固定点) まで締める (どの締めの順の途中よりも強い)。どちらかの段が
+        // 上限で止まったら、そこまでの締めで止める
         let full = self.probe_full;
-        let fix = |d: &mut Domain, pool: &mut LitConflictPool, logic: &mut Option<&mut LogicView>, from: usize| -> Option<bool> {
+        // `side`: プロービングの片側の伝播か。2 段目はそこでだけ回す (根の伝播で細かく締めると、根の連続列の幅が細かく狭まり、各側の
+        // 1 段目 (幅の割合で決まる締め) が小さな締めを長く続ける。supportcase26 で 1 列あたり普通の約 600 倍の手間になった)
+        let fix = |d: &mut Domain, pool: &mut LitConflictPool, logic: &mut Option<&mut LogicView>, from: usize, side: bool| -> Option<bool> {
             let mut pos = from;
             let mut halt = || crate::ticks::total() - t0 > budget_ticks;
+            let mut fine = false;
+            // 2 段目の手間 (行の走査) は 1 段目の手間まで (2 段目を足しても各側の手間は高々 2 倍)
+            let w_start = d.debug_work();
+            let mut w_fine = (0u64, 0u64);
+            if full {
+                d.cont_frac = cont_frac0;
+            }
             loop {
+                if fine && d.debug_work() - w_fine.0 > w_fine.1 {
+                    return Some(true);
+                }
                 let s0 = d.stack_len();
                 d.set_external(false);
                 let wc0 = super::domain::work_cuts();
@@ -1013,6 +1058,13 @@ impl Engine {
                     return Some(false);
                 }
                 if d.stack_len() == s0 {
+                    if full && side && !fine {
+                        fine = true;
+                        w_fine = (d.debug_work(), d.debug_work() - w_start);
+                        d.cont_frac = Some(fine_frac);
+                        d.requeue_since(p, from);
+                        continue;
+                    }
                     return Some(true);
                 }
                 if halt() {
@@ -1020,7 +1072,7 @@ impl Engine {
                 }
             }
         };
-        let r0 = fix(&mut d, &mut self.pool, &mut logic, 0);
+        let r0 = fix(&mut d, &mut self.pool, &mut logic, 0, false);
         if r0.is_none() {
             d.backtrack_to(p, self.base);
             d.infeasible = false;
@@ -1058,7 +1110,7 @@ impl Engine {
                     d.tighten_upper(p, k, u);
                 }
             }
-            match fix(&mut d, &mut self.pool, &mut logic, 0) {
+            match fix(&mut d, &mut self.pool, &mut logic, 0, false) {
                 Some(true) => {}
                 Some(false) => {
                     self.closed = true;
@@ -1085,7 +1137,8 @@ impl Engine {
             let bin0: Vec<bool> = (0..p.n).map(|j| p.is_int[j] && d.lo[j] == 0.0 && d.up[j] == 1.0).collect();
             let (mut eq, mut ed) = (Vec::new(), Vec::new());
             let mut d2 = d.clone();
-            let res = super::enumerate_rows(p, &mut d2, &bin0, Some(&mut eq), Some(&mut ed));
+            let ec = (!self.enum_clauses.is_empty()).then(|| super::EnumClauses::new(&self.enum_clauses));
+            let res = super::enumerate_rows(p, &mut d2, &bin0, Some(&mut eq), Some(&mut ed), ec.as_ref());
             drop(d2);
             let ok = match res {
                 None => false,
@@ -1125,7 +1178,7 @@ impl Engine {
                         self.impl_edges.extend_from_slice(&new_pairs);
                     }
                     out.equiv.extend(eq);
-                    fix(&mut d, &mut self.pool, &mut logic, l0) != Some(false)
+                    fix(&mut d, &mut self.pool, &mut logic, l0, false) != Some(false)
                 }
             };
             if !ok {
@@ -1178,7 +1231,7 @@ impl Engine {
                 } else {
                     d.tighten_lower(p, j, 1.0);
                 }
-                match fix(&mut d, &mut self.pool, &mut logic, mark) {
+                match fix(&mut d, &mut self.pool, &mut logic, mark, true) {
                     Some(true) => {
                         // 変わった列を 1 回ずつ (印の配列で重複を除く。普通のプロービングの密な配列と同じ形)
                         stamp += 1;
@@ -1322,7 +1375,7 @@ impl Engine {
                         d.tighten_upper(p, k, v - 1.0);
                     }
                 }
-                match fix(&mut d, &mut self.pool, &mut logic, lvl0) {
+                match fix(&mut d, &mut self.pool, &mut logic, lvl0, false) {
                     Some(false) => {
                         self.closed = true;
                         out.infeasible = true;
@@ -1356,6 +1409,7 @@ impl Engine {
         }
         let old = self.d.take().unwrap();
         let mut d = dom.clone();
+        add_engine_knowledge(p, &mut d);
         d.minimize = old.minimize;
         d.int_uip = old.int_uip;
         d.rec_min = old.rec_min;
@@ -1928,7 +1982,7 @@ impl Engine {
                 }
                 // 試作 `ENOMOTO_MIP_LINLEARN`: 学んだ線形の行 (境界の変わった列を含むものと新しいもの。整理の後と始めに戻した後は全部) で締める。
                 // 理由は表の行 (係数, 右辺) にする (受け取った行と同じ形。説明の持ち上げもそのまま使える)。破れていれば、その行から解析する
-                let tlin = lin_conf.then(super::linlearn::LinClock::start);
+                let tlin = lin_conf.then(|| super::linlearn::LinClock::start(super::linlearn::clock_kind::LIN_PROP));
                 if lin_on && lin.len() > 0 {
                     let idx: Vec<u32> = if std::mem::take(&mut lin.all) {
                         lin.fresh.clear();
@@ -1981,7 +2035,7 @@ impl Engine {
                 if let Some(t) = tlin {
                     lin.us[1] += t.us();
                 }
-                let tcl = lin_conf.then(super::linlearn::LinClock::start);
+                let tcl = lin_conf.then(|| super::linlearn::LinClock::start(super::linlearn::clock_kind::CL_PROP));
                 let tl = &mut table;
                 let mut tagger = |c: &[Lit], dd: &mut Domain| {
                     tl.push(encode(c));
@@ -2140,8 +2194,8 @@ impl Engine {
                     }
                 };
                 let ta = std::time::Instant::now();
-                // LINLEARN の門 (段 5) に渡す節の解析の時間 ([`super::linlearn::LinClock`]。`ENOMOTO_MIP_DET1T` の `w` なら手間)
-                let ta_lin = super::linlearn::LinClock::start();
+                // LINLEARN の門 (段 5) に渡す節の解析の手間 ([`super::linlearn::LinClock`]。`ENOMOTO_MIP_DET1T` の `w` なら触った項の数)
+                let ta_lin = super::linlearn::LinClock::start(super::linlearn::clock_kind::CL_ANAL);
                 super::domain::LIFT_OBJ_START.with(|c| c.set(obj_start));
                 let confs = d.analyze_multi_bumps(p, start, prm.max_len, false, Some(&mut bumps), Some(&lookup));
                 super::domain::LIFT_OBJ_START.with(|c| c.set(false));
