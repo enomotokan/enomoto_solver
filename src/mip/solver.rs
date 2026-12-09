@@ -19137,7 +19137,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
             if self.lcgt.is_some() && super::lcgthread::has('e') {
                 let depth = plunge.as_ref().map_or(0, |n| n.depth);
                 let w = self.lcg_open_weight(depth);
-                let cnt = self.lit_conflicts.lcg_stats[0] + self.lit_conflicts.lcg_stats[1];
+                // `k`: LCG の節が矛盾に使われた数だけ (締めに使われた数は数えない)
+                let cnt = self.lit_conflicts.lcg_stats[0] + if super::lcgthread::has('k') { 0 } else { self.lit_conflicts.lcg_stats[1] };
                 let n_tree = self.pool.as_ref().map_or(1, |p| p.threads);
                 let now = self.start.elapsed().as_secs_f64();
                 // `g`: 木が締めた大域の境界の数 (LCG の節から入った分を除く)
