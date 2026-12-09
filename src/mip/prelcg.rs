@@ -92,6 +92,10 @@ use std::collections::HashSet;
 ///   長さの上限を足す。(1) 次の回の長さは、それまでの回で使った手間の最大の 2 倍まで (根の LP の後は LP の手間が回の長さに入り、
 ///   LCG の手間に直すと 1 桁以上長い回になっていた)。(2) 前の回の成果 ÷ 手間が、それより前の回をまとめた成果 ÷ 手間を下回ったら回さない
 ///   (成果の増え方が落ちた所で止める。閾値は置かない)。`B`・`V` を付けたときはそちらの規則のまま
+/// - `K` (既定は切、analysis/prelcgeff_20261209 の K 節、親の依頼 2026-12-09): LP による固定 (lpprobe) の最初の LP の後の回を前処理では回さない
+///   (lpprobe の前の回と、最初の LP の解を phase にする・被約費用で締めるのはそのまま)。探索役と学んだ節は今までどおり求解へ持ち越し、
+///   根の LP の後に続ける: 2 スレッド以上では LCGTHREAD の専用のスレッド (`i`: 根の段から空いたコアで回る) が、1 スレッドでは
+///   `ENOMOTO_MIP_ROOTLCG` (根の呼び口と LCGBANK の取り分の勘定) を合わせて使う。
 pub(crate) fn on() -> bool {
     env_str!("ENOMOTO_MIP_PRELCG").is_some_and(|v| !v.is_empty() && v != "0" && v != "off")
 }
@@ -916,6 +920,11 @@ fn u_more(s: &State) -> bool {
 fn round_inner(prob: &mut MipProblem, verbose: bool) -> Round {
     if !MAIN.with(|m| m.get()) || prob.n == 0 || past_deadline() {
         return Round::Same;
+    }
+    // `K`: lpprobe の最初の LP の後の回は前処理では回さない (根の LP の後に続ける)
+    if has('K') && ST.with(|s| s.borrow().as_ref().is_some_and(|s| s.st.lp_phase > 0)) {
+        let pend = ST.with(|s| s.borrow_mut().as_mut().map_or(0, |s| std::mem::take(&mut s.pending_rc)));
+        return if pend > 0 { Round::Changed } else { Round::Same };
     }
     let now = crate::ticks::total();
     let t0 = T0.with(|t| t.get());
