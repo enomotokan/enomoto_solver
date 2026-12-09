@@ -54,7 +54,7 @@ def endline(r):
 
 
 bad = []
-ARMS = [a for a in ("Apic", "Apiclu", "AP") if any(c.startswith(a + "_") for (_, c, _) in R)]
+ARMS = [a for a in ("Apicn", "Apic", "Apickeo", "Apiclu", "Apiclukeod", "AP") if any(c.startswith(a + "_") for (_, c, _) in R)]
 print("# 領域のプロービング (REGPROBE) の計測の集計\n")
 for th in ("t4", "t1"):
     print(f"## {th[1]}T\n")
@@ -115,6 +115,8 @@ for th in ("t4", "t1"):
             if g is None: continue
             n += 1
             for k, v in g.items():
+                if isinstance(v, dict):
+                    continue
                 if isinstance(v, list):
                     L[k] = [a + b for a, b in zip(L[k], v)]
                 else:
@@ -136,6 +138,16 @@ for th in ("t4", "t1"):
             print(f"  - l {k[2:]}: 溜めた {v[0]} (u0 が有限 {v[1]})、取り出した {tk} (長さ 1: {v[2]}、2: {v[3]}、3 以上: {v[4]})、更新あたり {tk / upd if upd else 0:.2f}、手間 {v[5]:.3e} ticks")
         print(f"  - l: 暫定解の更新 (取り出しを試みた) {upd}、取り出しのあった回 {act['l_taken']}")
         print(f"  - KNOWSCOPE: cond_lb {K['cond_lb']} (回 {act['cond_lb']})、gap1_lits {K['gap1_lits']} (回 {act['gap1_lits']})")
+        XS = {st_: collections.Counter() for st_ in ("x_p", "x_c", "x_i")}
+        for (p, c, s_), r in R.items():
+            if c != f"{arm}_{th}": continue
+            g = regp(r) or {}
+            for st_ in XS:
+                for k, v in (g.get(st_) or {}).items(): XS[st_][k] += v
+        for st_, C in XS.items():
+            if any(C.values()):
+                print(f"  - {st_[2]} の (a)〜(d): (a) 候補 {C['a_cands']}、ふるいで決着 {C['a_sieve']}、LP で決着 {C['a_lp']}、固定 {C['a_fixed']} (端数 {C['a_frac']}); "
+                      f"(b) 伝播で空 {C['b_empty']}、広げて初めて消えた {C['b_exp']}、(b) が効いた決着 {C['b_decided']}; (d) ほかの下界で初めて消えた {C['d_other']}、(d) が効いた決着 {C['d_decided']}")
         if "p_chain" in S or "c_int_fixed" in S:
             print(f"  - 連鎖: p {S['p_chain']}、c {S['c_chain']}、i {S['i_chain']} (組を消して伝播した回数)。段 c が新たに固定した整数列 {S['c_int_fixed']}、"
                   f"段 c の固定がある根での再スタート {S['c_restarts']} (そのうち段 c の固定を除くと閾値に届かない {S['c_restarts_pivotal']})")
