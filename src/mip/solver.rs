@@ -1198,6 +1198,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     /// 診断 `ENOMOTO_MIP_LCGPROOF` ([`lcgproof_on`]): 次に `tick` の行を出す秒と、専用の LCG のスレッドの数の最後の読み (秒, 学んだ節, 木へ渡した節)
     lcgp_next: f64,
     lcgp_last: [u64; 40],
+    /// 診断 `ENOMOTO_MIP_CUBEDIAG` ([`cubediag_on`]): 証明の段の開いたノードの写し [最初, 最後] (道筋は変えない。analysis/cube_20261209)
+    cube_snaps: [Option<CubeSnap>; 2],
     /// 試作 `ENOMOTO_MIP_CONFLICT_WEIGHT_DYN`: (重みを上げたか, 窓の始まりのノード数, 窓の始まりの衝突の数, 上げたときのノード数)
     pub(super) cw_dyn_state: (bool, u64, u64, u64),
     /// 試作 `ENOMOTO_MIP_CONFLICT_WEIGHT_RAMP`: 窓ごとの「作った衝突 / ノード」の移動平均 (負なら未測定)
@@ -8329,6 +8331,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         feat: [0; 5],
         lcgp_next: 0.0,
         lcgp_last: [0; 40],
+        cube_snaps: [None, None],
         cw_dyn_state: (false, 0, 0, 0),
         cw_ramp_ema: -1.0,
         cw_lcg0: 0,
@@ -19887,6 +19890,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     self.lcgp_next = (t * 1.1).max(t + 0.1);
                 }
             }
+            // 診断 `ENOMOTO_MIP_CUBEDIAG`: 証明の段に入ったら開いたノードを写す (道筋は変えない)
+            if cubediag_on() && !self.params.submip {
+                self.cube_snap_tick();
+            }
             // `ENOMOTO_MIP_GAP1_FFADAPT`: first fail の分枝の種類ごとに、処理した子を数える (閉じたものは実行不能の葉で数える)
             if node.ffc > 0 {
                 self.ffa[node.ffc as usize][0] += 1;
@@ -30539,6 +30546,170 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     }
                 }
             }
+        }
+    }
+
+    /// 診断 `ENOMOTO_MIP_CUBEDIAG` ([`cubediag_on`]): ノードの変更の並びから、整数列の境界のうち今の大域の境界より締まったものを仮定にする
+    /// (列の順。引き継ぎの鎖を落とした共有の待ち行列のノードでは仮定が緩いだけで、閉じたならノードも閉じる)
+    fn cube_assum(&self, ch: &[BoundChange]) -> Vec<super::conflict_pool::Lit> {
+        let p = self.p;
+        let mut b: std::collections::BTreeMap<usize, (f64, f64)> = std::collections::BTreeMap::new();
+        for c in ch {
+            if !p.is_int[c.col] {
+                continue;
+            }
+            let e = b.entry(c.col).or_insert((f64::NEG_INFINITY, f64::INFINITY));
+            if c.upper {
+                e.1 = e.1.min(c.value);
+            } else {
+                e.0 = e.0.max(c.value);
+            }
+        }
+        let mut v = Vec::new();
+        for (j, (lo, up)) in b {
+            if lo > self.dom.global_lo[j] + 1e-9 {
+                v.push((j, false, lo));
+            }
+            if up < self.dom.global_up[j] - 1e-9 {
+                v.push((j, true, up));
+            }
+        }
+        v
+    }
+
+    /// 診断 `ENOMOTO_MIP_CUBEDIAG`: 証明の段に入っていれば開いたノードを写す (最初の写しは 1 度、最後の写しは経過が倍になるたびに置き直す)
+    fn cube_snap_tick(&mut self) {
+        let t = super::outer_elapsed().unwrap_or_else(|| self.start.elapsed().as_secs_f64());
+        let since = super::secs_since_last_incumbent().unwrap_or(t);
+        if since < (0.1 * t).max(10.0) {
+            return;
+        }
+        let z = self.incumbent.as_ref().map(|(z, _)| *z).or_else(|| self.shared.as_ref().map(|s| s.best()).filter(|v| v.is_finite()));
+        // 最初の写しは暫定解ごとに取り直す (写した後に暫定解が良くなれば、そこからまた証明の段)
+        let first_due = self.cube_snaps[0].as_ref().is_none_or(|s| s.z != z);
+        let last_due = !first_due && self.cube_snaps[1].as_ref().map_or(self.cube_snaps[0].as_ref().is_some_and(|s| t >= 2.0 * s.t), |s| t >= 2.0 * s.t);
+        if !first_due && !last_due {
+            return;
+        }
+        let lim = self.prune_limit();
+        let mut all: Vec<(usize, f64, Vec<BoundChange>, bool)> = self.queue.iter().map(|n| (n.depth, n.lower_bound, flat_changes(n), false)).collect();
+        // 共有の待ち行列は 0 番のスレッドだけが写す (スレッドごとに写すので重ねない)
+        if let Some(pool) = self.pool.as_ref().filter(|_| self.pool_tid == 0) {
+            for n in pool.inner.lock().unwrap().nodes.iter() {
+                let ch = match &n.changes_p {
+                    Some(w) => super::queue::unpack_changes(w),
+                    None => n.changes.clone(),
+                };
+                all.push((n.depth, n.lower_bound, ch, true));
+            }
+        }
+        let open = all.len();
+        // 刈りの上限との差の小さい順 (LP では閉じにくい順)、同じなら浅い順
+        all.sort_by(|a, b| (lim - a.1).total_cmp(&(lim - b.1)).then(a.0.cmp(&b.0)));
+        let cap = tunable!("ENOMOTO_T_MIP_CUBEDIAG_N", 100.0, f64).max(1.0) as usize;
+        all.truncate(cap);
+        let nodes = all.into_iter().map(|(d, lb, ch, pl)| (d, lb, self.cube_assum(&ch), pl)).collect();
+        let snap = CubeSnap { t, lim, z, open, nodes };
+        if first_due {
+            self.cube_snaps = [Some(snap), None];
+        } else {
+            self.cube_snaps[1] = Some(snap);
+        }
+    }
+
+    /// 診断 `ENOMOTO_MIP_CUBEDIAG`: 写した開いたノードを、根から作った LCG の探索役で仮定つきに回す (求解の終わり、結果を決めた後)。
+    /// 探索役は写しごとに作り、写しの中ではノードをまたいで学んだ節を持ち続ける (専用スレッドの探索役と同じ)。汚れたら作り直す
+    fn cube_diag_run(&mut self) {
+        let snaps = std::mem::take(&mut self.cube_snaps);
+        if snaps.iter().all(|s| s.is_none()) {
+            eprintln!("MIP: CUBEDIAG none tid {} (no proof phase snapshot)", self.pool_tid);
+            return;
+        }
+        let per = env_str!("ENOMOTO_MIP_CUBEDIAG").and_then(|v| v.parse::<f64>().ok()).filter(|v| *v > 0.0).unwrap_or(1.0);
+        let cap = tunable!("ENOMOTO_T_MIP_CUBEDIAG_CAP", 90.0, f64);
+        let t_all = Instant::now();
+        let p = self.p;
+        let obj: Vec<(usize, f64)> = (0..p.n).filter(|&j| p.cost[j] != 0.0).map(|j| (j, p.cost[j])).collect();
+        let max_len = self.conflict_max_len_multi();
+        let lim_now = self.prune_limit();
+        let z_now = self.incumbent.as_ref().map(|(z, _)| *z).or_else(|| self.shared.as_ref().map(|s| s.best()).filter(|v| v.is_finite()));
+        let tid = self.pool_tid;
+        let step = self.obj_step;
+        for (k, snap) in snaps.into_iter().enumerate() {
+            let Some(snap) = snap else { continue };
+            let mut logic = Some(super::logic::LogicView::build(p, &self.dom.global_lo, &self.dom.global_up));
+            let mut eng = self.lcg_root_engine();
+            // [試した, Unsat, そのうち core が空, Sat, Budget, 汚れ, 時間の合計で飛ばした]
+            let mut c = [0u64; 7];
+            let mut secs_unsat = 0.0f64;
+            let nn = snap.nodes.len();
+            for (i, (depth, lb, assum, pooled)) in snap.nodes.iter().enumerate() {
+                if t_all.elapsed().as_secs_f64() >= cap {
+                    c[6] = (nn - i) as u64;
+                    break;
+                }
+                let Some(mut e) = eng.take().or_else(|| self.lcg_root_engine()) else {
+                    eprintln!("MIP: CUBEDIAG snap {k} tid {tid}: the root engine is closed by propagation");
+                    break;
+                };
+                let phase = self.lcg_phase();
+                let t0 = Instant::now();
+                let deadline = Some(Instant::now() + Duration::from_secs_f64(per));
+                let mut sols = 0u64;
+                let (u, out) = {
+                    let mut h = CubeDiagHost { h: LcgHost { s: self, x0: phase }, sols: &mut sols };
+                    e.solve_under(p, logic.as_mut(), &super::lcg::Params { budget_ticks: f64::INFINITY, deadline, max_len, obj: &obj, phase: Vec::new(), stop: None, max_restarts: u64::MAX }, &mut h, assum)
+                };
+                let secs = t0.elapsed().as_secs_f64();
+                let tainted = e.is_tainted();
+                if !tainted {
+                    eng = Some(e);
+                }
+                c[0] += 1;
+                let (res, core, bycut) = match &u {
+                    _ if tainted => {
+                        c[5] += 1;
+                        ("tainted", 0, false)
+                    }
+                    super::lcg::Under::Unsat { core, cutoff } => {
+                        c[1] += 1;
+                        secs_unsat += secs;
+                        if core.is_empty() {
+                            c[2] += 1;
+                        }
+                        ("unsat", core.len(), cutoff.is_some())
+                    }
+                    super::lcg::Under::Sat(_) => {
+                        c[3] += 1;
+                        ("sat", 0, false)
+                    }
+                    super::lcg::Under::Budget => {
+                        c[4] += 1;
+                        ("budget", 0, false)
+                    }
+                    super::lcg::Under::Cube(_) => {
+                        c[4] += 1;
+                        ("cube", 0, false)
+                    }
+                };
+                let gap = snap.lim - lb;
+                let steps = match (step, snap.z) {
+                    (Some(s), Some(z)) if s > 0.0 => format!("{:.3}", (z - lb) / s),
+                    _ => "-".to_string(),
+                };
+                eprintln!(
+                    "MIP: CUBEDIAG node tid {tid} snap {k} i {i} depth {depth} pool {} nassum {} gap {gap:.3e} steps {steps} res {res} core {core} bycut {} secs {secs:.4} conf {} dec {} sols {sols}",
+                    u8::from(*pooled),
+                    assum.len(),
+                    u8::from(bycut),
+                    out.conflicts,
+                    out.decisions
+                );
+            }
+            eprintln!(
+                "MIP: CUBEDIAG snap {k} tid {tid} t {:.3} z {:?} lim {:.10e} z_now {z_now:?} lim_now {lim_now:.10e} open {} tried {} unsat {} unsat_empty {} sat {} budget {} tainted {} skipped {} unsat_secs {secs_unsat:.3} per {per}",
+                snap.t, snap.z, snap.lim, snap.open, c[0], c[1], c[2], c[3], c[4], c[5], c[6]
+            );
         }
     }
 
@@ -41359,7 +41530,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if (self.params.verbose || end_diag()) && !self.params.submip && self.snap.is_none() {
             eprintln!("MIP: finish done ({:.2}s)", self.start.elapsed().as_secs_f64());
         }
-        MipResult { status, x, objective, best_bound, nodes: self.nodes + self.worker_totals.0, lp_iterations: self.lp.total_iterations() + self.worker_totals.1 }
+        let r = MipResult { status, x, objective, best_bound, nodes: self.nodes + self.worker_totals.0, lp_iterations: self.lp.total_iterations() + self.worker_totals.1 };
+        // 診断 `ENOMOTO_MIP_CUBEDIAG`: 返す結果を決めた後に、写した開いたノードを LCG で閉じられるかを試す (結果は変えない)
+        if cubediag_on() && !self.params.submip {
+            self.cube_diag_run();
+        }
+        r
     }
 }
 
@@ -41792,6 +41968,47 @@ fn cw_ramp() -> Option<f64> {
 
 /// 診断 `ENOMOTO_MIP_LCGPROOF` (analysis/lcgproof_20261207、既定は切、解き方は変えない): 主の木の 0 番のスレッドで、ノードの区切り
 /// (前の行から 1 割進んだとき)・新しい暫定解・終わりに [`Solver::lcgp_line`] を出す。暫定解が最適値に着く前と後の LCG の効き目を分けるため
+/// 診断 `ENOMOTO_MIP_CUBEDIAG` (既定は切、analysis/cube_20261209 の段 0。道筋は変えない): 証明の段 (暫定解が変わらないまま、
+/// 最後の改善から max(10 秒, 経過の 1 割) が過ぎた。暫定解がなければ始めから数える) に入った最初の時点と、その後は経過が倍になるたびに、
+/// 木のスレッドごとに自分の待ち行列の開いたノード (0 番のスレッドは共有の待ち行列も) を写す ([最初, 最後] の 2 つ)。求解の終わり (返す結果を決めた後) に、根の定義域から
+/// 作った LCG の探索役で、写した各ノードの整数列の境界を仮定にして `solve_under` を回し、閉じられるか・何秒かかるかを 1 ノード 1 行で出す。
+/// 試すのは各スレッドの終わりで、スレッドごとに並んで回る。値は 1 ノードの秒の上限 (数でなければ 1 秒)。写すノードは刈りの上限との差の小さい順に `ENOMOTO_T_MIP_CUBEDIAG_N` (既定 100) まで、試す秒の合計は
+/// `ENOMOTO_T_MIP_CUBEDIAG_CAP` (既定 90 秒) まで。見つけた解は暫定解にしない (数えるだけ)
+fn cubediag_on() -> bool {
+    static F: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *F.get_or_init(|| env_str!("ENOMOTO_MIP_CUBEDIAG").is_some_and(|v| !v.is_empty() && v != "0"))
+}
+
+/// 診断 `ENOMOTO_MIP_CUBEDIAG` の写し 1 つ
+struct CubeSnap {
+    /// 写した時刻 (外側の求解の始めから)、そのときの刈りの上限、暫定解の目的値
+    t: f64,
+    lim: f64,
+    z: Option<f64>,
+    /// 開いたノードの数 (写さなかったものも)
+    open: usize,
+    /// 写したノード: (深さ, 下界, 仮定 (整数列の境界のうち大域の境界より締まったもの), 共有の待ち行列にあったか)
+    nodes: Vec<(usize, f64, Vec<super::conflict_pool::Lit>, bool)>,
+}
+
+/// [`cubediag_on`] の探索役に渡す相手: 打ち切り値と葉の確かめは木の求解のもの、見つけた解は数えるだけ (暫定解にしない)
+struct CubeDiagHost<'h, 's, 'a, L: MipLp> {
+    h: LcgHost<'s, 'a, L>,
+    sols: &'h mut u64,
+}
+
+impl<L: MipLp> super::lcg::Host for CubeDiagHost<'_, '_, '_, L> {
+    fn limit(&self) -> f64 {
+        self.h.limit()
+    }
+    fn on_solution(&mut self, _x: &[f64]) {
+        *self.sols += 1;
+    }
+    fn leaf(&mut self, d: &super::domain::Domain) -> super::lcg::Leaf {
+        self.h.leaf(d)
+    }
+}
+
 fn lcgproof_on() -> bool {
     static F: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *F.get_or_init(|| env_str!("ENOMOTO_MIP_LCGPROOF").is_some_and(|v| !v.is_empty() && v != "0"))
