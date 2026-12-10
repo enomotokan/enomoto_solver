@@ -159,6 +159,111 @@ pub(crate) fn space_ok(p: &MipProblem) -> bool {
     fj_restart() && SPACE_OK.with(|c| c.get()) && HEUR.read().ok().and_then(|h| h.as_ref().map(|h| h.n == p.n)).unwrap_or(false)
 }
 
+/// 診断 `t` (段 3 の前の数え、解き方は変えない): 木の各ノードの最初の LP 解 x̂ で、目的で崩れる行の対称性の不等式
+/// cᵀ(x̂ − τx̂) ≤ 0 が破れるか (τ は G_row の生成元・逆元と、完全オービトープの塊の割当で一番破れるもの) を数え、
+/// 破れたノードがどう閉じたか (下界で刈った・分枝した・ほか) と重み (0.5^深さ) を深さ別に溜める ([`tree_line`])
+pub(crate) fn tree_diag() -> bool {
+    env_str!("ENOMOTO_MIP_ROWSYMH").is_some_and(|v| v.contains('t'))
+}
+
+const TD: usize = 24;
+
+#[derive(Default)]
+struct TreeDiag {
+    /// 深さ別 (TD − 1 以上はまとめる): [取り出したノード, LP 解を見たノード, 破れたノード]
+    n: [[u64; 3]; TD],
+    /// 重み (0.5^深さ) の和: [取り出したノード, LP 解を見たノード, 破れたノード, 破れて下界で刈った, 破れて分枝した, 破れてほかで閉じた]
+    w: [f64; 6],
+    /// 破れたノードの閉じ方の数: [下界で刈った, 分枝した, ほか]
+    how: [u64; 3],
+    /// 破れの最大と和 (|cᵀx̂| と 1 の大きい方で割る)
+    max_v: f64,
+    sum_v: f64,
+    /// 分離の秒の和と、試した τ の数
+    secs: f64,
+    tried: u64,
+}
+
+static TREE: Mutex<Option<TreeDiag>> = Mutex::new(None);
+
+fn tree_with(f: impl FnOnce(&mut TreeDiag)) {
+    if let Ok(mut g) = TREE.lock() {
+        f(g.get_or_insert_with(TreeDiag::default));
+    }
+}
+
+/// `t`: ノードを取り出した (深さ `depth`)
+pub(crate) fn tree_node(depth: usize) {
+    tree_with(|t| {
+        t.n[depth.min(TD - 1)][0] += 1;
+        t.w[0] += 0.5f64.powi(depth.min(1000) as i32);
+    });
+}
+
+/// `t`: ノードの最初の LP 解 `x` (木の問題 `p` の空間) で、破れの一番大きい τ の破れ (|cᵀx| と 1 の大きい方で割ったもの) を返す。破れなければ 0
+pub(crate) fn tree_probe(p: &MipProblem, x: &[f64]) -> f64 {
+    let Some(h) = HEUR.read().ok().and_then(|h| h.clone()) else { return 0.0 };
+    if h.n != p.n || x.len() < p.n {
+        return 0.0;
+    }
+    let t0 = std::time::Instant::now();
+    let z: f64 = (0..p.n).map(|j| p.cost[j] * x[j]).sum();
+    let scale = z.abs().max(1.0);
+    let mut best = 0.0f64;
+    let mut tried = 0u64;
+    for (g, moved) in &h.perms {
+        tried += 1;
+        let v: f64 = moved.iter().map(|&j| (p.cost[j] - p.cost[g[j]]) * x[j]).sum();
+        best = best.max(v);
+    }
+    for o in &h.orbs {
+        if let Some(t) = best_assignment(p, o, &x[..p.n]) {
+            tried += 1;
+            let v: f64 = (0..p.n).filter(|&j| t[j] != j).map(|j| (p.cost[j] - p.cost[t[j]]) * x[j]).sum();
+            best = best.max(v);
+        }
+    }
+    let rel = if best > 1e-6 * scale { best / scale } else { 0.0 };
+    let secs = t0.elapsed().as_secs_f64();
+    tree_with(|t| {
+        t.secs += secs;
+        t.tried += tried;
+    });
+    rel
+}
+
+/// `t`: LP 解を見たノードが閉じた。`viol` は [`tree_probe`] の値、`how` は 0 = 下界で刈った、1 = 分枝した、2 = ほか
+pub(crate) fn tree_close(depth: usize, viol: f64, how: usize) {
+    tree_with(|t| {
+        let d = depth.min(TD - 1);
+        let w = 0.5f64.powi(depth.min(1000) as i32);
+        t.n[d][1] += 1;
+        t.w[1] += w;
+        if viol > 0.0 {
+            t.n[d][2] += 1;
+            t.w[2] += w;
+            t.w[3 + how] += w;
+            t.how[how] += 1;
+            t.max_v = t.max_v.max(viol);
+            t.sum_v += viol;
+        }
+    });
+}
+
+/// `t`: 木の数えの 1 行 (空にする)
+pub(crate) fn tree_line() -> Option<String> {
+    let t = TREE.lock().ok()?.take()?;
+    let nodes: u64 = t.n.iter().map(|a| a[0]).sum();
+    let seen: u64 = t.n.iter().map(|a| a[1]).sum();
+    let viol: u64 = t.n.iter().map(|a| a[2]).sum();
+    let by_depth: Vec<String> = (0..TD).filter(|&d| t.n[d][1] > 0).map(|d| format!("{d}{}:{}/{}", if d == TD - 1 { "+" } else { "" }, t.n[d][2], t.n[d][1])).collect();
+    Some(format!(
+        "MIP: ROWSYMH tree: nodes {nodes} with LP {seen} violated {viol}; weight total {:.6e} with LP {:.6e} violated {:.6e} (pruned by bound {:.6e}, branched {:.6e}, other {:.6e}); \
+         violated closed by bound {} branched {} other {}; violation max {:.3e} mean {:.3e}; separation {:.3}s for {} taus; by depth violated/with LP [{}]",
+        t.w[0], t.w[1], t.w[2], t.w[3], t.w[4], t.w[5], t.how[0], t.how[1], t.how[2], t.max_v, if viol > 0 { t.sum_v / viol as f64 } else { 0.0 }, t.secs, t.tried, by_depth.join(" ")
+    ))
+}
+
 /// `h` の数えの 1 行 (G_row がなければ `None`)
 pub(crate) fn heur_line() -> Option<String> {
     let h = HEUR.read().ok()?.clone()?;
@@ -275,7 +380,7 @@ pub(crate) fn front(p: &MipProblem, time_cap: f64, caps: (u64, u64)) {
 pub(crate) fn post(p: &MipProblem, gens: &[Vec<usize>], time_cap: f64, caps: (u64, u64), verbose: bool) {
     let t = std::time::Instant::now();
     let r = detect(p, time_cap, caps, true);
-    if heur() {
+    if heur() || tree_diag() {
         heur_set(p, &r);
         if verbose {
             eprintln!("MIP: ROWSYMH G_row for the heuristic: {} generators ({:.3}s)", r.len(), t.elapsed().as_secs_f64());
