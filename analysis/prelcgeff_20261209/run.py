@@ -43,6 +43,18 @@ CFGS = {
     "AN": {"ENOMOTO_MIP_PRELCG": "AN"},
     "AJN": {"ENOMOTO_MIP_PRELCG": "AJN"},
     "APQJN": {"ENOMOTO_MIP_PRELCG": "APQJN"},
+    # 前処理の形の損の分け (FcsJ、2026-12-10): A の中身 F・q・H と PRECHAIN L を 1 つずつ
+    "U": {"ENOMOTO_MIP_PRELCG": "U"},
+    "FU": {"ENOMOTO_MIP_PRELCG": "FU"},
+    "qU": {"ENOMOTO_MIP_PRELCG": "qU"},
+    "HU": {"ENOMOTO_MIP_PRELCG": "HU"},
+    "FqHU": {"ENOMOTO_MIP_PRELCG": "FqHU"},
+    "UL": {"ENOMOTO_MIP_PRELCG": "U", "ENOMOTO_MIP_PRECHAIN": "ebLib"},
+    "L": {"ENOMOTO_MIP_PRECHAIN": "ebLib"},
+    "Uw": {"ENOMOTO_MIP_PRELCG": "Uw"},
+    "AUw": {"ENOMOTO_MIP_PRELCG": "AUw"},
+    "APQJUw": {"ENOMOTO_MIP_PRELCG": "APQJUw"},
+    "APQJUKRomew": {"ENOMOTO_MIP_PRELCG": "APQJUKw", "ENOMOTO_MIP_ROOTLCG": "lo", "ENOMOTO_MIP_ROOTRESTART2": "me"},
 }
 sys.path.insert(0, str(D.parent / "cbcimpl_20261029"))
 import probs as _p58  # noqa: E402
