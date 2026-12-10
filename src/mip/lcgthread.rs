@@ -119,6 +119,9 @@ pub(crate) struct Eff {
     pub prev: Option<(f64, f64, u64)>,
     /// 役を変えた回数 [木へ, LCG へ]
     pub flips: [u64; 2],
+    /// 診断 `ENOMOTO_MIP_LCGHARM` ([`harm_on`]): 役を変えた時刻 (求解の始めからの秒)、向き (0 = 木へ、1 = LCG へ)、そのときの
+    /// [p_lcg, p_tree, t_lcg, t_tree]
+    pub flip_log: Vec<(f64, u8, [f64; 4])>,
     /// `g`: 0 番のスレッドの前の測りの、木が締めた大域の境界の分 ([`super::domain::vol_cut`] の和)
     pub prev_gt: Option<f64>,
     /// `g`: それまでの開いたノードの重みの最小
@@ -468,6 +471,10 @@ impl Shared {
             let back = !e.tree_better() || self.limit_z() != e.parked_z || now - e.parked_at >= e.parked_at;
             if back {
                 e.flips[1] += 1;
+                if harm_on() {
+                    let q = [e.p_lcg, e.p_tree, e.t_lcg, e.t_tree];
+                    e.flip_log.push((now, 1, q));
+                }
                 self.role.store(ROLE_LCG, Ordering::Release);
             }
         }
@@ -545,12 +552,23 @@ pub(crate) struct Handle {
     _mg: Option<crate::memguard::Token>,
 }
 
+/// 診断 `ENOMOTO_MIP_LCGHARM` (既定は切、解き方は変えない。analysis/lcgharm_20261210): 役の入れ替えの時刻を `LCGHARM flips:` の行に、
+/// 木の 0 番のスレッドで LCG の節が使われた数を `MIP: LCGHARM tree:` の行に出す
+pub(crate) fn harm_on() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| env_str!("ENOMOTO_MIP_LCGHARM").is_some_and(|v| !matches!(v, "" | "0" | "off")))
+}
+
 /// 診断の行 (`LCGTHREAD: {...}`、標準エラー)。止めて待った後に 1 回出す (再スタートがあれば求解ごとに出る。最後の行が最後の求解)
 fn report(sh: &Shared) {
     let s = |i| sh.stat(i);
     let l = |i: usize| sh.lim_stats[i].load(Ordering::Relaxed);
     let r = |i: usize| sh.rc_st[i].load(Ordering::Relaxed);
     let e = sh.eff.lock().unwrap().clone();
+    if harm_on() {
+        let v: Vec<String> = e.flip_log.iter().take(400).map(|(t, d, q)| format!("[{t:.3}, {d}, {:.4e}, {:.4e}, {:.3}, {:.3}]", q[0], q[1], q[2], q[3])).collect();
+        eprintln!("LCGHARM flips: {{\"n\": {}, \"log\": [{}]}}", e.flip_log.len(), v.join(", "));
+    }
     eprintln!(
         "LCGTHREAD: {{\"lcg_secs\": {:.3}, \"conflicts\": {}, \"restarts\": {}, \"rounds\": {}, \"learned\": {}, \"solutions\": {}, \"closed_at\": {}, \"unknown_leaves\": {}, \"leaf_lps\": {}, \"leaf_lp_secs\": {:.3}, \"tree_clauses\": {}, \"tree_sols\": {}, \"ticks\": {}, \"leaf_proofs\": {}, \"leaf_closed_noproof\": {}, \"p_lcg\": {:.4e}, \"p_tree\": {:.4e}, \"t_lcg\": {:.3}, \"t_tree\": {:.3}, \"to_tree\": {}, \"to_lcg\": {}, \"root_wait_secs\": {:.3}, \"root_waits\": {}, \"q_jobs\": {}, \"q_helped\": {}, \"q_help_secs\": {:.3}, \"q_self\": {}, \"q_self_secs\": {:.3}, \"q_maxlen\": {}, \"q_delay_avg\": {:.4}, \"q_delay_max\": {:.4}, \"q_nogoods\": {}, \"q_nogood_len_avg\": {:.2}, \"q_unknown\": {}, \"q_wait_secs\": {:.3}, \"q_sols\": {}, \"lim_delays\": {}, \"lim_delay_avg\": {:.4}, \"lim_delay_max\": {:.4}, \"lim_overtaken\": {}, \"g_lcg\": [{:.4e}, {:.4e}], \"g_tree\": [{:.4e}, {:.4e}], \"g_dup\": {}, \"rc_made\": {}, \"rc_make_secs\": {:.3}, \"rc_added\": {}, \"rc_dup\": {}, \"rc_conflicts\": {}, \"rc_tightened\": {}, \"rc_retargets\": {}, \"rc_live\": {}}}",
         s(0) as f64 * 1e-6,
@@ -1167,6 +1185,10 @@ pub(crate) fn spawn(
                     e.parked_at = now;
                     e.parked_z = sh.limit_z();
                     e.flips[0] += 1;
+                    if harm_on() {
+                        let q = [e.p_lcg, e.p_tree, e.t_lcg, e.t_tree];
+                        e.flip_log.push((now, 0, q));
+                    }
                     sh.role.store(ROLE_TREE, Ordering::Release);
                 }
             }
