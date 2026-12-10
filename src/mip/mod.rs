@@ -9573,7 +9573,7 @@ pub(crate) fn bigmcyc_nclauses() -> usize {
 ///   出どころ `struct`) に入れ、伝播で効かせる。前処理の後の問題 (外側の主の求解) から作る。再スタートの後は、その問題から作り直す
 pub(crate) fn structcut(c: char) -> bool {
     static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-    let v = V.get_or_init(|| env_str!("ENOMOTO_MIP_STRUCTCUT").filter(|v| v != "0" && v != "off").map(|v| v.to_string()).unwrap_or_default());
+    let v = V.get_or_init(|| env_str!("ENOMOTO_MIP_STRUCTCUT").filter(|v| *v != "0" && *v != "off").map(|v| v.to_string()).unwrap_or_default());
     v.contains(c)
 }
 
