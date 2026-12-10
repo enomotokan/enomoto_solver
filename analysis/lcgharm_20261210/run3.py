@@ -20,7 +20,8 @@ sys.path.insert(0, str(WT / "scripts")); sys.path.insert(0, str(WT / "analysis/c
 import run_miplib_benchmark as rb  # noqa: E402
 import probs  # noqa: E402
 
-ARMS = {"def": None, "w": "efizow", "wp": "efizowp", "wc": "efizowc", "wpc": "efizowpc"}
+# w の既定化 (efizo → efizow) の後に回すので、def は前の既定 efizo を明示して入れる (w は今の既定 = 印なし)
+ARMS = {"def": "efizo", "w": None}
 VOL = ["neos5", "neos-911970"]
 LP = [x["problem"] for x in json.loads((WT / "analysis/lcgproof_20261207/picked.json").read_text())["picked"]]
 JOBS = [("p58", p, [1, 2, 3], 60, ["def", "w"]) for p in probs.PROBS]
