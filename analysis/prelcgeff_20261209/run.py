@@ -30,6 +30,9 @@ CFGS = {
     "APQJ0": {"ENOMOTO_MIP_PRELCG": "APQJ", "ENOMOTO_MIP_LCGTHREAD": "0"},
     # ROOTLCG (analysis/rootlcg_20261206、根でも全体の LCG) と K (lpprobe の後の回を根の LP の後へ)・RR2 me (根の再スタートの判定)
     "R": {"ENOMOTO_MIP_ROOTLCG": "l"},
+    "Ro": {"ENOMOTO_MIP_ROOTLCG": "lo"},
+    "APQJURo": {"ENOMOTO_MIP_PRELCG": "APQJU", "ENOMOTO_MIP_ROOTLCG": "lo"},
+    "APQJUKRo": {"ENOMOTO_MIP_PRELCG": "APQJUK", "ENOMOTO_MIP_ROOTLCG": "lo"},
     "APQJUR": {"ENOMOTO_MIP_PRELCG": "APQJU", "ENOMOTO_MIP_ROOTLCG": "l"},
     "APQJUK": {"ENOMOTO_MIP_PRELCG": "APQJUK"},
     "APQJUKR": {"ENOMOTO_MIP_PRELCG": "APQJUK", "ENOMOTO_MIP_ROOTLCG": "l"},
