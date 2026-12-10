@@ -17062,6 +17062,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 // 試作 `ENOMOTO_MIP_FACECUT` (既定では使わない、analysis/sepeff_20261120/): 最適面の中の別の頂点で分離したカットを足す
                 if cut_ok && self.snap.is_none() && !self.root_gap_closed() {
                     self.facecut_probe();
+                    // 試作 `ENOMOTO_MIP_ROWSYMH` の診断 `c` ([`Solver::rowsym_probe`]): 目的で崩れる行の対称性の不等式の数えと下界の伸び
+                    self.rowsym_probe();
                 }
                 root_cut_secs = t_cut.elapsed().as_secs_f64();
                 if !self.params.submip && (rootrestart2('e') || rootrestart2('m')) {
@@ -26370,7 +26372,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 // (a): LCG の 1 回の前後の実質の残りの減り
                 let weff1 = w1 - closed1;
                 let a = (weff0 - weff1).max(0.0);
-                let (pt, pl) = (tree_dp - bpart, a + bpart);
+                // 試作 `j` (既定に含めない、analysis/lcgbank1t_20261210): (b) は木の窓の減りに LCG の節が効いた分で、木と LCG の
+                // どちらか一方だけでは出ない共同の成果なので、半分ずつ両腕に付ける (2 者の協力の Shapley 値。決め打ちの値なし)。
+                // 全部を LCG に付けると、木の成果が 0 のまま取り分が 1 に張り付き、木が測り直されない (noswot 種 1・net12 種 1・wachplan 種 2 の 1T)
+                // 試作 `x` (同上): (b) はどちらの腕にも付けない (どちらが効いたか分からない共同の成果。LCGTHREAD の `g` と同じ扱い)
+                let bl = if lcgbank('j') { 0.5 * bpart } else { bpart };
+                let (pt, pl) = if lcgbank('x') { (tree_dp - bpart, a) } else { (tree_dp - bl, a + bl) };
                 // `g`: 試し直しの窓 (戻した腕の秒が 0 のまま回った) の秒を腕ごとに溜める
                 if b.e_n > 0.0 && b.e_tl <= 0.0 {
                     b.e_rl += used;

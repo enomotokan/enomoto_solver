@@ -10,7 +10,7 @@ import run_miplib_benchmark as rb  # noqa: E402
 TL = int(os.environ.get("TL", "600"))
 EXTRA = json.loads((D / os.environ.get("TAGS", "tags.json")).read_text())
 OUT = D / os.environ.get("OUT", "res.jsonl")
-KEEP = re.compile(r"MIP: solve returned|root bound|Result:|MIP: IBCOUNT|MIP: restart [0-9]+ \(|MIP: probing: skipped|IMPLAGG|implied bound cuts")
+KEEP = re.compile(r"MIP: solve returned|root bound|Result:|MIP: IBCOUNT|MIP: IBCARRY|MIP: restart [0-9]+ \(|MIP: probing: skipped|IMPLAGG|implied bound cuts")
 done = {json.loads(l)["name"] for l in OUT.read_text().splitlines() if l.strip()} if OUT.exists() else set()
 (D / "logs").mkdir(exist_ok=True)
 COMMIT = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=WT, capture_output=True, text=True).stdout.strip()
