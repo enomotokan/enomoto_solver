@@ -1,4 +1,4 @@
-"""分担表 2 (r3・yR・def) の集計: python analysis/lcgbank1t_20261210/summ2.py res2_*.jsonl
+"""分担表 2・3 (r3・yR・r4 と def) の集計: python analysis/lcgbank1t_20261210/summ2.py res2_*.jsonl res3_*.jsonl
 - (集合, 種) ごと、腕 (r3・yR) ごとに 腕/def の秒の比 (幾何平均、問題単位のブートストラップの 95% 区間。秒は 1 秒で下を切り、時間切れは上限の 2 倍)、
   解けた数 (最適・実行不能)、答えの食い違い (どちらも最適で目的値が違う)、比が 1.3 倍を超えるか 1/1.3 未満の問題を出す。"""
 import json, math, random, sys, collections
@@ -16,7 +16,7 @@ for k, v in R.items():
     grp[k[:2]].append((k[2], v))
 random.seed(1)
 for g, items in sorted(grp.items()):
-    for a in ("r3", "yR"):
+    for a in [x for x in ("r3", "yR", "r4") if any(x in v for _, v in items)]:
         rows = [(p, v[a], v["def"]) for p, v in items if a in v and "def" in v]
         lr = [math.log(sec(x) / sec(d)) for _, x, d in rows]
         bs = sorted(math.exp(sum(random.choice(lr) for _ in lr) / len(lr)) for _ in range(2000))
