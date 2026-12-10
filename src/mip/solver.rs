@@ -5544,6 +5544,8 @@ pub(super) struct RlppShared {
     stat: [std::sync::atomic::AtomicU64; 5],
     /// `w`: LCG の専用のスレッドの受け口
     lcg: Option<std::sync::Arc<super::lcgthread::Shared>>,
+    /// `w`: LCG に渡した行の写し (HNG2 の LRNCUT の診断が主から [`Solver::rlpp_rows_since`] で読む。LCG が取り出しても消えない)
+    seen: std::sync::Mutex<Vec<super::rcrow::RcRow>>,
 }
 
 /// [`rootlpp`] の `t`: 主の側の状態 (外側の根ごと)
@@ -31497,6 +31499,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             sh: std::sync::Arc::new(RlppShared {
                 fixes: std::sync::Mutex::new(Vec::new()),
                 stat: Default::default(),
+                seen: std::sync::Mutex::new(Vec::new()),
                 lcg: if rootlpp('w') { self.lcgt.as_ref().map(|h| h.sh.clone()).or_else(|| self.shared.as_ref().and_then(|s| s.lcgt.lock().unwrap().clone())) } else { None },
             }),
             h: None,
@@ -31524,6 +31527,22 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
         }
         RLPP_MAIN.with(|c| *c.borrow_mut() = Some(m));
+    }
+
+    /// `ROOTLPP` の `w` ([`rootlpp`]): 手伝いが LCG に渡した行のうち、位置 `pos` から先の写しを返し、`pos` を進める (主のスレッドから、
+    /// 根のカットのループの間。並べて回していなければ空)
+    pub(super) fn rlpp_rows_since(&self, pos: &mut usize) -> Vec<super::rcrow::RcRow> {
+        RLPP_MAIN.with(|c| {
+            c.borrow()
+                .as_ref()
+                .map(|m| {
+                    let g = m.sh.seen.lock().unwrap();
+                    let v = g[(*pos).min(g.len())..].to_vec();
+                    *pos = g.len();
+                    v
+                })
+                .unwrap_or_default()
+        })
     }
 
     /// `t`: 箱の固定を取り込む。`last` (根の終わり) なら伝播で矛盾したものも入れる (呼び手が暫定解を最適とする)。取り込んだ境界の数を返す
@@ -32161,10 +32180,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     if let Some(l) = rl_lcg.as_ref().filter(|_| bad[k] && !genint && matches!(st, LpStatus::ObjectiveBound | LpStatus::Optimal)) {
                         let t = Instant::now();
                         let r = self.rc_row_build();
-                        if r.is_some() {
+                        if let Some(row) = r.as_ref() {
                             RLPP_SH.with(|c| {
                                 if let Some(s) = c.borrow().as_ref() {
                                     s.stat[4].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                                    s.seen.lock().unwrap().push(row.clone());
                                 }
                             });
                         }
