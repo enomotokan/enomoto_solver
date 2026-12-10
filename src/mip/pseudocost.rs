@@ -112,7 +112,8 @@ pub struct Pseudocost {
 /// 値の文字で変更を 1 つずつ選べる (負ける問題の切り分け用、analysis/hynormw_20261209): `p` 擬似費用の項、`c` 打ち切りの項、`i` 推論・衝突の項
 /// (`s` の床 0.1 をやめる)。`1` (や文字を含まない値) は全部 (`pci`)。`p` はさらに `e` (向きの値の下限を平均の 1e-6 倍にするだけ) と
 /// `f` (平均の下限 0.1 をやめ、観測の向きの平均の積で割るだけ) に分けられる (`p` = `ef`)。`g` は `f` のうち下限 0.1 をやめるだけ
-/// (平均は今と同じ [`Pseudocost::avg_down`]・[`Pseudocost::avg_up`] (観測のない向きは 1.0) で、候補の見積り (`cost_down`・`cost_up`) と同じもの)
+/// (平均は今と同じ [`Pseudocost::avg_down`]・[`Pseudocost::avg_up`] (観測のない向きは 1.0) で、候補の見積り (`cost_down`・`cost_up`) と同じもの)。
+/// `h` は観測のない向きの平均を他方の向きの平均にする (見積りと正規化の両方で。下限 0.1 は今のまま)
 pub fn hynorm() -> bool {
     !hynorm_mode().is_empty()
 }
@@ -122,7 +123,7 @@ pub fn hynorm_mode() -> &'static str {
     static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     V.get_or_init(|| match std::env::var("ENOMOTO_MIP_HYNORM") {
         Ok(v) if !v.is_empty() && v != "0" && v != "off" => {
-            let m: String = v.chars().filter(|c| "pciefg".contains(*c)).collect();
+            let m: String = v.chars().filter(|c| "pciefgh".contains(*c)).collect();
             if m.is_empty() { "pci".to_string() } else { m }
         }
         _ => String::new(),
@@ -420,12 +421,26 @@ impl Pseudocost {
         });
     }
 
+    /// 観測のない向きの平均は 1.0。試作 `ENOMOTO_MIP_HYNORM` の `h` ([`hynorm_mode`]) では、他方の向きに観測があればその平均を使う
+    /// (候補の見積り `cost_up`・`cost_down` と、点数の正規化の平均の両方で同じもの。両方なければ 1.0 のまま)
     fn avg_up(&self) -> f64 {
-        if self.total_n_up > 0 { self.total_up / self.total_n_up as f64 } else { 1.0 }
+        if self.total_n_up > 0 {
+            self.total_up / self.total_n_up as f64
+        } else if self.total_n_down > 0 && hynorm_mode().contains('h') {
+            self.total_down / self.total_n_down as f64
+        } else {
+            1.0
+        }
     }
 
     fn avg_down(&self) -> f64 {
-        if self.total_n_down > 0 { self.total_down / self.total_n_down as f64 } else { 1.0 }
+        if self.total_n_down > 0 {
+            self.total_down / self.total_n_down as f64
+        } else if self.total_n_up > 0 && hynorm_mode().contains('h') {
+            self.total_up / self.total_n_up as f64
+        } else {
+            1.0
+        }
     }
 
     /// 上向きの単位あたりコスト (観測が少なければ全体平均と混ぜる)。
