@@ -4489,6 +4489,11 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
             if comp_r.is_none() && outer_first(&params) && !compsplit::in_child() {
                 know::begin(prob.n);
             }
+            // 診断 (IBCARRY): 木の問題ごとのプロービングの含意の数 (再スタートの前後で比べる)
+            if params.verbose && !params.submip && comp_r.is_none() {
+                let (n01, ncont) = prob.implied_bounds.iter().fold((0usize, 0usize), |(a, b), &(_, _, k, _, _)| if prob.is_int[k as usize] { (a + 1, b) } else { (a, b + 1) });
+                eprintln!("MIP: IBCOUNT: restarts {} cols {} implied bounds {} (on integer columns {n01}, on continuous columns {ncont}) conflict edges {}", params.restarts, prob.n, prob.implied_bounds.len(), prob.conflict_edges.len());
+            }
             // 試作 `ENOMOTO_MIP_KNOWREAD` の `b` ([`know::read_has`]、既定は切): 再スタートの子の木の問題に、倉庫の K1 (境界) と K2 (衝突の組) のうち
             // 親が子に引き継ぐもの (自分の暫定解・利用者の打ち切り値) だけで決めた刈りの上限 ([`know::restart_ref`]。親は子の結果を自分の暫定解と
             // 比べて採るので、子が「解なし」でも答えは正しい) で使えるもの (対称性・支配の札は除く) を入れる。倉庫は子の前処理の後の列に写してある
