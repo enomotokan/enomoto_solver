@@ -22,6 +22,7 @@ pub(crate) mod prelcg;
 pub(crate) mod scceq;
 pub(crate) mod eqlit;
 pub(crate) mod symkeep;
+pub(crate) mod rowsym;
 pub(crate) mod know;
 pub(crate) mod rcrow;
 pub(crate) mod regprobe;
@@ -3589,15 +3590,31 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
         };
         let tf = std::time::Instant::now();
         let (sym, _, cols) = sympre::detect_seeded(p, tc, tunable!("ENOMOTO_T_MIP_SYM_TRIES", 2000usize, usize), wc, lc, &[], None, &[], params.verbose);
-        let gens = sym.map(|s| s.generators).unwrap_or_default();
+        let mut gens = sym.map(|s| s.generators).unwrap_or_default();
+        // 試作 `ENOMOTO_MIP_SYMKEEP` の `r` (ROWSYMH の段 1 の数え): 守る元の群を、目的を見ない行だけの群 G_row にする
+        if symkeep::has('r') {
+            let mut q = p.clone();
+            q.cost.iter_mut().for_each(|c| *c = 0.0);
+            gens = sympre::detect_seeded(&q, tc, tunable!("ENOMOTO_T_MIP_SYM_TRIES", 2000usize, usize), wc, lc, &[], None, &[], false).0.map(|s| s.generators).unwrap_or_default();
+        }
         if symkeep::on() {
-            symkeep::set_front(p.n, gens.clone());
+            symkeep::set_front(p.n, gens.clone(), tf.elapsed().as_secs_f64());
             symkeep::stage("original problem", p);
         }
         if prelcg::has('F') {
             prelcg::note_front_secs(tf.elapsed().as_secs_f64());
             prelcg::set_front_gens(gens, cols, params.verbose);
         }
+    }
+    // 試作 `ENOMOTO_MIP_ROWSYMH` の診断 `d` ([`rowsym::front`]): 元の問題の G と行だけの群 G_row を検出して形を出す (道筋は変えない)
+    if rowsym::diag() && use_presolve && outer_first(&params) {
+        let tc = tunable!("ENOMOTO_T_MIP_SYM_TIME", 0.3, f64);
+        let caps = if presolve_work() {
+            (tunable!("ENOMOTO_T_MIP_PRESOLVE_WORK_SYM", 2.5e7, f64) as u64, tunable!("ENOMOTO_T_MIP_PRESOLVE_WORK_SYM_LOG", 1.3e8, f64) as u64)
+        } else {
+            (u64::MAX, u64::MAX)
+        };
+        rowsym::front(p, if presolve_work() { tc * presolve_work_safe() } else { tc }, caps);
     }
     let presolved = if use_presolve {
         match side.as_ref().filter(|s| s.time_shared()) {
@@ -4489,6 +4506,117 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
             if comp_r.is_none() && outer_first(&params) && !compsplit::in_child() {
                 know::begin(prob.n);
             }
+            // 試作 `ENOMOTO_MIP_IBCARRY` ([`know::ibcarry_on`]、既定は切、analysis/ibcarry_20261210): 再スタートの子の木の問題に、前の木の問題の
+            // プロービングの含意 (倉庫で K1・K2 と同じ決まりで写した物) のうち、ここでも意味があって (y が 0-1 で固定されず、x_k も固定されず、
+            // b が今の境界より締まる)、ここの含意に同じか締まった物が無い物を足す。0-1 列への含意は衝突の組にあれば足さない (同じ中身)。
+            // 本数はプロービングの含意の上限 ([`probe_edge_caps`]) まで。木に対称性の扱いがある求解では持ち越さない (安全側)
+            let prob = if know::ibcarry_on() && !params.submip && comp_r.is_none() && outer_solve(&params) && know::cols() == prob.n {
+                let mut prob = prob;
+                if params.restarts > 0 {
+                    let t0 = std::time::Instant::now();
+                    let carried = know::ib_take(prob.n);
+                    // 試し `x` (fuzz の力を上げる用): 子が作り直した含意を捨て、持ち越した物だけを使う (写しの誤りを表に出しやすくする)
+                    if env_str!("ENOMOTO_MIP_IBCARRY").is_some_and(|v| v.contains('x')) {
+                        prob.implied_bounds.clear();
+                    }
+                    let (mut live, mut added) = (0usize, 0usize);
+                    if !know::sym_active() && !carried.is_empty() {
+                        let cap = probe_edge_caps(prob.nnz).1;
+                        let mut best: std::collections::HashMap<(u32, bool, u32, bool), f64> = std::collections::HashMap::new();
+                        for &(y, v, k, u, b) in &prob.implied_bounds {
+                            let e = best.entry((y, v, k, u)).or_insert(b);
+                            *e = if u { e.min(b) } else { e.max(b) };
+                        }
+                        let edges: std::collections::HashSet<(u32, u32)> = prob.conflict_edges.iter().map(|&(a, b)| (a.min(b), a.max(b))).collect();
+                        let n = prob.n;
+                        for (y, v, k, u, b) in carried {
+                            let (yy, kk) = (y as usize, k as usize);
+                            if yy >= n || kk >= n || yy == kk || !prob.is_int[yy] || prob.col_lo[yy] != 0.0 || prob.col_up[yy] != 1.0 || !(prob.col_lo[kk] < prob.col_up[kk]) {
+                                continue;
+                            }
+                            // 整数列への含意は値を整数に丸める (締める向き。前処理の尺度は整数列では 1)
+                            let b = if prob.is_int[kk] { if u { (b + 1e-9).floor() } else { (b - 1e-9).ceil() } } else { b };
+                            if (u && b >= prob.col_up[kk] - 1e-9) || (!u && b <= prob.col_lo[kk] + 1e-9) {
+                                continue;
+                            }
+                            // 境界の外 (反対側の境界を越える) の含意は y = v が成り立たないことを言うので、ここでは足さない (固定はプロービングの仕事)
+                            if (u && b < prob.col_lo[kk] - 1e-9) || (!u && b > prob.col_up[kk] + 1e-9) {
+                                continue;
+                            }
+                            live += 1;
+                            if best.get(&(y, v, k, u)).is_some_and(|&c| if u { c <= b + 1e-9 } else { c >= b - 1e-9 }) {
+                                continue;
+                            }
+                            if prob.is_int[kk] && prob.col_lo[kk] == 0.0 && prob.col_up[kk] == 1.0 {
+                                let ly = 2 * y + if v { 0 } else { 1 };
+                                let lk = 2 * k + if u { 0 } else { 1 };
+                                if edges.contains(&(ly.min(lk), ly.max(lk))) {
+                                    continue;
+                                }
+                            }
+                            if prob.implied_bounds.len() >= cap {
+                                break;
+                            }
+                            prob.implied_bounds.push((y, v, k, u, b));
+                            best.insert((y, v, k, u), b);
+                            added += 1;
+                        }
+                    }
+                    // `ENOMOTO_MIP_IBCARRY_LOG` (fuzz の力の確かめ用): verbose でなくても 1 行出す
+                    if params.verbose || env_str!("ENOMOTO_MIP_IBCARRY_LOG").is_some() {
+                        eprintln!("MIP: IBCARRY: restart {}: {added} implied bounds added ({live} still meaningful of those carried; {} after; sym {}) ({:.3}s)", params.restarts, prob.implied_bounds.len(), know::sym_active(), t0.elapsed().as_secs_f64());
+                    }
+                }
+                know::ib_set(prob.n, &prob.implied_bounds);
+                prob
+            } else {
+                prob
+            };
+            // 診断 (IBCARRY): 木の問題ごとのプロービングの含意の数 (再スタートの前後で比べる)
+            if params.verbose && !params.submip && comp_r.is_none() {
+                let (n01, ncont) = prob.implied_bounds.iter().fold((0usize, 0usize), |(a, b), &(_, _, k, _, _)| if prob.is_int[k as usize] { (a + 1, b) } else { (a, b + 1) });
+                eprintln!("MIP: IBCOUNT: restarts {} cols {} implied bounds {} (on integer columns {n01}, on continuous columns {ncont}) conflict edges {}", params.restarts, prob.n, prob.implied_bounds.len(), prob.conflict_edges.len());
+                // 親 (前の木の問題) の含意のうち、この問題でもまだ意味のある物 (y が 0-1 で固定されず、x_k も固定されず、b が今の境界より締まる) と、
+                // そのうちこの問題の含意 (作り直した物) に同じか締まった物が無い数。列の数が同じとき (列の番号が同じとみなす) だけ比べる
+                static PARENT_IB: std::sync::Mutex<Option<(usize, Vec<(u32, bool, u32, bool, f64)>)>> = std::sync::Mutex::new(None);
+                let mut g = PARENT_IB.lock().unwrap_or_else(|e| e.into_inner());
+                if params.restarts > 0 {
+                    if let Some((pn, pib)) = g.as_ref().filter(|(pn, _)| *pn == prob.n) {
+                        let _ = pn;
+                        let mut best: std::collections::HashMap<(u32, bool, u32, bool), f64> = std::collections::HashMap::new();
+                        for &(y, v, k, u, b) in &prob.implied_bounds {
+                            let e = best.entry((y, v, k, u)).or_insert(b);
+                            *e = if u { e.min(b) } else { e.max(b) };
+                        }
+                        let edge_set: std::collections::HashSet<(u32, u32)> = prob.conflict_edges.iter().map(|&(a, b)| (a.min(b), a.max(b))).collect();
+                        let (mut live, mut miss, mut live01, mut miss01) = (0usize, 0usize, 0usize, 0usize);
+                        for &(y, v, k, u, b) in pib {
+                            let (yy, kk) = (y as usize, k as usize);
+                            if yy >= prob.n || kk >= prob.n || !prob.is_int[yy] || prob.col_lo[yy] != 0.0 || prob.col_up[yy] != 1.0 || prob.col_lo[kk] >= prob.col_up[kk] {
+                                continue;
+                            }
+                            if (u && b >= prob.col_up[kk] - 1e-9) || (!u && b <= prob.col_lo[kk] + 1e-9) {
+                                continue;
+                            }
+                            let absent = best.get(&(y, v, k, u)).is_none_or(|&c| if u { c > b + 1e-9 } else { c < b - 1e-9 });
+                            if prob.is_int[kk] && prob.col_lo[kk] == 0.0 && prob.col_up[kk] == 1.0 {
+                                // 0-1 列への含意は衝突の組 {y = v, x_k = 1} (x_k ≤ 0) / {y = v, x_k = 0} (x_k ≥ 1) と同じ中身
+                                live01 += 1;
+                                let ly = 2 * y + if v { 0 } else { 1 };
+                                let lk = 2 * k + if u { 0 } else { 1 };
+                                if absent && !edge_set.contains(&(ly.min(lk), ly.max(lk))) {
+                                    miss01 += 1;
+                                }
+                            } else {
+                                live += 1;
+                                miss += usize::from(absent);
+                            }
+                        }
+                        eprintln!("MIP: IBCOUNT: from the previous tree problem: {} implied bounds; on non-binary columns still meaningful here {live}, of which missing here {miss}; on binary columns {live01}, of which missing here (also not a conflict edge) {miss01}", pib.len());
+                    }
+                }
+                *g = Some((prob.n, prob.implied_bounds.clone()));
+            }
             // 試作 `ENOMOTO_MIP_KNOWREAD` の `b` ([`know::read_has`]、既定は切): 再スタートの子の木の問題に、倉庫の K1 (境界) と K2 (衝突の組) のうち
             // 親が子に引き継ぐもの (自分の暫定解・利用者の打ち切り値) だけで決めた刈りの上限 ([`know::restart_ref`]。親は子の結果を自分の暫定解と
             // 比べて採るので、子が「解なし」でも答えは正しい) で使えるもの (対称性・支配の札は除く) を入れる。倉庫は子の前処理の後の列に写してある
@@ -4602,6 +4730,25 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
                 }
                 let mut x = crate::presolve::scaling::unscale_x(&scaling, &x);
                 postsolve_clip(p, &mut x, params.verbose);
+                // 試作 `ENOMOTO_MIP_ROWSYMH` の `h`: 入れ替えの数えを 1 行
+                if rowsym::heur() && outer_level && params.verbose {
+                    if let Some(l) = rowsym::heur_line() {
+                        eprintln!("{l}");
+                    }
+                }
+                // 試作 `ENOMOTO_MIP_ROWSYMH` の `d` ([`rowsym::finish`]): 最初の暫定解の改善の幅を出す (道筋は変えない)
+                if rowsym::diag() && outer_level {
+                    let back = |y: &[f64]| {
+                        let mut v = y.to_vec();
+                        for step in postsolve.iter().rev() {
+                            step.apply(&mut v);
+                        }
+                        let mut v = crate::presolve::scaling::unscale_x(scaling, &v);
+                        postsolve_clip(p, &mut v, false);
+                        v
+                    };
+                    rowsym::finish(p, prob.n, &back, &scaling.d);
+                }
                 if p.is_feasible(&x, 1e-6) {
                     let z_orig = p.objective(&x);
                     let shift = z_orig - prob.objective(&xr);
@@ -4868,7 +5015,12 @@ fn pre_staged<T>(name: &'static str, prob: &mut MipProblem, f: impl FnOnce(&mut 
     let (mk, z0) = (premarg::begin(name), if on { fixed_nnz(prob) } else { 0 });
     // 試作 `ENOMOTO_MIP_SYMKEEP` の `x` ([`symkeep::after_step`]): 推論の段が締めた境界を、段の前に成り立っていた元の群の軌道で広げる
     let sk = symkeep::before_step(name, prob);
+    // 試作 `ENOMOTO_MIP_ROWSYMH` の `d` ([`rowsym::after_step`]): 締めた境界を元の G・G_row で閉じたら何本増えるかを数える (置かない)
+    let rs = if rowsym::diag() { rowsym::before_step(name, prob) } else { None };
     let r = f(prob);
+    if let Some(b) = rs {
+        rowsym::after_step(b, prob);
+    }
     if let Some(b) = sk {
         symkeep::after_step(b, prob);
     }
@@ -6422,11 +6574,19 @@ fn add_symmetry_rows(prob: MipProblem, params: &MipParams, postsolve: &mut Vec<c
         let free: Vec<bool> = (0..prob.n).map(|j| prob.col_lo[j] < prob.col_up[j]).collect();
         let gens: &[Vec<usize>] = sym.as_ref().map(|s| &s.generators[..]).unwrap_or(&[]);
         let (g, m, o, mx) = symkeep::group_stats(prob.n, gens, Some(&free));
-        let held = if symkeep::has('c') { symkeep::valid_on(&prob).len() } else { 0 };
-        eprintln!("MIP: SYMKEEP detected{}: {g} generators, {m} moved free columns, {o} orbits (largest {mx}); original generators holding and passed as seeds {held}", if restart { " at a restart" } else { "" });
+        let tv = std::time::Instant::now();
+        // 種のうち今の問題で成り立つ数は、診断の `d` のときだけ数える (数えるのに生成元を確かめ直すので)
+        let held = if symkeep::has('c') && symkeep::has('d') { symkeep::valid_idx(&prob).len() } else { 0 };
+        eprintln!("MIP: SYMKEEP detected{}: {g} generators, {m} moved free columns, {o} orbits (largest {mx}); original generators holding and passed as seeds {held} (counted in {:.3}s)", if restart { " at a restart" } else { "" }, tv.elapsed().as_secs_f64());
         if let Some(l) = symkeep::ex_line() {
             eprintln!("MIP: SYMKEEP expanded{}: {l}", if restart { " at a restart" } else { "" });
         }
+    }
+    // 試作 `ENOMOTO_MIP_ROWSYMH` の `d` ([`rowsym::post`]): 木の問題の G_row を検出し、検出した G と並べて出す
+    // `h` ([`rowsym::improve_point`]) も、ここで検出した G_row を使う
+    if (rowsym::diag() || rowsym::heur()) && !in_sub && !restart {
+        let gens: &[Vec<usize>] = sym.as_ref().map(|s| &s.generators[..]).unwrap_or(&[]);
+        rowsym::post(&prob, gens, sym_time, sym_caps, verbose);
     }
     drop(normed);
     drop(view);
@@ -6592,7 +6752,7 @@ fn add_symmetry_rows(prob: MipProblem, params: &MipParams, postsolve: &mut Vec<c
     // 完全オービトープは探索中の固定 (orbitopal fixing) で扱い、残りの生成元だけ lex-leader の行にする
     symmetry::prof_mark("twins_amo", t0.elapsed().as_secs_f64());
     let (mut orbs, mut used) = if env_str!("ENOMOTO_MIP_NO_ORBITOPE").is_none() { symmetry::find_orbitopes(&prob, &sym) } else { (Vec::new(), vec![false; sym.generators.len()]) };
-    // 試作 `ENOMOTO_MIP_ORBGRP` (既定は切、[`symmetry::find_orbitopes_grp`]、analysis/orbgrp_20261209): 上で使わなかった成分を、群の構造から
+    // `ENOMOTO_MIP_ORBGRP` (既定 `m`、`0` で切。[`symmetry::find_orbitopes_grp`]、analysis/orbgrp_20261209・symdef_20261209): 上で使わなかった成分を、群の構造から
     // 完全オービトープにする (生成元が 2-巡回の形でなくても、列の上の群が対称群なら)
     if symmetry::orbgrp() && env_str!("ENOMOTO_MIP_NO_ORBITOPE").is_none() {
         let tg = std::time::Instant::now();
@@ -9230,6 +9390,8 @@ pub(crate) struct BigmEff {
     pub tree_cands: u64,
     /// 止めると決めたときの経った秒
     pub stop_at: f64,
+    /// 節の本数 (分離で見た最大、診断)
+    pub clauses: u64,
 }
 
 pub(crate) static BIGMCYC_EFF: std::sync::Mutex<Option<BigmEff>> = std::sync::Mutex::new(None);
@@ -9251,6 +9413,7 @@ pub(crate) fn bigmcyc_stopped() -> bool {
 pub(crate) fn bigmcyc_note_sep(secs: f64, ncand: usize, in_root: bool, elapsed: f64, threads: usize, verbose: bool) {
     let mut g = BIGMCYC_EFF.lock().unwrap();
     let Some(e) = g.as_mut() else { return };
+    e.clauses = e.clauses.max(bigmcyc_nclauses() as u64);
     if in_root {
         e.root_sep += secs;
         e.t_s += secs;
@@ -9342,7 +9505,8 @@ pub(crate) fn bigmcyc_root_end(loop_secs: f64, loop_gain: f64, verbose: bool) {
 /// [`bigmcyc_eff`]: 勘定の 1 行 (診断)
 pub(crate) fn bigmcyc_eff_line(e: &BigmEff) -> String {
     format!(
-        "rounds {} (with clauses {}), clauses chosen {} of {} cuts, root separation {:.3}s, root LP share {:.3}s, stage {:.3}s progress {:.4}, share {}, tree separation {:.3}s in {} calls ({} candidates), stopped {} at {:.2}s",
+        "clauses {}, rounds {} (with clauses {}), clauses chosen {} of {} cuts, root separation {:.3}s, root LP share {:.3}s, stage {:.3}s progress {:.4}, share {}, tree separation {:.3}s in {} calls ({} candidates), stopped {} at {:.2}s",
+        e.clauses,
         e.rounds,
         e.rounds_with,
         e.chosen,
@@ -9394,6 +9558,11 @@ pub(crate) fn bigmcyc_violated(p: &MipProblem, x: &[f64]) -> Vec<(Vec<(usize, f6
     viol.sort_by(|a, b| b.0.total_cmp(&a.0));
     viol.truncate(tunable!("ENOMOTO_T_MIP_BIGMCYC_SEP", 300usize, usize));
     viol.into_iter().map(|(_, i)| clause_row(&cl[i])).collect()
+}
+
+/// [`bigmcyc_violated`] がこのスレッドで最後に作った節の本数 (診断)
+pub(crate) fn bigmcyc_nclauses() -> usize {
+    BIGMCYC_CL.with(|c| c.borrow().as_ref().map_or(0, |(_, v)| v.len()))
 }
 
 /// 節 (文字 (列, 値) の組。同時には全部成り立たない) を行 Σ ≤ 右辺 にする: 文字 (y, 1) は y、(y, 0) は 1 − y で、和 ≤ 文字の数 − 1
