@@ -465,7 +465,7 @@
 | 4T 節が 1 本以上 | 36 | 25 / 24 | 167.0 / 168.8 | 1.011 |
 
 - 片方だけ解けた組:
-  - 1T: def だけが lectsched-5-obj 種 1。ce だけが gfd-schedulen180 種 3 と、もう 1 組。
+  - 1T: def だけが lectsched-5-obj 種 1。ce だけが gfd-schedulen180 種 3 (563 秒) と traininstance6 種 3 (591 秒)。traininstance6 は節 0 本で、道筋の揺れ。
   - 4T: def だけが graphdraw-domain 種 2。
 
 ### 節の本数 (ce の診断 `MIP: BIGMCYC e: final clauses N`)
