@@ -1,0 +1,113 @@
+"""HIGHSFIX の fuzz (HiGHS #3507・#3468 の形): 定義域の大きい連続列に小さい係数、ほかの列に大きい係数を混ぜた小さい MIP で、
+HiGHS と最適値を突き合わせる。python fuzz_smallcoef.py 問題数 [開始の種]
+- 整数列 3〜8 本 (0-1 か 0..10)、連続列 2〜5 本 (上限 1e3・1e6・1e9 のどれか)。行 3〜8 本 (≤・≥・等式)。
+- 係数は「ふつう (±1〜±5)」「大きい (±1e3〜±1e6、大 M)」「小さい (±1e-9〜±1e-5)」を混ぜる。小さい係数は連続列に多く置く。
+- 行の右辺は乱数の整数点 (連続列は 0 か上限の何割か) での活動量から作るので、実行可能な点が必ず 1 つある。
+- 比べ先は highspy (PYTHONPATH で 1.16.1 を前に置いて回す)。最初に HIGHSPY: <版> を標準エラーに出す。
+- 食い違い (状態か最適値) と、当方の解が元の行・境界・整数性を満たさないものを BAD。当方の方が良い値で当方の解が実行可能なら REFBAD (比べ先の誤り)。
+- スレッド数は ENOMOTO_MIP_THREADS を Model.solve に渡す。ENOMOTO_MIP_REL_GAP=1e-9 で回す。"""
+import importlib.metadata, os, random, sys, time
+import highspy
+from enomoto_solver import Model
+print("HIGHSPY:", importlib.metadata.version("highspy"), file=sys.stderr)
+inf = float("inf")
+THREADS = int(os.environ.get("ENOMOTO_MIP_THREADS", "0") or 0) or None
+
+
+def gen(seed):
+    g = random.Random(seed)
+    ni, nc, m = g.randint(3, 8), g.randint(2, 5), g.randint(3, 8)
+    lo, up, it = [], [], []
+    for _ in range(ni):
+        lo.append(0.0); up.append(1.0 if g.random() < 0.6 else 10.0); it.append(True)
+    for _ in range(nc):
+        lo.append(0.0); up.append(g.choice([1e3, 1e6, 1e9])); it.append(False)
+    n = ni + nc
+    x0 = [float(g.randint(int(lo[j]), int(up[j]))) if it[j] else up[j] * g.choice([0.0, 0.0, 0.1, 0.5, 1.0]) for j in range(n)]
+    rows, rlo, rup = [], [], []
+    for _ in range(m):
+        cols = g.sample(range(n), g.randint(2, min(n, 5)))
+        r = []
+        for j in cols:
+            k = g.random()
+            if not it[j] and k < 0.5:
+                a = g.choice([-1, 1]) * 10 ** g.uniform(-9, -5)
+            elif k < 0.75:
+                a = g.choice([-1, 1]) * float(g.randint(1, 5))
+            else:
+                a = g.choice([-1, 1]) * round(10 ** g.uniform(3, 6))
+            r.append((j, a))
+        act = sum(a * x0[j] for j, a in r)
+        t = g.randrange(4)
+        slack = g.choice([0.0, 0.0, 0.5, 1.0, 1e-6, 1e-3])
+        if t <= 1:
+            rlo.append(-inf); rup.append(act + slack)
+        elif t == 2:
+            rlo.append(act - slack); rup.append(inf)
+        else:
+            rlo.append(act); rup.append(act)
+        rows.append(r)
+    cost = [float(g.randint(-5, 5)) if it[j] else g.choice([0.0, 0.0, 1e-6, -1e-6, 1e-3]) for j in range(n)]
+    return lo, up, cost, it, rows, rlo, rup
+
+
+def feasible(lp, x, tol=1e-6):
+    lo, up, c, it, rows, rlo, rup = lp
+    for j, v in enumerate(x):
+        if v < lo[j] - tol * (1 + abs(lo[j])) or v > up[j] + tol * (1 + abs(up[j])) or (it[j] and abs(v - round(v)) > tol):
+            return False
+    for r, l, u in zip(rows, rlo, rup):
+        a = sum(v * x[j] for j, v in r)
+        if a < l - tol * (1 + abs(l)) or a > u + tol * (1 + abs(u)):
+            return False
+    return True
+
+
+def highs(lp):
+    lo, up, c, it, rows, rlo, rup = lp
+    h = highspy.Highs(); h.setOptionValue("output_flag", False); h.setOptionValue("mip_rel_gap", 1e-9)
+    K = highspy.kHighsInf
+    for j in range(len(lo)):
+        h.addVar(lo[j], up[j]); h.changeColCost(j, c[j])
+        if it[j]:
+            h.changeColIntegrality(j, highspy.HighsVarType.kInteger)
+    for r, l, u in zip(rows, rlo, rup):
+        h.addRow(l if l > -inf else -K, u if u < inf else K, len(r), [a for a, _ in r], [b for _, b in r])
+    h.run()
+    return h.modelStatusToString(h.getModelStatus()), h.getInfo().objective_function_value
+
+
+def ours(lp):
+    lo, up, c, it, rows, rlo, rup = lp
+    M = Model(); xs = [M.add_variable(int if it[j] else float, lo[j], up[j]) for j in range(len(lo))]
+    M.set_objective(sum(cc * x for cc, x in zip(c, xs)))
+    for r, l, u in zip(rows, rlo, rup):
+        e = sum(v * xs[j] for j, v in r)
+        if l == u:
+            M.add_constraint(e == l)
+        else:
+            if l > -inf:
+                M.add_constraint(e >= l)
+            if u < inf:
+                M.add_constraint(e <= u)
+    s = M.solve(mip_rel_gap=1e-9, threads=THREADS)
+    return s.status, s.objective, [x.value for x in xs] if s.status == "optimal" else None
+
+
+N = int(sys.argv[1]); s0 = int(sys.argv[2]) if len(sys.argv) > 2 else 0
+bad = refbad = 0; st = {}; t0 = time.time()
+for s in range(s0, s0 + N):
+    lp = gen(s)
+    hs, hv = highs(lp)
+    os_, ov, x = ours(lp)
+    st[hs] = st.get(hs, 0) + 1
+    ok = True
+    if hs == "Optimal":
+        ok = os_ == "optimal" and abs(ov - hv) <= 1e-6 * (1 + abs(hv)) and feasible(lp, x)
+    elif hs == "Infeasible":
+        ok = os_ == "infeasible"
+    if not ok and hs == "Optimal" and os_ == "optimal" and ov < hv - 1e-6 * (1 + abs(hv)) and feasible(lp, x):
+        refbad += 1; print("REFBAD", s, hs, hv, os_, ov, flush=True)
+    elif not ok:
+        bad += 1; print("BAD", s, hs, hv, os_, ov, "feasible" if x is not None and feasible(lp, x) else "", flush=True)
+print(f"bad {bad} of {N} statuses {st} time {time.time() - t0:.1f}" + (f" refbad {refbad}" if refbad else ""))
