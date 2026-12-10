@@ -106,3 +106,21 @@ for arm in [a for a in arms if a != "def"]:
             diffs.append(f"根の下界 {a['root_bound']:.6g} → {b['root_bound']:.6g}")
         if diffs:
             print(f"   {p}: " + "; ".join(diffs))
+
+
+# 診断 c: 目的で崩れる行の対称性の不等式 (腕 defc・cxc)
+CUT = re.compile(r"tried (\d+) violated (\d+) \(max (\S+) sum (\S+) relative\), transposition inequalities (\d+); rounds (\d+) added (\d+); root LP (\S+) -> (\S+) \(gain (\S+?)(?:, of gap (\S+))?\)")
+for arm in [a for a in arms if a.endswith("c") and a != "cx"] + [a for a in arms if a == "cxc"]:
+    rs = [r for (p, a), r in sorted(by.items()) if a == arm]
+    if not rs:
+        continue
+    print(f"\n=== 腕 {arm}: 目的で崩れる行の対称性の不等式")
+    nv = 0
+    for r in rs:
+        for k in r["keep"]:
+            m = CUT.search(k)
+            if m and int(m.group(1)) > 0:
+                g = m.groups()
+                nv += int(g[1]) > 0
+                print(f"   {r['p']}: 試した {g[0]} 破れる {g[1]} (最大 {float(g[2]):.2e}・和 {float(g[3]):.2e})、互換の不等式 {g[4]}、周 {g[5]} 足した {g[6]}、根の LP {float(g[7]):.6g} → {float(g[8]):.6g} (伸び {float(g[9]):.3g}{'、ギャップの ' + g[10] if g[10] else ''})")
+    print(f"  破れる τ がある問題 {nv}")

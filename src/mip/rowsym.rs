@@ -21,6 +21,75 @@ pub(crate) fn diag() -> bool {
     env_str!("ENOMOTO_MIP_ROWSYMH").is_some_and(|v| v.contains('d'))
 }
 
+/// 診断 `c` (`d` と組む): 根のカットのループの後で、目的で崩れる行の対称性の不等式 cᵀ(x − τx) ≤ 0 (τ ∈ G_row) を数え、
+/// 根の LP に足して数周解き直したときの下界の伸びを出す ([`super::solver`] の `rowsym_probe`)。根の LP に行を足すので、その後の道筋は変わる
+pub(crate) fn cut_probe() -> bool {
+    diag() && env_str!("ENOMOTO_MIP_ROWSYMH").is_some_and(|v| v.contains('c'))
+}
+
+/// 目的で崩れる行の対称性の不等式の分離の数え
+#[derive(Default, Debug)]
+pub(crate) struct CutStats {
+    /// 試した τ (生成元と逆元、塊の割当) の数
+    pub tried: usize,
+    /// LP 解で破れる τ の数
+    pub violated: usize,
+    /// 破れの最大と和 (cᵀx̄ − cᵀ(τx̄)、|cᵀx̄| と 1 の大きい方で割る)
+    pub max_v: f64,
+    pub sum_v: f64,
+    /// 2 元の入れ替え (互換) の不等式の本数 (塊の列の組 + 対合の生成元)
+    pub transpositions: usize,
+}
+
+/// LP 解 `x` (木の問題 `p` の空間) で破れる、目的で崩れる行の対称性の不等式 Σ_j (c_j − c_{τ(j)}) x_j ≤ 0 を返す。
+/// τ は G_row の生成元とその逆元、完全オービトープの塊は割当 (ハンガリー法) で cᵀ(x − τx) を最大にする列の並べ替え。
+/// 正しさ: τ が前処理の後の問題の実行可能領域を自分に写すので、最適解 x は cᵀx ≤ cᵀ(τx) を満たす (同点は残る。最適解を 1 つも切らない)
+pub(crate) fn sym_cuts(p: &MipProblem, x: &[f64]) -> (Vec<(Vec<(usize, f64)>, f64)>, CutStats) {
+    let mut st = CutStats::default();
+    let Some((pp, gens)) = with(|s| (s.post_p.clone(), s.post_row.clone())) else { return (Vec::new(), st) };
+    let Some(pp) = pp else { return (Vec::new(), st) };
+    if pp.n != p.n || gens.is_empty() {
+        return (Vec::new(), st);
+    }
+    let z = p.cost.iter().zip(x).map(|(c, v)| c * v).sum::<f64>();
+    let scale = z.abs().max(1.0);
+    let mut out = Vec::new();
+    let mut taus: Vec<Vec<usize>> = Vec::new();
+    for g in &gens {
+        let mut inv = vec![0; g.len()];
+        for (j, &k) in g.iter().enumerate() {
+            inv[k] = j;
+        }
+        if (0..g.len()).all(|j| g[g[j]] == j) {
+            st.transpositions += 1;
+            taus.push(g.clone());
+        } else {
+            taus.push(g.clone());
+            taus.push(inv);
+        }
+    }
+    for o in orbitopes(&pp, &gens) {
+        let s = o.vars[0].len();
+        st.transpositions += s * (s - 1) / 2;
+        // cᵀ(τx) を最小にする並べ替え = cᵀ(x − τx) を最大にする
+        if let Some(t) = best_assignment(&pp, &o, x) {
+            taus.push(t);
+        }
+    }
+    for t in taus {
+        st.tried += 1;
+        let coefs: Vec<(usize, f64)> = (0..p.n).filter(|&j| t[j] != j).map(|j| (j, p.cost[j] - p.cost[t[j]])).filter(|&(_, a)| a != 0.0).collect();
+        let v: f64 = coefs.iter().map(|&(j, a)| a * x[j]).sum();
+        if v > 1e-6 * scale {
+            st.violated += 1;
+            st.max_v = st.max_v.max(v / scale);
+            st.sum_v += v / scale;
+            out.push((coefs, 0.0));
+        }
+    }
+    (out, st)
+}
+
 #[derive(Default)]
 struct State {
     /// 元の問題の列の数
