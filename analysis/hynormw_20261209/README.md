@@ -140,3 +140,20 @@ cd /home/user/enomoto_solver && git add -f analysis/lcgtree_20261209/res_wK_t*.j
 
 - normci の問題ごと: 30n20b8 1.04、swath1 1.02、neos859080 0.95、markshare 1.15、ns1116954 1.06、supportcase33 1.04、fastxgemm 1.41 (揺れ)、
   10teams 1.01、murg 0.84、glass4 (4T) 0.71。負けは消えるが、10teams・murg の勝ちも多くは消える (それは `p` の「根の並びが変わる」から来ていた)。
+
+## HYNORM=ci (normci) の広げた計測 (親の依頼・利用者の承認、2026-12-10)
+
+問題・分担・手順は HYNORM の広げた計測と同じ (`shards.json`)。違いは次の 3 つ:
+- **BUILD = 6c7a4fddf** (cargo test 502 通過、check_default 一致)。前回の 2ca459bcc の後に既定の道筋を変える変更 (8f3f7f02f、ORBGRP の既定 m) が
+  入ったので、def も回し直す (前回の res_w* は使わない)。
+- 手順の 2 の確かめは `git diff --stat 6c7a4fddf -- src python Cargo.toml Cargo.lock pyproject.toml` (空でなければ `git checkout 6c7a4fddf -- …`)。
+- 計測は `bash analysis/hynormw_20261209/runci.sh K` (腕 def・normci、結果は analysis/lcgtree_20261209/`res_ciK_t1.jsonl`・`res_ciK_t4.jsonl`)。
+
+| 分担 | 台 |
+|---|---|
+| 0 | Gzru (ほかの計測の後、15 時 UTC ごろから) |
+| 1 | FVbj (ほかの計測の後、16:40 UTC ごろから) |
+| 2 | GATE (JhRi、分担 3 の後) |
+| 3 | GATE (JhRi) |
+
+(KDx・Fd1i・Gm3w は 12-10 の時点でほかの計測の予定が続いていたので外した)
