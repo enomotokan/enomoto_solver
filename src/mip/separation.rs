@@ -1040,6 +1040,16 @@ impl<'a, L: MipLp> Solver<'a, L> {
             e.dedup();
             self.learned2_at_build = self.learned2.len();
             e
+        } else if super::structcut('k') && !self.params.submip && self.clique_graph.is_none() && !super::structcut_pairs(p).is_empty() {
+            // 試作 `ENOMOTO_MIP_STRUCTCUT` の `k` ([`super::structcut`]): 大 M の順序の式の長さ 2 の節も辺にして作る
+            let mut e = p.conflict_edges.clone();
+            e.extend_from_slice(&super::structcut_pairs(p));
+            e.sort_unstable();
+            e.dedup();
+            if self.params.verbose {
+                eprintln!("MIP: STRUCTCUT k: clique graph from {} conflict pairs + {} big-M clauses", p.conflict_edges.len(), super::structcut_pairs(p).len());
+            }
+            e
         } else {
             Vec::new()
         };

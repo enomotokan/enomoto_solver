@@ -9566,6 +9566,49 @@ pub(crate) fn bigmcyc_nclauses() -> usize {
     BIGMCYC_CL.with(|c| c.borrow().as_ref().map_or(0, |(_, v)| v.len()))
 }
 
+/// 試作 `ENOMOTO_MIP_STRUCTCUT` (既定は切、analysis/bigm_20261209 の 13 節。HEAD5 の依頼・利用者の承認): 行の構造から自明に成り立つ不等式を
+/// 最初から使う。値の文字:
+/// - `k`: 大 M の順序の式の長さ 2 の節 ([`bigm_cycle_clauses`] の 2 つの節。0-1 の 2 文字) を、LP の行やカットにせず、
+///   木の定義域の含意の表 (LCG の探索役は木の定義域を写して作るので、そこにも入る)・クリークのグラフ・知識の倉庫の K2 (札 Global、
+///   出どころ `struct`) に入れ、伝播で効かせる。前処理の後の問題 (外側の主の求解) から作る。再スタートの後は、その問題から作り直す
+pub(crate) fn structcut(c: char) -> bool {
+    static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    let v = V.get_or_init(|| env_str!("ENOMOTO_MIP_STRUCTCUT").filter(|v| v != "0" && v != "off").map(|v| v.to_string()).unwrap_or_default());
+    v.contains(c)
+}
+
+thread_local! {
+    /// [`structcut_pairs`] の作った組 (問題の場所・行の数・列の数を鍵に)
+    static STRUCTCUT_PAIRS: std::cell::RefCell<Option<((usize, usize, usize), std::sync::Arc<Vec<(u32, u32)>>)>> = const { std::cell::RefCell::new(None) };
+}
+
+/// [`structcut`] の `k`: 問題 `p` の大域の境界で自由な 0-1 列どうしの、大 M の順序の式の長さ 2 の節を、衝突の組 (文字 `2j` = x_j、
+/// `2j + 1` = 1 − x_j。同時に 1 にならない。[`problem::MipProblem::conflict_edges`] と同じ形) で返す (同じ問題ならこのスレッドで作り置きを返す)。
+/// 節 (y1 = v1 と y2 = v2 は同時に成り立たない) の文字 (y, v) は、v なら 2y、そうでなければ 2y + 1
+pub(crate) fn structcut_pairs(p: &MipProblem) -> std::sync::Arc<Vec<(u32, u32)>> {
+    let key = (p as *const MipProblem as usize, p.m, p.n);
+    STRUCTCUT_PAIRS.with(|c| {
+        let mut c = c.borrow_mut();
+        if c.as_ref().is_none_or(|(k, _)| *k != key) {
+            let bin = |j: usize| p.is_int[j] && p.col_lo[j] >= 0.0 && p.col_up[j] <= 1.0 && p.col_lo[j] < p.col_up[j];
+            let lit = |(j, v): (usize, bool)| 2 * j as u32 + u32::from(!v);
+            let mut e: Vec<(u32, u32)> = bigm_cycle_clauses(p, true, false, 10 * p.m.max(1))
+                .map_or_else(Vec::new, |(v, _, _)| v)
+                .into_iter()
+                .filter(|l| l.len() == 2 && l[0].0 != l[1].0 && bin(l[0].0) && bin(l[1].0))
+                .map(|l| {
+                    let (a, b) = (lit(l[0]), lit(l[1]));
+                    (a.min(b), a.max(b))
+                })
+                .collect();
+            e.sort_unstable();
+            e.dedup();
+            *c = Some((key, std::sync::Arc::new(e)));
+        }
+        c.as_ref().unwrap().1.clone()
+    })
+}
+
 /// 節 (文字 (列, 値) の組。同時には全部成り立たない) を行 Σ ≤ 右辺 にする: 文字 (y, 1) は y、(y, 0) は 1 − y で、和 ≤ 文字の数 − 1
 pub(super) fn clause_row(l: &[(usize, bool)]) -> (Vec<(usize, f64)>, f64) {
     let neg = l.iter().filter(|&&(_, v)| !v).count() as f64;
