@@ -725,6 +725,10 @@ impl<L: MipLp> super::lcg::Host for LcgHost<'_, '_, L> {
         self.s.prune_limit() - self.s.p.offset
     }
     fn on_solution(&mut self, x: &[f64]) {
+        // 診断の切り分け `ENOMOTO_MIP_LCGGIVE` の `s`: 解を木に渡さない (LCG は木の刈りの上限 `limit` の下で探し続ける)
+        if super::hybrid::lcg_give_stop('s') {
+            return;
+        }
         let _ = self.s.try_incumbent(x.to_vec());
     }
     /// 整数列を固めた LP で連続列を決める ([`Solver::resolve_continuous`])。実行可能になれば解、そうでなければ確かめられない。
@@ -841,6 +845,9 @@ impl<L: MipLp> super::lcg::Host for CoreHost<'_, '_, L> {
         self.h.limit()
     }
     fn on_solution(&mut self, x: &[f64]) {
+        if super::hybrid::lcg_give_stop('s') {
+            return;
+        }
         let n = self.n0.min(x.len());
         let _ = self.h.s.try_incumbent(x[..n].to_vec());
     }
@@ -11996,6 +12003,15 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     eprintln!("MIP_DEBUG_SOL: the LCG lost the debug solution: {cut} passed clauses cut it, end {:?} (debug obj {}, prune limit {lim})", out.end, self.p.objective(&x));
                 }
             }
+        }
+        // 診断の切り分け `ENOMOTO_MIP_LCGGIVE` の `n`・`c`: 学んだ節を渡さない・閉じたを「予算切れ」として返す
+        let mut out = out;
+        if super::hybrid::lcg_give_stop('n') {
+            out.learned.clear();
+            out.learned_img.clear();
+        }
+        if super::hybrid::lcg_give_stop('c') && out.end == super::lcg::End::Closed {
+            out.end = super::lcg::End::Timeout;
         }
         let mut added = 0usize;
         // 出所の印を付けて入れる (木で効いた分を数える。DIVENOGOOD の `mark_dive` と同じ形)
@@ -25999,7 +26015,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
             return false;
         };
         // 閉じた知らせを先に読む (閉じる前に出した解・節は、その後の取り出しで必ず取れる)
-        let mut closed = sh.closed.load(std::sync::atomic::Ordering::Acquire);
+        // 診断の切り分け `ENOMOTO_MIP_LCGGIVE` の `c`: 閉じた知らせを渡さない
+        let mut closed = sh.closed.load(std::sync::atomic::Ordering::Acquire) && !super::hybrid::lcg_give_stop('c');
         let (cl, lbds, x, cu) = sh.take();
         // 診断 `ENOMOTO_MIP_LCGWASTE`: 専用スレッドが学んだ節の履歴
         if super::lcgwaste::on() {
@@ -26007,14 +26024,15 @@ impl<'a, L: MipLp> Solver<'a, L> {
             self.lcgw_add(&hist);
         }
         // 試し `ENOMOTO_MIP_KNOWTEST` の `r` ([`super::knowscope::test`]、fuzz 用): LCG の解を受け取らない
-        let x = x.filter(|_| !knowscope::test('r'));
+        let x = x.filter(|_| !knowscope::test('r') && !super::hybrid::lcg_give_stop('s'));
         if let Some(x) = x {
             let _ = self.try_incumbent(x);
         }
         // 知識の印 ([`super::knowscope`]): LCG の節と閉じた印は、LCG の打ち切り値 (自分の解で締めた分を含む) の下で成り立つ。
         // 木がその解を受け取っていれば、木の刈りの上限はそれ以下。受け取らなかった (木の上限の方が緩い) ときは、段 0b の確かめで使わない
         let lim = self.prune_limit();
-        if !cl.is_empty() {
+        // 診断の切り分け `ENOMOTO_MIP_LCGGIVE` の `n`: 学んだ節を渡さない
+        if !cl.is_empty() && !super::hybrid::lcg_give_stop('n') {
             let u = cu + self.p.offset;
             knowscope::add(knowscope::Store::LcgOut, u, cl.len() as u64);
             knowscope::read(knowscope::Store::LcgOut, u, lim, cl.len() as u64);
@@ -26122,6 +26140,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
             fn on_solution(&mut self, x: &[f64]) {
                 let z = self.p.objective(x) - self.p.offset;
                 *self.n_sol += 1;
+                // 診断の切り分け `ENOMOTO_MIP_LCGGIVE` の `s`: 解を持ち帰らず、自分の打ち切り値も締めない (閉じた・節は木の上限の下で正しい)
+                if super::hybrid::lcg_give_stop('s') {
+                    return;
+                }
                 if z < *self.best {
                     *self.best = z;
                     *self.sol = Some(x.to_vec());
@@ -26170,7 +26192,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 let n0 = learned.len();
                 let mut h = H { p: &pc, best, sol, n_sol, stop_unknown: Some(&stop) };
                 let (_, out) = eng.solve_under(&pc, logic.as_mut(), &super::lcg::Params { budget_ticks: budget, deadline, max_len, obj: &obj, phase: Vec::new(), stop: Some(&stop), max_restarts: u64::MAX }, &mut h, &[]);
-                learned.extend(out.learned);
+                if !super::hybrid::lcg_give_stop('n') {
+                    learned.extend(out.learned);
+                }
                 let mut gain = 0.0;
                 for c in &learned[n0..] {
                     let mut l: Vec<(usize, bool, u64)> = c.iter().map(|&(j, u, v)| (j, u, v.to_bits())).collect();
@@ -26182,7 +26206,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         gain += 0.5f64.powi(c.len() as i32);
                     }
                 }
-                let closed = out.end == super::lcg::End::Closed && out.unknown_leaves == 0 && !eng.is_tainted();
+                let closed = out.end == super::lcg::End::Closed && out.unknown_leaves == 0 && !eng.is_tainted() && !super::hybrid::lcg_give_stop('c');
                 if closed {
                     gain += 1.0;
                 }
@@ -26233,9 +26257,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 let mut h = H { p: &pc, best, sol, n_sol, stop_unknown: None };
                 let (_, out) = eng.solve_under(&pc, logic.as_mut(), &super::lcg::Params { budget_ticks: f64::INFINITY, deadline: Some(deadline.map_or(dl, |d| d.min(dl))), max_len, obj: &obj, phase: Vec::new(), stop: None, max_restarts: 1 }, &mut h, &[]);
                 found |= *n_sol > n0;
-                learned.extend(out.learned);
-                learned.extend(out.learned_img);
-                if out.end == super::lcg::End::Closed {
+                if !super::hybrid::lcg_give_stop('n') {
+                    learned.extend(out.learned);
+                    learned.extend(out.learned_img);
+                }
+                if out.end == super::lcg::End::Closed && !super::hybrid::lcg_give_stop('c') {
                     closed = true;
                     break;
                 }
