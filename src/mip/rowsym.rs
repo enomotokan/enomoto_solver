@@ -21,8 +21,225 @@ pub(crate) fn diag() -> bool {
     env_str!("ENOMOTO_MIP_ROWSYMH").is_some_and(|v| v.contains('d'))
 }
 
+/// `h` (段 2、ヒューリスティクス、1T・4T 共通): 新しい暫定解が入るたびに (出どころは問わない)、その解に G_row の入れ替え (塊の割当と
+/// 生成元の貪欲) を施し、良くなれば暫定解にする ([`improve_point`]・[`push_pending`])。G_row は前処理の後の検出の後に 1 回だけ検出する ([`post`])
+pub(crate) fn heur() -> bool {
+    env_str!("ENOMOTO_MIP_ROWSYMH").is_some_and(|v| v.contains('h') || v.contains('f'))
+}
+
+/// `f` (4T の根の FJ のスレッドだけの追加、`h` を含む): FJ・Local-MIP の中で、入れ替えた解を次の始点 (Local-MIP の始点) にも使う
+pub(crate) fn fj_restart() -> bool {
+    env_str!("ENOMOTO_MIP_ROWSYMH").is_some_and(|v| v.contains('f'))
+}
+
+thread_local! {
+    /// `h`: 暫定解の受け取りの中で入れ替えて良くなった解 (受け取りの終わりで受け取り直す)
+    static PENDING: std::cell::RefCell<Option<Vec<f64>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// `h`: 暫定解 `x` (空間 `p`) を入れ替えて良くなれば、受け取り直す解として控える
+pub(crate) fn push_pending(p: &MipProblem, x: &[f64]) {
+    if let Some(y) = improve_point(p, x) {
+        PENDING.with(|c| *c.borrow_mut() = Some(y));
+    }
+}
+
+/// `h`: 控えた解を取り出す
+pub(crate) fn take_pending() -> Option<Vec<f64>> {
+    PENDING.with(|c| c.borrow_mut().take())
+}
+
+/// [`heur`] の材料: 木の問題の列の数、G_row の生成元と逆元 (動く列の表つき)、完全オービトープの塊
+struct Heur {
+    n: usize,
+    /// (置換, 動く列)
+    perms: Vec<(Vec<usize>, Vec<usize>)>,
+    orbs: Vec<Orbitope>,
+}
+
+static HEUR: std::sync::RwLock<Option<std::sync::Arc<Heur>>> = std::sync::RwLock::new(None);
+
+/// [`heur`] の数え: [呼んだ回数, 良くなった回数, 塊の割当が効いた回数, 貪欲で当てた回数]
+static HEUR_N: [std::sync::atomic::AtomicU64; 4] = [const { std::sync::atomic::AtomicU64::new(0) }; 4];
+
+fn heur_set(p: &MipProblem, gens: &[Vec<usize>]) {
+    let mut perms = Vec::new();
+    for g in gens {
+        let mut inv = vec![0; g.len()];
+        for (j, &k) in g.iter().enumerate() {
+            inv[k] = j;
+        }
+        let moved: Vec<usize> = (0..g.len()).filter(|&j| g[j] != j).collect();
+        let invol = moved.iter().all(|&j| g[g[j]] == j);
+        perms.push((g.clone(), moved.clone()));
+        if !invol {
+            perms.push((inv, moved));
+        }
+    }
+    let orbs = if gens.is_empty() { Vec::new() } else { orbitopes(p, gens) };
+    for c in &HEUR_N {
+        c.store(0, std::sync::atomic::Ordering::Relaxed);
+    }
+    if let Ok(mut h) = HEUR.write() {
+        *h = (!gens.is_empty()).then(|| std::sync::Arc::new(Heur { n: p.n, perms, orbs }));
+    }
+}
+
+/// `h`: 解 `x` (問題 `p` の空間。列の数が G_row を検出した木の問題と同じときだけ) に G_row の入れ替えを施し、目的が良くなれば
+/// その解を返す (塊の割当、そのあと生成元の貪欲を良くなる限り)。入れ替えは G_row の元なので、前処理の後の問題の行と境界を保つ
+/// (木の問題に G で足した対称性の行には反しうる。暫定解の受け取りの正準化に任せる)
+pub(crate) fn improve_point(p: &MipProblem, x: &[f64]) -> Option<Vec<f64>> {
+    let h = HEUR.read().ok()?.clone()?;
+    if h.n != p.n || x.len() != p.n {
+        return None;
+    }
+    use std::sync::atomic::Ordering::Relaxed;
+    HEUR_N[0].fetch_add(1, Relaxed);
+    let mut y = x.to_vec();
+    let z0 = p.objective(&y);
+    let tol = |z: f64| 1e-9 * z.abs().max(1.0);
+    let mut assign = 0u64;
+    for o in &h.orbs {
+        let before = p.objective(&y);
+        if let Some(perm) = best_assignment(p, o, &y) {
+            let mut w = y.clone();
+            apply(&perm, &mut w);
+            if p.objective(&w) < before - tol(before) {
+                y = w;
+                assign += 1;
+            }
+        }
+    }
+    let mut greedy = 0u64;
+    let mut z = p.objective(&y);
+    for _ in 0..100 {
+        let mut any = false;
+        for (g, moved) in &h.perms {
+            let d: f64 = moved.iter().map(|&j| (p.cost[g[j]] - p.cost[j]) * y[j]).sum();
+            if d < -tol(z) {
+                let old: Vec<f64> = moved.iter().map(|&j| y[j]).collect();
+                for (k, &j) in moved.iter().enumerate() {
+                    y[g[j]] = old[k];
+                }
+                z += d;
+                greedy += 1;
+                any = true;
+            }
+        }
+        if !any {
+            break;
+        }
+    }
+    let z1 = p.objective(&y);
+    if z1 < z0 - tol(z0) {
+        HEUR_N[1].fetch_add(1, Relaxed);
+        HEUR_N[2].fetch_add(assign, Relaxed);
+        HEUR_N[3].fetch_add(greedy, Relaxed);
+        Some(y)
+    } else {
+        None
+    }
+}
+
+thread_local! {
+    /// `h`: このスレッドの FJ・Local-MIP が回る問題の列が、G_row を検出した問題の列と同じ (番号・尺度とも) か。呼び手 (根の FJ のスレッド) が置く
+    static SPACE_OK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// `h`: 列の空間が G_row と同じ (`ok`) として `f` を回す (FJ・Local-MIP の中で入れ替えた解を次の始点にしてよいか)
+pub(crate) fn with_space<T>(ok: bool, f: impl FnOnce() -> T) -> T {
+    let old = SPACE_OK.with(|c| c.replace(ok));
+    let r = f();
+    SPACE_OK.with(|c| c.set(old));
+    r
+}
+
+/// `h`: このスレッドの FJ・Local-MIP の問題 `p` で、入れ替えを施してよいか (呼び手が同じ空間と言い、列の数も同じ)
+pub(crate) fn space_ok(p: &MipProblem) -> bool {
+    fj_restart() && SPACE_OK.with(|c| c.get()) && HEUR.read().ok().and_then(|h| h.as_ref().map(|h| h.n == p.n)).unwrap_or(false)
+}
+
+/// `h` の数えの 1 行 (G_row がなければ `None`)
+pub(crate) fn heur_line() -> Option<String> {
+    let h = HEUR.read().ok()?.clone()?;
+    use std::sync::atomic::Ordering::Relaxed;
+    let n: Vec<u64> = HEUR_N.iter().map(|c| c.load(Relaxed)).collect();
+    Some(format!("MIP: ROWSYMH heuristic: G_row {} permutations, {} full orbitopes; calls {} improved {} (orbitope assignments {}, greedy moves {})", h.perms.len(), h.orbs.len(), n[0], n[1], n[2], n[3]))
+}
+
+/// 診断 `c` (`d` と組む): 根のカットのループの後で、目的で崩れる行の対称性の不等式 cᵀ(x − τx) ≤ 0 (τ ∈ G_row) を数え、
+/// 根の LP に足して数周解き直したときの下界の伸びを出す ([`super::solver`] の `rowsym_probe`)。根の LP に行を足すので、その後の道筋は変わる
+pub(crate) fn cut_probe() -> bool {
+    diag() && env_str!("ENOMOTO_MIP_ROWSYMH").is_some_and(|v| v.contains('c'))
+}
+
+/// 目的で崩れる行の対称性の不等式の分離の数え
+#[derive(Default, Debug)]
+pub(crate) struct CutStats {
+    /// 試した τ (生成元と逆元、塊の割当) の数
+    pub tried: usize,
+    /// LP 解で破れる τ の数
+    pub violated: usize,
+    /// 破れの最大と和 (cᵀx̄ − cᵀ(τx̄)、|cᵀx̄| と 1 の大きい方で割る)
+    pub max_v: f64,
+    pub sum_v: f64,
+    /// 2 元の入れ替え (互換) の不等式の本数 (塊の列の組 + 対合の生成元)
+    pub transpositions: usize,
+}
+
+/// LP 解 `x` (木の問題 `p` の空間) で破れる、目的で崩れる行の対称性の不等式 Σ_j (c_j − c_{τ(j)}) x_j ≤ 0 を返す。
+/// τ は G_row の生成元とその逆元、完全オービトープの塊は割当 (ハンガリー法) で cᵀ(x − τx) を最大にする列の並べ替え。
+/// 正しさ: τ が前処理の後の問題の実行可能領域を自分に写すので、最適解 x は cᵀx ≤ cᵀ(τx) を満たす (同点は残る。最適解を 1 つも切らない)
+pub(crate) fn sym_cuts(p: &MipProblem, x: &[f64]) -> (Vec<(Vec<(usize, f64)>, f64)>, CutStats) {
+    let mut st = CutStats::default();
+    let Some((pp, gens)) = with(|s| (s.post_p.clone(), s.post_row.clone())) else { return (Vec::new(), st) };
+    let Some(pp) = pp else { return (Vec::new(), st) };
+    if pp.n != p.n || gens.is_empty() {
+        return (Vec::new(), st);
+    }
+    let z = p.cost.iter().zip(x).map(|(c, v)| c * v).sum::<f64>();
+    let scale = z.abs().max(1.0);
+    let mut out = Vec::new();
+    let mut taus: Vec<Vec<usize>> = Vec::new();
+    for g in &gens {
+        let mut inv = vec![0; g.len()];
+        for (j, &k) in g.iter().enumerate() {
+            inv[k] = j;
+        }
+        if (0..g.len()).all(|j| g[g[j]] == j) {
+            st.transpositions += 1;
+            taus.push(g.clone());
+        } else {
+            taus.push(g.clone());
+            taus.push(inv);
+        }
+    }
+    for o in orbitopes(&pp, &gens) {
+        let s = o.vars[0].len();
+        st.transpositions += s * (s - 1) / 2;
+        // cᵀ(τx) を最小にする並べ替え = cᵀ(x − τx) を最大にする
+        if let Some(t) = best_assignment(&pp, &o, x) {
+            taus.push(t);
+        }
+    }
+    for t in taus {
+        st.tried += 1;
+        let coefs: Vec<(usize, f64)> = (0..p.n).filter(|&j| t[j] != j).map(|j| (j, p.cost[j] - p.cost[t[j]])).filter(|&(_, a)| a != 0.0).collect();
+        let v: f64 = coefs.iter().map(|&(j, a)| a * x[j]).sum();
+        if v > 1e-6 * scale {
+            st.violated += 1;
+            st.max_v = st.max_v.max(v / scale);
+            st.sum_v += v / scale;
+            out.push((coefs, 0.0));
+        }
+    }
+    (out, st)
+}
+
 #[derive(Default)]
 struct State {
+    /// 元の問題の列の数
+    orig_n: usize,
     /// 元の問題の G と G_row の生成元
     orig_g: Vec<Vec<usize>>,
     orig_row: Vec<Vec<usize>>,
@@ -50,14 +267,23 @@ pub(crate) fn front(p: &MipProblem, time_cap: f64, caps: (u64, u64)) {
     let r = detect(p, time_cap, caps, true);
     eprintln!("MIP: ROWSYMH original: G {}; G_row {} ({:.3}s)", shape(p, &g), shape(p, &r), t.elapsed().as_secs_f64());
     if let Ok(mut s) = ST.lock() {
-        *s = Some(State { orig_g: g, orig_row: r, ..State::default() });
+        *s = Some(State { orig_n: p.n, orig_g: g, orig_row: r, ..State::default() });
     }
 }
 
 /// 前処理の後の検出の後 (主の求解の最初だけ): 木の問題 `p` の G_row を検出し、検出した G (`gens`) と並べて出す
-pub(crate) fn post(p: &MipProblem, gens: &[Vec<usize>], time_cap: f64, caps: (u64, u64)) {
+pub(crate) fn post(p: &MipProblem, gens: &[Vec<usize>], time_cap: f64, caps: (u64, u64), verbose: bool) {
     let t = std::time::Instant::now();
     let r = detect(p, time_cap, caps, true);
+    if heur() {
+        heur_set(p, &r);
+        if verbose {
+            eprintln!("MIP: ROWSYMH G_row for the heuristic: {} generators ({:.3}s)", r.len(), t.elapsed().as_secs_f64());
+        }
+    }
+    if !diag() {
+        return;
+    }
     eprintln!("MIP: ROWSYMH presolved: G {}; G_row {} ({:.3}s)", shape(p, gens), shape(p, &r), t.elapsed().as_secs_f64());
     let lines = step_lines();
     if !lines.is_empty() {
@@ -81,8 +307,12 @@ pub(crate) fn note_incumbent(x: &[f64]) {
 
 /// 一番外の求解の終わり: 最初の暫定解の改善の幅を出す。`orig` は元の問題、`back` は前処理の後の空間の解を元の空間に戻す関数 (後処理と尺度の戻し)、
 /// `d` は列の尺度 (元の値 = d × 前処理の後の値。前処理は列の番号を保つ)
-pub(crate) fn finish(orig: &MipProblem, back: &dyn Fn(&[f64]) -> Vec<f64>, d: &[f64]) {
-    let Some((pp, row, g, first, orig_row)) = with(|s| (s.post_p.clone(), s.post_row.clone(), s.post_g.clone(), s.first.clone(), s.orig_row.clone())) else { return };
+/// `prob_n` は `back` が受け取る解の列の数 (この段の前処理の後の問題)。成分分解の成分の求解のように、控えた問題と列の数が合わなければ何もしない
+pub(crate) fn finish(orig: &MipProblem, prob_n: usize, back: &dyn Fn(&[f64]) -> Vec<f64>, d: &[f64]) {
+    let Some((orig_n, pp, row, g, first, orig_row)) = with(|s| (s.orig_n, s.post_p.clone(), s.post_row.clone(), s.post_g.clone(), s.first.clone(), s.orig_row.clone())) else { return };
+    if orig_n != orig.n || pp.as_ref().is_some_and(|q| q.n != prob_n) {
+        return;
+    }
     let (Some(pp), Some(x)) = (pp, first) else {
         eprintln!("MIP: ROWSYMH improvement: no first incumbent");
         return;
@@ -489,5 +719,33 @@ mod tests {
         let g = vec![vec![1, 0, 2]];
         assert_eq!(closure_added(&lo0, &up0, &lo, &up, &g), 1);
         assert_eq!(closure_added(&lo0, &up0, &lo, &up, &[]), 0);
+    }
+
+    /// `h`: [`improve_point`] が、機械の入れ替えの生成元から仕事を安い機械へ寄せた解を返し、良くならない解には `None` を返す
+    #[test]
+    fn improve_point_uses_the_cached_row_group() {
+        let mut rows = vec![vec![(0, 1.0), (1, 1.0), (2, 1.0), (3, 1.0)], vec![(4, 1.0), (5, 1.0), (6, 1.0), (7, 1.0)]];
+        let (mut lo, mut up) = (vec![1.0, 1.0], vec![1.0, 1.0]);
+        for m in 0..4 {
+            rows.push(vec![(m, 1.0), (4 + m, 1.0)]);
+            lo.push(f64::NEG_INFINITY);
+            up.push(1.0);
+        }
+        let cost: Vec<f64> = (0..8).map(|j| (j % 4) as f64 + 1.0).collect();
+        let p = MipProblem::from_rows(vec![0.0; 8], vec![1.0; 8], cost, 0.0, 1.0, vec![true; 8], rows, lo, up);
+        let sw = |a: usize, b: usize| -> Vec<usize> { (0..8).map(|j| if j % 4 == a { j - a + b } else if j % 4 == b { j - b + a } else { j }).collect() };
+        heur_set(&p, &[sw(0, 1), sw(1, 2), sw(2, 3)]);
+        let mut x = vec![0.0; 8];
+        x[3] = 1.0;
+        x[6] = 1.0;
+        let y = improve_point(&p, &x).expect("should improve");
+        assert!(p.is_feasible(&y, 1e-9));
+        assert!((p.objective(&y) - 3.0).abs() < 1e-9, "objective {}", p.objective(&y));
+        // 最良の解には何もしない
+        assert!(improve_point(&p, &y).is_none());
+        // 列の数が違う問題には当てない
+        assert!(improve_point(&p, &x[..7]).is_none());
+        heur_set(&p, &[]);
+        assert!(improve_point(&p, &x).is_none());
     }
 }

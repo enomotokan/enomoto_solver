@@ -1,5 +1,5 @@
 """LCGHARM (HEAD5 の依頼 2026-12-10、利用者の承認): LCG を切ると速くなる問題で、LCG の時間・CPU・成果・役の入れ替えを腕ごとに並べる。
-python analysis/lcgharm_20261210/run.py
+python analysis/lcgharm_20261210/run.py [問題,... スレッド,... 種,...]   (引数なしは下の 7 問・4T と 1T・種 1〜3)
 - 問題は analysis/nolcg_20261209 で nolcg が速かった 7 問。腕は def・nolcg・nolin・nothr (中身は nolcg の run.py と同じ)。1T・4T、種 1〜3、60 秒。
 - どの腕にも診断 ENOMOTO_MIP_LCGHARM=1 を足す (解き方は変えない。役の入れ替えの時刻と、木で LCG の節が使われた数を出す)。
 - 子の CPU 秒 (user・sys) を resource.getrusage(RUSAGE_CHILDREN) の差で測る (4 コアの台で、4T のとき CPU を取り合っているかを見る)。
@@ -54,9 +54,13 @@ def run(arm, th, seed, mps):
     return res, err, round(time.time() - t0, 1)
 
 
-for th in (4, 1):
+if len(sys.argv) > 1:
+    PROBS = sys.argv[1].split(","); THS = [int(x) for x in sys.argv[2].split(",")]; SEEDS = [int(x) for x in sys.argv[3].split(",")]
+else:
+    THS = [4, 1]; SEEDS = [1, 2, 3]
+for th in THS:
     for p in PROBS:
-        for seed in (1, 2, 3):
+        for seed in SEEDS:
             arms = list(ARMS); random.Random(f"{p}|{seed}|{th}").shuffle(arms)
             for arm in arms:
                 if (p, arm, th, seed, SRC) in done: continue
