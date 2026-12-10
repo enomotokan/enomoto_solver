@@ -15,6 +15,7 @@ pub(crate) mod factor;
 // 前処理の限界の効率の記録 (くくり出しの打ち切りの比べ先、analysis/factor_20261202・analysis/longpre_20261202 と共有)
 pub(crate) mod premarg;
 pub(crate) mod prbord;
+pub(crate) mod lrncut;
 // 試作 `ENOMOTO_MIP_PRELCG` (既定は切、analysis/prelcg_20261206): 前処理の回の区切りで全体の LCG を回し、前処理と教え合う
 pub(crate) mod prelcg;
 // 試作 `ENOMOTO_MIP_SCCEQ` (強連結成分による同値の代入、analysis/scceq_20261207)
@@ -9164,8 +9165,74 @@ fn bigm_split_problem(p: &MipProblem) -> Option<MipProblem> {
 /// 和が 1e-3 以上のものだけ使う (行の許容で破れた解を切らないため)。足す行は元の行の数の `ENOMOTO_T_MIP_BIGMCYC_MAX` (1) 倍まで。
 /// `mode` は印の値 (`=1` は `23`)。足す行がなければ None。返り値は (問題, 2 つの節の数, 3 つの節の数)
 fn bigm_cycle_problem(p: &MipProblem, mode: &str) -> Option<(MipProblem, usize, usize)> {
+    let cap = (tunable!("ENOMOTO_T_MIP_BIGMCYC_MAX", 1.0, f64) * p.m as f64) as usize;
+    let (cl, n2, n3) = bigm_cycle_clauses(p, mode.contains('2'), mode.contains('3'), cap)?;
+    let (mut rows, mut lo, mut up) = (p.rows.clone(), p.row_lo.clone(), p.row_up.clone());
+    for l in &cl {
+        let (r, u) = clause_row(l);
+        rows.push(r);
+        lo.push(f64::NEG_INFINITY);
+        up.push(u);
+    }
+    let mut q = MipProblem::from_rows(p.col_lo.clone(), p.col_up.clone(), p.cost.clone(), p.offset, p.sense_sign, p.is_int.clone(), rows, lo, up);
+    q.conflict_edges = p.conflict_edges.clone();
+    q.implied_bounds = p.implied_bounds.clone();
+    Some((q, n2, n3))
+}
+
+/// 試作 `ENOMOTO_MIP_BIGMCYC` の `c` (既定では使わない、analysis/bigm_20261209 の 7 節): 大 M の順序の式の 2 つ・3 つの節を、行で足さずに
+/// カットの分離で足す ([`bigmcyc_violated`])
+pub(crate) fn bigmcyc_sep() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| env_str!("ENOMOTO_MIP_BIGMCYC").is_some_and(|v| v.contains('c')))
+}
+
+thread_local! {
+    /// [`bigmcyc_violated`] の節の写し: (問題の番地, 行の数, 列の数) ごとに 1 回作る (スレッドごと)
+    static BIGMCYC_CL: std::cell::RefCell<Option<((usize, usize, usize), std::sync::Arc<Vec<Vec<(usize, bool)>>>)>> = const { std::cell::RefCell::new(None) };
+}
+
+/// [`bigmcyc_sep`]: 問題 `p` (前処理の後、この求解の問題) の行から [`bigm_cycle_clauses`] で 2 つ・3 つの節を作り (`p` ごとに 1 回)、
+/// 点 `x` が破る節 (破れ 1e-6 超) を破れの大きい順に `ENOMOTO_T_MIP_BIGMCYC_SEP` (300) 本まで、行 (係数, 右辺) で返す。
+/// 節は `p` の行だけから出るので、`p` で大域に成り立つ (2 つの節はほかの行と重ならないものだけ)。節の数は `p` の行の数の 10 倍まで
+pub(crate) fn bigmcyc_violated(p: &MipProblem, x: &[f64]) -> Vec<(Vec<(usize, f64)>, f64)> {
+    let key = (p as *const MipProblem as usize, p.m, p.n);
+    let cl = BIGMCYC_CL.with(|c| {
+        let mut c = c.borrow_mut();
+        if c.as_ref().is_none_or(|(k, _)| *k != key) {
+            let v = bigm_cycle_clauses(p, true, true, 10 * p.m.max(1)).map_or_else(Vec::new, |(v, _, _)| v);
+            *c = Some((key, std::sync::Arc::new(v)));
+        }
+        c.as_ref().unwrap().1.clone()
+    });
+    if cl.is_empty() || x.len() < p.n {
+        return Vec::new();
+    }
+    let mut viol: Vec<(f64, usize)> = cl
+        .iter()
+        .enumerate()
+        .filter_map(|(i, l)| {
+            let s: f64 = l.iter().map(|&(j, v)| if v { x[j] } else { 1.0 - x[j] }).sum();
+            let d = s - (l.len() as f64 - 1.0);
+            (d > 1e-6).then_some((d, i))
+        })
+        .collect();
+    crate::ticks::add(crate::ticks::SEP, cl.len() as u64 * 3);
+    viol.sort_by(|a, b| b.0.total_cmp(&a.0));
+    viol.truncate(tunable!("ENOMOTO_T_MIP_BIGMCYC_SEP", 300usize, usize));
+    viol.into_iter().map(|(_, i)| clause_row(&cl[i])).collect()
+}
+
+/// 節 (文字 (列, 値) の組。同時には全部成り立たない) を行 Σ ≤ 右辺 にする: 文字 (y, 1) は y、(y, 0) は 1 − y で、和 ≤ 文字の数 − 1
+pub(super) fn clause_row(l: &[(usize, bool)]) -> (Vec<(usize, f64)>, f64) {
+    let neg = l.iter().filter(|&&(_, v)| !v).count() as f64;
+    (l.iter().map(|&(j, v)| (j, if v { 1.0 } else { -1.0 })).collect(), l.len() as f64 - 1.0 - neg)
+}
+
+/// [`bigm_cycle_problem`] の節を作る (2 つの節は `two`、3 つの節は `three` のとき。合わせて `cap` 本まで)。
+/// 試作 `ENOMOTO_MIP_BIGMCYC` の `c` ([`super::separation`] の分離) も、前処理の後の問題から同じ節を作って使う。返り値は (節, 2 つの数, 3 つの数)
+pub(super) fn bigm_cycle_clauses(p: &MipProblem, two: bool, three: bool, cap: usize) -> Option<(Vec<Vec<(usize, bool)>>, usize, usize)> {
     use std::collections::{HashMap, HashSet};
-    let (two, three) = (mode.contains('2'), mode.contains('3'));
     let bin = |j: usize| p.is_int[j] && p.col_lo[j] >= 0.0 && p.col_up[j] <= 1.0 && p.col_lo[j] < p.col_up[j];
     let min_gap = tunable!("ENOMOTO_T_MIP_BIGMCYC_GAP", 1e-4, f64);
     // 辺: u → [(v, 文字 (y, 値), 隙間)]
@@ -9206,22 +9273,18 @@ fn bigm_cycle_problem(p: &MipProblem, mode: &str) -> Option<(MipProblem, usize, 
     if out.is_empty() {
         return None;
     }
-    let cap = (tunable!("ENOMOTO_T_MIP_BIGMCYC_MAX", 1.0, f64) * p.m as f64) as usize;
     let mut seen: HashSet<Vec<(usize, bool)>> = HashSet::new();
-    let (mut rows, mut lo, mut up) = (p.rows.clone(), p.row_lo.clone(), p.row_up.clone());
+    let mut cl: Vec<Vec<(usize, bool)>> = Vec::new();
     let (mut n2, mut n3) = (0usize, 0usize);
     // 節を足す (同じ列の文字が同じ値なら 1 つにまとめ、逆の値なら恒真なので足さない)
-    let mut add = |lits: &[(usize, bool)], rows: &mut Vec<Vec<(usize, f64)>>, lo: &mut Vec<f64>, up: &mut Vec<f64>| -> bool {
+    let mut add = |lits: &[(usize, bool)], cl: &mut Vec<Vec<(usize, bool)>>| -> bool {
         let mut l: Vec<(usize, bool)> = lits.to_vec();
         l.sort();
         l.dedup();
         if l.windows(2).any(|w| w[0].0 == w[1].0) || l.len() < 2 || !seen.insert(l.clone()) {
             return false;
         }
-        let neg = l.iter().filter(|&&(_, v)| !v).count() as f64;
-        rows.push(l.iter().map(|&(j, v)| (j, if v { 1.0 } else { -1.0 })).collect());
-        lo.push(f64::NEG_INFINITY);
-        up.push(l.len() as f64 - 1.0 - neg);
+        cl.push(l);
         true
     };
     let mut keys: Vec<usize> = out.keys().copied().collect();
@@ -9230,7 +9293,7 @@ fn bigm_cycle_problem(p: &MipProblem, mode: &str) -> Option<(MipProblem, usize, 
         for &(v, l1, g1) in &out[&u] {
             let Some(ev) = out.get(&v) else { continue };
             for &(w, l2, g2) in ev {
-                if two && w == u && n2 + n3 < cap && !pair_rows.contains(&(l1.0.min(l2.0), l1.0.max(l2.0))) && g1 + g2 >= 1e-3 && add(&[l1, l2], &mut rows, &mut lo, &mut up) {
+                if two && w == u && n2 + n3 < cap && !pair_rows.contains(&(l1.0.min(l2.0), l1.0.max(l2.0))) && g1 + g2 >= 1e-3 && add(&[l1, l2], &mut cl) {
                     n2 += 1;
                 }
                 if !three || w == u {
@@ -9241,20 +9304,14 @@ fn bigm_cycle_problem(p: &MipProblem, mode: &str) -> Option<(MipProblem, usize, 
                     if n2 + n3 >= cap {
                         break 'outer;
                     }
-                    if x == u && g1 + g2 + g3 >= 1e-3 && add(&[l1, l2, l3], &mut rows, &mut lo, &mut up) {
+                    if x == u && g1 + g2 + g3 >= 1e-3 && add(&[l1, l2, l3], &mut cl) {
                         n3 += 1;
                     }
                 }
             }
         }
     }
-    if n2 + n3 == 0 {
-        return None;
-    }
-    let mut q = MipProblem::from_rows(p.col_lo.clone(), p.col_up.clone(), p.cost.clone(), p.offset, p.sense_sign, p.is_int.clone(), rows, lo, up);
-    q.conflict_edges = p.conflict_edges.clone();
-    q.implied_bounds = p.implied_bounds.clone();
-    Some((q, n2, n3))
+    (n2 + n3 > 0).then_some((cl, n2, n3))
 }
 
 fn vub_dual_agg_problem(p: &MipProblem, pairs: &[(usize, usize, bool)]) -> MipProblem {
