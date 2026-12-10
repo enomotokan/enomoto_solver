@@ -1,7 +1,7 @@
 """LCGHARM の直しの比べの集計: python analysis/lcgharm_20261210/summ2.py
 組ごと・腕ごとに、(秒 + 1) の幾何平均の w との比 (問題ごとに種を平均してから問題をまたいで幾何平均)、解けた数、
 時間切れの回の終わりの相対ギャップ、LCG の秒、w の突き合わせ (相対の差の最大)、c の数を出す。"""
-import json, math
+import json, math, re
 from collections import defaultdict
 from pathlib import Path
 D = Path(__file__).resolve().parent
@@ -11,11 +11,15 @@ for r in R:
     if r["result"].get("status") == "optimal": opt[r["problem"]].add(r["result"]["objective"])
 bad = {p: sorted(v) for p, v in opt.items() if max(v) - min(v) > 1e-6 * max(1.0, abs(max(v)))}
 print("最適値の食い違い:", bad or "なし", "| crash/killed:", sum(r["result"].get("status") in ("crash", "killed") for r in R))
+def hf(l):
+    """`LCGHARM flips:` の行の数の欄 (行は 3000 字で切ってあるので、JSON としては読まずに頭の欄だけ拾う)"""
+    return {k: float(v) for k, v in re.findall(r'"(\w+)": ([-+0-9.e]+)', l.split('"log"')[0])}
+
 wmax = 0.0; wchk = 0
 for r in R:
     for l in r["result"].get("lines", []):
         if l.startswith("LCGHARM flips: "):
-            j = json.loads(l[len("LCGHARM flips: "):]); wchk += j.get("w_checks", 0); wmax = max(wmax, j.get("w_maxrel", 0.0))
+            j = hf(l); wchk += j.get("w_checks", 0); wmax = max(wmax, j.get("w_maxrel", 0.0))
 print(f"w の突き合わせ: {wchk} 回、相対の差の最大 {wmax:.3e}")
 
 def tm(r):
@@ -30,13 +34,13 @@ def gap(r):
 def lcg(r):
     s = 0.0
     for l in r["result"].get("lines", []):
-        if l.startswith("LCGTHREAD: {"): s += json.loads(l[len("LCGTHREAD: "):])["lcg_secs"]
+        if l.startswith("LCGTHREAD: {"): s += hf(l).get("lcg_secs", 0)
     return s
 
 def harm(r, k):
     s = 0
     for l in r["result"].get("lines", []):
-        if l.startswith("LCGHARM flips: "): s += json.loads(l[len("LCGHARM flips: "):]).get(k, 0)
+        if l.startswith("LCGHARM flips: "): s += hf(l).get(k, 0)
     return s
 
 g = defaultdict(list)

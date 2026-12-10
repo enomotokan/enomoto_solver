@@ -92,6 +92,9 @@ use std::collections::HashSet;
 ///   長さの上限を足す。(1) 次の回の長さは、それまでの回で使った手間の最大の 2 倍まで (根の LP の後は LP の手間が回の長さに入り、
 ///   LCG の手間に直すと 1 桁以上長い回になっていた)。(2) 前の回の成果 ÷ 手間が、それより前の回をまとめた成果 ÷ 手間を下回ったら回さない
 ///   (成果の増え方が落ちた所で止める。閾値は置かない)。`B`・`V` を付けたときはそちらの規則のまま
+/// - `w` (既定は切、analysis/prelcgeff_20261209 の「前処理の形の損」節): 前処理の LCG の回の間、ふだん数えない LCG の手間
+///   (衝突解析・説明・節の足し・行の締め・LINLEARN の解析) も手間 ([`crate::ticks::total`]) に数える。数えないと回の手間が実際の時間の
+///   1/100 ほどに見え (physiciansched6-2 1T: 2 回で 3.8e8 手間 = 0.4 秒のはずが 55 秒)、`U` の予算・止めの判断が効かなかった
 /// - `K` (既定は切、analysis/prelcgeff_20261209 の K 節、親の依頼 2026-12-09): LP による固定 (lpprobe) の最初の LP の後の回を前処理では回さない
 ///   (lpprobe の前の回と、最初の LP の解を phase にする・被約費用で締めるのはそのまま)。探索役と学んだ節は今までどおり求解へ持ち越し、
 ///   根の LP の後に続ける: 2 スレッド以上では LCGTHREAD の専用のスレッド (`i`: 根の段から空いたコアで回る) が、1 スレッドでは
@@ -932,6 +935,9 @@ fn round_inner(prob: &mut MipProblem, verbose: bool) -> Round {
         let pend = ST.with(|s| s.borrow_mut().as_mut().map_or(0, |s| std::mem::take(&mut s.pending_rc)));
         return if pend > 0 { Round::Changed } else { Round::Same };
     }
+    // `w`: この回の LCG (プロービングの手・衝突から学ぶ探索) の間、ふだん数えない LCG の手間 (衝突解析の索引・説明・節の足し・行の締め・
+    // LINLEARN の解析など、[`crate::ticks::lcg_count`]) も手間に数える (LCGBANK の `ENOMOTO_MIP_DET1T` の `k` と同じ数え方)
+    let _lx = crate::ticks::lcg_extra_guard(has('w') || crate::ticks::lcg_extra());
     let now = clk();
     let t0 = T0.with(|t| t.get());
     let mut stx = ST.with(|s| s.borrow_mut().take());

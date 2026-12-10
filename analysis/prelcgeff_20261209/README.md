@@ -108,4 +108,14 @@ res_p58_4t_full.jsonl: P58 58 問 × 種 2、4T、60 秒、腕 D・Ro・APQJUKme
 | APQJUKRome | 0.992 [0.954, 1.032] (96) | 40.0 |
 
 全部入り APQJUKRome も P58 4T で 1 を下回る (上の端 1.032)。負けの上位は neos-911970 1.45・physiciansched6-2 1.44・mzzv42z 1.18。
-lcgproof 4T の同じ 4 腕 (300 秒) を続けて回す (res_lcg_4t_full.jsonl)。
+
+res_lcg_4t_full.jsonl: lcgproof 19 問 × 種 2、4T、300 秒、同じ 4 腕を同じ台で (152 回)。誤答の疑いなし。
+
+| 腕 | lcgproof 4T 38 組 (解けた D 30 →) |
+|---|---|
+| Ro | 0.983 [0.954, 1.013] (30) |
+| APQJUKme | 1.022 [0.947, 1.103] (30) |
+| APQJUKRome | 1.005 [0.925, 1.091] (30) |
+
+まとめ: 4T では Ro が P58・lcgproof とも幅の狭い中立〜わずかに良い。全部入り APQJUKRome は 4T で中立 (0.992 / 1.005)、1T で良い (P58 0.974・lcgproof 0.675)。
+4T で PRELCG の上積みはまだ見えない (負けの上位 ns1208400 1.57・chromaticindex512-7 1.31 は P の前処理の形の変化と同じ形と見ている)。
