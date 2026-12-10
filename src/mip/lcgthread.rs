@@ -55,6 +55,16 @@
 //! - `k` (`e` と使う、`g` なしの物差し。analysis/lcgdup_20261208 の 13 節): 0 番のスレッドのノードで重みが減ったとき、LCG の成果に数えるのは、
 //!   そのノードで LCG の節が矛盾 (ノードを切った) に使われたときだけにする。締めに使われただけなら木の成果に数える。
 //!   形 5 の短い節が締めに何度も使われ、木の進みが全部 LCG の成果になって LCG に時間を回しすぎた (wachplan) のを抑える。
+//! - `p` (`e` と使う、`g`・`k` なしの物差し。analysis/lcgharm_20261210 の案 1): 0 番のスレッドで重みが減った窓で、LCG の節が締めにだけ
+//!   使われた (矛盾には使われなかった) とき、減りのうち [`super::hybrid::lcg_use_share`] の割合だけを LCG の成果に、残りを木の成果に付ける。
+//!   木に入れた LCG の節がほとんど使われない問題 (neos-911970 の 4T) で、締めの窓の減りが全部 LCG に付いて LCG が役を握り続けるのを抑える。
+//!   入れた節がよく使われる問題 (bnatt500) では割合が大きく、今と同じに近い。矛盾に使われた窓は今のまま全部 LCG に付ける。
+//! - `w` (`e` と使う、同じ所の案 2。解き方は変えない): 0 番のスレッドがノードごとに数える開いた重みのうち、共有の待ち行列の分を、
+//!   入れ出しのたびに深さごとの数から出し直した値 (錠なしで読む) にする。今は錠を取って共有の待ち行列のノードを全部なめていて、
+//!   neos5 の 4T で壁時計の 5〜13% になった。値は丸めの順序の差を除いて同じ。
+//! - `c` (`e` と使う、同じ所の案 3): 入れ替わりのスレッドは、役が LCG になっても、LCG がその役で区切りを 1 つ終えるまでは手元のノードを
+//!   共有の待ち行列へ出さずに持ったまま待つ (役が木に戻れば続きから回す)。成果 0 の腕の試し直しは 1 区切りで木に戻ることが多く、
+//!   そのたびに手元のノードを全部手放して潜りの続きと LP の基底が切れていた。役 LCG が 1 区切りを越えて続くときは今と同じく手放す。
 //!
 //! 受け渡し:
 //! - 向きは今の既定と同じ: LCG の学んだ節・見つけた解・閉じたことを木へ (0 番のスレッドが取り込む。長さ 1 の節は大域の境界になり、
@@ -122,6 +132,8 @@ pub(crate) struct Eff {
     /// 診断 `ENOMOTO_MIP_LCGHARM` ([`harm_on`]): 役を変えた時刻 (求解の始めからの秒)、向き (0 = 木へ、1 = LCG へ)、そのときの
     /// [p_lcg, p_tree, t_lcg, t_tree]
     pub flip_log: Vec<(f64, u8, [f64; 4])>,
+    /// `p`: 0 番のスレッドの前の測りの、LCG の節が矛盾に使われた数
+    pub prev_conf: u64,
     /// `g`: 0 番のスレッドの前の測りの、木が締めた大域の境界の分 ([`super::domain::vol_cut`] の和)
     pub prev_gt: Option<f64>,
     /// `g`: それまでの開いたノードの重みの最小
@@ -156,6 +168,8 @@ pub(crate) struct Shared {
     pub role: AtomicU8,
     /// 段 2: 入れ替わりのスレッドがいる (木のスレッドを起こした後に立つ)
     pub swing: AtomicBool,
+    /// `c`: 役を最後に LCG にしたときの区切りの数 (`stats[3]`)
+    pub lcg_from_round: AtomicU64,
     /// 段 2 の成果の勘定
     pub eff: Mutex<Eff>,
     /// 木の側が書く打ち切り値 (定数項を除いた目的の上界、f64 のビット)
@@ -420,6 +434,10 @@ impl Shared {
     pub(crate) fn take_hist(&self) -> Vec<Vec<Lit>> {
         std::mem::take(&mut self.out.lock().unwrap().hist)
     }
+    /// `c`: 役が LCG になってから、LCG がまだ区切りを 1 つも終えていないか (入れ替わりのスレッドが手元のノードを持ったまま待つ間)
+    pub(crate) fn lcg_first_round(&self) -> bool {
+        self.stat(3) <= self.lcg_from_round.load(Ordering::Acquire)
+    }
     /// 段 2: 役が LCG か (入れ替わりのスレッドが待つべきか)
     pub(crate) fn role_lcg(&self) -> bool {
         self.role.load(Ordering::Acquire) == ROLE_LCG
@@ -428,7 +446,7 @@ impl Shared {
     /// 段 2 (木の側、0 番のスレッドがノードごとに呼ぶ): 成果と木の秒を足し、木の役なら LCG に戻すかを決める。
     /// `now` は求解の始めからの秒、`w` は開いたノードの重み (全スレッド)、`cnt` は 0 番のスレッドで LCG の節が効いた数、
     /// `n_tree` は木のスレッドの数 (入れ替わりのスレッドを含む)、`gt` は木が締めた大域の境界の分 (`g` で使う)
-    pub(crate) fn account(&self, now: f64, w: f64, cnt: u64, n_tree: usize, gt: f64) {
+    pub(crate) fn account(&self, now: f64, w: f64, cnt: u64, n_tree: usize, gt: f64, conf: u64, share: f64) {
         let mut e = self.eff.lock().unwrap();
         let lcg_role = self.role_lcg();
         let g = has('g');
@@ -449,7 +467,12 @@ impl Shared {
                     e.wmin = Some(m);
                 }
             } else if w < w0 {
-                if cnt > c0 {
+                if cnt > c0 && has('p') && conf == e.prev_conf {
+                    // `p`: 締めにだけ使われた窓は、使われた割合だけを LCG に付ける
+                    let d = w0 - w;
+                    e.p_lcg += share * d;
+                    e.p_tree += (1.0 - share) * d;
+                } else if cnt > c0 {
                     e.p_lcg += w0 - w;
                 } else {
                     e.p_tree += w0 - w;
@@ -466,11 +489,13 @@ impl Shared {
             e.prev_gt = Some(gt);
         }
         e.prev = Some((now, w, cnt));
+        e.prev_conf = conf;
         // 木の役のとき: LCG の効率が高い、暫定解 (打ち切り値) が変わった、待ちが倍になったら LCG に戻す
         if !lcg_role && !self.closed.load(Ordering::Relaxed) {
             let back = !e.tree_better() || self.limit_z() != e.parked_z || now - e.parked_at >= e.parked_at;
             if back {
                 e.flips[1] += 1;
+                self.lcg_from_round.store(self.stat(3), Ordering::Release);
                 if harm_on() {
                     let q = [e.p_lcg, e.p_tree, e.t_lcg, e.t_tree];
                     e.flip_log.push((now, 1, q));
@@ -554,6 +579,11 @@ pub(crate) struct Handle {
 
 /// 診断 `ENOMOTO_MIP_LCGHARM` (既定は切、解き方は変えない。analysis/lcgharm_20261210): 役の入れ替えの時刻を `LCGHARM flips:` の行に、
 /// 木の 0 番のスレッドで LCG の節が使われた数を `MIP: LCGHARM tree:` の行に出す
+/// `ENOMOTO_MIP_LCGHARM` の数え: [0 番のスレッドの成果の勘定 (`account` と開いた重みの和) の回数, その ns, 入れ替わりのスレッドが役 LCG で
+/// ノードを手放した回数, 手放したノードの数, `c` で持ったまま待って木に戻った回数, `c` で待った後に手放した回数,
+/// `w` の突き合わせの回数, その相対の差の最大 (f64 のビット)]。`report` で出して 0 に戻す
+pub(crate) static HARM: [AtomicU64; 8] = [const { AtomicU64::new(0) }; 8];
+
 pub(crate) fn harm_on() -> bool {
     static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *V.get_or_init(|| env_str!("ENOMOTO_MIP_LCGHARM").is_some_and(|v| !matches!(v, "" | "0" | "off")))
@@ -567,7 +597,8 @@ fn report(sh: &Shared) {
     let e = sh.eff.lock().unwrap().clone();
     if harm_on() {
         let v: Vec<String> = e.flip_log.iter().take(400).map(|(t, d, q)| format!("[{t:.3}, {d}, {:.4e}, {:.4e}, {:.3}, {:.3}]", q[0], q[1], q[2], q[3])).collect();
-        eprintln!("LCGHARM flips: {{\"n\": {}, \"log\": [{}]}}", e.flip_log.len(), v.join(", "));
+        let h: Vec<u64> = HARM.iter().map(|a| a.swap(0, Ordering::Relaxed)).collect();
+        eprintln!("LCGHARM flips: {{\"n\": {}, \"acct_n\": {}, \"acct_secs\": {:.4}, \"donate_ev\": {}, \"donate_nodes\": {}, \"held_back\": {}, \"held_then_donated\": {}, \"w_checks\": {}, \"w_maxrel\": {:.3e}, \"log\": [{}]}}", e.flip_log.len(), h[0], h[1] as f64 * 1e-9, h[2], h[3], h[4], h[5], h[6], f64::from_bits(h[7]), v.join(", "));
     }
     eprintln!(
         "LCGTHREAD: {{\"lcg_secs\": {:.3}, \"conflicts\": {}, \"restarts\": {}, \"rounds\": {}, \"learned\": {}, \"solutions\": {}, \"closed_at\": {}, \"unknown_leaves\": {}, \"leaf_lps\": {}, \"leaf_lp_secs\": {:.3}, \"tree_clauses\": {}, \"tree_sols\": {}, \"ticks\": {}, \"leaf_proofs\": {}, \"leaf_closed_noproof\": {}, \"p_lcg\": {:.4e}, \"p_tree\": {:.4e}, \"t_lcg\": {:.3}, \"t_tree\": {:.3}, \"to_tree\": {}, \"to_lcg\": {}, \"root_wait_secs\": {:.3}, \"root_waits\": {}, \"q_jobs\": {}, \"q_helped\": {}, \"q_help_secs\": {:.3}, \"q_self\": {}, \"q_self_secs\": {:.3}, \"q_maxlen\": {}, \"q_delay_avg\": {:.4}, \"q_delay_max\": {:.4}, \"q_nogoods\": {}, \"q_nogood_len_avg\": {:.2}, \"q_unknown\": {}, \"q_wait_secs\": {:.3}, \"q_sols\": {}, \"lim_delays\": {}, \"lim_delay_avg\": {:.4}, \"lim_delay_max\": {:.4}, \"lim_overtaken\": {}, \"g_lcg\": [{:.4e}, {:.4e}], \"g_tree\": [{:.4e}, {:.4e}], \"g_dup\": {}, \"rc_made\": {}, \"rc_make_secs\": {:.3}, \"rc_added\": {}, \"rc_dup\": {}, \"rc_conflicts\": {}, \"rc_tightened\": {}, \"rc_retargets\": {}, \"rc_live\": {}}}",

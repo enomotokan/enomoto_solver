@@ -1,12 +1,15 @@
 """ROWSYMH 段 1 (数え) の計測: python count.py 出力.jsonl 秒 腕 問題 [...]
 1T・種 1 で 1 回ずつ解き、`ENOMOTO_MIP_ROWSYMH=d` の行 (元の問題・前処理の後の G と G_row の形、推論の段の閉包の数、最初の暫定解の改善の幅)、
 前処理の縮み (`MIP: presolve: rows ...` の行)、SYMKEEP の行、根の下界・状態・時間を 1 行の JSON に残す。
-腕: def (既定)、cx (SYMKEEP=cx)、rt (SYMKEEP=rt: 守る元の群を G_row にし、支配の固定を G_row の動かす列に当てない)。
+腕: def (既定)、cx (SYMKEEP=cx)、rt (SYMKEEP=rt: 守る元の群を G_row にし、支配の固定を G_row の動かす列に当てない)、
+defc・cxc (def・cx に診断 c: 目的で崩れる行の対称性の不等式の数えと根の下界の伸び)。
 WT (既定 /home/user/es_rel240b) の版で解く。同時に 1 つ。同じ (問題, 腕, 秒) の行は飛ばす。"""
 import json, os, re, subprocess, sys, time
 from pathlib import Path
 WT = Path(os.environ.get("WT", "/home/user/es_rel240b"))
-ARMS = {"def": {}, "cx": {"ENOMOTO_MIP_SYMKEEP": "cx"}, "rt": {"ENOMOTO_MIP_SYMKEEP": "rt"}}
+ARMS = {"def": {}, "cx": {"ENOMOTO_MIP_SYMKEEP": "cx"}, "rt": {"ENOMOTO_MIP_SYMKEEP": "rt"},
+        # 診断 c: 目的で崩れる行の対称性の不等式を根のカットのループの後に足して下界の伸びを見る (根の LP に行を足すので道筋が変わる)
+        "defc": {"ENOMOTO_MIP_ROWSYMH": "dc"}, "cxc": {"ENOMOTO_MIP_SYMKEEP": "cx", "ENOMOTO_MIP_ROWSYMH": "dc"}}
 out, tl, arm = sys.argv[1], sys.argv[2], sys.argv[3]
 done = set()
 if Path(out).exists():
@@ -23,7 +26,7 @@ for p in sys.argv[4:]:
         print(p, "missing", flush=True)
         continue
     env = {k: v for k, v in os.environ.items() if not k.startswith("ENOMOTO_")}
-    env.update(ARMS[arm]); env.update({"ENOMOTO_MIP_THREADS": "1", "ENOMOTO_T_MIP_SEED": "1", "ENOMOTO_MIP_LOG": "1", "ENOMOTO_MIP_ROWSYMH": "d"})
+    env.update({"ENOMOTO_MIP_ROWSYMH": "d"}); env.update(ARMS[arm]); env.update({"ENOMOTO_MIP_THREADS": "1", "ENOMOTO_T_MIP_SEED": "1", "ENOMOTO_MIP_LOG": "1"})
     t0 = time.time()
     try:
         r = subprocess.run([sys.executable, str(WT / "scripts/run_miplib_benchmark.py"), "--worker-ours", str(mps), "--time-limit", tl, "--threads", "1"],
