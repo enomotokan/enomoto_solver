@@ -11670,6 +11670,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             if !self.params.submip {
                 super::record_incumbent(z);
+                // 試作 `ENOMOTO_MIP_ROWSYMH` の `d`: 最初の暫定解を控える (前処理の後の空間。道筋は変えない)
+                if super::rowsym::diag() {
+                    super::rowsym::note_incumbent(&x);
+                }
             }
             // 試作 `ENOMOTO_MIP_POLISH_BG` ([`polish_bg`]): 暫定解の研磨を頼む (木の判断には使わない)
             if polish_bg('i') && !self.params.submip {
@@ -41733,6 +41737,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 lb.0,
                 lb.1
             );
+        }
+        // 診断 `ENOMOTO_MIP_HYDIAG` (analysis/hynormw_20261209): 分枝の点数の項の内訳 (全スレッドの合計。詳しい出力でなくても出す)
+        if !self.params.submip {
+            if let Some(l) = super::pseudocost::hydiag_line() {
+                eprintln!("MIP: {l} (tid {})", self.pool_tid);
+            }
         }
         if self.params.verbose {
             eprintln!("MIP: dual proofs and conflicts {} (conflicts added {} (from proofs {}), Farkas {}, pruned {} nodes, tightened {} bounds, rejected as numerically unreliable {})", self.dual_proofs.len(), self.conflicts_added, self.proof_conflicts, self.farkas_added, self.proof_prunes, self.proof_tightenings, self.proof_numeric_rejects);

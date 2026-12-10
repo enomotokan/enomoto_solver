@@ -10,6 +10,28 @@ pub fn gap1() -> &'static str {
 /// 列ごとの pseudocost と観測回数。
 /// 診断用 (試作 `ENOMOTO_T_MIP_CONFLICT_WEIGHT_FLAT`): [hybrid のスコアの数, そのうち手がかりなしの判定が真だった数] (全スレッド・サブ MIP 込み)。
 static FLAT_CALLS: [std::sync::atomic::AtomicU64; 2] = [const { std::sync::atomic::AtomicU64::new(0) }; 2];
+/// 診断 `ENOMOTO_MIP_HYDIAG` ([`hydiag_line`]、振る舞いは変えない。analysis/hynormw_20261209): [`Pseudocost::hybrid`] の呼び出しごとの数え
+/// (呼び出し, 今の下限 0.1 が平均に効いた, 新しい平均 (psa) が 0, 両向きとも 1e-6 以下, 片向きだけ 1e-6 以下, 両向きとも観測のない列,
+/// そのうち擬似費用の項が 0, 推論・打ち切り・衝突の項の占める割合の和 (×1e6), 擬似費用の項が 0 の呼び出し)
+static HYDIAG: [std::sync::atomic::AtomicU64; 9] = [const { std::sync::atomic::AtomicU64::new(0) }; 9];
+
+fn hydiag() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| std::env::var("ENOMOTO_MIP_HYDIAG").is_ok_and(|v| !v.is_empty() && v != "0"))
+}
+
+/// 診断 `ENOMOTO_MIP_HYDIAG` の 1 行 (全スレッドの合計。切なら None)
+pub fn hydiag_line() -> Option<String> {
+    if !hydiag() {
+        return None;
+    }
+    let v: Vec<u64> = HYDIAG.iter().map(|a| a.load(std::sync::atomic::Ordering::Relaxed)).collect();
+    let n = v[0].max(1) as f64;
+    Some(format!(
+        "HYDIAG calls={} floor_binding={} psa_zero={} both_zero={} one_zero={} unobs={} unobs_ps0={} other_share={:.4} ps0={}",
+        v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7] as f64 / 1e6 / n, v[8]
+    ))
+}
 
 #[derive(Clone)]
 pub struct Pseudocost {
@@ -88,7 +110,10 @@ pub struct Pseudocost {
 /// - 推論・衝突の項: 今と同じく平均の 2 乗で割るが、`s` の床 0.1 を使わない (平均が 0 なら 0)。
 /// 重み (推論・打ち切り 1e-4、衝突の RAMP、dynw) は変えない
 /// 値の文字で変更を 1 つずつ選べる (負ける問題の切り分け用、analysis/hynormw_20261209): `p` 擬似費用の項、`c` 打ち切りの項、`i` 推論・衝突の項
-/// (`s` の床 0.1 をやめる)。`1` (や文字を含まない値) は全部 (`pci`)
+/// (`s` の床 0.1 をやめる)。`1` (や文字を含まない値) は全部 (`pci`)。`p` はさらに `e` (向きの値の下限を平均の 1e-6 倍にするだけ) と
+/// `f` (平均の下限 0.1 をやめ、観測の向きの平均の積で割るだけ) に分けられる (`p` = `ef`)。`g` は `f` のうち下限 0.1 をやめるだけ
+/// (平均は今と同じ [`Pseudocost::avg_down`]・[`Pseudocost::avg_up`] (観測のない向きは 1.0) で、候補の見積り (`cost_down`・`cost_up`) と同じもの)。
+/// `h` は観測のない向きの平均を他方の向きの平均にする (見積りと正規化の両方で。下限 0.1 は今のまま)
 pub fn hynorm() -> bool {
     !hynorm_mode().is_empty()
 }
@@ -98,7 +123,7 @@ pub fn hynorm_mode() -> &'static str {
     static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     V.get_or_init(|| match std::env::var("ENOMOTO_MIP_HYNORM") {
         Ok(v) if !v.is_empty() && v != "0" && v != "off" => {
-            let m: String = v.chars().filter(|c| "pci".contains(*c)).collect();
+            let m: String = v.chars().filter(|c| "pciefgh".contains(*c)).collect();
             if m.is_empty() { "pci".to_string() } else { m }
         }
         _ => String::new(),
@@ -396,12 +421,26 @@ impl Pseudocost {
         });
     }
 
+    /// 観測のない向きの平均は 1.0。試作 `ENOMOTO_MIP_HYNORM` の `h` ([`hynorm_mode`]) では、他方の向きに観測があればその平均を使う
+    /// (候補の見積り `cost_up`・`cost_down` と、点数の正規化の平均の両方で同じもの。両方なければ 1.0 のまま)
     fn avg_up(&self) -> f64 {
-        if self.total_n_up > 0 { self.total_up / self.total_n_up as f64 } else { 1.0 }
+        if self.total_n_up > 0 {
+            self.total_up / self.total_n_up as f64
+        } else if self.total_n_down > 0 && hynorm_mode().contains('h') {
+            self.total_down / self.total_n_down as f64
+        } else {
+            1.0
+        }
     }
 
     fn avg_down(&self) -> f64 {
-        if self.total_n_down > 0 { self.total_down / self.total_n_down as f64 } else { 1.0 }
+        if self.total_n_down > 0 {
+            self.total_down / self.total_n_down as f64
+        } else if self.total_n_up > 0 && hynorm_mode().contains('h') {
+            self.total_up / self.total_n_up as f64
+        } else {
+            1.0
+        }
     }
 
     /// 上向きの単位あたりコスト (観測が少なければ全体平均と混ぜる)。
@@ -545,6 +584,32 @@ impl Pseudocost {
         let eps = 1e-6;
         let ps = gain_prod(down.max(eps), up.max(eps));
         let ps_avg = gain_prod(self.avg_down().max(eps), self.avg_up().max(eps)) * 0.25;
+        let diag = hydiag();
+        if diag {
+            use std::sync::atomic::Ordering::Relaxed;
+            let ad = if self.total_n_down > 0 { self.total_down / self.total_n_down as f64 } else { 0.0 };
+            let au = if self.total_n_up > 0 { self.total_up / self.total_n_up as f64 } else { 0.0 };
+            let fl = if gap1().contains('s') { 1e-6 } else { tunable!("ENOMOTO_T_MIP_HY_PS_FLOOR", 0.1, f64) };
+            let unobs = self.n_down[j] == 0 && self.n_up[j] == 0;
+            for (k, c) in [(0, true), (1, ps_avg < fl), (2, ad.max(au) <= 0.0), (3, down <= eps && up <= eps), (4, (down <= eps) != (up <= eps)), (5, unobs), (6, unobs && (ad.max(au) <= 0.0 || (down <= 0.0 && up <= 0.0)))] {
+                if c {
+                    HYDIAG[k].fetch_add(1, Relaxed);
+                }
+            }
+        }
+        // 診断: 推論・打ち切り・衝突の項 (other) と擬似費用の項 (pst) の割合を足す
+        let rec = |other: f64, pst: f64| {
+            if diag {
+                use std::sync::atomic::Ordering::Relaxed;
+                let t = other + pst;
+                if t > 0.0 {
+                    HYDIAG[7].fetch_add((other / t * 1e6) as u64, Relaxed);
+                }
+                if pst <= 0.0 {
+                    HYDIAG[8].fetch_add(1, Relaxed);
+                }
+            }
+        };
         let inf = self.inference(j, false).max(eps) * self.inference(j, true).max(eps);
         let inf_avg = if self.inf_total_n > 0 { (self.inf_total / self.inf_total_n as f64).max(eps).powi(2) } else { 1.0 };
         let cut = self.cutoff_rate(j, false).max(eps) * self.cutoff_rate(j, true).max(eps);
@@ -643,29 +708,44 @@ impl Pseudocost {
             let cut_t = if has('c') { sn(cutv, cut_avg) } else { s(cut, 0.01) };
             let conf_t = if has('i') { wcf * conf_s + lcg_term } else { conf_term };
             let other = dynw * (w_inf * inf_t + w_cut * cut_t + conf_t);
+            // `p` = `e` (向きの値の下限を平均の 1e-6 倍に) + `f` (平均の下限 0.1 をやめ、観測の向きの平均の積で割る)
+            let (he, hf) = (has('p') || has('e'), has('p') || has('f'));
+            let num = if he { psn } else { ps };
+            let df = 1.0 / (dynw * self.degen_fac.max(1.0));
             if let Some((cd, cu)) = unit {
-                let x = if !has('p') {
-                    (1.0 - a) * ps / ps_avg.max(fl) + a * cd.max(eps) * cu.max(eps) / (4.0 * ps_avg).max(fl)
+                let cc = if he { cd.max(eps * ad) * cu.max(eps * au) } else { cd.max(eps) * cu.max(eps) };
+                let x = if !hf && has('g') {
+                    (1.0 - a) * num / ps_avg + a * cc / (4.0 * ps_avg)
+                } else if !hf {
+                    (1.0 - a) * num / ps_avg.max(fl) + a * cc / (4.0 * ps_avg).max(fl)
                 } else if psa > 0.0 {
-                    (1.0 - a) * psn / psa + a * cd.max(eps * ad) * cu.max(eps * au) / (4.0 * psa)
+                    (1.0 - a) * num / psa + a * cc / (4.0 * psa)
                 } else {
                     0.0
                 };
                 let ps_s = 1.0 - 1.0 / (1.0 + x);
-                return other + ps_s / (dynw * self.degen_fac.max(1.0));
+                rec(other, ps_s * df);
+                return other + ps_s * df;
             }
-            let ps_s = if has('p') { sn(psn, psa) } else { 1.0 - 1.0 / (1.0 + ps / ps_avg.max(fl)) };
-            return other + (1.0 - a) * ps_s / (dynw * self.degen_fac.max(1.0));
+            // `g`: 平均は今のまま (見積りと同じ)、下限 0.1 だけやめる
+            let den = if has('g') && !hf { ps_avg } else { ps_avg.max(fl) };
+            let ps_s = if hf { sn(num, psa) } else { 1.0 - 1.0 / (1.0 + num / den) };
+            rec(other, (1.0 - a) * ps_s * df);
+            return other + (1.0 - a) * ps_s * df;
         }
         let fl = if g1.contains('s') { 1e-6 } else { ps_floor };
         if let Some((cd, cu)) = unit {
             // `=l`: S_f = ps / ps_avg (今の比)、S_u = c_down c_up / (平均の積)。平均の積は ps_avg / 0.25 (同じ下限で)
             let x = (1.0 - a) * ps / ps_avg.max(fl) + a * cd.max(eps) * cu.max(eps) / (4.0 * ps_avg).max(fl);
             let ps_s = 1.0 - 1.0 / (1.0 + x);
-            return dynw * (w_inf * s(inf, inf_avg) + w_cut * s(cut, 0.01) + conf_term) + ps_s / (dynw * self.degen_fac.max(1.0));
+            let other = dynw * (w_inf * s(inf, inf_avg) + w_cut * s(cut, 0.01) + conf_term);
+            rec(other, ps_s / (dynw * self.degen_fac.max(1.0)));
+            return other + ps_s / (dynw * self.degen_fac.max(1.0));
         }
         let ps_s = 1.0 - 1.0 / (1.0 + ps / ps_avg.max(fl));
-        dynw * (w_inf * s(inf, inf_avg) + w_cut * s(cut, 0.01) + conf_term) + (1.0 - a) * ps_s / (dynw * self.degen_fac.max(1.0))
+        let other = dynw * (w_inf * s(inf, inf_avg) + w_cut * s(cut, 0.01) + conf_term);
+        rec(other, (1.0 - a) * ps_s / (dynw * self.degen_fac.max(1.0)));
+        other + (1.0 - a) * ps_s / (dynw * self.degen_fac.max(1.0))
     }
 
     /// pseudocost による [`Self::hybrid`] スコア (小数部 `frac`)。
