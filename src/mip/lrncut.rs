@@ -1,0 +1,164 @@
+//! 診断 `ENOMOTO_MIP_LRNDIAG` (既定は切、LRNCUT の段 1。親の依頼・利用者の承認、analysis/lrncut_20261210): 根のカット生成のループの周の終わりに、
+//! 学んだ不等式がカットになりうるかを数える。解き方は変えない (数えて 1 行出すだけ)。
+//!
+//! 数えるもの (外側の求解の主のスレッドの根だけ):
+//! - (i) 木の衝突の溜め `lit_conflicts` の生きている節 (前処理の LCG・LCGTHREAD・ROOTLCG の取り込みも入る)。印 ([`super::knowscope`] と同じ `u`) で
+//!   Global (u が無限)・Below(U) (有限)・印なし (NaN、再スタートの持ち越しなど) に分け、文字が 0-1 列だけか、一般の境界の文字を含むかで分ける。
+//!   - 0-1 列だけの節は、行 Σ(x = 0 の文字の列) − Σ(x = 1 の文字の列) ≥ 1 − (x = 1 の数) にして、今の LP 解での違反・効き (違反 / ノルム)・
+//!     LP の行との平行度の最大 (|cos|)・非零の数を測る。
+//!   - 一般の境界の文字を含む節は行にならないので、「LP 解で全部の文字が成り立つ (LP 解が節の禁じる箱の中)」かだけを数える。
+//! - (ii) ROOTLPP の w の証明の行 (H7if、`Σ coefs x ≤ scale·U − base`): [`super::solver::Solver::rlpp_rows_since`] で読めるときだけ。
+//!   右辺は読んだときの U (刈りの上限 − 定数項) で作る。U が無限 (暫定解なし) なら数えるだけ。
+//!
+//! 1 周ごとに `LRNDIAG round r: {...}` (JSON) を標準エラーへ出す。
+use super::lp_api::MipLp;
+use super::solver::Solver;
+
+/// 診断を使うか
+pub(crate) fn on() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| env_str!("ENOMOTO_MIP_LRNDIAG").is_some_and(|v| v != "0" && v != "off"))
+}
+
+/// 1 つの種類の数え: [本数, LP 解を切る本数, 効きの和, 平行度の最大の和, 非零の和 (切るものだけ)]
+#[derive(Default, Clone, Copy)]
+struct Acc {
+    n: u64,
+    cut: u64,
+    eff: f64,
+    par: f64,
+    nnz: u64,
+}
+
+impl Acc {
+    fn json(&self) -> String {
+        let c = self.cut.max(1) as f64;
+        format!("[{}, {}, {:.5}, {:.4}, {:.1}]", self.n, self.cut, self.eff / c, self.par / c, self.nnz as f64 / c)
+    }
+}
+
+/// LP の行の列ごとの索引 (列 → (行, 係数)) と行のノルム。平行度の最大 |cos| を測る
+struct ColIdx {
+    cols: Vec<Vec<(u32, f64)>>,
+    norms: Vec<f64>,
+}
+
+impl ColIdx {
+    fn new(rows: &[Vec<(usize, f64)>], n: usize) -> Self {
+        let mut cols: Vec<Vec<(u32, f64)>> = vec![Vec::new(); n];
+        let mut norms = Vec::with_capacity(rows.len());
+        for (i, r) in rows.iter().enumerate() {
+            let mut s = 0.0;
+            for &(j, a) in r {
+                if j < n {
+                    cols[j].push((i as u32, a));
+                    s += a * a;
+                }
+            }
+            norms.push(s.sqrt());
+        }
+        ColIdx { cols, norms }
+    }
+
+    fn maxpar(&self, coefs: &[(usize, f64)]) -> f64 {
+        let mut dot: std::collections::HashMap<u32, f64> = std::collections::HashMap::new();
+        let mut cn = 0.0;
+        for &(j, a) in coefs {
+            cn += a * a;
+            if let Some(c) = self.cols.get(j) {
+                for &(i, b) in c {
+                    *dot.entry(i).or_insert(0.0) += a * b;
+                }
+            }
+        }
+        let cn = cn.sqrt();
+        dot.iter().map(|(&i, &v)| if self.norms[i as usize] > 0.0 && cn > 0.0 { v.abs() / (self.norms[i as usize] * cn) } else { 0.0 }).fold(0.0f64, f64::max)
+    }
+}
+
+/// 行 a·x ≤ rhs (`le`) を測る: 違反があれば (効き > 1e-6) 切るものとして足す
+fn note_row(acc: &mut Acc, idx: &ColIdx, coefs: &[(usize, f64)], rhs: f64, x: &[f64]) {
+    acc.n += 1;
+    let ax: f64 = coefs.iter().map(|&(j, a)| a * x.get(j).copied().unwrap_or(0.0)).sum();
+    let norm = coefs.iter().map(|&(_, a)| a * a).sum::<f64>().sqrt();
+    if norm <= 0.0 {
+        return;
+    }
+    let eff = (ax - rhs) / norm;
+    if eff > 1e-6 {
+        acc.cut += 1;
+        acc.eff += eff;
+        acc.par += idx.maxpar(coefs);
+        acc.nnz += coefs.len() as u64;
+    }
+}
+
+impl<'a, L: MipLp> Solver<'a, L> {
+    /// 根のカット生成の周の終わりに呼ぶ ([`on`] のときだけ。外側の求解の主のスレッド)
+    pub(super) fn lrndiag_round(&mut self, round: usize) {
+        if !on() || self.params.submip || self.pool_tid != 0 {
+            return;
+        }
+        let p = self.p;
+        let n = p.n;
+        let x: Vec<f64> = self.lp.col_values();
+        if x.len() < n {
+            return;
+        }
+        let mr = self.lp.num_rows();
+        let rows: Vec<Vec<(usize, f64)>> = (0..mr).map(|i| self.lp.row(i)).collect();
+        let idx = ColIdx::new(&rows, n);
+        // (i) 節: 0 = Global、1 = Below、2 = 印なし。0-1 だけの節は行で測り、一般の文字を含む節は箱の中かだけを数える
+        let mut bin = [Acc::default(); 3];
+        let mut gen = [Acc::default(); 3];
+        let tol = 1e-6;
+        for (c, u) in self.lit_conflicts.live_tagged() {
+            let k = if u == f64::INFINITY { 0 } else if u.is_finite() { 1 } else { 2 };
+            let is_bin = c.iter().all(|&(j, upper, v)| j < n && p.is_int[j] && self.dom.global_lo[j] >= 0.0 && self.dom.global_up[j] <= 1.0 && ((upper && v < 1.0) || (!upper && v > 0.0)));
+            if is_bin {
+                // Σ(x=0 の文字) − Σ(x=1 の文字) ≥ 1 − n1 を ≤ の形に: −Σ(x=0) + Σ(x=1) ≤ n1 − 1
+                let mut coefs = Vec::with_capacity(c.len());
+                let mut n1 = 0.0;
+                for &(j, upper, _) in c {
+                    if upper {
+                        coefs.push((j, -1.0));
+                    } else {
+                        coefs.push((j, 1.0));
+                        n1 += 1.0;
+                    }
+                }
+                note_row(&mut bin[k], &idx, &coefs, n1 - 1.0, &x);
+            } else {
+                gen[k].n += 1;
+                let inside = c.iter().all(|&(j, upper, v)| j < n && if upper { x[j] <= v + tol } else { x[j] >= v - tol });
+                if inside {
+                    gen[k].cut += 1;
+                    gen[k].nnz += c.len() as u64;
+                }
+            }
+        }
+        // (ii) ROOTLPP の w の証明の行
+        let mut w = Acc::default();
+        let u = self.prune_limit() - p.offset;
+        // (H7if の写しの溜め `rlpp_rows_since` が入ったらここで読む。それまでは 0)
+        let rr: Vec<(Vec<(usize, f64)>, f64, f64)> = Vec::new();
+        for (coefs, scale, base) in &rr {
+            if u.is_finite() {
+                note_row(&mut w, &idx, coefs, scale * u - base, &x);
+            } else {
+                w.n += 1;
+            }
+        }
+        eprintln!(
+            "LRNDIAG round {round}: {{\"lp_rows\": {mr}, \"incumbent\": {}, \"bin\": [{}, {}, {}], \"gen\": [{}, {}, {}], \"wrow\": {}}}",
+            u.is_finite(),
+            bin[0].json(),
+            bin[1].json(),
+            bin[2].json(),
+            gen[0].json(),
+            gen[1].json(),
+            gen[2].json(),
+            w.json()
+        );
+    }
+}
