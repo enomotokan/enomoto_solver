@@ -4606,7 +4606,16 @@ pub(super) fn fj_lmip_mix(p: &MipProblem, lo: &[f64], up: &[f64], cap: f64, seed
             n_fj += 1;
             r
         };
-        if let Some(x) = got {
+        if let Some(mut x) = got {
+            // 試作 `ENOMOTO_MIP_ROWSYMH` の `h` ([`super::rowsym::improve_point`]): 列の空間が行だけの群 G_row と同じなら、出た解に入れ替えを
+            // 施して良い代表に寄せる。良くなった解は暫定解に出し、Local-MIP の始点にもする (局所解から抜ける一歩)
+            let mut swapped = false;
+            if super::rowsym::space_ok(p) {
+                if let Some(y) = super::rowsym::improve_point(p, &x) {
+                    x = y;
+                    swapped = true;
+                }
+            }
             let z = p.objective(&x);
             if best.as_ref().is_none_or(|(bz, _)| super::solver::better_obj(z, *bz, *bz)) {
                 let who = if use_lm { 2 } else { 1 };
@@ -4615,7 +4624,7 @@ pub(super) fn fj_lmip_mix(p: &MipProblem, lo: &[f64], up: &[f64], cap: f64, seed
                 first.get_or_insert((now(), who));
                 on_sol(&x);
                 t_imp = now();
-                if !use_lm {
+                if !use_lm || swapped {
                     if let Some(l) = lm.as_mut() {
                         l.inject(&x);
                     }

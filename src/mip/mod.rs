@@ -4730,6 +4730,12 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
                 }
                 let mut x = crate::presolve::scaling::unscale_x(&scaling, &x);
                 postsolve_clip(p, &mut x, params.verbose);
+                // 試作 `ENOMOTO_MIP_ROWSYMH` の `h`: 入れ替えの数えを 1 行
+                if rowsym::heur() && outer_level && params.verbose {
+                    if let Some(l) = rowsym::heur_line() {
+                        eprintln!("{l}");
+                    }
+                }
                 // 試作 `ENOMOTO_MIP_ROWSYMH` の `d` ([`rowsym::finish`]): 最初の暫定解の改善の幅を出す (道筋は変えない)
                 if rowsym::diag() && outer_level {
                     let back = |y: &[f64]| {
