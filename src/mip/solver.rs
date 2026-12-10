@@ -5638,6 +5638,9 @@ thread_local! {
 ///   なければ、カットのループの後に回す形 (上) になる
 /// - `w`: 手伝いの子の LP が打ち切り値を越えたら、その双対から被約費用の行 (RCROW の形) を作り LCG の専用のスレッドに渡す (FcsJ の M の口)
 /// - 条件つきの下界の溜め (`ENOMOTO_MIP_CONDLB`) が入なら、生き残った子の値を溜める (GAP1 u と同じ)
+/// - `x` (HEAD5 の 2026-12-10 の追加、利用者の案「LP プロービングを根の LP の後へ」): 前処理の LP による固定 ([`crate::mip::lp_probe`]) の
+///   呼び出しだけを飛ばす (`ENOMOTO_MIP_NO_LP_PROBE` と違い、`lp_probe_secs` で入り切りするほかの前処理はそのまま)。根の LP を前処理で一度、
+///   B&B の根でもう一度解く二度手間を消し、固定は根の後のこのプロービングに任せる
 pub(crate) fn rootlpp(c: char) -> bool {
     static V: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
     V.get_or_init(|| match env_str!("ENOMOTO_MIP_ROOTLPP") {
@@ -19579,10 +19582,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         if !sh.role_lcg() || sh.closed.load(std::sync::atomic::Ordering::Relaxed) {
                             back = true;
                         }
-                        if super::lcgthread::harm_on() {
+                        // 止める印・時間切れで待ちを抜けたときは、下の今までの道 (手放して先へ進む) に任せる (ここで `continue` すると、
+                        // 手元のノードを持ったまま同じ所を回り続け、主が従を待つ間の終わりが遅れた: neos-911970 の 4T で 480 万回)
+                        let stopping = self.time_up() || pool.stop.load(std::sync::atomic::Ordering::Relaxed) || pool.fin.load(std::sync::atomic::Ordering::Acquire);
+                        if super::lcgthread::harm_on() && !stopping {
                             super::lcgthread::HARM[if back { 4 } else { 5 }].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                         }
-                        if back || self.time_up() || pool.stop.load(std::sync::atomic::Ordering::Relaxed) {
+                        if back && !stopping {
                             continue;
                         }
                     }

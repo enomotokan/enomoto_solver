@@ -19,6 +19,9 @@ CFGS = {
     "a": {"ENOMOTO_MIP_CONFBUMP": "a"},
     "b": {"ENOMOTO_MIP_CONFBUMP": "b"},
     "c": {"ENOMOTO_MIP_CONFSCORE_LITS": "o"},
+    # 段 2 の b の付け方の側 (HEAD5 経由の利用者の判断: b を既定の候補として段 2・3 でも確かめる)
+    "boff": {"ENOMOTO_MIP_CONFBUMP": "b", "ENOMOTO_MIP_CONFLICT_WEIGHT_RAMP": "0"},
+    "bactc": {"ENOMOTO_MIP_CONFBUMP": "b", "ENOMOTO_MIP_LCGACT": "c"},
 }
 P58 = sorted({x[0] for s in json.loads((WT / "analysis/scipslow_20261119/shards_P.json").read_text())["shards"] for x in s})
 LP = [x["problem"] for x in json.loads((WT / "analysis/lcgdup_20261208/picked.json").read_text())["picked"]]
