@@ -86,6 +86,9 @@ qnet1 の最初の求解で ROWDOM が効率の比べで始まらず、前の形
 (分割が同じなので道筋が変わらない)。`ref_default.json` は書き直していない (analysis/symprof_20261206)。
 2026-12-06 (4 回目): `ENOMOTO_MIP_SYMFAST` の既定 `r` → `rp` (探りと深い探索を分割の構造の上で) でも 6 問とも基準と一致した。
 `ref_default.json` は書き直していない (analysis/symprof_20261206 の 5 節)。
+2026-12-10: 根の周りの既定化 (`ENOMOTO_MIP_PRELCG=APQJUK`・`ENOMOTO_MIP_ROOTLCG=lo`・`ENOMOTO_MIP_ROOTRESTART2=me`・`ENOMOTO_MIP_ROOTLPP=twx`、
+親の依頼・利用者の承認、analysis/prelcgeff_20261209) で exp-1-500-5-5 (0 → 1)・qnet1 (10 → 25)・mik-250-20-75-4 (3615 → 7073) のノード数が変わった
+(目的値は同じ。2 回解いて同じ) ので、`ref_default.json` を書き直した。4 つとも `=0` を引数で渡すと前の基準と全部一致する。
 """
 import json, os, subprocess, sys
 from pathlib import Path

@@ -5624,7 +5624,7 @@ thread_local! {
     static RLPP_SH: std::cell::RefCell<Option<std::sync::Arc<RlppShared>>> = const { std::cell::RefCell::new(None) };
 }
 
-/// 試作 `ENOMOTO_MIP_ROOTLPP` (既定は切、HEAD5 の依頼 2026-12-09): 根のカットのループと根のヒューリスティクスの後に、GAP1 u と同じ
+/// 試作 `ENOMOTO_MIP_ROOTLPP` (**未設定は `twx` で既定で使う** (2026-12-10、親の依頼・利用者の承認)。前は既定は切、HEAD5 の依頼 2026-12-09): 根のカットのループと根のヒューリスティクスの後に、GAP1 u と同じ
 /// 打ち切り値つきの LP プロービング ([`Solver::lp_probe_cutoff`]) を、ギャップの門 (1e-3) なしで回す。止めるのは `STAGEEFF` と同じ
 /// 成果 ÷ 手間 (段の名 `r`、新しい閾値なし)。候補は根の LP の解で端数の 0-1 列 (整数に近い順)。固定は大域の境界に入れ、問題を縮める分は
 /// 直後の根の再スタートの判定に任せる。これを使うときは GAP1 u は回さない。文字:
@@ -5643,10 +5643,11 @@ thread_local! {
 ///   B&B の根でもう一度解く二度手間を消し、固定は根の後のこのプロービングに任せる
 pub(crate) fn rootlpp(c: char) -> bool {
     static V: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    // **未設定は `twx` で既定で使う** (2026-12-10、親の依頼・利用者の承認、analysis/prelcgeff_20261209)。`0`・`off`・空で切る (前の既定の形)
     V.get_or_init(|| match env_str!("ENOMOTO_MIP_ROOTLPP") {
         Some(v) if v.is_empty() || v == "0" || v == "off" => None,
         Some(v) => Some(v.to_string()),
-        None => None,
+        None => Some("twx".to_string()),
     })
     .as_ref()
     .is_some_and(|v| c == '*' || v.contains(c))
@@ -6777,14 +6778,15 @@ pub(crate) fn better_obj(z: f64, b: f64, scale: f64) -> bool {
     }
 }
 
-/// 試作 `ENOMOTO_MIP_ROOTRESTART2` (既定では使わない。analysis/rootrestart_20261126): 根の再スタートの判定を、固定の割合の閾値
+/// 試作 `ENOMOTO_MIP_ROOTRESTART2` (**未設定は `me` で既定で使う** (2026-12-10、親の依頼・利用者の承認)、`=0` で前の形。analysis/rootrestart_20261126): 根の再スタートの判定を、固定の割合の閾値
 /// (初回 1%・2 回目以降 2.5%、分母は全部の整数列) から「次の段の手間 W × 縮む割合 s」と「再スタートの手間 C」の比べにする
 /// ([`Solver::rr2_value`])。新しい閾値は置かない。文字:
 /// - `e`: 根の最後の判定 (`maybe_restart`、木の中の再スタートは今のまま)。W = 期限までの残り (木は解けるまで残りの時間を使う)
 /// - `m`: 根のカットのラウンドの頭でも判定する (被約費用で固定できる列も数える)。W = 残りのラウンドの見込みの秒
 /// - `a`: 根の内点法の丸めの初めに、費用 0 の内点法の双対で固定する (`ENOMOTO_MIP_HO4_ACFIX=d` と同じ。HiGHS の解析的中心による固定に当たる)
 pub(crate) fn rootrestart2(c: char) -> bool {
-    rr2_letters(env_str!("ENOMOTO_MIP_ROOTRESTART2"), c)
+    // **未設定は `me` で既定で使う** (2026-12-10、親の依頼・利用者の承認、analysis/prelcgeff_20261209)。`0`・`off`・`none`・空で切る (前の既定の形)
+    rr2_letters(Some(env_def!("ENOMOTO_MIP_ROOTRESTART2", "me").unwrap_or("off")), c)
 }
 
 /// 試作 `ENOMOTO_MIP_RSTLOOSE=文字` (既定では使わない。analysis/rootrestart_20261126/README.md の 10 節): 根の再スタートの閾値をなるべく緩めに

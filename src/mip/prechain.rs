@@ -49,7 +49,7 @@ fn val() -> &'static str {
     static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     V.get_or_init(|| match env_str!("ENOMOTO_MIP_PRECHAIN") {
         // 試作 `ENOMOTO_MIP_PRELCG` の `A` (まとめた形、[`super::prelcg`]) は `ebL` を含む (この口だけ PRELCG の担当が足した)
-        None if env_str!("ENOMOTO_MIP_PRELCG").is_some_and(|v| v.contains('A')) => "ebLib".to_string(),
+        None if super::prelcg::value().is_some_and(|v| v.contains('A')) => "ebLib".to_string(),
         None | Some("0") => String::new(),
         Some("1") => "ebi".to_string(),
         // `R` は `r` を含む

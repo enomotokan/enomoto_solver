@@ -1,4 +1,4 @@
-//! 試作 `ENOMOTO_MIP_PRELCG` (既定は切。親の依頼・利用者の承認、docs/backlog.md「前処理と並べて LCG を回し教え合う」、analysis/prelcg_20261206):
+//! 試作 `ENOMOTO_MIP_PRELCG` (**未設定は `APQJUK` で既定で使う** (2026-12-10)、`=0` で前の形。親の依頼・利用者の承認、docs/backlog.md「前処理と並べて LCG を回し教え合う」、analysis/prelcg_20261206):
 //! 前処理の回の区切り (基本の縮約の後、LP による固定・プロービングの前。かけ直しのたびに同じ所を通る) で全体の LCG の探索役を作って回し、
 //! 前処理と教え合う (段 1: 1 スレッドの時分け。手間 (ticks) で配るので再現できる)。探索役は根・木 (`ROOTLCG`・`LCGBANK`) に持ち越す。
 //!
@@ -100,7 +100,14 @@ use std::collections::HashSet;
 ///   根の LP の後に続ける: 2 スレッド以上では LCGTHREAD の専用のスレッド (`i`: 根の段から空いたコアで回る) が、1 スレッドでは
 ///   `ENOMOTO_MIP_ROOTLCG` (根の呼び口と LCGBANK の取り分の勘定) を合わせて使う。
 pub(crate) fn on() -> bool {
-    env_str!("ENOMOTO_MIP_PRELCG").is_some_and(|v| !v.is_empty() && v != "0" && v != "off")
+    value().is_some()
+}
+
+/// `ENOMOTO_MIP_PRELCG` の値。**未設定は `APQJUK` で既定で使う** (2026-12-10、親の依頼・利用者の承認、analysis/prelcgeff_20261209 の案。
+/// 根の周り (`ENOMOTO_MIP_ROOTLCG=lo`・`ENOMOTO_MIP_ROOTRESTART2=me`・`ENOMOTO_MIP_ROOTLPP=twx`) と一緒に既定にした)。
+/// `0`・`off`・空で切る (前の既定の形)
+pub(crate) fn value() -> Option<&'static str> {
+    env_def!("ENOMOTO_MIP_PRELCG", "APQJUK").filter(|v| !v.is_empty())
 }
 
 /// 段 3 の `P` の列挙に当てる学んだ節 (親の依頼 2026-12-09 の (A)): 前処理の LCG の大域的に正しい学んだ節 (`valid`、長さ 2 以上)。
@@ -127,7 +134,7 @@ pub(crate) fn engine_knowledge() -> bool {
 }
 
 pub(crate) fn has(c: char) -> bool {
-    on() && env_str!("ENOMOTO_MIP_PRELCG").is_some_and(|v| v.contains(c) || (c == 'V' && (v.contains('W') || v.contains('G'))) || (v.contains('A') && implied_by_a(c)))
+    value().is_some_and(|v| v.contains(c) || (c == 'V' && (v.contains('W') || v.contains('G'))) || (v.contains('A') && implied_by_a(c)))
 }
 
 /// `A` (まとめた形) が含む文字: `F`・`q`・`H` (探索役を持ち越して作り直す。スレッドの数によらない)。
