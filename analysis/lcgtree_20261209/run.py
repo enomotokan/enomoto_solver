@@ -22,6 +22,11 @@ CFGS = {
     "normi": {"ENOMOTO_MIP_HYNORM": "i"},
     "norme": {"ENOMOTO_MIP_HYNORM": "e"},
     "normf": {"ENOMOTO_MIP_HYNORM": "f"},
+    "normg": {"ENOMOTO_MIP_HYNORM": "g"},
+    "normeg": {"ENOMOTO_MIP_HYNORM": "eg"},
+    "normh": {"ENOMOTO_MIP_HYNORM": "h"},
+    "normci": {"ENOMOTO_MIP_HYNORM": "ci"},
+    "normeh": {"ENOMOTO_MIP_HYNORM": "eh"},
 }
 name, th, tl = sys.argv[1], sys.argv[2], float(sys.argv[4])
 seeds = [int(s) for s in sys.argv[3].split(",")]
