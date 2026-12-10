@@ -4741,7 +4741,7 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
                         postsolve_clip(p, &mut v, false);
                         v
                     };
-                    rowsym::finish(p, &back, &scaling.d);
+                    rowsym::finish(p, prob.n, &back, &scaling.d);
                 }
                 if p.is_feasible(&x, 1e-6) {
                     let z_orig = p.objective(&x);

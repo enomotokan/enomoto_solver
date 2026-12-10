@@ -17062,6 +17062,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 // 試作 `ENOMOTO_MIP_FACECUT` (既定では使わない、analysis/sepeff_20261120/): 最適面の中の別の頂点で分離したカットを足す
                 if cut_ok && self.snap.is_none() && !self.root_gap_closed() {
                     self.facecut_probe();
+                    // 試作 `ENOMOTO_MIP_ROWSYMH` の診断 `c` ([`Solver::rowsym_probe`]): 目的で崩れる行の対称性の不等式の数えと下界の伸び
+                    self.rowsym_probe();
                 }
                 root_cut_secs = t_cut.elapsed().as_secs_f64();
                 if !self.params.submip && (rootrestart2('e') || rootrestart2('m')) {
@@ -19498,6 +19500,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     if let Some(n) = plunge.take() {
                         self.queue.push(n);
                     }
+                    if super::lcgthread::harm_on() {
+                        super::lcgthread::HARM[2].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        super::lcgthread::HARM[3].fetch_add(self.queue.len() as u64, std::sync::atomic::Ordering::Relaxed);
+                    }
                     self.pool_donate_n(self.queue.len());
                     continue;
                 }
@@ -19508,6 +19514,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             // 試作 `ENOMOTO_MIP_LCGTHREAD` の `e`: 0 番のスレッドがノードごとに成果と秒を数え、木の役なら LCG に戻すかを決める
             if self.lcgt.is_some() && super::lcgthread::has('e') {
+                let harm_t = super::lcgthread::harm_on().then(std::time::Instant::now);
                 let depth = plunge.as_ref().map_or(0, |n| n.depth);
                 let w = self.lcg_open_weight(depth);
                 // `k`: LCG の節が矛盾に使われた数だけ (締めに使われた数は数えない)
@@ -19518,6 +19525,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 let gt = (self.dom.gtight_w - self.lcgt_gtight_lcg).max(0.0);
                 if let Some(h) = self.lcgt.as_ref() {
                     h.sh.account(now, w, cnt, n_tree, gt);
+                }
+                if let Some(t) = harm_t {
+                    super::lcgthread::HARM[0].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    super::lcgthread::HARM[1].fetch_add(t.elapsed().as_nanos() as u64, std::sync::atomic::Ordering::Relaxed);
                 }
             }
             // 木を分け合う: 待っているスレッドがいれば、自分の待ち行列から下界の小さいノードを渡す
