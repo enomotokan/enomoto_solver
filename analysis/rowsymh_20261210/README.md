@@ -139,3 +139,16 @@
 - 不等式 cᵀ(x − τx) ≤ 0: 根では効かない。木の中で使うなら、伝播 (分枝で崩れたノードで、入れ替えで良くなる側を外す) として段 2 とは別に試す案。
 - SYMKEEP の r (G_row を守る): 前処理が弱くなるので勧めない。
 - 段 2 の比べの腕は def / cx / ROWSYMH / cx+ROWSYMH。G_row > G の問題では種 1〜8 で揺れも並べる。挟む場所と口の形は、作る前に EwwjY と相談する。
+
+## 5. 文献での位置づけ (HEAD5 の文献の確認、2026-12-10。論文にするときの位置づけ)
+
+- 入れ替えのヒューリスティクスは既知。
+  - Christophel, Güzelsoy, Pólik, "New symmetries in mixed-integer linear optimization: Symmetry heuristics and complement-based symmetries", arXiv:1408.4017 (2014)。
+  - 目的で崩れる置換を "constraint symmetries" と呼び、生成元を解に当てて改善を探す。
+  - 割当による厳密化、局所探索 (FJ・Local-MIP) への組み込み、計算実験はない。
+- 不等式 cᵀ(x − τx) ≤ 0 の考え方も既知。
+  - Chu & Stuckey の dominance breaking (CP 2012、doi:10.1007/978-3-642-33558-7_4。Constraints 20(2) 2015、doi:10.1007/s10601-014-9173-7) で、σ が置換の特殊な場合にあたる。
+  - 互換の場合は、支配列の前処理 (Gamrath ら、MPC 2015) と同じ形。
+  - MIP の中で G_row から自動で導き、割当で厳密に分離し、G の扱いと併用する実装と評価は見つかっていない。
+- 目的で崩れる対称性を、性能の揺れ (種による時間・暫定値のばらつき) の原因として分析した文献は見つかっていない (Lodi & Tramontani 2013、Fischetti & Monaci 2014 など)。
+  - 論文の柱はここになる見込み。段 2 では、種 1〜8・同じ台・介入としての腕の比べで、揺れを丁寧に測る。
