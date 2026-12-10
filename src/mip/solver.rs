@@ -1123,6 +1123,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     /// ([`Solver::refresh_obj_lat`] は固定が増えたときだけ出し直す)
     obj_lat_hnf: Option<(std::sync::Arc<Vec<bool>>, usize)>,
     pub(super) start: Instant,
+    /// 試作 `ENOMOTO_MIP_BIGMCYC` の `e` ([`super::bigmcyc_eff`]): 外側の主の根のカットのループの中か
+    pub(super) bigmcyc_in_root: bool,
     /// 求解の開始時の [`super::cap_clock`] (根のカットのループの上限に使う)。
     pub(super) cpu0: f64,
     /// 根の分離を並列にしたとき、ほかのスレッドが使った CPU 時間の合計 (`ENOMOTO_MIP_SEP_COUNT_CPU` なら根のカットの時間の
@@ -8420,6 +8422,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         face_used: 0,
         face_pts: Vec::new(),
         face_off_loop: false,
+        bigmcyc_in_root: false,
         face_ticks: 0.0,
         sep_act_override: None,
         tab_calls: 0,
@@ -11667,6 +11670,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             if !self.params.submip {
                 super::record_incumbent(z);
+                // 試作 `ENOMOTO_MIP_ROWSYMH` の `d`: 最初の暫定解を控える (前処理の後の空間。道筋は変えない)
+                if super::rowsym::diag() {
+                    super::rowsym::note_incumbent(&x);
+                }
             }
             // 試作 `ENOMOTO_MIP_POLISH_BG` ([`polish_bg`]): 暫定解の研磨を頼む (木の判断には使わない)
             if polish_bg('i') && !self.params.submip {
@@ -41731,6 +41738,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 lb.1
             );
         }
+        // 診断 `ENOMOTO_MIP_HYDIAG` (analysis/hynormw_20261209): 分枝の点数の項の内訳 (全スレッドの合計。詳しい出力でなくても出す)
+        if !self.params.submip {
+            if let Some(l) = super::pseudocost::hydiag_line() {
+                eprintln!("MIP: {l} (tid {})", self.pool_tid);
+            }
+        }
         if self.params.verbose {
             eprintln!("MIP: dual proofs and conflicts {} (conflicts added {} (from proofs {}), Farkas {}, pruned {} nodes, tightened {} bounds, rejected as numerically unreliable {})", self.dual_proofs.len(), self.conflicts_added, self.proof_conflicts, self.farkas_added, self.proof_prunes, self.proof_tightenings, self.proof_numeric_rejects);
             if proof_verify() {
@@ -41898,6 +41911,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             eprintln!("MIP: literal conflicts: added {}, in pool {} (aged out {}), pruned {} nodes, tightened {} bounds", self.lit_stats[0], self.lit_conflicts.len(), self.lit_conflicts.removed, self.lit_stats[1], self.lit_stats[2]);
             eprintln!("MIP: literal conflict pool: {}", self.lit_conflicts.diag_line());
+            if super::bigmcyc_eff() && !self.params.submip {
+                if let Some(e) = super::BIGMCYC_EFF.lock().unwrap().as_ref() {
+                    eprintln!("MIP: BIGMCYC e: final {}", super::bigmcyc_eff_line(e));
+                }
+            }
             if super::domain::bigmprop('y') || super::domain::bigmprop('c') {
                 eprintln!("MIP: BIGMPROP: fixed {} big-M binaries by the row violation, {} of them not fixed by the rounding of the usual propagation (all threads, process total)", super::domain::BIGMPROP_FIX.load(std::sync::atomic::Ordering::Relaxed), super::domain::BIGMPROP_EXTRA.load(std::sync::atomic::Ordering::Relaxed));
             }
