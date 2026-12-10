@@ -2277,6 +2277,14 @@ pub(super) struct Solver<'a, L: MipLp> {
     multi_stats: [u64; 4],
     /// 診断 (p2inf_20261119): [衝突解析の回数, HiGHS 式で点数を上げた列の数の和, 衝突を作れなかった解析の数]
     hcs_diag: [u64; 7],
+    /// 診断 (analysis/cwrefit_20261210 段 0a): 解析 1 回の HiGHS 式の説明の長さ (点数を上げた列の数) の分布 (0, 1, 2, 3-4, 5-8, …, 2^(k−1)+1 以上)
+    cb_hist: [u64; CB_BUCKETS],
+    /// 同じ区分ごとの、点数に足した量 (既定の付け方での量 = 今の重み × 長さ) の和
+    cb_mass: [f64; CB_BUCKETS],
+    /// [衝突を作れなかった解析の分, 説明が長さの上限を超えた解析の分] の量
+    cb_mass_x: [f64; 2],
+    /// [説明のあった解析, 長さの和, そのうち衝突を作れなかった解析, その長さの和, 説明が長さの上限を超えた解析]
+    cb_stats: [u64; 5],
     /// 診断: `LIT_EXPLAIN=sig` で解析 1 回に遡ったカットの写しの表の理由の数の分布
     lx_hist: [u64; 9],
     /// 診断 (p2inf_20261119 8 節、選び方には使わない): RAMP の衝突の項が擬似費用の点数の 1 位を変えたか
@@ -9042,6 +9050,10 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         conflicts_added: 0,
         multi_stats: [0; 4],
         hcs_diag: [0; 7],
+        cb_hist: [0; CB_BUCKETS],
+        cb_mass: [0.0; CB_BUCKETS],
+        cb_mass_x: [0.0; 2],
+        cb_stats: [0; 5],
         cwr_diag: [0; 3],
         cwr_diag_w: 0.0,
         lx_hist: [0; 9],
@@ -9264,6 +9276,17 @@ fn ff_adapt() -> Option<&'static str> {
 /// `ENOMOTO_MIP_HIGHS_CONFLICT_SCORE`: 衝突スコアを HiGHS と同じ変更で上げるか ([`Solver::add_conflicts_multi`])。
 fn highs_conflict_score() -> bool {
     env_str!("ENOMOTO_MIP_HIGHS_CONFLICT_SCORE").is_some()
+}
+
+/// 診断 (analysis/cwrefit_20261210 段 0a) の説明の長さの区分の数
+const CB_BUCKETS: usize = 14;
+
+/// 試作 `ENOMOTO_MIP_CONFBUMP` (既定は切、analysis/cwrefit_20261210 段 0): HiGHS 式の衝突の点数の付け方を変える文字 (組み合わせてよい)。
+/// `a` = 衝突を 1 つも作れなかった解析 (説明が長さの上限 [`conflict_max_len_of`] を超えた・空など) では点数を上げない。
+/// `b` = 1 回の解析で上げる量を列ごとに今の重み / 説明の長さにする (和を長さによらず一定に)。新しい閾値は置かない
+fn confbump_has(c: char) -> bool {
+    static F: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    F.get_or_init(|| env_str!("ENOMOTO_MIP_CONFBUMP").map(|v| if v == "0" || v == "off" { String::new() } else { v.to_string() }).unwrap_or_default()).contains(c)
 }
 
 /// 試作 `ENOMOTO_MIP_CONFSCORE_LITS` (既定では使わない): `a` か `o` ([`Solver::add_conflicts_multi`] の付け方)。ほかの値・未指定は None
@@ -31120,11 +31143,14 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let deg = if self.feat[4] > 0 { self.feat[3] as f64 / 1000.0 / self.feat[4] as f64 } else { f64::NAN };
         let zero_obj = self.p.cost.iter().all(|&c| c == 0.0);
         format!(
-            "FEAT {tag} tid={} nodes={} prune_bound={} prune_infeas={} int_leaves={} conf_calls={} conflicts={} conf_meanlen={:.1} posgain={}/{} degen={:.3} zero_obj={} obj_step={} nra_inf={} nra_bound={}",
+            "FEAT {tag} tid={} nodes={} prune_bound={} prune_infeas={} int_leaves={} conf_calls={} conflicts={} conf_meanlen={:.1} posgain={}/{} degen={:.3} zero_obj={} obj_step={} nra_inf={} nra_bound={} lcg_in={} rbar={:.4} sig={:.4} sig_hi_win={} t={:.2}",
             self.pool_tid, self.nodes, self.feat[0], self.feat[1], self.feat[2], self.multi_stats[0], self.multi_stats[1],
             self.multi_stats[3] as f64 / self.multi_stats[1].max(1) as f64, fd.2, fd.3, deg, zero_obj, self.obj_step.is_some(),
             // 閉じた葉の数 ([`Self::nra_leaf`]、`ENOMOTO_MIP_NODEROWS_ADAPT` の φ の元。試作をつけなくても数えている。analysis/protoscreen_20261124 8 節)
-            self.nra_leaves[0], self.nra_leaves[1]
+            self.nra_leaves[0], self.nra_leaves[1],
+            // analysis/cwrefit_20261210: 木に入った LCG の節の数 (`LCGACT` の `r` で r̄ に足す数)、RAMP の r̄ (移動平均、まだ窓がなければ −1)・σ、
+            // σ ≥ 0.5 だった窓の数、経過秒
+            self.lit_conflicts.lcg_stats[2], self.cw_ramp_ema, self.cw_ramp_sig, self.cw_dyn_state.3, self.start.elapsed().as_secs_f64()
         )
     }
 
@@ -31252,8 +31278,36 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 試作 `ENOMOTO_MIP_CONFSCORE_LITS` (既定では使わない、analysis/bnatt_20261123): HiGHS 式の付け方のときも、SCIP の VSIDS と同じく
         // できた衝突のリテラルの列の衝突スコアを上げる。`a` = HiGHS 式に足す、`o` = リテラルだけ (HiGHS 式の変更では上げない)
         let csl = confscore_lits();
-        if hcs && !bumps.is_empty() && csl != Some('o') {
-            self.pc.bump_conflict(&bumps);
+        if hcs && !bumps.is_empty() {
+            // 試作 `ENOMOTO_MIP_CONFBUMP` (既定は切、analysis/cwrefit_20261210 段 0): `a` = 衝突を 1 つも作れなかった (説明が長さの上限を
+            // 超えた・空など) 解析では上げない。`b` = 1 回の解析で上げる量の和を説明の長さによらず今の重み 1 つ分にする (列ごとに 1/長さ)
+            let l = bumps.len();
+            let skip = confbump_has('a') && confs.is_empty();
+            let f = if confbump_has('b') { 1.0 / l as f64 } else { 1.0 };
+            // 診断 (段 0a、解き方は変えない): 解析 1 回の説明の長さの分布と、点数に足した量 (既定の付け方での量 = 今の重み × 長さ) の内訳
+            let inc0 = self.pc.conflict_inc;
+            let m = inc0 * 1.02 * l as f64;
+            let b = if l <= 1 { l } else { (64 - (l - 1).leading_zeros() as usize + 1).min(CB_BUCKETS - 1) };
+            self.cb_hist[b] += 1;
+            self.cb_mass[b] += m;
+            self.cb_stats[0] += 1;
+            self.cb_stats[1] += l as u64;
+            if confs.is_empty() {
+                self.cb_stats[2] += 1;
+                self.cb_stats[3] += l as u64;
+                self.cb_mass_x[0] += m;
+            }
+            if l > max_len {
+                self.cb_stats[4] += 1;
+                self.cb_mass_x[1] += m;
+            }
+            if csl != Some('o') && !skip {
+                self.pc.bump_conflict_scaled(&bumps, f);
+                if self.pc.conflict_inc < inc0 {
+                    // 点数の側で桁あふれを防ぐために縮めたときは、数えた量も同じだけ縮める
+                    self.cb_mass.iter_mut().chain(self.cb_mass_x.iter_mut()).for_each(|v| *v *= 1e-100);
+                }
+            }
         }
         if hcs && csl.is_some() {
             for c in &confs {
@@ -41856,6 +41910,15 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             eprintln!("MIP: conflict analysis (HiGHS style): calls {}, conflicts {}, added {}, mean length {:.1}, max length {}, {:.2}s", self.multi_stats[0], self.multi_stats[1], self.multi_stats[2], self.multi_stats[3] as f64 / self.multi_stats[1].max(1) as f64, self.conflict_max_len_multi(), self.multi_secs);
             eprintln!("MIP: conflict score diag: analyses {}, bumped columns per analysis {:.2}, analyses without conflict {:.3}, lit reasons asked per analysis {:.2} (max {}), used {:.2}, analyses cut by the budget {:.3}", self.hcs_diag[0], self.hcs_diag[1] as f64 / self.hcs_diag[0].max(1) as f64, self.hcs_diag[2] as f64 / self.hcs_diag[0].max(1) as f64, self.hcs_diag[3] as f64 / self.hcs_diag[0].max(1) as f64, self.hcs_diag[5], self.hcs_diag[4] as f64 / self.hcs_diag[0].max(1) as f64, self.hcs_diag[6] as f64 / self.hcs_diag[0].max(1) as f64);
+            {
+                // 診断 (analysis/cwrefit_20261210 段 0a): 説明の長さの分布と、点数に足した量の区分ごとの割合
+                let tot: f64 = self.cb_mass.iter().sum::<f64>().max(f64::MIN_POSITIVE);
+                eprintln!(
+                    "MIP: CONFBUMP diag (tid {}): analyses with bumps {}, mean length {:.2}, without conflict {} (bumps {}), longer than max length {} {}; hist {:?}; mass share {:?}; mass share without conflict {:.4}, longer than max length {:.4}",
+                    self.pool_tid, self.cb_stats[0], self.cb_stats[1] as f64 / self.cb_stats[0].max(1) as f64, self.cb_stats[2], self.cb_stats[3], self.cb_stats[4], self.conflict_max_len_multi(),
+                    self.cb_hist, self.cb_mass.iter().map(|m| (m / tot * 1e4).round() / 1e4).collect::<Vec<_>>(), self.cb_mass_x[0] / tot, self.cb_mass_x[1] / tot
+                );
+            }
             if cw_ramp().is_some() && !self.params.submip {
                 eprintln!("MIP: cw ramp diag: scored {}, weight > 0 {}, mean weight {:.2e}, top changed {}, r_bar {:.3}", self.cwr_diag[0], self.cwr_diag[1], self.cwr_diag_w / self.cwr_diag[1].max(1) as f64, self.cwr_diag[2], self.cw_ramp_ema);
             }

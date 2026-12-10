@@ -54,7 +54,7 @@ pub struct Pseudocost {
     /// 衝突スコア (VSIDS と同じ): 衝突に現れた列・向きに `conflict_inc` を足し、`conflict_inc` を衝突ごとに 2% 増やす
     /// (古い衝突の重みが相対的に下がる)。`[0]` は下向き (`x <= v` のリテラル)、`[1]` は上向き (`x >= v`)。
     conflict: [Vec<f64>; 2],
-    conflict_inc: f64,
+    pub(super) conflict_inc: f64,
     conflict_total: f64,
     /// 試作 `ENOMOTO_MIP_S4_DEGSCORE` (既定では使わない): 今のノードの LP の退化の度合い (HiGHS の `computeLPDegneracy` に倣う。1 = 退化なし)。
     /// [`Self::hybrid`] の擬似費用の項をこれで割る (退化したノードでは推論・打ち切りの点数で選ぶ)
@@ -322,11 +322,18 @@ impl Pseudocost {
     /// HiGHS の `increaseConflictWeight` + `increaseConflictScoreUp/Down`: 1 回の衝突解析で説明に使った境界の変更
     /// (列, 上限か) の列の衝突スコアを今の重みだけ上げ、重みを 1.02 倍にする (下限の変更は上への分枝の側)。
     pub fn bump_conflict(&mut self, chg: &[(usize, bool)]) {
+        self.bump_conflict_scaled(chg, 1.0);
+    }
+
+    /// [`Self::bump_conflict`] の、1 列あたりの上げ幅を今の重みの `f` 倍にする形 (試作 `ENOMOTO_MIP_CONFBUMP` の `b` は f = 1 / 説明の長さ。
+    /// f = 1 は [`Self::bump_conflict`] と同じ値)
+    pub fn bump_conflict_scaled(&mut self, chg: &[(usize, bool)], f: f64) {
         self.conflict_inc *= 1.02;
+        let inc = self.conflict_inc * f;
         for &(j, upper) in chg {
             let d = (!upper) as usize;
-            self.conflict[d][j] += self.conflict_inc;
-            self.conflict_total += self.conflict_inc;
+            self.conflict[d][j] += inc;
+            self.conflict_total += inc;
         }
         if self.conflict_inc > 1e100 {
             let f = 1e-100;
