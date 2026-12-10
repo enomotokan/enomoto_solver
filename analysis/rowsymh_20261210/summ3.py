@@ -1,4 +1,4 @@
-"""ROWSYMH の木の診断 t の集計: python summ3.py [res3.jsonl]
+"""ROWSYMH の木の診断 t の集計: python summ3.py [res3.jsonl [ログの場所]]
 問題・スレッドごとに、種 1〜3 の合計で:
 - ノードの数 (LP を見たもの)、破れたノードの数と割合。
 - 重み (0.5^深さ) の和: 全体、破れたノード、そのうち分枝したもの (不等式で刈れたはずの重み)・下界で刈ったもの・ほか。
@@ -15,11 +15,15 @@ print("行", len(rows), "版", sorted({r["commit"] for r in rows}), "crash", [r[
 PAT = re.compile(r"nodes (\d+) with LP (\d+) violated (\d+); weight total (\S+) with LP (\S+) violated (\S+) \(pruned by bound (\S+), branched (\S+), other (\S+)\); "
                  r"violated closed by bound (\d+) branched (\d+) other (\d+); violation max (\S+) mean (\S+); separation (\S+)s for (\d+) taus; by depth violated/with LP \[([^\]]*)\]")
 agg = defaultdict(lambda: {"runs": 0, "n": [0, 0, 0], "w": [0.0] * 6, "how": [0, 0, 0], "max": 0.0, "vsum": 0.0, "secs": 0.0, "taus": 0, "depth": defaultdict(lambda: [0, 0]), "status": []})
+LOGS = Path(sys.argv[2]) if len(sys.argv) > 2 else D / "logs"
 for r in rows:
     a = agg[(r["problem"], r["threads"])]
     a["runs"] += 1
     a["status"].append(f"{r['result'].get('status', '?')[:3]} {r['result'].get('time') or 0:.1f}")
-    for k in r["keep"]:
+    # 結果の行の keep は 400 字で切れる (深さ別の並びが落ちる) ので、ログがあればログの全文から読む
+    lf = LOGS / f"{r['name']}.log"
+    lines = [l for l in lf.read_text(errors="replace").splitlines() if "ROWSYMH tree" in l] if lf.exists() else r["keep"]
+    for k in lines:
         m = PAT.search(k)
         if not m:
             continue
