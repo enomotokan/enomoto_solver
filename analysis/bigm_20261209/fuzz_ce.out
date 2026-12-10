@@ -1,0 +1,20 @@
+== BIGMCYC=ce t1 (版 638f3c3f1)
+bad 0 of 500 {'optimal': 459, 'infeasible': 41} ref_bad 12 time 59.9
+== BIGMCYC=ce t4 (版 638f3c3f1)
+bad 0 of 500 {'optimal': 459, 'infeasible': 41} ref_bad 12 time 62.5
+== BIGMCYC=2ce t1 (版 638f3c3f1)
+bad 0 of 500 {'optimal': 459, 'infeasible': 41} ref_bad 12 time 59.1
+== BIGMCYC=2ce t4 (版 638f3c3f1)
+bad 0 of 500 {'optimal': 459, 'infeasible': 41} ref_bad 12 time 63.6
+== BIGMCYC=2ce t1 mip_fuzz_vs_highs.py 500
+Result: optimal, objective 30.70183734, best bound 30.70183734, gap 0.00%, nodes 0 (0.00s)
+bad 0 of 500 time 6.9
+== BIGMCYC=2ce t1 mip_fuzz_fixed_charge.py 300
+Result: optimal, objective 15, best bound 15, gap 0.00%, nodes 0 (0.01s)
+bad 0 of 300 {'optimal': 214, 'infeasible': 86} time 3.1
+== BIGMCYC=2ce t4 mip_fuzz_vs_highs.py 500
+Result: optimal, objective 30.70183734, best bound 30.70183734, gap 0.00%, nodes 0 (0.01s)
+bad 0 of 500 time 8.4
+== BIGMCYC=2ce t4 mip_fuzz_fixed_charge.py 300
+Result: optimal, objective 15, best bound 15, gap 0.00%, nodes 0 (0.01s)
+bad 0 of 300 {'optimal': 214, 'infeasible': 86} time 3.8
