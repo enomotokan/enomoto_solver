@@ -17,6 +17,9 @@ CFGS = {
     "actc": {"ENOMOTO_MIP_LCGACT": "c"},
     "actcr": {"ENOMOTO_MIP_LCGACT": "cr"},
     "norm": {"ENOMOTO_MIP_HYNORM": "1"},
+    "normp": {"ENOMOTO_MIP_HYNORM": "p"},
+    "normc": {"ENOMOTO_MIP_HYNORM": "c"},
+    "normi": {"ENOMOTO_MIP_HYNORM": "i"},
 }
 name, th, tl = sys.argv[1], sys.argv[2], float(sys.argv[4])
 seeds = [int(s) for s in sys.argv[3].split(",")]

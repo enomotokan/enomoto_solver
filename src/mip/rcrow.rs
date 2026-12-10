@@ -19,7 +19,7 @@ use super::problem::MipProblem;
 
 /// 切り替え (`ENOMOTO_MIP_RCROW`、既定は切)
 pub(crate) fn on() -> bool {
-    src_on() || super::regprobe::has('w')
+    src_on() || super::regprobe::has('w') || super::solver::rootlpp('w')
 }
 
 /// 根の LP・双対の証明から行を作るか (`ENOMOTO_MIP_RCROW`)。[`on`] は受け渡しの道 (試作 `ENOMOTO_MIP_REGPROBE` の `w` も使う)
