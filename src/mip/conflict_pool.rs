@@ -253,6 +253,9 @@ pub struct LitConflictPool {
     pub mark_lcg: bool,
     lcg_slot: Vec<bool>,
     pub lcg_stats: [u64; 3],
+    /// 試作 (`ENOMOTO_MIP_LCGBANK` の `H`・`K`・`3`、analysis/lcgbank1t_20261210): `lcg_tlog_on` の間、LCG の節が締めた境界 (列, 上限か) を記録する
+    pub lcg_tlog: Vec<(usize, bool)>,
+    pub lcg_tlog_on: bool,
     /// 試作 `ENOMOTO_MIP_LCGPASS` (analysis/treeconf_20261203): 印の付いた衝突の枠ごとの「入れてから一度でも矛盾・締め付けに使われたか」と、
     /// その数 (入れた LCG の節のうち効いた本数。枠が上書きされても数は減らさない。渡す確率の事後の平均に使う)
     lcg_used: Vec<bool>,
@@ -352,6 +355,8 @@ impl LitConflictPool {
             mark_lcg: false,
             lcg_slot: Vec::new(),
             lcg_stats: [0; 3],
+            lcg_tlog: Vec::new(),
+            lcg_tlog_on: false,
             lcg_used: Vec::new(),
             lcg_used_n: 0,
             mark_img: false,
@@ -1246,7 +1251,7 @@ impl LitConflictPool {
                     self.deep_use(s, dom.infeasible, fix_age[i]);
                     self.stats[org][2] += 1;
                     if self.dive_slot.get(s).copied().unwrap_or(false) { self.dive_stats[1] += 1; dng_add(6, 1); }
-                    if self.lcg_slot.get(s).copied().unwrap_or(false) { self.lcg_stats[1] += 1; if !self.lcg_used.get(s).copied().unwrap_or(true) { self.lcg_used[s] = true; self.lcg_used_n += 1; } }
+                    if self.lcg_slot.get(s).copied().unwrap_or(false) { self.lcg_stats[1] += 1; if self.lcg_tlog_on { self.lcg_tlog.push((k, upper)); } if !self.lcg_used.get(s).copied().unwrap_or(true) { self.lcg_used[s] = true; self.lcg_used_n += 1; } }
                     if self.img_slot.get(s) == Some(&1) { self.img_slot[s] = 2; self.img_stats[1] += 1; } if self.node_slot.get(s) == Some(&1) { self.node_slot[s] = 2; self.node_stats[1] += 1; } if self.carry_slot.get(s) == Some(&1) { self.carry_slot[s] = 2; self.carry_stats[1] += 1; }
                     if let Some(u) = self.uses.get_mut(s) { *u += 1; }
                     if self.unshared[s] {
@@ -1470,7 +1475,7 @@ impl LitConflictPool {
                     self.deep_use(s, dom.infeasible, fix_age[i]);
                     self.stats[org][2] += 1;
                     if self.dive_slot.get(s).copied().unwrap_or(false) { self.dive_stats[1] += 1; dng_add(6, 1); }
-                    if self.lcg_slot.get(s).copied().unwrap_or(false) { self.lcg_stats[1] += 1; if !self.lcg_used.get(s).copied().unwrap_or(true) { self.lcg_used[s] = true; self.lcg_used_n += 1; } }
+                    if self.lcg_slot.get(s).copied().unwrap_or(false) { self.lcg_stats[1] += 1; if self.lcg_tlog_on { self.lcg_tlog.push((k, upper)); } if !self.lcg_used.get(s).copied().unwrap_or(true) { self.lcg_used[s] = true; self.lcg_used_n += 1; } }
                     if self.img_slot.get(s) == Some(&1) { self.img_slot[s] = 2; self.img_stats[1] += 1; } if self.node_slot.get(s) == Some(&1) { self.node_slot[s] = 2; self.node_stats[1] += 1; } if self.carry_slot.get(s) == Some(&1) { self.carry_slot[s] = 2; self.carry_stats[1] += 1; }
                     if let Some(u) = self.uses.get_mut(s) { *u += 1; }
                     if self.unshared[s] {
