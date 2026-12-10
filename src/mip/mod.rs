@@ -6423,7 +6423,8 @@ fn add_symmetry_rows(prob: MipProblem, params: &MipParams, postsolve: &mut Vec<c
         let gens: &[Vec<usize>] = sym.as_ref().map(|s| &s.generators[..]).unwrap_or(&[]);
         let (g, m, o, mx) = symkeep::group_stats(prob.n, gens, Some(&free));
         let tv = std::time::Instant::now();
-        let held = if symkeep::has('c') { symkeep::valid_on(&prob).len() } else { 0 };
+        // 種のうち今の問題で成り立つ数は、診断の `d` のときだけ数える (数えるのに生成元を確かめ直すので)
+        let held = if symkeep::has('c') && symkeep::has('d') { symkeep::valid_idx(&prob).len() } else { 0 };
         eprintln!("MIP: SYMKEEP detected{}: {g} generators, {m} moved free columns, {o} orbits (largest {mx}); original generators holding and passed as seeds {held} (counted in {:.3}s)", if restart { " at a restart" } else { "" }, tv.elapsed().as_secs_f64());
         if let Some(l) = symkeep::ex_line() {
             eprintln!("MIP: SYMKEEP expanded{}: {l}", if restart { " at a restart" } else { "" });
