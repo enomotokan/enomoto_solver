@@ -697,38 +697,12 @@ fn verify_moved(p: &MipProblem, perm: &[usize]) -> bool {
 }
 
 /// 置換 `perm` で行の集まりが自分に写るか (行の比べだけ。列の目的・境界・整数性は見ない)。動く列に触れる行の集合 R で、R の行のハッシュの
-/// 多重集合と、R の行を置換した行のハッシュの多重集合が等しいかを見る ([`verify_moved`] の行の部分と同じ。R の外の行は自分に写る)。
+/// 多重集合と、R の行を置換した行のハッシュの多重集合が等しいかを見る ([`verify_moved`] の行の部分と同じ判定。R の外の行は自分に写る)。
 /// SYMKEEP の確かめ直しの控え (`symkeep::valid_idx`) が、行が変わらない間この結果を使い回す
 pub(crate) fn rows_map_onto_rows(p: &MipProblem, perm: &[usize]) -> bool {
-    if p.cols.len() != p.n {
-        // 列の向きの表がないときは、全部の行の多重集合で比べる ([`verify_all`] の行の部分と同じ)
-        let mut tmp: Vec<(usize, f64)> = Vec::new();
-        let mut ha: Vec<u64> = Vec::with_capacity(p.m);
-        let mut hb: Vec<u64> = Vec::with_capacity(p.m);
-        for i in 0..p.m {
-            tmp.clear();
-            tmp.extend_from_slice(&p.rows[i]);
-            ha.push(row_hash(p.row_lo[i], p.row_up[i], &mut tmp));
-            tmp.clear();
-            tmp.extend(p.rows[i].iter().map(|&(j, a)| (perm[j], a)));
-            hb.push(row_hash(p.row_lo[i], p.row_up[i], &mut tmp));
-        }
-        ha.sort_unstable();
-        hb.sort_unstable();
-        return ha == hb;
-    }
-    let mut mark = vec![false; p.m];
-    let mut rows: Vec<usize> = Vec::new();
-    for j in 0..p.n {
-        if perm[j] == j {
-            continue;
-        }
-        for &(i, _) in &p.cols[j] {
-            if !std::mem::replace(&mut mark[i], true) {
-                rows.push(i);
-            }
-        }
-    }
+    // 動く列に触れる行は、行の表から探す (前処理の途中では列の向きの表 `p.cols` が行の表とずれていることがあり、
+    // それをたどると消えた行の番号を引く。analysis/rowsymh_20261210)
+    let rows: Vec<usize> = (0..p.m).filter(|&i| p.rows[i].iter().any(|&(j, _)| perm[j] != j)).collect();
     let mut tmp: Vec<(usize, f64)> = Vec::new();
     let mut ha: Vec<u64> = Vec::with_capacity(rows.len());
     let mut hb: Vec<u64> = Vec::with_capacity(rows.len());

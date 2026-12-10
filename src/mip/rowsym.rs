@@ -23,6 +23,8 @@ pub(crate) fn diag() -> bool {
 
 #[derive(Default)]
 struct State {
+    /// 元の問題の列の数
+    orig_n: usize,
     /// 元の問題の G と G_row の生成元
     orig_g: Vec<Vec<usize>>,
     orig_row: Vec<Vec<usize>>,
@@ -50,7 +52,7 @@ pub(crate) fn front(p: &MipProblem, time_cap: f64, caps: (u64, u64)) {
     let r = detect(p, time_cap, caps, true);
     eprintln!("MIP: ROWSYMH original: G {}; G_row {} ({:.3}s)", shape(p, &g), shape(p, &r), t.elapsed().as_secs_f64());
     if let Ok(mut s) = ST.lock() {
-        *s = Some(State { orig_g: g, orig_row: r, ..State::default() });
+        *s = Some(State { orig_n: p.n, orig_g: g, orig_row: r, ..State::default() });
     }
 }
 
@@ -81,8 +83,12 @@ pub(crate) fn note_incumbent(x: &[f64]) {
 
 /// 一番外の求解の終わり: 最初の暫定解の改善の幅を出す。`orig` は元の問題、`back` は前処理の後の空間の解を元の空間に戻す関数 (後処理と尺度の戻し)、
 /// `d` は列の尺度 (元の値 = d × 前処理の後の値。前処理は列の番号を保つ)
-pub(crate) fn finish(orig: &MipProblem, back: &dyn Fn(&[f64]) -> Vec<f64>, d: &[f64]) {
-    let Some((pp, row, g, first, orig_row)) = with(|s| (s.post_p.clone(), s.post_row.clone(), s.post_g.clone(), s.first.clone(), s.orig_row.clone())) else { return };
+/// `prob_n` は `back` が受け取る解の列の数 (この段の前処理の後の問題)。成分分解の成分の求解のように、控えた問題と列の数が合わなければ何もしない
+pub(crate) fn finish(orig: &MipProblem, prob_n: usize, back: &dyn Fn(&[f64]) -> Vec<f64>, d: &[f64]) {
+    let Some((orig_n, pp, row, g, first, orig_row)) = with(|s| (s.orig_n, s.post_p.clone(), s.post_row.clone(), s.post_g.clone(), s.first.clone(), s.orig_row.clone())) else { return };
+    if orig_n != orig.n || pp.as_ref().is_some_and(|q| q.n != prob_n) {
+        return;
+    }
     let (Some(pp), Some(x)) = (pp, first) else {
         eprintln!("MIP: ROWSYMH improvement: no first incumbent");
         return;

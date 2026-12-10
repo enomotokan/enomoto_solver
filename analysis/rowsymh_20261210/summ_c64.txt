@@ -1,0 +1,142 @@
+行 192 版 ['defde61c9'] crash ['fiber/def', 'mzzv42z/def', 'physiciansched6-2/def', 'sp150x300d/def', 'fiber/cx', 'mzzv42z/cx', 'physiciansched6-2/cx', 'sp150x300d/cx', 'fiber/rt', 'mzzv42z/rt', 'physiciansched6-2/rt', 'sp150x300d/rt', 'wachplan/rt']
+
+=== 腕 def: 64 問
+original: G_row がある 40 問、G_row が G より大きい (動く列が多い) 10 問
+    10teams (G 0 gens/0 cols/0 blocks → G_row 13/2025/0 [])
+    air03 (G 13 gens/26 cols/0 blocks → G_row 234/458/10 [1x3 1x3 1x3 1x3 1x3])
+    beavma (G 0 gens/0 cols/0 blocks → G_row 2/8/0 [])
+    binkar10_1 (G 0 gens/0 cols/0 blocks → G_row 73/146/0 [])
+    dcmulti (G 0 gens/0 cols/0 blocks → G_row 3/30/0 [])
+    gr4x6 (G 0 gens/0 cols/0 blocks → G_row 1/16/0 [])
+    h80x6320d (G 0 gens/0 cols/0 blocks → G_row 22/8316/0 [])
+    khb05250 (G 0 gens/0 cols/0 blocks → G_row 24/1252/1 [1x24])
+    mik-250-20-75-4 (G 0 gens/0 cols/0 blocks → G_row 8/15/0 [])
+    neos-860300 (G 0 gens/0 cols/0 blocks → G_row 7/1384/0 [])
+presolved: G_row がある 37 問、G_row が G より大きい (動く列が多い) 16 問
+    10teams (G 0 gens/0 cols/0 blocks → G_row 12/1600/0 [])
+    air03 (G 0 gens/0 cols/0 blocks → G_row 355/704/4 [1x4 1x4 1x3 1x3])
+    beavma (G 0 gens/0 cols/0 blocks → G_row 2/8/0 [])
+    binkar10_1 (G 0 gens/0 cols/0 blocks → G_row 6/12/0 [])
+    blp-ar98 (G 0 gens/0 cols/0 blocks → G_row 101/189/13 [1x3 1x3 1x3 1x3 1x3])
+    dcmulti (G 0 gens/0 cols/0 blocks → G_row 3/30/0 [])
+    eil33-2 (G 0 gens/0 cols/0 blocks → G_row 2/4/0 [])
+    h80x6320d (G 0 gens/0 cols/0 blocks → G_row 22/8250/0 [])
+    khb05250 (G 0 gens/0 cols/0 blocks → G_row 24/1250/1 [1x24])
+    mas74 (G 0 gens/0 cols/0 blocks → G_row 2/4/0 [])
+    mas76 (G 0 gens/0 cols/0 blocks → G_row 2/4/0 [])
+    mik-250-20-75-4 (G 0 gens/0 cols/0 blocks → G_row 5/9/0 [])
+    misc07 (G 0 gens/0 cols/0 blocks → G_row 6/253/0 [])
+    mzzv42z (G 0 gens/0 cols/0 blocks → G_row 1/2/0 [])
+    neos-860300 (G 0 gens/0 cols/0 blocks → G_row 7/1216/0 [])
+    qnet1 (G 0 gens/0 cols/0 blocks → G_row 3/260/1 [65x4])
+推論の段の締めの閉包 (締めた / G で増える / G_row で増える): lpprobe 6/6/11, probe 4026/0/0, quick_probe 21400/0/0
+  quick_probe・probe で G_row が G より多く広げる問題 0: 
+最初の暫定解: ある 60 問。前処理の後で G_row で良くなる 4 問、元の空間で良くなる 3 問 (うち前処理の後に戻せる 3)
+   G で良くなる (あってはいけない): []  入れ替えた解が実行不能: []
+   misc07: 前処理の後 z 3670 − 385 (10.49%、塊 0・貪欲 1)、元 z 3670 − 0 (塊 0・貪欲 0、戻せる False)
+   10teams: 前処理の後 z 1050 − 66 (6.29%、塊 0・貪欲 2)、元 z 1050 − 66 (塊 0・貪欲 2、戻せる True)
+   h80x6320d: 前処理の後 z 16969.4 − 186.743 (1.10%、塊 0・貪欲 1)、元 z 16969.4 − 115.637 (塊 0・貪欲 1、戻せる True)
+   khb05250: 前処理の後 z 1.15778e+08 − 595496 (0.51%、塊 0・貪欲 1)、元 z 1.15778e+08 − 595496 (塊 0・貪欲 1、戻せる True)
+
+=== 腕 cx: 64 問
+original: G_row がある 40 問、G_row が G より大きい (動く列が多い) 10 問
+    10teams (G 0 gens/0 cols/0 blocks → G_row 13/2025/0 [])
+    air03 (G 13 gens/26 cols/0 blocks → G_row 234/458/10 [1x3 1x3 1x3 1x3 1x3])
+    beavma (G 0 gens/0 cols/0 blocks → G_row 2/8/0 [])
+    binkar10_1 (G 0 gens/0 cols/0 blocks → G_row 73/146/0 [])
+    dcmulti (G 0 gens/0 cols/0 blocks → G_row 3/30/0 [])
+    gr4x6 (G 0 gens/0 cols/0 blocks → G_row 1/16/0 [])
+    h80x6320d (G 0 gens/0 cols/0 blocks → G_row 22/8316/0 [])
+    khb05250 (G 0 gens/0 cols/0 blocks → G_row 24/1252/1 [1x24])
+    mik-250-20-75-4 (G 0 gens/0 cols/0 blocks → G_row 8/15/0 [])
+    neos-860300 (G 0 gens/0 cols/0 blocks → G_row 7/1384/0 [])
+presolved: G_row がある 37 問、G_row が G より大きい (動く列が多い) 15 問
+    10teams (G 0 gens/0 cols/0 blocks → G_row 12/1600/0 [])
+    air03 (G 0 gens/0 cols/0 blocks → G_row 355/704/4 [1x4 1x4 1x3 1x3])
+    beavma (G 0 gens/0 cols/0 blocks → G_row 2/8/0 [])
+    binkar10_1 (G 0 gens/0 cols/0 blocks → G_row 6/12/0 [])
+    blp-ar98 (G 0 gens/0 cols/0 blocks → G_row 101/189/13 [1x3 1x3 1x3 1x3 1x3])
+    dcmulti (G 0 gens/0 cols/0 blocks → G_row 3/30/0 [])
+    eil33-2 (G 0 gens/0 cols/0 blocks → G_row 2/4/0 [])
+    h80x6320d (G 0 gens/0 cols/0 blocks → G_row 22/8250/0 [])
+    khb05250 (G 0 gens/0 cols/0 blocks → G_row 24/1250/1 [1x24])
+    mik-250-20-75-4 (G 0 gens/0 cols/0 blocks → G_row 5/9/0 [])
+    misc07 (G 0 gens/0 cols/0 blocks → G_row 6/253/0 [])
+    mzzv42z (G 0 gens/0 cols/0 blocks → G_row 1/2/0 [])
+    neos-860300 (G 0 gens/0 cols/0 blocks → G_row 7/1216/0 [])
+    ns1116954 (G 48 gens/6198 cols/1 blocks → G_row 13/11905/0 [])
+    qnet1 (G 0 gens/0 cols/0 blocks → G_row 3/260/1 [65x4])
+推論の段の締めの閉包 (締めた / G で増える / G_row で増える): lpprobe 6/6/11, probe 4026/0/0, quick_probe 21400/0/0
+  quick_probe・probe で G_row が G より多く広げる問題 0: 
+最初の暫定解: ある 60 問。前処理の後で G_row で良くなる 4 問、元の空間で良くなる 3 問 (うち前処理の後に戻せる 3)
+   G で良くなる (あってはいけない): []  入れ替えた解が実行不能: []
+   misc07: 前処理の後 z 3670 − 385 (10.49%、塊 0・貪欲 1)、元 z 3670 − 0 (塊 0・貪欲 0、戻せる False)
+   10teams: 前処理の後 z 1050 − 66 (6.29%、塊 0・貪欲 2)、元 z 1050 − 66 (塊 0・貪欲 2、戻せる True)
+   h80x6320d: 前処理の後 z 16969.4 − 186.743 (1.10%、塊 0・貪欲 1)、元 z 16969.4 − 115.637 (塊 0・貪欲 1、戻せる True)
+   khb05250: 前処理の後 z 1.15778e+08 − 595496 (0.51%、塊 0・貪欲 1)、元 z 1.15778e+08 − 595496 (塊 0・貪欲 1、戻せる True)
+
+=== 腕 rt: 64 問
+original: G_row がある 40 問、G_row が G より大きい (動く列が多い) 10 問
+    10teams (G 0 gens/0 cols/0 blocks → G_row 13/2025/0 [])
+    air03 (G 13 gens/26 cols/0 blocks → G_row 234/458/10 [1x3 1x3 1x3 1x3 1x3])
+    beavma (G 0 gens/0 cols/0 blocks → G_row 2/8/0 [])
+    binkar10_1 (G 0 gens/0 cols/0 blocks → G_row 73/146/0 [])
+    dcmulti (G 0 gens/0 cols/0 blocks → G_row 3/30/0 [])
+    gr4x6 (G 0 gens/0 cols/0 blocks → G_row 1/16/0 [])
+    h80x6320d (G 0 gens/0 cols/0 blocks → G_row 22/8316/0 [])
+    khb05250 (G 0 gens/0 cols/0 blocks → G_row 24/1252/1 [1x24])
+    mik-250-20-75-4 (G 0 gens/0 cols/0 blocks → G_row 8/15/0 [])
+    neos-860300 (G 0 gens/0 cols/0 blocks → G_row 7/1384/0 [])
+presolved: G_row がある 38 問、G_row が G より大きい (動く列が多い) 18 問
+    10teams (G 0 gens/0 cols/0 blocks → G_row 12/1600/0 [])
+    air03 (G 0 gens/0 cols/0 blocks → G_row 350/681/17 [1x4 1x4 1x3 1x3 1x3])
+    beavma (G 0 gens/0 cols/0 blocks → G_row 2/8/0 [])
+    binkar10_1 (G 0 gens/0 cols/0 blocks → G_row 6/12/0 [])
+    blp-ar98 (G 0 gens/0 cols/0 blocks → G_row 101/189/13 [1x3 1x3 1x3 1x3 1x3])
+    dcmulti (G 0 gens/0 cols/0 blocks → G_row 3/30/0 [])
+    eil33-2 (G 0 gens/0 cols/0 blocks → G_row 2/4/0 [])
+    h80x6320d (G 0 gens/0 cols/0 blocks → G_row 22/8250/0 [])
+    khb05250 (G 0 gens/0 cols/0 blocks → G_row 24/1250/1 [1x24])
+    mas74 (G 0 gens/0 cols/0 blocks → G_row 2/4/0 [])
+    mas76 (G 0 gens/0 cols/0 blocks → G_row 2/4/0 [])
+    mik-250-20-75-4 (G 0 gens/0 cols/0 blocks → G_row 5/9/0 [])
+    misc07 (G 0 gens/0 cols/0 blocks → G_row 6/259/0 [])
+    mzzv42z (G 0 gens/0 cols/0 blocks → G_row 1/2/0 [])
+    neos-860300 (G 0 gens/0 cols/0 blocks → G_row 7/1216/0 [])
+    neos-960392 (G 52 gens/1621 cols/5 blocks → G_row 56/1625/5 [18x8 10x5 13x3 9x4 10x3])
+    nw04 (G 0 gens/0 cols/0 blocks → G_row 34/53/15 [1x3 1x3 1x3 1x3 1x3])
+    qnet1 (G 0 gens/0 cols/0 blocks → G_row 3/260/1 [65x4])
+推論の段の締めの閉包 (締めた / G で増える / G_row で増える): lpprobe 6/6/11, probe 4030/0/0, quick_probe 21400/0/0
+  quick_probe・probe で G_row が G より多く広げる問題 0: 
+最初の暫定解: ある 59 問。前処理の後で G_row で良くなる 4 問、元の空間で良くなる 3 問 (うち前処理の後に戻せる 3)
+   G で良くなる (あってはいけない): []  入れ替えた解が実行不能: []
+   misc07: 前処理の後 z 3670 − 385 (10.49%、塊 0・貪欲 1)、元 z 3670 − 0 (塊 0・貪欲 0、戻せる False)
+   10teams: 前処理の後 z 1050 − 66 (6.29%、塊 0・貪欲 2)、元 z 1050 − 66 (塊 0・貪欲 2、戻せる True)
+   h80x6320d: 前処理の後 z 16969.4 − 186.743 (1.10%、塊 0・貪欲 1)、元 z 16969.4 − 115.637 (塊 0・貪欲 1、戻せる True)
+   khb05250: 前処理の後 z 1.15778e+08 − 595496 (0.51%、塊 0・貪欲 1)、元 z 1.15778e+08 − 595496 (塊 0・貪欲 1、戻せる True)
+
+=== cx と def の比べ
+   graph20-20-1rand: G 36/1924 → 36/2146
+   mas74: G 0/0 → 2/4
+   mas76: G 0/0 → 2/4
+   neos-827175: G 121/31598 → 121/32330
+   neos-960392: G 52/1565 → 51/3182
+   noswot: G 3/96 → 3/100
+   ns1116954: G 13/11905 → 48/6198
+   ns1208400: G_row 5/2316 → 7/2528; G 5/2316 → 7/2820
+   nw04: 根の下界 16862 → 16310.7
+   p0201: G 2/190 → 2/194
+   qiu: G 3/652 → 3/694
+   wachplan: G 5/2219 → 5/3248
+
+=== rt と def の比べ
+   air03: G_row 355/704 → 350/681; 前処理 (行 108→108、列 8342→8572、非零 64534→66093)
+   binkar10_1: 前処理 (行 822→822、列 1440→1513、非零 3434→3507)
+   fiber: 前処理 (行 290→290、列 1055→1057、非零 2465→2467)
+   h80x6320d: 根の下界 6352.02 → 6341.32
+   misc07: G_row 6/253 → 6/259; 前処理 (行 211→211、列 253→259、非零 8344→8386)
+   neos-1456979: 前処理 (行 6595→6770、列 4595→4605、非零 35740→36440); 根の下界 164.083 → 161.989
+   neos-827175: G_row 121/31598 → 121/31720; G 121/31598 → 121/31720; 前処理 (行 14039→14039、列 31598→31720、非零 101260→101504)
+   neos-960392: G_row 52/1565 → 56/1625; G 52/1565 → 52/1621; 前処理 (行 2022→2022、列 1709→1752、非零 12935→12978)
+   nw04: G_row 0/0 → 34/53; 前処理 (行 35→35、列 46162→46196、非零 331198→331405); 根の下界 16862 → 16310.7
+   wachplan: G_row 5/2219 → 5/2201; G 5/2219 → 5/2201; 前処理 (行 696→1371、列 2302→2977、非零 12698→69365)
