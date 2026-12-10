@@ -76,7 +76,7 @@ for arm in arms:
             tot[name][2] += gr
     print("推論の段の締めの閉包 (締めた / G で増える / G_row で増える):", ", ".join(f"{n} {v[0]}/{v[1]}/{v[2]}" for n, v in sorted(tot.items())))
     more = [r["p"] for r in rs if any(gr > g for (t, g, gr) in [v for n, v in steps(r).items() if n != "lpprobe"])]
-    print(f"  quick_probe・probe で G_row が G より多く広げる問題 {len(more)}: {', '.join(more)}")
+    print(f"  quick_probe・probe で G_row が G より多く広げる問題 {len(more)}: {', '.join(more) or 'なし'}")
     ims = [(r["p"], imp(r)) for r in rs if imp(r)]
     pos = [(p, i) for p, i in ims if i["dR"] > 0]
     poso = [(p, i) for p, i in ims if i["dRo"] > 0]
