@@ -1123,6 +1123,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     /// ([`Solver::refresh_obj_lat`] は固定が増えたときだけ出し直す)
     obj_lat_hnf: Option<(std::sync::Arc<Vec<bool>>, usize)>,
     pub(super) start: Instant,
+    /// 試作 `ENOMOTO_MIP_BIGMCYC` の `e` ([`super::bigmcyc_eff`]): 外側の主の根のカットのループの中か
+    pub(super) bigmcyc_in_root: bool,
     /// 求解の開始時の [`super::cap_clock`] (根のカットのループの上限に使う)。
     pub(super) cpu0: f64,
     /// 根の分離を並列にしたとき、ほかのスレッドが使った CPU 時間の合計 (`ENOMOTO_MIP_SEP_COUNT_CPU` なら根のカットの時間の
@@ -2277,6 +2279,14 @@ pub(super) struct Solver<'a, L: MipLp> {
     multi_stats: [u64; 4],
     /// 診断 (p2inf_20261119): [衝突解析の回数, HiGHS 式で点数を上げた列の数の和, 衝突を作れなかった解析の数]
     hcs_diag: [u64; 7],
+    /// 診断 (analysis/cwrefit_20261210 段 0a): 解析 1 回の HiGHS 式の説明の長さ (点数を上げた列の数) の分布 (0, 1, 2, 3-4, 5-8, …, 2^(k−1)+1 以上)
+    cb_hist: [u64; CB_BUCKETS],
+    /// 同じ区分ごとの、点数に足した量 (既定の付け方での量 = 今の重み × 長さ) の和
+    cb_mass: [f64; CB_BUCKETS],
+    /// [衝突を作れなかった解析の分, 説明が長さの上限を超えた解析の分] の量
+    cb_mass_x: [f64; 2],
+    /// [説明のあった解析, 長さの和, そのうち衝突を作れなかった解析, その長さの和, 説明が長さの上限を超えた解析]
+    cb_stats: [u64; 5],
     /// 診断: `LIT_EXPLAIN=sig` で解析 1 回に遡ったカットの写しの表の理由の数の分布
     lx_hist: [u64; 9],
     /// 診断 (p2inf_20261119 8 節、選び方には使わない): RAMP の衝突の項が擬似費用の点数の 1 位を変えたか
@@ -2388,7 +2398,7 @@ pub(super) struct Solver<'a, L: MipLp> {
     /// `ENOMOTO_MIP_SB_FIX_RESOLVE` で強分岐の中で LP を解き直したときの (LP の値, 分数の列)。呼び出し側がノードの値に使う
     sb_new_node: Option<(f64, Vec<(usize, f64)>)>,
     /// 行にできない衝突 (連続列・一般整数列を含む) を境界リテラルのまま持つプール
-    lit_conflicts: super::conflict_pool::LitConflictPool,
+    pub(super) lit_conflicts: super::conflict_pool::LitConflictPool,
     /// 試作 `ENOMOTO_MIP_REGPROBE` の `i` ([`super::regprobe`]): 根で作った領域の組と、領域ごとの下界 (定数項なし。消えた側は捨てる)
     regp: Vec<super::regprobe::Cand>,
     /// 試作 `ENOMOTO_MIP_REGPROBE` の `c`: この求解で段 c (伝播を含む) が新たに固定した整数列の数 (再スタートの判定で分けて数える。HEAD5 の依頼その 4)
@@ -4859,8 +4869,8 @@ fn tree_restart_on() -> bool {
     matches!(tree_restart_mode(), 1 | 2)
 }
 
-/// `ENOMOTO_MIP_TREEEFF=文字` (既定 `rpshg`。analysis/treeeff_20261111.md、g は analysis/t1primal_20261126 12 節): 木の中の再スタートを既定に入れられる形にする束。
-/// `=rpsh` で g を外した前の既定に戻る。
+/// `ENOMOTO_MIP_TREEEFF=文字` (既定 `rpshgf`。analysis/treeeff_20261111.md、g は analysis/t1primal_20261126 12 節、f は analysis/treef_20261209):
+/// 木の中の再スタートを既定に入れられる形にする束。`=rpshg` で f を外した前の既定に、`=rpsh` で g も外した形に戻る。
 /// - `r`: 木の中の再スタートを HiGHS 式の判定 ([`Solver::tree_restart_due`]、固定の数を問わない `force` と同じ) で行い、損の型を
 ///   `ENOMOTO_MIP_TREE_RESTART_GUARD` の `KR` で見送る (ガードを別に置いたらそちらを使う)。加えて、効いているカットの行が問題の行の
 ///   `ENOMOTO_T_MIP_TREEEFF_CRATIO` (0.3) 倍以上なら `R` (木がほぼ閉じている) を当てない (カットを持ち込む再スタートは閉じかけでも通す)。
@@ -4877,7 +4887,7 @@ fn tree_restart_on() -> bool {
 ///   重みの大きいほうにする。前回の得が小さくても、今の候補で多く固定されていれば再スタートを遅らせない。
 /// - `c` (試作、既定では使わない。analysis/why1t_20261130 11 節): 重みを今の候補の得だけで決める (今の新たな固定の数 k、期待の得は
 ///   根の始めに自由な整数列 × `ENOMOTO_T_MIP_RESTART_FAC`)。最初の求解でも当てる。`g` より先に見る。
-/// - `f` (試作、既定では使わない。analysis/wachrst_20261209): ガード `R` の再スタートの費用を、根のやり直し + r × 木の全体の秒の見込み
+/// - `f` (2026-12-09 に既定化、親の依頼・利用者の承認。analysis/wachrst_20261209・treef_20261209): ガード `R` の再スタートの費用を、根のやり直し + r × 木の全体の秒の見込み
 ///   (木の秒 / q。r は [`Solver::tree_restart_due`] と同じ、まだ自由な割合の 2 乗) にする。子の求解は木を全体からやり直すので、
 ///   木の残り (木の秒 × (1 − q) / q。前の判定からの q の伸びでなく全体の平均) が「r 倍に縮んだ木の全体」より短ければ再スタートしない
 ///   (根のやり直しを除けば q ≥ 1 − r なら止まる)。`w` より先に見る。効いているカットが多い再スタート (`ENOMOTO_T_MIP_TREEEFF_CRATIO`) は
@@ -4896,7 +4906,7 @@ thread_local! {
 }
 
 pub(super) fn treeeff(c: char) -> bool {
-    env_def!("ENOMOTO_MIP_TREEEFF", "rpshg").is_some_and(|v| v.contains(c))
+    env_def!("ENOMOTO_MIP_TREEEFF", "rpshgf").is_some_and(|v| v.contains(c))
 }
 
 /// `ENOMOTO_MIP_GFRST` (2026-12-03 から既定 `1`、`0`・`off` で前の形。analysis/treebound_20261201・candabl_20261202): 木の根のノードで `GLOBALFIX` の `a` が整数列の固定を大域的な境界に
@@ -5544,6 +5554,8 @@ pub(super) struct RlppShared {
     stat: [std::sync::atomic::AtomicU64; 5],
     /// `w`: LCG の専用のスレッドの受け口
     lcg: Option<std::sync::Arc<super::lcgthread::Shared>>,
+    /// `w`: LCG に渡した行の写し (HNG2 の LRNCUT の診断が主から [`Solver::rlpp_rows_since`] で読む。LCG が取り出しても消えない)
+    seen: std::sync::Mutex<Vec<super::rcrow::RcRow>>,
 }
 
 /// [`rootlpp`] の `t`: 主の側の状態 (外側の根ごと)
@@ -8410,6 +8422,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         face_used: 0,
         face_pts: Vec::new(),
         face_off_loop: false,
+        bigmcyc_in_root: false,
         face_ticks: 0.0,
         sep_act_override: None,
         tab_calls: 0,
@@ -9042,6 +9055,10 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         conflicts_added: 0,
         multi_stats: [0; 4],
         hcs_diag: [0; 7],
+        cb_hist: [0; CB_BUCKETS],
+        cb_mass: [0.0; CB_BUCKETS],
+        cb_mass_x: [0.0; 2],
+        cb_stats: [0; 5],
         cwr_diag: [0; 3],
         cwr_diag_w: 0.0,
         lx_hist: [0; 9],
@@ -9264,6 +9281,17 @@ fn ff_adapt() -> Option<&'static str> {
 /// `ENOMOTO_MIP_HIGHS_CONFLICT_SCORE`: 衝突スコアを HiGHS と同じ変更で上げるか ([`Solver::add_conflicts_multi`])。
 fn highs_conflict_score() -> bool {
     env_str!("ENOMOTO_MIP_HIGHS_CONFLICT_SCORE").is_some()
+}
+
+/// 診断 (analysis/cwrefit_20261210 段 0a) の説明の長さの区分の数
+const CB_BUCKETS: usize = 14;
+
+/// 試作 `ENOMOTO_MIP_CONFBUMP` (既定は切、analysis/cwrefit_20261210 段 0): HiGHS 式の衝突の点数の付け方を変える文字 (組み合わせてよい)。
+/// `a` = 衝突を 1 つも作れなかった解析 (説明が長さの上限 [`conflict_max_len_of`] を超えた・空など) では点数を上げない。
+/// `b` = 1 回の解析で上げる量を列ごとに今の重み / 説明の長さにする (和を長さによらず一定に)。新しい閾値は置かない
+fn confbump_has(c: char) -> bool {
+    static F: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    F.get_or_init(|| env_str!("ENOMOTO_MIP_CONFBUMP").map(|v| if v == "0" || v == "off" { String::new() } else { v.to_string() }).unwrap_or_default()).contains(c)
 }
 
 /// 試作 `ENOMOTO_MIP_CONFSCORE_LITS` (既定では使わない): `a` か `o` ([`Solver::add_conflicts_multi`] の付け方)。ほかの値・未指定は None
@@ -25502,6 +25530,16 @@ impl<'a, L: MipLp> Solver<'a, L> {
             if self.params.verbose && closed {
                 eprintln!("MIP: LCGTHREAD: closed at {at} ({:.2}s)", self.start.elapsed().as_secs_f64());
             }
+            // 試作 `ENOMOTO_MIP_PRELCG` の `K` ([`super::prelcg`]): 根の LP が解けたら、その解を専用のスレッドの探索役の phase にする
+            // (前処理の lpprobe の後の回の代わりに、根の LP の情報で続ける)
+            if !closed && at == "after the root LP" && super::prelcg::has('K') {
+                let x = self.lp.col_values();
+                if x.len() == self.p.n {
+                    if let Some(h) = self.lcgt.as_ref() {
+                        h.sh.post_phase(&x);
+                    }
+                }
+            }
             // 診断 `ENOMOTO_MIP_LCGT_STAGE=1`: 根の呼び口ごとに、それまでの LCG のスレッドの秒・空きのコアを待って休んだ秒 (`i`)・衝突の数を出す
             // (段の間の差が、その段で LCG が回った秒)
             if self.params.verbose && env_str!("ENOMOTO_MIP_LCGT_STAGE").is_some_and(|v| v == "1") {
@@ -25921,6 +25959,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let (fix_a, use_i) = (super::hybrid::lcgbank_fix('a'), super::hybrid::lcgbank('i'));
         let no_tree = super::hybrid::rootlcg_has('t');
         let closed_only = super::hybrid::rootlcg_has('s');
+        let no_more = super::hybrid::rootlcg_has('o');
         let hook = Box::new(move || {
             let mut g = st2.borrow_mut();
             if g.closed {
@@ -25977,7 +26016,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let q = if use_i { q * b.p0 } else { q };
             let w = b.ratio();
             let share = if fix_a { (q * w).min(1.0) } else { q * w };
-            let left = share * el - b.spent;
+            // `o` (親の依頼 2026-12-09 の (a)): 取り分を、LP の合間の LCG 以外の秒 (経過 − LCG に使った秒) に掛ける。今までの形は経過の秒に
+            // 掛けるので、取り分が 1 に近づくと LCG の秒に上限がなくなった (mzzv42z 1T: 暫定解のない間に LCG が毎回解を見つけて当たりになり、
+            // LP 0.6 秒の間に LCG 59 秒)。取り分 1 でも LCG は LP と同じ秒まで (前処理の LCG の回の長さの規則と同じ、LCG 以外と同じ手間)
+            let left = if no_more { share * (el - b.spent) - b.spent } else { share * el - b.spent };
             if left <= 0.0 || left < b.last_used {
                 return;
             }
@@ -31110,11 +31152,14 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let deg = if self.feat[4] > 0 { self.feat[3] as f64 / 1000.0 / self.feat[4] as f64 } else { f64::NAN };
         let zero_obj = self.p.cost.iter().all(|&c| c == 0.0);
         format!(
-            "FEAT {tag} tid={} nodes={} prune_bound={} prune_infeas={} int_leaves={} conf_calls={} conflicts={} conf_meanlen={:.1} posgain={}/{} degen={:.3} zero_obj={} obj_step={} nra_inf={} nra_bound={}",
+            "FEAT {tag} tid={} nodes={} prune_bound={} prune_infeas={} int_leaves={} conf_calls={} conflicts={} conf_meanlen={:.1} posgain={}/{} degen={:.3} zero_obj={} obj_step={} nra_inf={} nra_bound={} lcg_in={} rbar={:.4} sig={:.4} sig_hi_win={} t={:.2}",
             self.pool_tid, self.nodes, self.feat[0], self.feat[1], self.feat[2], self.multi_stats[0], self.multi_stats[1],
             self.multi_stats[3] as f64 / self.multi_stats[1].max(1) as f64, fd.2, fd.3, deg, zero_obj, self.obj_step.is_some(),
             // 閉じた葉の数 ([`Self::nra_leaf`]、`ENOMOTO_MIP_NODEROWS_ADAPT` の φ の元。試作をつけなくても数えている。analysis/protoscreen_20261124 8 節)
-            self.nra_leaves[0], self.nra_leaves[1]
+            self.nra_leaves[0], self.nra_leaves[1],
+            // analysis/cwrefit_20261210: 木に入った LCG の節の数 (`LCGACT` の `r` で r̄ に足す数)、RAMP の r̄ (移動平均、まだ窓がなければ −1)・σ、
+            // σ ≥ 0.5 だった窓の数、経過秒
+            self.lit_conflicts.lcg_stats[2], self.cw_ramp_ema, self.cw_ramp_sig, self.cw_dyn_state.3, self.start.elapsed().as_secs_f64()
         )
     }
 
@@ -31242,8 +31287,36 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 試作 `ENOMOTO_MIP_CONFSCORE_LITS` (既定では使わない、analysis/bnatt_20261123): HiGHS 式の付け方のときも、SCIP の VSIDS と同じく
         // できた衝突のリテラルの列の衝突スコアを上げる。`a` = HiGHS 式に足す、`o` = リテラルだけ (HiGHS 式の変更では上げない)
         let csl = confscore_lits();
-        if hcs && !bumps.is_empty() && csl != Some('o') {
-            self.pc.bump_conflict(&bumps);
+        if hcs && !bumps.is_empty() {
+            // 試作 `ENOMOTO_MIP_CONFBUMP` (既定は切、analysis/cwrefit_20261210 段 0): `a` = 衝突を 1 つも作れなかった (説明が長さの上限を
+            // 超えた・空など) 解析では上げない。`b` = 1 回の解析で上げる量の和を説明の長さによらず今の重み 1 つ分にする (列ごとに 1/長さ)
+            let l = bumps.len();
+            let skip = confbump_has('a') && confs.is_empty();
+            let f = if confbump_has('b') { 1.0 / l as f64 } else { 1.0 };
+            // 診断 (段 0a、解き方は変えない): 解析 1 回の説明の長さの分布と、点数に足した量 (既定の付け方での量 = 今の重み × 長さ) の内訳
+            let inc0 = self.pc.conflict_inc;
+            let m = inc0 * 1.02 * l as f64;
+            let b = if l <= 1 { l } else { (64 - (l - 1).leading_zeros() as usize + 1).min(CB_BUCKETS - 1) };
+            self.cb_hist[b] += 1;
+            self.cb_mass[b] += m;
+            self.cb_stats[0] += 1;
+            self.cb_stats[1] += l as u64;
+            if confs.is_empty() {
+                self.cb_stats[2] += 1;
+                self.cb_stats[3] += l as u64;
+                self.cb_mass_x[0] += m;
+            }
+            if l > max_len {
+                self.cb_stats[4] += 1;
+                self.cb_mass_x[1] += m;
+            }
+            if csl != Some('o') && !skip {
+                self.pc.bump_conflict_scaled(&bumps, f);
+                if self.pc.conflict_inc < inc0 {
+                    // 点数の側で桁あふれを防ぐために縮めたときは、数えた量も同じだけ縮める
+                    self.cb_mass.iter_mut().chain(self.cb_mass_x.iter_mut()).for_each(|v| *v *= 1e-100);
+                }
+            }
         }
         if hcs && csl.is_some() {
             for c in &confs {
@@ -31487,6 +31560,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             sh: std::sync::Arc::new(RlppShared {
                 fixes: std::sync::Mutex::new(Vec::new()),
                 stat: Default::default(),
+                seen: std::sync::Mutex::new(Vec::new()),
                 lcg: if rootlpp('w') { self.lcgt.as_ref().map(|h| h.sh.clone()).or_else(|| self.shared.as_ref().and_then(|s| s.lcgt.lock().unwrap().clone())) } else { None },
             }),
             h: None,
@@ -31514,6 +31588,22 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
         }
         RLPP_MAIN.with(|c| *c.borrow_mut() = Some(m));
+    }
+
+    /// `ROOTLPP` の `w` ([`rootlpp`]): 手伝いが LCG に渡した行のうち、位置 `pos` から先の写しを返し、`pos` を進める (主のスレッドから、
+    /// 根のカットのループの間。並べて回していなければ空)
+    pub(super) fn rlpp_rows_since(&self, pos: &mut usize) -> Vec<super::rcrow::RcRow> {
+        RLPP_MAIN.with(|c| {
+            c.borrow()
+                .as_ref()
+                .map(|m| {
+                    let g = m.sh.seen.lock().unwrap();
+                    let v = g[(*pos).min(g.len())..].to_vec();
+                    *pos = g.len();
+                    v
+                })
+                .unwrap_or_default()
+        })
     }
 
     /// `t`: 箱の固定を取り込む。`last` (根の終わり) なら伝播で矛盾したものも入れる (呼び手が暫定解を最適とする)。取り込んだ境界の数を返す
@@ -32151,10 +32241,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     if let Some(l) = rl_lcg.as_ref().filter(|_| bad[k] && !genint && matches!(st, LpStatus::ObjectiveBound | LpStatus::Optimal)) {
                         let t = Instant::now();
                         let r = self.rc_row_build();
-                        if r.is_some() {
+                        if let Some(row) = r.as_ref() {
                             RLPP_SH.with(|c| {
                                 if let Some(s) = c.borrow().as_ref() {
                                     s.stat[4].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                                    s.seen.lock().unwrap().push(row.clone());
                                 }
                             });
                         }
@@ -40579,7 +40670,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     // 根のやり直しに加えて、捨てる木の仕事のうち固定で取り戻せない分 r × 木の秒 (r = (まだ自由な割合)^2、[`Self::tree_restart_due`] と同じ量)
                     // を入れる。固定のない再スタートでは、持ち込むカットはもう木の LP にあった行なので、カットの行の数で `R` を外す例外も当てない。
                     // kasai (1 スレッド) は固定 0 本で q 0.51〜0.97 の再スタートが 3 種とも通り、再スタートのない回の 2 倍前後かかった
-                    // 試作 `f` (既定では使わない。analysis/wachrst_20261209): 再スタートの後の求解は木を全体からやり直すので、費用を
+                    // `f` (2026-12-09 に既定化。analysis/wachrst_20261209・treef_20261209): 再スタートの後の求解は木を全体からやり直すので、費用を
                     // 根のやり直し + r × 木の全体の秒の見込み (木の秒 / q) にする (`w` の r × 木の秒は、捨てる木の分だけで、やり直す木の残りを数えない)。
                     // 通るのは q < 1 − r のとき (r は前の木に対する子の木の大きさの見込み)。wachplan (4T) は固定 131/2282 (r 0.889)・q 0.34 で
                     // 再スタートし、子の求解が 248 秒で閉じず時間切れになった (再スタートしない回は 155〜240 秒で解ける)
@@ -41810,6 +41901,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             eprintln!("MIP: literal conflicts: added {}, in pool {} (aged out {}), pruned {} nodes, tightened {} bounds", self.lit_stats[0], self.lit_conflicts.len(), self.lit_conflicts.removed, self.lit_stats[1], self.lit_stats[2]);
             eprintln!("MIP: literal conflict pool: {}", self.lit_conflicts.diag_line());
+            if super::bigmcyc_eff() && !self.params.submip {
+                if let Some(e) = super::BIGMCYC_EFF.lock().unwrap().as_ref() {
+                    eprintln!("MIP: BIGMCYC e: final {}", super::bigmcyc_eff_line(e));
+                }
+            }
             if super::domain::bigmprop('y') || super::domain::bigmprop('c') {
                 eprintln!("MIP: BIGMPROP: fixed {} big-M binaries by the row violation, {} of them not fixed by the rounding of the usual propagation (all threads, process total)", super::domain::BIGMPROP_FIX.load(std::sync::atomic::Ordering::Relaxed), super::domain::BIGMPROP_EXTRA.load(std::sync::atomic::Ordering::Relaxed));
             }
@@ -41846,6 +41942,15 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             eprintln!("MIP: conflict analysis (HiGHS style): calls {}, conflicts {}, added {}, mean length {:.1}, max length {}, {:.2}s", self.multi_stats[0], self.multi_stats[1], self.multi_stats[2], self.multi_stats[3] as f64 / self.multi_stats[1].max(1) as f64, self.conflict_max_len_multi(), self.multi_secs);
             eprintln!("MIP: conflict score diag: analyses {}, bumped columns per analysis {:.2}, analyses without conflict {:.3}, lit reasons asked per analysis {:.2} (max {}), used {:.2}, analyses cut by the budget {:.3}", self.hcs_diag[0], self.hcs_diag[1] as f64 / self.hcs_diag[0].max(1) as f64, self.hcs_diag[2] as f64 / self.hcs_diag[0].max(1) as f64, self.hcs_diag[3] as f64 / self.hcs_diag[0].max(1) as f64, self.hcs_diag[5], self.hcs_diag[4] as f64 / self.hcs_diag[0].max(1) as f64, self.hcs_diag[6] as f64 / self.hcs_diag[0].max(1) as f64);
+            {
+                // 診断 (analysis/cwrefit_20261210 段 0a): 説明の長さの分布と、点数に足した量の区分ごとの割合
+                let tot: f64 = self.cb_mass.iter().sum::<f64>().max(f64::MIN_POSITIVE);
+                eprintln!(
+                    "MIP: CONFBUMP diag (tid {}): analyses with bumps {}, mean length {:.2}, without conflict {} (bumps {}), longer than max length {} {}; hist {:?}; mass share {:?}; mass share without conflict {:.4}, longer than max length {:.4}",
+                    self.pool_tid, self.cb_stats[0], self.cb_stats[1] as f64 / self.cb_stats[0].max(1) as f64, self.cb_stats[2], self.cb_stats[3], self.cb_stats[4], self.conflict_max_len_multi(),
+                    self.cb_hist, self.cb_mass.iter().map(|m| (m / tot * 1e4).round() / 1e4).collect::<Vec<_>>(), self.cb_mass_x[0] / tot, self.cb_mass_x[1] / tot
+                );
+            }
             if cw_ramp().is_some() && !self.params.submip {
                 eprintln!("MIP: cw ramp diag: scored {}, weight > 0 {}, mean weight {:.2e}, top changed {}, r_bar {:.3}", self.cwr_diag[0], self.cwr_diag[1], self.cwr_diag_w / self.cwr_diag[1].max(1) as f64, self.cwr_diag[2], self.cw_ramp_ema);
             }
