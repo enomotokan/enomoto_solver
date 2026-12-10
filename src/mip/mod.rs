@@ -9198,10 +9198,11 @@ pub(crate) fn bigmcyc_eff() -> bool {
 }
 
 /// [`bigmcyc_eff`] の勘定 (外側の求解 1 回で 1 つ。全スレッドで共有。入口で [`bigmcyc_eff_reset`])。
-/// - 根のカットのループ (外側の主だけ): 周ごとに、選んだカットのうち節の本数の割合 a を、その周の成果 (残りの仕事 W の対数の減り) と
-///   LP の秒にかけて節の分とし、節の分離の秒を足す。節の段の効率 e_S = p_S / t_S と、ほかの求解の効率 e_T = p_T / t_T
-///   (t_T = 始めからの秒 − t_S、p_T = −ln W − p_S) から取り分 e_S / (e_S + e_T) を出し、t_S が取り分 × (t_S + t_T) を越えたら止める。
-///   成果がまだ 0 の間は事前 1/2 (t_S が t_T を越えるまで)。`StageEff::over` と同じ
+/// - 根のカットのループ (外側の主だけ): 周ごとに、選んだカットのうち節の本数の割合 a を、その周の下界の上がりと LP の秒にかけて
+///   節の分とし、節の分離の秒を足す。節の段の効率 e_S = p_S / t_S と、ループの残り (ほかの分離器・LP・選択など) の効率 e_T = p_T / t_T
+///   (t_T = ループの秒 − t_S、p_T = ループの下界の上がり − p_S。どちらも目的の単位なので暫定解は要らない) から取り分 e_S / (e_S + e_T) を
+///   出し、t_S が取り分 × (t_S + t_T) を越えたら止める。成果がまだ 0 の間は事前 1/2 (t_S が t_T を越えるまで)。`StageEff::over` と同じ式。
+///   (残りの仕事 W で測ると、暫定解のない根では下界の上がりが 0 に数えられ、kakapo の節 (根の下界 0.5 → 963) を止めてしまった)
 /// - 根のループを抜けたとき: 成果が 0 なら止める。成果があれば、その取り分を固定して木へ持ち越す
 /// - 木の中 (全スレッド): 節の分離の秒の和が 取り分 × 経った秒 × スレッドの数 を越えたら止める (木の中の成果は節の分に分けられないので、
 ///   根で測った取り分を使う)
@@ -9271,9 +9272,10 @@ pub(crate) fn bigmcyc_note_sep(secs: f64, ncand: usize, in_root: bool, elapsed: 
     }
 }
 
-/// [`bigmcyc_eff`]: 根のカットのループの 1 周の勘定。`frac` は選んだカットのうち節の割合、`w0`・`w1` は周の前後の残りの仕事 W、`lp_secs` は
-/// 周の LP の秒、`elapsed` は求解の始めからの秒。止めると決めたら真
-pub(crate) fn bigmcyc_note_round(nb: usize, nall: usize, w0: f64, w1: f64, lp_secs: f64, elapsed: f64, round: usize, verbose: bool) -> bool {
+/// [`bigmcyc_eff`]: 根のカットのループの 1 周の勘定。選んだカット `nall` 本のうち節が `nb` 本、周の下界の上がりが `gain` (目的の単位)、
+/// 周の LP の秒が `lp_secs`。`loop_secs`・`loop_gain` はループの始めからの秒と下界の上がり。止めると決めたら真
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn bigmcyc_note_round(nb: usize, nall: usize, gain: f64, lp_secs: f64, loop_secs: f64, loop_gain: f64, round: usize, verbose: bool) -> bool {
     let mut g = BIGMCYC_EFF.lock().unwrap();
     let Some(e) = g.as_mut() else { return false };
     if e.stopped > 0 {
@@ -9285,50 +9287,55 @@ pub(crate) fn bigmcyc_note_round(nb: usize, nall: usize, w0: f64, w1: f64, lp_se
     if nb > 0 && nall > 0 {
         e.rounds_with += 1;
         let a = nb as f64 / nall as f64;
-        let dp = if w0 > 0.0 && w1 > 0.0 { (w0 / w1).ln().max(0.0) } else { 0.0 };
-        e.p_s += a * dp;
+        e.p_s += a * gain.max(0.0);
         e.root_lp += a * lp_secs;
         e.t_s += a * lp_secs;
     }
-    let t_t = (elapsed - e.t_s).max(1e-9);
-    let p_t = (if w1 > 0.0 { -w1.ln() } else { f64::INFINITY } - e.p_s).max(0.0);
+    let (stop, t_t, p_t) = bigmcyc_over(e, loop_secs, loop_gain);
+    if stop {
+        e.stopped = 1;
+        e.stop_at = loop_secs;
+        if verbose {
+            eprintln!("MIP: BIGMCYC e: stopped in the root cut loop at round {round} ({loop_secs:.2}s into the loop): clause stage {:.3}s bound gain {:.6e}; the rest of the loop {t_t:.2}s bound gain {p_t:.6e}", e.t_s, e.p_s);
+        }
+    }
+    stop
+}
+
+/// 節の段とループの残りの比べ ([`super::solver::StageEff::over`] と同じ式)。(止めるか, 残りの秒, 残りの下界の上がり)
+fn bigmcyc_over(e: &BigmEff, loop_secs: f64, loop_gain: f64) -> (bool, f64, f64) {
+    let t_t = (loop_secs - e.t_s).max(1e-9);
+    let p_t = (loop_gain - e.p_s).max(0.0);
     let stop = if e.p_s <= 0.0 {
         e.t_s > t_t
-    } else if p_t <= 0.0 || !p_t.is_finite() {
+    } else if p_t <= 0.0 {
         false
     } else {
         let es = e.p_s / e.t_s.max(1e-9);
         let et = p_t / t_t;
         e.t_s > es / (es + et) * (e.t_s + t_t)
     };
-    if stop {
-        e.stopped = 1;
-        e.stop_at = elapsed;
-        if verbose {
-            eprintln!("MIP: BIGMCYC e: stopped in the root cut loop at round {round} ({elapsed:.2}s): clause stage {:.3}s progress {:.4}; the rest {t_t:.2}s progress {p_t:.4}", e.t_s, e.p_s);
-        }
-    }
-    stop
+    (stop, t_t, p_t)
 }
 
 /// [`bigmcyc_eff`]: 根のカットのループを抜けたとき (外側の主)。成果が 0 なら止め、あれば取り分を決めて木へ持ち越す
-pub(crate) fn bigmcyc_root_end(w: f64, elapsed: f64, verbose: bool) {
+pub(crate) fn bigmcyc_root_end(loop_secs: f64, loop_gain: f64, verbose: bool) {
     let mut g = BIGMCYC_EFF.lock().unwrap();
     let Some(e) = g.as_mut() else { return };
     if e.stopped == 0 {
-        let t_t = (elapsed - e.t_s).max(1e-9);
-        let p_t = (if w > 0.0 { -w.ln() } else { f64::INFINITY } - e.p_s).max(0.0);
         if e.p_s <= 0.0 {
             e.stopped = 2;
-            e.stop_at = elapsed;
+            e.stop_at = loop_secs;
         } else {
+            let t_t = (loop_secs - e.t_s).max(1e-9);
+            let p_t = (loop_gain - e.p_s).max(0.0);
             let es = e.p_s / e.t_s.max(1e-9);
-            let et = if p_t.is_finite() { p_t / t_t } else { 0.0 };
+            let et = p_t / t_t;
             e.share = Some(es / (es + et));
         }
     }
     if verbose {
-        eprintln!("MIP: BIGMCYC e: root {}", bigmcyc_eff_line(e));
+        eprintln!("MIP: BIGMCYC e: root (loop {loop_secs:.2}s, bound gain {loop_gain:.6e}) {}", bigmcyc_eff_line(e));
     }
 }
 

@@ -4542,8 +4542,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             cl_last_ok_cuts = rows.len();
             let obj = self.lp.objective();
             if bc_eff {
-                let (w0, w1) = (self.stage_w(prev_obj + p.offset, 0), self.stage_w(obj + p.offset, 0));
-                super::bigmcyc_note_round(bc_cnt.0, bc_cnt.1, w0, w1, t_lp0.elapsed().as_secs_f64(), self.start.elapsed().as_secs_f64(), round, self.params.verbose);
+                super::bigmcyc_note_round(bc_cnt.0, bc_cnt.1, obj - prev_obj, t_lp0.elapsed().as_secs_f64(), t_loop_wall.elapsed().as_secs_f64(), obj - cut_lp0, round, self.params.verbose);
                 bc_cnt = (0, 0);
             }
             // 最適に解けたカットの LP の値は問題全体の下界 (根を閉じる判定 [`Solver::root_gap_closed`] に使う)
@@ -5137,7 +5136,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         if bc_eff {
             self.bigmcyc_in_root = false;
-            super::bigmcyc_root_end(self.stage_w(self.lp.objective() + p.offset, 0), self.start.elapsed().as_secs_f64(), self.params.verbose);
+            super::bigmcyc_root_end(t_loop_wall.elapsed().as_secs_f64(), (self.lp.objective() - cut_lp0).max(0.0), self.params.verbose);
         }
         // 診断 `ENOMOTO_MIP_DEBUG_CUTEXIT` (振る舞いは変えない、analysis/dualeq2_20261113.md): 根のカットのループを抜けたときの状態 (値に `s` を含めばサブ MIP も)
         if env_str!("ENOMOTO_MIP_DEBUG_CUTEXIT").is_some_and(|v| !self.params.submip || v.contains('s')) {
