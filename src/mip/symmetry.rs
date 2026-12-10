@@ -1878,15 +1878,16 @@ pub fn find_orbitopes(p: &MipProblem, sym: &Symmetry) -> (Vec<Orbitope>, Vec<boo
     (out, used)
 }
 
-/// 試作 `ENOMOTO_MIP_ORBGRP` (既定は切、`1` で使う。HEAD5 の依頼、analysis/orbgrp_20261209): 生成元の形に頼らず、群の構造から完全オービトープを見つける
-/// ([`find_orbitopes_grp`])。[`find_orbitopes`] が使わなかった成分だけに当てる。
+/// `ENOMOTO_MIP_ORBGRP` (2026-12-10 から既定 `m`。親の依頼・利用者の承認、analysis/orbgrp_20261209・analysis/symdef_20261209):
+/// 生成元の形に頼らず、群の構造から完全オービトープを見つける ([`find_orbitopes_grp`])。[`find_orbitopes`] が使わなかった成分だけに当てる。
+/// `0`・`off` で前の形 (使わない)、`1` で部分の行列なし ([`orbgrp_sub`])。
 pub(crate) fn orbgrp() -> bool {
-    env_str!("ENOMOTO_MIP_ORBGRP").is_some_and(|v| v != "0" && v != "off")
+    env_str!("ENOMOTO_MIP_ORBGRP").map_or(true, |v| v != "0" && v != "off")
 }
 
-/// `ENOMOTO_MIP_ORBGRP` に `m` (例 `=1m`・`=m`): 軌道の大きさがそろわない成分でも、一番多い大きさの軌道だけを行にした部分の行列を試す ([`find_orbitopes_grp`])。
+/// `ENOMOTO_MIP_ORBGRP` に `m` (既定 `m`、`=1m` も同じ): 軌道の大きさがそろわない成分でも、一番多い大きさの軌道だけを行にした部分の行列を試す ([`find_orbitopes_grp`])。
 pub(crate) fn orbgrp_sub() -> bool {
-    env_str!("ENOMOTO_MIP_ORBGRP").is_some_and(|v| v.contains('m'))
+    env_str!("ENOMOTO_MIP_ORBGRP").unwrap_or("m").contains('m')
 }
 
 /// 列 (s 点) の上の置換群の Schreier–Sims (基は 0, 1, ..., s-1)。強い生成元は列の置換と、問題全体の置換 (その列の置換を実現する対称性) の組。
@@ -2113,7 +2114,7 @@ fn fix_outside(f: Vec<usize>, kernel: &[Vec<usize>], outside: &[usize], work: &m
     None
 }
 
-/// 試作 `ENOMOTO_MIP_ORBGRP` ([`orbgrp`]): 生成元の取り方に頼らず、群の成分の構造から完全オービトープを作る。
+/// `ENOMOTO_MIP_ORBGRP` ([`orbgrp`]、既定 `m`): 生成元の取り方に頼らず、群の成分の構造から完全オービトープを作る。
 /// [`find_orbitopes`] の印 `used` が付いた生成元を含む成分には触らない。戻り値は (オービトープ、使った生成元の番号)。
 ///
 /// 成分 (動かす列を共有する生成元のまとまり) ごとに:
