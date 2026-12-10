@@ -20667,8 +20667,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
             };
             self.nl_after_prop();
             if !prop_ok {
-                // `4`: 伝播で閉じたノードは、そのノードで LCG の節の締めがあれば数える
+                // `4`: 伝播で閉じたノードは、そのノードで LCG の節の締めがあれば数える。`5`・`6`: 矛盾の行で使った境界に LCG 由来の印があれば数える
                 if node_lcg_mode() == Some('4') && !self.nl.tl.is_empty() {
+                    self.nl.c = 1;
+                }
+                if matches!(node_lcg_mode(), Some('5' | '6')) && self.dom.conflict_marked(self.p) {
                     self.nl.c = 1;
                 }
                 self.nl_close(node.depth, false);
@@ -26322,18 +26325,15 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if nlmark_diag() {
             self.dom.lcg_flag_on = true;
         }
+        if matches!(node_lcg_mode(), Some('5' | '6')) {
+            self.dom.mk_start(self.p.n);
+        }
     }
 
-    /// 診断 `ENOMOTO_MIP_NLMARK_DIAG`: 最初の LP の後に、LP の値に効いている境界 (r3 と同じ判定を全部の列で) の LCG 由来の印を見る
-    fn nl_mark_diag(&mut self, st: LpStatus, depth: usize) {
+    /// 最初の LP の後に LP の値に効いている境界 (列, 上限か) (r3 と同じ判定を全部の列で): 最適なら、解がその境界に張り付き被約費用が 0 でない。
+    /// 実行不能なら、Farkas の z = yᵀA が 0 でない列の、隙間を作る側の境界
+    fn nl_eff_bounds(&self, st: LpStatus) -> Vec<(usize, bool)> {
         let n = self.p.n;
-        let (mlo, mup, nbit, sfrac, len) = self.dom.lcg_marks(self.p);
-        let dd = &mut self.nl.mkdepth[(depth / 8).min(7)];
-        dd[0] += 1.0;
-        if len > 0 {
-            dd[1] += nbit as f64 / len as f64;
-            dd[2] += sfrac / len as f64;
-        }
         let mut eff: Vec<(usize, bool)> = Vec::new();
         match st {
             LpStatus::Infeasible => {
@@ -26389,6 +26389,20 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 }
             }
         }
+        eff
+    }
+
+    /// 診断 `ENOMOTO_MIP_NLMARK_DIAG`: 最初の LP の後に、LP の値に効いている境界 (r3 と同じ判定を全部の列で) の LCG 由来の印を見る
+    fn nl_mark_diag(&mut self, st: LpStatus, depth: usize) {
+        let n = self.p.n;
+        let (mlo, mup, nbit, sfrac, len) = self.dom.lcg_marks(self.p);
+        let dd = &mut self.nl.mkdepth[(depth / 8).min(7)];
+        dd[0] += 1.0;
+        if len > 0 {
+            dd[1] += nbit as f64 / len as f64;
+            dd[2] += sfrac / len as f64;
+        }
+        let eff = self.nl_eff_bounds(st);
         let mut bit = false;
         let mut frac = 0.0f32;
         for &(j, upper) in &eff {
@@ -26408,12 +26422,22 @@ impl<'a, L: MipLp> Solver<'a, L> {
         self.nl.tl = std::mem::take(&mut self.lit_conflicts.lcg_tlog);
         self.nl.conf = self.lit_conflicts.lcg_stats[0] > self.nl.c0;
         // `H`・`K`: 締めがあれば数える。`3` は LP の後に決める
-        self.nl.c = u16::from(!matches!(node_lcg_mode(), Some('3' | '4')) && !self.nl.tl.is_empty());
+        self.nl.c = u16::from(!matches!(node_lcg_mode(), Some('3' | '4' | '5' | '6')) && !self.nl.tl.is_empty());
     }
 
     /// [`NodeLcg`] の `3` (r3): ノードの最初の LP の後、LCG の節で締めた境界が LP の値に効いたかを見る
     fn nl_after_lp(&mut self, st: LpStatus) {
-        if !matches!(node_lcg_mode(), Some('3' | '4')) || self.params.submip || self.nl.tl.is_empty() {
+        if node_lcg_mode() == Some('6') && !self.params.submip {
+            let t0 = Instant::now();
+            let eff = self.nl_eff_bounds(st);
+            let m = eff.iter().any(|&(j, upper)| if upper { self.dom.mk_up.get(j) } else { self.dom.mk_lo.get(j) }.copied().unwrap_or(false));
+            self.nl.c = u16::from(m);
+            self.nl.r3_n += 1;
+            self.nl.r3_eff += u64::from(m);
+            self.nl.r3_secs += t0.elapsed().as_secs_f64();
+            return;
+        }
+        if !matches!(node_lcg_mode(), Some('3' | '4' | '5')) || self.params.submip || self.nl.tl.is_empty() {
             return;
         }
         let t0 = Instant::now();
@@ -41772,7 +41796,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             if node_lcg_mode().is_some() && !self.params.submip {
                 let nl = &self.nl;
                 eprintln!(
-                    "MIP: LCGBANK node: mode {:?} closed {} weight {:.4e} to LCG {:.4e}; k hist {:?}; depth/8 (n, mean k) {:?}; r3 checks {} effective {} in {:.3}s; LP-closed (n, w) (a) r3 {:?} (b) expl {:?} (c) none {:?} (d) no analysis {:?} (e) no LCG tightening {:?}",
+                    "MIP: LCGBANK node: mode {:?} closed {} weight {:.4e} to LCG {:.4e}; k hist {:?}; depth/8 (n, mean k) {:?}; r3 checks {} effective {} in {:.3}s; mark work {}; LP-closed (n, w) (a) r3 {:?} (b) expl {:?} (c) none {:?} (d) no analysis {:?} (e) no LCG tightening {:?}",
                     node_lcg_mode(),
                     nl.hist.iter().map(|h| h.0).sum::<u64>(),
                     nl.w_all,
@@ -41782,6 +41806,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     nl.r3_n,
                     nl.r3_eff,
                     nl.r3_secs,
+                    self.dom.mk_work,
                     nl.lpcls[0],
                     nl.lpcls[1],
                     nl.lpcls[2],
@@ -43459,6 +43484,9 @@ pub(super) fn det1t(c: char) -> bool {
 ///   (最適なら、解がその境界に張り付き被約費用が 0 でない。実行不能なら、Farkas の証明でその境界に 0 でない重みが付く)。
 /// - `4` (r3 + 伝播の閉じ): `3` に加えて、LP を解かずに伝播で閉じたノードでは、そのノードで LCG の節の締めがあれば k に数える
 ///   (締めを受けて行などの伝播が矛盾した。`3` では LP がないので数えなかった)。
+/// - `5` (r3 + 印、利用者の承認): `4` の伝播の閉じを、矛盾の行で使った境界に LCG 由来の印 ([`super::domain::Domain::mk_on`]) があれば数える形にする。
+///   LP で閉じたノードは `3` のまま。
+/// - `6` (`5` の比べ): LP の後の判定も、LP で効いた境界 (r3 と同じ判定を全部の列で) に印があれば数える形にする。
 /// LCG の節による締めは、ノードの処理の中では LP の前の衝突のプールの伝播でだけ起きる (README の「ノードの処理の順」)
 #[derive(Default, Debug)]
 pub(super) struct NodeLcg {
@@ -43504,10 +43532,10 @@ fn nlmark_diag() -> bool {
     *V.get_or_init(|| env_str!("ENOMOTO_MIP_NLMARK_DIAG").is_some())
 }
 
-/// [`NodeLcg`] の形 (`H`・`K`・`3`・`4`)。`LCGBANK` に `e` があるときだけ
+/// [`NodeLcg`] の形 (`H`・`K`・`3`・`4`・`5`・`6`)。`LCGBANK` に `e` があるときだけ
 pub(super) fn node_lcg_mode() -> Option<char> {
     static V: std::sync::OnceLock<Option<char>> = std::sync::OnceLock::new();
-    *V.get_or_init(|| if !super::hybrid::lcgbank('e') { None } else { ['4', '3', 'K', 'H'].into_iter().find(|&c| super::hybrid::lcgbank(c)) })
+    *V.get_or_init(|| if !super::hybrid::lcgbank('e') { None } else { ['6', '5', '4', '3', 'K', 'H'].into_iter().find(|&c| super::hybrid::lcgbank(c)) })
 }
 
 
