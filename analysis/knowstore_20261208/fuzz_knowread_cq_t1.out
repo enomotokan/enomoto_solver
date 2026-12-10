@@ -47,3 +47,14 @@ THREADS-SEEN {1: 2}
 rc=0
 bad 0 of 500 time 28.2
 == fuzz_symmetric (t1): scripts/mip_fuzz_symmetric.py 200 0
+THREADS-SEEN {1: 2}
+rc=0
+bad 0 of 200 time 4.2
+== fuzz_components (t1): scripts/mip_fuzz_components.py 200 0
+THREADS-SEEN {1: 2}
+rc=0
+bad 0 of 200 statuses {'optimal': 150, 'infeasible': 50} time 12.0
+== fuzz_mcf (t1): scripts/mip_fuzz_mcf.py 200 0
+THREADS-SEEN {1: 2}
+rc=0
+bad 0 of 200 {'optimal': 189, 'infeasible': 11} time 24.8
