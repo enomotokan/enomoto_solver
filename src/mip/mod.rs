@@ -1069,6 +1069,9 @@ pub fn solve_mip(
         None
     };
     let pr = bigmcyc.as_ref().unwrap_or(pr);
+    if !params.submip {
+        bigmcyc_eff_reset();
+    }
     // 時間の上限から、入口からここまで (問題の組み立てなど) と畳み込みの判定 (畳まないと決めるまで) の時間を引いて渡す。引かなかった版では
     // highschool1-aigio (列 32 万) で畳み込みの判定に 2.7 秒かかり、その分だけ時間の上限を越えていた (4 スレッド 600 秒で 603〜606 秒。
     // analysis/hang_20261117/README.md)。`ENOMOTO_MIP_NO_ENTRY_DEADLINE` で引かない (直す前と同じ、切り分け用)
@@ -9185,6 +9188,176 @@ fn bigm_cycle_problem(p: &MipProblem, mode: &str) -> Option<(MipProblem, usize, 
 pub(crate) fn bigmcyc_sep() -> bool {
     static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *V.get_or_init(|| env_str!("ENOMOTO_MIP_BIGMCYC").is_some_and(|v| v.contains('c')))
+}
+
+/// 試作 `ENOMOTO_MIP_BIGMCYC` の `e` (既定では使わない、analysis/bigm_20261209 の 10 節。`c` と組で使う): 分離の節を 1 つの段とみて、成果と手間で
+/// 止める ([`BigmEff`])。物差しは `ENOMOTO_MIP_STAGEEFF` ([`super::solver::StageEff::over`]) と同じ取り分の式で、閾値は置かない
+pub(crate) fn bigmcyc_eff() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| env_str!("ENOMOTO_MIP_BIGMCYC").is_some_and(|v| v.contains('c') && v.contains('e')))
+}
+
+/// [`bigmcyc_eff`] の勘定 (外側の求解 1 回で 1 つ。全スレッドで共有。入口で [`bigmcyc_eff_reset`])。
+/// - 根のカットのループ (外側の主だけ): 周ごとに、選んだカットのうち節の本数の割合 a を、その周の下界の上がりと LP の秒にかけて
+///   節の分とし、節の分離の秒を足す。節の段の効率 e_S = p_S / t_S と、ループの残り (ほかの分離器・LP・選択など) の効率 e_T = p_T / t_T
+///   (t_T = ループの秒 − t_S、p_T = ループの下界の上がり − p_S。どちらも目的の単位なので暫定解は要らない) から取り分 e_S / (e_S + e_T) を
+///   出し、t_S が取り分 × (t_S + t_T) を越えたら止める。成果がまだ 0 の間は事前 1/2 (t_S が t_T を越えるまで)。`StageEff::over` と同じ式。
+///   (残りの仕事 W で測ると、暫定解のない根では下界の上がりが 0 に数えられ、kakapo の節 (根の下界 0.5 → 963) を止めてしまった)
+/// - 根のループを抜けたとき: 成果が 0 なら止める。成果があれば、その取り分を固定して木へ持ち越す
+/// - 木の中 (全スレッド): 節の分離の秒の和が 取り分 × 経った秒 × スレッドの数 を越えたら止める (木の中の成果は節の分に分けられないので、
+///   根で測った取り分を使う)
+/// - 止めたら、新しい節を分離しない (カットの溜めに入った節はほかのカットと同じに使う)
+#[derive(Default, Debug, Clone)]
+pub(crate) struct BigmEff {
+    /// 止めたか、止めた所 (0: まだ、1: 根のループの中、2: 根のループの終わり (成果 0)、3: 木の中)
+    pub stopped: u8,
+    /// 根で測った取り分 (根のループを抜けたときに決める。`None` はまだ)
+    pub share: Option<f64>,
+    /// 節の段の秒 (分離 + LP の取り分) と成果
+    pub t_s: f64,
+    pub p_s: f64,
+    /// 根のループの節の分離の秒・LP の取り分の秒
+    pub root_sep: f64,
+    pub root_lp: f64,
+    /// 根の周の数・節が選ばれた周の数・選ばれた節の本数・選ばれたカットの本数
+    pub rounds: u64,
+    pub rounds_with: u64,
+    pub chosen: u64,
+    pub chosen_all: u64,
+    /// 木の中の節の分離の秒 (全スレッド)・分離の回数・候補の本数
+    pub tree_sep: f64,
+    pub tree_calls: u64,
+    pub tree_cands: u64,
+    /// 止めると決めたときの経った秒
+    pub stop_at: f64,
+}
+
+pub(crate) static BIGMCYC_EFF: std::sync::Mutex<Option<BigmEff>> = std::sync::Mutex::new(None);
+
+/// [`bigmcyc_eff`]: 外側の求解の入口で勘定を始める
+pub(crate) fn bigmcyc_eff_reset() {
+    if bigmcyc_eff() {
+        *BIGMCYC_EFF.lock().unwrap() = Some(BigmEff::default());
+    }
+}
+
+/// [`bigmcyc_eff`]: 節の分離を止めたか
+pub(crate) fn bigmcyc_stopped() -> bool {
+    bigmcyc_eff() && BIGMCYC_EFF.lock().unwrap().as_ref().is_some_and(|e| e.stopped > 0)
+}
+
+/// [`bigmcyc_eff`]: 節の分離 1 回の秒と候補の本数を足す。`in_root` は外側の主の根のカットのループの中か。木の中なら止めの判定もする
+/// (`elapsed` は求解の始めからの秒、`threads` はスレッドの数)
+pub(crate) fn bigmcyc_note_sep(secs: f64, ncand: usize, in_root: bool, elapsed: f64, threads: usize, verbose: bool) {
+    let mut g = BIGMCYC_EFF.lock().unwrap();
+    let Some(e) = g.as_mut() else { return };
+    if in_root {
+        e.root_sep += secs;
+        e.t_s += secs;
+        return;
+    }
+    e.tree_sep += secs;
+    e.tree_calls += 1;
+    e.tree_cands += ncand as u64;
+    if e.stopped == 0 {
+        if let Some(sh) = e.share {
+            if e.tree_sep > sh * elapsed * threads.max(1) as f64 {
+                e.stopped = 3;
+                e.stop_at = elapsed;
+                if verbose {
+                    eprintln!("MIP: BIGMCYC e: stopped in the tree at {elapsed:.2}s (clause separation {:.3}s in {} calls > share {sh:.4} x {elapsed:.2}s x {threads} threads)", e.tree_sep, e.tree_calls);
+                }
+            }
+        }
+    }
+}
+
+/// [`bigmcyc_eff`]: 根のカットのループの 1 周の勘定。選んだカット `nall` 本のうち節が `nb` 本、周の下界の上がりが `gain` (目的の単位)、
+/// 周の LP の秒が `lp_secs`。`loop_secs`・`loop_gain` はループの始めからの秒と下界の上がり。止めると決めたら真
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn bigmcyc_note_round(nb: usize, nall: usize, gain: f64, lp_secs: f64, loop_secs: f64, loop_gain: f64, round: usize, verbose: bool) -> bool {
+    let mut g = BIGMCYC_EFF.lock().unwrap();
+    let Some(e) = g.as_mut() else { return false };
+    if e.stopped > 0 {
+        return true;
+    }
+    e.rounds += 1;
+    e.chosen += nb as u64;
+    e.chosen_all += nall as u64;
+    if nb > 0 && nall > 0 {
+        e.rounds_with += 1;
+        let a = nb as f64 / nall as f64;
+        e.p_s += a * gain.max(0.0);
+        e.root_lp += a * lp_secs;
+        e.t_s += a * lp_secs;
+    }
+    let (stop, t_t, p_t) = bigmcyc_over(e, loop_secs, loop_gain);
+    if stop {
+        e.stopped = 1;
+        e.stop_at = loop_secs;
+        if verbose {
+            eprintln!("MIP: BIGMCYC e: stopped in the root cut loop at round {round} ({loop_secs:.2}s into the loop): clause stage {:.3}s bound gain {:.6e}; the rest of the loop {t_t:.2}s bound gain {p_t:.6e}", e.t_s, e.p_s);
+        }
+    }
+    stop
+}
+
+/// 節の段とループの残りの比べ ([`super::solver::StageEff::over`] と同じ式)。(止めるか, 残りの秒, 残りの下界の上がり)
+fn bigmcyc_over(e: &BigmEff, loop_secs: f64, loop_gain: f64) -> (bool, f64, f64) {
+    let t_t = (loop_secs - e.t_s).max(1e-9);
+    let p_t = (loop_gain - e.p_s).max(0.0);
+    let stop = if e.p_s <= 0.0 {
+        e.t_s > t_t
+    } else if p_t <= 0.0 {
+        false
+    } else {
+        let es = e.p_s / e.t_s.max(1e-9);
+        let et = p_t / t_t;
+        e.t_s > es / (es + et) * (e.t_s + t_t)
+    };
+    (stop, t_t, p_t)
+}
+
+/// [`bigmcyc_eff`]: 根のカットのループを抜けたとき (外側の主)。成果が 0 なら止め、あれば取り分を決めて木へ持ち越す
+pub(crate) fn bigmcyc_root_end(loop_secs: f64, loop_gain: f64, verbose: bool) {
+    let mut g = BIGMCYC_EFF.lock().unwrap();
+    let Some(e) = g.as_mut() else { return };
+    if e.stopped == 0 {
+        if e.p_s <= 0.0 {
+            e.stopped = 2;
+            e.stop_at = loop_secs;
+        } else {
+            let t_t = (loop_secs - e.t_s).max(1e-9);
+            let p_t = (loop_gain - e.p_s).max(0.0);
+            let es = e.p_s / e.t_s.max(1e-9);
+            let et = p_t / t_t;
+            e.share = Some(es / (es + et));
+        }
+    }
+    if verbose {
+        eprintln!("MIP: BIGMCYC e: root (loop {loop_secs:.2}s, bound gain {loop_gain:.6e}) {}", bigmcyc_eff_line(e));
+    }
+}
+
+/// [`bigmcyc_eff`]: 勘定の 1 行 (診断)
+pub(crate) fn bigmcyc_eff_line(e: &BigmEff) -> String {
+    format!(
+        "rounds {} (with clauses {}), clauses chosen {} of {} cuts, root separation {:.3}s, root LP share {:.3}s, stage {:.3}s progress {:.4}, share {}, tree separation {:.3}s in {} calls ({} candidates), stopped {} at {:.2}s",
+        e.rounds,
+        e.rounds_with,
+        e.chosen,
+        e.chosen_all,
+        e.root_sep,
+        e.root_lp,
+        e.t_s,
+        e.p_s,
+        e.share.map_or("-".to_string(), |s| format!("{s:.4}")),
+        e.tree_sep,
+        e.tree_calls,
+        e.tree_cands,
+        ["no", "root loop", "root end (no progress)", "tree"][e.stopped as usize],
+        e.stop_at
+    )
 }
 
 thread_local! {

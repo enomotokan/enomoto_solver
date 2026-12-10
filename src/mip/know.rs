@@ -171,8 +171,39 @@ struct Store {
 
 static STORE: Mutex<Option<Store>> = Mutex::new(None);
 
+/// 診断 `ENOMOTO_MIP_KNOWPROF=1` (既定は切、解き方は変えない。親 HEAD5 の依頼の索引の段 1): 口ごとの呼ばれた回数と時間 (錠の待ちを含む)、
+/// 錠の待ちだけの時間を数え、[`summary`] の `prof` に出す。口の並びは [`PROF_NAMES`]
+fn prof_on() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| env_str!("ENOMOTO_MIP_KNOWPROF").is_some_and(|v| v == "1"))
+}
+const PROF_NAMES: [&str; 8] = ["cols", "tree_scope", "k1_note", "k2_note", "k1_since", "k2_since", "k2_len", "k1_bounds"];
+/// [口ごとの (回数, ナノ秒)]、最後は錠の待ち (回数, ナノ秒)
+static PROF: [[std::sync::atomic::AtomicU64; 2]; 9] = [const { [const { std::sync::atomic::AtomicU64::new(0) }; 2] }; 9];
+
+fn prof_add(k: usize, ns: u64) {
+    use std::sync::atomic::Ordering::Relaxed;
+    PROF[k][0].fetch_add(1, Relaxed);
+    PROF[k][1].fetch_add(ns, Relaxed);
+}
+
+/// 口 `k` を計って呼ぶ (診断が切なら計らない)
+fn timed<R>(k: usize, f: impl FnOnce() -> R) -> R {
+    if !prof_on() {
+        return f();
+    }
+    let t = std::time::Instant::now();
+    let r = f();
+    prof_add(k, t.elapsed().as_nanos() as u64);
+    r
+}
+
 fn with<R>(f: impl FnOnce(&mut Store) -> R) -> Option<R> {
+    let t = prof_on().then(std::time::Instant::now);
     let mut g = STORE.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(t) = t {
+        prof_add(8, t.elapsed().as_nanos() as u64);
+    }
     g.as_mut().filter(|s| s.n > 0).map(f)
 }
 
@@ -219,7 +250,7 @@ pub(crate) fn begin(n: usize) {
 
 /// 倉庫の列の数 (使っていなければ 0)。書き手は自分の問題の列の数と同じときだけ書く
 pub(crate) fn cols() -> usize {
-    with(|s| s.n).unwrap_or(0)
+    timed(0, || with(|s| s.n).unwrap_or(0))
 }
 
 /// 木の問題に対称性の扱い (lex・orbitope の行、orbital fixing、鏡映など) を足した (以後、木で出た知識は `sym` を持つ)。
@@ -233,7 +264,7 @@ pub(crate) fn set_sym_active() {
 
 /// 木で出た知識の札: `base` に、対称性の扱いがあれば `sym` を足す
 pub(crate) fn tree_scope(base: Scope) -> Scope {
-    let sym = with(|s| s.sym_active).unwrap_or(false);
+    let sym = timed(1, || with(|s| s.sym_active).unwrap_or(false));
     Scope { sym: base.sym || sym, ..base }
 }
 
@@ -331,32 +362,32 @@ impl Store {
 
 /// K1 に書く (列 `j` の上限 (`upper`) か下限を `v` に締めた。`fixed` はこれで固定になったか)
 pub(crate) fn k1_note(j: usize, upper: bool, v: f64, scope: Scope, src: Src, fixed: bool) {
-    with(|s| s.k1_note(j, upper, v, scope, src, fixed));
+    timed(2, || with(|s| s.k1_note(j, upper, v, scope, src, fixed)));
 }
 
 /// K2 に書く (組 (a, b))
 pub(crate) fn k2_note(a: u32, b: u32, scope: Scope, src: Src) {
-    with(|s| s.k2_note(a, b, scope, src));
+    timed(3, || with(|s| s.k2_note(a, b, scope, src)));
 }
 
 /// K1 の位置 `pos` から先の追記を返し、`pos` を進める
 pub(crate) fn k1_since(pos: &mut usize) -> Vec<K1> {
-    with(|s| s.k1_since(pos)).unwrap_or_default()
+    timed(4, || with(|s| s.k1_since(pos)).unwrap_or_default())
 }
 
 /// K2 の位置 `pos` から先の追記を返し、`pos` を進める
 pub(crate) fn k2_since(pos: &mut usize) -> Vec<K2> {
-    with(|s| s.k2_since(pos)).unwrap_or_default()
+    timed(5, || with(|s| s.k2_since(pos)).unwrap_or_default())
 }
 
 /// K2 の件数 (倉庫を使っていなければ 0)
 pub(crate) fn k2_len() -> usize {
-    with(|s| s.k2.len()).unwrap_or(0)
+    timed(6, || with(|s| s.k2.len()).unwrap_or(0))
 }
 
 /// K1 のうち、刈りの上限 `limit` の読み手が使ってよい境界を列ごとに締めた (下限, 上限)。倉庫を使っていなければ `None`
 pub(crate) fn k1_bounds(limit: f64, allow_sym: bool, allow_dom: bool) -> Option<(Vec<f64>, Vec<f64>)> {
-    with(|s| s.k1_bounds(limit, allow_sym, allow_dom))
+    timed(7, || with(|s| s.k1_bounds(limit, allow_sym, allow_dom)))
 }
 
 /// 再スタートで列を詰めたとき (`keep` は新しい列 → 元の列、`n` は元の列の数): K1・K2 を詰めた番号に写し、消えた列に触れるものは捨てる
@@ -401,7 +432,7 @@ pub(crate) fn summary() -> Option<String> {
                 .join(", ")
         };
         format!(
-            "{{\"k1\": {{{}}}, \"k1_total\": {}, \"k1_fixed\": {}, \"k2\": {{{}}}, \"k2_total\": {}, \"sym_active\": {}, \"dropped_by_restart\": {}, \"dropped_by_presolve\": {}, \"read_e\": {:?}}}",
+            "{{\"k1\": {{{}}}, \"k1_total\": {}, \"k1_fixed\": {}, \"k2\": {{{}}}, \"k2_total\": {}, \"sym_active\": {}, \"dropped_by_restart\": {}, \"dropped_by_presolve\": {}, \"read_e\": {:?}{}}}",
             per(&s.k1_count),
             s.k1.len(),
             s.k1_fixed,
@@ -410,9 +441,22 @@ pub(crate) fn summary() -> Option<String> {
             s.sym_active,
             s.dropped,
             s.dropped_pre,
-            s.read_e
+            s.read_e,
+            prof_line()
         )
     })
+}
+
+/// [`summary`] の `prof` (診断が切なら空)。各口の [回数, ミリ秒]、`lock_wait` は錠の待ち
+fn prof_line() -> String {
+    use std::sync::atomic::Ordering::Relaxed;
+    if !prof_on() {
+        return String::new();
+    }
+    let v: Vec<String> = (0..9)
+        .map(|k| format!("\"{}\": [{}, {:.3}]", if k < 8 { PROF_NAMES[k] } else { "lock_wait" }, PROF[k][0].load(Relaxed), PROF[k][1].load(Relaxed) as f64 * 1e-6))
+        .collect();
+    format!(", \"prof\": {{{}}}", v.join(", "))
 }
 
 const SRCS: [Src; NSRC] = [Src::RedCost, Src::ObjProp, Src::LpProbe, Src::ObjProbe, Src::Conflict, Src::TreeCommon, Src::RegProbe, Src::Helper, Src::Probe, Src::Lcg, Src::Other];
