@@ -4,6 +4,7 @@
   def = 既定 (w なし) は neos5・neos-911970 の種 1〜8 だけに足す (w の手間の減りを見る)。
 - 組: vol = neos5・neos-911970 (揺れが大きい) を種 1〜8、60 秒。lcgproof = analysis/lcgproof_20261207/picked.json の 19 問を種 1〜3、120 秒
   (nolcg では 300 秒だったが、19 問 × 4 腕 × 3 種で 19 時間を越えるので 120 秒にした。時間切れの問題は終わりの下界で比べる)。
+  watch = bnatt400 を種 1〜3、120 秒 (FinV の 1T の LCGBANK `y` で時間切れになった)。
   p58 = P58 (analysis/cbcimpl_20261029/probs.py) を種 1〜3、60 秒 (vol の 2 問は vol で回すので除く)。
 - どの腕にも診断 ENOMOTO_MIP_LCGHARM=1 を足す (解き方は変えない)。結果は res2.jsonl。同じ (組, 問題, 腕, 種, 版) の行は飛ばす。"""
 import gzip, json, os, random, re, resource, subprocess, sys, tempfile, time
@@ -19,6 +20,8 @@ VOL = ["neos5", "neos-911970"]
 LP = [x["problem"] for x in json.loads((WT / "analysis/lcgproof_20261207/picked.json").read_text())["picked"]]
 JOBS = [("vol", p, list(range(1, 9)), 60, ["def", "w", "wp", "wc", "wpc"]) for p in VOL]
 JOBS += [("lcgproof", p, [1, 2, 3], 120, ["w", "wp", "wc", "wpc"]) for p in LP if p not in VOL]
+# bnatt400: FinV の 1T の LCGBANK `y` (同じ比) で 2 本とも時間切れになった問題。4T の `p` でも同じ傷が出ないかを見る
+JOBS += [("watch", "bnatt400", [1, 2, 3], 120, ["w", "wp", "wc", "wpc"])]
 JOBS += [("p58", p, [1, 2, 3], 60, ["w", "wp", "wc", "wpc"]) for p in probs.PROBS if p not in VOL]
 OUT = D / "res2.jsonl"
 LOGS = D / "logs"; LOGS.mkdir(exist_ok=True)

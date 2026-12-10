@@ -26267,11 +26267,19 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 let ucnt = if lcgbank('u') { b.e_node0.max(b.e_cnt) } else { lcg_cnt };
                 if w_open < b.e_prev_w && ucnt > b.e_cnt {
                     // `h`: LCG の節の使われた数 / (境界を変えた数 + 1) で按分
-                    let frac = if lcgbank('h') { ((lcg_cnt - b.e_cnt) as f64 / (nset.saturating_sub(b.e_set) as f64 + 1.0)).min(1.0) } else { 1.0 };
+                    // `y`: 締めだけの区切りは [`super::hybrid::lcg_use_share`] (LCGTHREAD の `p` と同じ比) を掛ける (矛盾に使われた区切りは 1)
+                    let frac = if lcgbank('h') {
+                        ((lcg_cnt - b.e_cnt) as f64 / (nset.saturating_sub(b.e_set) as f64 + 1.0)).min(1.0)
+                    } else if lcgbank('y') && self.lit_conflicts.lcg_stats[0] <= b.e_cnt0 {
+                        super::hybrid::lcg_use_share(self.lit_conflicts.lcg_used_n, self.lit_conflicts.lcg_stats[2])
+                    } else {
+                        1.0
+                    };
                     b.e_bwin += (b.e_prev_w - w_open) * frac;
                 }
                 b.e_prev_w = w_open;
                 b.e_cnt = lcg_cnt;
+                b.e_cnt0 = self.lit_conflicts.lcg_stats[0];
                 b.e_set = nset;
             }
         }
@@ -26280,7 +26288,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let p0 = super::hybrid::p0(self.p);
             // 試作 `ROOTLCG`: 取り分の時計を求解の始め (前処理の後、`self.start`) から数える。始めの 1 回で止めずに続ける
             let t0 = if super::hybrid::rootlcg() { 0.0 } else { now };
-            self.lcgb = Some(super::hybrid::LcgBank { t0, last_imp: t0, z, lb, win_z: z, win_lb: lb, win_sig: sig, win_w: w_open, p0, win_t: t0, e_prev_w: w_open, e_cnt: lcg_cnt, e_weff: w_open, ..Default::default() });
+            self.lcgb = Some(super::hybrid::LcgBank { t0, last_imp: t0, z, lb, win_z: z, win_lb: lb, win_sig: sig, win_w: w_open, p0, win_t: t0, e_prev_w: w_open, e_cnt: lcg_cnt, e_cnt0: self.lit_conflicts.lcg_stats[0], e_weff: w_open, ..Default::default() });
             if !super::hybrid::rootlcg() {
                 return false;
             }
@@ -26504,6 +26512,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 b.e_bwin = 0.0;
                 b.e_prev_w = w1;
                 b.e_cnt = cnt1;
+                b.e_cnt0 = self.lit_conflicts.lcg_stats[0];
                 b.e_set = self.dom.n_set;
                 if lcgbank('v') {
                     if let Some(x) = b.eff_dist() {
