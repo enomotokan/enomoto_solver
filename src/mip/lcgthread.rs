@@ -554,6 +554,10 @@ pub(crate) struct Handle {
 
 /// 診断 `ENOMOTO_MIP_LCGHARM` (既定は切、解き方は変えない。analysis/lcgharm_20261210): 役の入れ替えの時刻を `LCGHARM flips:` の行に、
 /// 木の 0 番のスレッドで LCG の節が使われた数を `MIP: LCGHARM tree:` の行に出す
+/// `ENOMOTO_MIP_LCGHARM` の数え: [0 番のスレッドの成果の勘定 (`account` と開いた重みの和) の回数, その ns, 入れ替わりのスレッドが役 LCG で
+/// ノードを手放した回数, 手放したノードの数]。`report` で出して 0 に戻す
+pub(crate) static HARM: [AtomicU64; 4] = [AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0)];
+
 pub(crate) fn harm_on() -> bool {
     static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *V.get_or_init(|| env_str!("ENOMOTO_MIP_LCGHARM").is_some_and(|v| !matches!(v, "" | "0" | "off")))
@@ -567,7 +571,8 @@ fn report(sh: &Shared) {
     let e = sh.eff.lock().unwrap().clone();
     if harm_on() {
         let v: Vec<String> = e.flip_log.iter().take(400).map(|(t, d, q)| format!("[{t:.3}, {d}, {:.4e}, {:.4e}, {:.3}, {:.3}]", q[0], q[1], q[2], q[3])).collect();
-        eprintln!("LCGHARM flips: {{\"n\": {}, \"log\": [{}]}}", e.flip_log.len(), v.join(", "));
+        let h: Vec<u64> = HARM.iter().map(|a| a.swap(0, Ordering::Relaxed)).collect();
+        eprintln!("LCGHARM flips: {{\"n\": {}, \"acct_n\": {}, \"acct_secs\": {:.4}, \"donate_ev\": {}, \"donate_nodes\": {}, \"log\": [{}]}}", e.flip_log.len(), h[0], h[1] as f64 * 1e-9, h[2], h[3], v.join(", "));
     }
     eprintln!(
         "LCGTHREAD: {{\"lcg_secs\": {:.3}, \"conflicts\": {}, \"restarts\": {}, \"rounds\": {}, \"learned\": {}, \"solutions\": {}, \"closed_at\": {}, \"unknown_leaves\": {}, \"leaf_lps\": {}, \"leaf_lp_secs\": {:.3}, \"tree_clauses\": {}, \"tree_sols\": {}, \"ticks\": {}, \"leaf_proofs\": {}, \"leaf_closed_noproof\": {}, \"p_lcg\": {:.4e}, \"p_tree\": {:.4e}, \"t_lcg\": {:.3}, \"t_tree\": {:.3}, \"to_tree\": {}, \"to_lcg\": {}, \"root_wait_secs\": {:.3}, \"root_waits\": {}, \"q_jobs\": {}, \"q_helped\": {}, \"q_help_secs\": {:.3}, \"q_self\": {}, \"q_self_secs\": {:.3}, \"q_maxlen\": {}, \"q_delay_avg\": {:.4}, \"q_delay_max\": {:.4}, \"q_nogoods\": {}, \"q_nogood_len_avg\": {:.2}, \"q_unknown\": {}, \"q_wait_secs\": {:.3}, \"q_sols\": {}, \"lim_delays\": {}, \"lim_delay_avg\": {:.4}, \"lim_delay_max\": {:.4}, \"lim_overtaken\": {}, \"g_lcg\": [{:.4e}, {:.4e}], \"g_tree\": [{:.4e}, {:.4e}], \"g_dup\": {}, \"rc_made\": {}, \"rc_make_secs\": {:.3}, \"rc_added\": {}, \"rc_dup\": {}, \"rc_conflicts\": {}, \"rc_tightened\": {}, \"rc_retargets\": {}, \"rc_live\": {}}}",
