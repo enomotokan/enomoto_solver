@@ -28,3 +28,33 @@ rc=0
 done 1000 (seeds 5000..5999): mismatches 0, HiGHS statuses {'Infeasible': 655, 'Unbounded': 4, 'Primal infeasible or unbounded': 101, 'Optimal': 240}
 == fuzz_bigbound (t4): scripts/mip_fuzz_bigbound.py 1000 0
 THREADS-SEEN {4: 4}
+rc=0
+bad 0 of 2000 (problems with a 9.2e17 bound 1748 ) time 44.0
+== fuzz_rcbig (t4): analysis/prelcg_20261206/fuzz_rcbig.py 1000 0 big
+THREADS-SEEN {4: 2}
+rc=0
+bad 0 of 1000 time 19.0
+== fuzz_clique (t4): scripts/mip_fuzz_clique.py 500 0
+THREADS-SEEN {4: 2}
+rc=0
+bad 0 of 500 time 25.7
+== fuzz_fixed_charge (t4): scripts/mip_fuzz_fixed_charge.py 500 0
+THREADS-SEEN {4: 2}
+rc=0
+bad 0 of 500 {'optimal': 363, 'infeasible': 137} time 8.4
+== fuzz_genlazy (t4): scripts/mip_fuzz_genlazy.py 500 0
+THREADS-SEEN {4: 2}
+rc=0
+bad 0 of 500 time 44.3
+== fuzz_symmetric (t4): scripts/mip_fuzz_symmetric.py 200 0
+THREADS-SEEN {4: 2}
+rc=0
+bad 0 of 200 time 9.0
+== fuzz_components (t4): scripts/mip_fuzz_components.py 200 0
+THREADS-SEEN {4: 2}
+rc=0
+bad 0 of 200 statuses {'optimal': 150, 'infeasible': 50} time 11.8
+== fuzz_mcf (t4): scripts/mip_fuzz_mcf.py 200 0
+THREADS-SEEN {4: 2}
+rc=0
+bad 0 of 200 {'optimal': 189, 'infeasible': 11} time 22.3
