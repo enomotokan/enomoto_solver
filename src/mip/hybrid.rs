@@ -151,6 +151,15 @@ impl ArmStats {
     }
 }
 
+/// LCG の成果の付け方の比 (analysis/lcgharm_20261210 の案 1、LCGTHREAD の `p`。1T の LCGBANK の直しと同じ物差しにする):
+/// 木で LCG の節が締めにだけ使われた (矛盾には使われなかった) 窓の重みの減りのうち、LCG に付ける割合。
+/// `used` は木の溜めに入れた LCG の節のうち一度でも使われた数 ([`super::conflict_pool::LitConflictPool::lcg_used_n`])、
+/// `added` は木の溜めに入れた LCG の節の数 (`lcg_stats[2]`)。残り (1 − 比) は木の成果に付ける。比 1 で今の既定、比 0 で `k` と同じ。
+/// 閾値は置かない (足す 1・2 は数が 0 のときの事前の値)
+pub(crate) fn lcg_use_share(used: u64, added: u64) -> f64 {
+    ((used as f64 + 1.0) / (added as f64 + 2.0)).min(1.0)
+}
+
 /// `ENOMOTO_MIP_LCGBANK` (既定 `pieqo` (2026-12-06 から、38 節。`pi` で前の既定)、`0`・`off` で切。利用者の発案・親の依頼、analysis/lcg_20261202 24・25 節): LCG の探索役だけを、木が行き詰まっている兆しで
 /// 決めた取り分で回す (`HYBRID` の腕の Thompson も、最初に各腕を 1 回ずつ引く段も使わない)。値の文字:
 /// - `p`: q = f · d · c (既定の `pi` はこれに `i` を足したもの)。`m`: q = f · max(d, c)。
@@ -177,6 +186,18 @@ impl ArmStats {
 ///   半分ずつ両腕に付ける (2 者の協力の Shapley 値)。全部を LCG に付けると、木の成果が 0 のまま取り分が 1 に張り付き、木が測り直されない
 ///   (noswot 種 1・net12 種 1・wachplan 種 2・rocI-4-11 種 2 の 1T で、LCG が時間の 8〜9 割)。
 ///   `x` を足すと (試作、同上)、(b) をどちらの腕にも付けない (LCGTHREAD の `g` と同じ扱い)。bnatt500 のように LCG の成果がほぼ (b) だけの問題で LCG が回らなくなる。
+///   `y` を足すと (試作、同上。HEQ1 の LCGHARM の案 1、lcgpass の pass_p と同じ形)、締めだけ (矛盾に使われていない) の区切りの減りを (b) に付けるとき、
+///   (木で使われたことのある LCG の節の数 + 1) / (木に入れた LCG の節の数 + 2) を掛ける (入れた節がよく使われる問題ほど締めを LCG の手柄にする)。
+///   矛盾に使われた区切りは今までどおり全部 (b) に付ける。
+///   `d` を足すと (試作、analysis/lcgbank1t_20261210。LCGTHREAD の e の試し直しと同じ仕組み)、取り分が 0 か 1 に張り付いた (成果 0 の腕が
+///   締め出された) とき、締め出した時刻 (根の後からの秒) からの経過がその時刻を越えるか暫定解が変わったら (待ちは倍々)、締め出された腕を
+///   1 区切り試し直す (LCG は最初の 1 回と同じ秒、木は前の LCG の 1 回と同じ秒だけ LCG を止める)。
+///   `n` を足すと (試作、`o` と併せる、analysis/lcgbank1t_20261210)、腕ごとの速さを、両腕を合わせた速さ R を事前の値として 1 区切り
+///   (その腕の 1 窓の平均の秒 u) 分だけ混ぜて見積もる: (自分の成果 + R·u) / (自分の秒 + u)。成果の小さい腕の取り分が 0 近くに張り付かない。
+///   `R` を足すと (試作、`o` と併せる、analysis/lcgbank1t_20261210。閾値なし)、取り分の大きさによらず、どちらの腕も、前にその腕が 1 区切りを
+///   丸ごともらってから、もう一方の腕が使った秒が 待ち × 1 区切り (前の LCG の 1 回の秒) を超えたら、1 区切りを丸ごと与えて測り直す
+///   (木は同じ秒だけ LCG を止める)。待ちは初め 1 区切りで、前の測り直しからの窓でその腕の効率 (成果の増え / 秒の増え) がもう一方以上なら
+///   1 に戻し、下なら 2 倍 (成果が少し増えただけでは戻さない。rocI-4-11 種 2 で、木の窓から LCG に付くわずかな成果で待ちが戻り続けた)。
 ///   `g` を足すと (`s` と併せる、41 節)、成果が 0 の腕を戻すのは、その腕の試し直しに使った秒の累計が事前の取り分 × 根の後からの秒
 ///   (LCG は事前 (`q` なら q、なければ 1/2)、木は 1 − 事前) を下回るときだけにする (z がよく変わる問題で成果の出ない試し直しが続かないように)。
 ///   `v` を足すと (`o` と併せる、40 節)、両腕の効率の差が区別できる間だけ取り分を動かし、区別できない間は前の取り分 (初めは事前) を保つ。
@@ -351,6 +372,23 @@ pub(super) struct LcgBank {
     /// 前のノードの区切りの開いた重みと、木の衝突のプールの LCG の節の使われた数
     pub(super) e_prev_w: f64,
     pub(super) e_cnt: u64,
+    /// `y`: 前のノードの区切りの、LCG の節が矛盾に使われた数 (`lcg_stats[0]`)
+    pub(super) e_cnt0: u64,
+    /// `d`: LCG・木の腕を締め出した (取り分 0・1 に張り付いた) 根の後からの秒とそのときの暫定解の値、木に回す窓の終わり (秒)
+    pub(super) d_park_l: Option<(f64, Option<f64>)>,
+    pub(super) d_park_t: Option<(f64, Option<f64>)>,
+    pub(super) d_hold: f64,
+    /// `R`: LCG・木の待ちの指数 (待ち = 2^指数 区切り)、測り直したか、木の待ちの数え始めの LCG の秒、測り直しの回数
+    pub(super) r_le: i32,
+    pub(super) r_te: i32,
+    /// 前の測り直しの時の [LCG の成果, LCG の秒, 木の成果, 木の秒]
+    pub(super) r_mark_l: [f64; 4],
+    pub(super) r_mark_t: [f64; 4],
+    pub(super) r_lforced: bool,
+    pub(super) r_tforced: bool,
+    pub(super) r_tspent: f64,
+    pub(super) r_nl: u32,
+    pub(super) r_nt: u32,
     /// 前の LCG の 1 回の後の実質の残り (開いた重み − 閉じたと分かる重み)
     pub(super) e_weff: f64,
     /// `h`: 前の区切りの木の定義域の境界を変えた回数
@@ -376,6 +414,18 @@ impl LcgBank {
     /// [`lcgbank`] の `e`: LCG の取り分 = 効率の比 e_L / (e_L + e_T)、効率 e = (成果 + π) / (秒 + τ)。
     /// π・τ は両方の腕の 1 回あたりの平均の成果・秒 (腕を合わせた事前。(当たり + 1)/(回数 + 2) と同じならし方で、決め打ちの値なし)。
     /// LCG をまだ 1 回も回していないか、どちらの腕も成果がまだないときは、`prior` (`q` の文字なら今の q、なければ 1/2 = LCG に木と同じ秒)
+    /// `R`: 前の測り直し (`lcg` なら LCG の、でなければ木の) からの窓で、その腕の効率 (成果の増え / 秒の増え) がもう一方の腕以上だったか
+    /// (秒の増えがない腕は比べられないので負けとする)
+    pub(super) fn r_win_won(&self, lcg: bool) -> bool {
+        let m = if lcg { self.r_mark_l } else { self.r_mark_t };
+        let (dpl, dtl, dpt, dtt) = (self.e_pl - m[0], self.e_tl - m[1], self.e_pt - m[2], self.e_tt - m[3]);
+        if dtl <= 0.0 || dtt <= 0.0 {
+            return false;
+        }
+        let (el, et) = (dpl / dtl, dpt / dtt);
+        if lcg { el > 0.0 && el >= et } else { et > 0.0 && et >= el }
+    }
+
     pub(super) fn eff_share(&self, prior: f64) -> f64 {
         let ptot = self.e_pl + self.e_pt;
         if self.e_n == 0.0 || ptot <= 0.0 {
@@ -390,8 +440,13 @@ impl LcgBank {
             if lcgbank('v') {
                 return self.eff_dist().unwrap_or(self.e_keep.unwrap_or(prior));
             }
-            let el = self.e_pl / self.e_tl.max(f64::MIN_POSITIVE);
-            let et = self.e_pt / self.e_tt.max(f64::MIN_POSITIVE);
+            // `n` (試作、analysis/lcgbank1t_20261210): 両腕を合わせた速さ R を事前の値として、1 区切り (その腕の 1 窓の平均の秒 u) 分だけ混ぜる:
+            // 見積りの速さ = (自分の成果 + R·u) / (自分の秒 + u) (全体の速さの窓を 1 つ足したのと同じ。重みは 1 / (窓の数 + 1))。
+            // 成果の小さい腕も 0 にならず、窓が増えるほど自分の成果に寄る
+            let (ul, ut) = if lcgbank('n') { (self.e_tl / self.e_n, self.e_tt / self.e_n) } else { (0.0, 0.0) };
+            let r = ptot / (self.e_tl + self.e_tt);
+            let el = (self.e_pl + r * ul) / (self.e_tl + ul).max(f64::MIN_POSITIVE);
+            let et = (self.e_pt + r * ut) / (self.e_tt + ut).max(f64::MIN_POSITIVE);
             return el / (el + et);
         }
         let pi = ptot / (2.0 * self.e_n + 2.0);

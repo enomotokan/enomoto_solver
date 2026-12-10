@@ -39,3 +39,34 @@ HEAD5 の依頼 (利用者の承認) による計測です。LCG の部品 (専�
    ```
    始めに、入っている enomoto_solver の src などが build と同じかを確かめ、違えば止まります。上限で止まったら同じコマンドで続きから回ります。
 4. 終わったら `analysis/nolcg_20261209/res_s<番号>.jsonl` を `git add -f` してコミットし、`scripts/push_checked.sh` で push します。Gzru (session_01HrNYnGzrukfBr37vsqSB2g) に一言ください。logs/ はコミットしません。答えの食い違い (最適値の不一致) や crash があれば、その時点で Gzru と HEAD5 に知らせてください。
+
+## 3. 結果 (2026-12-10、4 分担そろい、HEAD5 へ報告済み)
+
+分担 0 (Gm3w、res_s0 178 行、5003abcba)・1 (1beed、res_s1 192 行、b73c3474a)・2 (Fd1i、res_s2 178 行、1a48f9a9f)・3 (FVbj、res_s3 166 行、6af28f984)。全行 build e9da0d59e。`python analysis/nolcg_20261209/summ.py` で集計した。
+
+- crash 0。同じ問題での腕どうしの最適値の食い違い 0。
+- infeasible は neos859080 (def・nolcg、4T) と bnatt500。どちらも MIPLIB で infeasible とされている問題で、正しい判定。
+
+比は nolcg / def で、(秒+1) の幾何平均の比 (時間切れは制限時間として数える)。区間は問題の単位でのブートストラップ (2000 回) の 95% 区間。
+
+| 集合 | 組 | 解けた数 def / nolcg | 比 [95% 区間] |
+|---|---|---|---|
+| P58 1T 60 秒 | 116 | 81 / 81 | 1.004 [0.996, 1.015] |
+| P58 4T 60 秒 | 116 | 95 / 93 | 0.984 [0.947, 1.026] |
+| lcgproof 4T 300 秒 | 38 | 24 / 22 | 1.759 [1.086, 3.016] |
+
+大きく勝つ・負ける問題 (nolcg / def):
+- P58 1T: 速くなる mas76 0.94・neos-827175 0.95・swath1 0.95。遅くなる noswot 1.25・rout 1.09・p200x1188c 1.07。
+- P58 4T: 速くなる timtab1 0.65・qnet1 0.73・10teams 0.74・neos5 0.78。遅くなる 30n20b8 1.90・nu25-pr12 1.64・noswot 1.43・physiciansched6-2 1.17。
+- lcgproof 4T: 速くなる wachplan 0.62・mas74 0.67・neos5 0.84。遅くなる net12 26.0・chromaticindex1024-7 15.2・chromaticindex512-7 10.7・bnatt500 7.7・ns1208400 5.7。
+
+部品ごとの寄与の目安 (P58 4T・種 1、58 組):
+
+| 腕 / def | 解けた数 | 比 [95% 区間] |
+|---|---|---|
+| nolin (LINLEARN だけ 0) | 47 / 47 | 0.997 [0.934, 1.055] |
+| nothr (LCGTHREAD だけ 0) | 47 / 47 | 0.998 [0.935, 1.060] |
+| nolcg (5 つとも 0) | 46 / 47 | 0.988 [0.941, 1.037] |
+
+- 30n20b8・nu25-pr12・noswot は、どの部品を切っても 1.5〜1.9 倍遅くなる。neos-911970 と rout は、どれを切っても速くなる。
+- 結論: P58 では、LCG の利益も害も区間の中に収まる。lcgproof では、LCG を切ると約 1.76 倍遅くなり、区間の下限も 1 を超える。nolcg を既定にする根拠はなく、今の既定を保つ。

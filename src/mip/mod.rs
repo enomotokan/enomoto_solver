@@ -4730,6 +4730,12 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
                 }
                 let mut x = crate::presolve::scaling::unscale_x(&scaling, &x);
                 postsolve_clip(p, &mut x, params.verbose);
+                // 試作 `ENOMOTO_MIP_ROWSYMH` の `h`: 入れ替えの数えを 1 行
+                if rowsym::heur() && outer_level && params.verbose {
+                    if let Some(l) = rowsym::heur_line() {
+                        eprintln!("{l}");
+                    }
+                }
                 // 試作 `ENOMOTO_MIP_ROWSYMH` の `d` ([`rowsym::finish`]): 最初の暫定解の改善の幅を出す (道筋は変えない)
                 if rowsym::diag() && outer_level {
                     let back = |y: &[f64]| {
@@ -6577,9 +6583,10 @@ fn add_symmetry_rows(prob: MipProblem, params: &MipParams, postsolve: &mut Vec<c
         }
     }
     // 試作 `ENOMOTO_MIP_ROWSYMH` の `d` ([`rowsym::post`]): 木の問題の G_row を検出し、検出した G と並べて出す
-    if rowsym::diag() && !in_sub && !restart {
+    // `h` ([`rowsym::improve_point`]) も、ここで検出した G_row を使う
+    if (rowsym::diag() || rowsym::heur()) && !in_sub && !restart {
         let gens: &[Vec<usize>] = sym.as_ref().map(|s| &s.generators[..]).unwrap_or(&[]);
-        rowsym::post(&prob, gens, sym_time, sym_caps);
+        rowsym::post(&prob, gens, sym_time, sym_caps, verbose);
     }
     drop(normed);
     drop(view);
@@ -8747,7 +8754,8 @@ fn presolve_mip_depth(p: &MipProblem, verbose: bool, submip: bool, lp_probe_secs
             prelcg::Round::Same => {}
         }
     }
-    if let Some(secs) = lp_probe_secs {
+    // 試作 `ENOMOTO_MIP_ROOTLPP` の `x` ([`solver::rootlpp`]): 前処理の LP による固定だけを飛ばし、根の後の LP プロービングに任せる
+    if let Some(secs) = lp_probe_secs.filter(|_| !solver::rootlpp('x')) {
         match pre_staged("lpprobe", &mut prob, |q| lp_probe(q, verbose, secs, true)) {
             None => return Some(Presolved::Infeasible),
             Some(fixed) if fixed > 0 && env_str!("ENOMOTO_MIP_LP_PROBE_NO_REPRESOLVE").is_none() => {
