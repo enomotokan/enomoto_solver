@@ -41653,6 +41653,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 lb.1
             );
         }
+        // 診断 `ENOMOTO_MIP_HYDIAG` (analysis/hynormw_20261209): 分枝の点数の項の内訳 (全スレッドの合計。詳しい出力でなくても出す)
+        if !self.params.submip {
+            if let Some(l) = super::pseudocost::hydiag_line() {
+                eprintln!("MIP: {l} (tid {})", self.pool_tid);
+            }
+        }
         if self.params.verbose {
             eprintln!("MIP: dual proofs and conflicts {} (conflicts added {} (from proofs {}), Farkas {}, pruned {} nodes, tightened {} bounds, rejected as numerically unreliable {})", self.dual_proofs.len(), self.conflicts_added, self.proof_conflicts, self.farkas_added, self.proof_prunes, self.proof_tightenings, self.proof_numeric_rejects);
             if proof_verify() {
