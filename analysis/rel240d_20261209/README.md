@@ -55,6 +55,10 @@ LCG を全部切った腕 (アブレーション) も並べる。**ここでは�
   - 「HiGHS は動ける物理コアごとに 1 スレッドを使う (OS の affinity mask を守る)」。worker は threads を明示するので上限は 1 か 4。
     4 vCPU の台で物理コアが 4 より少ないとき、4T で実際に何本になるかは確かめていない
     (1.16.1 を入れた台で `ENOMOTO_BENCH_HIGHS_LOG=1` を付けて 1 問を 4T で解き、ログのスレッド数を見る)。
+    - 手がかり (2026-12-10、Gm3w の台): `lscpu` は 4 vCPU・Socket 1・Core(s) per socket 4・Thread(s) per core 1 (Xeon 2.30GHz)。
+      OS から見える物理コアは 4 なので、「物理コアごとに 1 スレッド」でも 4T は 4 本になる見込み。
+      ただしこの台では highspy 1.16.1 を入れることが許可されず (pip install が通らない)、ログでは確かめていない。
+      pip で入れられる台で上の手順の確かめが要る。
   - `threads`・`parallel`・`time_limit` は 1.16.1 でもあり、意味は同じ (`parallel` は choose (既定)・on・off、`threads` は 0 で自動)。
     `mip_rel_gap` はリリースノートに改名・削除の記述なし (読んだ範囲。オプションの一覧の頁は読めていない)。
 - 4T の HiGHS の値は、vshighs_20261117・rel240c (1.15.1、木 1 本) と比べられない。1T の HiGHS も版の違い (誤りの直し・速さ) がある。
