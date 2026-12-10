@@ -28,6 +28,17 @@ CFGS = {
     # 仮説 2 の確かめ (木と並行の LCG スレッドを切る): 既定と APQJ
     "D0": {"ENOMOTO_MIP_LCGTHREAD": "0"},
     "APQJ0": {"ENOMOTO_MIP_PRELCG": "APQJ", "ENOMOTO_MIP_LCGTHREAD": "0"},
+    # ROOTLCG (analysis/rootlcg_20261206、根でも全体の LCG) と K (lpprobe の後の回を根の LP の後へ)・RR2 me (根の再スタートの判定)
+    "R": {"ENOMOTO_MIP_ROOTLCG": "l"},
+    "Ro": {"ENOMOTO_MIP_ROOTLCG": "lo"},
+    "APQJURo": {"ENOMOTO_MIP_PRELCG": "APQJU", "ENOMOTO_MIP_ROOTLCG": "lo"},
+    "APQJUKRo": {"ENOMOTO_MIP_PRELCG": "APQJUK", "ENOMOTO_MIP_ROOTLCG": "lo"},
+    "APQJUR": {"ENOMOTO_MIP_PRELCG": "APQJU", "ENOMOTO_MIP_ROOTLCG": "l"},
+    "APQJUK": {"ENOMOTO_MIP_PRELCG": "APQJUK"},
+    "APQJUKR": {"ENOMOTO_MIP_PRELCG": "APQJUK", "ENOMOTO_MIP_ROOTLCG": "l"},
+    "APQJUKme": {"ENOMOTO_MIP_PRELCG": "APQJUK", "ENOMOTO_MIP_ROOTRESTART2": "me"},
+    "APQJUKRome": {"ENOMOTO_MIP_PRELCG": "APQJUK", "ENOMOTO_MIP_ROOTLCG": "lo", "ENOMOTO_MIP_ROOTRESTART2": "me"},
+    "APQJUKRme": {"ENOMOTO_MIP_PRELCG": "APQJUK", "ENOMOTO_MIP_ROOTLCG": "l", "ENOMOTO_MIP_ROOTRESTART2": "me"},
     # H7if のポートフォリオ型 (N、4T 以上で補助の探索役を並べる。1T・2T は N なしと同じ)。H7if の台で A と並べて 4T だけ回す
     "AN": {"ENOMOTO_MIP_PRELCG": "AN"},
     "AJN": {"ENOMOTO_MIP_PRELCG": "AJN"},
