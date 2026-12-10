@@ -3437,6 +3437,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 }
                 super::linpre::note(offered, 0);
             }
+            // 試作 `ENOMOTO_MIP_LRNCUT` ([`super::lrncut`]): 学んだ 0-1 の節で今の LP 解を切るものを候補に足す (主の根だけ)
+            if super::lrncut::cut_on() && job.is_none() && !self.params.submip {
+                for (c, r, eff) in self.lrncut_cands(&x) {
+                    cands.push(Candidate { coefs: c, rhs: r, efficacy: eff, forced: false, src: sepprof::SRC_POOL, sub: super::lrncut::SUB, kind: 0 });
+                }
+            }
             if !sym_pool.is_empty() {
                 for (eff, k) in self.pool_violated(&x) {
                     if !sym_pool.contains(&k) {
@@ -3704,6 +3710,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let mut chosen = chosen;
             if super::linpre::on() {
                 super::linpre::note(0, chosen.iter().filter(|c| c.src == sepprof::SRC_POOL && c.sub == super::linpre::SUB).count());
+            }
+            if super::lrncut::cut_on() && job.is_none() && !self.params.submip {
+                super::lrncut::note_chosen(chosen.iter().filter(|c| c.src == sepprof::SRC_POOL && c.sub == super::lrncut::SUB).count());
+                if self.params.verbose {
+                    eprintln!("MIP: LRNCUT round {round}: {}", super::lrncut::stats_line());
+                }
             }
             // `ENOMOTO_MIP_FACEEFF` (既定): 選ばれたカットの本数を (面の頂点だけから, それ以外) に分け、手間あたりの本数を比べる。
             // 下界の伸びは両方に共通 (このラウンドの LP で一緒に効く) なので、本数の割合で分けると効率の比べでは約せる。面の頂点の方が
