@@ -2517,7 +2517,7 @@ pub(crate) fn probe_replace(prob: &mut MipProblem, verbose: bool) -> (Option<boo
     let tol = |x: f64| 1e-9 * (1.0 + x.abs());
     let mut lo = prob.col_lo.clone();
     let mut up = prob.col_up.clone();
-    let (mut fixed, mut tightened) = (0usize, 0usize);
+    let (mut fixed, mut tightened, mut half) = (0usize, 0usize, 0usize);
     for j in 0..n {
         let was_fixed = lo[j] >= up[j];
         let mut ch = false;
@@ -2529,12 +2529,17 @@ pub(crate) fn probe_replace(prob: &mut MipProblem, verbose: bool) -> (Option<boo
             up[j] = r.sup[j];
             ch = true;
         }
-        if ch {
+        // 片側が無限の列の締め (幅は無限のまま) は成果に数えない (境界は入れる)。数えると、実行不能で下限が少しずつ上がり続ける問題
+        // (fuzz_slack の種 5363・5450、`ENOMOTO_MIP_ROOTLPP` の `x` で LP による固定が無いとき) で、締め付けによる前処理のかけ直し
+        // (`PRR_TIGHT` の `o`、回数の上限なし) が終わらずスタックがあふれた。幅の減りで成果を見る (無限の幅は減らない)
+        if ch && (lo[j] >= up[j] || (lo[j].is_finite() && up[j].is_finite())) {
             if !was_fixed && lo[j] >= up[j] {
                 fixed += 1;
             } else {
                 tightened += 1;
             }
+        } else if ch {
+            half += 1;
         }
     }
     let free = |j: usize| j < n && lo[j] < up[j];
@@ -2585,6 +2590,10 @@ pub(crate) fn probe_replace(prob: &mut MipProblem, verbose: bool) -> (Option<boo
     prob.conflict_edges = edges;
     prob.implied_bounds = implied;
     if fixed == 0 && tightened == 0 {
+        if half > 0 {
+            prob.col_lo = lo;
+            prob.col_up = up;
+        }
         return (None, eq, 0, 0);
     }
     prob.col_lo = lo;
