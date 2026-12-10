@@ -25933,6 +25933,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let (fix_a, use_i) = (super::hybrid::lcgbank_fix('a'), super::hybrid::lcgbank('i'));
         let no_tree = super::hybrid::rootlcg_has('t');
         let closed_only = super::hybrid::rootlcg_has('s');
+        let no_more = super::hybrid::rootlcg_has('o');
         let hook = Box::new(move || {
             let mut g = st2.borrow_mut();
             if g.closed {
@@ -25989,7 +25990,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let q = if use_i { q * b.p0 } else { q };
             let w = b.ratio();
             let share = if fix_a { (q * w).min(1.0) } else { q * w };
-            let left = share * el - b.spent;
+            // `o` (親の依頼 2026-12-09 の (a)): 取り分を、LP の合間の LCG 以外の秒 (経過 − LCG に使った秒) に掛ける。今までの形は経過の秒に
+            // 掛けるので、取り分が 1 に近づくと LCG の秒に上限がなくなった (mzzv42z 1T: 暫定解のない間に LCG が毎回解を見つけて当たりになり、
+            // LP 0.6 秒の間に LCG 59 秒)。取り分 1 でも LCG は LP と同じ秒まで (前処理の LCG の回の長さの規則と同じ、LCG 以外と同じ手間)
+            let left = if no_more { share * (el - b.spent) - b.spent } else { share * el - b.spent };
             if left <= 0.0 || left < b.last_used {
                 return;
             }

@@ -827,3 +827,18 @@ KNOWSCOPE_V: restart 1 know_ref 5.39000539179760017e4 prune_limit 5.390005391797
   - 解けた数の差 roll3000 (base 59.8 秒で最適、ke は 60 秒で時間切れ) は、ke で読んだ組が 0 (道筋は同じ) で、60 秒の端の時計の揺れ。
   - 遅くなったのは misc07 (35.2 → 49.8 秒、718 組が入り道筋が変わった)。ほかの効いた問題は揺れの内 (eil33-2 39.3 → 38.2 など)。
 - 結論: 答えを変えず、時間は中立からやや悪い (misc07 1 問)。既定は切のまま、既定への切り替えは提案しない。
+
+## 15. 次の段の決め (12-10)
+
+- HEURCL・CUTCLQ の読み手は見送り (親 HEAD5 の判断: どちらも閉じた試作で、閉じた理由が「学びが溜まる前に終わる」・「根の時点で K2 が空」のため)。
+  - ただし KNOWREAD=c は、CUTCLQ・GUBCOVER・CMIRCLQ と一緒に入れると、それらが使うクリークの表 (`clique_graph_get`) に K2 (札 Below(u)) を入れる。
+    CUTCLQ などは「打ち切り値に頼りうる組が表にあれば使わない」決まりだが、c はその門を通らない。今の上限 ≤ u の組だけなので、それで作るカットは
+    木の刈りと同じ範囲 (上限より良い解) で正しい。その組み合わせ (KNOWREAD=c・CUTCLQ=1・GUBCOVER=1・CMIRCLQ=1) を fuzz 一式 15 本で、
+    本当の 1T・4T で回し、30 本とも誤答 0 (`fuzz_knowread_cq.sh`、`fuzz_knowread_cq_t1.out`・`fuzz_knowread_cq_t4.out`)。
+- K3 (学んだ不等式の行) の口の形を HNG2 (LRNCUT) と決めた。作るのは HNG2 が段 2 で 1 つの解き手の中の効きを確かめた後。
+  - 1 本: { row, a, b, int_rhs, scope, src }、意味は Σ row_j x_j ≤ a + b·limit (limit は定数項込みの目的、Scope.below と同じ単位)。
+    ROOTLPP の w 行は b = scale > 0 で札 Global (上限が下がるほど強くなるので 1 本で済む)。limit = +inf では b > 0 の行は使わない。
+    節は 0-1 の文字だけのものを行にして b = 0、書いた時の札。int_rhs は行の列と係数がすべて整数のときだけ (読む側が右辺を切り下げてよい)。
+  - src: Conflict・Lcg・RootLpp。書き手は「その周のカットとして LP に入ったもの」だけ (追記だけ、閾値なし)。
+  - 写し: map_cols は消えた列に係数のある行を捨てる (固定の値を右辺に移せば残せるが、まず安全な側。数える)。rebase は列のどれかが None なら捨て、
+    残りは係数を row_j·d_j に (d ≠ 1 の列があれば int_rhs を落とす)。clear・reset・sym の札の破棄は K1・K2 と同じ。
