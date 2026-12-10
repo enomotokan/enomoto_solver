@@ -140,7 +140,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             if !global && !(u.is_finite() && pl.is_finite() && pl <= u) {
                 continue;
             }
-            if !c.iter().all(|&(j, upper, v)| j < n && p.is_int[j] && self.dom.global_lo[j] >= 0.0 && self.dom.global_up[j] <= 1.0 && ((upper && v < 1.0) || (!upper && v > 0.0))) {
+            if !c.iter().all(|&(j, upper, v)| j < n && p.is_int[j] && self.dom.global_lo[j] >= 0.0 && self.dom.global_up[j] <= 1.0 && ((upper && (0.0..1.0).contains(&v)) || (!upper && v > 0.0 && v <= 1.0))) {
                 continue;
             }
             let mut coefs = Vec::with_capacity(c.len());
@@ -168,6 +168,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 }
             }
             CUT_STATS[if global { 0 } else { 1 }].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            if env_str!("ENOMOTO_MIP_LRNCUT_DBG").is_some() {
+                eprintln!("LRNCUT dbg: u {u:.6e} limit {pl:.6e} clause {c:?} row {coefs:?} <= {rhs} eff {eff:.4}");
+            }
             out.push((coefs, rhs, eff));
         }
         out
@@ -193,7 +196,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let tol = 1e-6;
         for (c, u) in self.lit_conflicts.live_tagged() {
             let k = if u == f64::INFINITY { 0 } else if u.is_finite() { 1 } else { 2 };
-            let is_bin = c.iter().all(|&(j, upper, v)| j < n && p.is_int[j] && self.dom.global_lo[j] >= 0.0 && self.dom.global_up[j] <= 1.0 && ((upper && v < 1.0) || (!upper && v > 0.0)));
+            let is_bin = c.iter().all(|&(j, upper, v)| j < n && p.is_int[j] && self.dom.global_lo[j] >= 0.0 && self.dom.global_up[j] <= 1.0 && ((upper && (0.0..1.0).contains(&v)) || (!upper && v > 0.0 && v <= 1.0)));
             if is_bin {
                 // Σ(x=0 の文字) − Σ(x=1 の文字) ≥ 1 − n1 を ≤ の形に: −Σ(x=0) + Σ(x=1) ≤ n1 − 1
                 let mut coefs = Vec::with_capacity(c.len());
