@@ -151,9 +151,9 @@ cd /home/user/enomoto_solver && git add -f analysis/lcgtree_20261209/res_wK_t*.j
 
 | 分担 | 台 |
 |---|---|
-| 0 | Gzru (ほかの計測の後、15 時 UTC ごろから) |
-| 1 | FVbj (ほかの計測の後、16:40 UTC ごろから) |
-| 2 | GATE (JhRi、分担 3 の後) |
+| 0 | GATE (JhRi、分担 3 の後) |
+| 1 | HNG2 (分担 2 の後) |
+| 2 | HNG2 |
 | 3 | GATE (JhRi) |
 
-(KDx・Fd1i・Gm3w は 12-10 の時点でほかの計測の予定が続いていたので外した)
+(KDx・Fd1i・Gm3w・Gzru・FVbj は 12-10 の時点でほかの計測の予定が続いていたので、空いていた HNG2 に頼んだ)
