@@ -110,7 +110,7 @@ for arm in [a for a in arms if a != "def"]:
 
 # 診断 c: 目的で崩れる行の対称性の不等式 (腕 defc・cxc)
 CUT = re.compile(r"tried (\d+) violated (\d+) \(max (\S+) sum (\S+) relative\), transposition inequalities (\d+); rounds (\d+) added (\d+); root LP (\S+) -> (\S+) \(gain (\S+?)(?:, of gap (\S+))?\)")
-for arm in [a for a in arms if a.endswith("c") and a != "cx"] + [a for a in arms if a == "cxc"]:
+for arm in [a for a in arms if a in ("defc", "cxc")]:
     rs = [r for (p, a), r in sorted(by.items()) if a == arm]
     if not rs:
         continue
