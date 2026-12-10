@@ -20642,6 +20642,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
             };
             self.nl_after_prop();
             if !prop_ok {
+                // `4`: 伝播で閉じたノードは、そのノードで LCG の節の締めがあれば数える
+                if node_lcg_mode() == Some('4') && !self.nl.tl.is_empty() {
+                    self.nl.c = 1;
+                }
                 self.nl_close(node.depth);
                 if replay.is_some() {
                     self.rp_log(&node, rp_stage, f64::NAN, f64::NAN, -1, &mut rp_stats);
@@ -26276,12 +26280,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
         self.nl.tl = std::mem::take(&mut self.lit_conflicts.lcg_tlog);
         self.nl.conf = self.lit_conflicts.lcg_stats[0] > self.nl.c0;
         // `H`・`K`: 締めがあれば数える。`3` は LP の後に決める
-        self.nl.c = u16::from(node_lcg_mode() != Some('3') && !self.nl.tl.is_empty());
+        self.nl.c = u16::from(!matches!(node_lcg_mode(), Some('3' | '4')) && !self.nl.tl.is_empty());
     }
 
     /// [`NodeLcg`] の `3` (r3): ノードの最初の LP の後、LCG の節で締めた境界が LP の値に効いたかを見る
     fn nl_after_lp(&mut self, st: LpStatus) {
-        if node_lcg_mode() != Some('3') || self.params.submip || self.nl.tl.is_empty() {
+        if !matches!(node_lcg_mode(), Some('3' | '4')) || self.params.submip || self.nl.tl.is_empty() {
             return;
         }
         let t0 = Instant::now();
@@ -43232,6 +43236,8 @@ pub(super) fn det1t(c: char) -> bool {
 /// - `K` (再帰の半分): 道筋で LCG の節の締めがあったノードの数 k で、木に 2^(−k)、LCG に 1 − 2^(−k)。
 /// - `3` (r3、効いた締めだけ数える再帰の半分): そのノードの LP の後に、LCG の節で締めた境界が LP の値に効いていたノードだけを k に数える
 ///   (最適なら、解がその境界に張り付き被約費用が 0 でない。実行不能なら、Farkas の証明でその境界に 0 でない重みが付く)。
+/// - `4` (r3 + 伝播の閉じ): `3` に加えて、LP を解かずに伝播で閉じたノードでは、そのノードで LCG の節の締めがあれば k に数える
+///   (締めを受けて行などの伝播が矛盾した。`3` では LP がないので数えなかった)。
 /// LCG の節による締めは、ノードの処理の中では LP の前の衝突のプールの伝播でだけ起きる (README の「ノードの処理の順」)
 #[derive(Default, Debug)]
 pub(super) struct NodeLcg {
@@ -43255,10 +43261,10 @@ pub(super) struct NodeLcg {
     r3_eff: u64,
 }
 
-/// [`NodeLcg`] の形 (`H`・`K`・`3`)。`LCGBANK` に `e` があるときだけ
+/// [`NodeLcg`] の形 (`H`・`K`・`3`・`4`)。`LCGBANK` に `e` があるときだけ
 pub(super) fn node_lcg_mode() -> Option<char> {
     static V: std::sync::OnceLock<Option<char>> = std::sync::OnceLock::new();
-    *V.get_or_init(|| if !super::hybrid::lcgbank('e') { None } else { ['3', 'K', 'H'].into_iter().find(|&c| super::hybrid::lcgbank(c)) })
+    *V.get_or_init(|| if !super::hybrid::lcgbank('e') { None } else { ['4', '3', 'K', 'H'].into_iter().find(|&c| super::hybrid::lcgbank(c)) })
 }
 
 
