@@ -8,7 +8,7 @@ cd "$(dirname "$0")/../.."
 for k in $(env | grep -o '^ENOMOTO_[A-Z0-9_]*'); do unset $k; done
 export ENOMOTO_MIP_THREADS=${1:?スレッド数}
 # ORBGRP の確かめ: 試作の組を立てる (外から ORBGRP_ENV・TAG を渡す)
-export $ORBGRP_ENV
+[ -n "$ORBGRP_ENV" ] && export $ORBGRP_ENV  # 空なら何も立てない (既定そのもの)
 L=analysis/orbgrp_20261209/fuzz_logs/$TAG/t$ENOMOTO_MIP_THREADS; mkdir -p $L
 G="env ENOMOTO_MIP_REL_GAP=1e-9"
 # run 名前 台本 問題数 [残りの引数...]
