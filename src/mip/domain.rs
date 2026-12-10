@@ -172,6 +172,10 @@ pub struct Domain {
     max_inf: Vec<u32>,
     /// 変更の記録 (巻き戻し用)。
     stack: Vec<Change>,
+    /// 診断 (analysis/lcgbank1t_20261210、HEAD5 の依頼): `lcg_flag_on` の間、記録の変更ごとに「LCG の節が締めた」か (`lcg_cur`) を並べて持つ
+    pub lcg_flag_on: bool,
+    pub lcg_cur: bool,
+    lcg_flag: Vec<bool>,
     /// 前回 [`Self::take_changed_for_proofs`] から境界が変わった列 (双対証明の差分評価用、`changed` とは別に数える)。
     changed_p: Vec<usize>,
     changed_p_mark: Vec<bool>,
@@ -361,6 +365,9 @@ impl Domain {
             max_act: vec![0.0; p.m],
             max_inf: vec![0; p.m],
             stack: Vec::new(),
+            lcg_flag_on: false,
+            lcg_cur: false,
+            lcg_flag: Vec::new(),
             changed_p: Vec::new(),
             changed_p_mark: vec![false; p.n],
             changed: Vec::new(),
@@ -512,6 +519,48 @@ impl Domain {
 
     pub fn stack_len(&self) -> usize {
         self.stack.len()
+    }
+
+    /// 診断 (analysis/lcgbank1t_20261210): 記録を前から辿り、変更ごとに LCG 由来の印を付けて、今の境界 (列, 上限か) の印を返す
+    /// ([1 ビット, 割合] の組。記録にない境界は 0)。LCG の節が締めた変更は 1。行の伝播 (理由 `>= 0`) で締めた変更は、その締めに使った
+    /// 行のほかの列の境界 (最小活動量なら係数正の下限・負の上限、最大活動量なら逆) の印から: 1 ビットはどれかに印があれば 1、割合は印の平均。
+    /// それ以外 (分枝・決定・目的・証明・含意など) は 0。あわせて記録の変更のうち印の付いたものの数と、割合の和を返す
+    pub fn lcg_marks(&self, p: &MipProblem) -> (Vec<[f32; 2]>, Vec<[f32; 2]>, usize, f64, usize) {
+        let n = p.n;
+        let mut lo = vec![[0.0f32; 2]; n];
+        let mut up = vec![[0.0f32; 2]; n];
+        let (mut nbit, mut sfrac) = (0usize, 0.0f64);
+        for (k, c) in self.stack.iter().enumerate() {
+            let m = if self.lcg_flag.get(k).copied().unwrap_or(false) {
+                [1.0, 1.0]
+            } else if c.reason >= 0 && (c.reason as usize) < p.m {
+                let row = &p.rows[c.reason as usize];
+                let ak = row.iter().find(|e| e.0 == c.col).map_or(0.0, |e| e.1);
+                let use_min = c.upper == (ak > 0.0);
+                let (mut any, mut sum, mut cnt) = (false, 0.0f32, 0usize);
+                for &(j, a) in row {
+                    if j == c.col || a == 0.0 {
+                        continue;
+                    }
+                    let side_lo = if use_min { a > 0.0 } else { a < 0.0 };
+                    let mk = if side_lo { lo[j] } else { up[j] };
+                    any |= mk[0] > 0.0;
+                    sum += mk[1];
+                    cnt += 1;
+                }
+                [if any { 1.0 } else { 0.0 }, if cnt > 0 { sum / cnt as f32 } else { 0.0 }]
+            } else {
+                [0.0, 0.0]
+            };
+            nbit += usize::from(m[0] > 0.0);
+            sfrac += f64::from(m[1]);
+            if c.upper {
+                up[c.col] = m;
+            } else {
+                lo[c.col] = m;
+            }
+        }
+        (lo, up, nbit, sfrac, self.stack.len())
     }
 
     /// `ENOMOTO_MIP_LCGTBL` (既定) (analysis/lcg_20261202 34 節): 記録の `from` から後の変更のうち、カットの写しの表の理由
@@ -712,6 +761,10 @@ impl Domain {
         }
         if record {
             self.stack.push(Change { col: j, upper, old, new: v, reason: self.cur_reason });
+            if self.lcg_flag_on {
+                self.lcg_flag.resize(self.stack.len() - 1, false);
+                self.lcg_flag.push(self.lcg_cur);
+            }
         }
         self.n_set += 1;
         self.update_activity(p, j, upper, old, v);
@@ -843,6 +896,7 @@ impl Domain {
         let tf_b = super::solver::treefast('b');
         while self.stack.len() > pos {
             let c = self.stack.pop().unwrap();
+            self.lcg_flag.truncate(self.stack.len());
             let cur = if c.upper { self.up[c.col] } else { self.lo[c.col] };
             if c.upper {
                 self.up[c.col] = c.old;
@@ -1022,6 +1076,7 @@ impl Domain {
     /// 根にいる間に積んだ変更を大域的なもの (巻き戻されないもの) にする。
     pub fn commit_root(&mut self) {
         self.stack.clear();
+        self.lcg_flag.clear();
         self.low_water = 0;
         self.global_lo.clone_from(&self.lo);
         self.global_up.clone_from(&self.up);
