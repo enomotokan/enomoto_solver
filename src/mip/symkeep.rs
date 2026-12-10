@@ -51,6 +51,13 @@ struct State {
     moved: Vec<bool>,
     /// `x`: 段ごとの [呼んだ回数, 生成元が成り立った回数, 段が締めた境界, 広げて足した境界 (うち固定), 越えて置かなかった境界]
     ex: Vec<(&'static str, [usize; 6])>,
+    /// `x`: [`before_step`]・[`after_step`] にかかった秒の通算 (手間の診断)
+    x_secs: f64,
+}
+
+fn add_x_secs(t: std::time::Instant) {
+    let e = t.elapsed().as_secs_f64();
+    ST.with(|s| s.borrow_mut().x_secs += e);
 }
 
 thread_local! {
@@ -93,9 +100,10 @@ pub(crate) fn group_stats(n: usize, gens: &[Vec<usize>], free: Option<&[bool]>) 
 }
 
 /// 前処理の一番前で元の群を置く (主の求解の最初の前処理の入口で 1 回)
-pub(crate) fn set_front(n: usize, gens: Vec<Vec<usize>>) {
+/// `secs` は検出にかかった秒 (手間の診断)
+pub(crate) fn set_front(n: usize, gens: Vec<Vec<usize>>, secs: f64) {
     let (g, m, o, mx) = group_stats(n, &gens, None);
-    eprintln!("MIP: SYMKEEP front: {g} generators, {m} moved columns, {o} orbits (largest {mx})");
+    eprintln!("MIP: SYMKEEP front: {g} generators, {m} moved columns, {o} orbits (largest {mx}) ({secs:.3}s)");
     let mut moved = vec![false; n];
     for g in &gens {
         for j in 0..n {
@@ -104,7 +112,7 @@ pub(crate) fn set_front(n: usize, gens: Vec<Vec<usize>>) {
             }
         }
     }
-    ST.with(|s| *s.borrow_mut() = State { gens, n, k: 0, dom: [0; 4], moved, ex: Vec::new() });
+    ST.with(|s| *s.borrow_mut() = State { gens, n, k: 0, dom: [0; 4], moved, ex: Vec::new(), x_secs: 0.0 });
 }
 
 /// `d`: 前処理の支配の固定 (`kind` 0 = DOMCOL、1 = 双対の固定) のうち、元の群が動かす列に当たった本数を数える (`tie` は同点の固定か)
@@ -254,17 +262,28 @@ pub(crate) fn before_step(name: &'static str, p: &MipProblem) -> Option<Before> 
     if !has('x') || seed(p.n).is_empty() {
         return None;
     }
+    let t = std::time::Instant::now();
     ex_add(name, 0, 1);
     let gens = valid_on(p);
     if gens.is_empty() {
+        add_x_secs(t);
         return None;
     }
     ex_add(name, 1, 1);
-    Some(Before { name, gens, lo: p.col_lo.clone(), up: p.col_up.clone() })
+    let b = Before { name, gens, lo: p.col_lo.clone(), up: p.col_up.clone() };
+    add_x_secs(t);
+    Some(b)
 }
 
 /// `x`: 段の後に呼ぶ。段が締めた境界を、段の前に成り立っていた生成元の軌道で閉じるまで広げる。足した境界の数を返す
 pub(crate) fn after_step(b: Before, p: &mut MipProblem) -> usize {
+    let t = std::time::Instant::now();
+    let r = after_step_body(b, p);
+    add_x_secs(t);
+    r
+}
+
+fn after_step_body(b: Before, p: &mut MipProblem) -> usize {
     let n = p.n;
     if b.lo.len() != n || b.gens.iter().any(|g| g.len() != n) {
         return 0;
@@ -319,7 +338,7 @@ pub(crate) fn ex_line() -> Option<String> {
     ST.with(|s| {
         let s = s.borrow();
         let parts: Vec<String> = s.ex.iter().map(|(name, a)| format!("{name}: calls {} with holding generators {}, bounds by the step {}, added by the orbits {} (fixings {}), not placed (crossing) {}", a[0], a[1], a[2], a[3], a[4], a[5])).collect();
-        Some(parts.join("; "))
+        Some(format!("{} ({:.3}s)", parts.join("; "), s.x_secs))
     })
 }
 
