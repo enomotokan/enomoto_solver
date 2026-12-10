@@ -79,8 +79,9 @@ HEAD5 からの依頼 (利用者承認済み、task #44)。GAP1 u (`lp_probe_cut
 
 ## 5. 確かめ
 
-- fuzz (`fuzz.sh`、prelcgdef の写しで `ENOMOTO_MIP_ROOTLPP=$2`): 1T `bp`、4T `tw`、4T `bp` → `fuzz_t1_bp.out`・`fuzz_t4_tw.out`・`fuzz_t4_bp.out`。
-- check_default、cargo test (501 通過、34fd0cc23)。
+- fuzz (`fuzz.sh`、prelcgdef の写しで `ENOMOTO_MIP_ROOTLPP=$2`、17 本): 1T `bp`、4T `tw`、4T `bp` → `fuzz_t1_bp.out`・`fuzz_t4_tw.out`・`fuzz_t4_bp.out`。3 本とも全部 bad 0・mismatches 0。
+- check_default: 全部一致 (既定の道筋は変わらない)。
+- cargo test: 501 通過 (34fd0cc23)、push_checked.sh でも回す。
 
 ## 6. ファイル
 
