@@ -11670,6 +11670,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             if !self.params.submip {
                 super::record_incumbent(z);
+                // 試作 `ENOMOTO_MIP_ROWSYMH` の `d`: 最初の暫定解を控える (前処理の後の空間。道筋は変えない)
+                if super::rowsym::diag() {
+                    super::rowsym::note_incumbent(&x);
+                }
             }
             // 試作 `ENOMOTO_MIP_POLISH_BG` ([`polish_bg`]): 暫定解の研磨を頼む (木の判断には使わない)
             if polish_bg('i') && !self.params.submip {
@@ -17058,6 +17062,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 // 試作 `ENOMOTO_MIP_FACECUT` (既定では使わない、analysis/sepeff_20261120/): 最適面の中の別の頂点で分離したカットを足す
                 if cut_ok && self.snap.is_none() && !self.root_gap_closed() {
                     self.facecut_probe();
+                    // 試作 `ENOMOTO_MIP_ROWSYMH` の診断 `c` ([`Solver::rowsym_probe`]): 目的で崩れる行の対称性の不等式の数えと下界の伸び
+                    self.rowsym_probe();
                 }
                 root_cut_secs = t_cut.elapsed().as_secs_f64();
                 if !self.params.submip && (rootrestart2('e') || rootrestart2('m')) {
@@ -19494,6 +19500,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     if let Some(n) = plunge.take() {
                         self.queue.push(n);
                     }
+                    if super::lcgthread::harm_on() {
+                        super::lcgthread::HARM[2].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        super::lcgthread::HARM[3].fetch_add(self.queue.len() as u64, std::sync::atomic::Ordering::Relaxed);
+                    }
                     self.pool_donate_n(self.queue.len());
                     continue;
                 }
@@ -19504,6 +19514,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             // 試作 `ENOMOTO_MIP_LCGTHREAD` の `e`: 0 番のスレッドがノードごとに成果と秒を数え、木の役なら LCG に戻すかを決める
             if self.lcgt.is_some() && super::lcgthread::has('e') {
+                let harm_t = super::lcgthread::harm_on().then(std::time::Instant::now);
                 let depth = plunge.as_ref().map_or(0, |n| n.depth);
                 let w = self.lcg_open_weight(depth);
                 // `k`: LCG の節が矛盾に使われた数だけ (締めに使われた数は数えない)
@@ -19514,6 +19525,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 let gt = (self.dom.gtight_w - self.lcgt_gtight_lcg).max(0.0);
                 if let Some(h) = self.lcgt.as_ref() {
                     h.sh.account(now, w, cnt, n_tree, gt);
+                }
+                if let Some(t) = harm_t {
+                    super::lcgthread::HARM[0].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    super::lcgthread::HARM[1].fetch_add(t.elapsed().as_nanos() as u64, std::sync::atomic::Ordering::Relaxed);
                 }
             }
             // 木を分け合う: 待っているスレッドがいれば、自分の待ち行列から下界の小さいノードを渡す
@@ -26357,7 +26372,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 // (a): LCG の 1 回の前後の実質の残りの減り
                 let weff1 = w1 - closed1;
                 let a = (weff0 - weff1).max(0.0);
-                let (pt, pl) = (tree_dp - bpart, a + bpart);
+                // 試作 `j` (既定に含めない、analysis/lcgbank1t_20261210): (b) は木の窓の減りに LCG の節が効いた分で、木と LCG の
+                // どちらか一方だけでは出ない共同の成果なので、半分ずつ両腕に付ける (2 者の協力の Shapley 値。決め打ちの値なし)。
+                // 全部を LCG に付けると、木の成果が 0 のまま取り分が 1 に張り付き、木が測り直されない (noswot 種 1・net12 種 1・wachplan 種 2 の 1T)
+                // 試作 `x` (同上): (b) はどちらの腕にも付けない (どちらが効いたか分からない共同の成果。LCGTHREAD の `g` と同じ扱い)
+                let bl = if lcgbank('j') { 0.5 * bpart } else { bpart };
+                let (pt, pl) = if lcgbank('x') { (tree_dp - bpart, a) } else { (tree_dp - bl, a + bl) };
                 // `g`: 試し直しの窓 (戻した腕の秒が 0 のまま回った) の秒を腕ごとに溜める
                 if b.e_n > 0.0 && b.e_tl <= 0.0 {
                     b.e_rl += used;
@@ -41907,6 +41927,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             eprintln!("MIP: literal conflicts: added {}, in pool {} (aged out {}), pruned {} nodes, tightened {} bounds", self.lit_stats[0], self.lit_conflicts.len(), self.lit_conflicts.removed, self.lit_stats[1], self.lit_stats[2]);
             eprintln!("MIP: literal conflict pool: {}", self.lit_conflicts.diag_line());
+            if super::lcgthread::harm_on() {
+                let c = &self.lit_conflicts;
+                eprintln!("MIP: LCGHARM tree: lcg clauses added {} conflicts {} tightened {} distinct used {}", c.lcg_stats[2], c.lcg_stats[0], c.lcg_stats[1], c.lcg_used_n);
+            }
             if super::bigmcyc_eff() && !self.params.submip {
                 if let Some(e) = super::BIGMCYC_EFF.lock().unwrap().as_ref() {
                     eprintln!("MIP: BIGMCYC e: final {}", super::bigmcyc_eff_line(e));
