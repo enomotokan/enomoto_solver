@@ -119,6 +119,24 @@ pub(crate) fn improve_point(p: &MipProblem, x: &[f64]) -> Option<Vec<f64>> {
     }
 }
 
+thread_local! {
+    /// `h`: このスレッドの FJ・Local-MIP が回る問題の列が、G_row を検出した問題の列と同じ (番号・尺度とも) か。呼び手 (根の FJ のスレッド) が置く
+    static SPACE_OK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// `h`: 列の空間が G_row と同じ (`ok`) として `f` を回す (FJ・Local-MIP の中で入れ替えた解を次の始点にしてよいか)
+pub(crate) fn with_space<T>(ok: bool, f: impl FnOnce() -> T) -> T {
+    let old = SPACE_OK.with(|c| c.replace(ok));
+    let r = f();
+    SPACE_OK.with(|c| c.set(old));
+    r
+}
+
+/// `h`: このスレッドの FJ・Local-MIP の問題 `p` で、入れ替えを施してよいか (呼び手が同じ空間と言い、列の数も同じ)
+pub(crate) fn space_ok(p: &MipProblem) -> bool {
+    heur() && SPACE_OK.with(|c| c.get()) && HEUR.read().ok().and_then(|h| h.as_ref().map(|h| h.n == p.n)).unwrap_or(false)
+}
+
 /// `h` の数えの 1 行 (G_row がなければ `None`)
 pub(crate) fn heur_line() -> Option<String> {
     let h = HEUR.read().ok()?.clone()?;

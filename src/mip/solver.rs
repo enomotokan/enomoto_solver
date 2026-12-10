@@ -16177,8 +16177,15 @@ impl<'a, L: MipLp> Solver<'a, L> {
                                         b.1 = sc.as_ref().as_ref().map(|s| std::sync::Arc::new(s.d.clone()));
                                     }
                                 });
-                                let on_sol = |x: &[f64]| fjl_box.lock().unwrap().push(map(x.to_vec()));
-                                let r = super::heuristics::fj_lmip_mix(&q, &q.col_lo, &q.col_up, fjl_cap.max(cap), seed, &stop2, &on_sol);
+                                // 試作 `ENOMOTO_MIP_ROWSYMH` の `h`: 元の問題 (pc) の空間に戻した解に行だけの群の入れ替えを施す。FJ_P3 が列を消さず
+                                // 尺度も変えないときだけ、FJ・Local-MIP の中の解にも施して始点にする ([`super::rowsym::with_space`])
+                                let on_sol = |x: &[f64]| {
+                                    let y = map(x.to_vec());
+                                    let y = if super::rowsym::heur() { super::rowsym::improve_point(&pc, &y).unwrap_or(y) } else { y };
+                                    fjl_box.lock().unwrap().push(y)
+                                };
+                                let same = q.n == pc.n && post.is_empty() && sc.as_ref().as_ref().is_none_or(|s| s.d.iter().all(|&d| d == 1.0));
+                                let r = super::rowsym::with_space(same, || super::heuristics::fj_lmip_mix(&q, &q.col_lo, &q.col_up, fjl_cap.max(cap), seed, &stop2, &on_sol));
                                 crate::set_fj_p3_force(false);
                                 return r.map(map);
                             }
@@ -16189,7 +16196,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     }
                     if mix && !super::heuristics::fj_feas_extend(&pc) {
                         let on_sol = |x: &[f64]| fjl_box.lock().unwrap().push(x.to_vec());
-                        return super::heuristics::fj_lmip_mix(&pc, &lo, &up, fjl_cap.max(cap), seed, &stop2, &on_sol);
+                        // 試作 `ENOMOTO_MIP_ROWSYMH` の `h`: pc は G_row を検出した問題と同じ空間
+                        return super::rowsym::with_space(true, || super::heuristics::fj_lmip_mix(&pc, &lo, &up, fjl_cap.max(cap), seed, &stop2, &on_sol));
                     }
                     let fb = |q2: &super::problem::MipProblem, lo: &[f64], up: &[f64]| fb_run(q2, lo, up, &|x| x);
                     super::heuristics::fj_search_fb(&pc, &lo, &up, effort, cap, seed, Some(&stop2), if fjl { Some(&fb) } else { None })
