@@ -19576,10 +19576,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         if !sh.role_lcg() || sh.closed.load(std::sync::atomic::Ordering::Relaxed) {
                             back = true;
                         }
-                        if super::lcgthread::harm_on() {
+                        // 止める印・時間切れで待ちを抜けたときは、下の今までの道 (手放して先へ進む) に任せる (ここで `continue` すると、
+                        // 手元のノードを持ったまま同じ所を回り続け、主が従を待つ間の終わりが遅れた: neos-911970 の 4T で 480 万回)
+                        let stopping = self.time_up() || pool.stop.load(std::sync::atomic::Ordering::Relaxed) || pool.fin.load(std::sync::atomic::Ordering::Acquire);
+                        if super::lcgthread::harm_on() && !stopping {
                             super::lcgthread::HARM[if back { 4 } else { 5 }].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                         }
-                        if back || self.time_up() || pool.stop.load(std::sync::atomic::Ordering::Relaxed) {
+                        if back && !stopping {
                             continue;
                         }
                     }
