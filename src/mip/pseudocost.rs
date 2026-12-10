@@ -87,9 +87,22 @@ pub struct Pseudocost {
 /// - 打ち切りの項: 定数 0.01 で割るのをやめ、観測のある列の打ち切りの率の両向きの積の平均で割る。
 /// - 推論・衝突の項: 今と同じく平均の 2 乗で割るが、`s` の床 0.1 を使わない (平均が 0 なら 0)。
 /// 重み (推論・打ち切り 1e-4、衝突の RAMP、dynw) は変えない
+/// 値の文字で変更を 1 つずつ選べる (負ける問題の切り分け用、analysis/hynormw_20261209): `p` 擬似費用の項、`c` 打ち切りの項、`i` 推論・衝突の項
+/// (`s` の床 0.1 をやめる)。`1` (や文字を含まない値) は全部 (`pci`)
 pub fn hynorm() -> bool {
-    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *V.get_or_init(|| std::env::var("ENOMOTO_MIP_HYNORM").is_ok_and(|v| !v.is_empty() && v != "0" && v != "off"))
+    !hynorm_mode().is_empty()
+}
+
+/// [`hynorm`] の部品の文字 (切なら空)
+pub fn hynorm_mode() -> &'static str {
+    static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    V.get_or_init(|| match std::env::var("ENOMOTO_MIP_HYNORM") {
+        Ok(v) if !v.is_empty() && v != "0" && v != "off" => {
+            let m: String = v.chars().filter(|c| "pci".contains(*c)).collect();
+            if m.is_empty() { "pci".to_string() } else { m }
+        }
+        _ => String::new(),
+    })
 }
 
 /// 試作 `ENOMOTO_MIP_LCGACT` (既定は切。親の依頼、analysis/lcgtree_20261209): 分枝の点数 ([`Pseudocost::hybrid`]) に LCG の活動度を使う。
@@ -622,13 +635,27 @@ impl Pseudocost {
             // 衝突: `LCGACT` の `c` なら (conf, conf_avg) は合わせた値と m (どちらも平均で割った後)
             let conf_s = if lcgc || self.conflict_total > 0.0 { sn(conf, conf_avg * conf_avg) } else { 0.0 };
             let wcf = if a > 0.0 { wc + a * (1.0 - wc) } else { wc };
-            let other = dynw * (w_inf * sn(infv, inf_n) + w_cut * sn(cutv, cut_avg) + wcf * conf_s + lcg_term);
+            // 部品の文字 ([`hynorm_mode`]): 選ばれていない項は今の形のまま (テストで `norm` だけ立てたときは全部)
+            let m = hynorm_mode();
+            let has = |c: char| m.is_empty() || m.contains(c);
+            let fl = if g1.contains('s') { 1e-6 } else { ps_floor };
+            let inf_t = if has('i') { sn(infv, inf_n) } else { s(inf, inf_avg) };
+            let cut_t = if has('c') { sn(cutv, cut_avg) } else { s(cut, 0.01) };
+            let conf_t = if has('i') { wcf * conf_s + lcg_term } else { conf_term };
+            let other = dynw * (w_inf * inf_t + w_cut * cut_t + conf_t);
             if let Some((cd, cu)) = unit {
-                let x = if psa > 0.0 { (1.0 - a) * psn / psa + a * cd.max(eps * ad) * cu.max(eps * au) / (4.0 * psa) } else { 0.0 };
+                let x = if !has('p') {
+                    (1.0 - a) * ps / ps_avg.max(fl) + a * cd.max(eps) * cu.max(eps) / (4.0 * ps_avg).max(fl)
+                } else if psa > 0.0 {
+                    (1.0 - a) * psn / psa + a * cd.max(eps * ad) * cu.max(eps * au) / (4.0 * psa)
+                } else {
+                    0.0
+                };
                 let ps_s = 1.0 - 1.0 / (1.0 + x);
                 return other + ps_s / (dynw * self.degen_fac.max(1.0));
             }
-            return other + (1.0 - a) * sn(psn, psa) / (dynw * self.degen_fac.max(1.0));
+            let ps_s = if has('p') { sn(psn, psa) } else { 1.0 - 1.0 / (1.0 + ps / ps_avg.max(fl)) };
+            return other + (1.0 - a) * ps_s / (dynw * self.degen_fac.max(1.0));
         }
         let fl = if g1.contains('s') { 1e-6 } else { ps_floor };
         if let Some((cd, cu)) = unit {
