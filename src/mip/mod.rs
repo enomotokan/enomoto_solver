@@ -9569,8 +9569,10 @@ pub(crate) fn bigmcyc_nclauses() -> usize {
 /// 試作 `ENOMOTO_MIP_STRUCTCUT` (既定は切、analysis/bigm_20261209 の 13 節。HEAD5 の依頼・利用者の承認): 行の構造から自明に成り立つ不等式を
 /// 最初から使う。値の文字:
 /// - `k`: 大 M の順序の式の長さ 2 の節 ([`bigm_cycle_clauses`] の 2 つの節。0-1 の 2 文字) を、LP の行やカットにせず、
-///   木の定義域の含意の表 (LCG の探索役は木の定義域を写して作るので、そこにも入る)・クリークのグラフ・知識の倉庫の K2 (札 Global、
-///   出どころ `struct`) に入れ、伝播で効かせる。前処理の後の問題 (外側の主の求解) から作る。再スタートの後は、その問題から作り直す
+///   木の定義域の含意の表 (LCG の探索役は木の定義域を写して作るので、そこにも入る)・知識の倉庫の K2 (札 Global、
+///   出どころ `struct`) に入れ、伝播で効かせる。前処理の後の問題 (外側の主の求解) から作る。再スタートの後は、その問題から作り直す。
+///   倉庫は既定では使われていない (列の数が合わないので書かない)
+/// - `q`: 同じ節をクリークのグラフにも入れる (前処理の最後のグラフを使わず、今の大域の境界で作り直すので、クリークのカットの道筋が変わる)
 pub(crate) fn structcut(c: char) -> bool {
     static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     let v = V.get_or_init(|| env_str!("ENOMOTO_MIP_STRUCTCUT").filter(|v| *v != "0" && *v != "off").map(|v| v.to_string()).unwrap_or_default());

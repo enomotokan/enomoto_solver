@@ -8292,7 +8292,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
     }
     // 試作 `ENOMOTO_MIP_STRUCTCUT` の `k` ([`super::structcut`]): 大 M の順序の式の長さ 2 の節を木の定義域の含意の表に入れ
     // (LCG の探索役は木の定義域を写して作るので、そこにも入る)、知識の倉庫の K2 に札 Global で書く。クリークのグラフは
-    // [`Self::clique_graph_get`] が足す
+    // `q` のとき [`Self::clique_graph_get`] が足す
     if super::structcut('k') && !params.submip {
         let e = super::structcut_pairs(p);
         if !e.is_empty() {
