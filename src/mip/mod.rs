@@ -4506,6 +4506,72 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
             if comp_r.is_none() && outer_first(&params) && !compsplit::in_child() {
                 know::begin(prob.n);
             }
+            // 試作 `ENOMOTO_MIP_IBCARRY` ([`know::ibcarry_on`]、既定は切、analysis/ibcarry_20261210): 再スタートの子の木の問題に、前の木の問題の
+            // プロービングの含意 (倉庫で K1・K2 と同じ決まりで写した物) のうち、ここでも意味があって (y が 0-1 で固定されず、x_k も固定されず、
+            // b が今の境界より締まる)、ここの含意に同じか締まった物が無い物を足す。0-1 列への含意は衝突の組にあれば足さない (同じ中身)。
+            // 本数はプロービングの含意の上限 ([`probe_edge_caps`]) まで。木に対称性の扱いがある求解では持ち越さない (安全側)
+            let prob = if know::ibcarry_on() && !params.submip && comp_r.is_none() && outer_solve(&params) && know::cols() == prob.n {
+                let mut prob = prob;
+                if params.restarts > 0 {
+                    let t0 = std::time::Instant::now();
+                    let carried = know::ib_take(prob.n);
+                    // 試し `x` (fuzz の力を上げる用): 子が作り直した含意を捨て、持ち越した物だけを使う (写しの誤りを表に出しやすくする)
+                    if env_str!("ENOMOTO_MIP_IBCARRY").is_some_and(|v| v.contains('x')) {
+                        prob.implied_bounds.clear();
+                    }
+                    let (mut live, mut added) = (0usize, 0usize);
+                    if !know::sym_active() && !carried.is_empty() {
+                        let cap = probe_edge_caps(prob.nnz).1;
+                        let mut best: std::collections::HashMap<(u32, bool, u32, bool), f64> = std::collections::HashMap::new();
+                        for &(y, v, k, u, b) in &prob.implied_bounds {
+                            let e = best.entry((y, v, k, u)).or_insert(b);
+                            *e = if u { e.min(b) } else { e.max(b) };
+                        }
+                        let edges: std::collections::HashSet<(u32, u32)> = prob.conflict_edges.iter().map(|&(a, b)| (a.min(b), a.max(b))).collect();
+                        let n = prob.n;
+                        for (y, v, k, u, b) in carried {
+                            let (yy, kk) = (y as usize, k as usize);
+                            if yy >= n || kk >= n || yy == kk || !prob.is_int[yy] || prob.col_lo[yy] != 0.0 || prob.col_up[yy] != 1.0 || !(prob.col_lo[kk] < prob.col_up[kk]) {
+                                continue;
+                            }
+                            // 整数列への含意は値を整数に丸める (締める向き。前処理の尺度は整数列では 1)
+                            let b = if prob.is_int[kk] { if u { (b + 1e-9).floor() } else { (b - 1e-9).ceil() } } else { b };
+                            if (u && b >= prob.col_up[kk] - 1e-9) || (!u && b <= prob.col_lo[kk] + 1e-9) {
+                                continue;
+                            }
+                            // 境界の外 (反対側の境界を越える) の含意は y = v が成り立たないことを言うので、ここでは足さない (固定はプロービングの仕事)
+                            if (u && b < prob.col_lo[kk] - 1e-9) || (!u && b > prob.col_up[kk] + 1e-9) {
+                                continue;
+                            }
+                            live += 1;
+                            if best.get(&(y, v, k, u)).is_some_and(|&c| if u { c <= b + 1e-9 } else { c >= b - 1e-9 }) {
+                                continue;
+                            }
+                            if prob.is_int[kk] && prob.col_lo[kk] == 0.0 && prob.col_up[kk] == 1.0 {
+                                let ly = 2 * y + if v { 0 } else { 1 };
+                                let lk = 2 * k + if u { 0 } else { 1 };
+                                if edges.contains(&(ly.min(lk), ly.max(lk))) {
+                                    continue;
+                                }
+                            }
+                            if prob.implied_bounds.len() >= cap {
+                                break;
+                            }
+                            prob.implied_bounds.push((y, v, k, u, b));
+                            best.insert((y, v, k, u), b);
+                            added += 1;
+                        }
+                    }
+                    // `ENOMOTO_MIP_IBCARRY_LOG` (fuzz の力の確かめ用): verbose でなくても 1 行出す
+                    if params.verbose || env_str!("ENOMOTO_MIP_IBCARRY_LOG").is_some() {
+                        eprintln!("MIP: IBCARRY: restart {}: {added} implied bounds added ({live} still meaningful of those carried; {} after; sym {}) ({:.3}s)", params.restarts, prob.implied_bounds.len(), know::sym_active(), t0.elapsed().as_secs_f64());
+                    }
+                }
+                know::ib_set(prob.n, &prob.implied_bounds);
+                prob
+            } else {
+                prob
+            };
             // 診断 (IBCARRY): 木の問題ごとのプロービングの含意の数 (再スタートの前後で比べる)
             if params.verbose && !params.submip && comp_r.is_none() {
                 let (n01, ncont) = prob.implied_bounds.iter().fold((0usize, 0usize), |(a, b), &(_, _, k, _, _)| if prob.is_int[k as usize] { (a + 1, b) } else { (a, b + 1) });
@@ -4675,7 +4741,7 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
                         postsolve_clip(p, &mut v, false);
                         v
                     };
-                    rowsym::finish(p, &back, &scaling.d);
+                    rowsym::finish(p, prob.n, &back, &scaling.d);
                 }
                 if p.is_feasible(&x, 1e-6) {
                     let z_orig = p.objective(&x);
