@@ -1615,7 +1615,7 @@ impl Orbitope {
 
     /// 列 `a` と `b` を入れ替える置換 (問題全体)。生成元の列の入れ替えをたどった道 `a = c0 - c1 - ... - ck = b` から、
     /// `(c0 ck) = (c0 c1)(c1 ... ck)(c0 c1)` (共役) で作る。道がなければ `None`。
-    fn transposition(&self, a: usize, b: usize) -> Option<Vec<usize>> {
+    pub(crate) fn transposition(&self, a: usize, b: usize) -> Option<Vec<usize>> {
         let s = self.vars[0].len();
         // 列のグラフで幅優先探索 (辺: 生成元の番号)
         let mut prev: Vec<Option<(usize, usize)>> = vec![None; s];
