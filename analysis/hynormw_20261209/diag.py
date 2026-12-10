@@ -15,6 +15,10 @@ CFGS = {
     "normp": {"ENOMOTO_MIP_HYNORM": "p"},
     "norme": {"ENOMOTO_MIP_HYNORM": "e"},
     "normf": {"ENOMOTO_MIP_HYNORM": "f"},
+    "normg": {"ENOMOTO_MIP_HYNORM": "g"},
+    "normeg": {"ENOMOTO_MIP_HYNORM": "eg"},
+    "normh": {"ENOMOTO_MIP_HYNORM": "h"},
+    "normeh": {"ENOMOTO_MIP_HYNORM": "eh"},
 }
 name, seed, tl = sys.argv[1], int(sys.argv[2]), float(sys.argv[3])
 cfgs, probs = sys.argv[4].split(","), sys.argv[5].split(",")

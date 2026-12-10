@@ -222,6 +222,58 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 }
             }
         }
+        // (iii) LRNVB 段 1: 長さ 2 で「0-1 の文字 1 つ + 0-1 でない列の境界の文字 1 つ」の組 (変数上下限 y = v ⇒ x ≤ b' / ≥ b' になる)。
+        // [本数, p.implied_bounds に無い (か、より締まる) 新しい物, 根の LP 解で張り付く (余裕 ≤ 1e-6、経路の集約の許容誤差と同じ)] を
+        // 印 (Global・Below・印なし) × 列の型 (連続・一般の整数) で数える。大域の境界を締めない物 (b' が境界より緩い) は数えない。
+        // 比べに VB_IMPL が足す本数 (implied_bounds のうち VB_IMPL の条件を満たす物、列ごとの上限 8 は掛けない) も出す
+        let (glo, gup) = (&self.dom.global_lo, &self.dom.global_up);
+        let is01 = |j: usize| j < n && p.is_int[j] && glo[j] >= 0.0 && gup[j] <= 1.0;
+        let mut impl_best: std::collections::HashMap<(u32, bool, u32, bool), f64> = std::collections::HashMap::new();
+        let mut vbimpl = 0u64;
+        for &(y, v, k, upper, b) in &p.implied_bounds {
+            let e = impl_best.entry((y, v, k, upper)).or_insert(b);
+            *e = if upper { e.min(b) } else { e.max(b) };
+            let (yy, kk) = (y as usize, k as usize);
+            if kk < n && yy < n && !p.is_int[kk] && p.is_int[yy] && glo[yy] == 0.0 && gup[yy] == 1.0 {
+                let bound = if upper { gup[kk] } else { glo[kk] };
+                if bound.is_finite() && ((upper && b < bound - 1e-9) || (!upper && b > bound + 1e-9)) {
+                    vbimpl += 1;
+                }
+            }
+        }
+        let mut vbc = [[0u64; 3]; 3];
+        let mut vbi = [[0u64; 3]; 3];
+        for (c, u) in self.lit_conflicts.live_tagged() {
+            if c.len() != 2 {
+                continue;
+            }
+            let lit01 = |&(j, upper, v): &(usize, bool, f64)| is01(j) && ((upper && (0.0..1.0).contains(&v)) || (!upper && v > 0.0 && v <= 1.0));
+            let (ly, lk) = if lit01(&c[0]) && c[1].0 < n && !is01(c[1].0) {
+                (c[0], c[1])
+            } else if lit01(&c[1]) && c[0].0 < n && !is01(c[0].0) {
+                (c[1], c[0])
+            } else {
+                continue;
+            };
+            let (y, vy) = (ly.0, !ly.1);
+            let (k, lupper, lb) = lk;
+            let int = p.is_int[k];
+            // 組 {y = vy, x_k ≤ lb} は y = vy ⇒ x_k > lb (≥ lb、整数なら lb + 1)、{y = vy, x_k ≥ lb} は ⇒ x_k < lb (≤ lb、整数なら lb − 1)
+            let upper = !lupper;
+            let b = if upper { if int { lb - 1.0 } else { lb } } else if int { lb + 1.0 } else { lb };
+            let bound = if upper { gup[k] } else { glo[k] };
+            if !bound.is_finite() || (upper && b >= bound - 1e-9) || (!upper && b <= bound + 1e-9) {
+                continue;
+            }
+            let cls = if u == f64::INFINITY { 0 } else if u.is_finite() { 1 } else { 2 };
+            let acc = if int { &mut vbi[cls] } else { &mut vbc[cls] };
+            acc[0] += 1;
+            let new = impl_best.get(&(y as u32, vy, k as u32, upper)).is_none_or(|&bi| if upper { b < bi - 1e-9 } else { b > bi + 1e-9 });
+            acc[1] += u64::from(new);
+            let (d, e) = if vy { (b - bound, bound) } else { (bound - b, b) };
+            let slack = if upper { d * x[y] + e - x[k] } else { x[k] - d * x[y] - e };
+            acc[2] += u64::from(slack <= 1e-6);
+        }
         // (ii) ROOTLPP の w の証明の行
         let mut w = Acc::default();
         let u = self.prune_limit() - p.offset;
@@ -236,7 +288,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
         }
         eprintln!(
-            "LRNDIAG round {round}: {{\"lp_rows\": {mr}, \"incumbent\": {}, \"bin\": [{}, {}, {}], \"gen\": [{}, {}, {}], \"wrow\": {}}}",
+            "LRNDIAG round {round}: {{\"lp_rows\": {mr}, \"incumbent\": {}, \"bin\": [{}, {}, {}], \"gen\": [{}, {}, {}], \"wrow\": {}, \"vbc\": {:?}, \"vbi\": {:?}, \"vbimpl\": {}}}",
             u.is_finite(),
             bin[0].json(),
             bin[1].json(),
@@ -244,7 +296,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
             gen[0].json(),
             gen[1].json(),
             gen[2].json(),
-            w.json()
+            w.json(),
+            vbc,
+            vbi,
+            vbimpl
         );
     }
 }
