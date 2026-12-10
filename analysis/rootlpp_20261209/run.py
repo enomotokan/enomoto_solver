@@ -25,6 +25,10 @@ CFGS = {
     "Rtw": {"ENOMOTO_MIP_ROOTLPP": "tw"},
     # HEAD5 の 2026-12-10 の追加 (利用者の案): 前処理の LP による固定を切り (`x`)、その分を根の後の Rtw に置き換える
     "Rtwx": {"ENOMOTO_MIP_ROOTLPP": "twx"},
+    # FcsJ の新形 (prelcgeff の APQJUKRome) と、それに Rtw・Rtwx を足したもの (HEAD5 の 2026-12-10 の比べ)
+    "N": {"ENOMOTO_MIP_PRELCG": "APQJUK", "ENOMOTO_MIP_ROOTLCG": "lo", "ENOMOTO_MIP_ROOTRESTART2": "me"},
+    "NRtw": {"ENOMOTO_MIP_PRELCG": "APQJUK", "ENOMOTO_MIP_ROOTLCG": "lo", "ENOMOTO_MIP_ROOTRESTART2": "me", "ENOMOTO_MIP_ROOTLPP": "tw"},
+    "NRtwx": {"ENOMOTO_MIP_PRELCG": "APQJUK", "ENOMOTO_MIP_ROOTLCG": "lo", "ENOMOTO_MIP_ROOTRESTART2": "me", "ENOMOTO_MIP_ROOTLPP": "twx"},
 }
 sys.path.insert(0, str(D.parent / "cbcimpl_20261029"))
 import probs as _p58  # noqa: E402
@@ -35,7 +39,8 @@ ths = sys.argv[2].split(",") if len(sys.argv) > 2 else ["4", "1"]
 seeds = [int(s) for s in sys.argv[3].split(",")] if len(sys.argv) > 3 else [1, 2]
 TL = int(sys.argv[4]) if len(sys.argv) > 4 else 60
 OUT = D / os.environ.get("RP_OUT", "res.jsonl")
-if os.environ.get("RP_PROBS"): PROBS = [p for p in PROBS if p in os.environ["RP_PROBS"].split(",")]
+# RP_PROBS は P58・lcgproof の外の問題 (cod105 など) も名で指せる
+if os.environ.get("RP_PROBS"): PROBS = os.environ["RP_PROBS"].split(",")
 LOGS = D / "logs"; LOGS.mkdir(exist_ok=True)
 
 done = set()

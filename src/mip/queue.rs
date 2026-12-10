@@ -76,6 +76,9 @@ pub struct OpenNode {
     /// `ENOMOTO_MIP_GAP1_FFADAPT` ([`super::solver`] の `ff_adapt`): このノードを作った分枝の種類 (0 = 数えない、1 = `w` の first fail で
     /// 同点の並びが変わって使った、2 = 並びが変わらなかった、3 = 並びが変わるはずだったが使わなかった)。子だけに付け、孫には引き継がない
     pub ffc: u8,
+    /// 試作 (`ENOMOTO_MIP_LCGBANK` の `H`・`K`・`3`、analysis/lcgbank1t_20261210): 根からこのノードまでの道筋で、LCG の節の締めを数えたノードの数
+    /// (閉じたときの木の取り分 2^(−この数))
+    pub lcgk: u16,
 }
 
 /// 試作 `ENOMOTO_MIP_NODE_ROWSCOPE` ([`super::solver`] の `rowscope_sync`): 木の中でノードが LP に加えた行 (カットの番号と中身) の鎖。
@@ -909,7 +912,7 @@ mod tests {
         let mut q = NodeQueue::new();
         q.pack_basis = true;
         let b = Rc::new(Basis { col: vec![VarStatus::Basic, VarStatus::Upper], row: vec![VarStatus::Lower] });
-        let mk = |lb: f64| OpenNode { changes: Vec::new(), lower_bound: lb, estimate: lb, depth: 1, basis: Some(b.clone()), basis_epoch: 0, dse: None, branch: None, prot: None, tags: None, sb: None, inh: None, cwm: None, scope: None, nopool: false, cube: 0, ffc: 0 };
+        let mk = |lb: f64| OpenNode { changes: Vec::new(), lower_bound: lb, estimate: lb, depth: 1, basis: Some(b.clone()), basis_epoch: 0, dse: None, branch: None, prot: None, tags: None, sb: None, inh: None, cwm: None, scope: None, nopool: false, cube: 0, ffc: 0, lcgk: 0 };
         q.push(mk(1.0));
         q.push(mk(2.0));
         assert!(q.iter().all(|n| n.basis.is_none()));
