@@ -491,6 +491,9 @@ struct Candidate {
 /// 再スタートの後の根も同じ値を見る
 pub(super) static CUT_PROBE_CHOICE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 
+/// 試作 `ENOMOTO_MIP_BIGMCYC` の `e` ([`super::bigmcyc_eff`]): 大 M の順序の節の候補の `sub` の印 (出どころは `SRC_EXTRA`)
+const SUB_BIGMCYC: u8 = 201;
+
 pub(super) mod sepprof {
     use std::cell::RefCell;
     pub const SRC_EXTRA: u8 = 0;
@@ -2187,6 +2190,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let t_loop_wall = std::time::Instant::now();
         let prof = sepprof::on() && !self.params.submip && job.is_none();
         self.face_off_loop = false;
+        // 試作 `ENOMOTO_MIP_BIGMCYC` の `e` ([`super::bigmcyc_eff`]): 外側の主の根のループで、節の段の成果と手間を数える
+        let bc_eff = super::bigmcyc_eff() && !self.params.submip && self.snap.is_none() && job.is_none();
+        self.bigmcyc_in_root = bc_eff;
+        let mut bc_cnt = (0usize, 0usize);
         self.last_cut_lp_secs = f64::INFINITY;
         // 試作 `ENOMOTO_MIP_MPSEP` (既定では使わない、analysis/mpsep_20261106.md): 多点分離の設定と、in-out の内点 (ループで 1 回だけ求める)
         let mpsep = mpsep_flags(self.params.submip, job.is_some());
@@ -3821,6 +3828,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 let txt: String = chosen.iter().map(|c| format!("{} {:.6e} {:.17e} {}\n", c.src, c.efficacy, c.rhs, c.coefs.iter().map(|&(j, a)| format!("{j}:{a:.17e}")).collect::<Vec<_>>().join(" "))).collect();
                 let _ = std::fs::write(format!("{dir}/chosen_r{round}.txt"), txt);
             }
+            if bc_eff {
+                bc_cnt = (chosen.iter().filter(|c| c.src % sepprof::SRC_FACE == sepprof::SRC_EXTRA && c.sub == SUB_BIGMCYC).count(), chosen.len());
+            }
             let sep_secs = t_sep.elapsed().as_secs_f64();
             sep_tot += sep_secs;
             nrounds += 1;
@@ -4531,6 +4541,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
             ok_lp_iters = ok_lp_iters.max(self.lp.total_iterations() - it0);
             cl_last_ok_cuts = rows.len();
             let obj = self.lp.objective();
+            if bc_eff {
+                let (w0, w1) = (self.stage_w(prev_obj + p.offset, 0), self.stage_w(obj + p.offset, 0));
+                super::bigmcyc_note_round(bc_cnt.0, bc_cnt.1, w0, w1, t_lp0.elapsed().as_secs_f64(), self.start.elapsed().as_secs_f64(), round, self.params.verbose);
+                bc_cnt = (0, 0);
+            }
             // 最適に解けたカットの LP の値は問題全体の下界 (根を閉じる判定 [`Solver::root_gap_closed`] に使う)
             if job.is_none() && self.snap.is_none() {
                 self.root_cut_lb = self.root_cut_lb.max(obj + p.offset);
@@ -5119,6 +5134,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 sepprof::add(sepprof::T_REMOVE, t_rm0.elapsed().as_secs_f64());
                 sepprof::add(sepprof::T_ROUND, t_round0.elapsed().as_secs_f64());
             }
+        }
+        if bc_eff {
+            self.bigmcyc_in_root = false;
+            super::bigmcyc_root_end(self.stage_w(self.lp.objective() + p.offset, 0), self.start.elapsed().as_secs_f64(), self.params.verbose);
         }
         // 診断 `ENOMOTO_MIP_DEBUG_CUTEXIT` (振る舞いは変えない、analysis/dualeq2_20261113.md): 根のカットのループを抜けたときの状態 (値に `s` を含めばサブ MIP も)
         if env_str!("ENOMOTO_MIP_DEBUG_CUTEXIT").is_some_and(|v| !self.params.submip || v.contains('s')) {
@@ -8439,14 +8458,29 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         // 試作 `ENOMOTO_MIP_BIGMCYC` の `c` ([`super::bigmcyc_sep`]、analysis/bigm_20261209 の 7 節): 大 M の順序の式から作った 2 つ・3 つの節のうち、
         // 今の点が破るものを候補に入れる (行で全部足す `2`・`3` の代わり)
-        if super::bigmcyc_sep() {
-            for (c, r) in super::bigmcyc_violated(p, x) {
+        // `e` ([`super::bigmcyc_eff`]): 止めたら分離しない。分離の秒を勘定に足す (根のループの外では止めの判定も)。節の候補は `sub` に
+        // [`SUB_BIGMCYC`] の印を付け、根のループで選ばれた本数を数える
+        let mut nb0 = usize::MAX;
+        if super::bigmcyc_sep() && !super::bigmcyc_stopped() {
+            let t_b = std::time::Instant::now();
+            let v = super::bigmcyc_violated(p, x);
+            let nv = v.len();
+            nb0 = cands.len();
+            for (c, r) in v {
                 if let Some(cand) = conf_candidate(c, r, x) {
                     cands.push(cand);
                 }
             }
+            if super::bigmcyc_eff() && !self.params.submip && self.snap.is_none() {
+                super::bigmcyc_note_sep(t_b.elapsed().as_secs_f64(), nv, self.bigmcyc_in_root, self.start.elapsed().as_secs_f64(), self.params.threads, self.params.verbose);
+            }
         }
         tag(&mut cands, sepprof::SRC_EXTRA);
+        if nb0 != usize::MAX {
+            for c in cands[nb0..].iter_mut() {
+                c.sub = SUB_BIGMCYC;
+            }
+        }
         let mut nsrc0 = cands.len();
         // 元の行 1 本ずつ (診断用 `ENOMOTO_MIP_DEBUG_NO_ROW_CUTS`: 使わない)
         let row_cuts_m = if env_str!("ENOMOTO_MIP_DEBUG_NO_ROW_CUTS").is_some() { 0 } else { p.m };
