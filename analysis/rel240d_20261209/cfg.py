@@ -4,7 +4,8 @@ BUILD: 全分担をこのコミットの src・python・Cargo.*・pyproject.toml
 - def: BUILD の既定 (環境変数なし)。
 - nolcg: BUILD の既定から LCG 関係の印を全部切った形 (アブレーション。印の一覧は NOLCG と README 1 節)。
 - v021: PyPI の enomoto-solver 0.2.1 の既定 (別の venv `<repo>/.v021env`、wheel は枝 wheels-v021 のもの。PyPI からは入れない。rel240c と同じ)。
-- highs: HiGHS 1.15.1 (highspy)。run_miplib_benchmark.py --worker-highs (threads、mip_rel_gap = 0、parallel は既定の choose)。vshighs_20261117 と同じ。
+- highs: HiGHS 1.16.1 (highspy)。run_miplib_benchmark.py --worker-highs (threads、mip_rel_gap = 0、parallel は既定の choose)。worker は vshighs_20261117 と同じ。
+  1.16 では choose で 4T の木が複数スレッドになる (README 1.2 節)。
 - scip: SCIP 10.0.2 (pyscipopt 6.3.0)。--worker-scip (逐次、limits/gap = 0、randomization/randomseedshift = 種)。vsscip_20261117 と同じ。1T だけ。"""
 BUILD = "PLACEHOLDER"
 # LCG 関係の印を全部切る (README 1.1 節)。既定で動く LCG の入口は LCGTHREAD (2 スレッド以上の専用スレッド) と LCGBANK (1 スレッドの取り分、
