@@ -11670,6 +11670,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             if !self.params.submip {
                 super::record_incumbent(z);
+                // 試作 `ENOMOTO_MIP_ROWSYMH` の `d`: 最初の暫定解を控える (前処理の後の空間。道筋は変えない)
+                if super::rowsym::diag() {
+                    super::rowsym::note_incumbent(&x);
+                }
             }
             // 試作 `ENOMOTO_MIP_POLISH_BG` ([`polish_bg`]): 暫定解の研磨を頼む (木の判断には使わない)
             if polish_bg('i') && !self.params.submip {

@@ -15,6 +15,9 @@
 //!     支配の固定・対称性の扱い (orbitope・lex・orbital fixing) の段には当てない。根の終わり・再スタートの前・暫定解の後の固定は、木の問題に
 //!     対称性の行があり、固定の出どころ (札) もまだ持たないので、広げない。
 //!     広げると下限が上限を越える (Q が実行不能) ときは、その境界は置かない (安全側)。
+//!   - `r` (ROWSYMH の段 1 の数え): 守る元の群を、目的を見ない行だけの群 G_row にする (目的を 0 にした写しで検出)。`t` と組むと、
+//!     支配の固定 (目的に頼る) を G_row が動かす列に当てない。`x` は打ち切り値に頼る段 (lpprobe) の締めも広げるので、`r` では使わない
+//!     (G_row で広げてよいのは行だけから出た固定だけ)。`c` の種は目的込みの確かめで落ちるので、G_row の元は木の群に入らない。
 //!   - `1` は `cd`。
 //! - 元の群の検出は PRELCG F と同じ検出・上限 ([`super::sympre::detect_seeded`])。PRELCG F が検出していれば、その生成元を使う。
 //! - 列の番号: 前処理は列の番号を保つ (消した列も番号は残り、固定か後処理の手順で値が決まる)。生成元はそのまま今の問題で確かめる。
@@ -302,7 +305,7 @@ fn ex_add(name: &'static str, k: usize, v: usize) {
 
 /// `x`: 推論の段 `name` の前に呼ぶ。元の群の生成元のうち今の問題で成り立つものがなければ `None`
 pub(crate) fn before_step(name: &'static str, p: &MipProblem) -> Option<Before> {
-    if !has('x') || ST.with(|s| s.borrow().n != p.n || s.borrow().gens.is_empty()) {
+    if !has('x') || has('r') || ST.with(|s| s.borrow().n != p.n || s.borrow().gens.is_empty()) {
         return None;
     }
     let t = std::time::Instant::now();
@@ -524,7 +527,7 @@ mod tests {
                     up.push(b);
                 }
             }
-            let mut p = MipProblem::from_rows(vec![1.0; n], vec![0.0; n], vec![1.0; n], 0.0, 1.0, vec![true; n], rows, lo, up);
+            let mut p = MipProblem::from_rows(vec![0.0; n], vec![1.0; n], vec![1.0; n], 0.0, 1.0, vec![true; n], rows, lo, up);
             let sw = |a: usize, b: usize| -> Vec<usize> { (0..n).map(|j| if j / k == a { j - a * k + b * k } else if j / k == b { j - b * k + a * k } else { j }).collect() };
             let cyc: Vec<usize> = (0..n).map(|j| (j + k) % n).collect();
             let gens = vec![sw(0, 1), sw(1, 2), cyc];
