@@ -140,11 +140,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // (ii) ROOTLPP の w の証明の行
         let mut w = Acc::default();
         let u = self.prune_limit() - p.offset;
-        // (H7if の写しの溜め `rlpp_rows_since` が入ったらここで読む。それまでは 0)
-        let rr: Vec<(Vec<(usize, f64)>, f64, f64)> = Vec::new();
-        for (coefs, scale, base) in &rr {
+        // 写しの溜めを頭から全部読む (周ごとに今の上限で右辺を作り直す)
+        let mut pos = 0usize;
+        for r in self.rlpp_rows_since(&mut pos) {
             if u.is_finite() {
-                note_row(&mut w, &idx, coefs, scale * u - base, &x);
+                let rhs = super::rcrow::rhs_at(r.scale, r.base, r.int_rhs, u);
+                note_row(&mut w, &idx, &r.coefs, rhs, &x);
             } else {
                 w.n += 1;
             }
