@@ -5,7 +5,7 @@ SCC_SRC=<コミット> python analysis/rootlpp_20261209/run.py [設定,...] [ス
 - 1 回の求解は scripts/run_miplib_benchmark.py --worker-ours、上限 + 300 秒で打ち切り。stderr から次を結果に残す:
   診断 LCGPROOF の行と閉じた理由の行 (analysis/lcgproof_20261207/run.py の pick と同じ形、result.lcg)、LINLEARN_EXT の行 (result.ext)。
   暫定解の履歴は result.trace (ENOMOTO_MIP_TRACE_INC)。行の cfg は「設定_t スレッド数」(lcgproof の summ.py と同じ形)。ログは logs/ (コミットしない)。
-- 前処理の秒は診断 ENOMOTO_MIP_DEBUG_PRETIME の `PRETIME total=` の行 (result.ext)。前処理の LCG の秒は `MIP: PRELCG summary` の行。
+- 前処理の秒は診断 ENOMOTO_MIP_DEBUG_PRETIME の `PRETIME total=` の行 (result.ext)。前処理の LP による固定の秒・LP の数は `MIP: LP probing pass` の行 (result.ext)。前処理の LCG の秒は `MIP: PRELCG summary` の行。
 - 環境変数 RP_PROBS (問題名のカンマ区切り) で問題を絞る。RP_OUT で結果のファイル名を変える (既定 res.jsonl)。"""
 import gzip, json, os, re, subprocess, sys, tempfile, time
 from pathlib import Path
@@ -23,6 +23,12 @@ CFGS = {
     "Rbp": {"ENOMOTO_MIP_ROOTLPP": "bp"},
     # 4T の本命: 根のカットのループと並べて手伝い 1 本で回し、打ち切り値を越えた子の LP の行を LCG に渡す (空いたコアがなければ R と同じ)
     "Rtw": {"ENOMOTO_MIP_ROOTLPP": "tw"},
+    # HEAD5 の 2026-12-10 の追加 (利用者の案): 前処理の LP による固定を切り (`x`)、その分を根の後の Rtw に置き換える
+    "Rtwx": {"ENOMOTO_MIP_ROOTLPP": "twx"},
+    # FcsJ の新形 (prelcgeff の APQJUKRome) と、それに Rtw・Rtwx を足したもの (HEAD5 の 2026-12-10 の比べ)
+    "N": {"ENOMOTO_MIP_PRELCG": "APQJUK", "ENOMOTO_MIP_ROOTLCG": "lo", "ENOMOTO_MIP_ROOTRESTART2": "me"},
+    "NRtw": {"ENOMOTO_MIP_PRELCG": "APQJUK", "ENOMOTO_MIP_ROOTLCG": "lo", "ENOMOTO_MIP_ROOTRESTART2": "me", "ENOMOTO_MIP_ROOTLPP": "tw"},
+    "NRtwx": {"ENOMOTO_MIP_PRELCG": "APQJUK", "ENOMOTO_MIP_ROOTLCG": "lo", "ENOMOTO_MIP_ROOTRESTART2": "me", "ENOMOTO_MIP_ROOTLPP": "twx"},
 }
 sys.path.insert(0, str(D.parent / "cbcimpl_20261029"))
 import probs as _p58  # noqa: E402
@@ -33,7 +39,8 @@ ths = sys.argv[2].split(",") if len(sys.argv) > 2 else ["4", "1"]
 seeds = [int(s) for s in sys.argv[3].split(",")] if len(sys.argv) > 3 else [1, 2]
 TL = int(sys.argv[4]) if len(sys.argv) > 4 else 60
 OUT = D / os.environ.get("RP_OUT", "res.jsonl")
-if os.environ.get("RP_PROBS"): PROBS = [p for p in PROBS if p in os.environ["RP_PROBS"].split(",")]
+# RP_PROBS は P58・lcgproof の外の問題 (cod105 など) も名で指せる
+if os.environ.get("RP_PROBS"): PROBS = os.environ["RP_PROBS"].split(",")
 LOGS = D / "logs"; LOGS.mkdir(exist_ok=True)
 
 done = set()
@@ -55,7 +62,7 @@ def parse(err):
     if len(pf) > 400: pf = pf[:100] + pf[-300:]
     keep = [l.strip()[:900] for l in lines if PAT.search(l)]
     ext = [l.strip() for l in lines if l.startswith("LINLEARN_EXT") or l.startswith("REGPROBE: ") or l.startswith("KNOWSCOPE")
-           or l.startswith("MIP: REGPROBE") or l.startswith("MIP: PRELCG M:") or l.startswith("MIP: PRELCG summary") or l.startswith("PRETIME total=") or "GAP1 u: LP probing" in l or l.startswith("MIP: STAGEEFF g") or l.startswith("MIP: ROOTLPP") or l.startswith("MIP: STAGEEFF r") or l.startswith("MIP: restart ")][-60:]
+           or l.startswith("MIP: REGPROBE") or l.startswith("MIP: PRELCG M:") or l.startswith("MIP: PRELCG summary") or l.startswith("PRETIME total=") or "GAP1 u: LP probing" in l or l.startswith("MIP: STAGEEFF g") or l.startswith("MIP: ROOTLPP") or l.startswith("MIP: STAGEEFF r") or l.startswith("MIP: restart ") or l.startswith("MIP: LP probing pass")][-60:]
     tr = [[float(t), float(z)] for _, t, z in (l.split() for l in lines if l.startswith("MIP-INC ") and len(l.split()) == 3)]
     # 問題の大きさの行 (MIP: REGPROBE size) と再スタートの判定・開始の行は全部残す (HEAD5 の依頼その 4 と大きさの追加)
     size = [l.strip() for l in lines if l.startswith("MIP: REGPROBE size")][:40]

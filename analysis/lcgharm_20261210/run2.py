@@ -4,8 +4,11 @@
   def = 既定 (w なし) は neos5・neos-911970 の種 1〜8 だけに足す (w の手間の減りを見る)。
 - 組: vol = neos5・neos-911970 (揺れが大きい) を種 1〜8、60 秒。lcgproof = analysis/lcgproof_20261207/picked.json の 19 問を種 1〜3、120 秒
   (nolcg では 300 秒だったが、19 問 × 4 腕 × 3 種で 19 時間を越えるので 120 秒にした。時間切れの問題は終わりの下界で比べる)。
+  watch = bnatt400 を種 1〜3、120 秒 (FinV の 1T の LCGBANK `y` で時間切れになった)。
   p58 = P58 (analysis/cbcimpl_20261029/probs.py) を種 1〜3、60 秒 (vol の 2 問は vol で回すので除く)。
-- どの腕にも診断 ENOMOTO_MIP_LCGHARM=1 を足す (解き方は変えない)。結果は res2.jsonl。同じ (組, 問題, 腕, 種, 版) の行は飛ばす。"""
+- どの腕にも診断 ENOMOTO_MIP_LCGHARM=1 を足す (解き方は変えない)。結果は res2.jsonl。同じ (組, 問題, 腕, 種) の行は飛ばす (版は行の src に書く)。
+- 12-10: 8d2db400f の c に、止めるときに同じ所を回り続ける傷があった。その版の wc・wpc の行は res2_cbug.jsonl に移し、直した 003509c77 で
+  回し直す。8d2db400f → 003509c77 の src の差は、c の直しと、既定切の ROOTLPP の x だけ (w・wp の道筋は同じ) なので、w・wp の行はそのまま使う。"""
 import gzip, json, os, random, re, resource, subprocess, sys, tempfile, time
 from pathlib import Path
 D = Path(__file__).resolve().parent
@@ -19,6 +22,8 @@ VOL = ["neos5", "neos-911970"]
 LP = [x["problem"] for x in json.loads((WT / "analysis/lcgproof_20261207/picked.json").read_text())["picked"]]
 JOBS = [("vol", p, list(range(1, 9)), 60, ["def", "w", "wp", "wc", "wpc"]) for p in VOL]
 JOBS += [("lcgproof", p, [1, 2, 3], 120, ["w", "wp", "wc", "wpc"]) for p in LP if p not in VOL]
+# bnatt400: FinV の 1T の LCGBANK `y` (同じ比) で 2 本とも時間切れになった問題。4T の `p` でも同じ傷が出ないかを見る
+JOBS += [("watch", "bnatt400", [1, 2, 3], 120, ["w", "wp", "wc", "wpc"])]
 JOBS += [("p58", p, [1, 2, 3], 60, ["w", "wp", "wc", "wpc"]) for p in probs.PROBS if p not in VOL]
 OUT = D / "res2.jsonl"
 LOGS = D / "logs"; LOGS.mkdir(exist_ok=True)
@@ -33,7 +38,7 @@ if OUT.exists():
         if l.strip():
             r = json.loads(l)
             if r["result"].get("status") not in ("crash", "fetch_error"):
-                done.add((r["set"], r["problem"], r["arm"], r["seed"], r["src"]))
+                done.add((r["set"], r["problem"], r["arm"], r["seed"]))
 
 PAT = re.compile(r"^LCGTHREAD: \{|LCGHARM|MIP: literal conflicts: added|MIP: restart|LCGTHREAD: closed")
 
@@ -63,7 +68,7 @@ for st, p, seeds, tl, arms0 in JOBS:
     for seed in seeds:
         arms = list(arms0); random.Random(f"{p}|{seed}").shuffle(arms)
         for arm in arms:
-            if (st, p, arm, seed, SRC) in done: continue
+            if (st, p, arm, seed) in done: continue
             mps = rb.fetch(p, WT / ".miplib_cache")
             res, err, wall = run(arm, seed, tl, mps)
             with gzip.open(LOGS / f"r2_{p}_{arm}_s{seed}_{SRC}.log.gz", "wt") as fo: fo.write(err)
