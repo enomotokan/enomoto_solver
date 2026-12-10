@@ -25,6 +25,10 @@ CFGS = {
     "Rtw": {"ENOMOTO_MIP_ROOTLPP": "tw"},
     # HEAD5 の 2026-12-10 の追加 (利用者の案): 前処理の LP による固定を切り (`x`)、その分を根の後の Rtw に置き換える
     "Rtwx": {"ENOMOTO_MIP_ROOTLPP": "twx"},
+    # FcsJ の新形 (prelcgeff の APQJUKRome) と、それに Rtw・Rtwx を足したもの (HEAD5 の 2026-12-10 の比べ)
+    "N": {"ENOMOTO_MIP_PRELCG": "APQJUK", "ENOMOTO_MIP_ROOTLCG": "lo", "ENOMOTO_MIP_ROOTRESTART2": "me"},
+    "NRtw": {"ENOMOTO_MIP_PRELCG": "APQJUK", "ENOMOTO_MIP_ROOTLCG": "lo", "ENOMOTO_MIP_ROOTRESTART2": "me", "ENOMOTO_MIP_ROOTLPP": "tw"},
+    "NRtwx": {"ENOMOTO_MIP_PRELCG": "APQJUK", "ENOMOTO_MIP_ROOTLCG": "lo", "ENOMOTO_MIP_ROOTRESTART2": "me", "ENOMOTO_MIP_ROOTLPP": "twx"},
 }
 sys.path.insert(0, str(D.parent / "cbcimpl_20261029"))
 import probs as _p58  # noqa: E402
