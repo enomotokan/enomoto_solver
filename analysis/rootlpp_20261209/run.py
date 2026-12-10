@@ -35,7 +35,8 @@ ths = sys.argv[2].split(",") if len(sys.argv) > 2 else ["4", "1"]
 seeds = [int(s) for s in sys.argv[3].split(",")] if len(sys.argv) > 3 else [1, 2]
 TL = int(sys.argv[4]) if len(sys.argv) > 4 else 60
 OUT = D / os.environ.get("RP_OUT", "res.jsonl")
-if os.environ.get("RP_PROBS"): PROBS = [p for p in PROBS if p in os.environ["RP_PROBS"].split(",")]
+# RP_PROBS は P58・lcgproof の外の問題 (cod105 など) も名で指せる
+if os.environ.get("RP_PROBS"): PROBS = os.environ["RP_PROBS"].split(",")
 LOGS = D / "logs"; LOGS.mkdir(exist_ok=True)
 
 done = set()
