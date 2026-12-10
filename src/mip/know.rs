@@ -167,6 +167,9 @@ struct Store {
     dropped_pre: u64,
     /// 読み手 `e` の数 (読んだ組, 探索役に足した組)
     read_e: [u64; 2],
+    /// 試作 `ENOMOTO_MIP_IBCARRY` ([`ib_set`]): 前の木の問題のプロービングの含意 (y, v, k, 上限か, b) (`MipProblem::implied_bounds` と同じ形)。
+    /// K1・K2 と同じく `map_cols`・`rebase`・`clear` で写す
+    ib: Vec<(u32, bool, u32, bool, f64)>,
 }
 
 static STORE: Mutex<Option<Store>> = Mutex::new(None);
@@ -253,6 +256,11 @@ pub(crate) fn cols() -> usize {
     timed(0, || with(|s| s.n).unwrap_or(0))
 }
 
+/// 木の問題に対称性の扱いを足したか ([`set_sym_active`] が立てた印。倉庫がなければ偽)
+pub(crate) fn sym_active() -> bool {
+    timed(1, || with(|s| s.sym_active).unwrap_or(false))
+}
+
 /// 木の問題に対称性の扱い (lex・orbitope の行、orbital fixing、鏡映など) を足した (以後、木で出た知識は `sym` を持つ)。
 /// [`begin`] の前に呼ばれるので、列の数を置く前の倉庫にも立てる。一度立てたら落とさない (安全な側)
 pub(crate) fn set_sym_active() {
@@ -325,12 +333,23 @@ impl Store {
         // K2 は 0-1 の文字なので、尺度が 1 の列だけ残す
         self.k2.retain(|e| d[(e.a / 2) as usize] == Some(1.0) && d[(e.b / 2) as usize] == Some(1.0));
         self.dropped_pre += (before - self.k1.len() - self.k2.len()) as u64;
+        // 含意: y は 0-1 の文字なので尺度 1 だけ、x_k は K1 と同じく値を尺度で割る (尺度は正: 呼び手が正でない尺度を None にする)
+        self.ib = self
+            .ib
+            .iter()
+            .filter_map(|&(y, v, k, u, b)| {
+                (d[y as usize] == Some(1.0)).then_some(())?;
+                let dk = d[k as usize]?;
+                Some((y, v, k, u, b / dk))
+            })
+            .collect();
     }
 
     fn clear(&mut self, n: usize) {
         self.dropped_pre += (self.k1.len() + self.k2.len()) as u64;
         self.k1.clear();
         self.k2.clear();
+        self.ib.clear();
         self.n = n;
     }
 
@@ -356,8 +375,37 @@ impl Store {
         };
         self.k2 = self.k2.iter().filter_map(|e| Some(K2 { a: lit(e.a)?, b: lit(e.b)?, ..*e })).collect();
         self.dropped += (before - self.k1.len() - self.k2.len()) as u64;
+        // 含意は両方の列が残るものだけ (消えた列は固定された列)
+        self.ib = self
+            .ib
+            .iter()
+            .filter_map(|&(y, v, k, u, b)| {
+                let (my, mk) = (map[y as usize], map[k as usize]);
+                (my != u32::MAX && mk != u32::MAX).then_some((my, v, mk, u, b))
+            })
+            .collect();
         self.n = keep.len();
     }
+}
+
+/// 試作 `ENOMOTO_MIP_IBCARRY` (既定は切、HEAD5 の依頼、analysis/ibcarry_20261210): 再スタートの子へプロービングの含意を持ち越す
+pub(crate) fn ibcarry_on() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| env_str!("ENOMOTO_MIP_IBCARRY").is_some_and(|v| v != "0" && v != "off"))
+}
+
+/// 木の問題の含意を倉庫に置く (前の物は置き換える)。倉庫の列の数が `n` と違えば何もしない
+pub(crate) fn ib_set(n: usize, ib: &[(u32, bool, u32, bool, f64)]) {
+    with(|s| {
+        if s.n == n {
+            s.ib = ib.to_vec();
+        }
+    });
+}
+
+/// 倉庫の含意 (写した後) を取り出す (倉庫の列の数が `n` と違えば空)
+pub(crate) fn ib_take(n: usize) -> Vec<(u32, bool, u32, bool, f64)> {
+    with(|s| if s.n == n { std::mem::take(&mut s.ib) } else { Vec::new() }).unwrap_or_default()
 }
 
 /// K1 に書く (列 `j` の上限 (`upper`) か下限を `v` に締めた。`fixed` はこれで固定になったか)

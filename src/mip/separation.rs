@@ -3437,6 +3437,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 }
                 super::linpre::note(offered, 0);
             }
+            // 試作 `ENOMOTO_MIP_LRNCUT` ([`super::lrncut`]): 学んだ 0-1 の節で今の LP 解を切るものを候補に足す (主の根だけ)
+            if super::lrncut::cut_on() && job.is_none() && !self.params.submip {
+                for (c, r, eff) in self.lrncut_cands(&x) {
+                    cands.push(Candidate { coefs: c, rhs: r, efficacy: eff, forced: false, src: sepprof::SRC_POOL, sub: super::lrncut::SUB, kind: 0 });
+                }
+            }
             if !sym_pool.is_empty() {
                 for (eff, k) in self.pool_violated(&x) {
                     if !sym_pool.contains(&k) {
@@ -3704,6 +3710,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let mut chosen = chosen;
             if super::linpre::on() {
                 super::linpre::note(0, chosen.iter().filter(|c| c.src == sepprof::SRC_POOL && c.sub == super::linpre::SUB).count());
+            }
+            if super::lrncut::cut_on() && job.is_none() && !self.params.submip {
+                super::lrncut::note_chosen(chosen.iter().filter(|c| c.src == sepprof::SRC_POOL && c.sub == super::lrncut::SUB).count());
+                if self.params.verbose {
+                    eprintln!("MIP: LRNCUT round {round}: {}", super::lrncut::stats_line());
+                }
             }
             // `ENOMOTO_MIP_FACEEFF` (既定): 選ばれたカットの本数を (面の頂点だけから, それ以外) に分け、手間あたりの本数を比べる。
             // 下界の伸びは両方に共通 (このラウンドの LP で一緒に効く) なので、本数の割合で分けると効率の比べでは約せる。面の頂点の方が
@@ -7357,6 +7369,70 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// 下界の伸びと手間を `SEPEFF facecut` の 1 行で出す。カットは実行可能領域で正しいものだけを足すので、答えは変わらない
     /// 閉じた (2026-11-21): 対象 50 問で伸びの中央 0、今の頂点でもう 1 回分離するだけ (`=x`) より下で、MPSEP oqmgs より良くなる見込みが薄い。
     /// 既定にはせず、スイッチは既定オフで残す (analysis/sepeff_20261120/README.md 4・6 節)
+    /// 試作 `ENOMOTO_MIP_ROWSYMH` の診断 `c` ([`super::rowsym::sym_cuts`]、ROWSYMH 段 1): 根のカットのループの後で、目的で崩れる行の対称性の
+    /// 不等式 cᵀ(x − τx) ≤ 0 (τ ∈ G_row) のうち根の LP 解で破れるものを数え、カットの選別にかけて足し、数周解き直したときの下界の伸びを
+    /// 1 行に出す (`MIP: ROWSYMH cuts ...`)。根の LP に行を足すので、その後の道筋は変わる (数えの診断 `d` だけなら変えない)
+    pub(super) fn rowsym_probe(&mut self) {
+        if !super::rowsym::cut_probe() || self.params.submip || self.time_up() {
+            return;
+        }
+        let p = self.p;
+        let t0 = std::time::Instant::now();
+        let obj0 = self.lp.objective() + p.offset;
+        let mut obj = obj0;
+        let mut first: Option<super::rowsym::CutStats> = None;
+        let mut added = 0usize;
+        let mut rounds = 0usize;
+        for _ in 0..5 {
+            if self.time_up() {
+                break;
+            }
+            let x = self.lp.col_values();
+            if x.len() != p.n {
+                break;
+            }
+            let (cuts, st) = super::rowsym::sym_cuts(p, &x);
+            let nviol = st.violated;
+            if first.is_none() {
+                first = Some(st);
+            }
+            let cands: Vec<Candidate> = cuts.into_iter().filter_map(|(c, r)| conf_candidate(c, r, &x)).collect();
+            if nviol == 0 || cands.is_empty() {
+                break;
+            }
+            let chosen = select_cuts(cands, 50, p);
+            if chosen.is_empty() {
+                break;
+            }
+            let rows: Vec<_> = chosen.iter().map(|c| (c.coefs.clone(), f64::NEG_INFINITY, c.rhs)).collect();
+            for c in &chosen {
+                self.add_to_pool(&c.coefs, c.rhs);
+            }
+            added += rows.len();
+            self.add_cut_rows(&rows);
+            let st = self.lp.solve(&SolveLimits { deadline: self.deadline, ..Default::default() });
+            rounds += 1;
+            if st != LpStatus::Optimal {
+                break;
+            }
+            obj = self.lp.objective() + p.offset;
+        }
+        let f = first.unwrap_or_default();
+        let gap = self.incumbent.as_ref().map(|(z, _)| z - obj0);
+        eprintln!(
+            "MIP: ROWSYMH cuts: tried {} violated {} (max {:.3e} sum {:.3e} relative), transposition inequalities {}; rounds {rounds} added {added}; \
+             root LP {obj0} -> {obj} (gain {:.3e}{}) ({:.3}s)",
+            f.tried,
+            f.violated,
+            f.max_v,
+            f.sum_v,
+            f.transpositions,
+            obj - obj0,
+            gap.filter(|g| *g > 0.0).map_or(String::new(), |g| format!(", of gap {:.3}", (obj - obj0) / g)),
+            t0.elapsed().as_secs_f64()
+        );
+    }
+
     pub(super) fn facecut_probe(&mut self) {
         if env_str!("ENOMOTO_MIP_FACECUT").is_none_or(|v| v == "0") || self.params.submip || self.time_up() {
             return;

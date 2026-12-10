@@ -2,7 +2,7 @@
 # PRELCG を既定にするかの判断材料の fuzz (analysis/regprobe_20261208/fuzz.sh の写し、REGPROBE は使わない): ENOMOTO_MIP_PRELCG=$2 (0 なら既定のまま)。
 # 最後に既知の解での確かめ (analysis/linlearn_20261207/fuzz_check.py、LINLEARN は切) と、EQLIT の fuzz (analysis/eqlit_20261209/fuzz_eqlit.py、
 # PRELCG は同じ値) も回す。
-# リポジトリの根から: bash analysis/prelcgeff_20261209/fuzz.sh <スレッド数> [PRELCG の値 (0)]
+# リポジトリの根から: bash analysis/prelcgeff_20261209/fuzz.sh <スレッド数> [PRELCG の値 (0)] [ROOTLCG の値 (0)] [ROOTRESTART2 の値 (0)]
 # ログは analysis/prelcgeff_20261209/fuzz_logs/ (コミットしない)。
 # 各本の始めに thrcheck.py で 2 問だけ回し、Model.solve に渡ったスレッド数を印字する (THREADS-SEEN {スレッド数: 回数})。
 set -u
@@ -10,7 +10,10 @@ cd "$(dirname "$0")/../.."
 for k in $(env | grep -o '^ENOMOTO_[A-Z0-9_]*'); do unset $k; done
 export ENOMOTO_MIP_THREADS=${1:?スレッド数}
 P=${2:-0}; [ "$P" != 0 ] && export ENOMOTO_MIP_PRELCG=$P
-L=analysis/prelcgeff_20261209/fuzz_logs/${P}_t$ENOMOTO_MIP_THREADS; mkdir -p $L
+# 3 番目: ENOMOTO_MIP_ROOTLCG の値 (0 なら切)、4 番目: ENOMOTO_MIP_ROOTRESTART2 の値 (0 なら切)
+R=${3:-0}; [ "$R" != 0 ] && export ENOMOTO_MIP_ROOTLCG=$R
+E2=${4:-0}; [ "$E2" != 0 ] && export ENOMOTO_MIP_ROOTRESTART2=$E2
+L=analysis/prelcgeff_20261209/fuzz_logs/${P}_${R}_${E2}_t$ENOMOTO_MIP_THREADS; mkdir -p $L
 G="env ENOMOTO_MIP_REL_GAP=1e-9"
 # run 名前 台本 問題数 [残りの引数...]
 run() {
