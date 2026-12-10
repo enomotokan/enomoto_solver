@@ -253,6 +253,11 @@ pub(crate) fn cols() -> usize {
     timed(0, || with(|s| s.n).unwrap_or(0))
 }
 
+/// 木の問題に対称性の扱いを足したか ([`set_sym_active`] が立てた印。倉庫がなければ偽)
+pub(crate) fn sym_active() -> bool {
+    timed(1, || with(|s| s.sym_active).unwrap_or(false))
+}
+
 /// 木の問題に対称性の扱い (lex・orbitope の行、orbital fixing、鏡映など) を足した (以後、木で出た知識は `sym` を持つ)。
 /// [`begin`] の前に呼ばれるので、列の数を置く前の倉庫にも立てる。一度立てたら落とさない (安全な側)
 pub(crate) fn set_sym_active() {
