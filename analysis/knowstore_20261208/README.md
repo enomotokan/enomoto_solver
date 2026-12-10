@@ -833,7 +833,8 @@ KNOWSCOPE_V: restart 1 know_ref 5.39000539179760017e4 prune_limit 5.390005391797
 - HEURCL・CUTCLQ の読み手は見送り (親 HEAD5 の判断: どちらも閉じた試作で、閉じた理由が「学びが溜まる前に終わる」・「根の時点で K2 が空」のため)。
   - ただし KNOWREAD=c は、CUTCLQ・GUBCOVER・CMIRCLQ と一緒に入れると、それらが使うクリークの表 (`clique_graph_get`) に K2 (札 Below(u)) を入れる。
     CUTCLQ などは「打ち切り値に頼りうる組が表にあれば使わない」決まりだが、c はその門を通らない。今の上限 ≤ u の組だけなので、それで作るカットは
-    木の刈りと同じ範囲 (上限より良い解) で正しい。その組み合わせを fuzz で確かめる (`fuzz_knowread_cq.sh`、1T・4T)。
+    木の刈りと同じ範囲 (上限より良い解) で正しい。その組み合わせ (KNOWREAD=c・CUTCLQ=1・GUBCOVER=1・CMIRCLQ=1) を fuzz 一式 15 本で、
+    本当の 1T・4T で回し、30 本とも誤答 0 (`fuzz_knowread_cq.sh`、`fuzz_knowread_cq_t1.out`・`fuzz_knowread_cq_t4.out`)。
 - K3 (学んだ不等式の行) の口の形を HNG2 (LRNCUT) と決めた。作るのは HNG2 が段 2 で 1 つの解き手の中の効きを確かめた後。
   - 1 本: { row, a, b, int_rhs, scope, src }、意味は Σ row_j x_j ≤ a + b·limit (limit は定数項込みの目的、Scope.below と同じ単位)。
     ROOTLPP の w 行は b = scale > 0 で札 Global (上限が下がるほど強くなるので 1 本で済む)。limit = +inf では b > 0 の行は使わない。
