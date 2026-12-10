@@ -13063,3 +13063,27 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
     - check_default: 全部一致 (答えは変わらない)。
     - 本当の 1T・4T の fuzz 16 本 (fuzz_symrestart を含む): 誤答 0 (`fuzz_def_t1.out`・`fuzz_def_t4.out`)。
     - cargo test: 501 通過。
+
+## 2026-12-10: 群の構造から完全オービトープを見つける (`ENOMOTO_MIP_ORBGRP` を既定 `m` で入れる (新)、`0`・`off` で前の形、`1` で部分の行列なし。親の依頼・利用者の承認)
+
+- ねらい (analysis/orbgrp_20261209):
+  - `find_orbitopes` は、各生成元が 0-1 の 2-巡回だけで行ごとにちょうど 2 列を入れ替える形しか受け付けない。
+  - 生成元の取り方が違うだけでオービトープを取りこぼす (SYMKEEP=cx の noswot で 1 → 0)。
+- 変えたこと (src/mip/symmetry.rs の `find_orbitopes_grp`、src/mip/mod.rs):
+  - `find_orbitopes` が使わなかった成分を対象にする。列の軌道を行にとり、行どうしの等変な対応を作る。
+  - 列の上の群を Schreier–Sims で求め、対称群 S_s なら完全オービトープにする。
+  - 隣の互換は、実際の置換に直してから全行で列の入れ替えとして働くか確かめる。
+  - `m`: 軌道の大きさがそろわない成分では、一番多い大きさ (3 以上) の軌道で部分の行列を作る。
+    - 入れ替えが行の外の整数列を動かすときは、列に恒等に働く元を掛けて消す。消せなければ使わない (rout の注意と同じ)。
+  - 2 列 (対合 1 本) は、0.1.7 から既定で止めている形なので拾わない。
+  - 手間の上限: Schreier–Sims の手間 `ENOMOTO_T_MIP_ORBGRP_WORK` (5e7)、列数 `ENOMOTO_T_MIP_ORBGRP_MAXS` (256)、記憶 `ENOMOTO_T_MIP_ORBGRP_MEM` (s·s·n ≤ 1e7)。
+- 確かめ (analysis/symdef_20261209、64 問 = P58 ∪ 対称 32 問、1T・4T、種 1〜3、60 秒):
+  - m / 前の既定: 1T 0.999 [0.987, 1.011]、4T 1.018 [0.980, 1.067]。中立。解けた数も同じか多い (1T 134/134、4T 159/157)。
+  - 群は 64 問とも前の既定と同じ。
+  - noswot は、SYMKEEP=cx と組むと 19×4 のオービトープが戻り、cx だけのときの後退が消える。
+  - 誤答 0 (腕どうしの最適値・時間切れの区間)。
+  - ORBGRP=m の fuzz (fuzzthreads の一式 1T・4T、symrestart 300 問): 誤答 0。
+  - 既定を変えた版で:
+    - check_default: 一致 (答えは変わらない)。
+    - 本当の 1T・4T の fuzz 一式と symrestart: 誤答 0 (analysis/symdef_20261209/fuzz_newdef_t{1,4}.out・fuzz_symrestart_newdef.out)。
+    - cargo test: 501 通過。
