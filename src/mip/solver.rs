@@ -8290,6 +8290,24 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
             eprintln!("MIP: LEARN2 p: {} conflict pairs in the implication table of the tree", e.len());
         }
     }
+    // 試作 `ENOMOTO_MIP_STRUCTCUT` の `k` ([`super::structcut`]): 大 M の順序の式の長さ 2 の節を木の定義域の含意の表に入れ
+    // (LCG の探索役は木の定義域を写して作るので、そこにも入る)、知識の倉庫の K2 に札 Global で書く。クリークのグラフは
+    // `q` のとき [`Self::clique_graph_get`] が足す
+    if super::structcut('k') && !params.submip {
+        let e = super::structcut_pairs(p);
+        if !e.is_empty() {
+            dom.add_implications(p.n, &e);
+            dom.queue_fixed_binaries(p);
+            if super::know::cols() == p.n {
+                for &(a, b) in e.iter() {
+                    super::know::k2_note(a, b, super::know::Scope::GLOBAL, super::know::Src::Struct);
+                }
+            }
+        }
+        if params.verbose {
+            eprintln!("MIP: STRUCTCUT k: {} big-M 2-literal clauses in the implication table of the tree (store {})", e.len(), super::know::cols() == p.n);
+        }
+    }
     let fail = |status, nodes| MipResult { status, x: None, objective: None, best_bound: f64::INFINITY, nodes, lp_iterations: 0 };
     if let Some(sn) = &snap {
         for j in 0..p.n {
