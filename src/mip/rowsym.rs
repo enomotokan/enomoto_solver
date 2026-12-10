@@ -21,10 +21,32 @@ pub(crate) fn diag() -> bool {
     env_str!("ENOMOTO_MIP_ROWSYMH").is_some_and(|v| v.contains('d'))
 }
 
-/// `h` (段 2、ヒューリスティクス): FJ・Local-MIP が出した解に G_row の入れ替え (塊の割当と生成元の貪欲) を施し、良くなれば暫定解にして
-/// 次の始点にする ([`improve_point`])。G_row は前処理の後の検出の後に 1 回だけ検出する ([`post`])
+/// `h` (段 2、ヒューリスティクス、1T・4T 共通): 新しい暫定解が入るたびに (出どころは問わない)、その解に G_row の入れ替え (塊の割当と
+/// 生成元の貪欲) を施し、良くなれば暫定解にする ([`improve_point`]・[`push_pending`])。G_row は前処理の後の検出の後に 1 回だけ検出する ([`post`])
 pub(crate) fn heur() -> bool {
-    env_str!("ENOMOTO_MIP_ROWSYMH").is_some_and(|v| v.contains('h'))
+    env_str!("ENOMOTO_MIP_ROWSYMH").is_some_and(|v| v.contains('h') || v.contains('f'))
+}
+
+/// `f` (4T の根の FJ のスレッドだけの追加、`h` を含む): FJ・Local-MIP の中で、入れ替えた解を次の始点 (Local-MIP の始点) にも使う
+pub(crate) fn fj_restart() -> bool {
+    env_str!("ENOMOTO_MIP_ROWSYMH").is_some_and(|v| v.contains('f'))
+}
+
+thread_local! {
+    /// `h`: 暫定解の受け取りの中で入れ替えて良くなった解 (受け取りの終わりで受け取り直す)
+    static PENDING: std::cell::RefCell<Option<Vec<f64>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// `h`: 暫定解 `x` (空間 `p`) を入れ替えて良くなれば、受け取り直す解として控える
+pub(crate) fn push_pending(p: &MipProblem, x: &[f64]) {
+    if let Some(y) = improve_point(p, x) {
+        PENDING.with(|c| *c.borrow_mut() = Some(y));
+    }
+}
+
+/// `h`: 控えた解を取り出す
+pub(crate) fn take_pending() -> Option<Vec<f64>> {
+    PENDING.with(|c| c.borrow_mut().take())
 }
 
 /// [`heur`] の材料: 木の問題の列の数、G_row の生成元と逆元 (動く列の表つき)、完全オービトープの塊
@@ -134,7 +156,7 @@ pub(crate) fn with_space<T>(ok: bool, f: impl FnOnce() -> T) -> T {
 
 /// `h`: このスレッドの FJ・Local-MIP の問題 `p` で、入れ替えを施してよいか (呼び手が同じ空間と言い、列の数も同じ)
 pub(crate) fn space_ok(p: &MipProblem) -> bool {
-    heur() && SPACE_OK.with(|c| c.get()) && HEUR.read().ok().and_then(|h| h.as_ref().map(|h| h.n == p.n)).unwrap_or(false)
+    fj_restart() && SPACE_OK.with(|c| c.get()) && HEUR.read().ok().and_then(|h| h.as_ref().map(|h| h.n == p.n)).unwrap_or(false)
 }
 
 /// `h` の数えの 1 行 (G_row がなければ `None`)

@@ -11719,6 +11719,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 if super::rowsym::diag() {
                     super::rowsym::note_incumbent(&x);
                 }
+                // 試作 `ENOMOTO_MIP_ROWSYMH` の `h`: 受け取った暫定解に行だけの群の入れ替えを施し、良くなれば受け取りの終わりで受け取り直す
+                // (空間は対称性の行を足す前の問題。列の数が G_row の問題と違えば何もしない)
+                if super::rowsym::heur() {
+                    let sp: &MipProblem = self.orig.as_deref().unwrap_or(self.p);
+                    super::rowsym::push_pending(sp, &x);
+                }
             }
             // 試作 `ENOMOTO_MIP_POLISH_BG` ([`polish_bg`]): 暫定解の研磨を頼む (木の判断には使わない)
             if polish_bg('i') && !self.params.submip {
@@ -11837,6 +11843,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     );
                 }
             }
+        }
+        // 試作 `ENOMOTO_MIP_ROWSYMH` の `h`: 入れ替えて良くなった解を受け取り直す (受け取り直した解は、入れ替えても良くならないので繰り返さない)
+        if let Some(y) = super::rowsym::take_pending() {
+            let label = std::mem::replace(&mut self.heur_label, "ROWSYMH");
+            let b2 = self.try_incumbent(y);
+            self.heur_label = label;
+            return better || b2;
         }
         better
     }
@@ -16181,7 +16194,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                                 // 尺度も変えないときだけ、FJ・Local-MIP の中の解にも施して始点にする ([`super::rowsym::with_space`])
                                 let on_sol = |x: &[f64]| {
                                     let y = map(x.to_vec());
-                                    let y = if super::rowsym::heur() { super::rowsym::improve_point(&pc, &y).unwrap_or(y) } else { y };
+                                    let y = if super::rowsym::fj_restart() { super::rowsym::improve_point(&pc, &y).unwrap_or(y) } else { y };
                                     fjl_box.lock().unwrap().push(y)
                                 };
                                 let same = q.n == pc.n && post.is_empty() && sc.as_ref().as_ref().is_none_or(|s| s.d.iter().all(|&d| d == 1.0));
