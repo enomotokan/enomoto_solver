@@ -8290,6 +8290,24 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
             eprintln!("MIP: LEARN2 p: {} conflict pairs in the implication table of the tree", e.len());
         }
     }
+    // 試作 `ENOMOTO_MIP_STRUCTCUT` の `k` ([`super::structcut`]): 大 M の順序の式の長さ 2 の節を木の定義域の含意の表に入れ
+    // (LCG の探索役は木の定義域を写して作るので、そこにも入る)、知識の倉庫の K2 に札 Global で書く。クリークのグラフは
+    // `q` のとき [`Self::clique_graph_get`] が足す
+    if super::structcut('k') && !params.submip {
+        let e = super::structcut_pairs(p);
+        if !e.is_empty() {
+            dom.add_implications(p.n, &e);
+            dom.queue_fixed_binaries(p);
+            if super::know::cols() == p.n {
+                for &(a, b) in e.iter() {
+                    super::know::k2_note(a, b, super::know::Scope::GLOBAL, super::know::Src::Struct);
+                }
+            }
+        }
+        if params.verbose {
+            eprintln!("MIP: STRUCTCUT k: {} big-M 2-literal clauses in the implication table of the tree (store {})", e.len(), super::know::cols() == p.n);
+        }
+    }
     let fail = |status, nodes| MipResult { status, x: None, objective: None, best_bound: f64::INFINITY, nodes, lp_iterations: 0 };
     if let Some(sn) = &snap {
         for j in 0..p.n {
@@ -20182,6 +20200,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
             first = false;
             self.nodes += 1;
             self.nl_begin(node.lcgk);
+            // 試作 `ENOMOTO_MIP_ROWSYMH` の診断 `t` (解き方は変えない): ノードの重みを数え、最初の LP 解で不等式の破れを見る
+            let rs_tree = super::rowsym::tree_diag() && !self.params.submip;
+            if rs_tree {
+                super::rowsym::tree_node(node.depth);
+            }
+            let mut rs_viol: Option<f64> = None;
+            let mut rs_obj = f64::NEG_INFINITY;
             // 診断 `ENOMOTO_MIP_LCGPROOF`: 前の行から 1 割 (少なくとも 0.1 秒) 進んだら 1 行
             if lcgproof_on() && !self.params.submip && self.pool_tid == 0 {
                 let t = self.start.elapsed().as_secs_f64();
@@ -21271,6 +21296,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 xp("m_lpstat");
                 self.node_lp_opt = true;
                 node_obj = self.lp.objective() + self.p.offset;
+                if rs_tree {
+                    rs_obj = node_obj;
+                    if rs_viol.is_none() {
+                        let x = self.lp.col_values();
+                        rs_viol = Some(super::rowsym::tree_probe(self.p, &x));
+                    }
+                }
                 if let Some(obj0) = nra_pending.take() {
                     self.nra_rho[usize::from(node_obj <= obj0 + 1e-6 * (1.0 + obj0.abs()))] += 1;
                 }
@@ -22606,6 +22638,16 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 // 解き直しで刈れた (rp_obj が打ち切り値以上) ときも、その値までは上がったとして観測する
                 let g = if rp_obj.is_finite() { rp_obj - po } else { rp_obj0 - po };
                 self.pc.add_observation(j, up, delta, g);
+            }
+            if let Some(v) = rs_viol {
+                let how = if action.as_ref().is_some_and(|b| b.is_some()) {
+                    1
+                } else if action.is_none() && rs_obj >= self.prune_limit() {
+                    0
+                } else {
+                    2
+                };
+                super::rowsym::tree_close(node.depth, v, how);
             }
             let Some(branch) = action else {
                 self.nl_close(node.depth);

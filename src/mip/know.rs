@@ -104,9 +104,11 @@ pub(crate) enum Src {
     Lcg,
     /// そのほか (木の固定をまとめて入れる所など)
     Other,
+    /// 行の構造から自明に成り立つ節 (試作 `ENOMOTO_MIP_STRUCTCUT` の `k`: 大 M の順序の式の長さ 2 の節)
+    Struct,
 }
 
-const NSRC: usize = 11;
+const NSRC: usize = 12;
 
 fn src_name(s: Src) -> &'static str {
     match s {
@@ -121,6 +123,7 @@ fn src_name(s: Src) -> &'static str {
         Src::Probe => "probe",
         Src::Lcg => "lcg",
         Src::Other => "other",
+        Src::Struct => "struct",
     }
 }
 
@@ -507,7 +510,7 @@ fn prof_line() -> String {
     format!(", \"prof\": {{{}}}", v.join(", "))
 }
 
-const SRCS: [Src; NSRC] = [Src::RedCost, Src::ObjProp, Src::LpProbe, Src::ObjProbe, Src::Conflict, Src::TreeCommon, Src::RegProbe, Src::Helper, Src::Probe, Src::Lcg, Src::Other];
+const SRCS: [Src; NSRC] = [Src::RedCost, Src::ObjProp, Src::LpProbe, Src::ObjProbe, Src::Conflict, Src::TreeCommon, Src::RegProbe, Src::Helper, Src::Probe, Src::Lcg, Src::Other, Src::Struct];
 
 #[cfg(test)]
 mod tests {
