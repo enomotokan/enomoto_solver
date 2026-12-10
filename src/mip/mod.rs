@@ -8747,7 +8747,8 @@ fn presolve_mip_depth(p: &MipProblem, verbose: bool, submip: bool, lp_probe_secs
             prelcg::Round::Same => {}
         }
     }
-    if let Some(secs) = lp_probe_secs {
+    // 試作 `ENOMOTO_MIP_ROOTLPP` の `x` ([`solver::rootlpp`]): 前処理の LP による固定だけを飛ばし、根の後の LP プロービングに任せる
+    if let Some(secs) = lp_probe_secs.filter(|_| !solver::rootlpp('x')) {
         match pre_staged("lpprobe", &mut prob, |q| lp_probe(q, verbose, secs, true)) {
             None => return Some(Presolved::Infeasible),
             Some(fixed) if fixed > 0 && env_str!("ENOMOTO_MIP_LP_PROBE_NO_REPRESOLVE").is_none() => {
