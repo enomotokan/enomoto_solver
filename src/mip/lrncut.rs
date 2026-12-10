@@ -140,6 +140,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
             if !global && !(u.is_finite() && pl.is_finite() && pl <= u) {
                 continue;
             }
+            if env_str!("ENOMOTO_MIP_LRNCUT_DBG").is_some() && c.iter().any(|&(j, upper, v)| j < n && p.is_int[j] && self.dom.global_lo[j] >= 0.0 && self.dom.global_up[j] <= 1.0 && if upper { v < 0.0 } else { v > 1.0 }) {
+                eprintln!("LRNCUT dbg: clause with a literal that never holds on a 0-1 column: u {u:.6e} limit {pl:.6e} clause {c:?} bounds (j, p lo, p up, global lo, global up) {:?}", c.iter().map(|&(j, _, _)| (j, p.col_lo[j], p.col_up[j], self.dom.global_lo[j], self.dom.global_up[j])).collect::<Vec<_>>());
+            }
             if !c.iter().all(|&(j, upper, v)| j < n && p.is_int[j] && self.dom.global_lo[j] >= 0.0 && self.dom.global_up[j] <= 1.0 && ((upper && (0.0..1.0).contains(&v)) || (!upper && v > 0.0 && v <= 1.0))) {
                 continue;
             }
@@ -169,7 +172,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             CUT_STATS[if global { 0 } else { 1 }].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             if env_str!("ENOMOTO_MIP_LRNCUT_DBG").is_some() {
-                eprintln!("LRNCUT dbg: u {u:.6e} limit {pl:.6e} clause {c:?} row {coefs:?} <= {rhs} eff {eff:.4}");
+                eprintln!("LRNCUT dbg: u {u:.6e} limit {pl:.6e} clause {c:?} row {coefs:?} <= {rhs} eff {eff:.4} bounds {:?}", c.iter().map(|&(j, _, _)| (j, p.col_lo[j], p.col_up[j], self.dom.global_lo[j], self.dom.global_up[j])).collect::<Vec<_>>());
             }
             out.push((coefs, rhs, eff));
         }
