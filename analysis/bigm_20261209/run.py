@@ -1,4 +1,4 @@
-"""大 M の試作の計測を回す: python analysis/bigm_20261209/run.py K 分担表 結果 (analysis/lcgdup_20261208/run_c4.py の写しで、診断 MIP: BIGMPROP の行も残す)
+"""大 M の試作の計測を回す: python analysis/bigm_20261209/run.py K 分担表 結果 (analysis/lcgdup_20261208/run_c4.py の写しで、診断 MIP: BIGMPROP・BIGMCYC の行と、終わりの LP の行数・反復・手間 (TICKS) の行も残す)
 (run_ab.py の写し。加えて診断 ENOMOTO_MIP_LCGDUP の行 (エンジンごとに 1 行) を全部 result.lcg.dup に残す (多ければ頭と尻の 200 行)。)
 (analysis/prelcg_wide_20261206/run.py の写し。標準エラーから診断 ENOMOTO_MIP_LCGPROOF の行・閉じた理由の行・LCGTHREAD・LCGBANK・PRELCG の行を result.lcg に残す。設定の環境変数と BUILD は分担表 (plan.py が作る shards.json) から読む)。
 - 分担表の K 番目の [問題, 設定, 種, 上限, 集合] を順に解き、res_sK.jsonl (既定) に 1 行ずつ足す。各行に集合 (g・guard)・commit・機械を書く。
@@ -68,7 +68,7 @@ def rss_mb(pid):
     return 0.0
 
 
-PAT = re.compile(r"MIP: PRELCG summary|MIP: PRELCG round \d+: (closed|the problem is infeasible)|the presolve LCG continued in the root LP|closed the gap to the prune limit|LCGTHREAD: closed at|ROOTLCG: .*closed true|CLOSESTOP: the tree was closed|objective bisection closed|^LCGTHREAD: \{|MIP: LCGBANK leaves|MIP: literal conflicts: added|MIP: restart|^LCGWASTE: \{|MIP: BIGMPROP|MIP: BIGMCYC")
+PAT = re.compile(r"MIP: PRELCG summary|MIP: PRELCG round \d+: (closed|the problem is infeasible)|the presolve LCG continued in the root LP|closed the gap to the prune limit|LCGTHREAD: closed at|ROOTLCG: .*closed true|CLOSESTOP: the tree was closed|objective bisection closed|^LCGTHREAD: \{|MIP: LCGBANK leaves|MIP: literal conflicts: added|MIP: restart|^LCGWASTE: \{|MIP: BIGMPROP|MIP: BIGMCYC|^MIP: +[0-9.]+s nodes|^MIP: TICKS|MIP: after root heuristics|^TRSTAT: tree start|^MIP: node diag")
 PROOF = "MIP: LCGPROOF "
 
 
