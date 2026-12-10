@@ -3653,6 +3653,8 @@ pub(crate) struct WorkPool {
     pub(super) rcs_root: super::rcstrong::SharedRoot,
     inner: std::sync::Mutex<PoolInner>,
     /// 試作 `ENOMOTO_MIP_LCGTHREAD` の `e` ([`super::lcgthread`]): LCG のスレッドとの受け渡し箱と、入れ替わりのスレッドの番号
+    /// LCGTHREAD の `w`: 共有の待ち行列の開いた重み ([`PoolNodes::wsh_move`] が書く、f64 のビット)
+    wsh: std::sync::Arc<std::sync::atomic::AtomicU64>,
     pub(super) lcgt_swing: std::sync::OnceLock<(std::sync::Arc<super::lcgthread::Shared>, u32)>,
     /// 試作 `ENOMOTO_MIP_LCGTHREAD` の `q`: LCG の葉の LP の待ち行列を持つ受け渡し箱 (木のスレッドがノードの区切りで補助として解く)
     pub(super) lcgt_q: std::sync::OnceLock<std::sync::Arc<super::lcgthread::Shared>>,
@@ -4678,11 +4680,39 @@ struct PoolNodes {
     bytes: usize,
     /// `ENOMOTO_MIP_MEMB` の `c` (試作): 最後に詰めた基底 (兄弟が `MEM2` の `s` で同じ `Arc` を持つなら共有する)
     pack_last: Option<(std::sync::Weak<(Vec<VarStatus>, Vec<VarStatus>)>, std::sync::Arc<(crate::mip::lp::PackedStatus, crate::mip::lp::PackedStatus)>)>,
+    /// LCGTHREAD の `w` (analysis/lcgharm_20261210 の案 2): 深さ (2000 で頭打ち) ごとのノードの数と、それから出した開いた重み
+    /// Σ 0.5^深さ (f64 のビット)。入れ出しのたびに出し直し、錠の外から読む ([`WorkPool::wshared`])。
+    /// 深さの小さい順に `数 × 0.5^深さ` (どれも誤差なく表せる) を足すので、ずれは足し算の丸めだけで、入れ出しを重ねても溜まらない
+    depth_n: std::collections::BTreeMap<usize, u64>,
+    wsh: std::sync::Arc<std::sync::atomic::AtomicU64>,
 }
 
 impl PoolNodes {
     fn new() -> Self {
-        PoolNodes { v: Vec::new(), free: Vec::new(), by_lb: std::collections::BTreeSet::new(), by_est: std::collections::BTreeSet::new(), bytes: 0, pack_last: None }
+        PoolNodes {
+            v: Vec::new(),
+            free: Vec::new(),
+            by_lb: std::collections::BTreeSet::new(),
+            by_est: std::collections::BTreeSet::new(),
+            bytes: 0,
+            pack_last: None,
+            depth_n: std::collections::BTreeMap::new(),
+            wsh: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0f64.to_bits())),
+        }
+    }
+    /// LCGTHREAD の `w`: 深さごとの数を動かし、開いた重みを出し直して書く
+    fn wsh_move(&mut self, depth: usize, add: bool) {
+        let d = depth.min(2000);
+        if add {
+            *self.depth_n.entry(d).or_insert(0) += 1;
+        } else if let Some(c) = self.depth_n.get_mut(&d) {
+            *c -= 1;
+            if *c == 0 {
+                self.depth_n.remove(&d);
+            }
+        }
+        let w: f64 = self.depth_n.iter().map(|(&d, &c)| c as f64 * 0.5f64.powi(d as i32)).sum();
+        self.wsh.store(w.to_bits(), std::sync::atomic::Ordering::Release);
     }
     /// `ENOMOTO_MIP_MEM2` (試作): 持ち物を減らす。深いノード (同じ深さなら下界の大きいもの) から DSE 重みを (`basis` なら基底も)
     /// 捨て、減った大きさの目安が `target` に届いたらやめる。減った大きさの目安を返す。
@@ -4771,6 +4801,9 @@ impl PoolNodes {
             }
         }
         self.bytes += n.mem;
+        if lcgt_w() {
+            self.wsh_move(n.depth, true);
+        }
         let lb = super::queue::Key(n.lower_bound);
         let (e, d) = Self::est_key(&n);
         let id = match self.free.pop() {
@@ -4797,6 +4830,9 @@ impl PoolNodes {
             n.basis = Some(std::sync::Arc::new((p.0.unpack(), p.1.unpack())));
         }
         self.bytes = self.bytes.saturating_sub(n.mem);
+        if lcgt_w() {
+            self.wsh_move(n.depth, false);
+        }
         let (e, d) = Self::est_key(&n);
         self.by_lb.remove(&(super::queue::Key(n.lower_bound), id));
         self.by_est.remove(&(e, d, id));
@@ -4819,6 +4855,13 @@ impl PoolNodes {
 }
 
 /// `ENOMOTO_MIP_TREE1_POOL` (試作): 下界最小を取る番に共有の待ち行列も見る ([`Solver::tree1_pool_take`])。
+/// LCGTHREAD の `w` ([`super::lcgthread::has`]): 共有の待ち行列の開いた重みを入れ出しのたびに出し直して持つ。
+/// LCGTHREAD が切 (`0`) でも `e` がなくても、持つだけで解き方は変わらない
+fn lcgt_w() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| super::lcgthread::has('w'))
+}
+
 fn tree1_pool() -> bool {
     env_str!("ENOMOTO_MIP_TREE1_POOL").is_some()
 }
@@ -6259,6 +6302,7 @@ impl WorkPool {
         }
     }
     fn new(threads: usize, lo: Vec<f64>, up: Vec<f64>, pc: Pseudocost) -> Self {
+        let nodes = PoolNodes::new();
         WorkPool {
             nra_sh_leaves: [std::sync::atomic::AtomicU64::new(0), std::sync::atomic::AtomicU64::new(0)],
             nra_sh_gain: std::sync::Mutex::new([0.0; 2]),
@@ -6284,7 +6328,8 @@ impl WorkPool {
             pbg: Default::default(),
             pc: std::sync::Mutex::new(pc),
             bounds: std::sync::Mutex::new((lo, up)),
-            inner: std::sync::Mutex::new(PoolInner { nodes: PoolNodes::new(), busy: threads, done: false }),
+            wsh: nodes.wsh.clone(),
+            inner: std::sync::Mutex::new(PoolInner { nodes, busy: threads, done: false }),
             lcgt_swing: std::sync::OnceLock::new(),
             lcgt_q: std::sync::OnceLock::new(),
             slots: (0..threads).map(|_| ThreadSlot { lb: std::sync::atomic::AtomicU64::new(f64::INFINITY.to_bits()), ..Default::default() }).collect(),
@@ -19497,6 +19542,26 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 if (plunge.is_some() || !self.queue.is_empty())
                     && pool.lcgt_swing.get().is_some_and(|(sh, t)| *t == self.pool_tid && sh.role_lcg() && !sh.closed.load(std::sync::atomic::Ordering::Relaxed))
                 {
+                    // `c`: LCG がこの役で区切りを 1 つ終えるまでは、手元のノードを持ったまま待つ。役が木に戻れば続きから回す
+                    if super::lcgthread::has('c') {
+                        let sh = pool.lcgt_swing.get().map(|(sh, _)| sh.clone()).unwrap();
+                        let mut back = false;
+                        while sh.role_lcg() && sh.lcg_first_round() && !sh.closed.load(std::sync::atomic::Ordering::Relaxed) {
+                            if self.time_up() || pool.stop.load(std::sync::atomic::Ordering::Relaxed) || pool.fin.load(std::sync::atomic::Ordering::Acquire) {
+                                break;
+                            }
+                            std::thread::sleep(Duration::from_micros(200));
+                        }
+                        if !sh.role_lcg() || sh.closed.load(std::sync::atomic::Ordering::Relaxed) {
+                            back = true;
+                        }
+                        if super::lcgthread::harm_on() {
+                            super::lcgthread::HARM[if back { 4 } else { 5 }].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        }
+                        if back || self.time_up() || pool.stop.load(std::sync::atomic::Ordering::Relaxed) {
+                            continue;
+                        }
+                    }
                     if let Some(n) = plunge.take() {
                         self.queue.push(n);
                     }
@@ -19524,7 +19589,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 // `g`: 木が締めた大域の境界の数 (LCG の節から入った分を除く)
                 let gt = (self.dom.gtight_w - self.lcgt_gtight_lcg).max(0.0);
                 if let Some(h) = self.lcgt.as_ref() {
-                    h.sh.account(now, w, cnt, n_tree, gt);
+                    let lc = &self.lit_conflicts;
+                    let share = super::hybrid::lcg_use_share(lc.lcg_used_n, lc.lcg_stats[2]);
+                    h.sh.account(now, w, cnt, n_tree, gt, lc.lcg_stats[0], share);
                 }
                 if let Some(t) = harm_t {
                     super::lcgthread::HARM[0].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -25488,7 +25555,22 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let wt = |d: usize| 0.5f64.powi(d.min(2000) as i32);
         let own = wt(depth) + self.queue.iter().map(|n| wt(n.depth)).sum::<f64>();
         let Some(pool) = &self.pool else { return own };
-        let shared: f64 = pool.inner.lock().unwrap().nodes.iter().map(|n| wt(n.depth)).sum();
+        let shared: f64 = if lcgt_w() {
+            let v = f64::from_bits(pool.wsh.load(Ordering::Acquire));
+            // 診断 `ENOMOTO_MIP_LCGHARM`: 錠を取ってなめた値と突き合わせ、相対の差の最大を数える (64 回に 1 回)
+            if super::lcgthread::harm_on() && super::lcgthread::HARM[0].load(Ordering::Relaxed) % 64 == 0 {
+                let g = pool.inner.lock().unwrap();
+                let a: f64 = g.nodes.iter().map(|n| wt(n.depth)).sum();
+                let b = f64::from_bits(g.nodes.wsh.load(Ordering::Acquire));
+                drop(g);
+                let rel = (a - b).abs() / a.abs().max(f64::MIN_POSITIVE);
+                super::lcgthread::HARM[6].fetch_add(1, Ordering::Relaxed);
+                super::lcgthread::HARM[7].fetch_max(rel.to_bits(), Ordering::Relaxed);
+            }
+            v
+        } else {
+            pool.inner.lock().unwrap().nodes.iter().map(|n| wt(n.depth)).sum()
+        };
         let others: f64 = pool.slots.iter().enumerate().filter(|(i, _)| *i != self.pool_tid as usize).map(|(_, sl)| f64::from_bits(sl.wopen.load(Ordering::Relaxed))).sum();
         own + shared + others
     }

@@ -188,6 +188,15 @@ impl ArmStats {
 /// 貯えは [`Bank`] と同じ数え方: LCG の使った秒が q × w × (根の後からの秒) を下回り、その差が直前の 1 回の秒以上のときだけ回す。
 /// w は `HYBRID` の `w` と同じ比 (LCG の当たりの率の事後の平均 / 木の窓の当たりの率の事後の平均、どちらも一様の事前)。役の割合の上限 (0.25) は使わない。
 /// 1 回は再スタートの区切りごとに見て、貯えの秒に届くまで続ける (少なくとも 1 区切り)
+/// LCG の成果の付け方の比 (analysis/lcgharm_20261210 の案 1、LCGTHREAD の `p`。1T の LCGBANK の直しと同じ物差しにする):
+/// 木で LCG の節が締めにだけ使われた (矛盾には使われなかった) 窓の重みの減りのうち、LCG に付ける割合。
+/// `used` は木の溜めに入れた LCG の節のうち一度でも使われた数 ([`super::conflict_pool::LitConflictPool::lcg_used_n`])、
+/// `added` は木の溜めに入れた LCG の節の数 (`lcg_stats[2]`)。残り (1 − 比) は木の成果に付ける。比 1 で今の既定、比 0 で `k` と同じ。
+/// 閾値は置かない (足す 1・2 は数が 0 のときの事前の値)
+pub(crate) fn lcg_use_share(used: u64, added: u64) -> f64 {
+    ((used as f64 + 1.0) / (added as f64 + 2.0)).min(1.0)
+}
+
 pub(super) fn lcgbank(c: char) -> bool {
     static V: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
     // 既定は `pieqo` (2026-12-06 から。成果で配る、38 節。利用者の了承)。`pi` で前の既定 (25 節)、`0`・`off` で切、空は既定と同じ
