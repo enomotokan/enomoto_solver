@@ -1129,6 +1129,14 @@ impl MirEval {
     }
 
     fn efficacy(&self, beta: f64, delta: f64) -> Option<f64> {
+        self.efficacy_by(beta, delta, |i| self.int_terms[i].0 / delta)
+    }
+
+    /// [`Self::efficacy`] の本体。整数の項 `i` の `a / δ` を `at(i)` で受け取る ([`Self::efficacy_cached`] が控えから作る)。
+    /// `(fj − f0).max(0) / (1 − f0)` は fj ≤ f0 なら 0 なので、除算を飛ばす (1 − f0 > 0 なので値はビットで同じ: 0 / 正 = +0。
+    /// `fl + 0.0` は残す (fl = −0.0 のとき +0.0 にする)。HOTSPOT 2026-12-11、analysis/hotspot_20261211/README.md の候補 4)
+    #[inline]
+    fn efficacy_by(&self, beta: f64, delta: f64, at: impl Fn(usize) -> f64) -> Option<f64> {
         let b = beta / delta;
         let f0 = b - b.floor();
         if !f0_ok(f0, delta) || b.abs() > MAX_SCALE {
@@ -1138,10 +1146,12 @@ impl MirEval {
         let cs = 1.0 / (delta * (1.0 - f0));
         let mut act = cs * self.cont_act;
         let mut norm = cs * cs * self.cont_sq;
-        for &(a, yv) in &self.int_terms {
-            let at = a / delta;
-            let fj = at - at.floor();
-            let cj = at.floor() + (fj - f0).max(0.0) / (1.0 - f0);
+        let one_f0 = 1.0 - f0;
+        for (i, &(_, yv)) in self.int_terms.iter().enumerate() {
+            let at = at(i);
+            let fl = at.floor();
+            let e = (at - fl) - f0;
+            let cj = if e > 0.0 { fl + e / one_f0 } else { fl + 0.0 };
             act += cj * yv;
             norm += cj * cj;
         }
@@ -1150,6 +1160,31 @@ impl MirEval {
             return None;
         }
         Some(viol / norm.sqrt())
+    }
+
+    /// [`Self::efficacy`] と同じ値を、`a / δ` の控え `cache` ((δ, 全部の整数の項の a / δ, 2 の冪で縮めてよいか)) を使って計る。
+    /// δ が控えのある δ' の 1/2・1/4・1/8 (δ = δ' / q をビットで満たす) なら、a / δ = (a / δ') · q とする (q は 2 の冪で、a / δ' が 0 (a = 0) か
+    /// 正規化数で 2^±1000 の内なら、掛けても丸めは変わらず値はビットで同じ)。CMIR の δ の候補は元の δ と その 1/2・1/4・1/8 なので、
+    /// 候補の 3/4 で項ごとの除算を 1 回省く (HOTSPOT 2026-12-11 の候補 4)。控えにない δ は計って控えに足す
+    fn efficacy_cached(&self, beta: f64, delta: f64, cache: &mut Vec<(f64, Vec<f64>, bool)>) -> Option<f64> {
+        for (d0, ats, ok) in cache.iter() {
+            if !*ok {
+                continue;
+            }
+            for q in [2.0, 4.0, 8.0] {
+                if (d0 / q).to_bits() == delta.to_bits() {
+                    return self.efficacy_by(beta, delta, |i| ats[i] * q);
+                }
+            }
+        }
+        let ats: Vec<f64> = self.int_terms.iter().map(|&(a, _)| a / delta).collect();
+        const LO: f64 = 9.332636185032189e-302; // 2^-1000
+        const HI: f64 = 1.0715086071862673e301; // 2^1000
+        let normal = |x: f64| x.is_finite() && (LO..=HI).contains(&x.abs());
+        let ok = normal(delta) && ats.iter().zip(&self.int_terms).all(|(&x, &(a, _))| if x == 0.0 { a == 0.0 } else { normal(x) });
+        let e = self.efficacy_by(beta, delta, |i| ats[i]);
+        cache.push((delta, ats, ok));
+        e
     }
 
     /// `ENOMOTO_MIP_EFFFIX` の `m`: [`Self::efficacy`] と同じ値を、整数の項ごとの `a / δ` の切り捨てと端数 (`pre`、同じ δ で先に計ったもの) から計る
@@ -1164,8 +1199,11 @@ impl MirEval {
         let cs = 1.0 / (delta * (1.0 - f0));
         let mut act = cs * self.cont_act;
         let mut norm = cs * cs * self.cont_sq;
+        let one_f0 = 1.0 - f0;
         for (&(_, yv), &(fl, fj)) in self.int_terms.iter().zip(pre) {
-            let cj = fl + (fj - f0).max(0.0) / (1.0 - f0);
+            // [`Self::efficacy_by`] と同じく、fj ≤ f0 なら除算を飛ばす (値はビットで同じ)
+            let e = fj - f0;
+            let cj = if e > 0.0 { fl + e / one_f0 } else { fl + 0.0 };
             act += cj * yv;
             norm += cj * cj;
         }
@@ -1221,9 +1259,11 @@ fn cmir_terms_fast(vars: &CutVars, terms: Vec<Term>, beta: f64) -> Option<RawCut
     let mut best_old: Option<f64> = None;
     let mut kinds: Vec<usize> = Vec::new();
     let mut i = 0;
+    // a / δ の控え ([`MirEval::efficacy_cached`])
+    let mut at_cache: Vec<(f64, Vec<f64>, bool)> = Vec::new();
     while i < deltas.len() {
         let delta = deltas[i];
-        if let Some(eff) = ev.efficacy(beta, delta) {
+        if let Some(eff) = ev.efficacy_cached(beta, delta, &mut at_cache) {
             if best.is_none_or(|(_, e)| eff > e) {
                 best = Some((delta, eff));
                 best_i = i;
@@ -1241,7 +1281,7 @@ fn cmir_terms_fast(vars: &CutVars, terms: Vec<Term>, beta: f64) -> Option<RawCut
     if scipd {
         if let Some((d0, _)) = best {
             for q in [2.0, 4.0, 8.0] {
-                if let Some(e) = ev.efficacy(beta, d0 / q) {
+                if let Some(e) = ev.efficacy_cached(beta, d0 / q, &mut at_cache) {
                     if best.is_none_or(|(_, b)| e > b) {
                         best = Some((d0 / q, e));
                     }
@@ -1694,6 +1734,81 @@ mod tests {
             let a: f64 = cut.coefs.iter().map(|&(k, c)| c * pt[k]).sum();
             assert!(a <= cut.rhs + 1e-9, "valid point {pt:?} cut off");
         }
+    }
+
+    /// [`MirEval::efficacy_cached`] (a / δ の控え・fj ≤ f0 の除算の省き) が、前の形の式 (項ごとに a / δ と (fj − f0).max(0) / (1 − f0)) と
+    /// ビットで同じ値を返す (δ とその 1/2・1/4・1/8、0 の係数・負の係数・大小の係数を混ぜた乱数の行)。HOTSPOT 2026-12-11 の候補 4
+    #[test]
+    fn mir_efficacy_cached_matches_old_formula() {
+        let old = |ev: &MirEval, beta: f64, delta: f64| -> Option<f64> {
+            let b = beta / delta;
+            let f0 = b - b.floor();
+            if !f0_ok(f0, delta) || b.abs() > MAX_SCALE {
+                return None;
+            }
+            let rb = b.floor();
+            let cs = 1.0 / (delta * (1.0 - f0));
+            let mut act = cs * ev.cont_act;
+            let mut norm = cs * cs * ev.cont_sq;
+            for &(a, yv) in &ev.int_terms {
+                let at = a / delta;
+                let fj = at - at.floor();
+                let cj = at.floor() + (fj - f0).max(0.0) / (1.0 - f0);
+                act += cj * yv;
+                norm += cj * cj;
+            }
+            let viol = act - rb;
+            if viol <= 1e-6 || norm <= 0.0 {
+                return None;
+            }
+            Some(viol / norm.sqrt())
+        };
+        assert_eq!(9.332636185032189e-302f64.to_bits(), f64::from_bits((1023u64 - 1000) << 52).to_bits());
+        assert_eq!(1.0715086071862673e301f64.to_bits(), f64::from_bits((1023u64 + 1000) << 52).to_bits());
+        let mut seed = 123456789u64;
+        let mut rnd = || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed >> 11) as f64 / (1u64 << 53) as f64
+        };
+        let (mut some, mut cached) = (0, 0);
+        for _case in 0..20000 {
+            let n = 1 + (rnd() * 15.0) as usize;
+            let scale = [1e-3, 1.0, 7.0, 1e3, 1e-200, 1e200][(rnd() * 6.0) as usize];
+            let terms: Vec<Term> = (0..n)
+                .map(|k| {
+                    let r = rnd();
+                    let a = if r < 0.1 { 0.0 } else if r < 0.15 { -0.0 } else { (rnd() - 0.4) * 20.0 * scale };
+                    Term { k, a, int: rnd() < 0.8, comp: false, yv: rnd() * 3.0, yu: 3.0, sub: Sub::Simple }
+                })
+                .collect();
+            let ev = MirEval::new(&terms);
+            let beta = (rnd() - 0.3) * 50.0 * scale;
+            let mut cache = Vec::new();
+            let mut ds: Vec<f64> = Vec::new();
+            for t in &terms {
+                if t.int && t.a != 0.0 && ds.len() < 4 {
+                    ds.push(t.a.abs());
+                }
+            }
+            let base = ds.clone();
+            for d in base {
+                for q in [2.0, 4.0, 8.0] {
+                    ds.push(d / q);
+                }
+            }
+            for &d in &ds {
+                let o = old(&ev, beta, d);
+                let c = ev.efficacy_cached(beta, d, &mut cache);
+                assert_eq!(o.map(f64::to_bits), c.map(f64::to_bits), "delta {d} beta {beta} terms {:?}", terms.iter().map(|t| t.a).collect::<Vec<_>>());
+                assert_eq!(o.map(f64::to_bits), ev.efficacy(beta, d).map(f64::to_bits));
+                some += o.is_some() as usize;
+            }
+            cached += cache.len();
+        }
+        assert!(some > 1000, "効き目の値が出た数 {some}");
+        assert!(cached > 0);
     }
 
     /// `cmir_terms_fast` (`ENOMOTO_MIP_SEP_FAST`) が従来の `cmir_terms` と同じカットを作ることを乱数の行で確かめる
