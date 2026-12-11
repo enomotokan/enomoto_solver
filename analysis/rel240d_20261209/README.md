@@ -187,7 +187,8 @@ timeout 6900 python analysis/rel240d_20261209/run.py K         # → analysis/re
 | 10 | Hmfg | 12-11 | HEAD5 が直接割り当て |
 | 11 | Gsd6 | 12-11 | HEAD5 が直接割り当て |
 | 12 | FVQq | 12-11 | HEAD5 が直接割り当て |
-| 13〜15 | 未定 (ROWSYMH 段 3 の手伝いの後に HEAD5 が割り当て) | | |
+| 13 | Fd1i (session_01HrNYnFd1iwz3Vd6h7No3wd) | 12-11 11:09 | HEAD5 が直接割り当て |
+| 14〜15 | 未定 (ROWSYMH 段 3 の手伝いの後に HEAD5 が割り当て) | | |
 
 K4〜12 の台の報告は HEAD5 に届き、HEAD5 がまとめて J2UA へ転送する。
 
