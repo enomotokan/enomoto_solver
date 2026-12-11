@@ -16,7 +16,8 @@
 //! ([`super::solver::Solver::lcg_engine_run_under`])。
 //!
 //! 前段の手間の枠 (手間 = [`crate::ticks::total`]): 前段の成功 (解が出た・修理で救った・近傍が空と分かった) の事後の平均
-//! (成功 + 1)/(回数 + 2) に、サブ MIP 1 本の手間の平均 (まだ測っていなければ今のサブ MIP の時間の上限の手間) を掛けたもの。
+//! (成功 + 1)/(回数 + 2) に、サブ MIP 1 本の手間の平均を掛けたもの (まだ測っていなければ、今のサブ MIP の時間の上限の手間と、
+//! この求解がここまでに使った手間の小さい方)。
 //! 決め打ちの比を置かず、前段の成果で次の枠が伸び縮みする。
 //!
 //! 文字:
@@ -83,7 +84,7 @@ pub(super) fn reset() {
     }
 }
 
-/// 全スレッドの合計を出す (外側の求解の終わり、`ENOMOTO_MIP_LOG`)
+/// 全スレッドの合計を標準エラーに出す (外側の求解の終わり、試作を付けた回だけ)
 pub(super) fn summary() {
     for (k, s) in STATS.iter().enumerate() {
         let v: Vec<u64> = s.iter().map(|a| a.load(Relaxed)).collect();
@@ -277,9 +278,11 @@ impl<'a, L: super::lp_api::MipLp> super::solver::Solver<'a, L> {
             }
         }
         let mut eng = self.sublcg.eng.take().unwrap();
-        // 手間の枠 (まだサブ MIP を測っていなければ、今のサブ MIP の時間の上限を手間 (1e9 手間 = 1 秒) にしたもの)
+        // 手間の枠 (まだサブ MIP を測っていなければ、今のサブ MIP の時間の上限を手間 (1e9 手間 = 1 秒) にしたものと、
+        // この求解がここまでに使った手間の小さい方。小さい問題で最初の前段が求解の全部より長くならないように)
         let (tl, _) = self.submip_time_limit();
-        let budget = self.sublcg.budget(tl.max(0.0) * 1e9);
+        let spent = (crate::ticks::total() - self.ticks0).max(0.0);
+        let budget = self.sublcg.budget((tl.max(0.0) * 1e9).min(spent));
         // 手間の枠で止める (同じ種なら道筋が時刻によらない)。壁時計の期限は枠の秒 (1e9 手間 = 1 秒) の 10 倍の安全網
         // (`ENOMOTO_MIP_DET1T` の `k` と同じ形)
         let secs_cap = self.secs_left().min(budget * 1e-8);
