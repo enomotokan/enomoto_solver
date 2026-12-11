@@ -3641,10 +3641,14 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
         rowsym::front(p, if presolve_work() { tc * presolve_work_safe() } else { tc }, caps);
     }
     let presolved = if use_presolve {
-        match side.as_ref().filter(|s| s.time_shared()) {
+        // 試作 `ENOMOTO_MIP_FMELIM` は外側の最初の解きの最初の前処理の呼び出しだけで回す (再スタートでは回さない、analysis/fmelim_20261211 の 6 節)
+        crate::presolve::set_fmelim_allowed(outer_first(&params));
+        let r = match side.as_ref().filter(|s| s.time_shared()) {
             Some(s) => crate::cancel::with_yield(s.hook(), || presolve_mip(p, params.verbose, pre_submip, lp_probe_secs)),
             None => presolve_mip(p, params.verbose, pre_submip, lp_probe_secs),
-        }
+        };
+        crate::presolve::set_fmelim_allowed(false);
+        r
     } else {
         None
     };
@@ -4757,6 +4761,12 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
                 // 試作 `ENOMOTO_MIP_ROWSYMH` の `h`: 入れ替えの数えを 1 行
                 if rowsym::heur() && outer_level && params.verbose {
                     if let Some(l) = rowsym::heur_line() {
+                        eprintln!("{l}");
+                    }
+                }
+                // 試作 `ENOMOTO_MIP_ROWSYMH` の `g`: 支配のカットの数えを 1 行
+                if rowsym::dom_cuts() && outer_level {
+                    if let Some(l) = rowsym::dom_line() {
                         eprintln!("{l}");
                     }
                 }
@@ -6614,7 +6624,7 @@ fn add_symmetry_rows(prob: MipProblem, params: &MipParams, postsolve: &mut Vec<c
     }
     // 試作 `ENOMOTO_MIP_ROWSYMH` の `d` ([`rowsym::post`]): 木の問題の G_row を検出し、検出した G と並べて出す
     // `h` ([`rowsym::improve_point`]) も、ここで検出した G_row を使う
-    if (rowsym::diag() || rowsym::heur() || rowsym::tree_diag()) && !in_sub && !restart {
+    if (rowsym::diag() || rowsym::heur() || rowsym::tree_diag() || rowsym::dom_cuts()) && !in_sub && !restart {
         let gens: &[Vec<usize>] = sym.as_ref().map(|s| &s.generators[..]).unwrap_or(&[]);
         rowsym::post(&prob, gens, sym_time, sym_caps, verbose);
     }
@@ -13886,11 +13896,27 @@ fn free_column_components_int(p: &MipProblem, drop: &[bool]) -> Vec<(usize, usiz
     s
 }
 
+/// 診断 `ENOMOTO_MIP_DEBUG_PRESOLVED_MPS=ファイル` (既定では使わない。動きは変えない。analysis/dwscan_20261211): 外側の問題の最初の
+/// 前処理の後 (再スタートの前) の問題を自由 MPS 形式 ([`MipProblem::write_mps`]、列 `c<j>`・行 `r<i>`) で書き出す。`.part` に書いてから
+/// 名前を変えるので、ファイルができた時点で書き終わっている。既にあれば書かない
+fn dump_presolved_mps(p: &MipProblem, restarts: u32, stage: &str) {
+    let Some(path) = env_str!("ENOMOTO_MIP_DEBUG_PRESOLVED_MPS") else { return };
+    if restarts > 0 || !stage.starts_with("after presolve") || std::path::Path::new(path).exists() {
+        return;
+    }
+    let part = format!("{path}.part");
+    if p.write_mps(&part).is_ok() {
+        let _ = std::fs::rename(&part, path);
+        eprintln!("MIP: DEBUG_PRESOLVED_MPS: wrote {path} ({} rows, {} columns, {stage})", p.m, p.n);
+    }
+}
+
 /// 診断 `ENOMOTO_MIP_DEBUG_COMPONENTS` (既定では使わない。動きは変えない): 外側の問題の前処理の後 (再スタートの後も) に、自由な列の
 /// 連結成分 ([`free_column_components_int`]: 2 列以上の行がつなぐ) を 1 行出す。2 列以上の成分の数、最大の成分の列の数と自由な列に
 /// 占める割合、1 列だけの成分の数、大きい成分から 8 つの「列の数/整数列の数」、数えるのにかかった時間。
 /// 元の問題を成分ごとに分けて解く案 (SCIP の presol components に当たるもの) の見込みを数える (analysis/components_20261201/)
 pub(crate) fn report_outer_components(p: &MipProblem, restarts: u32, stage: &str) {
+    dump_presolved_mps(p, restarts, stage);
     if env_str!("ENOMOTO_MIP_DEBUG_COMPONENTS").is_none() {
         return;
     }

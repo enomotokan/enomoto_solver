@@ -1670,6 +1670,11 @@ pub(super) struct Solver<'a, L: MipLp> {
     pub(super) sep_local: bool,
     /// `ENOMOTO_MIP_LOCALCUT`: LP に入っている局所カットの番号 (そのノードの処理の終わりに外す)。空でない間は LP の行から大域の証明を作らない
     pub(super) local_cut_ids: Vec<u64>,
+    /// 試作 `ENOMOTO_MIP_ROWSYMH` の `g` ([`super::rowsym::dom_cuts`]): LP に入れた支配のカットの番号 (全部の最適解で成り立つが実行可能解の全部では
+    /// 成り立たない行。再スタートの持ち越し・サブ MIP の写しから除く)。年齢で外れたものも残る (番号は使い回さない)
+    pub(super) dom_cut_ids: std::collections::HashSet<u64>,
+    /// `g`: 0 = まだ確かめていない、1 = この解き手の問題で使える、2 = 使わない
+    pub(super) dom_ready: u8,
     /// `ENOMOTO_MIP_LOCALCUT`: このラウンドの大域の分離の候補の指紋 (局所の分離で同じものを捨てる)
     pub(super) localcut_gfp: std::collections::HashSet<u64>,
     /// `ENOMOTO_MIP_LOCALCUT` の診断: (局所の分離のラウンド, 局所の候補, 大域の候補と同じで捨てた候補, 加えた局所カット, 外した局所カット)
@@ -8764,6 +8769,8 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         ls_chains: None,
         sep_local: false,
         local_cut_ids: Vec::new(),
+        dom_cut_ids: std::collections::HashSet::new(),
+        dom_ready: 0,
         localcut_gfp: std::collections::HashSet::new(),
         localcut_stats: [0; 5],
         lc_gain: 0.0,
@@ -20223,6 +20230,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             let mut rs_viol: Option<f64> = None;
             let mut rs_obj = f64::NEG_INFINITY;
+            // 試作 `ENOMOTO_MIP_ROWSYMH` の `g`: このノードで支配のカットを入れたラウンドの数
+            let mut dom_rounds = 0usize;
             // 診断 `ENOMOTO_MIP_LCGPROOF`: 前の行から 1 割 (少なくとも 0.1 秒) 進んだら 1 行
             if lcgproof_on() && !self.params.submip && self.pool_tid == 0 {
                 let t = self.start.elapsed().as_secs_f64();
@@ -22272,6 +22281,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     }
                 }
                 xp("m_dive");
+                // 試作 `ENOMOTO_MIP_ROWSYMH` の `g` ([`super::rowsym::dom_cuts`]): LP 解で破れた支配のカットを大域の行として入れて解き直す (ノードで 2 ラウンドまで)
+                if dom_rounds < 2 && self.dom_round(&x) {
+                    dom_rounds += 1;
+                    resolves += 1;
+                    continue;
+                }
                 // ノードでの切除平面 (待ち行列から取り出したノードで 1 回)。カットを足すたびに LP を作り直すので
                 // 今は遅くなる問題が多く、既定では行わない。
                 // カットプールからのカット (待ち行列から取り出したノードで最大 2 回、各 10 本まで)
@@ -22662,6 +22677,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 // 解き直しで刈れた (rp_obj が打ち切り値以上) ときも、その値までは上がったとして観測する
                 let g = if rp_obj.is_finite() { rp_obj - po } else { rp_obj0 - po };
                 self.pc.add_observation(j, up, delta, g);
+            }
+            if dom_rounds > 0 {
+                if action.as_ref().is_some_and(|b| b.is_some()) {
+                    super::rowsym::dom_count(6, 1);
+                } else if action.is_none() {
+                    super::rowsym::dom_count(5, 1);
+                }
             }
             if let Some(v) = rs_viol {
                 let how = if action.as_ref().is_some_and(|b| b.is_some()) {
@@ -36773,6 +36795,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let mut carry: Vec<(Vec<(usize, f64)>, f64)> = Vec::new();
         let act = self.lp.row_activities();
         for i in p.m..self.lp.num_rows() {
+            // 試作 `ENOMOTO_MIP_ROWSYMH` の `g`: 支配のカットは再スタートの境で捨てる (子の問題の行・プールにしない)
+            if self.is_dom_row(i) {
+                continue;
+            }
             let (l, u) = self.lp.row_bounds(i);
             let tight = (u.is_finite() && act[i] >= u - 1e-6 * (1.0 + u.abs())) || (l.is_finite() && act[i] <= l + 1e-6 * (1.0 + l.abs()));
             if know_chk && (cuts_as_rows && (keep_all || tight) || !cuts_as_rows && !(readd && !tight)) {
