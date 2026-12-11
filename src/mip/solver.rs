@@ -1942,6 +1942,11 @@ pub(super) struct Solver<'a, L: MipLp> {
     node_iters: u64,
     /// 試作 `ENOMOTO_MIP_NODELP_BFRT_GROUP=h` (analysis/lpwarm_20261211): このスレッドのノードの LP が重いと分かった後か (一度立てたら下ろさない)
     nbg_heavy: bool,
+    /// 試作 `ENOMOTO_MIP_NODELP_BFRT_GROUP=c` (analysis/lpwarm_20261211): このスレッドの [ノードの種類][腕] ごとの
+    /// (回数, 1 LP の手間の指数移動平均, 手間の合計)。種類 0 = 潜りの子・解き直し、1 = 基底を戻したノード (兄弟・待ち行列)。腕 0 = 既定、1 = `gz`
+    nbg_c_stat: [[(u64, f64, f64); 2]; 2],
+    /// 同: いま解いている LP の種類・腕と、解く前の手間 ([`crate::ticks::total`])
+    nbg_c_arm: Option<(usize, bool, f64)>,
     /// ノードの最初の LP (カット・強分岐後の解き直しを除く) の反復数
     node_iters_first: u64,
     /// 基底の復元の回数、そのうち基底の数が行数と合わなかった回数、復元後の最初の LP の反復数 (診断用)
@@ -2804,7 +2809,16 @@ fn print_nodelp_stats(tid: usize, st: &[[u64; 22]; 5]) {
 /// `h` (analysis/lpwarm_20261211) は [`nodelp_bfrt_group_heavy`] で別に扱い、ここでは `None`
 fn nodelp_bfrt_group() -> Option<bool> {
     static V: std::sync::OnceLock<Option<bool>> = std::sync::OnceLock::new();
-    *V.get_or_init(|| env_str!("ENOMOTO_MIP_NODELP_BFRT_GROUP").filter(|v| *v != "0" && *v != "h").map(|v| v == "a"))
+    *V.get_or_init(|| env_str!("ENOMOTO_MIP_NODELP_BFRT_GROUP").filter(|v| *v != "0" && *v != "h" && *v != "c").map(|v| v == "a"))
+}
+
+/// 試作 `ENOMOTO_MIP_NODELP_BFRT_GROUP=c` (既定では使わない、analysis/lpwarm_20261211): 段を置かず、`1` と同じ範囲のノードの LP ごとに、既定 (`phg` の摂動を含む) と `gz` (摂動なし) の
+/// どちらで解くかを、このスレッドの腕ごとの 1 LP の手間 ([`crate::ticks::total`] の差、決定的) の指数移動平均の小さい方で選ぶ。始めは両方を
+/// `ENOMOTO_T_MIP_NODELP2_WARM` (8) 回ずつ交互に、その後も `ENOMOTO_T_MIP_NODELP2_EXPLORE` (16) 回に 1 回は他方を試す
+/// (`ENOMOTO_MIP_NODELP2` の `x` と同じ形・同じ値。平均の重みは `ENOMOTO_T_MIP_NODELP2_ALPHA` (0.1))。成果 (1 本の LP を解く) は同じなので手間だけで比べる
+fn nodelp_bfrt_group_adapt() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| env_str!("ENOMOTO_MIP_NODELP_BFRT_GROUP").is_some_and(|v| v == "c"))
 }
 
 /// 試作 `ENOMOTO_MIP_NODELP_BFRT_GROUP=h` (既定では使わない、analysis/lpwarm_20261211): `1` と同じ範囲 (深さ 1 以上・部分 MIP の外) の
@@ -9027,6 +9041,8 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         rens_infeas: (0.0, 0),
         node_iters: 0,
         nbg_heavy: false,
+        nbg_c_stat: [[(0, 0.0, 0.0); 2]; 2],
+        nbg_c_arm: None,
         node_iters_first: 0,
         restore_stats: (0, 0, 0),
         d2b_rows: std::collections::HashMap::new(),
@@ -21483,7 +21499,32 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 {
                     self.nbg_heavy = true;
                 }
-                let nbg_h = self.nbg_heavy && node.depth > 0 && !self.params.submip;
+                let mut nbg_h = self.nbg_heavy && node.depth > 0 && !self.params.submip;
+                // 試作 `ENOMOTO_MIP_NODELP_BFRT_GROUP=c`: 腕を手間の移動平均で選ぶ
+                if nodelp_bfrt_group_adapt() && node.depth > 0 && !self.params.submip {
+                    // 試しの分は回数でなく手間で抑える: 劣る腕に使った手間の合計が、この種類の両腕の手間の合計の 1/EXPLORE 以下のときだけ試す
+                    // (腕の手間が 100 倍違う問題で、回数の 1/16 を試すと手間の大半を劣る腕に使ってしまう。supportcase42 で確かめた)
+                    let warm = tunable!("ENOMOTO_T_MIP_NODELP2_WARM", 8u64, u64);
+                    let explore = tunable!("ENOMOTO_T_MIP_NODELP2_EXPLORE", 16u64, u64).max(2) as f64;
+                    let kind = usize::from(self.restored_now);
+                    let [(n0, e0, s0), (n1, e1, s1)] = self.nbg_c_stat[kind];
+                    let arm = if n0 == 0 || n1 == 0 {
+                        // どちらの腕もまだ 1 回も測っていない
+                        n1 < n0
+                    } else if n0 < warm || n1 < warm {
+                        // 始めの交互: 手間の少ない方の腕は回数を、多い方は手間の枠を見る
+                        let best = e1 < e0;
+                        let (sb, so) = if best { (s1, s0) } else { (s0, s1) };
+                        let nw = if best { n0 } else { n1 };
+                        if nw < warm && so <= (sb + so) / explore { !best } else { best }
+                    } else {
+                        let best = e1 < e0;
+                        let (sb, so) = if best { (s1, s0) } else { (s0, s1) };
+                        if so <= (sb + so) / explore { !best } else { best }
+                    };
+                    self.nbg_c_arm = Some((kind, arm, crate::ticks::total()));
+                    nbg_h = arm;
+                }
                 let (_nl_h2, _nl_pert) = match nodelp_perturb_mode() {
                     // `h` で `gz` を使う LP は摂動・前向きの Harris を使わない
                     Some(_) if nbg_h => (None, NodePerturbScope::new(0)),
@@ -21510,6 +21551,14 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 let mut st = { let _g = det_l_guard(); self.lp.solve(&capped(self, iter_limit)) };
                 drop(_nl_sr);
                 drop(_nl_bg);
+                if let Some((kind, arm, k0)) = self.nbg_c_arm.take() {
+                    let c = crate::ticks::total() - k0;
+                    let a = tunable!("ENOMOTO_T_MIP_NODELP2_ALPHA", 0.1, f64);
+                    let e = &mut self.nbg_c_stat[kind][arm as usize];
+                    e.1 = if e.0 == 0 { c } else { (1.0 - a) * e.1 + a * c };
+                    e.0 += 1;
+                    e.2 += c;
+                }
                 if crate::simplex::slope_intercept_dual::nodelp_diag() {
                     crate::simplex::slope_intercept_dual::NODELP_M0.with(|c| c.set(0));
                 }
@@ -43541,6 +43590,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     st[0], st[1] as f64 / 1e6, st[1] as f64 / 1e3 / st[0].max(1) as f64, st[2] as f64 / st[0].max(1) as f64, st[3] as f64 / 1e9,
                     st[4] as f64 / (st[2].max(1) as f64 * st[2] as f64 / st[0].max(1) as f64), st[5] as f64 / st[2].max(1) as f64, st[6], st[7]
                 );
+            }
+            // 試作 `ENOMOTO_MIP_NODELP_BFRT_GROUP=c`・`h` の腕の使われ方 (診断 `ENOMOTO_MIP_NODELP_DIAG` のとき)
+            if (nodelp_bfrt_group_adapt() || nodelp_bfrt_group_heavy()) && !self.params.submip && crate::simplex::slope_intercept_dual::nodelp_diag() {
+                for (kind, st) in self.nbg_c_stat.iter().enumerate() {
+                    let [(n0, e0, s0), (n1, e1, s1)] = *st;
+                    eprintln!("MIP: nodelp-bg tid {} heavy {} kind {} def n {n0} ema {e0:.4e} sum {s0:.4e} gz n {n1} ema {e1:.4e} sum {s1:.4e}", self.pool_tid, self.nbg_heavy as u8, ["dive", "restored"][kind]);
+                }
             }
             if nodelp2('x') && !self.params.submip && crate::simplex::slope_intercept_dual::nodelp_diag() {
                 eprintln!("MIP: nodelp2 tid {} exact-dse n {} ema {:.4}s saved-dse n {} ema {:.4}s", self.pool_tid, self.nl2_stat[1].0, self.nl2_stat[1].1, self.nl2_stat[0].0, self.nl2_stat[0].1);
