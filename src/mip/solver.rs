@@ -16318,6 +16318,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 // `ENOMOTO_MIP_PREMARG` の `p` ([`super::premarg_handoff`]): 主の前処理の成果 0 の記録を FJ のスレッドに写し、FJ_P3 の前処理で
                 // 主が成果 0 だったプロービング・支配の固定を回し直さない
                 let pm_h = if fj_p3 { super::premarg_handoff() } else { None };
+                let rowfold_fj = super::rowfold::fj_on();
                 let h = std::thread::spawn(move || crate::cancel::with_deadline(dl_j, move || {
                     if let Some(h) = pm_h {
                         super::premarg_install(h);
@@ -16331,6 +16332,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     let fb_run = |q: &super::problem::MipProblem, lo: &[f64], up: &[f64], map: &dyn Fn(Vec<f64>) -> Vec<f64>| -> Option<Vec<f64>> {
                         let t = std::time::Instant::now();
                         let on_sol = |x: &[f64]| {
+                            super::rowfold::note_push();
                             fjl_box.lock().unwrap().push(map(x.to_vec()));
                         };
                         let lr = super::localmip::local_mip_opts(q, lo, up, fjl_cap, seed ^ 0x6A09_E667_F3BC_C909, Some(&stop2), &on_sol, true);
@@ -16346,6 +16348,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         );
                         lr.best
                     };
+                    // 試作 `ENOMOTO_MIP_ROWFOLD` ([`super::rowfold::fj_attempt`]): 下の FJ・Local-MIP を 1 本の手続きにまとめ、解なしの延長なしで
+                    // 1 回回して解が出なければ、行だけで畳んだ問題で同じ枠だけ回す。それでも出なければ、今までどおり延長ありで回し直す
+                    let body = || -> Option<Vec<f64>> {
                     if fj_p3 {
                         // 求解の期限を過ぎてから始まったなら (主の前処理が期限を過ぎた) 何もしない
                         if super::past_presolve_deadline(fj_deadline) {
@@ -16391,6 +16396,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                                 let on_sol = |x: &[f64]| {
                                     let y = map(x.to_vec());
                                     let y = if super::rowsym::fj_restart() { super::rowsym::improve_point(&pc, &y).unwrap_or(y) } else { y };
+                                    super::rowfold::note_push();
                                     fjl_box.lock().unwrap().push(y)
                                 };
                                 let same = q.n == pc.n && post.is_empty() && sc.as_ref().as_ref().is_none_or(|s| s.d.iter().all(|&d| d == 1.0));
@@ -16404,12 +16410,32 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         }
                     }
                     if mix && (!super::heuristics::fj_feas_extend(&pc) || super::blocklns::on()) {
-                        let on_sol = |x: &[f64]| fjl_box.lock().unwrap().push(x.to_vec());
+                        let on_sol = |x: &[f64]| {
+                            super::rowfold::note_push();
+                            fjl_box.lock().unwrap().push(x.to_vec())
+                        };
                         // 試作 `ENOMOTO_MIP_ROWSYMH` の `h`: pc は G_row を検出した問題と同じ空間
                         return super::rowsym::with_space(true, || super::heuristics::fj_lmip_mix(&pc, &lo, &up, fjl_cap.max(cap), seed, &stop2, &on_sol));
                     }
                     let fb = |q2: &super::problem::MipProblem, lo: &[f64], up: &[f64]| fb_run(q2, lo, up, &|x| x);
                     super::heuristics::fj_search_fb(&pc, &lo, &up, effort, cap, seed, Some(&stop2), if fjl { Some(&fb) } else { None })
+                    };
+                    if !rowfold_fj {
+                        return body();
+                    }
+                    super::heuristics::FJ_NOSOL_CAP.with(|c| c.set(0.0));
+                    let pushed0 = super::rowfold::pushes();
+                    let r = body();
+                    super::heuristics::FJ_NOSOL_CAP.with(|c| c.set(nosol_cap.max(0.0)));
+                    if r.is_some() || super::rowfold::pushes() > pushed0 || stop2.load(std::sync::atomic::Ordering::Relaxed) || super::past_presolve_deadline(fj_deadline) {
+                        return r;
+                    }
+                    let (x, line) = super::rowfold::fj_attempt(&pc, fjl_cap.max(cap), seed, &stop2);
+                    eprintln!("{line} (in the FJ thread, {:.2}s)", (std::time::Instant::now() - t_start).as_secs_f64());
+                    if x.is_some() {
+                        return x;
+                    }
+                    body()
                 }));
                 self.fj_thread = Some((h, stop));
                 if let Some((g, _, _)) = self.fj_gate.take() {
@@ -16420,8 +16446,15 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 // 試作 `ENOMOTO_MIP_ROOTFJ` の `p` ([`Self::rootfj_pre`]): 1 スレッドで、根の LP の前に FJ + Local-MIP を、今までの FJ の予算で最初の解まで回す。
                 // 最初の求解だけ (再スタートの後の根は打ち切り値より良い解しか受け取れず、見つからないまま上限まで回る。fiber の 1T は再スタート 4 回で 1.3 → 19 秒)
                 self.rootfj_pre(cap);
-            } else if !self.params.submip && !proof_only() && self.feasibility_jump(effort, cap) && self.params.verbose {
-                eprintln!("MIP: feasibility jump found a solution ({:.2}s)", self.start.elapsed().as_secs_f64());
+            } else if !self.params.submip && !proof_only() {
+                let ok = self.feasibility_jump(effort, cap);
+                if ok && self.params.verbose {
+                    eprintln!("MIP: feasibility jump found a solution ({:.2}s)", self.start.elapsed().as_secs_f64());
+                }
+                // 試作 `ENOMOTO_MIP_ROWFOLD` ([`super::rowfold::fj_attempt`]): 1 スレッドで FJ が解を出せなかったら、行だけで畳んだ問題で同じ取り分だけ回す
+                if !ok && super::rowfold::fj_on() && self.snap.is_none() && self.pool_tid == 0 {
+                    self.rowfold_fj_1t(cap);
+                }
             }
         }
         // 木を分け合う従: 準備の間に主が終わっていたら、根の LP を解かずに抜ける
@@ -16436,7 +16469,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 eprintln!("{} ({:.2}s)", out.line, self.start.elapsed().as_secs_f64());
                 return self.finish(MipStatus::NotSolved, f64::INFINITY);
             }
-            self.rowfold_start();
+            if super::rowfold::submip_on() {
+                self.rowfold_start();
+            }
         }
         // 根の LP
         self.root_fixed0 = (0..self.p.n).filter(|&j| self.p.is_int[j] && self.dom.global_lo[j] == self.dom.global_up[j]).count();
@@ -38659,6 +38694,29 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if self.params.threads <= 1 {
             self.rowfold_poll(true);
         }
+    }
+
+    /// 試作 `ENOMOTO_MIP_ROWFOLD` の 1 スレッドの形: FJ が解を出せなかった後、行だけで畳んだ問題で FJ・Local-MIP を `cap` 秒回し、戻せた解を暫定解の候補にする
+    fn rowfold_fj_1t(&mut self, cap: f64) {
+        let mut cap = cap;
+        if let Some(d) = self.deadline {
+            cap = cap.min(d.saturating_duration_since(Instant::now()).as_secs_f64());
+        }
+        if cap <= 0.0 {
+            return;
+        }
+        let p = self.orig.clone().map_or_else(|| self.p.clone(), |o| (*o).clone());
+        let seed = self.rng ^ 0x52F0_1D00_0000_0001;
+        self.rand();
+        let stop = std::sync::atomic::AtomicBool::new(false);
+        let (x, line) = super::rowfold::fj_attempt(&p, cap, seed, &stop);
+        let acc = x.map(|x| {
+            self.heur_label = "ROWFOLD fj";
+            let a = self.try_incumbent(x);
+            self.heur_label = "";
+            a
+        });
+        eprintln!("{line}; accepted {acc:?} (1T, {:.2}s)", self.start.elapsed().as_secs_f64());
     }
 
     /// [`Self::rowfold_start`] のスレッドが終わっていれば (`wait` なら終わるまで待って) 結果を受け取る
