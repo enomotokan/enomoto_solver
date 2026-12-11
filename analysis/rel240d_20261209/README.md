@@ -138,3 +138,38 @@ timeout 6900 python analysis/rel240d_20261209/run.py K         # → analysis/re
   - 直し: venv を `--system-site-packages` で作り直した (2 節の 4)。
 - nolcg で LCG が止まることを確かめた: neos8 を `ENOMOTO_MIP_LOG=1` で回すと、LCG を含む行は def では 1T 3 行・4T 5 行、nolcg では 1T・4T とも 0 行。
 - 結果の値 (20 秒): neos8 は全腕で最適 (def 1T 7.6 秒・nolcg 6.7・v021 6.7・HiGHS 4.4・SCIP 2.3 秒)。markshare_4_0 は当方 3 腕だけが解く。bnatt500 は全腕が上限。
+
+## 5. 本番の版と分担 (2026-12-11、J2UA が取りまとめ。HEAD5 の依頼、利用者の指示「240 問の HiGHS・SCIP との計測を開始」)
+
+- **BUILD = b50c32e2b2d1f9d51cad8e2a53ad3f48b50576be** (2026-12-11 07:57 UTC の枝の先端)。
+  - cargo test 514 通過 (scripts/push_checked.sh の中で)。
+  - check_default 全部一致 (air03 0・neos8 0・exp-1-500-5-5 5・qnet1 5・mik-250-20-75-4 6931・markshare_4_0 365903 ノード。12-10 に取り直した基準)。
+- 入っている既定化 (docs/improvement_history.md の 12-10 の節。12-11 の節はまだない):
+  - `ORBGRP=m`: 群の構造から完全オービトープを見つける。
+  - `LCGTHREAD` の既定を `efizo` → `efizow` にした (0 番のスレッドの成果の勘定)。
+  - `CONFBUMP=b`: 衝突の点数の上げ幅を説明の長さで割る。
+  - 根の周り: `PRELCG=APQJUK`・`ROOTLCG=lo` (FcsJ、cb5b30442)。`ROOTRESTART2`・`ROOTLPP` は保留で入っていない。
+  - HIGHSFIX の 2 組目 (HNG2 の誤答の直し、56f7d1301 ほか) も入っている。
+  - **入っていない**: `ROOTLPP=twx` と `LCGBANK=pieqo6R` の既定化 (BUILD の後に FcsJ・FinV が push する予定。HEAD5 の確かめ)。
+- **nolcg の印を 2 つ足した**: `PRELCG=0`・`ROOTLCG=0`。
+  - 12-10 に既定に入った根の周りの LCG で、どちらも `=0` で前の形に戻る。
+  - 1.1 節を書いた 12-09 には既定で切だったので、一覧になかった。
+  - 「LCG 関係の印を全部切った形」にするため足した (cfg.NOLCG は 7 個)。
+  - HEAD5 の確かめ済み。
+- **`OPENBLAS_NUM_THREADS=1`** を run.py が全腕に付ける (HEAD5 の指示)。
+- 分担: `plan.py 16` → `shards.json` (16 分担、2160 回、各 15.3 時間の見積り)。
+  - 手の空いた台から順に K を渡す。1 台が 2 分担を続けて回すこともある。
+  - 台と K の対応は 6 節に書く。
+- 決まり:
+  - 計測中はビルドしない。push は `scripts/push_checked.sh`。
+  - 2 時間の上限で止まったら、同じ版・同じコマンドで続きから回す (`timeout 6900` の形、承認は要らない)。
+  - crash・答えの食い違い (最適値の不一致・実行不能の取り違え) は、その時点で HEAD5 と取りまとめ (J2UA) に知らせる。
+    比べ先の誤りは、元の問題に代入して確かめ、REFBAD として分ける。
+
+## 6. 台と分担 (取りまとめが書き足す)
+
+| K | 台 | 始め | 終わり |
+|---|---|---|---|
+| 0 | J2UA (session_01HrNYnJ2UAoWWS6XbXY5bS1) | 12-11 | |
+| 1 | Ek66 (session_01HrNYnEk66ta3cu34iabmjX) | 12-11 | |
+| 2 | FpGQ (session_01HrNYnFpGQQRbySJ944oXx5) | 12-11 | |

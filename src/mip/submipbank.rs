@@ -120,7 +120,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 根のカットの間は木の下界がまだないので、カットの LP の値 (全体の下界) と大きい方
         let lb = self.global_lower_bound().max(self.root_cut_lb);
         let g = SubmipBank::gap(self.incumbent.as_ref().map(|(z, _)| *z), lb);
-        let w = 0.5f64.powi(self.smb.depth.min(2000) as i32) + self.queue.iter().map(|n| 0.5f64.powi(n.depth.min(2000) as i32)).sum::<f64>();
+        // 試作 `ENOMOTO_MIP_QWEIGHT_EXACT` ([`super::queue::ExactWeight`])
+        let w = if super::queue::qweight_exact() { self.queue.weight_exact([self.smb.depth]) } else { crate::mip::half_pow(self.smb.depth.min(2000) as i32) + self.queue.iter().map(|n| crate::mip::half_pow(n.depth.min(2000) as i32)).sum::<f64>() };
         g * w
     }
 

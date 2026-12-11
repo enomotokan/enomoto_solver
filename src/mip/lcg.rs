@@ -1010,6 +1010,11 @@ impl Engine {
         }
     }
 
+    /// 診断: 探索役の定義域の含意の表による [境界の変更の数, 含意で矛盾した数] ([`super::domain::Domain::impl_hits`])
+    pub fn impl_hits(&self) -> [u64; 2] {
+        self.d.as_ref().map_or([0; 2], |d| d.impl_hits)
+    }
+
     pub fn add_conflict_pairs(&mut self, p: &MipProblem, pairs: &[(u32, u32)]) -> usize {
         let Some(d) = self.d.as_mut() else { return 0 };
         let ok: Vec<(u32, u32)> = pairs.iter().map(|&(a, b)| (a.min(b), a.max(b))).filter(|&(a, b)| a / 2 != b / 2 && ((b / 2) as usize) < p.n && self.impl_seen.insert((a, b))).collect();
@@ -3419,7 +3424,7 @@ fn prog_line(p: &MipProblem, d: &Domain, base: usize, out: &Out, i: &mut usize, 
         };
         hist[b] += 1;
     }
-    let space: f64 = lens.iter().map(|&l| 0.5f64.powi(l as i32)).sum();
+    let space: f64 = lens.iter().map(|&l| crate::mip::half_pow(l as i32)).sum();
     // 根で固定の整数列 (戻した後の定義域。`base` より上の分は数えない)
     let _ = base;
     let fixed = (0..p.n).filter(|&j| p.is_int[j] && d.lo[j] == d.up[j]).count();
