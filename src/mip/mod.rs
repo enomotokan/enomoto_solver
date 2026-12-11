@@ -206,6 +206,10 @@ pub(crate) fn lcgx(c: char) -> bool {
 ///   核の仮定だけ外す」形 ([`lcgprimal::Ar`]) にする。`c` は仮定を RINS・RENS (LP 解があるとき)・crossover (ないとき) の型で選び、
 ///   仮定の下の伝播で締めた境界で次の FJ を回す (FJ と LCG の交互)
 /// - `n` (`b`・`c` と使う): 仮定にする列を、違反の行の近く (違反の行の列と行を共にする列) に絞る
+/// - `r` (腕 4、RUINLM): 暫定解がある間、LCG の 1 回を「暫定解の一部を壊して Local-MIP で直し、直せなければ壊していない列を仮定にした
+///   打ち切り値の下の LCG で近傍を解く」形 ([`lcgprimal::Ruin`]) にするかを、今の LCG の探索と成果 ÷ 秒で選ぶ ([`lcgprimal::Pick`]。
+///   1 スレッドは `LCGBANK` の LCG の腕の中、複数スレッドは `LCGTHREAD` の LCG の役の中。今の LCG を置き換えない)。近傍に良い解が
+///   ないことの証明 (核) と学んだ節は出どころ「heur」(`RUINLM`) で木に渡す
 pub(crate) fn lcgprimal(c: char) -> bool {
     static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     V.get_or_init(|| env_str!("ENOMOTO_MIP_LCGPRIMAL").filter(|v| *v != "0" && *v != "off").unwrap_or("").to_string()).contains(c)
@@ -1289,6 +1293,10 @@ pub fn solve_mip(
                         if same { "added" } else { "not added: polished" }
                     );
                 }
+            }
+            if (solver::end_diag() || params.verbose) && solver::FINALCHK_STATS.iter().any(|c| c.load(std::sync::atomic::Ordering::Relaxed) > 0) {
+                let c: Vec<u64> = solver::FINALCHK_STATS.iter().map(|c| c.load(std::sync::atomic::Ordering::Relaxed)).collect();
+                eprintln!("MIP: FINALCHK: returned the unverified solution after a direct check {} (within rounding) + {} (within the tolerance), capped polish LPs {}", c[0], c[1], c[2]);
             }
             if solver::end_diag() || params.verbose {
                 eprintln!("MIP: polished the solution ({:.2}s)", t_solve.elapsed().as_secs_f64());
@@ -3588,6 +3596,10 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
     // `disarm` が走らず、連鎖のスレッドが期限 (時間の上限がなければ 2^30 秒) まで回り続けて溜まる (fuzz_components の PRELCG=A・4T で
     // 数百本になり止まった。analysis/clsimp_20261207 の 6 節)
     let _prechain = Disarm(outer_first(&params) && prechain::on());
+    // 試作 `ENOMOTO_MIP_ROOTRESTART2`: 1 スレッドの決定的な時計の起点と時間の上限 ([`solver::rr2_arm`])
+    if outer_first(&params) {
+        solver::rr2_arm(params.time_limit);
+    }
     if _prechain.0 {
         prechain::arm(params.threads, params.time_limit, params.verbose, params.seed);
     }
@@ -8375,6 +8387,7 @@ impl EnumClockGuard {
         }
         let prev = ENUM_STEP_LAST.with(|c| c.replace(None));
         ENUM_T0.with(|c| c.set(Some(std::time::Instant::now())));
+        ENUM_TK0.with(|c| c.set(crate::ticks::total()));
         EnumClockGuard(Some(prev))
     }
 }
@@ -14196,12 +14209,29 @@ fn enum_adapt_log() -> bool {
 
 /// 求解 (再スタートの前の最初の求解) の始めからの秒 ([`ENUM_T0`]。置かれていなければ無限大)
 fn enum_elapsed() -> f64 {
-    ENUM_T0.with(|c| c.get()).map_or(f64::INFINITY, |t| t.elapsed().as_secs_f64())
+    ENUM_T0.with(|c| c.get()).map_or(f64::INFINITY, |t| if enum_det() { (crate::ticks::total() - ENUM_TK0.with(|c| c.get())) * 1e-9 } else { t.elapsed().as_secs_f64() })
+}
+
+/// [`enum_adapt_on`] の時計を手間の秒 ([`crate::ticks::total`] × 1e-9) で数えるか: `ENOMOTO_MIP_DET1T` の `k` (既定) の 1 スレッド。
+/// 壁時計だと、列挙の途中の止め (`s`) と周ごとの判定が走りごとに変わり、1 スレッドでも道筋がずれた (physiciansched6-2 1T、H7if の知らせ)
+fn enum_det() -> bool {
+    solver::det1t('k') && solver::mip_threads() == 1
+}
+
+/// [`enum_det`] に合わせた時計の起点 (壁時計の時刻と手間)
+fn enum_clock() -> (std::time::Instant, f64) {
+    (std::time::Instant::now(), crate::ticks::total())
+}
+
+/// [`enum_clock`] の起点からの秒 ([`enum_det`] なら手間の秒)
+fn enum_since(c: &(std::time::Instant, f64)) -> f64 {
+    if enum_det() { (crate::ticks::total() - c.1) * 1e-9 } else { c.0.elapsed().as_secs_f64() }
 }
 
 /// 求解の始め ([`solve_problem_inner`]、サブ MIP でない最初の求解) に、[`enum_adapt_on`] の時計と列挙の記録を置き直す
 pub(super) fn enum_adapt_reset(t0: std::time::Instant) {
     ENUM_T0.with(|c| c.set(Some(t0)));
+    ENUM_TK0.with(|c| c.set(crate::ticks::total()));
     ENUM_STEP_LAST.with(|c| c.set(None));
 }
 
@@ -14294,6 +14324,8 @@ thread_local! {
     static ENUM_LOOP_LAST: std::cell::Cell<(usize, f64, f64)> = const { std::cell::Cell::new((0, 0.0, f64::INFINITY)) };
     /// [`enum_adapt_on`] の時計: 求解の始め ([`enum_adapt_reset`])
     static ENUM_T0: std::cell::Cell<Option<std::time::Instant>> = const { std::cell::Cell::new(None) };
+    /// [`ENUM_T0`] を置いたときの手間 ([`enum_det`] の時計の起点)
+    static ENUM_TK0: std::cell::Cell<f64> = const { std::cell::Cell::new(0.0) };
     /// [`enum_adapt_on`]: この求解で最後に回した列挙の (得 = 固定・締め付け・同値な組, 秒, 始めの経過時間の秒)。次の列挙を回すかの判定に使う
     /// (再スタートの後の前処理にも引き継ぐ)
     static ENUM_STEP_LAST: std::cell::Cell<Option<(usize, f64, f64)>> = const { std::cell::Cell::new(None) };
@@ -14304,7 +14336,7 @@ thread_local! {
 /// `ENOMOTO_MIP_ENUM_WHERE=loop` ([`enum_where`]): [`probe`] (中でプロービングと列挙) を、新しい固定・締め付け・同値な組・衝突の組が出なくなるまで繰り返す。
 /// 固定・締め付けは各回で問題の境界に入り、衝突の組は問題の含意として次の回に引き継がれる。同値な組は回をまたいで重複を除いて集める
 fn enum_probe_loop(prob: &mut MipProblem, verbose: bool, submip: bool) -> Option<bool> {
-    let t0 = std::time::Instant::now();
+    let t0 = enum_clock();
     let mut merged: Vec<(usize, usize, bool)> = Vec::new();
     let mut seen: std::collections::HashSet<(usize, usize)> = std::collections::HashSet::new();
     let (mut force, mut any, mut tot_fixed, mut tot_tight, mut it) = (false, false, 0usize, 0usize, 0usize);
@@ -14315,7 +14347,7 @@ fn enum_probe_loop(prob: &mut MipProblem, verbose: bool, submip: bool) -> Option
     let r = loop {
         it += 1;
         ENUM_GAIN.with(|g| g.set((0, 0, 0, 0)));
-        let (tr, el) = (std::time::Instant::now(), enum_elapsed());
+        let (tr, el) = (enum_clock(), enum_elapsed());
         let w0 = ENUM_Z_WORK.with(|w| w.get());
         // `ENOMOTO_MIP_PREMARG` の `g` ([`premarg`]): 2 周目からは、前の周の効率 (新たに固定した列の非零 ÷ 手間) がプロービングを除いた前処理の
         // 限界の効率を下回れば回さない
@@ -14359,7 +14391,7 @@ fn enum_probe_loop(prob: &mut MipProblem, verbose: bool, submip: bool) -> Option
         tot_fixed += PROBE_FIXED.with(|f| f.get());
         tot_tight += gt;
         if verbose {
-            eprintln!("MIP: ENUM_WHERE=loop: round {it}: {gf} fixed, {gt} tightened, {new_eq} new equivalent pairs, {ge} new conflict pairs ({:.2}s)", t0.elapsed().as_secs_f64());
+            eprintln!("MIP: ENUM_WHERE=loop: round {it}: {gf} fixed, {gt} tightened, {new_eq} new equivalent pairs, {ge} new conflict pairs ({:.2}s)", t0.0.elapsed().as_secs_f64());
         }
         // 次の周の材料になる成果: 固定・締め付け (列挙とプロービング。定義域が変わると次のプロービング・列挙が新しく見つけうる) と列挙の同値な組。
         // プロービングの同値な組は、1 周目は既定でも見つかるので数えず、2 周目からは数える
@@ -14370,12 +14402,12 @@ fn enum_probe_loop(prob: &mut MipProblem, verbose: bool, submip: bool) -> Option
             break if any { Some(true) } else { None };
         }
         // `ENOMOTO_MIP_ENUM_ADAPT`: 次の周を回すかをこの周の成果と時間で決める
-        let cost = if enum_adapt_z() { (ENUM_Z_WORK.with(|w| w.get()) - w0) as f64 } else { tr.elapsed().as_secs_f64() };
+        let cost = if enum_adapt_z() { (ENUM_Z_WORK.with(|w| w.get()) - w0) as f64 } else { enum_since(&tr) };
         if enum_adapt_on() && !enum_adapt_continue(gain, prob.n, cost, el, verbose, &format!("loop round {it}")) {
             break if any { Some(true) } else { None };
         }
     };
-    ENUM_LOOP_LAST.with(|c| c.set((tot_gain, t0.elapsed().as_secs_f64(), el0)));
+    ENUM_LOOP_LAST.with(|c| c.set((tot_gain, enum_since(&t0), el0)));
     ENUM_ADAPT_ROWS.with(|r| r.set(None));
     ENUM_EDGES_SEEN.with(|c| *c.borrow_mut() = None);
     PROBE_EQUIV.with(|e| *e.borrow_mut() = merged);
@@ -14400,7 +14432,7 @@ fn enum_presolve_step(prob: &MipProblem, dom: &mut domain::Domain, bin0: &[bool]
             }
         }
     }
-    let te = std::time::Instant::now();
+    let te = enum_clock();
     let el_step = enum_elapsed();
     let e0 = equiv.len();
     let (mut fixed, mut tightened) = (0usize, 0usize);
@@ -14451,7 +14483,7 @@ fn enum_presolve_step(prob: &MipProblem, dom: &mut domain::Domain, bin0: &[bool]
     }
     let ne = equiv.len() - e0;
     if enum_adapt_on() {
-        let (g, cost) = if enum_adapt_z() { (fixed, (ENUM_Z_WORK.with(|w| w.get()) - w0) as f64) } else { (fixed + tightened + ne, te.elapsed().as_secs_f64()) };
+        let (g, cost) = if enum_adapt_z() { (fixed, (ENUM_Z_WORK.with(|w| w.get()) - w0) as f64) } else { (fixed + tightened + ne, enum_since(&te)) };
         ENUM_STEP_LAST.with(|c| c.set(Some((g, cost, el_step))));
     }
     ENUM_GAIN.with(|g| {
@@ -14462,7 +14494,7 @@ fn enum_presolve_step(prob: &MipProblem, dom: &mut domain::Domain, bin0: &[bool]
         eprintln!(
             "MIP: enumeration presolve ({where_}): {rows_done} rows, {sols} solutions, {fixed} fixed, {tightened} bounds tightened, {ne} equivalent pairs, {n_edges} new conflict pairs{} ({:.2}s)",
             if want_edges { "" } else { " (not added)" },
-            te.elapsed().as_secs_f64()
+            te.0.elapsed().as_secs_f64()
         );
     }
     Some((fixed, tightened))
@@ -14505,7 +14537,7 @@ fn enumerate_rows(prob: &MipProblem, dom: &mut domain::Domain, bin0: &[bool], mu
     // 試作 `ENOMOTO_MIP_ENUM_ADAPT` の `s` ([`enum_adapt_midstop`]): 列挙の途中の得 (固定・締め付け・同値な組。衝突の組は数えない) と時間。
     // 時計は候補の行を並べ、重なりの多い行を外す所 (行の数の 2 乗の手間。neos-950242 は 28968 行で約 4 秒) から数える
     let mid = enum_adapt_mid_on();
-    let (te0, el0, mut gain_mid, mut zwork) = (std::time::Instant::now(), enum_elapsed(), 0usize, 0usize);
+    let (te0, el0, mut gain_mid, mut zwork) = (enum_clock(), enum_elapsed(), 0usize, 0usize);
     let row_vars = |dom: &domain::Domain, i: usize| -> Option<Vec<usize>> {
         let mut v = Vec::new();
         for &(j, _) in &prob.rows[i] {
@@ -14546,9 +14578,9 @@ fn enumerate_rows(prob: &MipProblem, dom: &mut domain::Domain, bin0: &[bool], mu
             break;
         }
         // `ENOMOTO_MIP_ENUM_ADAPT` の `s`: 重なりを外す間も (得はまだ 0 として) 同じ判定を当てる
-        if mid && keep.len() % 16 == 0 && enum_adapt_midstop(0, prob.n, te0.elapsed().as_secs_f64(), el0) {
+        if mid && keep.len() % 16 == 0 && enum_adapt_midstop(0, prob.n, enum_since(&te0), el0) {
             if env_str!("ENOMOTO_MIP_LOG").is_some() {
-                eprintln!("MIP: ENUM_ADAPT s: stopped choosing the rows after {} of {} candidate rows ({:.2}s, {el0:.2}s elapsed at the start)", keep.len(), rows.len(), te0.elapsed().as_secs_f64());
+                eprintln!("MIP: ENUM_ADAPT s: stopped choosing the rows after {} of {} candidate rows ({:.2}s, {el0:.2}s elapsed at the start)", keep.len(), rows.len(), te0.0.elapsed().as_secs_f64());
             }
             break;
         }
@@ -14640,9 +14672,9 @@ fn enumerate_rows(prob: &MipProblem, dom: &mut domain::Domain, bin0: &[bool], mu
             let (a, b) = (tunable!("ENOMOTO_T_MIP_ENUM_ADAPT_A", 8.0, f64), tunable!("ENOMOTO_T_MIP_ENUM_ADAPT_B", -0.09, f64));
             gain_mid == 0 || 1.0 / (1.0 + (-(a * ((gain_mid as f64 / zwork.max(1) as f64).log10() - b)).clamp(-50.0, 50.0)).exp()) < 0.5
         };
-        if mid && done > 0 && done % 16 == 0 && if enum_adapt_z() { zstop() } else { enum_adapt_midstop(gain_mid, prob.n, te0.elapsed().as_secs_f64(), el0) } {
+        if mid && done > 0 && done % 16 == 0 && if enum_adapt_z() { zstop() } else { enum_adapt_midstop(gain_mid, prob.n, enum_since(&te0), el0) } {
             if env_str!("ENOMOTO_MIP_LOG").is_some() {
-                eprintln!("MIP: ENUM_ADAPT s: stopped the enumeration after {done} of {} rows: gain {gain_mid} in {:.2}s ({el0:.2}s elapsed at the start)", keep.len(), te0.elapsed().as_secs_f64());
+                eprintln!("MIP: ENUM_ADAPT s: stopped the enumeration after {done} of {} rows: gain {gain_mid} in {:.2}s ({el0:.2}s elapsed at the start)", keep.len(), te0.0.elapsed().as_secs_f64());
             }
             break;
         }
