@@ -4725,7 +4725,7 @@ impl PoolNodes {
                 self.depth_n.remove(&d);
             }
         }
-        let w: f64 = self.depth_n.iter().map(|(&d, &c)| c as f64 * 0.5f64.powi(d as i32)).sum();
+        let w: f64 = self.depth_n.iter().map(|(&d, &c)| c as f64 * crate::mip::half_pow(d as i32)).sum();
         self.wsh.store(w.to_bits(), std::sync::atomic::Ordering::Release);
     }
     /// `ENOMOTO_MIP_MEM2` (試作): 持ち物を減らす。深いノード (同じ深さなら下界の大きいもの) から DSE 重みを (`basis` なら基底も)
@@ -4892,7 +4892,7 @@ pub(super) fn restart_root_cuts(c: char) -> bool {
 
 /// 共有の待ち行列のノードの重み (深さ d のノードは 0.5^d) の和 ([`Solver::tree_restart_due`])。
 fn snap_weight(v: &[SnapNode]) -> f64 {
-    v.iter().map(|n| 0.5f64.powi(n.depth.min(2000) as i32)).sum()
+    v.iter().map(|n| crate::mip::half_pow(n.depth.min(2000) as i32)).sum()
 }
 
 /// `ENOMOTO_MIP_TREE_RESTART` (試作、既定では使わない): 木の中の再スタートの形。0 = 使わない、1 = HiGHS 式の判定
@@ -21260,7 +21260,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                             let lim = self.prune_limit();
                             // `v`: 伸びの代わりに、閉じたノードの重み 0.5^深さ (未処理の重みの減り = 刈った木の割合 q の伸び) を数える
                             let g = if nra_has('v') {
-                                0.5f64.powi(node.depth.min(2000) as i32)
+                                crate::mip::half_pow(node.depth.min(2000) as i32)
                             } else if lim.is_finite() && node.lower_bound.is_finite() {
                                 (lim - node.lower_bound).max(0.0)
                             } else {
@@ -21345,7 +21345,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 if let Some(rm) = nra_x_grp.take().filter(|_| resolves == 0) {
                     if nra_has('v') {
                         // `v`: LP の値で刈れたノードだけ重みを数える (分枝するノードは子の重みの和が同じなので、未処理の重みは減らない)
-                        let g = if node_obj >= self.prune_limit() { 0.5f64.powi(node.depth.min(2000) as i32) } else { 0.0 };
+                        let g = if node_obj >= self.prune_limit() { crate::mip::half_pow(node.depth.min(2000) as i32) } else { 0.0 };
                         self.nra_x_add(rm, g, crate::ticks::total() - nra_t_tk0);
                     } else if node.lower_bound.is_finite() {
                         self.nra_x_add(rm, (node_obj - node.lower_bound).max(0.0), crate::ticks::total() - nra_t_tk0);
@@ -24041,7 +24041,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let mut w = 0.0f64;
         let mut wc = [0.0f64; 8];
         for n in self.queue.iter().chain(plunge) {
-            let wt = 0.5f64.powi(n.depth.min(2000) as i32);
+            let wt = crate::mip::half_pow(n.depth.min(2000) as i32);
             w += wt;
             for i in 0..8 {
                 if n.lower_bound >= thr[i] {
@@ -24074,7 +24074,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         {
             let g = pool.inner.lock().unwrap();
             for n in g.nodes.iter() {
-                let wt = 0.5f64.powi(n.depth.min(2000) as i32);
+                let wt = crate::mip::half_pow(n.depth.min(2000) as i32);
                 w += wt;
                 for i in 0..8 {
                     if n.lower_bound >= thr[i] {
@@ -25683,7 +25683,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// 木を分け合うときは、共有の待ち行列のノードと、各スレッドが書いた自分の待ち行列の重み (`wopen`、64 ノードおき) を足す
     fn lcg_open_weight(&self, depth: usize) -> f64 {
         use std::sync::atomic::Ordering;
-        let wt = |d: usize| 0.5f64.powi(d.min(2000) as i32);
+        let wt = |d: usize| crate::mip::half_pow(d.min(2000) as i32);
         let own = wt(depth) + self.queue.iter().map(|n| wt(n.depth)).sum::<f64>();
         let Some(pool) = &self.pool else { return own };
         let shared: f64 = if lcgt_w() {
@@ -25733,7 +25733,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let (glo, gup) = (&self.dom.global_lo, &self.dom.global_up);
         let wt = |lb: f64, ch: &[BoundChange], depth: usize| {
             let dead = lb >= lim || ch.iter().any(|c| if c.upper { c.value < glo[c.col] - FEASTOL } else { c.value > gup[c.col] + FEASTOL });
-            if dead { 0.5f64.powi(depth.min(2000) as i32) } else { 0.0 }
+            if dead { crate::mip::half_pow(depth.min(2000) as i32) } else { 0.0 }
         };
         let own = wt(cur.lower_bound, &cur.changes, cur.depth) + self.queue.iter().map(|n| wt(n.lower_bound, &n.changes, n.depth)).sum::<f64>();
         let Some(pool) = &self.pool else { return own };
@@ -26225,7 +26225,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     let mut hs = std::collections::hash_map::DefaultHasher::new();
                     l.hash(&mut hs);
                     if p_keys.insert(hs.finish()) {
-                        gain += 0.5f64.powi(c.len() as i32);
+                        gain += crate::mip::half_pow(c.len() as i32);
                     }
                 }
                 let closed = out.end == super::lcg::End::Closed && out.unknown_leaves == 0 && !eng.is_tainted() && !super::hybrid::lcg_give_stop('c');
@@ -26544,7 +26544,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
     fn nl_close(&mut self, depth: usize, lp: bool) {
         let own = self.nl.own;
         if !lp && nlmark_diag() && node_lcg_mode().is_some() && !self.params.submip {
-            let w = 0.5f64.powi(depth as i32);
+            let w = crate::mip::half_pow(depth as i32);
             let (mlo, mup, _, _, _) = self.dom.lcg_marks(self.p);
             // 矛盾の出どころの、使った境界の印
             let (bit, frac) = match self.dom.conflict {
@@ -26575,7 +26575,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
         }
         if lp && !own {
-            let w = 0.5f64.powi(depth as i32);
+            let w = crate::mip::half_pow(depth as i32);
             let i = if self.nl.tl.is_empty() {
                 4
             } else if self.nl.c > 0 {
@@ -26609,7 +26609,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if self.params.submip || self.lcgb.is_none() {
             return;
         }
-        let w = 0.5f64.powi(depth as i32);
+        let w = crate::mip::half_pow(depth as i32);
         let kk = self.nl.k.saturating_add(self.nl.c);
         let lcg = if own {
             0.0
@@ -26618,7 +26618,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         } else if mode == 'H' {
             if kk > 0 { 0.5 * w } else { 0.0 }
         } else {
-            w * (1.0 - 0.5f64.powi(kk as i32))
+            w * (1.0 - crate::mip::half_pow(kk as i32))
         };
         let h = &mut self.nl.hist[(kk as usize).min(16)];
         h.0 += 1;
@@ -27208,7 +27208,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         };
         let cube = if let super::lcg::Under::Cube(c) = &under { Some(c.clone()) } else { None };
         if pruned {
-            self.ln_removed += 0.5f64.powi(depth.min(2000) as i32);
+            self.ln_removed += crate::mip::half_pow(depth.min(2000) as i32);
         }
         if out.end == super::lcg::End::Closed && !tainted {
             self.dom.root_dead = true;
@@ -38031,7 +38031,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// 初めて呼んだ時を測り始めにする。ほかの 1 スレッドの解探し (T1PRIMAL など) の効き目の入力にも使える。`depth` は今のノードの深さ
     pub(super) fn alns_rates(&mut self, depth: usize) -> Option<(f64, f64)> {
         let z = self.incumbent.as_ref().map(|(z, _)| *z)?;
-        let w = 0.5f64.powi(depth.min(2000) as i32) + self.queue.iter().map(|n| 0.5f64.powi(n.depth.min(2000) as i32)).sum::<f64>();
+        let w = crate::mip::half_pow(depth.min(2000) as i32) + self.queue.iter().map(|n| crate::mip::half_pow(n.depth.min(2000) as i32)).sum::<f64>();
         self.alns_w = w;
         let phi = ((z - self.global_lower_bound()) / z.abs().max(1.0)).max(0.0) * w;
         let tk = crate::ticks::total();
@@ -38070,7 +38070,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             };
             (now, tree_el, left)
         };
-        let w: f64 = self.queue.iter().chain(cur).map(|n| 0.5f64.powi(n.depth.min(2000) as i32)).sum();
+        let w: f64 = self.queue.iter().chain(cur).map(|n| crate::mip::half_pow(n.depth.min(2000) as i32)).sum();
         let done = (1.0 - w).max(0.0);
         let v = if tree_el > 0.0 { done / tree_el } else { 0.0 };
         let est = if v > 1e-12 { w.max(0.0) / v } else { f64::INFINITY };
@@ -41196,7 +41196,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 未処理のノードの重み: 自分の待ち行列と潜りの子、共有の待ち行列、ほかのスレッドが知らせた重み。ほかのスレッドの重みは
         // 共有の待ち行列との受け渡しのたびに同じ錠の中で動かす ([`WorkPool::wtree_shift`]、`wtree`) ので、錠を持って一緒に読めば、
         // 受け渡しの間のノードを二重に数えたり落としたりしない (残る誤差は知らせた後 64 ノードまでの分枝・処理の分だけ)
-        let wt = |d: usize| 0.5f64.powi(d.min(2000) as i32);
+        let wt = |d: usize| crate::mip::half_pow(d.min(2000) as i32);
         let mut w: f64 = self.queue.iter().chain(plunge).map(|n| wt(n.depth)).sum();
         // 記録用の内訳: [自分, 共有の待ち行列, ほかのスレッド]
         let mut wparts = [w, 0.0, 0.0];
@@ -41326,7 +41326,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let td_e = super::timedep('e');
         let tree_t = if td_e { ((self.node_iters + self.sb_iters).saturating_sub(self.tr_w0.1) as f64).max(1.0) } else { (solve_t - self.tr_t0).max(1e-3) };
         let done = self.nodes + self.pool.as_ref().map_or(0, |pool| pool.slots.iter().map(|sl| sl.nodes.load(Ordering::Relaxed)).sum::<u64>());
-        let wt = |d: usize| 0.5f64.powi(d.min(2000) as i32);
+        let wt = |d: usize| crate::mip::half_pow(d.min(2000) as i32);
         let mut w: f64 = self.queue.iter().chain(plunge).map(|n| wt(n.depth)).sum();
         let mut open = self.queue.len() + plunge.is_some() as usize;
         if let Some(pool) = &self.pool {
