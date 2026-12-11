@@ -1,0 +1,61 @@
+def t1 fuzz_bigbound: bad 0 of 2000 (problems with a 9.2e17 bound 1748 ) time 40.5
+def t1 fuzz_clique: bad 0 of 500 time 20.3
+def t1 fuzz_components: bad 0 of 200 statuses {'optimal': 150, 'infeasible': 50} time 35.0
+def t1 fuzz_fixed_charge: bad 0 of 500 {'optimal': 363, 'infeasible': 137} time 12.9
+def t1 fuzz_genlazy: bad 0 of 500 time 26.4
+def t1 fuzz_highs: bad 0 of 300 time 8.5
+def t1 fuzz_mcf: bad 0 of 200 {'optimal': 189, 'infeasible': 11} time 25.0
+def t1 fuzz_objint: bad 0 of 1000 status {'optimal': 967, 'infeasible': 33} with nodes>0 73 new step 94 new step and nodes>0 0 c range with width 19 c and nodes>0 0 time 78.1
+def t1 fuzz_objint2: bad 0 of 1000 status {'optimal': 971, 'infeasible': 29} with nodes>0 73 new step 82 new step and nodes>0 0 c range with width 22 c and nodes>0 0 time 83.2
+def t1 fuzz_rcbig: bad 0 of 1000 time 15.9
+def t1 fuzz_slack: done 1000 (seeds 0..999): mismatches 0, HiGHS statuses {'Infeasible': 614, 'Optimal': 268, 'Primal infeasible or unbounded': 115, 'Unbounded': 3}
+def t1 fuzz_slack2: done 1000 (seeds 5000..5999): mismatches 0, HiGHS statuses {'Infeasible': 655, 'Unbounded': 3, 'Primal infeasible or unbounded': 102, 'Optimal': 240}
+def t1 fuzz_symmetric: bad 0 of 200 time 13.8
+def t1 fuzz_symrestart: 
+def t1 fuzz_tiny: bad 0 of 400 time 4.8 (strict 29: 値の一致だけの以前の判定) refbad 1
+def t1 fuzz_tiny2: bad 0 of 400 time 4.9 (strict 30: 値の一致だけの以前の判定) refbad 1
+dbg t1 fuzz_bigbound: bad 0 of 2000 (problems with a 9.2e17 bound 1748 ) time 42.5
+dbg t1 fuzz_clique: bad 0 of 500 time 20.1
+dbg t1 fuzz_components: bad 0 of 200 statuses {'optimal': 150, 'infeasible': 50} time 34.5
+dbg t1 fuzz_fixed_charge: bad 0 of 500 {'optimal': 363, 'infeasible': 137} time 12.6
+dbg t1 fuzz_genlazy: bad 0 of 500 time 27.9
+dbg t1 fuzz_highs: bad 0 of 300 time 9.1
+dbg t1 fuzz_mcf: bad 0 of 200 {'optimal': 189, 'infeasible': 11} time 23.2
+dbg t1 fuzz_objint: bad 0 of 1000 status {'optimal': 967, 'infeasible': 33} with nodes>0 73 new step 94 new step and nodes>0 0 c range with 
+dbg t1 fuzz_objint2: bad 0 of 1000 status {'optimal': 971, 'infeasible': 29} with nodes>0 73 new step 82 new step and nodes>0 0 c range with 
+dbg t1 fuzz_rcbig: bad 0 of 1000 time 14.7
+dbg t1 fuzz_slack: done 1000 (seeds 0..999): mismatches 0, HiGHS statuses {'Infeasible': 614, 'Optimal': 268, 'Primal infeasible or unbound
+dbg t1 fuzz_slack2: done 1000 (seeds 5000..5999): mismatches 0, HiGHS statuses {'Infeasible': 655, 'Unbounded': 3, 'Primal infeasible or unb
+dbg t1 fuzz_symmetric: bad 0 of 200 time 14.3
+dbg t1 fuzz_tiny: bad 0 of 400 time 4.8 (strict 29: 値の一致だけの以前の判定) refbad 1
+dbg t1 fuzz_tiny2: bad 0 of 400 time 5.0 (strict 30: 値の一致だけの以前の判定) refbad 1
+def t4 fuzz_bigbound: bad 0 of 2000 (problems with a 9.2e17 bound 1748 ) time 43.3
+def t4 fuzz_clique: bad 0 of 500 time 24.0
+def t4 fuzz_components: bad 0 of 200 statuses {'optimal': 150, 'infeasible': 50} time 11.0
+def t4 fuzz_fixed_charge: bad 0 of 500 {'optimal': 363, 'infeasible': 137} time 11.7
+def t4 fuzz_genlazy: bad 0 of 500 time 37.7
+def t4 fuzz_highs: bad 0 of 300 time 8.5
+def t4 fuzz_mcf: bad 0 of 200 {'optimal': 189, 'infeasible': 11} time 22.8
+def t4 fuzz_objint: bad 0 of 1000 status {'optimal': 967, 'infeasible': 33} with nodes>0 22 new step 93 new step and nodes>0 0 c range with 
+def t4 fuzz_objint2: bad 0 of 1000 status {'optimal': 971, 'infeasible': 29} with nodes>0 18 new step 82 new step and nodes>0 0 c range with 
+def t4 fuzz_rcbig: bad 0 of 1000 time 19.4
+def t4 fuzz_slack: done 1000 (seeds 0..999): mismatches 0, HiGHS statuses {'Infeasible': 614, 'Optimal': 268, 'Primal infeasible or unbound
+def t4 fuzz_slack2: done 1000 (seeds 5000..5999): mismatches 0, HiGHS statuses {'Infeasible': 655, 'Unbounded': 3, 'Primal infeasible or unb
+def t4 fuzz_symmetric: bad 0 of 200 time 8.0
+def t4 fuzz_tiny: bad 0 of 400 time 5.0 (strict 29: 値の一致だけの以前の判定) refbad 1
+def t4 fuzz_tiny2: bad 0 of 400 time 6.2 (strict 30: 値の一致だけの以前の判定) refbad 1
+dbg t4 fuzz_bigbound: bad 0 of 2000 (problems with a 9.2e17 bound 1748 ) time 37.4
+dbg t4 fuzz_clique: bad 0 of 500 time 19.0
+dbg t4 fuzz_components: bad 0 of 200 statuses {'optimal': 150, 'infeasible': 50} time 10.9
+dbg t4 fuzz_fixed_charge: bad 0 of 500 {'optimal': 363, 'infeasible': 137} time 10.7
+dbg t4 fuzz_genlazy: bad 0 of 500 time 35.5
+dbg t4 fuzz_highs: bad 0 of 300 time 6.8
+dbg t4 fuzz_mcf: bad 0 of 200 {'optimal': 189, 'infeasible': 11} time 20.7
+dbg t4 fuzz_objint: bad 0 of 1000 status {'optimal': 967, 'infeasible': 33} with nodes>0 24 new step 93 new step and nodes>0 0 c range with 
+dbg t4 fuzz_objint2: bad 0 of 1000 status {'optimal': 971, 'infeasible': 29} with nodes>0 15 new step 82 new step and nodes>0 0 c range with 
+dbg t4 fuzz_rcbig: bad 0 of 1000 time 14.6
+dbg t4 fuzz_slack: done 1000 (seeds 0..999): mismatches 0, HiGHS statuses {'Infeasible': 614, 'Optimal': 268, 'Primal infeasible or unbound
+dbg t4 fuzz_slack2: done 1000 (seeds 5000..5999): mismatches 0, HiGHS statuses {'Infeasible': 655, 'Unbounded': 3, 'Primal infeasible or unb
+dbg t4 fuzz_symmetric: bad 0 of 200 time 6.7
+dbg t4 fuzz_tiny: bad 0 of 400 time 4.6 (strict 29: 値の一致だけの以前の判定) refbad 1
+dbg t4 fuzz_tiny2: bad 0 of 400 time 5.0 (strict 30: 値の一致だけの以前の判定) refbad 1
