@@ -18,12 +18,16 @@ D = Path(__file__).resolve().parent
 TL = 600.0
 EXCLUDE = {"neos-4532248-waihi"}  # FinV が調べている (HEAD5、12-11)
 # 調べ中 (HEAD5、12-11 16:00): 一覧では「調べ中」として分けて出す。savsched1 の OOM は HJZ2 が特定済み (LCGOBJSTEP)。
-INVESTIGATING = {
-    "savsched1": "HJZ2 (OOM、LCGOBJSTEP)",
-    **{p: "Gzxc (解の側)" for p in ("bab2", "neos-2746589-doon", "rd-rplusc-21", "neos-848589", "map10", "map16715-04",
-                                    "splice1k1", "supportcase12", "eilA101-2")},
-    **{p: "H7if (下界・証明の側)" for p in ("neos-2075418-temuka", "s250r10", "physiciansched3-3", "square47", "s100")},
-}
+_INV = [  # (担当, 問題)。1 問に担当が 2 つあれば両方を出す
+    ("HJZ2 (メモリ、LCGOBJSTEP)", ["savsched1"]),
+    ("Gzxc (解の側)", ["bab2", "neos-2746589-doon", "rd-rplusc-21", "neos-848589", "map10", "map16715-04", "splice1k1",
+                     "supportcase12", "eilA101-2", "supportcase10", "nursesched-medium-hint03", "app1-2"]),  # 後の 3 問は 12-11 18:04
+    ("H7if (下界・証明の側)", ["neos-2075418-temuka", "s250r10", "bab2", "physiciansched3-3", "square47", "s100",
+                            "app1-2", "rail01", "supportcase42", "nursesched-medium-hint03"]),  # 後の 4 問は 12-11 18:04
+]
+INVESTIGATING = {}
+for who, ps in _INV:
+    for q in ps: INVESTIGATING[q] = INVESTIGATING[q] + "・" + who if q in INVESTIGATING else who
 SOLU = json.loads((D.parent / "rel240c_20261204" / "solu.json").read_text())
 files = sys.argv[1:] or [str(D / "res_s*.jsonl")]
 R = {}

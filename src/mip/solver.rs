@@ -1877,6 +1877,13 @@ pub(super) struct Solver<'a, L: MipLp> {
     /// 同の `t` (1 スレッド): LCGBANK の探索役へ送る Global の節を溜める ([`Self::lcgshare_feed`] で足す)。[候補, Global, 確かめの ns, 送った, 探索役が足した]
     cl_pending: Vec<Vec<super::conflict_pool::Lit>>,
     cl_tg: [u64; 5],
+    /// 試作 `ENOMOTO_MIP_CLAUSELEN` の `h`: ヒューリスティクスの節を木の溜めへ入れる長さ (`cl_ht`) と LCG へ回す長さ (`cl_hl`) の調節
+    cl_ht: Option<Box<super::clauselen::Ctl>>,
+    cl_hl: Option<Box<super::clauselen::Ctl>>,
+    /// 同 (1 スレッド): LCG の探索役へ回す節 (`lcgshare_feed` で足す)
+    cl_pending_h: Vec<Vec<super::conflict_pool::Lit>>,
+    /// 同の数: [来た節, 木の溜めへの長さで落とした, LCG へ回せる印の節, LCG への長さで通した, 1 スレッドで LCG に足せた]
+    cl_hg: [u64; 5],
     /// 試作 `LCGNODE` のノードの下の探索役 (根の定義域から作り、仮定でノードを渡す)。全体の探索役 (`hy_lcg`) とは分ける: 全体の探索役は
     /// 確かめられない葉で根の中だけで正しい節を足すので、それを持ち込むと仮定の下の矛盾が正しくなくなる。ノードの中だけで正しい節を
     /// 足した回の後は捨てて作り直す。`hy_lcg_node_z` はその好む値を置いたときの暫定解の値
@@ -9275,6 +9282,10 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         cl_tl: None,
         cl_pending: Vec::new(),
         cl_tg: [0; 5],
+        cl_ht: None,
+        cl_hl: None,
+        cl_pending_h: Vec::new(),
+        cl_hg: [0; 5],
         lcgs_sig: None,
         lcgs_n: [0; 3],
         proof_touched: Vec::new(),
@@ -12738,6 +12749,19 @@ impl<'a, L: MipLp> Solver<'a, L> {
             self.tg_recv[1] += added as u64;
         }
         // 試作 `ENOMOTO_MIP_CLAUSELEN` の `t` (1 スレッド): 木が Global と確かめた節を出どころ「木」の印で足し、探索役の溜めの数で渡す長さを選び直す
+        // 同の `h` (1 スレッド): ヒューリスティクスから回された節を出どころ「heur」の印で足し、探索役の溜めの数で回す長さを選び直す
+        if super::clauselen::has('h') && !self.params.submip {
+            eng.cl_on();
+            if !self.cl_pending_h.is_empty() {
+                let cl = std::mem::take(&mut self.cl_pending_h);
+                self.cl_hg[4] += eng.add_learned_from(p, &cl, super::clauselen::ORG_HEUR) as u64;
+            }
+            let t = self.start.elapsed().as_secs_f64();
+            let seed = self.rng ^ 0x48;
+            let c = self.cl_hl.get_or_insert_with(|| Box::new(super::clauselen::Ctl::new(super::clauselen::ORG_HEUR, seed)));
+            c.update(eng.cl_grp());
+            c.decide(t);
+        }
         if super::clauselen::has('t') && !self.params.submip {
             eng.cl_on();
             if !self.cl_pending.is_empty() {
@@ -16694,12 +16718,15 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     }
                     super::heuristics::FJ_NOSOL_CAP.with(|c| c.set(0.0));
                     let pushed0 = super::rowfold::pushes();
+                    let t_body = std::time::Instant::now();
                     let r = body();
+                    let body_secs = t_body.elapsed().as_secs_f64();
                     super::heuristics::FJ_NOSOL_CAP.with(|c| c.set(nosol_cap.max(0.0)));
                     if r.is_some() || super::rowfold::pushes() > pushed0 || stop2.load(std::sync::atomic::Ordering::Relaxed) || super::past_presolve_deadline(fj_deadline) {
                         return r;
                     }
-                    let (x, line) = super::rowfold::fj_attempt(&pc, fjl_cap.max(cap), seed, &stop2);
+                    // 取り分は元の FJ・LM が実際に使った秒数まで (手間の上限で早く諦めた問題で、畳んだ側だけ枠いっぱい回さない)
+                    let (x, line) = super::rowfold::fj_attempt(&pc, fjl_cap.max(cap).min(body_secs), seed, &stop2);
                     eprintln!("{line} (in the FJ thread, {:.2}s)", (std::time::Instant::now() - t_start).as_secs_f64());
                     if x.is_some() {
                         return x;
@@ -16716,13 +16743,17 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 // 最初の求解だけ (再スタートの後の根は打ち切り値より良い解しか受け取れず、見つからないまま上限まで回る。fiber の 1T は再スタート 4 回で 1.3 → 19 秒)
                 self.rootfj_pre(cap);
             } else if !self.params.submip && !proof_only() {
+                let t_fj = Instant::now();
                 let ok = self.feasibility_jump(effort, cap);
+                let fj_secs = t_fj.elapsed().as_secs_f64();
                 if ok && self.params.verbose {
                     eprintln!("MIP: feasibility jump found a solution ({:.2}s)", self.start.elapsed().as_secs_f64());
                 }
-                // 試作 `ENOMOTO_MIP_ROWFOLD` ([`super::rowfold::fj_attempt`]): 1 スレッドで FJ が解を出せなかったら、行だけで畳んだ問題で同じ取り分だけ回す
+                // 試作 `ENOMOTO_MIP_ROWFOLD` ([`super::rowfold::fj_attempt`]): 1 スレッドで FJ が解を出せなかったら、行だけで畳んだ問題で同じ取り分だけ回す。
+                // 取り分は元の FJ が実際に使った秒数まで (FJ は手間の上限で早く諦めることがあり、そのときに畳んだ側だけ時間の枠いっぱい回すと、
+                // 小さい問題・実行不能な問題で 1 回 3 秒ずつ足される。fuzz_objint 1000 問で 100 → 4173 秒)
                 if !ok && super::rowfold::fj_on() && self.snap.is_none() && self.pool_tid == 0 {
-                    self.rowfold_fj_1t(cap);
+                    self.rowfold_fj_1t(cap.min(fj_secs));
                 }
             }
         }
@@ -26378,8 +26409,43 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         self.know_imp_u = Some(u);
         let mut k = 0usize;
+        // 試作 `ENOMOTO_MIP_CLAUSELEN` の `h` ([`super::clauselen`]): 木の溜めの出どころ「heur」の群の数で、入れる長さを選び直す。
+        // LCG へ回すのは Global (`u` が +∞) の節だけ。Below(U) の節は、U が木の今の刈りの上限以上でも、LCG の探索役がまだ古い (緩い) 打ち切り値で
+        // 探しているあいだは、そこで正しいと言えないので回さない (安全な側)。0 番のスレッドが LCG のスレッドを持つとき (4 スレッド) か、
+        // 1 スレッドの上の求解のときだけ
+        let clh = super::clauselen::has('h') && !self.params.submip;
+        let fwd = clh && h.u == f64::INFINITY && (self.lcgt.is_some() || (self.pool.is_none() && self.pool_tid == 0));
+        if clh {
+            self.lit_conflicts.grp_on = true;
+            let t = self.start.elapsed().as_secs_f64();
+            let seed = self.rng ^ 0x68;
+            let c = self.cl_ht.get_or_insert_with(|| Box::new(super::clauselen::Ctl::new(super::clauselen::ORG_HEUR, seed)));
+            c.update(&self.lit_conflicts.grp);
+            c.decide(t);
+            if self.cl_hl.is_none() {
+                self.cl_hl = Some(Box::new(super::clauselen::Ctl::new(super::clauselen::ORG_HEUR, self.rng ^ 0x48)));
+            }
+        }
         self.lit_conflicts.mark_heur = true;
         for (i, c) in h.cl.iter().enumerate() {
+            if clh {
+                self.cl_hg[0] += 1;
+                if fwd && c.len() >= 2 {
+                    self.cl_hg[2] += 1;
+                    if self.cl_hl.as_mut().unwrap().pass(c.len()) {
+                        self.cl_hg[3] += 1;
+                        if let Some(lt) = self.lcgt.as_ref() {
+                            lt.sh.cl_in_h.lock().unwrap().push(c.clone());
+                        } else {
+                            self.cl_pending_h.push(c.clone());
+                        }
+                    }
+                }
+                if c.len() > 1 && !self.cl_ht.as_mut().unwrap().pass(c.len()) {
+                    self.cl_hg[1] += 1;
+                    continue;
+                }
+            }
             self.lcg_lbd_next = Some(h.lbd.get(i).copied().filter(|&v| v > 0).unwrap_or(c.len() as u32));
             k += usize::from(self.add_lit_conflict(c));
         }
@@ -26658,6 +26724,15 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let t = self.start.elapsed().as_secs_f64();
             let seed = self.rng;
             let c = self.cl_tl.get_or_insert_with(|| Box::new(super::clauselen::Ctl::new(super::clauselen::ORG_TREE, seed)));
+            c.update(&g);
+            c.decide(t);
+        }
+        // 同の `h`: 同じ写しで、ヒューリスティクスの節を LCG へ回す長さを選び直す
+        if super::clauselen::has('h') {
+            let g = sh.cl_grp.lock().unwrap().clone();
+            let t = self.start.elapsed().as_secs_f64();
+            let seed = self.rng ^ 0x48;
+            let c = self.cl_hl.get_or_insert_with(|| Box::new(super::clauselen::Ctl::new(super::clauselen::ORG_HEUR, seed)));
             c.update(&g);
             c.decide(t);
         }
@@ -43631,6 +43706,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             if let Some(c) = self.cl_lt.as_ref() {
                 eprintln!("MIP: {}", c.line("lcg->tree"));
+            }
+            if let Some(c) = self.cl_ht.as_ref() {
+                eprintln!("MIP: {}", c.line("heur->tree"));
+            }
+            if let Some(c) = self.cl_hl.as_ref() {
+                eprintln!("MIP: {}", c.line("heur->lcg"));
+                eprintln!("MIP: CLAUSELEN heur: offered {} cut_tree {} fwd_ok {} sent_lcg {} added_1T {}", self.cl_hg[0], self.cl_hg[1], self.cl_hg[2], self.cl_hg[3], self.cl_hg[4]);
             }
             if let Some(c) = self.cl_tl.as_ref() {
                 eprintln!("MIP: {}", c.line("tree->lcg"));
