@@ -93,3 +93,20 @@
   off は 1T で 1.024・4T で 0.978 とスレッドで向きが割れる (どちらも区間は 0 をまたぐ)。
 - **判定: 今の既定では RAMP (σ((r̄−0.69)/0.1)) を入れても切っても差が見えず、害・得が r で分かれないので、5.1 の規則では中心・幅を出し直せない。**
   段 3 (出し直した中心・幅の比べ) は、比べる値が出ないので行わない (HEAD5 に報告して判断を仰ぐ)。b の付け方でも同じ (b / boff の得 2 問は r 0.38 と 4.16 で、境目を置けない)。
+
+## 6. b の既定化 (2026-12-10、親の依頼・利用者の承認)
+
+- 利用者の判断: (ハ) b を既定にする。シグモイド (0.69・0.1) はそのまま、段 3 は行わない。
+- 変えたこと: `ENOMOTO_MIP_CONFBUMP` の既定を `b` にした (src/mip/solver.rs の `confbump_has`、`env_def!` で既定 `b`)。`0`・`off` で前の形。
+  ほかの値を渡すと既定の `b` に代わる (`a` を足すなら `ab`)。
+- 確かめ (既定を変えた版):
+  - check_default: `ENOMOTO_MIP_CONFBUMP=0` で前の基準と全部一致 (`check_default_cb0.out`)。既定 (b) では mik-250-20-75-4 (3615 → 3829)・
+    markshare_4_0 (208456 → 365903、8.8 → 15.3 秒) のノード数が変わり、目的値は同じで 2 回解いて同じ (`check_default_b.out`)。`ref_default.json` を書き直した。
+  - fuzz (本当の 1T・4T、`fuzz_default_b.out`): fuzz_thr の一式 22 本 (fuzz_sym 倍率 1・2、fuzz_rcbig、comboharm の 7 本と cargo test) はすべて誤答 0、
+    cargo test 506 通過。fuzz_domcol 500 問 1T・4T 誤答 0。ここまでの比べ先は highspy 1.15.1。
+  - symrestart (300 問、1T・4T、比べ先 highspy 1.16.1、`fuzz_symrestart_b_t{1,4}.out`): 誤答 0。
+    300 問を 1 回で回す形 (knowstore の fuzz_symrestart.sh) は 1T で 2 時間の上限までに終わらなかったので、10 問ずつ 600 秒の上限で回した
+    (`fuzz_symrestart_chunks.sh`)。区切りで回すと 1T は合計約 18 分、どの区切りも上限に届かない。重い問題は種 204 (約 500 秒)・24・44 (120〜160 秒) で、
+    `ENOMOTO_MIP_CONFBUMP=0` でも同じくらい重い (`symrestart_heavy_seeds.out`: 204 は 0 で 550 秒・b で 485 秒)。1 回で回したときに終わらなかった理由は分かっていない
+    (前の版の記録 symdef の 1T は 1926 秒)。
+  - P58 の 1T の決定性: 58 / 58 (`p58_cbdef.jsonl`、analysis/det1t_20261208/p58.py、60 秒、2 回ずつ)。

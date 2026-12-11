@@ -417,6 +417,7 @@ impl ExtendedPresolveResult {
 
 /// [`ExtendedPresolveResult::postsolve_log`] の 1 ステップ。
 /// 2 種類の消去を 1 本の時系列に並べ、逆順 1 パスで戻せるようにする。
+#[derive(Clone)]
 pub enum PostsolveStep {
     /// 線形代入 (他変数の値から消去変数を計算する。[`colsingleton::Substitution::value`])。
     Sub(colsingleton::Substitution),
