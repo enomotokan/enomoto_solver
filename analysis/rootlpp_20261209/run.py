@@ -29,6 +29,8 @@ CFGS = {
     "N": {"ENOMOTO_MIP_PRELCG": "APQJUK", "ENOMOTO_MIP_ROOTLCG": "lo", "ENOMOTO_MIP_ROOTRESTART2": "me"},
     "NRtw": {"ENOMOTO_MIP_PRELCG": "APQJUK", "ENOMOTO_MIP_ROOTLCG": "lo", "ENOMOTO_MIP_ROOTRESTART2": "me", "ENOMOTO_MIP_ROOTLPP": "tw"},
     "NRtwx": {"ENOMOTO_MIP_PRELCG": "APQJUK", "ENOMOTO_MIP_ROOTLCG": "lo", "ENOMOTO_MIP_ROOTRESTART2": "me", "ENOMOTO_MIP_ROOTLPP": "twx"},
+    # 試作 RLPPU (根の後の LP プロービングの各回の直前に最新の暫定値で目的の伝播・被約費用の固定を当てる)
+    "NRtwxU": {"ENOMOTO_MIP_PRELCG": "APQJUK", "ENOMOTO_MIP_ROOTLCG": "lo", "ENOMOTO_MIP_ROOTRESTART2": "me", "ENOMOTO_MIP_ROOTLPP": "twx", "ENOMOTO_MIP_RLPPU": "a"},
 }
 sys.path.insert(0, str(D.parent / "cbcimpl_20261029"))
 import probs as _p58  # noqa: E402
