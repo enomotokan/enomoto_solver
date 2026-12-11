@@ -171,6 +171,13 @@ pub(crate) struct Shared {
     pub swing: AtomicBool,
     /// `c`: 役を最後に LCG にしたときの区切りの数 (`stats[3]`)
     pub lcg_from_round: AtomicU64,
+    /// 試作 `ENOMOTO_MIP_TREEGIVE` の `g` ([`super::hybrid::treegive`]): 木の 0 番のスレッドが送る、Global と確かめた長さ 2 の 0-1 の節
+    /// (衝突の組。文字は `2j` = x_j = 1、`2j + 1` = x_j = 0)。区切りの頭で探索役の含意の表に足す
+    pub tree_pairs: Mutex<Vec<(u32, u32)>>,
+    /// `TREEGIVE` の数え: [受け取った組, 含意の表に新しく足した組]
+    pub tg_st: [AtomicU64; 2],
+    /// `TREEGIVE` の診断: 探索役の含意の表による [境界の変更, 矛盾] (区切りの終わりに写す、[`super::lcg::Engine::impl_hits`])
+    pub tg_hits: [AtomicU64; 2],
     /// 段 2 の成果の勘定
     pub eff: Mutex<Eff>,
     /// 木の側が書く打ち切り値 (定数項を除いた目的の上界、f64 のビット)
@@ -596,6 +603,11 @@ fn report(sh: &Shared) {
     let l = |i: usize| sh.lim_stats[i].load(Ordering::Relaxed);
     let r = |i: usize| sh.rc_st[i].load(Ordering::Relaxed);
     let e = sh.eff.lock().unwrap().clone();
+    if super::hybrid::treegive('g') || harm_on() {
+        let l = |i: usize| sh.tg_st[i].load(Ordering::Relaxed);
+        let hh = |i: usize| sh.tg_hits[i].load(Ordering::Relaxed);
+        eprintln!("LCGTREEGIVE: {{\"recv\": {}, \"added\": {}, \"impl_changes\": {}, \"impl_conflicts\": {}}}", l(0), l(1), hh(0), hh(1));
+    }
     if harm_on() {
         let v: Vec<String> = e.flip_log.iter().take(400).map(|(t, d, q)| format!("[{t:.3}, {d}, {:.4e}, {:.4e}, {:.3}, {:.3}]", q[0], q[1], q[2], q[3])).collect();
         let h: Vec<u64> = HARM.iter().map(|a| a.swap(0, Ordering::Relaxed)).collect();
@@ -1003,8 +1015,23 @@ pub(crate) fn spawn(
                         eng.lin_retarget(p, u);
                     }
                 }
+                // 試作 `ENOMOTO_MIP_TREEGIVE` の `g`: 木が送った Global の組を含意の表に足す (行と問題の境界だけから出ると確かめた組なので、
+                // 探索役の打ち切り値によらずずっと正しい)
+                {
+                    let pairs = std::mem::take(&mut *sh.tree_pairs.lock().unwrap());
+                    if !pairs.is_empty() {
+                        let added = eng.add_conflict_pairs(p, &pairs);
+                        sh.tg_st[0].fetch_add(pairs.len() as u64, Ordering::Relaxed);
+                        sh.tg_st[1].fetch_add(added as u64, Ordering::Relaxed);
+                    }
+                }
                 if leafq {
                     rstop.store(sh.stop.load(Ordering::Relaxed), Ordering::Relaxed);
+                }
+                {
+                    let ih = eng.impl_hits();
+                    sh.tg_hits[0].store(ih[0], Ordering::Relaxed);
+                    sh.tg_hits[1].store(ih[1], Ordering::Relaxed);
                 }
                 let t = Instant::now();
                 let k0 = crate::ticks::total();
