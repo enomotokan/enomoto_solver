@@ -13110,24 +13110,27 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
 - 一緒に作った `p` (締めの窓は使われた割合で付ける)・`c` (試し直しの間はノードを持ったまま待つ) は、4T で得が見えないので既定にしない
   (analysis/lcgharm_20261210 の 4 節)。
 
-## 2026-12-10: 根の周りを既定にする (`ENOMOTO_MIP_PRELCG=APQJUK`・`ENOMOTO_MIP_ROOTLCG=lo`・`ENOMOTO_MIP_ROOTRESTART2=me`、どれも `=0` で前の形。`ENOMOTO_MIP_ROOTLPP=twx` は見送り。親の依頼・利用者の承認)
+## 2026-12-10: 根の周りを既定にする (`ENOMOTO_MIP_PRELCG=APQJUK`・`ENOMOTO_MIP_ROOTLCG=lo`、どれも `=0` で前の形。`ENOMOTO_MIP_ROOTRESTART2=me`・`ENOMOTO_MIP_ROOTLPP=twx` は保留。親の依頼・利用者の承認)
 
 - ねらい (analysis/prelcgeff_20261209、H7if の ROOTLPP の計測):
   - 前処理と並べる LCG (PRELCG)、根の LP の中の LCG (ROOTLCG)、根の再スタートの判定 (ROOTRESTART2)、根の後の LP プロービング (ROOTLPP) を、
     H7if の計測の腕 NRtwx と同じ組で、1 つのコミットでまとめて既定にする依頼だった (別々に入れるとぶつかるため)。
   - ROOTLPP の `twx` は、H7if の 1T の途中結果で chromaticindex1024-7 が 3.7・4.2 秒から種 1・2 とも 60 秒の時間切れになったので、
-    切り分けが済むまで既定にしない (HEAD5 の判断)。ほかの 3 つを先に既定にした。
+    切り分けが済むまで既定にしない (HEAD5 の判断)。
+  - ROOTRESTART2 の `me` は、判定が壁時計の秒 (前処理・根の LP・カットのループの秒、期限までの残り) なので 1 スレッドでも走りごとに
+    再スタートの判定が変わり、P58 1T の決定性の確かめで p200x1188c (943 / 763 ノード)・swath1 (1346 / 1275 ノード) がずれた (目的値は同じ)。
+    RR2 を外した形ではずれない。判定を手間 (ticks) に直すまで保留 (利用者の判断 (A))。PRELCG と ROOTLCG の 2 つを先に既定にした。
 - 4 つの部品の根拠 (版 3e46392a6、種 1〜2、比は前の既定に対するずらし 10 秒の時間の比):
   - ROOTLCG `lo`: 4 条件 (P58・lcgproof × 1T・4T) すべてで 1 以下。P58 1T 0.990・4T 0.987〜0.995、lcgproof 1T 0.753・4T 0.983〜0.990。
     `o` は根の LP の中の LCG の秒を LP の秒までに抑える直し (`l` だけでは mzzv42z 1T で LCG が 59 秒回った)。
   - PRELCG `APQJUK`: 回の長さを 成果 ÷ 手間 で止める `U` は必須 (U なしの APQJ は P58 4T で 1.047 [1.005, 1.092])。
     `UKRome` の組で 1T は P58 0.974 (解けた 79 → 84)・lcgproof 0.675 (19 → 23)、4T は P58 0.992・lcgproof 1.005 で中立。
     `K` は lpprobe の後の回を根の LP の後 (4T は LCGTHREAD、1T は ROOTLCG) へ回す形。
-  - ROOTRESTART2 `me`: 根の再スタートを 成果 ÷ 手間 で判定する。4T の損を消す (P58 4T で APQJUK 1.025 → APQJUKme 0.980〜0.997)。
+  - ROOTRESTART2 `me` (保留、参考): 根の再スタートを 成果 ÷ 手間 で判定する。4T の損を消す (P58 4T で APQJUK 1.025 → APQJUKme 0.980〜0.997)。
   - ROOTLPP `twx` (見送り、参考): H7if の計測で、新しい形の上で 0.999、前処理の秒 −13%、cod105 18 倍。`x` は前処理の LP による固定を飛ばし、根の後の
     LP プロービング (4T は空いたコアの手伝い `t`) に任せる。`w` は手伝いの子の LP の双対を LCG の専用のスレッドへ渡す。
-- 変えたこと: src/mip/prelcg.rs の `on`・`has`・`value`、src/mip/prechain.rs (A の `ebLib`)、src/mip/hybrid.rs の `rootlcg`、
-  src/mip/solver.rs の `rootrestart2` で、未設定のときの値を既定の値にした。`0`・`off` (と空) で前の既定の形に戻る。
+- 変えたこと: src/mip/prelcg.rs の `on`・`has`・`value`、src/mip/prechain.rs (A の `ebLib`)、src/mip/hybrid.rs の `rootlcg` で、
+  未設定のときの値を既定の値にした。`0`・`off` (と空) で前の既定の形に戻る。
 - 既定を変えた版で:
   - check_default: exp-1-500-5-5 (0 → 5)・qnet1 (10 → 25)・mik-250-20-75-4 (3615 → 7951) のノード数が変わった (目的値は同じ。2 回解いて同じ) ので
     基準を取り直した。手順: 3 つを `=0` で渡して前の基準と全部一致を確かめ、新しい既定で 2 回解いて同じことを確かめてから `--save`。
