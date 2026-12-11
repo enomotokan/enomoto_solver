@@ -97,6 +97,7 @@ pub(crate) mod seplearn;
 pub(crate) mod sepalloc;
 pub(crate) mod treedepth;
 pub(crate) mod adapt;
+pub(crate) mod rlppu;
 pub(crate) mod cutmix;
 pub(crate) mod mcf;
 mod hidnet;
@@ -8761,6 +8762,10 @@ fn presolve_mip_depth(p: &MipProblem, verbose: bool, submip: bool, lp_probe_secs
         }
     }
     // 試作 `ENOMOTO_MIP_ROOTLPP` の `x` ([`solver::rootlpp`]): 前処理の LP による固定だけを飛ばし、根の後の LP プロービングに任せる
+    if lp_probe_secs.is_some() && solver::rootlpp('x') {
+        // `x`: LP による固定を飛ばしたことを次の PRELCG の回に知らせる (その回の長さを経過の手間で決めない、[`prelcg::note_lpprobe_skipped`])
+        prelcg::note_lpprobe_skipped();
+    }
     if let Some(secs) = lp_probe_secs.filter(|_| !solver::rootlpp('x')) {
         match pre_staged("lpprobe", &mut prob, |q| lp_probe(q, verbose, secs, true)) {
             None => return Some(Presolved::Infeasible),
