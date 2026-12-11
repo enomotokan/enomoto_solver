@@ -158,6 +158,16 @@ impl ArmStats {
 ///   自分の打ち切り値を持つので、`s` では自分の解で締めない。4T の専用スレッドは自分の解で締めるが、木の上限より締まった打ち切り値の下の
 ///   節と閉じた印は、段 0b の守り (`ENOMOTO_MIP_KNOWGUARD`、既定) が捨てる。
 /// - `c`: 「閉じた」(打ち切り値より良い解がない) を木に知らせない (木は自分で閉じるまで探す)。
+/// 試作 `ENOMOTO_MIP_TREEGIVE` (既定は空 = 渡さない。analysis/lcggive_20261211 の B、親の依頼・利用者の承認): 木から LCG へ知識を渡す。
+/// - `g`: 木の 0 番のスレッドが学んだ長さ 2 の 0-1 の節 (衝突の組) のうち、Global と確かめたものを LCG の専用スレッド (LCGTHREAD) の
+///   含意の表に足す。確かめは送る側でする: 2 つの文字を立てて、木の問題の境界 (この求解の問題の境界、Global) と問題の行だけで伝播し、
+///   矛盾すれば Global (行と境界だけから出る)。目的と打ち切り値の行・学んだ節・大域の境界の締め (Below のものがある) は使わないので、
+///   確かめに通った組はどの打ち切り値の下でも正しい。通らない組は送らない (取りこぼすが安全な側)。長さ 3 以上は送らない (閾値ではなく形)
+pub(crate) fn treegive(c: char) -> bool {
+    static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    V.get_or_init(|| env_str!("ENOMOTO_MIP_TREEGIVE").unwrap_or("").to_string()).contains(c)
+}
+
 pub(crate) fn lcg_give_stop(c: char) -> bool {
     static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     V.get_or_init(|| env_str!("ENOMOTO_MIP_LCGGIVE").unwrap_or("").to_string()).contains(c)
@@ -304,18 +314,23 @@ pub(super) fn lcgmem() -> bool {
     env_def!("ENOMOTO_MIP_LCGMEM", "0").is_some_and(|v| v == "1")
 }
 
-/// 試作 `ENOMOTO_MIP_ROOTLCG` (既定は切、親の依頼・利用者の承認、analysis/rootprof_20261206 の候補 1、analysis/rootlcg_20261206): LCGBANK の取り分の時計を
+/// 試作 `ENOMOTO_MIP_ROOTLCG` (**未設定は `lo` で既定で使う** (2026-12-10)、`=0` で前の形。親の依頼・利用者の承認、analysis/rootprof_20261206 の候補 1、analysis/rootlcg_20261206): LCGBANK の取り分の時計を
 /// 木に入ったときでなく求解の始め (前処理の後) から数え、根の呼び口 (根の LP の前・根の LP の後・カットのラウンドの合間・根の発見法の後) でも
 /// 木のノードの区切りと同じ勘定 ([`super::solver::Solver`] の `lcg_bank_tick`) で全体の LCG を回す。根で閉じたら下界を刈りの上限にして根の残りを飛ばす。
 /// 取り分の式は今の既定のまま
 /// 値の文字 `l`: 1 スレッドの根の LP の反復の合間にも回す ([`rootlcg_has`])。`t` (`l` と一緒に): LP の合間の区切りを木の窓として数えない。`s` (同): LP の合間の LCG は閉じたときだけ当たりにする (解を見つけただけでは数えない)。`o` (同): 取り分を LP の合間の LCG 以外の秒に掛ける (取り分 1 でも LCG は LP と同じ秒まで。mzzv42z の損の直し、analysis/prelcgeff_20261209)
+/// **未設定は `lo` で既定で使う** (2026-12-10、親の依頼・利用者の承認、analysis/prelcgeff_20261209)。`0`・`off`・空で切る (前の既定の形)
 pub(super) fn rootlcg() -> bool {
-    env_str!("ENOMOTO_MIP_ROOTLCG").is_some_and(|v| !v.is_empty() && v != "0" && v != "off")
+    rootlcg_value().is_some()
+}
+
+fn rootlcg_value() -> Option<&'static str> {
+    env_def!("ENOMOTO_MIP_ROOTLCG", "lo").filter(|v| !v.is_empty())
 }
 
 /// [`rootlcg`] の値に文字 `c` があるか
 pub(super) fn rootlcg_has(c: char) -> bool {
-    rootlcg() && env_str!("ENOMOTO_MIP_ROOTLCG").is_some_and(|v| v.contains(c))
+    rootlcg_value().is_some_and(|v| v.contains(c))
 }
 
 /// 試作 `ENOMOTO_MIP_LCGSYM` (既定オフ、親の依頼・利用者の承認、analysis/lcg_20261202 31 節): 全体の LCG (根の定義域から作る `hy_lcg`) に
