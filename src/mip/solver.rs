@@ -1940,6 +1940,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     pub(super) rens_infeas: (f64, u32),
     /// ノードの LP (強分岐以外) に使った反復数と回数。
     node_iters: u64,
+    /// 試作 `ENOMOTO_MIP_NODELP_BFRT_GROUP=h` (analysis/lpwarm_20261211): このスレッドのノードの LP が重いと分かった後か (一度立てたら下ろさない)
+    nbg_heavy: bool,
     /// ノードの最初の LP (カット・強分岐後の解き直しを除く) の反復数
     node_iters_first: u64,
     /// 基底の復元の回数、そのうち基底の数が行数と合わなかった回数、復元後の最初の LP の反復数 (診断用)
@@ -2798,10 +2800,21 @@ fn print_nodelp_stats(tid: usize, st: &[[u64; 22]; 5]) {
 }
 
 /// 試作 `ENOMOTO_MIP_NODELP_BFRT_GROUP` (既定では使わない、analysis/lpwarm_20261118): 木のノードの LP だけ `ENOMOTO_SIMPLEX_BFRT_GROUP=gz` で解く。
-/// `None` = 使わない、`Some(false)` = 深さ 1 以上・部分 MIP の外だけ (`1`)、`Some(true)` = 深さ 0・部分 MIP も含む (`a`)
+/// `None` = 使わない、`Some(false)` = 深さ 1 以上・部分 MIP の外だけ (`1`)、`Some(true)` = 深さ 0・部分 MIP も含む (`a`)。
+/// `h` (analysis/lpwarm_20261211) は [`nodelp_bfrt_group_heavy`] で別に扱い、ここでは `None`
 fn nodelp_bfrt_group() -> Option<bool> {
     static V: std::sync::OnceLock<Option<bool>> = std::sync::OnceLock::new();
-    *V.get_or_init(|| env_str!("ENOMOTO_MIP_NODELP_BFRT_GROUP").filter(|v| *v != "0").map(|v| v == "a"))
+    *V.get_or_init(|| env_str!("ENOMOTO_MIP_NODELP_BFRT_GROUP").filter(|v| *v != "0" && *v != "h").map(|v| v == "a"))
+}
+
+/// 試作 `ENOMOTO_MIP_NODELP_BFRT_GROUP=h` (既定では使わない、analysis/lpwarm_20261211): `1` と同じ範囲 (深さ 1 以上・部分 MIP の外) の
+/// ノードの LP を、このスレッドのノードの LP の平均の反復が `ENOMOTO_T_MIP_NODELP_HEAVY` (既定 100、既定の `NODELP_PERTURB` の `g` と同じ段)
+/// 以上になった後だけ `gz` で解く。一度入れたら戻さない (`gz` で反復が減って平均が下がっても続ける)。入れた後は、同じ段で入る
+/// 既定の費用の摂動・前向きの Harris (`NODELP_PERTURB` の `phg`) を使わない (比のテストの同点の扱いで直すので要らない)。
+/// 軽いノードの問題 (P・M の大半) は道が変わらないので、`1` で M が悪くなった分 (analysis/lpwarm_20261118 の 9.4 節) を避ける狙い
+fn nodelp_bfrt_group_heavy() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| env_str!("ENOMOTO_MIP_NODELP_BFRT_GROUP").is_some_and(|v| v == "h"))
 }
 
 fn ho4_diag() -> bool {
@@ -9013,6 +9026,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         rens_succ: (0.0, 0),
         rens_infeas: (0.0, 0),
         node_iters: 0,
+        nbg_heavy: false,
         node_iters_first: 0,
         restore_stats: (0, 0, 0),
         d2b_rows: std::collections::HashMap::new(),
@@ -21461,7 +21475,18 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 // 試作 `ENOMOTO_MIP_NODELP_PERTURB` (analysis/node_lp_20261106.md、既定では使わない): ノードの LP を解くあいだだけ
                 // 費用の摂動 (`p`: 削除した試作 `ENOMOTO_NODE_PERTURB` と同じ判定、`P`: 判定なし) と前向きの Harris (`h`: `ENOMOTO_SIMPLEX_HARRIS2=t` と同じ) を使う。
                 // `g` なら、このスレッドのノードの LP の平均の反復が `ENOMOTO_T_MIP_NODELP_HEAVY` (既定 100) 以上のときだけ
+                // 試作 `ENOMOTO_MIP_NODELP_BFRT_GROUP=h`: 重いと分かったら (段は既定の `g` と同じ) 印を立てる
+                // (ノードの LP が `ENOMOTO_T_MIP_NODELP_BG_MIN` (既定 16) 回に満たないうちは決めない。0 回の平均は 1000 と読まれるため)
+                if nodelp_bfrt_group_heavy() && !self.nbg_heavy && node.depth > 0 && !self.params.submip
+                    && self.node_lps >= tunable!("ENOMOTO_T_MIP_NODELP_BG_MIN", 16u64, u64)
+                    && self.avg_node_iters() as f64 >= tunable!("ENOMOTO_T_MIP_NODELP_HEAVY", 100.0, f64)
+                {
+                    self.nbg_heavy = true;
+                }
+                let nbg_h = self.nbg_heavy && node.depth > 0 && !self.params.submip;
                 let (_nl_h2, _nl_pert) = match nodelp_perturb_mode() {
+                    // `h` で `gz` を使う LP は摂動・前向きの Harris を使わない
+                    Some(_) if nbg_h => (None, NodePerturbScope::new(0)),
                     Some(mode) if !mode.contains('g') || self.avg_node_iters() as f64 >= tunable!("ENOMOTO_T_MIP_NODELP_HEAVY", 100.0, f64) => (
                         mode.contains('h').then(|| crate::simplex::slope_intercept_dual::Harris2Scope::new(Some("t"))),
                         NodePerturbScope::new(if mode.contains('P') { 2 } else if mode.contains('p') { 1 } else { 0 }),
@@ -21478,8 +21503,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 // 試作 `ENOMOTO_MIP_NODELP_BFRT_GROUP` (既定では使わない、analysis/lpwarm_20261118): 木のノードの LP (解き直しを含む) だけ、
                 // 双対の比のテストを `ENOMOTO_SIMPLEX_BFRT_GROUP=gz` にする (カット・強分枝・ヒューリスティクスの LP は変えない)。
                 // `1`: 深さ 1 以上のノードで、部分 MIP の外だけ (根のノード (深さ 0) の LP と部分 MIP の木は変えない)。`a`: 深さ 0 と部分 MIP も含む
-                let _nl_bg = nodelp_bfrt_group()
-                    .is_some_and(|all| all || (node.depth > 0 && !self.params.submip))
+                let _nl_bg = (nbg_h || nodelp_bfrt_group().is_some_and(|all| all || (node.depth > 0 && !self.params.submip)))
                     .then(crate::simplex::slope_intercept_dual::BfrtGroupScope::new);
                 // 区間計時: LP を解く直前までの準備 (摂動・重み・書き出しなど)
                 xp("nl_pre");
