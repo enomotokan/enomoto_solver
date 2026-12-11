@@ -8,7 +8,7 @@ HiGHS・SCIP の腕を足した): python analysis/rel240d_20261209/run.py K [分
 - def・nolcg: この python (pip install -e . した BUILD)。--worker-ours。
 - v021: `<repo>/.v021env/bin/python` (scripts/setup_pypi.sh 0.2.1 <wheel> で作る) で --worker-ours。始めに版が 0.2.1 かを確かめ、違えば止まる。
   PYTHONPATH は外す (今の版の python/ を読ませない)。
-- highs: この python の highspy で --worker-highs (threads、mip_rel_gap = 0)。始めに highspy が 1.15.1 かを確かめる。
+- highs: この python の highspy で --worker-highs (threads、mip_rel_gap = 0)。始めに highspy が 1.16.1 かを確かめる (README 1.2 節)。
 - scip: この python の pyscipopt で --worker-scip (逐次、limits/gap = 0、ENOMOTO_BENCH_SCIP_SEED = 種)。始めに pyscipopt が 6.3.0 かを確かめる。
 - 暫定解の履歴を行の result.trace ([[秒, 値], ...]) に残す (ENOMOTO_MIP_TRACE_INC、def・nolcg だけ。ほかは空)。
 - 版の確かめ: 入っている enomoto_solver のチェックアウトの src・python・Cargo.*・pyproject.toml が cfg.BUILD と同じか。
@@ -82,8 +82,8 @@ if "v021" in KINDS:
         sys.exit(f"v021 の venv が 0.2.1 でない ({V021}: {VER['v021']!r})。sh scripts/setup_pypi.sh 0.2.1 <wheel> で作る (README)")
 if "highs" in KINDS:
     VER["highs"] = pyver(sys.executable, "import importlib.metadata as m; print(m.version('highspy'))", "highs")
-    if VER["highs"] != "1.15.1":
-        sys.exit(f"highspy が 1.15.1 でない ({VER['highs']!r})")
+    if VER["highs"] != "1.16.1":
+        sys.exit(f"highspy が 1.16.1 でない ({VER['highs']!r})。pip install highspy==1.16.1 でそろえる (README 1.2 節)")
 if "scip" in KINDS:
     VER["scip"] = pyver(sys.executable, "import pyscipopt as s; m = s.Model(); print(s.__version__, f'{m.getMajorVersion()}.{m.getMinorVersion()}.{m.getTechVersion()}')", "scip")
     if VER["scip"] != "6.3.0 10.0.2":
