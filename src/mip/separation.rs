@@ -5807,6 +5807,45 @@ impl<'a, L: MipLp> Solver<'a, L> {
         !self.local_cut_ids.is_empty()
     }
 
+    /// 試作 `ENOMOTO_MIP_ROWSYMH` の `g`: LP の行 `i` が支配のカットか
+    pub(super) fn is_dom_row(&self, i: usize) -> bool {
+        !self.dom_cut_ids.is_empty() && i >= self.p.m && self.cut_ids.get(i - self.p.m).is_some_and(|id| self.dom_cut_ids.contains(id))
+    }
+
+    /// 試作 `ENOMOTO_MIP_ROWSYMH` の `g` ([`super::rowsym::dom_cuts`]、段 3): ノードの LP 解 `x` で破れた支配の不等式 cᵀ(x − τx) ≤ 0 (τ ∈ G_row) を
+    /// 大域のカットの行として LP に入れる (入れたら真。呼び手が解き直す)。主の求解の最初の木 (再スタートの前、サブ MIP でない) だけで、
+    /// 最初に木の問題が G_row を検出した問題の部分であることを確かめる。行はカットのプールに入れない (スレッド間の共有・プールの伝播・
+    /// 再スタートの持ち越しに乗せない)。番号を [`Solver::dom_cut_ids`] に控え、再スタートの持ち越しとサブ MIP の写しから除く。
+    /// 本数は 1 ラウンド 10 本まで、LP の行の上限はノードの分離と同じ
+    pub(super) fn dom_round(&mut self, x: &[f64]) -> bool {
+        if self.dom_ready == 0 {
+            let on = super::rowsym::dom_cuts() && !self.params.submip && self.params.restarts == 0 && self.watch.is_none();
+            self.dom_ready = if on && super::rowsym::dom_base_ok(self.p) { 1 } else { 2 };
+        }
+        if self.dom_ready != 1 {
+            return false;
+        }
+        let p = self.p;
+        let max_rows = p.m + (2 * p.m).max(500);
+        if self.lp.num_rows() >= max_rows {
+            return false;
+        }
+        super::rowsym::dom_count(2, 1);
+        let cuts = super::rowsym::dom_separate(x, (max_rows - self.lp.num_rows()).min(10));
+        if cuts.is_empty() {
+            return false;
+        }
+        let rows: Vec<(Vec<(usize, f64)>, f64, f64)> = cuts.into_iter().map(|(c, r)| (c, f64::NEG_INFINITY, r)).collect();
+        super::rowsym::dom_count(3, rows.len() as u64);
+        if self.dom_cut_ids.is_empty() {
+            super::know::set_dom_active();
+        }
+        let id0 = self.next_cut_id;
+        self.add_cut_rows(&rows);
+        self.dom_cut_ids.extend(id0..self.next_cut_id);
+        true
+    }
+
     fn node_cut_round_global(&mut self, x: &[f64]) -> bool {
         let p = self.p;
         let max_rows = p.m + (2 * p.m).max(500);
