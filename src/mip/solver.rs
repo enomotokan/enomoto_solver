@@ -8283,6 +8283,10 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         }
     }
     let _alldiff_guard = (!params.submip).then_some(super::alldiff::NodeDiagGuard);
+    // 診断 `ENOMOTO_MIP_ROOTCPU_DIAG` ([`super::rootcpu`]): 前処理の後、求解を始める時点の CPU の数え
+    if super::rootcpu::on() && !params.submip {
+        super::rootcpu::mark(&format!("pre restarts {}", params.restarts), super::outer_elapsed().unwrap_or(f64::NAN));
+    }
     let mut dom = Domain::new(p);
     // 試作 `ENOMOTO_MIP_LEARN2` の `p` ([`super::learn2`]): 問題の衝突の組を含意の表に入れ、木の伝播に使う (固定済みの 0-1 列も待ち行列に積む)
     if super::learn2('p') && !params.submip && !p.conflict_edges.is_empty() {
@@ -10374,7 +10378,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         drop(alt);
         let j2 = job.clone();
         let halt = erwait('b').then(|| job.halt.clone());
-        let handle = std::thread::Builder::new()
+        let handle = std::thread::Builder::new().name("e-rootrace".into())
             .stack_size(64 << 20)
             .spawn(move || {
                 let _mg_tok = mg_tok;
@@ -17380,7 +17384,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 eprintln!("MIP: find thread started (budget {budget:.1}s, {:.2}s)", self.start.elapsed().as_secs_f64());
             }
             self.find_thread = Some(
-                std::thread::Builder::new()
+                std::thread::Builder::new().name("e-par4a".into())
                     .stack_size(64 << 20)
                     .spawn(move || {
                         let _mg_tok = mg_tok;
@@ -17561,7 +17565,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     let params = if n_plan > 1 { MipParams { threads: per, ..params } } else { params };
                     let bg_dse = if is_alt { None } else { bg_dse.clone() };
                     let mg_tok = mg_bg.take();
-                    let handle = std::thread::Builder::new()
+                    let handle = std::thread::Builder::new().name("e-optface".into())
                     .stack_size(64 << 20)
                     .spawn(move || {
                         let _mg_tok = mg_tok;
@@ -18072,7 +18076,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         let on = kind != 4 || env_str!("ENOMOTO_MIP_NO_COEF_DIVE").is_none();
                         par_dives.push(on.then(|| {
                             let sn = snap.clone();
-                            std::thread::Builder::new()
+                            std::thread::Builder::new().name("e-pardive".into())
                                 .stack_size(64 << 20)
                                 .spawn(move || {
                                     DIVE_ONLY.with(|d| d.set((kind, dive_budget, root_iters)));
@@ -19363,6 +19367,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
         self.lcg2_root();
         if self.params.verbose && !self.params.submip && self.snap.is_none() && self.watch.is_none() && self.pool_tid == 0 {
             eprintln!("TRSTAT: tree start outer {:.2} solve {:.2} restarts {} lb {:.10e} ub {:.10e}", super::outer_elapsed().unwrap_or(f64::NAN), self.tr_t0, self.params.restarts, self.tr_root_lb, self.incumbent.as_ref().map_or(f64::INFINITY, |(z, _)| *z));
+        }
+        // 診断 `ENOMOTO_MIP_ROOTCPU_DIAG` ([`super::rootcpu`]): 木に入る時点の CPU の数え
+        if super::rootcpu::on() && !self.params.submip && self.snap.is_none() && self.watch.is_none() && self.pool_tid == 0 {
+            super::rootcpu::mark(&format!("tree restarts {}", self.params.restarts), super::outer_elapsed().unwrap_or(f64::NAN));
         }
         loop {
             if self.pool.is_none() && gredundant_on() && !self.params.submip && self.watch.is_none() && self.nodes % 64 == 0 {
@@ -32254,7 +32262,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let root_iters = self.root_lp_iters;
         let basis = self.lp.basis();
         let s2 = stop.clone();
-        std::thread::Builder::new()
+        std::thread::Builder::new().name("e-rlpp".into())
             .stack_size(64 << 20)
             .spawn(move || {
                 let _mg_tok = mg_tok;
@@ -38962,7 +38970,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let (o2, s2) = (out.clone(), stop.clone());
         let shv = if role == 'a' { self.par4_sh.clone() } else { None };
-        let h = std::thread::Builder::new()
+        let h = std::thread::Builder::new().name("e-par4".into())
             .stack_size(64 << 20)
             .spawn(move || {
                 let _mg_tok = mg_tok;
@@ -39675,7 +39683,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             return;
         }
         let st2 = st.clone();
-        let h = std::thread::Builder::new()
+        let h = std::thread::Builder::new().name("e-shave".into())
             .stack_size(64 << 20)
             .spawn(move || {
                 while !st2.stop.load(std::sync::atomic::Ordering::Relaxed) && Instant::now() < st2.deadline {
@@ -39968,7 +39976,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         for _ in 0..n {
             let (snap, pool, shared, dbg, halt) = (snap.clone(), pool.clone(), shared.clone(), dbg.clone(), halt.clone());
             let mg_tok = mg_tokens.pop();
-            let h = std::thread::Builder::new()
+            let h = std::thread::Builder::new().name("e-tree".into())
                 .stack_size(64 << 20)
                 .spawn(move || {
                     let _mg_tok = mg_tok;
