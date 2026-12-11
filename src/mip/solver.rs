@@ -39236,8 +39236,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
             return;
         }
         let p = self.orig.clone().map_or_else(|| self.p.clone(), |o| (*o).clone());
+        // 乱数の列は進めない (畳めない・何も出ない回で既定と道筋が分かれないように)
         let seed = self.rng ^ 0x52F0_1D00_0000_0001;
-        self.rand();
         let stop = std::sync::atomic::AtomicBool::new(false);
         let (x, line) = super::rowfold::fj_attempt(&p, cap, seed, &stop);
         let acc = x.map(|x| {
