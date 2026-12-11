@@ -50,3 +50,20 @@ for p in sorted(gc, key=lambda p: -gc[p]):
 runs = sum(len(j["seeds"]) * len(j["arms"]) for s in sh for j in s)
 print(f"狙い {len(TARGETS)} 問 (primalset と重なり {len(set(TARGETS) & set(PRIMAL))})、仕事 {sum(len(s) for s in sh)}、求解 {runs} 回、見積りの合計 {sum(load)/3600:.1f} 時間")
 for k in range(n): print(k, f"{load[k]/3600:.2f} 時間", len({j['problem'] for j in sh[k]}), "問")
+
+# 段 A (ふるい、HEAD5 12-11): python plan.py <build> <分担の数> a → shards_a.json。狙いの問題 × 4T × 種 1 × {def, rf}、600 秒。
+# 見積りは rel240c の def_t4 の時間 (なければ上限) + 3 秒。
+if len(sys.argv) > 3 and sys.argv[3] == "a":
+    import glob
+    e4 = {}
+    for f in glob.glob(str(D.parent / "rel240c_20261204/res_s*.jsonl")):
+        for l in open(f):
+            r = json.loads(l)
+            if r["cfg"] == "def_t4" and r["seed"] == 1:
+                e4[r["problem"]] = min(r["result"].get("time") or 600, 600) + 3
+    ja = {p: {"problem": p, "set": "screen", "th": 4, "tl": 600, "seeds": [1], "arms": ["def", "rf"]} for p in TARGETS}
+    sa = [[] for _ in range(n)]; la = [0.0] * n
+    for p in sorted(TARGETS, key=lambda p: -e4.get(p, 603)):
+        k = min(range(n), key=lambda i: la[i]); sa[k].append(ja[p]); la[k] += 2 * e4.get(p, 603)
+    (D / "shards_a.json").write_text(json.dumps({"build": build, "targets": TARGETS, "shards": sa}, indent=1) + "\n")
+    for k in range(n): print("段 A", k, f"{la[k]/3600:.2f} 時間", len(sa[k]), "問")

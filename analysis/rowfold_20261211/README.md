@@ -31,7 +31,12 @@ HEAD5 の依頼 (利用者の承認)。印は `ENOMOTO_MIP_ROWFOLD` (既定は�
 - P58: 1T・4T、種 1・2、60 秒、腕 def・rf (害の確かめ)。
 - build bc1c78b61 (src は 1363c1c7c と sublcg.rs の 1 行だけ違う)。8 分担、見積り (上限で頭打ちとして) 合計 128 時間、1 分担 16 時間ほど (速く解ける問題が多いので実際は短い)。
 
-手伝いの台での回し方:
+### 段 A (ふるい、HEAD5 12-11: 台が足りないので 2 段に)
+
+狙いの 40 問 × 4T × 種 1 × {def, rf}、600 秒 (80 回)。`shards_a.json` (plan.py の第 3 引数 a、見積りは rel240c の def_t4 の時間)、2 分担 (各 4.2 時間ほど): 分担 0 は Gzru、分担 1 は G6Uy。結果は res_a<番号>.jsonl。
+段 A で最初の解が出た・主ギャップがはっきり縮んだ問題があれば、段 B (本計測: 1T・種 1〜3・primalset 56 問・P58 の害の確かめ、shards.json) に広げる。段 B では P58 での害 (畳む手間、FJ が失敗したときに毎回畳むこと) をよく見る。
+
+手伝いの台での回し方 (段 A は run.py の第 2 引数に shards_a.json):
 
 ```
 git fetch origin ccr-1beed81b-ex0uhq && git checkout <build 以降で src が同じ版>
