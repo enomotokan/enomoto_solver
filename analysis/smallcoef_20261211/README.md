@@ -47,7 +47,8 @@ HIGHSFIX (analysis/highsfix_20261211/) の後に fuzz_smallcoef に残った食�
 - fuzz 一式 ([fuzz_pc.out](fuzz_pc.out)、本当の 1T・4T): smallcoef 以外は 1T・4T とも誤答 0。smallcoef は 1T 134 → 133 (1960 が消えた。ほかの種は同じ)、
   4T 136 → 137 (1960 が消え、860・920 が出た。どちらも 4T で 5 回解き直すと、920 は head・pc とも 5 回正解、860 は head でも 5 回中 1 回外れる 4T の揺れ。
   860 は analysis/objint159_20261211 の記録の揺れの種と同じ)。
-- P58 1T 種 1 の決定性: [res_det.jsonl](res_det.jsonl) (5 節)。
+- P58 1T 種 1 の決定性 ([det.py](det.py)、[res_det.jsonl](res_det.jsonl)、pc で 2 回・head で 1 回): 3 回とも解けた 46 問は、pc の 2 回と head の
+  3 つでノード数・目的値・下界が全部一致 (直しは P58 の道筋を変えない)。食い違った 12 問はどれも 60 秒の時間切れ (止まるノードが壁時計で決まる)。
 
 ## 4. 案 (許容の設計の見直しが要る型。HEAD5 経由で利用者の判断を仰ぐ)
 
