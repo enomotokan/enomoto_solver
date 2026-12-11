@@ -29,7 +29,7 @@ HEAD5 の依頼 (利用者の承認)。印は `ENOMOTO_MIP_ROWFOLD` (既定は�
 - primalset 56 問: 4T、種 1〜3、600 秒、腕 def・rf。
 - 狙い 40 問 (G_row > G かつ畳める 35 問 + satellites2-40・satellites2-60-fs・square41・square47・physiciansched3-3・nursesched の 2 問): 1T と、primalset に入っていないものは 4T も、種 1〜3、600 秒、腕 def・rf。
 - P58: 1T・4T、種 1・2、60 秒、腕 def・rf (害の確かめ)。
-- build 1363c1c7c。8 分担、見積り (上限で頭打ちとして) 合計 128 時間、1 分担 16 時間ほど (速く解ける問題が多いので実際は短い)。
+- build bc1c78b61 (src は 1363c1c7c と sublcg.rs の 1 行だけ違う)。8 分担、見積り (上限で頭打ちとして) 合計 128 時間、1 分担 16 時間ほど (速く解ける問題が多いので実際は短い)。
 
 手伝いの台での回し方:
 
