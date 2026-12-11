@@ -15,9 +15,10 @@
 //! 結合の重み (HiGHS と同じ、論文 4.3 節): `P` の行の `j` の係数の絶対値 `p`、`M` の行の `m` に対し `s = p m / (p + m)`、
 //! `P` の行に `s / p`、`M` の行に `s / m` を掛けて足す (違反の許容を元の行と同じ程度に保つ)。
 //!
-//! 消すかどうか: 作る行 (上下限だけで常に成り立つ行・空の行は捨てる) の非零の数が元の行 (上下限の行は 1 個と数える)
-//! の非零の数より少ないか、同じで行が減るときだけ消す (HiGHS の `isReduction` と同じ考え。HiGHS は結合前に非零の数を
-//! 見積もるが、ここでは実際に作って数える)。係数の絶対値が `[1e-3, 1e3]` を外れる列は扱わない (HiGHS と同じ)。
+//! 消すかどうか: 作る行 (上下限だけで常に成り立つ行・空の行は捨てる) の非零の数と行の数が、どちらも取り除く元の行
+//! (上下限の行は数えない。LP に残る行・非零だけ) を超えず、少なくとも一方が減るときだけ消す (段 3、analysis/fmelim_20261211 の 7 節。
+//! 段 2 までは HiGHS の `isReduction` と同じく非零だけを見て上下限の行も 1 個と数えていたが、neos-873061 では行が 144 -> 234 に
+//! 増えて根の LP が 33% 遅くなった)。HiGHS は結合前に非零の数を見積もるが、ここでは実際に作って数える。係数の絶対値が `[1e-3, 1e3]` を外れる列は扱わない (HiGHS と同じ)。
 //! 作る行が空になり右辺が負 (どの値でも成り立たない) なら、消さずに残す (実行不能の判定はほかの規則・LP に任せる。
 //! [`super::slackcol`] の空の区間の誤り (analysis/wrongans_20261112.md) と同じ形を避ける)。
 //!
@@ -141,6 +142,7 @@ pub fn eliminate(
         let mut plus: Vec<(f64, Row)> = Vec::new();
         let mut minus: Vec<(f64, Row)> = Vec::new();
         let mut ok = true;
+        // 取り除く元の行の非零 (j の係数を含む)。上下限の行は LP の行ではないので数えない
         let mut nnz_old = 0usize;
         for &i in &live {
             let (terms, rhs) = rows[i].as_ref().unwrap();
@@ -162,16 +164,14 @@ pub fn eliminate(
         }
         if ub[j].is_finite() {
             plus.push((1.0, (Vec::new(), ub[j])));
-            nnz_old += 1;
         }
         if lb[j].is_finite() {
             minus.push((1.0, (Vec::new(), -lb[j])));
-            nnz_old += 1;
         }
         if plus.is_empty() || minus.is_empty() || plus.len() * minus.len() > MAX_PAIRS {
             continue;
         }
-        let n_old_rows = plus.len() + minus.len();
+        let n_old_rows = live.len();
         // 結合した行を作る
         let mut new_rows: Vec<Row> = Vec::with_capacity(plus.len() * minus.len());
         let mut nnz_new = 0usize;
@@ -201,7 +201,8 @@ pub fn eliminate(
         if infeasible {
             continue;
         }
-        let reduces = nnz_new < nnz_old || (nnz_new == nnz_old && new_rows.len() < n_old_rows);
+        // 非零も行も増やさず、どちらかを減らすときだけ消す
+        let reduces = nnz_new <= nnz_old && new_rows.len() <= n_old_rows && (nnz_new < nnz_old || new_rows.len() < n_old_rows);
         if !reduces {
             continue;
         }
@@ -293,6 +294,21 @@ mod tests {
         let (recs, _) = eliminate(2, &[false; 2], &mut rows, &mut rhs, &c, &lb, &ub, &|j| j == 0);
         assert!(recs.is_empty());
         assert_eq!(rows.len(), 2);
+    }
+
+    #[test]
+    fn keeps_a_column_whose_elimination_adds_rows() {
+        // y + x0 <= 5, y + x1 <= 5, -y + x2 <= 0 (y は費用 0 の連続列、[0, 10]、x は整数 [0, 6])。y を消すと
+        // x0 <= 5, x1 <= 5, x0 + x2 <= 5, x1 + x2 <= 5 で、非零は 6 -> 6 のまま行が 3 -> 4 に増えるので消さない
+        // (段 2 までの規則は上下限の行を非零 1 と数えて 7 -> 6 で消していた)
+        let mut rows = vec![vec![(3, 1.0), (0, 1.0)], vec![(3, 1.0), (1, 1.0)], vec![(3, -1.0), (2, 1.0)]];
+        let mut rhs = vec![5.0, 5.0, 0.0];
+        let c = vec![-1.0, -1.0, -1.0, 0.0];
+        let lb = vec![0.0; 4];
+        let ub = vec![6.0, 6.0, 6.0, 10.0];
+        let (recs, _) = eliminate(4, &[false; 4], &mut rows, &mut rhs, &c, &lb, &ub, &|j| j < 3);
+        assert!(recs.is_empty());
+        assert_eq!(rows.len(), 3);
     }
 
     #[test]
