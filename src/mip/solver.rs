@@ -1863,6 +1863,12 @@ pub(super) struct Solver<'a, L: MipLp> {
     /// `TREEGIVE` の `g` (1 スレッド、LCGBANK の探索役 `hy_lcg`): 送る組を溜め、[`Self::lcgshare_feed`] で含意の表に足す。[受け取った組, 足した組]
     tg_pending: Vec<(u32, u32)>,
     tg_recv: [u64; 2],
+    /// 試作 `ENOMOTO_MIP_CLAUSELEN` ([`super::clauselen`]): `l` (LCG → 木) と `t` (木 → LCG) の長さの調節
+    cl_lt: Option<Box<super::clauselen::Ctl>>,
+    cl_tl: Option<Box<super::clauselen::Ctl>>,
+    /// 同の `t` (1 スレッド): LCGBANK の探索役へ送る Global の節を溜める ([`Self::lcgshare_feed`] で足す)。[候補, Global, 確かめの ns, 送った, 探索役が足した]
+    cl_pending: Vec<Vec<super::conflict_pool::Lit>>,
+    cl_tg: [u64; 5],
     /// 試作 `LCGNODE` のノードの下の探索役 (根の定義域から作り、仮定でノードを渡す)。全体の探索役 (`hy_lcg`) とは分ける: 全体の探索役は
     /// 確かめられない葉で根の中だけで正しい節を足すので、それを持ち込むと仮定の下の矛盾が正しくなくなる。ノードの中だけで正しい節を
     /// 足した回の後は捨てて作り直す。`hy_lcg_node_z` はその好む値を置いたときの暫定解の値
@@ -9228,6 +9234,10 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         tg_stats: [0; 3],
         tg_pending: Vec::new(),
         tg_recv: [0; 2],
+        cl_lt: None,
+        cl_tl: None,
+        cl_pending: Vec::new(),
+        cl_tg: [0; 5],
         lcgs_sig: None,
         lcgs_n: [0; 3],
         proof_touched: Vec::new(),
@@ -12153,6 +12163,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             out.end = super::lcg::End::Timeout;
         }
         let mut added = 0usize;
+        self.cl_refresh_lt();
         // 出所の印を付けて入れる (木で効いた分を数える。DIVENOGOOD の `mark_dive` と同じ形)
         self.lit_conflicts.mark_lcg = true;
         // 試作 `ENOMOTO_MIP_LCGPASS` ([`lcgpass_on`]): 木に渡す確率を、これまで渡した LCG の節のうち木で効いた (矛盾・締め付けに一度でも
@@ -12498,6 +12509,19 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let added = eng.add_conflict_pairs(p, &pairs);
             self.tg_recv[0] += pairs.len() as u64;
             self.tg_recv[1] += added as u64;
+        }
+        // 試作 `ENOMOTO_MIP_CLAUSELEN` の `t` (1 スレッド): 木が Global と確かめた節を出どころ「木」の印で足し、探索役の溜めの数で渡す長さを選び直す
+        if super::clauselen::has('t') && !self.params.submip {
+            eng.cl_on();
+            if !self.cl_pending.is_empty() {
+                let cl = std::mem::take(&mut self.cl_pending);
+                self.cl_tg[4] += eng.add_learned_from(p, &cl, super::clauselen::ORG_TREE) as u64;
+            }
+            let t = self.start.elapsed().as_secs_f64();
+            let seed = self.rng;
+            let c = self.cl_tl.get_or_insert_with(|| Box::new(super::clauselen::Ctl::new(super::clauselen::ORG_TREE, seed)));
+            c.update(eng.cl_grp());
+            c.decide(t);
         }
         // 試作 `ENOMOTO_MIP_KNOWREAD` の `e` ([`super::know`]、既定は切): 倉庫の K2 に前回から足された組のうち、今の刈りの上限で使えるもの
         // (札の上限が今の上限以上。対称性・支配の札は除く: 探索役は木と別の対称性の約束 (LCGSYM) を使いうる) を、探索役の含意の表に足す
@@ -26094,6 +26118,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// `lbds` は節ごとの LCG の側の LBD (足りない分は長さ)。試作 `ENOMOTO_MIP_TPOOL` では LCG の節の溜めに入り、木の節を押し出さない。
     /// 前処理の LCG・後の「LCG の残りを木に渡す形」からも、この口で入れる
     pub(super) fn add_lcg_clauses(&mut self, cl: &[Vec<super::conflict_pool::Lit>], lbds: &[u32]) -> usize {
+        self.cl_refresh_lt();
         let g0 = self.dom.gtight_w;
         let mut k = 0usize;
         self.lit_conflicts.mark_lcg = true;
@@ -26360,6 +26385,15 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let u = f64::from_bits(sh.closed_u.load(std::sync::atomic::Ordering::Relaxed)) + self.p.offset;
             knowscope::read(knowscope::Store::LcgClosed, u, lim, 1);
             closed = knowscope::keep(knowscope::Store::LcgClosed, u, lim);
+        }
+        // 試作 `ENOMOTO_MIP_CLAUSELEN` の `t`: LCG のスレッドが写した溜めの数で、木から渡す長さを選び直す
+        if super::clauselen::has('t') {
+            let g = sh.cl_grp.lock().unwrap().clone();
+            let t = self.start.elapsed().as_secs_f64();
+            let seed = self.rng;
+            let c = self.cl_tl.get_or_insert_with(|| Box::new(super::clauselen::Ctl::new(super::clauselen::ORG_TREE, seed)));
+            c.update(&g);
+            c.decide(t);
         }
         sh.set_rule(self.lcgt_rule());
         if let Some((z, _)) = self.incumbent.as_ref() {
@@ -35208,6 +35242,53 @@ impl<'a, L: MipLp> Solver<'a, L> {
 
     /// 試作 `ENOMOTO_MIP_TREEGIVE` の `g`: 文字 `a`・`b` (`2j` = x_j = 1、`2j + 1` = x_j = 0) が同時に成り立たないことが、この求解の問題の
     /// 境界と行だけの伝播で出るか (出れば Global)。目的と打ち切り値の行・学んだ節・大域の境界の締めは使わない。根の伝播が矛盾する問題では偽
+    fn cl_refresh_lt(&mut self) {
+        if !super::clauselen::has('l') || self.params.submip {
+            return;
+        }
+        self.lit_conflicts.grp_on = true;
+        let t = self.start.elapsed().as_secs_f64();
+        let seed = self.rng;
+        let c = self.cl_lt.get_or_insert_with(|| Box::new(super::clauselen::Ctl::new(super::clauselen::ORG_LCG, seed)));
+        c.update(&self.lit_conflicts.grp);
+        c.decide(t);
+    }
+
+    /// 試作 `ENOMOTO_MIP_CLAUSELEN` の `t`: 衝突 `l` (全部の文字が同時には成り立たない) が、この求解の問題の境界と行だけの伝播で出るか
+    /// (出れば Global)。[`Self::tg_global`] の一般の文字の版 (文字 `(j, true, v)` は x_j <= v、`(j, false, v)` は x_j >= v。整数列は丸める)
+    fn cl_global(&mut self, l: &[super::conflict_pool::Lit]) -> bool {
+        let p = self.p;
+        if self.tg_dom.is_none() {
+            let mut d = super::domain::Domain::new(p);
+            if d.infeasible || !d.propagate(p) {
+                return false;
+            }
+            let pos = d.stack_len();
+            self.tg_dom = Some((d, pos));
+        }
+        let (d, pos) = self.tg_dom.as_mut().unwrap();
+        for &(j, upper, v) in l {
+            let int = p.is_int[j];
+            if upper {
+                let v = if int { (v + 1e-9).floor() } else { v };
+                if v < d.up[j] {
+                    d.tighten_upper(p, j, v);
+                }
+            } else {
+                let v = if int { (v - 1e-9).ceil() } else { v };
+                if v > d.lo[j] {
+                    d.tighten_lower(p, j, v);
+                }
+            }
+            if d.infeasible {
+                break;
+            }
+        }
+        let r = d.infeasible || !d.propagate(p);
+        d.backtrack_to(p, *pos);
+        r
+    }
+
     fn tg_global(&mut self, a: u32, b: u32) -> bool {
         let p = self.p;
         if self.tg_dom.is_none() {
@@ -35246,6 +35327,14 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let l: Vec<(usize, bool, f64)> = lits.iter().copied().filter(|&(j, upper, v)| if upper { gu[j] > v } else { gl[j] < v }).collect();
         if l.is_empty() {
             return false;
+        }
+        // 試作 `ENOMOTO_MIP_CLAUSELEN` の `l` ([`super::clauselen`]): LCG の節は、今選ばれている長さの区切りまでだけ入れる (長さ 1 はいつも)
+        if self.lit_conflicts.mark_lcg && l.len() > 1 && !self.params.submip {
+            if let Some(c) = self.cl_lt.as_mut() {
+                if !c.pass(l.len()) {
+                    return false;
+                }
+            }
         }
         // 試作 `ENOMOTO_MIP_QREPRUNE` ([`qreprune_on`]): 長さ 1・2 の節は待ち行列のノードに当て直す (ノードの区切りで、[`Self::qreprune_tick`])
         if l.len() <= 2 && qreprune_on() && !self.params.submip {
@@ -35332,6 +35421,28 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         } else {
                             self.tg_pending.push((a, b));
                         }
+                    }
+                }
+            }
+        }
+        // 試作 `ENOMOTO_MIP_CLAUSELEN` の `t` ([`super::clauselen`]): 0 番のスレッドが入れた節 (LCG から来た節・写した節は除く) のうち、
+        // 今選ばれている長さの区切りまでのものを、Global と確かめてから LCG の探索役へ送る
+        if ok && l.len() >= 2 && super::clauselen::has('t') && (self.lcgt.is_some() || (self.pool.is_none() && self.pool_tid == 0)) && !self.lit_conflicts.mark_lcg && !self.lit_conflicts.mark_img && !self.params.submip {
+            if self.cl_tl.is_none() {
+                self.cl_tl = Some(Box::new(super::clauselen::Ctl::new(super::clauselen::ORG_TREE, self.rng)));
+            }
+            if self.cl_tl.as_mut().unwrap().pass(l.len()) {
+                self.cl_tg[0] += 1;
+                let t = Instant::now();
+                let g = self.cl_global(&l);
+                self.cl_tg[2] += t.elapsed().as_nanos() as u64;
+                if g {
+                    self.cl_tg[1] += 1;
+                    self.cl_tg[3] += 1;
+                    if let Some(h) = self.lcgt.as_ref() {
+                        h.sh.cl_in.lock().unwrap().push(l.clone());
+                    } else {
+                        self.cl_pending.push(l.clone());
                     }
                 }
             }
@@ -43202,6 +43313,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     ih[0],
                     ih[1]
                 );
+            }
+            if let Some(c) = self.cl_lt.as_ref() {
+                eprintln!("MIP: {}", c.line("lcg->tree"));
+            }
+            if let Some(c) = self.cl_tl.as_ref() {
+                eprintln!("MIP: {}", c.line("tree->lcg"));
+                eprintln!("MIP: CLAUSELEN tree->lcg send: candidates {} global {} check {:.3}s sent {} added_1T {}", self.cl_tg[0], self.cl_tg[1], self.cl_tg[2] as f64 * 1e-9, self.cl_tg[3], self.cl_tg[4]);
             }
             if super::lcgthread::harm_on() {
                 let c = &self.lit_conflicts;
