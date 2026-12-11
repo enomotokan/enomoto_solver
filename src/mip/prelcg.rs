@@ -239,6 +239,10 @@ struct State {
     /// `B`: 前の回の縮約の成果 (長い衝突の分を除く)
     last_hard_gain: f64,
     nogain_spent: f64,
+    /// 試作 `ENOMOTO_MIP_LCGZERO` の `p` ([`super::lcgzero`]): 縮約の成果 (長い衝突の分を除く) が 0 の回が続いた数
+    zero_run: u32,
+    /// `LCGZERO` の `p`: 前の回の終わりの、締めた境界・0-1 の固定・同値の通算
+    solid_prev: usize,
     /// `B`: lpprobe の最初の LP の後の段 (2 回目) に入ったときの「LCG 以外の手間」。2 回目はこれから後の LCG 以外の手間だけを
     /// 勘定の元にし、1 回目の長さ・成果を引きずらない (LP の有無・phase・ウォームスタートで条件が変わるので改めて試す)
     other0: Option<f64>,
@@ -1038,14 +1042,16 @@ fn round_inner(prob: &mut MipProblem, verbose: bool) -> Round {
             // `ROOTLPP` の `x` ([`note_lpprobe_skipped`]): LP による固定を飛ばした直後の回は、経過の手間を長さにしない
             let skipped = LPP_SKIPPED.with(|f| f.replace(false));
             let el = now - s.last_end;
-            if has('U') {
+            let b = if has('U') {
                 let cap = 2.0 * s.st.per_round.iter().map(|r| r[1]).fold(0.0, f64::max);
                 if skipped { cap } else { el.min(cap) }
             } else if skipped {
                 el.max(s.last_used)
             } else {
                 el
-            }
+            };
+            // 試作 `ENOMOTO_MIP_LCGZERO` の `p`: 縮約の成果 0 の回が z 回続いていれば長さを 1/2^z に (成果が出れば戻る)
+            if super::lcgzero::has('p') { b * super::lcgzero::shrink(s.zero_run) } else { b }
         }
         Some(_) => {
             // 回さない回でも、被約費用で締めた境界があれば前処理をかけ直す
@@ -1139,6 +1145,8 @@ fn round_inner(prob: &mut MipProblem, verbose: bool) -> Round {
                 last_hard: false,
                 last_hard_gain: 0.0,
                 nogain_spent: 0.0,
+                zero_run: 0,
+                solid_prev: 0,
                 other0: None,
                 tried: vec![false; prob.n],
                 units: HashSet::new(),
@@ -2018,6 +2026,12 @@ fn round_inner(prob: &mut MipProblem, verbose: bool) -> Round {
     let hard = gain - gain_long;
     s.last_hard = hard > 0.0 && hard >= s.last_hard_gain;
     s.last_hard_gain = hard;
+    // `LCGZERO` の `p`: この回の縮約の成果 (締めた境界・0-1 の固定・同値・新しい組・閉じた) が 0 なら、成果 0 の回として数える。
+    // 学んだ節だけの回は成果 0 とする (節は成果に数えるが、節だけでは伸ばさない、HEAD5 の 2026-12-11)
+    let solid_cum = s.st.fixed01 + s.st.bounds + s.st.equiv;
+    let solid = solid_cum.saturating_sub(s.solid_prev) + added_edges.len() + usize::from(s.st.infeasible || s.closed_opt || s.eng.closed());
+    s.solid_prev = solid_cum;
+    s.zero_run = if solid > 0 { 0 } else { s.zero_run + 1 };
     if !s.last_hard {
         s.nogain_spent += used;
     }

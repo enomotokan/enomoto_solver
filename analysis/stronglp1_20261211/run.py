@@ -36,7 +36,8 @@ if OUT.exists():
     for l in OUT.read_text().splitlines():
         if not l.strip(): continue
         r = json.loads(l)
-        if r["result"].get("status") not in ("crash", "fetch_error"):
+        # crash (例: savsched1 の memcg OOM -9) は 1 回で確定として回し直さない。fetch_error だけ回し直す
+        if r["result"].get("status") != "fetch_error":
             done.add((r["problem"], r["cfg"], r["seed"], r["src"]))
 
 
