@@ -1,0 +1,11 @@
+## 12proof_absorb (全体の 10.6%)  命令の種類ごと: 読み込みを伴う 45%、FP 演算 12%、分岐 8%、ほか 35%
+    7.0%  movsd  %xmm0,(%r12)                           ← h.d += new;
+    5.5%  mov    %eax,0x14(%r12)                        ← h.mark = stamp;
+    4.7%  sub    %rdi,%r9                               ← if id < self.proof_first_id {
+    4.2%  movsd  %xmm0,(%r14)                           ← h.d += new;
+    3.4%  sub    %rdx,%r8                               ← if id < self.proof_first_id {
+    2.6%  jne    e56ff0 <<_core::mip::solver::Solver<_core::simplex::m ← if !h.touched {
+    2.5%  sub    0xc560(%r15),%r14                      ← if id < self.proof_first_id {
+    2.2%  andpd  -0xd350bb(%rip),%xmm1        # 121ca0 <GCC_except_tab ← if id < self.proof_first_id {
+    2.2%  jae    e56d30 <<_core::mip::solver::Solver<_core::simplex::m ← if !(v <= h.thr) {
+    2.2%  mov    %eax,0x14(%r14)                        ← h.mark = stamp;

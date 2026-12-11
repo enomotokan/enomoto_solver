@@ -185,6 +185,8 @@ pub struct Domain {
     mk_old: Vec<bool>,
     /// 印の計算で行を読んだ項の数 (手間の診断)
     pub mk_work: u64,
+    /// 印の付いている境界の数 (0 の間は、LCG の節の締めでなければ行を読まずに印なしとする)
+    mk_cnt: usize,
     /// 前回 [`Self::take_changed_for_proofs`] から境界が変わった列 (双対証明の差分評価用、`changed` とは別に数える)。
     changed_p: Vec<usize>,
     changed_p_mark: Vec<bool>,
@@ -382,6 +384,7 @@ impl Domain {
             mk_up: Vec::new(),
             mk_old: Vec::new(),
             mk_work: 0,
+            mk_cnt: 0,
             changed_p: Vec::new(),
             changed_p_mark: vec![false; p.n],
             changed: Vec::new(),
@@ -548,6 +551,9 @@ impl Domain {
     fn mark_of(&mut self, p: &MipProblem, j: usize, upper: bool) -> bool {
         if self.lcg_cur {
             return true;
+        }
+        if self.mk_cnt == 0 {
+            return false;
         }
         let r = self.cur_reason;
         if r < 0 || r as usize >= p.m {
@@ -820,6 +826,7 @@ impl Domain {
                 let m = self.mark_of(p, j, upper);
                 let side = if upper { &mut self.mk_up } else { &mut self.mk_lo };
                 let old = std::mem::replace(&mut side[j], m);
+                self.mk_cnt = self.mk_cnt + usize::from(m) - usize::from(old);
                 self.mk_old.resize(self.stack.len() - 1, false);
                 self.mk_old.push(old);
             }
@@ -958,11 +965,9 @@ impl Domain {
             if self.mk_old.len() > self.stack.len() {
                 let o = self.mk_old.pop().unwrap_or(false);
                 self.mk_old.truncate(self.stack.len());
-                if c.upper {
-                    self.mk_up[c.col] = o;
-                } else {
-                    self.mk_lo[c.col] = o;
-                }
+                let side = if c.upper { &mut self.mk_up } else { &mut self.mk_lo };
+                let cur = std::mem::replace(&mut side[c.col], o);
+                self.mk_cnt = self.mk_cnt + usize::from(o) - usize::from(cur);
             }
             let cur = if c.upper { self.up[c.col] } else { self.lo[c.col] };
             if c.upper {
