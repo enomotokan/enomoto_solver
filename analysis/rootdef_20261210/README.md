@@ -23,3 +23,25 @@
 - PRELCG P: 片側が無限のまま残る列の締めを成果に数えない (d27a7cac2)。ROOTLPP の x と組むと fuzz_slack の種 5363・5450 で
   前処理のかけ直しが終わらずスタックがあふれていた (SIGSEGV)。
 - PRECHAIN L の 1 スレッドの FJ・Local-MIP の窓を手間の秒に (e1af5714f)。
+
+## 2 本目: ROOTLPP=twx (2026-12-11)
+
+- fuzz_twxfix_t1.out・fuzz_twxfix_t4.out: twx と決定性の直し (STAGEEFF・ROOTLCG l・Local-MIP の切れ端) を入れた版、highspy 1.16.1 (利用者の指示で最新版に)。
+  fuzz_tiny・fuzz_tiny2 が 1 本ずつ bad (種 134・1103): HiGHS 1.16.1 が Infeasible、当方は最適 −28.59・−30.38。当方の点は元の問題で
+  最大違反 2e-9 (許容 1e-6 の内)、点の目的値も一致 → 比べ先の誤り (REFBAD、HNG2 が 1.16.1 の誤りとして確認済みの種 134 と同じ型)。ほかは全部 bad 0。
+- fuzz_twx_sym.out: symrestart 1T・4T bad 0 (highspy 1.15.1)。
+- res_dettwx_a/b.jsonl: P58 1T の決定性 (2 回)。58 問中 57 問一致。ずれた timtab1 は下の既知の件。
+- 途中で見つけて直したもの: STAGEEFF (根の後の LP プロービングの止め) を 1 スレッドでは手間の秒で (h80x6320d 1T 2 / 1 ノード)、
+  ROOTLCG l の根の LP の合間の LCG を DET1T k では手間で (FinV の知らせ、ran14x18-disj-8)、FJ・Local-MIP の混合で Local-MIP の切れ端を秒のまま渡す。
+
+## 既知の件 (直した、dc37595e1): timtab1 1T (種 1) の PRECHAIN L の前置き
+
+PRELCG の既定 (A に含まれる PRECHAIN L) の 1 スレッドの「最初の前処理の LCG の回の前の FJ・Local-MIP」が、種 1 (`ENOMOTO_T_MIP_SEED=1`) で
+走りごとに違う最初の解を出す (10 回で 1.0628e6・1.0853e6・1.1104e6・1.1704e6 の 4 通り。種 0 では 10 回同じ。PRELCG=0 の前の既定では同じ)。
+Local-MIP に入るときの手間と終わりの手間 (tk_end) は毎回同じで、手の列が 576 手目あたりで分かれる。原因は調べ中 (利用者の判断で、
+twx の push は既知の件として記録して先に進める)。
+
+原因と直し (dc37595e1): 前置きは窓を手間で数える (手間の時計) が、Local-MIP の中の連続の列の LP (CONTLP、`ENOMOTO_MIP_LMIP_CONTLP`) だけは
+壁時計の締め切りで単体法を止めていた。手間の時計のときは LP の期限も残りの手間で付け、壁時計は 10 倍の安全網 (1 秒以上) だけにした。
+印字を足すと揺れが消えた (時刻に依る所がある) ことから絞った。直した後: timtab1 種 1 を 12 回解いて最初の解が 12 回同じ、
+P58 1T の決定性 58 問とも一致 (res_detfin_a/b.jsonl)、fuzz 1T・4T は種 134・1103 の REFBAD のほか bad 0 (fuzz_final_t1/t4.out)、check_default 一致、cargo test 517 通過。
