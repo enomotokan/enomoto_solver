@@ -956,7 +956,17 @@ impl<'a> LocalMip<'a> {
                 }
                 // `ENOMOTO_MIP_LMIP_CONTLP` (既定 `1`): 連続の列を整数を固定した LP の最適値にする (目的の行もその値で締まる)
                 if let Some(c) = clp.as_mut() {
-                    if c.polish(p, &s.lo, &s.up, &mut s.x, z, best_obj, t_end) {
+                    // 手間の時計 (`tk_end`) のときは、LP の期限も手間で付け (残りの手間)、壁時計は 10 倍の安全網 (1 秒以上) だけにする。
+                    // 壁時計の締め切りで単体法を止めると、1 スレッドでも止まる点が走りごとに変わった (timtab1 1T 種 1 の PRECHAIN L の前置きで
+                    // 4 通りの最初の解。PRELCG の既定の決定性の確かめ、analysis/rootdef_20261210)
+                    let (lp_end, _lp_tk) = match tk_end {
+                        Some(e) => {
+                            let left = (e - crate::ticks::total()).max(0.0);
+                            (Instant::now() + std::time::Duration::from_secs_f64((10.0 * left * 1e-9).clamp(1.0, 1e6)), Some(crate::ticks::budget_guard(left)))
+                        }
+                        None => (t_end, None),
+                    };
+                    if c.polish(p, &s.lo, &s.up, &mut s.x, z, best_obj, lp_end) {
                         // `LSBOOST` の `r`: 点を手の外で変えたので、ここをチェックポイントにする (違反は最良と同じ 0)
                         s.undo.clear();
                         s.reset();
