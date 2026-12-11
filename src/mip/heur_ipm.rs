@@ -136,7 +136,16 @@ impl<'a, L: MipLp> Solver<'a, L> {
         };
         let _det_budget = det_i.then(|| crate::ticks::budget_guard(budget * 1e9));
         let _det_ipm = det_i.then(crate::ticks::ipm_work_guard);
-        let past = || Instant::now() >= deadline || (det_i && crate::ticks::ipm_over());
+        let past0 = || Instant::now() >= deadline || (det_i && crate::ticks::ipm_over());
+        // 試作 `ENOMOTO_MIP_IPMRND_GRACE=f` (既定では使わない、analysis/worse_primal_20261211): 内点法が期限まで使い切って点を返したとき、
+        // 丸めを今から予算の f 倍 (壁時計、全体の期限まで) だけ続ける。splice1k1 の 1 スレッドでは内点法が予算 (30 秒) を使い切り、
+        // 内点を 1 つ得たのに丸めた点を 1 つも試さなかった (HiGHS は central rounding、C で -337 を出す。当方は -121)
+        let grace = env_str!("ENOMOTO_MIP_IPMRND_GRACE").and_then(|v| v.parse::<f64>().ok());
+        let round_until: std::cell::Cell<Option<Instant>> = std::cell::Cell::new(None);
+        let past = || match round_until.get() {
+            Some(u) => Instant::now() >= u,
+            None => past0(),
+        };
         // 0: 費用つき (最適面の中心付近) + クロスオーバーの頂点、1: 費用 0 (実行可能領域の中心付近、頂点なし)、2: 両方
         let mode = tunable!("ENOMOTO_T_MIP_IPM_MODE", 0u8, u8);
         let mut centers: Vec<(&str, Vec<f64>)> = Vec::new();
@@ -271,6 +280,16 @@ impl<'a, L: MipLp> Solver<'a, L> {
             order.sort_by(|&a, &b| (x[a] - x[a].round()).abs().total_cmp(&(x[b] - x[b].round()).abs()));
             s.propagate_rounding_from(x, &order, None, start)
         };
+        if let Some(f) = grace.filter(|_| !centers.is_empty() && past0()) {
+            let u = Instant::now() + Duration::from_secs_f64(f * budget);
+            round_until.set(Some(self.deadline.map_or(u, |g| g.min(u))));
+            // 内点法の手間の期限 (`DET1T` の `i`) は丸めには持ち込まない
+            drop(_det_ipm);
+            drop(_det_budget);
+            if self.params.verbose {
+                eprintln!("MIP:   interior rounding: ENOMOTO_MIP_IPMRND_GRACE: the IPM used up its budget; rounding for {:.2}s more", f * budget);
+            }
+        }
         let mut found = false;
         let alphas = [1.0, 0.8, 0.6, 0.4, 0.2];
         for (_, xc) in &centers {
