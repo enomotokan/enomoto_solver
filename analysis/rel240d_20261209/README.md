@@ -84,6 +84,10 @@ pip install highspy==1.16.1                                    # 比較先の Hi
 python -c "import highspy, importlib.metadata as m; print(m.version('highspy'))"          # 1.16.1
 python -c "import pyscipopt as s; m = s.Model(); print(s.__version__, m.getMajorVersion(), m.getMinorVersion(), m.getTechVersion())"   # 6.3.0 10 0 2
 python analysis/protoscreen_20261124/check_default.py          # 「全部一致」
+#   注意 (12-11): BUILD b50c32e2b では mik-250-20-75-4 の 6931 ノードが正しい。先端の check_default.py は mik の基準を 6173 に
+#   更新しているので「違う」と出るが、ほかが一致し mik が 6931 なら BUILD どおりで回してよい。
+#   また、先端を checkout してから BUILD の src を戻すと、BUILD にない blocklns.rs・rowfold.rs・sublcg.rs が src に残る。
+#   これらは消してから入れる (git status で src に未追跡が無いことを確かめる)。
 # 4. PyPI 0.2.1 を別の venv に入れる (PyPI から enomoto-solver を取らない)
 git fetch origin wheels-v021
 git show FETCH_HEAD:enomoto_solver-0.2.1-cp39-abi3-manylinux_2_28_x86_64.whl > /tmp/enomoto_solver-0.2.1-cp39-abi3-manylinux_2_28_x86_64.whl
@@ -183,7 +187,8 @@ timeout 6900 python analysis/rel240d_20261209/run.py K         # → analysis/re
 | 10 | Hmfg | 12-11 | HEAD5 が直接割り当て |
 | 11 | Gsd6 | 12-11 | HEAD5 が直接割り当て |
 | 12 | FVQq | 12-11 | HEAD5 が直接割り当て |
-| 13〜15 | 未定 (ROWSYMH 段 3 の手伝いの後に HEAD5 が割り当て) | | |
+| 13 | Fd1i (session_01HrNYnFd1iwz3Vd6h7No3wd) | 12-11 11:09 | HEAD5 が直接割り当て |
+| 14〜15 | 未定 (ROWSYMH 段 3 の手伝いの後に HEAD5 が割り当て) | | |
 
 K4〜12 の台の報告は HEAD5 に届き、HEAD5 がまとめて J2UA へ転送する。
 

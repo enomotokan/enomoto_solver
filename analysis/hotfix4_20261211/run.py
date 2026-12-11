@@ -1,5 +1,6 @@
 """HOTFIX4 (HOTSPOT の候補 1〜4) の前後の比べ。リポジトリの根から: timeout 6900 python analysis/hotfix4_20261211/run.py 組
 組: p58 = P58 × 種 1〜3 × 1T・4T × 3 版 (60 秒)、focus = pk1・mzzv42z・30n20b8・h80x6320d (HOTFIX4)・noswot・timtab1 (INCRAUDIT) × 1T・4T × 3 回 × 3 版 (種 1、60 秒)、
+ii = P58 × 種 1〜3 × 1T・4T × D・DQ・DC (道筋が変わりうる試作、60 秒)、
 v3 = mzzv42z × base・v3 (HOTSPOT の行番号表つきの版) × 3 回 (1T、種 1、60 秒)。
 版は PYTHONPATH の先頭に置く所で切り替える (INST: before = 6d7419a26、C = HOTFIX4 の候補 1〜3 (42baf02f5 で cuts.rs を 6d7419a26 に戻したもの)、
 D = C + INCRAUDIT の直し (2〜5、試作 1・6 は既定で切)。after = 候補 4 も込みの 42baf02f5 (res_focus_cand4.jsonl だけ))。ENOMOTO_* は外し、
@@ -14,13 +15,17 @@ from probs import PROBS  # noqa: E402
 
 S = "/tmp/claude-0/-home-user-enomoto-solver/bd5a46ac-8ff9-5b08-a008-d1cf7563b4a5/scratchpad"
 INST = {"before": f"{S}/inst-before", "after": f"{S}/inst-after", "C": f"{S}/inst-C", "D": f"{S}/inst-D", "base": f"{S}/inst-base", "v3": f"{S}/inst-v3"}
+INST["DQ"] = INST["DC"] = INST["D"]
+# 組 ii (INCRAUDIT の道筋が変わりうる試作): DQ = D + 正確な和の重み (試作 1)、DC = D + カットオフを見る間隔 32 (試作 6、既定 8)
+ARM_ENV = {"DQ": {"ENOMOTO_MIP_QWEIGHT_EXACT": "1"}, "DC": {"ENOMOTO_T_EXT_CUTOFF_EVERY": "32"}}
 ARMS = ("before", "C", "D")
+ARMS_II = ("D", "DQ", "DC")
 
 
-def rot(k):
+def rot(k, arms=ARMS):
     """3 つの版の順を k で回す (前・後の順の偏りを消す)"""
-    k %= len(ARMS)
-    return ARMS[k:] + ARMS[:k]
+    k %= len(arms)
+    return arms[k:] + arms[:k]
 TL = 60
 
 
@@ -37,6 +42,11 @@ def plan(kind):
             for th in (1, 4):
                 for i, p in enumerate(PROBS):
                     rows += [(p, v, th, seed, 0) for v in rot(i + seed + th)]
+    elif kind == "ii":
+        for seed in (1, 2, 3):
+            for th in (1, 4):
+                for i, p in enumerate(PROBS):
+                    rows += [(p, v, th, seed, 0) for v in rot(i + seed + th, ARMS_II)]
     elif kind == "focus":
         for rep in (1, 2, 3):
             for th in (1, 4):
@@ -65,6 +75,7 @@ def main(kind):
         p, v, th, seed, rep = key
         env = {k: x for k, x in os.environ.items() if not k.startswith("ENOMOTO_")}
         env.update(PYTHONPATH=INST[v], ENOMOTO_T_MIP_SEED=str(seed), OPENBLAS_NUM_THREADS="1")
+        env.update(ARM_ENV.get(v, {}))
         cmd = [sys.executable, str(ROOT / "scripts/run_miplib_benchmark.py"), "--worker-ours", str(ROOT / ".miplib_cache" / f"{p}.mps"),
                "--time-limit", str(TL), "--threads", str(th)]
         t = time.time()
