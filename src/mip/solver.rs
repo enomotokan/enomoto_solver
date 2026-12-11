@@ -9530,6 +9530,29 @@ thread_local! {
     static RR2_CUT_SECS: std::cell::Cell<f64> = const { std::cell::Cell::new(f64::NAN) };
     /// 試作 `ENOMOTO_MIP_ROOTRESTART2`: 今の根の LP の値 (カットの前。根の下界の伸びを測る起点)
     static RR2_LP0: std::cell::Cell<f64> = const { std::cell::Cell::new(f64::NAN) };
+    /// 試作 `ENOMOTO_MIP_ROOTRESTART2` の 1 スレッドの決定的な時計 ([`rr2_det`]): 外側の求解の始めの手間と、その時間の上限 (秒)
+    static RR2_TK0: std::cell::Cell<(f64, f64)> = const { std::cell::Cell::new((0.0, f64::INFINITY)) };
+}
+
+/// 試作 `ENOMOTO_MIP_ROOTRESTART2`: 判定の秒を手間の秒 ([`crate::ticks::total`] × 1e-9) で数えるか。`ENOMOTO_MIP_DET1T` の `k` (既定) の 1 スレッド。
+/// 壁時計の秒 (前処理・根の LP・カットのループの秒、期限までの残り) だと、1 スレッドでも再スタートの判定が走りごとに変わった
+/// (P58 1T の p200x1188c・swath1、根の周りの既定化の決定性の確かめ、analysis/rootdef_20261210)
+pub(super) fn rr2_det() -> bool {
+    det1t('k') && mip_threads() == 1
+}
+
+/// 外側の最初の求解の始めに呼ぶ ([`super::solve_problem_inner`]): [`rr2_det`] の時計の起点と時間の上限を置く
+pub(crate) fn rr2_arm(time_limit: f64) {
+    RR2_TK0.with(|c| c.set((crate::ticks::total(), if time_limit.is_finite() && time_limit > 0.0 { time_limit } else { f64::INFINITY })));
+}
+
+/// [`rr2_det`] なら外側の始めからの手間の秒、そうでなければ外側の経過の壁時計の秒
+fn rr2_now() -> Option<f64> {
+    if rr2_det() {
+        Some((crate::ticks::total() - RR2_TK0.with(|c| c.get().0)) * 1e-9)
+    } else {
+        super::outer_elapsed()
+    }
 }
 
 pub(super) fn lp_int_bounds() -> bool {
@@ -17393,6 +17416,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     None
                 };
                 let t_cut = Instant::now();
+                let tk_cut = crate::ticks::total();
                 super::wc_mark("root LP and setup", self.params.submip);
                 let cut_ok = env_str!("ENOMOTO_MIP_NO_CUTS").is_some() || self.root_cut_loop(root_iters);
                 if let Some((it0, o0)) = rr_start {
@@ -17416,7 +17440,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 }
                 root_cut_secs = t_cut.elapsed().as_secs_f64();
                 if !self.params.submip && (rootrestart2('e') || rootrestart2('m')) {
-                    RR2_CUT_SECS.with(|c| c.set(root_cut_secs));
+                    let rr2_cut = if rr2_det() { (crate::ticks::total() - tk_cut) * 1e-9 } else { root_cut_secs };
+                    RR2_CUT_SECS.with(|c| c.set(rr2_cut));
                 }
                 if root_warm_dse {
                     crate::simplex::slope_intercept_dual::WARM_DSE_ON.store(warm_prev, std::sync::atomic::Ordering::Relaxed);
@@ -37015,8 +37040,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let c = if last.is_finite() && last > 0.0 {
             last + cut
         } else {
-            let pre = super::outer_elapsed().map_or(0.0, |o| (o - self.start.elapsed().as_secs_f64()).max(0.0));
-            (pre + self.root_lp_secs + cut).max(1e-3)
+            let (pre, root_lp) = if rr2_det() {
+                (((self.ticks0 - RR2_TK0.with(|c| c.get().0)) * 1e-9).max(0.0), self.root_lp_ticks * 1e-9)
+            } else {
+                (super::outer_elapsed().map_or(0.0, |o| (o - self.start.elapsed().as_secs_f64()).max(0.0)), self.root_lp_secs)
+            };
+            (pre + root_lp + cut).max(1e-3)
         };
         let g = if s > 0.0 && w > 0.0 { (w * s / c).ln() } else { f64::NEG_INFINITY };
         let sig = 1.0 / (1.0 + (-g).exp());
@@ -37031,7 +37060,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// 閉じる秒 t·G/Δ とし、期限までの残りを上限にする。暫定解がない・Δ が 0 以下・t が測れないときは期限までの残り。G が 0 以下なら 0。
     /// 期限までの残りだけだと、1 秒で解ける木 (p0201) にも 60 秒の手間を見込み、固定 1 本でも再スタートしていた (README の 8 節)
     fn rr2_tree_work(&self) -> f64 {
-        let left = self.secs_left().max(0.0);
+        let left = if rr2_det() { (RR2_TK0.with(|c| c.get().1) - rr2_now().unwrap_or(0.0)).max(0.0) } else { self.secs_left().max(0.0) };
         let lb = self.root_lb;
         let lp0 = RR2_LP0.with(|c| c.get());
         let t = RR2_CUT_SECS.with(|c| c.get());
@@ -37054,7 +37083,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
 
     /// [`rootrestart2`] の再スタートを決めた時刻を置く (次の根の LP の後で [`Self::rr2_root_done`] が手間を測る)
     fn rr2_mark(&self) {
-        let t = super::outer_elapsed().unwrap_or(f64::NAN);
+        let t = rr2_now().unwrap_or(f64::NAN);
         RR2_STATE.with(|c| c.set((t, c.get().1)));
     }
 
@@ -37069,7 +37098,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         RR2_CUT_SECS.with(|c| c.set(f64::NAN));
         let (t0, _) = RR2_STATE.with(|c| c.get());
-        if let (true, Some(now)) = (t0.is_finite(), super::outer_elapsed()) {
+        if let (true, Some(now)) = (t0.is_finite(), rr2_now()) {
             RR2_STATE.with(|c| c.set((f64::NAN, now - t0)));
         }
     }
