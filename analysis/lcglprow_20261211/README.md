@@ -25,3 +25,33 @@
 - `python analysis/lcglprow_20261211/plan.py 4` → `shards.json` (見積り計 23 時間、各約 5.9 時間)。計測は `python analysis/lcglprow_20261211/run.py K`
   を `OPENBLAS_NUM_THREADS=1` を付けて回す (HEAD5 の 12-11 の注意: numpy の OpenBLAS の待ちのスレッドが 4T でソルバーと芯を取り合う)
   (結果 `res_sK.jsonl`、行の数え `result.ext` = LINLEARN_EXT: 入れた行・矛盾・締め・締め直し)。
+
+## 4. 分担と各台の手順
+
+- **BUILD = 9346eb1c9** (5cfa6e3c4 の文字を含む先端)。run.py が src の差を確かめ、違えば止まる。highspy 1.16.1。
+
+| 分担 | 台 |
+|---|---|
+| 0 | GATE (JhRi) |
+| 1 | FMc3 |
+| 2 | Fs6Z |
+| 3 | GMNf |
+
+```bash
+# 1. ほかの計測・fuzz・ビルドが動いていないこと (ps aux | grep -E "run.py|run.sh|fuzz|cargo|maturin") を確かめる
+# 2. highspy の版: python -c "import importlib.metadata as m; print(m.version('highspy'))" → 1.16.1 (違えば pip install highspy==1.16.1)
+# 3. 作業木を作り BUILD のソースにする
+cd /home/user/enomoto_solver && git fetch origin ccr-1beed81b-ex0uhq
+git worktree add --detach /home/user/es_lcglprow FETCH_HEAD     # (すでにあれば: cd して git checkout -f --detach FETCH_HEAD)
+cd /home/user/es_lcglprow
+git checkout 9346eb1c9 -- src python Cargo.toml Cargo.lock pyproject.toml
+ln -s /home/user/enomoto_solver/.miplib_cache .miplib_cache
+# 4. ビルドと確かめ (PyPI からは入れない)
+env -u RUSTFLAGS -u CARGO_TARGET_DIR maturin build --release && pip install -q --force-reinstall --no-deps $(ls -t target/wheels/*.whl | head -1)
+python analysis/protoscreen_20261124/check_default.py           # 「全部一致」
+# 5. 計測 (run_in_background、timeout 7200000。上限で止まったら同じコマンドで続きから。計測の間はビルドしない)
+OPENBLAS_NUM_THREADS=1 python analysis/lcglprow_20261211/run.py K
+# 6. 終わったら結果を本の作業場へ写して commit・push
+cp analysis/lcglprow_20261211/res_sK.jsonl /home/user/enomoto_solver/analysis/lcglprow_20261211/
+cd /home/user/enomoto_solver && git add -f analysis/lcglprow_20261211/res_sK.jsonl && git commit -m "lcglprow: 分担 K の結果" && bash scripts/push_checked.sh ccr-1beed81b-ex0uhq analysis/lcglprow_20261211/res_sK.jsonl
+```
