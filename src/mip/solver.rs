@@ -77,6 +77,9 @@ fn xp(label: &'static str) {
 }
 use std::time::{Duration, Instant};
 
+/// HIGHSFIX: 整数の LP 解のノードを閉じずに分枝した回数 (`ENOMOTO_T_MIP_INTNODE_BRANCH`)
+pub(crate) static INTNODE_BRANCH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 /// 求解の設定。
 #[derive(Debug, Clone, Copy)]
 pub struct MipParams {
@@ -114,6 +117,8 @@ pub struct MipParams {
     /// スレッドの種などに混ぜる。0 が以前と同じ種。未指定なら環境変数 `ENOMOTO_T_MIP_SEED` (計測の台本用) の値、それもなければ 0
     /// ([`default_seed`])。サブ MIP には親の値をそのまま渡す
     pub seed: u64,
+    /// 元の問題の空間で暫定解を確かめる鎖の番号 ([`super::origchk`]、0 なら確かめない)。外側の求解で振り、再スタート・スレッドへは写しで渡る
+    pub chain_id: u64,
 }
 
 /// 種の既定値: 環境変数 `ENOMOTO_T_MIP_SEED` (計測の台本用) の値、なければ 0
@@ -141,6 +146,7 @@ impl MipParams {
             fc_submip: false,
             tl_base: f64::NAN,
             seed,
+            chain_id: 0,
         }
     }
 
@@ -402,7 +408,7 @@ fn light_root_heur(name: &str) -> bool {
 
 impl Default for MipParams {
     fn default() -> Self {
-        MipParams { time_limit: f64::INFINITY, node_limit: u64::MAX, rel_gap: 0.0, abs_gap: 0.0, verbose: false, submip: false, cutoff: f64::INFINITY, restarts: 0, skip_heurs: 0, threads: 1, distinguish: false, fc_submip: false, tl_base: f64::NAN, seed: default_seed() }
+        MipParams { time_limit: f64::INFINITY, node_limit: u64::MAX, rel_gap: 0.0, abs_gap: 0.0, verbose: false, submip: false, cutoff: f64::INFINITY, restarts: 0, skip_heurs: 0, threads: 1, distinguish: false, fc_submip: false, tl_base: f64::NAN, seed: default_seed(), chain_id: 0 }
     }
 }
 
@@ -5636,7 +5642,7 @@ thread_local! {
     static RLPP_SH: std::cell::RefCell<Option<std::sync::Arc<RlppShared>>> = const { std::cell::RefCell::new(None) };
 }
 
-/// 試作 `ENOMOTO_MIP_ROOTLPP` (既定は切、HEAD5 の依頼 2026-12-09): 根のカットのループと根のヒューリスティクスの後に、GAP1 u と同じ
+/// 試作 `ENOMOTO_MIP_ROOTLPP` (既定は切、HEAD5 の依頼 2026-12-09。2026-12-10 の根の周りの既定化では見送り): 根のカットのループと根のヒューリスティクスの後に、GAP1 u と同じ
 /// 打ち切り値つきの LP プロービング ([`Solver::lp_probe_cutoff`]) を、ギャップの門 (1e-3) なしで回す。止めるのは `STAGEEFF` と同じ
 /// 成果 ÷ 手間 (段の名 `r`、新しい閾値なし)。候補は根の LP の解で端数の 0-1 列 (整数に近い順)。固定は大域の境界に入れ、問題を縮める分は
 /// 直後の根の再スタートの判定に任せる。これを使うときは GAP1 u は回さない。文字:
@@ -5655,6 +5661,7 @@ thread_local! {
 ///   B&B の根でもう一度解く二度手間を消し、固定は根の後のこのプロービングに任せる
 pub(crate) fn rootlpp(c: char) -> bool {
     static V: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    // 根の周りの既定化 (2026-12-10) では、chromaticindex1024-7 1T の時間切れ (H7if の切り分け待ち) のため `twx` の既定は見送った (未設定は切のまま)
     V.get_or_init(|| match env_str!("ENOMOTO_MIP_ROOTLPP") {
         Some(v) if v.is_empty() || v == "0" || v == "off" => None,
         Some(v) => Some(v.to_string()),
@@ -6799,13 +6806,15 @@ pub(crate) fn better_obj(z: f64, b: f64, scale: f64) -> bool {
     }
 }
 
-/// 試作 `ENOMOTO_MIP_ROOTRESTART2` (既定では使わない。analysis/rootrestart_20261126): 根の再スタートの判定を、固定の割合の閾値
+/// 試作 `ENOMOTO_MIP_ROOTRESTART2` (既定では使わない。2026-12-10 の根の周りの既定化では、判定が秒のため見送り。analysis/rootrestart_20261126): 根の再スタートの判定を、固定の割合の閾値
 /// (初回 1%・2 回目以降 2.5%、分母は全部の整数列) から「次の段の手間 W × 縮む割合 s」と「再スタートの手間 C」の比べにする
 /// ([`Solver::rr2_value`])。新しい閾値は置かない。文字:
 /// - `e`: 根の最後の判定 (`maybe_restart`、木の中の再スタートは今のまま)。W = 期限までの残り (木は解けるまで残りの時間を使う)
 /// - `m`: 根のカットのラウンドの頭でも判定する (被約費用で固定できる列も数える)。W = 残りのラウンドの見込みの秒
 /// - `a`: 根の内点法の丸めの初めに、費用 0 の内点法の双対で固定する (`ENOMOTO_MIP_HO4_ACFIX=d` と同じ。HiGHS の解析的中心による固定に当たる)
 pub(crate) fn rootrestart2(c: char) -> bool {
+    // 根の周りの既定化 (2026-12-10) では見送り: 判定が壁時計の秒 (前処理・根の LP・カットのループの秒、期限までの残り) なので、
+    // 1 スレッドでも走りごとに再スタートの判定が変わる (P58 1T の p200x1188c・swath1 でノード数がずれた)。手間で判定する直しの後に既定にする
     rr2_letters(env_str!("ENOMOTO_MIP_ROOTRESTART2"), c)
 }
 
@@ -9383,12 +9392,14 @@ fn highs_conflict_score() -> bool {
 /// 診断 (analysis/cwrefit_20261210 段 0a) の説明の長さの区分の数
 const CB_BUCKETS: usize = 14;
 
-/// 試作 `ENOMOTO_MIP_CONFBUMP` (既定は切、analysis/cwrefit_20261210 段 0): HiGHS 式の衝突の点数の付け方を変える文字 (組み合わせてよい)。
+/// `ENOMOTO_MIP_CONFBUMP` (analysis/cwrefit_20261210): HiGHS 式の衝突の点数の付け方を変える文字 (組み合わせてよい)。
 /// `a` = 衝突を 1 つも作れなかった解析 (説明が長さの上限 [`conflict_max_len_of`] を超えた・空など) では点数を上げない。
-/// `b` = 1 回の解析で上げる量を列ごとに今の重み / 説明の長さにする (和を長さによらず一定に)。新しい閾値は置かない
+/// `b` = 1 回の解析で上げる量を列ごとに今の重み / 説明の長さにする (和を長さによらず一定に)。新しい閾値は置かない。
+/// **2026-12-10 に `b` を既定にした (親の依頼・利用者の承認。段 0 の b / def 0.989 [−0.030, +0.007]・解けた 300 対 299、段 2 の b / boff 0.979 で害 0)。
+/// `0`・`off` で前の形 (長さによらず列ごとに今の重みを足す)。ほかの値を渡すと既定の `b` に代わる (`b` を残すなら `ab` と書く)**
 fn confbump_has(c: char) -> bool {
     static F: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-    F.get_or_init(|| env_str!("ENOMOTO_MIP_CONFBUMP").map(|v| if v == "0" || v == "off" { String::new() } else { v.to_string() }).unwrap_or_default()).contains(c)
+    F.get_or_init(|| env_def!("ENOMOTO_MIP_CONFBUMP", "b").map(|v| v.to_string()).unwrap_or_default()).contains(c)
 }
 
 /// 試作 `ENOMOTO_MIP_CONFSCORE_LITS` (既定では使わない): `a` か `o` ([`Solver::add_conflicts_multi`] の付け方)。ほかの値・未指定は None
@@ -11654,7 +11665,15 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         // `i` と `j`: LP の中の研磨が反復の上限に当たった (印は解けず・解なし) ら、基底を捨てて基底のない求解の入口で解く
                         let inlp_cold = polish_final('j') && matches!(&inlp, Some((super::WarmPolish::NotSolved, xn, _)) if xn.is_empty()) && !self.time_up();
                         let inlp = inlp.filter(|(r, _, _)| !matches!(r, super::WarmPolish::NotSolved));
-                        let r = if warm == 3 || diag_u {
+                        // HIGHSFIX (analysis/highsfix_20261211、利用者の判断 2026-12-11): 返す前の 1 回だけの研磨 (`warm == 3`) でも、漏れの見積りが
+                        // 目的値の丸めを越える解、または行・境界を丸めを越えて破る解は、受け取るこの場で研磨し、研磨した値で受け取るかを決める
+                        // ([`super::needs_polish`])。許容の内で行を破り目的が良く見える解 (fuzz_smallcoef 種 1463: −11.73、研磨すると 988) が、
+                        // 厳密に実行可能な −8 に代わって暫定解になり、最後の研磨で 988 を返していた。`ENOMOTO_T_POLISH_NEED=0` で以前の形
+                        let need = warm == 3 && super::needs_polish(&self.p, &x, est);
+                        if need {
+                            super::NEED_POLISH[0].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        }
+                        let r = if (warm == 3 && !need) || diag_u {
                             super::WarmPolish::NotSolved
                         } else if let Some((r, xn, _)) = inlp {
                             if let super::WarmPolish::Replaced(_) = r {
@@ -11744,6 +11763,20 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     }
                     if self.incumbent.as_ref().is_some_and(|(inc, _)| z >= *inc - 1e-9 * inc.abs().max(1.0)) {
                         return false;
+                    }
+                }
+                // HIGHSFIX (analysis/highsfix_20261211、利用者の判断): 元の問題の空間で確かめる ([`super::origchk`])。前処理が許容の内で緩めた分だけ
+                // 元の問題を破る解は、元の問題で研磨した値で比べ、直らなければ暫定解にしない (打ち切り値に使わず木を続ける)
+                if !self.params.submip {
+                    match super::origchk::check(self.params.chain_id, self.p, &x, z) {
+                        super::origchk::Check::Ok => {}
+                        super::origchk::Check::Raised(zo) => {
+                            z = zo;
+                            if self.incumbent.as_ref().is_some_and(|(inc, _)| z >= *inc - 1e-9 * inc.abs().max(1.0)) {
+                                return false;
+                            }
+                        }
+                        super::origchk::Check::Reject => return false,
                     }
                 }
                 self.pool_add(z, &x);
@@ -21604,7 +21637,22 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     if tree_log() && !self.params.submip {
                         eprintln!("ENODE d={} r=int lp={node_obj} rows={}{}", node.depth, self.lp.num_rows(), self.tl_tail());
                     }
-                    if self.try_lp_solution() {
+                    let took = self.try_lp_solution();
+                    // HIGHSFIX (analysis/highsfix_20261211、HiGHS #3734 と同じ形): 整数の LP 解を受け取らなかった、または受け取った値が
+                    // 研磨・元の問題での確かめ ([`super::origchk`]) で上がり、ノードの LP の値がまだ刈りの上限より下なら、この LP の点は
+                    // ノードの下界を実現する解として確かめられていないので、ノードを閉じずに固定されていない整数列で分枝する
+                    // (fuzz_smallcoef 種 1111: 根の LP の解 x0 = 5 を元の問題で研磨すると 99981 になり、根を閉じて x0 = 4 の −12.999 を失っていた)。
+                    // 点を含む側の子の定義域が必ず縮む位置 (値 ± 0.5) で分ける。`ENOMOTO_T_MIP_INTNODE_BRANCH=0` で以前の動き
+                    if tunable!("ENOMOTO_T_MIP_INTNODE_BRANCH", 1usize, usize) != 0 && node_obj < self.prune_limit() {
+                        let pick = (0..self.p.n).filter(|&j| self.p.is_int[j] && self.dom.lo[j] < self.dom.up[j]).max_by(|&a, &b| (self.dom.up[a] - self.dom.lo[a]).total_cmp(&(self.dom.up[b] - self.dom.lo[b])).then(b.cmp(&a)));
+                        if let Some(j) = pick {
+                            let v = x[j].round().clamp(self.dom.lo[j], self.dom.up[j]);
+                            let bv = if v < self.dom.up[j] { v + 0.5 } else { v - 0.5 };
+                            INTNODE_BRANCH.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                            break Some(Some((j, bv, node_obj, vec![(j, bv)])));
+                        }
+                    }
+                    if took {
                         if self.dbg_on {
                             self.dbg_lost(&format!("integral node LP solution accepted (LP {node_obj})"), dn && self.dbg_contains());
                         }
@@ -31919,7 +31967,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // できた衝突のリテラルの列の衝突スコアを上げる。`a` = HiGHS 式に足す、`o` = リテラルだけ (HiGHS 式の変更では上げない)
         let csl = confscore_lits();
         if hcs && !bumps.is_empty() {
-            // 試作 `ENOMOTO_MIP_CONFBUMP` (既定は切、analysis/cwrefit_20261210 段 0): `a` = 衝突を 1 つも作れなかった (説明が長さの上限を
+            // `ENOMOTO_MIP_CONFBUMP` (既定は `b`、analysis/cwrefit_20261210): `a` = 衝突を 1 つも作れなかった (説明が長さの上限を
             // 超えた・空など) 解析では上げない。`b` = 1 回の解析で上げる量の和を説明の長さによらず今の重み 1 つ分にする (列ごとに 1/長さ)
             let l = bumps.len();
             let skip = confbump_has('a') && confs.is_empty();
@@ -37386,7 +37434,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 if !self.params.submip {
                     super::know::map_cols(q.n, df.keep());
                 }
-                let r = super::solve_problem(&df.q, params, true);
+                // 元の問題の空間で暫定解を確かめる鎖 ([`super::origchk`]): 落とした列を戻す展開
+                let r = {
+                    let _oc = if params.submip { super::origchk::Guard::none() } else { super::origchk::push_expand(params.chain_id, &df.base, df.keep()) };
+                    super::solve_problem(&df.q, params, true)
+                };
                 df.expand(r)
             }
             None => super::solve_problem(q, params, true),
