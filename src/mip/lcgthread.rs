@@ -1011,6 +1011,11 @@ pub(crate) fn spawn(
             let mut lp_x: Option<Vec<f64>> = None;
             // 暫定解がない間の区切りを、今の探索と回のどちらに使うか (成果 ÷ 秒、[`super::lcgprimal::Pick`])
             let mut pick = super::lcgprimal::Pick::default();
+            // `LCGPRIMAL` の `r` (腕 4、RUINLM): 暫定解がある間の区切りを、今の探索と「暫定解を壊して直す」1 回から成果 ÷ 秒で選ぶ。
+            // 暫定解は木が置いた好む値 (暫定解が変わったとき) と、この腕が出した解のうち良い方 (目的値は定数項を含む)
+            let mut ruin: Option<super::lcgprimal::Ruin> = super::lcgprimal('r').then(|| super::lcgprimal::Ruin::new(0x5255_494E_4C4D_0001));
+            let mut rpick = super::lcgprimal::Pick::default();
+            let mut rx: Option<(f64, Vec<f64>)> = None;
             if ar.is_some() {
                 eng.set_track_frac(true);
             }
@@ -1037,6 +1042,13 @@ pub(crate) fn spawn(
                         seen = g.0;
                         eng.set_phase(p, &g.1);
                         h.x0 = g.1.clone();
+                        // `r`: 打ち切り値があるときに置かれた好む値は暫定解
+                        if ruin.is_some() && h.limit().is_finite() && g.1.len() == p.n && p.is_feasible(&g.1, 1e-6) {
+                            let z = p.objective(&g.1);
+                            if rx.as_ref().is_none_or(|r| z < r.0) {
+                                rx = Some((z, g.1.clone()));
+                            }
+                        }
                         // `LCGPRIMAL`: 暫定解がない間に置かれた好む値は根の LP 解 (覚えた値もそこから)
                         if !h.limit().is_finite() && g.1.len() == p.n {
                             if lcgp_on {
@@ -1107,6 +1119,12 @@ pub(crate) fn spawn(
                     }
                 }
                 let is_cube = creq.is_some();
+                // `r`: この区切りが腕 4 と今の探索の選びの対象か (暫定解がある) と、選んだ腕
+                let rpick_on = ruin.is_some() && h.limit().is_finite() && rx.is_some() && !is_cube;
+                let rpick_k = if rpick_on { rpick.choose() } else { 0 };
+                let own0 = sh.limit().min(h.own_lim);
+                let mut ruin_seg = false;
+                let mut ruin_gain = 0.0f64;
                 // `LCGPRIMAL` の `b`・`c` の区切りか (学んだ節を出どころ「heur」で渡す)
                 let mut ar_seg = false;
                 let mut cube_gain = 0.0f64;
@@ -1191,6 +1209,7 @@ pub(crate) fn spawn(
                             &mut h,
                             assum,
                         );
+                        let u = super::lcgprimal::untaint(u, eng.is_tainted());
                         eng.set_assume_only(false);
                         let b = eng.take_under_bounds();
                         acc.absorb(o);
@@ -1210,6 +1229,40 @@ pub(crate) fn spawn(
                     if acc.end == super::lcg::End::Closed && !infeas {
                         acc.end = super::lcg::End::Timeout;
                     }
+                    acc
+                } else if let Some(ru) = ruin.as_mut().filter(|_| rpick_on && rpick_k == 1) {
+                    ruin_seg = true;
+                    // `r`: 壊して直す 1 回 (手間の予算はこの区切りの予算)
+                    let (zx, x) = rx.clone().unwrap();
+                    let mut acc = super::lcg::Out::empty(super::lcg::End::Timeout);
+                    let mut cores: Vec<Vec<Lit>> = Vec::new();
+                    let (res, g) = ru.step(p, &p.col_lo, &p.col_up, &x, zx, budget, Some(&sh.stop), &mut |assum: &[Lit], bt: f64| {
+                        let (u, o) = eng.solve_under(
+                            p,
+                            logic.as_mut(),
+                            &Params { budget_ticks: bt, deadline, max_len, obj: &obj, phase: Vec::new(), stop: Some(&sh.stop), max_restarts: u64::MAX },
+                            &mut h,
+                            assum,
+                        );
+                        let u = super::lcgprimal::untaint(u, eng.is_tainted());
+                        acc.absorb(o);
+                        (u, None)
+                    }, &mut cores);
+                    ruin_gain += g;
+                    let closed = matches!(res, super::lcgprimal::RStep::Closed);
+                    if let super::lcgprimal::RStep::Sol(y) = res {
+                        if p.is_feasible(&y, 1e-6) {
+                            let zy = p.objective(&y);
+                            super::lcg::Host::on_solution(&mut h, &y);
+                            if rx.as_ref().is_none_or(|r| zy < r.0) {
+                                rx = Some((zy, y));
+                            }
+                        }
+                    }
+                    // 核 (近傍に良い解がない証明) は学んだ節と一緒に heur の節として渡す
+                    acc.learned.extend(cores);
+                    // 仮定つきの「閉じた」は仮定の下の話 (全体が閉じたのは仮定なしで矛盾したときだけ)
+                    acc.end = if closed { super::lcg::End::Closed } else if acc.end == super::lcg::End::Closed { super::lcg::End::Timeout } else { acc.end };
                     acc
                 } else {
                     eng.solve_under(
@@ -1284,14 +1337,29 @@ pub(crate) fn spawn(
                 if gain_g {
                     gain += cube_gain;
                 }
-                if ar_seg && (!out.learned.is_empty() || !out.learned_img.is_empty()) {
+                // `r`: 選びの成果 (暫定解の改善の相対の量 + 新しく出した節の重み)。腕 4 の回は回の成果に学んだ節の分を足す
+                if rpick_on {
+                    let mut g = super::lcgprimal::rel_imp(own0, sh.limit().min(h.own_lim));
+                    if let Some(ru) = ruin.as_mut() {
+                        if ruin_seg {
+                            // 回の成果は改善を数えた後なので、節の分だけ足す
+                            g = ruin_gain;
+                        }
+                        g += out.learned.iter().chain(out.learned_img.iter()).map(|c| ru.clause_gain(c)).sum::<f64>();
+                    }
+                    if ruin_seg {
+                        ruin_gain = g;
+                    }
+                    rpick.note(usize::from(ruin_seg), g, secs);
+                }
+                if (ar_seg || ruin_seg) && (!out.learned.is_empty() || !out.learned_img.is_empty()) {
                     // 出どころ「heur」(仮定の下で学んだ節は仮定の否定を含むので Global。打ち切り値はこの区切りの LCG のもの)
                     let ku = sh.limit().min(h.own_lim);
                     let mut cl = std::mem::take(&mut out.learned);
                     let mut lb = std::mem::take(&mut out.learned_lbd);
                     lb.resize(cl.len(), 0);
                     cl.extend(std::mem::take(&mut out.learned_img));
-                    sh.push_heur(super::conflict_pool::HeurClauses { cl, lbd: lb, u: ku, who: "LCGPRIMAL" });
+                    sh.push_heur(super::conflict_pool::HeurClauses { cl, lbd: lb, u: ku, who: if ruin_seg { "RUINLM" } else { "LCGPRIMAL" } });
                 }
                 if !out.learned.is_empty() || !out.learned_img.is_empty() {
                     let mut g = sh.out.lock().unwrap();
@@ -1301,6 +1369,23 @@ pub(crate) fn spawn(
                     g.push(out.learned, lb, ku);
                     let lb: Vec<u32> = out.learned_img.iter().map(|c| c.len() as u32).collect();
                     g.push(out.learned_img, lb, ku);
+                }
+                // 診断 `ENOMOTO_MIP_LCGMEM` (analysis/savsched_oom_20261211): 区切りごとに RSS・探索役の溜め・受け渡し箱の大きさを出す
+                if super::hybrid::lcgmem() {
+                    let e = eng.mem_stats();
+                    let (on, ol) = {
+                        let g = sh.out.lock().unwrap();
+                        (g.clauses.len(), g.clauses.iter().map(|c| c.len()).sum::<usize>())
+                    };
+                    let mb = |b: u64| b as f64 / 1e6;
+                    eprintln!(
+                        "MIP: LCGMEM thread round {} rss {:.0} MB | LCG pool {} cl {} lits {:.1} MB, spool {} cl {:.1} MB, ipool {} cl {:.1} MB, stack {} ({:.1} MB), table {} ({:.1} MB) | outbox {on} cl {ol} lits",
+                        st[3].load(Ordering::Relaxed),
+                        super::solver::rss_bytes().unwrap_or(0) as f64 / 1e6,
+                        e[0], e[1], mb(e[2]), e[3], mb(e[5]), e[6], mb(e[8]), e[9], mb(e[10]), e[11], mb(e[12])
+                    );
+                    let (a, b, base, lv) = eng.stack_profile(p);
+                    eprintln!("MIP: LCGMEM thread stack: all {a:?} | since base {base}: {b:?} | decisions {lv} ([int, cont, cols, max per col, col, decisions])");
                 }
                 // `q`: 区切りの受け取り。この区切りまでに出した番号の答えを全部そろえて入れる
                 let mut q_failed = false;
@@ -1329,7 +1414,7 @@ pub(crate) fn spawn(
                         let mut e = sh.eff.lock().unwrap();
                         e.t_lcg += secs;
                         let cl = gw.close();
-                        e.p_lcg += gain + cl + lcgp_gain;
+                        e.p_lcg += gain + cl + lcgp_gain + ruin_gain;
                         e.g_lcg[0] += gain;
                         e.g_lcg[1] += cl;
                     }
@@ -1341,7 +1426,7 @@ pub(crate) fn spawn(
                 // 段 2: 区切りの終わりで、木の効率が高ければ木の役にする (入れ替わりのスレッドがいるときだけ)
                 let mut e = sh.eff.lock().unwrap();
                 e.t_lcg += secs;
-                e.p_lcg += lcgp_gain;
+                e.p_lcg += lcgp_gain + ruin_gain;
                 if gain_g {
                     e.p_lcg += gain;
                     e.g_lcg[0] += gain;
@@ -1368,6 +1453,10 @@ pub(crate) fn spawn(
             }
             if let Some(ar) = ar.as_ref().filter(|_| env_str!("ENOMOTO_MIP_LOG").is_some()) {
                 eprintln!("MIP: LCGPRIMAL (LCG thread) arm {}: {}; {}", if super::lcgprimal('c') { 3 } else { 2 }, ar.line(), pick.line());
+            }
+            if let Some(ru) = ruin.as_ref().filter(|_| env_str!("ENOMOTO_MIP_LOG").is_some()) {
+                // 「search」は今の LCG の探索、「rounds」は腕 4 の回 (問題ごとの時間の割合はこの秒)
+                eprintln!("MIP: RUINLM (LCG thread): {}; {}", ru.line(), rpick.line());
             }
         }))
         .expect("LCG のスレッドを起こせない");
