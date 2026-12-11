@@ -54,14 +54,19 @@ pub fn fix_by_lock_count(
     }
 
     // 固定する (列番号, 値) の一覧
+    // 費用を許容誤差 `TOL` の内で 0 とみなしてよいか: 反対側の境界まで動かして得られる目的の改善 `|c| (ub - lb)` も
+    // `TOL` 以内のときだけ。スケーリング後の小さな費用 (-4.6e-10) の列を幅 1e12 のまま下限へ固定し、目的を 500 失っていた
+    // (fuzz_smallcoef 種 306 の研磨の LP。`ENOMOTO_T_DUALFIX_COST_RANGE=0` で従来どおり費用だけで判定)
+    let range_check = tunable!("ENOMOTO_T_DUALFIX_COST_RANGE", 1usize, usize) != 0;
+    let negligible = |j: usize| !range_check || c[j].abs() * (ub[j] - lb[j]) <= TOL;
     let mut fixed = Vec::new();
     for j in 0..n {
         if in_equality[j] {
             continue;
         }
-        if down_lock[j] == 0 && c[j] >= -TOL && lb[j].is_finite() {
+        if down_lock[j] == 0 && (c[j] >= 0.0 || (c[j] >= -TOL && negligible(j))) && lb[j].is_finite() {
             fixed.push((j, lb[j]));
-        } else if up_lock[j] == 0 && c[j] <= TOL && ub[j].is_finite() {
+        } else if up_lock[j] == 0 && (c[j] <= 0.0 || (c[j] <= TOL && negligible(j))) && ub[j].is_finite() {
             fixed.push((j, ub[j]));
         }
     }
