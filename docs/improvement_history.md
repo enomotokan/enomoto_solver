@@ -13237,5 +13237,6 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
   - fuzz (本当の 1T・4T、highspy 1.16.1): fuzz_tiny・fuzz_tiny2 の種 134・1103 だけ bad で、どちらも HiGHS 1.16.1 が Infeasible、当方の点は
     元の問題で最大違反 2e-9 → 比べ先の誤り (REFBAD)。ほかは全部 bad 0。symrestart 1T・4T bad 0。
   - P58 1T の決定性: 58 問中 57 問一致。途中で STAGEEFF・ROOTLCG l・Local-MIP の切れ端の 3 つを手間で数える直しを入れた。
-  - 既知の件 (既定にすでにある): timtab1 1T 種 1 で、PRELCG の A の PRECHAIN L の 1 スレッドの前置き (FJ・Local-MIP) が走りごとに違う最初の解を出す。
-    原因は調べ中 (analysis/rootdef_20261210/README.md)。
+  - 既知の件だった timtab1 1T 種 1 (PRELCG の A の PRECHAIN L の 1 スレッドの前置きが走りごとに違う最初の解を出す) は直した (dc37595e1):
+    Local-MIP の連続の列の LP (CONTLP) が、手間の時計の中でも壁時計の締め切りで単体法を止めていた。手間の時計のときは LP の期限も手間で付ける。
+    直した後は P58 1T の決定性 58 問とも一致、fuzz 1T・4T は REFBAD のほか bad 0 (analysis/rootdef_20261210/README.md)。
