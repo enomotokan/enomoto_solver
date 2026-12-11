@@ -116,18 +116,34 @@
   `ENOMOTO_T_MIP_NODELP2_ALPHA` (0.1)。`ENOMOTO_MIP_NODELP2` の `x` (取り出したノードの重みの選び方) と同じ形・同じ値。
 - 心配: `h` と違い、軽いノードの問題でも最初の 8 回と 16 回に 1 回は `gz` で解くので木の道が変わる (`1` で M が悪くなった型)。
 - 診断: `ENOMOTO_MIP_NODELP_DIAG=1` で、終わりに `MIP: nodelp-bg tid .. heavy .. def n .. ema .. gz n .. ema ..` を出す (`h` でも出す)。
-- ビルド: **cc3dc1b14** (先端 c63ee58f0 + `h` (34ec96e88) + `c`)。
+- ビルド: cc3dc1b14 (最初の `c`)、51e4ce05b (直した `c`、6.3 節)。
 
 ### 6.2 M の分担 (HEAD5 が別の台で回す)
 
-- `planM.py` (analysis/lpwarm_20261118 の写し、設定 plain・nbgh・nbgc の 3 組) → `shards_M.json`: M 48 問 × 種 1 × 3 組 = 144 回、600 秒・4 スレッド、
-  **9 分担** (見積り 各 1.65〜1.69 時間、cand1116 の M の時間 + 30 秒から)。同じ (問題, 種) の 3 組は同じ分担で続けて解く。
+- `planM.py` (analysis/lpwarm_20261118 の写し、設定 plain・nbgh の 2 組。nbgc は 6.3 節で外した) → `shards_M.json`: M 48 問 × 種 1 × 2 組 = 96 回、
+  600 秒・4 スレッド、**6 分担** (見積り 各約 1.7 時間、cand1116 の M の時間 + 30 秒から)。同じ (問題, 種) の 2 組は同じ分担で続けて解く。
 - 手順 (台ごと、ほかの計測と並べない):
   1. `git fetch origin ccr-1beed81b-ex0uhq && git checkout --detach FETCH_HEAD` (分担表と台本は先端のものを使う)。
-  2. ビルドが分担表の build `cc3dc1b14` と同じ src であること: `git diff --quiet cc3dc1b14 HEAD -- src Cargo.toml Cargo.lock` (違えば `git checkout cc3dc1b14 -- src Cargo.toml Cargo.lock`)。
+  2. ビルドが分担表の build `51e4ce05b` と同じ src であること: `git diff --quiet 51e4ce05b HEAD -- src Cargo.toml Cargo.lock` (違えば `git checkout 51e4ce05b -- src Cargo.toml Cargo.lock`)。
      `maturin develop --release` (または `pip install -e .`)。`runM.py` は始めに src を確かめ、違えば止まる。
   3. `python analysis/cbcimpl_20261029/probs.py` は不要 (M の問題は `runM.py` が取る)。
-  4. `OPENBLAS_NUM_THREADS=1 python analysis/lpwarm_20261211/runM.py K` (K = 0〜8)。止まったら同じコマンドで続きから (済んだ行は飛ばす)。
+  4. `OPENBLAS_NUM_THREADS=1 python analysis/lpwarm_20261211/runM.py K` (K = 0〜5)。止まったら同じコマンドで続きから (済んだ行は飛ばす)。
      出力 `analysis/lpwarm_20261211/res_M_sK.jsonl` (各行に commit・機械)。
   5. 全部終わったら `git add -f analysis/lpwarm_20261211/res_M_sK.jsonl` でコミットし、`scripts/push_checked.sh ccr-1beed81b-ex0uhq` で push。
-- 比べ: `python analysis/lpwarm_20261211/ci58.py 600 plain nbgh analysis/lpwarm_20261211/res_M_s*.jsonl` (nbgc も同じ)。
+- 比べ: `python analysis/lpwarm_20261211/ci58.py 600 plain nbgh analysis/lpwarm_20261211/res_M_s*.jsonl`。
+
+### 6.3 `c` の確かめ (1 スレッド・600 秒、`rep.jsonl` の `cdiag` (最初の形)・`c2diag` (直した形))
+
+| 問題 | 既定 | `h` | `c` 最初 | `c` 直し |
+|---|---|---|---|---|
+| supportcase42 ノード・下界 | 2175・7.3435 | 30168・**7.7510** | 9642・7.3447 | 13826・7.3447 |
+| app1-2 ノード・下界 | 4256・−228 | 4821・−221 | 3547・−216 | 3245・−237 |
+
+- 最初の形: 腕の手間が 100 倍近く違う (supportcase42 の潜り: 既定 2.5e8・`gz` 2.9e6 手間/LP) ので、回数の 1/16 の試しで既定の腕を 711 回使い、手間の大半がそこに行った。
+  app1-2 は潜りと待ち行列のノードの手間が混ざった。
+- 直した形: 試しを「劣る腕の手間の合計が両腕の合計の 1/16 以下のときだけ」にし、ノードの種類 (潜り・解き直し / 基底を戻したノード) ごとに比べる。
+  supportcase42 は既定の腕が潜り 157 回・戻し 13 回まで減り、潜りの子 11.3 反復/LP になったが、下界は根のまま (7.3447)。app1-2 は既定より悪い
+  (待ち行列 237.7 反復/LP、下界 −237)。
+- 下界が動かない理由は追っていない (推測: 始めの交互の間の既定の腕の摂動つきの LP が、木の道 (分枝の選び方の記録・暫定解) を変える)。
+- 判定: `c` は `h` に及ばず、P58・7 問・lcgproof・M は既定と `h` で回す。`h` の段 (`ENOMOTO_T_MIP_NODELP_HEAVY` 100) は新しい定数ではなく、
+  既定の摂動 `phg` の `g` と同じ段 (「既定が摂動を入れる状況で、摂動の代わりに `gz` を使う」形) と読める。
