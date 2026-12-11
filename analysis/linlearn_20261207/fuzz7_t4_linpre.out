@@ -1,0 +1,71 @@
+== fuzz_tiny: env ENOMOTO_MIP_REL_GAP=1e-9 python3 benchmarks/equiv2_bug_20261022/fuzz_tiny.py 400 0
+THREADS-SEEN {4: 2}
+rc=0
+Presolve: the problem is infeasible (0.00s)
+Result: optimal, objective -7.12, best bound -7.12, gap 0.00%, nodes 0 (0.01s)
+bad 0 of 400 time 4.4 (strict 9: 値の一致だけの以前の判定)
+LINLEARN sum: tried 0 learned 47 conflicts 4 tightened 19
+== fuzz_highs: env ENOMOTO_MIP_REL_GAP=1e-9 python3 scripts/mip_fuzz_vs_highs.py 300
+THREADS-SEEN {4: 2}
+rc=0
+Solving with the slope-intercept dual two-phase method
+Result: optimal, objective -78.37836523, best bound -78.37836523, gap 0.00%, nodes 0 (0.01s)
+bad 0 of 300 time 8.6
+LINLEARN sum: tried 75 learned 1046 conflicts 3414 tightened 118351
+== fuzz_objint: python3 analysis/objint_20261112/fuzz_objint.py 1000 0
+THREADS-SEEN {4: 2}
+rc=0
+bad 0 of 1000 status {'optimal': 967, 'infeasible': 33} with nodes>0 41 new step 139 new step and nodes>0 0 c range with width 16 c and nodes>0 1 time 66.2
+LINLEARN sum: tried 5 learned 2 conflicts 2 tightened 0
+== fuzz_slack: python3 analysis/wrongans_20261112/seed14/fuzz_slack.py 1000 0
+THREADS-SEEN {4: 2}
+rc=0
+0 card 0 card_k 0 general 0 div 0 sat 0 cdiv 0 replaced 0 card_decl 0 card_chk 0 card_did 0 card_prod 0 skip 0 us_lin 4 us_linprop 0 us_clprop 2 us_clanal 7
+26
+done 1000 (seeds 0..999): mismatches 0, HiGHS statuses {'Infeasible': 614, 'Optimal': 268, 'Primal infeasible or unbounded': 115, 'Unbounded': 3}
+LINLEARN sum: tried 0 learned 8 conflicts 1 tightened 2
+== fuzz_tiny2: env ENOMOTO_MIP_REL_GAP=1e-9 python3 benchmarks/equiv2_bug_20261022/fuzz_tiny.py 400 1000
+THREADS-SEEN {4: 2}
+rc=0
+Solving with the slope-intercept dual two-phase method
+Result: optimal, objective -18.64000127, best bound -18.64000127, gap 0.00%, nodes 0 (0.01s)
+bad 0 of 400 time 5.0 (strict 12: 値の一致だけの以前の判定)
+LINLEARN sum: tried 0 learned 97 conflicts 5 tightened 14
+== fuzz_objint2: python3 analysis/objint_20261112/fuzz_objint.py 1000 5000
+THREADS-SEEN {4: 2}
+rc=0
+bad 0 of 1000 status {'optimal': 971, 'infeasible': 29} with nodes>0 32 new step 134 new step and nodes>0 0 c range with width 14 c and nodes>0 0 time 71.2
+LINLEARN sum: tried 0 learned 0 conflicts 0 tightened 0
+== fuzz_slack2: python3 analysis/wrongans_20261112/seed14/fuzz_slack.py 1000 5000
+THREADS-SEEN {4: 2}
+rc=0
+0 (obj 0) learned 2 fallback 0 start 0 conflicts 0 tightened 0 used_rows 0 removed 0 dup 0 live 2 checks 1 idle 1 (skip 0)
+done 1000 (seeds 5000..5999): mismatches 0, HiGHS statuses {'Infeasible': 655, 'Unbounded': 4, 'Primal infeasible or unbounded': 101, 'Optimal': 240}
+LINLEARN sum: tried 0 learned 12 conflicts 7 tightened 6
+== fuzz_sym: env ENOMOTO_MIP_REL_GAP=1e-9 python3 scripts/mip_fuzz_symmetric.py 300 0
+THREADS-SEEN {4: 2}
+rc=0
+Presolve: the problem is infeasible (0.00s)
+Result: infeasible, objective -, best bound inf, gap -, nodes 0 (0.00s)
+bad 0 of 300 time 12.5
+LINLEARN sum: tried 0 learned 3001 conflicts 1133 tightened 4648
+== fuzz_sym2: env ENOMOTO_MIP_REL_GAP=1e-9 python3 scripts/mip_fuzz_symmetric.py 100 0 2
+THREADS-SEEN {4: 2}
+rc=0
+Solving with the slope-intercept dual two-phase method
+Result: optimal, objective -123.4, best bound -123.4, gap 0.00%, nodes 111 (0.09s)
+bad 0 of 100 time 5.3
+LINLEARN sum: tried 0 learned 9443 conflicts 3984 tightened 31350
+== fuzz_check: python3 analysis/linlearn_20261207/fuzz_check.py 1000 0
+THREADS-SEEN {4: 2}
+rc=0
+Solving with the slope-intercept dual two-phase method
+Result: optimal, objective -537.6970721, best bound -537.6970721, gap 0.00%, nodes 0 (0.01s)
+bad 0 of 1000 time 28.1
+LINLEARN sum: tried 6522 learned 4260 conflicts 3834 tightened 626491
+LINLEARN_CHECK: checked 2614 bad 0
+cut off by learned rows: 0
+LINLEARN2 sum: calls 265409 out 18998 added 17533 declined 1050 div 81501 sat 48669 cdiv 0 clause_like 2740 card 214 general 9928
+LINPRE sums (all fuzz logs):
+LINPRE pre sum: rows_checked 431 dominating 1 replaced 1 stashed 34 sol_checked 245 sol_bad 0
+LINPRE root sum: offered 1 chosen 0 sol_bad (incl. incumbent) 0

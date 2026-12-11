@@ -14,7 +14,7 @@
 //!
 //! 写しを持てなかった回数は種類ごとに数え、[`summary`] で出す (`ENOMOTO_MIP_LOG`)。`ENOMOTO_MIP_MEMGUARD_LOG` で 1 回ごとに出す。
 //!
-//! 試作 `ENOMOTO_MIP_MEMGUARD_PRE` (既定オフ、2026-12-03、analysis/reg4t_20261202 §7。square47 の 4 スレッドで根の LP の同時実行の写しを持てず、
+//! `ENOMOTO_MIP_MEMGUARD_PRE` (既定 `mk`。2026-12-06 に `m`・`k` を既定にした (利用者の承認)。`=0`・`off` で文字なし。ほかの文字は既定オフの試作。2026-12-03、analysis/reg4t_20261202 §7。square47 の 4 スレッドで根の LP の同時実行の写しを持てず、
 //! 根の LP が 600 秒で終わらなかった件):
 //! - `s`: 外側の求解の前処理の後で、写し 1 つの見積り `s` を前処理の後の問題の大きさで置き直す ([`set_copy`])。[`begin`] は前処理の前に
 //!   呼ばれるので、`s` は元の問題の大きさ (square47: 行 61591・非零 2733 万で 8.10 GB) のままだったが、写しを作る並列はどれも前処理の後の
@@ -43,14 +43,26 @@
 //!   同じ順 (`ENOMOTO_MIP_G5SEQ`: 二段解法を反復の上限まで回し、結論が出なければ同じスレッドで内点法 + クロスオーバー) に落とす
 //!   ([`seq_fallback`])。内点法は二段解法を止めてから始めるので写しは持たず、見積りの勘定 ([`acquire`]) の代わりに、内点法に入る前と
 //!   各段の前に `y` と同じ実測の確かめ ([`room_for`]・[`factor_room`]・[`room_for_lp`]) を通す。越えるなら内点法をやめて二段解法を続ける。
+//! - `m` (既定、2026-12-05、親 HEAD5 の依頼、nosol 候補 3、analysis/memest_20261205): 写し 1 つの見積りを実測に合わせる。外側の求解の
+//!   前処理の後 ([`set_copy`]、主のスレッドから呼ばれたときだけ) で、主が始めから実際に育った分 (今の使用量 − 始めたときの使用量) を
+//!   写し 1 つの大きさ `s` とする (前処理の後の問題の [`est_lp`] から [`est_copy`] の間に収める)。その `s` と式 [`est_copy`] の比を、
+//!   それ以後の写しの見積り ([`est_copy`]: FJ・木の従のスレッド・サブ MIP・解発見など) すべてに掛ける。木の従のスレッドの取り置きも
+//!   この `s` で数える (`s` の文字の置き直しを含む)。式 [`est_copy`] は 1 スレッドの求解全体の育ち (前処理の作業・元の問題を含む) に
+//!   当てはめたもので、写しには大きすぎた (square47 の FJ の写し: 見積り 2.90 GB、実際 1.2 GB。supportcase19: 4.06 GB、実際 1.2 GB)。
+//!   主は前処理の後も根の LP などで育つので、写しを 1 つも持っていない間の [`acquire`] のたびに測り直し、大きくなっていれば `s` と比を
+//!   上げる (下げない)。写しを持っている間は、主の分と写しの分を分けられないので測らない。
+//! - `k` (既定、`m` と使う): 根の LP の同時実行・内点法の写し ([`Kind::Race`]・[`Kind::Ipm`]) の取り置きは、`m` で測り直す前の `s` (式の値) で
+//!   数える。`m` だけでは取り置きが小さくなって同時実行の写しを持てるようになり、kasavu・temuka・square41 の 4 スレッドで根の LP が
+//!   遅くなった (§8 の sabxy と同じ形)。
+//!   新しい閾値・倍率は置かない (比は求解ごとの実測で決まる)。
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
-/// 試作 `ENOMOTO_MIP_MEMGUARD_PRE` (既定オフ) の文字 `c` を含むか
+/// `ENOMOTO_MIP_MEMGUARD_PRE` (既定 `mk`、2026-12-06 から。`=0`・`off` で文字なし = 前の既定) の文字 `c` を含むか
 fn pre_has(c: char) -> bool {
     static V: OnceLock<String> = OnceLock::new();
-    V.get_or_init(|| env_str!("ENOMOTO_MIP_MEMGUARD_PRE").unwrap_or("").to_string()).contains(c)
+    V.get_or_init(|| env_def!("ENOMOTO_MIP_MEMGUARD_PRE", "mk").unwrap_or("").to_string()).contains(c)
 }
 
 /// 見張りを使うか
@@ -114,6 +126,14 @@ struct State {
     tree_reserve: usize,
     /// 今持たれている写しの大きさの合計 (バイト。この勘定の [`Token`] が返す)
     held: Arc<AtomicU64>,
+    /// [`begin`] を呼んだスレッド (主)。`m` の実測はこのスレッドからの [`set_copy`] だけで行う (FJ の写しの前処理などは別のスレッドで同じ道を通る)
+    main_thread: std::thread::ThreadId,
+    /// 試作 `m`: 前処理の後の問題での式 [`est_copy`] の値 (`s` の上限。0 なら `m` の実測はまだ)
+    f: u64,
+    /// 試作 `m`: `s` の下限 (前処理の後の問題の [`est_lp`])
+    lo: u64,
+    /// 試作 `k`: `m` で測り直す前の `s` (式の値。同時実行・内点法の写しの取り置きはこれで数える)
+    s_formula: u64,
 }
 
 static STATE: Mutex<Option<State>> = Mutex::new(None);
@@ -226,9 +246,24 @@ pub fn current() -> Option<u64> {
 /// (analysis/hang_20261129 の 8 節)。行・列ごとの分が大きいのは、行・列ごとの並び (行と列の両方の向き・前処理・LP・定義域・擬費用など) の
 /// 頭と小さな確保が多いため
 pub fn est_copy(m: usize, n: usize, nnz: usize) -> u64 {
+    let b = est_copy_formula(m, n, nnz);
+    // 試作 `ENOMOTO_MIP_MEMGUARD_PRE` の `m`: 外側の求解で測った比 (実測の `s` / 式の `s`、1 以下) を掛ける
+    let r = f64::from_bits(COPY_SCALE.load(Ordering::Relaxed));
+    if r < 1.0 {
+        (b as f64 * r) as u64
+    } else {
+        b
+    }
+}
+
+/// [`est_copy`] の式そのもの (`m` の比を掛ける前)
+fn est_copy_formula(m: usize, n: usize, nnz: usize) -> u64 {
     let (m, n, nnz) = (m as u64, n as u64, nnz as u64);
     270 * nnz + 1700 * (m + n) + 450_000_000
 }
+
+/// 試作 `ENOMOTO_MIP_MEMGUARD_PRE` の `m`: [`est_copy`] に掛ける比 (f64 のビット。既定 1.0 = 掛けない)。[`begin`]・[`end`] で 1.0 に戻す
+static COPY_SCALE: AtomicU64 = AtomicU64::new(0x3FF0_0000_0000_0000);
 
 /// LP の写し 1 つの大きさの見積り (バイト): 行と列の並び (非零 1 つ 16 バイト × 2)、標準形の行と列 (同じく × 2)、行・列ごとの
 /// 境界・値・基底・並びの頭 (80 バイト)
@@ -384,22 +419,46 @@ pub fn begin(m: usize, n: usize, nnz: usize, tree: usize) {
     if !on() {
         return;
     }
+    COPY_SCALE.store(1.0f64.to_bits(), Ordering::Relaxed);
     let s = est_copy(m, n, nnz);
     let base = current().unwrap_or(0);
     // 試作 `ENOMOTO_MIP_MEMGUARD_PRE` の `c`: 木の従のスレッドのために始めに取っておかない (起こす時点の空きで本数を決める)
     let tree = if pre_has('c') { 0 } else { tree };
-    *STATE.lock().unwrap_or_else(|e| e.into_inner()) = Some(State { s, base, tree_reserve: tree, held: Arc::new(AtomicU64::new(0)) });
+    *STATE.lock().unwrap_or_else(|e| e.into_inner()) = Some(State { s, base, tree_reserve: tree, held: Arc::new(AtomicU64::new(0)), main_thread: std::thread::current().id(), f: 0, lo: 0, s_formula: s });
 }
 
 /// 試作 `ENOMOTO_MIP_MEMGUARD_PRE` の `s`: 外側の求解の前処理の後の問題 (行 `m`・列 `n`・非零 `nnz`) で、写し 1 つの見積りを置き直す
-/// (勘定がない・`s` でないなら何もしない)
+/// (勘定がない・`s` でも `m` でもないなら何もしない)。`m` では、式の代わりに主が始めから育った分の実測を使い、その比を以後の [`est_copy`] に掛ける
 pub fn set_copy(m: usize, n: usize, nnz: usize) {
-    if !on() || !pre_has('s') {
+    let meas = pre_has('m');
+    if !on() || !(pre_has('s') || meas) {
         return;
     }
     if let Some(st) = STATE.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
-        let s = est_copy(m, n, nnz);
-        if env_str!("ENOMOTO_MIP_MEMGUARD_LOG").is_some() {
+        let log = env_str!("ENOMOTO_MIP_MEMGUARD_LOG").is_some();
+        let f = est_copy_formula(m, n, nnz);
+        let s = if meas {
+            // `m`: 主のスレッドからの呼び出しだけで測る (別のスレッドの前処理なら何もしない)
+            if std::thread::current().id() != st.main_thread {
+                return;
+            }
+            let Some(cur) = current() else { return };
+            let grown = cur.saturating_sub(st.base);
+            st.f = f;
+            if pre_has('s') {
+                st.s_formula = f;
+            }
+            st.lo = est_lp(m, n, nnz).min(f);
+            let s = grown.clamp(st.lo, f);
+            COPY_SCALE.store((s as f64 / f as f64).to_bits(), Ordering::Relaxed);
+            if log {
+                eprintln!("MEMGUARD: measured copy size: grown {:.2} GB since the start (in use {:.2} GB), formula {:.2} GB -> s {:.2} GB (scale {:.3})", grown as f64 / 1e9, cur as f64 / 1e9, f as f64 / 1e9, s as f64 / 1e9, s as f64 / f as f64);
+            }
+            s
+        } else {
+            f
+        };
+        if log {
             eprintln!("MEMGUARD: copy size s {:.2} GB -> {:.2} GB (presolved: rows {m}, columns {n}, nonzeros {nnz})", st.s as f64 / 1e9, s as f64 / 1e9);
         }
         st.s = s;
@@ -408,6 +467,7 @@ pub fn set_copy(m: usize, n: usize, nnz: usize) {
 
 /// 外側の求解を終える
 pub fn end() {
+    COPY_SCALE.store(1.0f64.to_bits(), Ordering::Relaxed);
     *STATE.lock().unwrap_or_else(|e| e.into_inner()) = None;
 }
 
@@ -432,18 +492,36 @@ impl Drop for Token {
 
 /// 今持てる写しの大きさ (バイト): `(L − 主の今の使用量) − 持たれている大きさ − 取っておく分`。写し 1 つの大きさ `s` で割れば
 /// `k − 持たれている数 − 取っておく数`。勘定がない (見張りなし・外側の求解で始めていない・読めない) なら `None` (制限なし)
-fn free_bytes(kind: Kind) -> Option<(u64, u64, Arc<AtomicU64>)> {
+fn free_bytes(kind: Kind) -> Option<(u64, u64, Arc<AtomicU64>, f64)> {
     let prio = prio_of(kind);
-    let g = STATE.lock().unwrap_or_else(|e| e.into_inner());
-    let st = g.as_ref()?;
+    let mut g = STATE.lock().unwrap_or_else(|e| e.into_inner());
+    let st = g.as_mut()?;
     let (lim, cur) = (limit()?, current()?);
     let held = st.held.load(Ordering::Acquire);
+    // 試作 `ENOMOTO_MIP_MEMGUARD_PRE` の `m`: 写しを 1 つも持っていない間は、主が始めから育った分を測り直し、前より大きければ `s` と
+    // [`est_copy`] の比を上げる (主は前処理の後も根の LP などで育つ。写しを持っている間は主の分と分けられないので測らない)。
+    // 返す 4 つめは、この呼び出しの前に [`est_copy`] で出した見積りに掛ける直し (比の新旧の商。上げなければ 1)
+    let mut rescale = 1.0;
+    if pre_has('m') && st.f > 0 && held == 0 {
+        let s2 = cur.saturating_sub(st.base).clamp(st.lo, st.f);
+        if s2 > st.s {
+            rescale = s2 as f64 / st.s.max(1) as f64;
+            if env_str!("ENOMOTO_MIP_MEMGUARD_LOG").is_some() {
+                eprintln!("MEMGUARD: measured copy size: s {:.2} GB -> {:.2} GB (in use {:.2} GB)", st.s as f64 / 1e9, s2 as f64 / 1e9, cur as f64 / 1e9);
+            }
+            st.s = s2;
+            COPY_SCALE.store((s2 as f64 / st.f as f64).to_bits(), Ordering::Relaxed);
+        }
+    }
     // 主の今の使用量: 全体の使用量から、持たれている写しを育った大きさで引いたもの (始めたときより小さくはしない)
     let main = cur.saturating_sub(held).max(st.base);
     // 試作 `ENOMOTO_MIP_MEMGUARD_PRE` の `x`: 根の LP の同時実行の写しには取り置きを当てない (実測の確かめを必ず通すので)
     let race_free = matches!(kind, Kind::Race) && pre_has('x');
-    let reserve = if prio > Prio::Tree && !race_free { st.tree_reserve as u64 * st.s } else { 0 };
-    Some((lim.saturating_sub(main).saturating_sub(held).saturating_sub(reserve), st.s, st.held.clone()))
+    // 試作 `k` (`m` と使う): 同時実行・内点法の写しの取り置きは、`m` で測り直す前の `s` で数える (`m` で取り置きが小さくなると、
+    // 同時実行の写しを持てるようになり、kasavu・temuka・square41 の 4 スレッドで根の LP が遅くなった。analysis/memest_20261205)
+    let s_res = if pre_has('k') && matches!(kind, Kind::Race | Kind::Ipm) { st.s_formula } else { st.s };
+    let reserve = if prio > Prio::Tree && !race_free { st.tree_reserve as u64 * s_res } else { 0 };
+    Some((lim.saturating_sub(main).saturating_sub(held).saturating_sub(reserve), st.s, st.held.clone(), rescale))
 }
 
 /// 大きさ `bytes` の写しを 1 つ持つ (持てなければ `None`、数える)。勘定がなければ常に持てる
@@ -456,9 +534,16 @@ pub fn acquire_n(kind: Kind, bytes: u64, n: usize) -> Vec<Token> {
     if !on() || n == 0 {
         return (0..n).map(|_| Token(0, None)).collect();
     }
-    let Some((free, s, held)) = free_bytes(kind) else { return (0..n).map(|_| Token(0, None)).collect() };
+    let Some((free, s, held, rescale)) = free_bytes(kind) else { return (0..n).map(|_| Token(0, None)).collect() };
+    // 試作 `m`: 写しの見積り ([`est_copy`] で出す種類) は、この呼び出しで比を上げた分を掛ける
+    let copy_kind = matches!(kind, Kind::TreeWorker | Kind::SubMip | Kind::SubMipThread | Kind::Worker | Kind::Fj);
+    let bytes = if copy_kind && rescale > 1.0 { (bytes as f64 * rescale) as u64 } else { bytes };
     let u = bytes.max(1);
     let t = ((free / u) as usize).min(n);
+    // 診断 `ENOMOTO_MIP_MEMGUARD_TRACE`: 写しを持つ所の印 (見積りと実際の育ちを比べる。nosol 候補 3)
+    if trace_on() {
+        trace(&format!("acquire {} {t} of {n} (est {:.3} GB each, free {:.3} GB)", NAMES[kind as usize], u as f64 / 1e9, free as f64 / 1e9));
+    }
     if t > 0 {
         held.fetch_add(t as u64 * u, Ordering::AcqRel);
     }

@@ -71,7 +71,7 @@ def ours(lp):
         if l > -inf: M.add_constraint(e >= l)
         if u < inf: M.add_constraint(e <= u)
     fd = os.open(os.devnull, os.O_WRONLY); s1, s2 = os.dup(1), os.dup(2); os.dup2(fd, 1); os.dup2(fd, 2)
-    try: s = M.solve(mip_rel_gap=1e-9)
+    try: s = M.solve(mip_rel_gap=1e-9, threads=int(os.environ.get("ENOMOTO_MIP_THREADS", "0") or 0) or None)
     finally: os.dup2(s1, 1); os.dup2(s2, 2); os.close(fd)
     return s.status, s.objective
 

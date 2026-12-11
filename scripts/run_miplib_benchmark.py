@@ -98,7 +98,8 @@ def worker_highs(mps: str, time_limit: float, threads: int) -> None:
     # uccase12 などで HiGHS だけが 1 ノードで「最適」と打ち切り、比べられない
     h.setOptionValue("mip_rel_gap", 0.0)
     # `ENOMOTO_BENCH_HIGHS_PARALLEL=on`: HiGHS の並列の分枝限定法を使う (1.15.1 は既定の parallel=choose では threads を
-    # 与えても木の探索が 1 本。on で "Parallel search on" になり、neos-911970 で CPU 時間 / 経過時間 1.04 -> 4.40)
+    # 与えても木の探索が 1 本。on で "Parallel search on" になり、neos-911970 で CPU 時間 / 経過時間 1.04 -> 4.40)。
+    # 1.16.0 からは並列の MIP が既定で有効 (choose のままで threads > 1 なら木を複数スレッドで探す)。1 本にしたいときは off
     if os.environ.get("ENOMOTO_BENCH_HIGHS_PARALLEL"):
         h.setOptionValue("parallel", os.environ["ENOMOTO_BENCH_HIGHS_PARALLEL"])
     # `ENOMOTO_BENCH_HIGHS_OPT=名前=値,名前=値`: 調べるとき用に HiGHS のオプションを足す (例: mip_detect_symmetry=false)。

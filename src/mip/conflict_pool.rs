@@ -113,7 +113,86 @@ pub fn dng_add(k: usize, v: u64) {
     }
 }
 
+/// 試作 `ENOMOTO_MIP_TPOOL` (既定は切、analysis/tpool_20261207): 木の学んだ節のプールを LCG の探索役の中のプールと同じ形にする。
+/// - 伝播は 2 watched literal (`ENOMOTO_MIP_LCG1` の `w` と同じ)。列ごとの索引から全部の節を調べる形をやめる。
+/// - LCG の探索役から入れた節 (`mark_lcg`) と木の節 (自前・ほかのスレッドから取り込んだもの) を別の溜め (部分) で持つ。
+///   埋まったら古い順に上書きするのをやめ、その部分だけを順位 (使われた回数 + 1) / LBD の悪い方から半分捨てる
+///   (Glucose の reduceDB、LCG の探索役の `ENOMOTO_MIP_LCGX` の `c` と同じ順位)。互いに押し出さない。
+/// - LBD: 木の節は木の決定の段で数える (`b` と同じ)。LCG の節は LCG の側で学んだときの値をもらう ([`LitConflictPool::set_last_lbd`])。
+///   見張る文字は、木の今の定義域で成り立たない文字を先に選ぶ ([`LitConflictPool::rewatch_last_import`])。
+/// - 部分ごとの上限は今の木のプールの上限 (`ENOMOTO_T_MIP_LIT_CONFLICT_POOL`、5000) のまま、使われない回数で消す年齢の上限 (1000) もそのまま
+///   (LCG の探索役の中のプールも、上限 1 万本と同じ年齢の上限を持つ。上限はメモリを抑えるために要る)
+/// 診断 `ENOMOTO_MIP_TPOOLCHK` (analysis/tpool_20261207): [`LitConflictPool::full_check`] を伝播ごとに回す (遅い)
+pub fn tpoolchk() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| env_str!("ENOMOTO_MIP_TPOOLCHK").is_some_and(|v| !matches!(v, "" | "0" | "off")))
+}
+
+/// 診断 `ENOMOTO_MIP_TPOOL=c` (analysis/tpool_20261207): 部分と LBD で半分捨てるのはそのまま、伝播は見張りでなく列の索引 (既定と同じ) で行う
+pub fn tpool_c() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| env_str!("ENOMOTO_MIP_TPOOL").is_some_and(|v| v.contains('c')))
+}
+
+/// 診断 `ENOMOTO_MIP_TPOOL` の `o`: 見張りの伝播で締めを枠の番号の順に課す
+pub fn tpool_o() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| env_str!("ENOMOTO_MIP_TPOOL").is_some_and(|v| v.contains('o')))
+}
+
+/// 診断 `ENOMOTO_MIP_TPOOL` の `l`: 見張りの伝播で締めを短い節から課す
+pub fn tpool_l() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| env_str!("ENOMOTO_MIP_TPOOL").is_some_and(|v| v.contains('l')))
+}
+
+/// `ENOMOTO_MIP_TPOOL` の `s` (2026-12-07 から `TPOOL=1` の中身。`u` で外す): 見張りの伝播で同じ (列, 側) の締めを強い方から課す
+/// (analysis/tpool_20261207: 弱い締めから課すと理由が積まれ、timtab1 1T が約 4 割遅かった)。`o`・`l` を付けたときはそちらの順
+pub fn tpool_s() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| tpool() && env_str!("ENOMOTO_MIP_TPOOL").is_some_and(|v| !v.contains('u') && !v.contains('o') && !v.contains('l')))
+}
+
+/// 試作 `ENOMOTO_MIP_FIXSORT` (既定は切、analysis/tpool_20261207): 衝突の節で締めを課す順の文字
+/// - `s`: 列の索引の伝播 (既定) でも、同じ (列, 側) の締めを強い方から課す (`TPOOL` の `s` と同じ順)。不動点は変わらず、理由と締めの回数だけが変わる
+/// - `g`: 診断。`s` の並べ替えのうち「強い方から」だけを取る (同じ (列, 側) の組を最初に現れた位置に置き、組の中を強い方から。ほかの順は今のまま)
+/// - `b`: 同じ (列, 側, 値) の締めが並んだら LBD の小さい節を理由にする (見張りの伝播の `s` にも効く)。既定の道でも木の節の LBD を数える
+pub fn fixsort(c: char) -> bool {
+    static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    V.get_or_init(|| env_str!("ENOMOTO_MIP_FIXSORT").map(|v| if v == "1" { "s".to_string() } else { v.to_string() }).unwrap_or_default()).contains(c)
+}
+
+pub fn tpool() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| env_str!("ENOMOTO_MIP_TPOOL").is_some_and(|v| !matches!(v, "" | "0" | "off")))
+}
+
+/// 衝突の鍵 ([`LitConflictPool::add`] と同じ作り: 文字を並べ替えてからハッシュ)
+pub fn clause_key(lits: &[Lit]) -> u64 {
+    let mut l: Vec<Lit> = lits.to_vec();
+    l.sort_by(|a, b| (a.0, a.1).cmp(&(b.0, b.1)).then(a.2.total_cmp(&b.2)));
+    use std::hash::{Hash, Hasher};
+    let mut hs = std::collections::hash_map::DefaultHasher::new();
+    for &(j, u, v) in &l {
+        (j, u, v.to_bits()).hash(&mut hs);
+    }
+    hs.finish()
+}
+
 pub struct LitConflictPool {
+    /// 試作 `ENOMOTO_MIP_CLSIMP` ([`super::clause_simp`]): 前に簡単にしてから、この溜めの持ち主が探索に使った手間 (持ち主が足す)と、
+    /// 前に置き直したときの記録 (成果を後から数える)
+    pub(crate) simp_search: f64,
+    pub(crate) simp_track: Option<Box<super::clause_simp::Track>>,
+    /// 診断 `ENOMOTO_MIP_LCGWASTE`: 枠が埋まって古い衝突を上書きした数
+    pub overwritten: u64,
+    /// 試作 `ENOMOTO_MIP_TPOOL` ([`tpool`]): 部分に分けて持つか、枠ごとの部分 (0 = 木の節、1 = LCG の節)、部分ごとの生きた数の見積もり
+    /// (足すたびに増やし、年齢で消えた分は数えない。上限に届いたら数え直す)、部分ごとに捨てた数 (順位で)
+    part_mode: bool,
+    chk: [u64; 4],
+    part_slot: Vec<u8>,
+    part_n: [usize; 2],
+    pub part_reduced: [u64; 2],
     /// 衝突 (枠ごと。古いものから上書きする)。
     slots: Vec<Option<Vec<Lit>>>,
     next: usize,
@@ -124,6 +203,9 @@ pub struct LitConflictPool {
     index_len: usize,
     live_lits: usize,
     keys: std::collections::HashSet<u64>,
+    /// 診断 `ENOMOTO_MIP_LCGDUP` ([`super::lcg::lcgdup`]): 捨てた衝突の鍵 → 捨てた訳 (1 = 部分の順位、2 = LBD、3 = 順位 (使われた回数 + 1) / LBD、
+    /// 4 = 枠の上書き、5 = 年齢)。`Some` のときだけ記録する
+    pub rm_why: Option<std::collections::HashMap<u64, u8>>,
     slot_key: Vec<u64>,
     /// 評価済みの印 (呼び出しごとに `stamp` を進める)。
     seen: Vec<u32>,
@@ -171,6 +253,9 @@ pub struct LitConflictPool {
     pub mark_lcg: bool,
     lcg_slot: Vec<bool>,
     pub lcg_stats: [u64; 3],
+    /// 試作 (`ENOMOTO_MIP_LCGBANK` の `H`・`K`・`3`、analysis/lcgbank1t_20261210): `lcg_tlog_on` の間、LCG の節が締めた境界 (列, 上限か) を記録する
+    pub lcg_tlog: Vec<(usize, bool)>,
+    pub lcg_tlog_on: bool,
     /// 試作 `ENOMOTO_MIP_LCGPASS` (analysis/treeconf_20261203): 印の付いた衝突の枠ごとの「入れてから一度でも矛盾・締め付けに使われたか」と、
     /// その数 (入れた LCG の節のうち効いた本数。枠が上書きされても数は減らさない。渡す確率の事後の平均に使う)
     lcg_used: Vec<bool>,
@@ -180,6 +265,16 @@ pub struct LitConflictPool {
     pub mark_img: bool,
     img_slot: Vec<u8>,
     pub img_stats: [u64; 2],
+    /// 試作 `ENOMOTO_MIP_LCGLITE` (analysis/lcglite_20261206): 真の間に [`Self::add`] した衝突に「ノードの下の LCG が学んだ節」の印を付ける
+    /// (数えるためだけ。`mark_img` と同じ形)。枠ごとに 0 = 印なし、1 = 未使用、2 = 使われた。`node_stats` は [入れた数, 一度でも矛盾・締め付けに使われた本数]
+    pub mark_node: bool,
+    node_slot: Vec<u8>,
+    /// 試作 `ENOMOTO_MIP_LCG1` の `k` の診断 (analysis/rootlcg_20261206): 真の間に [`Self::add`] した衝突に「再スタートの前から持ち越した」印を付ける
+    /// (数えるためだけ、`mark_img` と同じ形)。`carry_stats` は [入れた数, 一度でも矛盾・締め付けに使われた本数]
+    pub mark_carry: bool,
+    carry_slot: Vec<u8>,
+    pub carry_stats: [u64; 2],
+    pub node_stats: [u64; 2],
     /// 試作 `ENOMOTO_MIP_LCGX` の `c`: 枠ごとの、前の [`Self::reduce_rank`] から矛盾・締め付けに使われた回数 (節の活動度)
     uses: Vec<u32>,
     /// 試作 `ENOMOTO_MIP_LCG2`: 伝播が `Err` で終わったとき、全部の文字が成り立った衝突 (見張りの伝播のときだけ置く。締め付けで定義域が
@@ -193,9 +288,12 @@ pub struct LitConflictPool {
     span: Vec<(u32, u32)>,
     /// 写しを使うか (作ったときの `c` の値)
     flat_on: bool,
-    /// 試作 `ENOMOTO_MIP_LCGSHARE` (analysis/lcg_20261202 の新しい節): 足した衝突の通し番号 (1 から) と、枠ごとのその番号 ([`Self::since`])
+    /// 試作 `ENOMOTO_MIP_LCGSHARE` (analysis/lcg_20261202 の 29 節): 足した衝突の通し番号 (1 から) と、枠ごとのその番号 ([`Self::since`])
     seq: u64,
     slot_seq: Vec<u64>,
+    /// 試作 `ENOMOTO_MIP_HEURCL` ([`super::solver::heurcl`]、analysis/heurcl_20261209): 枠ごとの知識の印 ([`super::knowscope`] の `u`。
+    /// 無限なら Global、有限なら Below(u)、NaN は印の分からない節 (呼び手が [`Self::set_last_u`] を呼ばなかった。Global には数えない)
+    slot_u: Vec<f64>,
 }
 
 /// リテラルが今の定義域で成り立つか。整数列は境界が整数なので許容 1e-9 で比べる。連続列は許容なしで比べる
@@ -216,6 +314,12 @@ fn holds(p: &MipProblem, dom: &Domain, &(j, upper, v): &Lit) -> bool {
 impl LitConflictPool {
     pub fn new(n: usize, cap: usize) -> Self {
         LitConflictPool {
+            overwritten: 0,
+            part_mode: tpool(),
+            chk: [0; 4],
+            part_slot: Vec::new(),
+            part_n: [0; 2],
+            part_reduced: [0; 2],
             slots: Vec::new(),
             next: 0,
             cap: cap.max(1),
@@ -223,6 +327,7 @@ impl LitConflictPool {
             index_len: 0,
             live_lits: 0,
             keys: std::collections::HashSet::new(),
+            rm_why: None,
             slot_key: Vec::new(),
             seen: Vec::new(),
             stamp: 0,
@@ -238,10 +343,10 @@ impl LitConflictPool {
             pending_meta: None,
             deep: Vec::new(),
             calls: 0,
-            wmode: super::lcg1('w'),
-            watches: if super::lcg1('w') { vec![Vec::new(); 2 * n] } else { Vec::new() },
+            wmode: super::lcg1('w') || (tpool() && !tpool_c()),
+            watches: if super::lcg1('w') || tpool() { vec![Vec::new(); 2 * n] } else { Vec::new() },
             slot_w: Vec::new(),
-            lbdmode: super::lcg1('b'),
+            lbdmode: super::lcg1('b') || tpool(),
             lbd: Vec::new(),
             last_slot: usize::MAX,
             mark_dive: false,
@@ -250,12 +355,22 @@ impl LitConflictPool {
             mark_lcg: false,
             lcg_slot: Vec::new(),
             lcg_stats: [0; 3],
+            lcg_tlog: Vec::new(),
+            lcg_tlog_on: false,
             lcg_used: Vec::new(),
             lcg_used_n: 0,
             mark_img: false,
             img_slot: Vec::new(),
+            mark_node: false,
+            node_slot: Vec::new(),
+            mark_carry: false,
+            carry_slot: Vec::new(),
+            carry_stats: [0; 2],
+            node_stats: [0; 2],
             img_stats: [0; 2],
             uses: Vec::new(),
+            simp_search: 0.0,
+            simp_track: None,
             last_conflict: None,
             flat_j: Vec::new(),
             flat_v: Vec::new(),
@@ -263,6 +378,7 @@ impl LitConflictPool {
             flat_on: super::solver::treefast('c'),
             seq: 0,
             slot_seq: Vec::new(),
+            slot_u: Vec::new(),
         }
     }
 
@@ -285,13 +401,20 @@ impl LitConflictPool {
         if !self.add(lits, true) {
             return false;
         }
+        self.rewatch_last_import(p, dom);
+        true
+    }
+
+    /// 最後に足した衝突の見張る文字を、定義域 `dom` で成り立たない文字から選び直す ([`Self::add_import`] と同じ選び方。
+    /// 試作 `ENOMOTO_MIP_TPOOL` では、木に入れる LCG の節にも使う: 木の今の定義域は節を学んだ所と関係ないので、最後に変わった文字を見張る形は合わない)
+    pub fn rewatch_last_import(&mut self, p: &MipProblem, dom: &Domain) {
         let s = self.last_slot;
         if !self.wmode {
-            return true;
+            return;
         }
-        let Some(c) = self.slots.get(s).and_then(|c| c.as_ref()) else { return true };
+        let Some(c) = self.slots.get(s).and_then(|c| c.as_ref()) else { return };
         if c.len() < 2 {
-            return true;
+            return;
         }
         let hold: Vec<bool> = c.iter().map(|l| holds(p, dom, l)).collect();
         // 成り立たない文字が 2 つ以上なら、その最初の 2 つ。足りなければ、成り立つ文字は最後に成り立った変更の位置の大きい順 (記録をたどるので、要るときだけ)
@@ -312,7 +435,44 @@ impl LitConflictPool {
             }
         }
         self.slot_w[s] = neww;
-        true
+    }
+
+    /// 試作 `ENOMOTO_MIP_TPOOL`: 最後に足した衝突の LBD を置く (LCG の側で学んだときの値)
+    pub fn set_last_lbd(&mut self, lbd: u32) {
+        if let Some(x) = self.lbd.get_mut(self.last_slot) {
+            *x = lbd.max(1);
+        }
+    }
+
+    /// 試作 `ENOMOTO_MIP_TPOOL`: 部分 `part` の生きた衝突を数え直し、上限に届いていれば順位 (使われた回数 + 1) / LBD の悪い方から半分を捨てる
+    /// (同じ順位は年齢の大きい方から。残りの使われた回数は 0 に戻す)
+    fn reduce_part(&mut self, part: u8) {
+        let count = |me: &Self, q: u8| (0..me.slots.len()).filter(|&s| me.slots[s].is_some() && me.part_slot.get(s).copied().unwrap_or(0) == q).count();
+        self.part_n = [count(self, 0), count(self, 1)];
+        if self.part_n[part as usize] < self.cap {
+            return;
+        }
+        let mut live: Vec<usize> = (0..self.slots.len()).filter(|&s| self.slots[s].is_some() && self.part_slot.get(s).copied().unwrap_or(0) == part).collect();
+        let rank = |s: usize| -> f64 { (f64::from(self.uses.get(s).copied().unwrap_or(0)) + 1.0) / f64::from(self.lbd[s].max(1)) };
+        live.sort_by(|&a, &b| rank(a).total_cmp(&rank(b)).then(self.ages[b].cmp(&self.ages[a])).then(a.cmp(&b)));
+        let k = live.len() / 2;
+        for &s in &live[..k] {
+            if let Some(old) = self.slots[s].take() {
+                self.live_lits -= old.len();
+                if let Some(m) = self.rm_why.as_mut() { m.insert(self.slot_key[s], 1); }
+                self.keys.remove(&self.slot_key[s]);
+                self.deep_remove(s, true, self.slot_key[s]);
+                self.removed += 1;
+                self.free.push(s);
+            }
+        }
+        for &s in &live[k..] {
+            if let Some(u) = self.uses.get_mut(s) {
+                *u = 0;
+            }
+        }
+        self.part_reduced[part as usize] += k as u64;
+        self.part_n[part as usize] -= k;
     }
 
     /// 試作 `ENOMOTO_MIP_LCGSHARE`: 取り込んだ衝突が [矛盾 (刈った), 境界を締めた] に使われた回数 (診断)
@@ -350,10 +510,26 @@ impl LitConflictPool {
     }
 
     /// 見張り (`w`) と LBD (`b`) を環境変数によらず選んで作る (試作 `ENOMOTO_MIP_LCG2` の探索役の中の学んだ節)
+    /// 診断 `ENOMOTO_MIP_LCGWASTE`: 同じ衝突 (鍵が同じもの) が生きているか
+    pub fn contains(&self, lits: &[Lit]) -> bool {
+        !lits.is_empty() && self.keys.contains(&clause_key(lits))
+    }
+
+    /// 診断 `ENOMOTO_MIP_LCGWASTE`: 枠の数の上限
+    pub fn cap(&self) -> usize {
+        self.cap
+    }
+
+    /// 診断 `ENOMOTO_MIP_LCGWASTE`: 年齢の上限を置き直す (`u32::MAX` で年齢では消さない)
+    pub fn set_max_age(&mut self, a: u32) {
+        self.max_age = a;
+    }
+
     pub fn new_with(n: usize, cap: usize, wmode: bool, lbdmode: bool) -> Self {
         let mut s = Self::new(n, cap);
         s.wmode = wmode;
         s.lbdmode = lbdmode;
+        s.part_mode = false;
         s.watches = if wmode { vec![Vec::new(); 2 * n] } else { Vec::new() };
         s
     }
@@ -382,6 +558,7 @@ impl LitConflictPool {
         for &s in &live[..k] {
             if let Some(old) = self.slots[s].take() {
                 self.live_lits -= old.len();
+                if let Some(m) = self.rm_why.as_mut() { m.insert(self.slot_key[s], 2); }
                 self.keys.remove(&self.slot_key[s]);
                 self.deep_remove(s, true, self.slot_key[s]);
                 self.removed += 1;
@@ -401,6 +578,7 @@ impl LitConflictPool {
         for &s in &live[..k] {
             if let Some(old) = self.slots[s].take() {
                 self.live_lits -= old.len();
+                if let Some(m) = self.rm_why.as_mut() { m.insert(self.slot_key[s], 3); }
                 self.keys.remove(&self.slot_key[s]);
                 self.deep_remove(s, true, self.slot_key[s]);
                 self.removed += 1;
@@ -410,6 +588,42 @@ impl LitConflictPool {
         for u in self.uses.iter_mut() {
             *u = 0;
         }
+    }
+
+    /// 試作 `ENOMOTO_MIP_HEURCL`: 最後に [`Self::add`] した衝突の知識の印 `u` (無限なら Global) を置く
+    pub fn set_last_u(&mut self, u: f64) {
+        if let Some(x) = self.slot_u.get_mut(self.last_slot) {
+            *x = u;
+        }
+    }
+
+    /// 診断 `ENOMOTO_MIP_LRNDIAG` ([`super::lrncut`]): 生きている衝突と、その知識の印 `u` (無限なら Global、有限なら Below(u)、NaN は印なし)
+    pub fn live_tagged(&self) -> Vec<(&Vec<Lit>, f64)> {
+        (0..self.slots.len()).filter_map(|s| self.slots[s].as_ref().map(|c| (c, self.slot_u.get(s).copied().unwrap_or(f64::NAN)))).collect()
+    }
+
+    /// 足した衝突の通し番号 (今まで足した本数)
+    pub fn seq(&self) -> u64 {
+        self.seq
+    }
+
+    /// 試作 `ENOMOTO_MIP_HEURCL`: 解探しに渡す衝突 (文字, LBD)。`global_only` なら印が Global (`u` が無限) の節だけ。
+    /// 候補を [`Self::reduce_rank`] と同じ順位 ((使われた回数 + 1) / LBD、同じ順位は新しい方を上) で並べ、reduce_rank が残す側の半分
+    /// (切り上げ) だけを返す (新しい閾値は置かない)
+    /// `extra` (呼び手の節と順位、溜めの外の節。前処理の LCG の節) も同じ並べに混ぜる
+    pub fn heur_select(&self, global_only: bool, extra: &[(Vec<Lit>, f64)]) -> Vec<(Vec<Lit>, u32)> {
+        let live: Vec<usize> = (0..self.slots.len())
+            .filter(|&s| self.slots[s].is_some() && (!global_only || self.slot_u.get(s).is_some_and(|&u| u == f64::INFINITY)))
+            .collect();
+        let rank = |s: usize| -> f64 { (f64::from(self.uses.get(s).copied().unwrap_or(0)) + 1.0) / f64::from(self.lbd.get(s).copied().unwrap_or(1).max(1)) };
+        // (順位, 年齢, 溜めの枠 または usize::MAX − 混ぜた節の番号)
+        let mut cand: Vec<(f64, u32, usize)> = live.iter().map(|&s| (rank(s), self.ages[s], s)).collect();
+        cand.extend(extra.iter().enumerate().filter(|(_, (c, _))| !self.contains(c)).map(|(i, (_, r))| (*r, 0, usize::MAX - i)));
+        cand.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)).then(a.2.cmp(&b.2)));
+        cand.truncate(cand.len().div_ceil(2));
+        cand.into_iter()
+            .filter_map(|(_, _, s)| if s < self.slots.len() { self.slots[s].as_ref().map(|c| (c.clone(), self.lbd[s])) } else { extra.get(usize::MAX - s).map(|(c, _)| (c.clone(), c.len() as u32)) })
+            .collect()
     }
 
     /// 最後に [`Self::add`] した衝突の文字 (並べ替えた後の順)
@@ -425,7 +639,9 @@ impl LitConflictPool {
         if pl.len() != c.len() {
             return;
         }
-        if self.lbdmode {
+        // `ENOMOTO_MIP_DET1T` の `k` (既定) (LCGBANK の LCG の間だけ): 並べる文字の数
+        crate::ticks::lcg_count(3, c.len() as u64);
+        if self.lbdmode || fixsort('b') {
             let mut lv: Vec<u32> = pl.iter().map(|&(_, l)| l).filter(|&l| l > 0).collect();
             lv.sort_unstable();
             lv.dedup();
@@ -483,13 +699,60 @@ impl LitConflictPool {
     }
 
     /// 残っている衝突 (試作 `ENOMOTO_MIP_LCG1` の `k` で再スタートへ持ち越す)
+    /// 生きている衝突と順位 ((使われた回数 + 1) / LBD、[`Self::reduce_rank`] と同じ)。試作 `ENOMOTO_MIP_PRELCG` の `S` が渡す順に使う
+    pub fn live_ranked(&self) -> Vec<(&Vec<Lit>, f64)> {
+        (0..self.slots.len())
+            .filter_map(|s| self.slots[s].as_ref().map(|c| (c, (f64::from(self.uses.get(s).copied().unwrap_or(0)) + 1.0) / f64::from(self.lbd.get(s).copied().unwrap_or(c.len() as u32).max(1)))))
+            .collect()
+    }
+
     pub fn live(&self) -> impl Iterator<Item = &Vec<Lit>> + '_ {
         self.slots.iter().flatten()
+    }
+
+    /// 試作 `ENOMOTO_MIP_CLSIMP` ([`super::clause_simp`]): 生きている衝突と、使われた回数・LBD
+    pub fn live_meta(&self) -> Vec<(Vec<Lit>, u32, u32)> {
+        (0..self.slots.len())
+            .filter_map(|s| self.slots[s].as_ref().map(|c| (c.clone(), self.uses.get(s).copied().unwrap_or(0), self.lbd.get(s).copied().unwrap_or(c.len() as u32).max(1))))
+            .collect()
+    }
+
+    /// 試作 `ENOMOTO_MIP_CLSIMP`: 同じ形 (上限・見張り・LBD の扱い・年齢の上限) の新しい溜めに、`clauses` (衝突, LBD) だけを入れて返す
+    pub fn rebuilt(&self, n: usize, clauses: &[(Vec<Lit>, u32)]) -> Self {
+        let mut q = Self::new_with(n, self.cap, self.wmode, self.lbdmode);
+        q.max_age = self.max_age;
+        q.rm_why = self.rm_why.clone();
+        for (c, lbd) in clauses {
+            if !c.is_empty() && q.add(c, false) {
+                q.set_last_lbd(*lbd);
+            }
+        }
+        q
     }
 
     /// 試作 `ENOMOTO_MIP_DIVENOGOOD`: 生きている衝突のうちダイビングで学んだものの数
     pub fn live_dive(&self) -> usize {
         self.slots.iter().enumerate().filter(|(s, c)| c.is_some() && self.dive_slot.get(*s).copied().unwrap_or(false)).count()
+    }
+
+    /// 診断 `ENOMOTO_MIP_LCGMEM` (analysis/lcg_20261202 34 節): [生きた衝突の本数, 文字の数, 確保しているバイトの見積もり
+    /// (枠の文字の列・列の索引・見張り・鍵の表・枠ごとの表の容量の和)]
+    pub fn mem_stats(&self) -> [u64; 3] {
+        let lit = std::mem::size_of::<Lit>();
+        let mut b = self.slots.capacity() * std::mem::size_of::<Option<Vec<Lit>>>();
+        let (mut n, mut l) = (0u64, 0u64);
+        for c in self.slots.iter().flatten() {
+            n += 1;
+            l += c.len() as u64;
+            b += c.capacity() * lit;
+        }
+        b += self.col_index.iter().map(|v| v.capacity() * 4 + 24).sum::<usize>();
+        b += self.watches.iter().map(|v| v.capacity() * 4 + 24).sum::<usize>();
+        b += self.keys.capacity() * 16;
+        b += self.used_buf.iter().map(|v| v.capacity() * lit + 24).sum::<usize>();
+        b += (self.slot_key.capacity() + self.seen.capacity() * 4 / 8 + self.ages.capacity() * 4 / 8 + self.lbd.capacity() * 4 / 8) * 8;
+        b += self.deep.capacity() * std::mem::size_of::<SlotDeep>() + self.free.capacity() * 8 + self.slot_w.capacity() * 8;
+        [n, l, b as u64]
     }
 
     pub fn len(&self) -> usize {
@@ -517,6 +780,8 @@ impl LitConflictPool {
         if lits.is_empty() {
             return false;
         }
+        // `ENOMOTO_MIP_DET1T` の `k` (既定) (LCGBANK の LCG の間だけ): 整列・重複の確かめ・見張りの付け直しを節の長さで数える
+        crate::ticks::lcg_count(2, lits.len() as u64 + 1);
         let mut l: Vec<Lit> = lits.to_vec();
         l.sort_by(|a, b| (a.0, a.1).cmp(&(b.0, b.1)).then(a.2.total_cmp(&b.2)));
         use std::hash::{Hash, Hasher};
@@ -528,12 +793,19 @@ impl LitConflictPool {
         if !self.keys.insert(key) {
             return false;
         }
-        if self.lbdmode && self.free.is_empty() && self.slots.len() >= self.cap {
+        // 試作 `ENOMOTO_MIP_TPOOL`: 部分ごとの上限に届いたら、その部分だけ順位で半分捨てる (上書きしない)
+        let part = u8::from(self.mark_lcg);
+        if self.part_mode {
+            if self.part_n[part as usize] >= self.cap {
+                self.reduce_part(part);
+            }
+            self.part_n[part as usize] += 1;
+        } else if self.lbdmode && self.free.is_empty() && self.slots.len() >= self.cap {
             self.reduce_by_lbd();
         }
         let slot = if let Some(f) = self.free.pop() {
             f
-        } else if self.slots.len() < self.cap {
+        } else if self.slots.len() < self.cap || self.part_mode {
             self.slots.push(None);
             self.slot_key.push(0);
             self.seen.push(0);
@@ -547,7 +819,9 @@ impl LitConflictPool {
             let s = self.next % self.cap;
             self.next += 1;
             if let Some(old) = self.slots[s].take() {
+                self.overwritten += 1;
                 self.live_lits -= old.len();
+                if let Some(m) = self.rm_why.as_mut() { m.insert(self.slot_key[s], 4); }
                 self.keys.remove(&self.slot_key[s]);
                 self.deep_remove(s, false, self.slot_key[s]);
             }
@@ -596,6 +870,10 @@ impl LitConflictPool {
             self.slot_seq.resize(self.slots.len(), 0);
         }
         self.slot_seq[slot] = self.seq;
+        if self.slot_u.len() < self.slots.len() {
+            self.slot_u.resize(self.slots.len(), f64::NAN);
+        }
+        self.slot_u[slot] = f64::NAN;
         if self.flat_on {
             self.flat_put(slot);
         }
@@ -609,6 +887,10 @@ impl LitConflictPool {
             self.lcg_slot.resize(self.slots.len(), false);
         }
         self.lcg_slot[slot] = self.mark_lcg;
+        if self.part_slot.len() < self.slots.len() {
+            self.part_slot.resize(self.slots.len(), 0);
+        }
+        self.part_slot[slot] = part;
         if self.lcg_used.len() < self.slots.len() {
             self.lcg_used.resize(self.slots.len(), false);
         }
@@ -618,6 +900,16 @@ impl LitConflictPool {
         }
         self.img_slot[slot] = u8::from(self.mark_img);
         self.img_stats[0] += u64::from(self.mark_img);
+        if self.node_slot.len() < self.slots.len() {
+            self.node_slot.resize(self.slots.len(), 0);
+        }
+        self.node_slot[slot] = u8::from(self.mark_node);
+        self.node_stats[0] += u64::from(self.mark_node);
+        if self.carry_slot.len() < self.slots.len() {
+            self.carry_slot.resize(self.slots.len(), 0);
+        }
+        self.carry_slot[slot] = u8::from(self.mark_carry);
+        self.carry_stats[0] += u64::from(self.mark_carry);
         if self.uses.len() < self.slots.len() {
             self.uses.resize(self.slots.len(), 0);
         }
@@ -741,7 +1033,11 @@ impl LitConflictPool {
             return r;
         }
         if self.wmode {
-            return self.propagate_watch(p, dom, start, tagger);
+            let r = self.propagate_watch(p, dom, start, tagger);
+            if r.is_ok() && tpoolchk() {
+                self.full_check(p, dom);
+            }
+            return r;
         }
         // 診断 `ENOMOTO_MIP_NODEPROF` (analysis/effaudit_20261204): 調べた衝突の数と、呼んだときに残っていた衝突のリテラルの数
         if super::nodeprof::on() {
@@ -752,12 +1048,69 @@ impl LitConflictPool {
             super::nodeprof::count("cl_live_lits", live);
             return r;
         }
-        self.propagate_inner(p, dom, start, tagger)
+        let r = self.propagate_inner(p, dom, start, tagger);
+        if r.is_ok() && tpoolchk() {
+            self.full_check(p, dom);
+        }
+        r
+    }
+
+    /// 診断 `ENOMOTO_MIP_TPOOLCHK` (analysis/tpool_20261207): 伝播が Ok で終わった後に生きた衝突を全部調べ、伝播が拾わなかった
+    /// [調べた回数, 矛盾 (全部成り立つ), 締め (1 つだけ成り立たず、その否定がまだ課されていない), 調べた衝突の数] を数える
+    fn full_check(&mut self, p: &MipProblem, dom: &Domain) {
+        self.chk[0] += 1;
+        for c in self.slots.iter().flatten() {
+            self.chk[3] += 1;
+            let mut open: Option<&Lit> = None;
+            let mut n = 0;
+            for lit in c {
+                if !holds(p, dom, lit) {
+                    n += 1;
+                    if n > 1 {
+                        break;
+                    }
+                    open = Some(lit);
+                }
+            }
+            match (n, open) {
+                (0, _) => self.chk[1] += 1,
+                (1, Some(&(k, upper, v))) => {
+                    let int = p.is_int[k];
+                    let implied = if upper { dom.lo[k] >= if int { v.floor() + 1.0 } else { v } - 1e-9 } else { dom.up[k] <= if int { v.ceil() - 1.0 } else { v } + 1e-9 };
+                    if !implied {
+                        self.chk[2] += 1;
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// 診断 (ログ): 木の衝突の溜めの中身。生きた衝突の数・長さの平均・LBD の分布 (1, 2, 3-4, 5-8, 9-16, 17-)・使われた回数の分布 (0, 1, 2-3, 4-)、
+    /// 部分ごとの数と半分捨てた数、年齢で捨てた数・上書きした数、`ENOMOTO_MIP_TPOOLCHK` の数
+    pub fn diag_line(&self) -> String {
+        let (mut n, mut l, mut lb, mut us) = (0u64, 0u64, [0u64; 6], [0u64; 4]);
+        for (s, c) in self.slots.iter().enumerate() {
+            let Some(c) = c else { continue };
+            n += 1;
+            l += c.len() as u64;
+            let b = self.lbd.get(s).copied().unwrap_or(0);
+            lb[match b { 0 | 1 => 0, 2 => 1, 3..=4 => 2, 5..=8 => 3, 9..=16 => 4, _ => 5 }] += 1;
+            let u = self.uses.get(s).copied().unwrap_or(0);
+            us[match u { 0 => 0, 1 => 1, 2..=3 => 2, _ => 3 }] += 1;
+        }
+        format!("live {n} len avg {:.1} lbd {lb:?} uses {us:?} part_n {:?} part_reduced {:?} aged_out {} overwritten {} chk {:?} watch_mode {}",
+            l as f64 / n.max(1) as f64, self.part_n, self.part_reduced, self.removed, self.overwritten, self.chk, self.wmode)
     }
 
     /// 試作 `ENOMOTO_MIP_LCG1` の `w`: [`Self::propagate_inner`] と同じ働きを 2 watched literal で行う。変わった (列, 側) を見張る衝突だけを
     /// 見て、見張りの文字が成り立てば成り立たない別の文字に見張りを移す。移せなければ、もう一方の見張りが成り立てば矛盾、成り立たなければその
     /// 否定を課す。年齢は見張りを移した (使われなかった) ときに足す。締め付け・矛盾の後の扱い (統計・共有・行の伝播) は同じ
+    /// `ENOMOTO_MIP_FIXSORT` の `b`: 締めの順で同じ (列, 側, 値) の節を並べる鍵 (LBD、切なら 0 で枠の番号の順のまま)
+    fn lbd_key(&self, s: usize) -> u32 {
+        if fixsort('b') { self.lbd.get(s).copied().unwrap_or(0) } else { 0 }
+    }
+
     fn propagate_watch(&mut self, p: &MipProblem, dom: &mut Domain, start: usize, mut tagger: Option<&mut dyn FnMut(&[Lit], &mut Domain)>) -> Result<usize, ()> {
         self.last_conflict = None;
         let mut pos = start;
@@ -799,7 +1152,10 @@ impl LitConflictPool {
                         continue;
                     }
                     // 成り立たない別の文字へ見張りを移す
-                    if let Some(t) = (0..c.len()).find(|&t| t != me && t != other && !holds(p, dom, &c[t])) {
+                    let found = (0..c.len()).find(|&t| t != me && t != other && !holds(p, dom, &c[t]));
+                    // `ENOMOTO_MIP_DET1T` の `k` (既定) (LCGBANK の LCG の間だけ): 節の中を調べた文字の数
+                    crate::ticks::lcg_count(4, found.map_or(c.len(), |t| t + 1) as u64);
+                    if let Some(t) = found {
                         let nk = Self::wkey(&c[t]);
                         self.slot_w[s][w] = t as u32;
                         if nk != key {
@@ -812,6 +1168,7 @@ impl LitConflictPool {
                         if self.ages[s] > self.max_age {
                             if let Some(old) = self.slots[s].take() {
                                 self.live_lits -= old.len();
+                                if let Some(m) = self.rm_why.as_mut() { m.insert(self.slot_key[s], 5); }
                                 self.keys.remove(&self.slot_key[s]);
                                 self.deep_remove(s, true, self.slot_key[s]);
                                 self.removed += 1;
@@ -829,7 +1186,7 @@ impl LitConflictPool {
                         self.stats[org][1] += 1;
                         if self.dive_slot.get(s).copied().unwrap_or(false) { self.dive_stats[0] += 1; dng_add(5, 1); }
                         if self.lcg_slot.get(s).copied().unwrap_or(false) { self.lcg_stats[0] += 1; if !self.lcg_used.get(s).copied().unwrap_or(true) { self.lcg_used[s] = true; self.lcg_used_n += 1; } }
-                    if self.img_slot.get(s) == Some(&1) { self.img_slot[s] = 2; self.img_stats[1] += 1; }
+                    if self.img_slot.get(s) == Some(&1) { self.img_slot[s] = 2; self.img_stats[1] += 1; } if self.node_slot.get(s) == Some(&1) { self.node_slot[s] = 2; self.node_stats[1] += 1; } if self.carry_slot.get(s) == Some(&1) { self.carry_slot[s] = 2; self.carry_stats[1] += 1; }
                         if let Some(u) = self.uses.get_mut(s) { *u += 1; }
                         if self.unshared[s] {
                             self.unshared[s] = false;
@@ -853,25 +1210,51 @@ impl LitConflictPool {
             if fixes.is_empty() {
                 break;
             }
+            // 診断 `ENOMOTO_MIP_TPOOL` の `o` (analysis/tpool_20261207): 締めを節の枠の番号の順に課す (列の索引の伝播に近い順)
+            // `l`: 短い節の締めから課す (同じ境界を締める節が並べば短い節が理由になる。同じ長さは枠の番号の順)
+            if tpool_o() || tpool_l() || tpool_s() {
+                let mut ord: Vec<usize> = (0..fixes.len()).collect();
+                if tpool_s() {
+                    // `s`: 同じ (列, 側) の締めは強い方から (上限は小さい方、下限は大きい方)。弱い方は `will` で飛ばされ、理由が積まれない
+                    ord.sort_by(|&a, &b| {
+                        let (ka, ua, va, _, sa) = fixes[a];
+                        let (kb, ub, vb, _, sb) = fixes[b];
+                        (ka, ua).cmp(&(kb, ub)).then(if ua { va.total_cmp(&vb) } else { vb.total_cmp(&va) }).then(self.lbd_key(sa).cmp(&self.lbd_key(sb))).then(sa.cmp(&sb))
+                    });
+                } else if tpool_l() {
+                    ord.sort_by_key(|&i| (self.slots[fixes[i].4].as_ref().map_or(0, |c| c.len()), fixes[i].4));
+                } else {
+                    ord.sort_by_key(|&i| fixes[i].4);
+                }
+                fixes = ord.iter().map(|&i| fixes[i]).collect();
+                fix_age = ord.iter().map(|&i| fix_age[i]).collect();
+            }
             dom.set_external_tag(5);
             for (i, (k, upper, v, org, s)) in fixes.into_iter().enumerate() {
-                if let Some(t) = tagger.as_mut() {
-                    if let Some(c) = &self.slots[s] {
-                        t(c, dom);
+                // `ENOMOTO_MIP_LCGTBL` (既定) (analysis/lcg_20261202 34 節): 締まらない (同じ文字を課す節が先に締めた) ときは印を付けない
+                // (LCG では印ごとに理由の表に 1 行積むので、空振りの行が溜まる)
+                let will = if upper { v < dom.up[k] } else { v > dom.lo[k] };
+                if will || !super::lcgtbl() {
+                    if let Some(t) = tagger.as_mut() {
+                        if let Some(c) = &self.slots[s] {
+                            t(c, dom);
+                        }
                     }
                 }
+                dom.lcg_cur = (dom.lcg_flag_on || dom.mk_on) && self.lcg_slot.get(s).copied().unwrap_or(false);
                 let ch = if upper {
                     v < dom.up[k] && { dom.tighten_upper(p, k, v); true }
                 } else {
                     v > dom.lo[k] && { dom.tighten_lower(p, k, v); true }
                 };
+                dom.lcg_cur = false;
                 if ch {
                     tightened += 1;
                     self.deep_use(s, dom.infeasible, fix_age[i]);
                     self.stats[org][2] += 1;
                     if self.dive_slot.get(s).copied().unwrap_or(false) { self.dive_stats[1] += 1; dng_add(6, 1); }
-                    if self.lcg_slot.get(s).copied().unwrap_or(false) { self.lcg_stats[1] += 1; if !self.lcg_used.get(s).copied().unwrap_or(true) { self.lcg_used[s] = true; self.lcg_used_n += 1; } }
-                    if self.img_slot.get(s) == Some(&1) { self.img_slot[s] = 2; self.img_stats[1] += 1; }
+                    if self.lcg_slot.get(s).copied().unwrap_or(false) { self.lcg_stats[1] += 1; if self.lcg_tlog_on { self.lcg_tlog.push((k, upper)); } if !self.lcg_used.get(s).copied().unwrap_or(true) { self.lcg_used[s] = true; self.lcg_used_n += 1; } }
+                    if self.img_slot.get(s) == Some(&1) { self.img_slot[s] = 2; self.img_stats[1] += 1; } if self.node_slot.get(s) == Some(&1) { self.node_slot[s] = 2; self.node_stats[1] += 1; } if self.carry_slot.get(s) == Some(&1) { self.carry_slot[s] = 2; self.carry_stats[1] += 1; }
                     if let Some(u) = self.uses.get_mut(s) { *u += 1; }
                     if self.unshared[s] {
                         self.unshared[s] = false;
@@ -888,7 +1271,7 @@ impl LitConflictPool {
                     self.stats[org][1] += 1;
                         if self.dive_slot.get(s).copied().unwrap_or(false) { self.dive_stats[0] += 1; dng_add(5, 1); }
                         if self.lcg_slot.get(s).copied().unwrap_or(false) { self.lcg_stats[0] += 1; if !self.lcg_used.get(s).copied().unwrap_or(true) { self.lcg_used[s] = true; self.lcg_used_n += 1; } }
-                    if self.img_slot.get(s) == Some(&1) { self.img_slot[s] = 2; self.img_stats[1] += 1; }
+                    if self.img_slot.get(s) == Some(&1) { self.img_slot[s] = 2; self.img_stats[1] += 1; } if self.node_slot.get(s) == Some(&1) { self.node_slot[s] = 2; self.node_stats[1] += 1; } if self.carry_slot.get(s) == Some(&1) { self.carry_slot[s] = 2; self.carry_stats[1] += 1; }
                         if let Some(u) = self.uses.get_mut(s) { *u += 1; }
                     return Err(());
                 }
@@ -1001,7 +1384,7 @@ impl LitConflictPool {
                             self.stats[org][1] += 1;
                         if self.dive_slot.get(s).copied().unwrap_or(false) { self.dive_stats[0] += 1; dng_add(5, 1); }
                         if self.lcg_slot.get(s).copied().unwrap_or(false) { self.lcg_stats[0] += 1; if !self.lcg_used.get(s).copied().unwrap_or(true) { self.lcg_used[s] = true; self.lcg_used_n += 1; } }
-                    if self.img_slot.get(s) == Some(&1) { self.img_slot[s] = 2; self.img_stats[1] += 1; }
+                    if self.img_slot.get(s) == Some(&1) { self.img_slot[s] = 2; self.img_stats[1] += 1; } if self.node_slot.get(s) == Some(&1) { self.node_slot[s] = 2; self.node_stats[1] += 1; } if self.carry_slot.get(s) == Some(&1) { self.carry_slot[s] = 2; self.carry_stats[1] += 1; }
                         if let Some(u) = self.uses.get_mut(s) { *u += 1; }
                             if self.unshared[s] {
                                 self.unshared[s] = false;
@@ -1027,6 +1410,7 @@ impl LitConflictPool {
                             if self.ages[s] > self.max_age {
                                 if let Some(old) = self.slots[s].take() {
                                     self.live_lits -= old.len();
+                                    if let Some(m) = self.rm_why.as_mut() { m.insert(self.slot_key[s], 5); }
                                     self.keys.remove(&self.slot_key[s]);
                                     self.deep_remove(s, true, self.slot_key[s]);
                                     self.removed += 1;
@@ -1045,25 +1429,58 @@ impl LitConflictPool {
             if fixes.is_empty() {
                 break;
             }
+            // 試作 `ENOMOTO_MIP_FIXSORT` の `s`・`b`: 同じ (列, 側) の締めは強い方から、同じ値なら (`b` で) LBD の小さい節から。
+            // `s` なしの `b` は、同じ (列, 側, 値) の組の中だけを並べ替える (組は最初に現れた位置に置き、ほかの順は今のまま)
+            if fixsort('s') || fixsort('b') || fixsort('g') {
+                let mut ord: Vec<usize> = (0..fixes.len()).collect();
+                if fixsort('s') {
+                    ord.sort_by(|&a, &b| {
+                        let (ka, ua, va, _, sa) = fixes[a];
+                        let (kb, ub, vb, _, sb) = fixes[b];
+                        (ka, ua).cmp(&(kb, ub)).then(if ua { va.total_cmp(&vb) } else { vb.total_cmp(&va) }).then(self.lbd_key(sa).cmp(&self.lbd_key(sb))).then(a.cmp(&b))
+                    });
+                } else if fixsort('g') {
+                    let mut first: std::collections::HashMap<(usize, bool), usize> = std::collections::HashMap::new();
+                    let grp: Vec<usize> = (0..fixes.len()).map(|i| *first.entry((fixes[i].0, fixes[i].1)).or_insert(i)).collect();
+                    ord.sort_by(|&a, &b| {
+                        let (_, ua, va, _, sa) = fixes[a];
+                        let (_, _, vb, _, sb) = fixes[b];
+                        grp[a].cmp(&grp[b]).then(if ua { va.total_cmp(&vb) } else { vb.total_cmp(&va) }).then(self.lbd_key(sa).cmp(&self.lbd_key(sb))).then(a.cmp(&b))
+                    });
+                } else {
+                    let mut first: std::collections::HashMap<(usize, bool, u64), usize> = std::collections::HashMap::new();
+                    let grp: Vec<usize> = (0..fixes.len()).map(|i| *first.entry((fixes[i].0, fixes[i].1, fixes[i].2.to_bits())).or_insert(i)).collect();
+                    ord.sort_by_key(|&i| (grp[i], self.lbd_key(fixes[i].4), i));
+                }
+                fixes = ord.iter().map(|&i| fixes[i]).collect();
+                fix_age = ord.iter().map(|&i| fix_age[i]).collect();
+            }
             dom.set_external_tag(5);
             for (i, (k, upper, v, org, s)) in fixes.into_iter().enumerate() {
-                if let Some(t) = tagger.as_mut() {
-                    if let Some(c) = &self.slots[s] {
-                        t(c, dom);
+                // `ENOMOTO_MIP_LCGTBL` (既定) (analysis/lcg_20261202 34 節): 締まらない (同じ文字を課す節が先に締めた) ときは印を付けない
+                // (LCG では印ごとに理由の表に 1 行積むので、空振りの行が溜まる)
+                let will = if upper { v < dom.up[k] } else { v > dom.lo[k] };
+                if will || !super::lcgtbl() {
+                    if let Some(t) = tagger.as_mut() {
+                        if let Some(c) = &self.slots[s] {
+                            t(c, dom);
+                        }
                     }
                 }
+                dom.lcg_cur = (dom.lcg_flag_on || dom.mk_on) && self.lcg_slot.get(s).copied().unwrap_or(false);
                 let ch = if upper {
                     v < dom.up[k] && { dom.tighten_upper(p, k, v); true }
                 } else {
                     v > dom.lo[k] && { dom.tighten_lower(p, k, v); true }
                 };
+                dom.lcg_cur = false;
                 if ch {
                     tightened += 1;
                     self.deep_use(s, dom.infeasible, fix_age[i]);
                     self.stats[org][2] += 1;
                     if self.dive_slot.get(s).copied().unwrap_or(false) { self.dive_stats[1] += 1; dng_add(6, 1); }
-                    if self.lcg_slot.get(s).copied().unwrap_or(false) { self.lcg_stats[1] += 1; if !self.lcg_used.get(s).copied().unwrap_or(true) { self.lcg_used[s] = true; self.lcg_used_n += 1; } }
-                    if self.img_slot.get(s) == Some(&1) { self.img_slot[s] = 2; self.img_stats[1] += 1; }
+                    if self.lcg_slot.get(s).copied().unwrap_or(false) { self.lcg_stats[1] += 1; if self.lcg_tlog_on { self.lcg_tlog.push((k, upper)); } if !self.lcg_used.get(s).copied().unwrap_or(true) { self.lcg_used[s] = true; self.lcg_used_n += 1; } }
+                    if self.img_slot.get(s) == Some(&1) { self.img_slot[s] = 2; self.img_stats[1] += 1; } if self.node_slot.get(s) == Some(&1) { self.node_slot[s] = 2; self.node_stats[1] += 1; } if self.carry_slot.get(s) == Some(&1) { self.carry_slot[s] = 2; self.carry_stats[1] += 1; }
                     if let Some(u) = self.uses.get_mut(s) { *u += 1; }
                     if self.unshared[s] {
                         self.unshared[s] = false;
@@ -1080,7 +1497,7 @@ impl LitConflictPool {
                     self.stats[org][1] += 1;
                         if self.dive_slot.get(s).copied().unwrap_or(false) { self.dive_stats[0] += 1; dng_add(5, 1); }
                         if self.lcg_slot.get(s).copied().unwrap_or(false) { self.lcg_stats[0] += 1; if !self.lcg_used.get(s).copied().unwrap_or(true) { self.lcg_used[s] = true; self.lcg_used_n += 1; } }
-                    if self.img_slot.get(s) == Some(&1) { self.img_slot[s] = 2; self.img_stats[1] += 1; }
+                    if self.img_slot.get(s) == Some(&1) { self.img_slot[s] = 2; self.img_stats[1] += 1; } if self.node_slot.get(s) == Some(&1) { self.node_slot[s] = 2; self.node_stats[1] += 1; } if self.carry_slot.get(s) == Some(&1) { self.carry_slot[s] = 2; self.carry_stats[1] += 1; }
                         if let Some(u) = self.uses.get_mut(s) { *u += 1; }
                     return Err(());
                 }

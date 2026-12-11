@@ -6,7 +6,11 @@
 仕事 i (重さ w_i、利益 p_i) を同じ機械 m (容量 cap) に割り当てる。各仕事は高々 1 台 (確率 1/2 でちょうど 1 台)。
 一部の問題では機械ごとの負荷の連続変数 y_m = sum_i w_i x_{i,m} を加え (連続列も一緒に入れ替わる対称性)、
 一部では仕事の衝突 (同じ機械に置けない組) を全ての機械に加え、一部では 1 台だけ容量を変えて対称性を崩す。"""
-import random, sys, time, highspy
+import os, random, sys, time, highspy
+try:  # 比較先の highspy の版を 1 行出す (1.16.1 でなければ警告、scripts/highs_ver.py)。exec で読まれて __file__ がない・見つからないときは黙って飛ばす
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__))); import highs_ver; highs_ver.report()
+except (NameError, ImportError):
+    pass
 from enomoto_solver import Model
 
 inf = float('inf')
@@ -77,7 +81,7 @@ def ours(lp):
         else:
             if l>-inf: M.add_constraint(e>=l)
             if u<inf: M.add_constraint(e<=u)
-    s=M.solve(mip_rel_gap=1e-9)
+    s=M.solve(mip_rel_gap=1e-9, threads=int(os.environ.get("ENOMOTO_MIP_THREADS", "0") or 0) or None)
     return s.status, s.objective, [x.value for x in xs] if s.status=="optimal" else None
 
 N = int(sys.argv[1]); start = int(sys.argv[2]) if len(sys.argv) > 2 else 0

@@ -441,3 +441,14 @@ pbls の kinds が bin の 37 問に、NuPBO が大勝ちした int の 4 問 (c
   - check_default は既定・`=o` とも 6 問全部が基準と一致した (mik-250-20-75-4 3615・markshare_4_0 208456)。6 問の 1 スレッドの道筋では、Local-MIP の重み上げに入らない。`ref_default.json` は書き直していない。
   - fuzz 7 本 (既定のまま) は誤答 0 (`fuzz_lsb_od_default.out`)。
 - docs/improvement_history.md に 2026-12-04 の節を足した。
+
+## 15. `d` を既定から外す (利用者の判断、2026-12-05、親 HEAD5 経由)
+
+- rel240c (analysis/rel240c_20261204 4 節) で見つかった後退の 2 問が、`d` のせいと分かった (analysis/regress_20261205/krka_binpack48.md)。
+  - neos-3004026-krka: 1T 0.5 → 36 秒、4T 0.3 → 39 秒。
+  - fhnw-binpack4-48: 1T 0.2 → 6 秒。
+  - どちらも目的 0 の実行可能性の問題。前処理の早い Local-MIP が `o` では 2〜3 万手で解を見つけるのに、`od` では上限まで回っても見つからない。
+- 利用者の判断で、`ENOMOTO_MIP_LSBOOST` の既定を `od` から `o` に戻した (src/mip/mod.rs の `lsboost`)。
+  - `=od` で 12-04 の既定、`=0`・`off` で切る。
+- `d` の直し方の案 (既定オフの試作として後で比べる、まだ作っていない) は krka_binpack48.md の 4 節。
+- 確かめは docs/improvement_history.md の 2026-12-05 の節。

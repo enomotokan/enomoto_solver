@@ -1,5 +1,5 @@
 #!/bin/bash
-# LCGSHARE=cbpF (共有の道をノードごとに通す、analysis/lcg_20261202 36 節) の誤答の確かめ。analysis/rel240_20261202/fuzz_cand.sh と同じ 7 本と、対称性・流量の保存の式をもつ問題の 4 本を、
+# LCGSHARE=cbpF (共有の道をノードごとに通す、analysis/lcg_20261202 29 節) の誤答の確かめ。analysis/rel240_20261202/fuzz_cand.sh と同じ 7 本と、対称性・流量の保存の式をもつ問題の 4 本を、
 # LCGSHARE=cbpF で 1 スレッドと 4 スレッドの両方で回す。リポジトリの根から: bash analysis/lcg_20261202/share/fuzz_share.sh。
 # ログは analysis/lcg_20261202/share/fuzz_logs/ (コミットしない)。
 set -u

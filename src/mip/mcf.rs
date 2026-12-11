@@ -424,6 +424,21 @@ fn hidnet_mode() -> Option<&'static str> {
     M.get_or_init(|| env_str!("ENOMOTO_MIP_HIDNET").filter(|v| *v != "0").map(|v| v.to_string())).as_deref()
 }
 
+/// `ENOMOTO_MIP_MCF_SKIPTRIED` (既定で使う、2026-12-07、親の依頼・利用者の承認。`=0`・`off` で前の形 (SCIP と同じ)。analysis/mcfslow_20261207):
+/// [`Data::extract_flow`] で、小さいとして消した品種の行を、以後、品種を始める行にしない
+fn skiptried_on() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| env_def!("ENOMOTO_MIP_MCF_SKIPTRIED", "1").is_some())
+}
+
+/// 診断 `ENOMOTO_MIP_MCF_TIME` (既定では出さない、動きは変えない。analysis/mcfslow_20261207): 網の検出の段の秒を出す
+fn mcf_time(tag: &str, t0: std::time::Instant) {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if *ON.get_or_init(|| env_str!("ENOMOTO_MIP_MCF_TIME").is_some()) {
+        eprintln!("MIP: MCF_TIME {tag}: {:.3}s", t0.elapsed().as_secs_f64());
+    }
+}
+
 /// `p` から MCF の網を探す (見つからなければ空)。`ENOMOTO_MIP_MCF_REPAIR` (既定 `a`) なら、欠けた節点の行を補って探し直す
 /// (`=1` は失敗したときだけ、`=a` は通ったときも網が大きくなればそちらを使う。`=0`・`off` で補わない)。
 /// `ENOMOTO_MIP_HIDNET` の `a` なら、隠れた網の成分を足す ([`hidnet_mode`])
@@ -441,13 +456,18 @@ pub(super) fn extract(p: &MipProblem) -> (Vec<McfNetwork>, McfStats) {
 
 /// 網の検出と、`ENOMOTO_MIP_MCF_REPAIR` の補い
 fn extract_repair(p: &MipProblem) -> (Vec<McfNetwork>, McfStats) {
+    let t0 = std::time::Instant::now();
     let (nets, st) = extract_base(p);
+    mcf_time("extract_base", t0);
     let Some(mode) = mcf_repair_mode() else { return (nets, st) };
     if !nets.is_empty() && mode != "a" {
         return (nets, st);
     }
     let size = |g: &[McfNetwork]| g.iter().map(|x| x.nnodes * x.ncom).sum::<usize>();
-    match extract_repaired(p) {
+    let t1 = std::time::Instant::now();
+    let rep = extract_repaired(p);
+    mcf_time("extract_repaired (missing_node_rows + extract_base on the augmented problem)", t1);
+    match rep {
         Some((nets2, mut st2)) if size(&nets2) > size(&nets) => {
             st2.base_fail = if st.fail.is_empty() { "(ok)" } else { st.fail };
             (nets2, st2)
@@ -936,13 +956,22 @@ impl Data<'_> {
 
     /// 流量保存の行を品種にまとめる (SCIP の `extractFlow`)。(失敗しなかったか, 流量の行の数)
     fn extract_flow(&mut self) -> (bool, usize) {
+        let t_diag = std::time::Instant::now();
+        // 診断 `ENOMOTO_MIP_MCF_TIME`: 作った品種・小さくて消した品種・入れた行の延べ数
+        let (mut ndiag_made, mut ndiag_del, mut ndiag_rows) = (0usize, 0usize, 0usize);
         let mut ncomnodes: Vec<usize> = Vec::new();
         let mut deleted: Vec<bool> = Vec::new();
         let (mut maxnnodes, mut nflowrows, mut nflowvars) = (0usize, 0usize, 0usize);
         let mut comrows: Vec<usize> = Vec::new();
         let mut comcols: Vec<usize> = Vec::new();
+        // `ENOMOTO_MIP_MCF_SKIPTRIED` ([`skiptried_on`]): 小さいとして消した品種に入っていた行は、以後、品種を始める行にしない
+        let skip = skiptried_on();
+        let mut tried = if skip { vec![false; self.p.m] } else { Vec::new() };
         for i in 0..self.flowcands.len() {
             let r = self.flowcands[i];
+            if skip && tried[r] {
+                continue;
+            }
             let (s, inv) = self.flowrow_fit(r, self.ncom);
             if s == 0 {
                 continue;
@@ -955,6 +984,7 @@ impl Data<'_> {
                 deleted.push(false);
             }
             deleted[k] = false;
+            ndiag_made += 1;
             comrows.clear();
             comcols.clear();
             self.newcols.clear();
@@ -979,10 +1009,20 @@ impl Data<'_> {
                 }
             }
             let nnodes = comrows.len();
+            ndiag_rows += nnodes;
             ncomnodes[k] = nnodes;
             maxnnodes = maxnnodes.max(nnodes);
             nflowvars += comcols.len();
             if nnodes < MINNODES || (nnodes as f64) < MINCOMNODESFRACTION * maxnnodes as f64 {
+                // `ENOMOTO_MIP_MCF_SKIPTRIED`: 消す品種の行は、以後、品種を始める行にしない。消すと状態は元に戻るので、同じかたまりの別の行から
+                // 始め直しても、ほぼ同じ小ささでまた消されるだけになる (SCIP の `extractFlow` も同じ形で、品種が大きくて小さいとして消すものが多いと
+                // 大きさの 2 乗の手間になる。PRELCG=F の後の chromaticindex1024-7 で 12768 回作って消し、行を延べ 3443 万本入れて 10 秒。
+                // analysis/mcfslow_20261207)。ほかの品種が育つときに取り込むのは今までどおり
+                if skip {
+                    for &r2 in &comrows {
+                        tried[r2] = true;
+                    }
+                }
                 let cr = std::mem::take(&mut comrows);
                 let (dr, dv) = self.delete_commodity(k, &cr);
                 comrows = cr;
@@ -990,6 +1030,7 @@ impl Data<'_> {
                 nflowvars -= dv;
                 ncomnodes[k] = 0;
                 deleted[k] = true;
+                ndiag_del += 1;
             }
         }
         // 最大の品種に比べて小さい品種を消す
@@ -1007,6 +1048,7 @@ impl Data<'_> {
             deleted[k] = true;
         }
         let ok = nflowrows > 0 && (nflowvars as f64 / nflowrows as f64) <= MAXFLOWVARFLOWROWRATIO;
+        mcf_time(&format!("extract_flow: candidates {}, commodities made {ndiag_made}, deleted as small while building {ndiag_del}, rows added in all {ndiag_rows}, largest {maxnnodes}, kept {}", self.flowcands.len(), self.ncom - self.nempty), t_diag);
         (ok, nflowrows)
     }
 

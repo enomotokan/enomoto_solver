@@ -1,0 +1,1 @@
+10teams:1:1:sdp2 assign1-5-8:1:1:sdp2 blend2:1:1:sdp2 cvs16r128-89:1:1:sdp2 drayage-25-23:1:1:sdp2 fiber:1:1:sdp2 gen-ip054:1:1:sdp2 gt2:1:1:sdp2 khb05250:1:1:sdp2 mas76:1:1:sdp2 misc07:1:1:sdp2 neos-3083819-nubu:1:1:sdp2 neos-911970:1:1:sdp2 neos5:1:1:sdp2 ns1116954:1:1:sdp2 p0201:1:1:sdp2 pk1:1:1:sdp2 ran14x18-disj-8:1:1:sdp2 sp150x300d:1:1:sdp2 timtab1:1:1:sdp2

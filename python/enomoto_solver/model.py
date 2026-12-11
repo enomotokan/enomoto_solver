@@ -130,6 +130,92 @@ class Model:
         self._constraints.append(g)
         self._core.add_constraint(g.nonzero_terms(), g.sense, g.rhs)
 
+    # -- 論理の制約 (0-1 変数の文字。1 次の行に直して add_constraint と同じ口で渡す) -------------
+    # 文字は 0-1 変数 x か否定 ~x。並びは可変長の引数で渡す (list は M.add_or(*lits) のように展開する)。
+    # 同じ文字の重複は 1 つとして扱う。空の並びは ValueError。戻り値は add_constraint と同じく None。
+    def _add_logic(self, coeffs, const: float, sense: str, rhs: float) -> None:
+        """文字の和 (係数 ``coeffs`` + 定数 ``const``) ``sense`` ``rhs`` を 1 次の制約として足す。
+        変数が残らない (文字とその否定が打ち消し合った) ときは、成り立つなら何も足さず、成り立たなければ ValueError。"""
+        r = rhs - const
+        if not coeffs:
+            ok = {"<=": 0.0 <= r, ">=": 0.0 >= r, "==": r == 0.0}[sense]
+            if not ok:
+                raise ValueError("the logical constraint can never hold (its literals cancel out to a false statement)")
+            return
+        self.add_constraint(Constraint(self, coeffs, sense, r))
+
+    def add_or(self, *lits) -> None:
+        """節: 文字 ``lits`` の少なくとも 1 つが真 (``Σ 文字 >= 1``、否定の文字 ``~x`` は ``1 - x``)。
+
+            M.add_or(a, ~b, c)    # a ∨ ¬b ∨ c
+
+        ``x`` と ``~x`` を両方含む節はいつも成り立つので、何も足さない。"""
+        from .logic import linear_sum, literals
+
+        ls = literals(self, lits, "add_or")
+        if any((lit.var.index, not lit.negated) in {(m.var.index, m.negated) for m in ls} for lit in ls):
+            return
+        c, k = linear_sum(ls)
+        self._add_logic(c, k, ">=", 1.0)
+
+    def add_implies(self, a, *b) -> None:
+        """含意: 文字 ``a`` が真なら、文字 ``b`` のどれかが真 (節 ``¬a ∨ b1 ∨ b2 ∨ ...``)。
+
+            M.add_implies(a, b)       # a ⇒ b
+            M.add_implies(a, b, ~c)   # a ⇒ (b ∨ ¬c)
+        """
+        from .logic import literal_of
+
+        if not b:
+            raise ValueError("add_implies needs a premise and at least one consequent literal")
+        self.add_or(~literal_of(a), *b)
+
+    def add_at_most_one(self, *lits) -> None:
+        """高々 1 つ: 文字 ``lits`` のうち真は 1 つ以下 (``Σ 文字 <= 1``)。
+
+            M.add_at_most_one(a, b, c)
+        """
+        from .logic import linear_sum, literals
+
+        c, k = linear_sum(literals(self, lits, "add_at_most_one"))
+        self._add_logic(c, k, "<=", 1.0)
+
+    def add_exactly_one(self, *lits) -> None:
+        """ちょうど 1 つ: 文字 ``lits`` のうち真はちょうど 1 つ (``Σ 文字 == 1``)。
+
+            M.add_exactly_one(a, b, c)
+        """
+        from .logic import linear_sum, literals
+
+        c, k = linear_sum(literals(self, lits, "add_exactly_one"))
+        self._add_logic(c, k, "==", 1.0)
+
+    def add_equiv(self, a, b) -> None:
+        """同値: 文字 ``a`` と ``b`` の真偽が等しい (``a - b == 0``、否定の文字は ``1 - x``)。
+
+            M.add_equiv(a, ~b)   # a ⇔ ¬b
+        """
+        from .logic import linear_sum, literal_of, literals
+
+        la, lb = literals(self, [a], "add_equiv")[0], literals(self, [b], "add_equiv")[0]
+        ca, ka = linear_sum([la])
+        cb, kb = linear_sum([literal_of(lb)])
+        coeffs = dict(ca)
+        for j, v in cb.items():
+            coeffs[j] = coeffs.get(j, 0.0) - v
+        self._add_logic({j: v for j, v in coeffs.items() if v != 0.0}, ka - kb, "==", 0.0)
+
+    def add_xor(self, a, b) -> None:
+        """排他的論理和: 文字 ``a`` と ``b`` のちょうど一方が真 (``a + b == 1``)。2 つの文字だけを取る。
+
+            M.add_xor(a, b)
+        """
+        from .logic import linear_sum, literals
+
+        la, lb = literals(self, [a], "add_xor")[0], literals(self, [b], "add_xor")[0]
+        c, k = linear_sum([la, lb])
+        self._add_logic(c, k, "==", 1.0)
+
     def readModel(self, path: "str | os.PathLike[str]") -> None:
         """MPS ファイル ``path`` (``.mps`` / 末尾 ``.gz`` なら gzip 圧縮) を読み、この空の Model に
         変数・目的関数・制約を入れる。読み取りは Rust コア (``src/mps.rs``) が行う。

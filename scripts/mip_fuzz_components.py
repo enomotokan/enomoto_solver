@@ -22,7 +22,7 @@ def load_gen(name, argv):
     """台本 `name` の `gen` だけを読み込む (台本の本体の計測は走らせない)。"""
     src = (HERE / name).read_text(encoding="utf-8")
     src = src[: src.index("\ndef highs(")]
-    ns = {"__name__": "gen_" + name}
+    ns = {"__name__": "gen_" + name, "__file__": str(HERE / name)}  # __file__: 読み込む台本が scripts/ の highs_ver を探すのに使う
     old = sys.argv
     sys.argv = argv
     try:
@@ -89,7 +89,7 @@ def ours(lp):
         else:
             if l > -inf: M.add_constraint(e >= l)
             if u < inf: M.add_constraint(e <= u)
-    s = M.solve(mip_rel_gap=1e-9, log=False, threads=int(os.environ.get("FUZZ_THREADS", "0")) or None)
+    s = M.solve(mip_rel_gap=1e-9, log=False, threads=int(os.environ.get("FUZZ_THREADS") or os.environ.get("ENOMOTO_MIP_THREADS") or 0) or None)
     return s.status, s.objective, [x.value for x in xs] if s.status == "optimal" else None
 
 

@@ -1,7 +1,7 @@
 """ロットサイズ型の乱数の問題で、ENOMOTO_MIP_LSCUT=1 の当方と HiGHS の最適値を突き合わせる: ENOMOTO_MIP_LSCUT=1 python fuzz_ls.py 件数 [開始シード]
 品目ごとに T 期の在庫の流れ  Σ_m a_m x_{m,t} + s_{t-1} − s_t = d_t  (行全体に正負の倍率をかけて符号・尺度を乱す)、
 段取り x_{m,t} ≤ U y_{m,t}、倉庫の容量 Σ_i s_{i,t} ≤ W_t (一部)、期ごとの共有の容量 (一部)、初期在庫の列 (一部)、輪 (最後の期の在庫が最初の期の在庫、一部)、負の需要 (返品、一部)、終わりの在庫の列の有無。"""
-import random, sys, time
+import os, random, sys, time
 import highspy
 from enomoto_solver import Model
 inf = float("inf")
@@ -69,7 +69,7 @@ def ours(lp):
         else:
             if l > -inf: M.add_constraint(e >= l)
             if u < inf: M.add_constraint(e <= u)
-    s = M.solve(mip_rel_gap=1e-9)
+    s = M.solve(mip_rel_gap=1e-9, threads=int(os.environ.get("ENOMOTO_MIP_THREADS", "0") or 0) or None)
     return s.status, s.objective
 
 N = int(sys.argv[1]); start = int(sys.argv[2]) if len(sys.argv) > 2 else 0

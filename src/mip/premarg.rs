@@ -143,6 +143,11 @@ pub(crate) fn add_helper(acc: &std::sync::atomic::AtomicU64) {
     HELPER.with(|h| h.set(h.get() + v));
 }
 
+/// 今までの記録の写し (記録していなければ空)
+pub(crate) fn records() -> Vec<(&'static str, f64, f64)> {
+    REC.with(|r| r.borrow().clone().unwrap_or_default())
+}
+
 /// 記録 `v` の限界の効率: 手間を払って成果を出した記録の効率の最小。そういう記録がなければ `None`
 pub(crate) fn marginal_of(v: &[(&'static str, f64, f64)]) -> Option<f64> {
     v.iter().filter(|e| e.1 > 0.0 && e.2 > 0.0).map(|e| e.2 / e.1).fold(None, |a: Option<f64>, x| Some(a.map_or(x, |a| a.min(x))))

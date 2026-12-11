@@ -244,6 +244,26 @@ The relative gap measures the difference between the objective value of the incu
 
 The solution returned is polished before it is reported: integer variables are rounded to exact integers, and if there are continuous variables, the LP of the original problem with the integer variables fixed to those values is solved again and its solution is taken when it violates the constraints no more than the original one and its objective value is not worse. `objective` is then recomputed from the returned values with compensated summation, so it agrees with the objective of the returned solution up to rounding error (on the MIPLIB 2017 instances in `benchmarks/`, the relative error against the reference optimal values is 10⁻¹⁵ or less). Incumbents are polished in the same way each time one is found during the search, and the polished objective value is used for pruning. The LPs inside branch and bound may return solutions that violate many rows slightly within the tolerances, which would otherwise make the objective value lower than the true one. A polished solution that reduces the violation is taken even if its objective value is worse. When the polishing LP of a solution cannot be solved before the time limit, an estimate of the leak (the row and bound violations weighted by the dual values) is added to its objective value.
 
+### Logical constraints
+
+Logical constraints on 0-1 variables (integer variables with bounds within [0, 1]) can be written directly. A literal is a 0-1 variable `x` (true when `x = 1`) or its negation `~x` (true when `x = 0`).
+
+```python
+M = Model()
+a, b, c = (M.add_variable(int, 0, 1) for _ in range(3))
+M.add_or(a, b, c)          # a ∨ b ∨ c        (a + b + c ≥ 1)
+M.add_implies(a, ~b)       # a ⇒ ¬b           ((1 − a) + (1 − b) ≥ 1)
+M.add_at_most_one(a, c)    # at most one of a, c is true   (a + c ≤ 1)
+M.set_objective(3 * a + 2 * b + 4 * c)
+sol = M.solve()
+print(sol.objective, a.value, b.value, c.value)   # 2.0 0.0 1.0 0.0
+```
+
+- `add_or(*lits)` (clause: at least one literal is true), `add_implies(a, *b)` (if `a` is true, at least one of `b` is true), `add_at_most_one(*lits)`, `add_exactly_one(*lits)`, `add_equiv(a, b)` (a ⇔ b) and `add_xor(a, b)` (exactly one of the two).
+- Each call is turned into one linear row (a negated literal `~x` enters as `1 − x`) and passed in the same way as `add_constraint`. Presolve and the lazy-clause-generation search recognize such rows as clauses and at-most-one constraints, so models with many clauses are solved as well.
+- Literals are passed as separate arguments (unpack a list with `M.add_or(*lits)`). A repeated literal counts once. An empty list, a variable that is not 0-1, or a variable of another `Model` raises `ValueError`. A clause that contains both `x` and `~x` always holds and adds nothing; a constraint whose literals cancel out to a statement that never holds raises `ValueError`.
+- Indicator constraints (a linear constraint enforced only when a literal is true) are not provided, since they need big-M coefficients.
+
 ### Reading MPS files (`readModel`)
 
 `Model.readModel(path)` reads an MPS file into an empty Model (gzip-compressed if the name ends in `.gz`). The Rust core (`src/mps.rs`) does the parsing. The variables appear in `M.variables` in column order, and `M.get_variable(column_name)` returns one by name.

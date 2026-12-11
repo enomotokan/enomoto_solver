@@ -94,7 +94,8 @@ impl CliqueGraph {
                 for &(j, a0) in r {
                     let a = sign * a0;
                     let m = if a > 0.0 { a * lo[j] } else { a * up[j] };
-                    if !m.is_finite() {
+                    // `ENOMOTO_MIP_HUGEACT` ([`super::domain::act_fin`]): 絶対値が 1e15 を越える寄与は無限と同じ (和に入れると桁落ちで誤った衝突の組を作りうる)
+                    if !super::domain::act_fin(m) {
                         ok = false;
                         break;
                     }
@@ -196,7 +197,8 @@ impl CliqueGraph {
                 for &(j, a0) in r {
                     let a = sign * a0;
                     let m = if a > 0.0 { a * lo[j] } else { a * up[j] };
-                    if !m.is_finite() {
+                    // `ENOMOTO_MIP_HUGEACT` ([`super::domain::act_fin`]): 絶対値が 1e15 を越える寄与は無限と同じ (和に入れると桁落ちで誤った衝突の組を作りうる)
+                    if !super::domain::act_fin(m) {
                         ok = false;
                         break;
                     }
@@ -239,6 +241,28 @@ impl CliqueGraph {
     /// 辺があるか。
     pub fn num_edges(&self) -> usize {
         self.adj.iter().map(|a| a.len()).sum::<usize>() / 2
+    }
+
+    /// このグラフに衝突の組 `extra` (文字の組) を足したグラフ (`ENOMOTO_MIP_CLQROW` の長い行はそのまま持つ)。
+    pub fn with_extra(&self, extra: &[(u32, u32)]) -> Self {
+        let mut adj = self.adj.clone();
+        for &(a, b) in extra {
+            if a / 2 == b / 2 || a as usize >= adj.len() || b as usize >= adj.len() {
+                continue;
+            }
+            adj[a as usize].push(b);
+            adj[b as usize].push(a);
+        }
+        for a in adj.iter_mut() {
+            a.sort_unstable();
+            a.dedup();
+        }
+        CliqueGraph { adj, crows: self.crows.clone(), lit_crows: self.lit_crows.clone() }
+    }
+
+    /// 文字の数 (2 × 列の数)。
+    pub fn num_lits(&self) -> usize {
+        self.adj.len()
     }
 
     /// 文字 `u` に隣接する文字 (昇順)。

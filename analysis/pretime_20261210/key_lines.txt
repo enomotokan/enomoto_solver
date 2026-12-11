@@ -1,0 +1,442 @@
+air03_t1_aj.log:   0.177 MIP_FOLD: no fold (n 10757 m 124) in 0.027s (reason line 526, ratio 0.979)
+air03_t1_aj.log:   0.749 MIP: PRECHAIN L: 1-thread FJ + Local-MIP before the first presolve LCG round 0.14s (cap 5.00s): solution 3.7084800000e5 (0.57s)
+air03_t1_aj.log:   0.749 MIP: PRECHAIN L: incumbent 3.7084800000e5 to the presolve LCG
+air03_t1_aj.log:   1.078 MIP: PRELCG round 1: budget 1.123e8 ticks (probing share 0.500), used 1.124e8 (probing 5.645e7, conflict learning 5.595e7); probing moves 154 columns (0 units, 473171 pairs, 0 equivalences), conflict learning 100 conflicts in 1 calls (learned 0 units, 0 pairs, 0 longer); app
+air03_t1_aj.log:   1.225 MIP: LP probing pass 1: 30 candidates, 0 fixings (16 LPs, 305 iters, 0.15s)
+air03_t1_aj.log:   1.225 MIP: LP probing: root LP 0.05s (426 iters, size 75399), tried 8, fixed 0, basis passed false, total 731 iters 0.15s, ticks first 3.173e7 children 3.349e7
+air03_t1_aj.log:   1.226 MIP: LP probing: PRECHAIN L: cutoff 3.7084837085e5 (first LP 3.3886425000e5): reduced-cost fixings 0, columns with a child cut by the cutoff 0
+air03_t1_aj.log:   1.226 MIP: PRECHAIN L: incumbent 3.7084800000e5 to the presolve LCG
+air03_t1_aj.log:   1.342 MIP: PRELCG round 2: budget 3.173e7 ticks (probing share 1.000), used 3.186e7 (probing 3.186e7, conflict learning 0.000e0); probing moves 95 columns (0 units, 261734 pairs, 0 equivalences), conflict learning 0 conflicts in 0 calls (learned 0 units, 0 pairs, 0 longer); applie
+air03_t1_aj.log:   1.355 MIP: PRECHAIN L: incumbent 3.7084800000e5 to the presolve LCG
+air03_t1_aj.log:   1.452 MIP: PRELCG round 3: budget 2.272e7 ticks (probing share 1.000), used 2.295e7 (probing 2.295e7, conflict learning 0.000e0); probing moves 74 columns (0 units, 195768 pairs, 0 equivalences), conflict learning 0 conflicts in 0 calls (learned 0 units, 0 pairs, 0 longer); applie
+air03_t1_aj.log:   2.728 MIP: probing: 784 of 7966 binaries probed (1 passes), 0 fixed, 0 bounds tightened, 624740 implications (1.27s, cpu 0.00s, work 0, pwork 1160233208, chg 0)
+air03_t1_aj.log:   3.165 MIP: PRELCG round 4: budget 1.551e5 ticks (probing share 1.000), used 4.024e5 (probing 4.024e5, conflict learning 0.000e0); probing moves 0 columns (0 units, 0 pairs, 0 equivalences), conflict learning 0 conflicts in 0 calls (learned 0 units, 0 pairs, 0 longer); applied: bou
+air03_t1_aj.log:   3.165 MIP: symmetry: none (0.02s, work 124016, search 0, verify 816647, detect 0.02s, refine 0.00s, log work 124016)
+air03_t1_aj.log:   3.165 PRETIME total=2.988 cores=1.02 m=83 n=10757 nnz=51979 free=7965 build=0.001/1/1.00 reduce=0.013/1/1.00 coef_merge=0.002/1/1.00 qprobe=0.079/1/1.00 build@re=0.003/4/1.00 reduce@re=0.017/4/1.00 coef_merge@re=0.003/4/1.00 probe@re=2.667/10/1.00 clqext=0.137/4/1.00 lpprobe_first
+air03_t1_aj.log:   4.022 MIP: PRELCG summary: secs 0.547 rounds 4 closed - front_secs 0.020
+air03_t1_aj.log:   4.022 MIP: PRECHAIN L summary: incumbents to the LCG 3 (first at 0.57s), LCG under the cutoff: 100 conflicts, 0 learned (0 units), LCG solutions to Local-MIP 0, cutoff-based LCG bounds to FJ 0, LP probing with a cutoff 1 (children cut by the cutoff 0, reduced-cost fixings 0)
+air03_t1_def.log:   0.197 MIP_FOLD: no fold (n 10757 m 124) in 0.027s (reason line 526, ratio 0.979)
+air03_t1_def.log:   0.717 MIP: LP probing pass 1: 30 candidates, 0 fixings (16 LPs, 305 iters, 0.12s)
+air03_t1_def.log:   0.717 MIP: LP probing: root LP 0.05s (426 iters, size 75399), tried 8, fixed 0, basis passed false, total 731 iters 0.12s, ticks first 3.173e7 children 3.349e7
+air03_t1_def.log:   1.975 MIP: probing: 752 of 8342 binaries probed (1 passes), 0 fixed, 0 bounds tightened, 655340 implications (1.26s, cpu 0.00s, work 0, pwork 1169307961, chg 0)
+air03_t1_def.log:   2.445 MIP: symmetry: none (0.02s, work 130029, search 0, verify 0, detect 0.02s, refine 0.01s, log work 130029)
+air03_t1_def.log:   2.445 PRETIME total=2.248 cores=0.99 m=83 n=10757 nnz=54612 free=8341 build=0.001/1/1.00 reduce=0.014/1/1.00 coef_merge=0.002/1/1.00 qprobe=0.080/1/1.00 build@re=0.002/3/1.00 reduce@re=0.010/3/1.00 coef_merge@re=0.000/3/1.00 probe@re=0.085/8/1.00 clqext=0.145/4/1.00 lpprobe_first
+air03_t4_aj.log:   0.174 MIP_FOLD: no fold (n 10757 m 124) in 0.026s (reason line 526, ratio 0.979)
+air03_t4_aj.log:   0.430 MIP: PRECHAIN: started 3 FJ/Local-MIP threads on the problem in the presolve (108 rows, 8342 free columns, 0.25s)
+air03_t4_aj.log:   0.536 MIP: PRECHAIN: cutoff 3.917200e5 propagation: 0 bounds tightened (0.002s)
+air03_t4_aj.log:   0.558 MIP: PRECHAIN: cutoff 3.833000e5 propagation: 0 bounds tightened (0.002s)
+air03_t4_aj.log:   0.642 MIP: PRECHAIN L: incumbent 3.8330000000e5 to the presolve LCG
+air03_t4_aj.log:   0.803 MIP: PRECHAIN: cutoff 3.743760e5 propagation: 0 bounds tightened (0.002s)
+air03_t4_aj.log:   0.937 MIP: PRELCG round 1: budget 1.123e8 ticks (probing share 0.500), used 1.124e8 (probing 5.645e7, conflict learning 5.592e7); probing moves 154 columns (0 units, 473171 pairs, 0 equivalences), conflict learning 100 conflicts in 1 calls (learned 0 units, 0 pairs, 0 longer); app
+air03_t4_aj.log:   1.061 MIP: PRECHAIN: cutoff 3.631740e5 propagation: 0 bounds tightened (0.002s)
+air03_t4_aj.log:   1.065 MIP: LP probing pass 1: 30 candidates, 0 fixings (16 LPs, 305 iters, 0.13s)
+air03_t4_aj.log:   1.065 MIP: LP probing: root LP 0.05s (426 iters, size 75399), tried 8, fixed 0, basis passed false, total 731 iters 0.13s, ticks first 3.173e7 children 3.261e7
+air03_t4_aj.log:   1.066 MIP: LP probing: PRECHAIN L: cutoff 3.7437637438e5 (first LP 3.3886425000e5): reduced-cost fixings 242, columns with a child cut by the cutoff 0
+air03_t4_aj.log:   1.079 MIP: PRECHAIN L: incumbent 3.6317400000e5 to the presolve LCG
+air03_t4_aj.log:   1.278 MIP: PRELCG round 2: budget 5.455e7 ticks (probing share 1.000), used 5.478e7 (probing 5.478e7, conflict learning 0.000e0); probing moves 169 columns (0 units, 459212 pairs, 0 equivalences), conflict learning 0 conflicts in 0 calls (learned 0 units, 0 pairs, 0 longer); appli
+air03_t4_aj.log:   1.297 MIP: PRECHAIN L: incumbent 3.6317400000e5 to the presolve LCG
+air03_t4_aj.log:   1.445 MIP: PRELCG round 3: budget 2.260e7 ticks (probing share 1.000), used 2.277e7 (probing 2.277e7, conflict learning 0.000e0); probing moves 58 columns (1 units, 177507 pairs, 0 equivalences), conflict learning 0 conflicts in 0 calls (learned 0 units, 0 pairs, 0 longer); applie
+air03_t4_aj.log:   1.843 MIP: PRECHAIN: cutoff 3.495380e5 propagation: 0 bounds tightened (0.002s)
+air03_t4_aj.log:   2.267 MIP: probing: 784 of 8020 binaries probed (1 passes), 0 fixed, 0 bounds tightened, 628950 implications (0.82s, cpu 0.00s, work 0, pwork 1167229180, chg 0)
+air03_t4_aj.log:   2.465 MIP: PRECHAIN L: the best solution known in the presolve is feasible (the start solution) in the presolved problem
+air03_t4_aj.log:   2.724 MIP: PRECHAIN L: incumbent 3.4953800000e5 to the presolve LCG
+air03_t4_aj.log:   2.728 MIP: PRELCG round 4: budget 1.557e5 ticks (probing share 1.000), used 3.480e5 (probing 3.480e5, conflict learning 0.000e0); probing moves 0 columns (0 units, 0 pairs, 0 equivalences), conflict learning 0 conflicts in 0 calls (learned 0 units, 0 pairs, 0 longer); applied: bou
+air03_t4_aj.log:   2.729 MIP: symmetry: none (0.03s, work 124803, search 0, verify 821132, detect 0.03s, refine 0.00s, log work 124803)
+air03_t4_aj.log:   2.729 PRETIME total=2.555 cores=3.61 m=83 n=10757 nnz=52324 free=8018 build=0.001/1/1.00 reduce=0.013/1/1.00 coef_merge=0.003/1/0.99 qprobe=0.077/1/1.00 build@re=0.003/5/8.04 reduce@re=0.027/5/3.64 coef_merge@re=0.007/5/4.58 probe@re=1.869/10/3.80 clqext=0.172/4/3.80 lpprobe_first
+air03_t4_aj.log:   2.761 MIP: PRECHAIN: the FJ/Local-MIP threads from the presolve continue at the root (restarts 0, 0.03s)
+air03_t4_aj.log:   3.560 MIP: PRECHAIN: FJ problem (FJ_P3): rows 83 -> 83, free columns 8019 -> 8019 (3.39s)
+air03_t4_aj.log:   3.560 MIP: PRECHAIN summary: found 5 improvements (first at 0.36s), dropped 0 when mapped to the root problem, injected 6, last tightened bounds 0, seeded outside 0
+air03_t4_aj.log:   3.595 MIP: PRELCG summary: secs 0.651 rounds 4 closed - front_secs 0.020
+air03_t4_aj.log:   3.595 MIP: PRECHAIN L summary: incumbents to the LCG 4 (first at 0.47s), LCG under the cutoff: 100 conflicts, 0 learned (0 units), LCG solutions to Local-MIP 0, cutoff-based LCG bounds to FJ 0, LP probing with a cutoff 1 (children cut by the cutoff 0, reduced-cost fixings 242)
+air03_t4_def.log:   0.184 MIP_FOLD: no fold (n 10757 m 124) in 0.027s (reason line 526, ratio 0.979)
+air03_t4_def.log:   0.814 MIP: LP probing pass 1: 30 candidates, 0 fixings (16 LPs, 305 iters, 0.09s)
+air03_t4_def.log:   0.814 MIP: LP probing: root LP 0.05s (426 iters, size 75399), tried 8, fixed 0, basis passed false, total 731 iters 0.09s, ticks first 3.173e7 children 3.349e7
+air03_t4_def.log:   1.280 MIP: probing: 752 of 8342 binaries probed (1 passes), 0 fixed, 0 bounds tightened, 655340 implications (0.46s, cpu 0.00s, work 0, pwork 1169307961, chg 0)
+air03_t4_def.log:   1.724 MIP: symmetry: none (0.02s, work 130029, search 0, verify 0, detect 0.02s, refine 0.00s, log work 130029)
+air03_t4_def.log:   1.724 PRETIME total=1.540 cores=1.66 m=83 n=10757 nnz=54612 free=8341 build=0.001/1/1.00 reduce=0.019/1/1.00 coef_merge=0.004/1/1.00 qprobe=0.119/1/1.00 build@re=0.003/3/1.00 reduce@re=0.013/3/1.00 coef_merge@re=0.000/3/1.00 probe@re=0.128/8/1.02 clqext=0.147/4/1.00 lpprobe_first
+chromaticindex1024-7_t1_aj.log:   1.459 MIP_FOLD: no fold (n 73728 m 67583) in 1.053s (reason line 526, ratio 0.985)
+chromaticindex1024-7_t1_aj.log:   3.026 MIP: PRECHAIN L: 1-thread FJ + Local-MIP before the first presolve LCG round 0.22s (cap 5.00s): solution 4.0000000000e0 (1.57s)
+chromaticindex1024-7_t1_aj.log:   3.027 MIP: PRECHAIN L: incumbent 4.0000000000e0 to the presolve LCG
+chromaticindex1024-7_t1_aj.log:   4.319 MIP: PRELCG round 1: budget 1.292e8 ticks (probing share 0.500), used 1.292e8 (probing 6.470e7, conflict learning 6.454e7); probing moves 461 columns (0 units, 22110 pairs, 0 equivalences), conflict learning 658 conflicts in 1 calls (learned 0 units, 0 pairs,
+chromaticindex1024-7_t1_aj.log:   4.454 MIP: LP probing: the first LP stopped: IterationLimit (0.13s, limit 30.00s)
+chromaticindex1024-7_t1_aj.log:   4.456 MIP: PRECHAIN L: incumbent 4.0000000000e0 to the presolve LCG
+chromaticindex1024-7_t1_aj.log:   5.481 MIP: PRELCG round 2: closed after 1.267e8 ticks (budget 2.944e9), 500 conflicts, 1.02s; phase incumbent fingerprint 42b8679189e8a325
+chromaticindex1024-7_t1_aj.log:   5.516 MIP: probing: 0 of 0 binaries probed (10 passes), 0 fixed, 0 bounds tightened, 0 implications (0.00s, cpu 0.00s, work 0, pwork 0, chg 0)
+chromaticindex1024-7_t1_aj.log:   5.544 MIP: symmetry: none (0.00s, work 0, search 0, verify 0, detect 0.00s, refine 0.00s, log work 0)
+chromaticindex1024-7_t1_aj.log:   5.544 PRETIME total=4.084 cores=1.00 m=0 n=73728 nnz=0 free=0 build=0.006/1/0.98 reduce=0.072/1/0.98 coef_merge=0.027/1/1.00 qprobe=0.044/1/0.98 lpprobe=0.131/1/1.00 build@re=0.004/1/1.00 reduce@re=0.026/1/1.00 coef_merge@re=0.000/1/1.00 probe@re=0.007/3/1.09 hnfpre
+chromaticindex1024-7_t1_aj.log:   5.576 MIP: PRELCG summary: secs 2.321 rounds 2 closed optimal@round2 front_secs 1.085
+chromaticindex1024-7_t1_aj.log:   5.576 MIP: PRECHAIN L summary: incumbents to the LCG 2 (first at 1.57s), LCG under the cutoff: 658 conflicts, 658 learned (0 units), LCG solutions to Local-MIP 0, cutoff-based LCG bounds to FJ 0, LP probing with a cutoff 0 (children cut by the cutoff 0, reduced-cost
+chromaticindex1024-7_t1_def.log:   1.470 MIP_FOLD: no fold (n 73728 m 67583) in 1.071s (reason line 526, ratio 0.985)
+chromaticindex1024-7_t1_def.log:   1.801 MIP: LP probing: the first LP stopped: IterationLimit (0.11s, limit 30.00s)
+chromaticindex1024-7_t1_def.log:   4.696 MIP: probing: 8896 of 73728 binaries probed (1 passes), 0 fixed, 0 bounds tightened, 144866 implications (2.88s, cpu 0.03s, work 1375735, pwork 1210241666, chg 590480)
+chromaticindex1024-7_t1_def.log:   6.320 MIP: symmetry: 4 generators, 18426 orbits on 73728 columns, 0 lex-leader rows (1.10s, work 27049936, search 2211840, verify 16877035, detect 1.05s, refine 0.57s, log work 27049936)
+chromaticindex1024-7_t1_def.log:   6.320 PRETIME total=4.850 cores=1.00 m=67583 n=73728 nnz=270324 free=73728 build=0.006/1/1.00 reduce=0.056/1/1.00 coef_merge=0.026/1/1.00 qprobe=0.042/1/1.00 lpprobe=0.106/1/1.00 probe=8.682/3/1.00 hnfpre=0.024/1/1.00 clqext=0.144/1/1.00 sym=1.104/1/1.00 @presolve_
+chromaticindex1024-7_t4_aj.log:   1.411 MIP_FOLD: no fold (n 73728 m 67583) in 1.048s (reason line 526, ratio 0.985)
+chromaticindex1024-7_t4_aj.log:   2.671 MIP: PRECHAIN: started 3 FJ/Local-MIP threads on the problem in the presolve (67583 rows, 73728 free columns, 1.26s)
+chromaticindex1024-7_t4_aj.log:   2.907 MIP: PRECHAIN: cutoff 4.000000e0 propagation: 0 bounds tightened (0.011s)
+chromaticindex1024-7_t4_aj.log:   4.684 MIP: PRELCG round 1: budget 1.292e8 ticks (probing share 0.500), used 1.293e8 (probing 6.470e7, conflict learning 6.456e7); probing moves 461 columns (0 units, 22110 pairs, 0 equivalences), conflict learning 699 conflicts in 1 calls (learned 0 units, 0 pairs,
+chromaticindex1024-7_t4_aj.log:   4.815 MIP: LP probing: the first LP stopped: IterationLimit (0.13s, limit 30.00s)
+chromaticindex1024-7_t4_aj.log:   4.818 MIP: PRECHAIN L: incumbent 4.0000000000e0 to the presolve LCG
+chromaticindex1024-7_t4_aj.log:   5.652 MIP: PRELCG round 2: closed after 1.191e8 ticks (budget 2.944e9), 407 conflicts, 0.83s; phase incumbent fingerprint 7598679189e8a325
+chromaticindex1024-7_t4_aj.log:   5.682 MIP: PRECHAIN: the FJ/Local-MIP threads move to the smaller problem in the presolve (67583 -> 0 rows, 73728 -> 0 free columns, 4.27s)
+chromaticindex1024-7_t4_aj.log:   5.686 MIP: probing: 0 of 0 binaries probed (10 passes), 0 fixed, 0 bounds tightened, 0 implications (0.00s, cpu 0.00s, work 0, pwork 0, chg 0)
+chromaticindex1024-7_t4_aj.log:   5.715 MIP: symmetry: none (0.00s, work 0, search 0, verify 0, detect 0.00s, refine 0.00s, log work 0)
+chromaticindex1024-7_t4_aj.log:   5.715 PRETIME total=4.304 cores=3.10 m=0 n=73728 nnz=0 free=0 build=0.006/1/1.00 reduce=0.060/1/1.00 coef_merge=0.027/1/1.00 qprobe=0.044/1/1.00 lpprobe=0.131/1/4.01 build@re=0.004/1/4.11 reduce@re=0.024/1/3.95 coef_merge@re=0.000/1/1.00 probe@re=0.009/3/6.07 hnfpre
+chromaticindex1024-7_t4_aj.log:   5.721 MIP: PRECHAIN: the FJ/Local-MIP threads from the presolve continue at the root (restarts 0, 0.01s)
+chromaticindex1024-7_t4_aj.log:   5.751 MIP: PRECHAIN summary: found 1 improvements (first at 1.49s), dropped 0 when mapped to the root problem, injected 0, last tightened bounds 0, seeded outside 0
+chromaticindex1024-7_t4_aj.log:   5.754 MIP: PRELCG summary: secs 2.741 rounds 2 closed optimal@round2 front_secs 1.109
+chromaticindex1024-7_t4_aj.log:   5.754 MIP: PRECHAIN L summary: incumbents to the LCG 1 (first at 3.41s), LCG under the cutoff: 0 conflicts, 0 learned (0 units), LCG solutions to Local-MIP 0, cutoff-based LCG bounds to FJ 0, LP probing with a cutoff 0 (children cut by the cutoff 0, reduced-cost fix
+chromaticindex1024-7_t4_def.log:   1.504 MIP_FOLD: no fold (n 73728 m 67583) in 1.080s (reason line 526, ratio 0.985)
+chromaticindex1024-7_t4_def.log:   1.836 MIP: LP probing: the first LP stopped: IterationLimit (0.10s, limit 30.00s)
+chromaticindex1024-7_t4_def.log:   3.435 MIP: probing: 8896 of 73728 binaries probed (1 passes), 0 fixed, 0 bounds tightened, 144866 implications (1.59s, cpu 0.03s, work 1375735, pwork 1210241666, chg 590480)
+chromaticindex1024-7_t4_def.log:   4.933 MIP: symmetry: 4 generators, 18426 orbits on 73728 columns, 0 lex-leader rows (0.98s, work 27049936, search 2211840, verify 16877035, detect 0.92s, refine 0.48s, log work 27049936)
+chromaticindex1024-7_t4_def.log:   4.933 PRETIME total=3.429 cores=1.86 m=67583 n=73728 nnz=270324 free=73728 build=0.006/1/1.00 reduce=0.056/1/1.00 coef_merge=0.026/1/1.00 qprobe=0.043/1/1.00 lpprobe=0.106/1/1.00 probe=4.791/3/2.84 hnfpre=0.022/1/1.00 clqext=0.147/1/1.00 sym=0.978/1/1.00 @presolve_
+chromaticindex512-7_t1_aj.log:   1.042 MIP_FOLD: no fold (n 36864 m 33791) in 0.809s (reason line 526, ratio 0.969)
+chromaticindex512-7_t1_aj.log:   1.747 MIP: PRECHAIN L: 1-thread FJ + Local-MIP before the first presolve LCG round 0.09s (cap 5.00s): solution 4.0000000000e0 (0.70s)
+chromaticindex512-7_t1_aj.log:   1.747 MIP: PRECHAIN L: incumbent 4.0000000000e0 to the presolve LCG
+chromaticindex512-7_t1_aj.log:   2.262 MIP: PRELCG round 1: budget 6.467e7 ticks (probing share 0.500), used 6.467e7 (probing 3.234e7, conflict learning 3.233e7); probing moves 460 columns (0 units, 12887 pairs, 0 equivalences), conflict learning 480 conflicts in 1 calls (learned 0 units, 0 pairs, 0
+chromaticindex512-7_t1_aj.log:   2.456 MIP: LP probing: the first LP stopped: IterationLimit (0.19s, limit 30.00s)
+chromaticindex512-7_t1_aj.log:   2.458 MIP: PRECHAIN L: incumbent 4.0000000000e0 to the presolve LCG
+chromaticindex512-7_t1_aj.log:   5.322 MIP: PRELCG round 2: closed after 2.286e8 ticks (budget 2.975e9), 3079 conflicts, 2.86s; phase incumbent fingerprint 4cc134315f056325
+chromaticindex512-7_t1_aj.log:   5.338 MIP: probing: 0 of 0 binaries probed (10 passes), 0 fixed, 0 bounds tightened, 0 implications (0.00s, cpu 0.00s, work 0, pwork 0, chg 0)
+chromaticindex512-7_t1_aj.log:   5.350 MIP: symmetry: none (0.00s, work 0, search 0, verify 0, detect 0.00s, refine 0.00s, log work 0)
+chromaticindex512-7_t1_aj.log:   5.350 PRETIME total=4.308 cores=1.00 m=0 n=36864 nnz=0 free=0 build=0.002/1/1.00 reduce=0.025/1/1.00 coef_merge=0.012/1/1.00 qprobe=0.019/1/1.00 lpprobe=0.194/1/1.00 build@re=0.002/1/1.00 reduce@re=0.012/1/1.00 coef_merge@re=0.000/1/0.98 probe@re=0.004/3/1.08 hnfpre=
+chromaticindex512-7_t1_aj.log:   5.372 MIP: PRELCG summary: secs 3.380 rounds 2 closed optimal@round2 front_secs 0.513
+chromaticindex512-7_t1_aj.log:   5.372 MIP: PRECHAIN L summary: incumbents to the LCG 2 (first at 0.70s), LCG under the cutoff: 480 conflicts, 480 learned (0 units), LCG solutions to Local-MIP 0, cutoff-based LCG bounds to FJ 0, LP probing with a cutoff 0 (children cut by the cutoff 0, reduced-cost
+chromaticindex512-7_t1_def.log:   1.055 MIP_FOLD: no fold (n 36864 m 33791) in 0.760s (reason line 526, ratio 0.969)
+chromaticindex512-7_t1_def.log:   1.315 MIP: LP probing: the first LP stopped: IterationLimit (0.16s, limit 30.00s)
+chromaticindex512-7_t1_def.log:   3.614 MIP: probing: 17552 of 36864 binaries probed (1 passes), 0 fixed, 0 bounds tightened, 177234 implications (2.29s, cpu 0.01s, work 689310, pwork 1180341534, chg 295568)
+chromaticindex512-7_t1_def.log:   4.515 MIP: symmetry: 3 generators, 9210 orbits on 36864 columns, 0 lex-leader rows (0.63s, work 18614677, search 884736, verify 12348660, detect 0.61s, refine 0.30s, log work 18614677)
+chromaticindex512-7_t1_def.log:   4.516 PRETIME total=3.461 cores=1.00 m=33791 n=36864 nnz=135156 free=36864 build=0.003/1/1.00 reduce=0.025/1/1.00 coef_merge=0.012/1/1.00 qprobe=0.019/1/1.00 lpprobe=0.163/1/1.00 probe=6.898/3/1.00 hnfpre=0.012/1/1.00 clqext=0.068/1/1.00 sym=0.628/1/1.00 @presolve_m
+chromaticindex512-7_t4_aj.log:   1.042 MIP_FOLD: no fold (n 36864 m 33791) in 0.821s (reason line 526, ratio 0.969)
+chromaticindex512-7_t4_aj.log:   1.606 MIP: PRECHAIN: started 3 FJ/Local-MIP threads on the problem in the presolve (33791 rows, 36864 free columns, 0.56s)
+chromaticindex512-7_t4_aj.log:   1.719 MIP: PRECHAIN: cutoff 4.000000e0 propagation: 0 bounds tightened (0.004s)
+chromaticindex512-7_t4_aj.log:   2.326 MIP: PRELCG round 1: budget 6.467e7 ticks (probing share 0.500), used 6.467e7 (probing 3.234e7, conflict learning 3.233e7); probing moves 460 columns (0 units, 12887 pairs, 0 equivalences), conflict learning 482 conflicts in 1 calls (learned 0 units, 0 pairs, 4
+chromaticindex512-7_t4_aj.log:   2.512 MIP: LP probing: the first LP stopped: IterationLimit (0.19s, limit 30.00s)
+chromaticindex512-7_t4_aj.log:   2.513 MIP: PRECHAIN L: incumbent 4.0000000000e0 to the presolve LCG
+chromaticindex512-7_t4_aj.log:   5.572 MIP: PRELCG round 2: closed after 2.115e8 ticks (budget 2.975e9), 2902 conflicts, 3.06s; phase incumbent fingerprint b60134315f056325
+chromaticindex512-7_t4_aj.log:   5.586 MIP: PRECHAIN: the FJ/Local-MIP threads move to the smaller problem in the presolve (33791 -> 0 rows, 36864 -> 0 free columns, 4.54s)
+chromaticindex512-7_t4_aj.log:   5.588 MIP: probing: 0 of 0 binaries probed (10 passes), 0 fixed, 0 bounds tightened, 0 implications (0.00s, cpu 0.00s, work 0, pwork 0, chg 0)
+chromaticindex512-7_t4_aj.log:   5.603 MIP: symmetry: none (0.00s, work 0, search 0, verify 0, detect 0.00s, refine 0.00s, log work 0)
+chromaticindex512-7_t4_aj.log:   5.603 PRETIME total=4.561 cores=3.61 m=0 n=36864 nnz=0 free=0 build=0.002/1/1.00 reduce=0.025/1/0.98 coef_merge=0.012/1/1.00 qprobe=0.018/1/1.00 lpprobe=0.186/1/3.96 build@re=0.002/1/1.19 reduce@re=0.012/1/3.86 coef_merge@re=0.000/1/0.99 probe@re=0.004/3/5.20 hnfpre=
+chromaticindex512-7_t4_aj.log:   5.607 MIP: PRECHAIN: the FJ/Local-MIP threads from the presolve continue at the root (restarts 0, 0.00s)
+chromaticindex512-7_t4_aj.log:   5.630 MIP: PRECHAIN summary: found 1 improvements (first at 0.67s), dropped 0 when mapped to the root problem, injected 1, last tightened bounds 0, seeded outside 0
+chromaticindex512-7_t4_aj.log:   5.634 MIP: PRELCG summary: secs 3.747 rounds 2 closed optimal@round2 front_secs 0.494
+chromaticindex512-7_t4_aj.log:   5.634 MIP: PRECHAIN L summary: incumbents to the LCG 1 (first at 1.47s), LCG under the cutoff: 0 conflicts, 0 learned (0 units), LCG solutions to Local-MIP 0, cutoff-based LCG bounds to FJ 0, LP probing with a cutoff 0 (children cut by the cutoff 0, reduced-cost fixi
+chromaticindex512-7_t4_def.log:   0.970 MIP_FOLD: no fold (n 36864 m 33791) in 0.752s (reason line 526, ratio 0.969)
+chromaticindex512-7_t4_def.log:   1.264 MIP: LP probing: the first LP stopped: IterationLimit (0.18s, limit 30.00s)
+chromaticindex512-7_t4_def.log:   2.566 MIP: probing: 17552 of 36864 binaries probed (1 passes), 0 fixed, 0 bounds tightened, 177234 implications (1.30s, cpu 0.01s, work 689310, pwork 1180341534, chg 295568)
+chromaticindex512-7_t4_def.log:   3.333 MIP: symmetry: 3 generators, 9210 orbits on 36864 columns, 0 lex-leader rows (0.53s, work 18614677, search 884736, verify 12348660, detect 0.51s, refine 0.24s, log work 18614677)
+chromaticindex512-7_t4_def.log:   3.333 PRETIME total=2.362 cores=2.10 m=33791 n=36864 nnz=135156 free=36864 build=0.003/1/0.81 reduce=0.026/1/0.96 coef_merge=0.017/1/0.95 qprobe=0.026/1/1.00 lpprobe=0.177/1/1.00 probe=3.907/3/3.00 hnfpre=0.011/1/1.00 clqext=0.068/1/1.00 sym=0.529/1/1.00 @presolve_m
+cod105_t1_aj.log:   0.175 MIP_FOLD: no fold (n 1024 m 1024) in 0.023s (reason line 526, ratio 0.955)
+cod105_t1_aj.log:   0.663 MIP: PRECHAIN L: 1-thread FJ + Local-MIP before the first presolve LCG round 0.08s (cap 5.00s): solution -1.2000000000e1 (0.49s)
+cod105_t1_aj.log:   0.663 MIP: PRECHAIN L: incumbent -1.2000000000e1 to the presolve LCG
+cod105_t1_aj.log:   0.933 MIP: PRELCG round 1: budget 4.897e7 ticks (probing share 0.500), used 4.929e7 (probing 2.738e5, conflict learning 4.901e7); probing moves 1 columns (0 units, 385 pairs, 0 equivalences), conflict learning 545 conflicts in 1 calls (learned 0 units, 0 pairs, 0 longer); applied
+cod105_t1_aj.log:  30.939 MIP: LP probing pass 1: 694 candidates, 0 fixings (2 LPs, 2734 iters, 30.01s)
+cod105_t1_aj.log:  30.940 MIP: LP probing: root LP 21.55s (5466 iters, size 59392), tried 1, fixed 0, basis passed true, total 8200 iters 30.01s, ticks first 9.283e9 children 6.994e9
+cod105_t1_aj.log:  30.941 MIP: LP probing: PRECHAIN L: cutoff -1.1999988000e1 (first LP -1.8285714286e1): reduced-cost fixings 0, columns with a child cut by the cutoff 0
+cod105_t1_aj.log:  31.422 MIP: probing: 1024 of 1024 binaries probed (1 passes), 0 fixed, 0 bounds tightened, 394240 implications (0.48s, cpu 0.00s, work 0, pwork 368017408, chg 0)
+cod105_t1_aj.log:  32.856 MIP: symmetry: 11 generators, 1 orbits on 1024 columns, 0 lex-leader rows (1.08s, work 13326925, search 6144, verify 6295552, detect 0.24s, refine 0.04s, log work 13326925)
+cod105_t1_aj.log:  32.856 PRETIME total=32.681 cores=0.99 m=832 n=1024 nnz=46592 free=175 build=0.001/1/1.00 reduce=0.005/1/1.00 coef_merge=0.003/1/1.00 qprobe=0.018/1/1.00 build@re=0.001/2/1.00 reduce@re=0.004/2/1.00 coef_merge@re=0.000/2/0.95 probe@re=0.001/6/1.00 clqext=0.139/3/1.00 lpprobe_first
+cod105_t1_aj.log:  33.605 MIP: PRELCG summary: secs 0.271 rounds 1 closed - front_secs 0.260
+cod105_t1_aj.log:  33.605 MIP: PRECHAIN L summary: incumbents to the LCG 1 (first at 0.49s), LCG under the cutoff: 545 conflicts, 0 learned (0 units), LCG solutions to Local-MIP 0, cutoff-based LCG bounds to FJ 0, LP probing with a cutoff 1 (children cut by the cutoff 0, reduced-cost fixings 0)
+cod105_t1_def.log:   0.397 MIP_FOLD: no fold (n 1024 m 1024) in 0.023s (reason line 526, ratio 0.955)
+cod105_t1_def.log:  30.559 MIP: LP probing pass 1: 694 candidates, 0 fixings (2 LPs, 2734 iters, 30.01s)
+cod105_t1_def.log:  30.560 MIP: LP probing: root LP 21.61s (5466 iters, size 59392), tried 1, fixed 0, basis passed true, total 8200 iters 30.01s, ticks first 9.283e9 children 6.994e9
+cod105_t1_def.log:  31.059 MIP: probing: 1024 of 1024 binaries probed (1 passes), 0 fixed, 0 bounds tightened, 394240 implications (0.49s, cpu 0.00s, work 0, pwork 368017408, chg 0)
+cod105_t1_def.log:  32.553 MIP: symmetry: 11 generators, 1 orbits on 1024 columns, 0 lex-leader rows (1.13s, work 13326925, search 6144, verify 6295552, detect 0.24s, refine 0.04s, log work 13326925)
+cod105_t1_def.log:  32.553 PRETIME total=32.156 cores=0.99 m=832 n=1024 nnz=46592 free=175 build=0.000/1/1.00 reduce=0.004/1/1.00 coef_merge=0.003/1/1.00 qprobe=0.018/1/1.00 build@re=0.001/2/1.00 reduce@re=0.003/2/1.00 coef_merge@re=0.000/2/0.98 probe@re=0.001/6/1.00 clqext=0.141/3/1.00 lpprobe_firs
+cod105_t4_aj.log:   0.152 MIP_FOLD: no fold (n 1024 m 1024) in 0.021s (reason line 526, ratio 0.955)
+cod105_t4_aj.log:   0.426 MIP: PRECHAIN: started 3 FJ/Local-MIP threads on the problem in the presolve (1024 rows, 1024 free columns, 0.27s)
+cod105_t4_aj.log:   0.500 MIP: PRECHAIN: cutoff -1.200000e1 propagation: 0 bounds tightened (0.001s)
+cod105_t4_aj.log:   0.535 MIP: PRECHAIN L: incumbent -1.2000000000e1 to the presolve LCG
+cod105_t4_aj.log:   0.828 MIP: PRELCG round 1: budget 4.897e7 ticks (probing share 0.500), used 4.929e7 (probing 2.738e5, conflict learning 4.901e7); probing moves 1 columns (0 units, 385 pairs, 0 equivalences), conflict learning 545 conflicts in 1 calls (learned 0 units, 0 pairs, 0 longer); applied
+cod105_t4_aj.log:  31.241 MIP: LP probing pass 1: 694 candidates, 0 fixings (2 LPs, 1748 iters, 30.41s)
+cod105_t4_aj.log:  31.241 MIP: LP probing: root LP 21.62s (5466 iters, size 59392), tried 1, fixed 0, basis passed true, total 7214 iters 30.41s, ticks first 9.283e9 children 4.875e9
+cod105_t4_aj.log:  31.243 MIP: LP probing: PRECHAIN L: cutoff -1.1999988000e1 (first LP -1.8285714286e1): reduced-cost fixings 0, columns with a child cut by the cutoff 0
+cod105_t4_aj.log:  31.608 MIP: probing: 1024 of 1024 binaries probed (1 passes), 0 fixed, 0 bounds tightened, 394240 implications (0.36s, cpu 0.00s, work 0, pwork 368017408, chg 0)
+cod105_t4_aj.log:  33.239 MIP: symmetry: 11 generators, 1 orbits on 1024 columns, 0 lex-leader rows (1.23s, work 13326925, search 6144, verify 6295552, detect 0.26s, refine 0.04s, log work 13326925)
+cod105_t4_aj.log:  33.239 PRETIME total=33.087 cores=3.95 m=832 n=1024 nnz=46592 free=175 build=0.001/1/1.00 reduce=0.005/1/1.00 coef_merge=0.003/1/1.00 qprobe=0.018/1/1.00 build@re=0.001/2/1.00 reduce@re=0.003/2/8.04 coef_merge@re=0.000/2/0.98 probe@re=0.001/6/3.83 clqext=0.169/3/3.86 lpprobe_first
+cod105_t4_aj.log:  33.246 MIP: PRECHAIN: the FJ/Local-MIP threads from the presolve continue at the root (restarts 0, 0.01s)
+cod105_t4_aj.log:  33.858 MIP: PRECHAIN: FJ problem (FJ_P3): rows 1024 -> 1024, free columns 1024 -> 1024 (33.71s)
+cod105_t4_aj.log:  33.988 MIP: PRECHAIN summary: found 1 improvements (first at 0.35s), dropped 0 when mapped to the root problem, injected 1, last tightened bounds 0, seeded outside 0
+cod105_t4_aj.log:  33.991 MIP: PRELCG summary: secs 0.294 rounds 1 closed - front_secs 0.240
+cod105_t4_aj.log:  33.991 MIP: PRECHAIN L summary: incumbents to the LCG 1 (first at 0.38s), LCG under the cutoff: 545 conflicts, 0 learned (0 units), LCG solutions to Local-MIP 0, cutoff-based LCG bounds to FJ 0, LP probing with a cutoff 1 (children cut by the cutoff 0, reduced-cost fixings 0)
+cod105_t4_def.log:   0.149 MIP_FOLD: no fold (n 1024 m 1024) in 0.020s (reason line 526, ratio 0.955)
+cod105_t4_def.log:  29.659 MIP: LP probing pass 1: 694 candidates, 0 fixings (8 LPs, 10936 iters, 29.37s)
+cod105_t4_def.log:  29.660 MIP: LP probing: root LP 21.24s (5466 iters, size 59392), tried 4, fixed 0, basis passed true, total 16402 iters 29.37s, ticks first 9.283e9 children 2.685e10
+cod105_t4_def.log:  29.836 MIP: probing: 1024 of 1024 binaries probed (1 passes), 0 fixed, 0 bounds tightened, 394240 implications (0.17s, cpu 0.00s, work 0, pwork 368017408, chg 0)
+cod105_t4_def.log:  31.292 MIP: symmetry: 11 generators, 1 orbits on 1024 columns, 0 lex-leader rows (1.09s, work 13326925, search 6144, verify 6295552, detect 0.25s, refine 0.05s, log work 13326925)
+cod105_t4_def.log:  31.292 PRETIME total=31.143 cores=1.74 m=832 n=1024 nnz=46592 free=175 build=0.001/1/23.55 reduce=0.004/1/3.85 coef_merge=0.003/1/1.00 qprobe=0.019/1/3.58 build@re=0.001/2/1.00 reduce@re=0.003/2/1.00 coef_merge@re=0.000/2/0.98 probe@re=0.001/6/1.00 clqext=0.142/3/1.00 lpprobe_fir
+mzzv42z_t1_aj.log:   0.249 MIP_FOLD: no fold (n 11717 m 10460) in 0.072s (reason line 526, ratio 0.956)
+mzzv42z_t1_aj.log:   0.797 MIP: PRECHAIN L: 1-thread FJ + Local-MIP before the first presolve LCG round 0.28s (cap 5.00s): solution 0.0000000000e0 (0.55s)
+mzzv42z_t1_aj.log:   0.797 MIP: PRECHAIN L: incumbent 0.0000000000e0 to the presolve LCG
+mzzv42z_t1_aj.log:   1.286 MIP: PRELCG round 1: budget 1.022e8 ticks (probing share 0.500), used 1.030e8 (probing 5.118e7, conflict learning 5.179e7); probing moves 3051 columns (81 units, 241125 pairs, 33 equivalences), conflict learning 402 conflicts in 4 calls (learned 0 units, 0 pairs, 0 longer)
+mzzv42z_t1_aj.log:   2.177 MIP: PRELCG round 2: budget 2.068e8 ticks (probing share 1.000), used 2.069e8 (probing 2.069e8, conflict learning 0.000e0); probing moves 4863 columns (246 units, 687377 pairs, 99 equivalences), conflict learning 0 conflicts in 0 calls (learned 0 units, 0 pairs, 0 longer);
+mzzv42z_t1_aj.log:   2.729 MIP: PRELCG round 3: budget 1.249e8 ticks (probing share 1.000), used 1.250e8 (probing 1.237e8, conflict learning 1.285e6); probing moves 3200 columns (102 units, 402861 pairs, 18 equivalences), conflict learning 3 conflicts in 1 calls (learned 0 units, 0 pairs, 0 longer);
+mzzv42z_t1_aj.log:   3.465 MIP: PRELCG round 4: budget 1.185e8 ticks (probing share 1.000), used 1.187e8 (probing 9.120e5, conflict learning 1.178e8); probing moves 45 columns (0 units, 3787 pairs, 0 equivalences), conflict learning 631 conflicts in 10 calls (learned 0 units, 0 pairs, 0 longer); app
+mzzv42z_t1_aj.log:   5.763 MIP: LP probing pass 1: 621 candidates, 0 fixings (10 LPs, 1032 iters, 2.30s)
+mzzv42z_t1_aj.log:   5.764 MIP: LP probing: root LP 1.54s (7033 iters, size 157832), tried 5, fixed 0, basis passed true, total 8065 iters 2.30s, ticks first 1.832e9 children 4.545e9
+mzzv42z_t1_aj.log:   5.768 MIP: LP probing: PRECHAIN L: cutoff -1.9329980670e4 (first LP -2.1622998481e4): reduced-cost fixings 0, columns with a child cut by the cutoff 0
+mzzv42z_t1_aj.log:   5.770 MIP: PRECHAIN L: incumbent -1.9330000000e4 to the presolve LCG
+mzzv42z_t1_aj.log:  18.603 MIP: PRELCG round 5: budget 2.710e9 ticks (probing share 1.000), used 2.710e9 (probing 3.039e8, conflict learning 2.406e9); probing moves 10214 columns (69 units, 1176491 pairs, 86 equivalences), conflict learning 15694 conflicts in 14 calls (learned 0 units, 0 pairs, 0 lo
+mzzv42z_t1_aj.log:  18.667 MIP: PRECHAIN L: incumbent -1.9980000000e4 to the presolve LCG
+mzzv42z_t1_aj.log:  19.387 MIP: PRELCG round 6: budget 9.700e7 ticks (probing share 1.000), used 9.701e7 (probing 4.701e5, conflict learning 9.654e7); probing moves 27 columns (0 units, 2378 pairs, 0 equivalences), conflict learning 681 conflicts in 1 calls (learned 0 units, 0 pairs, 0 longer); appl
+mzzv42z_t1_aj.log:  20.157 MIP: probing: 10224 of 10230 binaries probed (1 passes), 1 fixed, 6 bounds tightened, 1173170 implications (0.77s, cpu 0.00s, work 0, pwork 626857866, chg 7)
+mzzv42z_t1_aj.log:  23.803 MIP: probing: 21232 of 10230 binaries probed (3 passes), 496 fixed, 276 bounds tightened, 2409496 implications (3.64s, cpu 1.52s, work 54323342, pwork 2577480995, chg 13023750)
+mzzv42z_t1_aj.log:  23.880 MIP: PRECHAIN L: incumbent -1.9980000000e4 to the presolve LCG
+mzzv42z_t1_aj.log:  31.374 MIP: PRELCG round 7: budget 1.583e9 ticks (probing share 1.000), used 1.583e9 (probing 1.500e8, conflict learning 1.433e9); probing moves 7476 columns (4 units, 626961 pairs, 0 equivalences), conflict learning 13351 conflicts in 1 calls (learned 0 units, 0 pairs, 0 longer)
+mzzv42z_t1_aj.log:  31.429 MIP: PRECHAIN L: incumbent -1.9980000000e4 to the presolve LCG
+mzzv42z_t1_aj.log:  31.644 MIP: PRELCG round 8: budget 3.142e7 ticks (probing share 1.000), used 3.145e7 (probing 3.145e7, conflict learning 0.000e0); probing moves 1060 columns (3 units, 117496 pairs, 0 equivalences), conflict learning 0 conflicts in 0 calls (learned 0 units, 0 pairs, 0 longer); ap
+mzzv42z_t1_aj.log:  31.696 MIP: PRECHAIN L: incumbent -1.9980000000e4 to the presolve LCG
+mzzv42z_t1_aj.log:  31.880 MIP: PRELCG round 9: budget 3.142e7 ticks (probing share 1.000), used 3.144e7 (probing 3.144e7, conflict learning 0.000e0); probing moves 805 columns (0 units, 120755 pairs, 0 equivalences), conflict learning 0 conflicts in 0 calls (learned 0 units, 0 pairs, 0 longer); app
+mzzv42z_t1_aj.log:  32.985 MIP: probing: 7582 of 7582 binaries probed (1 passes), 2 fixed, 0 bounds tightened, 2191864 implications (1.10s, cpu 0.49s, work 21040175, pwork 697105308, chg 4477542)
+mzzv42z_t1_aj.log:  33.043 MIP: PRECHAIN L: incumbent -1.9980000000e4 to the presolve LCG
+mzzv42z_t1_aj.log:  35.440 MIP: PRELCG round 10: budget 5.250e8 ticks (probing share 1.000), used 5.250e8 (probing 9.402e7, conflict learning 4.310e8); probing moves 5611 columns (0 units, 401493 pairs, 0 equivalences), conflict learning 3731 conflicts in 1 calls (learned 0 units, 0 pairs, 0 longer)
+mzzv42z_t1_aj.log:  36.451 MIP: probing: 7580 of 7580 binaries probed (1 passes), 0 fixed, 0 bounds tightened, 885330 implications (1.01s, cpu 0.49s, work 21045459, pwork 696467217, chg 4477200)
+mzzv42z_t1_aj.log:  36.554 MIP: PRECHAIN L: incumbent -1.9980000000e4 to the presolve LCG
+mzzv42z_t1_aj.log:  39.345 MIP: PRELCG round 11: budget 5.269e8 ticks (probing share 1.000), used 5.271e8 (probing 1.543e8, conflict learning 3.727e8); probing moves 7465 columns (0 units, 634028 pairs, 0 equivalences), conflict learning 3930 conflicts in 8 calls (learned 0 units, 0 pairs, 0 longer)
+mzzv42z_t1_aj.log:  40.014 MIP: probing: 7571 of 7571 binaries probed (1 passes), 0 fixed, 0 bounds tightened, 863614 implications (0.67s, cpu 0.28s, work 7656294, pwork 578144945, chg 2703220)
+mzzv42z_t1_aj.log:  40.728 MIP: LP probing pass 1: 9 candidates, 0 fixings (16 LPs, 206 iters, 0.00s)
+mzzv42z_t1_aj.log:  40.728 MIP: LP probing: root LP 0.00s (37 iters, size 676), tried 8, fixed 0, basis passed false, total 243 iters 0.00s, ticks first 4.127e5 children 2.903e6
+mzzv42z_t1_aj.log:  40.730 MIP: probing: 81 of 81 binaries probed (1 passes), 0 fixed, 0 bounds tightened, 2410 implications (0.00s, cpu 0.00s, work 0, pwork 1102386, chg 0)
+mzzv42z_t1_aj.log:  40.732 MIP: symmetry: none (0.00s, work 2314, search 0, verify 0, detect 0.00s, refine 0.00s, log work 2314)
+mzzv42z_t1_aj.log:  40.732 PRETIME total=0.012 cores=1.04 m=62 n=88 nnz=502 free=86 build=0.000/1/1.00 reduce=0.000/1/1.00 coef_merge=0.000/1/1.00 qprobe=0.001/1/1.00 build@re=0.000/5/0.99 reduce@re=0.000/5/1.28 coef_merge@re=0.000/5/1.00 probe@re=0.009/15/1.00 clqext=0.001/5/1.00 qprobe@re=0.001/1/
+mzzv42z_t1_aj.log:  42.664 MIP: LP probing pass 1: 526 candidates, 0 fixings (16 LPs, 575 iters, 1.79s)
+mzzv42z_t1_aj.log:  42.664 MIP: LP probing: root LP 0.65s (5153 iters, size 103492), tried 8, fixed 0, basis passed true, total 5728 iters 1.79s, ticks first 9.083e8 children 3.002e9
+mzzv42z_t1_aj.log:  43.166 MIP: probing: 7498 of 7498 binaries probed (1 passes), 0 fixed, 0 bounds tightened, 745635 implications (0.50s, cpu 0.00s, work 0, pwork 402474052, chg 0)
+mzzv42z_t1_aj.log:  43.547 MIP: symmetry: none (0.03s, work 391739, search 0, verify 0, detect 0.03s, refine 0.01s, log work 391739)
+mzzv42z_t1_aj.log:  43.556 PRETIME total=2.810 cores=0.99 m=6434 n=7727 nnz=87060 free=7434 build=0.001/1/1.00 reduce=0.017/1/1.00 coef_merge=0.004/1/1.00 qprobe=0.016/1/1.00 build@re=0.001/2/1.00 reduce@re=0.007/2/1.00 coef_merge@re=0.000/2/0.97 probe@re=0.001/6/1.00 clqext=0.148/3/1.00 lpprobe_fir
+mzzv42z_t1_aj.log:  55.153 MIP: PRELCG summary: secs 28.564 rounds 11 closed - front_secs 0.053
+mzzv42z_t1_aj.log:  55.153 MIP: PRECHAIN L summary: incumbents to the LCG 8 (first at 0.55s), LCG under the cutoff: 38423 conflicts, 19064 learned (6 units), LCG solutions to Local-MIP 0, cutoff-based LCG bounds to FJ 0, LP probing with a cutoff 1 (children cut by the cutoff 0, reduced-cost fixings
+mzzv42z_t1_def.log:   0.464 MIP_FOLD: no fold (n 11717 m 10460) in 0.093s (reason line 526, ratio 0.956)
+mzzv42z_t1_def.log:   2.248 MIP: LP probing: the first LP stopped: IterationLimit (1.57s, limit 30.00s)
+mzzv42z_t1_def.log:   4.451 MIP: probing: 11941 of 11482 binaries probed (2 passes), 355 fixed, 104 bounds tightened, 1186997 implications (2.20s, cpu 0.03s, work 738354, pwork 847758620, chg 279683)
+mzzv42z_t1_def.log:   8.130 MIP: probing: 20696 of 11482 binaries probed (3 passes), 926 fixed, 455 bounds tightened, 2460797 implications (3.67s, cpu 1.57s, work 54022255, pwork 2646457314, chg 13236519)
+mzzv42z_t1_def.log:   9.207 MIP: probing: 7586 of 7586 binaries probed (1 passes), 0 fixed, 0 bounds tightened, 886600 implications (1.00s, cpu 0.49s, work 21107391, pwork 697038035, chg 4478766)
+mzzv42z_t1_def.log:   9.993 MIP: probing: 7573 of 7573 binaries probed (1 passes), 0 fixed, 0 bounds tightened, 886250 implications (0.67s, cpu 0.28s, work 7289181, pwork 582691296, chg 2666138)
+mzzv42z_t1_def.log:  10.724 MIP: LP probing pass 1: 9 candidates, 0 fixings (16 LPs, 221 iters, 0.00s)
+mzzv42z_t1_def.log:  10.724 MIP: LP probing: root LP 0.00s (37 iters, size 669), tried 8, fixed 0, basis passed false, total 258 iters 0.00s, ticks first 4.150e5 children 3.111e6
+mzzv42z_t1_def.log:  10.726 MIP: probing: 81 of 81 binaries probed (1 passes), 0 fixed, 0 bounds tightened, 2369 implications (0.00s, cpu 0.00s, work 0, pwork 1081090, chg 0)
+mzzv42z_t1_def.log:  10.728 MIP: symmetry: none (0.00s, work 2314, search 0, verify 0, detect 0.00s, refine 0.00s, log work 2314)
+mzzv42z_t1_def.log:  10.728 PRETIME total=0.012 cores=1.03 m=62 n=88 nnz=502 free=86 build=0.000/1/1.00 reduce=0.000/1/1.00 coef_merge=0.000/1/1.00 qprobe=0.001/1/1.00 build@re=0.000/5/1.00 reduce@re=0.000/5/1.00 coef_merge@re=0.000/5/1.00 probe@re=0.009/15/0.98 clqext=0.000/5/1.15 qprobe@re=0.001/1
+mzzv42z_t4_aj.log:   0.233 MIP_FOLD: no fold (n 11717 m 10460) in 0.069s (reason line 526, ratio 0.956)
+mzzv42z_t4_aj.log:   0.350 MIP: PRECHAIN: started 3 FJ/Local-MIP threads on the problem in the presolve (10460 rows, 11717 free columns, 0.11s)
+mzzv42z_t4_aj.log:   0.645 MIP: PRECHAIN: cutoff -5.000000e2 propagation: 0 bounds tightened (0.004s)
+mzzv42z_t4_aj.log:   0.882 MIP: PRELCG round 1: budget 1.022e8 ticks (probing share 0.500), used 1.031e8 (probing 5.118e7, conflict learning 5.195e7); probing moves 3051 columns (81 units, 241125 pairs, 33 equivalences), conflict learning 443 conflicts in 10 calls (learned 0 units, 4 pairs, 291 long
+mzzv42z_t4_aj.log:   1.124 MIP: PRECHAIN L: incumbent -1.9300000000e4 to the presolve LCG
+mzzv42z_t4_aj.log:   1.235 MIP: PRECHAIN: cutoff -1.940000e4 propagation: 0 bounds tightened (0.004s)
+mzzv42z_t4_aj.log:   1.655 MIP: PRELCG round 2: budget 2.068e8 ticks (probing share 1.000), used 2.069e8 (probing 2.069e8, conflict learning 0.000e0); probing moves 4203 columns (256 units, 708777 pairs, 75 equivalences), conflict learning 0 conflicts in 0 calls (learned 0 units, 0 pairs, 0 longer);
+mzzv42z_t4_aj.log:   1.866 MIP: PRECHAIN L: incumbent -1.9400000000e4 to the presolve LCG
+mzzv42z_t4_aj.log:   2.321 MIP: PRELCG round 3: budget 1.475e8 ticks (probing share 1.000), used 1.483e8 (probing 1.233e8, conflict learning 2.507e7); probing moves 3784 columns (98 units, 378477 pairs, 23 equivalences), conflict learning 111 conflicts in 6 calls (learned 0 units, 0 pairs, 0 longer)
+mzzv42z_t4_aj.log:   2.509 MIP: PRECHAIN L: incumbent -1.9400000000e4 to the presolve LCG
+mzzv42z_t4_aj.log:   2.966 MIP: PRELCG round 4: budget 1.187e8 ticks (probing share 1.000), used 1.189e8 (probing 8.562e5, conflict learning 1.180e8); probing moves 40 columns (0 units, 3480 pairs, 0 equivalences), conflict learning 677 conflicts in 15 calls (learned 0 units, 0 pairs, 0 longer); app
+mzzv42z_t4_aj.log:   4.886 MIP: LP probing pass 1: 621 candidates, 0 fixings (12 LPs, 713 iters, 1.92s)
+mzzv42z_t4_aj.log:   4.886 MIP: LP probing: root LP 1.51s (7271 iters, size 157902), tried 6, fixed 0, basis passed true, total 7984 iters 1.92s, ticks first 1.886e9 children 5.328e9
+mzzv42z_t4_aj.log:   4.891 MIP: LP probing: PRECHAIN L: cutoff -1.9727980272e4 (first LP -2.1622998481e4): reduced-cost fixings 0, columns with a child cut by the cutoff 0
+mzzv42z_t4_aj.log:   4.893 MIP: PRECHAIN L: incumbent -1.9728000000e4 to the presolve LCG
+mzzv42z_t4_aj.log:  17.407 MIP: PRELCG round 5: budget 2.763e9 ticks (probing share 1.000), used 2.763e9 (probing 3.047e8, conflict learning 2.459e9); probing moves 10220 columns (48 units, 1177508 pairs, 57 equivalences), conflict learning 15587 conflicts in 16 calls (learned 0 units, 0 pairs, 0 lo
+mzzv42z_t4_aj.log:  17.465 MIP: PRECHAIN L: incumbent -2.0110000000e4 to the presolve LCG
+mzzv42z_t4_aj.log:  17.719 MIP: PRELCG round 6: budget 7.511e7 ticks (probing share 1.000), used 7.536e7 (probing 1.708e5, conflict learning 7.519e7); probing moves 18 columns (0 units, 1012 pairs, 0 equivalences), conflict learning 237 conflicts in 1 calls (learned 0 units, 0 pairs, 0 longer); appl
+mzzv42z_t4_aj.log:  18.571 MIP: probing: 10240 of 10257 binaries probed (1 passes), 4 fixed, 17 bounds tightened, 1174872 implications (0.85s, cpu 0.00s, work 14713, pwork 627936318, chg 4571)
+mzzv42z_t4_aj.log:  22.168 MIP: probing: 21300 of 10257 binaries probed (3 passes), 499 fixed, 287 bounds tightened, 2410285 implications (3.59s, cpu 1.53s, work 54703920, pwork 2587101711, chg 13083172)
+mzzv42z_t4_aj.log:  22.251 MIP: PRECHAIN: the FJ/Local-MIP threads move to the smaller problem in the presolve (10460 -> 7614 rows, 11717 -> 7817 free columns, 22.02s)
+mzzv42z_t4_aj.log:  22.261 MIP: PRECHAIN L: incumbent -2.0110000000e4 to the presolve LCG
+mzzv42z_t4_aj.log:  22.845 MIP: PRECHAIN: cutoff -1.950000e4 propagation: 0 bounds tightened (0.002s)
+mzzv42z_t4_aj.log:  28.980 MIP: PRELCG round 7: budget 1.605e9 ticks (probing share 1.000), used 1.605e9 (probing 1.521e8, conflict learning 1.453e9); probing moves 7476 columns (7 units, 630955 pairs, 0 equivalences), conflict learning 12503 conflicts in 1 calls (learned 0 units, 0 pairs, 0 longer)
+mzzv42z_t4_aj.log:  29.034 MIP: PRECHAIN L: incumbent -2.0110000000e4 to the presolve LCG
+mzzv42z_t4_aj.log:  29.229 MIP: PRELCG round 8: budget 3.142e7 ticks (probing share 1.000), used 3.146e7 (probing 3.146e7, conflict learning 0.000e0); probing moves 905 columns (0 units, 122362 pairs, 0 equivalences), conflict learning 0 conflicts in 0 calls (learned 0 units, 0 pairs, 0 longer); app
+mzzv42z_t4_aj.log:  30.284 MIP: probing: 7582 of 7582 binaries probed (1 passes), 0 fixed, 0 bounds tightened, 886520 implications (1.05s, cpu 0.49s, work 21018036, pwork 696447334, chg 4472938)
+mzzv42z_t4_aj.log:  30.393 MIP: PRECHAIN L: incumbent -2.0110000000e4 to the presolve LCG
+mzzv42z_t4_aj.log:  32.830 MIP: PRELCG round 9: budget 5.272e8 ticks (probing share 1.000), used 5.274e8 (probing 1.221e8, conflict learning 4.052e8); probing moves 6566 columns (3 units, 506104 pairs, 0 equivalences), conflict learning 3273 conflicts in 7 calls (learned 0 units, 0 pairs, 0 longer);
+mzzv42z_t4_aj.log:  32.859 MIP: PRECHAIN L: incumbent -2.0160000000e4 to the presolve LCG
+mzzv42z_t4_aj.log:  32.985 MIP: PRELCG round 10: budget 3.141e7 ticks (probing share 1.000), used 3.142e7 (probing 3.142e7, conflict learning 0.000e0); probing moves 973 columns (0 units, 112643 pairs, 0 equivalences), conflict learning 0 conflicts in 0 calls (learned 0 units, 0 pairs, 0 longer); ap
+mzzv42z_t4_aj.log:  33.652 MIP: probing: 7573 of 7573 binaries probed (1 passes), 0 fixed, 0 bounds tightened, 881829 implications (0.67s, cpu 0.28s, work 7313840, pwork 581581002, chg 2669564)
+mzzv42z_t4_aj.log:  34.391 MIP: LP probing pass 1: 9 candidates, 0 fixings (16 LPs, 221 iters, 0.00s)
+mzzv42z_t4_aj.log:  34.391 MIP: LP probing: root LP 0.00s (37 iters, size 669), tried 8, fixed 0, basis passed false, total 258 iters 0.00s, ticks first 4.150e5 children 3.111e6
+mzzv42z_t4_aj.log:  34.398 MIP: probing: 81 of 81 binaries probed (1 passes), 0 fixed, 0 bounds tightened, 2369 implications (0.00s, cpu 0.00s, work 0, pwork 1081090, chg 0)
+mzzv42z_t4_aj.log:  34.398 MIP: symmetry: none (0.00s, work 2314, search 0, verify 0, detect 0.00s, refine 0.00s, log work 2314)
+mzzv42z_t4_aj.log:  34.398 PRETIME total=0.018 cores=3.33 m=62 n=88 nnz=502 free=86 build=0.000/1/0.54 reduce=0.000/1/1.00 coef_merge=0.000/1/1.00 qprobe=0.001/1/0.94 build@re=0.000/5/1.03 reduce@re=0.000/5/1.00 coef_merge@re=0.000/5/0.71 probe@re=0.025/15/3.19 clqext=0.001/5/0.77 qprobe@re=0.001/1/
+mzzv42z_t4_aj.log:  34.401 MIP: PRECHAIN summary: found 5 improvements (first at 0.41s), dropped 0 when mapped to the root problem, injected 13, last tightened bounds 0, seeded outside 0
+mzzv42z_t4_aj.log:  35.217 MIP: LP probing pass 1: 512 candidates, 0 fixings (16 LPs, 693 iters, 0.69s)
+mzzv42z_t4_aj.log:  35.217 MIP: LP probing: root LP 0.54s (4594 iters, size 97605), tried 8, fixed 0, basis passed true, total 5287 iters 0.69s, ticks first 7.454e8 children 2.959e9
+mzzv42z_t4_aj.log:  35.445 MIP: probing: 7491 of 7491 binaries probed (1 passes), 0 fixed, 0 bounds tightened, 702266 implications (0.22s, cpu 0.00s, work 0, pwork 360715091, chg 0)
+mzzv42z_t4_aj.log:  35.806 MIP: symmetry: none (0.03s, work 370444, search 0, verify 0, detect 0.03s, refine 0.01s, log work 370444)
+mzzv42z_t4_aj.log:  35.815 PRETIME total=1.405 cores=1.47 m=6397 n=7720 nnz=81979 free=7427 build=0.001/1/1.00 reduce=0.017/1/1.00 coef_merge=0.004/1/1.00 qprobe=0.012/1/1.00 build@re=0.001/2/1.00 reduce@re=0.007/2/1.00 coef_merge@re=0.000/2/0.98 probe@re=0.001/6/1.00 clqext=0.127/3/1.00 lpprobe_fir
+mzzv42z_t4_aj.log:  45.068 MIP: PRELCG summary: secs 24.084 rounds 10 closed - front_secs 0.051
+mzzv42z_t4_aj.log:  45.068 MIP: PRECHAIN L summary: incumbents to the LCG 9 (first at 0.89s), LCG under the cutoff: 32536 conflicts, 20516 learned (3 units), LCG solutions to Local-MIP 2, cutoff-based LCG bounds to FJ 1, LP probing with a cutoff 1 (children cut by the cutoff 0, reduced-cost fixings
+mzzv42z_t4_def.log:   0.269 MIP_FOLD: no fold (n 11717 m 10460) in 0.075s (reason line 526, ratio 0.956)
+mzzv42z_t4_def.log:   2.038 MIP: LP probing: the first LP stopped: IterationLimit (1.56s, limit 30.00s)
+mzzv42z_t4_def.log:   3.316 MIP: probing: 11941 of 11482 binaries probed (2 passes), 355 fixed, 104 bounds tightened, 1186997 implications (1.27s, cpu 0.03s, work 738354, pwork 847758620, chg 279683)
+mzzv42z_t4_def.log:   6.812 MIP: probing: 20696 of 11482 binaries probed (3 passes), 926 fixed, 455 bounds tightened, 2460797 implications (3.49s, cpu 1.57s, work 54022255, pwork 2646457314, chg 13236519)
+mzzv42z_t4_def.log:   7.794 MIP: probing: 7586 of 7586 binaries probed (1 passes), 0 fixed, 0 bounds tightened, 886600 implications (0.90s, cpu 0.49s, work 21107391, pwork 697038035, chg 4478766)
+mzzv42z_t4_def.log:   8.507 MIP: probing: 7573 of 7573 binaries probed (1 passes), 0 fixed, 0 bounds tightened, 886250 implications (0.60s, cpu 0.28s, work 7289181, pwork 582691296, chg 2666138)
+mzzv42z_t4_def.log:   9.185 MIP: LP probing pass 1: 9 candidates, 0 fixings (16 LPs, 221 iters, 0.00s)
+mzzv42z_t4_def.log:   9.185 MIP: LP probing: root LP 0.00s (37 iters, size 669), tried 8, fixed 0, basis passed false, total 258 iters 0.00s, ticks first 4.150e5 children 3.111e6
+mzzv42z_t4_def.log:   9.186 MIP: probing: 81 of 81 binaries probed (1 passes), 0 fixed, 0 bounds tightened, 2369 implications (0.00s, cpu 0.00s, work 0, pwork 1081090, chg 0)
+mzzv42z_t4_def.log:   9.188 MIP: symmetry: none (0.00s, work 2314, search 0, verify 0, detect 0.00s, refine 0.00s, log work 2314)
+mzzv42z_t4_def.log:   9.188 PRETIME total=0.011 cores=1.61 m=62 n=88 nnz=502 free=86 build=0.000/1/1.00 reduce=0.000/1/1.00 coef_merge=0.000/1/1.00 qprobe=0.001/1/1.00 build@re=0.000/5/0.99 reduce@re=0.000/5/1.00 coef_merge@re=0.000/5/1.00 probe@re=0.007/15/1.94 clqext=0.001/5/1.00 qprobe@re=0.001/1
+neos8_t1_aj.log:   0.435 MIP_FOLD: no fold (n 23228 m 46324) in 0.153s (reason line 526, ratio 0.999)
+neos8_t1_aj.log:   1.216 MIP: PRECHAIN L: 1-thread FJ + Local-MIP before the first presolve LCG round 0.03s (cap 5.00s): solution -6.5000000000e2 (0.78s)
+neos8_t1_aj.log:   1.217 MIP: PRECHAIN L: incumbent -6.5000000000e2 to the presolve LCG
+neos8_t1_aj.log:   2.462 MIP: PRELCG round 1: budget 4.828e8 ticks (probing share 0.500), used 3.937e8 (probing 2.414e8, conflict learning 1.523e8); probing moves 806 columns (0 units, 1147974 pairs, 0 equivalences), conflict learning 672 conflicts in 22 calls (learned 0 units, 0 pairs, 0 longer); a
+neos8_t1_aj.log:   2.668 MIP: LP probing pass 1: 43 candidates, 0 fixings (16 LPs, 320 iters, 0.12s)
+neos8_t1_aj.log:   2.668 MIP: LP probing: root LP 0.01s (70 iters, size 51801), tried 8, fixed 0, basis passed false, total 390 iters 0.12s, ticks first 8.227e6 children 2.717e9
+neos8_t1_aj.log:   4.022 MIP: probing: 1374 of 1374 binaries probed (1 passes), 0 fixed, 0 bounds tightened, 233030 implications (1.35s, cpu 0.00s, work 0, pwork 587588442, chg 0)
+neos8_t1_aj.log:   5.248 MIP: probing: 1374 of 1374 binaries probed (1 passes), 0 fixed, 0 bounds tightened, 233030 implications (1.22s, cpu 0.49s, work 33723315, pwork 633279693, chg 3370782)
+neos8_t1_aj.log:   5.728 MIP: probing: 716 of 716 binaries probed (1 passes), 0 fixed, 0 bounds tightened, 182210 implications (0.43s, cpu 0.14s, work 6117760, pwork 204793722, chg 811884)
+neos8_t1_aj.log:   6.035 MIP: probing: 556 of 556 binaries probed (1 passes), 0 fixed, 0 bounds tightened, 161250 implications (0.29s, cpu 0.09s, work 2427026, pwork 135962791, chg 482952)
+neos8_t1_aj.log:   6.090 MIP: symmetry: none (0.01s, work 69857, search 0, verify 0, detect 0.01s, refine 0.00s, log work 69857)
+neos8_t1_aj.log:   6.090 PRETIME total=5.655 cores=0.99 m=4457 n=23228 nnz=14751 free=560 build=0.003/1/1.00 reduce=0.058/1/1.00 coef_merge=0.031/1/1.00 build@re=0.010/13/1.00 reduce@re=0.159/13/0.97 coef_merge@re=0.038/13/0.99 qprobe@re=0.289/1/1.00 probe@re=9.195/32/0.99 clqext@re=0.004/8/1.00 lpp
+neos8_t1_aj.log:   6.206 MIP: PRELCG summary: secs 1.246 rounds 1 closed - front_secs 0.192
+neos8_t1_aj.log:   6.206 MIP: PRECHAIN L summary: incumbents to the LCG 1 (first at 0.78s), LCG under the cutoff: 672 conflicts, 0 learned (0 units), LCG solutions to Local-MIP 0, cutoff-based LCG bounds to FJ 0, LP probing with a cutoff 0 (children cut by the cutoff 0, reduced-cost fixings 0)
+neos8_t1_def.log:   0.689 MIP_FOLD: no fold (n 23228 m 46324) in 0.156s (reason line 526, ratio 0.999)
+neos8_t1_def.log:   1.413 MIP: LP probing pass 1: 57 candidates, 0 fixings (16 LPs, 719 iters, 0.16s)
+neos8_t1_def.log:   1.414 MIP: LP probing: root LP 0.01s (93 iters, size 54183), tried 8, fixed 0, basis passed false, total 812 iters 0.16s, ticks first 1.139e7 children 3.218e9
+neos8_t1_def.log:   3.035 MIP: probing: 1656 of 1656 binaries probed (1 passes), 0 fixed, 0 bounds tightened, 251810 implications (1.62s, cpu 0.00s, work 0, pwork 803610158, chg 0)
+neos8_t1_def.log:   4.429 MIP: probing: 1656 of 1656 binaries probed (1 passes), 0 fixed, 0 bounds tightened, 251810 implications (1.39s, cpu 0.68s, work 48796211, pwork 870273375, chg 4936606)
+neos8_t1_def.log:   4.910 MIP: probing: 884 of 884 binaries probed (1 passes), 0 fixed, 0 bounds tightened, 205250 implications (0.42s, cpu 0.23s, work 13120258, pwork 294433423, chg 1212756)
+neos8_t1_def.log:   5.185 MIP: probing: 556 of 556 binaries probed (1 passes), 0 fixed, 0 bounds tightened, 161250 implications (0.25s, cpu 0.09s, work 2427026, pwork 135962791, chg 482952)
+neos8_t1_def.log:   5.294 MIP: symmetry: none (0.01s, work 42215, search 0, verify 0, detect 0.01s, refine 0.00s, log work 42215)
+neos8_t1_def.log:   5.294 PRETIME total=4.605 cores=1.00 m=1352 n=23228 nnz=5436 free=560 build=0.003/1/0.99 reduce=0.053/1/1.00 coef_merge=0.030/1/1.00 build@re=0.009/8/1.00 reduce@re=0.133/8/1.00 coef_merge@re=0.036/8/1.00 qprobe@re=0.290/1/1.00 probe@re=10.407/20/1.00 clqext@re=0.002/4/1.00 lppro
+neos8_t4_aj.log:   0.408 MIP_FOLD: no fold (n 23228 m 46324) in 0.134s (reason line 526, ratio 0.999)
+neos8_t4_aj.log:   1.101 MIP: PRECHAIN: started 3 FJ/Local-MIP threads on the problem in the presolve (6774 rows, 1660 free columns, 0.69s)
+neos8_t4_aj.log:   1.153 MIP: PRECHAIN L: incumbent -1.1460000000e3 to the presolve LCG
+neos8_t4_aj.log:   1.154 MIP: PRECHAIN: cutoff -1.146000e3 propagation: 0 bounds tightened (0.001s)
+neos8_t4_aj.log:   1.173 MIP: PRECHAIN: cutoff -1.582000e3 propagation: 0 bounds tightened (0.001s)
+neos8_t4_aj.log:   1.179 MIP: PRECHAIN: cutoff -1.772000e3 propagation: 0 bounds tightened (0.002s)
+neos8_t4_aj.log:   1.249 MIP: PRECHAIN: cutoff -1.779000e3 propagation: 0 bounds tightened (0.002s)
+neos8_t4_aj.log:   1.324 MIP: PRECHAIN: cutoff -1.833000e3 propagation: 0 bounds tightened (0.001s)
+neos8_t4_aj.log:   1.336 MIP: PRECHAIN: cutoff -1.952000e3 propagation: 0 bounds tightened (0.001s)
+neos8_t4_aj.log:   1.493 MIP: PRECHAIN: cutoff -1.958000e3 propagation: 0 bounds tightened (0.001s)
+neos8_t4_aj.log:   1.611 MIP: PRECHAIN: cutoff -1.962000e3 propagation: 0 bounds tightened (0.001s)
+neos8_t4_aj.log:   1.790 MIP: PRECHAIN: cutoff -1.970000e3 propagation: 0 bounds tightened (0.001s)
+neos8_t4_aj.log:   2.001 MIP: PRECHAIN: cutoff -2.170000e3 propagation: 0 bounds tightened (0.001s)
+neos8_t4_aj.log:   2.064 MIP: PRECHAIN: cutoff -2.172000e3 propagation: 0 bounds tightened (0.001s)
+neos8_t4_aj.log:   2.454 MIP: PRELCG round 1: budget 4.828e8 ticks (probing share 0.500), used 3.937e8 (probing 2.414e8, conflict learning 1.523e8); probing moves 806 columns (0 units, 1147974 pairs, 0 equivalences), conflict learning 672 conflicts in 22 calls (learned 0 units, 0 pairs, 0 longer); a
+neos8_t4_aj.log:   2.821 MIP: LP probing pass 1: 43 candidates, 30 fixings (86 LPs, 1532 iters, 0.29s)
+neos8_t4_aj.log:   2.832 MIP: LP probing: root LP 0.01s (70 iters, size 51801), tried 43, fixed 30, basis passed true, total 1605 iters 0.30s, ticks first 8.227e6 children 1.474e10
+neos8_t4_aj.log:   2.832 MIP: LP probing: PRECHAIN L: cutoff -3.7189962810e3 (first LP -3.7250000000e3): reduced-cost fixings 206, columns with a child cut by the cutoff 29
+neos8_t4_aj.log:   2.844 MIP: PRECHAIN: the FJ/Local-MIP threads move to the smaller problem in the presolve (6774 -> 8 rows, 1660 -> 9 free columns, 2.44s)
+neos8_t4_aj.log:   2.854 MIP: probing: 7 of 7 binaries probed (1 passes), 0 fixed, 0 bounds tightened, 84 implications (0.01s, cpu 0.00s, work 0, pwork 35392, chg 0)
+neos8_t4_aj.log:   2.856 MIP: probing: 7 of 7 binaries probed (1 passes), 0 fixed, 0 bounds tightened, 84 implications (0.00s, cpu 0.00s, work 752, pwork 36292, chg 224)
+neos8_t4_aj.log:   2.867 MIP: PRECHAIN: the FJ/Local-MIP threads move to the smaller problem in the presolve (8 -> 2 rows, 9 -> 3 free columns, 2.46s)
+neos8_t4_aj.log:   2.868 MIP: probing: 1 of 1 binaries probed (1 passes), 0 fixed, 0 bounds tightened, 0 implications (0.00s, cpu 0.00s, work 0, pwork 664, chg 0)
+neos8_t4_aj.log:   2.884 MIP: symmetry: none (0.01s, work 23238, search 0, verify 0, detect 0.01s, refine 0.00s, log work 23238)
+neos8_t4_aj.log:   2.884 PRETIME total=2.476 cores=3.11 m=2 n=23228 nnz=4 free=3 build=0.003/1/1.00 reduce=0.058/1/1.00 coef_merge=0.032/1/0.99 build@re=0.011/13/0.99 reduce@re=0.144/13/2.37 coef_merge@re=0.034/13/1.00 qprobe@re=0.282/1/1.00 probe@re=0.050/30/4.08 clqext@re=0.004/8/0.90 lpprobe_firs
+neos8_t4_aj.log:   2.886 MIP: PRECHAIN: the FJ/Local-MIP threads from the presolve continue at the root (restarts 0, 0.00s)
+neos8_t4_aj.log:   2.895 MIP: PRECHAIN: FJ problem (FJ_P3): rows 2 -> 2, free columns 3 -> 3 (2.49s)
+neos8_t4_aj.log:   2.895 MIP: PRECHAIN summary: found 12 improvements (first at 0.74s), dropped 0 when mapped to the root problem, injected 19, last tightened bounds 0, seeded outside 0
+neos8_t4_aj.log:   2.898 MIP: PRELCG summary: secs 1.303 rounds 1 closed - front_secs 0.189
+neos8_t4_aj.log:   2.898 MIP: PRECHAIN L summary: incumbents to the LCG 1 (first at 0.75s), LCG under the cutoff: 672 conflicts, 0 learned (0 units), LCG solutions to Local-MIP 1, cutoff-based LCG bounds to FJ 0, LP probing with a cutoff 1 (children cut by the cutoff 29, reduced-cost fixings 206)
+neos8_t4_def.log:   0.438 MIP_FOLD: no fold (n 23228 m 46324) in 0.138s (reason line 526, ratio 0.999)
+neos8_t4_def.log:   1.064 MIP: LP probing pass 1: 57 candidates, 0 fixings (16 LPs, 719 iters, 0.07s)
+neos8_t4_def.log:   1.064 MIP: LP probing: root LP 0.01s (93 iters, size 54183), tried 8, fixed 0, basis passed false, total 812 iters 0.07s, ticks first 1.139e7 children 3.218e9
+neos8_t4_def.log:   1.786 MIP: probing: 1656 of 1656 binaries probed (1 passes), 0 fixed, 0 bounds tightened, 251810 implications (0.72s, cpu 0.00s, work 0, pwork 803610158, chg 0)
+neos8_t4_def.log:   2.983 MIP: probing: 1656 of 1656 binaries probed (1 passes), 0 fixed, 0 bounds tightened, 251810 implications (1.19s, cpu 0.68s, work 48796211, pwork 870273375, chg 4936606)
+neos8_t4_def.log:   3.444 MIP: probing: 884 of 884 binaries probed (1 passes), 0 fixed, 0 bounds tightened, 205250 implications (0.40s, cpu 0.23s, work 13120258, pwork 294433423, chg 1212756)
+neos8_t4_def.log:   3.754 MIP: probing: 556 of 556 binaries probed (1 passes), 0 fixed, 0 bounds tightened, 161250 implications (0.28s, cpu 0.09s, work 2427026, pwork 135962791, chg 482952)
+neos8_t4_def.log:   3.866 MIP: symmetry: none (0.01s, work 42215, search 0, verify 0, detect 0.01s, refine 0.00s, log work 42215)
+neos8_t4_def.log:   3.866 PRETIME total=3.428 cores=1.94 m=1352 n=23228 nnz=5436 free=560 build=0.002/1/1.00 reduce=0.051/1/1.00 coef_merge=0.029/1/1.00 build@re=0.009/8/1.00 reduce@re=0.134/8/0.99 coef_merge@re=0.036/8/1.00 qprobe@re=0.284/1/1.00 probe@re=7.142/20/2.23 clqext@re=0.002/4/1.00 lpprob
+physiciansched6-2_t1_aj.log:   1.740 MIP_FOLD: n 111827 -> 67576, m 168336 -> 135889 (ints 109346 -> 65421, int groups 4466 with 48391 cols, bip cols 324, bip rows 2369, neg cols 0, absorbed 135900) in 1.150s
+physiciansched6-2_t1_aj.log:   7.236 MIP: PRECHAIN L: 1-thread FJ + Local-MIP before the first presolve LCG round 5.00s (cap 5.00s): no solution (5.50s)
+physiciansched6-2_t1_aj.log:  10.080 MIP: PRELCG round 1: budget 2.082e8 ticks (probing share 0.500), used 2.082e8 (probing 1.588e7, conflict learning 1.923e8); probing moves 5444 columns (180 units, 78789 pairs, 8 equivalences), conflict learning 9832 conflicts in 1 calls (learned 28 units, 6 pairs
+physiciansched6-2_t1_aj.log:  16.358 MIP: PRELCG round 2: budget 5.322e7 ticks (probing share 1.000), used 5.323e7 (probing 3.615e5, conflict learning 5.284e7); probing moves 179 columns (0 units, 2008 pairs, 0 equivalences), conflict learning 3212 conflicts in 1 calls (learned 0 units, 5 pairs, 320
+physiciansched6-2_t1_aj.log:  23.810 MIP: LP probing pass 1: 891 candidates, 1 fixings (64 LPs, 7311 iters, 7.45s)
+physiciansched6-2_t1_aj.log:  23.894 MIP: LP probing: root LP 0.80s (3736 iters, size 113662), tried 32, fixed 1, basis passed true, total 11096 iters 7.53s, ticks first 8.401e8 children 2.852e10
+physiciansched6-2_t1_aj.log:  49.025 MIP: PRELCG round 3: budget 2.140e9 ticks (probing share 1.000), used 1.356e9 (probing 1.236e7, conflict learning 1.344e9); probing moves 4416 columns (2 units, 57548 pairs, 1 equivalences), conflict learning 84303 conflicts in 1 calls (learned 14 units, 24 pairs
+physiciansched6-2_t1_aj.log:  49.073 MIP: PRECHAIN L: incumbent 5.1625000000e4 to the presolve LCG
+physiciansched6-2_t1_aj.log:  49.125 MIP: PRELCG round 4: budget 5.219e7 ticks (probing share 1.000), used 2.085e4 (probing 8.991e2, conflict learning 0.000e0); probing moves 2 columns (0 units, 6 pairs, 0 equivalences), conflict learning 0 conflicts in 0 calls (learned 0 units, 0 pairs, 0 longer);
+physiciansched6-2_t1_aj.log:  49.290 MIP: probing: 4392 of 4392 binaries probed (1 passes), 0 fixed, 1 bounds tightened, 57470 implications (0.16s, cpu 0.00s, work 32306, pwork 28428015, chg 1787)
+physiciansched6-2_t1_aj.log:  49.407 MIP: probing: 4392 of 4392 binaries probed (1 passes), 0 fixed, 1 bounds tightened, 60223 implications (0.11s, cpu 0.01s, work 618263, pwork 29448415, chg 138181)
+physiciansched6-2_t1_aj.log:  49.755 PRETIME total=0.005 cores=0.96 m=2 n=4 nnz=8 free=0 build=0.000/1/0.99 reduce=0.000/1/1.00 coef_merge=0.000/1/1.00 qprobe=0.000/1/1.00 fj_early=0.004/1/0.97 hnfpre=0.000/1/0.39 @fj_early_start=0.000 @fj_early_end=0.004 @presolve_mip=0.004
+physiciansched6-2_t1_aj.log:  49.759 PRETIME total=0.004 cores=1.00 m=4 n=8 nnz=16 free=0 build=0.000/1/1.00 reduce=0.000/1/1.00 coef_merge=0.000/1/1.00 qprobe=0.000/1/1.00 fj_early=0.004/1/1.00 hnfpre=0.000/1/1.00 @fj_early_start=0.000 @fj_early_end=0.004 @presolve_mip=0.004
+physiciansched6-2_t1_aj.log:  49.763 PRETIME total=0.004 cores=0.95 m=4 n=8 nnz=16 free=0 build=0.000/1/1.00 reduce=0.000/1/1.00 coef_merge=0.000/1/1.00 qprobe=0.000/1/1.00 fj_early=0.004/1/0.94 hnfpre=0.000/1/1.00 @fj_early_start=0.000 @fj_early_end=0.004 @presolve_mip=0.004
+physiciansched6-2_t1_aj.log:  49.763 MIP: LP probing: root LP 0.00s (4 iters, size 50), tried 0, fixed 0, basis passed false, total 4 iters 0.00s, ticks first 2.863e4 children 0.000e0
+physiciansched6-2_t1_aj.log:  49.764 MIP: probing: 0 of 0 binaries probed (10 passes), 0 fixed, 0 bounds tightened, 0 implications (0.00s, cpu 0.00s, work 0, pwork 0, chg 0)
+physiciansched6-2_t1_aj.log:  49.764 MIP: symmetry: 5 generators, 1 orbits on 6 columns, 0 lex-leader rows (0.00s, work 377, search 0, verify 250, detect 0.00s, refine 0.00s, log work 377)
+physiciansched6-2_t1_aj.log:  49.764 PRETIME total=0.001 cores=1.88 m=9 n=9 nnz=32 free=9 build=0.000/1/1.00 reduce=0.000/1/1.00 coef_merge=0.000/1/0.99 qprobe=0.000/1/1.00 lpprobe_first=0.000/1 lpprobe=0.000/1/1.00 probe=0.000/3/1.00 hnfpre=0.000/1/0.99 clqext=0.000/1/1.00 sym=0.000/1/2.87 @presolv
+physiciansched6-2_t1_aj.log:  52.241 MIP: LP probing pass 1: 1051 candidates, 0 fixings (12 LPs, 2292 iters, 2.45s)
+physiciansched6-2_t1_aj.log:  52.242 MIP: LP probing: root LP 1.36s (5255 iters, size 44961), tried 6, fixed 0, basis passed true, total 7547 iters 2.45s, ticks first 1.095e9 children 2.796e9
+physiciansched6-2_t1_aj.log:  52.384 MIP: probing: 4296 of 4296 binaries probed (1 passes), 0 fixed, 0 bounds tightened, 59666 implications (0.14s, cpu 0.00s, work 37156, pwork 30490522, chg 5332)
+physiciansched6-2_t1_aj.log:  52.479 MIP: symmetry: 40 generators, 37 orbits on 100 columns, 0 lex-leader rows (0.05s, work 781587, search 0, verify 629482, detect 0.01s, refine 0.01s, log work 781587)
+physiciansched6-2_t1_aj.log:  52.479 PRETIME total=2.707 cores=1.00 m=6631 n=4825 nnz=33507 free=4819 build=0.001/1/1.00 reduce=0.011/1/1.00 coef_merge=0.003/1/1.00 qprobe=0.002/1/1.00 lpprobe_first=1.364/1 lpprobe=2.449/1/1.00 probe=0.421/3/1.00 hnfpre=0.002/1/1.00 clqext=0.010/1/0.99 sym=0.046/1/0
+physiciansched6-2_t1_aj.log:  66.371 MIP: PRELCG summary: secs 34.215 rounds 4 closed - front_secs 0.293
+physiciansched6-2_t1_aj.log:  66.371 MIP: PRECHAIN L summary: incumbents to the LCG 1 (first at 47.33s), LCG under the cutoff: 0 conflicts, 0 learned (0 units), LCG solutions to Local-MIP 0, cutoff-based LCG bounds to FJ 0, LP probing with a cutoff 0 (children cut by the cutoff 0, reduced-cost fixin
+physiciansched6-2_t1_def.log:   2.358 MIP_FOLD: n 111827 -> 67576, m 168336 -> 135889 (ints 109346 -> 65421, int groups 4466 with 48391 cols, bip cols 324, bip rows 2369, neg cols 0, absorbed 135900) in 0.996s
+physiciansched6-2_t1_def.log:   5.803 MIP: LP probing pass 1: 1908 candidates, 0 fixings (6 LPs, 338 iters, 3.21s)
+physiciansched6-2_t1_def.log:   5.803 MIP: LP probing: root LP 2.77s (6594 iters, size 124873), tried 3, fixed 0, basis passed true, total 6932 iters 3.21s, ticks first 2.054e9 children 3.817e9
+physiciansched6-2_t1_def.log:   6.104 MIP: probing: 5444 of 5623 binaries probed (1 passes), 1 fixed, 180 bounds tightened, 77450 implications (0.29s, cpu 0.00s, work 108153, pwork 39210380, chg 19423)
+physiciansched6-2_t1_def.log:   6.274 MIP: probing: 5444 of 5623 binaries probed (1 passes), 1 fixed, 180 bounds tightened, 97926 implications (0.17s, cpu 0.02s, work 1182440, pwork 48387515, chg 224805)
+physiciansched6-2_t1_def.log:   6.498 MIP: probing: 5443 of 5443 binaries probed (1 passes), 0 fixed, 0 bounds tightened, 77885 implications (0.19s, cpu 0.00s, work 0, pwork 38199704, chg 0)
+physiciansched6-2_t1_def.log:   6.714 MIP: probing: 4421 of 4421 binaries probed (1 passes), 0 fixed, 0 bounds tightened, 56700 implications (0.14s, cpu 0.00s, work 0, pwork 27774606, chg 0)
+physiciansched6-2_t1_def.log:   6.908 PRETIME total=0.005 cores=0.98 m=2 n=4 nnz=8 free=0 build=0.000/1/0.99 reduce=0.000/1/1.00 coef_merge=0.000/1/1.00 qprobe=0.000/1/1.00 fj_early=0.004/1/0.97 hnfpre=0.000/1/1.00 @fj_early_start=0.000 @fj_early_end=0.005 @presolve_mip=0.005
+physiciansched6-2_t4_aj.log:   1.567 MIP_FOLD: n 111827 -> 67576, m 168336 -> 135889 (ints 109346 -> 65421, int groups 4466 with 48391 cols, bip cols 324, bip rows 2369, neg cols 0, absorbed 135900) in 0.985s
+physiciansched6-2_t4_aj.log:   2.114 MIP: PRECHAIN: started 3 FJ/Local-MIP threads on the problem in the presolve (12095 rows, 6159 free columns, 0.55s)
+physiciansched6-2_t4_aj.log:   5.321 MIP: PRELCG round 1: budget 2.082e8 ticks (probing share 0.500), used 2.082e8 (probing 1.588e7, conflict learning 1.923e8); probing moves 5444 columns (180 units, 78789 pairs, 8 equivalences), conflict learning 9832 conflicts in 1 calls (learned 28 units, 6 pairs
+physiciansched6-2_t4_aj.log:   6.741 MIP: PRECHAIN: cutoff 5.042500e4 propagation: 536 bounds tightened (0.004s)
+physiciansched6-2_t4_aj.log:   7.138 MIP: PRECHAIN: cutoff 5.040383e4 propagation: 536 bounds tightened (0.004s)
+physiciansched6-2_t4_aj.log:   7.338 MIP: PRECHAIN: cutoff 5.037823e4 propagation: 536 bounds tightened (0.003s)
+physiciansched6-2_t4_aj.log:   7.538 MIP: PRECHAIN: cutoff 5.034418e4 propagation: 536 bounds tightened (0.003s)
+physiciansched6-2_t4_aj.log:   7.738 MIP: PRECHAIN: cutoff 5.031881e4 propagation: 536 bounds tightened (0.003s)
+physiciansched6-2_t4_aj.log:   7.746 MIP: PRECHAIN: cutoff 5.031358e4 propagation: 536 bounds tightened (0.004s)
+physiciansched6-2_t4_aj.log:   7.935 MIP: PRECHAIN: cutoff 5.027777e4 propagation: 536 bounds tightened (0.004s)
+physiciansched6-2_t4_aj.log:   8.096 MIP: PRECHAIN: cutoff 5.026007e4 propagation: 536 bounds tightened (0.003s)
+physiciansched6-2_t4_aj.log:   8.123 MIP: PRECHAIN: cutoff 5.022892e4 propagation: 536 bounds tightened (0.003s)
+physiciansched6-2_t4_aj.log:   8.312 MIP: PRECHAIN: cutoff 5.009833e4 propagation: 536 bounds tightened (0.004s)
+physiciansched6-2_t4_aj.log:   8.500 MIP: PRECHAIN: cutoff 5.007950e4 propagation: 536 bounds tightened (0.003s)
+physiciansched6-2_t4_aj.log:   8.689 MIP: PRECHAIN: cutoff 5.005767e4 propagation: 536 bounds tightened (0.004s)
+physiciansched6-2_t4_aj.log:   8.729 MIP: PRECHAIN: cutoff 5.004766e4 propagation: 536 bounds tightened (0.003s)
+physiciansched6-2_t4_aj.log:   8.933 MIP: PRECHAIN: cutoff 5.002784e4 propagation: 536 bounds tightened (0.004s)
+physiciansched6-2_t4_aj.log:   9.249 MIP: PRECHAIN: cutoff 4.997944e4 propagation: 536 bounds tightened (0.005s)
+physiciansched6-2_t4_aj.log:   9.523 MIP: PRECHAIN: cutoff 4.992988e4 propagation: 536 bounds tightened (0.004s)
+physiciansched6-2_t4_aj.log:   9.724 MIP: PRECHAIN: cutoff 4.991122e4 propagation: 536 bounds tightened (0.003s)
+physiciansched6-2_t4_aj.log:   9.925 MIP: PRECHAIN: cutoff 4.990284e4 propagation: 536 bounds tightened (0.004s)
+physiciansched6-2_t4_aj.log:  10.176 MIP: PRECHAIN: cutoff 4.989545e4 propagation: 536 bounds tightened (0.003s)
+physiciansched6-2_t4_aj.log:  10.404 MIP: PRECHAIN: cutoff 4.972500e4 propagation: 536 bounds tightened (0.003s)
+physiciansched6-2_t4_aj.log:  11.768 MIP: PRELCG round 2: budget 5.322e7 ticks (probing share 1.000), used 5.323e7 (probing 3.615e5, conflict learning 5.284e7); probing moves 179 columns (0 units, 2008 pairs, 0 equivalences), conflict learning 3212 conflicts in 1 calls (learned 0 units, 5 pairs, 320
+physiciansched6-2_t4_aj.log:  16.331 MIP: LP probing pass 1: 891 candidates, 1 fixings (64 LPs, 7311 iters, 4.56s)
+physiciansched6-2_t4_aj.log:  16.423 MIP: LP probing: root LP 0.92s (3736 iters, size 113662), tried 32, fixed 1, basis passed true, total 11096 iters 4.65s, ticks first 8.401e8 children 2.852e10
+physiciansched6-2_t4_aj.log:  16.425 MIP: LP probing: PRECHAIN L: cutoff 4.9725049725e4 (first LP 4.6619250000e4): reduced-cost fixings 0, columns with a child cut by the cutoff 0
+physiciansched6-2_t4_aj.log:  16.463 MIP: PRECHAIN L: incumbent 4.9725000000e4 to the presolve LCG
+physiciansched6-2_t4_aj.log:  31.255 MIP: PRECHAIN: cutoff 4.962341e4 propagation: 536 bounds tightened (0.004s)
+physiciansched6-2_t4_aj.log:  31.563 MIP: PRECHAIN: cutoff 4.960376e4 propagation: 536 bounds tightened (0.003s)
+physiciansched6-2_t4_aj.log:  31.592 MIP: PRECHAIN: cutoff 4.952500e4 propagation: 536 bounds tightened (0.003s)
+physiciansched6-2_t4_aj.log:  32.101 MIP: PRECHAIN: cutoff 4.952401e4 propagation: 536 bounds tightened (0.003s)
+physiciansched6-2_t4_aj.log:  32.405 MIP: PRECHAIN: cutoff 4.951490e4 propagation: 536 bounds tightened (0.004s)
+physiciansched6-2_t4_aj.log:  32.768 MIP: PRECHAIN: cutoff 4.951411e4 propagation: 536 bounds tightened (0.003s)
+physiciansched6-2_t4_aj.log:  32.807 MIP: PRECHAIN: cutoff 4.949391e4 propagation: 536 bounds tightened (0.004s)
+physiciansched6-2_t4_aj.log:  33.212 MIP: PRECHAIN: cutoff 4.946363e4 propagation: 536 bounds tightened (0.003s)
+physiciansched6-2_t4_aj.log:  33.618 MIP: PRECHAIN: cutoff 4.945057e4 propagation: 536 bounds tightened (0.003s)
+physiciansched6-2_t4_aj.log:  33.973 MIP: PRECHAIN: cutoff 4.942500e4 propagation: 536 bounds tightened (0.003s)
+physiciansched6-2_t4_aj.log:  37.257 MIP: PRECHAIN: cutoff 4.942500e4 propagation: 536 bounds tightened (0.003s)
+physiciansched6-2_t4_aj.log:  39.716 MIP: PRECHAIN: cutoff 4.932500e4 propagation: 536 bounds tightened (0.004s)
+physiciansched6-2_t4_aj.log:  41.501 MIP: PRELCG round 3: budget 2.140e9 ticks (probing share 1.000), used 1.356e9 (probing 1.236e7, conflict learning 1.344e9); probing moves 4416 columns (2 units, 57548 pairs, 1 equivalences), conflict learning 84303 conflicts in 1 calls (learned 14 units, 24 pairs
+physiciansched6-2_t4_aj.log:  41.553 MIP: PRECHAIN: the FJ/Local-MIP threads move to the smaller problem in the presolve (12095 -> 9813 rows, 6159 -> 4926 free columns, 39.99s)
+physiciansched6-2_t4_aj.log:  41.555 MIP: PRECHAIN L: incumbent 4.9325000000e4 to the presolve LCG
+physiciansched6-2_t4_aj.log:  41.605 MIP: PRELCG round 4: budget 5.219e7 ticks (probing share 1.000), used 2.085e4 (probing 8.991e2, conflict learning 0.000e0); probing moves 2 columns (0 units, 6 pairs, 0 equivalences), conflict learning 0 conflicts in 0 calls (learned 0 units, 0 pairs, 0 longer);
+physiciansched6-2_t4_aj.log:  41.790 MIP: probing: 4392 of 4392 binaries probed (1 passes), 0 fixed, 1 bounds tightened, 57470 implications (0.18s, cpu 0.00s, work 32306, pwork 28428015, chg 1787)
+physiciansched6-2_t4_aj.log:  41.889 MIP: probing: 4392 of 4392 binaries probed (1 passes), 0 fixed, 1 bounds tightened, 60223 implications (0.10s, cpu 0.01s, work 618263, pwork 29448415, chg 138181)
+physiciansched6-2_t4_aj.log:  42.206 PRETIME total=0.005 cores=5.11 m=2 n=4 nnz=8 free=0 build=0.000/1/0.99 reduce=0.000/1/1.00 coef_merge=0.000/1/1.00 qprobe=0.000/1/4.13 fj_early=0.005/1/4.53 hnfpre=0.000/1/71.98 @fj_early_start=0.000 @fj_early_end=0.005 @presolve_mip=0.005
+physiciansched6-2_t4_aj.log:  42.210 PRETIME total=0.004 cores=3.94 m=4 n=8 nnz=16 free=0 build=0.000/1/1.77 reduce=0.000/1/1.00 coef_merge=0.000/1/1.00 qprobe=0.000/1/3.37 fj_early=0.004/1/4.07 hnfpre=0.000/1/1.00 @fj_early_start=0.000 @fj_early_end=0.004 @presolve_mip=0.004
+physiciansched6-2_t4_aj.log:  42.214 PRETIME total=0.004 cores=3.95 m=4 n=8 nnz=16 free=0 build=0.000/1/1.45 reduce=0.000/1/1.00 coef_merge=0.000/1/1.00 qprobe=0.000/1/2.61 fj_early=0.004/1/4.09 hnfpre=0.000/1/0.99 @fj_early_start=0.000 @fj_early_end=0.004 @presolve_mip=0.004
+physiciansched6-2_t4_aj.log:  42.214 MIP: LP probing: root LP 0.00s (4 iters, size 50), tried 0, fixed 0, basis passed false, total 4 iters 0.00s, ticks first 2.863e4 children 0.000e0
+physiciansched6-2_t4_aj.log:  42.214 MIP: probing: 0 of 0 binaries probed (10 passes), 0 fixed, 0 bounds tightened, 0 implications (0.00s, cpu 0.00s, work 0, pwork 0, chg 0)
+physiciansched6-2_t4_aj.log:  42.215 MIP: symmetry: 5 generators, 1 orbits on 6 columns, 0 lex-leader rows (0.00s, work 377, search 0, verify 250, detect 0.00s, refine 0.00s, log work 377)
+physiciansched6-2_t4_aj.log:  42.215 PRETIME total=0.001 cores=3.09 m=9 n=9 nnz=32 free=9 build=0.000/1/1.28 reduce=0.000/1/1.00 coef_merge=0.000/1/1.00 qprobe=0.000/1/3.54 lpprobe_first=0.000/1 lpprobe=0.000/1/4.38 probe=0.000/3/6.58 hnfpre=0.000/1/1.00 clqext=0.000/1/1.14 sym=0.000/1/1.23 @presolv
+physiciansched6-2_t4_aj.log:  42.219 MIP: PRECHAIN summary: found 32 improvements (first at 5.17s), dropped 0 when mapped to the root problem, injected 43, last tightened bounds 536, seeded outside 0
+physiciansched6-2_t4_aj.log:  44.215 MIP: LP probing pass 1: 1051 candidates, 0 fixings (12 LPs, 2292 iters, 1.97s)
+physiciansched6-2_t4_aj.log:  44.215 MIP: LP probing: root LP 1.27s (5255 iters, size 44961), tried 6, fixed 0, basis passed true, total 7547 iters 1.97s, ticks first 1.095e9 children 2.796e9
+physiciansched6-2_t4_aj.log:  44.310 MIP: probing: 4296 of 4296 binaries probed (1 passes), 0 fixed, 0 bounds tightened, 59666 implications (0.09s, cpu 0.00s, work 37156, pwork 30490522, chg 5332)
+physiciansched6-2_t4_aj.log:  44.399 MIP: symmetry: 40 generators, 37 orbits on 100 columns, 0 lex-leader rows (0.04s, work 781587, search 0, verify 629482, detect 0.01s, refine 0.01s, log work 781587)
+physiciansched6-2_t4_aj.log:  44.399 PRETIME total=2.172 cores=1.26 m=6631 n=4825 nnz=33507 free=4819 build=0.001/1/1.00 reduce=0.010/1/1.00 coef_merge=0.002/1/1.00 qprobe=0.002/1/1.00 lpprobe_first=1.270/1 lpprobe=1.968/1/1.24 probe=0.278/3/2.01 hnfpre=0.002/1/1.00 clqext=0.010/1/1.00 sym=0.044/1/1
+physiciansched6-2_t4_aj.log:  66.971 MIP: PRELCG summary: secs 34.654 rounds 4 closed - front_secs 0.347
+physiciansched6-2_t4_aj.log:  66.971 MIP: PRECHAIN L summary: incumbents to the LCG 2 (first at 14.90s), LCG under the cutoff: 0 conflicts, 0 learned (0 units), LCG solutions to Local-MIP 0, cutoff-based LCG bounds to FJ 0, LP probing with a cutoff 1 (children cut by the cutoff 0, reduced-cost fixin
+physiciansched6-2_t4_def.log:   1.711 MIP_FOLD: n 111827 -> 67576, m 168336 -> 135889 (ints 109346 -> 65421, int groups 4466 with 48391 cols, bip cols 324, bip rows 2369, neg cols 0, absorbed 135900) in 1.148s
+physiciansched6-2_t4_def.log:   4.836 MIP: LP probing pass 1: 1908 candidates, 0 fixings (6 LPs, 338 iters, 2.91s)
+physiciansched6-2_t4_def.log:   4.837 MIP: LP probing: root LP 2.60s (6594 iters, size 124873), tried 3, fixed 0, basis passed true, total 6932 iters 2.91s, ticks first 2.054e9 children 3.817e9
+physiciansched6-2_t4_def.log:   4.996 MIP: probing: 5444 of 5623 binaries probed (1 passes), 1 fixed, 180 bounds tightened, 77450 implications (0.15s, cpu 0.00s, work 108153, pwork 39210380, chg 19423)
+physiciansched6-2_t4_def.log:   5.128 MIP: probing: 5444 of 5623 binaries probed (1 passes), 1 fixed, 180 bounds tightened, 97926 implications (0.13s, cpu 0.02s, work 1182440, pwork 48387515, chg 224805)
+physiciansched6-2_t4_def.log:   5.247 MIP: probing: 5443 of 5443 binaries probed (1 passes), 0 fixed, 0 bounds tightened, 77885 implications (0.08s, cpu 0.00s, work 0, pwork 38199704, chg 0)
+physiciansched6-2_t4_def.log:   5.384 MIP: probing: 4421 of 4421 binaries probed (1 passes), 0 fixed, 0 bounds tightened, 56700 implications (0.06s, cpu 0.00s, work 0, pwork 27774606, chg 0)
+physiciansched6-2_t4_def.log:   5.595 PRETIME total=0.005 cores=2.82 m=2 n=4 nnz=8 free=0 build=0.000/1/0.99 reduce=0.000/1/1.00 coef_merge=0.000/1/1.00 qprobe=0.000/1/1.00 fj_early=0.004/1/2.96 hnfpre=0.000/1/1.00 @fj_early_start=0.000 @fj_early_end=0.004 @presolve_mip=0.004

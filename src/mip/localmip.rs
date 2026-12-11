@@ -652,6 +652,37 @@ impl<'a> LocalMip<'a> {
         self.s.vset.len()
     }
 
+    /// 試作 `ENOMOTO_MIP_LSUNIFY` ([`super::lsunify`]): 今の点
+    pub(super) fn x(&self) -> &[f64] {
+        &self.s.x
+    }
+
+    /// 試作 `ENOMOTO_MIP_LSUNIFY`: 外 (FJ の腕) で動いた列の値を当てる (境界に収める。同じ値なら何もしない)。手を当てたのと同じに
+    /// 活動量・違反の集合・タブーを直す (手間は列の長さ)
+    pub(super) fn set_values(&mut self, ch: &[(usize, f64)]) {
+        for &(j, v) in ch {
+            let v = v.clamp(self.s.lo[j], self.s.up[j]);
+            if v != self.s.x[j] {
+                self.s.apply(j, v, self.step);
+            }
+        }
+    }
+
+    /// 試作 `ENOMOTO_MIP_LSUNIFY`: 問題の行 `r` の重み
+    pub(super) fn row_weight(&self, r: usize) -> f64 {
+        self.s.w[r]
+    }
+
+    /// 試作 `ENOMOTO_MIP_LSUNIFY`: 問題の行 `r` の重みを `dw` 増やす (FJ の腕で上がった分を分け合う)
+    pub(super) fn add_row_weight(&mut self, r: usize, dw: f64) {
+        self.s.w[r] += dw;
+    }
+
+    /// 試作 `ENOMOTO_MIP_LSUNIFY`: 今の点の違反の量の和 (問題の行ごとに `scale[r]` を掛ける。目的の行は数えない)
+    pub(super) fn scaled_violation(&self, scale: &[f64]) -> f64 {
+        (0..self.s.p.m).map(|r| self.s.viol_at(r, self.s.act[r]) * scale[r]).sum()
+    }
+
     /// やり直し (restart) の回数
     pub(super) fn restarts(&self) -> u64 {
         self.restarts
@@ -722,6 +753,13 @@ impl<'a> LocalMip<'a> {
         self.run_to(Instant::now() + std::time::Duration::from_secs_f64(secs), tk_end, stop, on_sol);
     }
 
+    /// 試作 `ENOMOTO_MIP_LSUNIFY` の `r` ([`super::lsunify`]): 手間 ([`crate::ticks::total`]) を `work` だけ使うまで (か `stop` まで) 探す。
+    /// 壁時計を見ないので、止まる点は手間だけで決まる (1 スレッドの決定性を保つ)
+    pub(super) fn run_work(&mut self, work: f64, stop: Option<&std::sync::atomic::AtomicBool>, on_sol: &dyn Fn(&[f64])) {
+        let tk_end = crate::ticks::total() + work.max(0.0);
+        self.run_to(Instant::now() + std::time::Duration::from_secs(86_400), Some(tk_end), stop, on_sol);
+    }
+
     fn run_to(&mut self, t_end: Instant, tk_end: Option<f64>, stop: Option<&std::sync::atomic::AtomicBool>, on_sol: &dyn Fn(&[f64])) {
         let past_end = || match tk_end { Some(e) => crate::ticks::total() >= e, None => Instant::now() >= t_end };
         if self.done {
@@ -745,7 +783,8 @@ impl<'a> LocalMip<'a> {
         // 非零から選ぶので、選ばれる列の長さの期待は Σ len² / Σ len で、密な列があると平均の長さよりずっと長い (app1-1 は平均 7.4 に対し 429)。
         // 数えないと手間の期限で止める robust FJ・早めの FJ/Local-MIP (`ENOMOTO_MIP_TICKS` の `f`) で手間が実時間の 1/14 になり、
         // 上限 3.6 秒が 10 倍の安全網の 36 秒まで回った
-        let score_ticks = env_str!("ENOMOTO_MIP_LMIP_SCORE_TICKS").is_some_and(|v| v != "0");
+        // [`crate::ticks::tickfill`] の `s` も同じ
+        let score_ticks = env_str!("ENOMOTO_MIP_LMIP_SCORE_TICKS").is_some_and(|v| v != "0") || crate::ticks::tickfill('s');
         let realticks = env_str!("ENOMOTO_MIP_LMIP_REALTICKS").is_some_and(|v| v != "0");
         let mut col_counted = self.s.col_work.get();
         // `ENOMOTO_MIP_LMIP2=文字` (試作、既定では使わない。本家 Local-MIP に寄せる): `b` = 暫定解の後、目的の行が違反していれば
@@ -1643,7 +1682,8 @@ pub(super) fn chain_move_hash<V: ChainView + ?Sized>(v: &mut V, i: usize, max_de
     let use_abort = env_str!("ENOMOTO_MIP_NO_CHAIN_ABORT").is_none();
     // 試作 `ENOMOTO_MIP_TICKS` の `j` (手間の時計): 打ち切りを見るたびに、その間の手数 (`effort`) × `ENOMOTO_T_MIP_CHAIN_EFFORT_TICKS` (4) を
     // ヒューリスティクスの手間に足す (連鎖の手の探索は他に手間を数えない)
-    let vc = crate::ticks::vclock() || COUNT_CHAIN.with(|c| c.get());
+    // [`crate::ticks::tickfill`] の `c`: どの道でも数える
+    let vc = crate::ticks::vclock() || COUNT_CHAIN.with(|c| c.get()) || crate::ticks::tickfill('c');
     let effort_seen = std::cell::Cell::new(0u64);
     let chain_k = tunable!("ENOMOTO_T_MIP_CHAIN_EFFORT_TICKS", 4u64, u64);
     let aborted = |evals: &mut u32, effort: u64| {
@@ -1902,7 +1942,8 @@ pub(super) fn chain_move_fast<V: ChainView + ?Sized>(v: &mut V, i: usize, max_de
     let mut effort = 0u64;
     let mut evals = 0u32;
     let use_abort = env_str!("ENOMOTO_MIP_NO_CHAIN_ABORT").is_none();
-    let vc = crate::ticks::vclock() || COUNT_CHAIN.with(|c| c.get());
+    // [`crate::ticks::tickfill`] の `c`: どの道でも数える
+    let vc = crate::ticks::vclock() || COUNT_CHAIN.with(|c| c.get()) || crate::ticks::tickfill('c');
     let effort_seen = std::cell::Cell::new(0u64);
     let chain_k = tunable!("ENOMOTO_T_MIP_CHAIN_EFFORT_TICKS", 4u64, u64);
     let aborted = |evals: &mut u32, effort: u64| {

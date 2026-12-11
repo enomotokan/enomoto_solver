@@ -83,6 +83,12 @@ struct Fj {
     viol_tol: f64,
     rng: u64,
     shift_buf: Vec<(f64, f64)>,
+    /// 試作 `ENOMOTO_MIP_LSUNIFY` の flip の腕 ([`FjEngine`]): 違反がなく良い手もないとき、乱数の列の代わりに、費用を払っている列
+    /// (費用 > 0 で下限より上、費用 < 0 で上限より下) を 1 つ選んで目的が良くなる向きへ 1 動かす (NuPBO の、満たされていない目的の項の反転)。
+    /// FJ2 ([`fj2_search_from`]) では偽
+    flip_obj: bool,
+    /// 費用が 0 でない列 (`flip_obj` で使う)
+    cost_cols: Vec<u32>,
     /// 目的の項の符号 (既定 −1 = 目的が下がる手のスコアが正)。`ENOMOTO_MIP_FJ_OBJSIGN=0` で +1 (HiGHS の写しの誤った向き。[`fj2_search_from`])
     obj_sign: f64,
 }
@@ -293,6 +299,21 @@ impl Fj {
             }
             return best.1;
         }
+        if self.flip_obj && !self.cost_cols.is_empty() {
+            // 費用を払っている列を、乱数で最大 25 回まで探す
+            let tries = self.cost_cols.len().min(25);
+            self.effort += tries as u64;
+            for _ in 0..tries {
+                let k = (self.next_u64() % self.cost_cols.len() as u64) as usize;
+                let v = self.cost_cols[k] as usize;
+                let c = self.obj[v];
+                let to = if c > 0.0 { (self.x[v] - 1.0).max(self.lb[v]) } else { (self.x[v] + 1.0).min(self.ub[v]) };
+                if to != self.x[v] {
+                    self.moves[v].value = to;
+                    return v;
+                }
+            }
+        }
         (self.next_u64() % self.x.len() as u64) as usize
     }
 
@@ -378,16 +399,11 @@ thread_local! {
     pub(super) static FJ_LAST: std::cell::Cell<(usize, u64, u64, u64)> = const { std::cell::Cell::new((0, u64::MAX, u64::MAX, 0)) };
 }
 
-/// [`fj2_search`] で、出発点を `start` にするもの (整数列は四捨五入、境界に収める。`None` なら各列の下限 (なければ上限、なければ 0))
-pub(super) fn fj2_search_from(p: &super::problem::MipProblem, lo: &[f64], up: &[f64], start: Option<&[f64]>, time_cap: f64, seed: u64, stop: Option<&std::sync::atomic::AtomicBool>) -> Option<Vec<f64>> {
+/// [`fj2_search_from`] の組み立て (行の 2 本化・重み・左辺・全列の跳び先とスコア) を切り出したもの。順と式は前と同じ。
+/// `objtarget` が偽なら試作 `ENOMOTO_MIP_OBJTARGET` の `f` の目的の行は足さない ([`FjEngine`] から)。`halt` が立てば `None`
+#[allow(clippy::type_complexity)]
+fn fj_build(p: &super::problem::MipProblem, lo: &[f64], up: &[f64], start: Option<&[f64]>, seed: u64, objtarget: bool, halt: &dyn Fn() -> bool) -> Option<(Fj, Vec<Vec<u32>>, Vec<u32>, u64, Option<u32>)> {
     let n = p.n;
-    if n == 0 {
-        return None;
-    }
-    let t_end = Instant::now() + crate::cancel::secs(time_cap);
-    // 試作 `ENOMOTO_MIP_TICKS` の `j` ([`crate::ticks::vclock`]): 終わりを手間で数える
-    let tk_end = crate::ticks::vclock().then(|| crate::ticks::total() + time_cap.max(0.0) * 1e9);
-    let past_end = || match tk_end { Some(e) => crate::ticks::total() >= e, None => Instant::now() >= t_end };
     let feastol = 1e-6;
     let mut lb = vec![0.0; n];
     let mut ub = vec![0.0; n];
@@ -420,7 +436,6 @@ pub(super) fn fj2_search_from(p: &super::problem::MipProblem, lo: &[f64], up: &[
     // 準備 (行の組み立てと手の点数の初期化、どちらも O(非零)) の間も止めの合図と時間の上限を見る (行・列ごと)。見ないと、大きな問題では
     // 合図から止まるまで準備の分だけ待たせる (square47 の 4T・60 秒: FJ のスレッドを待つのに 1.61 秒かかり、上限を 1.9 秒越えた。
     // analysis/hybrid_20261202 41 節)。止まったら解なし (準備の途中の点は使わない)
-    let halt = || stop.is_some_and(|f| f.load(std::sync::atomic::Ordering::Relaxed)) || past_end();
     for i in 0..p.m {
         if halt() {
             return None;
@@ -455,7 +470,7 @@ pub(super) fn fj2_search_from(p: &super::problem::MipProblem, lo: &[f64], up: &[
     // T = U − α (U − L) (U = 全体の最良の暫定解、なければ T = L、L = 根の LP の値。外側の目的値から定数項を引く)。根より前 (L がない) では足さない。
     // 目的の行だけに反する点も解として記録する (目標は道案内で、届かなくても解を失わない)
     let mut obj_ci: Option<u32> = None;
-    if super::objtarget('f') && p.cost.iter().any(|&c| c != 0.0) {
+    if objtarget && super::objtarget('f') && p.cost.iter().any(|&c| c != 0.0) {
         if let Some((l, u)) = super::objtarget_bounds() {
             let alpha = tunable!("ENOMOTO_T_MIP_OBJTARGET_ALPHA", 0.5, f64);
             let t = if u.is_finite() && u > l { u - alpha * (u - l) } else { l } - p.offset;
@@ -503,6 +518,8 @@ pub(super) fn fj2_search_from(p: &super::problem::MipProblem, lo: &[f64], up: &[
         viol_tol: feastol,
         rng: seed | 1,
         shift_buf: Vec::new(),
+        flip_obj: false,
+        cost_cols: Vec::new(),
         // 目的の符号 (2026-12-02 の直し、analysis/lsboost_20261202 の 0 節): 最小化なので、目的を d 動かす手の目的の項は −c d (目的が下がれば正)。
         // HiGHS の FJ (1.15.1) の写しは +c d で、実行可能な点で目的の重みを上げるたびに目的を悪くする手を「良い」としていた
         // (Spoorendonk 2026 が報告した HiGHS の FJ の符号の誤り。参照実装 sintef/feasibilityjump は −c d)。`=0`・`off` で前の向き
@@ -516,6 +533,21 @@ pub(super) fn fj2_search_from(p: &super::problem::MipProblem, lo: &[f64], up: &[
         }
         s.reset_moves(v);
     }
+    Some((s, row_cons, cons_row, nnz, obj_ci))
+}
+
+/// [`fj2_search`] で、出発点を `start` にするもの (整数列は四捨五入、境界に収める。`None` なら各列の下限 (なければ上限、なければ 0))
+pub(super) fn fj2_search_from(p: &super::problem::MipProblem, lo: &[f64], up: &[f64], start: Option<&[f64]>, time_cap: f64, seed: u64, stop: Option<&std::sync::atomic::AtomicBool>) -> Option<Vec<f64>> {
+    let n = p.n;
+    if n == 0 {
+        return None;
+    }
+    let t_end = Instant::now() + crate::cancel::secs(time_cap);
+    // 試作 `ENOMOTO_MIP_TICKS` の `j` ([`crate::ticks::vclock`]): 終わりを手間で数える
+    let tk_end = crate::ticks::vclock().then(|| crate::ticks::total() + time_cap.max(0.0) * 1e9);
+    let past_end = || match tk_end { Some(e) => crate::ticks::total() >= e, None => Instant::now() >= t_end };
+    let halt = || stop.is_some_and(|f| f.load(std::sync::atomic::Ordering::Relaxed)) || past_end();
+    let (mut s, row_cons, cons_row, nnz, obj_ci) = fj_build(p, lo, up, start, seed, true, &halt)?;
     // 手間の上限 (非零の数 × 1024、最後の改善から × 256)。`ENOMOTO_T_MIP_FJ_EFFORT_MULT` 倍にする (診断用、既定 1)
     let mult = tunable!("ENOMOTO_T_MIP_FJ_EFFORT_MULT", 1u64, u64).max(1);
     let max_total = (nnz.max(1) << 10) * mult;
@@ -734,6 +766,157 @@ pub(super) fn fj2_search_from(p: &super::problem::MipProblem, lo: &[f64], up: &[
     best_x
 }
 
+/// 試作 `ENOMOTO_MIP_LSUNIFY` ([`super::lsunify`]) の FJ: [`fj2_search_from`] と同じ組み立て・同じ手 (jump) で、作り直さずに続きから回せるもの。
+/// - [`FjEngine::run`] は FJ2 の既定の道 (連鎖の手・再出発 `v`・LP 修復・目的の行 `OBJTARGET` を除く) の 1 手ごとの手順をそのまま回す。
+///   新しく作った直後に FJ2 と同じ上限で回せば、FJ2 と同じ手を同じ順に打つ ([`tests::engine_matches_fj2`] で確かめる)。
+/// - [`FjEngine::set_values`] は外 (Local-MIP の腕) で動いた列を当てる (FJ の連鎖の手と同じく、跳び先をその値にして `do_move`)。
+///   手のキャッシュは動いた列の行の分だけ差分で直るので、作り直し (非零の約 2 倍) は要らない。
+/// - 行の重みは問題の行ごとに足し引きできる ([`FjEngine::add_row_weight`]、Local-MIP と重みを分け合う)。
+pub(super) struct FjEngine {
+    s: Fj,
+    row_cons: Vec<Vec<u32>>,
+    nnz: u64,
+    /// これまでに記録した最良の目的値 (前処理の後の問題の `c x`、定数項なし)。これより相対 1e-4 以上良い実行可能な点だけを解とする
+    best_obj: f64,
+    effort_last_check: u64,
+}
+
+impl FjEngine {
+    /// FJ2 と同じ組み立て (`start` が `None` なら各列の下限 (なければ上限、なければ 0) から)
+    pub(super) fn new(p: &super::problem::MipProblem, lo: &[f64], up: &[f64], start: Option<&[f64]>, seed: u64, halt: &dyn Fn() -> bool) -> Option<Self> {
+        if p.n == 0 {
+            return None;
+        }
+        let (s, row_cons, _cons_row, nnz, _) = fj_build(p, lo, up, start, seed, false, halt)?;
+        Some(FjEngine { s, row_cons, nnz, best_obj: f64::INFINITY, effort_last_check: 0 })
+    }
+
+    /// 非零の数 (FJ の行、等式は 2 本で数える)
+    pub(super) fn nnz(&self) -> u64 {
+        self.nnz
+    }
+
+    /// これまでの手間 (触った非零の数の和)
+    pub(super) fn effort(&self) -> u64 {
+        self.s.effort
+    }
+
+    pub(super) fn x(&self) -> &[f64] {
+        &self.s.x
+    }
+
+    /// 違反している行 (不等式に分けた数) の数
+    pub(super) fn n_violated(&self) -> usize {
+        self.s.violated.len()
+    }
+
+    /// flip の手 (NuPBO 由来) と、同点を「最後に動かしてから長い」で崩す形にする (flip の腕)。`false` で jump の腕 (FJ2 と同じ) に戻す
+    pub(super) fn set_flip(&mut self, on: bool, p: &super::problem::MipProblem) {
+        self.s.flip_obj = on;
+        if on && self.s.cost_cols.is_empty() {
+            self.s.cost_cols = (0..p.n).filter(|&j| p.cost[j] != 0.0).map(|j| j as u32).collect();
+        }
+        if on && self.s.last.is_empty() {
+            self.s.last = vec![0; p.n];
+        }
+        self.s.age_tie = on || super::lsboost('a');
+    }
+
+    /// 記録した最良より良い解だけを解として返すための最良 (外で見つかった解で締める。定数項なしの `c x`)
+    pub(super) fn note_best(&mut self, z: f64) {
+        if z < self.best_obj {
+            self.best_obj = z;
+        }
+    }
+
+    /// 外で動いた列の値を当てる (値は境界に収める。同じ値なら何もしない)
+    pub(super) fn set_values(&mut self, ch: &[(usize, f64)]) {
+        for &(j, v) in ch {
+            let v = v.clamp(self.s.lb[j], self.s.ub[j]);
+            if v != self.s.x[j] {
+                self.s.moves[j].value = v;
+                self.s.do_move(j);
+            }
+        }
+    }
+
+    /// 問題の行 `r` の重み (等式・両側の行は 2 本の和)
+    pub(super) fn row_weight(&self, r: usize) -> f64 {
+        self.row_cons[r].iter().map(|&ci| self.s.cons[ci as usize].weight).sum()
+    }
+
+    /// 問題の行 `r` の重みを `dw` 増やす。2 本の行は今の重みの比で分ける。手のスコアをその行の列の分だけ差分で直す
+    pub(super) fn add_row_weight(&mut self, r: usize, dw: f64) {
+        if dw == 0.0 || self.row_cons[r].is_empty() {
+            return;
+        }
+        let tot = self.row_weight(r);
+        let k = self.row_cons[r].len() as f64;
+        for idx in 0..self.row_cons[r].len() {
+            let ci = self.row_cons[r][idx] as usize;
+            let share = if tot > 0.0 { self.s.cons[ci].weight / tot } else { 1.0 / k };
+            let inc = dw * share;
+            if inc == 0.0 {
+                continue;
+            }
+            self.s.cons[ci].weight += inc;
+            self.s.effort += self.s.cons[ci].coeffs.len() as u64;
+            for kk in 0..self.s.cons[ci].coeffs.len() {
+                let (j, a) = self.s.cons[ci].coeffs[kk];
+                let j = j as usize;
+                let c = &self.s.cons[ci];
+                let cand = c.lhs + a * (self.s.moves[j].value - self.s.x[j]);
+                self.s.moves[j].score += inc * (c.score(cand) - c.score(c.lhs));
+                self.s.update_good(j);
+            }
+        }
+    }
+
+    /// FJ2 の既定の道と同じ手順で、手間 (`effort`) が `limit` を超えるか、この呼び出しの中で最後に改善 (違反の行の数の最少の更新、
+    /// または実行可能解の目的値の相対 1e-4 以上の改善) してからの手間が `max_since` を超えるか、`halt` が立つまで回す。
+    /// 見つけた最良の実行可能解を返す (なければ `None`)。手間は FJ2 と同じく 50 万ごとと改善のときに [`crate::ticks`] に足す
+    pub(super) fn run(&mut self, limit: u64, max_since: u64, halt: &dyn Fn() -> bool) -> Option<Vec<f64>> {
+        let s = &mut self.s;
+        let mut best_viol = usize::MAX;
+        let mut effort_last_improve = s.effort;
+        let mut best_x: Option<Vec<f64>> = None;
+        loop {
+            if s.violated.len() < best_viol {
+                effort_last_improve = s.effort;
+                best_viol = s.violated.len();
+            }
+            let mut check = s.effort - self.effort_last_check > 500_000;
+            if s.violated.is_empty() && s.objective < self.best_obj {
+                let rel = (self.best_obj - s.objective) / s.objective.abs().max(1.0);
+                if rel > 1e-4 {
+                    effort_last_improve = s.effort;
+                    self.best_obj = s.objective;
+                    best_x = Some(s.x.clone());
+                    check = true;
+                }
+            }
+            if check {
+                crate::ticks::add(crate::ticks::HEUR, s.effort - self.effort_last_check);
+                self.effort_last_check = s.effort;
+                if s.effort - effort_last_improve > max_since || s.effort > limit {
+                    break;
+                }
+                if crate::ticks::over() || halt() {
+                    break;
+                }
+            }
+            let v = s.select_variable();
+            if v == usize::MAX {
+                break;
+            }
+            s.do_move(v);
+        }
+        crate::ticks::add(crate::ticks::HEUR, s.effort.saturating_sub(self.effort_last_check));
+        self.effort_last_check = s.effort;
+        best_x
+    }
+}
+
 /// FJ の点の修復 (FJ の問題 `ENOMOTO_MIP_FJ_P3` で使う): 整数列を `x` の値 (丸めたもの) に固定し、連続列だけの LP を
 /// 元の費用で解く。FJ は 1 変数ずつ動かすので、連続列どうしの 2 行 (`0.5 a - b <= 43.75`・`b - a <= -925` で、両方を満たすのは
 /// 両方の列を同時に動かしたときだけ) を満たせずに止まることがある (physiciansched6-2、HiGHS の前処理の後の問題)。
@@ -854,5 +1037,68 @@ impl super::localmip::ChainView for FjView<'_> {
     }
     fn magnitude(&self) -> bool {
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::problem::MipProblem;
+
+    /// 乱数で作った小さな問題 (0-1 と一般整数、等式・範囲・片側の行) で、[`super::FjEngine`] を作った直後に FJ2 と同じ上限で回すと、
+    /// [`super::fj2_search`] と同じ解 (ビットで同じ) を返すこと (試作 `ENOMOTO_MIP_LSUNIFY` の段 1: jump だけの腕が今の FJ2 と同じ道筋をたどる)
+    #[test]
+    fn engine_matches_fj2() {
+        let mut rng = 0x1234_5678_9ABC_DEF1u64;
+        let mut next = move || {
+            rng ^= rng << 13;
+            rng ^= rng >> 7;
+            rng ^= rng << 17;
+            rng
+        };
+        let mut same = 0;
+        for case in 0..40 {
+            let n = 8 + (next() % 24) as usize;
+            let m = 4 + (next() % 16) as usize;
+            let is_int = vec![true; n];
+            let col_lo = vec![0.0; n];
+            let col_up: Vec<f64> = (0..n).map(|_| if next() % 3 == 0 { 5.0 } else { 1.0 }).collect();
+            let cost: Vec<f64> = (0..n).map(|_| (next() % 21) as f64 - 10.0).collect();
+            let mut rows = Vec::new();
+            let (mut lo, mut up) = (Vec::new(), Vec::new());
+            for _ in 0..m {
+                let mut row: Vec<(usize, f64)> = Vec::new();
+                for j in 0..n {
+                    if next() % 4 == 0 {
+                        row.push((j, ((next() % 9) as f64) - 3.0));
+                    }
+                }
+                row.retain(|e| e.1 != 0.0);
+                if row.is_empty() {
+                    row.push(((next() % n as u64) as usize, 1.0));
+                }
+                let s: f64 = row.iter().map(|e| e.1.abs()).sum();
+                let b = ((next() % (s as u64 + 1)) as f64) * 0.5;
+                match next() % 3 {
+                    0 => { lo.push(b); up.push(b); }
+                    1 => { lo.push(f64::NEG_INFINITY); up.push(b); }
+                    _ => { lo.push(-b); up.push(b + 2.0); }
+                }
+                rows.push(row);
+            }
+            let p = MipProblem::from_rows(col_lo.clone(), col_up.clone(), cost, 0.0, 1.0, is_int, rows, lo, up);
+            let seed = 7 + case as u64;
+            let a = super::fj2_search(&p, &col_lo, &col_up, 1e9, seed, None);
+            let halt = || false;
+            let b = super::FjEngine::new(&p, &col_lo, &col_up, None, seed, &halt).and_then(|mut e| {
+                let nnz = e.nnz().max(1);
+                e.run(nnz << 10, nnz << 8, &halt)
+            });
+            let bits = |v: &Option<Vec<f64>>| v.as_ref().map(|x| x.iter().map(|f| f.to_bits()).collect::<Vec<_>>());
+            assert_eq!(bits(&a), bits(&b), "case {case}");
+            if a.is_some() {
+                same += 1;
+            }
+        }
+        assert!(same > 0, "解のある場合が 1 つもない (試験の問題の作りを見直す)");
     }
 }
