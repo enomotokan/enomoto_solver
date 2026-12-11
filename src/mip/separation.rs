@@ -4589,6 +4589,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     cap_base += super::cap_clock() - c0;
                 }
             }
+            // 試作 `ENOMOTO_MIP_BLOCKLNS` ([`super::blocklns`]): 1 スレッドで暫定解がない間、カットのラウンドの合間にも貯えの分だけ塊の大近傍探索を回す
+            // (木に入らずに時間が尽きる問題が多いため)。使った時間は根のカットの時間の上限に数えない (NODEROLE の `c` と同じ除き方)
+            if super::blocklns::on() && self.incumbent.is_none() && job.is_none() && self.snap.is_none() && !self.params.submip && !self.time_up() {
+                let c0 = super::cap_clock();
+                self.blk_tick();
+                cap_base += super::cap_clock() - c0;
+            }
             // 試作 `ENOMOTO_MIP_SUBMIPBANK` の `r` ([`super::submipbank`]): カットのラウンドの合間に、貯えがあれば sub-MIP (RINS か RENS) を回す。
             // 使った時間は根のカットの時間の上限に数えない (NODEROLE の `c` と同じ)
             if super::submipbank::on('r') && job.is_none() && self.snap.is_none() && !self.params.submip && !super::solver::proof_only() && !self.time_up() {
@@ -5277,6 +5284,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
             );
         }
         self.lp_probe_diag("cut loop done");
+        // 診断 `ENOMOTO_MIP_ROOTCPU_DIAG` ([`super::rootcpu`]): 根のカットのループの終わりの CPU の数え (外側の主の根だけ)
+        if super::rootcpu::on() && !self.params.submip && self.snap.is_none() && self.pool_tid == 0 {
+            super::rootcpu::mark(&format!("cuts restarts {}", self.params.restarts), super::outer_elapsed().unwrap_or(f64::NAN));
+        }
         st == LpStatus::Optimal
     }
 
