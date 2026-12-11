@@ -1822,6 +1822,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     pub(super) hy_ts: Option<super::hybrid::Thompson>,
     /// 試作 `ENOMOTO_MIP_HYBRID` の `g`: 根の LCG の探索役 ([`Self::hybrid_lcg_run`]) と、前に回したときの暫定解の値
     hy_lcg: Option<super::lcg::Engine>,
+    /// 試作 `ENOMOTO_MIP_SUBLCG` ([`super::sublcg`]): サブ MIP の前段の LCG の状態
+    pub(super) sublcg: super::sublcg::Local,
     /// 試作 `ENOMOTO_MIP_LCGACT`: 読んだ LCG のスレッドの活動度の版と、活動度を置いた回数 (診断)
     lcgact_ver: u64,
     lcgact_n: u64,
@@ -7358,6 +7360,7 @@ pub fn solve(p: &MipProblem, params: MipParams) -> MipResult {
     // `ENOMOTO_MIP_ALNS` (既定): 外側の求解の始め (再スタートの後の求解は除く) で、全スレッドで共有する近傍の状態を初めに戻す
     if !params.submip && params.restarts == 0 {
         super::alns_cp::reset();
+        super::sublcg::reset();
         noderole_reset();
     }
     // ヒューリスティクスのサブ MIP は小さいことが多いので、基底のない求解も二段解法だけで解く (同時実行しない)
@@ -7368,6 +7371,10 @@ pub fn solve(p: &MipProblem, params: MipParams) -> MipResult {
     let r = if params.submip { crate::log::suspend(run) } else { run() };
     if !params.submip && params.restarts == 0 && super::alns_cp::on() && env_str!("ENOMOTO_MIP_LOG").is_some() {
         super::alns_cp::summary();
+    }
+    // 試作 `ENOMOTO_MIP_SUBLCG` の数え (試作を付けた回だけ。計測の台本が result.sublcg に拾う)
+    if !params.submip && params.restarts == 0 && super::sublcg::on() {
+        super::sublcg::summary();
     }
     // 試作 `ENOMOTO_MIP_NODEROLE`: 回数と役の統計
     if !params.submip && params.restarts == 0 && env_str!("ENOMOTO_MIP_NODEROLE").is_some() {
@@ -8906,6 +8913,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         hy_alns: None,
         hy_ts: None,
         hy_lcg: None,
+        sublcg: super::sublcg::Local::default(),
         lcgact_ver: 0,
         lcgact_n: 0,
         qr_new: Vec::new(),
@@ -12090,7 +12098,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
     }
 
     /// [`Self::lcg_engine_run`] を仮定 `assum` のもとで回す (`Engine::solve_under`、試作 `LCGNODE`)。仮定が空なら `Engine::run` と同じ
-    fn lcg_engine_run_under(&mut self, eng: &mut super::lcg::Engine, budget_ticks: f64, secs: f64, max_restarts: u64, assum: &[super::conflict_pool::Lit]) -> (super::lcg::Under, super::lcg::Out) {
+    pub(super) fn lcg_engine_run_under(&mut self, eng: &mut super::lcg::Engine, budget_ticks: f64, secs: f64, max_restarts: u64, assum: &[super::conflict_pool::Lit]) -> (super::lcg::Under, super::lcg::Out) {
         let p = self.p;
         let phase = self.lcg_phase();
         let obj: Vec<(usize, f64)> = (0..p.n).filter(|&j| p.cost[j] != 0.0).map(|j| (j, p.cost[j])).collect();
@@ -12295,7 +12303,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
     }
 
     /// 根の定義域から LCG の探索役を作る (根の定義域が伝播で矛盾すれば `None`)
-    fn lcg_root_engine(&self) -> Option<super::lcg::Engine> {
+    pub(super) fn lcg_root_engine(&self) -> Option<super::lcg::Engine> {
         let p = self.p;
         let mut dom = self.dom.clone();
         dom.reset_to_root(p);
