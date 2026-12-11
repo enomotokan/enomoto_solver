@@ -4291,7 +4291,7 @@ static MEMCAP_POOL_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::Atomic
 static MEMCAP_STATS: [std::sync::atomic::AtomicU64; 7] = [const { std::sync::atomic::AtomicU64::new(0) }; 7];
 
 /// 自分のプロセスの RSS [バイト] (`/proc/self/statm` の 2 つ目 × ページの大きさ 4096)。
-fn rss_bytes() -> Option<u64> {
+pub(crate) fn rss_bytes() -> Option<u64> {
     let t = std::fs::read_to_string("/proc/self/statm").ok()?;
     t.split_whitespace().nth(1)?.parse::<u64>().ok().map(|p| p * 4096)
 }

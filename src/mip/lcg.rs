@@ -1597,6 +1597,12 @@ impl Engine {
         [a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2], sl as u64, sb as u64, self.table.len() as u64, tb as u64, mx]
     }
 
+    /// 診断 `ENOMOTO_MIP_LCGMEM` (analysis/savsched_oom_20261211): 定義域の記録の内訳 (根の分 = `base` より前、探索の分)
+    pub fn stack_profile(&self, p: &MipProblem) -> ([u64; 6], [u64; 6], usize, u32) {
+        let d = self.d.as_ref();
+        (d.map_or([0; 6], |d| d.stack_profile(p, 0)), d.map_or([0; 6], |d| d.stack_profile(p, self.base)), self.base, self.decs.len() as u32)
+    }
+
     pub fn set_fj01(&mut self, mode: u8) {
         self.fj01 = mode;
     }
@@ -1987,7 +1993,11 @@ impl Engine {
                     if COUNT_OBJ_ROW.with(|c| c.get()) {
                         crate::ticks::add(crate::ticks::PROP, prm.obj.len() as u64);
                     }
-                    match d.tighten_le_row(p, prm.obj.iter().copied(), u, 0.0, false, |dd| dd.set_obj_tag()) {
+                    // 試作 `ENOMOTO_MIP_LCGOBJSTEP` (既定は切、analysis/savsched_oom_20261211): 連続列は行の伝播と同じ締め幅の決まり
+                    // ([`super::domain::Domain::cont_step`]) で締める。既定は締め幅の下限なしで、目的に連続列の多い
+                    // savsched1 では決定ごとに連続列のほぼ全部 (3 万列) を少しずつ締め、探索役の記録が 1 区切りで 1 億項目 (数 GB) を越えた
+                    let cf = if lcg_obj_step() { d.cont_step() } else { 0.0 };
+                    match d.tighten_le_row(p, prm.obj.iter().copied(), u, cf, false, |dd| dd.set_obj_tag()) {
                         LeRowTighten::Infeasible => {
                             self.obj_stats[0] += 1;
                             if lin_obj {
@@ -3444,4 +3454,11 @@ fn prog_line(p: &MipProblem, d: &Domain, base: usize, out: &Out, i: &mut usize, 
         hist[1],
         fixed
     );
+}
+
+/// 試作 `ENOMOTO_MIP_LCGOBJSTEP` (既定は切、`=1` で入。analysis/savsched_oom_20261211): LCG の探索役の目的の伝播で、連続列を
+/// 行の伝播と同じ締め幅の決まりで締める (savsched1 の 4T のメモリ不足の直し。1T の LCGBANK でも道筋が変わる: mik-250-20-75-4 のノード数)
+fn lcg_obj_step() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| env_str!("ENOMOTO_MIP_LCGOBJSTEP").is_some_and(|v| !matches!(v, "" | "0" | "off")))
 }
