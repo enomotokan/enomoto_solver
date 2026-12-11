@@ -158,6 +158,16 @@ impl ArmStats {
 ///   自分の打ち切り値を持つので、`s` では自分の解で締めない。4T の専用スレッドは自分の解で締めるが、木の上限より締まった打ち切り値の下の
 ///   節と閉じた印は、段 0b の守り (`ENOMOTO_MIP_KNOWGUARD`、既定) が捨てる。
 /// - `c`: 「閉じた」(打ち切り値より良い解がない) を木に知らせない (木は自分で閉じるまで探す)。
+/// 試作 `ENOMOTO_MIP_TREEGIVE` (既定は空 = 渡さない。analysis/lcggive_20261211 の B、親の依頼・利用者の承認): 木から LCG へ知識を渡す。
+/// - `g`: 木の 0 番のスレッドが学んだ長さ 2 の 0-1 の節 (衝突の組) のうち、Global と確かめたものを LCG の専用スレッド (LCGTHREAD) の
+///   含意の表に足す。確かめは送る側でする: 2 つの文字を立てて、木の問題の境界 (この求解の問題の境界、Global) と問題の行だけで伝播し、
+///   矛盾すれば Global (行と境界だけから出る)。目的と打ち切り値の行・学んだ節・大域の境界の締め (Below のものがある) は使わないので、
+///   確かめに通った組はどの打ち切り値の下でも正しい。通らない組は送らない (取りこぼすが安全な側)。長さ 3 以上は送らない (閾値ではなく形)
+pub(crate) fn treegive(c: char) -> bool {
+    static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    V.get_or_init(|| env_str!("ENOMOTO_MIP_TREEGIVE").unwrap_or("").to_string()).contains(c)
+}
+
 pub(crate) fn lcg_give_stop(c: char) -> bool {
     static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     V.get_or_init(|| env_str!("ENOMOTO_MIP_LCGGIVE").unwrap_or("").to_string()).contains(c)
@@ -172,7 +182,7 @@ pub(crate) fn lcg_use_share(used: u64, added: u64) -> f64 {
     ((used as f64 + 1.0) / (added as f64 + 2.0)).min(1.0)
 }
 
-/// `ENOMOTO_MIP_LCGBANK` (既定 `pieqo` (2026-12-06 から、38 節。`pi` で前の既定)、`0`・`off` で切。利用者の発案・親の依頼、analysis/lcg_20261202 24・25 節): LCG の探索役だけを、木が行き詰まっている兆しで
+/// `ENOMOTO_MIP_LCGBANK` (既定 `pieqo6R` (2026-12-11 から、利用者の判断、analysis/lcgbank1t_20261210。`pieqo` で前の既定 (2026-12-06 から、38 節)、`pi` でその前)、`0`・`off` で切。利用者の発案・親の依頼、analysis/lcg_20261202 24・25 節): LCG の探索役だけを、木が行き詰まっている兆しで
 /// 決めた取り分で回す (`HYBRID` の腕の Thompson も、最初に各腕を 1 回ずつ引く段も使わない)。値の文字:
 /// - `p`: q = f · d · c (既定の `pi` はこれに `i` を足したもの)。`m`: q = f · max(d, c)。
 /// - f は改善 (暫定解か全体の下界) の止まった時間の割合 (根の後から、LCG を引いた回数でならす。T1PRIMAL の f と同じ量)。
@@ -224,11 +234,12 @@ pub(crate) fn lcg_use_share(used: u64, added: u64) -> f64 {
 /// 1 回は再スタートの区切りごとに見て、貯えの秒に届くまで続ける (少なくとも 1 区切り)
 pub(super) fn lcgbank(c: char) -> bool {
     static V: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
-    // 既定は `pieqo` (2026-12-06 から。成果で配る、38 節。利用者の了承)。`pi` で前の既定 (25 節)、`0`・`off` で切、空は既定と同じ
+    // 既定は `pieqo6R` (2026-12-11 から。r3 + LCG 由来の印のノード単位の手柄と、窓の効率で戻す倍々の試し直し。利用者の判断、
+    // analysis/lcgbank1t_20261210)。`pieqo` で前の既定 (2026-12-06 から、38 節)、`pi` でその前 (25 節)、`0`・`off` で切、空は既定と同じ
     V.get_or_init(|| match env_str!("ENOMOTO_MIP_LCGBANK") {
         Some("0") | Some("off") => None,
         Some(v) if !v.is_empty() => Some(v.to_string()),
-        _ => Some("pieqo".to_string()),
+        _ => Some("pieqo6R".to_string()),
     })
     .as_deref()
     .is_some_and(|v| c == '*' || v.contains(c))
