@@ -1771,6 +1771,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     lmip_imps: Vec<f64>,
     /// FJ のスレッドの Local-MIP (`ENOMOTO_MIP_FJ_LOCALMIP`・`ENOMOTO_MIP_FJ_LMIP_MIX`) が良くなった解を入れる箱
     lmip_mailbox: Option<std::sync::Arc<std::sync::Mutex<Vec<Vec<f64>>>>>,
+    /// 試作 `ENOMOTO_MIP_ROWFOLD` ([`super::rowfold`]): 2 スレッド以上で、行だけで畳んだ問題を解いているスレッド
+    rowfold_thread: Option<std::thread::JoinHandle<super::rowfold::RowFoldOut>>,
     /// 試作 `ENOMOTO_MIP_BLOCKLNS` の 1 スレッドの状態 ([`super::blocklns::T1`]、[`Self::blk_tick`])
     pub(super) blk1t: Option<Box<super::blocklns::T1>>,
     /// 試作 `ENOMOTO_MIP_LSBOOST` の `g`: FJ のスレッドの Local-MIP へ主の暫定解を渡す箱 ((版, 解)。[`super::heuristics::FJ_MAIN_INC`])
@@ -8878,6 +8880,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         t1p: None,
         lmip_imps: Vec::new(),
         lmip_mailbox: None,
+        rowfold_thread: None,
         blk1t: None,
         fj_main_inc: None,
         fj_gate: None,
@@ -16424,6 +16427,16 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 木を分け合う従: 準備の間に主が終わっていたら、根の LP を解かずに抜ける
         if self.pool.as_ref().is_some_and(|p| p.stop.load(std::sync::atomic::Ordering::Relaxed)) {
             return self.finish(MipStatus::NotSolved, f64::INFINITY);
+        }
+        // 試作 `ENOMOTO_MIP_ROWFOLD` ([`super::rowfold`]): 行だけで畳んだ問題を解いて対称な形の解を作る (前処理の後、根の LP の前に 1 回)
+        if super::rowfold::on() && !self.params.submip && self.snap.is_none() && self.pool_tid == 0 && self.params.restarts == 0 {
+            if super::rowfold::count_only() {
+                let p = self.orig.clone().map_or_else(|| self.p.clone(), |o| (*o).clone());
+                let out = super::rowfold::run(&p, f64::INFINITY, 0, f64::INFINITY, self.params.seed);
+                eprintln!("{} ({:.2}s)", out.line, self.start.elapsed().as_secs_f64());
+                return self.finish(MipStatus::NotSolved, f64::INFINITY);
+            }
+            self.rowfold_start();
         }
         // 根の LP
         self.root_fixed0 = (0..self.p.n).filter(|&j| self.p.is_int[j] && self.dom.global_lo[j] == self.dom.global_up[j]).count();
@@ -38627,6 +38640,55 @@ impl<'a, L: MipLp> Solver<'a, L> {
         (all_rows.len(), how, xs)
     }
 
+    /// 試作 `ENOMOTO_MIP_ROWFOLD` ([`super::rowfold`]) を始める。1 スレッドならその場で解いて受け取り、2 スレッド以上なら別のスレッドで解く
+    /// (主は [`Self::rowfold_poll`] で受け取る)。畳む問題は対称性の行を足す前の問題 (なければ今の問題)。
+    fn rowfold_start(&mut self) {
+        let p = self.orig.clone().map_or_else(|| self.p.clone(), |o| (*o).clone());
+        // サブ MIP の時間の枠 ([`Self::submip_time_limit`] の `t` がないときの式)
+        let frame = (self.submip_time_frac * self.secs_left()).min(self.submip_time_max);
+        let nodes = tunable!("ENOMOTO_T_MIP_ROWFOLD_NODES", 1000u64, u64);
+        let cutoff = self.prune_limit();
+        let seed = self.params.seed;
+        // 畳んだ問題・繊維のサブ MIP は別のスレッドで解く (このスレッドのサブ MIP の印 (入れ子の深さなど) を持ち込まない。並列のサブ MIP と同じく
+        // 入れ子の深さ 1)。1 スレッドではすぐ待つ
+        let h = std::thread::spawn(move || {
+            super::heuristics::SUBMIP_DEPTH.with(|d| d.set(1));
+            super::rowfold::run(&p, frame, nodes, cutoff, seed)
+        });
+        self.rowfold_thread = Some(h);
+        if self.params.threads <= 1 {
+            self.rowfold_poll(true);
+        }
+    }
+
+    /// [`Self::rowfold_start`] のスレッドが終わっていれば (`wait` なら終わるまで待って) 結果を受け取る
+    fn rowfold_poll(&mut self, wait: bool) {
+        if !self.rowfold_thread.as_ref().is_some_and(|h| wait || h.is_finished()) {
+            return;
+        }
+        if let Some(h) = self.rowfold_thread.take() {
+            match h.join() {
+                Ok(out) => self.rowfold_take(out),
+                Err(e) => std::panic::resume_unwind(e),
+            }
+        }
+    }
+
+    /// 行だけで畳んだ解を暫定解の候補にする (木の受け入れの道 [`Self::try_incumbent`])
+    fn rowfold_take(&mut self, out: super::rowfold::RowFoldOut) {
+        let acc = match out.x {
+            Some(x) => {
+                self.heur_label = "ROWFOLD";
+                let a = self.try_incumbent(x);
+                self.heur_label = "";
+                Some(a)
+            }
+            None => None,
+        };
+        let inc = self.incumbent.as_ref().map(|(z, _)| self.p.sense_sign * z);
+        eprintln!("{}; accepted {acc:?}, incumbent {inc:?} ({:.2}s)", out.line, self.start.elapsed().as_secs_f64());
+    }
+
     /// 別スレッドの Feasibility Jump が終わっていれば結果を受け取る (`ENOMOTO_MIP_NO_FJ2` でないとき。根のカットのループの各ラウンドで
     /// 呼ぶ。HiGHS 流の FJ は多くの問題で 1 秒以内に終わるので、カットのループの終わりまで待たずに暫定解にする)。
     pub(super) fn poll_fj_thread(&mut self) {
@@ -38643,6 +38705,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
 
     /// FJ のスレッドの Local-MIP の受け渡し箱の解を受け取る (待たない。別スレッドで回す試作 `ENOMOTO_MIP_LOCALMIP` は 2026-11-18 に削除)。
     pub(super) fn poll_lmip_thread(&mut self) {
+        self.rowfold_poll(false);
         // 試作 `ENOMOTO_MIP_TPRE` (p・pl、待たない形): 前処理の間に始めた PDLP の点からの FJ・Local-MIP の解が出来上がっていれば受け取る
         // (最初の回の外側の求解だけ。前処理後の問題で実行不能なら、その点から FJ を 1 回 (手間 2e8) 回して直す)
         if self.params.restarts == 0 && !self.params.submip && self.snap.is_none() {
