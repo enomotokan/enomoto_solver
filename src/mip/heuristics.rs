@@ -2160,7 +2160,35 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let bounds = diag.then(|| (sub.col_lo.clone(), sub.col_up.clone()));
         // 試作 `ENOMOTO_MIP_SUBMIPBANK` ([`super::submipbank`]): 外側の求解の sub-MIP の 1 本ごとに、主ギャップの減りと手間を数える
         self.smb_begin();
+        // 試作 `ENOMOTO_MIP_SUBLCG` ([`super::sublcg`]): 外側の求解の RINS・RENS・ALNS のサブ MIP の前段に LCG を置く
+        // (元の目的のサブ MIP で、列の並びが元の問題と同じものだけ)
+        let mut sub = sub;
+        let front = (super::sublcg::on() && cutoff.is_none() && sub.n == self.p.n && !self.params.submip)
+            .then(|| super::sublcg::kind(self.heur_label))
+            .flatten()
+            .map(|k| (k, self.sublcg_front(&mut sub, k)));
+        let front = match front {
+            Some((_, super::sublcg::Front::Done(r))) => {
+                self.smb_end();
+                return r;
+            }
+            Some((k, super::sublcg::Front::Go(sat))) => Some((k, sat)),
+            None => None,
+        };
+        let ts0 = crate::ticks::total();
         let r = self.solve_submip_problem_body(sub, node_limit, cutoff);
+        if let Some((k, sat)) = front {
+            self.sublcg.sub_ticks += crate::ticks::total() - ts0;
+            self.sublcg.sub_n += 1.0;
+            let found = r.as_ref().is_some_and(|x| x.1);
+            if found {
+                super::sublcg::add(k, 11, 1);
+            }
+            if sat && !found {
+                self.smb_end();
+                return Some((r.map_or(super::solver::MipStatus::NotSolved, |x| x.0), true));
+            }
+        }
         self.smb_end();
         if let (Some((lo, up)), Some((st, _))) = (bounds, r.as_ref()) {
             self.subnogood_record(&lo, &up, *st);
@@ -4539,7 +4567,7 @@ pub(super) fn fj_lmip_mix(p: &MipProblem, lo: &[f64], up: &[f64], cap: f64, seed
     let mut best: Option<(f64, Vec<f64>)> = None;
     // 先導: 0 = なし、1 = FJ、2 = Local-MIP
     let mut leader = 0u8;
-    let (mut n_fj, mut n_lm, mut wins) = (0u64, 0u64, [0u64; 2]);
+    let (mut n_fj, mut n_lm, mut wins) = (0u64, 0u64, [0u64; 3]);
     let mut k = 0u64;
     let mut first: Option<(f64, u8)> = None;
     // `FJ_NOSOL_CAP` があれば、解がない間はその秒数まで続ける
@@ -4564,6 +4592,13 @@ pub(super) fn fj_lmip_mix(p: &MipProblem, lo: &[f64], up: &[f64], cap: f64, seed
     let (mut main_ver, mut n_inj) = (0u64, 0u64);
     // `MIXSLICE`: 直前の FJ の 1 回が使った秒 (Local-MIP の 1 切れにする)
     let (mixs, mut last_fj) = (mixslice_on(), None::<f64>);
+    // 試作 `ENOMOTO_MIP_BLOCKLNS` ([`super::blocklns`]): 3 本目の腕 (行の塊に沿った違反を許す大近傍探索)。初めて回すときに塊を作る。
+    // 腕の取り分は、どの腕にも解がないうちは 1/3 ずつ、解が出たら先導に `lead`、ほかの 2 本に残りを半分ずつ。取り分 × 合計の秒 − 使った秒
+    // (足りない分) が最も大きい腕を回す。切ってあれば今までと同じ 2 本の形
+    let blk_on = super::blocklns::on();
+    let mut blk: Option<super::blocklns::BlockLns> = None;
+    let mut blk_dead = !blk_on;
+    let (mut t_blk, mut n_blk) = (0.0f64, 0u64);
     while now() < end_now(&best) && !stop.load(Ordering::Relaxed) {
         // `MIX_STALL` (`ENOMOTO_MIP_T1MIX`): 最後の改善からその秒数、良い解が出なければ打ち切る
         if stall > 0.0 && now() - t_imp >= stall {
@@ -4576,7 +4611,42 @@ pub(super) fn fj_lmip_mix(p: &MipProblem, lo: &[f64], up: &[f64], cap: f64, seed
             2 => lead,
             _ => 1.0 - lead,
         };
-        let use_lm = lm.as_ref().is_some_and(|l| !l.done) && t_lm < lm_share * (t_fj + t_lm) - 1e-9;
+        let lm_alive = lm.as_ref().is_some_and(|l| !l.done);
+        // 塊の腕の取り分と、足りない分 (秒)
+        let (s_blk, blk_due) = if blk_on {
+            let sh = |a: u8| match leader {
+                0 => 1.0 / 3.0,
+                w if w == a => lead,
+                _ => 0.5 * (1.0 - lead),
+            };
+            let tot = t_fj + t_lm + t_blk;
+            (sh(3), sh(3) * tot - t_blk)
+        } else {
+            (0.0, 0.0)
+        };
+        let arm: u8 = if blk_on {
+            let sh = |a: u8| match leader {
+                0 => 1.0 / 3.0,
+                w if w == a => lead,
+                _ => 0.5 * (1.0 - lead),
+            };
+            let tot = t_fj + t_lm + t_blk;
+            let mut a = 1u8;
+            let mut d = sh(1) * tot - t_fj;
+            if lm_alive && sh(2) * tot - t_lm > d + 1e-9 {
+                a = 2;
+                d = sh(2) * tot - t_lm;
+            }
+            if !blk_dead && blk_due > d + 1e-9 {
+                a = 3;
+            }
+            a
+        } else if lm_alive && t_lm < lm_share * (t_fj + t_lm) - 1e-9 {
+            2
+        } else {
+            1
+        };
+        let use_lm = arm == 2;
         let t = now();
         if use_lm {
             if let (Some((bx, d)), Some(l)) = (main_inc.as_ref(), lm.as_mut()) {
@@ -4597,7 +4667,45 @@ pub(super) fn fj_lmip_mix(p: &MipProblem, lo: &[f64], up: &[f64], cap: f64, seed
                 }
             }
         }
-        let got: Option<Vec<f64>> = if use_lm {
+        let got: Option<Vec<f64>> = if arm == 3 {
+            // 塊の腕: 初めて回すときに塊を作り、違反の段では Local-MIP の今の点を出発点にする (止まっていて、Local-MIP の点の違反行が
+            // より少なければそこへ移る)。1 回はサブ MIP 1 本で、時間の上限は足りない分 (少なくとも Local-MIP の 1 切れ)
+            if blk.is_none() {
+                blk = super::blocklns::BlockLns::new(std::borrow::Cow::Borrowed(p), lo, up, seed ^ 0xB10C_4C45_5F4C_4E53);
+                match blk.as_mut() {
+                    None => blk_dead = true,
+                    Some(b) => {
+                        if let Some((_, bx)) = best.as_ref() {
+                            b.offer_solution(bx);
+                        }
+                    }
+                }
+            }
+            let r = match blk.as_mut() {
+                Some(b) => {
+                    if b.best.is_none() {
+                        if let Some(l) = lm.as_ref() {
+                            let (xl, nv) = l.point();
+                            if !b.has_point() || (b.stalled() && nv < b.nviol()) {
+                                b.set_point(xl);
+                            }
+                        }
+                    }
+                    let sl = if mixs { last_fj.unwrap_or(slice) } else { slice };
+                    let secs = blk_due.max(sl).min((t_end - t).max(0.0));
+                    let (f, mv) = b.step(secs, seed.wrapping_add(n_blk.wrapping_mul(0xD1B5_4A32_D192_ED03)));
+                    if mv.is_none() {
+                        blk_dead = true;
+                    }
+                    f
+                }
+                None => None,
+            };
+            let _ = s_blk;
+            t_blk += now() - t;
+            n_blk += 1;
+            r
+        } else if use_lm {
             let l = lm.as_mut().unwrap();
             let before = l.best_obj();
             let sl = if mixs { last_fj.unwrap_or(slice) } else { slice };
@@ -4626,12 +4734,17 @@ pub(super) fn fj_lmip_mix(p: &MipProblem, lo: &[f64], up: &[f64], cap: f64, seed
             }
             let z = p.objective(&x);
             if best.as_ref().is_none_or(|(bz, _)| super::solver::better_obj(z, *bz, *bz)) {
-                let who = if use_lm { 2 } else { 1 };
+                let who = arm;
                 leader = who;
                 wins[(who - 1) as usize] += 1;
                 first.get_or_insert((now(), who));
                 on_sol(&x);
                 t_imp = now();
+                if who != 3 {
+                    if let Some(b) = blk.as_mut() {
+                        b.offer_solution(&x);
+                    }
+                }
                 if !use_lm || swapped {
                     if let Some(l) = lm.as_mut() {
                         l.inject(&x);
@@ -4651,12 +4764,22 @@ pub(super) fn fj_lmip_mix(p: &MipProblem, lo: &[f64], up: &[f64], cap: f64, seed
             wins[0],
             wins[1],
             lm.as_ref().map_or(usize::MAX, |l| l.res.least_viol),
-            ["none", "FJ", "Local-MIP"][leader as usize],
-            first.map(|(t, w)| (format!("{t:.2}s"), ["none", "FJ", "Local-MIP"][w as usize])),
+            ["none", "FJ", "Local-MIP", "BLOCKLNS"][leader as usize],
+            first.map(|(t, w)| (format!("{t:.2}s"), ["none", "FJ", "Local-MIP", "BLOCKLNS"][w as usize])),
             best.as_ref().map_or("none".to_string(), |b| format!("{:.6e}", b.0)),
             t0.elapsed().as_secs_f64(),
             crate::ticks::total() * 1e-9 - if crate::ticks::vclock() { c0 } else { 0.0 }
         );
+    }
+    if blk_on {
+        eprintln!(
+            "BLOCKLNS (FJ thread): {n_blk} moves {t_blk:.2}s, solutions {} (first {:?}), FJ {t_fj:.2}s, Local-MIP {t_lm:.2}s, best {}, blocks {}",
+            wins[2],
+            first.filter(|f| f.1 == 3).map(|f| (f.0 * 100.0).round() / 100.0),
+            best.as_ref().map_or("none".to_string(), |b| format!("{:.6e}", b.0)),
+            blk.as_ref().map_or("none".to_string(), |b| format!("events {} resources {}", b.blocks.n_event, b.blocks.n_resource))
+        );
+        super::blocklns::summary("FJ thread");
     }
     super::fj::SKIP_REPAIR_ON_STOP.with(|c| c.set(false));
     best.map(|b| b.1)

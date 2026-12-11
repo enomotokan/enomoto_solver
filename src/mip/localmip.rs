@@ -587,6 +587,11 @@ struct Cand1 {
 impl<'a> LocalMip<'a> {
     /// 試作 `ENOMOTO_MIP_LMIP_SCORE_TICKS` (analysis/workcount_20261125): ここまでの仕事の量。1 手の見当 `step_work` × 手数に、列の走査で実際に見た非零
     /// ([`St::for_col`]) と lift の掃引で見た非零を足したもの (`run` の `work_cap` の判定と同じ数え)
+    /// 今の点と、その点の違反行の数 (目的の行を含む)。試作 `ENOMOTO_MIP_BLOCKLNS` ([`super::blocklns`]) が違反の少ない割り当てを出発点に使う
+    pub(super) fn point(&self) -> (&[f64], usize) {
+        (&self.s.x, self.s.vset.len())
+    }
+
     pub fn real_work(&self, step_work: u64) -> u64 {
         self.step.saturating_mul(step_work).saturating_add(self.s.col_work.get()).saturating_add(self.s.lift_work)
     }
