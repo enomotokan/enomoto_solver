@@ -12421,8 +12421,14 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let mut infeas = false;
             while !self.time_up() && self.incumbent.is_none() {
                 let left = secs - spent();
-                if left <= 0.0 {
+                // `tk`: 壁時計の安全網は 1 回ごとでなく、この呼び出し全体に (手間の予算の 10 倍の秒。今の探索の続きと同じ)。
+                // 4T の cargo test (know_col_map_drops_merged_columns、LCGPRIMAL=pc) で、手間をほとんど数えない回が抜けずに続いた
+                if left <= 0.0 || (tk && t0.elapsed().as_secs_f64() >= 10.0 * secs) {
                     break;
+                }
+                // `tk`: 1 回ごとの用意 (列 + 非零に比例) を手間に数える (今の探索の 1 回と同じ)
+                if tk {
+                    crate::ticks::lcg_count(5, setup);
                 }
                 let fj_secs = if tk { left } else { left / 2.0 };
                 let res = ar.step(p, fj_secs, lpx.as_deref(), None, &mut |assum: &[super::conflict_pool::Lit], bt: f64| {
