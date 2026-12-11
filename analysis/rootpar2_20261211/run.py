@@ -62,7 +62,7 @@ def rss_mb(pid):
     return 0.0
 
 
-PAT = re.compile(r"^ROOTCPU: |^TREEPAR: |^TRSTAT: |^LCGTHREAD: \{|MIP: tree search threads:|MIP: tree search with \d+ threads|^MIP: +[0-9.]+s nodes|^MIP: TICKS|MIP: after root heuristics|MIP: solving the root LP|MIP: root LP [0-9]|MIP: cut loop done|MIP: PAR4ROLE|MIP: LCGTHREAD: started|MIP: restart|MIP: node diag|tree threads take the heuristic role|MIP: probing: PREPAR|MIP: solve returned")
+PAT = re.compile(r"^ROOTCPU: |MIP: ROOTPAR2 |MIP: SUBCAP B|^TREEPAR: |^TRSTAT: |^LCGTHREAD: \{|MIP: tree search threads:|MIP: tree search with \d+ threads|^MIP: +[0-9.]+s nodes|^MIP: TICKS|MIP: after root heuristics|MIP: solving the root LP|MIP: root LP [0-9]|MIP: cut loop done|MIP: PAR4ROLE|MIP: LCGTHREAD: started|MIP: restart|MIP: node diag|tree threads take the heuristic role|MIP: probing: PREPAR|MIP: solve returned")
 PROOF = "MIP: LCGPROOF "
 
 
