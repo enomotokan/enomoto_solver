@@ -176,6 +176,17 @@ pub struct Domain {
     pub lcg_flag_on: bool,
     pub lcg_cur: bool,
     lcg_flag: Vec<bool>,
+    /// 試作 (`ENOMOTO_MIP_LCGBANK` の `5`・`6`、analysis/lcgbank1t_20261210。利用者の案): 境界ごとの LCG 由来の印 (1 ビット) を、変更のたびに付ける。
+    /// LCG の節の締めは印あり。行の伝播 (理由 `>= 0`) の締めは、その締めに使った行のほかの列の境界 (最小活動量なら係数正の下限・負の上限、
+    /// 最大活動量なら逆) のどれかに印があれば印あり。それ以外 (分枝・決定など) は印なし。`mk_old` は記録の変更ごとの前の印 (後戻りで戻す)
+    pub mk_on: bool,
+    pub mk_lo: Vec<bool>,
+    pub mk_up: Vec<bool>,
+    mk_old: Vec<bool>,
+    /// 印の計算で行を読んだ項の数 (手間の診断)
+    pub mk_work: u64,
+    /// 印の付いている境界の数 (0 の間は、LCG の節の締めでなければ行を読まずに印なしとする)
+    mk_cnt: usize,
     /// 前回 [`Self::take_changed_for_proofs`] から境界が変わった列 (双対証明の差分評価用、`changed` とは別に数える)。
     changed_p: Vec<usize>,
     changed_p_mark: Vec<bool>,
@@ -368,6 +379,12 @@ impl Domain {
             lcg_flag_on: false,
             lcg_cur: false,
             lcg_flag: Vec::new(),
+            mk_on: false,
+            mk_lo: Vec::new(),
+            mk_up: Vec::new(),
+            mk_old: Vec::new(),
+            mk_work: 0,
+            mk_cnt: 0,
             changed_p: Vec::new(),
             changed_p_mark: vec![false; p.n],
             changed: Vec::new(),
@@ -519,6 +536,46 @@ impl Domain {
 
     pub fn stack_len(&self) -> usize {
         self.stack.len()
+    }
+
+    /// [`Self::mk_on`] を始める (列の数の印の表を用意する)
+    pub fn mk_start(&mut self, n: usize) {
+        if !self.mk_on {
+            self.mk_on = true;
+            self.mk_lo = vec![false; n];
+            self.mk_up = vec![false; n];
+        }
+    }
+
+    /// 列 `j` の境界 (`upper`) を今の理由で締めるときの印 ([`Self::mk_on`])
+    fn mark_of(&mut self, p: &MipProblem, j: usize, upper: bool) -> bool {
+        if self.lcg_cur {
+            return true;
+        }
+        if self.mk_cnt == 0 {
+            return false;
+        }
+        let r = self.cur_reason;
+        if r < 0 || r as usize >= p.m {
+            return false;
+        }
+        let row = &p.rows[r as usize];
+        self.mk_work += row.len() as u64;
+        let ak = row.iter().find(|e| e.0 == j).map_or(0.0, |e| e.1);
+        let use_min = upper == (ak > 0.0);
+        row.iter().any(|&(k, a)| k != j && a != 0.0 && if use_min == (a > 0.0) { self.mk_lo[k] } else { self.mk_up[k] })
+    }
+
+    /// 伝播の矛盾 ([`Self::conflict`]) の行で使った境界 (列の矛盾なら両側) に印があるか ([`Self::mk_on`])
+    pub fn conflict_marked(&self, p: &MipProblem) -> bool {
+        if !self.mk_on {
+            return false;
+        }
+        match self.conflict {
+            Some(ConflictSrc::Row(i, min)) if i < p.m => p.rows[i].iter().any(|&(k, a)| a != 0.0 && if min == (a > 0.0) { self.mk_lo[k] } else { self.mk_up[k] }),
+            Some(ConflictSrc::Col(j)) if j < p.n => self.mk_lo[j] || self.mk_up[j],
+            _ => false,
+        }
     }
 
     /// 診断 (analysis/lcgbank1t_20261210): 記録を前から辿り、変更ごとに LCG 由来の印を付けて、今の境界 (列, 上限か) の印を返す
@@ -765,6 +822,14 @@ impl Domain {
                 self.lcg_flag.resize(self.stack.len() - 1, false);
                 self.lcg_flag.push(self.lcg_cur);
             }
+            if self.mk_on {
+                let m = self.mark_of(p, j, upper);
+                let side = if upper { &mut self.mk_up } else { &mut self.mk_lo };
+                let old = std::mem::replace(&mut side[j], m);
+                self.mk_cnt = self.mk_cnt + usize::from(m) - usize::from(old);
+                self.mk_old.resize(self.stack.len() - 1, false);
+                self.mk_old.push(old);
+            }
         }
         self.n_set += 1;
         self.update_activity(p, j, upper, old, v);
@@ -897,6 +962,13 @@ impl Domain {
         while self.stack.len() > pos {
             let c = self.stack.pop().unwrap();
             self.lcg_flag.truncate(self.stack.len());
+            if self.mk_old.len() > self.stack.len() {
+                let o = self.mk_old.pop().unwrap_or(false);
+                self.mk_old.truncate(self.stack.len());
+                let side = if c.upper { &mut self.mk_up } else { &mut self.mk_lo };
+                let cur = std::mem::replace(&mut side[c.col], o);
+                self.mk_cnt = self.mk_cnt + usize::from(o) - usize::from(cur);
+            }
             let cur = if c.upper { self.up[c.col] } else { self.lo[c.col] };
             if c.upper {
                 self.up[c.col] = c.old;
@@ -1077,6 +1149,7 @@ impl Domain {
     pub fn commit_root(&mut self) {
         self.stack.clear();
         self.lcg_flag.clear();
+        self.mk_old.clear();
         self.low_water = 0;
         self.global_lo.clone_from(&self.lo);
         self.global_up.clone_from(&self.up);
@@ -1106,7 +1179,13 @@ impl Domain {
         loop {
             // 含意を先に伝播する (固定された 2 値列の文字と同時に成り立たない文字の列を、反対の値に固定する)。
             // 理由は記録しない (衝突解析では決定と同じに扱われるが、矛盾する境界の組としては正しいまま)
-            if let Some(adj) = self.impl_adj.clone() {
+            // 含意の表は `Arc` を写さず (`clone` は参照の数を原子的に増減し、4 スレッドで木を分け合うと同じ数を取り合う。HOTSPOT 2026-12-11、
+            // analysis/hotspot_20261211/README.md の候補 2: mzzv42z の 4T で CPU 時間の 13%)、中身を指す参照で読む
+            let adj_ptr = self.impl_adj.as_ref().map(std::sync::Arc::as_ptr);
+            if let Some(ptr) = adj_ptr {
+                // SAFETY: `self.impl_adj` の `Arc` (と中身) を作り直すのは `add_implications`・`reset_implications` だけで、この含意のループ
+                // (`set_bound`・`stop`) からは呼ばれない。`Arc` は `self` が持ち続けるので、ループの間は中身が生きていて書き換わらない
+                let adj: &Vec<Vec<u32>> = unsafe { &*ptr };
                 while let Some(j) = self.impl_queue.pop() {
                     if stop.as_mut().is_some_and(|f| f()) {
                         // 取り出した含意は戻す (次の呼び出しで続ける)
@@ -1153,6 +1232,7 @@ impl Domain {
                         break;
                     }
                 }
+                debug_assert!(self.impl_adj.as_ref().map(std::sync::Arc::as_ptr) == Some(ptr), "含意の表が含意のループの中で作り直された");
                 if self.infeasible || stopped {
                     break;
                 }

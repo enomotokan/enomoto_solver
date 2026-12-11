@@ -222,7 +222,7 @@ impl Waste {
                     _ => {}
                 }
             }
-            let w = 0.5f64.powi(r.depth as i32);
+            let w = crate::mip::half_pow(r.depth as i32);
             let cats: &[usize] = if cat == 0 { &[0] } else { &[0, cat] };
             for &c in cats {
                 let v = &mut a[k][c];
