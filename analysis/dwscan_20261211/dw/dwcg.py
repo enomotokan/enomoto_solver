@@ -282,7 +282,15 @@ class DW:
             h.addCol(float(Q["cost"][j]), lb if np.isfinite(lb) else -INF, ub if np.isfinite(ub) else INF, len(idx),
                      np.array(idx, np.int32), np.array(val, float))
         self.h = h
+        # 出発の列: 双対 0 (元の費用) で各ブロックを価格付けした点 (非有界なら極方向)。罰金の大きさの双対から始めると数値が荒れる
         ncols = 0
+        for B in self.blocks:
+            o = self.sub_obj(B, np.zeros(nR))
+            lbd, val, x = self.price(B, o)
+            if x is not None:
+                self.add_column(B, x)
+                ncols += 1
+
         it = 0
         best_lb = -np.inf
         center = None
@@ -292,6 +300,10 @@ class DW:
         status = "time"
         while True:
             h.run()
+            if h.getModelStatus() != highspy.HighsModelStatus.kOptimal:
+                # 温めた解き直しが数値で失敗したら、基底を捨てて 1 回だけ解き直す
+                h.clearSolver()
+                h.run()
             if h.getModelStatus() != highspy.HighsModelStatus.kOptimal:
                 status = f"master {h.modelStatusToString(h.getModelStatus())}"
                 break
