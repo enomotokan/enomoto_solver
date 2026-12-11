@@ -115,7 +115,7 @@ HiGHS のログの左端の文字: J = feasibility jump、R = randomized roundin
   食い違った 12 問 (gen-ip002・gen-ip054・pk1・mas74・neos5・misc07・assign1-5-8・ran14x18-disj-8・supportcase26・bppc4-08・cvs16r128-89・neos-1456979) は
   どれも 60 秒の時間切れで、目的値は同じ・ノード数だけ違う (止まるノードが壁時計で決まる。analysis/smallcoef_20261211 の決定性の確かめと同じ形)。
 - fuzz 1T ([fuzz.sh](fuzz.sh)、既定): 11 種すべて誤答 0 (tiny の REFBAD 1 は HiGHS 側の参照の誤り)。
-- fuzz 4T・cargo test: (回している)
+- fuzz 4T: 11 種すべて誤答 0。cargo test は push_checked.sh で通した (下の push の記録)。
 - 注意 (H7if の指摘): 1T の決定性の道 (DET1T) でも、手間の数えが壁時計の 10 分の 1 より軽い問題 (bab2 など) では安全網に掛かり、
   止まる所が回ごとにずれる。bab2 の 1T は手間の進みが約 3e7/秒で、1 回目 (予算 1.89e9 = 安全網 18.9 秒) が安全網に掛かる。
   P58 の解けた 46 問では掛かっていない (一致したので)。時間切れの 12 問は確かめていない。決定性を保つ本筋の直しは、数えない仕事を数えること (TKX、H7if の PRELCG の `w`)。
