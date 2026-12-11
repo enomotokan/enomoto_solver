@@ -124,3 +124,23 @@ for p in sorted(W46):
     print(f"- {p} ({','.join(weak[p])}): {tier(r) if r else '-'} / {tier(o) if o else '-'}"
           + (f"  [{b['how']}, {b['nblocks']} ブロック, つなぐ行 {b['link_rows_frac']:.1%}, 列 {b['link_cols_frac']:.1%}, 同一 {b['ident_largest']}, "
              f"型 {kinds(b, 'blk_kinds')}]" if b else ""))
+
+# DW が下界を上げる見込みのある「有望」の絞り込み (文献 lit.md の 6 節): はっきりのうち
+#  (1) ブロックが小さすぎない (ブロックの行の中央値 ≥ 5。1〜2 行のブロックは凸包が LP とほぼ同じ)
+#  (2) ブロックの行にナップサック型 (knapsack・intlinear・mixed) が 30% 以上 (集合分割・varbound・連続だけのブロックは上がりにくい)
+#  (3) 根のギャップが 5% 以上、または最適値が分からない (下界を上げる余地がある)
+KN = ("knapsack", "intlinear", "mixed")
+print("\n== 有望 (はっきり ∧ ブロックの行の中央値 ≥ 5 ∧ ナップサック型の行 ≥ 30% ∧ 根のギャップ ≥ 5% か不明)")
+print("| 問題 | 段 | ブロック | ブロックの行 (中央) | ナップサック型 | 同一 (最大/組) | 根のギャップ | 苦手 | 4T |")
+print("|---|---|---:|---:|---:|---|---:|---|---|")
+prom = []
+for p in clear:
+    b = PRE[p]["best"]
+    kn = sum(v for k, v in b.get("blk_kinds", {}).items() if k.startswith(KN))
+    g = rootgap(p)
+    if b["blk_rows"][1] >= 5 and kn >= 0.3 and (g is None or g >= 0.05):
+        prom.append(p)
+        print(f"| {p} | {tier(PRE[p])[5:]} | {b['nblocks']} | {b['blk_rows'][1]} | {kn:.0%} | {b['ident_largest']}/{b['ident_groups']} | "
+              f"{'-' if g is None else f'{g:.1%}'} | {','.join(weak.get(p, [])) or '-'} | {d4.get(p, {}).get('status', '-')} |")
+print(f"有望 {len(prom)} 問。うち苦手 (46 問) {len(set(prom) & W46)}: {', '.join(sorted(set(prom) & W46))}; "
+      f"時間切れ {len(set(prom) & tlim)}: {', '.join(sorted(set(prom) & tlim))}")

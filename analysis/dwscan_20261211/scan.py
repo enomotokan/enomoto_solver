@@ -145,7 +145,8 @@ def clean(P):
              rl=P["rl"][keepr], ru=P["ru"][keepr], rname=[nm for nm, k in zip(P["rname"], keepr) if k],
              cost=P["cost"][keepc2], lb=P["lb"][keepc2], ub=P["ub"][keepc2], isint=P["isint"][keepc2])
     Q["removed_fixed_cols"] = int((~keepc).sum()); Q["removed_rows"] = int((~keepr).sum())
-    Q["colidx"] = np.nonzero(keepc2)[0]  # 詰めた列の元の番号 (rowdw.py で群の生成元と突き合わせる)
+    Q["colidx"] = np.nonzero(keepc2)[0]
+    Q["rowidx"] = np.nonzero(keepr)[0]  # 詰めた行の元の番号  # 詰めた列の元の番号 (rowdw.py で群の生成元と突き合わせる)
     return Q
 
 # ---------------------------------------------------------------- 連結成分 (Shiloach–Vishkin 型の繋ぎと飛び越し、numpy)
