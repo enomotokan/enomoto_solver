@@ -13186,3 +13186,8 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
   - check_default: exp-1-500-5-5 (5 → 0)・qnet1 (5 → 4)・mik-250-20-75-4 (6931 → 3801) のノード数が変わった (目的値は同じ。2 回解いて同じ) ので基準を取り直した。
     `ENOMOTO_MIP_ROOTLPP=0` で前の基準と全部一致。
   - cargo test: 514 通過。
+  - fuzz (本当の 1T・4T、highspy 1.16.1): fuzz_tiny・fuzz_tiny2 の種 134・1103 だけ bad で、どちらも HiGHS 1.16.1 が Infeasible、当方の点は
+    元の問題で最大違反 2e-9 → 比べ先の誤り (REFBAD)。ほかは全部 bad 0。symrestart 1T・4T bad 0。
+  - P58 1T の決定性: 58 問中 57 問一致。途中で STAGEEFF・ROOTLCG l・Local-MIP の切れ端の 3 つを手間で数える直しを入れた。
+  - 既知の件 (既定にすでにある): timtab1 1T 種 1 で、PRELCG の A の PRECHAIN L の 1 スレッドの前置き (FJ・Local-MIP) が走りごとに違う最初の解を出す。
+    原因は調べ中 (analysis/rootdef_20261210/README.md)。
