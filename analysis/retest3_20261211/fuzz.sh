@@ -24,6 +24,8 @@ G="env ENOMOTO_MIP_REL_GAP=1e-9"
 # run 名前 台本 問題数 [残りの引数...]
 run() {
   name=$1; sc=$2; n=$3; shift 3
+  # 再起動などで止まったときの続き: 結果の行 (bad ... / done ...) で終わったログのある本は飛ばす
+  if [ -f $L/$name.log ] && tail -1 $L/$name.log | grep -qE '^(bad|done) '; then echo "== $name (t$ENOMOTO_MIP_THREADS $ARM): 済み、飛ばす"; tail -1 $L/$name.log; return; fi
   echo "== $name (t$ENOMOTO_MIP_THREADS $ARM): $sc $n $*"
   $G python3 analysis/fuzzthreads_20261207/thrcheck.py $sc 2 "$@" 2>&1 >/dev/null | grep THREADS-SEEN
   $G python3 $sc $n "$@" > $L/$name.log 2>&1; echo "rc=$?"; tail -1 $L/$name.log
