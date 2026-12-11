@@ -1,0 +1,210 @@
+MEMBQ_PRE: sub 0 node 4500 rows 815 basis 7136c847 bounds 982ea4af dse 97a88078 iters_total 196946
+TRSTAT: due  restarts 0 nodes 4500 open 2278 q 0.0000 est 2515755308   lb 3.5004429050e3 root_lb 3.4444210664e3 ub 3.7940000000e3 gap 7.737e-2 newly 0/252 (0.0000) cuts 369/446 tcuts 154 (nra 0, pool 2302, rec 38) rowdrop 0 est_r inf left 16.1 guard pass
+MIP: TREE restart: 0 newly fixed integer columns at node 4500 (X)
+MIP: restart check: newly fixed 0, integer columns 252, free at the root 252, threshold 2.5, root LP X
+MIP: NODEROWS_ADAPT k2: 0 tight cuts from the cut pool (not in the LP) carried into the restart
+MIP: restart 1 (0 of 252 integer columns newly fixed at the root, 154 cuts kept) (X)
+MIP: RESTART_ROOT_CUTS: 2302 of 2302 cuts in the cut pool passed to the cut pool after the restart
+MIP: TREEEFF g: restart gain 0 newly fixed, expected 2.5, weight 0.2212 for the next tree restart
+MIP: restart 1: pseudocost observations: columns up 145, down 230, both 145 (free integer columns 252); observations up 725, down 3507; nodes 4500
+MIP: RESTART_ROOT_CUTS: global lower bound 3.5004429050e3 at the restart kept as a floor of the returned bound
+MIP: GAP4 r: released the LP, cut pool and queue of the solver before restart 1
+MIP: RESTART_DROP_FIXED: not used (pseudocosts carried)
+MIP: presolve: TREE2_FORCEQ added 0 doubleton equalities from forcing rows (X)
+MIP: presolve: FORCEQ_INT added 0 doubleton equalities from forcing rows on a 0-1 column (X)
+MIP: presolve: rows 600 -> 598, free columns 504 -> 504, nonzeros 13774 -> 13708, postsolve steps 0 (parallel columns merged: 0 integer, 0 continuous)
+MIP: PRELCG P engine built (X)
+MIP: PRELCG P pass 1: probed 252 of 252 (X, pwork 3.304e5; so far: propagation X + fine X, enumeration X, sweeps X): units 0, edges 0, equiv 0
+MIP: PRELCG P: probing by the LCG engine: 252 of 252 binaries probed (1 passes), 0 fixed, 0 bounds tightened, 0 pairs, 0 equivalences, 252 implied bounds (X, ticks 2.562e5)
+MIP: presolve: 0 dominated binaries fixed (X)
+HNFPRE: round 0 eq 31 int_eq 0 rat_skip 0 comps 0 done 0 gave_up 0 cols 0 rank 0 fixes 0 congs 0 (gen 0, tighten 0, max_mod 0) infeasible false (X) gave_up_why 0/0/0
+HNFPRE: round 0 tightened 0 columns
+MIP: restart cuts mapped through the presolve by substitution: 2302 of 2302 kept (without substitution 2302)
+MIP: KNOW rebase (restart 1): columns in postsolve steps 0 (parallel merges 0), newly fixed 0, scaled 0
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 252
+MIP: clique extension: 0 rows extended, 0 nonzeros added, 0 columns fixed, 0 duplicate and 0 dominated rows removed (0 edges, X)
+MIP: ROWCLEAN: dropped 0 of 598 rows implied by the column bounds (X)
+MIP: SMS: skipped after the restart (the position rows of the earlier solve are carried over)
+MIP: DEPEQ: equations 31 (nonzeros 490), independent 31, freed in the LP 0 (X, work 485305), rows [], gain bound 4.900e2 nnz, limit Some(2.609262883235486e-6)
+MIP: DEPDROP s: no dependent equations (X)
+MIP: ROWDOM: 3 dominated sides of 598 rows (3 rows dropped, 0 ranged rows lose one side), 7464 pairs compared (X)
+MIP: IBCOUNT: restarts 1 cols 504 implied bounds 252 (on integer columns 0, on continuous columns 252) conflict edges 0
+MIP: IBCOUNT: from the previous tree problem: 252 implied bounds; on non-binary columns still meaningful here 252, of which missing here 0; on binary columns 0, of which missing here (also not a conflict edge) 0
+MIP: objective step with implied integers: None (without: None); costed non-integer columns 252 (e.g. [(252, 4.0, 0.0, 6.0, 19), (253, 4.0, 0.0, 13.0, 26), (254, 10.0, 0.0, 21.0, 21), (255, 3.0, 0.0, 11.0, 25), (256, 4.0, 0.0, 20.0, 27)])
+MIP: OBJINT l: lattice None (solved here)
+MIP: OBJINT c: lattice None (offset 0.0000000000e0), step None
+MIP: fixed-charge check: vb rows 252 of 595, continuous with vb 252 of 252
+MIP: restart 1: started from the mapped pseudocost: columns up 145, down 230, both 145; observations up 725, down 3507
+MIP: 2302 cuts from before the restart put in the cut pool
+MIP: fixed-integer LP dual check: c x 3.7940000000e3, dual bound 2.7870000000e3 -> solve
+MIP: fixed-integer LP: Infeasible (241 iters)
+MIP:   global fixed integers 0 of 252 (newly 0 since the root LP)
+MIP: new incumbent 3.7940000000e3 at node 0 (X) [tree]
+MIP: start solution from before the restart: accepted true
+MIP: root LP basis from the presolve LP probing: none
+MIP: root LP basis from before the restart: 595 of 595 rows matched
+MIP:   VB01: 0 bound nodes in the implication graph < 0.65 x 252 free integer columns: not used
+MIP: VBCLQ e: VB01 before the root LP (the first LP of this solve): none (X)
+MIP: VBCLQ: pseudo-objective with cliques: 0 objective columns substituted, 0 fixed in 1 passes, slack 3.794000e3, free integers now 252, cutoff 3.7939999962e3 (X)
+MIP: LCGBANK: q 0.0113 (f 0.5000 d - c 0.0467 p0 0.484) w 1.000 -> LCG for X (bank X), hit false; LCG hits/n 0/1 tree 0/1; LCG X of X (X)
+MIP: LCGBANK eff: share 0.0113 LCG progress 0.0000e0 (a 0.0000e0 b 0.0000e0) in X, tree 0.0000e0 in X, open 1.0000e0, retry L 0 (wait 2^0) T 0 (wait 2^0)
+MIP: ROOTLCG: before the root LP: closed false (X in this call, X)
+MIP: solving the root LP (X)
+MIP: ROOTLCG l: in the root LP: 2 LCG runs, X, closed false, solutions 0, learned 0; LCG hits/n 0/3 (X)
+MIP: root LP after the restart: Optimal, 4859 iters (X)
+MIP: root LP 3.4527227533e3 (4859 iters, X)
+MIP: root LP size: rows 595, free columns 504, nonzeros 13640
+MIP: root LP work: 0.319396 tick-s (4859 iters, X)
+MIP: LCGGAP: root LP dual degeneracy d 0.0000 (basic + zero reduced cost / rows 0.5496)
+MIP: LCGBANK: q 0.0000 (f 0.2000 d 0.0000 c 0.0467 p0 0.484) w 1.000 -> LCG for X (bank X), hit false; LCG hits/n 0/4 tree 1/4; LCG X of X (X)
+MIP: LCGBANK eff: share 0.0000 LCG progress 0.0000e0 (a 0.0000e0 b 0.0000e0) in X, tree 0.0000e0 in X, open 1.0000e0, retry L 1 (wait 2^0) T 0 (wait 2^0)
+MIP: ROOTLCG: after the root LP: closed false (X in this call, X)
+MIP: fixed-charge check: vb rows 252 of 595, continuous with vb 252 of 252
+MIP: fixed-charge check: vb rows 252 of 595, continuous with vb 252 of 252
+CUTMIX types restarts 1 m 595 n 504 vbrow 0.424 vbcol 1.000 fc 0 fcnode 0 cont 0.500 genint 0.000 knap 0.024 knaptight 0.500 knapgub 0.000 knapgubcol 0.000 mixknap 0.299 setp 0.091 introw 0.099 intsmall 0.096 flow 0.052
+MIP: clique sigmoid: f 0.3234, clique cuts per root round 32
+MIP: fixed-charge check: vb rows 252 of 595, continuous with vb 252 of 252
+MIP: robust cut LP cap: size false, double false, progress true
+MIP: fixed-charge check: vb rows 252 of 595, continuous with vb 252 of 252
+MIP: LCGBANK: q 0.0000 (f 0.3735 d 0.0000 c 0.0467 p0 0.484) w 0.500 -> LCG for X (bank X), hit false; LCG hits/n 0/5 tree 1/5; LCG X of X (X)
+MIP: LCGBANK eff: share 0.0000 LCG progress 0.0000e0 (a 0.0000e0 b 0.0000e0) in X, tree 0.0000e0 in X, open 1.0000e0, retry L 2 (wait 2^1) T 0 (wait 2^0)
+MIP: ROOTLCG: cut round 0: closed false (X in this call, X)
+MIP: cut round 0: 11 cuts (of 305, sep X, LP 159 iters), LP rows 606 (cut rows mean nnz 28), obj 3.4584687995e3 (X)
+MIP: OBJPROBE r: round 0: randomized rounding none (incumbent Some(3794.0) -> Some(3794.0), X, X)
+MIP: OBJPROBE p: round 0: gap 8.844e-2, 75 probed, 0 fixed, 0 fixed by reduced costs, LP 3.4584687995e3 -> 3.4584687995e3 (None), cutoff 3.7939999962e3 (X, total X, X)
+MIP: cut round 1: root cut time cap check: clock X of cap X (min rounds 8)
+MIP: LCGBANK: q 0.0000 (f 0.4835 d 0.0000 c 0.0467 p0 0.484) w 0.500 -> LCG for X (bank X), hit false; LCG hits/n 0/6 tree 1/6; LCG X of X (X)
+MIP: LCGBANK eff: share 0.0000 LCG progress 0.0000e0 (a 0.0000e0 b 0.0000e0) in X, tree 0.0000e0 in X, open 1.0000e0, retry L 3 (wait 2^2) T 0 (wait 2^0)
+MIP: ROOTLCG: cut round 1: closed false (X in this call, X)
+MIP: cut round 1: 9 cuts (of 74, sep X, LP 66 iters), LP rows 610 (cut rows mean nnz 30), obj 3.4608783836e3 (X)
+MIP: OBJPROBE r: round 1: randomized rounding none (incumbent Some(3794.0) -> Some(3794.0), X, X)
+MIP: OBJPROBE p: round 1: gap 8.780e-2, 7 probed, 0 fixed, 0 fixed by reduced costs, LP 3.4608783836e3 -> 3.4608783836e3 (None), cutoff 3.7939999962e3 (X, total X, X)
+MIP: cut round 2: root cut time cap check: clock X of cap X (min rounds 8)
+MIP: LCGBANK: q 0.0000 (f 0.5716 d 0.0000 c 0.0467 p0 0.484) w 0.500 -> LCG for X (bank X), hit false; LCG hits/n 0/7 tree 1/7; LCG X of X (X)
+MIP: LCGBANK eff: share 0.0000 LCG progress 0.0000e0 (a 0.0000e0 b 0.0000e0) in X, tree 0.0000e0 in X, open 1.0000e0, retry L 4 (wait 2^3) T 0 (wait 2^0)
+MIP: ROOTLCG: cut round 2: closed false (X in this call, X)
+MIP: cut round 2: 7 cuts (of 90, sep X, LP 85 iters), LP rows 613 (cut rows mean nnz 32), obj 3.4621907851e3 (X)
+MIP: OBJPROBE r: round 2: randomized rounding none (incumbent Some(3794.0) -> Some(3794.0), X, X)
+MIP: OBJPROBE p: round 2: gap 8.746e-2, 3 probed, 0 fixed, 0 fixed by reduced costs, LP 3.4621907851e3 -> 3.4621907851e3 (None), cutoff 3.7939999962e3 (X, total X, X)
+MIP: cut round 3: root cut time cap check: clock X of cap X (min rounds 8)
+MIP: LCGBANK: q 0.0000 (f 0.6330 d 0.0000 c 0.0467 p0 0.484) w 0.500 -> LCG for X (bank X), hit false; LCG hits/n 0/8 tree 1/8; LCG X of X (X)
+MIP: LCGBANK eff: share 0.0000 LCG progress 0.0000e0 (a 0.0000e0 b 0.0000e0) in X, tree 0.0000e0 in X, open 1.0000e0, retry L 5 (wait 2^4) T 0 (wait 2^0)
+MIP: ROOTLCG: cut round 3: closed false (X in this call, X)
+MIP: cut round 3: 9 cuts (of 119, sep X, LP 67 iters), LP rows 619 (cut rows mean nnz 32), obj 3.4627887840e3 (X)
+MIP: OBJPROBE r: round 3: randomized rounding none (incumbent Some(3794.0) -> Some(3794.0), X, X)
+MIP: cut round 4: root cut time cap check: clock X of cap X (min rounds 8)
+MIP: LCGBANK: q 0.0000 (f 0.6794 d 0.0000 c 0.0467 p0 0.484) w 0.500 -> LCG for X (bank X), hit false; LCG hits/n 0/9 tree 1/9; LCG X of X (X)
+MIP: LCGBANK eff: share 0.0000 LCG progress 0.0000e0 (a 0.0000e0 b 0.0000e0) in X, tree 0.0000e0 in X, open 1.0000e0, retry L 6 (wait 2^5) T 0 (wait 2^0)
+MIP: ROOTLCG: cut round 4: closed false (X in this call, X)
+MIP: cut round 4: 8 cuts (of 197, sep X, LP 47 iters), LP rows 621 (cut rows mean nnz 49), obj 3.4635299672e3 (X)
+MIP: OBJPROBE r: round 4: randomized rounding none (incumbent Some(3794.0) -> Some(3794.0), X, X)
+MIP: mpsep: 0 rounds with extra points, 0 points, 0 extra candidates, chosen 0 cuts (0 do not cut x*), X
+SEP cmirdelta: calls 63774 with_new 27730 new_deltas 75669 wins 733 (g 0 c 704 l 29, no_old 0) mean_gain 1.406 cands_new 607 chosen 3/242 eff_new 0.0039 eff_all 0.0133 time X
+MIP: cut loop done: 44 cuts added, 20 in LP, pool 2517 cuts (172264 nonzeros), obj 3.4527227533e3 -> 3.4635299672e3
+MIP: ROOTLCG: after the root heuristics: closed false (X in this call, X)
+MIP: early root reduced costs stored (0 newly fixed integer columns, X)
+MIP: ROOTCAP h: root heuristics budget X, X each (root LP X in ticks, weight 0.210, remaining X, X)
+MIP: root heuristic simple rounding: none (X)
+MIP: root heuristic ZI round: none (X)
+MIP: root heuristic rounding: skipped (no solution before the restart)
+MIP: root heuristic shifting: skipped (no solution before the restart)
+MIP: root heuristic int shifting: skipped (no solution before the restart)
+MIP: root heuristic randomized rounding: none (X)
+MIP: root heuristic interior rounding: skipped (no solution before the restart)
+MIP: root heuristic root reduced cost: skipped (no solution before the restart)
+MIP: root heuristic LP face: skipped (no solution before the restart)
+MIP: root heuristic RENS: skipped (no solution before the restart)
+MIP: root heuristic locks: skipped (no solution before the restart)
+MIP: root heuristic clique: skipped (no solution before the restart)
+MIP: root heuristic vbounds (loose): skipped (no solution before the restart)
+MIP: root heuristic vbounds (tight): skipped (no solution before the restart)
+MIP: fixed-charge check: vb rows 80 of 400, continuous with vb 75 of 75
+MEMBQ_PRE: sub 1 node 1 rows 416 basis ae1f769a bounds 6fae41fe dse 70e407e8 iters_total 542
+MEMBQ_PRE: sub 1 node 2 rows 416 basis ae1f769a bounds 1a4f20aa dse 70e407e8 iters_total 543
+MEMBQ_PRE: sub 1 node 3 rows 416 basis bee25371 bounds dc2ec1aa dse 5aa85997 iters_total 590
+MEMBQ_PRE: sub 1 node 4 rows 416 basis 869e0193 bounds c5afa1ec dse b97b1190 iters_total 669
+MEMBQ_PRE: sub 1 node 5 rows 416 basis 61b71333 bounds ce123c90 dse fe5e6997 iters_total 1110
+MEMBQ_PRE: sub 1 node 6 rows 416 basis 17798d5d bounds 74e4f194 dse 544b6bb9 iters_total 1167
+MEMBQ_PRE: sub 1 node 7 rows 416 basis 0914d014 bounds c62c3327 dse 63e02112 iters_total 1214
+MEMBQ_PRE: sub 1 node 8 rows 416 basis e4245cff bounds 2f88d49f dse 62f2aabc iters_total 1269
+MEMBQ_PRE: sub 1 node 9 rows 416 basis 7deba5c5 bounds d090756c dse 1ec122d3 iters_total 1912
+MEMBQ_PRE: sub 1 node 10 rows 416 basis 62528fce bounds 5668d52c dse b1d82b06 iters_total 1960
+MEMBQ_PRE: sub 1 node 11 rows 416 basis 869e0193 bounds f9264d4e dse 12c241ff iters_total 1987
+MEMBQ_PRE: sub 1 node 12 rows 416 basis 02d5f3f5 bounds b357e4ee dse bdda8099 iters_total 2108
+MEMBQ_PRE: sub 1 node 13 rows 416 basis 6571042d bounds 031cc88a dse ef5e97d4 iters_total 2163
+MEMBQ_PRE: sub 1 node 14 rows 416 basis 0f7ef05d bounds d91106fe dse 40d14f7a iters_total 2193
+MEMBQ_PRE: sub 1 node 15 rows 416 basis 51723b60 bounds b1e6f982 dse dcc69f7a iters_total 2223
+MEMBQ_PRE: sub 1 node 16 rows 416 basis 9a3ed2ba bounds 398e9134 dse a98a1dc5 iters_total 2248
+MEMBQ_PRE: sub 1 node 17 rows 416 basis 271f00a0 bounds 91930086 dse 1cce8e11 iters_total 2288
+MEMBQ_PRE: sub 1 node 18 rows 416 basis 43096238 bounds 2b06ee8e dse bee3079d iters_total 2303
+MEMBQ_PRE: sub 1 node 19 rows 416 basis f65f8e67 bounds 85cc8423 dse 8e7c65cf iters_total 2337
+MEMBQ_PRE: sub 1 node 20 rows 416 basis 4b197f56 bounds 42930968 dse 7f569300 iters_total 2346
+MEMBQ_PRE: sub 1 node 21 rows 416 basis 89c995f3 bounds 7c2c2738 dse 855d3474 iters_total 2357
+MEMBQ_PRE: sub 1 node 22 rows 416 basis 4b197f56 bounds 57300f20 dse bfd818d6 iters_total 2380
+MEMBQ_PRE: sub 1 node 23 rows 416 basis ae1f769a bounds 5f270c28 dse 7901b5fd iters_total 2451
+MEMBQ_PRE: sub 1 node 24 rows 416 basis 109d6d47 bounds db86928c dse 1b22080b iters_total 2600
+MEMBQ_PRE: sub 1 node 25 rows 416 basis 8a8d741d bounds 93fa871a dse 4008a807 iters_total 2644
+MEMBQ_PRE: sub 1 node 26 rows 416 basis a6867406 bounds f4649f16 dse 2a9498da iters_total 2692
+MEMBQ_PRE: sub 1 node 27 rows 416 basis 7c3cb552 bounds 02ef5686 dse 3375cbba iters_total 2729
+MEMBQ_PRE: sub 1 node 28 rows 416 basis 02d5f3f5 bounds cc9411e2 dse ec77b867 iters_total 2806
+MEMBQ_PRE: sub 1 node 29 rows 416 basis 425445cc bounds 17006753 dse 62017a65 iters_total 2923
+MEMBQ_PRE: sub 1 node 30 rows 416 basis 1cb33b7a bounds 017b0a81 dse 4bb6e74d iters_total 2944
+MEMBQ_PRE: sub 1 node 31 rows 416 basis 6eede8e8 bounds fa6ac1ae dse a1e0934b iters_total 2956
+MEMBQ_PRE: sub 1 node 32 rows 416 basis 43096238 bounds 6089be58 dse bb0c49c4 iters_total 3014
+MEMBQ_PRE: sub 1 node 33 rows 419 basis 32d9799c bounds 7bf2f145 dse 4eeb9119 iters_total 3150
+MEMBQ_PRE: sub 1 node 34 rows 419 basis 03699551 bounds cc7cef11 dse a98993dc iters_total 3231
+MEMBQ_PRE: sub 1 node 35 rows 419 basis b40c9560 bounds b2748fd1 dse d4e67cf6 iters_total 3284
+MEMBQ_PRE: sub 1 node 36 rows 419 basis f8c427a6 bounds 05697e5c dse 3137f319 iters_total 3344
+MEMBQ_PRE: sub 1 node 37 rows 419 basis d10dd81c bounds 718ddbcf dse 6bba5a6d iters_total 3379
+MEMBQ_PRE: sub 1 node 38 rows 419 basis a8f4c66c bounds 85ac8a8f dse 472be6c8 iters_total 3449
+MEMBQ_PRE: sub 1 node 39 rows 419 basis 5c4d02c0 bounds 249e72e7 dse 9836f195 iters_total 3479
+MEMBQ_PRE: sub 1 node 40 rows 419 basis ab08952a bounds 459825be dse ea7c15bd iters_total 3524
+MEMBQ_PRE: sub 1 node 41 rows 419 basis c7080570 bounds dc0579dd dse a744dbc6 iters_total 3554
+MEMBQ_PRE: sub 1 node 42 rows 419 basis cc6cab9d bounds fad1a3c8 dse 2714357f iters_total 3595
+MEMBQ_PRE: sub 1 node 43 rows 419 basis 1dd07492 bounds e43e9095 dse 88bc0714 iters_total 3628
+MEMBQ_PRE: sub 1 node 44 rows 419 basis 13ef61ee bounds 52ca5877 dse c203e78d iters_total 3649
+MEMBQ_PRE: sub 1 node 45 rows 419 basis 26896161 bounds 580e741c dse 3cd6eaf4 iters_total 3688
+MEMBQ_PRE: sub 1 node 46 rows 419 basis e191d819 bounds 30fc3713 dse b018c963 iters_total 3703
+MEMBQ_PRE: sub 1 node 47 rows 419 basis 746c4022 bounds f96b3d4b dse f706661c iters_total 3745
+MEMBQ_PRE: sub 1 node 48 rows 419 basis 14fbe8e7 bounds 5520b61f dse 68e58c03 iters_total 3771
+MEMBQ_PRE: sub 1 node 49 rows 419 basis 10560b43 bounds e905bd28 dse 8964742e iters_total 3779
+MEMBQ_PRE: sub 1 node 50 rows 419 basis 03699551 bounds 74bed8f6 dse d3756e1e iters_total 3807
+MEMBQ_PRE: sub 1 node 51 rows 419 basis e463dc86 bounds b67a7fb3 dse 8dfc79ec iters_total 3878
+MEMBQ_PRE: sub 1 node 52 rows 419 basis 87777b77 bounds af7a551f dse 8d547d12 iters_total 3954
+MEMBQ_PRE: sub 1 node 53 rows 419 basis e396d757 bounds e196f401 dse 142510bc iters_total 4008
+MEMBQ_PRE: sub 1 node 54 rows 419 basis 3bfbc4e1 bounds 890c7258 dse 816d10ae iters_total 4048
+MEMBQ_PRE: sub 1 node 55 rows 419 basis 8fe8ccf9 bounds b85d3511 dse da478ae1 iters_total 4078
+MEMBQ_PRE: sub 1 node 56 rows 419 basis 4977c18e bounds af914672 dse 1652250f iters_total 4127
+MEMBQ_PRE: sub 1 node 57 rows 419 basis b6b63349 bounds a5779022 dse d70c54f3 iters_total 4160
+MEMBQ_PRE: sub 1 node 58 rows 419 basis 16b3397d bounds 021bafc8 dse eee5485b iters_total 4171
+MEMBQ_PRE: sub 1 node 59 rows 419 basis 18a3d901 bounds 4a6d493c dse 5e13c48b iters_total 4200
+MEMBQ_PRE: sub 1 node 60 rows 419 basis 61c56e6e bounds fc207624 dse 39afad05 iters_total 4215
+MEMBQ_PRE: sub 1 node 61 rows 419 basis 5c4d02c0 bounds 43c1f264 dse 85f22ff8 iters_total 4238
+MEMBQ_PRE: sub 1 node 62 rows 419 basis aa7920f2 bounds e4837a9c dse 6e03ebdb iters_total 4301
+MEMBQ_PRE: sub 1 node 63 rows 419 basis 0a908ede bounds 6be9fc1b dse 04de0e3e iters_total 4345
+MEMBQ_PRE: sub 1 node 64 rows 419 basis 0a908ede bounds a15bb782 dse 04de0e3e iters_total 4399
+MEMBQ_PRE: sub 1 node 65 rows 419 basis aa7920f2 bounds 19688921 dse 6e03ebdb iters_total 4424
+MEMBQ_PRE: sub 1 node 66 rows 419 basis d10dd81c bounds 34ee23a4 dse 795a4854 iters_total 4470
+MEMBQ_PRE: sub 1 node 67 rows 419 basis aabdb127 bounds 0ae2d4ee dse 0815d0a2 iters_total 4559
+MEMBQ_PRE: sub 1 node 68 rows 419 basis f45fcba7 bounds fef2475c dse a230e5b6 iters_total 4584
+MEMBQ_PRE: sub 1 node 69 rows 419 basis f45fcba7 bounds 742ab07c dse a230e5b6 iters_total 4621
+MEMBQ_PRE: sub 1 node 70 rows 419 basis aabdb127 bounds e02495e6 dse 0815d0a2 iters_total 4711
+MEMBQ_PRE: sub 1 node 71 rows 419 basis b40c9560 bounds 436da56a dse 57d4e768 iters_total 4792
+MEMBQ_PRE: sub 1 node 72 rows 419 basis 762b6cab bounds 112ddc08 dse a1ee881b iters_total 4922
+MEMBQ_PRE: sub 1 node 73 rows 419 basis 657b83fa bounds 46674b22 dse 003e5e75 iters_total 4962
+MEMBQ_PRE: sub 1 node 74 rows 419 basis 166b5d29 bounds 7b282a91 dse 50e26bbc iters_total 5010
+MEMBQ_PRE: sub 1 node 75 rows 419 basis d628819d bounds 9ccf9f52 dse 0548bb75 iters_total 5050
+MEMBQ_PRE: sub 1 node 76 rows 419 basis 3fb892e7 bounds 242c14a2 dse f7849635 iters_total 5070
+MEMBQ_PRE: sub 1 node 77 rows 419 basis 908fefb8 bounds b1135e4c dse 2373319e iters_total 5095
+MEMBQ_PRE: sub 1 node 78 rows 419 basis dfce59b3 bounds c938e54c dse cf3affd8 iters_total 5116
+MEMBQ_PRE: sub 1 node 79 rows 419 basis 5cbf4512 bounds 11b06900 dse e596430c iters_total 5170
+MIP:   sub-MIP: 332 free columns of 504, status NodeLimit, nodes 79, objective Some(5368.0), X, 5201 LP iterations, TICKS cpu 0.801 lp 5162524 prop 808124 sep 11189993 pre 40898 heur 0 node 71416 lpit 8342 lu 139215665 lum 16000320
+MIP: root heuristic RINS: none (X)
+MIP: after root heuristics: incumbent Some(3794.0) (X)
+MIP: root objective probing: skipped (gap 8.710e-2 (LP 3.4635299672e3, incumbent 3.7940000000e3), 80 fractional binaries)
+MIP: GAP1 u: LP probing skipped (gap 8.710e-2)
+MIP: restart check: newly fixed 0, integer columns 252, free at the root 252, threshold 2.5, root LP X
+MIP: TREE0DROP: 0 of 20 cut rows never active at the root removed before the tree (LP rows 615 -> 615)
+TRSTAT: tree start outer 46.13 solve 2.21 restarts 1 lb 3.4527227533e3 ub 3.7940000000e3
+MIP:     X nodes        1 open       0 lb inf ub 3.79400000e3 lp_iters 5333 sb_iters 0 sb_lps 0 sb_ node_iters 0 (first 0, lps 0) heur_iters 5250 dive_iters 0 lp_rows 615 node_cut_
+MEMBQ_PRE: sub 0 node 1 rows 615 basis ea69e760 bounds 556e1af1 dse 6a4f6dd2 iters_total 5333
