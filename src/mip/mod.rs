@@ -3618,10 +3618,14 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
         rowsym::front(p, if presolve_work() { tc * presolve_work_safe() } else { tc }, caps);
     }
     let presolved = if use_presolve {
-        match side.as_ref().filter(|s| s.time_shared()) {
+        // 試作 `ENOMOTO_MIP_FMELIM` は外側の最初の解きの最初の前処理の呼び出しだけで回す (再スタートでは回さない、analysis/fmelim_20261211 の 6 節)
+        crate::presolve::set_fmelim_allowed(outer_first(&params));
+        let r = match side.as_ref().filter(|s| s.time_shared()) {
             Some(s) => crate::cancel::with_yield(s.hook(), || presolve_mip(p, params.verbose, pre_submip, lp_probe_secs)),
             None => presolve_mip(p, params.verbose, pre_submip, lp_probe_secs),
-        }
+        };
+        crate::presolve::set_fmelim_allowed(false);
+        r
     } else {
         None
     };
@@ -4734,6 +4738,12 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
                 // 試作 `ENOMOTO_MIP_ROWSYMH` の `h`: 入れ替えの数えを 1 行
                 if rowsym::heur() && outer_level && params.verbose {
                     if let Some(l) = rowsym::heur_line() {
+                        eprintln!("{l}");
+                    }
+                }
+                // 試作 `ENOMOTO_MIP_ROWSYMH` の `g`: 支配のカットの数えを 1 行
+                if rowsym::dom_cuts() && outer_level {
+                    if let Some(l) = rowsym::dom_line() {
                         eprintln!("{l}");
                     }
                 }
@@ -6591,7 +6601,7 @@ fn add_symmetry_rows(prob: MipProblem, params: &MipParams, postsolve: &mut Vec<c
     }
     // 試作 `ENOMOTO_MIP_ROWSYMH` の `d` ([`rowsym::post`]): 木の問題の G_row を検出し、検出した G と並べて出す
     // `h` ([`rowsym::improve_point`]) も、ここで検出した G_row を使う
-    if (rowsym::diag() || rowsym::heur() || rowsym::tree_diag()) && !in_sub && !restart {
+    if (rowsym::diag() || rowsym::heur() || rowsym::tree_diag() || rowsym::dom_cuts()) && !in_sub && !restart {
         let gens: &[Vec<usize>] = sym.as_ref().map(|s| &s.generators[..]).unwrap_or(&[]);
         rowsym::post(&prob, gens, sym_time, sym_caps, verbose);
     }
@@ -7794,7 +7804,15 @@ fn dual_row_equalities(rows: &[Vec<(usize, f64)>], row_lo: &mut [f64], row_up: &
                     continue;
                 }
                 let far = if dir > 0.0 { x1.max(x2) } else { x1.min(x2) };
-                if dir * (far - bound) > 1e-9 * (1.0 + bound.abs()) {
+                // はみ出しの許容 (HIGHSFIX、analysis/highsfix_20261211): 絶対の 1e-9 と、x_j = (rhs - S) / a の計算の丸め誤差だけ。
+                // 従来の `1e-9 * (1 + |bound|)` は境界が 1e9 の整数列で 1 単位のはみ出しを通し、行を等式にして最適解を切った
+                // (x <= 1e9 と x + y <= 1e9 + 1 で y >= 1 を強いた)。`ENOMOTO_T_DUALEQ_ABS=0` で従来の判定
+                let lim = if tunable!("ENOMOTO_T_DUALEQ_ABS", 1usize, usize) == 0 {
+                    1e-9 * (1.0 + bound.abs())
+                } else {
+                    1e-9 + 4.0 * f64::EPSILON * (rhs.abs() + smin.abs().max(smax.abs())) / a.abs()
+                };
+                if dir * (far - bound) > lim {
                     continue;
                 }
             }
@@ -7815,6 +7833,14 @@ fn dual_row_equalities(rows: &[Vec<(usize, f64)>], row_lo: &mut [f64], row_up: &
         }
     }
     count
+}
+
+/// [`tree2_forceq_rows`]・[`forceq_int_rows`] で、列 `j` (係数 `a`、境界 `[lo, up]`) の項の幅 `|a| (up - lo)` が一致の許容 `tol` 以下か
+/// (HIGHSFIX、analysis/highsfix_20261211)。そうなら行はこの列の値を見分けられない (定義域の全体を動いても許容の内) ので、`y` との 2 項等式を
+/// 作らない (元の行はそのまま残るので、作らないのは常に正しい)。fuzz_smallcoef 種 127: `-x1 - 2.4e-9 x3 - 4 x0 = b` (x3 の幅 1e-3) で、
+/// x3 を x0 の値ごとに境界の片端に結び、x0 = 1 の最適解 (21.9) を切って 29.9 を返した。`ENOMOTO_T_FORCEQ_NEGLIGIBLE=0` で従来どおり結ぶ
+fn forceq_negligible(a: f64, lo: f64, up: f64, tol: f64) -> bool {
+    tunable!("ENOMOTO_T_FORCEQ_NEGLIGIBLE", 1usize, usize) != 0 && a.abs() * (up - lo) <= tol
 }
 
 /// 試作 `ENOMOTO_MIP_TREE2_FORCEQ` (既定では使わない、analysis/tree_close2_20261104.md): 等式行 `Σ_{k≠y} a_k x_k + a_y y = b` で、
@@ -7880,7 +7906,7 @@ fn tree2_forceq_rows(rows: &[Vec<(usize, f64)>], row_lo: &[f64], row_up: &[f64],
             continue;
         };
         for &(j, a) in r {
-            if j == yj || a == 0.0 || !seen.insert((j, yj)) {
+            if j == yj || a == 0.0 || forceq_negligible(a, col_lo[j], col_up[j], tol) || !seen.insert((j, yj)) {
                 continue;
             }
             // 行の活動が下側 (L) に強制されるとき x_j は a > 0 なら下限、a < 0 なら上限
@@ -7956,7 +7982,7 @@ fn forceq_int_rows(rows: &[Vec<(usize, f64)>], row_lo: &[f64], row_up: &[f64], c
         }
         let Some((yj, low_at_0)) = pick else { continue };
         for &(j, a) in r {
-            if j == yj || a == 0.0 || !seen.insert((j, yj)) {
+            if j == yj || a == 0.0 || forceq_negligible(a, col_lo[j], col_up[j], tol) || !seen.insert((j, yj)) {
                 continue;
             }
             seen.insert((yj, j));
@@ -13847,11 +13873,27 @@ fn free_column_components_int(p: &MipProblem, drop: &[bool]) -> Vec<(usize, usiz
     s
 }
 
+/// 診断 `ENOMOTO_MIP_DEBUG_PRESOLVED_MPS=ファイル` (既定では使わない。動きは変えない。analysis/dwscan_20261211): 外側の問題の最初の
+/// 前処理の後 (再スタートの前) の問題を自由 MPS 形式 ([`MipProblem::write_mps`]、列 `c<j>`・行 `r<i>`) で書き出す。`.part` に書いてから
+/// 名前を変えるので、ファイルができた時点で書き終わっている。既にあれば書かない
+fn dump_presolved_mps(p: &MipProblem, restarts: u32, stage: &str) {
+    let Some(path) = env_str!("ENOMOTO_MIP_DEBUG_PRESOLVED_MPS") else { return };
+    if restarts > 0 || !stage.starts_with("after presolve") || std::path::Path::new(path).exists() {
+        return;
+    }
+    let part = format!("{path}.part");
+    if p.write_mps(&part).is_ok() {
+        let _ = std::fs::rename(&part, path);
+        eprintln!("MIP: DEBUG_PRESOLVED_MPS: wrote {path} ({} rows, {} columns, {stage})", p.m, p.n);
+    }
+}
+
 /// 診断 `ENOMOTO_MIP_DEBUG_COMPONENTS` (既定では使わない。動きは変えない): 外側の問題の前処理の後 (再スタートの後も) に、自由な列の
 /// 連結成分 ([`free_column_components_int`]: 2 列以上の行がつなぐ) を 1 行出す。2 列以上の成分の数、最大の成分の列の数と自由な列に
 /// 占める割合、1 列だけの成分の数、大きい成分から 8 つの「列の数/整数列の数」、数えるのにかかった時間。
 /// 元の問題を成分ごとに分けて解く案 (SCIP の presol components に当たるもの) の見込みを数える (analysis/components_20261201/)
 pub(crate) fn report_outer_components(p: &MipProblem, restarts: u32, stage: &str) {
+    dump_presolved_mps(p, restarts, stage);
     if env_str!("ENOMOTO_MIP_DEBUG_COMPONENTS").is_none() {
         return;
     }
