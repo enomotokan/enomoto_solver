@@ -1241,7 +1241,7 @@ impl LitConflictPool {
                         }
                     }
                 }
-                dom.lcg_cur = dom.lcg_flag_on && self.lcg_slot.get(s).copied().unwrap_or(false);
+                dom.lcg_cur = (dom.lcg_flag_on || dom.mk_on) && self.lcg_slot.get(s).copied().unwrap_or(false);
                 let ch = if upper {
                     v < dom.up[k] && { dom.tighten_upper(p, k, v); true }
                 } else {
@@ -1467,7 +1467,7 @@ impl LitConflictPool {
                         }
                     }
                 }
-                dom.lcg_cur = dom.lcg_flag_on && self.lcg_slot.get(s).copied().unwrap_or(false);
+                dom.lcg_cur = (dom.lcg_flag_on || dom.mk_on) && self.lcg_slot.get(s).copied().unwrap_or(false);
                 let ch = if upper {
                     v < dom.up[k] && { dom.tighten_upper(p, k, v); true }
                 } else {
