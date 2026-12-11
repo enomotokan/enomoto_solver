@@ -1040,6 +1040,17 @@ impl<'a, L: MipLp> Solver<'a, L> {
             e.dedup();
             self.learned2_at_build = self.learned2.len();
             e
+        } else if super::structcut('q') && !self.params.submip && self.clique_graph.is_none() && !super::structcut_pairs(p).is_empty() {
+            // 試作 `ENOMOTO_MIP_STRUCTCUT` の `q` ([`super::structcut`]): 大 M の順序の式の長さ 2 の節も辺にして作る
+            // (前処理の最後の表は使わず、今の大域の境界で作り直すので、クリークのカットの道筋も変わる)
+            let mut e = p.conflict_edges.clone();
+            e.extend_from_slice(&super::structcut_pairs(p));
+            e.sort_unstable();
+            e.dedup();
+            if self.params.verbose {
+                eprintln!("MIP: STRUCTCUT q: clique graph from {} conflict pairs + {} big-M clauses", p.conflict_edges.len(), super::structcut_pairs(p).len());
+            }
+            e
         } else {
             Vec::new()
         };
@@ -5266,6 +5277,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
             );
         }
         self.lp_probe_diag("cut loop done");
+        // 診断 `ENOMOTO_MIP_ROOTCPU_DIAG` ([`super::rootcpu`]): 根のカットのループの終わりの CPU の数え (外側の主の根だけ)
+        if super::rootcpu::on() && !self.params.submip && self.snap.is_none() && self.pool_tid == 0 {
+            super::rootcpu::mark(&format!("cuts restarts {}", self.params.restarts), super::outer_elapsed().unwrap_or(f64::NAN));
+        }
         st == LpStatus::Optimal
     }
 
@@ -5794,6 +5809,45 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// LP の行に局所カット (`ENOMOTO_MIP_LOCALCUT`) が入っているか
     pub(super) fn local_rows_in_lp(&self) -> bool {
         !self.local_cut_ids.is_empty()
+    }
+
+    /// 試作 `ENOMOTO_MIP_ROWSYMH` の `g`: LP の行 `i` が支配のカットか
+    pub(super) fn is_dom_row(&self, i: usize) -> bool {
+        !self.dom_cut_ids.is_empty() && i >= self.p.m && self.cut_ids.get(i - self.p.m).is_some_and(|id| self.dom_cut_ids.contains(id))
+    }
+
+    /// 試作 `ENOMOTO_MIP_ROWSYMH` の `g` ([`super::rowsym::dom_cuts`]、段 3): ノードの LP 解 `x` で破れた支配の不等式 cᵀ(x − τx) ≤ 0 (τ ∈ G_row) を
+    /// 大域のカットの行として LP に入れる (入れたら真。呼び手が解き直す)。主の求解の最初の木 (再スタートの前、サブ MIP でない) だけで、
+    /// 最初に木の問題が G_row を検出した問題の部分であることを確かめる。行はカットのプールに入れない (スレッド間の共有・プールの伝播・
+    /// 再スタートの持ち越しに乗せない)。番号を [`Solver::dom_cut_ids`] に控え、再スタートの持ち越しとサブ MIP の写しから除く。
+    /// 本数は 1 ラウンド 10 本まで、LP の行の上限はノードの分離と同じ
+    pub(super) fn dom_round(&mut self, x: &[f64]) -> bool {
+        if self.dom_ready == 0 {
+            let on = super::rowsym::dom_cuts() && !self.params.submip && self.params.restarts == 0 && self.watch.is_none();
+            self.dom_ready = if on && super::rowsym::dom_base_ok(self.p) { 1 } else { 2 };
+        }
+        if self.dom_ready != 1 {
+            return false;
+        }
+        let p = self.p;
+        let max_rows = p.m + (2 * p.m).max(500);
+        if self.lp.num_rows() >= max_rows {
+            return false;
+        }
+        super::rowsym::dom_count(2, 1);
+        let cuts = super::rowsym::dom_separate(x, (max_rows - self.lp.num_rows()).min(10));
+        if cuts.is_empty() {
+            return false;
+        }
+        let rows: Vec<(Vec<(usize, f64)>, f64, f64)> = cuts.into_iter().map(|(c, r)| (c, f64::NEG_INFINITY, r)).collect();
+        super::rowsym::dom_count(3, rows.len() as u64);
+        if self.dom_cut_ids.is_empty() {
+            super::know::set_dom_active();
+        }
+        let id0 = self.next_cut_id;
+        self.add_cut_rows(&rows);
+        self.dom_cut_ids.extend(id0..self.next_cut_id);
+        true
     }
 
     fn node_cut_round_global(&mut self, x: &[f64]) -> bool {
@@ -6781,7 +6835,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     // カットを作る (集約行と、その符号を反転したもの)
                     let n_before = cands.len();
                     let amax = touched.iter().fold(0.0f64, |mx, &k| mx.max(agg[k].abs()));
-                    let base: Vec<(usize, f64)> = touched.iter().filter(|&&k| agg[k].abs() > 1e-9 * amax.max(1.0) || k >= n && agg[k] != 0.0).map(|&k| (k, agg[k])).collect();
+                    let base: Vec<(usize, f64)> = touched.iter().filter(|&&k| base_term_keep(agg[k], k, n, vars, 1e-9 * amax.max(1.0)) || k >= n && agg[k] != 0.0).map(|&k| (k, agg[k])).collect();
                     if super::lassoagg::log_on() {
                         super::lassoagg::note(0, base.iter().filter(|&&(k, _)| k < n && !vars.is_int[k] && bound_dist(k) > 0.0).count(), path.len());
                     }
@@ -7077,7 +7131,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 agg[n + i] -= wt;
             }
             let amax = touched.iter().fold(0.0f64, |mx, &k| mx.max(agg[k].abs()));
-            let base: Vec<(usize, f64)> = touched.iter().filter(|&&k| agg[k].abs() > 1e-9 * amax.max(1.0) || k >= n && agg[k] != 0.0).map(|&k| (k, agg[k])).collect();
+            let base: Vec<(usize, f64)> = touched.iter().filter(|&&k| base_term_keep(agg[k], k, n, vars, 1e-9 * amax.max(1.0)) || k >= n && agg[k] != 0.0).map(|&k| (k, agg[k])).collect();
             if log {
                 la::note(2, base.iter().filter(|&&(k, _)| k < n && bdd[k] > 0.0).count(), sup.len());
             }
@@ -7254,7 +7308,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     let mut base: Vec<(usize, f64)> = Vec::with_capacity(touched.len() + weights.len());
                     let amax = touched.iter().fold(0.0f64, |mx, &j| mx.max(agg[j].abs()));
                     for &j in &touched {
-                        if agg[j].abs() > 1e-9 * amax.max(1.0) {
+                        if base_term_keep(agg[j], j, n, vars, 1e-9 * amax.max(1.0)) {
                             base.push((j, agg[j]));
                         }
                     }
@@ -9149,7 +9203,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     }
                     touched.sort_unstable();
                     let amax = touched.iter().fold(0.0f64, |mx, &j| mx.max(agg[j].abs()));
-                    let mut base: Vec<(usize, f64)> = touched.iter().filter(|&&j| agg[j].abs() > 1e-9 * amax.max(1.0)).map(|&j| (j, agg[j])).collect();
+                    let mut base: Vec<(usize, f64)> = touched.iter().filter(|&&j| base_term_keep(agg[j], j, n, &vars, 1e-9 * amax.max(1.0))).map(|&j| (j, agg[j])).collect();
                     let mut slk: Vec<(usize, f64)> = wts.iter().filter(|&&(i, _)| aux.is_none() || i < m0).map(|&(i, w)| (n + i, -w)).collect();
                     slk.sort_unstable_by_key(|&(k, _)| k);
                     base.extend(slk);
@@ -11917,4 +11971,20 @@ pub(super) fn g0_adjacent(p: &super::problem::MipProblem, dom: &super::domain::D
         }
     }
     false
+}
+
+/// 集約した基底の行 (`Σ a_k x_k - Σ w_i s_i = 0`、右辺 0 のまま CMIR などに渡す) に項 `a x_k` を残すか (HIGHSFIX、analysis/highsfix_20261211)。
+/// 係数が `thr` (= 1e-9 × 最大の |係数|) を越えれば残す。越えなくても、列の取りうる値で項 `|a| max(|lo|, |up|)` が `thr` を越えるなら残す
+/// (落とすと右辺を緩めずに基底が |a x| だけずれ、MIR の丸めで有効でないカットになる。HiGHS #3507 と同じ形)。残した小さい係数は
+/// `finish_cut` が境界で右辺を緩めて吸収する。fuzz_smallcoef 種 218: 係数 -7496 の行の -1.1e-7 x6 (x6 の幅 1e9、項は 115) を落とし、
+/// 最適解 (-59) を切って -58 を返した。行の緩み (k >= n) は呼び手が扱う。`ENOMOTO_T_PATH_BASE_TERM_RANGE=0` で従来どおり係数だけで落とす
+fn base_term_keep(a: f64, k: usize, n: usize, vars: &super::cuts::CutVars, thr: f64) -> bool {
+    if a.abs() > thr {
+        return true;
+    }
+    if a == 0.0 || k >= n || tunable!("ENOMOTO_T_PATH_BASE_TERM_RANGE", 1usize, usize) == 0 {
+        return false;
+    }
+    let m = vars.lo[k].abs().max(vars.up[k].abs());
+    !(a.abs() * m <= thr)
 }

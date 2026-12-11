@@ -59,9 +59,9 @@
 //!   使われた (矛盾には使われなかった) とき、減りのうち [`super::hybrid::lcg_use_share`] の割合だけを LCG の成果に、残りを木の成果に付ける。
 //!   木に入れた LCG の節がほとんど使われない問題 (neos-911970 の 4T) で、締めの窓の減りが全部 LCG に付いて LCG が役を握り続けるのを抑える。
 //!   入れた節がよく使われる問題 (bnatt500) では割合が大きく、今と同じに近い。矛盾に使われた窓は今のまま全部 LCG に付ける。
-//! - `w` (`e` と使う、同じ所の案 2。解き方は変えない): 0 番のスレッドがノードごとに数える開いた重みのうち、共有の待ち行列の分を、
-//!   入れ出しのたびに深さごとの数から出し直した値 (錠なしで読む) にする。今は錠を取って共有の待ち行列のノードを全部なめていて、
-//!   neos5 の 4T で壁時計の 5〜13% になった。値は丸めの順序の差を除いて同じ。
+//! - `w` (既定、2026-12-10 から。`e` と使う、同じ所の案 2。解き方は変えない): 0 番のスレッドがノードごとに数える開いた重みのうち、
+//!   共有の待ち行列の分を、入れ出しのたびに深さごとの数から出し直した値 (錠なしで読む) にする。前は錠を取って共有の待ち行列のノードを
+//!   全部なめていて、neos5 の 4T で壁時計の 5〜13% になった。値は丸めの順序の差を除いて同じ (`=efizo` で前の形)。
 //! - `c` (`e` と使う、同じ所の案 3): 入れ替わりのスレッドは、役が LCG になっても、LCG がその役で区切りを 1 つ終えるまでは手元のノードを
 //!   共有の待ち行列へ出さずに持ったまま待つ (役が木に戻れば続きから回す)。成果 0 の腕の試し直しは 1 区切りで木に戻ることが多く、
 //!   そのたびに手元のノードを全部手放して潜りの続きと LP の基底が切れていた。役 LCG が 1 区切りを越えて続くときは今と同じく手放す。
@@ -88,9 +88,10 @@ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Instant;
 
-/// 値 (既定 `efizo`。`0`・`off` で切 = 前の形の取り分の LCG)
+/// 値 (既定 `efizow`。2026-12-10 に `efizo` から `w` を足した (親の依頼・利用者の承認、analysis/lcgharm_20261210 の 4 節)。
+/// `=efizo` で前の既定、`0`・`off` で切 = 前の形の取り分の LCG)
 fn val() -> &'static str {
-    env_def!("ENOMOTO_MIP_LCGTHREAD", "efizo").unwrap_or("")
+    env_def!("ENOMOTO_MIP_LCGTHREAD", "efizow").unwrap_or("")
 }
 
 /// 使うか (既定で使う。`ENOMOTO_MIP_LCGTHREAD` が `0`・`off` なら切)
@@ -553,7 +554,7 @@ impl GainW {
             return 0.0;
         }
         if c.len() != 1 {
-            return 0.5f64.powi(c.len().min(2000) as i32);
+            return crate::mip::half_pow(c.len().min(2000) as i32);
         }
         // 衝突の文字 (j, upper, v) は「x_j <= v (upper) / x_j >= v は成り立たない」: 否定は x_j >= floor(v)+1 / x_j <= ceil(v)-1 (整数列)
         let (j, upper, v) = c[0];
@@ -1068,7 +1069,7 @@ pub(crate) fn spawn(
                                     all_closed = true;
                                 } else {
                                     sh.cube_ret.lock().unwrap().push((rq.tid, core, ku));
-                                    cube_gain += 0.5f64.powi(rq.depth.min(1000) as i32);
+                                    cube_gain += crate::mip::half_pow(rq.depth.min(1000) as i32);
                                 }
                             }
                             super::lcg::Under::Sat(_) => {

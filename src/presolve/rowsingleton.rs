@@ -20,6 +20,8 @@ pub struct RowSingletonResult {
     pub b: Vec<f64>,
     /// このパスで固定した変数の `(j, 値)`
     pub fixes: Vec<(usize, f64)>,
+    /// 値の精度が丸めの許容を越えるので固定せず、境界だけを締めた変数の `(j, 下限, 上限)` (行は外す)
+    pub bounds: Vec<(usize, f64, f64)>,
     /// 固定値が境界外になり実行不能と判明したか (true のとき他フィールドは空)
     pub infeasible: bool,
 }
@@ -32,15 +34,23 @@ pub struct RowSingletonResult {
 /// - `n`: 列数
 /// - `a`, `b`: 等式制約 `A x = b`
 /// - `lb`, `ub`: 変数の現在の境界 (実行不能判定に使用)
-pub fn fix_singleton_equalities(n: usize, a: &FaerCsr, b: &[f64], lb: &[f64], ub: &[f64]) -> RowSingletonResult {
+/// - `scale`: 行ごとの右辺の丸め誤差の尺度 (直前の foldfixed が返す `|元の右辺| + Σ|移した項|`、無ければ `None`)。
+///   1 列の行 `a x = b` の値 `b / a` の誤差を `δ = 4 ε (|b| + scale) / |a|` と見積もり、`δ` が伝播の絶対の許容 (`PROPAGATE_EPS`) を
+///   越えるときは固定せず、境界を `[値 - δ, 値 + δ]` と交わるところまで締めて行を外す (HIGHSFIX、analysis/highsfix_20261211)。
+///   小さい係数の行が固定列を移した桁落ちの残りで 1 列になると、値は真の値から大きくずれ (fuzz_smallcoef 種 287: x8 = 1e6 が
+///   999999.999999988)、その値での固定が他の等式を通して 0 付近の整数列に 1.2e-8 の交差を生み、実行可能な問題を実行不能にした。相対の許容では誤差 1.5e-6 は
+///   値 1e6 の丸めの内だが、別の行で桁落ちすると絶対の誤差のまま残るので、絶対の許容と比べる。`ENOMOTO_T_ROWSINGLETON_PRECISION=0` で使わない
+pub fn fix_singleton_equalities(n: usize, a: &FaerCsr, b: &[f64], lb: &[f64], ub: &[f64], scale: Option<&[f64]>) -> RowSingletonResult {
     let ar = a.as_ref();
     // シングルトン行が一つもない場合 (初回ラウンド以降はこれが普通) は、正準形なら `a` をそのまま返す。
     if csr_is_canonical(a) && (0..ar.nrows()).all(|i| ar.col_indices_of_row_raw(i).len() != 1) {
-        return RowSingletonResult { a: a.clone(), b: b[..ar.nrows()].to_vec(), fixes: Vec::new(), infeasible: false };
+        return RowSingletonResult { a: a.clone(), b: b[..ar.nrows()].to_vec(), fixes: Vec::new(), bounds: Vec::new(), infeasible: false };
     }
     let mut new_a_rows = Vec::with_capacity(ar.nrows());
     let mut new_b = Vec::with_capacity(b.len());
     let mut fixes = Vec::new();
+    let mut bounds = Vec::new();
+    let precision_on = scale.is_some() && tunable!("ENOMOTO_T_ROWSINGLETON_PRECISION", 1usize, usize) != 0;
 
     for i in 0..ar.nrows() {
         // 明示的な 0 を除いた行 i の非零要素
@@ -49,6 +59,14 @@ pub fn fix_singleton_equalities(n: usize, a: &FaerCsr, b: &[f64], lb: &[f64], ub
         if row.len() == 1 {
             let (j, coeff) = row[0];
             let mut value = b[i] / coeff;
+            if precision_on {
+                let sc = scale.and_then(|s| s.get(i)).copied().unwrap_or(0.0);
+                let delta = 4.0 * f64::EPSILON * (b[i].abs() + sc) / coeff.abs();
+                if delta > crate::params::presolve::PROPAGATE_EPS && value - delta <= ub[j] && value + delta >= lb[j] {
+                    bounds.push((j, lb[j].max(value - delta), ub[j].min(value + delta)));
+                    continue;
+                }
+            }
             // 境界からのはみ出し (境界内なら 0 以下)
             let viol = (lb[j] - value).max(value - ub[j]);
             if viol > 0.0 {
@@ -60,7 +78,15 @@ pub fn fix_singleton_equalities(n: usize, a: &FaerCsr, b: &[f64], lb: &[f64], ub
                 if viol > infeas_tol(TOL, value) {
                     let clamp_tol = tunable!("ENOMOTO_T_ROWSINGLETON_CLAMP_TOL", ROWSINGLETON_CLAMP_TOL, f64);
                     if viol > clamp_tol * value.abs().max(1.0) {
-                        return RowSingletonResult { a: csr_from_rows(&[], n), b: Vec::new(), fixes: Vec::new(), infeasible: true };
+                        return RowSingletonResult { a: csr_from_rows(&[], n), b: Vec::new(), fixes: Vec::new(), bounds: Vec::new(), infeasible: true };
+                    }
+                    // 境界の幅がこのはみ出し以下なら、行は境界内のどの値もクランプと同じ精度でしか見分けられない
+                    // (右辺が固定列を移した桁落ちの残りで、小さな係数で割ると誤差が幅を越える)。境界の片端へ固定すると
+                    // 他の行がその列に求める値 (幅の内側) を捨てるので、列は固定せず行だけを外す
+                    // (fuzz_smallcoef 種 358: 係数 -1.1e-9 の行の値が 5e8 から 65 ずれ、下限 5e8-6.5e-6 に固定して実行不能。
+                    // `ENOMOTO_T_ROWSINGLETON_NARROW_KEEP=0` で従来どおり固定)
+                    if ub[j] - lb[j] <= viol && tunable!("ENOMOTO_T_ROWSINGLETON_NARROW_KEEP", 1usize, usize) != 0 {
+                        continue;
                     }
                     value = if value < lb[j] { lb[j] } else { ub[j] };
                 }
@@ -72,7 +98,7 @@ pub fn fix_singleton_equalities(n: usize, a: &FaerCsr, b: &[f64], lb: &[f64], ub
         new_b.push(b[i]);
     }
 
-    RowSingletonResult { a: csr_from_rows(&new_a_rows, n), b: new_b, fixes, infeasible: false }
+    RowSingletonResult { a: csr_from_rows(&new_a_rows, n), b: new_b, fixes, bounds, infeasible: false }
 }
 
 #[cfg(test)]
@@ -86,7 +112,7 @@ mod tests {
         let b = vec![6.0, 5.0];
         let lb = vec![0.0, 0.0];
         let ub = vec![10.0, 10.0];
-        let result = fix_singleton_equalities(2, &a, &b, &lb, &ub);
+        let result = fix_singleton_equalities(2, &a, &b, &lb, &ub, None);
         assert!(!result.infeasible);
         assert_eq!(result.fixes, vec![(0, 3.0)]);
         assert_eq!(result.a.nrows(), 1);
@@ -99,7 +125,7 @@ mod tests {
         let b = vec![100.0]; // x0 = 50, but ub is 10
         let lb = vec![0.0];
         let ub = vec![10.0];
-        let result = fix_singleton_equalities(1, &a, &b, &lb, &ub);
+        let result = fix_singleton_equalities(1, &a, &b, &lb, &ub, None);
         assert!(result.infeasible);
     }
 
@@ -114,7 +140,7 @@ mod tests {
         let lb = vec![3.505485700047277e5];
         assert!(lb[0] - value > 1e-9, "the absolute violation must exceed the old absolute TOL");
         let ub = vec![1.051645710014155e6];
-        let result = fix_singleton_equalities(1, &a, &b, &lb, &ub);
+        let result = fix_singleton_equalities(1, &a, &b, &lb, &ub, None);
         assert!(!result.infeasible);
         assert_eq!(result.fixes, vec![(0, value)]);
     }
@@ -126,7 +152,7 @@ mod tests {
         let b = vec![1000.0 * (1.0 + 1e-8)]; // ub を相対 1e-8 超える
         let lb = vec![0.0];
         let ub = vec![1000.0];
-        let result = fix_singleton_equalities(1, &a, &b, &lb, &ub);
+        let result = fix_singleton_equalities(1, &a, &b, &lb, &ub, None);
         assert!(!result.infeasible);
         assert_eq!(result.fixes, vec![(0, 1000.0)]);
     }
@@ -138,7 +164,7 @@ mod tests {
         let b = vec![1e6 * (1.0 + 1e-6)];
         let lb = vec![0.0];
         let ub = vec![1e6];
-        let result = fix_singleton_equalities(1, &a, &b, &lb, &ub);
+        let result = fix_singleton_equalities(1, &a, &b, &lb, &ub, None);
         assert!(result.infeasible);
     }
 }

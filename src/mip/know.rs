@@ -104,9 +104,11 @@ pub(crate) enum Src {
     Lcg,
     /// そのほか (木の固定をまとめて入れる所など)
     Other,
+    /// 行の構造から自明に成り立つ節 (試作 `ENOMOTO_MIP_STRUCTCUT` の `k`: 大 M の順序の式の長さ 2 の節)
+    Struct,
 }
 
-const NSRC: usize = 11;
+const NSRC: usize = 12;
 
 fn src_name(s: Src) -> &'static str {
     match s {
@@ -121,6 +123,7 @@ fn src_name(s: Src) -> &'static str {
         Src::Probe => "probe",
         Src::Lcg => "lcg",
         Src::Other => "other",
+        Src::Struct => "struct",
     }
 }
 
@@ -155,6 +158,8 @@ struct Store {
     k2: Vec<K2>,
     /// 木の問題に対称性の扱いがある
     sym_active: bool,
+    /// 木の LP に支配のカット (試作 `ENOMOTO_MIP_ROWSYMH` の `g`) を入れた (再スタートで落とす: 子の木では入れない)
+    dom_active: bool,
     /// 数え: K1 の [札の分類][出どころ] の本数、締めた固定の数
     k1_count: [[u64; NSRC]; 4],
     k1_fixed: u64,
@@ -270,10 +275,19 @@ pub(crate) fn set_sym_active() {
     }
 }
 
-/// 木で出た知識の札: `base` に、対称性の扱いがあれば `sym` を足す
+/// 木の LP に支配のカット (全部の最適解で成り立つが、実行可能解の全部では成り立たない行。試作 `ENOMOTO_MIP_ROWSYMH` の `g`) を入れた
+/// (以後、木で出た知識は `dom` を持つ。再スタートで列を写すときに、`dom` の知識と一緒に落とす)
+pub(crate) fn set_dom_active() {
+    let mut g = STORE.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(s) = g.as_mut() {
+        s.dom_active = true;
+    }
+}
+
+/// 木で出た知識の札: `base` に、対称性の扱いがあれば `sym` を、支配のカットを入れていれば `dom` を足す
 pub(crate) fn tree_scope(base: Scope) -> Scope {
-    let sym = timed(1, || with(|s| s.sym_active).unwrap_or(false));
-    Scope { sym: base.sym || sym, ..base }
+    let (sym, dom) = timed(1, || with(|s| (s.sym_active, s.dom_active)).unwrap_or((false, false)));
+    Scope { sym: base.sym || sym, dom: base.dom || dom, ..base }
 }
 
 impl Store {
@@ -326,9 +340,10 @@ impl Store {
         }
         let d: Vec<Option<f64>> = (0..n).map(col).collect();
         let before = self.k1.len() + self.k2.len();
-        // 対称性の札の知識は再スタートの子へ持ち越さない (`map_cols` と同じ。列を詰めない再スタートもここを通る)
-        self.k1.retain(|e| !e.scope.sym);
-        self.k2.retain(|e| !e.scope.sym);
+        // 対称性の札の知識は再スタートの子へ持ち越さない (`map_cols` と同じ。列を詰めない再スタートもここを通る)。支配の札も同じ
+        self.k1.retain(|e| !e.scope.sym && !e.scope.dom);
+        self.k2.retain(|e| !e.scope.sym && !e.scope.dom);
+        self.dom_active = false;
         self.k1 = self.k1.iter().filter_map(|e| d[e.col as usize].map(|dj| K1 { val: e.val / dj, ..*e })).collect();
         // K2 は 0-1 の文字なので、尺度が 1 の列だけ残す
         self.k2.retain(|e| d[(e.a / 2) as usize] == Some(1.0) && d[(e.b / 2) as usize] == Some(1.0));
@@ -350,6 +365,7 @@ impl Store {
         self.k1.clear();
         self.k2.clear();
         self.ib.clear();
+        self.dom_active = false;
         self.n = n;
     }
 
@@ -366,8 +382,10 @@ impl Store {
         let before = self.k1.len() + self.k2.len();
         // 対称性の札 (`sym`) の知識は、それを作った木の対称性の扱い (代表の選び方) の下でだけ成り立つ。再スタートの子は対称性を検出し直して
         // 別の代表を選びうるので、ここで捨てる (`sym_active` は落とさない: 子の木も親の対称性の表を使い続けうるので、子で出た知識にも札を付ける)
-        self.k1.retain(|e| !e.scope.sym);
-        self.k2.retain(|e| !e.scope.sym);
+        // 支配の札 (`dom`、`ROWSYMH` の `g` のカットに頼る) も再スタートの境で捨てる (子の木はそのカットを使わない)
+        self.k1.retain(|e| !e.scope.sym && !e.scope.dom);
+        self.k2.retain(|e| !e.scope.sym && !e.scope.dom);
+        self.dom_active = false;
         self.k1 = self.k1.iter().filter_map(|e| (map[e.col as usize] != u32::MAX).then(|| K1 { col: map[e.col as usize], ..*e })).collect();
         let lit = |l: u32| -> Option<u32> {
             let m = map[(l / 2) as usize];
@@ -507,7 +525,7 @@ fn prof_line() -> String {
     format!(", \"prof\": {{{}}}", v.join(", "))
 }
 
-const SRCS: [Src; NSRC] = [Src::RedCost, Src::ObjProp, Src::LpProbe, Src::ObjProbe, Src::Conflict, Src::TreeCommon, Src::RegProbe, Src::Helper, Src::Probe, Src::Lcg, Src::Other];
+const SRCS: [Src; NSRC] = [Src::RedCost, Src::ObjProp, Src::LpProbe, Src::ObjProbe, Src::Conflict, Src::TreeCommon, Src::RegProbe, Src::Helper, Src::Probe, Src::Lcg, Src::Other, Src::Struct];
 
 #[cfg(test)]
 mod tests {

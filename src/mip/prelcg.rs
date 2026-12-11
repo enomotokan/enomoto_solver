@@ -92,6 +92,9 @@ use std::collections::HashSet;
 ///   長さの上限を足す。(1) 次の回の長さは、それまでの回で使った手間の最大の 2 倍まで (根の LP の後は LP の手間が回の長さに入り、
 ///   LCG の手間に直すと 1 桁以上長い回になっていた)。(2) 前の回の成果 ÷ 手間が、それより前の回をまとめた成果 ÷ 手間を下回ったら回さない
 ///   (成果の増え方が落ちた所で止める。閾値は置かない)。`B`・`V` を付けたときはそちらの規則のまま
+/// - `w` (既定は切、analysis/prelcgeff_20261209 の「前処理の形の損」節): 前処理の LCG の回の間、ふだん数えない LCG の手間
+///   (衝突解析・説明・節の足し・行の締め・LINLEARN の解析) も手間 ([`crate::ticks::total`]) に数える。数えないと回の手間が実際の時間の
+///   1/100 ほどに見え (physiciansched6-2 1T: 2 回で 3.8e8 手間 = 0.4 秒のはずが 55 秒)、`U` の予算・止めの判断が効かなかった
 /// - `K` (既定は切、analysis/prelcgeff_20261209 の K 節、親の依頼 2026-12-09): LP による固定 (lpprobe) の最初の LP の後の回を前処理では回さない
 ///   (lpprobe の前の回と、最初の LP の解を phase にする・被約費用で締めるのはそのまま)。探索役と学んだ節は今までどおり求解へ持ち越し、
 ///   根の LP の後に続ける: 2 スレッド以上では LCGTHREAD の専用のスレッド (`i`: 根の段から空いたコアで回る) が、1 スレッドでは
@@ -151,6 +154,8 @@ thread_local! {
     static ST: RefCell<Option<State>> = const { RefCell::new(None) };
     /// 前処理で見つけた解が前処理の後の問題で開始解になった
     static SOL_OK: Cell<bool> = const { Cell::new(false) };
+    /// `ENOMOTO_MIP_ROOTLPP` の `x` ([`note_lpprobe_skipped`]): 前処理の LP による固定を飛ばした直後の回か
+    static LPP_SKIPPED: Cell<bool> = const { Cell::new(false) };
     /// `F`: 前処理の一番前で検出した生成元
     static FRONT_GENS: RefCell<Vec<Vec<usize>>> = const { RefCell::new(Vec::new()) };
     /// `F`: 前処理の一番前の検出の、最初の細分化の後の列の色 ([`super::sympre::detect_seeded`] の戻り)
@@ -805,9 +810,20 @@ fn lit01(p: &MipProblem, &(j, up, v): &Lit) -> Option<u32> {
     }
 }
 
+/// `ENOMOTO_MIP_ROOTLPP` の `x` (前処理の LP による固定を飛ばす、[`super::solver::rootlpp`]) で、LP による固定の呼び出しを飛ばしたことを
+/// 次の回 (lpprobe の後の回) に知らせる。その回の長さは「前の回の後に前処理が使った手間」で決まり、飛ばすとほぼ 0 になって回が
+/// 実質回らない (chromaticindex1024-7 の 1T: lpprobe の最初の LP の手間で回った 2 回目の回が前処理の解を最適と示して閉じていたのが、
+/// x では回らず根の LP で時間切れ。analysis/rootlpp_20261209 9 節)。飛ばした直後の回は、経過の手間の代わりに `U` の上限 (前の回の
+/// 最大の手間の 2 倍)、`U` なしでは前の回の手間を長さの下限にする (`B`・`V` の回の長さは変えない)
+pub(crate) fn note_lpprobe_skipped() {
+    LPP_SKIPPED.with(|f| f.set(true));
+}
+
 /// 前処理の回の区切りで 1 回回す ([`super::presolve_mip_depth`] から)。`prob` の境界・行・衝突の組を変えうる
 pub(crate) fn round(prob: &mut MipProblem, verbose: bool) -> Round {
     let r = round_inner(prob, verbose);
+    // `x` の印は直後の 1 回だけ (使わずに終わった回でも消す)
+    LPP_SKIPPED.with(|f| f.set(false));
     if matches!(r, Round::Infeasible) || !super::linpre::on() || !FIRST.with(|f| f.get()) || !MAIN.with(|m| m.get()) {
         return r;
     }
@@ -932,6 +948,9 @@ fn round_inner(prob: &mut MipProblem, verbose: bool) -> Round {
         let pend = ST.with(|s| s.borrow_mut().as_mut().map_or(0, |s| std::mem::take(&mut s.pending_rc)));
         return if pend > 0 { Round::Changed } else { Round::Same };
     }
+    // `w`: この回の LCG (プロービングの手・衝突から学ぶ探索) の間、ふだん数えない LCG の手間 (衝突解析の索引・説明・節の足し・行の締め・
+    // LINLEARN の解析など、[`crate::ticks::lcg_count`]) も手間に数える (LCGBANK の `ENOMOTO_MIP_DET1T` の `k` と同じ数え方)
+    let _lx = crate::ticks::lcg_extra_guard(has('w') || crate::ticks::lcg_extra());
     let now = clk();
     let t0 = T0.with(|t| t.get());
     let mut stx = ST.with(|s| s.borrow_mut().take());
@@ -1009,10 +1028,16 @@ fn round_inner(prob: &mut MipProblem, verbose: bool) -> Round {
         }
         Some(s) if has('B') && s.n == prob.n && !s.st.infeasible && !s.closed_opt && !s.eng.closed() && b_budget(s) > 0.0 => b_budget(s),
         Some(s) if !has('B') && s.n == prob.n && s.last_gain > 0.0 && s.restart_eff.is_none_or(|e| s.last_gain >= e * s.last_used) && !s.st.infeasible && !s.closed_opt && !s.eng.closed() && (!has('U') || u_more(s)) => {
+            // `ROOTLPP` の `x` ([`note_lpprobe_skipped`]): LP による固定を飛ばした直後の回は、経過の手間を長さにしない
+            let skipped = LPP_SKIPPED.with(|f| f.replace(false));
+            let el = now - s.last_end;
             if has('U') {
-                (now - s.last_end).min(2.0 * s.st.per_round.iter().map(|r| r[1]).fold(0.0, f64::max))
+                let cap = 2.0 * s.st.per_round.iter().map(|r| r[1]).fold(0.0, f64::max);
+                if skipped { cap } else { el.min(cap) }
+            } else if skipped {
+                el.max(s.last_used)
             } else {
-                now - s.last_end
+                el
             }
         }
         Some(_) => {
@@ -1473,7 +1498,7 @@ fn round_inner(prob: &mut MipProblem, verbose: bool) -> Round {
             if has('E') {
                 for c in &out.learned {
                     if s.e_keys.insert(key(c)) {
-                        arm_gain += 0.5f64.powi(c.len() as i32);
+                        arm_gain += crate::mip::half_pow(c.len() as i32);
                     }
                 }
             }
@@ -2982,7 +3007,7 @@ pub(crate) fn probe_compare(p0: &MipProblem, p1: &MipProblem, equiv: &[(usize, u
 /// 境界が無限の列・連続列は 1/2)
 fn clause_weight(p: &MipProblem, c: &[Lit]) -> f64 {
     if !has('I') {
-        return 0.5f64.powi(c.len() as i32);
+        return crate::mip::half_pow(c.len() as i32);
     }
     c.iter()
         .map(|&(j, up, v)| {
