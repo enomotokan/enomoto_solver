@@ -276,3 +276,108 @@ pub(crate) fn run(p: &MipProblem, frame: f64, nodes: u64, cutoff: f64, seed: u64
     );
     RowFoldOut { x, line }
 }
+
+/// 新しい組み込みの形 (既定、親 HEAD5 経由の利用者の指示) を使うか: FJ・Local-MIP が解を出せなかったとき、行だけで畳んだ問題 (和の形) に
+/// 軽い前処理 (FJ_P3、[`super::fj_p3_problem`]) をかけ、その上で FJ・Local-MIP を回す ([`fj_attempt`])。文字 `m` なら前の形
+/// (根の LP の前に畳んだ MIP をサブ MIP で解く、[`run`]) を使い、こちらは使わない。
+pub(crate) fn fj_on() -> bool {
+    on() && !has('m') && !has('c')
+}
+
+/// 前の形 (文字 `m`、根の LP の前に畳んだ MIP をサブ MIP で解く) を使うか
+pub(crate) fn submip_on() -> bool {
+    on() && has('m')
+}
+
+/// [`fj_on`] の本体: `p` (FJ・Local-MIP が解を出せなかった問題) を和の形で畳み、軽い前処理をかけ、FJ・Local-MIP (混ぜる形
+/// [`super::heuristics::fj_lmip_mix`]) を `window` 秒 (元の FJ・Local-MIP と同じ枠) 回す。見つかった解は良い順に 3 つまで、前処理の
+/// 後処理 → 畳みの戻し (繊維のサブ MIP、`window` 秒まで) で元の問題に戻し、元の問題で確かめる。`stop` は呼び出し側の止めの合図。
+/// 戻り値は (戻せた解、1 行のログ)。解なしの延長 (`FJ_NOSOL_CAP`) と主の暫定解の受け渡し (`FJ_MAIN_INC`) はこの間だけ外す。
+pub(crate) fn fj_attempt(p: &MipProblem, window: f64, seed: u64, stop: &std::sync::atomic::AtomicBool) -> (Option<Vec<f64>>, String) {
+    use std::sync::atomic::Ordering;
+    let t0 = std::time::Instant::now();
+    let Some((f, qf)) = fold_sum(p, window) else {
+        return (None, format!("MIP: ROWFOLD fj: no fold (n {} m {}) in {:.3}s", p.n, p.m, t0.elapsed().as_secs_f64()));
+    };
+    let head = head("fj", p, &f, &qf, t0.elapsed().as_secs_f64());
+    if stop.load(Ordering::Relaxed) {
+        return (None, format!("{head}; stopped before FJ"));
+    }
+    // 軽い前処理: FJ・Local-MIP のスレッドと同じ FJ_P3 (列を消さない形。プロービングなどの重い段は止めの合図・期限で打ち切る)
+    let t1 = std::time::Instant::now();
+    let p3 = super::fj_p3_problem(&qf);
+    let (q, post, sc) = match &p3 {
+        Some((q, post, sc)) => (q.clone(), post.clone(), sc.clone()),
+        None => (qf.clone(), std::sync::Arc::new(Vec::new()), std::sync::Arc::new(None)),
+    };
+    let pre_secs = t1.elapsed().as_secs_f64();
+    let found: std::sync::Mutex<Vec<Vec<f64>>> = Default::default();
+    let on_sol = |x: &[f64]| found.lock().unwrap().push(x.to_vec());
+    let t2 = std::time::Instant::now();
+    let prev_cap = super::heuristics::FJ_NOSOL_CAP.with(|c| c.replace(0.0));
+    let prev_inc = super::heuristics::FJ_MAIN_INC.with(|c| c.replace(None));
+    let prev_stall = super::heuristics::MIX_STALL.with(|c| c.replace(0.0));
+    let prev_force = crate::fj_p3_force();
+    crate::set_fj_p3_force(p3.is_some());
+    let best = super::heuristics::fj_lmip_mix(&q, &q.col_lo, &q.col_up, window, seed ^ 0x52F0_1D00_C0DE_F01D, stop, &on_sol);
+    crate::set_fj_p3_force(prev_force);
+    super::heuristics::MIX_STALL.with(|c| c.set(prev_stall));
+    super::heuristics::FJ_MAIN_INC.with(|c| *c.borrow_mut() = prev_inc);
+    super::heuristics::FJ_NOSOL_CAP.with(|c| c.set(prev_cap));
+    let fj_secs = t2.elapsed().as_secs_f64();
+    let mut sols = found.into_inner().unwrap();
+    if let Some(b) = best {
+        sols.push(b);
+    }
+    let nsol = sols.len();
+    // 良い順 (後に見つかった解ほど良い) に 3 つまで戻す。繊維のサブ MIP はこのスレッドの印を持ち込まない別のスレッドで解く
+    let t3 = std::time::Instant::now();
+    let mut out = None;
+    let mut tried = 0;
+    for xq in sols.into_iter().rev().take(3) {
+        tried += 1;
+        let y = super::fj_p3_solution(xq, &post, &sc);
+        let (pp, ff) = (p.clone(), fold_clone(&f));
+        let h = std::thread::spawn(move || {
+            super::heuristics::SUBMIP_DEPTH.with(|d| d.set(1));
+            lift_fiber_mip(&pp, &ff, &y, window, tunable!("ENOMOTO_T_MIP_ROWFOLD_NODES", 1000u64, u64), f64::INFINITY, seed)
+        });
+        if let Ok(Some(x)) = h.join() {
+            out = Some(x);
+            break;
+        }
+    }
+    let line = format!(
+        "{head}; light presolve {} ({pre_secs:.2}s, rows {} -> {}); FJ/LM {fj_secs:.2}s found {nsol}; lifted {} of {tried} tried ({:.2}s){}",
+        if p3.is_some() { "FJ_P3" } else { "none" },
+        qf.m,
+        q.m,
+        match &out {
+            Some(x) => format!("objective {}", p.sense_sign * p.objective(x)),
+            None => "none".to_string(),
+        },
+        t3.elapsed().as_secs_f64(),
+        if stop.load(Ordering::Relaxed) { "; stop signal set" } else { "" }
+    );
+    (out, line)
+}
+
+/// [`Fold`] の写し (繊維のサブ MIP を別のスレッドで解くため)
+fn fold_clone(f: &Fold) -> Fold {
+    f.clone()
+}
+
+thread_local! {
+    /// FJ のスレッドが受け渡し箱に入れた解の数 ([`note_push`]。FJ・Local-MIP が解を出せなかったかの判定に使う)
+    static PUSHES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// FJ のスレッドが受け渡し箱に解を 1 つ入れた
+pub(crate) fn note_push() {
+    PUSHES.with(|c| c.set(c.get() + 1));
+}
+
+/// このスレッドが受け渡し箱に入れた解の数
+pub(crate) fn pushes() -> u64 {
+    PUSHES.with(|c| c.get())
+}
