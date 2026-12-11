@@ -48,6 +48,7 @@ pub(crate) mod clause_simp;
 pub(crate) mod lcgthread;
 pub(crate) mod lcgwaste;
 pub(crate) mod submipbank;
+mod sublcg;
 // 知識の有効の範囲の印と数え (段 0・段 0b、analysis/knowstore_20261208)
 pub(crate) mod knowscope;
 pub(crate) mod cutconf;
