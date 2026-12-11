@@ -24,7 +24,13 @@ pub(crate) fn diag() -> bool {
 /// `h` (段 2、ヒューリスティクス、1T・4T 共通): 新しい暫定解が入るたびに (出どころは問わない)、その解に G_row の入れ替え (塊の割当と
 /// 生成元の貪欲) を施し、良くなれば暫定解にする ([`improve_point`]・[`push_pending`])。G_row は前処理の後の検出の後に 1 回だけ検出する ([`post`])
 pub(crate) fn heur() -> bool {
-    env_str!("ENOMOTO_MIP_ROWSYMH").is_some_and(|v| v.contains('h') || v.contains('f'))
+    env_str!("ENOMOTO_MIP_ROWSYMH").is_some_and(|v| v.contains('h') || v.contains('f') || v.contains('b'))
+}
+
+/// `b` (`h` を含む): 塊の割当の費用に、塊に付いて一緒に動く行列の外の列 (連続列・整数列) の費用も入れて、割当を厳密にする
+/// ([`attachments`]・[`best_assignment_att`])。付いて動く列の形がそろわない塊は、今の形 (行列の中の列だけ) のまま
+pub(crate) fn block_exact() -> bool {
+    env_str!("ENOMOTO_MIP_ROWSYMH").is_some_and(|v| v.contains('b'))
 }
 
 /// `f` (4T の根の FJ のスレッドだけの追加、`h` を含む): FJ・Local-MIP の中で、入れ替えた解を次の始点 (Local-MIP の始点) にも使う
@@ -55,6 +61,8 @@ struct Heur {
     /// (置換, 動く列)
     perms: Vec<(Vec<usize>, Vec<usize>)>,
     orbs: Vec<Orbitope>,
+    /// `b`: 塊ごとの、位置ごとの付いて動く列 ([`attachments`]。形がそろわなければ `None`)
+    atts: Vec<Option<Vec<Vec<usize>>>>,
 }
 
 static HEUR: std::sync::RwLock<Option<std::sync::Arc<Heur>>> = std::sync::RwLock::new(None);
@@ -77,11 +85,12 @@ fn heur_set(p: &MipProblem, gens: &[Vec<usize>]) {
         }
     }
     let orbs = if gens.is_empty() { Vec::new() } else { orbitopes(p, gens) };
+    let atts: Vec<Option<Vec<Vec<usize>>>> = orbs.iter().map(|o| if block_exact() { attachments(p.n, o) } else { None }).collect();
     for c in &HEUR_N {
         c.store(0, std::sync::atomic::Ordering::Relaxed);
     }
     if let Ok(mut h) = HEUR.write() {
-        *h = (!gens.is_empty()).then(|| std::sync::Arc::new(Heur { n: p.n, perms, orbs }));
+        *h = (!gens.is_empty()).then(|| std::sync::Arc::new(Heur { n: p.n, perms, orbs, atts }));
     }
 }
 
@@ -99,9 +108,13 @@ pub(crate) fn improve_point(p: &MipProblem, x: &[f64]) -> Option<Vec<f64>> {
     let z0 = p.objective(&y);
     let tol = |z: f64| 1e-9 * z.abs().max(1.0);
     let mut assign = 0u64;
-    for o in &h.orbs {
+    for (oi, o) in h.orbs.iter().enumerate() {
         let before = p.objective(&y);
-        if let Some(perm) = best_assignment(p, o, &y) {
+        let found = match h.atts.get(oi).and_then(|a| a.as_ref()) {
+            Some(att) => best_assignment_att(p, o, att, &y),
+            None => best_assignment(p, o, &y),
+        };
+        if let Some(perm) = found {
             let mut w = y.clone();
             apply(&perm, &mut w);
             if p.objective(&w) < before - tol(before) {
@@ -638,6 +651,56 @@ fn apply(perm: &[usize], x: &mut [f64]) {
     }
 }
 
+/// `b`: 完全オービトープ `o` の位置 c ごとの、塊に付いて一緒に動く行列の外の列 (位置 0 の列 A0 の i 番目を、位置 0 と c の入れ替え
+/// π_c で写したものを c の i 番目とする)。π_c が動かす行列の外の列は A0 ∪ π_c(A0) (互いに素) でなければならない。
+/// 位置が 3 つ以上なら A0 は π_1 と π_2 の両方が動かす外の列、2 つなら π_1 の対の片側 (番号の小さい方)。形がそろわなければ `None`
+fn attachments(n: usize, o: &Orbitope) -> Option<Vec<Vec<usize>>> {
+    let s = o.vars[0].len();
+    if o.local || s < 2 {
+        return None;
+    }
+    let mut inmat = vec![false; n];
+    for row in &o.vars {
+        for &j in row {
+            inmat[j] = true;
+        }
+    }
+    let pis: Vec<Vec<usize>> = (1..s).map(|c| o.transposition(0, c)).collect::<Option<Vec<_>>>()?;
+    let out = |pi: &Vec<usize>| -> Vec<usize> { (0..n).filter(|&j| !inmat[j] && pi[j] != j).collect() };
+    let a0: Vec<usize> = if s >= 3 {
+        let o2: std::collections::HashSet<usize> = out(&pis[1]).into_iter().collect();
+        out(&pis[0]).into_iter().filter(|j| o2.contains(j)).collect()
+    } else {
+        out(&pis[0]).into_iter().filter(|&j| j < pis[0][j]).collect()
+    };
+    if a0.is_empty() {
+        return None;
+    }
+    let mut att = vec![a0.clone()];
+    for pi in &pis {
+        let ac: Vec<usize> = a0.iter().map(|&j| pi[j]).collect();
+        // π_c が動かす外の列は A0 ∪ π_c(A0) で、互いに素
+        let mut want: Vec<usize> = a0.iter().chain(ac.iter()).copied().collect();
+        want.sort_unstable();
+        let before = want.len();
+        want.dedup();
+        if want.len() != before || out(pi) != want {
+            return None;
+        }
+        att.push(ac);
+    }
+    Some(att)
+}
+
+/// `b`: [`best_assignment`] の費用に、塊に付いて動く外の列 (`att`、[`attachments`]) の費用も入れたもの
+fn best_assignment_att(p: &MipProblem, o: &Orbitope, att: &[Vec<usize>], x: &[f64]) -> Option<Vec<usize>> {
+    let s = o.vars[0].len();
+    let a: Vec<Vec<f64>> = (0..s)
+        .map(|k| (0..s).map(|c| o.vars.iter().map(|row| p.cost[row[c]] * x[row[k]]).sum::<f64>() + att[c].iter().zip(&att[k]).map(|(&jc, &jk)| p.cost[jc] * x[jk]).sum::<f64>()).collect())
+        .collect();
+    realize_assignment(p.n, o, &hungarian(&a))
+}
+
 /// 完全オービトープ `o` の列の並べ替えで、目的が一番下がるもの (割当、ハンガリー法) を問題全体の置換にして返す。
 /// 割当の費用は、塊の中身 (列 k の値) を位置 c に置いたときの、オービトープの変数の目的。オービトープの外の列も一緒に動く置換
 /// ([`Orbitope::transposition`]) は、置換を作ってから全体の目的で確かめる (呼び手が)
@@ -645,12 +708,16 @@ fn best_assignment(p: &MipProblem, o: &Orbitope, x: &[f64]) -> Option<Vec<usize>
     let s = o.vars[0].len();
     // a[k][c]: 列 k の中身を位置 c に置いたときの目的
     let a: Vec<Vec<f64>> = (0..s).map(|k| (0..s).map(|c| o.vars.iter().map(|row| p.cost[row[c]] * x[row[k]]).sum()).collect()).collect();
-    let assign = hungarian(&a);
+    realize_assignment(p.n, o, &hungarian(&a))
+}
+
+/// 割当 `assign` (中身 k を位置 assign[k] へ) を、隣の互換の積の問題全体の置換にする (恒等なら `None`)
+fn realize_assignment(n: usize, o: &Orbitope, assign: &[usize]) -> Option<Vec<usize>> {
+    let s = o.vars[0].len();
     if (0..s).all(|k| assign[k] == k) {
         return None;
     }
     // 列の並べ替え (中身 k を位置 assign[k] へ) を隣の互換の積にする: 今の位置 pos[k] から泡の並べ替えで
-    let n = p.n;
     let mut total: Vec<usize> = (0..n).collect();
     let mut at: Vec<usize> = (0..s).collect(); // 位置 c にある中身
     let target: Vec<usize> = {
@@ -852,5 +919,70 @@ mod tests {
         assert!(improve_point(&p, &x[..7]).is_none());
         heur_set(&p, &[]);
         assert!(improve_point(&p, &x).is_none());
+    }
+
+    /// `b`: 機械 3 台・仕事 2 つ (0-1 列 3t+m) と、機械ごとの連続列 y_m (列 6+m、x_{t,m} ≤ y_m)。行列の中の費用だけ見ると機械 2 が安いが、
+    /// y の費用を入れると機械 0・1 が安い。付いて動く列 ([`attachments`]) を入れた割当は後者を選び、全体の目的で最良になる
+    #[test]
+    fn block_assignment_counts_attached_columns() {
+        let n = 9;
+        let mut rows: Vec<Vec<(usize, f64)>> = vec![vec![(0, 1.0), (1, 1.0), (2, 1.0)], vec![(3, 1.0), (4, 1.0), (5, 1.0)]];
+        let (mut lo, mut up) = (vec![1.0, 1.0], vec![1.0, 1.0]);
+        for m in 0..3 {
+            rows.push(vec![(m, 1.0), (3 + m, 1.0)]);
+            lo.push(f64::NEG_INFINITY);
+            up.push(1.0);
+            for t in 0..2 {
+                rows.push(vec![(3 * t + m, 1.0), (6 + m, -1.0)]);
+                lo.push(f64::NEG_INFINITY);
+                up.push(0.0);
+            }
+        }
+        // x の費用: 機械 2 が安い (0)、0・1 は 1。y の費用: 機械 2 が 10、0・1 は 0
+        let mut cost = vec![0.0; n];
+        for t in 0..2 {
+            cost[3 * t] = 1.0;
+            cost[3 * t + 1] = 1.0;
+        }
+        cost[8] = 10.0;
+        let mut is_int = vec![true; n];
+        for m in 0..3 {
+            is_int[6 + m] = false;
+        }
+        let p = MipProblem::from_rows(vec![0.0; n], vec![1.0; n], cost, 0.0, 1.0, is_int, rows, lo, up);
+        let sw = |a: usize, b: usize| -> Vec<usize> {
+            (0..n).map(|j| { let (blk, m) = if j < 6 { (j / 3, j % 3) } else { (2, j - 6) }; let m2 = if m == a { b } else if m == b { a } else { m }; if blk < 2 { 3 * blk + m2 } else { 6 + m2 } }).collect()
+        };
+        let gens = vec![sw(0, 1), sw(1, 2)];
+        // 行だけの対称性 (目的を 0 にした写しで確かめる。目的込みでは崩れている)
+        let mut q = p.clone();
+        q.cost.iter_mut().for_each(|c| *c = 0.0);
+        for g in &gens {
+            assert_eq!(super::super::symmetry::verify_generators(&q, std::slice::from_ref(g)).len(), 1, "generator should be a row symmetry");
+        }
+        assert!(super::super::symmetry::verify_generators(&p, &gens).len() < gens.len(), "the objective should break some generator");
+        let orbs = orbitopes(&q, &gens);
+        let o = orbs.iter().find(|o| o.vars[0].len() == 3).expect("a 2x3 orbitope");
+        let att = attachments(n, o).expect("attached continuous columns");
+        assert_eq!(att.len(), 3);
+        // 仕事 0 は機械 0、仕事 1 は機械 1 (y_0・y_1 を 1): 目的 1 + 1 = 2。機械 2 に寄せると x は 0 だが y_2 が 10
+        let mut x = vec![0.0; n];
+        x[0] = 1.0;
+        x[4] = 1.0;
+        x[6] = 1.0;
+        x[7] = 1.0;
+        assert!(p.is_feasible(&x, 1e-9));
+        let z0 = p.objective(&x);
+        if let Some(perm) = best_assignment_att(&p, o, &att, &x) {
+            let mut y = x.clone();
+            apply(&perm, &mut y);
+            assert!(p.is_feasible(&y, 1e-9));
+            assert!(p.objective(&y) <= z0 + 1e-9, "the exact assignment must not worsen {} -> {}", z0, p.objective(&y));
+        }
+        // 行列の中だけの割当は機械 2 へ動かそうとし、全体では悪くなる (だから b が要る)
+        let perm = best_assignment(&p, o, &x).expect("matrix-only assignment moves a job to machine 2");
+        let mut y = x.clone();
+        apply(&perm, &mut y);
+        assert!(p.objective(&y) > z0, "matrix-only assignment should look better inside but be worse overall");
     }
 }
