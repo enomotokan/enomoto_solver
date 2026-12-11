@@ -20683,8 +20683,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
             };
             self.nl_after_prop();
             if !prop_ok {
-                // `4`: 伝播で閉じたノードは、そのノードで LCG の節の締めがあれば数える
+                // `4`: 伝播で閉じたノードは、そのノードで LCG の節の締めがあれば数える。`5`・`6`: 矛盾の行で使った境界に LCG 由来の印があれば数える
                 if node_lcg_mode() == Some('4') && !self.nl.tl.is_empty() {
+                    self.nl.c = 1;
+                }
+                if matches!(node_lcg_mode(), Some('5' | '6')) && self.dom.conflict_marked(self.p) {
                     self.nl.c = 1;
                 }
                 self.nl_close(node.depth, false);
@@ -26348,18 +26351,15 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if nlmark_diag() {
             self.dom.lcg_flag_on = true;
         }
+        if matches!(node_lcg_mode(), Some('5' | '6')) {
+            self.dom.mk_start(self.p.n);
+        }
     }
 
-    /// 診断 `ENOMOTO_MIP_NLMARK_DIAG`: 最初の LP の後に、LP の値に効いている境界 (r3 と同じ判定を全部の列で) の LCG 由来の印を見る
-    fn nl_mark_diag(&mut self, st: LpStatus, depth: usize) {
+    /// 最初の LP の後に LP の値に効いている境界 (列, 上限か) (r3 と同じ判定を全部の列で): 最適なら、解がその境界に張り付き被約費用が 0 でない。
+    /// 実行不能なら、Farkas の z = yᵀA が 0 でない列の、隙間を作る側の境界
+    fn nl_eff_bounds(&self, st: LpStatus) -> Vec<(usize, bool)> {
         let n = self.p.n;
-        let (mlo, mup, nbit, sfrac, len) = self.dom.lcg_marks(self.p);
-        let dd = &mut self.nl.mkdepth[(depth / 8).min(7)];
-        dd[0] += 1.0;
-        if len > 0 {
-            dd[1] += nbit as f64 / len as f64;
-            dd[2] += sfrac / len as f64;
-        }
         let mut eff: Vec<(usize, bool)> = Vec::new();
         match st {
             LpStatus::Infeasible => {
@@ -26415,6 +26415,20 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 }
             }
         }
+        eff
+    }
+
+    /// 診断 `ENOMOTO_MIP_NLMARK_DIAG`: 最初の LP の後に、LP の値に効いている境界 (r3 と同じ判定を全部の列で) の LCG 由来の印を見る
+    fn nl_mark_diag(&mut self, st: LpStatus, depth: usize) {
+        let n = self.p.n;
+        let (mlo, mup, nbit, sfrac, len) = self.dom.lcg_marks(self.p);
+        let dd = &mut self.nl.mkdepth[(depth / 8).min(7)];
+        dd[0] += 1.0;
+        if len > 0 {
+            dd[1] += nbit as f64 / len as f64;
+            dd[2] += sfrac / len as f64;
+        }
+        let eff = self.nl_eff_bounds(st);
         let mut bit = false;
         let mut frac = 0.0f32;
         for &(j, upper) in &eff {
@@ -26434,12 +26448,22 @@ impl<'a, L: MipLp> Solver<'a, L> {
         self.nl.tl = std::mem::take(&mut self.lit_conflicts.lcg_tlog);
         self.nl.conf = self.lit_conflicts.lcg_stats[0] > self.nl.c0;
         // `H`・`K`: 締めがあれば数える。`3` は LP の後に決める
-        self.nl.c = u16::from(!matches!(node_lcg_mode(), Some('3' | '4')) && !self.nl.tl.is_empty());
+        self.nl.c = u16::from(!matches!(node_lcg_mode(), Some('3' | '4' | '5' | '6')) && !self.nl.tl.is_empty());
     }
 
     /// [`NodeLcg`] の `3` (r3): ノードの最初の LP の後、LCG の節で締めた境界が LP の値に効いたかを見る
     fn nl_after_lp(&mut self, st: LpStatus) {
-        if !matches!(node_lcg_mode(), Some('3' | '4')) || self.params.submip || self.nl.tl.is_empty() {
+        if node_lcg_mode() == Some('6') && !self.params.submip {
+            let t0 = Instant::now();
+            let eff = self.nl_eff_bounds(st);
+            let m = eff.iter().any(|&(j, upper)| if upper { self.dom.mk_up.get(j) } else { self.dom.mk_lo.get(j) }.copied().unwrap_or(false));
+            self.nl.c = u16::from(m);
+            self.nl.r3_n += 1;
+            self.nl.r3_eff += u64::from(m);
+            self.nl.r3_secs += t0.elapsed().as_secs_f64();
+            return;
+        }
+        if !matches!(node_lcg_mode(), Some('3' | '4' | '5')) || self.params.submip || self.nl.tl.is_empty() {
             return;
         }
         let t0 = Instant::now();
@@ -32718,8 +32742,16 @@ impl<'a, L: MipLp> Solver<'a, L> {
         } else {
             None
         };
+        // 試作 `ENOMOTO_MIP_RLPPU` ([`super::rlppu`]): 各回の直前に最新の暫定値で目的の伝播・被約費用の固定が届いているかを数える (`c`)・当てる (`a`)
+        let mut rlppu_st = [0usize; 6];
         'outer: for _ in 0..max_rounds {
             rounds += 1;
+            if rlpp && super::rlppu::on() && self.dom.stack_len() == 0 && !self.params.submip {
+                if !self.rlppu_round(&mut rlppu_st) {
+                    break 'outer;
+                }
+                z = self.lp.objective() + p.offset;
+            }
             let x = self.lp.col_values();
             // 試作 `ENOMOTO_MIP_FOLD_PROBE_INT` (既定では使わない。analysis/drcr2_20261111.md): 0-1 でない整数列も試す
             // (DRCR で畳んだ問題の整数の組は和の変数 y_Q で範囲が 0..|Q| なので、0-1 列だけでは試せない)
@@ -32888,6 +32920,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
         }
         let _ = it_all;
+        if rlpp && super::rlppu::on() && rlppu_st[0] > 0 {
+            eprintln!(
+                "MIP: RLPPU {tag}: rounds {}, objective propagation would fix {} (tightened {}), reduced costs of the current LP would fix {}, applied: fixed {} (LP re-solves {}), cutoff {:.10e}, thread {}",
+                rlppu_st[0], rlppu_st[1], rlppu_st[2], rlppu_st[3], rlppu_st[4], rlppu_st[5], self.prune_limit(), self.pool_tid
+            );
+        }
         if rp_u || rp_w || rp_l {
             let tk = crate::ticks::total() - tk_rp0;
             if rp_l {
@@ -32912,6 +32950,135 @@ impl<'a, L: MipLp> Solver<'a, L> {
             );
         }
         [probed, lps, fixed_total]
+    }
+
+    /// 試作 `ENOMOTO_MIP_RLPPU` ([`super::rlppu`]) の 1 回分 (根の LP プロービングの各回の直前、定義域の深さ 0)。
+    /// `st` に [回, 目的の伝播で固定される整数列, 目的の伝播で締まる整数列, 今の LP の被約費用で固定できる整数列, 当てて固定された整数列, LP の解き直し] を足す。
+    /// `a` で当てた後の LP が実行不能・打ち切り値越えなら定義域を実行不能にして偽を返す (呼び手はプロービングを終える)
+    fn rlppu_round(&mut self, st: &mut [usize; 6]) -> bool {
+        let p = self.p;
+        let u = self.prune_limit() - p.offset;
+        if !u.is_finite() || self.dom.infeasible {
+            return true;
+        }
+        st[0] += 1;
+        // 写した定義域で目的の行を伝播する (数えるだけ。[`Self::global_obj_prop_ex`] と同じ回し方)
+        let obj: Vec<(usize, f64)> = (0..p.n).filter(|&j| p.cost[j] != 0.0).map(|j| (j, p.cost[j])).collect();
+        if !obj.is_empty() {
+            let mut d = Domain::new(p);
+            for j in 0..p.n {
+                if self.dom.global_lo[j] > d.lo[j] {
+                    d.tighten_lower(p, j, self.dom.global_lo[j]);
+                }
+                if self.dom.global_up[j] < d.up[j] {
+                    d.tighten_upper(p, j, self.dom.global_up[j]);
+                }
+            }
+            let mut ok = !d.infeasible && d.propagate(p);
+            for _ in 0..tunable!("ENOMOTO_T_MIP_HO2_GOBJ_PASSES", 5usize, usize) {
+                if !ok {
+                    break;
+                }
+                let s0 = d.stack_len();
+                if d.tighten_le_row_rest(p, &obj, u, false).is_none() {
+                    ok = false;
+                    break;
+                }
+                if d.stack_len() == s0 {
+                    break;
+                }
+                ok = d.propagate(p);
+            }
+            if ok {
+                for j in 0..p.n {
+                    if !p.is_int[j] || self.dom.global_lo[j] >= self.dom.global_up[j] {
+                        continue;
+                    }
+                    if d.lo[j] > self.dom.global_lo[j] + 1e-9 || d.up[j] < self.dom.global_up[j] - 1e-9 {
+                        st[2] += 1;
+                        if d.lo[j] >= d.up[j] {
+                            st[1] += 1;
+                        }
+                    }
+                }
+            }
+        }
+        // 被約費用を使うのは最適な LP だけ (各回の始めの LP はふつう最適で、この解き直しは 0 反復で終わる)
+        let lp_opt = self.lp.solve(&self.limits(u64::MAX)) == LpStatus::Optimal;
+        if lp_opt {
+            st[3] += self.redcost_fixable_now().unwrap_or(0);
+        }
+        if !super::rlppu::has('a') {
+            return true;
+        }
+        let nfix = |s: &Self| (0..p.n).filter(|&j| p.is_int[j] && s.dom.global_lo[j] >= s.dom.global_up[j]).count();
+        let f0 = nfix(self);
+        let r = self.global_obj_prop_ex(true, "RLPPU", false);
+        if r[3] > 0 {
+            // 打ち切り値より良い解がない: 木に任せる (global_obj_prop_ex と同じ扱い)
+            return true;
+        }
+        self.root_redcost_fixing();
+        // 今の LP (カット込み、大域の境界の下で解いた最適な LP) の被約費用: z(x_j) >= z + d_j (x_j - 境界)。
+        // 根の被約費用の固定・目的の伝播で境界が動いていれば LP を合わせて解き直してから
+        let lp_opt = if r[0] > 0 || nfix(self) > f0 {
+            if !self.dom.propagate(p) {
+                self.dom.infeasible = true;
+                return false;
+            }
+            self.sync_lp();
+            self.lp.solve(&self.limits(u64::MAX)) == LpStatus::Optimal
+        } else {
+            lp_opt
+        };
+        if lp_opt {
+            let gap = self.prune_limit() - (self.lp.objective() + p.offset);
+            if gap.is_finite() && gap >= 0.0 {
+                let b = self.lp.basis_ref().col.clone();
+                let dj = self.lp.reduced_costs_ref().to_vec();
+                for j in 0..p.n {
+                    if !p.is_int[j] || self.dom.global_lo[j] >= self.dom.global_up[j] {
+                        continue;
+                    }
+                    let (lo, up) = (self.dom.global_lo[j], self.dom.global_up[j]);
+                    match b[j] {
+                        VarStatus::Lower if dj[j] > 1e-7 => {
+                            let v = lo + (gap / dj[j] + 1e-9).floor();
+                            if v < up {
+                                self.tighten_global_k1(j, true, v, super::know::Src::RedCost);
+                            }
+                        }
+                        VarStatus::Upper if dj[j] < -1e-7 => {
+                            let v = up - (gap / -dj[j] + 1e-9).floor();
+                            if v > lo {
+                                self.tighten_global_k1(j, false, v, super::know::Src::RedCost);
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+        let f1 = nfix(self);
+        st[4] += f1 - f0;
+        if f1 > f0 || r[0] > 0 {
+            if !self.dom.propagate(p) {
+                self.dom.infeasible = true;
+                return false;
+            }
+            self.sync_lp();
+            st[5] += 1;
+            let s = self.lp.solve(&self.limits(u64::MAX));
+            if s != LpStatus::Optimal {
+                if self.lpinf_untrusted(s) {
+                    lpinf_count(3);
+                } else if matches!(s, LpStatus::Infeasible | LpStatus::ObjectiveBound) {
+                    self.dom.infeasible = true;
+                }
+                return false;
+            }
+        }
+        true
     }
 
     /// 試作 `ENOMOTO_MIP_ROOT_OBJPROP_GLOBAL=1`: 根の定義域で行と目的 (`目的値 <= 打ち切り値`) の伝播をかけ、締まった整数列の境界を
@@ -41798,7 +41965,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             if node_lcg_mode().is_some() && !self.params.submip {
                 let nl = &self.nl;
                 eprintln!(
-                    "MIP: LCGBANK node: mode {:?} closed {} weight {:.4e} to LCG {:.4e}; k hist {:?}; depth/8 (n, mean k) {:?}; r3 checks {} effective {} in {:.3}s; LP-closed (n, w) (a) r3 {:?} (b) expl {:?} (c) none {:?} (d) no analysis {:?} (e) no LCG tightening {:?}",
+                    "MIP: LCGBANK node: mode {:?} closed {} weight {:.4e} to LCG {:.4e}; k hist {:?}; depth/8 (n, mean k) {:?}; r3 checks {} effective {} in {:.3}s; mark work {}; LP-closed (n, w) (a) r3 {:?} (b) expl {:?} (c) none {:?} (d) no analysis {:?} (e) no LCG tightening {:?}",
                     node_lcg_mode(),
                     nl.hist.iter().map(|h| h.0).sum::<u64>(),
                     nl.w_all,
@@ -41808,6 +41975,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     nl.r3_n,
                     nl.r3_eff,
                     nl.r3_secs,
+                    self.dom.mk_work,
                     nl.lpcls[0],
                     nl.lpcls[1],
                     nl.lpcls[2],
@@ -43485,6 +43653,9 @@ pub(super) fn det1t(c: char) -> bool {
 ///   (最適なら、解がその境界に張り付き被約費用が 0 でない。実行不能なら、Farkas の証明でその境界に 0 でない重みが付く)。
 /// - `4` (r3 + 伝播の閉じ): `3` に加えて、LP を解かずに伝播で閉じたノードでは、そのノードで LCG の節の締めがあれば k に数える
 ///   (締めを受けて行などの伝播が矛盾した。`3` では LP がないので数えなかった)。
+/// - `5` (r3 + 印、利用者の承認): `4` の伝播の閉じを、矛盾の行で使った境界に LCG 由来の印 ([`super::domain::Domain::mk_on`]) があれば数える形にする。
+///   LP で閉じたノードは `3` のまま。
+/// - `6` (`5` の比べ): LP の後の判定も、LP で効いた境界 (r3 と同じ判定を全部の列で) に印があれば数える形にする。
 /// LCG の節による締めは、ノードの処理の中では LP の前の衝突のプールの伝播でだけ起きる (README の「ノードの処理の順」)
 #[derive(Default, Debug)]
 pub(super) struct NodeLcg {
@@ -43530,10 +43701,10 @@ fn nlmark_diag() -> bool {
     *V.get_or_init(|| env_str!("ENOMOTO_MIP_NLMARK_DIAG").is_some())
 }
 
-/// [`NodeLcg`] の形 (`H`・`K`・`3`・`4`)。`LCGBANK` に `e` があるときだけ
+/// [`NodeLcg`] の形 (`H`・`K`・`3`・`4`・`5`・`6`)。`LCGBANK` に `e` があるときだけ
 pub(super) fn node_lcg_mode() -> Option<char> {
     static V: std::sync::OnceLock<Option<char>> = std::sync::OnceLock::new();
-    *V.get_or_init(|| if !super::hybrid::lcgbank('e') { None } else { ['4', '3', 'K', 'H'].into_iter().find(|&c| super::hybrid::lcgbank(c)) })
+    *V.get_or_init(|| if !super::hybrid::lcgbank('e') { None } else { ['6', '5', '4', '3', 'K', 'H'].into_iter().find(|&c| super::hybrid::lcgbank(c)) })
 }
 
 
