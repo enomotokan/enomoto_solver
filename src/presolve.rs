@@ -98,6 +98,17 @@ fn round_int_bounds(lb: &mut [f64], ub: &mut [f64]) -> bool {
     bad
 }
 
+thread_local! {
+    /// 試作 `ENOMOTO_MIP_FMELIM` ([`fmelim`]) を回してよいか。外側の最初の解き (再スタート・部分問題・成分でない) の最初の前処理の
+    /// 呼び出しの間だけ `true` (呼び出し側 `mip::solve_problem_inner` が立てて下ろす。analysis/fmelim_20261211 の 6 節)
+    static FMELIM_ALLOWED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// [`FMELIM_ALLOWED`] を立てる・下ろす。
+pub(crate) fn set_fmelim_allowed(on: bool) {
+    FMELIM_ALLOWED.with(|c| c.set(on));
+}
+
 /// 整数最適化用の前処理: 整数列の印 `is_int` を付けて [`run_extended`] を実行する。スケーリングはしない
 /// (整数列の列スケールは 1 でなければならないため)。双対の議論に基づく縮約 (dualpropagate、
 /// ineqsingleton、forcingcol) は整数最適化では正しくないので行わない (forcingcol は主問題の議論なので
@@ -406,6 +417,7 @@ impl ExtendedPresolveResult {
 
 /// [`ExtendedPresolveResult::postsolve_log`] の 1 ステップ。
 /// 2 種類の消去を 1 本の時系列に並べ、逆順 1 パスで戻せるようにする。
+#[derive(Clone)]
 pub enum PostsolveStep {
     /// 線形代入 (他変数の値から消去変数を計算する。[`colsingleton::Substitution::value`])。
     Sub(colsingleton::Substitution),
@@ -860,9 +872,13 @@ pub fn run_extended(
         }
 
         debug_presolve_dump(round_idx, "slack", &lb, &ub);
-        // 試作 `ENOMOTO_MIP_FMELIM` (既定では使わない、analysis/fmelim_20261211): 整数最適化の前処理の最初の回だけ、費用 0 の連続列を
+        // 試作 `ENOMOTO_MIP_FMELIM` (既定では使わない、analysis/fmelim_20261211): 外側の最初の解きの最初の前処理の呼び出し
+        // (再スタートの前処理では回さない、[`set_fmelim_allowed`]) の、費用 0 の連続列を
         // Fourier-Motzkin 消去で消す (HiGHS 1.16.0 の前処理の規則、[`fmelim`])。消した列は `[0, 0]` に固定し、後処理はスラック列と同じ形
-        if round_idx == 0 && int_mask().is_some() && env_str!("ENOMOTO_MIP_FMELIM").is_some() && !dbg_skip("fmelim") {
+        // `ENOMOTO_MIP_FMELIM=all` なら以前の形 (どの前処理の呼び出しでも回す。段 1 の計測の形)
+        let fm_env = env_str!("ENOMOTO_MIP_FMELIM");
+        let fm_ok = fm_env.as_deref() == Some("all") || (fm_env.is_some() && FMELIM_ALLOWED.with(|c| c.get()));
+        if round_idx == 0 && int_mask().is_some() && fm_ok && !dbg_skip("fmelim") {
             let mut in_eq = vec![false; n];
             for i in 0..a.nrows() {
                 for (j, v) in crate::sparse::csr_row_iter(&a, i) {
@@ -994,6 +1010,8 @@ pub fn run_extended(
             let ar = a.as_ref();
             (0..ar.nrows()).all(|i| !ar.col_indices_of_row_raw(i).is_empty()) && ar.col_indices().iter().all(|&j| !is_fixed(j))
         };
+        // A の行ごとの右辺の丸め誤差の尺度 (畳み込んだ直後の最初の行シングルトンだけが使う。[`rowsingleton::fix_singleton_equalities`])
+        let mut a_fold_scale: Option<Vec<f64>> = None;
         if !a_noop {
             let a_rows: Vec<Vec<(usize, f64)>> = csr_rows(&a);
             let fold_a = timed_step!("foldfixed(A)", foldfixed::fold_fixed_columns(&a_rows, &b, &lb, &ub, RowSense::Eq));
@@ -1002,6 +1020,7 @@ pub fn run_extended(
             }
             a = csr_from_rows(&fold_a.rows, n);
             b = fold_a.rhs;
+            a_fold_scale = Some(fold_a.scale);
         }
 
         // G の多変数行に対して foldfixed が何もしないか。
@@ -1022,13 +1041,18 @@ pub fn run_extended(
         let mut inner_prev_signature: Option<(usize, usize)> = None;
         for inner_idx in 0..inner_rounds.max(1) {
             // 行シングルトン: 1 変数だけの等式行からその変数を固定する。
-            let rs = timed_step!("rowsingleton", rowsingleton::fix_singleton_equalities(n, &a, &b, &lb, &ub));
+            let rs_scale = if inner_idx == 0 { a_fold_scale.as_deref() } else { None };
+            let rs = timed_step!("rowsingleton", rowsingleton::fix_singleton_equalities(n, &a, &b, &lb, &ub, rs_scale));
             if rs.infeasible {
                 return extended_infeasible(sc, a, b, c, n);
             }
             for &(j, value) in &rs.fixes {
                 lb[j] = value;
                 ub[j] = value;
+            }
+            for &(j, lo, up) in &rs.bounds {
+                lb[j] = lo;
+                ub[j] = up;
             }
             if round_int_bounds(&mut lb, &mut ub) {
                 return extended_infeasible(sc, a, b, c, n);

@@ -90,6 +90,11 @@ fn with_fold_time<R>(secs: f64, f: impl FnOnce() -> R) -> R {
     r
 }
 
+/// [`try_fold_with`] を、畳み込みの判定に使える秒を `secs` にして呼ぶ (試作 `ENOMOTO_MIP_ROWFOLD` から使う。[`super::rowfold`])。
+pub(crate) fn try_fold_timed(p: &MipProblem, verbose: bool, fl: &str, secs: f64) -> Option<MipFold> {
+    with_fold_time(secs, || try_fold_with(p, verbose, fl))
+}
+
 pub fn try_fold(p: &MipProblem, verbose: bool) -> Option<MipFold> {
     try_fold_with(p, verbose, flags()?)
 }

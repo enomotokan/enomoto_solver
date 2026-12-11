@@ -462,6 +462,86 @@ impl SbInherit {
 }
 
 /// 待ち行列。
+/// 試作 `ENOMOTO_MIP_QWEIGHT_EXACT` ([`qweight_exact`]、INCRAUDIT 2026-12-11、analysis/hotspot_20261211/README.md 6 節の 1): ノードの重み
+/// Σ 0.5^min(深さ, 2000) を、2^-2000 を単位にした整数 (64 ビットの 33 語、下の語から) で正確に持つ。待ち行列の出し入れで差分に足し引きし
+/// (整数なのでずれはたまらない)、読むときに 1 回だけ正しく丸める ([`Self::to_f64`]。足す順によらず同じ値)。
+/// 今の形 (待ち行列の順に f64 で足す) とは最後の桁が違いうる
+#[derive(Clone, Debug)]
+pub struct ExactWeight([u64; EXACT_WEIGHT_WORDS]);
+
+impl Default for ExactWeight {
+    fn default() -> Self {
+        ExactWeight([0; EXACT_WEIGHT_WORDS])
+    }
+}
+
+const EXACT_WEIGHT_WORDS: usize = 33;
+/// 深さの上限 (今の形の `depth.min(2000)` と同じ)
+pub const EXACT_WEIGHT_DMAX: usize = 2000;
+
+impl ExactWeight {
+    /// 0.5^min(d, 2000) を足す
+    pub fn add_depth(&mut self, d: usize) {
+        let s = EXACT_WEIGHT_DMAX - d.min(EXACT_WEIGHT_DMAX);
+        let (mut w, b) = (s / 64, s % 64);
+        let (v, mut c) = self.0[w].overflowing_add(1u64 << b);
+        self.0[w] = v;
+        while c {
+            w += 1;
+            let (v, c2) = self.0[w].overflowing_add(1);
+            self.0[w] = v;
+            c = c2;
+        }
+    }
+
+    /// 0.5^min(d, 2000) を引く (足したものだけを引くこと)
+    pub fn sub_depth(&mut self, d: usize) {
+        let s = EXACT_WEIGHT_DMAX - d.min(EXACT_WEIGHT_DMAX);
+        let (mut w, b) = (s / 64, s % 64);
+        let (v, mut c) = self.0[w].overflowing_sub(1u64 << b);
+        self.0[w] = v;
+        while c {
+            w += 1;
+            let (v, c2) = self.0[w].overflowing_sub(1);
+            self.0[w] = v;
+            c = c2;
+        }
+    }
+
+    /// 和 × 2^-2000 を最も近い f64 に丸めた値 (同じ近さなら偶数。非正規化数・0 への丸めも IEEE と同じ)
+    pub fn to_f64(&self) -> f64 {
+        let Some(top) = (0..EXACT_WEIGHT_WORDS).rev().find(|&w| self.0[w] != 0) else { return 0.0 };
+        let t = top * 64 + 63 - self.0[top].leading_zeros() as usize;
+        // 残す一番下の桁: 正規化数なら上から 53 桁、2^-1074 (整数の桁 926) より下は残せない
+        let r = t.saturating_sub(52).max(EXACT_WEIGHT_DMAX - 1074);
+        let bit = |i: usize| (self.0[i / 64] >> (i % 64)) & 1 == 1;
+        let mut mant: u64 = 0;
+        for i in (r..=t).rev() {
+            mant = (mant << 1) | bit(i) as u64;
+        }
+        if r > 0 && bit(r - 1) {
+            // r - 1 より下に 1 の桁があるか (語ごとに見る)
+            let lo = r - 1;
+            let sticky = self.0[..lo / 64].iter().any(|&w| w != 0) || self.0[lo / 64] & ((1u64 << (lo % 64)) - 1) != 0;
+            if sticky || mant & 1 == 1 {
+                mant += 1;
+            }
+        }
+        // mant ≤ 2^53 は f64 で正確。2^(r - 2000) は 2^-1074 以上の 2 の冪 (正規化数か非正規化数) で、積も正確
+        let k = r as i64 - EXACT_WEIGHT_DMAX as i64;
+        let p = if k >= -1022 { f64::from_bits(((k + 1023) as u64) << 52) } else { f64::from_bits(1u64 << (k + 1074)) };
+        mant as f64 * p
+    }
+}
+
+/// 試作 `ENOMOTO_MIP_QWEIGHT_EXACT` (既定では使わない): 待ち行列の重み Σ 0.5^深さ を [`ExactWeight`] で差分に持って読む
+/// (`alns_rates`・`lcg_open_weight`・`adapt_tree_f`・`submipbank`・木の重みの判定)。今の形 (毎ノード待ち行列の全部を f64 で足す) とは最後の桁が
+/// 違いうるので道筋が変わりうる。`1` で入れる
+pub fn qweight_exact() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| env_str!("ENOMOTO_MIP_QWEIGHT_EXACT").is_some_and(|v| v == "1"))
+}
+
 pub struct NodeQueue {
     nodes: Vec<Option<OpenNode>>,
     free: Vec<usize>,
@@ -486,6 +566,8 @@ pub struct NodeQueue {
     /// 試作 `ENOMOTO_MIP_GAP1` の `q` (analysis/gap1_tree_20261109.md): 列ごとの、待ち行列のノードの境界の変更のうち
     /// 下向き (`[0]`、上限を下げる) と上向き (`[1]`) の数 (HiGHS の `HighsNodeQueue::numNodesDown/Up`)。`q` がなければ空
     pub col_cnt: Vec<[u32; 2]>,
+    /// 待ち行列のノードの重み Σ 0.5^深さ の正確な和 ([`ExactWeight`]。出し入れで足し引きする)
+    wexact: ExactWeight,
 }
 
 /// `ENOMOTO_MIP_MEMB` の `c` (試作): 2 ビットに詰めた基底 (列, 行)。
@@ -493,7 +575,7 @@ pub type PackedBasis = (super::lp::PackedStatus, super::lp::PackedStatus);
 
 impl NodeQueue {
     pub fn new() -> Self {
-        NodeQueue { nodes: Vec::new(), free: Vec::new(), by_lb: BTreeSet::new(), by_est: BTreeSet::new(), pops: 0, hgs_since: 0, gen: Vec::new(), protect: Vec::new(), prio_only: false, pack_basis: super::solver::memb('c'), packed: Vec::new(), pack_last: None, col_cnt: Vec::new() }
+        NodeQueue { nodes: Vec::new(), free: Vec::new(), by_lb: BTreeSet::new(), by_est: BTreeSet::new(), pops: 0, hgs_since: 0, gen: Vec::new(), protect: Vec::new(), prio_only: false, pack_basis: super::solver::memb('c'), packed: Vec::new(), pack_last: None, col_cnt: Vec::new(), wexact: ExactWeight::default() }
     }
 
     pub fn len(&self) -> usize {
@@ -510,6 +592,7 @@ impl NodeQueue {
         let lb = node.lower_bound;
         let est = self.est_of(&node);
         let depth = node.depth as f64;
+        self.wexact.add_depth(node.depth);
         if let Some(pr) = &node.prot {
             for &c in pr.iter() {
                 let c = c as usize;
@@ -612,6 +695,7 @@ impl NodeQueue {
             self.unprotect(&pr);
         }
         let est = self.est_of(&node);
+        self.wexact.sub_depth(node.depth);
         self.by_lb.remove(&(Key(node.lower_bound), id));
         self.by_est.remove(&(Key(est), Key(-(node.depth as f64)), id));
         self.free.push(id);
@@ -700,6 +784,26 @@ impl NodeQueue {
     pub fn take_all(&mut self) -> Vec<OpenNode> {
         let ids: Vec<usize> = self.by_lb.iter().map(|&(_, id)| id).collect();
         ids.into_iter().map(|id| self.remove(id)).collect()
+    }
+
+    /// 待ち行列のノードの重み Σ 0.5^min(深さ, 2000) に、ほかのノードの深さ `extra` の重みを足した正確な和を、1 回だけ丸めて返す
+    /// ([`ExactWeight`]、試作 `ENOMOTO_MIP_QWEIGHT_EXACT`)
+    pub fn weight_exact(&self, extra: impl IntoIterator<Item = usize>) -> f64 {
+        let mut w = self.wexact.clone();
+        for d in extra {
+            w.add_depth(d);
+        }
+        let v = w.to_f64();
+        // 確かめ (debug のときだけ): 差分に持った和から extra を引くと、待ち行列を全部足し直した正確な和と同じ
+        #[cfg(debug_assertions)]
+        {
+            let mut full = ExactWeight::default();
+            for n in self.iter() {
+                full.add_depth(n.depth);
+            }
+            debug_assert!(full.0 == self.wexact.0, "待ち行列の重みの差分が全部の足し直しと合わない");
+        }
+        v
     }
 
     /// 待ち行列のノード (順不同)。
@@ -872,6 +976,68 @@ pub fn node_bytes(n: &OpenNode) -> usize {
 
 #[cfg(test)]
 mod tests {
+    /// [`ExactWeight`] (試作 `ENOMOTO_MIP_QWEIGHT_EXACT`): 足し引きした後の値が、正確な和を 1 回丸めた値になる。
+    /// 正確に表せる和 (深さの幅が狭い) は f64 で足した値と同じ、非正規化数・0 への丸め・同じ近さの偶数への丸めも IEEE のとおり
+    #[test]
+    fn exact_weight_rounds_once() {
+        use super::{ExactWeight, NodeQueue};
+        let mut w = ExactWeight::default();
+        assert_eq!(w.to_f64(), 0.0);
+        // 正確に表せる和
+        let ds = [0usize, 1, 1, 3, 7, 7, 7, 20, 40];
+        let mut f = 0.0f64;
+        for &d in &ds {
+            w.add_depth(d);
+            f += 0.5f64.powi(d as i32);
+        }
+        assert_eq!(w.to_f64().to_bits(), f.to_bits());
+        // 引くと戻る
+        for &d in &ds {
+            w.sub_depth(d);
+        }
+        assert_eq!(w.to_f64(), 0.0);
+        // 1 + 2^-53 は同じ近さで偶数の 1 に、1 + 2^-53 + 2^-60 は 1 + 2^-52 に
+        let mut w = ExactWeight::default();
+        w.add_depth(0);
+        w.add_depth(53);
+        assert_eq!(w.to_f64(), 1.0);
+        w.add_depth(60);
+        assert_eq!(w.to_f64(), 1.0 + f64::EPSILON);
+        // 1 + 2^-52 + 2^-53 は同じ近さで偶数の 1 + 2^-51 に
+        let mut w = ExactWeight::default();
+        for d in [0, 52, 53] {
+            w.add_depth(d);
+        }
+        assert_eq!(w.to_f64(), 1.0 + 2.0 * f64::EPSILON);
+        // 非正規化数: 2^-1074 はそのまま、2^-1075 は 0 (偶数)、2^-1075 + 2^-2000 は 2^-1074、深さ 2000 を超えるものは 2^-2000
+        for (ds, want) in [(vec![1074usize], f64::from_bits(1)), (vec![1075], 0.0), (vec![1075, 2000], f64::from_bits(1)), (vec![1050, 1060], 0.5f64.powi(1050) + 0.5f64.powi(1060)), (vec![5000], 0.0)] {
+            let mut w = ExactWeight::default();
+            for d in ds {
+                w.add_depth(d);
+            }
+            assert_eq!(w.to_f64().to_bits(), want.to_bits());
+        }
+        // 多くの足し引き (繰り上がり・繰り下がり) の後でも正確
+        let mut w = ExactWeight::default();
+        for i in 0..100_000usize {
+            w.add_depth(30 + i % 7);
+        }
+        for i in 0..100_000usize {
+            if i % 3 != 0 {
+                w.sub_depth(30 + i % 7);
+            }
+        }
+        let mut cnt = [0u64; 7];
+        for i in (0..100_000usize).filter(|i| i % 3 == 0) {
+            cnt[i % 7] += 1;
+        }
+        let exact: f64 = (0..7).map(|k| cnt[k] as f64 * 0.5f64.powi(30 + k as i32)).sum();
+        assert_eq!(w.to_f64().to_bits(), exact.to_bits());
+        // 待ち行列の出し入れで持つ
+        let q = NodeQueue::new();
+        assert_eq!(q.weight_exact([0usize, 2]), 1.25);
+    }
+
     use super::*;
     use crate::mip::lp::{PackedStatus, VarStatus};
 

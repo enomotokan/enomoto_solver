@@ -185,6 +185,8 @@ pub struct Domain {
     mk_old: Vec<bool>,
     /// 印の計算で行を読んだ項の数 (手間の診断)
     pub mk_work: u64,
+    /// 印の付いている境界の数 (0 の間は、LCG の節の締めでなければ行を読まずに印なしとする)
+    mk_cnt: usize,
     /// 前回 [`Self::take_changed_for_proofs`] から境界が変わった列 (双対証明の差分評価用、`changed` とは別に数える)。
     changed_p: Vec<usize>,
     changed_p_mark: Vec<bool>,
@@ -200,6 +202,8 @@ pub struct Domain {
     in_queue: Vec<bool>,
     /// 矛盾が見つかったか。
     pub infeasible: bool,
+    /// 診断 (`ENOMOTO_MIP_TREEGIVE`、analysis/lcggive_20261211 の B): 含意の表による [境界の変更の数, 含意で矛盾した数] (数えるだけ)
+    pub impl_hits: [u64; 2],
     /// 矛盾の出どころ (衝突解析用、巻き戻すと消える)。
     pub conflict: Option<ConflictSrc>,
     /// 今伝播している行 (境界の変更の理由として記録する。伝播の外では `-1`)。
@@ -374,6 +378,7 @@ impl Domain {
             max_act: vec![0.0; p.m],
             max_inf: vec![0; p.m],
             stack: Vec::new(),
+            impl_hits: [0; 2],
             lcg_flag_on: false,
             lcg_cur: false,
             lcg_flag: Vec::new(),
@@ -382,6 +387,7 @@ impl Domain {
             mk_up: Vec::new(),
             mk_old: Vec::new(),
             mk_work: 0,
+            mk_cnt: 0,
             changed_p: Vec::new(),
             changed_p_mark: vec![false; p.n],
             changed: Vec::new(),
@@ -548,6 +554,9 @@ impl Domain {
     fn mark_of(&mut self, p: &MipProblem, j: usize, upper: bool) -> bool {
         if self.lcg_cur {
             return true;
+        }
+        if self.mk_cnt == 0 {
+            return false;
         }
         let r = self.cur_reason;
         if r < 0 || r as usize >= p.m {
@@ -820,6 +829,7 @@ impl Domain {
                 let m = self.mark_of(p, j, upper);
                 let side = if upper { &mut self.mk_up } else { &mut self.mk_lo };
                 let old = std::mem::replace(&mut side[j], m);
+                self.mk_cnt = self.mk_cnt + usize::from(m) - usize::from(old);
                 self.mk_old.resize(self.stack.len() - 1, false);
                 self.mk_old.push(old);
             }
@@ -958,11 +968,9 @@ impl Domain {
             if self.mk_old.len() > self.stack.len() {
                 let o = self.mk_old.pop().unwrap_or(false);
                 self.mk_old.truncate(self.stack.len());
-                if c.upper {
-                    self.mk_up[c.col] = o;
-                } else {
-                    self.mk_lo[c.col] = o;
-                }
+                let side = if c.upper { &mut self.mk_up } else { &mut self.mk_lo };
+                let cur = std::mem::replace(&mut side[c.col], o);
+                self.mk_cnt = self.mk_cnt + usize::from(o) - usize::from(cur);
             }
             let cur = if c.upper { self.up[c.col] } else { self.lo[c.col] };
             if c.upper {
@@ -1174,7 +1182,13 @@ impl Domain {
         loop {
             // 含意を先に伝播する (固定された 2 値列の文字と同時に成り立たない文字の列を、反対の値に固定する)。
             // 理由は記録しない (衝突解析では決定と同じに扱われるが、矛盾する境界の組としては正しいまま)
-            if let Some(adj) = self.impl_adj.clone() {
+            // 含意の表は `Arc` を写さず (`clone` は参照の数を原子的に増減し、4 スレッドで木を分け合うと同じ数を取り合う。HOTSPOT 2026-12-11、
+            // analysis/hotspot_20261211/README.md の候補 2: mzzv42z の 4T で CPU 時間の 13%)、中身を指す参照で読む
+            let adj_ptr = self.impl_adj.as_ref().map(std::sync::Arc::as_ptr);
+            if let Some(ptr) = adj_ptr {
+                // SAFETY: `self.impl_adj` の `Arc` (と中身) を作り直すのは `add_implications`・`reset_implications` だけで、この含意のループ
+                // (`set_bound`・`stop`) からは呼ばれない。`Arc` は `self` が持ち続けるので、ループの間は中身が生きていて書き換わらない
+                let adj: &Vec<Vec<u32>> = unsafe { &*ptr };
                 while let Some(j) = self.impl_queue.pop() {
                     if stop.as_mut().is_some_and(|f| f()) {
                         // 取り出した含意は戻す (次の呼び出しで続ける)
@@ -1207,12 +1221,15 @@ impl Domain {
                         }
                         if c % 2 == 0 {
                             if self.up[k] > 0.0 {
+                                self.impl_hits[0] += 1;
                                 self.set_bound(p, k, true, 0.0, true);
                             }
                         } else if self.lo[k] < 1.0 {
+                            self.impl_hits[0] += 1;
                             self.set_bound(p, k, false, 1.0, true);
                         }
                         if self.infeasible {
+                            self.impl_hits[1] += 1;
                             break;
                         }
                     }
@@ -1221,6 +1238,7 @@ impl Domain {
                         break;
                     }
                 }
+                debug_assert!(self.impl_adj.as_ref().map(std::sync::Arc::as_ptr) == Some(ptr), "含意の表が含意のループの中で作り直された");
                 if self.infeasible || stopped {
                     break;
                 }
@@ -2345,17 +2363,23 @@ impl Domain {
         if init.is_empty() || init.len() > max_len {
             return Vec::new();
         }
+        // 組の変更を (列, 側, 位置) の順に並べた列 (`to_lits`・`rec_minimize` の覆いの判定が引く)。INCRAUDIT 2026-12-11
+        // (analysis/hotspot_20261211/README.md 6 節の 4): 毎回 `BTreeMap` を作る・組を範囲で走査する代わりに、1 度並べて引く (同じ結果)
+        let by_key = |set: &std::collections::BTreeSet<usize>| -> Vec<(usize, bool, usize)> {
+            let mut v: Vec<(usize, bool, usize)> = set.iter().map(|&k| (self.stack[k].col, self.stack[k].upper, k)).collect();
+            v.sort_unstable();
+            v
+        };
         let to_lits = |set: &std::collections::BTreeSet<usize>| -> Vec<(usize, bool, f64)> {
-            // 同じ列・側は最も新しい (きつい) ものだけ
-            let mut m: std::collections::BTreeMap<(usize, bool), usize> = std::collections::BTreeMap::new();
-            for &k in set {
-                let c = &self.stack[k];
-                let e = m.entry((c.col, c.upper)).or_insert(k);
-                if k > *e {
-                    *e = k;
+            // 同じ列・側は最も新しい (きつい) ものだけ (列・側の順。前の `BTreeMap<(列, 側), 位置>` の値の順と同じ)
+            let v = by_key(set);
+            let mut out = Vec::with_capacity(v.len());
+            for (i, &(col, upper, k)) in v.iter().enumerate() {
+                if v.get(i + 1).is_none_or(|n| (n.0, n.1) != (col, upper)) {
+                    out.push((col, upper, self.stack[k].new));
                 }
             }
-            m.values().map(|&k| (self.stack[k].col, self.stack[k].upper, self.stack[k].new)).collect()
+            out
         };
         // 試作 `LCGX` の `e`: 節の最小化 (自己包摂、MiniSat の局所の最小化の境界の文字の版)。組の変更 k の理由 (`explain_change`) の
         // 変更 e が全部、k より前の組の変更 k' (同じ列・側で e 以後 = e 以上にきつい) で覆われていれば、k は残りから導けるので除く。
@@ -2395,6 +2419,7 @@ impl Domain {
             let mut visits = 0usize;
             let vcap = 20 * set.len() + 100;
             let cands: Vec<usize> = set.range(..lo).copied().collect();
+            let keyed = by_key(set);
             for &k in &cands {
                 if self.stack[k].reason == -1 || !resolvable(k) {
                     continue;
@@ -2404,12 +2429,14 @@ impl Domain {
                 if ex0.is_empty() {
                     continue;
                 }
+                // 組に同じ列・側で位置が e 以上 k 未満の変更があるか (`set.range(e..k)` を走査するのと同じ。(列, 側, 位置) の順の列を二分探索)
                 let covered_direct = |e: usize| -> bool {
                     let ce = &self.stack[e];
-                    set.range(e..k).any(|&k2| {
-                        let c2 = &self.stack[k2];
-                        c2.col == ce.col && c2.upper == ce.upper
-                    })
+                    let i = keyed.partition_point(|&t| t < (ce.col, ce.upper, e));
+                    let r = keyed.get(i).is_some_and(|&(c, u, k2)| c == ce.col && u == ce.upper && k2 < k);
+                    // 確かめ (debug のときだけ): 組を範囲で走査した前の形と同じ
+                    debug_assert_eq!(r, set.range(e..k).any(|&k2| self.stack[k2].col == ce.col && self.stack[k2].upper == ce.upper));
+                    r
                 };
                 let mut stack: Vec<(usize, Vec<usize>, usize)> = vec![(k, ex0, 0)];
                 let mut on_path: std::collections::HashSet<usize> = std::collections::HashSet::new();
