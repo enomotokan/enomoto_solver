@@ -432,6 +432,18 @@ pub struct ProbeOut {
 }
 
 /// 探索の入力
+/// 試作 `ENOMOTO_MIP_LCGTKX=1` (既定は切): どの LCG の探索でも、ふだん数えない仕事を手間に数える ([`Engine::run_under`])
+fn lcgtkx() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| env_str!("ENOMOTO_MIP_LCGTKX").is_some_and(|v| v == "1"))
+}
+
+/// 診断 `ENOMOTO_MIP_LCGTK_DIAG=2` ([`Engine::run_under`])
+fn lcgtk_diag2() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| env_str!("ENOMOTO_MIP_LCGTK_DIAG").is_some_and(|v| v == "2"))
+}
+
 thread_local! {
     /// 試作 `ENOMOTO_MIP_PRELCG` の前処理の LCG の間だけ立てる ([`super::prelcg`]): 打ち切り値の目的の行の締め (伝播の周ごとに目的の項の数だけ読む)
     /// を手間に数える。数えないと、目的の項の多い問題 (nw04: 4.6 万) で手間の予算が壁時計に追いつかない (analysis/prelcg_20261206 の 11 節)。
@@ -1944,7 +1956,39 @@ impl Engine {
         (u, out)
     }
 
-    fn run_under(&mut self, p: &MipProblem, mut logic: Option<&mut LogicView>, prm: &Params, host: &mut dyn Host, assum: &[Lit]) -> (Out, Under) {
+    /// [`Self::run_under_inner`] を、試作 `ENOMOTO_MIP_LCGTKX` の数え方と診断 `ENOMOTO_MIP_LCGTK_DIAG=2` で包む
+    /// (analysis/worse_primal_20261211 の 7 節)。
+    /// - `ENOMOTO_MIP_LCGTKX=1` (既定は切): どの LCG の探索 (前処理の PRELCG・根の ROOTLCG・専用スレッド・取り分の LCGBANK・サブ MIP の前段など) でも、
+    ///   ふだん数えない仕事 (衝突解析の索引・説明の項・節の足し・付け直し・走査・行の締め・LINLEARN の解析、[`crate::ticks::lcg_count`]) を
+    ///   手間に数える (今は DET1T の `k` の LCGBANK・ROOTLCG と PRELCG の `w`・サブ MIP の前段の間だけ)。
+    /// - `ENOMOTO_MIP_LCGTK_DIAG=2`: 1 回ごとに `LCGTK2:` の行 (壁時計の秒・手間の増え・数えたか・衝突の数・学んだ節の文字の数・
+    ///   部分ごとの生の数の増え・LCG の数 (いつも数える方) の増え) を標準エラーに出す (重みの当てはめ用)
+    fn run_under(&mut self, p: &MipProblem, logic: Option<&mut LogicView>, prm: &Params, host: &mut dyn Host, assum: &[Lit]) -> (Out, Under) {
+        let _lx = crate::ticks::lcg_extra_guard(crate::ticks::lcg_extra() || lcgtkx());
+        if !lcgtk_diag2() {
+            return self.run_under_inner(p, logic, prm, host, assum);
+        }
+        let (w0, t0, r0, x0) = (std::time::Instant::now(), crate::ticks::total(), crate::ticks::raw_parts(), crate::ticks::lcg_raw_all());
+        let r = self.run_under_inner(p, logic, prm, host, assum);
+        let (r1, x1) = (crate::ticks::raw_parts(), crate::ticks::lcg_raw_all());
+        let dr: Vec<u64> = (0..crate::ticks::NK).map(|k| r1[k].wrapping_sub(r0[k])).collect();
+        let dx: Vec<u64> = (0..crate::ticks::LX_N).map(|k| x1[k].wrapping_sub(x0[k])).collect();
+        let lits: usize = r.0.learned.iter().map(|c| c.len()).sum();
+        eprintln!(
+            "LCGTK2: wall {:.6} ticks {:.0} extra {} conflicts {} learned {} lits {} raw {:?} lx {:?}",
+            w0.elapsed().as_secs_f64(),
+            crate::ticks::total() - t0,
+            crate::ticks::lcg_extra() as u8,
+            r.0.conflicts,
+            r.0.learned.len(),
+            lits,
+            dr,
+            dx
+        );
+        r
+    }
+
+    fn run_under_inner(&mut self, p: &MipProblem, mut logic: Option<&mut LogicView>, prm: &Params, host: &mut dyn Host, assum: &[Lit]) -> (Out, Under) {
         let n = p.n;
         let _ = n;
         if self.closed {

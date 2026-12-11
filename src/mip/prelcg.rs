@@ -467,13 +467,6 @@ struct PHost<'a> {
     tick_end: f64,
 }
 
-/// 試作 `ENOMOTO_MIP_PRELCG_TKX=1` (既定は切、analysis/worse_primal_20261211 の 6 節): 回の LCG の間、ふだん数えない手間 (衝突解析の索引・
-/// 説明の項・節の足しなど、[`crate::ticks::lcg_extra`]) も手間の予算に数える。bab2 では数えない仕事が重く、手間が壁時計より 1 桁以上軽く進んだ
-fn tkx() -> bool {
-    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *V.get_or_init(|| env_str!("ENOMOTO_MIP_PRELCG_TKX").is_some_and(|v| v == "1"))
-}
-
 /// 前処理の期限 (この求解の時間の上限) を過ぎた、または止めの合図 ([`crate::cancel::halted`]) が立った
 fn past_deadline() -> bool {
     crate::cancel::halted() || super::presolve_secs_left().is_some_and(|t| t <= 0.0)
@@ -1448,17 +1441,15 @@ fn round_inner(prob: &mut MipProblem, verbose: bool) -> Round {
                             // 補助の探索役は `M` (途中の段の LP) を使わない (何もしない置き場を渡す)
                             let mut nslot = NodeSlot::default();
                             let mut hh = PHost { p: pr, sol: &mut hsol, stop: hstop, lim, leaves: &mut hp.leaves, leaf: &mut hp.leaf, node: &mut nslot, lp_st: &mut hp.lp_st, lp_secs: &mut hp.lp_secs, tick_end: te };
-                            let _tkx = crate::ticks::lcg_extra_guard(tkx());
+                            // `w`: 補助のスレッドでも、ふだん数えない LCG の手間を数える (`lcg_extra` はスレッドごと。主は回の始めで立てる)
+                            let _lx = crate::ticks::lcg_extra_guard(has('w'));
                             let (_, o) = hp.eng.solve_under(pr, None, &hprm, &mut hh, &[]);
                             let closed = o.end == End::Closed && o.unknown_leaves == 0 && !hp.eng.is_tainted();
                             (o, hsol, closed)
                         })
                     })
                     .collect();
-                let o = {
-                    let _tkx = crate::ticks::lcg_extra_guard(tkx());
-                    s.eng.solve_under(pr, None, &prm, &mut h, &[]).1
-                };
+                let (_, o) = s.eng.solve_under(pr, None, &prm, &mut h, &[]);
                 for hstop in &hstops {
                     hstop.store(true, std::sync::atomic::Ordering::Relaxed);
                 }
