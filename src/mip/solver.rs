@@ -43249,6 +43249,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     }
                     r
                 };
+                // 診断 `ENOMOTO_MIP_DEBUG_FINALCHK` (analysis/primal4t_20261211 §7): 終わりの研磨が解けず値の確かでない解になった場合を作り、
+                // 確かめた解をそれより悪い作り物にして `FINALCHK` の道を通す (返す解が正しいかを fuzz で確かめるため。解く側は変えない)
+                let dbg_fc = env_str!("ENOMOTO_MIP_DEBUG_FINALCHK").is_some() && !matches!(mark, Some(WarmMark::Est(_)));
+                let (r, mark) = if dbg_fc { (super::WarmPolish::NotSolved, Some(WarmMark::Unknown)) } else { (r, mark) };
                 match r {
                     super::WarmPolish::Replaced(zn) => z = zn,
                     super::WarmPolish::Kept => {}
@@ -43266,6 +43270,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                             super::WARM_POLISH[7].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                             let tol = 1e-9 * z.abs().max(1.0);
                             let verified = self.warm_verified.take();
+                            let verified = if dbg_fc { Some((z + 1.0 + z.abs(), x.clone())) } else { verified };
                             match verified {
                                 Some((zv, xv)) if zv <= z + tol => {
                                     super::WARM_POLISH[8].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
