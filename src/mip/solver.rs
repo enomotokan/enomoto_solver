@@ -77,6 +77,9 @@ fn xp(label: &'static str) {
 }
 use std::time::{Duration, Instant};
 
+/// HIGHSFIX: 整数の LP 解のノードを閉じずに分枝した回数 (`ENOMOTO_T_MIP_INTNODE_BRANCH`)
+pub(crate) static INTNODE_BRANCH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 /// 求解の設定。
 #[derive(Debug, Clone, Copy)]
 pub struct MipParams {
@@ -114,6 +117,8 @@ pub struct MipParams {
     /// スレッドの種などに混ぜる。0 が以前と同じ種。未指定なら環境変数 `ENOMOTO_T_MIP_SEED` (計測の台本用) の値、それもなければ 0
     /// ([`default_seed`])。サブ MIP には親の値をそのまま渡す
     pub seed: u64,
+    /// 元の問題の空間で暫定解を確かめる鎖の番号 ([`super::origchk`]、0 なら確かめない)。外側の求解で振り、再スタート・スレッドへは写しで渡る
+    pub chain_id: u64,
 }
 
 /// 種の既定値: 環境変数 `ENOMOTO_T_MIP_SEED` (計測の台本用) の値、なければ 0
@@ -141,6 +146,7 @@ impl MipParams {
             fc_submip: false,
             tl_base: f64::NAN,
             seed,
+            chain_id: 0,
         }
     }
 
@@ -402,7 +408,7 @@ fn light_root_heur(name: &str) -> bool {
 
 impl Default for MipParams {
     fn default() -> Self {
-        MipParams { time_limit: f64::INFINITY, node_limit: u64::MAX, rel_gap: 0.0, abs_gap: 0.0, verbose: false, submip: false, cutoff: f64::INFINITY, restarts: 0, skip_heurs: 0, threads: 1, distinguish: false, fc_submip: false, tl_base: f64::NAN, seed: default_seed() }
+        MipParams { time_limit: f64::INFINITY, node_limit: u64::MAX, rel_gap: 0.0, abs_gap: 0.0, verbose: false, submip: false, cutoff: f64::INFINITY, restarts: 0, skip_heurs: 0, threads: 1, distinguish: false, fc_submip: false, tl_base: f64::NAN, seed: default_seed(), chain_id: 0 }
     }
 }
 
@@ -6512,6 +6518,16 @@ thread_local! {
     pub(crate) static MIP_THREADS_TL: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
+/// 試作 `ENOMOTO_MIP_ROOTPAR2` (既定は切、analysis/rootpar2_20261211。HEAD5 の依頼・利用者の承認): 4T の根の段を短くする。2 スレッド以上の
+/// 外側の求解だけで働き、1 スレッドの動きは変えない。値の文字:
+/// - `w`: 外側の根で並列のサブ MIP を全部待つ所 ([`Solver::join_submips`] の `keep == 0`) で、まだ走っているもの (一時停止の親を持たないもの) を
+///   待たずに、後回しのサブ MIP の列 (`subcap_deferred`、改良 (11-08) の `B`・`RINS_PAR` と同じ) に移して木へ進む。木の中で終わったら受け取り、
+///   再スタート・終わりの前に止めて受け取る。段 0 の数え (根の解探しの段で主の CPU は実時間の約 3 割、残りはサブ MIP の待ち) による
+pub(crate) fn rootpar2(c: char) -> bool {
+    static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    V.get_or_init(|| env_str!("ENOMOTO_MIP_ROOTPAR2").filter(|v| *v != "0" && *v != "off").map(|v| v.to_string()).unwrap_or_default()).contains(c)
+}
+
 /// 試作 `ENOMOTO_MIP_RINS_PAR` (analysis/rootpar_20261122、既定では使わない): 外側の根の RINS を並列のサブ MIP で出して待たずに木へ進む
 /// (2 スレッド以上のときだけ。1 スレッドの動きは変えない)
 pub(crate) fn rins_par_on() -> bool {
@@ -8288,6 +8304,10 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         }
     }
     let _alldiff_guard = (!params.submip).then_some(super::alldiff::NodeDiagGuard);
+    // 診断 `ENOMOTO_MIP_ROOTCPU_DIAG` ([`super::rootcpu`]): 前処理の後、求解を始める時点の CPU の数え
+    if super::rootcpu::on() && !params.submip {
+        super::rootcpu::mark(&format!("pre restarts {}", params.restarts), super::outer_elapsed().unwrap_or(f64::NAN));
+    }
     let mut dom = Domain::new(p);
     // 試作 `ENOMOTO_MIP_LEARN2` の `p` ([`super::learn2`]): 問題の衝突の組を含意の表に入れ、木の伝播に使う (固定済みの 0-1 列も待ち行列に積む)
     if super::learn2('p') && !params.submip && !p.conflict_edges.is_empty() {
@@ -9369,12 +9389,14 @@ fn highs_conflict_score() -> bool {
 /// 診断 (analysis/cwrefit_20261210 段 0a) の説明の長さの区分の数
 const CB_BUCKETS: usize = 14;
 
-/// 試作 `ENOMOTO_MIP_CONFBUMP` (既定は切、analysis/cwrefit_20261210 段 0): HiGHS 式の衝突の点数の付け方を変える文字 (組み合わせてよい)。
+/// `ENOMOTO_MIP_CONFBUMP` (analysis/cwrefit_20261210): HiGHS 式の衝突の点数の付け方を変える文字 (組み合わせてよい)。
 /// `a` = 衝突を 1 つも作れなかった解析 (説明が長さの上限 [`conflict_max_len_of`] を超えた・空など) では点数を上げない。
-/// `b` = 1 回の解析で上げる量を列ごとに今の重み / 説明の長さにする (和を長さによらず一定に)。新しい閾値は置かない
+/// `b` = 1 回の解析で上げる量を列ごとに今の重み / 説明の長さにする (和を長さによらず一定に)。新しい閾値は置かない。
+/// **2026-12-10 に `b` を既定にした (親の依頼・利用者の承認。段 0 の b / def 0.989 [−0.030, +0.007]・解けた 300 対 299、段 2 の b / boff 0.979 で害 0)。
+/// `0`・`off` で前の形 (長さによらず列ごとに今の重みを足す)。ほかの値を渡すと既定の `b` に代わる (`b` を残すなら `ab` と書く)**
 fn confbump_has(c: char) -> bool {
     static F: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-    F.get_or_init(|| env_str!("ENOMOTO_MIP_CONFBUMP").map(|v| if v == "0" || v == "off" { String::new() } else { v.to_string() }).unwrap_or_default()).contains(c)
+    F.get_or_init(|| env_def!("ENOMOTO_MIP_CONFBUMP", "b").map(|v| v.to_string()).unwrap_or_default()).contains(c)
 }
 
 /// 試作 `ENOMOTO_MIP_CONFSCORE_LITS` (既定では使わない): `a` か `o` ([`Solver::add_conflicts_multi`] の付け方)。ほかの値・未指定は None
@@ -10381,7 +10403,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         drop(alt);
         let j2 = job.clone();
         let halt = erwait('b').then(|| job.halt.clone());
-        let handle = std::thread::Builder::new()
+        let handle = std::thread::Builder::new().name("e-rootrace".into())
             .stack_size(64 << 20)
             .spawn(move || {
                 let _mg_tok = mg_tok;
@@ -11640,7 +11662,15 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         // `i` と `j`: LP の中の研磨が反復の上限に当たった (印は解けず・解なし) ら、基底を捨てて基底のない求解の入口で解く
                         let inlp_cold = polish_final('j') && matches!(&inlp, Some((super::WarmPolish::NotSolved, xn, _)) if xn.is_empty()) && !self.time_up();
                         let inlp = inlp.filter(|(r, _, _)| !matches!(r, super::WarmPolish::NotSolved));
-                        let r = if warm == 3 || diag_u {
+                        // HIGHSFIX (analysis/highsfix_20261211、利用者の判断 2026-12-11): 返す前の 1 回だけの研磨 (`warm == 3`) でも、漏れの見積りが
+                        // 目的値の丸めを越える解、または行・境界を丸めを越えて破る解は、受け取るこの場で研磨し、研磨した値で受け取るかを決める
+                        // ([`super::needs_polish`])。許容の内で行を破り目的が良く見える解 (fuzz_smallcoef 種 1463: −11.73、研磨すると 988) が、
+                        // 厳密に実行可能な −8 に代わって暫定解になり、最後の研磨で 988 を返していた。`ENOMOTO_T_POLISH_NEED=0` で以前の形
+                        let need = warm == 3 && super::needs_polish(&self.p, &x, est);
+                        if need {
+                            super::NEED_POLISH[0].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        }
+                        let r = if (warm == 3 && !need) || diag_u {
                             super::WarmPolish::NotSolved
                         } else if let Some((r, xn, _)) = inlp {
                             if let super::WarmPolish::Replaced(_) = r {
@@ -11730,6 +11760,20 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     }
                     if self.incumbent.as_ref().is_some_and(|(inc, _)| z >= *inc - 1e-9 * inc.abs().max(1.0)) {
                         return false;
+                    }
+                }
+                // HIGHSFIX (analysis/highsfix_20261211、利用者の判断): 元の問題の空間で確かめる ([`super::origchk`])。前処理が許容の内で緩めた分だけ
+                // 元の問題を破る解は、元の問題で研磨した値で比べ、直らなければ暫定解にしない (打ち切り値に使わず木を続ける)
+                if !self.params.submip {
+                    match super::origchk::check(self.params.chain_id, self.p, &x, z) {
+                        super::origchk::Check::Ok => {}
+                        super::origchk::Check::Raised(zo) => {
+                            z = zo;
+                            if self.incumbent.as_ref().is_some_and(|(inc, _)| z >= *inc - 1e-9 * inc.abs().max(1.0)) {
+                                return false;
+                            }
+                        }
+                        super::origchk::Check::Reject => return false,
                     }
                 }
                 self.pool_add(z, &x);
@@ -17387,7 +17431,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 eprintln!("MIP: find thread started (budget {budget:.1}s, {:.2}s)", self.start.elapsed().as_secs_f64());
             }
             self.find_thread = Some(
-                std::thread::Builder::new()
+                std::thread::Builder::new().name("e-par4a".into())
                     .stack_size(64 << 20)
                     .spawn(move || {
                         let _mg_tok = mg_tok;
@@ -17568,7 +17612,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     let params = if n_plan > 1 { MipParams { threads: per, ..params } } else { params };
                     let bg_dse = if is_alt { None } else { bg_dse.clone() };
                     let mg_tok = mg_bg.take();
-                    let handle = std::thread::Builder::new()
+                    let handle = std::thread::Builder::new().name("e-optface".into())
                     .stack_size(64 << 20)
                     .spawn(move || {
                         let _mg_tok = mg_tok;
@@ -18079,7 +18123,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         let on = kind != 4 || env_str!("ENOMOTO_MIP_NO_COEF_DIVE").is_none();
                         par_dives.push(on.then(|| {
                             let sn = snap.clone();
-                            std::thread::Builder::new()
+                            std::thread::Builder::new().name("e-pardive".into())
                                 .stack_size(64 << 20)
                                 .spawn(move || {
                                     DIVE_ONLY.with(|d| d.set((kind, dive_budget, root_iters)));
@@ -18397,6 +18441,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 self.poll_race_vtx(true);
                 if self.params.verbose {
                     eprintln!("MIP: after root heuristics: incumbent {:?} ({:.2}s)", self.incumbent.as_ref().map(|(z, _)| *z), self.start.elapsed().as_secs_f64());
+                    // 診断 `ENOMOTO_MIP_ROOTCPU_DIAG` ([`super::rootcpu`]): 根のヒューリスティクスの終わりの CPU の数え
+                    if super::rootcpu::on() && !self.params.submip && self.snap.is_none() && self.pool_tid == 0 {
+                        super::rootcpu::mark(&format!("heur restarts {}", self.params.restarts), super::outer_elapsed().unwrap_or(f64::NAN));
+                    }
                     // 診断用 (`ENOMOTO_MIP_SUBMIP_VERBOSE`): 根のヒューリスティクスの時間を、どの求解の根か (道筋、`M` は外側) をつけて出す
                     // (上の行はサブ MIP の中の行と混ざって外側のものか分からない。analysis/rens_depth3_20261101.md)
                     if super::heuristics::submip_trace() {
@@ -19370,6 +19418,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
         self.lcg2_root();
         if self.params.verbose && !self.params.submip && self.snap.is_none() && self.watch.is_none() && self.pool_tid == 0 {
             eprintln!("TRSTAT: tree start outer {:.2} solve {:.2} restarts {} lb {:.10e} ub {:.10e}", super::outer_elapsed().unwrap_or(f64::NAN), self.tr_t0, self.params.restarts, self.tr_root_lb, self.incumbent.as_ref().map_or(f64::INFINITY, |(z, _)| *z));
+        }
+        // 診断 `ENOMOTO_MIP_ROOTCPU_DIAG` ([`super::rootcpu`]): 木に入る時点の CPU の数え
+        if super::rootcpu::on() && !self.params.submip && self.snap.is_none() && self.watch.is_none() && self.pool_tid == 0 {
+            super::rootcpu::mark(&format!("tree restarts {}", self.params.restarts), super::outer_elapsed().unwrap_or(f64::NAN));
         }
         loop {
             if self.pool.is_none() && gredundant_on() && !self.params.submip && self.watch.is_none() && self.nodes % 64 == 0 {
@@ -21467,6 +21519,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         }
                     }
                 }
+                // 試作 `ENOMOTO_MIP_RCROW` の `e`: 木の最初の根のノード (根の終わりの固定が入った LP) からも行を作る
+                if node.depth == 0 && node_obj < self.prune_limit() && super::rcrow::has('e') {
+                    self.rcrow_offer();
+                }
                 if node_obj >= self.prune_limit() {
                     self.feat[0] += 1;
                     self.nra_leaf(false);
@@ -21578,7 +21634,22 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     if tree_log() && !self.params.submip {
                         eprintln!("ENODE d={} r=int lp={node_obj} rows={}{}", node.depth, self.lp.num_rows(), self.tl_tail());
                     }
-                    if self.try_lp_solution() {
+                    let took = self.try_lp_solution();
+                    // HIGHSFIX (analysis/highsfix_20261211、HiGHS #3734 と同じ形): 整数の LP 解を受け取らなかった、または受け取った値が
+                    // 研磨・元の問題での確かめ ([`super::origchk`]) で上がり、ノードの LP の値がまだ刈りの上限より下なら、この LP の点は
+                    // ノードの下界を実現する解として確かめられていないので、ノードを閉じずに固定されていない整数列で分枝する
+                    // (fuzz_smallcoef 種 1111: 根の LP の解 x0 = 5 を元の問題で研磨すると 99981 になり、根を閉じて x0 = 4 の −12.999 を失っていた)。
+                    // 点を含む側の子の定義域が必ず縮む位置 (値 ± 0.5) で分ける。`ENOMOTO_T_MIP_INTNODE_BRANCH=0` で以前の動き
+                    if tunable!("ENOMOTO_T_MIP_INTNODE_BRANCH", 1usize, usize) != 0 && node_obj < self.prune_limit() {
+                        let pick = (0..self.p.n).filter(|&j| self.p.is_int[j] && self.dom.lo[j] < self.dom.up[j]).max_by(|&a, &b| (self.dom.up[a] - self.dom.lo[a]).total_cmp(&(self.dom.up[b] - self.dom.lo[b])).then(b.cmp(&a)));
+                        if let Some(j) = pick {
+                            let v = x[j].round().clamp(self.dom.lo[j], self.dom.up[j]);
+                            let bv = if v < self.dom.up[j] { v + 0.5 } else { v - 0.5 };
+                            INTNODE_BRANCH.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                            break Some(Some((j, bv, node_obj, vec![(j, bv)])));
+                        }
+                    }
+                    if took {
                         if self.dbg_on {
                             self.dbg_lost(&format!("integral node LP solution accepted (LP {node_obj})"), dn && self.dbg_contains());
                         }
@@ -29501,8 +29572,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// 改善解で成り立つ (行は大域的に成り立つ元の行かカット)。今のノードの境界ではこれが破れている。
     /// 係数の小さい列と大域的に固定された列は大域的な境界で右辺に移す。密すぎるものは捨てる。
     pub(super) fn add_dual_proof(&mut self) {
-        // 試作 `ENOMOTO_MIP_RCROW`: 打ち切り値で刈ったノードの LP から被約費用の行を作り、LCG のスレッドに渡す
-        self.rcrow_offer();
+        // 試作 `ENOMOTO_MIP_RCROW`: 打ち切り値で刈ったノードの LP から被約費用の行を作り、LCG のスレッドに渡す (`r` なら根の LP だけ)
+        if !super::rcrow::has('r') {
+            self.rcrow_offer();
+        }
         // サブ MIP では既定で使わない (`ENOMOTO_MIP_SUBMIP_PROOFS` で使う。HiGHS のサブ MIP は本体と同じく使う)
         if self.params.submip && env_str!("ENOMOTO_MIP_SUBMIP_PROOFS").is_none() && !super::submip_highs('f') || env_str!("ENOMOTO_MIP_NO_DUAL_PROOF").is_some() {
             return;
@@ -31891,7 +31964,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // できた衝突のリテラルの列の衝突スコアを上げる。`a` = HiGHS 式に足す、`o` = リテラルだけ (HiGHS 式の変更では上げない)
         let csl = confscore_lits();
         if hcs && !bumps.is_empty() {
-            // 試作 `ENOMOTO_MIP_CONFBUMP` (既定は切、analysis/cwrefit_20261210 段 0): `a` = 衝突を 1 つも作れなかった (説明が長さの上限を
+            // `ENOMOTO_MIP_CONFBUMP` (既定は `b`、analysis/cwrefit_20261210): `a` = 衝突を 1 つも作れなかった (説明が長さの上限を
             // 超えた・空など) 解析では上げない。`b` = 1 回の解析で上げる量の和を説明の長さによらず今の重み 1 つ分にする (列ごとに 1/長さ)
             let l = bumps.len();
             let skip = confbump_has('a') && confs.is_empty();
@@ -32276,7 +32349,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let root_iters = self.root_lp_iters;
         let basis = self.lp.basis();
         let s2 = stop.clone();
-        std::thread::Builder::new()
+        std::thread::Builder::new().name("e-rlpp".into())
             .stack_size(64 << 20)
             .spawn(move || {
                 let _mg_tok = mg_tok;
@@ -37358,7 +37431,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 if !self.params.submip {
                     super::know::map_cols(q.n, df.keep());
                 }
-                let r = super::solve_problem(&df.q, params, true);
+                // 元の問題の空間で暫定解を確かめる鎖 ([`super::origchk`]): 落とした列を戻す展開
+                let r = {
+                    let _oc = if params.submip { super::origchk::Guard::none() } else { super::origchk::push_expand(params.chain_id, &df.base, df.keep()) };
+                    super::solve_problem(&df.q, params, true)
+                };
                 df.expand(r)
             }
             None => super::solve_problem(q, params, true),
@@ -37649,6 +37726,22 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let mut p4s_k = if par4role('s') { 0usize } else { 1 };
             // 試作 `ENOMOTO_MIP_STAGEEFF` の `h` ([`stageeff`]): 根のヒューリスティクスの段が成果で止まったら、待っているサブ MIP に止めの合図を送る
             // (見るのは 20 ミリ秒おき。W を数えるのに列の数だけ手間がかかる)
+            // 試作 `ENOMOTO_MIP_ROOTPAR2` の `w` ([`rootpar2`]): 外側の根で全部を待つとき、まだ走っているサブ MIP を木へ持ち越す
+            if keep == 0 && rootpar2('w') && mip_threads() > 1 && !self.params.submip && self.snap.is_none() && self.nodes <= 1 {
+                let mut k = 0;
+                while k < self.pending_submips.len() {
+                    let it = &self.pending_submips[k];
+                    if !it.0.is_finished() && it.7.is_none() {
+                        let item = self.pending_submips.remove(k).unwrap();
+                        if self.params.verbose {
+                            eprintln!("MIP: ROOTPAR2 w: deferring the parallel sub-MIP ({}) to the tree ({:.2}s after its start, {:.2}s)", item.2, item.3.elapsed().as_secs_f64(), self.start.elapsed().as_secs_f64());
+                        }
+                        self.subcap_deferred.push_back(item);
+                        continue;
+                    }
+                    k += 1;
+                }
+            }
             let se_on = keep == 0 && self.nodes <= 1 && self.stage_h.is_some();
             let mut se_sent = false;
             let mut se_last = Instant::now();
@@ -38988,7 +39081,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let (o2, s2) = (out.clone(), stop.clone());
         let shv = if role == 'a' { self.par4_sh.clone() } else { None };
-        let h = std::thread::Builder::new()
+        let h = std::thread::Builder::new().name("e-par4".into())
             .stack_size(64 << 20)
             .spawn(move || {
                 let _mg_tok = mg_tok;
@@ -39701,7 +39794,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             return;
         }
         let st2 = st.clone();
-        let h = std::thread::Builder::new()
+        let h = std::thread::Builder::new().name("e-shave".into())
             .stack_size(64 << 20)
             .spawn(move || {
                 while !st2.stop.load(std::sync::atomic::Ordering::Relaxed) && Instant::now() < st2.deadline {
@@ -39994,7 +40087,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         for _ in 0..n {
             let (snap, pool, shared, dbg, halt) = (snap.clone(), pool.clone(), shared.clone(), dbg.clone(), halt.clone());
             let mg_tok = mg_tokens.pop();
-            let h = std::thread::Builder::new()
+            let h = std::thread::Builder::new().name("e-tree".into())
                 .stack_size(64 << 20)
                 .spawn(move || {
                     let _mg_tok = mg_tok;

@@ -86,6 +86,9 @@ qnet1 の最初の求解で ROWDOM が効率の比べで始まらず、前の形
 (分割が同じなので道筋が変わらない)。`ref_default.json` は書き直していない (analysis/symprof_20261206)。
 2026-12-06 (4 回目): `ENOMOTO_MIP_SYMFAST` の既定 `r` → `rp` (探りと深い探索を分割の構造の上で) でも 6 問とも基準と一致した。
 `ref_default.json` は書き直していない (analysis/symprof_20261206 の 5 節)。
+2026-12-10: `ENOMOTO_MIP_CONFBUMP=b` (衝突の点数の 1 回の上げ幅を説明の長さで割る) の既定化で mik-250-20-75-4 (3615 → 3829)・markshare_4_0
+(208456 → 365903) のノード数が変わった (目的値は同じ。2 回解いて同じ) ので、`ref_default.json` を書き直した。`ENOMOTO_MIP_CONFBUMP=0` を引数で渡すと
+前の基準と全部一致する (analysis/cwrefit_20261210 6 節)。
 """
 import json, os, subprocess, sys
 from pathlib import Path
