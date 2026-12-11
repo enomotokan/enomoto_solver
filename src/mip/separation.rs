@@ -4589,6 +4589,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     cap_base += super::cap_clock() - c0;
                 }
             }
+            // 試作 `ENOMOTO_MIP_BLOCKLNS` ([`super::blocklns`]): 1 スレッドで暫定解がない間、カットのラウンドの合間にも貯えの分だけ塊の大近傍探索を回す
+            // (木に入らずに時間が尽きる問題が多いため)。使った時間は根のカットの時間の上限に数えない (NODEROLE の `c` と同じ除き方)
+            if super::blocklns::on() && self.incumbent.is_none() && job.is_none() && self.snap.is_none() && !self.params.submip && !self.time_up() {
+                let c0 = super::cap_clock();
+                self.blk_tick();
+                cap_base += super::cap_clock() - c0;
+            }
             // 試作 `ENOMOTO_MIP_SUBMIPBANK` の `r` ([`super::submipbank`]): カットのラウンドの合間に、貯えがあれば sub-MIP (RINS か RENS) を回す。
             // 使った時間は根のカットの時間の上限に数えない (NODEROLE の `c` と同じ)
             if super::submipbank::on('r') && job.is_none() && self.snap.is_none() && !self.params.submip && !super::solver::proof_only() && !self.time_up() {
@@ -5277,6 +5284,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
             );
         }
         self.lp_probe_diag("cut loop done");
+        // 診断 `ENOMOTO_MIP_ROOTCPU_DIAG` ([`super::rootcpu`]): 根のカットのループの終わりの CPU の数え (外側の主の根だけ)
+        if super::rootcpu::on() && !self.params.submip && self.snap.is_none() && self.pool_tid == 0 {
+            super::rootcpu::mark(&format!("cuts restarts {}", self.params.restarts), super::outer_elapsed().unwrap_or(f64::NAN));
+        }
         st == LpStatus::Optimal
     }
 
@@ -5805,6 +5816,45 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// LP の行に局所カット (`ENOMOTO_MIP_LOCALCUT`) が入っているか
     pub(super) fn local_rows_in_lp(&self) -> bool {
         !self.local_cut_ids.is_empty()
+    }
+
+    /// 試作 `ENOMOTO_MIP_ROWSYMH` の `g`: LP の行 `i` が支配のカットか
+    pub(super) fn is_dom_row(&self, i: usize) -> bool {
+        !self.dom_cut_ids.is_empty() && i >= self.p.m && self.cut_ids.get(i - self.p.m).is_some_and(|id| self.dom_cut_ids.contains(id))
+    }
+
+    /// 試作 `ENOMOTO_MIP_ROWSYMH` の `g` ([`super::rowsym::dom_cuts`]、段 3): ノードの LP 解 `x` で破れた支配の不等式 cᵀ(x − τx) ≤ 0 (τ ∈ G_row) を
+    /// 大域のカットの行として LP に入れる (入れたら真。呼び手が解き直す)。主の求解の最初の木 (再スタートの前、サブ MIP でない) だけで、
+    /// 最初に木の問題が G_row を検出した問題の部分であることを確かめる。行はカットのプールに入れない (スレッド間の共有・プールの伝播・
+    /// 再スタートの持ち越しに乗せない)。番号を [`Solver::dom_cut_ids`] に控え、再スタートの持ち越しとサブ MIP の写しから除く。
+    /// 本数は 1 ラウンド 10 本まで、LP の行の上限はノードの分離と同じ
+    pub(super) fn dom_round(&mut self, x: &[f64]) -> bool {
+        if self.dom_ready == 0 {
+            let on = super::rowsym::dom_cuts() && !self.params.submip && self.params.restarts == 0 && self.watch.is_none();
+            self.dom_ready = if on && super::rowsym::dom_base_ok(self.p) { 1 } else { 2 };
+        }
+        if self.dom_ready != 1 {
+            return false;
+        }
+        let p = self.p;
+        let max_rows = p.m + (2 * p.m).max(500);
+        if self.lp.num_rows() >= max_rows {
+            return false;
+        }
+        super::rowsym::dom_count(2, 1);
+        let cuts = super::rowsym::dom_separate(x, (max_rows - self.lp.num_rows()).min(10));
+        if cuts.is_empty() {
+            return false;
+        }
+        let rows: Vec<(Vec<(usize, f64)>, f64, f64)> = cuts.into_iter().map(|(c, r)| (c, f64::NEG_INFINITY, r)).collect();
+        super::rowsym::dom_count(3, rows.len() as u64);
+        if self.dom_cut_ids.is_empty() {
+            super::know::set_dom_active();
+        }
+        let id0 = self.next_cut_id;
+        self.add_cut_rows(&rows);
+        self.dom_cut_ids.extend(id0..self.next_cut_id);
+        true
     }
 
     fn node_cut_round_global(&mut self, x: &[f64]) -> bool {

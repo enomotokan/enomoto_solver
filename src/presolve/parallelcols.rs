@@ -36,6 +36,7 @@ use crate::params::presolve::TOL;
 ///
 /// 書き込み先が 2 か所で、しかも `kept` は入力でもあるため、
 /// [`super::colsingleton::Substitution`] の単一の線形式では表せない。
+#[derive(Clone)]
 pub struct Substitution {
     /// 消去された列
     pub var: usize,
