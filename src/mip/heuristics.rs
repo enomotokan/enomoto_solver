@@ -4601,7 +4601,9 @@ pub(super) fn fj_lmip_mix(p: &MipProblem, lo: &[f64], up: &[f64], cap: f64, seed
             let l = lm.as_mut().unwrap();
             let before = l.best_obj();
             let sl = if mixs { last_fj.unwrap_or(slice) } else { slice };
-            l.run(Instant::now() + Duration::from_secs_f64(sl.min((t_end - t).max(0.0))), Some(stop), &|_| {});
+            // 秒のまま渡す (手間の時計 ([`crate::ticks::vclock`]) なら秒をそのまま手間にする。`Instant` の締め切りから手間を逆算すると、
+            // 壁時計の数 ns のずれで止まる点が変わり、PRECHAIN L の 1 スレッドの窓で timtab1 1T がずれた。壁時計なら前と同じ)
+            l.run_secs(sl.min((t_end - t).max(0.0)), Some(stop), &|_| {});
             t_lm += now() - t;
             n_lm += 1;
             if l.best_obj() < before { l.res.best.clone() } else { None }
