@@ -60,6 +60,9 @@ CFGS = {
     "noP": {"ENOMOTO_MIP_PRELCG": "0"},
     "noR": {"ENOMOTO_MIP_ROOTLCG": "0"},
     "noE": {"ENOMOTO_MIP_ROOTRESTART2": "0"},
+    "RR2": {"ENOMOTO_MIP_ROOTRESTART2": "me"},
+    "B6R": {"ENOMOTO_MIP_LCGBANK": "pieqo6R"},
+    "noLPP": {"ENOMOTO_MIP_ROOTLPP": "0"},
     "Ponly": {"ENOMOTO_MIP_ROOTLCG": "0", "ENOMOTO_MIP_ROOTRESTART2": "0"},
     "Ronly": {"ENOMOTO_MIP_PRELCG": "0", "ENOMOTO_MIP_ROOTRESTART2": "0"},
 }

@@ -93,6 +93,18 @@ qnet1 の最初の求解で ROWDOM が効率の比べで始まらず、前の形
 親の依頼・利用者の承認、analysis/prelcgeff_20261209) で exp-1-500-5-5 (0 → 5)・qnet1 (10 → 5)・mik-250-20-75-4 (3829 → 6931) のノード数が変わった
 (目的値は同じ。2 回解いて同じ) ので、`ref_default.json` を書き直した。2 つとも `=0` を引数で渡すと、merge した相手の先端 (ec921e797) と同じく
 mik-250-20-75-4 だけ 3801 (基準 3829、相手の先端そのものでも 3801。根の既定化の前からのずれ) で、ほかは一致する。merge の後の数は mik-250-20-75-4 6931。
+2026-12-11: `ENOMOTO_MIP_LCGBANK=pieqo6R` (r3 + LCG 由来の印のノード単位の手柄と、窓の効率で戻す倍々の試し直し) の既定化で mik-250-20-75-4
+(6931 → 6173) のノード数が変わった (目的値は同じ。2 回解いて同じ) ので、`ref_default.json` を書き直した。`ENOMOTO_MIP_LCGBANK=pieqo` を引数で渡すと
+前の基準と全部一致する (analysis/lcgbank1t_20261210)。
+3801 の出どころ (2026-12-11 に切り分け): HIGHSFIX 2 組目 (56f7d1301) と CONFBUMP=b (672ce4533) が別々に基準を取ったための重なり。根の 3 つを `=0` にした上で、
+HIGHSFIX 2 組目の `ENOMOTO_T_DOMCOL_WORST_ABS`・`ENOMOTO_T_POLISH_NEED`・`ENOMOTO_T_MIP_ORIGCHK`・`ENOMOTO_T_MIP_INTNODE_BRANCH` を `=0` で 3829 (CONFBUMP の基準)、
+`ENOMOTO_MIP_CONFBUMP=0` で 3621 (HIGHSFIX 2 組目の報告の数)、両方で 3615。HOTFIX4 (ビットで同じの直し) は関わらない。
+2026-12-11: `ENOMOTO_MIP_ROOTLPP=twx` の既定化 (根の周りの既定化の続き、親の依頼・利用者の承認) で exp-1-500-5-5 (5 → 0)・qnet1 (5 → 4)・
+mik-250-20-75-4 (6931 → 3801、merge した LCGBANK=pieqo6R の既定化の後では 6173 → 4171) のノード数が変わった (目的値は同じ。2 回解いて同じ) ので、`ref_default.json` を書き直した。`ENOMOTO_MIP_ROOTLPP=0` を
+引数で渡すと前の基準と全部一致する (analysis/rootdef_20261210)。
+2026-12-11: `ENOMOTO_MIP_RLPPU=a` の既定化 (HEAD5 の依頼・利用者の判断「中立なら入れる」) で qnet1 のノード数が 4 → 1 に変わった
+(目的値は同じ。2 回解いて同じ) ので、`ref_default.json` を書き直した。`ENOMOTO_MIP_RLPPU=0` を引数で渡すと前の基準と全部一致する
+(analysis/rootlpp_20261209 10 節)。
 """
 import json, os, subprocess, sys
 from pathlib import Path
