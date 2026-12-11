@@ -19,6 +19,7 @@ use crate::params::presolve::{IMPLIED_TOL, SUBSTITUTION_PIVOT_RATIO, TOL};
 
 /// 代入式 `x[var] = (rhs - Σ terms[k].1 * x[terms[k].0]) / coeff`。
 /// 後処理で他変数の解から消去変数の値を復元するのに使う。
+#[derive(Clone)]
 pub struct Substitution {
     /// 消去された変数の列番号。
     pub var: usize,

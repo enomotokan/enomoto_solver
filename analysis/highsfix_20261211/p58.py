@@ -10,7 +10,9 @@ import run_miplib_benchmark as rb  # noqa: E402
 OLD = {k: "0" for k in ["ENOMOTO_T_FORCING_MOVE", "ENOMOTO_T_DOUBLETON_TERM_RANGE", "ENOMOTO_T_OPPOSITE_PAIR_ABS", "ENOMOTO_T_DUALEQ_ABS",
                           "ENOMOTO_T_ROWSINGLETON_NARROW_KEEP", "ENOMOTO_T_ROWSINGLETON_PRECISION", "ENOMOTO_T_DUALFIX_COST_RANGE",
                           "ENOMOTO_T_PATH_BASE_TERM_RANGE", "ENOMOTO_T_FORCEQ_NEGLIGIBLE", "ENOMOTO_T_PROP_ROUND_RELAX"]}
-CFGS = {"new": {}, "old": OLD}
+# prev: 2 組目の直し (DOMCOL・受け入れ時の研磨・元の問題での確かめ・整数の LP 解のノードの分枝) だけを切る (1 組目の push の状態)
+PREV = {k: "0" for k in ["ENOMOTO_T_DOMCOL_WORST_ABS", "ENOMOTO_T_POLISH_NEED", "ENOMOTO_T_MIP_ORIGCHK", "ENOMOTO_T_MIP_INTNODE_BRANCH"]}
+CFGS = {"new": {}, "old": OLD, "prev": PREV}
 name, th, tl = sys.argv[1], sys.argv[2], float(sys.argv[4])
 seeds = [int(s) for s in sys.argv[3].split(",")]
 cfgs = sys.argv[5].split(",")
@@ -29,6 +31,8 @@ for i, p in enumerate(probs):
             if (p, c, seed) in done: continue
             env = {k: v for k, v in os.environ.items() if not k.startswith("ENOMOTO_")}
             env.update(CFGS[c]); env["ENOMOTO_MIP_THREADS"] = th; env["ENOMOTO_T_MIP_SEED"] = str(seed)
+            # 研磨・元の問題での確かめの集計の行を出す (表示だけ。どの腕にも付ける)。計測の台の決まり: OpenBLAS の待ちのスレッドを止める
+            env["ENOMOTO_MIP_POLISH_STATS"] = "1"; env["OPENBLAS_NUM_THREADS"] = "1"
             t0 = time.time()
             with tempfile.TemporaryFile("w+") as ef:
                 try:
@@ -43,6 +47,8 @@ for i, p in enumerate(probs):
                     if l.startswith("LCGTREE: "):
                         try: lt.append(json.loads(l[9:]))
                         except Exception: pass  # noqa: BLE001
+                    elif l.startswith("MIP: ORIGCHK:") or l.startswith("MIP: POLISH_STRICT=2:"):
+                        lth.append(l.strip())
                     elif l.startswith("LCGTHREAD: "):
                         try: lth.append(json.loads(l[11:]))
                         except Exception: pass  # noqa: BLE001
@@ -50,4 +56,4 @@ for i, p in enumerate(probs):
             except Exception: res = {"status": "crash"}  # noqa: BLE001
             with open(OUT, "a") as f:
                 f.write(json.dumps({"problem": p, "th": th, "cfg": c, "seed": seed, "tl": tl, "status": res.get("status"), "time": res.get("time"), "nodes": res.get("nodes"),
-                                    "obj": res.get("objective"), "bound": res.get("bound"), "wall": round(time.time() - t0, 2), "lcgtree": lt, "lcgthread": lth[-1:] }) + "\n")
+                                    "obj": res.get("objective"), "bound": res.get("bound"), "wall": round(time.time() - t0, 2), "stats": [x for x in lth if isinstance(x, str)] }) + "\n")
