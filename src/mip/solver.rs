@@ -5729,12 +5729,19 @@ pub(crate) struct StageEff {
     pub w0: f64,
     /// 止めると決めたか (1 回だけログを出す)
     pub stopped: bool,
+    /// 1 スレッドでは段の秒を手間の秒 ([`crate::ticks::total`] × 1e-9) で数える: 段の始めの手間 (`None` なら壁時計)。
+    /// 壁時計だと止める点が走りごとに変わり、1 スレッドでも道筋がずれた (`ENOMOTO_MIP_ROOTLPP` の一括の形の h80x6320d 1T で
+    /// 74 / 66 列で止まり、ノード数 2 / 1。根の周りの既定化の決定性の確かめ、analysis/rootdef_20261210)
+    pub tk0: Option<f64>,
 }
 
 impl StageEff {
     /// 段の成果 (W の対数の減り) と秒から、止めるか。`w_now` は今の W
     pub(crate) fn over(&self, w_now: f64) -> (bool, f64, f64) {
-        let t_s = self.t0.elapsed().as_secs_f64();
+        let t_s = match self.tk0 {
+            Some(k0) => (crate::ticks::total() - k0) * 1e-9,
+            None => self.t0.elapsed().as_secs_f64(),
+        };
         if !(self.t_before > 0.0 && self.p_before > 0.0 && self.p_before.is_finite()) {
             // 前の成果がない (木の腕の効率が 0 とみる): 段を止めない
             return (false, t_s, 0.0);
@@ -10686,7 +10693,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         let w0 = self.stage_w(lb, 0);
         let p_before = if w0 > 0.0 { -w0.ln() } else { f64::INFINITY };
-        Some(StageEff { tag, t0: Instant::now(), t_before: self.start.elapsed().as_secs_f64(), p_before, w0, stopped: false })
+        let tk = mip_threads() == 1;
+        let now_tk = crate::ticks::total();
+        let t_before = if tk { (now_tk - self.ticks0) * 1e-9 } else { self.start.elapsed().as_secs_f64() };
+        Some(StageEff { tag, t0: Instant::now(), t_before, p_before, w0, stopped: false, tk0: tk.then_some(now_tk) })
     }
 
     /// [`stageeff`] の `h`: 根のヒューリスティクスの段を止めるか (段の間でなければ偽)
