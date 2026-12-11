@@ -1717,24 +1717,48 @@ pub(super) fn chain_move_hash<V: ChainView + ?Sized>(v: &mut V, i: usize, max_de
         }
     };
     // 手 ks を今の連鎖に足したときのスコアの変化
+    // `gain` の作業域 (`ENOMOTO_MIP_DETHASH` のとき): 行ごとの左辺の変化 (密な配列)・触れたか・触れた行の一覧。評価のたびに `HashMap` に集めて
+    // `Vec` に写し、組 (行, 変化) を並べ替えていた形 (HOTSPOT 2026-12-11、analysis/hotspot_20261211/README.md の候補 3: 30n20b8 で時間の 11%) を、
+    // 同じ値・同じ順で足す形にした (変化は手の順・列の項の順に 0.0 から足し、行の番号の順に評価する)
+    let scratch: std::cell::RefCell<(Vec<f64>, Vec<bool>, Vec<usize>)> = std::cell::RefCell::new((Vec::new(), Vec::new(), Vec::new()));
     let gain = |v: &V, dl: &HashMap<usize, f64>, newv: &HashMap<usize, f64>, ks: &[(usize, f64)], effort: &mut u64| -> f64 {
+        let mut g = 0.0;
+        // 試作 `ENOMOTO_MIP_DETHASH`: 和の順 (浮動小数の丸め) が `HashMap` の走査順で変わらないよう、行の番号の順に足す
+        if super::dethash() {
+            let mut sc = scratch.borrow_mut();
+            let (acc, seen, touched) = &mut *sc;
+            for &(k, val) in ks {
+                let d = val - newv.get(&k).copied().unwrap_or(v.x(k));
+                v.for_col(k, &mut |r, b| {
+                    if r >= acc.len() {
+                        acc.resize(r + 1, 0.0);
+                        seen.resize(r + 1, false);
+                    }
+                    if !seen[r] {
+                        seen[r] = true;
+                        acc[r] = 0.0;
+                        touched.push(r);
+                    }
+                    acc[r] += b * d;
+                });
+            }
+            *effort += touched.len() as u64;
+            touched.sort_unstable();
+            for &r in touched.iter() {
+                let dd = acc[r];
+                seen[r] = false;
+                let d0 = dl.get(&r).copied().unwrap_or(0.0);
+                g += contrib(v, r, d0 + dd) - contrib(v, r, d0);
+            }
+            touched.clear();
+            return g;
+        }
         let mut loc: HashMap<usize, f64> = HashMap::new();
         for &(k, val) in ks {
             let d = val - newv.get(&k).copied().unwrap_or(v.x(k));
             v.for_col(k, &mut |r, b| *loc.entry(r).or_insert(0.0) += b * d);
         }
         *effort += loc.len() as u64;
-        let mut g = 0.0;
-        // 試作 `ENOMOTO_MIP_DETHASH`: 和の順 (浮動小数の丸め) が `HashMap` の走査順で変わらないよう、行の番号の順に足す
-        if super::dethash() {
-            let mut e: Vec<(usize, f64)> = loc.iter().map(|(&r, &dd)| (r, dd)).collect();
-            e.sort_unstable_by_key(|t| t.0);
-            for (r, dd) in e {
-                let d0 = dl.get(&r).copied().unwrap_or(0.0);
-                g += contrib(v, r, d0 + dd) - contrib(v, r, d0);
-            }
-            return g;
-        }
         for (&r, &dd) in &loc {
             let d0 = dl.get(&r).copied().unwrap_or(0.0);
             g += contrib(v, r, d0 + dd) - contrib(v, r, d0);
