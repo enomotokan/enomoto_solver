@@ -175,7 +175,7 @@ timeout 6900 python analysis/rel240d_20261209/run.py K         # → analysis/re
 | K | 台 | 始め | 終わり |
 |---|---|---|---|
 | 0 | J2UA (session_01HrNYnJ2UAoWWS6XbXY5bS1) | 12-11 | |
-| 1 | Ek66 (session_01HrNYnEk66ta3cu34iabmjX) | 12-11 | |
+| 1 | HsTC (session_01HrNYnHsTCUJu9iuaa4Scxm) | 12-11 23:12 | HEAD5 が付け替え (Ek66 が起動しなかったため) |
 | 2 | FpGQ (session_01HrNYnFpGQQRbySJ944oXx5) | 12-11 | |
 | 3 | FVbj (session_01HrNYnFVbjhdARpgwt9STYa) | 12-11 | HEAD5 の紹介 |
 | 4 | FXuQ (session_01HrNYnFXuQKcYuiKc6bFT6i) | 12-11 | HEAD5 が直接割り当て |
@@ -186,10 +186,10 @@ timeout 6900 python analysis/rel240d_20261209/run.py K         # → analysis/re
 | 9 | GMaZ | 12-11 | HEAD5 が直接割り当て |
 | 10 | Hmfg | 12-11 | HEAD5 が直接割り当て |
 | 11 | Gsd6 | 12-11 | HEAD5 が直接割り当て |
-| 12 | FVQq | 12-11 | HEAD5 が直接割り当て |
+| 12 | FVQq | | HEAD5 が直接割り当て (起動待ち、セッションの上限) |
 | 13 | Fd1i (session_01HrNYnFd1iwz3Vd6h7No3wd) | 12-11 11:09 | HEAD5 が直接割り当て |
-| 14 | 未定 (候補 JsG4、セッションの上限待ち) | | |
-| 15 | HsTC (session_01HrNYnHsTCUJu9iuaa4Scxm) | 12-11 23:15 | J2UA が割り当て (GtSC の代わり) |
+| 14 | JsG4 (起動待ち、セッションの上限) | | |
+| 15 | GtSC (起動待ち、セッションの上限) | | |
 
 K4〜12 の台の報告は HEAD5 に届き、HEAD5 がまとめて J2UA へ転送する。
 
