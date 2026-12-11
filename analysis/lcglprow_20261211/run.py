@@ -10,6 +10,9 @@ WT = D.parents[1]
 sys.path.insert(0, str(WT / "scripts"))
 import run_miplib_benchmark as rb  # noqa: E402
 
+BUILD = "9346eb1c9"  # 計測の版。src などが違えば止まる (作業木を git checkout BUILD -- src python Cargo.toml Cargo.lock pyproject.toml で合わせる)
+if subprocess.run(["git", "diff", "--quiet", BUILD, "--", "src", "python", "Cargo.toml", "Cargo.lock", "pyproject.toml"], cwd=WT).returncode != 0:
+    sys.exit(f"src が BUILD={BUILD} と違う")
 CFGS = {"def": {}, "rc": {"ENOMOTO_MIP_RCROW": "1"}, "rcre": {"ENOMOTO_MIP_RCROW": "re"}}
 K = int(sys.argv[1])
 PL = json.loads((D / "shards.json").read_text())

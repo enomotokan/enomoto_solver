@@ -7,11 +7,13 @@ BUILD: 全分担をこのコミットの src・python・Cargo.*・pyproject.toml
 - highs: HiGHS 1.16.1 (highspy)。run_miplib_benchmark.py --worker-highs (threads、mip_rel_gap = 0、parallel は既定の choose)。worker は vshighs_20261117 と同じ。
   1.16 では choose で 4T の木が複数スレッドになる (README 1.2 節)。
 - scip: SCIP 10.0.2 (pyscipopt 6.3.0)。--worker-scip (逐次、limits/gap = 0、randomization/randomseedshift = 種)。vsscip_20261117 と同じ。1T だけ。"""
-BUILD = "PLACEHOLDER"
+BUILD = "b50c32e2b2d1f9d51cad8e2a53ad3f48b50576be"  # 2026-12-11 07:57 UTC の先端 (J2UA)。cargo test 514 通過、check_default 全部一致
 # LCG 関係の印を全部切る (README 1.1 節)。既定で動く LCG の入口は LCGTHREAD (2 スレッド以上の専用スレッド) と LCGBANK (1 スレッドの取り分、
 # 専用スレッドが立たないときの代わり) の 2 つ。子の印 (LCGBANK_FIX・LCGCONT・LINLEARN) は親を切れば働かないが、念のため明示して切る。
 # LCGTBL は木の印付きの伝播でも読まれるので切らない。既定で切の印は run.py が ENOMOTO_ の環境変数を全部外してから足すので、置かない
-NOLCG = {"ENOMOTO_MIP_LCGTHREAD": "0", "ENOMOTO_MIP_LCGBANK": "0", "ENOMOTO_MIP_LCGBANK_FIX": "0", "ENOMOTO_MIP_LCGCONT": "0", "ENOMOTO_MIP_LINLEARN": "0"}
+# 2026-12-11 (J2UA): 12-10 に既定に入った根の周りの LCG (PRELCG=APQJUK・ROOTLCG=lo、どれも `=0` で前の形) も切る (README 1.1 節)
+NOLCG = {"ENOMOTO_MIP_LCGTHREAD": "0", "ENOMOTO_MIP_LCGBANK": "0", "ENOMOTO_MIP_LCGBANK_FIX": "0", "ENOMOTO_MIP_LCGCONT": "0", "ENOMOTO_MIP_LINLEARN": "0",
+         "ENOMOTO_MIP_PRELCG": "0", "ENOMOTO_MIP_ROOTLCG": "0"}
 CFGS = {}
 for th in ("t1", "t4"):
     CFGS[f"def_{th}"] = {}
