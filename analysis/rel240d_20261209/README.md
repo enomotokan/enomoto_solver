@@ -173,3 +173,18 @@ timeout 6900 python analysis/rel240d_20261209/run.py K         # → analysis/re
 | 0 | J2UA (session_01HrNYnJ2UAoWWS6XbXY5bS1) | 12-11 | |
 | 1 | Ek66 (session_01HrNYnEk66ta3cu34iabmjX) | 12-11 | |
 | 2 | FpGQ (session_01HrNYnFpGQQRbySJ944oXx5) | 12-11 | |
+| 3 | FVbj (session_01HrNYnFVbjhdARpgwt9STYa) | 12-11 | HEAD5 の紹介 |
+| 4 | FXuQ (session_01HrNYnFXuQKcYuiKc6bFT6i) | 12-11 | HEAD5 が直接割り当て |
+| 5 | JMEY (session_01HrNYnJMEYKXcRcY8WjoZr2) | 12-11 | HEAD5 が直接割り当て |
+| 6 | HeYZ (session_01HrNYnHeYZUtStyvRQxWb8T) | 12-11 | HEAD5 が直接割り当て |
+| 7 | FPUQ (session_01HrNYnFPUQ7AuCMYPiqRqvf) | 12-11 | HEAD5 が直接割り当て |
+| 8 | GtTw (session_01HrNYnGtTw7QyKEbYQadiGY) | 12-11 | HEAD5 が直接割り当て |
+| 9 | GMaZ | 12-11 | HEAD5 が直接割り当て |
+| 10 | Hmfg | 12-11 | HEAD5 が直接割り当て |
+| 11 | Gsd6 | 12-11 | HEAD5 が直接割り当て |
+| 12 | FVQq | 12-11 | HEAD5 が直接割り当て |
+| 13〜15 | 未定 (ROWSYMH 段 3 の手伝いの後に HEAD5 が割り当て) | | |
+
+K4〜12 の台の報告は HEAD5 に届き、HEAD5 がまとめて J2UA へ転送する。
+
+上限の超過 (killed) の扱い: 大きい問題では、highs・v021 の腕が 600 秒で止まらずに 900 秒の壁時計の上限で killed になることがある (分担 0 の neos-5114902-kasavu で 4 腕とも)。集計ではこれを crash ではなく時間切れとして数える (HEAD5 の判断)。
