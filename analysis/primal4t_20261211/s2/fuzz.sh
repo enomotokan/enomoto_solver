@@ -35,4 +35,4 @@ run fuzz_genlazy scripts/mip_fuzz_genlazy.py 500 0
 run fuzz_symmetric scripts/mip_fuzz_symmetric.py 200 0
 run fuzz_components scripts/mip_fuzz_components.py 200 0
 run fuzz_mcf scripts/mip_fuzz_mcf.py 200 0
-run fuzz_symrestart analysis/knowstore_20261208/fuzz_symrestart.py 300 0
+# fuzz_symrestart は 1 回で回すと 1T で 2 時間に収まらないので、analysis/cwrefit_20261210/fuzz_symrestart_chunks.sh で別に回す
