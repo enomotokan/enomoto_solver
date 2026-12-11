@@ -206,6 +206,10 @@ pub(crate) fn lcgx(c: char) -> bool {
 ///   核の仮定だけ外す」形 ([`lcgprimal::Ar`]) にする。`c` は仮定を RINS・RENS (LP 解があるとき)・crossover (ないとき) の型で選び、
 ///   仮定の下の伝播で締めた境界で次の FJ を回す (FJ と LCG の交互)
 /// - `n` (`b`・`c` と使う): 仮定にする列を、違反の行の近く (違反の行の列と行を共にする列) に絞る
+/// - `r` (腕 4、RUINLM): 暫定解がある間、LCG の 1 回を「暫定解の一部を壊して Local-MIP で直し、直せなければ壊していない列を仮定にした
+///   打ち切り値の下の LCG で近傍を解く」形 ([`lcgprimal::Ruin`]) にするかを、今の LCG の探索と成果 ÷ 秒で選ぶ ([`lcgprimal::Pick`]。
+///   1 スレッドは `LCGBANK` の LCG の腕の中、複数スレッドは `LCGTHREAD` の LCG の役の中。今の LCG を置き換えない)。近傍に良い解が
+///   ないことの証明 (核) と学んだ節は出どころ「heur」(`RUINLM`) で木に渡す
 pub(crate) fn lcgprimal(c: char) -> bool {
     static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     V.get_or_init(|| env_str!("ENOMOTO_MIP_LCGPRIMAL").filter(|v| *v != "0" && *v != "off").unwrap_or("").to_string()).contains(c)
@@ -3588,6 +3592,10 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
     // `disarm` が走らず、連鎖のスレッドが期限 (時間の上限がなければ 2^30 秒) まで回り続けて溜まる (fuzz_components の PRELCG=A・4T で
     // 数百本になり止まった。analysis/clsimp_20261207 の 6 節)
     let _prechain = Disarm(outer_first(&params) && prechain::on());
+    // 試作 `ENOMOTO_MIP_ROOTRESTART2`: 1 スレッドの決定的な時計の起点と時間の上限 ([`solver::rr2_arm`])
+    if outer_first(&params) {
+        solver::rr2_arm(params.time_limit);
+    }
     if _prechain.0 {
         prechain::arm(params.threads, params.time_limit, params.verbose, params.seed);
     }
