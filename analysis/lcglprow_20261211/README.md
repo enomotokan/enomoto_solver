@@ -33,9 +33,9 @@
 | 分担 | 台 |
 |---|---|
 | 0 | GATE (JhRi) |
-| 1 | FMc3 |
-| 2 | Fs6Z |
-| 3 | GMNf |
+| 1 | GATE (JhRi、作業木 /home/user/es_hynormw。FMc3 に頼んだが始まらず、HEAD5 と相談して引き取った) |
+| 2 | GATE (同上、Fs6Z から) |
+| 3 | GATE (同上、GMNf から) |
 
 ```bash
 # 1. ほかの計測・fuzz・ビルドが動いていないこと (ps aux | grep -E "run.py|run.sh|fuzz|cargo|maturin") を確かめる
@@ -48,7 +48,8 @@ git checkout 9346eb1c9 -- src python Cargo.toml Cargo.lock pyproject.toml
 ln -s /home/user/enomoto_solver/.miplib_cache .miplib_cache
 # 4. ビルドと確かめ (PyPI からは入れない)
 env -u RUSTFLAGS -u CARGO_TARGET_DIR maturin build --release && pip install -q --force-reinstall --no-deps $(ls -t target/wheels/*.whl | head -1)
-python analysis/protoscreen_20261124/check_default.py           # 「全部一致」
+python analysis/protoscreen_20261124/check_default.py           # 「全部一致」(基準は版のときのもの: git checkout 9346eb1c9 -- analysis/protoscreen_20261124/。
+#    版の後の ROOTLPP・LCGBANK の既定化で ref_default.json が書き直されたため)
 # 5. 計測 (run_in_background、timeout 7200000。上限で止まったら同じコマンドで続きから。計測の間はビルドしない)
 OPENBLAS_NUM_THREADS=1 python analysis/lcglprow_20261211/run.py K
 # 6. 終わったら結果を本の作業場へ写して commit・push
