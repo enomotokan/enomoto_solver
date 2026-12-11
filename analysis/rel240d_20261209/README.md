@@ -175,7 +175,7 @@ timeout 6900 python analysis/rel240d_20261209/run.py K         # → analysis/re
 | K | 台 | 始め | 終わり |
 |---|---|---|---|
 | 0 | J2UA (session_01HrNYnJ2UAoWWS6XbXY5bS1) | 12-11 | |
-| 1 | Ek66 (session_01HrNYnEk66ta3cu34iabmjX) | 12-11 23 時台 | 起動が遅れた (セッションの上限)。HEAD5 が手順を送り直した |
+| 1 | HsTC (session_01HrNYnHsTCUJu9iuaa4Scxm) | 12-11 23 時台 | 確定 (HEAD5 23:19) |
 | 2 | FpGQ (session_01HrNYnFpGQQRbySJ944oXx5) | 12-11 | |
 | 3 | FVbj (session_01HrNYnFVbjhdARpgwt9STYa) | 12-11 | HEAD5 の紹介 |
 | 4 | FXuQ (session_01HrNYnFXuQKcYuiKc6bFT6i) | 12-11 | HEAD5 が直接割り当て |
@@ -189,7 +189,7 @@ timeout 6900 python analysis/rel240d_20261209/run.py K         # → analysis/re
 | 12 | FVQq | | HEAD5 が直接割り当て (起動待ち、セッションの上限) |
 | 13 | Fd1i (session_01HrNYnFd1iwz3Vd6h7No3wd) | 12-11 11:09 | HEAD5 が直接割り当て |
 | 14 | GtSC (session_01HrNYnGtSCLaRN1PSyoJVvc) | 12-11 23 時台 | JsG4 の代わり (HEAD5 が付け替え 23:13) |
-| 15 | HsTC (session_01HrNYnHsTCUJu9iuaa4Scxm) | 12-11 23 時台 | GtSC の代わり (HEAD5 の最終の割り当て 23:12) |
+| 15 | Ek66 (session_01HrNYnEk66ta3cu34iabmjX) | 12-11 23 時台 | 確定 (HEAD5 23:19)。Ek66 は先に K1 を少し回して止めた (その行は push しない) |
 
 K4〜12 の台の報告は HEAD5 に届き、HEAD5 がまとめて J2UA へ転送する。12-11 23:12 からは、台への割り当ては HEAD5 だけが送る (行き違いを避けるため)。GtSC は K14 に回った (23:13)。
 
