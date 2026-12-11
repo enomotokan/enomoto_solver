@@ -66,7 +66,8 @@ def main():
             R[(d["problem"], d.get("seed", 1))][d["cfg"]] = {
                 "first": min(fst, tl) if fst is not None else tl,
                 "gap": gap(r.get("objective"), d["problem"]),
-                "pi": pi(r.get("trace"), d["problem"], tl),
+                # 履歴が無いのに解がある回 (PyPI 0.2.1 など MIP-INC を出さない版) は PI を出さない (1 と数えると誤る)
+                "pi": None if (not r.get("trace") and r.get("objective") is not None) else pi(r.get("trace"), d["problem"], tl),
                 "solved": r.get("objective") is not None,
             }
     arms = sorted({a for v in R.values() for a in v})
