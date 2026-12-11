@@ -1,5 +1,5 @@
 #!/bin/bash
-# 根の周りの既定化 (PRELCG=APQJUK・ROOTLCG=lo・ROOTRESTART2=me・ROOTLPP=twx、2026-12-10) の確かめの fuzz (本当の 1T・4T)。
+# 根の周りの既定化 (PRELCG=APQJUK・ROOTLCG=lo・ROOTRESTART2=me、2026-12-10。ROOTLPP=twx は見送り) の確かめの fuzz (本当の 1T・4T)。
 # 環境変数 ENOMOTO_* は全部外す (新しい既定そのもの)。中身: fuzzthreads の一式 (analysis/orbgrp_20261209/fuzz_default_og.sh、
 # 固定費用・巨大な境界・対称性などを含む)、大 M (mip_fuzz_bigm 500)、支配列 (fuzz_domcol 2000)、既知の解での確かめ (fuzz_check 1000)、
 # EQLIT (fuzz_eqlit 300)、再スタートを早めた対称性 (fuzz_symrestart 300)。
