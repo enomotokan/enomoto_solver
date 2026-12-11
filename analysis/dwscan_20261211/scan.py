@@ -145,6 +145,7 @@ def clean(P):
              rl=P["rl"][keepr], ru=P["ru"][keepr], rname=[nm for nm, k in zip(P["rname"], keepr) if k],
              cost=P["cost"][keepc2], lb=P["lb"][keepc2], ub=P["ub"][keepc2], isint=P["isint"][keepc2])
     Q["removed_fixed_cols"] = int((~keepc).sum()); Q["removed_rows"] = int((~keepr).sum())
+    Q["colidx"] = np.nonzero(keepc2)[0]  # 詰めた列の元の番号 (rowdw.py で群の生成元と突き合わせる)
     return Q
 
 # ---------------------------------------------------------------- 連結成分 (Shiloach–Vishkin 型の繋ぎと飛び越し、numpy)
@@ -404,15 +405,18 @@ def _identical_blocks(Q, e):
     np.add.at(sig, rb, _mix(rc[rowin] ^ U(5))); np.add.at(sig, cb, _mix(cc[colin] ^ U(9)))
     cntr = np.bincount(rb, minlength=nb); cntc = np.bincount(cb, minlength=nb)
     sig = _mix(sig ^ _mix(cntr.astype(U)) ^ _mix(cntc.astype(U) + U(11)))
-    _, g = np.unique(sig, return_counts=True)
+    _, grp, g = np.unique(sig, return_inverse=True, return_counts=True)
     g = np.sort(g)[::-1]
     return dict(ident_groups=int(len(g)), ident_largest=int(g[0]), ident_blocks=int(g[g >= 2].sum()),
-                ident_top=[int(x) for x in g[:5]])
+                ident_top=[int(x) for x in g[:5]], _grp=grp)
 
 # ---------------------------------------------------------------- 本体
-def scan(p, mode):
+def scan(p, mode, path=None, keep=False):
+    """keep なら (記録, Q, 採った分解の中身 (_lab・_LR・_LC・_ub・_grp)) を返す (rowdw.py 用)。"""
     t0 = time.time()
-    path = PRE / f"{p}.mps.gz" if mode == "pre" else WT / ".miplib_cache" / f"{p}.mps"
+    if path is None:
+        path = PRE / f"{p}.mps.gz" if mode == "pre" else WT / ".miplib_cache" / f"{p}.mps"
+    kept = None
     P = read_mps(path)
     t_read = time.time() - t0
     Q = clean(P)
@@ -421,7 +425,7 @@ def scan(p, mode):
                t_read=round(t_read, 2))
     if m == 0 or n == 0:
         rec["note"] = "empty"
-        return rec
+        return (rec, Q, None) if keep else rec
     t1 = time.time()
     # 0. つなぐものなしの連結成分 (前処理の成分分けで解けるもの)
     e0 = evaluate(Q, np.zeros(m, bool), np.zeros(n, bool))
@@ -470,9 +474,12 @@ def scan(p, mode):
                 v, c = np.unique(kind[mask], return_counts=True)
                 o = np.argsort(-c)[:5]
                 eb[nm] = {str(v[i]): round(float(c[i]) / mask.sum(), 3) for i in o}
+        if keep:
+            kept = dict(eb, _grp=idb["_grp"])
         for k in list(eb):
             if k.startswith("_"):
                 del eb[k]
+        del idb["_grp"]
         eb["how"] = e["how"]
         rec["best"] = eb
         rec["best"].update(idb)
@@ -487,7 +494,7 @@ def scan(p, mode):
             b = max(with_cols, key=lambda x: x["white"])
             rec["best_with_cols"] = {k: b[k] for k in ("how", "nblocks", "link_rows_frac", "link_cols_frac", "white", "nz_largest_block")}
     rec["t_detect"] = round(time.time() - t1, 2)
-    return rec
+    return (rec, Q, kept) if keep else rec
 
 
 if __name__ == "__main__":
