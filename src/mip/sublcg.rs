@@ -83,7 +83,7 @@ pub(super) fn reset() {
     }
 }
 
-/// 全スレッドの合計を出す (外側の求解の終わり、`ENOMOTO_MIP_LOG`)
+/// 全スレッドの合計を標準エラーに出す (外側の求解の終わり、試作を付けた回だけ)
 pub(super) fn summary() {
     for (k, s) in STATS.iter().enumerate() {
         let v: Vec<u64> = s.iter().map(|a| a.load(Relaxed)).collect();
