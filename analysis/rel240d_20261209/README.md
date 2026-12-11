@@ -150,10 +150,12 @@ timeout 6900 python analysis/rel240d_20261209/run.py K         # → analysis/re
   - `CONFBUMP=b`: 衝突の点数の上げ幅を説明の長さで割る。
   - 根の周り: `PRELCG=APQJUK`・`ROOTLCG=lo` (FcsJ、cb5b30442)。`ROOTRESTART2`・`ROOTLPP` は保留で入っていない。
   - HIGHSFIX の 2 組目 (HNG2 の誤答の直し、56f7d1301 ほか) も入っている。
+  - **入っていない**: `ROOTLPP=twx` と `LCGBANK=pieqo6R` の既定化 (BUILD の後に FcsJ・FinV が push する予定。HEAD5 の確かめ)。
 - **nolcg の印を 2 つ足した**: `PRELCG=0`・`ROOTLCG=0`。
   - 12-10 に既定に入った根の周りの LCG で、どちらも `=0` で前の形に戻る。
   - 1.1 節を書いた 12-09 には既定で切だったので、一覧になかった。
   - 「LCG 関係の印を全部切った形」にするため足した (cfg.NOLCG は 7 個)。
+  - HEAD5 の確かめ済み。
 - **`OPENBLAS_NUM_THREADS=1`** を run.py が全腕に付ける (HEAD5 の指示)。
 - 分担: `plan.py 16` → `shards.json` (16 分担、2160 回、各 15.3 時間の見積り)。
   - 手の空いた台から順に K を渡す。1 台が 2 分担を続けて回すこともある。
