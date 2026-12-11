@@ -4,6 +4,8 @@
   MIPLIB で実行不能の 4 問 (cryptanalysiskb128n5obj14・neos-2075418-temuka・neos-3402454-bohle・neos-3988577-wolgan) を除いた 19 問の和 (重なり 4 問、計 21 問)。
   {1T, 4T} × 種 1〜3 × {def, blk}、それに種 1 だけ cst (ALNS-CP の制約で選ぶ近傍、比べ用)。
 - P: P58 (analysis/scipslow_20261119/shards_P.json の 58 問) × {1T, 4T} × 種 1〜3 × {def, blk}、60 秒。
+- S: 解探しの組 (analysis/primalset_20261211/problems.json の 56 問) のうち T に入らない 35 問 × {1T, 4T} × 種 1〜3 × {def, blk}、600 秒
+  (HEAD5 の指示、12-11。T の 21 問は 56 問に全部入るので T の結果を使う)。
 同じ (問題, 種, スレッド数) の設定は同じ分担に入れる (台の違いが比べに入らないように)。"""
 import json
 from pathlib import Path
@@ -39,5 +41,12 @@ shT, hT = deal(gT, 10, lambda r: 630.0)
 gP = [[[p, f"def_{th}", s, 60], [p, f"blk_{th}", s, 60]] for p in P58 for th in ("t1", "t4") for s in (1, 2, 3)]
 shP, hP = deal(gP, 2, lambda r: 45.0)
 (D / "shards_P.json").write_text(json.dumps({"shards": shP, "est_hours": hP}, indent=0))
+S56 = json.loads((A / "primalset_20261211/problems.json").read_text())
+S = sorted(set(S56) - set(T))
+assert len(S) == 35, len(S)
+gS = [[[p, f"def_{th}", s, 600], [p, f"blk_{th}", s, 600]] for p in S for th in ("t1", "t4") for s in (1, 2, 3)]
+shS, hS = deal(gS, 14, lambda r: 630.0)
+(D / "shards_S.json").write_text(json.dumps({"shards": shS, "est_hours": hS}, indent=0))
 print("T", len(T), sum(map(len, shT)), hT)
+print("S", len(S), sum(map(len, shS)), hS)
 print("P", len(P58), sum(map(len, shP)), hP)
