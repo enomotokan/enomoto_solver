@@ -244,6 +244,23 @@ fn check_inner(id: u64, tp: &MipProblem, x: &[f64], z: f64) -> Check {
     Check::Reject
 }
 
+/// 終わりの直接の確かめ (`ENOMOTO_MIP_FINALCHK`、analysis/primal4t_20261211 §7): 木の問題 `tp` の点 `x` を、LP を解かずに確かめる。
+/// 戻り値は (許容 (FEASTOL) の内で実行可能か、破れが丸めの内か)。元の問題へ戻せれば元の問題で、戻せなければ木の問題で確かめる
+/// (`check` が写しを確かでないとみて確かめない場合と同じく、木の問題の判定に任せる)。整数性は木の問題の点で見る
+pub(crate) fn direct(id: u64, tp: &MipProblem, x: &[f64]) -> (bool, bool) {
+    let r = 4.0 * f64::EPSILON * (tp.n.max(1) as f64).sqrt();
+    let int_ok = (0..tp.n).all(|j| !tp.is_int[j] || (x[j] - x[j].round()).abs() <= r);
+    let feas_t = tp.is_feasible(x, super::domain::FEASTOL);
+    let strict_t = int_ok && rel_viol(tp, x) <= r;
+    match (id != 0 && on()).then(|| to_orig(id, x)).flatten() {
+        Some((op, xo)) => {
+            let r = 4.0 * f64::EPSILON * (op.n.max(1) as f64).sqrt();
+            (feas_t && op.is_feasible(&xo, super::domain::FEASTOL), strict_t && rel_viol(&op, &xo) <= r)
+        }
+        None => (feas_t, strict_t),
+    }
+}
+
 /// 集計の 1 行 (経過を出すとき)
 pub(crate) fn stats_line() -> String {
     let g = |k: usize| STATS[k].load(Ordering::Relaxed);
