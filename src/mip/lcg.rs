@@ -866,6 +866,24 @@ impl Engine {
 
     /// `q`: 葉の LP の答え (双対の証明) から作った節 (大域的に正しい) を学んだ節の溜めに足す。写しを始めまで戻し、伝播は記録の始めから
     /// 流し直す。足した本数を返す
+    /// 試作 `ENOMOTO_MIP_CLAUSELEN` ([`super::clauselen`]): 学んだ節の溜めで群 (出どころ, 長さ) ごとに数え始める
+    pub fn cl_on(&mut self) {
+        self.pool.grp_on = true;
+    }
+
+    /// 同: 溜めの群ごとの数 ([入れた本数, 入れた文字の数, 調べられた回数, 使われた回数])
+    pub fn cl_grp(&self) -> &[[u64; 4]] {
+        &self.pool.grp
+    }
+
+    /// 同: 出どころ `org` の印を付けて節を足す ([`Self::add_learned`])
+    pub fn add_learned_from(&mut self, p: &MipProblem, clauses: &[Vec<Lit>], org: usize) -> usize {
+        self.pool.grp_org = org as u8;
+        let k = self.add_learned(p, clauses);
+        self.pool.grp_org = 0;
+        k
+    }
+
     pub fn add_learned(&mut self, p: &MipProblem, clauses: &[Vec<Lit>]) -> usize {
         if self.closed || clauses.is_empty() || self.d.is_none() {
             return 0;
