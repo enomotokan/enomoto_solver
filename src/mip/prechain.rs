@@ -49,7 +49,7 @@ fn val() -> &'static str {
     static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     V.get_or_init(|| match env_str!("ENOMOTO_MIP_PRECHAIN") {
         // 試作 `ENOMOTO_MIP_PRELCG` の `A` (まとめた形、[`super::prelcg`]) は `ebL` を含む (この口だけ PRELCG の担当が足した)
-        None if env_str!("ENOMOTO_MIP_PRELCG").is_some_and(|v| v.contains('A')) => "ebLib".to_string(),
+        None if super::prelcg::value().is_some_and(|v| v.contains('A')) => "ebLib".to_string(),
         None | Some("0") => String::new(),
         Some("1") => "ebi".to_string(),
         // `R` は `r` を含む
@@ -591,7 +591,12 @@ fn pre1t_fj(prob: &MipProblem) {
     };
     let t = Instant::now();
     let prev_stall = super::heuristics::MIX_STALL.with(|c| c.replace(0.0));
+    // 時計を手間にして回す (`ENOMOTO_MIP_HYBRID` の `k` の副の流れと同じ形): 壁時計の窓だと、窓の境目で解が見つかるかどうかが
+    // 走りごとに変わり、1 スレッドでも道筋がずれた (swath1 1T で 2350 / 9771 ノード、PRELCG の既定化の決定性の確かめ)
+    let vprev = crate::ticks::vclock();
+    crate::ticks::set_vclock(true);
     let _ = super::heuristics::fj_lmip_mix(prob, &prob.col_lo, &prob.col_up, cap, seed ^ 0x5851_F42D_4C95_7F2D, &stop, &on_sol);
+    crate::ticks::set_vclock(vprev);
     super::heuristics::MIX_STALL.with(|c| c.set(prev_stall));
     let x = found.into_inner().unwrap().filter(|x| prob.is_feasible(x, 1e-6));
     LCGX.with(|c| c.borrow_mut().y_used += t.elapsed().as_secs_f64());
