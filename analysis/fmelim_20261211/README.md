@@ -253,3 +253,4 @@ irish-electricity 4T) と neos-873061・satellites2 2 問 (1T・4T) の種 4〜6
   - 減った: map10・map16715-04 (12991 → 1328 列、行 5641 → 4270)、CMS750_4 (351 → 130)、b1c1s1 (1024 → 256)、unitcal_7 (56 → 44)。
   - 同じ: satellites2 2 問 (380 列、1140 → 92 行)、physiciansched6-2 (8)、neos-4338804-snowy (21)、neos-1122047 (18)、supportcase42 (1)、rd-rplusc-21 (2)。
   - 最初の前処理で消す列が 0 の問題 (atlanta-ip・drayage 2 問・rocI-4-11・roll3000・snp-02-004-104・supportcase40) は、段 1 の数え (後の前処理の呼び出しも含む) で入っていた。
+- fuzz_fm 3000 回 (版 71c85c1e8): 1T・4T とも誤り 0・REFBAD 0 (最適 2293・実行不能 707)。
