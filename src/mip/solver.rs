@@ -6507,6 +6507,16 @@ thread_local! {
     pub(crate) static MIP_THREADS_TL: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
+/// 試作 `ENOMOTO_MIP_ROOTPAR2` (既定は切、analysis/rootpar2_20261211。HEAD5 の依頼・利用者の承認): 4T の根の段を短くする。2 スレッド以上の
+/// 外側の求解だけで働き、1 スレッドの動きは変えない。値の文字:
+/// - `w`: 外側の根で並列のサブ MIP を全部待つ所 ([`Solver::join_submips`] の `keep == 0`) で、まだ走っているもの (一時停止の親を持たないもの) を
+///   待たずに、後回しのサブ MIP の列 (`subcap_deferred`、改良 (11-08) の `B`・`RINS_PAR` と同じ) に移して木へ進む。木の中で終わったら受け取り、
+///   再スタート・終わりの前に止めて受け取る。段 0 の数え (根の解探しの段で主の CPU は実時間の約 3 割、残りはサブ MIP の待ち) による
+pub(crate) fn rootpar2(c: char) -> bool {
+    static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    V.get_or_init(|| env_str!("ENOMOTO_MIP_ROOTPAR2").filter(|v| *v != "0" && *v != "off").map(|v| v.to_string()).unwrap_or_default()).contains(c)
+}
+
 /// 試作 `ENOMOTO_MIP_RINS_PAR` (analysis/rootpar_20261122、既定では使わない): 外側の根の RINS を並列のサブ MIP で出して待たずに木へ進む
 /// (2 スレッド以上のときだけ。1 スレッドの動きは変えない)
 pub(crate) fn rins_par_on() -> bool {
@@ -37635,6 +37645,22 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let mut p4s_k = if par4role('s') { 0usize } else { 1 };
             // 試作 `ENOMOTO_MIP_STAGEEFF` の `h` ([`stageeff`]): 根のヒューリスティクスの段が成果で止まったら、待っているサブ MIP に止めの合図を送る
             // (見るのは 20 ミリ秒おき。W を数えるのに列の数だけ手間がかかる)
+            // 試作 `ENOMOTO_MIP_ROOTPAR2` の `w` ([`rootpar2`]): 外側の根で全部を待つとき、まだ走っているサブ MIP を木へ持ち越す
+            if keep == 0 && rootpar2('w') && mip_threads() > 1 && !self.params.submip && self.snap.is_none() && self.nodes <= 1 {
+                let mut k = 0;
+                while k < self.pending_submips.len() {
+                    let it = &self.pending_submips[k];
+                    if !it.0.is_finished() && it.7.is_none() {
+                        let item = self.pending_submips.remove(k).unwrap();
+                        if self.params.verbose {
+                            eprintln!("MIP: ROOTPAR2 w: deferring the parallel sub-MIP ({}) to the tree ({:.2}s after its start, {:.2}s)", item.2, item.3.elapsed().as_secs_f64(), self.start.elapsed().as_secs_f64());
+                        }
+                        self.subcap_deferred.push_back(item);
+                        continue;
+                    }
+                    k += 1;
+                }
+            }
             let se_on = keep == 0 && self.nodes <= 1 && self.stage_h.is_some();
             let mut se_sent = false;
             let mut se_last = Instant::now();
