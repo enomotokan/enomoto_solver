@@ -6,7 +6,7 @@ set -u
 cd "$(dirname "$0")/../.."
 source .venv/bin/activate
 for k in $(env | grep -o '^ENOMOTO_[A-Z0-9_]*'); do unset $k; done
-export PYTHONPATH=/tmp/claude-0/-home-user-enomoto-solver/bd5a46ac-8ff9-5b08-a008-d1cf7563b4a5/scratchpad/inst-after:/root/hs116
+export PYTHONPATH=/tmp/claude-0/-home-user-enomoto-solver/bd5a46ac-8ff9-5b08-a008-d1cf7563b4a5/scratchpad/inst-${VER:-after}:/root/hs116
 export OPENBLAS_NUM_THREADS=1
 L=${L:-analysis/hotfix4_20261211/fuzz_logs}
 mkdir -p $L
