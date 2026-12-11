@@ -6792,7 +6792,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     // カットを作る (集約行と、その符号を反転したもの)
                     let n_before = cands.len();
                     let amax = touched.iter().fold(0.0f64, |mx, &k| mx.max(agg[k].abs()));
-                    let base: Vec<(usize, f64)> = touched.iter().filter(|&&k| agg[k].abs() > 1e-9 * amax.max(1.0) || k >= n && agg[k] != 0.0).map(|&k| (k, agg[k])).collect();
+                    let base: Vec<(usize, f64)> = touched.iter().filter(|&&k| base_term_keep(agg[k], k, n, vars, 1e-9 * amax.max(1.0)) || k >= n && agg[k] != 0.0).map(|&k| (k, agg[k])).collect();
                     if super::lassoagg::log_on() {
                         super::lassoagg::note(0, base.iter().filter(|&&(k, _)| k < n && !vars.is_int[k] && bound_dist(k) > 0.0).count(), path.len());
                     }
@@ -7088,7 +7088,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 agg[n + i] -= wt;
             }
             let amax = touched.iter().fold(0.0f64, |mx, &k| mx.max(agg[k].abs()));
-            let base: Vec<(usize, f64)> = touched.iter().filter(|&&k| agg[k].abs() > 1e-9 * amax.max(1.0) || k >= n && agg[k] != 0.0).map(|&k| (k, agg[k])).collect();
+            let base: Vec<(usize, f64)> = touched.iter().filter(|&&k| base_term_keep(agg[k], k, n, vars, 1e-9 * amax.max(1.0)) || k >= n && agg[k] != 0.0).map(|&k| (k, agg[k])).collect();
             if log {
                 la::note(2, base.iter().filter(|&&(k, _)| k < n && bdd[k] > 0.0).count(), sup.len());
             }
@@ -7265,7 +7265,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     let mut base: Vec<(usize, f64)> = Vec::with_capacity(touched.len() + weights.len());
                     let amax = touched.iter().fold(0.0f64, |mx, &j| mx.max(agg[j].abs()));
                     for &j in &touched {
-                        if agg[j].abs() > 1e-9 * amax.max(1.0) {
+                        if base_term_keep(agg[j], j, n, vars, 1e-9 * amax.max(1.0)) {
                             base.push((j, agg[j]));
                         }
                     }
@@ -9160,7 +9160,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     }
                     touched.sort_unstable();
                     let amax = touched.iter().fold(0.0f64, |mx, &j| mx.max(agg[j].abs()));
-                    let mut base: Vec<(usize, f64)> = touched.iter().filter(|&&j| agg[j].abs() > 1e-9 * amax.max(1.0)).map(|&j| (j, agg[j])).collect();
+                    let mut base: Vec<(usize, f64)> = touched.iter().filter(|&&j| base_term_keep(agg[j], j, n, &vars, 1e-9 * amax.max(1.0))).map(|&j| (j, agg[j])).collect();
                     let mut slk: Vec<(usize, f64)> = wts.iter().filter(|&&(i, _)| aux.is_none() || i < m0).map(|&(i, w)| (n + i, -w)).collect();
                     slk.sort_unstable_by_key(|&(k, _)| k);
                     base.extend(slk);
@@ -11928,4 +11928,20 @@ pub(super) fn g0_adjacent(p: &super::problem::MipProblem, dom: &super::domain::D
         }
     }
     false
+}
+
+/// 集約した基底の行 (`Σ a_k x_k - Σ w_i s_i = 0`、右辺 0 のまま CMIR などに渡す) に項 `a x_k` を残すか (HIGHSFIX、analysis/highsfix_20261211)。
+/// 係数が `thr` (= 1e-9 × 最大の |係数|) を越えれば残す。越えなくても、列の取りうる値で項 `|a| max(|lo|, |up|)` が `thr` を越えるなら残す
+/// (落とすと右辺を緩めずに基底が |a x| だけずれ、MIR の丸めで有効でないカットになる。HiGHS #3507 と同じ形)。残した小さい係数は
+/// `finish_cut` が境界で右辺を緩めて吸収する。fuzz_smallcoef 種 218: 係数 -7496 の行の -1.1e-7 x6 (x6 の幅 1e9、項は 115) を落とし、
+/// 最適解 (-59) を切って -58 を返した。行の緩み (k >= n) は呼び手が扱う。`ENOMOTO_T_PATH_BASE_TERM_RANGE=0` で従来どおり係数だけで落とす
+fn base_term_keep(a: f64, k: usize, n: usize, vars: &super::cuts::CutVars, thr: f64) -> bool {
+    if a.abs() > thr {
+        return true;
+    }
+    if a == 0.0 || k >= n || tunable!("ENOMOTO_T_PATH_BASE_TERM_RANGE", 1usize, usize) == 0 {
+        return false;
+    }
+    let m = vars.lo[k].abs().max(vars.up[k].abs());
+    !(a.abs() * m <= thr)
 }

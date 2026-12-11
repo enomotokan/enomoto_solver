@@ -6,7 +6,9 @@
 どう扱うか) かを次の 3 つで確かめ、全部満たせば「許容誤差の内の差」として正しいとみなす (印字はする):
 (1) ENOMOTO の返した点が許容誤差 1e-6 で実行可能 (行・境界・整数性)、(2) 点の目的値が返した最適値と一致、
 (3) 返した最適値が、HiGHS を許容誤差 1e-10・前処理なしで解いた値 (厳密に実行可能な最良) 以下 (最小化、相対 1e-6 の余裕)。
-(1)〜(3) のどれかが破れたら誤り (bad) と数える。以前の判定 (値の一致だけ) の数も `strict` として出す。"""
+(1)〜(3) のどれかが破れたら誤り (bad) と数える。以前の判定 (値の一致だけ) の数も `strict` として出す。
+2026-12-11 (HIGHSFIX、analysis/highsfix_20261211): 比べ先が実行不能・当方より悪い値と言い、当方の点が元の問題で実行可能 ((1)・(2)) なら
+比べ先の誤りとして bad に数えず REFBAD と分けて出す (fuzz_domcol と同じ。highspy 1.16.1 は種 134 を Infeasible と誤る)。"""
 import random, sys, time
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
@@ -43,6 +45,16 @@ def highs_tight(lp):
         if it[j]: h.changeColIntegrality(j, highspy.HighsVarType.kInteger)
     for r, l, u in zip(rows, rlo, rup): h.addRow(l if l > -inf else -K, u if u < inf else K, len(r), [a for a, _ in r], [b for _, b in r])
     h.run(); return h.modelStatusToString(h.getModelStatus()), h.getInfo().objective_function_value
+def point_ok(lp, oo, x, tol=1e-6):
+    """当方の点が元の問題で実行可能 (許容誤差 tol の行・境界・整数性) で、点の目的値が返した値と一致するか ((1)・(2))"""
+    lo, up, c, it, rows, rlo, rup = lp
+    if x is None: return False
+    for j, v in enumerate(x):
+        if v < lo[j] - tol or v > up[j] + tol or (it[j] and abs(v - round(v)) > tol): return False
+    for r, l, u in zip(rows, rlo, rup):
+        a = sum(v * x[j] for j, v in r)
+        if a < l - tol or a > u + tol: return False
+    return abs(sum(cc * v for cc, v in zip(c, x)) - oo) <= 1e-6 * (1 + abs(oo))
 def tol_explained(lp, oo, x, tol=1e-6):
     """一致しない最適値が許容誤差の内の扱いの差で説明できるか ((1)〜(3))。理由の文字列も返す"""
     lo, up, c, it, rows, rlo, rup = lp
@@ -60,7 +72,7 @@ def tol_explained(lp, oo, x, tol=1e-6):
     if oo > to + 1e-6 * (1 + abs(to)): return False, f"厳密に実行可能な値 {to} より悪い"
     return True, f"許容誤差の内の差 (1e-10 の HiGHS {to})"
 N = int(sys.argv[1]); start = int(sys.argv[2]) if len(sys.argv) > 2 else 0
-bad = 0; strict = 0; t0 = time.time()
+bad = 0; strict = 0; refbad = 0; t0 = time.time()
 for seed in range(start, start + N):
     lp = gen(seed); hs, ho = highs(lp); os_, oo, x = ours(lp)
     hmap = {"Optimal": "optimal", "Infeasible": "infeasible"}.get(hs, hs)
@@ -70,9 +82,12 @@ for seed in range(start, start + N):
         why = ""
         if hmap == os_ == "optimal":
             ok, why = tol_explained(lp, oo, x)
-        if not ok:
+        if not ok and os_ == "optimal" and (hmap == "infeasible" or (hmap == "optimal" and oo < ho - 1e-6 * (1 + abs(ho)))) and point_ok(lp, oo, x):
+            refbad += 1
+            print("REFBAD", seed, "highs", hs, ho, "ours", os_, oo, flush=True)
+        elif not ok:
             bad += 1
             if bad <= 10: print("seed", seed, "highs", hs, ho, "ours", os_, oo, why, flush=True)
         else:
             print("tol", seed, "highs", hs, ho, "ours", os_, oo, why, flush=True)
-print("bad", bad, "of", N, "time %.1f" % (time.time() - t0), f"(strict {strict}: 値の一致だけの以前の判定)")
+print("bad", bad, "of", N, "time %.1f" % (time.time() - t0), f"(strict {strict}: 値の一致だけの以前の判定)" + (f" refbad {refbad}" if refbad else ""))
