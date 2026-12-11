@@ -588,6 +588,8 @@ pub struct Engine {
     /// 試作 `ENOMOTO_MIP_LCGPRIMAL` の `c` (腕 3、[`Engine::set_assume_only`]): 仮定つきの呼び出しで、仮定を全部置いて伝播が固定点に着いたら
     /// (自由な決定の前で) 止める (伝播だけ。仮定の下の境界を [`Engine::take_under_bounds`] で取れる)
     assume_only: bool,
+    /// `b`・`c`: 打ち切り値がない間、`primal_frac` だけを数える (値の選び方は変えない。[`Engine::set_track_frac`])
+    track_frac: bool,
     tgt: Vec<f64>,
     tgt_len: usize,
     /// `p`: 矛盾なく決めきれた整数列の割合の最大 (今までの `tgt` のときの、固定された整数列の数 / 整数列の数)。解が出たら 1
@@ -836,6 +838,7 @@ impl Engine {
             leafq: false,
             primal: false,
             assume_only: false,
+            track_frac: false,
             tgt: Vec::new(),
             tgt_len: 0,
             primal_frac: 0.0,
@@ -1672,6 +1675,11 @@ impl Engine {
         self.assume_only = on;
     }
 
+    /// 試作 `ENOMOTO_MIP_LCGPRIMAL` の `b`・`c`: 打ち切り値がない間の `primal_frac` を数えるか (値の選び方は変えない)
+    pub fn set_track_frac(&mut self, on: bool) {
+        self.track_frac = on;
+    }
+
     /// 試作 `ENOMOTO_MIP_LCGPRIMAL` の `p`: 解探しの形を入れ切りする。入れるとき `phase` (列の数だけ) があれば、それを phase の初めと
     /// 覚えた値 (`tgt`) の初めにする (覚えた長さは 0 から)。打ち切り値 (暫定解) が付けば、入れたままでも解探しの形は働かない
     pub fn set_primal(&mut self, p: &MipProblem, on: bool, phase: Option<&[f64]>) {
@@ -2272,11 +2280,13 @@ impl Engine {
             if let Some(st) = conflict {
                 out.conflicts += 1;
                 // 試作 `ENOMOTO_MIP_LCGPRIMAL` の `p`: 打ち切り値がない間、今までで一番長い記録なら、決まった整数列の値を覚える
-                if self.primal && !u.is_finite() && d.stack_len() - base > self.tgt_len && self.tgt.len() == p.n {
+                if (self.primal || self.track_frac) && !u.is_finite() && d.stack_len() - base > self.tgt_len && (self.tgt.len() == p.n || !self.primal) {
                     self.tgt_len = d.stack_len() - base;
-                    for (j, _, _) in d.changes_since(base) {
-                        if p.is_int[j] && d.lo[j] == d.up[j] {
-                            self.tgt[j] = d.lo[j];
+                    if self.primal {
+                        for (j, _, _) in d.changes_since(base) {
+                            if p.is_int[j] && d.lo[j] == d.up[j] {
+                                self.tgt[j] = d.lo[j];
+                            }
                         }
                     }
                     let (mut ni, mut nf) = (0usize, 0usize);

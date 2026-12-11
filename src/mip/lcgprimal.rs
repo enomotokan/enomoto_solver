@@ -51,6 +51,8 @@ pub(crate) struct Ar {
     /// 前の回の違反の行の数
     prev_viol: usize,
     seed: u64,
+    /// 満たした行の割合の最大 (1 − 違反の行の数 / 行の数。解が出たら 1)。回と LCG の探索の取り分を比べる成果 ([`Pick`])
+    pub best_frac: f64,
     /// 統計: [回, FJ の解, 仮定の LCG の解, 核で外した回, 外した仮定の数, 仮定の数の和, RINS 型, RENS 型, crossover 型, 全部 (腕 2),
     /// 境界を締めた回, 境界を戻した回, 実行不能, 違反の行の数の最小]
     pub st: [u64; 14],
@@ -61,7 +63,7 @@ impl Ar {
         let _ = p;
         let mut st = [0u64; 14];
         st[13] = u64::MAX;
-        Ar { arm3, lo: lo.to_vec(), up: up.to_vec(), lo0: lo.to_vec(), up0: up.to_vec(), x: None, hist: Vec::new(), prev_viol: usize::MAX, seed, st }
+        Ar { arm3, lo: lo.to_vec(), up: up.to_vec(), lo0: lo.to_vec(), up0: up.to_vec(), x: None, hist: Vec::new(), prev_viol: usize::MAX, seed, best_frac: 0.0, st }
     }
 
     /// 1 回回す。`fj_secs` は FJ の秒の上限、`lp` は LP 解 (あれば)、`stop` は止める合図。`lcg` は仮定 (文字の並び) と手間の予算を受けて
@@ -91,6 +93,7 @@ impl Ar {
         }
         if let Some(x) = r {
             self.st[1] += 1;
+            self.best_frac = 1.0;
             return Step::Sol(x);
         }
         let Some(x) = super::fj::FJ_LEAST.with(|c| c.borrow_mut().take()) else {
@@ -110,6 +113,9 @@ impl Ar {
             }
         }
         self.st[13] = self.st[13].min(nviol as u64);
+        if p.m > 0 {
+            self.best_frac = self.best_frac.max(1.0 - nviol as f64 / p.m as f64);
+        }
         // 腕 3: 違反が前の回より減らなければ境界を始めに戻す
         if self.arm3 && nviol >= self.prev_viol && self.lo != self.lo0 {
             self.lo = self.lo0.clone();
@@ -186,6 +192,7 @@ impl Ar {
             match u {
                 Under::Sat(sol) => {
                     self.st[2] += 1;
+                    self.best_frac = 1.0;
                     return Step::Sol(sol[..n.min(sol.len())].to_vec());
                 }
                 Under::Unsat { core, cutoff } => {
@@ -241,5 +248,54 @@ impl Ar {
             "rounds {}, FJ solutions {}, LCG solutions under assumptions {}, cores {} (assumptions dropped {}), assumptions {} (RINS {}, RENS {}, crossover {}, all {}), FJ bounds tightened {} reset {}, infeasible {}, least violated rows {}",
             s[0], s[1], s[2], s[3], s[4], s[5], s[6], s[7], s[8], s[9], s[10], s[11], s[12], if s[13] == u64::MAX { -1 } else { s[13] as i64 }
         )
+    }
+}
+
+/// 暫定解がない間の LCG の 2 つの使い方 (0 = 今の LCG の探索 (腕 1 の形)、1 = [`Ar`] の回) を、成果 ÷ 秒で選ぶ (LCGBANK の効率の比べと
+/// 同じ形)。成果はどちらも「解までの近さ」の伸び (0〜1、解で 1): 探索は矛盾なく決めきれた整数列の割合の最大
+/// ([`super::lcg::Engine::primal_frac`])、回は満たした行の割合の最大 ([`Ar::best_frac`])。
+/// - まだ試していない腕を先に試す。
+/// - 両方に成果があれば効率 (成果 / 秒) の高い方。
+/// - 成果 0 の腕は、もう一方の腕の秒が、その腕を最後に試したときのもう一方の秒の 2 倍に届いたら試し直す (待つ長さを倍々にする。LCGTHREAD の試し直しと同じ形)
+#[derive(Default)]
+pub(crate) struct Pick {
+    g: [f64; 2],
+    t: [f64; 2],
+    /// 腕ごとの、最後に試したときのもう一方の秒
+    at: [f64; 2],
+    /// 選んだ回数 [探索, 回]
+    pub n: [u64; 2],
+}
+
+impl Pick {
+    pub(crate) fn choose(&self) -> usize {
+        for k in 0..2 {
+            if self.t[k] <= 0.0 {
+                return k;
+            }
+        }
+        let e = [self.g[0] / self.t[0], self.g[1] / self.t[1]];
+        for k in 0..2 {
+            let o = 1 - k;
+            if e[k] <= 0.0 && self.t[o] >= 2.0 * self.at[k].max(f64::MIN_POSITIVE) {
+                return k;
+            }
+        }
+        if e[0] <= 0.0 && e[1] <= 0.0 {
+            // どちらも成果がない: 秒の少ない方 (交互に近い)
+            return usize::from(self.t[1] < self.t[0]);
+        }
+        usize::from(e[1] > e[0])
+    }
+
+    pub(crate) fn note(&mut self, k: usize, gain: f64, secs: f64) {
+        self.g[k] += gain.max(0.0);
+        self.t[k] += secs.max(1e-9);
+        self.at[k] = self.t[1 - k];
+        self.n[k] += 1;
+    }
+
+    pub(crate) fn line(&self) -> String {
+        format!("pick search {} ({:.3} gain / {:.2}s), rounds {} ({:.3} gain / {:.2}s)", self.n[0], self.g[0], self.t[0], self.n[1], self.g[1], self.t[1])
     }
 }

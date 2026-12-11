@@ -1896,6 +1896,10 @@ pub(super) struct Solver<'a, L: MipLp> {
     lcgp_dfrac: f64,
     /// 試作 `ENOMOTO_MIP_LCGPRIMAL` の `b`・`c` (腕 2・3) の状態 (1 スレッドの取り分の LCG の回をまたいで持つ)
     lcgp_ar: Option<Box<super::lcgprimal::Ar>>,
+    /// 真の間、[`Self::lcg_engine_run_under`] が木に入れる節に LCG でなく出どころ「heur」の印を付ける (LCGPRIMAL の腕 2・3 の 1 スレッドの回)
+    lcg_heur_mark: bool,
+    /// `b`・`c`: 暫定解がない間の取り分の回を、今の探索と回のどちらに使うか ([`super::lcgprimal::Pick`])
+    lcgp_pick: super::lcgprimal::Pick,
     /// 前回の LCG の腕の 1 回の終わりの、LCG の節が木で効いた回数 ([`Solver::lcg_tree_uses`]) と、その 1 回が外れで当たりに直せるか
     hy_lcg_use: u64,
     hy_lcg_flip: bool,
@@ -8948,6 +8952,8 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         hy_lcg_z: None,
         lcgp_dfrac: 0.0,
         lcgp_ar: None,
+        lcg_heur_mark: false,
+        lcgp_pick: super::lcgprimal::Pick::default(),
         hy_lcg_use: 0,
         hy_lcg_flip: false,
         hy_gsig0: (0, 0, 0.0),
@@ -12149,8 +12155,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
             out.end = super::lcg::End::Timeout;
         }
         let mut added = 0usize;
-        // 出所の印を付けて入れる (木で効いた分を数える。DIVENOGOOD の `mark_dive` と同じ形)
-        self.lit_conflicts.mark_lcg = true;
+        // 出所の印を付けて入れる (木で効いた分を数える。DIVENOGOOD の `mark_dive` と同じ形)。LCGPRIMAL の腕 2・3 の回は「heur」
+        self.lit_conflicts.mark_lcg = !self.lcg_heur_mark;
+        self.lit_conflicts.mark_heur = self.lcg_heur_mark;
         // 試作 `ENOMOTO_MIP_LCGPASS` ([`lcgpass_on`]): 木に渡す確率を、これまで渡した LCG の節のうち木で効いた (矛盾・締め付けに一度でも
         // 使われた) 割合の事後の平均 Beta(効いた + 1, 効かなかった + 1) の平均 = (効いた + 1) / (渡した + 2) にする (閾値なし)。長さ 1 の節は
         // 大域の境界になってプールに入らない (伝播の手間がない) ので、いつも渡す。乱数は木の種と通し番号から決める (時刻は使わない)
@@ -12180,6 +12187,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         self.lcgpass_stats[0] += (out.learned.len() + out.learned_img.len()) as u64;
         self.lcgpass_stats[1] += skipped as u64;
         self.lit_conflicts.mark_lcg = false;
+        self.lit_conflicts.mark_heur = false;
         self.lit_conflicts.mark_img = false;
         self.prelcg_pass_some(out.learned.len().max(1));
         if self.params.verbose && (self.pool_tid == 0 || out.end == super::lcg::End::Closed) && (env_str!("ENOMOTO_MIP_LCG2").is_some() || super::hybrid::has('g') || out.end == super::lcg::End::Closed) {
@@ -12399,7 +12407,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let (bt, ws) = lim(secs);
         // 試作 `ENOMOTO_MIP_LCGPRIMAL` の `b`・`c` (腕 2・3): 暫定解がない間は、この回の秒を「FJ の割り当てを仮定にして LCG で直す」回に使う
         // (FJ の秒の上限は残りの秒、仮定つきの LCG の手間は FJ が使った手間。LP 解は今の LP 解)
-        let lcgp_ar = (super::lcgprimal('b') || super::lcgprimal('c')) && self.incumbent.is_none() && !self.params.submip;
+        let lcgp_pick_on = (super::lcgprimal('b') || super::lcgprimal('c')) && self.incumbent.is_none() && !self.params.submip;
+        if lcgp_pick_on {
+            eng.set_track_frac(true);
+        }
+        let lcgp_ar = lcgp_pick_on && self.lcgp_pick.choose() == 1;
+        let pick_f0 = if lcgp_ar { self.lcgp_ar.as_ref().map_or(0.0, |a| a.best_frac) } else { eng.primal_frac };
         let mut out = if lcgp_ar {
             let mut ar = self.lcgp_ar.take().unwrap_or_else(|| Box::new(super::lcgprimal::Ar::new(p, &self.dom.global_lo, &self.dom.global_up, super::lcgprimal('c'), self.rng ^ 0x2545_F491_4F6C_DD1D)));
             let lpx = self.lp.col_values();
@@ -12415,7 +12428,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 let res = ar.step(p, fj_secs, lpx.as_deref(), None, &mut |assum: &[super::conflict_pool::Lit], bt: f64| {
                     // 腕 3: 仮定を全部置いて伝播したところで止める (締めた境界を FJ に返す)
                     eng.set_assume_only(super::lcgprimal('c'));
+                    self.lcg_heur_mark = true;
                     let (u, o) = self.lcg_engine_run_under(&mut eng, bt, 10.0 * left.max(1e-3), u64::MAX, assum);
+                    self.lcg_heur_mark = false;
                     eng.set_assume_only(false);
                     let b = eng.take_under_bounds();
                     acc.absorb(o);
@@ -12461,6 +12476,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         if lcgp {
             self.lcgp_dfrac += (eng.primal_frac - lcgp_f0).max(0.0);
+        }
+        if lcgp_pick_on {
+            let g = if lcgp_ar { self.lcgp_ar.as_ref().map_or(0.0, |a| a.best_frac) - pick_f0 } else { eng.primal_frac - pick_f0 };
+            self.lcgp_pick.note(usize::from(lcgp_ar), g, spent());
         }
         let z2 = self.incumbent.as_ref().map(|(z, _)| *z);
         self.hy_lcg_z = z2;
@@ -26122,6 +26141,33 @@ impl<'a, L: MipLp> Solver<'a, L> {
         k
     }
 
+    /// 出どころ「heur」の節 ([`super::conflict_pool::HeurClauses`]) を木の学んだ節のプールに入れる (ヒューリスティクスの中の LCG の節の
+    /// 共通の口。LCGPRIMAL・SUBLCG・CLAUSELEN)。印 `h.u` が有限 (Below(u)) なら、今の刈りの上限が u 以下のときだけ使う (知識の印の決まり
+    /// [`knowscope::keep`] と同じ)。印「heur」を付けるのは数えるためだけ (LCG の印は付けないので、LCG の配分の数えには入らない)。入れた本数を返す
+    pub(super) fn give_heur_clauses(&mut self, h: super::conflict_pool::HeurClauses) -> usize {
+        if h.cl.is_empty() {
+            return 0;
+        }
+        let u = h.u + self.p.offset;
+        let lim = self.prune_limit();
+        knowscope::add(knowscope::Store::LcgOut, u, h.cl.len() as u64);
+        knowscope::read(knowscope::Store::LcgOut, u, lim, h.cl.len() as u64);
+        if !knowscope::keep(knowscope::Store::LcgOut, u, lim) {
+            return 0;
+        }
+        self.know_imp_u = Some(u);
+        let mut k = 0usize;
+        self.lit_conflicts.mark_heur = true;
+        for (i, c) in h.cl.iter().enumerate() {
+            self.lcg_lbd_next = Some(h.lbd.get(i).copied().filter(|&v| v > 0).unwrap_or(c.len() as u32));
+            k += usize::from(self.add_lit_conflict(c));
+        }
+        self.lcg_lbd_next = None;
+        self.lit_conflicts.mark_heur = false;
+        self.know_imp_u = None;
+        k
+    }
+
     fn lcgw_active(&self) -> bool {
         super::lcgwaste::on() && !self.params.submip && self.pool_tid == 0 && self.snap.is_none()
     }
@@ -26372,6 +26418,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 self.know_imp_u = Some(u);
                 self.add_lcg_clauses(&cl, &lbds);
                 self.know_imp_u = None;
+            }
+        }
+        // 出どころ「heur」の節 ([`super::lcgthread::Shared::push_heur`])
+        for hc in sh.take_heur() {
+            if !super::hybrid::lcg_give_stop('n') {
+                let _ = self.give_heur_clauses(hc);
             }
         }
         if closed {
@@ -43290,7 +43342,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 );
             }
             if let Some(ar) = self.lcgp_ar.as_ref().filter(|_| !self.params.submip) {
-                eprintln!("MIP: LCGPRIMAL (1T share, tid {}) arm {}: {}", self.pool_tid, if super::lcgprimal('c') { 3 } else { 2 }, ar.line());
+                eprintln!("MIP: LCGPRIMAL (1T share, tid {}) arm {}: {}; {}", self.pool_tid, if super::lcgprimal('c') { 3 } else { 2 }, ar.line(), self.lcgp_pick.line());
+            }
+            if self.lit_conflicts.heur_stats[2] > 0 && !self.params.submip {
+                let h = self.lit_conflicts.heur_stats;
+                eprintln!("MIP: HEURCLAUSE (tid {}): clauses from heuristics' LCG added {}, used in conflicts {}, bound tightenings {}", self.pool_tid, h[2], h[0], h[1]);
             }
             if par4role('a') || par4role('b') || par4role('s') || par4role('d') {
                 eprintln!(
