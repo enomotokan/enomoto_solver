@@ -9337,12 +9337,14 @@ fn highs_conflict_score() -> bool {
 /// 診断 (analysis/cwrefit_20261210 段 0a) の説明の長さの区分の数
 const CB_BUCKETS: usize = 14;
 
-/// 試作 `ENOMOTO_MIP_CONFBUMP` (既定は切、analysis/cwrefit_20261210 段 0): HiGHS 式の衝突の点数の付け方を変える文字 (組み合わせてよい)。
+/// `ENOMOTO_MIP_CONFBUMP` (analysis/cwrefit_20261210): HiGHS 式の衝突の点数の付け方を変える文字 (組み合わせてよい)。
 /// `a` = 衝突を 1 つも作れなかった解析 (説明が長さの上限 [`conflict_max_len_of`] を超えた・空など) では点数を上げない。
-/// `b` = 1 回の解析で上げる量を列ごとに今の重み / 説明の長さにする (和を長さによらず一定に)。新しい閾値は置かない
+/// `b` = 1 回の解析で上げる量を列ごとに今の重み / 説明の長さにする (和を長さによらず一定に)。新しい閾値は置かない。
+/// **2026-12-10 に `b` を既定にした (親の依頼・利用者の承認。段 0 の b / def 0.989 [−0.030, +0.007]・解けた 300 対 299、段 2 の b / boff 0.979 で害 0)。
+/// `0`・`off` で前の形 (長さによらず列ごとに今の重みを足す)。ほかの値を渡すと既定の `b` に代わる (`b` を残すなら `ab` と書く)**
 fn confbump_has(c: char) -> bool {
     static F: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-    F.get_or_init(|| env_str!("ENOMOTO_MIP_CONFBUMP").map(|v| if v == "0" || v == "off" { String::new() } else { v.to_string() }).unwrap_or_default()).contains(c)
+    F.get_or_init(|| env_def!("ENOMOTO_MIP_CONFBUMP", "b").map(|v| v.to_string()).unwrap_or_default()).contains(c)
 }
 
 /// 試作 `ENOMOTO_MIP_CONFSCORE_LITS` (既定では使わない): `a` か `o` ([`Solver::add_conflicts_multi`] の付け方)。ほかの値・未指定は None
@@ -31619,7 +31621,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // できた衝突のリテラルの列の衝突スコアを上げる。`a` = HiGHS 式に足す、`o` = リテラルだけ (HiGHS 式の変更では上げない)
         let csl = confscore_lits();
         if hcs && !bumps.is_empty() {
-            // 試作 `ENOMOTO_MIP_CONFBUMP` (既定は切、analysis/cwrefit_20261210 段 0): `a` = 衝突を 1 つも作れなかった (説明が長さの上限を
+            // `ENOMOTO_MIP_CONFBUMP` (既定は `b`、analysis/cwrefit_20261210): `a` = 衝突を 1 つも作れなかった (説明が長さの上限を
             // 超えた・空など) 解析では上げない。`b` = 1 回の解析で上げる量の和を説明の長さによらず今の重み 1 つ分にする (列ごとに 1/長さ)
             let l = bumps.len();
             let skip = confbump_has('a') && confs.is_empty();
