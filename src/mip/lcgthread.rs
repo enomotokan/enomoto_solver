@@ -554,7 +554,7 @@ impl GainW {
             return 0.0;
         }
         if c.len() != 1 {
-            return 0.5f64.powi(c.len().min(2000) as i32);
+            return crate::mip::half_pow(c.len().min(2000) as i32);
         }
         // 衝突の文字 (j, upper, v) は「x_j <= v (upper) / x_j >= v は成り立たない」: 否定は x_j >= floor(v)+1 / x_j <= ceil(v)-1 (整数列)
         let (j, upper, v) = c[0];
@@ -1069,7 +1069,7 @@ pub(crate) fn spawn(
                                     all_closed = true;
                                 } else {
                                     sh.cube_ret.lock().unwrap().push((rq.tid, core, ku));
-                                    cube_gain += 0.5f64.powi(rq.depth.min(1000) as i32);
+                                    cube_gain += crate::mip::half_pow(rq.depth.min(1000) as i32);
                                 }
                             }
                             super::lcg::Under::Sat(_) => {

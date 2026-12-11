@@ -1498,7 +1498,7 @@ fn round_inner(prob: &mut MipProblem, verbose: bool) -> Round {
             if has('E') {
                 for c in &out.learned {
                     if s.e_keys.insert(key(c)) {
-                        arm_gain += 0.5f64.powi(c.len() as i32);
+                        arm_gain += crate::mip::half_pow(c.len() as i32);
                     }
                 }
             }
@@ -3007,7 +3007,7 @@ pub(crate) fn probe_compare(p0: &MipProblem, p1: &MipProblem, equiv: &[(usize, u
 /// 境界が無限の列・連続列は 1/2)
 fn clause_weight(p: &MipProblem, c: &[Lit]) -> f64 {
     if !has('I') {
-        return 0.5f64.powi(c.len() as i32);
+        return crate::mip::half_pow(c.len() as i32);
     }
     c.iter()
         .map(|&(j, up, v)| {

@@ -1,0 +1,81 @@
+標本 29956
+ 2.96% src/simplex/lu.rs:4583  [add] < add_tick
+ 2.25% libmimalloc-sys-0.1.49/c_src/mimalloc/v3/src/alloc.c:50  [mi_page_malloc_zero] < _mi_page_malloc_zero
+ 2.08% src/mip/solver.rs:35370  [<_core::mip::solver::Solver>::apply_dual_proofs] <
+ 1.72% (_core の外) __memmove_avx512_unaligned_erms  [] <
+ 1.03% src/mip/solver.rs:35588  [<_core::mip::solver::Solver>::proof_absorb] <
+ 1.01% src/simplex/lu.rs:3909  [axpy] < <_core::simplex::lu::FtLu>::pair_r_u_permute_track
+ 0.91% src/ticks.rs:194  [{closure#0}] < try_with<[core::cell::Cell<u64>; 9], _core::ticks:
+ 0.88% src/simplex/slope_intercept_dual.rs:2619  [_core::simplex::slope_intercept_dual::lower_bound_from_basis] <
+ 0.88% src/mip/conflict_pool.rs:1315  [<_core::mip::conflict_pool::LitConflictPool>::propagate_inner] <
+ 0.75% src/simplex/slope_intercept_dual.rs:?  [_core::simplex::slope_intercept_dual::solve_slope_intercept_dual_impl:] <
+ 0.71% libmimalloc-sys-0.1.49/c_src/mimalloc/v3/src/alloc.c:50  [mi_page_malloc_zero] < mi_theap_malloc_small_zero_nonnull
+ 0.69% src/mip/solver.rs:35365  [<_core::mip::solver::Solver>::apply_dual_proofs] <
+ 0.67% src/simplex/slope_intercept_dual.rs:6480  [_core::simplex::slope_intercept_dual::solve_slope_intercept_dual_impl:] <
+ 0.67% src/mip/cuts.rs:1144  [<_core::mip::cuts::MirEval>::efficacy] <
+ 0.64% src/simplex/lu.rs:7238  [<_core::simplex::lu::FtLu>::permute_out] <
+ 0.63% src/mip/cuts.rs:1146  [<_core::mip::cuts::MirEval>::efficacy] <
+ 0.63% src/mip/solver.rs:?  [<_core::mip::solver::Solver>::apply_dual_proofs] <
+ 0.63% src/simplex/lu.rs:3887  [dot] < <_core::simplex::lu::FtLu>::pair_r_u_permute_track
+ 0.60% (_core の外) _int_malloc  [] <
+ 0.58% std:core/src/slice/index.rs:?  [_core::simplex::slope_intercept_dual::solve_slope_intercept_dual_impl:] <
+ 0.57% (_core の外) blas_thread_server  [] <
+ 0.56% src/simplex/lu.rs:7242  [<_core::simplex::lu::FtLu>::permute_out] <
+ 0.51% src/simplex/mip_lp.rs:4479  [{closure#0}] < {closure#0}<&(usize, f64), f64, f64, _core::simple
+ 0.49% (_core の外) __memset_avx512_unaligned_erms  [] <
+ 0.48% src/simplex/slope_intercept_dual.rs:2620  [_core::simplex::slope_intercept_dual::lower_bound_from_basis] <
+ 0.45% src/simplex/lu.rs:3887  [dot] < pair_r_u_permute_tracked
+ 0.45% src/simplex/lu.rs:3909  [axpy] < <_core::simplex::lu::FtLu>::solve_transpose_unit_w
+ 0.43% src/mip/solver.rs:30125  [<_core::mip::solver::Solver>::orbitope_propagate] <
+ 0.42% src/simplex/lu.rs:4053  [<_core::simplex::lu::EtaFile>::push_scaled_dense] <
+ 0.42% src/mip/domain.rs:762  [<_core::mip::domain::Domain>::update_activity_mark] <
+ 0.41% src/simplex/slope_intercept_dual.rs:3789  [_core::simplex::slope_intercept_dual::refresh_row] <
+ 0.40% src/simplex/lu.rs:7140  [<_core::simplex::lu::FtLu>::pair_r_u_permute_tracked] <
+ 0.39% src/simplex/slope_intercept_dual.rs:3790  [_core::simplex::slope_intercept_dual::refresh_row] <
+ 0.39% src/simplex/slope_intercept_dual.rs:7971  [_core::simplex::slope_intercept_dual::solve_slope_intercept_dual_impl:] <
+ 0.39% src/mip/solver.rs:30132  [<_core::mip::solver::Solver>::orbitope_propagate] <
+ 0.39% src/mip/solver.rs:35372  [<_core::mip::solver::Solver>::apply_dual_proofs] <
+ 0.38% src/simplex/lu.rs:3646  [<_core::simplex::lu::LuFactors>::l_transpose_gather_cols] <
+ 0.36% src/simplex/slope_intercept_dual.rs:6476  [_core::simplex::slope_intercept_dual::solve_slope_intercept_dual_impl:] <
+ 0.35% src/simplex/lu.rs:3649  [<_core::simplex::lu::LuFactors>::l_transpose_gather_cols] <
+ 0.35% src/simplex/slope_intercept_dual.rs:6577  [_core::simplex::slope_intercept_dual::solve_slope_intercept_dual_impl:] <
+ 0.33% src/simplex.rs:2325  [<_core::simplex::DseState>::update_after_pivot] <
+ 0.32% src/simplex/slope_intercept_dual.rs:3797  [_core::simplex::slope_intercept_dual::refresh_row] <
+ 0.32% src/simplex.rs:2341  [<_core::simplex::DseState>::update_after_pivot] <
+ 0.32% src/mip/domain.rs:1360  [propagate_row] < <_core::mip::domain::Domain>::propagate_impl
+ 0.32% src/simplex/lu.rs:3908  [axpy] < <_core::simplex::lu::FtLu>::pair_r_u_permute_track
+ 0.32% src/simplex/slope_intercept_dual.rs:2622  [_core::simplex::slope_intercept_dual::lower_bound_from_basis] <
+ 0.31% src/simplex/mip_lp.rs:4479  [{closure#0}] < {closure#0}<&alloc::vec::Vec<(usize, f64), alloc::
+ 0.30% src/simplex/slope_intercept_dual.rs:6466  [_core::simplex::slope_intercept_dual::solve_slope_intercept_dual_impl:] <
+ 0.30% src/mip/solver.rs:35369  [<_core::mip::solver::Solver>::apply_dual_proofs] <
+ 0.30% src/simplex/lu.rs:7241  [<_core::simplex::lu::FtLu>::permute_out] <
+ 0.29% src/simplex/slope_intercept_dual.rs:6578  [_core::simplex::slope_intercept_dual::solve_slope_intercept_dual_impl:] <
+ 0.29% src/simplex/lu.rs:3887  [dot] < <_core::simplex::lu::FtLu>::pair_r_u_permute
+ 0.29% src/simplex/slope_intercept_dual.rs:9657  [_core::simplex::slope_intercept_dual::solve_slope_intercept_dual_impl:] < _core::simplex::slope_intercept_dual::solve_slope_
+ 0.29% src/mip/conflict_pool.rs:1337  [<_core::mip::conflict_pool::LitConflictPool>::propagate_inner] <
+ 0.27% src/simplex/slope_intercept_dual.rs:6474  [_core::simplex::slope_intercept_dual::solve_slope_intercept_dual_impl:] <
+ 0.27% src/mip/solver.rs:38008  [alns_rates] <
+ 0.27% src/mip/solver.rs:35612  [<_core::mip::solver::Solver>::proof_absorb] <
+ 0.26% src/simplex/slope_intercept_dual.rs:3781  [_core::simplex::slope_intercept_dual::refresh_row] <
+ 0.25% src/mip/cuts.rs:1141  [<_core::mip::cuts::MirEval>::efficacy] <
+ 0.25% src/simplex/lu.rs:4804  [_core::simplex::lu::permute_btran_out_capture::<true>] <
+ 0.25% src/sparse.rs:838  [outer_slice] < col
+ 0.25% src/simplex/lu.rs:5647  [<_core::simplex::lu::FtLu>::u_transpose_sweep_track_live] <
+ 0.25% src/simplex/lu.rs:4054  [<_core::simplex::lu::EtaFile>::push_scaled_dense] <
+ 0.25% src/simplex/lu.rs:3298  [<_core::simplex::lu::LuFactors>::l_pair_active] <
+ 0.25% src/simplex/slope_intercept_dual.rs:8251  [_core::simplex::slope_intercept_dual::solve_slope_intercept_dual_impl:] <
+ 0.25% src/simplex/lu.rs:5746  [<_core::simplex::lu::FtLu>::u_solve_into] <
+ 0.25% src/mip/domain.rs:1369  [propagate_row] < <_core::mip::domain::Domain>::propagate_impl
+ 0.25% src/simplex/slope_intercept_dual.rs:7970  [_core::simplex::slope_intercept_dual::solve_slope_intercept_dual_impl:] <
+ 0.25% src/simplex/lu.rs:7134  [<_core::simplex::lu::FtLu>::pair_r_u_permute_tracked] <
+ 0.24% src/simplex/slope_intercept_dual.rs:7968  [_core::simplex::slope_intercept_dual::solve_slope_intercept_dual_impl:] <
+ 0.24% src/mip/solver.rs:454  [retain_rows<usize>] <
+ 0.23% src/mip/cuts.rs:1143  [<_core::mip::cuts::MirEval>::efficacy] <
+ 0.23% src/simplex/slope_intercept_dual.rs:6504  [_core::simplex::slope_intercept_dual::solve_slope_intercept_dual_impl:] <
+ 0.23% (_core の外) malloc  [] <
+ 0.22% std:core/src/num/f64.rs:1224  [<f64>::to_bits] < <f64 as compiler_builtins::math::libm_math::suppor
+ 0.22% src/simplex/slope_intercept_dual.rs:2631  [_core::simplex::slope_intercept_dual::lower_bound_from_basis] <
+ 0.22% std:compiler-builtins/compiler-builtins/src/float/pow.rs:13  [compiler_builtins::float::pow::pow::<f64>] < compiler_builtins::float::pow::__powidf2
+ 0.22% src/mip/solver.rs:35581  [<_core::mip::solver::Solver>::proof_absorb] <
+ 0.22% src/mip/solver.rs:454  [<_core::mip::solver::RowEdit>::retain_rows::<usize>] <
+ 0.22% (_core の外) __tls_get_addr  [] <
