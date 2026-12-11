@@ -1894,6 +1894,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     hy_lcg_z: Option<f64>,
     /// 試作 `ENOMOTO_MIP_LCGPRIMAL` の `p`: LCG の 1 回で「矛盾なく決めきれた整数列の割合の最大」が伸びた分 (`LCGBANK` の LCG の腕の成果に足して下ろす)
     lcgp_dfrac: f64,
+    /// 試作 `ENOMOTO_MIP_LCGPRIMAL` の `b`・`c` (腕 2・3) の状態 (1 スレッドの取り分の LCG の回をまたいで持つ)
+    lcgp_ar: Option<Box<super::lcgprimal::Ar>>,
     /// 前回の LCG の腕の 1 回の終わりの、LCG の節が木で効いた回数 ([`Solver::lcg_tree_uses`]) と、その 1 回が外れで当たりに直せるか
     hy_lcg_use: u64,
     hy_lcg_flip: bool,
@@ -8945,6 +8947,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         hy_core_off: false,
         hy_lcg_z: None,
         lcgp_dfrac: 0.0,
+        lcgp_ar: None,
         hy_lcg_use: 0,
         hy_lcg_flip: false,
         hy_gsig0: (0, 0, 0.0),
@@ -12394,12 +12397,57 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let natural = first || super::hybrid::has('u') || super::hybrid::lcgbank('*');
         let used0 = self.lcg_tree_uses();
         let (bt, ws) = lim(secs);
-        let mut out = run1(self, &mut eng, bt, ws, if natural { 1 } else { u64::MAX });
+        // 試作 `ENOMOTO_MIP_LCGPRIMAL` の `b`・`c` (腕 2・3): 暫定解がない間は、この回の秒を「FJ の割り当てを仮定にして LCG で直す」回に使う
+        // (FJ の秒の上限は残りの秒、仮定つきの LCG の手間は FJ が使った手間。LP 解は今の LP 解)
+        let lcgp_ar = (super::lcgprimal('b') || super::lcgprimal('c')) && self.incumbent.is_none() && !self.params.submip;
+        let mut out = if lcgp_ar {
+            let mut ar = self.lcgp_ar.take().unwrap_or_else(|| Box::new(super::lcgprimal::Ar::new(p, &self.dom.global_lo, &self.dom.global_up, super::lcgprimal('c'), self.rng ^ 0x2545_F491_4F6C_DD1D)));
+            let lpx = self.lp.col_values();
+            let lpx = (lpx.len() == p.n).then_some(lpx);
+            let mut acc = super::lcg::Out::empty(super::lcg::End::Timeout);
+            let mut infeas = false;
+            while !self.time_up() && self.incumbent.is_none() {
+                let left = secs - spent();
+                if left <= 0.0 {
+                    break;
+                }
+                let fj_secs = if tk { left } else { left / 2.0 };
+                let res = ar.step(p, fj_secs, lpx.as_deref(), None, &mut |assum: &[super::conflict_pool::Lit], bt: f64| {
+                    // 腕 3: 仮定を全部置いて伝播したところで止める (締めた境界を FJ に返す)
+                    eng.set_assume_only(super::lcgprimal('c'));
+                    let (u, o) = self.lcg_engine_run_under(&mut eng, bt, 10.0 * left.max(1e-3), u64::MAX, assum);
+                    eng.set_assume_only(false);
+                    let b = eng.take_under_bounds();
+                    acc.absorb(o);
+                    (u, b)
+                });
+                match res {
+                    super::lcgprimal::Step::Sol(x) => {
+                        if p.is_feasible(&x, 1e-6) {
+                            let lab = INCSRC_TAG.with(|t| t.replace("LCGPRIMAL"));
+                            let _ = self.try_incumbent(x);
+                            INCSRC_TAG.with(|t| t.set(lab));
+                        }
+                    }
+                    super::lcgprimal::Step::Infeasible => {
+                        infeas = true;
+                        break;
+                    }
+                    super::lcgprimal::Step::Nothing => {}
+                }
+            }
+            // 仮定つきの「閉じた」は仮定の下の話 (全体が閉じたのは仮定なしで矛盾したときだけ)
+            acc.end = if infeas { super::lcg::End::Closed } else { super::lcg::End::Timeout };
+            self.lcgp_ar = Some(ar);
+            acc
+        } else {
+            run1(self, &mut eng, bt, ws, if natural { 1 } else { u64::MAX })
+        };
         // 試作 `HYBRID` の `u` と `w` が両方あるとき (親の依頼、analysis/lcg_20261202 23 節): 自然な単位 (再スタートの区切り) ごとに止め時を
         // 見て、使った秒が w の長さ (`secs` = 窓 × 当たりの率の比) に届くまでは次の区切りへ続ける。`u` だけだと 1 回が再スタート 1 回
         // (chromaticindex512 で約 0.1 秒) で止まり、w で長さを伸ばしても LCG の取り分が増えなかった。最初の 1 回は今までどおり 1 区切り
         // 試作 `LCGBANK` ([`super::hybrid::lcgbank`]) も同じく、貯えの秒に届くまで区切りごとに続ける
-        if (natural && !first && super::hybrid::has('u') && super::hybrid::has('w')) || super::hybrid::lcgbank('*') {
+        if !lcgp_ar && ((natural && !first && super::hybrid::has('u') && super::hybrid::has('w')) || super::hybrid::lcgbank('*')) {
             while out.end != super::lcg::End::Closed && !self.time_up() {
                 let left = secs - spent();
                 // `tk`: 壁時計の安全網は 1 回ごとでなく、この呼び出し全体に (手間の予算の 10 倍の秒)
@@ -43240,6 +43288,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     "MIP: RELPS: selections with strong branching {}, picked an unreliable column without strong branching {}, capped children observed {}, root sb iters not counted {}",
                     self.relps_stats[0], self.relps_stats[1], self.relps_stats[2], self.relps_stats[3]
                 );
+            }
+            if let Some(ar) = self.lcgp_ar.as_ref().filter(|_| !self.params.submip) {
+                eprintln!("MIP: LCGPRIMAL (1T share, tid {}) arm {}: {}", self.pool_tid, if super::lcgprimal('c') { 3 } else { 2 }, ar.line());
             }
             if par4role('a') || par4role('b') || par4role('s') || par4role('d') {
                 eprintln!(

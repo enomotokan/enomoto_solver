@@ -984,6 +984,10 @@ pub(crate) fn spawn(
             if lcgp_on {
                 eng.set_primal(p, true, None);
             }
+            // `LCGPRIMAL` の `b`・`c` (腕 2・3): 暫定解がない間の区切りを「FJ の割り当てを仮定にして LCG で直す」1 回にする。LP 解は根の LP の後に
+            // 木が置く好む値 (PRELCG の `K`、暫定解がない間)
+            let mut ar: Option<super::lcgprimal::Ar> = (super::lcgprimal('b') || super::lcgprimal('c')).then(|| super::lcgprimal::Ar::new(p, &p.col_lo, &p.col_up, super::lcgprimal('c'), 0x2545_F491_4F6C_DD1D));
+            let mut lp_x: Option<Vec<f64>> = None;
             while !sh.stop.load(Ordering::Relaxed) && deadline.is_none_or(|d| Instant::now() < d) {
                 // 段 2: 木の役の間は待つ
                 if stage2 && !sh.role_lcg() {
@@ -1007,6 +1011,13 @@ pub(crate) fn spawn(
                         seen = g.0;
                         eng.set_phase(p, &g.1);
                         h.x0 = g.1.clone();
+                        // `LCGPRIMAL`: 暫定解がない間に置かれた好む値は根の LP 解 (覚えた値もそこから)
+                        if !h.limit().is_finite() && g.1.len() == p.n {
+                            if lcgp_on {
+                                eng.set_primal(p, true, Some(&g.1));
+                            }
+                            lp_x = Some(g.1.clone());
+                        }
                     }
                 }
                 // 試作 `ENOMOTO_MIP_RCROW`: 木が作った被約費用の行を取り込み、外の行の右辺を今の打ち切り値で締め直す
@@ -1124,6 +1135,40 @@ pub(crate) fn spawn(
                         o.end
                     };
                     o
+                } else if let Some(ar) = ar.as_mut().filter(|_| !h.limit().is_finite()) {
+                    // `LCGPRIMAL` の `b`・`c`: FJ の秒の上限はこの区切りの手間の予算 (1e9 手間 = 1 秒)、仮定つきの LCG の手間は FJ が使った手間
+                    let mut acc = super::lcg::Out::empty(super::lcg::End::Timeout);
+                    let lpx = lp_x.clone();
+                    let res = ar.step(p, budget * 1e-9, lpx.as_deref(), Some(&sh.stop), &mut |assum: &[Lit], bt: f64| {
+                        // 腕 3: 仮定を全部置いて伝播したところで止める (締めた境界を FJ に返す)
+                        eng.set_assume_only(super::lcgprimal('c'));
+                        let (u, o) = eng.solve_under(
+                            p,
+                            logic.as_mut(),
+                            &Params { budget_ticks: bt, deadline, max_len, obj: &obj, phase: Vec::new(), stop: Some(&sh.stop), max_restarts: u64::MAX },
+                            &mut h,
+                            assum,
+                        );
+                        eng.set_assume_only(false);
+                        let b = eng.take_under_bounds();
+                        acc.absorb(o);
+                        (u, b)
+                    });
+                    let infeas = matches!(res, super::lcgprimal::Step::Infeasible);
+                    match res {
+                        super::lcgprimal::Step::Sol(x) => {
+                            if p.is_feasible(&x, 1e-6) {
+                                super::lcg::Host::on_solution(&mut h, &x);
+                            }
+                        }
+                        super::lcgprimal::Step::Infeasible => acc.end = super::lcg::End::Closed,
+                        super::lcgprimal::Step::Nothing => {}
+                    }
+                    // 仮定つきの「閉じた」は仮定の下の話 (全体が閉じたのは仮定なしで矛盾したときだけ)
+                    if acc.end == super::lcg::End::Closed && !infeas {
+                        acc.end = super::lcg::End::Timeout;
+                    }
+                    acc
                 } else {
                     eng.solve_under(
                         p,
@@ -1264,6 +1309,9 @@ pub(crate) fn spawn(
             }
             if lcgp_on && env_str!("ENOMOTO_MIP_LOG").is_some() {
                 eprintln!("MIP: LCGPRIMAL (LCG thread): most integer columns fixed before a conflict {:.4} (1 = found a solution), limit {:.6e}", eng.primal_frac, sh.limit());
+            }
+            if let Some(ar) = ar.as_ref().filter(|_| env_str!("ENOMOTO_MIP_LOG").is_some()) {
+                eprintln!("MIP: LCGPRIMAL (LCG thread) arm {}: {}", if super::lcgprimal('c') { 3 } else { 2 }, ar.line());
             }
         }))
         .expect("LCG のスレッドを起こせない");

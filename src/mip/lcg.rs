@@ -381,6 +381,30 @@ pub struct Out {
     pub learned_lbd: Vec<u32>,
 }
 
+impl Out {
+    /// 何もしなかった回の結果 (終わり方 `end`)
+    pub fn empty(end: End) -> Self {
+        Out { end, learned: Vec::new(), conflicts: 0, decisions: 0, restarts: 0, solutions: 0, unknown_leaves: 0, proof_leaves: 0, node_lp_proofs: 0, local_anal: 0, local_leaf: 0, max_step: 0.0, prop_halts: 0, sym: [0; 15], learned_img: Vec::new(), fj: [0; 4], learned_lbd: Vec::new() }
+    }
+
+    /// 続けて回した `o` を足す (節・数。終わり方は `o` のもの)
+    pub fn absorb(&mut self, o: Out) {
+        self.end = o.end;
+        self.learned.extend(o.learned);
+        self.learned_img.extend(o.learned_img);
+        self.learned_lbd.extend(o.learned_lbd);
+        self.conflicts += o.conflicts;
+        self.decisions += o.decisions;
+        self.restarts += o.restarts;
+        self.solutions += o.solutions;
+        self.unknown_leaves += o.unknown_leaves;
+        self.proof_leaves += o.proof_leaves;
+        self.local_anal += o.local_anal;
+        self.local_leaf += o.local_leaf;
+        self.max_step = self.max_step.max(o.max_step);
+    }
+}
+
 /// 試作 `ENOMOTO_MIP_PRELCG` の手 [`Engine::probe_sweep`] の結果 (呼び出しをまたいで足す)
 #[derive(Default, Debug, Clone)]
 pub struct ProbeOut {
@@ -561,6 +585,9 @@ pub struct Engine {
     /// 矛盾したときの記録 (写しの始めからの変更) が今までで一番長ければ、そのときの整数列の値を `tgt` に覚え (CaDiCaL の target phase の形)、
     /// 再スタートのたびに phase をそれに戻す (phase の初めは呼ぶ側の LP 解)
     primal: bool,
+    /// 試作 `ENOMOTO_MIP_LCGPRIMAL` の `c` (腕 3、[`Engine::set_assume_only`]): 仮定つきの呼び出しで、仮定を全部置いて伝播が固定点に着いたら
+    /// (自由な決定の前で) 止める (伝播だけ。仮定の下の境界を [`Engine::take_under_bounds`] で取れる)
+    assume_only: bool,
     tgt: Vec<f64>,
     tgt_len: usize,
     /// `p`: 矛盾なく決めきれた整数列の割合の最大 (今までの `tgt` のときの、固定された整数列の数 / 整数列の数)。解が出たら 1
@@ -808,6 +835,7 @@ impl Engine {
             ipool: LitConflictPool::new_with(n, 10_000, true, true),
             leafq: false,
             primal: false,
+            assume_only: false,
             tgt: Vec::new(),
             tgt_len: 0,
             primal_frac: 0.0,
@@ -1637,6 +1665,11 @@ impl Engine {
 
     pub fn is_tainted(&self) -> bool {
         self.tainted
+    }
+
+    /// 試作 `ENOMOTO_MIP_LCGPRIMAL` の `c`: 仮定つきの呼び出しを、仮定を全部置いて伝播したところで止める形にするか
+    pub fn set_assume_only(&mut self, on: bool) {
+        self.assume_only = on;
     }
 
     /// 試作 `ENOMOTO_MIP_LCGPRIMAL` の `p`: 解探しの形を入れ切りする。入れるとき `phase` (列の数だけ) があれば、それを phase の初めと
@@ -2712,6 +2745,15 @@ impl Engine {
                     let mut seen = std::collections::HashSet::new();
                     let snap: Vec<(usize, f64, f64)> = d.changes_since(base).filter(|&(j, _, _)| seen.insert(j)).map(|(j, _, _)| (j, d.lo[j], d.up[j])).collect();
                     self.under_snap = Some(snap);
+                }
+                // 試作 `ENOMOTO_MIP_LCGPRIMAL` の `c`: 仮定を全部置いて伝播が着いたら、自由な決定の前で止める (仮定の下の境界を残す)
+                if next.is_none() && self.assume_only {
+                    if self.under_snap.is_none() || snap_c != out.conflicts {
+                        let mut seen = std::collections::HashSet::new();
+                        let snap: Vec<(usize, f64, f64)> = d.changes_since(base).filter(|&(j, _, _)| seen.insert(j)).map(|(j, _, _)| (j, d.lo[j], d.up[j])).collect();
+                        self.under_snap = Some(snap);
+                    }
+                    break 'main;
                 }
                 if let Some((j, up, v)) = next {
                     // `ENOMOTO_MIP_LCGTBL` (既定): 決定の前にも詰める (伝播の中で積んで記録に残らない行も除く)
