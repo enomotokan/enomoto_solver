@@ -1727,6 +1727,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     pub(super) lc_gate_stats: [u64; 2],
     /// 根の LP (カットのループの後は最後の LP) の目的値。`ENOMOTO_MIP_FJ_POOR_NOINC` の判定に使う (根の外では -inf)
     pub(super) fj_poor_lb: f64,
+    /// 試作 `ENOMOTO_MIP_FINDGATE` の `s` ([`findgate`]): 根の LP を解いた時点の暫定解の値 (なければ +inf)
+    pub(super) findgate_z0: f64,
     /// サブ MIP の停滞の数え上げ (`ENOMOTO_T_MIP_SUBMIP_STALL`)
     submip_stall: u64,
     /// [`subcap`] の `w`: 根のサブ MIP の木に入った時刻とそのときのノード数
@@ -6323,6 +6325,17 @@ pub(super) fn find_thread_on() -> bool {
     env_str!("ENOMOTO_MIP_NO_FIND_THREAD").is_none()
 }
 
+/// 試作 `ENOMOTO_MIP_FINDGATE=<文字>` (既定は空 = 今までどおり。analysis/primal4t_20261211 §6、HEAD5 の依頼): 根の改善の道を開く。
+/// - `a`: 根の解発見スレッドを、暫定解の出どころ (FJ の解だけか、[`Solver::fj_poor`]) とギャップの門なしで起こす (暫定解があり、根で閉じて
+///   いなければ)。nexp-150-20-8-5 では木の丸めが 3.6 秒に 384 を出したため「FJ の解だけ」でなくなり、0.2.1 で 255 を出した解発見スレッドが起きない
+/// - `s`: 解発見スレッドを、根の LP の後に暫定解が良くなっていない (停滞) ときに起こす (出どころ・ギャップの門なし)。`a` より狭い
+/// - `l`: 根の locks のサブ MIP を打ち切り値なしで解き、返った解が今の暫定解より悪ければ、写しに oneopt・twoopt・oneopt をかけ、
+///   暫定解より良くなったときだけ受け取る (並列のサブ MIP の受け取りだけ)。nexp では今の暫定解 384 の打ち切りでは locks が解を出さないが、
+///   打ち切り 427.5 なら 399〜403 を出す (0.2.1 は locks 417 を twoopt で 340 にした)
+pub(super) fn findgate(c: char) -> bool {
+    env_str!("ENOMOTO_MIP_FINDGATE").is_some_and(|v| v.contains(c))
+}
+
 /// 質の悪い FJ の解だけのときの暫定解なし用の RENS (既定で使う。`ENOMOTO_MIP_NO_FJ_POOR_BG_RENS` で使わない): 根で暫定解が Feasibility Jump の解だけで、根の LP から遠い
 /// ([`Solver::fj_poor`]、相対ギャップ > `ENOMOTO_T_MIP_FJ_POOR_GAP`) とき、暫定解なし用のダイビング式 RENS を回し
 /// (サブ MIP は根のヒューリスティクスの間の別スレッド、[`Solver::parallel_submips`])、背景のカットの分離のスレッドを 1 本減らす。
@@ -8877,6 +8890,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         lc_b: None,
         lc_gate_stats: [0; 2],
         fj_poor_lb: f64::NEG_INFINITY,
+        findgate_z0: f64::INFINITY,
         submip_stall: 0,
         subcap_t1: None,
         subcap_leaves0: None,
@@ -17171,6 +17185,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let mut root_obj = self.lp.objective() + self.p.offset;
         if self.snap.is_none() {
             self.fj_poor_lb = root_obj;
+            self.findgate_z0 = self.incumbent.as_ref().map_or(f64::INFINITY, |(z, _)| *z);
         }
         // 根の下界 (カットのループが最後の LP で書き直す。ループが途中で終わっても根の LP の値は残す)
         if !self.params.submip && self.snap.is_none() {
@@ -17610,7 +17625,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let mut find_spawned = false;
         let light_root = self.params.restarts > 0 && self.params.cutoff.is_finite() && env_str!("ENOMOTO_MIP_LIGHT_RESTART_ROOT").is_some();
         // `ENOMOTO_MIP_MEMGUARD` ([`crate::memguard`]): 写しを持てなければ起こさない (持った分はスレッドの終わりに返す)
-        let mg_find = if find_thread_on() && !light_root && self.snap.is_none() && !self.params.submip && self.params.threads > if thread_budget_on() { 3 } else { 2 } && self.fj_poor() && !self.fractional(&self.lp.col_values()).is_empty() { crate::memguard::acquire(crate::memguard::Kind::Worker, self.est_copy()) } else { None };
+        let mg_find = if find_thread_on() && !light_root && self.snap.is_none() && !self.params.submip && self.params.threads > if thread_budget_on() { 3 } else { 2 } && (self.fj_poor() || self.findgate_find()) && !self.fractional(&self.lp.col_values()).is_empty() { crate::memguard::acquire(crate::memguard::Kind::Worker, self.est_copy()) } else { None };
         if let Some(mg_tok) = mg_find {
             let snap = self.make_snapshot(&Portfolio::new(), &mut None, false);
             let remaining = self.secs_left();
@@ -38006,7 +38021,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let fb_verbose = self.params.verbose && self.nodes <= 1;
         let fb_basis = if lpface_fb.is_some() { basis.clone() } else { None };
         let fb_pc = if lpface_fb.is_some() { sub_pc.clone() } else { None };
-        let ctl = (submip_outcome_stop() && !self.params.submip && self.snap.is_none()).then(|| {
+        // 試作 `ENOMOTO_MIP_FINDGATE` の `l` ([`findgate`]): 打ち切り値なしの locks には外側の上限を渡さない (成果連動の打ち切りもしない)
+        let fg_l = findgate('l') && self.heur_label == "locks" && params.cutoff == f64::INFINITY;
+        let ctl = (submip_outcome_stop() && !self.params.submip && self.snap.is_none() && !fg_l).then(|| {
             let c = SubmipCtl::new(self.prune_limit()).with_nosol(nosol).with_subcap(if self.nodes <= 1 { self.root_lp_secs } else { 0.0 }).with_subcap_t(if self.nodes <= 1 { self.params.frac_tl() } else { 0.0 });
             // 試作 `ENOMOTO_MIP_LOSE6_2_SUBLB`: 目的関数を変えないサブ MIP に外側の下界を渡す
             let c = if lose6_2_sublb() && same_obj { c.with_outer_lb(self.root_lb_now(), self.bg_watch.clone()) } else { c };
@@ -38440,6 +38457,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 if let Some(x) = r.x {
                     let keep = std::mem::replace(&mut self.heur_label, label);
                     let child = super::heuristics::SUBMIP_CHILD.with(|c| c.replace(trace_id));
+                    // 試作 `ENOMOTO_MIP_FINDGATE` の `l` ([`findgate`]): 打ち切り値なしの locks の解が暫定解より悪ければ、磨いて良くなったときだけ受け取る
+                    let x = if findgate('l') && label == "locks" && !self.params.submip { self.findgate_polish(x) } else { x };
                     acc = self.try_incumbent(x);
                     super::heuristics::SUBMIP_CHILD.with(|c| c.set(child));
                     self.heur_label = keep;
@@ -38614,6 +38633,44 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// d1bfefd (FJ2 の既定化) で、FJ2 が数秒で出す質の悪い解 (hypothyroid-k1 の -3、nursesched-sprint02 の 251) が、
     /// 以前は最適値近くを見つけていた暫定解なし用の RENS (hypothyroid-k1 -2851) やベクトル長ダイビング (nursesched 69)
     /// を止めていた。FJ の解が根の LP に近い問題 (KEEP_NOINC で悪化した C の問題を想定) では今までどおり回さない
+    /// 試作 `ENOMOTO_MIP_FINDGATE` の `l` ([`findgate`]): 暫定解より悪い (か等しい) 解 `x` の写しに oneopt・twoopt・oneopt をかけ、
+    /// 暫定解より良く実行可能になればそれを、ならなければ `x` をそのまま返す (`x` は [`Self::try_incumbent`] で解の溜めに入るだけ)
+    fn findgate_polish(&mut self, x: Vec<f64>) -> Vec<f64> {
+        let Some(inc) = self.incumbent.as_ref().map(|(z, _)| *z) else { return x };
+        if x.len() != self.p.n || !self.p.is_feasible(&x, FEASTOL) {
+            return x;
+        }
+        let z0 = self.p.objective(&x);
+        if z0 < inc {
+            return x;
+        }
+        let mut y = x.clone();
+        let a = self.one_opt(&mut y);
+        let b = twoopt_on() && self.two_opt(&mut y);
+        if b {
+            self.one_opt(&mut y);
+        }
+        let z1 = self.p.objective(&y);
+        let ok = (a || b) && z1 < inc - 1e-9 * inc.abs().max(1.0) && self.p.is_feasible(&y, FEASTOL);
+        if self.params.verbose {
+            eprintln!("MIP: FINDGATE l: locks solution {z0:.10e} (incumbent {inc:.10e}) polished to {z1:.10e}, used {ok}");
+        }
+        if ok { y } else { x }
+    }
+
+    /// 試作 `ENOMOTO_MIP_FINDGATE` の `a`・`s` ([`findgate`]): 解発見スレッドを [`Self::fj_poor`] の代わりに起こすか
+    fn findgate_find(&self) -> bool {
+        let Some((z, _)) = self.incumbent.as_ref() else { return false };
+        if self.params.submip || self.nodes > 1 || self.root_gap_closed() {
+            return false;
+        }
+        let on = findgate('a') || (findgate('s') && *z >= self.findgate_z0 - 1e-9 * z.abs().max(1.0));
+        if on && self.params.verbose {
+            eprintln!("MIP: FINDGATE: find thread gate open (incumbent {z:.10e}, at the root LP {:.10e}, FJ only {})", self.findgate_z0, self.inc_only_fj);
+        }
+        on
+    }
+
     pub(super) fn fj_poor(&self) -> bool {
         let Some((z, _)) = self.incumbent.as_ref() else { return false };
         if !self.inc_only_fj || self.nodes > 1 || self.params.submip || !self.fj_poor_lb.is_finite() || (env_str!("ENOMOTO_MIP_FJ_POOR_NOINC").is_none() && !fj_poor_bg_rens()) {
