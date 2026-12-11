@@ -173,3 +173,4 @@ timeout 6900 python analysis/rel240d_20261209/run.py K         # → analysis/re
 | 0 | J2UA (session_01HrNYnJ2UAoWWS6XbXY5bS1) | 12-11 | |
 | 1 | Ek66 (session_01HrNYnEk66ta3cu34iabmjX) | 12-11 | |
 | 2 | FpGQ (session_01HrNYnFpGQQRbySJ944oXx5) | 12-11 | |
+| 3 | FVbj (session_01HrNYnFVbjhdARpgwt9STYa) | 12-11 | HEAD5 の紹介 |
