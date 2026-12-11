@@ -331,3 +331,15 @@ eil33-2 種 2 は 31.4 (def) → 31.7 秒、noswot 種 1 は同じ 13919 ノー�
   - bnatt500 種 1 (lcgproof): どちらも 60 秒に届かない (def 42.5 秒)。
 
 8 例では `6` が bnatt400・500 を 1.0〜1.19 倍に保ち、`5` は bnatt500 種 1 で 2.7 倍だった。P58 ではほぼ同じなので、候補は `6`+`R` (pieqo6R) とする。
+
+### 6+R の決定性と fuzz (版 c41d3bcf2、highspy 1.16.1)
+
+- 決定性 (P58 1T 種 1 を 2 回ずつ、`analysis/det1t_20261208/p58_r6R.jsonl`): 58 問中 56 問が一致。
+  食い違ったのは時間切れの 2 問で、どちらも記録の終わり近くから分かれる (30n20b8 は 70 行中 68 行目、ran14x18-disj-8 は 8972 行中 8864 行目)。
+  HNG2 の調べ (全体の時間の上限で最後のノードの LP が切られるかどうか) と同じ型と見る (ran14x18 は確かめていない)。
+- fuzz 一式 (`fuzz.sh`、ENOMOTO_MIP_LCGBANK=pieqo6R、本当のスレッド数):
+  - 1T (`fuzz_t1.out`): 16 本とも誤答 0。fuzz_tiny・fuzz_tiny2 の refbad 1 は HiGHS 1.16.1 の誤り。
+  - 4T (`fuzz_t4.out`): fuzz_objint の 1 本だけ bad 1 (種 159)。ほかは誤答 0 で、fuzz_tiny・fuzz_tiny2 の refbad 1 は 1T と同じ。
+    - 種 159 は「not_solved」(目的値 0.10000000000000028、HiGHS は最適 0.1) で、誤った値ではない。
+    - 種 159 だけを 6 回ずつ解き直すと、既定 (LCGBANK の文字なし) でも 6 回中 4 回 not_solved。pieqo6R は 6 回中 2 回。
+    - 6+R のせいではなく、今の版の既定の 4T の振る舞い。TREEEFF の f を確かめたとき (treef_20261209/fuzz_def_t4.out) の 4T では、fuzz_objint は 0 件だった。
