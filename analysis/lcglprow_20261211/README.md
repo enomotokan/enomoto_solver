@@ -23,4 +23,5 @@
 
 - l: lcgproof 19 問、1T・4T、種 1・2、300 秒。s: lcg_20261202 の 30 節の 10 問、1T、種 1・2、300 秒。p: P58、1T・4T、種 1〜3、60 秒。
 - `python analysis/lcglprow_20261211/plan.py 4` → `shards.json` (見積り計 23 時間、各約 5.9 時間)。計測は `python analysis/lcglprow_20261211/run.py K`
+  を `OPENBLAS_NUM_THREADS=1` を付けて回す (HEAD5 の 12-11 の注意: numpy の OpenBLAS の待ちのスレッドが 4T でソルバーと芯を取り合う)
   (結果 `res_sK.jsonl`、行の数え `result.ext` = LINLEARN_EXT: 入れた行・矛盾・締め・締め直し)。
