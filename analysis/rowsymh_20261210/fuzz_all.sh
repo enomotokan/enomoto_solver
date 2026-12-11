@@ -6,7 +6,7 @@
 cd "$(dirname "$0")/../.."
 D=analysis/rowsymh_20261210
 for TAG in ${TAGS:-rh cxrf}; do
-  case $TAG in rh) E="ENOMOTO_MIP_ROWSYMH=h";; cxrf) E="ENOMOTO_MIP_SYMKEEP=cx ENOMOTO_MIP_ROWSYMH=f";; esac
+  case $TAG in g) E="ENOMOTO_MIP_ROWSYMH=g";; rh) E="ENOMOTO_MIP_ROWSYMH=h";; cxrf) E="ENOMOTO_MIP_SYMKEEP=cx ENOMOTO_MIP_ROWSYMH=f";; esac
   for t in 1 4; do
     O=$D/fuzz_${TAG}_t$t.out
     grep -q "^== all done" $O 2>/dev/null && continue
