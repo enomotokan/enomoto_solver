@@ -102,11 +102,22 @@ thread_local! {
     /// 試作 `ENOMOTO_MIP_FMELIM` ([`fmelim`]) を回してよいか。外側の最初の解き (再スタート・部分問題・成分でない) の最初の前処理の
     /// 呼び出しの間だけ `true` (呼び出し側 `mip::solve_problem_inner` が立てて下ろす。analysis/fmelim_20261211 の 6 節)
     static FMELIM_ALLOWED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// この解きの最初の前処理で [`fmelim`] が列を 1 本以上消したか ([`fmelim_fired`]。外側の最初の解きの前処理を始めるときに下ろす)
+    static FMELIM_FIRED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-/// [`FMELIM_ALLOWED`] を立てる・下ろす。
+/// [`FMELIM_ALLOWED`] を立てる・下ろす。立てるとき (外側の最初の解きの最初の前処理) は [`FMELIM_FIRED`] も下ろす。
 pub(crate) fn set_fmelim_allowed(on: bool) {
     FMELIM_ALLOWED.with(|c| c.set(on));
+    if on {
+        FMELIM_FIRED.with(|c| c.set(false));
+    }
+}
+
+/// この解きで [`fmelim`] が列を消したか (段 3: 消したときだけ、プロービングの後のかけ直しを行の減りの見込みで止める
+/// `mip::represolve_after_probe` の `PRR_PRECHECK` を使う。analysis/fmelim_20261211 の 7 節)。
+pub(crate) fn fmelim_fired() -> bool {
+    FMELIM_FIRED.with(|c| c.get())
 }
 
 /// 整数最適化用の前処理: 整数列の印 `is_int` を付けて [`run_extended`] を実行する。スケーリングはしない
@@ -893,6 +904,9 @@ pub fn run_extended(
                     "FMELIM: columns {} rows removed {} added {} nonzeros {} -> {}",
                     st.cols, st.rows_removed, st.rows_added, st.nnz_before, st.nnz_after
                 );
+            }
+            if st.cols > 0 {
+                FMELIM_FIRED.with(|c| c.set(true));
             }
             for s in recs {
                 lb[s.var] = 0.0;
