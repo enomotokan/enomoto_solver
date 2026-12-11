@@ -188,9 +188,9 @@ timeout 6900 python analysis/rel240d_20261209/run.py K         # → analysis/re
 | 11 | Gsd6 | 12-11 | HEAD5 が直接割り当て |
 | 12 | FVQq | | HEAD5 が直接割り当て (起動待ち、セッションの上限) |
 | 13 | Fd1i (session_01HrNYnFd1iwz3Vd6h7No3wd) | 12-11 11:09 | HEAD5 が直接割り当て |
-| 14 | JsG4 (起動待ち、セッションの上限) | | |
+| 14 | GtSC (session_01HrNYnGtSCLaRN1PSyoJVvc) | 12-11 23 時台 | JsG4 の代わり (HEAD5 が付け替え 23:13) |
 | 15 | HsTC (session_01HrNYnHsTCUJu9iuaa4Scxm) | 12-11 23 時台 | GtSC の代わり (HEAD5 の最終の割り当て 23:12) |
 
-K4〜12 の台の報告は HEAD5 に届き、HEAD5 がまとめて J2UA へ転送する。12-11 23:12 からは、台への割り当ては HEAD5 だけが送る (行き違いを避けるため)。GtSC は起動したら K12・K14 か手伝いに回る。
+K4〜12 の台の報告は HEAD5 に届き、HEAD5 がまとめて J2UA へ転送する。12-11 23:12 からは、台への割り当ては HEAD5 だけが送る (行き違いを避けるため)。GtSC は K14 に回った (23:13)。
 
 上限の超過 (killed) の扱い: 大きい問題では、highs・v021 の腕が 600 秒で止まらずに 900 秒の壁時計の上限で killed になることがある (分担 0 の neos-5114902-kasavu で 4 腕とも)。集計ではこれを crash ではなく時間切れとして数える (HEAD5 の判断)。
