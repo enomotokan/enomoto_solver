@@ -7,6 +7,10 @@
 一部の問題では機械ごとの負荷の連続変数 y_m = sum_i w_i x_{i,m} を加え (連続列も一緒に入れ替わる対称性)、
 一部では仕事の衝突 (同じ機械に置けない組) を全ての機械に加え、一部では 1 台だけ容量を変えて対称性を崩す。"""
 import os, random, sys, time, highspy
+try:  # 比較先の highspy の版を 1 行出す (1.16.1 でなければ警告、scripts/highs_ver.py)。exec で読まれて __file__ がない・見つからないときは黙って飛ばす
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__))); import highs_ver; highs_ver.report()
+except (NameError, ImportError):
+    pass
 from enomoto_solver import Model
 
 inf = float('inf')

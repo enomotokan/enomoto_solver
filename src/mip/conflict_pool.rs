@@ -1241,11 +1241,13 @@ impl LitConflictPool {
                         }
                     }
                 }
+                dom.lcg_cur = (dom.lcg_flag_on || dom.mk_on) && self.lcg_slot.get(s).copied().unwrap_or(false);
                 let ch = if upper {
                     v < dom.up[k] && { dom.tighten_upper(p, k, v); true }
                 } else {
                     v > dom.lo[k] && { dom.tighten_lower(p, k, v); true }
                 };
+                dom.lcg_cur = false;
                 if ch {
                     tightened += 1;
                     self.deep_use(s, dom.infeasible, fix_age[i]);
@@ -1465,11 +1467,13 @@ impl LitConflictPool {
                         }
                     }
                 }
+                dom.lcg_cur = (dom.lcg_flag_on || dom.mk_on) && self.lcg_slot.get(s).copied().unwrap_or(false);
                 let ch = if upper {
                     v < dom.up[k] && { dom.tighten_upper(p, k, v); true }
                 } else {
                     v > dom.lo[k] && { dom.tighten_lower(p, k, v); true }
                 };
+                dom.lcg_cur = false;
                 if ch {
                     tightened += 1;
                     self.deep_use(s, dom.infeasible, fix_age[i]);

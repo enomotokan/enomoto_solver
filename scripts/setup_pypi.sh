@@ -30,5 +30,5 @@ fi
 E="$R/.v${TAG}env"
 python3 -m venv "$E"
 "$E/bin/pip" install -q --no-index "$WHL"
-"$E/bin/pip" install -q highspy==1.15.1
+"$E/bin/pip" install -q highspy==1.16.1   # 比較先の HiGHS は 1.16.1 にそろえる (scripts/highs_ver.py)
 "$E/bin/python" -c "import enomoto_solver, importlib.metadata as m; print('v$TAG', m.version('enomoto-solver'), enomoto_solver.__file__)"
