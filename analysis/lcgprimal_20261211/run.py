@@ -1,5 +1,5 @@
 """LCGPRIMAL の計測: python run.py 名前 腕,... 種,... 問題の組 [秒]。
-問題の組は primalset (analysis/primalset_20261211/problems.json の 56 問) か p58 (analysis/scipslow_20261119/shards_P.json の 58 問) か、問題名を , で並べたもの。
+問題の組は primalset (analysis/primalset_20261211/problems.json の 56 問)・shard0〜shard3 (その 4 分け、shards_primalset.json)・p58 (analysis/scipslow_20261119/shards_P.json の 58 問) か、問題名を , で並べたもの。
 腕の名前の末尾 _t1 / _t4 でスレッド数を決める (cfg は下の CFGS)。秒は既定 600。res_<名前>.jsonl に足し、途中から再開できる。ソルバーは同時に 1 つ。
 blocklns_20261211/run.py の写し: OPENBLAS_NUM_THREADS=1、暫定解の履歴を result.trace (rel240c・primalset と同じ形)、
 stderr の "LCGPRIMAL" を含む行 (最後の 4 行) を "lcgp" に残す (ENOMOTO_MIP_LOG=1 を付けるが解き方は変えない)。"""
@@ -18,10 +18,14 @@ for th in ("t1", "t4"):
     CFGS[f"b_{th}"] = dict(BASE, ENOMOTO_MIP_LCGPRIMAL="b")
     CFGS[f"c_{th}"] = dict(BASE, ENOMOTO_MIP_LCGPRIMAL="c")
     CFGS[f"pc_{th}"] = dict(BASE, ENOMOTO_MIP_LCGPRIMAL="pc")
+    CFGS[f"bn_{th}"] = dict(BASE, ENOMOTO_MIP_LCGPRIMAL="bn")
+    CFGS[f"cn_{th}"] = dict(BASE, ENOMOTO_MIP_LCGPRIMAL="cn")
 NAME, cfgs, seeds, pset = sys.argv[1], sys.argv[2].split(","), [int(x) for x in sys.argv[3].split(",")], sys.argv[4]
 TL = float(sys.argv[5]) if len(sys.argv) > 5 else 600.0
 if pset == "primalset":
     probs = json.loads((WT / "analysis/primalset_20261211/problems.json").read_text())
+elif pset.startswith("shard"):
+    probs = json.loads((D / "shards_primalset.json").read_text())["shards"][int(pset[5:])]
 elif pset == "p58":
     probs = sorted({x[0] for s in json.loads((WT / "analysis/scipslow_20261119/shards_P.json").read_text())["shards"] for x in s})
 else:

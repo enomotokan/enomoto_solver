@@ -12478,7 +12478,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
             self.lcgp_dfrac += (eng.primal_frac - lcgp_f0).max(0.0);
         }
         if lcgp_pick_on {
-            let g = if lcgp_ar { self.lcgp_ar.as_ref().map_or(0.0, |a| a.best_frac) - pick_f0 } else { eng.primal_frac - pick_f0 };
+            // 始めの測り (0 から最初の値へ) は伸びに数えない (その腕の起点)
+            let g = if pick_f0 <= 0.0 { 0.0 } else if lcgp_ar { self.lcgp_ar.as_ref().map_or(0.0, |a| a.best_frac) - pick_f0 } else { eng.primal_frac - pick_f0 };
             self.lcgp_pick.note(usize::from(lcgp_ar), g, spent());
         }
         let z2 = self.incumbent.as_ref().map(|(z, _)| *z);
@@ -43340,6 +43341,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     "MIP: RELPS: selections with strong branching {}, picked an unreliable column without strong branching {}, capped children observed {}, root sb iters not counted {}",
                     self.relps_stats[0], self.relps_stats[1], self.relps_stats[2], self.relps_stats[3]
                 );
+            }
+            if (super::lcgprimal('b') || super::lcgprimal('c')) && !self.params.submip && self.pool_tid == 0 && self.lcgp_ar.is_none() && self.lcgp_pick.n != [0; 2] {
+                eprintln!("MIP: LCGPRIMAL (1T share, tid 0): no rounds; {}", self.lcgp_pick.line());
             }
             if let Some(ar) = self.lcgp_ar.as_ref().filter(|_| !self.params.submip) {
                 eprintln!("MIP: LCGPRIMAL (1T share, tid {}) arm {}: {}; {}", self.pool_tid, if super::lcgprimal('c') { 3 } else { 2 }, ar.line(), self.lcgp_pick.line());

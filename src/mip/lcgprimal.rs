@@ -124,7 +124,21 @@ impl Ar {
             self.st[11] += 1;
         }
         self.prev_viol = nviol;
-        let free = |j: usize| p.is_int[j] && !bad[j] && self.lo0[j] < self.up0[j];
+        // `n` (HEAD5 の案): 仮定を違反の行の近く (違反の行の列と行を共にする列、違反の行の列そのものは除く) に絞る (数万を数百に)
+        let near: Option<Vec<bool>> = super::lcgprimal('n').then(|| {
+            let mut nr = vec![false; n];
+            for k in 0..n {
+                if bad[k] {
+                    for &(r, _) in &p.cols[k] {
+                        for &(j, _) in &p.rows[r] {
+                            nr[j] = true;
+                        }
+                    }
+                }
+            }
+            nr
+        });
+        let free = |j: usize| p.is_int[j] && !bad[j] && self.lo0[j] < self.up0[j] && near.as_ref().is_none_or(|nr| nr[j]);
         // 仮定の列と値 (型ごとに)
         let mut ass: Vec<(usize, f64)> = Vec::new();
         if !self.arm3 {

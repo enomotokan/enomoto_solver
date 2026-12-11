@@ -1224,7 +1224,8 @@ pub(crate) fn spawn(
                 }
                 let secs = t.elapsed().as_secs_f64();
                 if pick_on && !is_cube {
-                    let g = if ar_seg { ar.as_ref().map_or(0.0, |a| a.best_frac) - ar_f0 } else { eng.primal_frac - lcgp_f0 };
+                    // 始めの測り (0 から最初の値へ) は伸びに数えない (その腕の起点)
+                    let g = if ar_seg { if ar_f0 > 0.0 { ar.as_ref().map_or(0.0, |a| a.best_frac) - ar_f0 } else { 0.0 } } else if lcgp_f0 > 0.0 { eng.primal_frac - lcgp_f0 } else { 0.0 };
                     pick.note(usize::from(ar_seg), g, secs);
                 }
                 wait = t.elapsed().max(std::time::Duration::from_micros(500));
