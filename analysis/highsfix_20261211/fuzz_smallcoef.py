@@ -3,7 +3,7 @@ HiGHS と最適値を突き合わせる。python fuzz_smallcoef.py 問題数 [�
 - 整数列 3〜8 本 (0-1 か 0..10)、連続列 2〜5 本 (上限 1e3・1e6・1e9 のどれか)。行 3〜8 本 (≤・≥・等式)。
 - 係数は「ふつう (±1〜±5)」「大きい (±1e3〜±1e6、大 M)」「小さい (±1e-9〜±1e-5)」を混ぜる。小さい係数は連続列に多く置く。
 - 行の右辺は乱数の整数点 (連続列は 0 か上限の何割か) での活動量から作るので、実行可能な点が必ず 1 つある。
-- 比べ先は highspy (PYTHONPATH で 1.16.1 を前に置いて回す)。最初に HIGHSPY: <版> を標準エラーに出す。
+- 比べ先は highspy (PYTHONPATH で 1.16.1 を前に置いて回す)。最初に HIGHSPY: <版> を標準エラーに出す。比べ先は子プロセスで解き、落ちたら比べない。
 - 食い違い (状態か最適値) と、当方の解が元の行・境界・整数性を満たさないものを BAD。当方の方が良い値で当方の解が実行可能なら REFBAD (比べ先の誤り)。
 - スレッド数は ENOMOTO_MIP_THREADS を Model.solve に渡す。ENOMOTO_MIP_REL_GAP=1e-9 で回す。"""
 import importlib.metadata, os, random, sys, time
@@ -14,7 +14,7 @@ inf = float("inf")
 THREADS = int(os.environ.get("ENOMOTO_MIP_THREADS", "0") or 0) or None
 
 
-def gen(seed):
+def gen(seed, with_x0=False):
     g = random.Random(seed)
     ni, nc, m = g.randint(3, 8), g.randint(2, 5), g.randint(3, 8)
     lo, up, it = [], [], []
@@ -48,6 +48,8 @@ def gen(seed):
             rlo.append(act); rup.append(act)
         rows.append(r)
     cost = [float(g.randint(-5, 5)) if it[j] else g.choice([0.0, 0.0, 1e-6, -1e-6, 1e-3]) for j in range(n)]
+    if with_x0:
+        return (lo, up, cost, it, rows, rlo, rup), x0
     return lo, up, cost, it, rows, rlo, rup
 
 
@@ -64,6 +66,18 @@ def feasible(lp, x, tol=1e-6):
 
 
 def highs(lp):
+    """比べ先を子プロセスで解く (HiGHS 1.16.1 は種 374 で落ちる。落ちたら状態 "HiGHS crash" を返し、比べない)"""
+    import multiprocessing as mp
+    ctx = mp.get_context("fork")
+    q = ctx.Queue()
+    pr = ctx.Process(target=lambda: q.put(_highs(lp)))
+    pr.start(); pr.join()
+    if pr.exitcode != 0:
+        return "HiGHS crash", None
+    return q.get()
+
+
+def _highs(lp):
     lo, up, c, it, rows, rlo, rup = lp
     h = highspy.Highs(); h.setOptionValue("output_flag", False); h.setOptionValue("mip_rel_gap", 1e-9)
     K = highspy.kHighsInf

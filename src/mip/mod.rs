@@ -7787,7 +7787,15 @@ fn dual_row_equalities(rows: &[Vec<(usize, f64)>], row_lo: &mut [f64], row_up: &
                     continue;
                 }
                 let far = if dir > 0.0 { x1.max(x2) } else { x1.min(x2) };
-                if dir * (far - bound) > 1e-9 * (1.0 + bound.abs()) {
+                // はみ出しの許容 (HIGHSFIX、analysis/highsfix_20261211): 絶対の 1e-9 と、x_j = (rhs - S) / a の計算の丸め誤差だけ。
+                // 従来の `1e-9 * (1 + |bound|)` は境界が 1e9 の整数列で 1 単位のはみ出しを通し、行を等式にして最適解を切った
+                // (x <= 1e9 と x + y <= 1e9 + 1 で y >= 1 を強いた)。`ENOMOTO_T_DUALEQ_ABS=0` で従来の判定
+                let lim = if tunable!("ENOMOTO_T_DUALEQ_ABS", 1usize, usize) == 0 {
+                    1e-9 * (1.0 + bound.abs())
+                } else {
+                    1e-9 + 4.0 * f64::EPSILON * (rhs.abs() + smin.abs().max(smax.abs())) / a.abs()
+                };
+                if dir * (far - bound) > lim {
                     continue;
                 }
             }
@@ -7808,6 +7816,14 @@ fn dual_row_equalities(rows: &[Vec<(usize, f64)>], row_lo: &mut [f64], row_up: &
         }
     }
     count
+}
+
+/// [`tree2_forceq_rows`]・[`forceq_int_rows`] で、列 `j` (係数 `a`、境界 `[lo, up]`) の項の幅 `|a| (up - lo)` が一致の許容 `tol` 以下か
+/// (HIGHSFIX、analysis/highsfix_20261211)。そうなら行はこの列の値を見分けられない (定義域の全体を動いても許容の内) ので、`y` との 2 項等式を
+/// 作らない (元の行はそのまま残るので、作らないのは常に正しい)。fuzz_smallcoef 種 127: `-x1 - 2.4e-9 x3 - 4 x0 = b` (x3 の幅 1e-3) で、
+/// x3 を x0 の値ごとに境界の片端に結び、x0 = 1 の最適解 (21.9) を切って 29.9 を返した。`ENOMOTO_T_FORCEQ_NEGLIGIBLE=0` で従来どおり結ぶ
+fn forceq_negligible(a: f64, lo: f64, up: f64, tol: f64) -> bool {
+    tunable!("ENOMOTO_T_FORCEQ_NEGLIGIBLE", 1usize, usize) != 0 && a.abs() * (up - lo) <= tol
 }
 
 /// 試作 `ENOMOTO_MIP_TREE2_FORCEQ` (既定では使わない、analysis/tree_close2_20261104.md): 等式行 `Σ_{k≠y} a_k x_k + a_y y = b` で、
@@ -7873,7 +7889,7 @@ fn tree2_forceq_rows(rows: &[Vec<(usize, f64)>], row_lo: &[f64], row_up: &[f64],
             continue;
         };
         for &(j, a) in r {
-            if j == yj || a == 0.0 || !seen.insert((j, yj)) {
+            if j == yj || a == 0.0 || forceq_negligible(a, col_lo[j], col_up[j], tol) || !seen.insert((j, yj)) {
                 continue;
             }
             // 行の活動が下側 (L) に強制されるとき x_j は a > 0 なら下限、a < 0 なら上限
@@ -7949,7 +7965,7 @@ fn forceq_int_rows(rows: &[Vec<(usize, f64)>], row_lo: &[f64], row_up: &[f64], c
         }
         let Some((yj, low_at_0)) = pick else { continue };
         for &(j, a) in r {
-            if j == yj || a == 0.0 || !seen.insert((j, yj)) {
+            if j == yj || a == 0.0 || forceq_negligible(a, col_lo[j], col_up[j], tol) || !seen.insert((j, yj)) {
                 continue;
             }
             seen.insert((yj, j));
