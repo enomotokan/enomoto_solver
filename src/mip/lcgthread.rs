@@ -178,6 +178,11 @@ pub(crate) struct Shared {
     pub tg_st: [AtomicU64; 2],
     /// `TREEGIVE` の診断: 探索役の含意の表による [境界の変更, 矛盾] (区切りの終わりに写す、[`super::lcg::Engine::impl_hits`])
     pub tg_hits: [AtomicU64; 2],
+    /// 試作 `ENOMOTO_MIP_CLAUSELEN` の `t` ([`super::clauselen`]): 木が送った Global の節 (長さによらない)。LCG のスレッドが区切りの頭で
+    /// 出どころ「木」の印を付けて学んだ節の溜めに足す
+    pub cl_in: Mutex<Vec<Vec<Lit>>>,
+    /// 同: LCG の学んだ節の溜めの群ごとの数の写し (区切りの頭で書く。木が渡す長さの調節に読む)
+    pub cl_grp: Mutex<Vec<[u64; 4]>>,
     /// 段 2 の成果の勘定
     pub eff: Mutex<Eff>,
     /// 木の側が書く打ち切り値 (定数項を除いた目的の上界、f64 のビット)
@@ -950,6 +955,9 @@ pub(crate) fn spawn(
         eng.set_leaf_queue(true);
     }
     eng.set_dup_who(1);
+    if super::clauselen::has('t') {
+        eng.cl_on();
+    }
     let stage2 = has('e');
     let gain_g = stage2 && has('g');
     // `i`: 根の段 (木のスレッドを起こす前) は空きのコアがあるときだけ回る
@@ -1027,6 +1035,15 @@ pub(crate) fn spawn(
                 }
                 if leafq {
                     rstop.store(sh.stop.load(Ordering::Relaxed), Ordering::Relaxed);
+                }
+                // 試作 `ENOMOTO_MIP_CLAUSELEN` の `t`: 木が送った Global の節を足し、溜めの群ごとの数を木へ写す
+                if super::clauselen::has('t') {
+                    let cl = std::mem::take(&mut *sh.cl_in.lock().unwrap());
+                    if !cl.is_empty() {
+                        eng.add_learned_from(p, &cl, super::clauselen::ORG_TREE);
+                    }
+                    let g = eng.cl_grp().to_vec();
+                    *sh.cl_grp.lock().unwrap() = g;
                 }
                 {
                     let ih = eng.impl_hits();

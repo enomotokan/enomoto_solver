@@ -46,6 +46,7 @@ pub(crate) mod logic;
 pub(crate) mod lcg;
 pub(crate) mod clause_simp;
 pub(crate) mod lcgthread;
+pub(crate) mod clauselen;
 pub(crate) mod lcgwaste;
 pub(crate) mod submipbank;
 mod sublcg;
