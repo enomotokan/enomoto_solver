@@ -32,6 +32,7 @@ pub mod dualtightineq;
 pub mod dualpropagate;
 pub mod foldfixed;
 pub mod forcingcol;
+pub mod fmelim;
 pub mod slackcol;
 pub mod freevar;
 pub mod ineqsingleton;
@@ -859,6 +860,30 @@ pub fn run_extended(
         }
 
         debug_presolve_dump(round_idx, "slack", &lb, &ub);
+        // 試作 `ENOMOTO_MIP_FMELIM` (既定では使わない、analysis/fmelim_20261211): 整数最適化の前処理の最初の回だけ、費用 0 の連続列を
+        // Fourier-Motzkin 消去で消す (HiGHS 1.16.0 の前処理の規則、[`fmelim`])。消した列は `[0, 0]` に固定し、後処理はスラック列と同じ形
+        if round_idx == 0 && int_mask().is_some() && env_str!("ENOMOTO_MIP_FMELIM").is_some() && !dbg_skip("fmelim") {
+            let mut in_eq = vec![false; n];
+            for i in 0..a.nrows() {
+                for (j, v) in crate::sparse::csr_row_iter(&a, i) {
+                    if v != 0.0 {
+                        in_eq[j] = true;
+                    }
+                }
+            }
+            let (recs, st) = timed_step!("fmelim", fmelim::eliminate(n, &in_eq, &mut cur_real_rows, &mut cur_real_rhs, &c, &lb, &ub, &|j| is_int_col(j)));
+            if env_str!("ENOMOTO_DEBUG_FMELIM").is_some() {
+                eprintln!(
+                    "FMELIM: columns {} rows removed {} added {} nonzeros {} -> {}",
+                    st.cols, st.rows_removed, st.rows_added, st.nnz_before, st.nnz_after
+                );
+            }
+            for s in recs {
+                lb[s.var] = 0.0;
+                ub[s.var] = 0.0;
+                postsolve_log.push(PostsolveStep::Slack(s));
+            }
+        }
         // 双対実行可能性の伝播による 2 つの縮小 (`dualpropagate`):
         // 全最適解で等号成立する不等式行を等式系へ昇格し、被約費用の符号が確定する列を固定する。
         if dualpropagate_active && int_mask().is_none() && tunable!("ENOMOTO_T_DUALPROPAGATE", crate::params::presolve::DUALPROPAGATE, usize) != 0 && !dbg_skip("dualpropagate") {

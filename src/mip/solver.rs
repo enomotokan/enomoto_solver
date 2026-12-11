@@ -725,6 +725,10 @@ impl<L: MipLp> super::lcg::Host for LcgHost<'_, '_, L> {
         self.s.prune_limit() - self.s.p.offset
     }
     fn on_solution(&mut self, x: &[f64]) {
+        // 診断の切り分け `ENOMOTO_MIP_LCGGIVE` の `s`: 解を木に渡さない (LCG は木の刈りの上限 `limit` の下で探し続ける)
+        if super::hybrid::lcg_give_stop('s') {
+            return;
+        }
         let _ = self.s.try_incumbent(x.to_vec());
     }
     /// 整数列を固めた LP で連続列を決める ([`Solver::resolve_continuous`])。実行可能になれば解、そうでなければ確かめられない。
@@ -841,6 +845,9 @@ impl<L: MipLp> super::lcg::Host for CoreHost<'_, '_, L> {
         self.h.limit()
     }
     fn on_solution(&mut self, x: &[f64]) {
+        if super::hybrid::lcg_give_stop('s') {
+            return;
+        }
         let n = self.n0.min(x.len());
         let _ = self.h.s.try_incumbent(x[..n].to_vec());
     }
@@ -11997,6 +12004,15 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 }
             }
         }
+        // 診断の切り分け `ENOMOTO_MIP_LCGGIVE` の `n`・`c`: 学んだ節を渡さない・閉じたを「予算切れ」として返す
+        let mut out = out;
+        if super::hybrid::lcg_give_stop('n') {
+            out.learned.clear();
+            out.learned_img.clear();
+        }
+        if super::hybrid::lcg_give_stop('c') && out.end == super::lcg::End::Closed {
+            out.end = super::lcg::End::Timeout;
+        }
         let mut added = 0usize;
         // 出所の印を付けて入れる (木で効いた分を数える。DIVENOGOOD の `mark_dive` と同じ形)
         self.lit_conflicts.mark_lcg = true;
@@ -20667,8 +20683,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
             };
             self.nl_after_prop();
             if !prop_ok {
-                // `4`: 伝播で閉じたノードは、そのノードで LCG の節の締めがあれば数える
+                // `4`: 伝播で閉じたノードは、そのノードで LCG の節の締めがあれば数える。`5`・`6`: 矛盾の行で使った境界に LCG 由来の印があれば数える
                 if node_lcg_mode() == Some('4') && !self.nl.tl.is_empty() {
+                    self.nl.c = 1;
+                }
+                if matches!(node_lcg_mode(), Some('5' | '6')) && self.dom.conflict_marked(self.p) {
                     self.nl.c = 1;
                 }
                 self.nl_close(node.depth, false);
@@ -25996,7 +26015,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
             return false;
         };
         // 閉じた知らせを先に読む (閉じる前に出した解・節は、その後の取り出しで必ず取れる)
-        let mut closed = sh.closed.load(std::sync::atomic::Ordering::Acquire);
+        // 診断の切り分け `ENOMOTO_MIP_LCGGIVE` の `c`: 閉じた知らせを渡さない
+        let mut closed = sh.closed.load(std::sync::atomic::Ordering::Acquire) && !super::hybrid::lcg_give_stop('c');
         let (cl, lbds, x, cu) = sh.take();
         // 診断 `ENOMOTO_MIP_LCGWASTE`: 専用スレッドが学んだ節の履歴
         if super::lcgwaste::on() {
@@ -26004,14 +26024,15 @@ impl<'a, L: MipLp> Solver<'a, L> {
             self.lcgw_add(&hist);
         }
         // 試し `ENOMOTO_MIP_KNOWTEST` の `r` ([`super::knowscope::test`]、fuzz 用): LCG の解を受け取らない
-        let x = x.filter(|_| !knowscope::test('r'));
+        let x = x.filter(|_| !knowscope::test('r') && !super::hybrid::lcg_give_stop('s'));
         if let Some(x) = x {
             let _ = self.try_incumbent(x);
         }
         // 知識の印 ([`super::knowscope`]): LCG の節と閉じた印は、LCG の打ち切り値 (自分の解で締めた分を含む) の下で成り立つ。
         // 木がその解を受け取っていれば、木の刈りの上限はそれ以下。受け取らなかった (木の上限の方が緩い) ときは、段 0b の確かめで使わない
         let lim = self.prune_limit();
-        if !cl.is_empty() {
+        // 診断の切り分け `ENOMOTO_MIP_LCGGIVE` の `n`: 学んだ節を渡さない
+        if !cl.is_empty() && !super::hybrid::lcg_give_stop('n') {
             let u = cu + self.p.offset;
             knowscope::add(knowscope::Store::LcgOut, u, cl.len() as u64);
             knowscope::read(knowscope::Store::LcgOut, u, lim, cl.len() as u64);
@@ -26119,6 +26140,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
             fn on_solution(&mut self, x: &[f64]) {
                 let z = self.p.objective(x) - self.p.offset;
                 *self.n_sol += 1;
+                // 診断の切り分け `ENOMOTO_MIP_LCGGIVE` の `s`: 解を持ち帰らず、自分の打ち切り値も締めない (閉じた・節は木の上限の下で正しい)
+                if super::hybrid::lcg_give_stop('s') {
+                    return;
+                }
                 if z < *self.best {
                     *self.best = z;
                     *self.sol = Some(x.to_vec());
@@ -26167,7 +26192,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 let n0 = learned.len();
                 let mut h = H { p: &pc, best, sol, n_sol, stop_unknown: Some(&stop) };
                 let (_, out) = eng.solve_under(&pc, logic.as_mut(), &super::lcg::Params { budget_ticks: budget, deadline, max_len, obj: &obj, phase: Vec::new(), stop: Some(&stop), max_restarts: u64::MAX }, &mut h, &[]);
-                learned.extend(out.learned);
+                if !super::hybrid::lcg_give_stop('n') {
+                    learned.extend(out.learned);
+                }
                 let mut gain = 0.0;
                 for c in &learned[n0..] {
                     let mut l: Vec<(usize, bool, u64)> = c.iter().map(|&(j, u, v)| (j, u, v.to_bits())).collect();
@@ -26179,7 +26206,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         gain += 0.5f64.powi(c.len() as i32);
                     }
                 }
-                let closed = out.end == super::lcg::End::Closed && out.unknown_leaves == 0 && !eng.is_tainted();
+                let closed = out.end == super::lcg::End::Closed && out.unknown_leaves == 0 && !eng.is_tainted() && !super::hybrid::lcg_give_stop('c');
                 if closed {
                     gain += 1.0;
                 }
@@ -26230,9 +26257,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 let mut h = H { p: &pc, best, sol, n_sol, stop_unknown: None };
                 let (_, out) = eng.solve_under(&pc, logic.as_mut(), &super::lcg::Params { budget_ticks: f64::INFINITY, deadline: Some(deadline.map_or(dl, |d| d.min(dl))), max_len, obj: &obj, phase: Vec::new(), stop: None, max_restarts: 1 }, &mut h, &[]);
                 found |= *n_sol > n0;
-                learned.extend(out.learned);
-                learned.extend(out.learned_img);
-                if out.end == super::lcg::End::Closed {
+                if !super::hybrid::lcg_give_stop('n') {
+                    learned.extend(out.learned);
+                    learned.extend(out.learned_img);
+                }
+                if out.end == super::lcg::End::Closed && !super::hybrid::lcg_give_stop('c') {
                     closed = true;
                     break;
                 }
@@ -26322,18 +26351,15 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if nlmark_diag() {
             self.dom.lcg_flag_on = true;
         }
+        if matches!(node_lcg_mode(), Some('5' | '6')) {
+            self.dom.mk_start(self.p.n);
+        }
     }
 
-    /// 診断 `ENOMOTO_MIP_NLMARK_DIAG`: 最初の LP の後に、LP の値に効いている境界 (r3 と同じ判定を全部の列で) の LCG 由来の印を見る
-    fn nl_mark_diag(&mut self, st: LpStatus, depth: usize) {
+    /// 最初の LP の後に LP の値に効いている境界 (列, 上限か) (r3 と同じ判定を全部の列で): 最適なら、解がその境界に張り付き被約費用が 0 でない。
+    /// 実行不能なら、Farkas の z = yᵀA が 0 でない列の、隙間を作る側の境界
+    fn nl_eff_bounds(&self, st: LpStatus) -> Vec<(usize, bool)> {
         let n = self.p.n;
-        let (mlo, mup, nbit, sfrac, len) = self.dom.lcg_marks(self.p);
-        let dd = &mut self.nl.mkdepth[(depth / 8).min(7)];
-        dd[0] += 1.0;
-        if len > 0 {
-            dd[1] += nbit as f64 / len as f64;
-            dd[2] += sfrac / len as f64;
-        }
         let mut eff: Vec<(usize, bool)> = Vec::new();
         match st {
             LpStatus::Infeasible => {
@@ -26389,6 +26415,20 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 }
             }
         }
+        eff
+    }
+
+    /// 診断 `ENOMOTO_MIP_NLMARK_DIAG`: 最初の LP の後に、LP の値に効いている境界 (r3 と同じ判定を全部の列で) の LCG 由来の印を見る
+    fn nl_mark_diag(&mut self, st: LpStatus, depth: usize) {
+        let n = self.p.n;
+        let (mlo, mup, nbit, sfrac, len) = self.dom.lcg_marks(self.p);
+        let dd = &mut self.nl.mkdepth[(depth / 8).min(7)];
+        dd[0] += 1.0;
+        if len > 0 {
+            dd[1] += nbit as f64 / len as f64;
+            dd[2] += sfrac / len as f64;
+        }
+        let eff = self.nl_eff_bounds(st);
         let mut bit = false;
         let mut frac = 0.0f32;
         for &(j, upper) in &eff {
@@ -26408,12 +26448,22 @@ impl<'a, L: MipLp> Solver<'a, L> {
         self.nl.tl = std::mem::take(&mut self.lit_conflicts.lcg_tlog);
         self.nl.conf = self.lit_conflicts.lcg_stats[0] > self.nl.c0;
         // `H`・`K`: 締めがあれば数える。`3` は LP の後に決める
-        self.nl.c = u16::from(!matches!(node_lcg_mode(), Some('3' | '4')) && !self.nl.tl.is_empty());
+        self.nl.c = u16::from(!matches!(node_lcg_mode(), Some('3' | '4' | '5' | '6')) && !self.nl.tl.is_empty());
     }
 
     /// [`NodeLcg`] の `3` (r3): ノードの最初の LP の後、LCG の節で締めた境界が LP の値に効いたかを見る
     fn nl_after_lp(&mut self, st: LpStatus) {
-        if !matches!(node_lcg_mode(), Some('3' | '4')) || self.params.submip || self.nl.tl.is_empty() {
+        if node_lcg_mode() == Some('6') && !self.params.submip {
+            let t0 = Instant::now();
+            let eff = self.nl_eff_bounds(st);
+            let m = eff.iter().any(|&(j, upper)| if upper { self.dom.mk_up.get(j) } else { self.dom.mk_lo.get(j) }.copied().unwrap_or(false));
+            self.nl.c = u16::from(m);
+            self.nl.r3_n += 1;
+            self.nl.r3_eff += u64::from(m);
+            self.nl.r3_secs += t0.elapsed().as_secs_f64();
+            return;
+        }
+        if !matches!(node_lcg_mode(), Some('3' | '4' | '5')) || self.params.submip || self.nl.tl.is_empty() {
             return;
         }
         let t0 = Instant::now();
@@ -41772,7 +41822,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             if node_lcg_mode().is_some() && !self.params.submip {
                 let nl = &self.nl;
                 eprintln!(
-                    "MIP: LCGBANK node: mode {:?} closed {} weight {:.4e} to LCG {:.4e}; k hist {:?}; depth/8 (n, mean k) {:?}; r3 checks {} effective {} in {:.3}s; LP-closed (n, w) (a) r3 {:?} (b) expl {:?} (c) none {:?} (d) no analysis {:?} (e) no LCG tightening {:?}",
+                    "MIP: LCGBANK node: mode {:?} closed {} weight {:.4e} to LCG {:.4e}; k hist {:?}; depth/8 (n, mean k) {:?}; r3 checks {} effective {} in {:.3}s; mark work {}; LP-closed (n, w) (a) r3 {:?} (b) expl {:?} (c) none {:?} (d) no analysis {:?} (e) no LCG tightening {:?}",
                     node_lcg_mode(),
                     nl.hist.iter().map(|h| h.0).sum::<u64>(),
                     nl.w_all,
@@ -41782,6 +41832,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     nl.r3_n,
                     nl.r3_eff,
                     nl.r3_secs,
+                    self.dom.mk_work,
                     nl.lpcls[0],
                     nl.lpcls[1],
                     nl.lpcls[2],
@@ -43459,6 +43510,9 @@ pub(super) fn det1t(c: char) -> bool {
 ///   (最適なら、解がその境界に張り付き被約費用が 0 でない。実行不能なら、Farkas の証明でその境界に 0 でない重みが付く)。
 /// - `4` (r3 + 伝播の閉じ): `3` に加えて、LP を解かずに伝播で閉じたノードでは、そのノードで LCG の節の締めがあれば k に数える
 ///   (締めを受けて行などの伝播が矛盾した。`3` では LP がないので数えなかった)。
+/// - `5` (r3 + 印、利用者の承認): `4` の伝播の閉じを、矛盾の行で使った境界に LCG 由来の印 ([`super::domain::Domain::mk_on`]) があれば数える形にする。
+///   LP で閉じたノードは `3` のまま。
+/// - `6` (`5` の比べ): LP の後の判定も、LP で効いた境界 (r3 と同じ判定を全部の列で) に印があれば数える形にする。
 /// LCG の節による締めは、ノードの処理の中では LP の前の衝突のプールの伝播でだけ起きる (README の「ノードの処理の順」)
 #[derive(Default, Debug)]
 pub(super) struct NodeLcg {
@@ -43504,10 +43558,10 @@ fn nlmark_diag() -> bool {
     *V.get_or_init(|| env_str!("ENOMOTO_MIP_NLMARK_DIAG").is_some())
 }
 
-/// [`NodeLcg`] の形 (`H`・`K`・`3`・`4`)。`LCGBANK` に `e` があるときだけ
+/// [`NodeLcg`] の形 (`H`・`K`・`3`・`4`・`5`・`6`)。`LCGBANK` に `e` があるときだけ
 pub(super) fn node_lcg_mode() -> Option<char> {
     static V: std::sync::OnceLock<Option<char>> = std::sync::OnceLock::new();
-    *V.get_or_init(|| if !super::hybrid::lcgbank('e') { None } else { ['4', '3', 'K', 'H'].into_iter().find(|&c| super::hybrid::lcgbank(c)) })
+    *V.get_or_init(|| if !super::hybrid::lcgbank('e') { None } else { ['6', '5', '4', '3', 'K', 'H'].into_iter().find(|&c| super::hybrid::lcgbank(c)) })
 }
 
 
