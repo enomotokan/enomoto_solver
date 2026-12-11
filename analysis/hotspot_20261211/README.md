@@ -186,3 +186,27 @@ HOTFIX4 で直したので除く (ただし 1 の「和を差分で持つ」は�
 **作る順の勧め**: 2・3 (手間の数えを局所にためる) は (i) で数行〜数十行、noswot・neos-911970・physiciansched6-2・timtab1 の LP の重い問題に
 2〜8% 効く見込み。次に 4 (4T の h80x6320d 3.8%) と 5 (timtab1・mas76 1〜1.4%)。1 は効く問題 (pk1 7%) が大きいが (ii) なので、深さごとの
 数え + 正確な和の形で作り、P58 で速さと揺れを測ってから。6〜8 は後回し。
+
+### 6.1 直した箇所の一覧 (HOTFIX4・INCRAUDIT、2026-12-11。HEAD5 の方針「差分で足りる所は、効果が小さくても徹底的に減らす」)
+
+型: (i) = 値がビットで同じ (既定にした)、(ii) = 浮動小数の和の順が変わる (既定で切の試作。P58 で速さと揺れを測ってから既定にする案)、
+— = 直さない (理由を書く)。
+
+| 場所 | 前の形 | 後の形 | 型 | 確かめ |
+|---|---|---|---|---|
+| `0.5f64.powi(n)` 27 か所 (solver.rs・lcg*.rs・rowsym.rs・prelcg.rs・submipbank.rs) | 指数が変数の `powi` → `__powidf2` (指数の桁ごとのループ) | `mip::half_pow`: 0.5^n (n ≤ 2048) の表を引く | (i) | 試験 `half_pow_matches_powi` (n = −40〜5000 と端の値をビットで比べる) |
+| `Domain::propagate_impl` の含意の表 (domain.rs) | 外側のループごとに `self.impl_adj.clone()` (Arc の参照の数を原子的に増減) | 中身を指す参照で読む (`unsafe`、表を作り直す関数はこのループから呼ばれない) | (i) | `debug_assert`: ループの後も同じ表を指す |
+| `chain_move_hash` の手の評価 `gain` (localmip.rs) | 評価ごとに `HashMap` に集め、`Vec` に写して組を並べ替え | 密な配列 + 触れた行の一覧 (行の番号だけを並べ替え)。同じ順に 0.0 から足す | (i) | — (足す順・値が同じことは作りから) |
+| LU の手間 `add_tick` 23 か所 (lu.rs) | eta ・行ごとに `TickCell::add` (原子的な `fetch_add`) と `ticks::add` (スレッド局所の参照) | ループの中は局所の u64 にため、抜けた直後に 1 回足す。手間を途中で読む所 (`pair_r_u_permute_tracked` の `tick_b0` の差) より前で足し込む | (i) | 整数の和なので合計は同じ。途中で読む所の前で足すことを読んで確かめた |
+| 衝突の節の最小化 `to_lits`・`rec_minimize` の覆いの判定 (domain.rs) | `to_lits` は毎回 `BTreeMap<(列, 側), 位置>` を作る。覆いの判定は組を `set.range(e..k)` で走査 | (列, 側, 位置) の順に並べた列を 1 度作り、最後の要素を取る・二分探索で引く | (i) | `debug_assert_eq!`: 前の走査と同じ判定 |
+| 保存した基底の行の番号の写し (solver.rs `restore_node_basis`・`d2b_readd` ほか、5 か所のうち 4 か所) | ノードを開くたびに `row_log[epoch..]` を行数の長さの列に 1 つずつ当てる | `row_orig_map`: (epoch, 行数, 記録の長さ, 記録を空にした回数) の控えから返す。行の状態は写しで引く | (i) | `debug_assert`: 控えを返すとき、当て直した値と同じ (再スタートで記録を空にすると鍵が変わる) |
+| `MirEval::efficacy` (cuts.rs、HOTFIX4 の候補 4) | 項ごとに a/δ・floor・`(fj − f0).max(0)/(1 − f0)` | (作ったが戻した) fj ≤ f0 で除算を飛ばす分岐は外れて遅く (h80x6320d +13%)、a/δ の控えも v3 で差なし | — | analysis/hotfix4_20261211/h80_variants.txt |
+| 待ち行列の重み Σ0.5^深さ (`alns_rates`・`lcg_open_weight`・`adapt_tree_f`・`submipbank`・木の重みの判定 2 か所・`publish_tree_weight` の w) | ノードごと (など) に待ち行列の全部を f64 で足す | 試作 `ENOMOTO_MIP_QWEIGHT_EXACT=1`: `ExactWeight` (2^-2000 単位の 33 語の整数) を待ち行列の出し入れで差分に持ち、読むときに 1 回だけ正しく丸める (順によらず同じ値) | (ii) | 試験 `exact_weight_rounds_once`、`debug_assert`: 差分の和が全部の足し直しと同じ |
+| カットオフの判定 (`ext_check` の `due`、slope_intercept_dual.rs) | 8 反復ごとに判定し、近道が使えない基底では BTRAN と全部の列の被約費用で下界を計り直す | 試作 `ENOMOTO_T_EXT_CUTOFF_EVERY` (既定 8 のまま) で間隔を変えられる | (ii) | 既定は同じ |
+| 共有の待ち行列の重み `snap_weight`・`wsh` (4T) | 受け渡しのたびに SnapNode の列を f64 で足し、共有の重みを原子的な f64 で足し引き | 直さない (今回)。共有の重みは既に差分 (`wsh`) で、受け渡しの列は短い。正確な和にするなら `ExactWeight` を共有の待ち行列にも持たせる (錠の中) | — (ii) | — |
+| `Domain::recompute_activities` (活動量の作り直し) | 定義域を作るとき・全部を戻すときに行の活動量を全部計り直す | 直さない: 差分の活動量にたまった丸めを消すための計り直しで、差分にすると値が変わり (ii)、ずれもたまる | — | 標本で 0.2% 未満 |
+| `row_activities_ref` (LP 解の行の活動量、mip_lp.rs) | LP の解ごとに A·x を計る (同じ解では 1 回) | 直さない: 単体法の基底の行のゆとり変数の値を使う形はあるが丸めが違い (ii)、新しい解ごとに全部の行が変わる | — (ii) | 0.5〜0.8% |
+| `pool_violated` (溜め場の違反の判定) | ノードごとに溜め場の全カットの活動量を LP 解で計る | 直さない: LP 解は多くの列が動くので差分は効かない | — | pk1 3.3% |
+| `global_lower_bound` | — | 既に差分 (待ち行列は下界の順の `BTreeSet`、先頭を読む) | — | — |
+| 診断のときだけ走る全走査 (`pool3_diag` の `note_current_lb`・`pool3_diag_line`、`tree4_trace`、`ln_log_queue`、`lcgp_line`、`cube_tick`・`cube_snap_tick`、MEMB の `diag_bytes`、デバッグ解の 9795) | 待ち行列を全部回す | 直さない: 既定で使わない診断で、既定の道筋では走らない | — | — |
+| 既定で切の試作の全走査 (`nb5_quantile` (`NODESEL_BANDIT=5`)、`tc_open_tighten` (`TC` の `g`)、`tighten_by_open_nodes` (`RESTART_ROOT_CUTS` の `f`)) | 待ち行列の全部のノードの境界・下界を集める | 直さない: 既定で走らない。差分にするなら列ごとの多重集合を出し入れで持つ形になり、持つ手間が呼ぶ手間を上回る | — | — |

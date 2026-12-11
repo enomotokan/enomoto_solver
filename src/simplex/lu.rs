@@ -5492,6 +5492,8 @@ impl FtLu {
         let ut = btran_ut_fast();
         let mut tk = 0u64;
         // シングルトンが先 (そのスロットに書く eta は無いので値は掃引前に確定)。
+        // 手間はループの中で局所にためて、抜けた直後に 1 回足す (原子的な足し算・スレッド局所の参照を毎回しない。合計は同じ)
+        let mut tk_batch = 0u64;
         for (p, pivot) in self.u_transpose_order() {
             let zp = z[p];
             if zp == 0.0 || bt_drop(&mut z[p]) {
@@ -5503,7 +5505,7 @@ impl FtLu {
             if ut {
                 tk += orow.len() as u64;
             } else {
-                self.add_tick(orow.len() as u64);
+                tk_batch += orow.len() as u64;
             }
             for (&q, &v) in orow.idx.iter().zip(orow.val) {
                 z[q as usize] -= v * zp;
@@ -5515,6 +5517,7 @@ impl FtLu {
                 }
             }
         }
+        self.add_tick(tk_batch);
         if ut {
             self.add_tick(tk);
         }
@@ -5542,6 +5545,8 @@ impl FtLu {
         // 試作 `ENOMOTO_LU_BTRAN_UT`: 散布した行の長さの tick を関数の中で足し合わせ、最後に 1 回だけ加える (合計は同じ)
         let ut = btran_ut_fast();
         let mut tk = 0u64;
+        // 手間はループの中で局所にためて、抜けた直後に 1 回足す (原子的な足し算・スレッド局所の参照を毎回しない。合計は同じ)
+        let mut tk_batch = 0u64;
         for (p, pivot) in self.u_transpose_order() {
             let zp = z[p];
             if zp == 0.0 || bt_drop(&mut z[p]) {
@@ -5553,7 +5558,7 @@ impl FtLu {
             if ut {
                 tk += orow.len() as u64;
             } else {
-                self.add_tick(orow.len() as u64);
+                tk_batch += orow.len() as u64;
             }
             if ok && touch.len() + orow.len() <= cap {
                 for (&q, &v) in orow.idx.iter().zip(orow.val) {
@@ -5585,6 +5590,7 @@ impl FtLu {
                 }
             }
         }
+        self.add_tick(tk_batch);
         if ut {
             self.add_tick(tk);
         }
@@ -5607,6 +5613,8 @@ impl FtLu {
         // 試作 `ENOMOTO_LU_BTRAN_UT`: 散布した行の長さの tick を関数の中で足し合わせ、最後に 1 回だけ加える (合計は同じ)
         let ut = btran_ut_fast();
         let mut tk = 0u64;
+        // 手間はループの中で局所にためて、抜けた直後に 1 回足す (原子的な足し算・スレッド局所の参照を毎回しない。合計は同じ)
+        let mut tk_batch = 0u64;
         for (p, pivot) in self.u_transpose_order_live() {
             let zp = z[p];
             if zp == 0.0 || bt_drop(&mut z[p]) {
@@ -5618,7 +5626,7 @@ impl FtLu {
             if ut {
                 tk += orow.len() as u64;
             } else {
-                self.add_tick(orow.len() as u64);
+                tk_batch += orow.len() as u64;
             }
             for (&q, &v) in orow.idx.iter().zip(orow.val) {
                 z[q as usize] -= v * zp;
@@ -5630,6 +5638,7 @@ impl FtLu {
                 }
             }
         }
+        self.add_tick(tk_batch);
         if ut {
             self.add_tick(tk);
         }
@@ -5644,6 +5653,8 @@ impl FtLu {
         // 試作 `ENOMOTO_LU_BTRAN_UT`: 散布した行の長さの tick を関数の中で足し合わせ、最後に 1 回だけ加える (合計は同じ)
         let ut = btran_ut_fast();
         let mut tk = 0u64;
+        // 手間はループの中で局所にためて、抜けた直後に 1 回足す (原子的な足し算・スレッド局所の参照を毎回しない。合計は同じ)
+        let mut tk_batch = 0u64;
         for (p, pivot) in self.u_transpose_order_live() {
             let zp = z[p];
             if zp == 0.0 || bt_drop(&mut z[p]) {
@@ -5655,7 +5666,7 @@ impl FtLu {
             if ut {
                 tk += orow.len() as u64;
             } else {
-                self.add_tick(orow.len() as u64);
+                tk_batch += orow.len() as u64;
             }
             if ok && touch.len() + orow.len() <= cap {
                 for (&q, &v) in orow.idx.iter().zip(orow.val) {
@@ -5687,6 +5698,7 @@ impl FtLu {
                 }
             }
         }
+        self.add_tick(tk_batch);
         if ut {
             self.add_tick(tk);
         }
@@ -5717,6 +5729,8 @@ impl FtLu {
         self.add_tick_m(self.base.m as u64);
         if !self.u_zero_skip {
             // `ENOMOTO_FTRAN_U_ZERO_SKIP=0`: 以前のループそのまま (A/B 用)。
+            // 手間はループの中で局所にためて、抜けた直後に 1 回足す (原子的な足し算・スレッド局所の参照を毎回しない。合計は同じ)
+            let mut tk_batch = 0u64;
             for eta in self.u_seq.iter().rev() {
                 let p = eta.slot;
                 x[p] /= self.u_seq.pivot[eta.k];
@@ -5724,14 +5738,17 @@ impl FtLu {
                 if xp == 0.0 {
                     continue;
                 }
-                self.add_tick(self.u_seq.nnz(eta.k) as u64);
+                tk_batch += self.u_seq.nnz(eta.k) as u64;
                 self.u_seq.axpy(eta.k, -xp, x);
             }
+            self.add_tick(tk_batch);
             for eta in &self.singles {
                 x[eta.slot] /= eta.pivot;
             }
             return;
         }
+        // 手間はループの中で局所にためて、抜けた直後に 1 回足す (原子的な足し算・スレッド局所の参照を毎回しない。合計は同じ)
+        let mut tk_batch = 0u64;
         for eta in self.u_seq.iter().rev() {
             let p = eta.slot;
             // 除算の *前に* 0 判定する (0 のスロットへの無駄な除算とストアを省く)。
@@ -5745,11 +5762,12 @@ impl FtLu {
             }
             x[p] /= self.u_seq.pivot[eta.k];
             let xp = x[p];
-            self.add_tick(self.u_seq.nnz(eta.k) as u64);
+            tk_batch += self.u_seq.nnz(eta.k) as u64;
             // 密形式でも `data[p] == 0.0` (対角位置は格納しない) なので、
             // いま割った `x[p]` は変わらない。
             self.u_seq.axpy(eta.k, -xp, x);
         }
+        self.add_tick(tk_batch);
         // シングルトンは最後 (そのスロットへの書き込みは全て済んでいる)。
         // その除算 (同じゼロスキップ付き) は `permute_out` が `single_piv` で行う。
     }
@@ -6197,13 +6215,16 @@ impl FtLu {
         // CLOCK トリガ用: 密 `L` 段は fill に関係なく `O(m)`。
         self.add_tick_m(self.base.m as u64);
         self.reta_tick_ftran(1);
+        // 手間はループの中で局所にためて、抜けた直後に 1 回足す (原子的な足し算・スレッド局所の参照を毎回しない。合計は同じ)
+        let mut tk_batch = 0u64;
         for reta in self.r_etas.iter() {
             let dot = self.r_etas.dot(reta.k, z);
             // `R` eta は `z` の疎性に関係なく全部訪れる (ゼロスキップなし) ので、
             // この項で tick が eta 列の長さに比例して増える。
-            self.add_tick(self.r_etas.nnz(reta.k) as u64);
+            tk_batch += self.r_etas.nnz(reta.k) as u64;
             z[reta.slot] -= dot;
         }
+        self.add_tick(tk_batch);
     }
 
     /// `B^-1 rhs` を `out` (長さ `m`) に書く (FTRAN)。`scratch` (長さ `m`) を作業領域に
@@ -6434,15 +6455,18 @@ impl FtLu {
         let tin = tiny_in();
         let m = self.base.m as u64;
         self.reta_tick_ftran(3);
+        // 手間はループの中で局所にためて、抜けた直後に 1 回足す (原子的な足し算・スレッド局所の参照を毎回しない。合計は同じ)
+        let mut tk_batch = 0u64;
         for reta in self.r_etas.iter() {
             let dot_a = self.r_etas.dot(reta.k, scratch_a);
             let dot_b = self.r_etas.dot(reta.k, scratch_b);
             let dot_c = self.r_etas.dot(reta.k, scratch_c);
-            self.add_tick(3 * self.r_etas.nnz(reta.k) as u64);
+            tk_batch += 3 * self.r_etas.nnz(reta.k) as u64;
             scratch_a[reta.slot] -= dot_a;
             scratch_b[reta.slot] -= dot_b;
             scratch_c[reta.slot] -= dot_c;
         }
+        self.add_tick(tk_batch);
         a_tilde_out.copy_from_slice(scratch_a);
         self.add_tick_m(3 * m);
         // C5: ベクトル `a` の `U` 段だけを超疎に行う (ベクトルは独立なので、
@@ -6471,27 +6495,30 @@ impl FtLu {
             None => None,
         };
         let b_in_scan = b_list.is_none();
+        // 手間はループの中で局所にためて、抜けた直後に 1 回足す (原子的な足し算・スレッド局所の参照を毎回しない。合計は同じ)
+        let mut tk_batch = 0u64;
         for eta in self.u_seq.iter().rev() {
             let p = eta.slot;
             if a_in_scan && scratch_a[p] != 0.0 && !u_drop(&mut scratch_a[p], tin) {
                 scratch_a[p] /= self.u_seq.pivot[eta.k];
                 let xp = scratch_a[p];
-                self.add_tick(self.u_seq.nnz(eta.k) as u64);
+                tk_batch += self.u_seq.nnz(eta.k) as u64;
                 self.u_seq.axpy(eta.k, -xp, scratch_a);
             }
             if b_in_scan && scratch_b[p] != 0.0 && !u_drop(&mut scratch_b[p], tin) {
                 scratch_b[p] /= self.u_seq.pivot[eta.k];
                 let xp = scratch_b[p];
-                self.add_tick(self.u_seq.nnz(eta.k) as u64);
+                tk_batch += self.u_seq.nnz(eta.k) as u64;
                 self.u_seq.axpy(eta.k, -xp, scratch_b);
             }
             if scratch_c[p] != 0.0 && !u_drop(&mut scratch_c[p], tin) {
                 scratch_c[p] /= self.u_seq.pivot[eta.k];
                 let xp = scratch_c[p];
-                self.add_tick(self.u_seq.nnz(eta.k) as u64);
+                tk_batch += self.u_seq.nnz(eta.k) as u64;
                 self.u_seq.axpy(eta.k, -xp, scratch_c);
             }
         }
+        self.add_tick(tk_batch);
         // シングルトンの除算は `permute_out` が行う (`single_piv` 参照)。
         let na = match a_list {
             Some(list) => self.permute_list(scratch_a, out_a, list),
@@ -6521,13 +6548,16 @@ impl FtLu {
         let tin = tiny_in();
         let m = self.base.m as u64;
         self.reta_tick_ftran(2);
+        // 手間はループの中で局所にためて、抜けた直後に 1 回足す (原子的な足し算・スレッド局所の参照を毎回しない。合計は同じ)
+        let mut tk_batch = 0u64;
         for reta in self.r_etas.iter() {
             let dot_a = self.r_etas.dot(reta.k, scratch_a);
             let dot_b = self.r_etas.dot(reta.k, scratch_b);
-            self.add_tick(2 * self.r_etas.nnz(reta.k) as u64);
+            tk_batch += 2 * self.r_etas.nnz(reta.k) as u64;
             scratch_a[reta.slot] -= dot_a;
             scratch_b[reta.slot] -= dot_b;
         }
+        self.add_tick(tk_batch);
         a_tilde_out.copy_from_slice(scratch_a);
         // `U` 段: ベクトルごとに `u_solve_into` の `u_zero_skip` ループ
         // (C5 なら超疎形式、`triple_r_u_permute` 参照)。
@@ -6554,21 +6584,24 @@ impl FtLu {
             None => None,
         };
         let b_in_scan = b_list.is_none();
+        // 手間はループの中で局所にためて、抜けた直後に 1 回足す (原子的な足し算・スレッド局所の参照を毎回しない。合計は同じ)
+        let mut tk_batch = 0u64;
         for eta in self.u_seq.iter().rev() {
             let p = eta.slot;
             if a_in_scan && scratch_a[p] != 0.0 && !u_drop(&mut scratch_a[p], tin) {
                 scratch_a[p] /= self.u_seq.pivot[eta.k];
                 let xp = scratch_a[p];
-                self.add_tick(self.u_seq.nnz(eta.k) as u64);
+                tk_batch += self.u_seq.nnz(eta.k) as u64;
                 self.u_seq.axpy(eta.k, -xp, scratch_a);
             }
             if b_in_scan && scratch_b[p] != 0.0 && !u_drop(&mut scratch_b[p], tin) {
                 scratch_b[p] /= self.u_seq.pivot[eta.k];
                 let xp = scratch_b[p];
-                self.add_tick(self.u_seq.nnz(eta.k) as u64);
+                tk_batch += self.u_seq.nnz(eta.k) as u64;
                 self.u_seq.axpy(eta.k, -xp, scratch_b);
             }
         }
+        self.add_tick(tk_batch);
         // シングルトンの除算は `permute_out` が行う (`single_piv` 参照)。
         let na = match a_list {
             Some(list) => self.permute_list(scratch_a, out_a, list),
@@ -7007,17 +7040,20 @@ impl FtLu {
         let m = self.base.m as u64;
         clear_r_seeds(&mut gp_a, &mut gp_b);
         self.reta_tick_ftran(3);
+        // 手間はループの中で局所にためて、抜けた直後に 1 回足す (原子的な足し算・スレッド局所の参照を毎回しない。合計は同じ)
+        let mut tk_batch = 0u64;
         for reta in self.r_etas.iter() {
             let dot_a = self.r_etas.dot(reta.k, scratch_a);
             let dot_b = self.r_etas.dot(reta.k, scratch_b);
             let dot_c = self.r_etas.dot(reta.k, scratch_c);
-            self.add_tick(3 * self.r_etas.nnz(reta.k) as u64);
+            tk_batch += 3 * self.r_etas.nnz(reta.k) as u64;
             scratch_a[reta.slot] -= dot_a;
             scratch_b[reta.slot] -= dot_b;
             scratch_c[reta.slot] -= dot_c;
             Self::note_r_seed(&mut gp_a, reta.slot, dot_a);
             Self::note_r_seed(&mut gp_b, reta.slot, dot_b);
         }
+        self.add_tick(tk_batch);
         self.capture_a_tilde(scratch_a, a_tilde_out, gp_a.as_deref_mut(), track.as_deref_mut());
         self.add_tick_m(3 * m);
         // C5: ベクトル `a`/`b` の `U` 段を超疎に行う (ベクトルは独立なので、
@@ -7026,27 +7062,30 @@ impl FtLu {
         let b_u = self.try_u_hyper(scratch_b, gp_b.as_deref_mut());
         // 融合走査に含めるか (超疎段を試さなかったベクトルだけ)
         let (a_scan, b_scan) = (a_u == UHyper::NotTried, b_u == UHyper::NotTried);
+        // 手間はループの中で局所にためて、抜けた直後に 1 回足す (原子的な足し算・スレッド局所の参照を毎回しない。合計は同じ)
+        let mut tk_batch = 0u64;
         for eta in self.u_seq.iter().rev() {
             let p = eta.slot;
             if a_scan && scratch_a[p] != 0.0 && !u_drop(&mut scratch_a[p], tin) {
                 scratch_a[p] /= self.u_seq.pivot[eta.k];
                 let xp = scratch_a[p];
-                self.add_tick(self.u_seq.nnz(eta.k) as u64);
+                tk_batch += self.u_seq.nnz(eta.k) as u64;
                 self.u_seq.axpy(eta.k, -xp, scratch_a);
             }
             if b_scan && scratch_b[p] != 0.0 && !u_drop(&mut scratch_b[p], tin) {
                 scratch_b[p] /= self.u_seq.pivot[eta.k];
                 let xp = scratch_b[p];
-                self.add_tick(self.u_seq.nnz(eta.k) as u64);
+                tk_batch += self.u_seq.nnz(eta.k) as u64;
                 self.u_seq.axpy(eta.k, -xp, scratch_b);
             }
             if scratch_c[p] != 0.0 && !u_drop(&mut scratch_c[p], tin) {
                 scratch_c[p] /= self.u_seq.pivot[eta.k];
                 let xp = scratch_c[p];
-                self.add_tick(self.u_seq.nnz(eta.k) as u64);
+                tk_batch += self.u_seq.nnz(eta.k) as u64;
                 self.u_seq.axpy(eta.k, -xp, scratch_c);
             }
         }
+        self.add_tick(tk_batch);
         // シングルトンの除算は `permute_out` が行う (`single_piv` 参照)。
         let a_list = if a_u == UHyper::Hyper { gp_a.as_deref().map(|g| g.u_list.as_slice()) } else { None };
         let b_list = if b_u == UHyper::Hyper { gp_b.as_deref().map(|g| g.u_list.as_slice()) } else { None };
@@ -7091,15 +7130,18 @@ impl FtLu {
         } else {
             clear_r_seeds(&mut gp_a, &mut gp_b);
             self.reta_tick_ftran(2);
+            // 手間はループの中で局所にためて、抜けた直後に 1 回足す (原子的な足し算・スレッド局所の参照を毎回しない。合計は同じ)
+            let mut tk_batch = 0u64;
             for reta in self.r_etas.iter() {
                 let dot_a = self.r_etas.dot(reta.k, scratch_a);
                 let dot_b = self.r_etas.dot(reta.k, scratch_b);
-                self.add_tick(2 * self.r_etas.nnz(reta.k) as u64);
+                tk_batch += 2 * self.r_etas.nnz(reta.k) as u64;
                 scratch_a[reta.slot] -= dot_a;
                 scratch_b[reta.slot] -= dot_b;
                 Self::note_r_seed(&mut gp_a, reta.slot, dot_a);
                 Self::note_r_seed(&mut gp_b, reta.slot, dot_b);
             }
+            self.add_tick(tk_batch);
         }
         self.capture_a_tilde(scratch_a, a_tilde_out, gp_a.as_deref_mut(), track.as_deref_mut());
         // `U` 段: ベクトルごとに `u_solve_into` の `u_zero_skip` ループ
@@ -7128,12 +7170,14 @@ impl FtLu {
         // 作業 #10 (B): 全走査での `tau` 側の eta の非ゼロ数 (手間の計測用)。
         let mut b_scan_work = 0usize;
         if a_scan || b_scan {
+            // 手間はループの中で局所にためて、抜けた直後に 1 回足す (原子的な足し算・スレッド局所の参照を毎回しない。合計は同じ)
+            let mut tk_batch = 0u64;
             for eta in self.u_seq.iter().rev() {
                 let p = eta.slot;
                 if a_scan && scratch_a[p] != 0.0 && !u_drop(&mut scratch_a[p], tin) {
                     scratch_a[p] /= self.u_seq.pivot[eta.k];
                     let xp = scratch_a[p];
-                    self.add_tick(self.u_seq.nnz(eta.k) as u64);
+                    tk_batch += self.u_seq.nnz(eta.k) as u64;
                     self.u_seq.axpy(eta.k, -xp, scratch_a);
                 }
                 if b_scan && scratch_b[p] != 0.0 && !u_drop(&mut scratch_b[p], tin) {
@@ -7141,10 +7185,11 @@ impl FtLu {
                     let xp = scratch_b[p];
                     let nz = self.u_seq.nnz(eta.k);
                     b_scan_work += nz;
-                    self.add_tick(nz as u64);
+                    tk_batch += nz as u64;
                     self.u_seq.axpy(eta.k, -xp, scratch_b);
                 }
             }
+            self.add_tick(tk_batch);
         }
         // 通常の `tau` の手間は、部分 `tau` を選べない反復 (入る列が超疎に解けない・フリップ結果の併合がある) でも測る。
         if !b_partial && track.as_deref().is_some_and(|t| t.pt_adaptive) {
@@ -7256,11 +7301,14 @@ impl FtLu {
         // CLOCK トリガ用: 疎 `L` 段のコストは到達集合のサイズ。
         self.add_tick(gp.reach.len() as u64);
         self.reta_tick_ftran(1);
+        // 手間はループの中で局所にためて、抜けた直後に 1 回足す (原子的な足し算・スレッド局所の参照を毎回しない。合計は同じ)
+        let mut tk_batch = 0u64;
         for reta in self.r_etas.iter() {
             let dot = self.r_etas.dot(reta.k, scratch);
-            self.add_tick(self.r_etas.nnz(reta.k) as u64);
+            tk_batch += self.r_etas.nnz(reta.k) as u64;
             scratch[reta.slot] -= dot;
         }
+        self.add_tick(tk_batch);
         // `U` は通常の `u_solve_into` 走査のまま。
         self.u_solve_into(scratch);
         let nnz = self.permute_out(scratch, out);
@@ -7291,14 +7339,17 @@ impl FtLu {
         } else {
             gp.r_seeds.clear();
             self.reta_tick_ftran(1);
+            // 手間はループの中で局所にためて、抜けた直後に 1 回足す (原子的な足し算・スレッド局所の参照を毎回しない。合計は同じ)
+            let mut tk_batch = 0u64;
             for reta in self.r_etas.iter() {
                 let dot = self.r_etas.dot(reta.k, scratch);
-                self.add_tick(self.r_etas.nnz(reta.k) as u64);
+                tk_batch += self.r_etas.nnz(reta.k) as u64;
                 scratch[reta.slot] -= dot;
                 if dot != 0.0 {
                     gp.r_seeds.push(reta.slot);
                 }
             }
+            self.add_tick(tk_batch);
         }
         if self.u_hyper_ok(gp) {
             // `gp.u_hyper` の要求があれば `U` 段を超疎に試みる (BFRT の合成フリップ列など。値・tick はビット一致)。
@@ -7339,14 +7390,17 @@ impl FtLu {
         } else {
             gp.r_seeds.clear();
             self.reta_tick_ftran(1);
+            // 手間はループの中で局所にためて、抜けた直後に 1 回足す (原子的な足し算・スレッド局所の参照を毎回しない。合計は同じ)
+            let mut tk_batch = 0u64;
             for reta in self.r_etas.iter() {
                 let dot = self.r_etas.dot(reta.k, scratch);
-                self.add_tick(self.r_etas.nnz(reta.k) as u64);
+                tk_batch += self.r_etas.nnz(reta.k) as u64;
                 scratch[reta.slot] -= dot;
                 if dot != 0.0 {
                     gp.r_seeds.push(reta.slot);
                 }
             }
+            self.add_tick(tk_batch);
         }
         if self.u_hyper_ok(gp) {
             self.add_tick_m(self.base.m as u64);
@@ -7380,9 +7434,12 @@ impl FtLu {
         let m = self.base.m as u64;
         self.add_tick(if sparse { 0 } else { m });
         self.reta_tick_ftran(1);
+        // 手間はループの中で局所にためて、抜けた直後に 1 回足す (原子的な足し算・スレッド局所の参照を毎回しない。合計は同じ)
+        let mut tk_batch = 0u64;
         for reta in self.r_etas.iter() {
-            self.add_tick(self.r_etas.nnz(reta.k) as u64);
+            tk_batch += self.r_etas.nnz(reta.k) as u64;
         }
+        self.add_tick(tk_batch);
         self.add_tick(m);
     }
 
@@ -7409,11 +7466,14 @@ impl FtLu {
         self.base.l_solve_sparse_into(rhs_sparse, scratch, gp);
         self.add_tick(gp.reach.len() as u64);
         self.reta_tick_ftran(1);
+        // 手間はループの中で局所にためて、抜けた直後に 1 回足す (原子的な足し算・スレッド局所の参照を毎回しない。合計は同じ)
+        let mut tk_batch = 0u64;
         for reta in self.r_etas.iter() {
             let dot = self.r_etas.dot(reta.k, scratch);
-            self.add_tick(self.r_etas.nnz(reta.k) as u64);
+            tk_batch += self.r_etas.nnz(reta.k) as u64;
             scratch[reta.slot] -= dot;
         }
+        self.add_tick(tk_batch);
         a_tilde_out.copy_from_slice(scratch);
         if self.u_hyper_ok(gp) {
             self.add_tick_m(self.base.m as u64);
@@ -7463,14 +7523,17 @@ impl FtLu {
         } else {
             gp.r_seeds.clear();
             self.reta_tick_ftran(1);
+            // 手間はループの中で局所にためて、抜けた直後に 1 回足す (原子的な足し算・スレッド局所の参照を毎回しない。合計は同じ)
+            let mut tk_batch = 0u64;
             for reta in self.r_etas.iter() {
                 let dot = self.r_etas.dot(reta.k, scratch);
-                self.add_tick(self.r_etas.nnz(reta.k) as u64);
+                tk_batch += self.r_etas.nnz(reta.k) as u64;
                 scratch[reta.slot] -= dot;
                 if dot != 0.0 {
                     gp.r_seeds.push(reta.slot);
                 }
             }
+            self.add_tick(tk_batch);
         }
         self.capture_a_tilde(scratch, a_tilde_out, Some(&mut *gp), Some(&mut *track));
         if self.u_hyper_ok(gp) {
@@ -7536,14 +7599,17 @@ impl FtLu {
     fn btran_tail_cap(&self, scratch: &mut [f64], out: &mut [f64], cap: Option<&mut StepCapture>) {
         // 超疎: `yp` が各 `R` eta の要素に掛かる唯一の値なので、0 なら飛ばす。
         self.reta_tick_btran();
+        // 手間はループの中で局所にためて、抜けた直後に 1 回足す (原子的な足し算・スレッド局所の参照を毎回しない。合計は同じ)
+        let mut tk_batch = 0u64;
         for reta in self.r_etas.iter().rev() {
             let yp = scratch[reta.slot];
             if yp == 0.0 || bt_drop(&mut scratch[reta.slot]) {
                 continue;
             }
-            self.add_tick(self.r_etas.nnz(reta.k) as u64);
+            tk_batch += self.r_etas.nnz(reta.k) as u64;
             self.r_etas.axpy(reta.k, -yp, scratch);
         }
+        self.add_tick(tk_batch);
         // CLOCK トリガ用: `L^{-T}` 段は一律 `m` として数える。
         self.add_tick_m(self.base.m as u64);
         self.l_transpose_solve_into_cap(scratch, out, cap);
@@ -7757,13 +7823,15 @@ impl FtLu {
         let mut list_ok = hyper && tracked;
         // `btran_tail` と同じ処理を、非ゼロ数の上界を `R` eta 分増やしながら行う。
         self.reta_tick_btran();
+        // 手間はループの中で局所にためて、抜けた直後に 1 回足す (原子的な足し算・スレッド局所の参照を毎回しない。合計は同じ)
+        let mut tk_batch = 0u64;
         for reta in self.r_etas.iter().rev() {
             let yp = w[reta.slot];
             if yp == 0.0 || bt_drop(&mut w[reta.slot]) {
                 continue;
             }
             let nnz = self.r_etas.nnz(reta.k);
-            self.add_tick(nnz as u64);
+            tk_batch += nnz as u64;
             bound = bound.saturating_add(nnz);
             self.r_etas.axpy(reta.k, -yp, w);
             if list_ok {
@@ -7782,6 +7850,7 @@ impl FtLu {
                 }
             }
         }
+        self.add_tick(tk_batch);
         self.add_tick(m as u64);
         if list_ok {
             let ok = if *bitqueue {
