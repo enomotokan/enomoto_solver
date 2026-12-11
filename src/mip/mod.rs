@@ -533,6 +533,29 @@ pub(crate) fn dethash() -> bool {
     *V.get_or_init(|| std::env::var("ENOMOTO_MIP_DETHASH").map_or(true, |v| !v.is_empty() && v != "0" && v != "off"))
 }
 
+/// 0.5^n の表 (n = 0..=HALF_POW_N)。`0.5f64.powi(n)` と同じ値 (2 の冪なので 0.5 を掛けていくだけで丸めは起きず、2^-1074 より小さい所は
+/// どちらも 0。単体の試験 `half_pow_matches_powi` で全部の n をビットで比べる)。
+const HALF_POW_N: usize = 2048;
+static HALF_POW: [f64; HALF_POW_N + 1] = {
+    let mut t = [0.0f64; HALF_POW_N + 1];
+    let mut x = 1.0f64;
+    let mut i = 0;
+    while i <= HALF_POW_N {
+        t[i] = x;
+        x *= 0.5;
+        i += 1;
+    }
+    t
+};
+
+/// `0.5f64.powi(n)` と同じ値を表から引く (HOTSPOT 2026-12-11、analysis/hotspot_20261211/README.md の候補 1)。指数が変数の `powi` は
+/// LLVM が `__powidf2` (指数の桁ごとのループ) の呼び出しにし、待ち行列の重み Σ 0.5^深さ をノードごとに足す所 (pk1 で時間の 15%) が重かった。
+/// 表の外 (負・2048 より大きい) は `powi` のまま
+#[inline]
+pub(crate) fn half_pow(n: i32) -> f64 {
+    if (0..=HALF_POW_N as i32).contains(&n) { HALF_POW[n as usize] } else { 0.5f64.powi(n) }
+}
+
 /// `m` の組を取り出す ([`dethash`] なら鍵の順に並べる。そうでなければ今までと同じ走査順)。
 pub(crate) fn hm_entries<K: Ord + Copy + std::hash::Hash + Eq, V: Copy, S: std::hash::BuildHasher>(m: &std::collections::HashMap<K, V, S>) -> Vec<(K, V)> {
     let mut v: Vec<(K, V)> = m.iter().map(|(k, x)| (*k, *x)).collect();
@@ -16117,6 +16140,17 @@ fn merge_parallel_rows(rows: &mut Vec<Vec<(usize, f64)>>, row_lo: &mut Vec<f64>,
 
 #[cfg(test)]
 mod tests {
+    /// [`super::half_pow`] (表引き) が `0.5f64.powi(n)` とビットで同じ (表の全部・表の外・負の n)
+    #[test]
+    fn half_pow_matches_powi() {
+        for n in -40..5000i32 {
+            assert_eq!(super::half_pow(n).to_bits(), 0.5f64.powi(n).to_bits(), "n = {n}");
+        }
+        for n in [i32::MIN, i32::MIN + 1, -1_000_000, 1_000_000, i32::MAX] {
+            assert_eq!(super::half_pow(n).to_bits(), 0.5f64.powi(n).to_bits(), "n = {n}");
+        }
+    }
+
     /// 安全網 `ENOMOTO_MIP_FINALCHECK` ([`final_check`]): 元の問題で実行不能な解は返さず、最適と言わない (下界は残す)。実行可能な解はそのまま
     /// (fuzz_bigbound の rc 種 72 の形: 行 x0 − x1 <= 0 を x0 = 1、x1 = 0 で 1 破る解)
     #[test]
