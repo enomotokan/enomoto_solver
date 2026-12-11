@@ -183,6 +183,9 @@ pub(crate) struct Shared {
     pub cl_in: Mutex<Vec<Vec<Lit>>>,
     /// 同: LCG の学んだ節の溜めの群ごとの数の写し (区切りの頭で書く。木が渡す長さの調節に読む)
     pub cl_grp: Mutex<Vec<[u64; 4]>>,
+    /// 同の `h`: ヒューリスティクスの節のうち木の 0 番のスレッドが LCG へ回す Global のもの。
+    /// LCG のスレッドが区切りの頭で出どころ「heur」の印を付けて足す
+    pub cl_in_h: Mutex<Vec<Vec<Lit>>>,
     /// 段 2 の成果の勘定
     pub eff: Mutex<Eff>,
     /// 木の側が書く打ち切り値 (定数項を除いた目的の上界、f64 のビット)
@@ -968,7 +971,7 @@ pub(crate) fn spawn(
         eng.set_leaf_queue(true);
     }
     eng.set_dup_who(1);
-    if super::clauselen::has('t') {
+    if super::clauselen::has('t') || super::clauselen::has('h') {
         eng.cl_on();
     }
     let stage2 = has('e');
@@ -1083,10 +1086,14 @@ pub(crate) fn spawn(
                     rstop.store(sh.stop.load(Ordering::Relaxed), Ordering::Relaxed);
                 }
                 // 試作 `ENOMOTO_MIP_CLAUSELEN` の `t`: 木が送った Global の節を足し、溜めの群ごとの数を木へ写す
-                if super::clauselen::has('t') {
+                if super::clauselen::has('t') || super::clauselen::has('h') {
                     let cl = std::mem::take(&mut *sh.cl_in.lock().unwrap());
                     if !cl.is_empty() {
                         eng.add_learned_from(p, &cl, super::clauselen::ORG_TREE);
+                    }
+                    let cl = std::mem::take(&mut *sh.cl_in_h.lock().unwrap());
+                    if !cl.is_empty() {
+                        eng.add_learned_from(p, &cl, super::clauselen::ORG_HEUR);
                     }
                     let g = eng.cl_grp().to_vec();
                     *sh.cl_grp.lock().unwrap() = g;
