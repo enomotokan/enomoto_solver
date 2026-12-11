@@ -24,6 +24,10 @@ JOBS = {
     # 2026-12-11 追加 (HEAD5、rel240d の 3 回目の一覧から。どれも 1T)
     "t1c": [(p, c) for p in ("neos-5107597-kakapo", "cmflsp50-24-8-8", "neos-5188808-nattai") for c in ("ours_t1", "highs_t1", "ourslog_t1")]
            + [("neos-5107597-kakapo", "scip_t1")],
+    # 2026-12-11 夜 追加 (HEAD5、rel240d の 4 回目の一覧。momentum1 は FINALCHK の直し ff87ed0ee で直っている見込み、まず先端で確かめる)
+    "t1d": [(p, c) for p in ("momentum1", "atlanta-ip", "traininstance2", "bppc4-08") for c in ("ours_t1", "ourslog_t1")]
+           + [(p, "highs_t1") for p in ("atlanta-ip", "traininstance2", "bppc4-08")],
+    "t4d": [(p, c) for p in ("atlanta-ip", "traininstance2") for c in ("ours_t4", "highs_t4")],
 }
 OUT = D / "res.jsonl"
 LOG = D / "logs"; LOG.mkdir(exist_ok=True)
