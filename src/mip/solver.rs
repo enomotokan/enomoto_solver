@@ -21420,6 +21420,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         }
                     }
                 }
+                // 試作 `ENOMOTO_MIP_RCROW` の `e`: 木の最初の根のノード (根の終わりの固定が入った LP) からも行を作る
+                if node.depth == 0 && node_obj < self.prune_limit() && super::rcrow::has('e') {
+                    self.rcrow_offer();
+                }
                 if node_obj >= self.prune_limit() {
                     self.feat[0] += 1;
                     self.nra_leaf(false);
@@ -29257,8 +29261,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// 改善解で成り立つ (行は大域的に成り立つ元の行かカット)。今のノードの境界ではこれが破れている。
     /// 係数の小さい列と大域的に固定された列は大域的な境界で右辺に移す。密すぎるものは捨てる。
     pub(super) fn add_dual_proof(&mut self) {
-        // 試作 `ENOMOTO_MIP_RCROW`: 打ち切り値で刈ったノードの LP から被約費用の行を作り、LCG のスレッドに渡す
-        self.rcrow_offer();
+        // 試作 `ENOMOTO_MIP_RCROW`: 打ち切り値で刈ったノードの LP から被約費用の行を作り、LCG のスレッドに渡す (`r` なら根の LP だけ)
+        if !super::rcrow::has('r') {
+            self.rcrow_offer();
+        }
         // サブ MIP では既定で使わない (`ENOMOTO_MIP_SUBMIP_PROOFS` で使う。HiGHS のサブ MIP は本体と同じく使う)
         if self.params.submip && env_str!("ENOMOTO_MIP_SUBMIP_PROOFS").is_none() && !super::submip_highs('f') || env_str!("ENOMOTO_MIP_NO_DUAL_PROOF").is_some() {
             return;
