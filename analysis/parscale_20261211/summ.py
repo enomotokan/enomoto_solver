@@ -119,6 +119,9 @@ for p, s, seed, r1, r4, a, b in pairs:
                      nth=len(b["th"]), tn=[t["nodes"] for t in b["th"]]))
 
 
+ROOTR = []
+
+
 def decomp(rs, label):
     """伸びの分解 (幾何平均)。rs は両方解けた組"""
     rs = [x for x in rs if x["R1"] > 0.05 and x["R4"] > 0 and x["N1"] > 0 and x["N4"] > 0 and x["u"] > 0]
@@ -130,6 +133,7 @@ def decomp(rs, label):
     dup = gm([x["N4"] / x["N1"] for x in rs]); slow = gm([x["tau4"] / x["tau1"] for x in rs]); wait = gm([1 / x["u"] for x in rs])
     tree = gm([x["R4"] / (x["R1"] / x["k"]) for x in rs])
     fs1 = gm([x["s1"] / x["T1"] for x in rs if x["s1"] > 0]); fs4 = gm([x["s4"] / x["T4"] for x in rs if x["s4"] > 0])
+    ROOTR.append((label, gm([x["s4"] / x["s1"] for x in rs if x["s1"] > 0 and x["s4"] > 0]), gm([x["pre4"] / x["pre1"] for x in rs if x["pre1"] > 0.01 and x["pre4"] > 0])))
     # 延び T4 − T1/k の内訳 (秒の和で)
     ex_root = sum(x["s4"] - x["s1"] / x["k"] for x in rs); ex_tree = sum(x["R4"] - x["R1"] / x["k"] for x in rs)
     # 木の延びを log の比で ②③④ に分ける (組ごとに秒を配る)
@@ -162,6 +166,8 @@ decomp([x for x in both if x["set"] == "lcgproof"], "lcgproof 300 秒")
 decomp([x for x in both if x["T1"] >= 10], "1T で 10 秒以上")
 decomp([x for x in both if x["T1"] < 10], "1T で 10 秒未満")
 print()
+print("- 根の側の秒 (前処理 + 根) の 4T / 1T (幾何平均): " + "、".join(f"{l} {a:.2f} (前処理だけ {b:.2f})" for l, a, b in ROOTR))
+print()
 print("## 2. 時間切れを含む組の、木のノードの速さ (幾何平均)\n")
 print("- ノードの速さの比 = (N4 / R4) / (N1 / R1) = k × 稼働率 ÷ ② (理想なら 4)。\n")
 print("| 群 | 組 | ノードの速さの比 | ② ノードの遅れ | ④ 待ち (1/稼働率) |")
@@ -185,4 +191,4 @@ print("| 問題 | 組 | 種 | T1 | T4 | 伸び | 根 s1 / s4 (前処理 1T / 4T)
 print("|---|---|---|---|---|---|---|---|---|---|---|---|---|")
 for x in sorted(both, key=lambda x: -(x["T4"] / (x["T1"] / x["k"]))):
     print(f"| {x['p']} | {x['set']} | {x['seed']} | {x['T1']:.1f} | {x['T4']:.1f} | {x['T1'] / x['T4']:.2f} | {x['s1']:.1f} / {x['s4']:.1f} ({x['pre1']:.1f} / {x['pre4']:.1f}) | {x['N1']} | {x['N4']} ({'/'.join(map(str, x['tn']))}) | "
-          f"{x['N4'] / x['N1']:.2f} | {x['tau4'] / x['tau1'] if x['tau1'] else float('nan'):.2f} | {1 / x['u'] if x['u'] > 0 else float('nan'):.2f} | {x['lcg_secs'] if x['lcg_secs'] is not None else '-'} |")
+          f"{x['N4'] / x['N1'] if x['N1'] else float('nan'):.2f} | {x['tau4'] / x['tau1'] if x['tau1'] and x['tau1'] == x['tau1'] else float('nan'):.2f} | {1 / x['u'] if x['u'] > 0 else float('nan'):.2f} | {x['lcg_secs'] if x['lcg_secs'] is not None else '-'} |")
