@@ -24625,7 +24625,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 }
             }
         }
-        // 試作 `ENOMOTO_MIP_QWEIGHT_EXACT` ([`super::queue::ExactWeight`]): 重みの和は差分に持った正確な和から読む (刈れる割合の分 `wc` は
+        // `ENOMOTO_MIP_QWEIGHT_EXACT` (既定) ([`super::queue::ExactWeight`]): 重みの和は差分に持った正確な和から読む (刈れる割合の分 `wc` は
         // 閾値がそのつど変わるので、これまでどおり足す)
         if super::queue::qweight_exact() {
             w = self.queue.weight_exact(plunge.map(|n| n.depth));
@@ -26265,7 +26265,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
     fn lcg_open_weight(&self, depth: usize) -> f64 {
         use std::sync::atomic::Ordering;
         let wt = |d: usize| crate::mip::half_pow(d.min(2000) as i32);
-        // 試作 `ENOMOTO_MIP_QWEIGHT_EXACT` ([`super::queue::ExactWeight`]): 待ち行列の重みを差分に持った正確な和から読む
+        // `ENOMOTO_MIP_QWEIGHT_EXACT` (既定) ([`super::queue::ExactWeight`]): 待ち行列の重みを差分に持った正確な和から読む
         let own = if super::queue::qweight_exact() { self.queue.weight_exact([depth]) } else { wt(depth) + self.queue.iter().map(|n| wt(n.depth)).sum::<f64>() };
         let Some(pool) = &self.pool else { return own };
         let shared: f64 = if lcgt_w() {
@@ -38910,7 +38910,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// 初めて呼んだ時を測り始めにする。ほかの 1 スレッドの解探し (T1PRIMAL など) の効き目の入力にも使える。`depth` は今のノードの深さ
     pub(super) fn alns_rates(&mut self, depth: usize) -> Option<(f64, f64)> {
         let z = self.incumbent.as_ref().map(|(z, _)| *z)?;
-        // 試作 `ENOMOTO_MIP_QWEIGHT_EXACT` ([`super::queue::ExactWeight`]): 待ち行列の重みを差分に持った正確な和から読む
+        // `ENOMOTO_MIP_QWEIGHT_EXACT` (既定) ([`super::queue::ExactWeight`]): 待ち行列の重みを差分に持った正確な和から読む
         let w = if super::queue::qweight_exact() { self.queue.weight_exact([depth]) } else { crate::mip::half_pow(depth.min(2000) as i32) + self.queue.iter().map(|n| crate::mip::half_pow(n.depth.min(2000) as i32)).sum::<f64>() };
         self.alns_w = w;
         let phi = ((z - self.global_lower_bound()) / z.abs().max(1.0)).max(0.0) * w;
@@ -38950,7 +38950,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             };
             (now, tree_el, left)
         };
-        // 試作 `ENOMOTO_MIP_QWEIGHT_EXACT` ([`super::queue::ExactWeight`])
+        // `ENOMOTO_MIP_QWEIGHT_EXACT` (既定) ([`super::queue::ExactWeight`])
         let w: f64 = if super::queue::qweight_exact() { self.queue.weight_exact(cur.map(|n| n.depth)) } else { self.queue.iter().chain(cur).map(|n| crate::mip::half_pow(n.depth.min(2000) as i32)).sum() };
         let done = (1.0 - w).max(0.0);
         let v = if tree_el > 0.0 { done / tree_el } else { 0.0 };
@@ -42189,7 +42189,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 共有の待ち行列との受け渡しのたびに同じ錠の中で動かす ([`WorkPool::wtree_shift`]、`wtree`) ので、錠を持って一緒に読めば、
         // 受け渡しの間のノードを二重に数えたり落としたりしない (残る誤差は知らせた後 64 ノードまでの分枝・処理の分だけ)
         let wt = |d: usize| crate::mip::half_pow(d.min(2000) as i32);
-        // 試作 `ENOMOTO_MIP_QWEIGHT_EXACT` ([`super::queue::ExactWeight`])
+        // `ENOMOTO_MIP_QWEIGHT_EXACT` (既定) ([`super::queue::ExactWeight`])
         let mut w: f64 = if super::queue::qweight_exact() { self.queue.weight_exact(plunge.iter().map(|n| n.depth)) } else { self.queue.iter().chain(plunge).map(|n| wt(n.depth)).sum() };
         // 記録用の内訳: [自分, 共有の待ち行列, ほかのスレッド]
         let mut wparts = [w, 0.0, 0.0];
@@ -42320,7 +42320,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let tree_t = if td_e { ((self.node_iters + self.sb_iters).saturating_sub(self.tr_w0.1) as f64).max(1.0) } else { (solve_t - self.tr_t0).max(1e-3) };
         let done = self.nodes + self.pool.as_ref().map_or(0, |pool| pool.slots.iter().map(|sl| sl.nodes.load(Ordering::Relaxed)).sum::<u64>());
         let wt = |d: usize| crate::mip::half_pow(d.min(2000) as i32);
-        // 試作 `ENOMOTO_MIP_QWEIGHT_EXACT` ([`super::queue::ExactWeight`])
+        // `ENOMOTO_MIP_QWEIGHT_EXACT` (既定) ([`super::queue::ExactWeight`])
         let mut w: f64 = if super::queue::qweight_exact() { self.queue.weight_exact(plunge.iter().map(|n| n.depth)) } else { self.queue.iter().chain(plunge).map(|n| wt(n.depth)).sum() };
         let mut open = self.queue.len() + plunge.is_some() as usize;
         if let Some(pool) = &self.pool {
