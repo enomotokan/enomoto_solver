@@ -22,10 +22,12 @@ _INV = [  # (担当, 問題)。1 問に担当が 2 つあれば両方を出す
     ("HJZ2 (メモリ、LCGOBJSTEP)", ["savsched1"]),
     ("Gzxc (解の側)", ["bab2", "neos-2746589-doon", "rd-rplusc-21", "neos-848589", "map10", "map16715-04", "splice1k1",
                      "supportcase12", "eilA101-2", "supportcase10", "nursesched-medium-hint03", "app1-2",  # 後の 3 問は 12-11 18:04
-                     "neos-5107597-kakapo", "cmflsp50-24-8-8", "neos-5188808-nattai"]),  # 12-11 20:03
+                     "neos-5107597-kakapo", "cmflsp50-24-8-8", "neos-5188808-nattai",  # 12-11 20:03
+                     "momentum1", "atlanta-ip", "traininstance2", "bppc4-08"]),  # 12-11 22:03
     ("H7if (下界・証明の側)", ["neos-2075418-temuka", "s250r10", "bab2", "physiciansched3-3", "square47", "s100",
                             "app1-2", "rail01", "supportcase42", "nursesched-medium-hint03",  # 後の 4 問は 12-11 18:04
-                            "ic97_potential", "neos-5107597-kakapo"]),  # 12-11 20:03
+                            "ic97_potential", "neos-5107597-kakapo",  # 12-11 20:03
+                            "graphdraw-domain", "neos-3024952-loue", "neos-3656078-kumeu", "traininstance2"]),  # 12-11 22:03 (graphdraw-domain は 0.2.1 からの後退として優先)
 ]
 INVESTIGATING = {}
 for who, ps in _INV:
