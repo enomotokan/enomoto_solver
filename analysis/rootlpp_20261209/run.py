@@ -30,6 +30,8 @@ CFGS = {
     "NRtw": {"ENOMOTO_MIP_PRELCG": "APQJUK", "ENOMOTO_MIP_ROOTLCG": "lo", "ENOMOTO_MIP_ROOTRESTART2": "me", "ENOMOTO_MIP_ROOTLPP": "tw"},
     "NRtwx": {"ENOMOTO_MIP_PRELCG": "APQJUK", "ENOMOTO_MIP_ROOTLCG": "lo", "ENOMOTO_MIP_ROOTRESTART2": "me", "ENOMOTO_MIP_ROOTLPP": "twx"},
     # 試作 RLPPU (根の後の LP プロービングの各回の直前に最新の暫定値で目的の伝播・被約費用の固定を当てる)
+    # 試作 LCGZERO (analysis/worse_dual_20261211 の 7 節): 根の周りの LCG が成果 0 の回を続ける間は取り分を縮める (既定の上に)
+    "Z": {"ENOMOTO_MIP_LCGZERO": "pl"},
     "NRtwxU": {"ENOMOTO_MIP_PRELCG": "APQJUK", "ENOMOTO_MIP_ROOTLCG": "lo", "ENOMOTO_MIP_ROOTRESTART2": "me", "ENOMOTO_MIP_ROOTLPP": "twx", "ENOMOTO_MIP_RLPPU": "a"},
 }
 sys.path.insert(0, str(D.parent / "cbcimpl_20261029"))
