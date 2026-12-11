@@ -106,6 +106,7 @@ pub(crate) mod sepalloc;
 pub(crate) mod treedepth;
 pub(crate) mod adapt;
 pub(crate) mod rlppu;
+pub(crate) mod lcgzero;
 pub(crate) mod cutmix;
 pub(crate) mod mcf;
 mod hidnet;
