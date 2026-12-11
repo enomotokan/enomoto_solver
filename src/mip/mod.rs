@@ -3618,10 +3618,14 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
         rowsym::front(p, if presolve_work() { tc * presolve_work_safe() } else { tc }, caps);
     }
     let presolved = if use_presolve {
-        match side.as_ref().filter(|s| s.time_shared()) {
+        // 試作 `ENOMOTO_MIP_FMELIM` は外側の最初の解きの最初の前処理の呼び出しだけで回す (再スタートでは回さない、analysis/fmelim_20261211 の 6 節)
+        crate::presolve::set_fmelim_allowed(outer_first(&params));
+        let r = match side.as_ref().filter(|s| s.time_shared()) {
             Some(s) => crate::cancel::with_yield(s.hook(), || presolve_mip(p, params.verbose, pre_submip, lp_probe_secs)),
             None => presolve_mip(p, params.verbose, pre_submip, lp_probe_secs),
-        }
+        };
+        crate::presolve::set_fmelim_allowed(false);
+        r
     } else {
         None
     };
