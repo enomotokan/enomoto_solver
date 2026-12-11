@@ -136,6 +136,7 @@ def run(cfg, seed, mps, tl):
         env["ENOMOTO_BENCH_SCIP_SEED"] = str(seed)  # vsscip_20261117 と同じ (randomization/randomseedshift = 種)
     # 暫定解の履歴: 診断 `ENOMOTO_MIP_TRACE_INC` (道筋は変えない) の stderr の `MIP-INC 秒 値` 行。0.2.1・HiGHS・SCIP は空
     env["ENOMOTO_MIP_TRACE_INC"] = "1"
+    env["OPENBLAS_NUM_THREADS"] = "1"  # 2026-12-11 (HEAD5 の指示): 全腕で OpenBLAS のスレッドを 1 本にする (rootpar2 と同じ)
     py = str(V021) if kind == "v021" else sys.executable
     worker = {"highs": "--worker-highs", "scip": "--worker-scip"}.get(kind, "--worker-ours")
     t0 = time.time(); peak = 0.0; killed = False

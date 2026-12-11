@@ -69,6 +69,7 @@ mod hybrid;
 mod sideflow;
 mod subb;
 mod alns_cp;
+pub(crate) mod blocklns;
 pub(crate) mod sympre;
 mod sympre0;
 pub(crate) mod heur_subfix;
