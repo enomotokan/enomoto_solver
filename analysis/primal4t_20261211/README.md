@@ -120,7 +120,7 @@ python analysis/primal4t_20261211/prog.py                      # 進み
   段 1 の 2 台 (GZRx・FKBv) では 533 秒前後で OOM。
 - LCG スレッドを切ると、解の質は落ちず (3465.8) メモリは平ら。LCG スレッドが何を溜めているか (節・含意の表など) はまだ見ていない。
 
-### 5.3 puriri・momentum1・nexp: 根の locks のサブ MIP が解を出さなくなった
+### 5.3 puriri・momentum1・nexp: 根の locks が当たらなくなった (サブ MIP の解き方の後退ではない)
 - puriri (種 2): 0.2.1 は根の locks から 81380 (156 秒)。今は locks の固定率 0.83 でサブ MIP が実行不能 (0.5 秒)。
   deep_puriri_20261203 の見立てと同じ。今は木と ALNS-CP で 111330 まで出す。
 - momentum1 (種 3): 0.2.1 は locks のサブ MIP (固定率 0.67、自由 1874 列) が 500 ノードの内に 224677 を出す (64 秒) → 木の ALNS-CP で 147644。
