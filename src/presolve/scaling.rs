@@ -15,6 +15,7 @@ use crate::sparse::{FaerCsr, CsrRowBuilder, csr_from_rows, csr_row_iter};
 use crate::params::presolve::{RAYON_SIZE_THRESHOLD, SCALE_NOBOUNDS, SCALE_UNIT_FAST, SCALING_ZERO_TOL};
 
 /// スケーリング係数一式。
+#[derive(Clone)]
 pub struct Scaling {
     /// 列 (変数) スケール `d_j` (長さ n)。`x = d ∘ x'`。
     pub d: Vec<f64>,

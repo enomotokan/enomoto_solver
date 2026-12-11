@@ -5277,6 +5277,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
             );
         }
         self.lp_probe_diag("cut loop done");
+        // 診断 `ENOMOTO_MIP_ROOTCPU_DIAG` ([`super::rootcpu`]): 根のカットのループの終わりの CPU の数え (外側の主の根だけ)
+        if super::rootcpu::on() && !self.params.submip && self.snap.is_none() && self.pool_tid == 0 {
+            super::rootcpu::mark(&format!("cuts restarts {}", self.params.restarts), super::outer_elapsed().unwrap_or(f64::NAN));
+        }
         st == LpStatus::Optimal
     }
 

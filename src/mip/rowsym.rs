@@ -265,7 +265,7 @@ fn tree_with(f: impl FnOnce(&mut TreeDiag)) {
 pub(crate) fn tree_node(depth: usize) {
     tree_with(|t| {
         t.n[depth.min(TD - 1)][0] += 1;
-        t.w[0] += 0.5f64.powi(depth.min(1000) as i32);
+        t.w[0] += crate::mip::half_pow(depth.min(1000) as i32);
     });
 }
 
@@ -305,7 +305,7 @@ pub(crate) fn tree_probe(p: &MipProblem, x: &[f64]) -> f64 {
 pub(crate) fn tree_close(depth: usize, viol: f64, how: usize) {
     tree_with(|t| {
         let d = depth.min(TD - 1);
-        let w = 0.5f64.powi(depth.min(1000) as i32);
+        let w = crate::mip::half_pow(depth.min(1000) as i32);
         t.n[d][1] += 1;
         t.w[1] += w;
         if viol > 0.0 {
@@ -559,6 +559,17 @@ pub(crate) fn post(p: &MipProblem, gens: &[Vec<usize>], time_cap: f64, caps: (u6
     }
     if !diag() {
         return;
+    }
+    // 診断 `ENOMOTO_MIP_ROWSYMH_DUMP=ディレクトリ` (`d` と組む。既定は切、道筋は変えない。analysis/dwscan_20261211): 木の問題を
+    // `prob.mps` ([`MipProblem::write_mps`]、列 `c<j>`) に、G_row と G の生成元を `grow.txt`・`g.txt` (1 行に 1 つ、列 j の像を空白で並べる) に書く。
+    // DW の構造の検出 (つなぐ行 + 同じ形のブロック) と、G_row がブロックを丸ごと写すかを突き合わせるため
+    if let Some(dir) = env_str!("ENOMOTO_MIP_ROWSYMH_DUMP") {
+        let _ = std::fs::create_dir_all(dir);
+        let _ = p.write_mps(&format!("{dir}/prob.mps"));
+        for (name, gs) in [("grow.txt", &r[..]), ("g.txt", gens)] {
+            let body: String = gs.iter().map(|g| g.iter().map(|j| j.to_string()).collect::<Vec<_>>().join(" ") + "\n").collect();
+            let _ = std::fs::write(format!("{dir}/{name}"), body);
+        }
     }
     eprintln!("MIP: ROWSYMH presolved: G {}; G_row {} ({:.3}s)", shape(p, gens), shape(p, &r), t.elapsed().as_secs_f64());
     let lines = step_lines();

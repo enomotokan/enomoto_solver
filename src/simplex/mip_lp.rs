@@ -3522,7 +3522,7 @@ impl TwoStageLp {
             let (mut lp, cancel, bound, tx, lim) = (Box::new(self.clone()), cancel_s.clone(), bound, tx, *lim);
             let ihs = crate::cancel::inherit();
             let flags = sid::tl_flags();
-            std::thread::Builder::new()
+            std::thread::Builder::new().name("e-lprace".into())
                 .stack_size(64 << 20)
                 .spawn(move || {
                     let (st, flags) = pool_s.install(|| {
