@@ -6,6 +6,7 @@
 - P: P58 (analysis/scipslow_20261119/shards_P.json の 58 問) × {1T, 4T} × 種 1〜3 × {def, blk}、60 秒。
 - S: 解探しの組 (analysis/primalset_20261211/problems.json の 56 問) のうち T に入らない 35 問 × {1T, 4T} × 種 1〜3 × {def, blk}、600 秒
   (HEAD5 の指示、12-11。T の 21 問は 56 問に全部入るので T の結果を使う)。
+- A (段 A のふるい、HEAD5 の指示 12-11): T の 21 問 × 4T × 種 1 × {def, blk}、600 秒を 2 分担 (問題名の順で交互)。shards_A.json は手で作った (この台本では作らない)。
 同じ (問題, 種, スレッド数) の設定は同じ分担に入れる (台の違いが比べに入らないように)。"""
 import json
 from pathlib import Path
