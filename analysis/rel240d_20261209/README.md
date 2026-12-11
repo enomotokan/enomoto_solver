@@ -188,7 +188,8 @@ timeout 6900 python analysis/rel240d_20261209/run.py K         # → analysis/re
 | 11 | Gsd6 | 12-11 | HEAD5 が直接割り当て |
 | 12 | FVQq | 12-11 | HEAD5 が直接割り当て |
 | 13 | Fd1i (session_01HrNYnFd1iwz3Vd6h7No3wd) | 12-11 11:09 | HEAD5 が直接割り当て |
-| 14〜15 | 未定 (ROWSYMH 段 3 の手伝いの後に HEAD5 が割り当て) | | |
+| 14 | 未定 (候補 JsG4、セッションの上限待ち) | | |
+| 15 | HsTC (session_01HrNYnHsTCUJu9iuaa4Scxm) | 12-11 23:15 | J2UA が割り当て (GtSC の代わり) |
 
 K4〜12 の台の報告は HEAD5 に届き、HEAD5 がまとめて J2UA へ転送する。
 
