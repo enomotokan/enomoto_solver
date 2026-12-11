@@ -240,6 +240,59 @@ fn forcing_reaches(slack: f64, b: f64, row: impl Iterator<Item = (usize, f64)>, 
     slack <= rel * (1.0 + abs_activity(row, lb, ub, upper).max(b.abs()))
 }
 
+/// 強制行で係数 `v` の列を境界に固定してよいか (HIGHSFIX、analysis/highsfix_20261211)。
+/// 余裕 `slack` (下側なら `b - 最小活動度`、上側なら `最大活動度 - b`) が残る行では、列は固定先から `slack / |v|` まで動ける。
+/// 余裕は計算の丸め誤差 `4 ε scale` (`scale` は行の Σ|項| と |b| の大きい方) までは分からないので、それを足した余裕で動ける量が
+/// 境界の伝播の絶対の許容 `PROPAGATE_EPS` 以内のときだけ固定する。係数の小さい列 (|v| が 1e-9 など) は余裕が丸め誤差ほどでも
+/// 定義域の幅ほど動けるので、固定するとその列を境界の内側で使う解を捨てる (fuzz_smallcoef の種 28: 係数 -1.1e-9 の列を上限
+/// 4.95e-4 に固定し、解の 1.9e-12 を捨てて実行不能と判定。種 287: 係数 -2.35e-9 の列を下限 999999.99967 に固定し、解の 1e6 を捨てた)。
+/// 固定しない列は、続く境界の強化で締まる。`ENOMOTO_T_FORCING_MOVE=0` で従来どおり全項を固定する。
+#[inline]
+fn forcing_fixes(slack: f64, v: f64, scale: f64) -> bool {
+    if tunable!("ENOMOTO_T_FORCING_MOVE", 1usize, usize) == 0 {
+        return true;
+    }
+    (slack.max(0.0) + 4.0 * f64::EPSILON * scale) / v.abs() <= PROPAGATE_EPS
+}
+
+/// 伝播で得た境界の候補 `c` (行 `a_k x_k + Σ = b` から `x_k = (b - Σ) / a_k`) を、その計算の丸め誤差の見積もり
+/// `4 ε (|b| + Σ|a_j x_j|) / |a_k|` だけ緩める (上限なら足し、下限なら引く。HIGHSFIX、analysis/highsfix_20261211)。見積もりが
+/// `PROPAGATE_EPS` 以下なら (ふつうの行) 何もしない。係数の小さい列の境界は、桁落ちした残りを小さな係数で割るので真の値より締まりすぎ、
+/// それが別の小さい係数を通って整数列を動かす (fuzz_smallcoef 種 400: x8 の下限が 1.5e-8 締まりすぎ、x7 > 0 を強いて整数列 x3 が 2 -> 3、
+/// 目的が 5 悪化。種 780: 代入で係数が 2e-17 になった列に、propagate_split が下限 186 を出し、研磨の LP が目的 0.19 悪い解を返した)。
+/// 等式行の伝播 ([`propagate_equalities`]) と不等式行の伝播 ([`propagate_split`]) の両方で使う。`scale` は行の項の絶対値の和 (要るときだけ求める)。`ENOMOTO_T_PROP_ROUND_RELAX=0` で緩めない
+#[inline]
+fn relax_rounding(c: f64, upper: bool, b: f64, ak: f64, scale: impl FnOnce() -> f64) -> f64 {
+    if !c.is_finite() || tunable!("ENOMOTO_T_PROP_ROUND_RELAX", 1usize, usize) == 0 {
+        return c;
+    }
+    let sc = scale();
+    // 境界が無限の項 (伝播では締める列そのもの) は和に入れない
+    let sc = if sc.is_finite() { sc } else { 0.0 };
+    let err = 4.0 * f64::EPSILON * (b.abs() + sc) / ak.abs();
+    if !(err > PROPAGATE_EPS) {
+        return c;
+    }
+    if upper { c + err } else { c - err }
+}
+
+/// [`abs_activity`] の、読む境界が無限の項と締める列 `skip` の項を飛ばす版 ([`relax_rounding`] の尺度)。
+/// `skip` の項は候補の計算に入らない (`finite_sum - a_k bound_k` の桁落ちは [`refine_candidate`] が k を除いた和を直接求めて避ける) ので、
+/// 尺度に入れると誤差を過大に見積もる (`dominant_term_bound_avoids_cancellation`: a_k bound_k = -1e12 で下限が 0.9 緩みすぎた)
+fn finite_abs_activity(row: impl Iterator<Item = (usize, f64)>, skip: usize, lb: &[f64], ub: &[f64], upper: bool) -> f64 {
+    let mut s = 0.0f64;
+    for (j, v) in row {
+        if j == skip {
+            continue;
+        }
+        let t = if v == 0.0 { 0.0 } else if (v > 0.0) != upper { v * lb[j] } else { v * ub[j] };
+        if t.is_finite() {
+            s += t.abs();
+        }
+    }
+    s
+}
+
 /// 行の最小活動度 (`upper == false`) または最大活動度 (`upper == true`) の各項の絶対値の和 `Σ|a_j x_j|`
 /// (読む境界はすべて有限であること)。実行不能判定の相対許容誤差の基準 ([`infeas_tol`])。
 #[cold]
@@ -375,6 +428,13 @@ pub fn propagate_split(n: usize, mut lb: Vec<f64>, mut ub: Vec<f64>, mut rows: V
     let cancel_guard = tunable!("ENOMOTO_T_PROP_CANCEL_GUARD", PROP_CANCEL_GUARD, f64);
 
     if bounds_inconsistent(n, &lb, &ub) {
+        if env_str!("ENOMOTO_DEBUG_PRESOLVE_INFEAS").is_some() {
+            for j in 0..n {
+                if lb[j] > ub[j] + PROPAGATE_EPS && lb[j] > ub[j] + crossing_tol(lb[j], ub[j]) {
+                    eprintln!("PROP_INFEAS: input column {j} bounds crossed [{:e}, {:e}]", lb[j], ub[j]);
+                }
+            }
+        }
         return PropagateSplit::infeasible();
     }
 
@@ -470,14 +530,26 @@ pub fn propagate_split(n: usize, mut lb: Vec<f64>, mut ub: Vec<f64>, mut rows: V
             // 絶対形のときは同値)。
             // 余裕 `b - finite_sum_inf` が丸め誤差を越えて残る行は強制行ではないので固定しない ([`forcing_reaches`])。
             if inf_unbounded_count == 0 && finite_sum_inf >= b - PROPAGATE_EPS && forcing_reaches(b - finite_sum_inf, b, row.iter().copied(), &lb, &ub, false) {
+                // 余裕のうちで動ける列は固定しない ([`forcing_fixes`])。1 列でも残せば、下の境界の強化に回す
+                let slack = b - finite_sum_inf;
+                let scale = abs_activity(row.iter().copied(), &lb, &ub, false).max(b.abs());
+                let mut all = true;
                 for &(j, v) in &row {
                     if v > 0.0 {
-                        ub[j] = lb[j];
-                    } else {
+                        if forcing_fixes(slack, v, scale) {
+                            ub[j] = lb[j];
+                        } else {
+                            all = false;
+                        }
+                    } else if forcing_fixes(slack, v, scale) {
                         lb[j] = ub[j];
+                    } else {
+                        all = false;
                     }
                 }
-                continue;
+                if all {
+                    continue;
+                }
             }
 
             // 境界強化 (ZIB Report 16-44 §3.2): l_s は x_k の寄与を除いた最小活動度。x_k 以外に
@@ -506,6 +578,7 @@ pub fn propagate_split(n: usize, mut lb: Vec<f64>, mut ub: Vec<f64>, mut rows: V
                     // 新しい上限候補 (締めるときだけ桁落ちを見て精緻化し、判定し直す)
                     if tightens_ub(ub[k], candidate) {
                         let candidate = refine_candidate(candidate, b, aik, bound_abs, coeff, || activity_excluding(row.iter().copied(), k, &lb, &ub, false));
+                        let candidate = relax_rounding(candidate, true, b, aik, || finite_abs_activity(row.iter().copied(), k, &lb, &ub, false));
                         if tightens_ub(ub[k], candidate) {
                             significant |= significant_change(ub[k], candidate, limit.sig_reltol);
                             ub[k] = candidate;
@@ -516,6 +589,7 @@ pub fn propagate_split(n: usize, mut lb: Vec<f64>, mut ub: Vec<f64>, mut rows: V
                     // 新しい下限候補
                     if tightens_lb(lb[k], candidate) {
                         let candidate = refine_candidate(candidate, b, aik, bound_abs, coeff, || activity_excluding(row.iter().copied(), k, &lb, &ub, false));
+                        let candidate = relax_rounding(candidate, false, b, aik, || finite_abs_activity(row.iter().copied(), k, &lb, &ub, false));
                         if tightens_lb(lb[k], candidate) {
                             significant |= significant_change(lb[k], candidate, limit.sig_reltol);
                             lb[k] = candidate;
@@ -868,8 +942,16 @@ pub fn propagate_equalities(a: &FaerCsr, b: &[f64], lb: &mut [f64], ub: &mut [f6
                     forcing_seen[i] = true;
                     res.forcing_rows += 1;
                 }
+                // 余裕のうちで動ける列は固定しない ([`forcing_fixes`])。1 列でも残せば、下の境界の強化に回す
+                let slack = bi - finite_sum_inf;
+                let scale = abs_activity(csr_row_iter(a, i), lb, ub, false).max(bi.abs());
+                let mut all = true;
                 for (j, v) in csr_row_iter(a, i) {
                     if v == 0.0 {
+                        continue;
+                    }
+                    if !forcing_fixes(slack, v, scale) {
+                        all = false;
                         continue;
                     }
                     if lb[j] < ub[j] {
@@ -883,7 +965,9 @@ pub fn propagate_equalities(a: &FaerCsr, b: &[f64], lb: &mut [f64], ub: &mut [f6
                         lb[j] = ub[j];
                     }
                 }
-                continue;
+                if all {
+                    continue;
+                }
             }
             // 上側の強制: 対称に、全項が最大活動度側の境界。
             if sup_unbounded.is_empty() && finite_sum_sup <= bi + PROPAGATE_EPS && forcing_reaches(finite_sum_sup - bi, bi, csr_row_iter(a, i), lb, ub, true) {
@@ -891,8 +975,15 @@ pub fn propagate_equalities(a: &FaerCsr, b: &[f64], lb: &mut [f64], ub: &mut [f6
                     forcing_seen[i] = true;
                     res.forcing_rows += 1;
                 }
+                let slack = finite_sum_sup - bi;
+                let scale = abs_activity(csr_row_iter(a, i), lb, ub, true).max(bi.abs());
+                let mut all = true;
                 for (j, v) in csr_row_iter(a, i) {
                     if v == 0.0 {
+                        continue;
+                    }
+                    if !forcing_fixes(slack, v, scale) {
+                        all = false;
                         continue;
                     }
                     if lb[j] < ub[j] {
@@ -906,7 +997,9 @@ pub fn propagate_equalities(a: &FaerCsr, b: &[f64], lb: &mut [f64], ub: &mut [f6
                         ub[j] = lb[j];
                     }
                 }
-                continue;
+                if all {
+                    continue;
+                }
             }
             // 桁落ち判定の係数 (`refine_candidate` 参照)
             let coeff = cancel_coeff(row_len, cancel_guard);
@@ -933,6 +1026,7 @@ pub fn propagate_equalities(a: &FaerCsr, b: &[f64], lb: &mut [f64], ub: &mut [f6
                     if aik > 0.0 {
                         if tightens_ub(ub[k], candidate) {
                             let candidate = refine_candidate(candidate, bi, aik, bound_abs, coeff, || activity_excluding(csr_row_iter(a, i), k, lb, ub, false));
+                            let candidate = relax_rounding(candidate, true, bi, aik, || finite_abs_activity(csr_row_iter(a, i), k, lb, ub, false));
                             if tightens_ub(ub[k], candidate) {
                                 significant |= significant_change(ub[k], candidate, limit.sig_reltol);
                                 ub[k] = candidate;
@@ -942,6 +1036,7 @@ pub fn propagate_equalities(a: &FaerCsr, b: &[f64], lb: &mut [f64], ub: &mut [f6
                         }
                     } else if tightens_lb(lb[k], candidate) {
                         let candidate = refine_candidate(candidate, bi, aik, bound_abs, coeff, || activity_excluding(csr_row_iter(a, i), k, lb, ub, false));
+                        let candidate = relax_rounding(candidate, false, bi, aik, || finite_abs_activity(csr_row_iter(a, i), k, lb, ub, false));
                         if tightens_lb(lb[k], candidate) {
                             significant |= significant_change(lb[k], candidate, limit.sig_reltol);
                             lb[k] = candidate;
@@ -964,6 +1059,7 @@ pub fn propagate_equalities(a: &FaerCsr, b: &[f64], lb: &mut [f64], ub: &mut [f6
                     if aik > 0.0 {
                         if tightens_lb(lb[k], candidate) {
                             let candidate = refine_candidate(candidate, bi, aik, bound_abs, coeff, || activity_excluding(csr_row_iter(a, i), k, lb, ub, true));
+                            let candidate = relax_rounding(candidate, false, bi, aik, || finite_abs_activity(csr_row_iter(a, i), k, lb, ub, true));
                             if tightens_lb(lb[k], candidate) {
                                 significant |= significant_change(lb[k], candidate, limit.sig_reltol);
                                 lb[k] = candidate;
@@ -973,6 +1069,7 @@ pub fn propagate_equalities(a: &FaerCsr, b: &[f64], lb: &mut [f64], ub: &mut [f6
                         }
                     } else if tightens_ub(ub[k], candidate) {
                         let candidate = refine_candidate(candidate, bi, aik, bound_abs, coeff, || activity_excluding(csr_row_iter(a, i), k, lb, ub, true));
+                        let candidate = relax_rounding(candidate, true, bi, aik, || finite_abs_activity(csr_row_iter(a, i), k, lb, ub, true));
                         if tightens_ub(ub[k], candidate) {
                             significant |= significant_change(ub[k], candidate, limit.sig_reltol);
                             ub[k] = candidate;
@@ -1102,7 +1199,11 @@ mod eqprop_tests {
         let mut ub = vec![2e8, 1.0];
         let res = propagate_equalities(&a, &b, &mut lb, &mut ub, 1);
         assert!(!res.infeasible);
-        assert_eq!((lb[0], ub[0], lb[1], ub[1]), (1e8, 1e8, 0.0, 0.0));
+        // x0 は 1e8 に固定する。x1 (係数 1) は行の丸め誤差 4ε·1e8 ≈ 9e-8 の分だけ動けるので固定せず、境界の強化で
+        // [0, 1e-7] 以内に締める ([`forcing_fixes`]、HIGHSFIX。以前は x1 = 0 に固定していた)
+        // (x0 の値は 1e8 か、行から締めた 1e8 - 1e-7 の丸め。どちらも相対 1e-15 の差)
+        assert!(lb[0] == ub[0] && (lb[0] - 1e8).abs() <= 1e-7, "lb={lb:?} ub={ub:?}");
+        assert!(lb[1] == 0.0 && ub[1] <= 1e-7, "lb={lb:?} ub={ub:?}");
         // 相対 1e-6 のはみ出しは実行不能
         let b = vec![1e8 * (1.0 - 1e-6)];
         let mut lb = vec![1e8, 0.0];

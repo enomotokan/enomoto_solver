@@ -13,12 +13,12 @@ LCG を全部切った腕 (アブレーション) も並べる。**ここでは�
 | `def` | BUILD の既定 (環境変数なし) | 1T・4T |
 | `nolcg` | BUILD の既定から LCG 関係の印を全部切った形 (1.1 節) | 1T・4T |
 | `v021` | PyPI の enomoto-solver 0.2.1 の既定。別の venv `<repo>/.v021env`、wheel は枝 wheels-v021 のもの (PyPI からは入れない。rel240c と同じ) | 1T・4T |
-| `highs` | HiGHS 1.15.1 (highspy)。`run_miplib_benchmark.py --worker-highs`: threads、`mip_rel_gap = 0`、parallel は既定の choose | 1T・4T |
+| `highs` | HiGHS 1.16.1 (highspy)。`run_miplib_benchmark.py --worker-highs`: threads、`mip_rel_gap = 0`、parallel は既定の choose (1.16 では 4T で木が複数スレッド、1.2 節) | 1T・4T |
 | `scip` | SCIP 10.0.2 (pyscipopt 6.3.0、SoPlex 同梱)。`--worker-scip`: 逐次、`limits/gap = 0`、`randomization/randomseedshift = 種` | 1T だけ |
 
 - HiGHS・SCIP の設定は analysis/vshighs_20261117・analysis/vsscip_20261117 (gap240 が使った結果) と同じ worker・同じ値。
-  - HiGHS の threads は 1T なら 1、4T なら 4。1.15.1 は parallel=choose のままでは木の探索が 1 本 (`run_miplib_benchmark.py` の注記)。
-    vshighs と同じにするため、`ENOMOTO_BENCH_HIGHS_PARALLEL` は付けない。
+  - HiGHS の threads は 1T なら 1、4T なら 4。`ENOMOTO_BENCH_HIGHS_PARALLEL` は付けない (parallel は既定の choose)。
+    1.16 では choose で 4T の木が複数スレッドになるので、4T の HiGHS は vshighs (1.15.1、木は 1 本) とは条件が違う (1.2 節)。
   - SCIP は既定で逐次なので 1T だけ。vsscip と同じく、当方の 1T と比べる。
 - 1 問あたり 9 回 (1T 5 腕 + 4T 4 腕)、計 2160 回。nolcg を外すなら `plan.py K --no-nolcg` で 1680 回。
 
@@ -44,6 +44,26 @@ LCG を全部切った腕 (アブレーション) も並べる。**ここでは�
 - **未確認**:
   - `LCGBANK=0` では、hy_metrics_on による退化度などの数え (solver.rs:16779・21326・24756) も止まる。数えるだけで道筋は変えないと見ている。
 
+### 1.2 HiGHS を 1.16.1 にそろえた (2026-12-10、HEAD5 の依頼・利用者の承認)
+
+- 理由: 1.15.1 には前処理の誤りがある (fuzz_domcol 種 2880 で 5.959 を Optimal と返す。1.16.1 では正しく 5.6298)。
+  リリースノートでも 1.16.0・1.16.1 に MIP の正しさの直しが多い (「誤った infeasible」「最適でない解を optimal」の直し、カット・衝突解析・前処理など)。
+- 1.16 での並列の扱い (HiGHS のリリースノート v1.16.0 "Parallelism"):
+  - 「1.15 で入った並列の MIP ソルバーが既定で有効になった。`parallel` を "off" にしない限り、分枝限定の木を複数のスレッドで探す」。
+    なので worker の設定 (threads、parallel は既定の choose) のままで、**4T の HiGHS は木を 4 スレッドで探す** (1.15.1 では 1 本だった)。
+    1T は threads = 1 なので逐次のまま。
+  - 「HiGHS は動ける物理コアごとに 1 スレッドを使う (OS の affinity mask を守る)」。worker は threads を明示するので上限は 1 か 4。
+    4T で実際に何本になるかを `ENOMOTO_BENCH_HIGHS_LOG=1` で 1 問を 4T で解いてログで見た (下)。台の物理コアが 4 より少なければ本数が減りうる。
+    - 確かめた (2026-12-10、HEAD5 の台。`lscpu` は 4 vCPU・Socket 1・Core(s) per socket 4・Thread(s) per core 1 で、計測の台と同じ):
+      highspy 1.16.1 で threads = 4 の MIP のログは
+      `Running HiGHS 1.16.1 (git hash: ae2dc9e)`、
+      `Thread count: 4 available cores, 4 logical processors, using up to 4 workers across 4 threads.`。
+      **4T は 4 本で回る。** (Gm3w の台では highspy 1.16.1 を入れることが許可されず、HEAD5 の台で確かめた。)
+  - `threads`・`parallel`・`time_limit` は 1.16.1 でもあり、意味は同じ (`parallel` は choose (既定)・on・off、`threads` は 0 で自動)。
+    `mip_rel_gap` はリリースノートに改名・削除の記述なし (読んだ範囲。オプションの一覧の頁は読めていない)。
+- 4T の HiGHS の値は、vshighs_20261117・rel240c (1.15.1、木 1 本) と比べられない。1T の HiGHS も版の違い (誤りの直し・速さ) がある。
+- `ENOMOTO_BENCH_HIGHS_PARALLEL=off` を付ければ 4T でも木は 1 本になる (1.15.1 の 4T に近い形。腕として要るなら cfg.py に足す)。
+
 ## 2. 手順
 
 1. **BUILD を決める**: 統合が一区切りついた先端のコミットを `cfg.py` の `BUILD` に書き (40 桁)、`plan.py K` で `shards.json` を作ってコミット・push する。
@@ -60,7 +80,8 @@ git diff --stat <BUILD> -- src python Cargo.toml Cargo.lock pyproject.toml   # �
 ln -s /home/user/enomoto_solver/.miplib_cache .miplib_cache
 # 3. ビルドと確かめ
 pip install -e .
-python -c "import highspy, importlib.metadata as m; print(m.version('highspy'))"          # 1.15.1
+pip install highspy==1.16.1                                    # 比較先の HiGHS をそろえる (enomoto-solver ではないので PyPI から入れてよい)
+python -c "import highspy, importlib.metadata as m; print(m.version('highspy'))"          # 1.16.1
 python -c "import pyscipopt as s; m = s.Model(); print(s.__version__, m.getMajorVersion(), m.getMinorVersion(), m.getTechVersion())"   # 6.3.0 10 0 2
 python analysis/protoscreen_20261124/check_default.py          # 「全部一致」
 # 4. PyPI 0.2.1 を別の venv に入れる (PyPI から enomoto-solver を取らない)
@@ -68,14 +89,14 @@ git fetch origin wheels-v021
 git show FETCH_HEAD:enomoto_solver-0.2.1-cp39-abi3-manylinux_2_28_x86_64.whl > /tmp/enomoto_solver-0.2.1-cp39-abi3-manylinux_2_28_x86_64.whl
 sha256sum /tmp/enomoto_solver-0.2.1-cp39-abi3-manylinux_2_28_x86_64.whl   # 50372d9388e7f685252dad0057679f9136161410e9c8d7464d4b1f2513751d3f
 python3 -m venv --system-site-packages .v021env && .v021env/bin/pip install --no-index /tmp/enomoto_solver-0.2.1-cp39-abi3-manylinux_2_28_x86_64.whl
-#   --system-site-packages: 0.2.1 の worker (enomoto_solver.benchmark_highs) は import highspy をするので、system の highspy 1.15.1 を見せる
+#   --system-site-packages: 0.2.1 の worker (enomoto_solver.benchmark_highs) は import highspy をするので、system の highspy 1.16.1 を見せる
 #   (venv の enomoto_solver 0.2.1 が system の今の版より先に読まれる。run.py が e.__file__ に .v021env があるかを確かめる)。
-#   scripts/setup_pypi.sh 0.2.1 <wheel> でもよい (こちらは venv に highspy==1.15.1 を PyPI から入れる)
+#   scripts/setup_pypi.sh 0.2.1 <wheel> でもよい (こちらは venv に highspy==1.16.1 を PyPI から入れる)
 # 5. 計測 (2 時間の上限で止まったら同じコマンドで回し直す。setsid・nohup は使わない)
 timeout 6900 python analysis/rel240d_20261209/run.py K         # → analysis/rel240d_20261209/res_sK.jsonl (作業木の中)
 ```
 - run.py は始めに、入っている enomoto_solver のチェックアウトの src・python・Cargo.*・pyproject.toml が BUILD と同じか (道は `:/src` の形)、
-  0.2.1 の venv・highspy 1.15.1・pyscipopt 6.3.0 / SCIP 10.0.2 かを確かめ、違えば止まる。
+  0.2.1 の venv・highspy 1.16.1・pyscipopt 6.3.0 / SCIP 10.0.2 かを確かめ、違えば止まる。
 - 計測の途中でビルドし直さない。作業木の src・python を変える取り込みもしない。ソルバーは同時に 1 つ。
 - 結果の取り込み・台の再起動・取り直し (`--retake=印`)・手伝い (`takeover.json`、`--tail`) は rel240c と同じ。
   手伝いは、渡された回を問題の組ごとに終わりから逆順に回す。
