@@ -52,3 +52,10 @@ P58 1T の決定性 58 問とも一致 (res_detfin_a/b.jsonl)、fuzz 1T・4T は
 - res_detrr2_a/b.jsonl: RR2=me で P58 1T を 2 回。57/58 一致 (p200x1188c・swath1 は直った)。残る timtab1 は再スタート (11.8 秒) の後の木の中で分かれる
   (2 回とも最適 764772、ノード 24089 / 24600)。木のノードの区切りの LCGBANK と固定整数の LP の順が入れ替わる。調べ中。
 - fuzz_rr2_t1/t4.out: RR2=me の fuzz (highspy 1.16.1)。種 134・1103 の REFBAD のほか bad 0。
+
+## ENUM_ADAPT の時計を手間で数える (2026-12-11、9985ac2ef)
+
+- 1 スレッド (DET1T k) では、列挙の途中の止め (ENUM_ADAPT s) と周ごとの判定の秒を、壁時計ではなく手間の秒で数える。複数スレッドと DET1T k 以外の道は前のまま。
+- res_detenum_a/b.jsonl: P58 1T (種 1、60 秒) を 2 回。両方で解けた問題は、ノード数・目的値・最初の解がすべて一致。前に ENUM_ADAPT s で分かれていた physiciansched6-2 もそろった。
+  ずれたのは時間切れの問題と、60 秒の際で片方だけ解けた h80x6320d・mc11・30n20b8・timtab1 (時間の上限そのものが壁時計)。
+- fuzz_enum_t1/t4.out: 本当の 1T・4T とも bad 0 (fuzz_tiny の refbad 1 のみ)。check_default 一致、cargo test 521 通過。
