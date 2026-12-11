@@ -62,6 +62,7 @@ pub(crate) mod localmip;
 pub(crate) mod lsunify;
 pub(crate) mod fjsub;
 mod heuristics;
+pub(crate) mod origchk;
 mod t1primal;
 mod hybrid;
 mod sideflow;
@@ -925,7 +926,8 @@ pub fn solve_mip(
         seed: settings.seed.unwrap_or(d.seed),
         ..d
     };
-    let params = MipParams { tl_base: params.time_limit, ..params };
+    // 元の問題の空間で暫定解を確かめる鎖の番号 ([`origchk`]、HIGHSFIX)
+    let params = MipParams { tl_base: params.time_limit, chain_id: origchk::new_id(), ..params };
     // 診断用 (`ENOMOTO_MIP_DEBUG_AS_SUBMIP`): 書き出したサブ MIP (`ENOMOTO_MIP_SUBMIP_DUMP`) を、根のサブ MIP と同じ形
     // (入れ子の深さ 1・1 スレッド・ギャップ 1e-4) で解く。打ち切り値は `ENOMOTO_MIP_CUTOFF` で与える
     let params = if env_str!("ENOMOTO_MIP_DEBUG_AS_SUBMIP").is_some() {
@@ -1251,11 +1253,13 @@ pub fn solve_mip(
             if polish_strict_mode() >= 2 && (solver::end_diag() || params.verbose || env_str!("ENOMOTO_MIP_POLISH_STATS").is_some()) {
                 use std::sync::atomic::Ordering;
                 eprintln!(
-                    "MIP: POLISH_STRICT=2: incumbent polishes {} (replaced {}), {:.3}s",
+                    "MIP: POLISH_STRICT=2: incumbent polishes {} (replaced {}), {:.3}s; polished on acceptance (POLISH_NEED) {}",
                     INC_POLISH[0].load(Ordering::Relaxed),
                     INC_POLISH[1].load(Ordering::Relaxed),
-                    INC_POLISH[2].load(Ordering::Relaxed) as f64 / 1e9
+                    INC_POLISH[2].load(Ordering::Relaxed) as f64 / 1e9,
+                    NEED_POLISH[0].load(Ordering::Relaxed)
                 );
+                eprintln!("{}", origchk::stats_line());
             }
             if r.status == MipStatus::Optimal {
                 r.best_bound = z;
@@ -1355,6 +1359,43 @@ fn max_violation(p: &MipProblem, x: &[f64]) -> f64 {
     }
     v
 }
+
+/// 受け取る暫定解 `x` (漏れの見積り `est`) を、返す前の 1 回だけの研磨 (`ENOMOTO_MIP_POLISH_FINAL`) の既定でもこの場で研磨するか
+/// (HIGHSFIX、analysis/highsfix_20261211、利用者の判断 2026-12-11)。新しい閾値を置かず、丸めの量そのもので決める:
+/// 漏れの見積りが目的値の計算の丸め `4 ε (|定数| + Σ|c_j x_j|)` を越える、またはある行・境界の違反がその行の計算の丸め
+/// `4 ε (|右辺| + Σ|a_j x_j|)` を越える (許容の内でも、丸めでは説明できない破れがある) とき。どちらでもない解 (LP の頂点をそのまま
+/// 取った解など、ふつうの問題のほとんど) は以前どおり研磨しない。`ENOMOTO_T_POLISH_NEED=0` で使わない
+pub(super) fn needs_polish(p: &MipProblem, x: &[f64], est: f64) -> bool {
+    if tunable!("ENOMOTO_T_POLISH_NEED", 1usize, usize) == 0 {
+        return false;
+    }
+    let eps4 = 4.0 * f64::EPSILON;
+    let obj_mag = p.offset.abs() + (0..p.n).map(|j| (p.cost[j] * x[j]).abs()).sum::<f64>();
+    if est > eps4 * obj_mag {
+        return true;
+    }
+    for j in 0..p.n {
+        if x[j] < p.col_lo[j] - eps4 * p.col_lo[j].abs() || x[j] > p.col_up[j] + eps4 * p.col_up[j].abs() {
+            return true;
+        }
+    }
+    for i in 0..p.m {
+        let (mut act, mut mag) = (0.0f64, 0.0f64);
+        for &(j, a) in &p.rows[i] {
+            act += a * x[j];
+            mag += (a * x[j]).abs();
+        }
+        let lo = p.row_lo[i];
+        let up = p.row_up[i];
+        if (lo.is_finite() && act < lo - eps4 * (lo.abs() + mag)) || (up.is_finite() && act > up + eps4 * (up.abs() + mag)) {
+            return true;
+        }
+    }
+    false
+}
+
+/// [`needs_polish`] の集計: [0] 受け取る場で研磨した解の数
+pub(super) static NEED_POLISH: [std::sync::atomic::AtomicU64; 1] = [const { std::sync::atomic::AtomicU64::new(0) }; 1];
 
 /// 最小化形の目的値 (定数項込み) を誤差補償つきの和で計算する。
 fn exact_objective(p: &MipProblem, x: &[f64]) -> f64 {
@@ -4691,6 +4732,8 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
             }
             // `ENOMOTO_MIP_RENS_RESUME`: 一時停止できるサブ MIP なら、一時停止のときの結果を元の問題の空間に戻す手続きを置く
             let ps = std::rc::Rc::new((postsolve, scaling));
+            // 元の問題の空間で暫定解を確かめる鎖 ([`origchk`]): この段の前処理前の問題と後処理。成分の求解・HNF の置き換えは戻せないので壁
+            let _oc = if params.submip { origchk::Guard::none() } else { origchk::push_level(params.chain_id, p, Some((&ps.0, &ps.1)), !compsplit::in_child() && hnf_subst_map.is_empty()) };
             install_resume_hook(p, params, Some(ps.clone()));
             let _mem3 = Mem3Level::push(p, &params, Some(ps.clone()));
             if HNF_PENDING.with(|f| f.replace(false)) {
@@ -4824,6 +4867,14 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
             // 再スタート後の求解が暫定解なしで終わる mzzv42z。analysis/bound_inf_20261021.md)
             // `ENOMOTO_MIP_LATE_NO_RESOLVE`: 時間を使い切っていれば前処理なしで解き直さない (解き直しは根の LP を解くだけで時間切れに
             // なり、時間の上限を 0.3-0.45 秒超えていた: uccase12 の再スタートの後。analysis/overrun_20261023.md)。下界はそのまま
+            // HIGHSFIX ([`origchk`]): 木が解なしで終わり、元の問題での確かめで暫定解にしなかった解があれば、前処理の後の問題が元の問題と
+            // 食い違うとみて前処理なしで解き直す (確かめの前は、その解を暫定解にして、後処理した解が実行不能なので解き直していた)
+            if ok && r.x.is_none() && !params.submip && origchk::rejected(params.chain_id) {
+                if params.verbose {
+                    eprintln!("MIP: ORIGCHK: no incumbent and some solutions were rejected in the original problem; solving without presolve");
+                }
+                ok = false;
+            }
             if !ok && r.status == MipStatus::TimeLimit && remaining(params).time_limit <= 0.0 && env_def!("ENOMOTO_MIP_LATE_NO_RESOLVE", "1").is_some() {
                 if params.verbose {
                     eprintln!("MIP: no time left; not re-solving without presolve");
@@ -4861,6 +4912,7 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
             if outer_first(&params) && diag_predump_on() {
                 diag_predump(Some((p, &[], &vec![1.0; p.n])), "none", t_pre.elapsed().as_secs_f64(), crate::ticks::total() - tk_pre, false);
             }
+            let _oc = if params.submip { origchk::Guard::none() } else { origchk::push_level(params.chain_id, p, None, !compsplit::in_child()) };
             install_resume_hook(p, params, None);
             let _mem3 = Mem3Level::push(p, &params, None);
             let r = solver::solve(p, remaining(params));
@@ -15455,6 +15507,17 @@ fn dominated_binary_fixings_with(prob: &MipProblem, pred: bool) -> Vec<(usize, f
     dominated_binary_fixings_b(prob, &prob.col_lo, &prob.col_up, pred)
 }
 
+/// 支配された 0-1 列の固定 ([`dominated_binary_fixings_b`] の `worst_case_ok`) で、最悪の場合の活動が行の右辺 `rhs` を越えてよい量
+/// (HIGHSFIX、analysis/highsfix_20261211)。絶対の 1e-9 と、活動の計算の丸め誤差 `4 ε (|rhs| + |活動|)` だけ。従来の `1e-9 (1 + |rhs|)` は
+/// 右辺 2e9 の行で 2 単位のはみ出しを通し、x4 = 0 の固定で最適解を切った (fuzz_smallcoef 種 340: −1019 → −1015)。
+/// DUALEQ のはみ出しの許容 (`ENOMOTO_T_DUALEQ_ABS`) と同じ形。`ENOMOTO_T_DOMCOL_WORST_ABS=0` で従来の判定
+fn domcol_worst_tol(rhs: f64, act: f64) -> f64 {
+    if tunable!("ENOMOTO_T_DOMCOL_WORST_ABS", 1usize, usize) == 0 {
+        return 1e-9 * (1.0 + rhs.abs());
+    }
+    1e-9 + 4.0 * f64::EPSILON * (rhs.abs() + act)
+}
+
 /// [`dominated_binary_fixings_with`] の本体で、列の境界を `clo`・`cup` で与えるもの (`ENOMOTO_MIP_EFFFIX` の `d`: 同じ列の固定を入れた問題を
 /// 丸ごと写さず、境界だけを写して渡す)
 fn dominated_binary_fixings_b(prob: &MipProblem, clo: &[f64], cup: &[f64], pred: bool) -> Vec<(usize, f64)> {
@@ -15595,7 +15658,8 @@ fn dominated_binary_fixings_b(prob: &MipProblem, clo: &[f64], cup: &[f64], pred:
                 if mx_inf[i] > 0 {
                     return false;
                 }
-                if mx[i] - ju - ku + fixed_act > prob.row_up[i] + 1e-9 * (1.0 + prob.row_up[i].abs()) {
+                let act = mx[i] - ju - ku + fixed_act;
+                if act > prob.row_up[i] + domcol_worst_tol(prob.row_up[i], mx[i].abs().max(act.abs())) {
                     return false;
                 }
             }
@@ -15603,7 +15667,8 @@ fn dominated_binary_fixings_b(prob: &MipProblem, clo: &[f64], cup: &[f64], pred:
                 if mn_inf[i] > 0 {
                     return false;
                 }
-                if mn[i] - jl - kl + fixed_act < prob.row_lo[i] - 1e-9 * (1.0 + prob.row_lo[i].abs()) {
+                let act = mn[i] - jl - kl + fixed_act;
+                if act < prob.row_lo[i] - domcol_worst_tol(prob.row_lo[i], mn[i].abs().max(act.abs())) {
                     return false;
                 }
             }

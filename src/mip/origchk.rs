@@ -1,0 +1,260 @@
+//! 暫定解を元の問題の空間で確かめる (HIGHSFIX、analysis/highsfix_20261211、利用者の判断 2026-12-11)。
+//!
+//! 前処理は許容の内で問題を少し緩めることがあり、前処理の後の問題 (木の問題) では違反のない解が、元の問題へ戻すと許容の内でも
+//! 丸めでは説明できない量だけ行を破ることがある (fuzz_smallcoef 種 1111: 木の問題で違反 0 の −16.999 が、元の問題では行 1 を
+//! 絶対 4.6e-4 破り、元の問題で研磨すると 99981。この解が暫定解として木を刈り、正しい −12.999 を失った)。
+//!
+//! 外側の求解 (サブ MIP でない) ごとに番号 ([`super::solver::MipParams::chain_id`]) を振り、前処理の段ごとに「その段の前処理前の問題と、
+//! 後処理の手順・尺度」を、再スタートで固定列を落とした問題を解くときは「展開 (落とした列を戻す)」を、番号ごとの鎖に積む。
+//! 受け取る暫定解は鎖を内側から外側へたどって元の問題の点に戻し ([`to_orig`])、元の問題での違反 (行の尺度で割った相対) が木の問題での違反に
+//! 丸めを足した量を越えるときだけ、元の問題で研磨する ([`check`])。研磨して実行可能ならその値で比べ、直らなければ暫定解にしない。
+//! 写しが確かでないとき (成分の求解・HNF の置き換え・列の数が合わない・目的値が合わない) は確かめずに受け取る (以前の動き)。
+//! 鎖は全体の表に置くので、木を分け合うほかのスレッドからも読める。`ENOMOTO_T_MIP_ORIGCHK=0` で使わない。
+
+use super::problem::MipProblem;
+use crate::presolve::scaling::Scaling;
+use crate::presolve::PostsolveStep;
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
+
+/// 鎖の 1 つの環 (外側から内側の順に積む)
+#[derive(Clone)]
+enum Link {
+    /// 前処理の段: その段の前処理前の問題と、後処理の手順・尺度 (前処理しなかった段は `None`)
+    Level { p: Arc<MipProblem>, ps: Option<Arc<(Vec<PostsolveStep>, Scaling)>> },
+    /// 再スタートで固定列を落とした問題: 落とした問題の列 `k` は外側の列 `keep[k]`、ほかの列は `base` の値
+    Expand { base: Arc<Vec<f64>>, keep: Arc<Vec<usize>> },
+    /// ここから内側は元の空間へ戻せない (成分の求解・HNF の置き換えなど)
+    Barrier,
+}
+
+static NEXT_ID: AtomicU64 = AtomicU64::new(1);
+/// 求解の番号ごとの、確かめで暫定解にしなかった解の数 ([`rejected`])
+fn rejects() -> &'static Mutex<HashMap<u64, u64>> {
+    static R: OnceLock<Mutex<HashMap<u64, u64>>> = OnceLock::new();
+    R.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// 求解 `id` で、確かめで暫定解にしなかった解があったか。木が解なしで終わったとき、前処理の後の問題が元の問題と食い違う
+/// (前処理の誤り) とみて、前処理なしで解き直す合図にする (以前は暫定解として受け取り、後処理した解が元の問題で実行不能なので
+/// 前処理なしで解き直していた。fuzz_smallcoef 種 28)
+pub(crate) fn rejected(id: u64) -> bool {
+    id != 0 && rejects().lock().unwrap().get(&id).is_some_and(|&n| n > 0)
+}
+fn chains() -> &'static Mutex<HashMap<u64, Vec<Link>>> {
+    static C: OnceLock<Mutex<HashMap<u64, Vec<Link>>>> = OnceLock::new();
+    C.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// 集計: [0] 確かめた解, [1] 元の問題で丸めを越えて破り研磨した解, [2] 研磨して値を取り替えた解, [3] 直らず暫定解にしなかった解,
+/// [4] 写しが確かでなく確かめなかった解, [5] 確かめにかかった時間 (ナノ秒)
+pub(crate) static STATS: [AtomicU64; 6] = [const { AtomicU64::new(0) }; 6];
+
+pub(crate) fn on() -> bool {
+    tunable!("ENOMOTO_T_MIP_ORIGCHK", 1usize, usize) != 0
+}
+
+/// 外側の求解の番号を振る (0 は「確かめない」)
+pub(crate) fn new_id() -> u64 {
+    if on() {
+        NEXT_ID.fetch_add(1, Ordering::Relaxed)
+    } else {
+        0
+    }
+}
+
+/// 鎖に環を積み、落ちるときに降ろす。番号 0 (確かめない) なら何もしない
+pub(crate) struct Guard(u64);
+impl Guard {
+    /// 何も積まない
+    pub(crate) fn none() -> Guard {
+        Guard(0)
+    }
+}
+impl Drop for Guard {
+    fn drop(&mut self) {
+        if self.0 != 0 {
+            let mut c = chains().lock().unwrap();
+            if let Some(v) = c.get_mut(&self.0) {
+                v.pop();
+                if v.is_empty() {
+                    c.remove(&self.0);
+                }
+            }
+        }
+    }
+}
+fn push(id: u64, l: Link) -> Guard {
+    if id == 0 {
+        return Guard(0);
+    }
+    chains().lock().unwrap().entry(id).or_default().push(l);
+    Guard(id)
+}
+
+/// 前処理の段を積む (`p` はその段の前処理前の問題)。`mappable` が偽なら (成分の求解・HNF の置き換えなど) 壁を積む
+pub(crate) fn push_level(id: u64, p: &MipProblem, ps: Option<(&[PostsolveStep], &Scaling)>, mappable: bool) -> Guard {
+    if id == 0 {
+        return Guard(0);
+    }
+    if !mappable {
+        return push(id, Link::Barrier);
+    }
+    push(id, Link::Level { p: Arc::new(p.clone()), ps: ps.map(|(s, sc)| Arc::new((s.to_vec(), sc.clone()))) })
+}
+
+/// 再スタートで固定列を落とした問題の展開を積む
+pub(crate) fn push_expand(id: u64, base: &[f64], keep: &[usize]) -> Guard {
+    if id == 0 {
+        return Guard(0);
+    }
+    push(id, Link::Expand { base: Arc::new(base.to_vec()), keep: Arc::new(keep.to_vec()) })
+}
+
+/// 木の問題の点 `x` を元の問題の点に戻す。戻せなければ `None`
+fn to_orig(id: u64, x: &[f64]) -> Option<(Arc<MipProblem>, Vec<f64>)> {
+    let chain = chains().lock().unwrap().get(&id)?.clone();
+    let mut x = x.to_vec();
+    let mut orig: Option<Arc<MipProblem>> = None;
+    for l in chain.iter().rev() {
+        match l {
+            Link::Barrier => return None,
+            Link::Level { p, ps } => {
+                if let Some(ps) = ps {
+                    for step in ps.0.iter().rev() {
+                        step.apply(&mut x);
+                    }
+                    x = crate::presolve::scaling::unscale_x(&ps.1, &x);
+                }
+                if x.len() != p.n {
+                    return None;
+                }
+                // 解を返すときの後処理と同じく、境界の外に出た列を境界へ切り詰める ([`super::postsolve_clip`])
+                if ps.is_some() {
+                    super::postsolve_clip(p, &mut x, false);
+                }
+                orig = Some(p.clone());
+            }
+            Link::Expand { base, keep } => {
+                if x.len() != keep.len() {
+                    return None;
+                }
+                let mut y = base.as_ref().clone();
+                for (k, &j) in keep.iter().enumerate() {
+                    *y.get_mut(j)? = x[k];
+                }
+                x = y;
+            }
+        }
+    }
+    // 一番外の環は前処理の段 (元の問題) でなければならない
+    match chain.first() {
+        Some(Link::Level { .. }) => orig.map(|p| (p, x)),
+        _ => None,
+    }
+}
+
+/// 点 `x` の `p` での最大の違反を、行の尺度 `max(|右辺|, Σ|a_j x_j|)` (境界は `max(|境界|, |x_j|)`) で割った相対で
+fn rel_viol(p: &MipProblem, x: &[f64]) -> f64 {
+    let mut v = 0.0f64;
+    for j in 0..p.n {
+        let d = (p.col_lo[j] - x[j]).max(x[j] - p.col_up[j]);
+        if d > 0.0 {
+            let sc = p.col_lo[j].abs().max(p.col_up[j].abs()).max(x[j].abs());
+            v = v.max(if sc > 0.0 && sc.is_finite() { d / sc } else { d });
+        }
+    }
+    for i in 0..p.m {
+        let (mut a, mut mag) = (0.0f64, 0.0f64);
+        for &(j, c) in &p.rows[i] {
+            a += c * x[j];
+            mag += (c * x[j]).abs();
+        }
+        let d = (p.row_lo[i] - a).max(a - p.row_up[i]);
+        if d > 0.0 {
+            let sc = mag.max(if p.row_lo[i].is_finite() { p.row_lo[i].abs() } else { 0.0 }).max(if p.row_up[i].is_finite() { p.row_up[i].abs() } else { 0.0 });
+            v = v.max(if sc > 0.0 { d / sc } else { d });
+        }
+    }
+    v
+}
+
+/// 確かめの結果
+pub(crate) enum Check {
+    /// 元の問題でも破れは丸めの内 (または確かめなかった): そのまま受け取る
+    Ok,
+    /// 元の問題で研磨した値 (最小化形、木の問題と同じ目的) で比べる
+    Raised(f64),
+    /// 元の問題で研磨しても直らない: 暫定解にしない
+    Reject,
+}
+
+/// 木の問題 `tp` の暫定解 `x` (目的値 `z`) を、求解の番号 `id` の鎖で元の問題に戻して確かめる
+pub(crate) fn check(id: u64, tp: &MipProblem, x: &[f64], z: f64) -> Check {
+    if id == 0 || !on() {
+        return Check::Ok;
+    }
+    let t = std::time::Instant::now();
+    let r = check_inner(id, tp, x, z);
+    if env_str!("ENOMOTO_DEBUG_ORIGCHK").is_some() {
+        if let Some((op, xo)) = to_orig(id, x) {
+            eprintln!("ORIGCHK: mapped: obj {:.10e} rel viol tree {:.3e} orig {:.3e} feasible {}", op.objective(&xo), rel_viol(tp, x), rel_viol(&op, &xo), op.is_feasible(&xo, super::domain::FEASTOL));
+        }
+        eprintln!("ORIGCHK: z {z:.10e} -> {}", match &r { Check::Ok => "ok".to_string(), Check::Raised(v) => format!("raised {v:.10e}"), Check::Reject => "reject".to_string() });
+    }
+    STATS[0].fetch_add(1, Ordering::Relaxed);
+    STATS[5].fetch_add(t.elapsed().as_nanos() as u64, Ordering::Relaxed);
+    r
+}
+
+fn check_inner(id: u64, tp: &MipProblem, x: &[f64], z: f64) -> Check {
+    let Some((op, mut xo)) = to_orig(id, x) else {
+        STATS[4].fetch_add(1, Ordering::Relaxed);
+        return Check::Ok;
+    };
+    let zo = op.objective(&xo);
+    // 写しの確かめ: 元の問題での目的値が木の問題の値と丸めの内で合わなければ、写しが確かでないとみて確かめない
+    let mag = op.offset.abs() + (0..op.n).map(|j| (op.cost[j] * xo[j]).abs()).sum::<f64>();
+    if (zo - z).abs() > 1e-9 * mag.max(1.0) {
+        STATS[4].fetch_add(1, Ordering::Relaxed);
+        return Check::Ok;
+    }
+    // 元の問題での破れが、木の問題での破れに丸めを足した量以内なら、前処理は破れを増やしていない
+    let (vt, vo) = (rel_viol(tp, x), rel_viol(&op, &xo));
+    if vo <= vt + 4.0 * f64::EPSILON * (op.n.max(1) as f64).sqrt() {
+        return Check::Ok;
+    }
+    STATS[1].fetch_add(1, Ordering::Relaxed);
+    // 元の問題で整数を固定して研磨する ([`super::polish_in_problem`]、取り替えの規則も同じ)
+    let before = xo.clone();
+    let zn = super::polish_in_problem(&op, &mut xo, zo);
+    // 直った: 研磨の LP が解け (点が変わり)、元の問題で実行可能。LP の頂点の解の誤差は条件数による (丸めの量とは比べない)
+    if xo != before && op.is_feasible(&xo, super::domain::FEASTOL) {
+        STATS[2].fetch_add(1, Ordering::Relaxed);
+        return Check::Raised(zn.unwrap_or(zo));
+    }
+    // 直らない: 研磨の LP が解けないのは解がないからとは限らない (前処理つきの LP の失敗など、fuzz_smallcoef 種 28 で正しい解を拒んだ)。
+    // 元の点が元の問題で許容の内なら以前どおり受け取り、許容の外のときだけ暫定解にしない
+    if before.len() == op.n && op.is_feasible(&before, super::domain::FEASTOL) {
+        return Check::Ok;
+    }
+    STATS[3].fetch_add(1, Ordering::Relaxed);
+    *rejects().lock().unwrap().entry(id).or_default() += 1;
+    Check::Reject
+}
+
+/// 集計の 1 行 (経過を出すとき)
+pub(crate) fn stats_line() -> String {
+    let g = |k: usize| STATS[k].load(Ordering::Relaxed);
+    format!(
+        "MIP: ORIGCHK: checked {} incumbents in the original problem, {} violated it beyond rounding, {} polished there (value replaced), {} rejected, {} not mappable, {:.3}s; integral node LPs branched instead of closed {}",
+        g(0),
+        g(1),
+        g(2),
+        g(3),
+        g(4),
+        g(5) as f64 / 1e9,
+        super::solver::INTNODE_BRANCH.load(Ordering::Relaxed)
+    )
+}
