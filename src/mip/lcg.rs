@@ -2083,7 +2083,7 @@ impl Engine {
                     // 試作 `ENOMOTO_MIP_LCGOBJSTEP` (既定は切、analysis/savsched_oom_20261211): 連続列は行の伝播と同じ締め幅の決まり
                     // ([`super::domain::Domain::cont_step`]) で締める。既定は締め幅の下限なしで、目的に連続列の多い
                     // savsched1 では決定ごとに連続列のほぼ全部 (3 万列) を少しずつ締め、探索役の記録が 1 区切りで 1 億項目 (数 GB) を越えた
-                    let cf = if lcg_obj_step() { d.cont_step() } else { 0.0 };
+                    let cf = if lcg_obj_step('o') { d.cont_step() } else { 0.0 };
                     match d.tighten_le_row(p, prm.obj.iter().copied(), u, cf, false, |dd| dd.set_obj_tag()) {
                         LeRowTighten::Infeasible => {
                             self.obj_stats[0] += 1;
@@ -2124,7 +2124,9 @@ impl Engine {
                             continue;
                         }
                         let tl = &mut table;
-                        match d.tighten_le_row(p, c.iter().copied(), rhs, 0.0, false, |dd| {
+                        // `ENOMOTO_MIP_LCGOBJSTEP` の `l`: 受け取った行も行の伝播と同じ締め幅の決まりで締める
+                        let cf = if lcg_obj_step('l') { d.cont_step() } else { 0.0 };
+                        match d.tighten_le_row(p, c.iter().copied(), rhs, cf, false, |dd| {
                             tl.push((c.clone(), rhs));
                             dd.set_cut_tag(TAG_OFF + tl.len() - 1);
                         }) {
@@ -2167,7 +2169,9 @@ impl Engine {
                         let res = {
                             let (c, rhs) = lin.row(r);
                             let tl = &mut table;
-                            d.tighten_le_row(p, c.iter().copied(), rhs, 0.0, false, |dd| {
+                            // `ENOMOTO_MIP_LCGOBJSTEP` の `l`: 学んだ線形の行も行の伝播と同じ締め幅の決まりで締める
+                            let cf = if lcg_obj_step('l') { d.cont_step() } else { 0.0 };
+                            d.tighten_le_row(p, c.iter().copied(), rhs, cf, false, |dd| {
                                 tl.push((c.to_vec(), rhs));
                                 dd.set_cut_tag(TAG_OFF + tl.len() - 1);
                             })
@@ -3583,9 +3587,16 @@ fn prog_line(p: &MipProblem, d: &Domain, base: usize, out: &Out, i: &mut usize, 
     );
 }
 
-/// 試作 `ENOMOTO_MIP_LCGOBJSTEP` (既定は切、`=1` で入。analysis/savsched_oom_20261211): LCG の探索役の目的の伝播で、連続列を
-/// 行の伝播と同じ締め幅の決まりで締める (savsched1 の 4T のメモリ不足の直し。1T の LCGBANK でも道筋が変わる: mik-250-20-75-4 のノード数)
-fn lcg_obj_step() -> bool {
-    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *V.get_or_init(|| env_str!("ENOMOTO_MIP_LCGOBJSTEP").is_some_and(|v| !matches!(v, "" | "0" | "off")))
+/// 試作 `ENOMOTO_MIP_LCGOBJSTEP` (既定は切。analysis/savsched_oom_20261211): LCG の探索役の伝播で、連続列を行の伝播と同じ締め幅の決まり
+/// ([`super::domain::Domain::cont_step`]) で締める。既定は締め幅の下限なし。文字 (`1` は `o`):
+/// - `o`: 目的の行 (savsched1 の 4T のメモリ不足の直し。1T の LCGBANK でも道筋が変わる: mik-250-20-75-4 のノード数)
+/// - `l`: 学んだ線形の行 (`LINLEARN`、既定) と、試作 `LCGSHARE` の `p` の受け取った行 (HEAD5 の依頼でそろえる)
+fn lcg_obj_step(c: char) -> bool {
+    static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    V.get_or_init(|| match env_str!("ENOMOTO_MIP_LCGOBJSTEP") {
+        None | Some("") | Some("0") | Some("off") => String::new(),
+        Some("1") => "o".to_string(),
+        Some(v) => v.to_string(),
+    })
+    .contains(c)
 }
