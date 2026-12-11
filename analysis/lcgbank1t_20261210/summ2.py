@@ -16,7 +16,7 @@ for k, v in R.items():
     grp[k[:2]].append((k[2], v))
 random.seed(1)
 for g, items in sorted(grp.items()):
-    for a in [x for x in ("r3", "yR", "r4") if any(x in v for _, v in items)]:
+    for a in [x for x in ("r3", "yR", "r4", "r5", "r6") if any(x in v for _, v in items)]:
         rows = [(p, v[a], v["def"]) for p, v in items if a in v and "def" in v]
         lr = [math.log(sec(x) / sec(d)) for _, x, d in rows]
         bs = sorted(math.exp(sum(random.choice(lr) for _ in lr) / len(lr)) for _ in range(2000))

@@ -151,6 +151,18 @@ impl ArmStats {
     }
 }
 
+/// 診断の切り分け `ENOMOTO_MIP_LCGGIVE` (既定は空 = 全部渡す。analysis/lcggive_20261211、親の依頼・利用者の承認): LCG から木へ渡すものを 1 つずつ止める。
+/// LCG (4T の専用スレッド、1T の LCGBANK・根の LP の合間の LCG) は今までどおり回す。
+/// - `n`: 学んだ節を木に渡さない (長さ 1 の節 = 大域の境界の締めも渡さない)。
+/// - `s`: 見つけた解を木に渡さない。1T の LCG は木の刈りの上限の下で探すので、閉じた・学んだ節はそのまま正しい。根の LP の合間の LCG は
+///   自分の打ち切り値を持つので、`s` では自分の解で締めない。4T の専用スレッドは自分の解で締めるが、木の上限より締まった打ち切り値の下の
+///   節と閉じた印は、段 0b の守り (`ENOMOTO_MIP_KNOWGUARD`、既定) が捨てる。
+/// - `c`: 「閉じた」(打ち切り値より良い解がない) を木に知らせない (木は自分で閉じるまで探す)。
+pub(crate) fn lcg_give_stop(c: char) -> bool {
+    static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    V.get_or_init(|| env_str!("ENOMOTO_MIP_LCGGIVE").unwrap_or("").to_string()).contains(c)
+}
+
 /// LCG の成果の付け方の比 (analysis/lcgharm_20261210 の案 1、LCGTHREAD の `p`。1T の LCGBANK の直しと同じ物差しにする):
 /// 木で LCG の節が締めにだけ使われた (矛盾には使われなかった) 窓の重みの減りのうち、LCG に付ける割合。
 /// `used` は木の溜めに入れた LCG の節のうち一度でも使われた数 ([`super::conflict_pool::LitConflictPool::lcg_used_n`])、

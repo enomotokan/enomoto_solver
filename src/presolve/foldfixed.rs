@@ -21,6 +21,9 @@ pub struct FoldFixedResult {
     pub rhs: Vec<f64>,
     /// 項がすべて消えた行が矛盾し、実行不能と判明したか (true のとき他フィールドは空)
     pub infeasible: bool,
+    /// `rows` に対応する、元の右辺と移した項の絶対値の和 `|r| + Σ|v_j x_j|` (畳み込んだ右辺の丸め誤差の尺度。
+    /// [`super::rowsingleton::fix_singleton_equalities`] が 1 列の行の値の精度を見積もるのに使う)
+    pub scale: Vec<f64>,
 }
 
 /// `rows` の各行から固定列 (`lb[j] == ub[j]`) の項を取り除き、`coeff * lb[j]` を右辺から引く。
@@ -38,6 +41,7 @@ pub struct FoldFixedResult {
 pub fn fold_fixed_columns(rows: &[Vec<(usize, f64)>], rhs: &[f64], lb: &[f64], ub: &[f64], sense: RowSense) -> FoldFixedResult {
     let mut new_rows = Vec::with_capacity(rows.len());
     let mut new_rhs = Vec::with_capacity(rhs.len());
+    let mut new_scale = Vec::with_capacity(rhs.len());
     let empty_tol = tunable!("ENOMOTO_T_EMPTY_ROW_FEAS_TOL", EMPTY_ROW_FEAS_TOL, f64);
     for (row, &r) in rows.iter().zip(rhs.iter()) {
         // 固定されていない (生きている) 項
@@ -46,6 +50,8 @@ pub fn fold_fixed_columns(rows: &[Vec<(usize, f64)>], rhs: &[f64], lb: &[f64], u
         let mut folded = r;
         // 畳み込んだ量の大きさ `max(|r|, max_j |v_j x_j|)` (空行の判定の許容誤差の基準。丸め誤差はこれに比例する)
         let mut scale = r.abs();
+        // 移した量の和 (丸め誤差の見積もり用)
+        let mut moved = r.abs();
         for &(j, v) in row {
             if v == 0.0 {
                 continue;
@@ -54,6 +60,7 @@ pub fn fold_fixed_columns(rows: &[Vec<(usize, f64)>], rhs: &[f64], lb: &[f64], u
                 let t = v * lb[j];
                 folded -= t;
                 scale = scale.max(t.abs());
+                moved += t.abs();
             } else {
                 live.push((j, v));
             }
@@ -71,7 +78,7 @@ pub fn fold_fixed_columns(rows: &[Vec<(usize, f64)>], rhs: &[f64], lb: &[f64], u
                 RowSense::Ge => folded <= tol,
             };
             if !ok {
-                return FoldFixedResult { rows: Vec::new(), rhs: Vec::new(), infeasible: true };
+                return FoldFixedResult { rows: Vec::new(), rhs: Vec::new(), infeasible: true, scale: Vec::new() };
             }
             // 診断用 (`ENOMOTO_DEBUG_EMPTY_ROW`): 下限 `empty_tol` で初めて通った (従来なら実行不能とした) 空行を出す
             if env_str!("ENOMOTO_DEBUG_EMPTY_ROW").is_some() && match sense {
@@ -86,8 +93,9 @@ pub fn fold_fixed_columns(rows: &[Vec<(usize, f64)>], rhs: &[f64], lb: &[f64], u
         }
         new_rows.push(live);
         new_rhs.push(folded);
+        new_scale.push(moved);
     }
-    FoldFixedResult { rows: new_rows, rhs: new_rhs, infeasible: false }
+    FoldFixedResult { rows: new_rows, rhs: new_rhs, infeasible: false, scale: new_scale }
 }
 
 #[cfg(test)]
