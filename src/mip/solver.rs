@@ -42411,7 +42411,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 let mark = self.warm_mark.as_ref().filter(|(xm, _)| *xm == x).map(|(_, m)| *m);
                 let z0 = z;
                 super::POLISH_TOL_LEAK.with(|c| c.set((0.0, 0.0)));
-                let r = if mark == Some(WarmMark::Polished) {
+                // 受け取る場で研磨した解 (`Polished`) は研磨し直さない。ただし木の終わりに、主に届かなかった共有の最良値を最後の研磨の確かめに
+                // 回した (`rph_sb`) ときは、`POLISH_FINAL` の確かめに研磨の LP の許容の漏れ W ([`super::POLISH_TOL_LEAK`]) が要るので、ここでも
+                // 研磨の LP を解く (研磨しないと W が 0 のままで、従の未研磨の値との許容の中の差 (fuzz_objint 種 159 の 4T で 1.1e-9) で
+                // 最適を NotSolved と返した。HIGHSFIX 2 組目の受け入れ時の研磨 (POLISH_NEED) から。analysis/objint159_20261211)。
+                // `ENOMOTO_T_POLISH_NEED_FINAL=0` で以前の形
+                let need_final = self.rph_sb.is_some() && tunable!("ENOMOTO_T_POLISH_NEED_FINAL", 1usize, usize) != 0;
+                let r = if mark == Some(WarmMark::Polished) && !need_final {
                     super::WarmPolish::Kept
                 } else if warm == 3 && !rootpar_ph('f') && !polish_final('g') {
                     super::WarmPolish::NotSolved
