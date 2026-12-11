@@ -1,5 +1,6 @@
 """分担表 shards.json を作る: python analysis/stronglp1_20261211/plan.py <build> <分担の数> <STRONGLP1 の値>
-- 仕事: cpsatab の 11 問 (analysis/cpsatab_20261202/README.md 2 節) の 4T・種 1〜3・600 秒と、P58 (analysis/cbcimpl_20261029/probs.py) の 4T・種 1〜3・60 秒。
+- 仕事: cpsatab の 11 問 (analysis/cpsatab_20261202/README.md 2 節) と解探しの組 primalset の 56 問 (analysis/primalset_20261211/problems.json、
+  HEAD5 の追加の依頼) の和の 4T・種 1〜3・600 秒 (set は cpsat・primal・both)、P58 (analysis/cbcimpl_20261029/probs.py) の 4T・種 1〜3・60 秒。
   腕は def (既定) と slp (ENOMOTO_MIP_STRONGLP1=<値>)。
 - 同じ問題の仕事は全部 1 つの分担にまとめる (同じ (問題, 種) の腕を同じ台で回すため)。
 - 見積りは nolcg_20261209 の def の 4T の時間 (上限で頭打ち、種で平均) + 3 秒、なければ上限 + 3 秒。重い順に軽い分担へ (LPT)。"""
@@ -29,9 +30,11 @@ def cost(j):
     return est.get((j["problem"], j["th"], j["tl"]), j["tl"] + 3) * len(j["seeds"]) * len(j["arms"])
 
 
+PRIMAL = json.loads((D.parent / "primalset_20261211/problems.json").read_text())
 groups = defaultdict(list)
-for p in CPSAT:
-    groups[p].append({"problem": p, "set": "cpsat", "th": 4, "tl": 600, "seeds": [1, 2, 3], "arms": ARMS})
+for p in dict.fromkeys(CPSAT + PRIMAL):
+    st = "both" if p in CPSAT and p in PRIMAL else "cpsat" if p in CPSAT else "primal"
+    groups[p].append({"problem": p, "set": st, "th": 4, "tl": 600, "seeds": [1, 2, 3], "arms": ARMS})
 for p in _p58.PROBS:
     groups[p].append({"problem": p, "set": "p58", "th": 4, "tl": 60, "seeds": [1, 2, 3], "arms": ARMS})
 gc = {p: sum(cost(j) for j in js) for p, js in groups.items()}

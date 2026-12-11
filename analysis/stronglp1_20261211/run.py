@@ -4,7 +4,7 @@
 - 結果は res_s<番号>.jsonl に 1 行ずつ足す。同じ (問題, cfg, 種, 版) の行があれば飛ばすので、止まっても同じコマンドで続きから回る。
 - 版: 入っている enomoto_solver のチェックアウトの src・python・Cargo.*・pyproject.toml が shards.json の build と同じかを始めに確かめる (違えば止まる)。
 - 1 回の求解は scripts/run_miplib_benchmark.py --worker-ours、上限 + 300 秒で打ち切り。ENOMOTO_ の環境変数は全部外してから腕の印を足す
-  (ENOMOTO_MIP_LOG=1)。OPENBLAS_NUM_THREADS=1。ログは logs/ (コミットしない)。`MIP: STRONGLP1` の行を結果の slp_lines に残す。
+  (ENOMOTO_MIP_LOG=1、ENOMOTO_MIP_TRACE_INC=1 で result.trace に [秒, 値] の改善の履歴)。OPENBLAS_NUM_THREADS=1。ログは logs/ (コミットしない)。`MIP: STRONGLP1` の行を結果の slp_lines に残す。
 腕: def = 既定、slp = ENOMOTO_MIP_STRONGLP1=<shards.json の stronglp1>。"""
 import gzip, json, os, random, subprocess, sys, tempfile, time
 from pathlib import Path
@@ -43,6 +43,8 @@ if OUT.exists():
 def run(arm, th, seed, tl, mps):
     env = {k: v for k, v in os.environ.items() if not k.startswith("ENOMOTO_")}
     env.update(ARMS[arm]); env["ENOMOTO_T_MIP_SEED"] = str(seed); env["ENOMOTO_MIP_LOG"] = "1"; env["OPENBLAS_NUM_THREADS"] = "1"
+    # 暫定解の履歴 (primalset の summ.py の primal integral 用): 診断 `ENOMOTO_MIP_TRACE_INC` の `MIP-INC 秒 値` 行 (rel240c の run.py と同じ)
+    env["ENOMOTO_MIP_TRACE_INC"] = "1"
     t0 = time.time(); killed = False
     with tempfile.TemporaryFile("w+") as ef:
         pr = subprocess.Popen([sys.executable, str(WT / "scripts/run_miplib_benchmark.py"), "--worker-ours", str(mps), "--time-limit", str(tl), "--threads", str(th)],
@@ -55,6 +57,7 @@ def run(arm, th, seed, tl, mps):
     try: res = json.loads([l for l in out.splitlines() if l.startswith("{")][-1])
     except Exception: res = {"status": "killed" if killed else "crash", "returncode": pr.returncode}  # noqa: BLE001
     res.pop("x", None)
+    res["trace"] = [[float(t), float(z)] for _, t, z in (l.split() for l in err.splitlines() if l.startswith("MIP-INC ") and len(l.split()) == 3)]
     lines = [l.strip() for l in err.splitlines() if "STRONGLP1" in l]
     res["slp_lines"] = [l[:400] for l in lines][-40:]
     return res, err, round(time.time() - t0, 1)
