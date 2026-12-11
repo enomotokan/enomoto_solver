@@ -4,6 +4,7 @@ HEAD5 の依頼 (利用者の承認あり)。HiGHS 1.16 から得た試作 3 つ
 既定は変えない (提案のみ)。
 
 - 版: BUILD 49e3b9f17 (worktree、src の印 6d817e0aa)。src に手を入れていない状態で check_default は全部一致した。
+  - 注: この版は、根の後の LP プロービングが既定 (ROOTLPP=twx、52d699a93) になる前のもの。その後の既定の上での測り直しはしていない。
 - 腕 (`run.py` の CFGS):
   - `def`: 既定。
   - `prb`: `ENOMOTO_MIP_PRBDUAL=1`。探りの枝の中で双対による固定をする (survey_20261202 案 6)。
