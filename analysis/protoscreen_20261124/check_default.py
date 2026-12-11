@@ -93,6 +93,9 @@ qnet1 の最初の求解で ROWDOM が効率の比べで始まらず、前の形
 親の依頼・利用者の承認、analysis/prelcgeff_20261209) で exp-1-500-5-5 (0 → 5)・qnet1 (10 → 5)・mik-250-20-75-4 (3829 → 6931) のノード数が変わった
 (目的値は同じ。2 回解いて同じ) ので、`ref_default.json` を書き直した。2 つとも `=0` を引数で渡すと、merge した相手の先端 (ec921e797) と同じく
 mik-250-20-75-4 だけ 3801 (基準 3829、相手の先端そのものでも 3801。根の既定化の前からのずれ) で、ほかは一致する。merge の後の数は mik-250-20-75-4 6931。
+2026-12-11: `ENOMOTO_MIP_LCGBANK=pieqo6R` (r3 + LCG 由来の印のノード単位の手柄と、窓の効率で戻す倍々の試し直し) の既定化で mik-250-20-75-4
+(6931 → 6173) のノード数が変わった (目的値は同じ。2 回解いて同じ) ので、`ref_default.json` を書き直した。`ENOMOTO_MIP_LCGBANK=pieqo` を引数で渡すと
+前の基準と全部一致する (analysis/lcgbank1t_20261210)。
 """
 import json, os, subprocess, sys
 from pathlib import Path
