@@ -994,6 +994,8 @@ pub fn run_extended(
             let ar = a.as_ref();
             (0..ar.nrows()).all(|i| !ar.col_indices_of_row_raw(i).is_empty()) && ar.col_indices().iter().all(|&j| !is_fixed(j))
         };
+        // A の行ごとの右辺の丸め誤差の尺度 (畳み込んだ直後の最初の行シングルトンだけが使う。[`rowsingleton::fix_singleton_equalities`])
+        let mut a_fold_scale: Option<Vec<f64>> = None;
         if !a_noop {
             let a_rows: Vec<Vec<(usize, f64)>> = csr_rows(&a);
             let fold_a = timed_step!("foldfixed(A)", foldfixed::fold_fixed_columns(&a_rows, &b, &lb, &ub, RowSense::Eq));
@@ -1002,6 +1004,7 @@ pub fn run_extended(
             }
             a = csr_from_rows(&fold_a.rows, n);
             b = fold_a.rhs;
+            a_fold_scale = Some(fold_a.scale);
         }
 
         // G の多変数行に対して foldfixed が何もしないか。
@@ -1022,13 +1025,18 @@ pub fn run_extended(
         let mut inner_prev_signature: Option<(usize, usize)> = None;
         for inner_idx in 0..inner_rounds.max(1) {
             // 行シングルトン: 1 変数だけの等式行からその変数を固定する。
-            let rs = timed_step!("rowsingleton", rowsingleton::fix_singleton_equalities(n, &a, &b, &lb, &ub));
+            let rs_scale = if inner_idx == 0 { a_fold_scale.as_deref() } else { None };
+            let rs = timed_step!("rowsingleton", rowsingleton::fix_singleton_equalities(n, &a, &b, &lb, &ub, rs_scale));
             if rs.infeasible {
                 return extended_infeasible(sc, a, b, c, n);
             }
             for &(j, value) in &rs.fixes {
                 lb[j] = value;
                 ub[j] = value;
+            }
+            for &(j, lo, up) in &rs.bounds {
+                lb[j] = lo;
+                ub[j] = up;
             }
             if round_int_bounds(&mut lb, &mut ub) {
                 return extended_infeasible(sc, a, b, c, n);
