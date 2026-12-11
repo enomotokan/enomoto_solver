@@ -1,0 +1,11 @@
+## 24pair_r_u_permute_tracked (全体の 8.7%)  命令の種類ごと: 読み込みを伴う 52%、FP 演算 16%、分岐 5%、ほか 27%
+   12.0%  mov    -0x38(%rbp),%rcx                       ← self.dense[start as usize].nnz
+    9.1%  movsd  %xmm2,(%r15,%rax,8)                    ← scratch_b[p] /= self.u_seq.pivot[eta.k];
+    5.6%  mulsd  %xmm2,%xmm4                            ← dense[i as usize] += alpha * v;
+    5.0%  cmp    %rbx,%r9                               ← idx.iter().zip(val.iter()).map(|(&i, &v)| v * dense[i as usize]).sum()
+    4.2%  cmp    %rsi,%r11                              ← idx.iter().zip(val.iter()).map(|(&i, &v)| v * dense[i as usize]).sum()
+    3.9%  cmp    %rax,%r14                              ← dense[i as usize] += alpha * v;
+    3.3%  mov    -0x38(%rbp),%rdx                       ← self.dense[start as usize].nnz
+    3.2%  movsd  %xmm3,(%r15,%rax,8)                    ← dense[i as usize] += alpha * v;
+    2.9%  mulsd  %xmm2,%xmm4                            ← dense[i as usize] += alpha * v;
+    2.8%  movsd  (%r8,%rsi,8),%xmm4                     ← dense[i as usize] += alpha * v;
