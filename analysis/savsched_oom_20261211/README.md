@@ -62,3 +62,45 @@ CP の行の伝播 (`Domain::propagate`) は `cont_step_frac` を使っている
 
 この 2 つは、まだ変えていない (savsched1 では効いておらず、比べを汚さないため)。
 同じ決まりに揃えるなら、`LCGOBJSTEP` の文字を足して同じ形で入れられる。
+
+## 6. 比べ (HEAD5 の依頼、`plan.sh` → `res_sav.jsonl`・`res_proof.jsonl`・`res_p58.jsonl`、まとめは `summ.py`)
+
+版 182043033e (既定の道筋は check_default 全部一致)。腕は def (既定) と os (`LCGOBJSTEP=1`)。この台で同時に 1 つ。`run.py` は最大 RSS (VmHWM) も記録する。
+
+### 6.1 savsched1 4T、600 秒
+
+| 種 | def | os |
+|---|---|---|
+| 2 | crash (OOM、最大 RSS 13611 MB) | 時間切れ 3845.9、最大 RSS 4911 MB |
+| 3 | crash (OOM、最大 RSS 13618 MB) | 時間切れ 4944.9、最大 RSS 4759 MB |
+
+### 6.2 lcgproof の 19 問 (analysis/lcgproof_20261207/picked.json)、種 1、300 秒
+
+- 1T: 両方 optimal 10 組、時間の幾何平均の比 (os/def) 0.991。1.1 倍以上速い 2 (chromaticindex512-7 13.9→11.9、mas76 12.5→11.1)、
+  遅い 1 (chromaticindex1024-7 4.7→6.2)。両方時間切れは 7 組で、暫定解は net12 だけ悪い (296 → 337)、ほかは同じ。下界は同じか mas74 で少し良い。
+- 4T: 両方 optimal 13 組、比 1.031。速い 2 (mas74 95.6→71.5、neos5 36.3→32.7)、遅い 5 (wachplan 129.2→162.1、mas76 10.1→14.3、net12 7.9→9.4、
+  chromaticindex512-7 19.1→21.1、mik-250-20-75-4 4.1→4.6)。両方時間切れの 4 組は暫定解・下界とも同じ。
+- crash・最適値の食い違いなし。
+
+### 6.3 P58、種 1・2、60 秒
+
+- 1T: 両方 optimal 92 組、比 0.988。速い 5 (physiciansched6-2 の種 1・2 が 29.8→19.4・28.8→17.4 など)、遅い 5 (どれも 1.1〜1.25 倍)。
+  両方時間切れ 22 組の暫定解: os が良い 4、悪い 0、同じ 18。
+- 4T: 両方 optimal 96 組、比 0.971。速い 23、遅い 17 (physiciansched6-2 の 4T は 26.6→35.8・22.5→35.0、h80x6320d 30.7→47.0)。
+  両方時間切れ 20 組の暫定解: os が良い 2、悪い 9、同じ 9 (4T は決定的でなく、差は小さい: blp-ar98・gen-ip002・gen-ip054・ran14x18・supportcase26 など)。
+- crash・最適値の食い違いなし。最大 RSS が目立って変わった回もない。
+
+まとめ: savsched1 の 4T の OOM は直り、ほかは中立か少し良い (1T 0.99、4T 0.97〜1.03)。1T の悪い側は net12 の 300 秒の暫定解 1 つ。
+
+## 7. 文字 `l` (HEAD5 の依頼): LINLEARN の学んだ行・LCGSHARE p の受け取った行もそろえる
+
+`LCGOBJSTEP` を文字の形にした (`1` = `o`、目的の行。`l` = 学んだ線形の行 (LINLEARN、既定) と試作 LCGSHARE の `p` の受け取った行)。
+どちらも `tighten_le_row` に `Domain::cont_step()` を渡すだけ (目的の行と同じ)。
+
+確かめ (版 182043033e + この変更):
+- check_default: 既定で全部一致。`LCGOBJSTEP=1` でも全部一致 (3 節では mik-250-20-75-4 のノード数が違ったが、
+  その後に取り込んだ他の変更 (30305022ae → 182043033e) で、1T のその問題では目的の伝播の差が道筋に出なくなった)。
+- fuzz 7 本 + cargo test を `LCGOBJSTEP=ol` の 1T・4T で: 誤答 0・不一致 0、cargo test 521 通過 (`fuzz_ol_1t.out`・`fuzz_ol_4t.out`・`check_ol.out`)。
+
+比べ: `plan2.sh` で、lcgproof の 19 問と P58 に腕 `ol` (`LCGOBJSTEP=ol`) を足す (def・os は 6 節の行をそのまま使う。
+入れたビルドは 182043033e + 文字 `l` で、6 節と同じ土台。行の `commit` は push のときの取り込みの後の HEAD になっている)。

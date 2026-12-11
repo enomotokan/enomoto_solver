@@ -7,7 +7,7 @@ cd "$(dirname "$0")/../.."
 D=analysis/rootlpp_20261209
 B="ENOMOTO_MIP_PRELCG=APQJUK ENOMOTO_MIP_ROOTLCG=lo ENOMOTO_MIP_ROOTRESTART2=me ENOMOTO_MIP_ROOTLPP=twx"
 for TAG in ${TAGS:-u}; do
-  case $TAG in u) E="$B ENOMOTO_MIP_RLPPU=a";; n) E="$B";; d) E="";; esac
+  case $TAG in u) E="$B ENOMOTO_MIP_RLPPU=a";; n) E="$B";; d) E="";; z) E="ENOMOTO_MIP_LCGZERO=pl";; esac
   for t in 1 4; do
     O=$D/fuzz_${TAG}_t$t.out
     grep -q "^== all done" $O 2>/dev/null && continue

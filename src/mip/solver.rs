@@ -26814,6 +26814,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
             p_gain: f64,
             p_last: f64,
             p_keys: std::collections::HashSet<u64>,
+            // 試作 `ENOMOTO_MIP_LCGZERO` の `l` ([`super::lcgzero`]): 外れの回が続いた数
+            z_miss: u32,
         }
         struct H<'a> {
             p: &'a MipProblem,
@@ -26853,7 +26855,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
         }
         let bank = self.lcgb.clone().unwrap();
-        let st = Rc::new(RefCell::new(St { eng, logic, bank, sol: None, n_sol: 0, learned: Vec::new(), best: limit0, closed: false, calls: 0 , p_gain: super::prelcg::last_gain(), p_last: crate::ticks::total(), p_keys: std::collections::HashSet::new()}));
+        let st = Rc::new(RefCell::new(St { eng, logic, bank, sol: None, n_sol: 0, learned: Vec::new(), best: limit0, closed: false, calls: 0 , p_gain: super::prelcg::last_gain(), p_last: crate::ticks::total(), p_keys: std::collections::HashSet::new(), z_miss: 0 }));
         let halt = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let (st2, halt2) = (st.clone(), halt.clone());
         let (start, deadline) = (self.start, self.deadline);
@@ -26926,12 +26928,16 @@ impl<'a, L: MipLp> Solver<'a, L> {
             // `o` (親の依頼 2026-12-09 の (a)): 取り分を、LP の合間の LCG 以外の秒 (経過 − LCG に使った秒) に掛ける。今までの形は経過の秒に
             // 掛けるので、取り分が 1 に近づくと LCG の秒に上限がなくなった (mzzv42z 1T: 暫定解のない間に LCG が毎回解を見つけて当たりになり、
             // LP 0.6 秒の間に LCG 59 秒)。取り分 1 でも LCG は LP と同じ秒まで (前処理の LCG の回の長さの規則と同じ、LCG 以外と同じ手間)
+            // 試作 `ENOMOTO_MIP_LCGZERO` の `l` ([`super::lcgzero`]): 外れが z 回続いていれば取り分を 1/2^z に (当たれば戻る)。
+            // 1 回の長さを縮めると短い回が数千回になった (s250r10 1T で 4510 回) ので、取り分の側を縮める
+            let share = if super::lcgzero::has('l') { share * super::lcgzero::shrink(g.z_miss) } else { share };
             let left = if no_more { share * (el - b.spent) - b.spent } else { share * el - b.spent };
             if left <= 0.0 || left < b.last_used {
                 return;
             }
             let secs_left = deadline.map_or(f64::INFINITY, |dl| dl.saturating_duration_since(Instant::now()).as_secs_f64());
             let secs = left.min(0.5 * secs_left);
+            // 試作 `ENOMOTO_MIP_LCGZERO` の `l`: 外れが z 回続いていれば、1 回の長さを最初の回の長さの 1/2^z までにする (当たれば戻る)
             if secs <= 0.0 {
                 return;
             }
@@ -26974,6 +26980,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             g.calls += 1;
             g.closed = closed;
             let t_end = clk();
+            let zm = g.z_miss;
             let b = &mut g.bank;
             // 根の LP の窓は暫定解・下界・大域の境界を変えないので、木の窓の当たりはない。
             // `t`: LP の途中の区切りは木の窓として数えない (外れの窓が溜まって w = LCG の当たり率 / 木の当たり率が膨らむのを避ける。
@@ -26984,6 +26991,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             // `s`: 合間の役目は閉じることなので、解を見つけただけでは当たりにしない (mzzv42z で、暫定解のない間に毎回当たりになり取り分が 1 に張り付いた)
             let hit = closed || (found && !closed_only);
             b.lcg.record(hit);
+            let z_next = if hit { 0 } else { zm + 1 };
             b.spent += used;
             b.last_used = used;
             b.win_t = t_end;
@@ -26992,6 +27000,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             } else if hit {
                 b.hit_secs += used;
             }
+            g.z_miss = z_next;
             if closed {
                 halt2.store(true, std::sync::atomic::Ordering::Relaxed);
             }
@@ -43324,6 +43333,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     }
                     r
                 };
+                // 診断 `ENOMOTO_MIP_DEBUG_FINALCHK` (analysis/primal4t_20261211 §7): 終わりの研磨が解けず値の確かでない解になった場合を作り、
+                // 確かめた解をそれより悪い作り物にして `FINALCHK` の道を通す (返す解が正しいかを fuzz で確かめるため。解く側は変えない)
+                let dbg_fc = env_str!("ENOMOTO_MIP_DEBUG_FINALCHK").is_some() && !matches!(mark, Some(WarmMark::Est(_)));
+                let (r, mark) = if dbg_fc { (super::WarmPolish::NotSolved, Some(WarmMark::Unknown)) } else { (r, mark) };
                 match r {
                     super::WarmPolish::Replaced(zn) => z = zn,
                     super::WarmPolish::Kept => {}
@@ -43341,18 +43354,58 @@ impl<'a, L: MipLp> Solver<'a, L> {
                             super::WARM_POLISH[7].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                             let tol = 1e-9 * z.abs().max(1.0);
                             let verified = self.warm_verified.take();
+                            let verified = if dbg_fc { Some((z + 1.0 + z.abs(), x.clone())) } else { verified };
                             match verified {
                                 Some((zv, xv)) if zv <= z + tol => {
                                     super::WARM_POLISH[8].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                                     z = zv;
                                     x = xv;
                                 }
+                                // `ENOMOTO_MIP_FINALCHK` (既定 1、`=0` で以前の形。analysis/primal4t_20261211 §7): 確かめた解が今の解より悪いとき、
+                                // まず LP を解かずに今の解を直接確かめる ([`super::origchk::direct`]: 元の問題で許容の内か)。通れば今の解を返す
+                                // (破れが丸めの内なら見積りを足さず、そうでなければ確かめた解のない場合と同じく見積りを足す)。
+                                // 期限を過ぎて研磨の LP が解けず、3.4 倍悪い確かめた解を返していた (momentum1 4T で 154068 を見つけて 527426 を返す)
+                                Some((zv, xv)) if finalchk_on() && super::origchk::direct(self.params.chain_id, self.p, &x).0 => {
+                                    let strict = super::origchk::direct(self.params.chain_id, self.p, &x).1;
+                                    leak = if strict {
+                                        0.0
+                                    } else {
+                                        match mark {
+                                            Some(WarmMark::Unknown) => z - self.p.objective(&x),
+                                            _ => self.leak_estimate(&x),
+                                        }
+                                        .max(0.0)
+                                    };
+                                    if strict {
+                                        z = self.p.objective(&x);
+                                    }
+                                    FINALCHK_STATS[if strict { 0 } else { 1 }].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                                    if self.params.verbose {
+                                        eprintln!("MIP: FINALCHK: returning the unverified solution {z:.10e} (verified {zv:.10e}) after a direct check (strict {strict}, leak estimate {leak:.3e})");
+                                    }
+                                    drop(xv);
+                                }
                                 verified => {
                                     let t = Instant::now();
                                     let b = self.lp.basis();
                                     let dl2 = if overrun240('p') && self.deadline.is_some_and(|d| Instant::now() >= d) { self.deadline } else { None };
                                     let dl2 = if overrun_dl() { self.deadline } else { dl2 };
-                                    let pre2 = super::polish_presolve_mode().filter(|&m| m == 'a' || !matches!(status, MipStatus::Optimal)).map(|_| super::polish_presolved(&self.p, &mut x, z, if overrun_dl() { self.deadline } else { None }));
+                                    // `FINALCHK` の 2 段目: 直接の確かめが通らず確かめた解のほうが悪いとき、期限を過ぎていても研磨の LP を 1 回だけ、
+                                    // これまでの研磨の LP の平均の秒 (同じ形の LP の実際の手間) を上限に解く。研磨の LP をまだ解いていなければ解かない
+                                    let fc2 = finalchk_on() && verified.as_ref().is_some_and(|(zv, _)| *zv > z + tol) && dl2.is_some_and(|d| Instant::now() >= d);
+                                    let dl2 = if fc2 {
+                                        let n = super::WARM_POLISH[0].load(std::sync::atomic::Ordering::Relaxed);
+                                        let s = super::WARM_POLISH[4].load(std::sync::atomic::Ordering::Relaxed) as f64 / 1e9;
+                                        FINALCHK_STATS[2].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                                        if n > 0 {
+                                            Some(Instant::now() + std::time::Duration::from_secs_f64(s / n as f64))
+                                        } else {
+                                            dl2
+                                        }
+                                    } else {
+                                        dl2
+                                    };
+                                    let pre2 = super::polish_presolve_mode().filter(|&m| m == 'a' || !matches!(status, MipStatus::Optimal)).map(|_| super::polish_presolved(&self.p, &mut x, z, if overrun_dl() { if fc2 { dl2 } else { self.deadline } } else { None }));
                                     let r2 = match pre2 {
                                         Some(r @ (super::WarmPolish::Replaced(_) | super::WarmPolish::Kept)) => r,
                                         _ => super::polish_in_problem_warm(&self.p, &mut x, z, Some(&b), dl2),
@@ -44444,6 +44497,15 @@ fn overrun240(c: char) -> bool {
 ///
 /// **2026-12-02 に既定にした: 値 `1u` (利用者の方針「制限時間を厳密に守る」、11/28 の判断 (A)「前処理つきの研磨は期限なし」を改めた)。
 /// `0`・`off` で使わない (前の形)。** P (58 問 × 種 3・60 秒): 1T 1.002 [0.998, 1.006]、4T 1.007 [0.986, 1.029]、食い違い 0
+/// `ENOMOTO_MIP_FINALCHK` (既定 1、`=0` で以前の形。analysis/primal4t_20261211 §7): 終わりの研磨で値の確かでない暫定解が研磨の LP で
+/// 確かめられないとき、悪い確かめた解に戻す前に、LP を解かずに直接確かめる。通らなければ研磨の LP を短い上限つきで 1 回だけ解く
+fn finalchk_on() -> bool {
+    env_def!("ENOMOTO_MIP_FINALCHK", "1").is_some()
+}
+
+/// `FINALCHK` の集計: [0] 直接の確かめで返した (破れが丸めの内), [1] 同 (許容の内、見積りを足した), [2] 2 段目の研磨の LP を上限つきで解いた
+pub(super) static FINALCHK_STATS: [std::sync::atomic::AtomicU64; 3] = [const { std::sync::atomic::AtomicU64::new(0) }; 3];
+
 fn overrun_dl() -> bool {
     env_def!("ENOMOTO_MIP_OVERRUN_DL", "1u").is_some()
 }
