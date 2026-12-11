@@ -752,7 +752,13 @@ impl<L: MipLp> super::lcg::Host for LcgHost<'_, '_, L> {
         if super::hybrid::lcg_give_stop('s') {
             return;
         }
+        // 出どころの札 (診断だけ: ログの `new incumbent ... [tree (LCG)]`。動きに効く `heur_label` は変えない。すでに札があればそのまま)
+        let lab = INCSRC_TAG.with(|t| t.get());
+        if lab.is_empty() {
+            INCSRC_TAG.with(|t| t.set("LCG"));
+        }
         let _ = self.s.try_incumbent(x.to_vec());
+        INCSRC_TAG.with(|t| t.set(lab));
     }
     /// 整数列を固めた LP で連続列を決める ([`Solver::resolve_continuous`])。実行可能になれば解、そうでなければ確かめられない。
     /// 試作 `ENOMOTO_MIP_LCGF` なら、まず葉の LP を解き、実行不能なら Farkas の射線から、打ち切り値以上なら双対値から証明の行を作って
@@ -1896,6 +1902,14 @@ pub(super) struct Solver<'a, L: MipLp> {
     prelcg_pass: [u64; 2],
     hy_core_off: bool,
     hy_lcg_z: Option<f64>,
+    /// 試作 `ENOMOTO_MIP_LCGPRIMAL` の `p`: LCG の 1 回で「矛盾なく決めきれた整数列の割合の最大」が伸びた分 (`LCGBANK` の LCG の腕の成果に足して下ろす)
+    lcgp_dfrac: f64,
+    /// 試作 `ENOMOTO_MIP_LCGPRIMAL` の `b`・`c` (腕 2・3) の状態 (1 スレッドの取り分の LCG の回をまたいで持つ)
+    lcgp_ar: Option<Box<super::lcgprimal::Ar>>,
+    /// 真の間、[`Self::lcg_engine_run_under`] が木に入れる節に LCG でなく出どころ「heur」の印を付ける (LCGPRIMAL の腕 2・3 の 1 スレッドの回)
+    lcg_heur_mark: bool,
+    /// `b`・`c`: 暫定解がない間の取り分の回を、今の探索と回のどちらに使うか ([`super::lcgprimal::Pick`])
+    lcgp_pick: super::lcgprimal::Pick,
     /// 前回の LCG の腕の 1 回の終わりの、LCG の節が木で効いた回数 ([`Solver::lcg_tree_uses`]) と、その 1 回が外れで当たりに直せるか
     hy_lcg_use: u64,
     hy_lcg_flip: bool,
@@ -8971,6 +8985,10 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         prelcg_pass: [0; 2],
         hy_core_off: false,
         hy_lcg_z: None,
+        lcgp_dfrac: 0.0,
+        lcgp_ar: None,
+        lcg_heur_mark: false,
+        lcgp_pick: super::lcgprimal::Pick::default(),
         hy_lcg_use: 0,
         hy_lcg_flip: false,
         hy_gsig0: (0, 0, 0.0),
@@ -12020,7 +12038,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 // 木の途中で再スタートする価値があるかの目安
                 let gfix = (0..self.p.n).filter(|&j| self.p.is_int[j] && self.dom.global_lo[j] == self.dom.global_up[j]).count();
                 eprintln!("MIP:   global fixed integers {gfix} of {} (newly {} since the root LP)", self.p.nint, gfix.saturating_sub(self.root_fixed0));
-                eprintln!("MIP: new incumbent {:.10e} at node {} ({:.2}s) [{other}{}]", z, self.nodes, self.start.elapsed().as_secs_f64(), if self.heur_label.is_empty() { "tree" } else { self.heur_label });
+                let tag = INCSRC_TAG.with(|t| t.get());
+                let tag = if self.heur_label.is_empty() && !tag.is_empty() { format!(" ({tag})") } else { String::new() };
+                eprintln!("MIP: new incumbent {:.10e} at node {} ({:.2}s) [{other}{}{tag}]", z, self.nodes, self.start.elapsed().as_secs_f64(), if self.heur_label.is_empty() { "tree" } else { self.heur_label });
                 if lcgproof_on() && !self.params.submip && self.pool_tid == 0 {
                     self.lcgp_line("inc");
                 }
@@ -12178,8 +12198,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         let mut added = 0usize;
         self.cl_refresh_lt();
-        // 出所の印を付けて入れる (木で効いた分を数える。DIVENOGOOD の `mark_dive` と同じ形)
-        self.lit_conflicts.mark_lcg = true;
+        // 出所の印を付けて入れる (木で効いた分を数える。DIVENOGOOD の `mark_dive` と同じ形)。LCGPRIMAL の腕 2・3 の回は「heur」
+        self.lit_conflicts.mark_lcg = !self.lcg_heur_mark;
+        self.lit_conflicts.mark_heur = self.lcg_heur_mark;
         // 試作 `ENOMOTO_MIP_LCGPASS` ([`lcgpass_on`]): 木に渡す確率を、これまで渡した LCG の節のうち木で効いた (矛盾・締め付けに一度でも
         // 使われた) 割合の事後の平均 Beta(効いた + 1, 効かなかった + 1) の平均 = (効いた + 1) / (渡した + 2) にする (閾値なし)。長さ 1 の節は
         // 大域の境界になってプールに入らない (伝播の手間がない) ので、いつも渡す。乱数は木の種と通し番号から決める (時刻は使わない)
@@ -12209,6 +12230,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         self.lcgpass_stats[0] += (out.learned.len() + out.learned_img.len()) as u64;
         self.lcgpass_stats[1] += skipped as u64;
         self.lit_conflicts.mark_lcg = false;
+        self.lit_conflicts.mark_heur = false;
         self.lit_conflicts.mark_img = false;
         self.prelcg_pass_some(out.learned.len().max(1));
         if self.params.verbose && (self.pool_tid == 0 || out.end == super::lcg::End::Closed) && (env_str!("ENOMOTO_MIP_LCG2").is_some() || super::hybrid::has('g') || out.end == super::lcg::End::Closed) {
@@ -12397,6 +12419,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
             return (spent(), false);
         }
         let mut eng = self.hy_lcg.take().unwrap();
+        // 試作 `ENOMOTO_MIP_LCGPRIMAL` の `p`: 暫定解がない間は解探しの形 (覚えた値の初めは今の phase = LP 解)。伸びを下で数える
+        let lcgp = super::lcgprimal('p') && self.incumbent.is_none();
+        if super::lcgprimal('p') {
+            eng.set_primal(p, lcgp, None);
+        }
+        let lcgp_f0 = eng.primal_frac;
         // 試作 `ENOMOTO_MIP_LCGSHARE`: 木で学んだこと (大域的に正しいもの) を LCG に渡す
         self.lcgshare_feed(&mut eng);
         // 暫定解が変わっていれば好む値をそれに置き直す (試作 `LCGPHASE` の `l` なら、引くたびに今の LP 解を丸めた値で置き直す)
@@ -12420,12 +12448,70 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let natural = first || super::hybrid::has('u') || super::hybrid::lcgbank('*');
         let used0 = self.lcg_tree_uses();
         let (bt, ws) = lim(secs);
-        let mut out = run1(self, &mut eng, bt, ws, if natural { 1 } else { u64::MAX });
+        // 試作 `ENOMOTO_MIP_LCGPRIMAL` の `b`・`c` (腕 2・3): 暫定解がない間は、この回の秒を「FJ の割り当てを仮定にして LCG で直す」回に使う
+        // (FJ の秒の上限は残りの秒、仮定つきの LCG の手間は FJ が使った手間。LP 解は今の LP 解)
+        let lcgp_pick_on = (super::lcgprimal('b') || super::lcgprimal('c')) && self.incumbent.is_none() && !self.params.submip;
+        if lcgp_pick_on {
+            eng.set_track_frac(true);
+        }
+        let lcgp_ar = lcgp_pick_on && self.lcgp_pick.choose() == 1;
+        let pick_f0 = if lcgp_ar { self.lcgp_ar.as_ref().map_or(0.0, |a| a.best_frac) } else { eng.primal_frac };
+        let mut out = if lcgp_ar {
+            let mut ar = self.lcgp_ar.take().unwrap_or_else(|| Box::new(super::lcgprimal::Ar::new(p, &self.dom.global_lo, &self.dom.global_up, super::lcgprimal('c'), self.rng ^ 0x2545_F491_4F6C_DD1D)));
+            let lpx = self.lp.col_values();
+            let lpx = (lpx.len() == p.n).then_some(lpx);
+            let mut acc = super::lcg::Out::empty(super::lcg::End::Timeout);
+            let mut infeas = false;
+            while !self.time_up() && self.incumbent.is_none() {
+                let left = secs - spent();
+                // `tk`: 壁時計の安全網は 1 回ごとでなく、この呼び出し全体に (手間の予算の 10 倍の秒。今の探索の続きと同じ)。
+                // 4T の cargo test (know_col_map_drops_merged_columns、LCGPRIMAL=pc) で、手間をほとんど数えない回が抜けずに続いた
+                if left <= 0.0 || (tk && t0.elapsed().as_secs_f64() >= 10.0 * secs) {
+                    break;
+                }
+                // `tk`: 1 回ごとの用意 (列 + 非零に比例) を手間に数える (今の探索の 1 回と同じ)
+                if tk {
+                    crate::ticks::lcg_count(5, setup);
+                }
+                let fj_secs = if tk { left } else { left / 2.0 };
+                let res = ar.step(p, fj_secs, lpx.as_deref(), None, &mut |assum: &[super::conflict_pool::Lit], bt: f64| {
+                    // 腕 3: 仮定を全部置いて伝播したところで止める (締めた境界を FJ に返す)
+                    eng.set_assume_only(super::lcgprimal('c'));
+                    self.lcg_heur_mark = true;
+                    let (u, o) = self.lcg_engine_run_under(&mut eng, bt, 10.0 * left.max(1e-3), u64::MAX, assum);
+                    self.lcg_heur_mark = false;
+                    eng.set_assume_only(false);
+                    let b = eng.take_under_bounds();
+                    acc.absorb(o);
+                    (u, b)
+                });
+                match res {
+                    super::lcgprimal::Step::Sol(x) => {
+                        if p.is_feasible(&x, 1e-6) {
+                            let lab = INCSRC_TAG.with(|t| t.replace("LCGPRIMAL"));
+                            let _ = self.try_incumbent(x);
+                            INCSRC_TAG.with(|t| t.set(lab));
+                        }
+                    }
+                    super::lcgprimal::Step::Infeasible => {
+                        infeas = true;
+                        break;
+                    }
+                    super::lcgprimal::Step::Nothing => {}
+                }
+            }
+            // 仮定つきの「閉じた」は仮定の下の話 (全体が閉じたのは仮定なしで矛盾したときだけ)
+            acc.end = if infeas { super::lcg::End::Closed } else { super::lcg::End::Timeout };
+            self.lcgp_ar = Some(ar);
+            acc
+        } else {
+            run1(self, &mut eng, bt, ws, if natural { 1 } else { u64::MAX })
+        };
         // 試作 `HYBRID` の `u` と `w` が両方あるとき (親の依頼、analysis/lcg_20261202 23 節): 自然な単位 (再スタートの区切り) ごとに止め時を
         // 見て、使った秒が w の長さ (`secs` = 窓 × 当たりの率の比) に届くまでは次の区切りへ続ける。`u` だけだと 1 回が再スタート 1 回
         // (chromaticindex512 で約 0.1 秒) で止まり、w で長さを伸ばしても LCG の取り分が増えなかった。最初の 1 回は今までどおり 1 区切り
         // 試作 `LCGBANK` ([`super::hybrid::lcgbank`]) も同じく、貯えの秒に届くまで区切りごとに続ける
-        if (natural && !first && super::hybrid::has('u') && super::hybrid::has('w')) || super::hybrid::lcgbank('*') {
+        if !lcgp_ar && ((natural && !first && super::hybrid::has('u') && super::hybrid::has('w')) || super::hybrid::lcgbank('*')) {
             while out.end != super::lcg::End::Closed && !self.time_up() {
                 let left = secs - spent();
                 // `tk`: 壁時計の安全網は 1 回ごとでなく、この呼び出し全体に (手間の予算の 10 倍の秒)
@@ -12436,6 +12522,14 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 let ws = if tk { ws.min(10.0 * secs - t0.elapsed().as_secs_f64()).max(0.0) } else { ws };
                 out = run1(self, &mut eng, bt, ws, 1);
             }
+        }
+        if lcgp {
+            self.lcgp_dfrac += (eng.primal_frac - lcgp_f0).max(0.0);
+        }
+        if lcgp_pick_on {
+            // 始めの測り (0 から最初の値へ) は伸びに数えない (その腕の起点)
+            let g = if pick_f0 <= 0.0 { 0.0 } else if lcgp_ar { self.lcgp_ar.as_ref().map_or(0.0, |a| a.best_frac) - pick_f0 } else { eng.primal_frac - pick_f0 };
+            self.lcgp_pick.note(usize::from(lcgp_ar), g, spent());
         }
         let z2 = self.incumbent.as_ref().map(|(z, _)| *z);
         self.hy_lcg_z = z2;
@@ -26147,6 +26241,33 @@ impl<'a, L: MipLp> Solver<'a, L> {
         k
     }
 
+    /// 出どころ「heur」の節 ([`super::conflict_pool::HeurClauses`]) を木の学んだ節のプールに入れる (ヒューリスティクスの中の LCG の節の
+    /// 共通の口。LCGPRIMAL・SUBLCG・CLAUSELEN)。印 `h.u` が有限 (Below(u)) なら、今の刈りの上限が u 以下のときだけ使う (知識の印の決まり
+    /// [`knowscope::keep`] と同じ)。印「heur」を付けるのは数えるためだけ (LCG の印は付けないので、LCG の配分の数えには入らない)。入れた本数を返す
+    pub(super) fn give_heur_clauses(&mut self, h: super::conflict_pool::HeurClauses) -> usize {
+        if h.cl.is_empty() {
+            return 0;
+        }
+        let u = h.u + self.p.offset;
+        let lim = self.prune_limit();
+        knowscope::add(knowscope::Store::LcgOut, u, h.cl.len() as u64);
+        knowscope::read(knowscope::Store::LcgOut, u, lim, h.cl.len() as u64);
+        if !knowscope::keep(knowscope::Store::LcgOut, u, lim) {
+            return 0;
+        }
+        self.know_imp_u = Some(u);
+        let mut k = 0usize;
+        self.lit_conflicts.mark_heur = true;
+        for (i, c) in h.cl.iter().enumerate() {
+            self.lcg_lbd_next = Some(h.lbd.get(i).copied().filter(|&v| v > 0).unwrap_or(c.len() as u32));
+            k += usize::from(self.add_lit_conflict(c));
+        }
+        self.lcg_lbd_next = None;
+        self.lit_conflicts.mark_heur = false;
+        self.know_imp_u = None;
+        k
+    }
+
     fn lcgw_active(&self) -> bool {
         super::lcgwaste::on() && !self.params.submip && self.pool_tid == 0 && self.snap.is_none()
     }
@@ -26380,7 +26501,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 試し `ENOMOTO_MIP_KNOWTEST` の `r` ([`super::knowscope::test`]、fuzz 用): LCG の解を受け取らない
         let x = x.filter(|_| !knowscope::test('r') && !super::hybrid::lcg_give_stop('s'));
         if let Some(x) = x {
+            // 出どころの札 (診断だけ: ログの `new incumbent ... [tree (LCG thread)]`。動きに効く `heur_label` は変えない)
+            let lab = INCSRC_TAG.with(|t| t.replace("LCG thread"));
             let _ = self.try_incumbent(x);
+            INCSRC_TAG.with(|t| t.set(lab));
         }
         // 知識の印 ([`super::knowscope`]): LCG の節と閉じた印は、LCG の打ち切り値 (自分の解で締めた分を含む) の下で成り立つ。
         // 木がその解を受け取っていれば、木の刈りの上限はそれ以下。受け取らなかった (木の上限の方が緩い) ときは、段 0b の確かめで使わない
@@ -26394,6 +26518,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 self.know_imp_u = Some(u);
                 self.add_lcg_clauses(&cl, &lbds);
                 self.know_imp_u = None;
+            }
+        }
+        // 出どころ「heur」の節 ([`super::lcgthread::Shared::push_heur`])
+        for hc in sh.take_heur() {
+            if !super::hybrid::lcg_give_stop('n') {
+                let _ = self.give_heur_clauses(hc);
             }
         }
         if closed {
@@ -27287,6 +27417,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
             self.lcgb.as_mut().unwrap().win_w = w1;
             if eff {
                 let cnt1 = self.lit_conflicts.lcg_stats[0] + if lcgbank('k') { 0 } else { self.lit_conflicts.lcg_stats[1] };
+                // 試作 `ENOMOTO_MIP_LCGPRIMAL` の `p`: 暫定解がない間の LCG の解探しの伸び (矛盾なく決めきれた整数列の割合の最大の増え)
+                let lcgp_g = std::mem::take(&mut self.lcgp_dfrac);
                 let b = self.lcgb.as_mut().unwrap();
                 // 木の窓: 前の LCG の後から今の LCG の前までの実質の残りの減り。そのうち (b) を LCG に
                 let weff0 = w_open - closed0;
@@ -27301,6 +27433,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 // 試作 `x` (同上): (b) はどちらの腕にも付けない (どちらが効いたか分からない共同の成果。LCGTHREAD の `g` と同じ扱い)
                 let bl = if lcgbank('j') { 0.5 * bpart } else { bpart };
                 let (pt, pl) = if lcgbank('x') { (tree_dp - bpart, a) } else { (tree_dp - bl, a + bl) };
+                let pl = pl + lcgp_g;
                 // `g`: 試し直しの窓 (戻した腕の秒が 0 のまま回った) の秒を腕ごとに溜める
                 if b.e_n > 0.0 && b.e_tl <= 0.0 {
                     b.e_rl += used;
@@ -43482,6 +43615,16 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     "MIP: RELPS: selections with strong branching {}, picked an unreliable column without strong branching {}, capped children observed {}, root sb iters not counted {}",
                     self.relps_stats[0], self.relps_stats[1], self.relps_stats[2], self.relps_stats[3]
                 );
+            }
+            if (super::lcgprimal('b') || super::lcgprimal('c')) && !self.params.submip && self.pool_tid == 0 && self.lcgp_ar.is_none() && self.lcgp_pick.n != [0; 2] {
+                eprintln!("MIP: LCGPRIMAL (1T share, tid 0): no rounds; {}", self.lcgp_pick.line());
+            }
+            if let Some(ar) = self.lcgp_ar.as_ref().filter(|_| !self.params.submip) {
+                eprintln!("MIP: LCGPRIMAL (1T share, tid {}) arm {}: {}; {}", self.pool_tid, if super::lcgprimal('c') { 3 } else { 2 }, ar.line(), self.lcgp_pick.line());
+            }
+            if self.lit_conflicts.heur_stats[2] > 0 && !self.params.submip {
+                let h = self.lit_conflicts.heur_stats;
+                eprintln!("MIP: HEURCLAUSE (tid {}): clauses from heuristics' LCG added {}, used in conflicts {}, bound tightenings {}", self.pool_tid, h[2], h[0], h[1]);
             }
             if par4role('a') || par4role('b') || par4role('s') || par4role('d') {
                 eprintln!(
