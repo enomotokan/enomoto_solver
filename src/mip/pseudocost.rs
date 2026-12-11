@@ -363,7 +363,7 @@ impl Pseudocost {
         self.bump_conflict_scaled(chg, 1.0);
     }
 
-    /// [`Self::bump_conflict`] の、1 列あたりの上げ幅を今の重みの `f` 倍にする形 (試作 `ENOMOTO_MIP_CONFBUMP` の `b` は f = 1 / 説明の長さ。
+    /// [`Self::bump_conflict`] の、1 列あたりの上げ幅を今の重みの `f` 倍にする形 (`ENOMOTO_MIP_CONFBUMP` の `b` (既定) は f = 1 / 説明の長さ。
     /// f = 1 は [`Self::bump_conflict`] と同じ値)
     pub fn bump_conflict_scaled(&mut self, chg: &[(usize, bool)], f: f64) {
         self.conflict_inc *= 1.02;

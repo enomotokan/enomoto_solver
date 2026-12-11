@@ -27,6 +27,14 @@ pub(crate) fn src_on() -> bool {
     env_str!("ENOMOTO_MIP_RCROW").is_some_and(|v| !v.is_empty() && v != "0" && v != "off")
 }
 
+/// `ENOMOTO_MIP_RCROW` の値の文字 (親の依頼 LCGLPROW、analysis/lcglprow_20261211。どの値でも行は作る。文字は組み合わせてよい):
+/// - `r`: 根の LP (カットの前と後) の行だけにする (打ち切り値で刈ったノードの LP からは作らない)
+/// - `e`: 木の最初の根のノード (深さ 0) の LP からも作る。根の終わりの固定 (被約費用の固定・ROOTLPP など) が入った後の LP なので、
+///   根のカットのループの終わりの行より締まった行になりうる。同じ係数の行は溜めの指紋で重ならない
+pub(crate) fn has(c: char) -> bool {
+    src_on() && env_str!("ENOMOTO_MIP_RCROW").is_some_and(|v| v.contains(c))
+}
+
 /// 外から LCG に渡す行 `Σ coefs x ≤ scale U − base` (U は定数項なしの打ち切り値)。`int_rhs` なら係数が全部整数で連続の列がない
 /// (右辺を切り下げてよい)。`err` は右辺の計算の誤差の見積もりの相対の倍率 (切り下げの前に足す余裕に使う)
 #[derive(Clone, Debug)]
