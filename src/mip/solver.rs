@@ -42295,7 +42295,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let huge = gap_red < 1.0 + 0.05 / r.max(1e-9) && est >= r * 20.0 * done as f64;
         if huge {
             self.tr_huge += 1;
-        } else if trpar.is_some_and(|v| v.contains('d')) && self.tr_huge > 0 {
+        } else if (trpar.is_some_and(|v| v.contains('d')) || super::trgain::has('d')) && self.tr_huge > 0 {
+            // 試作 `ENOMOTO_MIP_TRGAIN` の `d` ([`super::trgain`]): 1 スレッドでも、途切れたら回数を 1 減らすだけにする
             self.tr_huge -= 1;
         } else {
             self.tr_huge = 0;
