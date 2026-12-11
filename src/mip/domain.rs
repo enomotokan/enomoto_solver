@@ -1179,7 +1179,13 @@ impl Domain {
         loop {
             // 含意を先に伝播する (固定された 2 値列の文字と同時に成り立たない文字の列を、反対の値に固定する)。
             // 理由は記録しない (衝突解析では決定と同じに扱われるが、矛盾する境界の組としては正しいまま)
-            if let Some(adj) = self.impl_adj.clone() {
+            // 含意の表は `Arc` を写さず (`clone` は参照の数を原子的に増減し、4 スレッドで木を分け合うと同じ数を取り合う。HOTSPOT 2026-12-11、
+            // analysis/hotspot_20261211/README.md の候補 2: mzzv42z の 4T で CPU 時間の 13%)、中身を指す参照で読む
+            let adj_ptr = self.impl_adj.as_ref().map(std::sync::Arc::as_ptr);
+            if let Some(ptr) = adj_ptr {
+                // SAFETY: `self.impl_adj` の `Arc` (と中身) を作り直すのは `add_implications`・`reset_implications` だけで、この含意のループ
+                // (`set_bound`・`stop`) からは呼ばれない。`Arc` は `self` が持ち続けるので、ループの間は中身が生きていて書き換わらない
+                let adj: &Vec<Vec<u32>> = unsafe { &*ptr };
                 while let Some(j) = self.impl_queue.pop() {
                     if stop.as_mut().is_some_and(|f| f()) {
                         // 取り出した含意は戻す (次の呼び出しで続ける)
@@ -1226,6 +1232,7 @@ impl Domain {
                         break;
                     }
                 }
+                debug_assert!(self.impl_adj.as_ref().map(std::sync::Arc::as_ptr) == Some(ptr), "含意の表が含意のループの中で作り直された");
                 if self.infeasible || stopped {
                     break;
                 }
