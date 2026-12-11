@@ -1,7 +1,8 @@
 """HOTFIX4 (HOTSPOT の候補 1〜4) の前後の比べ。リポジトリの根から: timeout 6900 python analysis/hotfix4_20261211/run.py 組
-組: p58 = P58 × 種 1〜3 × 1T・4T × 前・後 (60 秒)、focus = pk1・mzzv42z・30n20b8・h80x6320d × 1T・4T × 3 回 × 前・後 (種 1、60 秒)、
+組: p58 = P58 × 種 1〜3 × 1T・4T × 3 版 (60 秒)、focus = pk1・mzzv42z・30n20b8・h80x6320d (HOTFIX4)・noswot・timtab1 (INCRAUDIT) × 1T・4T × 3 回 × 3 版 (種 1、60 秒)、
 v3 = mzzv42z × base・v3 (HOTSPOT の行番号表つきの版) × 3 回 (1T、種 1、60 秒)。
-版は PYTHONPATH の先頭に置く所で切り替える (INST: 前 = スクラッチの inst-before (6d7419a26)、後 = inst-after)。ENOMOTO_* は外し、
+版は PYTHONPATH の先頭に置く所で切り替える (INST: before = 6d7419a26、C = HOTFIX4 の候補 1〜3 (42baf02f5 で cuts.rs を 6d7419a26 に戻したもの)、
+D = C + INCRAUDIT の直し (2〜5、試作 1・6 は既定で切)。after = 候補 4 も込みの 42baf02f5 (res_focus_cand4.jsonl だけ))。ENOMOTO_* は外し、
 種は ENOMOTO_T_MIP_SEED、OPENBLAS_NUM_THREADS=1。前と後を交互に回す (問題ごとに順を入れ替える)。済んだ行は飛ばす (同じ命令で続きから)。
 結果は res_<組>.jsonl (1 行 1 回、cpu の欄に機械)。"""
 import json, os, subprocess, sys, time
@@ -12,7 +13,14 @@ sys.path.insert(0, str(ROOT / "analysis" / "cbcimpl_20261029"))
 from probs import PROBS  # noqa: E402
 
 S = "/tmp/claude-0/-home-user-enomoto-solver/bd5a46ac-8ff9-5b08-a008-d1cf7563b4a5/scratchpad"
-INST = {"before": f"{S}/inst-before", "after": f"{S}/inst-after", "base": f"{S}/inst-base", "v3": f"{S}/inst-v3"}
+INST = {"before": f"{S}/inst-before", "after": f"{S}/inst-after", "C": f"{S}/inst-C", "D": f"{S}/inst-D", "base": f"{S}/inst-base", "v3": f"{S}/inst-v3"}
+ARMS = ("before", "C", "D")
+
+
+def rot(k):
+    """3 つの版の順を k で回す (前・後の順の偏りを消す)"""
+    k %= len(ARMS)
+    return ARMS[k:] + ARMS[:k]
 TL = 60
 
 
@@ -28,14 +36,12 @@ def plan(kind):
         for seed in (1, 2, 3):
             for th in (1, 4):
                 for i, p in enumerate(PROBS):
-                    vs = ("before", "after") if (i + seed + th) % 2 == 0 else ("after", "before")
-                    rows += [(p, v, th, seed, 0) for v in vs]
+                    rows += [(p, v, th, seed, 0) for v in rot(i + seed + th)]
     elif kind == "focus":
         for rep in (1, 2, 3):
             for th in (1, 4):
-                for i, p in enumerate(["pk1", "mzzv42z", "30n20b8", "h80x6320d"]):
-                    vs = ("before", "after") if (i + rep) % 2 == 0 else ("after", "before")
-                    rows += [(p, v, th, 1, rep) for v in vs]
+                for i, p in enumerate(["pk1", "mzzv42z", "30n20b8", "h80x6320d", "noswot", "timtab1"]):
+                    rows += [(p, v, th, 1, rep) for v in rot(i + rep)]
     elif kind == "v3":
         for rep in (1, 2, 3):
             vs = ("base", "v3") if rep % 2 else ("v3", "base")

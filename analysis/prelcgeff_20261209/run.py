@@ -55,6 +55,13 @@ CFGS = {
     "AUw": {"ENOMOTO_MIP_PRELCG": "AUw"},
     "APQJUw": {"ENOMOTO_MIP_PRELCG": "APQJUw"},
     "APQJUKRomew": {"ENOMOTO_MIP_PRELCG": "APQJUKw", "ENOMOTO_MIP_ROOTLCG": "lo", "ENOMOTO_MIP_ROOTRESTART2": "me"},
+    # 根の周りの既定化 (2026-12-10) の決定性の切り分け: 前の既定と、1 つずつ戻した形
+    "OLD": {"ENOMOTO_MIP_PRELCG": "0", "ENOMOTO_MIP_ROOTLCG": "0", "ENOMOTO_MIP_ROOTRESTART2": "0"},
+    "noP": {"ENOMOTO_MIP_PRELCG": "0"},
+    "noR": {"ENOMOTO_MIP_ROOTLCG": "0"},
+    "noE": {"ENOMOTO_MIP_ROOTRESTART2": "0"},
+    "Ponly": {"ENOMOTO_MIP_ROOTLCG": "0", "ENOMOTO_MIP_ROOTRESTART2": "0"},
+    "Ronly": {"ENOMOTO_MIP_PRELCG": "0", "ENOMOTO_MIP_ROOTRESTART2": "0"},
 }
 sys.path.insert(0, str(D.parent / "cbcimpl_20261029"))
 import probs as _p58  # noqa: E402
