@@ -202,6 +202,8 @@ pub struct Domain {
     in_queue: Vec<bool>,
     /// 矛盾が見つかったか。
     pub infeasible: bool,
+    /// 診断 (`ENOMOTO_MIP_TREEGIVE`、analysis/lcggive_20261211 の B): 含意の表による [境界の変更の数, 含意で矛盾した数] (数えるだけ)
+    pub impl_hits: [u64; 2],
     /// 矛盾の出どころ (衝突解析用、巻き戻すと消える)。
     pub conflict: Option<ConflictSrc>,
     /// 今伝播している行 (境界の変更の理由として記録する。伝播の外では `-1`)。
@@ -376,6 +378,7 @@ impl Domain {
             max_act: vec![0.0; p.m],
             max_inf: vec![0; p.m],
             stack: Vec::new(),
+            impl_hits: [0; 2],
             lcg_flag_on: false,
             lcg_cur: false,
             lcg_flag: Vec::new(),
@@ -1218,12 +1221,15 @@ impl Domain {
                         }
                         if c % 2 == 0 {
                             if self.up[k] > 0.0 {
+                                self.impl_hits[0] += 1;
                                 self.set_bound(p, k, true, 0.0, true);
                             }
                         } else if self.lo[k] < 1.0 {
+                            self.impl_hits[0] += 1;
                             self.set_bound(p, k, false, 1.0, true);
                         }
                         if self.infeasible {
+                            self.impl_hits[1] += 1;
                             break;
                         }
                     }
