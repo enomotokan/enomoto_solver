@@ -343,3 +343,12 @@ eil33-2 種 2 は 31.4 (def) → 31.7 秒、noswot 種 1 は同じ 13919 ノー�
     - 種 159 は「not_solved」(目的値 0.10000000000000028、HiGHS は最適 0.1) で、誤った値ではない。
     - 種 159 だけを 6 回ずつ解き直すと、既定 (LCGBANK の文字なし) でも 6 回中 4 回 not_solved。pieqo6R は 6 回中 2 回。
     - 6+R のせいではなく、今の版の既定の 4T の振る舞い。TREEEFF の f を確かめたとき (treef_20261209/fuzz_def_t4.out) の 4T では、fuzz_objint は 0 件だった。
+
+## 既定化 (pieqo6R、利用者の判断。docs/improvement_history.md 2026-12-11)
+
+- check_default: mik-250-20-75-4 が 6931 → 6173 ノードで、基準を取り直した (`check_default_old.out`・`check_default_new*.out`)。
+- fuzz 1T・4T: 誤答 0 (`fuzz_def_t1.out`・`fuzz_def_t4.out`)。
+- P58 1T の決定性: 57/58 (`analysis/det1t_20261208/p58_def6R.jsonl`)。
+  - ran14x18-disj-8 の食い違いは、木の中の再スタートの後の根で、ROOTLCG `l` の壁時計の判断から来る。
+  - `ran14x18/` に、再スタートから最初のノードまでの 2 回のログ (時刻を消したもの) と、ran14x18 だけの 2 回ずつの解き直しを置いた。
+  - 解き直しの結果: pieqo 3/3 一致、pieqo4R 2/3 (食い違いは終わり近く)、pieqo6R 1/3 (どれも 8912 行目、再スタートの直後)、pieqo5R 0/1。

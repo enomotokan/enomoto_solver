@@ -120,6 +120,8 @@ pub(crate) struct Shared {
     first_at: Mutex<Option<f64>>,
     n_found: AtomicU64,
     n_drop: AtomicU64,
+    /// 試作 `ENOMOTO_MIP_BLOCKLNS`: 塊の腕がスレッドの最良を良くした回数 (全スレッド)
+    n_blk_sol: AtomicU64,
     n_tight: AtomicU64,
     n_inject: AtomicU64,
     /// `R`: 範囲の外の主の暫定解から探し直させた数
@@ -342,6 +344,13 @@ fn worker(sh: Arc<Shared>, id: usize, seed: u64) {
         let mut my_best = f64::INFINITY;
         let (mut t_fj, mut t_lm) = (0.0f64, 0.0f64);
         let mut leader = 0u8;
+        // 試作 `ENOMOTO_MIP_BLOCKLNS` ([`super::blocklns`]): 3 本目の腕 (行の塊に沿った違反を許す大近傍探索)。版ごとに、初めて回すときに塊を作る。
+        // 配分は [`super::heuristics::fj_lmip_mix`] と同じ (解がないうちは 1/3 ずつ、解が出たら先導に `lead`、ほかの 2 本に残りを半分ずつ)
+        let blk_on = super::blocklns::on();
+        let mut blk: Option<super::blocklns::BlockLns> = None;
+        let mut blk_dead = !blk_on;
+        let mut t_blk = 0.0f64;
+        let mut my_best_x: Option<Vec<f64>> = None;
         loop {
             if sh.quit(id) {
                 break 'epochs;
@@ -419,9 +428,69 @@ fn worker(sh: Arc<Shared>, id: usize, seed: u64) {
                 2 => lead,
                 _ => 1.0 - lead,
             };
-            let use_lm = lm.as_ref().is_some_and(|l| !l.done) && t_lm < lm_share * (t_fj + t_lm) - 1e-9;
+            let lm_alive = lm.as_ref().is_some_and(|l| !l.done);
+            let sh3 = |a: u8| match leader {
+                0 => 1.0 / 3.0,
+                w if w == a => lead,
+                _ => 0.5 * (1.0 - lead),
+            };
+            let blk_due = if blk_on { sh3(3) * (t_fj + t_lm + t_blk) - t_blk } else { 0.0 };
+            let arm: u8 = if blk_on {
+                let tot = t_fj + t_lm + t_blk;
+                let mut a = 1u8;
+                let mut d = sh3(1) * tot - t_fj;
+                if lm_alive && sh3(2) * tot - t_lm > d + 1e-9 {
+                    a = 2;
+                    d = sh3(2) * tot - t_lm;
+                }
+                if !blk_dead && blk_due > d + 1e-9 {
+                    a = 3;
+                }
+                a
+            } else if lm_alive && t_lm < lm_share * (t_fj + t_lm) - 1e-9 {
+                2
+            } else {
+                1
+            };
+            let use_lm = arm == 2;
             let t = Instant::now();
-            let got: Option<Vec<f64>> = if use_lm {
+            let got: Option<Vec<f64>> = if arm == 3 {
+                // 塊の腕 ([`super::heuristics::fj_lmip_mix`] と同じ回し方): 違反の段は Local-MIP の今の点から、改善の段はこのスレッドの最良の解から
+                if blk.is_none() {
+                    blk = super::blocklns::BlockLns::new(std::borrow::Cow::Borrowed(sp), &lo0, &up0, seed ^ 0xB10C_4C45_5F4C_4E53 ^ ver);
+                    match blk.as_mut() {
+                        None => blk_dead = true,
+                        Some(b) => {
+                            if let Some(x) = my_best_x.as_ref() {
+                                b.offer_solution(x);
+                            }
+                        }
+                    }
+                }
+                let r = match blk.as_mut() {
+                    Some(b) => {
+                        if b.best.is_none() {
+                            if let Some(l) = lm.as_ref() {
+                                let (xl, nv) = l.point();
+                                if !b.has_point() || (b.stalled() && nv < b.nviol()) {
+                                    b.set_point(xl);
+                                }
+                            }
+                        }
+                        let sl = if mixs { last_fj.unwrap_or(slice) } else { slice };
+                        let secs = blk_due.max(sl).min(t_end.saturating_duration_since(t).as_secs_f64());
+                        let (f, mv) = b.step(secs, seed.wrapping_add(k.wrapping_mul(0xD1B5_4A32_D192_ED03)) ^ ver);
+                        k += 1;
+                        if mv.is_none() {
+                            blk_dead = true;
+                        }
+                        f
+                    }
+                    None => None,
+                };
+                t_blk += t.elapsed().as_secs_f64();
+                r
+            } else if use_lm {
                 let l = lm.as_mut().unwrap();
                 let before = l.best_obj();
                 let sl = if mixs { last_fj.unwrap_or(slice) } else { slice };
@@ -445,11 +514,21 @@ fn worker(sh: Arc<Shared>, id: usize, seed: u64) {
                 let z = sp.objective(&x);
                 if better(z, my_best) {
                     my_best = z;
-                    leader = if use_lm { 2 } else { 1 };
+                    leader = arm;
                     if !use_lm {
                         if let Some(l) = lm.as_mut() {
                             l.inject(&x);
                         }
+                    }
+                    if blk_on {
+                        if arm != 3 {
+                            if let Some(b) = blk.as_mut() {
+                                b.offer_solution(&x);
+                            }
+                        } else {
+                            sh.n_blk_sol.fetch_add(1, Ordering::Relaxed);
+                        }
+                        my_best_x = Some(x.clone());
                     }
                     let y = to_q(x);
                     if q.is_feasible(&y, 1e-6) {
@@ -469,6 +548,10 @@ fn worker(sh: Arc<Shared>, id: usize, seed: u64) {
     }
     super::fj::SKIP_REPAIR_ON_STOP.with(|c| c.set(false));
     sh.running.fetch_sub(1, Ordering::AcqRel);
+    if super::blocklns::on() {
+        eprintln!("BLOCKLNS (PRECHAIN thread {id}): improved the thread's best {} times in all threads, ended at {:.2}s", sh.n_blk_sol.load(Ordering::Relaxed), sh.t0.elapsed().as_secs_f64());
+        super::blocklns::summary(&format!("PRECHAIN thread {id}"));
+    }
     if sh.verbose && env_str!("ENOMOTO_MIP_FJ_DEBUG").is_some() {
         eprintln!("MIP: PRECHAIN thread {id}: {n_fj} FJ runs, {n_lm} Local-MIP slices, epochs {n_ep}, ended at {:.2}s", sh.t0.elapsed().as_secs_f64());
     }
@@ -1107,6 +1190,7 @@ fn spawn(q: Arc<MipProblem>, k: usize, deadline: (Instant, Instant), t0: Instant
         first_at: Mutex::new(None),
         n_found: AtomicU64::new(0),
         n_drop: AtomicU64::new(0),
+        n_blk_sol: AtomicU64::new(0),
         n_tight: AtomicU64::new(0),
         n_inject: AtomicU64::new(0),
         n_seed: AtomicU64::new(0),

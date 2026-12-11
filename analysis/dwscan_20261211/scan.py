@@ -40,6 +40,7 @@ def read_mps(path):
     bnd = {}
     sec = None
     integer = False
+    objrhs = 0.0
     with op(path, "rt") as f:
         for line in f:
             if not line.strip() or line[0] == "*":
@@ -82,6 +83,8 @@ def read_mps(path):
                 for k in range(0, len(ws) - 1, 2):
                     if ws[k] in rid:
                         rhs[rid[ws[k]]] = float(ws[k + 1])
+                    elif ws[k] == obj:
+                        objrhs = float(ws[k + 1])  # 目的の行の右辺 = -定数項
             elif sec == "RANGES":
                 ws = w[1:] if len(w) % 2 == 1 else w
                 for k in range(0, len(ws) - 1, 2):
@@ -129,7 +132,7 @@ def read_mps(path):
             elif t == "E":
                 if R > 0: ru[i] = b + R
                 else: rl[i] = b + R
-    return dict(m=m, n=n, rname=rname, rl=rl, ru=ru, cost=np.array(cost), lb=lb, ub=ub, isint=isint,
+    return dict(m=m, n=n, rname=rname, rl=rl, ru=ru, cost=np.array(cost), lb=lb, ub=ub, isint=isint, offset=-objrhs,
                 ri=np.array(ri, dtype=np.int64), ci=np.array(ci, dtype=np.int64), va=np.array(va))
 
 
