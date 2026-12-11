@@ -389,7 +389,9 @@ impl Store {
         self.k1 = self.k1.iter().filter_map(|e| (map[e.col as usize] != u32::MAX).then(|| K1 { col: map[e.col as usize], ..*e })).collect();
         let lit = |l: u32| -> Option<u32> {
             let m = map[(l / 2) as usize];
-            (m != u32::MAX).then_some(2 * m + (l & 1))
+            // `then_some` は引数を先に計算するので、捨てる列 (m = u32::MAX) でも 2m が桁あふれする (debug 版で panic、release 版は回り込んだ値を
+            // 捨てるので動きは同じ)。残る列のときだけ計算する
+            (m != u32::MAX).then(|| 2 * m + (l & 1))
         };
         self.k2 = self.k2.iter().filter_map(|e| Some(K2 { a: lit(e.a)?, b: lit(e.b)?, ..*e })).collect();
         self.dropped += (before - self.k1.len() - self.k2.len()) as u64;
