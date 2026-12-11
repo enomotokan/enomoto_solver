@@ -1,4 +1,5 @@
-//! 試作 `ENOMOTO_MIP_RLPPU=<文字>` (既定は切、HEAD5 の 2026-12-10 の依頼・利用者の承認): 根の後の LP プロービング
+//! `ENOMOTO_MIP_RLPPU=<文字>` (HEAD5 の 2026-12-10 の依頼・利用者の承認。**未設定は `a` で既定で使う** (2026-12-11、利用者の判断
+//! 「中立なら入れる」、analysis/rootlpp_20261209 10 節)。`0`・`off`・空で切る (前の形)): 根の後の LP プロービング
 //! (`ENOMOTO_MIP_ROOTLPP`、[`super::solver::Solver::lp_probe_cutoff`] の `ROOTLPP`・`ROOTLPP t`) の各回の直前に、その時点の最新の
 //! 暫定値 U (刈りの上限 [`super::solver::Solver::prune_limit`]。4T の手伝いの写しでは共有の最良値を含む) で、目的の行 `c x <= U - 定数項` の
 //! 大域の伝播と被約費用の固定が届いているかを確かめ、届いていなければ当てる。
@@ -18,7 +19,7 @@ pub(crate) fn has(c: char) -> bool {
     V.get_or_init(|| match env_str!("ENOMOTO_MIP_RLPPU") {
         Some(v) if v.is_empty() || v == "0" || v == "off" => None,
         Some(v) => Some(v.to_string()),
-        None => None,
+        None => Some("a".to_string()),
     })
     .as_ref()
     .is_some_and(|v| v.contains(c))
