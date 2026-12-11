@@ -2475,7 +2475,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
             abs_gap: self.params.abs_gap.max(1e-6),
             // 診断用: `ENOMOTO_MIP_SUBMIP_VERBOSE` ならサブ MIP の経過も出す
             verbose: self.params.verbose && env_str!("ENOMOTO_MIP_SUBMIP_VERBOSE").is_some(),
-            cutoff: cutoff.unwrap_or_else(|| self.prune_limit()),
+            // 試作 `ENOMOTO_MIP_FINDGATE` の `l` ([`super::solver::findgate`]): 外側の根の並列の locks は打ち切り値なし (受け取りで磨く)
+            cutoff: if super::solver::findgate('l') && self.heur_label == "locks" && self.parallel_submips && !self.params.submip && self.snap.is_none() && self.nodes <= 1 {
+                f64::INFINITY
+            } else {
+                cutoff.unwrap_or_else(|| self.prune_limit())
+            },
             fc_submip: self.fc_submip,
             // 時間・ノードの上限は上で与えた (土台の値は使わない)
             ..super::solver::MipParams::submip_base(time_limit, 0, self.params.seed)
@@ -4709,7 +4714,9 @@ pub(super) fn fj_lmip_mix(p: &MipProblem, lo: &[f64], up: &[f64], cap: f64, seed
             let l = lm.as_mut().unwrap();
             let before = l.best_obj();
             let sl = if mixs { last_fj.unwrap_or(slice) } else { slice };
-            l.run(Instant::now() + Duration::from_secs_f64(sl.min((t_end - t).max(0.0))), Some(stop), &|_| {});
+            // 秒のまま渡す (手間の時計 ([`crate::ticks::vclock`]) なら秒をそのまま手間にする。`Instant` の締め切りから手間を逆算すると、
+            // 壁時計の数 ns のずれで止まる点が変わり、PRECHAIN L の 1 スレッドの窓で timtab1 1T がずれた。壁時計なら前と同じ)
+            l.run_secs(sl.min((t_end - t).max(0.0)), Some(stop), &|_| {});
             t_lm += now() - t;
             n_lm += 1;
             if l.best_obj() < before { l.res.best.clone() } else { None }

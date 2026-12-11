@@ -2512,6 +2512,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 試作 `ENOMOTO_MIP_ROOTRESTART2` の `m` ([`Solver::rr2_cut_restart_due`]): ラウンドの頭ごとに、残りのラウンドの縮む分と再スタートの手間を比べる
         let rr2_m = !self.params.submip && job.is_none() && self.snap.is_none() && super::solver::rootrestart2('m') && super::early_restart_on();
         let t_rr2 = std::time::Instant::now();
+        let tk_rr2 = crate::ticks::total();
         let l63_min = tunable!("ENOMOTO_T_MIP_LOSE6_3_CUTRESTART_MIN", 3usize, usize);
         loop {
             self.poll_fj_thread();
@@ -2521,7 +2522,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             if rr2_m && round_ctr >= 1 && !self.early_restart {
                 // 残りのラウンドの見込み: ここまでの 1 ラウンドの平均の秒 × 残りのラウンドの数
-                let per = t_rr2.elapsed().as_secs_f64() / round_ctr as f64;
+                // 1 スレッドの決定的な時計 ([`super::solver::rr2_det`]) なら手間の秒
+                let el = if super::solver::rr2_det() { (crate::ticks::total() - tk_rr2) * 1e-9 } else { t_rr2.elapsed().as_secs_f64() };
+                let per = el / round_ctr as f64;
                 let w = per * max_rounds.saturating_sub(round_ctr) as f64;
                 if let Some(nw) = self.rr2_cut_restart_due(w) {
                     self.early_restart = true;
