@@ -1,0 +1,315 @@
+//! 試作 `ENOMOTO_MIP_LCGPRIMAL` の腕 2・3 (既定は切、analysis/lcgprimal_20261211): 暫定解がまだない間、FJ の割り当てを LCG に仮定として
+//! 与えて直していく形 ([`Ar`])。腕 1 (`p`、target phase) は [`super::lcg::Engine::set_primal`]。
+//!
+//! 1 回 ([`Ar::step`]) の流れ:
+//! 1. FJ (FJ2、[`super::fj::fj2_search_from`]) を今の境界で回す。解が出ればそれを返す (呼ぶ側が元の問題で確かめて暫定解にする)。
+//!    出なければ違反の行の数が最も少なかった点 x を取る ([`super::fj::FJ_LEAST`])。
+//! 2. x で違反している行 (問題の行、許容 1e-6 の相対) に現れる列を除き、残りの整数列から仮定を作る:
+//!    - 腕 2 (`b`): 残りの整数列の全部を x の値に。
+//!    - 腕 3 (`c`): RINS・RENS をまねる。LP 解 (根の LP) があれば、x の値と LP 解の値が一致する列 (RINS 型) を先に、LP 解で整数になって
+//!      いる列 (RENS 型、値は LP 解) を後に。LP 解がなければ、境界を変えてから出た FJ の点の全部で値が一致する列 (crossover 型)。
+//! 3. 仮定を LCG に与えて解く ([`super::lcg::Engine::solve_under`] を呼ぶ側の口で)。手間の上限は、この回の FJ が使った手間。
+//!    - 仮定を全部満たす解が出ればそれを返す。
+//!    - 矛盾したら、矛盾の核 (矛盾に関わった仮定) の列の仮定を外し、残りで解き直す (手間の残りの間)。核が空で打ち切り値に頼らなければ、
+//!      問題は実行不能 (呼ぶ側が閉じる)。
+//!    - 学んだ節は、仮定を決定として置いた解析なので仮定に頼らず (仮定の否定を文字に含む)、打ち切り値がない間は大域的に正しい
+//!      (呼ぶ側が今の LCG の節と同じ道で木に渡す)。
+//! 4. 腕 3: 仮定を全部置いて伝播した境界 ([`super::lcg::Engine::take_under_bounds`]) で FJ の境界を締め、次の回の FJ は x から始める
+//!    (縮んだ問題を FJ にもう一度解かせる)。違反の行の数が前の回より減らなければ、境界を問題の始めに戻し、crossover の点を捨てる。
+//!
+//! 新しい閾値・回数は置かない。仮定の順は型の順 (RINS → RENS) と列の番号の順。
+use super::conflict_pool::Lit;
+use super::lcg::Under;
+use super::problem::MipProblem;
+
+/// 1 回の結果
+pub(crate) enum Step {
+    /// 解 (元の問題の列の値)
+    Sol(Vec<f64>),
+    /// 仮定なしで矛盾した (打ち切り値に頼らない): 問題は実行不能
+    Infeasible,
+    /// どちらでもない
+    Nothing,
+}
+
+/// 仮定つきの LCG の 1 回の答え (呼ぶ側の口が返す): (結果, 仮定を全部置いて伝播した境界の締め (列, 下限, 上限))
+pub(crate) type UnderRes = (Under, Option<Vec<(usize, f64, f64)>>);
+
+/// 腕 2・3 の状態 (呼び出しをまたいで持つ)
+pub(crate) struct Ar {
+    /// 腕 3 か (偽なら腕 2)
+    arm3: bool,
+    /// FJ の今の境界 (腕 3 で締める)。始めは問題の境界
+    lo: Vec<f64>,
+    up: Vec<f64>,
+    lo0: Vec<f64>,
+    up0: Vec<f64>,
+    /// 次の FJ の始点 (腕 3)
+    x: Option<Vec<f64>>,
+    /// crossover 型: 境界を変えてから出た FJ の点
+    hist: Vec<Vec<f64>>,
+    /// 前の回の違反の行の数
+    prev_viol: usize,
+    seed: u64,
+    /// 満たした行の割合の最大 (1 − 違反の行の数 / 行の数。解が出たら 1)。回と LCG の探索の取り分を比べる成果 ([`Pick`])
+    pub best_frac: f64,
+    /// 統計: [回, FJ の解, 仮定の LCG の解, 核で外した回, 外した仮定の数, 仮定の数の和, RINS 型, RENS 型, crossover 型, 全部 (腕 2),
+    /// 境界を締めた回, 境界を戻した回, 実行不能, 違反の行の数の最小]
+    pub st: [u64; 14],
+}
+
+impl Ar {
+    pub(crate) fn new(p: &MipProblem, lo: &[f64], up: &[f64], arm3: bool, seed: u64) -> Self {
+        let _ = p;
+        let mut st = [0u64; 14];
+        st[13] = u64::MAX;
+        Ar { arm3, lo: lo.to_vec(), up: up.to_vec(), lo0: lo.to_vec(), up0: up.to_vec(), x: None, hist: Vec::new(), prev_viol: usize::MAX, seed, best_frac: 0.0, st }
+    }
+
+    /// 1 回回す。`fj_secs` は FJ の秒の上限、`lp` は LP 解 (あれば)、`stop` は止める合図。`lcg` は仮定 (文字の並び) と手間の予算を受けて
+    /// 仮定つきの LCG を回す口 (呼ぶ側の探索役・木への節の受け渡し)
+    pub(crate) fn step(
+        &mut self,
+        p: &MipProblem,
+        fj_secs: f64,
+        lp: Option<&[f64]>,
+        stop: Option<&std::sync::atomic::AtomicBool>,
+        lcg: &mut dyn FnMut(&[Lit], f64) -> UnderRes,
+    ) -> Step {
+        self.st[0] += 1;
+        let n = p.n;
+        // 1. FJ
+        let t0 = crate::ticks::total();
+        let start: Option<Vec<f64>> = self.x.as_ref().map(|x| (0..n).map(|j| x[j].clamp(self.lo[j], self.up[j])).collect());
+        super::fj::FJ_KEEP_LEAST.with(|c| c.set(true));
+        let r = super::fj::fj2_search_from(p, &self.lo, &self.up, start.as_deref(), fj_secs, self.seed, stop);
+        super::fj::FJ_KEEP_LEAST.with(|c| c.set(false));
+        self.seed = self.seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        let fj_ticks = (crate::ticks::total() - t0).max(1.0);
+        let diag = env_str!("ENOMOTO_MIP_LCGPRIMAL_DIAG").is_some();
+        let w0 = std::time::Instant::now();
+        if diag {
+            eprintln!("LCGPRIMAL_DIAG: FJ {:.3e} ticks (cap {fj_secs:.2}s), found {}", fj_ticks, r.is_some());
+        }
+        if let Some(x) = r {
+            self.st[1] += 1;
+            self.best_frac = 1.0;
+            return Step::Sol(x);
+        }
+        let Some(x) = super::fj::FJ_LEAST.with(|c| c.borrow_mut().take()) else {
+            return Step::Nothing;
+        };
+        // 2. 違反の行の列を除く
+        let mut bad = vec![false; n];
+        let mut nviol = 0usize;
+        for i in 0..p.m {
+            let a: f64 = p.rows[i].iter().map(|&(j, v)| v * x[j]).sum();
+            let tol = 1e-6 * (1.0 + a.abs());
+            if a < p.row_lo[i] - tol || a > p.row_up[i] + tol {
+                nviol += 1;
+                for &(j, _) in &p.rows[i] {
+                    bad[j] = true;
+                }
+            }
+        }
+        self.st[13] = self.st[13].min(nviol as u64);
+        if p.m > 0 {
+            self.best_frac = self.best_frac.max(1.0 - nviol as f64 / p.m as f64);
+        }
+        // 腕 3: 違反が前の回より減らなければ境界を始めに戻す
+        if self.arm3 && nviol >= self.prev_viol && self.lo != self.lo0 {
+            self.lo = self.lo0.clone();
+            self.up = self.up0.clone();
+            self.hist.clear();
+            self.st[11] += 1;
+        }
+        self.prev_viol = nviol;
+        // `n` (HEAD5 の案): 仮定を違反の行の近く (違反の行の列と行を共にする列、違反の行の列そのものは除く) に絞る (数万を数百に)
+        let near: Option<Vec<bool>> = super::lcgprimal('n').then(|| {
+            let mut nr = vec![false; n];
+            for k in 0..n {
+                if bad[k] {
+                    for &(r, _) in &p.cols[k] {
+                        for &(j, _) in &p.rows[r] {
+                            nr[j] = true;
+                        }
+                    }
+                }
+            }
+            nr
+        });
+        let free = |j: usize| p.is_int[j] && !bad[j] && self.lo0[j] < self.up0[j] && near.as_ref().is_none_or(|nr| nr[j]);
+        // 仮定の列と値 (型ごとに)
+        let mut ass: Vec<(usize, f64)> = Vec::new();
+        if !self.arm3 {
+            for j in 0..n {
+                if free(j) {
+                    ass.push((j, x[j].round()));
+                }
+            }
+            self.st[9] += ass.len() as u64;
+        } else if let Some(lp) = lp.filter(|l| l.len() == n) {
+            let integral = |v: f64| (v - v.round()).abs() <= 1e-6;
+            let mut rens: Vec<(usize, f64)> = Vec::new();
+            for j in 0..n {
+                if !free(j) || !integral(lp[j]) {
+                    continue;
+                }
+                if (x[j] - lp[j]).abs() <= 1e-6 {
+                    ass.push((j, lp[j].round()));
+                } else {
+                    rens.push((j, lp[j].round()));
+                }
+            }
+            self.st[6] += ass.len() as u64;
+            self.st[7] += rens.len() as u64;
+            ass.extend(rens);
+        } else {
+            self.hist.push(x.clone());
+            for j in 0..n {
+                if free(j) && self.hist.iter().all(|h| (h[j] - x[j]).abs() <= 1e-6) {
+                    ass.push((j, x[j].round()));
+                }
+            }
+            self.st[8] += ass.len() as u64;
+        }
+        self.x = Some(x);
+        // 3. 仮定つきの LCG (核の列を外して解き直す)
+        let mut lits: Vec<Lit> = Vec::new();
+        let mut col_of: Vec<usize> = Vec::new();
+        for &(j, v) in &ass {
+            let v = v.clamp(self.lo0[j], self.up0[j]);
+            if v < self.up0[j] {
+                lits.push((j, true, v));
+                col_of.push(j);
+            }
+            if v > self.lo0[j] {
+                lits.push((j, false, v));
+                col_of.push(j);
+            }
+        }
+        self.st[5] += ass.len() as u64;
+        let t1 = crate::ticks::total();
+        let mut bounds: Option<Vec<(usize, f64, f64)>> = None;
+        loop {
+            let left = fj_ticks - (crate::ticks::total() - t1);
+            if left <= 0.0 || stop.is_some_and(|s| s.load(std::sync::atomic::Ordering::Relaxed)) {
+                break;
+            }
+            let (u, b) = lcg(&lits, left);
+            if diag {
+                eprintln!("LCGPRIMAL_DIAG: LCG under {} assumptions: {:?} ({:.2}s since FJ)", lits.len(), match &u { Under::Sat(_) => "sat".to_string(), Under::Unsat { core, .. } => format!("core {}", core.len()), Under::Budget => "budget".to_string(), Under::Cube(_) => "cube".to_string() }, w0.elapsed().as_secs_f64());
+            }
+            if b.is_some() {
+                bounds = b;
+            }
+            match u {
+                Under::Sat(sol) => {
+                    self.st[2] += 1;
+                    self.best_frac = 1.0;
+                    return Step::Sol(sol[..n.min(sol.len())].to_vec());
+                }
+                Under::Unsat { core, cutoff } => {
+                    if core.is_empty() {
+                        if cutoff.is_none() {
+                            self.st[12] += 1;
+                            return Step::Infeasible;
+                        }
+                        break;
+                    }
+                    // 核の列の仮定を外す
+                    let drop: std::collections::HashSet<usize> = core.iter().map(|&(j, _, _)| j).collect();
+                    let before = lits.len();
+                    let keep: Vec<bool> = col_of.iter().map(|j| !drop.contains(j)).collect();
+                    lits = lits.iter().zip(keep.iter()).filter(|(_, &k)| k).map(|(l, _)| *l).collect();
+                    col_of = col_of.iter().zip(keep.iter()).filter(|(_, &k)| k).map(|(j, _)| *j).collect();
+                    self.st[3] += 1;
+                    self.st[4] += (before - lits.len()) as u64;
+                    if lits.len() == before {
+                        break;
+                    }
+                }
+                _ => break,
+            }
+        }
+        // 4. 腕 3: 仮定の下で伝播した境界で FJ の境界を締める
+        if self.arm3 {
+            if let Some(b) = bounds {
+                let mut any = false;
+                for (j, l, u) in b {
+                    if j < n && l <= u {
+                        let (nl, nu) = (self.lo[j].max(l), self.up[j].min(u));
+                        if nl <= nu && (nl > self.lo[j] || nu < self.up[j]) {
+                            self.lo[j] = nl;
+                            self.up[j] = nu;
+                            any = true;
+                        }
+                    }
+                }
+                if any {
+                    self.st[10] += 1;
+                    self.hist.clear();
+                }
+            }
+        }
+        Step::Nothing
+    }
+
+    /// 統計の 1 行 (診断)
+    pub(crate) fn line(&self) -> String {
+        let s = &self.st;
+        format!(
+            "rounds {}, FJ solutions {}, LCG solutions under assumptions {}, cores {} (assumptions dropped {}), assumptions {} (RINS {}, RENS {}, crossover {}, all {}), FJ bounds tightened {} reset {}, infeasible {}, least violated rows {}",
+            s[0], s[1], s[2], s[3], s[4], s[5], s[6], s[7], s[8], s[9], s[10], s[11], s[12], if s[13] == u64::MAX { -1 } else { s[13] as i64 }
+        )
+    }
+}
+
+/// 暫定解がない間の LCG の 2 つの使い方 (0 = 今の LCG の探索 (腕 1 の形)、1 = [`Ar`] の回) を、成果 ÷ 秒で選ぶ (LCGBANK の効率の比べと
+/// 同じ形)。成果はどちらも「解までの近さ」の伸び (0〜1、解で 1): 探索は矛盾なく決めきれた整数列の割合の最大
+/// ([`super::lcg::Engine::primal_frac`])、回は満たした行の割合の最大 ([`Ar::best_frac`])。
+/// - まだ試していない腕を先に試す。
+/// - 両方に成果があれば効率 (成果 / 秒) の高い方。
+/// - 成果 0 の腕は、もう一方の腕の秒が、その腕を最後に試したときのもう一方の秒の 2 倍に届いたら試し直す (待つ長さを倍々にする。LCGTHREAD の試し直しと同じ形)
+#[derive(Default)]
+pub(crate) struct Pick {
+    g: [f64; 2],
+    t: [f64; 2],
+    /// 腕ごとの、最後に試したときのもう一方の秒
+    at: [f64; 2],
+    /// 選んだ回数 [探索, 回]
+    pub n: [u64; 2],
+}
+
+impl Pick {
+    pub(crate) fn choose(&self) -> usize {
+        for k in 0..2 {
+            if self.t[k] <= 0.0 {
+                return k;
+            }
+        }
+        let e = [self.g[0] / self.t[0], self.g[1] / self.t[1]];
+        for k in 0..2 {
+            let o = 1 - k;
+            if e[k] <= 0.0 && self.t[o] >= 2.0 * self.at[k].max(f64::MIN_POSITIVE) {
+                return k;
+            }
+        }
+        if e[0] <= 0.0 && e[1] <= 0.0 {
+            // どちらも成果がない: 秒の少ない方 (交互に近い)
+            return usize::from(self.t[1] < self.t[0]);
+        }
+        usize::from(e[1] > e[0])
+    }
+
+    pub(crate) fn note(&mut self, k: usize, gain: f64, secs: f64) {
+        self.g[k] += gain.max(0.0);
+        self.t[k] += secs.max(1e-9);
+        self.at[k] = self.t[1 - k];
+        self.n[k] += 1;
+    }
+
+    pub(crate) fn line(&self) -> String {
+        format!("pick search {} ({:.3} gain / {:.2}s), rounds {} ({:.3} gain / {:.2}s)", self.n[0], self.g[0], self.t[0], self.n[1], self.g[1], self.t[1])
+    }
+}
