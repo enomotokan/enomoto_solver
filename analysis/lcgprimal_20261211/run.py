@@ -21,6 +21,8 @@ for th in ("t1", "t4"):
     CFGS[f"pc_{th}"] = dict(BASE, ENOMOTO_MIP_LCGPRIMAL="pc")
     CFGS[f"bn_{th}"] = dict(BASE, ENOMOTO_MIP_LCGPRIMAL="bn")
     CFGS[f"cn_{th}"] = dict(BASE, ENOMOTO_MIP_LCGPRIMAL="cn")
+    # def2: 腕 4 の計測で取り直す既定 (dec7a4df6 以後の版。8d384971d の def と分ける)
+    CFGS[f"def2_{th}"] = dict(BASE)
     CFGS[f"r_{th}"] = dict(BASE, ENOMOTO_MIP_LCGPRIMAL="r")
     CFGS[f"pcr_{th}"] = dict(BASE, ENOMOTO_MIP_LCGPRIMAL="pcr")
 NAME, cfgs, seeds, pset = sys.argv[1], sys.argv[2].split(","), [int(x) for x in sys.argv[3].split(",")], sys.argv[4]
