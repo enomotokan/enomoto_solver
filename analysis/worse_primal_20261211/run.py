@@ -15,6 +15,9 @@ TL = 600
 JOBS = {
     "t1": [(p, c) for p in ("neos-2746589-doon", "rd-rplusc-21", "map16715-04", "splice1k1", "eilA101-2") for c in ("ours_t1", "highs_t1")]
           + [("rd-rplusc-21", "scip_t1")],
+    # 2026-12-11 追加 (HEAD5、rel240d の 2 回目の一覧から。解の側だけ。nursesched・app1-2 の下界は H7if が見る)
+    "t1b": [(p, c) for p in ("supportcase10", "nursesched-medium-hint03", "app1-2") for c in ("ours_t1", "highs_t1")] + [("app1-2", "scip_t1")],
+    "log1b": [(p, "ourslog_t1") for p in ("supportcase10", "nursesched-medium-hint03", "app1-2")],
     "log1": [(p, "ourslog_t1") for p in ("neos-2746589-doon", "rd-rplusc-21", "map16715-04", "splice1k1")],
     "log4": [(p, "ourslog_t4") for p in ("bab2", "neos-848589", "map10", "supportcase12")],
     "t4": [(p, c) for p in ("bab2", "neos-848589", "map10", "supportcase12") for c in ("ours_t4", "highs_t4")],
