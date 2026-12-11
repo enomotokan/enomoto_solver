@@ -192,3 +192,22 @@ HEAD5 からの依頼 (利用者承認済み、task #44)。GAP1 u (`lp_probe_cut
   physiciansched6-2 54〜59。4T は mas76 22 (12.2 → 19.7 秒)、blend2 20。4T の 10teams 33.7 → 6.2 秒は固定 0 で、木の揺れ。
   1T で数が増えたのは、x で前処理の LP による固定がなくなり、その分を初めて最新の U で拾うため (数えた時は x の前の形)。
 - 見立て: 固定は届くが、時間はどの組も 1 の ±1% に収まり、区間も 1 をまたぐ。速さの得はない。既定に入れる理由はなく、切のまま置く。
+
+### 10.1 足した確かめと既定化 (HEAD5 の 2026-12-11 の依頼、利用者の判断「中立なら入れる」)
+
+- 4T 種 2 (`res_u_t4_s2.jsonl`): NRtwxU/NRtwx 1.002 [0.990, 1.014]、解けた 55 / 55、目的値の食い違い 0、片方だけ解けた組 0。
+  RLPPU が当てた固定は少ない (mas76 は 15.2 → 9.9 秒、blend2 1.1 → 3.2 秒)。4T 種 1・2 を合わせても中立。
+- 1T の決定性 (7dd630db5、NRtwxU を同じ上限で 2 回、`res_u_t1_s1.jsonl` と `res_u_det_t1_s1.jsonl`、ログは `*_det.log.gz`):
+  両方で解けた 41 問は目的値・ノード数とも一致。misc07 だけ 1 回目 57.1 秒で解け、2 回目は 60 秒の上限で止まった (上限の際)。
+  `rlppu_round` は壁時計を使わない (回の数・固定の数だけ)。
+- symrestart 1T・4T (`fuzz_symrestart_u.out`): bad 0 (前に済み)。
+- 既定化: FcsJ の ROOTLPP=twx の既定化 (52d699a937) の後の先端に merge して、`src/mip/rlppu.rs` で未設定を `a` にした (`=0`・`off`・空で前の形)。
+  check_default は qnet1 のノード数が 4 → 1 (目的値は同じ、2 回同じ) で基準を取り直した。`ENOMOTO_MIP_RLPPU=0` で前の基準と全部一致。
+- 新しい既定 (RLPPU=a) の確かめ:
+  - fuzz 一式 (`fuzz_d_t1.out`・`fuzz_d_t4.out`・`fuzz_symrestart_d.out`、highspy 1.16.1): 全部 bad 0。fuzz_tiny・fuzz_tiny2 の refbad 1 は
+    HiGHS 1.16.1 の既知の誤り (analysis/rootdef_20261210 と同じ型)。
+  - P58 1T の決定性 (同じ上限で 2 回、`res_det_def_a/b.jsonl`): 両方で解けた 37 問は目的値・ノード数とも一致。ずれたのは時間切れの組と、
+    physiciansched6-2 (1 回目 時間切れ 123 ノード、2 回目 38.2 秒 0 ノード)・roll3000 (時間切れ / 56.3 秒)。
+    ログで分かれ目を見ると、どれも前からある壁時計の部品で、RLPPU ではない:
+    physiciansched6-2 は根の ENUM_ADAPT s の途中止め (`enum_adapt_midstop` に `te0.elapsed()` の秒を渡す、src/mip/mod.rs、144 行と 128 行)、
+    h80x6320d は根の RENS のサブ MIP の締め切り、mc11・swath1・roll3000 は木の中の締め切り (OVERRUN3 など) とサブ MIP。
