@@ -1294,6 +1294,10 @@ pub fn solve_mip(
                     );
                 }
             }
+            if (solver::end_diag() || params.verbose) && solver::FINALCHK_STATS.iter().any(|c| c.load(std::sync::atomic::Ordering::Relaxed) > 0) {
+                let c: Vec<u64> = solver::FINALCHK_STATS.iter().map(|c| c.load(std::sync::atomic::Ordering::Relaxed)).collect();
+                eprintln!("MIP: FINALCHK: returned the unverified solution after a direct check {} (within rounding) + {} (within the tolerance), capped polish LPs {}", c[0], c[1], c[2]);
+            }
             if solver::end_diag() || params.verbose {
                 eprintln!("MIP: polished the solution ({:.2}s)", t_solve.elapsed().as_secs_f64());
             }
