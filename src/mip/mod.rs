@@ -97,6 +97,7 @@ pub(crate) mod seplearn;
 pub(crate) mod sepalloc;
 pub(crate) mod treedepth;
 pub(crate) mod adapt;
+pub(crate) mod rlppu;
 pub(crate) mod cutmix;
 pub(crate) mod mcf;
 mod hidnet;
@@ -4736,6 +4737,12 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
                         eprintln!("{l}");
                     }
                 }
+                // 試作 `ENOMOTO_MIP_ROWSYMH` の診断 `t`: 木の中の不等式の破れの数えを 1 行
+                if rowsym::tree_diag() && outer_level {
+                    if let Some(l) = rowsym::tree_line() {
+                        eprintln!("{l}");
+                    }
+                }
                 // 試作 `ENOMOTO_MIP_ROWSYMH` の `d` ([`rowsym::finish`]): 最初の暫定解の改善の幅を出す (道筋は変えない)
                 if rowsym::diag() && outer_level {
                     let back = |y: &[f64]| {
@@ -6584,7 +6591,7 @@ fn add_symmetry_rows(prob: MipProblem, params: &MipParams, postsolve: &mut Vec<c
     }
     // 試作 `ENOMOTO_MIP_ROWSYMH` の `d` ([`rowsym::post`]): 木の問題の G_row を検出し、検出した G と並べて出す
     // `h` ([`rowsym::improve_point`]) も、ここで検出した G_row を使う
-    if (rowsym::diag() || rowsym::heur()) && !in_sub && !restart {
+    if (rowsym::diag() || rowsym::heur() || rowsym::tree_diag()) && !in_sub && !restart {
         let gens: &[Vec<usize>] = sym.as_ref().map(|s| &s.generators[..]).unwrap_or(&[]);
         rowsym::post(&prob, gens, sym_time, sym_caps, verbose);
     }
@@ -8771,6 +8778,10 @@ fn presolve_mip_depth(p: &MipProblem, verbose: bool, submip: bool, lp_probe_secs
         }
     }
     // 試作 `ENOMOTO_MIP_ROOTLPP` の `x` ([`solver::rootlpp`]): 前処理の LP による固定だけを飛ばし、根の後の LP プロービングに任せる
+    if lp_probe_secs.is_some() && solver::rootlpp('x') {
+        // `x`: LP による固定を飛ばしたことを次の PRELCG の回に知らせる (その回の長さを経過の手間で決めない、[`prelcg::note_lpprobe_skipped`])
+        prelcg::note_lpprobe_skipped();
+    }
     if let Some(secs) = lp_probe_secs.filter(|_| !solver::rootlpp('x')) {
         match pre_staged("lpprobe", &mut prob, |q| lp_probe(q, verbose, secs, true)) {
             None => return Some(Presolved::Infeasible),

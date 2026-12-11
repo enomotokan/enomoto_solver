@@ -2,6 +2,10 @@
 (python scripts/mip_fuzz_clique.py 問題数 [開始seed])。試作 `ENOMOTO_MIP_CLQ_LAZY` (余裕のあるクリーク型の行を LP から外す) の確かめ用。
 否定の文字 (1 - x) を含む行・ナップサック行・一般整数と連続の列も混ぜ、木の探索に入る大きさ (2 値 60〜150 列) にする。"""
 import os, random, sys, time, highspy
+try:  # 比較先の highspy の版を 1 行出す (1.16.1 でなければ警告、scripts/highs_ver.py)。exec で読まれて __file__ がない・見つからないときは黙って飛ばす
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__))); import highs_ver; highs_ver.report()
+except (NameError, ImportError):
+    pass
 from enomoto_solver import Model
 inf = float('inf')
 def gen(seed):
