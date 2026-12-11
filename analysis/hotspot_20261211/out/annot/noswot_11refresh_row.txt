@@ -1,0 +1,11 @@
+## 11refresh_row (全体の 5.8%)  命令の種類ごと: 読み込みを伴う 53%、FP 演算 12%、分岐 13%、ほか 22%
+   19.9%  mov    0x8(%r15),%rax                         ← match row_bounds.deviation(x_b_base, x_b_slope, i) {
+   11.0%  movsd  0x60(%rdx),%xmm2                       ← let tol = row_bounds.tol;
+    7.1%  jne    12378ba <_core::simplex::slope_intercept_dual::refres ← if !(vm > tol && vm < f64::INFINITY) && !(vp > tol && vp < f64::INFINITY) {
+    6.0%  mov    0x40(%rdx),%rsi                        ← if x_b_slope[i] == 0.0 {
+    5.6%  mov    0x10(%rbp),%rsi                        ← fn refresh_row(rows: &mut InfeasibleRows, dev_cache: &mut RowDevCache, row_bounds: &RowBounds, x_b_base: &[f64
+    5.3%  push   %rbp                                   ← fn refresh_row(rows: &mut InfeasibleRows, dev_cache: &mut RowDevCache, row_bounds: &RowBounds, x_b_base: &[f64
+    3.4%  ucomisd -0x1116628(%rip),%xmm3        # 121270 <GCC_except_t ← if !(vm > tol && vm < f64::INFINITY) && !(vp > tol && vp < f64::INFINITY) {
+    2.9%  je     123794b <_core::simplex::slope_intercept_dual::refres ← if !(vm > tol && vm < f64::INFINITY) && !(vp > tol && vp < f64::INFINITY) {
+    2.6%  subsd  %xmm0,%xmm3                            ← let vm = lo - x;
+    2.2%  add    %rsi,%rax                              ← if !(vm > tol && vm < f64::INFINITY) && !(vp > tol && vp < f64::INFINITY) {

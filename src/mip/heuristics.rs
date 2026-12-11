@@ -2695,6 +2695,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let act = self.lp.row_activities();
         let mut out = Vec::new();
         for i in m0..nr {
+            // 試作 `ENOMOTO_MIP_ROWSYMH` の `g`: 支配のカットはサブ MIP (目的や境界の違う問題) では成り立たないので写さない
+            if self.is_dom_row(i) {
+                continue;
+            }
             let (l, u) = self.lp.row_bounds(i);
             let a = act[i];
             let tight = (u.is_finite() && a >= u - 1e-6 * (1.0 + u.abs())) || (l.is_finite() && a <= l + 1e-6 * (1.0 + l.abs()));
@@ -3435,6 +3439,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let mr = self.lp.num_rows();
         let mut added = 0;
         for i in m0..mr {
+            // 試作 `ENOMOTO_MIP_ROWSYMH` の `g`: 支配のカットは写さない ([`Self::lp_tight_cut_rows`] と同じ)
+            if self.is_dom_row(i) {
+                continue;
+            }
             let (l, u) = self.lp.row_bounds(i);
             let row: Vec<(usize, f64)> = self.lp.row(i).into_iter().collect();
             if row.is_empty() || (l == f64::NEG_INFINITY && u == f64::INFINITY) {
