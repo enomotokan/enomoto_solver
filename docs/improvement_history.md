@@ -13219,3 +13219,23 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
       走りごとに変わる (2 回 / 1 回)。ROOTLCG `l` は LCG に回す秒を壁時計 (`start.elapsed()`) で決めるので、1 スレッドでも決定的でない。
     - 根の既定化 (`ROOTLCG=lo`) から入った穴で、LCGBANK の変更そのものではない。前の既定では 60 秒の中で再スタートが起きないので表に出なかった。
     - pieqo6R では 3 組中 2 組で食い違う。前の既定 pieqo は 3 組とも一致 (analysis/lcgbank1t_20261210/ran14x18/)。
+## 2026-12-11: 根の後の LP プロービングを既定にする (`ENOMOTO_MIP_ROOTLPP=twx`、`=0` で前の形。親の依頼・利用者の承認、根の周りの既定化の続き)
+
+- 前日の根の周りの既定化 (PRELCG・ROOTLCG) で保留にしていたもの。`x` (前処理の LP による固定を飛ばす) が PRELCG の lpprobe の後の回まで
+  飛ばしていて、chromaticindex1024-7 1T が 4 秒から時間切れになっていた。H7if の直し (7dd630db5、`x` でもその回は回す) の後に既定にした。
+- 根拠 (H7if、analysis/rootlpp_20261209/README.md 9 節。PRELCG・ROOTLCG の上で twx あり・なし): 1T 種 1・2 で 1.010 [0.993, 1.027] (解けた 93 → 92)、
+  4T 種 1 で 0.977 [0.951, 1.002] (55 → 55)、時間切れの組のギャップは twx が小さい側が多い。前の計測で前処理の秒 −13%・cod105 18 倍。
+  - `t`: 4T で空いたコアがあれば根のカットのループと並べて手伝い 1 本で LP プロービング (1T・2T・3T はカットのループの後に主で一括、GAP1 u の代わり)。
+  - `w`: 手伝いの子の LP が打ち切りを越えたら、その双対から被約費用の行を LCG の専用のスレッドへ。
+  - `x`: 前処理の LP による固定の呼び出しを飛ばし、根の後のプロービングに任せる。
+- 残る損 (後で P 形の損の調べと一緒に見る): neos8 1T が 3.1 → 9.6 秒 (前処理の LP による固定が要る型)。
+- 変えたこと: src/mip/solver.rs の `rootlpp` で、未設定のときの値を `twx` にした。
+- 既定を変えた版で:
+  - check_default: exp-1-500-5-5 (5 → 0)・qnet1 (5 → 4)・mik-250-20-75-4 (6931 → 3801。merge した LCGBANK=pieqo6R の既定化の後では 6173 → 4171) のノード数が変わった (目的値は同じ。2 回解いて同じ) ので基準を取り直した。
+    `ENOMOTO_MIP_ROOTLPP=0` で前の基準と全部一致。
+  - cargo test: 514 通過。
+  - fuzz (本当の 1T・4T、highspy 1.16.1): fuzz_tiny・fuzz_tiny2 の種 134・1103 だけ bad で、どちらも HiGHS 1.16.1 が Infeasible、当方の点は
+    元の問題で最大違反 2e-9 → 比べ先の誤り (REFBAD)。ほかは全部 bad 0。symrestart 1T・4T bad 0。
+  - P58 1T の決定性: 58 問中 57 問一致。途中で STAGEEFF・ROOTLCG l・Local-MIP の切れ端の 3 つを手間で数える直しを入れた。
+  - 既知の件 (既定にすでにある): timtab1 1T 種 1 で、PRELCG の A の PRECHAIN L の 1 スレッドの前置き (FJ・Local-MIP) が走りごとに違う最初の解を出す。
+    原因は調べ中 (analysis/rootdef_20261210/README.md)。
