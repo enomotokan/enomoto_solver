@@ -1,0 +1,59 @@
+Running HiGHS 1.16.1 (git hash: ae2dc9e): Copyright (c) 2026 under MIT licence terms
+Includes third-party software components, see THIRD_PARTY_NOTICES.md for full details
+readMPS: Trying to open file .miplib_cache/app1-2.mps
+readMPS: Read NAME    OK
+readMPS: Read ROWS    OK
+readMPS: Read COLUMNS OK
+readMPS: Read RHS     OK
+Number of PL entries in BOUNDS section is 13571
+Number of BV entries in BOUNDS section is 13300
+readMPS: Read BOUNDS  OK
+MIP       : app1-2
+Rows      : 53467
+Cols      : 26871
+Nonzeros  : 199175
+Integer   : 13300 (13300 binary)
+Scheduler initialized: 4 threads (physical cores: 4)
+Permitted suppression of presolve rules via presolve_rule_off option:
+ * Rule  0 (set bit  0 =       1): Empty row
+ * Rule  1 (set bit  1 =       2): Singleton row
+ * Rule  2 (set bit  2 =       4): Redundant row
+ * Rule  3 (set bit  3 =       8): Empty column
+ * Rule  4 (set bit  4 =      16): Fixed column
+   Rule  5 (set bit  5 =      32): Dominated column
+   Rule  6 (set bit  6 =      64): Forcing row
+   Rule  7 (set bit  7 =     128): Forcing column
+   Rule  8 (set bit  8 =     256): Free column substitution
+   Rule  9 (set bit  9 =     512): Doubleton equation
+   Rule 10 (set bit 10 =    1024): Dependent equations
+   Rule 11 (set bit 11 =    2048): Dependent free columns
+   Rule 12 (set bit 12 =    4096): Aggregator
+   Rule 13 (set bit 13 =    8192): Parallel rows and columns
+   Rule 14 (set bit 14 =   16384): Sparsify
+   Rule 15 (set bit 15 =   32768): Probing
+   Rule 16 (set bit 16 =   65536): Enumeration
+   Rule 17 (set bit 17 =  131072): Dual fixing
+   Rule 18 (set bit 18 =  262144): Zero cost singleton
+   Rule 19 (set bit 19 =  524288): Column stuffing
+   Rule 20 (set bit 20 = 1048576): Dual-fixing probing
+   Rule 21 (set bit 21 = 2097152): Initial sweep
+   Rule 22 (set bit 22 = 4194304): Fourier-Motzkin
+   Rule 23 (set bit 23 = 8388608): Weakly dominated column
+ * Only in initial sweep
+Presolving model
+53467 rows, 26871 cols, 199175 nonzeros 0s
+39849 rows, 13559 cols, 275633 nonzeros 0s
+Sparsify removed 13.9% of nonzeros
+Dominated columns: fixed 0 columns, strengthened 0 bounds, used 333691 of 10000000 work units
+Enumeration presolve: 382 deleted columns, 170 tightened bounds, 0 substitutions, 0 deleted rows, 0 lifted nonzeros
+Enumeration presolve: 163 deleted columns, 0 tightened bounds, 0 substitutions, 0 deleted rows, 0 lifted nonzeros
+   Considered 5039 / 12456 binaries; 5039 probed  (rate 0/ms => expected probing finish time 13s) 5s
+8722 probing evaluations: 0 deleted rows, 1001 deleted columns, 0 lifted nonzeros
+6096 probing evaluations: 0 deleted rows, 384 deleted columns, 0 lifted nonzeros
+35676 rows, 11336 cols, 210762 nonzeros 15s
+Enumeration presolve: 0 deleted columns, 1 tightened bounds, 0 substitutions, 0 deleted rows, 0 lifted nonzeros
+205 probing evaluations: 0 deleted rows, 0 deleted columns, 0 lifted nonzeros
+Dominated columns: fixed 0 columns, strengthened 0 bounds, used 270561 of 10000000 work units
+35292 rows, 11336 cols, 208842 nonzeros 15s
+Presolve reductions: rows 35292(-18175); columns 11336(-15535); nonzeros 208842(+9667) 
+Presolve status: Reduced
