@@ -24,6 +24,8 @@ pub(crate) mod scceq;
 pub(crate) mod eqlit;
 pub(crate) mod symkeep;
 pub(crate) mod rowsym;
+// 試作 `ENOMOTO_MIP_ROWFOLD` (行だけの色分けで畳んで対称な形の解を作る、analysis/rowfold_20261211)
+pub(crate) mod rowfold;
 pub(crate) mod know;
 pub(crate) mod rcrow;
 pub(crate) mod regprobe;
@@ -69,6 +71,7 @@ mod hybrid;
 mod sideflow;
 mod subb;
 mod alns_cp;
+pub(crate) mod blocklns;
 pub(crate) mod sympre;
 mod sympre0;
 pub(crate) mod heur_subfix;
