@@ -1370,6 +1370,23 @@ pub(crate) fn spawn(
                     let lb: Vec<u32> = out.learned_img.iter().map(|c| c.len() as u32).collect();
                     g.push(out.learned_img, lb, ku);
                 }
+                // 診断 `ENOMOTO_MIP_LCGMEM` (analysis/savsched_oom_20261211): 区切りごとに RSS・探索役の溜め・受け渡し箱の大きさを出す
+                if super::hybrid::lcgmem() {
+                    let e = eng.mem_stats();
+                    let (on, ol) = {
+                        let g = sh.out.lock().unwrap();
+                        (g.clauses.len(), g.clauses.iter().map(|c| c.len()).sum::<usize>())
+                    };
+                    let mb = |b: u64| b as f64 / 1e6;
+                    eprintln!(
+                        "MIP: LCGMEM thread round {} rss {:.0} MB | LCG pool {} cl {} lits {:.1} MB, spool {} cl {:.1} MB, ipool {} cl {:.1} MB, stack {} ({:.1} MB), table {} ({:.1} MB) | outbox {on} cl {ol} lits",
+                        st[3].load(Ordering::Relaxed),
+                        super::solver::rss_bytes().unwrap_or(0) as f64 / 1e6,
+                        e[0], e[1], mb(e[2]), e[3], mb(e[5]), e[6], mb(e[8]), e[9], mb(e[10]), e[11], mb(e[12])
+                    );
+                    let (a, b, base, lv) = eng.stack_profile(p);
+                    eprintln!("MIP: LCGMEM thread stack: all {a:?} | since base {base}: {b:?} | decisions {lv} ([int, cont, cols, max per col, col, decisions])");
+                }
                 // `q`: 区切りの受け取り。この区切りまでに出した番号の答えを全部そろえて入れる
                 let mut q_failed = false;
                 if leafq && eng.pending_open() {
