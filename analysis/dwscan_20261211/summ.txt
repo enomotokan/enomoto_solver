@@ -1,0 +1,217 @@
+前処理の後の行列: 240 問、元の行列: 240 問 (240 問中)。エラー: pre [], orig []
+
+== 前処理の後の行列での段: なし 43, はっきり:二段 36, はっきり:成分 1, はっきり:角型 52, 弱い 108
+   検出の秒: 中央 1.6、90% 23.2、最大 239.5、予算 (120 秒/検出器) に当たった問題 0
+
+== 元の行列での段: なし 36, はっきり:二段 47, はっきり:成分 1, はっきり:角型 66, 弱い 90
+   検出の秒: 中央 2.6、90% 35.5、最大 241.2、予算 (120 秒/検出器) に当たった問題 1
+
+== 段の移り (元 → 前処理の後): なし→なし 30, なし→弱い 6, はっきり:二段→はっきり:二段 29, はっきり:二段→はっきり:角型 3, はっきり:二段→弱い 15, はっきり:成分→はっきり:成分 1, はっきり:角型→なし 5, はっきり:角型→はっきり:二段 5, はっきり:角型→はっきり:角型 45, はっきり:角型→弱い 11, 弱い→なし 8, 弱い→はっきり:二段 2, 弱い→はっきり:角型 4, 弱い→弱い 76
+
+== 前処理の後で「はっきり」の問題 (つなぐ行・列の割合、ブロック数、ブロックの行・列の数 (最小/中央/最大)、非零の最大ブロックの割合、同一ブロック (最大の組/組の数)、ブロックの行の型、苦手、根のギャップ)
+| 問題 | 段 | 検出 | ブロック | つなぐ行 | つなぐ列 | 白 | ブロックの行 | ブロックの列 | 最大ブロックの非零 | 同一 (最大/組) | ブロックの行の型 | 苦手 | 4T | 根のギャップ |
+|---|---|---|---:|---:|---:|---:|---|---|---:|---|---|---|---|---:|
+| beasleyC3 | 角型 | metis:k8:uf300:rows | 242 | 9.5% | 0.0% | 0.88 | 1/1/103 | 2/2/156 | 8% | 1/242 | varbound<82%,continuous=18% | - | optimal | 1.6% |
+| binkar10_1 | 角型 | consclass:nonzeros:other+17 | 93 | 5.0% | 0.0% | 0.91 | 1/3/74 | 2/6/139 | 8% | 1/93 | continuous<71%,mixed=19%,continuous=6% | - | optimal | 0.4% |
+| brazil3 | 角型 | consclass:constype:intlinear=+setppc= | 16 | 8.8% | 0.0% | 0.85 | 134/152/164 | 230/458/490 | 6% | 2/15 | knapsack=41%,setppc<38%,knapsack<16% | far10 | time_limit | 16.7% |
+| buildingenergy | 二段 | metis:k64:uf30:mixed | 8023 | 2.8% | 1.7% | 0.95 | 1/2/2666 | 1/1/1434 | 1% | 1/8023 | mixed<70%,continuous<16%,intlinear<10% | - | time_limit | 0.1% |
+| cbs-cta | 角型 | metis:k2:uf30:rows | 1394 | 1.3% | 0.0% | 0.98 | 2/4/127 | 2/3/98 | 1% | 1/1394 | varbound<99%,continuous=1%,mixed<0% | - | optimal | 0.0% |
+| chromaticindex1024-7 | 二段 | metis:k64:uf300:mixed | 110 | 0.7% | 0.0% | 0.98 | 53/590/1184 | 65/648/1296 | 1% | 1/110 | knapsack<73%,setppc=27% | - | optimal | 25.0% |
+| chromaticindex512-7 | 二段 | metis:k64:uf30:mixed | 93 | 1.1% | 0.0% | 0.98 | 57/392/529 | 68/432/580 | 1% | 1/93 | knapsack<72%,setppc=28% | - | optimal | 25.0% |
+| CMS750_4 | 二段 | metis:k16:uf300:mixed | 109 | 2.6% | 0.7% | 0.94 | 1/32/768 | 1/27/586 | 5% | 1/109 | mixed<48%,continuous<34%,knapsack<18% | - | optimal | 0.8% |
+| comp07-2idx | 角型 | metis:k8:uf300:rows | 52 | 7.5% | 0.0% | 0.82 | 1/1/3246 | 2/6/2745 | 13% | 1/52 | knapsack<69%,setppc<30%,intlinear<0% | - | optimal | 14.1% |
+| cost266-UUE | 角型 | consclass:constype:mixed< | 93 | 4.0% | 0.0% | 0.94 | 1/1/37 | 3/3/111 | 2% | 1/93 | continuous=96%,setppc<4% | - | time_limit | 10.8% |
+| cvs16r128-89 | 角型 | consclass:constype:setppc< | 16 | 1.9% | 0.0% | 0.92 | 284/284/284 | 217/217/217 | 6% | 16/1 | knapsack<100%,cardinality<0% | - | time_limit | 30.4% |
+| decomp2 | 二段 | metis:k16:uf300:mixed | 369 | 2.8% | 2.4% | 0.91 | 1/1/498 | 1/16/749 | 5% | 170/187 | knapsack<91%,setppc=6%,setppc<3% | - | optimal | - |
+| dws008-01 | 二段 | metis:k16:uf300:mixed | 34 | 0.5% | 0.2% | 0.96 | 56/145/198 | 121/302/384 | 4% | 1/34 | mixed<77%,varbound<12%,continuous=5% | worse021 | time_limit | 73.8% |
+| exp-1-500-5-5 | 角型 | metis:k8:uf300:rows | 21 | 6.7% | 0.0% | 0.83 | 1/6/68 | 2/10/128 | 12% | 1/21 | varbound<49%,continuous=42%,setppc<9% | - | optimal | 0.0% |
+| fastxgemm-n2r6s0t2 | 角型 | consclass:nonzeros:3+6+7+72 | 6 | 9.9% | 0.0% | 0.79 | 670/670/670 | 100/100/100 | 14% | 1/6 | continuous<100% | - | optimal | 88.3% |
+| gfd-schedulen180f7d50m30k18 | 二段 | metis:k2:uf30:mixed | 18776 | 1.6% | 0.6% | 0.98 | 1/14/7359 | 1/7/7316 | 6% | 2/18771 | intlinear<55%,setppc<16%,knapsack<14% | nosol | time_limit | 0.0% |
+| gmu-35-50 | 二段 | metis:k4:uf300:mixed | 11 | 7.9% | 0.4% | 0.74 | 2/12/98 | 2/23/262 | 19% | 1/11 | setppc<80%,setppc=18%,continuous<2% | - | optimal | 0.0% |
+| graph20-20-1rand | 角型 | consclass:constype:setppc< | 37 | 0.8% | 0.0% | 0.97 | 129/129/129 | 52/52/52 | 2% | 37/1 | knapsack<75%,cardinality<25% | - | optimal | 22.2% |
+| h80x6320d | 角型 | consclass:constype:continuous= | 79 | 1.2% | 0.0% | 0.97 | 80/80/80 | 158/158/158 | 1% | 1/79 | varbound<99%,setppc=1%,setppc<0% | - | optimal | 0.3% |
+| highschool1-aigio | 二段 | metis:k16:uf300:mixed | 279 | 7.6% | 1.1% | 0.89 | 1/28/1996 | 2/35/2878 | 5% | 11/266 | setppc<55%,knapsack=42%,setppc=1% | nosol | time_limit | 0.0% |
+| irish-electricity | 二段 | metis:k2:uf300:mixed | 197 | 0.5% | 0.3% | 0.97 | 1/2/1696 | 1/4/1044 | 3% | 3/193 | mixed<42%,knapsack<15%,varbound<15% | far10 | time_limit | 2.3% |
+| mc11 | 角型 | metis:k16:uf300:rows | 359 | 8.0% | 0.0% | 0.88 | 1/1/102 | 2/2/168 | 5% | 1/359 | varbound<86%,continuous=14%,mixed<0% | - | optimal | 0.3% |
+| milo-v12-6-r2-40-1 | 角型 | consclass:constype:continuous= | 88 | 2.8% | 0.0% | 0.96 | 20/20/80 | 9/9/33 | 2% | 1/88 | mixed<51%,varbound<31%,knapsack<14% | - | time_limit | 4.0% |
+| momentum1 | 角型 | metis:k4:uf300:rows | 8 | 9.2% | 0.0% | 0.68 | 3/1199/4317 | 2/303/763 | 25% | 1/8 | setppc<39%,varbound<37%,mixed<21% | far10 | time_limit | 11.8% |
+| n3div36 | 角型 | consclass:nonzeros:10890+1245+2480+2920+3035+4545+9255 | 26 | 0.3% | 0.0% | 0.01 | 1/1/4414 | 5/5/21995 | 68% | 1/26 | setppc<100%,knapsack<0% | - | time_limit | 5.3% |
+| neos-1171448 | 角型 | metis:k2:uf30:rows | 63 | 0.3% | 0.0% | 0.98 | 209/209/209 | 78/78/78 | 2% | 63/1 | setppc<38%,continuous<20%,mixed<19% | - | optimal | 0.0% |
+| neos-1171737 | 角型 | metis:k2:uf30:rows | 30 | 0.9% | 0.0% | 0.96 | 138/138/138 | 78/78/78 | 3% | 30/1 | continuous<30%,mixed<28%,varbound<28% | - | time_limit | 0.0% |
+| neos-1354092 | 角型 | consclass:nonzeros:124+19+282+50+568+757 | 14 | 2.9% | 0.0% | 0.06 | 14/14/2862 | 8/8/13591 | 84% | 1/14 | setppc=62%,varbound<27%,intlinear=11% | nosol | time_limit | 0.0% |
+| neos-1456979 | 二段 | metis:k4:uf300:mixed | 1041 | 3.0% | 2.3% | 0.82 | 1/1/1312 | 1/1/919 | 18% | 3/1039 | intlinear<60%,mixed<35%,varbound<3% | - | optimal | 7.1% |
+| neos-1582420 | 角型 | consclass:constype:intlinear=+setppc< | 100 | 3.2% | 0.0% | 0.96 | 12/25/31 | 12/25/31 | 1% | 1/100 | varbound<96%,intlinear<4% | - | optimal | 1.7% |
+| neos-2075418-temuka | 角型 | consclass:constype:cardinality< | 147 | 0.2% | 0.0% | 0.99 | 2374/2374/2374 | 832/832/832 | 1% | 4/119 | knapsack<44%,intlinear<34%,setppc<22% | - | time_limit | - |
+| neos-2746589-doon | 角型 | metis:k2:uf300:rows | 29 | 0.3% | 0.0% | 0.87 | 639/642/4518 | 559/561/25312 | 30% | 10/7 | varbound<63%,knapsack=32%,intlinear<2% | - | time_limit | 1.0% |
+| neos-3004026-krka | 二段 | metis:k2:uf30:cols | 2080 | 0.0% | 1.5% | 0.98 | 5/5/5 | 4/4/4 | 0% | 1/2080 | intlinear<80%,setppc=20% | - | optimal | 0.0% |
+| neos-3381206-awhea | 角型 | consclass:constype:intlinear= | 475 | 0.8% | 0.0% | 0.99 | 1/1/1 | 5/5/5 | 0% | 475/1 | intlinear<100% | - | optimal | 0.2% |
+| neos-3402294-bobin | 角型 | consclass:constype:mixed<+setppc= | 12 | 0.2% | 0.0% | 0.92 | 2738/2738/2738 | 64/64/64 | 8% | 1/12 | knapsack<100%,setppc<0% | - | optimal | 0.0% |
+| neos-3656078-kumeu | 角型 | consclass:nonzeros:other+30+61 | 28 | 2.7% | 0.0% | 0.93 | 163/472/1725 | 170/428/1451 | 9% | 1/28 | varbound<55%,intlinear=27%,intlinear<9% | nosol | time_limit | 34.3% |
+| neos-3754480-nidda | 二段 | metis:k4:uf300:mixed | 50 | 0.5% | 1.2% | 0.96 | 8/8/8 | 5/5/5 | 1% | 1/50 | mixed<50%,continuous<25%,varbound<25% | - | time_limit | 9503.1% |
+| neos-3988577-wolgan | 角型 | consclass:constype:intlinear<+knapsack= | 130 | 0.2% | 0.0% | 0.99 | 337/337/337 | 181/181/181 | 1% | 95/2 | knapsack<100% | - | time_limit | - |
+| neos-4300652-rahue | 二段 | metis:k32:uf300:mixed | 7328 | 5.8% | 3.2% | 0.91 | 1/9/79 | 1/4/31 | 0% | 1/7328 | varbound<35%,mixed<32%,knapsack<30% | - | time_limit | 99.3% |
+| neos-4338804-snowy | 二段 | metis:k2:uf300:cols | 210 | 0.0% | 4.8% | 0.95 | 7/7/7 | 6/6/6 | 0% | 1/210 | intlinear<57%,mixed<29%,setppc<14% | - | time_limit | 1.6% |
+| neos-4722843-widden | 二段 | metis:k4:uf30:mixed | 26042 | 4.7% | 0.4% | 0.95 | 1/3/1427 | 1/2/2604 | 2% | 1/26042 | knapsack<93%,mixed<2%,varbound<2% | - | optimal | 55.5% |
+| neos-4738912-atrato | 角型 | consclass:nonzeros:150+151+33+34 | 144 | 7.2% | 0.0% | 0.92 | 3/13/13 | 13/48/48 | 1% | 2/142 | intlinear<63%,intlinear=36%,setppc=0% | - | optimal | 0.4% |
+| neos-5049753-cuanza | 角型 | metis:k8:uf300:rows | 96 | 2.0% | 0.0% | 0.97 | 3248/3248/3248 | 2479/2479/2479 | 1% | 1/96 | varbound<73%,continuous=24%,mixed<1% | - | time_limit | 2.1% |
+| neos-5052403-cygnet | 成分 | components | 6 | 0.0% | 0.0% | 0.83 | 3186/3189/3193 | 4600/4603/4621 | 17% | 1/6 | setppc<100% | - | optimal | 83.3% |
+| neos-5104907-jarama | 角型 | metis:k16:uf300:rows | 56 | 1.3% | 0.0% | 0.97 | 4412/4426/12439 | 3091/3195/10155 | 5% | 1/56 | varbound<71%,continuous=26%,mixed<2% | nosol | time_limit | 15.8% |
+| neos-5114902-kasavu | 角型 | metis:k8:uf30:rows | 196 | 1.0% | 0.0% | 0.99 | 4801/4804/4807 | 3576/3578/3580 | 0% | 1/196 | varbound<72%,continuous=26%,mixed<1% | far10 | time_limit | 20.9% |
+| neos-631710 | 二段 | metis:k16:uf300:mixed | 517 | 0.3% | 0.1% | 0.99 | 102/305/915 | 100/301/903 | 0% | 2/516 | knapsack<98%,setppc<1%,singleton<0% | - | optimal | 0.0% |
+| neos-827175 | 角型 | consclass:nonzeros:122+854 | 122 | 0.9% | 0.0% | 0.98 | 114/114/114 | 259/259/259 | 1% | 122/1 | mixed=74%,knapsack<13%,mixed<12% | - | optimal | 0.0% |
+| neos-873061 | 角型 | consclass:nonzeros:other | 71603 | 3.0% | 0.0% | 0.97 | 1/1/353 | 2/2/620 | 0% | 6/71576 | varbound<98%,continuous<2%,mixed<0% | - | time_limit | 6.0% |
+| neos-933966 | 角型 | metis:k2:uf300:rows | 5 | 3.3% | 0.0% | 0.77 | 1168/1675/1675 | 1166/1749/1749 | 18% | 3/3 | knapsack<47%,setppc<44%,mixed<8% | - | optimal | 0.0% |
+| net12 | 角型 | consclass:nonzeros:other+42+43+44 | 24 | 3.9% | 0.0% | 0.92 | 16/585/585 | 29/598/602 | 3% | 1/24 | mixed<85%,varbound<8%,knapsack=3% | - | optimal | 59.8% |
+| netdiversion | 二段 | metis:k32:uf30:cols | 239 | 0.1% | 4.8% | 0.92 | 3/3/3172 | 2/2/3974 | 3% | 1/239 | knapsack<50%,setppc<30%,knapsack=20% | - | optimal | 3.7% |
+| nexp-150-20-8-5 | 角型 | metis:k4:uf300:rows | 1997 | 3.5% | 0.0% | 0.96 | 2/2/39 | 9/9/171 | 1% | 1/1997 | mixed<50%,setppc<50%,continuous<0% | worse021 | time_limit | 6.2% |
+| ns1116954 | 角型 | consclass:constype:continuous<+knapsack<+setppc<+setppc= | 7 | 7.0% | 0.0% | 0.78 | 1/20440/20440 | 36/1981/1981 | 15% | 1/7 | mixed<100%,cardinality=0% | - | optimal | - |
+| ns1760995 | 二段 | metis:k2:uf30:mixed | 71 | 0.1% | 0.8% | 0.98 | 3/9316/9318 | 2/268/269 | 2% | 1/71 | setppc<96%,singleton<2%,knapsack<1% | far10 | time_limit | 136.4% |
+| nu25-pr12 | 角型 | consclass:nonzeros:82 | 82 | 3.4% | 0.0% | 0.95 | 19/20/20 | 32/58/58 | 1% | 2/81 | knapsack=99%,intlinear<1% | - | optimal | 0.2% |
+| nursesched-medium-hint03 | 角型 | metis:k2:uf30:rows | 30 | 0.8% | 0.0% | 0.96 | 448/448/448 | 1133/1133/1133 | 3% | 1/30 | knapsack<49%,setppc<31%,setppc=12% | far10 | time_limit | 48.3% |
+| nursesched-sprint02 | 角型 | consclass:nonzeros:10 | 10 | 3.2% | 0.0% | 0.87 | 336/336/336 | 1021/1021/1021 | 10% | 1/10 | setppc<41%,knapsack<32%,setppc=17% | - | optimal | 0.0% |
+| p200x1188c | 角型 | consclass:nonzeros:other+16+20 | 259 | 2.7% | 0.0% | 0.95 | 1/1/63 | 2/2/108 | 4% | 1/259 | varbound<88%,continuous=12% | - | optimal | 0.0% |
+| peg-solitaire-a3 | 角型 | metis:k8:uf30:rows | 8 | 6.2% | 0.0% | 0.82 | 483/483/521 | 516/516/516 | 12% | 1/8 | knapsack<76%,knapsack=23%,setppc=1% | nosol | time_limit | 0.0% |
+| physiciansched6-2 | 二段 | metis:k8:uf30:mixed | 298 | 4.6% | 1.6% | 0.92 | 1/10/647 | 1/6/329 | 5% | 11/288 | knapsack<49%,setppc<45%,mixed<5% | - | optimal | 11.7% |
+| piperout-08 | 二段 | metis:k8:uf300:mixed | 79 | 1.4% | 0.6% | 0.91 | 1/2/1471 | 1/1/776 | 15% | 1/79 | varbound<52%,knapsack<37%,setppc<8% | - | optimal | 0.0% |
+| piperout-27 | 二段 | metis:k8:uf300:mixed | 99 | 3.2% | 1.5% | 0.88 | 2/5/1909 | 1/3/711 | 13% | 1/99 | varbound<47%,knapsack<42%,setppc<9% | - | optimal | 0.0% |
+| proteindesign121hz512p9 | 二段 | metis:k4:uf30:mixed | 78 | 0.4% | 0.0% | 0.98 | 2/3/3 | 17/1141/1681 | 2% | 1/78 | intlinear=65%,setppc=35% | - | time_limit | 2.6% |
+| proteindesign122trx11p8 | 二段 | metis:k2:uf30:mixed | 66 | 0.5% | 0.0% | 0.98 | 2/3/3 | 22/1281/2054 | 2% | 1/66 | intlinear=65%,setppc=35% | - | time_limit | 0.9% |
+| radiationm18-12-05 | 二段 | metis:k2:uf300:cols | 19 | 0.0% | 0.2% | 0.94 | 3/249/396 | 3/267/406 | 8% | 1/19 | varbound<36%,intlinear<34%,intlinear=30% | - | time_limit | 0.0% |
+| radiationm40-10-02 | 二段 | metis:k2:uf300:cols | 41 | 0.0% | 0.0% | 0.97 | 3/472/598 | 3/504/620 | 3% | 1/41 | varbound<37%,intlinear<32%,intlinear=31% | - | time_limit | 0.0% |
+| reblock115 | 角型 | metis:k4:uf300:rows | 4 | 7.7% | 0.0% | 0.68 | 854/1048/1332 | 231/267/342 | 21% | 1/4 | knapsack<96%,singleton<4% | - | time_limit | 5.5% |
+| rmatr100-p10 | 二段 | metis:k2:uf30:mixed | 494 | 5.6% | 1.4% | 0.93 | 1/10/61 | 1/11/61 | 1% | 1/494 | mixed<100% | - | optimal | 14.8% |
+| rmatr200-p5 | 二段 | metis:k2:uf30:mixed | 1871 | 4.5% | 0.5% | 0.95 | 1/14/116 | 1/14/117 | 0% | 1/1871 | mixed<100% | - | time_limit | 27.4% |
+| rocI-4-11 | 二段 | metis:k16:uf300:mixed | 157 | 3.5% | 2.5% | 0.92 | 1/8/172 | 1/3/61 | 5% | 1/157 | mixed<51%,varbound<36%,intlinear=6% | - | optimal | 84.1% |
+| rococoC10-001000 | 角型 | metis:k2:uf30:rows | 74 | 7.3% | 0.0% | 0.91 | 5/5/10 | 6/6/69 | 2% | 1/74 | knapsack=49%,knapsack<38%,setppc=12% | - | optimal | 11.7% |
+| satellites2-40 | 二段 | metis:k2:uf30:mixed | 703 | 0.9% | 2.5% | 0.92 | 2/3/834 | 1/1/1551 | 4% | 1/703 | knapsack=65%,knapsack<22%,continuous<9% | far10 | time_limit | 52.6% |
+| satellites2-60-fs | 二段 | metis:k4:uf300:mixed | 824 | 1.7% | 1.7% | 0.92 | 1/1/2285 | 1/3/3124 | 8% | 1/824 | knapsack=84%,continuous<12%,mixed<4% | - | time_limit | 52.6% |
+| savsched1 | 二段 | metis:k8:uf30:mixed | 4602 | 1.3% | 0.2% | 0.98 | 1/62/1770 | 1/63/1373 | 0% | 19/4301 | setppc<90%,mixed<10%,setppc=0% | far10 | time_limit | 28.8% |
+| sing326 | 角型 | consclass:constype:mixed= | 93 | 0.3% | 0.0% | 0.97 | 4/7/2312 | 3/6/2454 | 4% | 2/91 | varbound<62%,knapsack=38%,setppc=0% | - | time_limit | 0.2% |
+| sing44 | 角型 | consclass:constype:mixed= | 89 | 0.3% | 0.0% | 0.97 | 4/7/2341 | 3/6/2503 | 4% | 2/87 | varbound<61%,knapsack=39%,knapsack<0% | - | time_limit | 0.1% |
+| snp-02-004-104 | 角型 | consclass:nonzeros:other | 2874 | 5.8% | 0.0% | 0.94 | 1/9/2464 | 2/20/4272 | 3% | 1/2874 | continuous=69%,continuous<30%,varbound<0% | - | time_limit | 0.0% |
+| sp150x300d | 角型 | consclass:nonzeros:other+11+8 | 46 | 3.6% | 0.0% | 0.92 | 1/5/23 | 2/7/33 | 6% | 2/42 | varbound<82%,continuous=14%,mixed<4% | - | optimal | 76.8% |
+| supportcase12 | 二段 | metis:k16:uf30:cols | 131 | 0.2% | 3.1% | 0.92 | 3/21/1149 | 1/108/5394 | 6% | 1/131 | continuous=69%,continuous<21%,mixed<10% | - | time_limit | 0.0% |
+| supportcase22 | 角型 | metis:k32:uf300:rows | 73 | 6.8% | 0.0% | 0.91 | 1664/1719/7583 | 20/37/319 | 3% | 1/73 | knapsack<84%,cardinality<16%,setppc<0% | nosol | time_limit | - |
+| supportcase42 | 二段 | metis:k4:uf30:cols | 1801 | 0.0% | 1.8% | 0.78 | 1/1/4210 | 1/1/4378 | 16% | 1/1801 | mixed<100% | - | time_limit | 5.4% |
+| thor50dday | 角型 | consclass:constype:continuous= | 53130 | 0.4% | 0.0% | 1.00 | 1/1/1 | 2/2/2 | 0% | 1/53130 | varbound<100% | - | time_limit | 19.3% |
+| tr12-30 | 角型 | consclass:constype:mixed< | 12 | 4.2% | 0.0% | 0.88 | 57/57/59 | 86/86/88 | 6% | 1/12 | varbound<51%,continuous=47%,continuous<2% | - | optimal | 0.3% |
+| traininstance2 | 二段 | metis:k4:uf300:mixed | 506 | 0.5% | 0.3% | 0.84 | 1/2/1158 | 1/1/569 | 21% | 1/506 | intlinear<96%,knapsack<1%,varbound<1% | - | time_limit | 100.0% |
+| traininstance6 | 角型 | consclass:nonzeros:2+41+5+501+51 | 6 | 4.0% | 0.0% | 0.59 | 18/90/1000 | 16/55/502 | 33% | 1/6 | intlinear<99%,intlinear=1%,knapsack<0% | - | optimal | 100.0% |
+| uccase12 | 角型 | consclass:nonzeros:other | 54 | 1.8% | 0.0% | 0.96 | 1343/1508/2314 | 671/671/994 | 3% | 6/40 | mixed<65%,varbound<25%,knapsack<8% | - | time_limit | 0.0% |
+| uccase9 | 二段 | metis:k2:uf30:mixed | 2066 | 3.0% | 0.9% | 0.94 | 1/2/1862 | 1/2/1240 | 11% | 2/2065 | varbound<47%,continuous<24%,mixed<18% | - | time_limit | 1.0% |
+| unitcal_7 | 角型 | consclass:nonzeros:14+15+16+17 | 17 | 0.9% | 0.0% | 0.93 | 503/2465/2659 | 504/1263/1333 | 7% | 2/13 | continuous<50%,mixed<32%,varbound<18% | - | optimal | 0.2% |
+
+== はっきり 89 問と苦手な問題の重なり
+- primal4t の 46 問: 46 問中 はっきり 17 (37%、240 問全体では 37%): brazil3, dws008-01, gfd-schedulen180f7d50m30k18, highschool1-aigio, irish-electricity, momentum1, neos-1354092, neos-3656078-kumeu, neos-5104907-jarama, neos-5114902-kasavu, nexp-150-20-8-5, ns1760995, nursesched-medium-hint03, peg-solitaire-a3, satellites2-40, savsched1, supportcase22
+-   うち解なし 19: 19 問中 はっきり 7 (37%、240 問全体では 37%): gfd-schedulen180f7d50m30k18, highschool1-aigio, neos-1354092, neos-3656078-kumeu, neos-5104907-jarama, peg-solitaire-a3, supportcase22
+-   うち 10% 以上 23: 23 問中 はっきり 8 (35%、240 問全体では 37%): brazil3, irish-electricity, momentum1, neos-5114902-kasavu, ns1760995, nursesched-medium-hint03, satellites2-40, savsched1
+-   うち 0.2.1 より少し悪い 4: 4 問中 はっきり 2 (50%、240 問全体では 37%): dws008-01, nexp-150-20-8-5
+- rel240c def_t4 の時間切れ: 123 問中 はっきり 47 (38%、240 問全体では 37%): brazil3, buildingenergy, cost266-UUE, cvs16r128-89, dws008-01, gfd-schedulen180f7d50m30k18, highschool1-aigio, irish-electricity, milo-v12-6-r2-40-1, momentum1, n3div36, neos-1171737, neos-1354092, neos-2075418-temuka, neos-2746589-doon, neos-3656078-kumeu, neos-3754480-nidda, neos-3988577-wolgan, neos-4300652-rahue, neos-4338804-snowy, neos-5049753-cuanza, neos-5104907-jarama, neos-5114902-kasavu, neos-873061, nexp-150-20-8-5, ns1760995, nursesched-medium-hint03, peg-solitaire-a3, proteindesign121hz512p9, proteindesign122trx11p8, radiationm18-12-05, radiationm40-10-02, reblock115, rmatr200-p5, satellites2-40, satellites2-60-fs, savsched1, sing326, sing44, snp-02-004-104, supportcase12, supportcase22, supportcase42, thor50dday, traininstance2, uccase12, uccase9
+- 参考: 苦手でない (46 問でも時間切れでもない) 117 問中 はっきり 42
+
+== 同一ブロックの多い問題 (採った分解で、同じ指紋のブロックの最大の組が 4 以上、または同じ形のブロックがブロックの半分以上)。段を問わない
+| 問題 | 段 | ブロック | 同一の最大の組 | 組の数 | 同じ形のブロックの数 | 上位の組 | ブロックの行の型 | 苦手 | 4T |
+|---|---|---:|---:|---:|---:|---|---|---|---|
+| assign1-5-8 | 弱い | 5 | 3 | 3 | 3 | [3, 1, 1] | mixed<96%,cardinality=4% | - | time_limit |
+| cryptanalysiskb128n5obj14 | 弱い | 5396 | 8 | 3553 | 2758 | [8, 8, 8, 8, 8] | knapsack<82%,setppc<11%,knapsack=6% | - | time_limit |
+| cryptanalysiskb128n5obj16 | 弱い | 5396 | 8 | 3553 | 2758 | [8, 8, 8, 8, 8] | knapsack<82%,setppc<11%,knapsack=6% | nosol | time_limit |
+| cvs16r128-89 | はっきり:角型 | 16 | 16 | 1 | 16 | [16] | knapsack<100%,cardinality<0% | - | time_limit |
+| decomp2 | はっきり:二段 | 369 | 170 | 187 | 193 | [170, 4, 3, 2, 2] | knapsack<91%,setppc=6%,setppc<3% | - | optimal |
+| ex9 | 弱い | 4 | 4 | 1 | 4 | [4] | knapsack=100% | - | optimal |
+| fiball | 弱い | 775 | 95 | 140 | 698 | [95, 79, 42, 41, 37] | setppc=77%,intlinear<23% | - | optimal |
+| graph20-20-1rand | はっきり:角型 | 37 | 37 | 1 | 37 | [37] | knapsack<75%,cardinality<25% | - | optimal |
+| highschool1-aigio | はっきり:二段 | 279 | 11 | 266 | 16 | [11, 3, 2, 1, 1] | setppc<55%,knapsack=42%,setppc=1% | nosol | time_limit |
+| lectsched-5-obj | 弱い | 6 | 4 | 3 | 4 | [4, 1, 1] | intlinear<91%,varbound<9%,singleton<0% | - | optimal |
+| neos-1171448 | はっきり:角型 | 63 | 63 | 1 | 63 | [63] | setppc<38%,continuous<20%,mixed<19% | - | optimal |
+| neos-1171737 | はっきり:角型 | 30 | 30 | 1 | 30 | [30] | continuous<30%,mixed<28%,varbound<28% | - | time_limit |
+| neos-2075418-temuka | はっきり:角型 | 147 | 4 | 119 | 50 | [4, 4, 4, 2, 2] | knapsack<44%,intlinear<34%,setppc<22% | - | time_limit |
+| neos-2746589-doon | はっきり:角型 | 29 | 10 | 7 | 26 | [10, 8, 4, 4, 1] | varbound<63%,knapsack=32%,intlinear<2% | - | time_limit |
+| neos-3381206-awhea | はっきり:角型 | 475 | 475 | 1 | 475 | [475] | intlinear<100% | - | optimal |
+| neos-3988577-wolgan | はっきり:角型 | 130 | 95 | 2 | 130 | [95, 35] | knapsack<100% | - | time_limit |
+| neos-827175 | はっきり:角型 | 122 | 122 | 1 | 122 | [122] | mixed=74%,knapsack<13%,mixed<12% | - | optimal |
+| neos-848589 | 弱い | 747 | 5 | 700 | 81 | [5, 4, 4, 3, 3] | mixed<100% | far10 | time_limit |
+| neos-873061 | はっきり:角型 | 71603 | 6 | 71576 | 41 | [6, 5, 4, 3, 3] | varbound<98%,continuous<2%,mixed<0% | - | time_limit |
+| neos-911970 | 弱い | 24 | 6 | 7 | 24 | [6, 3, 3, 3, 3] | mixed<67%,setppc<33% | - | optimal |
+| neos-933966 | はっきり:角型 | 5 | 3 | 3 | 3 | [3, 1, 1] | knapsack<47%,setppc<44%,mixed<8% | - | optimal |
+| physiciansched3-3 | 弱い | 106 | 6 | 101 | 6 | [6, 1, 1, 1, 1] | setppc<71%,knapsack<19%,continuous<6% | nosol | time_limit |
+| physiciansched6-2 | はっきり:二段 | 298 | 11 | 288 | 11 | [11, 1, 1, 1, 1] | knapsack<49%,setppc<45%,mixed<5% | - | optimal |
+| savsched1 | はっきり:二段 | 4602 | 19 | 4301 | 442 | [19, 14, 12, 12, 12] | setppc<90%,mixed<10%,setppc=0% | far10 | time_limit |
+| sct2 | 弱い | 31 | 8 | 9 | 27 | [8, 6, 5, 5, 3] | knapsack<87%,mixed<11%,continuous=2% | - | time_limit |
+| supportcase18 | 弱い | 20 | 10 | 3 | 19 | [10, 9, 1] | knapsack<100% | - | time_limit |
+| uccase12 | はっきり:角型 | 54 | 6 | 40 | 19 | [6, 5, 3, 3, 2] | mixed<65%,varbound<25%,knapsack<8% | - | time_limit |
+| uct-subprob | 弱い | 405 | 4 | 369 | 67 | [4, 3, 3, 3, 2] | mixed<55%,mixed=43%,setppc<2% | - | time_limit |
+
+== 苦手な 46 問の段の一覧 (前処理の後 / 元)
+- academictimetablesmall (far10): 弱い / 弱い  [metis:k16:uf30:mixed, 552 ブロック, つなぐ行 20.6%, 列 1.7%, 同一 2, 型 knapsack<57%,setppc<34%,knapsack=5%]
+- app1-2 (nosol): 弱い / はっきり:二段  [metis:k2:uf30:rows, 114 ブロック, つなぐ行 49.1%, 列 0.0%, 同一 1, 型 mixed<64%,continuous<35%,setppc<1%]
+- bab2 (nosol): 弱い / 弱い  [consclass:constype:cardinality<+knapsack=+setppc<, 166 ブロック, つなぐ行 29.5%, 列 0.0%, 同一 1, 型 knapsack<99%,cardinality=1%,setppc=0%]
+- bab6 (nosol): 弱い / 弱い  [consclass:constype:intlinear<+knapsack<, 846 ブロック, つなぐ行 29.0%, 列 0.0%, 同一 1, 型 knapsack=54%,setppc<43%,cardinality<2%]
+- brazil3 (far10): はっきり:角型 / はっきり:角型  [consclass:constype:intlinear=+setppc=, 16 ブロック, つなぐ行 8.8%, 列 0.0%, 同一 2, 型 knapsack=41%,setppc<38%,knapsack<16%]
+- comp21-2idx (far10): 弱い / はっきり:角型  [metis:k8:uf30:mixed, 1084 ブロック, つなぐ行 10.7%, 列 3.0%, 同一 2, 型 knapsack<66%,setppc<34%,intlinear<0%]
+- cryptanalysiskb128n5obj16 (nosol): 弱い / はっきり:二段  [metis:k8:uf300:mixed, 5396 ブロック, つなぐ行 6.3%, 列 5.3%, 同一 8, 型 knapsack<82%,setppc<11%,knapsack=6%]
+- dws008-01 (worse021): はっきり:二段 / はっきり:二段  [metis:k16:uf300:mixed, 34 ブロック, つなぐ行 0.5%, 列 0.2%, 同一 1, 型 mixed<77%,varbound<12%,continuous=5%]
+- gfd-schedulen180f7d50m30k18 (nosol): はっきり:二段 / はっきり:二段  [metis:k2:uf30:mixed, 18776 ブロック, つなぐ行 1.6%, 列 0.6%, 同一 2, 型 intlinear<55%,setppc<16%,knapsack<14%]
+- highschool1-aigio (nosol): はっきり:二段 / はっきり:角型  [metis:k16:uf300:mixed, 279 ブロック, つなぐ行 7.6%, 列 1.1%, 同一 11, 型 setppc<55%,knapsack=42%,setppc=1%]
+- irish-electricity (far10): はっきり:二段 / はっきり:二段  [metis:k2:uf300:mixed, 197 ブロック, つなぐ行 0.5%, 列 0.3%, 同一 3, 型 mixed<42%,knapsack<15%,varbound<15%]
+- mad (far10): なし / なし
+- map16715-04 (far10): 弱い / はっきり:二段  [metis:k8:uf30:mixed, 1525 ブロック, つなぐ行 11.4%, 列 2.3%, 同一 1, 型 varbound<55%,continuous<45%,mixed<0%]
+- markshare2 (far10): なし / なし
+- momentum1 (far10): はっきり:角型 / 弱い  [metis:k4:uf300:rows, 8 ブロック, つなぐ行 9.2%, 列 0.0%, 同一 1, 型 setppc<39%,varbound<37%,mixed<21%]
+- neos-1354092 (nosol): はっきり:角型 / はっきり:角型  [consclass:nonzeros:124+19+282+50+568+757, 14 ブロック, つなぐ行 2.9%, 列 0.0%, 同一 1, 型 setppc=62%,varbound<27%,intlinear=11%]
+- neos-3216931-puriri (far10): 弱い / 弱い  [metis:k8:uf300:mixed, 23 ブロック, つなぐ行 17.3%, 列 2.1%, 同一 1, 型 setppc<47%,knapsack<24%,cardinality<16%]
+- neos-3656078-kumeu (nosol): はっきり:角型 / はっきり:角型  [consclass:nonzeros:other+30+61, 28 ブロック, つなぐ行 2.7%, 列 0.0%, 同一 1, 型 varbound<55%,intlinear=27%,intlinear<9%]
+- neos-4413714-turia (worse021): 弱い / 弱い  [metis:k2:uf300:cols, 2 ブロック, つなぐ行 0.0%, 列 33.9%, 同一 1, 型 mixed<41%,setppc=41%,knapsack<9%]
+- neos-4532248-waihi (far10): 弱い / はっきり:角型  [metis:k2:uf30:rows, 281 ブロック, つなぐ行 45.4%, 列 0.0%, 同一 1, 型 knapsack<49%,mixed<48%,varbound<2%]
+- neos-4763324-toguru (far10): 弱い / 弱い  [metis:k2:uf30:rows, 117 ブロック, つなぐ行 36.3%, 列 0.0%, 同一 1, 型 knapsack<61%,varbound<39%]
+- neos-5104907-jarama (nosol): はっきり:角型 / はっきり:角型  [metis:k16:uf300:rows, 56 ブロック, つなぐ行 1.3%, 列 0.0%, 同一 1, 型 varbound<71%,continuous=26%,mixed<2%]
+- neos-5107597-kakapo (far10): 弱い / 弱い  [metis:k2:uf30:rows, 2 ブロック, つなぐ行 46.6%, 列 0.0%, 同一 1, 型 mixed<97%,continuous<3%]
+- neos-5114902-kasavu (far10): はっきり:角型 / はっきり:角型  [metis:k8:uf30:rows, 196 ブロック, つなぐ行 1.0%, 列 0.0%, 同一 1, 型 varbound<72%,continuous=26%,mixed<1%]
+- neos-5188808-nattai (worse021): 弱い / はっきり:角型  [consclass:nonzeros:other+10+13+6, 16 ブロック, つなぐ行 15.0%, 列 0.0%, 同一 1, 型 mixed<44%,continuous<34%,varbound<22%]
+- neos-848589 (far10): 弱い / 弱い  [consclass:constype:cardinality=+continuous=, 747 ブロック, つなぐ行 49.7%, 列 0.0%, 同一 5, 型 mixed<100%]
+- nexp-150-20-8-5 (worse021): はっきり:角型 / はっきり:角型  [metis:k4:uf300:rows, 1997 ブロック, つなぐ行 3.5%, 列 0.0%, 同一 1, 型 mixed<50%,setppc<50%,continuous<0%]
+- ns1644855 (nosol): 弱い / 弱い  [metis:k2:uf30:mixed, 60 ブロック, つなぐ行 34.3%, 列 0.0%, 同一 1, 型 continuous<42%,mixed<33%,varbound<24%]
+- ns1760995 (far10): はっきり:二段 / はっきり:二段  [metis:k2:uf30:mixed, 71 ブロック, つなぐ行 0.1%, 列 0.8%, 同一 1, 型 setppc<96%,singleton<2%,knapsack<1%]
+- ns1952667 (nosol): なし / はっきり:角型
+- nursesched-medium-hint03 (far10): はっきり:角型 / はっきり:角型  [metis:k2:uf30:rows, 30 ブロック, つなぐ行 0.8%, 列 0.0%, 同一 1, 型 knapsack<49%,setppc<31%,setppc=12%]
+- peg-solitaire-a3 (nosol): はっきり:角型 / はっきり:二段  [metis:k8:uf30:rows, 8 ブロック, つなぐ行 6.2%, 列 0.0%, 同一 1, 型 knapsack<76%,knapsack=23%,setppc=1%]
+- physiciansched3-3 (nosol): 弱い / はっきり:角型  [metis:k16:uf300:rows, 106 ブロック, つなぐ行 13.1%, 列 0.0%, 同一 6, 型 setppc<71%,knapsack<19%,continuous<6%]
+- rail01 (nosol): 弱い / 弱い  [metis:k16:uf300:cols, 238 ブロック, つなぐ行 1.5%, 列 13.8%, 同一 1, 型 knapsack=79%,knapsack<16%,setppc<5%]
+- rail02 (nosol): 弱い / 弱い  [metis:k16:uf300:cols, 142 ブロック, つなぐ行 1.9%, 列 10.5%, 同一 1, 型 knapsack=88%,knapsack<8%,setppc<5%]
+- roi5alpha10n8 (far10): なし / 弱い
+- s100 (far10): 弱い / 弱い  [metis:k2:uf300:cols, 2 ブロック, つなぐ行 0.7%, 列 34.9%, 同一 1, 型 knapsack=100%,setppc<0%,knapsack<0%]
+- satellites2-40 (far10): はっきり:二段 / はっきり:二段  [metis:k2:uf30:mixed, 703 ブロック, つなぐ行 0.9%, 列 2.5%, 同一 1, 型 knapsack=65%,knapsack<22%,continuous<9%]
+- savsched1 (far10): はっきり:二段 / はっきり:角型  [metis:k8:uf30:mixed, 4602 ブロック, つなぐ行 1.3%, 列 0.2%, 同一 19, 型 setppc<90%,mixed<10%,setppc=0%]
+- splice1k1 (far10): なし / なし
+- square41 (far10): なし / なし
+- square47 (nosol): なし / なし
+- supportcase10 (far10): 弱い / 弱い  [metis:k2:uf30:rows, 2 ブロック, つなぐ行 47.8%, 列 0.0%, 同一 1, 型 knapsack<97%,setppc<3%]
+- supportcase19 (nosol): 弱い / 弱い  [metis:k8:uf300:mixed, 8 ブロック, つなぐ行 17.1%, 列 0.0%, 同一 1, 型 intlinear=98%,setppc<1%,cardinality<1%]
+- supportcase22 (nosol): はっきり:角型 / はっきり:角型  [metis:k32:uf300:rows, 73 ブロック, つなぐ行 6.8%, 列 0.0%, 同一 1, 型 knapsack<84%,cardinality<16%,setppc<0%]
+- triptim1 (nosol): 弱い / 弱い  [metis:k8:uf30:mixed, 36 ブロック, つなぐ行 25.6%, 列 0.7%, 同一 1, 型 setppc<29%,intlinear<29%,intlinear=27%]
+
+== 有望 (はっきり ∧ ブロックの行の中央値 ≥ 5 ∧ ナップサック型の行 ≥ 30% ∧ 根のギャップ ≥ 5% か不明)
+| 問題 | 段 | ブロック | ブロックの行 (中央) | ナップサック型 | 同一 (最大/組) | 根のギャップ | 苦手 | 4T |
+|---|---|---:|---:|---:|---|---:|---|---|
+| brazil3 | 角型 | 16 | 152 | 59% | 2/15 | 16.7% | far10 | time_limit |
+| chromaticindex1024-7 | 二段 | 110 | 590 | 73% | 1/110 | 25.0% | - | optimal |
+| chromaticindex512-7 | 二段 | 93 | 392 | 72% | 1/93 | 25.0% | - | optimal |
+| cvs16r128-89 | 角型 | 16 | 284 | 100% | 16/1 | 30.4% | - | time_limit |
+| dws008-01 | 二段 | 34 | 145 | 80% | 1/34 | 73.8% | worse021 | time_limit |
+| graph20-20-1rand | 角型 | 37 | 129 | 75% | 37/1 | 22.2% | - | optimal |
+| neos-2075418-temuka | 角型 | 147 | 2374 | 78% | 4/119 | - | - | time_limit |
+| neos-3656078-kumeu | 角型 | 28 | 472 | 40% | 1/28 | 34.3% | nosol | time_limit |
+| neos-3754480-nidda | 二段 | 50 | 8 | 50% | 1/50 | 9503.1% | - | time_limit |
+| neos-3988577-wolgan | 角型 | 130 | 337 | 100% | 95/2 | - | - | time_limit |
+| neos-4300652-rahue | 二段 | 7328 | 9 | 63% | 1/7328 | 99.3% | - | time_limit |
+| net12 | 角型 | 24 | 585 | 88% | 1/24 | 59.8% | - | optimal |
+| ns1116954 | 角型 | 7 | 20440 | 100% | 1/7 | - | - | optimal |
+| nursesched-medium-hint03 | 角型 | 30 | 448 | 57% | 1/30 | 48.3% | far10 | time_limit |
+| physiciansched6-2 | 二段 | 298 | 10 | 54% | 11/288 | 11.7% | - | optimal |
+| reblock115 | 角型 | 4 | 1048 | 96% | 1/4 | 5.5% | - | time_limit |
+| rmatr100-p10 | 二段 | 494 | 10 | 100% | 1/494 | 14.8% | - | optimal |
+| rmatr200-p5 | 二段 | 1871 | 14 | 100% | 1/1871 | 27.4% | - | time_limit |
+| rocI-4-11 | 二段 | 157 | 8 | 59% | 1/157 | 84.1% | - | optimal |
+| rococoC10-001000 | 角型 | 74 | 5 | 88% | 1/74 | 11.7% | - | optimal |
+| supportcase22 | 角型 | 73 | 1719 | 84% | 1/73 | - | nosol | time_limit |
+| traininstance6 | 角型 | 6 | 90 | 100% | 1/6 | 100.0% | - | optimal |
+有望 22 問。うち苦手 (46 問) 5: brazil3, dws008-01, neos-3656078-kumeu, nursesched-medium-hint03, supportcase22; 時間切れ 12: brazil3, cvs16r128-89, dws008-01, neos-2075418-temuka, neos-3656078-kumeu, neos-3754480-nidda, neos-3988577-wolgan, neos-4300652-rahue, nursesched-medium-hint03, reblock115, rmatr200-p5, supportcase22

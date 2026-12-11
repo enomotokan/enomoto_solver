@@ -999,6 +999,18 @@ fn reduce_inequalities_reference(g: &FaerCsr, h: &[f64], n: usize) -> (FaerCsr, 
 /// 右辺 (`h / 先頭係数`。正の組では上限、負の組では下限になる) の差が `tol * (1 + |u|)` 以下の組を返す。
 /// 戻り値の各組 `(p, q)` は `p` が先頭係数正の行 (等式として残す側)、`q` がその相方。各行は高々 1 組にしか入らない。
 /// 幅が正の組 (範囲制約) は対象外 (範囲制約への併合は ex10 で経路が変わって大きく退行した。改良履歴メモ参照)。
+/// 向かい合う 2 行の正規化した右辺の差 `diff` (= 等式にすると捨てる幅) を、等式とみなしてよいか (HIGHSFIX、analysis/highsfix_20261211)。
+/// 幅 `diff` を捨てると、係数 `a_j` の列は `diff / |a_j|` だけ動けなくなる。これが許容 `tol` 以内になるよう、最小の |係数| `min_norm`
+/// を掛けた `tol * min_norm` と比べ、右辺の計算の丸め誤差 `4 ε |norm_h|` を足す。従来は `tol * (1 + |norm_h|)` と右辺の大きさに比例させて
+/// いたので、右辺が 1e9 の整数行で幅 1 (= 解が 1 つ違う) の範囲の行を等式にし、実行可能な問題を実行不能と判定した
+/// (`1e9 <= x - y <= 1e9 + 1` と `x - y = 2z`)。`ENOMOTO_T_OPPOSITE_PAIR_ABS=0` で従来の判定。
+fn pair_width_ok(diff: f64, norm_h: f64, min_norm: f64, tol: f64) -> bool {
+    if tunable!("ENOMOTO_T_OPPOSITE_PAIR_ABS", 1usize, usize) == 0 {
+        return diff <= tol * (1.0 + norm_h.abs());
+    }
+    diff <= tol * min_norm + 4.0 * f64::EPSILON * norm_h.abs()
+}
+
 pub fn find_opposite_equality_pairs(rows: &[Vec<(usize, f64)>], rhs: &[f64], tol: f64) -> Vec<(usize, usize)> {
     #[inline]
     fn mix(hash: u64, x: u64) -> u64 {
@@ -1017,6 +1029,8 @@ pub fn find_opposite_equality_pairs(rows: &[Vec<(usize, f64)>], rhs: &[f64], tol
             hash = mix(mix(hash, j as u64), (v * inv).to_bits());
         }
         let norm_h = rhs[idx] * inv;
+        // 正規化した行の最小の |係数| (等式にすると捨てる幅で、列が動ける量は 幅 / |係数|)
+        let min_norm = row.iter().map(|&(_, v)| (v * inv).abs()).fold(f64::INFINITY, f64::min);
         let bucket = buckets.entry(hash).or_default();
         // 同じシグネチャで先頭係数の符号が逆、右辺が釣り合う相方
         let partner = bucket.iter().position(|&k| {
@@ -1025,7 +1039,7 @@ pub fn find_opposite_equality_pairs(rows: &[Vec<(usize, f64)>], rhs: &[f64], tol
             (other[0].1 > 0.0) != (row[0].1 > 0.0)
                 && other.len() == row.len()
                 && other.iter().zip(row).all(|(&(oj, ov), &(j, v))| oj == j && (ov * kinv).to_bits() == (v * inv).to_bits())
-                && (rhs[k] * kinv - norm_h).abs() <= tol * (1.0 + norm_h.abs())
+                && pair_width_ok((rhs[k] * kinv - norm_h).abs(), norm_h, min_norm, tol)
         });
         match partner {
             Some(pos) => {
