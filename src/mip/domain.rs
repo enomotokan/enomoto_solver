@@ -655,6 +655,30 @@ impl Domain {
         self.stack.get(from..)?.iter().filter_map(|c| cut_reason_id(c.reason)).filter(|&i| i >= off).map(|i| i - off).max()
     }
 
+    /// 行の伝播で連続列の境界を採る最小の締め幅 (今の幅に対する割合): [`Self::cont_frac`] があればそれ、なければ [`cont_step_frac`]
+    pub fn cont_step(&self) -> f64 {
+        self.cont_frac.unwrap_or_else(cont_step_frac)
+    }
+
+    /// 診断 `ENOMOTO_MIP_LCGMEM` (analysis/savsched_oom_20261211): `from` から後の記録の内訳
+    /// [整数列の変更, 連続列の変更, 変更のあった列の数, 1 列の変更の最大, その列, 理由なし (決定) の数]
+    pub fn stack_profile(&self, p: &MipProblem, from: usize) -> [u64; 6] {
+        let mut cnt: std::collections::HashMap<usize, u64> = std::collections::HashMap::new();
+        let (mut ni, mut nc, mut nd) = (0u64, 0u64, 0u64);
+        let mut rs: std::collections::BTreeMap<i32, u64> = Default::default();
+        for c in self.stack.iter().skip(from) {
+            if p.is_int[c.col] { ni += 1 } else { nc += 1 }
+            if c.reason == -1 { nd += 1 }
+            if !p.is_int[c.col] {
+                *rs.entry(if c.reason >= 0 { 0 } else { c.reason }).or_default() += 1;
+            }
+            *cnt.entry(c.col).or_default() += 1;
+        }
+        let (mj, mx) = cnt.iter().max_by_key(|(_, v)| **v).map_or((0, 0), |(j, v)| (*j, *v));
+        eprintln!("MIP: LCGMEM stack continuous changes by reason (0 = rows): {rs:?}");
+        [ni, nc, cnt.len() as u64, mx, mj as u64, nd]
+    }
+
     /// 診断 `ENOMOTO_MIP_LCGMEM`: 記録の列の (長さ, 容量のバイト)
     pub fn stack_mem(&self) -> (usize, usize) {
         (self.stack.len(), self.stack.capacity() * std::mem::size_of::<Change>())

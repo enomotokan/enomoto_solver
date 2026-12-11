@@ -12,7 +12,7 @@ LOGDIR.mkdir(parents=True, exist_ok=True)
 p, arm, seed = sys.argv[1], sys.argv[2], int(sys.argv[3])
 tl = int(sys.argv[4]) if len(sys.argv) > 4 and sys.argv[4].isdigit() else 600
 extra = dict(a.split("=", 1) for a in sys.argv[4:] if "=" in a)
-tag = "_".join(f"{k.replace('ENOMOTO_MIP_', '').replace('ENOMOTO_T_MIP_', 'T')}={v}" for k, v in extra.items())
+tag = "_".join(f"{k.replace('ENOMOTO_MIP_', '').replace('ENOMOTO_T_MIP_', 'T')}={v.rsplit('/', 1)[-1]}" for k, v in extra.items())
 env = {k: v for k, v in os.environ.items() if not k.startswith("ENOMOTO_")}
 env.update(ENOMOTO_MIP_LOG="1", ENOMOTO_MIP_THREADS="4", ENOMOTO_T_MIP_SEED=str(seed), OPENBLAS_NUM_THREADS="1")
 if arm == "def": env["ENOMOTO_MIP_TRACE_INC"] = "1"
