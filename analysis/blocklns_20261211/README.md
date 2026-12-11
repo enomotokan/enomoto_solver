@@ -48,7 +48,9 @@ CP-SAT の graph_dec・graph_cst との違いは、(1) 解なしから違反を�
 
 - cargo test 516 通過・失敗 0 (既定)。単体テスト 2 本 (塊の検出、3 授業 × 3 時限の違反からの修復)。
 - check_default: 6 問とも一致 (既定は切なので道筋は変わらない)。
-- fuzz (本当の 1T・4T、BLOCKLNS=1、highspy 1.16.1): `fuzz.sh` → 4 節に結果。
+- fuzz (本当の 1T・4T、BLOCKLNS=1、highspy 1.16.1、`fuzz.sh`、拡張は 38209785d 相当): 1T・4T とも 11 種すべて誤答 0。
+  tiny 400 (REFBAD 1: 134 番は highs が Infeasible、こちら optimal −28.59。highs 側の誤り)、highs 300、objint 1000、slack 1000 (食い違い 0)、
+  domcol 2000、eqlit 300、fc 300、bigbound 600、bigm 300、sym2 300、symrestart 200。続く cargo test (BLOCKLNS=1) 518 通過・失敗 0。
 
 ## 4. 試し回し (4T・1T、種 1、計測の前の様子見)
 
