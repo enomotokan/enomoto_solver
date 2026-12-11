@@ -1,6 +1,6 @@
 """worse_dual: 既定の下界・証明が HiGHS・SCIP より大きく悪い問題 (rel240d) を、今の先端の既定と HiGHS でログ付きで解き直す (HEAD5 の 2026-12-11 の依頼)。
 
-使い方 (リポジトリの根から): python analysis/worse_dual_20261211/run.py <腕 ours|highs> <スレッド数> <秒> <問題,...> [環境変数=値 ...]
+使い方 (リポジトリの根から): python analysis/worse_dual_20261211/run.py <腕 ours|highs|v021> <スレッド数> <秒> <問題,...> [環境変数=値 ...]
 結果は analysis/worse_dual_20261211/res.jsonl (RW_OUT で変える) に 1 行ずつ、ログは logs/<問題>_<腕>_t<スレッド>_<印>.log.gz。
 印は RW_TAG (既定 def)。当方は種 1 (rel240d と同じ)。HiGHS は既定の設定で、ログを全部残す。
 """
@@ -38,7 +38,8 @@ for p in probs:
         env.update(extra); env["ENOMOTO_MIP_THREADS"] = th; env["ENOMOTO_T_MIP_SEED"] = "1"
         env["ENOMOTO_MIP_LOG"] = "1"; env["ENOMOTO_MIP_TRACE_INC"] = "1"; env["ENOMOTO_MIP_DEBUG_PRETIME"] = "1"
         with tempfile.TemporaryFile("w+") as ef:
-            pr = subprocess.run([sys.executable, str(WT / "scripts/run_miplib_benchmark.py"), "--worker-ours", str(mps), "--time-limit", str(tl), "--threads", th],
+            py = str(WT / ".v021env/bin/python") if arm == "v021" else sys.executable  # v021: PyPI の 0.2.1 (scripts/setup_pypi.sh で作る venv)
+            pr = subprocess.run([py, str(WT / "scripts/run_miplib_benchmark.py"), "--worker-ours", str(mps), "--time-limit", str(tl), "--threads", th],
                                 cwd=WT, env=env, stdout=subprocess.PIPE, stderr=ef, text=True, timeout=tl + 900)
             ef.seek(0); txt = ef.read()
         out = pr.stdout
