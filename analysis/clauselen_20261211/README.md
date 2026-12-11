@@ -36,7 +36,9 @@ HEAD5 の依頼 (利用者の承認)。LCGGIVE (analysis/lcggive_20261211) の�
 - cargo test (clauselen の 3 本を含む) は通った。
 - check_default (6 問): 既定 (`check_default.out`) と `lt` 2 回 (`check_default_lt1.out`・`_lt2.out`) がどれも基準と一致した (この 6 問では LCG がほとんど動かない)。
 - fuzz 一式 (`fuzz.sh`、`lt`): 1T・4T とも 18/18 が rc=0、bad 0 (`fuzz_t1.out`・`fuzz_t4.out`)。refbad は highspy 1.16.1 の既知の誤り (こちらの解は元の問題に代入して違反なし)。
-- `h` を足した後の fuzz (`lth` と `ENOMOTO_MIP_LCGPRIMAL=r`、heur の節が流れる形): `fuzz_h_t1.out`・`fuzz_h_t4.out` (下の 5 節)。
+- `h` を足した後の fuzz (`lth` と `ENOMOTO_MIP_LCGPRIMAL=r`、heur の節が流れる形): 1T・4T とも 18/18 が rc=0、bad 0 (`fuzz_h_t1.out`・`fuzz_h_t4.out`)。
+  1T の fuzz_symrestart は 3500 秒の上限に 2 回掛かり、上限 7000 秒で回し直して終えた。遅いのは種 24 (1 本 140 秒前後) で、既定・`lt`・`r`・`lt`+`r`・`lth`+`r` の
+  どれでも同じ (137〜147 秒)。CLAUSELEN と関わらない、取り込んだ今の版の速さ。
 - 決まった道筋: 上の通り (`determinism.out`)。
 
 ## 3. 計測 (腕 def / lt、OPENBLAS_NUM_THREADS=1、`run.py`、集計は `summ.py`)
@@ -69,4 +71,4 @@ FUGc (lp1)・Jcfj (lp4) に頼んだ。HEAD5 から、同時に動かせるセ�
 
 - 試し (beasleyC3、60 秒、`lth` + `LCGPRIMAL=r`): 1T は heur の節 1 本 (長さ 129〜256、上限 7 で落とした)。4T は 40 本来て 4 本落とした。4T は最適 754 (14.9 秒)。
   LCG へ回せる Global の節は 0 (送り手の節がどれも Below のため)。
-- fuzz: (回し中)
+- fuzz: 上の 2 節の通り (1T・4T とも 18/18、bad 0)。
