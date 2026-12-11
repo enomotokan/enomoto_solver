@@ -57,7 +57,10 @@ HEAD5 の依頼 (利用者の承認)。印は `ENOMOTO_MIP_STRONGLP1`。2 スレ
 
 - cargo test 514 通過 (版 1773983b6)。
 - check_default: 全部一致 (`check_default.out`)。既定は切なので、既定の道筋は変わらない。
-- fuzz (本当の 4T、highspy 1.16.1、`ENOMOTO_MIP_STRONGLP1=sda`): `fuzz_sda_t4.out`。1T は印があっても何も変わらないので回さない。
+- fuzz (本当の 4T、highspy 1.16.1、`ENOMOTO_MIP_STRONGLP1=sda`、`fuzz_sda_t4.out`): 16 本とも誤答 0。
+  - 対象は fuzzthreads の一式 15 本と fuzz_domcol 2000 問。
+  - fuzz_tiny・fuzz_tiny2 の refbad 1 は、比べ先の HiGHS 1.16.1 の誤り。
+  - 1T は印があっても何も変わらないので回さない。
 
 ## 4. 本計測 (plan.py → shards.json、run.py)
 
@@ -66,3 +69,30 @@ HEAD5 の依頼 (利用者の承認)。印は `ENOMOTO_MIP_STRONGLP1`。2 スレ
 - 腕は def と slp (`sda`)、合わせて 714 回、見積り約 63 時間。
 - 結果の行には `result.trace` (`ENOMOTO_MIP_TRACE_INC` の改善の履歴) と、`MIP: STRONGLP1` の行 (`slp_lines`) を残す。
 - 集計は analysis/primalset_20261211/summ.py。最初の解の時刻・primal integral・最終の主ギャップを出す。P58 は時間の比と解けた数で見る。
+
+### 4.1 回し方 (手伝いの台)
+
+ほかの計測・ビルドとは重ねない。始める前に `ps` で、ほかの計測が動いていないことを確かめる。ENOMOTO_ の環境変数は外から足さない (run.py が全部外す)。
+
+1. 作業木を用意する。本の作業場を使う場合は、fetch・merge したうえで src などを build に合わせる。
+   ```
+   git fetch origin ccr-1beed81b-ex0uhq && git merge origin/ccr-1beed81b-ex0uhq
+   git checkout 1773983b66d6 -- src python Cargo.toml Cargo.lock pyproject.toml
+   git diff --stat 1773983b66d6 -- src python Cargo.toml Cargo.lock pyproject.toml   # 空であること
+   ```
+2. highspy を 1.16.1 にする (`pip install highspy==1.16.1`)。
+3. ビルドして入れる (`pip install -e .`)。続けて `python analysis/protoscreen_20261124/check_default.py` が「全部一致」になることを確かめる。
+4. リポジトリの根で、run_in_background・timeout 7200000 で回す。
+   ```
+   timeout 6900 python analysis/stronglp1_20261211/run.py <分担の番号>
+   ```
+   - 始めに、入っている enomoto_solver の src などが build と同じかを確かめ、違えば止まる。
+   - 6900 秒で止まったら、同じ版・同じコマンドで続きから回る。分担は約 16 時間なので、8〜9 回かかる。
+   - OPENBLAS_NUM_THREADS=1 は run.py が立てる。
+5. 終わったら `analysis/stronglp1_20261211/res_s<番号>.jsonl` を `git add -f` してコミットし、`bash scripts/push_checked.sh ccr-1beed81b-ex0uhq` で push する。
+   - push_checked.sh は計測の間は呼ばない (ビルドが走る)。
+   - 長い分担なので、区切りで途中の結果を push してもよい。ただしそれは、次の区切りを始める前に限る。
+   - logs/ はコミットしない。
+   - 終わったら Gw2y (session_01HrNYnGw2ye2ijZRBDbh9MQ) に一言 (行数・crash の数・コミット)。crash や答えの食い違いがあれば、その時点で知らせる。
+
+分担: 0 Gw2y、1 Ei45 (別件の区切りの後)、2 GrY、3 FVZW。
