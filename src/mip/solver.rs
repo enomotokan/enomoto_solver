@@ -12425,7 +12425,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let tk0 = crate::ticks::total();
         let spent = move || if tk { (crate::ticks::total() - tk0) * 1e-9 } else { t0.elapsed().as_secs_f64() };
         // LCG に渡す (手間の予算, 壁時計の秒)
-        let lim = move |s: f64| if tk { (s * 1e9, 10.0 * s) } else { (f64::INFINITY, s) };
+        // `tk` の壁時計の安全網は 10 倍だが、1 秒より短くはしない (全体の残りの秒は超えない)。取り分がごく小さい回 (貯え 0.00 秒) では
+        // 10 倍が数ミリ秒になり、手間の予算より先に壁時計で止まって、同じ種でも LCG の 1 回の長さが回ごとに変わっていた
+        // (RR2=me の timtab1 1T、再スタート後の木で LCG が出す候補の数が 1 つ違い、そこから道筋が分かれた。Local-MIP の CONTLP と同じ形)
+        let wall_left = self.secs_left();
+        let net = move |s: f64| (10.0 * s).max(1.0_f64.min(wall_left));
+        let lim = move |s: f64| if tk { (s * 1e9, net(s)) } else { (f64::INFINITY, s) };
         let p = self.p;
         // `tk`: LCG の 1 回ごとの用意 (目的の係数・好む値の組み立てなど、列 + 非零に比例) は手間に数えられていないので、1 回ごとに足す
         // (足さないと、壁時計の安全網で止まった短い回が手間を使わないまま続き、時間の上限まで回り続けた: neos-960392 1T)
@@ -12513,7 +12518,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             while !self.time_up() {
                 let left = secs - spent();
                 // `tk`: 壁時計の安全網は 1 回ごとでなく、この呼び出し全体に (手間の予算の 10 倍の秒。今の探索の続きと同じ)
-                if left <= 0.0 || (tk && t0.elapsed().as_secs_f64() >= 10.0 * secs) {
+                if left <= 0.0 || (tk && t0.elapsed().as_secs_f64() >= net(secs)) {
                     break;
                 }
                 // `tk`: 1 回ごとの用意 (列 + 非零に比例) を手間に数える (今の探索の 1 回と同じ。数えないと、手間をほとんど使わない回が
@@ -12569,7 +12574,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 let left = secs - spent();
                 // `tk`: 壁時計の安全網は 1 回ごとでなく、この呼び出し全体に (手間の予算の 10 倍の秒。今の探索の続きと同じ)。
                 // 4T の cargo test (know_col_map_drops_merged_columns、LCGPRIMAL=pc) で、手間をほとんど数えない回が抜けずに続いた
-                if left <= 0.0 || (tk && t0.elapsed().as_secs_f64() >= 10.0 * secs) {
+                if left <= 0.0 || (tk && t0.elapsed().as_secs_f64() >= net(secs)) {
                     break;
                 }
                 // `tk`: 1 回ごとの用意 (列 + 非零に比例) を手間に数える (今の探索の 1 回と同じ)
@@ -12619,11 +12624,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
             while out.end != super::lcg::End::Closed && !self.time_up() {
                 let left = secs - spent();
                 // `tk`: 壁時計の安全網は 1 回ごとでなく、この呼び出し全体に (手間の予算の 10 倍の秒)
-                if left <= 0.0 || (tk && t0.elapsed().as_secs_f64() >= 10.0 * secs) {
+                if left <= 0.0 || (tk && t0.elapsed().as_secs_f64() >= net(secs)) {
                     break;
                 }
                 let (bt, ws) = lim(left);
-                let ws = if tk { ws.min(10.0 * secs - t0.elapsed().as_secs_f64()).max(0.0) } else { ws };
+                let ws = if tk { ws.min(net(secs) - t0.elapsed().as_secs_f64()).max(0.0) } else { ws };
                 let o2 = run1(self, &mut eng, bt, ws, 1);
                 if ruin_on {
                     if let Some(ru) = self.ruin.as_mut() {
@@ -26814,6 +26819,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
             p_gain: f64,
             p_last: f64,
             p_keys: std::collections::HashSet<u64>,
+            // 試作 `ENOMOTO_MIP_LCGZERO` の `l` ([`super::lcgzero`]): 外れの回が続いた数
+            z_miss: u32,
         }
         struct H<'a> {
             p: &'a MipProblem,
@@ -26853,7 +26860,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
         }
         let bank = self.lcgb.clone().unwrap();
-        let st = Rc::new(RefCell::new(St { eng, logic, bank, sol: None, n_sol: 0, learned: Vec::new(), best: limit0, closed: false, calls: 0 , p_gain: super::prelcg::last_gain(), p_last: crate::ticks::total(), p_keys: std::collections::HashSet::new()}));
+        let st = Rc::new(RefCell::new(St { eng, logic, bank, sol: None, n_sol: 0, learned: Vec::new(), best: limit0, closed: false, calls: 0 , p_gain: super::prelcg::last_gain(), p_last: crate::ticks::total(), p_keys: std::collections::HashSet::new(), z_miss: 0 }));
         let halt = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let (st2, halt2) = (st.clone(), halt.clone());
         let (start, deadline) = (self.start, self.deadline);
@@ -26926,12 +26933,16 @@ impl<'a, L: MipLp> Solver<'a, L> {
             // `o` (親の依頼 2026-12-09 の (a)): 取り分を、LP の合間の LCG 以外の秒 (経過 − LCG に使った秒) に掛ける。今までの形は経過の秒に
             // 掛けるので、取り分が 1 に近づくと LCG の秒に上限がなくなった (mzzv42z 1T: 暫定解のない間に LCG が毎回解を見つけて当たりになり、
             // LP 0.6 秒の間に LCG 59 秒)。取り分 1 でも LCG は LP と同じ秒まで (前処理の LCG の回の長さの規則と同じ、LCG 以外と同じ手間)
+            // 試作 `ENOMOTO_MIP_LCGZERO` の `l` ([`super::lcgzero`]): 外れが z 回続いていれば取り分を 1/2^z に (当たれば戻る)。
+            // 1 回の長さを縮めると短い回が数千回になった (s250r10 1T で 4510 回) ので、取り分の側を縮める
+            let share = if super::lcgzero::has('l') { share * super::lcgzero::shrink(g.z_miss) } else { share };
             let left = if no_more { share * (el - b.spent) - b.spent } else { share * el - b.spent };
             if left <= 0.0 || left < b.last_used {
                 return;
             }
             let secs_left = deadline.map_or(f64::INFINITY, |dl| dl.saturating_duration_since(Instant::now()).as_secs_f64());
             let secs = left.min(0.5 * secs_left);
+            // 試作 `ENOMOTO_MIP_LCGZERO` の `l`: 外れが z 回続いていれば、1 回の長さを最初の回の長さの 1/2^z までにする (当たれば戻る)
             if secs <= 0.0 {
                 return;
             }
@@ -26974,6 +26985,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             g.calls += 1;
             g.closed = closed;
             let t_end = clk();
+            let zm = g.z_miss;
             let b = &mut g.bank;
             // 根の LP の窓は暫定解・下界・大域の境界を変えないので、木の窓の当たりはない。
             // `t`: LP の途中の区切りは木の窓として数えない (外れの窓が溜まって w = LCG の当たり率 / 木の当たり率が膨らむのを避ける。
@@ -26984,6 +26996,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             // `s`: 合間の役目は閉じることなので、解を見つけただけでは当たりにしない (mzzv42z で、暫定解のない間に毎回当たりになり取り分が 1 に張り付いた)
             let hit = closed || (found && !closed_only);
             b.lcg.record(hit);
+            let z_next = if hit { 0 } else { zm + 1 };
             b.spent += used;
             b.last_used = used;
             b.win_t = t_end;
@@ -26992,6 +27005,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             } else if hit {
                 b.hit_secs += used;
             }
+            g.z_miss = z_next;
             if closed {
                 halt2.store(true, std::sync::atomic::Ordering::Relaxed);
             }

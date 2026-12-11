@@ -2396,6 +2396,21 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 Some(f) => cap.max(f * (self.params.frac_tl() - el)),
                 None => cap,
             };
+            // 試作 `ENOMOTO_MIP_T1ROOTSUB=f` (既定では使わない、analysis/worse_primal_20261211): T1RENS を外側の根 (ノード 1 まで) の
+            // サブ MIP 全部 (被約費用・LP face・SUBFIX RENS・RINS など) に広げ、手間の期限を (元の時間の上限 - 経過) の f 倍まで延ばす。
+            // 根のヒューリスティクスの 1 本の上限 (`ROOTCAP` の `h`) があればそこまで。map16715-04・splice1k1・neos-2746589-doon・
+            // nursesched-medium-hint03 の 1 スレッドでは根のサブ MIP が 6 秒の期限でサブ MIP の根の LP も終わらず 0 ノードで止まり、
+            // HiGHS は同じ所 (根の sub-MIP、L) で解を出していた
+            let cap = match env_str!("ENOMOTO_MIP_T1ROOTSUB").and_then(|v| v.parse::<f64>().ok()).filter(|_| self.nodes <= 1) {
+                Some(f) => {
+                    let c = cap.max(f * (self.params.frac_tl() - el));
+                    match self.rootcap_left() {
+                        Some(l) => c.min(l.max(cap)),
+                        None => c,
+                    }
+                }
+                None => cap,
+            };
             // 試作 `ENOMOTO_MIP_SUBMIPBANK`: 貯えから回す 1 回は、貯えの全部を期限にする
             let cap = match self.smb.give {
                 Some(g) => g * 1e-9,
