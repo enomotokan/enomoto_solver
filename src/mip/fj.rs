@@ -397,6 +397,11 @@ thread_local! {
     /// 最後の [`fj2_search_from`] の (出発点で違反している行 (不等式に分けた数), 最初の実行可能解までの手の数, その手間, 全部の手の数)。
     /// 最初の解がなければ手の数は `u64::MAX` (analysis/objtarget_20261119/ の 8、診断用)
     pub(super) static FJ_LAST: std::cell::Cell<(usize, u64, u64, u64)> = const { std::cell::Cell::new((0, u64::MAX, u64::MAX, 0)) };
+    /// 試作 `ENOMOTO_MIP_LCGPRIMAL` の腕 2・3 ([`super::lcgprimal`]): 立っていれば [`fj2_search_from`] が違反の行の数が最も少なかった点を
+    /// [`FJ_LEAST`] に残す (写す間隔は `LSBOOST` の `v` と同じく、前に写してから列の数以上の手間。解き方は変えない)
+    pub(super) static FJ_KEEP_LEAST: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// [`FJ_KEEP_LEAST`] のときの、最後の [`fj2_search_from`] の違反の最も少ない点 (解が出たら `None`)
+    pub(super) static FJ_LEAST: std::cell::RefCell<Option<Vec<f64>>> = const { std::cell::RefCell::new(None) };
 }
 
 /// [`fj2_search_from`] の組み立て (行の 2 本化・重み・左辺・全列の跳び先とスコア) を切り出したもの。順と式は前と同じ。
@@ -586,6 +591,9 @@ pub(super) fn fj2_search_from(p: &super::problem::MipProblem, lo: &[f64], up: &[
     let mut lv: Option<(Vec<f64>, Vec<u32>)> = None;
     let mut lv_eff = 0u64;
     let mut fj_restarts = 0u64;
+    let keep_least = FJ_KEEP_LEAST.with(|c| c.get());
+    let mut least: Option<Vec<f64>> = None;
+    let mut least_eff = 0u64;
     loop {
         steps += 1;
         if s.violated.len() < best_viol {
@@ -601,6 +609,10 @@ pub(super) fn fj2_search_from(p: &super::problem::MipProblem, lo: &[f64], up: &[
             if lv_restart && best_viol > 0 && (lv.is_none() || s.effort - lv_eff >= n as u64) {
                 lv = Some((s.x.clone(), s.violated.clone()));
                 lv_eff = s.effort;
+            }
+            if keep_least && best_viol > 0 && (least.is_none() || s.effort - least_eff >= n as u64) {
+                least = Some(s.x.clone());
+                least_eff = s.effort;
             }
         }
         let mut check = s.effort - effort_last_check > 500_000;
@@ -753,6 +765,9 @@ pub(super) fn fj2_search_from(p: &super::problem::MipProblem, lo: &[f64], up: &[
     }
     crate::ticks::add(crate::ticks::HEUR, s.effort.saturating_sub(effort_last_check));
     FJ_LAST.with(|c| c.set((start_viol, first_steps, first_effort, steps)));
+    if keep_least {
+        FJ_LEAST.with(|c| *c.borrow_mut() = if best_x.is_some() { None } else { least });
+    }
     if env_str!("ENOMOTO_MIP_FJ_DEBUG").is_some() {
         eprintln!(
             "MIP:   FJ2{repaired}: {} rows (as inequalities), {} nonzeros, {steps} steps, effort {} (max {max_total}), least violated rows {best_viol}, found {} (objective {best_obj:.6e}), stopped by {why}, restarts {fj_restarts}, chain {chain_ok}/{chain_tries} ({chain_cols} columns, check same {chain_same} differ {chain_diff}), {:.2}s",

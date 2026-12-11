@@ -752,7 +752,13 @@ impl<L: MipLp> super::lcg::Host for LcgHost<'_, '_, L> {
         if super::hybrid::lcg_give_stop('s') {
             return;
         }
+        // 出どころの札 (診断だけ: ログの `new incumbent ... [tree (LCG)]`。動きに効く `heur_label` は変えない。すでに札があればそのまま)
+        let lab = INCSRC_TAG.with(|t| t.get());
+        if lab.is_empty() {
+            INCSRC_TAG.with(|t| t.set("LCG"));
+        }
         let _ = self.s.try_incumbent(x.to_vec());
+        INCSRC_TAG.with(|t| t.set(lab));
     }
     /// 整数列を固めた LP で連続列を決める ([`Solver::resolve_continuous`])。実行可能になれば解、そうでなければ確かめられない。
     /// 試作 `ENOMOTO_MIP_LCGF` なら、まず葉の LP を解き、実行不能なら Farkas の射線から、打ち切り値以上なら双対値から証明の行を作って
@@ -1727,6 +1733,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     pub(super) lc_gate_stats: [u64; 2],
     /// 根の LP (カットのループの後は最後の LP) の目的値。`ENOMOTO_MIP_FJ_POOR_NOINC` の判定に使う (根の外では -inf)
     pub(super) fj_poor_lb: f64,
+    /// 試作 `ENOMOTO_MIP_FINDGATE` の `s` ([`findgate`]): 根の LP を解いた時点の暫定解の値 (なければ +inf)
+    pub(super) findgate_z0: f64,
     /// サブ MIP の停滞の数え上げ (`ENOMOTO_T_MIP_SUBMIP_STALL`)
     submip_stall: u64,
     /// [`subcap`] の `w`: 根のサブ MIP の木に入った時刻とそのときのノード数
@@ -1894,6 +1902,14 @@ pub(super) struct Solver<'a, L: MipLp> {
     prelcg_pass: [u64; 2],
     hy_core_off: bool,
     hy_lcg_z: Option<f64>,
+    /// 試作 `ENOMOTO_MIP_LCGPRIMAL` の `p`: LCG の 1 回で「矛盾なく決めきれた整数列の割合の最大」が伸びた分 (`LCGBANK` の LCG の腕の成果に足して下ろす)
+    lcgp_dfrac: f64,
+    /// 試作 `ENOMOTO_MIP_LCGPRIMAL` の `b`・`c` (腕 2・3) の状態 (1 スレッドの取り分の LCG の回をまたいで持つ)
+    lcgp_ar: Option<Box<super::lcgprimal::Ar>>,
+    /// 真の間、[`Self::lcg_engine_run_under`] が木に入れる節に LCG でなく出どころ「heur」の印を付ける (LCGPRIMAL の腕 2・3 の 1 スレッドの回)
+    lcg_heur_mark: bool,
+    /// `b`・`c`: 暫定解がない間の取り分の回を、今の探索と回のどちらに使うか ([`super::lcgprimal::Pick`])
+    lcgp_pick: super::lcgprimal::Pick,
     /// 前回の LCG の腕の 1 回の終わりの、LCG の節が木で効いた回数 ([`Solver::lcg_tree_uses`]) と、その 1 回が外れで当たりに直せるか
     hy_lcg_use: u64,
     hy_lcg_flip: bool,
@@ -4297,7 +4313,7 @@ static MEMCAP_POOL_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::Atomic
 static MEMCAP_STATS: [std::sync::atomic::AtomicU64; 7] = [const { std::sync::atomic::AtomicU64::new(0) }; 7];
 
 /// 自分のプロセスの RSS [バイト] (`/proc/self/statm` の 2 つ目 × ページの大きさ 4096)。
-fn rss_bytes() -> Option<u64> {
+pub(crate) fn rss_bytes() -> Option<u64> {
     let t = std::fs::read_to_string("/proc/self/statm").ok()?;
     t.split_whitespace().nth(1)?.parse::<u64>().ok().map(|p| p * 4096)
 }
@@ -6321,6 +6337,17 @@ impl Par4Shared {
 
 pub(super) fn find_thread_on() -> bool {
     env_str!("ENOMOTO_MIP_NO_FIND_THREAD").is_none()
+}
+
+/// 試作 `ENOMOTO_MIP_FINDGATE=<文字>` (既定は空 = 今までどおり。analysis/primal4t_20261211 §6、HEAD5 の依頼): 根の改善の道を開く。
+/// - `a`: 根の解発見スレッドを、暫定解の出どころ (FJ の解だけか、[`Solver::fj_poor`]) とギャップの門なしで起こす (暫定解があり、根で閉じて
+///   いなければ)。nexp-150-20-8-5 では木の丸めが 3.6 秒に 384 を出したため「FJ の解だけ」でなくなり、0.2.1 で 255 を出した解発見スレッドが起きない
+/// - `s`: 解発見スレッドを、根の LP の後に暫定解が良くなっていない (停滞) ときに起こす (出どころ・ギャップの門なし)。`a` より狭い
+/// - `l`: 根の locks のサブ MIP を打ち切り値なしで解き、返った解が今の暫定解より悪ければ、写しに oneopt・twoopt・oneopt をかけ、
+///   暫定解より良くなったときだけ受け取る (並列のサブ MIP の受け取りだけ)。nexp では今の暫定解 384 の打ち切りでは locks が解を出さないが、
+///   打ち切り 427.5 なら 399〜403 を出す (0.2.1 は locks 417 を twoopt で 340 にした)
+pub(super) fn findgate(c: char) -> bool {
+    env_str!("ENOMOTO_MIP_FINDGATE").is_some_and(|v| v.contains(c))
 }
 
 /// 質の悪い FJ の解だけのときの暫定解なし用の RENS (既定で使う。`ENOMOTO_MIP_NO_FJ_POOR_BG_RENS` で使わない): 根で暫定解が Feasibility Jump の解だけで、根の LP から遠い
@@ -8877,6 +8904,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         lc_b: None,
         lc_gate_stats: [0; 2],
         fj_poor_lb: f64::NEG_INFINITY,
+        findgate_z0: f64::INFINITY,
         submip_stall: 0,
         subcap_t1: None,
         subcap_leaves0: None,
@@ -8957,6 +8985,10 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         prelcg_pass: [0; 2],
         hy_core_off: false,
         hy_lcg_z: None,
+        lcgp_dfrac: 0.0,
+        lcgp_ar: None,
+        lcg_heur_mark: false,
+        lcgp_pick: super::lcgprimal::Pick::default(),
         hy_lcg_use: 0,
         hy_lcg_flip: false,
         hy_gsig0: (0, 0, 0.0),
@@ -12029,7 +12061,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 // 木の途中で再スタートする価値があるかの目安
                 let gfix = (0..self.p.n).filter(|&j| self.p.is_int[j] && self.dom.global_lo[j] == self.dom.global_up[j]).count();
                 eprintln!("MIP:   global fixed integers {gfix} of {} (newly {} since the root LP)", self.p.nint, gfix.saturating_sub(self.root_fixed0));
-                eprintln!("MIP: new incumbent {:.10e} at node {} ({:.2}s) [{other}{}]", z, self.nodes, self.start.elapsed().as_secs_f64(), if self.heur_label.is_empty() { "tree" } else { self.heur_label });
+                let tag = INCSRC_TAG.with(|t| t.get());
+                let tag = if self.heur_label.is_empty() && !tag.is_empty() { format!(" ({tag})") } else { String::new() };
+                eprintln!("MIP: new incumbent {:.10e} at node {} ({:.2}s) [{other}{}{tag}]", z, self.nodes, self.start.elapsed().as_secs_f64(), if self.heur_label.is_empty() { "tree" } else { self.heur_label });
                 if lcgproof_on() && !self.params.submip && self.pool_tid == 0 {
                     self.lcgp_line("inc");
                 }
@@ -12187,8 +12221,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         let mut added = 0usize;
         self.cl_refresh_lt();
-        // 出所の印を付けて入れる (木で効いた分を数える。DIVENOGOOD の `mark_dive` と同じ形)
-        self.lit_conflicts.mark_lcg = true;
+        // 出所の印を付けて入れる (木で効いた分を数える。DIVENOGOOD の `mark_dive` と同じ形)。LCGPRIMAL の腕 2・3 の回は「heur」
+        self.lit_conflicts.mark_lcg = !self.lcg_heur_mark;
+        self.lit_conflicts.mark_heur = self.lcg_heur_mark;
         // 試作 `ENOMOTO_MIP_LCGPASS` ([`lcgpass_on`]): 木に渡す確率を、これまで渡した LCG の節のうち木で効いた (矛盾・締め付けに一度でも
         // 使われた) 割合の事後の平均 Beta(効いた + 1, 効かなかった + 1) の平均 = (効いた + 1) / (渡した + 2) にする (閾値なし)。長さ 1 の節は
         // 大域の境界になってプールに入らない (伝播の手間がない) ので、いつも渡す。乱数は木の種と通し番号から決める (時刻は使わない)
@@ -12218,6 +12253,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         self.lcgpass_stats[0] += (out.learned.len() + out.learned_img.len()) as u64;
         self.lcgpass_stats[1] += skipped as u64;
         self.lit_conflicts.mark_lcg = false;
+        self.lit_conflicts.mark_heur = false;
         self.lit_conflicts.mark_img = false;
         self.prelcg_pass_some(out.learned.len().max(1));
         if self.params.verbose && (self.pool_tid == 0 || out.end == super::lcg::End::Closed) && (env_str!("ENOMOTO_MIP_LCG2").is_some() || super::hybrid::has('g') || out.end == super::lcg::End::Closed) {
@@ -12406,6 +12442,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
             return (spent(), false);
         }
         let mut eng = self.hy_lcg.take().unwrap();
+        // 試作 `ENOMOTO_MIP_LCGPRIMAL` の `p`: 暫定解がない間は解探しの形 (覚えた値の初めは今の phase = LP 解)。伸びを下で数える
+        let lcgp = super::lcgprimal('p') && self.incumbent.is_none();
+        if super::lcgprimal('p') {
+            eng.set_primal(p, lcgp, None);
+        }
+        let lcgp_f0 = eng.primal_frac;
         // 試作 `ENOMOTO_MIP_LCGSHARE`: 木で学んだこと (大域的に正しいもの) を LCG に渡す
         self.lcgshare_feed(&mut eng);
         // 暫定解が変わっていれば好む値をそれに置き直す (試作 `LCGPHASE` の `l` なら、引くたびに今の LP 解を丸めた値で置き直す)
@@ -12429,12 +12471,70 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let natural = first || super::hybrid::has('u') || super::hybrid::lcgbank('*');
         let used0 = self.lcg_tree_uses();
         let (bt, ws) = lim(secs);
-        let mut out = run1(self, &mut eng, bt, ws, if natural { 1 } else { u64::MAX });
+        // 試作 `ENOMOTO_MIP_LCGPRIMAL` の `b`・`c` (腕 2・3): 暫定解がない間は、この回の秒を「FJ の割り当てを仮定にして LCG で直す」回に使う
+        // (FJ の秒の上限は残りの秒、仮定つきの LCG の手間は FJ が使った手間。LP 解は今の LP 解)
+        let lcgp_pick_on = (super::lcgprimal('b') || super::lcgprimal('c')) && self.incumbent.is_none() && !self.params.submip;
+        if lcgp_pick_on {
+            eng.set_track_frac(true);
+        }
+        let lcgp_ar = lcgp_pick_on && self.lcgp_pick.choose() == 1;
+        let pick_f0 = if lcgp_ar { self.lcgp_ar.as_ref().map_or(0.0, |a| a.best_frac) } else { eng.primal_frac };
+        let mut out = if lcgp_ar {
+            let mut ar = self.lcgp_ar.take().unwrap_or_else(|| Box::new(super::lcgprimal::Ar::new(p, &self.dom.global_lo, &self.dom.global_up, super::lcgprimal('c'), self.rng ^ 0x2545_F491_4F6C_DD1D)));
+            let lpx = self.lp.col_values();
+            let lpx = (lpx.len() == p.n).then_some(lpx);
+            let mut acc = super::lcg::Out::empty(super::lcg::End::Timeout);
+            let mut infeas = false;
+            while !self.time_up() && self.incumbent.is_none() {
+                let left = secs - spent();
+                // `tk`: 壁時計の安全網は 1 回ごとでなく、この呼び出し全体に (手間の予算の 10 倍の秒。今の探索の続きと同じ)。
+                // 4T の cargo test (know_col_map_drops_merged_columns、LCGPRIMAL=pc) で、手間をほとんど数えない回が抜けずに続いた
+                if left <= 0.0 || (tk && t0.elapsed().as_secs_f64() >= 10.0 * secs) {
+                    break;
+                }
+                // `tk`: 1 回ごとの用意 (列 + 非零に比例) を手間に数える (今の探索の 1 回と同じ)
+                if tk {
+                    crate::ticks::lcg_count(5, setup);
+                }
+                let fj_secs = if tk { left } else { left / 2.0 };
+                let res = ar.step(p, fj_secs, lpx.as_deref(), None, &mut |assum: &[super::conflict_pool::Lit], bt: f64| {
+                    // 腕 3: 仮定を全部置いて伝播したところで止める (締めた境界を FJ に返す)
+                    eng.set_assume_only(super::lcgprimal('c'));
+                    self.lcg_heur_mark = true;
+                    let (u, o) = self.lcg_engine_run_under(&mut eng, bt, 10.0 * left.max(1e-3), u64::MAX, assum);
+                    self.lcg_heur_mark = false;
+                    eng.set_assume_only(false);
+                    let b = eng.take_under_bounds();
+                    acc.absorb(o);
+                    (u, b)
+                });
+                match res {
+                    super::lcgprimal::Step::Sol(x) => {
+                        if p.is_feasible(&x, 1e-6) {
+                            let lab = INCSRC_TAG.with(|t| t.replace("LCGPRIMAL"));
+                            let _ = self.try_incumbent(x);
+                            INCSRC_TAG.with(|t| t.set(lab));
+                        }
+                    }
+                    super::lcgprimal::Step::Infeasible => {
+                        infeas = true;
+                        break;
+                    }
+                    super::lcgprimal::Step::Nothing => {}
+                }
+            }
+            // 仮定つきの「閉じた」は仮定の下の話 (全体が閉じたのは仮定なしで矛盾したときだけ)
+            acc.end = if infeas { super::lcg::End::Closed } else { super::lcg::End::Timeout };
+            self.lcgp_ar = Some(ar);
+            acc
+        } else {
+            run1(self, &mut eng, bt, ws, if natural { 1 } else { u64::MAX })
+        };
         // 試作 `HYBRID` の `u` と `w` が両方あるとき (親の依頼、analysis/lcg_20261202 23 節): 自然な単位 (再スタートの区切り) ごとに止め時を
         // 見て、使った秒が w の長さ (`secs` = 窓 × 当たりの率の比) に届くまでは次の区切りへ続ける。`u` だけだと 1 回が再スタート 1 回
         // (chromaticindex512 で約 0.1 秒) で止まり、w で長さを伸ばしても LCG の取り分が増えなかった。最初の 1 回は今までどおり 1 区切り
         // 試作 `LCGBANK` ([`super::hybrid::lcgbank`]) も同じく、貯えの秒に届くまで区切りごとに続ける
-        if (natural && !first && super::hybrid::has('u') && super::hybrid::has('w')) || super::hybrid::lcgbank('*') {
+        if !lcgp_ar && ((natural && !first && super::hybrid::has('u') && super::hybrid::has('w')) || super::hybrid::lcgbank('*')) {
             while out.end != super::lcg::End::Closed && !self.time_up() {
                 let left = secs - spent();
                 // `tk`: 壁時計の安全網は 1 回ごとでなく、この呼び出し全体に (手間の予算の 10 倍の秒)
@@ -12445,6 +12545,14 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 let ws = if tk { ws.min(10.0 * secs - t0.elapsed().as_secs_f64()).max(0.0) } else { ws };
                 out = run1(self, &mut eng, bt, ws, 1);
             }
+        }
+        if lcgp {
+            self.lcgp_dfrac += (eng.primal_frac - lcgp_f0).max(0.0);
+        }
+        if lcgp_pick_on {
+            // 始めの測り (0 から最初の値へ) は伸びに数えない (その腕の起点)
+            let g = if pick_f0 <= 0.0 { 0.0 } else if lcgp_ar { self.lcgp_ar.as_ref().map_or(0.0, |a| a.best_frac) - pick_f0 } else { eng.primal_frac - pick_f0 };
+            self.lcgp_pick.note(usize::from(lcgp_ar), g, spent());
         }
         let z2 = self.incumbent.as_ref().map(|(z, _)| *z);
         self.hy_lcg_z = z2;
@@ -17194,6 +17302,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let mut root_obj = self.lp.objective() + self.p.offset;
         if self.snap.is_none() {
             self.fj_poor_lb = root_obj;
+            self.findgate_z0 = self.incumbent.as_ref().map_or(f64::INFINITY, |(z, _)| *z);
         }
         // 根の下界 (カットのループが最後の LP で書き直す。ループが途中で終わっても根の LP の値は残す)
         if !self.params.submip && self.snap.is_none() {
@@ -17635,7 +17744,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let mut find_spawned = false;
         let light_root = self.params.restarts > 0 && self.params.cutoff.is_finite() && env_str!("ENOMOTO_MIP_LIGHT_RESTART_ROOT").is_some();
         // `ENOMOTO_MIP_MEMGUARD` ([`crate::memguard`]): 写しを持てなければ起こさない (持った分はスレッドの終わりに返す)
-        let mg_find = if find_thread_on() && !light_root && self.snap.is_none() && !self.params.submip && self.params.threads > if thread_budget_on() { 3 } else { 2 } && self.fj_poor() && !self.fractional(&self.lp.col_values()).is_empty() { crate::memguard::acquire(crate::memguard::Kind::Worker, self.est_copy()) } else { None };
+        let mg_find = if find_thread_on() && !light_root && self.snap.is_none() && !self.params.submip && self.params.threads > if thread_budget_on() { 3 } else { 2 } && (self.fj_poor() || self.findgate_find()) && !self.fractional(&self.lp.col_values()).is_empty() { crate::memguard::acquire(crate::memguard::Kind::Worker, self.est_copy()) } else { None };
         if let Some(mg_tok) = mg_find {
             let snap = self.make_snapshot(&Portfolio::new(), &mut None, false);
             let remaining = self.secs_left();
@@ -26157,6 +26266,33 @@ impl<'a, L: MipLp> Solver<'a, L> {
         k
     }
 
+    /// 出どころ「heur」の節 ([`super::conflict_pool::HeurClauses`]) を木の学んだ節のプールに入れる (ヒューリスティクスの中の LCG の節の
+    /// 共通の口。LCGPRIMAL・SUBLCG・CLAUSELEN)。印 `h.u` が有限 (Below(u)) なら、今の刈りの上限が u 以下のときだけ使う (知識の印の決まり
+    /// [`knowscope::keep`] と同じ)。印「heur」を付けるのは数えるためだけ (LCG の印は付けないので、LCG の配分の数えには入らない)。入れた本数を返す
+    pub(super) fn give_heur_clauses(&mut self, h: super::conflict_pool::HeurClauses) -> usize {
+        if h.cl.is_empty() {
+            return 0;
+        }
+        let u = h.u + self.p.offset;
+        let lim = self.prune_limit();
+        knowscope::add(knowscope::Store::LcgOut, u, h.cl.len() as u64);
+        knowscope::read(knowscope::Store::LcgOut, u, lim, h.cl.len() as u64);
+        if !knowscope::keep(knowscope::Store::LcgOut, u, lim) {
+            return 0;
+        }
+        self.know_imp_u = Some(u);
+        let mut k = 0usize;
+        self.lit_conflicts.mark_heur = true;
+        for (i, c) in h.cl.iter().enumerate() {
+            self.lcg_lbd_next = Some(h.lbd.get(i).copied().filter(|&v| v > 0).unwrap_or(c.len() as u32));
+            k += usize::from(self.add_lit_conflict(c));
+        }
+        self.lcg_lbd_next = None;
+        self.lit_conflicts.mark_heur = false;
+        self.know_imp_u = None;
+        k
+    }
+
     fn lcgw_active(&self) -> bool {
         super::lcgwaste::on() && !self.params.submip && self.pool_tid == 0 && self.snap.is_none()
     }
@@ -26390,7 +26526,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 試し `ENOMOTO_MIP_KNOWTEST` の `r` ([`super::knowscope::test`]、fuzz 用): LCG の解を受け取らない
         let x = x.filter(|_| !knowscope::test('r') && !super::hybrid::lcg_give_stop('s'));
         if let Some(x) = x {
+            // 出どころの札 (診断だけ: ログの `new incumbent ... [tree (LCG thread)]`。動きに効く `heur_label` は変えない)
+            let lab = INCSRC_TAG.with(|t| t.replace("LCG thread"));
             let _ = self.try_incumbent(x);
+            INCSRC_TAG.with(|t| t.set(lab));
         }
         // 知識の印 ([`super::knowscope`]): LCG の節と閉じた印は、LCG の打ち切り値 (自分の解で締めた分を含む) の下で成り立つ。
         // 木がその解を受け取っていれば、木の刈りの上限はそれ以下。受け取らなかった (木の上限の方が緩い) ときは、段 0b の確かめで使わない
@@ -26404,6 +26543,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 self.know_imp_u = Some(u);
                 self.add_lcg_clauses(&cl, &lbds);
                 self.know_imp_u = None;
+            }
+        }
+        // 出どころ「heur」の節 ([`super::lcgthread::Shared::push_heur`])
+        for hc in sh.take_heur() {
+            if !super::hybrid::lcg_give_stop('n') {
+                let _ = self.give_heur_clauses(hc);
             }
         }
         if closed {
@@ -27297,6 +27442,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
             self.lcgb.as_mut().unwrap().win_w = w1;
             if eff {
                 let cnt1 = self.lit_conflicts.lcg_stats[0] + if lcgbank('k') { 0 } else { self.lit_conflicts.lcg_stats[1] };
+                // 試作 `ENOMOTO_MIP_LCGPRIMAL` の `p`: 暫定解がない間の LCG の解探しの伸び (矛盾なく決めきれた整数列の割合の最大の増え)
+                let lcgp_g = std::mem::take(&mut self.lcgp_dfrac);
                 let b = self.lcgb.as_mut().unwrap();
                 // 木の窓: 前の LCG の後から今の LCG の前までの実質の残りの減り。そのうち (b) を LCG に
                 let weff0 = w_open - closed0;
@@ -27311,6 +27458,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 // 試作 `x` (同上): (b) はどちらの腕にも付けない (どちらが効いたか分からない共同の成果。LCGTHREAD の `g` と同じ扱い)
                 let bl = if lcgbank('j') { 0.5 * bpart } else { bpart };
                 let (pt, pl) = if lcgbank('x') { (tree_dp - bpart, a) } else { (tree_dp - bl, a + bl) };
+                let pl = pl + lcgp_g;
                 // `g`: 試し直しの窓 (戻した腕の秒が 0 のまま回った) の秒を腕ごとに溜める
                 if b.e_n > 0.0 && b.e_tl <= 0.0 {
                     b.e_rl += used;
@@ -38035,7 +38183,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let fb_verbose = self.params.verbose && self.nodes <= 1;
         let fb_basis = if lpface_fb.is_some() { basis.clone() } else { None };
         let fb_pc = if lpface_fb.is_some() { sub_pc.clone() } else { None };
-        let ctl = (submip_outcome_stop() && !self.params.submip && self.snap.is_none()).then(|| {
+        // 試作 `ENOMOTO_MIP_FINDGATE` の `l` ([`findgate`]): 打ち切り値なしの locks には外側の上限を渡さない (成果連動の打ち切りもしない)
+        let fg_l = findgate('l') && self.heur_label == "locks" && params.cutoff == f64::INFINITY;
+        let ctl = (submip_outcome_stop() && !self.params.submip && self.snap.is_none() && !fg_l).then(|| {
             let c = SubmipCtl::new(self.prune_limit()).with_nosol(nosol).with_subcap(if self.nodes <= 1 { self.root_lp_secs } else { 0.0 }).with_subcap_t(if self.nodes <= 1 { self.params.frac_tl() } else { 0.0 });
             // 試作 `ENOMOTO_MIP_LOSE6_2_SUBLB`: 目的関数を変えないサブ MIP に外側の下界を渡す
             let c = if lose6_2_sublb() && same_obj { c.with_outer_lb(self.root_lb_now(), self.bg_watch.clone()) } else { c };
@@ -38469,6 +38619,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 if let Some(x) = r.x {
                     let keep = std::mem::replace(&mut self.heur_label, label);
                     let child = super::heuristics::SUBMIP_CHILD.with(|c| c.replace(trace_id));
+                    // 試作 `ENOMOTO_MIP_FINDGATE` の `l` ([`findgate`]): 打ち切り値なしの locks の解が暫定解より悪ければ、磨いて良くなったときだけ受け取る
+                    let x = if findgate('l') && label == "locks" && !self.params.submip { self.findgate_polish(x) } else { x };
                     acc = self.try_incumbent(x);
                     super::heuristics::SUBMIP_CHILD.with(|c| c.set(child));
                     self.heur_label = keep;
@@ -38643,6 +38795,44 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// d1bfefd (FJ2 の既定化) で、FJ2 が数秒で出す質の悪い解 (hypothyroid-k1 の -3、nursesched-sprint02 の 251) が、
     /// 以前は最適値近くを見つけていた暫定解なし用の RENS (hypothyroid-k1 -2851) やベクトル長ダイビング (nursesched 69)
     /// を止めていた。FJ の解が根の LP に近い問題 (KEEP_NOINC で悪化した C の問題を想定) では今までどおり回さない
+    /// 試作 `ENOMOTO_MIP_FINDGATE` の `l` ([`findgate`]): 暫定解より悪い (か等しい) 解 `x` の写しに oneopt・twoopt・oneopt をかけ、
+    /// 暫定解より良く実行可能になればそれを、ならなければ `x` をそのまま返す (`x` は [`Self::try_incumbent`] で解の溜めに入るだけ)
+    fn findgate_polish(&mut self, x: Vec<f64>) -> Vec<f64> {
+        let Some(inc) = self.incumbent.as_ref().map(|(z, _)| *z) else { return x };
+        if x.len() != self.p.n || !self.p.is_feasible(&x, FEASTOL) {
+            return x;
+        }
+        let z0 = self.p.objective(&x);
+        if z0 < inc {
+            return x;
+        }
+        let mut y = x.clone();
+        let a = self.one_opt(&mut y);
+        let b = twoopt_on() && self.two_opt(&mut y);
+        if b {
+            self.one_opt(&mut y);
+        }
+        let z1 = self.p.objective(&y);
+        let ok = (a || b) && z1 < inc - 1e-9 * inc.abs().max(1.0) && self.p.is_feasible(&y, FEASTOL);
+        if self.params.verbose {
+            eprintln!("MIP: FINDGATE l: locks solution {z0:.10e} (incumbent {inc:.10e}) polished to {z1:.10e}, used {ok}");
+        }
+        if ok { y } else { x }
+    }
+
+    /// 試作 `ENOMOTO_MIP_FINDGATE` の `a`・`s` ([`findgate`]): 解発見スレッドを [`Self::fj_poor`] の代わりに起こすか
+    fn findgate_find(&self) -> bool {
+        let Some((z, _)) = self.incumbent.as_ref() else { return false };
+        if self.params.submip || self.nodes > 1 || self.root_gap_closed() {
+            return false;
+        }
+        let on = findgate('a') || (findgate('s') && *z >= self.findgate_z0 - 1e-9 * z.abs().max(1.0));
+        if on && self.params.verbose {
+            eprintln!("MIP: FINDGATE: find thread gate open (incumbent {z:.10e}, at the root LP {:.10e}, FJ only {})", self.findgate_z0, self.inc_only_fj);
+        }
+        on
+    }
+
     pub(super) fn fj_poor(&self) -> bool {
         let Some((z, _)) = self.incumbent.as_ref() else { return false };
         if !self.inc_only_fj || self.nodes > 1 || self.params.submip || !self.fj_poor_lb.is_finite() || (env_str!("ENOMOTO_MIP_FJ_POOR_NOINC").is_none() && !fj_poor_bg_rens()) {
@@ -43454,6 +43644,16 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     "MIP: RELPS: selections with strong branching {}, picked an unreliable column without strong branching {}, capped children observed {}, root sb iters not counted {}",
                     self.relps_stats[0], self.relps_stats[1], self.relps_stats[2], self.relps_stats[3]
                 );
+            }
+            if (super::lcgprimal('b') || super::lcgprimal('c')) && !self.params.submip && self.pool_tid == 0 && self.lcgp_ar.is_none() && self.lcgp_pick.n != [0; 2] {
+                eprintln!("MIP: LCGPRIMAL (1T share, tid 0): no rounds; {}", self.lcgp_pick.line());
+            }
+            if let Some(ar) = self.lcgp_ar.as_ref().filter(|_| !self.params.submip) {
+                eprintln!("MIP: LCGPRIMAL (1T share, tid {}) arm {}: {}; {}", self.pool_tid, if super::lcgprimal('c') { 3 } else { 2 }, ar.line(), self.lcgp_pick.line());
+            }
+            if self.lit_conflicts.heur_stats[2] > 0 && !self.params.submip {
+                let h = self.lit_conflicts.heur_stats;
+                eprintln!("MIP: HEURCLAUSE (tid {}): clauses from heuristics' LCG added {}, used in conflicts {}, bound tightenings {}", self.pool_tid, h[2], h[0], h[1]);
             }
             if par4role('a') || par4role('b') || par4role('s') || par4role('d') {
                 eprintln!(
