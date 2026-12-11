@@ -797,6 +797,14 @@ pub(crate) mod lu {
     /// `FtLu::build_tick` の消去積和回数項の係数 (S16、`0` = 項なし)。
     pub(crate) const TICK_BUILD_FLOP_COEF: u64 = 0;
 
+    /// 試作 `ENOMOTO_LU_REFAC_BAL=k` の分解の手間 (ticks の求解と同じ単位、1 手間 ≒ 2.11 ns): `m`・`nnz(L+U)`・消去の積和の係数。
+    /// 新しい閾値ではなく、分解ごとの実際の秒を `ENOMOTO_DEBUG_LU_CAL` で測り、相対誤差の最小二乗で当てはめた値
+    /// (uccase12・dano3_3・physiciansched6-2・neos-960392 の LP、cod105 の根、計 424 回の分解。analysis/lpgap_20261126/README.md 9.6 節、`lucal.py`)。
+    /// 当てはめた秒の合計は問題ごとに実測の 0.59〜1.10 倍 (既定の見積り 80 m + 60 nnz は cod105 で 1/24、dano3_3 で 1/3.6)。
+    pub(crate) const CAL_BUILD_M_COEF: u64 = 34;
+    pub(crate) const CAL_BUILD_LU_COEF: u64 = 100;
+    pub(crate) const CAL_BUILD_FLOP_COEF: u64 = 3;
+
     /// 求解段の tick 増分 (触れた非ゼロ数) に掛ける係数 (`1` = 素の非ゼロ数)。
     pub(crate) const TICK_SOLVE_NNZ_COEF: u64 = 1;
 }
@@ -927,21 +935,10 @@ pub(crate) mod presolve {
     /// (`ENOMOTO_T_REDEQ_QR_RANK_TOL`)。
     pub(crate) const REDEQ_QR_RANK_TOL: f64 = 1e-9;
 
-    /// 疎消去でピボット候補が満たすべき安定性の下限。行列全体の現在の最大絶対値に
-    /// 対する比で判定する (列内最大でなく全体最大に対する比なので階数判定として正しい)。
-    pub(crate) const PIVOT_STABILITY: f64 = 0.1;
-
-    /// 疎消去で行を一次従属 (冗長) とみなす閾値。ピボット値が
-    /// `DEP_TOL * (その行の元のノルム)` 以下なら従属と判定する。
+    /// 疎消去で行を一次従属 (冗長) とみなす閾値。消去の残りの要素がすべて
+    /// `DEP_TOL * (その行の元のノルム)` 以下なら従属と判定する (`simplex::lu::independent_rows`。
+    /// ピボットの許容は LU 分解と同じ閾値ピボット)。
     pub(crate) const DEP_TOL: f64 = 1e-9;
-
-    /// ブロック分解後の非自明ブロック (サイズ > 1) の総行数がこれ以上なら、
-    /// ブロックごとの消去を rayon で並列実行する。
-    pub(crate) const PARALLEL_DECOMPOSE_ROW_THRESHOLD: usize = 64;
-
-    /// 等式行数がこれ未満なら Dulmage-Mendelsohn ブロック分解を省き、
-    /// 疎消去を直接呼ぶ (小さい問題では分解のオーバーヘッドが得にならない)。
-    pub(crate) const MIN_ROWS_FOR_BLOCK_DECOMPOSE: usize = 300;
 
     // ---- scaling ----
 
@@ -1112,7 +1109,7 @@ pub(crate) mod presolve {
 }
 
 /// 内点法 IP-PMM (src/interior_point.rs と interior_point/kkt.rs)。
-/// 既定のエンジンではなく、`Model.solve(root_solver="interior")` のときだけ使われる。
+/// 既定のエンジンではなく、`Model.solve(lp_solver="interior")` のときだけ使われる。
 pub(crate) mod interior_point {
     /// Newton 系の分解 (正規方程式の Cholesky・拡大系の LDLᵀ) の因子の非零数の上限。記号分解の結果が
     /// これを超えたら内点法を諦める (`NotSolved` を返し、呼び出し側は二段解法で解く)。ex10 は正規方程式で

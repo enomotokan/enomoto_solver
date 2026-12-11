@@ -1,0 +1,149 @@
+問題数 87 (3 形とも揃ったもの)
+
+## 形どうし (時間・積分は shifted geomean、時間の shift 10 秒・積分の shift 1)
+形             解けた      時間     主積分     双対積分        終の隔たり平均        最良解に届いた         最良下界に届いた
+def            32   31.62    6.89     8.84         0.3745             52               43
+nocore         37   30.09    6.19     5.57         0.2562             66               67
+coreonly       21   39.57    7.73    15.84         0.5306             40               26
+
+nocore/def time    -4.8% [-14.8, +5.0]
+nocore/def pi     -10.2% [-19.8, +0.1]
+nocore/def di     -37.0% [-50.9, -20.2]
+coreonly/def time   +25.2% [+11.5, +43.3]
+coreonly/def pi     +12.2% [+3.5, +22.3]
+coreonly/def di     +79.3% [+44.5, +129.5]
+
+nocore だけ解けた: ['air03', 'gt2', 'neos-1582420', 'neos-957323', 'nursesched-sprint02', 'nw04']
+def だけ解けた (nocore と比べ): ['supportcase10']
+coreonly だけ解けた: []
+def だけ解けた (coreonly と比べ): ['bnatt400', 'chromaticindex1024-7', 'chromaticindex512-7', 'irp', 'neos-3083819-nubu', 'neos-3381206-awhea', 'neos-787933', 'neos-960392', 'nu25-pr12', 'qap10', 'wachplan']
+
+## 解の寄与 (def): 部品, 改善の回数, 最良の解を出した問題数, 主積分の減りの割合
+  no_lp                          279    9   25.4%
+  fj_restart                      44    2   17.8%
+  default_lp                      93   10   10.5%
+  core                           104   10   10.0%
+  rnd_var_lns                    253    5    8.5%
+  graph_var_lns                  300    9    6.6%
+  rnd_cst_lns                    255    6    4.2%
+  graph_arc_lns                  268    2    4.1%
+  graph_dec_lns                  237    8    3.5%
+  graph_cst_lns                  233    3    3.2%
+  ls_restart_decay                66    5    1.7%
+  rens_pump_lns                    3    1    1.3%
+  fj_restart_decay_compound        1    0    0.7%
+  rins_pump_lns                   15    0    0.4%
+  ls_restart_compound_perturb     42    2    0.4%
+
+## 解の寄与 (coreonly): 部品, 改善の回数, 最良の解を出した問題数, 主積分の減りの割合
+  fj_restart                      49    3   29.7%
+  core                           164   15   19.6%
+  rnd_var_lns                    350    7   13.3%
+  rnd_cst_lns                    312    6    6.4%
+  graph_arc_lns                  309    6    6.2%
+  graph_var_lns                  333    7    5.1%
+  fs_random_no_lp                  2    2    4.6%
+  graph_cst_lns                  306   10    3.3%
+  graph_dec_lns                  313    6    3.2%
+  fj_restart_decay_perturb         2    0    2.7%
+  ls_restart_decay                81    3    1.4%
+  rins_pump_lns                   35    2    0.8%
+  ls_restart_perturb              89    1    0.8%
+  fj_restart_decay_compound        1    0    0.6%
+  rens_pump_lns                    4    0    0.6%
+
+## 解の寄与 (nocore): 部品, 改善の回数, 最良の解を出した問題数, 主積分の減りの割合
+  no_lp                          473   10   32.4%
+  fj_restart                      46    2   16.0%
+  max_lp                          45    5    9.7%
+  rnd_var_lns                    194    3    6.6%
+  default_lp                      85   12    6.4%
+  graph_var_lns                  207    2    5.0%
+  rnd_cst_lns                    186    5    3.3%
+  graph_cst_lns                  163    8    3.1%
+  ls_restart_decay                50    5    3.0%
+  graph_arc_lns                  193    4    3.0%
+  fj_restart_decay_perturb         1    0    2.3%
+  graph_dec_lns                  174    7    1.9%
+  rens_lp_lns                      3    0    1.7%
+  max_lp_sym                      15    3    1.6%
+  rens_pump_lns                    4    1    1.4%
+
+## 下界の寄与 (def): 部品, 上げた回数, 最後の下界を出した問題数, 双対積分の減りの割合
+  default_lp                     470   32   37.9%
+  initial_domain                  84   15   29.1%
+  bool_core                      699   34   25.9%
+  am1_presolve                    26    3    7.1%
+  no_lp                           18    0    0.1%
+
+## 下界の寄与 (coreonly): 部品, 上げた回数, 最後の下界を出した問題数, 双対積分の減りの割合
+  initial_domain                  84   20   46.8%
+  bool_core                     1249   55   39.4%
+  am1_presolve                    27    7   12.5%
+  fs_random                        2    1    0.8%
+  core                             4    1    0.6%
+
+## 下界の寄与 (nocore): 部品, 上げた回数, 最後の下界を出した問題数, 双対積分の減りの割合
+  max_lp                         493   41   38.3%
+  initial_domain                  84   13   24.0%
+  max_lp_sym                     105   14   20.4%
+  default_lp                     197   14   17.2%
+  no_lp                           63    2    0.1%
+
+## 問題ごと: def で core (bool_core) の下界・core の解が効いたもの
+問題                             def 時間   nocore coreonly    def 双対隔   nocore 双対隔          最後の下界  core の解
+30n20b8                           7.8      8.9      7.6     0.0000       0.0000      bool_core        1
+academictimetablesmall            7.1      8.2      6.3     0.0000       0.0000 initial_domain        4
+air05                            60.0     60.0     60.0     0.4309       0.0000      bool_core        0
+brazil3                          60.0     60.0     60.0     0.1000       0.0000      bool_core        1
+co-100                           60.0     60.0     60.0     0.0000       0.6133      bool_core        3
+cod105                            0.9      0.9      1.1     0.0000       0.0000      bool_core        1
+comp07-2idx                      10.4     41.0      7.9     0.0000       0.0000      bool_core        1
+comp21-2idx                      60.0     60.0     60.0     0.0000       0.2059      bool_core        1
+cvs16r128-89                     60.0     60.0     60.0     0.0000       0.1301      bool_core        0
+decomp2                           1.2      1.2      1.0     0.0000       0.0000 initial_domain        2
+eilA101-2                        60.0     60.0     60.0     0.0051       0.0000     default_lp        2
+ex10                              8.4     11.2      8.2     0.0000       0.0000 initial_domain        1
+fast0507                         60.0     60.0     60.0     0.1965       0.0000      bool_core        1
+gen-ip002                        60.0     60.0     60.0     0.0000       0.0000     default_lp        0
+gen-ip054                        60.0     60.0     60.0     0.0000       0.0000     default_lp        3
+glass-sc                         60.0     60.0     60.0     0.0667       0.0000      bool_core        0
+gt2                              60.0      0.0     60.0     0.1561       0.0000      bool_core        1
+highschool1-aigio                60.0     60.0     60.0     0.0000       0.0000 initial_domain        1
+hypothyroid-k1                    3.9      2.9      4.0     0.0000       0.0000     default_lp        1
+irp                              33.0      9.1     60.0     0.0000       0.0000     default_lp        1
+k1mushroom                       23.5     19.5     40.1     0.0000       0.0000      bool_core        2
+lectsched-5-obj                   3.6      4.7      3.4     0.0000       0.0000      bool_core        2
+mzzv11                            4.5     14.1      4.1     0.0000       0.0000      bool_core       10
+mzzv42z                           4.3      5.9      4.8     0.0000       0.0000      bool_core       24
+n2seq36q                         60.0     60.0     60.0     0.8423       0.0000      bool_core       12
+n3div36                          60.0     60.0     60.0     0.6554       0.0000      bool_core        1
+neos-3024952-loue                60.0     60.0     60.0     0.0031       0.0000     default_lp        0
+neos-3083819-nubu                 3.2      3.3     60.0     0.0000       0.0000     default_lp        1
+neos-3555904-turama              60.0     60.0     60.0     0.5593       0.0000      bool_core        0
+neos-4738912-atrato              60.0     60.0     60.0     0.4869       0.0000      bool_core        0
+neos-5052403-cygnet              60.0     60.0     60.0     0.1379       0.0000      bool_core        0
+neos-631710                      60.0     60.0     60.0     0.6124       0.0000     default_lp        0
+neos-662469                      60.0     60.0     60.0     0.1542       0.0000     default_lp        1
+neos-950242                       1.5      1.2      1.5     0.0000       0.0000      bool_core        0
+nursesched-medium-hint03         60.0     60.0     60.0     0.0294       0.0000     default_lp        2
+nursesched-sprint02              60.0     18.0     60.0     0.1379       0.0000     default_lp        4
+opm2-z10-s4                      60.0     60.0     60.0     0.6740       0.0000      bool_core        1
+p0201                             0.3      0.2      2.0     0.0000       0.0000     default_lp       10
+peg-solitaire-a3                 60.0     60.0     60.0     1.0000       1.0000      bool_core        0
+proteindesign121hz512p9          60.0     60.0     60.0     0.0000       0.0027      bool_core        0
+proteindesign122trx11p8          16.4     20.0     15.3     0.0000       0.0000      bool_core        3
+qap10                            23.5     25.3     60.0     0.0000       0.0000      bool_core        1
+reblock115                       60.0     60.0     60.0     0.1365       0.0000     default_lp        1
+rococoB10-011000                 60.0     60.0     60.0     0.0803       0.0000      bool_core        0
+rococoC10-001000                 60.0     60.0     60.0     0.0000       0.0716      bool_core        0
+seymour                          60.0     60.0     60.0     0.0000       0.0000      bool_core        0
+sorrell3                         60.0     60.0     60.0     0.0000       0.0000     default_lp        0
+sp97ar                           60.0     60.0     60.0     0.8229       0.0000     default_lp        1
+splice1k1                        60.0     60.0     60.0     0.0000       0.6613      bool_core        1
+square41                         60.0     60.0     60.0     0.2500       0.0000      bool_core        0
+supportcase10                    16.8     60.0     18.6     0.0000       1.0000      bool_core        1
+supportcase18                    60.0     60.0     60.0     0.0000       0.0000     default_lp        0
+supportcase22                    60.0     60.0     60.0     1.0000       1.0000      bool_core        0
+supportcase33                    14.5     17.2     22.3     0.0000       0.0000      bool_core        0
+tbfp-network                     60.0     60.0     60.0     0.9928       0.0000 initial_domain        1

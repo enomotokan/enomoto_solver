@@ -1,0 +1,20 @@
+Root LP: the two-phase method finished first (0.04s)
+Presolve: 1062 rows, 2550 columns -> 836 rows, 2143 columns (0.08s)
+Root LP: the two-phase method finished first (0.02s)
+Root LP: objective 2.8838235294e3 (0.02s)
+Root cuts: objective 2.8838235294e3 -> 7.6687519893e3, 270 cuts in the LP (6.11s)
+     time      nodes      open        best bound         incumbent       gap
+    17.9s          1         0     7.858768257e3     8.285000000e3     5.14%
+    23.4s        107        18     7.904654455e3     8.285000000e3     4.59%
+Root LP: the two-phase method finished first (0.02s)
+    26.9s        674         0     8.105000000e3     8.105000000e3     0.00%
+Presolve: 1062 rows, 2550 columns -> 10 rows, 5 columns (0.00s)
+Solving with the slope-intercept dual two-phase method
+RESULT {"status": "optimal", "objective": 8105.0, "best_bound": 8105.0, "nodes": 674, "root_bound": 7858.7682570896195, "first_solution_time": 0.119592894, "first_solution_objective": 10425.0, "time": 26.99632057800045}
+HNFPRE: round 0 eq 747 int_eq 0 rat_skip 0 comps 0 done 0 gave_up 0 cols 0 rank 0 fixes 0 congs 0 (gen 0, tighten 0, max_mod 0) infeasible false (0.000s) gave_up_why 0/0/0
+HNFPRE: round 0 tightened 0 columns
+MIP: MEMCAP: tid 2 limit 11733 MB peak rss 227 MB level-reads 0/0/0 first-at 0.0/0.0/0.0 s; strips 0 local dse 0 basis 0 pool dse 0 basis 0 siblu 0
+MIP: MEMCAP: tid 1 limit 11733 MB peak rss 227 MB level-reads 0/0/0 first-at 0.0/0.0/0.0 s; strips 0 local dse 0 basis 0 pool dse 0 basis 0 siblu 0
+MIP: MEMCAP: tid 3 limit 11733 MB peak rss 227 MB level-reads 0/0/0 first-at 0.0/0.0/0.0 s; strips 0 local dse 0 basis 0 pool dse 0 basis 0 siblu 0
+MIP: MEMCAP: tid 0 limit 11733 MB peak rss 227 MB level-reads 0/0/0 first-at 0.0/0.0/0.0 s; strips 0 local dse 0 basis 0 pool dse 0 basis 0 siblu 0
+MIP: RCSTRONG: knapsack row (all threads, cumulative): calls 1674, pruned 0, tightened 16, built 19 (mean length 46.6)

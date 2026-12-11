@@ -1,0 +1,780 @@
+//! 成分分解 `ENOMOTO_MIP_COMPSPLIT` (2026-12-01 に既定化 (値 `1`)、`=0` で切る。analysis/components_20261201): 前処理の後の問題を、自由な列 (下限 < 上限) を
+//! 行でつないだ連結成分に分け、成分ごとに別の MIP として解いて解を合わせる (SCIP の presol_components に当たる)。
+//!
+//! - 分ける位置: 前処理の最後 (構造の検出・従属な等式を消した後、対称性の検出の前)。対称性の検出・対称性を崩す行は、成分ごとの
+//!   求解の中で、その成分だけについて行う (成分をまたぐ対称性の行は入れない)。
+//! - 同じ形の成分 (同型) は、問題全体の対称性の検出 ([`super::symmetry::detect`]) で見つけた生成元が成分を成分へ写すことから見つけ、
+//!   代表の 1 つだけを解いて解を写す (写した解が写した先の成分で実行可能かを確かめ、だめならその成分も解く)。
+//! - 解く順は小さい成分から (SCIP の presol_components と同じく、小さい成分を先に片づける)。大きさは非零の数 (同点は先頭の列の番号)。
+//! - 時間の配分: 残り時間を、まだ解いていない成分の非零の数の比で分ける (先に早く終わった成分の残りは後の成分に回る)。
+//!   新しい閾値は置かない。成分は 1 つずつ順に解き、各成分の求解には全部のスレッドを渡す (割り振り・時間の配分・乱数の種は
+//!   スレッド数によらない)。
+//! - 段 (2026-12-01 の手直し): 値に `r` があれば、まず全成分の根だけを解き (ノードの上限 0。根を終えて一時停止したら次の成分へ。時間は大きさの比、
+//!   値に `w` があれば残りの全部)、全成分の下界をそろえてから、残りの時間を最適でない成分の木に (一時停止した続きから) 配る。全部の段の後、時間切れになった成分を残りの時間で前の暫定解から解き直す。値に `p` があれば案 1' (成分を 1 スレッドずつ並べ、
+//!   予算を手間で配る。比べ用で、結果はスレッド数によらない形にならなかった。analysis/components_20261201 の「手直し」の節)。
+//! - 結果の合成: 1 つでも実行不能なら全体も実行不能。非有界は LP の成分分解 (`crate::simplex::combine_component_statuses`) と同じ
+//!   考え方で、他の成分がすべて実行可能なら非有界、そうでなければ実行不能か非有界。全部が最適なら最適。それ以外 (時間切れなど) は
+//!   下界を成分の下界の和、暫定解を全成分の暫定解がそろったときだけ合わせたものにする。
+use super::problem::MipProblem;
+use super::solver::{MipParams, MipResult, MipStatus};
+
+thread_local! {
+    /// 成分の求解の中か (中では分け直さない)
+    static IN_CHILD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// 成分分解をした外側の求解の期限 ([`try_solve`] の始めの時刻 + 残りの時間)。成分の求解の中では、期限を厳密に守る部品
+    /// (`ENOMOTO_MIP_DLSTRICT`) はこちらを見る ([`dl_override`])
+    static HARD_DL: std::cell::Cell<Option<std::time::Instant>> = const { std::cell::Cell::new(None) };
+    /// 根だけの段の成分の求解の一時停止の合図 (`super::install_resume_hook` が成分の求解 (サブ MIP でない段) のときだけ取り出す。
+    /// RENS の `RESUME_LINK` とは別にして、成分の前処理・根のヒューリスティクスのサブ MIP が取らないようにする)
+    pub(crate) static COMP_LINK: std::cell::RefCell<Option<super::solver::ResumeChild>> = const { std::cell::RefCell::new(None) };
+}
+
+/// `ENOMOTO_MIP_COMPSPLIT` の値 (既定 `1`、2026-12-01 に既定化。`0` か `off` で切る (`None`))。値の文字 `d`・`r`・`w`・`p`・`x` は選べる形で残す。
+/// `f` (2026-12-04 に既定 `1f` に入れた、candp2_20261203): 成分を解き始める前に成分ごとに FJ2 を 1 回回して全体の暫定解を先に組む ([`try_solve`])
+fn val() -> Option<&'static str> {
+    env_def!("ENOMOTO_MIP_COMPSPLIT", "1f")
+}
+
+/// 成分分解を使うか (既定で使う。`ENOMOTO_MIP_COMPSPLIT=0` で前の形に戻す)
+pub(crate) fn on() -> bool {
+    val().is_some()
+}
+
+/// 成分の求解の中か
+pub(crate) fn in_child() -> bool {
+    IN_CHILD.with(|f| f.get())
+}
+
+/// `ENOMOTO_MIP_DLSTRICT` (期限を過ぎたら用意をせずに打ち切る部品) が見る期限: 成分の求解の中なら、成分分解をした外側の求解の期限
+/// ([`HARD_DL`])。成分の時間 (大きさの比の持ち分) は配分の目安で、時間制限そのものではない: 持ち分で厳密に打ち切ると、持ち分が前処理の時間より
+/// 短い小さな成分が根の LP の前で解なしのまま終わり、全体の解がなくなる (lectsched-5-obj・academictimetablesmall の 4T、
+/// analysis/cpsat_20261202 の 6 節)。外側の期限は厳密に守る。成分の中でなければ `soft` (呼び出し側の期限) のまま
+pub(crate) fn dl_override(soft: Option<std::time::Instant>) -> Option<std::time::Instant> {
+    if in_child() {
+        if let Some(h) = HARD_DL.with(|d| d.get()) {
+            return Some(h);
+        }
+    }
+    soft
+}
+
+/// [`HARD_DL`] を置き、落とすときに前の値に戻す
+struct HardScope(Option<std::time::Instant>);
+
+impl HardScope {
+    fn enter(h: Option<std::time::Instant>) -> Self {
+        HardScope(HARD_DL.with(|d| d.replace(h)))
+    }
+}
+
+impl Drop for HardScope {
+    fn drop(&mut self) {
+        HARD_DL.with(|d| d.set(self.0));
+    }
+}
+
+/// 成分の求解の間だけ [`IN_CHILD`] を立てる
+struct ChildScope(bool);
+
+impl ChildScope {
+    fn enter() -> Self {
+        ChildScope(IN_CHILD.with(|f| f.replace(true)))
+    }
+}
+
+impl Drop for ChildScope {
+    fn drop(&mut self) {
+        IN_CHILD.with(|f| f.set(self.0));
+    }
+}
+
+/// `free(j)` の列を、同じ行に現れることでつないだ連結成分 (成分は [`crate::graph::Dsu::groups`] の順、成分の中は列の番号の昇順)。
+/// 診断 `ENOMOTO_MIP_DEBUG_COMPONENTS` (`super::report_outer_components`) と共用。
+pub(crate) fn free_components(p: &MipProblem, free: impl Fn(usize) -> bool) -> Vec<Vec<usize>> {
+    let mut dsu = crate::graph::Dsu::new(p.n);
+    for row in &p.rows {
+        let mut first: Option<usize> = None;
+        for &(j, _) in row {
+            if !free(j) {
+                continue;
+            }
+            match first {
+                None => first = Some(j),
+                Some(f) => dsu.union(f, j),
+            }
+        }
+    }
+    dsu.groups(free)
+}
+
+/// 1 つの成分: 元の問題の列・行と、それだけを取り出した問題 (固定された列の寄与は行の両辺に移し、目的の定数は 0)
+struct Comp {
+    cols: Vec<usize>,
+    sub: MipProblem,
+}
+
+/// 成分 `cols` (列の番号の昇順) を取り出した問題。`fixed_act[i]` は行 `i` の固定された列の寄与
+fn extract(p: &MipProblem, cols: &[usize], rows: &[usize], loc: &[usize], fixed_act: &[f64]) -> MipProblem {
+    let pick = |v: &Vec<f64>| cols.iter().map(|&j| v[j]).collect::<Vec<f64>>();
+    let sub_rows: Vec<Vec<(usize, f64)>> = rows
+        .iter()
+        .map(|&i| {
+            let mut r: Vec<(usize, f64)> = p.rows[i].iter().filter(|&&(j, _)| p.col_lo[j] < p.col_up[j]).map(|&(j, a)| (loc[j], a)).collect();
+            r.sort_unstable_by_key(|e| e.0);
+            r
+        })
+        .collect();
+    let mut q = MipProblem::from_rows(
+        pick(&p.col_lo),
+        pick(&p.col_up),
+        pick(&p.cost),
+        0.0,
+        p.sense_sign,
+        cols.iter().map(|&j| p.is_int[j]).collect(),
+        sub_rows,
+        rows.iter().map(|&i| p.row_lo[i] - fixed_act[i]).collect(),
+        rows.iter().map(|&i| p.row_up[i] - fixed_act[i]).collect(),
+    );
+    // 両方の文字の列がこの成分にある含意だけを引き継ぐ (文字 `2j` は `x_j = 1`、`2j + 1` は `x_j = 0`)
+    let inside = |j: usize| j < p.n && loc[j] != usize::MAX && cols.binary_search(&j).is_ok();
+    let lit = |l: u32| -> u32 { 2 * loc[(l / 2) as usize] as u32 + (l % 2) };
+    // 確かめ用: 値に `x` があれば、外側の前処理の衝突・含意の上下限を成分に引き継がない (analysis/components_20261201 の課題 3)
+    if val().is_some_and(|v| v.contains('x')) {
+        return q;
+    }
+    q.conflict_edges = p.conflict_edges.iter().filter(|&&(a, b)| inside((a / 2) as usize) && inside((b / 2) as usize)).map(|&(a, b)| (lit(a), lit(b))).collect();
+    q.implied_bounds = p
+        .implied_bounds
+        .iter()
+        .filter(|&&(j, _, k, _, _)| inside(j as usize) && inside(k as usize))
+        .map(|&(j, v, k, u, b)| (loc[j as usize] as u32, v, loc[k as usize] as u32, u, b))
+        .collect();
+    q
+}
+
+/// 成分の形のハッシュ (列の並びによらない): 列・行・非零の数、列の (費用, 境界, 整数性) の多重集合、行の (境界, 係数の多重集合) の多重集合。
+/// 同型な成分は同じ値になる (逆は確かめる)
+fn shape_hash(q: &MipProblem) -> u64 {
+    use super::symmetry::mix;
+    let mut cols: Vec<u64> = (0..q.n).map(|t| mix(mix(q.cost[t].to_bits(), q.col_lo[t].to_bits()), mix(q.col_up[t].to_bits(), q.is_int[t] as u64))).collect();
+    cols.sort_unstable();
+    let mut rows: Vec<u64> = (0..q.m)
+        .map(|i| {
+            let mut v: Vec<u64> = q.rows[i].iter().map(|&(_, a)| a.to_bits()).collect();
+            v.sort_unstable();
+            v.iter().fold(mix(q.row_lo[i].to_bits(), q.row_up[i].to_bits()), |h, &x| mix(h, x))
+        })
+        .collect();
+    rows.sort_unstable();
+    let h = mix(mix(q.n as u64, q.m as u64), q.nnz as u64);
+    let h = cols.iter().fold(h, |h, &x| mix(h, x));
+    rows.iter().fold(h, |h, &x| mix(h, x))
+}
+
+/// `a` の列 `t` を `b` の列 `map[t]` に写すと同じ問題か (境界・整数性・費用・行)
+fn same_under(a: &MipProblem, b: &MipProblem, map: &[usize]) -> bool {
+    a.n == b.n
+        && a.m == b.m
+        && (0..a.n).all(|t| a.cost[t] == b.cost[map[t]] && a.col_lo[t] == b.col_lo[map[t]] && a.col_up[t] == b.col_up[map[t]] && a.is_int[t] == b.is_int[map[t]])
+        && same_rows(a, b, map)
+}
+
+/// 同型の成分: 成分 `c` について、代表 `r` (自分なら `None`) と、代表の列 `t` の写る先の `c` の中の番号 `map[t]`。
+/// 1. 成分の形のハッシュ ([`shape_hash`]) で組にする (違う組の成分は同型でない)。
+/// 2. 組の中で、列の番号の順のまま写して同じ問題になるものを写しにする (同じ作り方で並べた成分。検出なしで確かめられる)。
+/// 3. 残りは、組の成分だけを並べた問題で対称性の検出 ([`super::symmetry::detect`]、時間の上限は既定の `ENOMOTO_T_MIP_SYM_TIME`) をし、
+///    生成元 (と逆) が成分を成分へ写すことから写像を作る (自己同型は行でつながった成分を保つので、1 列の写る先で成分全体の写る先が決まる)。
+///    問題全体で検出すると、大きな成分に検出の時間を取られて小さな成分の同型が見つからない (supportcase12: 169 列の成分 317 個が写しにならなかった)。
+/// どの写しも、写した先で境界・整数性・費用・行 (行の中身のハッシュの多重集合) が一致するものだけを使う。
+fn iso_classes(_p: &MipProblem, comps: &[Comp], _comp_of: &[usize], verbose: bool) -> Vec<Option<(usize, Vec<usize>)>> {
+    let k = comps.len();
+    let mut out: Vec<Option<(usize, Vec<usize>)>> = vec![None; k];
+    let mut groups: std::collections::BTreeMap<u64, Vec<usize>> = std::collections::BTreeMap::new();
+    for (c, comp) in comps.iter().enumerate() {
+        groups.entry(shape_hash(&comp.sub)).or_default().push(c);
+    }
+    let (mut n_ident, mut n_sym, mut n_gens) = (0usize, 0usize, 0usize);
+    for g in groups.values().filter(|g| g.len() >= 2) {
+        // 2. 番号の順のまま写す
+        let mut reps: Vec<usize> = Vec::new();
+        for &b in g {
+            let id: Vec<usize> = (0..comps[b].sub.n).collect();
+            match reps.iter().find(|&&r| same_under(&comps[r].sub, &comps[b].sub, &id)) {
+                Some(&r) => {
+                    out[b] = Some((r, id));
+                    n_ident += 1;
+                }
+                None => reps.push(b),
+            }
+        }
+        if reps.len() < 2 {
+            continue;
+        }
+        // 3. 残りの代表どうしを、組の成分だけを並べた問題で検出する
+        let mut off = Vec::with_capacity(reps.len());
+        let (mut lo, mut up, mut cost, mut is_int) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+        let (mut rows, mut rlo, mut rup) = (Vec::new(), Vec::new(), Vec::new());
+        for &c in &reps {
+            let q = &comps[c].sub;
+            let o = lo.len();
+            off.push(o);
+            lo.extend_from_slice(&q.col_lo);
+            up.extend_from_slice(&q.col_up);
+            cost.extend_from_slice(&q.cost);
+            is_int.extend_from_slice(&q.is_int);
+            for i in 0..q.m {
+                rows.push(q.rows[i].iter().map(|&(t, a)| (t + o, a)).collect::<Vec<_>>());
+                rlo.push(q.row_lo[i]);
+                rup.push(q.row_up[i]);
+            }
+        }
+        let u = MipProblem::from_rows(lo, up, cost, 0.0, 1.0, is_int, rows, rlo, rup);
+        let (sym, _) = super::symmetry::detect(&u, tunable!("ENOMOTO_T_MIP_SYM_TIME", 0.3, f64), usize::MAX, u64::MAX);
+        let Some(sym) = sym else { continue };
+        n_gens += sym.generators.len();
+        // 並べた問題の列 → (代表の中の番号 q, 成分の中の番号)
+        let member = |j: usize| -> (usize, usize) {
+            let q = off.partition_point(|&o| o <= j) - 1;
+            (q, j - off[q])
+        };
+        let mut perms: Vec<Vec<usize>> = Vec::with_capacity(2 * sym.generators.len());
+        for gen in &sym.generators {
+            let mut inv = vec![0usize; gen.len()];
+            for (j, &gj) in gen.iter().enumerate() {
+                inv[gj] = j;
+            }
+            perms.push(gen.clone());
+            perms.push(inv);
+        }
+        let mut seen = vec![false; reps.len()];
+        for r in 0..reps.len() {
+            if seen[r] || out[reps[r]].is_some() {
+                continue;
+            }
+            seen[r] = true;
+            let n_r = comps[reps[r]].sub.n;
+            let mut stack: Vec<Vec<usize>> = vec![(off[r]..off[r] + n_r).collect()];
+            while let Some(img) = stack.pop() {
+                for h in &perms {
+                    let (b, _) = member(h[img[0]]);
+                    if seen[b] {
+                        continue;
+                    }
+                    let img_b: Vec<usize> = img.iter().map(|&j| h[j]).collect();
+                    if img_b.iter().any(|&j| member(j).0 != b) {
+                        continue;
+                    }
+                    seen[b] = true;
+                    let map: Vec<usize> = img_b.iter().map(|&j| member(j).1).collect();
+                    if same_under(&comps[reps[r]].sub, &comps[reps[b]].sub, &map) {
+                        // 代表 b を写しにすると、b を代表にしていた (2. の) 写しも r へ付け替える
+                        for d in 0..k {
+                            if let Some((rr, m2)) = &out[d] {
+                                if *rr == reps[b] {
+                                    let m3: Vec<usize> = map.iter().map(|&t| m2[t]).collect();
+                                    out[d] = Some((reps[r], m3));
+                                }
+                            }
+                        }
+                        out[reps[b]] = Some((reps[r], map));
+                        n_sym += 1;
+                    }
+                    stack.push(img_b);
+                }
+            }
+        }
+    }
+    if verbose {
+        eprintln!(
+            "MIP: COMPSPLIT: {} shape groups of 2 or more, copies {} by the column order and {} by symmetry ({} generators) of {} components",
+            groups.values().filter(|g| g.len() >= 2).count(),
+            n_ident,
+            n_sym,
+            n_gens,
+            k
+        );
+    }
+    out
+}
+
+/// `a` の列 `t` を `b` の列 `map[t]` に写すと、`a` の行の集まりが `b` の行の集まりに一致するか (行の中身のハッシュの多重集合で比べる)
+fn same_rows(a: &MipProblem, b: &MipProblem, map: &[usize]) -> bool {
+    let mut cnt: std::collections::HashMap<u64, i64> = std::collections::HashMap::new();
+    for i in 0..a.m {
+        let mut e: Vec<(usize, f64)> = a.rows[i].iter().map(|&(t, v)| (map[t], v)).collect();
+        *cnt.entry(super::symmetry::row_hash(a.row_lo[i], a.row_up[i], &mut e)).or_default() += 1;
+    }
+    for i in 0..b.m {
+        let mut e = b.rows[i].clone();
+        *cnt.entry(super::symmetry::row_hash(b.row_lo[i], b.row_up[i], &mut e)).or_default() -= 1;
+    }
+    cnt.values().all(|&c| c == 0)
+}
+
+/// 前処理の後の問題 `p` を連結成分に分けて解く。分けない (成分が 1 つ、成分に入らない行が破れているなど) なら `None`。
+/// 返す結果は `p` の空間 (列の数 `p.n`、目的値・下界は `p` の最小化形で定数込み)。
+pub(crate) fn try_solve(p: &MipProblem, params: MipParams) -> Option<MipResult> {
+    if !on() || in_child() || params.submip || params.restarts > 0 {
+        return None;
+    }
+    let t0 = std::time::Instant::now();
+    // 外側の期限 (成分の求解の中の `ENOMOTO_MIP_DLSTRICT` が見る、[`dl_override`])。呼び出し側の期限があれば早い方
+    let hard = params.time_limit.is_finite().then(|| t0 + std::time::Duration::from_secs_f64(params.time_limit.max(0.0)));
+    let hard = match (hard, crate::cancel::deadline()) {
+        (Some(a), Some(b)) => Some(a.min(b)),
+        (a, b) => a.or(b),
+    };
+    // 期限を過ぎていれば分けない (成分を探す走査だけで、square47 の前処理の後の問題 (非零 847 万) で 0.1 秒かかり、時間の上限を
+    // 越えていた。analysis/hybrid_20261202 31 節)。呼び出し側がそのまま時間切れを返す
+    if hard.is_some_and(|d| std::time::Instant::now() >= d) {
+        return None;
+    }
+    let free = |j: usize| p.col_lo[j] < p.col_up[j];
+    // 固定された列の行への寄与。自由な列を含まない行が破れていれば分けない (いつもの求解に実行不能を判定させる)
+    let mut fixed_act = vec![0.0f64; p.m];
+    let mut row_has_free = vec![false; p.m];
+    for (i, row) in p.rows.iter().enumerate() {
+        for &(j, a) in row {
+            if free(j) {
+                row_has_free[i] = true;
+            } else {
+                fixed_act[i] += a * p.col_lo[j];
+            }
+        }
+        if !row_has_free[i] {
+            let tol = 1e-6 * (1.0 + fixed_act[i].abs());
+            if fixed_act[i] < p.row_lo[i] - tol || fixed_act[i] > p.row_up[i] + tol {
+                return None;
+            }
+        }
+    }
+    let groups = free_components(p, free);
+    if groups.len() < 2 {
+        return None;
+    }
+    let mut comp_of = vec![usize::MAX; p.n];
+    let mut loc = vec![usize::MAX; p.n];
+    for (c, g) in groups.iter().enumerate() {
+        for (t, &j) in g.iter().enumerate() {
+            comp_of[j] = c;
+            loc[j] = t;
+        }
+    }
+    let mut comp_rows: Vec<Vec<usize>> = vec![Vec::new(); groups.len()];
+    for (i, row) in p.rows.iter().enumerate() {
+        if let Some(&(j, _)) = row.iter().find(|&&(j, _)| free(j)) {
+            comp_rows[comp_of[j]].push(i);
+        }
+    }
+    let comps: Vec<Comp> = groups.into_iter().zip(&comp_rows).map(|(cols, rows)| Comp { sub: extract(p, &cols, rows, &loc, &fixed_act), cols }).collect();
+    let k = comps.len();
+    let iso = iso_classes(p, &comps, &comp_of, params.verbose);
+    // 定数: 元の定数 + 固定された列の費用
+    let constant = p.offset + (0..p.n).filter(|&j| !free(j)).map(|j| p.cost[j] * p.col_lo[j]).sum::<f64>();
+    // 全体の暫定解の記録 ([`super::record_incumbent`]・`ENOMOTO_MIP_TRACE_INC`): 成分の暫定解の値を全体の値にまとめるための表 (求解には使わない)
+    super::trace_inc_comp(constant, Some((0..k).map(|c| iso[c].as_ref().map_or(c, |(r, _)| *r)).collect()));
+    let cur = super::trace_inc_cur;
+    // 解く順: 代表の成分を小さい順 (非零の数、同点は先頭の列の番号)
+    let size = |c: usize| comps[c].sub.nnz + comps[c].sub.n;
+    let mut order: Vec<usize> = (0..k).filter(|&c| iso[c].is_none()).collect();
+    order.sort_by_key(|&c| (size(c), comps[c].cols[0]));
+    {
+        let mut sizes: Vec<usize> = (0..k).map(|c| comps[c].sub.n).collect();
+        sizes.sort_unstable_by(|a, b| b.cmp(a));
+        user_log!(
+            "Components: {} components ({} to solve), columns {:?}{}, constant {:e} ({:.3}s)",
+            k,
+            order.len(),
+            &sizes[..sizes.len().min(10)],
+            if sizes.len() > 10 { " ..." } else { "" },
+            constant,
+            t0.elapsed().as_secs_f64()
+        );
+    }
+    // 値に `d` があれば分けたことを標準エラーに 1 行出す (fuzz で分けた問題を数える用)
+    if val().is_some_and(|v| v.contains('d')) {
+        eprintln!("COMPSPLIT: {} components, {} copies, {} to solve", k, k - order.len(), order.len());
+    }
+    // 値に `p` があれば案 1' (成分を 1 スレッドずつ並べて解く。時間の代わりに手間 [`crate::ticks`] で配る)
+    let par = val().is_some_and(|v| v.contains('p'));
+    let wall_left = |t0: std::time::Instant| (params.time_limit - t0.elapsed().as_secs_f64()).max(0.0);
+    // 案 1' の手間の予算: 残りの壁時計の秒 × 1e9 (手間の重みは合計がおよそ CPU のナノ秒になるように決めてある)。スレッド数を掛けない
+    // (スレッド数によらず各成分の手間の予算が同じになり、1 スレッドの成分の求解は手間で止まるので、結果がスレッド数によらない。
+    // スレッドが多ければ早く終わる)
+    let mut ticks_left = wall_left(t0) * 1e9;
+    let mut res: Vec<Option<MipResult>> = vec![None; k];
+    // 値に `f` があれば (2026-12-04 から既定 `1f`)、成分を解き始める前に、解く成分 (代表) ごとに FJ2 を 1 回 (自然な単位: FJ2 が自分で止まるまで、外側の期限まで) 回し、
+    // 見つけた実行可能な点をその成分の暫定解 (成分の求解の開始解) にする。全成分にそろえば、その時点で全体の暫定解が組み上がる
+    // (時間切れで解いていない成分が残っても、全体の解を返せる)。これがないと、各成分の FJ は成分の求解の始めに解を出すのに、全体の暫定解は
+    // 最後の成分を解き始めるまでできない (cygnet の 1T 60 秒で 54.7 秒、analysis/hybrid_20261202 40 節)。新しい閾値なし。並べて解く `p` でも同じ
+    if val().is_some_and(|v| v.contains('f')) {
+        let tf = std::time::Instant::now();
+        let mut got = 0usize;
+        for &c in &order {
+            let left = wall_left(t0);
+            if left <= 0.0 {
+                break;
+            }
+            let sub = &comps[c].sub;
+            let seed = params.seed ^ 0xC0_5711_F1F0_0001 ^ (c as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+            let Some(x) = super::fj::fj2_search(sub, &sub.col_lo, &sub.col_up, left, seed, None).filter(|x| sub.is_feasible(x, 1e-6)) else { continue };
+            let z = sub.objective(&x);
+            cur(c);
+            if !params.submip {
+                super::record_incumbent(z);
+            }
+            res[c] = Some(MipResult { status: MipStatus::TimeLimit, x: Some(x), objective: Some(z), best_bound: f64::NEG_INFINITY, nodes: 0, lp_iterations: 0 });
+            got += 1;
+        }
+        if params.verbose {
+            eprintln!("MIP: COMPSPLIT f: FJ2 found solutions for {got} of {} components to solve ({:.2}s)", order.len(), tf.elapsed().as_secs_f64());
+        }
+    }
+    // 値に `r` があれば、先に全成分の根だけを解く (ノードの上限 0 = 根の処理を終えたら止める)。全成分の下界をそろえてから、残りの時間を
+    // 最適でない成分の木に配る (短い時間の上限で、どれかの成分が根を終えられずに下界が -inf になるのを避ける)
+    let root_first = val().is_some_and(|v| v.contains('r'));
+    // 段: 0 = 根だけ (`r` のとき)、1 = 全部 (根だけの段の後は、最適・実行不能でない成分)、2 = 1 で時間切れになった成分を前の暫定解から解き直す
+    let phases: &[u8] = if root_first { &[0, 1, 2] } else { &[1, 2] };
+    let _hard = HardScope::enter(hard);
+    let mut todo: Vec<usize> = order.clone();
+    let mut infeasible = false;
+    // 根だけの段の結果のまま (木を探していない) 成分
+    let mut root_only = vec![false; k];
+    // 根だけの段で一時停止している成分の求解 (落とすと止めの合図を出してスレッドの終わりを待つ)
+    let mut paused: Vec<Option<super::solver::PausedSubmip>> = (0..k).map(|_| None).collect();
+    for (round, &phase) in phases.iter().enumerate() {
+        if todo.is_empty() || infeasible {
+            break;
+        }
+        let node_limit = if phase == 0 { 0 } else { params.node_limit };
+        let starts: Vec<Option<Vec<f64>>> = todo.iter().map(|&c| res[c].as_ref().and_then(|r| r.x.clone())).collect();
+        let tr = std::time::Instant::now();
+        let out: Vec<(usize, MipResult, f64, f64)> = if par {
+            // 成分を並べて同時に解くときは、各スレッドの成分 ([`super::trace_inc_thread_cur`]) で受け取る
+            cur(usize::MAX);
+            let wsum: usize = todo.iter().map(|&c| size(c)).sum::<usize>().max(1);
+            let wall = wall_left(t0);
+            let items: Vec<(usize, f64, Option<Vec<f64>>)> = todo.iter().zip(starts).map(|(&c, st)| (c, ticks_left * size(c) as f64 / wsum as f64, st)).collect();
+            let sizes: Vec<usize> = todo.iter().map(|&c| size(c)).collect();
+            crate::simplex::par_components_dedicated(&items, &sizes, params.threads, |(c, b, st)| {
+                let _h = HardScope::enter(hard);
+                // 時間の上限は、この成分を解き始める時点の外側の残り (壁時計の安全網。止まる点は手間の予算 `b` で決まる)。段の始めの残り `wall` を
+                // そのまま渡すと、後から始まる成分 (スレッドより成分が多いとき) が外側の上限を越えた (cygnet の 4T・60 秒で 81 秒、
+                // analysis/hybrid_20261202 41 節)。時間の割合で決まる量の基準 (`tl_base`) は段の始めの残りのまま (スレッド数によらない)
+                let child = MipParams { time_limit: wall_left(t0), tl_base: wall, threads: 1, restarts: 0, cutoff: f64::INFINITY, node_limit, ..params };
+                // 1 スレッドの成分の求解の LP の設定 ([`super::solve_mip`] が 1 スレッドで置くものと同じ)
+                let prev = LpTls { race: 1, seq: crate::simplex::mip_lp::g5seq_on() }.install();
+                // 全体の暫定解の記録で、このスレッドの値がどの成分のものかを分かるようにする
+                super::trace_inc_thread_cur(*c);
+                let (r, used) = solve_child(&comps[*c].sub, child, Some(*b), st.clone());
+                record_comp(&r, params.submip);
+                super::trace_inc_thread_cur(usize::MAX);
+                prev.install();
+                (*c, r, used, *b)
+            })
+        } else {
+            let mut v = Vec::with_capacity(todo.len());
+            for (q, (&c, st)) in todo.iter().zip(starts).enumerate() {
+                let w_rest: usize = todo[q..].iter().map(|&d| size(d)).sum::<usize>().max(1);
+                // 根だけの段は残りの時間の全部を渡す (根を終えたら一時停止して次の成分へ。小さい順なので大きい成分ほど後になる)。
+                // 大きさの比で分けると、根の LP の重い成分が根を終えられずに時間切れになり、下界が -inf になる (cygnet の 1T 60 秒)
+                // 根の中の時間の割合で決まる量 (カットのラウンド・ヒューリスティクスの取り分。`MipParams::frac_tl`) は大きさの比の分 `share` を基準にし、
+                // 期限だけを残りの全部にする (期限まで全部を基準にすると、根の処理がその分だけ伸び、後の成分に時間が残らない)
+                let share = wall_left(t0) * size(c) as f64 / w_rest as f64;
+                // 値に `w` があれば根だけの段に残りの全部を渡す (親の (ii)。根の重い成分が先に時間を使い切り、後の成分に何も残らないことがある:
+                // cygnet の 1T 60 秒では 6 成分のうち 2 つしか根に入れず、暫定解もそろわなかった。analysis/components_20261201)
+                let whole = val().is_some_and(|v| v.contains('w'));
+                let budget = if phase == 0 && whole { wall_left(t0) } else { share };
+                let child = MipParams { time_limit: budget, tl_base: if whole { share } else { budget }, restarts: 0, cutoff: f64::INFINITY, node_limit, ..params };
+                // 根だけの段は一時停止できる形で解き (根の処理を終えて木に入るところで止まって待つ)、次の段はその続きから解く
+                // (根の LP・カット・暫定解を持ったまま。解き直すと根の処理を繰り返す)
+                cur(c);
+                let (r, used) = if phase == 0 {
+                    let (h, link) = spawn_resumable(&comps[c].sub, child, st);
+                    match link.wait() {
+                        Some(r) => {
+                            paused[c] = Some(super::solver::PausedSubmip {
+                                handle: Some(h),
+                                link,
+                                ctl: None,
+                                node_limit: 0,
+                                nodes: r.nodes,
+                                iters: r.lp_iterations,
+                                objective: r.objective,
+                                nfree: 0,
+                                nint: 0,
+                                at: std::time::Instant::now(),
+                                parallel: false,
+                            });
+                            (r, 0.0)
+                        }
+                        None => (h.join().unwrap_or_else(|e| std::panic::resume_unwind(e)), 0.0),
+                    }
+                } else if let Some(ps) = paused[c].take() {
+                    let cmd = super::solver::ResumeCmd { node_limit: params.node_limit, secs: budget, cutoff: f64::INFINITY, iters: 0, tag: None };
+                    // 再開の結果のノード数・反復は根からの通算なので、根だけの段の分を引く (合わせるときに足し直す)
+                    let (n0, i0) = res[c].as_ref().map_or((0, 0), |r| (r.nodes, r.lp_iterations));
+                    match ps.resume(cmd) {
+                        Some(r) => (MipResult { nodes: r.nodes.saturating_sub(n0), lp_iterations: r.lp_iterations.saturating_sub(i0), ..r }, 0.0),
+                        None => (res[c].clone().expect("the paused component has a result"), 0.0),
+                    }
+                } else {
+                    solve_child(&comps[c].sub, child, None, st)
+                };
+                record_comp(&r, params.submip);
+                let stop = r.status == MipStatus::Infeasible;
+                v.push((c, r, used, budget));
+                if stop {
+                    break;
+                }
+            }
+            v
+        };
+        for (c, r, used, budget) in out {
+            ticks_left = (ticks_left - used).max(0.0);
+            user_log!(
+                "Component {c} ({} columns, {} rows, round {}): {:?} objective {:?} bound {:e} nodes {} (budget {:.3e}{})",
+                comps[c].sub.n,
+                comps[c].sub.m,
+                round + 1,
+                r.status,
+                r.objective,
+                r.best_bound,
+                r.nodes,
+                budget,
+                if par { " ticks" } else { " s" }
+            );
+            infeasible |= r.status == MipStatus::Infeasible;
+            root_only[c] = phase == 0;
+            res[c] = Some(merge(res[c].take(), r));
+        }
+        if params.verbose {
+            eprintln!("MIP: COMPSPLIT: round {} done in {:.2}s", round + 1, tr.elapsed().as_secs_f64());
+        }
+        // 次の段: 根だけの段の後は最適・実行不能・非有界でない成分の全部、全部の段の後は時間切れの成分 (新しい閾値はない: 残りの時間を
+        // その成分の大きさの比で分ける)
+        todo = order
+            .iter()
+            .copied()
+            .filter(|&c| {
+                res[c].as_ref().is_some_and(|r| {
+                    if phase == 0 {
+                        matches!(r.status, MipStatus::NodeLimit | MipStatus::TimeLimit | MipStatus::NotSolved)
+                    } else {
+                        r.status == MipStatus::TimeLimit
+                    }
+                })
+            })
+            .collect();
+        if wall_left(t0) <= 0.0 || (par && ticks_left <= 0.0) {
+            break;
+        }
+    }
+    // 根だけの段で止めたまま時間が尽きた成分は、ノードの上限ではなく時間切れとして扱う
+    for c in 0..k {
+        if root_only[c] {
+            if let Some(r) = res[c].as_mut().filter(|r| r.status == MipStatus::NodeLimit) {
+                r.status = MipStatus::TimeLimit;
+            }
+        }
+    }
+    // 写しに代表の解を写す。写した解が写した先で実行可能でなければ、その成分を残りの時間で解く
+    if !infeasible {
+        for d in 0..k {
+            let Some((rep, map)) = &iso[d] else { continue };
+            let Some(r) = res[*rep].clone() else { continue };
+            let mut rd = r.clone();
+            rd.nodes = 0;
+            rd.lp_iterations = 0;
+            if let Some(x) = &r.x {
+                let mut y = vec![0.0; comps[d].sub.n];
+                for (t, &v) in x.iter().enumerate() {
+                    y[map[t]] = v;
+                }
+                if comps[d].sub.is_feasible(&y, 1e-6) {
+                    rd.objective = Some(comps[d].sub.objective(&y));
+                    rd.x = Some(y);
+                } else {
+                    if params.verbose {
+                        eprintln!("MIP: COMPSPLIT: the copied solution is infeasible in component {d}; solving it separately");
+                    }
+                    let left = wall_left(t0);
+                    let child = MipParams { time_limit: left, tl_base: left, restarts: 0, cutoff: f64::INFINITY, ..params };
+                    cur(d);
+                    rd = solve_child(&comps[d].sub, child, None, None).0;
+                }
+            }
+            res[d] = Some(rd);
+        }
+    }
+    super::trace_inc_comp(0.0, None);
+    Some(combine(p, &comps, res, constant, t0))
+}
+
+/// 成分の求解の結果の値を、その成分の値として全体の暫定解の記録 ([`super::record_incumbent`]) に入れる (今の成分は呼び出し側が置いたもの)。
+/// 前処理だけで閉じた成分などは成分の求解の中で暫定解を記録しないことがあり、そのままでは全成分がそろわず、全体の値が段の終わりまで
+/// 記録されなかった (supportcase12 の 318 成分、analysis/hybrid_20261202 40 節)
+fn record_comp(r: &MipResult, submip: bool) {
+    if let (Some(z), false) = (r.objective, submip) {
+        super::record_incumbent(z);
+    }
+}
+
+/// 成分を 1 つ解く (中では分け直さない)。`ticks` があればその手間を期限にする ([`crate::ticks::with_budget`])。`start` は最初の暫定解
+/// (成分の空間。[`super::RESTART_SOL`] で渡す)。返す 2 つ目の値は使った手間
+fn solve_child(sub: &MipProblem, child: MipParams, ticks: Option<f64>, start: Option<Vec<f64>>) -> (MipResult, f64) {
+    let _g = ChildScope::enter();
+    if let Some(x) = start {
+        super::RESTART_SOL.with(|s| *s.borrow_mut() = Some(x));
+    }
+    let t0 = crate::ticks::total();
+    let r = match ticks {
+        Some(b) => crate::ticks::with_budget(b, || super::solve_problem(sub, child, true)),
+        None => super::solve_problem(sub, child, true),
+    };
+    (r, crate::ticks::total() - t0)
+}
+
+/// 基底のない LP の求解のスレッドローカルの設定 (同時実行の本数、1 スレッドの二段解法 → 内点法の順)
+#[derive(Clone, Copy)]
+struct LpTls {
+    race: usize,
+    seq: bool,
+}
+
+impl LpTls {
+    fn current() -> Self {
+        let race = crate::simplex::mip_lp::cold_race_threads();
+        let seq = crate::simplex::mip_lp::set_seq_ipm(false);
+        crate::simplex::mip_lp::set_seq_ipm(seq);
+        LpTls { race, seq }
+    }
+
+    /// このスレッドに置き、前の値を返す
+    fn install(self) -> Self {
+        LpTls { race: crate::simplex::mip_lp::set_cold_race_threads(self.race), seq: crate::simplex::mip_lp::set_seq_ipm(self.seq) }
+    }
+}
+
+/// 成分を一時停止できる形で別のスレッドで解き始める (根だけの段、[`super::solver::spawn_resumable_submip`] と同じ受け渡し)。
+/// ノードの上限で一時停止すると、呼び出し側の [`super::solver::ResumeParent::wait`] にその時点の結果 (成分の空間) が届く。
+/// 打ち切りのトークン・期限・止める合図と、今のスレッド数の rayon のプールを引き継ぐ (利用者向けのログはこのスレッドからは出ない)
+fn spawn_resumable(sub: &MipProblem, child: MipParams, start: Option<Vec<f64>>) -> (std::thread::JoinHandle<MipResult>, super::solver::ResumeParent) {
+    let sub = sub.clone();
+    let token = crate::cancel::current();
+    let deadline = crate::cancel::deadline();
+    let ih = crate::cancel::inherit();
+    let threads = rayon::current_num_threads().max(1);
+    // 基底のない LP の同時実行の本数と、1 スレッドの二段解法 → 内点法の順 (G5SEQ) はスレッドローカル ([`super::solve_mip`] が置く) なので引き継ぐ。
+    // 引き継がないと別のスレッドの成分の根の LP が二段解法だけになり、cygnet の成分は根の LP が終わらなかった
+    let lp_tls = LpTls::current();
+    let hard = HARD_DL.with(|d| d.get());
+    let (link, parent) = super::solver::resume_link();
+    let h = std::thread::Builder::new()
+        .name("enomoto-comp".into())
+        .spawn(move || {
+            let run = move || {
+                crate::cancel::with_deadline(deadline, || {
+                    crate::cancel::with_token(token, || {
+                        ih.run(|| {
+                            let _g = ChildScope::enter();
+                            let _h = HardScope::enter(hard);
+                            lp_tls.install();
+                            if let Some(x) = start {
+                                super::RESTART_SOL.with(|s| *s.borrow_mut() = Some(x));
+                            }
+                            COMP_LINK.with(|s| *s.borrow_mut() = Some(link));
+                            let r = super::solve_problem(&sub, child, true);
+                            // 取り出されなかった合図を落とし、呼び出し側の待ちを終わらせる
+                            COMP_LINK.with(|s| *s.borrow_mut() = None);
+                            r
+                        })
+                    })
+                })
+            };
+            match rayon::ThreadPoolBuilder::new().num_threads(threads).thread_name(|j| format!("enomoto-comp-{j}")).build() {
+                Ok(pool) => pool.install(run),
+                Err(_) => run(),
+            }
+        })
+        .expect("failed to spawn a component thread");
+    (h, parent)
+}
+
+/// 同じ成分を 2 回解いた結果を合わせる (下界は大きい方、暫定解は良い方。2 回目が最適・実行不能ならそれ)。
+fn merge(old: Option<MipResult>, new: MipResult) -> MipResult {
+    let Some(old) = old else { return new };
+    if matches!(new.status, MipStatus::Optimal | MipStatus::Infeasible | MipStatus::Unbounded | MipStatus::InfeasibleOrUnbounded) {
+        return MipResult { nodes: old.nodes + new.nodes, lp_iterations: old.lp_iterations + new.lp_iterations, ..new };
+    }
+    let take_new = match (old.objective, new.objective) {
+        (_, None) => false,
+        (None, Some(_)) => true,
+        (Some(a), Some(b)) => b < a,
+    };
+    let (x, objective) = if take_new { (new.x, new.objective) } else { (old.x, old.objective) };
+    MipResult { status: new.status, x, objective, best_bound: old.best_bound.max(new.best_bound), nodes: old.nodes + new.nodes, lp_iterations: old.lp_iterations + new.lp_iterations }
+}
+
+/// 成分ごとの結果から全体の結果を作る (解いていない成分は `None`)。
+fn combine(p: &MipProblem, comps: &[Comp], res: Vec<Option<MipResult>>, constant: f64, t0: std::time::Instant) -> MipResult {
+    let nodes = res.iter().flatten().map(|r| r.nodes).sum();
+    let lp_iterations = res.iter().flatten().map(|r| r.lp_iterations).sum();
+    let st = |s: MipStatus| res.iter().flatten().any(|r| r.status == s);
+    let all_x = res.iter().all(|r| r.as_ref().is_some_and(|r| r.x.is_some()));
+    let status = if st(MipStatus::Infeasible) {
+        MipStatus::Infeasible
+    } else if st(MipStatus::InfeasibleOrUnbounded) {
+        MipStatus::InfeasibleOrUnbounded
+    } else if st(MipStatus::Unbounded) {
+        if all_x {
+            MipStatus::Unbounded
+        } else {
+            MipStatus::InfeasibleOrUnbounded
+        }
+    } else if res.iter().all(|r| r.as_ref().is_some_and(|r| r.status == MipStatus::Optimal)) {
+        MipStatus::Optimal
+    } else if st(MipStatus::TimeLimit) || res.iter().any(|r| r.is_none()) {
+        MipStatus::TimeLimit
+    } else if st(MipStatus::NodeLimit) {
+        MipStatus::NodeLimit
+    } else {
+        MipStatus::NotSolved
+    };
+    let mut out = MipResult { status, x: None, objective: None, best_bound: f64::NEG_INFINITY, nodes, lp_iterations };
+    match status {
+        MipStatus::Infeasible => {
+            out.best_bound = f64::INFINITY;
+        }
+        MipStatus::Unbounded | MipStatus::InfeasibleOrUnbounded => {}
+        _ => {
+            out.best_bound = constant + res.iter().map(|r| r.as_ref().map_or(f64::NEG_INFINITY, |r| r.best_bound)).sum::<f64>();
+            if all_x {
+                let mut x: Vec<f64> = p.col_lo.clone();
+                for (c, r) in res.iter().enumerate() {
+                    let xc = r.as_ref().and_then(|r| r.x.as_ref()).expect("all components have a solution");
+                    for (t, &j) in comps[c].cols.iter().enumerate() {
+                        x[j] = xc[t];
+                    }
+                }
+                if p.is_feasible(&x, 1e-6) {
+                    let z = p.objective(&x);
+                    out.best_bound = out.best_bound.min(z);
+                    out.objective = Some(z);
+                    out.x = Some(x);
+                } else {
+                    eprintln!("MIP: COMPSPLIT: the combined solution is infeasible in the presolved problem (dropped)");
+                    if out.status == MipStatus::Optimal {
+                        out.status = MipStatus::NotSolved;
+                    }
+                }
+            } else if out.status == MipStatus::Optimal {
+                out.status = MipStatus::NotSolved;
+            }
+        }
+    }
+    {
+        user_log!("Components: combined {:?} objective {:?} bound {:e} nodes {} ({:.2}s)", out.status, out.objective, out.best_bound, out.nodes, t0.elapsed().as_secs_f64());
+    }
+    out
+}

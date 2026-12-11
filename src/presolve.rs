@@ -32,6 +32,7 @@ pub mod dualtightineq;
 pub mod dualpropagate;
 pub mod foldfixed;
 pub mod forcingcol;
+pub mod fmelim;
 pub mod slackcol;
 pub mod freevar;
 pub mod ineqsingleton;
@@ -97,6 +98,28 @@ fn round_int_bounds(lb: &mut [f64], ub: &mut [f64]) -> bool {
     bad
 }
 
+thread_local! {
+    /// 試作 `ENOMOTO_MIP_FMELIM` ([`fmelim`]) を回してよいか。外側の最初の解き (再スタート・部分問題・成分でない) の最初の前処理の
+    /// 呼び出しの間だけ `true` (呼び出し側 `mip::solve_problem_inner` が立てて下ろす。analysis/fmelim_20261211 の 6 節)
+    static FMELIM_ALLOWED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// この解きの最初の前処理で [`fmelim`] が列を 1 本以上消したか ([`fmelim_fired`]。外側の最初の解きの前処理を始めるときに下ろす)
+    static FMELIM_FIRED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// [`FMELIM_ALLOWED`] を立てる・下ろす。立てるとき (外側の最初の解きの最初の前処理) は [`FMELIM_FIRED`] も下ろす。
+pub(crate) fn set_fmelim_allowed(on: bool) {
+    FMELIM_ALLOWED.with(|c| c.set(on));
+    if on {
+        FMELIM_FIRED.with(|c| c.set(false));
+    }
+}
+
+/// この解きで [`fmelim`] が列を消したか (段 3: 消したときだけ、プロービングの後のかけ直しを行の減りの見込みで止める
+/// `mip::represolve_after_probe` の `PRR_PRECHECK` を使う。analysis/fmelim_20261211 の 7 節)。
+pub(crate) fn fmelim_fired() -> bool {
+    FMELIM_FIRED.with(|c| c.get())
+}
+
 /// 整数最適化用の前処理: 整数列の印 `is_int` を付けて [`run_extended`] を実行する。スケーリングはしない
 /// (整数列の列スケールは 1 でなければならないため)。双対の議論に基づく縮約 (dualpropagate、
 /// ineqsingleton、forcingcol) は整数最適化では正しくないので行わない (forcingcol は主問題の議論なので
@@ -130,11 +153,46 @@ fn dbg_skip(name: &str) -> bool {
 }
 
 pub(crate) fn infeas_tol(base: f64, scale: f64) -> f64 {
-    if tunable!("ENOMOTO_T_PRESOLVE_REL_TOL", crate::params::presolve::PRESOLVE_REL_TOL, usize) != 0 && scale.is_finite() {
+    let tol = if tunable!("ENOMOTO_T_PRESOLVE_REL_TOL", crate::params::presolve::PRESOLVE_REL_TOL, usize) != 0 && scale.is_finite() {
         base * (1.0 + scale.abs())
     } else {
         base
+    };
+    if SUBMIP_FEAS_TOL.with(|f| f.get()) {
+        tol.max(crate::mip::domain::FEASTOL)
+    } else {
+        tol
     }
+}
+
+thread_local! {
+    /// [`SubmipFeasTolScope`] の中 (サブ MIP の前処理) か
+    static SUBMIP_FEAS_TOL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// `ENOMOTO_MIP_SUBMIP_FEASTOL` (既定、`=0` で以前の動き): サブ MIP の求解の間は、前処理の実行不能の判定 ([`infeas_tol`]) を
+/// MIP の実行可能性の許容誤差 ([`crate::mip::domain::FEASTOL`] = 1e-6) より厳しくしない。許容誤差の内の破れは実行不能とせず、
+/// 強制行・境界の交差の固定として扱う (サブ MIP の解は元の問題で確かめてから使う)。
+/// momentum1 では外側の前処理 (プロービングの後の代入) が `-x + 2 y + 0.027 z <= -2e-9` のような許容誤差の大きさの右辺を作り、
+/// 連続列の下限が 2e-9 になる。根の被約費用・locks などのサブ MIP が y を 0、x を下限に固定すると、行 `x <= 5.98 y` の破れ 2e-9 を
+/// 相対 1e-9 の判定が実行不能とし、根の大近傍探索のサブ MIP が 4 種とも 0.02 秒で解なしになっていた
+/// (SCIP はこのサブ MIP で 115670 を出す。analysis/primalgap_20261121/)
+pub(crate) struct SubmipFeasTolScope(bool);
+
+impl SubmipFeasTolScope {
+    pub(crate) fn enter() -> Self {
+        SubmipFeasTolScope(SUBMIP_FEAS_TOL.with(|f| f.replace(true)))
+    }
+}
+
+impl Drop for SubmipFeasTolScope {
+    fn drop(&mut self) {
+        SUBMIP_FEAS_TOL.with(|f| f.set(self.0));
+    }
+}
+
+pub(crate) fn submip_feastol_on() -> bool {
+    env_def!("ENOMOTO_MIP_SUBMIP_FEASTOL", "1").is_some()
 }
 
 /// モデルの変数・制約から `(A, b, G, h)` を組み立てる。
@@ -370,6 +428,7 @@ impl ExtendedPresolveResult {
 
 /// [`ExtendedPresolveResult::postsolve_log`] の 1 ステップ。
 /// 2 種類の消去を 1 本の時系列に並べ、逆順 1 パスで戻せるようにする。
+#[derive(Clone)]
 pub enum PostsolveStep {
     /// 線形代入 (他変数の値から消去変数を計算する。[`colsingleton::Substitution::value`])。
     Sub(colsingleton::Substitution),
@@ -383,6 +442,16 @@ pub enum PostsolveStep {
 }
 
 impl PostsolveStep {
+    /// この段で値の決まり方が変わる列 (消去した列と、平行列の併合で残した列。残した列は 2 列の和の意味になる)
+    pub fn cols(&self) -> Vec<usize> {
+        match self {
+            PostsolveStep::Sub(sub) => vec![sub.var],
+            PostsolveStep::ParallelCol(sub) => vec![sub.var, sub.kept],
+            PostsolveStep::Forcing(fc) => vec![fc.var],
+            PostsolveStep::Slack(sc) => vec![sc.var],
+        }
+    }
+
     /// 後処理を 1 段適用する (ログを逆順に適用する呼び出し側が使う)。
     pub fn apply(&self, x: &mut [f64]) {
         match self {
@@ -482,14 +551,12 @@ pub fn run_extended(
     let (mut a, mut g, mut b, mut h, mut c) = timed_step!("scaling::apply", scaling::apply(&sc, a, g, b, h, c));
 
     // 等式の冗長行削除をどこで行うか (`ENOMOTO_REDEQ_MODE`):
-    //   0 = ここで完全版 (重複 + 階数判定) を実行。ブロック分解の辺フィルタ用に
-    //       伝播前の上下限を渡す (緩い上下限でも安全)。
+    //   0 = ここで完全版 (重複 + 階数判定) を実行。
     //   1 = (既定) ここでは重複行の削除のみ、階数判定は行わない。
     //   2 = ここでは重複のみ、ラウンドループ後の縮小した A で階数判定を 1 回行う。
     let redeq_mode = tunable!("ENOMOTO_REDEQ_MODE", REDEQ_MODE, usize);
     let (na, nb) = if redeq_mode == 0 {
-        let (pre_lb, pre_ub) = propagate::extract_bounds_only(n, &g, &h);
-        timed_step!("reduce_equalities", redundancy::reduce_equalities(&a, &b, n, &pre_lb, &pre_ub))
+        timed_step!("reduce_equalities", redundancy::reduce_equalities(&a, &b, n))
     } else {
         timed_step!("reduce_equalities(dedupe)", redundancy::dedupe_equalities(&a, &b, n))
     };
@@ -613,10 +680,22 @@ pub fn run_extended(
     let mut stop_reason = "cap";
     // 実行した外側ラウンド数 (表示用)。
     let mut rounds_done = 0usize;
+    // 試作 `ENOMOTO_MIP_FACTOR` の比べ先 ([`crate::mip::premarg`]): 回りごとの (手間, 外した非零) を記録する (回りの前後の非零の差、
+    // 手間は回りの作業量 `work_used` の差を前処理の単位 ([`crate::ticks::PRE`]) の重みで)
+    let pm_on = crate::mip::premarg::is_on();
+    // 最初の回りは前の非零を回りの中と同じ表し方 (G の分離形式) で数えられないので記録せず、2 回り目からその前の回りの終わりと比べる
+    let mut pm_prev: Option<(usize, usize)> = None;
     // 外側ラウンドループ。
     for round_idx in 0..max_rounds {
         if work_used >= work_budget {
             stop_reason = "budget";
+            break;
+        }
+        // 整数最適化の前処理 (`run_extended_mip`) では、2 回り目から回りの始めで前処理の期限・止めの合図を見る ([`crate::mip::presolve_stop`])。
+        // 回りの境で止めるので、手間の予算で止めたときと同じく、そこまでの縮約は整ったまま使える。手間の予算だけでは、非零 2733 万の
+        // square47 で 1 回りが長く、期限の後も回っていた (analysis/hybrid_20261202 35 節)
+        if round_idx > 0 && INT_MASK.with(|m| m.borrow().is_some()) && crate::mip::presolve_stop() {
+            stop_reason = "deadline";
             break;
         }
         rounds_done = round_idx + 1;
@@ -740,11 +819,17 @@ pub fn run_extended(
 
         debug_presolve_dump(round_idx, "opp", &lb, &ub);
         // 双対による固定: 目的係数の向きを妨げる行がない変数を上下限に固定する。
-        let fixes = if dbg_skip("dualfix") { Vec::new() } else { timed_step!("dualfix", dualfix::fix_by_lock_count(n, &a, &cur_real_rows, &c, &lb, &ub)) };
+        let mut fixes = if dbg_skip("dualfix") { Vec::new() } else { timed_step!("dualfix", dualfix::fix_by_lock_count(n, &a, &cur_real_rows, &c, &lb, &ub)) };
         // 診断 `ENOMOTO_DEBUG_DUALFIX`: 固定した列と値・費用
         if env_str!("ENOMOTO_DEBUG_DUALFIX").is_some() && !fixes.is_empty() {
             eprintln!("DUALFIX: round {round_idx} int_mask {} fixes {:?}", int_mask().is_some(), fixes.iter().map(|&(j, v)| (j, v, c[j])).collect::<Vec<_>>());
         }
+        crate::mip::knowscope::dom_fix(1, n, &fixes, |j| c[j] == 0.0);
+        // Dom-1 の備え (`ENOMOTO_MIP_DOMSYM`、既定で使う): MIP の再スタートの前処理では、費用 0 の列の双対の固定 (目的値を変えずに代表を選ぶ固定) を
+        // 動的な orbitope の列に当てない (analysis/knowstore_20261208 の 8 節)。費用が 0 でない列の固定は、どの最適解も満たすので当ててよい
+        crate::mip::knowscope::domsym_filter(1, &mut fixes, |j| c[j] == 0.0);
+        crate::mip::symkeep::note_dom(1, n, &fixes, |j| c[j] == 0.0);
+        crate::mip::symkeep::filter_dom(n, &mut fixes);
         for &(j, value) in &fixes {
             lb[j] = value;
             ub[j] = value;
@@ -798,6 +883,37 @@ pub fn run_extended(
         }
 
         debug_presolve_dump(round_idx, "slack", &lb, &ub);
+        // 試作 `ENOMOTO_MIP_FMELIM` (既定では使わない、analysis/fmelim_20261211): 外側の最初の解きの最初の前処理の呼び出し
+        // (再スタートの前処理では回さない、[`set_fmelim_allowed`]) の、費用 0 の連続列を
+        // Fourier-Motzkin 消去で消す (HiGHS 1.16.0 の前処理の規則、[`fmelim`])。消した列は `[0, 0]` に固定し、後処理はスラック列と同じ形
+        // `ENOMOTO_MIP_FMELIM=all` なら以前の形 (どの前処理の呼び出しでも回す。段 1 の計測の形)
+        let fm_env = env_str!("ENOMOTO_MIP_FMELIM");
+        let fm_ok = fm_env.as_deref() == Some("all") || (fm_env.is_some() && FMELIM_ALLOWED.with(|c| c.get()));
+        if round_idx == 0 && int_mask().is_some() && fm_ok && !dbg_skip("fmelim") {
+            let mut in_eq = vec![false; n];
+            for i in 0..a.nrows() {
+                for (j, v) in crate::sparse::csr_row_iter(&a, i) {
+                    if v != 0.0 {
+                        in_eq[j] = true;
+                    }
+                }
+            }
+            let (recs, st) = timed_step!("fmelim", fmelim::eliminate(n, &in_eq, &mut cur_real_rows, &mut cur_real_rhs, &c, &lb, &ub, &|j| is_int_col(j)));
+            if env_str!("ENOMOTO_DEBUG_FMELIM").is_some() {
+                eprintln!(
+                    "FMELIM: columns {} rows removed {} added {} nonzeros {} -> {}",
+                    st.cols, st.rows_removed, st.rows_added, st.nnz_before, st.nnz_after
+                );
+            }
+            if st.cols > 0 {
+                FMELIM_FIRED.with(|c| c.set(true));
+            }
+            for s in recs {
+                lb[s.var] = 0.0;
+                ub[s.var] = 0.0;
+                postsolve_log.push(PostsolveStep::Slack(s));
+            }
+        }
         // 双対実行可能性の伝播による 2 つの縮小 (`dualpropagate`):
         // 全最適解で等号成立する不等式行を等式系へ昇格し、被約費用の符号が確定する列を固定する。
         if dualpropagate_active && int_mask().is_none() && tunable!("ENOMOTO_T_DUALPROPAGATE", crate::params::presolve::DUALPROPAGATE, usize) != 0 && !dbg_skip("dualpropagate") {
@@ -908,6 +1024,8 @@ pub fn run_extended(
             let ar = a.as_ref();
             (0..ar.nrows()).all(|i| !ar.col_indices_of_row_raw(i).is_empty()) && ar.col_indices().iter().all(|&j| !is_fixed(j))
         };
+        // A の行ごとの右辺の丸め誤差の尺度 (畳み込んだ直後の最初の行シングルトンだけが使う。[`rowsingleton::fix_singleton_equalities`])
+        let mut a_fold_scale: Option<Vec<f64>> = None;
         if !a_noop {
             let a_rows: Vec<Vec<(usize, f64)>> = csr_rows(&a);
             let fold_a = timed_step!("foldfixed(A)", foldfixed::fold_fixed_columns(&a_rows, &b, &lb, &ub, RowSense::Eq));
@@ -916,6 +1034,7 @@ pub fn run_extended(
             }
             a = csr_from_rows(&fold_a.rows, n);
             b = fold_a.rhs;
+            a_fold_scale = Some(fold_a.scale);
         }
 
         // G の多変数行に対して foldfixed が何もしないか。
@@ -936,13 +1055,18 @@ pub fn run_extended(
         let mut inner_prev_signature: Option<(usize, usize)> = None;
         for inner_idx in 0..inner_rounds.max(1) {
             // 行シングルトン: 1 変数だけの等式行からその変数を固定する。
-            let rs = timed_step!("rowsingleton", rowsingleton::fix_singleton_equalities(n, &a, &b, &lb, &ub));
+            let rs_scale = if inner_idx == 0 { a_fold_scale.as_deref() } else { None };
+            let rs = timed_step!("rowsingleton", rowsingleton::fix_singleton_equalities(n, &a, &b, &lb, &ub, rs_scale));
             if rs.infeasible {
                 return extended_infeasible(sc, a, b, c, n);
             }
             for &(j, value) in &rs.fixes {
                 lb[j] = value;
                 ub[j] = value;
+            }
+            for &(j, lo, up) in &rs.bounds {
+                lb[j] = lo;
+                ub[j] = up;
             }
             if round_int_bounds(&mut lb, &mut ub) {
                 return extended_infeasible(sc, a, b, c, n);
@@ -1304,6 +1428,13 @@ pub fn run_extended(
         // このラウンドの伝播以外の段の作業量 (各段はほぼ非零数に比例する)。
         let round_nnz = a.compute_nnz() + if g_split { cur_real_rows.iter().map(|r| r.len()).sum::<usize>() } else { g.compute_nnz() } + n;
         work_used = work_used.saturating_add(round_nnz);
+        if pm_on {
+            if let Some((nz0, w0)) = pm_prev {
+                let w = crate::ticks::weight(crate::ticks::PRE);
+                crate::mip::premarg::record("reduce_round", (work_used - w0) as f64 * w, nz0 as f64 - round_nnz as f64);
+            }
+            pm_prev = Some((round_nnz, work_used));
+        }
         if debug_rounds {
             let g_multi = if g_split {
                 cur_real_rows.len()
@@ -1354,12 +1485,7 @@ pub fn run_extended(
 
     if redeq_mode == 2 && a.nrows() > 0 {
         // 遅延した階数判定 (`REDEQ_MODE == 2`): 縮小済みの A に対して一次従属行を削除する。
-        // 現在の上下限はブロック分解の辺フィルタにだけ使う。
-        let (cur_lb, cur_ub) = match &carry {
-            Some((_, _, clb, cub)) => (clb.clone(), cub.clone()),
-            None => propagate::extract_bounds_only(n, &g, &h),
-        };
-        let (na, nb) = timed_step!("reduce_equalities(post)", redundancy::reduce_equalities(&a, &b, n, &cur_lb, &cur_ub));
+        let (na, nb) = timed_step!("reduce_equalities(post)", redundancy::reduce_equalities(&a, &b, n));
         a = na;
         b = nb;
     }
@@ -1630,6 +1756,29 @@ fn presolve_output_hash(a: &FaerCsr, b: &[f64], g: &FaerCsr, h: &[f64], c: &[f64
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// [`PostsolveStep::cols`] が、後処理の 1 段が値を書く列をすべて含む (知識の倉庫の写し `know::rebase` は、これに出ない列の値が
+    /// 尺度 d の掛け算だけで戻ると仮定する)。どの段も、`cols` に出ない列の値を変えない
+    #[test]
+    fn postsolve_step_cols_cover_written_columns() {
+        let steps = vec![
+            PostsolveStep::Sub(colsingleton::Substitution { var: 1, terms: vec![(0, 2.0), (3, -1.0)], rhs: 5.0, coeff: 4.0 }),
+            PostsolveStep::ParallelCol(parallelcols::Substitution { var: 2, kept: 4, s: 3.0, var_lb: 0.0, var_ub: 2.0, kept_lb: -1.0 }),
+            PostsolveStep::Forcing(forcingcol::ForcingCol { var: 5, lb: 0.0, ub: f64::INFINITY, rows: vec![(vec![(0, 1.0), (3, 1.0)], 4.0, -1.0)], int: false }),
+            PostsolveStep::Slack(slackcol::SlackCol { var: 6, lb: 0.0, ub: 3.0, rows: vec![(vec![(0, 1.0)], 2.0, 1.0)] }),
+        ];
+        for st in &steps {
+            let x0 = vec![0.5, 1.5, 0.25, 2.0, 3.0, 0.75, 1.25];
+            let mut x = x0.clone();
+            st.apply(&mut x);
+            let c = st.cols();
+            for j in 0..x.len() {
+                if !c.contains(&j) {
+                    assert_eq!(x[j], x0[j], "列 {j} は cols に出ないのに値が変わった");
+                }
+            }
+        }
+    }
 
     /// 整数最適化の前処理の入口 ([`run_extended_mip`]) が、余裕の残る行を強制行とみなして実行可能な問題を実行不能と
     /// しない (h80x6320d の再スタート 2 の問題と同じ形、`analysis/presolve_infeasible_20261101.md`)。

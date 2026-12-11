@@ -4,9 +4,13 @@
 各辺 (u, v) に連続のフロー x (容量 cap) と、固定費の 0-1 変数 y (x <= cap * y) を持たせる
 (一部の辺は固定費なし)。節点ごとに流入 - 流出 = 需要 (供給は負)。
 """
-import random, sys, time
+import os, random, sys, time
 import highspy
-from enomoto_solver import Model, Variable
+try:  # 比較先の highspy の版を 1 行出す (1.16.1 でなければ警告、scripts/highs_ver.py)。exec で読まれて __file__ がない・見つからないときは黙って飛ばす
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__))); import highs_ver; highs_ver.report()
+except (NameError, ImportError):
+    pass
+from enomoto_solver import Model
 
 inf = float("inf")
 
@@ -70,7 +74,7 @@ def highs(lp):
 
 def ours(lp):
     lo, up, c, it, rows, rlo, rup = lp
-    M = Model(); xs = [Variable(int if it[j] else float, lo[j], up[j]) for j in range(len(lo))]
+    M = Model(); xs = [M.add_variable(int if it[j] else float, lo[j], up[j]) for j in range(len(lo))]
     M.set_objective(sum((cc * x for cc, x in zip(c, xs)), 0.0 * xs[0]))
     for r, l, u in zip(rows, rlo, rup):
         e = sum(v * xs[j] for j, v in r)
@@ -81,7 +85,7 @@ def ours(lp):
                 M.add_constraint(e >= l)
             if u < inf:
                 M.add_constraint(e <= u)
-    s = M.solve(mip_rel_gap=1e-9)
+    s = M.solve(mip_rel_gap=1e-9, threads=int(os.environ.get("ENOMOTO_MIP_THREADS", "0") or 0) or None)
     return s.status, s.objective
 
 

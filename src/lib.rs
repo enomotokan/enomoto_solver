@@ -11,7 +11,7 @@
 //!   - `presolve` (+ `presolve/*`) — 前処理 (スケーリング、冗長行の除去、制約伝播、
 //!     各種の変数消去) と、その後処理 (消去した変数の値の復元)。
 //!   - `interior_point` (+ `qp`, `kkt`) — IP-PMM 内点法。既定では使われず、
-//!     `Model.solve(root_solver="interior")` を指定したときだけ呼ばれる。
+//!     `Model.solve(lp_solver="interior")` を指定したときだけ呼ばれる。
 //!   - `sparse` — 疎行列 (CSR/CSC)・疎ベクトル・疎アキュムレータなど疎データ構造の一式。
 //!   - `graph` — 二部マッチング・強連結成分分解などのグラフアルゴリズム。
 //!   - `params` — 閾値・許容誤差・反復上限などの調整用定数をすべて集約したもの。
@@ -88,9 +88,11 @@ macro_rules! user_log {
 mod cancel;
 mod graph;
 mod log;
+mod memguard;
 mod interior_point;
 mod mip;
 mod model;
+mod mps;
 mod params;
 mod phase_timing;
 mod presolve;
@@ -190,13 +192,56 @@ fn default_threads() -> usize {
     mip::default_threads()
 }
 
+/// この CPU が x86-64-v3 (AVX2・FMA・BMI1/2・LZCNT・MOVBE・F16C と、v2 の SSE3〜SSE4.2・POPCNT・CMPXCHG16B) を
+/// 実行時に使えるか。`is_x86_feature_detected!` は OS が AVX のレジスタを保存するか (OSXSAVE・XCR0) も見る。
+/// x86-64 以外では常に false。`__init__.py` がこれを見て、wheel に v3 向けの `_core_v3` があればそちらを読む
+/// (analysis/buildopt_20261122)。この関数のある .so 自体は基本の命令だけで作るので、どの CPU でも呼べる。
+#[pyfunction]
+fn cpu_x86_64_v3() -> bool {
+    #[cfg(target_arch = "x86_64")]
+    {
+        std::arch::is_x86_feature_detected!("sse3")
+            && std::arch::is_x86_feature_detected!("ssse3")
+            && std::arch::is_x86_feature_detected!("sse4.1")
+            && std::arch::is_x86_feature_detected!("sse4.2")
+            && std::arch::is_x86_feature_detected!("popcnt")
+            && std::arch::is_x86_feature_detected!("cmpxchg16b")
+            && std::arch::is_x86_feature_detected!("avx")
+            && std::arch::is_x86_feature_detected!("avx2")
+            && std::arch::is_x86_feature_detected!("bmi1")
+            && std::arch::is_x86_feature_detected!("bmi2")
+            && std::arch::is_x86_feature_detected!("fma")
+            && std::arch::is_x86_feature_detected!("f16c")
+            && std::arch::is_x86_feature_detected!("lzcnt")
+            && std::arch::is_x86_feature_detected!("movbe")
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    {
+        false
+    }
+}
+
+/// この .so を作ったときの命令の水準: AVX2・FMA・BMI2 を前提に作っていれば "x86-64-v3"、そうでなければ "base"
+/// (読み分けの確かめ用)。
+#[pyfunction]
+fn build_cpu_level() -> &'static str {
+    if cfg!(all(target_feature = "avx2", target_feature = "fma", target_feature = "bmi2")) {
+        "x86-64-v3"
+    } else {
+        "base"
+    }
+}
+
 /// Python 拡張モジュール `enomoto_solver._core` の初期化。`PyModel` クラスと
-/// `last_solve_events` を登録する。
+/// `last_solve_events` を登録し、`__version__` に Cargo.toml の版 (ビルドしたときの値) を入れる。
 #[pymodule]
 fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    m.add("__version__", env!("CARGO_PKG_VERSION"))?;
     m.add_class::<PyModel>()?;
     m.add_function(wrap_pyfunction!(last_solve_events, m)?)?;
     m.add_function(wrap_pyfunction!(max_threads, m)?)?;
     m.add_function(wrap_pyfunction!(default_threads, m)?)?;
+    m.add_function(wrap_pyfunction!(cpu_x86_64_v3, m)?)?;
+    m.add_function(wrap_pyfunction!(build_cpu_level, m)?)?;
     Ok(())
 }

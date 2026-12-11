@@ -15,6 +15,36 @@ use super::lp_api::MipLp;
 use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
+/// 診断 `ENOMOTO_MIP_FP_STATS` (analysis/fpsym_20261119/): Feasibility Pump の回数 (外側の求解ごと、全スレッドの和)。
+/// [呼んだ, 解を見つけた, 回した回 (pass), 伝播の丸めが矛盾で止まった回, 手間・時間で止まった回, 全部固定できたが解にならなかった回,
+///  終わり方: LP 解が整数, 伝播の丸めで解, 循環, 予算・時間, LP が最適で終わらない, 100 回, 矛盾した列の位置の千分率の和]
+pub(crate) static FP_STATS: [std::sync::atomic::AtomicU64; 13] = [const { std::sync::atomic::AtomicU64::new(0) }; 13];
+
+/// 診断 `ENOMOTO_MIP_FP3_STATS` (analysis/fpst3_20261129、振る舞いは変えない): FP の第 3 段の回数 (外側の求解ごと、全スレッドの和)。
+/// [主の求解で回した, 主で解を出した, 主のマイクロ秒, サブ MIP の中で回した, サブで解を出した, サブのマイクロ秒]
+pub(crate) static FP3_STATS: [std::sync::atomic::AtomicU64; 6] = [const { std::sync::atomic::AtomicU64::new(0) }; 6];
+
+/// `ENOMOTO_MIP_FP_STAGE3` の値 (2026-11-29 に `m` で既定化、`=0`・`off` で `None` = 第 3 段を回さない。analysis/fpst3_20261129)。
+/// FP が解を出さずに終わったら第 3 段を回す。`m` を含めば外側の求解だけで回す (サブ MIP の中では回さない)。`1` などはサブ MIP の中でも回す
+fn fp_stage3_val() -> Option<&'static str> {
+    env_def!("ENOMOTO_MIP_FP_STAGE3", "m")
+}
+
+/// `ENOMOTO_MIP_FP_STAGE3_LS` の値 (2026-11-29 に `a` で既定化、`=0`・`off` で `None` = 第 3 段をサブ MIP で解く。analysis/fpst3_20261129・
+/// analysis/fpstage3ls_20261125)。`a` = 丸めの点から FJ2・Local-MIP だけ、`b` = 局所探索で解がなければ残りの上限でサブ MIP
+fn fp_stage3_ls_val() -> Option<&'static str> {
+    env_def!("ENOMOTO_MIP_FP_STAGE3_LS", "a")
+}
+
+fn fp_stat(k: usize, v: u64) {
+    FP_STATS[k].fetch_add(v, std::sync::atomic::Ordering::Relaxed);
+}
+
+thread_local! {
+    /// 最後の [`Solver::propagate_rounding_from`] の終わり方 (0 = 全部固定, 1 = 矛盾, 2 = 手間・時間) と、矛盾した列の位置 (千分率)
+    static PR_LAST: std::cell::Cell<(u8, u64)> = const { std::cell::Cell::new((0, 0)) };
+}
+
 /// 列ごとの lock 数 (下げると違反しうる行の数, 上げると違反しうる行の数)。
 pub fn compute_locks(p: &MipProblem) -> Vec<(u32, u32)> {
     let mut locks = vec![(0u32, 0u32); p.n];
@@ -94,6 +124,8 @@ thread_local! {
     pub(super) static SUBMIP_CHILD: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     /// このスレッドで解いているサブ MIP の入れ子の深さ (元の問題は 0。[`Solver::solve_submip_problem`] で 1 つ増やす)。
     pub(super) static SUBMIP_DEPTH: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    /// `ENOMOTO_MIP_TREEFAST` の `z`: ZI round の行の活動量の作業用の配列 ([`Solver::zi_round`])
+    static ZI_ACT: std::cell::Cell<Vec<f64>> = const { std::cell::Cell::new(Vec::new()) };
     /// このスレッドで解いているサブ MIP では使わない `ENOMOTO_MIP_SUBMIP_HIGHS` の文字の印 ([`super::submip_hs_bit`] の和。
     /// `ENOMOTO_MIP_SUBMIP_HIGHS_TRIM`・`ENOMOTO_MIP_SUBMIP_HIGHS_RESTART`、[`Solver::hs_drop`])
     pub(super) static SUBMIP_HS_DROP: std::cell::Cell<u16> = const { std::cell::Cell::new(0) };
@@ -105,6 +137,12 @@ thread_local! {
     pub(super) static FJ_NOSOL_CAP: std::cell::Cell<f64> = const { std::cell::Cell::new(0.0) };
     /// 主のスレッドが暫定解を持ったら立つ印 (立てば `FJ_NOSOL_CAP` の延長をやめる)
     pub(super) static FJ_HAS_INC: std::cell::RefCell<Option<std::sync::Arc<std::sync::atomic::AtomicBool>>> = const { std::cell::RefCell::new(None) };
+    /// 試作 `ENOMOTO_MIP_T1MIX` ([`Solver::t1_fj_lmip_mix`]): [`fj_lmip_mix`] を、最後の改善 (始めからは始め) からこの秒数 (時計は
+    /// [`fj_lmip_mix`] と同じ) 良い解が出なければ打ち切る (0 = 使わない。並列の FJ のスレッドでは使わない)
+    pub(super) static MIX_STALL: std::cell::Cell<f64> = const { std::cell::Cell::new(0.0) };
+    /// 試作 `ENOMOTO_MIP_LSBOOST` の `g` (analysis/survey_20261202 の案 2): 主の暫定解の受け渡し箱 ((版, 解)、主が新しい暫定解を置く) と、
+    /// [`fj_lmip_mix`] の問題の空間への写しの列の尺度 (FJ_P3 の問題なら x / d。`None` なら同じ空間)
+    pub(super) static FJ_MAIN_INC: std::cell::RefCell<Option<MainIncBox>> = const { std::cell::RefCell::new(None) };
 }
 
 /// 主のスレッドが暫定解を持っているか (`FJ_HAS_INC`)。
@@ -112,6 +150,9 @@ thread_local! {
 fn lnsgrow_on() -> bool {
     env_str!("ENOMOTO_MIP_MEMBQ_LNSGROW").is_some()
 }
+
+/// [`FJ_MAIN_INC`] の中身
+pub(super) type MainIncBox = (std::sync::Arc<std::sync::Mutex<(u64, Vec<f64>)>>, Option<std::sync::Arc<Vec<f64>>>);
 
 fn main_has_incumbent() -> bool {
     // 試作 `ENOMOTO_MIP_TICKS` の `j` (時計を手間にしたスレッド): 主の暫定解の有無は時刻で変わるので見ない
@@ -133,6 +174,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
 
     /// 単純丸め。小数の整数列をすべて lock のない向きに丸められれば、その点を試す。
     pub(super) fn simple_rounding(&mut self, x: &[f64]) -> bool {
+        self.hs_run("simple_rounding", |s| s.simple_rounding_hs(x))
+    }
+
+    fn simple_rounding_hs(&mut self, x: &[f64]) -> bool {
         let mut y = x.to_vec();
         for j in 0..self.p.n {
             if !self.p.is_int[j] {
@@ -182,6 +227,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             in_order[j] = true;
         }
         all.extend((0..p.n).filter(|&j| p.is_int[j] && !in_order[j]));
+        PR_LAST.with(|c| c.set((0, 0)));
         let work0 = self.dom.debug_work();
         let work_cap = if self.objp.work_mult > 0 { self.objp.work_mult } else { 20 } * p.rows.iter().map(|r| r.len() as u64).sum::<u64>() + 1_000_000;
         for (cnt, &j) in all.iter().enumerate() {
@@ -190,6 +236,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             // 時間切れ、または伝播の手間 (非零数の 20 倍) を使い切ったら諦める
             if cnt % 64 == 0 && (self.time_up() || self.dom.debug_work() - work0 > work_cap) {
+                if ok {
+                    PR_LAST.with(|c| c.set((2, 0)));
+                }
                 ok = false;
                 if rounded.is_none() {
                     break;
@@ -213,7 +262,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let before = self.dom.stack_len();
             self.dom.tighten_lower(p, j, v);
             self.dom.tighten_upper(p, j, v);
-            if self.dom.propagate(p) {
+            if self.heur_propagate(before, 'r') {
                 if let Some(r) = rounded.as_deref_mut() {
                     r[j] = v;
                 }
@@ -231,7 +280,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             if v2 >= self.dom.lo[j] && v2 <= self.dom.up[j] {
                 self.dom.tighten_lower(p, j, v2);
                 self.dom.tighten_upper(p, j, v2);
-                if self.dom.propagate(p) {
+                if self.heur_propagate(before, 'r') {
                     if let Some(r) = rounded.as_deref_mut() {
                         r[j] = v2;
                     }
@@ -243,6 +292,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 self.dom.backtrack_to(p, before);
             }
             ok = false;
+            PR_LAST.with(|c| c.set((1, (1000 * cnt / all.len().max(1)) as u64)));
             if env_str!("ENOMOTO_MIP_DEBUG_RR").is_some() && rounded.is_none() {
                 let nfixed = (0..p.n).filter(|&k| p.is_int[k] && self.dom.lo[k] == self.dom.up[k]).count();
                 eprintln!("RR conflict at column {j} (target {t:.3}), {cnt} of {} integer columns processed, {nfixed} fixed", all.len());
@@ -293,6 +343,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// なくなったら残りの整数列を今の値に固定する。行き詰まったら直前の固定の次の候補に戻る (上限あり)。
     /// 全部固定できたら連続部分を LP で解いて試す。定義域と LP は戻す。
     pub(super) fn shift_and_propagate(&mut self) -> bool {
+        self.hs_run("shift_and_propagate", |s| s.shift_and_propagate_hs())
+    }
+
+    fn shift_and_propagate_hs(&mut self) -> bool {
         let p = self.p;
         let n = p.n;
         if !p.is_int.iter().any(|&b| b) {
@@ -399,7 +453,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     let v = rest.remove(0);
                     self.dom.tighten_lower(p, dj, v);
                     self.dom.tighten_upper(p, dj, v);
-                    if self.dom.propagate(p) {
+                    if self.heur_propagate(dpos, 'r') {
                         fixed = true;
                         break;
                     }
@@ -448,6 +502,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
 
     /// ランダム丸め: しきい値を乱数にして丸めた点を fix_and_propagate で試す (整数に近い列から固定)。
     pub(super) fn randomized_rounding(&mut self, x: &[f64], tries: usize) -> bool {
+        self.hs_run("randomized_rounding", |s| s.randomized_rounding_hs(x, tries))
+    }
+
+    fn randomized_rounding_hs(&mut self, x: &[f64], tries: usize) -> bool {
         let p = self.p;
         let mut order: Vec<usize> = (0..p.n).filter(|&j| p.is_int[j]).collect();
         order.sort_by(|&a, &b| {
@@ -556,6 +614,23 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// になったら反対側を試し、両側とも駄目なら前の決定に戻って反対側に変える (後戻り、最大
     /// `ENOMOTO_T_MIP_DIVE_BACKTRACKS` 回)。`budget` は LP 反復の上限。定義域と LP は戻す。
     pub(super) fn dive(&mut self, kind: DiveKind, budget: u64, search_bound: f64) -> bool {
+        let name = match kind {
+            DiveKind::Fractional => "dive fractional",
+            DiveKind::VectorLength => "dive vectorlength",
+            DiveKind::Coefficient => "dive coefficient",
+            DiveKind::Pseudocost => "dive pseudocost",
+            DiveKind::Guided => "dive guided",
+            DiveKind::Farkas => "dive farkas",
+            DiveKind::Conflict => "dive conflict",
+            _ => "dive other",
+        };
+        self.hs_run(name, |s| s.dive_hs(kind, budget, search_bound))
+    }
+
+    fn dive_hs(&mut self, kind: DiveKind, budget: u64, search_bound: f64) -> bool {
+        if kind == DiveKind::ObjPscost {
+            return self.obj_pscost_dive(budget);
+        }
         let p = self.p;
         let verbose = self.params.verbose && (self.nodes <= 1 || env_str!("ENOMOTO_MIP_DEBUG_DIVE").is_some());
         let cols = &p.cols;
@@ -566,6 +641,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 暫定解がない間は木の中でも根と同じだけ後戻りする
         let noinc = self.incumbent.is_none() && env_str!("ENOMOTO_MIP_NOINC_HEUR").is_some();
         let max_bt = if self.nodes <= 1 || noinc { tunable!("ENOMOTO_T_MIP_DIVE_BACKTRACKS", 10usize, usize) } else { tunable!("ENOMOTO_T_MIP_NODE_DIVE_BACKTRACKS", 0usize, usize) };
+        let ls_root = if kind == DiveKind::LineSearch { self.ls_root_x.clone().filter(|r| r.len() == p.n) } else { None };
+        if kind == DiveKind::LineSearch && ls_root.is_none() {
+            return false;
+        }
         let guide = if kind == DiveKind::Guided { self.incumbent.as_ref().map(|(_, x)| x.clone()) } else { None };
         if kind == DiveKind::Guided && guide.is_none() {
             return false;
@@ -632,7 +711,17 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             // 丸める列と最初に試す向きを選ぶ (スコアの小さいもの)
             let mut pick: Option<(usize, f64, bool, f64)> = None; // (列, 値, 上へ, スコア)
-            let multi = if multi_div > 0 && !no_multi && frac.len() >= multi_min { frac.len() / multi_div } else { 1 };
+            // 線探索は SCIP の `lpsolvefreq` 0 と同じく、同じ LP 解の候補を点数の順に続けて固定し、変わった境界が列の
+            // `lpresolvedomchgquot` (SCIP の既定 0.15) を超えたら LP を解き直す (下の「まとめて固定する分」で止める)
+            // 試作 `ENOMOTO_MIP_DIVEBUDGET` ([`super::solver::divebudget_on`]) の木の中のダイビングは、全種類をこの形にする
+            let ls_multi = (kind == DiveKind::LineSearch || self.dive_scip) && !no_multi;
+            let multi = if ls_multi {
+                frac.len()
+            } else if multi_div > 0 && !no_multi && frac.len() >= multi_min {
+                frac.len() / multi_div
+            } else {
+                1
+            };
             scored.clear();
             for &(j, v) in &frac {
                 let f = v - v.floor();
@@ -670,7 +759,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         let trivial = if dl == 0 || ul == 0 { 1e6 } else { 0.0 };
                         (up, trivial + lk as f64 + dist + if binary { 0.0 } else { 0.5 })
                     }
-                    DiveKind::Pseudocost => {
+                    DiveKind::Pseudocost | DiveKind::ObjPscost => {
                         // SCIP の pscostdiving: 端に近ければその側、そうでなければ擬費用の小さい側へ。
                         // (この側の費用) / (反対側の費用) の小さい、向きのはっきりした列から
                         let (cu, cd) = (self.pc.cost_up(j) * (1.0 - f), self.pc.cost_down(j) * f);
@@ -696,6 +785,22 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         let up = if c != 0.0 { c < 0.0 } else { f >= 0.5 };
                         let dist = if up { 1.0 - f } else { f };
                         (up, -c.abs() / (1.0 + cmax) + 0.01 * dist + if binary { 0.0 } else { 0.5 })
+                    }
+                    DiveKind::LineSearch => {
+                        // SCIP の linesearchdiving (`divesetGetScoreLinesearchdiving`): 根の LP 解 r から今の値 v への直線を
+                        // 延ばした向きへ丸め、整数値に届くまでの距離 / |v - r| の小さい列から。その向きに自明に丸められる列は
+                        // 1000 倍で後回し、根と同じ値の列は最後 (SCIP は無限大)
+                        let r = ls_root.as_ref().unwrap()[j];
+                        let eps = 1e-6;
+                        if v < r - eps {
+                            let q = (f + 1e-12) / (r - v);
+                            (false, if dl == 0 { 1000.0 * q } else { q })
+                        } else if v > r + eps {
+                            let q = (1.0 - f + 1e-12) / (v - r);
+                            (true, if ul == 0 { 1000.0 * q } else { q })
+                        } else {
+                            (false, 1e300)
+                        }
                     }
                     DiveKind::Conflict => {
                         // 衝突制約の lock の少ない向きへ (同数なら通常の lock、それも同数なら近い側)
@@ -737,9 +842,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 scored.select_nth_unstable_by(k - 1, ord);
                 scored.truncate(k);
                 scored.sort_by(ord);
+                let ls_cap = (0.15 * p.n as f64) as usize;
                 for &(_, ej, ev, eup) in scored.iter() {
                     if ej == j {
                         continue;
+                    }
+                    if ls_multi && self.dom.stack_len() - before > ls_cap {
+                        break;
                     }
                     let b2 = self.dom.stack_len();
                     if eup {
@@ -747,9 +856,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     } else {
                         self.dom.tighten_upper(p, ej, ev.floor());
                     }
-                    if self.dom.propagate(p) {
+                    if self.dive_propagate(b2) {
                         extras += 1;
                     } else {
+                        if self.dng_on('c') {
+                            self.dive_learn_prop();
+                        }
                         self.dom.backtrack_to(p, b2);
                     }
                 }
@@ -803,6 +915,199 @@ impl<'a, L: MipLp> Solver<'a, L> {
         found
     }
 
+    /// 試作 `ENOMOTO_MIP_OBJDIVE` (analysis/objdive_20261121): 目的を外したダイビング (SCIP の objpscostdiving の簡略版)。
+    /// 境界を締める代わりに LP の目的関数を変えて潜る。LP の目的は w × c / max|c| に押した列の項 (上へなら -s、下へなら +s) を
+    /// 足したもので、w は 1 から段ごとに `ENOMOTO_T_MIP_OBJDIVE_DEPTHFAC` (0.5) 倍に減らす (元の目的を段々外す)。押す列と向きは
+    /// 擬費用ダイビングと同じ選び方 (端に近ければその側、そうでなければ擬費用の小さい側、向きのはっきりした列から)。
+    /// 同じ向きにもう一度選ばれた列は押す強さ s を 2 倍にし (1 から始めて `ENOMOTO_T_MIP_OBJDIVE_PUSHES` (3) 回まで)、
+    /// 反対の向きに選ばれた列・押し切った列・押す向きの境界が無限の列 (押すと非有界になりうる) は、その向きの整数に境界を締めて
+    /// 伝播し LP を解く (伝播か LP が駄目なら反対側、両側とも駄目なら止める)。LP 解が整数になったら元の目的に戻して解として試す
+    /// ([`Self::try_lp_solution`]: 整数を固定して連続の列を元の目的で解き直すのも含む)。目的値の打ち切りは使わない。
+    /// `budget` は LP 反復の上限。定義域・LP・目的は戻す。
+    pub(super) fn obj_pscost_dive(&mut self, budget: u64) -> bool {
+        let p = self.p;
+        let n = p.n;
+        let verbose = self.params.verbose && (self.nodes <= 1 || env_str!("ENOMOTO_MIP_DEBUG_DIVE").is_some());
+        let saved = self.lp.save_state();
+        let pos = self.dom.stack_len();
+        let it_start = self.lp.total_iterations();
+        let cmax = p.cost.iter().fold(0.0f64, |m, c| m.max(c.abs()));
+        let scale = if cmax > 0.0 { 1.0 / cmax } else { 0.0 };
+        let depthfac = tunable!("ENOMOTO_T_MIP_OBJDIVE_DEPTHFAC", 0.5, f64);
+        let max_push = tunable!("ENOMOTO_T_MIP_OBJDIVE_PUSHES", 8u32, u32);
+        let mut w = 1.0f64;
+        // 列ごとの (押した向き (0 なし・1 上・2 下), 押した回数) と目的の項
+        let mut pushed = vec![(0u8, 0u32); n];
+        let mut push = vec![0.0f64; n];
+        let mut found = false;
+        let mut steps = 0usize;
+        let (mut npush, mut nfix, mut nflip, mut nback) = (0usize, 0usize, 0usize, 0usize);
+        let multi_div = tunable!("ENOMOTO_T_MIP_OBJDIVE_MULTI_DIV", 10usize, usize);
+        let mut why = "budget";
+        let (mut frac0, mut frac_min) = (0usize, usize::MAX);
+        self.heur_close = 0.0;
+        let lims = |s: &Self| SolveLimits { iteration_limit: budget.saturating_sub(s.lp.total_iterations() - it_start).max(100), cutoff: f64::INFINITY, deadline: s.deadline };
+        loop {
+            steps += 1;
+            if steps > 4 * n + 10 || self.time_up() || self.lp.total_iterations() - it_start > budget {
+                break;
+            }
+            if self.poll_found_solution() {
+                why = "other thread found a solution";
+                break;
+            }
+            let x = self.lp.col_values();
+            let frac = self.fractional(&x);
+            if steps == 1 {
+                frac0 = frac.len();
+            }
+            frac_min = frac_min.min(frac.len());
+            if frac0 > 0 {
+                self.heur_close = 1.0 - frac_min as f64 / frac0 as f64;
+            }
+            if frac.is_empty() {
+                self.lp.set_costs(&p.cost);
+                found = self.try_lp_solution();
+                why = "integral";
+                if env_str!("ENOMOTO_MIP_DEBUG_OBJDIVE").is_some() {
+                    let z: f64 = (0..n).map(|k| p.cost[k] * x[k]).sum::<f64>() + p.offset;
+                    eprintln!("MIP:   objective pseudocost dive: integral point objective {z:.6e} (incumbent {:?})", self.incumbent.as_ref().map(|(z, _)| *z));
+                }
+                break;
+            }
+            // 押す列: スコアの小さい方から k = max(1, 分数の列の数 / `ENOMOTO_T_MIP_OBJDIVE_MULTI_DIV` (10)) 本
+            let mut cands: Vec<(f64, usize, f64, bool)> = frac
+                .iter()
+                .map(|&(j, v)| {
+                    let f = v - v.floor();
+                    let binary = self.dom.global_lo[j] == 0.0 && self.dom.global_up[j] == 1.0;
+                    let (cu, cd) = (self.pc.cost_up(j) * (1.0 - f), self.pc.cost_down(j) * f);
+                    let up = if f < 0.3 {
+                        false
+                    } else if f > 0.7 {
+                        true
+                    } else {
+                        cu < cd
+                    };
+                    let (this, other) = if up { (cu, cd) } else { (cd, cu) };
+                    ((this + 1e-6) / (other + 1e-6) + if binary { 0.0 } else { 1.0 }, j, v, up)
+                })
+                .collect();
+            let k = (frac.len() / multi_div.max(1)).max(1).min(cands.len());
+            let ord = |a: &(f64, usize, f64, bool), b: &(f64, usize, f64, bool)| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1));
+            if k < cands.len() {
+                cands.select_nth_unstable_by(k - 1, ord);
+                cands.truncate(k);
+            }
+            cands.sort_by(ord);
+            w *= depthfac;
+            let step_pos = self.dom.stack_len();
+            let mut hard_any = false;
+            for &(_, j, v, up) in &cands {
+                let dirbit = if up { 1u8 } else { 2u8 };
+                let open_inf = if up { self.dom.up[j].is_infinite() } else { self.dom.lo[j].is_infinite() };
+                let (pd, pk) = pushed[j];
+                // `ENOMOTO_MIP_OBJDIVE` に `f` を含む: 反対の向きに選ばれた列も締める (既定は向きを変えて押し直す)
+                if open_inf || (pd != 0 && pd != dirbit && objdive_flag('f')) || pk >= max_push {
+                    // 境界を締める (伝播が駄目なら反対側、それも駄目なら締めない)
+                    push[j] = 0.0;
+                    for dir in [up, !up] {
+                        let before = self.dom.stack_len();
+                        if dir {
+                            self.dom.tighten_lower(p, j, v.ceil());
+                        } else {
+                            self.dom.tighten_upper(p, j, v.floor());
+                        }
+                        if self.dive_propagate(before) {
+                            hard_any = true;
+                            nfix += 1;
+                            nflip += (dir != up) as usize;
+                            break;
+                        }
+                        if self.dng_on('c') {
+                            self.dive_learn_prop();
+                        }
+                        self.dom.backtrack_to(p, before);
+                    }
+                } else {
+                    pushed[j] = (dirbit, pk + 1);
+                    let s = (1u64 << pk.min(30)) as f64;
+                    push[j] = if up { -s } else { s };
+                    npush += 1;
+                }
+            }
+            if hard_any {
+                self.sync_lp();
+            }
+            let c: Vec<f64> = (0..n).map(|k| w * scale * p.cost[k] + push[k]).collect();
+            self.lp.set_costs(&c);
+            let it0 = self.lp.total_iterations();
+            let mut st = if hard_any { self.lp.solve(&lims(self)) } else { self.lp.solve_primal(&lims(self)) };
+            self.heur_iters += self.lp.total_iterations() - it0;
+            if st == LpStatus::Infeasible && hard_any {
+                // LP の実行不能から学ぶ (試作 `ENOMOTO_MIP_DIVENOGOOD` の `f`。LP の目的は変えてあるが、実行不能の証明は目的に頼らない)
+                self.dive_learn_lp(st);
+                // この段の締めを全部戻し、締めた列を 1 本ずつ (スコアの順) 通常のダイビングと同じく両側を試して締める。
+                // 最初に LP が最適になった所でこの段を終える。どの列も両側とも駄目なら止める
+                self.dom.backtrack_to(p, step_pos);
+                self.sync_lp();
+                nback += 1;
+                let hard: Vec<(usize, f64, bool)> = cands.iter().filter(|&&(_, j, _, _)| push[j] == 0.0).map(|&(_, j, v, up)| (j, v, up)).collect();
+                'one: for &(j, v, up) in &hard {
+                    for dir in [up, !up] {
+                        let before = self.dom.stack_len();
+                        if dir {
+                            self.dom.tighten_lower(p, j, v.ceil());
+                        } else {
+                            self.dom.tighten_upper(p, j, v.floor());
+                        }
+                        if !self.dive_propagate(before) {
+                            if self.dng_on('c') {
+                                self.dive_learn_prop();
+                            }
+                            self.dom.backtrack_to(p, before);
+                            continue;
+                        }
+                        self.sync_lp();
+                        let it0 = self.lp.total_iterations();
+                        st = self.lp.solve(&lims(self));
+                        self.heur_iters += self.lp.total_iterations() - it0;
+                        if st == LpStatus::Optimal {
+                            break 'one;
+                        }
+                        self.dive_learn_lp(st);
+                        self.dom.backtrack_to(p, before);
+                        self.sync_lp();
+                        if st != LpStatus::Infeasible {
+                            break 'one;
+                        }
+                    }
+                }
+            }
+            if st != LpStatus::Optimal {
+                why = match st {
+                    LpStatus::IterationLimit | LpStatus::TimeLimit => "budget",
+                    LpStatus::Infeasible => "infeasible",
+                    _ => "LP failed",
+                };
+                break;
+            }
+        }
+        if verbose || env_str!("ENOMOTO_MIP_DEBUG_OBJDIVE").is_some() {
+            eprintln!(
+                "MIP:   objective pseudocost dive: {why} (found {found}, {steps} steps, {npush} pushes, {nfix} fixes ({nflip} flipped, {nback} undone), fractional {frac0} -> {}, {} iterations of {budget}, node {})",
+                if frac_min == usize::MAX { 0 } else { frac_min },
+                self.lp.total_iterations() - it_start,
+                self.nodes
+            );
+        }
+        self.lp.set_costs(&p.cost);
+        self.dom.backtrack_to(p, pos);
+        self.sync_lp();
+        self.lp.restore_state(&saved);
+        found
+    }
+
     /// ダイビングの 1 つの決定: 列 `j` を `v` の上 (下) の整数に締め、伝播して LP を解く。LP が最適で目的値が
     /// `search_bound` と打ち切り値より小さければ真。駄目なら定義域を戻して偽。
     fn dive_try(&mut self, j: usize, v: f64, up: bool, budget: u64, it_start: u64, search_bound: f64) -> bool {
@@ -813,9 +1118,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
         } else {
             self.dom.tighten_upper(p, j, v.floor());
         }
-        let prop_ok = self.dom.propagate(p);
-        if !prop_ok && env_str!("ENOMOTO_MIP_DIVE_CONFLICTS").is_some() {
-            self.add_conflict();
+        // 伝播 (試作 `ENOMOTO_MIP_DIVENOGOOD` の `p` なら衝突のプールも)。矛盾したら衝突解析 (`c`、従来の `ENOMOTO_MIP_DIVE_CONFLICTS` も)
+        let prop_ok = self.dive_propagate(before);
+        if !prop_ok {
+            self.dive_learn_prop();
         }
         // 求解の時間の上限 (`deadline`) を過ぎていたら LP を解き始めない。片方の向きの LP が期限で打ち切られると、呼び出し側はもう片方の向きを
         // 試し、期限の後に LU 分解から始めていた (cryptanalysiskb128n5obj16 の 1 スレッド、行 5.5 万で 1 回 0.5〜1 秒の超過。
@@ -824,12 +1130,16 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if prop_ok && !past {
             self.sync_lp();
             let it0 = self.lp.total_iterations();
-            let lim = budget.saturating_sub(self.lp.total_iterations() - it_start).max(1000);
+            // 試作 `ENOMOTO_MIP_DIVEBUDGET` の木の中のダイビングは、SCIP の `solveLP` と同じく LP 1 回に最低 `MINLPITER`
+            let lp_min = if self.dive_scip { super::solver::DIVE_MINLPITER } else { 1000 };
+            let lim = budget.saturating_sub(self.lp.total_iterations() - it_start).max(lp_min);
             let st = self.lp.solve(&self.limits_k(lim, 2));
             self.heur_iters += self.lp.total_iterations() - it0;
             if st == LpStatus::Optimal && self.lp.objective() + p.offset < search_bound.min(self.prune_limit()) {
                 return true;
             }
+            // LP の実行不能から学ぶ (試作 `ENOMOTO_MIP_DIVENOGOOD` の `f`。目的値の打ち切りで止まった LP からは学ばない)
+            self.dive_learn_lp(st);
         }
         self.dom.backtrack_to(p, before);
         self.sync_lp();
@@ -838,12 +1148,19 @@ impl<'a, L: MipLp> Solver<'a, L> {
 
     /// Feasibility Pump (根で暫定解がないときに使う)。LP は根の最適解の状態から始め、最後に戻す。
     pub(super) fn feasibility_pump(&mut self, root_iters: u64) -> bool {
+        self.hs_run("feasibility_pump", |s| s.feasibility_pump_hs(root_iters))
+    }
+
+    fn feasibility_pump_hs(&mut self, root_iters: u64) -> bool {
         let p = self.p;
         let n = p.n;
         if !p.is_int.iter().any(|&b| b) {
             return false;
         }
         let saved = self.lp.save_state();
+        fp_stat(0, 1);
+        // 終わり方 (FP_STATS の 6〜11)。既定は 100 回
+        let mut end = 11usize;
         let budget = self.fp_iter_cap.map_or(1000 + 5 * root_iters, |c| c.min(1000 + 5 * root_iters));
         let it_start = self.lp.total_iterations();
         let mut seen: HashSet<Vec<i64>> = HashSet::new();
@@ -854,15 +1171,19 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let mut alpha = if cnorm > 0.0 { 1.0f64 } else { 0.0 };
         // 近さの指標 ([`Solver::heur_close`]): LP 解と丸めた点の距離の、最初の回に対する最小の割合
         let (mut d0, mut dmin) = (0.0f64, f64::INFINITY);
+        // 試作 `ENOMOTO_MIP_FP_STAGE3` の点: LP 解にいちばん近かった丸めの点
+        let mut best_r: Option<Vec<f64>> = None;
         self.heur_close = 0.0;
         for _pass in 0..100 {
             if self.time_up() || self.lp.total_iterations() - it_start > budget || self.poll_found_solution() {
+                end = 9;
                 break;
             }
             let x = self.lp.col_values();
             if self.fractional(&x).is_empty() {
                 // LP 解が整数: 元の費用でなくても実行可能解
                 found = self.try_lp_solution();
+                end = 6;
                 break;
             }
             let mut r = x.clone();
@@ -873,6 +1194,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let d: f64 = ints.iter().map(|&j| (x[j] - r[j]).abs()).sum();
             if d0 == 0.0 {
                 d0 = d;
+            }
+            if d <= dmin {
+                best_r = Some(r.clone());
             }
             dmin = dmin.min(d);
             if d0 > 0.0 {
@@ -892,7 +1216,28 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 cycles += 1;
             }
             if seen.contains(&key) {
-                break;
+                // 試作 `ENOMOTO_MIP_LSBOOST` の `f` (cuOpt の FP): 循環で終わらず、この丸めの点から FJ2・Local-MIP を回す (第 3 段と同じ秒の上限で、
+                // Local-MIP のやり直しの判断まで)。解がなければ、整数列を乱数で崩して (Local-MIP のやり直しと同じ 1 割) ポンプを続ける。
+                // 回数と予算は今のポンプの上限 (100 回・反復の予算) のまま
+                if super::lsboost('f') && !self.time_up() {
+                    let (cap, _, _, _) = self.fp_stage3_cap();
+                    let (lo, up) = (self.dom.lo.clone(), self.dom.up.clone());
+                    if self.fp_stage3_ls(&r, &lo, &up, cap, true) {
+                        found = true;
+                        end = 7;
+                        break;
+                    }
+                    for (k, &j) in ints.iter().enumerate() {
+                        if lo[j].is_finite() && up[j].is_finite() && self.rand() < 0.1 {
+                            r[j] = (lo[j] + ((up[j] - lo[j] + 1.0) * self.rand()).floor()).min(up[j]);
+                            key[k] = r[j] as i64;
+                        }
+                    }
+                    seen.clear();
+                } else {
+                    end = 8;
+                    break;
+                }
             }
             seen.insert(key);
             // 丸めた点の固定と伝播で実行可能解になるか
@@ -901,8 +1246,21 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let mut order = ints.clone();
             order.sort_by(|&a, &b| (x[a] - r[a]).abs().total_cmp(&(x[b] - r[b]).abs()));
             let mut rp = r.clone();
-            if self.propagate_rounding(&r, &order, Some(&mut rp)) {
+            fp_stat(2, 1);
+            let pr = self.propagate_rounding(&r, &order, Some(&mut rp));
+            let (how, at) = PR_LAST.with(|c| c.get());
+            match how {
+                1 => {
+                    fp_stat(3, 1);
+                    fp_stat(12, at);
+                }
+                2 => fp_stat(4, 1),
+                _ if !pr => fp_stat(5, 1),
+                _ => {}
+            }
+            if pr {
                 found = true;
+                end = 7;
                 break;
             }
             r = rp;
@@ -939,24 +1297,244 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let st = self.lp.solve_primal(&SolveLimits { iteration_limit: lim, cutoff: f64::INFINITY, deadline: self.deadline });
             self.heur_iters += self.lp.total_iterations() - it0;
             if st != LpStatus::Optimal || self.lp.total_iterations() == it0 {
+                if env_str!("ENOMOTO_MIP_FP_STATS").is_some() && self.params.verbose {
+                    eprintln!("MIP: FP_STATS: LP stop at pass {_pass}: status {st:?}, {} iterations (limit {lim})", self.lp.total_iterations() - it0);
+                }
+                end = 10;
                 break;
             }
         }
+        fp_stat(end, 1);
+        if found {
+            fp_stat(1, 1);
+        }
         self.lp.set_costs(&p.cost);
         self.lp.restore_state(&saved);
+        // 試作 `ENOMOTO_MIP_HEUR_ADAPT` の `m` ([`super::solver::heur_adapt_flag`]): 外側の根から出したサブ MIP の中では第 3 段を回さない
+        // (サブ MIP には暫定解がなく f_g = 1 で、第 3 段の孫 MIP がサブ MIP の時間を食う。analysis/comboharm_20261124/neos-1582420.md)
+        // `ENOMOTO_MIP_FP_STAGE3=m` (analysis/fpst3_20261129 の 5 節): 同じく外側の求解だけで回す (`=1` はサブ MIP の中でも回し、小さな問題で
+        // サブ MIP の残りの 0.1 倍の予算がそのまま足されていた: blend2 0.4 → 3〜7 秒)
+        // 2026-11-29 に `m` を既定にした ([`fp_stage3_val`])。HEUR_ADAPT の扱い (`m`・f_g) は、`FP_STAGE3` を明示したかで今までどおり分ける
+        // 試作 `ENOMOTO_MIP_INFRINS` ([`infrins_on`]): 外側の求解で解なしなら、いちばん近かった丸めの点を根の RINS の相手に残す
+        if !found && infrins_on() && !self.params.submip && self.incumbent.is_none() {
+            if let Some(r) = best_r.as_ref() {
+                self.infeas_ref = Some(r.clone());
+                if self.params.verbose {
+                    eprintln!("MIP: INFRINS: feasibility pump found no solution; keeping its closest rounding as the RINS reference");
+                }
+            }
+        }
+        let st3v = fp_stage3_val();
+        let st3_explicit = env_str!("ENOMOTO_MIP_FP_STAGE3").is_some();
+        let stage3_sub_off = self.params.submip && ((super::solver::heur_adapt_flag('m') && !st3_explicit) || st3v.is_some_and(|v| v.contains('m')));
+        if !found && !self.time_up() && !stage3_sub_off && (st3v.is_some() || super::solver::heur_adapt()) {
+            if let Some(r) = best_r {
+                let t3 = Instant::now();
+                found = self.fp_stage3(&r);
+                let k = if self.params.submip { 3 } else { 0 };
+                FP3_STATS[k].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                FP3_STATS[k + 1].fetch_add(found as u64, std::sync::atomic::Ordering::Relaxed);
+                FP3_STATS[k + 2].fetch_add(t3.elapsed().as_micros() as u64, std::sync::atomic::Ordering::Relaxed);
+            }
+        }
         found
+    }
+
+    /// FP の第 3 段の秒の上限 (と、手間で数えるか、壁時計の残り、HEUR_ADAPT の掛け目)。試作 `ENOMOTO_MIP_LSBOOST` の `f` (循環した点からの FJ2・Local-MIP) も同じ上限を使う
+    fn fp_stage3_cap(&self) -> (f64, bool, f64, f64) {
+        let remaining = self.secs_left();
+        // 試作 `ENOMOTO_MIP_HEUR_ADAPT` ([`super::solver::heur_adapt`]): ノードと時間の上限に f_g を掛ける (`FP_STAGE3` だけなら 1)
+        let fa = if super::solver::heur_adapt() && env_str!("ENOMOTO_MIP_FP_STAGE3").is_none() { self.adapt_gap_f() } else { 1.0 };
+        // 試作 `ENOMOTO_MIP_SUBMIP_TICKS` の `f` (analysis/workcount_20261125): 残り時間を手間で数える (手間の期限があればその残り、なければ
+        // 元の時間の上限 − 手間の経過。`ENOMOTO_MIP_TICKS` の `s`・`u` と同じ)。サブ MIP は手間の期限で止め、時間の上限は 10 倍の安全網。
+        // 壁時計の残りで上限を決めると、サブ MIP の中で第 3 段を回したとき、止まる所が回ごとに変わっていた (neos-1582420)
+        let tk_f = crate::ticks::submip_ticks('f');
+        let remaining = if tk_f {
+            if crate::ticks::has_budget() {
+                crate::ticks::left() * 1e-9
+            } else {
+                (self.params.frac_tl() - (crate::ticks::total() - self.ticks0) * 1e-9).max(0.0)
+            }
+        } else {
+            remaining
+        };
+        let wall_left = self.secs_left();
+        (fa * (0.1 * remaining).min(10.0), tk_f, wall_left, fa)
+    }
+
+    /// `ENOMOTO_MIP_FP_STAGE3` (2026-11-29 に `m` で既定化 [`fp_stage3_val`]。もとは試作、analysis/presym_20261123): Feasibility Pump が解を出さずに終わったら、
+    /// LP 解にいちばん近かった丸めの点 `r` の周りをサブ MIP で探す (SCIP の heur_feaspump の stage 3)。元の行をそのまま持ち、目的は `r` からの
+    /// 0-1 列の距離 (r = 下限の列は x、r = 上限の列は 上限 − x)。暫定解があれば「元の目的値が暫定解より良い」行を足す。ノードは 500 まで
+    /// (他のサブ MIP と同じ)、時間は残りの 0.1 倍・10 秒まで (min relaxation と同じ)。得た解は元の問題の解なので暫定解の候補にする。
+    /// 当方の FP は、連続列のある問題 (CMS750_4) で「整数列を全部固定すると連続列の LP が実行不能」で 179 回とも解を出さなかった
+    fn fp_stage3(&mut self, r: &[f64]) -> bool {
+        let p = self.p;
+        let n = p.n;
+        let (lo, up) = (self.dom.lo.clone(), self.dom.up.clone());
+        let (mut cap, tk_f, wall_left, fa) = self.fp_stage3_cap();
+        // `ENOMOTO_MIP_FP_STAGE3_LS` (2026-11-29 に `a` で既定化 [`fp_stage3_ls_val`]。analysis/fpstage3ls_20261125): 第 3 段を、`r` を出発点にした FJ2・Local-MIP
+        // (前処理の早めの探索 [`super::feas_fj_lmip_early`] の 1 本の形、手間の期限も同じ物差し) で解く。予算は第 3 段のサブ MIP と同じ秒の上限。
+        // `a` (や `1`) = FJ2・Local-MIP だけ、`b` = まず FJ2・Local-MIP (Local-MIP が出発点の周りで行き詰まってやり直すまで)、
+        // 解がなければ残りの上限でサブ MIP
+        // 2026-11-29 に `a` を既定にした ([`fp_stage3_ls_val`]。`=0`・`off` で第 3 段をサブ MIP で解く以前の形)
+        let ls = fp_stage3_ls_val();
+        if let Some(mode) = ls {
+            let t = std::time::Instant::now();
+            let tk_ls0 = crate::ticks::total();
+            if self.fp_stage3_ls(r, &lo, &up, cap, mode == "b") {
+                return true;
+            }
+            if mode != "b" {
+                return false;
+            }
+            cap -= if tk_f { (crate::ticks::total() - tk_ls0) * 1e-9 } else { t.elapsed().as_secs_f64() };
+            if cap <= 0.0 || self.time_up() {
+                return false;
+            }
+        }
+        let mut cost = vec![0.0; n];
+        let mut offset = 0.0;
+        let mut nd = 0usize;
+        for j in 0..n {
+            if !p.is_int[j] || lo[j] >= up[j] || !(lo[j] == 0.0 && up[j] == 1.0) {
+                continue;
+            }
+            if r[j] <= 0.5 {
+                cost[j] = 1.0;
+            } else {
+                cost[j] = -1.0;
+                offset += 1.0;
+            }
+            nd += 1;
+        }
+        if nd == 0 {
+            return false;
+        }
+        let mut rows = p.rows.clone();
+        let mut row_lo = p.row_lo.clone();
+        let mut row_up = p.row_up.clone();
+        if let Some((z, _)) = self.incumbent.as_ref() {
+            // 目的値 (定数項込み・最小化形) が暫定解より良い: c x + offset <= z - 刻み (刻みは目的の整数性が分かればそれ、なければ相対 1e-6)
+            let step = self.p.objective_step().unwrap_or(0.0);
+            let delta = if step > 0.0 { step } else { 1e-6 * z.abs().max(1.0) };
+            let row: Vec<(usize, f64)> = (0..n).filter(|&j| p.cost[j] != 0.0).map(|j| (j, p.cost[j])).collect();
+            if !row.is_empty() {
+                rows.push(row);
+                row_lo.push(f64::NEG_INFINITY);
+                row_up.push(z - p.offset - delta);
+            }
+        }
+        let sub = super::problem::MipProblem::from_rows(lo, up, cost, offset, 1.0, p.is_int.clone(), rows, row_lo, row_up);
+        // `SUBMIP_TICKS` の `f`: 時間の上限は手間の上限の 10 倍 (壁時計の残りで頭打ち) の安全網
+        let time_limit = if tk_f { (10.0 * cap).min(wall_left) } else { cap };
+        let params = super::solver::MipParams::submip_base(time_limit, ((500.0 * fa).round() as u64).max(1), self.params.seed);
+        let tk_prev = tk_f.then(|| crate::ticks::push_budget(cap.max(0.0) * 1e9));
+        let res = super::solve_problem(&sub, params, true);
+        if let Some(prev) = tk_prev {
+            crate::ticks::pop_budget(prev);
+        }
+        self.heur_iters += res.lp_iterations;
+        let ok = match res.x {
+            Some(x) => {
+                let keep = self.heur_label;
+                self.heur_label = "FP stage 3";
+                let ok = self.try_incumbent(x);
+                self.heur_label = keep;
+                ok
+            }
+            None => false,
+        };
+        if self.params.verbose {
+            eprintln!("MIP:   FP stage 3: {nd} binary distance terms, status {:?}, nodes {}, objective (distance) {:?}, accepted {ok}", res.status, res.nodes, res.objective);
+        }
+        ok
+    }
+
+    /// 試作 `ENOMOTO_MIP_FP_STAGE3_LS` ([`Self::fp_stage3`]): 今の境界 `lo`/`up` の上で、丸めの点 `r` を出発点に FJ2 と Local-MIP を
+    /// 交互に回す ([`super::feas_fj_lmip_early_from`] の 1 本の形。`ENOMOTO_MIP_TICKS` の `f` なら上限 `cap` 秒を手間で数え、時間は 10 倍の
+    /// 安全網と求解の期限)。目的は元の目的 (サブ MIP の「r からの距離」は分枝限定を r の周りに留めるための目的で、局所探索は出発点で
+    /// もう r の周りにいる。見つけた解はそのまま暫定解の候補なので、元の目的で磨く方が得)。暫定解があれば、サブ MIP と同じく
+    /// 「目的値が暫定解より良い」行を足す。`until_restart` なら Local-MIP のやり直しの判断で止める
+    fn fp_stage3_ls(&mut self, r: &[f64], lo: &[f64], up: &[f64], cap: f64, until_restart: bool) -> bool {
+        let p = self.p;
+        let n = p.n;
+        if cap <= 0.0 || n == 0 {
+            return false;
+        }
+        let mut rows = p.rows.clone();
+        let mut row_lo = p.row_lo.clone();
+        let mut row_up = p.row_up.clone();
+        if let Some((z, _)) = self.incumbent.as_ref() {
+            let step = self.p.objective_step().unwrap_or(0.0);
+            let delta = if step > 0.0 { step } else { 1e-6 * z.abs().max(1.0) };
+            let row: Vec<(usize, f64)> = (0..n).filter(|&j| p.cost[j] != 0.0).map(|j| (j, p.cost[j])).collect();
+            if !row.is_empty() {
+                rows.push(row);
+                row_lo.push(f64::NEG_INFINITY);
+                row_up.push(z - p.offset - delta);
+            }
+        }
+        let q = super::problem::MipProblem::from_rows(lo.to_vec(), up.to_vec(), p.cost.clone(), p.offset, 1.0, p.is_int.clone(), rows, row_lo, row_up);
+        let salt = 0xF953_0000_0000_0003u64 ^ self.params.seed ^ self.rng;
+        self.rand();
+        let t = Instant::now();
+        let debug = env_str!("ENOMOTO_MIP_FP_STAGE3_LS_DEBUG").is_some();
+        let res = super::with_presolve_deadline(self.deadline, || super::feas_fj_lmip_early_from(&q, 1, cap, debug, salt, Some(r), until_restart));
+        let ok = match res {
+            Some(x) => {
+                let keep = self.heur_label;
+                self.heur_label = "FP stage 3 LS";
+                let ok = self.try_incumbent(x);
+                self.heur_label = keep;
+                ok
+            }
+            None => false,
+        };
+        if self.params.verbose || debug {
+            let ncont = (0..n).filter(|&j| !p.is_int[j] && lo[j] < up[j]).count();
+            eprintln!(
+                "MIP:   FP stage 3 LS: cap {cap:.2}s, {:.2}s (ticks: the early FJ/Local-MIP line above), {ncont} free continuous columns, until restart {until_restart}, accepted {ok}",
+                t.elapsed().as_secs_f64()
+            );
+        }
+        ok
     }
 
     /// Feasibility Jump (重み付きの局所探索、LP 不要)。`effort` は列の評価回数の目安。
     pub(super) fn feasibility_jump(&mut self, effort: u64, time_cap: f64) -> bool {
         let seed = self.rng ^ 0x9E37_79B9_7F4A_7C15;
         self.rand();
-        let found = match self.orig.clone() {
-            Some(o) => fj_search(&o, &o.col_lo, &o.col_up, effort, time_cap, seed, None),
-            None => fj_search(self.p, &self.dom.lo, &self.dom.up, effort, time_cap, seed, None),
+        // 試作 `ENOMOTO_MIP_LSUNIFY` の `r` (analysis/lsunify_20261209): FJ と Local-MIP を 1 つの点・1 組の重みで、秒の上限 × 1e9 の手間だけ回す
+        let found = if super::lsunify::on_1t() {
+            let budget = time_cap.max(0.0) * 1e9;
+            match self.orig.clone() {
+                Some(o) => super::lsunify::mix_work(&o, &o.col_lo, &o.col_up, seed, budget),
+                None => super::lsunify::mix_work(self.p, &self.dom.lo, &self.dom.up, seed, budget),
+            }
+        } else {
+            match self.orig.clone() {
+                Some(o) => fj_search(&o, &o.col_lo, &o.col_up, effort, time_cap, seed, None),
+                None => fj_search(self.p, &self.dom.lo, &self.dom.up, effort, time_cap, seed, None),
+            }
         };
         match found {
-            Some(x) => self.try_incumbent(x),
+            Some(x) => {
+                // 試作 `ENOMOTO_MIP_FJSYNC_LABEL=1` (既定では使わない。analysis/presym_20261123): 主のスレッドで同期して回した FJ (1 スレッドの道) の解にも、
+                // FJ のスレッドの解と同じ名札を付ける。名札がないと「FJ の解だけ」(`inc_only_fj`) にならず、質の悪い FJ の解でも
+                // 暫定解なし用のヒューリスティクス (`ENOMOTO_MIP_FJ_POOR_NOINC` など) が働かない (CMS750_4 の 1 スレッドは FJ の 767 から 600 秒動けなかった)
+                let label = env_str!("ENOMOTO_MIP_FJSYNC_LABEL").is_some_and(|v| v != "0") || super::solver::heur_adapt();
+                if label {
+                    self.heur_label = "feasibility jump";
+                }
+                // 診断 `ENOMOTO_MIP_INCSRC_DIAG` の名札だけ (動きに効く `heur_label` は上のとおり)
+                super::solver::INCSRC_TAG.with(|t| t.set("feasibility jump (sync)"));
+                let r = self.try_incumbent(x);
+                super::solver::INCSRC_TAG.with(|t| t.set(""));
+                if label {
+                    self.heur_label = "";
+                }
+                r
+            }
             None => false,
         }
     }
@@ -988,7 +1566,7 @@ pub(super) fn local_search(p: &MipProblem, lo: &[f64], up: &[f64], time_cap: f64
     // 試作 `ENOMOTO_MIP_TICKS` の `l` ([`super::ticks_on`]): 時間の上限 `time_cap` 秒を同じ量の手間 (ヒューリスティクスの重みで割った work) の
     // 上限にし、時間は 10 倍の安全網にする
     let tk_l = super::ticks_on('l');
-    let t_end = Instant::now() + Duration::from_secs_f64(time_cap * if tk_l { 10.0 } else { 1.0 });
+    let t_end = Instant::now() + crate::cancel::secs(time_cap * if tk_l { 10.0 } else { 1.0 });
     if n == 0 {
         return (None, None);
     }
@@ -996,8 +1574,12 @@ pub(super) fn local_search(p: &MipProblem, lo: &[f64], up: &[f64], time_cap: f64
     let mut obj_bound = f64::INFINITY;
     let row_lo = |i: usize| if i < m { p.row_lo[i] } else { f64::NEG_INFINITY };
     let row_up = |i: usize, ob: f64| if i < m { p.row_up[i] } else { ob };
+    let fix_f = super::solver::unify_fix('f');
     let viol = |i: usize, a: f64, ob: f64| -> f64 {
         let (rl, ru) = (row_lo(i), row_up(i, ob));
+        if fix_f {
+            return viol_narrow(a, rl, ru);
+        }
         let tol = FEASTOL * (1.0 + a.abs().min(1e6));
         if a > ru + tol {
             a - ru
@@ -1049,10 +1631,7 @@ pub(super) fn local_search(p: &MipProblem, lo: &[f64], up: &[f64], time_cap: f64
         let mut vset: Vec<usize> = Vec::new();
         let mut vpos = vec![usize::MAX; m + 1];
         for i in 0..=m {
-            if viol(i, act[i], obj_bound) > 0.0 {
-                vpos[i] = vset.len();
-                vset.push(i);
-            }
+            super::idxset::set_member(&mut vset, &mut vpos, i, viol(i, act[i], obj_bound) > 0.0);
         }
         let mut stall = 0u64;
         let mut best_round = f64::INFINITY;
@@ -1164,19 +1743,7 @@ pub(super) fn local_search(p: &MipProblem, lo: &[f64], up: &[f64], time_cap: f64
             tabu_until[j] = step + 3 + (rand() * 10.0) as u64;
             for &(r, b) in &cols[j] {
                 act[r] += b * d;
-                let is_v = viol(r, act[r], obj_bound) > 0.0;
-                if is_v && vpos[r] == usize::MAX {
-                    vpos[r] = vset.len();
-                    vset.push(r);
-                } else if !is_v && vpos[r] != usize::MAX {
-                    let k = vpos[r];
-                    let last = *vset.last().unwrap();
-                    vset.swap_remove(k);
-                    if last != r {
-                        vpos[last] = k;
-                    }
-                    vpos[r] = usize::MAX;
-                }
+                super::idxset::set_member(&mut vset, &mut vpos, r, viol(r, act[r], obj_bound) > 0.0);
             }
         }
     }
@@ -1324,7 +1891,7 @@ fn fj_search_old(p: &MipProblem, lo: &[f64], up: &[f64], effort: u64, time_cap: 
         if n == 0 {
             return None;
         }
-        let t_end = Instant::now() + Duration::from_secs_f64(time_cap);
+        let t_end = Instant::now() + crate::cancel::secs(time_cap);
         // 試作 `ENOMOTO_MIP_TICKS` の `j` ([`crate::ticks::vclock`]): 手間で数えて止める (手間の門も見る)
         let vc = crate::ticks::vclock();
         let tk_end = crate::ticks::total() + time_cap.max(0.0) * 1e9;
@@ -1340,7 +1907,11 @@ fn fj_search_old(p: &MipProblem, lo: &[f64], up: &[f64], effort: u64, time_cap: 
             .collect();
         let mut act: Vec<f64> = (0..m).map(|i| p.rows[i].iter().map(|&(j, a)| a * x[j]).sum()).collect();
         let mut w = vec![1.0f64; m];
+        let fix_f = super::solver::unify_fix('f');
         let viol = |i: usize, a: f64| -> f64 {
+            if fix_f {
+                return viol_narrow(a, p.row_lo[i], p.row_up[i]);
+            }
             let tol = FEASTOL * (1.0 + a.abs().min(1e6));
             if a > p.row_up[i] + tol {
                 a - p.row_up[i]
@@ -1354,10 +1925,7 @@ fn fj_search_old(p: &MipProblem, lo: &[f64], up: &[f64], effort: u64, time_cap: 
         let mut vset: Vec<usize> = Vec::new();
         let mut vpos = vec![usize::MAX; m];
         for i in 0..m {
-            if viol(i, act[i]) > 0.0 {
-                vpos[i] = vset.len();
-                vset.push(i);
-            }
+            super::idxset::set_member(&mut vset, &mut vpos, i, viol(i, act[i]) > 0.0);
         }
         let mut last_move = vec![0u64; n];
         let mut work = 0u64;
@@ -1433,19 +2001,7 @@ fn fj_search_old(p: &MipProblem, lo: &[f64], up: &[f64], effort: u64, time_cap: 
                     last_move[j] = step;
                     for &(r, a) in &p.cols[j] {
                         act[r] += a * d;
-                        let is_v = viol(r, act[r]) > 0.0;
-                        if is_v && vpos[r] == usize::MAX {
-                            vpos[r] = vset.len();
-                            vset.push(r);
-                        } else if !is_v && vpos[r] != usize::MAX {
-                            let k = vpos[r];
-                            let last = *vset.last().unwrap();
-                            vset.swap_remove(k);
-                            if last != r {
-                                vpos[last] = k;
-                            }
-                            vpos[r] = usize::MAX;
-                        }
+                        super::idxset::set_member(&mut vset, &mut vpos, r, viol(r, act[r]) > 0.0);
                     }
                 }
                 _ => {
@@ -1480,6 +2036,34 @@ pub enum DiveKind {
     Farkas,
     /// 衝突ダイビング (SCIP の conflictdiving の簡略版: 衝突制約の lock の少ない向きへ、その lock の少ない列から)。
     Conflict,
+    /// 目的を外したダイビング (SCIP の objpscostdiving の簡略版、試作 `ENOMOTO_MIP_OBJDIVE`): 境界の代わりに LP の目的関数を
+    /// 変えて潜る ([`Solver::obj_pscost_dive`])。
+    ObjPscost,
+    /// 線探索ダイビング (SCIP の linesearchdiving、試作 `ENOMOTO_MIP_LSDIVE`): 根の LP 解から今の LP 解への直線を延ばし、
+    /// 根の値から離れる向きへ、先に整数値に届く (整数値までの距離 / 根からの移動量 の小さい) 列から丸める。
+    LineSearch,
+}
+
+/// 試作 `ENOMOTO_MIP_OBJDIVE` の値に文字 `c` を含むか ([`Solver::obj_pscost_dive`] の切り替え)。
+fn objdive_flag(c: char) -> bool {
+    env_str!("ENOMOTO_MIP_OBJDIVE").is_some_and(|v| v.contains(c))
+}
+
+impl DiveKind {
+    /// 種類ごとの記録 ([`Solver`] の `dive_k`) の添字。
+    pub(super) fn idx(self) -> usize {
+        match self {
+            DiveKind::Fractional => 0,
+            DiveKind::VectorLength => 1,
+            DiveKind::Coefficient => 2,
+            DiveKind::Pseudocost => 3,
+            DiveKind::Guided => 4,
+            DiveKind::Farkas => 5,
+            DiveKind::Conflict => 6,
+            DiveKind::ObjPscost => 7,
+            DiveKind::LineSearch => 8,
+        }
+    }
 }
 
 impl<'a, L: MipLp> Solver<'a, L> {
@@ -1514,10 +2098,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
     }
 
     pub(super) fn submip_time_limit(&self) -> (f64, Option<f64>) {
-        let remaining = match self.deadline {
-            Some(d) => d.saturating_duration_since(Instant::now()).as_secs_f64(),
-            None => f64::INFINITY,
-        };
+        let remaining = self.secs_left();
         // 試作 `ENOMOTO_MIP_TICKS` の `s`: 手間の期限の中のサブ MIP では、残り時間を手間の残り (秒に直したもの) にする
         let remaining = match self.tk_s_left() {
             Some(l) => l,
@@ -1560,14 +2141,67 @@ impl<'a, L: MipLp> Solver<'a, L> {
             Some(l) => time_limit.min(l.max(0.05)),
             None => time_limit,
         };
+        // 試作 `ENOMOTO_MIP_SUBMIPBANK`: 貯えから回す 1 回は、貯えの全部 (秒に直したもの) を上限にする
+        let time_limit = match self.smb.give {
+            Some(g) => (g * 1e-9).min(remaining),
+            None => time_limit,
+        };
         (time_limit, nosol)
     }
 
     /// 加工したサブ MIP (`sub`: 列は元と同じ並び) を解き、見つかった解を元の問題の暫定解の候補にする。
     /// `cutoff` はサブ MIP の目的値の打ち切り値 (`None` なら元の打ち切り値。目的関数を変えたサブ MIP では指定する)。
     /// 戻り値は (サブ MIP の状態, 解を受け入れたか)。
-    pub(super) fn solve_submip_problem(&mut self, mut sub: super::problem::MipProblem, node_limit: u64, cutoff: Option<f64>) -> Option<(super::solver::MipStatus, bool)> {
+    pub(super) fn solve_submip_problem(&mut self, sub: super::problem::MipProblem, node_limit: u64, cutoff: Option<f64>) -> Option<(super::solver::MipStatus, bool)> {
+        // 診断 `ENOMOTO_MIP_SUBNOGOOD_DIAG` (analysis/subprob_20261204 の 5 節、解き方は変えない): 元の目的のサブ MIP (`cutoff` が `None`) が
+        // 解き切った (実行不能、または最適 = その範囲に今の打ち切り値より良い解はもう無い) とき、その範囲 (整数列の境界を大域の境界より締めた所) を
+        // nogood として覚える ([`super::solver::subnogood_record`])
+        let diag = super::solver::subnogood_diag() && !self.params.submip && self.snap.is_none() && cutoff.is_none() && sub.n == self.p.n;
+        let bounds = diag.then(|| (sub.col_lo.clone(), sub.col_up.clone()));
+        // 試作 `ENOMOTO_MIP_SUBMIPBANK` ([`super::submipbank`]): 外側の求解の sub-MIP の 1 本ごとに、主ギャップの減りと手間を数える
+        self.smb_begin();
+        // 試作 `ENOMOTO_MIP_SUBLCG` ([`super::sublcg`]): 外側の求解の RINS・RENS・ALNS のサブ MIP の前段に LCG を置く
+        // (元の目的のサブ MIP で、列の並びが元の問題と同じものだけ)
+        let mut sub = sub;
+        let front = (super::sublcg::on() && cutoff.is_none() && sub.n == self.p.n && !self.params.submip)
+            .then(|| super::sublcg::kind(self.heur_label))
+            .flatten()
+            .map(|k| (k, self.sublcg_front(&mut sub, k)));
+        let front = match front {
+            Some((_, super::sublcg::Front::Done(r))) => {
+                self.smb_end();
+                return r;
+            }
+            Some((k, super::sublcg::Front::Go(sat))) => Some((k, sat)),
+            None => None,
+        };
+        let ts0 = crate::ticks::total();
+        let r = self.solve_submip_problem_body(sub, node_limit, cutoff);
+        if let Some((k, sat)) = front {
+            self.sublcg.sub_ticks += crate::ticks::total() - ts0;
+            self.sublcg.sub_n += 1.0;
+            let found = r.as_ref().is_some_and(|x| x.1);
+            if found {
+                super::sublcg::add(k, 11, 1);
+            }
+            if sat && !found {
+                self.smb_end();
+                return Some((r.map_or(super::solver::MipStatus::NotSolved, |x| x.0), true));
+            }
+        }
+        self.smb_end();
+        if let (Some((lo, up)), Some((st, _))) = (bounds, r.as_ref()) {
+            self.subnogood_record(&lo, &up, *st);
+        }
+        r
+    }
+
+    fn solve_submip_problem_body(&mut self, mut sub: super::problem::MipProblem, node_limit: u64, cutoff: Option<f64>) -> Option<(super::solver::MipStatus, bool)> {
         let p = self.p;
+        // `ENOMOTO_MIP_MEMGUARD` ([`crate::memguard`]): 解く写しを持てなければ解かない (持った分は解き終わって返す)
+        let Some(_mg_tok) = crate::memguard::acquire(crate::memguard::Kind::SubMip, crate::memguard::est_copy(sub.m, sub.n, sub.nnz)) else {
+            return None;
+        };
         let (lo, up) = (std::mem::take(&mut sub.col_lo), std::mem::take(&mut sub.col_up));
         // 伝播の丸め誤差で下限 > 上限 (ごくわずか) になった列は 1 点に固定する
         let (mut lo, mut up) = (lo, up);
@@ -1616,6 +2250,103 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 sub = s2;
             }
         }
+        // 試作 `ENOMOTO_MIP_HEURCL` の `s` ([`super::solver::heurcl`]): 選んだ節 ([`Self::hc_use`]) を近傍の境界で調べ、全部の文字が成り立つ
+        // 節があれば解かずに捨てる (その近傍には、節の成り立つ範囲の解がない)。0-1 列だけの節 (近傍でまだ満たされていないもの) は
+        // 行 Σ(x = 0 の文字の列) − Σ(x = 1 の文字の列) ≥ 1 − (x = 1 の文字の数) にして渡す (`ENOMOTO_MIP_SUBMIP_CUTS` と同じ足し方)。
+        // 目的を変えたサブ MIP (`cutoff` あり) には Global の節だけ (Below(U) の節は元の目的で U より良い解でだけ成り立つ)
+        if sub.n == p.n && self.hc_use('s') && (cutoff.is_none() || self.hc_at.is_some_and(|a| a.2)) {
+            let (lo, up) = (&sub.col_lo, &sub.col_up);
+            let holds = |&(j, upper, v): &(usize, bool, f64)| {
+                let tol = if p.is_int[j] { 1e-9 * (1.0 + v.abs()) } else { 0.0 };
+                if upper { up[j] <= v + tol } else { lo[j] >= v - tol }
+            };
+            let never = |&(j, upper, v): &(usize, bool, f64)| if upper { lo[j] > v } else { up[j] < v };
+            let mut dead = false;
+            let mut add: Vec<(Vec<(usize, f64)>, f64)> = Vec::new();
+            if let Some(pool) = self.hc_pool.as_ref() {
+                for c in pool.live() {
+                    if c.iter().all(|l| holds(l)) {
+                        dead = true;
+                        break;
+                    }
+                    if c.iter().any(|l| never(l)) {
+                        continue;
+                    }
+                    let mut row: Vec<(usize, f64)> = Vec::with_capacity(c.len());
+                    let mut n1 = 0.0;
+                    let mut ok = true;
+                    for &(j, upper, v) in c {
+                        if !(p.is_int[j] && p.col_lo[j] >= 0.0 && p.col_up[j] <= 1.0) {
+                            ok = false;
+                            break;
+                        }
+                        match (upper, v) {
+                            (true, v) if v < 1.0 => row.push((j, 1.0)),
+                            (false, v) if v > 0.0 => {
+                                row.push((j, -1.0));
+                                n1 += 1.0;
+                            }
+                            _ => {
+                                ok = false;
+                                break;
+                            }
+                        }
+                    }
+                    if ok && !row.is_empty() {
+                        row.sort_by_key(|e| e.0);
+                        add.push((row, 1.0 - n1));
+                    }
+                }
+            }
+            if dead {
+                super::solver::hc_add(5, 1);
+                if self.params.verbose {
+                    eprintln!("MIP:   HEURCL s: the sub-MIP ({}) violates a learned clause in its bounds; not solved", self.heur_label);
+                }
+                return Some((super::solver::MipStatus::Infeasible, false));
+            }
+            if !add.is_empty() {
+                super::solver::hc_add(6, add.len() as u64);
+                super::solver::hc_add(7, 1);
+                let mut rows = std::mem::take(&mut sub.rows);
+                let mut row_lo = std::mem::take(&mut sub.row_lo);
+                let mut row_up = std::mem::take(&mut sub.row_up);
+                for (r, l) in add {
+                    rows.push(r);
+                    row_lo.push(l);
+                    row_up.push(f64::INFINITY);
+                }
+                let mut s2 = super::problem::MipProblem::from_rows(std::mem::take(&mut sub.col_lo), std::mem::take(&mut sub.col_up), std::mem::take(&mut sub.cost), sub.offset, sub.sense_sign, std::mem::take(&mut sub.is_int), rows, row_lo, row_up);
+                s2.conflict_edges = std::mem::take(&mut sub.conflict_edges);
+                s2.implied_bounds = std::mem::take(&mut sub.implied_bounds);
+                sub = s2;
+            }
+        }
+        // 試作 `ENOMOTO_MIP_HEUR1T` の `d` ([`super::solver::heur1t`]): 1 スレッドの外側の根で、前と同じ問題のサブ MIP は解かない
+        if super::solver::heur1t('d') && !self.params.submip && self.snap.is_none() && self.pool.is_none() && self.params.threads <= 1 && self.nodes <= 1 && !self.parallel_submips {
+            use std::hash::{Hash, Hasher};
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            for j in 0..sub.n {
+                // (+ 0.0 で -0.0 を 0.0 にそろえる: 10teams の被約費用のサブ MIP と LP face は同じ固定でも 0 の符号が違う)
+                (sub.col_lo[j] + 0.0).to_bits().hash(&mut h);
+                (sub.col_up[j] + 0.0).to_bits().hash(&mut h);
+                sub.is_int[j].hash(&mut h);
+            }
+            (sub.n, sub.m).hash(&mut h);
+            sub.cost.iter().for_each(|c| (c + 0.0).to_bits().hash(&mut h));
+            cutoff.unwrap_or_else(|| self.prune_limit()).to_bits().hash(&mut h);
+            let key = h.finish();
+            if self.heur1t_seen.contains(&key) {
+                if self.params.verbose {
+                    eprintln!("MIP:   HEUR1T d: the sub-MIP ({}) is the same as an earlier root sub-MIP; skipped", self.heur_label);
+                }
+                return Some((super::solver::MipStatus::NotSolved, false));
+            }
+            if self.params.verbose {
+                eprintln!("MIP:   HEUR1T d: sub-MIP ({}) key {key:016x}", self.heur_label);
+            }
+            self.heur1t_seen.push(key);
+        }
         // 診断用 `ENOMOTO_MIP_SUBMIP_DUMP=<接頭辞>`: 根 (外側の求解) のサブ MIP を `<接頭辞><番号>.mps` に書き出す
         if let Some(pre) = env_str!("ENOMOTO_MIP_SUBMIP_DUMP") {
             if !self.params.submip && self.nodes <= 1 {
@@ -1655,7 +2386,22 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let tk_u = super::ticks_on('u') && !self.params.submip && self.snap.is_none() && !self.parallel_submips && !crate::ticks::has_budget();
         let tk_u_budget = if tk_u {
             let el = (crate::ticks::total() - self.ticks0) * 1e-9;
-            Some(((self.submip_time_frac * (self.params.frac_tl() - el)).min(self.submip_time_max)).max(0.05) * 1e9)
+            let cap = (self.submip_time_frac * (self.params.frac_tl() - el)).min(self.submip_time_max);
+            // 試作 `ENOMOTO_MIP_T1RENS=f` (既定では使わない、analysis/vsscip_slow_20261118/tree3/): 外側の根の既定の RENS
+            // (LP で整数値の列を全部固定、[`Self::rens_old`]) の手間の期限を、(元の時間の上限 - 経過) の f 倍まで延ばす (ノード上限 500 はそのまま)。
+            // 並列の根では同じ RENS が別スレッドで `SUBMIP_HIGHS` の `t` (残り時間) の上限で回るが、1 スレッドではこの `u` の期限
+            // (最大 6 秒) で止まる。dano3_5 の 1 スレッドでは 6 秒ではサブ MIP の根の LP も終わらず 0 ノードで止まり、
+            // 4 スレッドでは同じ RENS が 50〜89 ノードで 577.44・576.92 (最適) を出していた
+            let cap = match env_str!("ENOMOTO_MIP_T1RENS").and_then(|v| v.parse::<f64>().ok()).filter(|_| self.submip_is_rens && self.nodes <= 1) {
+                Some(f) => cap.max(f * (self.params.frac_tl() - el)),
+                None => cap,
+            };
+            // 試作 `ENOMOTO_MIP_SUBMIPBANK`: 貯えから回す 1 回は、貯えの全部を期限にする
+            let cap = match self.smb.give {
+                Some(g) => g * 1e-9,
+                None => cap,
+            };
+            Some(cap.max(0.05) * 1e9)
         } else if self.tk_s_left().is_some() && !self.parallel_submips {
             // 試作 `ENOMOTO_MIP_TICKS` の `s`: 入れ子のサブ MIP は、手間の残りから決めた上限 (上の `time_limit`) を手間の期限にする
             Some(time_limit.max(0.05) * 1e9)
@@ -1664,17 +2410,38 @@ impl<'a, L: MipLp> Solver<'a, L> {
         };
         let time_limit = match tk_u_budget {
             Some(b) => {
-                let remaining = self.deadline.map_or(f64::INFINITY, |d| d.saturating_duration_since(Instant::now()).as_secs_f64());
+                let remaining = self.secs_left();
                 (10.0 * b * 1e-9).min(remaining)
             }
             None => time_limit,
         };
-        let time_limit = if u_set {
-            super::solver::SUBMIP_ITER_CAP.with(|c| c.set(u_cap));
-            let remaining = self.deadline.map_or(f64::INFINITY, |d| d.saturating_duration_since(Instant::now()).as_secs_f64());
+        // `ENOMOTO_MIP_DET1T` (既定 `onil`) の `n` (analysis/det1t_20261120): 手間の期限の中 (木の大近傍探索の `ENOMOTO_MIP_TICKS` の `n` など) で解く
+        // サブ MIP は、時間の上限を 10 倍の安全網にする (手間の期限より先に壁時計で止まり、同じ種でも止まる所が回ごとに変わっていた。neos-1456979)
+        let time_limit = if super::solver::det1t('n') && tk_u_budget.is_none() && crate::ticks::has_budget() && !self.parallel_submips {
+            let remaining = self.secs_left();
             (10.0 * time_limit).min(remaining)
         } else {
             time_limit
+        };
+        // 診断 `ENOMOTO_MIP_DET_DIAG` (analysis/det1t_20261120、振る舞いは変えない): サブ MIP の止め方 (手間の期限か時間か) を出す
+        if env_str!("ENOMOTO_MIP_DET_DIAG").is_some() && !self.params.submip {
+            eprintln!("DET_DIAG submip: tk_u {tk_u} budget {:?} time_limit {time_limit:.3} u_set {u_set} parallel {} has_budget {} nodes {}", tk_u_budget.map(|b| b * 1e-9), self.parallel_submips, crate::ticks::has_budget(), self.nodes);
+        }
+        // 診断 `ENOMOTO_MIP_WORKCOUNT_DIAG` (analysis/workcount_20261125): サブ MIP の中のサブ MIP も含め、手間の期限と時間の上限を出す
+        if env_str!("ENOMOTO_MIP_WORKCOUNT_DIAG").is_some() {
+            eprintln!("WCDIAG submip start{} ({}): budget {:?} time_limit {time_limit:.3} ticks left {:.3} wall left {:?}", if self.params.submip { " (in a sub-MIP)" } else { "" }, self.heur_label, tk_u_budget.map(|b| b * 1e-9), crate::ticks::left() * 1e-9, self.deadline.map(|d| d.saturating_duration_since(Instant::now()).as_secs_f64()));
+        }
+        let time_limit = if u_set {
+            super::solver::SUBMIP_ITER_CAP.with(|c| c.set(u_cap));
+            let remaining = self.secs_left();
+            (10.0 * time_limit).min(remaining)
+        } else {
+            time_limit
+        };
+        // 試作 `ENOMOTO_MIP_HYBRID` の `a` ([`Solver::alns_cp_timed`]): 根の合間の ALNS-CP は、配分で決めた秒を超えない
+        let time_limit = match self.alns_secs_cap {
+            Some(c) => time_limit.min(c),
+            None => time_limit,
         };
         let params = super::solver::MipParams {
             time_limit,
@@ -1708,14 +2475,15 @@ impl<'a, L: MipLp> Solver<'a, L> {
             abs_gap: self.params.abs_gap.max(1e-6),
             // 診断用: `ENOMOTO_MIP_SUBMIP_VERBOSE` ならサブ MIP の経過も出す
             verbose: self.params.verbose && env_str!("ENOMOTO_MIP_SUBMIP_VERBOSE").is_some(),
-            submip: true,
-            cutoff: cutoff.unwrap_or_else(|| self.prune_limit()),
-            restarts: 0,
-            skip_heurs: 0,
-            threads: 1,
-            distinguish: false,
+            // 試作 `ENOMOTO_MIP_FINDGATE` の `l` ([`super::solver::findgate`]): 外側の根の並列の locks は打ち切り値なし (受け取りで磨く)
+            cutoff: if super::solver::findgate('l') && self.heur_label == "locks" && self.parallel_submips && !self.params.submip && self.snap.is_none() && self.nodes <= 1 {
+                f64::INFINITY
+            } else {
+                cutoff.unwrap_or_else(|| self.prune_limit())
+            },
             fc_submip: self.fc_submip,
-            tl_base: f64::NAN,
+            // 時間・ノードの上限は上で与えた (土台の値は使わない)
+            ..super::solver::MipParams::submip_base(time_limit, 0, self.params.seed)
         };
         // 今の LP の基底 (列の状態) をサブ MIP の根の LP の初めの基底にする (HiGHS の `rootbasis`。`ENOMOTO_MIP_NO_SUBMIP_BASIS` で
         // 使わない)。停滞による打ち切り (`ENOMOTO_T_MIP_SUBMIP_STALL`) と合わせて 93 問 (4 スレッド・60 秒、2 回): 主ギャップの和
@@ -1763,7 +2531,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 成果連動の打ち切り (`ENOMOTO_MIP_NO_SUBMIP_OUTCOME_STOP` で使わない): 根の (主のスレッドで解く) サブ MIP も成果で打ち切る ([`super::solver::submip_outcome_stop`])
         // 試作 `ENOMOTO_MIP_HEUR4` の `o`: `r` で足した既定の形の RENS だけは成果連動で打ち切らない ([`heur4_on`])
         if super::solver::submip_outcome_stop() && !self.params.submip && self.snap.is_none() && self.nodes <= 1 && !HEUR4_NO_OUTCOME.with(|c| c.get()) {
-            let c = super::solver::SubmipCtl::new(self.prune_limit()).with_nosol(nosol).with_subcap(self.root_lp_secs).with_subcap_t(self.params.time_limit);
+            let c = super::solver::SubmipCtl::new(self.prune_limit()).with_nosol(nosol).with_subcap(self.root_lp_secs).with_subcap_t(self.params.time_limit)
+                .with_outer_t1(super::solver::heur1t('n') && self.params.threads <= 1 && self.pool.is_none());
             // 試作 `ENOMOTO_MIP_LOSE6_2_SUBLB`: 目的関数を変えないサブ MIP に外側の下界を渡す
             let c = if super::solver::lose6_2_sublb() && cutoff.is_none() { c.with_outer_lb(self.root_lb_now(), self.bg_watch_job()) } else { c };
             super::solver::ROOT_SUBMIP_CTL.with(|s| *s.borrow_mut() = Some(std::sync::Arc::new(c)));
@@ -1782,6 +2551,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let mut paused = None;
         let (nfree_all, nint_all) = ((0..p.n).filter(|&j| sub.col_lo[j] < sub.col_up[j]).count(), sub.is_int.iter().filter(|&&b| b).count());
         let nfree_int = (0..sub.n).filter(|&j| sub.is_int[j] && sub.col_lo[j] < sub.col_up[j]).count();
+        super::wc_mark("before the sub-MIP", false);
         let r = if resumable {
             // 前の一時停止は捨てる (同時に取っておくのは 1 本だけ)
             self.drop_rens_paused("a new RENS");
@@ -1800,6 +2570,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if let Some(prev) = tk_prev {
             crate::ticks::pop_budget(prev);
         }
+        super::wc_mark("after the sub-MIP (postsolve etc.)", false);
         if u_set {
             // 前処理だけで終わって求解が上限を受け取らなかったときに残さない
             super::solver::SUBMIP_ITER_CAP.with(|c| c.set(0));
@@ -1957,6 +2728,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let act = self.lp.row_activities();
         let mut out = Vec::new();
         for i in m0..nr {
+            // 試作 `ENOMOTO_MIP_ROWSYMH` の `g`: 支配のカットはサブ MIP (目的や境界の違う問題) では成り立たないので写さない
+            if self.is_dom_row(i) {
+                continue;
+            }
             let (l, u) = self.lp.row_bounds(i);
             let a = act[i];
             let tight = (u.is_finite() && a >= u - 1e-6 * (1.0 + u.abs())) || (l.is_finite() && a <= l + 1e-6 * (1.0 + l.abs()));
@@ -2037,7 +2812,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let before = self.dom.stack_len();
             self.dom.tighten_lower(p, j, l);
             self.dom.tighten_upper(p, j, u);
-            if self.dom.propagate(p) {
+            if self.heur_propagate(before, 'n') {
                 applied += 1;
             } else {
                 self.dom.backtrack_to(p, before);
@@ -2121,6 +2896,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// (`ENOMOTO_T_MIP_SUBHEUR_LM_SLICE` 秒、既定 0.05) ずつ回し、切れの間に手数を見る (時間の期限と止めの合図も見る)。
     /// `s` も付けば、暫定解 (trivial などの解) を出発点にする
     pub(super) fn subheur_local_mip(&mut self) -> bool {
+        self.hs_run("subheur_local_mip", |s| s.subheur_local_mip_hs())
+    }
+
+    fn subheur_local_mip_hs(&mut self) -> bool {
         let p = self.p;
         if p.n == 0 || p.m == 0 {
             return false;
@@ -2133,15 +2912,27 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let slice = tunable!("ENOMOTO_T_MIP_SUBHEUR_LM_SLICE", 0.05, f64).max(0.001);
         let seed = self.rng ^ 0x6A09_E667_F3BC_C909;
         let t0 = Instant::now();
+        // 試作 `ENOMOTO_MIP_DEPDROP` の `h`: 消した従属な等式を足した問題 (共有の写し、[`Self::heur_problem`]) で探す
+        let hp = self.heur_problem();
+        let p: &MipProblem = hp.as_deref().unwrap_or(p);
         let Some(mut lm) = super::localmip::LocalMip::new(p, &self.dom.global_lo, &self.dom.global_up, seed, true) else { return false };
         if subheur('s') {
             if let Some((_, inc)) = self.incumbent.as_ref() {
                 lm.set_start(inc);
             }
         }
+        // 試作 `ENOMOTO_MIP_LMIP_SCORE_TICKS` (analysis/workcount_20261125): 手数の上限 (予算 / 1 手の見当) の代わりに、仕事の量
+        // ([`super::localmip::LocalMip::real_work`]、列の走査で実際に見た非零を含む) が予算に届いたら止める (`run` の中でも `work_cap` で止める)
+        let score_ticks = env_str!("ENOMOTO_MIP_LMIP_SCORE_TICKS").is_some_and(|v| v != "0") || crate::ticks::tickfill('s');
+        let max_steps = if score_ticks {
+            lm.work_cap = budget as u64;
+            u64::MAX
+        } else {
+            max_steps
+        };
         let mut found = false;
         let mut slices = 0u64;
-        while !lm.done && lm.res.steps < max_steps && !self.time_up() {
+        while !lm.done && lm.res.steps < max_steps && !(score_ticks && lm.real_work(step_work as u64) >= budget as u64) && !self.time_up() {
             let mut until = Instant::now() + std::time::Duration::from_secs_f64(slice);
             if let Some(d) = self.deadline {
                 until = until.min(d);
@@ -2156,10 +2947,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         if self.params.verbose || env_str!("ENOMOTO_MIP_DEBUG_SUBHEUR").is_some() {
             eprintln!(
-                "MIP:   SUBHEUR Local-MIP (sub-MIP depth {}): steps {} of {max_steps} (work {:.3e}, step work {step_work:.0}), {slices} slices, found {found}, incumbent {:?} ({:.2}s)",
+                "MIP:   SUBHEUR Local-MIP (sub-MIP depth {}): steps {} of {max_steps} (work {:.3e}, step work {step_work:.0}, real work {:.3e}), {slices} slices, found {found}, incumbent {:?} ({:.2}s)",
                 SUBMIP_DEPTH.with(|d| d.get()),
                 lm.res.steps,
                 budget,
+                lm.real_work(step_work as u64) as f64,
                 self.incumbent.as_ref().map(|(z, _)| *z),
                 t0.elapsed().as_secs_f64()
             );
@@ -2201,6 +2993,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// なくなったら分数の列を丸めて固定する。整数列の固定率が目標 (成功・失敗した固定率から決める、初期 0.6) に
     /// 達したら、その定義域でサブ MIP を解く。`x` は使わない (今の LP 解から始める)。
     pub(super) fn rens(&mut self, _x: &[f64]) -> bool {
+        self.hs_run("rens", |s| s.rens_hs(_x))
+    }
+
+    fn rens_hs(&mut self, _x: &[f64]) -> bool {
         let p = self.p;
         let nested = self.params.submip;
         if !self.rens_depth_ok() {
@@ -2359,6 +3155,26 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     }
                 }
             }
+            // 試作 `ENOMOTO_MIP_RENS_BIGGAP=g` (P2-HEUR、analysis/heurgap2_20261119/、既定では使わない): ダイブが解を出しても、
+            // 暫定解と根の LP の値の間隙 (z − LP) / max(|z|, 1) が g を超えるなら、既定の RENS (LP で整数値の列を全部固定) も 1 回回す。
+            // trento1 では、ダイブの打ち切られたサブ MIP が下界の約 1000 倍の解 (間隙 0.999) を出して受け入れられ、
+            // 既定の RENS (0.1.9 では 6.59e7 を出した) が回らずに木へ入っていた。間隙がこれほど大きい解は、
+            // 近傍を変えたサブ MIP 1 回の手間に見合う (多くの問題ではダイブの解の間隙は小さく、この分岐に入らない)
+            if r && !self.time_up() {
+                if let Some(g) = env_str!("ENOMOTO_MIP_RENS_BIGGAP").and_then(|v| v.parse::<f64>().ok()) {
+                    let lpz = self.lp.objective() + self.p.offset;
+                    if let Some((z, _)) = self.incumbent.as_ref() {
+                        let gap = (z - lpz) / z.abs().max(1.0);
+                        if self.params.verbose {
+                            eprintln!("MIP:   RENS_BIGGAP: SUBFIX RENS found a solution with gap {gap:.3e} (threshold {g})");
+                        }
+                        if gap > g {
+                            self.rens_biggap_done = true;
+                            return self.rens_old(_x) || r;
+                        }
+                    }
+                }
+            }
             return r;
         }
         // `ENOMOTO_MIP_SUBA_RATE` の `n` ([`suba_rate`]): 外側の根の RENS の固定を目標の固定率で止める
@@ -2373,6 +3189,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
 
     /// ダイビング式の RENS ([`Self::rens`] の説明を参照。固定率を成功・失敗から調整する)。暫定解がない間の木の中でも使う。
     pub(super) fn rens_dive(&mut self) -> bool {
+        self.hs_run("rens_dive", |s| s.rens_dive_hs())
+    }
+
+    fn rens_dive_hs(&mut self) -> bool {
         self.rens_dive_with(None).0
     }
 
@@ -2496,9 +3316,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     continue;
                 }
                 branched += 1;
+                let b0 = self.dom.stack_len();
                 self.dom.tighten_lower(p, j, v.round());
                 self.dom.tighten_upper(p, j, v.round());
-                if !self.dom.propagate(p) {
+                if !self.heur_propagate(b0, 'n') {
                     conflict = true;
                     break;
                 }
@@ -2539,9 +3360,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 let mut change = 0.0;
                 for (d, j, fv) in fr_cols {
                     branched += 1;
+                    let b0 = self.dom.stack_len();
                     self.dom.tighten_lower(p, j, fv);
                     self.dom.tighten_upper(p, j, fv);
-                    if !self.dom.propagate(p) {
+                    if !self.heur_propagate(b0, 'n') {
                         conflict = true;
                         break;
                     }
@@ -2650,6 +3472,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let mr = self.lp.num_rows();
         let mut added = 0;
         for i in m0..mr {
+            // 試作 `ENOMOTO_MIP_ROWSYMH` の `g`: 支配のカットは写さない ([`Self::lp_tight_cut_rows`] と同じ)
+            if self.is_dom_row(i) {
+                continue;
+            }
             let (l, u) = self.lp.row_bounds(i);
             let row: Vec<(usize, f64)> = self.lp.row(i).into_iter().collect();
             if row.is_empty() || (l == f64::NEG_INFINITY && u == f64::INFINITY) {
@@ -2750,7 +3576,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let before = self.dom.stack_len();
             self.dom.tighten_lower(p, j, l);
             self.dom.tighten_upper(p, j, u);
-            if !self.dom.propagate(p) {
+            if !self.heur_propagate(before, 'n') {
                 self.dom.backtrack_to(p, before);
             }
         }
@@ -2770,6 +3596,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
     }
 
     /// 旧来の RENS (LP 解で整数値の列を全部固定する。既定)。
+    /// [`Self::rens_old`] を solver.rs から呼ぶ口 (試作 `ENOMOTO_MIP_RENS_BIGGAP` の 4 スレッドの道)
+    pub(super) fn rens_old_pub(&mut self, x: &[f64]) -> bool {
+        self.rens_old(x)
+    }
+
     fn rens_old(&mut self, x: &[f64]) -> bool {
         let p = self.p;
         let mut lo = self.dom.lo.clone();
@@ -2850,6 +3681,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
 
     /// RINS: 暫定解と LP 解で値が一致する整数列を固定したサブ MIP を解く。固定は伝播しながら積み、矛盾するものは飛ばす。
     pub(super) fn rins(&mut self, x: &[f64]) -> bool {
+        self.hs_run("rins", |s| s.rins_hs(x))
+    }
+
+    fn rins_hs(&mut self, x: &[f64]) -> bool {
         // `ENOMOTO_MIP_RINS_FJ_BOOST` (試作、既定では使わない): 根で暫定解が Feasibility Jump のものだけのとき、RINS のサブ MIP の
         // 時間の上限を残りの `ENOMOTO_T_MIP_RINS_FJ_BOOST_FRAC` (0.25)、最大 `ENOMOTO_T_MIP_RINS_FJ_BOOST_MAX` (15 秒) にする
         // (既定は 0.07・6 秒)。physiciansched6-2 (P3 + `ENOMOTO_MIP_INC_LP_CAP`) では FJ の解 50926 / 51429 からの RINS
@@ -2923,10 +3758,14 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         // 暫定解がなければ参照解 (`ENOMOTO_MIP_RESTART_REF`、再スタート前の暫定解) を相手にする。参照解は今の境界の外にある列が
         // あるが、下の固定は境界の中にある値だけを使い、サブ MIP は打ち切り値 (前の暫定解より良いこと) を引き継ぐ
+        // 試作 `ENOMOTO_MIP_INFRINS`: どちらもなければ、FP の実行不能な丸めの点 (`infeas_ref`) を相手にする (固定は境界の中の値だけ)
         let inc = match (self.incumbent.as_ref(), self.ref_sol.as_ref()) {
             (Some((_, inc)), _) => inc.clone(),
             (None, Some(r)) => r.clone(),
-            (None, None) => return false,
+            (None, None) => match self.infeas_ref.as_ref().filter(|_| infrins_on()) {
+                Some(r) => r.clone(),
+                None => return false,
+            },
         };
         let mut fixes: Vec<(usize, f64, f64)> = Vec::new();
         let mut nint = 0usize;
@@ -3098,7 +3937,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 未満ならサブ MIP にしない。cod105 は根の RINS が固定率 0.32 (1024 列中 700 列が自由、密な行) で 113 ノード・76 秒回り、
         // 外側の暫定解 (-12、0.35 秒で既に最適値) を良くしなかった
         if let Some(r) = env_def!("ENOMOTO_MIP_S4_RINSRATE", "0.5").map(|v| v.parse::<f64>().unwrap_or(0.5)) {
-            if !self.params.submip && self.nodes <= 1 && fr < r {
+            // 試作 `ENOMOTO_MIP_SUBMIPBANK` の `h`: 門を外す (sub-MIP の回数は貯えで抑える)
+            if !self.params.submip && self.nodes <= 1 && fr < r && !super::submipbank::on('h') {
                 if self.params.verbose {
                     eprintln!("MIP:   RINS skipped: fixing rate {fr:.2} below {r:.2} (S4_RINSRATE)");
                 }
@@ -3140,36 +3980,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// 整数列を `x` の値 (丸めたもの) に固定し、連続列を元の費用の LP で解き直した点を暫定解の候補にする。
     /// LP の状態は戻す。
     pub(super) fn fixed_int_lp(&mut self, x: &[f64]) -> bool {
-        let p = self.p;
         if self.time_up() {
             return false;
         }
-        let saved = self.lp.save_state();
-        let it0 = self.lp.total_iterations();
         let cost = self.lp.costs();
-        let swap = cost != p.cost;
-        if swap {
-            self.lp.set_costs(&p.cost);
-        }
-        for j in 0..p.n {
-            let (lo, up) = if p.is_int[j] { (x[j].round(), x[j].round()) } else { (self.dom.global_lo[j], self.dom.global_up[j]) };
-            self.lp.set_col_bounds(j, lo, up);
-        }
-        let st = self.lp.solve(&SolveLimits { deadline: self.deadline, ..Default::default() });
-        let y = (st == LpStatus::Optimal).then(|| {
-            let mut y = self.lp.col_values();
-            for j in 0..p.n {
-                if p.is_int[j] {
-                    y[j] = x[j].round();
-                }
-            }
-            y
-        });
-        if swap {
-            self.lp.set_costs(&cost);
-        }
-        self.lp.restore_state(&saved);
-        self.lp.set_total_iterations(it0);
+        let (_, _, y) = self.with_fixed_int_lp(x, true, cost, |s, j| (s.dom.global_lo[j], s.dom.global_up[j]), self.deadline, |_, y| y);
         y.is_some_and(|y| self.try_incumbent(y))
     }
 
@@ -3316,6 +4131,49 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if self.incumbent.is_none() {
             return false;
         }
+        // `ENOMOTO_MIP_ALNS` (既定) ([`super::alns_cp`]): CP-SAT の難しさを合わせる 3 本の近傍 (rins・random・graph) を使う。
+        // 呼ぶ時期・予算の決め方が今の腕の成功率を使うので、腕 0〜2 の回数・報酬にも足す
+        // サブ MIP (RENS などの中の木) では使わない: 中では手間の期限があるので分けたループが期限を使い切り、全スレッドで 1 つの近傍の状態も
+        // サブ MIP の呼び出しで汚れる (analysis/alns_20261126/README.md 8 節。0b4133149〜c99d75d20 はサブ MIP でも使っていた)
+        if super::alns_cp::on() && !self.params.submip {
+            // 1 回の呼び出しの手間の期限 (木の大近傍探索の予算から決まる、[`crate::ticks::push_budget`]) があるときは、それを
+            // `ENOMOTO_T_MIP_LNS_CALL_MIN` (既定 0.3 秒に当たる手間、今の 1 回の下限と同じ値) ずつに分けて近傍を続けて試す
+            // (改善するか期限が尽きたら止める)。初めの近傍 (d = 0.5) が 1 回で期限を全部使って時間切れになり、d が下がる前に
+            // 予算を使い切るのを防ぐ。期限がない (ヒューリスティクス役の時間の上限で回る) ときは今までどおり 1 本だけ
+            let piece = tunable!("ENOMOTO_T_MIP_LNS_CALL_MIN", 0.3, f64) * 1e9;
+            let split = crate::ticks::has_budget() && super::alns_cp::split_on();
+            let mut any = false;
+            let _ = crate::memguard::take_denied();
+            loop {
+                let k = super::alns_cp::pick();
+                let z0 = self.incumbent.as_ref().map(|(z, _)| *z).unwrap();
+                self.heur_label = ["tree ALNS-CP rins", "tree ALNS-CP random", "tree ALNS-CP graph", "tree ALNS-CP xo", "tree ALNS-CP guide", "tree ALNS-CP rnd_cst", "tree ALNS-CP graph_cst"][k];
+                let ok = if split {
+                    let _g = crate::ticks::budget_guard(piece.min(crate::ticks::left()));
+                    self.alns_cp_run(k, x)
+                } else {
+                    self.alns_cp_run(k, x)
+                };
+                self.heur_label = "";
+                let z1 = self.incumbent.as_ref().map(|(z, _)| *z).unwrap();
+                // 試作の近傍 (k ≥ 3) の分も、呼ぶ時期・予算の決め方 (腕の合計だけを使う) に足す
+                let ka = k.min(self.alns_count.len() - 1);
+                self.alns_count[ka] += 1;
+                self.alns_reward[ka] += if ok && z1 < z0 { 1.0 + ((z0 - z1) / z0.abs().max(1.0)).min(1.0) } else { 0.0 };
+                any |= ok;
+                if z1 < z0 {
+                    // Φ ([`Self::alns_rates`]) の減り: 主ギャップの減り × 未処理の重み (相対改善でなく、Φ と同じ式で測る)
+                    let lb = self.global_lower_bound();
+                    let gap = |z: f64| ((z - lb) / z.abs().max(1.0)).max(0.0);
+                    self.alns_lns_gain += (gap(z0) - gap(z1)).max(0.0) * self.alns_w;
+                }
+                // `ENOMOTO_MIP_MEMGUARD` ([`crate::memguard`]): サブ MIP の写しを持てなかったなら止める (手間を使わないので、続けると予算が尽きない)
+                if !split || ok || crate::ticks::left() <= 0.0 || self.time_up() || self.incumbent.is_none() || crate::memguard::take_denied() {
+                    break;
+                }
+            }
+            return any;
+        }
         const ARMS: usize = 6;
         let total: f64 = self.alns_count.iter().sum::<u32>() as f64;
         let arm = match (0..ARMS).find(|&a| self.alns_count[a] == 0) {
@@ -3408,6 +4266,28 @@ impl<'a, L: MipLp> Solver<'a, L> {
         self.root_reduced_cost_inner()
     }
 
+    /// 試作 `ENOMOTO_MIP_HEUR1T` の `r`: 今の LP の被約費用を lurking bound ([`super::solver::Solver::heur1t_lurk`]) に足す
+    pub(super) fn heur1t_collect_lurking(&mut self) {
+        // (ラウンドの初めの LP は最適に解けている: 解けなければカットのループを抜ける。候補は解を確かめるサブ MIP の近傍にだけ使う)
+        let p = self.p;
+        if self.heur1t_lurk.len() != p.n {
+            self.heur1t_lurk = vec![[f64::NEG_INFINITY; 2]; p.n];
+        }
+        let z = self.lp.objective();
+        let b = self.lp.basis();
+        let d = self.lp.reduced_costs();
+        for j in 0..p.n {
+            if !p.is_int[j] || self.dom.lo[j] >= self.dom.up[j] {
+                continue;
+            }
+            match b.col[j] {
+                super::lp::VarStatus::Lower if d[j] > 1e-7 => self.heur1t_lurk[j][0] = self.heur1t_lurk[j][0].max(z + d[j]),
+                super::lp::VarStatus::Upper if d[j] < -1e-7 => self.heur1t_lurk[j][1] = self.heur1t_lurk[j][1].max(z - d[j]),
+                _ => {}
+            }
+        }
+    }
+
     fn root_reduced_cost_inner(&mut self) -> bool {
         let p = self.p;
         if self.params.submip {
@@ -3445,6 +4325,33 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 eprintln!("MIP:   HEURGAP d: root reduced cost: {} lurking bounds from reduced costs, {} from degenerate duals ({} to the upper bound)", ndeg0, lurking.len() - ndeg0, lurking[ndeg0..].iter().filter(|t| !t.2).count());
             }
         }
+        // 試作 `ENOMOTO_MIP_HEUR1T` の `r`: 根のカットの各回の LP からためた候補を足す (同じ列・向きは大きい方)
+        if super::solver::heur1t('r') && self.heur1t_lurk.len() == p.n && self.nodes <= 1 {
+            let z = self.lp.objective();
+            let mut best: std::collections::HashMap<(usize, bool), usize> = std::collections::HashMap::new();
+            for (k, t) in lurking.iter().enumerate() {
+                best.insert((t.1, t.2), k);
+            }
+            let n0 = lurking.len();
+            for &j in &ints {
+                for (side, upper) in [(0usize, true), (1usize, false)] {
+                    let v = self.heur1t_lurk[j][side] - z;
+                    if !(v > 1e-7) {
+                        continue;
+                    }
+                    match best.get(&(j, upper)) {
+                        Some(&k) => lurking[k].0 = lurking[k].0.max(v),
+                        None => {
+                            best.insert((j, upper), lurking.len());
+                            lurking.push((v, j, upper, if upper { self.dom.lo[j] } else { self.dom.up[j] }));
+                        }
+                    }
+                }
+            }
+            if self.params.verbose {
+                eprintln!("MIP:   HEUR1T r: root reduced cost: {n0} lurking bounds from the last LP, {} after adding the cut rounds' LPs", lurking.len());
+            }
+        }
         // HiGHS は lurking bound が整数列の 1 割未満なら使わない
         if 10 * lurking.len() < ints.len() {
             return false;
@@ -3477,10 +4384,22 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let fr = rate(self);
         let (lo, up) = (self.dom.lo.clone(), self.dom.up.clone());
         self.dom.backtrack_to(p, pos);
+        // 伝播の後に自由に残る列 (整数・連続とも) の割合 (`ENOMOTO_MIP_P2RRC` の判定と、その洗い出しのログ用)
+        let free = (0..p.n).filter(|&j| lo[j] < up[j]).count() as f64 / p.n.max(1) as f64;
         if self.params.verbose && self.nodes <= 1 {
-            eprintln!("MIP:   root reduced cost: {} lurking bounds, fixing rate {fr:.2}", lurking.len());
+            eprintln!("MIP:   root reduced cost: {} lurking bounds, fixing rate {fr:.2}, free columns {free:.4}", lurking.len());
         }
         if fr < tunable!("ENOMOTO_T_MIP_RRC_MIN_RATE", 0.3, f64) {
+            return false;
+        }
+        // `ENOMOTO_MIP_P2RRC=<割合>` (既定 0.9、=0 で以前の振る舞い、analysis/par4slow_20261119/README.md): 伝播の後に自由に残る列の割合が <割合> 以上なら、
+        // サブ MIP はほぼ元の問題なので解かない (固定率は整数列だけで数えるので、連続列の多い問題では高くても元の問題と変わらない。
+        // dano3_3 は整数列 25 本のうち 8 本の固定で固定率 0.32、13873 列のうち 13785 列が自由)。0.9 は固定率 ≥ 0.3 の問題の自由な列の割合の
+        // 分布 (0.05〜0.82 と 0.94〜1.00) の空きに置いた値
+        if env_def!("ENOMOTO_MIP_P2RRC", "0.9").and_then(|v| v.parse::<f64>().ok()).is_some_and(|t| free >= t) {
+            if self.params.verbose && self.nodes <= 1 {
+                eprintln!("MIP:   root reduced cost: skipped (P2RRC: free columns {free:.4})");
+            }
             return false;
         }
         // サブ MIP の時間の上限 (既定は通常と同じ残りの 7%。3% では 10teams のサブ MIP が解を見つける前に止まった)
@@ -3537,9 +4456,26 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// 範囲で動かせるなら、近い整数 (両方動かせれば目的値の良い方) へ動かす、を変化がなくなるまで繰り返す。
     /// 連続列は動かさない。全部整数になったら試す。
     pub(super) fn zi_round(&mut self, x: &[f64]) -> bool {
+        self.hs_run("zi_round", |s| s.zi_round_hs(x))
+    }
+
+    fn zi_round_hs(&mut self, x: &[f64]) -> bool {
+        // `ENOMOTO_MIP_TREEFAST` の `z` ([`super::solver::treefast`]): 行の活動量の配列をスレッドごとに使い回す (毎ノード作り直さない。値は同じ)
+        if super::solver::treefast('z') {
+            let mut act = ZI_ACT.with(|c| c.take());
+            let r = self.zi_round_with(x, &mut act);
+            ZI_ACT.with(|c| c.set(act));
+            return r;
+        }
+        self.zi_round_with(x, &mut Vec::new())
+    }
+
+    /// [`Self::zi_round`] の本体 (`act` は作業用、中身は捨てる)
+    fn zi_round_with(&mut self, x: &[f64], act: &mut Vec<f64>) -> bool {
         let p = self.p;
         let mut x = x.to_vec();
-        let mut act = vec![0.0f64; p.m];
+        act.clear();
+        act.resize(p.m, 0.0);
         for (i, r) in p.rows.iter().enumerate() {
             act[i] = r.iter().map(|&(j, a)| a * x[j]).sum();
         }
@@ -3603,6 +4539,17 @@ pub(super) fn ls_obj_step_pub(p: &MipProblem, z: f64) -> f64 {
     ls_obj_step(p, z)
 }
 
+/// `ENOMOTO_MIP_MIXSLICE` (analysis/hybrid_20261202 12 節): FJ と Local-MIP を時分けする所 ([`fj_lmip_mix`]・
+/// [`super::t1primal`]・[`super::prechain`]) で、Local-MIP の 1 切れを定数 (`ENOMOTO_T_MIP_FJ_MIX_SLICE`、0.2 秒) でなく直前の FJ の 1 回が
+/// 使った秒にする (2 つの腕を同じ大きさの切れで交互に回す。配分の割合は今のまま)。T1PRIMAL・HYBRID の `l`・`r` の時分けも、
+/// 最短の秒をやめ、直前の 1 回が使った秒だけ貯えがたまってから回す ([`super::hybrid::Bank`] と同じ形)。
+/// **2026-12-03 に既定にした (`ENOMOTO_MIP_ROOTCAP_SMOOTH` と組、P の candp の「rcmix」、利用者の承認)。`0`・`off` で前の動き。
+/// analysis/hybrid_20261202 30 節**
+pub(super) fn mixslice_on() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| env_def!("ENOMOTO_MIP_MIXSLICE", "1").is_some())
+}
+
 /// FJ と Local-MIP + 連鎖の手に時間を分け合う探索 (`ENOMOTO_MIP_FJ_LMIP_MIX`、試作。並列の FJ のスレッドで使う)。
 /// - FJ は 1 回 (種を変えた FJ2 を手間の上限まで) を単位、Local-MIP は `ENOMOTO_T_MIP_FJ_MIX_SLICE` (0.2) 秒ずつ続きから回す
 ///   ([`super::localmip::LocalMip`])。
@@ -3620,12 +4567,12 @@ pub(super) fn fj_lmip_mix(p: &MipProblem, lo: &[f64], up: &[f64], cap: f64, seed
     super::fj::SKIP_REPAIR_ON_STOP.with(|c| c.set(true));
     let slice = tunable!("ENOMOTO_T_MIP_FJ_MIX_SLICE", 0.2, f64).max(0.01);
     let lead = tunable!("ENOMOTO_T_MIP_FJ_MIX_LEAD", 0.75, f64).clamp(0.0, 1.0);
-    let mut lm = super::localmip::LocalMip::new(p, lo, up, seed ^ 0x6A09_E667_F3BC_C909, true);
+    let mut lm = super::localmip::LocalMip::new(p, lo, up, seed ^ 0x6A09_E667_F3BC_C909, !super::lsboost('n'));
     let (mut t_fj, mut t_lm) = (0.0f64, 0.0f64);
     let mut best: Option<(f64, Vec<f64>)> = None;
     // 先導: 0 = なし、1 = FJ、2 = Local-MIP
     let mut leader = 0u8;
-    let (mut n_fj, mut n_lm, mut wins) = (0u64, 0u64, [0u64; 2]);
+    let (mut n_fj, mut n_lm, mut wins) = (0u64, 0u64, [0u64; 3]);
     let mut k = 0u64;
     let mut first: Option<(f64, u8)> = None;
     // `FJ_NOSOL_CAP` があれば、解がない間はその秒数まで続ける
@@ -3635,19 +4582,141 @@ pub(super) fn fj_lmip_mix(p: &MipProblem, lo: &[f64], up: &[f64], cap: f64, seed
     // (Local-MIP の改善を根のカットのループの終わりまで)
     let ext_all = env_def!("ENOMOTO_MIP_FJ_NOSOL_EXTEND", "2") == Some("2");
     let end_now = |b: &Option<(f64, Vec<f64>)>| if (b.is_none() || ext_all) && !main_has_incumbent() { t_ext } else { t_end };
+    // 試作 `ENOMOTO_MIP_LSUNIFY` (analysis/lsunify_20261209): FJ と Local-MIP を 1 つの点・1 組の重みで回す形に置き換える
+    if super::lsunify::on() {
+        let r = super::lsunify::mix(p, lo, up, seed, stop, on_sol, &now, &|has: bool| if (!has || ext_all) && !main_has_incumbent() { t_ext } else { t_end });
+        super::fj::SKIP_REPAIR_ON_STOP.with(|c| c.set(false));
+        return r;
+    }
+    let stall = MIX_STALL.with(|c| c.get());
+    let mut t_imp = 0.0f64;
+    let mut stalled = false;
+    // `LSBOOST` の `g`: 主の暫定解 (RENS・RINS などの解も含む全体の最良) が Local-MIP の最良より良ければ、Local-MIP をそこから続ける
+    // ([`super::localmip::LocalMip::inject`]: 受け取った解を最良にし、目的の行を締めて探し直す。以後のやり直しもその解から)
+    let main_inc = if super::lsboost('g') { FJ_MAIN_INC.with(|f| f.borrow().clone()) } else { None };
+    let (mut main_ver, mut n_inj) = (0u64, 0u64);
+    // `MIXSLICE`: 直前の FJ の 1 回が使った秒 (Local-MIP の 1 切れにする)
+    let (mixs, mut last_fj) = (mixslice_on(), None::<f64>);
+    // 試作 `ENOMOTO_MIP_BLOCKLNS` ([`super::blocklns`]): 3 本目の腕 (行の塊に沿った違反を許す大近傍探索)。初めて回すときに塊を作る。
+    // 腕の取り分は、どの腕にも解がないうちは 1/3 ずつ、解が出たら先導に `lead`、ほかの 2 本に残りを半分ずつ。取り分 × 合計の秒 − 使った秒
+    // (足りない分) が最も大きい腕を回す。切ってあれば今までと同じ 2 本の形
+    let blk_on = super::blocklns::on();
+    let mut blk: Option<super::blocklns::BlockLns> = None;
+    let mut blk_dead = !blk_on;
+    let (mut t_blk, mut n_blk) = (0.0f64, 0u64);
     while now() < end_now(&best) && !stop.load(Ordering::Relaxed) {
+        // `MIX_STALL` (`ENOMOTO_MIP_T1MIX`): 最後の改善からその秒数、良い解が出なければ打ち切る
+        if stall > 0.0 && now() - t_imp >= stall {
+            stalled = true;
+            break;
+        }
         let t_end = end_now(&best);
         let lm_share = match leader {
             0 => 0.5,
             2 => lead,
             _ => 1.0 - lead,
         };
-        let use_lm = lm.as_ref().is_some_and(|l| !l.done) && t_lm < lm_share * (t_fj + t_lm) - 1e-9;
+        let lm_alive = lm.as_ref().is_some_and(|l| !l.done);
+        // 塊の腕の取り分と、足りない分 (秒)
+        let (s_blk, blk_due) = if blk_on {
+            let sh = |a: u8| match leader {
+                0 => 1.0 / 3.0,
+                w if w == a => lead,
+                _ => 0.5 * (1.0 - lead),
+            };
+            let tot = t_fj + t_lm + t_blk;
+            (sh(3), sh(3) * tot - t_blk)
+        } else {
+            (0.0, 0.0)
+        };
+        let arm: u8 = if blk_on {
+            let sh = |a: u8| match leader {
+                0 => 1.0 / 3.0,
+                w if w == a => lead,
+                _ => 0.5 * (1.0 - lead),
+            };
+            let tot = t_fj + t_lm + t_blk;
+            let mut a = 1u8;
+            let mut d = sh(1) * tot - t_fj;
+            if lm_alive && sh(2) * tot - t_lm > d + 1e-9 {
+                a = 2;
+                d = sh(2) * tot - t_lm;
+            }
+            if !blk_dead && blk_due > d + 1e-9 {
+                a = 3;
+            }
+            a
+        } else if lm_alive && t_lm < lm_share * (t_fj + t_lm) - 1e-9 {
+            2
+        } else {
+            1
+        };
+        let use_lm = arm == 2;
         let t = now();
-        let got: Option<Vec<f64>> = if use_lm {
+        if use_lm {
+            if let (Some((bx, d)), Some(l)) = (main_inc.as_ref(), lm.as_mut()) {
+                let x = {
+                    let g = bx.lock().unwrap();
+                    (g.0 != main_ver && !g.1.is_empty()).then(|| {
+                        main_ver = g.0;
+                        match d {
+                            Some(d) => g.1.iter().zip(d.iter()).map(|(v, s)| v / s).collect::<Vec<f64>>(),
+                            None => g.1.clone(),
+                        }
+                    })
+                };
+                if let Some(x) = x {
+                    if l.inject(&x) {
+                        n_inj += 1;
+                    }
+                }
+            }
+        }
+        let got: Option<Vec<f64>> = if arm == 3 {
+            // 塊の腕: 初めて回すときに塊を作り、違反の段では Local-MIP の今の点を出発点にする (止まっていて、Local-MIP の点の違反行が
+            // より少なければそこへ移る)。1 回はサブ MIP 1 本で、時間の上限は足りない分 (少なくとも Local-MIP の 1 切れ)
+            if blk.is_none() {
+                blk = super::blocklns::BlockLns::new(std::borrow::Cow::Borrowed(p), lo, up, seed ^ 0xB10C_4C45_5F4C_4E53);
+                match blk.as_mut() {
+                    None => blk_dead = true,
+                    Some(b) => {
+                        if let Some((_, bx)) = best.as_ref() {
+                            b.offer_solution(bx);
+                        }
+                    }
+                }
+            }
+            let r = match blk.as_mut() {
+                Some(b) => {
+                    if b.best.is_none() {
+                        if let Some(l) = lm.as_ref() {
+                            let (xl, nv) = l.point();
+                            if !b.has_point() || (b.stalled() && nv < b.nviol()) {
+                                b.set_point(xl);
+                            }
+                        }
+                    }
+                    let sl = if mixs { last_fj.unwrap_or(slice) } else { slice };
+                    let secs = blk_due.max(sl).min((t_end - t).max(0.0));
+                    let (f, mv) = b.step(secs, seed.wrapping_add(n_blk.wrapping_mul(0xD1B5_4A32_D192_ED03)));
+                    if mv.is_none() {
+                        blk_dead = true;
+                    }
+                    f
+                }
+                None => None,
+            };
+            let _ = s_blk;
+            t_blk += now() - t;
+            n_blk += 1;
+            r
+        } else if use_lm {
             let l = lm.as_mut().unwrap();
             let before = l.best_obj();
-            l.run(Instant::now() + Duration::from_secs_f64(slice.min((t_end - t).max(0.0))), Some(stop), &|_| {});
+            let sl = if mixs { last_fj.unwrap_or(slice) } else { slice };
+            // 秒のまま渡す (手間の時計 ([`crate::ticks::vclock`]) なら秒をそのまま手間にする。`Instant` の締め切りから手間を逆算すると、
+            // 壁時計の数 ns のずれで止まる点が変わり、PRECHAIN L の 1 スレッドの窓で timtab1 1T がずれた。壁時計なら前と同じ)
+            l.run_secs(sl.min((t_end - t).max(0.0)), Some(stop), &|_| {});
             t_lm += now() - t;
             n_lm += 1;
             if l.best_obj() < before { l.res.best.clone() } else { None }
@@ -3656,18 +4725,34 @@ pub(super) fn fj_lmip_mix(p: &MipProblem, lo: &[f64], up: &[f64], cap: f64, seed
             let r = super::fj::fj2_search(p, lo, up, left, seed.wrapping_add(k.wrapping_mul(0x9E37_79B9_7F4A_7C15)), Some(stop));
             k += 1;
             t_fj += now() - t;
+            last_fj = Some(now() - t);
             n_fj += 1;
             r
         };
-        if let Some(x) = got {
+        if let Some(mut x) = got {
+            // 試作 `ENOMOTO_MIP_ROWSYMH` の `h` ([`super::rowsym::improve_point`]): 列の空間が行だけの群 G_row と同じなら、出た解に入れ替えを
+            // 施して良い代表に寄せる。良くなった解は暫定解に出し、Local-MIP の始点にもする (局所解から抜ける一歩)
+            let mut swapped = false;
+            if super::rowsym::space_ok(p) {
+                if let Some(y) = super::rowsym::improve_point(p, &x) {
+                    x = y;
+                    swapped = true;
+                }
+            }
             let z = p.objective(&x);
-            if best.as_ref().is_none_or(|(bz, _)| z < *bz - 1e-9 * bz.abs().max(1.0)) {
-                let who = if use_lm { 2 } else { 1 };
+            if best.as_ref().is_none_or(|(bz, _)| super::solver::better_obj(z, *bz, *bz)) {
+                let who = arm;
                 leader = who;
                 wins[(who - 1) as usize] += 1;
                 first.get_or_insert((now(), who));
                 on_sol(&x);
-                if !use_lm {
+                t_imp = now();
+                if who != 3 {
+                    if let Some(b) = blk.as_mut() {
+                        b.offer_solution(&x);
+                    }
+                }
+                if !use_lm || swapped {
                     if let Some(l) = lm.as_mut() {
                         l.inject(&x);
                     }
@@ -3682,16 +4767,26 @@ pub(super) fn fj_lmip_mix(p: &MipProblem, lo: &[f64], up: &[f64], cap: f64, seed
     }
     if env_str!("ENOMOTO_MIP_FJ_DEBUG").is_some() {
         eprintln!(
-            "MIP:   FJ/Local-MIP mix: FJ {n_fj} runs {t_fj:.2}s ({} improvements), Local-MIP {n_lm} slices {t_lm:.2}s ({} improvements, least violated rows {}), leader {}, first {:?}, best {} (wall {:.2}s, ticks {:.2}s)",
+            "MIP:   FJ/Local-MIP mix: FJ {n_fj} runs {t_fj:.2}s ({} improvements), Local-MIP {n_lm} slices {t_lm:.2}s ({} improvements, least violated rows {}), leader {}, first {:?}, best {}, last improvement {t_imp:.2}s, stalled {stalled}, main incumbents injected {n_inj} (wall {:.2}s, ticks {:.2}s)",
             wins[0],
             wins[1],
             lm.as_ref().map_or(usize::MAX, |l| l.res.least_viol),
-            ["none", "FJ", "Local-MIP"][leader as usize],
-            first.map(|(t, w)| (format!("{t:.2}s"), ["none", "FJ", "Local-MIP"][w as usize])),
+            ["none", "FJ", "Local-MIP", "BLOCKLNS"][leader as usize],
+            first.map(|(t, w)| (format!("{t:.2}s"), ["none", "FJ", "Local-MIP", "BLOCKLNS"][w as usize])),
             best.as_ref().map_or("none".to_string(), |b| format!("{:.6e}", b.0)),
             t0.elapsed().as_secs_f64(),
             crate::ticks::total() * 1e-9 - if crate::ticks::vclock() { c0 } else { 0.0 }
         );
+    }
+    if blk_on {
+        eprintln!(
+            "BLOCKLNS (FJ thread): {n_blk} moves {t_blk:.2}s, solutions {} (first {:?}), FJ {t_fj:.2}s, Local-MIP {t_lm:.2}s, best {}, blocks {}",
+            wins[2],
+            first.filter(|f| f.1 == 3).map(|f| (f.0 * 100.0).round() / 100.0),
+            best.as_ref().map_or("none".to_string(), |b| format!("{:.6e}", b.0)),
+            blk.as_ref().map_or("none".to_string(), |b| format!("events {} resources {}", b.blocks.n_event, b.blocks.n_resource))
+        );
+        super::blocklns::summary("FJ thread");
     }
     super::fj::SKIP_REPAIR_ON_STOP.with(|c| c.set(false));
     best.map(|b| b.1)
@@ -3729,8 +4824,7 @@ pub(super) fn suba_rate(c: char) -> bool {
 ///   既定の RENS (LP で整数値の列を全部固定) も 1 回回す ([`Solver::rens`])
 ///   - `o`: `r` で足す RENS は成果連動の打ち切り (`ENOMOTO_MIP_NO_SUBMIP_OUTCOME_STOP`) を使わない (neos-1171448 種 4 では 50 ノードで止まり −239 だった)
 pub(super) fn heur4_on(c: char) -> bool {
-    static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-    V.get_or_init(|| env_str!("ENOMOTO_MIP_HEUR4").map_or(String::new(), |v| v.to_string())).contains(c)
+    env_str!("ENOMOTO_MIP_HEUR4").is_some_and(|v| v.contains(c))
 }
 
 thread_local! {
@@ -3749,4 +4843,23 @@ thread_local! {
     static RINS_DROP: std::cell::Cell<f64> = const { std::cell::Cell::new(0.0) };
     /// `ENOMOTO_MIP_ROBUST_LNSFREQ` (試作): Mutation の固定の割合 (スレッドごと。最初は `ENOMOTO_T_MIP_MUTATION_RATE`)
     static ROBUST_MUT_RATE: std::cell::Cell<Option<f64>> = const { std::cell::Cell::new(None) };
+}
+
+/// 行 `lo <= a <= up` の違反量。許容誤差は [`super::problem::MipProblem::is_feasible`] (`1e-6 + 1e-9 |b|`) より少し狭い
+/// `0.5e-6 + 1e-10 |b|` (Local-MIP の `viol_at` と同じ。違反 0 とした点が `is_feasible` で落ちないように)。`ENOMOTO_MIP_UNIFY_FIX` の `f`
+#[inline]
+fn viol_narrow(a: f64, lo: f64, up: f64) -> f64 {
+    if a > up + 0.5 * FEASTOL + 1e-10 * up.abs() {
+        a - up
+    } else if a < lo - 0.5 * FEASTOL - 1e-10 * lo.abs() {
+        lo - a
+    } else {
+        0.0
+    }
+}
+
+/// 試作 `ENOMOTO_MIP_INFRINS` (既定では使わない、analysis/survey_20261202 の案 3。Gurobi 13 の「実行不能な点から始める RINS」):
+/// 外側の根で Feasibility Pump が解を出さずに終わったら、LP 解にいちばん近かった丸めの点を、暫定解の代わりに根の RINS の相手にする
+pub(crate) fn infrins_on() -> bool {
+    env_str!("ENOMOTO_MIP_INFRINS").is_some()
 }

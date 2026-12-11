@@ -39,6 +39,71 @@ pub struct MipProblem {
     /// 行の非零の数と整数列の数 (`from_rows` で数える。作った後に `rows`・`is_int` を変えるなら数え直すこと)。
     pub nnz: usize,
     pub nint: usize,
+    /// 前処理の最後 (ROWCLEAN の後・対称性の検出の前) に作り、分枝切除法の全スレッドで共有する構造 ([`PreStruct`]、`super::build_prestruct`)。
+    /// `from_rows` では空 (サブ MIP・再スタートの後の作り直しでは、また前処理の最後を通ったときに作る)
+    pub(crate) pre: Option<std::sync::Arc<PreStruct>>,
+}
+
+/// 前処理の最後 (ROWCLEAN の後・対称性の検出の前) に作り、分枝切除法の全スレッドで共有する構造 ([`MipProblem::pre`])。
+/// 欄ごとに `Option` で、使う側は空ならその場で作る形に戻る。対称性の行を足す ([`super::add_symmetry_rows`]) ときは引き継ぎ、
+/// 双子の列を併合する ([`super::merge_twin_classes`]) ときは変数上下限を作り直す
+#[derive(Default, Clone)]
+pub(crate) struct PreStruct {
+    /// 変数上下限 ([`super::cuts::VarBounds::from_rows`] の結果。p の行だけから決まる)。`ENOMOTO_MIP_PRE_VB=0` で作らない (使う側がその場で作る前の形)
+    pub(crate) vb: Option<std::sync::Arc<super::cuts::VarBounds>>,
+    /// 試作 `ENOMOTO_MIP_DEPDROP=s` (analysis/nodewarm_20261129 の 14 節): 多品種フローの網と、消した従属な等式 ([`super::mcf::McfPre`])
+    pub(crate) mcf: Option<std::sync::Arc<super::mcf::McfPre>>,
+    /// 試作 `ENOMOTO_MIP_DEPDROP=s`: クリーク (衝突) のグラフ。従属な等式を消す前の行から作る (割り当て型の問題で消える Σx = 1 のクリークを残す)。
+    /// 双子の併合で列を消したら捨てる (併合した列が 0-1 でなくなりうる)。無ければ分離がその場で作る
+    pub(crate) clique: Option<std::sync::Arc<super::clique::CliqueGraph>>,
+    /// 試作 `ENOMOTO_MIP_DEPDROP` の `h` (既定オフ、analysis/candabl_20261202 9 節): `s` で MIP の行から消した従属な等式 (係数・右辺)。
+    /// 行の違反を数える局所探索 (FJ・Local-MIP) には、これを足した問題 ([`MipProblem::with_dep_rows`]) を渡す
+    pub(crate) dep_rows: Option<std::sync::Arc<Vec<(Vec<(usize, f64)>, f64)>>>,
+}
+
+impl MipProblem {
+    /// 前処理の最後の構造の MCF の欄 ([`PreStruct::mcf`])
+    pub(crate) fn mcf_pre(&self) -> Option<&std::sync::Arc<super::mcf::McfPre>> {
+        self.pre.as_ref()?.mcf.as_ref()
+    }
+
+    /// 前処理の最後の構造 ([`Self::pre`]) を写して `f` で書き換える (無ければ空から作る)
+    pub(crate) fn update_pre(&mut self, f: impl FnOnce(&mut PreStruct)) {
+        let mut s = self.pre.as_deref().cloned().unwrap_or_default();
+        f(&mut s);
+        self.pre = Some(std::sync::Arc::new(s));
+    }
+}
+
+impl MipProblem {
+    /// 試作 `ENOMOTO_MIP_DEPDROP` の `h`: 前処理の最後に消した従属な等式 ([`PreStruct::dep_rows`]) を行の後ろに足した写し。消した行は残りの等式の
+    /// 一次結合なので、実行可能な点の集合は `self` と同じ (列も同じ)。局所探索 (行の違反を数える) の地形だけが消す前に戻る。
+    /// 消した行がない・列の番号が合わない (列を消す段の後) なら `None`
+    pub(crate) fn with_dep_rows(&self) -> Option<MipProblem> {
+        let d = self.pre.as_ref()?.dep_rows.as_ref()?;
+        if d.is_empty() || d.iter().any(|(r, _)| r.iter().any(|&(j, _)| j >= self.n)) {
+            return None;
+        }
+        let mut rows = self.rows.clone();
+        let mut lo = self.row_lo.clone();
+        let mut up = self.row_up.clone();
+        for (r, b) in d.iter() {
+            rows.push(r.clone());
+            lo.push(*b);
+            up.push(*b);
+        }
+        let mut q = MipProblem::from_rows(self.col_lo.clone(), self.col_up.clone(), self.cost.clone(), self.offset, self.sense_sign, self.is_int.clone(), rows, lo, up);
+        q.conflict_edges.clone_from(&self.conflict_edges);
+        q.implied_bounds.clone_from(&self.implied_bounds);
+        q.pre.clone_from(&self.pre);
+        Some(q)
+    }
+}
+
+impl std::fmt::Debug for PreStruct {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("PreStruct { .. }")
+    }
 }
 
 impl MipProblem {
@@ -62,6 +127,7 @@ impl MipProblem {
             implied_bounds: Vec::new(),
             nnz: self.nnz,
             nint: self.nint,
+            pre: self.pre.clone(),
         }
     }
 
@@ -225,7 +291,7 @@ impl MipProblem {
         }
         let nnz = rows.iter().map(|r| r.len()).sum();
         let nint = is_int.iter().filter(|&&b| b).count();
-        MipProblem { n, m, col_lo, col_up, cost, offset, sense_sign, is_int, rows, row_lo, row_up, cols, conflict_edges: Vec::new(), implied_bounds: Vec::new(), nnz, nint }
+        MipProblem { n, m, col_lo, col_up, cost, offset, sense_sign, is_int, rows, row_lo, row_up, cols, conflict_edges: Vec::new(), implied_bounds: Vec::new(), nnz, nint, pre: None }
     }
 
     /// 整数列と暗黙の整数列 (連続列だが、整数解では必ず整数値になるもの) の印。カット生成で整数として扱う
@@ -485,8 +551,14 @@ impl MipProblem {
     }
 }
 
-/// 係数 (絶対値) の共通の刻み: 1〜1000 倍 (11 通り) して全部整数になれば、その gcd を倍率で割ったもの。
+/// 係数 (絶対値) の共通の刻み: 1〜1000 倍 (11 通り) して全部整数になれば、その gcd を倍率で割ったもの ([`step_of_coefs_table`])。
+/// 見つからなければ 10 進表記の形 ([`step_of_coefs_dec`]、`ENOMOTO_MIP_OBJSTEP_DEC`、2026-12-04 に既定化。`0`・`off` で切る)。
 fn step_of_coefs(coefs: &[f64]) -> Option<f64> {
+    step_of_coefs_table(coefs).or_else(|| if super::solver::objstep_dec() { step_of_coefs_dec(coefs) } else { None })
+}
+
+/// [`step_of_coefs`] の倍率の表の形 (環境変数によらない)。
+fn step_of_coefs_table(coefs: &[f64]) -> Option<f64> {
     if coefs.is_empty() {
         return None;
     }
@@ -508,6 +580,57 @@ fn step_of_coefs(coefs: &[f64]) -> Option<f64> {
     }
     let _ = minc;
     None
+}
+
+/// [`step_of_coefs`] の試作 `ENOMOTO_MIP_OBJSTEP_DEC` (既定では使わない、analysis/deep_triptim1_20261203 の 5 節) の形: 倍率の表で
+/// 見つからないとき、各係数を最短の 10 進表記 `m × 10^-k` (Rust の `{}`、例 0.0001・1.3) にし、分母をそろえて分子の gcd を取る
+/// (倍率の表に頼らない)。triptim1 の目的は 0.0001〜1.3 の係数の整数列の和で、刻み 1e-4 が表 (1000 倍まで) から漏れ、4 スレッドで
+/// 最適値の解があっても下界 22.8680875 と 22.8681 の差が閉じなかった。
+/// 分母の桁 `k` が i128 に収まらない (小数部が 18 桁を超える) 係数があれば `None`。出した刻みで各係数が割り切れることを、
+/// 表の形と同じ許容 (`1e-9 × max(|c / s|, 1)`) で確かめる。
+/// 正の有限な値 `c` の最短の 10 進表記 (Rust の `{:e}`) を `(分子, 小数部の桁数 k)` (c = 分子 × 10^-k) にする。
+/// 小数部が 18 桁を超える・分子が i128 に収まらなければ `None` (試作 `ENOMOTO_MIP_OBJSTEP_DEC`・目的の格子 [`super::hnf::objective_lattice`])
+pub(crate) fn decimal_parts(c: f64) -> Option<(i128, u32)> {
+    if !c.is_finite() || c <= 0.0 {
+        return None;
+    }
+    let t = format!("{c:e}");
+    let (mant, exp) = t.split_once('e')?;
+    let exp: i32 = exp.parse().ok()?;
+    let (ip, fp) = mant.split_once('.').unwrap_or((mant, ""));
+    let digits: i128 = format!("{ip}{fp}").parse().ok()?;
+    let k = fp.len() as i32 - exp;
+    if k <= 0 {
+        return digits.checked_mul(10i128.checked_pow((-k) as u32)?).map(|m| (m, 0));
+    }
+    if k > 18 {
+        return None;
+    }
+    Some((digits, k as u32))
+}
+
+fn step_of_coefs_dec(coefs: &[f64]) -> Option<f64> {
+    let ds: Vec<(i128, u32)> = coefs.iter().map(|&c| decimal_parts(c)).collect::<Option<_>>()?;
+    let kmax = ds.iter().map(|&(_, k)| k).max()?;
+    let mut g: i128 = 0;
+    for &(m, k) in &ds {
+        let v = m.checked_mul(10i128.checked_pow(kmax - k)?)?;
+        let (mut a, mut b) = (g, v);
+        while b != 0 {
+            let r = a % b;
+            a = b;
+            b = r;
+        }
+        g = a.abs();
+    }
+    if g <= 0 {
+        return None;
+    }
+    let s = g as f64 / 10f64.powi(kmax as i32);
+    coefs.iter().all(|&c| {
+        let q = c / s;
+        (q - q.round()).abs() <= 1e-9 * q.abs().max(1.0)
+    }).then_some(s)
 }
 
 fn gcd(a: i64, b: i64) -> i64 {
@@ -589,5 +712,20 @@ mod tests {
         let b = p.implied_integers();
         assert_eq!(b, vec![true, true, false, false, false, false]);
         assert_eq!(p.implied_integers_tu(&b), vec![true, true, true, true, true, false]);
+    }
+
+    /// 試作 `ENOMOTO_MIP_OBJSTEP_DEC` の刻み: triptim1 の目的の係数 (前処理の後) と、表の形でも出る場合・出ない場合
+    #[test]
+    fn step_of_coefs_dec_cases() {
+        let s = super::step_of_coefs_dec(&[1.0, 1.0, 1.0, 0.001, 0.001, 0.005, 0.0001, 1.3]).unwrap();
+        assert!((s - 1e-4).abs() < 1e-15, "{s}");
+        // 表の形 (1000 倍まで) では出ない (環境変数 `ENOMOTO_MIP_OBJSTEP_DEC` によらない形で確かめる)
+        assert_eq!(super::step_of_coefs_table(&[1.0, 0.0001, 1.3]), None);
+        assert!((super::step_of_coefs_dec(&[6.0, 9.0, 15.0]).unwrap() - 3.0).abs() < 1e-12);
+        assert!((super::step_of_coefs_dec(&[2.5, 0.75]).unwrap() - 0.25).abs() < 1e-12);
+        assert!((super::step_of_coefs_dec(&[1e6, 3e6]).unwrap() - 1e6).abs() < 1e-6);
+        // 小数部が 18 桁を超える係数は扱わない
+        assert_eq!(super::step_of_coefs_dec(&[1.0, 1e-20]), None);
+        assert_eq!(super::step_of_coefs_dec(&[1.0, 0.0]), None);
     }
 }

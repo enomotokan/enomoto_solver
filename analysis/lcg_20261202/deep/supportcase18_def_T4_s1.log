@@ -1,0 +1,1004 @@
+MIP: VUBAGG 0 columns x = y from variable upper bound rows (0.00s)
+MIP_FOLD: integer groups: 0 accepted, 0 rejected (V_R rows 0; rejected for V_R 0, non-±1 0, TU 0; net true accepted by net 0 work 0 over 0, panics 0, cert fails 0)
+MIP_FOLD: no fold (n 13410 m 240) in 0.025s (reason line 1109, ratio 1.000)
+MIP: presolve: TREE2_FORCEQ added 0 doubleton equalities from forcing rows (0.00s)
+MIP: presolve: FORCEQ_INT added 0 doubleton equalities from forcing rows on a 0-1 column (0.00s)
+MIP: presolve: rows 240 -> 240, free columns 13410 -> 13410, nonzeros 28920 -> 28920, postsolve steps 0 (parallel columns merged: 0 integer, 0 continuous)
+MIP: early probing: 64 probed, 0 of 13410 free columns fixed (0.00s), not used
+MIP:   VB01 (loose, best): 12982 fixings, 2 backtracks, infeasible, fixing rate 1.00 (all columns 1.00)
+MIP:   VB01 (loose, worst): 121 fixings, 0 backtracks, fixing rate 0.02 (all columns 0.02)
+MIP:   VB01 (tight): 160 fixings, 0 backtracks, fixing rate 1.00 (all columns 1.00)
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 0
+MIP:   VB01 (tight): sub-MIP solution 1.2000000000e2
+MIP:   VB01 (tight, best): 120 fixings, 1 backtracks, fixing rate 0.98 (all columns 0.98)
+MIP: VB01 on the presolved problem: 1.2000000000e2 (0.19s)
+MIP: VBCLQ e: before the LP probing, bound 1.2000000000e2 (VB01 solution): 0 objective columns substituted, 0 fixed in 1 passes, slack 1.200000e2, 0 columns changed (0.33s)
+MIP: LP probing pass 1: 102 candidates, 0 fixings (16 LPs, 956 iters, 0.22s)
+MIP: LP probing: tried 8 columns, fixed 0, LP 4.7186666667e1 -> 4.7186666667e1 (16 LPs, 956 iters, 0.23s, PREPAR 4 threads, 2 windows)
+MIP: LP probing: root LP 0.11s (2510 iters, size 42570), tried 8, fixed 0, basis passed false, total 3466 iters 0.23s, ticks first 3.384e7 children 4.737e7
+MIP: ENUM_ADAPT: enumeration (after probing): gain 0 in 0.00s (0.19s elapsed) -> stop
+MIP: probing: equivalence pass with implications: 0 pairs found (0.06s), not used
+MIP: probing: 13410 of 13410 binaries probed (1 passes), 0 fixed, 0 bounds tightened, 299200 implications (0.30s, cpu 0.00s, work 0, pwork 421344565, chg 0)
+MIP: probing: PREPAR 4 threads, 107 windows, 13410 of 13410 probes from the windows
+MIP: probing: 0 equivalent binary pairs
+MIP: ENUM_WHERE=loop: round 1: 0 fixed, 0 tightened, 0 new equivalent pairs, 0 new conflict pairs (0.30s)
+MIP: presolve: 0 dominated binaries fixed (0.21s)
+MIP: presolve: sparsified 0 rows (late)
+MIP: sparsify-late stats m 240 n 13410 bincols 13410 changed 0 binonly 0 shrunk<=1 0 nnz 28920 -> 28920 gate 0.000 (f 0.000 b 0.000)
+MIP: presolve: DUALEQ made 0 rows equations (0 with two columns) (late, 0.00s)
+HNFPRE: round 0 eq 120 int_eq 120 rat_skip 0 comps 10 done 10 gave_up 0 cols 13290 rank 120 fixes 0 congs 0 (gen 0, tighten 0, max_mod 0) infeasible false (0.001s) gave_up_why 0/0/0
+HNFPRE: round 0 tightened 0 columns
+CUTMIX clique edges total 1011925 rows 1011925 implonly 0 implpairs 299200 bin 13410
+MIP: clique extension: 0 rows extended, 0 nonzeros added, 0 columns fixed, 0 duplicate and 0 dominated rows removed (1011925 edges, 0.19s)
+MIP: ROWCLEAN: dropped 0 of 240 rows implied by the column bounds (0.000s)
+MIP: symmetry: SYMSIGN true SYMSCALE false: flipped 120, scaled 0, tie rows doubled 0 of 240 rows for the detection
+MIP: symmetry: refinement 0.00s, work 285960 (ENOMOTO_MIP_HO6_SYMWORK: not counted in the caps)
+MIP: symmetry: SYMPRE probe: 1231 cells, 1231 done as orbits, 17 probes, 17 generators (0.026s)
+MIP: symmetry: refinements stopped by the iteration cap 0 of 20 (ENOMOTO_MIP_HO6_SYMREFINE true)
+MIP: symmetry: PPLEX: 0 of 0 components upgraded, 0 packing orbisacks (0 rows) from 0 generators and 0 new involutions (0.00s)
+MIP: symmetry: orbital fixing with 0 of 17 generators
+MIP: symmetry: ORBPP 1 of 2 orbitopes static (packing, >= 3 rows, >= 10 columns), fixed 45 columns to 0
+MIP: symmetry: packing orbitopes fixed 45 columns to 0
+MIP: symmetry: ORBPP_REPROBE: 1 rounds, fixed by propagation 0, by the orbitopes 0, by probing 0, free binaries 13365 -> 13365, redundant rows dropped 0 (0.23s)
+MIP: symmetry: ORBPP cond: 1 small orbitopes, static fixed 36, REPROBE fixed 324 (propagation 0, orbitopes 0, probing 324), without them 0, new 324 -> static (1.29s)
+MIP: symmetry: 2 full orbitopes (120x10 packing, 1100x9 packing)
+MIP: symmetry: 17 generators, 1231 orbits on 11200 columns, 0 lex-leader rows (1.57s, work 1469520, search 0, verify 723690, detect 0.03s, refine 0.01s, log work 2402224)
+MIP: objective step with implied integers: Some(1.0) (without: Some(1.0)); costed non-integer columns 0 (e.g. [])
+MIP: OBJINT c: lattice Some(ObjLat { s: 1.0, base: 0.0, m: 0.0, mm: 1e-9 }) (offset 0.0000000000e0), step Some(1.0)
+MIP: oneopt improved 1.2000000000e2 -> 7.0000000000e1
+MIP-INC 2.8880 7.000000000000000e1
+MIP:   global fixed integers 405 of 13410 (newly 405 since the root LP)
+MIP: new incumbent 7.0000000000e1 at node 0 (0.01s) [tree]
+MIP: start solution from before the restart: accepted true
+MIP: root LP basis from the presolve LP probing: none
+MIP: solving the root LP (0.02s)
+MIP: root LP 4.7186666667e1 (2181 iters, 0.08s)
+MIP: root LP size: rows 240, free columns 13005, nonzeros 27462
+MIP: root LP work: 0.026902 tick-s (2181 iters, 0.065s)
+CUTMIX types restarts 0 m 240 n 13005 vbrow 0.000 vbcol 0.000 fc 0 fcnode 0 cont 0.000 genint 0.000 knap 0.500 knaptight 1.000 knapgub 0.092 knapgubcol 0.992 mixknap 0.500 setp 0.500 introw 1.000 intsmall 0.500 flow 0.500
+MIP: clique graph: 936394 edges (936394 from rows, probing implications 299200)
+CLQSIG s 0.7033 sp 0.5000 ed 0.9231 fr 1.0000 vi 0.3900 (rows 240 bin 13410 edges 936394 frac 102) a 1.8 b 0.41 f 0.6290
+MIP: clique sigmoid: f 0.6290, clique cuts per root round 63
+MIP: robust cut LP cap: size false, double false, progress true
+MCF detect: rows 240 cols 13410 | flow cands 120 flow rows 110 commodities 10 cap cands 0 arcs 0 nodes 0 incons 0.00 undirected | fail 'flow' | networks [] fc_network false | repaired 0 (base fail '') | hidden 0 nets 0 nodes, incons dropped 0 | 0.001s
+MIP: cut selection probe: compared at 1 rounds (after round 1), probe wall 0.22s (budget 30.0s)
+MIP: cut selection probe (6 rounds): default 7 cuts gain 7.105427e-15 (0.06s), pool 54 cuts gain -1.421085e-14 (0.09s) -> default (rule rate, probe 0.15s in total, 0.47s)
+MIP: cut round 0: clique extension of cuts: 7 set packing cuts, 6 extended by 14 literals (0 literals with cut edges)
+MIP: cut round 0: 7 cuts (of 451, sep 0.09s, LP 108 iters), LP rows 247 (cut rows mean nnz 4), obj 4.7186666667e1 (0.57s)
+MIP: OBJPROBE r: round 0: randomized rounding none (incumbent Some(70.0) -> Some(70.0), 0.00s, 0.58s)
+MIP: cut round 1: root cut time cap check: clock 0.058s of cap 60.00s (min rounds 8)
+MIP: cut round 1: mpsep gate: optimal face width 12765 (threshold 120, 240 rows) -> wide
+MIP: cut round 1: clique extension of cuts: 9 set packing cuts, 7 extended by 70 literals (0 literals with cut edges)
+MIP: cut round 1: 12 cuts (of 254, sep 0.06s, LP 139 iters), LP rows 259 (cut rows mean nnz 10), obj 4.7186666667e1 (0.67s)
+MIP: OBJPROBE r: round 1: randomized rounding none (incumbent Some(70.0) -> Some(70.0), 0.00s, 0.68s)
+MIP: cut round 2: root cut time cap check: clock 0.110s of cap 60.00s (min rounds 8)
+MIP: cut round 2: clique extension of cuts: 14 set packing cuts, 12 extended by 147 literals (0 literals with cut edges)
+MIP: cut round 2: 16 cuts (of 296, sep 0.06s, LP 200 iters), LP rows 274 (cut rows mean nnz 14), obj 4.7186666667e1 (0.78s)
+MIP: OBJPROBE r: round 2: randomized rounding none (incumbent Some(70.0) -> Some(70.0), 0.00s, 0.79s)
+MIP: cut round 3: root cut time cap check: clock 0.162s of cap 60.00s (min rounds 8)
+MIP: cut round 3: clique extension of cuts: 7 set packing cuts, 6 extended by 47 literals (0 literals with cut edges)
+MIP: cut round 3: 9 cuts (of 259, sep 0.04s, LP 116 iters), LP rows 282 (cut rows mean nnz 14), obj 4.7186666667e1 (0.85s)
+MIP: OBJPROBE r: round 3: randomized rounding none (incumbent Some(70.0) -> Some(70.0), 0.00s, 0.86s)
+MIP: cut round 4: root cut time cap check: clock 0.212s of cap 60.00s (min rounds 8)
+MIP: cut round 4: clique extension of cuts: 11 set packing cuts, 9 extended by 60 literals (0 literals with cut edges)
+MIP: cut round 4: 14 cuts (of 280, sep 0.05s, LP 171 iters), LP rows 291 (cut rows mean nnz 14), obj 4.7186666667e1 (0.93s)
+MIP: OBJPROBE r: round 4: randomized rounding none (incumbent Some(70.0) -> Some(70.0), 0.00s, 0.94s)
+MIP: cut round 5: root cut time cap check: clock 0.271s of cap 60.00s (min rounds 8)
+MIP: FJ problem (FJ_P3): rows 240 -> 240, free columns 13410 -> 13410, 0 continuous bounds tightened (0.97s)
+MIP: cut round 5: clique extension of cuts: 7 set packing cuts, 5 extended by 49 literals (0 literals with cut edges)
+MIP: cut round 5: 7 cuts (of 259, sep 0.05s, LP 110 iters), LP rows 297 (cut rows mean nnz 14), obj 4.7186666667e1 (1.01s)
+MIP: OBJPROBE r: round 5: randomized rounding none (incumbent Some(70.0) -> Some(70.0), 0.00s, 1.02s)
+MIP: mpsep: 5 rounds with extra points, 5 points, 1292 extra candidates, chosen 58 cuts (0 do not cut x*), 0.149s
+SEP cmirdelta: calls 2996 with_new 1353 new_deltas 3582 wins 128 (g 0 c 128 l 0, no_old 0) mean_gain 1.064 cands_new 128 chosen 0/65 eff_new 0.0000 eff_all 0.3081 time 0.021s
+MIP: cut loop done: 65 cuts added, 54 in LP, pool 698 cuts (42468 nonzeros), obj 4.7186666667e1 -> 4.7186666667e1
+MIP: LMBOOST: not used (Local-MIP improvements 0, last at 0.00s, incumbent only from the FJ thread false, gap 0.326, 1.02s)
+MIP-INC 3.9089 5.100000000000000e1
+MIP:   global fixed integers 405 of 13410 (newly 0 since the root LP)
+MIP: new incumbent 5.1000000000e1 at node 0 (1.03s) [Local-MIP]
+MIP: Local-MIP solution accepted true (1.03s)
+MIP: ROOTSTOP b: newly fixed 0 + fixable by reduced costs 0 at the background cut start, restart not expected; background cuts started (1.03s)
+MIP: background cuts: determ BgDeterm { win: 5, eps: 0.0001, unit: 2181, work_iters: 43620, rate: 0.0, cont: true, gap_eps: 0.0 } (root LP 2181 iters)
+MIP: background cuts: basis with the column values not passed (root LP 0.07s)
+MIP: early root reduced costs stored (0 newly fixed integer columns, 1.03s)
+MIP: root heuristic simple rounding: none (0.00s)
+MIP: root heuristic ZI round: none (0.00s)
+MIP: root heuristic rounding: none (0.00s)
+MIP: root heuristic shifting: none (0.00s)
+MIP: root heuristic int shifting: none (0.00s)
+MIP: root heuristic randomized rounding: none (0.01s)
+CUTMIX types restarts 0 m 240 n 13005 vbrow 0.000 vbcol 0.000 fc 0 fcnode 0 cont 0.000 genint 0.000 knap 0.500 knaptight 1.000 knapgub 0.092 knapgubcol 0.992 mixknap 0.500 setp 0.500 introw 1.000 intsmall 0.500 flow 0.500
+MIP:   interior rounding: 1 interior points, vertex true (0.08s)
+MIP:   interior rounding: 6 rounded points tried, found false
+MIP: root heuristic interior rounding: none (0.13s)
+MIP: root heuristic root reduced cost: none (0.00s)
+MIP:   LP face: only 0 of 13005 integer columns fixed
+MIP: root heuristic LP face: none (0.00s)
+MCF detect: rows 240 cols 13410 | flow cands 120 flow rows 110 commodities 10 cap cands 0 arcs 0 nodes 0 incons 0.00 undirected | fail 'flow' | networks [] fc_network false | repaired 0 (base fail '') | hidden 0 nets 0 nodes, incons dropped 0 | 0.001s
+CUTMIX clique edges total 204115 rows 204115 implonly 0 implpairs 112050 bin 5140
+MIP:   sub-MIP: 5202 free columns of 13410, status NodeLimit, nodes 201, objective Some(58.0), 1.11s, 3818 LP iterations, TICKS cpu 0.899 lp 5970567 prop 7622796 sep 3484246 pre 156338 heur 0 node 2735610 lpit 3776 lu 11694409 lum 4987762
+MIP:   SUBFIX RENS try 1: target 0.60, fixing rate 0.60, depth 4208, 0 backtracks, 5202 free integer columns of 13005, status Some(NodeLimit), nodes 201, accepted false, 1.11s (dive+sub 1.19s)
+MIP:   SUBFIX RENS found nothing; running the default RENS as well
+MIP:   parallel sub-MIP started (RENS): 128 free columns of 13410
+MIP: root heuristic RENS: none (1.20s)
+MIP:   locks: fixing rate 0.65
+MIP:   parallel sub-MIP started (locks): 4539 free columns of 13410
+MIP: root heuristic locks: none (0.01s)
+MIP:   clique: fixing rate 0.42
+MIP:   parallel sub-MIP started (clique): 7531 free columns of 13410
+MIP: root heuristic clique: none (0.00s)
+MIP: root heuristic vbounds (loose): none (0.00s)
+MIP: root heuristic vbounds (tight): none (0.00s)
+MIP:   parallel sub-MIP (RENS): status Infeasible, nodes 0, objective None, 0.01s
+CUTMIX clique edges total 293677 rows 293677 implonly 0 implpairs 99880 bin 4538
+CUTMIX clique edges total 442692 rows 442692 implonly 0 implpairs 167490 bin 7531
+MIP:   dive ran out of budget at depth 744 (4651 iterations, 0 backtracks)
+MIP: PAR4ROLE s: fractional diving while waiting for 2 parallel sub-MIPs: none (1.08s), incumbent Some(51.0) -> Some(51.0) (3.46s)
+MIP:   parallel sub-MIP (locks): status Infeasible, nodes 0, objective None, 1.08s
+MIP:   parallel sub-MIP (clique): status NodeLimit, nodes 201, objective Some(57.0), 1.08s
+MIP:   RINS (HiGHS fill): fixing rate 0.97 from agreeing columns, 0.97 after fill (13005 free integer columns)
+CUTMIX clique edges total 709 rows 577 implonly 132 implpairs 1401 bin 287
+CUTMIX clique edges total 486 rows 214 implonly 272 implpairs 934 bin 129
+MIP:   sub-MIP: 354 free columns of 13410, status NodeLimit, nodes 22, objective Some(54.0), 0.60s, 2702 LP iterations, TICKS cpu 0.341 lp 1399812 prop 157813 sep 5341029 pre 245760 heur 0 node 298056 lpit 2967 lu 19827892 lum 3238846
+MIP: root heuristic RINS: none (0.61s)
+MIP: after root heuristics: incumbent Some(51.0) (4.07s)
+MIP: background cuts: determ: waited 0.00s (safety cap 177.91s, done, background end stalled), 6 rounds, 1445 LP iters (0.66 x 2181 of cap 43620), obj Some(47.186666666666675) (4.07s)
+MIP: background cuts: rounds so far [47.2 at 1.23s, 47.2 at 1.27s, 47.2 at 1.32s, 47.2 at 1.37s, 47.2 at 1.41s, 47.2 at 1.46s]
+MIP: background cuts: root LP re-solved before replacing the cuts: Optimal, 1 iters (4.07s)
+MIP: background cuts: 6 rounds, obj 4.7186666667e1 not above 4.7186666667e1; not used (waited 0.00s)
+MIP: root objective probing: skipped (gap 7.477e-2 (LP 4.7186666667e1, incumbent 5.1000000000e1), 128 fractional binaries)
+MIP: GAP1 u: LP probing skipped (gap 7.477e-2)
+MIP: restart check: newly fixed 0, integer columns 13410, free at the root 13005, threshold 134.1, root LP 0.07s
+TRSTAT: tree start outer 6.95 solve 4.07 restarts 0 lb 4.7186666667e1 ub 5.1000000000e1
+MIP:     4.07s nodes        1 open       0 lb inf ub 5.10000000e1 lp_iters 8181 sb_iters 0 sb_lps 0 sb_secs 0.00 node_iters 0 (first 0, lps 0) heur_iters 16718 dive_iters 0 lp_rows 294 node_cut_secs 0.00
+MIP: 1 of 4 tree threads take the heuristic role once a solution exists
+MIP: tree search with 4 threads (4.39s)
+CUTMIX clique edges total 198573 rows 198573 implonly 0 implpairs 134030 bin 5927
+MIP:   sub-MIP: 6503 free columns of 13410, status TimeLimit, nodes 11, objective Some(110.0), 0.60s, 3502 LP iterations, TICKS cpu 0.300 lp 7799878 prop 8196054 sep 3587780 pre 120659 heur 0 node 150029 lpit 3469 lu 13003191 lum 4474163
+MIP:   ALNS-CP tid 0 rins d 0.500 -> 0.293 relaxed 6503/13005 TimeLimit improved false z 5.100000e1 -> 5.100000e1 dtick 0.300 (0.60s) calls [1, 0, 0, 0, 0, 0, 0] solved [0, 0, 0, 0, 0, 0, 0] improved [0, 0, 0, 0, 0, 0, 0]
+MIP: NODECNT root gate: cut rows 74, matched root cuts 16, tight 0, tight path 0 (share 0.000); root chosen 65 (path 0); node path aggregation off
+CUTMIX clique edges total 57073 rows 57073 implonly 0 implpairs 74850 bin 3069
+MIP: CW_RAMP (tid 0): conflict weight 0.0000 -> 0.1000 at node 200 (conflicts per node 1.64, smoothed 1.64)
+MIP:     6.11s nodes      202 open     198 lb 4.71866667e1 ub 5.10000000e1 lp_iters 21671 sb_iters 5092 sb_lps 38 sb_secs 0.33 node_iters 7247 (first 6287, lps 207) heur_iters 22522 dive_iters 1151 lp_rows 349 node_cut_secs 0.07 pool_len 0 pool_idle 0
+MIP:     8.12s nodes      460 open     456 lb 4.71866667e1 ub 5.10000000e1 lp_iters 36279 sb_iters 5092 sb_lps 38 sb_secs 0.36 node_iters 21705 (first 19880, lps 471) heur_iters 22822 dive_iters 1301 lp_rows 327 node_cut_secs 0.15 pool_len 0 pool_idle 0
+MIP: cut pool propagation stopped after 1000 calls (tightened 0, pruned 0)
+TRSTAT: due outer 11.82 solve 8.93 root 4.07 tree 4.86 restarts 0 nodes 2154 open 2149 q 0.0000 est 1152000001002 est_left inf est_left_h 2600111931.1 lb 4.7186666667e1 root_lb 4.7186666667e1 ub 5.1000000000e1 gap 7.477e-2 newly 0/13005 (0.0000) cuts 87/240 tcuts 63 (nra 13, pool 1073, rec 139) rowdrop 0 est_r inf left 588.2 guard pass
+MIP: TREE restart: 0 newly fixed integer columns at node 562 (8.93s)
+MIP: MEMCAP: tid 3 limit 12510 MB peak rss 410 MB level-reads 0/0/0 first-at 0.0/0.0/0.0 s; strips 0 local dse 0 basis 0 pool dse 0 basis 0 siblu 0
+MIP: node rows adapt (thread 3): nodes 570 leaves infeasible 0 bound 0 (share 0.5000, f now 0.5421, mean f 0.0000); cleanups 5 rows removed 164 kept 147; pool selection rounds 0 (bound raised 0 of 0); mean rows 345.9
+MIP: MEMCAP: tid 1 limit 12510 MB peak rss 410 MB level-reads 0/0/0 first-at 0.0/0.0/0.0 s; strips 0 local dse 0 basis 0 pool dse 0 basis 0 siblu 0
+MIP: node rows adapt (thread 1): nodes 426 leaves infeasible 0 bound 0 (share 0.5000, f now 0.5421, mean f 0.0000); cleanups 4 rows removed 125 kept 134; pool selection rounds 0 (bound raised 0 of 0); mean rows 351.2
+MIP: MEMCAP: tid 2 limit 12510 MB peak rss 410 MB level-reads 0/0/0 first-at 0.0/0.0/0.0 s; strips 0 local dse 0 basis 0 pool dse 0 basis 0 siblu 0
+MIP: node rows adapt (thread 2): nodes 596 leaves infeasible 0 bound 0 (share 0.5000, f now 0.5421, mean f 0.0000); cleanups 5 rows removed 160 kept 162; pool selection rounds 0 (bound raised 0 of 0); mean rows 347.4
+MIP: tree thread 0 joined 0.004s after the stop signal (8.94s)
+MIP: tree thread 1 joined 0.005s after the stop signal (8.94s)
+MIP: tree thread 2 joined 0.005s after the stop signal (8.94s)
+MIP: restart check: newly fixed 0, integer columns 13410, free at the root 13005, threshold 134.1, root LP 0.07s
+MIP: NODEROWS_ADAPT k2: 13 tight cuts from the cut pool (not in the LP) carried into the restart
+MIP: restart 1 (0 of 13410 integer columns newly fixed at the root, 63 cuts kept) (8.94s)
+MIP: RESTART_ROOT_CUTS: 1073 of 1073 cuts in the cut pool passed to the cut pool after the restart
+MIP: TREEEFF g: restart gain 0 newly fixed, expected 134.1, weight 0.0073 for the next tree restart
+MIP: restart 1: pseudocost observations: columns up 34, down 1721, both 33 (free integer columns 13005); observations up 47, down 2104; nodes 562
+MIP: RESTART_ROOT_CUTS: global lower bound 4.7186666667e1 at the restart kept as a floor of the returned bound
+MIP: GAP4 r: released the LP, cut pool and queue of the solver before restart 1
+MIP: RESTART_DROP_FIXED: not used (pseudocosts carried)
+MIP: presolve: TREE2_FORCEQ added 0 doubleton equalities from forcing rows (0.00s)
+MIP: presolve: FORCEQ_INT added 0 doubleton equalities from forcing rows on a 0-1 column (0.00s)
+MIP: presolve: rows 303 -> 303, free columns 13005 -> 13005, nonzeros 29850 -> 28388, postsolve steps 0 (parallel columns merged: 0 integer, 0 continuous)
+MIP: ENUM_ADAPT: enumeration (after probing): gain 0 in 0.00s (0.19s elapsed) -> stop
+MIP: probing: 13005 of 13005 binaries probed (1 passes), 0 fixed, 0 bounds tightened, 293880 implications (0.51s, cpu 0.00s, work 0, pwork 392910460, chg 0)
+MIP: probing: PREPAR 1 threads, 103 windows, 13005 of 13005 probes from the windows
+MIP: probing: 0 equivalent binary pairs
+MIP: ENUM_WHERE=loop: round 1: 0 fixed, 0 tightened, 0 new equivalent pairs, 0 new conflict pairs (0.52s)
+MIP: presolve: 0 dominated binaries fixed (0.18s)
+HNFPRE: round 0 eq 120 int_eq 120 rat_skip 0 comps 10 done 10 gave_up 0 cols 12885 rank 120 fixes 0 congs 0 (gen 0, tighten 0, max_mod 0) infeasible false (0.002s) gave_up_why 0/0/0
+HNFPRE: round 0 tightened 0 columns
+MIP: restart cuts mapped through the presolve by substitution: 1073 of 1073 kept (without substitution 1073)
+CUTMIX clique edges total 936394 rows 936394 implonly 0 implpairs 293880 bin 13005
+MIP: clique extension: 13 rows extended, 196 nonzeros added, 0 columns fixed, 0 duplicate and 0 dominated rows removed (936394 edges, 0.21s)
+MIP: ROWCLEAN: dropped 0 of 303 rows implied by the column bounds (0.000s)
+MIP: symmetry: orbital fixing after the restart keeps 0 of 0 generators
+MIP: objective step with implied integers: Some(1.0) (without: Some(1.0)); costed non-integer columns 0 (e.g. [])
+MIP: OBJINT c: lattice Some(ObjLat { s: 1.0, base: 0.0, m: 0.0, mm: 1e-9 }) (offset 0.0000000000e0), step Some(1.0)
+MIP: restart 1: started from the mapped pseudocost: columns up 34, down 1721, both 33; observations up 47, down 2104
+MIP: 1060 cuts from before the restart put in the cut pool
+MIP:   global fixed integers 405 of 13410 (newly 405 since the root LP)
+MIP: new incumbent 5.1000000000e1 at node 0 (0.00s) [tree]
+MIP: start solution from before the restart: accepted true
+MIP: root LP basis from the presolve LP probing: none
+MIP: root LP basis from before the restart: 111 of 303 rows matched; not used (ENOMOTO_MIP_TREE3_RBASIS)
+MIP: clique graph: 936394 edges (936394 from rows, probing implications 293880)
+MIP:   VB01 (loose, best): 12619 fixings, 2 backtracks, infeasible, fixing rate 1.00 (all columns 1.00)
+MIP:   VB01 (loose, worst): 130 fixings, 0 backtracks, fixing rate 0.07 (all columns 0.10)
+MIP:   VB01 (tight): 160 fixings, 0 backtracks, fixing rate 1.00 (all columns 1.00)
+MIP:   sub-MIP: 0 free columns of 13410, status Infeasible, nodes 0, objective None, 0.01s, 0 LP iterations, TICKS cpu 0.005 lp 0 prop 0 sep 0 pre 55404 heur 0 node 0 lpit 0 lu 0 lum 0
+MIP:   VB01 (tight, best): 118 fixings, 2 backtracks, fixing rate 0.98 (all columns 0.98)
+MIP:   sub-MIP: 278 free columns of 13410, status Infeasible, nodes 0, objective None, 0.00s, 0 LP iterations, TICKS cpu 0.007 lp 0 prop 1111 sep 0 pre 83956 heur 0 node 0 lpit 0 lu 0 lum 0
+MIP: VBCLQ e: VB01 before the root LP (the first LP of this solve): none (0.23s)
+MIP: VBCLQ: pseudo-objective with cliques: 0 objective columns substituted, 0 fixed in 1 passes, slack 5.000005e1, free integers now 13005, cutoff 5.0000051001e1 (0.01s)
+MIP: solving the root LP (0.25s)
+MIP: root LP 4.7186666667e1 (1205 iters, 0.31s)
+MIP: root LP size: rows 303, free columns 13005, nonzeros 28584
+MIP: root LP work: 0.033050 tick-s (1205 iters, 0.063s)
+CUTMIX types restarts 1 m 303 n 13005 vbrow 0.000 vbcol 0.000 fc 0 fcnode 0 cont 0.000 genint 0.000 knap 0.413 knaptight 0.984 knapgub 0.088 knapgubcol 0.991 mixknap 0.413 setp 0.587 introw 0.983 intsmall 0.587 flow 0.396
+MIP: clique sigmoid: f 0.6290, clique cuts per root round 63
+MIP: robust cut LP cap: size false, double false, progress true
+MCF detect: rows 303 cols 13410 | flow cands 178 flow rows 90 commodities 1 cap cands 153 arcs 132 nodes 90 incons 3.08 undirected | fail 'inconsistent' | networks [] fc_network false | repaired 0 (base fail '') | hidden 0 nets 0 nodes, incons dropped 0 | 0.002s
+MIP: cut round 0: clique extension of cuts: 12 set packing cuts, 11 extended by 95 literals (0 literals with cut edges)
+MIP: cut round 0: 13 cuts (of 495, sep 0.08s, LP 206 iters), LP rows 316 (cut rows mean nnz 11), obj 4.7186666667e1 (0.42s)
+MIP: OBJPROBE r: round 0: randomized rounding none (incumbent Some(51.0) -> Some(51.0), 0.00s, 0.43s)
+MIP: OBJPROBE p: round 0: gap 7.477e-2, 119 probed, 0 fixed, 0 fixed by reduced costs, LP 4.7186666667e1 -> 4.7186666667e1 (None), cutoff 5.0000051001e1 (0.00s, total 0.00s, 0.43s)
+MIP: cut round 1: root cut time cap check: clock 0.085s of cap 60.00s (min rounds 8)
+MIP: cut round 1: mpsep gate: optimal face width 12765 (threshold 152, 303 rows) -> wide
+MIP: cut round 1: clique extension of cuts: 9 set packing cuts, 7 extended by 85 literals (0 literals with cut edges)
+MIP: cut round 1: 11 cuts (of 258, sep 0.07s, LP 164 iters), LP rows 327 (cut rows mean nnz 13), obj 4.7186666667e1 (0.54s)
+MIP: OBJPROBE r: round 1: randomized rounding none (incumbent Some(51.0) -> Some(51.0), 0.00s, 0.56s)
+MIP: OBJPROBE p: round 1: gap 7.477e-2, 56 probed, 0 fixed, 0 fixed by reduced costs, LP 4.7186666667e1 -> 4.7186666667e1 (None), cutoff 5.0000051001e1 (0.00s, total 0.01s, 0.56s)
+MIP: cut round 2: root cut time cap check: clock 0.145s of cap 60.00s (min rounds 8)
+MIP: cut round 2: clique extension of cuts: 7 set packing cuts, 6 extended by 72 literals (0 literals with cut edges)
+MIP: cut round 2: 11 cuts (of 246, sep 0.07s, LP 324 iters), LP rows 338 (cut rows mean nnz 14), obj 4.7186666667e1 (0.67s)
+MIP: OBJPROBE r: round 2: randomized rounding none (incumbent Some(51.0) -> Some(51.0), 0.00s, 0.68s)
+MIP: OBJPROBE p: round 2: gap 7.477e-2, 73 probed, 0 fixed, 0 fixed by reduced costs, LP 4.7186666667e1 -> 4.7186666667e1 (None), cutoff 5.0000051001e1 (0.00s, total 0.01s, 0.68s)
+MIP: cut round 3: root cut time cap check: clock 0.223s of cap 60.00s (min rounds 8)
+MIP: cut round 3: clique extension of cuts: 20 set packing cuts, 14 extended by 176 literals (0 literals with cut edges)
+MIP: cut round 3: 21 cuts (of 321, sep 0.05s, LP 135 iters), LP rows 355 (cut rows mean nnz 14), obj 4.7186666667e1 (0.75s)
+MIP: OBJPROBE r: round 3: randomized rounding none (incumbent Some(51.0) -> Some(51.0), 0.00s, 0.76s)
+MIP: cut round 4: root cut time cap check: clock 0.280s of cap 60.00s (min rounds 8)
+MIP: cut round 4: clique extension of cuts: 8 set packing cuts, 4 extended by 29 literals (0 literals with cut edges)
+MIP: cut round 4: 13 cuts (of 259, sep 0.06s, LP 284 iters), LP rows 366 (cut rows mean nnz 13), obj 4.7186666667e1 (0.86s)
+MIP: OBJPROBE r: round 4: randomized rounding none (incumbent Some(51.0) -> Some(51.0), 0.00s, 0.87s)
+MIP: mpsep: 4 rounds with extra points, 4 points, 1053 extra candidates, chosen 56 cuts (0 do not cut x*), 0.136s
+SEP cmirdelta: calls 25217 with_new 8636 new_deltas 23825 wins 650 (g 0 c 650 l 0, no_old 0) mean_gain 1.061 cands_new 656 chosen 0/215 eff_new 0.0000 eff_all 0.3371 time 0.067s
+MIP: cut loop done: 69 cuts added, 58 in LP, pool 1636 cuts (76547 nonzeros), obj 4.7186666667e1 -> 4.7186666667e1
+MIP: FJ problem (FJ_P3): rows 240 -> 240, free columns 13410 -> 13410, 0 continuous bounds tightened (0.90s, past the deadline)
+MIP: ROOTSTOP b: newly fixed 0 + fixable by reduced costs 0 at the background cut start, restart not expected; background cuts started (0.91s)
+MIP: background cuts: determ BgDeterm { win: 5, eps: 0.0001, unit: 1205, work_iters: 24100, rate: 0.0, cont: true, gap_eps: 0.0 } (root LP 1205 iters)
+MIP: background cuts: basis with the column values not passed (root LP 0.06s)
+MIP: early root reduced costs stored (0 newly fixed integer columns, 0.92s)
+MIP: root heuristic simple rounding: none (0.00s)
+MIP: root heuristic ZI round: none (0.00s)
+MIP: root heuristic rounding: skipped (no solution before the restart)
+MIP: root heuristic shifting: skipped (no solution before the restart)
+MIP: root heuristic int shifting: skipped (no solution before the restart)
+MIP: root heuristic randomized rounding: none (0.01s)
+MIP: root heuristic interior rounding: skipped (no solution before the restart)
+MIP: root heuristic root reduced cost: skipped (no solution before the restart)
+MIP: root heuristic LP face: skipped (no solution before the restart)
+MIP: root heuristic RENS: skipped (no solution before the restart)
+MIP: root heuristic locks: skipped (no solution before the restart)
+MIP: root heuristic clique: skipped (no solution before the restart)
+MIP: root heuristic vbounds (loose): skipped (no solution before the restart)
+MIP: root heuristic vbounds (tight): skipped (no solution before the restart)
+CUTMIX types restarts 1 m 303 n 13005 vbrow 0.000 vbcol 0.000 fc 0 fcnode 0 cont 0.000 genint 0.000 knap 0.413 knaptight 0.976 knapgub 0.088 knapgubcol 0.991 mixknap 0.413 setp 0.587 introw 0.983 intsmall 0.587 flow 0.396
+MCF detect: rows 303 cols 13410 | flow cands 178 flow rows 90 commodities 1 cap cands 153 arcs 132 nodes 90 incons 3.08 undirected | fail 'inconsistent' | networks [] fc_network false | repaired 0 (base fail '') | hidden 0 nets 0 nodes, incons dropped 0 | 0.001s
+MIP:   sub-MIP: 351 free columns of 13410, status NodeLimit, nodes 54, objective Some(58.0), 0.31s, 2163 LP iterations, TICKS cpu 0.232 lp 555722 prop 72153 sep 264365 pre 135723 heur 0 node 732240 lpit 2158 lu 6468471 lum 2107568
+MIP: root heuristic RINS: none (0.31s)
+MIP: after root heuristics: incumbent Some(51.0) (1.24s)
+MIP: background cuts: determ: waited 0.00s (safety cap 175.80s, no gain (S4_BGZERO), background end -), 4 rounds, 1165 LP iters (0.97 x 1205 of cap 24100), obj Some(47.18666666666667) (1.24s)
+MIP: background cuts: rounds so far [47.2 at 1.11s, 47.2 at 1.14s, 47.2 at 1.19s, 47.2 at 1.23s]
+MIP: background cuts: root LP re-solved before replacing the cuts: Optimal, 1 iters (1.27s)
+MIP: background cuts: 5 rounds, obj 4.7186666667e1 not above 4.7186666667e1; not used (waited 0.03s)
+MIP: root objective probing: skipped (gap 7.477e-2 (LP 4.7186666667e1, incumbent 5.1000000000e1), 123 fractional binaries)
+MIP: GAP1 u: LP probing skipped (gap 7.477e-2)
+MIP: restart check: newly fixed 0, integer columns 13410, free at the root 13005, threshold 134.1, root LP 0.06s
+TRSTAT: tree start outer 14.03 solve 1.27 restarts 1 lb 4.7186666667e1 ub 5.1000000000e1
+MIP: 1 of 4 tree threads take the heuristic role once a solution exists
+MIP: tree search with 4 threads (1.46s)
+MIP:     2.00s nodes       72 open      68 lb 4.71866667e1 ub 5.10000000e1 lp_iters 10108 sb_iters 3655 sb_lps 38 sb_secs 0.19 node_iters 2879 (first 2879, lps 71) heur_iters 4671 dive_iters 1254 lp_rows 361 node_cut_secs 0.00 pool_len 0 pool_idle 0
+CUTMIX clique edges total 21369 rows 21369 implonly 0 implpairs 42738 bin 1919
+MIP:   sub-MIP: 2415 free columns of 13410, status TimeLimit, nodes 38, objective Some(95.0), 0.36s, 3905 LP iterations, TICKS cpu 0.302 lp 3575842 prop 1014688 sep 2211760 pre 120413 heur 0 node 519080 lpit 3858 lu 16719177 lum 5430396
+MIP:   ALNS-CP tid 0 rins d 0.186 -> 0.124 relaxed 2415/13005 TimeLimit improved false z 5.100000e1 -> 5.100000e1 dtick 0.302 (0.36s) calls [3, 0, 0, 0, 0, 0, 0] solved [0, 0, 0, 0, 0, 0, 0] improved [1, 0, 0, 0, 0, 0, 0]
+MIP: NODECNT root gate: cut rows 78, matched root cuts 21, tight 0, tight path 0 (share 0.000); root chosen 69 (path 2); node path aggregation off
+MIP:     4.01s nodes      244 open     240 lb 4.71866667e1 ub 5.10000000e1 lp_iters 21857 sb_iters 3655 sb_lps 38 sb_secs 0.20 node_iters 14628 (first 13695, lps 249) heur_iters 8576 dive_iters 1254 lp_rows 415 node_cut_secs 0.07 pool_len 0 pool_idle 0
+MIP: ENUM_ADAPT s: stopped the enumeration after 16 of 62 rows: gain 0 in 0.00s (0.01s elapsed at the start)
+CUTMIX clique edges total 7385 rows 7347 implonly 38 implpairs 14742 bin 1007
+MIP:     6.01s nodes      449 open     445 lb 4.71866667e1 ub 5.10000000e1 lp_iters 35066 sb_iters 3655 sb_lps 38 sb_secs 0.23 node_iters 27771 (first 26027, lps 460) heur_iters 8708 dive_iters 1320 lp_rows 399 node_cut_secs 0.17 pool_len 0 pool_idle 0
+MIP: cut pool propagation stopped after 1000 calls (tightened 0, pruned 0)
+MIP:     8.02s nodes      699 open     689 lb 4.71866667e1 ub 5.10000000e1 lp_iters 49908 sb_iters 3655 sb_lps 38 sb_secs 0.26 node_iters 42475 (first 39965, lps 713) heur_iters 8984 dive_iters 1458 lp_rows 387 node_cut_secs 0.24 pool_len 0 pool_idle 0
+MIP:    10.03s nodes      965 open     955 lb 4.71866667e1 ub 5.10000000e1 lp_iters 65229 sb_iters 3655 sb_lps 38 sb_secs 0.29 node_iters 57741 (first 54060, lps 988) heur_iters 9094 dive_iters 1513 lp_rows 387 node_cut_secs 0.34 pool_len 11 pool_idle 0
+CUTMIX clique edges total 4139 rows 4126 implonly 13 implpairs 8265 bin 838
+MIP: ENUM_ADAPT s: stopped the enumeration after 16 of 124 rows: gain 0 in 0.00s (0.01s elapsed at the start)
+CUTMIX clique edges total 5107 rows 5107 implonly 0 implpairs 10214 bin 944
+MIP:   sub-MIP: 1113 free columns of 13410, status TimeLimit, nodes 34, objective Some(61.0), 0.57s, 4471 LP iterations, TICKS cpu 0.301 lp 2512158 prop 224461 sep 2411638 pre 83977 heur 0 node 463250 lpit 4419 lu 21359035 lum 6455629
+MIP:   ALNS-CP tid 0 rins d 0.086 -> 0.061 relaxed 1113/13005 TimeLimit improved false z 5.100000e1 -> 5.100000e1 dtick 0.301 (0.57s) calls [5, 0, 0, 0, 0, 0, 0] solved [0, 0, 0, 0, 0, 0, 0] improved [1, 0, 0, 0, 0, 0, 0]
+MIP:    12.03s nodes     1111 open    1000 lb 4.71866667e1 ub 5.10000000e1 lp_iters 78112 sb_iters 3655 sb_lps 38 sb_secs 0.30 node_iters 70624 (first 66102, lps 1140) heur_iters 13565 dive_iters 1513 lp_rows 395 node_cut_secs 0.41 pool_len 675 pool_idle 0
+MIP:    14.04s nodes     1350 open    1000 lb 4.71866667e1 ub 5.10000000e1 lp_iters 96801 sb_iters 3655 sb_lps 38 sb_secs 0.32 node_iters 89252 (first 83852, lps 1385) heur_iters 13687 dive_iters 1574 lp_rows 388 node_cut_secs 0.46 pool_len 1830 pool_idle 0
+MIP:    16.08s nodes     1602 open    1000 lb 4.71866667e1 ub 5.10000000e1 lp_iters 113525 sb_iters 3655 sb_lps 38 sb_secs 0.35 node_iters 105973 (first 99332, lps 1645) heur_iters 13693 dive_iters 1577 lp_rows 386 node_cut_secs 0.54 pool_len 2921 pool_idle 0
+MIP: ENUM_ADAPT s: stopped the enumeration after 16 of 161 rows: gain 0 in 0.00s (0.01s elapsed at the start)
+CUTMIX clique edges total 1318 rows 1268 implonly 50 implpairs 2636 bin 465
+MIP:    18.08s nodes     1885 open    1000 lb 4.71866667e1 ub 5.10000000e1 lp_iters 128583 sb_iters 3655 sb_lps 38 sb_secs 0.37 node_iters 121026 (first 113736, lps 1933) heur_iters 13703 dive_iters 1582 lp_rows 378 node_cut_secs 0.58 pool_len 3858 pool_idle 0
+MIP:    20.08s nodes     2226 open    1000 lb 4.71866667e1 ub 5.10000000e1 lp_iters 142690 sb_iters 3655 sb_lps 38 sb_secs 0.41 node_iters 135130 (first 126541, lps 2286) heur_iters 13709 dive_iters 1585 lp_rows 381 node_cut_secs 0.68 pool_len 5078 pool_idle 0
+CUTMIX clique edges total 914 rows 707 implonly 207 implpairs 1810 bin 347
+MIP:   sub-MIP: 424 free columns of 13410, status Infeasible, nodes 0, objective None, 0.25s, 1552 LP iterations, TICKS cpu 0.151 lp 649639 prop 104545 sep 3095748 pre 137065 heur 0 node 0 lpit 1540 lu 9695995 lum 1778473
+MIP:   ALNS-CP tid 0 rins d 0.033 -> 0.043 relaxed 424/13005 Infeasible improved false z 5.100000e1 -> 5.100000e1 dtick 0.151 (0.25s) calls [8, 0, 0, 0, 0, 0, 0] solved [1, 0, 0, 0, 0, 0, 0] improved [2, 0, 0, 0, 0, 0, 0]
+CUTMIX clique edges total 1561 rows 1348 implonly 213 implpairs 3102 bin 485
+MIP:   sub-MIP: 565 free columns of 13410, status TimeLimit, nodes 0, objective None, 0.27s, 1900 LP iterations, TICKS cpu 0.150 lp 905251 prop 80301 sep 2692276 pre 152769 heur 0 node 0 lpit 1882 lu 12375931 lum 2538214
+MIP:   ALNS-CP tid 0 rins d 0.043 -> 0.033 relaxed 565/13005 TimeLimit improved false z 5.100000e1 -> 5.100000e1 dtick 0.150 (0.28s) calls [9, 0, 0, 0, 0, 0, 0] solved [1, 0, 0, 0, 0, 0, 0] improved [2, 0, 0, 0, 0, 0, 0]
+MIP:    22.09s nodes     2425 open    1000 lb 4.71866667e1 ub 5.10000000e1 lp_iters 153441 sb_iters 3655 sb_lps 38 sb_secs 0.43 node_iters 145876 (first 136743, lps 2491) heur_iters 17171 dive_iters 1590 lp_rows 378 node_cut_secs 0.74 pool_len 6223 pool_idle 0
+MIP:    24.10s nodes     2702 open    1000 lb 4.71866667e1 ub 5.10000000e1 lp_iters 169661 sb_iters 3655 sb_lps 38 sb_secs 0.46 node_iters 162041 (first 151918, lps 2765) heur_iters 17281 dive_iters 1645 lp_rows 383 node_cut_secs 0.81 pool_len 7416 pool_idle 0
+MIP:    26.11s nodes     3007 open    1000 lb 4.71866667e1 ub 5.10000000e1 lp_iters 187330 sb_iters 3655 sb_lps 38 sb_secs 0.49 node_iters 179710 (first 168622, lps 3079) heur_iters 17281 dive_iters 1645 lp_rows 382 node_cut_secs 0.88 pool_len 8657 pool_idle 0
+MIP: ENUM_ADAPT s: stopped the enumeration after 16 of 157 rows: gain 0 in 0.00s (0.01s elapsed at the start)
+CUTMIX clique edges total 802 rows 721 implonly 81 implpairs 1600 bin 351
+MIP:    28.14s nodes     3302 open    1000 lb 4.71866667e1 ub 5.10000000e1 lp_iters 203958 sb_iters 3655 sb_lps 38 sb_secs 0.53 node_iters 196226 (first 184319, lps 3381) heur_iters 17505 dive_iters 1757 lp_rows 363 node_cut_secs 0.94 pool_len 10012 pool_idle 0
+MIP:    30.14s nodes     3643 open    1000 lb 4.71866667e1 ub 5.10000000e1 lp_iters 224153 sb_iters 3655 sb_lps 38 sb_secs 0.56 node_iters 216421 (first 203932, lps 3727) heur_iters 17505 dive_iters 1757 lp_rows 357 node_cut_secs 0.94 pool_len 11407 pool_idle 0
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 0
+CUTMIX clique edges total 37580 rows 37580 implonly 0 implpairs 48740 bin 1780
+MIP:    32.15s nodes     3938 open    1000 lb 4.71866667e1 ub 5.10000000e1 lp_iters 242303 sb_iters 3655 sb_lps 38 sb_secs 0.59 node_iters 234571 (first 221555, lps 4028) heur_iters 17505 dive_iters 1757 lp_rows 363 node_cut_secs 0.94 pool_len 13636 pool_idle 1
+MIP: ENUM_ADAPT s: stopped the enumeration after 16 of 27 rows: gain 0 in 0.00s (0.01s elapsed at the start)
+CUTMIX clique edges total 3530 rows 3530 implonly 0 implpairs 7060 bin 429
+MIP:    34.16s nodes     4245 open    1000 lb 4.71866667e1 ub 5.10000000e1 lp_iters 259733 sb_iters 3655 sb_lps 38 sb_secs 0.62 node_iters 252001 (first 238382, lps 4342) heur_iters 17505 dive_iters 1757 lp_rows 377 node_cut_secs 0.96 pool_len 14710 pool_idle 1
+MIP: ENUM_ADAPT s: stopped the enumeration after 16 of 43 rows: gain 0 in 0.00s (0.01s elapsed at the start)
+CUTMIX clique edges total 316 rows 316 implonly 0 implpairs 632 bin 99
+MIP: ENUM_ADAPT s: stopped the enumeration after 16 of 37 rows: gain 0 in 0.00s (0.01s elapsed at the start)
+CUTMIX clique edges total 2448 rows 2429 implonly 19 implpairs 4894 bin 346
+MIP: ENUM_ADAPT s: stopped the enumeration after 16 of 23 rows: gain 0 in 0.00s (0.01s elapsed at the start)
+CUTMIX clique edges total 97 rows 63 implonly 34 implpairs 179 bin 37
+MIP-INC 48.4962 5.000000000000000e1
+MIP:   global fixed integers 405 of 13410 (newly 0 since the root LP)
+MIP: new incumbent 5.0000000000e1 at node 4455 (35.75s) [other thread: tree ALNS-CP random]
+MIP: ENUM_ADAPT s: stopped the enumeration after 16 of 27 rows: gain 0 in 0.00s (0.02s elapsed at the start)
+CUTMIX clique edges total 14707 rows 14707 implonly 0 implpairs 29414 bin 1032
+MIP:    36.16s nodes     4507 open    1000 lb 4.71866667e1 ub 5.00000000e1 lp_iters 276795 sb_iters 3655 sb_lps 38 sb_secs 0.65 node_iters 269063 (first 254775, lps 4610) heur_iters 17505 dive_iters 1757 lp_rows 382 node_cut_secs 0.96 pool_len 15587 pool_idle 1
+MIP: ENUM_ADAPT s: stopped the enumeration after 16 of 30 rows: gain 0 in 0.00s (0.01s elapsed at the start)
+CUTMIX clique edges total 3607 rows 3607 implonly 0 implpairs 7214 bin 442
+MIP: ENUM_ADAPT s: stopped the enumeration after 16 of 17 rows: gain 0 in 0.00s (0.01s elapsed at the start)
+CUTMIX clique edges total 15629 rows 15629 implonly 0 implpairs 31258 bin 1098
+MIP:    38.16s nodes     4799 open    1000 lb 4.71866667e1 ub 5.00000000e1 lp_iters 292402 sb_iters 3655 sb_lps 38 sb_secs 0.68 node_iters 284670 (first 269906, lps 4907) heur_iters 17505 dive_iters 1757 lp_rows 409 node_cut_secs 0.98 pool_len 16557 pool_idle 1
+MIP: ENUM_ADAPT s: stopped the enumeration after 16 of 32 rows: gain 0 in 0.00s (0.01s elapsed at the start)
+CUTMIX clique edges total 2829 rows 2829 implonly 0 implpairs 5658 bin 359
+MIP: ENUM_ADAPT s: stopped the enumeration after 16 of 24 rows: gain 0 in 0.00s (0.01s elapsed at the start)
+CUTMIX clique edges total 8658 rows 8658 implonly 0 implpairs 17316 bin 756
+MIP:    40.16s nodes     5121 open    1000 lb 4.71866667e1 ub 5.00000000e1 lp_iters 312553 sb_iters 3655 sb_lps 38 sb_secs 0.71 node_iters 304821 (first 289202, lps 5237) heur_iters 17505 dive_iters 1757 lp_rows 404 node_cut_secs 0.98 pool_len 17614 pool_idle 1
+MIP: ENUM_ADAPT s: stopped the enumeration after 16 of 41 rows: gain 0 in 0.00s (0.01s elapsed at the start)
+CUTMIX clique edges total 2241 rows 2241 implonly 0 implpairs 4482 bin 333
+MIP: ENUM_ADAPT s: stopped the enumeration after 16 of 25 rows: gain 0 in 0.00s (0.02s elapsed at the start)
+CUTMIX clique edges total 12915 rows 12915 implonly 0 implpairs 25830 bin 957
+CUTMIX clique edges total 38635 rows 38635 implonly 0 implpairs 41760 bin 1504
+CUTMIX clique edges total 97530 rows 97530 implonly 0 implpairs 72940 bin 2970
+CUTMIX clique edges total 139198 rows 135778 implonly 3420 implpairs 92920 bin 3893
+CUTMIX clique edges total 157410 rows 155851 implonly 1559 implpairs 104010 bin 4357
+MIP:    42.16s nodes     5368 open    1000 lb 4.71866667e1 ub 5.00000000e1 lp_iters 329185 sb_iters 3655 sb_lps 38 sb_secs 0.73 node_iters 321453 (first 305249, lps 5489) heur_iters 17505 dive_iters 1757 lp_rows 409 node_cut_secs 1.01 pool_len 18518 pool_idle 1
+MIP:    44.17s nodes     5654 open    1000 lb 4.71866667e1 ub 5.00000000e1 lp_iters 345315 sb_iters 3655 sb_lps 38 sb_secs 0.76 node_iters 337583 (first 320532, lps 5781) heur_iters 17505 dive_iters 1757 lp_rows 389 node_cut_secs 1.01 pool_len 19433 pool_idle 1
+CUTMIX clique edges total 139511 rows 132546 implonly 6965 implpairs 95322 bin 3964
+CUTMIX clique edges total 155356 rows 155356 implonly 0 implpairs 102610 bin 4358
+CUTMIX clique edges total 170861 rows 170861 implonly 0 implpairs 109600 bin 4640
+CUTMIX clique edges total 175488 rows 175488 implonly 0 implpairs 114590 bin 4848
+MIP:    46.17s nodes     5935 open    1000 lb 4.71866667e1 ub 5.00000000e1 lp_iters 362328 sb_iters 3655 sb_lps 38 sb_secs 0.79 node_iters 354596 (first 336751, lps 6069) heur_iters 17505 dive_iters 1757 lp_rows 387 node_cut_secs 1.04 pool_len 20353 pool_idle 1
+MIP:    48.18s nodes     6210 open    1000 lb 4.71866667e1 ub 5.00000000e1 lp_iters 378225 sb_iters 3655 sb_lps 38 sb_secs 0.82 node_iters 370493 (first 352150, lps 6350) heur_iters 17505 dive_iters 1757 lp_rows 356 node_cut_secs 1.04 pool_len 21302 pool_idle 1
+MIP: ENUM_ADAPT s: stopped the enumeration after 16 of 22 rows: gain 0 in 0.00s (0.20s elapsed at the start)
+CUTMIX clique edges total 605406 rows 605406 implonly 0 implpairs 231030 bin 9992
+MIP:    50.18s nodes     6569 open    1000 lb 4.72857143e1 ub 5.00000000e1 lp_iters 394009 sb_iters 3655 sb_lps 38 sb_secs 0.86 node_iters 386277 (first 367002, lps 6716) heur_iters 17505 dive_iters 1757 lp_rows 350 node_cut_secs 1.07 pool_len 22272 pool_idle 1
+MIP:    52.18s nodes     7016 open    1000 lb 4.80000000e1 ub 5.00000000e1 lp_iters 408699 sb_iters 3655 sb_lps 38 sb_secs 0.89 node_iters 400967 (first 380480, lps 7174) heur_iters 17505 dive_iters 1757 lp_rows 366 node_cut_secs 1.11 pool_len 23500 pool_idle 1
+CUTMIX clique edges total 212796 rows 212796 implonly 0 implpairs 122190 bin 5155
+MIP:    54.18s nodes     7399 open    1000 lb 4.80000000e1 ub 5.00000000e1 lp_iters 424939 sb_iters 3655 sb_lps 38 sb_secs 0.92 node_iters 417207 (first 396228, lps 7563) heur_iters 17505 dive_iters 1757 lp_rows 355 node_cut_secs 1.11 pool_len 24631 pool_idle 1
+MIP:    56.18s nodes     7739 open    1000 lb 4.80000000e1 ub 5.00000000e1 lp_iters 438791 sb_iters 3655 sb_lps 38 sb_secs 0.96 node_iters 431059 (first 409076, lps 7912) heur_iters 17505 dive_iters 1757 lp_rows 360 node_cut_secs 1.13 pool_len 25629 pool_idle 1
+CUTMIX clique edges total 153050 rows 151061 implonly 1989 implpairs 100630 bin 4195
+MIP:    58.18s nodes     8181 open    1000 lb 4.80000000e1 ub 5.00000000e1 lp_iters 455594 sb_iters 3655 sb_lps 38 sb_secs 1.00 node_iters 447862 (first 424947, lps 8362) heur_iters 17505 dive_iters 1757 lp_rows 355 node_cut_secs 1.13 pool_len 26750 pool_idle 1
+MIP: ENUM_ADAPT s: stopped the enumeration after 16 of 142 rows: gain 0 in 0.00s (0.01s elapsed at the start)
+CUTMIX clique edges total 904 rows 774 implonly 130 implpairs 1803 bin 344
+MIP: ENUM_ADAPT s: stopped the enumeration after 16 of 78 rows: gain 0 in 0.00s (0.00s elapsed at the start)
+CUTMIX clique edges total 591 rows 245 implonly 346 implpairs 1090 bin 153
+MIP: ENUM_ADAPT s: stopped the enumeration after 16 of 39 rows: gain 0 in 0.00s (0.01s elapsed at the start)
+CUTMIX clique edges total 3103 rows 3049 implonly 54 implpairs 6180 bin 408
+MIP:    60.18s nodes     8558 open    1000 lb 4.80000000e1 ub 5.00000000e1 lp_iters 469503 sb_iters 3655 sb_lps 38 sb_secs 1.03 node_iters 460978 (first 437232, lps 8748) heur_iters 19091 dive_iters 2550 lp_rows 362 node_cut_secs 1.15 pool_len 27703 pool_idle 0
+CUTMIX clique edges total 210594 rows 210264 implonly 330 implpairs 116750 bin 4810
+MIP: ENUM_ADAPT s: stopped the enumeration after 16 of 122 rows: gain 0 in 0.00s (0.01s elapsed at the start)
+CUTMIX clique edges total 550 rows 442 implonly 108 implpairs 1086 bin 254
+MIP: ENUM_ADAPT s: stopped the enumeration after 16 of 20 rows: gain 0 in 0.00s (0.02s elapsed at the start)
+CUTMIX clique edges total 20203 rows 20203 implonly 0 implpairs 36664 bin 1285
+CUTMIX clique edges total 131597 rows 130306 implonly 1291 implpairs 89720 bin 3699
+CUTMIX clique edges total 230966 rows 230966 implonly 0 implpairs 126190 bin 5250
+MIP: ENUM_ADAPT s: stopped the enumeration after 16 of 146 rows: gain 0 in 0.00s (0.01s elapsed at the start)
+CUTMIX clique edges total 850 rows 721 implonly 129 implpairs 1668 bin 339
+CUTMIX clique edges total 40903 rows 40734 implonly 169 implpairs 52370 bin 1987
+MIP:   sub-MIP: 10395 free columns of 13410, status TimeLimit, nodes 0, objective None, 1.05s, 5445 LP iterations, TICKS cpu 0.303 lp 18305556 prop 5625751 sep 2986139 pre 126004 heur 0 node 0 lpit 4730 lu 22356635 lum 6282264
+MIP:   ALNS-CP tid 0 graph d 0.799 -> 0.844 relaxed 10395/13005 TimeLimit improved false z 5.000000e1 -> 5.000000e1 dtick 0.303 (1.05s) calls [14, 14, 14, 0, 0, 0, 0] solved [4, 8, 8, 0, 0, 0, 0] improved [2, 1, 0, 0, 0, 0, 0]
+CUTMIX clique edges total 1207 rows 1102 implonly 105 implpairs 2413 bin 426
+CUTMIX clique edges total 227249 rows 223736 implonly 3513 implpairs 130020 bin 5469
+MIP: ENUM_ADAPT s: stopped the enumeration after 16 of 161 rows: gain 0 in 0.00s (0.01s elapsed at the start)
+CUTMIX clique edges total 1238 rows 1087 implonly 151 implpairs 2439 bin 420
+CUTMIX clique edges total 13 rows 8 implonly 5 implpairs 26 bin 12
+MIP:   sub-MIP: 531 free columns of 13410, status TimeLimit, nodes 51, objective Some(60.0), 0.34s, 3632 LP iterations, TICKS cpu 0.301 lp 1463837 prop 95234 sep 805997 pre 353842 heur 0 node 692886 lpit 3582 lu 16895653 lum 4441182
+MIP:   ALNS-CP tid 0 rins d 0.041 -> 0.033 relaxed 531/13005 TimeLimit improved false z 5.000000e1 -> 5.000000e1 dtick 0.301 (0.34s) calls [15, 14, 15, 0, 0, 0, 0] solved [4, 8, 9, 0, 0, 0, 0] improved [2, 1, 0, 0, 0, 0, 0]
+CUTMIX clique edges total 93405 rows 93405 implonly 0 implpairs 79490 bin 3331
+MIP: ENUM_ADAPT s: stopped the enumeration after 16 of 84 rows: gain 0 in 0.00s (0.02s elapsed at the start)
+CUTMIX clique edges total 742 rows 263 implonly 479 implpairs 1370 bin 152
+MIP: ENUM_ADAPT s: stopped the enumeration after 16 of 19 rows: gain 0 in 0.00s (0.04s elapsed at the start)
+CUTMIX clique edges total 85555 rows 85555 implonly 0 implpairs 72113 bin 2932
+MIP: ENUM_ADAPT s: stopped the enumeration after 16 of 17 rows: gain 0 in 0.00s (0.06s elapsed at the start)
+MIP:   sub-MIP: 7657 free columns of 13410, status TimeLimit, nodes 18, objective Some(89.0), 0.54s, 4144 LP iterations, TICKS cpu 0.301 lp 8528923 prop 3784568 sep 3034660 pre 127685 heur 0 node 244746 lpit 4110 lu 17897039 lum 5196082
+MIP:   ALNS-CP tid 0 random d 0.589 -> 0.591 relaxed 7657/13005 TimeLimit improved false z 5.000000e1 -> 5.000000e1 dtick 0.301 (0.54s) calls [16, 16, 15, 0, 0, 0, 0] solved [4, 9, 9, 0, 0, 0, 0] improved [2, 1, 0, 0, 0, 0, 0]
+CUTMIX clique edges total 152176 rows 152176 implonly 0 implpairs 96440 bin 4128
+CUTMIX clique edges total 166967 rows 166951 implonly 16 implpairs 104350 bin 4421
+MIP:   sub-MIP: 11382 free columns of 13410, status Infeasible, nodes 0, objective None, 0.18s, 303 LP iterations, TICKS cpu 0.052 lp 202713 prop 6499053 sep 0 pre 130573 heur 0 node 0 lpit 302 lu 356857 lum 228285
+MIP:   ALNS-CP tid 0 graph d 0.875 -> 0.900 relaxed 11382/13005 Infeasible improved false z 5.000000e1 -> 5.000000e1 dtick 0.052 (0.18s) calls [16, 16, 16, 0, 0, 0, 0] solved [4, 9, 10, 0, 0, 0, 0] improved [2, 1, 0, 0, 0, 0, 0]
+CUTMIX clique edges total 608 rows 484 implonly 124 implpairs 1210 bin 271
+MIP:   sub-MIP: 342 free columns of 13410, status Infeasible, nodes 0, objective None, 0.19s, 1416 LP iterations, TICKS cpu 0.139 lp 539503 prop 32534 sep 2962931 pre 133985 heur 0 node 0 lpit 1410 lu 7719996 lum 1340666
+MIP:   ALNS-CP tid 0 rins d 0.026 -> 0.032 relaxed 342/13005 Infeasible improved false z 5.000000e1 -> 5.000000e1 dtick 0.139 (0.19s) calls [17, 16, 16, 0, 0, 0, 0] solved [5, 9, 10, 0, 0, 0, 0] improved [2, 1, 0, 0, 0, 0, 0]
+CUTMIX clique edges total 129208 rows 129208 implonly 0 implpairs 93530 bin 3892
+MIP:   sub-MIP: 7689 free columns of 13410, status TimeLimit, nodes 14, objective Some(102.0), 0.42s, 3631 LP iterations, TICKS cpu 0.288 lp 8088927 prop 5166071 sep 2997526 pre 164058 heur 0 node 190624 lpit 3605 lu 16318771 lum 4769411
+MIP:   ALNS-CP tid 0 random d 0.591 -> 0.403 relaxed 7689/13005 TimeLimit improved false z 5.000000e1 -> 5.000000e1 dtick 0.288 (0.42s) calls [17, 18, 16, 0, 0, 0, 0] solved [5, 9, 10, 0, 0, 0, 0] improved [2, 1, 0, 0, 0, 0, 0]
+MIP:    63.19s nodes     8602 open    1000 lb 4.80000000e1 ub 5.00000000e1 lp_iters 471121 sb_iters 3655 sb_lps 38 sb_secs 1.03 node_iters 462596 (first 438379, lps 8795) heur_iters 37662 dive_iters 2550 lp_rows 382 node_cut_secs 1.18 pool_len 28257 pool_idle 0
+CUTMIX clique edges total 256231 rows 256209 implonly 22 implpairs 139230 bin 5876
+MIP: ENUM_ADAPT s: stopped the enumeration after 16 of 147 rows: gain 0 in 0.00s (0.01s elapsed at the start)
+CUTMIX clique edges total 805 rows 709 implonly 96 implpairs 1599 bin 340
+CUTMIX clique edges total 256193 rows 256193 implonly 0 implpairs 141130 bin 5931
+MIP: ENUM_ADAPT s: stopped the enumeration after 16 of 166 rows: gain 0 in 0.00s (0.01s elapsed at the start)
+CUTMIX clique edges total 1077 rows 950 implonly 127 implpairs 2119 bin 409
+MIP: ENUM_ADAPT s: stopped the enumeration after 16 of 18 rows: gain 0 in 0.00s (0.01s elapsed at the start)
+CUTMIX clique edges total 5856 rows 5856 implonly 0 implpairs 11712 bin 575
+MIP:    65.19s nodes     8986 open    1000 lb 4.80000000e1 ub 5.00000000e1 lp_iters 485521 sb_iters 3655 sb_lps 38 sb_secs 1.07 node_iters 476996 (first 452104, lps 9186) heur_iters 37662 dive_iters 2550 lp_rows 361 node_cut_secs 1.18 pool_len 29894 pool_idle 1
+CUTMIX clique edges total 181643 rows 181643 implonly 0 implpairs 115010 bin 4925
+MIP: ENUM_ADAPT s: stopped the enumeration after 16 of 141 rows: gain 0 in 0.00s (0.01s elapsed at the start)
+CUTMIX clique edges total 855 rows 703 implonly 152 implpairs 1689 bin 335
+MIP: ENUM_ADAPT s: stopped the enumeration after 16 of 29 rows: gain 0 in 0.00s (0.01s elapsed at the start)
+CUTMIX clique edges total 5273 rows 5273 implonly 0 implpairs 10546 bin 559
+CUTMIX clique edges total 212508 rows 212508 implonly 0 implpairs 129190 bin 5474
+MIP:    67.19s nodes     9348 open    1000 lb 4.80000000e1 ub 5.00000000e1 lp_iters 499511 sb_iters 3655 sb_lps 38 sb_secs 1.10 node_iters 490986 (first 465055, lps 9558) heur_iters 37662 dive_iters 2550 lp_rows 372 node_cut_secs 1.20 pool_len 30964 pool_idle 1
+MIP:    69.19s nodes     9743 open    1000 lb 4.80000000e1 ub 5.00000000e1 lp_iters 513884 sb_iters 3655 sb_lps 38 sb_secs 1.14 node_iters 505359 (first 478601, lps 9962) heur_iters 37662 dive_iters 2550 lp_rows 357 node_cut_secs 1.22 pool_len 31983 pool_idle 1
+MIP:    71.20s nodes    10125 open    1000 lb 4.80000000e1 ub 5.00000000e1 lp_iters 526804 sb_iters 3655 sb_lps 38 sb_secs 1.18 node_iters 518209 (first 490707, lps 10352) heur_iters 37802 dive_iters 2620 lp_rows 369 node_cut_secs 1.22 pool_len 32924 pool_idle 0
+MIP:    73.20s nodes    10502 open    1000 lb 4.80000000e1 ub 5.00000000e1 lp_iters 540113 sb_iters 3655 sb_lps 38 sb_secs 1.21 node_iters 531518 (first 503380, lps 10735) heur_iters 37802 dive_iters 2620 lp_rows 360 node_cut_secs 1.22 pool_len 33951 pool_idle 0
+MIP:    75.20s nodes    10867 open    1000 lb 4.80000000e1 ub 5.00000000e1 lp_iters 553536 sb_iters 3655 sb_lps 38 sb_secs 1.25 node_iters 544941 (first 515902, lps 11109) heur_iters 37802 dive_iters 2620 lp_rows 377 node_cut_secs 1.24 pool_len 34902 pool_idle 0
+MIP:    77.21s nodes    11237 open    1000 lb 4.80000000e1 ub 5.00000000e1 lp_iters 567233 sb_iters 3655 sb_lps 38 sb_secs 1.28 node_iters 558629 (first 528937, lps 11487) heur_iters 37820 dive_iters 2629 lp_rows 374 node_cut_secs 1.24 pool_len 35969 pool_idle 0
+MIP:    79.21s nodes    11606 open    1000 lb 4.80000000e1 ub 5.00000000e1 lp_iters 580559 sb_iters 3655 sb_lps 38 sb_secs 1.32 node_iters 571955 (first 541454, lps 11863) heur_iters 37820 dive_iters 2629 lp_rows 367 node_cut_secs 1.27 pool_len 37379 pool_idle 0
+MIP:    81.21s nodes    11983 open    1000 lb 4.80000000e1 ub 5.00000000e1 lp_iters 594012 sb_iters 3655 sb_lps 38 sb_secs 1.36 node_iters 585408 (first 554030, lps 12249) heur_iters 37820 dive_iters 2629 lp_rows 369 node_cut_secs 1.29 pool_len 38815 pool_idle 0
+MIP:    83.22s nodes    12322 open    1000 lb 4.80000000e1 ub 5.00000000e1 lp_iters 607277 sb_iters 3655 sb_lps 38 sb_secs 1.39 node_iters 598668 (first 566570, lps 12595) heur_iters 37830 dive_iters 2634 lp_rows 363 node_cut_secs 1.31 pool_len 40363 pool_idle 0
+MIP:    85.22s nodes    12641 open    1001 lb 4.71866667e1 ub 5.00000000e1 lp_iters 621156 sb_iters 3655 sb_lps 38 sb_secs 1.42 node_iters 612547 (first 579602, lps 12923) heur_iters 37830 dive_iters 2634 lp_rows 368 node_cut_secs 1.33 pool_len 41765 pool_idle 0
+MIP:    87.22s nodes    13066 open    1000 lb 4.80000000e1 ub 5.00000000e1 lp_iters 637144 sb_iters 3655 sb_lps 38 sb_secs 1.46 node_iters 628533 (first 594535, lps 13357) heur_iters 37834 dive_iters 2636 lp_rows 359 node_cut_secs 1.35 pool_len 43151 pool_idle 0
+MIP:    89.22s nodes    13469 open    1000 lb 4.80000000e1 ub 5.00000000e1 lp_iters 651314 sb_iters 3655 sb_lps 38 sb_secs 1.49 node_iters 642703 (first 607585, lps 13769) heur_iters 37834 dive_iters 2636 lp_rows 378 node_cut_secs 1.37 pool_len 44691 pool_idle 0
+MIP:    91.23s nodes    13829 open    1000 lb 4.80000000e1 ub 5.00000000e1 lp_iters 664360 sb_iters 3655 sb_lps 38 sb_secs 1.53 node_iters 655745 (first 619696, lps 14138) heur_iters 37842 dive_iters 2640 lp_rows 366 node_cut_secs 1.41 pool_len 46247 pool_idle 0
+MIP:    93.23s nodes    14203 open    1000 lb 4.80000000e1 ub 5.00000000e1 lp_iters 678584 sb_iters 3655 sb_lps 38 sb_secs 1.57 node_iters 669969 (first 633025, lps 14518) heur_iters 37842 dive_iters 2640 lp_rows 362 node_cut_secs 1.44 pool_len 47799 pool_idle 0
+MIP:    95.23s nodes    14595 open    1000 lb 4.80000000e1 ub 5.00000000e1 lp_iters 692308 sb_iters 3655 sb_lps 38 sb_secs 1.60 node_iters 683693 (first 645898, lps 14918) heur_iters 37842 dive_iters 2640 lp_rows 359 node_cut_secs 1.44 pool_len 49477 pool_idle 0
+MIP:    97.23s nodes    14952 open    1000 lb 4.80000000e1 ub 5.00000000e1 lp_iters 704958 sb_iters 3655 sb_lps 38 sb_secs 1.64 node_iters 696339 (first 657730, lps 15281) heur_iters 37850 dive_iters 2644 lp_rows 370 node_cut_secs 1.44 pool_len 51091 pool_idle 0
+MIP:    99.23s nodes    15363 open    1000 lb 4.80000000e1 ub 5.00000000e1 lp_iters 720362 sb_iters 3655 sb_lps 38 sb_secs 1.67 node_iters 711743 (first 672232, lps 15702) heur_iters 37850 dive_iters 2644 lp_rows 360 node_cut_secs 1.48 pool_len 52957 pool_idle 0
+MIP:   101.24s nodes    15726 open    1000 lb 4.80000000e1 ub 5.00000000e1 lp_iters 734506 sb_iters 3655 sb_lps 38 sb_secs 1.71 node_iters 725885 (first 685579, lps 16072) heur_iters 37854 dive_iters 2646 lp_rows 388 node_cut_secs 1.53 pool_len 54585 pool_idle 0
+MIP:   103.24s nodes    16036 open    1000 lb 4.80000000e1 ub 5.00000000e1 lp_iters 747672 sb_iters 3655 sb_lps 38 sb_secs 1.74 node_iters 739051 (first 698095, lps 16387) heur_iters 37854 dive_iters 2646 lp_rows 368 node_cut_secs 1.53 pool_len 55892 pool_idle 0
+CUTMIX clique edges total 1186 rows 1140 implonly 46 implpairs 2357 bin 428
+MIP:   sub-MIP: 517 free columns of 13410, status TimeLimit, nodes 0, objective None, 0.50s, 3708 LP iterations, TICKS cpu 0.301 lp 2295559 prop 59130 sep 5766155 pre 122812 heur 0 node 0 lpit 3685 lu 26141115 lum 5281881
+MIP:   ALNS-CP tid 0 rins d 0.040 -> 0.033 relaxed 517/13005 TimeLimit improved false z 5.000000e1 -> 5.000000e1 dtick 0.301 (0.50s) calls [21, 20, 20, 0, 0, 0, 0] solved [7, 10, 13, 0, 0, 0, 0] improved [2, 1, 0, 0, 0, 0, 0]
+MIP:   105.25s nodes    16316 open    1000 lb 4.80000000e1 ub 5.00000000e1 lp_iters 757799 sb_iters 3655 sb_lps 38 sb_secs 1.78 node_iters 749178 (first 707787, lps 16671) heur_iters 41562 dive_iters 2646 lp_rows 370 node_cut_secs 1.54 pool_len 57328 pool_idle 0
+MIP:   107.25s nodes    16649 open    1000 lb 4.80000000e1 ub 5.00000000e1 lp_iters 771492 sb_iters 3655 sb_lps 38 sb_secs 1.81 node_iters 762866 (first 720605, lps 17010) heur_iters 41572 dive_iters 2651 lp_rows 373 node_cut_secs 1.54 pool_len 58832 pool_idle 0
+MIP:   109.29s nodes    17025 open    1001 lb 4.71866667e1 ub 5.00000000e1 lp_iters 786189 sb_iters 3655 sb_lps 38 sb_secs 1.84 node_iters 777563 (first 734381, lps 17392) heur_iters 41572 dive_iters 2651 lp_rows 374 node_cut_secs 1.54 pool_len 60356 pool_idle 0
+MIP:   111.29s nodes    17405 open    1000 lb 4.80000000e1 ub 5.00000000e1 lp_iters 800070 sb_iters 3655 sb_lps 38 sb_secs 1.88 node_iters 791444 (first 747639, lps 17779) heur_iters 41572 dive_iters 2651 lp_rows 349 node_cut_secs 1.57 pool_len 62128 pool_idle 0
+MIP:   113.30s nodes    17850 open    1000 lb 4.80000000e1 ub 5.00000000e1 lp_iters 816829 sb_iters 3655 sb_lps 38 sb_secs 1.91 node_iters 808201 (first 763463, lps 18231) heur_iters 41576 dive_iters 2653 lp_rows 364 node_cut_secs 1.57 pool_len 64009 pool_idle 0
+MIP:   115.32s nodes    18225 open    1000 lb 4.80000000e1 ub 5.00000000e1 lp_iters 830036 sb_iters 3655 sb_lps 38 sb_secs 1.95 node_iters 821408 (first 775898, lps 18612) heur_iters 41576 dive_iters 2653 lp_rows 384 node_cut_secs 1.59 pool_len 65899 pool_idle 0
+MIP:   117.32s nodes    18626 open    1000 lb 4.80000000e1 ub 5.00000000e1 lp_iters 844523 sb_iters 3655 sb_lps 38 sb_secs 1.98 node_iters 835892 (first 789760, lps 19019) heur_iters 41582 dive_iters 2656 lp_rows 363 node_cut_secs 1.59 pool_len 67609 pool_idle 0
+CUTMIX clique edges total 10453 rows 10452 implonly 1 implpairs 20905 bin 850
+MIP:   sub-MIP: 5212 free columns of 13410, status TimeLimit, nodes 53, objective Some(75.0), 0.45s, 3673 LP iterations, TICKS cpu 0.302 lp 1984397 prop 484988 sep 1597906 pre 154138 heur 0 node 716560 lpit 3614 lu 10426450 lum 2897339
+MIP:   ALNS-CP tid 0 random d 0.401 -> 0.330 relaxed 5212/13005 TimeLimit improved false z 5.000000e1 -> 5.000000e1 dtick 0.302 (0.45s) calls [21, 21, 20, 0, 0, 0, 0] solved [7, 10, 13, 0, 0, 0, 0] improved [2, 1, 0, 0, 0, 0, 0]
+MIP:   119.50s nodes    18925 open    1000 lb 4.80000000e1 ub 5.00000000e1 lp_iters 856880 sb_iters 3655 sb_lps 38 sb_secs 2.01 node_iters 848249 (first 801539, lps 19321) heur_iters 45255 dive_iters 2656 lp_rows 363 node_cut_secs 1.59 pool_len 69368 pool_idle 0
+MIP:   121.51s nodes    19300 open    1000 lb 4.80000000e1 ub 5.00000000e1 lp_iters 869690 sb_iters 3655 sb_lps 38 sb_secs 2.05 node_iters 861059 (first 813758, lps 19702) heur_iters 45255 dive_iters 2656 lp_rows 366 node_cut_secs 1.61 pool_len 71003 pool_idle 0
+MIP:   123.51s nodes    19640 open    1000 lb 4.80000000e1 ub 5.00000000e1 lp_iters 884465 sb_iters 3655 sb_lps 38 sb_secs 2.08 node_iters 875807 (first 827543, lps 20047) heur_iters 45309 dive_iters 2683 lp_rows 367 node_cut_secs 1.65 pool_len 72493 pool_idle 0
+MIP:   125.51s nodes    20073 open    1000 lb 4.80000000e1 ub 5.00000000e1 lp_iters 899781 sb_iters 3655 sb_lps 38 sb_secs 2.12 node_iters 891123 (first 842044, lps 20485) heur_iters 45309 dive_iters 2683 lp_rows 366 node_cut_secs 1.67 pool_len 74223 pool_idle 0
+MIP:   127.52s nodes    20508 open    1000 lb 4.80000000e1 ub 5.00000000e1 lp_iters 915374 sb_iters 3655 sb_lps 38 sb_secs 2.15 node_iters 906716 (first 856824, lps 20925) heur_iters 45309 dive_iters 2683 lp_rows 354 node_cut_secs 1.69 pool_len 75982 pool_idle 0
+CUTMIX clique edges total 284275 rows 284275 implonly 0 implpairs 153000 bin 6423
+MIP: ENUM_ADAPT s: stopped the enumeration after 16 of 143 rows: gain 0 in 0.00s (0.01s elapsed at the start)
+CUTMIX clique edges total 954 rows 809 implonly 145 implpairs 1862 bin 349
+MIP: ENUM_ADAPT s: stopped the enumeration after 16 of 23 rows: gain 0 in 0.00s (0.01s elapsed at the start)
+CUTMIX clique edges total 6385 rows 6367 implonly 18 implpairs 12770 bin 599
+CUTMIX clique edges total 275445 rows 275445 implonly 0 implpairs 150010 bin 6329
+MIP: ENUM_ADAPT s: stopped the enumeration after 16 of 164 rows: gain 0 in 0.00s (0.01s elapsed at the start)
+CUTMIX clique edges total 1152 rows 1031 implonly 121 implpairs 2287 bin 421
+MIP:   129.53s nodes    20925 open    1000 lb 4.80000000e1 ub 5.00000000e1 lp_iters 930612 sb_iters 3655 sb_lps 38 sb_secs 2.19 node_iters 921946 (first 870985, lps 21350) heur_iters 45325 dive_iters 2691 lp_rows 355 node_cut_secs 1.71 pool_len 77364 pool_idle 0
+MIP:   131.53s nodes    21236 open    1000 lb 4.75333333e1 ub 5.00000000e1 lp_iters 946644 sb_iters 3655 sb_lps 38 sb_secs 2.22 node_iters 937978 (first 886324, lps 21667) heur_iters 45325 dive_iters 2691 lp_rows 349 node_cut_secs 1.71 pool_len 78948 pool_idle 0
+CUTMIX clique edges total 12582 rows 12582 implonly 0 implpairs 25164 bin 949
+MIP:   sub-MIP: 5192 free columns of 13410, status TimeLimit, nodes 58, objective Some(79.0), 0.34s, 2497 LP iterations, TICKS cpu 0.301 lp 1449998 prop 548341 sep 1813508 pre 110932 heur 0 node 784566 lpit 2444 lu 7298629 lum 1927419
+MIP:   ALNS-CP tid 0 random d 0.399 -> 0.332 relaxed 5192/13005 TimeLimit improved false z 5.000000e1 -> 5.000000e1 dtick 0.301 (0.34s) calls [23, 23, 22, 0, 0, 0, 0] solved [8, 11, 15, 0, 0, 0, 0] improved [2, 1, 0, 0, 0, 0, 0]
+MIP:   133.87s nodes    21626 open    1000 lb 4.79600000e1 ub 5.00000000e1 lp_iters 960690 sb_iters 3655 sb_lps 38 sb_secs 2.26 node_iters 952020 (first 899554, lps 22066) heur_iters 47830 dive_iters 2695 lp_rows 366 node_cut_secs 1.73 pool_len 80786 pool_idle 0
+MIP:   135.87s nodes    21970 open    1000 lb 4.80000000e1 ub 5.00000000e1 lp_iters 976967 sb_iters 3655 sb_lps 38 sb_secs 2.29 node_iters 968297 (first 915301, lps 22415) heur_iters 47830 dive_iters 2695 lp_rows 366 node_cut_secs 1.73 pool_len 82370 pool_idle 0
+MIP:   137.87s nodes    22393 open    1000 lb 4.80000000e1 ub 5.00000000e1 lp_iters 990877 sb_iters 3655 sb_lps 38 sb_secs 2.33 node_iters 982207 (first 928502, lps 22842) heur_iters 47830 dive_iters 2695 lp_rows 361 node_cut_secs 1.73 pool_len 83818 pool_idle 0
+MIP:   139.87s nodes    22775 open    1000 lb 4.80000000e1 ub 5.00000000e1 lp_iters 1007550 sb_iters 3655 sb_lps 38 sb_secs 2.36 node_iters 998876 (first 944371, lps 23231) heur_iters 47838 dive_iters 2699 lp_rows 351 node_cut_secs 1.75 pool_len 85357 pool_idle 0
+MIP:   141.87s nodes    23235 open    1000 lb 4.80000000e1 ub 5.00000000e1 lp_iters 1022528 sb_iters 3655 sb_lps 38 sb_secs 2.40 node_iters 1013854 (first 958306, lps 23697) heur_iters 47838 dive_iters 2699 lp_rows 363 node_cut_secs 1.77 pool_len 87116 pool_idle 0
+MIP:   143.88s nodes    23541 open    1000 lb 4.80000000e1 ub 5.00000000e1 lp_iters 1036623 sb_iters 3655 sb_lps 38 sb_secs 2.43 node_iters 1027910 (first 971856, lps 24006) heur_iters 47916 dive_iters 2738 lp_rows 353 node_cut_secs 1.77 pool_len 88655 pool_idle 0
+MIP:   145.88s nodes    23945 open    1000 lb 4.80000000e1 ub 5.00000000e1 lp_iters 1051833 sb_iters 3655 sb_lps 38 sb_secs 2.46 node_iters 1043120 (first 985987, lps 24416) heur_iters 47916 dive_iters 2738 lp_rows 356 node_cut_secs 1.81 pool_len 90388 pool_idle 0
+MIP:   147.89s nodes    24330 open    1000 lb 4.80000000e1 ub 5.00000000e1 lp_iters 1064825 sb_iters 3655 sb_lps 38 sb_secs 2.51 node_iters 1056112 (first 998092, lps 24807) heur_iters 47916 dive_iters 2738 lp_rows 380 node_cut_secs 1.84 pool_len 91990 pool_idle 0
+CUTMIX clique edges total 189845 rows 189845 implonly 0 implpairs 119910 bin 5129
+CUTMIX clique edges total 261208 rows 261208 implonly 0 implpairs 146200 bin 6203
+MIP: ENUM_ADAPT s: stopped the enumeration after 16 of 150 rows: gain 0 in 0.00s (0.01s elapsed at the start)
+CUTMIX clique edges total 797 rows 715 implonly 82 implpairs 1586 bin 342
+MIP: ENUM_ADAPT s: stopped the enumeration after 16 of 30 rows: gain 0 in 0.00s (0.01s elapsed at the start)
+CUTMIX clique edges total 7857 rows 7857 implonly 0 implpairs 15714 bin 695
+MIP:   sub-MIP: 12421 free columns of 13410, status TimeLimit, nodes 0, objective None, 0.70s, 4446 LP iterations, TICKS cpu 0.300 lp 13036643 prop 8742742 sep 3615238 pre 135197 heur 0 node 0 lpit 3736 lu 16658173 lum 5443995
+MIP:   ALNS-CP tid 0 graph d 0.955 -> 0.955 relaxed 12421/13005 TimeLimit improved false z 5.000000e1 -> 5.000000e1 dtick 0.300 (0.70s) calls [24, 24, 24, 0, 0, 0, 0] solved [9, 12, 16, 0, 0, 0, 0] improved [2, 1, 0, 0, 0, 0, 0]
+CUTMIX clique edges total 255457 rows 255457 implonly 0 implpairs 148500 bin 6272
+MIP: ENUM_ADAPT s: stopped the enumeration after 16 of 159 rows: gain 0 in 0.00s (0.01s elapsed at the start)
+CUTMIX clique edges total 970 rows 921 implonly 49 implpairs 1928 bin 395
+MIP:   149.90s nodes    24563 open    1000 lb 4.80000000e1 ub 5.00000000e1 lp_iters 1073295 sb_iters 3655 sb_lps 38 sb_secs 2.53 node_iters 1064582 (first 1006218, lps 25044) heur_iters 52362 dive_iters 2738 lp_rows 381 node_cut_secs 1.84 pool_len 93191 pool_idle 0
+MIP:   151.91s nodes    24908 open    1000 lb 4.80000000e1 ub 5.00000000e1 lp_iters 1084963 sb_iters 3655 sb_lps 38 sb_secs 2.57 node_iters 1076250 (first 1017354, lps 25393) heur_iters 52362 dive_iters 2738 lp_rows 353 node_cut_secs 1.84 pool_len 94614 pool_idle 0
+MIP:   153.91s nodes    25302 open    1000 lb 4.80000000e1 ub 5.00000000e1 lp_iters 1099973 sb_iters 3655 sb_lps 38 sb_secs 2.60 node_iters 1091253 (first 1031241, lps 25794) heur_iters 52376 dive_iters 2745 lp_rows 361 node_cut_secs 1.88 pool_len 96248 pool_idle 0
+MIP:   155.91s nodes    25660 open    1000 lb 4.80000000e1 ub 5.00000000e1 lp_iters 1113142 sb_iters 3655 sb_lps 38 sb_secs 2.63 node_iters 1104422 (first 1043622, lps 26159) heur_iters 52376 dive_iters 2745 lp_rows 354 node_cut_secs 1.90 pool_len 98004 pool_idle 0
+MIP:   157.92s nodes    25963 open    1000 lb 4.80000000e1 ub 5.00000000e1 lp_iters 1126666 sb_iters 3655 sb_lps 38 sb_secs 2.67 node_iters 1117937 (first 1056502, lps 26466) heur_iters 52394 dive_iters 2754 lp_rows 357 node_cut_secs 1.92 pool_len 99438 pool_idle 0
+MIP:   159.92s nodes    26344 open    1000 lb 4.80000000e1 ub 5.00000000e1 lp_iters 1140209 sb_iters 3655 sb_lps 38 sb_secs 2.70 node_iters 1131480 (first 1069325, lps 26852) heur_iters 52394 dive_iters 2754 lp_rows 354 node_cut_secs 1.94 pool_len 101119 pool_idle 0
+MIP:   161.95s nodes    26630 open    1000 lb 4.80000000e1 ub 5.00000000e1 lp_iters 1154860 sb_iters 3655 sb_lps 38 sb_secs 2.74 node_iters 1146131 (first 1083408, lps 27142) heur_iters 52394 dive_iters 2754 lp_rows 365 node_cut_secs 1.94 pool_len 102504 pool_idle 0
+MIP:   164.00s nodes    27031 open     999 lb 4.80000000e1 ub 5.00000000e1 lp_iters 1169739 sb_iters 3655 sb_lps 38 sb_secs 2.77 node_iters 1161008 (first 1097168, lps 27548) heur_iters 52398 dive_iters 2756 lp_rows 375 node_cut_secs 1.98 pool_len 103931 pool_idle 0
+CUTMIX clique edges total 10541 rows 10541 implonly 0 implpairs 21082 bin 871
+MIP:   sub-MIP: 5174 free columns of 13410, status TimeLimit, nodes 47, objective Some(73.0), 0.51s, 3247 LP iterations, TICKS cpu 0.303 lp 2563816 prop 478477 sep 2285050 pre 110310 heur 0 node 636098 lpit 3194 lu 11742736 lum 2908887
+MIP:   ALNS-CP tid 0 random d 0.398 -> 0.333 relaxed 5174/13005 TimeLimit improved false z 5.000000e1 -> 5.000000e1 dtick 0.303 (0.51s) calls [25, 25, 25, 0, 0, 0, 0] solved [9, 12, 17, 0, 0, 0, 0] improved [2, 1, 0, 0, 0, 0, 0]
+MIP:   166.00s nodes    27300 open    1000 lb 4.80000000e1 ub 5.00000000e1 lp_iters 1179719 sb_iters 3655 sb_lps 38 sb_secs 2.80 node_iters 1170988 (first 1106825, lps 27820) heur_iters 55645 dive_iters 2756 lp_rows 350 node_cut_secs 1.98 pool_len 105476 pool_idle 0
+MIP:   168.00s nodes    27670 open    1000 lb 4.80000000e1 ub 5.00000000e1 lp_iters 1193302 sb_iters 3655 sb_lps 38 sb_secs 2.83 node_iters 1184571 (first 1119667, lps 28195) heur_iters 55645 dive_iters 2756 lp_rows 354 node_cut_secs 2.01 pool_len 106879 pool_idle 0
+MIP: ENUM_ADAPT s: stopped the enumeration after 16 of 146 rows: gain 0 in 0.00s (0.01s elapsed at the start)
+CUTMIX clique edges total 754 rows 665 implonly 89 implpairs 1495 bin 333
+MIP: ENUM_ADAPT s: stopped the enumeration after 16 of 28 rows: gain 0 in 0.00s (0.01s elapsed at the start)
+CUTMIX clique edges total 8887 rows 8468 implonly 419 implpairs 17774 bin 688
+CUTMIX clique edges total 269640 rows 269640 implonly 0 implpairs 151380 bin 6429
+MIP: ENUM_ADAPT s: stopped the enumeration after 16 of 161 rows: gain 0 in 0.00s (0.01s elapsed at the start)
+CUTMIX clique edges total 1046 rows 990 implonly 56 implpairs 2086 bin 414
+MIP:   170.01s nodes    28138 open    1000 lb 4.80000000e1 ub 5.00000000e1 lp_iters 1209301 sb_iters 3655 sb_lps 38 sb_secs 2.87 node_iters 1200568 (first 1134618, lps 28668) heur_iters 55649 dive_iters 2758 lp_rows 355 node_cut_secs 2.01 pool_len 108382 pool_idle 0
+MIP:   172.02s nodes    28525 open     999 lb 4.80000000e1 ub 5.00000000e1 lp_iters 1223295 sb_iters 3655 sb_lps 38 sb_secs 2.90 node_iters 1214562 (first 1147694, lps 29062) heur_iters 55649 dive_iters 2758 lp_rows 374 node_cut_secs 2.05 pool_len 109872 pool_idle 0
+MIP:   174.02s nodes    28895 open    1000 lb 4.80000000e1 ub 5.00000000e1 lp_iters 1235183 sb_iters 3655 sb_lps 38 sb_secs 2.94 node_iters 1226450 (first 1158779, lps 29439) heur_iters 55649 dive_iters 2758 lp_rows 359 node_cut_secs 2.05 pool_len 111259 pool_idle 0
+MIP:   176.03s nodes    29289 open    1000 lb 4.80000000e1 ub 5.00000000e1 lp_iters 1248668 sb_iters 3655 sb_lps 38 sb_secs 2.97 node_iters 1239931 (first 1171433, lps 29836) heur_iters 55657 dive_iters 2762 lp_rows 352 node_cut_secs 2.05 pool_len 112925 pool_idle 0
+MIP:   178.04s nodes    29657 open    1000 lb 4.80000000e1 ub 5.00000000e1 lp_iters 1261091 sb_iters 3655 sb_lps 38 sb_secs 3.01 node_iters 1252354 (first 1183056, lps 30210) heur_iters 55657 dive_iters 2762 lp_rows 355 node_cut_secs 2.07 pool_len 114453 pool_idle 0
+MIP:   180.05s nodes    30102 open    1000 lb 4.80000000e1 ub 5.00000000e1 lp_iters 1275693 sb_iters 3655 sb_lps 38 sb_secs 3.05 node_iters 1266956 (first 1196849, lps 30660) heur_iters 55657 dive_iters 2762 lp_rows 360 node_cut_secs 2.10 pool_len 115989 pool_idle 0
+CUTMIX clique edges total 8819 rows 8800 implonly 19 implpairs 17619 bin 760
+MIP:   sub-MIP: 5159 free columns of 13410, status TimeLimit, nodes 31, objective Some(77.0), 0.48s, 4183 LP iterations, TICKS cpu 0.301 lp 2387036 prop 448605 sep 3005504 pre 262462 heur 0 node 418965 lpit 4131 lu 14177812 lum 3171740
+MIP:   ALNS-CP tid 0 random d 0.397 -> 0.334 relaxed 5159/13005 TimeLimit improved false z 5.000000e1 -> 5.000000e1 dtick 0.301 (0.48s) calls [27, 27, 26, 0, 0, 0, 0] solved [10, 13, 18, 0, 0, 0, 0] improved [2, 1, 0, 0, 0, 0, 0]
+MIP:   182.05s nodes    30437 open    1000 lb 4.80000000e1 ub 5.00000000e1 lp_iters 1287018 sb_iters 3655 sb_lps 38 sb_secs 3.07 node_iters 1278278 (first 1207252, lps 31000) heur_iters 59846 dive_iters 2765 lp_rows 375 node_cut_secs 2.10 pool_len 117396 pool_idle 0
+MIP:   184.05s nodes    30818 open    1000 lb 4.80000000e1 ub 5.00000000e1 lp_iters 1300248 sb_iters 3655 sb_lps 38 sb_secs 3.11 node_iters 1291508 (first 1219702, lps 31381) heur_iters 59846 dive_iters 2765 lp_rows 354 node_cut_secs 2.13 pool_len 118991 pool_idle 0
+MIP:   186.05s nodes    31220 open    1000 lb 4.80000000e1 ub 5.00000000e1 lp_iters 1313063 sb_iters 3655 sb_lps 38 sb_secs 3.14 node_iters 1304323 (first 1231775, lps 31784) heur_iters 59846 dive_iters 2765 lp_rows 358 node_cut_secs 2.13 pool_len 120524 pool_idle 0
+CUTMIX clique edges total 253259 rows 253259 implonly 0 implpairs 148450 bin 6265
+MIP: ENUM_ADAPT s: stopped the enumeration after 16 of 144 rows: gain 0 in 0.00s (0.01s elapsed at the start)
+CUTMIX clique edges total 815 rows 728 implonly 87 implpairs 1623 bin 342
+MIP: ENUM_ADAPT s: stopped the enumeration after 16 of 35 rows: gain 0 in 0.00s (0.01s elapsed at the start)
+CUTMIX clique edges total 6426 rows 6426 implonly 0 implpairs 12852 bin 606
+CUTMIX clique edges total 268115 rows 268115 implonly 0 implpairs 151830 bin 6429
+MIP: ENUM_ADAPT s: stopped the enumeration after 16 of 156 rows: gain 0 in 0.00s (0.01s elapsed at the start)
+CUTMIX clique edges total 1099 rows 1007 implonly 92 implpairs 2186 bin 408
+MIP:   188.05s nodes    31605 open    1000 lb 4.80000000e1 ub 5.00000000e1 lp_iters 1326186 sb_iters 3655 sb_lps 38 sb_secs 3.18 node_iters 1317385 (first 1244257, lps 32170) heur_iters 59968 dive_iters 2826 lp_rows 354 node_cut_secs 2.13 pool_len 121983 pool_idle 0
+MIP:   190.05s nodes    31995 open    1000 lb 4.80000000e1 ub 5.00000000e1 lp_iters 1340884 sb_iters 3655 sb_lps 38 sb_secs 3.21 node_iters 1332083 (first 1258118, lps 32565) heur_iters 59968 dive_iters 2826 lp_rows 362 node_cut_secs 2.15 pool_len 123434 pool_idle 0
+MIP:   192.05s nodes    32370 open    1000 lb 4.80000000e1 ub 5.00000000e1 lp_iters 1353881 sb_iters 3655 sb_lps 38 sb_secs 3.25 node_iters 1345080 (first 1270196, lps 32943) heur_iters 59968 dive_iters 2826 lp_rows 368 node_cut_secs 2.15 pool_len 124897 pool_idle 0
+MIP:   194.05s nodes    32724 open    1000 lb 4.80000000e1 ub 5.00000000e1 lp_iters 1366791 sb_iters 3655 sb_lps 38 sb_secs 3.29 node_iters 1357990 (first 1282180, lps 33299) heur_iters 59968 dive_iters 2826 lp_rows 367 node_cut_secs 2.17 pool_len 126329 pool_idle 0
+CUTMIX clique edges total 12608 rows 12578 implonly 30 implpairs 25216 bin 943
+MIP:   sub-MIP: 5144 free columns of 13410, status TimeLimit, nodes 50, objective Some(79.0), 0.44s, 3205 LP iterations, TICKS cpu 0.301 lp 2065006 prop 617214 sep 1911128 pre 171769 heur 0 node 676650 lpit 3160 lu 10391629 lum 2667006
+MIP:   ALNS-CP tid 0 random d 0.396 -> 0.334 relaxed 5144/13005 TimeLimit improved false z 5.000000e1 -> 5.000000e1 dtick 0.301 (0.44s) calls [29, 29, 28, 0, 0, 0, 0] solved [11, 14, 20, 0, 0, 0, 0] improved [2, 1, 0, 0, 0, 0, 0]
+MIP:   196.16s nodes    33032 open    1000 lb 4.80000000e1 ub 5.00000000e1 lp_iters 1377912 sb_iters 3655 sb_lps 38 sb_secs 3.31 node_iters 1369111 (first 1292517, lps 33613) heur_iters 63173 dive_iters 2826 lp_rows 355 node_cut_secs 2.17 pool_len 127944 pool_idle 0
+MIP:   198.16s nodes    33408 open    1000 lb 4.80000000e1 ub 5.00000000e1 lp_iters 1390697 sb_iters 3655 sb_lps 38 sb_secs 3.35 node_iters 1381896 (first 1304804, lps 33990) heur_iters 63173 dive_iters 2826 lp_rows 361 node_cut_secs 2.17 pool_len 129285 pool_idle 0
+MIP:   200.17s nodes    33770 open    1000 lb 4.80000000e1 ub 5.00000000e1 lp_iters 1403350 sb_iters 3655 sb_lps 38 sb_secs 3.39 node_iters 1394547 (first 1316540, lps 34356) heur_iters 63177 dive_iters 2828 lp_rows 353 node_cut_secs 2.19 pool_len 130687 pool_idle 0
+MIP:   202.19s nodes    34232 open    1000 lb 4.80000000e1 ub 5.00000000e1 lp_iters 1417303 sb_iters 3655 sb_lps 38 sb_secs 3.42 node_iters 1408500 (first 1329617, lps 34823) heur_iters 63177 dive_iters 2828 lp_rows 360 node_cut_secs 2.19 pool_len 132194 pool_idle 0
+MIP:   204.19s nodes    34637 open    1000 lb 4.80000000e1 ub 5.00000000e1 lp_iters 1431780 sb_iters 3655 sb_lps 38 sb_secs 3.46 node_iters 1423211 (first 1343173, lps 35234) heur_iters 63177 dive_iters 2828 lp_rows 359 node_cut_secs 2.23 pool_len 133664 pool_idle 0
+CUTMIX clique edges total 272771 rows 272771 implonly 0 implpairs 155380 bin 6571
+MIP: ENUM_ADAPT s: stopped the enumeration after 16 of 151 rows: gain 0 in 0.00s (0.01s elapsed at the start)
+CUTMIX clique edges total 848 rows 750 implonly 98 implpairs 1651 bin 354
+MIP: ENUM_ADAPT s: stopped the enumeration after 16 of 40 rows: gain 0 in 0.00s (0.01s elapsed at the start)
+CUTMIX clique edges total 7559 rows 7559 implonly 0 implpairs 15118 bin 604
+MIP:   206.19s nodes    34984 open    1000 lb 4.80000000e1 ub 5.00000000e1 lp_iters 1445406 sb_iters 3655 sb_lps 38 sb_secs 3.49 node_iters 1436767 (first 1355884, lps 35582) heur_iters 63317 dive_iters 2898 lp_rows 361 node_cut_secs 2.28 pool_len 134965 pool_idle 0
+MIP:   208.20s nodes    35473 open    1000 lb 4.80000000e1 ub 5.00000000e1 lp_iters 1461122 sb_iters 3655 sb_lps 38 sb_secs 3.53 node_iters 1452483 (first 1370425, lps 36075) heur_iters 63317 dive_iters 2898 lp_rows 359 node_cut_secs 2.30 pool_len 136701 pool_idle 0
+MIP:   210.20s nodes    35847 open    1000 lb 4.80000000e1 ub 5.00000000e1 lp_iters 1475056 sb_iters 3655 sb_lps 38 sb_secs 3.56 node_iters 1466417 (first 1383654, lps 36453) heur_iters 63317 dive_iters 2898 lp_rows 354 node_cut_secs 2.30 pool_len 138260 pool_idle 0
+CUTMIX clique edges total 1020 rows 963 implonly 57 implpairs 2040 bin 408
+CUTMIX clique edges total 426 rows 193 implonly 233 implpairs 788 bin 124
+MIP:   sub-MIP: 509 free columns of 13410, status TimeLimit, nodes 12, objective Some(55.0), 0.61s, 4215 LP iterations, TICKS cpu 0.303 lp 2245900 prop 103952 sep 4149309 pre 205840 heur 0 node 163104 lpit 4437 lu 26197726 lum 5674906
+MIP:   ALNS-CP tid 0 rins d 0.039 -> 0.033 relaxed 509/13005 TimeLimit improved false z 5.000000e1 -> 5.000000e1 dtick 0.303 (0.61s) calls [31, 30, 30, 0, 0, 0, 0] solved [12, 15, 21, 0, 0, 0, 0] improved [2, 1, 0, 0, 0, 0, 0]
+MIP:   212.20s nodes    36104 open    1000 lb 4.80000000e1 ub 5.00000000e1 lp_iters 1484127 sb_iters 3655 sb_lps 38 sb_secs 3.58 node_iters 1475488 (first 1392297, lps 36712) heur_iters 67532 dive_iters 2898 lp_rows 358 node_cut_secs 2.32 pool_len 139578 pool_idle 0
+MIP:   214.21s nodes    36502 open    1000 lb 4.80000000e1 ub 5.00000000e1 lp_iters 1497523 sb_iters 3655 sb_lps 38 sb_secs 3.62 node_iters 1488884 (first 1404970, lps 37115) heur_iters 67532 dive_iters 2898 lp_rows 358 node_cut_secs 2.32 pool_len 141129 pool_idle 0
+MIP:   216.21s nodes    36859 open    1000 lb 4.80000000e1 ub 5.00000000e1 lp_iters 1509986 sb_iters 3655 sb_lps 38 sb_secs 3.65 node_iters 1501347 (first 1416697, lps 37477) heur_iters 67532 dive_iters 2898 lp_rows 353 node_cut_secs 2.32 pool_len 142662 pool_idle 0
+MIP:   218.21s nodes    37234 open    1000 lb 4.80000000e1 ub 5.00000000e1 lp_iters 1523158 sb_iters 3655 sb_lps 38 sb_secs 3.69 node_iters 1514519 (first 1429028, lps 37857) heur_iters 67532 dive_iters 2898 lp_rows 358 node_cut_secs 2.35 pool_len 144013 pool_idle 0
+MIP:   220.22s nodes    37611 open    1000 lb 4.80000000e1 ub 5.00000000e1 lp_iters 1534655 sb_iters 3655 sb_lps 38 sb_secs 3.73 node_iters 1525976 (first 1439995, lps 38238) heur_iters 67612 dive_iters 2938 lp_rows 381 node_cut_secs 2.35 pool_len 145439 pool_idle 0
+MIP:   222.22s nodes    38028 open    1000 lb 4.80000000e1 ub 5.00000000e1 lp_iters 1546842 sb_iters 3655 sb_lps 38 sb_secs 3.76 node_iters 1538163 (first 1451280, lps 38660) heur_iters 67612 dive_iters 2938 lp_rows 370 node_cut_secs 2.37 pool_len 146979 pool_idle 0
+MIP:   224.23s nodes    38428 open    1000 lb 4.80000000e1 ub 5.00000000e1 lp_iters 1559251 sb_iters 3655 sb_lps 38 sb_secs 3.80 node_iters 1550572 (first 1462902, lps 39067) heur_iters 67612 dive_iters 2938 lp_rows 351 node_cut_secs 2.37 pool_len 148455 pool_idle 0
+MIP: ENUM_ADAPT s: stopped the enumeration after 16 of 28 rows: gain 0 in 0.00s (0.02s elapsed at the start)
+CUTMIX clique edges total 18831 rows 18831 implonly 0 implpairs 34860 bin 1189
+CUTMIX clique edges total 266886 rows 266886 implonly 0 implpairs 152410 bin 6428
+MIP: ENUM_ADAPT s: stopped the enumeration after 16 of 155 rows: gain 0 in 0.00s (0.01s elapsed at the start)
+CUTMIX clique edges total 800 rows 718 implonly 82 implpairs 1595 bin 352
+MIP: ENUM_ADAPT s: stopped the enumeration after 16 of 22 rows: gain 0 in 0.00s (0.02s elapsed at the start)
+CUTMIX clique edges total 42028 rows 42028 implonly 0 implpairs 51310 bin 1938
+CUTMIX clique edges total 269350 rows 269350 implonly 0 implpairs 154270 bin 6535
+MIP:   226.23s nodes    38833 open    1000 lb 4.80000000e1 ub 5.00000000e1 lp_iters 1575434 sb_iters 3655 sb_lps 38 sb_secs 3.83 node_iters 1566755 (first 1478037, lps 39479) heur_iters 67612 dive_iters 2938 lp_rows 353 node_cut_secs 2.37 pool_len 149946 pool_idle 0
+CUTMIX clique edges total 1091 rows 992 implonly 99 implpairs 2176 bin 400
+CUTMIX clique edges total 439 rows 162 implonly 277 implpairs 763 bin 110
+MIP:   sub-MIP: 508 free columns of 13410, status TimeLimit, nodes 18, objective Some(56.0), 0.45s, 4289 LP iterations, TICKS cpu 0.301 lp 1846907 prop 110979 sep 3514368 pre 259881 heur 0 node 244494 lpit 4426 lu 24493456 lum 5660134
+MIP:   ALNS-CP tid 0 rins d 0.039 -> 0.033 relaxed 508/13005 TimeLimit improved false z 5.000000e1 -> 5.000000e1 dtick 0.301 (0.45s) calls [33, 32, 32, 0, 0, 0, 0] solved [13, 17, 22, 0, 0, 0, 0] improved [2, 1, 0, 0, 0, 0, 0]
+MIP:   228.24s nodes    39180 open    1000 lb 4.80000000e1 ub 5.00000000e1 lp_iters 1586412 sb_iters 3655 sb_lps 38 sb_secs 3.86 node_iters 1577733 (first 1488076, lps 39832) heur_iters 71901 dive_iters 2938 lp_rows 362 node_cut_secs 2.38 pool_len 151484 pool_idle 0
+MIP:   230.24s nodes    39574 open    1000 lb 4.80000000e1 ub 5.00000000e1 lp_iters 1598408 sb_iters 3655 sb_lps 38 sb_secs 3.90 node_iters 1589729 (first 1499547, lps 40230) heur_iters 71901 dive_iters 2938 lp_rows 354 node_cut_secs 2.38 pool_len 153032 pool_idle 0
+MIP:   232.24s nodes    39949 open    1000 lb 4.80000000e1 ub 5.00000000e1 lp_iters 1610639 sb_iters 3655 sb_lps 38 sb_secs 3.93 node_iters 1601958 (first 1510829, lps 40610) heur_iters 71905 dive_iters 2940 lp_rows 358 node_cut_secs 2.42 pool_len 154553 pool_idle 0
+MIP:   234.25s nodes    40203 open    1000 lb 4.75333333e1 ub 5.00000000e1 lp_iters 1624691 sb_iters 3655 sb_lps 38 sb_secs 3.96 node_iters 1616010 (first 1523835, lps 40859) heur_iters 71905 dive_iters 2940 lp_rows 351 node_cut_secs 2.48 pool_len 156046 pool_idle 0
+MIP:   236.28s nodes    40700 open    1000 lb 4.77857778e1 ub 5.00000000e1 lp_iters 1637573 sb_iters 3655 sb_lps 38 sb_secs 4.00 node_iters 1628892 (first 1536178, lps 41366) heur_iters 71905 dive_iters 2940 lp_rows 362 node_cut_secs 2.48 pool_len 157699 pool_idle 0
+MIP:   238.28s nodes    41169 open    1000 lb 4.80000000e1 ub 5.00000000e1 lp_iters 1649433 sb_iters 3655 sb_lps 38 sb_secs 4.05 node_iters 1640749 (first 1547343, lps 41842) heur_iters 71911 dive_iters 2943 lp_rows 366 node_cut_secs 2.51 pool_len 159378 pool_idle 0
+MIP:   240.28s nodes    41552 open    1000 lb 4.80000000e1 ub 5.00000000e1 lp_iters 1662111 sb_iters 3655 sb_lps 38 sb_secs 4.08 node_iters 1653427 (first 1559283, lps 42229) heur_iters 71911 dive_iters 2943 lp_rows 366 node_cut_secs 2.51 pool_len 160981 pool_idle 0
+MIP:   242.29s nodes    41892 open    1000 lb 4.75333333e1 ub 5.00000000e1 lp_iters 1675623 sb_iters 3655 sb_lps 38 sb_secs 4.11 node_iters 1666939 (first 1572050, lps 42572) heur_iters 71911 dive_iters 2943 lp_rows 345 node_cut_secs 2.51 pool_len 162415 pool_idle 0
+CUTMIX clique edges total 53493 rows 53493 implonly 0 implpairs 58320 bin 2288
+MIP:   sub-MIP: 7071 free columns of 13410, status TimeLimit, nodes 0, objective None, 0.43s, 2328 LP iterations, TICKS cpu 0.301 lp 4128163 prop 2077947 sep 6797104 pre 141940 heur 0 node 0 lpit 2315 lu 10016600 lum 2485597
+MIP:   ALNS-CP tid 0 random d 0.544 -> 0.465 relaxed 7071/13005 TimeLimit improved false z 5.000000e1 -> 5.000000e1 dtick 0.301 (0.43s) calls [33, 33, 32, 0, 0, 0, 0] solved [13, 17, 22, 0, 0, 0, 0] improved [2, 1, 0, 0, 0, 0, 0]
+CUTMIX clique edges total 268670 rows 268670 implonly 0 implpairs 149630 bin 6510
+MIP: ENUM_ADAPT s: stopped the enumeration after 16 of 147 rows: gain 0 in 0.00s (0.01s elapsed at the start)
+CUTMIX clique edges total 823 rows 716 implonly 107 implpairs 1646 bin 339
+CUTMIX clique edges total 36098 rows 36098 implonly 0 implpairs 46580 bin 1748
+MIP:   244.31s nodes    42230 open    1000 lb 4.78466667e1 ub 5.00000000e1 lp_iters 1685653 sb_iters 3655 sb_lps 38 sb_secs 4.15 node_iters 1676967 (first 1581464, lps 42918) heur_iters 74243 dive_iters 2945 lp_rows 379 node_cut_secs 2.52 pool_len 163674 pool_idle 0
+MIP:   246.32s nodes    42657 open    1001 lb 4.71866667e1 ub 5.00000000e1 lp_iters 1704604 sb_iters 3655 sb_lps 38 sb_secs 4.18 node_iters 1695918 (first 1599843, lps 43353) heur_iters 74243 dive_iters 2945 lp_rows 364 node_cut_secs 2.52 pool_len 165171 pool_idle 0
+MIP:   248.32s nodes    43093 open    1000 lb 4.80000000e1 ub 5.00000000e1 lp_iters 1717413 sb_iters 3655 sb_lps 38 sb_secs 4.22 node_iters 1708727 (first 1611864, lps 43792) heur_iters 74243 dive_iters 2945 lp_rows 367 node_cut_secs 2.55 pool_len 166838 pool_idle 0
+MIP:   250.32s nodes    43468 open    1000 lb 4.80000000e1 ub 5.00000000e1 lp_iters 1731351 sb_iters 3655 sb_lps 38 sb_secs 4.25 node_iters 1722661 (first 1624977, lps 44170) heur_iters 74251 dive_iters 2949 lp_rows 349 node_cut_secs 2.55 pool_len 168390 pool_idle 0
+MIP:   252.32s nodes    43815 open    1000 lb 4.80000000e1 ub 5.00000000e1 lp_iters 1743483 sb_iters 3655 sb_lps 38 sb_secs 4.28 node_iters 1734793 (first 1636559, lps 44520) heur_iters 74251 dive_iters 2949 lp_rows 355 node_cut_secs 2.55 pool_len 169902 pool_idle 0
+MIP:   254.32s nodes    44194 open    1000 lb 4.80000000e1 ub 5.00000000e1 lp_iters 1755104 sb_iters 3655 sb_lps 38 sb_secs 4.32 node_iters 1746414 (first 1647264, lps 44908) heur_iters 74251 dive_iters 2949 lp_rows 371 node_cut_secs 2.59 pool_len 171393 pool_idle 0
+MIP:   256.34s nodes    44533 open    1000 lb 4.80000000e1 ub 5.00000000e1 lp_iters 1766954 sb_iters 3655 sb_lps 38 sb_secs 4.35 node_iters 1758260 (first 1658061, lps 45256) heur_iters 74259 dive_iters 2953 lp_rows 363 node_cut_secs 2.65 pool_len 172766 pool_idle 0
+MIP:   258.34s nodes    44890 open    1000 lb 4.80000000e1 ub 5.00000000e1 lp_iters 1782249 sb_iters 3655 sb_lps 38 sb_secs 4.38 node_iters 1773555 (first 1672652, lps 45614) heur_iters 74259 dive_iters 2953 lp_rows 359 node_cut_secs 2.65 pool_len 174122 pool_idle 0
+CUTMIX clique edges total 1049 rows 982 implonly 67 implpairs 2096 bin 412
+MIP:   sub-MIP: 507 free columns of 13410, status TimeLimit, nodes 38, objective Some(76.0), 0.43s, 3980 LP iterations, TICKS cpu 0.300 lp 1656564 prop 87113 sep 2341589 pre 135793 heur 0 node 516344 lpit 3916 lu 19460840 lum 5009083
+MIP:   ALNS-CP tid 0 rins d 0.039 -> 0.033 relaxed 507/13005 TimeLimit improved false z 5.000000e1 -> 5.000000e1 dtick 0.300 (0.43s) calls [35, 34, 34, 0, 0, 0, 0] solved [14, 18, 23, 0, 0, 0, 0] improved [2, 1, 0, 0, 0, 0, 0]
+MIP:   260.35s nodes    45135 open    1000 lb 4.80000000e1 ub 5.00000000e1 lp_iters 1794102 sb_iters 3655 sb_lps 38 sb_secs 4.40 node_iters 1785408 (first 1684101, lps 45861) heur_iters 78239 dive_iters 2953 lp_rows 366 node_cut_secs 2.65 pool_len 175438 pool_idle 0
+MIP: ENUM_ADAPT s: stopped the enumeration after 16 of 22 rows: gain 0 in 0.00s (0.03s elapsed at the start)
+CUTMIX clique edges total 61185 rows 61185 implonly 0 implpairs 61950 bin 2418
+MIP:   262.35s nodes    45454 open    1000 lb 4.80000000e1 ub 5.00000000e1 lp_iters 1807011 sb_iters 3655 sb_lps 38 sb_secs 4.43 node_iters 1798310 (first 1696185, lps 46186) heur_iters 78253 dive_iters 2960 lp_rows 379 node_cut_secs 2.68 pool_len 176834 pool_idle 0
+MIP:   264.36s nodes    45768 open    1000 lb 4.80000000e1 ub 5.00000000e1 lp_iters 1819500 sb_iters 3655 sb_lps 38 sb_secs 4.47 node_iters 1810799 (first 1707714, lps 46508) heur_iters 78253 dive_iters 2960 lp_rows 369 node_cut_secs 2.70 pool_len 177999 pool_idle 0
+MIP:   266.39s nodes    46258 open    1000 lb 4.80000000e1 ub 5.00000000e1 lp_iters 1834846 sb_iters 3655 sb_lps 38 sb_secs 4.50 node_iters 1826145 (first 1722245, lps 47007) heur_iters 78253 dive_iters 2960 lp_rows 372 node_cut_secs 2.70 pool_len 179645 pool_idle 0
+MIP:   268.39s nodes    46643 open    1000 lb 4.80000000e1 ub 5.00000000e1 lp_iters 1849044 sb_iters 3655 sb_lps 38 sb_secs 4.54 node_iters 1840343 (first 1735836, lps 47395) heur_iters 78253 dive_iters 2960 lp_rows 355 node_cut_secs 2.72 pool_len 181271 pool_idle 0
+MIP:   270.39s nodes    47074 open    1000 lb 4.80000000e1 ub 5.00000000e1 lp_iters 1863180 sb_iters 3655 sb_lps 38 sb_secs 4.57 node_iters 1854477 (first 1749064, lps 47829) heur_iters 78257 dive_iters 2962 lp_rows 365 node_cut_secs 2.72 pool_len 182849 pool_idle 0
+MIP:   272.39s nodes    47427 open    1000 lb 4.80000000e1 ub 5.00000000e1 lp_iters 1875189 sb_iters 3655 sb_lps 38 sb_secs 4.60 node_iters 1866486 (first 1760460, lps 48187) heur_iters 78257 dive_iters 2962 lp_rows 352 node_cut_secs 2.74 pool_len 184403 pool_idle 0
+MIP:   274.40s nodes    47843 open    1000 lb 4.80000000e1 ub 5.00000000e1 lp_iters 1888420 sb_iters 3655 sb_lps 38 sb_secs 4.64 node_iters 1879717 (first 1772889, lps 48607) heur_iters 78257 dive_iters 2962 lp_rows 356 node_cut_secs 2.76 pool_len 185931 pool_idle 0
+CUTMIX clique edges total 187001 rows 187001 implonly 0 implpairs 121460 bin 5191
+MIP:   sub-MIP: 12718 free columns of 13410, status TimeLimit, nodes 0, objective None, 0.62s, 3722 LP iterations, TICKS cpu 0.300 lp 13440053 prop 8496894 sep 3699657 pre 135631 heur 0 node 0 lpit 2977 lu 19276774 lum 4783805
+MIP:   ALNS-CP tid 0 graph d 0.978 -> 0.974 relaxed 12718/13005 TimeLimit improved false z 5.000000e1 -> 5.000000e1 dtick 0.300 (0.62s) calls [35, 35, 35, 0, 0, 0, 0] solved [14, 18, 23, 0, 0, 0, 0] improved [2, 1, 0, 0, 0, 0, 0]
+MIP:   276.40s nodes    48071 open    1000 lb 4.80000000e1 ub 5.00000000e1 lp_iters 1895755 sb_iters 3655 sb_lps 38 sb_secs 4.66 node_iters 1887048 (first 1779785, lps 48837) heur_iters 81987 dive_iters 2966 lp_rows 358 node_cut_secs 2.76 pool_len 187444 pool_idle 0
+MIP: ENUM_ADAPT s: stopped the enumeration after 16 of 135 rows: gain 0 in 0.00s (0.01s elapsed at the start)
+CUTMIX clique edges total 708 rows 643 implonly 65 implpairs 1413 bin 319
+MIP: ENUM_ADAPT s: stopped the enumeration after 16 of 23 rows: gain 0 in 0.00s (0.04s elapsed at the start)
+CUTMIX clique edges total 36980 rows 36934 implonly 46 implpairs 48570 bin 1796
+CUTMIX clique edges total 263469 rows 263469 implonly 0 implpairs 147520 bin 6459
+MIP: ENUM_ADAPT s: stopped the enumeration after 16 of 149 rows: gain 0 in 0.00s (0.01s elapsed at the start)
+CUTMIX clique edges total 1069 rows 932 implonly 137 implpairs 2127 bin 386
+MIP:   278.40s nodes    48463 open     999 lb 4.80000000e1 ub 5.00000000e1 lp_iters 1908856 sb_iters 3655 sb_lps 38 sb_secs 4.69 node_iters 1900149 (first 1792149, lps 49233) heur_iters 81987 dive_iters 2966 lp_rows 345 node_cut_secs 2.78 pool_len 188830 pool_idle 0
+MIP:   280.42s nodes    48857 open    1000 lb 4.80000000e1 ub 5.00000000e1 lp_iters 1922576 sb_iters 3655 sb_lps 38 sb_secs 4.73 node_iters 1913869 (first 1804985, lps 49635) heur_iters 81987 dive_iters 2966 lp_rows 354 node_cut_secs 2.80 pool_len 190423 pool_idle 0
+MIP:   282.45s nodes    49265 open    1000 lb 4.80000000e1 ub 5.00000000e1 lp_iters 1935835 sb_iters 3655 sb_lps 38 sb_secs 4.76 node_iters 1927128 (first 1816972, lps 50053) heur_iters 81987 dive_iters 2966 lp_rows 361 node_cut_secs 2.82 pool_len 191968 pool_idle 0
+MIP:   284.45s nodes    49670 open    1000 lb 4.71866667e1 ub 5.00000000e1 lp_iters 1949784 sb_iters 3655 sb_lps 38 sb_secs 4.80 node_iters 1941040 (first 1830148, lps 50463) heur_iters 82061 dive_iters 3003 lp_rows 355 node_cut_secs 2.82 pool_len 193531 pool_idle 0
+MIP:   286.45s nodes    50102 open    1000 lb 4.76266667e1 ub 5.00000000e1 lp_iters 1961008 sb_iters 3655 sb_lps 38 sb_secs 4.84 node_iters 1952264 (first 1840828, lps 50899) heur_iters 82061 dive_iters 3003 lp_rows 362 node_cut_secs 2.84 pool_len 195028 pool_idle 0
+MIP:   288.46s nodes    50501 open    1000 lb 4.76266667e1 ub 5.00000000e1 lp_iters 1975951 sb_iters 3655 sb_lps 38 sb_secs 4.87 node_iters 1967207 (first 1855101, lps 51306) heur_iters 82061 dive_iters 3003 lp_rows 385 node_cut_secs 2.84 pool_len 196641 pool_idle 0
+MIP:   290.46s nodes    50916 open    1000 lb 4.77333333e1 ub 5.00000000e1 lp_iters 1989015 sb_iters 3655 sb_lps 38 sb_secs 4.91 node_iters 1980271 (first 1867726, lps 51730) heur_iters 82061 dive_iters 3003 lp_rows 368 node_cut_secs 2.85 pool_len 197987 pool_idle 0
+CUTMIX clique edges total 36154 rows 36154 implonly 0 implpairs 45090 bin 1740
+MIP:   sub-MIP: 7047 free columns of 13410, status TimeLimit, nodes 52, objective Some(87.0), 0.44s, 2903 LP iterations, TICKS cpu 0.302 lp 2243486 prop 1452210 sep 2008098 pre 116810 heur 0 node 704704 lpit 2856 lu 7730416 lum 2514048
+MIP:   ALNS-CP tid 0 random d 0.542 -> 0.468 relaxed 7047/13005 TimeLimit improved false z 5.000000e1 -> 5.000000e1 dtick 0.302 (0.44s) calls [37, 37, 36, 0, 0, 0, 0] solved [15, 19, 24, 0, 0, 0, 0] improved [2, 1, 0, 0, 0, 0, 0]
+MIP:   292.52s nodes    51266 open    1000 lb 4.78133333e1 ub 5.00000000e1 lp_iters 1998550 sb_iters 3655 sb_lps 38 sb_secs 4.95 node_iters 1989806 (first 1876761, lps 52088) heur_iters 84964 dive_iters 3003 lp_rows 378 node_cut_secs 2.85 pool_len 199515 pool_idle 0
+MIP:   294.52s nodes    51770 open    1000 lb 4.78933333e1 ub 5.00000000e1 lp_iters 2012560 sb_iters 3655 sb_lps 38 sb_secs 4.99 node_iters 2003816 (first 1890041, lps 52603) heur_iters 84964 dive_iters 3003 lp_rows 374 node_cut_secs 2.87 pool_len 201148 pool_idle 0
+CUTMIX clique edges total 272159 rows 272159 implonly 0 implpairs 148590 bin 6511
+MIP: ENUM_ADAPT s: stopped the enumeration after 16 of 143 rows: gain 0 in 0.00s (0.01s elapsed at the start)
+CUTMIX clique edges total 802 rows 697 implonly 105 implpairs 1604 bin 332
+MIP: ENUM_ADAPT s: stopped the enumeration after 16 of 18 rows: gain 0 in 0.00s (0.03s elapsed at the start)
+CUTMIX clique edges total 40020 rows 40020 implonly 0 implpairs 51340 bin 1947
+CUTMIX clique edges total 275420 rows 275420 implonly 0 implpairs 150310 bin 6631
+MIP: ENUM_ADAPT s: stopped the enumeration after 16 of 154 rows: gain 0 in 0.00s (0.01s elapsed at the start)
+CUTMIX clique edges total 940 rows 903 implonly 37 implpairs 1880 bin 384
+MIP:   296.53s nodes    52161 open    1000 lb 4.80000000e1 ub 5.00000000e1 lp_iters 2027205 sb_iters 3655 sb_lps 38 sb_secs 5.02 node_iters 2018457 (first 1904119, lps 53000) heur_iters 84972 dive_iters 3007 lp_rows 374 node_cut_secs 2.87 pool_len 202654 pool_idle 0
+MIP:   298.53s nodes    52591 open    1000 lb 4.80000000e1 ub 5.00000000e1 lp_iters 2038652 sb_iters 3655 sb_lps 38 sb_secs 5.06 node_iters 2029904 (first 1915060, lps 53441) heur_iters 84972 dive_iters 3007 lp_rows 361 node_cut_secs 2.87 pool_len 204315 pool_idle 0
+MIP:   300.53s nodes    53033 open    1000 lb 4.80000000e1 ub 5.00000000e1 lp_iters 2049623 sb_iters 3655 sb_lps 38 sb_secs 5.10 node_iters 2040875 (first 1925341, lps 53892) heur_iters 84972 dive_iters 3007 lp_rows 352 node_cut_secs 2.88 pool_len 205747 pool_idle 0
+MIP:   302.53s nodes    53444 open    1000 lb 4.80800000e1 ub 5.00000000e1 lp_iters 2058381 sb_iters 3655 sb_lps 38 sb_secs 5.13 node_iters 2049629 (first 1933581, lps 54307) heur_iters 84980 dive_iters 3011 lp_rows 353 node_cut_secs 2.88 pool_len 207183 pool_idle 0
+MIP:   304.53s nodes    53917 open    1000 lb 4.81533333e1 ub 5.00000000e1 lp_iters 2067373 sb_iters 3655 sb_lps 38 sb_secs 5.17 node_iters 2058621 (first 1942018, lps 54756) heur_iters 84980 dive_iters 3011 lp_rows 331 node_cut_secs 2.90 pool_len 208631 pool_idle 0
+MIP:   306.54s nodes    54298 open    1000 lb 4.75333333e1 ub 5.00000000e1 lp_iters 2077911 sb_iters 3655 sb_lps 38 sb_secs 5.19 node_iters 2069159 (first 1951943, lps 55052) heur_iters 84980 dive_iters 3011 lp_rows 352 node_cut_secs 2.90 pool_len 209835 pool_idle 0
+CUTMIX clique edges total 50684 rows 50684 implonly 0 implpairs 58340 bin 2266
+MIP:   sub-MIP: 7037 free columns of 13410, status TimeLimit, nodes 0, objective None, 0.44s, 2372 LP iterations, TICKS cpu 0.301 lp 4420091 prop 1987136 sep 6628604 pre 144416 heur 0 node 0 lpit 2359 lu 12019392 lum 2711894
+MIP:   ALNS-CP tid 0 random d 0.541 -> 0.468 relaxed 7037/13005 TimeLimit improved false z 5.000000e1 -> 5.000000e1 dtick 0.301 (0.44s) calls [39, 39, 38, 0, 0, 0, 0] solved [16, 20, 26, 0, 0, 0, 0] improved [2, 1, 0, 0, 0, 0, 0]
+MIP:   308.55s nodes    54561 open    1000 lb 4.75333333e1 ub 5.00000000e1 lp_iters 2090026 sb_iters 3655 sb_lps 38 sb_secs 5.21 node_iters 2081274 (first 1963566, lps 55316) heur_iters 87352 dive_iters 3011 lp_rows 347 node_cut_secs 2.90 pool_len 211095 pool_idle 0
+MIP:   310.55s nodes    54863 open    1000 lb 4.79733333e1 ub 5.00000000e1 lp_iters 2106014 sb_iters 3655 sb_lps 38 sb_secs 5.24 node_iters 2097260 (first 1978838, lps 55625) heur_iters 87356 dive_iters 3013 lp_rows 360 node_cut_secs 2.91 pool_len 212378 pool_idle 0
+MIP:   312.55s nodes    55147 open    1000 lb 4.81400000e1 ub 5.00000000e1 lp_iters 2121980 sb_iters 3655 sb_lps 38 sb_secs 5.27 node_iters 2113226 (first 1994260, lps 55915) heur_iters 87356 dive_iters 3013 lp_rows 362 node_cut_secs 2.91 pool_len 213700 pool_idle 0
+CUTMIX clique edges total 267546 rows 267546 implonly 0 implpairs 148290 bin 6513
+MIP: ENUM_ADAPT s: stopped the enumeration after 16 of 175 rows: gain 0 in 0.00s (0.01s elapsed at the start)
+CUTMIX clique edges total 856 rows 762 implonly 94 implpairs 1693 bin 379
+MIP: ENUM_ADAPT s: stopped the enumeration after 16 of 21 rows: gain 0 in 0.00s (0.02s elapsed at the start)
+CUTMIX clique edges total 37226 rows 37226 implonly 0 implpairs 48910 bin 1842
+CUTMIX clique edges total 276756 rows 276756 implonly 0 implpairs 151800 bin 6662
+MIP: ENUM_ADAPT s: stopped the enumeration after 16 of 192 rows: gain 0 in 0.00s (0.01s elapsed at the start)
+CUTMIX clique edges total 1111 rows 1044 implonly 67 implpairs 2209 bin 456
+MIP:   314.56s nodes    55482 open    1000 lb 4.71866667e1 ub 5.00000000e1 lp_iters 2136709 sb_iters 3655 sb_lps 38 sb_secs 5.30 node_iters 2127955 (first 2008366, lps 56223) heur_iters 87356 dive_iters 3013 lp_rows 347 node_cut_secs 2.91 pool_len 214902 pool_idle 0
+MIP:   316.56s nodes    55824 open    1000 lb 4.75466667e1 ub 5.00000000e1 lp_iters 2153225 sb_iters 3655 sb_lps 38 sb_secs 5.33 node_iters 2144386 (first 2024092, lps 56573) heur_iters 87526 dive_iters 3098 lp_rows 364 node_cut_secs 2.95 pool_len 216224 pool_idle 0
+MIP:   318.56s nodes    56177 open    1000 lb 4.75466667e1 ub 5.00000000e1 lp_iters 2168041 sb_iters 3655 sb_lps 38 sb_secs 5.37 node_iters 2159202 (first 2038301, lps 56934) heur_iters 87526 dive_iters 3098 lp_rows 363 node_cut_secs 2.95 pool_len 217608 pool_idle 0
+MIP:   320.57s nodes    56509 open    1000 lb 4.75466667e1 ub 5.00000000e1 lp_iters 2182075 sb_iters 3655 sb_lps 38 sb_secs 5.40 node_iters 2173236 (first 2051956, lps 57272) heur_iters 87526 dive_iters 3098 lp_rows 346 node_cut_secs 2.95 pool_len 219093 pool_idle 0
+MIP:   322.57s nodes    56832 open    1000 lb 4.76733333e1 ub 5.00000000e1 lp_iters 2197804 sb_iters 3655 sb_lps 38 sb_secs 5.43 node_iters 2188965 (first 2066774, lps 57602) heur_iters 87526 dive_iters 3098 lp_rows 363 node_cut_secs 2.98 pool_len 220595 pool_idle 0
+CUTMIX clique edges total 43009 rows 43009 implonly 0 implpairs 50220 bin 1947
+MIP:   sub-MIP: 7027 free columns of 13410, status TimeLimit, nodes 32, objective Some(83.0), 0.50s, 4119 LP iterations, TICKS cpu 0.303 lp 11794227 prop 1721558 sep 1731617 pre 117967 heur 0 node 433952 lpit 4078 lu 18708898 lum 4448007
+MIP:   ALNS-CP tid 0 random d 0.540 -> 0.469 relaxed 7027/13005 TimeLimit improved false z 5.000000e1 -> 5.000000e1 dtick 0.303 (0.50s) calls [41, 41, 40, 0, 0, 0, 0] solved [17, 21, 28, 0, 0, 0, 0] improved [2, 1, 0, 0, 0, 0, 0]
+MIP:   325.07s nodes    57244 open    1000 lb 4.79800000e1 ub 5.00000000e1 lp_iters 2213794 sb_iters 3655 sb_lps 38 sb_secs 5.47 node_iters 2204955 (first 2081922, lps 58025) heur_iters 91645 dive_iters 3098 lp_rows 350 node_cut_secs 3.01 pool_len 222405 pool_idle 0
+MIP:   327.07s nodes    57696 open    1000 lb 4.80133333e1 ub 5.00000000e1 lp_iters 2226033 sb_iters 3655 sb_lps 38 sb_secs 5.50 node_iters 2217194 (first 2093524, lps 58432) heur_iters 91645 dive_iters 3098 lp_rows 352 node_cut_secs 3.01 pool_len 223908 pool_idle 0
+MIP:   329.07s nodes    58121 open    1000 lb 4.82133333e1 ub 5.00000000e1 lp_iters 2237857 sb_iters 3655 sb_lps 38 sb_secs 5.53 node_iters 2229018 (first 2104788, lps 58815) heur_iters 91645 dive_iters 3098 lp_rows 352 node_cut_secs 3.03 pool_len 225235 pool_idle 0
+MIP:   331.08s nodes    58445 open    1000 lb 4.71866667e1 ub 5.00000000e1 lp_iters 2251381 sb_iters 3655 sb_lps 38 sb_secs 5.56 node_iters 2242542 (first 2117758, lps 59096) heur_iters 91645 dive_iters 3098 lp_rows 365 node_cut_secs 3.03 pool_len 226619 pool_idle 0
+MIP:   333.09s nodes    58725 open    1000 lb 4.71866667e1 ub 5.00000000e1 lp_iters 2269753 sb_iters 3655 sb_lps 38 sb_secs 5.58 node_iters 2260914 (first 2135501, lps 59380) heur_iters 91645 dive_iters 3098 lp_rows 374 node_cut_secs 3.03 pool_len 227808 pool_idle 0
+CUTMIX clique edges total 278762 rows 278762 implonly 0 implpairs 153300 bin 6726
+MIP: ENUM_ADAPT s: stopped the enumeration after 16 of 150 rows: gain 0 in 0.00s (0.01s elapsed at the start)
+CUTMIX clique edges total 796 rows 700 implonly 96 implpairs 1572 bin 349
+MIP: ENUM_ADAPT s: stopped the enumeration after 16 of 22 rows: gain 0 in 0.00s (0.02s elapsed at the start)
+CUTMIX clique edges total 34442 rows 34442 implonly 0 implpairs 45960 bin 1673
+MIP:   335.09s nodes    58993 open    1000 lb 4.73533333e1 ub 5.00000000e1 lp_iters 2284880 sb_iters 3655 sb_lps 38 sb_secs 5.61 node_iters 2276037 (first 2149904, lps 59655) heur_iters 91653 dive_iters 3102 lp_rows 353 node_cut_secs 3.07 pool_len 229180 pool_idle 0
+MIP:   337.10s nodes    59386 open    1000 lb 4.79933333e1 ub 5.00000000e1 lp_iters 2300617 sb_iters 3655 sb_lps 38 sb_secs 5.64 node_iters 2291774 (first 2165161, lps 60054) heur_iters 91653 dive_iters 3102 lp_rows 343 node_cut_secs 3.07 pool_len 230776 pool_idle 0
+MIP:   339.10s nodes    59777 open    1001 lb 4.71866667e1 ub 5.00000000e1 lp_iters 2314770 sb_iters 3655 sb_lps 38 sb_secs 5.68 node_iters 2305927 (first 2178838, lps 60450) heur_iters 91653 dive_iters 3102 lp_rows 343 node_cut_secs 3.07 pool_len 232319 pool_idle 0
+MIP:   341.10s nodes    60121 open    1000 lb 4.72666667e1 ub 5.00000000e1 lp_iters 2329064 sb_iters 3655 sb_lps 38 sb_secs 5.71 node_iters 2320143 (first 2192376, lps 60766) heur_iters 91809 dive_iters 3180 lp_rows 342 node_cut_secs 3.10 pool_len 233708 pool_idle 0
+CUTMIX clique edges total 1076 rows 956 implonly 120 implpairs 2148 bin 398
+CUTMIX clique edges total 27 rows 19 implonly 8 implpairs 54 bin 19
+MIP:   sub-MIP: 503 free columns of 13410, status TimeLimit, nodes 46, objective Some(59.0), 0.34s, 3704 LP iterations, TICKS cpu 0.301 lp 1351863 prop 106860 sep 1407727 pre 353901 heur 0 node 624772 lpit 3663 lu 15104149 lum 4422873
+MIP:   ALNS-CP tid 0 rins d 0.039 -> 0.034 relaxed 503/13005 TimeLimit improved false z 5.000000e1 -> 5.000000e1 dtick 0.301 (0.34s) calls [43, 42, 42, 0, 0, 0, 0] solved [18, 22, 29, 0, 0, 0, 0] improved [2, 1, 0, 0, 0, 0, 0]
+MIP:   343.10s nodes    60499 open    1000 lb 4.82400000e1 ub 5.00000000e1 lp_iters 2341079 sb_iters 3655 sb_lps 38 sb_secs 5.73 node_iters 2332158 (first 2203710, lps 61152) heur_iters 95513 dive_iters 3180 lp_rows 350 node_cut_secs 3.10 pool_len 235250 pool_idle 0
+MIP:   345.10s nodes    60942 open    1000 lb 4.82933333e1 ub 5.00000000e1 lp_iters 2352821 sb_iters 3655 sb_lps 38 sb_secs 5.77 node_iters 2343900 (first 2214842, lps 61601) heur_iters 95513 dive_iters 3180 lp_rows 352 node_cut_secs 3.10 pool_len 236748 pool_idle 0
+MIP:   347.11s nodes    61365 open    1000 lb 4.83466667e1 ub 5.00000000e1 lp_iters 2363183 sb_iters 3655 sb_lps 38 sb_secs 5.81 node_iters 2354262 (first 2224592, lps 62036) heur_iters 95513 dive_iters 3180 lp_rows 350 node_cut_secs 3.13 pool_len 238314 pool_idle 0
+MIP:   349.11s nodes    61823 open    1000 lb 4.75333333e1 ub 5.00000000e1 lp_iters 2374835 sb_iters 3655 sb_lps 38 sb_secs 5.85 node_iters 2365914 (first 2235697, lps 62464) heur_iters 95513 dive_iters 3180 lp_rows 367 node_cut_secs 3.16 pool_len 239762 pool_idle 0
+MIP: ENUM_ADAPT s: stopped the enumeration after 16 of 18 rows: gain 0 in 0.00s (0.03s elapsed at the start)
+CUTMIX clique edges total 59509 rows 59509 implonly 0 implpairs 60420 bin 2367
+MIP:   351.11s nodes    62248 open    1000 lb 4.79066667e1 ub 5.00000000e1 lp_iters 2387587 sb_iters 3655 sb_lps 38 sb_secs 5.88 node_iters 2378666 (first 2247690, lps 62898) heur_iters 95513 dive_iters 3180 lp_rows 375 node_cut_secs 3.18 pool_len 241335 pool_idle 0
+CUTMIX clique edges total 275160 rows 275160 implonly 0 implpairs 152820 bin 6666
+MIP: ENUM_ADAPT s: stopped the enumeration after 16 of 143 rows: gain 0 in 0.00s (0.01s elapsed at the start)
+CUTMIX clique edges total 789 rows 698 implonly 91 implpairs 1566 bin 333
+CUTMIX clique edges total 76377 rows 76370 implonly 7 implpairs 64440 bin 2660
+MIP:   353.11s nodes    62666 open    1000 lb 4.79066667e1 ub 5.00000000e1 lp_iters 2400671 sb_iters 3655 sb_lps 38 sb_secs 5.92 node_iters 2391750 (first 2260141, lps 63326) heur_iters 95513 dive_iters 3180 lp_rows 364 node_cut_secs 3.21 pool_len 242554 pool_idle 0
+MIP:   355.12s nodes    63119 open    1000 lb 4.79066667e1 ub 5.00000000e1 lp_iters 2414182 sb_iters 3655 sb_lps 38 sb_secs 5.96 node_iters 2405261 (first 2273029, lps 63788) heur_iters 95513 dive_iters 3180 lp_rows 372 node_cut_secs 3.23 pool_len 243899 pool_idle 0
+MIP:   357.13s nodes    63545 open    1000 lb 4.79066667e1 ub 5.00000000e1 lp_iters 2426151 sb_iters 3655 sb_lps 38 sb_secs 6.00 node_iters 2417230 (first 2284215, lps 64225) heur_iters 95513 dive_iters 3180 lp_rows 389 node_cut_secs 3.26 pool_len 245375 pool_idle 0
+CUTMIX clique edges total 183822 rows 183822 implonly 0 implpairs 123930 bin 5288
+MIP:   sub-MIP: 12867 free columns of 13410, status TimeLimit, nodes 0, objective None, 1.10s, 4614 LP iterations, TICKS cpu 0.300 lp 12423922 prop 8649798 sep 3824490 pre 95791 heur 0 node 0 lpit 3691 lu 16203292 lum 5625347
+MIP:   ALNS-CP tid 0 graph d 0.989 -> 0.988 relaxed 12867/13005 TimeLimit improved false z 5.000000e1 -> 5.000000e1 dtick 0.300 (1.10s) calls [44, 44, 44, 0, 0, 0, 0] solved [19, 23, 30, 0, 0, 0, 0] improved [2, 1, 0, 0, 0, 0, 0]
+MIP:   359.13s nodes    63703 open    1000 lb 4.79066667e1 ub 5.00000000e1 lp_iters 2431189 sb_iters 3655 sb_lps 38 sb_secs 6.02 node_iters 2422268 (first 2289144, lps 64385) heur_iters 100127 dive_iters 3180 lp_rows 351 node_cut_secs 3.26 pool_len 246556 pool_idle 0
+MIP:   361.13s nodes    64111 open    1000 lb 4.79066667e1 ub 5.00000000e1 lp_iters 2442991 sb_iters 3655 sb_lps 38 sb_secs 6.06 node_iters 2434070 (first 2300400, lps 64801) heur_iters 100127 dive_iters 3180 lp_rows 368 node_cut_secs 3.26 pool_len 248099 pool_idle 0
+MIP:   363.13s nodes    64586 open    1000 lb 4.79666667e1 ub 5.00000000e1 lp_iters 2455553 sb_iters 3655 sb_lps 38 sb_secs 6.10 node_iters 2446630 (first 2312228, lps 65287) heur_iters 100131 dive_iters 3182 lp_rows 375 node_cut_secs 3.27 pool_len 249612 pool_idle 0
+MIP:   365.13s nodes    65064 open    1000 lb 4.84400000e1 ub 5.00000000e1 lp_iters 2464793 sb_iters 3655 sb_lps 38 sb_secs 6.14 node_iters 2455870 (first 2320976, lps 65776) heur_iters 100131 dive_iters 3182 lp_rows 347 node_cut_secs 3.28 pool_len 251257 pool_idle 0
+MIP:   367.14s nodes    65604 open    1000 lb 4.85466667e1 ub 5.00000000e1 lp_iters 2478168 sb_iters 3655 sb_lps 38 sb_secs 6.17 node_iters 2469245 (first 2333649, lps 66284) heur_iters 100131 dive_iters 3182 lp_rows 351 node_cut_secs 3.31 pool_len 252935 pool_idle 0
+MIP:   369.19s nodes    66050 open    1000 lb 4.79800000e1 ub 5.00000000e1 lp_iters 2490156 sb_iters 3655 sb_lps 38 sb_secs 6.21 node_iters 2481233 (first 2345088, lps 66740) heur_iters 100131 dive_iters 3182 lp_rows 349 node_cut_secs 3.33 pool_len 254569 pool_idle 0
+MIP: ENUM_ADAPT s: stopped the enumeration after 16 of 150 rows: gain 0 in 0.00s (0.01s elapsed at the start)
+CUTMIX clique edges total 970 rows 920 implonly 50 implpairs 1934 bin 384
+MIP: ENUM_ADAPT s: stopped the enumeration after 16 of 20 rows: gain 0 in 0.00s (0.03s elapsed at the start)
+CUTMIX clique edges total 55728 rows 55728 implonly 0 implpairs 57970 bin 2223
+MIP:   371.26s nodes    66450 open    1000 lb 4.82133333e1 ub 5.00000000e1 lp_iters 2502045 sb_iters 3655 sb_lps 38 sb_secs 6.24 node_iters 2493117 (first 2356322, lps 67149) heur_iters 100141 dive_iters 3187 lp_rows 383 node_cut_secs 3.36 pool_len 256058 pool_idle 0
+MIP:   373.27s nodes    66830 open    1000 lb 4.85133333e1 ub 5.00000000e1 lp_iters 2514810 sb_iters 3655 sb_lps 38 sb_secs 6.28 node_iters 2505882 (first 2368638, lps 67532) heur_iters 100141 dive_iters 3187 lp_rows 362 node_cut_secs 3.36 pool_len 257413 pool_idle 0
+CUTMIX clique edges total 1174 rows 1105 implonly 69 implpairs 2343 bin 459
+CUTMIX clique edges total 177 rows 79 implonly 98 implpairs 333 bin 70
+MIP:   sub-MIP: 576 free columns of 13410, status TimeLimit, nodes 58, objective Some(81.0), 0.40s, 3040 LP iterations, TICKS cpu 0.302 lp 1085385 prop 102607 sep 681050 pre 366885 heur 0 node 788510 lpit 3046 lu 11527743 lum 3681288
+MIP:   ALNS-CP tid 0 rins d 0.044 -> 0.039 relaxed 576/13005 TimeLimit improved false z 5.000000e1 -> 5.000000e1 dtick 0.302 (0.40s) calls [46, 45, 45, 0, 0, 0, 0] solved [20, 24, 30, 0, 0, 0, 0] improved [2, 1, 0, 0, 0, 0, 0]
+MIP:   375.27s nodes    67093 open    1000 lb 4.86066667e1 ub 5.00000000e1 lp_iters 2527275 sb_iters 3655 sb_lps 38 sb_secs 6.30 node_iters 2518347 (first 2380519, lps 67801) heur_iters 103181 dive_iters 3187 lp_rows 358 node_cut_secs 3.37 pool_len 258784 pool_idle 0
+MIP:   377.27s nodes    67453 open    1000 lb 4.71866667e1 ub 5.00000000e1 lp_iters 2538785 sb_iters 3655 sb_lps 38 sb_secs 6.33 node_iters 2529857 (first 2391360, lps 68162) heur_iters 103181 dive_iters 3187 lp_rows 361 node_cut_secs 3.37 pool_len 260358 pool_idle 0
+MIP:   379.28s nodes    67708 open    1000 lb 4.84832184e1 ub 5.00000000e1 lp_iters 2552118 sb_iters 3655 sb_lps 38 sb_secs 6.36 node_iters 2543188 (first 2404058, lps 68425) heur_iters 103185 dive_iters 3189 lp_rows 368 node_cut_secs 3.40 pool_len 261642 pool_idle 0
+MIP:   381.28s nodes    68105 open    1000 lb 4.86533333e1 ub 5.00000000e1 lp_iters 2562230 sb_iters 3655 sb_lps 38 sb_secs 6.40 node_iters 2553300 (first 2413514, lps 68827) heur_iters 103185 dive_iters 3189 lp_rows 348 node_cut_secs 3.42 pool_len 263063 pool_idle 0
+MIP:   383.28s nodes    68485 open     999 lb 4.86739535e1 ub 5.00000000e1 lp_iters 2574407 sb_iters 3655 sb_lps 38 sb_secs 6.43 node_iters 2565477 (first 2425216, lps 69213) heur_iters 103185 dive_iters 3189 lp_rows 345 node_cut_secs 3.42 pool_len 264660 pool_idle 0
+MIP:   385.28s nodes    68930 open    1000 lb 4.87066667e1 ub 5.00000000e1 lp_iters 2585199 sb_iters 3655 sb_lps 38 sb_secs 6.47 node_iters 2576269 (first 2435448, lps 69669) heur_iters 103185 dive_iters 3189 lp_rows 351 node_cut_secs 3.44 pool_len 266252 pool_idle 0
+MIP:   387.29s nodes    69315 open    1000 lb 4.87066667e1 ub 5.00000000e1 lp_iters 2597501 sb_iters 3655 sb_lps 38 sb_secs 6.49 node_iters 2588568 (first 2446615, lps 70055) heur_iters 103191 dive_iters 3192 lp_rows 358 node_cut_secs 3.45 pool_len 267498 pool_idle 0
+CUTMIX clique edges total 96839 rows 96839 implonly 0 implpairs 76950 bin 3162
+MIP:   389.29s nodes    69788 open    1000 lb 4.87533333e1 ub 5.00000000e1 lp_iters 2609428 sb_iters 3655 sb_lps 38 sb_secs 6.53 node_iters 2600495 (first 2458159, lps 70537) heur_iters 103191 dive_iters 3192 lp_rows 365 node_cut_secs 3.46 pool_len 268794 pool_idle 0
+MIP:   391.30s nodes    70226 open    1000 lb 4.79866667e1 ub 5.00000000e1 lp_iters 2621550 sb_iters 3655 sb_lps 38 sb_secs 6.56 node_iters 2612617 (first 2469565, lps 70954) heur_iters 103191 dive_iters 3192 lp_rows 361 node_cut_secs 3.46 pool_len 270325 pool_idle 0
+CUTMIX clique edges total 191811 rows 191811 implonly 0 implpairs 124580 bin 5344
+MIP:   sub-MIP: 12823 free columns of 13410, status Infeasible, nodes 0, objective None, 0.19s, 328 LP iterations, TICKS cpu 0.060 lp 390360 prop 7742566 sep 0 pre 136680 heur 0 node 0 lpit 327 lu 448841 lum 279378
+MIP:   ALNS-CP tid 0 graph d 0.986 -> 0.988 relaxed 12823/13005 Infeasible improved false z 5.000000e1 -> 5.000000e1 dtick 0.060 (0.19s) calls [46, 46, 46, 0, 0, 0, 0] solved [20, 24, 31, 0, 0, 0, 0] improved [2, 1, 0, 0, 0, 0, 0]
+CUTMIX clique edges total 983 rows 922 implonly 61 implpairs 1962 bin 399
+CUTMIX clique edges total 503 rows 103 implonly 400 implpairs 873 bin 73
+MIP:   sub-MIP: 503 free columns of 13410, status TimeLimit, nodes 31, objective Some(59.0), 0.34s, 3275 LP iterations, TICKS cpu 0.240 lp 1307670 prop 102260 sep 1385016 pre 285932 heur 0 node 420980 lpit 3290 lu 14325044 lum 4009467
+MIP:   ALNS-CP tid 0 rins d 0.039 -> 0.034 relaxed 503/13005 TimeLimit improved false z 5.000000e1 -> 5.000000e1 dtick 0.240 (0.34s) calls [47, 46, 46, 0, 0, 0, 0] solved [20, 24, 31, 0, 0, 0, 0] improved [2, 1, 0, 0, 0, 0, 0]
+MIP:   393.31s nodes    70498 open    1000 lb 4.82066667e1 ub 5.00000000e1 lp_iters 2631764 sb_iters 3655 sb_lps 38 sb_secs 6.59 node_iters 2622831 (first 2479454, lps 71231) heur_iters 106794 dive_iters 3192 lp_rows 380 node_cut_secs 3.48 pool_len 271747 pool_idle 0
+MIP:   395.34s nodes    70826 open    1000 lb 4.87666667e1 ub 5.00000000e1 lp_iters 2644875 sb_iters 3655 sb_lps 38 sb_secs 6.62 node_iters 2635882 (first 2491783, lps 71568) heur_iters 106914 dive_iters 3252 lp_rows 349 node_cut_secs 3.50 pool_len 273199 pool_idle 0
+MIP:   397.34s nodes    71193 open    1000 lb 4.87933333e1 ub 5.00000000e1 lp_iters 2653878 sb_iters 3655 sb_lps 38 sb_secs 6.65 node_iters 2644885 (first 2500180, lps 71942) heur_iters 106914 dive_iters 3252 lp_rows 350 node_cut_secs 3.54 pool_len 274683 pool_idle 0
+MIP:   399.35s nodes    71641 open    1000 lb 4.88533333e1 ub 5.00000000e1 lp_iters 2663814 sb_iters 3655 sb_lps 38 sb_secs 6.69 node_iters 2654821 (first 2509264, lps 72402) heur_iters 106914 dive_iters 3252 lp_rows 352 node_cut_secs 3.57 pool_len 276275 pool_idle 0
+MIP:   401.35s nodes    71943 open    1000 lb 4.72071233e1 ub 5.00000000e1 lp_iters 2675008 sb_iters 3655 sb_lps 38 sb_secs 6.71 node_iters 2666015 (first 2519748, lps 72672) heur_iters 106914 dive_iters 3252 lp_rows 345 node_cut_secs 3.59 pool_len 277555 pool_idle 0
+MIP:   403.35s nodes    72379 open    1000 lb 4.78666667e1 ub 5.00000000e1 lp_iters 2687001 sb_iters 3655 sb_lps 38 sb_secs 6.75 node_iters 2678008 (first 2531160, lps 73116) heur_iters 106914 dive_iters 3252 lp_rows 343 node_cut_secs 3.59 pool_len 279089 pool_idle 0
+MIP:   405.35s nodes    72745 open    1000 lb 4.83066667e1 ub 5.00000000e1 lp_iters 2698845 sb_iters 3655 sb_lps 38 sb_secs 6.79 node_iters 2689852 (first 2542476, lps 73491) heur_iters 106914 dive_iters 3252 lp_rows 359 node_cut_secs 3.61 pool_len 280634 pool_idle 0
+CUTMIX clique edges total 54542 rows 54542 implonly 0 implpairs 55800 bin 2211
+CUTMIX clique edges total 276737 rows 276737 implonly 0 implpairs 151740 bin 6623
+MIP: ENUM_ADAPT s: stopped the enumeration after 16 of 143 rows: gain 0 in 0.00s (0.01s elapsed at the start)
+CUTMIX clique edges total 837 rows 750 implonly 87 implpairs 1669 bin 348
+MIP: ENUM_ADAPT s: stopped the enumeration after 16 of 18 rows: gain 0 in 0.00s (0.05s elapsed at the start)
+CUTMIX clique edges total 96859 rows 96859 implonly 0 implpairs 76490 bin 3184
+MIP:   407.35s nodes    73194 open    1000 lb 4.84266667e1 ub 5.00000000e1 lp_iters 2715219 sb_iters 3655 sb_lps 38 sb_secs 6.82 node_iters 2706226 (first 2558249, lps 73950) heur_iters 106914 dive_iters 3252 lp_rows 355 node_cut_secs 3.64 pool_len 281959 pool_idle 0
+MIP:   409.35s nodes    73552 open    1000 lb 4.71866667e1 ub 5.00000000e1 lp_iters 2727654 sb_iters 3655 sb_lps 38 sb_secs 6.85 node_iters 2718661 (first 2569928, lps 74305) heur_iters 106914 dive_iters 3252 lp_rows 342 node_cut_secs 3.64 pool_len 283442 pool_idle 0
+CUTMIX clique edges total 238564 rows 238564 implonly 0 implpairs 139730 bin 6061
+MIP:   sub-MIP: 12866 free columns of 13410, status TimeLimit, nodes 0, objective None, 0.61s, 2062 LP iterations, TICKS cpu 0.300 lp 5940207 prop 10709460 sep 5328350 pre 141997 heur 0 node 0 lpit 1929 lu 7983966 lum 2330231
+MIP:   ALNS-CP tid 0 graph d 0.989 -> 0.988 relaxed 12866/13005 TimeLimit improved false z 5.000000e1 -> 5.000000e1 dtick 0.300 (0.62s) calls [48, 48, 48, 0, 0, 0, 0] solved [21, 25, 32, 0, 0, 0, 0] improved [2, 1, 0, 0, 0, 0, 0]
+MIP:   411.42s nodes    73842 open    1000 lb 4.83733333e1 ub 5.00000000e1 lp_iters 2737961 sb_iters 3655 sb_lps 38 sb_secs 6.88 node_iters 2728968 (first 2579542, lps 74602) heur_iters 108976 dive_iters 3252 lp_rows 364 node_cut_secs 3.66 pool_len 284821 pool_idle 0
+MIP:   413.45s nodes    74242 open    1000 lb 4.84972222e1 ub 5.00000000e1 lp_iters 2750675 sb_iters 3655 sb_lps 38 sb_secs 6.91 node_iters 2741682 (first 2591363, lps 75013) heur_iters 108976 dive_iters 3252 lp_rows 394 node_cut_secs 3.72 pool_len 286285 pool_idle 0
+MIP:   415.45s nodes    74638 open    1000 lb 4.85305556e1 ub 5.00000000e1 lp_iters 2762792 sb_iters 3655 sb_lps 38 sb_secs 6.95 node_iters 2753796 (first 2603063, lps 75416) heur_iters 108982 dive_iters 3255 lp_rows 357 node_cut_secs 3.73 pool_len 287819 pool_idle 0
+MIP:   417.45s nodes    75119 open     985 lb 4.71866667e1 ub 5.00000000e1 lp_iters 2775869 sb_iters 3655 sb_lps 38 sb_secs 6.98 node_iters 2766873 (first 2615405, lps 75883) heur_iters 108982 dive_iters 3255 lp_rows 341 node_cut_secs 3.73 pool_len 289385 pool_idle 0
+MIP:   419.46s nodes    75476 open    1000 lb 4.84933333e1 ub 5.00000000e1 lp_iters 2791280 sb_iters 3655 sb_lps 38 sb_secs 7.01 node_iters 2782513 (first 2629719, lps 76243) heur_iters 108982 dive_iters 3255 lp_rows 363 node_cut_secs 3.78 pool_len 290779 pool_idle 0
+MIP:   421.46s nodes    75816 open    1000 lb 4.85933333e1 ub 5.00000000e1 lp_iters 2804585 sb_iters 3655 sb_lps 38 sb_secs 7.04 node_iters 2795818 (first 2642425, lps 76589) heur_iters 108982 dive_iters 3255 lp_rows 352 node_cut_secs 3.81 pool_len 292137 pool_idle 0
+MIP:   423.49s nodes    76145 open    1000 lb 4.86133333e1 ub 5.00000000e1 lp_iters 2819260 sb_iters 3655 sb_lps 38 sb_secs 7.08 node_iters 2810490 (first 2656359, lps 76927) heur_iters 108988 dive_iters 3258 lp_rows 361 node_cut_secs 3.83 pool_len 293425 pool_idle 0
+MIP: ENUM_ADAPT s: stopped the enumeration after 16 of 153 rows: gain 0 in 0.00s (0.01s elapsed at the start)
+CUTMIX clique edges total 991 rows 911 implonly 80 implpairs 1976 bin 393
+MIP: ENUM_ADAPT s: stopped the enumeration after 16 of 66 rows: gain 0 in 0.00s (0.01s elapsed at the start)
+CUTMIX clique edges total 679 rows 181 implonly 498 implpairs 1172 bin 126
+MIP:   425.50s nodes    76520 open    1000 lb 4.87466667e1 ub 5.00000000e1 lp_iters 2834248 sb_iters 3655 sb_lps 38 sb_secs 7.11 node_iters 2825478 (first 2670986, lps 77308) heur_iters 108988 dive_iters 3258 lp_rows 359 node_cut_secs 3.83 pool_len 294712 pool_idle 0
+MIP:   427.50s nodes    76863 open    1000 lb 4.89333333e1 ub 5.00000000e1 lp_iters 2845681 sb_iters 3655 sb_lps 38 sb_secs 7.14 node_iters 2836911 (first 2681635, lps 77615) heur_iters 108988 dive_iters 3258 lp_rows 349 node_cut_secs 3.86 pool_len 295949 pool_idle 0
+CUTMIX clique edges total 32159 rows 32159 implonly 0 implpairs 44960 bin 1703
+MIP:   sub-MIP: 7042 free columns of 13410, status TimeLimit, nodes 39, objective Some(79.0), 0.50s, 3743 LP iterations, TICKS cpu 0.302 lp 3012304 prop 1325642 sep 2511427 pre 115727 heur 0 node 528489 lpit 3686 lu 13874269 lum 3835901
+MIP:   ALNS-CP tid 0 random d 0.541 -> 0.477 relaxed 7042/13005 TimeLimit improved false z 5.000000e1 -> 5.000000e1 dtick 0.302 (0.50s) calls [49, 49, 48, 0, 0, 0, 0] solved [21, 25, 32, 0, 0, 0, 0] improved [2, 1, 0, 0, 0, 0, 0]
+MIP:   429.51s nodes    77071 open    1000 lb 4.71866667e1 ub 5.00000000e1 lp_iters 2854606 sb_iters 3655 sb_lps 38 sb_secs 7.15 node_iters 2845836 (first 2689424, lps 77793) heur_iters 112731 dive_iters 3258 lp_rows 347 node_cut_secs 3.90 pool_len 297217 pool_idle 0
+MIP:   431.51s nodes    77461 open     999 lb 4.79333333e1 ub 5.00000000e1 lp_iters 2867334 sb_iters 3655 sb_lps 38 sb_secs 7.19 node_iters 2858561 (first 2701679, lps 78189) heur_iters 112737 dive_iters 3261 lp_rows 336 node_cut_secs 3.90 pool_len 298631 pool_idle 0
+MIP:   433.51s nodes    77785 open    1000 lb 4.89400000e1 ub 5.00000000e1 lp_iters 2880009 sb_iters 3655 sb_lps 38 sb_secs 7.22 node_iters 2871236 (first 2713713, lps 78522) heur_iters 112737 dive_iters 3261 lp_rows 389 node_cut_secs 3.92 pool_len 299810 pool_idle 0
+MIP:   435.52s nodes    78083 open    1000 lb 4.89533333e1 ub 5.00000000e1 lp_iters 2890793 sb_iters 3655 sb_lps 38 sb_secs 7.25 node_iters 2882020 (first 2723852, lps 78821) heur_iters 112737 dive_iters 3261 lp_rows 354 node_cut_secs 3.95 pool_len 300983 pool_idle 0
+MIP:   437.52s nodes    78458 open    1000 lb 4.75743961e1 ub 5.00000000e1 lp_iters 2903964 sb_iters 3655 sb_lps 38 sb_secs 7.28 node_iters 2895191 (first 2736580, lps 79198) heur_iters 112737 dive_iters 3261 lp_rows 350 node_cut_secs 3.95 pool_len 302184 pool_idle 0
+MIP:   439.52s nodes    78868 open    1000 lb 4.82600000e1 ub 5.00000000e1 lp_iters 2915890 sb_iters 3655 sb_lps 38 sb_secs 7.31 node_iters 2907115 (first 2747835, lps 79617) heur_iters 112741 dive_iters 3263 lp_rows 349 node_cut_secs 3.97 pool_len 303631 pool_idle 0
+MIP:   441.52s nodes    79260 open    1000 lb 4.90000000e1 ub 5.00000000e1 lp_iters 2925173 sb_iters 3655 sb_lps 38 sb_secs 7.34 node_iters 2916398 (first 2756555, lps 80013) heur_iters 112741 dive_iters 3263 lp_rows 349 node_cut_secs 3.99 pool_len 304740 pool_idle 0
+MIP:   443.53s nodes    79751 open    1000 lb 4.90000000e1 ub 5.00000000e1 lp_iters 2932472 sb_iters 3655 sb_lps 38 sb_secs 7.39 node_iters 2923697 (first 2763094, lps 80514) heur_iters 112741 dive_iters 3263 lp_rows 361 node_cut_secs 4.01 pool_len 306257 pool_idle 0
+CUTMIX clique edges total 275369 rows 275369 implonly 0 implpairs 152980 bin 6673
+MIP: ENUM_ADAPT s: stopped the enumeration after 16 of 145 rows: gain 0 in 0.00s (0.01s elapsed at the start)
+CUTMIX clique edges total 776 rows 691 implonly 85 implpairs 1551 bin 343
+MIP: ENUM_ADAPT s: stopped the enumeration after 16 of 23 rows: gain 0 in 0.00s (0.03s elapsed at the start)
+CUTMIX clique edges total 35913 rows 35913 implonly 0 implpairs 45676 bin 1697
+MIP:   445.53s nodes    80198 open     998 lb 4.90000000e1 ub 5.00000000e1 lp_iters 2940146 sb_iters 3655 sb_lps 38 sb_secs 7.42 node_iters 2931371 (first 2770267, lps 80969) heur_iters 112741 dive_iters 3263 lp_rows 341 node_cut_secs 4.02 pool_len 307645 pool_idle 0
+CUTMIX clique edges total 193404 rows 193404 implonly 0 implpairs 127720 bin 5443
+MIP:   sub-MIP: 12866 free columns of 13410, status Infeasible, nodes 0, objective None, 0.27s, 380 LP iterations, TICKS cpu 0.059 lp 537048 prop 7881679 sep 0 pre 97187 heur 0 node 0 lpit 379 lu 662966 lum 343680
+MIP:   ALNS-CP tid 0 graph d 0.989 -> 0.991 relaxed 12866/13005 Infeasible improved false z 5.000000e1 -> 5.000000e1 dtick 0.059 (0.27s) calls [50, 50, 50, 0, 0, 0, 0] solved [22, 25, 34, 0, 0, 0, 0] improved [2, 1, 0, 0, 0, 0, 0]
+CUTMIX clique edges total 940 rows 835 implonly 105 implpairs 1871 bin 384
+MIP:   sub-MIP: 502 free columns of 13410, status TimeLimit, nodes 0, objective Some(57.0), 0.46s, 2546 LP iterations, TICKS cpu 0.259 lp 1397760 prop 62476 sep 5067763 pre 354815 heur 0 node 0 lpit 2527 lu 16064497 lum 3151003
+MIP:   ALNS-CP tid 0 rins d 0.039 -> 0.034 relaxed 502/13005 TimeLimit improved false z 5.000000e1 -> 5.000000e1 dtick 0.259 (0.46s) calls [51, 50, 50, 0, 0, 0, 0] solved [22, 25, 34, 0, 0, 0, 0] improved [2, 1, 0, 0, 0, 0, 0]
+MIP:   447.53s nodes    80494 open    1000 lb 4.90000000e1 ub 5.00000000e1 lp_iters 2943942 sb_iters 3655 sb_lps 38 sb_secs 7.44 node_iters 2935167 (first 2773761, lps 81269) heur_iters 115667 dive_iters 3263 lp_rows 343 node_cut_secs 4.04 pool_len 308897 pool_idle 0
+MIP:   449.54s nodes    80812 open     998 lb 4.90000000e1 ub 5.00000000e1 lp_iters 2951504 sb_iters 3655 sb_lps 38 sb_secs 7.46 node_iters 2942950 (first 2780874, lps 81590) heur_iters 115667 dive_iters 3263 lp_rows 331 node_cut_secs 4.06 pool_len 309921 pool_idle 0
+MIP:   451.55s nodes    81287 open    1000 lb 4.90000000e1 ub 5.00000000e1 lp_iters 2959777 sb_iters 3655 sb_lps 38 sb_secs 7.49 node_iters 2951114 (first 2788698, lps 82064) heur_iters 115885 dive_iters 3372 lp_rows 325 node_cut_secs 4.07 pool_len 311100 pool_idle 0
+MIP:   453.55s nodes    81711 open    1000 lb 4.90000000e1 ub 5.00000000e1 lp_iters 2967418 sb_iters 3655 sb_lps 38 sb_secs 7.52 node_iters 2958755 (first 2795844, lps 82494) heur_iters 115885 dive_iters 3372 lp_rows 335 node_cut_secs 4.08 pool_len 312486 pool_idle 0
+MIP:   455.56s nodes    81963 open     999 lb 4.75333333e1 ub 5.00000000e1 lp_iters 2979504 sb_iters 3655 sb_lps 38 sb_secs 7.54 node_iters 2970841 (first 2807510, lps 82748) heur_iters 115885 dive_iters 3372 lp_rows 321 node_cut_secs 4.08 pool_len 313641 pool_idle 0
+MIP:   457.56s nodes    82306 open    1000 lb 4.88201170e1 ub 5.00000000e1 lp_iters 2993133 sb_iters 3655 sb_lps 38 sb_secs 7.57 node_iters 2984470 (first 2820458, lps 83101) heur_iters 115885 dive_iters 3372 lp_rows 346 node_cut_secs 4.11 pool_len 314932 pool_idle 0
+MIP:   459.56s nodes    82709 open    1000 lb 4.88466667e1 ub 5.00000000e1 lp_iters 3004240 sb_iters 3655 sb_lps 38 sb_secs 7.61 node_iters 2995577 (first 2830890, lps 83512) heur_iters 115885 dive_iters 3372 lp_rows 349 node_cut_secs 4.11 pool_len 316337 pool_idle 0
+MIP:   461.56s nodes    83116 open    1000 lb 4.88466667e1 ub 5.00000000e1 lp_iters 3017379 sb_iters 3655 sb_lps 38 sb_secs 7.65 node_iters 3008716 (first 2843432, lps 83928) heur_iters 115885 dive_iters 3372 lp_rows 363 node_cut_secs 4.12 pool_len 317639 pool_idle 0
+MIP: ENUM_ADAPT s: stopped the enumeration after 16 of 23 rows: gain 0 in 0.00s (0.02s elapsed at the start)
+CUTMIX clique edges total 20180 rows 20180 implonly 0 implpairs 35991 bin 1223
+MIP: ENUM_ADAPT s: stopped the enumeration after 16 of 22 rows: gain 0 in 0.00s (0.21s elapsed at the start)
+CUTMIX clique edges total 487776 rows 487776 implonly 0 implpairs 207400 bin 9159
+MIP:   463.57s nodes    83503 open    1000 lb 4.88466667e1 ub 5.00000000e1 lp_iters 3029710 sb_iters 3655 sb_lps 38 sb_secs 7.68 node_iters 3021047 (first 2855178, lps 84323) heur_iters 115885 dive_iters 3372 lp_rows 366 node_cut_secs 4.12 pool_len 318900 pool_idle 0
+MIP:   465.58s nodes    83936 open    1000 lb 4.90000000e1 ub 5.00000000e1 lp_iters 3038516 sb_iters 3655 sb_lps 38 sb_secs 7.71 node_iters 3030051 (first 2863305, lps 84761) heur_iters 115885 dive_iters 3372 lp_rows 340 node_cut_secs 4.13 pool_len 320308 pool_idle 0
+CUTMIX clique edges total 763 rows 662 implonly 101 implpairs 1522 bin 336
+CUTMIX clique edges total 352 rows 216 implonly 136 implpairs 687 bin 158
+MIP:   sub-MIP: 441 free columns of 13410, status TimeLimit, nodes 15, objective Some(54.0), 0.57s, 3168 LP iterations, TICKS cpu 0.300 lp 1652757 prop 87941 sep 4461040 pre 259842 heur 0 node 203385 lpit 3431 lu 20674642 lum 3959967
+MIP:   ALNS-CP tid 0 rins d 0.034 -> 0.030 relaxed 441/13005 TimeLimit improved false z 5.000000e1 -> 5.000000e1 dtick 0.300 (0.57s) calls [52, 51, 51, 0, 0, 0, 0] solved [22, 26, 34, 0, 0, 0, 0] improved [2, 1, 0, 0, 0, 0, 0]
+MIP:   467.58s nodes    84203 open    1000 lb 4.71866667e1 ub 5.00000000e1 lp_iters 3044597 sb_iters 3655 sb_lps 38 sb_secs 7.73 node_iters 3036132 (first 2868893, lps 85027) heur_iters 119053 dive_iters 3372 lp_rows 363 node_cut_secs 4.13 pool_len 321541 pool_idle 0
+MIP:   469.59s nodes    84474 open    1000 lb 4.75448330e1 ub 5.00000000e1 lp_iters 3059513 sb_iters 3655 sb_lps 38 sb_secs 7.76 node_iters 3051048 (first 2882563, lps 85306) heur_iters 119053 dive_iters 3372 lp_rows 389 node_cut_secs 4.22 pool_len 322865 pool_idle 0
+MIP:   471.59s nodes    84850 open    1000 lb 4.79600000e1 ub 5.00000000e1 lp_iters 3074230 sb_iters 3655 sb_lps 38 sb_secs 7.79 node_iters 3065765 (first 2896746, lps 85690) heur_iters 119053 dive_iters 3372 lp_rows 346 node_cut_secs 4.22 pool_len 324301 pool_idle 0
+MIP:   473.60s nodes    85204 open     991 lb 4.90000000e1 ub 5.00000000e1 lp_iters 3087213 sb_iters 3655 sb_lps 38 sb_secs 7.83 node_iters 3078748 (first 2908886, lps 86051) heur_iters 119053 dive_iters 3372 lp_rows 357 node_cut_secs 4.25 pool_len 325721 pool_idle 0
+MIP:   475.62s nodes    85692 open    1000 lb 4.90000000e1 ub 5.00000000e1 lp_iters 3094656 sb_iters 3655 sb_lps 38 sb_secs 7.87 node_iters 3086191 (first 2915783, lps 86545) heur_iters 119053 dive_iters 3372 lp_rows 367 node_cut_secs 4.28 pool_len 327268 pool_idle 0
+MIP:   477.62s nodes    86058 open    1000 lb 4.76266667e1 ub 5.00000000e1 lp_iters 3106727 sb_iters 3655 sb_lps 38 sb_secs 7.91 node_iters 3098262 (first 2927184, lps 86917) heur_iters 119053 dive_iters 3372 lp_rows 358 node_cut_secs 4.32 pool_len 328547 pool_idle 0
+MIP:   479.62s nodes    86351 open    1000 lb 4.76266667e1 ub 5.00000000e1 lp_iters 3119022 sb_iters 3655 sb_lps 38 sb_secs 7.94 node_iters 3110557 (first 2939101, lps 87215) heur_iters 119053 dive_iters 3372 lp_rows 366 node_cut_secs 4.32 pool_len 329586 pool_idle 0
+MIP: ENUM_ADAPT s: stopped the enumeration after 16 of 24 rows: gain 0 in 0.00s (0.02s elapsed at the start)
+CUTMIX clique edges total 18890 rows 18890 implonly 0 implpairs 32964 bin 1099
+MIP:   481.63s nodes    86650 open    1000 lb 4.76266667e1 ub 5.00000000e1 lp_iters 3133584 sb_iters 3655 sb_lps 38 sb_secs 7.97 node_iters 3125119 (first 2953320, lps 87520) heur_iters 119053 dive_iters 3372 lp_rows 368 node_cut_secs 4.32 pool_len 330614 pool_idle 0
+CUTMIX clique edges total 297252 rows 297252 implonly 0 implpairs 157500 bin 6947
+MIP: ENUM_ADAPT s: stopped the enumeration after 16 of 128 rows: gain 0 in 0.00s (0.01s elapsed at the start)
+CUTMIX clique edges total 586 rows 517 implonly 69 implpairs 1171 bin 283
+MIP: ENUM_ADAPT s: stopped the enumeration after 16 of 18 rows: gain 0 in 0.00s (0.03s elapsed at the start)
+CUTMIX clique edges total 42788 rows 42788 implonly 0 implpairs 49531 bin 1883
+CUTMIX clique edges total 271077 rows 271077 implonly 0 implpairs 151140 bin 6627
+MIP: ENUM_ADAPT s: stopped the enumeration after 16 of 140 rows: gain 0 in 0.00s (0.01s elapsed at the start)
+CUTMIX clique edges total 714 rows 673 implonly 41 implpairs 1423 bin 332
+MIP:   483.64s nodes    86994 open    1000 lb 4.82733333e1 ub 5.00000000e1 lp_iters 3146444 sb_iters 3655 sb_lps 38 sb_secs 8.00 node_iters 3137977 (first 2965426, lps 87869) heur_iters 119057 dive_iters 3374 lp_rows 361 node_cut_secs 4.36 pool_len 331675 pool_idle 0
+CUTMIX clique edges total 84392 rows 84392 implonly 0 implpairs 72470 bin 2944
+MIP:   sub-MIP: 7732 free columns of 13410, status TimeLimit, nodes 26, objective Some(93.0), 0.52s, 4084 LP iterations, TICKS cpu 0.300 lp 7422758 prop 3375181 sep 2541416 pre 126180 heur 0 node 353340 lpit 4042 lu 16374735 lum 4858961
+MIP:   ALNS-CP tid 0 random d 0.594 -> 0.540 relaxed 7732/13005 TimeLimit improved false z 5.000000e1 -> 5.000000e1 dtick 0.300 (0.52s) calls [54, 54, 53, 0, 0, 0, 0] solved [23, 28, 36, 0, 0, 0, 0] improved [2, 1, 0, 0, 0, 0, 0]
+MIP:   485.99s nodes    87330 open    1000 lb 4.84933333e1 ub 5.00000000e1 lp_iters 3156112 sb_iters 3655 sb_lps 38 sb_secs 8.03 node_iters 3147645 (first 2974291, lps 88201) heur_iters 123141 dive_iters 3374 lp_rows 382 node_cut_secs 4.36 pool_len 333071 pool_idle 0
+MIP:   488.01s nodes    87631 open    1000 lb 4.87133333e1 ub 5.00000000e1 lp_iters 3170687 sb_iters 3655 sb_lps 38 sb_secs 8.05 node_iters 3162220 (first 2988482, lps 88504) heur_iters 123141 dive_iters 3374 lp_rows 354 node_cut_secs 4.37 pool_len 334149 pool_idle 0
+MIP:   490.01s nodes    88025 open    1000 lb 4.89933333e1 ub 5.00000000e1 lp_iters 3182269 sb_iters 3655 sb_lps 38 sb_secs 8.08 node_iters 3173802 (first 2999546, lps 88885) heur_iters 123141 dive_iters 3374 lp_rows 349 node_cut_secs 4.39 pool_len 335466 pool_idle 0
+MIP:   492.02s nodes    88335 open    1000 lb 4.71866667e1 ub 5.00000000e1 lp_iters 3192618 sb_iters 3655 sb_lps 38 sb_secs 8.10 node_iters 3184084 (first 3008977, lps 89188) heur_iters 123275 dive_iters 3441 lp_rows 366 node_cut_secs 4.44 pool_len 336648 pool_idle 0
+MIP:   494.02s nodes    88656 open    1000 lb 4.74492211e1 ub 5.00000000e1 lp_iters 3206580 sb_iters 3655 sb_lps 38 sb_secs 8.13 node_iters 3198046 (first 3022396, lps 89516) heur_iters 123275 dive_iters 3441 lp_rows 347 node_cut_secs 4.47 pool_len 338063 pool_idle 0
+MIP:   496.02s nodes    88987 open    1000 lb 4.71866667e1 ub 5.00000000e1 lp_iters 3221704 sb_iters 3655 sb_lps 38 sb_secs 8.16 node_iters 3213170 (first 3036760, lps 89843) heur_iters 123275 dive_iters 3441 lp_rows 359 node_cut_secs 4.48 pool_len 339442 pool_idle 0
+MIP:   498.02s nodes    89356 open    1000 lb 4.80400000e1 ub 5.00000000e1 lp_iters 3234518 sb_iters 3655 sb_lps 38 sb_secs 8.20 node_iters 3225984 (first 3049124, lps 90218) heur_iters 123275 dive_iters 3441 lp_rows 349 node_cut_secs 4.48 pool_len 341078 pool_idle 0
+MIP:   500.03s nodes    89681 open    1000 lb 4.71891919e1 ub 5.00000000e1 lp_iters 3251707 sb_iters 3655 sb_lps 38 sb_secs 8.22 node_iters 3243173 (first 3065469, lps 90526) heur_iters 123275 dive_iters 3441 lp_rows 358 node_cut_secs 4.50 pool_len 342362 pool_idle 0
+MIP:   502.03s nodes    90007 open    1000 lb 4.78627980e1 ub 5.00000000e1 lp_iters 3264736 sb_iters 3655 sb_lps 38 sb_secs 8.26 node_iters 3256202 (first 3078097, lps 90858) heur_iters 123275 dive_iters 3441 lp_rows 349 node_cut_secs 4.50 pool_len 343579 pool_idle 0
+CUTMIX clique edges total 447886 rows 447886 implonly 0 implpairs 198240 bin 8684
+MIP:   504.04s nodes    90277 open    1000 lb 4.90000000e1 ub 5.00000000e1 lp_iters 3278399 sb_iters 3655 sb_lps 38 sb_secs 8.28 node_iters 3269865 (first 3090967, lps 91135) heur_iters 123275 dive_iters 3441 lp_rows 369 node_cut_secs 4.52 pool_len 344801 pool_idle 0
+CUTMIX clique edges total 666 rows 512 implonly 154 implpairs 1305 bin 286
+CUTMIX clique edges total 482 rows 235 implonly 247 implpairs 926 bin 178
+MIP:   sub-MIP: 388 free columns of 13410, status Optimal, nodes 13, objective Some(53.0), 0.49s, 1972 LP iterations, TICKS cpu 0.279 lp 1067123 prop 149965 sep 4584866 pre 285421 heur 0 node 176072 lpit 2588 lu 16573519 lum 2495701
+MIP:   ALNS-CP tid 0 rins d 0.030 -> 0.034 relaxed 388/13005 Optimal improved false z 5.000000e1 -> 5.000000e1 dtick 0.279 (0.49s) calls [55, 54, 54, 0, 0, 0, 0] solved [24, 28, 36, 0, 0, 0, 0] improved [2, 1, 0, 0, 0, 0, 0]
+CUTMIX clique edges total 44586 rows 44586 implonly 0 implpairs 53360 bin 2098
+MIP:   sub-MIP: 7021 free columns of 13410, status TimeLimit, nodes 0, objective None, 0.06s, 131 LP iterations, TICKS cpu 0.021 lp 33107 prop 1715064 sep 0 pre 118892 heur 0 node 0 lpit 131 lu 84927 lum 86112
+MIP:   ALNS-CP tid 0 random d 0.540 -> 0.478 relaxed 7021/13005 TimeLimit improved false z 5.000000e1 -> 5.000000e1 dtick 0.021 (0.06s) calls [55, 55, 54, 0, 0, 0, 0] solved [24, 28, 36, 0, 0, 0, 0] improved [2, 1, 0, 0, 0, 0, 0]
+MIP:   506.04s nodes    90583 open     981 lb 4.90000000e1 ub 5.00000000e1 lp_iters 3285127 sb_iters 3655 sb_lps 38 sb_secs 8.30 node_iters 3276593 (first 3097352, lps 91431) heur_iters 125378 dive_iters 3441 lp_rows 340 node_cut_secs 4.54 pool_len 346260 pool_idle 0
+MIP:   508.04s nodes    91006 open    1000 lb 4.90000000e1 ub 5.00000000e1 lp_iters 3296069 sb_iters 3655 sb_lps 38 sb_secs 8.33 node_iters 3287535 (first 3107814, lps 91832) heur_iters 125378 dive_iters 3441 lp_rows 359 node_cut_secs 4.55 pool_len 347716 pool_idle 0
+MIP:   510.05s nodes    91407 open     983 lb 4.71866667e1 ub 5.00000000e1 lp_iters 3304946 sb_iters 3655 sb_lps 38 sb_secs 8.36 node_iters 3296412 (first 3115807, lps 92210) heur_iters 125378 dive_iters 3441 lp_rows 361 node_cut_secs 4.58 pool_len 349191 pool_idle 0
+MIP:   512.06s nodes    91726 open    1000 lb 4.79266667e1 ub 5.00000000e1 lp_iters 3316069 sb_iters 3655 sb_lps 38 sb_secs 8.38 node_iters 3307535 (first 3126053, lps 92477) heur_iters 125378 dive_iters 3441 lp_rows 357 node_cut_secs 4.58 pool_len 350555 pool_idle 0
+MIP:   514.06s nodes    92131 open    1000 lb 4.79933333e1 ub 5.00000000e1 lp_iters 3328357 sb_iters 3655 sb_lps 38 sb_secs 8.42 node_iters 3319823 (first 3137661, lps 92889) heur_iters 125378 dive_iters 3441 lp_rows 359 node_cut_secs 4.60 pool_len 351946 pool_idle 0
+MIP:   516.07s nodes    92514 open    1000 lb 4.80400000e1 ub 5.00000000e1 lp_iters 3339164 sb_iters 3655 sb_lps 38 sb_secs 8.45 node_iters 3330628 (first 3147876, lps 93279) heur_iters 125382 dive_iters 3443 lp_rows 357 node_cut_secs 4.62 pool_len 353323 pool_idle 0
+MIP:   518.07s nodes    92853 open    1000 lb 4.80400000e1 ub 5.00000000e1 lp_iters 3348668 sb_iters 3655 sb_lps 38 sb_secs 8.49 node_iters 3340132 (first 3156977, lps 93618) heur_iters 125382 dive_iters 3443 lp_rows 353 node_cut_secs 4.62 pool_len 354592 pool_idle 0
+MIP:   520.07s nodes    93283 open    1000 lb 4.82000000e1 ub 5.00000000e1 lp_iters 3362137 sb_iters 3655 sb_lps 38 sb_secs 8.52 node_iters 3353601 (first 3169842, lps 94054) heur_iters 125382 dive_iters 3443 lp_rows 356 node_cut_secs 4.63 pool_len 355861 pool_idle 0
+CUTMIX clique edges total 533537 rows 533537 implonly 0 implpairs 219970 bin 9559
+MIP:   522.07s nodes    93654 open    1000 lb 4.82000000e1 ub 5.00000000e1 lp_iters 3374925 sb_iters 3655 sb_lps 38 sb_secs 8.56 node_iters 3366389 (first 3181911, lps 94431) heur_iters 125382 dive_iters 3443 lp_rows 379 node_cut_secs 4.63 pool_len 357150 pool_idle 0
+CUTMIX clique edges total 827 rows 738 implonly 89 implpairs 1644 bin 365
+CUTMIX clique edges total 371 rows 193 implonly 178 implpairs 734 bin 135
+MIP:   sub-MIP: 440 free columns of 13410, status TimeLimit, nodes 17, objective Some(57.0), 0.55s, 3480 LP iterations, TICKS cpu 0.301 lp 1698705 prop 86328 sep 4070430 pre 286956 heur 0 node 230826 lpit 3621 lu 21204908 lum 4436401
+MIP:   ALNS-CP tid 0 rins d 0.034 -> 0.030 relaxed 440/13005 TimeLimit improved false z 5.000000e1 -> 5.000000e1 dtick 0.301 (0.55s) calls [56, 55, 55, 0, 0, 0, 0] solved [24, 28, 36, 0, 0, 0, 0] improved [2, 1, 0, 0, 0, 0, 0]
+MIP:   524.07s nodes    93876 open     996 lb 4.82466667e1 ub 5.00000000e1 lp_iters 3384259 sb_iters 3655 sb_lps 38 sb_secs 8.58 node_iters 3375708 (first 3190873, lps 94646) heur_iters 128892 dive_iters 3458 lp_rows 366 node_cut_secs 4.63 pool_len 358279 pool_idle 0
+MIP:   526.07s nodes    94193 open    1000 lb 4.72466667e1 ub 5.00000000e1 lp_iters 3397605 sb_iters 3655 sb_lps 38 sb_secs 8.60 node_iters 3389054 (first 3203335, lps 94952) heur_iters 128892 dive_iters 3458 lp_rows 359 node_cut_secs 4.65 pool_len 359556 pool_idle 0
+MIP:   528.07s nodes    94564 open    1000 lb 4.77333333e1 ub 5.00000000e1 lp_iters 3408535 sb_iters 3655 sb_lps 38 sb_secs 8.64 node_iters 3399984 (first 3213674, lps 95327) heur_iters 128892 dive_iters 3458 lp_rows 360 node_cut_secs 4.65 pool_len 360990 pool_idle 0
+MIP:   530.08s nodes    94908 open    1000 lb 4.78000000e1 ub 5.00000000e1 lp_iters 3420369 sb_iters 3655 sb_lps 38 sb_secs 8.67 node_iters 3411818 (first 3224905, lps 95678) heur_iters 128892 dive_iters 3458 lp_rows 375 node_cut_secs 4.67 pool_len 362367 pool_idle 0
+MIP:   532.08s nodes    95247 open    1000 lb 4.80000000e1 ub 5.00000000e1 lp_iters 3431601 sb_iters 3655 sb_lps 38 sb_secs 8.71 node_iters 3423050 (first 3235429, lps 96026) heur_iters 128892 dive_iters 3458 lp_rows 378 node_cut_secs 4.69 pool_len 363652 pool_idle 0
+MIP:   534.09s nodes    95638 open     999 lb 4.85066667e1 ub 5.00000000e1 lp_iters 3444958 sb_iters 3655 sb_lps 38 sb_secs 8.74 node_iters 3436407 (first 3248391, lps 96424) heur_iters 128892 dive_iters 3458 lp_rows 349 node_cut_secs 4.70 pool_len 365027 pool_idle 0
+MIP:   536.09s nodes    95987 open    1000 lb 4.87200000e1 ub 5.00000000e1 lp_iters 3455814 sb_iters 3655 sb_lps 38 sb_secs 8.77 node_iters 3447261 (first 3258708, lps 96782) heur_iters 128896 dive_iters 3460 lp_rows 374 node_cut_secs 4.72 pool_len 366388 pool_idle 0
+MIP:   538.09s nodes    96343 open    1000 lb 4.71866667e1 ub 5.00000000e1 lp_iters 3465872 sb_iters 3655 sb_lps 38 sb_secs 8.80 node_iters 3457319 (first 3268251, lps 97098) heur_iters 128896 dive_iters 3460 lp_rows 373 node_cut_secs 4.72 pool_len 367543 pool_idle 0
+MIP: ENUM_ADAPT s: stopped the enumeration after 16 of 21 rows: gain 0 in 0.00s (0.03s elapsed at the start)
+CUTMIX clique edges total 47133 rows 47133 implonly 0 implpairs 54190 bin 2111
+MIP:   540.10s nodes    96609 open    1000 lb 4.73333333e1 ub 5.00000000e1 lp_iters 3482258 sb_iters 3655 sb_lps 38 sb_secs 8.82 node_iters 3473705 (first 3284356, lps 97367) heur_iters 128896 dive_iters 3460 lp_rows 359 node_cut_secs 4.72 pool_len 368698 pool_idle 0
+CUTMIX clique edges total 383994 rows 383994 implonly 0 implpairs 181980 bin 7997
+MIP: ENUM_ADAPT s: stopped the enumeration after 16 of 136 rows: gain 0 in 0.00s (0.01s elapsed at the start)
+CUTMIX clique edges total 688 rows 553 implonly 135 implpairs 1353 bin 299
+CUTMIX clique edges total 49416 rows 49416 implonly 0 implpairs 55910 bin 2157
+CUTMIX clique edges total 422257 rows 422257 implonly 0 implpairs 190940 bin 8386
+MIP:   542.10s nodes    96895 open     991 lb 4.90000000e1 ub 5.00000000e1 lp_iters 3491096 sb_iters 3655 sb_lps 38 sb_secs 8.85 node_iters 3482543 (first 3292447, lps 97635) heur_iters 128896 dive_iters 3460 lp_rows 341 node_cut_secs 4.74 pool_len 369650 pool_idle 0
+CUTMIX clique edges total 844 rows 730 implonly 114 implpairs 1682 bin 357
+MIP:   sub-MIP: 439 free columns of 13410, status TimeLimit, nodes 56, objective Some(58.0), 0.43s, 3449 LP iterations, TICKS cpu 0.302 lp 1245222 prop 86495 sep 950194 pre 231543 heur 0 node 759976 lpit 3376 lu 14300815 lum 3829694
+MIP:   ALNS-CP tid 0 rins d 0.034 -> 0.030 relaxed 439/13005 TimeLimit improved false z 5.000000e1 -> 5.000000e1 dtick 0.302 (0.43s) calls [58, 57, 57, 0, 0, 0, 0] solved [25, 30, 37, 0, 0, 0, 0] improved [2, 1, 0, 0, 0, 0, 0]
+MIP:   544.10s nodes    97095 open    1000 lb 4.75800000e1 ub 5.00000000e1 lp_iters 3496936 sb_iters 3655 sb_lps 38 sb_secs 8.87 node_iters 3488383 (first 3298039, lps 97796) heur_iters 132345 dive_iters 3460 lp_rows 352 node_cut_secs 4.74 pool_len 370747 pool_idle 0
+MIP:   546.11s nodes    97433 open    1000 lb 4.75800000e1 ub 5.00000000e1 lp_iters 3508394 sb_iters 3655 sb_lps 38 sb_secs 8.90 node_iters 3499839 (first 3309129, lps 98139) heur_iters 132349 dive_iters 3462 lp_rows 359 node_cut_secs 4.74 pool_len 372112 pool_idle 0
+MIP:   548.11s nodes    97775 open    1000 lb 4.75866667e1 ub 5.00000000e1 lp_iters 3520612 sb_iters 3655 sb_lps 38 sb_secs 8.93 node_iters 3512057 (first 3320845, lps 98477) heur_iters 132349 dive_iters 3462 lp_rows 351 node_cut_secs 4.76 pool_len 373328 pool_idle 0
+MIP:   550.12s nodes    98123 open    1000 lb 4.90000000e1 ub 5.00000000e1 lp_iters 3530589 sb_iters 3655 sb_lps 38 sb_secs 8.96 node_iters 3522034 (first 3329993, lps 98823) heur_iters 132349 dive_iters 3462 lp_rows 347 node_cut_secs 4.79 pool_len 374583 pool_idle 0
+MIP:   552.12s nodes    98405 open    1000 lb 4.71866667e1 ub 5.00000000e1 lp_iters 3542938 sb_iters 3655 sb_lps 38 sb_secs 8.99 node_iters 3534383 (first 3341928, lps 99073) heur_iters 132349 dive_iters 3462 lp_rows 357 node_cut_secs 4.79 pool_len 375812 pool_idle 0
+MIP:   554.13s nodes    98712 open    1000 lb 4.73400000e1 ub 5.00000000e1 lp_iters 3556926 sb_iters 3655 sb_lps 38 sb_secs 9.02 node_iters 3548368 (first 3355356, lps 99384) heur_iters 132355 dive_iters 3465 lp_rows 358 node_cut_secs 4.79 pool_len 377057 pool_idle 0
+MIP:   556.15s nodes    99087 open    1000 lb 4.79533333e1 ub 5.00000000e1 lp_iters 3571884 sb_iters 3655 sb_lps 38 sb_secs 9.05 node_iters 3563326 (first 3369817, lps 99763) heur_iters 132355 dive_iters 3465 lp_rows 356 node_cut_secs 4.81 pool_len 378463 pool_idle 0
+MIP:   558.15s nodes    99438 open     999 lb 4.90000000e1 ub 5.00000000e1 lp_iters 3583008 sb_iters 3655 sb_lps 38 sb_secs 9.08 node_iters 3574450 (first 3380486, lps 100102) heur_iters 132355 dive_iters 3465 lp_rows 349 node_cut_secs 4.81 pool_len 379832 pool_idle 0
+MIP:   560.16s nodes    99872 open    1000 lb 4.71866667e1 ub 5.00000000e1 lp_iters 3594807 sb_iters 3655 sb_lps 38 sb_secs 9.11 node_iters 3586249 (first 3391862, lps 100531) heur_iters 132355 dive_iters 3465 lp_rows 338 node_cut_secs 4.81 pool_len 381268 pool_idle 0
+MIP: ENUM_ADAPT s: stopped the enumeration after 16 of 18 rows: gain 0 in 0.00s (0.04s elapsed at the start)
+CUTMIX clique edges total 79178 rows 79133 implonly 45 implpairs 69400 bin 2703
+CUTMIX clique edges total 278434 rows 278434 implonly 0 implpairs 153430 bin 6734
+MIP: ENUM_ADAPT s: stopped the enumeration after 16 of 138 rows: gain 0 in 0.00s (0.01s elapsed at the start)
+CUTMIX clique edges total 750 rows 626 implonly 124 implpairs 1487 bin 311
+CUTMIX clique edges total 722 rows 593 implonly 129 implpairs 1438 bin 304
+MIP: ENUM_ADAPT s: stopped the enumeration after 16 of 22 rows: gain 0 in 0.00s (0.06s elapsed at the start)
+MIP:   sub-MIP: 389 free columns of 13410, status Infeasible, nodes 0, objective None, 0.21s, 1364 LP iterations, TICKS cpu 0.132 lp 509952 prop 39961 sep 2780664 pre 134671 heur 0 node 0 lpit 1358 lu 7254139 lum 1388072
+MIP:   ALNS-CP tid 0 rins d 0.030 -> 0.038 relaxed 389/13005 Infeasible improved false z 5.000000e1 -> 5.000000e1 dtick 0.132 (0.21s) calls [60, 58, 58, 0, 0, 0, 0] solved [27, 31, 38, 0, 0, 0, 0] improved [2, 1, 0, 0, 0, 0, 0]
+CUTMIX clique edges total 138293 rows 138293 implonly 0 implpairs 92860 bin 3922
+CUTMIX clique edges total 103982 rows 103982 implonly 0 implpairs 82470 bin 3438
+MIP:   sub-MIP: 8320 free columns of 13410, status TimeLimit, nodes 0, objective None, 0.24s, 1364 LP iterations, TICKS cpu 0.169 lp 2496306 prop 3987876 sep 3144721 pre 157076 heur 0 node 0 lpit 1359 lu 4761016 lum 1459295
+MIP:   ALNS-CP tid 0 random d 0.640 -> 0.541 relaxed 8320/13005 TimeLimit improved false z 5.000000e1 -> 5.000000e1 dtick 0.169 (0.24s) calls [60, 60, 58, 0, 0, 0, 0] solved [27, 31, 38, 0, 0, 0, 0] improved [2, 1, 0, 0, 0, 0, 0]
+MIP:   562.17s nodes   100110 open    1000 lb 4.78685453e1 ub 5.00000000e1 lp_iters 3605086 sb_iters 3655 sb_lps 38 sb_secs 9.13 node_iters 3596528 (first 3401450, lps 100776) heur_iters 135083 dive_iters 3465 lp_rows 355 node_cut_secs 4.83 pool_len 382342 pool_idle 0
+MIP:   564.17s nodes   100500 open    1000 lb 4.84491837e1 ub 5.00000000e1 lp_iters 3616243 sb_iters 3655 sb_lps 38 sb_secs 9.17 node_iters 3607679 (first 3411713, lps 101175) heur_iters 135095 dive_iters 3471 lp_rows 360 node_cut_secs 4.88 pool_len 383789 pool_idle 0
+MIP:   566.18s nodes   100847 open    1000 lb 4.85198877e1 ub 5.00000000e1 lp_iters 3628643 sb_iters 3655 sb_lps 38 sb_secs 9.20 node_iters 3620079 (first 3422636, lps 101534) heur_iters 135095 dive_iters 3471 lp_rows 364 node_cut_secs 4.96 pool_len 385095 pool_idle 0
+MIP:   568.18s nodes   101238 open    1000 lb 4.85198877e1 ub 5.00000000e1 lp_iters 3641624 sb_iters 3655 sb_lps 38 sb_secs 9.23 node_iters 3633060 (first 3435063, lps 101928) heur_iters 135095 dive_iters 3471 lp_rows 352 node_cut_secs 4.96 pool_len 386581 pool_idle 0
+MIP:   570.18s nodes   101504 open    1000 lb 4.72266667e1 ub 5.00000000e1 lp_iters 3653280 sb_iters 3655 sb_lps 38 sb_secs 9.25 node_iters 3644716 (first 3445659, lps 102166) heur_iters 135095 dive_iters 3471 lp_rows 365 node_cut_secs 5.01 pool_len 387791 pool_idle 0
+MIP:   572.19s nodes   101825 open    1001 lb 4.71866667e1 ub 5.00000000e1 lp_iters 3666018 sb_iters 3655 sb_lps 38 sb_secs 9.28 node_iters 3657454 (first 3457904, lps 102493) heur_iters 135095 dive_iters 3471 lp_rows 356 node_cut_secs 5.01 pool_len 389018 pool_idle 0
+MIP:   574.19s nodes   102224 open    1000 lb 4.84000000e1 ub 5.00000000e1 lp_iters 3676265 sb_iters 3655 sb_lps 38 sb_secs 9.32 node_iters 3667689 (first 3467607, lps 102890) heur_iters 135119 dive_iters 3483 lp_rows 365 node_cut_secs 5.01 pool_len 390244 pool_idle 0
+MIP:   576.21s nodes   102546 open    1000 lb 4.72133333e1 ub 5.00000000e1 lp_iters 3687281 sb_iters 3655 sb_lps 38 sb_secs 9.34 node_iters 3678705 (first 3478161, lps 103153) heur_iters 135119 dive_iters 3483 lp_rows 378 node_cut_secs 5.02 pool_len 391266 pool_idle 0
+MIP:   578.25s nodes   102902 open    1000 lb 4.85346119e1 ub 5.00000000e1 lp_iters 3702193 sb_iters 3655 sb_lps 38 sb_secs 9.37 node_iters 3693617 (first 3492298, lps 103516) heur_iters 135119 dive_iters 3483 lp_rows 385 node_cut_secs 5.05 pool_len 392583 pool_idle 0
+MIP:   580.25s nodes   103334 open    1000 lb 4.85679452e1 ub 5.00000000e1 lp_iters 3714477 sb_iters 3655 sb_lps 38 sb_secs 9.41 node_iters 3705901 (first 3504090, lps 103953) heur_iters 135119 dive_iters 3483 lp_rows 362 node_cut_secs 5.05 pool_len 394081 pool_idle 0
+CUTMIX clique edges total 279503 rows 279503 implonly 0 implpairs 153810 bin 6745
+CUTMIX clique edges total 307191 rows 307191 implonly 0 implpairs 160320 bin 7069
+MIP:   sub-MIP: 12883 free columns of 13410, status TimeLimit, nodes 0, objective None, 0.64s, 1451 LP iterations, TICKS cpu 0.301 lp 5371863 prop 11960514 sep 5544025 pre 149188 heur 0 node 0 lpit 1445 lu 5111813 lum 1666567
+MIP:   ALNS-CP tid 0 graph d 0.991 -> 0.991 relaxed 12883/13005 TimeLimit improved false z 5.000000e1 -> 5.000000e1 dtick 0.301 (0.64s) calls [60, 60, 60, 0, 0, 0, 0] solved [27, 31, 39, 0, 0, 0, 0] improved [2, 1, 0, 0, 0, 0, 0]
+CUTMIX clique edges total 429900 rows 429900 implonly 0 implpairs 193790 bin 8504
+MIP:   582.25s nodes   103586 open    1000 lb 4.85679452e1 ub 5.00000000e1 lp_iters 3722488 sb_iters 3655 sb_lps 38 sb_secs 9.43 node_iters 3713912 (first 3511872, lps 104208) heur_iters 136570 dive_iters 3483 lp_rows 368 node_cut_secs 5.05 pool_len 395270 pool_idle 0
+MIP:   584.25s nodes   103983 open    1000 lb 4.85812785e1 ub 5.00000000e1 lp_iters 3733300 sb_iters 3655 sb_lps 38 sb_secs 9.46 node_iters 3724724 (first 3522038, lps 104602) heur_iters 136570 dive_iters 3483 lp_rows 373 node_cut_secs 5.08 pool_len 396513 pool_idle 0
+MIP:   586.29s nodes   104309 open    1000 lb 4.75333333e1 ub 5.00000000e1 lp_iters 3745306 sb_iters 3655 sb_lps 38 sb_secs 9.49 node_iters 3736721 (first 3533466, lps 104885) heur_iters 136588 dive_iters 3492 lp_rows 361 node_cut_secs 5.08 pool_len 397591 pool_idle 0
+MIP: finish start TimeLimit (587.25s)
+MIP: MEMCAP: tid 0 limit 12510 MB peak rss 1884 MB level-reads 0/0/0 first-at 0.0/0.0/0.0 s; strips 0 local dse 0 basis 0 pool dse 0 basis 0 siblu 0
+MIP: MEMCAP: tid 2 limit 12510 MB peak rss 1884 MB level-reads 0/0/0 first-at 0.0/0.0/0.0 s; strips 0 local dse 0 basis 0 pool dse 0 basis 0 siblu 0
+MIP: node rows adapt (thread 2): nodes 110956 leaves infeasible 1568 bound 882 (share 0.5908, f now 0.8460, mean f 0.0000); cleanups 1403 rows removed 28596 kept 23801; pool selection rounds 0 (bound raised 0 of 0); mean rows 359.2
+MIP: MEMCAP: tid 1 limit 12510 MB peak rss 1884 MB level-reads 0/0/0 first-at 0.0/0.0/0.0 s; strips 0 local dse 0 basis 0 pool dse 0 basis 0 siblu 0
+MIP: node rows adapt (thread 1): nodes 94520 leaves infeasible 1760 bound 0 (share 0.5908, f now 0.8460, mean f 0.0000); cleanups 1019 rows removed 27953 kept 21539; pool selection rounds 0 (bound raised 0 of 0); mean rows 362.5
+MIP: MEMCAP: tid 3 limit 12510 MB peak rss 1884 MB level-reads 0/0/0 first-at 0.0/0.0/0.0 s; strips 0 local dse 0 basis 0 pool dse 0 basis 0 siblu 0
+MIP: node rows adapt (thread 3): nodes 112560 leaves infeasible 1508 bound 2194 (share 0.5908, f now 0.8460, mean f 0.0000); cleanups 1446 rows removed 29659 kept 32507; pool selection rounds 0 (bound raised 0 of 0); mean rows 357.9
+MIP: tree thread 0 joined 0.017s after the stop signal (587.27s)
+MIP: tree thread 1 joined 0.017s after the stop signal (587.27s)
+MIP: tree thread 2 joined 0.023s after the stop signal (587.27s)
+MIP: tree search threads: worker nodes 318036, nodes given away 101665, taken 2669, global bounds taken from other threads 0, proofs 220 and conflicts 320 taken from other threads
+MIP:   587.27s nodes   104487 open    1000 lb 4.75333333e1 ub 5.00000000e1 lp_iters 3751692 sb_iters 3655 sb_lps 38 sb_secs 9.50 node_iters 3743107 (first 3539657, lps 105065) heur_iters 136588 dive_iters 3492 lp_rows 361 node_cut_secs 5.08 pool_len 401205 pool_idle 0
+MIP: TICKS cpu 502.926 total 502926050101 lp 12712057306 prop 3896570898 sep 252104945 pre 8776145 heur 0 node 1455909839 lpit 3854948 lu 18383138102 lum 5909275816
+MIP: dual proofs and conflicts 517 (conflicts added 3 (from proofs 147), Farkas 44, pruned 428 nodes, tightened 52718 bounds, rejected as numerically unreliable 0)
+MIP: propagation conflicts: analysed 2718, no 1-UIP 4, 1-UIP not a row 0, no decision set 4, decision set not a row 0; not a row because continuous 0, general integer 0, both sides 0
+MIP: cut pool propagation: calls 1000, pruned 0 nodes, tightened 0 bounds, 0.01s, pool 7837 cuts (804065 nonzeros); updated terms 72021, candidates 9986 (584516 nonzeros), rebuilds 2
+MIP: TC r: reduced-cost fixings passed to children 7165; child change lists: mean length 348.2 (mean depth 348.2), max 1099, open nodes now 1000
+MIP: DFSBB4: d 123.0 (frac), L 369, root fractional 123, integers 13410, mean depth of dive bottoms 641.8 (2214 dives)
+MIP: DFSBB: kind 2, W 6025 (root LP iterations 1205), plunges 1302, ended by the work limit 1024, ended at a leaf or by pruning 278
+MIP: GAP1 u: child selection down 0 up 0; branching selections 0, with ties 0 (candidates in ties 0), changed by the queue counts 0; objective proofs not violated beyond the tolerance 0
+MIP: objective propagation: pruned 10 nodes, tightened 10001 bounds; strong branching children infeasible by propagation 0, propagated bounds passed to child LPs 0, node bounds from both children 0 (ENOMOTO_MIP_SB_PROBEBD), chained by node propagation 0, nodes pruned 0 (=2), child gains kept out of the pseudocosts 0, re-entered 0 (same as with propagation 0), re-solves 0.000s 0 iters (ENOMOTO_MIP_SB_PROP_PSKIP)
+MIP: literal conflicts: added 7428, in pool 758 (aged out 6670), pruned 107 nodes, tightened 30 bounds
+MIP: proof CMIR cuts: tried 148, added 146, entered the cut pool 146
+MIP: conflict analysis (HiGHS style): calls 3075, conflicts 19620, added 7108, mean length 280.9, max length 4123, 1.77s
+MIP: conflict score diag: analyses 3075, bumped columns per analysis 909.08, analyses without conflict 0.067, lit reasons asked per analysis 0.00 (max 1), used 0.00, analyses cut by the budget 0.000
+MIP: cw ramp diag: scored 102241, weight > 0 102241, mean weight 1.17e-3, top changed 1, r_bar 0.511
+MIP: lit explain budget (all threads): resolved 25, analyses cut by the budget 187, arena rows 2558, per analysis (0,1,2,3-4,5-8,9-16,17-32,33-64,65-) [3066, 9, 0, 0, 0, 0, 0, 0, 0]
+MIP: conflict analysis failures (all calls): no decision 0, too long midway 4173, reason row lacks column 0, empty 0, too long at the end 195 (total length 23021), max length 50
+MIP: PARSB tid 0: batches 5 solved children 40 lp clones 4 (0.002s) batch wall 0.176s worker solve 0.482s; lookups 38 used 38 input differs 0 integral 0 verify 0 mismatch 0
+MIP: NODECNT root gate (tid 0): decision 2 (root chosen cuts 69, path 2)
+MIP: NODECNT node path aggregation (tid 0): rounds 242, rounds with path cuts 0, path cuts 0 of 3158 chosen, still on true
+MIP: branching: 102241 selections, 102240 without strong branching for dual degeneracy; sb LPs 38 iters 3655
+MIP: DEGEN_BRANCH (tid 0): node LPs measured 102241, mean dual degeneracy 0.9898, weight 9.875e-1
+MIP: PAR4ROLE: helpers a 0 b 0, helper solutions 0, accepted as incumbent 0, s heuristics while waiting 0 found 0
+MIP: inference: branchings counted 424615, mean bound changes after a branching 305.21 (ENOMOTO_MIP_INF_ALL false)
+MIP: conflict weight FLAT (tid 0): hybrid scores 0, with the flat condition 0; positive gains 723 of 414665 observations
+MIP: PLSB (tid 0): undecided 123 (few samples 123, no gap 0, depth>=50 0), continue 0, stop 0, continued past lookahead 0, stopped before lookahead 0; tree gains n 0 zero 19
+MIP: marginal LP infeasibility (all threads, cumulative): checked with a fresh LP 13 no conclusion 0 strong branching children unknown 0 root and LP probing 0 fresh LP feasible 0
+MIP: leaves with all integer columns fixed and no LP result (all threads, cumulative): 0; closed by a fresh LP: infeasible 0 at the prune limit 0 new incumbent 0; left unresolved 0
+MIP: integral-looking node LP solutions outside the domain (LP bounds behind the domain), re-solved: 0
+MIP: LP infeasibility certificates, minimum uniform violation (log10 bins <-12 .. >=-4, other): [0, 0, 0, 0, 0, 0, 13, 556, 1134, 254, 0]
+MIP: sibling backtracks 1936; basis restores 3167 (basic count mismatch 0), first LP iterations after a restore 217002
+MIP: RESTORE_MAP: mapped by cut id 0 times (0 rows), kept the current basis 0 times, used the mapped basis 0 times; not mapped: no ids 0, no row log 0, count mismatch 0
+MIP: HL2_D2: protected inactive cuts kept 0 (dropped by the D2a limits 0); D2b: rows stored 11287, restores with re-added rows 1118 (9928 rows), failed for missing rows 0, protection count mismatch 0, still mismatched 0
+MIP: D2BADAPT: threads switched on 0 (all); this thread: on false, queue restores 0 (0.0it), mismatched 0 (0.0it), skipped by the row cap 0 (cut rows at the switch 0), re-added rows removed by r 4738
+MIP: mem1 sibling LU (all threads): held at most 0, pushed 0, dropped 0, adopted 6903
+MIP: cut small-coefficient floor (all threads): coefficients absorbed only by the floor 0, in cuts 0, cuts emptied 0, cuts dropped (infinite bound) 0
+MIP: cut cancellation check (all threads): residual coefficients 4304758, in cuts 186007, of which not absorbed by the small-coefficient rule 0, cuts changed 0, cuts emptied 0
+MIP: CMIRGEN high f0 (> 0.995) CMIR cuts (all threads): made 942 (f0 <= 0.999 922, <= 0.9999 19, above 1), finished 913, kept 905, dropped by the coefficient range 0, dropped otherwise 8; kept coefficient range <= 1e2 168, <= 1e4 737, <= 1e6 0
+MIP: GAP4 c: dense cuts kept out of the cut pool propagation (all threads, counted per rebuild): 0
+MIP: memc (all threads): packed nodes 408784, changes 180114333 (720457332 bytes packed, 4322743992 unpacked), bases 0 (0 bytes packed, 0 unpacked)
+MIP: basis nb diag: tree first LPs restored 10372 iters 918710 (88.6/LP), others 406638 iters 13374244 (32.9/LP); root LPs: submip 203 lps 60394 iters (297.5/LP) 1.41s, bgcopy 2 lps 659 iters (329.5/LP) 0.05s, find 0 lps 0 iters (0.0/LP) 0.00s, restart 1 lps 1205 iters (1205.0/LP) 0.06s, main 1 lps 2181 iters (2181.0/LP) 0.07s; nb hints applied 6331 solves, 15239236 given, 228018 changed
+MIP: node rows adapt (NODEROWS_ADAPT): leaves infeasible 1165 bound 1080 (share 0.5908, f now 0.8460, mean f 0.0000); cleanups 1230 rows removed 29420 kept 26285; pool selection rounds 0 (bound raised 0 of 0)
+MIP: NODEROWS_ADAPT u (tid 0): rows removed 29020 returned 23819 (share 0.8208), f_u 0.5454 (f_phi 0.8460)
+MIP: node diag: nodes 104487 node LPs 105065 mean rows 360.6 iters 3743107 (35.6/LP) LP secs 360.02 sep rounds 242 added 242 node cut secs 5.08 final rows 361
+MIP: adaptive node cuts: rounds 242 effective 6 skipped 969 (rate 0.119), node cut secs 5.08, outcomes cutoff/<0.02/<0.1/<0.3/>=0.3 [1, 236, 3, 2, 0], cut nnz Some(12.714540570464829) (rows mean 94.3)
+MIP: orbitopes 2: fixed 3552746 bounds, pruned 1302 nodes
+MIP: finish done (587.28s)
+MIP: RCSTRONG: knapsack row (all threads, cumulative): calls 0, pruned 0, tightened 0, built 12 (mean length 0.0)
+MIP: RCSTRONG: knapsack row (all threads, cumulative): calls 0, pruned 0, tightened 0, built 12 (mean length 0.0)
+ALNS-CP summary: calls [60, 60, 61] solved [27, 31, 39] improved [2, 1, 0] d [0.038, 0.541, 0.989] avg gain [7.77e-4, 2.96e-4, 0.00e0]
+MIP: SUBFIX summary: dives 1 sub-MIPs 1 accepted 0 root-infeasible retries 0 below 0.1 0; success 0 (mean rate NaN), infeasible 0 (mean rate NaN)
+MIP: solve returned TimeLimit after 600.04s (time limit 600.00s)
+MIP: POLISH_WARM: LPs 0 (replaced 0, not solved 0), leak estimates 0, 0.000s, 0 iters; uncertain estimates in the tree 0; uncertain at the end 0 (returned the verified solution 0, polished without the deadline 0 in 0.000s); final leak estimate 0.000e0 (added)
+MIP: polished the solution (600.04s)
+MIP: POLISH_STRICT=2: incumbent polishes 0 (replaced 0), 0.000s

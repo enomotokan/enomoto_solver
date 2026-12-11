@@ -1,0 +1,35 @@
+Presolve: 4813 rows, 1157 columns -> 4606 rows, 928 columns (1.53s)
+Components: 2 components (2 to solve), columns [926, 2], constant 1.69e2 (0.008s)
+Presolve: 1 rows, 2 columns -> 0 rows, 0 columns (0.00s)
+Root LP: objective 1.0000000000e0 (0.01s)
+     time      nodes      open        best bound         incumbent       gap
+     0.0s          0         0     1.000000000e0     1.000000000e0     0.00%
+Component 1 (2 columns, 1 rows): Optimal objective Some(1.0) bound 1e0 nodes 0 in 0.01s (budget 0.01s)
+Presolve: 4588 rows, 926 columns -> 4588 rows, 926 columns (1.62s)
+Root LP: objective 2.3435152756e2 (1.20s)
+Root cuts: objective 2.3435152756e2 -> 2.3595782480e2, 21 cuts in the LP (7.82s)
+     time      nodes      open        best bound         incumbent       gap
+    12.9s          1         0     2.359578248e2     2.430594106e2     2.92%
+    19.5s          3         2     2.359578248e2     2.430594106e2     2.92%
+    28.3s        102        25     2.359585285e2     2.410626296e2     2.12%
+    33.3s        272        49     2.362122193e2     2.408542851e2     1.93%
+    38.3s        442        39     2.362122193e2     2.408359173e2     1.92%
+    43.3s        578        45     2.365066207e2     2.408359173e2     1.80%
+    48.4s        733        44     2.365066207e2     2.408359173e2     1.80%
+    53.4s        893        40     2.365066207e2     2.408359173e2     1.80%
+Presolve: 4588 rows, 926 columns -> 3232 rows, 718 columns (0.01s)
+Solving with the slope-intercept dual two-phase method
+    57.1s       1018         0     2.365066207e2     2.407919044e2     1.78%
+Component 0 (926 columns, 4588 rows): TimeLimit objective Some(240.79190442073636) bound 2.3650662071414607e2 nodes 1018 in 58.75s (budget 58.42s)
+Components: combined TimeLimit objective Some(410.79190442073644) bound 4.0650662071414604e2 nodes 1018 (58.76s)
+RESULT {"status": "time_limit", "objective": 410.79190442073644, "best_bound": 406.50662071414604, "nodes": 1018, "root_bound": 1.0, "first_solution_time": 1.5728015119999998, "first_solution_objective": 1.0, "time": 60.73010197700023}
+HNFPRE: round 0 eq 0 int_eq 0 rat_skip 0 comps 0 done 0 gave_up 0 cols 0 rank 0 fixes 0 congs 0 (gen 0, tighten 0, max_mod 0) infeasible false (0.000s) gave_up_why 0/0/0
+HNFPRE: round 0 tightened 0 columns
+COMPSPLIT: 2 components, 0 copies, 2 to solve
+HNFPRE: round 0 eq 0 int_eq 0 rat_skip 0 comps 0 done 0 gave_up 0 cols 0 rank 0 fixes 0 congs 0 (gen 0, tighten 0, max_mod 0) infeasible false (0.000s) gave_up_why 0/0/0
+HNFPRE: round 0 tightened 0 columns
+MIP: MEMCAP: tid 0 limit 11831 MB peak rss 0 MB level-reads 0/0/0 first-at 0.0/0.0/0.0 s; strips 0 local dse 0 basis 0 pool dse 0 basis 0 siblu 0
+HNFPRE: round 0 eq 0 int_eq 0 rat_skip 0 comps 0 done 0 gave_up 0 cols 0 rank 0 fixes 0 congs 0 (gen 0, tighten 0, max_mod 0) infeasible false (0.000s) gave_up_why 0/0/0
+HNFPRE: round 0 tightened 0 columns
+MIP: MEMCAP: tid 0 limit 11831 MB peak rss 117 MB level-reads 0/0/0 first-at 0.0/0.0/0.0 s; strips 0 local dse 0 basis 0 pool dse 0 basis 0 siblu 0
+MIP: RCSTRONG: knapsack row (all threads, cumulative): calls 2026, pruned 0, tightened 0, built 9 (mean length 12.4)

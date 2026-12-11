@@ -1,7 +1,8 @@
 """Model: 問題入力インターフェースの入口。
 
     M = Model()
-    x = Variable(float, 0, 10)   # 現在の Model (M) に属する
+    x = M.add_variable(float, 0, 10)
+    y = M.add_variable(float, 0, 10)
     f = x + 2 * y
     M.set_objective(f)
     M.add_constraint(0 <= f)
@@ -13,10 +14,12 @@ Model 自体は行列を持たず、変数・目的関数・制約の宣言を R
 
 from __future__ import annotations
 
+import gzip
+import os
 import time
 import warnings
 from dataclasses import dataclass
-from typing import ClassVar, List, Optional
+from typing import List, Optional
 
 from . import _core
 from .constraint import Constraint
@@ -71,45 +74,36 @@ class Solution:
 
 
 class Model:
-    """最適化モデル。``Model()`` を作るとそれが *現在の* Model になり、``model=`` を
-    指定しない ``Variable(...)`` は、最後に作られた (または ``with model:`` で入った)
-    Model に属する。明示したい場合は ``Variable(..., model=...)`` を使う。"""
-
-    # 現在の Model のスタック (末尾が現在の Model)
-    _stack: ClassVar[List["Model"]] = []
+    """最適化モデル。変数は ``M.add_variable(型, 下限, 上限)`` で、このモデルに作る。"""
 
     def __init__(self):
-        """空のモデルを作り、現在の Model にする。"""
+        """空のモデルを作る。"""
         self._core = _core.PyModel()
         self._variables: List["Variable"] = []  # noqa: F821 - 循環 import を避けるため Variable は遅延 import
         self._objective: Optional[Function] = None
         self._sense = "minimize"
         self._constraints: List[Constraint] = []
         self._solution: Optional[Solution] = None
-        Model._stack.append(self)
+        self._name = ""  # 問題の名前 (MPS の NAME。readModel で設定)
+        self._names: Optional[dict] = None  # get_variable 用の 名前 -> Variable (遅延して作る)
 
-    @classmethod
-    def current(cls) -> "Model":
-        """現在の Model を返す。1 つもなければ RuntimeError。"""
-        if not cls._stack:
-            raise RuntimeError(
-                "no active Model — create one with `M = Model()` before defining Variables, "
-                "or pass model=<Model> explicitly to Variable(...)"
-            )
-        return cls._stack[-1]
+    # -- 変数 --------------------------------------------------------------
+    def add_variable(self, vtype, lb: float, ub: float, name: Optional[str] = None) -> "Variable":  # noqa: F821
+        """型 ``vtype`` (``float`` -> 連続、``int`` -> 整数。文字列 ``"continuous"`` / ``"integer"`` も可)、
+        下限 ``lb``・上限 ``ub`` (``±math.inf`` 可) の変数をこのモデルに作って返す。
 
-    def __enter__(self) -> "Model":
-        """``with model:`` の間、このモデルを現在の Model にする。"""
-        Model._stack.append(self)
-        return self
+            x = M.add_variable(float, 0, 10)
+            b = M.add_variable(int, 0, 1, name="b")
 
-    def __exit__(self, exc_type, exc, tb) -> None:
-        """``with`` ブロックを抜けたら現在の Model を元に戻す。"""
-        Model._stack.pop()
+        型が不正なら ValueError / TypeError、境界が NaN や ``lb > ub`` なら ValueError。"""
+        from .types import normalize_vtype
+        from .variable import Variable
 
-    def _register_variable(self, var) -> None:
-        """Variable の生成時に呼ばれ、変数を Python 側の一覧に加える。"""
-        self._variables.append(var)
+        norm_vtype = normalize_vtype(vtype)
+        index = self._core.add_variable(norm_vtype, float(lb), float(ub))
+        v = Variable._attach(self, index, norm_vtype, lb, ub, name)
+        self._variables.append(v)
+        return v
 
     def _variable_value(self, index: int) -> float:
         """変数番号 ``index`` の解の値。解がなければ RuntimeError。"""
@@ -136,16 +130,162 @@ class Model:
         self._constraints.append(g)
         self._core.add_constraint(g.nonzero_terms(), g.sense, g.rhs)
 
+    # -- 論理の制約 (0-1 変数の文字。1 次の行に直して add_constraint と同じ口で渡す) -------------
+    # 文字は 0-1 変数 x か否定 ~x。並びは可変長の引数で渡す (list は M.add_or(*lits) のように展開する)。
+    # 同じ文字の重複は 1 つとして扱う。空の並びは ValueError。戻り値は add_constraint と同じく None。
+    def _add_logic(self, coeffs, const: float, sense: str, rhs: float) -> None:
+        """文字の和 (係数 ``coeffs`` + 定数 ``const``) ``sense`` ``rhs`` を 1 次の制約として足す。
+        変数が残らない (文字とその否定が打ち消し合った) ときは、成り立つなら何も足さず、成り立たなければ ValueError。"""
+        r = rhs - const
+        if not coeffs:
+            ok = {"<=": 0.0 <= r, ">=": 0.0 >= r, "==": r == 0.0}[sense]
+            if not ok:
+                raise ValueError("the logical constraint can never hold (its literals cancel out to a false statement)")
+            return
+        self.add_constraint(Constraint(self, coeffs, sense, r))
+
+    def add_or(self, *lits) -> None:
+        """節: 文字 ``lits`` の少なくとも 1 つが真 (``Σ 文字 >= 1``、否定の文字 ``~x`` は ``1 - x``)。
+
+            M.add_or(a, ~b, c)    # a ∨ ¬b ∨ c
+
+        ``x`` と ``~x`` を両方含む節はいつも成り立つので、何も足さない。"""
+        from .logic import linear_sum, literals
+
+        ls = literals(self, lits, "add_or")
+        if any((lit.var.index, not lit.negated) in {(m.var.index, m.negated) for m in ls} for lit in ls):
+            return
+        c, k = linear_sum(ls)
+        self._add_logic(c, k, ">=", 1.0)
+
+    def add_implies(self, a, *b) -> None:
+        """含意: 文字 ``a`` が真なら、文字 ``b`` のどれかが真 (節 ``¬a ∨ b1 ∨ b2 ∨ ...``)。
+
+            M.add_implies(a, b)       # a ⇒ b
+            M.add_implies(a, b, ~c)   # a ⇒ (b ∨ ¬c)
+        """
+        from .logic import literal_of
+
+        if not b:
+            raise ValueError("add_implies needs a premise and at least one consequent literal")
+        self.add_or(~literal_of(a), *b)
+
+    def add_at_most_one(self, *lits) -> None:
+        """高々 1 つ: 文字 ``lits`` のうち真は 1 つ以下 (``Σ 文字 <= 1``)。
+
+            M.add_at_most_one(a, b, c)
+        """
+        from .logic import linear_sum, literals
+
+        c, k = linear_sum(literals(self, lits, "add_at_most_one"))
+        self._add_logic(c, k, "<=", 1.0)
+
+    def add_exactly_one(self, *lits) -> None:
+        """ちょうど 1 つ: 文字 ``lits`` のうち真はちょうど 1 つ (``Σ 文字 == 1``)。
+
+            M.add_exactly_one(a, b, c)
+        """
+        from .logic import linear_sum, literals
+
+        c, k = linear_sum(literals(self, lits, "add_exactly_one"))
+        self._add_logic(c, k, "==", 1.0)
+
+    def add_equiv(self, a, b) -> None:
+        """同値: 文字 ``a`` と ``b`` の真偽が等しい (``a - b == 0``、否定の文字は ``1 - x``)。
+
+            M.add_equiv(a, ~b)   # a ⇔ ¬b
+        """
+        from .logic import linear_sum, literal_of, literals
+
+        la, lb = literals(self, [a], "add_equiv")[0], literals(self, [b], "add_equiv")[0]
+        ca, ka = linear_sum([la])
+        cb, kb = linear_sum([literal_of(lb)])
+        coeffs = dict(ca)
+        for j, v in cb.items():
+            coeffs[j] = coeffs.get(j, 0.0) - v
+        self._add_logic({j: v for j, v in coeffs.items() if v != 0.0}, ka - kb, "==", 0.0)
+
+    def add_xor(self, a, b) -> None:
+        """排他的論理和: 文字 ``a`` と ``b`` のちょうど一方が真 (``a + b == 1``)。2 つの文字だけを取る。
+
+            M.add_xor(a, b)
+        """
+        from .logic import linear_sum, literals
+
+        la, lb = literals(self, [a], "add_xor")[0], literals(self, [b], "add_xor")[0]
+        c, k = linear_sum([la, lb])
+        self._add_logic(c, k, "==", 1.0)
+
+    def readModel(self, path: "str | os.PathLike[str]") -> None:
+        """MPS ファイル ``path`` (``.mps`` / 末尾 ``.gz`` なら gzip 圧縮) を読み、この空の Model に
+        変数・目的関数・制約を入れる。読み取りは Rust コア (``src/mps.rs``) が行う。
+
+            M = Model()
+            M.readModel("neos-911970.mps.gz")
+            sol = M.solve()
+            x = M.get_variable("C0001")
+            print(sol.objective, x.value)
+
+        変数は MPS の列の順に ``M.variables`` に並び、名前は MPS の列の名前。
+        ``MARKER`` で囲まれた整数列は、``BOUNDS`` に何も書かれなければ境界 ``[0, 1]`` (HiGHS と同じ約束)。
+        範囲のある行 (``RANGES``) は ``<=`` と ``>=`` の 2 本の制約になる。係数はファイルどおりに読む
+        (HiGHS のように絶対値 1e-9 以下の係数を捨てることはしない)。定義されていない行・列への
+        参照は警告 (``warnings.warn``) を出して飛ばす。二次の項・半連続変数・SOS は ValueError。
+        読み込んだ後に ``add_variable`` や ``add_constraint`` で変数・制約を足してもよい。
+        変数・目的関数・制約のどれかが既にある Model では ValueError。"""
+        from .variable import Variable
+
+        if self._variables or self._constraints or self._objective is not None or self._core.n_variables():
+            raise ValueError("Model.readModel needs an empty Model (create a new one with Model())")
+        p = os.fspath(path)
+        opener = gzip.open if p.endswith(".gz") else open
+        with opener(p, "rt", encoding="latin-1") as fh:
+            text = fh.read()
+        name, col_names, notes = self._core.read_mps(text)
+        if notes:
+            # 定義されていない行・列への参照は飛ばして読む (HiGHS と同じ)。最初の数件だけ見せる
+            shown = "; ".join(notes[:3]) + (f"; ... ({len(notes)} in total)" if len(notes) > 3 else "")
+            warnings.warn(f"readModel({p!r}): {shown}", stacklevel=2)
+        lb, ub, is_int = self._core.variable_bounds()
+        # Rust コアに登録済みの列を指す Variable を作る
+        for j, cname in enumerate(col_names):
+            vtype = "integer" if is_int[j] else "continuous"
+            self._variables.append(Variable._attach(self, j, vtype, lb[j], ub[j], cname))
+        coeffs, constant, sense = self._core.objective_terms()
+        self._objective = Function(self, dict(coeffs), constant)
+        self._sense = sense
+        self._name = name
+        self._names = None
+
+    # MPS を読む口の別名 (このパッケージの他のメソッドに合わせた snake_case)
+    read_model = readModel
+
+    @property
+    def variables(self) -> List["Variable"]:  # noqa: F821
+        """登録順 (MPS を読んだときは列の順) の変数の一覧 (複製)。"""
+        return list(self._variables)
+
+    def get_variable(self, name: str) -> "Variable":  # noqa: F821
+        """名前が ``name`` の変数を返す。見つからなければ KeyError。"""
+        names = self._names
+        if names is None or len(names) != len(self._variables):
+            names = {v.name: v for v in self._variables}
+            self._names = names
+        return names[name]
+
     # -- 求解 ------------------------------------------------------------
     def solve(
         self,
-        root_solver: Optional[str] = None,
+        lp_solver: Optional[str] = None,
         distinguish_infeasible_unbounded: bool = False,
         time_limit: Optional[float] = None,
         mip_rel_gap: Optional[float] = None,
         node_limit: Optional[int] = None,
         threads: Optional[int] = None,
         log: bool = True,
+        seed: Optional[int] = None,
+        *,
+        root_solver: Optional[str] = None,
     ) -> Solution:
         """Rust コアで前処理と最適化を実行し、結果を Solution で返す。
 
@@ -153,7 +293,7 @@ class Model:
         で判断する。``"optimal"`` のときだけ ``objective`` に値が入り、各 Variable の
         ``.value`` が読める (それ以外で ``.value`` を読むと RuntimeError)。
 
-        ``root_solver``: LP (整数変数を含まないモデル) の解法。整数最適化の緩和問題は常に傾き・切片双対二段解法を
+        ``lp_solver``: LP (整数変数を含まないモデル) の解法。整数最適化の緩和問題は常に傾き・切片双対二段解法を
         warm start で使って解くので、整数変数を含むモデルに ``"auto"`` (と ``None``) 以外を渡しても効かず、
         ``UserWarning`` を出す (求解はそのまま続ける)。
 
@@ -190,25 +330,49 @@ class Model:
         ``log`` (既定 True): 最初に作者・ライセンス・連絡先の案内と問題の大きさを、求解中は要点 (前処理の結果、
         同時実行の勝敗、整数最適化では根の LP・切除平面・探索の経過) を、最後に結果を標準出力に出す。
         False なら何も出さない。
+
+        ``seed``: 整数最適化の乱数の種 (0 以上 2**64 未満の整数)。``None`` (既定) なら環境変数 ``ENOMOTO_T_MIP_SEED``
+        (計測の台本用) の値、それもなければ 0 (以前と同じ動き)。木の中のヒューリスティクスや、並列の Feasibility Jump・Local-MIP の
+        スレッドの乱数に混ぜる。1 スレッド (``threads=1``) なら同じ種で同じ結果 (ノード数・目的値) になり再現できる。2 スレッド以上では
+        同じ種でもスレッドのタイミングで探索の道筋が揺れうる。種を変えて回すと、問題ごとの時間の揺れを確かめられる。負の値・2**64 以上は
+        ``ValueError``、整数でなければ (``bool`` を含む) ``TypeError``。LP (整数変数のないモデル) では使わない。
+
+        ``root_solver``: ``lp_solver`` の以前の名前 (互換のため残す。使うと ``DeprecationWarning`` を出す)。
+        ``lp_solver`` と同時に指定すると ``TypeError``。
         """
-        if root_solver not in (None, "auto") and any(v.vtype == "integer" for v in self._variables):
+        if root_solver is not None:
+            if lp_solver is not None:
+                raise TypeError("specify only one of lp_solver and root_solver (root_solver is the deprecated name of lp_solver)")
             warnings.warn(
-                f"root_solver={root_solver!r} has no effect on a model with integer variables: "
+                "root_solver is deprecated; use lp_solver instead",
+                DeprecationWarning,
+                stacklevel=2,
+            )
+            lp_solver = root_solver
+        if lp_solver not in (None, "auto") and any(v.vtype == "integer" for v in self._variables):
+            warnings.warn(
+                f"lp_solver={lp_solver!r} has no effect on a model with integer variables: "
                 "the relaxations of an integer program are always solved by the slope-intercept dual two-phase method",
                 UserWarning,
                 stacklevel=2,
             )
+        if seed is not None:
+            if isinstance(seed, bool) or not isinstance(seed, int):
+                raise TypeError(f"seed must be an int or None, got {type(seed).__name__}")
+            if not 0 <= seed < 2**64:
+                raise ValueError(f"seed must be in [0, 2**64), got {seed}")
         if log and self._objective is not None:
             self._log_header(threads)
         t0 = time.perf_counter()
         result = self._core.solve(
-            root_solver=root_solver,
+            lp_solver=lp_solver,
             distinguish_infeasible_unbounded=distinguish_infeasible_unbounded,
             time_limit=time_limit,
             mip_rel_gap=mip_rel_gap,
             node_limit=node_limit,
             threads=threads,
             log=log,
+            seed=seed,
         )
         elapsed = time.perf_counter() - t0
         status = result["status"]
@@ -228,11 +392,11 @@ class Model:
     def _log_header(self, threads: Optional[int]) -> None:
         """``solve(log=True)`` の最初の案内と問題の大きさを出す。"""
         n_int = sum(1 for v in self._variables if v.vtype == "integer")
-        nnz = sum(len(c.nonzero_terms()) for c in self._constraints)
+        nnz = self._core.n_nonzeros()
         used = min(max(threads or _core.default_threads(), 1), _core.max_threads())
         print(_BANNER.format(version=_version()).replace("  ", " "), flush=True)
         print(
-            f"Problem: {len(self._variables)} variables ({n_int} integer), {len(self._constraints)} constraints, "
+            f"Problem: {self._core.n_variables()} variables ({n_int} integer), {self._core.n_constraints()} constraints, "
             f"{nnz} nonzeros, {self._sense}; threads {used}",
             flush=True,
         )

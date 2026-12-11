@@ -1,0 +1,105 @@
+"""LCGPRIMAL の計測: python run.py 名前 腕,... 種,... 問題の組 [秒]。
+問題の組は primalset (analysis/primalset_20261211/problems.json の 56 問)・shard0〜shard3 (その 4 分け、shards_primalset.json)・p58 (analysis/scipslow_20261119/shards_P.json の 58 問) か、問題名を , で並べたもの。
+腕の名前の末尾 _t1 / _t4 でスレッド数を決める (cfg は下の CFGS)。秒は既定 600。res_<名前>.jsonl に足し、途中から再開できる。ソルバーは同時に 1 つ。
+blocklns_20261211/run.py の写し: OPENBLAS_NUM_THREADS=1、暫定解の履歴を result.trace (rel240c・primalset と同じ形)、
+stderr の "LCGPRIMAL"・"RUINLM" を含む行 (最後の 6 行) を "lcgp" に、暫定解の出どころの札ごとの数を result.incsrc に残す
+(ENOMOTO_MIP_LOG=1 を付けるが解き方は変えない)。"""
+import json, os, subprocess, sys, tempfile, time
+from pathlib import Path
+D = Path(__file__).resolve().parent
+WT = D.parents[1]
+sys.path.insert(0, str(WT / "scripts"))
+sys.path.insert(0, str(D))
+import run_miplib_benchmark as rb  # noqa: E402
+BASE = {}
+CFGS = {}
+for th in ("t1", "t4"):
+    CFGS[f"def_{th}"] = dict(BASE)
+    CFGS[f"p_{th}"] = dict(BASE, ENOMOTO_MIP_LCGPRIMAL="p")
+    CFGS[f"b_{th}"] = dict(BASE, ENOMOTO_MIP_LCGPRIMAL="b")
+    CFGS[f"c_{th}"] = dict(BASE, ENOMOTO_MIP_LCGPRIMAL="c")
+    CFGS[f"pc_{th}"] = dict(BASE, ENOMOTO_MIP_LCGPRIMAL="pc")
+    CFGS[f"bn_{th}"] = dict(BASE, ENOMOTO_MIP_LCGPRIMAL="bn")
+    CFGS[f"cn_{th}"] = dict(BASE, ENOMOTO_MIP_LCGPRIMAL="cn")
+    # def2: 腕 4 の計測で取り直す既定 (dec7a4df6 以後の版。8d384971d の def と分ける)
+    CFGS[f"def2_{th}"] = dict(BASE)
+    CFGS[f"r_{th}"] = dict(BASE, ENOMOTO_MIP_LCGPRIMAL="r")
+    CFGS[f"pcr_{th}"] = dict(BASE, ENOMOTO_MIP_LCGPRIMAL="pcr")
+NAME, cfgs, seeds, pset = sys.argv[1], sys.argv[2].split(","), [int(x) for x in sys.argv[3].split(",")], sys.argv[4]
+TL = float(sys.argv[5]) if len(sys.argv) > 5 else 600.0
+if pset == "primalset":
+    probs = json.loads((WT / "analysis/primalset_20261211/problems.json").read_text())
+elif pset.startswith("shard"):
+    probs = json.loads((D / "shards_primalset.json").read_text())["shards"][int(pset[5:])]
+elif pset == "p58":
+    probs = sorted({x[0] for s in json.loads((WT / "analysis/scipslow_20261119/shards_P.json").read_text())["shards"] for x in s})
+else:
+    probs = pset.split(",")
+# 同じ (問題, 種) の腕は続けて回す
+mine = [(p, c, s, TL) for p in probs for s in seeds for c in cfgs]
+k = 0
+OUT = D / f"res_{NAME}.jsonl"
+done = set()
+if OUT.exists():
+    for l in OUT.read_text().splitlines():
+        if l.strip():
+            r = json.loads(l); done.add((r["problem"], r["cfg"], r["seed"]))
+def rss_mb(pid):
+    try:
+        for l in open(f"/proc/{pid}/status"):
+            if l.startswith("VmRSS:"): return int(l.split()[1]) / 1024
+    except OSError:
+        pass
+    return 0.0
+def TH(cfg):
+    return "1" if cfg.endswith("_t1") else "4"
+STDERR_TAIL = 60
+def run(cfg, seed, mps, tl):
+    env = {key: v for key, v in os.environ.items() if not key.startswith("ENOMOTO_")}
+    env.update(CFGS[cfg]); env["ENOMOTO_MIP_THREADS"] = TH(cfg); env["ENOMOTO_T_MIP_SEED"] = str(seed)
+    env["OPENBLAS_NUM_THREADS"] = "1"
+    env["ENOMOTO_MIP_TRACE_INC"] = "1"
+    env["ENOMOTO_MIP_LOG"] = "1"
+    t0 = time.time(); peak = 0.0
+    errf = tempfile.TemporaryFile(mode="w+", encoding="utf-8", errors="replace")
+    pr = subprocess.Popen([sys.executable, str(WT / "scripts/run_miplib_benchmark.py"), "--worker-ours", str(mps), "--time-limit", str(tl), "--threads", TH(cfg)],
+                          cwd=WT, env=env, stdout=subprocess.PIPE, stderr=errf, text=True)
+    while pr.poll() is None:
+        peak = max(peak, rss_mb(pr.pid)); time.sleep(0.5)
+        if time.time() - t0 > tl + 300: pr.kill(); break
+    out, _ = pr.communicate()
+    try: res = json.loads([l for l in out.splitlines() if l.startswith("{")][-1])
+    except Exception: res = {"status": "crash", "returncode": pr.returncode}  # noqa: BLE001
+    errf.seek(0)
+    lines = errf.read().splitlines()
+    errf.close()
+    if str(res.get("status")) == "not_solved" or str(res.get("status")).startswith("crash"):
+        res["stderr_tail"] = lines[-STDERR_TAIL:]
+    blk = [l[:600] for l in lines if "LCGPRIMAL" in l or "RUINLM" in l][-6:]
+    # 暫定解の出どころ (ログの "new incumbent ... [札]" の札ごとの数。腕 4 は札に RUINLM)
+    src = {}
+    for l in lines:
+        if "new incumbent" in l and "[" in l:
+            t = l.rsplit("[", 1)[1].rstrip("]")
+            src[t] = src.get(t, 0) + 1
+    res["incsrc"] = src
+    tr = [[float(t), float(z)] for _, t, z in (l.split() for l in lines if l.startswith("MIP-INC ") and len(l.split()) == 3)]
+    obj = res.get("objective")
+    # 履歴の値は最小化形。最大化の問題は最後の目的値と符号を合わせる (rel240c と同じ)
+    if tr and isinstance(obj, (int, float)) and abs(obj + tr[-1][1]) < abs(obj - tr[-1][1]):
+        tr = [[t, -z] for t, z in tr]
+    res["trace"] = tr
+    return res, blk, round(peak), round(time.time() - t0, 1)
+for p, cfg, seed, tl in mine:
+    if (p, cfg, seed) in done: continue
+    for attempt in range(5):
+        try: mps = rb.fetch(p, WT / ".miplib_cache"); break
+        except Exception as e: err = e; time.sleep(30)  # noqa: BLE001
+    else:
+        with open(OUT, "a") as f: f.write(json.dumps({"problem": p, "cfg": cfg, "seed": seed, "result": {"status": "fetch_error", "error": str(err)[:200]}}) + "\n")
+        continue
+    res, blk, peak, wall = run(cfg, seed, mps, tl)
+    with open(OUT, "a") as f:
+        f.write(json.dumps({"problem": p, "cfg": cfg, "seed": seed, "tl": tl, "result": res, "lcgp": blk, "max_rss_mb": peak, "wall": wall, "shard": k,
+                            "nproc": os.cpu_count(), "at": time.strftime("%H:%M:%S")}) + "\n")
+    print(p, cfg, seed, res.get("status"), res.get("time"), res.get("objective"), peak, flush=True)

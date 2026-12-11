@@ -1,0 +1,145 @@
+"""既定の動きが変わっていないかの確かめ: python check_default.py [環境変数=値 ...]
+入れた当方 (pip install -e . した分岐の先端) で、学習・計測と重ならない P の 6 問を 1 スレッド・種 1・上限 200 秒 (決定的) で解き、状態・ノード数・目的値を
+基準と比べる。基準は analysis/losses_20261123/res_pgocheck.jsonl の lto_v3 の回 (40be041e4 のソース、今回のふるい分けの試作の多くが入る前。
+作り方 (LTO・target-cpu) は道筋を変えないことを buildopt・losses 3.1 節で確かめてある)。
+環境変数を渡すと、その設定で解いて基準と比べる (試作を入れたときにどこから道筋が変わるかを見る用)。
+**設定は必ず引数 (`ENOMOTO_…=値`) で渡す。** 既定の確かめなので、呼んだ側の環境にある `ENOMOTO_` で始まる環境変数はすべて外して解く
+(`ENOMOTO_LU_REFAC_BAL=0 python check_default.py` は効かない。`python check_default.py ENOMOTO_LU_REFAC_BAL=0` と書く)。
+外した環境変数は、始めに名前と値を標準エラーに出す (2026-11-27、黙って無視しないように)。
+2026-11-25: POLISH_STRICT=2 + POLISH_WARM=d の既定化で mik-250-20-75-4 のノード数が変わった (6333 → 6261、目的値は同じ) ので、
+基準を `ref_default.json` (既定化の後のソースで、この台本で解いた 6 問) に取り替えた。前の基準は `--old` で使う
+(`ENOMOTO_MIP_POLISH_STRICT=0 ENOMOTO_MIP_POLISH_WARM=0` を付けると前の基準と全部一致する)。
+2026-11-25 (2 回目): `ENOMOTO_MIP_GLOBALFIX=abc` の既定化で mik-250-20-75-4 のノード数が変わった (6261 → 6157、目的値は同じ。2 回解いて同じ) ので、
+`ref_default.json` を書き直した。`ENOMOTO_MIP_GLOBALFIX=0` を引数で渡すと前の基準 (6261) と全部一致する (analysis/globalfix_20261124 5 節)。
+2026-11-25 (3 回目): `ENOMOTO_MIP_OBJ_PROP=1` + `ENOMOTO_MIP_OBJ_PROP_INT=1` の既定化で mik-250-20-75-4 (6157 → 5856)・markshare_4_0 (236024 → 272319) の
+ノード数が変わった (目的値は同じ。2 回解いて同じ) ので、`ref_default.json` を書き直した。`ENOMOTO_MIP_OBJ_PROP=0` を引数で渡すと 2 回目の基準と全部一致する
+(analysis/objprop_20261124 6 節)。
+2026-11-26: `ENOMOTO_MIP_POLISH_FINAL` (研磨は返す前の 1 回だけ = `POLISH_WARM=e` + `ROOTPAR_PH=gj`) の既定化で mik-250-20-75-4 のノード数が変わった
+(5856 → 6277、目的値は同じ。2 回解いて同じ) ので、`ref_default.json` を書き直した。`ENOMOTO_MIP_POLISH_FINAL=0` を引数で渡すと前の基準と全部一致する
+(analysis/rootpar_ph_20261126 の 5.11 節)。
+2026-11-27: `ENOMOTO_MIP_PATHH_SLACK=1` の既定化で exp-1-500-5-5 (7 → 5)・qnet1 (3 → 4)・mik-250-20-75-4 (6277 → 3703) のノード数が変わった
+(目的値は同じ。2 回解いて同じ) ので、`ref_default.json` を書き直した。`ENOMOTO_MIP_PATHH_SLACK=0` を引数で渡すと前の基準と全部一致する
+(analysis/rootbound_20261126 5 節)。
+2026-11-27 (2 回目): `ENOMOTO_MIP_ALNS=1b` (alnsc の形) の既定化で mik-250-20-75-4 (3703 → 3657)・markshare_4_0 (272319 → 248404) のノード数が変わった
+(目的値は同じ。2 回解いて同じ) ので、`ref_default.json` を書き直した。`ENOMOTO_MIP_ALNS=0` を引数で渡すと前の基準と全部一致する
+(analysis/alns_20261126 10 節)。
+2026-11-27 (3 回目): `ENOMOTO_LU_REFAC_BAL=k` (再分解を分解と求解の手間の釣り合いで決める) の既定化で exp-1-500-5-5 (5 → 9)・mik-250-20-75-4 (3657 → 3937)・
+markshare_4_0 (248404 → 240417) のノード数が変わった (目的値は同じ。2 回解いて同じ) ので、`ref_default.json` を書き直した。`ENOMOTO_LU_REFAC_BAL=0` を引数で渡すと
+前の基準と全部一致する (analysis/lpgap_20261126 9.10 節)。
+2026-11-27 (4 回目): `ENOMOTO_MIP_PRR_TIGHT=o` の既定化では 6 問とも基準と一致した (道筋が変わらない) ので、`ref_default.json` は書き直していない
+(analysis/rootbound_20261126 6 節)。
+2026-11-28: `ENOMOTO_MIP_DUALEQ=1` の既定化でも 6 問とも基準と一致した (6 問の前処理で等式にする行がない) ので、`ref_default.json` は書き直していない
+(analysis/dualeq2_20261127 6 節)。
+2026-11-28 (2 回目): `ENOMOTO_MIP_RSTLOOSE=tpci` の既定化で mik-250-20-75-4 のノード数が変わった (3937 → 3287、目的値は同じ。2 回解いて同じ) ので、
+`ref_default.json` を書き直した。`ENOMOTO_MIP_RSTLOOSE=0` を引数で渡すと前の基準と全部一致する (analysis/rootrestart_20261126 10 節)。
+2026-11-28 (3 回目): `ENOMOTO_MIP_ENUM_ADAPT=1st`・`ENOMOTO_MIP_NODEROWS_ADAPT=r0k23p`・`ENOMOTO_MIP_NRA_SHARE=1` の既定化で mik-250-20-75-4
+(3287 → 3277)・markshare_4_0 (240417 → 265575) のノード数が変わった (目的値は同じ。2 回解いて同じ) ので、`ref_default.json` を書き直した。
+`ENOMOTO_MIP_ENUM_ADAPT=0 ENOMOTO_MIP_NODEROWS_ADAPT=0 ENOMOTO_MIP_NRA_SHARE=0` を引数で渡すと前の基準と全部一致する (analysis/base1_20261128 8 節)。
+2026-11-29: `ENOMOTO_MIP_RESTORE_MAP=b` + `ENOMOTO_MIP_HL2_D2=r` (待ち行列のノードの保存した基底で効いていて外されたカットを足し直し、保存した基底を
+そのまま置く) の既定化で mik-250-20-75-4 (3277 → 5065)・markshare_4_0 (265575 → 255209) のノード数が変わった (目的値は同じ。2 回解いて同じ) ので、
+`ref_default.json` を書き直した。`ENOMOTO_MIP_RESTORE_MAP=0` を引数で渡すと前の基準と全部一致する (analysis/nodewarm_20261129)。
+2026-11-30: `ENOMOTO_MIP_ALNS=1bi` (1 スレッドの ALNS の予算を経過の差分ごとに積む) + `ENOMOTO_MIP_NRA_K2Y=1` の既定化で mik-250-20-75-4 のノード数が変わった
+(5065 → 5017、目的値は同じ。2 回解いて同じ) ので、`ref_default.json` を書き直した。`ENOMOTO_MIP_ALNS=1b` を引数で渡すと前の基準と全部一致する
+(`NRA_K2Y` は 6 問の道筋を変えない。analysis/whyoff_20261130 6 節)。
+2026-11-30 (2 回目): `ENOMOTO_MIP_DEGEN_BRANCH=l` の既定化で markshare_4_0 のノード数が変わった (255209 → 216850、目的値は同じ。2 回解いて同じ) ので、
+`ref_default.json` を書き直した。`ENOMOTO_MIP_DEGEN_BRANCH=0` を引数で渡すと前の基準と全部一致する (analysis/degenbr_20261130 7 節)。
+2026-12-01: `ENOMOTO_MIP_NODEROWS_ADAPT=r0k23pu` (外した行の戻り方で外す強さを決める `u`) の既定化で mik-250-20-75-4 のノード数が変わった
+(5017 → 3969、目的値は同じ。2 回解いて同じ) ので、`ref_default.json` を書き直した。`ENOMOTO_MIP_NODEROWS_ADAPT=r0k23p` を引数で渡すと前の基準と
+全部一致する (analysis/whyoff_20261130 9 節)。
+2026-12-01: `ENOMOTO_MIP_FORCEQ_INT=1` の既定化でも 6 問とも基準と一致した (6 問の前処理で該当する行がない) ので、`ref_default.json` は書き直していない
+(analysis/presaigio_20261201 6 節)。
+2026-12-02: FJ2 の目的の符号の直し (既定、`ENOMOTO_MIP_FJ_OBJSIGN`、正しさの直し) で markshare_4_0 のノード数が変わった (216850 → 331871、目的値は同じ 1。
+2 回解いて同じ) ので、`ref_default.json` を書き直した。FJ2 の解が良くなり (最初の暫定解 2779 → 55)、そこからの木の道筋が変わったもの。
+`ENOMOTO_MIP_FJ_OBJSIGN=0` を引数で渡すと前の基準と全部一致する (analysis/lsboost_20261202 0 節)。
+2026-12-03: `ENOMOTO_MIP_WPROD` (分枝の得点の積を重み付き幾何平均 min^0.4·max^0.6 に) の既定化で qnet1 (4 → 23)・mik-250-20-75-4 (3969 → 4129)・
+markshare_4_0 (331871 → 423181) のノード数が変わった (目的値は同じ。2 回解いて同じ) ので、`ref_default.json` を書き直した。`ENOMOTO_MIP_WPROD=0` を引数で渡すと
+前の基準と全部一致する (analysis/survey_20261202 7 節)。
+2026-12-03: `ENOMOTO_MIP_PREMARG=rdg` + `ENOMOTO_MIP_FACEEFF=1` (前処理の打ち切りと面の頂点の分離の効率の判定、P の candp の `pre`) の既定化でも (WPROD の既定化の後の基準と)
+6 問とも一致した (6 問の前処理で打ち切る段がなく、根の面の頂点の分離の判定も道筋を変えない) ので、`ref_default.json` は書き直していない
+(analysis/longpre_20261202 5 節)。
+2026-12-03: 既定の候補 cand4 (`ENOMOTO_MIP_DEPDROP=s`・`ENOMOTO_MIP_ROWDOM=1`・`ENOMOTO_MIP_GFRST=1`・`ENOMOTO_MIP_VB_RELAX=1`) の既定化で
+exp-1-500-5-5 (9 → 1)・qnet1 (23 → 12、WPROD・PREMARG・FACEEFF の既定化の後) のノード数が変わった (目的値は同じ。2 回解いて同じ) ので、`ref_default.json` を書き直した。4 つとも `=0` を
+引数で渡すと前の基準と全部一致する (analysis/candabl_20261202 4 節)。
+2026-12-04: ROWDOM の止め方 (analysis/rowdom_mem_20261203 5 節。DEPEQ の密 QR と同じく、見込みの秒が前処理の残りを越えるか、得の上限 ÷ 見込みの手間 が
+前処理の限界の効率を下回るなら始めない) で、qnet1 (12 → 10) のノード数が変わった (目的値は同じ。2 回解いて同じ) ので、`ref_default.json` を書き直した。
+qnet1 の最初の求解で ROWDOM が効率の比べで始まらず、前の形なら外していた 6 側を外さなくなったもの (親の判断 (a)、道筋の違い)。
+2026-12-04 (2 回目): candp2 の all (`ENOMOTO_MIP_OBJSTEP_DEC=1`・`OBJINT=hfcldr`・`WAITPRUNE=1`・`GAP1=uw`・`ALNS_TREE0=1`・`SUBFIX_SAME=1`・
+`G5SEQ_SCALE_CAP=1`・`RHBUDGET_SUB=1`・`VBCLQ=eg`・`LSBOOST=o`・`COMPSPLIT=1f`) の既定化で mik-250-20-75-4 (4129 → 3615)・markshare_4_0 (423181 → 208456)
+のノード数が変わった (目的値は同じ。2 回解いて同じ) ので、`ref_default.json` を書き直した。主に GAP1 の `w` (両方) と LSBOOST の `o` (markshare)。
+11 個を前の値 (`OBJSTEP_DEC=0 OBJINT=hfc WAITPRUNE=0 GAP1=u ALNS_TREE0=0 SUBFIX_SAME=0 G5SEQ_SCALE_CAP=0 RHBUDGET_SUB=0 VBCLQ=e LSBOOST=0 COMPSPLIT=1`、
+どれも `ENOMOTO_MIP_` を付ける) で引数に渡すと前の基準と全部一致する (analysis/candp2_20261203 7 節)。
+`--save` で今の結果を `ref_default.json` に書く (既定の道筋を変えたときだけ。理由をここに書き足す)。
+2026-12-04: `ENOMOTO_MIP_CUTSEL_PROBE_WORK=1` (カットの選び方の試しを手間で数え、伸びそのもので比べる。B1) の既定化で exp-1-500-5-5 のノード数が変わった
+(1 → 0、目的値は同じ。2 回解いて同じ) ので、`ref_default.json` を書き直した。`ENOMOTO_MIP_CUTSEL_PROBE_WORK=0` を引数で渡すと前の基準と全部一致する
+(同じ日の FEAS_EARLY_SPLIT・BG_DETERM_WAITCUT・PROBE_SEQ は 1 スレッドの道を変えない。analysis/speedup_20261204 7 節)。
+2026-12-04 (2 回目): `ENOMOTO_MIP_LCGBANK=pi` の既定化では 6 問とも基準と一致した (道筋が変わらない。`=0` でも一致) ので、`ref_default.json` は書き直していない
+(analysis/lcg_20261202 26 節)。
+2026-12-04 (3 回目): `ENOMOTO_MIP_LSBOOST` の既定 `o` → `od` (Local-MIP の重み上げの DDFW の寄付) の既定化でも 6 問とも基準と一致した
+(`=o` でも一致) ので、`ref_default.json` は書き直していない (analysis/lsboost_20261202 14 節)。
+2026-12-06: `ENOMOTO_MIP_GAP1_FFADAPT=e` の既定化と `ENOMOTO_MIP_VBCLQ` の既定 `eg` → `e` でも 6 問とも基準と一致した
+(道筋が変わらない) ので、`ref_default.json` は書き直していない (analysis/regress_20261205 の ff_adapt.md 6 節)。
+2026-12-06 (2 回目): `ENOMOTO_MIP_LCGBANK` の既定 `pi` → `pieqo` でも 6 問とも基準と一致した (道筋が変わらない) ので、`ref_default.json` は書き直していない
+(analysis/lcg_20261202 40 節)。
+2026-12-06 (2 回目): `ENOMOTO_MIP_IMPLBD_CLQ`・`ENOMOTO_MIP_TREE0DROP` の既定化でも 6 問とも基準と一致した (道筋が変わらない) ので、
+`ref_default.json` は書き直していない (analysis/clqp_20261206)。
+2026-12-06 (3 回目): `ENOMOTO_MIP_SYMFAST=r` (対称性の検出の最初の細分化を分割の細分化の形に) の既定化でも 6 問とも基準と一致した
+(分割が同じなので道筋が変わらない)。`ref_default.json` は書き直していない (analysis/symprof_20261206)。
+2026-12-06 (4 回目): `ENOMOTO_MIP_SYMFAST` の既定 `r` → `rp` (探りと深い探索を分割の構造の上で) でも 6 問とも基準と一致した。
+`ref_default.json` は書き直していない (analysis/symprof_20261206 の 5 節)。
+2026-12-10: `ENOMOTO_MIP_CONFBUMP=b` (衝突の点数の 1 回の上げ幅を説明の長さで割る) の既定化で mik-250-20-75-4 (3615 → 3829)・markshare_4_0
+(208456 → 365903) のノード数が変わった (目的値は同じ。2 回解いて同じ) ので、`ref_default.json` を書き直した。`ENOMOTO_MIP_CONFBUMP=0` を引数で渡すと
+前の基準と全部一致する (analysis/cwrefit_20261210 6 節)。
+2026-12-10: 根の周りの既定化 (`ENOMOTO_MIP_PRELCG=APQJUK`・`ENOMOTO_MIP_ROOTLCG=lo`。`ROOTRESTART2=me`・`ROOTLPP=twx` は保留、
+親の依頼・利用者の承認、analysis/prelcgeff_20261209) で exp-1-500-5-5 (0 → 5)・qnet1 (10 → 5)・mik-250-20-75-4 (3829 → 6931) のノード数が変わった
+(目的値は同じ。2 回解いて同じ) ので、`ref_default.json` を書き直した。2 つとも `=0` を引数で渡すと、merge した相手の先端 (ec921e797) と同じく
+mik-250-20-75-4 だけ 3801 (基準 3829、相手の先端そのものでも 3801。根の既定化の前からのずれ) で、ほかは一致する。merge の後の数は mik-250-20-75-4 6931。
+2026-12-11: `ENOMOTO_MIP_LCGBANK=pieqo6R` (r3 + LCG 由来の印のノード単位の手柄と、窓の効率で戻す倍々の試し直し) の既定化で mik-250-20-75-4
+(6931 → 6173) のノード数が変わった (目的値は同じ。2 回解いて同じ) ので、`ref_default.json` を書き直した。`ENOMOTO_MIP_LCGBANK=pieqo` を引数で渡すと
+前の基準と全部一致する (analysis/lcgbank1t_20261210)。
+3801 の出どころ (2026-12-11 に切り分け): HIGHSFIX 2 組目 (56f7d1301) と CONFBUMP=b (672ce4533) が別々に基準を取ったための重なり。根の 3 つを `=0` にした上で、
+HIGHSFIX 2 組目の `ENOMOTO_T_DOMCOL_WORST_ABS`・`ENOMOTO_T_POLISH_NEED`・`ENOMOTO_T_MIP_ORIGCHK`・`ENOMOTO_T_MIP_INTNODE_BRANCH` を `=0` で 3829 (CONFBUMP の基準)、
+`ENOMOTO_MIP_CONFBUMP=0` で 3621 (HIGHSFIX 2 組目の報告の数)、両方で 3615。HOTFIX4 (ビットで同じの直し) は関わらない。
+2026-12-11: `ENOMOTO_MIP_ROOTLPP=twx` の既定化 (根の周りの既定化の続き、親の依頼・利用者の承認) で exp-1-500-5-5 (5 → 0)・qnet1 (5 → 4)・
+mik-250-20-75-4 (6931 → 3801、merge した LCGBANK=pieqo6R の既定化の後では 6173 → 4171) のノード数が変わった (目的値は同じ。2 回解いて同じ) ので、`ref_default.json` を書き直した。`ENOMOTO_MIP_ROOTLPP=0` を
+引数で渡すと前の基準と全部一致する (analysis/rootdef_20261210)。
+2026-12-11: `ENOMOTO_MIP_RLPPU=a` の既定化 (HEAD5 の依頼・利用者の判断「中立なら入れる」) で qnet1 のノード数が 4 → 1 に変わった
+(目的値は同じ。2 回解いて同じ) ので、`ref_default.json` を書き直した。`ENOMOTO_MIP_RLPPU=0` を引数で渡すと前の基準と全部一致する
+(analysis/rootlpp_20261209 10 節)。
+"""
+import json, os, subprocess, sys
+from pathlib import Path
+D = Path(__file__).resolve().parent
+WT = D.parents[1]
+sys.path.insert(0, str(WT / "scripts"))
+import run_miplib_benchmark as rb  # noqa: E402
+OLD = "--old" in sys.argv
+SAVE = "--save" in sys.argv
+REF = {}
+for l in open(D.parent / "losses_20261123" / "res_pgocheck.jsonl"):
+    r = json.loads(l)
+    if r["ver"] == "lto_v3" and r["rep"] == 0:
+        REF[r["problem"]] = r["result"]
+if not OLD and (D / "ref_default.json").exists():
+    REF = {p: v for p, v in json.loads((D / "ref_default.json").read_text())["results"].items()}
+extra = dict(a.split("=", 1) for a in sys.argv[1:] if not a.startswith("--"))
+dropped = sorted(k for k in os.environ if k.startswith("ENOMOTO_"))
+if dropped:
+    print("check_default: 環境変数 " + " ".join(f"{k}={os.environ[k]}" for k in dropped) + " は無視した。設定は引数で渡すこと"
+          + " (例: python check_default.py ENOMOTO_LU_REFAC_BAL=0)", file=sys.stderr, flush=True)
+got = {}
+bad = []
+for p, ref in REF.items():
+    mps = rb.fetch(p, WT / ".miplib_cache")
+    env = {k: v for k, v in os.environ.items() if not k.startswith("ENOMOTO_")}
+    env.update({"ENOMOTO_MIP_THREADS": "1", "ENOMOTO_T_MIP_SEED": "1", **extra})
+    out = subprocess.run([sys.executable, str(WT / "scripts/run_miplib_benchmark.py"), "--worker-ours", str(mps), "--time-limit", "200", "--threads", "1"],
+                         cwd=WT, env=env, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True).stdout
+    res = json.loads([l for l in out.splitlines() if l.startswith("{")][-1])
+    got[p] = {k: res[k] for k in ("status", "nodes", "objective")}
+    ok = res["status"] == ref["status"] and res["nodes"] == ref["nodes"] and abs((res["objective"] or 0) - (ref["objective"] or 0)) <= 1e-6 * max(1, abs(ref["objective"] or 0))
+    print(f"{p}: {res['status']} ノード {res['nodes']} 目的値 {res['objective']} ({res['time']:.1f} 秒) / 基準 {ref['status']} {ref['nodes']} {ref['objective']} → {'一致' if ok else '違う'}", flush=True)
+    if not ok: bad.append(p)
+print("全部一致 (既定の道筋は基準と同じ)" if not bad else f"違う問題: {bad}")
+if SAVE:
+    (D / "ref_default.json").write_text(json.dumps({"note": "既定の 1 スレッド・種 1 の結果 (最後の書き直しは check_default.py の説明の最後の日付)。check_default.py --save で作った", "results": got}, ensure_ascii=False, indent=1) + "\n")
+    print("ref_default.json に書いた")

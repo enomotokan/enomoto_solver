@@ -21,10 +21,12 @@
 //! `ENOMOTO_MIP_LOCALMIP_PAIR` (試作): 違反行を満たす列 `j` の tight move が別の行 `r` を新たに破るとき、`r` を元に戻す
 //! 2 本目の列 `k` (`r` に現れ、違反行には現れない) を同時に動かす組の手も候補に入れる (1 列ずつの探索では抜けられない形への手当て)。
 
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use super::problem::MipProblem;
+use super::lsboost;
 
+mod contlp;
 mod swap;
 
 const TOL: f64 = 1e-6;
@@ -71,6 +73,14 @@ struct St<'a> {
     tier2: bool,
     /// 列ごとに最後に動かした手数 (age、`ENOMOTO_MIP_LMIP3` の `a` で同点を崩すのに使う)
     last: Vec<u64>,
+    /// lift の掃引で見た非零の数 (手の数に入らない重い部分。[`LocalMip::work_cap`] の数えに使う)
+    lift_work: u64,
+    /// 列の走査 ([`St::for_col`]、手のスコアなど) で見た非零の数 (試作 `ENOMOTO_MIP_LMIP_SCORE_TICKS` の手間の数えに使う)
+    col_work: std::cell::Cell<u64>,
+    /// 試作 `ENOMOTO_MIP_LSBOOST` の `r`: この回の違反の最良点 (チェックポイント) からの手の記録 (列, 前の値)。
+    /// [`St::apply`] が積み、違反の最良が更新されたら空にする。チェックポイントへ戻すときは逆順に戻す
+    undo: Vec<(u32, f64)>,
+    undo_on: bool,
 }
 
 impl ChainView for St<'_> {
@@ -157,18 +167,7 @@ impl St<'_> {
 
     fn set_viol(&mut self, r: usize) {
         let v = self.viol_at(r, self.act[r]) > 0.0;
-        if v && self.vpos[r] == usize::MAX {
-            self.vpos[r] = self.vset.len();
-            self.vset.push(r);
-        } else if !v && self.vpos[r] != usize::MAX {
-            let k = self.vpos[r];
-            let last = *self.vset.last().unwrap();
-            self.vset.swap_remove(k);
-            if last != r {
-                self.vpos[last] = k;
-            }
-            self.vpos[r] = usize::MAX;
-        }
+        super::idxset::set_member(&mut self.vset, &mut self.vpos, r, v);
     }
 
     fn reset(&mut self) {
@@ -187,6 +186,7 @@ impl St<'_> {
 
     /// 列 j の (行, 係数) を目的の行を含めて回す
     fn for_col(&self, j: usize, mut f: impl FnMut(usize, f64)) {
+        self.col_work.set(self.col_work.get() + self.p.cols[j].len() as u64 + 1);
         for &(r, b) in &self.p.cols[j] {
             f(r, b);
         }
@@ -311,6 +311,56 @@ impl St<'_> {
         s
     }
 
+    /// 何本かの列をまとめて動かす手 (列, 新しい値) のスコア ([`St::score2`] の一般形)
+    fn score_multi(&self, mv: &[(usize, f64)], buf: &mut Vec<(usize, f64)>) -> f64 {
+        buf.clear();
+        for &(j, v) in mv {
+            let d = v - self.x[j];
+            self.for_col(j, |r, b| buf.push((r, b * d)));
+        }
+        buf.sort_unstable_by_key(|t| t.0);
+        let mut s = 0.0;
+        let mut q = 0;
+        while q < buf.len() {
+            let r = buf[q].0;
+            let mut delta = 0.0;
+            while q < buf.len() && buf[q].0 == r {
+                delta += buf[q].1;
+                q += 1;
+            }
+            if self.tier2 {
+                s += self.contrib_t2(r, delta);
+                continue;
+            }
+            let before = self.viol_at(r, self.act[r]);
+            let after = self.viol_at(r, self.act[r] + delta);
+            if after < before - 1e-12 {
+                s += self.w[r];
+            } else if after > before + 1e-12 {
+                s -= self.w[r];
+            }
+        }
+        s
+    }
+
+    /// 試作 `ENOMOTO_MIP_LSBOOST` の `b` (cuOpt の robust bonus): 列 j を d だけ動かすとき、行 (目的の行を除く) が「余裕が許容誤差を
+    /// 超えて満たされる」状態に入れば +w、出れば −w を足したもの。手の比べの同点を崩すのにだけ使う
+    fn robust(&self, j: usize, d: f64) -> f64 {
+        self.col_work.set(self.col_work.get() + self.p.cols[j].len() as u64);
+        let mut s = 0.0;
+        for &(r, b) in &self.p.cols[j] {
+            let (l, u) = self.bounds(r);
+            let strict = |a: f64| (u == f64::INFINITY || a < u - TOL) && (l == f64::NEG_INFINITY || a > l + TOL);
+            let (sb, sa) = (strict(self.act[r]), strict(self.act[r] + b * d));
+            if sa && !sb {
+                s += self.w[r];
+            } else if sb && !sa {
+                s -= self.w[r];
+            }
+        }
+        s
+    }
+
     fn breakthrough(&self, j: usize, d: f64) -> bool {
         self.obj_up.is_finite() && self.act[self.p.m] + self.p.cost[j] * d <= self.obj_up + TOL
     }
@@ -319,6 +369,9 @@ impl St<'_> {
         let d = v - self.x[j];
         if d == 0.0 {
             return;
+        }
+        if self.undo_on {
+            self.undo.push((j as u32, self.x[j]));
         }
         self.x[j] = v;
         self.moves += 1;
@@ -346,6 +399,23 @@ impl St<'_> {
 
     /// 連鎖の手 ([`chain_move`]) を、向きで数えるスコアで作る。
     fn chain_move(&mut self, i: usize, max_depth: usize, max_cand: usize, set_of: &[Vec<u32>], abort: &dyn Fn() -> bool) -> Option<(f64, Vec<(usize, f64)>)> {
+        // 確かめ用 (`ENOMOTO_MIP_CHAIN_CHECK`、既定では使わない): 今までの形と `h` の形を同じ乱数の状態から呼び、同じ手・同じ乱数の進みかを確かめる
+        if env_str!("ENOMOTO_MIP_CHAIN_CHECK").is_some() {
+            let (rng0, cw0) = (self.rng, self.col_work.get());
+            let a = chain_move_hash(self, i, max_depth, max_cand, set_of, abort);
+            let rng_a = self.rng;
+            self.rng = rng0;
+            self.col_work.set(cw0);
+            let b = chain_move_fast(self, i, max_depth, max_cand, set_of, abort);
+            if rng_a != self.rng || a != b {
+                let f = |x: &Option<(f64, Vec<(usize, f64)>, u64)>| x.as_ref().map(|(sc, mv, e)| (*sc, mv.len(), *e, mv.iter().take(4).copied().collect::<Vec<_>>()));
+                eprintln!("MIP:   [localmip] chain check: differ (rng same {}, aborted now {}) hash {:?} fast {:?}", rng_a == self.rng, abort(), f(&a), f(&b));
+                CHAIN_DIFF.with(|c| c.set(c.get() + 1));
+            } else {
+                CHAIN_SAME.with(|c| c.set(c.get() + 1));
+            }
+            return b.map(|(sc, mv, _)| (sc, mv));
+        }
         chain_move(self, i, max_depth, max_cand, set_of, abort).map(|(sc, mv, _)| (sc, mv))
     }
 
@@ -363,6 +433,7 @@ impl St<'_> {
                 continue;
             }
             let (mut dl, mut du) = (self.lo[j] - self.x[j], self.up[j] - self.x[j]);
+            self.lift_work += self.p.cols[j].len() as u64 + 1;
             for &(r, b) in &self.p.cols[j] {
                 let (l, u) = (self.p.row_lo[r], self.p.row_up[r]);
                 let (sl, su) = (l - self.act[r], u - self.act[r]);
@@ -478,6 +549,18 @@ pub(super) struct LocalMip<'a> {
     c1: Cand1,
     /// `ENOMOTO_MIP_LMIP_SWAP` (試作) の集合分割の行の索引 (最初の `run` で作る。外側の None = まだ作っていない)
     swap: Option<Option<swap::SwapIdx>>,
+    /// 試作 `ENOMOTO_MIP_OBJTARGET` の `l`: 目的の行の上限を暫定解のすぐ下でなく T = U − α (U − L) に置く α
+    /// (0 なら既定と同じ)。最後の改善から `ENOMOTO_T_MIP_OBJTARGET_STEPS` 手よくならなければ半分にする
+    ot_alpha: f64,
+    /// 最後に暫定解が良くなってからの手の数 ([`Self::ot_alpha`] を下げる判定)
+    ot_since: u64,
+    /// 手の数の上限 (`run` の累計の手 `step`。既定は無制限。試作 `ENOMOTO_MIP_TPRE` の `pl` が使う)
+    pub step_cap: u64,
+    /// 手間の上限 (手の数 × 1 手の見当の手間 + lift の掃引で見た非零の数。既定は無制限。`pl` が使う。手の数だけでは、実行可能な点で毎回回る
+    /// lift の掃引が重い問題 (10teams: 15 秒で 2.7 万手) で止まらなかった)
+    pub work_cap: u64,
+    /// `ENOMOTO_MIP_LMIP_CONTLP` (2026-12-02 から既定 `1`、`0` で切る) ([`contlp`]): 実行可能な点の連続の列を、整数を固定した LP で決め直す
+    clp: Option<contlp::ContLp>,
 }
 
 /// `ENOMOTO_MIP_LMIP1_CAND` (試作) の候補集めの作業域: 本家 v2 の `explore_unsat_mtm_bm` に合わせ、違反行を重複なしに
@@ -502,6 +585,17 @@ struct Cand1 {
 }
 
 impl<'a> LocalMip<'a> {
+    /// 試作 `ENOMOTO_MIP_LMIP_SCORE_TICKS` (analysis/workcount_20261125): ここまでの仕事の量。1 手の見当 `step_work` × 手数に、列の走査で実際に見た非零
+    /// ([`St::for_col`]) と lift の掃引で見た非零を足したもの (`run` の `work_cap` の判定と同じ数え)
+    /// 今の点と、その点の違反行の数 (目的の行を含む)。試作 `ENOMOTO_MIP_BLOCKLNS` ([`super::blocklns`]) が違反の少ない割り当てを出発点に使う
+    pub(super) fn point(&self) -> (&[f64], usize) {
+        (&self.s.x, self.s.vset.len())
+    }
+
+    pub fn real_work(&self, step_work: u64) -> u64 {
+        self.step.saturating_mul(step_work).saturating_add(self.s.col_work.get()).saturating_add(self.s.lift_work)
+    }
+
     /// 列の境界 `lo`/`up` で、各列の下限から始める。整数列の境界が空なら `None`
     pub(super) fn new(p: &'a MipProblem, lo: &[f64], up: &[f64], seed: u64, chain: bool) -> Option<Self> {
         let (n, m) = (p.n, p.m);
@@ -521,7 +615,7 @@ impl<'a> LocalMip<'a> {
         }
         let start: Vec<f64> = (0..n).map(|j| if lb[j].is_finite() { lb[j] } else if ub[j].is_finite() { ub[j] } else { 0.0 }).collect();
         let obj_cols: Vec<(usize, f64)> = (0..n).filter(|&j| p.cost[j] != 0.0).map(|j| (j, p.cost[j])).collect();
-        let mut s = St { p, lo: lb, up: ub, x: start.clone(), act: vec![0.0; m + 1], w: vec![1.0; m + 1], obj_up: f64::INFINITY, vset: Vec::new(), vpos: vec![usize::MAX; m + 1], tabu: vec![[0, 0]; n], rng: seed | 1, obj_cols, moves: 0, lift_d: Vec::new(), lift_at: u64::MAX, lift_mark: Vec::new(), tier2: false, last: vec![0; n] };
+        let mut s = St { p, lo: lb, up: ub, x: start.clone(), act: vec![0.0; m + 1], w: vec![1.0; m + 1], obj_up: f64::INFINITY, vset: Vec::new(), vpos: vec![usize::MAX; m + 1], tabu: vec![[0, 0]; n], rng: seed | 1, obj_cols, moves: 0, lift_d: Vec::new(), lift_at: u64::MAX, lift_mark: Vec::new(), tier2: false, last: vec![0; n], lift_work: 0, col_work: std::cell::Cell::new(0), undo: Vec::new(), undo_on: lsboost('r') };
         s.reset();
         let set_of = if chain { set_rows(p, &s.lo, &s.up) } else { Vec::new() };
         Some(LocalMip {
@@ -543,6 +637,11 @@ impl<'a> LocalMip<'a> {
             done: false,
             c1: Cand1::default(),
             swap: None,
+            ot_alpha: if super::objtarget('l') { tunable!("ENOMOTO_T_MIP_OBJTARGET_ALPHA", 0.5, f64) } else { 0.0 },
+            ot_since: 0,
+            step_cap: u64::MAX,
+            work_cap: u64::MAX,
+            clp: contlp::ContLp::new(p, lo, up),
         })
     }
 
@@ -553,8 +652,45 @@ impl<'a> LocalMip<'a> {
         let v: Vec<f64> = (0..p.n).map(|j| if p.is_int[j] { x[j].round() } else { x[j] }.clamp(self.s.lo[j], self.s.up[j])).collect();
         self.s.x = v.clone();
         self.start = v;
+        self.s.undo.clear();
         self.s.reset();
         self.s.vset.len()
+    }
+
+    /// 試作 `ENOMOTO_MIP_LSUNIFY` ([`super::lsunify`]): 今の点
+    pub(super) fn x(&self) -> &[f64] {
+        &self.s.x
+    }
+
+    /// 試作 `ENOMOTO_MIP_LSUNIFY`: 外 (FJ の腕) で動いた列の値を当てる (境界に収める。同じ値なら何もしない)。手を当てたのと同じに
+    /// 活動量・違反の集合・タブーを直す (手間は列の長さ)
+    pub(super) fn set_values(&mut self, ch: &[(usize, f64)]) {
+        for &(j, v) in ch {
+            let v = v.clamp(self.s.lo[j], self.s.up[j]);
+            if v != self.s.x[j] {
+                self.s.apply(j, v, self.step);
+            }
+        }
+    }
+
+    /// 試作 `ENOMOTO_MIP_LSUNIFY`: 問題の行 `r` の重み
+    pub(super) fn row_weight(&self, r: usize) -> f64 {
+        self.s.w[r]
+    }
+
+    /// 試作 `ENOMOTO_MIP_LSUNIFY`: 問題の行 `r` の重みを `dw` 増やす (FJ の腕で上がった分を分け合う)
+    pub(super) fn add_row_weight(&mut self, r: usize, dw: f64) {
+        self.s.w[r] += dw;
+    }
+
+    /// 試作 `ENOMOTO_MIP_LSUNIFY`: 今の点の違反の量の和 (問題の行ごとに `scale[r]` を掛ける。目的の行は数えない)
+    pub(super) fn scaled_violation(&self, scale: &[f64]) -> f64 {
+        (0..self.s.p.m).map(|r| self.s.viol_at(r, self.s.act[r]) * scale[r]).sum()
+    }
+
+    /// やり直し (restart) の回数
+    pub(super) fn restarts(&self) -> u64 {
+        self.restarts
     }
 
     /// 目的値の最良
@@ -577,6 +713,7 @@ impl<'a> LocalMip<'a> {
         self.res.best = Some(x.to_vec());
         self.s.x = x.iter().enumerate().map(|(j, &v)| v.clamp(self.s.lo[j], self.s.up[j])).collect();
         self.s.obj_up = f64::INFINITY;
+        self.s.undo.clear();
         self.s.reset();
         self.since_improve = 0;
         self.round_best = usize::MAX;
@@ -598,6 +735,7 @@ impl<'a> LocalMip<'a> {
         }
         self.s.x = x.iter().enumerate().map(|(j, &v)| v.clamp(self.s.lo[j], self.s.up[j])).collect();
         self.s.obj_up = z - super::heuristics::ls_obj_step_pub(p, z);
+        self.s.undo.clear();
         self.s.reset();
         self.since_improve = 0;
         self.round_best = usize::MAX;
@@ -609,6 +747,25 @@ impl<'a> LocalMip<'a> {
     pub(super) fn run(&mut self, t_end: Instant, stop: Option<&std::sync::atomic::AtomicBool>, on_sol: &dyn Fn(&[f64])) {
         // 試作 `ENOMOTO_MIP_TICKS` の `j` ([`crate::ticks::vclock`]): 終わりを手間で数える (`t_end` までの秒を同じ量の手間にする)
         let tk_end = crate::ticks::vclock().then(|| crate::ticks::total() + t_end.saturating_duration_since(Instant::now()).as_secs_f64() * 1e9);
+        self.run_to(t_end, tk_end, stop, on_sol);
+    }
+
+    /// `secs` 秒 (か `stop` が立つまで) 探す。[`crate::ticks::vclock`] なら `secs` をそのまま手間 (× 1e9) にする (壁時計を挟まないので、
+    /// 止まる点が手間だけで決まる。試作 `ENOMOTO_MIP_HYBRID` の `k`)
+    pub(super) fn run_secs(&mut self, secs: f64, stop: Option<&std::sync::atomic::AtomicBool>, on_sol: &dyn Fn(&[f64])) {
+        let secs = secs.clamp(0.0, 1e9);
+        let tk_end = crate::ticks::vclock().then(|| crate::ticks::total() + secs * 1e9);
+        self.run_to(Instant::now() + std::time::Duration::from_secs_f64(secs), tk_end, stop, on_sol);
+    }
+
+    /// 試作 `ENOMOTO_MIP_LSUNIFY` の `r` ([`super::lsunify`]): 手間 ([`crate::ticks::total`]) を `work` だけ使うまで (か `stop` まで) 探す。
+    /// 壁時計を見ないので、止まる点は手間だけで決まる (1 スレッドの決定性を保つ)
+    pub(super) fn run_work(&mut self, work: f64, stop: Option<&std::sync::atomic::AtomicBool>, on_sol: &dyn Fn(&[f64])) {
+        let tk_end = crate::ticks::total() + work.max(0.0);
+        self.run_to(Instant::now() + std::time::Duration::from_secs(86_400), Some(tk_end), stop, on_sol);
+    }
+
+    fn run_to(&mut self, t_end: Instant, tk_end: Option<f64>, stop: Option<&std::sync::atomic::AtomicBool>, on_sol: &dyn Fn(&[f64])) {
         let past_end = || match tk_end { Some(e) => crate::ticks::total() >= e, None => Instant::now() >= t_end };
         if self.done {
             return;
@@ -626,6 +783,15 @@ impl<'a> LocalMip<'a> {
         let chain_depth = tunable!("ENOMOTO_T_MIP_LOCALMIP_CHAIN_DEPTH", 32usize, usize);
         let pair_cols = tunable!("ENOMOTO_T_MIP_LOCALMIP_PAIR_COLS", 8usize, usize).max(1);
         let debug = env_str!("ENOMOTO_MIP_LOCALMIP_DEBUG").is_some();
+        // 試作 `ENOMOTO_MIP_LMIP_SCORE_TICKS` (既定では使わない、analysis/comboharm_20261124/app1-1.md): 手間 ([`crate::ticks`]) に、1 手の見当
+        // `step_work` (行・列の平均の長さ x 見る列の数) に加えて、列の走査で実際に見た非零の数 ([`St::for_col`]) を足す。候補の列は違反行の
+        // 非零から選ぶので、選ばれる列の長さの期待は Σ len² / Σ len で、密な列があると平均の長さよりずっと長い (app1-1 は平均 7.4 に対し 429)。
+        // 数えないと手間の期限で止める robust FJ・早めの FJ/Local-MIP (`ENOMOTO_MIP_TICKS` の `f`) で手間が実時間の 1/14 になり、
+        // 上限 3.6 秒が 10 倍の安全網の 36 秒まで回った
+        // [`crate::ticks::tickfill`] の `s` も同じ
+        let score_ticks = env_str!("ENOMOTO_MIP_LMIP_SCORE_TICKS").is_some_and(|v| v != "0") || crate::ticks::tickfill('s');
+        let realticks = env_str!("ENOMOTO_MIP_LMIP_REALTICKS").is_some_and(|v| v != "0");
+        let mut col_counted = self.s.col_work.get();
         // `ENOMOTO_MIP_LMIP2=文字` (試作、既定では使わない。本家 Local-MIP に寄せる): `b` = 暫定解の後、目的の行が違反していれば
         // 目的の全部の列の breakthrough move (目的の行の tight move) を毎回 BMS の候補に入れる (`ENOMOTO_T_MIP_LMIP2_BT_COLS` 本まで、
         // 越えれば抜き取り)、`l` = lift move を最良の 1 手にする (幅は差分更新)、`w` = 目的の行の重みは、違反行が目的の行だけのときに上げる
@@ -649,12 +815,29 @@ impl<'a> LocalMip<'a> {
         let c1_rows = tunable!("ENOMOTO_T_MIP_LMIP1_ROWS", 10usize, usize).max(1);
         let c1_ops = tunable!("ENOMOTO_T_MIP_LMIP1_OPS", 2250usize, usize).max(1);
         let c1_full = tunable!("ENOMOTO_T_MIP_LMIP1_FULL", 4.0, f64);
-        let LocalMip { s, res, start, lift_order, set_of, cand, buf, best_obj: best_obj_r, since_improve: since_r, round_best: round_r, restarts: restarts_r, step: step_r, chain_tries: tries_r, chain, t0, done: done_r, c1, swap } = self;
-        // `ENOMOTO_MIP_LMIP_SWAP` (試作、既定では使わない): 集合分割の行の中で 1 を立てる列を入れ替える組の手を候補に足す ([`swap`])
+        let LocalMip { s, res, start, lift_order, set_of, cand, buf, best_obj: best_obj_r, since_improve: since_r, round_best: round_r, restarts: restarts_r, step: step_r, chain_tries: tries_r, chain, t0, done: done_r, c1, swap, ot_alpha, ot_since, step_cap, work_cap, clp } = self;
+        let step_cap = *step_cap;
+        let work_cap = *work_cap;
+        let ot_steps = tunable!("ENOMOTO_T_MIP_OBJTARGET_STEPS", 20_000u64, u64).max(1);
+        // 目的の行の上限: 既定は「最良 − 刻み」。`OBJTARGET` の `l` で下界 L (根の LP、外側の目的値から定数項を引く) が分かり、最良より下なら
+        // 「最良 − max(刻み, α (最良 − L))」。目標に届かなくても、目的の行のほかを満たす点は解として記録する (下の nviol は目的の行を除く)
+        let ot_up = |best: f64, alpha: f64, ostep: f64, p: &MipProblem| -> f64 {
+            if alpha > 0.0 {
+                if let Some((l, _)) = super::objtarget_bounds() {
+                    let l = l - p.offset;
+                    if l < best {
+                        return best - ostep.max(alpha * (best - l));
+                    }
+                }
+            }
+            best - ostep
+        };
+        // `ENOMOTO_MIP_LMIP_SWAP` (既定で使う。`=0`・`off` で使わない): 集合分割の行の中で 1 を立てる列を入れ替える組の手を候補に足す ([`swap`])
         let swap_rows = tunable!("ENOMOTO_T_MIP_LMIP_SWAP_ROWS", 2usize, usize);
         let (swap_cols, swap_partners) = (tunable!("ENOMOTO_T_MIP_LMIP_SWAP_COLS", 16usize, usize).max(1), tunable!("ENOMOTO_T_MIP_LMIP_SWAP_PARTNERS", 4usize, usize));
         let swap = swap.get_or_insert_with(|| env_def!("ENOMOTO_MIP_LMIP_SWAP", "1").and_then(|_| swap::SwapIdx::build(s)));
         let (chain, t0) = (*chain, *t0);
+        let (robust_tie, ddfw) = (lsboost('b'), lsboost('d'));
         let p = s.p;
         let (n, m) = (p.n, p.m);
         if cand1 && c1.bin_mark.len() != n {
@@ -663,13 +846,71 @@ impl<'a> LocalMip<'a> {
         }
         let (mut best_obj, mut since_improve, mut round_best, mut restarts, mut step, mut chain_tries, mut done) = (*best_obj_r, *since_r, *round_r, *restarts_r, *step_r, *tries_r, false);
         let (start, lift_order, set_of, cand, buf) = (&*start, lift_order, &*set_of, cand, buf);
+        let mut lift_counted = s.lift_work;
+        let mut least_kinds = String::new();
+        // `LSBOOST` の `k`: 強制の等式 (0-1 列だけ、右辺 0、負の係数の列 y が 1 本で残りは正: Σ a x = c y) の y の列。ほかの行は usize::MAX
+        let force_y: Vec<usize> = if lsboost('k') {
+            (0..m)
+                .map(|i| {
+                    let row = &p.rows[i];
+                    if p.row_lo[i] != 0.0 || p.row_up[i] != 0.0 || row.len() < 2 || !row.iter().all(|&(j, _)| p.is_int[j] && s.lo[j] == 0.0 && s.up[j] == 1.0) {
+                        return usize::MAX;
+                    }
+                    let mut neg = row.iter().filter(|e| e.1 < 0.0);
+                    match (neg.next(), neg.next()) {
+                        (Some(&(y, _)), None) => y,
+                        _ => usize::MAX,
+                    }
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let mut multi: Vec<(usize, f64)> = Vec::new();
+        let mut multi_try: Vec<(usize, f64)> = Vec::new();
+        // 診断 (`ENOMOTO_MIP_LOCALMIP_DEBUG`): 手の中の部分ごとの時間
+        let mut tm = [0.0f64; 5];
+        let (mut t_chain, mut n_chain_ok) = (0.0f64, 0u64);
+        let mut tmark = debug.then(Instant::now);
+        let lap = |tm: &mut [f64; 5], t: &mut Option<Instant>, k: usize| {
+            if let Some(t0) = t.as_mut() {
+                let now = Instant::now();
+                tm[(k + 4) % 5] += (now - *t0).as_secs_f64();
+                *t0 = now;
+            }
+        };
         loop {
+            lap(&mut tm, &mut tmark, 0);
             step += 1;
             // 止める合図と時間は 16 手ごとに見る (連鎖の手は 1 手が重く、256 手ごとでは mzzv42z で 2 秒ほど遅れて時間の上限を超えた)
             if step % 16 == 0 {
                 // 手間の単位 ([`crate::ticks`]): 1 手 = (行の平均の長さ + 列の平均の長さ) x 見る列の数 (の見当)
-                crate::ticks::add(crate::ticks::HEUR, 16 * step_work);
-                if crate::ticks::over() || past_end() || stop.is_some_and(|f| f.load(std::sync::atomic::Ordering::Relaxed)) {
+                // 試作 `ENOMOTO_MIP_LMIP_REALTICKS` (既定では使わない。analysis/speedup_20261204 の 9 節): 見当 `step_work` (64 列を見る前提) の代わりに、
+                // 実際に走査した非零 (列の走査 `col_work` と lift の掃引 `lift_work`) と 1 手 1 を数える。見当は問題により実時間の 0〜19 倍にずれ
+                // (fhnw-binpack4-4 は 1 手 448 の見当に対し実際は違反行が短く 1 手 0.48 µs)、1 本の早い探索で FJ に回る実時間を変えていた
+                if realticks {
+                    let (cw, lw) = (s.col_work.get(), s.lift_work);
+                    crate::ticks::add(crate::ticks::HEUR, 16 + cw.saturating_sub(col_counted) + lw.saturating_sub(lift_counted));
+                    col_counted = cw;
+                    lift_counted = lw;
+                } else {
+                    crate::ticks::add(crate::ticks::HEUR, 16 * step_work);
+                }
+                if score_ticks && !realticks {
+                    let cw = s.col_work.get();
+                    crate::ticks::add(crate::ticks::HEUR, cw - col_counted);
+                    col_counted = cw;
+                }
+                // 門の付いたスレッド (試作 `ENOMOTO_MIP_TPRE` の `g` など) では lift の掃引の手間も数える (数えないと手間の進みが壁時計より
+                // ずっと遅く見え、門で主が待つ。10teams で 1 手 0.5 ms のうち大半が掃引)。門のないスレッドの数えは変えない
+                if crate::ticks::has_gate() && !realticks {
+                    crate::ticks::add(crate::ticks::HEUR, s.lift_work - lift_counted);
+                    lift_counted = s.lift_work;
+                }
+                // `LMIP_SCORE_TICKS`: 仕事の上限 `work_cap` も、手間の数えと同じく列の走査で実際に見た非零を足して判定する
+                // (見当 `step_work` だけでは、密な列のある問題で上限より何倍も回る。analysis/workcount_20261125)
+                let work_now = step.saturating_mul(step_work).saturating_add(s.lift_work).saturating_add(if score_ticks { s.col_work.get() } else { 0 });
+                if crate::ticks::over() || past_end() || stop.is_some_and(|f| f.load(std::sync::atomic::Ordering::Relaxed)) || step >= step_cap || work_now >= work_cap {
                     break;
                 }
             }
@@ -688,7 +929,7 @@ impl<'a> LocalMip<'a> {
                     let mut sweeps = 0u32;
                     while s.lift_sweep(lift_order, step) > 0 {
                         sweeps += 1;
-                        if sweeps >= 1000 || stop.is_some_and(|f| f.load(std::sync::atomic::Ordering::Relaxed)) {
+                        if sweeps >= 1000 || stop.is_some_and(|f| f.load(std::sync::atomic::Ordering::Relaxed)) || s.lift_work >= work_cap {
                             if debug || env_str!("ENOMOTO_MIP_FJ_DEBUG").is_some() {
                                 eprintln!("MIP:   [localmip] lift sweeps stopped after {sweeps} sweeps (step {step})");
                             }
@@ -700,7 +941,7 @@ impl<'a> LocalMip<'a> {
                     // 丸めの誤差で違反が出た (起きないはず): そのまま探索を続ける
                     continue;
                 }
-                let z = s.act[m];
+                let mut z = s.act[m];
                 if !p.is_feasible(&s.x, 1e-6) {
                     // 左辺の誤差で違反を見落とした: 数え直して、それでも違反がなければ止める
                     s.reset();
@@ -713,8 +954,31 @@ impl<'a> LocalMip<'a> {
                     done = true;
                     break;
                 }
-                if !best_obj.is_finite() || z < best_obj - 1e-9 * best_obj.abs().max(1.0) {
+                // `ENOMOTO_MIP_LMIP_CONTLP` (既定 `1`): 連続の列を整数を固定した LP の最適値にする (目的の行もその値で締まる)
+                if let Some(c) = clp.as_mut() {
+                    // 手間の時計 (`tk_end`) のときは、LP の期限も手間で付け (残りの手間)、壁時計は 10 倍の安全網 (1 秒以上) だけにする。
+                    // 壁時計の締め切りで単体法を止めると、1 スレッドでも止まる点が走りごとに変わった (timtab1 1T 種 1 の PRECHAIN L の前置きで
+                    // 4 通りの最初の解。PRELCG の既定の決定性の確かめ、analysis/rootdef_20261210)
+                    let (lp_end, _lp_tk) = match tk_end {
+                        Some(e) => {
+                            let left = (e - crate::ticks::total()).max(0.0);
+                            (Instant::now() + std::time::Duration::from_secs_f64((10.0 * left * 1e-9).clamp(1.0, 1e6)), Some(crate::ticks::budget_guard(left)))
+                        }
+                        None => (t_end, None),
+                    };
+                    if c.polish(p, &s.lo, &s.up, &mut s.x, z, best_obj, lp_end) {
+                        // `LSBOOST` の `r`: 点を手の外で変えたので、ここをチェックポイントにする (違反は最良と同じ 0)
+                        s.undo.clear();
+                        s.reset();
+                        if s.vset.iter().any(|&r| r < m) {
+                            continue;
+                        }
+                        z = s.act[m];
+                    }
+                }
+                if !best_obj.is_finite() || super::solver::better_obj(z, best_obj, best_obj) {
                     best_obj = z;
+                    *ot_since = 0;
                     res.best = Some(s.x.clone());
                     on_sol(&s.x);
                     res.first_time.get_or_insert(t0.elapsed().as_secs_f64());
@@ -724,7 +988,7 @@ impl<'a> LocalMip<'a> {
                     }
                 }
                 let ostep = super::heuristics::ls_obj_step_pub(p, best_obj);
-                s.obj_up = best_obj - ostep;
+                s.obj_up = ot_up(best_obj, *ot_alpha, ostep, p);
                 if s.obj_cols.is_empty() {
                     done = true;
                     break;
@@ -740,20 +1004,51 @@ impl<'a> LocalMip<'a> {
             }
             if nviol < res.least_viol {
                 res.least_viol = nviol;
+                // 診断 (`ENOMOTO_MIP_LOCALMIP_DEBUG`): 違反の最少の点で違反の行を形で分けて数える
+                if debug {
+                    least_kinds = viol_kinds(s);
+                }
+            }
+            // `OBJTARGET` の `l`: 目標の下で `ot_steps` 手よくならなければ α を半分にして目的の行を緩める (1/64 未満で既定の「最良 − 刻み」)
+            if *ot_alpha > 0.0 && best_obj.is_finite() {
+                *ot_since += 1;
+                if *ot_since > ot_steps {
+                    *ot_since = 0;
+                    *ot_alpha = if *ot_alpha < 1.0 / 64.0 { 0.0 } else { 0.5 * *ot_alpha };
+                    let ostep = super::heuristics::ls_obj_step_pub(p, best_obj);
+                    s.obj_up = ot_up(best_obj, *ot_alpha, ostep, p);
+                    s.set_viol(m);
+                    if debug {
+                        eprintln!("MIP:   [localmip] OBJTARGET: alpha {} (obj_up {:.6e}, best {best_obj:.6e})", *ot_alpha, s.obj_up);
+                    }
+                }
             }
             if nviol < round_best {
                 round_best = nviol;
                 since_improve = 0;
+                // `LSBOOST` の `r`: 今の点をチェックポイントにする (手の記録を空にする)
+                s.undo.clear();
             } else {
                 since_improve += 1;
             }
             if since_improve > restart_after {
                 // 再出発: 暫定解 (なければ出発点を乱数で崩した点) から、重みを戻す
                 restarts += 1;
+                // `LSBOOST` の `r` (cuOpt の escape): 奇数回目は、重みを残したまま、この回の違反の最良点 (チェックポイント) へ戻す
+                if s.undo_on && restarts % 2 == 1 {
+                    while let Some((j, v)) = s.undo.pop() {
+                        s.x[j as usize] = v;
+                    }
+                    s.tabu.iter_mut().for_each(|t| *t = [0, 0]);
+                    s.reset();
+                    since_improve = 0;
+                    continue;
+                }
+                let perturb_inc = lsboost('q');
                 s.x = match &res.best {
-                    Some(b) => b.clone(),
-                    None => {
-                        let mut x = start.clone();
+                    Some(b) if !perturb_inc => b.clone(),
+                    best_x => {
+                        let mut x = match best_x { Some(b) => b.clone(), None => start.clone() };
                         for j in 0..n {
                             if p.is_int[j] && s.lo[j].is_finite() && s.up[j].is_finite() && s.uniform() < 0.1 {
                                 x[j] = (s.lo[j] + ((s.up[j] - s.lo[j] + 1.0) * s.uniform()).floor()).min(s.up[j]);
@@ -764,11 +1059,13 @@ impl<'a> LocalMip<'a> {
                 };
                 s.w.iter_mut().for_each(|w| *w = 1.0);
                 s.tabu.iter_mut().for_each(|t| *t = [0, 0]);
+                s.undo.clear();
                 s.reset();
                 since_improve = 0;
                 round_best = usize::MAX;
                 continue;
             }
+            lap(&mut tm, &mut tmark, 1);
             // BMS: 違反行を何本か選び、その行の tight move (タブーでないもの) の最良を選ぶ
             let mut best: Option<(f64, bool, usize, f64, Option<(usize, f64)>, u64)> = None;
             // (スコア, breakthrough, age) が今の最良より良いか。同点は breakthrough、`a` なら次に age の古い方
@@ -916,11 +1213,43 @@ impl<'a> LocalMip<'a> {
                     }
                     let sc = s.score(j, d);
                     let bt = s.breakthrough(j, d);
-                    if better(&best, sc, bt, s.last[j]) {
+                    // `LSBOOST` の `b`: (スコア, breakthrough) が同じなら robust bonus の大きい方
+                    let tie_rb = || robust_tie && best.as_ref().is_some_and(|b| b.0 == sc && b.1 == bt && b.4.is_none() && s.robust(j, d) > s.robust(b.2, b.3 - s.x[b.2]));
+                    if better(&best, sc, bt, s.last[j]) || tie_rb() {
                         best = Some((sc, bt, j, v, None, s.last[j]));
                     }
                 }
             }
+            lap(&mut tm, &mut tmark, 2);
+            // `LSBOOST` の `k`: 違反した強制の等式 Σ a x = c y で y = 1・左辺 < 0 (x が足りない) なら、y と 1 の x をまとめて 0 にする手を足す。
+            // 1 列ずつでは、x を足すと別の行を破り、y を切るとこの行の違反が増えるので抜けにくい。見る行は BMS の違反行と同じ数
+            let mut multi_sc: Option<f64> = None;
+            if !force_y.is_empty() {
+                for _ in 0..sample_rows.min(s.vset.len()) {
+                    let kk = s.below(s.vset.len());
+                    let i = s.vset[kk];
+                    if i >= m || force_y[i] == usize::MAX {
+                        continue;
+                    }
+                    let y = force_y[i];
+                    if s.x[y] < 0.5 || s.act[i] >= 0.0 || !s.tabu_ok(y, -1.0, step) {
+                        continue;
+                    }
+                    multi_try.clear();
+                    multi_try.push((y, 0.0));
+                    for &(j, a) in &p.rows[i] {
+                        if a > 0.0 && s.x[j] > 0.5 {
+                            multi_try.push((j, 0.0));
+                        }
+                    }
+                    let sc = s.score_multi(&multi_try, buf);
+                    if multi_sc.is_none_or(|b| sc > b) {
+                        multi_sc = Some(sc);
+                        std::mem::swap(&mut multi, &mut multi_try);
+                    }
+                }
+            }
+            lap(&mut tm, &mut tmark, 3);
             if let Some(sw) = swap.as_mut() {
                 for _ in 0..swap_rows.min(s.vset.len()) {
                     let kk = s.below(s.vset.len());
@@ -995,7 +1324,13 @@ impl<'a> LocalMip<'a> {
                     }
                     past_end() || stop.is_some_and(|f| f.load(std::sync::atomic::Ordering::Relaxed))
                 };
-                if let Some((_, mv)) = s.chain_move(i, chain_depth, sample_cols, &set_of, &abort) {
+                let tc = debug.then(Instant::now);
+                let cm = s.chain_move(i, chain_depth, sample_cols, &set_of, &abort);
+                if let Some(tc) = tc {
+                    t_chain += tc.elapsed().as_secs_f64();
+                    n_chain_ok += u64::from(cm.is_some());
+                }
+                if let Some((_, mv)) = cm {
                     for &(k, v) in &mv {
                         s.apply(k, v, step);
                     }
@@ -1051,6 +1386,16 @@ impl<'a> LocalMip<'a> {
                     }
                 }
             }
+            lap(&mut tm, &mut tmark, 4);
+            if let Some(msc) = multi_sc {
+                if msc > 0.0 && best.as_ref().is_none_or(|b| msc > b.0) {
+                    for &(k, v) in &multi {
+                        s.apply(k, v, step);
+                    }
+                    res.pair_moves += 1;
+                    continue;
+                }
+            }
             match best {
                 Some((sc, _, j, v, second, _)) if sc > 0.0 => {
                     s.apply(j, v, step);
@@ -1075,6 +1420,20 @@ impl<'a> LocalMip<'a> {
                                 continue;
                             }
                             s.w[r] += 1.0;
+                            // `LSBOOST` の `d` (DDFW の寄付): 足した分を、同じ列でつながる満たされた行で重みの最も大きい 1 本 (重み > 1) から引く。
+                            // 列は違反行の非零から乱数で 1 つ選ぶ
+                            if ddfw && r < m && !p.rows[r].is_empty() {
+                                let j = p.rows[r][s.below(p.rows[r].len())].0;
+                                let mut donor: Option<usize> = None;
+                                for &(t, _) in &p.cols[j] {
+                                    if t != r && s.vpos[t] == usize::MAX && s.w[t] > 1.0 && donor.is_none_or(|d| s.w[t] > s.w[d]) {
+                                        donor = Some(t);
+                                    }
+                                }
+                                if let Some(t) = donor {
+                                    s.w[t] -= 1.0;
+                                }
+                            }
                         }
                     }
                     if s.vset.is_empty() {
@@ -1103,13 +1462,25 @@ impl<'a> LocalMip<'a> {
                 s.reset();
             }
         }
+        if debug && env_str!("ENOMOTO_MIP_CHAIN_CHECK").is_some() {
+            eprintln!("MIP:   [localmip] chain check: same {} differ {}", CHAIN_SAME.with(|c| c.get()), CHAIN_DIFF.with(|c| c.get()));
+        }
+        if debug {
+            eprintln!("MIP:   [localmip] time by part (s): head {:.2} bms {:.2} k {:.2} swap+rest {:.2} apply/weights {:.2} (chain {t_chain:.2}, chain tries {chain_tries} ok {n_chain_ok})", tm[0], tm[1], tm[2], tm[3], tm[4]);
+        }
         res.steps = step;
+        if let Some(c) = clp.as_ref() {
+            c.report();
+        }
         (*best_obj_r, *since_r, *round_r, *restarts_r, *step_r, *tries_r, *done_r) = (best_obj, since_improve, round_best, restarts, step, chain_tries, done);
         if debug && cand1 {
             eprintln!("MIP:   [localmip] cand1: {step} steps, collected {} evaluated {} binary duplicates skipped {} ({:.2}s)", c1.n_collect, c1.n_eval, c1.n_dup, t0.elapsed().as_secs_f64());
         }
         if let (true, Some(sw)) = (debug, swap.as_ref()) {
             eprintln!("MIP:   [localmip] swap: {step} steps, pairs evaluated {}, pair moves {}", sw.n_eval, res.pair_moves);
+        }
+        if debug {
+            eprintln!("MIP:   [localmip] least-violation rows by kind: {least_kinds}");
         }
         if debug && done {
             eprintln!(
@@ -1128,7 +1499,7 @@ impl<'a> LocalMip<'a> {
 /// [`local_mip`] で、連鎖の手を使うかを `chain` で決めるもの。
 #[allow(clippy::too_many_arguments)]
 pub(super) fn local_mip_opts(p: &MipProblem, lo: &[f64], up: &[f64], time_cap: f64, seed: u64, stop: Option<&std::sync::atomic::AtomicBool>, on_sol: &dyn Fn(&[f64]), chain: bool) -> LocalMipResult {
-    let t_end = Instant::now() + Duration::from_secs_f64(time_cap.max(0.0));
+    let t_end = Instant::now() + crate::cancel::secs(time_cap);
     let Some(mut lm) = LocalMip::new(p, lo, up, seed, chain) else {
         return LocalMipResult { best: None, least_viol: usize::MAX, first_time: None, steps: 0, pair_moves: 0, chain_len: 0 };
     };
@@ -1307,6 +1678,16 @@ pub(crate) fn count_chain_guard() -> impl Drop {
 /// (sorrell3: 前処理のクリーク行の拡張で非零が 700 万増え、0-1 列 1024 本がそれぞれ数千行に出る) では、入れ替えの候補の評価だけで
 /// 1 回の連鎖に数秒かかり、呼び出し側が 16 手ごとに時間を見るのでは時間の上限を 50 秒以上超えた (analysis/cand_default_20261031.md)
 pub(super) fn chain_move<V: ChainView + ?Sized>(v: &mut V, i: usize, max_depth: usize, max_cand: usize, set_of: &[Vec<u32>], abort: &dyn Fn() -> bool) -> Option<(f64, Vec<(usize, f64)>, u64)> {
+    // `ENOMOTO_MIP_CHAIN_FAST` (既定で使う。`=0`・`off` で今までの HashMap の形に戻す): [`chain_move_fast`] を使う。
+    // 同じ手を返すことを確かめた上での速さの直し (analysis/lsboost_20261202 の 9・10 節)
+    if env_def!("ENOMOTO_MIP_CHAIN_FAST", "1").is_some() {
+        return chain_move_fast(v, i, max_depth, max_cand, set_of, abort);
+    }
+    chain_move_hash(v, i, max_depth, max_cand, set_of, abort)
+}
+
+/// [`chain_move`] の今までの形 (行・列の記録を `HashMap` で持つ)
+pub(super) fn chain_move_hash<V: ChainView + ?Sized>(v: &mut V, i: usize, max_depth: usize, max_cand: usize, set_of: &[Vec<u32>], abort: &dyn Fn() -> bool) -> Option<(f64, Vec<(usize, f64)>, u64)> {
     use std::collections::HashMap;
     let m = v.prob().m;
     let mag = v.magnitude();
@@ -1316,7 +1697,8 @@ pub(super) fn chain_move<V: ChainView + ?Sized>(v: &mut V, i: usize, max_depth: 
     let use_abort = env_str!("ENOMOTO_MIP_NO_CHAIN_ABORT").is_none();
     // 試作 `ENOMOTO_MIP_TICKS` の `j` (手間の時計): 打ち切りを見るたびに、その間の手数 (`effort`) × `ENOMOTO_T_MIP_CHAIN_EFFORT_TICKS` (4) を
     // ヒューリスティクスの手間に足す (連鎖の手の探索は他に手間を数えない)
-    let vc = crate::ticks::vclock() || COUNT_CHAIN.with(|c| c.get());
+    // [`crate::ticks::tickfill`] の `c`: どの道でも数える
+    let vc = crate::ticks::vclock() || COUNT_CHAIN.with(|c| c.get()) || crate::ticks::tickfill('c');
     let effort_seen = std::cell::Cell::new(0u64);
     let chain_k = tunable!("ENOMOTO_T_MIP_CHAIN_EFFORT_TICKS", 4u64, u64);
     let aborted = |evals: &mut u32, effort: u64| {
@@ -1350,24 +1732,48 @@ pub(super) fn chain_move<V: ChainView + ?Sized>(v: &mut V, i: usize, max_depth: 
         }
     };
     // 手 ks を今の連鎖に足したときのスコアの変化
+    // `gain` の作業域 (`ENOMOTO_MIP_DETHASH` のとき): 行ごとの左辺の変化 (密な配列)・触れたか・触れた行の一覧。評価のたびに `HashMap` に集めて
+    // `Vec` に写し、組 (行, 変化) を並べ替えていた形 (HOTSPOT 2026-12-11、analysis/hotspot_20261211/README.md の候補 3: 30n20b8 で時間の 11%) を、
+    // 同じ値・同じ順で足す形にした (変化は手の順・列の項の順に 0.0 から足し、行の番号の順に評価する)
+    let scratch: std::cell::RefCell<(Vec<f64>, Vec<bool>, Vec<usize>)> = std::cell::RefCell::new((Vec::new(), Vec::new(), Vec::new()));
     let gain = |v: &V, dl: &HashMap<usize, f64>, newv: &HashMap<usize, f64>, ks: &[(usize, f64)], effort: &mut u64| -> f64 {
+        let mut g = 0.0;
+        // 試作 `ENOMOTO_MIP_DETHASH`: 和の順 (浮動小数の丸め) が `HashMap` の走査順で変わらないよう、行の番号の順に足す
+        if super::dethash() {
+            let mut sc = scratch.borrow_mut();
+            let (acc, seen, touched) = &mut *sc;
+            for &(k, val) in ks {
+                let d = val - newv.get(&k).copied().unwrap_or(v.x(k));
+                v.for_col(k, &mut |r, b| {
+                    if r >= acc.len() {
+                        acc.resize(r + 1, 0.0);
+                        seen.resize(r + 1, false);
+                    }
+                    if !seen[r] {
+                        seen[r] = true;
+                        acc[r] = 0.0;
+                        touched.push(r);
+                    }
+                    acc[r] += b * d;
+                });
+            }
+            *effort += touched.len() as u64;
+            touched.sort_unstable();
+            for &r in touched.iter() {
+                let dd = acc[r];
+                seen[r] = false;
+                let d0 = dl.get(&r).copied().unwrap_or(0.0);
+                g += contrib(v, r, d0 + dd) - contrib(v, r, d0);
+            }
+            touched.clear();
+            return g;
+        }
         let mut loc: HashMap<usize, f64> = HashMap::new();
         for &(k, val) in ks {
             let d = val - newv.get(&k).copied().unwrap_or(v.x(k));
             v.for_col(k, &mut |r, b| *loc.entry(r).or_insert(0.0) += b * d);
         }
         *effort += loc.len() as u64;
-        let mut g = 0.0;
-        // 試作 `ENOMOTO_MIP_DETHASH`: 和の順 (浮動小数の丸め) が `HashMap` の走査順で変わらないよう、行の番号の順に足す
-        if super::dethash() {
-            let mut e: Vec<(usize, f64)> = loc.iter().map(|(&r, &dd)| (r, dd)).collect();
-            e.sort_unstable_by_key(|t| t.0);
-            for (r, dd) in e {
-                let d0 = dl.get(&r).copied().unwrap_or(0.0);
-                g += contrib(v, r, d0 + dd) - contrib(v, r, d0);
-            }
-            return g;
-        }
         for (&r, &dd) in &loc {
             let d0 = dl.get(&r).copied().unwrap_or(0.0);
             g += contrib(v, r, d0 + dd) - contrib(v, r, d0);
@@ -1488,6 +1894,331 @@ pub(super) fn chain_move<V: ChainView + ?Sized>(v: &mut V, i: usize, max_depth: 
     (best.0 > 1e-12).then_some((best.0, moves, effort))
 }
 
+/// [`chain_move_fast`] の作業場 (スレッドごとに持ち回り、問題の大きさまで伸ばす)。印 (`*_mark`) が今の呼び出しの番号 (`stamp`) と
+/// 等しい所だけが有効で、呼び出しのたびに配列を空にしない
+#[derive(Default)]
+struct ChainScratch {
+    stamp: u32,
+    /// 連鎖の今までの手による行の左辺の変化 (`dl`)、触った行の表
+    dl: Vec<f64>,
+    dl_mark: Vec<u32>,
+    dl_rows: Vec<usize>,
+    /// 連鎖の中の列の新しい値 (`newv`)
+    nv: Vec<f64>,
+    nv_mark: Vec<u32>,
+    /// 1 つの候補の評価 (`gain`) の行の変化。印は評価ごとの番号 (`loc_stamp`)
+    loc: Vec<f64>,
+    loc_mark: Vec<u32>,
+    loc_rows: Vec<usize>,
+    loc_stamp: u32,
+    /// 行ごとの「今の連鎖での寄与」contrib(r, dl[r]) の覚え。印は連鎖が伸びるたびに変わる番号 (`cb_stamp`)
+    cb: Vec<f64>,
+    cb_mark: Vec<u32>,
+    cb_stamp: u32,
+    /// 直前の評価の 1 つ目の列 (列, 値) とその列の (行, 左辺の変化) を for_col の順に覚えたもの (`cb_stamp` の間だけ有効)
+    pre: Option<(usize, f64, u32)>,
+    pre_rows: Vec<(usize, f64)>,
+    /// 候補の手を平らに並べたもの (候補 c は `cand[cand_at[c]..cand_at[c + 1]]`)
+    cand: Vec<(usize, f64)>,
+    cand_at: Vec<usize>,
+}
+
+impl ChainScratch {
+    fn prepare(&mut self, rows: usize, cols: usize) {
+        if self.dl.len() < rows {
+            self.dl.resize(rows, 0.0);
+            self.dl_mark.resize(rows, 0);
+            self.loc.resize(rows, 0.0);
+            self.loc_mark.resize(rows, 0);
+            self.cb.resize(rows, 0.0);
+            self.cb_mark.resize(rows, 0);
+        }
+        if self.nv.len() < cols {
+            self.nv.resize(cols, 0.0);
+            self.nv_mark.resize(cols, 0);
+        }
+        self.stamp = self.stamp.wrapping_add(1);
+        if self.stamp == 0 {
+            self.dl_mark.iter_mut().for_each(|t| *t = 0);
+            self.nv_mark.iter_mut().for_each(|t| *t = 0);
+            self.stamp = 1;
+        }
+        self.dl_rows.clear();
+        self.bump_cb();
+    }
+    /// 連鎖が伸びた (dl・nv が変わった): 寄与の覚えと 1 つ目の列の覚えを捨てる
+    fn bump_cb(&mut self) {
+        self.cb_stamp = self.cb_stamp.wrapping_add(1);
+        if self.cb_stamp == 0 {
+            self.cb_mark.iter_mut().for_each(|t| *t = 0);
+            self.cb_stamp = 1;
+        }
+        self.pre = None;
+    }
+    #[inline]
+    fn dl_get(&self, r: usize) -> f64 {
+        if self.dl_mark[r] == self.stamp { self.dl[r] } else { 0.0 }
+    }
+    #[inline]
+    fn in_chain(&self, k: usize) -> bool {
+        self.nv_mark[k] == self.stamp
+    }
+}
+
+thread_local! {
+    static CHAIN_DIFF: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    static CHAIN_SAME: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    static CHAIN_SCRATCH: std::cell::RefCell<ChainScratch> = std::cell::RefCell::new(ChainScratch::default());
+}
+
+/// 連鎖の手の既定の形 (`ENOMOTO_MIP_CHAIN_FAST`、2026-12-02 に試作 `ENOMOTO_MIP_LSBOOST` の `h` から既定に): [`chain_move_hash`] と同じ探索 (同じ候補を同じ順に評価し、同じ手を返す。乱数の引き方も同じ) を、
+/// `HashMap` の代わりに印付きの密な配列と触った行の表で行う。評価の和は行の番号の順に足す (既定の `ENOMOTO_MIP_DETHASH` と同じ)。
+/// 悪くなった行の選び方は同点を行の番号で崩すので、行を見る順によらない
+pub(super) fn chain_move_fast<V: ChainView + ?Sized>(v: &mut V, i: usize, max_depth: usize, max_cand: usize, set_of: &[Vec<u32>], abort: &dyn Fn() -> bool) -> Option<(f64, Vec<(usize, f64)>, u64)> {
+    let m = v.prob().m;
+    let n = v.prob().n;
+    let mag = v.magnitude();
+    let mut effort = 0u64;
+    let mut evals = 0u32;
+    let use_abort = env_str!("ENOMOTO_MIP_NO_CHAIN_ABORT").is_none();
+    // [`crate::ticks::tickfill`] の `c`: どの道でも数える
+    let vc = crate::ticks::vclock() || COUNT_CHAIN.with(|c| c.get()) || crate::ticks::tickfill('c');
+    let effort_seen = std::cell::Cell::new(0u64);
+    let chain_k = tunable!("ENOMOTO_T_MIP_CHAIN_EFFORT_TICKS", 4u64, u64);
+    let aborted = |evals: &mut u32, effort: u64| {
+        *evals += 1;
+        if use_abort && *evals % 32 == 0 {
+            if vc {
+                crate::ticks::add(crate::ticks::HEUR, chain_k * effort.saturating_sub(effort_seen.replace(effort)));
+            }
+            return abort();
+        }
+        false
+    };
+    let contrib = |v: &V, r: usize, d: f64| -> f64 {
+        if let Some(c) = v.contrib(r, d) {
+            return c;
+        }
+        let before = v.viol_at(r, v.act(r));
+        let after = v.viol_at(r, v.act(r) + d);
+        if mag {
+            v.weight(r) * (before - after)
+        } else if after < before - 1e-12 {
+            v.weight(r)
+        } else if after > before + 1e-12 {
+            -v.weight(r)
+        } else {
+            0.0
+        }
+    };
+    // 手 ks (作業場の候補の範囲 a..b、または 1 列) を今の連鎖に足したときのスコアの変化
+    let gain = |v: &V, sc: &mut ChainScratch, ks: &[(usize, f64)], effort: &mut u64| -> f64 {
+        sc.loc_stamp = sc.loc_stamp.wrapping_add(1);
+        if sc.loc_stamp == 0 {
+            sc.loc_mark.iter_mut().for_each(|t| *t = 0);
+            sc.loc_stamp = 1;
+        }
+        let ls = sc.loc_stamp;
+        sc.loc_rows.clear();
+        for (t, &(k, val)) in ks.iter().enumerate() {
+            let cur = if sc.in_chain(k) { sc.nv[k] } else { v.x(k) };
+            let d = val - cur;
+            // 1 つ目の列が直前の評価と同じなら、その列の (行, 変化) の覚えを同じ順に足す (入れ替えの候補は 1 つ目の列が続けて同じ)
+            if t == 0 && sc.pre == Some((k, val, sc.cb_stamp)) {
+                for q in 0..sc.pre_rows.len() {
+                    let (r, bd) = sc.pre_rows[q];
+                    if sc.loc_mark[r] != ls {
+                        sc.loc_mark[r] = ls;
+                        sc.loc[r] = 0.0;
+                        sc.loc_rows.push(r);
+                    }
+                    sc.loc[r] += bd;
+                }
+                continue;
+            }
+            let first = t == 0;
+            if first {
+                sc.pre_rows.clear();
+            }
+            let (loc, mark, rows, pre) = (&mut sc.loc, &mut sc.loc_mark, &mut sc.loc_rows, &mut sc.pre_rows);
+            v.for_col(k, &mut |r, b| {
+                if mark[r] != ls {
+                    mark[r] = ls;
+                    loc[r] = 0.0;
+                    rows.push(r);
+                }
+                let bd = b * d;
+                loc[r] += bd;
+                if first {
+                    pre.push((r, bd));
+                }
+            });
+            if first {
+                sc.pre = Some((k, val, sc.cb_stamp));
+            }
+        }
+        *effort += sc.loc_rows.len() as u64;
+        sc.loc_rows.sort_unstable();
+        let mut g = 0.0;
+        let cs = sc.cb_stamp;
+        for q in 0..sc.loc_rows.len() {
+            let r = sc.loc_rows[q];
+            let d0 = sc.dl_get(r);
+            // contrib(r, d0) は連鎖が伸びるまで変わらないので覚える
+            let base = if sc.cb_mark[r] == cs {
+                sc.cb[r]
+            } else {
+                let c0 = contrib(v, r, d0);
+                sc.cb[r] = c0;
+                sc.cb_mark[r] = cs;
+                c0
+            };
+            g += contrib(v, r, d0 + sc.loc[r]) - base;
+        }
+        g
+    };
+    let push = |v: &V, sc: &mut ChainScratch, moves: &mut Vec<(usize, f64)>, k: usize, val: f64| {
+        let cur = if sc.in_chain(k) { sc.nv[k] } else { v.x(k) };
+        let d = val - cur;
+        let st = sc.stamp;
+        let (dl, mark, rows) = (&mut sc.dl, &mut sc.dl_mark, &mut sc.dl_rows);
+        v.for_col(k, &mut |r, b| {
+            if mark[r] != st {
+                mark[r] = st;
+                dl[r] = 0.0;
+                rows.push(r);
+            }
+            dl[r] += b * d;
+        });
+        sc.nv[k] = val;
+        sc.nv_mark[k] = st;
+        sc.bump_cb();
+        moves.push((k, val));
+    };
+    if use_abort && abort() {
+        return None;
+    }
+    CHAIN_SCRATCH.with(|cell| {
+        let mut guard = cell.borrow_mut();
+        let sc = &mut *guard;
+        sc.prepare(m + 1, n);
+        let mut moves: Vec<(usize, f64)> = Vec::new();
+        let mut first: Option<(f64, usize, f64)> = None;
+        let len = v.row(i).len();
+        for t in 0..len.min(max_cand) {
+            let q = if len <= max_cand { t } else { v.below(len) };
+            let (j, a) = v.row(i)[q];
+            if let Some(val) = v.tight_value(i, j, a) {
+                let g = gain(v, sc, &[(j, val)], &mut effort);
+                if first.is_none_or(|f| g > f.0) {
+                    first = Some((g, j, val));
+                }
+                if aborted(&mut evals, effort) {
+                    return None;
+                }
+            }
+        }
+        let (mut score, j0, v0) = first?;
+        push(v, sc, &mut moves, j0, v0);
+        let mut best = (score, moves.len());
+        let mut tried_rows: Vec<usize> = Vec::new();
+        for _ in 0..max_depth {
+            if use_abort && abort() {
+                return None;
+            }
+            let p = v.prob();
+            let mut pick: Option<(bool, f64, usize, f64)> = None;
+            for q in 0..sc.dl_rows.len() {
+                let r = sc.dl_rows[q];
+                let d = sc.dl[r];
+                if r >= m || tried_rows.contains(&r) {
+                    continue;
+                }
+                if v.viol_at(r, v.act(r) + d) > v.viol_at(r, v.act(r)) + 1e-12 {
+                    let eq = p.row_lo[r] == p.row_up[r];
+                    let key = (eq, v.weight(r));
+                    if pick.is_none_or(|pk| key > (pk.0, pk.1) || (key == (pk.0, pk.1) && r < pk.2)) {
+                        pick = Some((eq, v.weight(r), r, d));
+                    }
+                }
+            }
+            let Some((_, _, r, d)) = pick else { break };
+            tried_rows.push(r);
+            let na = v.act(r) + d;
+            let (need_lo, need_up) = (p.row_lo[r] - na, p.row_up[r] - na);
+            sc.cand.clear();
+            sc.cand_at.clear();
+            sc.cand_at.push(0);
+            let rlen = p.rows[r].len();
+            for t in 0..rlen.min(max_cand) {
+                let q = if rlen <= max_cand { t } else { v.below(rlen) };
+                let p = v.prob();
+                let (k, c) = p.rows[r][q];
+                if sc.in_chain(k) || v.lo(k) == v.up(k) {
+                    continue;
+                }
+                let xk = v.x(k);
+                let target = if need_lo > 0.0 { need_lo } else { need_up };
+                let mut e = target / c;
+                if p.is_int[k] {
+                    e = if e > 0.0 { (e - 1e-9).ceil() } else { (e + 1e-9).floor() };
+                }
+                let vk = (xk + e).clamp(v.lo(k), v.up(k));
+                if (vk - xk).abs() > 1e-12 {
+                    sc.cand.push((k, vk));
+                    sc.cand_at.push(sc.cand.len());
+                }
+                if xk == 1.0 {
+                    for &sr in &set_of[k] {
+                        for &(k2, _) in &p.rows[sr as usize] {
+                            if k2 == k || v.x(k2) != 0.0 || v.up(k2) < 1.0 || sc.in_chain(k2) {
+                                continue;
+                            }
+                            let c2 = p.rows[r].binary_search_by_key(&k2, |t| t.0).map(|ix| p.rows[r][ix].1).unwrap_or(0.0);
+                            let ch = c2 - c;
+                            if ch >= need_lo - 1e-9 && ch <= need_up + 1e-9 {
+                                sc.cand.push((k, 0.0));
+                                sc.cand.push((k2, 1.0));
+                                sc.cand_at.push(sc.cand.len());
+                            }
+                        }
+                    }
+                }
+            }
+            let nc = sc.cand_at.len() - 1;
+            if nc == 0 {
+                break;
+            }
+            let mut bc: Option<(f64, usize)> = None;
+            let mut ks: [(usize, f64); 2] = [(0, 0.0); 2];
+            for ci in 0..nc {
+                let (a, b) = (sc.cand_at[ci], sc.cand_at[ci + 1]);
+                let w = b - a;
+                ks[..w].copy_from_slice(&sc.cand[a..b]);
+                let g = gain(v, sc, &ks[..w], &mut effort);
+                if bc.is_none_or(|bb| g > bb.0) {
+                    bc = Some((g, ci));
+                }
+                if aborted(&mut evals, effort) {
+                    return None;
+                }
+            }
+            let (g, ci) = bc.unwrap();
+            let (a, b) = (sc.cand_at[ci], sc.cand_at[ci + 1]);
+            for t in a..b {
+                let (k, val) = sc.cand[t];
+                push(v, sc, &mut moves, k, val);
+            }
+            score += g;
+            if score > best.0 {
+                best = (score, moves.len());
+            }
+        }
+        moves.truncate(best.1);
+        (best.0 > 1e-12).then_some((best.0, moves, effort))
+    })
+}
+
 /// 0-1 列ごとの集合分割 (パッキング) の行: 係数が全部 1、上限 1、0-1 列と 0 固定の列だけの行。
 pub(super) fn set_rows(p: &MipProblem, lo: &[f64], up: &[f64]) -> Vec<Vec<u32>> {
     let fb = |j: usize| p.is_int[j] && lo[j] == 0.0 && up[j] == 1.0;
@@ -1502,4 +2233,30 @@ pub(super) fn set_rows(p: &MipProblem, lo: &[f64], up: &[f64]) -> Vec<Vec<u32>> 
         }
     }
     so
+}
+
+/// 診断用: 違反の行を形で分けて数える (集合分割 sp・「0-1 列の和 = c y」の強制の等式 force・ほかの等式 eq・不等式 ineq・目的 obj)
+fn viol_kinds(s: &St) -> String {
+    let p = s.p;
+    let mut c = [0usize; 5];
+    for &r in &s.vset {
+        let k = if r == p.m {
+            4
+        } else if p.row_lo[r] != p.row_up[r] {
+            3
+        } else {
+            let row = &p.rows[r];
+            let bin = row.iter().all(|&(j, _)| p.is_int[j] && s.lo[j] >= 0.0 && s.up[j] <= 1.0);
+            let a = row.first().map_or(0.0, |e| e.1);
+            if bin && row.iter().all(|e| e.1 == a) && p.row_lo[r] == a {
+                0
+            } else if bin && p.row_lo[r] == 0.0 && row.iter().filter(|e| e.1 < 0.0).count() == 1 {
+                1
+            } else {
+                2
+            }
+        };
+        c[k] += 1;
+    }
+    format!("sp {} force {} eq {} ineq {} obj {}", c[0], c[1], c[2], c[3], c[4])
 }

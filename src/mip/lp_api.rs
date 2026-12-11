@@ -21,6 +21,8 @@ pub trait MipLp: Clone + Send {
     fn set_col_bounds(&mut self, j: usize, lo: f64, up: f64);
     /// 行の境界をまとめて変える (試作 `ENOMOTO_MIP_CLQ_LAZY`: 両側とも無限にした行は双対・tableau の重みが 0 になる)
     fn set_row_bounds_many(&mut self, ch: &[(usize, f64, f64)]);
+    /// 行の係数と境界をその場で差し替える (試作 `ENOMOTO_MIP_GCUTTIGHT`、[`TwoStageLp::replace_rows`])。行の番号・基底はそのまま
+    fn replace_rows(&mut self, ch: &[(usize, Vec<(usize, f64)>, f64, f64)]);
     fn set_costs(&mut self, c: &[f64]);
     fn costs(&self) -> Vec<f64>;
     fn add_rows(&mut self, rows: &[(Vec<(usize, f64)>, f64, f64)]);
@@ -52,6 +54,16 @@ pub trait MipLp: Clone + Send {
     fn solve_rescue(&mut self, _lim: &SolveLimits) -> LpStatus {
         LpStatus::Error
     }
+    /// 試作 `ENOMOTO_MIP_ROOTLP_PRESOLVE`: 元の空間の点 `xo` (LP の経路で解いた最適解) から基底を作って解き直す
+    /// ([`TwoStageLp::solve_from_point`])。対応しない実装は `None`。
+    fn solve_from_point(&mut self, _xo: &[f64], _lim: &SolveLimits) -> Option<LpStatus> {
+        None
+    }
+    /// 試作 `ENOMOTO_MIP_ROOTLP_PRESOLVE=d`: 元の空間の最適解と元の行の双対からクロスオーバーで最適基底を作って採る
+    /// ([`TwoStageLp::solve_from_primal_dual`])。対応しない実装は `None`。
+    fn solve_from_primal_dual(&mut self, _xo: &[f64], _pi: &[f64], _lim: &SolveLimits) -> Option<LpStatus> {
+        None
+    }
     /// 根の LP の安全網: 尺度を調整した写しを基底なしで解いて元の LP を解き直す ([`TwoStageLp::solve_scaled_rescue`])。
     /// 試さない (係数の幅が狭い・対応しない実装) なら `None`。
     fn solve_scaled_rescue(&mut self, _lim: &SolveLimits) -> Option<LpStatus> {
@@ -67,6 +79,10 @@ pub trait MipLp: Clone + Send {
     }
     /// 同: 今の基底の出発の点の性質 ([`TwoStageLp::basis_start_info`])。特異・対応しない実装は `None`。
     fn basis_start_info(&self, _col: &[VarStatus]) -> Option<(usize, f64)> {
+        None
+    }
+    /// 同: 渡した基底を今の境界で置いたときの出発の点の性質 ([`TwoStageLp::basis_start_info_of`])。LP の状態は変えない。
+    fn basis_start_info_of(&self, _b: &Basis) -> Option<(usize, f64)> {
         None
     }
     /// 試作 `ENOMOTO_MIP_ROOTLP3`: 次の求解が warm start する基底 (行の数の大きさ) を持つか。対応しない実装は偽。
@@ -163,6 +179,8 @@ pub trait MipLp: Clone + Send {
     fn adopt_lu_snapshot(&mut self, _s: &LuSnapshot) -> bool {
         false
     }
+    /// 試作 `ENOMOTO_MIP_LU_EXTEND`: 木の探索に入ったことを知らせる ([`TwoStageLp::set_lu_extend_tree`])。対応しない実装は何もしない。
+    fn set_lu_extend_tree(&mut self, _on: bool) {}
 }
 
 macro_rules! forward_impl {
@@ -182,6 +200,7 @@ macro_rules! forward_impl {
             fn row_ref(&self, i: usize) -> &[(usize, f64)] { <$t>::row_ref(self, i) }
             fn set_col_bounds(&mut self, j: usize, lo: f64, up: f64) { <$t>::set_col_bounds(self, j, lo, up) }
             fn set_row_bounds_many(&mut self, ch: &[(usize, f64, f64)]) { <$t>::set_row_bounds_many(self, ch) }
+            fn replace_rows(&mut self, ch: &[(usize, Vec<(usize, f64)>, f64, f64)]) { <$t>::replace_rows(self, ch) }
             fn set_costs(&mut self, c: &[f64]) { <$t>::set_costs(self, c) }
             fn costs(&self) -> Vec<f64> { <$t>::costs(self) }
             fn add_rows(&mut self, rows: &[(Vec<(usize, f64)>, f64, f64)]) { <$t>::add_rows(self, rows) }
@@ -233,6 +252,12 @@ forward_impl!(
     fn solve_scaled_rescue(&mut self, lim: &SolveLimits) -> Option<LpStatus> {
         TwoStageLp::solve_scaled_rescue(self, lim)
     },
+    fn solve_from_point(&mut self, xo: &[f64], lim: &SolveLimits) -> Option<LpStatus> {
+        TwoStageLp::solve_from_point(self, xo, lim)
+    },
+    fn solve_from_primal_dual(&mut self, xo: &[f64], pi: &[f64], lim: &SolveLimits) -> Option<LpStatus> {
+        TwoStageLp::solve_from_primal_dual(self, xo, pi, lim)
+    },
     fn request_scale_once(&mut self) {
         TwoStageLp::request_scale_once(self)
     },
@@ -244,6 +269,9 @@ forward_impl!(
     },
     fn basis_start_info(&self, col: &[VarStatus]) -> Option<(usize, f64)> {
         TwoStageLp::basis_start_info(self, col)
+    },
+    fn basis_start_info_of(&self, b: &Basis) -> Option<(usize, f64)> {
+        TwoStageLp::basis_start_info_of(self, b)
     },
     fn has_warm_basis(&self) -> bool {
         TwoStageLp::has_warm_basis(self)
@@ -302,6 +330,9 @@ forward_impl!(
     },
     fn adopt_lu_snapshot(&mut self, s: &LuSnapshot) -> bool {
         TwoStageLp::adopt_lu_snapshot(self, s)
+    },
+    fn set_lu_extend_tree(&mut self, on: bool) {
+        TwoStageLp::set_lu_extend_tree(self, on)
     },
     fn delete_and_add_rows(&mut self, remove: &[bool], rows: &[(Vec<(usize, f64)>, f64, f64)]) {
         TwoStageLp::delete_and_add_rows(self, remove, rows)

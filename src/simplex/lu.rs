@@ -404,6 +404,21 @@ pub(crate) static PROF_COLMAX_RESCAN_ENTRIES: AtomicUsize = AtomicUsize::new(0);
 pub(crate) static PROF_BTRAN_L_SCATTER: AtomicUsize = AtomicUsize::new(0);
 /// BTRAN の `L^{-T}` 段で列優先ギャザー形式にフォールバックした回数。
 pub(crate) static PROF_BTRAN_L_GATHER: AtomicUsize = AtomicUsize::new(0);
+/// 診断 (`ENOMOTO_PROF_PHASES_EXT`、analysis/lpiter_20261127 7 節): ピボット行 BTRAN ([`FtLu::solve_transpose_unit_work_sparse`]) の経路の内訳。
+/// [0] 予測密度で超疎を試さない、[1] `U^T` 段で打ち切り、[2] 密な `R` eta で一覧が切れた、[3] 超疎で出力、[4] `L^T` 段で打ち切り、
+/// [5] 予測密度の和 (百万分率)、[6] 結果の非ゼロ率の和 (百万分率、全走査で記録が溢れたときは上限)
+pub(crate) static PROF_BTRAN_PATH: [AtomicUsize; 7] = [const { AtomicUsize::new(0) }; 7];
+#[inline]
+fn prof_btran_on() -> bool {
+    static V: OnceLock<bool> = OnceLock::new();
+    *V.get_or_init(|| env_str!("ENOMOTO_PROF_PHASES_EXT").is_some())
+}
+#[inline]
+fn prof_btran(i: usize, v: usize) {
+    if prof_btran_on() {
+        PROF_BTRAN_PATH[i].fetch_add(v, Ordering::Relaxed);
+    }
+}
 
 thread_local! {
     /// 診断 `ENOMOTO_SIMPLEX_LUCLOCK_LOG` (analysis/luclock_20261111.md): このスレッドで作った分解の数。
@@ -805,10 +820,20 @@ struct MarkowitzState {
     prof_candidates: usize,
     /// `PROF_BUCKET_SCAN_NS` 用の分解内累計。
     prof_scan_ns: usize,
+    /// 診断 (`ENOMOTO_DEBUG_ELIMINATE_COST`): `eliminate` が影響行で読み書きした要素数の累計 (影響行の長さの和)。
+    prof_elim_row_entries: usize,
+    /// 診断: 同じ影響行について、ピボット行の非ピボット要素数の和 (列形式の更新なら触れる要素数)。
+    prof_elim_pivot_entries: usize,
+    /// 診断: 影響行の数の累計。
+    prof_elim_rows: usize,
     /// `ENOMOTO_LU_INPLACE_ELIM` (既定 on): `eliminate` の散布ベースの
     /// その場更新を使うか。`0` なら全行で単純な 2 ポインタマージ
     /// (因子はビット一致)。
     inplace_elim: bool,
+    /// 試作 `ENOMOTO_LU_ELIM_SEARCH=1` (**既定 off**、analysis/nslp_20261201/lu): `eliminate` のその場更新で、影響行の
+    /// 全要素を走査する代わりに、ピボット行の各列を影響行のラン内で二分探索して更新する (その方が読む要素が少ない行だけ)。
+    /// 因子は既定の経路とビット一致 (ピボット行に無い列の値は既定の経路でも `v - mult * 0.0 = v` で変わらない)。
+    elim_search: bool,
 }
 
 thread_local! {
@@ -911,6 +936,7 @@ impl MarkowitzState {
             prof_colmax_rescan_entries: 0,
             col_value_cache: Vec::new(),
             inplace_elim: !matches!(env_str!("ENOMOTO_LU_INPLACE_ELIM"), Some("0")),
+            elim_search: env_str!("ENOMOTO_LU_ELIM_SEARCH").is_some_and(|v| v != "0"),
             prof_timing: env_str!("ENOMOTO_PROF_PHASES_EXT").is_some()
                 || env_str!("ENOMOTO_PROF_PHASES").is_some()
                 || env_str!("ENOMOTO_PROF_TRIANGULAR").is_some(),
@@ -919,6 +945,9 @@ impl MarkowitzState {
             prof_search_limit_hits: 0,
             prof_candidates: 0,
             prof_scan_ns: 0,
+            prof_elim_row_entries: 0,
+            prof_elim_pivot_entries: 0,
+            prof_elim_rows: 0,
             row_singleton_rel: env_str!("ENOMOTO_LU_ROW_SINGLETON").and_then(|v| v.parse::<f64>().ok()).unwrap_or(-1.0),
             row_search: tunable!("ENOMOTO_PIVOT_ROW_SEARCH", PIVOT_ROW_SEARCH_MAX_DEGREE, usize),
             lazy_colmax: !matches!(env_str!("ENOMOTO_LU_LAZY_COLMAX"), Some("0")),
@@ -1000,6 +1029,20 @@ impl MarkowitzState {
         let pos = self.row_buckets[new_deg].len();
         self.row_bucket_pos[i] = Some(pos);
         self.row_buckets[new_deg].push(i);
+    }
+
+    /// 行 `i` をピボットにせずに引退させる ([`independent_rows`] が従属な行に使う): バケットと列ミラーから除き、列の次数を更新する。
+    fn retire_row(&mut self, i: usize) {
+        self.remove_from_bucket_row(i);
+        self.row_used[i] = true;
+        let s = self.mat.row_start[i];
+        let len = self.mat.row_len[i];
+        for k in s..s + len {
+            let j = self.mat.row_idx[k] as usize;
+            self.mat.col_remove(j, i);
+            self.refresh_column(j);
+        }
+        self.mat.row_len[i] = 0;
     }
 
     /// 列 `j` の次数・バケット位置を列ミラーの活性行数から更新し
@@ -1288,9 +1331,11 @@ impl MarkowitzState {
     /// - ピボット行の引退は列ミラーの遅延削除 ([`KernelMatrix::col_retire`]) で済ませ、
     ///   前処理の最後に 1 回だけ詰め直す (1 要素ごとの二分探索と詰め直しを省く)。
     ///   以後の通常の消去が見る列ミラーは従来どおり活性行だけになる。
-    /// - 行シングルトン採用・行探索 (経路が変わる任意機能) が有効なら何もしない。
+    /// - 行探索 (経路が変わる任意機能) が有効なら何もしない。行シングルトン採用 (`ENOMOTO_LU_ROW_SINGLETON`) は
+    ///   列シングルトンが残っている間は働かない ([`Self::find_best_pivot`] は `col_buckets[1]` が空のときだけ
+    ///   行シングルトンを見る) ので、併用しても選ぶピボットは同じ (analysis/nslp_20261201/lu で因子の一致を確認)。
     fn peel_column_singletons(&mut self, row_perm: &mut [usize], col_perm: &mut [usize], u_entries: &mut Vec<(usize, usize, f64)>) -> usize {
-        if self.row_singleton_rel >= 0.0 || self.row_search > 0 || !(self.threshold <= 1.0) {
+        if self.row_search > 0 || !(self.threshold <= 1.0) {
             return 0;
         }
         // 採ったステップ数 (= 次のステップ番号)
@@ -1390,10 +1435,18 @@ impl MarkowitzState {
             // 消去乗数 (= `L` の要素)
             let mult = aij / pivot_val;
             sc.l_out.push((i, mult));
+            self.prof_elim_rows += 1;
+            self.prof_elim_row_entries += len;
+            self.prof_elim_pivot_entries += p_act;
 
             sc.col_add.clear();
             sc.col_del.clear();
-            let new_len = if self.inplace_elim && mult.is_finite() {
+            // 試作 `ENOMOTO_LU_ELIM_SEARCH`: ピボット行の `p_act` 列を二分探索する手間 (`p_act * log2(len)`) が行の全走査 (`len`) より
+            // 小さい行だけ探索で更新する (読む量の比べで、結果は同じ)。
+            let search_row = self.elim_search && mult.is_finite() && p_act * (usize::BITS - len.leading_zeros()) as usize + p_act < len;
+            let new_len = if search_row {
+                self.eliminate_row_by_search(&mut sc, i, s0, len, p0, pj, mult, pivot_row_snapshot)
+            } else if self.inplace_elim && mult.is_finite() {
                 // 全要素をその場で更新: ピボット行の列なら消去、それ以外は
                 // `wval[j] == 0.0` なので値は `v` のまま (ピボット列も同様で、
                 // 直後に除去)。分岐なし・圧縮なし。
@@ -1520,6 +1573,88 @@ impl MarkowitzState {
         }
 
         self.scratch = sc;
+    }
+
+    /// 試作 `ENOMOTO_LU_ELIM_SEARCH` の 1 行分 (`eliminate` のその場更新と同じ結果): ピボット行の非ピボット列ごとに影響行 `i` の
+    /// ラン (`s0..s0 + len`、ピボット列は位置 `p0`) を二分探索し、あれば `v - mult * vb` に更新、無ければフィルインとして
+    /// 集める (ピボット行の列昇順 = 既定の経路と同じ順)。その後のピボット列の除去・相殺した要素の除去・フィルインの挿入は
+    /// 既定の経路と同じ。`sc.col_add`・`sc.col_del` を埋め、新しい行長を返す。
+    #[allow(clippy::too_many_arguments)]
+    fn eliminate_row_by_search(&mut self, sc: &mut ElimScratch, i: usize, s0: usize, len: usize, p0: usize, pj: usize, mult: f64, pivot_row_snapshot: &[(usize, f64)]) -> usize {
+        // 更新で厳密に 0 になった要素数
+        let mut zeros = 0usize;
+        sc.fill_idx.clear();
+        sc.fill_val.clear();
+        {
+            let idx = &self.mat.row_idx[s0..s0 + len];
+            let val = &mut self.mat.row_val[s0..s0 + len];
+            // ピボット行もランも列昇順なので、探索の下端を前の位置から進める
+            let mut lo = 0usize;
+            for &(jb, vb) in pivot_row_snapshot {
+                if jb == pj {
+                    continue;
+                }
+                let jb32 = jb as u32;
+                let pos = lo + idx[lo..].partition_point(|&c| c < jb32);
+                if pos < len && idx[pos] == jb32 {
+                    let nv = val[pos] - mult * vb;
+                    val[pos] = nv;
+                    zeros += (nv == 0.0) as usize;
+                    lo = pos + 1;
+                } else {
+                    // フィルイン (既定の経路: `rmark` に無いピボット行の列)
+                    let nv = -mult * vb;
+                    if nv != 0.0 {
+                        sc.fill_idx.push(jb32);
+                        sc.fill_val.push(nv);
+                        sc.col_add.push(jb);
+                    }
+                    lo = pos;
+                }
+            }
+        }
+        // ピボット列の要素 (と稀な厳密相殺) を順序を保って除く (既定の経路と同じ)。
+        let w = if zeros == 0 {
+            self.mat.row_idx.copy_within(s0 + p0 + 1..s0 + len, s0 + p0);
+            self.mat.row_val.copy_within(s0 + p0 + 1..s0 + len, s0 + p0);
+            len - 1
+        } else {
+            let mut w = 0usize;
+            for a in 0..len {
+                let (j, v) = (self.mat.row_idx[s0 + a], self.mat.row_val[s0 + a]);
+                if a == p0 {
+                    continue;
+                }
+                if v == 0.0 {
+                    sc.col_del.push(j as usize);
+                    continue;
+                }
+                self.mat.row_idx[s0 + w] = j;
+                self.mat.row_val[s0 + w] = v;
+                w += 1;
+            }
+            w
+        };
+        self.mat.row_len[i] = w;
+        let nf = sc.fill_idx.len();
+        if nf > 0 {
+            self.mat.ensure_row_cap(i, w + nf);
+            let s = self.mat.row_start[i];
+            let idx = &mut self.mat.row_idx[s..s + w + nf];
+            let val = &mut self.mat.row_val[s..s + w + nf];
+            let mut a = w;
+            for f in (0..nf).rev() {
+                let fj = sc.fill_idx[f];
+                let pos = idx[..a].partition_point(|&c| c < fj);
+                idx.copy_within(pos..a, pos + f + 1);
+                val.copy_within(pos..a, pos + f + 1);
+                idx[pos + f] = fj;
+                val[pos + f] = sc.fill_val[f];
+                a = pos;
+            }
+            self.mat.row_len[i] = w + nf;
+        }
+        w + nf
     }
 
     /// 行 `i` とピボット行の単純な 2 ポインタマージ (`eliminate` の散布ループの
@@ -2126,6 +2261,33 @@ pub fn factorize_reusing(m: usize, rows_in: &[Vec<(usize, f64)>], prev: Option<&
     Some(ft)
 }
 
+/// 試作 `ENOMOTO_MIP_LU_EXTEND` (analysis/lpiter_20261123、既定では使わない): **与えた列順** (`pivot_col[s]` = ステップ `s` の基底スロット) と
+/// 行順の手がかり (`pivot_row_hint`) で `rows_in` を分解する ([`factorize_reusing_order`] と同じ左視の再生、探索しない)。
+/// LP に行を足した・外したときに、直前の分解の列順 ([`FtLu::pivot_order`]) を写した順で分解し直すのに使う: 足した行のスラック (基底) を
+/// 列順の最後に置くと、古い基底列の新しい行の係数は `L` に入り、新しいスラックは対角 1 のピボットになる (`B' = [B 0; R I]` の分解
+/// `diag(L,I) [I 0; R U^-1 I] diag(U,I)` と同じ形)。`fill_baseline` は直前の通常の分解の非ゼロ数 (fill の上限の基準、
+/// [`factorize_reusing`] と同じ倍率)。順が正しくない・数値的に使い果たした・fill が上限を超えたら `None` (呼び出し側は通常の分解に任せる)。
+pub fn factorize_with_order(m: usize, rows_in: &[Vec<(usize, f64)>], pivot_col: &[usize], pivot_row_hint: &[usize], fill_baseline: usize) -> Option<FtLu> {
+    // 診断 (`ENOMOTO_MIP_XPROF`): 断った理由ごとの数 (`n_lux_dense`・`n_lux_border`・`n_lux_replay`)
+    use crate::simplex::slope_intercept_dual::xcount;
+    if m == 0 || is_dense_input(m, rows_in) {
+        xcount("n_lux_dense");
+        return None;
+    }
+    if border_wanted(m, detect_border_columns(m, rows_in).len()) {
+        xcount("n_lux_border");
+        return None;
+    }
+    let max_nnz = (reuse_fill_limit() * fill_baseline as f64) as usize + m;
+    let Some(lu) = factorize_reusing_order(m, rows_in, pivot_col, pivot_row_hint, max_nnz) else {
+        xcount("n_lux_replay");
+        return None;
+    };
+    let mut ft = FtLu::new(lu);
+    ft.fill_baseline = fill_baseline.max(1);
+    Some(ft)
+}
+
 /// [`factorize`] がこの入力を [`factorize_bordered`] に回すか (同じ判定を切り出したもの)。
 /// [`factorize_reusing`] は境界付きになる基底には再利用を使わない。
 #[allow(dead_code)]
@@ -2411,6 +2573,84 @@ pub fn rank_deficient_remainder(m: usize, rows_in: &[Vec<(usize, f64)>]) -> Opti
     if ok { None } else { rem }
 }
 
+/// 長方形の疎な行の組 `rows_in` (列は `0..ncols`) から一次独立な行の極大な組を選び、その添字を昇順で返す (前処理の一次従属な等式の除去用。
+/// LP の前処理 `crate::presolve::redundancy` の疎な経路と、MIP の試作 `ENOMOTO_MIP_PRESOLVE_DEPEQ` が共通に使う)。
+///
+/// 分解と同じ Markowitz 消去 ([`MarkowitzState`] の [`MarkowitzState::find_best_pivot`]・[`MarkowitzState::eliminate`]、閾値ピボットは
+/// 基準値 `pivot_threshold_base`) を `max(行, 列)` の正方に埋めて行い、L・U は持たない。消去で触れた行の要素のうち、その行の元のノルムの
+/// `dep_tol` 倍以下のものは 0 にし (雑音をピボットに取らない)、残りが無くなった行は従属とみなしてピボットにせずに引退させる。
+/// 最後までピボットを得た行が独立。`work` には消去で触れた要素の数 (ピボット行の長さ × 消去した行の数) を足す。
+pub(crate) fn independent_rows(ncols: usize, rows_in: &[Vec<(usize, f64)>], dep_tol: f64, work: &mut u64) -> Vec<usize> {
+    independent_rows_until(ncols, rows_in, dep_tol, work, &mut |_| false).unwrap_or_default()
+}
+
+/// [`independent_rows`] の、止めの合図 `stop` を見る版 (MIP の従属な等式の判定 `ENOMOTO_MIP_DEPDROP`、analysis/candabl_20261202 5 節)。
+/// ピボットを 1 つ取るごとに、それまでの手間 (`work` の値) を渡して `stop` を呼び、`true` なら判定をやめて `None` を返す。
+pub(crate) fn independent_rows_until(ncols: usize, rows_in: &[Vec<(usize, f64)>], dep_tol: f64, work: &mut u64, stop: &mut dyn FnMut(u64) -> bool) -> Option<Vec<usize>> {
+    let p = rows_in.len();
+    if p == 0 {
+        return Some(Vec::new());
+    }
+    let m = p.max(ncols);
+    let mut padded: Vec<Vec<(usize, f64)>> = Vec::with_capacity(m);
+    padded.extend(rows_in.iter().map(|r| r.iter().copied().filter(|&(_, v)| v != 0.0).collect::<Vec<_>>()));
+    padded.resize(m, Vec::new());
+    // 各行の元のノルム (従属の判定の基準)
+    let norm: Vec<f64> = padded[..p].iter().map(|r| r.iter().map(|&(_, v)| v * v).sum::<f64>().sqrt()).collect();
+    let mut st = MarkowitzState::new(m, &padded);
+    // シンプレックスの昇格 (`escalate_pivot_threshold`) に左右されないよう基準値を使う
+    st.threshold = pivot_threshold_base();
+    for i in 0..m {
+        if i >= p || norm[i] == 0.0 {
+            st.retire_row(i);
+        }
+    }
+    let mut indep = vec![false; p];
+    let mut snap: Vec<(usize, f64)> = Vec::new();
+    let mut touched: Vec<usize> = Vec::new();
+    loop {
+        if stop(*work) {
+            return None;
+        }
+        let Some((pi, pj)) = st.find_best_pivot(true).or_else(|| st.find_best_pivot(false)) else { break };
+        st.row_used[pi] = true;
+        st.col_used[pj] = true;
+        st.remove_from_bucket_row(pi);
+        st.remove_from_bucket_col(pj);
+        let pv = st.value_at(pi, pj).unwrap();
+        snap.clear();
+        snap.extend(st.row(pi).filter(|&(j, v)| v != 0.0 && (j == pj || !st.col_used[j])));
+        st.eliminate(pi, pj, pv, &snap);
+        indep[pi] = true;
+        touched.clear();
+        touched.extend(st.l_out().iter().map(|&(i, _)| i));
+        *work += (snap.len() as u64) * (touched.len() as u64 + 1);
+        for &i in &touched {
+            if st.row_used[i] {
+                continue;
+            }
+            let tol = dep_tol * norm[i];
+            let s = st.mat.row_start[i];
+            let len = st.mat.row_len[i];
+            let mut live = 0usize;
+            for k in s..s + len {
+                let v = st.mat.row_val[k];
+                if v != 0.0 && v.abs() <= tol {
+                    st.mat.row_val[k] = 0.0;
+                    let j = st.mat.row_idx[k] as usize;
+                    st.col_max_abs_dirty[j] = true;
+                } else if v != 0.0 {
+                    live += 1;
+                }
+            }
+            if live == 0 {
+                st.retire_row(i);
+            }
+        }
+    }
+    Some((0..p).filter(|&i| indep[i]).collect())
+}
+
 pub fn factorize(m: usize, rows_in: &[Vec<(usize, f64)>]) -> Option<LuFactors> {
     let border = detect_border_columns(m, rows_in);
     factorize_routed(m, rows_in, &border, is_dense_input(m, rows_in), explicit_dense_switch())
@@ -2520,7 +2760,10 @@ fn factorize_flat_markowitz_routed(m: usize, rows_in: &[Vec<(usize, f64)>], dens
     if let Some(dir) = std::env::var_os("ENOMOTO_DUMP_LU_DIR") {
         dump_lu_input(std::path::Path::new(&dir), m, rows_in);
     }
+    // `ENOMOTO_DEBUG_ELIMINATE_COST` 用: 分解全体・初期化・列シングルトンの前処理の開始時刻
+    let total_t0 = std::time::Instant::now();
     let mut state = MarkowitzState::new(m, rows_in);
+    let setup_ns = total_t0.elapsed().as_nanos();
 
     let mut row_perm = vec![0usize; m];
     let mut col_perm = vec![0usize; m];
@@ -2545,7 +2788,13 @@ fn factorize_flat_markowitz_routed(m: usize, rows_in: &[Vec<(usize, f64)>], dens
     // 先頭の列シングルトンをまとめて採る (経路は下のループと同一)。列シングルトンは消去を
     // 伴わず活性部分行列を密にしないので、密度判定はその後から始めてよい (nug08 報告 #3:
     // 旧版は B3 有効時に前処理ごと止めていたので、切替の有無にかかわらず経路が変わっていた)。
+    let peel_t0 = std::time::Instant::now();
     let peeled = state.peel_column_singletons(&mut row_perm, &mut col_perm, &mut u_entries);
+    let peel_ns = peel_t0.elapsed().as_nanos();
+    // 消去ループの開始時刻 (診断用)
+    let loop_t0 = std::time::Instant::now();
+    // 消去したステップのうちピボット行が 1 要素 (行シングルトン) だった数・ピボット列が 1 要素 (列シングルトン) だった数 (診断用)
+    let (mut n_row_single, mut n_col_single) = (0usize, 0usize);
     // 稠密切替したステップ (切替なしなら `usize::MAX`)
     let mut switched_at = usize::MAX;
     for step in peeled..m {
@@ -2641,6 +2890,10 @@ fn factorize_flat_markowitz_routed(m: usize, rows_in: &[Vec<(usize, f64)>], dens
         for &(j, v) in &pivot_row_snapshot {
             u_entries.push((step, j, v));
         }
+        if debug_eliminate_cost {
+            n_row_single += (pivot_row_snapshot.len() == 1) as usize;
+            n_col_single += (state.mat.col(pj).iter().filter(|&&r| r as usize != pi).count() == 0) as usize;
+        }
 
         let elim_t0 = if debug_eliminate_cost { Some(std::time::Instant::now()) } else { None };
         state.eliminate(pi, pj, pivot_val, &pivot_row_snapshot);
@@ -2651,18 +2904,10 @@ fn factorize_flat_markowitz_routed(m: usize, rows_in: &[Vec<(usize, f64)>], dens
             eliminate_ns += t0.elapsed().as_nanos();
         }
     }
-    if debug_eliminate_cost {
-        eprintln!(
-            "ELIMINATE_COST m={m} eliminate_ms={:.3} snapshot_ms={:.3} search_ms={:.3} dense_ms={:.3} switched_at={switched_at} l_nnz={} u_nnz={} avg_row_fill={:.1}",
-            eliminate_ns as f64 / 1e6,
-            snapshot_ns as f64 / 1e6,
-            search_ns as f64 / 1e6,
-            dense_ns as f64 / 1e6,
-            l_entries.len(),
-            u_entries.len(),
-            u_entries.len() as f64 / m as f64,
-        );
-    }
+    let loop_ns = loop_t0.elapsed().as_nanos();
+    // 診断: `eliminate` の (影響行の数, 影響行の長さの和, ピボット行の長さの和)
+    let elim_counts = (state.prof_elim_rows, state.prof_elim_row_entries, state.prof_elim_pivot_entries);
+    let assemble_t0 = std::time::Instant::now();
 
     let mut row_perm_inv = vec![0usize; m];
     let mut col_perm_inv = vec![0usize; m];
@@ -2709,6 +2954,26 @@ fn factorize_flat_markowitz_routed(m: usize, rows_in: &[Vec<(usize, f64)>], dens
         let l_row = build_l_row(&l_col, m);
         (l_col, l_row, usize::MAX)
     };
+    if debug_eliminate_cost {
+        eprintln!(
+            "ELIMINATE_COST m={m} total_ms={:.3} setup_ms={:.3} peel_ms={:.3} peeled={peeled} loop_ms={:.3} assemble_ms={:.3} row_single={n_row_single} col_single={n_col_single} elim_rows={} elim_row_entries={} elim_pivot_entries={} eliminate_ms={:.3} snapshot_ms={:.3} search_ms={:.3} dense_ms={:.3} switched_at={switched_at} l_nnz={} u_nnz={} avg_row_fill={:.1}",
+            total_t0.elapsed().as_nanos() as f64 / 1e6,
+            setup_ns as f64 / 1e6,
+            peel_ns as f64 / 1e6,
+            loop_ns as f64 / 1e6,
+            assemble_t0.elapsed().as_nanos() as f64 / 1e6,
+            elim_counts.0,
+            elim_counts.1,
+            elim_counts.2,
+            eliminate_ns as f64 / 1e6,
+            snapshot_ns as f64 / 1e6,
+            search_ns as f64 / 1e6,
+            dense_ns as f64 / 1e6,
+            l_col.nnz(),
+            u_row.iter().map(|r| r.len()).sum::<usize>(),
+            u_row.iter().map(|r| r.len()).sum::<usize>() as f64 / m as f64,
+        );
+    }
     Some(LuFactors { m, l_col, l_row, u_row, row_perm, col_perm, col_perm_inv, row_perm_inv, dense_s0 })
 }
 
@@ -3306,6 +3571,7 @@ impl LuFactors {
                 }
                 w[s] -= mult * w[row_step];
             });
+            bt_drop(&mut w[s]);
         }
     }
 
@@ -3327,6 +3593,7 @@ impl LuFactors {
                 let d = dot_lanes(seg.rval, &w[seg.rlo..seg.rlo + seg.rval.len()]);
                 w[s] -= d;
             }
+            bt_drop(&mut w[s]);
         }
     }
 
@@ -3350,7 +3617,7 @@ impl LuFactors {
         for &s in rows.iter().rev() {
             let s = s as usize;
             let ws = w[s];
-            if ws == 0.0 {
+            if ws == 0.0 || bt_drop(&mut w[s]) {
                 continue;
             }
             let seg = self.l_row.seg(s);
@@ -3381,6 +3648,7 @@ impl LuFactors {
                 }
                 w[s] -= mult * w[r];
             }
+            bt_drop(&mut w[s]);
         }
     }
 
@@ -3390,7 +3658,7 @@ impl LuFactors {
         let m = self.m;
         for s in (0..m).rev() {
             let ws = w[s];
-            if ws == 0.0 {
+            if ws == 0.0 || bt_drop(&mut w[s]) {
                 continue;
             }
             let seg = self.l_row.seg(s);
@@ -3733,7 +4001,7 @@ impl EtaFile {
     fn push_scaled_dense(&mut self, key: usize, pivot: f64, src: &[f64], skip: usize, scale: f64, dense_fraction: f64) -> usize {
         let len = src.len();
         // この絶対値未満は格納しない (0 なら厳密な 0 だけ落とす)
-        let tiny = tiny_drop();
+        let tiny = tiny_out();
         let k = self.key.len();
         self.key.push(key as u32);
         self.pivot.push(pivot);
@@ -3801,7 +4069,7 @@ impl EtaFile {
     #[allow(clippy::too_many_arguments)]
     fn push_scaled_list(&mut self, key: usize, pivot: f64, src: &[f64], list: &[usize], skip: usize, scale: f64, dense_fraction: f64) -> usize {
         debug_assert!(list.windows(2).all(|w| w[0] < w[1]));
-        let tiny = tiny_drop();
+        let tiny = tiny_out();
         // 格納する値か (密版の判定と同じ)
         let keep = |i: usize, v: f64| i != skip && if tiny > 0.0 { v.abs() >= tiny } else { v != 0.0 };
         let nnz = list.iter().filter(|&&i| keep(i, scale * src[i])).count();
@@ -3901,11 +4169,111 @@ pub(crate) fn tiny_drop() -> f64 {
     tunable!("ENOMOTO_TINY", TINY_DROP, f64)
 }
 
+/// 診断 `ENOMOTO_DEBUG_LU_CAL=1` (振る舞いは変えない。analysis/lpgap_20261126/README.md 9.6 節): 分解ごとに大きさ (m・nnz(L+U)・消去の積和・見積り
+/// `build_tick`) を残し、[`super::basis_kernel::factorize_basis`] が実際の秒と並べて `LU_CAL` の行を出す (ticks の分解の数え方の較正用)。
+pub(crate) fn lu_cal_on() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| env_str!("ENOMOTO_DEBUG_LU_CAL").is_some())
+}
+
+thread_local! {
+    /// [`lu_cal_on`]: 直近の分解の [m, nnz(L+U), 消去の積和, build_tick]
+    pub(crate) static LU_CAL: std::cell::Cell<[u64; 4]> = const { std::cell::Cell::new([0; 4]) };
+}
+
+/// 試作 `ENOMOTO_LU_TINY_HS` (既定では使わない。analysis/lpgap_20261126/README.md): FTRAN・BTRAN の結果と新しい eta の
+/// 絶対値 1e-14 (HiGHS の `kHighsTiny`) 未満の値を 0 にする。[`tiny_drop`] (`ENOMOTO_TINY`) と違って超疎の経路
+/// ([`FtLu::u_hyper_ok`]・BTRAN の超疎) を切らず、書き出す点 (置換の最終段・非ゼロ一覧) と `U` 段の走査の起点の判定でだけ落とす
+/// (analysis/dense_scan_audit_20260924_150502.md 6 節の方針)。uccase12 の LP 緩和では FTRAN の列の非零の 3 分の 2 が 1e-14 未満だった。
+#[inline]
+pub(crate) fn tiny_hs() -> f64 {
+    static V: std::sync::OnceLock<f64> = std::sync::OnceLock::new();
+    *V.get_or_init(|| if env_str!("ENOMOTO_LU_TINY_HS").is_some_and(|v| v != "0" && !v.contains('r')) { 1e-14 } else { 0.0 })
+}
+
+/// `ENOMOTO_LU_TINY_HS` に `r` があれば、書き出す点の切り捨てを絶対 1e-14 でなく「1e-14 × そのベクトルの最大の絶対値」(相対) で行う
+/// (尺度を調整しない LP の経路では、絶対値の判定は値の大きい列で効かず、値の小さい列で意味のある値を捨てうる。README 6.3 節)。
+#[inline]
+pub(crate) fn tiny_hs_rel() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| env_str!("ENOMOTO_LU_TINY_HS").is_some_and(|v| v.contains('r')))
+}
+
+/// `ENOMOTO_LU_TINY_HS` に `i` があれば、超疎の `U` 段 (`u_solve_hyper_*`) で絶対値 1e-14 以下の値を起点にせず 0 にする
+/// (HiGHS の `ftranU` の `fabs(pivotX) > kHighsTiny` と同じ。雑音から eta をたどる手間を省く)。
+#[inline]
+fn tiny_in() -> f64 {
+    static V: std::sync::OnceLock<f64> = std::sync::OnceLock::new();
+    *V.get_or_init(|| if env_str!("ENOMOTO_LU_TINY_HS").is_some_and(|v| v.contains('i')) { 1e-14 } else { 0.0 })
+}
+
+/// 試作 `ENOMOTO_LU_RETA_TICK` (既定オフ、analysis/lpiter_20261127/README.md): 再分解の時計に `R` eta を 1 本たどる手間を足す
+/// ([`FtLu::reta_tick_ftran`]・[`FtLu::reta_tick_btran`])。
+#[inline]
+fn reta_tick() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| env_str!("ENOMOTO_LU_RETA_TICK").is_some_and(|v| v != "0"))
+}
+
+/// `U` 段で値 `v` を起点にせず 0 にするか ([`tiny_in`] の `tin` が正で `|v| <= tin` なら 0 にして真)。
+/// `ENOMOTO_LU_TINY_HS` の `i` を、超疎の `U` 段だけでなく全走査・融合・部分の `U` 段にも同じく当て、経路によって値・tick が変わらないようにする
+#[inline(always)]
+fn u_drop(v: &mut f64, tin: f64) -> bool {
+    if tin > 0.0 && v.abs() <= tin {
+        *v = 0.0;
+        true
+    } else {
+        false
+    }
+}
+
+/// 試作 `ENOMOTO_LU_BTRAN_TINY` (既定オフ、analysis/lpiter_20261127 7 節): BTRAN の各段 (`U^T`・`R` eta・`L^T`) で、絶対値が 1e-14 以下の値を
+/// 起点にせず 0 にし、出力でも 0 にする (HiGHS `HFactor::btranU`・`btranL`・`solveHyper` の `fabs(pivot_multiplier) > kHighsTiny` と同じ)。
+#[inline]
+fn btran_tin() -> f64 {
+    static V: OnceLock<f64> = OnceLock::new();
+    *V.get_or_init(|| if env_str!("ENOMOTO_LU_BTRAN_TINY").is_some_and(|v| v != "0") { 1e-14 } else { 0.0 })
+}
+
+/// 試作 `ENOMOTO_LU_BTRAN_UT` (既定オフ、analysis/lpiter_20261127 10 節): BTRAN の `U^T` の全走査 (`u_transpose_sweep*`) で、散布した行ごとに
+/// 不可分加算していた tick を関数の中で足し合わせて最後に 1 回だけ加える (合計・結果は同じ。超疎の経路 `u_transpose_sweep_heap` と同じ形)
+#[inline]
+fn btran_ut_fast() -> bool {
+    static V: OnceLock<bool> = OnceLock::new();
+    *V.get_or_init(|| env_str!("ENOMOTO_LU_BTRAN_UT").is_some_and(|v| v != "0"))
+}
+
+/// `ENOMOTO_LU_BTRAN_OUT` (既定オン、2026-11-28、analysis/lpiter_20261127 9・10 節。`0` か `off` で前の形): BTRAN の全走査経路の `O(m)` の走査
+/// (出力の並べ替えと非ゼロの記録 ([`permute_btran_out_capture`])、`L^T` 段の前の非ゼロの数え上げ) を分岐の少ない形にする。結果はビット一致
+#[inline]
+fn btran_out_fast() -> bool {
+    static V: OnceLock<bool> = OnceLock::new();
+    *V.get_or_init(|| env_def!("ENOMOTO_LU_BTRAN_OUT", "1").is_some())
+}
+
+/// BTRAN の段の起点 `v` を [`btran_tin`] 以下なら 0 にして真を返す。
+#[inline(always)]
+fn bt_drop(v: &mut f64) -> bool {
+    let t = btran_tin();
+    if t > 0.0 && v.abs() <= t {
+        *v = 0.0;
+        true
+    } else {
+        false
+    }
+}
+
+/// 書き出す点で使う切り捨ての閾値 ([`tiny_drop`] と [`tiny_hs`] の大きいほう)。
+#[inline]
+fn tiny_out() -> f64 {
+    tiny_drop().max(tiny_hs())
+}
+
 /// BTRAN の最終段: ステップ空間の `w` を元の行順 `y[row_perm[s]] = w[s]` に戻す
 /// ([`tiny_drop`] 未満は 0 にする)。
 #[inline]
 fn permute_btran_out(row_perm: &[usize], w: &[f64], y: &mut [f64]) {
-    let tiny = tiny_drop();
+    let tiny = tiny_out().max(btran_tin() * 1.0000000000000002);
     if tiny > 0.0 {
         for (s, &v) in w.iter().enumerate() {
             y[row_perm[s]] = if v.abs() < tiny { 0.0 } else { v };
@@ -3936,6 +4304,8 @@ pub struct StepCapture {
     limit_frac: f64,
     /// 消費側 FTRAN が使う Gilbert-Peierls スクラッチ。
     gp: GpScratch,
+    /// 試作 [`btran_out_fast`] の分岐なしの記録の作業領域 (長さ `m`)。
+    buf: Vec<u32>,
 }
 
 impl StepCapture {
@@ -3946,6 +4316,7 @@ impl StepCapture {
             valid: false,
             limit_frac: tunable!("ENOMOTO_T_TAU_GP_FRACTION", TAU_GP_FRACTION, f64),
             gp: GpScratch::new(m),
+            buf: Vec::new(),
         }
     }
 
@@ -4400,9 +4771,47 @@ fn finish_b_scratch(scratch_b: &mut [f64], b_list: Option<&[usize]>, track: Opti
 /// `ZERO_W` なら同じパスで `w` を全 0 に戻す ([`UnitBtranWork`] 用)。
 #[inline]
 fn permute_btran_out_capture<const ZERO_W: bool>(row_perm: &[usize], w: &mut [f64], y: &mut [f64], cap: &mut StepCapture) {
-    let tiny = tiny_drop();
+    let tiny = tiny_out().max(btran_tin() * 1.0000000000000002);
     // 記録できる非ゼロ数の上限
     let limit = (cap.limit_frac * w.len() as f64) as usize;
+    if btran_out_fast() {
+        // 非ゼロのステップを分岐なしで作業領域に書き (位置は常に `s` 以下)、最後に上限内なら写す。結果は下の形と同じ
+        let m = w.len();
+        if cap.buf.len() < m {
+            cap.buf.resize(m, 0);
+        }
+        let buf = &mut cap.buf[..m];
+        let row_perm = &row_perm[..m];
+        let mut cnt = 0usize;
+        if tiny > 0.0 {
+            for s in 0..m {
+                let v = w[s];
+                if ZERO_W {
+                    w[s] = 0.0;
+                }
+                let v = if v.abs() < tiny { 0.0 } else { v };
+                y[row_perm[s]] = v;
+                buf[cnt] = s as u32;
+                cnt += (v != 0.0) as usize;
+            }
+        } else {
+            for s in 0..m {
+                let v = w[s];
+                if ZERO_W {
+                    w[s] = 0.0;
+                }
+                y[row_perm[s]] = v;
+                buf[cnt] = s as u32;
+                cnt += (v != 0.0) as usize;
+            }
+        }
+        cap.steps.clear();
+        cap.valid = cnt <= limit;
+        if cap.valid {
+            cap.steps.extend(buf[..cnt].iter().map(|&s| s as usize));
+        }
+        return;
+    }
     cap.steps.clear();
     // 上限を超えたか
     let mut over = false;
@@ -4436,7 +4845,7 @@ fn btran_full_out(row_perm: &[usize], w: &mut [f64], y: &mut [f64], cap: Option<
 /// 同じパスで `w` を全 0 に戻す [`permute_btran_out`]。
 #[inline]
 fn permute_btran_out_zeroing(row_perm: &[usize], w: &mut [f64], y: &mut [f64]) {
-    let tiny = tiny_drop();
+    let tiny = tiny_out().max(btran_tin() * 1.0000000000000002);
     for (s, wv) in w.iter_mut().enumerate() {
         let v = *wv;
         *wv = 0.0;
@@ -4700,6 +5109,9 @@ pub struct FtLu {
     /// `m` と `L`/`U` の非対角非ゼロ数から 1 回だけ計算する。`CLOCK` トリガは
     /// `tick` が `FACTOR * build_tick` に達したら再分解する。
     build_tick: u64,
+    /// 試作 `ENOMOTO_LU_REFAC_BAL=t`: 分解 1 回の実際の秒 ([`super::basis_kernel::factorize_basis`] が測る) と分解し終えた時刻。
+    build_secs: f64,
+    built_at: std::time::Instant,
     /// [`btran_l_scatter_gate`] の値 (再分解ごとに 1 回取得)。
     btran_l_scatter: f64,
     /// [`u_zero_skip_enabled`] の値 (再分解ごとに 1 回取得、[`Self::u_solve_into`] 参照)。
@@ -4761,6 +5173,25 @@ impl FtLu {
         if flop_coef > 0 {
             let flops: u64 = (0..m).map(|s| base.l_col.seg(s).len() as u64 * owner_count[s] as u64).sum();
             build_tick += flop_coef * flops;
+        }
+        // `ENOMOTO_LU_REFAC_BAL` (2026-11-27 から既定 `k`) ([`super::basis_kernel`] の `refac_bal_due`): 構築の手間を見積りの係数でなく演算の数で数える
+        // (行の走査 m + 因子の非零 + 消去の積和 Σ_s |L 列 s| · |U 行 s|。密なブロックも割り引かない)
+        // `kr`: ticks の時計 ([`crate::ticks`] の LU) には既定の見積りを入れ、再分解の判定だけ下の数え方にする
+        let est_tick = build_tick;
+        if super::basis_kernel::refac_bal_on() || lu_cal_on() {
+            let flops: u64 = (0..m).map(|s| base.l_col.seg(s).len() as u64 * owner_count[s] as u64).sum();
+            if lu_cal_on() {
+                LU_CAL.with(|c| c.set([m as u64, l_nnz + u_off, flops, build_tick]));
+            }
+            if super::basis_kernel::refac_bal_ticks() {
+                // `k`: 実際の秒に合わせて較正した数え方 (密なブロックも割り引かない)。ticks の時計 ([`crate::ticks`] の LU) にもこの値が入る
+                use crate::params::lu::{CAL_BUILD_FLOP_COEF, CAL_BUILD_LU_COEF, CAL_BUILD_M_COEF};
+                build_tick = tunable!("ENOMOTO_T_CAL_BUILD_M_COEF", CAL_BUILD_M_COEF, u64) * m as u64
+                    + tunable!("ENOMOTO_T_CAL_BUILD_LU_COEF", CAL_BUILD_LU_COEF, u64) * (l_nnz + u_off)
+                    + tunable!("ENOMOTO_T_CAL_BUILD_FLOP_COEF", CAL_BUILD_FLOP_COEF, u64) * flops;
+            } else if super::basis_kernel::refac_bal_on() {
+                build_tick = m as u64 + l_nnz + u_off + flops;
+            }
         }
         // fill 基準は対角も含めた全格納要素数 (`factorize_reusing_order` の数え方と一致)。
         let fill_baseline = (l_nnz + u_off) as usize + m;
@@ -4865,10 +5296,12 @@ impl FtLu {
             fill,
             tick: TickCell::new({
                 // 手間の単位 ([`crate::ticks`]): 分解の構築の手間
-                crate::ticks::add(crate::ticks::LU, build_tick);
+                crate::ticks::add(crate::ticks::LU, if super::basis_kernel::refac_bal_ticks_est() { est_tick } else { build_tick });
                 0
             }),
             build_tick,
+            build_secs: 0.0,
+            built_at: std::time::Instant::now(),
             fill_baseline,
             lu_nnz: fill_baseline,
             reuse_fail_streak: 0,
@@ -4899,11 +5332,22 @@ impl FtLu {
         let mut sparse = true;
         if nnz_bound > limit {
             let mut nnz = 0usize;
-            for &v in w.iter() {
-                nnz += (v != 0.0) as usize;
-                if nnz > limit {
-                    sparse = false;
-                    break;
+            if btran_out_fast() {
+                // 試作: 256 個ずつ数えてから上限と比べる (判定は下の形と同じ)
+                for ch in w.chunks(256) {
+                    nnz += ch.iter().map(|&v| (v != 0.0) as usize).sum::<usize>();
+                    if nnz > limit {
+                        sparse = false;
+                        break;
+                    }
+                }
+            } else {
+                for &v in w.iter() {
+                    nnz += (v != 0.0) as usize;
+                    if nnz > limit {
+                        sparse = false;
+                        break;
+                    }
                 }
             }
         }
@@ -4952,12 +5396,51 @@ impl FtLu {
         self.build_tick
     }
 
+    /// 試作 `ENOMOTO_LU_REFAC_BAL=t`: 分解 1 回の秒を記録し、経過の起点をいまにする。
+    pub fn set_build_secs(&mut self, secs: f64) {
+        self.build_secs = secs;
+        self.built_at = std::time::Instant::now();
+    }
+
+    /// 試作 `ENOMOTO_LU_REFAC_BAL=t`: 分解 1 回の秒。
+    pub fn build_secs(&self) -> f64 {
+        self.build_secs
+    }
+
+    /// 試作 `ENOMOTO_LU_REFAC_BAL=t`: 分解し終えてからの経過 (ナノ秒)。
+    pub fn secs_since_build_ns(&self) -> u64 {
+        self.built_at.elapsed().as_nanos() as u64
+    }
+
     /// 求解段の非ゼロ数 `n` を tick に加える (係数 [`TICK_SOLVE_NNZ_COEF`])。
     #[inline]
     fn add_tick(&self, n: u64) {
         self.tick.add(TICK_SOLVE_NNZ_COEF * n);
         // 手間の単位 ([`crate::ticks`]): LU の求解段の非ゼロ
         crate::ticks::add(crate::ticks::LU, n);
+    }
+
+    /// 試作 `ENOMOTO_LU_RETA_TICK` (既定オフ、analysis/lpiter_20261127): FTRAN の `R` 段を `vecs` 本のベクトルに当てるとき、
+    /// 再分解の時計 (`tick`、[`Self::synth_tick`]) にだけ eta を 1 本たどる手間を足す。比は HiGHS `HFactor::ftranFT` の
+    /// `pf_pivot_count * 20 + 非ゼロ * 5` (1 本あたりの非ゼロが平均 5 未満ならさらに `非ゼロ * 5`) に合わせる (非ゼロ 1 個 = tick 1 なので
+    /// 1 本 = 4、平均 5 未満なら非ゼロ 1 個ぶん)。非ゼロの分は既存の tick が数えている。手間の単位 ([`crate::ticks`]) は変えない
+    #[inline]
+    fn reta_tick_ftran(&self, vecs: u64) {
+        if reta_tick() {
+            let n = self.r_etas.n_headers() as u64;
+            let nnz = self.r_nnz_total as u64;
+            let extra = if nnz / (n + 1) < 5 { nnz } else { 0 };
+            self.tick.add(TICK_SOLVE_NNZ_COEF * vecs * (4 * n + extra));
+        }
+    }
+
+    /// [`Self::reta_tick_ftran`] の BTRAN 版。HiGHS `HFactor::btranFT` の `pf_pivot_count * 10` 対 (値が 0 でない eta の) `非ゼロ * 15` に合わせ、
+    /// 1 本 = 2/3 を足す (値が 0 で飛ばした eta も数える)
+    #[inline]
+    fn reta_tick_btran(&self) {
+        if reta_tick() {
+            self.tick.add(TICK_SOLVE_NNZ_COEF * (2 * self.r_etas.n_headers() as u64 / 3));
+        }
     }
 
     /// [`Self::add_tick`] と同じ tick を加えるが、手間の単位では行の数に比例する分 ([`crate::ticks::LUM`]) に数える
@@ -5005,16 +5488,25 @@ impl FtLu {
         }
         // CLOCK トリガ用: 全スロット走査の `m` と、散布した各行の長さを tick に加える。
         self.add_tick_m(self.base.m as u64);
+        // 試作 `ENOMOTO_LU_BTRAN_UT`: 散布した行の長さの tick を関数の中で足し合わせ、最後に 1 回だけ加える (合計は同じ)
+        let ut = btran_ut_fast();
+        let mut tk = 0u64;
         // シングルトンが先 (そのスロットに書く eta は無いので値は掃引前に確定)。
+        // 手間はループの中で局所にためて、抜けた直後に 1 回足す (原子的な足し算・スレッド局所の参照を毎回しない。合計は同じ)
+        let mut tk_batch = 0u64;
         for (p, pivot) in self.u_transpose_order() {
             let zp = z[p];
-            if zp == 0.0 {
+            if zp == 0.0 || bt_drop(&mut z[p]) {
                 continue;
             }
             let zp = zp / pivot;
             z[p] = zp;
             let orow = self.row_owners.row(p);
-            self.add_tick(orow.len() as u64);
+            if ut {
+                tk += orow.len() as u64;
+            } else {
+                tk_batch += orow.len() as u64;
+            }
             for (&q, &v) in orow.idx.iter().zip(orow.val) {
                 z[q as usize] -= v * zp;
             }
@@ -5024,6 +5516,10 @@ impl FtLu {
                     *zq -= v * zp;
                 }
             }
+        }
+        self.add_tick(tk_batch);
+        if ut {
+            self.add_tick(tk);
         }
     }
 
@@ -5046,15 +5542,24 @@ impl FtLu {
         // まだ記録を続けているか
         let mut ok = true;
         self.add_tick_m(self.base.m as u64);
+        // 試作 `ENOMOTO_LU_BTRAN_UT`: 散布した行の長さの tick を関数の中で足し合わせ、最後に 1 回だけ加える (合計は同じ)
+        let ut = btran_ut_fast();
+        let mut tk = 0u64;
+        // 手間はループの中で局所にためて、抜けた直後に 1 回足す (原子的な足し算・スレッド局所の参照を毎回しない。合計は同じ)
+        let mut tk_batch = 0u64;
         for (p, pivot) in self.u_transpose_order() {
             let zp = z[p];
-            if zp == 0.0 {
+            if zp == 0.0 || bt_drop(&mut z[p]) {
                 continue;
             }
             let zp = zp / pivot;
             z[p] = zp;
             let orow = self.row_owners.row(p);
-            self.add_tick(orow.len() as u64);
+            if ut {
+                tk += orow.len() as u64;
+            } else {
+                tk_batch += orow.len() as u64;
+            }
             if ok && touch.len() + orow.len() <= cap {
                 for (&q, &v) in orow.idx.iter().zip(orow.val) {
                     let q = q as usize;
@@ -5084,6 +5589,10 @@ impl FtLu {
                     *zq -= v * zp;
                 }
             }
+        }
+        self.add_tick(tk_batch);
+        if ut {
+            self.add_tick(tk);
         }
         ok
     }
@@ -5101,15 +5610,24 @@ impl FtLu {
     #[inline(never)]
     fn u_transpose_sweep_live(&self, z: &mut [f64]) {
         self.add_tick_m(self.base.m as u64);
+        // 試作 `ENOMOTO_LU_BTRAN_UT`: 散布した行の長さの tick を関数の中で足し合わせ、最後に 1 回だけ加える (合計は同じ)
+        let ut = btran_ut_fast();
+        let mut tk = 0u64;
+        // 手間はループの中で局所にためて、抜けた直後に 1 回足す (原子的な足し算・スレッド局所の参照を毎回しない。合計は同じ)
+        let mut tk_batch = 0u64;
         for (p, pivot) in self.u_transpose_order_live() {
             let zp = z[p];
-            if zp == 0.0 {
+            if zp == 0.0 || bt_drop(&mut z[p]) {
                 continue;
             }
             let zp = zp / pivot;
             z[p] = zp;
             let orow = self.row_owners.row(p);
-            self.add_tick(orow.len() as u64);
+            if ut {
+                tk += orow.len() as u64;
+            } else {
+                tk_batch += orow.len() as u64;
+            }
             for (&q, &v) in orow.idx.iter().zip(orow.val) {
                 z[q as usize] -= v * zp;
             }
@@ -5120,6 +5638,10 @@ impl FtLu {
                 }
             }
         }
+        self.add_tick(tk_batch);
+        if ut {
+            self.add_tick(tk);
+        }
     }
 
     /// 死んだヘッダがあるときの [`Self::u_transpose_sweep_track`] (演算・順序・tick は同じ)。
@@ -5128,15 +5650,24 @@ impl FtLu {
         let cap = self.base.m;
         let mut ok = true;
         self.add_tick_m(self.base.m as u64);
+        // 試作 `ENOMOTO_LU_BTRAN_UT`: 散布した行の長さの tick を関数の中で足し合わせ、最後に 1 回だけ加える (合計は同じ)
+        let ut = btran_ut_fast();
+        let mut tk = 0u64;
+        // 手間はループの中で局所にためて、抜けた直後に 1 回足す (原子的な足し算・スレッド局所の参照を毎回しない。合計は同じ)
+        let mut tk_batch = 0u64;
         for (p, pivot) in self.u_transpose_order_live() {
             let zp = z[p];
-            if zp == 0.0 {
+            if zp == 0.0 || bt_drop(&mut z[p]) {
                 continue;
             }
             let zp = zp / pivot;
             z[p] = zp;
             let orow = self.row_owners.row(p);
-            self.add_tick(orow.len() as u64);
+            if ut {
+                tk += orow.len() as u64;
+            } else {
+                tk_batch += orow.len() as u64;
+            }
             if ok && touch.len() + orow.len() <= cap {
                 for (&q, &v) in orow.idx.iter().zip(orow.val) {
                     let q = q as usize;
@@ -5166,6 +5697,10 @@ impl FtLu {
                     *zq -= v * zp;
                 }
             }
+        }
+        self.add_tick(tk_batch);
+        if ut {
+            self.add_tick(tk);
         }
         ok
     }
@@ -5188,11 +5723,14 @@ impl FtLu {
     ///
     /// 超疎版は [`Self::u_solve_hyper`] (任意機能)。
     fn u_solve_into(&self, x: &mut [f64]) {
+        let tin = tiny_in();
         // CLOCK トリガ用: 全 eta の除算分として一律 `m`、非対角更新分は
         // `xp` がスキップされなかった eta についてだけ加える。
         self.add_tick_m(self.base.m as u64);
         if !self.u_zero_skip {
             // `ENOMOTO_FTRAN_U_ZERO_SKIP=0`: 以前のループそのまま (A/B 用)。
+            // 手間はループの中で局所にためて、抜けた直後に 1 回足す (原子的な足し算・スレッド局所の参照を毎回しない。合計は同じ)
+            let mut tk_batch = 0u64;
             for eta in self.u_seq.iter().rev() {
                 let p = eta.slot;
                 x[p] /= self.u_seq.pivot[eta.k];
@@ -5200,14 +5738,17 @@ impl FtLu {
                 if xp == 0.0 {
                     continue;
                 }
-                self.add_tick(self.u_seq.nnz(eta.k) as u64);
+                tk_batch += self.u_seq.nnz(eta.k) as u64;
                 self.u_seq.axpy(eta.k, -xp, x);
             }
+            self.add_tick(tk_batch);
             for eta in &self.singles {
                 x[eta.slot] /= eta.pivot;
             }
             return;
         }
+        // 手間はループの中で局所にためて、抜けた直後に 1 回足す (原子的な足し算・スレッド局所の参照を毎回しない。合計は同じ)
+        let mut tk_batch = 0u64;
         for eta in self.u_seq.iter().rev() {
             let p = eta.slot;
             // 除算の *前に* 0 判定する (0 のスロットへの無駄な除算とストアを省く)。
@@ -5216,13 +5757,17 @@ impl FtLu {
             if x[p] == 0.0 {
                 continue;
             }
+            if u_drop(&mut x[p], tin) {
+                continue;
+            }
             x[p] /= self.u_seq.pivot[eta.k];
             let xp = x[p];
-            self.add_tick(self.u_seq.nnz(eta.k) as u64);
+            tk_batch += self.u_seq.nnz(eta.k) as u64;
             // 密形式でも `data[p] == 0.0` (対角位置は格納しない) なので、
             // いま割った `x[p]` は変わらない。
             self.u_seq.axpy(eta.k, -xp, x);
         }
+        self.add_tick(tk_batch);
         // シングルトンは最後 (そのスロットへの書き込みは全て済んでいる)。
         // その除算 (同じゼロスキップ付き) は `permute_out` が `single_piv` で行う。
     }
@@ -5237,6 +5782,7 @@ impl FtLu {
     /// 到達数が [`U_HYPER_ABORT_FRACTION`] `* m` を超えた場合、または `U` に密 eta が
     /// ある場合は `x` に触れずに `false` を返す (呼び出し側が全走査する)。
     fn u_solve_hyper(&self, x: &mut [f64], gp: &mut GpScratch) -> bool {
+        let tin = tiny_in();
         let m = self.base.m;
         if !self.u_seq.dense.is_empty() {
             return false;
@@ -5283,6 +5829,9 @@ impl FtLu {
             if x[p] == 0.0 {
                 continue;
             }
+            if u_drop(&mut x[p], tin) {
+                continue;
+            }
             x[p] /= self.u_seq.pivot[k];
             let xp = x[p];
             self.add_tick(self.u_seq.nnz(k) as u64);
@@ -5305,6 +5854,7 @@ impl FtLu {
     /// - `U` に密 eta がある場合は `x` に触れずに [`UHyper::NotTried`] を返す (呼び出し側が全走査する)。
     fn u_solve_hyper_heap(&self, x: &mut [f64], gp: &mut GpScratch) -> UHyper {
         let m = self.base.m;
+        let tin = tiny_in();
         if !self.u_seq.dense.is_empty() {
             return UHyper::NotTried;
         }
@@ -5334,6 +5884,10 @@ impl FtLu {
             if x[p] == 0.0 {
                 continue;
             }
+            if tin > 0.0 && x[p].abs() <= tin {
+                x[p] = 0.0;
+                continue;
+            }
             x[p] /= self.u_seq.pivot[k];
             let alpha = -x[p];
             self.add_tick(self.u_seq.nnz(k) as u64);
@@ -5360,6 +5914,9 @@ impl FtLu {
                     if x[p] == 0.0 {
                         continue;
                     }
+                    if u_drop(&mut x[p], tin) {
+                        continue;
+                    }
                     x[p] /= self.u_seq.pivot[kk];
                     let xp = x[p];
                     self.add_tick(self.u_seq.nnz(kk) as u64);
@@ -5373,6 +5930,7 @@ impl FtLu {
 
     /// 作業 #10 (F): [`Self::u_solve_hyper_heap`] の待ち行列を [`MonoMaxQueue`] にしたもの (取り出し順・演算は同じ)。
     fn u_solve_hyper_queue(&self, x: &mut [f64], gp: &mut GpScratch, limit: usize) -> UHyper {
+        let tin = tiny_in();
         let GpScratch { reach, r_seeds, u_marks, u_queue, u_list, .. } = gp;
         u_queue.ensure(self.u_seq.key.len());
         u_marks.begin();
@@ -5391,6 +5949,10 @@ impl FtLu {
         while let Some(k) = u_queue.pop() {
             let p = self.u_seq.key[k] as usize;
             if x[p] == 0.0 {
+                continue;
+            }
+            if tin > 0.0 && x[p].abs() <= tin {
+                x[p] = 0.0;
                 continue;
             }
             x[p] /= self.u_seq.pivot[k];
@@ -5417,6 +5979,9 @@ impl FtLu {
                     if x[p] == 0.0 {
                         continue;
                     }
+                    if u_drop(&mut x[p], tin) {
+                        continue;
+                    }
                     x[p] /= self.u_seq.pivot[kk];
                     let xp = x[p];
                     self.add_tick(self.u_seq.nnz(kk) as u64);
@@ -5439,6 +6004,7 @@ impl FtLu {
     /// 閉包の辺数が [`U_HYPER_ABORT_FRACTION`] `* m` を超える、または `U` に密 eta がある場合は
     /// `x` に触れずに `false` を返す。CLOCK tick は集めた寄与の数だけ加える (全体の `U` 段とは違う)。
     fn u_solve_partial(&self, x: &mut [f64], alpha_x: &[f64], a_list: &[usize], gp: &mut GpScratch, tmp: &mut Vec<(usize, usize, f64)>, work_out: &mut u64) -> bool {
+        let tin = tiny_in();
         let m = self.base.m;
         *work_out = 0;
         if !self.u_seq.dense.is_empty() {
@@ -5501,7 +6067,7 @@ impl FtLu {
                 let q = self.u_seq.key[k] as usize;
                 u_list.push(q);
                 let mut xq = x[q];
-                if xq == 0.0 {
+                if xq == 0.0 || u_drop(&mut x[q], tin) {
                     continue;
                 }
                 xq /= self.u_seq.pivot[k];
@@ -5538,7 +6104,7 @@ impl FtLu {
                     continue;
                 }
                 let mut xq = x[q];
-                if xq == 0.0 {
+                if xq == 0.0 || u_drop(&mut x[q], tin) {
                     continue;
                 }
                 xq /= self.u_seq.pivot[k];
@@ -5575,7 +6141,7 @@ impl FtLu {
                 }
             }
             let k = slot_pos[p];
-            if k != usize::MAX && xp != 0.0 {
+            if k != usize::MAX && xp != 0.0 && !u_drop(&mut xp, tin) {
                 xp /= self.u_seq.pivot[k];
             }
             x[p] = xp;
@@ -5591,6 +6157,7 @@ impl FtLu {
     /// 付きで散布する。非ゼロ数を返す。`u_zero_skip` on かつ微小値切捨てなしのときのみ使う。
     fn permute_list(&self, scratch: &[f64], out: &mut [f64], list: &[usize]) -> usize {
         out.fill(0.0);
+        let tiny = if tiny_hs_rel() { 1e-14 * list.iter().map(|&q| (scratch[q] / if self.single_piv[q] != 0.0 { self.single_piv[q] } else { 1.0 }).abs()).fold(0.0, f64::max) } else { tiny_hs() };
         let mut nnz = 0usize;
         let col_perm = &self.base.col_perm;
         let piv = &self.single_piv;
@@ -5599,6 +6166,9 @@ impl FtLu {
             let d = piv[s];
             if d != 0.0 && v != 0.0 {
                 v /= d;
+            }
+            if v.abs() < tiny {
+                v = 0.0;
             }
             out[col_perm[s]] = v;
             nnz += (v != 0.0) as usize;
@@ -5609,6 +6179,7 @@ impl FtLu {
     /// 前回の位置を消してから書き、書いた位置を `t` に記録する [`Self::permute_list`] (策1)。
     fn permute_list_tracked(&self, scratch: &[f64], out: &mut [f64], list: &[usize], t: &mut NzTrack) -> usize {
         t.reset(out);
+        let tiny = if tiny_hs_rel() { 1e-14 * list.iter().map(|&q| (scratch[q] / if self.single_piv[q] != 0.0 { self.single_piv[q] } else { 1.0 }).abs()).fold(0.0, f64::max) } else { tiny_hs() };
         let mut nnz = 0usize;
         let col_perm = &self.base.col_perm;
         let piv = &self.single_piv;
@@ -5617,6 +6188,9 @@ impl FtLu {
             let d = piv[s];
             if d != 0.0 && v != 0.0 {
                 v /= d;
+            }
+            if v.abs() < tiny {
+                v = 0.0;
             }
             let i = col_perm[s];
             out[i] = v;
@@ -5640,13 +6214,17 @@ impl FtLu {
         self.base.l_solve_into(&self.l_active, rhs, z);
         // CLOCK トリガ用: 密 `L` 段は fill に関係なく `O(m)`。
         self.add_tick_m(self.base.m as u64);
+        self.reta_tick_ftran(1);
+        // 手間はループの中で局所にためて、抜けた直後に 1 回足す (原子的な足し算・スレッド局所の参照を毎回しない。合計は同じ)
+        let mut tk_batch = 0u64;
         for reta in self.r_etas.iter() {
             let dot = self.r_etas.dot(reta.k, z);
             // `R` eta は `z` の疎性に関係なく全部訪れる (ゼロスキップなし) ので、
             // この項で tick が eta 列の長さに比例して増える。
-            self.add_tick(self.r_etas.nnz(reta.k) as u64);
+            tk_batch += self.r_etas.nnz(reta.k) as u64;
             z[reta.slot] -= dot;
         }
+        self.add_tick(tk_batch);
     }
 
     /// `B^-1 rhs` を `out` (長さ `m`) に書く (FTRAN)。`scratch` (長さ `m`) を作業領域に
@@ -5874,16 +6452,21 @@ impl FtLu {
         hyper_a: Option<&mut GpScratch>,
         hyper_b: Option<&mut GpScratch>,
     ) -> (usize, usize, usize) {
+        let tin = tiny_in();
         let m = self.base.m as u64;
+        self.reta_tick_ftran(3);
+        // 手間はループの中で局所にためて、抜けた直後に 1 回足す (原子的な足し算・スレッド局所の参照を毎回しない。合計は同じ)
+        let mut tk_batch = 0u64;
         for reta in self.r_etas.iter() {
             let dot_a = self.r_etas.dot(reta.k, scratch_a);
             let dot_b = self.r_etas.dot(reta.k, scratch_b);
             let dot_c = self.r_etas.dot(reta.k, scratch_c);
-            self.add_tick(3 * self.r_etas.nnz(reta.k) as u64);
+            tk_batch += 3 * self.r_etas.nnz(reta.k) as u64;
             scratch_a[reta.slot] -= dot_a;
             scratch_b[reta.slot] -= dot_b;
             scratch_c[reta.slot] -= dot_c;
         }
+        self.add_tick(tk_batch);
         a_tilde_out.copy_from_slice(scratch_a);
         self.add_tick_m(3 * m);
         // C5: ベクトル `a` の `U` 段だけを超疎に行う (ベクトルは独立なので、
@@ -5912,27 +6495,30 @@ impl FtLu {
             None => None,
         };
         let b_in_scan = b_list.is_none();
+        // 手間はループの中で局所にためて、抜けた直後に 1 回足す (原子的な足し算・スレッド局所の参照を毎回しない。合計は同じ)
+        let mut tk_batch = 0u64;
         for eta in self.u_seq.iter().rev() {
             let p = eta.slot;
-            if a_in_scan && scratch_a[p] != 0.0 {
+            if a_in_scan && scratch_a[p] != 0.0 && !u_drop(&mut scratch_a[p], tin) {
                 scratch_a[p] /= self.u_seq.pivot[eta.k];
                 let xp = scratch_a[p];
-                self.add_tick(self.u_seq.nnz(eta.k) as u64);
+                tk_batch += self.u_seq.nnz(eta.k) as u64;
                 self.u_seq.axpy(eta.k, -xp, scratch_a);
             }
-            if b_in_scan && scratch_b[p] != 0.0 {
+            if b_in_scan && scratch_b[p] != 0.0 && !u_drop(&mut scratch_b[p], tin) {
                 scratch_b[p] /= self.u_seq.pivot[eta.k];
                 let xp = scratch_b[p];
-                self.add_tick(self.u_seq.nnz(eta.k) as u64);
+                tk_batch += self.u_seq.nnz(eta.k) as u64;
                 self.u_seq.axpy(eta.k, -xp, scratch_b);
             }
-            if scratch_c[p] != 0.0 {
+            if scratch_c[p] != 0.0 && !u_drop(&mut scratch_c[p], tin) {
                 scratch_c[p] /= self.u_seq.pivot[eta.k];
                 let xp = scratch_c[p];
-                self.add_tick(self.u_seq.nnz(eta.k) as u64);
+                tk_batch += self.u_seq.nnz(eta.k) as u64;
                 self.u_seq.axpy(eta.k, -xp, scratch_c);
             }
         }
+        self.add_tick(tk_batch);
         // シングルトンの除算は `permute_out` が行う (`single_piv` 参照)。
         let na = match a_list {
             Some(list) => self.permute_list(scratch_a, out_a, list),
@@ -5959,14 +6545,19 @@ impl FtLu {
         hyper_a: Option<&mut GpScratch>,
         hyper_b: Option<&mut GpScratch>,
     ) -> (usize, usize) {
+        let tin = tiny_in();
         let m = self.base.m as u64;
+        self.reta_tick_ftran(2);
+        // 手間はループの中で局所にためて、抜けた直後に 1 回足す (原子的な足し算・スレッド局所の参照を毎回しない。合計は同じ)
+        let mut tk_batch = 0u64;
         for reta in self.r_etas.iter() {
             let dot_a = self.r_etas.dot(reta.k, scratch_a);
             let dot_b = self.r_etas.dot(reta.k, scratch_b);
-            self.add_tick(2 * self.r_etas.nnz(reta.k) as u64);
+            tk_batch += 2 * self.r_etas.nnz(reta.k) as u64;
             scratch_a[reta.slot] -= dot_a;
             scratch_b[reta.slot] -= dot_b;
         }
+        self.add_tick(tk_batch);
         a_tilde_out.copy_from_slice(scratch_a);
         // `U` 段: ベクトルごとに `u_solve_into` の `u_zero_skip` ループ
         // (C5 なら超疎形式、`triple_r_u_permute` 参照)。
@@ -5993,21 +6584,24 @@ impl FtLu {
             None => None,
         };
         let b_in_scan = b_list.is_none();
+        // 手間はループの中で局所にためて、抜けた直後に 1 回足す (原子的な足し算・スレッド局所の参照を毎回しない。合計は同じ)
+        let mut tk_batch = 0u64;
         for eta in self.u_seq.iter().rev() {
             let p = eta.slot;
-            if a_in_scan && scratch_a[p] != 0.0 {
+            if a_in_scan && scratch_a[p] != 0.0 && !u_drop(&mut scratch_a[p], tin) {
                 scratch_a[p] /= self.u_seq.pivot[eta.k];
                 let xp = scratch_a[p];
-                self.add_tick(self.u_seq.nnz(eta.k) as u64);
+                tk_batch += self.u_seq.nnz(eta.k) as u64;
                 self.u_seq.axpy(eta.k, -xp, scratch_a);
             }
-            if b_in_scan && scratch_b[p] != 0.0 {
+            if b_in_scan && scratch_b[p] != 0.0 && !u_drop(&mut scratch_b[p], tin) {
                 scratch_b[p] /= self.u_seq.pivot[eta.k];
                 let xp = scratch_b[p];
-                self.add_tick(self.u_seq.nnz(eta.k) as u64);
+                tk_batch += self.u_seq.nnz(eta.k) as u64;
                 self.u_seq.axpy(eta.k, -xp, scratch_b);
             }
         }
+        self.add_tick(tk_batch);
         // シングルトンの除算は `permute_out` が行う (`single_piv` 参照)。
         let na = match a_list {
             Some(list) => self.permute_list(scratch_a, out_a, list),
@@ -6442,19 +7036,24 @@ impl FtLu {
         mut gp_b: Option<&mut GpScratch>,
         mut track: Option<&mut FtranTrack>,
     ) -> (usize, usize, usize, bool) {
+        let tin = tiny_in();
         let m = self.base.m as u64;
         clear_r_seeds(&mut gp_a, &mut gp_b);
+        self.reta_tick_ftran(3);
+        // 手間はループの中で局所にためて、抜けた直後に 1 回足す (原子的な足し算・スレッド局所の参照を毎回しない。合計は同じ)
+        let mut tk_batch = 0u64;
         for reta in self.r_etas.iter() {
             let dot_a = self.r_etas.dot(reta.k, scratch_a);
             let dot_b = self.r_etas.dot(reta.k, scratch_b);
             let dot_c = self.r_etas.dot(reta.k, scratch_c);
-            self.add_tick(3 * self.r_etas.nnz(reta.k) as u64);
+            tk_batch += 3 * self.r_etas.nnz(reta.k) as u64;
             scratch_a[reta.slot] -= dot_a;
             scratch_b[reta.slot] -= dot_b;
             scratch_c[reta.slot] -= dot_c;
             Self::note_r_seed(&mut gp_a, reta.slot, dot_a);
             Self::note_r_seed(&mut gp_b, reta.slot, dot_b);
         }
+        self.add_tick(tk_batch);
         self.capture_a_tilde(scratch_a, a_tilde_out, gp_a.as_deref_mut(), track.as_deref_mut());
         self.add_tick_m(3 * m);
         // C5: ベクトル `a`/`b` の `U` 段を超疎に行う (ベクトルは独立なので、
@@ -6463,27 +7062,30 @@ impl FtLu {
         let b_u = self.try_u_hyper(scratch_b, gp_b.as_deref_mut());
         // 融合走査に含めるか (超疎段を試さなかったベクトルだけ)
         let (a_scan, b_scan) = (a_u == UHyper::NotTried, b_u == UHyper::NotTried);
+        // 手間はループの中で局所にためて、抜けた直後に 1 回足す (原子的な足し算・スレッド局所の参照を毎回しない。合計は同じ)
+        let mut tk_batch = 0u64;
         for eta in self.u_seq.iter().rev() {
             let p = eta.slot;
-            if a_scan && scratch_a[p] != 0.0 {
+            if a_scan && scratch_a[p] != 0.0 && !u_drop(&mut scratch_a[p], tin) {
                 scratch_a[p] /= self.u_seq.pivot[eta.k];
                 let xp = scratch_a[p];
-                self.add_tick(self.u_seq.nnz(eta.k) as u64);
+                tk_batch += self.u_seq.nnz(eta.k) as u64;
                 self.u_seq.axpy(eta.k, -xp, scratch_a);
             }
-            if b_scan && scratch_b[p] != 0.0 {
+            if b_scan && scratch_b[p] != 0.0 && !u_drop(&mut scratch_b[p], tin) {
                 scratch_b[p] /= self.u_seq.pivot[eta.k];
                 let xp = scratch_b[p];
-                self.add_tick(self.u_seq.nnz(eta.k) as u64);
+                tk_batch += self.u_seq.nnz(eta.k) as u64;
                 self.u_seq.axpy(eta.k, -xp, scratch_b);
             }
-            if scratch_c[p] != 0.0 {
+            if scratch_c[p] != 0.0 && !u_drop(&mut scratch_c[p], tin) {
                 scratch_c[p] /= self.u_seq.pivot[eta.k];
                 let xp = scratch_c[p];
-                self.add_tick(self.u_seq.nnz(eta.k) as u64);
+                tk_batch += self.u_seq.nnz(eta.k) as u64;
                 self.u_seq.axpy(eta.k, -xp, scratch_c);
             }
         }
+        self.add_tick(tk_batch);
         // シングルトンの除算は `permute_out` が行う (`single_piv` 参照)。
         let a_list = if a_u == UHyper::Hyper { gp_a.as_deref().map(|g| g.u_list.as_slice()) } else { None };
         let b_list = if b_u == UHyper::Hyper { gp_b.as_deref().map(|g| g.u_list.as_slice()) } else { None };
@@ -6515,9 +7117,11 @@ impl FtLu {
         mut gp_b: Option<&mut GpScratch>,
         mut track: Option<&mut FtranTrack>,
     ) -> (usize, usize, bool) {
+        let tin = tiny_in();
         let m = self.base.m as u64;
         if let (true, Some(ga), Some(gb)) = (self.r_sparse_ready(), gp_a.as_deref_mut(), gp_b.as_deref_mut()) {
             // 両ベクトルとも `L` 段が Gilbert-Peierls (非ゼロ位置が分かっている): 追加策 R の疎な `R` 段。
+            self.reta_tick_ftran(2);
             self.add_tick(2 * self.r_nnz_total as u64);
             let GpScratch { reach, r_seeds, r_work, .. } = ga;
             self.apply_r_sparse(scratch_a, reach, r_seeds, r_work);
@@ -6525,15 +7129,19 @@ impl FtLu {
             self.apply_r_sparse(scratch_b, reach, r_seeds, r_work);
         } else {
             clear_r_seeds(&mut gp_a, &mut gp_b);
+            self.reta_tick_ftran(2);
+            // 手間はループの中で局所にためて、抜けた直後に 1 回足す (原子的な足し算・スレッド局所の参照を毎回しない。合計は同じ)
+            let mut tk_batch = 0u64;
             for reta in self.r_etas.iter() {
                 let dot_a = self.r_etas.dot(reta.k, scratch_a);
                 let dot_b = self.r_etas.dot(reta.k, scratch_b);
-                self.add_tick(2 * self.r_etas.nnz(reta.k) as u64);
+                tk_batch += 2 * self.r_etas.nnz(reta.k) as u64;
                 scratch_a[reta.slot] -= dot_a;
                 scratch_b[reta.slot] -= dot_b;
                 Self::note_r_seed(&mut gp_a, reta.slot, dot_a);
                 Self::note_r_seed(&mut gp_b, reta.slot, dot_b);
             }
+            self.add_tick(tk_batch);
         }
         self.capture_a_tilde(scratch_a, a_tilde_out, gp_a.as_deref_mut(), track.as_deref_mut());
         // `U` 段: ベクトルごとに `u_solve_into` の `u_zero_skip` ループ
@@ -6562,23 +7170,26 @@ impl FtLu {
         // 作業 #10 (B): 全走査での `tau` 側の eta の非ゼロ数 (手間の計測用)。
         let mut b_scan_work = 0usize;
         if a_scan || b_scan {
+            // 手間はループの中で局所にためて、抜けた直後に 1 回足す (原子的な足し算・スレッド局所の参照を毎回しない。合計は同じ)
+            let mut tk_batch = 0u64;
             for eta in self.u_seq.iter().rev() {
                 let p = eta.slot;
-                if a_scan && scratch_a[p] != 0.0 {
+                if a_scan && scratch_a[p] != 0.0 && !u_drop(&mut scratch_a[p], tin) {
                     scratch_a[p] /= self.u_seq.pivot[eta.k];
                     let xp = scratch_a[p];
-                    self.add_tick(self.u_seq.nnz(eta.k) as u64);
+                    tk_batch += self.u_seq.nnz(eta.k) as u64;
                     self.u_seq.axpy(eta.k, -xp, scratch_a);
                 }
-                if b_scan && scratch_b[p] != 0.0 {
+                if b_scan && scratch_b[p] != 0.0 && !u_drop(&mut scratch_b[p], tin) {
                     scratch_b[p] /= self.u_seq.pivot[eta.k];
                     let xp = scratch_b[p];
                     let nz = self.u_seq.nnz(eta.k);
                     b_scan_work += nz;
-                    self.add_tick(nz as u64);
+                    tk_batch += nz as u64;
                     self.u_seq.axpy(eta.k, -xp, scratch_b);
                 }
             }
+            self.add_tick(tk_batch);
         }
         // 通常の `tau` の手間は、部分 `tau` を選べない反復 (入る列が超疎に解けない・フリップ結果の併合がある) でも測る。
         if !b_partial && track.as_deref().is_some_and(|t| t.pt_adaptive) {
@@ -6639,7 +7250,7 @@ impl FtLu {
     #[inline]
     fn permute_out(&self, scratch: &[f64], out: &mut [f64]) -> usize {
         let mut nnz = 0usize;
-        let tiny = tiny_drop();
+        let tiny = if tiny_hs_rel() { tiny_drop().max(1e-14 * (0..self.base.m).map(|q| (scratch[q] / if self.u_zero_skip && self.single_piv[q] != 0.0 { self.single_piv[q] } else { 1.0 }).abs()).fold(0.0, f64::max)) } else { tiny_out() };
         let m = self.base.m;
         let col_perm = &self.base.col_perm[..m];
         let scratch = &scratch[..m];
@@ -6689,11 +7300,15 @@ impl FtLu {
         self.base.l_solve_sparse_into(rhs_sparse, scratch, gp);
         // CLOCK トリガ用: 疎 `L` 段のコストは到達集合のサイズ。
         self.add_tick(gp.reach.len() as u64);
+        self.reta_tick_ftran(1);
+        // 手間はループの中で局所にためて、抜けた直後に 1 回足す (原子的な足し算・スレッド局所の参照を毎回しない。合計は同じ)
+        let mut tk_batch = 0u64;
         for reta in self.r_etas.iter() {
             let dot = self.r_etas.dot(reta.k, scratch);
-            self.add_tick(self.r_etas.nnz(reta.k) as u64);
+            tk_batch += self.r_etas.nnz(reta.k) as u64;
             scratch[reta.slot] -= dot;
         }
+        self.add_tick(tk_batch);
         // `U` は通常の `u_solve_into` 走査のまま。
         self.u_solve_into(scratch);
         let nnz = self.permute_out(scratch, out);
@@ -6717,19 +7332,24 @@ impl FtLu {
         self.add_tick(gp.reach.len() as u64);
         if self.u_hyper_ok(gp) && self.r_sparse_ready() {
             // 疎な `R` 段 (追加策 R、tick は全 eta 分を一括で)。
+            self.reta_tick_ftran(1);
             self.add_tick(self.r_nnz_total as u64);
             let GpScratch { reach, r_seeds, r_work, .. } = &mut *gp;
             self.apply_r_sparse(scratch, reach, r_seeds, r_work);
         } else {
             gp.r_seeds.clear();
+            self.reta_tick_ftran(1);
+            // 手間はループの中で局所にためて、抜けた直後に 1 回足す (原子的な足し算・スレッド局所の参照を毎回しない。合計は同じ)
+            let mut tk_batch = 0u64;
             for reta in self.r_etas.iter() {
                 let dot = self.r_etas.dot(reta.k, scratch);
-                self.add_tick(self.r_etas.nnz(reta.k) as u64);
+                tk_batch += self.r_etas.nnz(reta.k) as u64;
                 scratch[reta.slot] -= dot;
                 if dot != 0.0 {
                     gp.r_seeds.push(reta.slot);
                 }
             }
+            self.add_tick(tk_batch);
         }
         if self.u_hyper_ok(gp) {
             // `gp.u_hyper` の要求があれば `U` 段を超疎に試みる (BFRT の合成フリップ列など。値・tick はビット一致)。
@@ -6763,19 +7383,24 @@ impl FtLu {
         self.base.l_solve_sparse_into(rhs_sparse, scratch, gp);
         self.add_tick(gp.reach.len() as u64);
         if self.u_hyper_ok(gp) && self.r_sparse_ready() {
+            self.reta_tick_ftran(1);
             self.add_tick(self.r_nnz_total as u64);
             let GpScratch { reach, r_seeds, r_work, .. } = &mut *gp;
             self.apply_r_sparse(scratch, reach, r_seeds, r_work);
         } else {
             gp.r_seeds.clear();
+            self.reta_tick_ftran(1);
+            // 手間はループの中で局所にためて、抜けた直後に 1 回足す (原子的な足し算・スレッド局所の参照を毎回しない。合計は同じ)
+            let mut tk_batch = 0u64;
             for reta in self.r_etas.iter() {
                 let dot = self.r_etas.dot(reta.k, scratch);
-                self.add_tick(self.r_etas.nnz(reta.k) as u64);
+                tk_batch += self.r_etas.nnz(reta.k) as u64;
                 scratch[reta.slot] -= dot;
                 if dot != 0.0 {
                     gp.r_seeds.push(reta.slot);
                 }
             }
+            self.add_tick(tk_batch);
         }
         if self.u_hyper_ok(gp) {
             self.add_tick_m(self.base.m as u64);
@@ -6808,9 +7433,13 @@ impl FtLu {
     pub fn add_zero_rhs_solve_ticks(&self, sparse: bool) {
         let m = self.base.m as u64;
         self.add_tick(if sparse { 0 } else { m });
+        self.reta_tick_ftran(1);
+        // 手間はループの中で局所にためて、抜けた直後に 1 回足す (原子的な足し算・スレッド局所の参照を毎回しない。合計は同じ)
+        let mut tk_batch = 0u64;
         for reta in self.r_etas.iter() {
-            self.add_tick(self.r_etas.nnz(reta.k) as u64);
+            tk_batch += self.r_etas.nnz(reta.k) as u64;
         }
+        self.add_tick(tk_batch);
         self.add_tick(m);
     }
 
@@ -6836,11 +7465,15 @@ impl FtLu {
     ) -> usize {
         self.base.l_solve_sparse_into(rhs_sparse, scratch, gp);
         self.add_tick(gp.reach.len() as u64);
+        self.reta_tick_ftran(1);
+        // 手間はループの中で局所にためて、抜けた直後に 1 回足す (原子的な足し算・スレッド局所の参照を毎回しない。合計は同じ)
+        let mut tk_batch = 0u64;
         for reta in self.r_etas.iter() {
             let dot = self.r_etas.dot(reta.k, scratch);
-            self.add_tick(self.r_etas.nnz(reta.k) as u64);
+            tk_batch += self.r_etas.nnz(reta.k) as u64;
             scratch[reta.slot] -= dot;
         }
+        self.add_tick(tk_batch);
         a_tilde_out.copy_from_slice(scratch);
         if self.u_hyper_ok(gp) {
             self.add_tick_m(self.base.m as u64);
@@ -6883,19 +7516,24 @@ impl FtLu {
         self.add_tick(gp.reach.len() as u64);
         if self.r_sparse_ready() {
             // tick は全 eta を当てたときと同じ (`r_nnz_total` は全 `R` eta の非ゼロ数の和)。
+            self.reta_tick_ftran(1);
             self.add_tick(self.r_nnz_total as u64);
             let GpScratch { reach, r_seeds, r_work, .. } = &mut *gp;
             self.apply_r_sparse(scratch, reach, r_seeds, r_work);
         } else {
             gp.r_seeds.clear();
+            self.reta_tick_ftran(1);
+            // 手間はループの中で局所にためて、抜けた直後に 1 回足す (原子的な足し算・スレッド局所の参照を毎回しない。合計は同じ)
+            let mut tk_batch = 0u64;
             for reta in self.r_etas.iter() {
                 let dot = self.r_etas.dot(reta.k, scratch);
-                self.add_tick(self.r_etas.nnz(reta.k) as u64);
+                tk_batch += self.r_etas.nnz(reta.k) as u64;
                 scratch[reta.slot] -= dot;
                 if dot != 0.0 {
                     gp.r_seeds.push(reta.slot);
                 }
             }
+            self.add_tick(tk_batch);
         }
         self.capture_a_tilde(scratch, a_tilde_out, Some(&mut *gp), Some(&mut *track));
         if self.u_hyper_ok(gp) {
@@ -6960,14 +7598,18 @@ impl FtLu {
     #[inline]
     fn btran_tail_cap(&self, scratch: &mut [f64], out: &mut [f64], cap: Option<&mut StepCapture>) {
         // 超疎: `yp` が各 `R` eta の要素に掛かる唯一の値なので、0 なら飛ばす。
+        self.reta_tick_btran();
+        // 手間はループの中で局所にためて、抜けた直後に 1 回足す (原子的な足し算・スレッド局所の参照を毎回しない。合計は同じ)
+        let mut tk_batch = 0u64;
         for reta in self.r_etas.iter().rev() {
             let yp = scratch[reta.slot];
-            if yp == 0.0 {
+            if yp == 0.0 || bt_drop(&mut scratch[reta.slot]) {
                 continue;
             }
-            self.add_tick(self.r_etas.nnz(reta.k) as u64);
+            tk_batch += self.r_etas.nnz(reta.k) as u64;
             self.r_etas.axpy(reta.k, -yp, scratch);
         }
+        self.add_tick(tk_batch);
         // CLOCK トリガ用: `L^{-T}` 段は一律 `m` として数える。
         self.add_tick_m(self.base.m as u64);
         self.l_transpose_solve_into_cap(scratch, out, cap);
@@ -7032,9 +7674,10 @@ impl FtLu {
             work.e_full = true;
         }
         // `btran_tail` と同じ処理を、非ゼロ数の上界を `R` eta 分増やしながら行う。
+        self.reta_tick_btran();
         for reta in self.r_etas.iter().rev() {
             let yp = w[reta.slot];
-            if yp == 0.0 {
+            if yp == 0.0 || bt_drop(&mut w[reta.slot]) {
                 continue;
             }
             let nnz = self.r_etas.nnz(reta.k);
@@ -7115,9 +7758,14 @@ impl FtLu {
         }
         // 策2 の超疎経路を試すか (微小値切捨てがあるときは全走査の判定に任せる)。
         let hyper = work.sparse && work.density < 0.5 * tunable!("ENOMOTO_T_BTRAN_HYPER_FRACTION", BTRAN_HYPER_FRACTION, f64) && tiny_drop() <= 0.0;
+        prof_btran(5, (work.density * 1e6) as usize);
+        if !hyper {
+            prof_btran(0, 1);
+        }
         let UnitBtranWork { w, touch, e_touch, e_full, marks, uheap, lheap, uq, lq, bitqueue, y, rows, rows_valid, density, .. } = work;
         // 結果の非ゼロ率を移動平均に畳み込む。
         let mut record = |nnz_frac: f64| {
+            prof_btran(6, (nnz_frac * 1e6) as usize);
             let a = tunable!("ENOMOTO_T_DENSITY_AVERAGE_MULTIPLIER", DENSITY_AVERAGE_MULTIPLIER, f64);
             *density = (1.0 - a) * *density + a * nnz_frac;
         };
@@ -7168,21 +7816,28 @@ impl FtLu {
             bound = usize::MAX;
             *e_full = true;
         }
+        if hyper && !tracked {
+            prof_btran(1, 1);
+        }
         // `touch` が `L^T` 段入力の非ゼロ位置をすべて含むか (超疎経路のみ)
         let mut list_ok = hyper && tracked;
         // `btran_tail` と同じ処理を、非ゼロ数の上界を `R` eta 分増やしながら行う。
+        self.reta_tick_btran();
+        // 手間はループの中で局所にためて、抜けた直後に 1 回足す (原子的な足し算・スレッド局所の参照を毎回しない。合計は同じ)
+        let mut tk_batch = 0u64;
         for reta in self.r_etas.iter().rev() {
             let yp = w[reta.slot];
-            if yp == 0.0 {
+            if yp == 0.0 || bt_drop(&mut w[reta.slot]) {
                 continue;
             }
             let nnz = self.r_etas.nnz(reta.k);
-            self.add_tick(nnz as u64);
+            tk_batch += nnz as u64;
             bound = bound.saturating_add(nnz);
             self.r_etas.axpy(reta.k, -yp, w);
             if list_ok {
                 if self.r_etas.is_dense(reta.k) {
                     list_ok = false;
+                    prof_btran(2, 1);
                 } else {
                     // 超疎経路: `R` eta が書いた位置を `touch` に加える (印は `U^T` 段のもの)。
                     for &q in self.r_etas.seg(reta.k).0 {
@@ -7195,6 +7850,7 @@ impl FtLu {
                 }
             }
         }
+        self.add_tick(tk_batch);
         self.add_tick(m as u64);
         if list_ok {
             let ok = if *bitqueue {
@@ -7205,9 +7861,11 @@ impl FtLu {
             };
             if ok {
                 *rows_valid = true;
+                prof_btran(3, 1);
                 record(rows.len() as f64 / m.max(1) as f64);
                 return;
             }
+            prof_btran(4, 1);
             // `L^T` 段で非ゼロが増えすぎた: 全走査で出力済み。
             y.set_full();
             record(tunable!("ENOMOTO_T_BTRAN_HYPER_FRACTION", BTRAN_HYPER_FRACTION, f64));
@@ -7246,7 +7904,7 @@ impl FtLu {
         while let Some(k) = heap.qpop() {
             let (p, pivot) = self.u_transpose_at(k);
             let zp = z[p];
-            if zp == 0.0 {
+            if zp == 0.0 || bt_drop(&mut z[p]) {
                 continue;
             }
             let zp = zp / pivot;
@@ -7281,7 +7939,7 @@ impl FtLu {
                     }
                     let (p, pivot) = self.u_transpose_at(kk);
                     let zp = z[p];
-                    if zp == 0.0 {
+                    if zp == 0.0 || bt_drop(&mut z[p]) {
                         continue;
                     }
                     let zp = zp / pivot;
@@ -7366,7 +8024,7 @@ impl FtLu {
         }
         while let Some(s) = heap.qpop() {
             let ws = w[s];
-            if ws == 0.0 {
+            if ws == 0.0 || bt_drop(&mut w[s]) {
                 continue;
             }
             base.l_row.seg(s).for_each(|k, mult| {
@@ -7386,7 +8044,7 @@ impl FtLu {
                 heap.qclear();
                 for s2 in (0..s).rev() {
                     let ws = w[s2];
-                    if ws == 0.0 {
+                    if ws == 0.0 || bt_drop(&mut w[s2]) {
                         continue;
                     }
                     let seg = base.l_row.seg(s2);
@@ -7415,6 +8073,7 @@ impl FtLu {
                 for &s in touch.iter() {
                     let v = w[s];
                     w[s] = 0.0;
+                    let v = if v.abs() <= btran_tin() { 0.0 } else { v };
                     let r = row_perm[s];
                     out[r] = v;
                     y.idx.push(r);
@@ -7436,6 +8095,7 @@ impl FtLu {
                 for &s in touch.iter() {
                     let v = w[s];
                     w[s] = 0.0;
+                    let v = if v.abs() <= btran_tin() { 0.0 } else { v };
                     let r = row_perm[s];
                     out[r] = v;
                     y.idx.push(r);
@@ -7782,6 +8442,12 @@ impl FtLu {
     }
 
     /// 最後の分解以降に成功した FT 更新の数 (= `R` eta の数)。
+    /// 試作 `ENOMOTO_MIP_LU_EXTEND` ([`factorize_with_order`]): この分解の列順・行順 (ステップ `s` の基底スロットと行) と、fill の上限の
+    /// 基準 (直前の通常の分解の非ゼロ数)。密ブロックを持つ分解は `None` (左視の再生には向かない)。
+    pub fn pivot_order(&self) -> Option<(&[usize], &[usize], usize)> {
+        (self.base.dense_s0 >= self.base.col_perm.len()).then_some((&self.base.col_perm[..], &self.base.row_perm[..], self.fill_baseline))
+    }
+
     pub fn update_count(&self) -> usize {
         self.r_etas.n_headers()
     }
@@ -8843,6 +9509,97 @@ mod tests {
         let first = factorize(m, &rows).expect("factorizes");
         // `max_nnz` が対角だけより小さい: どんな分解も収まらないのでガードが働くこと。
         assert!(factorize_reusing_order(m, &rows, &first.col_perm, &first.row_perm, 1).is_none());
+    }
+
+    /// 試作 `ENOMOTO_MIP_LU_EXTEND` の確かめ: 2 つの分解が FTRAN・BTRAN で同じ答えを返し、どちらも残差が小さい。
+    fn assert_same_solves(rows: &[Vec<(usize, f64)>], a: &FtLu, b: &FtLu, what: &str) {
+        let m = rows.len();
+        let mut state = 4242u64;
+        for t in 0..5 {
+            let rhs: Vec<f64> = (0..m).map(|_| next_rand(&mut state)).collect();
+            let mut scratch = vec![0.0; m];
+            let (mut xa, mut xb) = (vec![0.0; m], vec![0.0; m]);
+            a.solve_into(&rhs, &mut scratch, &mut xa);
+            b.solve_into(&rhs, &mut scratch, &mut xb);
+            assert!(residual_inf(rows, &xa, &rhs) < 1e-9, "{what} {t}: FTRAN residual");
+            for i in 0..m {
+                assert!((xa[i] - xb[i]).abs() < 1e-9, "{what} {t}, {i}: FTRAN {} vs {}", xa[i], xb[i]);
+            }
+            let (ya, yb) = (a.solve_transpose(&rhs), b.solve_transpose(&rhs));
+            for i in 0..m {
+                assert!((ya[i] - yb[i]).abs() < 1e-9, "{what} {t}, {i}: BTRAN {} vs {}", ya[i], yb[i]);
+            }
+        }
+    }
+
+    /// 試作 `ENOMOTO_MIP_LU_EXTEND`: 基底にスラックとして入る行を足した `B' = [B 0; R I]` を、直前の分解の列順の後ろに
+    /// 新しいスラックを置いた順で分解 ([`factorize_with_order`]) すると、一からの分解と同じ答えになる (列を入れ替えて順が古く
+    /// なった場合も)。
+    #[test]
+    fn factorize_with_order_extends_a_basis_by_slack_rows() {
+        for (seed, replaced) in [(11u64, 0usize), (12, 3), (13, 6)] {
+            let m0 = 40;
+            let mut rows = random_sparse_diag_dominant(m0, seed);
+            let lu0 = FtLu::new(factorize(m0, &rows).expect("factorizes"));
+            let (col, row, fill) = lu0.pivot_order().expect("sparse factorization has an order");
+            let (mut col, mut row) = (col.to_vec(), row.to_vec());
+            if replaced > 0 {
+                replace_columns(&mut rows, replaced, seed + 100);
+            }
+            let k = 6;
+            let mut state = seed * 7 + 1;
+            for i in 0..k {
+                let mut r: Vec<(usize, f64)> = (0..3).map(|t| ((i * 5 + t * 13 + seed as usize) % m0, next_rand(&mut state))).collect();
+                r.sort_unstable_by_key(|e| e.0);
+                r.dedup_by_key(|e| e.0);
+                r.push((m0 + i, 1.0));
+                rows.push(r);
+            }
+            let m = m0 + k;
+            col.extend(m0..m);
+            row.extend(m0..m);
+            let ext = factorize_with_order(m, &rows, &col, &row, fill).expect("extends");
+            let fresh = FtLu::new(factorize(m, &rows).expect("factorizes"));
+            assert_same_solves(&rows, &ext, &fresh, &format!("extend seed {seed} replaced {replaced}"));
+        }
+    }
+
+    /// 試作 `ENOMOTO_MIP_LU_EXTEND`: スラック (単位列) が基底にある行を外した基底を、直前の分解の列順・行順からその位置と行を抜いて
+    /// 番号を詰めた順で分解すると、一からの分解と同じ答えになる。
+    #[test]
+    fn factorize_with_order_shrinks_a_basis_by_slack_rows() {
+        for seed in [21u64, 22, 23] {
+            let m0 = 40;
+            let mut rows = random_sparse_diag_dominant(m0, seed);
+            // 位置 p を行 r のスラックにする (列 p は行 r の 1 だけ)
+            let slacks: Vec<(usize, usize)> = (0..5).map(|t| ((t * 7 + seed as usize) % m0, (t * 11 + 3 + seed as usize) % m0)).collect();
+            let mut used_p = std::collections::HashSet::new();
+            let mut used_r = std::collections::HashSet::new();
+            let slacks: Vec<(usize, usize)> = slacks.into_iter().filter(|&(p, r)| used_p.insert(p) && used_r.insert(r)).collect();
+            for &(p, r) in &slacks {
+                for row in rows.iter_mut() {
+                    row.retain(|&(c, _)| c != p);
+                }
+                rows[r].push((p, 1.0));
+                rows[r].sort_unstable_by_key(|e| e.0);
+            }
+            let Some(lu0) = factorize(m0, &rows).map(FtLu::new) else { continue };
+            let (col, row, fill) = lu0.pivot_order().expect("sparse factorization has an order");
+            let gone_p: Vec<bool> = (0..m0).map(|p| slacks.iter().any(|s| s.0 == p)).collect();
+            let gone_r: Vec<bool> = (0..m0).map(|r| slacks.iter().any(|s| s.1 == r)).collect();
+            let map = |gone: &[bool]| -> Vec<usize> {
+                let mut k = 0;
+                gone.iter().map(|&g| if g { usize::MAX } else { k += 1; k - 1 }).collect()
+            };
+            let (np, nr) = (map(&gone_p), map(&gone_r));
+            let small: Vec<Vec<(usize, f64)>> = (0..m0).filter(|&r| !gone_r[r]).map(|r| rows[r].iter().filter(|e| !gone_p[e.0]).map(|&(c, v)| (np[c], v)).collect()).collect();
+            let col: Vec<usize> = col.iter().filter(|&&p| np[p] != usize::MAX).map(|&p| np[p]).collect();
+            let row: Vec<usize> = row.iter().filter(|&&r| nr[r] != usize::MAX).map(|&r| nr[r]).collect();
+            let m = small.len();
+            let shr = factorize_with_order(m, &small, &col, &row, fill).expect("shrinks");
+            let fresh = FtLu::new(factorize(m, &small).expect("factorizes"));
+            assert_same_solves(&small, &shr, &fresh, &format!("shrink seed {seed}"));
+        }
     }
 
     /// 列置換を繰り返しながら `factorize_reusing` で再分解した結果が、同じ行列の

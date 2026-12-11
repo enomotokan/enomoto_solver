@@ -1,0 +1,28 @@
+Root LP: the interior-point method + crossover finished first (1.23s)
+Presolve: 135889 rows, 66526 columns -> 9848 rows, 4957 columns (2.60s)
+Components: 14 components (5 to solve), columns [4856, 9, 8, 8, 8, 8, 8, 8, 8, 8] ..., constant 4e3 (0.493s)
+Component 1 (4 columns, 2 rows, round 1): Optimal objective Some(0.0) bound 0e0 nodes 0 (budget 1.514e7 ticks)
+Component 4 (8 columns, 8 rows, round 1): Optimal objective Some(0.0) bound 0e0 nodes 0 (budget 4.794e7 ticks)
+Component 0 (8 columns, 8 rows, round 1): Optimal objective Some(0.0) bound 0e0 nodes 0 (budget 4.794e7 ticks)
+Component 2 (9 columns, 9 rows, round 1): Optimal objective Some(1762.5) bound 1.7625e3 nodes 0 (budget 5.173e7 ticks)
+Component 3 (4856 columns, 8499 rows, round 1): Optimal objective Some(43561.5) bound 4.35615e4 nodes 0 (budget 5.544e10 ticks)
+Components: combined Optimal objective Some(49324.0) bound 4.9324e4 nodes 0 (21.25s)
+Root LP: the two-phase method finished first (0.27s)
+Presolve: 168336 rows, 111827 columns -> 9 rows, 9 columns (0.18s)
+Solving with the slope-intercept dual two-phase method
+RESULT {"status": "optimal", "objective": 49323.99999999999, "best_bound": 49323.99999999999, "nodes": 0, "root_bound": 1762.5, "first_solution_time": 4.365948456, "first_solution_objective": 1762.5, "time": 25.76958445499986}
+HNFPRE: round 0 eq 268 int_eq 268 rat_skip 0 comps 2 done 2 gave_up 0 cols 3226 rank 268 fixes 0 congs 0 (gen 0, tighten 0, max_mod 0) infeasible false (0.002s) gave_up_why 0/0/0
+HNFPRE: round 0 tightened 0 columns
+COMPSPLIT: 14 components, 9 copies, 5 to solve
+HNFPRE: round 0 eq 0 int_eq 0 rat_skip 0 comps 0 done 0 gave_up 0 cols 0 rank 0 fixes 0 congs 0 (gen 0, tighten 0, max_mod 0) infeasible false (0.000s) gave_up_why 0/0/0
+HNFPRE: round 0 tightened 0 columns
+MIP: MEMCAP: tid 0 limit 11735 MB peak rss 0 MB level-reads 0/0/0 first-at 0.0/0.0/0.0 s; strips 0 local dse 0 basis 0 pool dse 0 basis 0 siblu 0
+HNFPRE: round 0 eq 2 int_eq 2 rat_skip 0 comps 2 done 2 gave_up 0 cols 6 rank 2 fixes 0 congs 0 (gen 0, tighten 0, max_mod 0) infeasible false (0.000s) gave_up_why 0/0/0
+HNFPRE: round 0 tightened 0 columns
+HNFPRE: round 0 eq 2 int_eq 2 rat_skip 0 comps 2 done 2 gave_up 0 cols 6 rank 2 fixes 0 congs 0 (gen 0, tighten 0, max_mod 0) infeasible false (0.000s) gave_up_why 0/0/0
+HNFPRE: round 0 tightened 0 columns
+HNFPRE: round 0 eq 0 int_eq 0 rat_skip 0 comps 0 done 0 gave_up 0 cols 0 rank 0 fixes 0 congs 0 (gen 0, tighten 0, max_mod 0) infeasible false (0.000s) gave_up_why 0/0/0
+HNFPRE: round 0 tightened 0 columns
+HNFPRE: round 0 eq 493 int_eq 493 rat_skip 0 comps 4 done 4 gave_up 0 cols 3458 rank 493 fixes 0 congs 0 (gen 0, tighten 0, max_mod 0) infeasible false (0.001s) gave_up_why 0/0/0
+HNFPRE: round 0 tightened 0 columns
+MIP: MEMCAP: tid 0 limit 11735 MB peak rss 0 MB level-reads 0/0/0 first-at 0.0/0.0/0.0 s; strips 0 local dse 0 basis 0 pool dse 0 basis 0 siblu 0

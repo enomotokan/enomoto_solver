@@ -88,7 +88,7 @@ impl RowSense {
 }
 
 /// `solver::solve_lp` (および MIP の各ノードの緩和問題) が使う LP エンジンの選択。
-/// Python の `Model.solve(root_solver=...)` に対応し、既定は `"simplex"`。
+/// Python の `Model.solve(lp_solver=...)` に対応し、既定は `"simplex"`。
 /// 両エンジンは前処理 (`crate::presolve`) だけを共有する独立実装なので、
 /// 同じ問題で結果を突き合わせる検証に使える。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -115,7 +115,7 @@ impl RootSolver {
             "ipm_crossover" => Ok(RootSolver::IpmCrossover),
             "auto" => Ok(RootSolver::Auto),
             other => Err(PyValueError::new_err(format!(
-                "unknown root_solver '{other}' (expected 'auto', 'simplex', 'interior' or 'ipm_crossover')"
+                "unknown lp_solver '{other}' (expected 'auto', 'simplex', 'interior' or 'ipm_crossover')"
             ))),
         }
     }
@@ -261,6 +261,10 @@ pub struct MipSummary {
     pub lp_iterations: u64,
     /// 根の切除平面ループを終えた時点の LP の目的値 (再スタートがあれば最後の根のもの。なければ NaN)。
     pub root_bound: f64,
+    /// 最初の根の LP (カットの前) の目的値 (再スタートの後の根の LP ではない。なければ NaN)。
+    pub root_lp_value: f64,
+    /// 最初の根の LP を解くのにかかった秒 (なければ NaN)。
+    pub root_lp_time: f64,
     /// 最初の暫定解を見つけた時刻 [秒] (求解の開始から。なければ NaN)。
     pub first_solution_time: f64,
     /// 最初の暫定解の目的値 (なければ NaN)。
@@ -280,4 +284,7 @@ pub struct MipSettings {
     /// (使える CPU の数 + 1 の半分) を渡す。[`crate::mip::max_threads`] を超える値は頭打ちにする)。2 以上なら基底のない緩和問題
     /// (根など) を二段解法と内点法 + クロスオーバーで同時に解き、木の探索もこの数のスレッドで分け合う。
     pub threads: Option<usize>,
+    /// 乱数の種 (`Model.solve(seed=...)`)。未指定なら環境変数 `ENOMOTO_T_MIP_SEED`、なければ 0 ([`crate::mip::solver::MipParams::seed`])。
+    /// LP (整数変数のないモデル) では使わない
+    pub seed: Option<u64>,
 }

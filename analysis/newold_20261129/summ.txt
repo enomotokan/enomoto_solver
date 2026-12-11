@@ -1,0 +1,107 @@
+行 960、設定ごと {'old_t1': 240, 'new_t1': 240, 'new_t4': 240, 'old_t4': 240}、コミット {'a36d428d0': 142, 'e1f15ee45': 256, 'f70b6833b': 472, '72f031ec7': 90}
+crash・killed・取得失敗 7: [('neos-3402454-bohle', 'new_t4', 1, 'crash'), ('neos-3402454-bohle', 'old_t4', 1, 'crash'), ('rail02', 'new_t4', 1, 'crash'), ('rail02', 'old_t4', 1, 'crash'), ('neos-5114902-kasavu', 'old_t4', 1, 'killed'), ('neos-5114902-kasavu', 'old_t1', 1, 'killed'), ('neos-3402454-bohle', 'new_t1', 1, 'killed')]
+
+== 食い違い 0 件
+
+== 1 スレッド (new_t1 / old_t1、1 より小さければ new が速い)
+
+| 集合 | 組 | 比 | 95% 区間 | 解けた数 既定 → new | 既定だけ | new だけ | 1.25 倍超の遅れ (うち仕組み・未分類) | 0.8 倍未満 | 目安 |
+|---|---:|---:|---|---|---:|---:|---:|---:|---|
+| M 186 問 | 186 | 1.014 | [0.972, 1.057] | 85 → 77 | 9 | 1 | 14 (10) | 16 | 外れ (区間上端・解けた数・遅れ) |
+| 240 問全部 | 240 | 0.979 | [0.938, 1.023] | 91 → 86 | 9 | 4 | 14 (10) | 23 | 外れ (解けた数・遅れ) |
+| 残りの 54 問 | 54 | 0.869 | [0.767, 0.984] | 6 → 9 | 0 | 3 | 0 (0) | 7 | 候補 |
+
+既定だけ解けた 9: dano3_5 (M) 1.09: new time_limit 600.0s / 既定 optimal 550.7s; fast0507 (M) 1.18: new time_limit 600.0s / 既定 optimal 509.0s; mushroom-best (M) 1.39: new time_limit 600.0s / 既定 optimal 428.1s [道筋] [原因: sbpb (強分枝の子の伝播・両方の子の境界で木が 2.1 倍。直しなし。comboharm 3 節)]; neos-1456979 (M) 1.05: new time_limit 600.0s / 既定 optimal 571.2s [原因: はっきりしない (別の機械では既定も時間切れ。heur の見込み。comboharm 5 節)]; neos-933966 (M) 4.16: new time_limit 600.0s / 既定 optimal 136.6s [道筋] [原因: 組み合わせ / 道筋 (部品の足し引きで単調でない。comboharm 9 節)]; ns1208400 (M) 6.84: new time_limit 600.0s / 既定 optimal 79.2s [道筋] [原因: 組み合わせ (nra とほか、直し k でも消えない。comboharm 9 節)]; pg5_34 (M) 1.59: new time_limit 600.0s / 既定 optimal 372.7s [原因: 未切り分け (1 スレッドでも少し遅い、ノード +6%。直し k・s では消えない。comboharm README 10 節)]; rococoC10-001000 (M) 1.20: new time_limit 600.0s / 既定 optimal 498.9s [仕組み] [原因: nra・sbpb・bfrt の重なり (nra の害は r0・r0k23 で消える: +nra は既定 519 に対し r0 394・r0k23 423 秒。combo は r0 で 1040、r0k23 で 1229 秒と、なお既定の約 2 倍で、残りは sbpb・bfrt の分 (木の中の再スタートが遅れ持ち越すカットが増える)。ラウンドを止めた 506 秒の回は道筋の運。揺れではない。comboharm rococoC10-001000.md 6 節)]; traininstance6 (M) 1.44: new time_limit 600.0s / 既定 optimal 414.7s
+new だけ解けた 4: ex10 (残り) 0.12: new optimal 66.0s / 既定 time_limit 600.0s; ex9 (残り) 0.09: new optimal 43.6s / 既定 time_limit 600.0s; glass4 (M) 0.59: new optimal 347.4s / 既定 time_limit 600.0s; neos-3402294-bobin (残り) 0.27: new optimal 154.6s / 既定 time_limit 600.0s
+
+1.25 倍超の遅れ 14 問 (240 問全部、比の大きい順):
+   ns1208400 (M) 6.84: new time_limit 600.0s / 既定 optimal 79.2s [道筋] [原因: 組み合わせ (nra とほか、直し k でも消えない。comboharm 9 節)]
+   neos-933966 (M) 4.16: new time_limit 600.0s / 既定 optimal 136.6s [道筋] [原因: 組み合わせ / 道筋 (部品の足し引きで単調でない。comboharm 9 節)]
+   swath3 (M) 4.14: new optimal 383.0s / 既定 optimal 84.9s [仕組み] [原因: heur (HEUR_ADAPT の FP の第 3 段がサブ MIP の中で満額の孫 MIP を出し、根の道筋が変わる。直し案 HEUR_ADAPT=1m で種 1・3 は既定並み、種 2 は f_t の道筋で残る。4 スレッドは未測。comboharm swath3.md)]
+   n2seq36q (M) 1.77: new optimal 542.5s / 既定 optimal 301.7s
+   qap10 (M) 1.74: new optimal 116.1s / 既定 optimal 62.6s
+   pg5_34 (M) 1.59: new time_limit 600.0s / 既定 optimal 372.7s [原因: 未切り分け (1 スレッドでも少し遅い、ノード +6%。直し k・s では消えない。comboharm README 10 節)]
+   rail507 (M) 1.50: new optimal 543.2s / 既定 optimal 358.5s [原因: 未切り分け (既定も上限の近く、直し k・s でも時間切れ。comboharm 9 節)]
+   traininstance6 (M) 1.44: new time_limit 600.0s / 既定 optimal 414.7s
+   neos-3627168-kasai (M) 1.43: new optimal 195.5s / 既定 optimal 133.8s
+   mushroom-best (M) 1.39: new time_limit 600.0s / 既定 optimal 428.1s [道筋] [原因: sbpb (強分枝の子の伝播・両方の子の境界で木が 2.1 倍。直しなし。comboharm 3 節)]
+   neos-911970 (M) 1.35: new optimal 29.6s / 既定 optimal 19.3s
+   app1-1 (M) 1.29: new optimal 23.9s / 既定 optimal 16.2s [仕組み] [原因: heur+tie の組み合わせ (tie で根の道筋が変わり、heur の RENS の robust FJ の Local-MIP が手間を 1/14 に数えて 36 秒回る。直し案 LMIP_SCORE_TICKS=1 で 69 → 37.5 秒。comboharm app1-1.md。数え違いは combo・HEUR_ADAPT の下でサブ MIP の robust FJ が回るときだけ当たり、既定の道にはほぼ当たらない: 既定 + LMIP_SCORE_TICKS は 15 問で変化なし、P 58 問 × 種 3 で 1.000 [0.997, 1.002]・解けた数 119 → 120・遅れ 0。analysis/lmipticks_20261125)]
+   cbs-cta (M) 1.29: new optimal 7.2s / 既定 optimal 3.4s
+   chromaticindex512-7 (M) 1.28: new optimal 237.3s / 既定 optimal 182.8s [道筋] [原因: 再現しない (別の機械では combo が速い、経過時間に依る判定の揺れ。comboharm 4・7 節)]
+
+効いた (0.8 倍未満) 23 問 (240 問全部、比の小さい順):
+   ex9 (残り) 0.09: new optimal 43.6s / 既定 time_limit 600.0s
+   ex10 (残り) 0.12: new optimal 66.0s / 既定 time_limit 600.0s
+   neos-3402294-bobin (残り) 0.27: new optimal 154.6s / 既定 time_limit 600.0s
+   fiball (M) 0.27: new optimal 69.2s / 既定 optimal 280.6s
+   rocI-4-11 (M) 0.41: new optimal 190.5s / 既定 optimal 477.4s
+   beasleyC3 (M) 0.43: new optimal 31.1s / 既定 optimal 85.3s [仕組み] [原因: nra (種 1〜4 で同じ向き。葉が下界で閉じて f ≈ 0、プールを選び直すラウンドが約 270 回回り、戻した行で 1 ノード 15 → 25 ms。直し案 w・e は効かない。comboharm beasleyC3.md。直し案 NODEROWS_ADAPT=r0k23 (選び直しのラウンドを止め、判定と持ち越しを直す、既定オフ) で 1 スレッドの 6 問 (mc11・neos-631710・fhnw・mik-250・roll3000・beasleyC3) はすべて既定より速い (comboharm README 10.6〜10.9・11 節))]
+   mzzv11 (M) 0.47: new optimal 213.3s / 既定 optimal 469.4s
+   physiciansched6-2 (M) 0.58: new optimal 23.9s / 既定 optimal 48.8s
+   glass4 (M) 0.59: new optimal 347.4s / 既定 time_limit 600.0s
+   nw04 (残り) 0.60: new optimal 17.8s / 既定 optimal 36.5s
+   irp (M) 0.60: new optimal 19.0s / 既定 optimal 38.0s
+   neos-2987310-joes (残り) 0.62: new optimal 8.6s / 既定 optimal 19.9s [仕組み] [原因: enum (1 周目の得のない列挙。直し s で既定並み。comboharm 9 節)]
+   fhnw-binpack4-4 (M) 0.62: new infeasible 19.8s / 既定 infeasible 37.6s
+   neos-4738912-atrato (M) 0.72: new optimal 130.1s / 既定 optimal 185.4s
+   roll3000 (M) 0.72: new optimal 44.6s / 既定 optimal 65.5s
+   neos-1171448 (M) 0.74: new optimal 20.6s / 既定 optimal 31.5s
+   seymour1 (M) 0.74: new optimal 143.6s / 既定 optimal 197.0s
+   ns1830653 (M) 0.76: new optimal 304.8s / 既定 optimal 402.9s
+   supportcase7 (残り) 0.77: new optimal 245.6s / 既定 optimal 322.6s
+   rmatr100-p10 (M) 0.78: new optimal 40.3s / 既定 optimal 54.2s
+   fastxgemm-n2r6s0t2 (M) 0.79: new optimal 155.0s / 既定 optimal 200.1s
+   swath1 (M) 0.79: new optimal 28.3s / 既定 optimal 38.4s
+   supportcase6 (残り) 0.80: new optimal 254.0s / 既定 optimal 320.5s
+
+== 4 スレッド (new_t4 / old_t4、1 より小さければ new が速い)
+
+| 集合 | 組 | 比 | 95% 区間 | 解けた数 既定 → new | 既定だけ | new だけ | 1.25 倍超の遅れ (うち仕組み・未分類) | 0.8 倍未満 | 目安 |
+|---|---:|---:|---|---|---:|---:|---:|---:|---|
+| M 186 問 | 186 | 0.975 | [0.940, 1.010] | 100 → 103 | 1 | 4 | 11 (9) | 15 | 外れ (遅れ) |
+| 240 問全部 | 240 | 0.953 | [0.915, 0.993] | 109 → 113 | 2 | 6 | 12 (10) | 20 | 外れ (遅れ) |
+| 残りの 54 問 | 54 | 0.882 | [0.772, 1.008] | 9 → 10 | 1 | 2 | 1 (1) | 5 | 外れ (遅れ) |
+| 240 問全部、両方無効の組を除く | 238 | 0.953 | [0.914, 0.993] | 109 → 113 | 2 | 6 | 12 (10) | 20 | 外れ (遅れ) |
+| M 186 問、両方無効の組を除く | 186 | 0.975 | [0.940, 1.010] | 100 → 103 | 1 | 4 | 11 (9) | 15 | 外れ (遅れ) |
+
+両方とも記録が無効な組 2: neos-3402454-bohle (new crash / 既定 crash); rail02 (new crash / 既定 crash)
+
+既定だけ解けた 2: csched007 (M) 1.02: new time_limit 600.0s / 既定 optimal 590.1s; neos-4413714-turia (残り) 1.45: new time_limit 600.0s / 既定 optimal 411.1s
+new だけ解けた 6: ex10 (残り) 0.13: new optimal 70.0s / 既定 time_limit 600.0s; ex9 (残り) 0.07: new optimal 32.7s / 既定 time_limit 600.0s; gen-ip002 (M) 0.98: new optimal 588.0s / 既定 time_limit 600.0s [揺れ] [原因: 揺れ (既定は 3 回中 2 回が上限すれすれ、combo の時間切れの界も同じ幅。comboharm gen-ip002.md)]; glass4 (M) 0.28: new optimal 162.6s / 既定 time_limit 600.0s; gmu-35-40 (M) 0.42: new optimal 248.5s / 既定 time_limit 600.0s [原因: はっきりしない (1 スレッドでは両方時間切れ。comboharm 5 節)]; peg-solitaire-a3 (M) 0.58: new optimal 342.0s / 既定 time_limit 600.0s [揺れ] [原因: 揺れ (4 スレッドの既定も 3 回中 2 回時間切れ。comboharm peg-solitaire-a3.md)]
+
+1.25 倍超の遅れ 12 問 (240 問全部、比の大きい順):
+   fastxgemm-n2r6s0t2 (M) 1.89: new optimal 89.7s / 既定 optimal 42.8s [揺れ] [原因: 再現しない (揺れ。1・4 スレッドとも combo が速い。comboharm fastxgemm-n2r6s0t2.md)]
+   neos-933966 (M) 1.79: new optimal 304.8s / 既定 optimal 166.0s
+   n2seq36q (M) 1.79: new optimal 40.5s / 既定 optimal 18.3s
+   supportcase26 (M) 1.54: new optimal 432.1s / 既定 optimal 277.5s
+   fiball (M) 1.52: new optimal 46.0s / 既定 optimal 26.9s
+   mushroom-best (M) 1.51: new optimal 276.5s / 既定 optimal 180.2s [道筋]
+   ns1208400 (M) 1.50: new optimal 82.3s / 既定 optimal 51.5s
+   h80x6320d (M) 1.45: new optimal 28.6s / 既定 optimal 16.5s
+   neos-4413714-turia (残り) 1.45: new time_limit 600.0s / 既定 optimal 411.1s
+   dano3_5 (M) 1.34: new optimal 395.0s / 既定 optimal 292.7s
+   neos-957323 (M) 1.31: new optimal 8.8s / 既定 optimal 4.3s
+   dano3_3 (M) 1.25: new optimal 112.5s / 既定 optimal 87.6s
+
+効いた (0.8 倍未満) 20 問 (240 問全部、比の小さい順):
+   ex9 (残り) 0.07: new optimal 32.7s / 既定 time_limit 600.0s
+   ex10 (残り) 0.13: new optimal 70.0s / 既定 time_limit 600.0s
+   swath3 (M) 0.21: new optimal 53.6s / 既定 optimal 298.1s [仕組み] [原因: heur (HEUR_ADAPT の FP の第 3 段がサブ MIP の中で満額の孫 MIP を出し、根の道筋が変わる。直し案 HEUR_ADAPT=1m で種 1・3 は既定並み、種 2 は f_t の道筋で残る。4 スレッドは未測。comboharm swath3.md)]
+   neos-3402294-bobin (残り) 0.22: new optimal 93.9s / 既定 optimal 458.6s
+   glass4 (M) 0.28: new optimal 162.6s / 既定 time_limit 600.0s
+   ns1830653 (M) 0.33: new optimal 90.9s / 既定 optimal 298.4s
+   gmu-35-40 (M) 0.42: new optimal 248.5s / 既定 time_limit 600.0s [原因: はっきりしない (1 スレッドでは両方時間切れ。comboharm 5 節)]
+   fast0507 (M) 0.44: new optimal 165.5s / 既定 optimal 391.9s [原因: 未切り分け (1 スレッドでは combo のほうが速い 517 → 345 秒、害は 4 スレッドだけ。comboharm README 10 節)]
+   neos-1171448 (M) 0.58: new optimal 25.8s / 既定 optimal 52.2s
+   peg-solitaire-a3 (M) 0.58: new optimal 342.0s / 既定 time_limit 600.0s [揺れ] [原因: 揺れ (4 スレッドの既定も 3 回中 2 回時間切れ。comboharm peg-solitaire-a3.md)]
+   rococoC10-001000 (M) 0.60: new optimal 121.1s / 既定 optimal 209.5s
+   nw04 (残り) 0.61: new optimal 28.0s / 既定 optimal 52.8s
+   bnatt400 (M) 0.61: new optimal 169.0s / 既定 optimal 284.5s
+   rocI-4-11 (M) 0.61: new optimal 108.3s / 既定 optimal 184.2s
+   neos-2987310-joes (残り) 0.66: new optimal 6.5s / 既定 optimal 15.0s [仕組み] [原因: enum (1 周目の得のない列挙。直し s で既定並み。comboharm 9 節)]
+   tr12-30 (M) 0.67: new optimal 249.8s / 既定 optimal 377.4s
+   graphdraw-domain (M) 0.69: new optimal 210.7s / 既定 optimal 308.9s [原因: はっきりしない (4 スレッドの道筋の揺れが大きい。cutu・enum・sbpb は抜くと既定並み、heur・nra は抜くと時間切れ。種 1〜3 とも combo が遅い向き。comboharm graphdraw-domain.md)]
+   mas74 (M) 0.73: new optimal 84.2s / 既定 optimal 118.2s
+   seymour1 (M) 0.77: new optimal 71.7s / 既定 optimal 96.5s
+   30n20b8 (M) 0.77: new optimal 127.2s / 既定 optimal 167.4s [道筋] [原因: sbpb (4 スレッド − sbpb は既定並み、+ sbpb 349・431 秒。ppi は無関係。対策案: sbpb を SB_ADAPT=1 に置き換え (127・175 秒)。comboharm 30n20b8.md)]

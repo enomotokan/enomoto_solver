@@ -1,0 +1,12205 @@
+[
+{
+"problem": "30n20b8",
+"cat": "B",
+"typ": "整数",
+"nnz": 109706,
+"rows": 576,
+"cols": 18380,
+"nbin": 18318,
+"nint": 62,
+"ncont": 0,
+"tags": [
+"benchmark",
+"benchmark_suitable",
+"precedence",
+"set_partitioning",
+"general_linear"
+],
+"status_miplib": "easy",
+"ours": {
+"t": 106.4,
+"ok": true,
+"status": "optimal",
+"nodes": 3817,
+"pg": 0.0,
+"dg": 0.0,
+"rootgap": 0.5415226734963836,
+"first": 8.865661545,
+"root_lp_time": 0.278066737
+},
+"t1": [
+371.4,
+true
+],
+"cand4": [
+107.6,
+true
+],
+"cand1": [
+504.0,
+true
+],
+"highs_loc": [
+600.0,
+false,
+2480
+],
+"scip_loc": [
+230.5,
+true
+],
+"mitt": {
+"copt": [
+2.5,
+true
+],
+"scipco": [
+45.6,
+true
+],
+"optverse": [
+67.1,
+true
+],
+"highs": [
+158.2,
+true
+],
+"scip": [
+568.4,
+true
+],
+"fscip": [
+113.9,
+true
+]
+},
+"solu": "opt",
+"known": [
+"bighighs_20261201",
+"biglp_20261121",
+"candmem_20261121",
+"cmirgen_20261122",
+"combo2_20261125",
+"combo_20261124",
+"comboharm_20261124",
+"components_20261201",
+"condrev_20261118",
+"confcut_20261124",
+"cpsatab_20261202",
+"cpsatpre_20261202",
+"degenbr_20261130",
+"divebudget_20261127",
+"exact_20261202",
+"facevertex_20261130",
+"fpst3_20261129",
+"fpsym_20261119",
+"gainstall_20261122",
+"gap240_20261126",
+"gate2_20261117",
+"heurfp_20261128",
+"heurgap_20261117",
+"hidnet_20261201",
+"hotspot_20261122",
+"hybrid_20261202",
+"lcg_20261202",
+"lmipticks_20261125",
+"longpre_20261202",
+"losses_20261123",
+"lpbox_20261122",
+"lpprobe_20261126",
+"lsboost_20261202",
+"lsdive_20261127",
+"mcfrepair_20261130",
+"nodewarm_20261129",
+"nrakasai_20261126",
+"nrashare_20261126",
+"objstepcut_20261122",
+"objtarget_20261119",
+"orbpp_20261121",
+"par4_20261126",
+"par4slow_20261119",
+"presolve_par_20261119",
+"presym_20261123",
+"primal_20261129",
+"probrep_20261123",
+"protoscreen_20261124",
+"relps_20261127",
+"rensdive_20261122",
+"rootgap_20261121",
+"rootpar_20261122",
+"rootpar_ph_20261126",
+"rowdom_20261201",
+"sbadapt_20261124",
+"sbdegen_20261126",
+"sc26pe_20261121",
+"slowm_20261119",
+"survey_20261202",
+"t1primal_20261126",
+"treegap_20261123",
+"why1t_20261130"
+],
+"open_src": true
+},
+{
+"problem": "50v-10",
+"cat": "A",
+"typ": "混合",
+"nnz": 2745,
+"rows": 233,
+"cols": 2013,
+"nbin": 1464,
+"nint": 183,
+"ncont": 366,
+"tags": [
+"benchmark",
+"decomposition",
+"benchmark_suitable",
+"mixed_binary",
+"general_linear"
+],
+"status_miplib": "easy",
+"ours": {
+"t": 600.0,
+"ok": false,
+"status": "time_limit",
+"nodes": 245145,
+"pg": 0.006942928936917284,
+"dg": 0.013999753578309116,
+"rootgap": 0.023875772764338044,
+"first": 0.073820834,
+"root_lp_time": 0.025111457
+},
+"t1": [
+600.0,
+false
+],
+"cand4": [
+600.0,
+false
+],
+"cand1": [
+600.0,
+false
+],
+"highs_loc": [
+600.0,
+false,
+19050
+],
+"scip_loc": [
+600.0,
+false
+],
+"mitt": {
+"copt": [
+287.3,
+true
+],
+"scipco": [
+9140.5,
+false
+],
+"optverse": [
+1262.0,
+false
+],
+"highs": [
+3103.8,
+false
+],
+"scip": [
+9115.2,
+false
+],
+"fscip": [
+9153.2,
+false
+]
+},
+"solu": "opt",
+"known": [
+"hidnet_20261201"
+],
+"open_src": false
+},
+{
+"problem": "CMS750_4",
+"cat": "A",
+"typ": "混合",
+"nnz": 44903,
+"rows": 16381,
+"cols": 11697,
+"nbin": 7196,
+"nint": 0,
+"ncont": 4501,
+"tags": [
+"benchmark",
+"benchmark_suitable",
+"precedence",
+"invariant_knapsack",
+"mixed_binary"
+],
+"status_miplib": "easy",
+"ours": {
+"t": 600.0,
+"ok": false,
+"status": "time_limit",
+"nodes": 177796,
+"pg": 0.0,
+"dg": 0.007936507936507936,
+"rootgap": 0.007936507936507936,
+"first": 0.658571977,
+"root_lp_time": 0.008250024
+},
+"t1": [
+600.0,
+false
+],
+"cand4": [
+160.6,
+true
+],
+"cand1": [
+600.0,
+false
+],
+"highs_loc": [
+600.0,
+false,
+7896
+],
+"scip_loc": [
+81.3,
+true
+],
+"mitt": {
+"copt": [
+29.1,
+true
+],
+"scipco": [
+51.9,
+true
+],
+"optverse": [
+30.4,
+true
+],
+"highs": [
+1016.5,
+false
+],
+"scip": [
+296.2,
+true
+],
+"fscip": [
+207.6,
+true
+]
+},
+"solu": "opt",
+"known": [
+"ablate_20261118",
+"cand1113_20261112",
+"cand1116_20261115",
+"cand1119_20261117",
+"candabl_20261202",
+"combo2_20261125",
+"combo_20261124",
+"divebudget_20261127",
+"featconst_20261118",
+"final_20261118",
+"fpstage3ls_20261125",
+"gap240_20261126",
+"gate_20261117",
+"heur1t_20261123",
+"heuradapt_20261124",
+"heurfp_20261128",
+"hidnet_20261201",
+"hybrid_20261202",
+"lazyfrac_20261117",
+"losses_20261123",
+"lsdive_20261127",
+"nodewarm_20261129",
+"objstepcut_20261122",
+"orbpp_20261121",
+"p2inf_20261119",
+"par4role_20261127",
+"par4slow_20261119",
+"presym_20261123",
+"protoscreen_20261124",
+"reg4t_20261202",
+"rootpar_20261122",
+"slow2_20261117",
+"slowm_20261119",
+"t1gap_20261121",
+"t1primal_20261126",
+"vsscip_20261120",
+"vsscip_slow_20261118",
+"wrong_widden_20261117"
+],
+"open_src": true
+},
+{
+"problem": "academictimetablesmall",
+"cat": "A",
+"typ": "0-1",
+"nnz": 268350,
+"rows": 23294,
+"cols": 28926,
+"nbin": 28926,
+"nint": 0,
+"ncont": 0,
+"tags": [
+"benchmark",
+"binary",
+"decomposition",
+"benchmark_suitable",
+"aggregations",
+"precedence",
+"variable_bound",
+"set_partitioning",
+"set_packing",
+"cardinality",
+"invariant_knapsack",
+"equation_knapsack",
+"binpacking",
+"knapsack"
+],
+"status_miplib": "easy",
+"ours": {
+"t": 600.0,
+"ok": false,
+"status": "time_limit",
+"nodes": 7251,
+"pg": 1.0,
+"dg": 0.0,
+"rootgap": 0.0,
+"first": 13.715451689,
+"root_lp_time": 0.000477112
+},
+"t1": [
+600.0,
+false
+],
+"cand4": [
+600.0,
+false
+],
+"cand1": [
+600.0,
+false
+],
+"highs_loc": [
+600.0,
+false,
+310
+],
+"scip_loc": [
+600.0,
+false
+],
+"mitt": {
+"copt": [
+62.0,
+true
+],
+"scipco": [
+9117.7,
+false
+],
+"optverse": [
+625.3,
+false
+],
+"highs": [
+1188.6,
+false
+],
+"scip": [
+9113.9,
+false
+],
+"fscip": [
+9151.9,
+false
+]
+},
+"solu": "opt",
+"known": [
+"alldiff_20261201",
+"bighighs_20261201",
+"biglp_20261121",
+"cpsat_20261202",
+"cpsatpre_20261202",
+"dlcomp_20261202",
+"exact_20261202",
+"factor_20261202",
+"heurgap_20261117",
+"hidnet_20261201",
+"objdive_20261121",
+"objtarget_20261119",
+"orbpp_20261121",
+"par4slow_20261119",
+"presaigio_20261201",
+"rootpar_20261122",
+"scipgate_20261120"
+],
+"open_src": false
+},
+{
+"problem": "app1-1",
+"cat": "B",
+"typ": "混合",
+"nnz": 18275,
+"rows": 4926,
+"cols": 2480,
+"nbin": 1225,
+"nint": 0,
+"ncont": 1255,
+"tags": [
+"benchmark",
+"benchmark_suitable",
+"precedence",
+"variable_bound",
+"set_covering",
+"mixed_binary"
+],
+"status_miplib": "easy",
+"ours": {
+"t": 48.9,
+"ok": true,
+"status": "optimal",
+"nodes": 1316,
+"pg": 0.0,
+"dg": 0.0,
+"rootgap": 0.0,
+"first": 1.752594357,
+"root_lp_time": 0.0095199
+},
+"t1": [
+37.2,
+true
+],
+"cand4": [
+9.7,
+true
+],
+"cand1": [
+31.8,
+true
+],
+"highs_loc": [
+34.6,
+true,
+2663
+],
+"scip_loc": [
+8.0,
+true
+],
+"mitt": {
+"copt": [
+1.3,
+true
+],
+"scipco": [
+1.3,
+true
+],
+"optverse": [
+1.3,
+true
+],
+"highs": [
+11.4,
+true
+],
+"scip": [
+3.8,
+true
+],
+"fscip": [
+5.1,
+true
+]
+},
+"solu": "opt",
+"known": [
+"cleanup_20261118",
+"combo2_20261125",
+"combo3_20261126",
+"combo_20261124",
+"comboharm_20261124",
+"cpsat_20261202",
+"fpstage3ls_20261125",
+"heurfix_20261128",
+"lazyfrac_20261117",
+"lmipticks_20261125",
+"presize240_20261127",
+"rootgap_20261121",
+"scipsym_20261120",
+"slowm_20261119",
+"vsscip_slow_20261118",
+"workcount_20261125"
+],
+"open_src": true
+},
+{
+"problem": "app1-2",
+"cat": "A",
+"typ": "混合",
+"nnz": 199175,
+"rows": 53467,
+"cols": 26871,
+"nbin": 13300,
+"nint": 0,
+"ncont": 13571,
+"tags": [
+"benchmark",
+"decomposition",
+"benchmark_suitable",
+"precedence",
+"variable_bound",
+"set_covering",
+"mixed_binary"
+],
+"status_miplib": "easy",
+"ours": {
+"t": 600.0,
+"ok": false,
+"status": "time_limit",
+"nodes": 14324,
+"pg": 1.0,
+"dg": 0.8291666666666667,
+"rootgap": 0.8320991663488325,
+"first": null,
+"root_lp_time": 0.585140374
+},
+"t1": [
+600.0,
+false
+],
+"cand4": [
+600.0,
+false
+],
+"cand1": [
+600.0,
+false
+],
+"highs_loc": [
+600.0,
+false,
+1986
+],
+"scip_loc": [
+600.0,
+false
+],
+"mitt": {
+"copt": [
+11.4,
+true
+],
+"scipco": [
+45.6,
+true
+],
+"optverse": [
+86.1,
+true
+],
+"highs": [
+4945.6,
+false
+],
+"scip": [
+126.6,
+true
+],
+"fscip": [
+50.6,
+true
+]
+},
+"solu": "opt",
+"known": [
+"cpsat_20261202",
+"factor_20261202",
+"lazyfrac_20261117",
+"orbpp_20261121",
+"presize240_20261127",
+"reg4t_20261202",
+"rootlp_20261120",
+"rootpar_20261122",
+"scipsym_20261120",
+"sepalloc_20261121",
+"slowm_20261119",
+"vsscip_slow_20261118"
+],
+"open_src": true
+},
+{
+"problem": "atlanta-ip",
+"cat": "A",
+"typ": "混合",
+"nnz": 257532,
+"rows": 21732,
+"cols": 48738,
+"nbin": 46667,
+"nint": 106,
+"ncont": 1965,
+"tags": [
+"benchmark",
+"benchmark_suitable",
+"aggregations",
+"precedence",
+"variable_bound",
+"set_partitioning",
+"set_covering",
+"cardinality",
+"invariant_knapsack",
+"binpacking",
+"knapsack",
+"integer_knapsack",
+"mixed_binary",
+"general_linear"
+],
+"status_miplib": "easy",
+"ours": {
+"t": 600.0,
+"ok": false,
+"status": "time_limit",
+"nodes": 2338,
+"pg": 0.07215676357724965,
+"dg": 0.09629176748091284,
+"rootgap": 0.09631207810729539,
+"first": 17.914403534,
+"root_lp_time": 10.946135068
+},
+"t1": [
+600.0,
+false
+],
+"cand4": [
+600.0,
+false
+],
+"cand1": [
+600.0,
+false
+],
+"highs_loc": [
+600.0,
+false,
+501
+],
+"scip_loc": [
+600.0,
+false
+],
+"mitt": {
+"copt": [
+449.4,
+true
+],
+"scipco": [
+7981.0,
+false
+],
+"optverse": [
+2178.5,
+false
+],
+"highs": [
+1757.0,
+false
+],
+"scip": [
+9113.9,
+false
+],
+"fscip": [
+4062.0,
+false
+]
+},
+"solu": "opt",
+"known": [
+"biglp_20261121",
+"cpsatpre_20261202",
+"hidnet_20261201",
+"objtarget_20261119",
+"orbpp_20261121",
+"rootpar_20261122",
+"slowm_20261119"
+],
+"open_src": false
+},
+{
+"problem": "beasleyC3",
+"cat": "B",
+"typ": "混合",
+"nnz": 5000,
+"rows": 1750,
+"cols": 2500,
+"nbin": 1250,
+"nint": 0,
+"ncont": 1250,
+"tags": [
+"benchmark",
+"decomposition",
+"benchmark_suitable",
+"aggregations",
+"variable_bound",
+"mixed_binary"
+],
+"status_miplib": "easy",
+"ours": {
+"t": 21.0,
+"ok": true,
+"status": "optimal",
+"nodes": 3541,
+"pg": 1.1564695561336802e-13,
+"dg": 1.1564695561336802e-13,
+"rootgap": 0.007999460900973074,
+"first": 0.153163928,
+"root_lp_time": 0.029032981
+},
+"t1": [
+28.5,
+true
+],
+"cand4": [
+15.0,
+true
+],
+"cand1": [
+26.8,
+true
+],
+"highs_loc": [
+30.7,
+true,
+378
+],
+"scip_loc": [
+28.4,
+true
+],
+"mitt": {
+"copt": [
+1.3,
+true
+],
+"scipco": [
+13.9,
+true
+],
+"optverse": [
+7.6,
+true
+],
+"highs": [
+15.2,
+true
+],
+"scip": [
+17.7,
+true
+],
+"fscip": [
+15.2,
+true
+]
+},
+"solu": "opt",
+"known": [
+"aggrsel_20261121",
+"cand1111_20261111",
+"cmirgen_20261122",
+"combo2_20261125",
+"combo3_20261126",
+"combo_20261124",
+"comboharm_20261124",
+"cutstop_20261122",
+"featconst_20261118",
+"fraccut_20261118",
+"fracstall_20261122",
+"fracstart_20261130",
+"gainstall_20261122",
+"gate2_20261117",
+"gentop3_20261121",
+"gentype_20261121",
+"hidnet_20261201",
+"nrakasai_20261126",
+"objstepcut_20261122",
+"orbpp_20261121",
+"poolclose_20261125",
+"rootgap_20261121",
+"rootstop_20261121",
+"sepalloc_20261121",
+"vsscip_slow_20261118"
+],
+"open_src": true
+},
+{
+"problem": "blp-ar98",
+"cat": "A",
+"typ": "混合",
+"nnz": 200601,
+"rows": 1128,
+"cols": 16021,
+"nbin": 15806,
+"nint": 0,
+"ncont": 215,
+"tags": [
+"benchmark",
+"decomposition",
+"benchmark_suitable",
+"variable_bound",
+"set_packing",
+"equation_knapsack",
+"mixed_binary",
+"general_linear"
+],
+"status_miplib": "easy",
+"ours": {
+"t": 600.0,
+"ok": false,
+"status": "time_limit",
+"nodes": 30692,
+"pg": 0.008085332855985774,
+"dg": 0.00807071654571963,
+"rootgap": 0.011842357514658406,
+"first": 7.680019024,
+"root_lp_time": 0.019250117
+},
+"t1": [
+600.0,
+false
+],
+"cand4": [
+600.0,
+false
+],
+"cand1": [
+600.0,
+false
+],
+"highs_loc": [
+600.0,
+false,
+0
+],
+"scip_loc": [
+600.0,
+false
+],
+"mitt": {
+"copt": [
+201.3,
+true
+],
+"scipco": [
+4581.0,
+false
+],
+"optverse": [
+521.5,
+true
+],
+"highs": [
+1974.7,
+false
+],
+"scip": [
+9115.2,
+false
+],
+"fscip": [
+6641.8,
+false
+]
+},
+"solu": "opt",
+"known": [
+"bighighs_20261201",
+"biglp_20261121",
+"cmirgen_20261122",
+"cpsatpre_20261202",
+"factor_20261202",
+"featconst_20261118",
+"gainstall_20261122",
+"gate2_20261117",
+"gentop3_20261121",
+"hidnet_20261201",
+"hybrid_20261202",
+"lpbox_20261122",
+"objprop_20261124",
+"objtarget_20261119",
+"orbpp_20261121",
+"par4slow_20261119",
+"polishp_20261125",
+"presize240_20261127",
+"presolve_par_20261119",
+"rensdive_20261122",
+"rootpar_20261122",
+"rowdom_20261201",
+"shelved_20261122",
+"slow2_20261117",
+"survey_20261202",
+"vsscip_slow_20261118"
+],
+"open_src": false
+},
+{
+"problem": "blp-ic98",
+"cat": "A",
+"typ": "混合",
+"nnz": 191947,
+"rows": 717,
+"cols": 13640,
+"nbin": 13550,
+"nint": 0,
+"ncont": 90,
+"tags": [
+"benchmark",
+"decomposition",
+"benchmark_suitable",
+"set_packing",
+"mixed_binary",
+"general_linear"
+],
+"status_miplib": "easy",
+"ours": {
+"t": 600.0,
+"ok": false,
+"status": "time_limit",
+"nodes": 70748,
+"pg": 0.012282250455194484,
+"dg": 0.007669979554203509,
+"rootgap": 0.01656398883220372,
+"first": 6.673383708,
+"root_lp_time": 0.11580708
+},
+"t1": [
+600.0,
+false
+],
+"cand4": [
+600.0,
+false
+],
+"cand1": [
+600.0,
+false
+],
+"highs_loc": [
+600.0,
+false,
+1830
+],
+"scip_loc": [
+600.0,
+false
+],
+"mitt": {
+"copt": [
+88.6,
+true
+],
+"scipco": [
+2717.7,
+false
+],
+"optverse": [
+351.9,
+true
+],
+"highs": [
+668.4,
+false
+],
+"scip": [
+9115.2,
+false
+],
+"fscip": [
+2601.3,
+false
+]
+},
+"solu": "opt",
+"known": [
+"biglp_20261121",
+"hidnet_20261201",
+"objtarget_20261119",
+"orbpp_20261121",
+"sepeff_20261120"
+],
+"open_src": false
+},
+{
+"problem": "bnatt400",
+"cat": "B",
+"typ": "0-1",
+"nnz": 21698,
+"rows": 5614,
+"cols": 3600,
+"nbin": 3600,
+"nint": 0,
+"ncont": 0,
+"tags": [
+"benchmark",
+"binary",
+"benchmark_suitable",
+"precedence",
+"set_covering",
+"invariant_knapsack",
+"binpacking",
+"knapsack"
+],
+"status_miplib": "easy",
+"ours": {
+"t": 262.9,
+"ok": true,
+"status": "optimal",
+"nodes": 34993,
+"pg": 0.0,
+"dg": 0.0,
+"rootgap": 1.0,
+"first": 186.001384593,
+"root_lp_time": 0.201442712
+},
+"t1": [
+600.0,
+false
+],
+"cand4": [
+329.7,
+true
+],
+"cand1": [
+600.0,
+false
+],
+"highs_loc": [
+600.0,
+false,
+14241
+],
+"scip_loc": [
+141.6,
+true
+],
+"mitt": {
+"copt": [
+2.5,
+true
+],
+"scipco": [
+13.9,
+true
+],
+"optverse": [
+70.9,
+true
+],
+"highs": [
+131.6,
+true
+],
+"scip": [
+212.7,
+true
+],
+"fscip": [
+12.7,
+true
+]
+},
+"solu": "opt",
+"known": [
+"biglp_20261121",
+"bnatt_20261123",
+"combo2_20261125",
+"combo_20261124",
+"confdeep_20261122",
+"cpsat_20261202",
+"cpsatpre_20261202",
+"cuopt_20261202",
+"divebudget_20261127",
+"exact_20261202",
+"final_20261118",
+"gap240_20261126",
+"gentop3_20261121",
+"heur1t_20261123",
+"heurfp_20261128",
+"hidnet_20261201",
+"hybrid_20261202",
+"lazyfrac_20261117",
+"lcg_20261202",
+"losses_20261123",
+"lpiter_20261123",
+"lpiter_20261127",
+"lsboost_20261202",
+"lsdive_20261127",
+"nodewarm_20261129",
+"objtarget_20261119",
+"orbpp_20261121",
+"p2inf_20261119",
+"presym_20261123",
+"scipgate_20261120",
+"slowm_20261119",
+"t1gap_20261121",
+"t1primal_20261126",
+"vsscip_slow_20261118"
+],
+"open_src": true
+},
+{
+"problem": "bnatt500",
+"cat": "A",
+"typ": "0-1",
+"nnz": 27203,
+"rows": 7029,
+"cols": 4500,
+"nbin": 4500,
+"nint": 0,
+"ncont": 0,
+"tags": [
+"benchmark",
+"infeasible",
+"binary",
+"benchmark_suitable",
+"precedence",
+"set_covering",
+"invariant_knapsack",
+"binpacking",
+"knapsack"
+],
+"status_miplib": "easy",
+"ours": {
+"t": 600.0,
+"ok": false,
+"status": "time_limit",
+"nodes": 54156,
+"pg": null,
+"dg": null,
+"rootgap": null,
+"first": null,
+"root_lp_time": 0.302479886
+},
+"t1": [
+600.0,
+false
+],
+"cand4": [
+600.0,
+false
+],
+"cand1": [
+600.0,
+false
+],
+"highs_loc": [
+600.0,
+false,
+14280
+],
+"scip_loc": [
+600.0,
+false
+],
+"mitt": {
+"copt": [
+8.9,
+true
+],
+"scipco": [
+51.9,
+true
+],
+"optverse": [
+235.4,
+true
+],
+"highs": [
+597.5,
+true
+],
+"scip": [
+731.6,
+false
+],
+"fscip": [
+332.9,
+true
+]
+},
+"solu": "inf",
+"known": [
+"biglp_20261121",
+"hidnet_20261201",
+"lpiter_20261127",
+"orbpp_20261121",
+"rootpar_20261122",
+"scipgate_20261120",
+"vsscip_slow_20261118"
+],
+"open_src": true
+},
+{
+"problem": "brazil3",
+"cat": "A",
+"typ": "整数",
+"nnz": 133184,
+"rows": 14646,
+"cols": 23968,
+"nbin": 23874,
+"nint": 94,
+"ncont": 0,
+"tags": [
+"benchmark",
+"decomposition",
+"benchmark_suitable",
+"aggregations",
+"precedence",
+"variable_bound",
+"set_partitioning",
+"set_packing",
+"set_covering",
+"cardinality",
+"invariant_knapsack",
+"equation_knapsack",
+"mixed_binary",
+"general_linear"
+],
+"status_miplib": "easy",
+"ours": {
+"t": 600.0,
+"ok": false,
+"status": "time_limit",
+"nodes": 7432,
+"pg": 0.6883116883116883,
+"dg": 0.16666666666665972,
+"rootgap": 0.16666666666666577,
+"first": 6.735892646,
+"root_lp_time": 0.4195576
+},
+"t1": [
+600.0,
+false
+],
+"cand4": [
+388.9,
+true
+],
+"cand1": [
+600.0,
+false
+],
+"highs_loc": [
+600.0,
+false,
+423
+],
+"scip_loc": [
+600.0,
+false
+],
+"mitt": {
+"copt": [
+17.7,
+true
+],
+"scipco": [
+1548.1,
+false
+],
+"optverse": [
+296.2,
+true
+],
+"highs": [
+477.2,
+true
+],
+"scip": [
+9113.9,
+false
+],
+"fscip": [
+3308.9,
+false
+]
+},
+"solu": "opt",
+"known": [
+"bighighs_20261201",
+"biglp_20261121",
+"cpsat_20261202",
+"cpsatpre_20261202",
+"cuopt_20261202",
+"gate2_20261117",
+"gentop3_20261121",
+"heurgap2_20261119",
+"hidnet_20261201",
+"objdive_20261121",
+"objtarget_20261119",
+"orbpp_20261121",
+"pbls_20261202",
+"presaigio_20261201",
+"primalgap_20261121",
+"rootpar_20261122",
+"scip_rens_20261120",
+"scipgate_20261120",
+"scipslow_20261119",
+"scipsym_20261120",
+"shelved_20261122",
+"slowm_20261119",
+"symavg_20261121",
+"vsscip_slow_20261118"
+],
+"open_src": true
+},
+{
+"problem": "buildingenergy",
+"cat": "A",
+"typ": "混合",
+"nnz": 788969,
+"rows": 277594,
+"cols": 154978,
+"nbin": 0,
+"nint": 26287,
+"ncont": 128691,
+"tags": [
+"benchmark",
+"benchmark_suitable",
+"aggregations",
+"precedence",
+"variable_bound",
+"mixed_binary",
+"general_linear"
+],
+"status_miplib": "easy",
+"ours": {
+"t": 600.0,
+"ok": false,
+"status": "time_limit",
+"nodes": 138,
+"pg": 0.003298883140125114,
+"dg": 0.0005808638159696025,
+"rootgap": 0.0005808638159696025,
+"first": 66.3059717,
+"root_lp_time": 50.698926791
+},
+"t1": [
+600.0,
+false
+],
+"cand4": [
+600.0,
+false
+],
+"cand1": [
+600.0,
+false
+],
+"highs_loc": null,
+"scip_loc": null,
+"mitt": {
+"copt": [
+238.0,
+true
+],
+"scipco": [
+7167.1,
+false
+],
+"optverse": [
+9116.5,
+false
+],
+"highs": [
+9131.6,
+false
+],
+"scip": [
+9160.8,
+false
+],
+"fscip": [
+9154.4,
+false
+]
+},
+"solu": "opt",
+"known": [
+"combo3_20261126",
+"cpsat_20261202",
+"cpsatpre_20261202",
+"heurcont_20261202",
+"heurfp_20261128",
+"hidnet_20261201",
+"holdout_20261123",
+"lsboost_20261202",
+"nattai_20261125",
+"newold_20261129",
+"overrun240_20261127"
+],
+"open_src": false
+},
+{
+"problem": "cbs-cta",
+"cat": "B",
+"typ": "混合",
+"nnz": 64388,
+"rows": 10112,
+"cols": 24793,
+"nbin": 2467,
+"nint": 0,
+"ncont": 22326,
+"tags": [
+"benchmark",
+"decomposition",
+"benchmark_suitable",
+"variable_bound",
+"mixed_binary"
+],
+"status_miplib": "easy",
+"ours": {
+"t": 55.6,
+"ok": true,
+"status": "optimal",
+"nodes": 0,
+"pg": 0.0,
+"dg": 0.0,
+"rootgap": 0.0,
+"first": 1.771054189,
+"root_lp_time": 0.0312181
+},
+"t1": [
+6.8,
+true
+],
+"cand4": [
+186.2,
+true
+],
+"cand1": [
+2.9,
+true
+],
+"highs_loc": [
+90.1,
+true,
+1931
+],
+"scip_loc": [
+43.1,
+true
+],
+"mitt": {
+"copt": [
+2.5,
+true
+],
+"scipco": [
+5.1,
+true
+],
+"optverse": [
+1.3,
+true
+],
+"highs": [
+59.5,
+true
+],
+"scip": [
+24.1,
+true
+],
+"fscip": [
+3.8,
+true
+]
+},
+"solu": "opt",
+"known": [
+"cand1113_20261112",
+"cand1114_20261113",
+"candabl_20261202",
+"cpsatpre_20261202",
+"hidnet_20261201",
+"mcfrepair_20261130",
+"par4slow_20261119",
+"slow2_20261117"
+],
+"open_src": true
+},
+{
+"problem": "chromaticindex1024-7",
+"cat": "A",
+"typ": "0-1",
+"nnz": 270324,
+"rows": 67583,
+"cols": 73728,
+"nbin": 73728,
+"nint": 0,
+"ncont": 0,
+"tags": [
+"benchmark",
+"binary",
+"benchmark_suitable",
+"set_partitioning",
+"set_packing"
+],
+"status_miplib": "easy",
+"ours": {
+"t": 600.0,
+"ok": false,
+"status": "time_limit",
+"nodes": 16972,
+"pg": 0.0,
+"dg": 0.25,
+"rootgap": 0.25,
+"first": 26.137212652,
+"root_lp_time": 7.020652122
+},
+"t1": [
+600.0,
+false
+],
+"cand4": [
+600.0,
+false
+],
+"cand1": [
+600.0,
+false
+],
+"highs_loc": [
+600.0,
+false,
+0
+],
+"scip_loc": [
+600.0,
+false
+],
+"mitt": {
+"copt": [
+1.3,
+true
+],
+"scipco": [
+3283.5,
+false
+],
+"optverse": [
+17.7,
+true
+],
+"highs": [
+9119.0,
+false
+],
+"scip": [
+9115.2,
+false
+],
+"fscip": [
+9049.4,
+false
+]
+},
+"solu": "opt",
+"known": [
+"combo2_20261125",
+"combo3_20261126",
+"combo_20261124",
+"comboharm_20261124",
+"cpsat_20261202",
+"cutmixz_20261120",
+"hidnet_20261201",
+"lmipticks_20261125",
+"lsboost_20261202",
+"objshave_20261126",
+"par4_20261126",
+"presolve_par_20261119",
+"reg4t_20261202",
+"rootpar_20261122",
+"symavg_20261121"
+],
+"open_src": false
+},
+{
+"problem": "chromaticindex512-7",
+"cat": "A",
+"typ": "0-1",
+"nnz": 135156,
+"rows": 33791,
+"cols": 36864,
+"nbin": 36864,
+"nint": 0,
+"ncont": 0,
+"tags": [
+"benchmark",
+"binary",
+"benchmark_suitable",
+"set_partitioning",
+"set_packing"
+],
+"status_miplib": "easy",
+"ours": {
+"t": 600.0,
+"ok": false,
+"status": "time_limit",
+"nodes": 50495,
+"pg": 0.0,
+"dg": 0.25,
+"rootgap": 0.25,
+"first": 11.718853962,
+"root_lp_time": 3.697397246
+},
+"t1": [
+384.9,
+true
+],
+"cand4": [
+157.6,
+true
+],
+"cand1": [
+392.1,
+true
+],
+"highs_loc": [
+600.0,
+false,
+0
+],
+"scip_loc": [
+600.0,
+false
+],
+"mitt": {
+"copt": [
+1.3,
+true
+],
+"scipco": [
+72.2,
+true
+],
+"optverse": [
+2.5,
+true
+],
+"highs": [
+1289.9,
+false
+],
+"scip": [
+7216.5,
+false
+],
+"fscip": [
+812.7,
+false
+]
+},
+"solu": "opt",
+"known": [
+"biglp_20261121",
+"candabl_20261202",
+"candmem_20261121",
+"combo2_20261125",
+"combo_20261124",
+"comboharm_20261124",
+"cutmixz_20261120",
+"exact_20261202",
+"gap240_20261126",
+"hidnet_20261201",
+"lcg_20261202",
+"lmipticks_20261125",
+"objstepcut_20261122",
+"orbpp_20261121",
+"refacbal_20261130",
+"reg4t_20261202",
+"scipsym_20261120",
+"symavg_20261121"
+],
+"open_src": true
+},
+{
+"problem": "co-100",
+"cat": "A",
+"typ": "0-1",
+"nnz": 1995817,
+"rows": 2187,
+"cols": 48417,
+"nbin": 48417,
+"nint": 0,
+"ncont": 0,
+"tags": [
+"benchmark",
+"binary",
+"benchmark_suitable",
+"precedence",
+"set_partitioning",
+"set_packing",
+"binpacking",
+"knapsack"
+],
+"status_miplib": "easy",
+"ours": {
+"t": 600.0,
+"ok": false,
+"status": "time_limit",
+"nodes": 26053,
+"pg": 0.015846519834827745,
+"dg": 0.47972434923049073,
+"rootgap": 0.6340569241580719,
+"first": 22.719055003,
+"root_lp_time": 1.038593844
+},
+"t1": [
+600.0,
+false
+],
+"cand4": [
+600.0,
+false
+],
+"cand1": [
+600.0,
+false
+],
+"highs_loc": null,
+"scip_loc": null,
+"mitt": {
+"copt": [
+150.6,
+true
+],
+"scipco": [
+3481.0,
+false
+],
+"optverse": [
+3131.6,
+false
+],
+"highs": [
+9241.8,
+false
+],
+"scip": [
+4424.1,
+false
+],
+"fscip": [
+3567.1,
+false
+]
+},
+"solu": "opt",
+"known": [
+"core_20261202",
+"cpsatpre_20261202",
+"exact_20261202",
+"gate2_20261117",
+"hidnet_20261201",
+"holdout_20261123",
+"presize240_20261127"
+],
+"open_src": false
+},
+{
+"problem": "comp07-2idx",
+"cat": "A",
+"typ": "整数",
+"nnz": 86577,
+"rows": 21235,
+"cols": 17264,
+"nbin": 17155,
+"nint": 109,
+"ncont": 0,
+"tags": [
+"benchmark",
+"decomposition",
+"benchmark_suitable",
+"precedence",
+"variable_bound",
+"set_packing",
+"cardinality",
+"invariant_knapsack",
+"mixed_binary",
+"general_linear"
+],
+"status_miplib": "easy",
+"ours": {
+"t": 600.0,
+"ok": false,
+"status": "time_limit",
+"nodes": 10636,
+"pg": 0.4,
+"dg": 0.0,
+"rootgap": 0.1118292898884361,
+"first": 4.629296801,
+"root_lp_time": 1.713278614
+},
+"t1": [
+600.0,
+false
+],
+"cand4": [
+600.0,
+false
+],
+"cand1": [
+600.0,
+false
+],
+"highs_loc": [
+600.0,
+false,
+624
+],
+"scip_loc": [
+600.0,
+false
+],
+"mitt": {
+"copt": [
+11.4,
+true
+],
+"scipco": [
+155.7,
+true
+],
+"optverse": [
+26.6,
+true
+],
+"highs": [
+151.9,
+true
+],
+"scip": [
+9113.9,
+false
+],
+"fscip": [
+9151.9,
+false
+]
+},
+"solu": "opt",
+"known": [
+"alns_20261126",
+"audit_20261119",
+"biglp_20261121",
+"cand1113_20261112",
+"combo2_20261125",
+"combo_20261124",
+"core_20261202",
+"cpsat_20261202",
+"cpsatab_20261202",
+"cuopt_20261202",
+"divebudget_20261127",
+"exact_20261202",
+"factor_20261202",
+"gap240_20261126",
+"hidnet_20261201",
+"hybrid_20261202",
+"lcg_20261202",
+"losses_20261123",
+"lsboost_20261202",
+"orbpp_20261121",
+"par4_20261126",
+"par4slow_20261119",
+"refacbal_20261130",
+"reg4t_20261202",
+"remine_20261118",
+"rootpar_20261122",
+"scip_rens_20261120",
+"seedchk_20261121",
+"slowm_20261119",
+"vsscip_20261120"
+],
+"open_src": true
+},
+{
+"problem": "cryptanalysiskb128n5obj16",
+"cat": "A",
+"typ": "整数",
+"nnz": 292875,
+"rows": 98021,
+"cols": 48950,
+"nbin": 47830,
+"nint": 1120,
+"ncont": 0,
+"tags": [
+"benchmark",
+"feasibility",
+"benchmark_suitable",
+"aggregations",
+"precedence",
+"variable_bound",
+"set_covering",
+"cardinality",
+"invariant_knapsack",
+"binpacking",
+"knapsack",
+"integer_knapsack",
+"mixed_binary",
+"general_linear"
+],
+"status_miplib": "easy",
+"ours": {
+"t": 600.0,
+"ok": false,
+"status": "time_limit",
+"nodes": 545,
+"pg": 1.0,
+"dg": 0.0,
+"rootgap": 0.0,
+"first": null,
+"root_lp_time": 4.19558311
+},
+"t1": [
+600.0,
+false
+],
+"cand4": [
+600.0,
+false
+],
+"cand1": [
+600.0,
+false
+],
+"highs_loc": [
+600.0,
+false,
+0
+],
+"scip_loc": [
+600.0,
+false
+],
+"mitt": {
+"copt": [
+265.8,
+true
+],
+"scipco": [
+9283.5,
+false
+],
+"optverse": [
+1582.3,
+false
+],
+"highs": [
+1245.6,
+false
+],
+"scip": [
+8526.6,
+false
+],
+"fscip": [
+9153.2,
+false
+]
+},
+"solu": "opt",
+"known": [
+"biglp_20261121",
+"cpsatab_20261202",
+"cpsatpre_20261202",
+"cutmixz_20261120",
+"hang_20261117",
+"hidnet_20261201",
+"hybrid_20261202",
+"orbpp_20261121",
+"par4_20261126",
+"presaigio_20261201",
+"rootpar_20261122"
+],
+"open_src": false
+},
+{
+"problem": "csched007",
+"cat": "A",
+"typ": "混合",
+"nnz": 6379,
+"rows": 351,
+"cols": 1758,
+"nbin": 1457,
+"nint": 0,
+"ncont": 301,
+"tags": [
+"benchmark",
+"benchmark_suitable",
+"aggregations",
+"variable_bound",
+"set_partitioning",
+"mixed_binary",
+"general_linear"
+],
+"status_miplib": "easy",
+"ours": {
+"t": 600.0,
+"ok": false,
+"status": "time_limit",
+"nodes": 269950,
+"pg": 1.279381792023884e-14,
+"dg": 0.07407407407406223,
+"rootgap": 0.14504174900641637,
+"first": 22.41670213,
+"root_lp_time": 0.032475735
+},
+"t1": [
+600.0,
+false
+],
+"cand4": [
+600.0,
+false
+],
+"cand1": [
+600.0,
+false
+],
+"highs_loc": [
+600.0,
+false,
+49673
+],
+"scip_loc": [
+600.0,
+false
+],
+"mitt": {
+"copt": [
+134.2,
+true
+],
+"scipco": [
+775.9,
+false
+],
+"optverse": [
+205.1,
+true
+],
+"highs": [
+245.6,
+true
+],
+"scip": [
+1598.7,
+false
+],
+"fscip": [
+1392.4,
+false
+]
+},
+"solu": "opt",
+"known": [
+"biglp_20261121",
+"cpsat_20261202",
+"objstepcut_20261122",
+"objtarget_20261119",
+"orbpp_20261121",
+"rootlp_20261120",
+"shelved_20261122"
+],
+"open_src": true
+},
+{
+"problem": "dano3_5",
+"cat": "B",
+"typ": "混合",
+"nnz": 79655,
+"rows": 3202,
+"cols": 13873,
+"nbin": 115,
+"nint": 0,
+"ncont": 13758,
+"tags": [
+"benchmark",
+"benchmark_suitable",
+"variable_bound",
+"cardinality",
+"mixed_binary"
+],
+"status_miplib": "easy",
+"ours": {
+"t": 372.7,
+"ok": true,
+"status": "optimal",
+"nodes": 496,
+"pg": 5.517583602586029e-15,
+"dg": 5.517583602586029e-15,
+"rootgap": 0.001006680122669932,
+"first": 45.006763201,
+"root_lp_time": 0.075732237
+},
+"t1": [
+600.0,
+false
+],
+"cand4": [
+262.2,
+true
+],
+"cand1": [
+344.5,
+true
+],
+"highs_loc": [
+467.0,
+true,
+88
+],
+"scip_loc": [
+285.0,
+true
+],
+"mitt": {
+"copt": [
+46.8,
+true
+],
+"scipco": [
+203.8,
+true
+],
+"optverse": [
+734.2,
+false
+],
+"highs": [
+254.4,
+true
+],
+"scip": [
+216.5,
+true
+],
+"fscip": [
+238.0,
+true
+]
+},
+"solu": "opt",
+"known": [
+"combo3_20261126",
+"combo_20261124",
+"cut1t_20261129",
+"gap240_20261126",
+"heurfp_20261128",
+"hidnet_20261201",
+"hybrid_20261202",
+"losses_20261123",
+"nattai_20261125",
+"newold_20261129",
+"overrun240_20261127",
+"overrun_20261202",
+"par4_20261126",
+"par4slow_20261119",
+"polishp_20261125",
+"refacbal_20261130",
+"relps_20261127",
+"rootpar_20261122",
+"sbadapt_20261124",
+"sbdegen_20261126",
+"scipsym_20261120",
+"t1gap_20261121",
+"treegap_20261123",
+"vsscip_slow_20261118"
+],
+"open_src": true
+},
+{
+"problem": "ex9",
+"cat": "B",
+"typ": "整数",
+"nnz": 517112,
+"rows": 40962,
+"cols": 10404,
+"nbin": 0,
+"nint": 10404,
+"ncont": 0,
+"tags": [
+"benchmark",
+"binary",
+"benchmark_suitable",
+"precedence",
+"set_partitioning",
+"invariant_knapsack"
+],
+"status_miplib": "easy",
+"ours": {
+"t": 38.9,
+"ok": true,
+"status": "optimal",
+"nodes": 0,
+"pg": 0.0,
+"dg": 0.0,
+"rootgap": 0.0,
+"first": 38.88076384,
+"root_lp_time": 0.001221984
+},
+"t1": [
+42.4,
+true
+],
+"cand4": [
+37.4,
+true
+],
+"cand1": [
+40.8,
+true
+],
+"highs_loc": null,
+"scip_loc": null,
+"mitt": {
+"copt": [
+3.8,
+true
+],
+"scipco": [
+31.6,
+true
+],
+"optverse": [
+2.5,
+true
+],
+"highs": [
+3.8,
+true
+],
+"scip": [
+3.8,
+true
+],
+"fscip": [
+12.7,
+true
+]
+},
+"solu": "opt",
+"known": [
+"combo2_20261125",
+"combo_20261124",
+"cpsat_20261202",
+"cuopt_20261202",
+"exact_20261202",
+"holdout_20261123",
+"lcg_20261202",
+"lsboost_20261202",
+"newold_20261129",
+"par4_20261126",
+"presize240_20261127"
+],
+"open_src": true
+},
+{
+"problem": "fhnw-binpack4-4",
+"cat": "B",
+"typ": "混合",
+"nnz": 2332,
+"rows": 620,
+"cols": 520,
+"nbin": 481,
+"nint": 0,
+"ncont": 39,
+"tags": [
+"benchmark",
+"infeasible",
+"feasibility",
+"benchmark_suitable",
+"precedence",
+"variable_bound",
+"invariant_knapsack",
+"mixed_binary"
+],
+"status_miplib": "easy",
+"ours": {
+"t": 32.6,
+"ok": true,
+"status": "infeasible",
+"nodes": 7119,
+"pg": null,
+"dg": null,
+"rootgap": null,
+"first": null,
+"root_lp_time": 0.002810674
+},
+"t1": [
+14.1,
+true
+],
+"cand4": [
+31.8,
+true
+],
+"cand1": [
+12.5,
+true
+],
+"highs_loc": [
+600.0,
+false,
+365139
+],
+"scip_loc": [
+12.3,
+true
+],
+"mitt": {
+"copt": [
+3.8,
+true
+],
+"scipco": [
+16.5,
+true
+],
+"optverse": [
+2.5,
+true
+],
+"highs": [
+9120.3,
+false
+],
+"scip": [
+13.9,
+true
+],
+"fscip": [
+12.7,
+true
+]
+},
+"solu": "inf",
+"known": [
+"biglp_20261121",
+"combo2_20261125",
+"combo_20261124",
+"comboharm_20261124",
+"confdeep_20261122",
+"final_20261118",
+"gap240_20261126",
+"hang_20261117",
+"hidnet_20261201",
+"lmipticks_20261125",
+"losses_20261123",
+"lpiter_20261123",
+"lpiter_20261127",
+"luxroot_20261124",
+"nodespeed_20261123",
+"ofreason_20261119",
+"orbpp_20261121",
+"p2inf_20261119",
+"par4_20261126",
+"presym_20261123",
+"proofprop_20261123",
+"rootlp_20261120",
+"rootpar_20261122",
+"scipsym_20261120"
+],
+"open_src": true
+},
+{
+"problem": "fiball",
+"cat": "B",
+"typ": "混合",
+"nnz": 104792,
+"rows": 3707,
+"cols": 34219,
+"nbin": 33960,
+"nint": 258,
+"ncont": 1,
+"tags": [
+"benchmark",
+"decomposition",
+"benchmark_suitable",
+"aggregations",
+"precedence",
+"set_partitioning",
+"general_linear"
+],
+"status_miplib": "easy",
+"ours": {
+"t": 26.9,
+"ok": true,
+"status": "optimal",
+"nodes": 85805,
+"pg": 0.0,
+"dg": 0.0,
+"rootgap": 0.0,
+"first": 0.511637142,
+"root_lp_time": 0.021692047
+},
+"t1": [
+53.0,
+true
+],
+"cand4": [
+47.9,
+true
+],
+"cand1": [
+73.6,
+true
+],
+"highs_loc": [
+111.5,
+true,
+667
+],
+"scip_loc": [
+600.0,
+false
+],
+"mitt": {
+"copt": [
+3.8,
+true
+],
+"scipco": [
+5.1,
+true
+],
+"optverse": [
+1.3,
+true
+],
+"highs": [
+44.3,
+true
+],
+"scip": [
+351.9,
+true
+],
+"fscip": [
+22.8,
+true
+]
+},
+"solu": "opt",
+"known": [
+"audit_20261119",
+"biglp_20261121",
+"cand1114_20261113",
+"cand1116_20261115",
+"candmem_20261121",
+"combo2_20261125",
+"combo3_20261126",
+"combo_20261124",
+"condrev_20261118",
+"confdeep_20261122",
+"gate2_20261117",
+"hang_20261117",
+"hidnet_20261201",
+"lazyfrac_20261117",
+"lpwarm_20261118",
+"newold_20261129",
+"objstepcut_20261122",
+"orbpp_20261121",
+"p2inf_20261119",
+"par4_20261126",
+"rootgap_20261121",
+"rootpar_20261122",
+"seedchk_20261121",
+"slowm_20261119",
+"treedepth_20261121",
+"vsscip_slow_20261118",
+"wrong_widden_20261117"
+],
+"open_src": true
+},
+{
+"problem": "gen-ip002",
+"cat": "A",
+"typ": "整数",
+"nnz": 922,
+"rows": 24,
+"cols": 41,
+"nbin": 0,
+"nint": 41,
+"ncont": 0,
+"tags": [
+"benchmark",
+"benchmark_suitable",
+"general_linear"
+],
+"status_miplib": "easy",
+"ours": {
+"t": 600.0,
+"ok": false,
+"status": "time_limit",
+"nodes": 3980062,
+"pg": 8.361676634868006e-11,
+"dg": 0.004426258303048822,
+"rootgap": 0.011104238701841872,
+"first": 0.044541618,
+"root_lp_time": 0.023806008
+},
+"t1": [
+600.0,
+false
+],
+"cand4": [
+600.0,
+false
+],
+"cand1": [
+600.0,
+false
+],
+"highs_loc": [
+600.0,
+false,
+900023
+],
+"scip_loc": [
+600.0,
+false
+],
+"mitt": {
+"copt": [
+64.6,
+true
+],
+"scipco": [
+1013.9,
+false
+],
+"optverse": [
+246.8,
+true
+],
+"highs": [
+392.4,
+true
+],
+"scip": [
+1086.1,
+false
+],
+"fscip": [
+957.0,
+false
+]
+},
+"solu": "opt",
+"known": [
+"bighighs_20261201",
+"biglp_20261121",
+"cleanup_20261118",
+"cmirgen_20261122",
+"combo2_20261125",
+"combo_20261124",
+"condrev_20261118",
+"divenogood_20261202",
+"exact_20261202",
+"featconst_20261118",
+"gainstall_20261122",
+"objshave_20261126",
+"objtarget_20261119",
+"orbpp_20261121",
+"pbls_20261202",
+"poolclose_20261125",
+"proofcost_20261123",
+"rootpar_20261122",
+"scalerace_20261201",
+"slowm_20261119"
+],
+"open_src": true
+},
+{
+"problem": "gen-ip054",
+"cat": "A",
+"typ": "整数",
+"nnz": 532,
+"rows": 27,
+"cols": 30,
+"nbin": 0,
+"nint": 30,
+"ncont": 0,
+"tags": [
+"benchmark",
+"benchmark_suitable",
+"variable_bound",
+"general_linear"
+],
+"status_miplib": "easy",
+"ours": {
+"t": 600.0,
+"ok": false,
+"status": "time_limit",
+"nodes": 6781584,
+"pg": 0.0009179785634567598,
+"dg": 0.005696260970762598,
+"rootgap": 0.010626342527277862,
+"first": 0.022277931,
+"root_lp_time": 0.005295961
+},
+"t1": [
+600.0,
+false
+],
+"cand4": [
+247.6,
+true
+],
+"cand1": [
+600.0,
+false
+],
+"highs_loc": [
+600.0,
+false,
+2054147
+],
+"scip_loc": [
+600.0,
+false
+],
+"mitt": {
+"copt": [
+7.6,
+true
+],
+"scipco": [
+587.3,
+true
+],
+"optverse": [
+112.7,
+true
+],
+"highs": [
+132.9,
+true
+],
+"scip": [
+1111.4,
+false
+],
+"fscip": [
+769.6,
+false
+]
+},
+"solu": "opt",
+"known": [
+"ablate_20261118",
+"bighighs_20261201",
+"biglp_20261121",
+"cand1111_20261111",
+"candabl_20261202",
+"candmem_20261121",
+"cmirgen_20261122",
+"combo_20261124",
+"comboharm_20261124",
+"condrev_20261118",
+"gainstall_20261122",
+"gap240_20261126",
+"gate2_20261117",
+"hang_20261117",
+"lpbox_20261122",
+"lpwarm_20261118",
+"objprobehull_20261124",
+"objstepcut_20261122",
+"objtarget_20261119",
+"orbpp_20261121",
+"p2inf_20261119",
+"pbls_20261202",
+"poolclose_20261125",
+"proofcost_20261123",
+"reg4t_20261202",
+"rensdive_20261122",
+"rootpar_20261122",
+"sc26pe_20261121",
+"slow2_20261117",
+"slowm_20261119",
+"unify_20261126",
+"vsscip_slow_20261118"
+],
+"open_src": true
+},
+{
+"problem": "gfd-schedulen180f7d50m30k18",
+"cat": "A",
+"typ": "混合",
+"nnz": 1233372,
+"rows": 457985,
+"cols": 227535,
+"nbin": 192408,
+"nint": 2025,
+"ncont": 33102,
+"tags": [
+"benchmark",
+"feasibility",
+"benchmark_suitable",
+"aggregations",
+"precedence",
+"variable_bound",
+"set_partitioning",
+"cardinality",
+"invariant_knapsack",
+"mixed_binary",
+"general_linear"
+],
+"status_miplib": "easy",
+"ours": {
+"t": 600.0,
+"ok": false,
+"status": "time_limit",
+"nodes": 4,
+"pg": 1.0,
+"dg": 0.0,
+"rootgap": 0.0,
+"first": null,
+"root_lp_time": 78.071562445
+},
+"t1": [
+600.0,
+false
+],
+"cand4": [
+600.0,
+false
+],
+"cand1": [
+600.0,
+false
+],
+"highs_loc": null,
+"scip_loc": null,
+"mitt": {
+"copt": [
+77.2,
+true
+],
+"scipco": [
+9182.3,
+false
+],
+"optverse": [
+1484.8,
+false
+],
+"highs": [
+9122.8,
+false
+],
+"scip": [
+9150.6,
+false
+],
+"fscip": [
+9154.4,
+false
+]
+},
+"solu": "opt",
+"known": [
+"hidnet_20261201",
+"holdout_20261123",
+"presaigio_20261201"
+],
+"open_src": false
+},
+{
+"problem": "gmu-35-40",
+"cat": "B",
+"typ": "混合",
+"nnz": 4843,
+"rows": 424,
+"cols": 1205,
+"nbin": 1200,
+"nint": 0,
+"ncont": 5,
+"tags": [
+"benchmark",
+"benchmark_suitable",
+"variable_bound",
+"set_packing",
+"mixed_binary"
+],
+"status_miplib": "easy",
+"ours": {
+"t": 409.6,
+"ok": true,
+"status": "optimal",
+"nodes": 1647896,
+"pg": 0.0,
+"dg": 0.0,
+"rootgap": 7.381150075583022e-05,
+"first": 0.145581728,
+"root_lp_time": 0.008729735
+},
+"t1": [
+503.3,
+true
+],
+"cand4": [
+205.8,
+true
+],
+"cand1": [
+600.0,
+false
+],
+"highs_loc": [
+600.0,
+false,
+166060
+],
+"scip_loc": [
+600.0,
+false
+],
+"mitt": {
+"copt": [
+34.2,
+true
+],
+"scipco": [
+7263.3,
+false
+],
+"optverse": [
+9999,
+false
+],
+"highs": [
+263.3,
+true
+],
+"scip": [
+9131.6,
+false
+],
+"fscip": [
+9127.8,
+false
+]
+},
+"solu": "opt",
+"known": [
+"biglp_20261121",
+"candabl_20261202",
+"combo2_20261125",
+"combo3_20261126",
+"combo_20261124",
+"comboharm_20261124",
+"cpsat_20261202",
+"cpsatpre_20261202",
+"gap240_20261126",
+"gentop3_20261121",
+"hidnet_20261201",
+"lazyfrac_20261117",
+"newold_20261129",
+"nrashare_20261126",
+"objtarget_20261119",
+"orbpp_20261121",
+"par4_20261126",
+"poolclose_20261125",
+"rootpar_20261122",
+"scip_rens_20261120",
+"scipgate_20261120",
+"shelved_20261122",
+"slowm_20261119",
+"symavg_20261121"
+],
+"open_src": true
+},
+{
+"problem": "gmu-35-50",
+"cat": "A",
+"typ": "混合",
+"nnz": 8643,
+"rows": 435,
+"cols": 1919,
+"nbin": 1914,
+"nint": 0,
+"ncont": 5,
+"tags": [
+"benchmark",
+"benchmark_suitable",
+"variable_bound",
+"set_packing",
+"mixed_binary"
+],
+"status_miplib": "easy",
+"ours": {
+"t": 600.0,
+"ok": false,
+"status": "time_limit",
+"nodes": 1873770,
+"pg": 2.086037931403667e-06,
+"dg": 4.1518186619068165e-05,
+"rootgap": 4.2934768201319654e-05,
+"first": 0.224667008,
+"root_lp_time": 0.015318966
+},
+"t1": [
+600.0,
+false
+],
+"cand4": [
+600.0,
+false
+],
+"cand1": [
+600.0,
+false
+],
+"highs_loc": [
+600.0,
+false,
+156112
+],
+"scip_loc": [
+600.0,
+false
+],
+"mitt": {
+"copt": [
+478.5,
+true
+],
+"scipco": [
+9164.6,
+false
+],
+"optverse": [
+226.6,
+true
+],
+"highs": [
+739.2,
+false
+],
+"scip": [
+9134.2,
+false
+],
+"fscip": [
+9155.7,
+false
+]
+},
+"solu": "opt",
+"known": [
+"biglp_20261121",
+"cpsat_20261202",
+"hidnet_20261201",
+"orbpp_20261121",
+"rootlp_20261120",
+"symavg_20261121"
+],
+"open_src": false
+},
+{
+"problem": "graphdraw-domain",
+"cat": "B",
+"typ": "混合",
+"nnz": 2600,
+"rows": 865,
+"cols": 254,
+"nbin": 180,
+"nint": 20,
+"ncont": 54,
+"tags": [
+"benchmark",
+"benchmark_suitable",
+"variable_bound",
+"set_partitioning",
+"invariant_knapsack",
+"mixed_binary",
+"general_linear"
+],
+"status_miplib": "easy",
+"ours": {
+"t": 307.8,
+"ok": true,
+"status": "optimal",
+"nodes": 550151,
+"pg": 1.2445199141721863e-09,
+"dg": 1.2445199141721863e-09,
+"rootgap": 0.3400352256818502,
+"first": 0.16931749,
+"root_lp_time": 0.012164886
+},
+"t1": [
+600.0,
+false
+],
+"cand4": [
+240.9,
+true
+],
+"cand1": [
+600.0,
+false
+],
+"highs_loc": [
+600.0,
+false,
+159041
+],
+"scip_loc": [
+600.0,
+false
+],
+"mitt": {
+"copt": [
+50.6,
+true
+],
+"scipco": [
+584.8,
+true
+],
+"optverse": [
+163.3,
+true
+],
+"highs": [
+368.4,
+true
+],
+"scip": [
+1613.9,
+false
+],
+"fscip": [
+211.4,
+true
+]
+},
+"solu": "opt",
+"known": [
+"biglp_20261121",
+"combo_20261124",
+"gap240_20261126",
+"hidnet_20261201",
+"lazyfrac_20261117",
+"objstepcut_20261122",
+"objtarget_20261119",
+"orbpp_20261121",
+"rootpar_20261122",
+"shelved_20261122",
+"slowm_20261119"
+],
+"open_src": true
+},
+{
+"problem": "icir97_tension",
+"cat": "A",
+"typ": "混合",
+"nnz": 22333,
+"rows": 1203,
+"cols": 2494,
+"nbin": 262,
+"nint": 573,
+"ncont": 1659,
+"tags": [
+"benchmark",
+"benchmark_suitable",
+"aggregations",
+"mixed_binary",
+"general_linear"
+],
+"status_miplib": "easy",
+"ours": {
+"t": 600.0,
+"ok": false,
+"status": "time_limit",
+"nodes": 257077,
+"pg": 0.0,
+"dg": 0.00014860684837527942,
+"rootgap": 1.0,
+"first": 0.277486373,
+"root_lp_time": 0.000829933
+},
+"t1": [
+600.0,
+false
+],
+"cand4": [
+600.0,
+false
+],
+"cand1": [
+600.0,
+false
+],
+"highs_loc": [
+600.0,
+false,
+28926
+],
+"scip_loc": [
+600.0,
+false
+],
+"mitt": {
+"copt": [
+177.2,
+true
+],
+"scipco": [
+1229.1,
+false
+],
+"optverse": [
+417.7,
+true
+],
+"highs": [
+1030.4,
+false
+],
+"scip": [
+7801.3,
+false
+],
+"fscip": [
+454.4,
+true
+]
+},
+"solu": "opt",
+"known": [
+"biglp_20261121",
+"components_20261201",
+"dlcomp_20261202",
+"hidnet_20261201",
+"orbpp_20261121",
+"poolclose_20261125",
+"sepalloc_20261121",
+"sepeff_20261120"
+],
+"open_src": true
+},
+{
+"problem": "irp",
+"cat": "B",
+"typ": "0-1",
+"nnz": 98254,
+"rows": 39,
+"cols": 20315,
+"nbin": 20315,
+"nint": 0,
+"ncont": 0,
+"tags": [
+"benchmark",
+"binary",
+"benchmark_suitable",
+"set_partitioning"
+],
+"status_miplib": "easy",
+"ours": {
+"t": 21.7,
+"ok": true,
+"status": "optimal",
+"nodes": 0,
+"pg": 4.95924165810905e-11,
+"dg": 4.95924165810905e-11,
+"rootgap": 4.959211739272336e-11,
+"first": 2.837988871,
+"root_lp_time": 0.104766001
+},
+"t1": [
+19.1,
+true
+],
+"cand4": [
+23.2,
+true
+],
+"cand1": [
+19.6,
+true
+],
+"highs_loc": [
+28.5,
+true,
+1
+],
+"scip_loc": [
+15.8,
+true
+],
+"mitt": {
+"copt": [
+2.5,
+true
+],
+"scipco": [
+17.7,
+true
+],
+"optverse": [
+10.1,
+true
+],
+"highs": [
+24.1,
+true
+],
+"scip": [
+17.7,
+true
+],
+"fscip": [
+10.1,
+true
+]
+},
+"solu": "opt",
+"known": [
+"ablate_20261118",
+"biglp_20261121",
+"cand1119_20261117",
+"candmem_20261121",
+"clqlazy_20261117",
+"covfit_20261117",
+"cutprobe_20261117",
+"exact_20261202",
+"gap240_20261126",
+"gate2_20261117",
+"genlazy_20261117",
+"hidnet_20261201",
+"inc2_20261117",
+"lmasync_20261117",
+"losses_20261123",
+"orbpp_20261121",
+"probework_20261120",
+"probrep_20261123",
+"refacbal_20261130",
+"rootgap_20261116",
+"rootgap_20261121",
+"rootlp_20261120",
+"rootpar_20261122",
+"scipslow_20261119",
+"sepalloc_20261121",
+"sharecuts_20261117",
+"shelved_20261122",
+"slow2_20261117",
+"slowm_20261119",
+"vsscip_slow_20261118"
+],
+"open_src": true
+},
+{
+"problem": "istanbul-no-cutoff",
+"cat": "B",
+"typ": "混合",
+"nnz": 71477,
+"rows": 20346,
+"cols": 5282,
+"nbin": 30,
+"nint": 0,
+"ncont": 5252,
+"tags": [
+"benchmark",
+"benchmark_suitable",
+"aggregations",
+"variable_bound",
+"knapsack",
+"mixed_binary"
+],
+"status_miplib": "easy",
+"ours": {
+"t": 242.8,
+"ok": true,
+"status": "optimal",
+"nodes": 591,
+"pg": 2.0693404699375449e-07,
+"dg": 2.0693404699375449e-07,
+"rootgap": 0.24398660525356286,
+"first": 76.559778011,
+"root_lp_time": 0.922557222
+},
+"t1": [
+404.6,
+true
+],
+"cand4": [
+229.6,
+true
+],
+"cand1": [
+417.6,
+true
+],
+"highs_loc": [
+600.0,
+false,
+1125
+],
+"scip_loc": [
+110.6,
+true
+],
+"mitt": {
+"copt": [
+10.1,
+true
+],
+"scipco": [
+70.9,
+true
+],
+"optverse": [
+113.9,
+true
+],
+"highs": [
+198.7,
+true
+],
+"scip": [
+68.4,
+true
+],
+"fscip": [
+126.6,
+true
+]
+},
+"solu": "opt",
+"known": [
+"cand1113_20261112",
+"cand1119_20261117",
+"combo2_20261125",
+"comboharm_20261124",
+"cpsat_20261202",
+"cutgap_20261123",
+"gap240_20261126",
+"gate2_20261117",
+"hidnet_20261201",
+"hybrid_20261202",
+"lazyfrac_20261117",
+"lmipticks_20261125",
+"losses_20261123",
+"lpwarm_20261118",
+"par4slow_20261119",
+"rootbound_20261126",
+"rootgap_20261121",
+"rootpar_20261122",
+"rootstop_20261121",
+"shelved_20261122",
+"t1gap_20261121",
+"vsscip_slow_20261118",
+"wrong_widden_20261117"
+],
+"open_src": true
+},
+{
+"problem": "k1mushroom",
+"cat": "A",
+"typ": "整数",
+"nnz": 1697946,
+"rows": 16419,
+"cols": 8211,
+"nbin": 8210,
+"nint": 1,
+"ncont": 0,
+"tags": [
+"benchmark",
+"benchmark_suitable",
+"set_covering",
+"binpacking",
+"general_linear"
+],
+"status_miplib": "easy",
+"ours": {
+"t": 600.0,
+"ok": false,
+"status": "time_limit",
+"nodes": 93,
+"pg": 0.0,
+"dg": 0.18954892777914714,
+"rootgap": 0.1911442167031453,
+"first": 9.845654127,
+"root_lp_time": 20.226806136
+},
+"t1": [
+600.0,
+false
+],
+"cand4": [
+600.0,
+false
+],
+"cand1": [
+600.0,
+false
+],
+"highs_loc": null,
+"scip_loc": null,
+"mitt": {
+"copt": [
+19.0,
+true
+],
+"scipco": [
+317.7,
+true
+],
+"optverse": [
+65.8,
+true
+],
+"highs": [
+667.1,
+false
+],
+"scip": [
+297.5,
+true
+],
+"fscip": [
+1673.4,
+false
+]
+},
+"solu": "opt",
+"known": [
+"cpsat_20261202",
+"cpsatpre_20261202",
+"exact_20261202",
+"heurfp_20261128",
+"holdout_20261123",
+"lcg_20261202",
+"objshave_20261126",
+"presize240_20261127"
+],
+"open_src": true
+},
+{
+"problem": "lectsched-5-obj",
+"cat": "A",
+"typ": "整数",
+"nnz": 239608,
+"rows": 38884,
+"cols": 21805,
+"nbin": 21389,
+"nint": 416,
+"ncont": 0,
+"tags": [
+"benchmark",
+"benchmark_suitable",
+"aggregations",
+"precedence",
+"variable_bound",
+"set_covering",
+"invariant_knapsack",
+"integer_knapsack",
+"general_linear"
+],
+"status_miplib": "easy",
+"ours": {
+"t": 600.0,
+"ok": false,
+"status": "time_limit",
+"nodes": 75772,
+"pg": 0.25,
+"dg": 0.3749999999999997,
+"rootgap": 1.0,
+"first": 6.23702263,
+"root_lp_time": 0.000581686
+},
+"t1": [
+600.0,
+false
+],
+"cand4": [
+600.0,
+false
+],
+"cand1": [
+600.0,
+false
+],
+"highs_loc": [
+600.0,
+false,
+7590
+],
+"scip_loc": [
+600.0,
+false
+],
+"mitt": {
+"copt": [
+15.2,
+true
+],
+"scipco": [
+9119.0,
+false
+],
+"optverse": [
+9113.9,
+false
+],
+"highs": [
+9115.2,
+false
+],
+"scip": [
+9115.2,
+false
+],
+"fscip": [
+9117.7,
+false
+]
+},
+"solu": "opt",
+"known": [
+"alns_20261126",
+"biglp_20261121",
+"cpsat_20261202",
+"cpsatpre_20261202",
+"divebudget_20261127",
+"dlcomp_20261202",
+"exact_20261202",
+"hidnet_20261201",
+"hybrid_20261202",
+"lcg_20261202",
+"objshave_20261126",
+"objtarget_20261119",
+"orbpp_20261121",
+"par4slow_20261119",
+"presaigio_20261201",
+"presize240_20261127",
+"rootpar_20261122",
+"slowm_20261119",
+"symavg_20261121"
+],
+"open_src": false
+},
+{
+"problem": "leo1",
+"cat": "A",
+"typ": "混合",
+"nnz": 131218,
+"rows": 593,
+"cols": 6731,
+"nbin": 6730,
+"nint": 0,
+"ncont": 1,
+"tags": [
+"benchmark",
+"benchmark_suitable",
+"variable_bound",
+"set_packing",
+"set_covering",
+"mixed_binary"
+],
+"status_miplib": "easy",
+"ours": {
+"t": 600.0,
+"ok": false,
+"status": "time_limit",
+"nodes": 43154,
+"pg": 0.016813788328141222,
+"dg": 0.019380324048234046,
+"rootgap": 0.027403690665386653,
+"first": 0.659033042,
+"root_lp_time": 0.121650842
+},
+"t1": [
+600.0,
+false
+],
+"cand4": [
+600.0,
+false
+],
+"cand1": [
+600.0,
+false
+],
+"highs_loc": [
+600.0,
+false,
+8985
+],
+"scip_loc": [
+600.0,
+false
+],
+"mitt": {
+"copt": [
+278.5,
+true
+],
+"scipco": [
+9117.7,
+false
+],
+"optverse": [
+662.0,
+false
+],
+"highs": [
+1421.5,
+false
+],
+"scip": [
+9113.9,
+false
+],
+"fscip": [
+4122.8,
+false
+]
+},
+"solu": "opt",
+"known": [
+"biglp_20261121",
+"hang_20261117",
+"hidnet_20261201",
+"objtarget_20261119",
+"orbpp_20261121",
+"rootpar_20261122"
+],
+"open_src": false
+},
+{
+"problem": "leo2",
+"cat": "A",
+"typ": "混合",
+"nnz": 219959,
+"rows": 593,
+"cols": 11100,
+"nbin": 11099,
+"nint": 0,
+"ncont": 1,
+"tags": [
+"benchmark",
+"benchmark_suitable",
+"variable_bound",
+"set_packing",
+"set_covering",
+"mixed_binary"
+],
+"status_miplib": "easy",
+"ours": {
+"t": 600.0,
+"ok": false,
+"status": "time_limit",
+"nodes": 4028,
+"pg": 0.010868993989830355,
+"dg": 0.026868550595387418,
+"rootgap": 0.03117292903094618,
+"first": 1.674622869,
+"root_lp_time": 0.015582344
+},
+"t1": [
+600.0,
+false
+],
+"cand4": [
+600.0,
+false
+],
+"cand1": [
+600.0,
+false
+],
+"highs_loc": [
+600.0,
+false,
+3407
+],
+"scip_loc": [
+600.0,
+false
+],
+"mitt": {
+"copt": [
+439.2,
+true
+],
+"scipco": [
+9120.3,
+false
+],
+"optverse": [
+2594.9,
+false
+],
+"highs": [
+4632.9,
+false
+],
+"scip": [
+9113.9,
+false
+],
+"fscip": [
+7219.0,
+false
+]
+},
+"solu": "opt",
+"known": [
+"biglp_20261121",
+"candmem_20261121",
+"hang_20261117",
+"hidnet_20261201",
+"objtarget_20261119",
+"orbpp_20261121",
+"par4slow_20261119",
+"rootpar_20261122",
+"shelved_20261122"
+],
+"open_src": false
+},
+{
+"problem": "lotsize",
+"cat": "A",
+"typ": "混合",
+"nnz": 6565,
+"rows": 1920,
+"cols": 2985,
+"nbin": 1195,
+"nint": 0,
+"ncont": 1790,
+"tags": [
+"benchmark",
+"decomposition",
+"benchmark_suitable",
+"variable_bound",
+"set_packing",
+"invariant_knapsack",
+"mixed_binary"
+],
+"status_miplib": "easy",
+"ours": {
+"t": 600.0,
+"ok": false,
+"status": "time_limit",
+"nodes": 18387,
+"pg": 0.0006589380968679396,
+"dg": 0.01507161821322042,
+"rootgap": 0.02034401458942062,
+"first": 10.972061548,
+"root_lp_time": 0.013215754
+},
+"t1": [
+600.0,
+false
+],
+"cand4": [
+600.0,
+false
+],
+"cand1": [
+600.0,
+false
+],
+"highs_loc": [
+600.0,
+false,
+6364
+],
+"scip_loc": [
+600.0,
+false
+],
+"mitt": {
+"copt": [
+268.4,
+true
+],
+"scipco": [
+9132.9,
+false
+],
+"optverse": [
+267.1,
+true
+],
+"highs": [
+951.9,
+false
+],
+"scip": [
+9113.9,
+false
+],
+"fscip": [
+3007.6,
+false
+]
+},
+"solu": "opt",
+"known": [
+"combo3_20261126",
+"hidnet_20261201",
+"mcfrepair_20261130",
+"orbpp_20261121",
+"rootstop_20261121",
+"sepalloc_20261121"
+],
+"open_src": false
+},
+{
+"problem": "mad",
+"cat": "A",
+"typ": "混合",
+"nnz": 2808,
+"rows": 51,
+"cols": 220,
+"nbin": 200,
+"nint": 0,
+"ncont": 20,
+"tags": [
+"benchmark",
+"benchmark_suitable",
+"set_partitioning",
+"set_packing",
+"invariant_knapsack",
+"mixed_binary"
+],
+"status_miplib": "easy",
+"ours": {
+"t": 600.0,
+"ok": false,
+"status": "time_limit",
+"nodes": 4328518,
+"pg": 0.3020833333333373,
+"dg": 1.0,
+"rootgap": 1.0,
+"first": 0.154051868,
+"root_lp_time": 0.001806908
+},
+"t1": [
+600.0,
+false
+],
+"cand4": [
+600.0,
+false
+],
+"cand1": [
+600.0,
+false
+],
+"highs_loc": [
+600.0,
+false,
+644181
+],
+"scip_loc": [
+600.0,
+false
+],
+"mitt": {
+"copt": [
+245.6,
+true
+],
+"scipco": [
+9160.8,
+false
+],
+"optverse": [
+402.5,
+true
+],
+"highs": [
+9241.8,
+false
+],
+"scip": [
+9125.3,
+false
+],
+"fscip": [
+4711.4,
+false
+]
+},
+"solu": "opt",
+"known": [
+"biglp_20261121",
+"cpsat_20261202",
+"gainstall_20261122",
+"hidnet_20261201",
+"objtarget_20261119",
+"orbpp_20261121",
+"rootpar_20261122"
+],
+"open_src": false
+},
+{
+"problem": "map10",
+"cat": "A",
+"typ": "混合",
+"nnz": 549920,
+"rows": 328818,
+"cols": 164547,
+"nbin": 146,
+"nint": 0,
+"ncont": 164401,
+"tags": [
+"benchmark",
+"benchmark_suitable",
+"precedence",
+"variable_bound",
+"knapsack",
+"mixed_binary"
+],
+"status_miplib": "easy",
+"ours": {
+"t": 600.0,
+"ok": false,
+"status": "time_limit",
+"nodes": 1588,
+"pg": 0.00404040404040404,
+"dg": 0.13336047422842578,
+"rootgap": 0.1551117817342422,
+"first": 13.96167438,
+"root_lp_time": 7.384701525
+},
+"t1": [
+600.0,
+false
+],
+"cand4": [
+600.0,
+false
+],
+"cand1": [
+600.0,
+false
+],
+"highs_loc": null,
+"scip_loc": null,
+"mitt": {
+"copt": [
+38.0,
+true
+],
+"scipco": [
+398.7,
+true
+],
+"optverse": [
+240.5,
+true
+],
+"highs": [
+546.8,
+true
+],
+"scip": [
+392.4,
+true
+],
+"fscip": [
+489.9,
+true
+]
+},
+"solu": "opt",
+"known": [
+"alns_20261126",
+"cpsatpre_20261202",
+"divebudget_20261127",
+"hidnet_20261201",
+"holdout_20261123",
+"lpiter_20261127",
+"presize240_20261127"
+],
+"open_src": true
+},
+{
+"problem": "map16715-04",
+"cat": "A",
+"typ": "混合",
+"nnz": 549920,
+"rows": 328818,
+"cols": 164547,
+"nbin": 146,
+"nint": 0,
+"ncont": 164401,
+"tags": [
+"benchmark",
+"benchmark_suitable",
+"precedence",
+"variable_bound",
+"knapsack",
+"mixed_binary"
+],
+"status_miplib": "easy",
+"ours": {
+"t": 600.0,
+"ok": false,
+"status": "time_limit",
+"nodes": 341,
+"pg": 0.01801801801801661,
+"dg": 0.607177603558349,
+"rootgap": 0.607177603558349,
+"first": 12.433503981,
+"root_lp_time": 7.665993816
+},
+"t1": [
+600.0,
+false
+],
+"cand4": [
+600.0,
+false
+],
+"cand1": [
+600.0,
+false
+],
+"highs_loc": null,
+"scip_loc": null,
+"mitt": {
+"copt": [
+100.0,
+true
+],
+"scipco": [
+1389.9,
+false
+],
+"optverse": [
+381.0,
+true
+],
+"highs": [
+970.9,
+false
+],
+"scip": [
+1498.7,
+false
+],
+"fscip": [
+622.8,
+false
+]
+},
+"solu": "opt",
+"known": [
+"cpsat_20261202",
+"cpsatpre_20261202",
+"heurcont_20261202",
+"heurfp_20261128",
+"hidnet_20261201",
+"holdout_20261123",
+"lsboost_20261202",
+"presize240_20261127"
+],
+"open_src": false
+},
+{
+"problem": "markshare2",
+"cat": "A",
+"typ": "混合",
+"nnz": 434,
+"rows": 7,
+"cols": 74,
+"nbin": 60,
+"nint": 0,
+"ncont": 14,
+"tags": [
+"benchmark",
+"benchmark_suitable",
+"integer_knapsack",
+"general_linear"
+],
+"status_miplib": "hard",
+"ours": {
+"t": 600.0,
+"ok": false,
+"status": "time_limit",
+"nodes": 9005132,
+"pg": 0.875,
+"dg": 1.0,
+"rootgap": 1.0,
+"first": 0.01793938,
+"root_lp_time": 0.01155226
+},
+"t1": [
+600.0,
+false
+],
+"cand4": [
+600.0,
+false
+],
+"cand1": [
+600.0,
+false
+],
+"highs_loc": [
+600.0,
+false,
+780257
+],
+"scip_loc": [
+600.0,
+false
+],
+"mitt": {
+"copt": [
+120.3,
+true
+],
+"scipco": [
+9196.2,
+false
+],
+"optverse": [
+103.8,
+true
+],
+"highs": [
+9124.1,
+false
+],
+"scip": [
+9130.4,
+false
+],
+"fscip": [
+9121.5,
+false
+]
+},
+"solu": "opt",
+"known": [
+"biglp_20261121",
+"objtarget_20261119",
+"orbpp_20261121",
+"rootpar_20261122",
+"symavg_20261121"
+],
+"open_src": false
+},
+{
+"problem": "mc11",
+"cat": "B",
+"typ": "混合",
+"nnz": 6080,
+"rows": 1920,
+"cols": 3040,
+"nbin": 1520,
+"nint": 0,
+"ncont": 1520,
+"tags": [
+"benchmark",
+"decomposition",
+"benchmark_suitable",
+"variable_bound",
+"mixed_binary"
+],
+"status_miplib": "easy",
+"ours": {
+"t": 25.8,
+"ok": true,
+"status": "optimal",
+"nodes": 5279,
+"pg": 2.9100095685094974e-14,
+"dg": 2.9100095685094974e-14,
+"rootgap": 0.008894378506390879,
+"first": 0.161711631,
+"root_lp_time": 0.033257426
+},
+"t1": [
+84.2,
+true
+],
+"cand4": [
+12.7,
+true
+],
+"cand1": [
+61.8,
+true
+],
+"highs_loc": [
+58.2,
+true,
+1451
+],
+"scip_loc": [
+24.6,
+true
+],
+"mitt": {
+"copt": [
+3.8,
+true
+],
+"scipco": [
+21.5,
+true
+],
+"optverse": [
+38.0,
+true
+],
+"highs": [
+43.0,
+true
+],
+"scip": [
+36.7,
+true
+],
+"fscip": [
+65.8,
+true
+]
+},
+"solu": "opt",
+"known": [
+"aggrsel_20261121",
+"alns_20261126",
+"audit_20261119",
+"base1_20261128",
+"bighighs_20261201",
+"biglp_20261121",
+"cand1111_20261111",
+"candmem_20261121",
+"cleanup_20261118",
+"cmirgen_20261122",
+"combo2_20261125",
+"combo3_20261126",
+"combo_20261124",
+"comboharm_20261124",
+"condrev_20261118",
+"cutcoef_20261118",
+"cutstop_20261122",
+"det1t_20261120",
+"divebudget_20261127",
+"divenogood_20261202",
+"dualeq2_20261127",
+"equiv2pw_20261119",
+"featconst_20261118",
+"fraccut_20261118",
+"fracstall_20261122",
+"fracstart_20261130",
+"gainstall_20261122",
+"gap240_20261126",
+"gate2_20261117",
+"gentop3_20261121",
+"gentype_20261121",
+"heurcont_20261202",
+"heurfp_20261128",
+"hidnet_20261201",
+"lazyfrac_20261117",
+"longpre_20261202",
+"losses_20261123",
+"lpgap_20261126",
+"lpwarm_20261118",
+"mcfrepair_20261130",
+"nodespeed_20261123",
+"nodewarm_20261129",
+"nrakasai_20261126",
+"nslp_20261201",
+"objprobehull_20261124",
+"objshave_20261126",
+"objstepcut_20261122",
+"objtarget_20261119",
+"orbpp_20261121",
+"par4_20261126",
+"par4role_20261127",
+"par4slow_20261119",
+"paridle_20261126",
+"parsb_20261126",
+"polishp_20261125",
+"poolclose_20261125",
+"presize240_20261127",
+"proofcost_20261123",
+"propcut_20261122",
+"protoscreen_20261124",
+"refacbal_20261130",
+"relps_20261127",
+"remine_20261118",
+"rootbound_20261126",
+"rootgap_20261121",
+"rootpar_20261122",
+"rootpar_ph_20261126",
+"rootrestart_20261126",
+"rootstop_20261121",
+"rowdom_20261201",
+"sbdegen_20261126",
+"scalerace_20261201",
+"scipgate_20261120",
+"scipslow_20261119",
+"shelved_20261122",
+"survey_20261202",
+"t1gap_20261121",
+"vsscip_slow_20261118",
+"why1t_20261130",
+"whyoff_20261130"
+],
+"open_src": true
+},
+{
+"problem": "milo-v12-6-r2-40-1",
+"cat": "A",
+"typ": "混合",
+"nnz": 14604,
+"rows": 5628,
+"cols": 2688,
+"nbin": 840,
+"nint": 0,
+"ncont": 1848,
+"tags": [
+"benchmark",
+"decomposition",
+"benchmark_suitable",
+"aggregations",
+"precedence",
+"variable_bound",
+"mixed_binary",
+"general_linear"
+],
+"status_miplib": "easy",
+"ours": {
+"t": 600.0,
+"ok": false,
+"status": "time_limit",
+"nodes": 68967,
+"pg": 5.348639165735957e-16,
+"dg": 0.01762459471989365,
+"rootgap": 0.04348239385751056,
+"first": 16.802784064,
+"root_lp_time": 0.113209668
+},
+"t1": [
+600.0,
+false
+],
+"cand4": [
+600.0,
+false
+],
+"cand1": [
+600.0,
+false
+],
+"highs_loc": [
+600.0,
+false,
+16341
+],
+"scip_loc": [
+600.0,
+false
+],
+"mitt": {
+"copt": [
+163.3,
+true
+],
+"scipco": [
+1612.7,
+false
+],
+"optverse": [
+1345.6,
+false
+],
+"highs": [
+296.2,
+true
+],
+"scip": [
+2246.8,
+false
+],
+"fscip": [
+4411.4,
+false
+]
+},
+"solu": "opt",
+"known": [
+"biglp_20261121",
+"cpsat_20261202",
+"hidnet_20261201",
+"mcfrepair_20261130",
+"objshave_20261126",
+"objtarget_20261119",
+"orbpp_20261121",
+"rootgap_20261121",
+"rootpar_20261122",
+"rootstop_20261121",
+"sepeff_20261120"
+],
+"open_src": true
+},
+{
+"problem": "mzzv11",
+"cat": "B",
+"typ": "整数",
+"nnz": 134603,
+"rows": 9499,
+"cols": 10240,
+"nbin": 9989,
+"nint": 251,
+"ncont": 0,
+"tags": [
+"benchmark",
+"benchmark_suitable",
+"variable_bound",
+"set_partitioning",
+"set_packing",
+"cardinality",
+"invariant_knapsack",
+"knapsack",
+"general_linear"
+],
+"status_miplib": "easy",
+"ours": {
+"t": 131.8,
+"ok": true,
+"status": "optimal",
+"nodes": 2665,
+"pg": 0.0,
+"dg": 0.0,
+"rootgap": 0.00788193438677672,
+"first": 12.374309832,
+"root_lp_time": 1.966005571
+},
+"t1": [
+151.0,
+true
+],
+"cand4": [
+100.3,
+true
+],
+"cand1": [
+272.2,
+true
+],
+"highs_loc": [
+149.0,
+true,
+6
+],
+"scip_loc": [
+273.0,
+true
+],
+"mitt": {
+"copt": [
+11.4,
+true
+],
+"scipco": [
+167.1,
+true
+],
+"optverse": [
+19.0,
+true
+],
+"highs": [
+130.4,
+true
+],
+"scip": [
+464.6,
+true
+],
+"fscip": [
+120.3,
+true
+]
+},
+"solu": "opt",
+"known": [
+"ablate_20261118",
+"audit_20261119",
+"bighighs_20261201",
+"cand1113_20261112",
+"cand1114_20261113",
+"cand1119_20261117",
+"clqlazy_20261117",
+"clqprbg_20261119",
+"clqtheta_20261117",
+"combo_20261124",
+"core_20261202",
+"covfit_20261117",
+"cpsat_20261202",
+"cpsatab_20261202",
+"cuopt_20261202",
+"cutgap_20261123",
+"cutprobe_20261117",
+"equiv2pw_20261119",
+"fpsym_20261119",
+"gate2_20261117",
+"genlazy_20261117",
+"hang_20261117",
+"hidnet_20261201",
+"hybrid_20261202",
+"lazyfrac_20261117",
+"lmasync_20261117",
+"longpre_20261202",
+"losses_20261123",
+"lpwarm_20261118",
+"lsboost_20261202",
+"mzzv11root_20261201",
+"objstepcut_20261122",
+"orbpp_20261121",
+"p2inf_20261119",
+"par4_20261126",
+"primal_20261117",
+"probe8_20261201",
+"probrep_20261123",
+"remine_20261118",
+"rootgap_20261116",
+"rootpar_20261122",
+"scipgate_20261120",
+"scipslow_20261119",
+"scipsym_20261120",
+"sepalloc_20261121",
+"sepeff_20261120",
+"sharecuts_20261117",
+"shelved_20261122",
+"slowm_20261119",
+"sstx_20261119",
+"treedepth_20261121",
+"vbimpl_20261122",
+"vsscip_slow_20261118"
+],
+"open_src": true
+},
+{
+"problem": "mzzv42z",
+"cat": "B",
+"typ": "整数",
+"nnz": 151261,
+"rows": 10460,
+"cols": 11717,
+"nbin": 11482,
+"nint": 235,
+"ncont": 0,
+"tags": [
+"benchmark",
+"benchmark_suitable",
+"precedence",
+"variable_bound",
+"set_partitioning",
+"set_packing",
+"cardinality",
+"general_linear"
+],
+"status_miplib": "easy",
+"ours": {
+"t": 52.4,
+"ok": true,
+"status": "optimal",
+"nodes": 181,
+"pg": 0.0,
+"dg": 0.0,
+"rootgap": 0.03213195495620964,
+"first": 11.818408874,
+"root_lp_time": 0.00094536
+},
+"t1": [
+63.7,
+true
+],
+"cand4": [
+61.5,
+true
+],
+"cand1": [
+79.6,
+true
+],
+"highs_loc": [
+90.8,
+true,
+1
+],
+"scip_loc": [
+175.0,
+true
+],
+"mitt": {
+"copt": [
+8.9,
+true
+],
+"scipco": [
+102.5,
+true
+],
+"optverse": [
+10.1,
+true
+],
+"highs": [
+60.8,
+true
+],
+"scip": [
+168.4,
+true
+],
+"fscip": [
+94.9,
+true
+]
+},
+"solu": "opt",
+"known": [
+"ablate_20261118",
+"alldiff_20261201",
+"audit_20261119",
+"base1_20261128",
+"bighighs_20261201",
+"buildopt_20261122",
+"cand1113_20261112",
+"cand1114_20261113",
+"cand1119_20261117",
+"candmem_20261121",
+"clqprbg_20261119",
+"cmirgen_20261122",
+"combo3_20261126",
+"comboharm_20261124",
+"components_20261201",
+"condrev_20261118",
+"covfit_20261117",
+"cpsat_20261202",
+"cpsatpre_20261202",
+"cutgap_20261123",
+"depdrop3_20261201",
+"det1t_20261120",
+"dlcomp_20261202",
+"equiv2pw_20261119",
+"exact_20261202",
+"fpst3_20261129",
+"fpsym_20261119",
+"gainstall_20261122",
+"gate2_20261117",
+"hang_20261117",
+"hidnet_20261201",
+"hotspot_20261122",
+"lazyfrac_20261117",
+"lcg_20261202",
+"losses_20261123",
+"lpbox_20261122",
+"lpgap_20261126",
+"lpprobe_20261126",
+"nodewarm_20261129",
+"nslp_20261201",
+"objprobehull_20261124",
+"objprop_20261124",
+"objshave_20261126",
+"objstepcut_20261122",
+"objtarget_20261119",
+"par4role_20261127",
+"paridle_20261126",
+"polishp_20261125",
+"presize240_20261127",
+"presolve_par_20261119",
+"primal_20261129",
+"probe8_20261201",
+"probrep_20261123",
+"protoscreen_20261124",
+"refacbal_20261130",
+"rensdive_20261122",
+"rootgap_20261116",
+"rootpar_20261122",
+"rootpar_ph_20261126",
+"rootrestart_20261126",
+"rootsub_20261201",
+"rowdom_20261201",
+"sbdegen_20261126",
+"scalerace_20261201",
+"scipslow_20261119",
+"shelved_20261122",
+"slow2_20261117",
+"slowm_20261119",
+"survey_20261202",
+"t1primal_20261126",
+"unify_20261126",
+"vsscip_slow_20261118"
+],
+"open_src": true
+},
+{
+"problem": "n3div36",
+"cat": "A",
+"typ": "0-1",
+"nnz": 340740,
+"rows": 4484,
+"cols": 22120,
+"nbin": 22120,
+"nint": 0,
+"ncont": 0,
+"tags": [
+"benchmark",
+"binary",
+"decomposition",
+"benchmark_suitable",
+"set_packing",
+"set_covering",
+"mixed_binary"
+],
+"status_miplib": "easy",
+"ours": {
+"t": 600.0,
+"ok": false,
+"status": "time_limit",
+"nodes": 93456,
+"pg": 0.0015267175572519084,
+"dg": 0.03669724770642202,
+"rootgap": 0.050089556473043285,
+"first": 1.216113854,
+"root_lp_time": 0.124380455
+},
+"t1": [
+600.0,
+false
+],
+"cand4": [
+600.0,
+false
+],
+"cand1": [
+600.0,
+false
+],
+"highs_loc": [
+600.0,
+false,
+1634
+],
+"scip_loc": [
+600.0,
+false
+],
+"mitt": {
+"copt": [
+22.8,
+true
+],
+"scipco": [
+9124.1,
+false
+],
+"optverse": [
+2007.6,
+false
+],
+"highs": [
+8946.8,
+false
+],
+"scip": [
+9116.5,
+false
+],
+"fscip": [
+9117.7,
+false
+]
+},
+"solu": "opt",
+"known": [
+"audit_20261119",
+"biglp_20261121",
+"core_20261202",
+"cpsatpre_20261202",
+"divedse_20261121",
+"exact_20261202",
+"hidnet_20261201",
+"inhpool_20261121",
+"nodewarm_20261129",
+"objshave_20261126",
+"orbpp_20261121",
+"sepeff_20261120",
+"vsscip_slow_20261118"
+],
+"open_src": false
+},
+{
+"problem": "neos-1171448",
+"cat": "B",
+"typ": "混合",
+"nnz": 131859,
+"rows": 13206,
+"cols": 4914,
+"nbin": 2457,
+"nint": 0,
+"ncont": 2457,
+"tags": [
+"benchmark",
+"benchmark_suitable",
+"variable_bound",
+"invariant_knapsack",
+"mixed_binary"
+],
+"status_miplib": "easy",
+"ours": {
+"t": 59.3,
+"ok": true,
+"status": "optimal",
+"nodes": 1973,
+"pg": 1.9315724855614375e-14,
+"dg": 1.9315724855614375e-14,
+"rootgap": 7.358371373567375e-16,
+"first": 5.6194656,
+"root_lp_time": 0.117809547
+},
+"t1": [
+25.7,
+true
+],
+"cand4": [
+48.1,
+true
+],
+"cand1": [
+47.5,
+true
+],
+"highs_loc": [
+239.0,
+true,
+1
+],
+"scip_loc": [
+12.0,
+true
+],
+"mitt": {
+"copt": [
+1.3,
+true
+],
+"scipco": [
+11.4,
+true
+],
+"optverse": [
+1.3,
+true
+],
+"highs": [
+139.2,
+true
+],
+"scip": [
+30.4,
+true
+],
+"fscip": [
+8.9,
+true
+]
+},
+"solu": "opt",
+"known": [
+"audit_20261119",
+"bighighs_20261201",
+"biglp_20261121",
+"c2c1t_20261126",
+"combo2_20261125",
+"combo_20261124",
+"final_20261118",
+"fpstage3ls_20261125",
+"gap240_20261126",
+"heur1t_20261123",
+"heuradapt_20261124",
+"heurfp_20261128",
+"hidnet_20261201",
+"losses_20261123",
+"lpiter_20261127",
+"lsdive_20261127",
+"nodewarm_20261129",
+"orbpp_20261121",
+"par4role_20261127",
+"par4slow_20261119",
+"probrep_20261123",
+"rootgap_20261121",
+"rootpar_20261122",
+"rootsub_20261201",
+"scip_rens_20261120",
+"scipgate_20261120",
+"scipsym_20261120",
+"slowm_20261119",
+"t1primal_20261126",
+"vsscip_20261120",
+"vsscip_slow_20261118"
+],
+"open_src": true
+},
+{
+"problem": "neos-1171737",
+"cat": "A",
+"typ": "混合",
+"nnz": 58620,
+"rows": 4179,
+"cols": 2340,
+"nbin": 1170,
+"nint": 0,
+"ncont": 1170,
+"tags": [
+"benchmark",
+"benchmark_suitable",
+"variable_bound",
+"set_packing",
+"mixed_binary"
+],
+"status_miplib": "easy",
+"ours": {
+"t": 600.0,
+"ok": false,
+"status": "time_limit",
+"nodes": 37277,
+"pg": 0.01025641025641011,
+"dg": 1.4575235605335386e-16,
+"rootgap": 5.830094242134152e-16,
+"first": 0.786211292,
+"root_lp_time": 0.16128089
+},
+"t1": [
+600.0,
+false
+],
+"cand4": [
+600.0,
+false
+],
+"cand1": [
+600.0,
+false
+],
+"highs_loc": [
+600.0,
+false,
+3352
+],
+"scip_loc": [
+600.0,
+false
+],
+"mitt": {
+"copt": [
+249.4,
+true
+],
+"scipco": [
+211.4,
+true
+],
+"optverse": [
+9113.9,
+false
+],
+"highs": [
+3405.1,
+false
+],
+"scip": [
+9113.9,
+false
+],
+"fscip": [
+636.7,
+false
+]
+},
+"solu": "opt",
+"known": [
+"cpsat_20261202",
+"dlcomp_20261202",
+"gap240_20261126",
+"gentop3_20261121",
+"hidnet_20261201",
+"lpiter_20261127",
+"orbpp_20261121",
+"par4_20261126",
+"rootpar_20261122",
+"shelved_20261122",
+"slowm_20261119"
+],
+"open_src": true
+},
+{
+"problem": "neos-1354092",
+"cat": "A",
+"typ": "整数",
+"nnz": 187187,
+"rows": 3135,
+"cols": 13702,
+"nbin": 13282,
+"nint": 420,
+"ncont": 0,
+"tags": [
+"benchmark",
+"decomposition",
+"benchmark_suitable",
+"variable_bound",
+"set_partitioning",
+"general_linear"
+],
+"status_miplib": "easy",
+"ours": {
+"t": 600.0,
+"ok": false,
+"status": "time_limit",
+"nodes": 11259,
+"pg": 1.0,
+"dg": 0.02173913043478199,
+"rootgap": 0.021739130434783226,
+"first": null,
+"root_lp_time": 5.632597797
+},
+"t1": [
+600.0,
+false
+],
+"cand4": [
+600.0,
+false
+],
+"cand1": [
+600.0,
+false
+],
+"highs_loc": [
+600.0,
+false,
+0
+],
+"scip_loc": [
+600.0,
+false
+],
+"mitt": {
+"copt": [
+154.4,
+true
+],
+"scipco": [
+9116.5,
+false
+],
+"optverse": [
+1902.5,
+false
+],
+"highs": [
+9113.9,
+false
+],
+"scip": [
+9115.2,
+false
+],
+"fscip": [
+8238.0,
+false
+]
+},
+"solu": "opt",
+"known": [
+"biglp_20261121",
+"cpsatpre_20261202",
+"gap240_20261126",
+"hidnet_20261201",
+"objshave_20261126",
+"objtarget_20261119",
+"orbpp_20261121",
+"par4_20261126",
+"rootpar_20261122",
+"scipsym_20261120",
+"slowm_20261119"
+],
+"open_src": false
+},
+{
+"problem": "neos-2075418-temuka",
+"cat": "A",
+"typ": "0-1",
+"nnz": 7610261,
+"rows": 349602,
+"cols": 122304,
+"nbin": 122304,
+"nint": 0,
+"ncont": 0,
+"tags": [
+"benchmark",
+"infeasible",
+"binary",
+"benchmark_suitable",
+"precedence",
+"variable_bound",
+"set_covering",
+"invariant_knapsack",
+"knapsack"
+],
+"status_miplib": "easy",
+"ours": {
+"t": 600.0,
+"ok": false,
+"status": "time_limit",
+"nodes": 0,
+"pg": null,
+"dg": null,
+"rootgap": null,
+"first": null,
+"root_lp_time": 126.256562224
+},
+"t1": [
+600.0,
+false
+],
+"cand4": [
+600.0,
+false
+],
+"cand1": [
+600.0,
+false
+],
+"highs_loc": null,
+"scip_loc": null,
+"mitt": {
+"copt": [
+40.5,
+true
+],
+"scipco": [
+9999,
+false
+],
+"optverse": [
+97.5,
+true
+],
+"highs": [
+593.7,
+true
+],
+"scip": [
+9154.4,
+false
+],
+"fscip": [
+9153.2,
+false
+]
+},
+"solu": "inf",
+"known": [
+"factor_20261202",
+"hang_20261129",
+"heurfp_20261128",
+"hidnet_20261201",
+"holdout_20261123",
+"mcfrepair_20261130",
+"overrun240_20261127",
+"pbls_20261202"
+],
+"open_src": true
+},
+{
+"problem": "neos-2657525-crna",
+"cat": "A",
+"typ": "整数",
+"nnz": 1690,
+"rows": 342,
+"cols": 524,
+"nbin": 146,
+"nint": 378,
+"ncont": 0,
+"tags": [
+"benchmark",
+"decomposition",
+"benchmark_suitable",
+"aggregations",
+"precedence",
+"variable_bound",
+"set_partitioning",
+"integer_knapsack",
+"general_linear"
+],
+"status_miplib": "easy",
+"ours": {
+"t": 600.0,
+"ok": false,
+"status": "time_limit",
+"nodes": 1234588,
+"pg": 0.0,
+"dg": 1.0,
+"rootgap": 1.0,
+"first": 0.177150077,
+"root_lp_time": 0.011054796
+},
+"t1": [
+600.0,
+false
+],
+"cand4": [
+600.0,
+false
+],
+"cand1": [
+600.0,
+false
+],
+"highs_loc": [
+600.0,
+false,
+241906
+],
+"scip_loc": [
+600.0,
+false
+],
+"mitt": {
+"copt": [
+258.2,
+true
+],
+"scipco": [
+9167.1,
+false
+],
+"optverse": [
+770.9,
+false
+],
+"highs": [
+2567.1,
+false
+],
+"scip": [
+9122.8,
+false
+],
+"fscip": [
+9145.6,
+false
+]
+},
+"solu": "opt",
+"known": [
+"biglp_20261121",
+"cpsat_20261202",
+"cuopt_20261202",
+"exact_20261202",
+"hidnet_20261201",
+"objshave_20261126",
+"orbpp_20261121",
+"presize240_20261127",
+"rootpar_20261122"
+],
+"open_src": false
+},
+{
+"problem": "neos-2746589-doon",
+"cat": "A",
+"typ": "混合",
+"nnz": 271072,
+"rows": 31530,
+"cols": 50936,
+"nbin": 50704,
+"nint": 224,
+"ncont": 8,
+"tags": [
+"benchmark",
+"decomposition",
+"benchmark_suitable",
+"aggregations",
+"variable_bound",
+"set_partitioning",
+"cardinality",
+"mixed_binary",
+"general_linear"
+],
+"status_miplib": "easy",
+"ours": {
+"t": 600.0,
+"ok": false,
+"status": "time_limit",
+"nodes": 4048,
+"pg": 1.0,
+"dg": 0.009809779902399621,
+"rootgap": 0.009809779902399847,
+"first": null,
+"root_lp_time": 2.758143127
+},
+"t1": [
+600.0,
+false
+],
+"cand4": [
+600.0,
+false
+],
+"cand1": [
+600.0,
+false
+],
+"highs_loc": [
+600.0,
+false,
+0
+],
+"scip_loc": [
+600.0,
+false
+],
+"mitt": {
+"copt": [
+11.4,
+true
+],
+"scipco": [
+9134.2,
+false
+],
+"optverse": [
+57.0,
+true
+],
+"highs": [
+260.8,
+true
+],
+"scip": [
+9115.2,
+false
+],
+"fscip": [
+82.3,
+true
+]
+},
+"solu": "opt",
+"known": [
+"alldiff_20261201",
+"audit_20261119",
+"biglp_20261121",
+"cpsatpre_20261202",
+"divedse_20261121",
+"hidnet_20261201",
+"hybrid_20261202",
+"objtarget_20261119",
+"orbpp_20261121",
+"presize240_20261127",
+"rootlp_20261120",
+"rootpar_20261122",
+"slow2_20261117",
+"slowm_20261119",
+"symavg_20261121",
+"vsscip_slow_20261118"
+],
+"open_src": true
+},
+{
+"problem": "neos-3024952-loue",
+"cat": "A",
+"typ": "整数",
+"nnz": 17310,
+"rows": 3705,
+"cols": 3255,
+"nbin": 0,
+"nint": 3255,
+"ncont": 0,
+"tags": [
+"benchmark",
+"decomposition",
+"benchmark_suitable",
+"precedence",
+"integer_knapsack",
+"general_linear"
+],
+"status_miplib": "easy",
+"ours": {
+"t": 600.0,
+"ok": false,
+"status": "time_limit",
+"nodes": 128965,
+"pg": 0.0030925146242408437,
+"dg": 0.04843773359246524,
+"rootgap": 0.05006216904362145,
+"first": 0.92146207,
+"root_lp_time": 0.441833366
+},
+"t1": [
+600.0,
+false
+],
+"cand4": [
+600.0,
+false
+],
+"cand1": [
+600.0,
+false
+],
+"highs_loc": [
+600.0,
+false,
+17198
+],
+"scip_loc": [
+600.0,
+false
+],
+"mitt": {
+"copt": [
+469.6,
+true
+],
+"scipco": [
+4719.0,
+false
+],
+"optverse": [
+78.5,
+true
+],
+"highs": [
+9115.2,
+false
+],
+"scip": [
+9113.9,
+false
+],
+"fscip": [
+9115.2,
+false
+]
+},
+"solu": "opt",
+"known": [
+"exact_20261202",
+"hidnet_20261201",
+"objtarget_20261119",
+"rootpar_20261122",
+"rootstop_20261121"
+],
+"open_src": false
+},
+{
+"problem": "neos-3046615-murg",
+"cat": "A",
+"typ": "混合",
+"nnz": 1266,
+"rows": 498,
+"cols": 274,
+"nbin": 240,
+"nint": 16,
+"ncont": 18,
+"tags": [
+"benchmark",
+"benchmark_suitable",
+"aggregations",
+"variable_bound",
+"mixed_binary",
+"general_linear"
+],
+"status_miplib": "easy",
+"ours": {
+"t": 600.0,
+"ok": false,
+"status": "time_limit",
+"nodes": 1604585,
+"pg": 0.0,
+"dg": 0.7219471047618833,
+"rootgap": 0.7973058748292421,
+"first": 0.248830741,
+"root_lp_time": 0.00697011
+},
+"t1": [
+600.0,
+false
+],
+"cand4": [
+600.0,
+false
+],
+"cand1": [
+600.0,
+false
+],
+"highs_loc": [
+600.0,
+false,
+646411
+],
+"scip_loc": [
+600.0,
+false
+],
+"mitt": {
+"copt": [
+2.5,
+true
+],
+"scipco": [
+9125.3,
+false
+],
+"optverse": [
+1.3,
+true
+],
+"highs": [
+22.8,
+true
+],
+"scip": [
+9211.4,
+false
+],
+"fscip": [
+7657.0,
+false
+]
+},
+"solu": "opt",
+"known": [
+"biglp_20261121",
+"hidnet_20261201",
+"orbpp_20261121"
+],
+"open_src": true
+},
+{
+"problem": "neos-3216931-puriri",
+"cat": "A",
+"typ": "混合",
+"nnz": 91691,
+"rows": 5989,
+"cols": 3555,
+"nbin": 3268,
+"nint": 0,
+"ncont": 287,
+"tags": [
+"benchmark",
+"benchmark_suitable",
+"aggregations",
+"variable_bound",
+"set_partitioning",
+"set_packing",
+"set_covering",
+"cardinality",
+"invariant_knapsack",
+"binpacking",
+"knapsack",
+"general_linear"
+],
+"status_miplib": "easy",
+"ours": {
+"t": 600.0,
+"ok": false,
+"status": "time_limit",
+"nodes": 705,
+"pg": 1.0,
+"dg": 0.16993830622546272,
+"rootgap": 0.16999212646358286,
+"first": null,
+"root_lp_time": 6.875966992
+},
+"t1": [
+600.0,
+false
+],
+"cand4": [
+600.0,
+false
+],
+"cand1": [
+600.0,
+false
+],
+"highs_loc": [
+600.0,
+false,
+923
+],
+"scip_loc": [
+600.0,
+false
+],
+"mitt": {
+"copt": [
+15.2,
+true
+],
+"scipco": [
+1340.5,
+false
+],
+"optverse": [
+2.5,
+true
+],
+"highs": [
+369.6,
+true
+],
+"scip": [
+5755.7,
+false
+],
+"fscip": [
+957.0,
+false
+]
+},
+"solu": "opt",
+"known": [
+"cand1113_20261112",
+"cand1114_20261113",
+"cand1119_20261117",
+"clqlazy_20261117",
+"clqprbg_20261119",
+"divedse_20261121",
+"gate2_20261117",
+"genlazy_20261117",
+"hang_20261117",
+"hidnet_20261201",
+"lazyfrac_20261117",
+"losses_20261123",
+"objtarget_20261119",
+"orbpp_20261121",
+"pcd_20261117",
+"presize240_20261127",
+"primal_20261117",
+"reg4t_20261202",
+"rootgap_20261116",
+"rootlp_20261120",
+"slowm_20261119",
+"subheur_20261117",
+"vsscip_slow_20261118"
+],
+"open_src": true
+},
+{
+"problem": "neos-3555904-turama",
+"cat": "A",
+"typ": "0-1",
+"nnz": 793605,
+"rows": 146493,
+"cols": 37461,
+"nbin": 37461,
+"nint": 0,
+"ncont": 0,
+"tags": [
+"benchmark",
+"binary",
+"benchmark_suitable",
+"aggregations",
+"precedence",
+"variable_bound",
+"set_partitioning",
+"set_packing",
+"cardinality",
+"invariant_knapsack"
+],
+"status_miplib": "easy",
+"ours": {
+"t": 600.0,
+"ok": false,
+"status": "time_limit",
+"nodes": 6218,
+"pg": 0.0,
+"dg": 0.16183574879227045,
+"rootgap": 0.16284680337756288,
+"first": 42.484939895,
+"root_lp_time": 2.435874036
+},
+"t1": [
+600.0,
+false
+],
+"cand4": [
+600.0,
+false
+],
+"cand1": [
+600.0,
+false
+],
+"highs_loc": null,
+"scip_loc": null,
+"mitt": {
+"copt": [
+16.5,
+true
+],
+"scipco": [
+9125.3,
+false
+],
+"optverse": [
+75.9,
+true
+],
+"highs": [
+9115.2,
+false
+],
+"scip": [
+9115.2,
+false
+],
+"fscip": [
+9120.3,
+false
+]
+},
+"solu": "opt",
+"known": [
+"alldiff_20261201",
+"cpsat_20261202",
+"cuopt_20261202",
+"gate2_20261117",
+"hidnet_20261201",
+"holdout_20261123",
+"lcg_20261202",
+"longpre_20261202",
+"lsboost_20261202",
+"objshave_20261126",
+"pbls_20261202"
+],
+"open_src": false
+},
+{
+"problem": "neos-3988577-wolgan",
+"cat": "A",
+"typ": "0-1",
+"nnz": 350350,
+"rows": 44662,
+"cols": 25870,
+"nbin": 25870,
+"nint": 0,
+"ncont": 0,
+"tags": [
+"benchmark",
+"infeasible",
+"binary",
+"decomposition",
+"benchmark_suitable",
+"precedence",
+"set_packing",
+"cardinality",
+"invariant_knapsack",
+"binpacking",
+"knapsack"
+],
+"status_miplib": "easy",
+"ours": {
+"t": 600.0,
+"ok": false,
+"status": "time_limit",
+"nodes": 801,
+"pg": null,
+"dg": null,
+"rootgap": null,
+"first": null,
+"root_lp_time": 11.472529905
+},
+"t1": [
+600.0,
+false
+],
+"cand4": [
+600.0,
+false
+],
+"cand1": [
+600.0,
+false
+],
+"highs_loc": [
+600.0,
+false,
+0
+],
+"scip_loc": [
+600.0,
+false
+],
+"mitt": {
+"copt": [
+67.1,
+true
+],
+"scipco": [
+9117.7,
+false
+],
+"optverse": [
+257.0,
+true
+],
+"highs": [
+1300.0,
+false
+],
+"scip": [
+9113.9,
+false
+],
+"fscip": [
+1543.0,
+false
+]
+},
+"solu": "inf",
+"known": [
+"biglp_20261121",
+"cutmixz_20261120",
+"divedse_20261121",
+"hidnet_20261201",
+"orbpp_20261121",
+"rootlp_20261120",
+"rootpar_20261122",
+"vsscip_slow_20261118"
+],
+"open_src": false
+},
+{
+"problem": "neos-4300652-rahue",
+"cat": "A",
+"typ": "混合",
+"nnz": 183616,
+"rows": 76992,
+"cols": 33003,
+"nbin": 20900,
+"nint": 0,
+"ncont": 12103,
+"tags": [
+"benchmark",
+"decomposition",
+"benchmark_suitable",
+"aggregations",
+"precedence",
+"variable_bound",
+"set_partitioning",
+"cardinality",
+"knapsack",
+"mixed_binary"
+],
+"status_miplib": "easy",
+"ours": {
+"t": 600.0,
+"ok": false,
+"status": "time_limit",
+"nodes": 6683,
+"pg": 0.2258530942741469,
+"dg": 0.9888868135973105,
+"rootgap": 0.9914803277549239,
+"first": 12.825094731,
+"root_lp_time": 0.165828441
+},
+"t1": [
+600.0,
+false
+],
+"cand4": [
+600.0,
+false
+],
+"cand1": [
+600.0,
+false
+],
+"highs_loc": [
+600.0,
+false,
+1141
+],
+"scip_loc": [
+600.0,
+false
+],
+"mitt": {
+"copt": [
+58.2,
+true
+],
+"scipco": [
+9121.5,
+false
+],
+"optverse": [
+91.1,
+true
+],
+"highs": [
+9115.2,
+false
+],
+"scip": [
+9115.2,
+false
+],
+"fscip": [
+9126.6,
+false
+]
+},
+"solu": "opt",
+"known": [
+"biglp_20261121",
+"heurgap2_20261119",
+"hidnet_20261201",
+"orbpp_20261121",
+"par4slow_20261119",
+"rootpar_20261122",
+"scipsym_20261120"
+],
+"open_src": false
+},
+{
+"problem": "neos-4387871-tavua",
+"cat": "A",
+"typ": "混合",
+"nnz": 23496,
+"rows": 4554,
+"cols": 4004,
+"nbin": 2000,
+"nint": 0,
+"ncont": 2004,
+"tags": [
+"benchmark",
+"benchmark_suitable",
+"variable_bound",
+"binpacking",
+"mixed_binary"
+],
+"status_miplib": "easy",
+"ours": {
+"t": 600.0,
+"ok": false,
+"status": "time_limit",
+"nodes": 8810,
+"pg": 0.050007542890151614,
+"dg": 0.21059388766052584,
+"rootgap": 0.2436357790404163,
+"first": 0.841184661,
+"root_lp_time": 0.127525877
+},
+"t1": [
+600.0,
+false
+],
+"cand4": [
+600.0,
+false
+],
+"cand1": [
+600.0,
+false
+],
+"highs_loc": [
+600.0,
+false,
+2649
+],
+"scip_loc": [
+600.0,
+false
+],
+"mitt": {
+"copt": [
+198.7,
+true
+],
+"scipco": [
+9119.0,
+false
+],
+"optverse": [
+1479.7,
+false
+],
+"highs": [
+9113.9,
+false
+],
+"scip": [
+9115.2,
+false
+],
+"fscip": [
+9151.9,
+false
+]
+},
+"solu": "opt",
+"known": [
+"biglp_20261121",
+"hidnet_20261201",
+"lpiter_20261127",
+"orbpp_20261121",
+"rootpar_20261122",
+"scipgate_20261120"
+],
+"open_src": false
+},
+{
+"problem": "neos-4413714-turia",
+"cat": "B",
+"typ": "混合",
+"nnz": 761756,
+"rows": 2303,
+"cols": 190402,
+"nbin": 190201,
+"nint": 0,
+"ncont": 201,
+"tags": [
+"benchmark",
+"benchmark_suitable",
+"set_partitioning",
+"binpacking",
+"mixed_binary"
+],
+"status_miplib": "easy",
+"ours": {
+"t": 510.7,
+"ok": true,
+"status": "optimal",
+"nodes": 18962,
+"pg": 4.3850833946704755e-15,
+"dg": 4.3850833946704755e-15,
+"rootgap": 0.017112695236163638,
+"first": 23.378323254,
+"root_lp_time": 2.8596731589999997
+},
+"t1": [
+600.0,
+false
+],
+"cand4": [
+501.5,
+true
+],
+"cand1": [
+600.0,
+false
+],
+"highs_loc": null,
+"scip_loc": null,
+"mitt": {
+"copt": [
+20.3,
+true
+],
+"scipco": [
+234.2,
+true
+],
+"optverse": [
+21.5,
+true
+],
+"highs": [
+87.3,
+true
+],
+"scip": [
+1465.8,
+false
+],
+"fscip": [
+1281.0,
+false
+]
+},
+"solu": "opt",
+"known": [
+"holdout_20261123"
+],
+"open_src": true
+},
+{
+"problem": "neos-4532248-waihi",
+"cat": "A",
+"typ": "混合",
+"nnz": 525339,
+"rows": 167322,
+"cols": 86842,
+"nbin": 86841,
+"nint": 0,
+"ncont": 1,
+"tags": [
+"benchmark",
+"benchmark_suitable",
+"aggregations",
+"precedence",
+"set_partitioning",
+"cardinality",
+"binpacking",
+"knapsack",
+"mixed_binary"
+],
+"status_miplib": "easy",
+"ours": {
+"t": 600.0,
+"ok": false,
+"status": "time_limit",
+"nodes": 0,
+"pg": 0.11747851002865362,
+"dg": 0.9617095561429926,
+"rootgap": 0.9617095561429926,
+"first": 34.308579117,
+"root_lp_time": 8.203053525
+},
+"t1": [
+600.0,
+false
+],
+"cand4": [
+600.0,
+false
+],
+"cand1": [
+600.0,
+false
+],
+"highs_loc": null,
+"scip_loc": null,
+"mitt": {
+"copt": [
+39.2,
+true
+],
+"scipco": [
+9391.1,
+false
+],
+"optverse": [
+9116.5,
+false
+],
+"highs": [
+760.8,
+false
+],
+"scip": [
+9115.2,
+false
+],
+"fscip": [
+9150.6,
+false
+]
+},
+"solu": "opt",
+"known": [
+"alns_20261126",
+"cpsat_20261202",
+"divebudget_20261127",
+"hidnet_20261201",
+"holdout_20261123"
+],
+"open_src": false
+},
+{
+"problem": "neos-4647030-tutaki",
+"cat": "A",
+"typ": "混合",
+"nnz": 3953388,
+"rows": 8382,
+"cols": 12600,
+"nbin": 7000,
+"nint": 0,
+"ncont": 5600,
+"tags": [
+"benchmark",
+"benchmark_suitable",
+"set_packing",
+"mixed_binary"
+],
+"status_miplib": "hard",
+"ours": {
+"t": 600.0,
+"ok": false,
+"status": "time_limit",
+"nodes": 9503,
+"pg": 0.00010178417892625937,
+"dg": 1.8820327600337102e-05,
+"rootgap": 1.8820327617015466e-05,
+"first": 9.145856377,
+"root_lp_time": 2.010575482
+},
+"t1": [
+600.0,
+false
+],
+"cand4": [
+600.0,
+false
+],
+"cand1": [
+600.0,
+false
+],
+"highs_loc": null,
+"scip_loc": null,
+"mitt": {
+"copt": [
+21.5,
+true
+],
+"scipco": [
+9124.1,
+false
+],
+"optverse": [
+9120.3,
+false
+],
+"highs": [
+9129.1,
+false
+],
+"scip": [
+9115.2,
+false
+],
+"fscip": [
+9153.2,
+false
+]
+},
+"solu": "opt",
+"known": [
+"cpsat_20261202",
+"factor_20261202",
+"holdout_20261123",
+"overrun_20261202"
+],
+"open_src": false
+},
+{
+"problem": "neos-4738912-atrato",
+"cat": "B",
+"typ": "整数",
+"nnz": 19521,
+"rows": 1947,
+"cols": 6216,
+"nbin": 1120,
+"nint": 5096,
+"ncont": 0,
+"tags": [
+"benchmark",
+"decomposition",
+"benchmark_suitable",
+"precedence",
+"variable_bound",
+"set_partitioning",
+"set_packing",
+"knapsack",
+"integer_knapsack",
+"general_linear"
+],
+"status_miplib": "easy",
+"ours": {
+"t": 106.7,
+"ok": true,
+"status": "optimal",
+"nodes": 41649,
+"pg": 1.2340055554552898e-12,
+"dg": 1.2340055554552898e-12,
+"rootgap": 0.0035635285498669404,
+"first": 0.347299714,
+"root_lp_time": 0.067136465
+},
+"t1": [
+356.5,
+true
+],
+"cand4": [
+585.8,
+true
+],
+"cand1": [
+600.0,
+false
+],
+"highs_loc": [
+600.0,
+false,
+35192
+],
+"scip_loc": [
+600.0,
+false
+],
+"mitt": {
+"copt": [
+16.5,
+true
+],
+"scipco": [
+101.3,
+true
+],
+"optverse": [
+187.3,
+true
+],
+"highs": [
+120.3,
+true
+],
+"scip": [
+907.6,
+false
+],
+"fscip": [
+541.8,
+true
+]
+},
+"solu": "opt",
+"known": [
+"biglp_20261121",
+"cand1113_20261112",
+"cand1119_20261117",
+"candabl_20261202",
+"combo2_20261125",
+"combo3_20261126",
+"gap240_20261126",
+"hang_20261117",
+"hidnet_20261201",
+"lpwarm_20261118",
+"mcfrepair_20261130",
+"p2inf_20261119",
+"par4_20261126",
+"poolclose_20261125",
+"slow2_20261117",
+"vsscip_slow_20261118"
+],
+"open_src": true
+},
+{
+"problem": "neos-4763324-toguru",
+"cat": "A",
+"typ": "混合",
+"nnz": 266805,
+"rows": 106954,
+"cols": 53593,
+"nbin": 53592,
+"nint": 0,
+"ncont": 1,
+"tags": [
+"benchmark",
+"benchmark_suitable",
+"precedence",
+"variable_bound",
+"set_partitioning",
+"cardinality"
+],
+"status_miplib": "easy",
+"ours": {
+"t": 600.0,
+"ok": false,
+"status": "time_limit",
+"nodes": 3868,
+"pg": 0.2248754464967523,
+"dg": 0.29444597487737506,
+"rootgap": 0.29996028499903676,
+"first": 11.085236788,
+"root_lp_time": 15.193582035
+},
+"t1": [
+600.0,
+false
+],
+"cand4": [
+600.0,
+false
+],
+"cand1": [
+600.0,
+false
+],
+"highs_loc": [
+600.0,
+false,
+57
+],
+"scip_loc": [
+600.0,
+false
+],
+"mitt": {
+"copt": [
+35.4,
+true
+],
+"scipco": [
+3903.8,
+false
+],
+"optverse": [
+1116.5,
+false
+],
+"highs": [
+407.6,
+true
+],
+"scip": [
+9115.2,
+false
+],
+"fscip": [
+9154.4,
+false
+]
+},
+"solu": "opt",
+"known": [
+"heurgap2_20261119",
+"hidnet_20261201",
+"lmipticks_20261125",
+"orbpp_20261121",
+"rootpar_20261122",
+"workcount_20261125"
+],
+"open_src": true
+},
+{
+"problem": "neos-4954672-berkel",
+"cat": "A",
+"typ": "混合",
+"nnz": 8007,
+"rows": 1848,
+"cols": 1533,
+"nbin": 630,
+"nint": 0,
+"ncont": 903,
+"tags": [
+"benchmark",
+"benchmark_suitable",
+"aggregations",
+"variable_bound",
+"mixed_binary"
+],
+"status_miplib": "easy",
+"ours": {
+"t": 600.0,
+"ok": false,
+"status": "time_limit",
+"nodes": 172636,
+"pg": 0.009842792764741717,
+"dg": 0.09416578342454372,
+"rootgap": 0.18230948115756693,
+"first": 0.577574506,
+"root_lp_time": 0.01689137
+},
+"t1": [
+600.0,
+false
+],
+"cand4": [
+600.0,
+false
+],
+"cand1": [
+600.0,
+false
+],
+"highs_loc": [
+600.0,
+false,
+53681
+],
+"scip_loc": [
+600.0,
+false
+],
+"mitt": {
+"copt": [
+489.9,
+true
+],
+"scipco": [
+7915.2,
+false
+],
+"optverse": [
+1469.6,
+false
+],
+"highs": [
+8610.1,
+false
+],
+"scip": [
+9116.5,
+false
+],
+"fscip": [
+9153.2,
+false
+]
+},
+"solu": "opt",
+"known": [
+"gate2_20261117",
+"hidnet_20261201",
+"orbpp_20261121",
+"rootstop_20261121"
+],
+"open_src": false
+},
+{
+"problem": "neos-5052403-cygnet",
+"cat": "B",
+"typ": "0-1",
+"nnz": 4898304,
+"rows": 38268,
+"cols": 32868,
+"nbin": 32868,
+"nint": 0,
+"ncont": 0,
+"tags": [
+"benchmark",
+"binary",
+"benchmark_suitable",
+"set_covering",
+"invariant_knapsack"
+],
+"status_miplib": "easy",
+"ours": {
+"t": 156.3,
+"ok": true,
+"status": "optimal",
+"nodes": 0,
+"pg": 0.0,
+"dg": 0.0,
+"rootgap": 0.8351648351648352,
+"first": 11.142240327,
+"root_lp_time": 3.51999183
+},
+"t1": [
+389.7,
+true
+],
+"cand4": [
+134.8,
+true
+],
+"cand1": [
+392.6,
+true
+],
+"highs_loc": null,
+"scip_loc": null,
+"mitt": {
+"copt": [
+29.1,
+true
+],
+"scipco": [
+9287.3,
+false
+],
+"optverse": [
+34.2,
+true
+],
+"highs": [
+9119.0,
+false
+],
+"scip": [
+9116.5,
+false
+],
+"fscip": [
+9154.4,
+false
+]
+},
+"solu": "opt",
+"known": [
+"components_20261201",
+"dlcomp_20261202",
+"factor_20261202",
+"hidnet_20261201",
+"holdout_20261123",
+"lpiter_20261127",
+"objshave_20261126",
+"refacbal_20261130"
+],
+"open_src": false
+},
+{
+"problem": "neos-5107597-kakapo",
+"cat": "A",
+"typ": "混合",
+"nnz": 19392,
+"rows": 6498,
+"cols": 3114,
+"nbin": 2976,
+"nint": 0,
+"ncont": 138,
+"tags": [
+"benchmark",
+"benchmark_suitable",
+"aggregations",
+"precedence",
+"mixed_binary"
+],
+"status_miplib": "easy",
+"ours": {
+"t": 600.0,
+"ok": false,
+"status": "time_limit",
+"nodes": 103548,
+"pg": 0.4035346097202714,
+"dg": 0.9221930353788487,
+"rootgap": 0.9777173874611592,
+"first": 2.157233906,
+"root_lp_time": 0.002543183
+},
+"t1": [
+600.0,
+false
+],
+"cand4": [
+600.0,
+false
+],
+"cand1": [
+600.0,
+false
+],
+"highs_loc": [
+600.0,
+false,
+10381
+],
+"scip_loc": [
+600.0,
+false
+],
+"mitt": {
+"copt": [
+34.2,
+true
+],
+"scipco": [
+1024.1,
+false
+],
+"optverse": [
+330.4,
+true
+],
+"highs": [
+877.2,
+false
+],
+"scip": [
+9113.9,
+false
+],
+"fscip": [
+9116.5,
+false
+]
+},
+"solu": "opt",
+"known": [
+"alns_20261126",
+"biglp_20261121",
+"cpsatpre_20261202",
+"divebudget_20261127",
+"hidnet_20261201",
+"lmipticks_20261125",
+"objdive_20261121",
+"objtarget_20261119",
+"orbpp_20261121",
+"primalgap_20261121",
+"rootpar_20261122",
+"scip_rens_20261120",
+"vsscip_slow_20261118"
+],
+"open_src": false
+},
+{
+"problem": "neos-5188808-nattai",
+"cat": "A",
+"typ": "混合",
+"nnz": 133686,
+"rows": 29452,
+"cols": 14544,
+"nbin": 288,
+"nint": 0,
+"ncont": 14256,
+"tags": [
+"benchmark",
+"decomposition",
+"benchmark_suitable",
+"aggregations",
+"precedence",
+"variable_bound",
+"set_partitioning",
+"cardinality",
+"knapsack",
+"mixed_binary"
+],
+"status_miplib": "easy",
+"ours": {
+"t": 600.0,
+"ok": false,
+"status": "time_limit",
+"nodes": 9600,
+"pg": 0.020318545912061795,
+"dg": 1.0,
+"rootgap": 1.0,
+"first": 3.040847282,
+"root_lp_time": 0.03535836
+},
+"t1": [
+600.0,
+false
+],
+"cand4": [
+600.0,
+false
+],
+"cand1": [
+600.0,
+false
+],
+"highs_loc": [
+600.0,
+false,
+1031
+],
+"scip_loc": [
+600.0,
+false
+],
+"mitt": {
+"copt": [
+89.9,
+true
+],
+"scipco": [
+968.4,
+false
+],
+"optverse": [
+272.2,
+true
+],
+"highs": [
+3805.1,
+false
+],
+"scip": [
+1796.2,
+false
+],
+"fscip": [
+1164.6,
+false
+]
+},
+"solu": "opt",
+"known": [
+"biglp_20261121",
+"combo2_20261125",
+"combo_20261124",
+"cpsat_20261202",
+"gainstall_20261122",
+"hidnet_20261201",
+"hybrid_20261202",
+"nattai_20261125",
+"objtarget_20261119",
+"orbpp_20261121",
+"par4slow_20261119",
+"rootpar_20261122",
+"rootpar_ph_20261126",
+"vb01_20261120"
+],
+"open_src": false
+},
+{
+"problem": "neos-5195221-niemur",
+"cat": "A",
+"typ": "混合",
+"nnz": 176586,
+"rows": 42256,
+"cols": 14546,
+"nbin": 9792,
+"nint": 0,
+"ncont": 4754,
+"tags": [
+"benchmark",
+"benchmark_suitable",
+"aggregations",
+"precedence",
+"variable_bound",
+"set_partitioning",
+"cardinality",
+"invariant_knapsack",
+"knapsack",
+"mixed_binary"
+],
+"status_miplib": "easy",
+"ours": {
+"t": 600.0,
+"ok": false,
+"status": "time_limit",
+"nodes": 16146,
+"pg": 0.002793164201863419,
+"dg": 1.0,
+"rootgap": 1.0,
+"first": 4.889705506,
+"root_lp_time": 0.246916696
+},
+"t1": [
+600.0,
+false
+],
+"cand4": [
+600.0,
+false
+],
+"cand1": [
+600.0,
+false
+],
+"highs_loc": [
+600.0,
+false,
+2528
+],
+"scip_loc": [
+600.0,
+false
+],
+"mitt": {
+"copt": [
+107.6,
+true
+],
+"scipco": [
+934.2,
+false
+],
+"optverse": [
+789.9,
+false
+],
+"highs": [
+3103.8,
+false
+],
+"scip": [
+1150.6,
+false
+],
+"fscip": [
+1058.2,
+false
+]
+},
+"solu": "opt",
+"known": [
+"alldiff_20261201",
+"biglp_20261121",
+"cpsat_20261202",
+"gainstall_20261122",
+"hidnet_20261201",
+"objtarget_20261119",
+"orbpp_20261121",
+"par4slow_20261119",
+"rootpar_20261122",
+"vsscip_slow_20261118"
+],
+"open_src": false
+},
+{
+"problem": "neos-662469",
+"cat": "B",
+"typ": "整数",
+"nnz": 200055,
+"rows": 1085,
+"cols": 18235,
+"nbin": 17907,
+"nint": 328,
+"ncont": 0,
+"tags": [
+"benchmark",
+"benchmark_suitable",
+"variable_bound",
+"set_packing",
+"set_covering",
+"binpacking",
+"knapsack",
+"integer_knapsack",
+"general_linear"
+],
+"status_miplib": "easy",
+"ours": {
+"t": 393.7,
+"ok": true,
+"status": "optimal",
+"nodes": 5716,
+"pg": 4.73541009709302e-16,
+"dg": 4.73541009709302e-16,
+"rootgap": 6.501556935550229e-05,
+"first": 2.346659348,
+"root_lp_time": 1.017419212
+},
+"t1": [
+600.0,
+false
+],
+"cand4": [
+270.1,
+true
+],
+"cand1": [
+600.0,
+false
+],
+"highs_loc": [
+600.0,
+false,
+1381
+],
+"scip_loc": [
+600.0,
+false
+],
+"mitt": {
+"copt": [
+43.0,
+true
+],
+"scipco": [
+743.0,
+false
+],
+"optverse": [
+739.2,
+false
+],
+"highs": [
+320.3,
+true
+],
+"scip": [
+5794.9,
+false
+],
+"fscip": [
+1230.4,
+false
+]
+},
+"solu": "opt",
+"known": [
+"audit_20261119",
+"bighighs_20261201",
+"biglp_20261121",
+"candmem_20261121",
+"combo2_20261125",
+"cpsatab_20261202",
+"featconst_20261118",
+"gap240_20261126",
+"gate2_20261117",
+"gate_20261117",
+"hang_20261117",
+"hidnet_20261201",
+"hybrid_20261202",
+"objtarget_20261119",
+"orbpp_20261121",
+"p2inf_20261119",
+"par4slow_20261119",
+"rootgap_20261121",
+"rootpar_20261122",
+"scip_rens_20261120",
+"scipslow_20261119",
+"sepeff_20261120",
+"slow2_20261117",
+"vsscip_slow_20261118",
+"wrong_widden_20261117"
+],
+"open_src": true
+},
+{
+"problem": "neos-848589",
+"cat": "A",
+"typ": "混合",
+"nnz": 1101078,
+"rows": 1484,
+"cols": 550539,
+"nbin": 747,
+"nint": 0,
+"ncont": 549792,
+"tags": [
+"benchmark",
+"benchmark_suitable",
+"cardinality",
+"mixed_binary"
+],
+"status_miplib": "easy",
+"ours": {
+"t": 600.0,
+"ok": false,
+"status": "time_limit",
+"nodes": 0,
+"pg": 0.33552864495119067,
+"dg": 0.26391518107296974,
+"rootgap": 0.26391518107296974,
+"first": 71.23089163,
+"root_lp_time": 1.620786675
+},
+"t1": [
+600.0,
+false
+],
+"cand4": [
+600.0,
+false
+],
+"cand1": [
+600.0,
+false
+],
+"highs_loc": null,
+"scip_loc": null,
+"mitt": {
+"copt": [
+150.6,
+true
+],
+"scipco": [
+2577.2,
+false
+],
+"optverse": [
+560.8,
+true
+],
+"highs": [
+9125.3,
+false
+],
+"scip": [
+926.6,
+false
+],
+"fscip": [
+1593.7,
+false
+]
+},
+"solu": "opt",
+"known": [
+"cpsat_20261202",
+"cpsatpre_20261202",
+"heurcont_20261202",
+"heurfp_20261128",
+"holdout_20261123",
+"lsboost_20261202",
+"newold_20261129"
+],
+"open_src": false
+},
+{
+"problem": "neos-873061",
+"cat": "A",
+"typ": "混合",
+"nnz": 350576,
+"rows": 93360,
+"cols": 175288,
+"nbin": 87644,
+"nint": 0,
+"ncont": 87644,
+"tags": [
+"benchmark",
+"decomposition",
+"benchmark_suitable",
+"precedence",
+"variable_bound",
+"mixed_binary"
+],
+"status_miplib": "easy",
+"ours": {
+"t": 600.0,
+"ok": false,
+"status": "time_limit",
+"nodes": 36,
+"pg": 0.034488754149462675,
+"dg": 0.04310467017308823,
+"rootgap": 0.04374696513275913,
+"first": 36.856460157,
+"root_lp_time": 12.825041944
+},
+"t1": [
+600.0,
+false
+],
+"cand4": [
+600.0,
+false
+],
+"cand1": [
+600.0,
+false
+],
+"highs_loc": [
+333.6,
+true,
+6255
+],
+"scip_loc": [
+600.0,
+false
+],
+"mitt": {
+"copt": [
+325.3,
+true
+],
+"scipco": [
+9140.5,
+false
+],
+"optverse": [
+1202.5,
+false
+],
+"highs": [
+444.3,
+true
+],
+"scip": [
+9115.2,
+false
+],
+"fscip": [
+9117.7,
+false
+]
+},
+"solu": "opt",
+"known": [
+"bighighs_20261201",
+"biglp_20261121",
+"cand1113_20261112",
+"cleanup_20261118",
+"components_20261201",
+"condrev_20261118",
+"cpsat_20261202",
+"cutmixz_20261120",
+"featconst_20261118",
+"final_20261118",
+"gap240_20261126",
+"gate2_20261117",
+"hang_20261117",
+"heurfp_20261128",
+"hidnet_20261201",
+"highsonly_20261123",
+"hybrid_20261202",
+"losses_20261123",
+"lpgap_20261126",
+"lpiter_20261123",
+"lpiter_20261127",
+"lpwarm_20261118",
+"mcfrepair_20261130",
+"newold_20261129",
+"nslp_20261201",
+"objtarget_20261119",
+"orbpp_20261121",
+"ostatic_20261119",
+"overrun240_20261127",
+"overrun_20261202",
+"primal_20261117",
+"rootbound_20261126",
+"rootrestart_20261126",
+"shelved_20261122",
+"subheur_20261117",
+"vsscip_slow_20261118"
+],
+"open_src": true
+},
+{
+"problem": "net12",
+"cat": "B",
+"typ": "混合",
+"nnz": 80384,
+"rows": 14021,
+"cols": 14115,
+"nbin": 1603,
+"nint": 0,
+"ncont": 12512,
+"tags": [
+"benchmark",
+"decomposition",
+"benchmark_suitable",
+"precedence",
+"set_packing",
+"cardinality",
+"invariant_knapsack",
+"mixed_binary"
+],
+"status_miplib": "easy",
+"ours": {
+"t": 207.3,
+"ok": true,
+"status": "optimal",
+"nodes": 3031,
+"pg": 0.0,
+"dg": 0.0,
+"rootgap": 0.617542086419619,
+"first": 8.693741616,
+"root_lp_time": 0.168795696
+},
+"t1": [
+600.0,
+false
+],
+"cand4": [
+338.6,
+true
+],
+"cand1": [
+600.0,
+false
+],
+"highs_loc": [
+400.9,
+true,
+1197
+],
+"scip_loc": [
+600.0,
+false
+],
+"mitt": {
+"copt": [
+3.8,
+true
+],
+"scipco": [
+6.3,
+true
+],
+"optverse": [
+136.7,
+true
+],
+"highs": [
+103.8,
+true
+],
+"scip": [
+2398.7,
+false
+],
+"fscip": [
+19.0,
+true
+]
+},
+"solu": "opt",
+"known": [
+"biglp_20261121",
+"cand1113_20261112",
+"cand1119_20261117",
+"cleanup_20261118",
+"comboharm_20261124",
+"cpsatpre_20261202",
+"cutgap_20261123",
+"enumab_20261117",
+"featconst_20261118",
+"final_20261118",
+"gap240_20261126",
+"gate2_20261117",
+"heurcont_20261202",
+"hidnet_20261201",
+"lazyfrac_20261117",
+"losses_20261123",
+"lsboost_20261202",
+"nrashare_20261126",
+"objshave_20261126",
+"objtarget_20261119",
+"orbpp_20261121",
+"p2inf_20261119",
+"par4slow_20261119",
+"rootbound_20261126",
+"rootpar_20261122",
+"rootrestart_20261126",
+"treeclose_20261114",
+"vsscip_slow_20261118"
+],
+"open_src": true
+},
+{
+"problem": "netdiversion",
+"cat": "A",
+"typ": "0-1",
+"nnz": 615282,
+"rows": 119589,
+"cols": 129180,
+"nbin": 129180,
+"nint": 0,
+"ncont": 0,
+"tags": [
+"benchmark",
+"binary",
+"benchmark_suitable",
+"precedence",
+"variable_bound",
+"set_partitioning",
+"set_packing",
+"cardinality",
+"invariant_knapsack"
+],
+"status_miplib": "easy",
+"ours": {
+"t": 600.0,
+"ok": false,
+"status": "time_limit",
+"nodes": 488,
+"pg": 0.20915032679738563,
+"dg": 0.024793388429752067,
+"rootgap": 0.03305785127045695,
+"first": 21.234653946,
+"root_lp_time": 7.134945458
+},
+"t1": [
+528.8,
+true
+],
+"cand4": [
+522.0,
+true
+],
+"cand1": [
+600.0,
+false
+],
+"highs_loc": null,
+"scip_loc": null,
+"mitt": {
+"copt": [
+191.1,
+true
+],
+"scipco": [
+743.0,
+false
+],
+"optverse": [
+353.2,
+true
+],
+"highs": [
+1072.2,
+false
+],
+"scip": [
+513.9,
+true
+],
+"fscip": [
+1045.6,
+false
+]
+},
+"solu": "opt",
+"known": [
+"candabl_20261202",
+"combo2_20261125",
+"combo_20261124",
+"cpsatpre_20261202",
+"exact_20261202",
+"heurfp_20261128",
+"hidnet_20261201",
+"holdout_20261123",
+"objshave_20261126",
+"par4_20261126",
+"par4role_20261127",
+"pbls_20261202",
+"reg4t_20261202"
+],
+"open_src": true
+},
+{
+"problem": "nexp-150-20-8-5",
+"cat": "A",
+"typ": "混合",
+"nnz": 42465,
+"rows": 4620,
+"cols": 20115,
+"nbin": 17880,
+"nint": 0,
+"ncont": 2235,
+"tags": [
+"benchmark",
+"benchmark_suitable",
+"set_packing",
+"mixed_binary"
+],
+"status_miplib": "easy",
+"ours": {
+"t": 600.0,
+"ok": false,
+"status": "time_limit",
+"nodes": 16727,
+"pg": 0.041493775935876616,
+"dg": 0.03463203463203463,
+"rootgap": 0.04174195985539702,
+"first": 7.034524275,
+"root_lp_time": 0.065552088
+},
+"t1": [
+600.0,
+false
+],
+"cand4": [
+600.0,
+false
+],
+"cand1": [
+600.0,
+false
+],
+"highs_loc": [
+600.0,
+false,
+1197
+],
+"scip_loc": [
+600.0,
+false
+],
+"mitt": {
+"copt": [
+35.4,
+true
+],
+"scipco": [
+716.5,
+false
+],
+"optverse": [
+2531.6,
+false
+],
+"highs": [
+138.0,
+true
+],
+"scip": [
+6843.0,
+false
+],
+"fscip": [
+1919.0,
+false
+]
+},
+"solu": "opt",
+"known": [
+"biglp_20261121",
+"candmem_20261121",
+"gentop3_20261121",
+"heurgap2_20261119",
+"hidnet_20261201",
+"lazyfrac_20261117",
+"objshave_20261126",
+"objtarget_20261119",
+"orbpp_20261121",
+"sepalloc_20261121",
+"sepeff_20261120"
+],
+"open_src": true
+},
+{
+"problem": "ns1644855",
+"cat": "A",
+"typ": "混合",
+"nnz": 2110696,
+"rows": 40698,
+"cols": 30200,
+"nbin": 10000,
+"nint": 0,
+"ncont": 20200,
+"tags": [
+"benchmark",
+"benchmark_suitable",
+"variable_bound",
+"set_partitioning",
+"mixed_binary",
+"general_linear"
+],
+"status_miplib": "easy",
+"ours": {
+"t": 600.0,
+"ok": false,
+"status": "time_limit",
+"nodes": 0,
+"pg": 1.0,
+"dg": 1.4916269983155423e-16,
+"rootgap": 1.4916269983155423e-16,
+"first": null,
+"root_lp_time": 226.427354281
+},
+"t1": [
+600.0,
+false
+],
+"cand4": [
+600.0,
+false
+],
+"cand1": [
+600.0,
+false
+],
+"highs_loc": null,
+"scip_loc": null,
+"mitt": {
+"copt": [
+12.7,
+true
+],
+"scipco": [
+900.0,
+false
+],
+"optverse": [
+235.4,
+true
+],
+"highs": [
+1202.5,
+false
+],
+"scip": [
+1043.0,
+false
+],
+"fscip": [
+9130.4,
+false
+]
+},
+"solu": "opt",
+"known": [
+"alldiff_20261201",
+"bighighs_20261201",
+"factor_20261202",
+"heurfp_20261128",
+"hidnet_20261201",
+"holdout_20261123",
+"lusearch_20261201",
+"newold_20261129",
+"nodewarm_20261129",
+"nslp_20261201",
+"presize240_20261127",
+"refacbal_20261130",
+"scalerace_20261201"
+],
+"open_src": false
+},
+{
+"problem": "ns1760995",
+"cat": "A",
+"typ": "混合",
+"nnz": 1854012,
+"rows": 615388,
+"cols": 17956,
+"nbin": 17822,
+"nint": 0,
+"ncont": 134,
+"tags": [
+"benchmark",
+"benchmark_suitable",
+"precedence",
+"variable_bound",
+"set_partitioning",
+"set_packing",
+"cardinality",
+"mixed_binary"
+],
+"status_miplib": "easy",
+"ours": {
+"t": 600.0,
+"ok": false,
+"status": "time_limit",
+"nodes": 2887,
+"pg": 0.11013750757364428,
+"dg": 0.5751160356962192,
+"rootgap": 0.5751160356962192,
+"first": 162.181888434,
+"root_lp_time": 30.574364435
+},
+"t1": [
+600.0,
+false
+],
+"cand4": [
+600.0,
+false
+],
+"cand1": [
+600.0,
+false
+],
+"highs_loc": null,
+"scip_loc": null,
+"mitt": {
+"copt": [
+119.0,
+true
+],
+"scipco": [
+2163.3,
+false
+],
+"optverse": [
+331.6,
+true
+],
+"highs": [
+9116.5,
+false
+],
+"scip": [
+9117.7,
+false
+],
+"fscip": [
+9122.8,
+false
+]
+},
+"solu": "opt",
+"known": [
+"cpsat_20261202",
+"hidnet_20261201",
+"holdout_20261123",
+"par4role_20261127",
+"presize240_20261127"
+],
+"open_src": false
+},
+{
+"problem": "ns1830653",
+"cat": "B",
+"typ": "混合",
+"nnz": 100933,
+"rows": 2932,
+"cols": 1629,
+"nbin": 1458,
+"nint": 0,
+"ncont": 171,
+"tags": [
+"benchmark",
+"benchmark_suitable",
+"variable_bound",
+"set_partitioning",
+"set_packing",
+"cardinality",
+"invariant_knapsack",
+"knapsack",
+"mixed_binary"
+],
+"status_miplib": "easy",
+"ours": {
+"t": 187.8,
+"ok": true,
+"status": "optimal",
+"nodes": 36860,
+"pg": 0.0,
+"dg": 0.0,
+"rootgap": 0.48735468490936473,
+"first": 4.23284565,
+"root_lp_time": 0.094575826
+},
+"t1": [
+318.9,
+true
+],
+"cand4": [
+117.5,
+true
+],
+"cand1": [
+600.0,
+false
+],
+"highs_loc": [
+272.7,
+true,
+12428
+],
+"scip_loc": [
+202.3,
+true
+],
+"mitt": {
+"copt": [
+15.2,
+true
+],
+"scipco": [
+62.0,
+true
+],
+"optverse": [
+31.6,
+true
+],
+"highs": [
+127.8,
+true
+],
+"scip": [
+232.9,
+true
+],
+"fscip": [
+103.8,
+true
+]
+},
+"solu": "opt",
+"known": [
+"candabl_20261202",
+"combo2_20261125",
+"comboharm_20261124",
+"cutgap_20261123",
+"gap240_20261126",
+"gate2_20261117",
+"hidnet_20261201",
+"lazyfrac_20261117",
+"losses_20261123",
+"newold_20261129",
+"orbpp_20261121",
+"par4_20261126",
+"sepalloc_20261121",
+"slowm_20261119"
+],
+"open_src": true
+},
+{
+"problem": "ns1952667",
+"cat": "A",
+"typ": "整数",
+"nnz": 335643,
+"rows": 41,
+"cols": 13264,
+"nbin": 0,
+"nint": 13264,
+"ncont": 0,
+"tags": [
+"benchmark",
+"feasibility",
+"benchmark_suitable",
+"integer_knapsack",
+"general_linear"
+],
+"status_miplib": "easy",
+"ours": {
+"t": 600.0,
+"ok": false,
+"status": "time_limit",
+"nodes": 25050,
+"pg": 1.0,
+"dg": 0.0,
+"rootgap": 0.0,
+"first": null,
+"root_lp_time": 0.237294003
+},
+"t1": [
+600.0,
+false
+],
+"cand4": [
+600.0,
+false
+],
+"cand1": [
+600.0,
+false
+],
+"highs_loc": [
+600.0,
+false,
+938
+],
+"scip_loc": [
+600.0,
+false
+],
+"mitt": {
+"copt": [
+38.0,
+true
+],
+"scipco": [
+465.8,
+true
+],
+"optverse": [
+364.6,
+true
+],
+"highs": [
+1905.1,
+false
+],
+"scip": [
+9113.9,
+false
+],
+"fscip": [
+765.8,
+false
+]
+},
+"solu": "opt",
+"known": [
+"biglp_20261121",
+"cpsatpre_20261202",
+"hang_20261117",
+"objtarget_20261119",
+"orbpp_20261121",
+"p2inf_20261119",
+"pbls_20261202",
+"rootlp_20261120",
+"rootpar_20261122"
+],
+"open_src": true
+},
+{
+"problem": "nursesched-sprint02",
+"cat": "B",
+"typ": "整数",
+"nnz": 204000,
+"rows": 3522,
+"cols": 10250,
+"nbin": 10230,
+"nint": 20,
+"ncont": 0,
+"tags": [
+"benchmark",
+"benchmark_suitable",
+"set_partitioning",
+"set_packing",
+"cardinality",
+"invariant_knapsack",
+"general_linear"
+],
+"status_miplib": "easy",
+"ours": {
+"t": 25.4,
+"ok": true,
+"status": "optimal",
+"nodes": 0,
+"pg": 1.2250736823450003e-16,
+"dg": 1.2250736823450003e-16,
+"rootgap": 8.575515776415004e-16,
+"first": 7.673794762,
+"root_lp_time": 0.221606483
+},
+"t1": [
+32.6,
+true
+],
+"cand4": [
+20.6,
+true
+],
+"cand1": [
+31.4,
+true
+],
+"highs_loc": [
+23.9,
+true,
+1
+],
+"scip_loc": [
+33.8,
+true
+],
+"mitt": {
+"copt": [
+3.8,
+true
+],
+"scipco": [
+39.2,
+true
+],
+"optverse": [
+7.6,
+true
+],
+"highs": [
+26.6,
+true
+],
+"scip": [
+94.9,
+true
+],
+"fscip": [
+40.5,
+true
+]
+},
+"solu": "opt",
+"known": [
+"bighighs_20261201",
+"core_20261202",
+"equiv2pw_20261119",
+"exact_20261202",
+"factor_20261202",
+"gate2_20261117",
+"hidnet_20261201",
+"par4slow_20261119",
+"probework_20261120",
+"probrep_20261123",
+"scipslow_20261119",
+"scipsym_20261120",
+"sepeff_20261120",
+"slowm_20261119",
+"vb01_20261120"
+],
+"open_src": true
+},
+{
+"problem": "nw04",
+"cat": "B",
+"typ": "0-1",
+"nnz": 636666,
+"rows": 36,
+"cols": 87482,
+"nbin": 87482,
+"nint": 0,
+"ncont": 0,
+"tags": [
+"benchmark",
+"binary",
+"benchmark_suitable",
+"set_partitioning"
+],
+"status_miplib": "easy",
+"ours": {
+"t": 25.6,
+"ok": true,
+"status": "optimal",
+"nodes": 1,
+"pg": 0.0,
+"dg": 0.0,
+"rootgap": 0.0033242416068782143,
+"first": 14.097724747000001,
+"root_lp_time": 0.267394893
+},
+"t1": [
+20.6,
+true
+],
+"cand4": [
+26.5,
+true
+],
+"cand1": [
+21.2,
+true
+],
+"highs_loc": null,
+"scip_loc": null,
+"mitt": {
+"copt": [
+3.8,
+true
+],
+"scipco": [
+59.5,
+true
+],
+"optverse": [
+12.7,
+true
+],
+"highs": [
+34.2,
+true
+],
+"scip": [
+49.4,
+true
+],
+"fscip": [
+94.9,
+true
+]
+},
+"solu": "opt",
+"known": [
+"ablate_20261118",
+"audit_20261119",
+"bighighs_20261201",
+"buildopt_20261122",
+"candmem_20261121",
+"cleanup_20261118",
+"cmirgen_20261122",
+"combo2_20261125",
+"combo3_20261126",
+"combo_20261124",
+"comboharm_20261124",
+"core_20261202",
+"cpsatpre_20261202",
+"cutrobust_20261124",
+"exact_20261202",
+"factor_20261202",
+"gate2_20261117",
+"gentop3_20261121",
+"gentype_20261121",
+"hidnet_20261201",
+"lpbox_20261122",
+"lpgap_20261126",
+"lpiter_20261123",
+"lpiter_20261127",
+"lpprobe_20261126",
+"lpwarm_20261118",
+"luxroot_20261124",
+"nodespeed_20261123",
+"objstepcut_20261122",
+"objtarget_20261119",
+"par4_20261126",
+"parsb_20261126",
+"parspeed_20261122",
+"pregd_20261128",
+"presize240_20261127",
+"presolve_par_20261119",
+"probe8_20261201",
+"probework_20261120",
+"probrep_20261123",
+"protoscreen_20261124",
+"refacbal_20261130",
+"remine_20261118",
+"rensdive_20261122",
+"rootbound_20261126",
+"rootcutoff_20261121",
+"rootgap_20261116",
+"rootgap_20261121",
+"rootpar_20261122",
+"rootpar_cut_20261126",
+"rootrestart_20261126",
+"rootstop_20261121",
+"rowdom_20261201",
+"scalerace_20261201",
+"scipgate_20261120",
+"scipslow_20261119",
+"sepalloc_20261121",
+"sepeff_20261120",
+"slowm_20261119",
+"t1primal_20261126",
+"vb01_20261120",
+"vsscip_slow_20261118"
+],
+"open_src": true
+},
+{
+"problem": "peg-solitaire-a3",
+"cat": "A",
+"typ": "0-1",
+"nnz": 28387,
+"rows": 4587,
+"cols": 4552,
+"nbin": 4552,
+"nint": 0,
+"ncont": 0,
+"tags": [
+"benchmark",
+"binary",
+"benchmark_suitable",
+"aggregations",
+"variable_bound",
+"set_partitioning",
+"cardinality",
+"binpacking"
+],
+"status_miplib": "easy",
+"ours": {
+"t": 600.0,
+"ok": false,
+"status": "time_limit",
+"nodes": 18939,
+"pg": 1.0,
+"dg": 4.440892098500624e-16,
+"rootgap": 4.440892098500624e-16,
+"first": null,
+"root_lp_time": 0.991009118
+},
+"t1": [
+600.0,
+false
+],
+"cand4": [
+600.0,
+false
+],
+"cand1": [
+600.0,
+false
+],
+"highs_loc": [
+600.0,
+false,
+799
+],
+"scip_loc": [
+600.0,
+false
+],
+"mitt": {
+"copt": [
+22.8,
+true
+],
+"scipco": [
+2998.7,
+false
+],
+"optverse": [
+362.0,
+true
+],
+"highs": [
+9113.9,
+false
+],
+"scip": [
+9113.9,
+false
+],
+"fscip": [
+9115.2,
+false
+]
+},
+"solu": "opt",
+"known": [
+"biglp_20261121",
+"combo2_20261125",
+"combo_20261124",
+"comboharm_20261124",
+"featconst_20261118",
+"gate2_20261117",
+"gate_20261117",
+"hidnet_20261201",
+"lpwarm_20261118",
+"objstepcut_20261122",
+"objtarget_20261119",
+"orbpp_20261121",
+"rootgap_20261121",
+"rootlp_20261120",
+"rootpar_20261122",
+"scipgate_20261120",
+"shelved_20261122",
+"slowm_20261119",
+"vsscip_slow_20261118"
+],
+"open_src": false
+},
+{
+"problem": "pg5_34",
+"cat": "B",
+"typ": "混合",
+"nnz": 7700,
+"rows": 225,
+"cols": 2600,
+"nbin": 100,
+"nint": 0,
+"ncont": 2500,
+"tags": [
+"benchmark",
+"decomposition",
+"benchmark_suitable",
+"mixed_binary"
+],
+"status_miplib": "easy",
+"ours": {
+"t": 142.9,
+"ok": true,
+"status": "optimal",
+"nodes": 86155,
+"pg": 2.1436056858901907e-10,
+"dg": 2.1436056858901907e-10,
+"rootgap": 0.0018864360049991793,
+"first": 0.80586457,
+"root_lp_time": 0.009331493
+},
+"t1": [
+600.0,
+false
+],
+"cand4": [
+135.6,
+true
+],
+"cand1": [
+540.9,
+true
+],
+"highs_loc": [
+368.5,
+true,
+22259
+],
+"scip_loc": [
+600.0,
+false
+],
+"mitt": {
+"copt": [
+6.3,
+true
+],
+"scipco": [
+592.4,
+true
+],
+"optverse": [
+75.9,
+true
+],
+"highs": [
+265.8,
+true
+],
+"scip": [
+2289.9,
+false
+],
+"fscip": [
+1122.8,
+false
+]
+},
+"solu": "opt",
+"known": [
+"cand1111_20261111",
+"combo2_20261125",
+"combo3_20261126",
+"combo_20261124",
+"comboharm_20261124",
+"condrev_20261118",
+"cut1t_20261129",
+"facevertex_20261130",
+"gate2_20261117",
+"gate_20261117",
+"gentop3_20261121",
+"lcg_20261202",
+"newold_20261129",
+"objstepcut_20261122",
+"p2inf_20261119",
+"par4slow_20261119",
+"refacbal_20261130",
+"rootpar_20261122",
+"scipgate_20261120",
+"slow2_20261117",
+"slowm_20261119",
+"why1t_20261130"
+],
+"open_src": true
+},
+{
+"problem": "physiciansched6-2",
+"cat": "B",
+"typ": "混合",
+"nnz": 480259,
+"rows": 168336,
+"cols": 111827,
+"nbin": 109346,
+"nint": 0,
+"ncont": 2481,
+"tags": [
+"benchmark",
+"decomposition",
+"benchmark_suitable",
+"precedence",
+"variable_bound",
+"set_packing",
+"set_covering",
+"invariant_knapsack",
+"binpacking",
+"knapsack",
+"mixed_binary"
+],
+"status_miplib": "easy",
+"ours": {
+"t": 20.3,
+"ok": true,
+"status": "optimal",
+"nodes": 0,
+"pg": 1.4751353528066309e-16,
+"dg": 1.4751353528066309e-16,
+"rootgap": 0.9642668883302247,
+"first": 3.611504192,
+"root_lp_time": 0.000742438
+},
+"t1": [
+24.3,
+true
+],
+"cand4": [
+19.2,
+true
+],
+"cand1": [
+25.5,
+true
+],
+"highs_loc": [
+12.8,
+true,
+1
+],
+"scip_loc": [
+73.5,
+true
+],
+"mitt": {
+"copt": [
+2.5,
+true
+],
+"scipco": [
+59.5,
+true
+],
+"optverse": [
+5.1,
+true
+],
+"highs": [
+10.1,
+true
+],
+"scip": [
+272.2,
+true
+],
+"fscip": [
+62.0,
+true
+]
+},
+"solu": "opt",
+"known": [
+"ablate_20261118",
+"alldiff_20261201",
+"alns_20261126",
+"audit_20261119",
+"base1_20261128",
+"bighighs_20261201",
+"biglp_20261121",
+"buildopt_20261122",
+"cand1111_20261111",
+"cand1113_20261112",
+"cand1114_20261113",
+"cleanup_20261118",
+"cmirgen_20261122",
+"combo2_20261125",
+"components_20261201",
+"cpsat_20261202",
+"divebudget_20261127",
+"dlcomp_20261202",
+"dualeq2_20261127",
+"final_20261118",
+"fpsym_20261119",
+"fracstall_20261122",
+"gap240_20261126",
+"gate2_20261117",
+"gentop3_20261121",
+"hang_20261117",
+"heurgap2_20261119",
+"hidnet_20261201",
+"inhpool_20261121",
+"lmipticks_20261125",
+"losses_20261123",
+"lpbox_20261122",
+"lpgap_20261126",
+"lpiter_20261127",
+"lpprobe_20261126",
+"lpwarm_20261118",
+"lsdive_20261127",
+"nodewarm_20261129",
+"nslp_20261201",
+"objstepcut_20261122",
+"objtarget_20261119",
+"ostatic_20261119",
+"overrun240_20261127",
+"p2inf_20261119",
+"par4_20261126",
+"par4role_20261127",
+"par4slow_20261119",
+"paridle_20261126",
+"parsb_20261126",
+"parspeed_20261122",
+"polishp_20261125",
+"presize240_20261127",
+"presolve_par_20261119",
+"probe8_20261201",
+"probework_20261120",
+"probrep_20261123",
+"protoscreen_20261124",
+"regv019_20261119",
+"remine_20261118",
+"rensdive_20261122",
+"rootbound_20261126",
+"rootgap_20261116",
+"rootpar_20261122",
+"rootpar_cut_20261126",
+"rootrestart_20261126",
+"rootstop_20261121",
+"rowdom_20261201",
+"sbdegen_20261126",
+"scalerace_20261201",
+"scip_rens_20261120",
+"scipgate_20261120",
+"scipslow_20261119",
+"scipsym_20261120",
+"sstx_20261119",
+"survey_20261202",
+"t1primal_20261126",
+"timedep_20261114",
+"unify_20261126",
+"vsscip_slow_20261118"
+],
+"open_src": true
+},
+{
+"problem": "piperout-08",
+"cat": "B",
+"typ": "混合",
+"nnz": 44959,
+"rows": 14589,
+"cols": 10399,
+"nbin": 10245,
+"nint": 130,
+"ncont": 24,
+"tags": [
+"benchmark",
+"benchmark_suitable",
+"aggregations",
+"precedence",
+"variable_bound",
+"set_partitioning",
+"set_packing",
+"set_covering",
+"invariant_knapsack",
+"equation_knapsack",
+"integer_knapsack",
+"mixed_binary",
+"general_linear"
+],
+"status_miplib": "easy",
+"ours": {
+"t": 12.3,
+"ok": true,
+"status": "optimal",
+"nodes": 0,
+"pg": 8.145488512939744e-16,
+"dg": 8.145488512939744e-16,
+"rootgap": 8.145488512939744e-16,
+"first": 12.20890738,
+"root_lp_time": 0.092885571
+},
+"t1": [
+14.4,
+true
+],
+"cand4": [
+15.0,
+true
+],
+"cand1": [
+24.4,
+true
+],
+"highs_loc": [
+51.5,
+true,
+1
+],
+"scip_loc": [
+45.8,
+true
+],
+"mitt": {
+"copt": [
+1.3,
+true
+],
+"scipco": [
+6.3,
+true
+],
+"optverse": [
+8.9,
+true
+],
+"highs": [
+26.6,
+true
+],
+"scip": [
+13.9,
+true
+],
+"fscip": [
+25.3,
+true
+]
+},
+"solu": "opt",
+"known": [
+"cpsatpre_20261202",
+"equiv2pw_20261119",
+"hidnet_20261201",
+"refacbal_20261130",
+"scipgate_20261120",
+"slowm_20261119"
+],
+"open_src": true
+},
+{
+"problem": "piperout-27",
+"cat": "B",
+"typ": "混合",
+"nnz": 54662,
+"rows": 18442,
+"cols": 11659,
+"nbin": 11514,
+"nint": 121,
+"ncont": 24,
+"tags": [
+"benchmark",
+"benchmark_suitable",
+"aggregations",
+"precedence",
+"variable_bound",
+"set_partitioning",
+"set_packing",
+"set_covering",
+"invariant_knapsack",
+"equation_knapsack",
+"integer_knapsack",
+"mixed_binary",
+"general_linear"
+],
+"status_miplib": "easy",
+"ours": {
+"t": 16.4,
+"ok": true,
+"status": "optimal",
+"nodes": 0,
+"pg": 3.358547643179203e-15,
+"dg": 3.358547643179203e-15,
+"rootgap": 3.2465960550732302e-15,
+"first": 15.682183638,
+"root_lp_time": 0.130291981
+},
+"t1": [
+18.3,
+true
+],
+"cand4": [
+16.0,
+true
+],
+"cand1": [
+18.3,
+true
+],
+"highs_loc": [
+59.1,
+true,
+1
+],
+"scip_loc": [
+36.0,
+true
+],
+"mitt": {
+"copt": [
+1.3,
+true
+],
+"scipco": [
+19.0,
+true
+],
+"optverse": [
+16.5,
+true
+],
+"highs": [
+45.6,
+true
+],
+"scip": [
+13.9,
+true
+],
+"fscip": [
+20.3,
+true
+]
+},
+"solu": "opt",
+"known": [
+"c2c1t_20261126",
+"combo2_20261125",
+"combo3_20261126",
+"combo_20261124",
+"cpsatpre_20261202",
+"equiv2pw_20261119",
+"final_20261118",
+"heurfix_20261128",
+"hidnet_20261201",
+"par4slow_20261119",
+"presize240_20261127",
+"regv019_20261119",
+"slowm_20261119"
+],
+"open_src": true
+},
+{
+"problem": "proteindesign121hz512p9",
+"cat": "A",
+"typ": "整数",
+"nnz": 629449,
+"rows": 301,
+"cols": 159145,
+"nbin": 159054,
+"nint": 91,
+"ncont": 0,
+"tags": [
+"benchmark",
+"benchmark_suitable",
+"set_partitioning",
+"general_linear"
+],
+"status_miplib": "easy",
+"ours": {
+"t": 600.0,
+"ok": false,
+"status": "time_limit",
+"nodes": 1341,
+"pg": 0.023209549071618037,
+"dg": 0.02376103190767142,
+"rootgap": 0.025183274566538873,
+"first": 6.933698331,
+"root_lp_time": 0.157418792
+},
+"t1": [
+600.0,
+false
+],
+"cand4": [
+600.0,
+false
+],
+"cand1": [
+600.0,
+false
+],
+"highs_loc": null,
+"scip_loc": null,
+"mitt": {
+"copt": [
+51.9,
+true
+],
+"scipco": [
+9129.1,
+false
+],
+"optverse": [
+9121.5,
+false
+],
+"highs": [
+9120.3,
+false
+],
+"scip": [
+9116.5,
+false
+],
+"fscip": [
+9155.7,
+false
+]
+},
+"solu": "opt",
+"known": [
+"core_20261202",
+"exact_20261202",
+"factor_20261202",
+"holdout_20261123"
+],
+"open_src": false
+},
+{
+"problem": "proteindesign122trx11p8",
+"cat": "A",
+"typ": "整数",
+"nnz": 503427,
+"rows": 254,
+"cols": 127326,
+"nbin": 127248,
+"nint": 78,
+"ncont": 0,
+"tags": [
+"benchmark",
+"benchmark_suitable",
+"set_partitioning",
+"general_linear"
+],
+"status_miplib": "easy",
+"ours": {
+"t": 600.0,
+"ok": false,
+"status": "time_limit",
+"nodes": 31392,
+"pg": 0.00963718820861678,
+"dg": 0.008013737836290785,
+"rootgap": 0.009055827010286944,
+"first": 6.724042325,
+"root_lp_time": 0.113828774
+},
+"t1": [
+600.0,
+false
+],
+"cand4": [
+600.0,
+false
+],
+"cand1": [
+600.0,
+false
+],
+"highs_loc": null,
+"scip_loc": null,
+"mitt": {
+"copt": [
+10.1,
+true
+],
+"scipco": [
+9136.7,
+false
+],
+"optverse": [
+3468.4,
+false
+],
+"highs": [
+9160.8,
+false
+],
+"scip": [
+9115.2,
+false
+],
+"fscip": [
+9155.7,
+false
+]
+},
+"solu": "opt",
+"known": [
+"cpsatab_20261202",
+"cpsatpre_20261202",
+"holdout_20261123",
+"presize240_20261127"
+],
+"open_src": false
+},
+{
+"problem": "radiationm18-12-05",
+"cat": "A",
+"typ": "混合",
+"nnz": 96149,
+"rows": 40935,
+"cols": 40623,
+"nbin": 14688,
+"nint": 11247,
+"ncont": 14688,
+"tags": [
+"benchmark",
+"decomposition",
+"benchmark_suitable",
+"aggregations",
+"precedence",
+"variable_bound",
+"integer_knapsack",
+"mixed_binary",
+"general_linear"
+],
+"status_miplib": "easy",
+"ours": {
+"t": 600.0,
+"ok": false,
+"status": "time_limit",
+"nodes": 234148,
+"pg": 0.05309686809336424,
+"dg": 5.692815666628714e-05,
+"rootgap": 5.692815666628714e-05,
+"first": 4.9213416169999995,
+"root_lp_time": 0.118357353
+},
+"t1": [
+600.0,
+false
+],
+"cand4": [
+600.0,
+false
+],
+"cand1": [
+600.0,
+false
+],
+"highs_loc": [
+600.0,
+false,
+25673
+],
+"scip_loc": [
+600.0,
+false
+],
+"mitt": {
+"copt": [
+138.0,
+true
+],
+"scipco": [
+9119.0,
+false
+],
+"optverse": [
+69.6,
+true
+],
+"highs": [
+315.2,
+true
+],
+"scip": [
+9113.9,
+false
+],
+"fscip": [
+9153.2,
+false
+]
+},
+"solu": "opt",
+"known": [
+"hidnet_20261201",
+"par4slow_20261119",
+"presize240_20261127",
+"slowm_20261119"
+],
+"open_src": true
+},
+{
+"problem": "rail01",
+"cat": "A",
+"typ": "0-1",
+"nnz": 392086,
+"rows": 46843,
+"cols": 117527,
+"nbin": 117527,
+"nint": 0,
+"ncont": 0,
+"tags": [
+"benchmark",
+"binary",
+"benchmark_suitable",
+"aggregations",
+"variable_bound",
+"set_partitioning",
+"set_packing",
+"cardinality",
+"knapsack"
+],
+"status_miplib": "easy",
+"ours": {
+"t": 600.0,
+"ok": false,
+"status": "time_limit",
+"nodes": 6,
+"pg": 1.0,
+"dg": 0.08014520047098227,
+"rootgap": 0.08014520047098227,
+"first": null,
+"root_lp_time": 23.945923359
+},
+"t1": [
+600.0,
+false
+],
+"cand4": [
+600.0,
+false
+],
+"cand1": [
+600.0,
+false
+],
+"highs_loc": [
+600.0,
+false,
+0
+],
+"scip_loc": [
+600.0,
+false
+],
+"mitt": {
+"copt": [
+260.8,
+true
+],
+"scipco": [
+5838.0,
+false
+],
+"optverse": [
+1446.8,
+false
+],
+"highs": [
+3179.7,
+false
+],
+"scip": [
+3696.2,
+false
+],
+"fscip": [
+8005.1,
+false
+]
+},
+"solu": "opt",
+"known": [
+"biglp_20261121",
+"candmem_20261121",
+"core_20261202",
+"cpsat_20261202",
+"cpsatpre_20261202",
+"cuopt_20261202",
+"cutmixz_20261120",
+"divedse_20261121",
+"exact_20261202",
+"hidnet_20261201",
+"hybrid_20261202",
+"lazyfrac_20261117",
+"lpwarm_20261118",
+"lsboost_20261202",
+"nodewarm_20261129",
+"objtarget_20261119",
+"orbpp_20261121",
+"pbls_20261202",
+"rootlp_20261120",
+"rootstop_20261121",
+"scipslow_20261119",
+"sepeff_20261120",
+"shelved_20261122",
+"slowm_20261119",
+"vsscip_slow_20261118"
+],
+"open_src": false
+},
+{
+"problem": "rail02",
+"cat": "A",
+"typ": "0-1",
+"nnz": 756228,
+"rows": 95791,
+"cols": 270869,
+"nbin": 270869,
+"nint": 0,
+"ncont": 0,
+"tags": [
+"benchmark",
+"binary",
+"benchmark_suitable",
+"aggregations",
+"set_partitioning",
+"set_packing",
+"cardinality"
+],
+"status_miplib": "easy",
+"ours": {
+"t": 600.0,
+"ok": false,
+"status": "time_limit",
+"nodes": 0,
+"pg": 1.0,
+"dg": 0.027377091321607788,
+"rootgap": 0.027377091321632335,
+"first": null,
+"root_lp_time": 96.20247415
+},
+"t1": [
+600.0,
+false
+],
+"cand4": [
+600.0,
+false
+],
+"cand1": [
+600.0,
+false
+],
+"highs_loc": null,
+"scip_loc": null,
+"mitt": {
+"copt": [
+249.4,
+true
+],
+"scipco": [
+9130.4,
+false
+],
+"optverse": [
+1813.9,
+false
+],
+"highs": [
+3230.4,
+false
+],
+"scip": [
+9116.5,
+false
+],
+"fscip": [
+9119.0,
+false
+]
+},
+"solu": "opt",
+"known": [
+"alldiff_20261201",
+"combo2_20261125",
+"combo3_20261126",
+"combo_20261124",
+"core_20261202",
+"cpsatpre_20261202",
+"exact_20261202",
+"hang_20261129",
+"heurfp_20261128",
+"hidnet_20261201",
+"holdout_20261123",
+"mcfrepair_20261130",
+"nattai_20261125",
+"newold_20261129",
+"pbls_20261202",
+"refacbal_20261130"
+],
+"open_src": false
+},
+{
+"problem": "rail507",
+"cat": "B",
+"typ": "混合",
+"nnz": 468878,
+"rows": 509,
+"cols": 63019,
+"nbin": 63009,
+"nint": 0,
+"ncont": 10,
+"tags": [
+"benchmark",
+"binary",
+"benchmark_suitable",
+"variable_bound",
+"set_covering",
+"invariant_knapsack"
+],
+"status_miplib": "easy",
+"ours": {
+"t": 151.2,
+"ok": true,
+"status": "optimal",
+"nodes": 2510,
+"pg": 0.0,
+"dg": 0.0,
+"rootgap": 0.010300410838160046,
+"first": 4.643615395,
+"root_lp_time": 1.405690047
+},
+"t1": [
+418.8,
+true
+],
+"cand4": [
+227.1,
+true
+],
+"cand1": [
+440.2,
+true
+],
+"highs_loc": [
+600.0,
+false,
+608
+],
+"scip_loc": [
+221.5,
+true
+],
+"mitt": {
+"copt": [
+20.3,
+true
+],
+"scipco": [
+193.7,
+true
+],
+"optverse": [
+39.2,
+true
+],
+"highs": [
+1305.1,
+false
+],
+"scip": [
+169.6,
+true
+],
+"fscip": [
+148.1,
+true
+]
+},
+"solu": "opt",
+"known": [
+"ablate_20261118",
+"audit_20261119",
+"candmem_20261121",
+"combo3_20261126",
+"combo_20261124",
+"comboharm_20261124",
+"cpsatpre_20261202",
+"cut1t_20261129",
+"gap240_20261126",
+"hidnet_20261201",
+"losses_20261123",
+"lpwarm_20261118",
+"newold_20261129",
+"orbpp_20261121",
+"refacbal_20261130",
+"rootpar_20261122",
+"t1gap_20261121",
+"vsscip_slow_20261118"
+],
+"open_src": true
+},
+{
+"problem": "rd-rplusc-21",
+"cat": "A",
+"typ": "混合",
+"nnz": 852384,
+"rows": 125899,
+"cols": 622,
+"nbin": 457,
+"nint": 0,
+"ncont": 165,
+"tags": [
+"benchmark",
+"benchmark_suitable",
+"aggregations",
+"precedence",
+"variable_bound",
+"set_partitioning",
+"mixed_binary"
+],
+"status_miplib": "easy",
+"ours": {
+"t": 600.0,
+"ok": false,
+"status": "time_limit",
+"nodes": 125364,
+"pg": 0.01283212231761021,
+"dg": 0.9993953878076527,
+"rootgap": 0.9993953878076527,
+"first": 51.944309731,
+"root_lp_time": 0.165559448
+},
+"t1": [
+600.0,
+false
+],
+"cand4": [
+600.0,
+false
+],
+"cand1": [
+600.0,
+false
+],
+"highs_loc": null,
+"scip_loc": null,
+"mitt": {
+"copt": [
+48.1,
+true
+],
+"scipco": [
+7113.9,
+false
+],
+"optverse": [
+1212.7,
+false
+],
+"highs": [
+626.6,
+false
+],
+"scip": [
+9115.2,
+false
+],
+"fscip": [
+4448.1,
+false
+]
+},
+"solu": "opt",
+"known": [
+"cpsat_20261202",
+"hidnet_20261201",
+"holdout_20261123",
+"presize240_20261127",
+"reg4t_20261202"
+],
+"open_src": false
+},
+{
+"problem": "rocII-5-11",
+"cat": "A",
+"typ": "混合",
+"nnz": 303291,
+"rows": 26897,
+"cols": 11523,
+"nbin": 11341,
+"nint": 0,
+"ncont": 182,
+"tags": [
+"benchmark",
+"benchmark_suitable",
+"aggregations",
+"precedence",
+"variable_bound",
+"set_partitioning",
+"set_packing",
+"mixed_binary"
+],
+"status_miplib": "easy",
+"ours": {
+"t": 600.0,
+"ok": false,
+"status": "time_limit",
+"nodes": 115817,
+"pg": 5.332978421796073e-11,
+"dg": 0.43628465938836625,
+"rootgap": 0.4371193850973668,
+"first": 18.566416118,
+"root_lp_time": 0.025050363
+},
+"t1": [
+600.0,
+false
+],
+"cand4": [
+600.0,
+false
+],
+"cand1": [
+600.0,
+false
+],
+"highs_loc": [
+600.0,
+false,
+11150
+],
+"scip_loc": [
+600.0,
+false
+],
+"mitt": {
+"copt": [
+383.5,
+true
+],
+"scipco": [
+1244.3,
+false
+],
+"optverse": [
+1434.2,
+false
+],
+"highs": [
+1074.7,
+false
+],
+"scip": [
+4492.4,
+false
+],
+"fscip": [
+1634.2,
+false
+]
+},
+"solu": "opt",
+"known": [
+"biglp_20261121",
+"cpsat_20261202",
+"hidnet_20261201",
+"lazyfrac_20261117",
+"lmipticks_20261125",
+"objshave_20261126",
+"objtarget_20261119",
+"orbpp_20261121",
+"rootpar_20261122",
+"scipgate_20261120",
+"scipsym_20261120",
+"slowm_20261119"
+],
+"open_src": false
+},
+{
+"problem": "roi2alpha3n4",
+"cat": "B",
+"typ": "混合",
+"nnz": 878812,
+"rows": 1251,
+"cols": 6816,
+"nbin": 6642,
+"nint": 0,
+"ncont": 174,
+"tags": [
+"benchmark",
+"benchmark_suitable",
+"variable_bound",
+"cardinality",
+"binpacking",
+"mixed_binary"
+],
+"status_miplib": "easy",
+"ours": {
+"t": 241.7,
+"ok": true,
+"status": "optimal",
+"nodes": 7782,
+"pg": 4.671682189418311e-08,
+"dg": 4.671682189418311e-08,
+"rootgap": 0.13965536435877238,
+"first": 7.241100673,
+"root_lp_time": 0.04334858
+},
+"t1": [
+563.1,
+true
+],
+"cand4": [
+236.5,
+true
+],
+"cand1": [
+525.2,
+true
+],
+"highs_loc": null,
+"scip_loc": null,
+"mitt": {
+"copt": [
+29.1,
+true
+],
+"scipco": [
+721.5,
+false
+],
+"optverse": [
+115.2,
+true
+],
+"highs": [
+381.0,
+true
+],
+"scip": [
+655.7,
+false
+],
+"fscip": [
+734.2,
+false
+]
+},
+"solu": "opt",
+"known": [
+"alldiff_20261201",
+"combo2_20261125",
+"combo3_20261126",
+"combo_20261124",
+"comboharm_20261124",
+"cpsat_20261202",
+"cpsatpre_20261202",
+"factor_20261202",
+"hidnet_20261201",
+"holdout_20261123"
+],
+"open_src": true
+},
+{
+"problem": "s250r10",
+"cat": "A",
+"typ": "混合",
+"nnz": 1318607,
+"rows": 10962,
+"cols": 273142,
+"nbin": 273139,
+"nint": 0,
+"ncont": 3,
+"tags": [
+"benchmark",
+"benchmark_suitable",
+"aggregations",
+"set_partitioning",
+"set_packing",
+"cardinality",
+"invariant_knapsack",
+"knapsack",
+"mixed_binary"
+],
+"status_miplib": "easy",
+"ours": {
+"t": 600.0,
+"ok": false,
+"status": "time_limit",
+"nodes": 2630,
+"pg": 0.00017289580144038712,
+"dg": 0.0038331032549327143,
+"rootgap": 0.003835248824731563,
+"first": 123.919309924,
+"root_lp_time": 14.270484464
+},
+"t1": [
+600.0,
+false
+],
+"cand4": [
+600.0,
+false
+],
+"cand1": [
+600.0,
+false
+],
+"highs_loc": null,
+"scip_loc": null,
+"mitt": {
+"copt": [
+73.4,
+true
+],
+"scipco": [
+3075.9,
+false
+],
+"optverse": [
+263.3,
+true
+],
+"highs": [
+497.5,
+true
+],
+"scip": [
+4778.5,
+false
+],
+"fscip": [
+9136.7,
+false
+]
+},
+"solu": "opt",
+"known": [
+"alldiff_20261201",
+"cpsatpre_20261202",
+"hidnet_20261201",
+"holdout_20261123",
+"lpiter_20261127",
+"lpwarm_20261118",
+"overrun_20261202",
+"par4role_20261127",
+"presize240_20261127"
+],
+"open_src": true
+},
+{
+"problem": "satellites2-40",
+"cat": "A",
+"typ": "混合",
+"nnz": 283668,
+"rows": 20916,
+"cols": 35378,
+"nbin": 34324,
+"nint": 0,
+"ncont": 1054,
+"tags": [
+"benchmark",
+"benchmark_suitable",
+"aggregations",
+"precedence",
+"variable_bound",
+"set_partitioning",
+"set_packing",
+"cardinality",
+"invariant_knapsack",
+"knapsack",
+"mixed_binary"
+],
+"status_miplib": "easy",
+"ours": {
+"t": 600.0,
+"ok": false,
+"status": "time_limit",
+"nodes": 512,
+"pg": 0.9473684210526315,
+"dg": 0.34482758620689646,
+"rootgap": 0.34482758620689646,
+"first": 27.537377282,
+"root_lp_time": 11.705381189
+},
+"t1": [
+600.0,
+false
+],
+"cand4": [
+600.0,
+false
+],
+"cand1": [
+600.0,
+false
+],
+"highs_loc": [
+593.6,
+true,
+335
+],
+"scip_loc": [
+600.0,
+false
+],
+"mitt": {
+"copt": [
+83.5,
+true
+],
+"scipco": [
+9117.7,
+false
+],
+"optverse": [
+193.7,
+true
+],
+"highs": [
+6777.2,
+false
+],
+"scip": [
+9113.9,
+false
+],
+"fscip": [
+192.4,
+false
+]
+},
+"solu": "opt",
+"known": [
+"alns_20261126",
+"bighighs_20261201",
+"biglp_20261121",
+"cpsat_20261202",
+"divebudget_20261127",
+"factor_20261202",
+"final_20261118",
+"gap240_20261126",
+"hidnet_20261201",
+"highsonly_20261123",
+"losses_20261123",
+"nslp_20261201",
+"objshave_20261126",
+"objtarget_20261119",
+"orbpp_20261121",
+"pcd_20261117",
+"probe8_20261201",
+"rootpar_20261122",
+"rootrestart_20261126",
+"sbadapt_20261124",
+"scalerace_20261201",
+"slowm_20261119",
+"treebound_20261201"
+],
+"open_src": true
+},
+{
+"problem": "satellites2-60-fs",
+"cat": "A",
+"typ": "混合",
+"nnz": 125048,
+"rows": 16516,
+"cols": 35378,
+"nbin": 34324,
+"nint": 0,
+"ncont": 1054,
+"tags": [
+"benchmark",
+"benchmark_suitable",
+"aggregations",
+"precedence",
+"variable_bound",
+"set_partitioning",
+"set_packing",
+"cardinality",
+"knapsack",
+"mixed_binary"
+],
+"status_miplib": "easy",
+"ours": {
+"t": 600.0,
+"ok": false,
+"status": "time_limit",
+"nodes": 375,
+"pg": 1.0,
+"dg": 0.321428571425,
+"rootgap": 0.344827586203448,
+"first": 34.440686061,
+"root_lp_time": 7.9958201110000005
+},
+"t1": [
+600.0,
+false
+],
+"cand4": [
+600.0,
+false
+],
+"cand1": [
+600.0,
+false
+],
+"highs_loc": [
+390.8,
+true,
+191
+],
+"scip_loc": [
+600.0,
+false
+],
+"mitt": {
+"copt": [
+48.1,
+true
+],
+"scipco": [
+9117.7,
+false
+],
+"optverse": [
+84.8,
+true
+],
+"highs": [
+262.0,
+true
+],
+"scip": [
+9113.9,
+false
+],
+"fscip": [
+208.9,
+false
+]
+},
+"solu": "opt",
+"known": [
+"biglp_20261121",
+"cand1113_20261112",
+"cand1119_20261117",
+"clqlazy_20261117",
+"cpsat_20261202",
+"divedse_20261121",
+"featconst_20261118",
+"final_20261118",
+"gap240_20261126",
+"gate2_20261117",
+"hang_20261117",
+"hidnet_20261201",
+"highsonly_20261123",
+"losses_20261123",
+"nslp_20261201",
+"objshave_20261126",
+"objtarget_20261119",
+"orbpp_20261121",
+"pcd_20261117",
+"primal_20261117",
+"rootgap_20261116",
+"rootpar_20261122",
+"rootrestart_20261126",
+"sbadapt_20261124",
+"scalerace_20261201",
+"slowm_20261119",
+"subheur_20261117",
+"treebound_20261201",
+"vsscip_slow_20261118"
+],
+"open_src": true
+},
+{
+"problem": "savsched1",
+"cat": "A",
+"typ": "混合",
+"nnz": 1770507,
+"rows": 295989,
+"cols": 328575,
+"nbin": 252731,
+"nint": 0,
+"ncont": 75844,
+"tags": [
+"benchmark",
+"benchmark_suitable",
+"aggregations",
+"variable_bound",
+"set_packing",
+"invariant_knapsack",
+"mixed_binary"
+],
+"status_miplib": "easy",
+"ours": {
+"t": 600.0,
+"ok": false,
+"status": "time_limit",
+"nodes": 0,
+"pg": 0.8958504612396828,
+"dg": 0.28753457438554136,
+"rootgap": 0.28753975406894744,
+"first": 295.576116902,
+"root_lp_time": 266.682893657
+},
+"t1": [
+600.0,
+false
+],
+"cand4": [
+600.0,
+false
+],
+"cand1": [
+600.0,
+false
+],
+"highs_loc": null,
+"scip_loc": null,
+"mitt": {
+"copt": [
+126.6,
+true
+],
+"scipco": [
+9164.6,
+false
+],
+"optverse": [
+638.0,
+false
+],
+"highs": [
+9119.0,
+false
+],
+"scip": [
+9117.7,
+false
+],
+"fscip": [
+9140.5,
+false
+]
+},
+"solu": "opt",
+"known": [
+"alldiff_20261201",
+"components_20261201",
+"heurfp_20261128",
+"hidnet_20261201",
+"holdout_20261123",
+"nattai_20261125",
+"newold_20261129"
+],
+"open_src": false
+},
+{
+"problem": "sct2",
+"cat": "A",
+"typ": "混合",
+"nnz": 23643,
+"rows": 2151,
+"cols": 5885,
+"nbin": 2872,
+"nint": 0,
+"ncont": 3013,
+"tags": [
+"benchmark",
+"benchmark_suitable",
+"precedence",
+"invariant_knapsack",
+"knapsack",
+"mixed_binary",
+"general_linear"
+],
+"status_miplib": "easy",
+"ours": {
+"t": 600.0,
+"ok": false,
+"status": "time_limit",
+"nodes": 270347,
+"pg": 6.18470649128632e-11,
+"dg": 0.00025202541241752376,
+"rootgap": 0.00025202541241924547,
+"first": 0.435888734,
+"root_lp_time": 0.060482939
+},
+"t1": [
+600.0,
+false
+],
+"cand4": [
+600.0,
+false
+],
+"cand1": [
+600.0,
+false
+],
+"highs_loc": [
+515.8,
+true,
+21632
+],
+"scip_loc": [
+600.0,
+false
+],
+"mitt": {
+"copt": [
+34.2,
+true
+],
+"scipco": [
+5267.1,
+false
+],
+"optverse": [
+26.6,
+true
+],
+"highs": [
+1007.6,
+false
+],
+"scip": [
+9116.5,
+false
+],
+"fscip": [
+9154.4,
+false
+]
+},
+"solu": "opt",
+"known": [
+"biglp_20261121",
+"cand1113_20261112",
+"cpsat_20261202",
+"cpsatpre_20261202",
+"final_20261118",
+"gap240_20261126",
+"hidnet_20261201",
+"highsonly_20261123",
+"losses_20261123",
+"lpiter_20261127",
+"objtarget_20261119",
+"orbpp_20261121",
+"ostatic_20261119",
+"par4_20261126",
+"parorder_20261117",
+"parprof_20261117",
+"poolclose_20261125",
+"rootpar_20261122",
+"rootrestart_20261126",
+"scipslow_20261119",
+"sharecuts_20261117",
+"slowm_20261119",
+"sstx_20261119",
+"symavg_20261121",
+"treeclose2_20261117",
+"treeclose_20261114",
+"vsscip_slow_20261118",
+"wrong_widden_20261117"
+],
+"open_src": true
+},
+{
+"problem": "sing326",
+"cat": "A",
+"typ": "混合",
+"nnz": 268173,
+"rows": 50781,
+"cols": 55156,
+"nbin": 40010,
+"nint": 0,
+"ncont": 15146,
+"tags": [
+"benchmark",
+"decomposition",
+"benchmark_suitable",
+"aggregations",
+"variable_bound",
+"set_partitioning",
+"cardinality",
+"mixed_binary"
+],
+"status_miplib": "easy",
+"ours": {
+"t": 600.0,
+"ok": false,
+"status": "time_limit",
+"nodes": 660,
+"pg": 0.0019629003203998326,
+"dg": 0.001800897724925003,
+"rootgap": 0.0018183934614471684,
+"first": 34.390990641,
+"root_lp_time": 10.040150118
+},
+"t1": [
+600.0,
+false
+],
+"cand4": [
+600.0,
+false
+],
+"cand1": [
+600.0,
+false
+],
+"highs_loc": [
+600.0,
+false,
+2
+],
+"scip_loc": [
+600.0,
+false
+],
+"mitt": {
+"copt": [
+458.2,
+true
+],
+"scipco": [
+9124.1,
+false
+],
+"optverse": [
+9119.0,
+false
+],
+"highs": [
+8583.5,
+false
+],
+"scip": [
+9115.2,
+false
+],
+"fscip": [
+9153.2,
+false
+]
+},
+"solu": "opt",
+"known": [
+"biglp_20261121",
+"heurgap2_20261119",
+"hidnet_20261201",
+"lpwarm_20261118",
+"objtarget_20261119",
+"orbpp_20261121",
+"rootpar_20261122",
+"slowm_20261119"
+],
+"open_src": false
+},
+{
+"problem": "sing44",
+"cat": "A",
+"typ": "混合",
+"nnz": 281260,
+"rows": 54745,
+"cols": 59708,
+"nbin": 43524,
+"nint": 0,
+"ncont": 16184,
+"tags": [
+"benchmark",
+"decomposition",
+"benchmark_suitable",
+"aggregations",
+"variable_bound",
+"set_partitioning",
+"cardinality",
+"mixed_binary"
+],
+"status_miplib": "easy",
+"ours": {
+"t": 600.0,
+"ok": false,
+"status": "time_limit",
+"nodes": 1147,
+"pg": 0.0001663364758261325,
+"dg": 0.0014504658567276098,
+"rootgap": 0.0014927086239165486,
+"first": 5.37776788,
+"root_lp_time": 8.077541229
+},
+"t1": [
+600.0,
+false
+],
+"cand4": [
+600.0,
+false
+],
+"cand1": [
+600.0,
+false
+],
+"highs_loc": [
+600.0,
+false,
+2
+],
+"scip_loc": [
+600.0,
+false
+],
+"mitt": {
+"copt": [
+270.9,
+true
+],
+"scipco": [
+9124.1,
+false
+],
+"optverse": [
+8300.0,
+false
+],
+"highs": [
+9116.5,
+false
+],
+"scip": [
+9115.2,
+false
+],
+"fscip": [
+9153.2,
+false
+]
+},
+"solu": "opt",
+"known": [
+"biglp_20261121",
+"divedse_20261121",
+"hidnet_20261201",
+"hybrid_20261202",
+"lpwarm_20261118",
+"nodewarm_20261129",
+"objtarget_20261119",
+"orbpp_20261121",
+"slowm_20261119"
+],
+"open_src": false
+},
+{
+"problem": "sp97ar",
+"cat": "A",
+"typ": "0-1",
+"nnz": 290968,
+"rows": 1761,
+"cols": 14101,
+"nbin": 14101,
+"nint": 0,
+"ncont": 0,
+"tags": [
+"benchmark",
+"binary",
+"benchmark_suitable",
+"variable_bound",
+"set_packing",
+"set_covering",
+"mixed_binary"
+],
+"status_miplib": "easy",
+"ours": {
+"t": 600.0,
+"ok": false,
+"status": "time_limit",
+"nodes": 4417,
+"pg": 0.003709870337741902,
+"dg": 0.008303102772336528,
+"rootgap": 0.01001883039451235,
+"first": 1.6725024259999999,
+"root_lp_time": 0.029021866
+},
+"t1": [
+600.0,
+false
+],
+"cand4": [
+600.0,
+false
+],
+"cand1": [
+600.0,
+false
+],
+"highs_loc": [
+600.0,
+false,
+1921
+],
+"scip_loc": [
+600.0,
+false
+],
+"mitt": {
+"copt": [
+301.3,
+true
+],
+"scipco": [
+5632.9,
+false
+],
+"optverse": [
+791.1,
+false
+],
+"highs": [
+2272.2,
+false
+],
+"scip": [
+9115.2,
+false
+],
+"fscip": [
+6721.5,
+false
+]
+},
+"solu": "opt",
+"known": [
+"biglp_20261121",
+"core_20261202",
+"exact_20261202",
+"factor_20261202",
+"hidnet_20261201",
+"objtarget_20261119",
+"orbpp_20261121",
+"par4slow_20261119",
+"rootpar_20261122",
+"sepeff_20261120"
+],
+"open_src": false
+},
+{
+"problem": "sp98ar",
+"cat": "A",
+"typ": "0-1",
+"nnz": 426148,
+"rows": 1435,
+"cols": 15085,
+"nbin": 15085,
+"nint": 0,
+"ncont": 0,
+"tags": [
+"benchmark",
+"binary",
+"benchmark_suitable",
+"variable_bound",
+"set_packing",
+"set_covering",
+"mixed_binary"
+],
+"status_miplib": "easy",
+"ours": {
+"t": 600.0,
+"ok": false,
+"status": "time_limit",
+"nodes": 7751,
+"pg": 0.0026123021272948846,
+"dg": 0.004876316240091545,
+"rootgap": 0.006618932095481203,
+"first": 2.179462384,
+"root_lp_time": 0.024850861
+},
+"t1": [
+600.0,
+false
+],
+"cand4": [
+600.0,
+false
+],
+"cand1": [
+600.0,
+false
+],
+"highs_loc": [
+600.0,
+false,
+2984
+],
+"scip_loc": [
+600.0,
+false
+],
+"mitt": {
+"copt": [
+162.0,
+true
+],
+"scipco": [
+3222.8,
+false
+],
+"optverse": [
+626.6,
+false
+],
+"highs": [
+536.7,
+true
+],
+"scip": [
+7006.3,
+false
+],
+"fscip": [
+4078.5,
+false
+]
+},
+"solu": "opt",
+"known": [
+"biglp_20261121",
+"core_20261202",
+"exact_20261202",
+"hidnet_20261201",
+"orbpp_20261121",
+"par4slow_20261119",
+"rootpar_20261122",
+"sepalloc_20261121"
+],
+"open_src": true
+},
+{
+"problem": "splice1k1",
+"cat": "A",
+"typ": "整数",
+"nnz": 1761016,
+"rows": 6505,
+"cols": 3253,
+"nbin": 3252,
+"nint": 1,
+"ncont": 0,
+"tags": [
+"benchmark",
+"benchmark_suitable",
+"set_covering",
+"binpacking",
+"general_linear"
+],
+"status_miplib": "easy",
+"ours": {
+"t": 600.0,
+"ok": false,
+"status": "time_limit",
+"nodes": 1360,
+"pg": 0.6243654822335025,
+"dg": 0.757985257985258,
+"rootgap": 0.7581884219362542,
+"first": 9.948494846,
+"root_lp_time": 16.557257943
+},
+"t1": [
+600.0,
+false
+],
+"cand4": [
+600.0,
+false
+],
+"cand1": [
+600.0,
+false
+],
+"highs_loc": null,
+"scip_loc": null,
+"mitt": {
+"copt": [
+96.2,
+true
+],
+"scipco": [
+169.6,
+true
+],
+"optverse": [
+54.4,
+true
+],
+"highs": [
+9116.5,
+false
+],
+"scip": [
+2664.6,
+false
+],
+"fscip": [
+3312.7,
+false
+]
+},
+"solu": "opt",
+"known": [
+"core_20261202",
+"cpsat_20261202",
+"cpsatab_20261202",
+"cuopt_20261202",
+"heurfp_20261128",
+"holdout_20261123",
+"hybrid_20261202",
+"lcg_20261202",
+"longpre_20261202"
+],
+"open_src": true
+},
+{
+"problem": "square41",
+"cat": "A",
+"typ": "整数",
+"nnz": 13566426,
+"rows": 40160,
+"cols": 62234,
+"nbin": 62197,
+"nint": 37,
+"ncont": 0,
+"tags": [
+"benchmark",
+"benchmark_suitable",
+"set_partitioning",
+"general_linear"
+],
+"status_miplib": "easy",
+"ours": {
+"t": 600.0,
+"ok": false,
+"status": "time_limit",
+"nodes": 6,
+"pg": 0.4642857142857143,
+"dg": 0.4,
+"rootgap": 0.4106925008970234,
+"first": 272.944792154,
+"root_lp_time": 42.84773865
+},
+"t1": [
+600.0,
+false
+],
+"cand4": [
+600.0,
+false
+],
+"cand1": [
+600.0,
+false
+],
+"highs_loc": null,
+"scip_loc": null,
+"mitt": {
+"copt": [
+244.3,
+true
+],
+"scipco": [
+9163.3,
+false
+],
+"optverse": [
+2478.5,
+false
+],
+"highs": [
+9135.4,
+false
+],
+"scip": [
+9120.3,
+false
+],
+"fscip": [
+9122.8,
+false
+]
+},
+"solu": "opt",
+"known": [
+"core_20261202",
+"cpsatpre_20261202",
+"exact_20261202",
+"factor_20261202",
+"heurfp_20261128",
+"hidnet_20261201",
+"holdout_20261123",
+"lpiter_20261127",
+"lpwarm_20261118",
+"newold_20261129",
+"objshave_20261126",
+"overrun240_20261127",
+"pbls_20261202",
+"refacbal_20261130"
+],
+"open_src": false
+},
+{
+"problem": "supportcase12",
+"cat": "A",
+"typ": "混合",
+"nnz": 2334437,
+"rows": 166781,
+"cols": 799616,
+"nbin": 0,
+"nint": 200,
+"ncont": 799416,
+"tags": [
+"benchmark",
+"benchmark_suitable",
+"aggregations",
+"variable_bound",
+"integer_knapsack",
+"mixed_binary",
+"general_linear"
+],
+"status_miplib": "easy",
+"ours": {
+"t": 600.0,
+"ok": false,
+"status": "time_limit",
+"nodes": 12991,
+"pg": 0.0016460749082904892,
+"dg": 1.0338441364256972e-11,
+"rootgap": 1.033832105329394e-11,
+"first": 8.165256046,
+"root_lp_time": 1.991116973
+},
+"t1": [
+600.0,
+false
+],
+"cand4": [
+600.0,
+false
+],
+"cand1": [
+600.0,
+false
+],
+"highs_loc": null,
+"scip_loc": null,
+"mitt": {
+"copt": [
+198.7,
+true
+],
+"scipco": [
+9173.4,
+false
+],
+"optverse": [
+3368.4,
+false
+],
+"highs": [
+9132.9,
+false
+],
+"scip": [
+9117.7,
+false
+],
+"fscip": [
+9157.0,
+false
+]
+},
+"solu": "opt",
+"known": [
+"components_20261201",
+"cpsatpre_20261202",
+"dlcomp_20261202",
+"heurcont_20261202",
+"heurfp_20261128",
+"hidnet_20261201",
+"holdout_20261123",
+"lsboost_20261202",
+"presize240_20261127"
+],
+"open_src": false
+},
+{
+"problem": "supportcase18",
+"cat": "A",
+"typ": "0-1",
+"nnz": 28920,
+"rows": 240,
+"cols": 13410,
+"nbin": 13410,
+"nint": 0,
+"ncont": 0,
+"tags": [
+"benchmark",
+"binary",
+"benchmark_suitable",
+"set_partitioning",
+"binpacking"
+],
+"status_miplib": "easy",
+"ours": {
+"t": 600.0,
+"ok": false,
+"status": "time_limit",
+"nodes": 487648,
+"pg": 0.058823529411764705,
+"dg": 0.0,
+"rootgap": 0.01694444444444443,
+"first": 2.806340071,
+"root_lp_time": 0.109312569
+},
+"t1": [
+600.0,
+false
+],
+"cand4": [
+600.0,
+false
+],
+"cand1": [
+600.0,
+false
+],
+"highs_loc": [
+600.0,
+false,
+19082
+],
+"scip_loc": [
+600.0,
+false
+],
+"mitt": {
+"copt": [
+5.1,
+true
+],
+"scipco": [
+217.7,
+true
+],
+"optverse": [
+1.3,
+true
+],
+"highs": [
+3412.7,
+false
+],
+"scip": [
+8546.8,
+false
+],
+"fscip": [
+1989.9,
+false
+]
+},
+"solu": "opt",
+"known": [
+"biglp_20261121",
+"cpsatpre_20261202",
+"hidnet_20261201",
+"objtarget_20261119",
+"orbpp_20261121",
+"probrep_20261123",
+"rootpar_20261122",
+"scipslow_20261119",
+"symavg_20261121"
+],
+"open_src": true
+},
+{
+"problem": "supportcase19",
+"cat": "A",
+"typ": "整数",
+"nnz": 4287094,
+"rows": 10713,
+"cols": 1429098,
+"nbin": 1311292,
+"nint": 117806,
+"ncont": 0,
+"tags": [
+"benchmark",
+"benchmark_suitable",
+"variable_bound",
+"set_partitioning",
+"set_covering",
+"general_linear"
+],
+"status_miplib": "easy",
+"ours": {
+"t": 600.0,
+"ok": false,
+"status": "time_limit",
+"nodes": 0,
+"pg": 1.0,
+"dg": 1.0,
+"rootgap": 1.0,
+"first": null,
+"root_lp_time": null
+},
+"t1": [
+600.0,
+false
+],
+"cand4": [
+600.0,
+false
+],
+"cand1": [
+600.0,
+false
+],
+"highs_loc": null,
+"scip_loc": null,
+"mitt": {
+"copt": [
+48.1,
+true
+],
+"scipco": [
+9208.9,
+false
+],
+"optverse": [
+96.2,
+true
+],
+"highs": [
+9121.5,
+false
+],
+"scip": [
+9125.3,
+false
+],
+"fscip": [
+9138.0,
+false
+]
+},
+"solu": "opt",
+"known": [
+"dlcomp_20261202",
+"hidnet_20261201",
+"holdout_20261123",
+"presize240_20261127"
+],
+"open_src": false
+},
+{
+"problem": "supportcase33",
+"cat": "B",
+"typ": "整数",
+"nnz": 211915,
+"rows": 20489,
+"cols": 20203,
+"nbin": 20102,
+"nint": 101,
+"ncont": 0,
+"tags": [
+"benchmark",
+"benchmark_suitable",
+"precedence",
+"variable_bound",
+"set_partitioning",
+"set_packing",
+"cardinality",
+"invariant_knapsack",
+"knapsack",
+"integer_knapsack",
+"general_linear"
+],
+"status_miplib": "easy",
+"ours": {
+"t": 95.1,
+"ok": true,
+"status": "optimal",
+"nodes": 19493,
+"pg": 0.0,
+"dg": 0.0,
+"rootgap": 0.18823529411764772,
+"first": 6.9114766119999995,
+"root_lp_time": 0.080287605
+},
+"t1": [
+351.3,
+true
+],
+"cand4": [
+105.3,
+true
+],
+"cand1": [
+268.8,
+true
+],
+"highs_loc": [
+142.9,
+true,
+1360
+],
+"scip_loc": [
+600.0,
+false
+],
+"mitt": {
+"copt": [
+10.1,
+true
+],
+"scipco": [
+70.9,
+true
+],
+"optverse": [
+29.1,
+true
+],
+"highs": [
+112.7,
+true
+],
+"scip": [
+330.4,
+true
+],
+"fscip": [
+312.7,
+true
+]
+},
+"solu": "opt",
+"known": [
+"ablate_20261118",
+"alldiff_20261201",
+"cand1119_20261117",
+"clqlazy_20261117",
+"clqtheta_20261117",
+"combo2_20261125",
+"combo_20261124",
+"components_20261201",
+"condrev_20261118",
+"cutprobe_20261117",
+"dlcomp_20261202",
+"equiv2pw_20261119",
+"final_20261118",
+"gate2_20261117",
+"gate_20261117",
+"genlazy_20261117",
+"gentop3_20261121",
+"hang_20261117",
+"hidnet_20261201",
+"inc2_20261117",
+"lazyfrac_20261117",
+"lmasync_20261117",
+"lpwarm_20261118",
+"orbpp_20261121",
+"p2inf_20261119",
+"par4_20261126",
+"pcd_20261117",
+"probe8_20261201",
+"remine_20261118",
+"rootgap_20261121",
+"slow2_20261117",
+"slowm_20261119",
+"treeclose_20261114",
+"vbimpl_20261122",
+"vsscip_slow_20261118"
+],
+"open_src": true
+},
+{
+"problem": "supportcase42",
+"cat": "A",
+"typ": "混合",
+"nnz": 435653,
+"rows": 18439,
+"cols": 19466,
+"nbin": 0,
+"nint": 1026,
+"ncont": 18440,
+"tags": [
+"benchmark",
+"benchmark_suitable",
+"precedence",
+"variable_bound",
+"general_linear"
+],
+"status_miplib": "easy",
+"ours": {
+"t": 600.0,
+"ok": false,
+"status": "time_limit",
+"nodes": 4688,
+"pg": 0.03017115971624995,
+"dg": 0.05350066422384049,
+"rootgap": 0.05350066529111727,
+"first": 29.807127474,
+"root_lp_time": 21.475687653
+},
+"t1": [
+600.0,
+false
+],
+"cand4": [
+600.0,
+false
+],
+"cand1": [
+600.0,
+false
+],
+"highs_loc": [
+600.0,
+false,
+4604
+],
+"scip_loc": [
+600.0,
+false
+],
+"mitt": {
+"copt": [
+121.5,
+true
+],
+"scipco": [
+2231.6,
+false
+],
+"optverse": [
+1298.7,
+false
+],
+"highs": [
+6032.9,
+false
+],
+"scip": [
+1239.2,
+false
+],
+"fscip": [
+9116.5,
+false
+]
+},
+"solu": "opt",
+"known": [
+"biglp_20261121",
+"cpsat_20261202",
+"hidnet_20261201",
+"hybrid_20261202",
+"lazyfrac_20261117",
+"lmipticks_20261125",
+"lpgap_20261126",
+"lpiter_20261127",
+"lpwarm_20261118",
+"objtarget_20261119",
+"orbpp_20261121",
+"sepeff_20261120",
+"shelved_20261122",
+"vsscip_slow_20261118"
+],
+"open_src": false
+},
+{
+"problem": "supportcase6",
+"cat": "B",
+"typ": "整数",
+"nnz": 584976,
+"rows": 771,
+"cols": 130052,
+"nbin": 130051,
+"nint": 1,
+"ncont": 0,
+"tags": [
+"benchmark",
+"benchmark_suitable",
+"set_partitioning",
+"cardinality",
+"general_linear"
+],
+"status_miplib": "easy",
+"ours": {
+"t": 231.4,
+"ok": true,
+"status": "optimal",
+"nodes": 0,
+"pg": 4.850733973774112e-12,
+"dg": 4.850733973774112e-12,
+"rootgap": 0.0001624498818657945,
+"first": 58.120577914,
+"root_lp_time": 3.031434045
+},
+"t1": [
+238.1,
+true
+],
+"cand4": [
+193.7,
+true
+],
+"cand1": [
+234.5,
+true
+],
+"highs_loc": null,
+"scip_loc": null,
+"mitt": {
+"copt": [
+32.9,
+true
+],
+"scipco": [
+300.0,
+true
+],
+"optverse": [
+1034.2,
+false
+],
+"highs": [
+9117.7,
+false
+],
+"scip": [
+9115.2,
+false
+],
+"fscip": [
+9153.2,
+false
+]
+},
+"solu": "opt",
+"known": [
+"cpsatab_20261202",
+"cuopt_20261202",
+"hidnet_20261201",
+"holdout_20261123",
+"hybrid_20261202",
+"lcg_20261202",
+"longpre_20261202",
+"pbls_20261202"
+],
+"open_src": true
+},
+{
+"problem": "supportcase7",
+"cat": "B",
+"typ": "混合",
+"nnz": 2845545,
+"rows": 6532,
+"cols": 138844,
+"nbin": 451,
+"nint": 14,
+"ncont": 138379,
+"tags": [
+"benchmark",
+"benchmark_suitable",
+"precedence",
+"variable_bound",
+"invariant_knapsack",
+"mixed_binary"
+],
+"status_miplib": "easy",
+"ours": {
+"t": 271.0,
+"ok": true,
+"status": "optimal",
+"nodes": 3,
+"pg": 5.448632501653077e-09,
+"dg": 5.448632501653077e-09,
+"rootgap": 0.01144123248897358,
+"first": 8.775481296,
+"root_lp_time": 0.771284886
+},
+"t1": [
+218.6,
+true
+],
+"cand4": [
+271.3,
+true
+],
+"cand1": [
+249.3,
+true
+],
+"highs_loc": null,
+"scip_loc": null,
+"mitt": {
+"copt": [
+6.3,
+true
+],
+"scipco": [
+97.5,
+true
+],
+"optverse": [
+29.1,
+true
+],
+"highs": [
+94.9,
+true
+],
+"scip": [
+205.1,
+true
+],
+"fscip": [
+78.5,
+true
+]
+},
+"solu": "opt",
+"known": [
+"cpsat_20261202",
+"cpsatpre_20261202",
+"hidnet_20261201",
+"holdout_20261123",
+"hybrid_20261202",
+"lpprobe_20261126",
+"par4_20261126",
+"par4role_20261127",
+"pregd_20261128",
+"presize240_20261127",
+"rootpar_ph_20261126"
+],
+"open_src": true
+},
+{
+"problem": "thor50dday",
+"cat": "A",
+"typ": "混合",
+"nnz": 212060,
+"rows": 53360,
+"cols": 106261,
+"nbin": 53131,
+"nint": 0,
+"ncont": 53130,
+"tags": [
+"benchmark",
+"decomposition",
+"benchmark_suitable",
+"variable_bound",
+"mixed_binary"
+],
+"status_miplib": "easy",
+"ours": {
+"t": 600.0,
+"ok": false,
+"status": "time_limit",
+"nodes": 6,
+"pg": 0.016713701829505646,
+"dg": 0.1828685948981864,
+"rootgap": 0.18448865250146937,
+"first": 7.462217496,
+"root_lp_time": 0.089069612
+},
+"t1": [
+600.0,
+false
+],
+"cand4": [
+600.0,
+false
+],
+"cand1": [
+600.0,
+false
+],
+"highs_loc": [
+600.0,
+false,
+10
+],
+"scip_loc": [
+600.0,
+false
+],
+"mitt": {
+"copt": [
+164.6,
+true
+],
+"scipco": [
+9129.1,
+false
+],
+"optverse": [
+9119.0,
+false
+],
+"highs": [
+9119.0,
+false
+],
+"scip": [
+9115.2,
+false
+],
+"fscip": [
+9134.2,
+false
+]
+},
+"solu": "opt",
+"known": [
+"biglp_20261121",
+"combo3_20261126",
+"gentop3_20261121",
+"heurfp_20261128",
+"hidnet_20261201",
+"lpwarm_20261118",
+"newold_20261129",
+"objtarget_20261119",
+"orbpp_20261121",
+"overrun240_20261127",
+"overrun_20261202",
+"par4slow_20261119",
+"rootpar_20261122",
+"sepalloc_20261121"
+],
+"open_src": false
+},
+{
+"problem": "traininstance2",
+"cat": "A",
+"typ": "混合",
+"nnz": 41531,
+"rows": 15603,
+"cols": 12890,
+"nbin": 5278,
+"nint": 2602,
+"ncont": 5010,
+"tags": [
+"benchmark",
+"decomposition",
+"benchmark_suitable",
+"aggregations",
+"precedence",
+"variable_bound",
+"set_partitioning",
+"cardinality",
+"invariant_knapsack",
+"mixed_binary",
+"general_linear"
+],
+"status_miplib": "easy",
+"ours": {
+"t": 600.0,
+"ok": false,
+"status": "time_limit",
+"nodes": 191015,
+"pg": 0.023388632036986674,
+"dg": 1.0,
+"rootgap": 1.0,
+"first": 4.604847858,
+"root_lp_time": 0.070268052
+},
+"t1": [
+600.0,
+false
+],
+"cand4": [
+600.0,
+false
+],
+"cand1": [
+600.0,
+false
+],
+"highs_loc": [
+600.0,
+false,
+100540
+],
+"scip_loc": [
+600.0,
+false
+],
+"mitt": {
+"copt": [
+88.6,
+true
+],
+"scipco": [
+9119.0,
+false
+],
+"optverse": [
+808.9,
+false
+],
+"highs": [
+5216.5,
+false
+],
+"scip": [
+9115.2,
+false
+],
+"fscip": [
+9151.9,
+false
+]
+},
+"solu": "opt",
+"known": [
+"components_20261201",
+"cpsatpre_20261202",
+"hidnet_20261201",
+"lmipticks_20261125",
+"objdive_20261121",
+"objtarget_20261119",
+"presize240_20261127",
+"rootpar_20261122",
+"scipslow_20261119",
+"slowm_20261119"
+],
+"open_src": false
+},
+{
+"problem": "traininstance6",
+"cat": "B",
+"typ": "混合",
+"nnz": 32785,
+"rows": 12309,
+"cols": 10218,
+"nbin": 4154,
+"nint": 2056,
+"ncont": 4008,
+"tags": [
+"benchmark",
+"benchmark_suitable",
+"aggregations",
+"precedence",
+"variable_bound",
+"set_partitioning",
+"cardinality",
+"invariant_knapsack",
+"mixed_binary",
+"general_linear"
+],
+"status_miplib": "easy",
+"ours": {
+"t": 162.9,
+"ok": true,
+"status": "optimal",
+"nodes": 132593,
+"pg": 0.0,
+"dg": 0.0,
+"rootgap": 1.0,
+"first": 3.49931732,
+"root_lp_time": 0.008730841
+},
+"t1": [
+600.0,
+false
+],
+"cand4": [
+85.3,
+true
+],
+"cand1": [
+600.0,
+false
+],
+"highs_loc": [
+551.7,
+true,
+230994
+],
+"scip_loc": [
+600.0,
+false
+],
+"mitt": {
+"copt": [
+1.3,
+true
+],
+"scipco": [
+801.3,
+false
+],
+"optverse": [
+41.8,
+true
+],
+"highs": [
+151.9,
+true
+],
+"scip": [
+3670.9,
+false
+],
+"fscip": [
+1770.9,
+false
+]
+},
+"solu": "opt",
+"known": [
+"ablate_20261118",
+"biglp_20261121",
+"cand1113_20261112",
+"cand1119_20261117",
+"combo2_20261125",
+"combo3_20261126",
+"components_20261201",
+"cpsatpre_20261202",
+"cut1t_20261129",
+"featconst_20261118",
+"gate2_20261117",
+"gentop3_20261121",
+"hidnet_20261201",
+"lmipticks_20261125",
+"losses_20261123",
+"lpwarm_20261118",
+"newold_20261129",
+"notsolved_20261122",
+"objstepcut_20261122",
+"orbpp_20261121",
+"presym_20261123",
+"refacbal_20261130",
+"rootgap_20261116",
+"rootpar_20261122",
+"scipslow_20261119",
+"slow2_20261117",
+"slowm_20261119",
+"survey_20261202",
+"ti6_20261124",
+"treegap_20261123",
+"vbimpl_20261122",
+"vsscip_slow_20261118",
+"workcount_20261125",
+"wrong_train6_20261118"
+],
+"open_src": true
+},
+{
+"problem": "trento1",
+"cat": "A",
+"typ": "混合",
+"nnz": 93571,
+"rows": 1265,
+"cols": 7687,
+"nbin": 6415,
+"nint": 0,
+"ncont": 1272,
+"tags": [
+"benchmark",
+"benchmark_suitable",
+"mixed_binary",
+"general_linear"
+],
+"status_miplib": "easy",
+"ours": {
+"t": 600.0,
+"ok": false,
+"status": "time_limit",
+"nodes": 4451,
+"pg": 0.7944052902093767,
+"dg": 0.0012454694274583928,
+"rootgap": 0.0012486664423700536,
+"first": 8.021739278,
+"root_lp_time": 3.81679348
+},
+"t1": [
+600.0,
+false
+],
+"cand4": [
+600.0,
+false
+],
+"cand1": [
+600.0,
+false
+],
+"highs_loc": [
+600.0,
+false,
+1783
+],
+"scip_loc": [
+600.0,
+false
+],
+"mitt": {
+"copt": [
+219.0,
+true
+],
+"scipco": [
+1364.6,
+false
+],
+"optverse": [
+1850.6,
+false
+],
+"highs": [
+1867.1,
+false
+],
+"scip": [
+8520.3,
+false
+],
+"fscip": [
+7640.5,
+false
+]
+},
+"solu": "opt",
+"known": [
+"alns_20261126",
+"biglp_20261121",
+"divebudget_20261127",
+"gentop3_20261121",
+"heurgap2_20261119",
+"heurgap_20261117",
+"hidnet_20261201",
+"objtarget_20261119",
+"orbpp_20261121",
+"rootpar_20261122",
+"scipsym_20261120",
+"sepalloc_20261121"
+],
+"open_src": false
+},
+{
+"problem": "triptim1",
+"cat": "A",
+"typ": "混合",
+"nnz": 515436,
+"rows": 15706,
+"cols": 30055,
+"nbin": 20456,
+"nint": 9592,
+"ncont": 7,
+"tags": [
+"benchmark",
+"benchmark_suitable",
+"aggregations",
+"precedence",
+"variable_bound",
+"set_partitioning",
+"set_packing",
+"set_covering",
+"invariant_knapsack",
+"general_linear"
+],
+"status_miplib": "easy",
+"ours": {
+"t": 600.0,
+"ok": false,
+"status": "time_limit",
+"nodes": 4,
+"pg": 1.0,
+"dg": 5.4661296152334e-07,
+"rootgap": 5.4661296152334e-07,
+"first": null,
+"root_lp_time": 14.997772396
+},
+"t1": [
+195.6,
+true
+],
+"cand4": [
+600.0,
+false
+],
+"cand1": [
+227.6,
+true
+],
+"highs_loc": null,
+"scip_loc": null,
+"mitt": {
+"copt": [
+8.9,
+true
+],
+"scipco": [
+291.1,
+true
+],
+"optverse": [
+43.0,
+true
+],
+"highs": [
+165.8,
+true
+],
+"scip": [
+632.9,
+false
+],
+"fscip": [
+245.6,
+true
+]
+},
+"solu": "opt",
+"known": [
+"alldiff_20261201",
+"hidnet_20261201",
+"holdout_20261123"
+],
+"open_src": true
+},
+{
+"problem": "uccase12",
+"cat": "A",
+"typ": "混合",
+"nnz": 419447,
+"rows": 121161,
+"cols": 62529,
+"nbin": 9072,
+"nint": 0,
+"ncont": 53457,
+"tags": [
+"benchmark",
+"benchmark_suitable",
+"aggregations",
+"precedence",
+"variable_bound",
+"mixed_binary"
+],
+"status_miplib": "easy",
+"ours": {
+"t": 600.0,
+"ok": false,
+"status": "time_limit",
+"nodes": 44397,
+"pg": 3.299957738487017e-11,
+"dg": 2.8056169370233313e-06,
+"rootgap": 3.140580542415979e-06,
+"first": 16.183185472,
+"root_lp_time": 6.139959974
+},
+"t1": [
+600.0,
+false
+],
+"cand4": [
+600.0,
+false
+],
+"cand1": [
+600.0,
+false
+],
+"highs_loc": [
+534.1,
+true,
+6949
+],
+"scip_loc": [
+600.0,
+false
+],
+"mitt": {
+"copt": [
+25.3,
+true
+],
+"scipco": [
+9125.3,
+false
+],
+"optverse": [
+1358.2,
+false
+],
+"highs": [
+459.5,
+true
+],
+"scip": [
+9115.2,
+false
+],
+"fscip": [
+9153.2,
+false
+]
+},
+"solu": "opt",
+"known": [
+"bighighs_20261201",
+"biglp_20261121",
+"cand1113_20261112",
+"cleanup_20261118",
+"final_20261118",
+"gap240_20261126",
+"gate2_20261117",
+"hang_20261117",
+"hidnet_20261201",
+"losses_20261123",
+"lpgap_20261126",
+"lpiter_20261127",
+"lpwarm_20261118",
+"nslp_20261201",
+"objtarget_20261119",
+"orbpp_20261121",
+"ostatic_20261119",
+"probe8_20261201",
+"rootpar_20261122",
+"rootrestart_20261126",
+"scalerace_20261201",
+"scipgate_20261120",
+"scipslow_20261119",
+"shelved_20261122",
+"symavg_20261121",
+"treebound_20261201",
+"treedepth_20261121",
+"vsscip_slow_20261118"
+],
+"open_src": true
+},
+{
+"problem": "uct-subprob",
+"cat": "A",
+"typ": "混合",
+"nnz": 10147,
+"rows": 1973,
+"cols": 2256,
+"nbin": 379,
+"nint": 0,
+"ncont": 1877,
+"tags": [
+"benchmark",
+"benchmark_suitable",
+"aggregations",
+"variable_bound",
+"set_partitioning",
+"set_packing",
+"mixed_binary"
+],
+"status_miplib": "easy",
+"ours": {
+"t": 600.0,
+"ok": false,
+"status": "time_limit",
+"nodes": 184469,
+"pg": 0.01875,
+"dg": 0.06369426751592357,
+"rootgap": 0.14181794451137444,
+"first": 0.562885959,
+"root_lp_time": 0.086237233
+},
+"t1": [
+600.0,
+false
+],
+"cand4": [
+600.0,
+false
+],
+"cand1": [
+600.0,
+false
+],
+"highs_loc": [
+600.0,
+false,
+11064
+],
+"scip_loc": [
+600.0,
+false
+],
+"mitt": {
+"copt": [
+139.2,
+true
+],
+"scipco": [
+2935.4,
+false
+],
+"optverse": [
+211.4,
+true
+],
+"highs": [
+441.8,
+true
+],
+"scip": [
+991.1,
+false
+],
+"fscip": [
+2015.2,
+false
+]
+},
+"solu": "opt",
+"known": [
+"biglp_20261121",
+"hidnet_20261201",
+"objtarget_20261119",
+"orbpp_20261121",
+"par4slow_20261119"
+],
+"open_src": true
+},
+{
+"problem": "unitcal_7",
+"cat": "B",
+"typ": "混合",
+"nnz": 127595,
+"rows": 48939,
+"cols": 25755,
+"nbin": 2856,
+"nint": 0,
+"ncont": 22899,
+"tags": [
+"benchmark",
+"benchmark_suitable",
+"precedence",
+"variable_bound",
+"mixed_binary",
+"general_linear"
+],
+"status_miplib": "easy",
+"ours": {
+"t": 241.0,
+"ok": true,
+"status": "optimal",
+"nodes": 3285,
+"pg": 9.93192781691751e-13,
+"dg": 9.93192781691751e-13,
+"rootgap": 0.002123315496481718,
+"first": 5.404042805,
+"root_lp_time": 1.22725382
+},
+"t1": [
+380.1,
+true
+],
+"cand4": [
+156.2,
+true
+],
+"cand1": [
+340.4,
+true
+],
+"highs_loc": [
+186.2,
+true,
+766
+],
+"scip_loc": [
+495.2,
+true
+],
+"mitt": {
+"copt": [
+32.9,
+true
+],
+"scipco": [
+306.3,
+true
+],
+"optverse": [
+89.9,
+true
+],
+"highs": [
+89.9,
+true
+],
+"scip": [
+532.9,
+true
+],
+"fscip": [
+365.8,
+true
+]
+},
+"solu": "opt",
+"known": [
+"aggrsel_20261121",
+"audit_20261119",
+"biglp_20261121",
+"c2c1t_20261126",
+"cand1113_20261112",
+"cand1114_20261113",
+"cand1117_20261116",
+"cand1119_20261117",
+"cmirgen_20261122",
+"combo2_20261125",
+"combo3_20261126",
+"combo_20261124",
+"cutcoef_20261118",
+"featconst_20261118",
+"fpsym_20261119",
+"fraccut_20261118",
+"fracstart_20261130",
+"gate2_20261117",
+"hang_20261117",
+"heurfp_20261128",
+"hidnet_20261201",
+"inc2_20261117",
+"inhpool_20261121",
+"lazyfrac_20261117",
+"orbpp_20261121",
+"p2inf_20261119",
+"pcd_20261117",
+"slow2_20261117",
+"treeclose_20261114",
+"treegap_20261121",
+"vbimpl_20261122",
+"vsscip_slow_20261118"
+],
+"open_src": true
+},
+{
+"problem": "var-smallemery-m6j6",
+"cat": "A",
+"typ": "混合",
+"nnz": 850621,
+"rows": 13416,
+"cols": 5608,
+"nbin": 5606,
+"nint": 0,
+"ncont": 2,
+"tags": [
+"benchmark",
+"benchmark_suitable",
+"precedence",
+"invariant_knapsack",
+"mixed_binary"
+],
+"status_miplib": "easy",
+"ours": {
+"t": 600.0,
+"ok": false,
+"status": "time_limit",
+"nodes": 55847,
+"pg": 0.009414292256783804,
+"dg": 0.022988770870572033,
+"rootgap": 0.0382531730885662,
+"first": 13.087581158,
+"root_lp_time": 0.71157164
+},
+"t1": [
+600.0,
+false
+],
+"cand4": [
+600.0,
+false
+],
+"cand1": [
+600.0,
+false
+],
+"highs_loc": null,
+"scip_loc": null,
+"mitt": {
+"copt": [
+451.9,
+true
+],
+"scipco": [
+4167.1,
+false
+],
+"optverse": [
+1143.0,
+false
+],
+"highs": [
+931.6,
+false
+],
+"scip": [
+5778.5,
+false
+],
+"fscip": [
+9157.0,
+false
+]
+},
+"solu": "opt",
+"known": [
+"hidnet_20261201",
+"holdout_20261123"
+],
+"open_src": false
+},
+{
+"problem": "wachplan",
+"cat": "A",
+"typ": "整数",
+"nnz": 89361,
+"rows": 1553,
+"cols": 3361,
+"nbin": 3360,
+"nint": 1,
+"ncont": 0,
+"tags": [
+"benchmark",
+"benchmark_suitable",
+"variable_bound",
+"set_partitioning",
+"set_packing",
+"set_covering",
+"invariant_knapsack",
+"mixed_binary",
+"general_linear"
+],
+"status_miplib": "easy",
+"ours": {
+"t": 600.0,
+"ok": false,
+"status": "time_limit",
+"nodes": 128011,
+"pg": 0.0,
+"dg": 0.1111111111111111,
+"rootgap": 0.1111111111111111,
+"first": 3.542271125,
+"root_lp_time": 0.129517204
+},
+"t1": [
+600.0,
+false
+],
+"cand4": [
+192.6,
+true
+],
+"cand1": [
+600.0,
+false
+],
+"highs_loc": [
+600.0,
+false,
+58599
+],
+"scip_loc": [
+600.0,
+false
+],
+"mitt": {
+"copt": [
+117.7,
+true
+],
+"scipco": [
+1640.5,
+false
+],
+"optverse": [
+72.2,
+true
+],
+"highs": [
+117.7,
+true
+],
+"scip": [
+2303.8,
+false
+],
+"fscip": [
+1978.5,
+false
+]
+},
+"solu": "opt",
+"known": [
+"alldiff_20261201",
+"biglp_20261121",
+"cand1113_20261112",
+"candabl_20261202",
+"combo2_20261125",
+"cpsatab_20261202",
+"cpsatpre_20261202",
+"final_20261118",
+"gap240_20261126",
+"gentop3_20261121",
+"hidnet_20261201",
+"hybrid_20261202",
+"lpiter_20261127",
+"orbpp_20261121",
+"pbls_20261202",
+"refacbal_20261130",
+"reg4t_20261202",
+"regv019_20261119",
+"rootgap_20261121",
+"scipslow_20261119",
+"symavg_20261121"
+],
+"open_src": true
+}
+]

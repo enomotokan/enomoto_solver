@@ -457,6 +457,11 @@ pub(super) struct XoOptions<'a> {
     /// 内点法を飛ばして使う点 `(x (全列), y, 内点法の時間)`。境界にある列を固定した小さな問題で、元の問題の内点法の
     /// 点からクロスオーバーを続けるときに使う ([`fix_and_resolve`])。
     pub given_point: Option<(&'a [f64], &'a [f64], f64)>,
+    /// 基底の足りない列を、スラックで埋める前に被約費用 |s_j| の小さい列から試して埋める (足りない数のこの倍まで試す。
+    /// `ENOMOTO_T_XO_FILL_BY_S` と同じで、大きい方を使う。0 で使わない)。試作 `ENOMOTO_MIP_ROOTLP_PRESOLVE=d` が使う: 主双対の
+    /// 最適な点は退化していて境界の内側の列が少なく (neos-873061 で 184 本 / 93292 行)、スラックで埋めると双対実行不能が残り
+    /// 仕上げの単体法に 95 秒以上かかった (埋めると 0.24 秒)
+    pub fill_by_s: usize,
     /// 真なら押し出し (主の押し出し・基底の選択・Megiddo 式の押し出し) で作った基底と、その基底解 (頂点) を
     /// [`XO_VERTEX`] に残して、仕上げの単体法を走らせずに `None` を返す (分枝限定法のヒューリスティクス用)。
     /// この基底は主実行可能な頂点を与えるが、**双対実行可能とは限らない** (最適基底ではない)。
@@ -466,9 +471,83 @@ pub(super) struct XoOptions<'a> {
     pub ipm_point_only: bool,
 }
 
+/// 試作 `ENOMOTO_XO_INTFIRST` (既定では使わない、analysis/deep_triptim1_20261203 の 7 節): MIP の整数列の印 (構造の列の数の長さ)。
+/// MIP の求解が根の LP の前に置き ([`set_xo_int_hint`])、クロスオーバーは構造の列の数が合うときだけ使う ([`xo_int_hint`])。
+/// どのスレッドで内点法 + クロスオーバーを解いても同じに効くよう、スレッドごとでなくプロセスで 1 つ持つ (順の決め方にだけ使い、
+/// 合わない問題には使わないので、ほかの問題の LP に紛れても正しさは変わらない)
+static XO_INT_HINT: std::sync::RwLock<Option<std::sync::Arc<Vec<bool>>>> = std::sync::RwLock::new(None);
+
+/// [`XO_INT_HINT`] を置く (`None` で消す)。
+pub(crate) fn set_xo_int_hint(h: Option<std::sync::Arc<Vec<bool>>>) {
+    if let Ok(mut g) = XO_INT_HINT.write() {
+        *g = h;
+    }
+}
+
+/// 試作 `ENOMOTO_XO_INTFIRST` が有効で、置いた印の長さが構造の列の数 `n_orig` と合えば、その印。
+fn xo_int_hint(n_orig: usize) -> Option<std::sync::Arc<Vec<bool>>> {
+    if env_str!("ENOMOTO_XO_INTFIRST").is_none() {
+        return None;
+    }
+    XO_INT_HINT.read().ok()?.as_ref().filter(|h| h.len() == n_orig).cloned()
+}
+
 thread_local! {
     /// `vertex_only` で止めたときの (基底 (列番号、長さ m), 基底解 (全列。主実行可能でなければ `None`))。
     static XO_VERTEX: std::cell::RefCell<Option<(Vec<usize>, Option<Vec<f64>>)>> = const { std::cell::RefCell::new(None) };
+}
+
+/// 試作 `ENOMOTO_XO_PUSH_RACE` (既定オフ、analysis/ipmprof_20261204 の 8 節): 押し出しを始めたことを、同時に二段解法を一から解く側
+/// ([`super::solve_ipm_crossover_engine`]) に知らせる合図。状態は 0 (待ち)・1 (押し出しを始めた)・2 (クロスオーバーが終わった)。
+pub(super) struct PushSignal {
+    state: std::sync::Mutex<u8>,
+    cv: std::sync::Condvar,
+}
+
+impl PushSignal {
+    pub(super) fn new() -> Self {
+        PushSignal { state: std::sync::Mutex::new(0), cv: std::sync::Condvar::new() }
+    }
+    /// 状態を `s` に進める (戻さない)。
+    pub(super) fn set(&self, s: u8) {
+        let mut g = self.state.lock().unwrap();
+        if *g < s {
+            *g = s;
+        }
+        self.cv.notify_all();
+    }
+    /// 状態が 0 でなくなるまで待って、その状態を返す。
+    pub(super) fn wait(&self) -> u8 {
+        let mut g = self.state.lock().unwrap();
+        while *g == 0 {
+            g = self.cv.wait(g).unwrap();
+        }
+        *g
+    }
+}
+
+thread_local! {
+    /// [`PushSignal`] (置かれていれば、このスレッドのクロスオーバーは二段解法と同時に解いている扱い)。
+    pub(super) static PUSH_SIGNAL: std::cell::RefCell<Option<std::sync::Arc<PushSignal>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// 二段解法と同時に解いているか: 共有の下界がある (`RootSolver::Auto`・MIP の根の同時実行・G5SEQ) か、
+/// 試作 `ENOMOTO_XO_PUSH_RACE` で押し出しの間に二段解法を一から走らせているか。同時に解いているなら、押し出しと修復に
+/// 時間の上限をかけない (止まらないことは、同時に走る二段解法が受け持つ)。
+fn race_like() -> bool {
+    crate::cancel::bound().is_some() || PUSH_SIGNAL.with(|p| p.borrow().is_some())
+}
+
+/// 試作 `ENOMOTO_XO_PUSH_RACE` (既定オフ): [`super::solve_ipm_crossover_engine`] が、押し出しを始めた時点から二段解法を一から同時に解き、
+/// 先に結論を出した側を採る (押し出しと修復に時間の上限をかけない。MIP の根の同時実行と同じ扱い)。
+pub(super) fn push_race_on() -> bool {
+    env_str!("ENOMOTO_XO_PUSH_RACE").is_some_and(|v| v != "0")
+}
+
+/// 試作 `ENOMOTO_XO_PUSH_FINISH` (既定オフ、analysis/ipmprof_20261204 の 8 節): 押し出しが時間切れで超基底を多く残しても
+/// クロスオーバーを諦めず (二段解法を一から解かず)、残りを近い方の境界に置いた基底から修復・仕上げに進む。
+pub(super) fn push_finish_on() -> bool {
+    env_str!("ENOMOTO_XO_PUSH_FINISH").is_some_and(|v| v != "0")
 }
 
 thread_local! {
@@ -673,6 +752,8 @@ pub(crate) struct InteriorResult {
     pub vertex: Option<(Vec<usize>, Option<Vec<f64>>)>,
     /// 費用つきのときの内点法の双対 (標準形の行、近似)。試作 `ENOMOTO_MIP_FIXMORE` の `u` (src/mip/fixmore.rs) が使う。
     pub y: Option<Vec<f64>>,
+    /// 費用 0 のときの内点法の双対 (標準形の行、近似)。試作 `ENOMOTO_MIP_HO4_ACFIX` の `d` (src/mip/heur_ipm.rs) が使う。
+    pub y0: Option<Vec<f64>>,
 }
 
 /// `std` を内点法で解き (`zero_cost` なら費用 0、つまり実行可能領域の中心付近の点)、`want_vertex` なら
@@ -705,7 +786,8 @@ pub(crate) fn interior_point(std: &StdForm, zero_cost: bool, want_vertex: bool) 
     }
     // 試作 `ENOMOTO_MIP_FIXMORE` の `u` (src/mip/fixmore.rs): 費用つきの点の双対 (行は標準形のまま。固定列を除いても行は同じ)
     let y = (!zero_cost && ipm.y.len() == std.n_rows).then(|| ipm.y.clone());
-    Some(InteriorResult { x, vertex, y })
+    let y0 = (zero_cost && ipm.y.len() == std.n_rows).then(|| ipm.y.clone());
+    Some(InteriorResult { x, vertex, y, y0 })
 }
 
 /// 費用 0 の実行可能性問題を内点法で解く (`y = 0` が双対実行可能なので、結論は「実行可能」か「双対の発散
@@ -826,7 +908,7 @@ fn set_cleanup_hint(nb_status: &[Option<NbStatus>], which: u8) {
     super::slope_intercept_dual::set_warm_nb(Some(hint));
 }
 
-/// 試作 `ENOMOTO_XO_MIP_CLEANUP_HINT=1` を効かせる LP の大きさか (列 (スラックを含む) + 非零の数が
+/// `ENOMOTO_XO_MIP_CLEANUP_HINT` (既定 1) を効かせる LP の大きさか (列 (スラックを含む) + 非零の数が
 /// `ENOMOTO_T_XO_MIP_CLEANUP_HINT_MIN_SIZE` (既定 50000、0 で大きさによらず) 以上)。小さい LP (mc11: 約 1.1 万) では仕上げは
 /// 向きがなくても数十ミリ秒で、向きを渡すと最適な頂点が変わるだけ (mc11 では根のカットの道が下界 11616 の遅い道に固まり、
 /// 4 スレッド・60 秒で 3 回とも 40 秒以上か時間切れ。analysis/ipmx_harm_20261106.md)。効く例 (physiciansched6-2・chromaticindex512-7・
@@ -850,6 +932,11 @@ pub(super) fn solve_ipm_crossover_with(std: &StdForm, xo: &XoOptions) -> Option<
     let mut st = Stats::default();
 
     // ---- 1. 内点法 (固定列 lb == ub を除いた問題) ----
+    // 試作 `ENOMOTO_MIP_MEMGUARD_PRE` の `y` ([`crate::memguard::room_for`]): 縮めた問題を作る前。大きさは縮めた行列 (CSR: 非零ごとに番号 8 B・値 8 B、
+    // 行の先頭 8 B) と列ごとの配列 6 本 (b・l・u・c・自由な列の番号と目的)
+    if !crate::memguard::room_for("reduce_fixed", 16 * std.rows.nnz() as u64 + 8 * m as u64 + 48 * n as u64) {
+        return None;
+    }
     let Reduced { free_cols, a: a_j, b: b_j, l: l_j, u: u_j } = reduce_fixed(std);
     let mut c_j: Vec<f64> = free_cols.iter().map(|&j| std.c[j]).collect();
     // 試験用 (`ENOMOTO_T_IPM_COST_PERTURB=δ`、0 でしない): 内点法だけを費用を微小にずらした問題で解く (双対退化を崩して
@@ -898,10 +985,10 @@ pub(super) fn solve_ipm_crossover_with(std: &StdForm, xo: &XoOptions) -> Option<
     // (`ENOMOTO_T_XO_BOUND_GAP`、既定 1e-6 は第 11 回の比較で決めた。0 で使わない)。
     // 費用をずらしたとき (`ENOMOTO_T_IPM_COST_PERTURB`) は元の費用の下界と比べられないので使わない。
     let bound_gap = if cost_perturb > 0.0 { 0.0 } else { tunable!("ENOMOTO_T_XO_BOUND_GAP", 1e-6f64, f64) };
-    // 試作 `ENOMOTO_XO_NO_BOUND_STOP_ZERO_COST=1` (既定では使わない。analysis/rootlp_ipm_fail_20261105.md): 費用がすべて 0 の問題では
+    // `ENOMOTO_XO_NO_BOUND_STOP_ZERO_COST` (既定 1、2026-11-22 から。`=0` で以前の形。analysis/rootlp_ipm_fail_20261105.md・analysis/shelved_20261122): 費用がすべて 0 の問題では
     // 共有の下界で内点法を止めない。目的値と下界がどちらも 0 で差が常に 0 になり、主残差が許容の 1e4 倍以内に入った途端に止まる
     // (cryptanalysiskb128n5obj16 の根の LP: 4 反復目、主残差が許容の 728 倍で止まり、頂点の主実行不能 16,419、仕上げ 9 万反復超)。
-    let bound_gap = if bound_gap > 0.0 && env_str!("ENOMOTO_XO_NO_BOUND_STOP_ZERO_COST").is_some_and(|v| v != "0") && c_j.iter().all(|&v| v == 0.0) { 0.0 } else { bound_gap };
+    let bound_gap = if bound_gap > 0.0 && env_def!("ENOMOTO_XO_NO_BOUND_STOP_ZERO_COST", "1").is_some() && c_j.iter().all(|&v| v == 0.0) { 0.0 } else { bound_gap };
     let shared = crate::cancel::bound().filter(|sb| bound_gap > 0.0 && sb.n_total == std.n_total && sb.n_rows == std.n_rows);
     let fixed_obj: f64 = (0..std.n_total).filter(|&j| !(std.lb[j] < std.ub[j])).map(|j| std.c[j] * std.lb[j]).sum();
     let lb_fn = move || shared.as_ref().map_or(f64::NEG_INFINITY, |sb| sb.get() - fixed_obj);
@@ -917,6 +1004,12 @@ pub(super) fn solve_ipm_crossover_with(std: &StdForm, xo: &XoOptions) -> Option<
     let ipm_pc_requested = pc_setting != 0;
     let ipm_pc = if a_j.compute_nnz() >= pc_min_nnz { pc_setting } else { 0 };
     let pc = (ipm_pc != 0 && xo.given_point.is_none()).then(|| ipm_prescaled(&a_j, &b_j, &c_j, &l_j, &u_j, ipm_pc));
+    crate::memguard::trace("crossover: reduced problem built, IPM start");
+    // 試作 `ENOMOTO_MIP_MEMGUARD_PRE` の `y`: 内点法 (boxed の solve_box_lp_scaled) に入る前。大きさは転置した行列 (非零ごとに 16 B、列の先頭 8 B) と、
+    // 内点法が作る長さ 行 + 列 の f64 の配列 37 本 (solve_box_lp_scaled の中で作る配列の数)
+    if !crate::memguard::room_for("IPM", 16 * a_j.compute_nnz() as u64 + 8 * a_j.ncols() as u64 + 37 * 8 * (a_j.nrows() + a_j.ncols()) as u64) {
+        return None;
+    }
     crate::phase_timing::mark("xo_ipm_start");
     let mut ipm = if let Some((gx, gy, _)) = xo.given_point {
         BoxIpmResult {
@@ -1008,11 +1101,11 @@ pub(super) fn solve_ipm_crossover_with(std: &StdForm, xo: &XoOptions) -> Option<
             solve_box_lp_warm(&a_j, &b_j, &c_j, &l_j, &u_j, max_iters, Some(&warm))
         }
     };
-    // 試作 `ENOMOTO_XO_IPM_RETRY_PC=k` (既定 0 = しない。analysis/rootlp_ipm_fail_20261105.md): そろえずに解いた内点法が受理できる点に
+    // `ENOMOTO_XO_IPM_RETRY_PC=k` (既定 3、2026-11-22 から。`=0` でしない。analysis/rootlp_ipm_fail_20261105.md・analysis/shelved_20261122): そろえずに解いた内点法が受理できる点に
     // 達しなければ、行・列をそろえた問題 ([`ipm_prescaled`] の `mode` = k) で一度だけ解き直す。mas74 (MIP の根の LP) は上限 6.4e6 の
     // 列があり、そろえない内点法は相補性 1e-60 でもギャップ 0.25 のまま 172 反復で破綻したが、k = 2・3 なら数ミリ秒で収束した。
     crate::interior_point::boxed::clear_prebuilt_kkt();
-    let retry_pc = if xo.given_point.is_none() && pc.is_none() && pdlp_mode == 0 && cost_perturb == 0.0 { tunable!("ENOMOTO_XO_IPM_RETRY_PC", 0u8, u8) } else { 0 };
+    let retry_pc = if xo.given_point.is_none() && pc.is_none() && pdlp_mode == 0 && cost_perturb == 0.0 { tunable!("ENOMOTO_XO_IPM_RETRY_PC", 3u8, u8) } else { 0 };
     if retry_pc != 0 && !crate::cancel::is_cancelled() && !(xo.dual_feasible_known && ipm.status == Status::Infeasible) {
         let acc_gap = tunable!("ENOMOTO_T_XO_ACCEPT_GAP_REL", prm::IPM_ACCEPT_GAP_REL, f64);
         let ok = ipm.rel_res.0.max(ipm.rel_res.1) <= prm::IPM_ACCEPT_REL && ipm.rel_res.2 <= acc_gap;
@@ -1083,6 +1176,12 @@ pub(super) fn solve_ipm_crossover_with(std: &StdForm, xo: &XoOptions) -> Option<
     st.ipm_iters = ipm.iters;
     crate::phase_timing::record("xo_ipm_iters", ipm.iters as f64);
     if crate::cancel::is_cancelled() {
+        return None;
+    }
+    // 試作 `ENOMOTO_MIP_MEMGUARD_PRE` の `b`・`x` ([`crate::memguard::room_for_lp`]): 根の LP の同時実行の内点法側では、クロスオーバーの前に
+    // 今の使用量と LP の写し 1 つ分を上限と比べ、越えるならやめる (二段解法だけで続く)
+    crate::memguard::trace("IPM end, crossover start");
+    if !crate::memguard::room_for_lp(std.n_rows, std.n_total, std.rows.nnz()) {
         return None;
     }
     crate::phase_timing::mark("ipm_end");
@@ -1972,6 +2071,18 @@ pub(super) fn solve_ipm_crossover_with(std: &StdForm, xo: &XoOptions) -> Option<
         t0.extend(t1);
         cand_b = t0;
     }
+    // 試作 `ENOMOTO_XO_INTFIRST` ([`xo_int_hint`]): 基底の候補 B・D の中で、連続の列 (スラックを含む) を前に、整数の列を後ろに
+    // (段の中の並びはそのまま)。整数の列が基底に入りにくくなり、基底に選ばれなかった整数の列は境界へ押し出される (下の押し出しの順)
+    let int_hint = xo_int_hint(n_orig);
+    if let Some(h) = &int_hint {
+        let is_int = |j: usize| j < n_orig && h[j];
+        let (mut c0, c1): (Vec<usize>, Vec<usize>) = cand_b.iter().partition(|&&j| !is_int(j));
+        c0.extend(c1);
+        cand_b = c0;
+        let (mut d0, d1): (Vec<usize>, Vec<usize>) = cand_d.iter().partition(|&&j| !is_int(j));
+        d0.extend(d1);
+        cand_d = d0;
+    }
     // 基底の候補 B の列と行の二部マッチングから、B をブロック上三角に並べる順 (各列の非零の行にマッチした列を先に。強連結成分は
     // 1 かたまり) と、優先するピボット行 (マッチした行) を作る。三角の部分では消去もフィルも起きない。従来の順 (非零の少ない順)
     // で消去の手間が予算を超えたときだけ、この順で選び直す (下の `ENOMOTO_T_XO_LI_ELIM_BUDGET`)。
@@ -2102,7 +2213,7 @@ pub(super) fn solve_ipm_crossover_with(std: &StdForm, xo: &XoOptions) -> Option<
     // 試験用 (`ENOMOTO_T_XO_FILL_BY_S=K`): 足りない列を、スラックで埋める前に、内点法の被約費用 |s_j| の小さい列
     // (スラックを含む) から試して埋める (足りない数の K 倍まで試す)。スラックを基底に入れるとその行の双対が 0 に
     // 固定され、内点法の y から離れて双対実行不能が増える (ken-18・pds-20)。
-    let fill_k = tunable!("ENOMOTO_T_XO_FILL_BY_S", 0usize, usize);
+    let fill_k = tunable!("ENOMOTO_T_XO_FILL_BY_S", 0usize, usize).max(xo.fill_by_s);
     if fill_k > 0 && !sel.full() {
         let missing = m - sel.chosen.len();
         let mut cand_s: Vec<usize> = (0..n).filter(|&j| !sel.is_chosen[j] && std.lb[j] < std.ub[j]).collect();
@@ -2211,6 +2322,12 @@ pub(super) fn solve_ipm_crossover_with(std: &StdForm, xo: &XoOptions) -> Option<
         4 => leftover.sort_by(|&a, &b| li_score(a).total_cmp(&li_score(b))),
         _ => {}
     }
+    // 試作 `ENOMOTO_XO_INTFIRST`: 整数の列を先に押し出す (それぞれの中の順は上のまま)
+    if let Some(h) = &int_hint {
+        let (mut a, b): (Vec<usize>, Vec<usize>) = leftover.iter().partition(|&&j| j < n_orig && h[j]);
+        a.extend(b);
+        leftover = a;
+    }
     crate::phase_timing::record("xo_leftover", leftover.len() as f64);
     if debug {
         eprintln!("CROSSOVER leftover superbasics={} (|B|-m after primal push={})", leftover.len(), st.basic_after_push as i64 - m as i64);
@@ -2223,7 +2340,13 @@ pub(super) fn solve_ipm_crossover_with(std: &StdForm, xo: &XoOptions) -> Option<
         // 上限をかけない (`ENOMOTO_T_XO_MEGIDDO_TIME_FACTOR_RACE`、既定 0 = 上限なし。頂点の修復の上限と同じ考え方)。
         // neos-5251015 (auto 16 スレッド): 内点法 9 秒の後の超基底 9.3 万本の押し出しに 123 秒かかり、上限 19 秒で諦めると
         // 二段解法も解けず結論なし。上限なしなら 134 秒で最適 (HiGHS 376 秒)。
-        let in_race = crate::cancel::bound().is_some();
+        let in_race = race_like();
+        // 試作 `ENOMOTO_XO_PUSH_RACE`: 押し出しを始めたことを、同時に二段解法を一から解く側に知らせる
+        PUSH_SIGNAL.with(|p| {
+            if let Some(sg) = p.borrow().as_ref() {
+                sg.set(1);
+            }
+        });
         let mfac = if in_race {
             tunable!("ENOMOTO_T_XO_MEGIDDO_TIME_FACTOR_RACE", 0.0f64, f64)
         } else {
@@ -2263,13 +2386,17 @@ pub(super) fn solve_ipm_crossover_with(std: &StdForm, xo: &XoOptions) -> Option<
         // (`ENOMOTO_T_XO_MEGIDDO_GIVEUP`、既定 100、0 で諦めない)。境界に置いた列が基底解を大きく動かし (ex10 を双対化せずに
         // 解いたとき: 残り 330 本で主実行不能 3.3 万)、そこからの修復・仕上げは二段解法を一から解くより遅い (600 秒で終わらない)。
         let giveup = tunable!("ENOMOTO_T_XO_MEGIDDO_GIVEUP", 100usize, usize);
-        if giveup > 0 && ms.timed_out >= giveup {
+        if giveup > 0 && ms.timed_out >= giveup && !push_finish_on() {
             crate::phase_timing::record("xo_megiddo_timed_out", ms.timed_out as f64);
             XO_GAVE_UP.with(|g| g.set(true));
             if debug {
                 eprintln!("CROSSOVER megiddo: {} superbasics left at the deadline; giving up the crossover", ms.timed_out);
             }
             return None;
+        }
+        if ms.timed_out > 0 {
+            // 試作 `ENOMOTO_XO_PUSH_FINISH` で諦めずに仕上げに進んだ (または諦める本数に届かなかった) 時間切れの本数
+            crate::phase_timing::record("xo_megiddo_timed_out_kept", ms.timed_out as f64);
         }
         if debug {
             eprintln!(
@@ -2319,7 +2446,7 @@ pub(super) fn solve_ipm_crossover_with(std: &StdForm, xo: &XoOptions) -> Option<
     // 頂点から仕上げて主単体法が発散していた。
     if let (Some(yi), true) = (&y_ipm, super::slope_intercept_dual::duals_requested() && env_str!("ENOMOTO_XO_MIP_REPAIR").is_some_and(|v| v != "0")) {
         if tunable!("ENOMOTO_T_XO_REPAIR", 1u8, u8) != 0 && vertex_solution(std, &basis_pos, &nb_status, &lu).is_none() {
-            let rfac = if crate::cancel::bound().is_some() {
+            let rfac = if race_like() {
                 tunable!("ENOMOTO_T_XO_REPAIR_TIME_FACTOR_RACE", 0.0f64, f64)
             } else {
                 tunable!("ENOMOTO_T_XO_REPAIR_TIME_FACTOR", 2.0f64, f64)
@@ -2343,7 +2470,7 @@ pub(super) fn solve_ipm_crossover_with(std: &StdForm, xo: &XoOptions) -> Option<
             // 先に結論を出すので上限は要らない。打ち切ると修復した基底からの仕上げに進み、修復を続けるより遅いことがある
             // (irish-electricity、auto 16 スレッド: 修復 16.6 秒が上限 約 15 秒を超え、仕上げ 150 秒超で二段解法に負けた。
             // 上限なしなら 29 秒)。同時実行での倍率は `ENOMOTO_T_XO_REPAIR_TIME_FACTOR_RACE` (既定 0 = 上限なし)。
-            let rfac = if crate::cancel::bound().is_some() {
+            let rfac = if race_like() {
                 tunable!("ENOMOTO_T_XO_REPAIR_TIME_FACTOR_RACE", 0.0f64, f64)
             } else {
                 tunable!("ENOMOTO_T_XO_REPAIR_TIME_FACTOR", 2.0f64, f64)
@@ -2601,7 +2728,7 @@ pub(super) fn solve_ipm_crossover_with(std: &StdForm, xo: &XoOptions) -> Option<
                 rb
             }
             None => {
-                // 試作 `ENOMOTO_XO_MIP_CLEANUP_HINT=1` (既定では使わない。analysis/rootlp_ipm_fail_20261105.md): 双対の記録が要求されている
+                // `ENOMOTO_XO_MIP_CLEANUP_HINT` (既定 1、2026-11-22 から。`=0` で以前の形。analysis/rootlp_ipm_fail_20261105.md・analysis/shelved_20261122): 双対の記録が要求されている
                 // とき (MIP の根の LP の競争・解き直し) に限って、仕上げにも非基底の向きを渡す (`ENOMOTO_T_XO_CLEANUP_HINT` のビット 2 と
                 // 同じ。LP 単独 (irish-electricity) では仕上げが遅くなったので、MIP の根の LP だけに絞る)。向きなしでは押し出しで得た主・双対
                 // 実行可能な基底からでも非基底の列を被約費用の符号で置き直し、主実行不能 1.7 万〜3.3 万本から解き直していた
@@ -2609,7 +2736,7 @@ pub(super) fn solve_ipm_crossover_with(std: &StdForm, xo: &XoOptions) -> Option<
                 if XO_NO_CLEANUP_HINT.with(|f| f.get()) {
                     // 尺度をそろえた写しで解いていて係数の幅が極端に大きい (`ENOMOTO_XO_MIP_SCALE`): 仕上げに向きを渡さない
                     // (momentum1: 渡すと仕上げが 1.5 → 15.5 秒)
-                } else if outer && env_str!("ENOMOTO_XO_MIP_CLEANUP_HINT").is_some_and(|v| v != "0") && mip_cleanup_hint_size_ok(std) {
+                } else if outer && env_def!("ENOMOTO_XO_MIP_CLEANUP_HINT", "1").is_some() && mip_cleanup_hint_size_ok(std) {
                     set_cleanup_hint(&nb_status, 0);
                 } else {
                     set_cleanup_hint(&nb_status, 2);
@@ -3399,6 +3526,18 @@ struct MegiddoResult {
     timed_out: usize,
 }
 
+/// 試作 `ENOMOTO_XO_BUMP_LU_RATIO` (analysis/scipsym_20261120/ 12 節、既定では使わない): クロスオーバーの Megiddo の押し出し (主・双対) の
+/// 基底の核で、eta の fill の上限を双対単体法と同じく `FT_BUMP_LU_RATIO · nnz(LU)` まで広げる (値は双対単体法の
+/// `ENOMOTO_T_FT_BUMP_LU_RATIO` を共有)。密な基底 (cod105) では従来の `64 m` に更新 5 回ごとに当たり、押し出しの大半が再分解になる。
+fn xo_kernel(m: usize, ft: usize) -> BasisKernel {
+    let k = BasisKernel::new(m, ft);
+    if env_str!("ENOMOTO_XO_BUMP_LU_RATIO").is_some_and(|v| v != "0") {
+        k.with_bump_lu_ratio(tunable!("ENOMOTO_T_FT_BUMP_LU_RATIO", crate::params::slope_intercept_dual::FT_BUMP_LU_RATIO, f64))
+    } else {
+        k
+    }
+}
+
 /// Megiddo (1991) 式の超基底変数の押し出し。
 ///
 /// 正則な基底 `B` (`basis`/`basis_pos`、分解 `lu`) と、基底に選ばれず境界から離れたまま残った
@@ -3492,7 +3631,7 @@ fn megiddo_push(
     let ft_hi = if ft_adapt > 1.0 { ((ft_max as f64 * ft_adapt) as usize).min(ft_max_updates(m)).max(ft_max) } else { ft_max };
     // 直近の再分解の時間と、その時点の求解の累計時間。
     let (mut last_refac, mut solve_mark) = (0.0f64, 0.0f64);
-    let mut kernel = BasisKernel::new(m, ft_hi);
+    let mut kernel = xo_kernel(m, ft_hi);
     let mut d = vec![0.0; m];
     let mut rho = vec![0.0; m];
     let mut nz: Vec<usize> = Vec::new();
@@ -3654,7 +3793,7 @@ fn megiddo_push(
                         Some(f) => f,
                         None => return None,
                     };
-                    kernel = BasisKernel::new(m, ft_hi);
+                    kernel = xo_kernel(m, ft_hi);
                     let xs_ref = &xs;
                     let sv = |jj: usize| xs_ref[sup_idx[jj]];
                     recompute_xb(&lu, basis_pos, nb_status, &is_sup, &sv, &mut xb);
@@ -3747,7 +3886,7 @@ fn megiddo_push(
                         }
                         None => return None,
                     };
-                    kernel = BasisKernel::new(m, ft_hi);
+                    kernel = xo_kernel(m, ft_hi);
                     let xs_ref = &xs;
                     let sv = |jj: usize| xs_ref[sup_idx[jj]];
                     recompute_xb(&lu, basis_pos, nb_status, &is_sup, &sv, &mut xb);
@@ -3861,7 +4000,7 @@ fn megiddo_dual_push(
         5 => cand.sort_by_key(|&j| std::cmp::Reverse(col(std, j).len())),
         _ => {}
     }
-    let mut kernel = BasisKernel::new(m, ft_max);
+    let mut kernel = xo_kernel(m, ft_max);
     let mut rho = vec![0.0; m];
     let mut nzr: Vec<usize> = Vec::new();
     let mut alpha = vec![0.0; n];
@@ -4075,7 +4214,7 @@ fn megiddo_dual_push(
                                     factorize_basis(std, basis_pos, None)?
                                 }
                             };
-                            kernel = BasisKernel::new(m, ft_max);
+                            kernel = xo_kernel(m, ft_max);
                             prof_u[1] += tu.elapsed().as_secs_f64();
                             let tu = Instant::now();
                             compute_s(y, &mut s);
@@ -4239,7 +4378,7 @@ fn megiddo_dual_push(
                                 factorize_basis(std, basis_pos, None)?
                             }
                         };
-                        kernel = BasisKernel::new(m, ft_max);
+                        kernel = xo_kernel(m, ft_max);
                         prof_u[1] += tu.elapsed().as_secs_f64();
                         let tu = Instant::now();
                         // 増分の誤差を消す。

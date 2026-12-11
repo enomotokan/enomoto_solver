@@ -1,0 +1,151 @@
+diff --git a/src/simplex.rs b/src/simplex.rs
+index 893aafb17..4be6dafa9 100644
+--- a/src/simplex.rs
++++ b/src/simplex.rs
+@@ -837,13 +837,32 @@ fn cost_perturb_base(std: &StdForm) -> f64 {
+ 
+ /// 列番号 `j` の splitmix64 風ハッシュから作る [0, 1) の擬似乱数 (費用摂動・費用シフトの列ごとの揺らぎ)。
+ fn perturb_random(j: usize) -> f64 {
+-    let mut h = (j as u64).wrapping_add(0x9E37_79B9_7F4A_7C15);
++    // 試作 `ENOMOTO_SIMPLEX_REPERTURB` の摂動の入れ直し (`PERTURB_SALT`、既定 0 で従来と同じ値)
++    let salt = PERTURB_SALT.with(|s| s.get());
++    let mut h = (j as u64).wrapping_add(0x9E37_79B9_7F4A_7C15).wrapping_add(salt.wrapping_mul(0xD1B5_4A32_D192_ED03));
+     h = (h ^ (h >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+     h = (h ^ (h >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+     h ^= h >> 31;
+     (h >> 40) as f64 / (1u64 << 24) as f64
+ }
+ 
++thread_local! {
++    /// 試作 `ENOMOTO_SIMPLEX_REPERTURB` (既定では使わない。analysis/nodewarm_20261129 の 9 節): 費用摂動の乱数の系列を変える値。
++    /// 0 なら従来と同じ摂動 ([`perturb_random`])。双対単体法が証明の立たない実行不能の行で行き詰まったとき、今の基底から
++    /// 摂動を入れ直して解き直すのに使う (`slope_intercept_dual::solve_slope_intercept_dual_retrying`)。
++    static PERTURB_SALT: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
++}
++
++/// [`PERTURB_SALT`] を置く (戻すのは呼び手)。
++pub(crate) fn set_perturb_salt(v: u64) {
++    PERTURB_SALT.with(|s| s.set(v));
++}
++
++/// [`PERTURB_SALT`] の今の値。
++pub(crate) fn perturb_salt() -> u64 {
++    PERTURB_SALT.with(|s| s.get())
++}
++
+ thread_local! {
+     /// 作業 #8 対処 5: 真なら [`perturb_costs`] は試験用の縮小 (`ENOMOTO_T_PERTURB_*FACTOR`) を無視して既定の大きさで
+     /// 摂動する (双対単体法が壊れた基底から解き直すとき)。
+diff --git a/src/simplex/slope_intercept_dual.rs b/src/simplex/slope_intercept_dual.rs
+index 95466118d..5dca54fd1 100644
+--- a/src/simplex/slope_intercept_dual.rs
++++ b/src/simplex/slope_intercept_dual.rs
+@@ -4473,6 +4473,22 @@ pub fn solve_slope_intercept_dual(std: &StdForm, opts: &crate::types::LpOptions)
+     res
+ }
+ 
++/// 試作 `ENOMOTO_SIMPLEX_REPERTURB` (既定では使わない。`1` で使う。analysis/nodewarm_20261129 の 9 節): 双対単体法の段階 B で、実行不能の
++/// 証明が立たない行が、LU のピボット閾値を上げきっても続いたら (既存の物差し: [`sparse_lu::escalate_pivot_threshold`] が偽)、その時の
++/// 基底を残して抜け、費用の摂動を入れ直して (乱数の系列を変える、`super::set_perturb_salt`) その基底から安全モードで解き直す。
++/// 解き直しも同じ所で行き詰まれば、新しい基底からまた入れ直す。同じ基底で行き詰まったか、入れ直しが [`ROLLBACK_MAX`] 回を超えたら、
++/// 従来の解き直し (最初の基底・スラックの基底から) に戻る。ns1644855 の根の LP は、約 66000 反復目から雑音の行 (ピボット行が 1e-9 の
++/// 雑音、x_B が 6e-4 外れる) に張り付き、行を外しながら特異な再分解と巻き戻しを繰り返して終わらなかった。
++fn reperturb_on() -> bool {
++    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
++    *V.get_or_init(|| env_str!("ENOMOTO_SIMPLEX_REPERTURB").is_some_and(|v| v != "0" && v != "off"))
++}
++
++thread_local! {
++    /// [`reperturb_on`] の抜けた時の基底 (列番号、長さ `m`) と非基底の列を置いた側 (列ごと、[`set_warm_nb`] の形)。
++    static REPERTURB_STASH: std::cell::RefCell<Option<(Vec<usize>, Vec<i8>)>> = const { std::cell::RefCell::new(None) };
++}
++
+ /// [`solve_slope_intercept_dual`] の本体 (破綻したときの解き直しを含む)。
+ fn solve_slope_intercept_dual_retrying(std: &StdForm, opts: &crate::types::LpOptions) -> Option<SimplexResult> {
+     SINGULAR_BAILOUT.with(|f| f.set(false));
+@@ -4484,9 +4500,57 @@ fn solve_slope_intercept_dual_retrying(std: &StdForm, opts: &crate::types::LpOpt
+     // ([`set_warm_nb`]) も 1 回目が取り出して消すので、写しを取っておき、同じ基底からの解き直しにも渡す。momentum1 の根の LP の
+     // クロスオーバーの仕上げ: 主単体法が破綻した後の解き直しで向きが捨てられ、主実行不能 2 本の基底から主実行不能 6,190 本になっていた。
+     let warm_nb = env_str!("ENOMOTO_SIMPLEX_RETRY_KEEP_HINT").is_some_and(|v| v != "0").then(|| WARM_NB.with(|w| w.borrow().clone())).flatten();
+-    let res = solve_slope_intercept_dual_with(std, opts, false);
+-    let singular = SINGULAR_BAILOUT.with(|f| f.get());
+-    let uncertified = RESTART_BAILOUT.with(|f| f.get());
++    REPERTURB_STASH.with(|w| *w.borrow_mut() = None);
++    let mut res = solve_slope_intercept_dual_with(std, opts, false);
++    let mut singular = SINGULAR_BAILOUT.with(|f| f.get());
++    let mut uncertified = RESTART_BAILOUT.with(|f| f.get());
++    // 試作 `ENOMOTO_SIMPLEX_REPERTURB` ([`reperturb_on`]): 抜けた時の基底から、摂動を入れ直して解き直す
++    if res.is_none() && reperturb_on() {
++        let salt0 = super::perturb_salt();
++        let full0 = super::full_cost_perturbation();
++        let mut last: Option<Vec<usize>> = None;
++        let mut round = 0usize;
++        let debug = env_str!("ENOMOTO_DEBUG_EXT_ITERS").is_some();
++        if debug {
++            eprintln!("DEBUG_EXT: re-perturb: first solve ended (singular {singular}, uncertified {uncertified}, stuck basis {})", REPERTURB_STASH.with(|w| w.borrow().is_some()));
++        }
++        while let Some((wb, side)) = REPERTURB_STASH.with(|w| w.borrow_mut().take()) {
++            let past = EXT_CTRL.with(|x| x.get()).and_then(|c| c.deadline).is_some_and(|d| std::time::Instant::now() >= d)
++                || crate::cancel::deadline_passed()
++                || crate::cancel::halted();
++            if past || last.as_ref() == Some(&wb) || round >= ROLLBACK_MAX {
++                if debug {
++                    eprintln!("DEBUG_EXT: re-perturb stopped (past the deadline {past}, same basis {}, round {round})", last.as_ref() == Some(&wb));
++                }
++                break;
++            }
++            round += 1;
++            if env_str!("ENOMOTO_DEBUG_EXT_ITERS").is_some() {
++                eprintln!("DEBUG_EXT: re-perturb round {round}: re-solving from the stuck basis with a new cost perturbation (ENOMOTO_SIMPLEX_REPERTURB)");
++            }
++            super::set_perturb_salt(salt0.wrapping_add(round as u64));
++            super::set_full_cost_perturbation(true);
++            SINGULAR_BAILOUT.with(|f| f.set(false));
++            RESTART_BAILOUT.with(|f| f.set(false));
++            WARM_BASIS.with(|w| *w.borrow_mut() = Some(wb.clone()));
++            WARM_NB.with(|w| *w.borrow_mut() = Some(side));
++            last = Some(wb);
++            res = solve_slope_intercept_dual_with(std, opts, true);
++            WARM_BASIS.with(|w| *w.borrow_mut() = None);
++            WARM_NB.with(|w| *w.borrow_mut() = None);
++            if debug {
++                eprintln!("DEBUG_EXT: re-perturb round {round} ended: result {}, singular {}, uncertified {}", res.is_some(), SINGULAR_BAILOUT.with(|f| f.get()), RESTART_BAILOUT.with(|f| f.get()));
++            }
++            singular = SINGULAR_BAILOUT.with(|f| f.get());
++            uncertified = RESTART_BAILOUT.with(|f| f.get());
++            if res.is_some() || !(singular || uncertified) {
++                break;
++            }
++        }
++        REPERTURB_STASH.with(|w| *w.borrow_mut() = None);
++        super::set_perturb_salt(salt0);
++        super::set_full_cost_perturbation(full0);
++    }
+     if res.is_some() || !(singular || uncertified) {
+         return res;
+     }
+@@ -5772,6 +5836,24 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
+                         fresh_d_into(std, &lu, &basis, &basis_pos, &active_cost, &mut fresh_d_cb, &mut lu_scratch, &mut fresh_d_y, &mut d);
+                         continue;
+                     }
++                    // 試作 `ENOMOTO_SIMPLEX_REPERTURB` (既定では使わない): 閾値を上げきっても証明が立たないなら、今の基底を残して
++                    // 抜け、呼び手 ([`solve_slope_intercept_dual_retrying`]) が摂動を入れ直してその基底から解き直す (HiGHS の摂動の入れ直し)。
++                    // 安全モードでも行う (下の対処 5 は最初の求解だけで、しかも最初の基底から解き直す)。段階 A は実行不能を証明しないので除く
++                    if !guard && phase != Phase::A && reperturb_on() {
++                        // 非基底の列を置いた側 (下限 -1・上限 +1・その他 0) も残し、解き直しの warm start の希望 ([`set_warm_nb`]) に渡す
++                        // (希望が無いと被約費用の符号で置き直し、主実行可能に近い今の点を捨てる)
++                        let side: Vec<i8> = nb_status.iter().map(|s| match s {
++                            Some(NbStatus::Lower) => -1,
++                            Some(NbStatus::Upper) => 1,
++                            _ => 0,
++                        }).collect();
++                        REPERTURB_STASH.with(|w| *w.borrow_mut() = Some((basis.clone(), side)));
++                        RESTART_BAILOUT.with(|f| f.set(true));
++                        if noise_diag {
++                            eprintln!("DEBUG_EXT_BAILOUT: uncertified infeasibility at iter={} r={r} -> re-perturb from the current basis", $iter);
++                        }
++                        return None;
++                    }
+                     // 作業 #8 対処 5: 閾値を上げきっても証明が立たない(基底が数値的に壊れている)なら、最初の求解では
+                     // 行を外して壊れた基底で続けず、摂動を掛け直して安全モードで最初から解き直す(`solve_slope_intercept_dual`)。
+                     if !guard && !safe_pivot && uncertified_restart {

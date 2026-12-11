@@ -119,7 +119,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 st.seen = Some(best);
                 false
             }
-            Some(s) if best < s - 1e-9 * s.abs().max(1.0) => {
+            Some(s) if crate::mip::solver::better_obj(best, s, s) => {
                 let el = pool.t0.elapsed().as_secs_f64();
                 if st.secs > tunable!("ENOMOTO_T_MIP_TREEFIX_FRAC", 0.2, f64) * el {
                     if st.skipped_at != Some(best) {
@@ -194,10 +194,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     continue;
                 }
                 if self.dom.lo[j] > self.dom.global_lo[j] {
-                    self.dom.tighten_global(p, j, false, self.dom.lo[j]);
+                    self.tighten_global_k1(j, false, self.dom.lo[j], crate::mip::know::Src::Other);
                 }
                 if self.dom.up[j] < self.dom.global_up[j] {
-                    self.dom.tighten_global(p, j, true, self.dom.up[j]);
+                    self.tighten_global_k1(j, true, self.dom.up[j], crate::mip::know::Src::Other);
                 }
             }
         }
@@ -278,9 +278,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
         for (j, at_lower, d, bound) in list {
             let (gl, gu) = (self.dom.global_lo[j], self.dom.global_up[j]);
             if at_lower {
-                self.dom.tighten_global(p, j, true, bound + gap / d);
+                self.tighten_global_k1(j, true, bound + gap / d, crate::mip::know::Src::RedCost);
             } else {
-                self.dom.tighten_global(p, j, false, bound - gap / (-d));
+                self.tighten_global_k1(j, false, bound - gap / (-d), crate::mip::know::Src::RedCost);
             }
             k += (self.dom.global_lo[j] > gl || self.dom.global_up[j] < gu) as usize;
         }

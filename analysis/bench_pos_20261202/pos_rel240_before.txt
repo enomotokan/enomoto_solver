@@ -1,0 +1,779 @@
+== 1. Mittelmann (12 スレッド・7200 秒、240 問、shift 10 の SGM。表の unscal と解けた数に合うかの確かめ)
+  copt      COPT(v9.0.0.)                問題 240 解けた 225  SGM    71.4  比  1.00
+  fscip     FiberSCIP(11.0.0)spx(9.0.0)  問題 240 解けた 158  SGM   688.4  比  9.64
+  highs     HiGHS(1.16.0)                問題 240 解けた 185  SGM   434.3  比  6.08
+  optverse  optverse(2.0.1)              問題 240 解けた 210  SGM   173.3  比  2.43
+  scip      SCIP(10.0.0)spx(8.0.0)       問題 240 解けた 136  SGM  1002.9  比 14.04
+  scipco    SCIP(11.0.0)spx(8.0.3)       問題 240 解けた 160  SGM   586.1  比  8.21
+  手元 scip_loc: 186 問 解けた 70
+  手元 highs_loc: 186 問 解けた 84
+  手元 v019_t4@vsscip: 186 問 解けた 91
+  手元 v019_t1@vsscip: 186 問 解けた 66
+  手元 v019_t4@vshighs: 186 問 解けた 88
+  手元 final_t4: 186 問 解けた 88
+  手元 final_t1: 186 問 解けた 69
+  手元 rel240_def_t1: 240 問 解けた 96 Intel(R) Xeon(R) Processor @ 2.10GHz / 16 GB / Intel(R) Xeon(R) Processor @ 2.30GHz / 16 GB / cur-44bc41dc3 / cur-58b2e6
+  手元 rel240_def_t4: 240 問 解けた 109 Intel(R) Xeon(R) Processor @ 2.10GHz / 16 GB / Intel(R) Xeon(R) Processor @ 2.30GHz / 16 GB / cur-44bc41dc3 / cur-58b2e6
+  手元 rel240_cand_t1: 240 問 解けた 94 Intel(R) Xeon(R) Processor @ 2.10GHz / 16 GB / Intel(R) Xeon(R) Processor @ 2.30GHz / 16 GB / cur-44bc41dc3 / cur-58b2e6
+  手元 rel240_cand_t4: 240 問 解けた 114 Intel(R) Xeon(R) Processor @ 2.10GHz / 16 GB / Intel(R) Xeon(R) Processor @ 2.30GHz / 16 GB / cur-44bc41dc3 / cur-58b2e6
+  手元 rel240_v021_t1: 240 問 解けた 86 Intel(R) Xeon(R) Processor @ 2.10GHz / 16 GB / Intel(R) Xeon(R) Processor @ 2.30GHz / 16 GB / pypi-0.2.1
+  手元 rel240_v021_t4: 240 問 解けた 113 Intel(R) Xeon(R) Processor @ 2.10GHz / 16 GB / Intel(R) Xeon(R) Processor @ 2.30GHz / 16 GB / pypi-0.2.1
+
+== 2. 橋の係数 F = Mittelmann の秒 / 手元の秒 (両方で解けて、手元が 1 秒以上の問題の幾何平均)
+  scip_loc → scip: 共通 66 問、F = 0.76 (四分位 0.55 / 0.76 / 0.95、手元だけ解けた 2、Mittelmann だけ (7200 秒で) 解けた 48)
+    SGM 合わせ: F = 0.79 (手元の scip の SGM 243.2、その F での Mittelmann の scip の解けた数 74 / 手元 70)
+  highs_loc → highs: 共通 81 問、F = 0.51 (四分位 0.31 / 0.47 / 0.73、手元だけ解けた 0、Mittelmann だけ (7200 秒で) 解けた 79)
+    SGM 合わせ: F = 0.35 (手元の highs の SGM 240.1、その F での Mittelmann の highs の解けた数 91 / 手元 84)
+
+  (並べる当方の札: v019_t4@vsscip・v019_t1@vsscip・v019_t4@vshighs・final_t4・final_t1・rel240_def_t1・rel240_def_t4・rel240_cand_t1・rel240_cand_t4・rel240_v021_t1・rel240_v021_t4。150 問に満たず外した札: なし)
+
+== 3. 600 秒の手元の世界での並び: 当方 v019_t4@vsscip の 186 問 (Mittelmann の時間を F で割り、600 秒で打ち切り)
+  F は scip_loc の橋 (0.76):
+    Mittelmann copt              解けた 160  SGM    51.0  COPT 比  1.00
+    Mittelmann optverse          解けた 131  SGM    95.0  COPT 比  1.87
+    Mittelmann highs             解けた 110  SGM   169.7  COPT 比  3.33
+    Mittelmann scipco            解けた  91  SGM   175.1  COPT 比  3.44
+    手元 v019_t4@vsscip            解けた  91  SGM   183.4  COPT 比  3.60 ←
+    Mittelmann fscip             解けた  87  SGM   194.0  COPT 比  3.81
+    手元 highs_loc                 解けた  84  SGM   240.1  COPT 比  4.71
+    手元 scip_loc                  解けた  70  SGM   243.2  COPT 比  4.77
+    Mittelmann scip              解けた  74  SGM   245.9  COPT 比  4.83
+  F は scip_loc/sgm の橋 (0.79):
+    Mittelmann copt              解けた 160  SGM    49.8  COPT 比  1.00
+    Mittelmann optverse          解けた 131  SGM    93.3  COPT 比  1.87
+    Mittelmann highs             解けた 111  SGM   166.7  COPT 比  3.35
+    Mittelmann scipco            解けた  94  SGM   172.7  COPT 比  3.47
+    手元 v019_t4@vsscip            解けた  91  SGM   183.4  COPT 比  3.68 ←
+    Mittelmann fscip             解けた  87  SGM   191.5  COPT 比  3.85
+    手元 highs_loc                 解けた  84  SGM   240.1  COPT 比  4.82
+    手元 scip_loc                  解けた  70  SGM   243.2  COPT 比  4.88
+    Mittelmann scip              解けた  74  SGM   243.2  COPT 比  4.88
+  F は highs_loc の橋 (0.51):
+    Mittelmann copt              解けた 153  SGM    65.5  COPT 比  1.00
+    Mittelmann optverse          解けた 123  SGM   116.2  COPT 比  1.77
+    手元 v019_t4@vsscip            解けた  91  SGM   183.4  COPT 比  2.80 ←
+    Mittelmann scipco            解けた  87  SGM   202.3  COPT 比  3.09
+    Mittelmann highs             解けた  98  SGM   205.2  COPT 比  3.13
+    Mittelmann fscip             解けた  84  SGM   224.6  COPT 比  3.43
+    手元 highs_loc                 解けた  84  SGM   240.1  COPT 比  3.66
+    手元 scip_loc                  解けた  70  SGM   243.2  COPT 比  3.71
+    Mittelmann scip              解けた  67  SGM   276.6  COPT 比  4.22
+  F は highs_loc/sgm の橋 (0.35):
+    Mittelmann copt              解けた 145  SGM    82.2  COPT 比  1.00
+    Mittelmann optverse          解けた 112  SGM   138.5  COPT 比  1.68
+    手元 v019_t4@vsscip            解けた  91  SGM   183.4  COPT 比  2.23 ←
+    Mittelmann scipco            解けた  82  SGM   230.2  COPT 比  2.80
+    手元 highs_loc                 解けた  84  SGM   240.1  COPT 比  2.92
+    Mittelmann highs             解けた  91  SGM   240.1  COPT 比  2.92
+    手元 scip_loc                  解けた  70  SGM   243.2  COPT 比  2.96
+    Mittelmann fscip             解けた  77  SGM   255.2  COPT 比  3.10
+    Mittelmann scip              解けた  62  SGM   306.7  COPT 比  3.73
+  問題ごとの比で見る (当方 / 手元の橋 の SGM 比 × Mittelmann の 橋 / 各ソルバー の SGM 比 = 当方 / 各ソルバー、どちらも 600 秒相当で打ち切り):
+    F scip_loc (0.76、186 問): 当方 / 手元の scip = 0.75、当方 / 各ソルバー: copt 3.64、fscip 0.96、highs 1.09、optverse 1.95、scip 0.75、scipco 1.06
+    F scip_loc/sgm (0.79、186 問): 当方 / 手元の scip = 0.75、当方 / 各ソルバー: copt 3.68、fscip 0.96、highs 1.10、optverse 1.97、scip 0.75、scipco 1.06
+    F highs_loc (0.51、186 問): 当方 / 手元の highs = 0.76、当方 / 各ソルバー: copt 2.39、fscip 0.70、highs 0.76、optverse 1.35、scip 0.57、scipco 0.77
+    F highs_loc/sgm (0.35、186 問): 当方 / 手元の highs = 0.76、当方 / 各ソルバー: copt 2.23、fscip 0.72、highs 0.76、optverse 1.32、scip 0.60、scipco 0.80
+
+== 3. 600 秒の手元の世界での並び: 当方 v019_t1@vsscip の 186 問 (Mittelmann の時間を F で割り、600 秒で打ち切り)
+  F は scip_loc の橋 (0.76):
+    Mittelmann copt              解けた 160  SGM    51.0  COPT 比  1.00
+    Mittelmann optverse          解けた 131  SGM    95.0  COPT 比  1.87
+    Mittelmann highs             解けた 110  SGM   169.7  COPT 比  3.33
+    Mittelmann scipco            解けた  91  SGM   175.1  COPT 比  3.44
+    Mittelmann fscip             解けた  87  SGM   194.0  COPT 比  3.81
+    手元 highs_loc                 解けた  84  SGM   240.1  COPT 比  4.71
+    手元 scip_loc                  解けた  70  SGM   243.2  COPT 比  4.77
+    Mittelmann scip              解けた  74  SGM   245.9  COPT 比  4.83
+    手元 v019_t1@vsscip            解けた  66  SGM   250.6  COPT 比  4.92 ←
+  F は scip_loc/sgm の橋 (0.79):
+    Mittelmann copt              解けた 160  SGM    49.8  COPT 比  1.00
+    Mittelmann optverse          解けた 131  SGM    93.3  COPT 比  1.87
+    Mittelmann highs             解けた 111  SGM   166.7  COPT 比  3.35
+    Mittelmann scipco            解けた  94  SGM   172.7  COPT 比  3.47
+    Mittelmann fscip             解けた  87  SGM   191.5  COPT 比  3.85
+    手元 highs_loc                 解けた  84  SGM   240.1  COPT 比  4.82
+    手元 scip_loc                  解けた  70  SGM   243.2  COPT 比  4.88
+    Mittelmann scip              解けた  74  SGM   243.2  COPT 比  4.88
+    手元 v019_t1@vsscip            解けた  66  SGM   250.6  COPT 比  5.03 ←
+  F は highs_loc の橋 (0.51):
+    Mittelmann copt              解けた 153  SGM    65.5  COPT 比  1.00
+    Mittelmann optverse          解けた 123  SGM   116.2  COPT 比  1.77
+    Mittelmann scipco            解けた  87  SGM   202.3  COPT 比  3.09
+    Mittelmann highs             解けた  98  SGM   205.2  COPT 比  3.13
+    Mittelmann fscip             解けた  84  SGM   224.6  COPT 比  3.43
+    手元 highs_loc                 解けた  84  SGM   240.1  COPT 比  3.66
+    手元 scip_loc                  解けた  70  SGM   243.2  COPT 比  3.71
+    手元 v019_t1@vsscip            解けた  66  SGM   250.6  COPT 比  3.82 ←
+    Mittelmann scip              解けた  67  SGM   276.6  COPT 比  4.22
+  F は highs_loc/sgm の橋 (0.35):
+    Mittelmann copt              解けた 145  SGM    82.2  COPT 比  1.00
+    Mittelmann optverse          解けた 112  SGM   138.5  COPT 比  1.68
+    Mittelmann scipco            解けた  82  SGM   230.2  COPT 比  2.80
+    手元 highs_loc                 解けた  84  SGM   240.1  COPT 比  2.92
+    Mittelmann highs             解けた  91  SGM   240.1  COPT 比  2.92
+    手元 scip_loc                  解けた  70  SGM   243.2  COPT 比  2.96
+    手元 v019_t1@vsscip            解けた  66  SGM   250.6  COPT 比  3.05 ←
+    Mittelmann fscip             解けた  77  SGM   255.2  COPT 比  3.10
+    Mittelmann scip              解けた  62  SGM   306.7  COPT 比  3.73
+  問題ごとの比で見る (当方 / 手元の橋 の SGM 比 × Mittelmann の 橋 / 各ソルバー の SGM 比 = 当方 / 各ソルバー、どちらも 600 秒相当で打ち切り):
+    F scip_loc (0.76、186 問): 当方 / 手元の scip = 1.03、当方 / 各ソルバー: copt 4.97、fscip 1.31、highs 1.49、optverse 2.67、scip 1.03、scipco 1.45
+    F scip_loc/sgm (0.79、186 問): 当方 / 手元の scip = 1.03、当方 / 各ソルバー: copt 5.03、fscip 1.31、highs 1.50、optverse 2.69、scip 1.03、scipco 1.45
+    F highs_loc (0.51、186 問): 当方 / 手元の highs = 1.04、当方 / 各ソルバー: copt 3.27、fscip 0.95、highs 1.04、optverse 1.84、scip 0.77、scipco 1.06
+    F highs_loc/sgm (0.35、186 問): 当方 / 手元の highs = 1.04、当方 / 各ソルバー: copt 3.05、fscip 0.98、highs 1.04、optverse 1.81、scip 0.82、scipco 1.09
+
+== 3. 600 秒の手元の世界での並び: 当方 v019_t4@vshighs の 186 問 (Mittelmann の時間を F で割り、600 秒で打ち切り)
+  F は scip_loc の橋 (0.76):
+    Mittelmann copt              解けた 160  SGM    51.0  COPT 比  1.00
+    Mittelmann optverse          解けた 131  SGM    95.0  COPT 比  1.87
+    Mittelmann highs             解けた 110  SGM   169.7  COPT 比  3.33
+    Mittelmann scipco            解けた  91  SGM   175.1  COPT 比  3.44
+    手元 v019_t4@vshighs           解けた  88  SGM   187.1  COPT 比  3.67 ←
+    Mittelmann fscip             解けた  87  SGM   194.0  COPT 比  3.81
+    手元 highs_loc                 解けた  84  SGM   240.1  COPT 比  4.71
+    手元 scip_loc                  解けた  70  SGM   243.2  COPT 比  4.77
+    Mittelmann scip              解けた  74  SGM   245.9  COPT 比  4.83
+  F は scip_loc/sgm の橋 (0.79):
+    Mittelmann copt              解けた 160  SGM    49.8  COPT 比  1.00
+    Mittelmann optverse          解けた 131  SGM    93.3  COPT 比  1.87
+    Mittelmann highs             解けた 111  SGM   166.7  COPT 比  3.35
+    Mittelmann scipco            解けた  94  SGM   172.7  COPT 比  3.47
+    手元 v019_t4@vshighs           解けた  88  SGM   187.1  COPT 比  3.76 ←
+    Mittelmann fscip             解けた  87  SGM   191.5  COPT 比  3.85
+    手元 highs_loc                 解けた  84  SGM   240.1  COPT 比  4.82
+    手元 scip_loc                  解けた  70  SGM   243.2  COPT 比  4.88
+    Mittelmann scip              解けた  74  SGM   243.2  COPT 比  4.88
+  F は highs_loc の橋 (0.51):
+    Mittelmann copt              解けた 153  SGM    65.5  COPT 比  1.00
+    Mittelmann optverse          解けた 123  SGM   116.2  COPT 比  1.77
+    手元 v019_t4@vshighs           解けた  88  SGM   187.1  COPT 比  2.85 ←
+    Mittelmann scipco            解けた  87  SGM   202.3  COPT 比  3.09
+    Mittelmann highs             解けた  98  SGM   205.2  COPT 比  3.13
+    Mittelmann fscip             解けた  84  SGM   224.6  COPT 比  3.43
+    手元 highs_loc                 解けた  84  SGM   240.1  COPT 比  3.66
+    手元 scip_loc                  解けた  70  SGM   243.2  COPT 比  3.71
+    Mittelmann scip              解けた  67  SGM   276.6  COPT 比  4.22
+  F は highs_loc/sgm の橋 (0.35):
+    Mittelmann copt              解けた 145  SGM    82.2  COPT 比  1.00
+    Mittelmann optverse          解けた 112  SGM   138.5  COPT 比  1.68
+    手元 v019_t4@vshighs           解けた  88  SGM   187.1  COPT 比  2.27 ←
+    Mittelmann scipco            解けた  82  SGM   230.2  COPT 比  2.80
+    手元 highs_loc                 解けた  84  SGM   240.1  COPT 比  2.92
+    Mittelmann highs             解けた  91  SGM   240.1  COPT 比  2.92
+    手元 scip_loc                  解けた  70  SGM   243.2  COPT 比  2.96
+    Mittelmann fscip             解けた  77  SGM   255.2  COPT 比  3.10
+    Mittelmann scip              解けた  62  SGM   306.7  COPT 比  3.73
+  問題ごとの比で見る (当方 / 手元の橋 の SGM 比 × Mittelmann の 橋 / 各ソルバー の SGM 比 = 当方 / 各ソルバー、どちらも 600 秒相当で打ち切り):
+    F scip_loc (0.76、186 問): 当方 / 手元の scip = 0.77、当方 / 各ソルバー: copt 3.71、fscip 0.98、highs 1.11、optverse 1.99、scip 0.77、scipco 1.08
+    F scip_loc/sgm (0.79、186 問): 当方 / 手元の scip = 0.77、当方 / 各ソルバー: copt 3.76、fscip 0.98、highs 1.12、optverse 2.01、scip 0.77、scipco 1.08
+    F highs_loc (0.51、186 問): 当方 / 手元の highs = 0.78、当方 / 各ソルバー: copt 2.44、fscip 0.71、highs 0.78、optverse 1.38、scip 0.58、scipco 0.79
+    F highs_loc/sgm (0.35、186 問): 当方 / 手元の highs = 0.78、当方 / 各ソルバー: copt 2.27、fscip 0.73、highs 0.78、optverse 1.35、scip 0.61、scipco 0.81
+
+== 3. 600 秒の手元の世界での並び: 当方 final_t4 の 186 問 (Mittelmann の時間を F で割り、600 秒で打ち切り)
+  F は scip_loc の橋 (0.76):
+    Mittelmann copt              解けた 160  SGM    51.0  COPT 比  1.00
+    Mittelmann optverse          解けた 131  SGM    95.0  COPT 比  1.87
+    Mittelmann highs             解けた 110  SGM   169.7  COPT 比  3.33
+    Mittelmann scipco            解けた  91  SGM   175.1  COPT 比  3.44
+    手元 final_t4                  解けた  88  SGM   187.6  COPT 比  3.68 ←
+    Mittelmann fscip             解けた  87  SGM   194.0  COPT 比  3.81
+    手元 highs_loc                 解けた  84  SGM   240.1  COPT 比  4.71
+    手元 scip_loc                  解けた  70  SGM   243.2  COPT 比  4.77
+    Mittelmann scip              解けた  74  SGM   245.9  COPT 比  4.83
+  F は scip_loc/sgm の橋 (0.79):
+    Mittelmann copt              解けた 160  SGM    49.8  COPT 比  1.00
+    Mittelmann optverse          解けた 131  SGM    93.3  COPT 比  1.87
+    Mittelmann highs             解けた 111  SGM   166.7  COPT 比  3.35
+    Mittelmann scipco            解けた  94  SGM   172.7  COPT 比  3.47
+    手元 final_t4                  解けた  88  SGM   187.6  COPT 比  3.77 ←
+    Mittelmann fscip             解けた  87  SGM   191.5  COPT 比  3.85
+    手元 highs_loc                 解けた  84  SGM   240.1  COPT 比  4.82
+    手元 scip_loc                  解けた  70  SGM   243.2  COPT 比  4.88
+    Mittelmann scip              解けた  74  SGM   243.2  COPT 比  4.88
+  F は highs_loc の橋 (0.51):
+    Mittelmann copt              解けた 153  SGM    65.5  COPT 比  1.00
+    Mittelmann optverse          解けた 123  SGM   116.2  COPT 比  1.77
+    手元 final_t4                  解けた  88  SGM   187.6  COPT 比  2.86 ←
+    Mittelmann scipco            解けた  87  SGM   202.3  COPT 比  3.09
+    Mittelmann highs             解けた  98  SGM   205.2  COPT 比  3.13
+    Mittelmann fscip             解けた  84  SGM   224.6  COPT 比  3.43
+    手元 highs_loc                 解けた  84  SGM   240.1  COPT 比  3.66
+    手元 scip_loc                  解けた  70  SGM   243.2  COPT 比  3.71
+    Mittelmann scip              解けた  67  SGM   276.6  COPT 比  4.22
+  F は highs_loc/sgm の橋 (0.35):
+    Mittelmann copt              解けた 145  SGM    82.2  COPT 比  1.00
+    Mittelmann optverse          解けた 112  SGM   138.5  COPT 比  1.68
+    手元 final_t4                  解けた  88  SGM   187.6  COPT 比  2.28 ←
+    Mittelmann scipco            解けた  82  SGM   230.2  COPT 比  2.80
+    手元 highs_loc                 解けた  84  SGM   240.1  COPT 比  2.92
+    Mittelmann highs             解けた  91  SGM   240.1  COPT 比  2.92
+    手元 scip_loc                  解けた  70  SGM   243.2  COPT 比  2.96
+    Mittelmann fscip             解けた  77  SGM   255.2  COPT 比  3.10
+    Mittelmann scip              解けた  62  SGM   306.7  COPT 比  3.73
+  問題ごとの比で見る (当方 / 手元の橋 の SGM 比 × Mittelmann の 橋 / 各ソルバー の SGM 比 = 当方 / 各ソルバー、どちらも 600 秒相当で打ち切り):
+    F scip_loc (0.76、186 問): 当方 / 手元の scip = 0.77、当方 / 各ソルバー: copt 3.72、fscip 0.98、highs 1.12、optverse 2.00、scip 0.77、scipco 1.08
+    F scip_loc/sgm (0.79、186 問): 当方 / 手元の scip = 0.77、当方 / 各ソルバー: copt 3.77、fscip 0.98、highs 1.13、optverse 2.01、scip 0.77、scipco 1.09
+    F highs_loc (0.51、186 問): 当方 / 手元の highs = 0.78、当方 / 各ソルバー: copt 2.45、fscip 0.71、highs 0.78、optverse 1.38、scip 0.58、scipco 0.79
+    F highs_loc/sgm (0.35、186 問): 当方 / 手元の highs = 0.78、当方 / 各ソルバー: copt 2.28、fscip 0.73、highs 0.78、optverse 1.35、scip 0.61、scipco 0.82
+
+== 3. 600 秒の手元の世界での並び: 当方 final_t1 の 186 問 (Mittelmann の時間を F で割り、600 秒で打ち切り)
+  F は scip_loc の橋 (0.76):
+    Mittelmann copt              解けた 160  SGM    51.0  COPT 比  1.00
+    Mittelmann optverse          解けた 131  SGM    95.0  COPT 比  1.87
+    Mittelmann highs             解けた 110  SGM   169.7  COPT 比  3.33
+    Mittelmann scipco            解けた  91  SGM   175.1  COPT 比  3.44
+    Mittelmann fscip             解けた  87  SGM   194.0  COPT 比  3.81
+    手元 highs_loc                 解けた  84  SGM   240.1  COPT 比  4.71
+    手元 scip_loc                  解けた  70  SGM   243.2  COPT 比  4.77
+    手元 final_t1                  解けた  69  SGM   243.5  COPT 比  4.78 ←
+    Mittelmann scip              解けた  74  SGM   245.9  COPT 比  4.83
+  F は scip_loc/sgm の橋 (0.79):
+    Mittelmann copt              解けた 160  SGM    49.8  COPT 比  1.00
+    Mittelmann optverse          解けた 131  SGM    93.3  COPT 比  1.87
+    Mittelmann highs             解けた 111  SGM   166.7  COPT 比  3.35
+    Mittelmann scipco            解けた  94  SGM   172.7  COPT 比  3.47
+    Mittelmann fscip             解けた  87  SGM   191.5  COPT 比  3.85
+    手元 highs_loc                 解けた  84  SGM   240.1  COPT 比  4.82
+    手元 scip_loc                  解けた  70  SGM   243.2  COPT 比  4.88
+    Mittelmann scip              解けた  74  SGM   243.2  COPT 比  4.88
+    手元 final_t1                  解けた  69  SGM   243.5  COPT 比  4.89 ←
+  F は highs_loc の橋 (0.51):
+    Mittelmann copt              解けた 153  SGM    65.5  COPT 比  1.00
+    Mittelmann optverse          解けた 123  SGM   116.2  COPT 比  1.77
+    Mittelmann scipco            解けた  87  SGM   202.3  COPT 比  3.09
+    Mittelmann highs             解けた  98  SGM   205.2  COPT 比  3.13
+    Mittelmann fscip             解けた  84  SGM   224.6  COPT 比  3.43
+    手元 highs_loc                 解けた  84  SGM   240.1  COPT 比  3.66
+    手元 scip_loc                  解けた  70  SGM   243.2  COPT 比  3.71
+    手元 final_t1                  解けた  69  SGM   243.5  COPT 比  3.72 ←
+    Mittelmann scip              解けた  67  SGM   276.6  COPT 比  4.22
+  F は highs_loc/sgm の橋 (0.35):
+    Mittelmann copt              解けた 145  SGM    82.2  COPT 比  1.00
+    Mittelmann optverse          解けた 112  SGM   138.5  COPT 比  1.68
+    Mittelmann scipco            解けた  82  SGM   230.2  COPT 比  2.80
+    手元 highs_loc                 解けた  84  SGM   240.1  COPT 比  2.92
+    Mittelmann highs             解けた  91  SGM   240.1  COPT 比  2.92
+    手元 scip_loc                  解けた  70  SGM   243.2  COPT 比  2.96
+    手元 final_t1                  解けた  69  SGM   243.5  COPT 比  2.96 ←
+    Mittelmann fscip             解けた  77  SGM   255.2  COPT 比  3.10
+    Mittelmann scip              解けた  62  SGM   306.7  COPT 比  3.73
+  問題ごとの比で見る (当方 / 手元の橋 の SGM 比 × Mittelmann の 橋 / 各ソルバー の SGM 比 = 当方 / 各ソルバー、どちらも 600 秒相当で打ち切り):
+    F scip_loc (0.76、186 問): 当方 / 手元の scip = 1.00、当方 / 各ソルバー: copt 4.83、fscip 1.27、highs 1.45、optverse 2.59、scip 1.00、scipco 1.41
+    F scip_loc/sgm (0.79、186 問): 当方 / 手元の scip = 1.00、当方 / 各ソルバー: copt 4.89、fscip 1.27、highs 1.46、optverse 2.61、scip 1.00、scipco 1.41
+    F highs_loc (0.51、186 問): 当方 / 手元の highs = 1.01、当方 / 各ソルバー: copt 3.18、fscip 0.93、highs 1.01、optverse 1.79、scip 0.75、scipco 1.03
+    F highs_loc/sgm (0.35、186 問): 当方 / 手元の highs = 1.01、当方 / 各ソルバー: copt 2.96、fscip 0.95、highs 1.01、optverse 1.76、scip 0.79、scipco 1.06
+
+== 3. 600 秒の手元の世界での並び: 当方 rel240_def_t1 の 240 問 (Mittelmann の時間を F で割り、600 秒で打ち切り)
+  F は scip_loc の橋 (0.76):
+    Mittelmann copt              解けた 197  SGM    61.9  COPT 比  1.00
+    Mittelmann optverse          解けた 155  SGM   117.5  COPT 比  1.90
+    Mittelmann highs             解けた 121  SGM   207.9  COPT 比  3.36
+    Mittelmann scipco            解けた 103  SGM   216.7  COPT 比  3.50
+    手元 rel240_def_t1             解けた  96  SGM   229.4  COPT 比  3.71 ←
+    Mittelmann fscip             解けた  94  SGM   237.6  COPT 比  3.84
+    Mittelmann scip              解けた  82  SGM   282.9  COPT 比  4.57
+  F は scip_loc/sgm の橋 (0.79):
+    Mittelmann copt              解けた 197  SGM    60.5  COPT 比  1.00
+    Mittelmann optverse          解けた 155  SGM   115.5  COPT 比  1.91
+    Mittelmann highs             解けた 123  SGM   204.7  COPT 比  3.38
+    Mittelmann scipco            解けた 106  SGM   214.1  COPT 比  3.54
+    手元 rel240_def_t1             解けた  96  SGM   229.4  COPT 比  3.79 ←
+    Mittelmann fscip             解けた  94  SGM   234.9  COPT 比  3.88
+    Mittelmann scip              解けた  82  SGM   280.2  COPT 比  4.63
+  F は highs_loc の橋 (0.51):
+    Mittelmann copt              解けた 189  SGM    79.1  COPT 比  1.00
+    Mittelmann optverse          解けた 146  SGM   141.8  COPT 比  1.79
+    手元 rel240_def_t1             解けた  96  SGM   229.4  COPT 比  2.90 ←
+    Mittelmann highs             解けた 107  SGM   243.8  COPT 比  3.08
+    Mittelmann scipco            解けた  97  SGM   246.7  COPT 比  3.12
+    Mittelmann fscip             解けた  90  SGM   268.4  COPT 比  3.39
+    Mittelmann scip              解けた  73  SGM   312.9  COPT 比  3.95
+  F は highs_loc/sgm の橋 (0.35):
+    Mittelmann copt              解けた 181  SGM    98.9  COPT 比  1.00
+    Mittelmann optverse          解けた 132  SGM   166.8  COPT 比  1.69
+    手元 rel240_def_t1             解けた  96  SGM   229.4  COPT 比  2.32 ←
+    Mittelmann scipco            解けた  89  SGM   276.0  COPT 比  2.79
+    Mittelmann highs             解けた  99  SGM   277.9  COPT 比  2.81
+    Mittelmann fscip             解けた  83  SGM   298.7  COPT 比  3.02
+    Mittelmann scip              解けた  67  SGM   341.3  COPT 比  3.45
+  問題ごとの比で見る (当方 / 手元の橋 の SGM 比 × Mittelmann の 橋 / 各ソルバー の SGM 比 = 当方 / 各ソルバー、どちらも 600 秒相当で打ち切り):
+    F scip_loc (0.76、186 問): 当方 / 手元の scip = 0.80、当方 / 各ソルバー: copt 3.85、fscip 1.01、highs 1.16、optverse 2.06、scip 0.80、scipco 1.12
+    F scip_loc/sgm (0.79、186 問): 当方 / 手元の scip = 0.80、当方 / 各ソルバー: copt 3.90、fscip 1.01、highs 1.16、optverse 2.08、scip 0.80、scipco 1.12
+    F highs_loc (0.51、186 問): 当方 / 手元の highs = 0.81、当方 / 各ソルバー: copt 2.53、fscip 0.74、highs 0.81、optverse 1.43、scip 0.60、scipco 0.82
+    F highs_loc/sgm (0.35、186 問): 当方 / 手元の highs = 0.81、当方 / 各ソルバー: copt 2.36、fscip 0.76、highs 0.81、optverse 1.40、scip 0.63、scipco 0.84
+
+== 3. 600 秒の手元の世界での並び: 当方 rel240_def_t4 の 240 問 (Mittelmann の時間を F で割り、600 秒で打ち切り)
+  F は scip_loc の橋 (0.76):
+    Mittelmann copt              解けた 197  SGM    61.9  COPT 比  1.00
+    Mittelmann optverse          解けた 155  SGM   117.5  COPT 比  1.90
+    手元 rel240_def_t4             解けた 109  SGM   191.8  COPT 比  3.10 ←
+    Mittelmann highs             解けた 121  SGM   207.9  COPT 比  3.36
+    Mittelmann scipco            解けた 103  SGM   216.7  COPT 比  3.50
+    Mittelmann fscip             解けた  94  SGM   237.6  COPT 比  3.84
+    Mittelmann scip              解けた  82  SGM   282.9  COPT 比  4.57
+  F は scip_loc/sgm の橋 (0.79):
+    Mittelmann copt              解けた 197  SGM    60.5  COPT 比  1.00
+    Mittelmann optverse          解けた 155  SGM   115.5  COPT 比  1.91
+    手元 rel240_def_t4             解けた 109  SGM   191.8  COPT 比  3.17 ←
+    Mittelmann highs             解けた 123  SGM   204.7  COPT 比  3.38
+    Mittelmann scipco            解けた 106  SGM   214.1  COPT 比  3.54
+    Mittelmann fscip             解けた  94  SGM   234.9  COPT 比  3.88
+    Mittelmann scip              解けた  82  SGM   280.2  COPT 比  4.63
+  F は highs_loc の橋 (0.51):
+    Mittelmann copt              解けた 189  SGM    79.1  COPT 比  1.00
+    Mittelmann optverse          解けた 146  SGM   141.8  COPT 比  1.79
+    手元 rel240_def_t4             解けた 109  SGM   191.8  COPT 比  2.42 ←
+    Mittelmann highs             解けた 107  SGM   243.8  COPT 比  3.08
+    Mittelmann scipco            解けた  97  SGM   246.7  COPT 比  3.12
+    Mittelmann fscip             解けた  90  SGM   268.4  COPT 比  3.39
+    Mittelmann scip              解けた  73  SGM   312.9  COPT 比  3.95
+  F は highs_loc/sgm の橋 (0.35):
+    Mittelmann copt              解けた 181  SGM    98.9  COPT 比  1.00
+    Mittelmann optverse          解けた 132  SGM   166.8  COPT 比  1.69
+    手元 rel240_def_t4             解けた 109  SGM   191.8  COPT 比  1.94 ←
+    Mittelmann scipco            解けた  89  SGM   276.0  COPT 比  2.79
+    Mittelmann highs             解けた  99  SGM   277.9  COPT 比  2.81
+    Mittelmann fscip             解けた  83  SGM   298.7  COPT 比  3.02
+    Mittelmann scip              解けた  67  SGM   341.3  COPT 比  3.45
+  問題ごとの比で見る (当方 / 手元の橋 の SGM 比 × Mittelmann の 橋 / 各ソルバー の SGM 比 = 当方 / 各ソルバー、どちらも 600 秒相当で打ち切り):
+    F scip_loc (0.76、186 問): 当方 / 手元の scip = 0.63、当方 / 各ソルバー: copt 3.03、fscip 0.80、highs 0.91、optverse 1.62、scip 0.63、scipco 0.88
+    F scip_loc/sgm (0.79、186 問): 当方 / 手元の scip = 0.63、当方 / 各ソルバー: copt 3.07、fscip 0.80、highs 0.92、optverse 1.64、scip 0.63、scipco 0.88
+    F highs_loc (0.51、186 問): 当方 / 手元の highs = 0.64、当方 / 各ソルバー: copt 1.99、fscip 0.58、highs 0.64、optverse 1.12、scip 0.47、scipco 0.65
+    F highs_loc/sgm (0.35、186 問): 当方 / 手元の highs = 0.64、当方 / 各ソルバー: copt 1.86、fscip 0.60、highs 0.64、optverse 1.10、scip 0.50、scipco 0.66
+
+== 3. 600 秒の手元の世界での並び: 当方 rel240_cand_t1 の 240 問 (Mittelmann の時間を F で割り、600 秒で打ち切り)
+  F は scip_loc の橋 (0.76):
+    Mittelmann copt              解けた 197  SGM    61.9  COPT 比  1.00
+    Mittelmann optverse          解けた 155  SGM   117.5  COPT 比  1.90
+    Mittelmann highs             解けた 121  SGM   207.9  COPT 比  3.36
+    Mittelmann scipco            解けた 103  SGM   216.7  COPT 比  3.50
+    手元 rel240_cand_t1            解けた  94  SGM   232.2  COPT 比  3.75 ←
+    Mittelmann fscip             解けた  94  SGM   237.6  COPT 比  3.84
+    Mittelmann scip              解けた  82  SGM   282.9  COPT 比  4.57
+  F は scip_loc/sgm の橋 (0.79):
+    Mittelmann copt              解けた 197  SGM    60.5  COPT 比  1.00
+    Mittelmann optverse          解けた 155  SGM   115.5  COPT 比  1.91
+    Mittelmann highs             解けた 123  SGM   204.7  COPT 比  3.38
+    Mittelmann scipco            解けた 106  SGM   214.1  COPT 比  3.54
+    手元 rel240_cand_t1            解けた  94  SGM   232.2  COPT 比  3.84 ←
+    Mittelmann fscip             解けた  94  SGM   234.9  COPT 比  3.88
+    Mittelmann scip              解けた  82  SGM   280.2  COPT 比  4.63
+  F は highs_loc の橋 (0.51):
+    Mittelmann copt              解けた 189  SGM    79.1  COPT 比  1.00
+    Mittelmann optverse          解けた 146  SGM   141.8  COPT 比  1.79
+    手元 rel240_cand_t1            解けた  94  SGM   232.2  COPT 比  2.93 ←
+    Mittelmann highs             解けた 107  SGM   243.8  COPT 比  3.08
+    Mittelmann scipco            解けた  97  SGM   246.7  COPT 比  3.12
+    Mittelmann fscip             解けた  90  SGM   268.4  COPT 比  3.39
+    Mittelmann scip              解けた  73  SGM   312.9  COPT 比  3.95
+  F は highs_loc/sgm の橋 (0.35):
+    Mittelmann copt              解けた 181  SGM    98.9  COPT 比  1.00
+    Mittelmann optverse          解けた 132  SGM   166.8  COPT 比  1.69
+    手元 rel240_cand_t1            解けた  94  SGM   232.2  COPT 比  2.35 ←
+    Mittelmann scipco            解けた  89  SGM   276.0  COPT 比  2.79
+    Mittelmann highs             解けた  99  SGM   277.9  COPT 比  2.81
+    Mittelmann fscip             解けた  83  SGM   298.7  COPT 比  3.02
+    Mittelmann scip              解けた  67  SGM   341.3  COPT 比  3.45
+  問題ごとの比で見る (当方 / 手元の橋 の SGM 比 × Mittelmann の 橋 / 各ソルバー の SGM 比 = 当方 / 各ソルバー、どちらも 600 秒相当で打ち切り):
+    F scip_loc (0.76、186 問): 当方 / 手元の scip = 0.81、当方 / 各ソルバー: copt 3.90、fscip 1.02、highs 1.17、optverse 2.09、scip 0.81、scipco 1.14
+    F scip_loc/sgm (0.79、186 問): 当方 / 手元の scip = 0.81、当方 / 各ソルバー: copt 3.95、fscip 1.03、highs 1.18、optverse 2.11、scip 0.81、scipco 1.14
+    F highs_loc (0.51、186 問): 当方 / 手元の highs = 0.82、当方 / 各ソルバー: copt 2.57、fscip 0.75、highs 0.82、optverse 1.45、scip 0.61、scipco 0.83
+    F highs_loc/sgm (0.35、186 問): 当方 / 手元の highs = 0.82、当方 / 各ソルバー: copt 2.39、fscip 0.77、highs 0.82、optverse 1.42、scip 0.64、scipco 0.85
+
+== 3. 600 秒の手元の世界での並び: 当方 rel240_cand_t4 の 240 問 (Mittelmann の時間を F で割り、600 秒で打ち切り)
+  F は scip_loc の橋 (0.76):
+    Mittelmann copt              解けた 197  SGM    61.9  COPT 比  1.00
+    Mittelmann optverse          解けた 155  SGM   117.5  COPT 比  1.90
+    手元 rel240_cand_t4            解けた 114  SGM   189.0  COPT 比  3.05 ←
+    Mittelmann highs             解けた 121  SGM   207.9  COPT 比  3.36
+    Mittelmann scipco            解けた 103  SGM   216.7  COPT 比  3.50
+    Mittelmann fscip             解けた  94  SGM   237.6  COPT 比  3.84
+    Mittelmann scip              解けた  82  SGM   282.9  COPT 比  4.57
+  F は scip_loc/sgm の橋 (0.79):
+    Mittelmann copt              解けた 197  SGM    60.5  COPT 比  1.00
+    Mittelmann optverse          解けた 155  SGM   115.5  COPT 比  1.91
+    手元 rel240_cand_t4            解けた 114  SGM   189.0  COPT 比  3.12 ←
+    Mittelmann highs             解けた 123  SGM   204.7  COPT 比  3.38
+    Mittelmann scipco            解けた 106  SGM   214.1  COPT 比  3.54
+    Mittelmann fscip             解けた  94  SGM   234.9  COPT 比  3.88
+    Mittelmann scip              解けた  82  SGM   280.2  COPT 比  4.63
+  F は highs_loc の橋 (0.51):
+    Mittelmann copt              解けた 189  SGM    79.1  COPT 比  1.00
+    Mittelmann optverse          解けた 146  SGM   141.8  COPT 比  1.79
+    手元 rel240_cand_t4            解けた 114  SGM   189.0  COPT 比  2.39 ←
+    Mittelmann highs             解けた 107  SGM   243.8  COPT 比  3.08
+    Mittelmann scipco            解けた  97  SGM   246.7  COPT 比  3.12
+    Mittelmann fscip             解けた  90  SGM   268.4  COPT 比  3.39
+    Mittelmann scip              解けた  73  SGM   312.9  COPT 比  3.95
+  F は highs_loc/sgm の橋 (0.35):
+    Mittelmann copt              解けた 181  SGM    98.9  COPT 比  1.00
+    Mittelmann optverse          解けた 132  SGM   166.8  COPT 比  1.69
+    手元 rel240_cand_t4            解けた 114  SGM   189.0  COPT 比  1.91 ←
+    Mittelmann scipco            解けた  89  SGM   276.0  COPT 比  2.79
+    Mittelmann highs             解けた  99  SGM   277.9  COPT 比  2.81
+    Mittelmann fscip             解けた  83  SGM   298.7  COPT 比  3.02
+    Mittelmann scip              解けた  67  SGM   341.3  COPT 比  3.45
+  問題ごとの比で見る (当方 / 手元の橋 の SGM 比 × Mittelmann の 橋 / 各ソルバー の SGM 比 = 当方 / 各ソルバー、どちらも 600 秒相当で打ち切り):
+    F scip_loc (0.76、186 問): 当方 / 手元の scip = 0.62、当方 / 各ソルバー: copt 2.98、fscip 0.78、highs 0.90、optverse 1.60、scip 0.62、scipco 0.87
+    F scip_loc/sgm (0.79、186 問): 当方 / 手元の scip = 0.62、当方 / 各ソルバー: copt 3.02、fscip 0.79、highs 0.90、optverse 1.61、scip 0.62、scipco 0.87
+    F highs_loc (0.51、186 問): 当方 / 手元の highs = 0.63、当方 / 各ソルバー: copt 1.96、fscip 0.57、highs 0.63、optverse 1.11、scip 0.46、scipco 0.64
+    F highs_loc/sgm (0.35、186 問): 当方 / 手元の highs = 0.63、当方 / 各ソルバー: copt 1.83、fscip 0.59、highs 0.63、optverse 1.09、scip 0.49、scipco 0.65
+
+== 3. 600 秒の手元の世界での並び: 当方 rel240_v021_t1 の 240 問 (Mittelmann の時間を F で割り、600 秒で打ち切り)
+  F は scip_loc の橋 (0.76):
+    Mittelmann copt              解けた 197  SGM    61.9  COPT 比  1.00
+    Mittelmann optverse          解けた 155  SGM   117.5  COPT 比  1.90
+    Mittelmann highs             解けた 121  SGM   207.9  COPT 比  3.36
+    Mittelmann scipco            解けた 103  SGM   216.7  COPT 比  3.50
+    手元 rel240_v021_t1            解けた  86  SGM   237.4  COPT 比  3.84 ←
+    Mittelmann fscip             解けた  94  SGM   237.6  COPT 比  3.84
+    Mittelmann scip              解けた  82  SGM   282.9  COPT 比  4.57
+  F は scip_loc/sgm の橋 (0.79):
+    Mittelmann copt              解けた 197  SGM    60.5  COPT 比  1.00
+    Mittelmann optverse          解けた 155  SGM   115.5  COPT 比  1.91
+    Mittelmann highs             解けた 123  SGM   204.7  COPT 比  3.38
+    Mittelmann scipco            解けた 106  SGM   214.1  COPT 比  3.54
+    Mittelmann fscip             解けた  94  SGM   234.9  COPT 比  3.88
+    手元 rel240_v021_t1            解けた  86  SGM   237.4  COPT 比  3.92 ←
+    Mittelmann scip              解けた  82  SGM   280.2  COPT 比  4.63
+  F は highs_loc の橋 (0.51):
+    Mittelmann copt              解けた 189  SGM    79.1  COPT 比  1.00
+    Mittelmann optverse          解けた 146  SGM   141.8  COPT 比  1.79
+    手元 rel240_v021_t1            解けた  86  SGM   237.4  COPT 比  3.00 ←
+    Mittelmann highs             解けた 107  SGM   243.8  COPT 比  3.08
+    Mittelmann scipco            解けた  97  SGM   246.7  COPT 比  3.12
+    Mittelmann fscip             解けた  90  SGM   268.4  COPT 比  3.39
+    Mittelmann scip              解けた  73  SGM   312.9  COPT 比  3.95
+  F は highs_loc/sgm の橋 (0.35):
+    Mittelmann copt              解けた 181  SGM    98.9  COPT 比  1.00
+    Mittelmann optverse          解けた 132  SGM   166.8  COPT 比  1.69
+    手元 rel240_v021_t1            解けた  86  SGM   237.4  COPT 比  2.40 ←
+    Mittelmann scipco            解けた  89  SGM   276.0  COPT 比  2.79
+    Mittelmann highs             解けた  99  SGM   277.9  COPT 比  2.81
+    Mittelmann fscip             解けた  83  SGM   298.7  COPT 比  3.02
+    Mittelmann scip              解けた  67  SGM   341.3  COPT 比  3.45
+  問題ごとの比で見る (当方 / 手元の橋 の SGM 比 × Mittelmann の 橋 / 各ソルバー の SGM 比 = 当方 / 各ソルバー、どちらも 600 秒相当で打ち切り):
+    F scip_loc (0.76、186 問): 当方 / 手元の scip = 0.80、当方 / 各ソルバー: copt 3.88、fscip 1.02、highs 1.16、optverse 2.08、scip 0.80、scipco 1.13
+    F scip_loc/sgm (0.79、186 問): 当方 / 手元の scip = 0.80、当方 / 各ソルバー: copt 3.92、fscip 1.02、highs 1.17、optverse 2.09、scip 0.80、scipco 1.13
+    F highs_loc (0.51、186 問): 当方 / 手元の highs = 0.81、当方 / 各ソルバー: copt 2.55、fscip 0.74、highs 0.81、optverse 1.44、scip 0.60、scipco 0.83
+    F highs_loc/sgm (0.35、186 問): 当方 / 手元の highs = 0.81、当方 / 各ソルバー: copt 2.38、fscip 0.77、highs 0.81、optverse 1.41、scip 0.64、scipco 0.85
+
+== 3. 600 秒の手元の世界での並び: 当方 rel240_v021_t4 の 240 問 (Mittelmann の時間を F で割り、600 秒で打ち切り)
+  F は scip_loc の橋 (0.76):
+    Mittelmann copt              解けた 197  SGM    61.9  COPT 比  1.00
+    Mittelmann optverse          解けた 155  SGM   117.5  COPT 比  1.90
+    手元 rel240_v021_t4            解けた 113  SGM   187.1  COPT 比  3.02 ←
+    Mittelmann highs             解けた 121  SGM   207.9  COPT 比  3.36
+    Mittelmann scipco            解けた 103  SGM   216.7  COPT 比  3.50
+    Mittelmann fscip             解けた  94  SGM   237.6  COPT 比  3.84
+    Mittelmann scip              解けた  82  SGM   282.9  COPT 比  4.57
+  F は scip_loc/sgm の橋 (0.79):
+    Mittelmann copt              解けた 197  SGM    60.5  COPT 比  1.00
+    Mittelmann optverse          解けた 155  SGM   115.5  COPT 比  1.91
+    手元 rel240_v021_t4            解けた 113  SGM   187.1  COPT 比  3.09 ←
+    Mittelmann highs             解けた 123  SGM   204.7  COPT 比  3.38
+    Mittelmann scipco            解けた 106  SGM   214.1  COPT 比  3.54
+    Mittelmann fscip             解けた  94  SGM   234.9  COPT 比  3.88
+    Mittelmann scip              解けた  82  SGM   280.2  COPT 比  4.63
+  F は highs_loc の橋 (0.51):
+    Mittelmann copt              解けた 189  SGM    79.1  COPT 比  1.00
+    Mittelmann optverse          解けた 146  SGM   141.8  COPT 比  1.79
+    手元 rel240_v021_t4            解けた 113  SGM   187.1  COPT 比  2.36 ←
+    Mittelmann highs             解けた 107  SGM   243.8  COPT 比  3.08
+    Mittelmann scipco            解けた  97  SGM   246.7  COPT 比  3.12
+    Mittelmann fscip             解けた  90  SGM   268.4  COPT 比  3.39
+    Mittelmann scip              解けた  73  SGM   312.9  COPT 比  3.95
+  F は highs_loc/sgm の橋 (0.35):
+    Mittelmann copt              解けた 181  SGM    98.9  COPT 比  1.00
+    Mittelmann optverse          解けた 132  SGM   166.8  COPT 比  1.69
+    手元 rel240_v021_t4            解けた 113  SGM   187.1  COPT 比  1.89 ←
+    Mittelmann scipco            解けた  89  SGM   276.0  COPT 比  2.79
+    Mittelmann highs             解けた  99  SGM   277.9  COPT 比  2.81
+    Mittelmann fscip             解けた  83  SGM   298.7  COPT 比  3.02
+    Mittelmann scip              解けた  67  SGM   341.3  COPT 比  3.45
+  問題ごとの比で見る (当方 / 手元の橋 の SGM 比 × Mittelmann の 橋 / 各ソルバー の SGM 比 = 当方 / 各ソルバー、どちらも 600 秒相当で打ち切り):
+    F scip_loc (0.76、186 問): 当方 / 手元の scip = 0.60、当方 / 各ソルバー: copt 2.87、fscip 0.75、highs 0.86、optverse 1.54、scip 0.60、scipco 0.84
+    F scip_loc/sgm (0.79、186 問): 当方 / 手元の scip = 0.60、当方 / 各ソルバー: copt 2.91、fscip 0.76、highs 0.87、optverse 1.55、scip 0.60、scipco 0.84
+    F highs_loc (0.51、186 問): 当方 / 手元の highs = 0.60、当方 / 各ソルバー: copt 1.89、fscip 0.55、highs 0.60、optverse 1.07、scip 0.45、scipco 0.61
+    F highs_loc/sgm (0.35、186 問): 当方 / 手元の highs = 0.60、当方 / 各ソルバー: copt 1.76、fscip 0.57、highs 0.60、optverse 1.05、scip 0.47、scipco 0.63
+
+== 3. 600 秒の手元の世界での並び: 当方 rel240_def_t1 の 186 問 (186 問の部分) (Mittelmann の時間を F で割り、600 秒で打ち切り)
+  F は scip_loc の橋 (0.76):
+    Mittelmann copt              解けた 160  SGM    51.0  COPT 比  1.00
+    Mittelmann optverse          解けた 131  SGM    95.0  COPT 比  1.87
+    Mittelmann highs             解けた 110  SGM   169.7  COPT 比  3.33
+    Mittelmann scipco            解けた  91  SGM   175.1  COPT 比  3.44
+    手元 rel240_def_t1             解けた  83  SGM   194.0  COPT 比  3.81 ←
+    Mittelmann fscip             解けた  87  SGM   194.0  COPT 比  3.81
+    手元 highs_loc                 解けた  84  SGM   240.1  COPT 比  4.71
+    手元 scip_loc                  解けた  70  SGM   243.2  COPT 比  4.77
+    Mittelmann scip              解けた  74  SGM   245.9  COPT 比  4.83
+  F は scip_loc/sgm の橋 (0.79):
+    Mittelmann copt              解けた 160  SGM    49.8  COPT 比  1.00
+    Mittelmann optverse          解けた 131  SGM    93.3  COPT 比  1.87
+    Mittelmann highs             解けた 111  SGM   166.7  COPT 比  3.35
+    Mittelmann scipco            解けた  94  SGM   172.7  COPT 比  3.47
+    Mittelmann fscip             解けた  87  SGM   191.5  COPT 比  3.85
+    手元 rel240_def_t1             解けた  83  SGM   194.0  COPT 比  3.90 ←
+    手元 highs_loc                 解けた  84  SGM   240.1  COPT 比  4.82
+    手元 scip_loc                  解けた  70  SGM   243.2  COPT 比  4.88
+    Mittelmann scip              解けた  74  SGM   243.2  COPT 比  4.88
+  F は highs_loc の橋 (0.51):
+    Mittelmann copt              解けた 153  SGM    65.5  COPT 比  1.00
+    Mittelmann optverse          解けた 123  SGM   116.2  COPT 比  1.77
+    手元 rel240_def_t1             解けた  83  SGM   194.0  COPT 比  2.96 ←
+    Mittelmann scipco            解けた  87  SGM   202.3  COPT 比  3.09
+    Mittelmann highs             解けた  98  SGM   205.2  COPT 比  3.13
+    Mittelmann fscip             解けた  84  SGM   224.6  COPT 比  3.43
+    手元 highs_loc                 解けた  84  SGM   240.1  COPT 比  3.66
+    手元 scip_loc                  解けた  70  SGM   243.2  COPT 比  3.71
+    Mittelmann scip              解けた  67  SGM   276.6  COPT 比  4.22
+  F は highs_loc/sgm の橋 (0.35):
+    Mittelmann copt              解けた 145  SGM    82.2  COPT 比  1.00
+    Mittelmann optverse          解けた 112  SGM   138.5  COPT 比  1.68
+    手元 rel240_def_t1             解けた  83  SGM   194.0  COPT 比  2.36 ←
+    Mittelmann scipco            解けた  82  SGM   230.2  COPT 比  2.80
+    手元 highs_loc                 解けた  84  SGM   240.1  COPT 比  2.92
+    Mittelmann highs             解けた  91  SGM   240.1  COPT 比  2.92
+    手元 scip_loc                  解けた  70  SGM   243.2  COPT 比  2.96
+    Mittelmann fscip             解けた  77  SGM   255.2  COPT 比  3.10
+    Mittelmann scip              解けた  62  SGM   306.7  COPT 比  3.73
+  問題ごとの比で見る (当方 / 手元の橋 の SGM 比 × Mittelmann の 橋 / 各ソルバー の SGM 比 = 当方 / 各ソルバー、どちらも 600 秒相当で打ち切り):
+    F scip_loc (0.76、186 問): 当方 / 手元の scip = 0.80、当方 / 各ソルバー: copt 3.85、fscip 1.01、highs 1.16、optverse 2.06、scip 0.80、scipco 1.12
+    F scip_loc/sgm (0.79、186 問): 当方 / 手元の scip = 0.80、当方 / 各ソルバー: copt 3.90、fscip 1.01、highs 1.16、optverse 2.08、scip 0.80、scipco 1.12
+    F highs_loc (0.51、186 問): 当方 / 手元の highs = 0.81、当方 / 各ソルバー: copt 2.53、fscip 0.74、highs 0.81、optverse 1.43、scip 0.60、scipco 0.82
+    F highs_loc/sgm (0.35、186 問): 当方 / 手元の highs = 0.81、当方 / 各ソルバー: copt 2.36、fscip 0.76、highs 0.81、optverse 1.40、scip 0.63、scipco 0.84
+
+== 3. 600 秒の手元の世界での並び: 当方 rel240_def_t4 の 186 問 (186 問の部分) (Mittelmann の時間を F で割り、600 秒で打ち切り)
+  F は scip_loc の橋 (0.76):
+    Mittelmann copt              解けた 160  SGM    51.0  COPT 比  1.00
+    Mittelmann optverse          解けた 131  SGM    95.0  COPT 比  1.87
+    手元 rel240_def_t4             解けた  98  SGM   152.7  COPT 比  3.00 ←
+    Mittelmann highs             解けた 110  SGM   169.7  COPT 比  3.33
+    Mittelmann scipco            解けた  91  SGM   175.1  COPT 比  3.44
+    Mittelmann fscip             解けた  87  SGM   194.0  COPT 比  3.81
+    手元 highs_loc                 解けた  84  SGM   240.1  COPT 比  4.71
+    手元 scip_loc                  解けた  70  SGM   243.2  COPT 比  4.77
+    Mittelmann scip              解けた  74  SGM   245.9  COPT 比  4.83
+  F は scip_loc/sgm の橋 (0.79):
+    Mittelmann copt              解けた 160  SGM    49.8  COPT 比  1.00
+    Mittelmann optverse          解けた 131  SGM    93.3  COPT 比  1.87
+    手元 rel240_def_t4             解けた  98  SGM   152.7  COPT 比  3.07 ←
+    Mittelmann highs             解けた 111  SGM   166.7  COPT 比  3.35
+    Mittelmann scipco            解けた  94  SGM   172.7  COPT 比  3.47
+    Mittelmann fscip             解けた  87  SGM   191.5  COPT 比  3.85
+    手元 highs_loc                 解けた  84  SGM   240.1  COPT 比  4.82
+    手元 scip_loc                  解けた  70  SGM   243.2  COPT 比  4.88
+    Mittelmann scip              解けた  74  SGM   243.2  COPT 比  4.88
+  F は highs_loc の橋 (0.51):
+    Mittelmann copt              解けた 153  SGM    65.5  COPT 比  1.00
+    Mittelmann optverse          解けた 123  SGM   116.2  COPT 比  1.77
+    手元 rel240_def_t4             解けた  98  SGM   152.7  COPT 比  2.33 ←
+    Mittelmann scipco            解けた  87  SGM   202.3  COPT 比  3.09
+    Mittelmann highs             解けた  98  SGM   205.2  COPT 比  3.13
+    Mittelmann fscip             解けた  84  SGM   224.6  COPT 比  3.43
+    手元 highs_loc                 解けた  84  SGM   240.1  COPT 比  3.66
+    手元 scip_loc                  解けた  70  SGM   243.2  COPT 比  3.71
+    Mittelmann scip              解けた  67  SGM   276.6  COPT 比  4.22
+  F は highs_loc/sgm の橋 (0.35):
+    Mittelmann copt              解けた 145  SGM    82.2  COPT 比  1.00
+    Mittelmann optverse          解けた 112  SGM   138.5  COPT 比  1.68
+    手元 rel240_def_t4             解けた  98  SGM   152.7  COPT 比  1.86 ←
+    Mittelmann scipco            解けた  82  SGM   230.2  COPT 比  2.80
+    手元 highs_loc                 解けた  84  SGM   240.1  COPT 比  2.92
+    Mittelmann highs             解けた  91  SGM   240.1  COPT 比  2.92
+    手元 scip_loc                  解けた  70  SGM   243.2  COPT 比  2.96
+    Mittelmann fscip             解けた  77  SGM   255.2  COPT 比  3.10
+    Mittelmann scip              解けた  62  SGM   306.7  COPT 比  3.73
+  問題ごとの比で見る (当方 / 手元の橋 の SGM 比 × Mittelmann の 橋 / 各ソルバー の SGM 比 = 当方 / 各ソルバー、どちらも 600 秒相当で打ち切り):
+    F scip_loc (0.76、186 問): 当方 / 手元の scip = 0.63、当方 / 各ソルバー: copt 3.03、fscip 0.80、highs 0.91、optverse 1.62、scip 0.63、scipco 0.88
+    F scip_loc/sgm (0.79、186 問): 当方 / 手元の scip = 0.63、当方 / 各ソルバー: copt 3.07、fscip 0.80、highs 0.92、optverse 1.64、scip 0.63、scipco 0.88
+    F highs_loc (0.51、186 問): 当方 / 手元の highs = 0.64、当方 / 各ソルバー: copt 1.99、fscip 0.58、highs 0.64、optverse 1.12、scip 0.47、scipco 0.65
+    F highs_loc/sgm (0.35、186 問): 当方 / 手元の highs = 0.64、当方 / 各ソルバー: copt 1.86、fscip 0.60、highs 0.64、optverse 1.10、scip 0.50、scipco 0.66
+
+== 3. 600 秒の手元の世界での並び: 当方 rel240_cand_t1 の 186 問 (186 問の部分) (Mittelmann の時間を F で割り、600 秒で打ち切り)
+  F は scip_loc の橋 (0.76):
+    Mittelmann copt              解けた 160  SGM    51.0  COPT 比  1.00
+    Mittelmann optverse          解けた 131  SGM    95.0  COPT 比  1.87
+    Mittelmann highs             解けた 110  SGM   169.7  COPT 比  3.33
+    Mittelmann scipco            解けた  91  SGM   175.1  COPT 比  3.44
+    Mittelmann fscip             解けた  87  SGM   194.0  COPT 比  3.81
+    手元 rel240_cand_t1            解けた  82  SGM   196.7  COPT 比  3.86 ←
+    手元 highs_loc                 解けた  84  SGM   240.1  COPT 比  4.71
+    手元 scip_loc                  解けた  70  SGM   243.2  COPT 比  4.77
+    Mittelmann scip              解けた  74  SGM   245.9  COPT 比  4.83
+  F は scip_loc/sgm の橋 (0.79):
+    Mittelmann copt              解けた 160  SGM    49.8  COPT 比  1.00
+    Mittelmann optverse          解けた 131  SGM    93.3  COPT 比  1.87
+    Mittelmann highs             解けた 111  SGM   166.7  COPT 比  3.35
+    Mittelmann scipco            解けた  94  SGM   172.7  COPT 比  3.47
+    Mittelmann fscip             解けた  87  SGM   191.5  COPT 比  3.85
+    手元 rel240_cand_t1            解けた  82  SGM   196.7  COPT 比  3.95 ←
+    手元 highs_loc                 解けた  84  SGM   240.1  COPT 比  4.82
+    手元 scip_loc                  解けた  70  SGM   243.2  COPT 比  4.88
+    Mittelmann scip              解けた  74  SGM   243.2  COPT 比  4.88
+  F は highs_loc の橋 (0.51):
+    Mittelmann copt              解けた 153  SGM    65.5  COPT 比  1.00
+    Mittelmann optverse          解けた 123  SGM   116.2  COPT 比  1.77
+    手元 rel240_cand_t1            解けた  82  SGM   196.7  COPT 比  3.00 ←
+    Mittelmann scipco            解けた  87  SGM   202.3  COPT 比  3.09
+    Mittelmann highs             解けた  98  SGM   205.2  COPT 比  3.13
+    Mittelmann fscip             解けた  84  SGM   224.6  COPT 比  3.43
+    手元 highs_loc                 解けた  84  SGM   240.1  COPT 比  3.66
+    手元 scip_loc                  解けた  70  SGM   243.2  COPT 比  3.71
+    Mittelmann scip              解けた  67  SGM   276.6  COPT 比  4.22
+  F は highs_loc/sgm の橋 (0.35):
+    Mittelmann copt              解けた 145  SGM    82.2  COPT 比  1.00
+    Mittelmann optverse          解けた 112  SGM   138.5  COPT 比  1.68
+    手元 rel240_cand_t1            解けた  82  SGM   196.7  COPT 比  2.39 ←
+    Mittelmann scipco            解けた  82  SGM   230.2  COPT 比  2.80
+    手元 highs_loc                 解けた  84  SGM   240.1  COPT 比  2.92
+    Mittelmann highs             解けた  91  SGM   240.1  COPT 比  2.92
+    手元 scip_loc                  解けた  70  SGM   243.2  COPT 比  2.96
+    Mittelmann fscip             解けた  77  SGM   255.2  COPT 比  3.10
+    Mittelmann scip              解けた  62  SGM   306.7  COPT 比  3.73
+  問題ごとの比で見る (当方 / 手元の橋 の SGM 比 × Mittelmann の 橋 / 各ソルバー の SGM 比 = 当方 / 各ソルバー、どちらも 600 秒相当で打ち切り):
+    F scip_loc (0.76、186 問): 当方 / 手元の scip = 0.81、当方 / 各ソルバー: copt 3.90、fscip 1.02、highs 1.17、optverse 2.09、scip 0.81、scipco 1.14
+    F scip_loc/sgm (0.79、186 問): 当方 / 手元の scip = 0.81、当方 / 各ソルバー: copt 3.95、fscip 1.03、highs 1.18、optverse 2.11、scip 0.81、scipco 1.14
+    F highs_loc (0.51、186 問): 当方 / 手元の highs = 0.82、当方 / 各ソルバー: copt 2.57、fscip 0.75、highs 0.82、optverse 1.45、scip 0.61、scipco 0.83
+    F highs_loc/sgm (0.35、186 問): 当方 / 手元の highs = 0.82、当方 / 各ソルバー: copt 2.39、fscip 0.77、highs 0.82、optverse 1.42、scip 0.64、scipco 0.85
+
+== 3. 600 秒の手元の世界での並び: 当方 rel240_cand_t4 の 186 問 (186 問の部分) (Mittelmann の時間を F で割り、600 秒で打ち切り)
+  F は scip_loc の橋 (0.76):
+    Mittelmann copt              解けた 160  SGM    51.0  COPT 比  1.00
+    Mittelmann optverse          解けた 131  SGM    95.0  COPT 比  1.87
+    手元 rel240_cand_t4            解けた 102  SGM   150.4  COPT 比  2.95 ←
+    Mittelmann highs             解けた 110  SGM   169.7  COPT 比  3.33
+    Mittelmann scipco            解けた  91  SGM   175.1  COPT 比  3.44
+    Mittelmann fscip             解けた  87  SGM   194.0  COPT 比  3.81
+    手元 highs_loc                 解けた  84  SGM   240.1  COPT 比  4.71
+    手元 scip_loc                  解けた  70  SGM   243.2  COPT 比  4.77
+    Mittelmann scip              解けた  74  SGM   245.9  COPT 比  4.83
+  F は scip_loc/sgm の橋 (0.79):
+    Mittelmann copt              解けた 160  SGM    49.8  COPT 比  1.00
+    Mittelmann optverse          解けた 131  SGM    93.3  COPT 比  1.87
+    手元 rel240_cand_t4            解けた 102  SGM   150.4  COPT 比  3.02 ←
+    Mittelmann highs             解けた 111  SGM   166.7  COPT 比  3.35
+    Mittelmann scipco            解けた  94  SGM   172.7  COPT 比  3.47
+    Mittelmann fscip             解けた  87  SGM   191.5  COPT 比  3.85
+    手元 highs_loc                 解けた  84  SGM   240.1  COPT 比  4.82
+    手元 scip_loc                  解けた  70  SGM   243.2  COPT 比  4.88
+    Mittelmann scip              解けた  74  SGM   243.2  COPT 比  4.88
+  F は highs_loc の橋 (0.51):
+    Mittelmann copt              解けた 153  SGM    65.5  COPT 比  1.00
+    Mittelmann optverse          解けた 123  SGM   116.2  COPT 比  1.77
+    手元 rel240_cand_t4            解けた 102  SGM   150.4  COPT 比  2.29 ←
+    Mittelmann scipco            解けた  87  SGM   202.3  COPT 比  3.09
+    Mittelmann highs             解けた  98  SGM   205.2  COPT 比  3.13
+    Mittelmann fscip             解けた  84  SGM   224.6  COPT 比  3.43
+    手元 highs_loc                 解けた  84  SGM   240.1  COPT 比  3.66
+    手元 scip_loc                  解けた  70  SGM   243.2  COPT 比  3.71
+    Mittelmann scip              解けた  67  SGM   276.6  COPT 比  4.22
+  F は highs_loc/sgm の橋 (0.35):
+    Mittelmann copt              解けた 145  SGM    82.2  COPT 比  1.00
+    Mittelmann optverse          解けた 112  SGM   138.5  COPT 比  1.68
+    手元 rel240_cand_t4            解けた 102  SGM   150.4  COPT 比  1.83 ←
+    Mittelmann scipco            解けた  82  SGM   230.2  COPT 比  2.80
+    手元 highs_loc                 解けた  84  SGM   240.1  COPT 比  2.92
+    Mittelmann highs             解けた  91  SGM   240.1  COPT 比  2.92
+    手元 scip_loc                  解けた  70  SGM   243.2  COPT 比  2.96
+    Mittelmann fscip             解けた  77  SGM   255.2  COPT 比  3.10
+    Mittelmann scip              解けた  62  SGM   306.7  COPT 比  3.73
+  問題ごとの比で見る (当方 / 手元の橋 の SGM 比 × Mittelmann の 橋 / 各ソルバー の SGM 比 = 当方 / 各ソルバー、どちらも 600 秒相当で打ち切り):
+    F scip_loc (0.76、186 問): 当方 / 手元の scip = 0.62、当方 / 各ソルバー: copt 2.98、fscip 0.78、highs 0.90、optverse 1.60、scip 0.62、scipco 0.87
+    F scip_loc/sgm (0.79、186 問): 当方 / 手元の scip = 0.62、当方 / 各ソルバー: copt 3.02、fscip 0.79、highs 0.90、optverse 1.61、scip 0.62、scipco 0.87
+    F highs_loc (0.51、186 問): 当方 / 手元の highs = 0.63、当方 / 各ソルバー: copt 1.96、fscip 0.57、highs 0.63、optverse 1.11、scip 0.46、scipco 0.64
+    F highs_loc/sgm (0.35、186 問): 当方 / 手元の highs = 0.63、当方 / 各ソルバー: copt 1.83、fscip 0.59、highs 0.63、optverse 1.09、scip 0.49、scipco 0.65
+
+== 3. 600 秒の手元の世界での並び: 当方 rel240_v021_t1 の 186 問 (186 問の部分) (Mittelmann の時間を F で割り、600 秒で打ち切り)
+  F は scip_loc の橋 (0.76):
+    Mittelmann copt              解けた 160  SGM    51.0  COPT 比  1.00
+    Mittelmann optverse          解けた 131  SGM    95.0  COPT 比  1.87
+    Mittelmann highs             解けた 110  SGM   169.7  COPT 比  3.33
+    Mittelmann scipco            解けた  91  SGM   175.1  COPT 比  3.44
+    Mittelmann fscip             解けた  87  SGM   194.0  COPT 比  3.81
+    手元 rel240_v021_t1            解けた  78  SGM   195.3  COPT 比  3.83 ←
+    手元 highs_loc                 解けた  84  SGM   240.1  COPT 比  4.71
+    手元 scip_loc                  解けた  70  SGM   243.2  COPT 比  4.77
+    Mittelmann scip              解けた  74  SGM   245.9  COPT 比  4.83
+  F は scip_loc/sgm の橋 (0.79):
+    Mittelmann copt              解けた 160  SGM    49.8  COPT 比  1.00
+    Mittelmann optverse          解けた 131  SGM    93.3  COPT 比  1.87
+    Mittelmann highs             解けた 111  SGM   166.7  COPT 比  3.35
+    Mittelmann scipco            解けた  94  SGM   172.7  COPT 比  3.47
+    Mittelmann fscip             解けた  87  SGM   191.5  COPT 比  3.85
+    手元 rel240_v021_t1            解けた  78  SGM   195.3  COPT 比  3.92 ←
+    手元 highs_loc                 解けた  84  SGM   240.1  COPT 比  4.82
+    手元 scip_loc                  解けた  70  SGM   243.2  COPT 比  4.88
+    Mittelmann scip              解けた  74  SGM   243.2  COPT 比  4.88
+  F は highs_loc の橋 (0.51):
+    Mittelmann copt              解けた 153  SGM    65.5  COPT 比  1.00
+    Mittelmann optverse          解けた 123  SGM   116.2  COPT 比  1.77
+    手元 rel240_v021_t1            解けた  78  SGM   195.3  COPT 比  2.98 ←
+    Mittelmann scipco            解けた  87  SGM   202.3  COPT 比  3.09
+    Mittelmann highs             解けた  98  SGM   205.2  COPT 比  3.13
+    Mittelmann fscip             解けた  84  SGM   224.6  COPT 比  3.43
+    手元 highs_loc                 解けた  84  SGM   240.1  COPT 比  3.66
+    手元 scip_loc                  解けた  70  SGM   243.2  COPT 比  3.71
+    Mittelmann scip              解けた  67  SGM   276.6  COPT 比  4.22
+  F は highs_loc/sgm の橋 (0.35):
+    Mittelmann copt              解けた 145  SGM    82.2  COPT 比  1.00
+    Mittelmann optverse          解けた 112  SGM   138.5  COPT 比  1.68
+    手元 rel240_v021_t1            解けた  78  SGM   195.3  COPT 比  2.38 ←
+    Mittelmann scipco            解けた  82  SGM   230.2  COPT 比  2.80
+    手元 highs_loc                 解けた  84  SGM   240.1  COPT 比  2.92
+    Mittelmann highs             解けた  91  SGM   240.1  COPT 比  2.92
+    手元 scip_loc                  解けた  70  SGM   243.2  COPT 比  2.96
+    Mittelmann fscip             解けた  77  SGM   255.2  COPT 比  3.10
+    Mittelmann scip              解けた  62  SGM   306.7  COPT 比  3.73
+  問題ごとの比で見る (当方 / 手元の橋 の SGM 比 × Mittelmann の 橋 / 各ソルバー の SGM 比 = 当方 / 各ソルバー、どちらも 600 秒相当で打ち切り):
+    F scip_loc (0.76、186 問): 当方 / 手元の scip = 0.80、当方 / 各ソルバー: copt 3.88、fscip 1.02、highs 1.16、optverse 2.08、scip 0.80、scipco 1.13
+    F scip_loc/sgm (0.79、186 問): 当方 / 手元の scip = 0.80、当方 / 各ソルバー: copt 3.92、fscip 1.02、highs 1.17、optverse 2.09、scip 0.80、scipco 1.13
+    F highs_loc (0.51、186 問): 当方 / 手元の highs = 0.81、当方 / 各ソルバー: copt 2.55、fscip 0.74、highs 0.81、optverse 1.44、scip 0.60、scipco 0.83
+    F highs_loc/sgm (0.35、186 問): 当方 / 手元の highs = 0.81、当方 / 各ソルバー: copt 2.38、fscip 0.77、highs 0.81、optverse 1.41、scip 0.64、scipco 0.85
+
+== 3. 600 秒の手元の世界での並び: 当方 rel240_v021_t4 の 186 問 (186 問の部分) (Mittelmann の時間を F で割り、600 秒で打ち切り)
+  F は scip_loc の橋 (0.76):
+    Mittelmann copt              解けた 160  SGM    51.0  COPT 比  1.00
+    Mittelmann optverse          解けた 131  SGM    95.0  COPT 比  1.87
+    手元 rel240_v021_t4            解けた 102  SGM   144.8  COPT 比  2.84 ←
+    Mittelmann highs             解けた 110  SGM   169.7  COPT 比  3.33
+    Mittelmann scipco            解けた  91  SGM   175.1  COPT 比  3.44
+    Mittelmann fscip             解けた  87  SGM   194.0  COPT 比  3.81
+    手元 highs_loc                 解けた  84  SGM   240.1  COPT 比  4.71
+    手元 scip_loc                  解けた  70  SGM   243.2  COPT 比  4.77
+    Mittelmann scip              解けた  74  SGM   245.9  COPT 比  4.83
+  F は scip_loc/sgm の橋 (0.79):
+    Mittelmann copt              解けた 160  SGM    49.8  COPT 比  1.00
+    Mittelmann optverse          解けた 131  SGM    93.3  COPT 比  1.87
+    手元 rel240_v021_t4            解けた 102  SGM   144.8  COPT 比  2.91 ←
+    Mittelmann highs             解けた 111  SGM   166.7  COPT 比  3.35
+    Mittelmann scipco            解けた  94  SGM   172.7  COPT 比  3.47
+    Mittelmann fscip             解けた  87  SGM   191.5  COPT 比  3.85
+    手元 highs_loc                 解けた  84  SGM   240.1  COPT 比  4.82
+    手元 scip_loc                  解けた  70  SGM   243.2  COPT 比  4.88
+    Mittelmann scip              解けた  74  SGM   243.2  COPT 比  4.88
+  F は highs_loc の橋 (0.51):
+    Mittelmann copt              解けた 153  SGM    65.5  COPT 比  1.00
+    Mittelmann optverse          解けた 123  SGM   116.2  COPT 比  1.77
+    手元 rel240_v021_t4            解けた 102  SGM   144.8  COPT 比  2.21 ←
+    Mittelmann scipco            解けた  87  SGM   202.3  COPT 比  3.09
+    Mittelmann highs             解けた  98  SGM   205.2  COPT 比  3.13
+    Mittelmann fscip             解けた  84  SGM   224.6  COPT 比  3.43
+    手元 highs_loc                 解けた  84  SGM   240.1  COPT 比  3.66
+    手元 scip_loc                  解けた  70  SGM   243.2  COPT 比  3.71
+    Mittelmann scip              解けた  67  SGM   276.6  COPT 比  4.22
+  F は highs_loc/sgm の橋 (0.35):
+    Mittelmann copt              解けた 145  SGM    82.2  COPT 比  1.00
+    Mittelmann optverse          解けた 112  SGM   138.5  COPT 比  1.68
+    手元 rel240_v021_t4            解けた 102  SGM   144.8  COPT 比  1.76 ←
+    Mittelmann scipco            解けた  82  SGM   230.2  COPT 比  2.80
+    手元 highs_loc                 解けた  84  SGM   240.1  COPT 比  2.92
+    Mittelmann highs             解けた  91  SGM   240.1  COPT 比  2.92
+    手元 scip_loc                  解けた  70  SGM   243.2  COPT 比  2.96
+    Mittelmann fscip             解けた  77  SGM   255.2  COPT 比  3.10
+    Mittelmann scip              解けた  62  SGM   306.7  COPT 比  3.73
+  問題ごとの比で見る (当方 / 手元の橋 の SGM 比 × Mittelmann の 橋 / 各ソルバー の SGM 比 = 当方 / 各ソルバー、どちらも 600 秒相当で打ち切り):
+    F scip_loc (0.76、186 問): 当方 / 手元の scip = 0.60、当方 / 各ソルバー: copt 2.87、fscip 0.75、highs 0.86、optverse 1.54、scip 0.60、scipco 0.84
+    F scip_loc/sgm (0.79、186 問): 当方 / 手元の scip = 0.60、当方 / 各ソルバー: copt 2.91、fscip 0.76、highs 0.87、optverse 1.55、scip 0.60、scipco 0.84
+    F highs_loc (0.51、186 問): 当方 / 手元の highs = 0.60、当方 / 各ソルバー: copt 1.89、fscip 0.55、highs 0.60、optverse 1.07、scip 0.45、scipco 0.61
+    F highs_loc/sgm (0.35、186 問): 当方 / 手元の highs = 0.60、当方 / 各ソルバー: copt 1.76、fscip 0.57、highs 0.60、optverse 1.05、scip 0.47、scipco 0.63

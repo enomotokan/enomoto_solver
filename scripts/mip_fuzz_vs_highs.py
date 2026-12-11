@@ -1,7 +1,11 @@
 """乱数で小さな MIP を作り、HiGHS と最適値を突き合わせる (python scripts/mip_fuzz_vs_highs.py 問題数 [開始seed])。
 比較は ENOMOTO_MIP_REL_GAP=1e-9 で行うこと (既定の相対ギャップ 1e-4 では最適値が少しずれうる)。"""
-import random, sys, highspy, time
-from enomoto_solver import Model, Variable
+import os, random, sys, highspy, time
+try:  # 比較先の highspy の版を 1 行出す (1.16.1 でなければ警告、scripts/highs_ver.py)。exec で読まれて __file__ がない・見つからないときは黙って飛ばす
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__))); import highs_ver; highs_ver.report()
+except (NameError, ImportError):
+    pass
+from enomoto_solver import Model
 inf=float('inf')
 def gen(seed):
     g=random.Random(seed); n=g.randint(3,25); m=g.randint(2,15)
@@ -48,7 +52,7 @@ def highs(lp):
     h.run(); return h.modelStatusToString(h.getModelStatus()), h.getInfo().objective_function_value
 def ours(lp):
     lo,up,c,it,rows,rlo,rup=lp
-    M=Model(); xs=[Variable(int if it[j] else float,lo[j],up[j]) for j in range(len(lo))]
+    M=Model(); xs=[M.add_variable(int if it[j] else float,lo[j],up[j]) for j in range(len(lo))]
     M.set_objective(sum(cc*x for cc,x in zip(c,xs)))
     for r,l,u in zip(rows,rlo,rup):
         e=sum(v*xs[j] for j,v in r)
@@ -56,7 +60,7 @@ def ours(lp):
         else:
             if l>-inf: M.add_constraint(e>=l)
             if u<inf: M.add_constraint(e<=u)
-    s=M.solve(mip_rel_gap=1e-9)
+    s=M.solve(mip_rel_gap=1e-9, threads=int(os.environ.get("ENOMOTO_MIP_THREADS", "0") or 0) or None)
     return s.status, s.objective, [x.value for x in xs] if s.status=="optimal" else None
 N=int(sys.argv[1]); start=int(sys.argv[2]) if len(sys.argv)>2 else 0
 bad=0; t0=time.time()

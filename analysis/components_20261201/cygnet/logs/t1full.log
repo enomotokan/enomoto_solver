@@ -1,0 +1,38 @@
+Presolve: 38268 rows, 32868 columns -> 19134 rows, 27642 columns (2.34s)
+Root LP: the two-phase method hit the iteration cap 26001; took the interior-point method + crossover vertex (74.63s, G5SEQ)
+Root LP: objective 1.7950037101e2 (79.83s)
+Root cuts: objective 1.7950037101e2 -> 1.8062910258e2, 21 cuts in the LP (210.26s)
+     time      nodes      open        best bound         incumbent       gap
+   242.3s          1         0     1.810000000e2     1.860000000e2     2.69%
+   264.2s          2         1     1.810000000e2     1.860000000e2     2.69%
+   298.8s          3         2     1.810000000e2     1.860000000e2     2.69%
+   304.3s          4         3     1.810000000e2     1.860000000e2     2.69%
+   309.7s          6         5     1.810000000e2     1.860000000e2     2.69%
+   326.5s          9         8     1.810000000e2     1.860000000e2     2.69%
+   333.0s         15        14     1.810000000e2     1.860000000e2     2.69%
+   352.7s         17        16     1.810000000e2     1.860000000e2     2.69%
+   370.2s         18        17     1.810000000e2     1.860000000e2     2.69%
+   382.3s         19        18     1.810000000e2     1.860000000e2     2.69%
+   387.4s         20        19     1.810000000e2     1.860000000e2     2.69%
+   395.8s         23        22     1.810000000e2     1.860000000e2     2.69%
+   403.8s         28        27     1.810000000e2     1.860000000e2     2.69%
+   408.9s         32        31     1.810000000e2     1.860000000e2     2.69%
+   419.2s         34        33     1.810000000e2     1.860000000e2     2.69%
+   439.9s         35        34     1.810000000e2     1.860000000e2     2.69%
+   446.0s         36        35     1.810000000e2     1.860000000e2     2.69%
+   457.2s         37        36     1.810000000e2     1.860000000e2     2.69%
+   490.6s         38        37     1.810000000e2     1.860000000e2     2.69%
+   505.3s         43        42     1.810000000e2     1.860000000e2     2.69%
+   523.7s         46        45     1.810000000e2     1.860000000e2     2.69%
+   532.1s         47        46     1.810000000e2     1.860000000e2     2.69%
+   539.0s         48        47     1.810000000e2     1.860000000e2     2.69%
+   562.8s         49        48     1.810000000e2     1.860000000e2     2.69%
+   573.0s         52        51     1.810000000e2     1.860000000e2     2.69%
+   580.4s         53        52     1.810000000e2     1.860000000e2     2.69%
+   589.8s         54        53     1.810000000e2     1.860000000e2     2.69%
+   593.6s         54         0     1.810000000e2     1.860000000e2     2.69%
+RESULT {"status": "time_limit", "objective": 186.0, "best_bound": 181.0, "nodes": 54, "root_bound": 180.62910258148963, "first_solution_time": 11.45795424, "first_solution_objective": 291.0, "time": 600.0990931050001}
+HNFPRE: round 0 eq 0 int_eq 0 rat_skip 0 comps 0 done 0 gave_up 0 cols 0 rank 0 fixes 0 congs 0 (gen 0, tighten 0, max_mod 0) infeasible false (0.000s) gave_up_why 0/0/0
+HNFPRE: round 0 tightened 0 columns
+MIP: MEMCAP: tid 0 limit 12191 MB peak rss 1123 MB level-reads 0/0/0 first-at 0.0/0.0/0.0 s; strips 0 local dse 0 basis 0 pool dse 0 basis 0 siblu 0
+MIP: RCSTRONG: knapsack row (all threads, cumulative): calls 108, pruned 0, tightened 0, built 1 (mean length 2000.0)

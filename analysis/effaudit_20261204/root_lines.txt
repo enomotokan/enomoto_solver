@@ -1,0 +1,101 @@
+# root.md の元の行 (a7df761e7 + 診断、1T・60 秒、Xeon 2.30GHz)。PRETIME は前処理の段、SEPPROF は根のカット、*_fine は ENOMOTO_MIP_DEBUG_PRETIME_FINE (PREPAR=ple は既定、le は窓なし)
+== supportcase6 (既定、LOG・PRETIME・SEPPROF)
+PRETIME total=16.442 cores=0.99 m=770 n=130052 nnz=583556 free=129336 build=0.020/1/1.00 reduce=0.271/1/0.99 coef_merge=0.056/1/1.00 qprobe=1.115/1/0.99 lpprobe=0.774/1/1.00 probe=22.586/3/0.99 hnfpre=0.143/1/1.00 clqext=1.145/1/0.99 sym=0.205/1/0.98 @presolve_mip=13.837
+SEPPROF restarts 0 rounds 5 (ms/round): round 7120.9 | face prep 2.1 face LP 17.6 (2 solves, 1 used) | pool 0.0 select 367.2 add_rows 92.8 LP 822.5 remove 25.5
+SEPPROF restarts 0   sep@cur 4051.3: setup 23.3 rows 191.8 zerohalf 0.0 clique 2.8 implbd 30.1 path_highs 706.0 path 4.0 tab_select 0.1 tab_btran_agg 242.0 tab_gen 2851.2 mcf 0.1 finish(in) 1574.7 | raw 502 fin 501
+SEPPROF restarts 0   sep@face 1685.6: setup 3.1 rows 18.1 zerohalf 0.0 clique 0.3 implbd 3.0 path_highs 13.6 path 0.3 tab_select 0.0 tab_btran_agg 153.2 tab_gen 1494.1 mcf 0.0 finish(in) 798.8 | raw 272 fin 271
+SEPPROF restarts 0   tableau (parallel form, main thread) per round: btran 0.0 aggregate 0.0 send wait 0.0 drain wait 0.0 | rows 0
+SEPPROF restarts 0   generate_cuts (this thread) per round: calls 6717 mean nnz 3936 substituted 6717 raw 155 | subst 746.7 cmir 1805.9 extcover 115.6 flowcover 98.2
+SEPPROF restarts 0   cands/chosen per round: tableau 93.0/8.8 (face 54.2/2.8, chosen mean nnz 81711)
+-- HiGHS: Time limit reached 60.34 132784.4886943924 0
+== ex9 (既定、LOG・PRETIME・SEPPROF)
+PRETIME total=41.309 cores=0.99 m=9 n=10404 nnz=36 free=4 build=0.006/1/1.00 reduce=0.169/1/1.00 coef_merge=0.034/1/1.00 qprobe=0.248/1/0.99 lpprobe=3.637/1/0.99 probe=108.133/5/0.99 build@re=0.004/2/0.99 reduce@re=0.026/2/1.00 coef_merge@re=0.002/2/0.23 probe@re=0.171/4/1.00 hnfpre=0.000/1/1.00 clqext=0.001/1/1.00 sym=0.009/1/1.00 @presolve_mip=41.296
+-- HiGHS: Optimal 4.33 81.0 0
+== irp (既定、LOG・PRETIME・SEPPROF)
+PRETIME total=4.218 cores=0.98 m=39 n=20315 nnz=92614 free=19042 build=0.002/1/1.00 reduce=0.028/1/0.98 coef_merge=0.010/1/1.00 qprobe=0.032/1/0.99 lpprobe_first=0.071/1 lpprobe=0.152/1/1.00 probe=6.332/3/0.98 hnfpre=0.001/1/1.00 clqext=0.234/1/1.00 sym=0.033/1/1.00 @presolve_mip=3.719
+SEPPROF restarts 0 rounds 12 (ms/round): round 207.3 | face prep 0.6 face LP 2.9 (8 solves, 4 used) | pool 0.1 select 4.6 add_rows 2.7 LP 14.2 remove 1.8
+SEPPROF restarts 0   sep@cur 169.2: setup 1.1 rows 6.7 zerohalf 0.0 clique 1.1 implbd 3.6 path_highs 19.5 path 0.0 tab_select 0.0 tab_btran_agg 7.8 tab_gen 129.4 mcf 0.0 finish(in) 94.1 | raw 580 fin 580
+SEPPROF restarts 0   sep@face 51.9: setup 0.2 rows 1.9 zerohalf 0.0 clique 0.1 implbd 1.0 path_highs 3.1 path 0.0 tab_select 0.0 tab_btran_agg 3.3 tab_gen 42.1 mcf 0.0 finish(in) 29.3 | raw 169 fin 169
+SEPPROF restarts 0   tableau (parallel form, main thread) per round: btran 0.0 aggregate 0.0 send wait 0.0 drain wait 0.0 | rows 0
+SEPPROF restarts 0   generate_cuts (this thread) per round: calls 242 mean nnz 4384 substituted 242 raw 57 | subst 16.1 cmir 51.0 extcover 4.8 flowcover 1.6
+SEPPROF restarts 0   cands/chosen per round: clique 4.3/0.8 (face 0.4/0.0, chosen mean nnz 76) path_highs 0.8/0.0 (face 0.0/0.0, chosen mean nnz 0) tableau 36.5/1.2 (face 8.0/0.2, chosen mean nnz 14053)
+SEPPROF restarts 1 rounds 6 (ms/round): round 227.6 | face prep 0.2 face LP 1.4 (2 solves, 2 used) | pool 0.1 select 5.0 add_rows 1.8 LP 20.9 remove 1.4
+SEPPROF restarts 1   sep@cur 103.6: setup 0.7 rows 7.7 zerohalf 0.0 clique 3.3 implbd 3.2 path_highs 20.8 path 0.1 tab_select 0.0 tab_btran_agg 4.4 tab_gen 63.5 mcf 0.0 finish(in) 45.2 | raw 216 fin 216
+SEPPROF restarts 1   sep@face 91.3: setup 0.2 rows 2.4 zerohalf 0.0 clique 0.9 implbd 1.0 path_highs 3.9 path 0.0 tab_select 0.0 tab_btran_agg 6.0 tab_gen 76.8 mcf 0.0 finish(in) 53.9 | raw 178 fin 178
+SEPPROF restarts 1   tableau (parallel form, main thread) per round: btran 0.0 aggregate 0.0 send wait 0.0 drain wait 0.0 | rows 0
+SEPPROF restarts 1   generate_cuts (this thread) per round: calls 232 mean nnz 3557 substituted 232 raw 49 | subst 12.7 cmir 53.5 extcover 3.7 flowcover 1.9
+SEPPROF restarts 1   cands/chosen per round: rows 1.0/0.0 (face 0.3/0.0, chosen mean nnz 0) clique 12.7/1.7 (face 4.0/0.2, chosen mean nnz 49) path_highs 2.0/0.0 (face 0.7/0.0, chosen mean nnz 0) tableau 20.3/1.0 (face 24.7/0.0, chosen mean nnz 11602)
+SEPPROF restarts 2 rounds 10 (ms/round): round 100.7 | face prep 0.1 face LP 0.7 (2 solves, 2 used) | pool 0.1 select 1.5 add_rows 1.1 LP 6.8 remove 0.7
+SEPPROF restarts 2   sep@cur 60.5: setup 0.4 rows 5.2 zerohalf 0.0 clique 2.1 implbd 2.2 path_highs 10.1 path 0.0 tab_select 0.0 tab_btran_agg 2.7 tab_gen 37.7 mcf 0.0 finish(in) 29.5 | raw 562 fin 552
+SEPPROF restarts 2   sep@face 24.4: setup 0.1 rows 1.5 zerohalf 0.0 clique 0.5 implbd 0.4 path_highs 2.4 path 0.0 tab_select 0.0 tab_btran_agg 1.6 tab_gen 17.9 mcf 0.0 finish(in) 12.6 | raw 151 fin 133
+SEPPROF restarts 2   tableau (parallel form, main thread) per round: btran 0.0 aggregate 0.0 send wait 0.0 drain wait 0.0 | rows 0
+SEPPROF restarts 2   generate_cuts (this thread) per round: calls 231 mean nnz 1706 substituted 231 raw 60 | subst 5.2 cmir 21.6 extcover 2.3 flowcover 1.2
+SEPPROF restarts 2   cands/chosen per round: rows 0.3/0.0 (face 0.0/0.0, chosen mean nnz 0) clique 7.9/1.1 (face 3.1/0.2, chosen mean nnz 126) path_highs 2.6/0.1 (face 0.0/0.0, chosen mean nnz 2656) tableau 44.4/1.1 (face 10.2/0.0, chosen mean nnz 3838)
+SEPPROF restarts 3 rounds 6 (ms/round): round 42.0 | face prep 0.2 face LP 2.2 (4 solves, 3 used) | pool 0.2 select 0.5 add_rows 0.5 LP 2.9 remove 0.4
+SEPPROF restarts 3   sep@cur 21.7: setup 0.3 rows 2.4 zerohalf 0.0 clique 0.2 implbd 1.1 path_highs 4.9 path 0.0 tab_select 0.0 tab_btran_agg 1.0 tab_gen 11.8 mcf 0.0 finish(in) 9.9 | raw 192 fin 176
+SEPPROF restarts 3   sep@face 9.2: setup 0.1 rows 1.3 zerohalf 0.0 clique 0.1 implbd 0.5 path_highs 2.4 path 0.0 tab_select 0.0 tab_btran_agg 0.4 tab_gen 4.3 mcf 0.0 finish(in) 3.2 | raw 61 fin 61
+SEPPROF restarts 3   tableau (parallel form, main thread) per round: btran 0.0 aggregate 0.0 send wait 0.0 drain wait 0.0 | rows 0
+SEPPROF restarts 3   generate_cuts (this thread) per round: calls 268 mean nnz 679 substituted 268 raw 42 | subst 2.0 cmir 8.4 extcover 1.2 flowcover 0.6
+SEPPROF restarts 3   cands/chosen per round: rows 1.3/0.5 (face 0.5/0.2, chosen mean nnz 1042) path_highs 4.7/0.7 (face 1.0/0.0, chosen mean nnz 1060) tableau 23.3/1.2 (face 8.7/0.2, chosen mean nnz 2211)
+-- HiGHS: Optimal 27.47 12159.49283599996 1
+== neos-5052403-cygnet (既定、LOG・PRETIME・SEPPROF)
+PRETIME total=2.566 cores=1.00 m=3186 n=4614 nnz=407808 free=4614 build=0.007/1/0.90 reduce=0.071/1/1.00 coef_merge=0.041/1/1.00 qprobe=0.003/1/1.00 lpprobe=2.112/1/1.00 probe=0.119/3/0.92 hnfpre=0.004/1/1.00 clqext=0.023/1/1.00 sym=0.092/1/1.00 @presolve_mip=2.351
+PRETIME total=2.097 cores=1.00 m=3187 n=4600 nnz=407936 free=4600 build=0.006/1/1.00 reduce=0.074/1/1.00 coef_merge=0.039/1/1.00 qprobe=0.004/1/1.00 lpprobe=1.626/1/1.00 probe=0.164/3/0.99 hnfpre=0.003/1/0.99 clqext=0.024/1/1.00 sym=0.092/1/1.00 @presolve_mip=1.880
+PRETIME total=2.087 cores=0.99 m=3188 n=4601 nnz=408064 free=4601 build=0.005/1/0.99 reduce=0.082/1/1.00 coef_merge=0.051/1/0.99 qprobe=0.004/1/1.00 lpprobe=1.643/1/0.99 probe=0.102/3/0.99 hnfpre=0.004/1/1.00 clqext=0.023/1/1.00 sym=0.079/1/1.00 @presolve_mip=1.898
+PRETIME total=2.358 cores=0.99 m=3190 n=4603 nnz=408320 free=4603 build=0.005/1/1.00 reduce=0.081/1/1.00 coef_merge=0.046/1/1.00 qprobe=0.005/1/1.00 lpprobe=1.863/1/0.99 probe=0.124/3/0.99 hnfpre=0.005/1/1.00 clqext=0.027/1/1.00 sym=0.088/1/1.00 @presolve_mip=2.138
+PRETIME total=2.206 cores=0.99 m=3190 n=4603 nnz=408320 free=4603 build=0.005/1/1.00 reduce=0.067/1/1.00 coef_merge=0.042/1/1.00 qprobe=0.004/1/1.00 lpprobe=1.725/1/0.99 probe=0.123/3/0.94 hnfpre=0.005/1/0.98 clqext=0.023/1/1.00 sym=0.099/1/1.00 @presolve_mip=1.974
+PRETIME total=2.168 cores=0.99 m=3193 n=4621 nnz=408704 free=4621 build=0.005/1/1.00 reduce=0.075/1/0.97 coef_merge=0.041/1/0.99 qprobe=0.004/1/0.99 lpprobe=1.721/1/0.99 probe=0.118/3/0.98 hnfpre=0.003/1/1.00 clqext=0.024/1/0.98 sym=0.093/1/1.00 @presolve_mip=1.962
+-- HiGHS: Time limit reached 60.1 305.0 0
+== physiciansched6-2 (既定、LOG・PRETIME・SEPPROF)
+PRETIME total=0.001 cores=1.24 m=2 n=4 nnz=8 free=0 build=0.000/1/1.00 reduce=0.000/1/1.00 coef_merge=0.000/1/1.00 qprobe=0.000/1/1.00 fj_early=0.000/1/0.50 build@re=0.000/2/0.95 reduce@re=0.000/2/12.47 coef_merge@re=0.000/2/0.99 probe@re=0.000/6/1.00 clqext=0.000/2/1.00 hnfpre=0.000/1/1.00 @fj_early_start=0.000 @fj_early_end=0.001 @presolve_mip=0.001 @presolve_mip=0.001 @presolve_mip=0.001
+PRETIME total=0.001 cores=1.46 m=4 n=8 nnz=16 free=0 build=0.000/1/1.03 reduce=0.000/1/5.95 coef_merge=0.000/1/1.00 qprobe=0.000/1/1.00 fj_early=0.000/1/0.82 build@re=0.000/2/0.97 reduce@re=0.000/2/1.00 coef_merge@re=0.000/2/1.02 probe@re=0.000/6/2.67 clqext=0.000/2/0.99 hnfpre=0.000/1/1.00 @fj_early_start=0.000 @fj_early_end=0.000 @presolve_mip=0.000 @presolve_mip=0.001 @presolve_mip=0.001
+PRETIME total=0.001 cores=1.39 m=4 n=8 nnz=16 free=0 build=0.000/1/21.11 reduce=0.000/1/1.00 coef_merge=0.000/1/0.99 qprobe=0.000/1/1.00 fj_early=0.000/1/0.83 build@re=0.000/2/0.99 reduce@re=0.000/2/1.00 coef_merge@re=0.000/2/0.99 probe@re=0.000/6/1.00 clqext=0.000/2/1.00 hnfpre=0.000/1/1.00 @fj_early_start=0.000 @fj_early_end=0.000 @presolve_mip=0.000 @presolve_mip=0.000 @presolve_mip=0.001
+PRETIME total=0.001 cores=1.17 m=9 n=9 nnz=32 free=9 build=0.000/1/1.00 reduce=0.000/1/1.01 coef_merge=0.000/1/1.00 qprobe=0.000/1/1.00 lpprobe_first=0.000/1 lpprobe=0.001/1/1.11 probe=0.000/3/1.31 hnfpre=0.000/1/1.00 clqext=0.000/1/1.00 sym=0.000/1/1.00 @presolve_mip=0.001
+PRETIME total=3.080 cores=0.99 m=6617 n=4856 nnz=33362 free=4850 build=0.001/1/1.00 reduce=0.011/1/1.00 coef_merge=0.003/1/1.00 qprobe=0.002/1/1.00 lpprobe_first=1.791/1 lpprobe=2.772/1/0.99 probe=0.442/3/0.96 hnfpre=0.002/1/1.00 clqext=0.015/1/1.00 sym=0.074/1/0.99 @presolve_mip=2.962
+SEPPROF restarts 0 rounds 9 (ms/round): round 1010.3 | face prep 0.0 face LP 0.0 (0 solves, 0 used) | pool 0.2 select 5.3 add_rows 1.7 LP 561.0 remove 1.4
+SEPPROF restarts 0   sep@cur 369.8: setup 1.1 rows 13.1 zerohalf 0.0 clique 0.5 implbd 0.4 path_highs 19.8 path 0.9 tab_select 0.2 tab_btran_agg 69.2 tab_gen 263.9 mcf 0.7 finish(in) 137.2 | raw 18566 fin 18540
+SEPPROF restarts 0   sep@face 0.0: setup 0.0 rows 0.0 zerohalf 0.0 clique 0.0 implbd 0.0 path_highs 0.0 path 0.0 tab_select 0.0 tab_btran_agg 0.0 tab_gen 0.0 mcf 0.0 finish(in) 0.0 | raw 0 fin 0
+SEPPROF restarts 0   tableau (parallel form, main thread) per round: btran 0.0 aggregate 0.0 send wait 0.0 drain wait 0.0 | rows 0
+SEPPROF restarts 0   generate_cuts (this thread) per round: calls 29331 mean nnz 55 substituted 29331 raw 1982 | subst 32.0 cmir 112.1 extcover 5.7 flowcover 2.1
+SEPPROF restarts 0   cands/chosen per round: rows 503.7/45.0 (face 0.0/0.0, chosen mean nnz 2) clique 61.0/0.9 (face 0.0/0.0, chosen mean nnz 4) path_highs 393.8/21.9 (face 0.0/0.0, chosen mean nnz 3) path 0.7/0.0 (face 0.0/0.0, chosen mean nnz 0) tableau 838.4/4.7 (face 0.0/0.0, chosen mean nnz 8)
+-- HiGHS: Optimal 13.61 49324.0 1
+== neos-3555904-turama (既定、LOG・PRETIME・SEPPROF)
+PRETIME total=50.435 cores=0.99 m=60932 n=36095 nnz=353223 free=19741 build=0.007/1/1.00 reduce=0.361/1/1.00 coef_merge=0.050/1/0.99 qprobe=0.156/1/1.00 lpprobe_first=1.715/1 lpprobe=2.036/1/1.00 probe=53.266/4/0.99 build@re=0.009/2/1.00 reduce@re=0.420/2/1.00 coef_merge@re=0.104/2/0.97 probe@re=14.992/4/0.99 hnfpre=0.009/1/1.00 clqext=0.999/1/0.99 sym=18.994/1/0.99 @presolve_mip=29.168
+SEPPROF restarts 0 rounds 1 (ms/round): round 2815.7 | face prep 0.0 face LP 0.0 (0 solves, 0 used) | pool 0.0 select 37.2 add_rows 14.5 LP 1665.2 remove 15.4
+SEPPROF restarts 0   sep@cur 1308.4: setup 12.9 rows 136.3 zerohalf 0.0 clique 1.5 implbd 33.0 path_highs 214.8 path 4.2 tab_select 0.7 tab_btran_agg 144.2 tab_gen 721.7 mcf 38.8 finish(in) 450.7 | raw 245 fin 245
+SEPPROF restarts 0   sep@face 0.0: setup 0.0 rows 0.0 zerohalf 0.0 clique 0.0 implbd 0.0 path_highs 0.0 path 0.0 tab_select 0.0 tab_btran_agg 0.0 tab_gen 0.0 mcf 0.0 finish(in) 0.0 | raw 0 fin 0
+SEPPROF restarts 0   tableau (parallel form, main thread) per round: btran 0.0 aggregate 0.0 send wait 0.0 drain wait 0.0 | rows 0
+SEPPROF restarts 0   generate_cuts (this thread) per round: calls 365846 mean nnz 14 substituted 365846 raw 240 | subst 140.7 cmir 324.9 extcover 65.1 flowcover 18.1
+SEPPROF restarts 0   cands/chosen per round: clique 2.0/2.0 (face 0.0/0.0, chosen mean nnz 2) tableau 226.0/5.0 (face 0.0/0.0, chosen mean nnz 11539)
+-- HiGHS: Time limit reached 60.41 -33.2 0
+== nw04 (既定、LOG・PRETIME・SEPPROF)
+PRETIME total=8.836 cores=0.99 m=35 n=87482 nnz=331198 free=46162 build=0.007/1/1.00 reduce=0.108/1/1.00 coef_merge=0.018/1/1.00 qprobe=0.697/1/0.99 lpprobe_first=0.272/1 lpprobe=0.767/1/0.99 probe=12.390/3/0.99 hnfpre=0.052/1/1.00 clqext=0.472/1/1.00 sym=0.114/1/1.00 @presolve_mip=7.624
+SEPPROF restarts 0 rounds 4 (ms/round): round 550.8 | face prep 24.2 face LP 150.1 (28 solves, 11 used) | pool 0.2 select 6.9 add_rows 10.1 LP 56.3 remove 1.4
+SEPPROF restarts 0   sep@cur 1385.0: setup 17.4 rows 115.4 zerohalf 0.0 clique 3.7 implbd 52.0 path_highs 207.4 path 1.4 tab_select 0.0 tab_btran_agg 77.9 tab_gen 909.7 mcf 0.0 finish(in) 659.7 | raw 297 fin 294
+SEPPROF restarts 0   sep@face 899.1: setup 10.2 rows 76.3 zerohalf 0.0 clique 2.5 implbd 34.9 path_highs 134.6 path 0.9 tab_select 0.0 tab_btran_agg 52.8 tab_gen 586.9 mcf 0.0 finish(in) 411.3 | raw 183 fin 182
+SEPPROF restarts 0   tableau (parallel form, main thread) per round: btran 0.0 aggregate 0.0 send wait 0.0 drain wait 0.0 | rows 0
+SEPPROF restarts 0   generate_cuts (this thread) per round: calls 944 mean nnz 14525 substituted 944 raw 120 | subst 225.6 cmir 492.7 extcover 104.5 flowcover 29.2
+SEPPROF restarts 0   cands/chosen per round: path_highs 0.5/0.0 (face 0.0/0.0, chosen mean nnz 0) tableau 20.5/1.0 (face 3.0/0.2, chosen mean nnz 37912)
+-- HiGHS: Optimal 59.09 16862.000000000004 1
+== nw04.fine
+PRETIME total=8.552 cores=1.00 m=35 n=87482 nnz=331198 free=46162 clq_build=1.261/5 build=0.006/1/1.00 reduce=0.123/1/0.98 coef_merge=0.020/1/1.00 qprobe=0.724/1/0.99 lpprobe_first=0.240/1 lpprobe=0.726/1/1.00 enum_sel=0.000/1 probe=12.106/3/0.99 hnfpre=0.051/1/0.99 clqext=0.493/1/0.99 sym=0.115/1/0.99 @presolve_mip=7.333
+== supportcase6.fine
+PRETIME total=13.508 cores=0.99 m=770 n=130052 nnz=583556 free=129336 clq_build=2.670/5 build=0.014/1/1.00 reduce=0.239/1/1.00 coef_merge=0.047/1/1.00 qprobe=0.912/1/1.00 lpprobe=0.735/1/0.99 enum_sel=0.000/1 probe=19.325/3/0.99 hnfpre=0.137/1/1.00 clqext=0.758/1/1.00 sym=0.184/1/0.99 @presolve_mip=11.471
+== ex9.fine
+PRETIME total=38.323 cores=0.99 m=9 n=10404 nnz=36 free=4 build=0.006/1/1.00 reduce=0.174/1/0.99 coef_merge=0.034/1/1.00 qprobe=0.219/1/0.99 clq_build=0.175/3 lpprobe=3.704/1/1.00 enum_sel=0.194/3 enum_leaf=0.149/1814 enum_rec=24.129/805 probe=99.164/5/0.99 prb_prop=3.693/980 prb_impl=0.047/980 prb_book=0.289/980 build@re=0.004/2/0.96 reduce@re=0.023/2/0.99 coef_merge@re=0.000/2/1.00 prb_prop@re=0.019/60 prb_impl@re=0.000/60 prb_book@re=0.003/60 probe@re=0.224/4/0.99 clq_build@re=0.004/2 hnfpre=0.000/1/1.00 clqext=0.001/1/1.00 sym=0.007/1/1.00 @presolve_mip=38.313
+== neos-3555904-turama.fine
+PRETIME total=49.479 cores=0.99 m=60932 n=36095 nnz=353223 free=19741 build=0.005/1/1.00 reduce=0.377/1/0.97 coef_merge=0.056/1/1.00 qprobe=0.161/1/1.00 clq_build=1.648/3 lpprobe_first=1.679/1 lpprobe=2.003/1/1.00 prb_prop=4.881/2208 prb_impl=0.188/2180 prb_book=1.175/2180 enum_sel=0.610/2 enum_leaf=0.016/149 enum_rec=0.249/32 probe=52.350/4/0.99 build@re=0.009/2/1.00 reduce@re=0.419/2/1.00 coef_merge@re=0.097/2/0.99 enum_sel@re=0.795/2 enum_leaf@re=0.013/122 enum_rec@re=0.199/32 probe@re=14.165/4/0.99 clq_build@re=0.427/1 hnfpre=0.008/1/1.00 clqext=0.879/1/1.00 sym=18.930/1/0.99 @presolve_mip=28.420
+== irp.fine
+PRETIME total=4.022 cores=0.99 m=39 n=20315 nnz=92614 free=19042 clq_build=0.583/5 build=0.002/1/1.00 reduce=0.022/1/1.00 coef_merge=0.005/1/1.00 qprobe=0.029/1/1.00 lpprobe_first=0.068/1 lpprobe=0.147/1/1.00 enum_sel=0.000/1 probe=6.282/3/0.99 hnfpre=0.001/1/0.78 clqext=0.200/1/0.97 sym=0.035/1/1.00 @presolve_mip=3.577
+== nw04.fine_ple
+PRETIME total=8.611 cores=0.99 m=35 n=87482 nnz=331198 free=46162 clq_build=1.390/6 build=0.007/1/1.00 reduce=0.112/1/1.00 coef_merge=0.017/1/1.00 qprobe=0.747/1/0.98 lpprobe_first=0.271/1 lpprobe=0.794/1/0.98 prb_win=2.089/2 prb_derived=0.101/64 enum_sel=0.000/1 probe=11.753/3/0.99 hnfpre=0.047/1/1.00 clqext=0.490/1/0.98 sym=0.117/1/1.00 @presolve_mip=7.268
+== nw04.fine_le
+PRETIME total=7.198 cores=1.00 m=35 n=87482 nnz=331198 free=46162 clq_build=1.208/6 build=0.006/1/1.00 reduce=0.111/1/1.00 coef_merge=0.018/1/1.00 qprobe=0.673/1/1.00 lpprobe_first=0.240/1 lpprobe=0.763/1/1.00 prb_prop=0.577/64 prb_impl=0.011/64 prb_book=0.526/64 enum_sel=0.000/1 probe=8.543/3/0.99 hnfpre=0.049/1/1.00 clqext=0.446/1/1.00 sym=0.122/1/1.00 @presolve_mip=6.013
+== supportcase6.fine_ple
+PRETIME total=14.957 cores=0.99 m=770 n=130052 nnz=583556 free=129336 clq_build=3.312/6 build=0.014/1/1.00 reduce=0.242/1/1.00 coef_merge=0.047/1/1.00 qprobe=1.155/1/0.98 lpprobe=0.812/1/1.00 prb_win=3.448/2 prb_derived=0.100/48 enum_sel=0.000/1 probe=19.869/3/0.99 hnfpre=0.149/1/1.00 clqext=1.157/1/0.98 sym=0.201/1/0.99 @presolve_mip=12.380
+== supportcase6.fine_le
+PRETIME total=12.908 cores=0.99 m=770 n=130052 nnz=583556 free=129336 clq_build=3.145/6 build=0.019/1/1.00 reduce=0.279/1/1.00 coef_merge=0.048/1/1.00 qprobe=1.228/1/1.00 lpprobe=0.803/1/0.99 prb_prop=0.797/48 prb_impl=0.014/48 prb_book=0.666/48 enum_sel=0.000/1 probe=13.600/3/0.99 hnfpre=0.150/1/0.98 clqext=1.138/1/0.99 sym=0.191/1/0.99 @presolve_mip=10.393
+== irp.fine_ple
+PRETIME total=4.191 cores=0.99 m=39 n=20315 nnz=92614 free=19042 clq_build=0.662/6 build=0.002/1/1.00 reduce=0.022/1/1.00 coef_merge=0.005/1/1.00 qprobe=0.030/1/1.00 lpprobe_first=0.081/1 lpprobe=0.173/1/0.98 prb_win=1.829/13 prb_derived=0.036/1456 enum_sel=0.000/1 probe=6.485/3/0.99 hnfpre=0.000/1/1.00 clqext=0.256/1/0.96 sym=0.035/1/0.99 @presolve_mip=3.656
+== irp.fine_le
+PRETIME total=3.769 cores=0.98 m=39 n=20315 nnz=92614 free=19042 clq_build=0.721/6 build=0.005/1/0.68 reduce=0.061/1/1.00 coef_merge=0.010/1/1.00 qprobe=0.048/1/1.00 lpprobe_first=0.081/1 lpprobe=0.162/1/1.00 prb_prop=0.543/1456 prb_impl=0.011/1456 prb_book=0.639/1456 enum_sel=0.000/1 probe=4.326/3/0.98 hnfpre=0.000/1/1.00 clqext=0.303/1/0.98 sym=0.033/1/1.00 @presolve_mip=3.192

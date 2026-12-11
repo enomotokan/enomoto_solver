@@ -1,0 +1,51 @@
+/home/user/enomoto_solver/python/enomoto_solver/__init__.py
+== fuzz_tiny (ROOTRACE=1, 4T): env ENOMOTO_MIP_REL_GAP=1e-9 python3 benchmarks/equiv2_bug_20261022/fuzz_tiny.py 400 0
+rc=0
+Result: optimal, objective -7.12, best bound -7.12, gap 0.00%, nodes 0 (0.00s)
+bad 0 of 400 time 2.9 (strict 9: 値の一致だけの以前の判定)
+== fuzz_highs (ROOTRACE=1, 4T): env ENOMOTO_MIP_REL_GAP=1e-9 python3 scripts/mip_fuzz_vs_highs.py 300
+rc=0
+Result: optimal, objective -78.37836523, best bound -78.37836523, gap 0.00%, nodes 0 (0.00s)
+bad 0 of 300 time 7.4
+== fuzz_objint (ROOTRACE=1, 4T): python3 analysis/objint_20261112/fuzz_objint.py 1000 0
+rc=0
+bad 0 of 1000 status {'optimal': 967, 'infeasible': 33} with nodes>0 331 new step 104 new step and nodes>0 3 c range with width 26 c and nodes>0 5 time 129.2
+== fuzz_slack (ROOTRACE=1, 4T): python3 analysis/wrongans_20261112/seed14/fuzz_slack.py 1000 0
+rc=0
+done 1000 (seeds 0..999): mismatches 0, HiGHS statuses {'Infeasible': 614, 'Optimal': 268, 'Primal infeasible or unbounded': 115, 'Unbounded': 3}
+== fuzz_tiny2 (ROOTRACE=1, 4T): env ENOMOTO_MIP_REL_GAP=1e-9 python3 benchmarks/equiv2_bug_20261022/fuzz_tiny.py 400 1000
+rc=0
+Result: optimal, objective -18.64000127, best bound -18.64000127, gap 0.00%, nodes 0 (0.00s)
+bad 0 of 400 time 3.2 (strict 12: 値の一致だけの以前の判定)
+== fuzz_objint2 (ROOTRACE=1, 4T): python3 analysis/objint_20261112/fuzz_objint.py 1000 5000
+rc=0
+bad 0 of 1000 status {'optimal': 971, 'infeasible': 29} with nodes>0 318 new step 98 new step and nodes>0 5 c range with width 27 c and nodes>0 3 time 118.0
+== fuzz_slack2 (ROOTRACE=1, 4T): python3 analysis/wrongans_20261112/seed14/fuzz_slack.py 1000 5000
+rc=0
+done 1000 (seeds 5000..5999): mismatches 0, HiGHS statuses {'Infeasible': 655, 'Unbounded': 4, 'Primal infeasible or unbounded': 101, 'Optimal': 240}
+/home/user/enomoto_solver/python/enomoto_solver/__init__.py
+== fuzz_tiny (ROOTRACE=c, 4T): env ENOMOTO_MIP_REL_GAP=1e-9 python3 benchmarks/equiv2_bug_20261022/fuzz_tiny.py 400 0
+rc=0
+Result: optimal, objective -7.12, best bound -7.12, gap 0.00%, nodes 0 (0.00s)
+bad 0 of 400 time 3.0 (strict 9: 値の一致だけの以前の判定)
+== fuzz_highs (ROOTRACE=c, 4T): env ENOMOTO_MIP_REL_GAP=1e-9 python3 scripts/mip_fuzz_vs_highs.py 300
+rc=0
+Result: optimal, objective -78.37836523, best bound -78.37836523, gap 0.00%, nodes 0 (0.00s)
+bad 0 of 300 time 7.3
+== fuzz_objint (ROOTRACE=c, 4T): python3 analysis/objint_20261112/fuzz_objint.py 1000 0
+rc=0
+seed 843 highs Optimal -27.33333333333333 ours not_solved -27.333333333333332
+bad 1 of 1000 status {'optimal': 966, 'infeasible': 33, 'not_solved': 1} with nodes>0 337 new step 107 new step and nodes>0 4 c range with width 27 c and nodes>0 6 time 120.8
+== fuzz_slack (ROOTRACE=c, 4T): python3 analysis/wrongans_20261112/seed14/fuzz_slack.py 1000 0
+rc=0
+done 1000 (seeds 0..999): mismatches 0, HiGHS statuses {'Infeasible': 614, 'Optimal': 268, 'Primal infeasible or unbounded': 115, 'Unbounded': 3}
+== fuzz_tiny2 (ROOTRACE=c, 4T): env ENOMOTO_MIP_REL_GAP=1e-9 python3 benchmarks/equiv2_bug_20261022/fuzz_tiny.py 400 1000
+rc=0
+Result: optimal, objective -18.64000127, best bound -18.64000127, gap 0.00%, nodes 0 (0.00s)
+bad 0 of 400 time 3.0 (strict 12: 値の一致だけの以前の判定)
+== fuzz_objint2 (ROOTRACE=c, 4T): python3 analysis/objint_20261112/fuzz_objint.py 1000 5000
+rc=0
+bad 0 of 1000 status {'optimal': 971, 'infeasible': 29} with nodes>0 313 new step 97 new step and nodes>0 5 c range with width 26 c and nodes>0 2 time 127.6
+== fuzz_slack2 (ROOTRACE=c, 4T): python3 analysis/wrongans_20261112/seed14/fuzz_slack.py 1000 5000
+rc=0
+done 1000 (seeds 5000..5999): mismatches 0, HiGHS statuses {'Infeasible': 655, 'Unbounded': 4, 'Primal infeasible or unbounded': 101, 'Optimal': 240}

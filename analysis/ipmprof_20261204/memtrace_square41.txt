@@ -1,0 +1,125 @@
+    0.00 RSS 0 MB
+    0.50 RSS 152 MB
+    1.00 RSS 226 MB
+    1.38 LOG READ_DONE 1796434935.5880861
+    1.50 RSS 349 MB
+    2.00 RSS 451 MB
+    2.50 RSS 607 MB
+    3.00 RSS 674 MB
+    3.50 RSS 675 MB
+    4.00 RSS 946 MB
+    4.51 RSS 1063 MB
+    4.98 LOG NormalKkt: AMD nnz(L)=Some(6632030) flops=4.230e9, METIS nnz(L)=Some(6778316) flops=4.021e9 (METIS 1.06s)
+    5.01 RSS 889 MB
+    5.23 LOG AugKkt: backend=multifrontal nnz(L)=6632030 flops=4.23e9
+    5.23 LOG IPM kkt=augmented nnz(A)=4336590 nnz(L)=6632030 flops=4.23e9 setup=1.87s
+    5.51 RSS 1074 MB
+    6.01 RSS 1397 MB
+    6.51 RSS 1685 MB
+    7.01 RSS 1976 MB
+    7.51 RSS 2272 MB
+    8.01 RSS 2554 MB
+    8.51 RSS 2869 MB
+    9.01 RSS 3092 MB
+    9.49 LOG IPM n=23864 p=1754 n_lo=23864 n_up=23828 |h|max=1.681e3 (#|bnd|>1e6: 0) |b|=1.000e0 |c|=1.000e0
+    9.51 RSS 3124 MB
+   10.01 RSS 3373 MB
+   10.51 RSS 3379 MB
+   11.01 RSS 3446 MB
+   11.52 RSS 3438 MB
+   12.02 RSS 3441 MB
+   12.52 RSS 3440 MB
+   13.02 RSS 3452 MB
+   13.52 RSS 3452 MB
+   14.02 RSS 3509 MB
+   14.52 RSS 3453 MB
+   15.02 RSS 3455 MB
+   15.52 RSS 3549 MB
+   16.02 RSS 3591 MB
+   16.52 RSS 3598 MB
+   17.02 RSS 3596 MB
+   17.52 RSS 3596 MB
+   18.02 RSS 3605 MB
+   18.53 RSS 3605 MB
+   19.03 RSS 3613 MB
+   19.53 RSS 3554 MB
+   20.03 RSS 3636 MB
+   20.53 RSS 3602 MB
+   21.03 RSS 3635 MB
+   21.53 RSS 3635 MB
+   22.03 RSS 3635 MB
+   22.53 RSS 3629 MB
+   23.03 RSS 3629 MB
+   23.53 RSS 3629 MB
+   24.03 RSS 3629 MB
+   24.53 RSS 3638 MB
+   25.03 RSS 3571 MB
+   25.53 RSS 3689 MB
+   26.03 RSS 3605 MB
+   26.53 RSS 3649 MB
+   27.03 RSS 3649 MB
+   27.53 RSS 3659 MB
+   28.03 RSS 3659 MB
+   28.53 RSS 3658 MB
+   29.03 RSS 3658 MB
+   29.53 RSS 3657 MB
+   30.04 RSS 3657 MB
+   30.54 RSS 3657 MB
+   31.04 RSS 3657 MB
+   31.54 RSS 3661 MB
+   32.04 RSS 3661 MB
+   32.54 RSS 3664 MB
+   33.04 RSS 3664 MB
+   33.54 RSS 3668 MB
+   34.04 RSS 3668 MB
+   34.54 RSS 3666 MB
+   35.04 RSS 3666 MB
+   35.54 RSS 3667 MB
+   36.04 RSS 3667 MB
+   36.54 RSS 3669 MB
+   37.05 RSS 3670 MB
+   37.55 RSS 3669 MB
+   38.05 RSS 3669 MB
+   38.55 RSS 3693 MB
+   39.05 RSS 3693 MB
+   39.55 RSS 3692 MB
+   40.05 RSS 3692 MB
+   40.55 RSS 3686 MB
+   41.05 RSS 3620 MB
+   41.55 RSS 3687 MB
+   42.05 RSS 3641 MB
+   42.55 RSS 3689 MB
+   43.05 RSS 3693 MB
+   43.55 RSS 3693 MB
+   44.05 RSS 3693 MB
+   44.56 RSS 3693 MB
+   45.06 RSS 3688 MB
+   45.56 RSS 3627 MB
+   46.06 RSS 3694 MB
+   46.56 RSS 3678 MB
+   47.06 RSS 3695 MB
+   47.56 RSS 3700 MB
+   48.06 RSS 3700 MB
+   48.33 LOG IPM factor breakdown: assemble=0.000s numeric=0.000s
+   48.33 LOG IPM end status=Optimal iters=40 rel_res=(2.7036108851751727e-8, 3.030366997263159e-7, 0.0002521249630907698)
+   48.33 LOG IPM profile total=44.970s factor=34.572s solve=3.806s other=6.593s
+   48.33 LOG IPM prof2 setup=1.865s IpmProf { n_factor: 41, t_factor: 38.762948688, t_factor_first: 4.191183959, n_tri: 112, t_tri: 2.5955601749999992, n_kx: 112, t_kx: 1.22
+   48.36 LOG CROSSOVER ipm status=Optimal iters=40 rel_res=(2.7036108851751727e-8, 3.030366997263159e-7, 0.0002521249630907698) t=45.070s
+   48.39 LOG CROSSOVER resid after ipm=6.841e-12 (before clamping 1.152e-14, max bound violation 2.318e-14, |b|max=1.000e0)
+   48.40 LOG CROSSOVER resid after ipm=6.841e-12
+   48.42 LOG CROSSOVER resid after detect=2.826e-12
+   48.42 LOG CROSSOVER m=1754 n=25582 basic_after_detect=450 t=45.130s
+   48.43 LOG CROSSOVER resid after primal push=2.826e-12
+   48.43 LOG CROSSOVER primal_push steps=0 basic=450 t=45.144s
+   48.43 LOG CROSSOVER dual push skipped (|D|=476 < 0.7 m)
+   48.43 LOG CROSSOVER after dual push: max|s_D|=7.01e-13 (#>1e-6: 0) dual-infeasible non-D=0
+   48.43 LOG CROSSOVER dual_push steps=0 active 476->476 t=45.145s
+   48.43 LOG CROSSOVER basis from_B=430 from_D=0 slack=1324 (m=1754) t=45.149s
+   48.43 LOG CROSSOVER basis selector: reach=17818 elim=361804 nnz(L)=13841 scanned=77096
+   48.44 LOG CROSSOVER leftover superbasics=20 (|B|-m after primal push=-1304)
+   48.44 LOG CROSSOVER megiddo prof: total=0.00s ftran=0.00 rows=0.00 btran=0.00 update=0.00 refactor=0.00 (0x, 0 by verify, 0 by x_B residual) avg_nz=1000
+   48.45 LOG CROSSOVER megiddo pivots=19 to_bound=1 unresolved=0 t=45.166s
+   48.46 LOG CROSSOVER vertex obj=8.839612486545e0 L(y_ipm)=8.839612485983e0 rel gap=5.711e-11
+   48.47 LOG CROSSOVER vertex gap breakdown y_ipm (interior basic, degenerate basic, nonbasic): [5.668869115694789e-10, 2.3948938858455278e-29, 0.0]
+   48.55 LOG SOLVE_DONE 1796434982.7628438 optimal
+   48.56 RSS 960 MB

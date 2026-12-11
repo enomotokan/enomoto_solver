@@ -1,0 +1,36 @@
+== symrestart_t1 (old): ENOMOTO_MIP_TREE_RESTART=force ENOMOTO_T_MIP_RESTART_FIRST_FAC=0 ENOMOTO_T_MIP_RESTART_FAC=0 ENOMOTO_T_MIP_TREE_RESTART_FIRST=20 ENOMOTO_T_MIP_TREE_RESTART_EVERY=10 ENOMOTO_T_MIP_TREE_RESTART_FIX_FRAC=0 ENOMOTO_MIP_THREADS=1 python3 analysis/knowstore_20261208/fuzz_symrestart.py 300 0
+rc=0
+bad 0 of 300 with nodes 37 with restarts 0 restarts 0 dom at restarts (domcol, on sym, dualfix, on sym, orbitope rows partial, full, tie on sym, orbitope rows partial by ties, DOMSYM dropped domcol, dualfix) [0, 0, 0, 0, 0, 0, 0, 0, 0, 0] problems with dom on sym 0 with partial orbitope rows 0 with partial orbitope rows by ties 0 time 1004.9
+== symmetric2_t1 (old): ENOMOTO_MIP_TREE_RESTART=force ENOMOTO_T_MIP_RESTART_FIRST_FAC=0 ENOMOTO_T_MIP_RESTART_FAC=0 ENOMOTO_T_MIP_TREE_RESTART_FIRST=20 ENOMOTO_T_MIP_TREE_RESTART_EVERY=10 ENOMOTO_T_MIP_TREE_RESTART_FIX_FRAC=0 ENOMOTO_MIP_THREADS=1 ENOMOTO_MIP_REL_GAP=1e-9 python3 scripts/mip_fuzz_symmetric.py 300 0 2
+rc=0
+bad 0 of 300 time 7.0
+== rst_objint_t1 (old): ENOMOTO_MIP_KNOWTEST=l ENOMOTO_MIP_RESTART_NO_INCUMBENT=1 ENOMOTO_MIP_LCG1=k ENOMOTO_T_MIP_RESTART_FIRST_FAC=0 ENOMOTO_T_MIP_RESTART_FAC=0 ENOMOTO_MIP_THREADS=1 python3 analysis/objint_20261112/fuzz_objint.py 1000 0
+rc=0
+bad 0 of 1000 status {'optimal': 967, 'infeasible': 33} with nodes>0 343 new step 116 new step and nodes>0 9 c range with width 28 c and nodes>0 8 time 72.3
+== rst_highs_t1 (old): ENOMOTO_MIP_KNOWTEST=l ENOMOTO_MIP_RESTART_NO_INCUMBENT=1 ENOMOTO_MIP_LCG1=k ENOMOTO_T_MIP_RESTART_FIRST_FAC=0 ENOMOTO_T_MIP_RESTART_FAC=0 ENOMOTO_MIP_THREADS=1 ENOMOTO_MIP_REL_GAP=1e-9 python3 scripts/mip_fuzz_vs_highs.py 500 0
+rc=0
+bad 0 of 500 time 7.0
+== rst_rcbig_t1 (old): ENOMOTO_MIP_KNOWTEST=l ENOMOTO_MIP_RESTART_NO_INCUMBENT=1 ENOMOTO_MIP_LCG1=k ENOMOTO_T_MIP_RESTART_FIRST_FAC=0 ENOMOTO_T_MIP_RESTART_FAC=0 ENOMOTO_MIP_THREADS=1 ENOMOTO_MIP_REL_GAP=1e-9 python3 analysis/prelcg_20261206/fuzz_rcbig.py 500 0
+rc=0
+bad 0 of 500 time 6.6
+== rst_clique_t1 (old): ENOMOTO_MIP_KNOWTEST=l ENOMOTO_MIP_RESTART_NO_INCUMBENT=1 ENOMOTO_MIP_LCG1=k ENOMOTO_T_MIP_RESTART_FIRST_FAC=0 ENOMOTO_T_MIP_RESTART_FAC=0 ENOMOTO_MIP_THREADS=1 ENOMOTO_MIP_REL_GAP=1e-9 python3 scripts/mip_fuzz_clique.py 500 0
+rc=0
+bad 0 of 500 time 17.0
+== symrestart_t4 (old): ENOMOTO_MIP_TREE_RESTART=force ENOMOTO_T_MIP_RESTART_FIRST_FAC=0 ENOMOTO_T_MIP_RESTART_FAC=0 ENOMOTO_T_MIP_TREE_RESTART_FIRST=20 ENOMOTO_T_MIP_TREE_RESTART_EVERY=10 ENOMOTO_T_MIP_TREE_RESTART_FIX_FRAC=0 ENOMOTO_MIP_THREADS=4 python3 analysis/knowstore_20261208/fuzz_symrestart.py 300 0
+rc=0
+bad 0 of 300 with nodes 35 with restarts 0 restarts 0 dom at restarts (domcol, on sym, dualfix, on sym, orbitope rows partial, full, tie on sym, orbitope rows partial by ties, DOMSYM dropped domcol, dualfix) [0, 0, 0, 0, 0, 0, 0, 0, 0, 0] problems with dom on sym 0 with partial orbitope rows 0 with partial orbitope rows by ties 0 time 353.5
+== symmetric2_t4 (old): ENOMOTO_MIP_TREE_RESTART=force ENOMOTO_T_MIP_RESTART_FIRST_FAC=0 ENOMOTO_T_MIP_RESTART_FAC=0 ENOMOTO_T_MIP_TREE_RESTART_FIRST=20 ENOMOTO_T_MIP_TREE_RESTART_EVERY=10 ENOMOTO_T_MIP_TREE_RESTART_FIX_FRAC=0 ENOMOTO_MIP_THREADS=4 ENOMOTO_MIP_REL_GAP=1e-9 python3 scripts/mip_fuzz_symmetric.py 300 0 2
+rc=0
+bad 0 of 300 time 7.6
+== rst_objint_t4 (old): ENOMOTO_MIP_KNOWTEST=l ENOMOTO_MIP_RESTART_NO_INCUMBENT=1 ENOMOTO_MIP_LCG1=k ENOMOTO_T_MIP_RESTART_FIRST_FAC=0 ENOMOTO_T_MIP_RESTART_FAC=0 ENOMOTO_MIP_THREADS=4 python3 analysis/objint_20261112/fuzz_objint.py 1000 0
+rc=0
+bad 0 of 1000 status {'optimal': 967, 'infeasible': 33} with nodes>0 17 new step 101 new step and nodes>0 0 c range with width 26 c and nodes>0 0 time 53.8
+== rst_highs_t4 (old): ENOMOTO_MIP_KNOWTEST=l ENOMOTO_MIP_RESTART_NO_INCUMBENT=1 ENOMOTO_MIP_LCG1=k ENOMOTO_T_MIP_RESTART_FIRST_FAC=0 ENOMOTO_T_MIP_RESTART_FAC=0 ENOMOTO_MIP_THREADS=4 ENOMOTO_MIP_REL_GAP=1e-9 python3 scripts/mip_fuzz_vs_highs.py 500 0
+rc=0
+bad 0 of 500 time 8.2
+== rst_rcbig_t4 (old): ENOMOTO_MIP_KNOWTEST=l ENOMOTO_MIP_RESTART_NO_INCUMBENT=1 ENOMOTO_MIP_LCG1=k ENOMOTO_T_MIP_RESTART_FIRST_FAC=0 ENOMOTO_T_MIP_RESTART_FAC=0 ENOMOTO_MIP_THREADS=4 ENOMOTO_MIP_REL_GAP=1e-9 python3 analysis/prelcg_20261206/fuzz_rcbig.py 500 0
+rc=0
+bad 0 of 500 time 6.7
+== rst_clique_t4 (old): ENOMOTO_MIP_KNOWTEST=l ENOMOTO_MIP_RESTART_NO_INCUMBENT=1 ENOMOTO_MIP_LCG1=k ENOMOTO_T_MIP_RESTART_FIRST_FAC=0 ENOMOTO_T_MIP_RESTART_FAC=0 ENOMOTO_MIP_THREADS=4 ENOMOTO_MIP_REL_GAP=1e-9 python3 scripts/mip_fuzz_clique.py 500 0
+rc=0
+bad 0 of 500 time 18.5

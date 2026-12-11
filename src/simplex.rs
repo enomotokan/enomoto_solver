@@ -119,6 +119,12 @@ impl Drop for DseTickGuard<'_> {
 /// 超疎の版の BTRAN の結果の非零の数の合計, 超疎の経路で終わった BTRAN の数, `fill_missing` の回数, 埋めた行の数]
 pub(crate) static DSE_EXACT_STATS: [std::sync::atomic::AtomicU64; 8] = [const { std::sync::atomic::AtomicU64::new(0) }; 8];
 
+thread_local! {
+    /// 試作 `ENOMOTO_MIP_DSE_COST` ([`slope_intercept_dual::dse_cost_skip`]): このスレッドで直近に厳密な DSE 重みを作ったときの
+    /// 1 行あたりの手間 ([`crate::ticks`] の単位。超疎の版 [`DseState::from_basis_sparse`] で測る)
+    pub(crate) static DSE_INIT_TICKS_PER_ROW: std::cell::Cell<Option<f64>> = const { std::cell::Cell::new(None) };
+}
+
 /// `ENOMOTO_DSE_EXACT_SPARSE` (既定で使う、`=0` で従来の密な掃引): [`DseState::from_basis`] を超疎の単位 BTRAN で行う
 /// (analysis/nodelp2_20261107.md。値は密な版と同じで、1 回の計算は 1.2〜2.8 倍速い)。
 fn dse_exact_sparse() -> bool {
@@ -139,10 +145,14 @@ mod basis_kernel;
 pub(crate) mod slope_intercept_dual;
 /// 内点法 + クロスオーバー (Liu & Lu 2024) による求解 (`RootSolver::IpmCrossover`)。
 mod crossover;
+/// 試作 `ENOMOTO_XO_INTFIRST` の整数列の印を置く ([`crossover::set_xo_int_hint`])
+pub(crate) use crossover::set_xo_int_hint;
 /// 傾き・切片双対二段解法と内点法 + クロスオーバーの同時実行 (`RootSolver::Auto`)。
 mod race;
 mod sifting;
 mod dualize;
+/// 主単体法 (試作 `ENOMOTO_LP_PRIMAL`・`ENOMOTO_MIP_PRIMAL_DEL`)
+pub(crate) mod primal;
 /// 分枝限定法から二段解法を使うためのラッパー (前処理なしの標準形を保持し、warm start で解く)。
 pub(crate) mod mip_lp;
 /// 試作 `ENOMOTO_LP_FOLD`・`ENOMOTO_MIP_FOLD`: 色の細分化による次元削減 (DRCR・R-DRCR)。
@@ -1440,7 +1450,7 @@ fn run_phase2_incremental(std: &StdForm, t: &mut Tableau, lu: &mut sparse_lu::Ft
                 // (fome13: 1.19e7 から 2.89e7 に上がり、2.89e7 と 6.84e7 を 19 万反復往復した)。
                 if best.0.is_infinite() || obj < best.0 - 1e-12 * (1.0 + best.0.abs()) {
                     best = (obj, _iter);
-                } else if obj > best.0 + 1e-4 * best.0.abs().max(1.0) {
+                } else if obj > best.0 + 1e-4 * best.0.abs().max(1.0) && !primal::in_primal() {
                     rises += 1;
                 }
                 let no_improve = _iter - best.1 >= no_improve_iters;
@@ -1730,31 +1740,8 @@ fn run_phase2_incremental(std: &StdForm, t: &mut Tableau, lu: &mut sparse_lu::Ft
 /// [`solve_std_form_decomposed`] が分割の価値を安く判定するのに使う。
 fn connected_components_of_std_form(std: &StdForm) -> Option<(Vec<Vec<usize>>, Vec<bool>)> {
     let n_orig = std.n_total - std.n_rows;
-    let mut parent: Vec<usize> = (0..n_orig).collect(); // union-find の親
+    let mut dsu = crate::graph::Dsu::new(n_orig); // union-find ([`crate::graph::Dsu`])
     let mut has_row = vec![false; n_orig];
-    /// union-find の根を経路圧縮つきで求める。再帰しない (根まで辿ってから、通った節を根につなぎ直す)。再帰版は
-    /// 親の鎖の長さだけスタックを使い、列あたりの非零の多い neos-3025225 (69,846 列) で鎖が数万段になり、Windows の
-    /// スレッドのスタック (1 MB) を溢れて異常終了していた (Linux でも `ulimit -s 1024` で再現)。
-    fn find(parent: &mut [usize], x: usize) -> usize {
-        let mut root = x;
-        while parent[root] != root {
-            root = parent[root];
-        }
-        let mut cur = x;
-        while parent[cur] != root {
-            let next = parent[cur];
-            parent[cur] = root;
-            cur = next;
-        }
-        root
-    }
-    /// `a` と `b` の成分を併合する。
-    fn union(parent: &mut [usize], a: usize, b: usize) {
-        let (ra, rb) = (find(parent, a), find(parent, b));
-        if ra != rb {
-            parent[ra] = rb;
-        }
-    }
 
     for i in 0..std.n_rows {
         let mut first: Option<usize> = None; // この行で最初に見た構造変数
@@ -1765,7 +1752,7 @@ fn connected_components_of_std_form(std: &StdForm) -> Option<(Vec<Vec<usize>>, V
             has_row[j] = true;
             match first {
                 None => first = Some(j),
-                Some(f) => union(&mut parent, f, j),
+                Some(f) => dsu.union(f, j),
             }
         }
         // 構造変数を含まない行 (スラックのみ) は、doubleton が残した実行不能の
@@ -1775,15 +1762,11 @@ fn connected_components_of_std_form(std: &StdForm) -> Option<(Vec<Vec<usize>>, V
         }
     }
 
-    let mut groups: std::collections::BTreeMap<usize, Vec<usize>> = std::collections::BTreeMap::new(); // 根 → 成分の変数一覧
-    for j in 0..n_orig {
-        let root = find(&mut parent, j);
-        groups.entry(root).or_default().push(j);
-    }
+    let groups = dsu.groups(|_| true);
     if groups.len() <= 1 {
         return None;
     }
-    Some((groups.into_values().collect(), has_row))
+    Some((groups, has_row))
 }
 
 /// [`connected_components_of_std_form`] の各成分ごとに独立した [`StdForm`] を作る
@@ -1910,7 +1893,18 @@ fn par_components<T: Sync, R: Send>(items: &[T], sizes: &[usize], f: impl Fn(&T)
         use rayon::prelude::*;
         return items.par_iter().map(|it| crate::cancel::with_deadline(deadline, || crate::cancel::with_token(token.clone(), || ih.clone().run(|| f(it))))).collect();
     }
-    let total = rayon::current_num_threads().max(1);
+    par_components_dedicated(items, sizes, rayon::current_num_threads().max(1), f)
+}
+
+/// [`par_components`] の専用のスレッドの形 (`ENOMOTO_T_SPLIT_DEDICATED=1`): `total` 本のうち `k = min(total, 成分の数)` 本の専用のスレッドを立て、
+/// それぞれに `total / k` 本の専用の rayon のプールを持たせて、成分を大きい順に 1 つずつ取り出して解く (結果は `items` と同じ順)。
+/// 成分の中の並列はそのプールの中だけで行うので、別の成分の求解が入れ子で入り込まない (スレッドローカルの状態を持つ MIP の成分の求解
+/// (`crate::mip::compsplit`) もこれで並べる)。打ち切りのトークン・期限・止める合図は各スレッドに引き継ぐ。
+pub(crate) fn par_components_dedicated<T: Sync, R: Send>(items: &[T], sizes: &[usize], total: usize, f: impl Fn(&T) -> R + Sync) -> Vec<R> {
+    let token = crate::cancel::current();
+    let deadline = crate::cancel::deadline();
+    let ih = crate::cancel::inherit();
+    let total = total.max(1);
     let k = total.min(items.len());
     if k <= 1 {
         return items.iter().map(&f).collect();
@@ -2209,6 +2203,7 @@ impl DseState {
     /// [`Self::from_basis`] の超疎の版 (`ENOMOTO_DSE_EXACT_SPARSE`)。FT 更新のある分解でも使える。
     fn from_basis_sparse(m: usize, lu: &sparse_lu::FtLu) -> Self {
         let _tick = DseTickGuard::new(lu);
+        let tk0 = lu.synth_tick();
         let floor = tunable!("ENOMOTO_T_STEEPEST_EDGE_FLOOR", STEEPEST_EDGE_FLOOR, f64);
         let mut w = vec![1.0; m];
         let mut out = vec![0.0; m];
@@ -2228,6 +2223,11 @@ impl DseState {
         }
         DSE_EXACT_STATS[4].fetch_add(nnz, std::sync::atomic::Ordering::Relaxed);
         DSE_EXACT_STATS[5].fetch_add(hyper, std::sync::atomic::Ordering::Relaxed);
+        // 試作 `ENOMOTO_MIP_DSE_COST`: 1 行あたりの手間 (LU の決定的な数え × その重み) を残す (次の作り直しの見積り)
+        if m > 0 {
+            let d = lu.synth_tick().saturating_sub(tk0) as f64 * crate::ticks::weight(crate::ticks::LU);
+            DSE_INIT_TICKS_PER_ROW.with(|c| c.set(Some(d / m as f64)));
+        }
         DseState { w, use_parallel: m > RAYON_SIZE_THRESHOLD }
     }
 
@@ -2458,6 +2458,17 @@ pub fn solve_lp_dual_with(variables: &[VariableData], objective: &Objective, con
 }
 
 /// [`solve_lp_dual_with`] の本体: `Unbounded` をまとめる前の状態をそのまま返す。
+thread_local! {
+    /// 試作 `ENOMOTO_MIP_POLISH_PRESOLVE=d` (src/mip/mod.rs `polish_presolved`、analysis/overrun240_20261127 の 10 節): 次の 1 回の
+    /// [`solve_lp_dual_full_status`] で、前処理の後の LP が比べる大きさ (行, 列, 非零) より小さくなければ、解かずに `NotSolved` で返す。
+    /// 1 回で外す (中で呼ばれる求解には効かない)
+    pub(crate) static PRESOLVE_GATE: std::cell::Cell<Option<(usize, usize, usize)>> = const { std::cell::Cell::new(None) };
+    /// `PRESOLVE_GATE` の結果: (前処理の後の行, 列, 非零, 前処理の秒, 縮んだか)
+    pub(crate) static PRESOLVE_GATE_OUT: std::cell::Cell<Option<(usize, usize, usize, f64, bool)>> = const { std::cell::Cell::new(None) };
+    /// `POLISH_PRESOLVE=r` (src/mip/mod.rs `polish_race`): `PRESOLVE_GATE` の判定を別のスレッドへ知らせる (1 = 縮んだ、2 = 縮まない)
+    pub(crate) static PRESOLVE_GATE_SIGNAL: std::cell::RefCell<Option<std::sync::Arc<std::sync::atomic::AtomicU8>>> = const { std::cell::RefCell::new(None) };
+}
+
 fn solve_lp_dual_full_status(variables: &[VariableData], objective: &Objective, constraints: &[ConstraintRow], opts: crate::types::LpOptions) -> SimplexResult {
     crate::phase_timing::start();
     let t0 = std::time::Instant::now();
@@ -2470,6 +2481,19 @@ fn solve_lp_dual_full_status(variables: &[VariableData], objective: &Objective, 
         }
     };
     crate::phase_timing::mark("presolve_end");
+    if let Some((m0, n0, z0)) = PRESOLVE_GATE.with(|g| g.take()) {
+        // 構造変数の列 (スラックの列を除く) の数と非零
+        let n1 = std.n_total - std.n_rows;
+        let z1: usize = (0..n1).map(|j| std.cols.col(j).len()).sum();
+        let shrunk = std.n_rows + n1 + z1 < m0 + n0 + z0;
+        PRESOLVE_GATE_OUT.with(|o| o.set(Some((std.n_rows, n1, z1, t0.elapsed().as_secs_f64(), shrunk))));
+        if let Some(sig) = PRESOLVE_GATE_SIGNAL.with(|g| g.borrow_mut().take()) {
+            sig.store(if shrunk { 1 } else { 2 }, std::sync::atomic::Ordering::Release);
+        }
+        if !shrunk {
+            return SimplexResult { status: Status::NotSolved, x: None };
+        }
+    }
     user_log!(
         "Presolve: {} rows, {} columns -> {} rows, {} columns ({:.2}s)",
         constraints.len(),
@@ -2631,6 +2655,15 @@ fn solve_one_engine(std: &StdForm, opts: &crate::types::LpOptions) -> SimplexRes
 /// 1 つの組を傾き・切片二段解法で解く (双対化・篩い分け・本体の順に試す。分割は呼び出し側 ([`solve_presolved`]) で
 /// 済んでいるので、ここでは分けない)。諦めたら `NotSolved`。
 pub(super) fn solve_simplex_block(std: &StdForm, opts: &crate::types::LpOptions) -> SimplexResult {
+    // 試作 `ENOMOTO_LP_PRIMAL` (analysis/primal_20261129): 主単体法で解く。結論を確かめられなければ下の双対単体法で解く
+    if primal::primal_on() {
+        if let Some(r) = primal::solve(std) {
+            return r;
+        }
+        if env_str!("ENOMOTO_DEBUG_PRIMAL").is_some() {
+            eprintln!("PRIMAL: fallback to the dual simplex");
+        }
+    }
     dualize::solve(std, opts)
         .or_else(|| sifting::solve(std, opts))
         .or_else(|| slope_intercept_dual::solve_slope_intercept_dual(std, opts))
@@ -2640,6 +2673,10 @@ pub(super) fn solve_simplex_block(std: &StdForm, opts: &crate::types::LpOptions)
 /// 内点法 + クロスオーバー ([`solve_one_engine`] の本体)。
 fn solve_ipm_crossover_engine(std: &StdForm, opts: &crate::types::LpOptions) -> SimplexResult {
     crate::phase_timing::mark("xo_engine_start");
+    // 試作 `ENOMOTO_XO_PUSH_RACE` (既定オフ): 2 スレッド以上で、ほかの同時実行の中でなければ、押し出しの間に二段解法を一から同時に解く
+    if crossover::push_race_on() && crate::cancel::bound().is_none() && crate::cancel::current().is_none() && rayon::current_num_threads() > 1 {
+        return solve_ipm_crossover_push_race(std, opts);
+    }
     {
         // 内点法 + クロスオーバー。内点法が収束しない・基底が作れないときは傾き・切片二段解法で解き直す
         // (独立な成分への分割は呼び出し側 ([`solve_presolved`]) で済んでいる)。
@@ -2648,6 +2685,62 @@ fn solve_ipm_crossover_engine(std: &StdForm, opts: &crate::types::LpOptions) -> 
             solve_simplex_block(std, opts)
         })
     }
+}
+
+/// 試作 `ENOMOTO_XO_PUSH_RACE` (既定オフ、analysis/ipmprof_20261204 の 8 節): 内点法 + クロスオーバーを解き、クロスオーバーが押し出しを
+/// 始めた時点 ([`crossover::PushSignal`]) から、別のスレッドで二段解法を一から同時に解く。先に結論を出した側を採り、負けた側は止める。
+///
+/// 押し出しを続けるか諦めるかを、内点法の秒の倍数 (`ENOMOTO_T_XO_MEGIDDO_TIME_FACTOR`) ではなく、実際に走らせた二段解法との
+/// 手間の比べで決める形 (押し出しと修復には時間の上限をかけない)。MIP の根の同時実行 (共有の下界がある) と同じ扱いになる。
+/// 押し出しの間、内点法のプールのほかのスレッドは空いているので、そのうち 1 本を二段解法に使う。
+/// 押し出しの前にクロスオーバーが終われば (諦めたときを含む)、二段解法は走らせない (諦めたなら今までどおり一から解く)。
+fn solve_ipm_crossover_push_race(std: &StdForm, opts: &crate::types::LpOptions) -> SimplexResult {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
+    let sig = Arc::new(crossover::PushSignal::new());
+    let tok_xo = Arc::new(AtomicBool::new(false));
+    let tok_sx = Arc::new(AtomicBool::new(false));
+    let dl = crate::cancel::deadline();
+    std::thread::scope(|sc| {
+        let (sig2, tok_sx2, tok_xo2) = (sig.clone(), tok_sx.clone(), tok_xo.clone());
+        let h = sc.spawn(move || {
+            if sig2.wait() != 1 {
+                return None;
+            }
+            crate::phase_timing::mark("xo_push_race_simplex_start");
+            let r = crate::cancel::with_deadline(dl, || crate::cancel::with_token(Some(tok_sx2), || solve_simplex_block(std, opts)));
+            if r.status != Status::NotSolved {
+                tok_xo2.store(true, Ordering::Relaxed);
+            }
+            Some(r)
+        });
+        let prev = crossover::PUSH_SIGNAL.with(|p| p.replace(Some(sig.clone())));
+        let xo = crate::cancel::with_token(Some(tok_xo.clone()), || crossover::solve_ipm_crossover(std));
+        crossover::PUSH_SIGNAL.with(|p| *p.borrow_mut() = prev);
+        // 二段解法が先に結論を出していれば (止める合図が立っていれば)、クロスオーバーの結果は使わない
+        let xo_won = xo.is_some() && !tok_xo.load(Ordering::Relaxed);
+        if xo_won {
+            tok_sx.store(true, Ordering::Relaxed);
+        }
+        sig.set(2);
+        let sx = h.join().unwrap_or(None);
+        if xo_won {
+            crate::phase_timing::mark("xo_push_race_xo_won");
+            return xo.unwrap();
+        }
+        match sx {
+            Some(r) if r.status != Status::NotSolved => {
+                crate::phase_timing::mark("xo_push_race_simplex_won");
+                r
+            }
+            // 二段解法も結論を出せなかった (期限): クロスオーバーの結果があればそれ、なければ二段解法の結果 (結論なし)
+            Some(r) => xo.unwrap_or(r),
+            None => {
+                crate::phase_timing::mark("crossover_fallback");
+                solve_simplex_block(std, opts)
+            }
+        }
+    })
 }
 
 /// 段階 A を傾き・切片二段解法 (双対単体法) で解き、段階 B に当たる部分を内点法で解く (試験用
