@@ -111,6 +111,10 @@ impl Adaptive {
     pub const fn new() -> Self {
         Adaptive { value: 0.5, changes: 0 }
     }
+    /// 初めの値を `v` にする (試作 `ENOMOTO_MIP_BLOCKLNS` が塊 1 つ分の大きさから始めるのに使う)
+    pub fn with_value(v: f64) -> Self {
+        Adaptive { value: v.clamp(0.0, 1.0), changes: 0 }
+    }
     fn factor(&mut self) -> f64 {
         self.changes += 1;
         1.0 + 1.0 / ((self.changes + 1) as f64).sqrt()
