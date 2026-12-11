@@ -1,0 +1,81 @@
+標本 30163
+ 4.79% std:compiler-builtins/compiler-builtins/src/float/pow.rs:13  [compiler_builtins::float::pow::pow::<f64>] < compiler_builtins::float::pow::__powidf2
+ 3.65% std:compiler-builtins/compiler-builtins/src/float/pow.rs:14  [compiler_builtins::float::pow::pow::<f64>] < compiler_builtins::float::pow::__powidf2
+ 3.12% src/mip/solver.rs:38008  [alns_rates] <
+ 2.58% src/mip/cuts.rs:1144  [<_core::mip::cuts::MirEval>::efficacy] <
+ 2.56% std:compiler-builtins/compiler-builtins/src/float/pow.rs:10  [compiler_builtins::float::pow::pow::<f64>] < compiler_builtins::float::pow::__powidf2
+ 2.39% src/mip/solver.rs:25665  [lcg_open_weight] <
+ 1.79% src/mip/cuts.rs:1146  [<_core::mip::cuts::MirEval>::efficacy] <
+ 1.55% src/mip/separation.rs:5578  [<_core::mip::solver::Solver>::pool_violated] <
+ 1.12% std:core/src/ops/arith.rs:923  [<f64 as core::ops::arith::MulAssign>::mul_assign] < compiler_builtins::float::pow::pow::<f64>
+ 1.07% std:compiler-builtins/compiler-builtins/src/float/pow.rs:?  [compiler_builtins::float::pow::pow::<f64>] < compiler_builtins::float::pow::__powidf2
+ 1.06% std:core/src/num/f64.rs:1224  [<f64>::to_bits] < <f64 as compiler_builtins::math::libm_math::suppor
+ 1.04% libmimalloc-sys-0.1.49/c_src/mimalloc/v3/src/alloc.c:50  [mi_page_malloc_zero] < _mi_page_malloc_zero
+ 0.97% src/ticks.rs:194  [{closure#0}] < try_with<[core::cell::Cell<u64>; 9], _core::ticks:
+ 0.95% src/simplex/lu.rs:4583  [add] < add_tick
+ 0.91% (_core の外) __memmove_avx512_unaligned_erms  [] <
+ 0.89% src/mip/solver.rs:38008  [{closure#1}] < {closure#0}<&_core::mip::queue::OpenNode, f64, f64
+ 0.88% src/mip/cuts.rs:1141  [<_core::mip::cuts::MirEval>::efficacy] <
+ 0.74% src/mip/solver.rs:35636  [<_core::mip::solver::Solver>::proof_absorb] <
+ 0.72% std:compiler-builtins/compiler-builtins/src/macros.rs:478  [__powidf2] <
+ 0.70% std:compiler-builtins/compiler-builtins/src/math/../../../libm/src/math/generic/floor.rs:32  [compiler_builtins::math::libm_math::generic::floor::floor_status::<f64] < compiler_builtins::math::libm_math::floor::floor
+ 0.68% src/mip/cuts.rs:1143  [<_core::mip::cuts::MirEval>::efficacy] <
+ 0.68% src/mip/separation.rs:5581  [<_core::mip::solver::Solver>::pool_violated] <
+ 0.67% src/mip/domain.rs:1478  [<_core::mip::domain::Domain>::propose_upper] <
+ 0.64% src/mip/domain.rs:1503  [<_core::mip::domain::Domain>::propose_lower] <
+ 0.59% src/mip/domain.rs:?  [propagate_row] < <_core::mip::domain::Domain>::propagate_impl
+ 0.57% (_core の外) blas_thread_server  [] <
+ 0.55% libmimalloc-sys-0.1.49/c_src/mimalloc/v3/src/alloc.c:50  [mi_page_malloc_zero] < mi_theap_malloc_small_zero_nonnull
+ 0.53% src/mip/domain.rs:1472  [<_core::mip::domain::Domain>::propose_upper] <
+ 0.51% std:core/src/ops/bit.rs:613  [<u64 as core::ops::bit::Shr<u32>>::shr] < compiler_builtins::math::libm_math::generic::floor
+ 0.50% std:compiler-builtins/compiler-builtins/src/math/../../../libm/src/math/generic/ceil.rs:36  [compiler_builtins::math::libm_math::generic::ceil::ceil_status::<f64>] < compiler_builtins::math::libm_math::ceil::ceil
+ 0.48% src/mip/solver.rs:?  [<_core::mip::solver::Solver>::apply_dual_proofs] <
+ 0.48% src/mip/solver.rs:25664  [{closure#0}] < {closure#1}<_core::simplex::mip_lp::TwoStageLp>
+ 0.47% src/mip/conflict_pool.rs:1338  [<_core::mip::conflict_pool::LitConflictPool>::propagate_inner] <
+ 0.44% src/mip/solver.rs:35370  [<_core::mip::solver::Solver>::apply_dual_proofs] <
+ 0.44% src/mip/domain.rs:3057  [act_fin] < propagate_row
+ 0.44% src/mip/domain.rs:1497  [<_core::mip::domain::Domain>::propose_lower] <
+ 0.42% src/simplex/lu.rs:3887  [dot] < <_core::simplex::lu::FtLu>::pair_r_u_permute
+ 0.42% src/mip/separation.rs:?  [<_core::mip::solver::Solver>::pool_violated] <
+ 0.41% src/mip/conflict_pool.rs:1320  [<_core::mip::conflict_pool::LitConflictPool>::propagate_inner] <
+ 0.39% src/mip/domain.rs:1395  [propagate_row] < <_core::mip::domain::Domain>::propagate_impl
+ 0.38% std:compiler-builtins/compiler-builtins/src/macros.rs:481  [__powidf2] <
+ 0.36% std:compiler-builtins/compiler-builtins/src/float/pow.rs:6  [compiler_builtins::float::pow::pow::<f64>] < compiler_builtins::float::pow::__powidf2
+ 0.35% src/simplex/slope_intercept_dual.rs:6480  [_core::simplex::slope_intercept_dual::solve_slope_intercept_dual_impl:] <
+ 0.34% src/mip/solver.rs:?  [<_core::mip::solver::Solver>::proof_absorb] <
+ 0.34% std:compiler-builtins/compiler-builtins/src/math/../../../libm/src/math/generic/floor.rs:41  [compiler_builtins::math::libm_math::generic::floor::floor_status::<f64] < compiler_builtins::math::libm_math::floor::floor
+ 0.33% src/mip/domain.rs:1473  [<_core::mip::domain::Domain>::propose_upper] <
+ 0.32% src/mip/solver.rs:35365  [<_core::mip::solver::Solver>::apply_dual_proofs] <
+ 0.32% src/mip/domain.rs:1369  [propagate_row] < <_core::mip::domain::Domain>::propagate_impl
+ 0.31% src/mip/separation.rs:5577  [<_core::mip::solver::Solver>::pool_violated] <
+ 0.31% std:core/src/cmp.rs:1878  [<u64 as core::cmp::PartialEq>::eq] < compiler_builtins::math::libm_math::generic::ceil:
+ 0.31% src/mip/solver.rs:25665  [<_core::mip::solver::Solver>::lcg_open_weight] <
+ 0.31% src/mip/separation.rs:5580  [<_core::mip::solver::Solver>::pool_violated] <
+ 0.30% std:compiler-builtins/compiler-builtins/src/math/../../../libm/src/math/generic/floor.rs:?  [compiler_builtins::math::libm_math::generic::floor::floor_status::<f64] < compiler_builtins::math::libm_math::floor::floor
+ 0.30% src/mip/domain.rs:1495  [<_core::mip::domain::Domain>::propose_upper] <
+ 0.30% src/mip/conflict_pool.rs:1315  [<_core::mip::conflict_pool::LitConflictPool>::propagate_inner] <
+ 0.30% src/mip/solver.rs:35627  [<_core::mip::solver::Solver>::proof_absorb] <
+ 0.28% src/simplex/slope_intercept_dual.rs:?  [_core::simplex::slope_intercept_dual::solve_slope_intercept_dual_impl:] <
+ 0.28% src/mip/domain.rs:1518  [<_core::mip::domain::Domain>::propose_lower] <
+ 0.28% src/mip/solver.rs:35593  [<_core::mip::solver::Solver>::proof_absorb] <
+ 0.28% src/simplex/slope_intercept_dual.rs:6476  [_core::simplex::slope_intercept_dual::solve_slope_intercept_dual_impl:] <
+ 0.27% src/mip/domain.rs:1498  [<_core::mip::domain::Domain>::propose_lower] <
+ 0.27% src/mip/conflict_pool.rs:1337  [<_core::mip::conflict_pool::LitConflictPool>::propagate_inner] <
+ 0.27% src/mip/domain.rs:1388  [propagate_row] < <_core::mip::domain::Domain>::propagate_impl
+ 0.27% (_core の外) __vdso_clock_gettime  [] <
+ 0.26% std:alloc/src/vec/mod.rs:?  [<_core::mip::solver::Solver>::proof_absorb] <
+ 0.26% src/mip/conflict_pool.rs:1339  [<_core::mip::conflict_pool::LitConflictPool>::propagate_inner] <
+ 0.26% (_core の外) __ieee754_pow_fma  [] <
+ 0.26% (_core の外) __tls_get_addr  [] <
+ 0.25% src/simplex/lu.rs:3649  [<_core::simplex::lu::LuFactors>::l_transpose_gather_cols] <
+ 0.25% src/mip/solver.rs:35294  [<_core::mip::solver::Solver>::apply_dual_proofs] <
+ 0.25% src/mip/domain.rs:1369  [<_core::mip::domain::Domain>::propagate_impl] < propagate_impl
+ 0.25% src/mip/domain.rs:1368  [propagate_row] < <_core::mip::domain::Domain>::propagate_impl
+ 0.24% (_core の外) _int_malloc  [] <
+ 0.24% (_core の外) __memset_avx512_unaligned_erms  [] <
+ 0.22% src/mip/solver.rs:35621  [<_core::mip::solver::Solver>::proof_absorb] <
+ 0.22% src/mip/solver.rs:35630  [<_core::mip::solver::Solver>::proof_absorb] <
+ 0.22% std:core/src/slice/index.rs:?  [<_core::mip::conflict_pool::LitConflictPool>::propagate_inner] <
+ 0.22% src/mip/solver.rs:35588  [<_core::mip::solver::Solver>::proof_absorb] <
+ 0.22% src/mip/domain.rs:1477  [<_core::mip::domain::Domain>::propose_upper] <
+ 0.22% src/mip/domain.rs:1371  [propagate_row] < <_core::mip::domain::Domain>::propagate_impl
