@@ -1910,6 +1910,9 @@ pub(super) struct Solver<'a, L: MipLp> {
     lcg_heur_mark: bool,
     /// `b`・`c`: 暫定解がない間の取り分の回を、今の探索と回のどちらに使うか ([`super::lcgprimal::Pick`])
     lcgp_pick: super::lcgprimal::Pick,
+    /// 試作 `ENOMOTO_MIP_LCGPRIMAL` の `r` (腕 4、RUINLM) の状態と、暫定解がある間の取り分の回を今の探索と腕 4 のどちらに使うか
+    ruin: Option<Box<super::lcgprimal::Ruin>>,
+    ruin_pick: super::lcgprimal::Pick,
     /// 前回の LCG の腕の 1 回の終わりの、LCG の節が木で効いた回数 ([`Solver::lcg_tree_uses`]) と、その 1 回が外れで当たりに直せるか
     hy_lcg_use: u64,
     hy_lcg_flip: bool,
@@ -8989,6 +8992,8 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         lcgp_ar: None,
         lcg_heur_mark: false,
         lcgp_pick: super::lcgprimal::Pick::default(),
+        ruin: None,
+        ruin_pick: super::lcgprimal::Pick::default(),
         hy_lcg_use: 0,
         hy_lcg_flip: false,
         hy_gsig0: (0, 0, 0.0),
@@ -12479,7 +12484,71 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         let lcgp_ar = lcgp_pick_on && self.lcgp_pick.choose() == 1;
         let pick_f0 = if lcgp_ar { self.lcgp_ar.as_ref().map_or(0.0, |a| a.best_frac) } else { eng.primal_frac };
-        let mut out = if lcgp_ar {
+        // 試作 `ENOMOTO_MIP_LCGPRIMAL` の `r` (腕 4、RUINLM): 暫定解がある間は、この回の秒を今の探索と「暫定解を壊して直す」回の
+        // どちらに使うかを成果 ÷ 秒で選ぶ。成果はどちらも、暫定解の改善の相対の量 + 新しく出した節の重み ([`super::lcgprimal::Ruin`])
+        let ruin_on = super::lcgprimal('r') && self.incumbent.is_some() && !self.params.submip && !lcgp_ar;
+        if ruin_on && self.ruin.is_none() {
+            self.ruin = Some(Box::new(super::lcgprimal::Ruin::new(self.rng ^ 0x5255_494E_4C4D_0001)));
+        }
+        let ruin_k = ruin_on && self.ruin_pick.choose() == 1;
+        let ruin_z0 = self.incumbent.as_ref().map(|(z, _)| *z);
+        // 腕 4 の回の成果 (`LCGBANK` の LCG の腕の成果に足す) と、今の探索の区切りで学んだ節の重み
+        let mut ruin_g = 0.0f64;
+        let mut ruin_cg = 0.0f64;
+        let mut out = if ruin_k {
+            let mut ru = self.ruin.take().unwrap();
+            let mut acc = super::lcg::Out::empty(super::lcg::End::Timeout);
+            let mut closed = false;
+            while !self.time_up() {
+                let left = secs - spent();
+                // `tk`: 壁時計の安全網は 1 回ごとでなく、この呼び出し全体に (手間の予算の 10 倍の秒。今の探索の続きと同じ)
+                if left <= 0.0 || (tk && t0.elapsed().as_secs_f64() >= 10.0 * secs) {
+                    break;
+                }
+                // `tk`: 1 回ごとの用意 (列 + 非零に比例) を手間に数える (今の探索の 1 回と同じ。数えないと、手間をほとんど使わない回が
+                // 手間の予算に届かないまま続く)
+                if tk {
+                    crate::ticks::lcg_count(5, setup);
+                }
+                let Some(x) = self.incumbent.as_ref().map(|(_, x)| x.clone()) else { break };
+                let zx = p.objective(&x);
+                let u = self.prune_limit() - p.offset;
+                let (lo, up) = (self.dom.global_lo.clone(), self.dom.global_up.clone());
+                let mut cores: Vec<Vec<super::conflict_pool::Lit>> = Vec::new();
+                let lab = INCSRC_TAG.with(|t| t.replace("RUINLM"));
+                let (res, g) = ru.step(p, &lo, &up, &x, zx, left * 1e9, None, &mut |assum: &[super::conflict_pool::Lit], bt: f64| {
+                    self.lcg_heur_mark = true;
+                    let (u, o) = self.lcg_engine_run_under(&mut eng, bt, 10.0 * left.max(1e-3), u64::MAX, assum);
+                    let u = super::lcgprimal::untaint(u, eng.is_tainted());
+                    self.lcg_heur_mark = false;
+                    acc.absorb(o);
+                    (u, None)
+                }, &mut cores);
+                ruin_g += g;
+                match res {
+                    super::lcgprimal::RStep::Sol(y) => {
+                        if p.is_feasible(&y, 1e-6) {
+                            let _ = self.try_incumbent(y);
+                        }
+                    }
+                    super::lcgprimal::RStep::Closed => closed = true,
+                    super::lcgprimal::RStep::Nothing => {}
+                }
+                INCSRC_TAG.with(|t| t.set(lab));
+                if !cores.is_empty() && !env_str!("ENOMOTO_MIP_RUINLM_DIAG").is_some_and(|v| v.contains('k')) {
+                    // 核 (近傍に良い解がない証明、打ち切り値 u の下で正しい) を出どころ「heur」で木に渡す
+                    self.give_heur_clauses(super::conflict_pool::HeurClauses { cl: cores, lbd: Vec::new(), u, who: "RUINLM" });
+                }
+                if closed {
+                    break;
+                }
+            }
+            ruin_g += acc.learned.iter().chain(acc.learned_img.iter()).map(|c| ru.clause_gain(c)).sum::<f64>();
+            // 仮定つきの「閉じた」は仮定の下の話 (全体が閉じたのは仮定なしで矛盾したときだけ)
+            acc.end = if closed { super::lcg::End::Closed } else { super::lcg::End::Timeout };
+            self.ruin = Some(ru);
+            acc
+        } else if lcgp_ar {
             let mut ar = self.lcgp_ar.take().unwrap_or_else(|| Box::new(super::lcgprimal::Ar::new(p, &self.dom.global_lo, &self.dom.global_up, super::lcgprimal('c'), self.rng ^ 0x2545_F491_4F6C_DD1D)));
             let lpx = self.lp.col_values();
             let lpx = (lpx.len() == p.n).then_some(lpx);
@@ -12502,6 +12571,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     eng.set_assume_only(super::lcgprimal('c'));
                     self.lcg_heur_mark = true;
                     let (u, o) = self.lcg_engine_run_under(&mut eng, bt, 10.0 * left.max(1e-3), u64::MAX, assum);
+                    let u = super::lcgprimal::untaint(u, eng.is_tainted());
                     self.lcg_heur_mark = false;
                     eng.set_assume_only(false);
                     let b = eng.take_under_bounds();
@@ -12534,7 +12604,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 見て、使った秒が w の長さ (`secs` = 窓 × 当たりの率の比) に届くまでは次の区切りへ続ける。`u` だけだと 1 回が再スタート 1 回
         // (chromaticindex512 で約 0.1 秒) で止まり、w で長さを伸ばしても LCG の取り分が増えなかった。最初の 1 回は今までどおり 1 区切り
         // 試作 `LCGBANK` ([`super::hybrid::lcgbank`]) も同じく、貯えの秒に届くまで区切りごとに続ける
-        if !lcgp_ar && ((natural && !first && super::hybrid::has('u') && super::hybrid::has('w')) || super::hybrid::lcgbank('*')) {
+        if !lcgp_ar && !ruin_k && ((natural && !first && super::hybrid::has('u') && super::hybrid::has('w')) || super::hybrid::lcgbank('*')) {
             while out.end != super::lcg::End::Closed && !self.time_up() {
                 let left = secs - spent();
                 // `tk`: 壁時計の安全網は 1 回ごとでなく、この呼び出し全体に (手間の予算の 10 倍の秒)
@@ -12543,7 +12613,33 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 }
                 let (bt, ws) = lim(left);
                 let ws = if tk { ws.min(10.0 * secs - t0.elapsed().as_secs_f64()).max(0.0) } else { ws };
-                out = run1(self, &mut eng, bt, ws, 1);
+                let o2 = run1(self, &mut eng, bt, ws, 1);
+                if ruin_on {
+                    if let Some(ru) = self.ruin.as_mut() {
+                        ruin_cg += out.learned.iter().chain(out.learned_img.iter()).map(|c| ru.clause_gain(c)).sum::<f64>();
+                    }
+                }
+                out = o2;
+            }
+        }
+        if ruin_on {
+            let z1 = self.incumbent.as_ref().map(|(z, _)| *z);
+            let g = if ruin_k {
+                ruin_g
+            } else {
+                if let Some(ru) = self.ruin.as_mut() {
+                    ruin_cg += out.learned.iter().chain(out.learned_img.iter()).map(|c| ru.clause_gain(c)).sum::<f64>();
+                }
+                let imp = match (ruin_z0, z1) {
+                    (Some(a), Some(b)) => super::lcgprimal::rel_imp(a - p.offset, b - p.offset),
+                    _ => 0.0,
+                };
+                imp + ruin_cg
+            };
+            self.ruin_pick.note(usize::from(ruin_k), g, spent());
+            if ruin_k {
+                // `LCGBANK` の LCG の腕の成果に足す (腕 1 の伸びと同じ道)
+                self.lcgp_dfrac += ruin_g;
             }
         }
         if lcgp {
@@ -43650,6 +43746,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             if let Some(ar) = self.lcgp_ar.as_ref().filter(|_| !self.params.submip) {
                 eprintln!("MIP: LCGPRIMAL (1T share, tid {}) arm {}: {}; {}", self.pool_tid, if super::lcgprimal('c') { 3 } else { 2 }, ar.line(), self.lcgp_pick.line());
+            }
+            if let Some(ru) = self.ruin.as_ref().filter(|_| !self.params.submip) {
+                // 「search」は今の LCG の探索、「rounds」は腕 4 の回 (問題ごとの時間の割合はこの秒)
+                eprintln!("MIP: RUINLM (1T share, tid {}): {}; {}", self.pool_tid, ru.line(), self.ruin_pick.line());
             }
             if self.lit_conflicts.heur_stats[2] > 0 && !self.params.submip {
                 let h = self.lit_conflicts.heur_stats;

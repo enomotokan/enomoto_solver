@@ -22,6 +22,17 @@ use super::conflict_pool::Lit;
 use super::lcg::Under;
 use super::problem::MipProblem;
 
+/// 仮定つきの LCG の答えを、探索役が「ノードの中だけで正しい節」を持つ (tainted: 確かめられない葉の枝を諦めた) なら、矛盾 (核) を
+/// 予算切れに変える。final conflict の解析はその節に頼りうるので、核は正しい節にならず、核が空でも閉じたとは言えない (今の LCG の探索も
+/// tainted のときは閉じず、学んだ節を外に出さない)。fuzz_objint の種 827 (腕 4、1T) で、核を木に渡して最適解を切った
+pub(crate) fn untaint(u: Under, tainted: bool) -> Under {
+    if tainted && matches!(u, Under::Unsat { .. }) {
+        Under::Budget
+    } else {
+        u
+    }
+}
+
 /// 1 回の結果
 pub(crate) enum Step {
     /// 解 (元の問題の列の値)
@@ -311,5 +322,351 @@ impl Pick {
 
     pub(crate) fn line(&self) -> String {
         format!("pick search {} ({:.3} gain / {:.2}s), rounds {} ({:.3} gain / {:.2}s)", self.n[0], self.g[0], self.t[0], self.n[1], self.g[1], self.t[1])
+    }
+}
+
+/// 暫定解の改善の相対の量 |z − z'| / max(|z|, |z'|) (良くなっていなければ 0、1 まで。目的値は定数項を除く)。腕 4 の成果と、
+/// 腕 4 と今の LCG の探索を比べる成果 ([`Pick`]) に使う
+pub(crate) fn rel_imp(z: f64, z_new: f64) -> f64 {
+    if !(z_new < z) || !z.is_finite() || !z_new.is_finite() {
+        return 0.0;
+    }
+    ((z - z_new) / z.abs().max(z_new.abs()).max(f64::MIN_POSITIVE)).min(1.0)
+}
+
+/// 腕 4 (`r`、RUINLM、HEAD5 の依頼・利用者の承認) の 1 回の結果
+pub(crate) enum RStep {
+    /// 暫定解より良い解 (この問題の列の値)
+    Sol(Vec<f64>),
+    /// 仮定なしで矛盾した: 今の打ち切り値より良い解はない (呼ぶ側が閉じる)
+    Closed,
+    /// どちらでもない
+    Nothing,
+}
+
+/// 壊し方 (乱数・行の塊・目的への寄与)
+const RKINDS: usize = 3;
+const RKIND_NAMES: [&str; RKINDS] = ["random", "block", "objective"];
+/// 直し方 (Local-MIP の後に LCG、Local-MIP だけ、LCG だけ)
+const RMODES: usize = 3;
+const RMODE_NAMES: [&str; RMODES] = ["LM+LCG", "LM", "LCG"];
+
+/// 腕ごとの Thompson の統計 (成果の和 (0〜1 に収めた回ごとの成果)、回数、手間の和)
+#[derive(Clone, Copy, Default)]
+struct RArm {
+    s: super::hybrid::ArmStats,
+    ticks: f64,
+}
+
+/// 成果 ÷ 手間の Thompson 抽出: 腕ごとに θ ~ Beta(成果の和 + 1, 回数 − 成果の和 + 1) を引き、θ ÷ (1 回の手間の平均) の最大を選ぶ。
+/// まだ引いていない腕は先に (番号の順に) 引く。手間の平均は、全部の腕の 1 回の平均を 1 回分の事前に入れてならす (定数なし)
+fn rpick(arms: &[RArm], ok: &[bool], rng: &mut u64) -> usize {
+    for (k, a) in arms.iter().enumerate() {
+        if ok[k] && a.s.n == 0.0 {
+            return k;
+        }
+    }
+    let (tn, tt) = arms.iter().zip(ok).filter(|(_, &o)| o).fold((0.0, 0.0), |(n, t), (a, _)| (n + a.s.n, t + a.ticks));
+    let mean = if tn > 0.0 { tt / tn } else { 1.0 };
+    let mut best = (usize::MAX, f64::NEG_INFINITY);
+    for (k, a) in arms.iter().enumerate() {
+        if !ok[k] {
+            continue;
+        }
+        let th = super::hybrid::beta_draw(&a.s, rng);
+        let per = (a.ticks + mean) / (a.s.n + 1.0);
+        let sc = th / per.max(f64::MIN_POSITIVE);
+        if sc > best.1 {
+            best = (k, sc);
+        }
+    }
+    if best.0 == usize::MAX {
+        0
+    } else {
+        best.0
+    }
+}
+
+/// 腕 4 (`r`): 暫定解を壊して直す (Hexaly の ruin-and-recreate をまねる)。1 回 ([`Ruin::step`]) の流れ:
+/// 1. 壊す: 暫定解 x* の整数列の一部 D を自由にする。壊し方は乱数 (動ける整数列から一様)・行の塊 (乱数の行から行と列を交互に幅優先で
+///    たどる。ALNS-CP の `graph_cst` と同じたどり方)・目的への寄与 (c_j × (x*_j − 境界の良い側) に比例して引く。目的が 0 なら使わない)。
+///    壊す数は |D| = ⌈動ける整数列の数 / 2^k⌉ (k = 1, …, ⌈log2 動ける整数列の数⌉。刻みは列の数から決まる)。
+/// 2. 直す (Local-MIP): D 以外の整数列を x* に固め、x* から目的の行を暫定解より刻み 1 つ良い値に締めて Local-MIP を回す
+///    ([`super::localmip::LocalMip::seed_outside`])。解が出れば返す。
+/// 3. 直せなければ (LCG): D 以外の整数列を x* の値に置く仮定で、打ち切り値 (暫定解) の下の LCG を解く。仮定を全部満たす解は暫定解より良い。
+///    矛盾すれば核 (仮定の部分集合) は「この近傍に良い解がない」の証明で、学んだ節と一緒に出どころ「heur」の Below(U) の節として木に渡す
+///    (呼ぶ側)。核が空なら、打ち切り値より良い解はない (閉じた)。
+/// 壊し方・壊す数・直し方 (2 と 3 の両方、Local-MIP だけ、LCG だけ) は、それぞれ成果 ÷ 手間の Thompson 抽出 ([`rpick`]) で選ぶ。
+/// 両方のときの手間の分け方は半分ずつ (2 つの役に同じ取り分)。成果は暫定解の改善の相対の量 (|z − z'| / max(|z|, |z'|)) と、
+/// 新しく出した節の重みの和 ((1/2)^長さ、同じ節は 1 度だけ) の和 (1 回で 1 まで)
+pub(crate) struct Ruin {
+    rng: u64,
+    kind: [RArm; RKINDS],
+    amount: Vec<RArm>,
+    mode: [RArm; RMODES],
+    seen: std::collections::HashSet<u64>,
+    /// 統計: [回, Local-MIP の解, LCG の解, 核 (近傍に良い解なし), 予算切れ, 閉じた, 出した節, 壊した列の数の和, 仮定の数の和]
+    pub st: [u64; 9],
+    /// 統計: 壊し方ごとの回・解
+    pub kst: [[u64; 2]; RKINDS],
+    /// 統計: 直し方ごとの回・解
+    pub mst: [[u64; 2]; RMODES],
+}
+
+impl Ruin {
+    pub(crate) fn new(seed: u64) -> Self {
+        Ruin { rng: seed | 1, kind: [RArm::default(); RKINDS], amount: Vec::new(), mode: [RArm::default(); RMODES], seen: Default::default(), st: [0; 9], kst: [[0; 2]; RKINDS], mst: [[0; 2]; RMODES] }
+    }
+
+    fn next(&mut self) -> u64 {
+        self.rng ^= self.rng << 13;
+        self.rng ^= self.rng >> 7;
+        self.rng ^= self.rng << 17;
+        self.rng
+    }
+
+    fn below(&mut self, k: usize) -> usize {
+        (self.next() % k.max(1) as u64) as usize
+    }
+
+    /// 節の重み ((1/2)^長さ、同じ節は 1 度だけ)。呼ぶ側が、この回に出した節と、今の LCG の探索の区切りで学んだ節の成果に使う (同じ物差し)
+    pub(crate) fn clause_gain(&mut self, c: &[Lit]) -> f64 {
+        use std::hash::{Hash, Hasher};
+        let mut ks: Vec<(usize, bool, u64)> = c.iter().map(|&(j, u, v)| (j, u, v.to_bits())).collect();
+        ks.sort_unstable();
+        let mut hs = std::collections::hash_map::DefaultHasher::new();
+        ks.hash(&mut hs);
+        if !self.seen.insert(hs.finish()) || c.is_empty() {
+            return 0.0;
+        }
+        crate::mip::half_pow(c.len().min(2000) as i32)
+    }
+
+    /// 1 回回す。`x` は暫定解 (この問題の列の値)、`z` はその目的値 (定数項を含む)、`work` は手間の予算 (1e9 = 1 秒)。`lcg` は仮定と手間の
+    /// 予算を受けて打ち切り値の下の仮定つきの LCG を回す口。`out_cl` には核 (近傍に良い解がない証明、Below(U) の節) を足す。
+    /// 戻り値は (結果, この回の成果 (0〜1、節の分は呼ぶ側が学んだ節を足す前の核の分))
+    pub(crate) fn step(
+        &mut self,
+        p: &MipProblem,
+        lo: &[f64],
+        up: &[f64],
+        x: &[f64],
+        z: f64,
+        work: f64,
+        stop: Option<&std::sync::atomic::AtomicBool>,
+        lcg: &mut dyn FnMut(&[Lit], f64) -> UnderRes,
+        out_cl: &mut Vec<Vec<Lit>>,
+    ) -> (RStep, f64) {
+        let n = p.n;
+        if x.len() != n || !z.is_finite() {
+            return (RStep::Nothing, 0.0);
+        }
+        let t0 = crate::ticks::total();
+        self.st[0] += 1;
+        let free: Vec<usize> = (0..n).filter(|&j| p.is_int[j] && lo[j] < up[j]).collect();
+        if free.is_empty() {
+            return (RStep::Nothing, 0.0);
+        }
+        let nb = free.len();
+        let levels = (usize::BITS - (nb - 1).leading_zeros()).max(1) as usize;
+        if self.amount.len() != levels {
+            self.amount = vec![RArm::default(); levels];
+        }
+        // 目的への寄与 (境界の良い側からの離れ × |c|)
+        let contrib: Vec<f64> = free
+            .iter()
+            .map(|&j| {
+                let c = p.cost[j];
+                let d = if c > 0.0 { x[j] - lo[j] } else if c < 0.0 { up[j] - x[j] } else { 0.0 };
+                if d.is_finite() { (c.abs() * d).max(0.0) } else { 0.0 }
+            })
+            .collect();
+        let csum: f64 = contrib.iter().sum();
+        let kind_ok = [true, p.m > 0, csum > 0.0];
+        let mut rng = self.rng;
+        let kind = rpick(&self.kind, &kind_ok, &mut rng);
+        let lv = rpick(&self.amount, &vec![true; levels], &mut rng);
+        let mode = rpick(&self.mode, &[true; RMODES], &mut rng);
+        self.rng = rng;
+        let want = nb.div_ceil(1usize << (lv + 1).min(63));
+        let want = want.max(1);
+        // 1. 壊す列
+        let mut broken = vec![false; n];
+        let mut nbroken = 0usize;
+        match kind {
+            0 => {
+                // 乱数 (部分的な Fisher-Yates)
+                let mut ord = free.clone();
+                for i in 0..want.min(nb) {
+                    let k = i + self.below(nb - i);
+                    ord.swap(i, k);
+                    broken[ord[i]] = true;
+                    nbroken += 1;
+                }
+            }
+            1 => {
+                // 行の塊: 乱数の行から幅優先 (行 → 列 → 行)
+                let mut seen_r = vec![false; p.m];
+                let mut q: std::collections::VecDeque<usize> = std::collections::VecDeque::new();
+                while nbroken < want {
+                    if q.is_empty() {
+                        let r0 = self.below(p.m);
+                        let r = (0..p.m).map(|d| (r0 + d) % p.m).find(|&r| !seen_r[r]);
+                        let Some(r) = r else { break };
+                        seen_r[r] = true;
+                        q.push_back(r);
+                    }
+                    let Some(r) = q.pop_front() else { break };
+                    for &(j, _) in &p.rows[r] {
+                        if nbroken >= want {
+                            break;
+                        }
+                        if p.is_int[j] && lo[j] < up[j] && !broken[j] {
+                            broken[j] = true;
+                            nbroken += 1;
+                        }
+                        for &(r2, _) in &p.cols[j] {
+                            if !seen_r[r2] {
+                                seen_r[r2] = true;
+                                q.push_back(r2);
+                            }
+                        }
+                    }
+                }
+            }
+            _ => {
+                // 目的への寄与に比例して (重複なし) 引く
+                let mut w = contrib.clone();
+                let mut tot = csum;
+                while nbroken < want && tot > 0.0 {
+                    let r = (self.next() >> 11) as f64 / (1u64 << 53) as f64 * tot;
+                    let mut acc = 0.0;
+                    let mut pick = None;
+                    for (i, &wi) in w.iter().enumerate() {
+                        acc += wi;
+                        if wi > 0.0 && acc >= r {
+                            pick = Some(i);
+                            break;
+                        }
+                    }
+                    let i = pick.unwrap_or_else(|| w.iter().rposition(|&v| v > 0.0).unwrap_or(0));
+                    if w[i] <= 0.0 {
+                        break;
+                    }
+                    tot -= w[i];
+                    w[i] = 0.0;
+                    broken[free[i]] = true;
+                    nbroken += 1;
+                }
+            }
+        }
+        self.st[7] += nbroken as u64;
+        let lm_on = mode != 2;
+        let lcg_on = mode != 1;
+        let lm_work = if lcg_on { work / 2.0 } else { work };
+        let mut res = RStep::Nothing;
+        let mut z_new = z;
+        // 2. Local-MIP (壊していない整数列を固める)
+        if lm_on && nbroken > 0 {
+            let mut l2 = lo.to_vec();
+            let mut u2 = up.to_vec();
+            for &j in &free {
+                if !broken[j] {
+                    let v = x[j].round().clamp(lo[j], up[j]);
+                    l2[j] = v;
+                    u2[j] = v;
+                }
+            }
+            if let Some(mut lm) = super::localmip::LocalMip::new(p, &l2, &u2, self.next(), true) {
+                if lm.seed_outside(x, z) {
+                    lm.run_work(lm_work, stop, &|_| {});
+                    if let Some(y) = lm.res.best.clone() {
+                        let zy = p.objective(&y);
+                        if p.is_feasible(&y, 1e-6) && zy < z - 1e-9 * z.abs().max(1.0) {
+                            self.st[1] += 1;
+                            self.mst[mode][1] += 1;
+                            self.kst[kind][1] += 1;
+                            z_new = zy;
+                            res = RStep::Sol(y);
+                        }
+                    }
+                }
+            }
+        }
+        // 3. LCG (壊していない整数列を x* の値に置く仮定、打ち切り値の下)
+        let mut cgain = 0.0;
+        if lcg_on && matches!(res, RStep::Nothing) && !stop.is_some_and(|s| s.load(std::sync::atomic::Ordering::Relaxed)) {
+            let mut lits: Vec<Lit> = Vec::new();
+            for &j in &free {
+                if broken[j] {
+                    continue;
+                }
+                let v = x[j].round().clamp(lo[j], up[j]);
+                if v < up[j] {
+                    lits.push((j, true, v));
+                }
+                if v > lo[j] {
+                    lits.push((j, false, v));
+                }
+            }
+            self.st[8] += lits.len() as u64;
+            let left = (work - (crate::ticks::total() - t0)).max(work / 2.0);
+            let (u, _) = lcg(&lits, left);
+            if env_str!("ENOMOTO_MIP_LCGPRIMAL_DIAG").is_some() {
+                let r = match &u {
+                    Under::Sat(_) => "sat".to_string(),
+                    Under::Unsat { core, cutoff } => format!("core {} (cutoff {:?}): {:?}", core.len(), cutoff, &core[..core.len().min(8)]),
+                    Under::Budget => "budget".to_string(),
+                    Under::Cube(_) => "cube".to_string(),
+                };
+                eprintln!("RUINLM_DIAG: z {z} kind {kind} level {lv} mode {mode} broken {nbroken} of {nb}, {} assumptions: {r}", lits.len());
+            }
+            match u {
+                Under::Sat(sol) => {
+                    let y = sol[..n.min(sol.len())].to_vec();
+                    self.st[2] += 1;
+                    self.mst[mode][1] += 1;
+                    self.kst[kind][1] += 1;
+                    z_new = p.objective(&y);
+                    res = RStep::Sol(y);
+                }
+                Under::Unsat { core, .. } => {
+                    if core.is_empty() {
+                        self.st[5] += 1;
+                        res = RStep::Closed;
+                    } else {
+                        self.st[3] += 1;
+                        cgain += self.clause_gain(&core);
+                        self.st[6] += 1;
+                        out_cl.push(core);
+                    }
+                }
+                _ => self.st[4] += 1,
+            }
+        }
+        self.mst[mode][0] += 1;
+        self.kst[kind][0] += 1;
+        let imp = rel_imp(z - p.offset, z_new - p.offset);
+        let gain = (imp + cgain).min(1.0) + if matches!(res, RStep::Closed) { 1.0 } else { 0.0 };
+        let r = gain.min(1.0);
+        let tk = (crate::ticks::total() - t0).max(1.0);
+        for a in [&mut self.kind[kind], &mut self.amount[lv], &mut self.mode[mode]] {
+            a.s.n += 1.0;
+            a.s.hits += r;
+            a.ticks += tk;
+        }
+        (res, gain.min(1.0))
+    }
+
+    /// 統計の 1 行 (診断)
+    pub(crate) fn line(&self) -> String {
+        let s = &self.st;
+        let ks: Vec<String> = (0..RKINDS).map(|k| format!("{} {}/{}", RKIND_NAMES[k], self.kst[k][1], self.kst[k][0])).collect();
+        let ms: Vec<String> = (0..RMODES).map(|k| format!("{} {}/{}", RMODE_NAMES[k], self.mst[k][1], self.mst[k][0])).collect();
+        let am: Vec<String> = self.amount.iter().enumerate().filter(|(_, a)| a.s.n > 0.0).map(|(k, a)| format!("1/2^{}: {}", k + 1, a.s.n as u64)).collect();
+        format!(
+            "rounds {}, LM solutions {}, LCG solutions {}, cores {}, budget {}, closed {}, clauses {}, broken cols {}, assumptions {}; kinds (sol/rounds) {}; modes {}; amounts {}",
+            s[0], s[1], s[2], s[3], s[4], s[5], s[6], s[7], s[8], ks.join(", "), ms.join(", "), am.join(", ")
+        )
     }
 }
