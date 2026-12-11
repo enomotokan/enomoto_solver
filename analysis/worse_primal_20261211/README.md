@@ -47,11 +47,23 @@ HiGHS のログの左端の文字: J = feasibility jump、R = randomized roundin
 
 ## 3. 4 スレッド (bab2・neos-848589・map10・supportcase12)
 
-(`log4` の後に書く)
+| 問題 | HiGHS の解の出どころ | 当方の同じ所 |
+|---|---|---|
+| bab2 | L −356575 (453 秒、根のカットの後) | **前処理を抜けない (後退)**: PRELCG の round 2 (衝突学習、手間の予算 3.8e9・使った手間 1.3e9) の中で約 596 秒止まり、「presolve passed the time limit」で根の LP を作らずに時間切れ (下界 −inf)。rel240d (b50c32e2b) の def_t4 は根の LP 18 秒・下界 −365246。同じビルドの既定の回も同じ (再現する)。4 節 |
+| neos-848589 | J・R の後、**L 171562 (234 秒)・L 2372 (257 秒)**、どちらも根 | 根の SUBFIX RENS が主スレッドで 6 秒の手間の期限・0 ノードで止まる (2 回とも)。並列の RENS (`t` で残り時間) は 500 ノードで 3377 (173 秒、312 秒に受け取り)。「RENS (more nodes)」は 9 ノードで TimeLimit。木に入るのが 533 秒で、木の中のサブ MIP はほぼ回らない |
+| map10 | J −106、**C −204 (10 秒)**、L −415 (37 秒、根)、T −417〜−423 (185 秒)、**L −479 (372 秒)・L −495 (462 秒) は木** | 根の SUBFIX RENS が 6 秒で 0 ノード。並列の RENS は 25 秒・12 ノードで −26。−412 は根の LP までの解 (35 秒)。木の中のサブ MIP は 71 本すべて 0 ノード (TimeLimit 46・実行不能 25)。−415〜−476 は木の LP 解から |
+| supportcase12 | R −7027 (5.4 秒)、**L −7515 (77 秒、根)**、**L −7545.17 (225 秒)・L −7545.29 (369 秒) は木** | 根の SUBFIX RENS が 6.5 秒で 0 ノード。木の中のサブ MIP 40 本はすべて 67 反復・手間 0.31 で TimeLimit・0 ノード (同じ形の繰り返し) |
 
 ## 4. 型に分けると
 
-(書きかけ)
+| 型 | 問題 | 中身 |
+|---|---|---|
+| A. 根のサブ MIP がサブ MIP の根の LP も解き終わらない | map16715-04・nursesched-medium-hint03・neos-2746589-doon・splice1k1 (1T)、neos-848589・map10・supportcase12 (4T の主スレッド) | 主スレッドの根のサブ MIP (被約費用・LP face・SUBFIX RENS・RENS) は `ENOMOTO_MIP_TICKS` の `u` で手間の期限 min(割合 × 残り, `ENOMOTO_T_MIP_SUBMIP_TIME_MAX` = 6 秒) で止まる。大きい問題 (サブ MIP の根の LP が 1 万反復を越える) では 0 ノードで終わる。HiGHS は根のサブ MIP に残り時間を渡し、ノード数で止める (当方の `SUBMIP_HIGHS` の `t` もそうだが、1T と 4T の主スレッドでは `u` の期限が先に効く)。既存の試作 `T1RENS` は RENS だけで、閉じた (analysis/t1gap_20261121) |
+| B. 木の中のサブ MIP が 0 ノードのまま | map16715-04 (98 本すべて 0 ノード)・map10 (71 本)・supportcase12 (40 本) | 木の大近傍探索の予算 (手間 0.3 前後) ではサブ MIP の根の LP が終わらない。HiGHS の木の中の改善 (map10 −479・−495、supportcase12 −7545、map16715-04 −111、doon 2010.4) はどれもこの部品 (L) |
+| C. 内点からの丸めが点を試さない | splice1k1 | 内点法が予算 (5%) を使い切ると、丸めのループの最初で期限切れ。HiGHS は central rounding で −337 |
+| D. 早い局所探索が最初の解で止まる | supportcase10 | 前処理の中の FJ + Local-MIP (1T) は最初の解で止める作り (13)。HiGHS の FJ は 6 秒で 8。当方は根の LP に 475 秒 (HiGHS 190 秒) かかり、その後の部品が回らない |
+| E. 木の葉の運 | rd-rplusc-21・neos-2746589-doon | HiGHS も数千の葉・数百ノードの後に木の葉で 1 本見つけるだけ。SCIP は rd-rplusc-21 で木の中の feaspump |
+| F. 後退 | bab2 (4T) | PRELCG の回が壁時計の期限を見ずに 596 秒止まる (3 節・5 節) |
 
 ## 5. 試作と見込み
 
