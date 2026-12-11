@@ -4731,7 +4731,7 @@ impl PoolNodes {
                 self.depth_n.remove(&d);
             }
         }
-        let w: f64 = self.depth_n.iter().map(|(&d, &c)| c as f64 * 0.5f64.powi(d as i32)).sum();
+        let w: f64 = self.depth_n.iter().map(|(&d, &c)| c as f64 * crate::mip::half_pow(d as i32)).sum();
         self.wsh.store(w.to_bits(), std::sync::atomic::Ordering::Release);
     }
     /// `ENOMOTO_MIP_MEM2` (試作): 持ち物を減らす。深いノード (同じ深さなら下界の大きいもの) から DSE 重みを (`basis` なら基底も)
@@ -4898,7 +4898,7 @@ pub(super) fn restart_root_cuts(c: char) -> bool {
 
 /// 共有の待ち行列のノードの重み (深さ d のノードは 0.5^d) の和 ([`Solver::tree_restart_due`])。
 fn snap_weight(v: &[SnapNode]) -> f64 {
-    v.iter().map(|n| 0.5f64.powi(n.depth.min(2000) as i32)).sum()
+    v.iter().map(|n| crate::mip::half_pow(n.depth.min(2000) as i32)).sum()
 }
 
 /// `ENOMOTO_MIP_TREE_RESTART` (試作、既定では使わない): 木の中の再スタートの形。0 = 使わない、1 = HiGHS 式の判定
@@ -6516,6 +6516,16 @@ thread_local! {
     /// 試作 `ENOMOTO_MIP_PERMRACE` ([`super::solve_permrace`]): このスレッドの求解が使うスレッドの数 (0 なら指定なし)。
     /// 2 つの求解を同時に走らせるとき、`ENOMOTO_MIP_THREADS` の値をそれぞれが丸ごと使わないように半分にする
     pub(crate) static MIP_THREADS_TL: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// 試作 `ENOMOTO_MIP_ROOTPAR2` (既定は切、analysis/rootpar2_20261211。HEAD5 の依頼・利用者の承認): 4T の根の段を短くする。2 スレッド以上の
+/// 外側の求解だけで働き、1 スレッドの動きは変えない。値の文字:
+/// - `w`: 外側の根で並列のサブ MIP を全部待つ所 ([`Solver::join_submips`] の `keep == 0`) で、まだ走っているもの (一時停止の親を持たないもの) を
+///   待たずに、後回しのサブ MIP の列 (`subcap_deferred`、改良 (11-08) の `B`・`RINS_PAR` と同じ) に移して木へ進む。木の中で終わったら受け取り、
+///   再スタート・終わりの前に止めて受け取る。段 0 の数え (根の解探しの段で主の CPU は実時間の約 3 割、残りはサブ MIP の待ち) による
+pub(crate) fn rootpar2(c: char) -> bool {
+    static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    V.get_or_init(|| env_str!("ENOMOTO_MIP_ROOTPAR2").filter(|v| *v != "0" && *v != "off").map(|v| v.to_string()).unwrap_or_default()).contains(c)
 }
 
 /// 試作 `ENOMOTO_MIP_RINS_PAR` (analysis/rootpar_20261122、既定では使わない): 外側の根の RINS を並列のサブ MIP で出して待たずに木へ進む
@@ -8294,6 +8304,10 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         }
     }
     let _alldiff_guard = (!params.submip).then_some(super::alldiff::NodeDiagGuard);
+    // 診断 `ENOMOTO_MIP_ROOTCPU_DIAG` ([`super::rootcpu`]): 前処理の後、求解を始める時点の CPU の数え
+    if super::rootcpu::on() && !params.submip {
+        super::rootcpu::mark(&format!("pre restarts {}", params.restarts), super::outer_elapsed().unwrap_or(f64::NAN));
+    }
     let mut dom = Domain::new(p);
     // 試作 `ENOMOTO_MIP_LEARN2` の `p` ([`super::learn2`]): 問題の衝突の組を含意の表に入れ、木の伝播に使う (固定済みの 0-1 列も待ち行列に積む)
     if super::learn2('p') && !params.submip && !p.conflict_edges.is_empty() {
@@ -10387,7 +10401,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         drop(alt);
         let j2 = job.clone();
         let halt = erwait('b').then(|| job.halt.clone());
-        let handle = std::thread::Builder::new()
+        let handle = std::thread::Builder::new().name("e-rootrace".into())
             .stack_size(64 << 20)
             .spawn(move || {
                 let _mg_tok = mg_tok;
@@ -17415,7 +17429,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 eprintln!("MIP: find thread started (budget {budget:.1}s, {:.2}s)", self.start.elapsed().as_secs_f64());
             }
             self.find_thread = Some(
-                std::thread::Builder::new()
+                std::thread::Builder::new().name("e-par4a".into())
                     .stack_size(64 << 20)
                     .spawn(move || {
                         let _mg_tok = mg_tok;
@@ -17596,7 +17610,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     let params = if n_plan > 1 { MipParams { threads: per, ..params } } else { params };
                     let bg_dse = if is_alt { None } else { bg_dse.clone() };
                     let mg_tok = mg_bg.take();
-                    let handle = std::thread::Builder::new()
+                    let handle = std::thread::Builder::new().name("e-optface".into())
                     .stack_size(64 << 20)
                     .spawn(move || {
                         let _mg_tok = mg_tok;
@@ -18107,7 +18121,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         let on = kind != 4 || env_str!("ENOMOTO_MIP_NO_COEF_DIVE").is_none();
                         par_dives.push(on.then(|| {
                             let sn = snap.clone();
-                            std::thread::Builder::new()
+                            std::thread::Builder::new().name("e-pardive".into())
                                 .stack_size(64 << 20)
                                 .spawn(move || {
                                     DIVE_ONLY.with(|d| d.set((kind, dive_budget, root_iters)));
@@ -18425,6 +18439,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 self.poll_race_vtx(true);
                 if self.params.verbose {
                     eprintln!("MIP: after root heuristics: incumbent {:?} ({:.2}s)", self.incumbent.as_ref().map(|(z, _)| *z), self.start.elapsed().as_secs_f64());
+                    // 診断 `ENOMOTO_MIP_ROOTCPU_DIAG` ([`super::rootcpu`]): 根のヒューリスティクスの終わりの CPU の数え
+                    if super::rootcpu::on() && !self.params.submip && self.snap.is_none() && self.pool_tid == 0 {
+                        super::rootcpu::mark(&format!("heur restarts {}", self.params.restarts), super::outer_elapsed().unwrap_or(f64::NAN));
+                    }
                     // 診断用 (`ENOMOTO_MIP_SUBMIP_VERBOSE`): 根のヒューリスティクスの時間を、どの求解の根か (道筋、`M` は外側) をつけて出す
                     // (上の行はサブ MIP の中の行と混ざって外側のものか分からない。analysis/rens_depth3_20261101.md)
                     if super::heuristics::submip_trace() {
@@ -19398,6 +19416,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
         self.lcg2_root();
         if self.params.verbose && !self.params.submip && self.snap.is_none() && self.watch.is_none() && self.pool_tid == 0 {
             eprintln!("TRSTAT: tree start outer {:.2} solve {:.2} restarts {} lb {:.10e} ub {:.10e}", super::outer_elapsed().unwrap_or(f64::NAN), self.tr_t0, self.params.restarts, self.tr_root_lb, self.incumbent.as_ref().map_or(f64::INFINITY, |(z, _)| *z));
+        }
+        // 診断 `ENOMOTO_MIP_ROOTCPU_DIAG` ([`super::rootcpu`]): 木に入る時点の CPU の数え
+        if super::rootcpu::on() && !self.params.submip && self.snap.is_none() && self.watch.is_none() && self.pool_tid == 0 {
+            super::rootcpu::mark(&format!("tree restarts {}", self.params.restarts), super::outer_elapsed().unwrap_or(f64::NAN));
         }
         loop {
             if self.pool.is_none() && gredundant_on() && !self.params.submip && self.watch.is_none() && self.nodes % 64 == 0 {
@@ -21288,7 +21310,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                             let lim = self.prune_limit();
                             // `v`: 伸びの代わりに、閉じたノードの重み 0.5^深さ (未処理の重みの減り = 刈った木の割合 q の伸び) を数える
                             let g = if nra_has('v') {
-                                0.5f64.powi(node.depth.min(2000) as i32)
+                                crate::mip::half_pow(node.depth.min(2000) as i32)
                             } else if lim.is_finite() && node.lower_bound.is_finite() {
                                 (lim - node.lower_bound).max(0.0)
                             } else {
@@ -21373,7 +21395,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 if let Some(rm) = nra_x_grp.take().filter(|_| resolves == 0) {
                     if nra_has('v') {
                         // `v`: LP の値で刈れたノードだけ重みを数える (分枝するノードは子の重みの和が同じなので、未処理の重みは減らない)
-                        let g = if node_obj >= self.prune_limit() { 0.5f64.powi(node.depth.min(2000) as i32) } else { 0.0 };
+                        let g = if node_obj >= self.prune_limit() { crate::mip::half_pow(node.depth.min(2000) as i32) } else { 0.0 };
                         self.nra_x_add(rm, g, crate::ticks::total() - nra_t_tk0);
                     } else if node.lower_bound.is_finite() {
                         self.nra_x_add(rm, (node_obj - node.lower_bound).max(0.0), crate::ticks::total() - nra_t_tk0);
@@ -21494,6 +21516,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                             self.pc.add_observation(j, up, delta, node_obj - parent_obj);
                         }
                     }
+                }
+                // 試作 `ENOMOTO_MIP_RCROW` の `e`: 木の最初の根のノード (根の終わりの固定が入った LP) からも行を作る
+                if node.depth == 0 && node_obj < self.prune_limit() && super::rcrow::has('e') {
+                    self.rcrow_offer();
                 }
                 if node_obj >= self.prune_limit() {
                     self.feat[0] += 1;
@@ -24084,7 +24110,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let mut w = 0.0f64;
         let mut wc = [0.0f64; 8];
         for n in self.queue.iter().chain(plunge) {
-            let wt = 0.5f64.powi(n.depth.min(2000) as i32);
+            let wt = crate::mip::half_pow(n.depth.min(2000) as i32);
             w += wt;
             for i in 0..8 {
                 if n.lower_bound >= thr[i] {
@@ -24117,7 +24143,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         {
             let g = pool.inner.lock().unwrap();
             for n in g.nodes.iter() {
-                let wt = 0.5f64.powi(n.depth.min(2000) as i32);
+                let wt = crate::mip::half_pow(n.depth.min(2000) as i32);
                 w += wt;
                 for i in 0..8 {
                     if n.lower_bound >= thr[i] {
@@ -25726,7 +25752,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// 木を分け合うときは、共有の待ち行列のノードと、各スレッドが書いた自分の待ち行列の重み (`wopen`、64 ノードおき) を足す
     fn lcg_open_weight(&self, depth: usize) -> f64 {
         use std::sync::atomic::Ordering;
-        let wt = |d: usize| 0.5f64.powi(d.min(2000) as i32);
+        let wt = |d: usize| crate::mip::half_pow(d.min(2000) as i32);
         let own = wt(depth) + self.queue.iter().map(|n| wt(n.depth)).sum::<f64>();
         let Some(pool) = &self.pool else { return own };
         let shared: f64 = if lcgt_w() {
@@ -25776,7 +25802,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let (glo, gup) = (&self.dom.global_lo, &self.dom.global_up);
         let wt = |lb: f64, ch: &[BoundChange], depth: usize| {
             let dead = lb >= lim || ch.iter().any(|c| if c.upper { c.value < glo[c.col] - FEASTOL } else { c.value > gup[c.col] + FEASTOL });
-            if dead { 0.5f64.powi(depth.min(2000) as i32) } else { 0.0 }
+            if dead { crate::mip::half_pow(depth.min(2000) as i32) } else { 0.0 }
         };
         let own = wt(cur.lower_bound, &cur.changes, cur.depth) + self.queue.iter().map(|n| wt(n.lower_bound, &n.changes, n.depth)).sum::<f64>();
         let Some(pool) = &self.pool else { return own };
@@ -26268,7 +26294,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     let mut hs = std::collections::hash_map::DefaultHasher::new();
                     l.hash(&mut hs);
                     if p_keys.insert(hs.finish()) {
-                        gain += 0.5f64.powi(c.len() as i32);
+                        gain += crate::mip::half_pow(c.len() as i32);
                     }
                 }
                 let closed = out.end == super::lcg::End::Closed && out.unknown_leaves == 0 && !eng.is_tainted() && !super::hybrid::lcg_give_stop('c');
@@ -26587,7 +26613,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
     fn nl_close(&mut self, depth: usize, lp: bool) {
         let own = self.nl.own;
         if !lp && nlmark_diag() && node_lcg_mode().is_some() && !self.params.submip {
-            let w = 0.5f64.powi(depth as i32);
+            let w = crate::mip::half_pow(depth as i32);
             let (mlo, mup, _, _, _) = self.dom.lcg_marks(self.p);
             // 矛盾の出どころの、使った境界の印
             let (bit, frac) = match self.dom.conflict {
@@ -26618,7 +26644,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
         }
         if lp && !own {
-            let w = 0.5f64.powi(depth as i32);
+            let w = crate::mip::half_pow(depth as i32);
             let i = if self.nl.tl.is_empty() {
                 4
             } else if self.nl.c > 0 {
@@ -26652,7 +26678,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if self.params.submip || self.lcgb.is_none() {
             return;
         }
-        let w = 0.5f64.powi(depth as i32);
+        let w = crate::mip::half_pow(depth as i32);
         let kk = self.nl.k.saturating_add(self.nl.c);
         let lcg = if own {
             0.0
@@ -26661,7 +26687,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         } else if mode == 'H' {
             if kk > 0 { 0.5 * w } else { 0.0 }
         } else {
-            w * (1.0 - 0.5f64.powi(kk as i32))
+            w * (1.0 - crate::mip::half_pow(kk as i32))
         };
         let h = &mut self.nl.hist[(kk as usize).min(16)];
         h.0 += 1;
@@ -27251,7 +27277,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         };
         let cube = if let super::lcg::Under::Cube(c) = &under { Some(c.clone()) } else { None };
         if pruned {
-            self.ln_removed += 0.5f64.powi(depth.min(2000) as i32);
+            self.ln_removed += crate::mip::half_pow(depth.min(2000) as i32);
         }
         if out.end == super::lcg::End::Closed && !tainted {
             self.dom.root_dead = true;
@@ -29544,8 +29570,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// 改善解で成り立つ (行は大域的に成り立つ元の行かカット)。今のノードの境界ではこれが破れている。
     /// 係数の小さい列と大域的に固定された列は大域的な境界で右辺に移す。密すぎるものは捨てる。
     pub(super) fn add_dual_proof(&mut self) {
-        // 試作 `ENOMOTO_MIP_RCROW`: 打ち切り値で刈ったノードの LP から被約費用の行を作り、LCG のスレッドに渡す
-        self.rcrow_offer();
+        // 試作 `ENOMOTO_MIP_RCROW`: 打ち切り値で刈ったノードの LP から被約費用の行を作り、LCG のスレッドに渡す (`r` なら根の LP だけ)
+        if !super::rcrow::has('r') {
+            self.rcrow_offer();
+        }
         // サブ MIP では既定で使わない (`ENOMOTO_MIP_SUBMIP_PROOFS` で使う。HiGHS のサブ MIP は本体と同じく使う)
         if self.params.submip && env_str!("ENOMOTO_MIP_SUBMIP_PROOFS").is_none() && !super::submip_highs('f') || env_str!("ENOMOTO_MIP_NO_DUAL_PROOF").is_some() {
             return;
@@ -32319,7 +32347,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let root_iters = self.root_lp_iters;
         let basis = self.lp.basis();
         let s2 = stop.clone();
-        std::thread::Builder::new()
+        std::thread::Builder::new().name("e-rlpp".into())
             .stack_size(64 << 20)
             .spawn(move || {
                 let _mg_tok = mg_tok;
@@ -37696,6 +37724,22 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let mut p4s_k = if par4role('s') { 0usize } else { 1 };
             // 試作 `ENOMOTO_MIP_STAGEEFF` の `h` ([`stageeff`]): 根のヒューリスティクスの段が成果で止まったら、待っているサブ MIP に止めの合図を送る
             // (見るのは 20 ミリ秒おき。W を数えるのに列の数だけ手間がかかる)
+            // 試作 `ENOMOTO_MIP_ROOTPAR2` の `w` ([`rootpar2`]): 外側の根で全部を待つとき、まだ走っているサブ MIP を木へ持ち越す
+            if keep == 0 && rootpar2('w') && mip_threads() > 1 && !self.params.submip && self.snap.is_none() && self.nodes <= 1 {
+                let mut k = 0;
+                while k < self.pending_submips.len() {
+                    let it = &self.pending_submips[k];
+                    if !it.0.is_finished() && it.7.is_none() {
+                        let item = self.pending_submips.remove(k).unwrap();
+                        if self.params.verbose {
+                            eprintln!("MIP: ROOTPAR2 w: deferring the parallel sub-MIP ({}) to the tree ({:.2}s after its start, {:.2}s)", item.2, item.3.elapsed().as_secs_f64(), self.start.elapsed().as_secs_f64());
+                        }
+                        self.subcap_deferred.push_back(item);
+                        continue;
+                    }
+                    k += 1;
+                }
+            }
             let se_on = keep == 0 && self.nodes <= 1 && self.stage_h.is_some();
             let mut se_sent = false;
             let mut se_last = Instant::now();
@@ -38078,7 +38122,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// 初めて呼んだ時を測り始めにする。ほかの 1 スレッドの解探し (T1PRIMAL など) の効き目の入力にも使える。`depth` は今のノードの深さ
     pub(super) fn alns_rates(&mut self, depth: usize) -> Option<(f64, f64)> {
         let z = self.incumbent.as_ref().map(|(z, _)| *z)?;
-        let w = 0.5f64.powi(depth.min(2000) as i32) + self.queue.iter().map(|n| 0.5f64.powi(n.depth.min(2000) as i32)).sum::<f64>();
+        let w = crate::mip::half_pow(depth.min(2000) as i32) + self.queue.iter().map(|n| crate::mip::half_pow(n.depth.min(2000) as i32)).sum::<f64>();
         self.alns_w = w;
         let phi = ((z - self.global_lower_bound()) / z.abs().max(1.0)).max(0.0) * w;
         let tk = crate::ticks::total();
@@ -38117,7 +38161,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             };
             (now, tree_el, left)
         };
-        let w: f64 = self.queue.iter().chain(cur).map(|n| 0.5f64.powi(n.depth.min(2000) as i32)).sum();
+        let w: f64 = self.queue.iter().chain(cur).map(|n| crate::mip::half_pow(n.depth.min(2000) as i32)).sum();
         let done = (1.0 - w).max(0.0);
         let v = if tree_el > 0.0 { done / tree_el } else { 0.0 };
         let est = if v > 1e-12 { w.max(0.0) / v } else { f64::INFINITY };
@@ -39035,7 +39079,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let (o2, s2) = (out.clone(), stop.clone());
         let shv = if role == 'a' { self.par4_sh.clone() } else { None };
-        let h = std::thread::Builder::new()
+        let h = std::thread::Builder::new().name("e-par4".into())
             .stack_size(64 << 20)
             .spawn(move || {
                 let _mg_tok = mg_tok;
@@ -39748,7 +39792,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             return;
         }
         let st2 = st.clone();
-        let h = std::thread::Builder::new()
+        let h = std::thread::Builder::new().name("e-shave".into())
             .stack_size(64 << 20)
             .spawn(move || {
                 while !st2.stop.load(std::sync::atomic::Ordering::Relaxed) && Instant::now() < st2.deadline {
@@ -40041,7 +40085,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         for _ in 0..n {
             let (snap, pool, shared, dbg, halt) = (snap.clone(), pool.clone(), shared.clone(), dbg.clone(), halt.clone());
             let mg_tok = mg_tokens.pop();
-            let h = std::thread::Builder::new()
+            let h = std::thread::Builder::new().name("e-tree".into())
                 .stack_size(64 << 20)
                 .spawn(move || {
                     let _mg_tok = mg_tok;
@@ -41243,7 +41287,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 未処理のノードの重み: 自分の待ち行列と潜りの子、共有の待ち行列、ほかのスレッドが知らせた重み。ほかのスレッドの重みは
         // 共有の待ち行列との受け渡しのたびに同じ錠の中で動かす ([`WorkPool::wtree_shift`]、`wtree`) ので、錠を持って一緒に読めば、
         // 受け渡しの間のノードを二重に数えたり落としたりしない (残る誤差は知らせた後 64 ノードまでの分枝・処理の分だけ)
-        let wt = |d: usize| 0.5f64.powi(d.min(2000) as i32);
+        let wt = |d: usize| crate::mip::half_pow(d.min(2000) as i32);
         let mut w: f64 = self.queue.iter().chain(plunge).map(|n| wt(n.depth)).sum();
         // 記録用の内訳: [自分, 共有の待ち行列, ほかのスレッド]
         let mut wparts = [w, 0.0, 0.0];
@@ -41373,7 +41417,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let td_e = super::timedep('e');
         let tree_t = if td_e { ((self.node_iters + self.sb_iters).saturating_sub(self.tr_w0.1) as f64).max(1.0) } else { (solve_t - self.tr_t0).max(1e-3) };
         let done = self.nodes + self.pool.as_ref().map_or(0, |pool| pool.slots.iter().map(|sl| sl.nodes.load(Ordering::Relaxed)).sum::<u64>());
-        let wt = |d: usize| 0.5f64.powi(d.min(2000) as i32);
+        let wt = |d: usize| crate::mip::half_pow(d.min(2000) as i32);
         let mut w: f64 = self.queue.iter().chain(plunge).map(|n| wt(n.depth)).sum();
         let mut open = self.queue.len() + plunge.is_some() as usize;
         if let Some(pool) = &self.pool {

@@ -265,7 +265,7 @@ fn tree_with(f: impl FnOnce(&mut TreeDiag)) {
 pub(crate) fn tree_node(depth: usize) {
     tree_with(|t| {
         t.n[depth.min(TD - 1)][0] += 1;
-        t.w[0] += 0.5f64.powi(depth.min(1000) as i32);
+        t.w[0] += crate::mip::half_pow(depth.min(1000) as i32);
     });
 }
 
@@ -305,7 +305,7 @@ pub(crate) fn tree_probe(p: &MipProblem, x: &[f64]) -> f64 {
 pub(crate) fn tree_close(depth: usize, viol: f64, how: usize) {
     tree_with(|t| {
         let d = depth.min(TD - 1);
-        let w = 0.5f64.powi(depth.min(1000) as i32);
+        let w = crate::mip::half_pow(depth.min(1000) as i32);
         t.n[d][1] += 1;
         t.w[1] += w;
         if viol > 0.0 {
