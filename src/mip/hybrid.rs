@@ -158,6 +158,16 @@ impl ArmStats {
 ///   自分の打ち切り値を持つので、`s` では自分の解で締めない。4T の専用スレッドは自分の解で締めるが、木の上限より締まった打ち切り値の下の
 ///   節と閉じた印は、段 0b の守り (`ENOMOTO_MIP_KNOWGUARD`、既定) が捨てる。
 /// - `c`: 「閉じた」(打ち切り値より良い解がない) を木に知らせない (木は自分で閉じるまで探す)。
+/// 試作 `ENOMOTO_MIP_TREEGIVE` (既定は空 = 渡さない。analysis/lcggive_20261211 の B、親の依頼・利用者の承認): 木から LCG へ知識を渡す。
+/// - `g`: 木の 0 番のスレッドが学んだ長さ 2 の 0-1 の節 (衝突の組) のうち、Global と確かめたものを LCG の専用スレッド (LCGTHREAD) の
+///   含意の表に足す。確かめは送る側でする: 2 つの文字を立てて、木の問題の境界 (この求解の問題の境界、Global) と問題の行だけで伝播し、
+///   矛盾すれば Global (行と境界だけから出る)。目的と打ち切り値の行・学んだ節・大域の境界の締め (Below のものがある) は使わないので、
+///   確かめに通った組はどの打ち切り値の下でも正しい。通らない組は送らない (取りこぼすが安全な側)。長さ 3 以上は送らない (閾値ではなく形)
+pub(crate) fn treegive(c: char) -> bool {
+    static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    V.get_or_init(|| env_str!("ENOMOTO_MIP_TREEGIVE").unwrap_or("").to_string()).contains(c)
+}
+
 pub(crate) fn lcg_give_stop(c: char) -> bool {
     static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     V.get_or_init(|| env_str!("ENOMOTO_MIP_LCGGIVE").unwrap_or("").to_string()).contains(c)
