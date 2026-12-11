@@ -36,8 +36,12 @@ def f(x, d=4):
     return str(x)
 
 
+def dwval(r):
+    return r.get("master_z") if r.get("status") in ("converged", "no column") and abs(r.get("art", 0)) <= 1e-6 else r.get("dw_lb")
+
+
 print("確かめ (価格付けを LP にした DW = 前処理の後の LP 緩和): " + ", ".join(
-    f"{p} {'一致' if abs(CK[p].get('dw_lb', 1e99) - LP.get(p, {}).get('lp_pre', -1e99)) <= 1e-6 * max(1, abs(LP.get(p, {}).get('lp_pre', 1))) else '違う ' + f(CK[p].get('dw_lb')) + ' / ' + f(LP.get(p, {}).get('lp_pre')) + ' ' + CK[p].get('status', CK[p].get('error', ''))}"
+    f"{p} {'一致' if abs((1e99 if dwval(CK[p]) is None else dwval(CK[p])) - LP.get(p, {}).get('lp_pre', -1e99)) <= 1e-6 * max(1, abs(LP.get(p, {}).get('lp_pre', 1))) else '違う ' + f(CK[p].get('dw_lb')) + ' / ' + f(LP.get(p, {}).get('lp_pre')) + ' ' + CK[p].get('status', CK[p].get('error', ''))}"
     for p in P if p in CK))
 print()
 print("| 問題 | 時間切れ 12 | 最適値 | LP (元) | ENOMOTO 根 | DW の下界 | 状態 | 閉じたギャップ (LP から) | (ENOMOTO 根から) | 列 | 反復 | 秒 | 集約: 下界 / 列 / 秒 (組) |")
@@ -48,10 +52,12 @@ for p in P:
     s = solu.get(p, {})
     opt = s.get("value") if s.get("kind") in ("opt", "best") else None
     lp, root, dw = l.get("lp_orig"), e.get("root_bound"), d.get("dw_lb")
-    if dw is not None and d.get("master_z") is not None:
-        dw = min(dw, d["master_z"]) if d.get("status") == "converged" else dw
+    # 収束 (下界と主問題の値が一致、または足す列がない) で人工変数が 0 なら主問題の値が DW の下界。
+    # そうでなければ途中の最良の Lagrange の下界 (非有界のブロックがあると −∞ になる)
+    if d.get("status") in ("converged", "no column") and abs(d.get("art", 0)) <= 1e-6 and d.get("master_z") is not None:
+        dw = d["master_z"]
     st = d.get("status", d.get("error", "-")[:40] if d else "-")
-    if d.get("art", 0) and d.get("art", 0) > 1e-6 and d.get("status") == "converged":
+    if d.get("art", 0) and d.get("art", 0) > 1e-6 and d.get("status") in ("converged", "no column"):
         st += f" (人工 {d['art']:.3g})"
     g1, g2 = cg(dw, lp, opt), cg(dw, root, opt)
     agg = "-" if not a else f"{f(a.get('dw_lb'))} / {a.get('columns')} / {a.get('secs')} ({a.get('agg_groups')} 組)"
