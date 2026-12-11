@@ -1739,6 +1739,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     lmip_imps: Vec<f64>,
     /// FJ のスレッドの Local-MIP (`ENOMOTO_MIP_FJ_LOCALMIP`・`ENOMOTO_MIP_FJ_LMIP_MIX`) が良くなった解を入れる箱
     lmip_mailbox: Option<std::sync::Arc<std::sync::Mutex<Vec<Vec<f64>>>>>,
+    /// 試作 `ENOMOTO_MIP_BLOCKLNS` の 1 スレッドの状態 ([`super::blocklns::T1`]、[`Self::blk_tick`])
+    pub(super) blk1t: Option<Box<super::blocklns::T1>>,
     /// 試作 `ENOMOTO_MIP_LSBOOST` の `g`: FJ のスレッドの Local-MIP へ主の暫定解を渡す箱 ((版, 解)。[`super::heuristics::FJ_MAIN_INC`])
     fj_main_inc: Option<std::sync::Arc<std::sync::Mutex<(u64, Vec<f64>)>>>,
     /// 試作 `ENOMOTO_MIP_TICKS` の `j`: FJ のスレッドの手間の門 ([`crate::ticks::Gate`])、前に許したときの主のスレッドの手間、最後に待ったときの状態
@@ -8832,6 +8834,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         t1p: None,
         lmip_imps: Vec::new(),
         lmip_mailbox: None,
+        blk1t: None,
         fj_main_inc: None,
         fj_gate: None,
         fj_has_inc: None,
@@ -16295,7 +16298,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
                                 fb_run(q2, lo, up, &map)
                             };
                             crate::set_fj_p3_force(true);
-                            if mix && !super::heuristics::fj_feas_extend(&q) {
+                            // 試作 `ENOMOTO_MIP_BLOCKLNS`: 塊の腕は混ぜる形の中にあるので、実行可能性問題でも混ぜる形を通す
+                            if mix && (!super::heuristics::fj_feas_extend(&q) || super::blocklns::on()) {
                                 // `LSBOOST` の `g`: 主の暫定解を FJ_P3 の問題の空間へ写す尺度 (後処理の段は戻さない。合わない点は受け取りで弾く)
                                 super::heuristics::FJ_MAIN_INC.with(|f| {
                                     if let Some(b) = f.borrow_mut().as_mut() {
@@ -16319,7 +16323,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                             return r.map(map);
                         }
                     }
-                    if mix && !super::heuristics::fj_feas_extend(&pc) {
+                    if mix && (!super::heuristics::fj_feas_extend(&pc) || super::blocklns::on()) {
                         let on_sol = |x: &[f64]| fjl_box.lock().unwrap().push(x.to_vec());
                         // 試作 `ENOMOTO_MIP_ROWSYMH` の `h`: pc は G_row を検出した問題と同じ空間
                         return super::rowsym::with_space(true, || super::heuristics::fj_lmip_mix(&pc, &lo, &up, fjl_cap.max(cap), seed, &stop2, &on_sol));
@@ -17385,6 +17389,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if t1mix_on() && mip_threads() == 1 && !self.params.submip && self.snap.is_none() && self.params.restarts == 0 && !proof_only() && self.fj_thread.is_none() && !self.root_gap_closed() {
             self.t1_fj_lmip_mix();
         }
+        // 試作 `ENOMOTO_MIP_BLOCKLNS` ([`super::blocklns`]): 1 スレッドで暫定解がない間、根の終わりにも貯えの分だけ塊の大近傍探索を回す
+        if super::blocklns::on() && self.incumbent.is_none() && !self.root_gap_closed() {
+            self.blk_tick();
+        }
         // 試作 `ENOMOTO_MIP_T1PRIMAL` ([`super::t1primal`]): 1 スレッドで FJ + Local-MIP の組を補助のスレッドに持たせ、時間の取り分を
         // 当たった率・改善の止まった時間の割合・ギャップのシグモイドで決めて、根の終わりと木のノードで少しずつ回す
         // (再スタートの後も入れる。再スタートの solver は時刻を 0 から数え、解はその solver の問題の空間で試すので、貯えは
@@ -17942,6 +17950,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                             // (chromaticindex512 1T: 根のカットの最後の呼び口 19 秒から木の最初の呼び口 99 秒まで、analysis/lcg_20261202 22 節)
                             if super::hybrid::has('h') && super::hybrid::has('t') && !self.params.submip && self.snap.is_none() && !proof_only() {
                                 self.hybrid_ts_tick(3);
+                            }
+                            // 試作 `ENOMOTO_MIP_BLOCKLNS` ([`super::blocklns`]): 1 スレッドで暫定解がない間、根のヒューリスティクスの 1 本ごとにも貯えを見る
+                            if super::blocklns::on() && self.incumbent.is_none() {
+                                self.blk_tick();
                             }
                             // 診断用 (`ENOMOTO_MIP_DEBUG_RHSTAT`): 外側の根のヒューリスティクス 1 本ごとに、名前・秒・LP 反復・前後の暫定解を 1 行で出す
                             // (並列のサブ MIP は出しただけの時点。結果は受け取りの `RHSTAT par` の行。analysis/rootheur_20261114.md)
@@ -22146,6 +22158,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     // 呼ばれない。analysis/t1primal_20261126 8 節)
                     if self.t1p.is_some() && heur_ok && node.depth > 0 && !super::hybrid::has('l') {
                         self.t1primal_tick(false);
+                    }
+                    // 試作 `ENOMOTO_MIP_BLOCKLNS` ([`super::blocklns`]): 1 スレッドで暫定解がない間、貯えがたまっていれば塊の大近傍探索を回す
+                    // (貯えを見るだけなら安いので潜りの途中でも見る)
+                    if super::blocklns::on() && self.incumbent.is_none() && node.depth > 0 {
+                        self.blk_tick();
                     }
                     // 試作 `ENOMOTO_MIP_HYBRID` の `l` ([`super::hybrid`]): 主と従の木のスレッドがそれぞれ自分の取り分で局所探索の役を回す。
                     // ヒューリスティクス役のスレッドがいても止めない (役は大近傍探索、こちらは局所探索で、取り分は各スレッドの時間の割合)。
