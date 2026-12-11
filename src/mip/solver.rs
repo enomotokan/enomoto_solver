@@ -26278,6 +26278,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let no_tree = super::hybrid::rootlcg_has('t');
         let closed_only = super::hybrid::rootlcg_has('s');
         let no_more = super::hybrid::rootlcg_has('o');
+        // `ENOMOTO_MIP_DET1T` の `k` (既定): 木の区切り ([`Self::lcg_bank_tick`]) と同じく、時計と LCG の 1 回の長さを手間で数える
+        // (壁時計だと 1 スレッドでも LCG を回す回数が走りごとに変わった: ran14x18-disj-8 の再スタートの後の根で 2 回 / 1 回。FinV の知らせ)
+        let (det_k, ticks0, nnz_setup) = (det1t('k'), self.ticks0, (p.n + p.nnz) as u64);
+        let clk = move || if det_k { (crate::ticks::total() - ticks0) * 1e-9 } else { start.elapsed().as_secs_f64() };
         let hook = Box::new(move || {
             let mut g = st2.borrow_mut();
             if g.closed {
@@ -26325,7 +26329,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 }
                 return;
             }
-            let now = start.elapsed().as_secs_f64();
+            let now = clk();
             let b = &g.bank;
             let el = now - b.t0;
             if el <= 0.0 {
@@ -26349,19 +26353,26 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 return;
             }
             let t0 = Instant::now();
+            let tk_start = crate::ticks::total();
+            let spent_now = || if det_k { (crate::ticks::total() - tk_start) * 1e-9 } else { t0.elapsed().as_secs_f64() };
             let first = g.bank.lcg.n == 0.0;
             let St { eng, logic, sol, n_sol, learned, best, .. } = &mut *g;
             let mut closed = false;
             let mut found = false;
             loop {
-                let left2 = secs - t0.elapsed().as_secs_f64();
+                let left2 = secs - spent_now();
                 if left2 <= 0.0 {
                     break;
                 }
-                let dl = Instant::now() + Duration::from_secs_f64(left2.clamp(0.0, 1e9));
+                // `det_k`: 長さは手間 (× 1e9) で決め、壁時計は安全網 (10 倍) だけ ([`Self::hybrid_lcg_run`] の `tk` と同じ形)
+                let dl = Instant::now() + Duration::from_secs_f64((if det_k { 10.0 * left2 } else { left2 }).clamp(0.0, 1e9));
                 let n0 = *n_sol;
                 let mut h = H { p: &pc, best, sol, n_sol, stop_unknown: None };
-                let (_, out) = eng.solve_under(&pc, logic.as_mut(), &super::lcg::Params { budget_ticks: f64::INFINITY, deadline: Some(deadline.map_or(dl, |d| d.min(dl))), max_len, obj: &obj, phase: Vec::new(), stop: None, max_restarts: 1 }, &mut h, &[]);
+                let _lx = crate::ticks::lcg_extra_guard(det_k);
+                if det_k {
+                    crate::ticks::lcg_count(5, nnz_setup);
+                }
+                let (_, out) = eng.solve_under(&pc, logic.as_mut(), &super::lcg::Params { budget_ticks: if det_k { left2 * 1e9 } else { f64::INFINITY }, deadline: Some(deadline.map_or(dl, |d| d.min(dl))), max_len, obj: &obj, phase: Vec::new(), stop: None, max_restarts: 1 }, &mut h, &[]);
                 found |= *n_sol > n0;
                 if !super::hybrid::lcg_give_stop('n') {
                     learned.extend(out.learned);
@@ -26376,10 +26387,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     break;
                 }
             }
-            let used = t0.elapsed().as_secs_f64();
+            let used = spent_now();
             g.calls += 1;
             g.closed = closed;
-            let t_end = start.elapsed().as_secs_f64();
+            let t_end = clk();
             let b = &mut g.bank;
             // 根の LP の窓は暫定解・下界・大域の境界を変えないので、木の窓の当たりはない。
             // `t`: LP の途中の区切りは木の窓として数えない (外れの窓が溜まって w = LCG の当たり率 / 木の当たり率が膨らむのを避ける。
