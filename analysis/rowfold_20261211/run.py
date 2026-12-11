@@ -1,5 +1,5 @@
 """ROWFOLD (行だけの色分けで畳んで対称な形の解を作る) と既定の比べ (HEAD5 の依頼 2026-12-11、利用者の承認)。1 つの分担を回す:
-python analysis/rowfold_20261211/run.py <分担の番号>
+python analysis/rowfold_20261211/run.py <分担の番号> [分担表、既定 shards.json。段 A は shards_a.json → res_a<番号>.jsonl]
 - 分担表は shards.json (plan.py が作る)。仕事は {problem, th, seeds, tl, arms, set}。同じ (問題, スレッド数, 種, 上限) の腕は続けて回し、腕の順は (問題, 種) ごとにずらす。
 - 結果は res_s<番号>.jsonl に 1 行ずつ足す。行の cfg は「腕_t スレッド数_上限秒」(例 rf_t4_600)。同じ (問題, cfg, 種, 版) の行があれば飛ばすので、止まっても同じコマンドで続きから回る。
 - 行の形は rel240c と同じ (result.trace に暫定解の履歴 [[秒, 値], ...]、診断 `ENOMOTO_MIP_TRACE_INC` の `MIP-INC` 行。道筋は変えない)。analysis/primalset_20261211/summ.py でそのまま読める。
@@ -18,11 +18,12 @@ import run_miplib_benchmark as rb  # noqa: E402
 
 ARMS = {"def": {}, "rf": {"ENOMOTO_MIP_ROWFOLD": "1"}, "rfm": {"ENOMOTO_MIP_ROWFOLD": "m"}}
 
-PLAN = json.loads((D / "shards.json").read_text())
+PF = sys.argv[2] if len(sys.argv) > 2 else "shards.json"  # 段 A は shards_a.json
+PLAN = json.loads((D / PF).read_text())
 BUILD = PLAN["build"]
 K = int(sys.argv[1])
 JOBS = PLAN["shards"][K]
-OUT = D / f"res_s{K}.jsonl"
+OUT = D / (f"res_s{K}.jsonl" if PF == "shards.json" else f"res_{PF[7:-5]}{K}.jsonl")  # shards_a.json → res_a<K>.jsonl
 LOGS = D / "logs"; LOGS.mkdir(exist_ok=True)
 
 # 版の確かめ (道は ":/src" のようにリポジトリの根から書く。rel240d の run.py と同じ)
