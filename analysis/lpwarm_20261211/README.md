@@ -100,3 +100,34 @@
   P58 1T 0.999 [0.990, 1.008]・4T 0.995 [0.960, 1.031]、解けた数は同じ、誤答 0。
 - 既定にするには: P58 を回を重ねる (4T の揺れ)、M (11-18 で `1` が上限 +17% だった組) で上限が +5% に入るかを見る。`h` は軽いノードの問題の道を
   変えないので、`1` で M が悪くなった分は避けられる見込み (推測、未確かめ)。
+
+## 6. 段なしの形 `c` と、続きの確かめ (親 HEAD5 の依頼 2026-12-11)
+
+依頼: (1) P58 1T・4T を種 2・3 でも (60 秒、def・h)、4T で 1 回 1.25 倍を超えた 7 問は種 1〜3 を 3 回ずつ、(2) M で def と h、(3) lcgproof の 19 問 1T・4T (300 秒)、
+(4) app1-2 の見立てを H7if に伝える (伝えた)。あわせて `ENOMOTO_T_MIP_NODELP_HEAVY` (100) の決め打ちを、利用者の方針 (しきい値は置かず、成果 ÷ 手間で決める) に
+合わせる案。
+
+### 6.1 試作 `ENOMOTO_MIP_NODELP_BFRT_GROUP=c` (既定では使わない、`nodelp_bfrt_group_adapt`・`nbg_c_stat`)
+
+- 段を置かず、`1`・`h` と同じ範囲 (深さ 1 以上・部分 MIP の外) のノードの LP ごとに、既定 (`phg` の摂動を含む) と `gz` (摂動なし) のどちらで解くかを、
+  このスレッドの腕ごとの 1 LP の手間 (`crate::ticks::total` の差。決定的なので 1 スレッドの道は揺れない) の指数移動平均の小さい方で選ぶ。
+  成果 (1 本の LP を解く) は同じなので手間だけで比べる。
+- 始めは両方を `ENOMOTO_T_MIP_NODELP2_WARM` (8) 回ずつ交互に、その後も `ENOMOTO_T_MIP_NODELP2_EXPLORE` (16) 回に 1 回は他方を試す。平均の重みは
+  `ENOMOTO_T_MIP_NODELP2_ALPHA` (0.1)。`ENOMOTO_MIP_NODELP2` の `x` (取り出したノードの重みの選び方) と同じ形・同じ値。
+- 心配: `h` と違い、軽いノードの問題でも最初の 8 回と 16 回に 1 回は `gz` で解くので木の道が変わる (`1` で M が悪くなった型)。
+- 診断: `ENOMOTO_MIP_NODELP_DIAG=1` で、終わりに `MIP: nodelp-bg tid .. heavy .. def n .. ema .. gz n .. ema ..` を出す (`h` でも出す)。
+- ビルド: **cc3dc1b14** (先端 c63ee58f0 + `h` (34ec96e88) + `c`)。
+
+### 6.2 M の分担 (HEAD5 が別の台で回す)
+
+- `planM.py` (analysis/lpwarm_20261118 の写し、設定 plain・nbgh・nbgc の 3 組) → `shards_M.json`: M 48 問 × 種 1 × 3 組 = 144 回、600 秒・4 スレッド、
+  **9 分担** (見積り 各 1.65〜1.69 時間、cand1116 の M の時間 + 30 秒から)。同じ (問題, 種) の 3 組は同じ分担で続けて解く。
+- 手順 (台ごと、ほかの計測と並べない):
+  1. `git fetch origin ccr-1beed81b-ex0uhq && git checkout --detach FETCH_HEAD` (分担表と台本は先端のものを使う)。
+  2. ビルドが分担表の build `cc3dc1b14` と同じ src であること: `git diff --quiet cc3dc1b14 HEAD -- src Cargo.toml Cargo.lock` (違えば `git checkout cc3dc1b14 -- src Cargo.toml Cargo.lock`)。
+     `maturin develop --release` (または `pip install -e .`)。`runM.py` は始めに src を確かめ、違えば止まる。
+  3. `python analysis/cbcimpl_20261029/probs.py` は不要 (M の問題は `runM.py` が取る)。
+  4. `OPENBLAS_NUM_THREADS=1 python analysis/lpwarm_20261211/runM.py K` (K = 0〜8)。止まったら同じコマンドで続きから (済んだ行は飛ばす)。
+     出力 `analysis/lpwarm_20261211/res_M_sK.jsonl` (各行に commit・機械)。
+  5. 全部終わったら `git add -f analysis/lpwarm_20261211/res_M_sK.jsonl` でコミットし、`scripts/push_checked.sh ccr-1beed81b-ex0uhq` で push。
+- 比べ: `python analysis/lpwarm_20261211/ci58.py 600 plain nbgh analysis/lpwarm_20261211/res_M_s*.jsonl` (nbgc も同じ)。
