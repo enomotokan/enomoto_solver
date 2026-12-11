@@ -24055,6 +24055,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 }
             }
         }
+        // 試作 `ENOMOTO_MIP_QWEIGHT_EXACT` ([`super::queue::ExactWeight`]): 重みの和は差分に持った正確な和から読む (刈れる割合の分 `wc` は
+        // 閾値がそのつど変わるので、これまでどおり足す)
+        if super::queue::qweight_exact() {
+            w = self.queue.weight_exact(plunge.map(|n| n.depth));
+        }
         if let Some(sl) = pool.slots.get(self.pool_tid as usize) {
             sl.wopen.store(w.to_bits(), Ordering::Relaxed);
             sl.wtree.store(w.to_bits(), Ordering::Relaxed);
@@ -29564,6 +29569,18 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let key = (epoch, m_saved, self.row_log.len(), self.row_log_gen);
         if let Some((k, v)) = &self.row_orig_memo {
             if *k == key {
+                // 確かめ (debug のときだけ): 控えが記録を当て直した値と同じ (記録を空にした境 (再スタート) で鍵が変わっていること)
+                #[cfg(debug_assertions)]
+                {
+                    let mut orig: Vec<usize> = (0..m_saved).collect();
+                    for e in &self.row_log[epoch..] {
+                        match e {
+                            RowEdit::Add(k) => orig.extend(std::iter::repeat_n(usize::MAX, *k)),
+                            _ => e.retain_rows(&mut orig),
+                        }
+                    }
+                    debug_assert!(orig == **v, "row_orig_map の控えが記録と合わない");
+                }
                 return v.clone();
             }
         }

@@ -793,7 +793,17 @@ impl NodeQueue {
         for d in extra {
             w.add_depth(d);
         }
-        w.to_f64()
+        let v = w.to_f64();
+        // 確かめ (debug のときだけ): 差分に持った和から extra を引くと、待ち行列を全部足し直した正確な和と同じ
+        #[cfg(debug_assertions)]
+        {
+            let mut full = ExactWeight::default();
+            for n in self.iter() {
+                full.add_depth(n.depth);
+            }
+            debug_assert!(full.0 == self.wexact.0, "待ち行列の重みの差分が全部の足し直しと合わない");
+        }
+        v
     }
 
     /// 待ち行列のノード (順不同)。

@@ -2427,7 +2427,10 @@ impl Domain {
                 let covered_direct = |e: usize| -> bool {
                     let ce = &self.stack[e];
                     let i = keyed.partition_point(|&t| t < (ce.col, ce.upper, e));
-                    keyed.get(i).is_some_and(|&(c, u, k2)| c == ce.col && u == ce.upper && k2 < k)
+                    let r = keyed.get(i).is_some_and(|&(c, u, k2)| c == ce.col && u == ce.upper && k2 < k);
+                    // 確かめ (debug のときだけ): 組を範囲で走査した前の形と同じ
+                    debug_assert_eq!(r, set.range(e..k).any(|&k2| self.stack[k2].col == ce.col && self.stack[k2].upper == ce.upper));
+                    r
                 };
                 let mut stack: Vec<(usize, Vec<usize>, usize)> = vec![(k, ex0, 0)];
                 let mut on_path: std::collections::HashSet<usize> = std::collections::HashSet::new();
