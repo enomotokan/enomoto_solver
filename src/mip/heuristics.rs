@@ -2160,7 +2160,35 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let bounds = diag.then(|| (sub.col_lo.clone(), sub.col_up.clone()));
         // 試作 `ENOMOTO_MIP_SUBMIPBANK` ([`super::submipbank`]): 外側の求解の sub-MIP の 1 本ごとに、主ギャップの減りと手間を数える
         self.smb_begin();
+        // 試作 `ENOMOTO_MIP_SUBLCG` ([`super::sublcg`]): 外側の求解の RINS・RENS・ALNS のサブ MIP の前段に LCG を置く
+        // (元の目的のサブ MIP で、列の並びが元の問題と同じものだけ)
+        let mut sub = sub;
+        let front = (super::sublcg::on() && cutoff.is_none() && sub.n == self.p.n && !self.params.submip)
+            .then(|| super::sublcg::kind(self.heur_label))
+            .flatten()
+            .map(|k| (k, self.sublcg_front(&mut sub, k)));
+        let front = match front {
+            Some((_, super::sublcg::Front::Done(r))) => {
+                self.smb_end();
+                return r;
+            }
+            Some((k, super::sublcg::Front::Go(sat))) => Some((k, sat)),
+            None => None,
+        };
+        let ts0 = crate::ticks::total();
         let r = self.solve_submip_problem_body(sub, node_limit, cutoff);
+        if let Some((k, sat)) = front {
+            self.sublcg.sub_ticks += crate::ticks::total() - ts0;
+            self.sublcg.sub_n += 1.0;
+            let found = r.as_ref().is_some_and(|x| x.1);
+            if found {
+                super::sublcg::add(k, 11, 1);
+            }
+            if sat && !found {
+                self.smb_end();
+                return Some((r.map_or(super::solver::MipStatus::NotSolved, |x| x.0), true));
+            }
+        }
         self.smb_end();
         if let (Some((lo, up)), Some((st, _))) = (bounds, r.as_ref()) {
             self.subnogood_record(&lo, &up, *st);
@@ -4681,7 +4709,9 @@ pub(super) fn fj_lmip_mix(p: &MipProblem, lo: &[f64], up: &[f64], cap: f64, seed
             let l = lm.as_mut().unwrap();
             let before = l.best_obj();
             let sl = if mixs { last_fj.unwrap_or(slice) } else { slice };
-            l.run(Instant::now() + Duration::from_secs_f64(sl.min((t_end - t).max(0.0))), Some(stop), &|_| {});
+            // 秒のまま渡す (手間の時計 ([`crate::ticks::vclock`]) なら秒をそのまま手間にする。`Instant` の締め切りから手間を逆算すると、
+            // 壁時計の数 ns のずれで止まる点が変わり、PRECHAIN L の 1 スレッドの窓で timtab1 1T がずれた。壁時計なら前と同じ)
+            l.run_secs(sl.min((t_end - t).max(0.0)), Some(stop), &|_| {});
             t_lm += now() - t;
             n_lm += 1;
             if l.best_obj() < before { l.res.best.clone() } else { None }
