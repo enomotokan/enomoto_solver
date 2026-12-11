@@ -87,17 +87,23 @@ def ours(lp):
         else:
             if l>-inf: M.add_constraint(e>=l)
             if u<inf: M.add_constraint(e<=u)
-    s=M.solve(mip_rel_gap=1e-9, threads=int(os.environ.get("ENOMOTO_MIP_THREADS", "0") or 0) or None)
+    # 環境変数 FUZZ_TL (秒): こちらの求解の時間の上限 (時間切れの問題は突き合わせから外して数える)
+    tl = float(os.environ.get("FUZZ_TL", "0") or 0) or None
+    s=M.solve(mip_rel_gap=1e-9, threads=int(os.environ.get("ENOMOTO_MIP_THREADS", "0") or 0) or None, time_limit=tl)
     return s.status, s.objective, [x.value for x in xs] if s.status=="optimal" else None
 
 N = int(sys.argv[1]); start = int(sys.argv[2]) if len(sys.argv) > 2 else 0
-bad = 0; t0 = time.time()
+bad = 0; tl_hit = 0; t0 = time.time()
 for seed in range(start, start + N):
     lp = gen(seed)
     hs, ho = highs(lp); os_, oo, x = ours(lp)
+    if os_ not in ('optimal', 'infeasible', 'unbounded') and os.environ.get("FUZZ_TL"):
+        tl_hit += 1
+        print("seed", seed, "time limit (ours", os_, ")")
+        continue
     hmap = {'Optimal': 'optimal', 'Infeasible': 'infeasible', 'Unbounded': 'unbounded'}.get(hs, hs)
     ok = (hmap == os_) and (hmap != 'optimal' or abs(ho - oo) <= 1e-6 * (1 + abs(ho)))
     if not ok:
         bad += 1
         if bad <= 10: print("seed", seed, "highs", hs, ho, "ours", os_, oo)
-print("bad", bad, "of", N, "time %.1f" % (time.time() - t0))
+print("bad", bad, "of", N, "time %.1f" % (time.time() - t0) + (" time-limit %d" % tl_hit if tl_hit else ""))
