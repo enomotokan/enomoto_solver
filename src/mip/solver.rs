@@ -18394,6 +18394,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 self.poll_race_vtx(true);
                 if self.params.verbose {
                     eprintln!("MIP: after root heuristics: incumbent {:?} ({:.2}s)", self.incumbent.as_ref().map(|(z, _)| *z), self.start.elapsed().as_secs_f64());
+                    // 診断 `ENOMOTO_MIP_ROOTCPU_DIAG` ([`super::rootcpu`]): 根のヒューリスティクスの終わりの CPU の数え
+                    if super::rootcpu::on() && !self.params.submip && self.snap.is_none() && self.pool_tid == 0 {
+                        super::rootcpu::mark(&format!("heur restarts {}", self.params.restarts), super::outer_elapsed().unwrap_or(f64::NAN));
+                    }
                     // 診断用 (`ENOMOTO_MIP_SUBMIP_VERBOSE`): 根のヒューリスティクスの時間を、どの求解の根か (道筋、`M` は外側) をつけて出す
                     // (上の行はサブ MIP の中の行と混ざって外側のものか分からない。analysis/rens_depth3_20261101.md)
                     if super::heuristics::submip_trace() {
