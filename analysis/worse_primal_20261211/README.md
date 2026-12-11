@@ -110,4 +110,12 @@ HiGHS のログの左端の文字: J = feasibility jump、R = randomized roundin
 
 ### 6.4 確かめ
 
-(回している: P58 1T の決定性 (種 1・60 秒・2 回、`det.py`、`res_det.jsonl`)・check_default・fuzz 1T・4T・cargo test)
+- check_default (analysis/protoscreen_20261124): 6 問とも基準と一致 (既定の道筋は変わらない)。
+- P58 1T の決定性 ([det.py](det.py)、[res_det.jsonl](res_det.jsonl)、種 1・60 秒・2 回、2 本並べ): 時間内に解けた 46 問は状態・目的値・ノード数が全部一致。
+  食い違った 12 問 (gen-ip002・gen-ip054・pk1・mas74・neos5・misc07・assign1-5-8・ran14x18-disj-8・supportcase26・bppc4-08・cvs16r128-89・neos-1456979) は
+  どれも 60 秒の時間切れで、目的値は同じ・ノード数だけ違う (止まるノードが壁時計で決まる。analysis/smallcoef_20261211 の決定性の確かめと同じ形)。
+- fuzz 1T ([fuzz.sh](fuzz.sh)、既定): 11 種すべて誤答 0 (tiny の REFBAD 1 は HiGHS 側の参照の誤り)。
+- fuzz 4T・cargo test: (回している)
+- 注意 (H7if の指摘): 1T の決定性の道 (DET1T) でも、手間の数えが壁時計の 10 分の 1 より軽い問題 (bab2 など) では安全網に掛かり、
+  止まる所が回ごとにずれる。bab2 の 1T は手間の進みが約 3e7/秒で、1 回目 (予算 1.89e9 = 安全網 18.9 秒) が安全網に掛かる。
+  P58 では掛かる問題はなかった (上の 46 問の一致)。決定性を保つ本筋の直しは、数えない仕事を数えること (TKX、H7if の PRELCG の `w`)。
