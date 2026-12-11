@@ -5,7 +5,8 @@
 
 仕事 i (重さ w_i、利益 p_i) を同じ機械 m (容量 cap) に割り当てる。各仕事は高々 1 台 (確率 1/2 でちょうど 1 台)。
 一部の問題では機械ごとの負荷の連続変数 y_m = sum_i w_i x_{i,m} を加え (連続列も一緒に入れ替わる対称性)、
-一部では仕事の衝突 (同じ機械に置けない組) を全ての機械に加え、一部では 1 台だけ容量を変えて対称性を崩す。"""
+一部では仕事の衝突 (同じ機械に置けない組) を全ての機械に加え、一部では 1 台だけ容量を変えて対称性を崩す。
+環境変数 FUZZ_ROWCOST=1 (費用 0〜3) または =k (費用 0〜k) で、機械ごとの費用を足して目的だけで対称性を崩す (行だけの群が大きい問題)。"""
 import os, random, sys, time, highspy
 try:  # 比較先の highspy の版を 1 行出す (1.16.1 でなければ警告、scripts/highs_ver.py)。exec で読まれて __file__ がない・見つからないときは黙って飛ばす
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__))); import highs_ver; highs_ver.report()
@@ -32,10 +33,15 @@ def gen(seed):
     exact = g.random() < 0.5
     lo, up, c, it = [], [], [], []
     xid = {}
+    # 環境変数 FUZZ_ROWCOST=1: 機械ごとの費用 q_m (0〜3) を足し、目的だけで対称性を崩す (行だけの群 G_row が目的込みの群より大きい問題。
+    # 試作 ENOMOTO_MIP_ROWSYMH の g (支配のカット) を通す用)。乱数の列は q_m を引いた分だけずれる
+    # FUZZ_ROWCOST=k (k ≥ 2) なら費用は 0〜k
+    rc = int(os.environ.get("FUZZ_ROWCOST", "0") or 0)
+    q = [g.randint(0, 3 if rc == 1 else rc) for _ in range(nm)] if rc > 0 else [0] * nm
     for i in range(ni):
         for m in range(nm):
             xid[i, m] = len(lo)
-            lo.append(0.0); up.append(1.0); c.append(-float(p[i])); it.append(True)
+            lo.append(0.0); up.append(1.0); c.append(-float(p[i]) + q[m]); it.append(True)
     yid = {}
     if use_load:
         for m in range(nm):
