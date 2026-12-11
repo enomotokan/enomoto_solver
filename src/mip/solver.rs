@@ -5642,7 +5642,7 @@ thread_local! {
     static RLPP_SH: std::cell::RefCell<Option<std::sync::Arc<RlppShared>>> = const { std::cell::RefCell::new(None) };
 }
 
-/// 試作 `ENOMOTO_MIP_ROOTLPP` (既定は切、HEAD5 の依頼 2026-12-09。2026-12-10 の根の周りの既定化では見送り): 根のカットのループと根のヒューリスティクスの後に、GAP1 u と同じ
+/// 試作 `ENOMOTO_MIP_ROOTLPP` (**未設定は `twx` で既定で使う** (2026-12-11、親の依頼・利用者の承認)、`=0` で前の形。前は既定は切、HEAD5 の依頼 2026-12-09): 根のカットのループと根のヒューリスティクスの後に、GAP1 u と同じ
 /// 打ち切り値つきの LP プロービング ([`Solver::lp_probe_cutoff`]) を、ギャップの門 (1e-3) なしで回す。止めるのは `STAGEEFF` と同じ
 /// 成果 ÷ 手間 (段の名 `r`、新しい閾値なし)。候補は根の LP の解で端数の 0-1 列 (整数に近い順)。固定は大域の境界に入れ、問題を縮める分は
 /// 直後の根の再スタートの判定に任せる。これを使うときは GAP1 u は回さない。文字:
@@ -5661,11 +5661,11 @@ thread_local! {
 ///   B&B の根でもう一度解く二度手間を消し、固定は根の後のこのプロービングに任せる
 pub(crate) fn rootlpp(c: char) -> bool {
     static V: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
-    // 根の周りの既定化 (2026-12-10) では、chromaticindex1024-7 1T の時間切れ (H7if の切り分け待ち) のため `twx` の既定は見送った (未設定は切のまま)
+    // **未設定は `twx` で既定で使う** (2026-12-11、親の依頼・利用者の承認。根の周りの既定化の続き、`x` の直し 7dd630db5 の後)。`0`・`off`・空で切る (前の形)
     V.get_or_init(|| match env_str!("ENOMOTO_MIP_ROOTLPP") {
         Some(v) if v.is_empty() || v == "0" || v == "off" => None,
         Some(v) => Some(v.to_string()),
-        None => None,
+        None => Some("twx".to_string()),
     })
     .as_ref()
     .is_some_and(|v| c == '*' || v.contains(c))
