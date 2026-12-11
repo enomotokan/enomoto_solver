@@ -59,13 +59,23 @@ for p in P:
     st = d.get("status", d.get("error", "-")[:40] if d else "-")
     if d.get("art", 0) and d.get("art", 0) > 1e-6 and d.get("status") in ("converged", "no column"):
         st += f" (人工 {d['art']:.3g})"
+    # 集約した形が収束していれば、それを DW の下界とする (同じ緩和なので値は同じはず、速く収束する)
+    if a and a.get("status") in ("converged", "no column") and abs(a.get("art", 0)) <= 1e-6 and d.get("status") == "time":
+        dw, st = a["master_z"], st + " → 集約で収束"
+    # 未収束で、途中の Lagrange の下界が LP (元) にも届かないものは「測れず」とする (主問題の値は DW の値の上からの見積り)
+    unmeasured = d.get("status") == "time" and "集約" not in st and (dw is None or lp is None or dw < lp - 1e-6 * max(1, abs(lp)))
+    if unmeasured:
+        st += f" (測れず、主問題 {f(d.get('master_z'))})"
+        dw = None
     g1, g2 = cg(dw, lp, opt), cg(dw, root, opt)
     agg = "-" if not a else f"{f(a.get('dw_lb'))} / {a.get('columns')} / {a.get('secs')} ({a.get('agg_groups')} 組)"
     print(f"| {p} | {'はい' if p in TL12 else '-'} | {f(opt)} | {f(lp)} | {f(root)} | {f(dw)} | {st} | {'-' if g1 is None else f'{g1:.0%}'} | "
           f"{'-' if g2 is None else f'{g2:.0%}'} | {d.get('columns', '-')} | {d.get('iters', '-')} | {d.get('secs', '-')} | {agg} |")
     rows.append((p, g1, g2, d))
 ok = [r for r in rows if r[2] is not None]
-print(f"\nENOMOTO の根より DW が強い (閉じたギャップ > 1%): {sum(1 for r in ok if r[2] > 0.01)} / {len(ok)} 問: "
+print(f"\n測れず (600 秒で未収束、途中の下界が LP 未満): {sum(1 for r in rows if r[2] is None and r[3].get('status') == 'time')} 問: "
+      + ", ".join(r[0] for r in rows if r[2] is None and r[3].get('status') == 'time'))
+print(f"ENOMOTO の根より DW が強い (閉じたギャップ > 1%): {sum(1 for r in ok if r[2] > 0.01)} / {len(ok)} 問: "
       + ", ".join(f"{r[0]} {r[2]:.0%}" for r in ok if r[2] > 0.01))
 print(f"うち時間切れ 12 問: {sum(1 for r in ok if r[2] > 0.01 and r[0] in TL12)} / {sum(1 for r in ok if r[0] in TL12)}")
 print(f"ENOMOTO の根より弱い (< −1%): " + ", ".join(f"{r[0]} {r[2]:.0%}" for r in ok if r[2] < -0.01))
