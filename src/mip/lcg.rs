@@ -557,6 +557,14 @@ pub struct Engine {
     ipool: LitConflictPool,
     /// 試作 `ENOMOTO_MIP_LCGTHREAD` の `q` ([`Engine::set_leaf_queue`]): 答え待ちの葉 ([`Leaf::Pending`]) を段 2 の形で扱う
     leafq: bool,
+    /// 試作 `ENOMOTO_MIP_LCGPRIMAL` の `p` ([`Engine::set_primal`]): 打ち切り値がない (暫定解がない) 間、解探しの形で決める。
+    /// 矛盾したときの記録 (写しの始めからの変更) が今までで一番長ければ、そのときの整数列の値を `tgt` に覚え (CaDiCaL の target phase の形)、
+    /// 再スタートのたびに phase をそれに戻す (phase の初めは呼ぶ側の LP 解)
+    primal: bool,
+    tgt: Vec<f64>,
+    tgt_len: usize,
+    /// `p`: 矛盾なく決めきれた整数列の割合の最大 (今までの `tgt` のときの、固定された整数列の数 / 整数列の数)。解が出たら 1
+    pub primal_frac: f64,
     /// `q`: 出した答え待ちの番号の最大と、答えが全部揃って本物になった番号 (これ以下は全部答えた)
     issued: u64,
     confirmed: u64,
@@ -799,6 +807,10 @@ impl Engine {
             spool: LitConflictPool::new_with(n, 10_000, true, true),
             ipool: LitConflictPool::new_with(n, 10_000, true, true),
             leafq: false,
+            primal: false,
+            tgt: Vec::new(),
+            tgt_len: 0,
+            primal_frac: 0.0,
             issued: 0,
             confirmed: 0,
             held: Vec::new(),
@@ -1627,6 +1639,22 @@ impl Engine {
         self.tainted
     }
 
+    /// 試作 `ENOMOTO_MIP_LCGPRIMAL` の `p`: 解探しの形を入れ切りする。入れるとき `phase` (列の数だけ) があれば、それを phase の初めと
+    /// 覚えた値 (`tgt`) の初めにする (覚えた長さは 0 から)。打ち切り値 (暫定解) が付けば、入れたままでも解探しの形は働かない
+    pub fn set_primal(&mut self, p: &MipProblem, on: bool, phase: Option<&[f64]>) {
+        self.primal = on;
+        if on {
+            if let Some(x) = phase.filter(|x| x.len() == p.n) {
+                self.set_phase(p, x);
+                self.tgt = x.to_vec();
+                self.tgt_len = 0;
+            } else if self.tgt.len() != p.n {
+                self.tgt = self.phase.clone();
+                self.tgt_len = 0;
+            }
+        }
+    }
+
     /// 直前の仮定つきの探索の、仮定の段の定義域で始めの定義域から締まった列 (列, 下限, 上限)。仮定のノードの部分木でだけ成り立つ
     /// (試作 `LCGNODE`)。仮定を全部置けなかった・仮定なしの呼び出しなら `None`
     pub fn take_under_bounds(&mut self) -> Option<Vec<(usize, f64, f64)>> {
@@ -2210,6 +2238,25 @@ impl Engine {
             prop_pos = d.stack_len();
             if let Some(st) = conflict {
                 out.conflicts += 1;
+                // 試作 `ENOMOTO_MIP_LCGPRIMAL` の `p`: 打ち切り値がない間、今までで一番長い記録なら、決まった整数列の値を覚える
+                if self.primal && !u.is_finite() && d.stack_len() - base > self.tgt_len && self.tgt.len() == p.n {
+                    self.tgt_len = d.stack_len() - base;
+                    for (j, _, _) in d.changes_since(base) {
+                        if p.is_int[j] && d.lo[j] == d.up[j] {
+                            self.tgt[j] = d.lo[j];
+                        }
+                    }
+                    let (mut ni, mut nf) = (0usize, 0usize);
+                    for j in 0..p.n {
+                        if p.is_int[j] {
+                            ni += 1;
+                            nf += usize::from(d.lo[j] == d.up[j]);
+                        }
+                    }
+                    if ni > 0 {
+                        self.primal_frac = self.primal_frac.max(nf as f64 / ni as f64);
+                    }
+                }
                 self.dep_stats[0] += decs.len() as u64;
                 self.dep_stats[1] += 1;
                 self.dep_stats[2] = self.dep_stats[2].max(decs.len() as u64);
@@ -2558,6 +2605,14 @@ impl Engine {
                             phase[j] = d.lo[j];
                         }
                     }
+                    // 試作 `ENOMOTO_MIP_LCGPRIMAL` の `p`: 打ち切り値がない間は、phase を一番長い記録のときの値に戻す
+                    if self.primal && !u.is_finite() && self.tgt.len() == p.n {
+                        for j in 0..p.n {
+                            if p.is_int[j] {
+                                phase[j] = self.tgt[j];
+                            }
+                        }
+                    }
                     let tlen = if lcgtbl { 0 } else { decs.first().map_or(table.len(), |&(_, t)| t) };
                     heap_reinsert(&mut heap, p, &d, base, &act);
                     ai0 = 0;
@@ -2749,6 +2804,7 @@ impl Engine {
                                 // 解: 暫定解にするかは呼び出し側。打ち切りが締まれば、次の周の目的の伝播で矛盾する
                                 out.fj[2] += 1;
                                 out.solutions += 1;
+                                self.primal_frac = 1.0;
                                 host.on_solution(&x);
                                 for (k, &v) in x.iter().enumerate() {
                                     if p.is_int[k] {
@@ -2886,6 +2942,7 @@ impl Engine {
                 };
                 if let Some(x) = x {
                     out.solutions += 1;
+                    self.primal_frac = 1.0;
                     host.on_solution(&x);
                     for (k, &v) in x.iter().enumerate() {
                         if p.is_int[k] {

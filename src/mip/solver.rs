@@ -752,7 +752,13 @@ impl<L: MipLp> super::lcg::Host for LcgHost<'_, '_, L> {
         if super::hybrid::lcg_give_stop('s') {
             return;
         }
+        // 出どころの札 (診断だけ: ログの `new incumbent ... [tree (LCG)]`。動きに効く `heur_label` は変えない。すでに札があればそのまま)
+        let lab = INCSRC_TAG.with(|t| t.get());
+        if lab.is_empty() {
+            INCSRC_TAG.with(|t| t.set("LCG"));
+        }
         let _ = self.s.try_incumbent(x.to_vec());
+        INCSRC_TAG.with(|t| t.set(lab));
     }
     /// 整数列を固めた LP で連続列を決める ([`Solver::resolve_continuous`])。実行可能になれば解、そうでなければ確かめられない。
     /// 試作 `ENOMOTO_MIP_LCGF` なら、まず葉の LP を解き、実行不能なら Farkas の射線から、打ち切り値以上なら双対値から証明の行を作って
@@ -1886,6 +1892,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     prelcg_pass: [u64; 2],
     hy_core_off: bool,
     hy_lcg_z: Option<f64>,
+    /// 試作 `ENOMOTO_MIP_LCGPRIMAL` の `p`: LCG の 1 回で「矛盾なく決めきれた整数列の割合の最大」が伸びた分 (`LCGBANK` の LCG の腕の成果に足して下ろす)
+    lcgp_dfrac: f64,
     /// 前回の LCG の腕の 1 回の終わりの、LCG の節が木で効いた回数 ([`Solver::lcg_tree_uses`]) と、その 1 回が外れで当たりに直せるか
     hy_lcg_use: u64,
     hy_lcg_flip: bool,
@@ -8936,6 +8944,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         prelcg_pass: [0; 2],
         hy_core_off: false,
         hy_lcg_z: None,
+        lcgp_dfrac: 0.0,
         hy_lcg_use: 0,
         hy_lcg_flip: false,
         hy_gsig0: (0, 0, 0.0),
@@ -11978,7 +11987,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 // 木の途中で再スタートする価値があるかの目安
                 let gfix = (0..self.p.n).filter(|&j| self.p.is_int[j] && self.dom.global_lo[j] == self.dom.global_up[j]).count();
                 eprintln!("MIP:   global fixed integers {gfix} of {} (newly {} since the root LP)", self.p.nint, gfix.saturating_sub(self.root_fixed0));
-                eprintln!("MIP: new incumbent {:.10e} at node {} ({:.2}s) [{other}{}]", z, self.nodes, self.start.elapsed().as_secs_f64(), if self.heur_label.is_empty() { "tree" } else { self.heur_label });
+                let tag = INCSRC_TAG.with(|t| t.get());
+                let tag = if self.heur_label.is_empty() && !tag.is_empty() { format!(" ({tag})") } else { String::new() };
+                eprintln!("MIP: new incumbent {:.10e} at node {} ({:.2}s) [{other}{}{tag}]", z, self.nodes, self.start.elapsed().as_secs_f64(), if self.heur_label.is_empty() { "tree" } else { self.heur_label });
                 if lcgproof_on() && !self.params.submip && self.pool_tid == 0 {
                     self.lcgp_line("inc");
                 }
@@ -12354,6 +12365,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
             return (spent(), false);
         }
         let mut eng = self.hy_lcg.take().unwrap();
+        // 試作 `ENOMOTO_MIP_LCGPRIMAL` の `p`: 暫定解がない間は解探しの形 (覚えた値の初めは今の phase = LP 解)。伸びを下で数える
+        let lcgp = super::lcgprimal('p') && self.incumbent.is_none();
+        if super::lcgprimal('p') {
+            eng.set_primal(p, lcgp, None);
+        }
+        let lcgp_f0 = eng.primal_frac;
         // 試作 `ENOMOTO_MIP_LCGSHARE`: 木で学んだこと (大域的に正しいもの) を LCG に渡す
         self.lcgshare_feed(&mut eng);
         // 暫定解が変わっていれば好む値をそれに置き直す (試作 `LCGPHASE` の `l` なら、引くたびに今の LP 解を丸めた値で置き直す)
@@ -12393,6 +12410,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 let ws = if tk { ws.min(10.0 * secs - t0.elapsed().as_secs_f64()).max(0.0) } else { ws };
                 out = run1(self, &mut eng, bt, ws, 1);
             }
+        }
+        if lcgp {
+            self.lcgp_dfrac += (eng.primal_frac - lcgp_f0).max(0.0);
         }
         let z2 = self.incumbent.as_ref().map(|(z, _)| *z);
         self.hy_lcg_z = z2;
@@ -26287,7 +26307,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 試し `ENOMOTO_MIP_KNOWTEST` の `r` ([`super::knowscope::test`]、fuzz 用): LCG の解を受け取らない
         let x = x.filter(|_| !knowscope::test('r') && !super::hybrid::lcg_give_stop('s'));
         if let Some(x) = x {
+            // 出どころの札 (診断だけ: ログの `new incumbent ... [tree (LCG thread)]`。動きに効く `heur_label` は変えない)
+            let lab = INCSRC_TAG.with(|t| t.replace("LCG thread"));
             let _ = self.try_incumbent(x);
+            INCSRC_TAG.with(|t| t.set(lab));
         }
         // 知識の印 ([`super::knowscope`]): LCG の節と閉じた印は、LCG の打ち切り値 (自分の解で締めた分を含む) の下で成り立つ。
         // 木がその解を受け取っていれば、木の刈りの上限はそれ以下。受け取らなかった (木の上限の方が緩い) ときは、段 0b の確かめで使わない
@@ -27174,6 +27197,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
             self.lcgb.as_mut().unwrap().win_w = w1;
             if eff {
                 let cnt1 = self.lit_conflicts.lcg_stats[0] + if lcgbank('k') { 0 } else { self.lit_conflicts.lcg_stats[1] };
+                // 試作 `ENOMOTO_MIP_LCGPRIMAL` の `p`: 暫定解がない間の LCG の解探しの伸び (矛盾なく決めきれた整数列の割合の最大の増え)
+                let lcgp_g = std::mem::take(&mut self.lcgp_dfrac);
                 let b = self.lcgb.as_mut().unwrap();
                 // 木の窓: 前の LCG の後から今の LCG の前までの実質の残りの減り。そのうち (b) を LCG に
                 let weff0 = w_open - closed0;
@@ -27188,6 +27213,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 // 試作 `x` (同上): (b) はどちらの腕にも付けない (どちらが効いたか分からない共同の成果。LCGTHREAD の `g` と同じ扱い)
                 let bl = if lcgbank('j') { 0.5 * bpart } else { bpart };
                 let (pt, pl) = if lcgbank('x') { (tree_dp - bpart, a) } else { (tree_dp - bl, a + bl) };
+                let pl = pl + lcgp_g;
                 // `g`: 試し直しの窓 (戻した腕の秒が 0 のまま回った) の秒を腕ごとに溜める
                 if b.e_n > 0.0 && b.e_tl <= 0.0 {
                     b.e_rl += used;

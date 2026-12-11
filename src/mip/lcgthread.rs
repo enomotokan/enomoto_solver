@@ -979,6 +979,11 @@ pub(crate) fn spawn(
             let mut clogic: Option<LogicView> = cube_dom.as_ref().map(|d| LogicView::build(p, &d.global_lo, &d.global_up));
             // 根の段で空きを見直す間合い: 前の区切りの壁時計の秒 (最初は見張りと同じ 0.5 ms)
             let mut wait = std::time::Duration::from_micros(500);
+            // 試作 `ENOMOTO_MIP_LCGPRIMAL` の `p`: 打ち切り値がない間は解探しの形 (覚えた値の初めは探索役の今の phase = LP 解)
+            let lcgp_on = super::lcgprimal('p');
+            if lcgp_on {
+                eng.set_primal(p, true, None);
+            }
             while !sh.stop.load(Ordering::Relaxed) && deadline.is_none_or(|d| Instant::now() < d) {
                 // 段 2: 木の役の間は待つ
                 if stage2 && !sh.role_lcg() {
@@ -1037,6 +1042,9 @@ pub(crate) fn spawn(
                 let k0 = crate::ticks::total();
                 let tt0 = sh.tree_ticks();
                 let lim0 = sh.limit();
+                // `LCGPRIMAL` の `p`: この区切りの始めに打ち切り値がなければ、解探しの伸びを成果に数える
+                let lcgp_seg = lcgp_on && !h.limit().is_finite();
+                let lcgp_f0 = eng.primal_frac;
                 // 試作 `ENOMOTO_MIP_CUBE`: 依頼があり、依頼に使った秒が探索の秒以下なら、この区切りを依頼に使う。
                 // 依頼に使った秒が探索の秒以下の間は、探索の区切りを依頼の合図 (`cube_kick`) で止める (秒を半分ずつに寄せる)
                 let creq = if cube_dom.is_some() && cube_t <= main_t { sh.cube_req.lock().unwrap().pop_front() } else { None };
@@ -1177,6 +1185,8 @@ pub(crate) fn spawn(
                         sh.out.lock().unwrap().hist.extend(hist);
                     }
                 }
+                // `LCGPRIMAL` の `p`: 矛盾なく決めきれた整数列の割合の最大の伸び (依頼の区切りでは数えない)
+                let lcgp_gain = if lcgp_seg && !is_cube { (eng.primal_frac - lcgp_f0).max(0.0) } else { 0.0 };
                 // `g`: この区切りで学んだ節の重み (木へ出す節。`q` の受け取りの節は下で足す)
                 let mut gain = if gain_g { out.learned.iter().chain(out.learned_img.iter()).map(|c| gw.weight(p, c)).sum::<f64>() } else { 0.0 };
                 if gain_g {
@@ -1218,7 +1228,7 @@ pub(crate) fn spawn(
                         let mut e = sh.eff.lock().unwrap();
                         e.t_lcg += secs;
                         let cl = gw.close();
-                        e.p_lcg += gain + cl;
+                        e.p_lcg += gain + cl + lcgp_gain;
                         e.g_lcg[0] += gain;
                         e.g_lcg[1] += cl;
                     }
@@ -1230,6 +1240,7 @@ pub(crate) fn spawn(
                 // 段 2: 区切りの終わりで、木の効率が高ければ木の役にする (入れ替わりのスレッドがいるときだけ)
                 let mut e = sh.eff.lock().unwrap();
                 e.t_lcg += secs;
+                e.p_lcg += lcgp_gain;
                 if gain_g {
                     e.p_lcg += gain;
                     e.g_lcg[0] += gain;
@@ -1250,6 +1261,9 @@ pub(crate) fn spawn(
                     }
                     sh.role.store(ROLE_TREE, Ordering::Release);
                 }
+            }
+            if lcgp_on && env_str!("ENOMOTO_MIP_LOG").is_some() {
+                eprintln!("MIP: LCGPRIMAL (LCG thread): most integer columns fixed before a conflict {:.4} (1 = found a solution), limit {:.6e}", eng.primal_frac, sh.limit());
             }
         }))
         .expect("LCG のスレッドを起こせない");
