@@ -12521,7 +12521,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let seed = self.rng;
             let c = self.cl_tl.get_or_insert_with(|| Box::new(super::clauselen::Ctl::new(super::clauselen::ORG_TREE, seed)));
             c.update(eng.cl_grp());
-            c.decide(crate::ticks::total() as u64, t);
+            c.decide(t);
         }
         // 試作 `ENOMOTO_MIP_KNOWREAD` の `e` ([`super::know`]、既定は切): 倉庫の K2 に前回から足された組のうち、今の刈りの上限で使えるもの
         // (札の上限が今の上限以上。対称性・支配の札は除く: 探索役は木と別の対称性の約束 (LCGSYM) を使いうる) を、探索役の含意の表に足す
@@ -26393,7 +26393,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let seed = self.rng;
             let c = self.cl_tl.get_or_insert_with(|| Box::new(super::clauselen::Ctl::new(super::clauselen::ORG_TREE, seed)));
             c.update(&g);
-            c.decide(crate::ticks::total() as u64, t);
+            c.decide(t);
         }
         sh.set_rule(self.lcgt_rule());
         if let Some((z, _)) = self.incumbent.as_ref() {
@@ -35251,7 +35251,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let seed = self.rng;
         let c = self.cl_lt.get_or_insert_with(|| Box::new(super::clauselen::Ctl::new(super::clauselen::ORG_LCG, seed)));
         c.update(&self.lit_conflicts.grp);
-        c.decide(crate::ticks::total() as u64, t);
+        c.decide(t);
     }
 
     /// 試作 `ENOMOTO_MIP_CLAUSELEN` の `t`: 衝突 `l` (全部の文字が同時には成り立たない) が、この求解の問題の境界と行だけの伝播で出るか
