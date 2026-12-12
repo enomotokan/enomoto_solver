@@ -1,0 +1,17 @@
+== smallcoef_t1: ENOMOTO_MIP_THREADS=1 ENOMOTO_MIP_REL_GAP=1e-9 python3 analysis/highsfix_20261211/fuzz_smallcoef.py 2000 0
+BAD 件数 129
+bad 129 of 2000 statuses {'Optimal': 1870, 'Infeasible': 118, 'Solve error': 11, 'HiGHS crash': 1} time 56.7 refbad 40
+rc=0
+== tiny_t1: ENOMOTO_MIP_THREADS=1 ENOMOTO_MIP_REL_GAP=1e-9 python3 benchmarks/equiv2_bug_20261022/fuzz_tiny.py 400 0
+BAD 件数 0
+bad 0 of 400 time 4.3 (strict 29: 値の一致だけの以前の判定) refbad 1
+rc=0
+== highs_t1: ENOMOTO_MIP_THREADS=1 ENOMOTO_MIP_REL_GAP=1e-9 python3 scripts/mip_fuzz_vs_highs.py 300
+BAD 件数 0
+bad 0 of 300 time 8.8
+rc=0
+== objint_t1: ENOMOTO_MIP_THREADS=1 python3 analysis/objint_20261112/fuzz_objint.py 1000 0
+BAD 件数 0
+bad 0 of 1000 status {'optimal': 967, 'infeasible': 33} with nodes>0 213 new step 97 new step and nodes>0 2 c range with width 19 c and nodes>0 1 time 86.4
+rc=0
+== slack_t1: ENOMOTO_MIP_THREADS=1 python3 analysis/wrongans_20261112/seed14/fuzz_slack.py 1000 0
