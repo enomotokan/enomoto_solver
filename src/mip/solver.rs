@@ -9628,6 +9628,17 @@ pub(crate) fn rr2_arm(time_limit: f64) {
     RR2_TK0.with(|c| c.set((crate::ticks::total(), if time_limit.is_finite() && time_limit > 0.0 { time_limit } else { f64::INFINITY })));
 }
 
+/// [`rr2_det`] (1 スレッドの手間の時計) なら、外側の時間の上限から外側の始めからの手間の秒を引いた残り (0 以上)。そうでなければ `None`。
+/// 時間の割合で決まる量の基準を、壁時計の残りの代わりにこれで決める ([`super::compsplit`] の逐次の成分の `tl_base`)
+pub(super) fn det1t_left() -> Option<f64> {
+    if rr2_det() {
+        let lim = RR2_TK0.with(|c| c.get().1);
+        lim.is_finite().then(|| (lim - rr2_now().unwrap_or(0.0)).max(0.0))
+    } else {
+        None
+    }
+}
+
 /// [`rr2_det`] なら外側の始めからの手間の秒、そうでなければ外側の経過の壁時計の秒
 fn rr2_now() -> Option<f64> {
     if rr2_det() {
@@ -33587,6 +33598,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
     pub(super) fn lp_probe_cutoff(&mut self, tmax: f64, max_gap: f64, itlim: u64, tag: &str) -> [usize; 3] {
         let p = self.p;
         let t0 = Instant::now();
+        // 時間の上限 `tmax` の判定の秒: 1 スレッドの手間の時計 (`ENOMOTO_MIP_DET1T` の `k`、[`rr2_det`]) では手間の秒で数える。
+        // 壁時計の秒だと、上限に届く問題で走りごとに試す列の数が変わった (30n20b8 1T の ROOTLPP が 80 / 96 列、ノード数 125・127・129)
+        let tk_lp0 = crate::ticks::total();
+        let det = rr2_det();
+        let el = move |t0: &Instant| if det { (crate::ticks::total() - tk_lp0) * 1e-9 } else { t0.elapsed().as_secs_f64() };
         let max_rounds = tunable!("ENOMOTO_T_MIP_GAP1_PROBE_ROUNDS", 20usize, usize);
         let it_all = self.lp.total_iterations();
         let (mut probed, mut fixed_total, mut rounds, mut lps, mut itlim_hits) = (0usize, 0usize, 0usize, 0usize, 0usize);
@@ -33674,7 +33690,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 if rp_chain && self.dom.lo[j] >= self.dom.up[j] {
                     continue;
                 }
-                if self.time_up() || t0.elapsed().as_secs_f64() > tmax || stage_stop {
+                if self.time_up() || el(&t0) > tmax || stage_stop {
                     // 時間切れ: この回りで集めた固定は入れてから終える
                     timed_out = true;
                     break;
