@@ -12477,7 +12477,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             crate::ticks::lcg_count(5, setup);
             let out = me.lcg_engine_run(eng, bt, ws, mr);
             let r1 = crate::ticks::raw_parts();
-            // 試作 `ENOMOTO_MIP_LCGTKX` のときは、伝播の上乗せ (数 6) は LCG の中 ([`super::lcg::Engine::run_under`]) で足す
+            // `ENOMOTO_MIP_LCGTKX` (既定は入) のときは、伝播の上乗せ (数 6) は LCG の中 ([`super::lcg::Engine::run_under`]) で足す
             if !super::lcg::lcgtkx() {
                 crate::ticks::lcg_count(6, r1[crate::ticks::PROP] - r0[crate::ticks::PROP]);
             }
@@ -26895,8 +26895,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
             p_gain: f64,
             p_last: f64,
             p_keys: std::collections::HashSet<u64>,
-            // 試作 `ENOMOTO_MIP_LCGZERO` の `l` ([`super::lcgzero`]): 外れの回が続いた数
-            z_miss: u32,
+            // 試作 `ENOMOTO_MIP_LCGZERO` の `l` ([`super::lcgzero`]): 外れの回の数 (学んだ節の重みで減る、実数)
+            z_miss: f64,
         }
         struct H<'a> {
             p: &'a MipProblem,
@@ -26936,7 +26936,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
         }
         let bank = self.lcgb.clone().unwrap();
-        let st = Rc::new(RefCell::new(St { eng, logic, bank, sol: None, n_sol: 0, learned: Vec::new(), best: limit0, closed: false, calls: 0 , p_gain: super::prelcg::last_gain(), p_last: crate::ticks::total(), p_keys: std::collections::HashSet::new(), z_miss: 0 }));
+        let st = Rc::new(RefCell::new(St { eng, logic, bank, sol: None, n_sol: 0, learned: Vec::new(), best: limit0, closed: false, calls: 0 , p_gain: super::prelcg::last_gain(), p_last: crate::ticks::total(), p_keys: std::collections::HashSet::new(), z_miss: 0.0 }));
         let halt = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let (st2, halt2) = (st.clone(), halt.clone());
         let (start, deadline) = (self.start, self.deadline);
@@ -27011,7 +27011,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             // LP 0.6 秒の間に LCG 59 秒)。取り分 1 でも LCG は LP と同じ秒まで (前処理の LCG の回の長さの規則と同じ、LCG 以外と同じ手間)
             // 試作 `ENOMOTO_MIP_LCGZERO` の `l` ([`super::lcgzero`]): 外れが z 回続いていれば取り分を 1/2^z に (当たれば戻る)。
             // 1 回の長さを縮めると短い回が数千回になった (s250r10 1T で 4510 回) ので、取り分の側を縮める
-            let share = if super::lcgzero::has('l') { share * super::lcgzero::shrink(g.z_miss) } else { share };
+            let share = if super::lcgzero::has('l') { share * super::lcgzero::shrink_f(g.z_miss) } else { share };
             let left = if no_more { share * (el - b.spent) - b.spent } else { share * el - b.spent };
             if left <= 0.0 || left < b.last_used {
                 return;
@@ -27059,11 +27059,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 }
             }
             let used = spent_now();
-            // 試作 `ENOMOTO_MIP_LCGZERO` の `l`: 閉じる手前まで進めている回 (短い節を学んだ回) も成果に数える。短いとは log2(列の数) 以下
-            // (それより長い節は探索の空間の 1/n 未満しか刈らない)。chromaticindex1024-7 4T は LP の合間の LCG で閉じる問題で、閉じた回・解の回だけを
-            // 成果にすると取り分が縮んで 22 秒 → 時間切れになった
-            let short_len = (pc.n.max(2) as f64).log2();
-            let learned_short = learned[n_learn0..].iter().any(|c| (c.len() as f64) <= short_len);
+            // 試作 `ENOMOTO_MIP_LCGZERO` の `l`: 閉じる手前まで進めている回 (節を学んだ回) も、学んだ節の重み g = Σ(1/2)^長さ (除いた探索の空間の
+            // 割合、RUINLM の成果と同じ形) で成果に数える。決め打ちの長さの境は置かない (HEQ1・HEAD5、2026-12-12)。chromaticindex1024-7 4T は
+            // LP の合間の LCG で閉じる問題で、閉じた回・解の回だけを成果にすると取り分が縮んで 22 秒 → 時間切れになった
+            let g_learn: f64 = learned[n_learn0..].iter().map(|c| crate::mip::half_pow(c.len().min(2000) as i32)).sum();
             g.calls += 1;
             g.closed = closed;
             let t_end = clk();
@@ -27078,7 +27077,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
             // `s`: 合間の役目は閉じることなので、解を見つけただけでは当たりにしない (mzzv42z で、暫定解のない間に毎回当たりになり取り分が 1 に張り付いた)
             let hit = closed || (found && !closed_only);
             b.lcg.record(hit);
-            let z_next = if hit || learned_short { 0 } else { zm + 1 };
+            // 外れの回数 z を、当たりなら 0 に、そうでなければ (z + 1) × (1 − min(1, g)) にする (単位節 1 本分の重みで戻る)
+            let z_next = if hit { 0.0 } else { (zm + 1.0) * (1.0 - g_learn.min(1.0)) };
             b.spent += used;
             b.last_used = used;
             b.win_t = t_end;
@@ -27651,7 +27651,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 let r = self.lcg_node_run(10.0 * secs, secs * 1e9, node, plunge);
                 let r1 = crate::ticks::raw_parts();
                 for (x, k) in [(6, crate::ticks::PROP), (8, crate::ticks::LP), (9, crate::ticks::LPIT), (10, crate::ticks::LU), (11, crate::ticks::LUM)] {
-                    // 試作 `ENOMOTO_MIP_LCGTKX` のときは、伝播の上乗せ (数 6) は LCG の中で足す
+                    // `ENOMOTO_MIP_LCGTKX` (既定は入) のときは、伝播の上乗せ (数 6) は LCG の中で足す
                     if x != 6 || !super::lcg::lcgtkx() {
                         crate::ticks::lcg_count(x, r1[k] - r0[k]);
                     }
