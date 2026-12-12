@@ -252,31 +252,59 @@ fn new_price_key() -> u64 {
     NEXT_PRICE_KEY.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
 }
 
-/// 試作 `ENOMOTO_MIP_ROOTLP_SAFEBD` (既定では使わない、`=1` で使う。analysis/rootlp_iter_20261211 の 6.2 節): 根の LP が時間切れで
+/// `ENOMOTO_MIP_ROOTLP_SAFEBD` (既定で使う、`0`・`off` で使わない。analysis/rootlp_iter_20261211 の 6.2 節): 根の LP が時間切れ・打ち切りで
 /// 終わったとき、下界なし (-inf) の代わりに、止めたときの基底の双対 y からラグランジュの下界
 /// `L(y) = b·y + Σ_j min_{lb_j <= x_j <= ub_j} (c - A^T y)_j x_j` (標準形 `A x = b`、どの y でも正しい) を安全側に丸めて出す
 pub(crate) fn rootlp_safebd_on() -> bool {
-    env_str!("ENOMOTO_MIP_ROOTLP_SAFEBD").is_some_and(|v| v != "0")
+    env_def!("ENOMOTO_MIP_ROOTLP_SAFEBD", "1").is_some()
 }
 
+/// [`rootlp_safebd_on`] の下界の置き場 (行の数, 下界 (LP の座標、定数を含む)) の最大。同じ LP の写し (尺度つき・同時実行の別スレッドの二段解法
+/// など) の下界はどれも同じ LP の最適値の下界なので、最大を採ってよい。写しを解く別スレッドにも [`SafebdScope`] で渡す
+pub(crate) type SafebdSink = Arc<std::sync::Mutex<Option<(usize, f64)>>>;
+
 thread_local! {
-    /// [`rootlp_safebd_on`]: このスレッドの求解が時間・反復の上限で止まったら下界を記録するか
-    static SAFEBD_REQ: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-    /// [`rootlp_safebd_on`]: 記録した下界の最大 (行の数, 下界 (LP の座標、定数を含む))。同じ LP の写し (尺度つきなど) の下界は
-    /// どれも同じ LP の最適値の下界なので、最大を採ってよい
-    static SAFEBD_LB: std::cell::Cell<Option<(usize, f64)>> = const { std::cell::Cell::new(None) };
+    /// [`rootlp_safebd_on`]: このスレッドの求解が時間・反復の上限で止まったら下界を記録する置き場 (なければ記録しない)
+    static SAFEBD_SINK: std::cell::RefCell<Option<SafebdSink>> = const { std::cell::RefCell::new(None) };
 }
 
 /// [`rootlp_safebd_on`]: このスレッドで、これからの求解が時間・反復の上限で止まったときの下界を記録し始める
 pub(crate) fn safebd_begin() {
-    SAFEBD_REQ.with(|c| c.set(true));
-    SAFEBD_LB.with(|c| c.set(None));
+    SAFEBD_SINK.with(|c| *c.borrow_mut() = Some(Arc::new(std::sync::Mutex::new(None))));
 }
 
-/// [`rootlp_safebd_on`]: 記録をやめ、記録した下界の最大 (行の数, 下界) を返す
+/// [`rootlp_safebd_on`]: 記録をやめ、記録した下界の最大 (行の数, 下界) を返す (別スレッドの写しが後から書いても、もう読まない)
 pub(crate) fn safebd_end() -> Option<(usize, f64)> {
-    SAFEBD_REQ.with(|c| c.set(false));
-    SAFEBD_LB.with(|c| c.take())
+    SAFEBD_SINK.with(|c| c.borrow_mut().take()).and_then(|s| *s.lock().unwrap_or_else(|e| e.into_inner()))
+}
+
+/// このスレッドの置き場 (別スレッドに渡す用)
+fn safebd_sink() -> Option<SafebdSink> {
+    SAFEBD_SINK.with(|c| c.borrow().clone())
+}
+
+/// 別スレッドで写しを解く間、そのスレッドに置き場を置き、抜けるときに前の値へ戻す
+struct SafebdScope(Option<SafebdSink>);
+
+impl SafebdScope {
+    fn enter(s: Option<SafebdSink>) -> Self {
+        SafebdScope(SAFEBD_SINK.with(|c| c.replace(s)))
+    }
+}
+
+impl Drop for SafebdScope {
+    fn drop(&mut self) {
+        let prev = self.0.take();
+        SAFEBD_SINK.with(|c| *c.borrow_mut() = prev);
+    }
+}
+
+/// 置き場に下界を足す (同じ行の数の値との最大)
+fn safebd_record(s: &SafebdSink, m: usize, lb: f64) {
+    let mut g = s.lock().unwrap_or_else(|e| e.into_inner());
+    if !g.is_some_and(|(m0, v0)| m0 == m && v0 >= lb) {
+        *g = Some((m, lb));
+    }
 }
 
 thread_local! {
@@ -329,12 +357,12 @@ fn g5q_log() -> bool {
     env_str!("ENOMOTO_MIP_LOG").is_some()
 }
 
-/// 試作 `ENOMOTO_MIP_G5SEQ_KEEP` (既定では使わない、`=1` で使う。analysis/rootlp_iter_20261211 の 5 節): G5SEQ の二段解法が上限に着いた
+/// `ENOMOTO_MIP_G5SEQ_KEEP` (既定で使う、`0`・`off` で使わない。analysis/rootlp_iter_20261211 の 6.1 節): G5SEQ の二段解法が上限に着いた
 /// ときの基底・DSE の重み・非基底の置き場所を残し (`ENOMOTO_MIP_LP_RESUME` と同じ仕組みを、上限の求解 1 回だけに使う)、内点法 +
 /// クロスオーバーが失敗したり内点法に入れなかったりしたときの解き直しを、全スラック基底からではなく止めた所から続ける。
 /// s250r10 (1T) では上限 140807 反復で止めた後に全スラック基底から 158605 反復を解き直していた
 fn g5seq_keep_on() -> bool {
-    env_str!("ENOMOTO_MIP_G5SEQ_KEEP").is_some_and(|v| v != "0")
+    env_def!("ENOMOTO_MIP_G5SEQ_KEEP", "1").is_some()
 }
 
 /// `ENOMOTO_MIP_G5SEQ` が有効か (既定で有効、`0`・`off` で無効)。
@@ -2281,7 +2309,7 @@ impl TwoStageLp {
                 Err(st) => st,
             }
         } else if g5seq_keep_on() {
-            // 試作 `ENOMOTO_MIP_G5SEQ_KEEP`: 上限で止めた基底を残させる (求解の入口で消費されなかったときも次へ持ち越さない)
+            // `ENOMOTO_MIP_G5SEQ_KEEP`: 上限で止めた基底を残させる (求解の入口で消費されなかったときも次へ持ち越さない)
             FORCE_RESUME_ONCE.with(|c| c.set(true));
             let st = self.solve_once(&cap);
             FORCE_RESUME_ONCE.with(|c| c.set(false));
@@ -2980,6 +3008,7 @@ impl TwoStageLp {
                 let (tx_s, rx_s) = mpsc::channel::<Option<(RootWon, u64)>>();
                 let (cancel, ir2, pstop) = (cancel.clone(), ir.clone(), pair_stop.clone());
                 let flags = sid::tl_flags();
+                let sbk = safebd_sink();
                 let ih = crate::cancel::inherit();
                 let lim = *lim;
                 let spawned = std::thread::Builder::new()
@@ -2987,6 +3016,7 @@ impl TwoStageLp {
                     .spawn(move || {
                         let _tok = tok;
                         sid::set_tl_flags(flags);
+                        let _sbg = SafebdScope::enter(sbk.clone());
                         let ts = std::time::Instant::now();
                         let (st, ks) = pool_c.install(|| crate::cancel::with_iter_race(ir2.clone(), 1, || crate::cancel::with_token(Some(pstop), || ih.run(|| sc.solve_inner(&lim)))));
                         if debug {
@@ -3052,12 +3082,14 @@ impl TwoStageLp {
         let pre_race = (scale_race && race_scaled_fresh_on()).then(|| self.clone());
         // 二段解法は 1 スレッドのプールで解く。スレッドごとの設定 (MIP のポートフォリオの設定など) を持ち込み、持ち帰る
         let flags = sid::tl_flags();
+        let sbk = safebd_sink();
         let ihs = crate::cancel::inherit();
         let shared_lb = bound.clone();
         let ir0 = pair.as_ref().map(|(ir, _)| ir.clone());
         let (st, flags, y_mid, tk_d) = pool_s.install(|| {
             let tk0 = crate::ticks::raw();
             sid::set_tl_flags(flags);
+            let _sbg = SafebdScope::enter(sbk.clone());
             let _ = stamp.is_some().then(sid::take_bound_duals);
             let st = if scale_only {
                 LpStatus::Error
@@ -3294,6 +3326,7 @@ impl TwoStageLp {
         let std_c = self.std.clone();
         let sc = self.ipm_scale();
         let flags = sid::tl_flags();
+        let sbk = safebd_sink();
         let ih = crate::cancel::inherit();
         let deadline = lim.deadline;
         let (res, got, t_gate) = std::thread::scope(|s| {
@@ -3308,6 +3341,7 @@ impl TwoStageLp {
                 let pool = rayon::ThreadPoolBuilder::new().num_threads(1).thread_name(|i| format!("enomoto-mip-seqcont-{i}")).build();
                 let run = || {
                     sid::set_tl_flags(flags);
+                    let _sbg = SafebdScope::enter(sbk.clone());
                     let _ipm_work = crate::ticks::ipm_work_guard();
                     sid::request_duals(true);
                     let bound = crate::cancel::SharedBound::new(std_c.n_total, std_c.n_rows);
@@ -3392,6 +3426,7 @@ impl TwoStageLp {
             let (lo, up, cost, rows, row_lo, row_up) = (self.lo.clone(), self.up.clone(), self.cost.clone(), self.rows.clone(), self.row_lo.clone(), self.row_up.clone());
             let ir2 = ir.clone();
             let flags = sid::tl_flags();
+            let sbk = safebd_sink();
             let ih = crate::cancel::inherit();
             let lim2 = *lim;
             let deadline = match (lim.deadline, crate::cancel::deadline()) {
@@ -3410,6 +3445,7 @@ impl TwoStageLp {
                     let pool = rayon::ThreadPoolBuilder::new().num_threads(1).thread_name(|i| format!("enomoto-mip-seqscaled-{i}")).build();
                     let run = || {
                         sid::set_tl_flags(flags);
+                        let _sbg = SafebdScope::enter(sbk.clone());
                         let (rs, cs) = ruiz_factors(lo.len(), &rows);
                         let mut sc = scaled_copy_of(&lo, &up, &cost, &rows, &row_lo, &row_up, &rs, &cs);
                         drop((lo, up, cost, rows, row_lo, row_up));
@@ -3557,9 +3593,11 @@ impl TwoStageLp {
         // (二段解法の下界の共有もない。`st_s` は `IterationLimit`)
         let ipm_only = env_str!("ENOMOTO_MIP_ROOTLP_IPM_ONLY").is_some();
         let flags = sid::tl_flags();
+        let sbk = safebd_sink();
         let ihs = crate::cancel::inherit();
         let (st_s, flags) = pool_s.install(|| {
             sid::set_tl_flags(flags);
+            let _sbg = SafebdScope::enter(sbk.clone());
             let st = if ipm_only { LpStatus::IterationLimit } else { crate::cancel::with_bound(Some(bound), || ihs.clone().run(|| lp_s.solve_once(lim))) };
             (st, sid::tl_flags())
         });
@@ -3619,11 +3657,13 @@ impl TwoStageLp {
             let (mut lp, cancel, bound, tx, lim) = (Box::new(self.clone()), cancel_s.clone(), bound, tx, *lim);
             let ihs = crate::cancel::inherit();
             let flags = sid::tl_flags();
+            let sbk = safebd_sink();
             std::thread::Builder::new().name("e-lprace".into())
                 .stack_size(64 << 20)
                 .spawn(move || {
                     let (st, flags) = pool_s.install(|| {
                         sid::set_tl_flags(flags);
+                        let _sbg = SafebdScope::enter(sbk.clone());
                         let st = crate::cancel::with_token(Some(cancel.clone()), || crate::cancel::with_bound(Some(bound), || ihs.run(|| lp.solve_once(&lim))));
                         (st, sid::tl_flags())
                     });
@@ -4095,8 +4135,8 @@ impl TwoStageLp {
         // analysis/lp_hang_20261021.md)
         let resume_on = env_str!("ENOMOTO_MIP_LP_RESUME").is_some() || FORCE_RESUME_ONCE.with(|c| c.replace(false));
         sid::request_stop_state(resume_on);
-        let safebd = SAFEBD_REQ.with(|c| c.get());
-        sid::request_stop_duals(safebd);
+        let safebd = safebd_sink();
+        sid::request_stop_duals(safebd.is_some());
         sid::set_ext_progress(PROGRESS_STOP_ONCE.with(|c| c.take()).map(|(from, window, frac, start)| sid::ExtProgress { from, window, frac, start: start - const_obj }));
         sid::set_fast_reopt(env_str!("ENOMOTO_MIP_NO_FAST_REOPT").is_none());
         sid::request_duals(true);
@@ -4318,7 +4358,7 @@ impl TwoStageLp {
                     }
                 }
                 sid::request_stop_state(false);
-                if safebd && matches!(stop, ExtStop::TimeLimit | ExtStop::IterationLimit) {
+                if let Some(sink) = safebd.as_ref().filter(|_| matches!(stop, ExtStop::TimeLimit | ExtStop::IterationLimit)) {
                     let yb = sid::take_bound_duals();
                     // 定数 (列のずらし) の和も丸めの分だけ下げる
                     let cm: f64 = (0..n).map(|j| (self.cost[j] * self.shift[j]).abs()).sum();
@@ -4327,13 +4367,7 @@ impl TwoStageLp {
                         eprintln!("SAFEBD: {stop:?} after {} iterations; Lagrangian bound {lb:.10e} (duals {})", self.iters, yb.len());
                     }
                     if lb.is_finite() {
-                        let m = self.rows.len();
-                        SAFEBD_LB.with(|c| {
-                            let keep = c.get().is_some_and(|(m0, v0)| m0 == m && v0 >= lb);
-                            if !keep {
-                                c.set(Some((m, lb)));
-                            }
-                        });
+                        safebd_record(sink, self.rows.len(), lb);
                     }
                 }
                 match stop {
@@ -5169,7 +5203,7 @@ mod tests {
         assert!((lp.objective() - (-7.0)).abs() < 1e-9, "{}", lp.objective());
     }
 
-    /// 試作 `ENOMOTO_MIP_ROOTLP_SAFEBD` の確かめ (fuzz): 乱数の LP を反復の上限で途中で止め、止めたときの双対からの下界
+    /// `ENOMOTO_MIP_ROOTLP_SAFEBD` の確かめ (fuzz): 乱数の LP を反復の上限で途中で止め、止めたときの双対からの下界
     /// ([`safebd_begin`]・[`safebd_end`]) が最後まで解いた最適値を越えないこと。`ENOMOTO_SAFEBD_FUZZ_N` で問題の数を変える (既定 300)
     #[test]
     fn safebd_fuzz_bound_below_optimum() {
