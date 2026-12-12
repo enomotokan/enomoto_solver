@@ -110,8 +110,9 @@ fn implied_by_one(p: &MipProblem, k: usize, max_len: usize) -> Vec<(usize, f64, 
     out
 }
 
-/// 持ち上げをかける。返り値は (持ち上げた行の数, 足した非零)。行を書き換えたら `cols`・`nnz` も作り直す
-pub(crate) fn lift(p: &mut MipProblem, verbose: bool) -> (usize, usize) {
+/// 持ち上げた行を求める (問題は変えない)。返り値は (書き換える行の番号と新しい行 (元の向きの係数), 消す行の印, 持ち上げた行の数, 足した非零)
+#[allow(clippy::type_complexity)]
+fn compute(p: &MipProblem, verbose: bool) -> (Vec<(usize, Vec<(usize, f64)>)>, Vec<bool>, usize, usize) {
     let t0 = std::time::Instant::now();
     let n = p.n;
     let m = p.rows.len();
@@ -276,6 +277,21 @@ pub(crate) fn lift(p: &mut MipProblem, verbose: bool) -> (usize, usize) {
         added_net += add.len();
         new_rows.push((i, nr));
     }
+    if verbose {
+        eprintln!(
+            "MIP: LIFTSPP: lifted {lifted_rows} rows with {added} new nonzeros in the kept rows, {dropped} lifted rows equal to a kept one dropped (set packing rows {}, nonzeros {nnz0}, net added {added_net}, budget {budget}, {:.2}s)",
+            is_spp.iter().filter(|&&x| x).count(),
+            t0.elapsed().as_secs_f64()
+        );
+    }
+    (new_rows, drop_row, lifted_rows, added)
+}
+
+/// 持ち上げをかける。返り値は (持ち上げた行の数, 足した非零)。行を書き換えたら `cols`・`nnz` も作り直す
+pub(crate) fn lift(p: &mut MipProblem, verbose: bool) -> (usize, usize) {
+    let (new_rows, drop_row, lifted_rows, added) = compute(p, verbose);
+    let (n, m) = (p.n, p.rows.len());
+    let dropped = drop_row.iter().filter(|&&d| d).count();
     for (i, nr) in new_rows {
         p.rows[i] = nr;
     }
@@ -304,12 +320,41 @@ pub(crate) fn lift(p: &mut MipProblem, verbose: bool) -> (usize, usize) {
         p.cols = cols;
         p.nnz = p.rows.iter().map(|r| r.len()).sum();
     }
-    if verbose {
-        eprintln!(
-            "MIP: LIFTSPP: lifted {lifted_rows} rows with {added} new nonzeros in the kept rows, {dropped} lifted rows equal to a kept one dropped (set packing rows {}, nonzeros {nnz0}, net added {added_net}, budget {budget}, {:.2}s)",
-            is_spp.iter().filter(|&&x| x).count(),
-            t0.elapsed().as_secs_f64()
-        );
-    }
     (lifted_rows, added)
+}
+
+/// `ENOMOTO_MIP_LIFTSPP=c`: 持ち上げた行を問題の行にせず、大域的に正しいカットとしてカットの溜めに入れる (元の行はそのまま残す)。
+/// 前処理の中 (プロービングの後) で [`lift_cuts`] が `sum c x <= r` の形で [`RAW`] に溜め、前処理の後に後処理の手順の代入で前処理の後の列へ
+/// 写して [`POOL`] に置き ([`super::map_restart_cut_subst`] と同じ写し)、求解の始めにカットプールへ入れる。根の切除のループは毎ラウンド、
+/// LP 解が破るものだけを候補に足し、木の中ではプールの分離 (既定の経路) で戻す。LP を余分に解かないので、`lp` の判定の代わりに
+/// 「LP 解を切るときだけ入る」になる
+pub(crate) fn cut_mode() -> bool {
+    env_str!("ENOMOTO_MIP_LIFTSPP").is_some_and(|v| v == "c")
+}
+
+thread_local! {
+    /// 前処理の中で作った持ち上げた行 (`sum c x <= r`、前処理の途中の列の番号)
+    pub(crate) static RAW: std::cell::RefCell<Vec<(Vec<(usize, f64)>, f64)>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// 前処理の後の列に写した持ち上げた行 (求解の始めに取り出す)
+    pub(crate) static POOL: std::cell::RefCell<Option<Vec<(Vec<(usize, f64)>, f64)>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// [`RAW`] を空にして中身を返す
+pub(crate) fn take_raw() -> Vec<(Vec<(usize, f64)>, f64)> {
+    RAW.with(|s| std::mem::take(&mut *s.borrow_mut()))
+}
+
+/// 持ち上げた行を `sum c x <= r` の形で [`RAW`] に足す (問題は変えない)。返り値は足した本数
+pub(crate) fn lift_cuts(p: &MipProblem, verbose: bool) -> usize {
+    let (new_rows, _, _, _) = compute(p, verbose);
+    let k = new_rows.len();
+    RAW.with(|st| {
+        let mut st = st.borrow_mut();
+        for (i, nr) in new_rows {
+            let s = side(p, i).unwrap();
+            let b = if s > 0.0 { p.row_up[i] } else { -p.row_lo[i] };
+            st.push((nr.into_iter().map(|(j, a)| (j, s * a)).collect(), b));
+        }
+    });
+    k
 }
