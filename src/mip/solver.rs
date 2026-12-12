@@ -27701,7 +27701,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if left <= 0.0 || (!retry_l && force_l.is_none() && left < b.last_used) {
             return false;
         }
-        let secs = left.min(0.5 * self.secs_left());
+        // 全体の残りの秒の半分まで。`det_k` の 1 スレッドの道 (サブ MIP の外) では、残りも手間で数えた秒 ([`det1t_left`]) にする。
+        // 壁時計の残りを使うと、手間の時計ではまったく同じ所でも、それまでの手間に数えない仕事の壁時計の長さでこの上限が回ごとに変わり、
+        // LCG の 1 回の予算が変わって道筋が分かれた (30n20b8 1T: 手間の時計 23.05 秒の同じ所で、壁時計 27〜29 秒から予算 16.31 / 15.35 秒。
+        // 予算の少ない回は閉じる手前で止まり、時間切れ。analysis/worse_primal_20261211 7.11 節)
+        let rem = if det_k && !self.params.submip { det1t_left().unwrap_or_else(|| self.secs_left()) } else { self.secs_left() };
+        let secs = left.min(0.5 * rem);
         // `t`: 最初の 1 回の秒 + 当たった回の秒の累計まで
         let secs = match b.first_used {
             Some(u1) if fix_t => secs.min(u1 + b.hit_secs),
