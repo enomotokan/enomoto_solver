@@ -8911,13 +8911,13 @@ pub(super) fn polish_with_true_bounds(std: &StdForm, basis: &mut [usize], basis_
     let mut flip_restarted = false;
     // 主単体法への引き継ぎから双対ループへ戻った回数 (cont1 策2)。
     let mut handoff_rounds = 0usize;
-    // `ENOMOTO_T_DUAL_RANGE_CHECK` (既定 0 = 前の形、`1` で入。analysis/smallcoef_20261211 の 4.1 節の A2。P58 で 1T は中立 (1.001)、
-    // 4T は種 1・2 とも約 6% 遅い (1.059) ので既定は切 (6 節)): 最適の判定は尺度付けの後の
+    // `ENOMOTO_T_DUAL_RANGE_CHECK` (既定 1、`0` で前の形。analysis/smallcoef_20261211 の 4.1 節の A2。P58 で 1T は中立 (1.001)、
+    // 4T の 1 回目の 1.059 は取り直しで 1.004 (同じ版どうしの揺れ 0.976) と揺れだったので既定にした (7 節)): 最適の判定は尺度付けの後の
     // 被約費用 d'_j を絶対の `TOL` と比べるので、費用の小さい列で係数の大きい列 (尺度 d_j が小さい) は元の尺度で向きの誤った被約費用が
     // あっても「最適」になる (fuzz_smallcoef 種 1404: 費用 −1e-6・係数 71240 の列が d'_j ≈ 1e-11 で動かない)。幅の有限な非基底の列で、
     // 被約費用に幅を掛けた目的の改善の上限 |d'_j| (ub'_j − lb'_j) (尺度によらず元の問題と同じ値) が `TOL` を越えるものを反対側の境界へ
     // 反転して、このループ (真の被約費用) を続ける。反転は `HANDOFF_MAX_ROUNDS` 回まで (越えたら前の形のとおり今の点を返す)
-    let range_check = tunable!("ENOMOTO_T_DUAL_RANGE_CHECK", 0usize, usize) != 0;
+    let range_check = tunable!("ENOMOTO_T_DUAL_RANGE_CHECK", 1usize, usize) != 0;
     let mut range_rounds = 0usize;
 
     // 作業 #5 M2 (主ループの `infeas_check!` と同じ考え): 実行不能を結論する直前に、(1) 更新済みの分解なら

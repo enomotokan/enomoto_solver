@@ -23,3 +23,8 @@ pub(crate) fn has(c: char) -> bool {
 pub(crate) fn shrink(z: u32) -> f64 {
     0.5f64.powi(z.min(1000) as i32)
 }
+
+/// [`shrink`] の実数の回数の形 (`l` の、学んだ節の重みで減る回数)
+pub(crate) fn shrink_f(z: f64) -> f64 {
+    0.5f64.powf(z.clamp(0.0, 1000.0))
+}
