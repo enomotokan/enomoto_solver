@@ -44785,6 +44785,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 eprintln!("MIP: WARNING: the shared best value {sb:.10e} is better than the returned solution {z:.10e} at the end; not reporting optimality");
                 (MipStatus::NotSolved, sb)
             }
+            // 見張り (道筋は変えない。analysis/notsolved4t_20261212 の 2 節、HEAD5 の依頼): 最適でない終わり方 (時間切れ・木の終わりの確かめの
+            // not_solved など) でも、従が知らせた最良値より悪い解を返すなら 1 行出す (rel240d の ran14x18 4T で、主が従の解を受け取れないまま
+            // 古い解を返した。標準エラーを残すベンチの台本で拾う)
+            (s, Some(z), Some(sb)) if s != MipStatus::Optimal && sb < z - warm_raise - (1e-9 * z.abs().max(1.0)).max(rph_f_raise.map_or(0.0, |(_, _, (_, w))| w)) && self.snap.is_none() => {
+                eprintln!("MIP: WARNING: returning a solution {z:.10e} worse than the shared best value {sb:.10e} reported by the threads (status {s:?})");
+                (s, best_bound)
+            }
             (s, _, _) => (s, best_bound),
         };
         // 試作 `ROOTPAR_PH` の `f`: 木は見積りを足した値 z0 で刈った。刈った枝に z0 − (刈りの許容差) より良い解はないので、全体の下界は z0 の側で
