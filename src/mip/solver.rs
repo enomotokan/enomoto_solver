@@ -27140,6 +27140,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // `ENOMOTO_MIP_DET1T` の `k` (既定): 木の区切り ([`Self::lcg_bank_tick`]) と同じく、時計と LCG の 1 回の長さを手間で数える
         // (壁時計だと 1 スレッドでも LCG を回す回数が走りごとに変わった: ran14x18-disj-8 の再スタートの後の根で 2 回 / 1 回。FinV の知らせ)
         let (det_k, ticks0, nnz_setup) = (det1t('k'), self.ticks0, (p.n + p.nnz) as u64);
+        let submip = self.params.submip;
         let clk = move || if det_k { (crate::ticks::total() - ticks0) * 1e-9 } else { start.elapsed().as_secs_f64() };
         let hook = Box::new(move || {
             let mut g = st2.borrow_mut();
@@ -27209,7 +27210,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
             if left <= 0.0 || left < b.last_used {
                 return;
             }
-            let secs_left = deadline.map_or(f64::INFINITY, |dl| dl.saturating_duration_since(Instant::now()).as_secs_f64());
+            // 全体の残りの秒の半分まで。`det_k` の 1 スレッドの道 (サブ MIP の外) では、残りも手間で数えた秒 ([`det1t_left`]) にする
+            // (壁時計の残りで決めると 1 スレッドでも 1 回の長さが走りごとに変わる。LCGBANK の上限と同じ直し、analysis/worse_primal_20261211 7.11 節・
+            // analysis/sat40lcg_20261212 1.3 節)
+            let wall_left = || deadline.map_or(f64::INFINITY, |dl| dl.saturating_duration_since(Instant::now()).as_secs_f64());
+            let secs_left = if det_k && !submip { det1t_left().unwrap_or_else(wall_left) } else { wall_left() };
             let secs = left.min(0.5 * secs_left);
             // 試作 `ENOMOTO_MIP_LCGZERO` の `l`: 外れが z 回続いていれば、1 回の長さを最初の回の長さの 1/2^z までにする (当たれば戻る)
             if secs <= 0.0 {
