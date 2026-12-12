@@ -125,6 +125,11 @@ pub fn lcg_raw() -> [u64; LX_N] {
     LX.with(|x| std::array::from_fn(|k| x[k].get()))
 }
 
+/// [`lcg_count`] の種類 `k` の重み ([`lx_weights`])
+pub fn lx_weight(k: usize) -> f64 {
+    lx_weights()[k]
+}
+
 /// [`lcg_count`] の数のいつも数える方の今の値 (診断と当てはめ用)
 pub fn lcg_raw_all() -> [u64; LX_N] {
     LXA.with(|x| std::array::from_fn(|k| x[k].get()))
