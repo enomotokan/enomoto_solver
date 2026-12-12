@@ -17245,6 +17245,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if safebd {
             crate::simplex::mip_lp::safebd_begin();
         }
+        // 試作 `ENOMOTO_MIP_ROOTLP_PERTURB=<係数>` (既定では使わない、analysis/rootlp_iter_20261211 の 10 節): 根の LP を解く間だけ、
+        // 費用の摂動を係数倍する (同時実行の写しにも渡す)。費用が 0 の列ばかりの LP (ns1760995) では、既定の摂動 (5e-7 × 最大の費用) が
+        // 比のテストの Harris の幅に埋もれて摂動なしと同じ道になり、根の LP が終わらない
+        let rootpert_prev = (!self.params.submip)
+            .then(|| env_str!("ENOMOTO_MIP_ROOTLP_PERTURB").and_then(|v| v.parse::<f64>().ok()).filter(|k| k.is_finite() && *k > 0.0))
+            .flatten()
+            .map(crate::simplex::set_root_perturb_mult);
         // 試作 `ENOMOTO_MIP_ROOTLCGCORE` ([`super::lcgthread::rootlcgcore`]、analysis/worse_primal_20261211 7.9 節): 根の LP の同時実行の間、LCG の専用スレッドを休ませない
         let lend = matches!(root_kind, Some(3) | Some(4))
             && self.lcgt.is_some()
@@ -17305,6 +17312,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         if g5q {
             crate::simplex::mip_lp::set_g5q_int(None);
+        }
+        if let Some(p) = rootpert_prev {
+            crate::simplex::set_root_perturb_mult(p);
         }
         let safebd_lb = if safebd { crate::simplex::mip_lp::safebd_end().filter(|&(m, _)| m == self.lp.num_rows()).map(|(_, v)| v) } else { None };
         self.rootlp3_after(root_kind, rootlp3, root_st, self.lp.total_iterations() - root_it0, t_root_lp);
