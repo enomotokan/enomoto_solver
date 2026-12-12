@@ -302,6 +302,14 @@ fn g5q_log() -> bool {
     env_str!("ENOMOTO_MIP_LOG").is_some()
 }
 
+/// 試作 `ENOMOTO_MIP_G5SEQ_KEEP` (既定では使わない、`=1` で使う。analysis/rootlp_iter_20261211 の 5 節): G5SEQ の二段解法が上限に着いた
+/// ときの基底・DSE の重み・非基底の置き場所を残し (`ENOMOTO_MIP_LP_RESUME` と同じ仕組みを、上限の求解 1 回だけに使う)、内点法 +
+/// クロスオーバーが失敗したり内点法に入れなかったりしたときの解き直しを、全スラック基底からではなく止めた所から続ける。
+/// s250r10 (1T) では上限 140807 反復で止めた後に全スラック基底から 158605 反復を解き直していた
+fn g5seq_keep_on() -> bool {
+    env_str!("ENOMOTO_MIP_G5SEQ_KEEP").is_some_and(|v| v != "0")
+}
+
 /// `ENOMOTO_MIP_G5SEQ` が有効か (既定で有効、`0`・`off` で無効)。
 pub(crate) fn g5seq_on() -> bool {
     env_def!("ENOMOTO_MIP_G5SEQ", "1").is_some()
@@ -2245,6 +2253,12 @@ impl TwoStageLp {
                 Ok(st) => return st,
                 Err(st) => st,
             }
+        } else if g5seq_keep_on() {
+            // 試作 `ENOMOTO_MIP_G5SEQ_KEEP`: 上限で止めた基底を残させる (求解の入口で消費されなかったときも次へ持ち越さない)
+            FORCE_RESUME_ONCE.with(|c| c.set(true));
+            let st = self.solve_once(&cap);
+            FORCE_RESUME_ONCE.with(|c| c.set(false));
+            st
         } else {
             self.solve_once(&cap)
         };
@@ -2303,6 +2317,8 @@ impl TwoStageLp {
             return self.solve_once(lim);
         };
         user_log!("Root LP: the two-phase method hit the iteration cap {l}; took the interior-point method + crossover vertex ({:.2}s, G5SEQ)", t0.elapsed().as_secs_f64());
+        // `ENOMOTO_MIP_G5SEQ_KEEP` で残した非基底の置き場所は、内点法の頂点の基底には合わないので捨てる
+        self.resume_nb = None;
         self.adopt_ipm_vertex(&x, duals, lim, debug, t0)
     }
 
