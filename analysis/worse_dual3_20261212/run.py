@@ -35,7 +35,7 @@ for p in probs:
         if log.exists(): log.unlink()
     else:
         env = {k: v for k, v in os.environ.items() if not k.startswith("ENOMOTO_")}
-        env.update(extra); env["ENOMOTO_MIP_THREADS"] = th; env["ENOMOTO_T_MIP_SEED"] = "1"
+        env.update(extra); env["ENOMOTO_MIP_THREADS"] = th; env.setdefault("ENOMOTO_T_MIP_SEED", "1")  # 種は引数の ENOMOTO_T_MIP_SEED=… で変えられる (既定 1)
         env["ENOMOTO_MIP_LOG"] = "1"; env["ENOMOTO_MIP_TRACE_INC"] = "1"; env["ENOMOTO_MIP_DEBUG_PRETIME"] = "1"
         with tempfile.TemporaryFile("w+") as ef:
             py = str(WT / ".v021env/bin/python") if arm == "v021" else sys.executable  # v021: PyPI の 0.2.1 (scripts/setup_pypi.sh で作る venv)

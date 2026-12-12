@@ -1672,7 +1672,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 if pool && r > 0 && alt_has('P') {
                     for (eff, kk) in self.pool_violated(&x) {
                         let (cc, rr, _) = &self.cut_pool[kk];
-                        c.push(Candidate { coefs: cc.clone(), rhs: *rr, efficacy: eff, forced: false, src: sepprof::SRC_POOL, sub: 0, kind: 0 });
+                        c.push(Candidate { coefs: cc.to_vec(), rhs: *rr, efficacy: eff, forced: false, src: sepprof::SRC_POOL, sub: 0, kind: 0 });
                     }
                 }
                 c.into_iter().partition(|c| !c.forced)
@@ -3466,13 +3466,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         continue;
                     }
                     let (c, r, _) = &self.cut_pool[k];
-                    cands.push(Candidate { coefs: c.clone(), rhs: *r, efficacy: eff, forced: false, src: sepprof::SRC_POOL, sub: 0, kind: 0 });
+                    cands.push(Candidate { coefs: c.to_vec(), rhs: *r, efficacy: eff, forced: false, src: sepprof::SRC_POOL, sub: 0, kind: 0 });
                 }
             }
             if ((self.params.restarts > 0 && env_str!("ENOMOTO_MIP_RESTART_CUTS_TO_POOL").is_some()) || ((env_str!("ENOMOTO_MIP_CUTSEL_HIGHS_POOL").is_some() || self.pool_part('P')) && !self.cutsel_guard_fc())) && round < tunable!("ENOMOTO_T_MIP_ROOT_POOL_ROUNDS", if self.pool_part('P') { 1000usize } else { 5 }, usize) && env_str!("ENOMOTO_MIP_NO_ROOT_POOL").is_none() {
                 for (eff, k) in self.pool_violated(&x) {
                     let (c, r, _) = &self.cut_pool[k];
-                    cands.push(Candidate { coefs: c.clone(), rhs: *r, efficacy: eff, forced: false, src: sepprof::SRC_POOL, sub: 0, kind: 0 });
+                    cands.push(Candidate { coefs: c.to_vec(), rhs: *r, efficacy: eff, forced: false, src: sepprof::SRC_POOL, sub: 0, kind: 0 });
                 }
             }
             // 試作 `ENOMOTO_MIP_OPTFACE_PARCUTS` の `s`: 他の写し (別の頂点から始めた) が作ったカットを `ENOMOTO_T_MIP_OPTFACE_SHARE_EVERY`
@@ -5363,7 +5363,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     continue;
                 }
                 self.gct_st[1] += 1;
-                let (mut c, mut r) = (self.cut_pool[k].0.clone(), self.cut_pool[k].1);
+                let (mut c, mut r) = (self.cut_pool[k].0.to_vec(), self.cut_pool[k].1);
                 let (nk, _) = retighten_cut(&mut c, &mut r, &is_int, &gl, &gu);
                 if nk == 0 {
                     continue;
@@ -5394,7 +5394,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     *u = u.min(plim);
                 }
                 let norm = c.iter().map(|&(_, v)| v * v).sum::<f64>().sqrt();
-                self.cut_pool[k] = (c, r, norm);
+                self.cut_pool[k] = (c.into(), r, norm);
             }
             if touched {
                 self.cpp.valid = false;
@@ -5442,6 +5442,16 @@ impl<'a, L: MipLp> Solver<'a, L> {
     }
 
     pub(super) fn add_to_pool(&mut self, coefs: &[(usize, f64)], rhs: f64) {
+        self.add_to_pool_inner(coefs, None, rhs);
+    }
+
+    /// [`Self::add_to_pool`] と同じだが、係数の確保を写しと共有する (木の写しから取り込むとき。道筋は同じ)。
+    /// `ENOMOTO_MIP_POOLSHARE=0`・`off` で前の形 (木のスレッドごとに複製する)
+    pub(super) fn add_to_pool_shared(&mut self, coefs: &super::solver::PoolCoefs, rhs: f64) {
+        self.add_to_pool_inner(coefs, if super::solver::pool_share_on() { Some(coefs) } else { None }, rhs);
+    }
+
+    fn add_to_pool_inner(&mut self, coefs: &[(usize, f64)], shared: Option<&super::solver::PoolCoefs>, rhs: f64) {
         let nnz_cap = (tunable!("ENOMOTO_T_MIP_CUT_POOL_NNZ_MULT", 20usize, usize) * self.p.nnz).max(200_000);
         // 最大係数 1 に揃えて 1e-9 の格子で丸めたもののハッシュ ([`pool_key`])
         let key = pool_key(coefs, rhs);
@@ -5476,7 +5486,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         let norm = coefs.iter().map(|&(_, v)| v * v).sum::<f64>().sqrt();
         self.cut_pool_nnz += coefs.len();
-        self.cut_pool.push((coefs.to_vec(), rhs, norm));
+        self.cut_pool.push((shared.cloned().unwrap_or_else(|| coefs.into()), rhs, norm));
         // 診断用 `ENOMOTO_MIP_TC` の `p`: 作ったときのノード数・非零・整数列の非零を覚える
         if super::solver::tc_on('p') {
             let ni = coefs.iter().filter(|&&(j, _)| self.p.is_int[j]).count() as u32;
@@ -5576,7 +5586,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             self.pool_arena.push(arena[k]);
             self.pool_u.push(pu[k]);
             self.cut_pool_nnz += c.0.len();
-            for &(j, v) in &c.0 {
+            for &(j, v) in c.0.iter() {
                 self.pool_idx.push(j as u32);
                 self.pool_val.push(v);
             }
@@ -5625,7 +5635,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         for &(eff, k) in &viol {
             let (c, r, _) = &self.cut_pool[k];
             by_key.entry((c.len(), r.to_bits())).or_default().push(k);
-            cands.push(Candidate { coefs: c.clone(), rhs: *r, efficacy: eff, forced: false, src: sepprof::SRC_POOL, sub: 0, kind: 0 });
+            cands.push(Candidate { coefs: c.to_vec(), rhs: *r, efficacy: eff, forced: false, src: sepprof::SRC_POOL, sub: 0, kind: 0 });
         }
         let chosen = select_cuts(cands, tunable!("ENOMOTO_T_MIP_HCM_NODE_MAX_CUTS", 100usize, usize), self.p);
         if chosen.is_empty() {
@@ -5638,7 +5648,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         self.age_pool();
         for c in &chosen {
             if let Some(ks) = by_key.get(&(c.coefs.len(), c.rhs.to_bits())) {
-                if let Some(&k) = ks.iter().find(|&&k| self.cut_pool[k].0 == c.coefs) {
+                if let Some(&k) = ks.iter().find(|&&k| self.cut_pool[k].0[..] == c.coefs[..]) {
                     self.pool_age[k] = 0;
                 }
             }
@@ -5679,7 +5689,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if self.lp.num_rows() + viol.len() > cap {
             self.remove_inactive_cuts();
         }
-        let rows: Vec<(Vec<(usize, f64)>, f64, f64)> = viol.iter().map(|&(_, k)| (self.cut_pool[k].0.clone(), f64::NEG_INFINITY, self.cut_pool[k].1)).collect();
+        let rows: Vec<(Vec<(usize, f64)>, f64, f64)> = viol.iter().map(|&(_, k)| (self.cut_pool[k].0.to_vec(), f64::NEG_INFINITY, self.cut_pool[k].1)).collect();
         self.age_pool();
         for &(_, k) in &viol {
             self.pool_age[k] = 0;
@@ -5969,7 +5979,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         crate::simplex::slope_intercept_dual::xprof("hcm_sep");
         for (eff, k) in self.pool_violated(x) {
             let (c, r, _) = &self.cut_pool[k];
-            cands.push(Candidate { coefs: c.clone(), rhs: *r, efficacy: eff, forced: false, src: sepprof::SRC_POOL, sub: 0, kind: 0 });
+            cands.push(Candidate { coefs: c.to_vec(), rhs: *r, efficacy: eff, forced: false, src: sepprof::SRC_POOL, sub: 0, kind: 0 });
         }
         crate::simplex::slope_intercept_dual::xprof("hcm_pool");
         if cands.is_empty() {

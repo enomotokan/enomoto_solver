@@ -29,6 +29,7 @@ for th in ("t1", "t4"):
     # 14 節の GAPALLOC: a (取り分の中の腕の選び)、1 (段 1)
     CFGS[f"a_{th}"] = dict(BASE, ENOMOTO_MIP_GAPALLOC="a")
     CFGS[f"ga1_{th}"] = dict(BASE, ENOMOTO_MIP_GAPALLOC="1")
+    CFGS[f"gab_{th}"] = dict(BASE, ENOMOTO_MIP_GAPALLOC="b")
     CFGS[f"r_{th}"] = dict(BASE, ENOMOTO_MIP_LCGPRIMAL="r")
     CFGS[f"pcr_{th}"] = dict(BASE, ENOMOTO_MIP_LCGPRIMAL="pcr")
     CFGS[f"ro_{th}"] = dict(BASE, ENOMOTO_MIP_LCGPRIMAL="ro")

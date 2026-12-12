@@ -34,7 +34,7 @@
 //! 開発経緯・計測値は改良履歴メモを参照。
 
 use crate::presolve::colsingleton::Substitution;
-use crate::sparse::{FaerCsr, SparseAccum, axpy_row, csr_from_rows, csr_is_canonical, csr_rows};
+use crate::sparse::{FaerCsr, SparseAccum, axpy_row_safe, csr_from_rows, csr_is_canonical, csr_rows};
 use crate::params::presolve::{AGG_V2_MAX_CONSECUTIVE_FILLIN_FAILURES, MAX_CONSECUTIVE_FILLIN_FAILURES, MAX_FILLIN, SUBSTITUTION_PIVOT_RATIO, TOL};
 
 /// Aggregator の 1 回の呼び出し結果 (縮小後の問題と、事後復元用の代入列)。
@@ -339,7 +339,7 @@ pub fn eliminate_implied_free_columns_if_any(n: usize, a: &FaerCsr, b: &[f64], c
         for &i2 in &other_a {
             let a_i2j = a_rows[i2].iter().find(|&&(k, _)| k == j).unwrap().1;
             let factor = a_i2j / coeff;
-            a_rows[i2] = axpy_row(&mut accum, &a_rows[i2], &pivot_row, factor, j, TOL);
+            a_rows[i2] = axpy_row_safe(&mut accum, &a_rows[i2], &pivot_row, factor, j, TOL, &lb[..], &ub[..], None);
             // fill-in はピボット行の残り列にしか生じないので、その列の索引に追記。
             for &(k, _) in &terms {
                 a_col_idx[k].push(i2);
@@ -350,7 +350,7 @@ pub fn eliminate_implied_free_columns_if_any(n: usize, a: &FaerCsr, b: &[f64], c
         for &i2 in &other_g {
             let a_i2j = real_rows[i2].iter().find(|&&(k, _)| k == j).unwrap().1;
             let factor = a_i2j / coeff;
-            real_rows[i2] = axpy_row(&mut accum, &real_rows[i2], &pivot_row, factor, j, TOL);
+            real_rows[i2] = axpy_row_safe(&mut accum, &real_rows[i2], &pivot_row, factor, j, TOL, &lb[..], &ub[..], Some(&mut real_rhs[i2]));
             for &(k, _) in &terms {
                 g_col_idx[k].push(i2);
             }
@@ -576,7 +576,7 @@ pub fn eliminate_implied_free_columns_xrow(n: usize, a: &FaerCsr, b: &[f64], c: 
         for &i2 in &other_a {
             let a_i2j = a_rows[i2].iter().find(|&&(k, _)| k == j).unwrap().1;
             let factor = a_i2j / coeff;
-            a_rows[i2] = axpy_row(&mut accum, &a_rows[i2], &pivot_row, factor, j, TOL);
+            a_rows[i2] = axpy_row_safe(&mut accum, &a_rows[i2], &pivot_row, factor, j, TOL, &lb[..], &ub[..], None);
             b[i2] -= factor * rhs_i;
             // 行の内容が変わったので活動量キャッシュを無効化。
             row_activity[i2] = None;
@@ -584,7 +584,7 @@ pub fn eliminate_implied_free_columns_xrow(n: usize, a: &FaerCsr, b: &[f64], c: 
         for &i2 in &other_g {
             let a_i2j = real_rows[i2].iter().find(|&&(k, _)| k == j).unwrap().1;
             let factor = a_i2j / coeff;
-            real_rows[i2] = axpy_row(&mut accum, &real_rows[i2], &pivot_row, factor, j, TOL);
+            real_rows[i2] = axpy_row_safe(&mut accum, &real_rows[i2], &pivot_row, factor, j, TOL, &lb[..], &ub[..], Some(&mut real_rhs[i2]));
             real_rhs[i2] -= factor * rhs_i;
         }
 
@@ -1111,7 +1111,7 @@ pub fn eliminate_implied_free_columns_v2_scaled(n: usize, a: &FaerCsr, b: &[f64]
         let rhs_i = b[row_idx];
         for &i2 in &other_a {
             let factor = coef_of(&a_rows[i2], j) / coeff;
-            a_rows[i2] = axpy_row(&mut accum, &a_rows[i2], &pivot_row, factor, j, TOL);
+            a_rows[i2] = axpy_row_safe(&mut accum, &a_rows[i2], &pivot_row, factor, j, TOL, &lb[..], &ub[..], None);
             b[i2] -= factor * rhs_i;
             // 内容が変わったのでキャッシュを無効化し、新たに現れ得る列の索引へ追記。
             act_a[i2] = None;
@@ -1123,7 +1123,7 @@ pub fn eliminate_implied_free_columns_v2_scaled(n: usize, a: &FaerCsr, b: &[f64]
         }
         for &i2 in &other_g {
             let factor = coef_of(&real_rows[i2], j) / coeff;
-            real_rows[i2] = axpy_row(&mut accum, &real_rows[i2], &pivot_row, factor, j, TOL);
+            real_rows[i2] = axpy_row_safe(&mut accum, &real_rows[i2], &pivot_row, factor, j, TOL, &lb[..], &ub[..], Some(&mut real_rhs[i2]));
             real_rhs[i2] -= factor * rhs_i;
             act_g[i2] = None;
             for &(k, _) in &terms {

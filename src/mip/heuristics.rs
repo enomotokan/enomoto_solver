@@ -323,7 +323,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     self.lp.set_basis_cols(b, Some(xb));
                 }
                 let it0 = self.lp.total_iterations();
-                let lim = (2 * self.avg_node_iters()).max(1000);
+                let lim = (2 * self.avg_node_iters()).max(1000).max(self.rr_lp_iter_min);
                 let st = self.lp.solve(&self.limits_k(lim, 2));
                 self.heur_iters += self.lp.total_iterations() - it0;
                 if st == LpStatus::Optimal {
