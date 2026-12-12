@@ -375,3 +375,16 @@ chromaticindex1024-7 の内訳 (`*` は上限):
 - bnatt400 の差は、既定の種 2 の 11.3 秒 (外れ値) による。bnatt500・noswot は差なし。
 - 結論: どの腕も標的 (chromaticindex1024-7) を良くしないので、試作のまま残す (既定は切)。P58・lcgproof・fuzz の比べはしていない。
   4T の chromaticindex1024-7 の種 3 が既定でも上限になるのは、休みではなく LCG の探索そのものの揺れ (8100 衝突で閉じない)。
+
+### 7.10 PRELCG の `A` から `H` を外す形を既定に (2026-12-12、HEAD5 の依頼・利用者の判断)
+
+7.8.2 の比べと、それを広げた analysis/noh_20261212 (HeYZ: P58+lcgproof 1T 0.986・4T 0.999 で中立、名指しの 4 問 1T 0.820・4T 0.706) から、
+`A` が `H` を含まない形を既定にした (src/mip/prelcg.rs の `implied_by_a`。`ENOMOTO_MIP_PRELCG=APQJUKH` で前の形)。
+診断の口 `ENOMOTO_MIP_PRELCG_NOH` は片付け、[hcmp.py](hcmp.py) の腕を `H` = `ENOMOTO_MIP_PRELCG=APQJUKH`、`noH` = 既定に書き換えた。
+
+- cargo test 523 通過。check_default は 6 問とも基準と一致 (基準は取り直さない)。
+- fuzz の一式 (fuzz.sh、`T="1 4"`、11 種): 1T・4T ともどれも bad 0 (tiny の REFBAD 1 は前と同じ HiGHS の誤り)。
+- P58 1T 種 1・60 秒の 2 回 (analysis/noh_20261212/det.py): 2 回とも解けた 43 問はノード数・目的値・下界が全部一致。食い違った 15 問は
+  どれも時間切れで止まる回 (ns1116954・gen-ip002・gen-ip054・mas74・neos5・misc07・30n20b8・assign1-5-8・blp-ar98・ran14x18-disj-8・
+  supportcase26・bppc4-08・cvs16r128-89・neos-1456979 は 2 回とも時間切れでノード数だけ違う。qiu は 59.6 秒で解けた回と 60 秒の上限の回)。
+- worse_primal の 1T・4T の残り (t1f・t4d〜t4f) は、この既定の先端で回し直す。
