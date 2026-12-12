@@ -25,6 +25,9 @@ for th in ("t1", "t4"):
     CFGS[f"def2_{th}"] = dict(BASE)
     CFGS[f"r_{th}"] = dict(BASE, ENOMOTO_MIP_LCGPRIMAL="r")
     CFGS[f"pcr_{th}"] = dict(BASE, ENOMOTO_MIP_LCGPRIMAL="pcr")
+    CFGS[f"ro_{th}"] = dict(BASE, ENOMOTO_MIP_LCGPRIMAL="ro")
+    CFGS[f"ra_{th}"] = dict(BASE, ENOMOTO_MIP_LCGPRIMAL="ra")
+    CFGS[f"rao_{th}"] = dict(BASE, ENOMOTO_MIP_LCGPRIMAL="rao")
 NAME, cfgs, seeds, pset = sys.argv[1], sys.argv[2].split(","), [int(x) for x in sys.argv[3].split(",")], sys.argv[4]
 TL = float(sys.argv[5]) if len(sys.argv) > 5 else 600.0
 if pset == "primalset":
