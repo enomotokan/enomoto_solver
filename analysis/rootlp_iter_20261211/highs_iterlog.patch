@@ -1,0 +1,25 @@
+diff --git a/highs/simplex/HEkkDual.cpp b/highs/simplex/HEkkDual.cpp
+index 49f7c4f..ac3e642 100644
+--- a/highs/simplex/HEkkDual.cpp
++++ b/highs/simplex/HEkkDual.cpp
+@@ -1,3 +1,4 @@
++#include <cstdlib>
+ /* * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * */
+ /*                                                                       */
+ /*    This file is part of the HiGHS linear optimization suite           */
+@@ -1272,6 +1273,15 @@ void HEkkDual::iterate() {
+   //  ekk_instance_.info_.pivot_.push_back(alpha_row);
+   //  ekk_instance_.info_.index_chosen_.push_back(row_out);
+ 
++  // 調べ用 (enomoto_solver analysis/rootlp_iter_20261211 の 14 節): 反復ごとに 行・出る変数・入る変数・a_q の非零・フリップの数・BFRT の結果の非零・双対の歩み・主の歩み
++  {
++    static const bool hiter = getenv("HIGHS_ITERLOG") != nullptr;
++    static const HighsInt hiter_max = getenv("HIGHS_ITERLOG") ? atoi(getenv("HIGHS_ITERLOG")) : 0;
++    if (hiter && (hiter_max <= 0 || ekk_instance_.iteration_count_ < hiter_max))
++      fprintf(stderr, "HITER it=%d r=%d out=%d in=%d aq=%d flips=%d bfrt=%d td=%.6e tp=%.6e obj=%.10e\n",
++              (int)ekk_instance_.iteration_count_, (int)row_out, (int)variable_out, (int)variable_in, (int)col_aq.count,
++              (int)dualRow.workCount, (int)col_BFRT.count, theta_dual, theta_primal, ekk_instance_.info_.updated_dual_objective_value);
++  }
+   // Update the basis representation
+   analysis->simplexTimerStart(IteratePivotsClock);
+   updatePivots();
