@@ -1678,6 +1678,9 @@ pub(super) struct Solver<'a, L: MipLp> {
     pub(super) submip_lpface_fb: Option<(usize, f64)>,
     /// 最初の根の LP の反復数 (丸め系のヒューリスティクスの連続部分の LP の反復上限に使う)
     pub(super) root_lp_iters: u64,
+    /// 試作 `ENOMOTO_MIP_CENTRALRND` の `l` ([`super::heur_ipm::centralrnd`]): 0 でなければ、丸めの連続部分の LP の反復上限をこれ以上にする
+    /// (内点からの丸めの間だけ立てる)
+    pub(super) rr_lp_iter_min: u64,
     /// 試作 `ENOMOTO_MIP_ROOTSB` の `f` で木の予算に数えなかった強分岐の反復
     pub(super) rootsb_iters: u64,
     /// 試作 `ENOMOTO_MIP_RELPS` の数え (analysis/relps_20261127): [強分枝をした選び, そのうち強分枝していない信頼できない列を選んだ数,
@@ -8956,6 +8959,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         submip_same_obj: false,
         submip_lpface_fb: None,
         root_lp_iters: 0,
+        rr_lp_iter_min: 0,
         rootsb_iters: 0,
         relps_stats: [0; 4],
         rootsb_used: 0,
