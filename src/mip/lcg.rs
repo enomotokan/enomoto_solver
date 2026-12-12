@@ -1227,6 +1227,16 @@ impl Engine {
         Some(knuth_dives(p, d, self.base, &self.pool, obj, u, knuth_k()))
     }
 
+    /// 試作 `ENOMOTO_MIP_PRBSIMPLE=文字` (既定では使わない。analysis/worse_slow_20261212、利用者の案「各 0-1 列を 0 と 1 に固定して LCG の伝播を
+    /// 回すだけで十分では」): `probe_full` の探りから部品を外す。
+    /// - `f`: 片側の伝播の 2 段目 (連続列の細かい締めを固定点まで) を回さない (neos-1122047 では探りの秒の 9 割がここ)
+    /// - `c`: 連続列の変化を記録しない (両側に共通の連続列の境界・連続列への片側の含意を出さない)
+    /// - `n`: 探りの中の短い 0-1 行の列挙をしない
+    /// `fcn` で「0-1 の固定・一般整数の締め・0-1 どうしの組と同値だけ」の簡素な形
+    pub fn probe_simple(c: char) -> bool {
+        env_str!("ENOMOTO_MIP_PRBSIMPLE").is_some_and(|v| v.contains(c))
+    }
+
     pub fn probe_sweep(&mut self, p: &MipProblem, mut logic: Option<&mut LogicView>, cols: &[usize], budget_ticks: f64, out: &mut ProbeOut) -> usize {
         if self.closed || self.d.is_none() {
             return 0;
@@ -1295,7 +1305,7 @@ impl Engine {
                     return Some(false);
                 }
                 if d.stack_len() == s0 {
-                    if full && side && !fine {
+                    if full && side && !fine && !Self::probe_simple('f') {
                         fine = true;
                         fine_at.set(Some(std::time::Instant::now()));
                         w_fine = (d.debug_work(), d.debug_work() - w_start);
@@ -1387,7 +1397,7 @@ impl Engine {
         // `probe_enum`: 短い 0-1 行の列挙 (写しの定義域で回し、どの解でも成り立つ境界は長さ 1 の衝突 (連続列は共通の境界)、
         // どの解にも現れない文字の組は含意の表、どの解でも同じ・逆の列の組は同値として、探索役に入れる)
         let enum_t0 = std::time::Instant::now();
-        if self.probe_full && std::mem::take(&mut self.probe_enum) {
+        if self.probe_full && std::mem::take(&mut self.probe_enum) && !Self::probe_simple('n') {
             let bin0: Vec<bool> = (0..p.n).map(|j| p.is_int[j] && d.lo[j] == 0.0 && d.up[j] == 1.0).collect();
             let (mut eq, mut ed) = (Vec::new(), Vec::new());
             let mut d2 = d.clone();
@@ -1490,7 +1500,7 @@ impl Engine {
                     Some(true) => {
                         // 変わった列を 1 回ずつ (印の配列で重複を除く。普通のプロービングの密な配列と同じ形)
                         stamp += 1;
-                        let full = self.probe_full;
+                        let full = self.probe_full && !Self::probe_simple('c');
                         let mut ch: Vec<(usize, f64, f64)> = Vec::new();
                         for (k, _, _) in d.changes_since(mark) {
                             if k != j && (full || p.is_int[k]) && marks[k] != stamp {
@@ -3286,6 +3296,12 @@ impl Engine {
                 // 決定の否定を溜めに入れるのは、衝突の節・木に渡す節と同じ長さの上限 (`prm.max_len`) まで ([`leaf_len_cap`])。
                 // 越える節は今の枝の理由 (`table`) にだけ使う
                 let keep = |c: &[Lit]| c.len() <= prm.max_len || !leaf_len_cap();
+                // 葉の仕事 (葉の点の組み立て = 列の数、決定の否定の組み立て = 長さ) を、LCG の 1 回の用意と同じ種類で手間に数える。
+                // 溜めに入れていたころは足した文字が手間 (`add`) に数えられていたが、入れない葉は手間に数えられず、根の LP と並べて回す LCG が
+                // 予算の中で葉を回り続けて止まらなかった (app1-2 1T の根の LP 1.5 秒 → 132 秒、analysis/notsolved4t_20261212 の 6 節)
+                if leaf_len_cap() {
+                    crate::ticks::lcg_count(5, (p.n + c.len()) as u64);
+                }
                 if sym_lex {
                     if keep(&c) {
                         spool.add(&c, false);

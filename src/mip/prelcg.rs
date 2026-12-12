@@ -2690,8 +2690,12 @@ pub(crate) fn lcg_probe(p0: &MipProblem, time_cut: Option<f64>, allow_reuse: boo
     // LCG のプロービングの手: 0-1 列を非零の多い順 (普通のプロービングと同じ) に、新しい長さ 1 の衝突が出なくなるまで
     let t0 = std::time::Instant::now();
     let tk0 = crate::ticks::total();
-    let mut dom = Domain::new(p0);
-    let root_ok = dom.propagate(p0);
+    // 試作 `ENOMOTO_MIP_PROPROW` の `p` ([`super::proprow`]): 伝播専用の行 (等式と組み合わせて列が消える行) を足した問題で伝播・プロービングする。
+    // 列は同じなので、結果 (固定・組・含意・境界) はそのまま元の問題に当てられる
+    let aug = if super::proprow::has('p') || super::proprow::has('s') { super::proprow::augmented(p0, verbose, tag) } else { None };
+    let pa: &MipProblem = aug.as_ref().unwrap_or(p0);
+    let mut dom = Domain::new(pa);
+    let root_ok = dom.propagate(pa);
     let phase: Vec<f64> = (0..n).map(|j| if p0.col_lo[j].is_finite() { p0.col_lo[j] } else if p0.col_up[j].is_finite() { p0.col_up[j] } else { 0.0 }).collect();
     // 候補: 始めの伝播の後に 0-1 の整数列 (普通のプロービングと同じ。一般整数の列も伝播で [0, 1] になれば試す)
     let mut cols: Vec<usize> = (0..n).filter(|&j| p0.is_int[j] && dom.lo[j] == 0.0 && dom.up[j] == 1.0).collect();
@@ -2731,12 +2735,12 @@ pub(crate) fn lcg_probe(p0: &MipProblem, time_cut: Option<f64>, allow_reuse: boo
         }
     } else if root_ok {
         let te = std::time::Instant::now();
-        let mut eng = Engine::new(p0, &dom, phase, true);
+        let mut eng = Engine::new(pa, &dom, phase, true);
         eng.set_dup_who(2);
         // 段 2 の形 (`ENOMOTO_MIP_PRBCMP_FULL=0` で段 1 の形。置き換え (`P`) では常に段 2 の形)
         eng.probe_full = time_cut.is_none() || env_str!("ENOMOTO_MIP_PRBCMP_FULL").is_none_or(|v| v != "0");
         if eng.probe_full {
-            eng.add_conflict_pairs(p0, &p0.conflict_edges);
+            eng.add_conflict_pairs(pa, &p0.conflict_edges);
         }
         // 置き換え (`P`) の列挙には、前処理の LCG が学んだ節も当てる (親の依頼 2026-12-09 の (A))
         if time_cut.is_none() {
@@ -2767,7 +2771,7 @@ pub(crate) fn lcg_probe(p0: &MipProblem, time_cut: Option<f64>, allow_reuse: boo
             // 巡ごとに 1 回、短い 0-1 行の列挙も回す (普通のプロービングも 1 回ごとに列挙の前処理を回す)
             eng.probe_enum = eng.probe_full && enum_on;
             for ch in cols.chunks(256) {
-                k += eng.probe_sweep(p0, None, ch, f64::INFINITY, &mut out);
+                k += eng.probe_sweep(pa, None, ch, f64::INFINITY, &mut out);
                 if out.infeasible || time_cut.is_some_and(|t| t0.elapsed().as_secs_f64() > t) || (time_cut.is_none() && super::presolve_stop()) {
                     cut = !out.infeasible;
                     break;
@@ -2848,8 +2852,8 @@ pub(crate) fn lcg_probe(p0: &MipProblem, time_cut: Option<f64>, allow_reuse: boo
     }
     // 長さ 1 の衝突を当てた後の行の伝播の波及も入れる (普通のプロービングも固定の後に伝播する)
     if root_ok && !out.infeasible && !(out.units.is_empty() && out.cont.is_empty()) {
-        let mut d2 = Domain::new(&MipProblem { col_lo: slo.clone(), col_up: sup.clone(), ..p0.clone() });
-        if d2.propagate(p0) {
+        let mut d2 = Domain::new(&MipProblem { col_lo: slo.clone(), col_up: sup.clone(), ..pa.clone() });
+        if d2.propagate(pa) {
             slo.clone_from(&d2.lo);
             sup.clone_from(&d2.up);
         } else {
