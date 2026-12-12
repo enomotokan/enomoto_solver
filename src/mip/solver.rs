@@ -2629,6 +2629,9 @@ pub(super) struct Solver<'a, L: MipLp> {
     pub(super) pool_start: Vec<u32>,
     /// 診断用: [`Self::add_to_pool`] で非零数の上限を見ない (`ENOMOTO_MIP_ORACLE_CUTS` を入れる間だけ真)
     pub(super) pool_nocap: bool,
+    /// 試作 `ENOMOTO_MIP_LIFTSPP=c` ([`super::liftspp::cut_mode`]): 求解の始めにカットプールへ入れた持ち上げた行の番号 (根の切除のループが
+    /// 毎ラウンド、LP 解が破るものを候補に足す)
+    pub(super) lift_pool: Vec<usize>,
     /// 求解の開始時 (根の伝播の後) に固定されていた整数列の数 (再スタートの判定用)。
     pub(super) root_fixed0: usize,
     /// ノードでのダイビングの LP 反復数・呼び出し回数・解を見つけた回数。
@@ -9535,6 +9538,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         pool_val: Vec::new(),
         pool_start: vec![0],
         pool_nocap: false,
+        lift_pool: Vec::new(),
         root_fixed0: 0,
         dive_iters: 0,
         dive_calls: 0,
@@ -16628,6 +16632,26 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         // 段 0b ([`super::knowscope`]): `RESTART_LITS` と同じく、サブ MIP は再スタートのカットを取らない (同じスレッドの外側の再スタートが
         // 置いた持ち越しを、打ち切り値の違うサブ MIP が読まないように。`ENOMOTO_MIP_KNOWGUARD=0` で前の形)
+        // 試作 `ENOMOTO_MIP_LIFTSPP=c`: 前処理の中で作って前処理の後の列に写した持ち上げた行をカットプールへ入れる (LP には入れない)
+        if let Some(cuts) = if self.params.submip { None } else { super::liftspp::POOL.with(|s| s.borrow_mut().take()) } {
+            let (imp, noc) = (self.importing, self.pool_nocap);
+            // 大域的に正しい行なので、ほかのスレッドへの受け渡しの経路には乗せず (各スレッドは根の写しで持つ)、プールの非零の上限も見ない
+            self.importing = true;
+            self.pool_nocap = true;
+            for (c, r) in &cuts {
+                if c.iter().all(|&(j, _)| j < self.p.n) {
+                    let n0 = self.cut_pool.len();
+                    self.add_to_pool(c, *r);
+                    if self.cut_pool.len() > n0 {
+                        self.lift_pool.push(n0);
+                    }
+                }
+            }
+            (self.importing, self.pool_nocap) = (imp, noc);
+            if self.params.verbose {
+                eprintln!("MIP: LIFTSPP c: {} of {} lifted rows put in the cut pool", self.lift_pool.len(), cuts.len());
+            }
+        }
         if let Some(cuts) = if self.params.submip && knowscope::guard_on() { None } else { super::RESTART_CUTS.with(|s| s.borrow_mut().take()) } {
             let n0 = self.cut_pool.len();
             for (c, r) in &cuts {
