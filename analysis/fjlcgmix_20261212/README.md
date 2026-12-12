@@ -53,3 +53,13 @@
 
 - `l` の 1T・4T で fuzz の一式 (対称 2 本・rcbig・comboharm の 7 本 (fuzz_objint 2 本を含む)・cargo test) が誤答 0、cargo test 523 本が通った。
 - check_default は全部一致 (既定の道筋は基準と同じ)。
+
+## 6. 計測 (4T、種 1、600 秒) の途中まで
+
+- s0 (FPUQ、583d3491b、7ba8eda1c): 38 行、crash 0、最適値の食い違い・実行不能の取り違えなし、600 秒前の time_limit なし。
+  両腕最適 16 問。time_limit 3 問: bppc4-08 (53 / 52)、neos-3555904-turama (−34.7 / −41.4)、satellites2-60-fs (def −16 / l −10、l が悪い。
+  l の LCG は 3 本とも解 0、calls 15〜17、約 17 秒)。遅くなった: neos-911970 24.2 → 102.7 秒、wachplan 109 → 169、mc11 17.9 → 26.0、
+  neos-1456979 250 → 282。速くなった: 10teams 4.7 → 3.4、drayage 1.7 → 0.8。
+- s1 (HeYZ、b6efc709c、78da1f0e3): 38 行、crash 0、食い違いなし。時間の幾何平均 l/def 1.016。gen-ip002 は l だけ最適 (393.5 秒)。
+  roi5alpha10n8 (両方上限) −39.06 → −45.99 (l が良い)。l が遅い: 30n20b8 11.8 → 21.6 秒、timtab1 16.9 → 25.0 秒。
+- s2 (GtSC)・s3 (GMaZ) は計測中。
