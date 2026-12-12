@@ -13530,6 +13530,20 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
   LCGPRIMAL の pcr・r・b の 1T・4T) でどれも誤答 0、cargo test 528 本。core の役 (試作) は「閉じた」の旗にも同じ守り。
   P58 1T の決定性と時間は analysis/lcgprimal_20261211 の 15 節。
 
+## 2026-12-12: プロービングの前の疎化を既定にし、前処理の最後の疎化を片付ける (`ENOMOTO_MIP_PROPROW` の既定を `s` に、`=0`・`off` で切。`ENOMOTO_MIP_SPARSIFY_LATE` は削除。HEAD5 の依頼・利用者の方針「中立なら入れる・要らない機構は消す」)
+
+- `s` (src/mip/proprow.rs、analysis/worse_dual_20261211 の 12 節): PRELCG P のプロービングの前に疎化の候補を探し、(a) 行の非零が減る組み合わせ
+  (行ごとの基準、f ≥ 0.6 の閾値なし) で行を書き換え、1 列以下に縮んだ行は列の境界にして落とす。(b) 連続列が減るだけの組み合わせは伝播専用の行として
+  その回のプロービングに渡す。
+- 比べ (analysis/proprow_20261212): P58 1T 0.995 [0.984, 1.008]・4T 0.993 [0.968, 1.014]、M 4T 600 秒 0.967 [0.897, 1.043]、答えの食い違い 0。
+  app1-2 の根の LP −263.7 → −230.2 (HiGHS −233.6)。
+- 前処理の最後の疎化 (2026-11-18 から、f ≥ 0.6 の閾値つき) は `s` の後ではどの問題でも 0 行だったので消した (`VBCLQ_E_OPT`・`represolve_cost` も)。
+  `PROPROW=0` は「疎化なし」で、前の既定に env で戻す口はない。
+- 合わせて、1T の決定性: 内点法の丸めを飛ばす判定の根の LP の秒を、1 スレッドの手間の時計では手間で数える (src/mip/heur_ipm.rs、physiciansched6-2 の最初の解のずれ)。
+- 確かめ: fuzz 一式 1T・4T・symrestart bad 0、疎化を狙った新しい fuzz (fuzz_sparsify) で s と `=0` の誤答は同じ (前からある誤りは HsTC が直している)、
+  check_default は qnet1 24 → 16 (最後の疎化を消したため、理由は check_default.py に記録) で基準を取り直した、P58 1T の 2 回で両方解けた 41 問はすべて同じ、
+  cargo test は push_checked で通した。
+
 ## 2026-12-12: LCG の間の基底の分解の組み立てを木と同じ重みで数える (`ENOMOTO_MIP_LCGLUB`、既定で入、`=0`・`off` で前の形)。根の LP の中の LCG の 1 回の上限を 1T では手間の残りから (HEAD5 の依頼)
 
 - satellites2-40 1T では、LCGBANK の LCG の葉の LP (実行不能を 1〜3 反復で示す) が、1 回ごとに基底を分解し直していた。
@@ -13538,3 +13552,19 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
 - 根の LP の中の LCG (`with_root_lp_lcg`) の 1 回の上限は壁時計の残りで決まっていたので、DET1T `k` の 1 スレッドでは手間で数えた残りにする (30n20b8 の LCGBANK と同じ直し)。
 - 確かめ: cargo test 528、check_default 一致、fuzz 1T・4T bad 0、P58 1T の決定性 (一致 41、食い違いは時間切れの回だけ)、
   P58 + lcgproof 69 問の時間比 (前の形 / 直した形) 1T 1.012・4T 1.065。analysis/sat40lcg_20261212
+
+## 2026-12-12: ほとんど平行な行の誤答 3 つと前処理のかけ直しの落ちを直す (正しさの直し。既定の道を含む。HEAD5 の依頼、H7if の fuzz_sparsify から)
+
+- 見つけた経緯: H7if の `analysis/proprow_20261212/fuzz_sparsify.py` (等式の倍に 1e-7〜1e-10 のずれを足した行)。食い違いの多くは
+  HiGHS (許容 1e-6) が行を許容の内側で破る解を返すためで、判定を HiGHS 1e-9・SCIP 1e-9 で解き直す形にした。残った本当の誤りは 0.2.1 からある。
+- 種 639・1308 (不能と誤る): 代入消去 (aggregator・freevar の `axpy_row`) が打ち消しで残った |v| <= 1e-9 の係数を右辺を変えずに捨て、
+  その行の伝播が別の微小係数の列の境界を締めすぎた。直し (`sparse::axpy_row_safe`): 不等式行で境界が有限の列の項を捨てるとき、寄与の幅が
+  1e-12 を超えれば右辺を安全側に緩める。等式行・無限の境界は従来どおり捨てる (残すと等式の伝播が打ち消しの残りを微小係数で割り、種 855 を不能と誤った)。
+- 種 966 (不能と誤る): 代入で 3.3e-8 に打ち消し合った係数で割った境界が、丸めを広げて 7.6e-9 交差した。直し: 境界の交差を実行不能とみなす
+  閾値 `propagate::crossing_tol` の係数を 1e-9 から 1e-7 (相対、`ENOMOTO_T_PRESOLVE_CROSS_EPS`) に。閾値以内の交差は 1 点に揃える。
+- 種 894 (`PROPROW=0`、SIGSEGV): 締め付けでのかけ直し (`PRR_TIGHT`) が再帰で、小さい問題では打ち切り (0.0008 × 列数) が効かず、
+  連続列の上限を毎周 0.03% ずつ締める周を 339 周重ねてスタックを溢れた。直し: `represolve_tight_loop` で繰り返しに回し、周の成果
+  (`prr_tight_gain`: 直前の周の入口から `FIXPOINT_RELTOL` で有意に締まった境界・減った行と非零) が 0 か前処理の期限でやめる。回数の上限は置かない。
+- 前の形に戻す口: `ENOMOTO_PRESOLVE_NEARPAR=0` と `ENOMOTO_T_PRESOLVE_CROSS_EPS=1e-9` (比べの腕 `NP0`)。
+- 確かめ (analysis/nearpar_20261212): cargo test 530 本。check_default は全部一致。istanbul-no-cutoff 1T の前処理の結果は直す前と同じ。
+  fuzz の一式 1T・4T は smallcoef 以外 bad 0。fuzz_sparsify 種 0〜999 (1 問ずつ) は bad 0・落ち 0。P58 1T の時間比は README。
