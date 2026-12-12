@@ -29,6 +29,11 @@ _INV = [  # (担当, 問題)。1 問に担当が 2 つあれば両方を出す
                             "ic97_potential", "neos-5107597-kakapo",  # 12-11 20:03
                             "graphdraw-domain", "neos-3024952-loue", "neos-3656078-kumeu", "traininstance2"]),  # 12-11 22:03 (graphdraw-domain は 0.2.1 からの後退として優先)
 ]
+_INV += [  # 12-12 00:08 (HEAD5)
+    ("Gzxc (解の側)", ["trento1", "brazil3", "csched007"]),
+    ("FcsJ (下界・証明の側)", ["nexp-150-20-8-5", "sct2", "csched007", "brazil3", "neos-4954672-berkel", "milo-v12-6-r2-40-1"]),
+    ("Gzxc (LCG の時間、手間の数え漏れの直しの確かめ)", ["ex10", "qap10"]),
+]
 INVESTIGATING = {}
 for who, ps in _INV:
     for q in ps: INVESTIGATING[q] = INVESTIGATING[q] + "・" + who if q in INVESTIGATING else who
