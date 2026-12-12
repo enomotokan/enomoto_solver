@@ -1,5 +1,5 @@
 """LCGPRIMAL の計測: python run.py 名前 腕,... 種,... 問題の組 [秒]。
-問題の組は primalset (analysis/primalset_20261211/problems.json の 56 問)・shard0〜shard3 (その 4 分け、shards_primalset.json)・p58 (analysis/scipslow_20261119/shards_P.json の 58 問) か、問題名を , で並べたもの。
+問題の組は primalset (analysis/primalset_20261211/problems.json の 56 問)・shard0〜shard3 (その 4 分け、shards_primalset.json)・p58 (analysis/scipslow_20261119/shards_P.json の 58 問)・lcgproof (analysis/lcgproof_20261207 の 19 問) か、問題名を , で並べたもの。
 腕の名前の末尾 _t1 / _t4 でスレッド数を決める (cfg は下の CFGS)。秒は既定 600。res_<名前>.jsonl に足し、途中から再開できる。ソルバーは同時に 1 つ。
 blocklns_20261211/run.py の写し: OPENBLAS_NUM_THREADS=1、暫定解の履歴を result.trace (rel240c・primalset と同じ形)、
 stderr の "LCGPRIMAL"・"RUINLM" を含む行 (最後の 6 行) を "lcgp" に、暫定解の出どころの札ごとの数を result.incsrc に残す
@@ -47,6 +47,9 @@ elif pset.startswith("shard"):
     probs = json.loads((D / "shards_primalset.json").read_text())["shards"][int(pset[5:])]
 elif pset.startswith("gap"):
     probs = json.loads((D / "shards_gapset.json").read_text())["shards"][int(pset[3:])]
+elif pset == "lcgproof":
+    # analysis/lcgproof_20261207 の 19 問 (LCG の証明役の計測の組。種 1,2・300 秒で回した)
+    probs = sorted({x[0] for sh in json.loads((WT / "analysis/lcgproof_20261207/shards.json").read_text())["shards"] for x in sh})
 elif pset == "p58":
     probs = sorted({x[0] for s in json.loads((WT / "analysis/scipslow_20261119/shards_P.json").read_text())["shards"] for x in s})
 else:
