@@ -13503,3 +13503,18 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
   (どちらも `ticks::work_clock`) で比べる。4T は今のまま。
 - 確かめ: eil33-2 1T 4 回とも 6305 ノード。P58 1T 2 回で両方解けた 41 問はすべて同じ。P58 1T の時間比 1.001 [0.991, 1.009] (前の形と比べ)。
   check_default 全部一致。fuzz 一式 1T・4T bad 0。cargo test は push_checked で通した。
+
+## 2026-12-12: tainted な LCG の探索役の「閉じた」と核を捨てる (正しさの直し。既定の道を含む。HEAD5 経由の利用者の方針)
+
+- 見つけた経緯: 試作 `ENOMOTO_MIP_GAPALLOC=1` の 1T の fuzz_objint で誤答 1 件 (種 925: 正しい 12.0 に対し 12.029 を最適として閉じた)。
+- 原因: LCG の探索役 (`lcg::Engine`) は、確かめられない葉の枝を諦めたとき・仮定つきの回の葉を外したときに、ノードの中だけで正しい節を
+  溜めに足し、tainted になる (作り直すまで続く)。探索役が「閉じた」(`End::Closed`) を返すときは、その呼び出しの中の確かめられない葉の数しか
+  見ないので、前の呼び出しで足した節に頼って誤って閉じうる。4T の 1 か所 (solver.rs の LCGNODE 系) と前処理の LCG は `is_tainted` で守って
+  いたが、1T の取り分の LCG (`hybrid_lcg_run_tk`)・4T の LCG の専用スレッド・根の LP の合間の LCG・試作 LCGSYM/LCGFJ の入口は守っていなかった。
+  仮定つきの回 (試作 `LCGPRIMAL` の腕 2〜4) が同じ探索役を使うと、その後の普通の探索が閉じた。
+- 直し: 上の 4 か所で、探索役が tainted なら「閉じた」を捨てる (予算切れとして扱う)。core の役 (試作 `ENOMOTO_MIP_CORE`) も tainted なら核を
+  使わない (`lcgprimal::untaint`)。仮定つきの回の核は前から `untaint` で守っている。
+- 前の形に戻す口: `ENOMOTO_MIP_TAINTGUARD=0` (診断用、直す前と後の時間を同じ版で比べる)。
+- 確かめ: check_default は全部一致 (基準の問題の道筋は変わらない)。fuzz の一式 1T・4T (fuzz_objint を 3000 問足す)、試作の形 (GAPALLOC・
+  LCGPRIMAL の pcr・r・b の 1T・4T) でどれも誤答 0、cargo test 528 本。core の役 (試作) は「閉じた」の旗にも同じ守り。
+  P58 1T の決定性と時間は analysis/lcgprimal_20261211 の 15 節。
