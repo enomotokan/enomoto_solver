@@ -3768,6 +3768,8 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
         };
         rowsym::front(p, if presolve_work() { tc * presolve_work_safe() } else { tc }, caps);
     }
+    // 試作 `ENOMOTO_MIP_LIFTSPP=c`: 前の求解などの残りを捨ててから前処理を回す
+    let _ = liftspp::take_raw();
     let presolved = if use_presolve {
         // 試作 `ENOMOTO_MIP_FMELIM` は外側の最初の解きの最初の前処理の呼び出しだけで回す (再スタートでは回さない、analysis/fmelim_20261211 の 6 節)
         crate::presolve::set_fmelim_allowed(outer_first(&params));
@@ -3782,9 +3784,19 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
     };
     // 試作 `ENOMOTO_MIP_PRECHAIN` の `L` ([`prechain::presolve_retry`]): 前処理の LP による固定が打ち切り値で問題を絞り、前処理が実行不能で
     // 終わったか、打ち切り値を出した暫定解が前処理の後の問題で実行可能でなければ、打ち切り値を使わずに前処理をやり直す
+    // 試作 `ENOMOTO_MIP_LIFTSPP=c` の持ち上げた行は、使う前処理 (やり直したならやり直しの方) で作ったものだけを取る
+    let mut lift_raw = liftspp::take_raw();
     let presolved = match &presolved {
-        Some(Presolved::Infeasible) if prechain::presolve_retry(None) => presolve_mip(p, params.verbose, pre_submip, lp_probe_secs),
-        Some(Presolved::Reduced { prob, .. }) if prechain::presolve_retry(Some(prob)) => presolve_mip(p, params.verbose, pre_submip, lp_probe_secs),
+        Some(Presolved::Infeasible) if prechain::presolve_retry(None) => {
+            let r = presolve_mip(p, params.verbose, pre_submip, lp_probe_secs);
+            lift_raw = liftspp::take_raw();
+            r
+        }
+        Some(Presolved::Reduced { prob, .. }) if prechain::presolve_retry(Some(prob)) => {
+            let r = presolve_mip(p, params.verbose, pre_submip, lp_probe_secs);
+            lift_raw = liftspp::take_raw();
+            r
+        }
         _ => presolved,
     };
     // PRELCG の印は前処理 (やり直しを含む) の間だけ
@@ -4225,6 +4237,23 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
                 RESTART_MCF.with(|c| *c.borrow_mut() = Some(carry));
             }
         }
+    }
+    // 試作 `ENOMOTO_MIP_LIFTSPP=c`: 前処理の中で溜めた持ち上げた行を、後処理の手順の代入で前処理の後の列へ写す (写せないもの・項が残らない
+    // ものは捨てる)。後の前処理 (DUALEQ のかけ直しなど) が溜めた分は捨てる
+    let _ = liftspp::take_raw();
+    if !lift_raw.is_empty() && !params.submip {
+        let n0 = lift_raw.len();
+        let mapped: Vec<(Vec<(usize, f64)>, f64)> = match &presolved {
+            Some(Presolved::Reduced { prob, scaling, postsolve }) if prob.n == p.n && hnf_subst_map.is_empty() => {
+                lift_raw.iter().filter_map(|(c, r)| map_restart_cut_subst(c, *r, p, prob, postsolve, &scaling.d)).collect()
+            }
+            None => std::mem::take(&mut lift_raw),
+            _ => Vec::new(),
+        };
+        if params.verbose {
+            eprintln!("MIP: LIFTSPP c: {} of {n0} lifted rows mapped to the presolved columns", mapped.len());
+        }
+        liftspp::POOL.with(|s| *s.borrow_mut() = Some(mapped));
     }
     let cuts = RESTART_CUTS.with(|s| s.borrow_mut().take());
     match (&presolved, cuts) {
@@ -12609,7 +12638,13 @@ fn probe(prob: &mut MipProblem, verbose: bool, submip: bool) -> Option<bool> {
         }
         let (r, eq, fx, tg) = prelcg::probe_replace(prob, verbose);
         // 試作 `ENOMOTO_MIP_LIFTSPP` ([`liftspp::lift`]、既定は切): プロービングの含意と集合詰めの行で行を持ち上げ、そろった行を平行な行の併合で 1 本にする
-        if liftspp::on() && r != Some(false) {
+        if liftspp::cut_mode() && r != Some(false) {
+            // 試作 `ENOMOTO_MIP_LIFTSPP=c` ([`liftspp::cut_mode`]): 行は書き換えず、持ち上げた行をカットとして溜める (前処理の後に写して求解のカットプールへ)
+            let k = liftspp::lift_cuts(prob, verbose);
+            if verbose && k > 0 {
+                eprintln!("MIP: LIFTSPP c: {k} lifted rows kept as cuts (the rows are not changed)");
+            }
+        } else if liftspp::on() && r != Some(false) {
             // 試作 `ENOMOTO_MIP_LIFTSPP=lp` ([`liftspp::lp_gate`]): 持ち上げの前後で LP を解き、LP の値が上がらなければ持ち上げを捨てる
             let gate = liftspp::lp_gate().then(|| (prob.rows.clone(), prob.row_lo.clone(), prob.row_up.clone(), prob.cols.clone(), prob.m, prob.nnz));
             let (lr, _) = liftspp::lift(prob, verbose);
