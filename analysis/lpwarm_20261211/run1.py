@@ -21,6 +21,8 @@ CFGS = {
     "nbgdiag": dict(DG, ENOMOTO_MIP_NODELP_BFRT_GROUP="1"),
     # 試作 ENOMOTO_MIP_NODELP_BFRT_GROUP=h (lpwarm_20261211: ノードの LP が重いスレッドだけ gz、入れたら戻さない)
     "nbgh": {"ENOMOTO_MIP_NODELP_BFRT_GROUP": "h"},
+    # 試作 ENOMOTO_MIP_NODELP_BFRT_GROUP=c (段なし: 既定と gz を手間の移動平均で選ぶ)
+    "nbgc": {"ENOMOTO_MIP_NODELP_BFRT_GROUP": "c"},
 }
 for k, v in list(os.environ.items()):
     # 追加の設定: NODELP_CFG_<名前>="K=V,K=V"
@@ -31,6 +33,8 @@ mps = rb.fetch(p, WT / ".miplib_cache")
 env = {k: v for k, v in os.environ.items() if not k.startswith("ENOMOTO_")}
 thr = os.environ.get("RUN1_THREADS", "4")
 env.update(ENOMOTO_MIP_THREADS=thr, **CFGS[cfg])
+if rep > 0:
+    env["ENOMOTO_T_MIP_SEED"] = str(rep)  # rep > 0 は種 (rep 0 は種なし = 既定)
 t0 = time.time()
 (D / "logs").mkdir(exist_ok=True)
 try:
