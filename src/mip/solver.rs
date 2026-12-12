@@ -1941,6 +1941,11 @@ pub(super) struct Solver<'a, L: MipLp> {
     /// `GAPALLOC` の `b` (14 節の (b)): 木・LCG・RUINLM・大近傍探索・改善の役の LCG の時分けを、木の残りの重みの減り ÷ 手間で決める。
     /// (配分, 今の切れ (腕, 始めの手間, 始めの開いたノードの重み, 始めの打ち切り値, 始めに暫定解があったか), 大近傍探索を選んだ, 木の切れの初めの長さ)
     gab: Option<Box<(super::gapalloc::ShareAlloc, Option<(usize, f64, f64, f64, bool)>, bool, f64)>>,
+    /// `GAPALLOC` の `b`: 腕ごとの直前の 1 回の手間と、前に [`Self::gap_tick_b`] を呼んだ時の手間 (木の 1 ノードの手間)
+    gab_last: [f64; 5],
+    gab_prev_tk: Option<f64>,
+    /// `GAPALLOC` の `b`: 大近傍探索の腕を選んだ時の 1 回の長さ (手間)
+    gab_lns_budget: f64,
     /// 前回の LCG の腕の 1 回の終わりの、LCG の節が木で効いた回数 ([`Solver::lcg_tree_uses`]) と、その 1 回が外れで当たりに直せるか
     hy_lcg_use: u64,
     hy_lcg_flip: bool,
@@ -9077,6 +9082,9 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         ga_lcg: None,
         ga_lns: None,
         gab: None,
+        gab_last: [0.0; 5],
+        gab_prev_tk: None,
+        gab_lns_budget: 0.0,
         hy_lcg_use: 0,
         hy_lcg_flip: false,
         hy_gsig0: (0, 0, 0.0),
@@ -22645,7 +22653,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     // 試作 `ENOMOTO_MIP_GAPALLOC` の段 1: 大近傍探索は配分が選んだときだけ 1 回 (1 回の上限は木の切れと同じ手間)
                     let ga_on = self.ga_active();
                     let ga_lns = ga_on && (self.ga.as_ref().is_some_and(|g| g.lns_grant) || self.gab.as_ref().is_some_and(|g| g.2));
-                    let ga_slice = if let Some(g) = self.gab.as_ref() { self.gab_slice(g) } else { self.ga.as_ref().map_or(0.0, |g| g.slice()) };
+                    let ga_slice = if self.gab.is_some() { self.gab_lns_budget } else { self.ga.as_ref().map_or(0.0, |g| g.slice()) };
                     let lns_avail_tk = if ga_lns { 0.5 * ga_slice } else { lns_avail_tk };
                     let lns_avail = if ga_lns { 0.5 * ga_slice * 1e-9 } else { lns_avail };
                     if heur_ok && node.depth > 0 && self.incumbent.is_some() && if ga_on { ga_lns } else { (plunge_depth == 0 || robust_stall('l')) && self.nodes >= self.last_rins + lns_freq && lns_ok } {
@@ -27727,6 +27735,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
     fn gap_tick_b(&mut self, depth: usize) -> bool {
         use super::gapalloc::ShareAlloc;
         let tk = crate::ticks::total();
+        // 木の 1 ノードの手間 (前の呼び出しからの手間。腕の最初の 1 回の長さ = 自然な単位)
+        let node_tk = self.gab_prev_tk.map_or(1.0, |p| (tk - p).max(1.0));
+        self.gab_prev_tk = Some(tk);
         let w_now = self.lcg_open_weight(depth);
         if self.gab.is_none() {
             let pre = (self.tprof.tree_start_tk.max(self.ticks0) - self.ticks0).max(1.0);
@@ -27741,13 +27752,31 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let closed = self.dom.root_dead;
             let r = if k == 0 { (w0 - w_now).max(0.0) + self.share_reward(lim0, had, closed) } else { self.share_reward(lim0, had, closed) };
             g.0.note(k, r, tk - t0);
+            if k == 3 {
+                self.gab_last[3] = (tk - t0).max(1.0);
+            }
             g.1 = None;
         }
         let has_inc = self.incumbent.is_some();
         let k = g.0.pick(&[true, true, has_inc, has_inc, has_inc], w_now);
         let lim0 = self.prune_limit();
         g.1 = Some((k, tk, w_now, lim0, has_inc));
-        let slice = self.gab_slice(&g);
+        // 腕の 1 回の長さ (FMjE の案、LCGBANK の traininstance6 の件): 最初の 1 回は木の 1 ノードの手間 (自然な単位)。2 回目からは
+        // 直前の 1 回 × 2 × 効率の取り分 (腕の成果 ÷ 手間 を木と比べた割合 eff = r_k / (r_k + r_木)。成果の率には全部の腕の 1 回の成果の
+        // 平均を 1 回分の事前として足す)。木と同じ効率なら同じ長さ、上なら伸び、成果 0 が続けば縮む。溜めた枠を一度に使う形はない
+        let slice = if k == 0 {
+            self.gab_slice(&g)
+        } else if self.gab_last[k] <= 0.0 {
+            node_tk
+        } else {
+            let (tg, tn): (f64, u64) = (0..5).fold((0.0, 0), |(a, b), i| (a + g.0.tgain[i], b + g.0.n[i][0]));
+            let m = tg / (tn as f64 + 1.0);
+            let mt: f64 = (0..5).map(|i| g.0.tticks[i]).sum::<f64>() / (tn as f64 + 1.0);
+            let rate = |i: usize| (g.0.tgain[i] + m) / (g.0.tticks[i] + mt).max(1.0);
+            let (rk, rt) = (rate(k), rate(0));
+            let eff = if rk + rt > 0.0 { rk / (rk + rt) } else { 0.5 };
+            (self.gab_last[k] * 2.0 * eff).max(node_tk)
+        };
         match k {
             1 | 2 | 4 => {
                 self.gab = Some(g);
@@ -27759,14 +27788,17 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 let closed = self.dom.root_dead;
                 let r = self.share_reward(lim0, has_inc, closed);
                 let mut g = self.gab.take().unwrap();
-                g.0.note(k, r, crate::ticks::total() - tk);
+                let used = crate::ticks::total() - tk;
+                g.0.note(k, r, used);
                 g.1 = None;
                 self.gab = Some(g);
+                self.gab_last[k] = used.max(1.0);
                 closed
             }
             3 => {
                 g.2 = true;
                 self.gab = Some(g);
+                self.gab_lns_budget = slice;
                 false
             }
             _ => {
