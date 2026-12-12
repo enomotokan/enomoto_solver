@@ -681,7 +681,7 @@ impl Ruin {
         // 印 `g` (12 節): 壊していない整数列を x* に固める仮定で伝播だけを回し、矛盾すれば核 (近傍に良い解がない証明)、
         // 矛盾しなければ締まった範囲で Local-MIP (3) か FJ (4) を回す ([`super::proprepair::repair`])
         if mode >= 3 && nbroken > 0 && !stop.is_some_and(|s| s.load(std::sync::atomic::Ordering::Relaxed)) {
-            let fix: Vec<(usize, f64)> = free.iter().filter(|&&j| !broken[j]).map(|&j| (j, x[j])).collect();
+            let fix: Vec<(usize, f64, f64)> = free.iter().filter(|&&j| !broken[j]).map(|&j| (j, x[j], x[j])).collect();
             let fr: Vec<usize> = (0..n).filter(|&j| broken[j] || (!p.is_int[j] && lo[j] < up[j])).collect();
             let ask = super::proprepair::Ask { lo, up, fix: &fix, free: &fr, u: z, start: x };
             let fill = if mode == 3 { super::proprepair::Fill::Lm } else { super::proprepair::Fill::Fj };

@@ -3,13 +3,13 @@
 //! (EwwjY) でも同じ口を使う予定。
 //!
 //! 1 回の流れ ([`repair`]):
-//! 1. 伝播 ([`propagate`]): `fix` の列と値を LCG の探索役に仮定として置き、伝播だけを回す (自由な決定の前で止める)。探索役の定義域は
+//! 1. 伝播 ([`propagate`]): `fix` の列の範囲 (列, 下限, 上限) を LCG の探索役に仮定として置き、伝播だけを回す (自由な決定の前で止める)。探索役の定義域は
 //!    元の行・学んだ節・RCROW の行・打ち切り値の目的の行 (呼ぶ側の探索役のもの)。
 //!    - 矛盾したら核 (矛盾に関わった仮定の部分集合、打ち切り値 U の下で正しい節) を返して終わる ([`Prop::Core`])。核が空なら U より良い解は
 //!      ない ([`Prop::Closed`])。探索役が tainted (ノードの中だけで正しい節を持つ) なら核を使わない (呼ぶ側の口で
 //!      [`super::lcgprimal::untaint`]、[`Prop::Budget`] になる)。
 //!    - 矛盾しなければ、仮定の下で締まった境界 (列, 下限, 上限) を返す ([`Prop::Bounds`])。
-//! 2. 直す: 締めた境界 (`fix` の列は固定、`fix` にも `free` にもない列は出発点の値に固定) で、目的を U より刻み 1 つ良い値に締めて
+//! 2. 直す: 締めた境界 (`fix` の列はその範囲、`fix` にも `free` にもない列は出発点の値に固定) で、目的を U より刻み 1 つ良い値に締めて
 //!    FJ ([`super::fj::fj2_search_from`]、目的の行を足した問題) か Local-MIP ([`super::localmip::LocalMip::seed_outside`]) を回す。
 //!    返す解は元の問題で実行可能かつ U より良いものだけ。
 //!
@@ -31,11 +31,13 @@ pub(crate) struct Ask<'a> {
     /// 今の大域の境界
     pub lo: &'a [f64],
     pub up: &'a [f64],
-    /// 固定する列と値 (LCG に仮定として置く。値は境界に収める)
-    pub fix: &'a [(usize, f64)],
+    /// 締める列と範囲 (列, 下限, 上限)。LCG に仮定 (下限が大域の下限より上なら x ≥ 下限、上限が大域の上限より下なら x ≤ 上限) として置き、
+    /// FJ・Local-MIP の範囲もこれに収める。値に固定するなら下限 = 上限 (FK7C の依頼)。範囲は大域の境界に収め、整数の列は内側に丸める
+    pub fix: &'a [(usize, f64, f64)],
     /// 自由な列 (FJ・Local-MIP が動かす。`fix` にも `free` にもない列は出発点の値に固める。LCG の仮定にはしない)
     pub free: &'a [usize],
-    /// 打ち切り値 (元の問題の目的値、定数項を含む。∞ なら打ち切りなし)
+    /// 打ち切り値 (元の問題の目的値、定数項 `p.offset` を含む。∞ なら打ち切りなし)。LCG の `Host::limit` と `HeurClauses.u` は定数項を
+    /// 除いた値なので、それらと突き合わせるときは呼ぶ側で `p.offset` を引くこと (EwwjY の依頼)
     pub u: f64,
     /// FJ・Local-MIP の出発点 (暫定解など)
     pub start: &'a [f64],
@@ -61,35 +63,47 @@ pub(crate) struct Out {
     pub prop: Prop,
     /// U より良い解 (元の問題で実行可能)
     pub sol: Option<Vec<f64>>,
-    /// 伝播で締まった自由な列の数 (`free` のうち)
+    /// 伝播で締まった列の数 (`free` と `fix` のうち)
     pub tightened: usize,
     /// 使った手間 (ticks。配分の口 (EwwjY) 用、RUINLM は自分で数える)
     #[allow(dead_code)]
     pub ticks: f64,
 }
 
-/// 固定を仮定の文字にする (値は境界に収めて丸める。境界の片側に着いていればその側の文字は置かない)
-pub(crate) fn fix_lits(p: &MipProblem, lo: &[f64], up: &[f64], fix: &[(usize, f64)]) -> Vec<Lit> {
+/// 締める範囲を大域の境界に収める (整数の列は内側に丸める)。空なら下限 > 上限のまま返す
+fn clip(p: &MipProblem, lo: &[f64], up: &[f64], j: usize, l: f64, u: f64) -> (f64, f64) {
+    let (l, u) = if p.is_int[j] { ((l - 1e-9).ceil(), (u + 1e-9).floor()) } else { (l, u) };
+    (l.max(lo[j]), u.min(up[j]))
+}
+
+/// 締める範囲を仮定の文字にする (大域の境界に着いている側の文字は置かない)。範囲が空の列は `None`
+pub(crate) fn fix_lits(p: &MipProblem, lo: &[f64], up: &[f64], fix: &[(usize, f64, f64)]) -> Option<Vec<Lit>> {
     let mut lits = Vec::with_capacity(2 * fix.len());
-    for &(j, v) in fix {
+    for &(j, l, u) in fix {
         if j >= p.n {
             continue;
         }
-        let v = if p.is_int[j] { v.round() } else { v }.clamp(lo[j], up[j]);
-        if v < up[j] {
-            lits.push((j, true, v));
+        let (l, u) = clip(p, lo, up, j, l, u);
+        if l > u {
+            return None;
         }
-        if v > lo[j] {
-            lits.push((j, false, v));
+        if u < up[j] {
+            lits.push((j, true, u));
+        }
+        if l > lo[j] {
+            lits.push((j, false, l));
         }
     }
-    lits
+    Some(lits)
 }
 
 /// 伝播だけを回す。`lcg` は (仮定, 手間, 伝播だけか) を受けて呼ぶ側の探索役で仮定つきの LCG を回す口 (伝播だけのときは
 /// `set_assume_only(true)` → `solve_under` → [`super::lcgprimal::untaint`] → `set_assume_only(false)` → `take_under_bounds()`)
 pub(crate) fn propagate(p: &MipProblem, ask: &Ask, work: f64, lcg: &mut dyn FnMut(&[Lit], f64, bool) -> UnderRes) -> Prop {
-    let lits = fix_lits(p, ask.lo, ask.up, ask.fix);
+    // 範囲が大域の境界と食い違えば、仮定の矛盾ではなく呼ぶ側の誤り。核にはできないので Budget (何も学ばない)
+    let Some(lits) = fix_lits(p, ask.lo, ask.up, ask.fix) else {
+        return Prop::Budget;
+    };
     let (u, b) = lcg(&lits, work.max(1.0), true);
     match u {
         Under::Unsat { core, .. } => {
@@ -120,7 +134,7 @@ fn with_obj_row(p: &MipProblem, t: f64) -> MipProblem {
     MipProblem::from_rows(p.col_lo.clone(), p.col_up.clone(), p.cost.clone(), p.offset, p.sense_sign, p.is_int.clone(), rows, rlo, rup)
 }
 
-/// 締めた範囲 (`fix` は固定、`fix` にも `free` にもない列は出発点に固定、伝播の境界 `b` で締める) を作る。戻り値は (下限, 上限, 締まった自由な列の数)。
+/// 締めた範囲 (`fix` はその範囲、`fix` にも `free` にもない列は出発点に固定、伝播の境界 `b` で締める) を作る。戻り値は (下限, 上限, 締まった列の数)。
 /// 範囲が空になれば `None`
 fn region(p: &MipProblem, ask: &Ask, b: &[(usize, f64, f64)]) -> Option<(Vec<f64>, Vec<f64>, usize)> {
     let n = p.n;
@@ -132,17 +146,20 @@ fn region(p: &MipProblem, ask: &Ask, b: &[(usize, f64, f64)]) -> Option<(Vec<f64
             is_free[j] = true;
         }
     }
-    let mut fixed = vec![false; n];
-    for &(j, v) in ask.fix {
+    let mut in_fix = vec![false; n];
+    for &(j, l, u) in ask.fix {
         if j < n {
-            let v = if p.is_int[j] { v.round() } else { v }.clamp(ask.lo[j], ask.up[j]);
-            lo[j] = v;
-            up[j] = v;
-            fixed[j] = true;
+            let (l, u) = clip(p, ask.lo, ask.up, j, l, u);
+            if l > u {
+                return None;
+            }
+            lo[j] = l;
+            up[j] = u;
+            in_fix[j] = true;
         }
     }
     for j in 0..n {
-        if !fixed[j] && !is_free[j] {
+        if !in_fix[j] && !is_free[j] {
             let s = ask.start.get(j).copied().unwrap_or(lo[j]);
             let v = if p.is_int[j] { s.round() } else { s }.clamp(ask.lo[j], ask.up[j]);
             lo[j] = v;
@@ -151,14 +168,14 @@ fn region(p: &MipProblem, ask: &Ask, b: &[(usize, f64, f64)]) -> Option<(Vec<f64
     }
     let mut tight = 0usize;
     for &(j, l, u) in b {
-        if j >= n || fixed[j] {
+        if j >= n {
             continue;
         }
         let (nl, nu) = (lo[j].max(l), up[j].min(u));
         if nl > nu {
             return None;
         }
-        if is_free[j] && (nl > lo[j] || nu < up[j]) {
+        if (is_free[j] || in_fix[j]) && (nl > lo[j] || nu < up[j]) {
             tight += 1;
         }
         lo[j] = nl;
@@ -252,11 +269,11 @@ mod tests {
         let lo = p.col_lo.clone();
         let up = p.col_up.clone();
         let start = vec![1.0, 1.0, 0.0];
-        let ask = Ask { lo: &lo, up: &up, fix: &[(0, 1.0), (1, 1.0)], free: &[2], u: f64::INFINITY, start: &start };
+        let ask = Ask { lo: &lo, up: &up, fix: &[(0, 1.0, 1.0), (1, 1.0, 1.0)], free: &[2], u: f64::INFINITY, start: &start };
         let (l, u, t) = region(&p, &ask, &[(2, 0.0, 0.0)]).unwrap();
         assert_eq!((l, u, t), (vec![1.0, 1.0, 0.0], vec![1.0, 1.0, 0.0], 1));
         // 伝播の境界が固定と食い違えば空
-        let ask2 = Ask { lo: &lo, up: &up, fix: &[(0, 1.0)], free: &[1, 2], u: f64::INFINITY, start: &start };
+        let ask2 = Ask { lo: &lo, up: &up, fix: &[(0, 1.0, 1.0)], free: &[1, 2], u: f64::INFINITY, start: &start };
         assert!(region(&p, &ask2, &[(1, 1.0, 1.0), (1, 0.0, 0.0)]).is_none());
     }
 
@@ -266,7 +283,7 @@ mod tests {
         let lo = p.col_lo.clone();
         let up = p.col_up.clone();
         let start = vec![1.0, 1.0, 0.0];
-        let ask = Ask { lo: &lo, up: &up, fix: &[(0, 1.0), (1, 1.0)], free: &[2], u: f64::INFINITY, start: &start };
+        let ask = Ask { lo: &lo, up: &up, fix: &[(0, 1.0, 1.0), (1, 1.0, 1.0)], free: &[2], u: f64::INFINITY, start: &start };
         // 仮定は下限の文字 (x ≥ 1) だけ (上限には着いている)
         let mut seen = Vec::new();
         let r = propagate(&p, &ask, 1e6, &mut |a: &[Lit], _, only| {
@@ -282,6 +299,11 @@ mod tests {
         assert!(matches!(r, Prop::Closed));
         let r = propagate(&p, &ask, 1e6, &mut |_: &[Lit], _, _| (Under::Budget, None));
         assert!(matches!(r, Prop::Budget));
+        // 範囲で締める: 整数の列は内側に丸め、大域の境界に着いた側の文字は置かない。範囲が空なら LCG を呼ばずに Budget
+        assert_eq!(fix_lits(&p, &lo, &up, &[(0, 0.5, 1.0), (1, 0.0, 0.7), (2, 0.0, 1.0)]), Some(vec![(0, false, 1.0), (1, true, 0.0)]));
+        assert_eq!(fix_lits(&p, &lo, &up, &[(0, 0.2, 0.8)]), None);
+        let ask3 = Ask { lo: &lo, up: &up, fix: &[(0, 0.2, 0.8)], free: &[1, 2], u: f64::INFINITY, start: &start };
+        assert!(matches!(propagate(&p, &ask3, 1e6, &mut |_: &[Lit], _, _| panic!("called")), Prop::Budget));
     }
 
     #[test]
@@ -292,14 +314,14 @@ mod tests {
         let up = p.col_up.clone();
         let start = vec![1.0, 0.0, 0.0];
         for fill in [Fill::Fj, Fill::Lm] {
-            let ask = Ask { lo: &lo, up: &up, fix: &[(0, 1.0)], free: &[1, 2], u: -1.0, start: &start };
+            let ask = Ask { lo: &lo, up: &up, fix: &[(0, 1.0, 1.0)], free: &[1, 2], u: -1.0, start: &start };
             let o = repair(&p, &ask, fill, 1e8, 7, None, &mut |_: &[Lit], _, _| (Under::Budget, Some(Vec::new())));
             let y = o.sol.unwrap_or_else(|| panic!("{fill:?} found nothing"));
             assert!(p.is_feasible(&y, 1e-6) && p.objective(&y) < -1.0 + 1e-9, "{fill:?} {y:?}");
             assert_eq!(y[0], 1.0);
         }
         // 核なら直さない
-        let ask = Ask { lo: &lo, up: &up, fix: &[(0, 1.0)], free: &[1, 2], u: -1.0, start: &start };
+        let ask = Ask { lo: &lo, up: &up, fix: &[(0, 1.0, 1.0)], free: &[1, 2], u: -1.0, start: &start };
         let o = repair(&p, &ask, Fill::Lm, 1e8, 7, None, &mut |a: &[Lit], _, _| (Under::Unsat { core: a.to_vec(), cutoff: Some(-1.0) }, None));
         assert!(o.sol.is_none() && matches!(o.prop, Prop::Core(_)));
     }
