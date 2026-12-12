@@ -10,6 +10,8 @@ ok = lambda x: x and x.get("status") in ("optimal", "infeasible")
 t = lambda x: min(60.0, max(1.0, x.get("time") or 60.0)) if ok(x) else 60.0
 for c in ("nolub", "lcgf"):
     ps = [p for p, d in by.items() if "def" in d and c in d]
+    if not ps:
+        continue
     g = math.exp(sum(math.log(t(by[p][c]) / t(by[p]["def"])) for p in ps) / len(ps))
     print(f"{c}: 問 {len(ps)}、解けた def {sum(ok(by[p]['def']) for p in ps)} / {c} {sum(ok(by[p][c]) for p in ps)}、時間の幾何平均 {c}/def {g:.3f}")
     big = sorted(((t(by[p][c]) / t(by[p]["def"]), p) for p in ps), reverse=True)
