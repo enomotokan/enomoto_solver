@@ -542,6 +542,35 @@ fn fj_build(p: &super::problem::MipProblem, lo: &[f64], up: &[f64], start: Optio
 }
 
 /// [`fj2_search`] で、出発点を `start` にするもの (整数列は四捨五入、境界に収める。`None` なら各列の下限 (なければ上限、なければ 0))
+/// 試作 `ENOMOTO_MIP_ROOTLCGCORE` の `f` (analysis/worse_primal_20261211 7.9 節): 4T の根の LP の同時実行の間、FJ のスレッドの FJ・Local-MIP を
+/// 休ませて、そのコアを LCG の専用スレッドに回す。主が立てて下ろす。FJ のスレッド ([`FJ_THREAD`]) だけが [`hold_now`] で待つ
+pub(crate) static FJ_HOLD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+thread_local! {
+    /// FJ のスレッドか ([`FJ_HOLD`] で待つのはこのスレッドだけ)
+    pub(crate) static FJ_THREAD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// [`hold_now`] で待った秒の合計 (終わりの時刻をその分だけ後ろにずらす)
+    static HELD: std::cell::Cell<std::time::Duration> = const { std::cell::Cell::new(std::time::Duration::ZERO) };
+}
+
+/// 終わりの時刻と比べる今の時刻。[`FJ_HOLD`] が立っていて FJ のスレッドなら下りるまで待ち、待った秒を今の時刻から引く
+/// (待った分だけ時間の枠を後ろにずらす)。印がなければ `Instant::now()` と同じ
+pub(crate) fn hold_now() -> Instant {
+    if FJ_THREAD.with(|f| f.get()) {
+        if FJ_HOLD.load(std::sync::atomic::Ordering::Relaxed) {
+            let t = Instant::now();
+            while FJ_HOLD.load(std::sync::atomic::Ordering::Relaxed) {
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+            HELD.with(|h| h.set(h.get() + t.elapsed()));
+        }
+        let h = HELD.with(|h| h.get());
+        let now = Instant::now();
+        return now.checked_sub(h).unwrap_or(now);
+    }
+    Instant::now()
+}
+
 pub(super) fn fj2_search_from(p: &super::problem::MipProblem, lo: &[f64], up: &[f64], start: Option<&[f64]>, time_cap: f64, seed: u64, stop: Option<&std::sync::atomic::AtomicBool>) -> Option<Vec<f64>> {
     let n = p.n;
     if n == 0 {
@@ -550,7 +579,7 @@ pub(super) fn fj2_search_from(p: &super::problem::MipProblem, lo: &[f64], up: &[
     let t_end = Instant::now() + crate::cancel::secs(time_cap);
     // 試作 `ENOMOTO_MIP_TICKS` の `j` ([`crate::ticks::vclock`]): 終わりを手間で数える
     let tk_end = crate::ticks::vclock().then(|| crate::ticks::total() + time_cap.max(0.0) * 1e9);
-    let past_end = || match tk_end { Some(e) => crate::ticks::total() >= e, None => Instant::now() >= t_end };
+    let past_end = || match tk_end { Some(e) => crate::ticks::total() >= e, None => hold_now() >= t_end };
     let halt = || stop.is_some_and(|f| f.load(std::sync::atomic::Ordering::Relaxed)) || past_end();
     let (mut s, row_cons, cons_row, nnz, obj_ci) = fj_build(p, lo, up, start, seed, true, &halt)?;
     // 手間の上限 (非零の数 × 1024、最後の改善から × 256)。`ENOMOTO_T_MIP_FJ_EFFORT_MULT` 倍にする (診断用、既定 1)
