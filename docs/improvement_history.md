@@ -13333,3 +13333,11 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
 - 前の項で 4T が 1.059 倍遅く出た元を調べた。反転はまれで (遅く出た dcmulti・graph20-20-1rand・drayage-100-23 は 4T でも 0 回)、
   4T を取り直すと 1.004 (同じ版どうしの揺れ 0.976) だった。揺れと判断し、絞らずにそのまま既定にした。
   詳しくは analysis/smallcoef_20261211/README.md の 7 節。
+
+## 2026-12-12: 前処理の後処理の代入を境界へ丸める (`ENOMOTO_T_SUBST_CLAMP`、既定 1、`=0` で前の形。HEAD5 の依頼、smallcoef の型 G)
+
+- 係数のごく小さい等式で代入して消した列は、後処理で右辺と Σ の 1 ULP 程度の差が 1/|coeff| 倍に拡がって境界を破る
+  (fuzz_smallcoef 種 1560: 最後の LP の doubleton が係数 1.6e-9 で x11 を消し、後処理の値が −3.86e-6 で下限 0 を破った)。
+  代入式に消したときの境界を持たせ (doubleton・colsingleton・集約)、越えた量 × |coeff| ≤ 1e-9 (1 + |rhs|) で、丸めた後の行の残差も許容に収まるときだけ境界へ丸める。
+- smallcoef の BAD 1T 130 → 129、4T 134 → 132 (1560 が消えた)。fuzz の一式 1T・4T は smallcoef 以外 bad 0、check_default は既定・`=0` とも一致。
+  P58 1T の 2 回で解けた 45 問のうち 44 問が同じ (違う 30n20b8 は直す前の版でも揺れる)。詳しくは analysis/smallcoef_20261211/README.md の 9 節。

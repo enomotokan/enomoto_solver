@@ -270,7 +270,7 @@ fn eliminate_doubleton_equalities_full(n: usize, a: &FaerCsr, b: &[f64], gv: GVi
 
         claimed.insert(var_elim);
         by_var[var_elim] = Some(subs.len());
-        subs.push(Substitution { var: var_elim, terms: vec![(var_keep, coeff_keep)], rhs, coeff: coeff_elim });
+        subs.push(Substitution { var: var_elim, terms: vec![(var_keep, coeff_keep)], rhs, coeff: coeff_elim, lb: lb[var_elim], ub: ub[var_elim] });
         eliminated_a_row[i] = true;
     }
 
