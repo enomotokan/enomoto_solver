@@ -13444,6 +13444,7 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
   直した版は 6 回とも同じ道 (60 秒では解けない側)。今の先端の既定の 30n20b8 は直す前からこの上限に当たっていない (6 回で LCGBANK の判断・暫定解が同じ)。
 - 確かめ: cargo test 525 通過、check_default 全部一致、fuzz の一式 1T・4T bad 0。P58 1T の 2 回で、2 回とも解けた 42 問のうち 41 問が一致。
   違う eil33-2 (最適、6319 / 6303 ノード) は直す前の版でも分かれる別のずれ (analysis/worse_primal_20261211 7.11 節)。
+
 ## 2026-12-12: 根の LP の 3 つの既定化 (`ENOMOTO_MIP_G5SEQ_KEEP`・`ENOMOTO_MIP_ROOTLP_SAFEBD`・`ENOMOTO_MIP_CLQEXT_CAP`、どれも `=0`・`off` で前の形。HEAD5 の依頼・利用者の判断)
 
 - `G5SEQ_KEEP`: G5SEQ の二段解法が上限 0.5 (行 + 列) に着いたときの基底・DSE の重み・非基底の置き場所を残し、内点法 + クロスオーバーが
