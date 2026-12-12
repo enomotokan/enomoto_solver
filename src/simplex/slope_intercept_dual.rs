@@ -1513,6 +1513,15 @@ pub(crate) fn harris_d_on() -> bool {
     *V.get_or_init(|| env_str!("ENOMOTO_SIMPLEX_HARRIS_D").is_some_and(|v| v != "0" && v != "off"))
 }
 
+/// [`harris_d_on`] の `s` (`ENOMOTO_SIMPLEX_HARRIS_D=s`、analysis/rootlp_iter_20261211 の 12 節): 組の中で飛ばした候補の被約費用の符号の誤りを、
+/// HiGHS と同じく双対の許容 `Td` までは許し、費用をずらさない (越えたときだけ今までどおりずらす)。今までは誤りが 0 を少しでも越えると
+/// 費用をずらして 0 に戻していたので、ずらしが積もって仕上げの主単体法が長くなっていた (neos-827175)。HiGHS は許容の中の双対の実行不能を残し、
+/// 作り直しのときに許容を越えたものだけを直す (`HEkkDual::correctDual`)
+pub(crate) fn harris_d_tolerant() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| harris_d_on() && env_str!("ENOMOTO_SIMPLEX_HARRIS_D").is_some_and(|v| v.contains('s')))
+}
+
 thread_local! {
     /// [`harris_d_on`] のピボットの守りで組の選びを使わなかった回数 (診断)
     pub(crate) static HARRIS_D_GUARD: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
@@ -5501,6 +5510,7 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
     // 試作 `ENOMOTO_SIMPLEX_BFRT_GROUP` (既定では使わない、analysis/lpwarm_20261118): BFRT を Harris の組ごとに進める (主ループの比のテスト)
     // 試作 `ENOMOTO_SIMPLEX_HARRIS_D` ([`harris_d_on`]): 同じ組の形を、Harris の許容を被約費用の空間の `HARRIS_RATIO_TOL` で取って使う (摂動は残す)
     let harris_d = harris_d_on();
+    let harris_d_s = harris_d_tolerant();
     let bfrt_group_on = bfrt_group_mode('g') || harris_d;
     // `ENOMOTO_SIMPLEX_RETRY_ZMAX` (2026-11-27 から既定、`=0`・`off` で使わない。analysis/lpgap_20261126/README.md 8 節): 破綻の後の解き直し (`safe_pivot`) では、
     // `Zero` 列も |alpha| 最大で選ぶ (`z` と同じ)。解き直しは極小の軸を避けるための回なのに、`Zero` 列だけは最小添字で |alpha| = 1e-9 の列を
@@ -8312,10 +8322,12 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
             }
         });
         // 試作 `ENOMOTO_SIMPLEX_HARRIS2`: 飛ばした候補の被約費用が符号を誤ったら費用をずらして 0 に戻す
+        // `ENOMOTO_SIMPLEX_HARRIS_D=s` ([`harris_d_tolerant`]): 組の許容 `bg_td` までの符号の誤りは残す (費用をずらさない)
+        let h2_tol = if harris_d_s { bg_td } else { 0.0 };
         for &j in &harris2_skip {
             let bad = match nb_status[j] {
-                Some(NbStatus::Lower) => d[j] < 0.0,
-                Some(NbStatus::Upper) => d[j] > 0.0,
+                Some(NbStatus::Lower) => d[j] < -h2_tol,
+                Some(NbStatus::Upper) => d[j] > h2_tol,
                 _ => false,
             };
             if bad {
