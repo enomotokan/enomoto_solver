@@ -132,6 +132,8 @@ G5SEQ の上限に着いた回 (`cap`) と、そのうち内点法 + クロス�
 - 4T でも印が働くのは ran14x18-disj-8 だけ (どちらも時間切れ、目的値 3748 で同じ)。ほかの違い (chromaticindex1024-7 の上限 → 26.1 秒、
   timtab1 19.3 → 24.7 秒、neos-2978193-inde 30.5 → 22.9 秒、ns1208400 3.6 → 7.7 秒) は上限に着いていない問題で、4T のふれ。
 - check_default (`chkdef.out`、e53f42783): 既定・`G5SEQ_KEEP=1`・`ROOTLP_SAFEBD=1` のどれも 6 問とも基準と一致 (道筋は変わらない)。
+- fuzz 一式 ([fuzz.sh](fuzz.sh)、`fuzz.out`、e53f42783、`G5SEQ_KEEP=1` と `ROOTLP_SAFEBD=1` を両方つけて本当の 1T・4T、比べ先は highspy 1.16.1、11 種):
+  1T・4T とも誤答 0 (tiny の REFBAD 1 は前と同じ HiGHS 側の誤り)。
 - まとめ: P58・lcgproof では 1T・4T とも中立 (印が働く問題が 1 問しかない)。得は s250r10 のような、上限に着いて内点法が失敗する大きい根の LP。
 
 ### 6.2 `ENOMOTO_MIP_ROOTLP_SAFEBD` (試作、s100・square47 の下界の型、HEAD5 の 2 つ目の依頼で作った。下の 6.2.1)
