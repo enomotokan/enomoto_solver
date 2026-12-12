@@ -2146,8 +2146,8 @@ impl Engine {
                     if COUNT_OBJ_ROW.with(|c| c.get()) {
                         crate::ticks::add(crate::ticks::PROP, prm.obj.len() as u64);
                     }
-                    // 試作 `ENOMOTO_MIP_LCGOBJSTEP` (既定は切、analysis/savsched_oom_20261211): 連続列は行の伝播と同じ締め幅の決まり
-                    // ([`super::domain::Domain::cont_step`]) で締める。既定は締め幅の下限なしで、目的に連続列の多い
+                    // `ENOMOTO_MIP_LCGOBJSTEP` の `o` (既定は入、2026-12-11 に既定化。analysis/savsched_oom_20261211): 連続列は行の伝播と同じ締め幅の決まり
+                    // ([`super::domain::Domain::cont_step`]) で締める。`=0` の前の形は締め幅の下限なしで、目的に連続列の多い
                     // savsched1 では決定ごとに連続列のほぼ全部 (3 万列) を少しずつ締め、探索役の記録が 1 区切りで 1 億項目 (数 GB) を越えた
                     let cf = if lcg_obj_step('o') { d.cont_step() } else { 0.0 };
                     match d.tighten_le_row(p, prm.obj.iter().copied(), u, cf, false, |dd| dd.set_obj_tag()) {
@@ -3653,15 +3653,15 @@ fn prog_line(p: &MipProblem, d: &Domain, base: usize, out: &Out, i: &mut usize, 
     );
 }
 
-/// 試作 `ENOMOTO_MIP_LCGOBJSTEP` (既定は切。analysis/savsched_oom_20261211): LCG の探索役の伝播で、連続列を行の伝播と同じ締め幅の決まり
-/// ([`super::domain::Domain::cont_step`]) で締める。既定は締め幅の下限なし。文字 (`1` は `o`):
+/// `ENOMOTO_MIP_LCGOBJSTEP` (既定は `o`、2026-12-11 に既定化。analysis/savsched_oom_20261211): LCG の探索役の伝播で、連続列を行の伝播と同じ締め幅の決まり
+/// ([`super::domain::Domain::cont_step`]) で締める。`0`・`off` は前の形 (締め幅の下限なし)。文字 (`1` は `o`、`l` は試作で既定は切):
 /// - `o`: 目的の行 (savsched1 の 4T のメモリ不足の直し。1T の LCGBANK でも道筋が変わる: mik-250-20-75-4 のノード数)
 /// - `l`: 学んだ線形の行 (`LINLEARN`、既定) と、試作 `LCGSHARE` の `p` の受け取った行 (HEAD5 の依頼でそろえる)
 fn lcg_obj_step(c: char) -> bool {
     static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     V.get_or_init(|| match env_str!("ENOMOTO_MIP_LCGOBJSTEP") {
-        None | Some("") | Some("0") | Some("off") => String::new(),
-        Some("1") => "o".to_string(),
+        Some("0") | Some("off") => String::new(),
+        None | Some("") | Some("1") => "o".to_string(),
         Some(v) => v.to_string(),
     })
     .contains(c)

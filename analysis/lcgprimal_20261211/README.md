@@ -129,3 +129,53 @@ Hexaly の ruin-and-recreate をまねる。暫定解がある間だけ動く。
   `ENOMOTO_MIP_RUINLM_DIAG` に `k` を含めると、1T で核を木に渡さない (切り分け用)。
 - 直した後の確かめ: fuzz の一式 (対称 2 本・rcbig・comboharm の 7 本 (fuzz_objint 2 本を含む)・cargo test) を、pcr・b・c・r のそれぞれ 1T・4T で
   回し、どれも誤答 0 (refbad 1 は HiGHS 側の誤り)、cargo test 521 本が通った。check_default は全部一致 (既定の道筋は基準と同じ)。
+
+## 9. 腕 4 の足し: 研磨 (`o`、利用者の案) と、壊し方の塊の軸 A・B (`a`、Gzxc の案)。どちらも `r` と使う、既定は切
+
+- `o` (研磨): 直した解 (Local-MIP か LCG の解) の整数列を固め、連続列の LP を元の目的で解く (`polish_in_problem`、HIGHSFIX の受け取りの研磨と
+  同じ関数。研磨した解は、今の解と同じ口 (1T は `try_incumbent`、4T は LCG のスレッドの解として木の `try_incumbent`) を通るので、受け取りの確かめ
+  (ORIGCHK など) も同じ)。連続列のない問題では回さない。
+  - 研磨するかの選び: 研磨の腕 θ_p ~ Beta(研磨の改善の和 + 1, 研磨の回 − 改善の和 + 1) ÷ 研磨の 1 回の手間 (LP の手間を含む) と、回の全体の
+    θ_r ~ Beta(回の成果の和 + 1, …) ÷ 回の 1 回の手間を比べ、θ_p ≥ θ_r なら研磨する (まだ研磨していなければ研磨する)。閾値なし。
+  - 記録: `MIP: RUINLM` の行の `polish 回 (improved 良くなった回, rel gain 改善の相対の量の和, 秒)`。
+- `a` (塊の軸): BLOCKLNS の `Blocks::detect` (0-1 の列で係数のそろった Σ = 1 の行 = 事象、packing・cardinality の行 = 資源) を問題ごとに 1 回作り、
+  壊し方に 軸 A (事象の塊から同じ事象を共有する塊へ) と 軸 B (資源の行の連結成分) を足す (`Blocks::grow`)。軸が使えない (塊が 2 つ未満)
+  問題では選ばない (今と同じ動き)。BLOCKLNS の段 A では、gfd-schedulen180f7d50m30k18・nursesched-medium-hint03 の解はすべて軸 A から出た
+  (Gzxc、blocklns_20261211 の README 5 節)。
+- 動作確認 (rao、60〜120 秒): beasleyC3 4T で研磨 1 回 (改善なし)、最適 754。academictimetablesmall では腕 4 の回が少なく (4T で 1 回)、軸は選ばれず。
+  軸の口は単体のテスト (`blocklns::tests::grow_collects_whole_blocks`) で確かめた。
+- 計測の印: `run.py` に `ro`・`ra`・`rao` (_t1/_t4)。
+
+## 10. 腕 1〜3 の計測 (8d384971d、4T、種 1、600 秒、primalset の shard) の途中まで
+
+- s0 (FMc3、ba9d4e7ac): 56 行、crash 0、最適値の食い違い・実行不能の取り違えなし。解けたのは neos-4413714-turia の def (472 秒)・b (431 秒) だけ。
+  時間切れの暫定解 (最小化、def / p / c / b) の主なもの: highschool1-aigio 50464 / 46425 / 52473 / 51258、academictimetablesmall 265 / 17 / 249 / 669、
+  irish-electricity 6153968 / 5519363 / 5585420 / 6690989、rail01 −28.34 / −12.72 / −23.65 / −19.31、splice1k1 −181 / −181 / −308 / −181。
+  600 秒より前に time_limit で終わった回 (splice1k1 の 4 腕 325〜337 秒、turia の c 234 秒) は RSS 7〜9 GB で、メモリの上限の見込み (未確認)。
+- s1 (GMNf、0ef9f49a0): 56 行すべて time_limit、crash 0。b が良い: physiciansched3-3・rail02・waihi・map16715-04。c が良い: markshare2・puriri・
+  proteindesign121hz512p9。def が良い: ns1644855 (c・b は解なし)・roi5alpha10n8・kakapo (c は大きく劣る)。proteindesign121hz512p9 は 4 腕とも
+  240〜390 秒で終わり RSS 約 7.0 GB (メモリの上限の見込み)。
+- s2・s3 と腕 4 (r<k>: def2_t4・r_t4) は計測中。まとめは全部そろってから (summ.py の表)。
+
+## 11. 計測の後の作り替えの設計 (HEAD5 経由の利用者の承認。作るのは腕 4 の計測の後)
+
+### 組み込む場所
+- 解を改善する部品 (ALNS・RINS/RENS・SUBLCG の軽い腕 (FK7C)・RUINLM (研磨を含む)) を 1 つの配分にまとめ、「暫定解の改善 ÷ 手間」の Thompson
+  抽出で時間を回す。今の部品ごとの頻度 (ALNS は 50 ノードごと、RINS/RENS は 1 回ほど) は、この配分に置き換える。
+- 4T: ヒューリスティクス役のスレッドの中に置く。普通の LCG のスレッドは証明と閉じの知らせに専念させる (腕 4 を LCG のスレッドから外す)。
+- 1T: 木の中の大近傍探索の取り分の中に置く。
+- 配分の口は EwwjY が持つ (`trait Improver { fn step(&mut self, ctx, budget) -> (改善, 節, 手間) }` のような形)。FK7C の SUBLCG の軽い腕は、
+  この口に差せる形にする。
+
+### 止める基準 (決め打ちのしきい値なし)
+1. 全体の配分: 改善の部品の「主 gap の縮み ÷ 手間」と、木の「双対 gap の縮み ÷ 手間」を同じ gap の単位で比べて時間を分ける。新しい暫定解が
+   来たら見込みを戻す (改善の部品の事後を事前に戻す)。
+2. 1 回ごと: LCG が近傍に良い解がないと示したら (核) 打ち切り、節を残して壊す量を増やす。改善したら壊す量を戻す (CP-SAT の
+   `AdaptiveParameterValue` と同じ向き。今の腕 4 の壊す数の Thompson はこれに置き換える)。
+3. 完全に止めるのは gap が 0 のときだけ。
+4. 成果の記録は古いものほど軽く数える (割り引き。割り引きの率は決め打ちにせず、新しい暫定解ごとに見込みを戻す形と合わせて決める)。
+
+### 確かめと計測
+- fuzz の一式 (fuzz_objint を含む)・check_default・cargo test、1T・4T。
+- 計測は今の 4 台で、P58 と primalset の def と比べる。部品ごとの時間の割合・改善の数・出どころを記録する。
+- 9 節の確かめ: rao の 1T・4T で fuzz の一式 (fuzz_objint を含む) が誤答 0、cargo test 522 本 (軸の口のテストを含む) が通った。check_default は全部一致。

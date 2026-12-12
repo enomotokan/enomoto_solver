@@ -212,6 +212,9 @@ pub(crate) fn lcgx(c: char) -> bool {
 ///   打ち切り値の下の LCG で近傍を解く」形 ([`lcgprimal::Ruin`]) にするかを、今の LCG の探索と成果 ÷ 秒で選ぶ ([`lcgprimal::Pick`]。
 ///   1 スレッドは `LCGBANK` の LCG の腕の中、複数スレッドは `LCGTHREAD` の LCG の役の中。今の LCG を置き換えない)。近傍に良い解が
 ///   ないことの証明 (核) と学んだ節は出どころ「heur」(`RUINLM`) で木に渡す
+/// - `a` (`r` と使う、Gzxc の案): 腕 4 の壊し方に BLOCKLNS の塊の軸 A (事象の塊)・B (資源の成分) を足す ([`blocklns::Blocks::grow`])
+/// - `o` (`r` と使う、利用者の案): 腕 4 で直した解の整数列を固め、連続列の LP を元の目的で解いて研磨する ([`polish_in_problem`])。
+///   研磨するかは、研磨の成果 ÷ 手間と回の全体の成果 ÷ 手間を Thompson 抽出で比べて決める。連続列のない問題では回さない
 pub(crate) fn lcgprimal(c: char) -> bool {
     static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     V.get_or_init(|| env_str!("ENOMOTO_MIP_LCGPRIMAL").filter(|v| *v != "0" && *v != "off").unwrap_or("").to_string()).contains(c)
