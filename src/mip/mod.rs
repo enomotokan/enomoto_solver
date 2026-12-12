@@ -24,6 +24,7 @@ pub(crate) mod scceq;
 pub(crate) mod eqlit;
 pub(crate) mod symkeep;
 pub(crate) mod rowsym;
+pub(crate) mod clrsym;
 // 試作 `ENOMOTO_MIP_ROWFOLD` (行だけの色分けで畳んで対称な形の解を作る、analysis/rowfold_20261211)
 pub(crate) mod rowfold;
 pub(crate) mod know;
@@ -3683,6 +3684,20 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
     if env_str!("ENOMOTO_MIP_SYMPRE0_DIAG").is_some() && !params.submip && params.restarts == 0 {
         sympre0::diag(p, "before");
     }
+    // 試作 `ENOMOTO_MIP_CLRSYM` ([`clrsym::front`]、既定は切、analysis/clrsym_20261212): 前処理の一番前で色の組 (分割の行と組の入れ替えの対称性) を
+    // 構造から見つけ、互いに衝突する分割の行を違う組に固定した問題 P' を、以後の求解の問題にする (P' の最適値は元と同じ、P' の解は元の解)
+    let clr_fixed;
+    let p = if clrsym::on() && use_presolve && outer_solve(&params) && !compsplit::in_child() {
+        match clrsym::front(p, params.verbose) {
+            Some(q) => {
+                clr_fixed = q;
+                &clr_fixed
+            }
+            None => p,
+        }
+    } else {
+        p
+    };
     // 試作 `ENOMOTO_MIP_HYBRID` の `e` ([`sideflow`]): 前処理と並べて、元の問題で FJ + Local-MIP の副の流れを回す (1 スレッドは時分け)
     let side = (use_presolve && outer_first(&params) && hybrid::has('e')).then(|| sideflow::SideFlow::start(p, &params)).flatten();
     // 試作 `ENOMOTO_MIP_PRELCG` ([`prelcg`]): 主の求解の最初の前処理の間だけ有効にする
@@ -4634,6 +4649,10 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
             // 知識の倉庫 ([`know`]): 最初の木の問題の列の数を置く (再スタートの子は `know::map_cols` で付け替えた数と合う)
             if comp_r.is_none() && outer_first(&params) && !compsplit::in_child() {
                 know::begin(prob.n);
+                // 試作 `ENOMOTO_MIP_CLRSYM`: 前処理の一番前の固定は実行可能解の全部では成り立たないので、木の知識に sym の札を付ける
+                if clrsym::on() && clrsym::applied() {
+                    know::set_sym_active();
+                }
             }
             // 試作 `ENOMOTO_MIP_IBCARRY` ([`know::ibcarry_on`]、既定は切、analysis/ibcarry_20261210): 再スタートの子の木の問題に、前の木の問題の
             // プロービングの含意 (倉庫で K1・K2 と同じ決まりで写した物) のうち、ここでも意味があって (y が 0-1 で固定されず、x_k も固定されず、
@@ -7555,6 +7574,14 @@ fn drop_redundant_rows(prob: MipProblem, verbose: bool) -> MipProblem {
     q
 }
 
+/// `ENOMOTO_MIP_CLQEXT_CAP` (既定で使う、`0`・`off` で使わない。analysis/rootlp_iter_20261211 の 8 節): クリーク行の拡張 ([`extend_clique_rows`]) で
+/// 足す文字 (非零) の数の全体に、拡張の前のモデルの非零の数までの上限を置く。HiGHS のクリークの統合 (`HighsCliqueTable::runCliqueMerging`) の
+/// `maxNewEntries = numEntries + numModelNonzeros` (足す項目はモデルの非零の数まで) と同じ考えで、新しい閾値は作らない。
+/// ns1760995 では上限がなく、非零 160 万の問題に 5487 万を足して (55 秒) 根の LP が 600 秒で終わらなかった
+fn clqext_cap_on() -> bool {
+    env_def!("ENOMOTO_MIP_CLQEXT_CAP", "1").is_some()
+}
+
 fn extend_clique_rows(mut prob: MipProblem, verbose: bool) -> MipProblem {
     let _pt = pretime::guard("clqext");
     g5clq_rss("start");
@@ -7580,6 +7607,9 @@ fn extend_clique_rows(mut prob: MipProblem, verbose: bool) -> MipProblem {
     let g_rows = (rows_first.is_some_and(|v| v != "fix0") && !prob.conflict_edges.is_empty())
         .then(|| clique::CliqueGraph::build_with(n, &prob.rows, &prob.row_lo, &prob.row_up, &binary, &prob.col_lo, &prob.col_up, &[]));
     let max_add = tunable!("ENOMOTO_T_MIP_CLIQUE_EXTEND_MAX", 1000usize, usize);
+    // `ENOMOTO_MIP_CLQEXT_CAP` ([`clqext_cap_on`]): 足す文字の数の全体の上限 = 拡張の前のモデルの非零の数 (HiGHS の `maxNewEntries`)
+    let add_cap = if clqext_cap_on() { prob.rows.iter().map(|r| r.len()).sum::<usize>() } else { usize::MAX };
+    let mut capped = false;
     let want_fix = env_str!("ENOMOTO_MIP_CLIQUE_EXTEND_FIX").is_some();
     // 変える所だけ取り出す (期限で止めたら元に戻して `prob` をそのまま返すため。作り直さない)
     let mut col_lo = std::mem::take(&mut prob.col_lo);
@@ -7617,6 +7647,11 @@ fn extend_clique_rows(mut prob: MipProblem, verbose: bool) -> MipProblem {
         // 期限・止めの合図を行ごとに見る (前は 64 行ごと。1 行の候補探しが重い問題で期限を越えていた、analysis/hybrid_20261202 34 節)
         if presolve_stop() {
             stopped = true;
+            break;
+        }
+        // 全体の上限に着いたら、残りの行は拡張しない (HiGHS も上限を越えたクリークの後で止める)。ここまでの拡張は使う
+        if added >= add_cap {
+            capped = true;
             break;
         }
         let (l, u) = (row_lo[i], row_up[i]);
@@ -7830,7 +7865,7 @@ fn extend_clique_rows(mut prob: MipProblem, verbose: bool) -> MipProblem {
         });
     }
     if verbose {
-        eprintln!("MIP: clique extension: {ext_rows} rows extended, {added} nonzeros added, {fixed} columns fixed, {dup} duplicate and {dominated} dominated rows removed ({} edges, {:.2}s){}", g.num_edges(), t0.elapsed().as_secs_f64(), if stopped { " (stopped by the time limit or the stop signal)" } else { "" });
+        eprintln!("MIP: clique extension: {ext_rows} rows extended, {added} nonzeros added, {fixed} columns fixed, {dup} duplicate and {dominated} dominated rows removed ({} edges, {:.2}s){}", g.num_edges(), t0.elapsed().as_secs_f64(), if stopped { " (stopped by the time limit or the stop signal)" } else if capped { " (stopped at the cap on added nonzeros, CLQEXT_CAP)" } else { "" });
     }
     let mut q = MipProblem::from_rows(col_lo, col_up, std::mem::take(&mut prob.cost), prob.offset, prob.sense_sign, std::mem::take(&mut prob.is_int), rows, row_lo, row_up);
     q.conflict_edges = std::mem::take(&mut prob.conflict_edges);

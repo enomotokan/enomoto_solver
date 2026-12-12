@@ -13325,6 +13325,15 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
 - 確かめ (analysis/notsolved4t_20261212): turia 4T が `memory_limit`。cargo test 522 件通過。check_default 一致。
   fuzz 1T・4T は smallcoef 以外 bad 0 (smallcoef 1T 133・4T 136 で前と同じ水準)。P58 1T の決定性は 30n20b8 の前からある揺れ以外は同じ。
 
+## 2026-12-12: LCG の葉で決定を打ち消す節を溜めに入れる長さを `max_len` までにする (`ENOMOTO_MIP_LCGLEAFLEN`、既定で入、`=0`・`off` で前の形。HEAD5 の依頼)
+
+- LCG スレッドが葉で証明の行なしに閉じたとき、決定を全部打ち消す節を溜め (`pool`・`spool`) に長さを見ずに入れていた。
+  neos-4413714-turia (0-1 列 19 万本) では 1 本約 10 万 3 千文字の節が葉ごとに溜まり、4T の根の段で RSS が約 70 MB/秒で増えて MEMCAP で止まっていた。
+- 衝突の節・木に渡す節と同じ長さの上限 `max_len` (0.3 × 整数列 + 100) を超える節は溜めに入れない (今の枝の理由には使う)。新しいしきい値はない。
+- 確かめ (analysis/notsolved4t_20261212 の 4 節): cargo test 522 件通過。fuzz 1T・4T は smallcoef 以外 bad 0。check_default は mik-250-20-75-4 だけ道筋が変わる
+  (20585 → 19437 ノード、`=0` なら一致)。P58 1T は入と切で mik 以外同じ道筋、入の 2 回は前からの揺れ (30n20b8・mzzv42z) 以外同じ。
+  turia 4T 600 秒: 119 秒で memory_limit → 338 秒で最適 45.370 (最大 RSS 7.3 GB)。
+
 ## 2026-12-12: LCG の前は数えなかった仕事を手間に数える (`ENOMOTO_MIP_LCGTKX` を既定で入に、`=0`・`off` で前の形。HEAD5 の依頼・利用者の判断)
 
 - 衝突解析・説明・節の足し・rewatch・scan・tight・鎖の歩み (walk) を、ticks の `lcg_count` からどの LCG の探索 (PRELCG・ROOTLCG・LCGBANK・
@@ -13388,3 +13397,40 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
   代入式に消したときの境界を持たせ (doubleton・colsingleton・集約)、越えた量 × |coeff| ≤ 1e-9 (1 + |rhs|) で、丸めた後の行の残差も許容に収まるときだけ境界へ丸める。
 - smallcoef の BAD 1T 130 → 129、4T 134 → 132 (1560 が消えた)。fuzz の一式 1T・4T は smallcoef 以外 bad 0、check_default は既定・`=0` とも一致。
   P58 1T の 2 回で解けた 45 問のうち 44 問が同じ (違う 30n20b8 は直す前の版でも揺れる)。詳しくは analysis/smallcoef_20261211/README.md の 9 節。
+
+## 2026-12-12: 木の中の再スタートのガード `R` の f を既定から外す (`ENOMOTO_MIP_TREEEFF` の既定 `rpshgf` → `rpshg`、`=rpshgf` で前の形。HEAD5 の依頼・利用者の判断)
+
+- 理由 (analysis/trgain_20261212、f の有無と TRGAIN の 3 腕比べ):
+  - Fno (f なし) / 既定: 1T P58+lcgproof 1.007、4T 0.985、4T rst (再スタートの組) 0.981、1T rst 1.033。
+  - graphdraw-domain の下界は Fno・TR とも既定より上。
+  - TRGAIN (TR) は既定に入れず、試作のまま残す。
+- 確かめ (既定を変えた版):
+  - check_default: 全部一致 (基準は変わらない)。
+  - fuzz 一式 1T・4T (symrestart を含む): bad 0 (analysis/trgain_20261212/fuzz_d_*.out)。
+  - cargo test: push_checked で通した。
+  - P58 1T 種 1 の 2 回: 両方で解けた 44 問のうち 43 問は同じ。eil33-2 だけノード数がずれる (6311 / 6319、目的値は同じ)。
+    f が止めていた木の中の再スタートが通るようになり、再スタートでの持ち越し `p` (擬似費用・カットプール・木の下界) の後の木がずれる
+    (`=rshg` (p なし) では 2 回とも 6309 で一致)。前からある道筋の時刻への依存が表に出たもので、持ち越しの中のどれかは未特定。
+
+## 2026-12-12: 前処理の LCG の探索役を、持ち越した活動度・phase・再スタートの間隔のまま木で続ける (PRELCG の `A` から `H` を外す。`ENOMOTO_MIP_PRELCG=APQJUKH` で前の形。HEAD5 の依頼・利用者の判断)
+
+- 前は `A` が `H` (持ち越した探索役の活動度・phase・再スタートの間隔を根の問題に合わせて作り直す) を含んでいた。作り直さないと、
+  chromaticindex1024-7 で前処理の LCG が積んだ向きのまま閉じに行ける (analysis/worse_primal_20261211 7.8.2 節)。
+- 広い比べ (analysis/noh_20261212、HeYZ): P58+lcgproof 69 問の時間比 (H なし / H) は 1T 0.986・4T 0.999 で中立。名指しの 4 問 (chromaticindex1024-7・
+  bnatt400・bnatt500・noswot) は 1T 0.820・4T 0.706 (chromaticindex1024-7 1T 0.63・4T 0.54、bnatt500 1T の上限 2 回を解く)。
+  悪くなるのは 30n20b8・qiu の 1T の一部。
+- 診断の口 `ENOMOTO_MIP_PRELCG_NOH` は片付けた (比べの台本 noh_20261212/run.py・worse_primal_20261211/hcmp.py は腕を `ENOMOTO_MIP_PRELCG=APQJUKH` に書き換え)。
+- 確かめ: cargo test 523 通過。check_default は全部一致 (基準は変わらない)。fuzz の一式 1T・4T (11 種) はどれも bad 0。
+  P58 1T 種 1 の 2 回 (analysis/noh_20261212/det.py、res_det.jsonl): 2 回とも解けた 43 問はノード数・目的値・下界が全部一致。
+  食い違った 15 問はどれも 60 秒の時間切れで止まる回 (止まるノードが壁時計で決まる。qiu は 59.6 秒で解けた回と上限の回)。
+
+## 2026-12-12: 根の下界の行を LCG に渡す形 `ENOMOTO_MIP_RCROW=re` を既定にする (未設定で `re`、`0`・`off` で前の形。利用者の判断・HEAD5 の依頼)
+
+- 根の LP の下界の行と、根の終わりの後の取り替えの 1 本だけを LCG に渡す形 (JhRi の analysis/lcglprow_20261211 の rcre)。
+  計測で中立: lcgproof 1T 0.991・4T 0.990、P58 1T 1.003・4T 1.010。
+- 変えたこと: src/mip/rcrow.rs の `val` を `env_def!("ENOMOTO_MIP_RCROW", "re")` にした (コメントも合わせた)。
+- check_default: mik-250-20-75-4 のノード数 20585 → 19437 (目的値は同じ。2 回解いて同じ) で基準を取り直した。`ENOMOTO_MIP_RCROW=0` で前の基準と全部一致。
+  PRELCG の `H` を外す既定化と merge した版では markshare_4_0 も 365903 → 342452 (目的値 1 で同じ。2 回解いて同じ) に変わり、もう一度取り直した
+  (この版でも `RCROW=0` なら前の基準と一致)。
+- fuzz の一式 1T・4T: smallcoef 以外 bad 0 (smallcoef BAD 1T 129・4T 133、前と同じ程度)。P58 1T の 2 回で時間切れでない 46 問はすべて一致。
+  詳しくは analysis/lcglprow_20261211/README.md の 6 節。

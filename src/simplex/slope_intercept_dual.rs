@@ -2033,7 +2033,7 @@ thread_local! {
     static WANT_STOP_DUALS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-/// 試作 `ENOMOTO_MIP_ROOTLP_SAFEBD` (既定では使わない): 外部の打ち切り (時間・反復の上限) で主ループを抜けるとき、そのときの基底の
+/// `ENOMOTO_MIP_ROOTLP_SAFEBD` (既定で使う): 外部の打ち切り (時間・反復の上限) で主ループを抜けるとき、そのときの基底の
 /// 双対 `y = B^-T c_B` (真の費用、標準形の行) を [`take_bound_duals`] に残すかを設定する。MIP の LP ラッパーが、終わらなかった根の LP
 /// から正しい下界 (ラグランジュの下界) を作るために使う (analysis/rootlp_iter_20261211 の 6.2 節)
 pub(crate) fn request_stop_duals(on: bool) {
@@ -5884,7 +5884,7 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
                 LAST_STOP_STATE.with(|l| *l.borrow_mut() = Some((basis.clone(), dse.w.clone(), hint)));
                 LAST_DSE_AGE.with(|c| c.set(dse_age0.saturating_add(ext_iterations() - dse_age_it0)));
             }
-            // 試作 `ENOMOTO_MIP_ROOTLP_SAFEBD`: 止めたときの基底の双対を残す (下界の値は呼ぶ側が元の費用・境界で安全側に計算し直す)
+            // `ENOMOTO_MIP_ROOTLP_SAFEBD`: 止めたときの基底の双対を残す (下界の値は呼ぶ側が元の費用・境界で安全側に計算し直す)
             if WANT_STOP_DUALS.with(|w| w.get()) && matches!(ext_stop(), ExtStop::TimeLimit | ExtStop::IterationLimit) {
                 let _ = lower_bound_from_basis(std, &basis, &lu);
             }
