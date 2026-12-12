@@ -4334,12 +4334,15 @@ pub(super) fn mem2_budget() -> usize {
 ///   待ち行列と共有の待ち行列) の DSE 重みを深いものから 1/4 ずつ捨て、DSE 重みが残っていなければ基底を 1/4 ずつ捨てる。
 /// - 2 (`ENOMOTO_T_MIP_MEMCAP_FRAC2`、既定 0.8): 新しいノードに基底も保存しない。開いたノードの DSE 重み・基底を全部捨て、潜りの
 ///   兄弟の LU を持たず、深さ優先に寄せる (`ENOMOTO_MIP_MEM2` の `d` と同じ)。
-/// - 3 (`ENOMOTO_T_MIP_MEMCAP_FRAC3`、既定 0.9): 求解を止める (時間切れとして暫定解を返す。[`Solver::time_up`])。
+/// - 3 (`ENOMOTO_T_MIP_MEMCAP_FRAC3`、既定 0.9): 求解を止める (暫定解を返す。[`Solver::time_up`])。止めたことを [`MEMCAP_STOPPED`] に
+///   残し、外側の求解は時間切れの代わりに状態 `memory_limit` を返す (2026-12-12、analysis/notsolved4t_20261212。以前は `time_limit` と区別しなかった)。
 pub(super) fn memcap() -> bool {
     // 2026-11-04 から既定 (analysis/mem3_default_20261104.md、`=0` で使わない)
     env_def!("ENOMOTO_MIP_MEMCAP", "1").is_some()
 }
 
+/// `ENOMOTO_MIP_MEMCAP` の段階 3 で求解を止めたか ([`Solver::time_up`] が書き、外側の求解の始めに戻す)。
+pub(super) static MEMCAP_STOPPED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// `ENOMOTO_MIP_MEMCAP` の今の段階 (0〜3)。見張りのスレッドが書く。
 pub(super) static MEMCAP_LEVEL: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 /// `ENOMOTO_MIP_MEMCAP` の RSS を読んだ回数 (各スレッドは、増えたときだけ捨てる処理をする)。
@@ -10944,7 +10947,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
             || self.subcap_heavy()
             || self.subcap_t_up()
             || self.sublb_reached()
-            || memcap_level() >= 3
+            || (memcap_level() >= 3 && {
+                MEMCAP_STOPPED.store(true, std::sync::atomic::Ordering::Relaxed);
+                true
+            })
             || (self.snap.is_some() && FIND_STOP.with(|f| f.borrow().as_ref().is_some_and(|s| s.load(std::sync::atomic::Ordering::Relaxed))))
             || (self.p4s_active && self.pending_submips.iter().all(|it| it.0.is_finished() || it.7.as_ref().is_some_and(|l| l.paused())))
             || self.pool.as_ref().is_some_and(|p| p.stop.load(std::sync::atomic::Ordering::Relaxed))
