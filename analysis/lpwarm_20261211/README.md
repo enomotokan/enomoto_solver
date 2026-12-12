@@ -123,9 +123,10 @@
 - `planM.py` (analysis/lpwarm_20261118 の写し、設定 plain・nbgh の 2 組。nbgc は 6.3 節で外した) → `shards_M.json`: M 48 問 × 種 1 × 2 組 = 96 回、
   600 秒・4 スレッド、**6 分担** (見積り 各約 1.7 時間、cand1116 の M の時間 + 30 秒から)。同じ (問題, 種) の 2 組は同じ分担で続けて解く。
 - 手順 (台ごと、ほかの計測と並べない):
-  1. `git fetch origin ccr-1beed81b-ex0uhq && git checkout --detach FETCH_HEAD` (分担表と台本は先端のものを使う)。
-  2. ビルドが分担表の build `51e4ce05b` と同じ src であること: `git diff --quiet 51e4ce05b HEAD -- src Cargo.toml Cargo.lock` (違えば `git checkout 51e4ce05b -- src Cargo.toml Cargo.lock`)。
-     `maturin develop --release` (または `pip install -e .`)。`runM.py` は始めに src を確かめ、違えば止まる。
+  1. `git fetch origin ccr-1beed81b-ex0uhq && git checkout --detach 51e4ce05b && git checkout FETCH_HEAD -- analysis/lpwarm_20261211`
+     (HEAD をビルドの版 51e4ce05b に切り離し、分担表と台本だけを先端から持ってくる。`git checkout 51e4ce05b -- src ...` で src だけを戻すと、
+     `runM.py` の確かめ (HEAD と build の diff・src の変更) で止まる。JMEY の指摘、2026-12-12)。
+  2. `maturin develop --release` (または `pip install -e .`)。`runM.py` は始めに入っているチェックアウトの src が 51e4ce05b と同じかを確かめ、違えば止まる。
   3. `python analysis/cbcimpl_20261029/probs.py` は不要 (M の問題は `runM.py` が取る)。
   4. `OPENBLAS_NUM_THREADS=1 python analysis/lpwarm_20261211/runM.py K` (K = 0〜5)。止まったら同じコマンドで続きから (済んだ行は飛ばす)。
      出力 `analysis/lpwarm_20261211/res_M_sK.jsonl` (各行に commit・機械)。
