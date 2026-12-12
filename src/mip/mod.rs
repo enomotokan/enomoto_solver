@@ -10158,7 +10158,8 @@ fn represolve_after_probe(prob: MipProblem, mut postsolve: Vec<crate::presolve::
         // プロービングは毎周「境界を 1 本締めた」と数えても、ほとんど平行な 2 行の間で連続列の上限を毎周 3e-4 (幅の 0.03%) ずつ
         // 締めるだけのことがある (analysis/proprow_20261212 の fuzz_sparsify 種 894: 締め切るまで約 3400 周。再帰で 339 周目にスタックを溢れた)。
         // 前処理の期限・止めの合図 ([`presolve_stop`]) でもやめる
-        let gain = PRR_TIGHT_PREV.with(|c| c.borrow().as_ref().map(|pv| prr_tight_gain(pv, &prob)));
+        // `ENOMOTO_PRESOLVE_NEARPAR=0` で成果では止めない (前の形。時間の比べ用)
+        let gain = PRR_TIGHT_PREV.with(|c| c.borrow().as_ref().map(|pv| prr_tight_gain(pv, &prob))).filter(|_| env_str!("ENOMOTO_PRESOLVE_NEARPAR") != Some("0"));
         if gain == Some(0) || (depth >= 1 && crate::mip::presolve_stop()) {
             if verbose {
                 eprintln!("MIP: presolve again after probing: PRR_TIGHT: stopped ({})", if gain == Some(0) { "no significant change since the previous round" } else { "presolve deadline" });

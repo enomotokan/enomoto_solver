@@ -756,6 +756,7 @@ pub fn axpy_row(accum: &mut SparseAccum, row: &[(usize, f64)], pivot: &[(usize, 
 /// 従来は右辺を変えずに捨てていたので、打ち消しで 1e-10 ほど残った係数 (上限 5 の列) を捨てた不等式行が、係数 1e-8 の列の上限を
 /// 締めすぎ、伝播が実行可能な点を切っていた。等式行 (`None`) と境界が無限の列は従来どおり捨てる: 微小係数を残すと、等式の伝播が
 /// 打ち消しの残り (丸めを含む) を微小係数で割って列を誤った値に固定する (種 855: 1e-10 の係数で c5 を固定し、実行可能な問題を不能とした)。
+/// `ENOMOTO_PRESOLVE_NEARPAR=0` で前の形 (右辺を動かさずに捨てる。時間の比べ用)
 pub fn axpy_row_safe(
     accum: &mut SparseAccum,
     row: &[(usize, f64)],
@@ -781,7 +782,7 @@ pub fn axpy_row_safe(
             continue;
         }
         let (l, u) = (lb[k], ub[k]);
-        if l.is_finite() && u.is_finite() && v.abs() * l.abs().max(u.abs()) > AXPY_NEGLIGIBLE {
+        if l.is_finite() && u.is_finite() && v.abs() * l.abs().max(u.abs()) > AXPY_NEGLIGIBLE && env_str!("ENOMOTO_PRESOLVE_NEARPAR") != Some("0") {
             *h -= (v * l).min(v * u);
         }
     }
