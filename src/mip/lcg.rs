@@ -3296,6 +3296,12 @@ impl Engine {
                 // 決定の否定を溜めに入れるのは、衝突の節・木に渡す節と同じ長さの上限 (`prm.max_len`) まで ([`leaf_len_cap`])。
                 // 越える節は今の枝の理由 (`table`) にだけ使う
                 let keep = |c: &[Lit]| c.len() <= prm.max_len || !leaf_len_cap();
+                // 葉の仕事 (葉の点の組み立て = 列の数、決定の否定の組み立て = 長さ) を、LCG の 1 回の用意と同じ種類で手間に数える。
+                // 溜めに入れていたころは足した文字が手間 (`add`) に数えられていたが、入れない葉は手間に数えられず、根の LP と並べて回す LCG が
+                // 予算の中で葉を回り続けて止まらなかった (app1-2 1T の根の LP 1.5 秒 → 132 秒、analysis/notsolved4t_20261212 の 6 節)
+                if leaf_len_cap() {
+                    crate::ticks::lcg_count(5, (p.n + c.len()) as u64);
+                }
                 if sym_lex {
                     if keep(&c) {
                         spool.add(&c, false);
