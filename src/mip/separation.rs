@@ -5255,6 +5255,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
             super::record_root_bound(self.lp.objective() + p.offset);
         }
         if !self.params.submip && job.is_none() && self.snap.is_none() {
+            super::phase_inc("root_end", None);
+        }
+        if !self.params.submip && job.is_none() && self.snap.is_none() {
             RSTLOOP_PREV_ROUNDS.with(|c| c.set(round_ctr));
         }
         self.cutstop_log(cutstop, round_ctr, max_rounds, phase2, stall, intobj_stall, first_obj, t_loop_wall, job.is_some(), Some(st == LpStatus::Optimal));

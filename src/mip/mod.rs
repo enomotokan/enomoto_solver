@@ -72,6 +72,7 @@ pub(crate) mod origchk;
 mod t1primal;
 mod hybrid;
 mod sideflow;
+pub(crate) mod fjlcg;
 mod subb;
 mod alns_cp;
 pub(crate) mod blocklns;
@@ -855,6 +856,24 @@ pub(crate) fn secs_since_last_incumbent() -> Option<f64> {
     let s = RUN_STATS.lock().ok()?;
     let t0 = s.t0?;
     s.last_sol.map(|t| t0.elapsed().as_secs_f64() - t)
+}
+
+/// 診断 `ENOMOTO_MIP_PHASE_INC` (既定は切、analysis/presolinc_20261212): 段 `name` に初めて来た時刻 (外側の求解の時計) と、
+/// その時点の値を `MIP-PHASE 名 秒 値` で標準エラーに 1 回だけ出す。値は `z` (見つけた解の目的値) か、`None` なら
+/// その時点の全体の暫定解の値 ([`RunStats::best_z`]、無ければ inf)。記録だけで求解の道筋は変えない
+pub(crate) fn phase_inc(name: &str, z: Option<f64>) {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    static SEEN: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+    if !*ON.get_or_init(|| env_str!("ENOMOTO_MIP_PHASE_INC").is_some()) {
+        return;
+    }
+    let Ok(mut seen) = SEEN.lock() else { return };
+    if seen.iter().any(|s| s == name) {
+        return;
+    }
+    seen.push(name.to_string());
+    let (t, b) = RUN_STATS.lock().ok().map_or((0.0, f64::INFINITY), |s| (s.t0.map_or(0.0, |t0| t0.elapsed().as_secs_f64()), s.best_z));
+    eprintln!("MIP-PHASE {name} {t:.4} {:.15e}", z.unwrap_or(b));
 }
 
 /// 外側の求解 ([`solve_mip`]) の始まりからの経過秒 ([`RUN_STATS`] の `t0`。再スタートを通して同じ時計)。
