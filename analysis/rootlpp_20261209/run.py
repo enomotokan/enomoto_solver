@@ -44,6 +44,8 @@ CFGS = {
     # LCGLEAFLEN の後退 (app1-2 の根の LP 130 秒) を避けるときの両腕
     "D0": {"ENOMOTO_MIP_LCGLEAFLEN": "0"},
     "S0": {"ENOMOTO_MIP_PROPROW": "s", "ENOMOTO_MIP_LCGLEAFLEN": "0"},
+    # ほとんど平行な行の誤答の直し (analysis/nearpar_20261212) の前の形: 微小係数を右辺を動かさずに捨てる・交差の閾値 1e-9・PRR_TIGHT を成果で止めない
+    "NP0": {"ENOMOTO_PRESOLVE_NEARPAR": "0", "ENOMOTO_T_PRESOLVE_CROSS_EPS": "1e-9"},
     "NRtwxU": {"ENOMOTO_MIP_PRELCG": "APQJUK", "ENOMOTO_MIP_ROOTLCG": "lo", "ENOMOTO_MIP_ROOTRESTART2": "me", "ENOMOTO_MIP_ROOTLPP": "twx", "ENOMOTO_MIP_RLPPU": "a"},
 }
 sys.path.insert(0, str(D.parent / "cbcimpl_20261029"))

@@ -122,7 +122,11 @@ def scip(lp):
         else:
             if l > -inf: m.addCons(e >= l)
             if u < inf: m.addCons(e <= u)
-    m.setObjective(sum(cc * x for cc, x in zip(c, xs))); m.optimize()
+    m.setObjective(sum(cc * x for cc, x in zip(c, xs)))
+    try:
+        m.optimize()
+    except Exception:  # SCIP の LP の数値の失敗 (種 983: "unresolved numerical troubles in LP") は参照に使わない
+        return None
     st = {"optimal": "optimal", "infeasible": "infeasible"}.get(m.getStatus(), "other")
     return st, (m.getObjVal() if st == "optimal" else None)
 
