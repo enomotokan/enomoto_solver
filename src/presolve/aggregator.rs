@@ -368,7 +368,7 @@ pub fn eliminate_implied_free_columns_if_any(n: usize, a: &FaerCsr, b: &[f64], c
         }
 
         // 境界保存行は不要: `j` は implied-free なので復元値は箱の内側に入る。
-        substitutions.push(Substitution { var: j, terms, rhs: rhs_i, coeff });
+        substitutions.push(Substitution { var: j, terms, rhs: rhs_i, coeff, lb: lb[j], ub: ub[j] });
         col_eliminated[j] = true;
         row_deleted[row_idx] = true;
     }
@@ -598,7 +598,7 @@ pub fn eliminate_implied_free_columns_xrow(n: usize, a: &FaerCsr, b: &[f64], c: 
             c[j] = 0.0;
         }
 
-        substitutions.push(Substitution { var: j, terms, rhs: rhs_i, coeff });
+        substitutions.push(Substitution { var: j, terms, rhs: rhs_i, coeff, lb: lb[j], ub: ub[j] });
         col_eliminated[j] = true;
         row_deleted[row_idx] = true;
     }
@@ -1140,7 +1140,7 @@ pub fn eliminate_implied_free_columns_v2_scaled(n: usize, a: &FaerCsr, b: &[f64]
             }
             c[j] = 0.0;
         }
-        substitutions.push(Substitution { var: j, terms, rhs: rhs_i, coeff });
+        substitutions.push(Substitution { var: j, terms, rhs: rhs_i, coeff, lb: lb[j], ub: ub[j] });
         row_deleted[row_idx] = true;
     }
 
