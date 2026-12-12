@@ -174,7 +174,7 @@ timeout 6900 python analysis/rel240d_20261209/run.py K         # → analysis/re
 
 | K | 台 | 始め | 終わり |
 |---|---|---|---|
-| 0 | J2UA (session_01HrNYnJ2UAoWWS6XbXY5bS1) | 12-11 | |
+| 0 | J2UA (session_01HrNYnJ2UAoWWS6XbXY5bS1) | 12-11 08:00 | 12-12 00:35 (135 行、crash 0、cpu 欄は 1 種) |
 | 1 | HsTC (session_01HrNYnHsTCUJu9iuaa4Scxm) | 12-11 23 時台 | 確定 (HEAD5 23:19) |
 | 2 | FpGQ (session_01HrNYnFpGQQRbySJ944oXx5) | 12-11 | |
 | 3 | FVbj (session_01HrNYnFVbjhdARpgwt9STYa) | 12-11 | HEAD5 の紹介 |
