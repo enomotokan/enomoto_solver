@@ -872,6 +872,12 @@ pub struct ProbeCap {
     spp_of: Option<Vec<Vec<u32>>>,
     /// 同: 成果に数えた組 (両方が x = 1 の文字で、元の集合詰めの行のどれにも一緒に入っていない新しい組) の数
     pub clq_gain: usize,
+    /// 同: クリークの成果で伸ばす窓 (基準の率 = 基準の手間の上限までの成果 ÷ 手間、今の窓の始めの (手間, 成果)、今の窓の終わりの手間)。
+    /// 基準の上限を越えたら窓 (幅 `cap0`) を足していき、窓の成果 ÷ 手間が基準の率を下回ったら止める
+    clq_win: Option<(f64, f64, usize, f64)>,
+    /// 同: 窓を伸ばしてよい組の本数の上限 (`ENOMOTO_T_MIP_PRBCLQ_EDGE_NNZ` (既定 100) · 非零数)。nursesched-medium-hint03 は全部探って
+    /// 組 1541 万 = 25 · 非零、air03 は 3140 万 = 487 · 非零 (組が多いだけで根の LP は上がらない)
+    clq_edge_win: usize,
 }
 
 /// 試作 `ENOMOTO_MIP_PRBCLQ` (既定は切、analysis/worse_dual3_20261212): PRELCG P の探り ([`Engine::probe_sweep`] の [`ProbeCap`]) で、
@@ -881,13 +887,6 @@ pub struct ProbeCap {
 pub(crate) fn prbclq_on() -> bool {
     static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *V.get_or_init(|| env_str!("ENOMOTO_MIP_PRBCLQ").is_some_and(|v| v != "0" && v != "off"))
-}
-
-/// 同: クリークの成果が出た後の (手間の上限, 組の本数の上限)。`ENOMOTO_T_MIP_PRBCLQ_WORK` (既定 1e10)・`ENOMOTO_T_MIP_PRBCLQ_EDGES` (既定 2000 万)。
-/// nursesched-medium-hint03 は成果の後の上限 `cap1` (3e9) では 33930 本中 5792 本で止まり、組の上限 (CLQPRB の 600 万) でも組が落ちて
-/// 根の LP が上がらない。両方を上げると全部探って (手間 6.8e9、組 775 万) 根の LP 58.20
-fn prbclq_caps() -> (f64, usize) {
-    (tunable!("ENOMOTO_T_MIP_PRBCLQ_WORK", 1e10f64, f64), tunable!("ENOMOTO_T_MIP_PRBCLQ_EDGES", 20_000_000usize, usize))
 }
 
 /// 列ごとの集合詰めの行の番号 (昇順)
@@ -914,18 +913,55 @@ fn spp_rows_of(p: &MipProblem) -> Vec<Vec<u32>> {
 impl ProbeCap {
     pub fn new(cands: usize) -> Self {
         let (w, cap0, cap1, mult, _) = super::probe_cap_values();
-        ProbeCap { w, cap0, cap1, contingent: mult * cands as f64, probed: 0, gained: false, stopped: false, start: (u64::MAX, 0, 0, 0), edge_cap: (usize::MAX, usize::MAX), spp_of: None, clq_gain: 0 }
+        ProbeCap { w, cap0, cap1, contingent: mult * cands as f64, probed: 0, gained: false, stopped: false, start: (u64::MAX, 0, 0, 0), edge_cap: (usize::MAX, usize::MAX), spp_of: None, clq_gain: 0, clq_win: None, clq_edge_win: usize::MAX }
     }
 
     /// 組の本数の上限 (普通のプロービングと同じ: 成果が出るまでは含意を使わない形の `ENOMOTO_T_MIP_PROBE_EDGE_CAP_MULT` · 非零数 + 1 万、
     /// 出た後は CLQPRB の形の上限)。上限に届いたら、列は試し続けるが組は記録しない (普通と同じ)
     pub fn with_edge_cap(mut self, nnz: usize) -> Self {
         self.edge_cap = super::probe_edge_caps(nnz);
+        self.clq_edge_win = (tunable!("ENOMOTO_T_MIP_PRBCLQ_EDGE_NNZ", 100.0, f64) * nnz as f64) as usize;
         self
     }
 
     fn edge_room(&self, n_impl: usize) -> bool {
-        n_impl.saturating_sub(self.start.3) < if self.clq_gain > 0 { self.edge_cap.1.max(prbclq_caps().1) } else if self.gained { self.edge_cap.1 } else { self.edge_cap.0 }
+        // クリークの成果で窓を伸ばしている間は組の本数で止めない (組は手間 `pwork` に数わるので、窓の規則が止める)
+        let e = n_impl.saturating_sub(self.start.3);
+        (self.clq_win.is_some() && e < self.clq_edge_win) || e < if self.gained { self.edge_cap.1 } else { self.edge_cap.0 }
+    }
+
+    /// 手間の上限を越えたか。成果 0 の間は `cap0`、成果の後は `cap1`。試作 `ENOMOTO_MIP_PRBCLQ` でクリークの成果があれば、上限を越えるたびに
+    /// 幅 `cap0` の窓を足し、直前の窓の成果 ÷ 手間が基準 (最初に上限を越えたときの成果 ÷ 手間) を下回ったら止める (決め打ちの上限なし)
+    fn over_cap(&mut self, pw: f64, n_impl: usize) -> bool {
+        let base = if self.gained { self.cap1 } else { self.cap0 };
+        let gain = self.clq_gain as f64;
+        match self.clq_win {
+            None => {
+                if pw <= base {
+                    return false;
+                }
+                if self.clq_gain == 0 || pw <= 0.0 {
+                    return true;
+                }
+                self.clq_win = Some((gain / pw, pw, self.clq_gain, pw + self.cap0));
+                false
+            }
+            Some((rate0, w0, g0, end)) => {
+                // 窓の組の本数の上限に届いたら止める (組を記録しないまま探り続けても成果にならない)
+                if n_impl.saturating_sub(self.start.3) >= self.clq_edge_win {
+                    return true;
+                }
+                if pw <= end {
+                    return false;
+                }
+                let rate = (gain - g0 as f64) / (pw - w0).max(1.0);
+                if rate < rate0 {
+                    return true;
+                }
+                self.clq_win = Some((rate0, pw, self.clq_gain, pw + self.cap0));
+                false
+            }
+        }
     }
 
     pub fn pwork(&self, d: &Domain, n_impl: usize) -> f64 {
@@ -1562,7 +1598,7 @@ impl Engine {
                 if env_str!("ENOMOTO_MIP_PRBCMP_CAPDBG").is_some() && c.probed % 16 == 0 {
                     eprintln!("MIP: PRBCMP capdbg probed {} pwork {:.3e} contingent {} ticks {:.3e}", c.probed, c.pwork(&d, self.impl_edges.len()), c.contingent, crate::ticks::total() - t0);
                 }
-                if c.stopped || (c.probed % 16 == 0 && (c.probed as f64 >= c.contingent || c.pwork(&d, self.impl_edges.len()) > if c.clq_gain > 0 { c.cap1.max(prbclq_caps().0) } else if c.gained { c.cap1 } else { c.cap0 })) {
+                if c.stopped || (c.probed % 16 == 0 && (c.probed as f64 >= c.contingent || c.over_cap(c.pwork(&d, self.impl_edges.len()), self.impl_edges.len()))) {
                     c.stopped = true;
                     break;
                 }
