@@ -917,7 +917,7 @@ impl LitConflictPool {
         }
         self.grp_slot[slot] = 0;
         if self.grp_on {
-            let org = if self.mark_lcg { super::clauselen::ORG_LCG } else { self.grp_org as usize };
+            let org = if self.mark_heur { super::clauselen::ORG_HEUR } else if self.mark_lcg { super::clauselen::ORG_LCG } else { self.grp_org as usize };
             let n = self.slots[slot].as_ref().map_or(0, |c| c.len());
             let g = super::clauselen::grp(org, n);
             if self.grp.len() < super::clauselen::NGRP {

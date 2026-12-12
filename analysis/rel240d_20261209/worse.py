@@ -17,6 +17,26 @@ from pathlib import Path
 D = Path(__file__).resolve().parent
 TL = 600.0
 EXCLUDE = {"neos-4532248-waihi"}  # FinV が調べている (HEAD5、12-11)
+# 調べ中 (HEAD5、12-11 16:00): 一覧では「調べ中」として分けて出す。savsched1 の OOM は HJZ2 が特定済み (LCGOBJSTEP)。
+_INV = [  # (担当, 問題)。1 問に担当が 2 つあれば両方を出す
+    ("HJZ2 (メモリ、LCGOBJSTEP)", ["savsched1"]),
+    ("Gzxc (解の側)", ["bab2", "neos-2746589-doon", "rd-rplusc-21", "neos-848589", "map10", "map16715-04", "splice1k1",
+                     "supportcase12", "eilA101-2", "supportcase10", "nursesched-medium-hint03", "app1-2",  # 後の 3 問は 12-11 18:04
+                     "neos-5107597-kakapo", "cmflsp50-24-8-8", "neos-5188808-nattai",  # 12-11 20:03
+                     "momentum1", "atlanta-ip", "traininstance2", "bppc4-08"]),  # 12-11 22:03
+    ("H7if (下界・証明の側)", ["neos-2075418-temuka", "s250r10", "bab2", "physiciansched3-3", "square47", "s100",
+                            "app1-2", "rail01", "supportcase42", "nursesched-medium-hint03",  # 後の 4 問は 12-11 18:04
+                            "ic97_potential", "neos-5107597-kakapo",  # 12-11 20:03
+                            "graphdraw-domain", "neos-3024952-loue", "neos-3656078-kumeu", "traininstance2"]),  # 12-11 22:03 (graphdraw-domain は 0.2.1 からの後退として優先)
+]
+_INV += [  # 12-12 00:08 (HEAD5)
+    ("Gzxc (解の側)", ["trento1", "brazil3", "csched007"]),
+    ("FcsJ (下界・証明の側)", ["nexp-150-20-8-5", "sct2", "csched007", "brazil3", "neos-4954672-berkel", "milo-v12-6-r2-40-1"]),
+    ("Gzxc (LCG の時間、手間の数え漏れの直しの確かめ)", ["ex10", "qap10", "n2seq36q"]),  # n2seq36q は 12-12 00:39
+]
+INVESTIGATING = {}
+for who, ps in _INV:
+    for q in ps: INVESTIGATING[q] = INVESTIGATING[q] + "・" + who if q in INVESTIGATING else who
 SOLU = json.loads((D.parent / "rel240c_20261204" / "solu.json").read_text())
 files = sys.argv[1:] or [str(D / "res_s*.jsonl")]
 R = {}
@@ -48,7 +68,7 @@ def fmt(r, zs):
     return s
 PAIRS = [("def_t1", "highs_t1"), ("def_t1", "scip_t1"), ("def_t4", "highs_t4")]
 probs = sorted({p for p, _ in R})
-out = {"A": [], "B": [], "C": [], "X": []}
+out = {"A": [], "B": [], "C": [], "X": [], "R": []}
 for p in probs:
     if p in EXCLUDE: continue
     zs, kind = ref(p)
@@ -69,6 +89,7 @@ for p in probs:
     for d, c in PAIRS:
         r, o = R.get((p, d)), R.get((p, c))
         if r is None or o is None: continue
+        if st(r) == "crash" and (p, d) not in {(q, e) for q, e, *_ in out["R"]}: out["R"].append((p, d, r.get("shard"), r.get("max_rss_mb"), r["result"].get("returncode")))
         line = f"{p} [{d} vs {c}] z*={zs if zs is None else f'{zs:.6g}'} ({kind}) | 既定 {fmt(r, zs)} | 相手 {fmt(o, zs)}"
         if solved(o) and not solved(r):
             out["A"].append(line)
@@ -82,7 +103,12 @@ for p in probs:
             out["C"].append(line + f" | {t(r) / max(t(o), 0.1):.1f} 倍")
 n = {d: sum(1 for (p, c) in R if c == d) for d in sorted({c for _, c in R})}
 print(f"行 {len(R)}・問題 {len(probs)}・腕ごとの行数 {n}")
+print(f"\n== crash ({len(out['R'])} 回)")
+for p, d, k, m, rc in out["R"]: print(f"  {p} {d} 分担 {k} max_rss {m} MB rc {rc}" + (f"  [調べ中: {INVESTIGATING[p]}]" if p in INVESTIGATING else ""))
 for k, title in (("X", "答えの食い違い"), ("A", "A. 相手は解けたのに既定は解けない"),
                  ("B", "B. 両方とも解けず、既定の gap が相手の 2 倍以上かつ 0.01 以上"), ("C", "C. 両方とも解けて、既定が 3 倍以上遅い")):
-    print(f"\n== {title} ({len(out[k])} 組)")
-    for l in out[k]: print("  " + l)
+    new = [l for l in out[k] if l.split()[0] not in INVESTIGATING]
+    old = [l for l in out[k] if l.split()[0] in INVESTIGATING]
+    print(f"\n== {title} (新しい {len(new)} 組・調べ中 {len(old)} 組)")
+    for l in new: print("  " + l)
+    if old: print("  -- 調べ中: " + ", ".join(sorted({l.split()[0] + " (" + INVESTIGATING[l.split()[0]] + ")" for l in old})))

@@ -2,7 +2,8 @@
 問題の組は primalset (analysis/primalset_20261211/problems.json の 56 問)・shard0〜shard3 (その 4 分け、shards_primalset.json)・p58 (analysis/scipslow_20261119/shards_P.json の 58 問) か、問題名を , で並べたもの。
 腕の名前の末尾 _t1 / _t4 でスレッド数を決める (cfg は下の CFGS)。秒は既定 600。res_<名前>.jsonl に足し、途中から再開できる。ソルバーは同時に 1 つ。
 blocklns_20261211/run.py の写し: OPENBLAS_NUM_THREADS=1、暫定解の履歴を result.trace (rel240c・primalset と同じ形)、
-stderr の "LCGPRIMAL" を含む行 (最後の 4 行) を "lcgp" に残す (ENOMOTO_MIP_LOG=1 を付けるが解き方は変えない)。"""
+stderr の "LCGPRIMAL"・"RUINLM" を含む行 (最後の 6 行) を "lcgp" に、暫定解の出どころの札ごとの数を result.incsrc に残す
+(ENOMOTO_MIP_LOG=1 を付けるが解き方は変えない)。"""
 import json, os, subprocess, sys, tempfile, time
 from pathlib import Path
 D = Path(__file__).resolve().parent
@@ -20,6 +21,13 @@ for th in ("t1", "t4"):
     CFGS[f"pc_{th}"] = dict(BASE, ENOMOTO_MIP_LCGPRIMAL="pc")
     CFGS[f"bn_{th}"] = dict(BASE, ENOMOTO_MIP_LCGPRIMAL="bn")
     CFGS[f"cn_{th}"] = dict(BASE, ENOMOTO_MIP_LCGPRIMAL="cn")
+    # def2: 腕 4 の計測で取り直す既定 (dec7a4df6 以後の版。8d384971d の def と分ける)
+    CFGS[f"def2_{th}"] = dict(BASE)
+    CFGS[f"r_{th}"] = dict(BASE, ENOMOTO_MIP_LCGPRIMAL="r")
+    CFGS[f"pcr_{th}"] = dict(BASE, ENOMOTO_MIP_LCGPRIMAL="pcr")
+    CFGS[f"ro_{th}"] = dict(BASE, ENOMOTO_MIP_LCGPRIMAL="ro")
+    CFGS[f"ra_{th}"] = dict(BASE, ENOMOTO_MIP_LCGPRIMAL="ra")
+    CFGS[f"rao_{th}"] = dict(BASE, ENOMOTO_MIP_LCGPRIMAL="rao")
 NAME, cfgs, seeds, pset = sys.argv[1], sys.argv[2].split(","), [int(x) for x in sys.argv[3].split(",")], sys.argv[4]
 TL = float(sys.argv[5]) if len(sys.argv) > 5 else 600.0
 if pset == "primalset":
@@ -70,7 +78,14 @@ def run(cfg, seed, mps, tl):
     errf.close()
     if str(res.get("status")) == "not_solved" or str(res.get("status")).startswith("crash"):
         res["stderr_tail"] = lines[-STDERR_TAIL:]
-    blk = [l[:400] for l in lines if "LCGPRIMAL" in l][-4:]
+    blk = [l[:600] for l in lines if "LCGPRIMAL" in l or "RUINLM" in l][-6:]
+    # 暫定解の出どころ (ログの "new incumbent ... [札]" の札ごとの数。腕 4 は札に RUINLM)
+    src = {}
+    for l in lines:
+        if "new incumbent" in l and "[" in l:
+            t = l.rsplit("[", 1)[1].rstrip("]")
+            src[t] = src.get(t, 0) + 1
+    res["incsrc"] = src
     tr = [[float(t), float(z)] for _, t, z in (l.split() for l in lines if l.startswith("MIP-INC ") and len(l.split()) == 3)]
     obj = res.get("objective")
     # 履歴の値は最小化形。最大化の問題は最後の目的値と符号を合わせる (rel240c と同じ)
