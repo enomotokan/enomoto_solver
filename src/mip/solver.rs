@@ -765,7 +765,7 @@ impl<L: MipLp> super::lcg::Host for LcgHost<'_, '_, L> {
         INCSRC_TAG.with(|t| t.set(lab));
     }
     /// 整数列を固めた LP で連続列を決める ([`Solver::resolve_continuous`])。実行可能になれば解、そうでなければ確かめられない。
-    /// 試作 `ENOMOTO_MIP_LCGF` なら、まず葉の LP を解き、実行不能なら Farkas の射線から、打ち切り値以上なら双対値から証明の行を作って
+    /// `ENOMOTO_MIP_LCGF` (既定で入、[`lcgf_on`]) なら、まず葉の LP を解き、実行不能なら Farkas の射線から、打ち切り値以上なら双対値から証明の行を作って
     /// 返す (探索役はそこから解析を始めて、この葉を閉じる。[`Solver::lcg_leaf_lp`])
     fn leaf(&mut self, d: &super::domain::Domain) -> super::lcg::Leaf {
         if !lcgleaf_diag() {
@@ -849,7 +849,7 @@ impl<L: MipLp> super::lcg::Host for LcgHost<'_, '_, L> {
 impl<L: MipLp> LcgHost<'_, '_, L> {
     /// [`super::lcg::Host::leaf`] の本体
     fn leaf_inner(&mut self, d: &super::domain::Domain) -> super::lcg::Leaf {
-        if env_str!("ENOMOTO_MIP_LCGF").is_some() {
+        if lcgf_on() {
             if let Some(l) = self.s.lcg_leaf_lp(d) {
                 return l;
             }
@@ -5438,6 +5438,14 @@ pub(crate) fn robust_stall(c: char) -> bool {
 
 fn role_lmip_on() -> bool {
     env_str!("ENOMOTO_MIP_ROLE_LMIP").is_some()
+}
+
+/// `ENOMOTO_MIP_LCGF` (**既定で入**、2026-12-12、利用者の承認。`0`・`off` で前の形): LCG の探索役の葉で、整数列を固めた LP を解き、
+/// 実行不能なら Farkas の射線から、打ち切り値以上なら双対値から証明の行を作って返す ([`Solver::lcg_leaf_lp`]、analysis/lcg_20261202 9 節)。
+/// 前の形 (`resolve_continuous`) は証明を作らず `Unknown` を返し、探索役は最後の決定を反対へ進めるだけで同じ型の葉を回り続けた
+/// (satellites2-40 1T。analysis/sat40lcg_20261212 の 1・5 節: P58 + lcgproof 69 問で 1T 0.992・4T 1.031)。値に `d` があれば葉ごとの診断を出す
+pub(super) fn lcgf_on() -> bool {
+    env_def!("ENOMOTO_MIP_LCGF", "1").is_some()
 }
 
 /// 試作 `ENOMOTO_MIP_TREERENS` (既定は切、HEAD5 の依頼 2026-12-12、analysis/csched008_20261212): 暫定解のない間は、木の中でも
@@ -13493,14 +13501,14 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 let z = p.objective(&x) - p.offset;
                 if z < limit {
                     let f = p.is_feasible(&x, FEASTOL);
-                    if env_str!("ENOMOTO_MIP_LCGF").is_some_and(|v| v.contains('d')) {
+                    if env_def!("ENOMOTO_MIP_LCGF", "1").is_some_and(|v| v.contains('d')) {
                         eprintln!("LCGF leaf: z {z} limit {limit} feasible {f}");
                     }
                     f.then_some(super::lcg::Leaf::Feasible(x))
                 } else {
                     let y = self.lp.row_duals();
                     let r = self.lcg_proof_row(&y, true, limit, d);
-                    if env_str!("ENOMOTO_MIP_LCGF").is_some_and(|v| v.contains('d')) {
+                    if env_def!("ENOMOTO_MIP_LCGF", "1").is_some_and(|v| v.contains('d')) {
                         eprintln!("LCGF leaf: z {z} limit {limit} obj proof {}", r.is_some());
                     }
                     Some(super::lcg::Leaf::Infeasible(r))
