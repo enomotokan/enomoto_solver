@@ -345,8 +345,9 @@ pub(crate) enum RStep {
 }
 
 /// 壊し方 (乱数・行の塊・目的への寄与)
-const RKINDS: usize = 3;
-const RKIND_NAMES: [&str; RKINDS] = ["random", "block", "objective"];
+/// 壊し方 3・4 は印 `a` のとき (BLOCKLNS の塊の軸 A・B、Gzxc の案。[`super::blocklns::Blocks::grow`])
+const RKINDS: usize = 5;
+const RKIND_NAMES: [&str; RKINDS] = ["random", "block", "objective", "axisA", "axisB"];
 /// 直し方 (Local-MIP の後に LCG、Local-MIP だけ、LCG だけ)
 const RMODES: usize = 3;
 const RMODE_NAMES: [&str; RMODES] = ["LM+LCG", "LM", "LCG"];
@@ -407,6 +408,14 @@ pub(crate) struct Ruin {
     seen: std::collections::HashSet<u64>,
     /// 統計: [回, Local-MIP の解, LCG の解, 核 (近傍に良い解なし), 予算切れ, 閉じた, 出した節, 壊した列の数の和, 仮定の数の和]
     pub st: [u64; 9],
+    /// 印 `a`: 塊 (問題の大きさ (列, 行) ごとに 1 回作る。塊がなければ `None`)
+    blocks: Option<((usize, usize), Option<super::blocklns::Blocks>)>,
+    /// 印 `o` (研磨、利用者の案): 研磨の腕 (成果は研磨での改善の相対の量) と、回の全体 (研磨するかの比べの相手)
+    polish: RArm,
+    round: RArm,
+    /// 研磨の統計: [研磨した回, 良くなった回, 秒 × 1e6]、改善の相対の量の和
+    pub pst: [u64; 3],
+    pub pgain: f64,
     /// 統計: 壊し方ごとの回・解
     pub kst: [[u64; 2]; RKINDS],
     /// 統計: 直し方ごとの回・解
@@ -415,7 +424,7 @@ pub(crate) struct Ruin {
 
 impl Ruin {
     pub(crate) fn new(seed: u64) -> Self {
-        Ruin { rng: seed | 1, kind: [RArm::default(); RKINDS], amount: Vec::new(), mode: [RArm::default(); RMODES], seen: Default::default(), st: [0; 9], kst: [[0; 2]; RKINDS], mst: [[0; 2]; RMODES] }
+        Ruin { rng: seed | 1, kind: [RArm::default(); RKINDS], amount: Vec::new(), mode: [RArm::default(); RMODES], seen: Default::default(), st: [0; 9], blocks: None, polish: RArm::default(), round: RArm::default(), pst: [0; 3], pgain: 0.0, kst: [[0; 2]; RKINDS], mst: [[0; 2]; RMODES] }
     }
 
     fn next(&mut self) -> u64 {
@@ -482,7 +491,14 @@ impl Ruin {
             })
             .collect();
         let csum: f64 = contrib.iter().sum();
-        let kind_ok = [true, p.m > 0, csum > 0.0];
+        // 印 `a`: 塊を (問題ごとに 1 回) 作る
+        if super::lcgprimal('a') && self.blocks.as_ref().is_none_or(|(k, _)| *k != (p.n, p.m)) {
+            let b = super::blocklns::Blocks::detect(p, lo, up);
+            let ok = b.axis_ok(0) || b.axis_ok(1);
+            self.blocks = Some(((p.n, p.m), ok.then_some(b)));
+        }
+        let bl = self.blocks.as_ref().and_then(|(_, b)| b.as_ref()).filter(|_| super::lcgprimal('a'));
+        let kind_ok = [true, p.m > 0, csum > 0.0, bl.is_some_and(|b| b.axis_ok(0)), bl.is_some_and(|b| b.axis_ok(1))];
         let mut rng = self.rng;
         let kind = rpick(&self.kind, &kind_ok, &mut rng);
         let lv = rpick(&self.amount, &vec![true; levels], &mut rng);
@@ -533,6 +549,21 @@ impl Ruin {
                         }
                     }
                 }
+            }
+            3 | 4 => {
+                // 印 `a`: BLOCKLNS の塊の軸 A (事象の塊) か B (資源の成分) で、乱数の塊から隣へ広げる
+                let blocks = self.blocks.take();
+                if let Some((_, Some(b))) = blocks.as_ref() {
+                    let fr = |j: usize| p.is_int[j] && lo[j] < up[j];
+                    let mut rnd = |k: usize| self.below(k);
+                    for j in b.grow(kind - 3, want, &fr, &mut rnd) {
+                        if !broken[j] {
+                            broken[j] = true;
+                            nbroken += 1;
+                        }
+                    }
+                }
+                self.blocks = blocks;
             }
             _ => {
                 // 目的への寄与に比例して (重複なし) 引く
@@ -644,13 +675,46 @@ impl Ruin {
                 _ => self.st[4] += 1,
             }
         }
+        // 印 `o` (研磨、利用者の案): 直した解の整数列を固め、連続列の LP を元の目的で解く ([`super::polish_in_problem`])。連続列が
+        // なければ回さない。研磨するかは、研磨の成果 ÷ 手間 (θ ~ Beta) と回の全体の成果 ÷ 手間を比べて決める (まだ研磨していなければ研磨する)
+        if super::lcgprimal('o') && p.is_int.iter().any(|&b| !b) {
+            if let RStep::Sol(y) = &mut res {
+                let mut rng = self.rng;
+                let go = self.polish.s.n == 0.0 || {
+                    let tp = super::hybrid::beta_draw(&self.polish.s, &mut rng) / (self.polish.ticks / self.polish.s.n).max(1.0);
+                    let tr = super::hybrid::beta_draw(&self.round.s, &mut rng) / (self.round.ticks / self.round.s.n.max(1.0)).max(1.0);
+                    tp >= tr
+                };
+                self.rng = rng;
+                if go {
+                    let (w0, k0) = (std::time::Instant::now(), crate::ticks::total());
+                    let mut y2 = y.clone();
+                    let zy = p.objective(y);
+                    let mut g = 0.0;
+                    if let Some(zn) = super::polish_in_problem(p, &mut y2, zy) {
+                        if zn < zy - 1e-9 * zy.abs().max(1.0) && p.is_feasible(&y2, 1e-6) {
+                            g = rel_imp(zy - p.offset, zn - p.offset);
+                            *y = y2;
+                            z_new = zn;
+                            self.pst[1] += 1;
+                        }
+                    }
+                    self.pst[0] += 1;
+                    self.pst[2] += (w0.elapsed().as_secs_f64() * 1e6) as u64;
+                    self.pgain += g;
+                    self.polish.s.n += 1.0;
+                    self.polish.s.hits += g.min(1.0);
+                    self.polish.ticks += (crate::ticks::total() - k0).max(1.0);
+                }
+            }
+        }
         self.mst[mode][0] += 1;
         self.kst[kind][0] += 1;
         let imp = rel_imp(z - p.offset, z_new - p.offset);
         let gain = (imp + cgain).min(1.0) + if matches!(res, RStep::Closed) { 1.0 } else { 0.0 };
         let r = gain.min(1.0);
         let tk = (crate::ticks::total() - t0).max(1.0);
-        for a in [&mut self.kind[kind], &mut self.amount[lv], &mut self.mode[mode]] {
+        for a in [&mut self.kind[kind], &mut self.amount[lv], &mut self.mode[mode], &mut self.round] {
             a.s.n += 1.0;
             a.s.hits += r;
             a.ticks += tk;
@@ -665,8 +729,8 @@ impl Ruin {
         let ms: Vec<String> = (0..RMODES).map(|k| format!("{} {}/{}", RMODE_NAMES[k], self.mst[k][1], self.mst[k][0])).collect();
         let am: Vec<String> = self.amount.iter().enumerate().filter(|(_, a)| a.s.n > 0.0).map(|(k, a)| format!("1/2^{}: {}", k + 1, a.s.n as u64)).collect();
         format!(
-            "rounds {}, LM solutions {}, LCG solutions {}, cores {}, budget {}, closed {}, clauses {}, broken cols {}, assumptions {}; kinds (sol/rounds) {}; modes {}; amounts {}",
-            s[0], s[1], s[2], s[3], s[4], s[5], s[6], s[7], s[8], ks.join(", "), ms.join(", "), am.join(", ")
+            "rounds {}, LM solutions {}, LCG solutions {}, cores {}, budget {}, closed {}, clauses {}, broken cols {}, assumptions {}; kinds (sol/rounds) {}; modes {}; amounts {}; polish {} (improved {}, rel gain {:.3e}, {:.3}s)",
+            s[0], s[1], s[2], s[3], s[4], s[5], s[6], s[7], s[8], ks.join(", "), ms.join(", "), am.join(", "), self.pst[0], self.pst[1], self.pgain, self.pst[2] as f64 * 1e-6
         )
     }
 }
