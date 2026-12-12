@@ -1,0 +1,41 @@
+<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 3.2 Final//EN">
+<HTML>
+<HEAD>
+<TITLE></TITLE>
+<META NAME="generator" CONTENT="HTML::TextToHTML v2.25">
+</HEAD>
+<BODY>
+<PRE>
+<P>23 Nov 2026      =========================================
+                 Infeasibility Detection for MILP Problems
+                 =========================================
+                     H. Mittelmann (<A HREF="mailto:mittelmann@asu.edu">mittelmann@asu.edu</A>)
+</PRE>
+<P>The following codes were run on the 32 "easy" infeasible problems from  
+<a href="http://miplib.zib.de"> MIPLIB2017</a> on an Intel i7-11700K (64GB, 3.6 GHz, 8 cores) 
+<p>
+ CBC-2.10.5:    <a href="http://projects.coin-or.org/Cbc">CBC</a><br>
+ COPT-9.0.0:    <a href="https://www.shanshu.ai/copt/">COPT</a><br>
+ SCIP-11.0.0:   <a href="http://scipopt.org">SCIPconc</a><br>
+ HiGHS-1.16.0:  <a href="https://github.com/ERGO-Code/HiGHS">HiGHS</a><br>
+ XOPT-0.0.8:     <a href="https://www.xopt.sribd.cn">XOPT</a><br>
+ XSMOO:          <a href="https://www.i2damo.de/de/software">Smoothie[FiberSCIP-cpx+HiGHS]</a><br>
+<p>
+<a href="http://plato.asu.edu/ftp/infeasible.res">Table for all solvers</a>,
+<a href="http://plato.asu.edu/ftp/infeas_res/"> Result files per solver</a>,
+<a href="http://plato.asu.edu/ftp/infeas_logs/"> Log files per solver</a>
+<p>
++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++<br>
+<b> Shifted scaled geometric means of times </b>
+<p>All non-successes are counted as max-time (1 hr).  
+
+<pre>
+         CBC  COPT  HiGHS  SCIPconc XOPT  XSMOO
+------------------------------------------------
+        21.1     1   7.66    6.10   6.87   5.16  
+------------------------------------------------
+solved:   20    30     25      26     25     28
+------------------------------------------------
+<p>
+</BODY>
+</HTML>

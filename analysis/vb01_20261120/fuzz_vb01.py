@@ -54,7 +54,7 @@ def ours(lp):
         else:
             if l > -inf: M.add_constraint(e >= l)
             if u < inf: M.add_constraint(e <= u)
-    s = M.solve(mip_rel_gap=1e-9)
+    s = M.solve(mip_rel_gap=1e-9, threads=int(os.environ.get("ENOMOTO_MIP_THREADS", "0") or 0) or None)
     return s.status, s.objective
 
 N = int(sys.argv[1]); start = int(sys.argv[2]) if len(sys.argv) > 2 else 0

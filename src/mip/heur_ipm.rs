@@ -53,13 +53,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         // 整数の幅: x_j - llo <= g / d_j。丸めの余裕 1e-9 (相対) を足す
                         let v = llo + (g / d[j] * (1.0 + 1e-9) + 1e-9).floor();
                         if v < up {
-                            self.dom.tighten_global(p, j, true, v.max(lo));
+                            self.tighten_global_k1(j, true, v.max(lo), crate::mip::know::Src::RedCost);
                             if self.dom.global_up[j] <= lo { nlo += 1 } else { nlt += 1 }
                         }
                     } else if d[j] < 0.0 && lup.is_finite() {
                         let v = lup - (g / -d[j] * (1.0 + 1e-9) + 1e-9).floor();
                         if v > lo {
-                            self.dom.tighten_global(p, j, false, v.min(up));
+                            self.tighten_global_k1(j, false, v.min(up), crate::mip::know::Src::RedCost);
                             if self.dom.global_lo[j] >= up { nup += 1 } else { nut += 1 }
                         }
                     }
@@ -122,11 +122,30 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if !self.params.submip && self.snap.is_none() && acfix_d() {
             self.acfix_dual(Instant::now() + Duration::from_secs_f64(budget));
         }
+        // `ENOMOTO_MIP_MEMGUARD` ([`crate::memguard`]): 内点法の KKT 系を持てなければ回さない (持った分はこの関数の終わりに返す)
+        let Some(_mg_tok) = crate::memguard::acquire(crate::memguard::Kind::Ipm, crate::memguard::est_ipm(p.m, p.n, p.nnz)) else {
+            return false;
+        };
         let det_i = super::solver::det1t('i');
         let deadline = Instant::now() + Duration::from_secs_f64(if det_i { 10.0 * budget } else { budget });
+        // `ENOMOTO_MIP_IPM_HEUR_GDL` (既定オン、2026-11-29、`0` か `off` で前の形): 壁時計の安全網 (`DET1T` の `i` では予算の 10 倍) を全体の期限までにする
+        // (neos-3402454-bohle の 1 スレッド 600 秒では、403 秒に始まった内点法の期限が 10 倍の 278 秒後で、全体の期限を越えていた。analysis/hang_20261129)
+        let deadline = match self.deadline {
+            Some(g) if env_def!("ENOMOTO_MIP_IPM_HEUR_GDL", "1").is_some() => deadline.min(g),
+            _ => deadline,
+        };
         let _det_budget = det_i.then(|| crate::ticks::budget_guard(budget * 1e9));
         let _det_ipm = det_i.then(crate::ticks::ipm_work_guard);
-        let past = || Instant::now() >= deadline || (det_i && crate::ticks::ipm_over());
+        let past0 = || Instant::now() >= deadline || (det_i && crate::ticks::ipm_over());
+        // 試作 `ENOMOTO_MIP_IPMRND_GRACE=f` (既定では使わない、analysis/worse_primal_20261211): 内点法が期限まで使い切って点を返したとき、
+        // 丸めを今から予算の f 倍 (壁時計、全体の期限まで) だけ続ける。splice1k1 の 1 スレッドでは内点法が予算 (30 秒) を使い切り、
+        // 内点を 1 つ得たのに丸めた点を 1 つも試さなかった (HiGHS は central rounding、C で -337 を出す。当方は -121)
+        let grace = env_str!("ENOMOTO_MIP_IPMRND_GRACE").and_then(|v| v.parse::<f64>().ok());
+        let round_until: std::cell::Cell<Option<Instant>> = std::cell::Cell::new(None);
+        let past = || match round_until.get() {
+            Some(u) => Instant::now() >= u,
+            None => past0(),
+        };
         // 0: 費用つき (最適面の中心付近) + クロスオーバーの頂点、1: 費用 0 (実行可能領域の中心付近、頂点なし)、2: 両方
         let mode = tunable!("ENOMOTO_T_MIP_IPM_MODE", 0u8, u8);
         let mut centers: Vec<(&str, Vec<f64>)> = Vec::new();
@@ -222,11 +241,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         for &(j, at_lo) in &cands {
                             if at_lo {
                                 let v = self.dom.global_lo[j];
-                                self.dom.tighten_global(p, j, true, v);
+                                self.tighten_global_k1(j, true, v, crate::mip::know::Src::RedCost);
                                 nlo += 1;
                             } else {
                                 let v = self.dom.global_up[j];
-                                self.dom.tighten_global(p, j, false, v);
+                                self.tighten_global_k1(j, false, v, crate::mip::know::Src::RedCost);
                                 nup += 1;
                             }
                         }
@@ -261,6 +280,16 @@ impl<'a, L: MipLp> Solver<'a, L> {
             order.sort_by(|&a, &b| (x[a] - x[a].round()).abs().total_cmp(&(x[b] - x[b].round()).abs()));
             s.propagate_rounding_from(x, &order, None, start)
         };
+        if let Some(f) = grace.filter(|_| !centers.is_empty() && past0()) {
+            let u = Instant::now() + Duration::from_secs_f64(f * budget);
+            round_until.set(Some(self.deadline.map_or(u, |g| g.min(u))));
+            // 内点法の手間の期限 (`DET1T` の `i`) は丸めには持ち込まない
+            drop(_det_ipm);
+            drop(_det_budget);
+            if self.params.verbose {
+                eprintln!("MIP:   interior rounding: ENOMOTO_MIP_IPMRND_GRACE: the IPM used up its budget; rounding for {:.2}s more", f * budget);
+            }
+        }
         let mut found = false;
         let alphas = [1.0, 0.8, 0.6, 0.4, 0.2];
         for (_, xc) in &centers {

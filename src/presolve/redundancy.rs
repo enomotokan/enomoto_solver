@@ -15,34 +15,30 @@
 //!  2. **ランク判定による一次従属行の除去**: 行密度に応じて
 //!     [`reduce_equalities`] が次のどちらかを選ぶ。
 //!     - 密な列ピボット付き QR ([`drop_linearly_dependent`])
-//!     - 疎なガウス消去 ([`drop_linearly_dependent_sparse_blocked`] →
-//!       ブロックごとに [`drop_linearly_dependent_sparse`])。事前に
-//!       Dulmage-Mendelsohn 型ブロック分解 ([`dulmage_mendelsohn_blocks`]:
-//!       最大二部マッチング + Tarjan の強連結成分分解)で小問題に分け、
-//!       総行数が閾値以上なら `rayon` で並列に処理する。冗長性判定は
-//!       各行について局所的な恒等式の確認にすぎないので、ブロックは
-//!       任意の順序・並列で独立に調べてよい(見落としはあり得るが、
-//!       独立な行を誤って落とすことはない)。
+//!     - 疎な消去 ([`drop_linearly_dependent_sparse_w`]。LU 分解と同じ Markowitz 消去
+//!       `crate::simplex::lu::independent_rows` で、fill-in を抑えるピボットの順は消去が決める)。
+//!       以前は Dulmage-Mendelsohn 型ブロック分解で小問題に分けてから独自の疎消去をしていたが、
+//!       「単独ブロックの行は従属になりえない」は行の少ない長方形の系では成り立たず (ns1644855 の
+//!       等式 300 本は 297 ブロックに分かれ、従属な 1 本を見落とした)、LU の消去なら分けなくても
+//!       速い (同じ 300 本で 0.013 秒) ので、分解はやめた (analysis/nodewarm_20261129 の 11 節)。
 //!
 //!     どちらも「既に残した行で消去した後の残差が、その行自身の元の
 //!     ノルムに比べて無視できる行は他の行の一次結合である」という同じ
 //!     判定を行う。右辺を追加の列として扱うので、係数だけ従属で右辺が
 //!     矛盾する行(実行不能)は落とさずに残す。
 
+#[cfg(test)]
 use std::collections::BTreeMap;
-use std::collections::BTreeSet;
 use std::collections::HashMap;
-use crate::params::presolve::{DENSE_DENSITY_THRESHOLD, DEP_TOL, MIN_ROWS_FOR_BLOCK_DECOMPOSE, PARALLEL_DECOMPOSE_ROW_THRESHOLD, PIVOT_STABILITY, REDEQ_QR_RANK_TOL};
+use crate::params::presolve::{DENSE_DENSITY_THRESHOLD, DEP_TOL, REDEQ_QR_RANK_TOL};
 #[cfg(test)]
 use std::collections::HashSet;
-use std::collections::VecDeque;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
 use faer::dyn_stack::{GlobalPodBuffer, PodStack};
 use faer::linalg::qr::col_pivoting::compute as colpiv_qr;
 use faer::{Mat, Parallelism};
 
-use crate::presolve::smallcoeff;
 use crate::sparse::{FaerCsr, CsrRowBuilder, csr_from_rows, csr_is_canonical, csr_row_iter, csr_row_vec};
 /// 計測用カウンタ: [`drop_linearly_dependent_sparse`] が実行したピボット
 /// ステップの総数(`ENOMOTO_PROF_REDUNDANCY` 診断で `presolve.rs` が読む)。
@@ -57,15 +53,9 @@ pub(crate) static PROF_TRIVIAL_STEPS: AtomicUsize = AtomicUsize::new(0);
 ///
 /// 重複除去 ([`dedupe_rows`]) の後、行密度が
 /// [`DENSE_DENSITY_THRESHOLD`] を超えれば密 QR ([`drop_linearly_dependent`])、
-/// そうでなければ疎ガウス消去 ([`drop_linearly_dependent_sparse_blocked`])
-/// でランク判定する。
-///
-/// - `n`: 変数(列)数。
-/// - `lb`/`ub`: 変数の下限・上限。疎経路のブロック分解
-///   ([`dulmage_mendelsohn_blocks`]) で、無視できる小係数を二部グラフの
-///   辺から外す判定にだけ使う。`a`/`b` 自体は変更しない。緩い(未伝播の)
-///   境界を渡しても分割が粗くなるだけで正しさは損なわれない。
-pub fn reduce_equalities(a: &FaerCsr, b: &[f64], n: usize, lb: &[f64], ub: &[f64]) -> (FaerCsr, Vec<f64>) {
+/// そうでなければ疎な消去 ([`drop_linearly_dependent_sparse_w`])
+/// でランク判定する ([`independent_rows_routed`])。`n` は変数(列)数。
+pub fn reduce_equalities(a: &FaerCsr, b: &[f64], n: usize) -> (FaerCsr, Vec<f64>) {
     // 等式行数
     let p = a.nrows();
     if p == 0 {
@@ -81,15 +71,8 @@ pub fn reduce_equalities(a: &FaerCsr, b: &[f64], n: usize, lb: &[f64], ub: &[f64
         .collect();
 
     let deduped = dedupe_rows(rows);
-    // 重複除去後の行密度(非零数 / (行数 × 列数))で密・疎経路を選ぶ
-    let nnz: usize = deduped.iter().map(|(row, _)| row.len()).sum();
-    let density = nnz as f64 / (deduped.len() as f64 * n.max(1) as f64);
     // 残す行の(deduped 内)インデックス
-    let keep = if density > tunable!("ENOMOTO_T_DENSE_DENSITY_THRESHOLD", DENSE_DENSITY_THRESHOLD, f64) {
-        drop_linearly_dependent(&deduped, n)
-    } else {
-        drop_linearly_dependent_sparse_blocked(&deduped, n, lb, ub)
-    };
+    let keep = independent_rows_routed(&deduped, n, &AtomicU64::new(0));
 
     let mut new_rows = Vec::with_capacity(keep.len());
     let mut new_b = Vec::with_capacity(keep.len());
@@ -98,6 +81,68 @@ pub fn reduce_equalities(a: &FaerCsr, b: &[f64], n: usize, lb: &[f64], ub: &[f64
         new_b.push(deduped[idx].1);
     }
     (csr_from_rows(&new_rows, n), new_b)
+}
+
+/// 等式の組 `rows` (行の疎係数と右辺) から、一次独立な行の極大な組の添字(昇順)を選ぶ。[`reduce_equalities`] の階数判定の本体で、
+/// 行密度(非零数 / (行数 × 列数))が [`DENSE_DENSITY_THRESHOLD`] を超えれば密 QR ([`drop_linearly_dependent`])、そうでなければ
+/// 疎な消去 ([`drop_linearly_dependent_sparse_w`]: LU と同じ Markowitz 消去)。`work` に手間を足す
+/// (密 QR は `(列 + 1) × 行 × min(行, 列 + 1)`、疎な消去は消去で触れた要素の数)。
+fn independent_rows_routed(rows: &[(Vec<(usize, f64)>, f64)], n: usize, work: &AtomicU64) -> Vec<usize> {
+    if rows.is_empty() {
+        return Vec::new();
+    }
+    let nnz: usize = rows.iter().map(|(row, _)| row.len()).sum();
+    let density = nnz as f64 / (rows.len() as f64 * n.max(1) as f64);
+    if density > tunable!("ENOMOTO_T_DENSE_DENSITY_THRESHOLD", DENSE_DENSITY_THRESHOLD, f64) {
+        let p = rows.len() as u64;
+        let c = n as u64 + 1;
+        work.fetch_add(c * p * p.min(c), Ordering::Relaxed);
+        drop_linearly_dependent(rows, n)
+    } else {
+        drop_linearly_dependent_sparse_w(rows, n, work)
+    }
+}
+
+/// MIP の前処理の試作 `ENOMOTO_MIP_PRESOLVE_DEPEQ` (`crate::mip`) が使う、LP の前処理と同じ階数判定 ([`independent_rows_routed`]、
+/// 判定・許容・分解とも共通)。`rows` は等式の組 (行の疎係数と右辺)、`n` は列の数。
+/// 残す行の添字 (昇順) と手間を返す。
+pub(crate) fn independent_equality_rows(rows: &[(Vec<(usize, f64)>, f64)], n: usize) -> (Vec<usize>, u64) {
+    let work = AtomicU64::new(0);
+    let keep = independent_rows_routed(rows, n, &work);
+    (keep, work.into_inner())
+}
+
+/// [`independent_equality_rows`] の、止めの合図 `stop` を見る版 (MIP の `ENOMOTO_MIP_DEPDROP`、analysis/candabl_20261202 5 節)。
+/// `stop` には手間を渡す: 密 QR ([`drop_linearly_dependent`]、途中で止められない) は始める前に一度だけ、その見込みの手間 (始めから決まる) を渡す。
+/// 疎な消去は、ピボットを 1 つ取るごとに、それまでの手間を渡す。`true` が返れば判定をやめ、`None` と、それまでに払った手間を返す。
+pub(crate) fn independent_equality_rows_until(rows: &[(Vec<(usize, f64)>, f64)], n: usize, stop: &mut dyn FnMut(u64) -> bool) -> (Option<Vec<usize>>, u64) {
+    if rows.is_empty() {
+        return (Some(Vec::new()), 0);
+    }
+    let nnz: usize = rows.iter().map(|(row, _)| row.len()).sum();
+    let density = nnz as f64 / (rows.len() as f64 * n.max(1) as f64);
+    if density > tunable!("ENOMOTO_T_DENSE_DENSITY_THRESHOLD", DENSE_DENSITY_THRESHOLD, f64) {
+        let p = rows.len() as u64;
+        let c = n as u64 + 1;
+        let w = c * p * p.min(c);
+        if stop(w) {
+            return (None, 0);
+        }
+        return (Some(drop_linearly_dependent(rows, n)), w);
+    }
+    let rows: Vec<Vec<(usize, f64)>> = rows
+        .iter()
+        .map(|(row, rhs)| {
+            let mut r: Vec<(usize, f64)> = row.iter().copied().filter(|&(_, v)| v != 0.0).collect();
+            if *rhs != 0.0 {
+                r.push((n, *rhs));
+            }
+            r
+        })
+        .collect();
+    let mut w = 0u64;
+    let keep = crate::simplex::lu::independent_rows_until(n + 1, &rows, tunable!("ENOMOTO_T_REDEQ_DEP_TOL", DEP_TOL, f64), &mut w, stop);
+    (keep, w)
 }
 
 /// [`reduce_equalities`] の重複行除去 ([`dedupe_rows`]) だけを行い、
@@ -291,436 +336,35 @@ fn drop_linearly_dependent(rows: &[(Vec<(usize, f64)>, f64)], n: usize) -> Vec<u
     (0..p).filter(|&i| keep[i]).collect()
 }
 
-/// 疎ガウス消去によるランク判定。`rows_in` のうち極大な一次独立部分集合の
-/// 添字(昇順)を返す。
+/// 疎な消去によるランク判定。`rows_in` のうち極大な一次独立部分集合の添字(昇順)を返す。
 ///
-/// 各行を `n+1` 列上の疎行として扱う(列 `n` は右辺を表す仮想列)。
-/// 右辺を拡大列に含めるので、係数だけ従属で右辺が矛盾する行は独立と
-/// みなされて残る(実行不能の報告は下流の Farkas 判定が行う)。コストは
-/// 実際の fill-in に比例するので疎な問題向き。密な問題では
-/// [`drop_linearly_dependent`] が使われる。
-///
-/// **ピボット選択**: Markowitz 次数の昇順バケット走査
-/// (`simplex::lu::MarkowitzState::find_best_pivot` と同様、fill-in 抑制)
-/// で候補を探すが、候補として受理するのは絶対値が行列全体の現在の最大
-/// 活性要素の [`PIVOT_STABILITY`] 倍以上のものだけ(列内の相対値では
-/// なく**全体**に対する閾値。ランク判定を正しく行うため)。
-///
-/// **従属判定**: 選ばれたピボット値が、その行の元の(拡大)ノルムの
-/// [`DEP_TOL`] 倍以下なら、先行ピボットで消去した残りが無視できる、
-/// すなわち従属とみなして行を落とし、消去せずに次へ進む。
-/// L/U 因子は保持しない(どの行がピボットを得たかだけが必要)。
-fn drop_linearly_dependent_sparse(rows_in: &[(Vec<(usize, f64)>, f64)], n: usize) -> Vec<usize> {
-    let p = rows_in.len();
-    if p == 0 {
-        return Vec::new();
-    }
-    // 右辺列を含む拡大列数
-    let aug_n = n + 1;
-
-    // 作業用の行表現 (列 -> 値)。消去によって更新される
-    let mut rows: Vec<BTreeMap<usize, f64>> = Vec::with_capacity(p);
-    // 各行の元の拡大ノルム(従属判定の基準)
-    let mut row_orig_norm = vec![0.0f64; p];
-    for (i, (row, rhs)) in rows_in.iter().enumerate() {
-        let mut m: BTreeMap<usize, f64> = BTreeMap::new();
-        for &(j, v) in row {
-            if v != 0.0 {
-                *m.entry(j).or_insert(0.0) += v;
-            }
-        }
-        m.retain(|_, v| *v != 0.0);
-        if *rhs != 0.0 {
-            m.insert(n, *rhs);
-        }
-        row_orig_norm[i] = m.values().map(|v| v * v).sum::<f64>().sqrt();
-        rows.push(m);
-    }
-
-    // col_rows[j] = 列 j に(活性な)非零を持つ行の集合
-    let mut col_rows: Vec<BTreeSet<usize>> = vec![BTreeSet::new(); aug_n];
-    // 各行の現在の非零数
-    let mut row_degree = vec![0usize; p];
-    for (i, row) in rows.iter().enumerate() {
-        row_degree[i] = row.len();
-        for &j in row.keys() {
-            col_rows[j].insert(i);
-        }
-    }
-    // 各列の現在の非零数 (= col_rows[j].len())
-    let mut col_degree: Vec<usize> = col_rows.iter().map(|s| s.len()).collect();
-
-    // 行列全体の最大活性要素を持つ列を、毎ステップ全走査せずに追跡する。
-    // `heap`: (列の最大 |要素| のビット列, 列) の順序付き集合。非負の f64 は
-    // `to_bits` で大小順が保たれるので、末尾が全体最大 (O(log aug_n))。
-    let mut heap: BTreeSet<(u64, usize)> = BTreeSet::new();
-    // col_bits[j] = 列 j が現在 `heap` に登録しているキー(None = 未登録 = 全零)
-    let mut col_bits: Vec<Option<u64>> = vec![None; aug_n];
-    /// 列 `j` の最大 |要素| を走査し直して `heap`/`col_bits` のキーを正確な値に更新する。
-    fn refresh_col(col_rows: &[BTreeSet<usize>], rows: &[BTreeMap<usize, f64>], heap: &mut BTreeSet<(u64, usize)>, col_bits: &mut [Option<u64>], j: usize) {
-        if let Some(old) = col_bits[j].take() {
-            heap.remove(&(old, j));
-        }
-        let new_max = col_rows[j].iter().filter_map(|&i| rows[i].get(&j).map(|v| v.abs())).fold(0.0f64, f64::max);
-        if new_max > 0.0 {
-            let bits = new_max.to_bits();
-            heap.insert((bits, j));
-            col_bits[j] = Some(bits);
-        }
-    }
-    for j in 0..aug_n {
-        refresh_col(&col_rows, &rows, &mut heap, &mut col_bits, j);
-    }
-    // `heap` の遅延更新: 各列のキーは真の最大 |要素| の「上界」であることだけが
-    // 保証され、`col_exact[j]` はそれが厳密に等しいと分かっているかを示す。
-    // 最大値を下げうる変更は `col_exact[j]` を false にするだけ (O(1)) で、
-    // 再走査はその列が `heap` の先頭に来たときだけ行う(各ステップ冒頭の
-    // 検証ループ)。全キーが真の最大以上なので、最初に現れる厳密な先頭が
-    // 真の全体最大となり、毎回再走査する版と結果は完全に一致する。
-    let mut col_exact = vec![true; aug_n];
-    /// 列 `j` の要素が変化したことを `heap` に反映する(遅延更新)。
-    /// `old_abs`: 変化前の |値|(存在しなかった場合 0.0)、
-    /// `new_abs`: 変化後の |値|(削除された場合 0.0)。
-    fn note_change(heap: &mut BTreeSet<(u64, usize)>, col_bits: &mut [Option<u64>], col_exact: &mut [bool], j: usize, old_abs: f64, new_abs: f64) {
-        // 現在のキー(未登録なら 0)
-        let key = col_bits[j].map_or(0.0, f64::from_bits);
-        if new_abs > key {
-            match col_bits[j].take() {
-                Some(old) => {
-                    heap.remove(&(old, j));
-                }
-                // 未登録 = 列の真の最大が 0 だったので、新要素がちょうど最大
-                None => col_exact[j] = true,
-            }
-            let bits = new_abs.to_bits();
-            heap.insert((bits, j));
-            col_bits[j] = Some(bits);
-            // 厳密性は変わらない: 旧キーが厳密なら新要素が真の最大、
-            // 上界にすぎなかったなら新キーも上界のまま。
-        } else if old_abs >= key {
-            // 最大要素が減った/消えた可能性があるので、上界扱いに落とす
-            col_exact[j] = false;
-        }
-    }
-
-    // Markowitz 次数昇順走査用の列バケット: col_buckets[d] = 次数 d の列。
-    // 行側はバケット化しない(スコア計算には `row_degree` だけで足りる)。
-    let mut col_buckets: Vec<VecDeque<usize>> = vec![VecDeque::new(); p + 1];
-    // col_bucket_pos[j] = 列 j のバケット内位置(None = バケット外 = 使用済み)
-    let mut col_bucket_pos: Vec<Option<usize>> = vec![None; aug_n];
-    for j in 0..aug_n {
-        col_bucket_pos[j] = Some(col_buckets[col_degree[j]].len());
-        col_buckets[col_degree[j]].push_back(j);
-    }
-    /// 要素 `idx` を次数 `degree` のバケットから取り除く(末尾要素と入れ替える O(1) 削除)。
-    fn remove_from_bucket(buckets: &mut [VecDeque<usize>], pos: &mut [Option<usize>], degree: usize, idx: usize) {
-        if let Some(p) = pos[idx] {
-            let bucket = &mut buckets[degree];
-            if p < bucket.len() {
-                let last = bucket.pop_back().unwrap();
-                if p < bucket.len() {
-                    bucket[p] = last;
-                    pos[last] = Some(p);
-                }
-            }
-            pos[idx] = None;
-        }
-    }
-    /// 要素 `idx` を次数 `old_degree` のバケットから `new_degree` のバケットへ移す
-    /// (`used[idx]`、つまりピボット済みなら何もしない)。
-    fn move_bucket(buckets: &mut [VecDeque<usize>], pos: &mut [Option<usize>], old_degree: usize, new_degree: usize, idx: usize, used: &[bool]) {
-        if used[idx] || old_degree == new_degree {
-            return;
-        }
-        remove_from_bucket(buckets, pos, old_degree, idx);
-        let p = buckets[new_degree].len();
-        pos[idx] = Some(p);
-        buckets[new_degree].push_back(idx);
-    }
-
-    // ピボット済みの列・行
-    let mut col_used = vec![false; aug_n];
-    let mut row_used = vec![false; p];
-    // keep[i] = 行 i が独立としてピボットを得たか
-    let mut keep = vec![false; p];
-
-    // 最大ランクは min(p, aug_n)。それ以上は探す意味がない
-    let max_steps = p.min(aug_n);
-    for _step in 0..max_steps {
-        // `heap` の先頭が厳密になるまで再走査し、全体最大 |要素| を得る
-        let global_max_abs = loop {
-            match heap.iter().next_back() {
-                Some(&(bits, j)) => {
-                    if col_exact[j] {
-                        break Some(f64::from_bits(bits));
-                    }
-                    refresh_col(&col_rows, &rows, &mut heap, &mut col_bits, j);
-                    col_exact[j] = true;
-                }
-                None => break None,
-            }
-        };
-        let Some(global_max_abs) = global_max_abs else {
-            break; // 活性な列がすべて零
-        };
-        // ピボット候補として受理する最小 |値|(全体最大に対する相対閾値)
-        let threshold = tunable!("ENOMOTO_T_REDEQ_PIVOT_STABILITY", PIVOT_STABILITY, f64) * global_max_abs;
-
-        // 列の次数昇順バケット走査 (`find_best_pivot` と同様)。ただし候補は
-        // 全体閾値 `threshold` を満たすものだけを `best` に記録する。
-        PROF_TOTAL_STEPS.fetch_add(1, Ordering::Relaxed);
-        // 最良候補 (行, 列)、その Markowitz スコアと |値|
-        let mut best: Option<(usize, usize)> = None;
-        let mut best_score = usize::MAX;
-        let mut best_abs = 0.0f64;
-        'search: for deg_col in 1..col_buckets.len() {
-            for &j in &col_buckets[deg_col] {
-                if col_used[j] {
-                    continue;
-                }
-                // `col_bits[j]` は列 j の最大 |要素| の上界 (None = 全零)。
-                // それが閾値未満なら列内に候補はありえないので O(1) で飛ばす
-                // (ピボット選択は走査した場合と完全に同じ)。
-                if col_bits[j].map_or(true, |bits| f64::from_bits(bits) < threshold) {
-                    continue;
-                }
-                for &i in &col_rows[j] {
-                    if row_used[i] {
-                        continue;
-                    }
-                    let Some(&v) = rows[i].get(&j) else { continue };
-                    if v == 0.0 || v.abs() < threshold {
-                        continue;
-                    }
-                    // Markowitz スコア(fill-in の見積もり)
-                    let score = (row_degree[i] - 1) * (col_degree[j] - 1);
-                    if score < best_score || (score == best_score && v.abs() > best_abs) {
-                        best_score = score;
-                        best = Some((i, j));
-                        best_abs = v.abs();
-                    }
-                }
-                if best_score == 0 {
-                    PROF_TRIVIAL_STEPS.fetch_add(1, Ordering::Relaxed);
-                    break 'search;
-                }
-            }
-            // 候補のスコアが現在の列次数の 2 乗以下なら十分良いとみなして走査を打ち切る
-            // (`find_best_pivot` と同じ打ち切り条件)
-            if best.is_some() && best_score <= deg_col * deg_col {
-                break;
-            }
-        }
-        // 選ばれたピボットの行・列
-        let Some((piv_row, piv_col)) = best else {
-            // 全体最大を実現する列は必ず閾値を満たすので、活性な非零列が
-            // 残る限りここには来ない。防御的に「ランク尽き」とみなす。
-            break;
-        };
-
-        let pivot_val = *rows[piv_row].get(&piv_col).unwrap();
-        row_used[piv_row] = true;
-        col_used[piv_col] = true;
-        remove_from_bucket(&mut col_buckets, &mut col_bucket_pos, col_degree[piv_col], piv_col);
-        if let Some(old) = col_bits[piv_col].take() {
-            heap.remove(&(old, piv_col));
-        }
-
-        // ピボット行は(残すか従属かにかかわらず)退場するので、ピボット列
-        // 以外の各列の行集合から取り除き、次数と `heap` の上界情報を更新する。
-        // ピボット行が持つピボット列以外の列
-        let piv_row_other_cols: Vec<usize> = rows[piv_row].keys().copied().filter(|&j| j != piv_col).collect();
-        for &j in &piv_row_other_cols {
-            col_rows[j].remove(&piv_row);
-            let new_deg = col_rows[j].len();
-            move_bucket(&mut col_buckets, &mut col_bucket_pos, new_deg + 1, new_deg, j, &col_used);
-            col_degree[j] = new_deg;
-            if !col_used[j] {
-                let old_abs = rows[piv_row].get(&j).map_or(0.0, |v| v.abs());
-                note_change(&mut heap, &mut col_bits, &mut col_exact, j, old_abs, 0.0);
-            }
-        }
-
-        // 従属判定: 選ばれた時点での残差(ピボット値)が、行の元のノルムに
-        // 比べて無視できるか。1e-300 は零ノルム行でのゼロ除算相当を避ける下限。
-        if pivot_val.abs() <= tunable!("ENOMOTO_T_REDEQ_DEP_TOL", DEP_TOL, f64) * row_orig_norm[piv_row].max(1e-300) {
-            // 従属: 消去せずに落とす (`keep[piv_row] = false` のまま)。
-            // `heap` への反映は上の `note_change` で済んでいる。
-            continue;
-        }
-        keep[piv_row] = true;
-
-        // ピボット列を他の全行から消去する(`simplex::lu::MarkowitzState::eliminate`
-        // と同じ scatter。各 (行, 列) につき `entry()` 1 回)。
-        // ピボット行の (列, 値) の写し
-        let pivot_row_snapshot: Vec<(usize, f64)> = rows[piv_row].iter().map(|(&j, &v)| (j, v)).collect();
-        // ピボット列に非零を持つ他の行
-        let affected_rows: Vec<usize> = col_rows[piv_col].iter().copied().filter(|&i| i != piv_row).collect();
-        for i in affected_rows {
-            let Some(&aij) = rows[i].get(&piv_col) else { continue };
-            if aij == 0.0 {
-                continue;
-            }
-            // 消去乗数
-            let mult = aij / pivot_val;
-            for &(j, v) in &pivot_row_snapshot {
-                if j == piv_col {
-                    continue;
-                }
-                use std::collections::btree_map::Entry;
-                match rows[i].entry(j) {
-                    // 既存要素の更新(ちょうど 0 になれば削除して次数を下げる)
-                    Entry::Occupied(mut e) => {
-                        let old_val = *e.get();
-                        let new_val = old_val - mult * v;
-                        if !col_used[j] {
-                            note_change(&mut heap, &mut col_bits, &mut col_exact, j, old_val.abs(), new_val.abs());
-                        }
-                        if new_val == 0.0 {
-                            e.remove();
-                            col_rows[j].remove(&i);
-                            let new_deg = col_rows[j].len();
-                            move_bucket(&mut col_buckets, &mut col_bucket_pos, new_deg + 1, new_deg, j, &col_used);
-                            col_degree[j] = new_deg;
-                        } else {
-                            *e.get_mut() = new_val;
-                        }
-                    }
-                    // fill-in: 新しい非零の追加(次数を上げる)
-                    Entry::Vacant(e) => {
-                        let new_val = -mult * v;
-                        if new_val != 0.0 {
-                            if !col_used[j] {
-                                note_change(&mut heap, &mut col_bits, &mut col_exact, j, 0.0, new_val.abs());
-                            }
-                            e.insert(new_val);
-                            col_rows[j].insert(i);
-                            let new_deg = col_rows[j].len();
-                            move_bucket(&mut col_buckets, &mut col_bucket_pos, new_deg - 1, new_deg, j, &col_used);
-                            col_degree[j] = new_deg;
-                        }
-                    }
-                }
-            }
-            rows[i].remove(&piv_col);
-            let new_row_degree = rows[i].len();
-            row_degree[i] = new_row_degree;
-        }
-        col_rows[piv_col].clear();
-
-        // 値の変化はすべて `note_change` で `heap` に反映済みなので、列の再走査は不要
-    }
-
-    (0..p).filter(|&i| keep[i]).collect()
-}
-
-/// 等式行を Dulmage-Mendelsohn 型のブロックに分割し、ブロックごとの行番号
-/// リスト(各ブロック内は昇順、ブロックは先頭行の昇順)を返す。
-///
-/// 共通実装 [`crate::graph::dulmage_mendelsohn_blocks`](最大二部マッチング +
-/// Tarjan の強連結成分分解)への薄いラッパで、各行の非零列パターンを隣接
-/// リストとして渡す。単純な連結成分分解より常に細かい(粗くはならない)。
-///
-/// ただし、その行の最悪ケース活動量に対して無視できる係数
-/// ([`smallcoeff::clean_row`] の判定、Achterberg et al.
-/// "Presolve Reductions in MIP" §3.1)は辺から外す。`rows` 自体は変更せず、
-/// グラフが見る辺だけが変わる(`lb`/`ub` はこの判定用の変数境界)。
-///
-/// 各ブロックを独立に(任意の順序・並列で)調べてよい理由: 冗長性判定は
-/// 「この行は特定の他の行の一次結合か」という局所的な恒等式の確認で、
-/// 行の全内容で確認すれば他ブロックに関係なく成り立つ。独立化の代償は
-/// 複数ブロックにまたがる冗長性を見落とすこと(その行は保守的に残る)だけで、
-/// 独立な行を誤って落とすことはない。辺を外す場合も同様。
-fn dulmage_mendelsohn_blocks(rows: &[(Vec<(usize, f64)>, f64)], n: usize, lb: &[f64], ub: &[f64]) -> Vec<Vec<usize>> {
-    // 各行の隣接リスト(無視できる小係数を除いた非零列)。clean_row の右辺引数はダミー
-    let adj: Vec<Vec<usize>> = rows
+/// 各行を `n+1` 列上の疎行として扱い(列 `n` は右辺を表す仮想列)、LU 分解と同じ Markowitz 消去
+/// ([`crate::simplex::lu::independent_rows`]、閾値ピボット)で、消去の残りがすべてその行の元の(拡大)ノルムの
+/// [`DEP_TOL`] 倍以下になった行を従属とみなして落とす。右辺を拡大列に含めるので、係数だけ従属で右辺が矛盾する行は
+/// 独立とみなされて残る(実行不能の報告は下流の Farkas 判定が行う)。コストは実際の fill-in に比例するので疎な問題向き。
+/// 密な問題では [`drop_linearly_dependent`] が使われる。`work` に消去の手間(触れた要素の数)を足す。
+fn drop_linearly_dependent_sparse_w(rows_in: &[(Vec<(usize, f64)>, f64)], n: usize, work: &AtomicU64) -> Vec<usize> {
+    let rows: Vec<Vec<(usize, f64)>> = rows_in
         .iter()
-        .map(|(row, _)| smallcoeff::clean_row(row, 0.0, lb, ub).0.into_iter().map(|(j, _)| j).collect())
+        .map(|(row, rhs)| {
+            let mut r: Vec<(usize, f64)> = row.iter().copied().filter(|&(_, v)| v != 0.0).collect();
+            if *rhs != 0.0 {
+                r.push((n, *rhs));
+            }
+            r
+        })
         .collect();
-    crate::graph::dulmage_mendelsohn_blocks(&adj, n)
+    let mut w = 0u64;
+    let keep = crate::simplex::lu::independent_rows(n + 1, &rows, tunable!("ENOMOTO_T_REDEQ_DEP_TOL", DEP_TOL, f64), &mut w);
+    work.fetch_add(w, Ordering::Relaxed);
+    PROF_TOTAL_STEPS.fetch_add(keep.len(), Ordering::Relaxed);
+    keep
 }
 
-/// [`drop_linearly_dependent_sparse`] の前にブロック分解
-/// ([`dulmage_mendelsohn_blocks`]) を挟むラッパ。戻り値は残す行の添字(昇順)。
-///
-/// - 行数が [`MIN_ROWS_FOR_BLOCK_DECOMPOSE`] 未満、または分解で 1 ブロック
-///   しか得られなければ、分解せずそのまま呼ぶ。
-/// - 1 行だけのブロックは無条件に残す(他の行と実列を共有しないので従属
-///   になりえない。`0 = 0` の零行は [`dedupe_rows`] で既に除去済み)。
-/// - 2 行以上のブロックは、列番号を `0..local_n` に詰め直してから個別に
-///   ランク判定する(作業配列を全体の `n` ではなくブロックの大きさにするため)。
-///   総行数が [`PARALLEL_DECOMPOSE_ROW_THRESHOLD`] 以上かつ複数ブロックなら
-///   `rayon` で並列処理する。
-///
-/// ブロックを独立に扱ってよい理由は [`dulmage_mendelsohn_blocks`] 参照。
-/// 右辺列はグラフの辺として扱わないので、係数がすべて 0 で右辺が異なる行
-/// 同士(`0 = 5` と `0 = 3`)は別ブロックになり両方残る。どちらもそれ自体
-/// 実行不能の証拠なので、分解しない場合(片方を落とす)と比べて保守的な
-/// だけで正しさは変わらない。
-fn drop_linearly_dependent_sparse_blocked(rows_in: &[(Vec<(usize, f64)>, f64)], n: usize, lb: &[f64], ub: &[f64]) -> Vec<usize> {
-    if rows_in.len() < tunable!("ENOMOTO_T_MIN_ROWS_FOR_BLOCK_DECOMPOSE", MIN_ROWS_FOR_BLOCK_DECOMPOSE, usize) {
-        return drop_linearly_dependent_sparse(rows_in, n);
-    }
-    // ブロック(各要素は rows_in の行番号リスト)
-    let components = dulmage_mendelsohn_blocks(rows_in, n, lb, ub);
-    if components.len() <= 1 {
-        return drop_linearly_dependent_sparse(rows_in, n);
-    }
-
-    // 残す行(rows_in の添字)
-    let mut kept: Vec<usize> = Vec::new();
-    // 2 行以上のブロック(ランク判定が必要なもの)
-    let mut nontrivial: Vec<Vec<usize>> = Vec::with_capacity(components.len());
-    for comp in components {
-        if comp.len() == 1 {
-            // 単独ブロックの行は他の行と実列を共有しないので従属になりえない
-            // (右辺まで零の行は dedupe_rows で除去済み)。無条件に残す。
-            kept.push(comp[0]);
-        } else {
-            nontrivial.push(comp);
-        }
-    }
-
-    // 大きいブロックから処理する (LPT 順: 並列時の負荷分散のため)
-    nontrivial.sort_by_key(|c| std::cmp::Reverse(c.len()));
-
-    // 1 ブロックを列番号を詰め直してランク判定し、残す行を元の添字で返す
-    let solve_component = |comp: &[usize]| -> Vec<usize> {
-        // 元の列番号 -> ブロック内の局所列番号(初出順に採番)
-        let mut col_map: HashMap<usize, usize> = HashMap::new();
-        let local_rows: Vec<(Vec<(usize, f64)>, f64)> = comp
-            .iter()
-            .map(|&i| {
-                let (row, rhs) = &rows_in[i];
-                let local_row = row
-                    .iter()
-                    .map(|&(j, v)| {
-                        let next_id = col_map.len();
-                        let lj = *col_map.entry(j).or_insert(next_id);
-                        (lj, v)
-                    })
-                    .collect();
-                (local_row, *rhs)
-            })
-            .collect();
-        let local_n = col_map.len();
-        drop_linearly_dependent_sparse(&local_rows, local_n)
-            .into_iter()
-            .map(|local_idx| comp[local_idx])
-            .collect::<Vec<usize>>()
-    };
-
-    // 並列化の判断に使う、ランク判定対象の総行数
-    let total_nontrivial_rows: usize = nontrivial.iter().map(|c| c.len()).sum();
-    if nontrivial.len() > 1 && total_nontrivial_rows >= tunable!("ENOMOTO_T_PARALLEL_DECOMPOSE_ROW_THRESHOLD", PARALLEL_DECOMPOSE_ROW_THRESHOLD, usize) {
-        use rayon::prelude::*;
-        kept.extend(nontrivial.par_iter().flat_map(|c| solve_component(c)).collect::<Vec<usize>>());
-    } else {
-        kept.extend(nontrivial.iter().flat_map(|c| solve_component(c)));
-    }
-
-    kept.sort_unstable();
-    kept
+/// [`drop_linearly_dependent_sparse_w`] の手間を数えない版(テスト用)。
+#[cfg(test)]
+fn drop_linearly_dependent_sparse(rows_in: &[(Vec<(usize, f64)>, f64)], n: usize) -> Vec<usize> {
+    drop_linearly_dependent_sparse_w(rows_in, n, &AtomicU64::new(0))
 }
 
 /// 単体テスト。
@@ -989,54 +633,10 @@ mod tests {
         assert_eq!(keep.len(), 4, "expected rank 4 out of 5 rows; keep={keep:?}");
     }
 
-    /// 互いに列を共有しない 2 つの巡回的な 2 行グループと孤立した 1 行が、ちょうど 3 ブロック
-    /// (各ブロック内は行の昇順、ブロックは先頭行の昇順)に分かれることを確認する。
+    /// 列を共有しない 2 つのグループ (それぞれ 1 行従属) と独立な単独行の詰め物で、疎な消去が各グループでランク 2 を得て、
+    /// 詰め物をすべて残すことを確認する。
     #[test]
-    fn dulmage_mendelsohn_blocks_splits_disjoint_cyclic_groups() {
-        let rows: Vec<(Vec<(usize, f64)>, f64)> = vec![
-            (vec![(0, 1.0), (1, 2.0)], 3.0),
-            (vec![(0, 2.0), (1, 1.0)], 4.0),
-            (vec![(2, 1.0), (3, 1.0)], 1.0),
-            (vec![(2, 1.0), (3, 2.0)], 2.0),
-            (vec![(4, 5.0)], 5.0),
-        ];
-        let comps = dulmage_mendelsohn_blocks(&rows, 5, &[f64::NEG_INFINITY; 5], &[f64::INFINITY; 5]);
-        assert_eq!(comps, vec![vec![0, 1], vec![2, 3], vec![4]], "comps={comps:?}");
-    }
-
-    /// 隣り合う行が列を共有するだけの鎖状の系(列共有では 1 つの連結成分だが、マッチンググラフに
-    /// 巡回がない)が、単独行ブロックに分かれることを確認する。
-    #[test]
-    fn dulmage_mendelsohn_blocks_splits_a_pure_chain_into_singletons() {
-        let rows: Vec<(Vec<(usize, f64)>, f64)> = vec![
-            (vec![(0, 1.0), (1, 1.0)], 1.0),
-            (vec![(1, 1.0), (2, 1.0)], 1.0),
-            (vec![(2, 1.0), (3, 1.0)], 1.0),
-        ];
-        let comps = dulmage_mendelsohn_blocks(&rows, 4, &[f64::NEG_INFINITY; 4], &[f64::INFINITY; 4]);
-        assert_eq!(comps, vec![vec![0], vec![1], vec![2]], "comps={comps:?}");
-    }
-
-    /// 全体が 1 ブロックの場合(`components.len() <= 1` の直接呼び出し経路)に、ブロック版が
-    /// 非ブロック版と同じ結果になることを確認する。
-    #[test]
-    fn drop_linearly_dependent_sparse_blocked_matches_unblocked_on_a_single_component() {
-        let rows: Vec<(Vec<(usize, f64)>, f64)> = vec![
-            (vec![(0, 1.0), (1, 2.0)], 5.0),
-            (vec![(1, 1.0), (2, 3.0)], 7.0),
-            (vec![(0, 2.0), (2, 1.0)], 4.0),
-        ];
-        let keep = drop_linearly_dependent_sparse_blocked(&rows, 3, &[f64::NEG_INFINITY; 3], &[f64::INFINITY; 3]);
-        assert_eq!(keep, vec![0, 1, 2], "keep={keep:?}");
-    }
-
-    /// それぞれ 1 行ずつ従属な 2 つの独立ブロックが別々に処理され、各ブロックでランク 2 になることを確認する。
-    ///
-    /// 各ブロックの 3 行はマッチンググラフ上で巡回をなすので 1 つの SCC にまとまり、2 ブロックは列を
-    /// 共有しないので別の SCC になる。[`MIN_ROWS_FOR_BLOCK_DECOMPOSE`] を超えて実際に分解経路を
-    /// 通すため、独立な単独行を詰め物として加えている(すべて残るはず)。
-    #[test]
-    fn drop_linearly_dependent_sparse_blocked_handles_independent_blocks_separately() {
+    fn drop_linearly_dependent_sparse_handles_disjoint_groups() {
         let mut rows: Vec<(Vec<(usize, f64)>, f64)> = vec![
             // ブロック A: 列 {0,1,2}、行 2 = 行 0 + 行 1 (x0+2x1+x2=7)
             (vec![(0, 1.0), (1, 1.0)], 3.0),
@@ -1047,14 +647,12 @@ mod tests {
             (vec![(4, 1.0), (5, 1.0)], 5.0),
             (vec![(3, 2.0), (4, 1.0), (5, -1.0)], -1.0),
         ];
-        let filler_count = MIN_ROWS_FOR_BLOCK_DECOMPOSE;
+        let filler_count = 40;
         for k in 0..filler_count {
             rows.push((vec![(6 + k, 1.0)], 1.0));
         }
         let n = 6 + filler_count;
-        assert!(rows.len() >= MIN_ROWS_FOR_BLOCK_DECOMPOSE, "test must actually exercise dulmage_mendelsohn_blocks");
-
-        let keep = drop_linearly_dependent_sparse_blocked(&rows, n, &vec![f64::NEG_INFINITY; n], &vec![f64::INFINITY; n]);
+        let keep = drop_linearly_dependent_sparse(&rows, n);
         assert_eq!(keep.len(), 4 + filler_count, "expected rank 2+2+{filler_count} singletons; keep={keep:?}");
         let keep_a = keep.iter().filter(|&&i| i < 3).count();
         let keep_b = keep.iter().filter(|&&i| (3..6).contains(&i)).count();
@@ -1064,11 +662,10 @@ mod tests {
         assert_eq!(keep_filler, filler_count, "every isolated singleton row must survive; keep={keep:?}");
     }
 
-    /// ブロック数を増やして [`MIN_ROWS_FOR_BLOCK_DECOMPOSE`] と [`PARALLEL_DECOMPOSE_ROW_THRESHOLD`] の
-    /// 両方を超え、`rayon` 並列経路でも各ブロックがランク 2 になることを確認する。
+    /// 同じ形の 3 行グループ (各 1 行従属) を 120 個並べた 360 行で、疎な消去が各グループでランク 2 を得ることを確認する。
     #[test]
-    fn drop_linearly_dependent_sparse_blocked_matches_sequential_result_under_parallel_dispatch() {
-        let block_count = 120; // 120 * 3 = 360 行で上記 2 つの閾値を両方超える
+    fn drop_linearly_dependent_sparse_handles_many_groups() {
+        let block_count = 120;
         let mut rows: Vec<(Vec<(usize, f64)>, f64)> = Vec::new();
         for b in 0..block_count {
             let base = b * 3;
@@ -1077,9 +674,7 @@ mod tests {
             rows.push((vec![(base, 1.0), (base + 1, 2.0), (base + 2, 1.0)], 7.0)); // = 行0 + 行1
         }
         let n = block_count * 3;
-        assert!(rows.len() >= MIN_ROWS_FOR_BLOCK_DECOMPOSE, "test must clear the small-input fallback gate");
-        assert!(rows.len() >= PARALLEL_DECOMPOSE_ROW_THRESHOLD, "test must actually exercise the parallel path");
-        let keep = drop_linearly_dependent_sparse_blocked(&rows, n, &vec![f64::NEG_INFINITY; n], &vec![f64::INFINITY; n]);
+        let keep = drop_linearly_dependent_sparse(&rows, n);
         assert_eq!(keep.len(), block_count * 2, "expected rank 2 per block; keep={keep:?}");
         for b in 0..block_count {
             let in_block = keep.iter().filter(|&&i| i / 3 == b).count();
@@ -1404,6 +999,18 @@ fn reduce_inequalities_reference(g: &FaerCsr, h: &[f64], n: usize) -> (FaerCsr, 
 /// 右辺 (`h / 先頭係数`。正の組では上限、負の組では下限になる) の差が `tol * (1 + |u|)` 以下の組を返す。
 /// 戻り値の各組 `(p, q)` は `p` が先頭係数正の行 (等式として残す側)、`q` がその相方。各行は高々 1 組にしか入らない。
 /// 幅が正の組 (範囲制約) は対象外 (範囲制約への併合は ex10 で経路が変わって大きく退行した。改良履歴メモ参照)。
+/// 向かい合う 2 行の正規化した右辺の差 `diff` (= 等式にすると捨てる幅) を、等式とみなしてよいか (HIGHSFIX、analysis/highsfix_20261211)。
+/// 幅 `diff` を捨てると、係数 `a_j` の列は `diff / |a_j|` だけ動けなくなる。これが許容 `tol` 以内になるよう、最小の |係数| `min_norm`
+/// を掛けた `tol * min_norm` と比べ、右辺の計算の丸め誤差 `4 ε |norm_h|` を足す。従来は `tol * (1 + |norm_h|)` と右辺の大きさに比例させて
+/// いたので、右辺が 1e9 の整数行で幅 1 (= 解が 1 つ違う) の範囲の行を等式にし、実行可能な問題を実行不能と判定した
+/// (`1e9 <= x - y <= 1e9 + 1` と `x - y = 2z`)。`ENOMOTO_T_OPPOSITE_PAIR_ABS=0` で従来の判定。
+fn pair_width_ok(diff: f64, norm_h: f64, min_norm: f64, tol: f64) -> bool {
+    if tunable!("ENOMOTO_T_OPPOSITE_PAIR_ABS", 1usize, usize) == 0 {
+        return diff <= tol * (1.0 + norm_h.abs());
+    }
+    diff <= tol * min_norm + 4.0 * f64::EPSILON * norm_h.abs()
+}
+
 pub fn find_opposite_equality_pairs(rows: &[Vec<(usize, f64)>], rhs: &[f64], tol: f64) -> Vec<(usize, usize)> {
     #[inline]
     fn mix(hash: u64, x: u64) -> u64 {
@@ -1422,6 +1029,8 @@ pub fn find_opposite_equality_pairs(rows: &[Vec<(usize, f64)>], rhs: &[f64], tol
             hash = mix(mix(hash, j as u64), (v * inv).to_bits());
         }
         let norm_h = rhs[idx] * inv;
+        // 正規化した行の最小の |係数| (等式にすると捨てる幅で、列が動ける量は 幅 / |係数|)
+        let min_norm = row.iter().map(|&(_, v)| (v * inv).abs()).fold(f64::INFINITY, f64::min);
         let bucket = buckets.entry(hash).or_default();
         // 同じシグネチャで先頭係数の符号が逆、右辺が釣り合う相方
         let partner = bucket.iter().position(|&k| {
@@ -1430,7 +1039,7 @@ pub fn find_opposite_equality_pairs(rows: &[Vec<(usize, f64)>], rhs: &[f64], tol
             (other[0].1 > 0.0) != (row[0].1 > 0.0)
                 && other.len() == row.len()
                 && other.iter().zip(row).all(|(&(oj, ov), &(j, v))| oj == j && (ov * kinv).to_bits() == (v * inv).to_bits())
-                && (rhs[k] * kinv - norm_h).abs() <= tol * (1.0 + norm_h.abs())
+                && pair_width_ok((rhs[k] * kinv - norm_h).abs(), norm_h, min_norm, tol)
         });
         match partner {
             Some(pos) => {

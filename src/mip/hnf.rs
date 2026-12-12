@@ -1,5 +1,6 @@
-//! 試作 `ENOMOTO_MIP_HNFPRE` (既定では使わない): 整数列だけの等式の Hermite 標準形による前処理
-//! (Aardal–Hurkens–Lenstra 2000 の格子の書き直しの考えの一部)。
+//! `ENOMOTO_MIP_HNFPRE` (既定 `full`。`bounds` は analysis/cand1108zd_default_20261109.md で既定にし、`full` は analysis/hnffull_20261208 で
+//! 既定にした。`=bounds` で前の既定、`=0` で使わない): 整数列だけの等式の
+//! Hermite 標準形による前処理 (Aardal–Hurkens–Lenstra 2000 の格子の書き直しの考えの一部)。
 //!
 //! 前処理の後の問題から、固定されていない列がすべて整数列で、係数と右辺が (小さい分母の) 有理数の等式を集め、
 //! 分母を払って整数の連立 `A x = b` にする (固定された列は定数として右辺へ移す)。等式が列を共有する連結成分ごとに、
@@ -8,14 +9,17 @@
 //! - 持てば整数解の全体は `x = x0 + N λ` (N は U の残りの列 = 整数の核の基底) で、列 j について N の j 行の gcd を g とすると
 //!   g = 0 なら `x_j = x0_j` に固定、g > 1 なら `x_j ≡ x0_j (mod g)` の合同式が出る。
 //!
-//! 使い方 (`ENOMOTO_MIP_HNFPRE`): `count` = 数えてログに出すだけ (問題は変えない)、`bounds` = 根で上下限を合同式に合う値まで詰める
-//! (固定を含む) だけ、それ以外 (`1` など) = それに加えて分枝と伝播の上下限の丸めにも合同式を使う ([`CongTable`] を
-//! [`super::domain::Domain`] が引く)。
+//! 使い方 (`ENOMOTO_MIP_HNFPRE`): `count` = 数えてログに出すだけ (問題は変えない)、`bounds` (2026-12-08 までの既定) = 根で上下限を
+//! 合同式に合う値まで詰める (固定を含む) だけ、`full` (既定。`1` などほかの値も同じ) = それに加えて分枝と伝播の上下限の丸めにも
+//! 合同式を使う ([`CongTable`] を [`super::domain::Domain`] が引く)。
+//!
+//! `ENOMOTO_MIP_OBJINT` の `l` (2026-12-04 に既定 `hfcldr` に入った、candp2_20261203。analysis/deep_triptim1_20261203): 同じ消去に目的の行 `Σ D c_j x_j − t = 0` を足し、
+//! 合同式と一緒に目的値の格子 (基点つき) を出す ([`analyze`]・[`cached_objective_lattice`]・[`objective_lattice`])。
 
 use super::problem::MipProblem;
 use std::sync::{Arc, Mutex};
 
-/// 動き方。`None` = 使わない (既定)。
+/// 動き方。`None` = 使わない (`ENOMOTO_MIP_HNFPRE=0`)。既定は `Full`。
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Mode {
     Count,
@@ -34,11 +38,12 @@ pub(crate) fn mode() -> Option<Mode> {
 }
 
 fn mode_env() -> Option<Mode> {
-    match env_def!("ENOMOTO_MIP_HNFPRE", "bounds") {
+    match env_def!("ENOMOTO_MIP_HNFPRE", "full") {
         // 試作 `ENOMOTO_MIP_HNFCUT` ([`super::hnfcut`])・`ENOMOTO_MIP_HNFBR` ([`super::solver::hnfbr_on`]) だけなら `1` と同じ
         None | Some("") | Some("0") => (super::hnfcut::on() || super::solver::hnfbr_on()).then_some(Mode::Full),
         Some("count") => Some(Mode::Count),
         Some("bounds") => Some(Mode::Bounds),
+        // `full` (既定)・`1` など
         Some(_) => Some(Mode::Full),
     }
 }
@@ -138,6 +143,10 @@ pub(crate) struct HnfResult {
     pub stats: HnfStats,
     /// (列, x0, 法 g): g = 0 なら固定、g > 1 なら合同式。
     pub info: Vec<(usize, i64, i64)>,
+    /// 試作 `ENOMOTO_MIP_OBJINT` の `l`: 目的の格子 (基点, 刻み)
+    pub obj_lat: Option<(f64, f64)>,
+    /// 目的の行を含む成分を諦めた (呼び手は目的の行なしで解き直す)
+    pub obj_gave_up: bool,
 }
 
 /// 浮動小数の値を小さい分母の有理数 (分子, 分母) にする。
@@ -402,12 +411,16 @@ fn solve_comp_dl(rows: &[Vec<(usize, i128)>], b: &[i128], nc: usize, work: &mut 
     CompOut::Done(out, rank)
 }
 
-/// 前処理の後の問題 `p` の整数列だけの等式を解析する。`int_ok[j]` は整数列として扱ってよいか (尺度が掛かっていない)。
-pub(crate) fn analyze(p: &MipProblem, int_ok: &[bool]) -> HnfResult {
-    let t0 = std::time::Instant::now();
-    let mut st = HnfStats::default();
-    let free = |j: usize| p.col_lo[j] < p.col_up[j];
-    // 整数の等式 (列は元の番号)
+/// 前処理の後の問題 `p` から、整数列だけ (固定された列は定数として右辺へ移す) で係数と右辺が小さい分母の有理数の等式を集め、
+/// 分母を払った整数の行 (列は元の番号) と右辺にする。数えた量は `st` に足す ([`analyze`]・[`objective_lattice`] が使う)。
+/// `as_int[j]` は列 `j` を整数として扱ってよいか ([`analyze`] は整数列で尺度が掛かっていないもの、[`objective_lattice`] は暗黙の整数も含めうる)。
+fn int_eq_rows(p: &MipProblem, as_int: &[bool], st: &mut HnfStats) -> Vec<(Vec<(usize, i128)>, i128)> {
+    int_eq_rows_b(p, as_int, (&p.col_lo, &p.col_up), st)
+}
+
+/// [`int_eq_rows`] の境界を `(lo, up)` にしたもの (固定かどうかと固定の値をこの境界で見る)。
+fn int_eq_rows_b(p: &MipProblem, as_int: &[bool], (col_lo, col_up): (&[f64], &[f64]), st: &mut HnfStats) -> Vec<(Vec<(usize, i128)>, i128)> {
+    let free = |j: usize| col_lo[j] < col_up[j];
     let mut erows: Vec<(Vec<(usize, i128)>, i128)> = Vec::new();
     'row: for i in 0..p.m {
         if p.row_lo[i] != p.row_up[i] || !p.row_lo[i].is_finite() {
@@ -418,12 +431,12 @@ pub(crate) fn analyze(p: &MipProblem, int_ok: &[bool]) -> HnfResult {
         let mut any = false;
         for &(j, a) in &p.rows[i] {
             if free(j) {
-                if !(p.is_int[j] && int_ok[j]) {
+                if !as_int[j] {
                     continue 'row;
                 }
                 any = true;
             } else {
-                rhs -= a * p.col_lo[j];
+                rhs -= a * col_lo[j];
             }
         }
         if !any {
@@ -473,8 +486,63 @@ pub(crate) fn analyze(p: &MipProblem, int_ok: &[bool]) -> HnfResult {
         }
         erows.push((r, b));
     }
+    erows
+}
+
+/// 前処理の後の問題 `p` の整数列だけの等式を解析する。`int_ok[j]` は整数列として扱ってよいか (尺度が掛かっていない)。
+/// 試作 `ENOMOTO_MIP_OBJINT` の `l` なら、同じ Hermite 標準形の消去で目的の格子も出して登録する ([`analyze_inner`]、[`cached_objective_lattice`])。
+pub(crate) fn analyze(p: &MipProblem, int_ok: &[bool]) -> HnfResult {
+    let with_obj = env_def!("ENOMOTO_MIP_OBJINT", "hfcldr").is_some_and(|v| v.contains('l'));
+    let r = analyze_inner(p, int_ok, with_obj);
+    // 目的の行で成分がつながって大きくなり、その成分を諦めたなら、目的の行なしで解き直す (今までの合同式を失わない)
+    if r.obj_gave_up {
+        return analyze_inner(p, int_ok, false);
+    }
+    r
+}
+
+/// 目的の格子の登録 (行の指紋・列の数・目的の係数と定数項の指紋 → (基点, 刻み))。多くても 8 個まで持つ
+static OBJ_LATS: Mutex<Vec<(u64, usize, u64, f64, f64)>> = Mutex::new(Vec::new());
+
+fn cost_fingerprint(p: &MipProblem) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    p.offset.to_bits().hash(&mut h);
+    for (j, &c) in p.cost.iter().enumerate() {
+        if c != 0.0 {
+            j.hash(&mut h);
+            c.to_bits().hash(&mut h);
+        }
+    }
+    h.finish()
+}
+
+/// 前処理の [`analyze`] が出した目的の格子 `(基点, 刻み)` のうち、`p` と行・列の数・目的が同じ問題のもの。前処理の後に行が変わった
+/// (クリーク行・行の整理など) 問題では使わない (列の意味が変わっていないことを確かめられないため)。境界は前処理の後に締まるだけなので、
+/// 同じ行の問題なら格子はそのまま正しい (固定が増えた分は [`objective_lattice_b`] で出し直せる)
+pub(crate) fn cached_objective_lattice(p: &MipProblem) -> Option<(f64, f64)> {
+    let fp = super::rows_fingerprint(&p.rows);
+    let cf = cost_fingerprint(p);
+    let v = OBJ_LATS.lock().unwrap();
+    v.iter().rev().find(|e| e.0 == fp && e.1 == p.n && e.2 == cf).map(|e| (e.3, e.4))
+}
+
+fn analyze_inner(p: &MipProblem, int_ok: &[bool], with_obj: bool) -> HnfResult {
+    let t0 = std::time::Instant::now();
+    let mut st = HnfStats::default();
+    // 整数の等式 (列は元の番号)
+    let as_int: Vec<bool> = (0..p.n).map(|j| p.is_int[j] && int_ok[j]).collect();
+    let mut erows = int_eq_rows(p, &as_int, &mut st);
+    // 試作 `ENOMOTO_MIP_OBJINT` の `l`: 目的の行 `Σ D c_j x_j − t = 0` (t は列 p.n) を足す ([`objective_row`])。t は x から決まる
+    // 整数なので、x の整数解の全体は変わらず、核の基底の x の行 (列ごとの合同式) も変わらない
+    let tcol = p.n;
+    let obj = if with_obj { objective_row(p, &as_int, (&p.col_lo, &p.col_up)) } else { None };
+    if let Some((row, _, _)) = &obj {
+        erows.push((row.clone(), 0));
+    }
+    let ncol = if obj.is_some() { p.n + 1 } else { p.n };
     // 連結成分 (列で)
-    let mut parent: Vec<usize> = (0..p.n).collect();
+    let mut parent: Vec<usize> = (0..ncol).collect();
     fn find(pa: &mut [usize], mut x: usize) -> usize {
         while pa[x] != x {
             pa[x] = pa[pa[x]];
@@ -507,7 +575,9 @@ pub(crate) fn analyze(p: &MipProblem, int_ok: &[bool]) -> HnfResult {
     // 時間の上限 (`ENOMOTO_T_MIP_HNFPRE_SECS`、既定 1 秒。手間の上限と早い方で諦める)
     let deadline = Some(t0 + std::time::Duration::from_secs_f64(tunable!("ENOMOTO_T_MIP_HNFPRE_SECS", 1.0, f64)));
     let mut info = Vec::new();
-    let mut lmap = vec![usize::MAX; p.n];
+    let mut lmap = vec![usize::MAX; ncol];
+    let mut obj_lat: Option<(f64, f64)> = None;
+    let mut obj_gave_up = false;
     for comp in &comps {
         // 局所の列番号
         let mut gcols: Vec<usize> = Vec::new();
@@ -521,6 +591,8 @@ pub(crate) fn analyze(p: &MipProblem, int_ok: &[bool]) -> HnfResult {
         }
         let rows: Vec<Vec<(usize, i128)>> = comp.iter().map(|&k| erows[k].0.iter().map(|&(j, a)| (lmap[j], a)).collect()).collect();
         let b: Vec<i128> = comp.iter().map(|&k| erows[k].1).collect();
+        let has_t = obj.is_some() && lmap[tcol] != usize::MAX;
+        let lt = if has_t { lmap[tcol] } else { usize::MAX };
         let out = if gcols.len() > 200_000 { CompOut::GaveUp(2) } else { solve_comp_dl(&rows, &b, gcols.len(), &mut work, deadline) };
         for &j in &gcols {
             lmap[j] = usize::MAX;
@@ -532,6 +604,7 @@ pub(crate) fn analyze(p: &MipProblem, int_ok: &[bool]) -> HnfResult {
                 break;
             }
             CompOut::GaveUp(why) => {
+                obj_gave_up |= has_t;
                 st.comps_gave_up += 1;
                 match why {
                     0 => st.gave_overflow += 1,
@@ -543,7 +616,17 @@ pub(crate) fn analyze(p: &MipProblem, int_ok: &[bool]) -> HnfResult {
                 st.comps_done += 1;
                 st.cols += gcols.len();
                 st.rank += rank;
+                if has_t {
+                    // t の合同式 (結果に無ければ g = 1)。g = 0 (目的値が 1 点に決まる) なら格子は使わない
+                    let (t0v, g) = v.iter().find(|&&(c, _, _)| c == lt).map_or((0i128, 1i128), |&(_, x0, g)| (x0, g));
+                    if let (true, Some((_, base, d))) = (g != 0, obj.as_ref()) {
+                        obj_lat = Some((base + t0v.rem_euclid(g) as f64 / *d as f64, g as f64 / *d as f64));
+                    }
+                }
                 for (c, x0, g) in v {
+                    if c == lt {
+                        continue;
+                    }
                     let j = gcols[c];
                     let (lo, up) = (p.col_lo[j], p.col_up[j]);
                     let bin = lo >= 0.0 && up <= 1.0;
@@ -572,7 +655,136 @@ pub(crate) fn analyze(p: &MipProblem, int_ok: &[bool]) -> HnfResult {
         }
     }
     st.secs = t0.elapsed().as_secs_f64();
-    HnfResult { stats: st, info }
+    // 目的の格子を登録する (前処理の後に同じ行の問題を解くときに使う)
+    if let Some((base, sv)) = obj_lat.filter(|_| !obj_gave_up && !st.infeasible) {
+        let mut v = OBJ_LATS.lock().unwrap();
+        let (fp, cf) = (super::rows_fingerprint(&p.rows), cost_fingerprint(p));
+        v.retain(|e| !(e.0 == fp && e.1 == p.n && e.2 == cf));
+        if v.len() >= 8 {
+            v.remove(0);
+        }
+        v.push((fp, p.n, cf, base, sv));
+    }
+    HnfResult { stats: st, info, obj_lat: obj_lat.filter(|_| !obj_gave_up), obj_gave_up }
+}
+
+/// 試作 `ENOMOTO_MIP_OBJINT` の `l` (既定では使わない、analysis/deep_triptim1_20261203): 目的値の取りうる値の格子 `base + k s` を、
+/// 整数列だけの等式の Hermite 標準形で求める。費用のある固定されていない列がすべて整数として扱える (`as_int`) ときだけ。
+/// `as_int` に暗黙の整数を含めてよい: 主の側 (行の規則、どの実行可能解でも整数) なら格子は取りうる値をすべて含む。双対の側
+/// (整数列を固定した連続の部分に、その列が整数の最適解がある) なら、暫定解より良い解があれば同じ整数部で格子に乗る解もあるので、
+/// 刈り込みの上限 (暫定解より厳密に小さい格子の点) と下界の切り上げには使える (`ObjLat::of` が `implied_integers_ho2` を使うのと同じ)。
+/// 目的の係数を 10 進の最短表記 ([`super::problem::decimal_parts`]) から分母 `D` (10 の冪) を払った整数にし、新しい整数の列 `t` と
+/// 等式 `Σ D c_j x_j − t = 0` を整数の等式 ([`int_eq_rows`]) に足して、`t` を含む連結成分を [`solve_comp_dl`] で解く。
+/// 整数解の全体では `t ≡ t0 (mod g)` (g は核の基底の `t` の行の gcd) なので、目的値は `offset + 固定の列の寄与 + (t0 + k g) / D`。
+/// 等式が組み合わせを縛るので、係数そのものの gcd (`1 / D` の倍) より粗い刻みが出ることがある。使わなかった等式・不等式は解の集合を
+/// 広げる向きにしか働かないので、刻みは細かい側にずれるだけで、正しい (取りうる値をすべて含む)。手間と時間の上限は [`analyze`] と同じ
+/// (`ENOMOTO_T_MIP_HNFPRE_WORK`・`ENOMOTO_T_MIP_HNFPRE_SECS`)。実行不能・諦めた・目的値が 1 点に決まる (g = 0) なら `None`。
+/// 戻り値は `(base, s, D, 成分の列の数, 秒)`。
+pub(crate) fn objective_lattice(p: &MipProblem, as_int: &[bool]) -> Option<(f64, f64, i128, usize, f64)> {
+    objective_lattice_b(p, as_int, (&p.col_lo, &p.col_up))
+}
+
+/// [`objective_lattice`] の境界を `(lo, up)` (大域的な境界など、`p` の境界より締まったもの) にしたもの。固定された列は定数として
+/// 基点と右辺へ移すので、固定が増えると刻みが粗くなることがある (締まった境界は打ち切り値より良い解を全部残すものであること)
+pub(crate) fn objective_lattice_b(p: &MipProblem, as_int: &[bool], (col_lo, col_up): (&[f64], &[f64])) -> Option<(f64, f64, i128, usize, f64)> {
+    let t0 = std::time::Instant::now();
+    let (orow, base, d) = objective_row(p, as_int, (col_lo, col_up))?;
+    let mut st = HnfStats::default();
+    let mut erows = int_eq_rows_b(p, as_int, (col_lo, col_up), &mut st);
+    erows.push((orow, 0));
+    objective_lattice_solve(p, erows, base, d, t0)
+}
+
+/// 目的の行 `Σ D c_j x_j − t` (t は列 `p.n`、係数 −1) と、固定された列の寄与を含む基点、分母 `D` (10 の冪)。費用のある固定されていない列が
+/// すべて整数として扱えないとき・係数が大きすぎるときは `None`
+fn objective_row(p: &MipProblem, as_int: &[bool], (col_lo, col_up): (&[f64], &[f64])) -> Option<(Vec<(usize, i128)>, f64, i128)> {
+    let free = |j: usize| col_lo[j] < col_up[j];
+    // 目的の行 (分母を払う前の (列, 符号つきの分子, 桁))
+    let mut base = p.offset;
+    let mut terms: Vec<(usize, i128, u32)> = Vec::new();
+    for j in 0..p.n {
+        let c = p.cost[j];
+        if c == 0.0 {
+            continue;
+        }
+        if !free(j) {
+            base += c * col_lo[j];
+            continue;
+        }
+        if !as_int[j] {
+            return None;
+        }
+        let (m, k) = super::problem::decimal_parts(c.abs())?;
+        terms.push((j, if c < 0.0 { -m } else { m }, k));
+    }
+    if terms.is_empty() {
+        return None;
+    }
+    let kmax = terms.iter().map(|&(_, _, k)| k).max()?;
+    let d = 10i128.checked_pow(kmax)?;
+    let mut orow: Vec<(usize, i128)> = Vec::with_capacity(terms.len() + 1);
+    for &(j, m, k) in &terms {
+        let v = m.checked_mul(10i128.checked_pow(kmax - k)?)?;
+        if v.unsigned_abs() > (1u128 << 60) {
+            return None;
+        }
+        orow.push((j, v));
+    }
+    orow.push((p.n, -1));
+    Some((orow, base, d))
+}
+
+/// [`objective_lattice_b`] の後半: 目的の行を足した整数の等式で、t を含む連結成分を解く。
+fn objective_lattice_solve(p: &MipProblem, erows: Vec<(Vec<(usize, i128)>, i128)>, base: f64, d: i128, t0: std::time::Instant) -> Option<(f64, f64, i128, usize, f64)> {
+    let tcol = p.n;
+    // t を含む連結成分 (列で)
+    let mut parent: Vec<usize> = (0..=p.n).collect();
+    fn find(pa: &mut [usize], mut x: usize) -> usize {
+        while pa[x] != x {
+            pa[x] = pa[pa[x]];
+            x = pa[x];
+        }
+        x
+    }
+    for (r, _) in &erows {
+        for w in r.windows(2) {
+            let (a, b) = (find(&mut parent, w[0].0), find(&mut parent, w[1].0));
+            if a != b {
+                parent[a] = b;
+            }
+        }
+    }
+    let ct = find(&mut parent, tcol);
+    let comp: Vec<usize> = (0..erows.len()).filter(|&k| find(&mut parent, erows[k].0[0].0) == ct).collect();
+    let mut lmap = vec![usize::MAX; p.n + 1];
+    let mut gcols: Vec<usize> = Vec::new();
+    for &k in &comp {
+        for &(j, _) in &erows[k].0 {
+            if lmap[j] == usize::MAX {
+                lmap[j] = gcols.len();
+                gcols.push(j);
+            }
+        }
+    }
+    if gcols.len() > 200_000 {
+        return None;
+    }
+    let rows: Vec<Vec<(usize, i128)>> = comp.iter().map(|&k| erows[k].0.iter().map(|&(j, a)| (lmap[j], a)).collect()).collect();
+    let b: Vec<i128> = comp.iter().map(|&k| erows[k].1).collect();
+    let mut work: i64 = tunable!("ENOMOTO_T_MIP_HNFPRE_WORK", 300_000_000.0, f64) as i64;
+    let deadline = Some(t0 + std::time::Duration::from_secs_f64(tunable!("ENOMOTO_T_MIP_HNFPRE_SECS", 1.0, f64)));
+    let lt = lmap[tcol];
+    let out = solve_comp_dl(&rows, &b, gcols.len(), &mut work, deadline);
+    let secs = t0.elapsed().as_secs_f64();
+    let CompOut::Done(v, _) = out else { return None };
+    // t の合同式 (結果に無ければ g = 1)
+    let (t0v, g) = v.iter().find(|&&(c, _, _)| c == lt).map_or((0i128, 1i128), |&(_, x0, g)| (x0, g));
+    if g == 0 {
+        return None;
+    }
+    let r = t0v.rem_euclid(g);
+    let s = g as f64 / d as f64;
+    Some((base + r as f64 / d as f64, s, d, gcols.len(), secs))
 }
 
 /// 解析の結果で上下限を詰める (固定・合同式)。実行不能なら `Err`、詰めた列の数を返す。
@@ -673,6 +885,83 @@ mod tests {
             }
             _ => panic!(),
         }
+    }
+
+    /// 試作 `ENOMOTO_MIP_OBJINT` の `l`: 等式で目的の格子が係数の gcd より粗くなる例
+    #[test]
+    fn objective_lattice_from_equalities() {
+        use super::super::problem::MipProblem;
+        // 目的 0.5 x0 + 0.25 x1、等式 x0 - 2 x1 = 1 (x0 = 1 + 2 x1) → 目的 = 0.5 + 1.25 x1: 基点 0.5、刻み 1.25 (係数の gcd は 0.25)
+        let p = MipProblem::from_rows(vec![0.0, 0.0], vec![10.0, 10.0], vec![0.5, 0.25], 0.0, 1.0, vec![true, true], vec![vec![(0, 1.0), (1, -2.0)]], vec![1.0], vec![1.0]);
+        let (base, s, d, cols, _) = objective_lattice(&p, &[true, true]).unwrap();
+        assert!((s - 1.25).abs() < 1e-12, "{s}");
+        assert!((base - 0.5).abs() < 1e-12, "{base}");
+        assert_eq!((d, cols), (100, 3));
+        // 等式がなければ係数の gcd (0.25)、基点は定数項
+        let q = MipProblem::from_rows(vec![0.0, 0.0], vec![10.0, 10.0], vec![0.5, 0.25], 3.0, 1.0, vec![true, true], vec![vec![(0, 1.0), (1, 1.0)]], vec![-f64::INFINITY], vec![5.0]);
+        let (base, s, _, _, _) = objective_lattice(&q, &[true, true]).unwrap();
+        assert!((s - 0.25).abs() < 1e-12 && (base - 3.0).abs() < 1e-12, "{base} {s}");
+        // 固定された列の寄与は基点へ: x2 = 2 に固定、費用 0.1
+        let r = MipProblem::from_rows(vec![0.0, 0.0, 2.0], vec![10.0, 10.0, 2.0], vec![0.5, 0.25, 0.1], 0.0, 1.0, vec![true, true, true], vec![vec![(0, 1.0), (1, -2.0)]], vec![1.0], vec![1.0]);
+        let (base, s, _, _, _) = objective_lattice(&r, &[true, true, true]).unwrap();
+        assert!((s - 1.25).abs() < 1e-12 && (base - 0.7).abs() < 1e-12, "{base} {s}");
+        // 費用のある連続列があれば使わない
+        let c = MipProblem::from_rows(vec![0.0, 0.0], vec![10.0, 10.0], vec![0.5, 0.25], 0.0, 1.0, vec![true, false], vec![vec![(0, 1.0), (1, -2.0)]], vec![1.0], vec![1.0]);
+        assert!(objective_lattice(&c, &[true, false]).is_none());
+        // 主の側の暗黙の整数: 連続列 y (列 1) は等式 y − 2 x0 = 1 で整数に決まる。費用 0.25 y の格子は、y を整数として扱えば
+        // 0.25 + 0.5 k (y = 1 + 2 x0)。y を整数として扱わなければ使わない
+        let im = MipProblem::from_rows(vec![0.0, -100.0], vec![10.0, 100.0], vec![0.0, 0.25], 0.0, 1.0, vec![true, false], vec![vec![(0, -2.0), (1, 1.0)]], vec![1.0], vec![1.0]);
+        let mask = im.implied_integers_opt(false);
+        assert_eq!(mask, vec![true, true]);
+        let (base, s, _, _, _) = objective_lattice(&im, &mask).unwrap();
+        assert!((s - 0.5).abs() < 1e-12 && (base - 0.25).abs() < 1e-12, "{base} {s}");
+        assert!(objective_lattice(&im, &im.is_int).is_none());
+        // 等式が実行不能 (2 x0 = 1) なら使わない
+        let e = MipProblem::from_rows(vec![0.0], vec![10.0], vec![1.0], 0.0, 1.0, vec![true], vec![vec![(0, 2.0)]], vec![1.0], vec![1.0]);
+        assert!(objective_lattice(&e, &[true]).is_none());
+    }
+
+    /// 試作 `ENOMOTO_MIP_OBJINT` の `l`: 前処理の解析に目的の行 (列 t) を足しても、ほかの列の合同式・固定は変わらない。格子は同じ消去で出て登録される
+    #[test]
+    fn analyze_with_objective_keeps_congruences() {
+        use super::super::problem::MipProblem;
+        let cases: Vec<MipProblem> = vec![
+            // 2x + 3y = 7 (x ≡ 2 mod 3, y ≡ 1 mod 2)、目的 0.5 x + 0.25 y
+            MipProblem::from_rows(vec![0.0, 0.0], vec![20.0, 20.0], vec![0.5, 0.25], 1.0, 1.0, vec![true, true], vec![vec![(0, 2.0), (1, 3.0)]], vec![7.0], vec![7.0]),
+            // x + y + z = 3、x − y = 0 (z ≡ 1 mod 2)、目的 z だけ。別の成分 2u + 4v = 6 (u ≡ 1 mod 2)
+            MipProblem::from_rows(
+                vec![0.0; 5],
+                vec![10.0; 5],
+                vec![0.0, 0.0, 1.0, 0.0, 0.0],
+                0.0,
+                1.0,
+                vec![true; 5],
+                vec![vec![(0, 1.0), (1, 1.0), (2, 1.0)], vec![(0, 1.0), (1, -1.0)], vec![(3, 2.0), (4, 4.0)]],
+                vec![3.0, 0.0, 6.0],
+                vec![3.0, 0.0, 6.0],
+            ),
+            // 目的の列が等式に出ない (t は目的の列とだけつながる)
+            MipProblem::from_rows(vec![0.0; 3], vec![10.0; 3], vec![0.3, 0.0, 0.0], 0.0, 1.0, vec![true; 3], vec![vec![(1, 3.0), (2, 6.0)]], vec![9.0], vec![9.0]),
+        ];
+        for (k, p) in cases.iter().enumerate() {
+            let ok = vec![true; p.n];
+            let a = analyze_inner(p, &ok, false);
+            let b = analyze_inner(p, &ok, true);
+            let norm = |v: &[(usize, i64, i64)]| {
+                let mut w: Vec<(usize, i64, i64)> = v.iter().map(|&(j, x, g)| (j, if g > 0 { x.rem_euclid(g) } else { x }, g)).collect();
+                w.sort();
+                w
+            };
+            assert_eq!(norm(&a.info), norm(&b.info), "case {k}");
+            assert!(!b.obj_gave_up && b.obj_lat.is_some(), "case {k}");
+            assert!(a.obj_lat.is_none());
+            // 登録した格子は同じ問題で引ける
+            assert_eq!(cached_objective_lattice(p), b.obj_lat, "case {k}");
+        }
+        // 1 例目: x = 2 + 3k、y = 1 − 2k → 目的 1 + 0.5 (2 + 3k) + 0.25 (1 − 2k) = 2.25 + k: 刻み 1、基点 2.25 (mod 1 で 0.25)
+        let b = analyze_inner(&cases[0], &[true, true], true);
+        let (base, sv) = b.obj_lat.unwrap();
+        assert!((sv - 1.0).abs() < 1e-12 && ((base - 0.25).rem_euclid(1.0)).abs() < 1e-9, "{base} {sv}");
     }
 
     #[test]

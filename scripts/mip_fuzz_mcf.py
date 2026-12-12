@@ -9,8 +9,12 @@
 流量保存は `out - in = 供給` (等式)。最小化の費用は流量の費用と固定費。
 `ENOMOTO_MIP_DEBUG_MCF=1` を付けると、検出と分離のログ (標準エラー) で MCF のカットが出た問題の数を確かめられる。
 """
-import random, sys, time
+import os, random, sys, time
 import highspy
+try:  # 比較先の highspy の版を 1 行出す (1.16.1 でなければ警告、scripts/highs_ver.py)。exec で読まれて __file__ がない・見つからないときは黙って飛ばす
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__))); import highs_ver; highs_ver.report()
+except (NameError, ImportError):
+    pass
 from enomoto_solver import Model
 
 inf = float("inf")
@@ -106,7 +110,7 @@ def ours(lp):
                 M.add_constraint(e >= l)
             if u < inf:
                 M.add_constraint(e <= u)
-    s = M.solve(mip_rel_gap=1e-9)
+    s = M.solve(mip_rel_gap=1e-9, threads=int(os.environ.get("ENOMOTO_MIP_THREADS", "0") or 0) or None)
     return s.status, s.objective
 
 

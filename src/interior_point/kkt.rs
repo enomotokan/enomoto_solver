@@ -129,6 +129,95 @@ fn metis_ordering(pat: &SymbolicSparseColMat<usize>) -> Option<(Vec<usize>, Vec<
 /// 0.818 倍 (nug08-3rd 425 → 160 秒、supportcase10 26 → 18 秒)、Netlib + Kennington 0.998 倍。以前 METIS で悪化した
 /// fome13 は、auto で 8 成分をまとめて 1 つの内点法で解いていたのが原因で、成分ごとに解けば悪化しない。
 fn symbolic_with_ordering(pat: &SymbolicSparseColMat<usize>, dbg: bool, limit: usize) -> Option<SymbolicCholesky<usize>> {
+    crate::memguard::trace(&format!("IPM symbolic start (pattern nnz {}, dim {})", pat.compute_nnz(), pat.nrows()));
+    // 試作 `ENOMOTO_MIP_MEMGUARD_PRE` の `y`: 並べ替え・記号分解の前。大きさは AMD の作業の配列 (対称にしたパターンの番号 8 B × 2 + 消去の木の
+    // 並び 8 B、次元あたり 8 B の配列 10 本) と記号分解の結果 (列の先頭 8 B × 次元)
+    if !crate::memguard::room_for("ordering", 24 * pat.compute_nnz() as u64 + 88 * pat.nrows() as u64) {
+        return None;
+    }
+    let s = symbolic_with_ordering_inner(pat, dbg, limit);
+    crate::memguard::trace(&format!("IPM symbolic end (factor nnz {:?})", s.as_ref().map(|s| s.len_values())));
+    let s = s?;
+    // 試作 `ENOMOTO_MIP_MEMGUARD_PRE` の `b` ([`crate::memguard::factor_room`]): 根の LP の同時実行の内点法側では、数値分解の前に
+    // 今の使用量と因子の大きさを上限と比べ、越えるなら分解しない (内点法は失敗として戻り、二段解法だけで続く)
+    if !crate::memguard::factor_room(s.len_values()) {
+        return None;
+    }
+    Some(s)
+}
+
+fn symbolic_with_ordering_inner(pat: &SymbolicSparseColMat<usize>, dbg: bool, limit: usize) -> Option<SymbolicCholesky<usize>> {
+    // `ENOMOTO_IPM_ORDER_DETACH` (既定オン、2026-11-29、`0` か `off` で前の形): 並べ替え (AMD・METIS) と記号分解は faer・METIS の中で
+    // 止めの合図を見ないので、パターンの非零が `ENOMOTO_T_CHOL_ORDER_DETACH_NNZ` (既定 200 万) 以上で、このスレッドに止めの合図
+    // (トークンか期限) があるときは、別スレッドで計算して 5 ms ごとに [`crate::cancel::is_cancelled`] を見ながら待つ。合図が立ったら結果を
+    // 待たずに `None` を返す (別スレッドは計算を終えてから結果を捨てる)。計算の中身・選び方は同じなので、結果は前の形と同じ。
+    // neos-3402454-bohle (288 万行) の 1 スレッドでは、根の interior rounding の拡大系 (288 万 + 2904 次) の AMD に 140 秒以上、続く METIS に
+    // 数百秒かかって 600 秒の上限で止まらず、900 秒で止められていた (analysis/hang_20261129)
+    let detach_nnz = tunable!("ENOMOTO_T_CHOL_ORDER_DETACH_NNZ", 2_000_000usize, usize);
+    let stoppable = crate::cancel::current().is_some() || crate::cancel::deadline().is_some();
+    if env_def!("ENOMOTO_IPM_ORDER_DETACH", "1").is_some() && detach_nnz > 0 && stoppable && !FORCE_SUPERNODAL.with(|c| c.get()) && pat.compute_nnz() >= detach_nnz {
+        if crate::cancel::is_cancelled() {
+            g5cancel_note("ordering");
+            return None;
+        }
+        // `ENOMOTO_IPM_ORDER_BUSY` (既定オン、2026-11-29、`0` か `off` で使わない): 前に待つのをやめた大きな並べ替えがまだ別スレッドで回っていれば、
+        // 新しく始めずに `None` (内点法は失敗として戻る)。neos-3402454-bohle の 4 スレッドでは、前処理の LP プロービングの同時実行で捨てた
+        // 拡大系 (288 万次) の並べ替えが回っている間に根の LP の同時実行の内点法が同じ大きさの並べ替えを始め、RSS が 90 秒で 12 GB を越えて
+        // OOM で落ちていた (analysis/hang_20261129 の 5 節)
+        if order_busy(usize::MAX) {
+            g5cancel_note("ordering (an abandoned ordering is still running)");
+            return None;
+        }
+        // 同時に計算するか (下の `rayon::join`) は、呼んだスレッドの rayon のスレッド数で決める (別スレッドは rayon の外なので)
+        let par = rayon::current_num_threads() > 1;
+        let pat = pat.clone();
+        let (tx, rx) = std::sync::mpsc::channel();
+        // 0: 計算中、1: 終わった、2: 呼び手が待つのをやめた ([`ORDER_ABANDONED`] に数えてある)
+        let state = std::sync::Arc::new(std::sync::atomic::AtomicU8::new(0));
+        let st = state.clone();
+        std::thread::spawn(move || {
+            let r = symbolic_with_ordering_core(&pat, dbg, limit, par);
+            if st.swap(1, std::sync::atomic::Ordering::AcqRel) == 2 {
+                ORDER_ABANDONED.fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
+            }
+            let _ = tx.send(r);
+        });
+        loop {
+            match rx.recv_timeout(std::time::Duration::from_millis(5)) {
+                Ok(r) => return r,
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                    if crate::cancel::is_cancelled() {
+                        if state.compare_exchange(0, 2, std::sync::atomic::Ordering::AcqRel, std::sync::atomic::Ordering::Acquire).is_ok() {
+                            ORDER_ABANDONED.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+                        }
+                        g5cancel_note("ordering");
+                        return None;
+                    }
+                }
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return None,
+            }
+        }
+    }
+    symbolic_with_ordering_core(pat, dbg, limit, rayon::current_num_threads() > 1)
+}
+
+/// 呼び手が待つのをやめて、まだ別スレッドで回っている並べ替え ([`symbolic_with_ordering`]) の数
+static ORDER_ABANDONED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// 待つのをやめた並べ替えがまだ別スレッドで回っているか (試作 `ENOMOTO_MIP_MEMGUARD_PRE` の `y`、[`crate::memguard::race_blocked`])
+pub(crate) fn ordering_abandoned() -> bool {
+    ORDER_ABANDONED.load(std::sync::atomic::Ordering::Acquire) > 0
+}
+
+/// `ENOMOTO_IPM_ORDER_BUSY` (既定オン、`0` か `off` で使わない): 待つのをやめた並べ替えがまだ回っていて、大きさ `size` (パターンの非零の目安) が
+/// 別スレッドで並べ替える下限 (`ENOMOTO_T_CHOL_ORDER_DETACH_NNZ`) 以上か
+fn order_busy(size: usize) -> bool {
+    ORDER_ABANDONED.load(std::sync::atomic::Ordering::Acquire) > 0
+        && env_def!("ENOMOTO_IPM_ORDER_BUSY", "1").is_some()
+        && size >= tunable!("ENOMOTO_T_CHOL_ORDER_DETACH_NNZ", 2_000_000usize, usize).max(1)
+}
+
+fn symbolic_with_ordering_core(pat: &SymbolicSparseColMat<usize>, dbg: bool, limit: usize, par: bool) -> Option<SymbolicCholesky<usize>> {
     let mode = tunable!("ENOMOTO_T_CHOL_ORDER", 2u8, u8);
     let min_n = tunable!("ENOMOTO_T_CHOL_ORDER_MIN_N", 1000usize, usize);
     let amd = || factorize_symbolic_cholesky::<usize>(pat.as_ref(), Side::Upper, SymmetricOrdering::Amd, chol_symbolic_params()).ok();
@@ -148,7 +237,7 @@ fn symbolic_with_ordering(pat: &SymbolicSparseColMat<usize>, dbg: bool, limit: u
     let par_nnz = tunable!("ENOMOTO_T_CHOL_ORDER_PAR_NNZ", crate::params::interior_point::CHOL_ORDER_PAR_NNZ, usize);
     let mut pre_nd: Option<(Option<SymbolicCholesky<usize>>, f64)> = None;
     // 2: まず AMD。演算量の見積もりが `ENOMOTO_T_CHOL_ORDER_MIN_FLOPS` 未満なら METIS は試さない (並べ替えの時間が割に合わない)。
-    let a = if mode == 2 && par_nnz > 0 && pat.compute_nnz() >= par_nnz && rayon::current_num_threads() > 1 {
+    let a = if mode == 2 && par_nnz > 0 && pat.compute_nnz() >= par_nnz && par {
         let (a, nd) = rayon::join(amd, metis_symbolic);
         pre_nd = Some(nd);
         a
@@ -215,6 +304,41 @@ fn chol_flops(c: &SymbolicCholesky<usize>) -> f64 {
             f
         }
     }
+}
+
+/// 診断 (`ENOMOTO_DEBUG_IPM` のときだけ、analysis/ipmprof_20261204): [`IpmKkt`] の数値分解・三角の代入・反復改良の `K x` の
+/// 回数と累計秒、1 回目の数値分解の秒。[`take_ipm_prof`] で取り出して 0 に戻す。既定の道筋では時刻を取らない
+#[derive(Clone, Copy, Default, Debug)]
+pub struct IpmProf {
+    pub n_factor: usize,
+    pub t_factor: f64,
+    pub t_factor_first: f64,
+    pub n_tri: usize,
+    pub t_tri: f64,
+    pub n_kx: usize,
+    pub t_kx: f64,
+}
+
+fn ipm_prof_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| env_str!("ENOMOTO_DEBUG_IPM").is_some())
+}
+
+thread_local! {
+    static IPM_PROF: std::cell::Cell<IpmProf> = const { std::cell::Cell::new(IpmProf { n_factor: 0, t_factor: 0.0, t_factor_first: 0.0, n_tri: 0, t_tri: 0.0, n_kx: 0, t_kx: 0.0 }) };
+}
+
+/// [`IpmProf`] を取り出して 0 に戻す (この内点法を回したスレッドの分)。
+pub fn take_ipm_prof() -> IpmProf {
+    IPM_PROF.with(|c| c.replace(IpmProf::default()))
+}
+
+fn ipm_prof_add(f: impl FnOnce(&mut IpmProf)) {
+    IPM_PROF.with(|c| {
+        let mut v = c.get();
+        f(&mut v);
+        c.set(v);
+    });
 }
 
 thread_local! {
@@ -523,6 +647,7 @@ impl AugKkt {
     }
 
     fn build(a: &FaerCsr, max_nnz: usize) -> Option<Self> {
+        crate::memguard::trace("AugKkt::build start");
         let p = a.nrows();
         let n = a.ncols();
         let dim = n + p;
@@ -547,8 +672,10 @@ impl AugKkt {
             values.push(-1.0);
         }
         let mid_range = mid_start..positions.len();
+        crate::memguard::trace(&format!("AugKkt: positions built ({} entries, dim {dim})", positions.len()));
         let (symbolic_base, order) =
             SymbolicSparseColMat::<usize>::try_new_from_indices(dim, dim, &positions).expect("valid KKT sparsity pattern");
+        crate::memguard::trace("AugKkt: pattern built (try_new_from_indices)");
         // `ENOMOTO_T_AUG_ORDER=1` (既定): 正規方程式と同じ並べ替えの選び方 (AMD と METIS の演算量の少ない方)。0 は AMD だけ。
         let chol_symbolic = if tunable!("ENOMOTO_T_AUG_ORDER", 1u8, u8) == 1 {
             symbolic_with_ordering(&symbolic_base, env_str!("ENOMOTO_DEBUG_IPM").is_some(), max_nnz)?
@@ -1818,12 +1945,39 @@ pub enum IpmKkt {
 }
 
 impl IpmKkt {
+    /// 診断用 (`ENOMOTO_DEBUG_IPM`): 多前線法を使っていれば (因子の配列の要素数、使い回しの置き場の要素数の合計、その本数)。
+    pub fn mf_stats(&self) -> Option<(usize, usize, usize)> {
+        let mf = match self {
+            IpmKkt::Normal(k) => k.mf.as_ref(),
+            IpmKkt::Aug(k) => k.mf.as_ref(),
+        }?;
+        let (pv, pn) = mf.pool_values();
+        Some((mf.len_values(), pv, pn))
+    }
+
     /// 正規方程式を作れればそれを、だめ (稠密な列・因子が大きすぎる) なら拡大系を使う。
     /// `ENOMOTO_IPM_AUGMENTED=1` で常に拡大系。どちらも因子の非零数が [`MAX_FACTOR_NNZ`] を超えるなら
     /// `None` (内点法を諦める)。
     pub fn new(a: &FaerCsr) -> Option<Self> {
+        // `ENOMOTO_IPM_ORDER_BUSY` ([`symbolic_with_ordering`]): 前に待つのをやめた大きな並べ替えがまだ回っていれば、大きな系は組み立てる前にやめる
+        // (bohle の 4 スレッドでは、拡大系の組み立て (位置の並べ替え) だけで RSS が 5 GB → 11 GB に増えていた)
+        if order_busy(a.compute_nnz() + a.nrows() + a.ncols()) {
+            g5cancel_note("kkt (an abandoned ordering is still running)");
+            return None;
+        }
+        crate::memguard::trace(&format!("IpmKkt::new start (rows {}, columns {}, nonzeros {})", a.nrows(), a.ncols(), a.compute_nnz()));
+        // 試作 `ENOMOTO_MIP_MEMGUARD_PRE` の `y`: KKT 系の組み立ての前。拡大系の組 (非零 + 次元) ごとに、位置の組 16 B・値 8 B・
+        // パターンの行の番号 8 B・並べ替えの順 8 B と並べ替えの一時領域 24 B、次元ごとに列の先頭 8 B
+        {
+            let (e, d) = ((a.compute_nnz() + a.nrows() + a.ncols()) as u64, (a.nrows() + a.ncols()) as u64);
+            if !crate::memguard::room_for("KKT assembly", 64 * e + 8 * d) {
+                return None;
+            }
+        }
         if env_str!("ENOMOTO_IPM_AUGMENTED").is_none() {
-            if let Some(nk) = NormalKkt::new(a) {
+            let nk = NormalKkt::new(a);
+            crate::memguard::trace(&format!("IpmKkt::new: NormalKkt::new returned {}", nk.is_some()));
+            if let Some(nk) = nk {
                 // `ENOMOTO_IPM_KKT_AUG_RATIO=r` (既定 4、2026-11-22 から。`=0` で比べない。analysis/rootlp_ipm_fail_20261105.md・analysis/shelved_20261122): 正規方程式の分解の演算量が
                 // 1e9 以上なら拡大系の記号分解もして、正規方程式が拡大系の r 倍より重ければ拡大系を使う。sorrell3 の根の LP
                 // (構造列 1,024 本・行 52,801) は正規方程式 1.8e10 flops (1 反復 15 秒、15 反復で期限)、拡大系 3.5e8 flops (49 反復 38 秒)。
@@ -1880,14 +2034,31 @@ impl IpmKkt {
 
     /// 上段 `top`、下段 `-delta` で分解する。
     pub fn factor(&mut self, top: &[f64], delta: f64, mid_buf: &mut [f64]) -> bool {
-        match self {
+        let t0 = ipm_prof_on().then(std::time::Instant::now);
+        let ok = match self {
             IpmKkt::Normal(k) => k.factor(top, delta),
             IpmKkt::Aug(k) => {
                 mid_buf.fill(-delta);
                 k.factor(top, mid_buf);
                 true
             }
+        };
+        if let Some(t0) = t0 {
+            let dt = t0.elapsed().as_secs_f64();
+            if IPM_PROF.with(|c| c.get().n_factor) == 0 {
+                if let Some((lv, pv, pn)) = self.mf_stats() {
+                    eprintln!("IPM first factor: multifrontal factor array {lv} values ({:.0} MB), pool {pn} buffers {pv} values ({:.0} MB), {dt:.2}s", lv as f64 * 8.0 / 1048576.0, pv as f64 * 8.0 / 1048576.0);
+                }
+            }
+            ipm_prof_add(|p| {
+                if p.n_factor == 0 {
+                    p.t_factor_first = dt;
+                }
+                p.n_factor += 1;
+                p.t_factor += dt;
+            });
         }
+        ok
     }
 
     /// 反復改良付きで解く (`top`, `delta` は直近の分解のもの)。
@@ -1907,6 +2078,7 @@ impl IpmKkt {
         let refine = tunable!("ENOMOTO_T_IPM_REFINE_STEPS", refine, usize);
         for _ in 0..refine {
             // kx = K rhs
+            let t0 = ipm_prof_on().then(std::time::Instant::now);
             {
                 let (vx, vy) = rhs.split_at(n);
                 let (ox, oy) = kx.split_at_mut(n);
@@ -1918,6 +2090,13 @@ impl IpmKkt {
                 for i in 0..oy.len() {
                     oy[i] -= delta * vy[i];
                 }
+            }
+            if let Some(t0) = t0 {
+                let dt = t0.elapsed().as_secs_f64();
+                ipm_prof_add(|p| {
+                    p.n_kx += 1;
+                    p.t_kx += dt;
+                });
             }
             let mut nrm = 0.0f64;
             for i in 0..dim {
@@ -1944,9 +2123,17 @@ impl IpmKkt {
     }
 
     fn solve_plain(&mut self, a: &FaerCsr, at: &FaerCsr, rhs: &mut [f64]) {
+        let t0 = ipm_prof_on().then(std::time::Instant::now);
         match self {
             IpmKkt::Normal(k) => k.solve_in_place(a, at, rhs),
             IpmKkt::Aug(k) => k.solve_in_place(rhs),
+        }
+        if let Some(t0) = t0 {
+            let dt = t0.elapsed().as_secs_f64();
+            ipm_prof_add(|p| {
+                p.n_tri += 1;
+                p.t_tri += dt;
+            });
         }
     }
 }
@@ -2173,6 +2360,30 @@ mod mf_variants {
             }
         }
         assert_eq!(n_cases, 3 * 4 * 2 * 3 * 2);
+        // 子の更新行列を親の前線へ子の順に足していく版 (`ENOMOTO_T_MF_STREAM`、台形の幅 5 以外は置き場の配列を広げて使う
+        // `ENOMOTO_T_MF_POOL_GROW` と組み合わせる): 積んでおく版と因子がビットまで同じ
+        // (並列の部分・逐次の部分・その混ざり、台形・正方形、2 回目の分解 (使い回した配列) でも)。
+        for pack_bw in [0usize, 5, 64] {
+            for (par_flops, seq_flops) in [(5e7, 2e6), (0.0, 0.0), (0.0, 1e4)] {
+                for seq in [false, true] {
+                    let mut a = make();
+                    a.set_variant(pack_bw, false, 0, 128, par_flops, seq_flops);
+                    a.set_stream(false);
+                    a.set_pool_grow(false);
+                    let mut b = make();
+                    b.set_variant(pack_bw, false, 0, 128, par_flops, seq_flops);
+                    b.set_stream(true);
+                    b.set_pool_grow(pack_bw != 5);
+                    for rep in 0..2 {
+                        let xa = solve(&mut a, seq);
+                        let xb = solve(&mut b, seq);
+                        let same = a.factor_values().iter().zip(b.factor_values()).all(|(u, v)| u.to_bits() == v.to_bits());
+                        assert!(same && a.factor_values().len() == b.factor_values().len(), "stream pack_bw={pack_bw} par={par_flops} seq_flops={seq_flops} seq={seq} rep={rep}: factor differs");
+                        assert!(xa.iter().zip(&xb).all(|(u, v)| u.to_bits() == v.to_bits()), "stream: solution differs");
+                    }
+                }
+            }
+        }
         // 大きな前線の三角行列の解法を行のかたまりごとに並列に・L のかたまりの 0 埋めを並列に。
         for pack_bw in [0usize, 64] {
             for seq in [false, true] {

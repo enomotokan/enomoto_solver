@@ -1,0 +1,167 @@
+
+## A. 当方 def_t4 が解けず、手元の HiGHS か COPT (600 秒相当) が解けた: 89 問
+
+| 問題 | 型 | 非零 | 当方 4T 秒 (ノード) | 主ギャップ | 双対ギャップ | 根の双対ギャップ | 最初の解 秒 | 当方 1T | cand 4T | HiGHS 手元 秒 | SCIP 手元 | COPT・OPTV・HiGHS(M)・SCIPCO (600 秒相当) | 負け方 | タグ |
+|---|---|---:|---|---:|---:|---:|---:|---|---|---|---|---|---|---|
+| bnatt500 | 0-1 | 2.7e+04 | 600× (54156) | — | — | — | — | 600× | 600× | 600× (14280) | 600× | 9・235・598・52 | 実行不能の証明 | infeasible,precedence,set_covering,invariant_knapsack,binpacking,knapsack |
+| peg-solitaire-a3 | 0-1 | 2.8e+04 | 600× (18939) | 1 | 0 | 0 | — | 600× | 600× | 600× (799) | 600× | 23・362・9114×・2999× | 解 | aggregations,variable_bound,set_partitioning,cardinality,binpacking |
+| supportcase18 | 0-1 | 2.9e+04 | 600× (487648) | 0.059 | 0 | 0.017 | 2.8 | 600× | 600× | 600× (19082) | 600× | 5・1・3413×・218 | 解 | set_partitioning,binpacking |
+| chromaticindex512-7 | 0-1 | 1.4e+05 | 600× (50495) | 0 | 0.25 | 0.25 | 11.7 | 385 | 158 | 600× (0) | 600× | 1・2・1290×・72 | 下界 | set_partitioning,set_packing |
+| academictimetablesmall | 0-1 | 2.7e+05 | 600× (7251) | 1 | 0 | 0 | 13.7 | 600× | 600× | 600× (310) | 600× | 62・625×・1189×・9118× | 解 | decomposition,aggregations,precedence,variable_bound,set_partitioning,set_packing,cardinality,invariant_knapsack,equation_knapsack,binpacking,knapsack |
+| chromaticindex1024-7 | 0-1 | 2.7e+05 | 600× (16972) | 0 | 0.25 | 0.25 | 26.1 | 600× | 600× | 600× (0) | 600× | 1・18・9119×・3284× | 下界 | set_partitioning,set_packing |
+| sp97ar | 0-1 | 2.9e+05 | 600× (4417) | 0.0037 | 0.0083 | 0.01 | 1.7 | 600× | 600× | 600× (1921) | 600× | 301・791×・2272×・5633× | 解・下界 | variable_bound,set_packing,set_covering |
+| n3div36 | 0-1 | 3.4e+05 | 600× (93456) | 0.0015 | 0.037 | 0.05 | 1.2 | 600× | 600× | 600× (1634) | 600× | 23・2008×・8947×・9124× | 解・下界 | decomposition,set_packing,set_covering |
+| neos-3988577-wolgan | 0-1 | 3.5e+05 | 600× (801) | — | — | — | — | 600× | 600× | 600× (0) | 600× | 67・257・1300×・9118× | 実行不能の証明 | infeasible,decomposition,precedence,set_packing,cardinality,invariant_knapsack,binpacking,knapsack |
+| rail01 | 0-1 | 3.9e+05 | 600× (6) | 1 | 0.08 | 0.08 | — | 600× | 600× | 600× (0) | 600× | 261・1447×・3180×・5838× | 解・下界 | aggregations,variable_bound,set_partitioning,set_packing,cardinality,knapsack |
+| sp98ar | 0-1 | 4.3e+05 | 600× (7751) | 0.0026 | 0.0049 | 0.0066 | 2.2 | 600× | 600× | 600× (2984) | 600× | 162・627×・537・3223× | 解・下界 | variable_bound,set_packing,set_covering |
+| netdiversion | 0-1 | 6.2e+05 | 600× (488) | 0.21 | 0.025 | 0.033 | 21.2 | 529 | 522 | — | — | 191・353・1072×・743× | 解・下界 | precedence,variable_bound,set_partitioning,set_packing,cardinality,invariant_knapsack |
+| rail02 | 0-1 | 7.6e+05 | 600× (0) | 1 | 0.027 | 0.027 | — | 600× | 600× | — | — | 249・1814×・3230×・9130× | 解・下界 | aggregations,set_partitioning,set_packing,cardinality |
+| neos-3555904-turama | 0-1 | 7.9e+05 | 600× (6218) | 0 | 0.16 | 0.16 | 42.5 | 600× | 600× | — | — | 16・76・9115×・9125× | 下界 | aggregations,precedence,variable_bound,set_partitioning,set_packing,cardinality,invariant_knapsack |
+| co-100 | 0-1 | 2.0e+06 | 600× (26053) | 0.016 | 0.48 | 0.63 | 22.7 | 600× | 600× | — | — | 151・3132×・9242×・3481× | 解・下界 | precedence,set_partitioning,set_packing,binpacking,knapsack |
+| neos-2075418-temuka | 0-1 | 7.6e+06 | 600× (0) | — | — | — | — | 600× | 600× | — | — | 40・98・594・9999× | 実行不能の証明 | infeasible,precedence,variable_bound,set_covering,invariant_knapsack,knapsack |
+| gen-ip054 | 整数 | 5.3e+02 | 600× (6781584) | 0.00092 | 0.0057 | 0.011 | 0.0 | 600× | 248 | 600× (2054147) | 600× | 8・113・133・587 | 解・下界 | variable_bound |
+| gen-ip002 | 整数 | 9.2e+02 | 600× (3980062) | 0 | 0.0044 | 0.011 | 0.0 | 600× | 600× | 600× (900023) | 600× | 65・247・392・1014× | 下界 |  |
+| neos-2657525-crna | 整数 | 1.7e+03 | 600× (1234588) | 0 | 1 | 1 | 0.2 | 600× | 600× | 600× (241906) | 600× | 258・771×・2567×・9167× | 下界 | decomposition,aggregations,precedence,variable_bound,set_partitioning,integer_knapsack |
+| neos-3024952-loue | 整数 | 1.7e+04 | 600× (128965) | 0.0031 | 0.048 | 0.05 | 0.9 | 600× | 600× | 600× (17198) | 600× | 470・78・9115×・4719× | 解・下界 | decomposition,precedence,integer_knapsack |
+| comp07-2idx | 整数 | 8.7e+04 | 600× (10636) | 0.4 | 0 | 0.11 | 4.6 | 600× | 600× | 600× (624) | 600× | 11・27・152・156 | 解 | decomposition,precedence,variable_bound,set_packing,cardinality,invariant_knapsack |
+| wachplan | 整数 | 8.9e+04 | 600× (128011) | 0 | 0.11 | 0.11 | 3.5 | 600× | 193 | 600× (58599) | 600× | 118・72・118・1640× | 下界 | variable_bound,set_partitioning,set_packing,set_covering,invariant_knapsack |
+| brazil3 | 整数 | 1.3e+05 | 600× (7432) | 0.69 | 0.17 | 0.17 | 6.7 | 600× | 389 | 600× (423) | 600× | 18・296・477・1548× | 解・下界 | decomposition,aggregations,precedence,variable_bound,set_partitioning,set_packing,set_covering,cardinality,invariant_knapsack,equation_knapsack |
+| neos-1354092 | 整数 | 1.9e+05 | 600× (11259) | 1 | 0.022 | 0.022 | — | 600× | 600× | 600× (0) | 600× | 154・1902×・9114×・9116× | 解・下界 | decomposition,variable_bound,set_partitioning |
+| lectsched-5-obj | 整数 | 2.4e+05 | 600× (75772) | 0.25 | 0.37 | 1 | 6.2 | 600× | 600× | 600× (7590) | 600× | 15・9114×・9115×・9119× | 解・下界 | aggregations,precedence,variable_bound,set_covering,invariant_knapsack,integer_knapsack |
+| cryptanalysiskb128n5obj16 | 整数 | 2.9e+05 | 600× (545) | 1 | 0 | 0 | — | 600× | 600× | 600× (0) | 600× | 266・1582×・1246×・9284× | 解 | feasibility,aggregations,precedence,variable_bound,set_covering,cardinality,invariant_knapsack,binpacking,knapsack,integer_knapsack |
+| ns1952667 | 整数 | 3.4e+05 | 600× (25050) | 1 | 0 | 0 | — | 600× | 600× | 600× (938) | 600× | 38・365・1905×・466 | 解 | feasibility,integer_knapsack |
+| proteindesign122trx11p8 | 整数 | 5.0e+05 | 600× (31392) | 0.0096 | 0.008 | 0.0091 | 6.7 | 600× | 600× | — | — | 10・3468×・9161×・9137× | 解・下界 | set_partitioning |
+| proteindesign121hz512p9 | 整数 | 6.3e+05 | 600× (1341) | 0.023 | 0.024 | 0.025 | 6.9 | 600× | 600× | — | — | 52・9122×・9120×・9129× | 解・下界 | set_partitioning |
+| k1mushroom | 整数 | 1.7e+06 | 600× (93) | 0 | 0.19 | 0.19 | 9.8 | 600× | 600× | — | — | 19・66・667×・318 | 下界 | set_covering,binpacking |
+| splice1k1 | 整数 | 1.8e+06 | 600× (1360) | 0.62 | 0.76 | 0.76 | 9.9 | 600× | 600× | — | — | 96・54・9116×・170 | 解・下界 | set_covering,binpacking |
+| supportcase19 | 整数 | 4.3e+06 | 600× (0) | 1 | 1 | 1 | — | 600× | 600× | — | — | 48・96・9122×・9209× | 解・下界 | variable_bound,set_partitioning,set_covering |
+| square41 | 整数 | 1.4e+07 | 600× (6) | 0.46 | 0.4 | 0.41 | 272.9 | 600× | 600× | — | — | 244・2478×・9135×・9163× | 解・下界 | set_partitioning |
+| markshare2 | 混合 | 4.3e+02 | 600× (9005132) | 0.88 | 1 | 1 | 0.0 | 600× | 600× | 600× (780257) | 600× | 120・104・9124×・9196× | 解・下界 | integer_knapsack |
+| neos-3046615-murg | 混合 | 1.3e+03 | 600× (1604585) | 0 | 0.72 | 0.8 | 0.2 | 600× | 600× | 600× (646411) | 600× | 2・1・23・9125× | 下界 | aggregations,variable_bound |
+| 50v-10 | 混合 | 2.7e+03 | 600× (245145) | 0.0069 | 0.014 | 0.024 | 0.1 | 600× | 600× | 600× (19050) | 600× | 287・1262×・3104×・9140× | 解・下界 | decomposition |
+| mad | 混合 | 2.8e+03 | 600× (4328518) | 0.3 | 1 | 1 | 0.2 | 600× | 600× | 600× (644181) | 600× | 246・402・9242×・9161× | 解・下界 | set_partitioning,set_packing,invariant_knapsack |
+| csched007 | 混合 | 6.4e+03 | 600× (269950) | 0 | 0.074 | 0.15 | 22.4 | 600× | 600× | 600× (49673) | 600× | 134・205・246・776× | 下界 | aggregations,variable_bound,set_partitioning |
+| lotsize | 混合 | 6.6e+03 | 600× (18387) | 0.00066 | 0.015 | 0.02 | 11.0 | 600× | 600× | 600× (6364) | 600× | 268・267・952×・9133× | 解・下界 | decomposition,variable_bound,set_packing,invariant_knapsack |
+| neos-4954672-berkel | 混合 | 8.0e+03 | 600× (172636) | 0.0098 | 0.094 | 0.18 | 0.6 | 600× | 600× | 600× (53681) | 600× | 490・1470×・8610×・7915× | 解・下界 | aggregations,variable_bound |
+| gmu-35-50 | 混合 | 8.6e+03 | 600× (1873770) | 0 | 0 | 0 | 0.2 | 600× | 600× | 600× (156112) | 600× | 478・227・739×・9165× |  | variable_bound,set_packing |
+| uct-subprob | 混合 | 1.0e+04 | 600× (184469) | 0.019 | 0.064 | 0.14 | 0.6 | 600× | 600× | 600× (11064) | 600× | 139・211・442・2935× | 解・下界 | aggregations,variable_bound,set_partitioning,set_packing |
+| milo-v12-6-r2-40-1 | 混合 | 1.5e+04 | 600× (68967) | 0 | 0.018 | 0.043 | 16.8 | 600× | 600× | 600× (16341) | 600× | 163・1346×・296・1613× | 下界 | decomposition,aggregations,precedence,variable_bound |
+| neos-5107597-kakapo | 混合 | 1.9e+04 | 600× (103548) | 0.4 | 0.92 | 0.98 | 2.2 | 600× | 600× | 600× (10381) | 600× | 34・330・877×・1024× | 解・下界 | aggregations,precedence |
+| icir97_tension | 混合 | 2.2e+04 | 600× (257077) | 0 | 0.00015 | 1 | 0.3 | 600× | 600× | 600× (28926) | 600× | 177・418・1030×・1229× | 下界 | aggregations |
+| neos-4387871-tavua | 混合 | 2.3e+04 | 600× (8810) | 0.05 | 0.21 | 0.24 | 0.8 | 600× | 600× | 600× (2649) | 600× | 199・1480×・9114×・9119× | 解・下界 | variable_bound,binpacking |
+| sct2 | 混合 | 2.4e+04 | 600× (270347) | 0 | 0.00025 | 0.00025 | 0.4 | 600× | 600× | 516 (21632) | 600× | 34・27・1008×・5267× | 下界 | precedence,invariant_knapsack,knapsack |
+| traininstance2 | 混合 | 4.2e+04 | 600× (191015) | 0.023 | 1 | 1 | 4.6 | 600× | 600× | 600× (100540) | 600× | 89・809×・5216×・9119× | 解・下界 | decomposition,aggregations,precedence,variable_bound,set_partitioning,cardinality,invariant_knapsack |
+| nexp-150-20-8-5 | 混合 | 4.2e+04 | 600× (16727) | 0.041 | 0.035 | 0.042 | 7.0 | 600× | 600× | 600× (1197) | 600× | 35・2532×・138・716× | 解・下界 | set_packing |
+| CMS750_4 | 混合 | 4.5e+04 | 600× (177796) | 0 | 0.0079 | 0.0079 | 0.7 | 600× | 161 | 600× (7896) | 81 | 29・30・1016×・52 | 下界 | precedence,invariant_knapsack |
+| neos-1171737 | 混合 | 5.9e+04 | 600× (37277) | 0.01 | 0 | 0 | 0.8 | 600× | 600× | 600× (3352) | 600× | 249・9114×・3405×・211 | 解 | variable_bound,set_packing |
+| neos-3216931-puriri | 混合 | 9.2e+04 | 600× (705) | 1 | 0.17 | 0.17 | — | 600× | 600× | 600× (923) | 600× | 15・2・370・1340× | 解・下界 | aggregations,variable_bound,set_partitioning,set_packing,set_covering,cardinality,invariant_knapsack,binpacking,knapsack |
+| trento1 | 混合 | 9.4e+04 | 600× (4451) | 0.79 | 0.0012 | 0.0012 | 8.0 | 600× | 600× | 600× (1783) | 600× | 219・1851×・1867×・1365× | 解・下界 |  |
+| radiationm18-12-05 | 混合 | 9.6e+04 | 600× (234148) | 0.053 | 0 | 0 | 4.9 | 600× | 600× | 600× (25673) | 600× | 138・70・315・9119× | 解 | decomposition,aggregations,precedence,variable_bound,integer_knapsack |
+| satellites2-60-fs | 混合 | 1.3e+05 | 600× (375) | 1 | 0.32 | 0.34 | 34.4 | 600× | 600× | 391 (191) | 600× | 48・85・262・9118× | 解・下界 | aggregations,precedence,variable_bound,set_partitioning,set_packing,cardinality,knapsack |
+| leo1 | 混合 | 1.3e+05 | 600× (43154) | 0.017 | 0.019 | 0.027 | 0.7 | 600× | 600× | 600× (8985) | 600× | 278・662×・1422×・9118× | 解・下界 | variable_bound,set_packing,set_covering |
+| neos-5188808-nattai | 混合 | 1.3e+05 | 600× (9600) | 0.02 | 1 | 1 | 3.0 | 600× | 600× | 600× (1031) | 600× | 90・272・3805×・968× | 解・下界 | decomposition,aggregations,precedence,variable_bound,set_partitioning,cardinality,knapsack |
+| neos-5195221-niemur | 混合 | 1.8e+05 | 600× (16146) | 0.0028 | 1 | 1 | 4.9 | 600× | 600× | 600× (2528) | 600× | 108・790×・3104×・934× | 解・下界 | aggregations,precedence,variable_bound,set_partitioning,cardinality,invariant_knapsack,knapsack |
+| neos-4300652-rahue | 混合 | 1.8e+05 | 600× (6683) | 0.23 | 0.99 | 0.99 | 12.8 | 600× | 600× | 600× (1141) | 600× | 58・91・9115×・9122× | 解・下界 | decomposition,aggregations,precedence,variable_bound,set_partitioning,cardinality,knapsack |
+| blp-ic98 | 混合 | 1.9e+05 | 600× (70748) | 0.012 | 0.0077 | 0.017 | 6.7 | 600× | 600× | 600× (1830) | 600× | 89・352・668×・2718× | 解・下界 | decomposition,set_packing |
+| app1-2 | 混合 | 2.0e+05 | 600× (14324) | 1 | 0.83 | 0.83 | — | 600× | 600× | 600× (1986) | 600× | 11・86・4946×・46 | 解・下界 | decomposition,precedence,variable_bound,set_covering |
+| blp-ar98 | 混合 | 2.0e+05 | 600× (30692) | 0.0081 | 0.0081 | 0.012 | 7.7 | 600× | 600× | 600× (0) | 600× | 201・522・1975×・4581× | 解・下界 | decomposition,variable_bound,set_packing,equation_knapsack |
+| thor50dday | 混合 | 2.1e+05 | 600× (6) | 0.017 | 0.18 | 0.18 | 7.5 | 600× | 600× | 600× (10) | 600× | 165・9119×・9119×・9129× | 解・下界 | decomposition,variable_bound |
+| leo2 | 混合 | 2.2e+05 | 600× (4028) | 0.011 | 0.027 | 0.031 | 1.7 | 600× | 600× | 600× (3407) | 600× | 439・2595×・4633×・9120× | 解・下界 | variable_bound,set_packing,set_covering |
+| atlanta-ip | 混合 | 2.6e+05 | 600× (2338) | 0.072 | 0.096 | 0.096 | 17.9 | 600× | 600× | 600× (501) | 600× | 449・2178×・1757×・7981× | 解・下界 | aggregations,precedence,variable_bound,set_partitioning,set_covering,cardinality,invariant_knapsack,binpacking,knapsack,integer_knapsack |
+| neos-4763324-toguru | 混合 | 2.7e+05 | 600× (3868) | 0.22 | 0.29 | 0.3 | 11.1 | 600× | 600× | 600× (57) | 600× | 35・1116×・408・3904× | 解・下界 | precedence,variable_bound,set_partitioning,cardinality |
+| sing326 | 混合 | 2.7e+05 | 600× (660) | 0.002 | 0.0018 | 0.0018 | 34.4 | 600× | 600× | 600× (2) | 600× | 458・9119×・8584×・9124× | 解・下界 | decomposition,aggregations,variable_bound,set_partitioning,cardinality |
+| neos-2746589-doon | 混合 | 2.7e+05 | 600× (4048) | 1 | 0.0098 | 0.0098 | — | 600× | 600× | 600× (0) | 600× | 11・57・261・9134× | 解・下界 | decomposition,aggregations,variable_bound,set_partitioning,cardinality |
+| sing44 | 混合 | 2.8e+05 | 600× (1147) | 0.00017 | 0.0015 | 0.0015 | 5.4 | 600× | 600× | 600× (2) | 600× | 271・8300×・9116×・9124× | 解・下界 | decomposition,aggregations,variable_bound,set_partitioning,cardinality |
+| satellites2-40 | 混合 | 2.8e+05 | 600× (512) | 0.95 | 0.34 | 0.34 | 27.5 | 600× | 600× | 594 (335) | 600× | 84・194・6777×・9118× | 解・下界 | aggregations,precedence,variable_bound,set_partitioning,set_packing,cardinality,invariant_knapsack,knapsack |
+| rocII-5-11 | 混合 | 3.0e+05 | 600× (115817) | 0 | 0.44 | 0.44 | 18.6 | 600× | 600× | 600× (11150) | 600× | 384・1434×・1075×・1244× | 下界 | aggregations,precedence,variable_bound,set_partitioning,set_packing |
+| neos-873061 | 混合 | 3.5e+05 | 600× (36) | 0.034 | 0.043 | 0.044 | 36.9 | 600× | 600× | 334 (6255) | 600× | 325・1202×・444・9140× | 解・下界 | decomposition,precedence,variable_bound |
+| uccase12 | 混合 | 4.2e+05 | 600× (44397) | 0 | 0 | 0 | 16.2 | 600× | 600× | 534 (6949) | 600× | 25・1358×・460・9125× |  | aggregations,precedence,variable_bound |
+| supportcase42 | 混合 | 4.4e+05 | 600× (4688) | 0.03 | 0.054 | 0.054 | 29.8 | 600× | 600× | 600× (4604) | 600× | 122・1299×・6033×・2232× | 解・下界 | precedence,variable_bound |
+| triptim1 | 混合 | 5.2e+05 | 600× (4) | 1 | 0 | 0 | — | 196 | 600× | — | — | 9・43・166・291 | 解 | aggregations,precedence,variable_bound,set_partitioning,set_packing,set_covering,invariant_knapsack |
+| neos-4532248-waihi | 混合 | 5.3e+05 | 600× (0) | 0.12 | 0.96 | 0.96 | 34.3 | 600× | 600× | — | — | 39・9116×・761×・9391× | 解・下界 | aggregations,precedence,set_partitioning,cardinality,binpacking,knapsack |
+| map10 | 混合 | 5.5e+05 | 600× (1588) | 0.004 | 0.13 | 0.16 | 14.0 | 600× | 600× | — | — | 38・240・547・399 | 解・下界 | precedence,variable_bound,knapsack |
+| map16715-04 | 混合 | 5.5e+05 | 600× (341) | 0.018 | 0.61 | 0.61 | 12.4 | 600× | 600× | — | — | 100・381・971×・1390× | 解・下界 | precedence,variable_bound,knapsack |
+| buildingenergy | 混合 | 7.9e+05 | 600× (138) | 0.0033 | 0.00058 | 0.00058 | 66.3 | 600× | 600× | — | — | 238・9116×・9132×・7167× | 解・下界 | aggregations,precedence,variable_bound |
+| var-smallemery-m6j6 | 混合 | 8.5e+05 | 600× (55847) | 0.0094 | 0.023 | 0.038 | 13.1 | 600× | 600× | — | — | 452・1143×・932×・4167× | 解・下界 | precedence,invariant_knapsack |
+| rd-rplusc-21 | 混合 | 8.5e+05 | 600× (125364) | 0.013 | 1 | 1 | 51.9 | 600× | 600× | — | — | 48・1213×・627×・7114× | 解・下界 | aggregations,precedence,variable_bound,set_partitioning |
+| neos-848589 | 混合 | 1.1e+06 | 600× (0) | 0.34 | 0.26 | 0.26 | 71.2 | 600× | 600× | — | — | 151・561・9125×・2577× | 解・下界 | cardinality |
+| gfd-schedulen180f7d50m30k18 | 混合 | 1.2e+06 | 600× (4) | 1 | 0 | 0 | — | 600× | 600× | — | — | 77・1485×・9123×・9182× | 解 | feasibility,aggregations,precedence,variable_bound,set_partitioning,cardinality,invariant_knapsack |
+| s250r10 | 混合 | 1.3e+06 | 600× (2630) | 0.00017 | 0.0038 | 0.0038 | 123.9 | 600× | 600× | — | — | 73・263・498・3076× | 解・下界 | aggregations,set_partitioning,set_packing,cardinality,invariant_knapsack,knapsack |
+| savsched1 | 混合 | 1.8e+06 | 600× (0) | 0.9 | 0.29 | 0.29 | 295.6 | 600× | 600× | — | — | 127・638×・9119×・9165× | 解・下界 | aggregations,variable_bound,set_packing,invariant_knapsack |
+| ns1760995 | 混合 | 1.9e+06 | 600× (2887) | 0.11 | 0.58 | 0.58 | 162.2 | 600× | 600× | — | — | 119・332・9116×・2163× | 解・下界 | precedence,variable_bound,set_partitioning,set_packing,cardinality |
+| ns1644855 | 混合 | 2.1e+06 | 600× (0) | 1 | 0 | 0 | — | 600× | 600× | — | — | 13・235・1202×・900× | 解 | variable_bound,set_partitioning |
+| supportcase12 | 混合 | 2.3e+06 | 600× (12991) | 0.0016 | 0 | 0 | 8.2 | 600× | 600× | — | — | 199・3368×・9133×・9173× | 解 | aggregations,variable_bound,integer_knapsack |
+| neos-4647030-tutaki | 混合 | 4.0e+06 | 600× (9503) | 0.0001 | 0 | 0 | 9.1 | 600× | 600× | — | — | 22・9120×・9129×・9124× | 解 | set_packing |
+
+## B. 両方解けて、当方 def_t4 が 5 倍以上遅い: 36 問
+
+| 問題 | 型 | 非零 | 当方 4T 秒 (ノード) | 主ギャップ | 双対ギャップ | 根の双対ギャップ | 最初の解 秒 | 当方 1T | cand 4T | HiGHS 手元 秒 | SCIP 手元 | COPT・OPTV・HiGHS(M)・SCIPCO (600 秒相当) | 負け方 | タグ |
+|---|---|---:|---|---:|---:|---:|---:|---|---|---|---|---|---|---|
+| bnatt400 | 0-1 | 2.2e+04 | 263 (34993) | 0 | 0 | 1 | 186.0 | 600× | 330 | 600× (14241) | 142 | 2・71・132・14 | 速さ | precedence,set_covering,invariant_knapsack,binpacking,knapsack |
+| irp | 0-1 | 9.8e+04 | 22 (0) | 0 | 0 | 0 | 2.8 | 19 | 23 | 28 (1) | 16 | 2・10・24・18 | 速さ | set_partitioning |
+| nw04 | 0-1 | 6.4e+05 | 26 (1) | 0 | 0 | 0.0033 | 14.1 | 21 | 26 | — | — | 4・13・34・60 | 速さ | set_partitioning |
+| neos-5052403-cygnet | 0-1 | 4.9e+06 | 156 (0) | 0 | 0 | 0.84 | 11.1 | 390 | 135 | — | — | 29・34・9119×・9287× | 速さ | set_covering,invariant_knapsack |
+| neos-4738912-atrato | 整数 | 2.0e+04 | 107 (41649) | 0 | 0 | 0.0036 | 0.3 | 356 | 586 | 600× (35192) | 600× | 16・187・120・101 | 速さ | decomposition,precedence,variable_bound,set_partitioning,set_packing,knapsack,integer_knapsack |
+| 30n20b8 | 整数 | 1.1e+05 | 106 (3817) | 0 | 0 | 0.54 | 8.9 | 371 | 108 | 600× (2480) | 230 | 2・67・158・46 | 速さ | precedence,set_partitioning |
+| mzzv11 | 整数 | 1.3e+05 | 132 (2665) | 0 | 0 | 0.0079 | 12.4 | 151 | 100 | 149 (6) | 273 | 11・19・130・167 | 速さ | variable_bound,set_partitioning,set_packing,cardinality,invariant_knapsack,knapsack |
+| mzzv42z | 整数 | 1.5e+05 | 52 (181) | 0 | 0 | 0.032 | 11.8 | 64 | 62 | 91 (1) | 175 | 9・10・61・102 | 速さ | precedence,variable_bound,set_partitioning,set_packing,cardinality |
+| neos-662469 | 整数 | 2.0e+05 | 394 (5716) | 0 | 0 | 0 | 2.3 | 600× | 270 | 600× (1381) | 600× | 43・739×・320・743× | 速さ | variable_bound,set_packing,set_covering,binpacking,knapsack,integer_knapsack |
+| nursesched-sprint02 | 整数 | 2.0e+05 | 25 (0) | 0 | 0 | 0 | 7.7 | 33 | 21 | 24 (1) | 34 | 4・8・27・39 | 速さ | set_partitioning,set_packing,cardinality,invariant_knapsack |
+| supportcase33 | 整数 | 2.1e+05 | 95 (19493) | 0 | 0 | 0.19 | 6.9 | 351 | 105 | 143 (1360) | 600× | 10・29・113・71 | 速さ | precedence,variable_bound,set_partitioning,set_packing,cardinality,invariant_knapsack,knapsack,integer_knapsack |
+| ex9 | 整数 | 5.2e+05 | 39 (0) | 0 | 0 | 0 | 38.9 | 42 | 37 | — | — | 4・2・4・32 | 速さ | precedence,set_partitioning,invariant_knapsack |
+| supportcase6 | 整数 | 5.8e+05 | 231 (0) | 0 | 0 | 0.00016 | 58.1 | 238 | 194 | — | — | 33・1034×・9118×・300 | 速さ | set_partitioning,cardinality |
+| fhnw-binpack4-4 | 混合 | 2.3e+03 | 33 (7119) | — | — | — | — | 14 | 32 | 600× (365139) | 12 | 4・2・9120×・16 | 速さ | infeasible,feasibility,precedence,variable_bound,invariant_knapsack |
+| graphdraw-domain | 混合 | 2.6e+03 | 308 (550151) | 0 | 0 | 0.34 | 0.2 | 600× | 241 | 600× (159041) | 600× | 51・163・368・585 | 速さ | variable_bound,set_partitioning,invariant_knapsack |
+| gmu-35-40 | 混合 | 4.8e+03 | 410 (1647896) | 0 | 0 | 0 | 0.1 | 503 | 206 | 600× (166060) | 600× | 34・9999×・263・7263× | 速さ | variable_bound,set_packing |
+| beasleyC3 | 混合 | 5.0e+03 | 21 (3541) | 0 | 0 | 0.008 | 0.2 | 28 | 15 | 31 (378) | 28 | 1・8・15・14 | 速さ | decomposition,aggregations,variable_bound |
+| mc11 | 混合 | 6.1e+03 | 26 (5279) | 0 | 0 | 0.0089 | 0.2 | 84 | 13 | 58 (1451) | 25 | 4・38・43・22 | 速さ | decomposition,variable_bound |
+| pg5_34 | 混合 | 7.7e+03 | 143 (86155) | 0 | 0 | 0.0019 | 0.8 | 600× | 136 | 368 (22259) | 600× | 6・76・266・592 | 速さ | decomposition |
+| app1-1 | 混合 | 1.8e+04 | 49 (1316) | 0 | 0 | 0 | 1.8 | 37 | 10 | 35 (2663) | 8 | 1・1・11・1 | 速さ | precedence,variable_bound,set_covering |
+| traininstance6 | 混合 | 3.3e+04 | 163 (132593) | 0 | 0 | 1 | 3.5 | 600× | 85 | 552 (230994) | 600× | 1・42・152・801× | 速さ | aggregations,precedence,variable_bound,set_partitioning,cardinality,invariant_knapsack |
+| piperout-08 | 混合 | 4.5e+04 | 12 (0) | 0 | 0 | 0 | 12.2 | 14 | 15 | 52 (1) | 46 | 1・9・27・6 | 速さ | aggregations,precedence,variable_bound,set_partitioning,set_packing,set_covering,invariant_knapsack,equation_knapsack,integer_knapsack |
+| piperout-27 | 混合 | 5.5e+04 | 16 (0) | 0 | 0 | 0 | 15.7 | 18 | 16 | 59 (1) | 36 | 1・16・46・19 | 速さ | aggregations,precedence,variable_bound,set_partitioning,set_packing,set_covering,invariant_knapsack,equation_knapsack,integer_knapsack |
+| cbs-cta | 混合 | 6.4e+04 | 56 (0) | 0 | 0 | 0 | 1.8 | 7 | 186 | 90 (1931) | 43 | 2・1・60・5 | 速さ | decomposition,variable_bound |
+| istanbul-no-cutoff | 混合 | 7.1e+04 | 243 (591) | 0 | 0 | 0.24 | 76.6 | 405 | 230 | 600× (1125) | 111 | 10・114・199・71 | 速さ | aggregations,variable_bound,knapsack |
+| dano3_5 | 混合 | 8.0e+04 | 373 (496) | 0 | 0 | 0.001 | 45.0 | 600× | 262 | 467 (88) | 285 | 47・734×・254・204 | 速さ | variable_bound,cardinality |
+| net12 | 混合 | 8.0e+04 | 207 (3031) | 0 | 0 | 0.62 | 8.7 | 600× | 339 | 401 (1197) | 600× | 4・137・104・6 | 速さ | decomposition,precedence,set_packing,cardinality,invariant_knapsack |
+| ns1830653 | 混合 | 1.0e+05 | 188 (36860) | 0 | 0 | 0.49 | 4.2 | 319 | 118 | 273 (12428) | 202 | 15・32・128・62 | 速さ | variable_bound,set_partitioning,set_packing,cardinality,invariant_knapsack,knapsack |
+| fiball | 混合 | 1.0e+05 | 27 (85805) | 0 | 0 | 0 | 0.5 | 53 | 48 | 112 (667) | 600× | 4・1・44・5 | 速さ | decomposition,aggregations,precedence,set_partitioning |
+| unitcal_7 | 混合 | 1.3e+05 | 241 (3285) | 0 | 0 | 0.0021 | 5.4 | 380 | 156 | 186 (766) | 495 | 33・90・90・306 | 速さ | precedence,variable_bound |
+| neos-1171448 | 混合 | 1.3e+05 | 59 (1973) | 0 | 0 | 0 | 5.6 | 26 | 48 | 239 (1) | 12 | 1・1・139・11 | 速さ | variable_bound,invariant_knapsack |
+| rail507 | 混合 | 4.7e+05 | 151 (2510) | 0 | 0 | 0.01 | 4.6 | 419 | 227 | 600× (608) | 222 | 20・39・1305×・194 | 速さ | variable_bound,set_covering,invariant_knapsack |
+| physiciansched6-2 | 混合 | 4.8e+05 | 20 (0) | 0 | 0 | 0.96 | 3.6 | 24 | 19 | 13 (1) | 74 | 2・5・10・60 | 速さ | decomposition,precedence,variable_bound,set_packing,set_covering,invariant_knapsack,binpacking,knapsack |
+| neos-4413714-turia | 混合 | 7.6e+05 | 511 (18962) | 0 | 0 | 0.017 | 23.4 | 600× | 502 | — | — | 20・22・87・234 | 速さ | set_partitioning,binpacking |
+| roi2alpha3n4 | 混合 | 8.8e+05 | 242 (7782) | 0 | 0 | 0.14 | 7.2 | 563 | 236 | — | — | 29・115・381・722× | 速さ | variable_bound,cardinality,binpacking |
+| supportcase7 | 混合 | 2.8e+06 | 271 (3) | 0 | 0 | 0.011 | 8.8 | 219 | 271 | — | — | 6・29・95・98 | 速さ | precedence,variable_bound,invariant_knapsack |
+
+(× は 600 秒 (相当) で解けず。Mittelmann の秒は 7200 秒の結果を F = 0.79 で割った値。COPT・OPTV・HiGHS(M)・SCIPCO の順)
+
+## 型ごとの数 (A + B)
+
+- 0-1: A 16・B 4 (240 問のうち 45)
+- 整数: A 17・B 9 (240 問のうち 44)
+- 混合: A 56・B 23 (240 問のうち 151)
+
+タグ (A+B の数 / 240 問の数、割合の大きい順):
+  integer_knapsack: 14 / 21 (0.67)
+  set_packing: 46 / 73 (0.63)
+  variable_bound: 82 / 133 (0.62)
+  knapsack: 27 / 45 (0.60)
+  cardinality: 37 / 62 (0.60)
+  aggregations: 44 / 75 (0.59)
+  general_linear: 52 / 91 (0.57)
+  infeasible: 4 / 7 (0.57)
+  set_partitioning: 58 / 103 (0.56)
+  equation_knapsack: 5 / 9 (0.56)
+  precedence: 56 / 103 (0.54)
+  invariant_knapsack: 42 / 80 (0.53)
+  mixed_binary: 79 / 151 (0.52)
+  benchmark: 125 / 240 (0.52)
+  benchmark_suitable: 125 / 240 (0.52)
+  set_covering: 26 / 50 (0.52)
+  binpacking: 18 / 36 (0.50)
+  feasibility: 4 / 8 (0.50)
+  decomposition: 31 / 63 (0.49)
+  binary: 22 / 48 (0.46)
+
+A の負け方 (実行可能な問題): {'両方': 57, '下界だけ': 14, '解だけ': 13, 'どちらも 1e-4 以内': 2}

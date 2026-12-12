@@ -1,0 +1,78 @@
+"""LCGSHARE の比べを回す (analysis/candabl_20261202/run.py の写しに、標準エラーの最後の LCGSHARE: の行 (診断 ENOMOTO_MIP_LCGSHARE_DIAG) を
+result.share に残す形を足したもの): python run.py 分担表 結果。止めても同じコマンドで続きから回る。ソルバーは同時に 1 つ。設定は cfg.py。"""
+import json, os, subprocess, sys, tempfile, time
+from pathlib import Path
+D = Path(__file__).resolve().parent
+WT = D.parents[2]
+sys.path.insert(0, str(WT / "scripts"))
+sys.path.insert(0, str(D))
+import run_miplib_benchmark as rb  # noqa: E402
+from cfg import CFGS  # noqa: E402
+SH = Path(sys.argv[1])
+mine = json.loads(SH.read_text())["shards"][0]
+OUT = Path(sys.argv[2])
+import enomoto_solver  # noqa: E402
+_cur = enomoto_solver.__file__
+CUR = "cur-" + subprocess.run(["git", "-C", str(Path(_cur).parent), "rev-parse", "--short", "HEAD"], capture_output=True, text=True).stdout.strip()
+print("版:", _cur, CUR, flush=True)
+done = set()
+if OUT.exists():
+    for l in OUT.read_text().splitlines():
+        if l.strip():
+            r = json.loads(l)
+            if r["result"].get("status") not in ("crash", "fetch_error"):
+                done.add((r["problem"], r["cfg"], r["seed"]))
+def _cpu():
+    try:
+        m = next(l.split(":", 1)[1].strip() for l in open("/proc/cpuinfo") if l.startswith("model name"))
+        g = int(next(l.split()[1] for l in open("/proc/meminfo") if l.startswith("MemTotal:"))) / 2**20
+        return f"{m} / {g:.0f} GB"
+    except Exception:  # noqa: BLE001
+        return "?"
+CPU = _cpu()
+def rss_mb(pid):
+    try:
+        for l in open(f"/proc/{pid}/status"):
+            if l.startswith("VmRSS:"): return int(l.split()[1]) / 1024
+    except OSError:
+        pass
+    return 0.0
+def TH(cfg): return "1" if cfg.endswith("_t1") else "4"
+def run(cfg, seed, mps, tl):
+    env = {key: v for key, v in os.environ.items() if not key.startswith("ENOMOTO_")}
+    env.update(CFGS[cfg]); env["ENOMOTO_MIP_THREADS"] = TH(cfg); env["ENOMOTO_T_MIP_SEED"] = str(seed)
+    env["ENOMOTO_MIP_TRACE_INC"] = "1"
+    t0 = time.time(); peak = 0.0; killed = False
+    with tempfile.TemporaryFile("w+") as ef:
+        pr = subprocess.Popen([sys.executable, str(WT / "scripts/run_miplib_benchmark.py"), "--worker-ours", str(mps), "--time-limit", str(tl), "--threads", TH(cfg)],
+                              cwd=WT, env=env, stdout=subprocess.PIPE, stderr=ef, text=True)
+        while pr.poll() is None:
+            peak = max(peak, rss_mb(pr.pid)); time.sleep(0.5)
+            if time.time() - t0 > tl + 300: pr.kill(); killed = True; break
+        out, _ = pr.communicate()
+        ef.seek(0)
+        lines = ef.readlines()
+        tr = [[float(t), float(z)] for _, t, z in (l.split() for l in lines if l.startswith("MIP-INC ") and len(l.split()) == 3)]
+        sh = [l.split() for l in lines if l.startswith("LCGSHARE: ")]
+        share = {sh[-1][k]: float(sh[-1][k + 1]) for k in range(1, len(sh[-1]) - 1, 2)} if sh else None
+    try: res = json.loads([l for l in out.splitlines() if l.startswith("{")][-1])
+    except Exception: res = {"status": "killed" if killed else "crash", "returncode": pr.returncode}  # noqa: BLE001
+    obj = res.get("objective")
+    if tr and isinstance(obj, (int, float)) and abs(obj + tr[-1][1]) < abs(obj - tr[-1][1]):
+        tr = [[t, -z] for t, z in tr]
+    res["trace"] = tr
+    res["share"] = share
+    return res, round(peak), round(time.time() - t0, 1)
+for p, cfg, seed, tl in mine:
+    if (p, cfg, seed) in done: continue
+    for attempt in range(5):
+        try: mps = rb.fetch(p, WT / ".miplib_cache"); break
+        except Exception as e: err = e; time.sleep(30)  # noqa: BLE001
+    else:
+        with open(OUT, "a") as f: f.write(json.dumps({"problem": p, "cfg": cfg, "seed": seed, "tl": tl, "result": {"status": "fetch_error", "error": str(err)[:200]}}) + "\n")
+        continue
+    res, peak, wall = run(cfg, seed, mps, tl)
+    with open(OUT, "a") as f:
+        f.write(json.dumps({"problem": p, "cfg": cfg, "seed": seed, "tl": tl, "result": res, "max_rss_mb": peak, "wall": wall,
+                            "nproc": os.cpu_count(), "cpu": CPU, "ver": CUR, "at": time.strftime("%m-%d %H:%M:%S")}) + "\n")
+    print(p, cfg, seed, res.get("status"), res.get("time"), res.get("nodes"), peak, flush=True)

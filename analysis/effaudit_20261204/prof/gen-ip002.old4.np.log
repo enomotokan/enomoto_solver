@@ -1,0 +1,57 @@
+HNFPRE: round 0 eq 0 int_eq 0 rat_skip 0 comps 1 done 1 gave_up 0 cols 42 rank 1 fixes 0 congs 0 (gen 0, tighten 0, max_mod 0) infeasible false (0.000s) gave_up_why 0/0/0
+HNFPRE: round 0 tightened 0 columns
+MIP: ROWDOM: 0 dominated sides of 24 rows (0 rows dropped, 0 ranged rows lose one side), 347 pairs compared (0.000s)
+MIP: MEMCAP: tid 0 limit 12642 MB peak rss 143 MB level-reads 0/0/0 first-at 0.0/0.0/0.0 s; strips 0 local dse 0 basis 0 pool dse 0 basis 0 siblu 0
+MIP: MEMCAP: tid 2 limit 12642 MB peak rss 143 MB level-reads 0/0/0 first-at 0.0/0.0/0.0 s; strips 0 local dse 0 basis 0 pool dse 0 basis 0 siblu 0
+MIP: MEMCAP: tid 1 limit 12642 MB peak rss 143 MB level-reads 0/0/0 first-at 0.0/0.0/0.0 s; strips 0 local dse 0 basis 0 pool dse 0 basis 0 siblu 0
+MIP: MEMCAP: tid 3 limit 12642 MB peak rss 143 MB level-reads 0/0/0 first-at 0.0/0.0/0.0 s; strips 0 local dse 0 basis 0 pool dse 0 basis 0 siblu 0
+MIP: RCSTRONG: knapsack row (all threads, cumulative): calls 926894, pruned 0, tightened 452, built 28 (mean length 12.1)
+NODEPROF time m_prop             2970.4 ms     134044
+NODEPROF time m_pobj              118.3 ms     134044
+NODEPROF time p_enter             307.6 ms     220590
+NODEPROF time m_pdual              23.4 ms     134044
+NODEPROF time m_plit             3656.6 ms     134044
+NODEPROF time m_proof            1092.1 ms     134044
+NODEPROF time m_sync              119.9 ms      85122
+NODEPROF time nl_start            151.1 ms      86133
+NODEPROF time nl_pre               55.0 ms      86133
+NODEPROF time nl_post            6208.2 ms      86133
+NODEPROF time m_lpstat             40.2 ms      83258
+NODEPROF time m_frac              138.1 ms      73592
+NODEPROF time r_pre                15.8 ms      73592
+NODEPROF time r_basis              58.3 ms      73592
+NODEPROF time r_d                  71.0 ms      73592
+NODEPROF time m_redcost            34.9 ms      72829
+NODEPROF time m_round             435.3 ms      72271
+NODEPROF time m_heur             2312.0 ms      72271
+NODEPROF time m_dive               34.0 ms      72829
+NODEPROF time m_pool              257.2 ms      72578
+NODEPROF time m_sb                549.4 ms      72578
+NODEPROF time m_endlp             574.7 ms      85121
+NODEPROF time m_child             770.9 ms      72572
+NODEPROF time m_pop              5434.9 ms     134043
+NODEPROF time r_fix               116.7 ms      59281
+NODEPROF time r_prop              447.3 ms      59273
+NODEPROF time r_sync               17.7 ms      59273
+NODEPROF time p_refresh           150.7 ms     220500
+NODEPROF time p_delta            1075.6 ms     220500
+NODEPROF time p_scan            31841.4 ms     220500
+NODEPROF time p_rowprop           609.3 ms      82753
+NODEPROF time p_other              24.8 ms      46565
+NODEPROF time p_conflict           81.4 ms      46565
+NODEPROF count lp_rebuild            455         456205
+NODEPROF count dom_undo            67275       11389814
+NODEPROF count dom_undo_nnz        67275      257000412
+NODEPROF count cl_lits             87843       95718443
+NODEPROF count cl_chg              87843        5926049
+NODEPROF count cl_chk             172762       23536645
+NODEPROF count cl_live_lits       172762     1418938267
+NODEPROF count pf_scan            220500       94491558
+NODEPROF count pf_zero            220500              0
+NODEPROF count pf_pool            220500      187551129
+NODEPROF count pf_pass            220500         560672
+NODEPROF count pf_exam            220500      185478065
+NODEPROF count pf_loop            220500      159197786
+NODEPROF count pf_coef            220500     4386050755
+NODEPROF count pf_try             220500        2925341
+RESULT {"status": "time_limit", "objective": -4783.7333916, "nodes": 561042, "lp_iterations": 2057717, "wall": 60.00533539099979}

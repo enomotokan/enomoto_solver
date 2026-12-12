@@ -21,6 +21,8 @@ pub trait MipLp: Clone + Send {
     fn set_col_bounds(&mut self, j: usize, lo: f64, up: f64);
     /// 行の境界をまとめて変える (試作 `ENOMOTO_MIP_CLQ_LAZY`: 両側とも無限にした行は双対・tableau の重みが 0 になる)
     fn set_row_bounds_many(&mut self, ch: &[(usize, f64, f64)]);
+    /// 行の係数と境界をその場で差し替える (試作 `ENOMOTO_MIP_GCUTTIGHT`、[`TwoStageLp::replace_rows`])。行の番号・基底はそのまま
+    fn replace_rows(&mut self, ch: &[(usize, Vec<(usize, f64)>, f64, f64)]);
     fn set_costs(&mut self, c: &[f64]);
     fn costs(&self) -> Vec<f64>;
     fn add_rows(&mut self, rows: &[(Vec<(usize, f64)>, f64, f64)]);
@@ -77,6 +79,10 @@ pub trait MipLp: Clone + Send {
     }
     /// 同: 今の基底の出発の点の性質 ([`TwoStageLp::basis_start_info`])。特異・対応しない実装は `None`。
     fn basis_start_info(&self, _col: &[VarStatus]) -> Option<(usize, f64)> {
+        None
+    }
+    /// 同: 渡した基底を今の境界で置いたときの出発の点の性質 ([`TwoStageLp::basis_start_info_of`])。LP の状態は変えない。
+    fn basis_start_info_of(&self, _b: &Basis) -> Option<(usize, f64)> {
         None
     }
     /// 試作 `ENOMOTO_MIP_ROOTLP3`: 次の求解が warm start する基底 (行の数の大きさ) を持つか。対応しない実装は偽。
@@ -194,6 +200,7 @@ macro_rules! forward_impl {
             fn row_ref(&self, i: usize) -> &[(usize, f64)] { <$t>::row_ref(self, i) }
             fn set_col_bounds(&mut self, j: usize, lo: f64, up: f64) { <$t>::set_col_bounds(self, j, lo, up) }
             fn set_row_bounds_many(&mut self, ch: &[(usize, f64, f64)]) { <$t>::set_row_bounds_many(self, ch) }
+            fn replace_rows(&mut self, ch: &[(usize, Vec<(usize, f64)>, f64, f64)]) { <$t>::replace_rows(self, ch) }
             fn set_costs(&mut self, c: &[f64]) { <$t>::set_costs(self, c) }
             fn costs(&self) -> Vec<f64> { <$t>::costs(self) }
             fn add_rows(&mut self, rows: &[(Vec<(usize, f64)>, f64, f64)]) { <$t>::add_rows(self, rows) }
@@ -262,6 +269,9 @@ forward_impl!(
     },
     fn basis_start_info(&self, col: &[VarStatus]) -> Option<(usize, f64)> {
         TwoStageLp::basis_start_info(self, col)
+    },
+    fn basis_start_info_of(&self, b: &Basis) -> Option<(usize, f64)> {
+        TwoStageLp::basis_start_info_of(self, b)
     },
     fn has_warm_basis(&self) -> bool {
         TwoStageLp::has_warm_basis(self)

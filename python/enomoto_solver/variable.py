@@ -66,6 +66,12 @@ class Variable(Function):
         """``x -= other``: 変数は書き換えず、新しい Function を返す。"""
         return self - other
 
+    def __invert__(self):
+        """否定の文字 ``~x`` (論理の制約 ``Model.add_or`` などで、``x`` が 0 のとき真)。0-1 変数でなければ ValueError。"""
+        from .logic import Literal
+
+        return Literal(self, True)
+
     @property
     def value(self) -> float:
         """直近の ``Model.solve()`` でこの変数に割り当てられた値。

@@ -28,7 +28,8 @@
 //!
 //! 半連続 (`SC`)・半整数 (`SI`)・二次の項 (`QUADOBJ` など)・`SOS` は扱えないので、
 //! 見つけたらエラーにする。`ROWS` の節が無いファイル (空・注釈だけ・`NAME` だけなど) もエラーにする
-//! (変数 0 個の問題として黙って読まない)。
+//! (変数 0 個の問題として黙って読まない)。`ENDATA` の無いファイルも途中で切れたものとしてエラーにする
+//! (切れた後の節が無い別の問題として黙って読まない。analysis/sq47wrong_20261202)。
 
 use std::collections::HashMap;
 
@@ -332,10 +333,26 @@ fn parse_mps_with(text: &str, fixed: bool) -> Result<MpsData, String> {
         }
     }
 
-    // 読めるデータが無いファイル (空・注釈だけ・NAME だけなど) はエラーにする。`ENDATA` が無いだけのファイルは
-    // ここまでに ROWS と中身を読めているので、今までどおり読める
+    // 読めるデータが無いファイル (空・注釈だけ・NAME だけなど) はエラーにする
     if !saw_rows || (objective_name.is_none() && d.row_names.is_empty() && d.col_names.is_empty()) {
         return Err("no MPS data found (the file is empty or has no ROWS section)".to_string());
+    }
+    // `ENDATA` が無いファイルもエラーにする (analysis/sq47wrong_20261202): 途中で切れたファイル (取得・展開の中断) を黙って読むと、
+    // 切れた後の節 (RHS・BOUNDS など) が無い別の問題になる。square47 は RHS が落ちて右辺が全部 0 になり、x = 0 で「最適値 0」を返した
+    // 切れた所が分かるよう、最後の節と行の数も出す (RHS・BOUNDS の無い正しい問題もあるので、節の欠けそのものは誤りにしない)
+    if sec != Section::End {
+        let last = match sec {
+            Section::None => "none",
+            Section::Name => "NAME",
+            Section::ObjSense => "OBJSENSE",
+            Section::Rows => "ROWS",
+            Section::Columns => "COLUMNS",
+            Section::Rhs => "RHS",
+            Section::Ranges => "RANGES",
+            Section::Bounds => "BOUNDS",
+            Section::End => "ENDATA",
+        };
+        return Err(format!("no ENDATA line: the file may be truncated (it ends in the {last} section after {} lines)", text.lines().count()));
     }
     // MARKER の整数列で BOUNDS に何も書かれなかったものは二値
     for j in 0..d.col_names.len() {
@@ -534,8 +551,14 @@ ENDATA
             let e = parse_mps(t).unwrap_err();
             assert!(e.contains("no MPS data found"), "{t:?} -> {e}");
         }
-        // `ENDATA` が無いだけのファイルは今までどおり読める
-        let d = parse_mps("NAME x\nROWS\n N obj\n L c\nCOLUMNS\n a obj 1 c 1\nRHS\n rhs c 2\n").unwrap();
+        // `ENDATA` の無いファイルは途中で切れたものとしてエラー (analysis/sq47wrong_20261202)。ENDATA があれば読める
+        let t = "NAME x\nROWS\n N obj\n L c\nCOLUMNS\n a obj 1 c 1\nRHS\n rhs c 2\n";
+        let e = parse_mps(t).unwrap_err();
+        assert!(e.contains("no ENDATA"), "{e}");
+        // RHS の前で切れたもの (square47 の形: 右辺が全部 0 の別の問題として読んでいた)
+        let e = parse_mps("NAME x\nROWS\n N obj\n E c\nCOLUMNS\n a obj 1 c 1\n").unwrap_err();
+        assert!(e.contains("no ENDATA") && e.contains("ends in the COLUMNS section after 6 lines"), "{e}");
+        let d = parse_mps(&format!("{t}ENDATA\n")).unwrap();
         assert_eq!((d.row_names.clone(), d.col_names.clone()), (vec!["c".to_string()], vec!["a".to_string()]));
     }
 

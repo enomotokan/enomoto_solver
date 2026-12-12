@@ -1,7 +1,7 @@
 """試作 ENOMOTO_MIP_INTSING を狙った fuzz: 等式 1 本にだけ現れる整数列 y_k (係数 ±1) を持つ小さな MIP を作り、HiGHS と最適値・状態を突き合わせる。
 y_k = b_k ± Σ a x (x は 0-1 か小さな整数、a は小さな整数)、y_k の境界・費用はいろいろ。ほかに x の乱数の行。
 使い方: ENOMOTO_MIP_INTSING=1 ENOMOTO_MIP_REL_GAP=1e-9 python fuzz_intsing.py 問題数 [開始 seed]"""
-import random, sys, time
+import os, random, sys, time
 from pathlib import Path
 import highspy
 from enomoto_solver import Model
@@ -25,7 +25,7 @@ def ours(lp):
         else:
             if l>-inf: M.add_constraint(e>=l)
             if u<inf: M.add_constraint(e<=u)
-    s=M.solve(mip_rel_gap=1e-9)
+    s=M.solve(mip_rel_gap=1e-9, threads=int(os.environ.get("ENOMOTO_MIP_THREADS", "0") or 0) or None)
     return s.status, s.objective, [x.value for x in xs] if s.status=="optimal" else None
 inf = float("inf")
 def gen(seed):

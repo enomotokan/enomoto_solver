@@ -53,6 +53,63 @@ thread_local! {
     static VWORK: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
+/// 診断 `ENOMOTO_MIP_SYMPROF` (analysis/symprof_20261206、振る舞いは変えない): 検出の秒を部分ごとに数える。
+/// 秒の番号: 0 最初の細分化、1 準備 (色の組・行のハッシュの多重集合)、2 疎な探り (`SYMPRE` の probe) の全体、3 探索・探りの中の細分化 (`refine_inc`)、
+/// 4 探索・探りの中の色ごとの列の表、5 確かめ (`verify`)、6 近道の置換 (`shortcut_perm`)、7 深い探索 (`search`) の全体、8 色の写し (`to_vec`)。
+/// 回数の番号: 0 深い探索の試し、1 `refine_inc` の呼び、2 確かめの呼び、3 探索の段 (個別化)、4 探りの試し
+pub(crate) fn symprof() -> bool {
+    env_str!("ENOMOTO_MIP_SYMPROF").is_some()
+}
+
+thread_local! {
+    static SYMPROF_T: std::cell::RefCell<[f64; 9]> = const { std::cell::RefCell::new([0.0; 9]) };
+    static SYMPROF_N: std::cell::RefCell<[u64; 5]> = const { std::cell::RefCell::new([0; 5]) };
+    /// `add_symmetry_rows` の区切り (名前、始めからの秒)
+    static SYMPROF_MARKS: std::cell::RefCell<Vec<(&'static str, f64)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// [`symprof`] の秒を足す (`t` からの経過)
+pub(crate) fn prof_t(k: usize, t: Option<std::time::Instant>) {
+    if let Some(t) = t {
+        let e = t.elapsed().as_secs_f64();
+        SYMPROF_T.with(|a| a.borrow_mut()[k] += e);
+    }
+}
+
+/// [`symprof`] の回数を足す
+pub(crate) fn prof_n(k: usize, v: u64) {
+    if symprof() {
+        SYMPROF_N.with(|a| a.borrow_mut()[k] += v);
+    }
+}
+
+/// [`symprof`] なら今の時刻
+pub(crate) fn prof_now() -> Option<std::time::Instant> {
+    symprof().then(std::time::Instant::now)
+}
+
+/// [`symprof`] の区切りを置く
+pub(crate) fn prof_mark(name: &'static str, secs: f64) {
+    if symprof() {
+        SYMPROF_MARKS.with(|m| m.borrow_mut().push((name, secs)));
+    }
+}
+
+/// [`symprof`] の数えを出して空にする
+pub(crate) fn prof_dump(tag: &str, total: f64) {
+    if !symprof() {
+        return;
+    }
+    let t = SYMPROF_T.with(|a| std::mem::take(&mut *a.borrow_mut()));
+    let n = SYMPROF_N.with(|a| std::mem::take(&mut *a.borrow_mut()));
+    let marks = SYMPROF_MARKS.with(|m| std::mem::take(&mut *m.borrow_mut()));
+    let ms: Vec<String> = marks.iter().map(|(k, v)| format!("{k} {v:.3}")).collect();
+    eprintln!(
+        "MIP: SYMPROF {tag}: total {total:.3}s; marks [{}]; detect: refine0 {:.3} setup {:.3} probe {:.3} search {:.3} | inside: refine_inc {:.3} groups {:.3} verify {:.3} shortcut {:.3} copies {:.3} | counts: tries {} refine_inc {} verify {} levels {} probes {}",
+        ms.join(", "), t[0], t[1], t[2], t[7], t[3], t[4], t[5], t[6], t[8], n[0], n[1], n[2], n[3], n[4]
+    );
+}
+
 /// [`LWORK`] の値。
 pub fn log_work() -> u64 {
     LWORK.with(|c| c.get())
@@ -130,6 +187,8 @@ fn refine(p: &MipProblem, col: &mut [u64], row: &mut [u64], max_iter: usize) {
 /// 使うので、同型な組では対応する結果になる (見つけた置換は呼び出し側が [`verify`] で確かめる)
 pub(super) fn refine_inc(p: &MipProblem, col: &mut [u64], row: &mut [u64], seeds: &[usize], max_iter: usize) {
     let tr = std::time::Instant::now();
+    let tp = prof_now();
+    prof_n(1, 1);
     let mut cnt: std::collections::HashMap<u64, u32> = std::collections::HashMap::with_capacity(p.n + p.m);
     for &c in col.iter().chain(row.iter()) {
         *cnt.entry(c).or_insert(0) += 1;
@@ -213,6 +272,275 @@ pub(super) fn refine_inc(p: &MipProblem, col: &mut [u64], row: &mut [u64], seeds
         c.set((a + capped as u64, b + 1));
     });
     RTIME.with(|c| c.set(c.get() + tr.elapsed().as_secs_f64()));
+    prof_t(3, tp);
+}
+
+/// `ENOMOTO_MIP_SYMFAST` の `r` (既定、`=0` で前の形。analysis/symprof_20261206): 検出の最初の細分化を、分割の細分化
+/// (bliss・Traces と同じ、割り手のセルの待ち行列と Hopcroft の「小さい側」) で行う。
+/// - 頂点は列 0..n と行 n..n+m。初めのセルは今の色 (列と行は別のセル)。
+/// - 待ち行列から割り手のセル S を取り、S の頂点の隣 u ごとに「S への辺の係数の多重集合」のハッシュ (係数のハッシュの和) を数え、
+///   触れたセルを値で割る (触れていない頂点は値 0 の組)。割れたセルは、待ち行列に入っていれば全部の断片を、入っていなければ
+///   最大の断片を除いて待ち行列に入れる (除いた断片への多重集合は、元のセルへの多重集合から他の断片の分を引いたもので決まる)。
+/// - 待ち行列が空になったら、どのセルも全部のセルについて割れない (安定)。これは [`refine`] の不動点 (隣の色と係数の多重集合で
+///   割れなくなる、初めの色の最も粗い細分) と同じ分割。色の値はセルの番号から作り直す (値は前と違う)。
+///
+/// [`refine`] は不動点まで毎回全部の行と列を塗り直すので、区別が 1 回に 1 段しか伝わらない問題 (chromaticindex1024-7 で約 2000 回・12 秒)
+/// で回数が大きさに比例して増える。こちらは全体で非零 × log の手間
+fn refine_pt(p: &MipProblem, col: &mut [u64], row: &mut [u64]) {
+    let tr = std::time::Instant::now();
+    let mut pt = Part::from_colors(p, col, row);
+    let mut sc = PartScratch::new(p.n + p.m);
+    let all: Vec<usize> = (0..pt.start.len()).collect();
+    let work = pt.refine(p, &mut sc, all, true);
+    pt.write_colors(col, row);
+    add_work(work + p.n + p.m);
+    LWORK.with(|c| c.set(c.get() + (work + p.n + p.m) as u64));
+    REFINE_CAPPED.with(|c| {
+        let (a, b) = c.get();
+        c.set((a, b + 1));
+    });
+    RTIME.with(|c| c.set(c.get() + tr.elapsed().as_secs_f64()));
+}
+
+/// 頂点 (列 0..n、行 n..n+m) の分割 (bliss・Traces と同じ持ち方): セルごとに `elem` の中の続いた区間 (`start`・`len`) を持ち、
+/// 頂点の位置 `pos` とセルの番号 `cell` を持つ。セルの番号は構造だけで決まる順に振るので ([`Part::refine`])、同じ形の 2 つの分割
+/// (探索の A と B) では対応するセルが同じ番号になる。`inq` はセルが割り手の待ち行列にあるか (安定なら全部 `false`)
+#[derive(Clone)]
+pub(super) struct Part {
+    elem: Vec<usize>,
+    pos: Vec<usize>,
+    cell: Vec<usize>,
+    start: Vec<usize>,
+    len: Vec<usize>,
+    inq: Vec<bool>,
+    n: usize,
+}
+
+/// [`Part::refine`] の作業用の配列 (呼び出しの間で使い回す。`acc` は使い終わりに 0 に戻す)
+pub(super) struct PartScratch {
+    acc: Vec<u64>,
+    touched: Vec<usize>,
+}
+
+impl PartScratch {
+    pub(super) fn new(nv: usize) -> Self {
+        PartScratch { acc: vec![0; nv], touched: Vec::new() }
+    }
+}
+
+impl Part {
+    /// 色 (列 `col`、行 `row`) から分割を作る。セルは (列か行か, 色) の順、セルの中は頂点の番号の順
+    pub(super) fn from_colors(p: &MipProblem, col: &[u64], row: &[u64]) -> Part {
+        let (n, m) = (p.n, p.m);
+        let nv = n + m;
+        let key0 = |v: usize| if v < n { (0u8, col[v]) } else { (1u8, row[v - n]) };
+        let mut elem: Vec<usize> = (0..nv).collect();
+        elem.sort_unstable_by_key(|&v| (key0(v), v));
+        let mut pos = vec![0usize; nv];
+        let mut cell = vec![0usize; nv];
+        let mut start: Vec<usize> = Vec::new();
+        let mut len: Vec<usize> = Vec::new();
+        for (k, &v) in elem.iter().enumerate() {
+            pos[v] = k;
+            if k == 0 || key0(elem[k - 1]) != key0(v) {
+                start.push(k);
+                len.push(0);
+            }
+            let c = start.len() - 1;
+            cell[v] = c;
+            len[c] += 1;
+        }
+        let inq = vec![false; start.len()];
+        Part { elem, pos, cell, start, len, inq, n }
+    }
+
+    /// セルの数
+    pub(super) fn num_cells(&self) -> usize {
+        self.start.len()
+    }
+
+    /// 色を書き戻す (セルの番号から、一対一の混ぜ方 fmix64 で)。セルの番号は列と行を通して重ならないので、違うセルは必ず違う値になる。
+    /// [`mix`] (splitmix64 の形) で種と番号を混ぜると、種が数ビットだけ違う列と行の値が重なり ((a<<6) などの線形の部分)、
+    /// 後の [`refine_inc`] が列と行の色を同じ色として数えて、細分化が変わった (chromaticindex512-7 の探りで色の数 39911 -> 39135)
+    pub(super) fn write_colors(&self, col: &mut [u64], row: &mut [u64]) {
+        let fmix = |x: u64| {
+            let mut z = x ^ 0x5EED_C0C0_5A17_0001;
+            z = (z ^ (z >> 33)).wrapping_mul(0xFF51_AFD7_ED55_8CCD);
+            z = (z ^ (z >> 33)).wrapping_mul(0xC4CE_B9FE_1A85_EC53);
+            z ^ (z >> 33)
+        };
+        for (j, c) in col.iter_mut().enumerate() {
+            *c = fmix(self.cell[j] as u64);
+        }
+        for (i, r) in row.iter_mut().enumerate() {
+            *r = fmix(self.cell[self.n + i] as u64);
+        }
+    }
+
+    /// 割り手の待ち行列 `queue` (順に処理する) から安定になるまで細分化する。戻り値は読んだ隣の数 (手間)。`stop` なら 1024 回ごとに
+    /// 前処理の止めの合図を見る。
+    /// - 割り手のセル S を取り、S の頂点の隣 u ごとに「S への辺の係数の多重集合」のハッシュ (係数のハッシュの和) を数え、
+    ///   触れたセルを値で割る (触れていない頂点は値 0 の組)。割れたセルは、待ち行列に入っていれば全部の断片を、入っていなければ
+    ///   最大の断片を除いて待ち行列に入れる (除いた断片への多重集合は、元のセルへの多重集合から他の断片の分を引いたもので決まる)。
+    /// - 断片の順は (触れていない組、値の小さい順) で、新しいセルの番号はその順に振る。最大の断片が同じ大きさで並ぶときは前の断片。
+    ///   どれも頂点の番号によらないので、セルの番号は構造だけで決まる。
+    /// - 待ち行列が空になったら、どのセルも全部のセルについて割れない (安定)。これは [`refine`] の不動点 (隣の色と係数の多重集合で
+    ///   割れなくなる、初めの色の最も粗い細分) と同じ分割。
+    pub(super) fn refine(&mut self, p: &MipProblem, sc: &mut PartScratch, queue: Vec<usize>, stop: bool) -> usize {
+        let n = self.n;
+        let mut queue: std::collections::VecDeque<usize> = queue.into();
+        for &c in &queue {
+            self.inq[c] = true;
+        }
+        let (acc, touched) = (&mut sc.acc, &mut sc.touched);
+        let (elem, pos, cell, start, len, inq) = (&mut self.elem, &mut self.pos, &mut self.cell, &mut self.start, &mut self.len, &mut self.inq);
+        let mut work = 0usize;
+        let mut steps = 0usize;
+        let wh = |a: f64| mix(0x5EED_5717_0000_0001, fbits(a)) | 1;
+        while let Some(scl) = queue.pop_front() {
+            inq[scl] = false;
+            steps += 1;
+            if stop && steps & 1023 == 0 && super::presolve_stop() {
+                break;
+            }
+            // 割り手の頂点の隣に、辺の係数のハッシュを足す (割り手を読み終えてから割る。割る間に割り手のセルの並びが変わるため)
+            let (s0, sl) = (start[scl], len[scl]);
+            for k in s0..s0 + sl {
+                let v = elem[k];
+                let adj: &[(usize, f64)] = if v < n { &p.cols[v] } else { &p.rows[v - n] };
+                work += adj.len();
+                for &(w, a) in adj {
+                    let u = if v < n { n + w } else { w };
+                    if acc[u] == 0 {
+                        touched.push(u);
+                    }
+                    acc[u] = acc[u].wrapping_add(wh(a));
+                    if acc[u] == 0 {
+                        // 和がちょうど 0 になったときは値を変えて「触れた」を保つ (多重集合のハッシュの衝突の扱い)
+                        acc[u] = 1;
+                    }
+                }
+            }
+            // 触れたセルを値で割る。触れた頂点だけを (セル、値、番号) で並べ、セルの後ろに寄せる (触れていない頂点は前に残り、値 0 の断片)。
+            // セル全体を並べ替えると、大きなセルに少しだけ触れる回が続く問題で手間が 2 乗になる (neos-873061)
+            touched.sort_unstable_by_key(|&u| (cell[u], acc[u], u));
+            let mut t = 0;
+            while t < touched.len() {
+                let c = cell[touched[t]];
+                let mut te = t + 1;
+                while te < touched.len() && cell[touched[te]] == c {
+                    te += 1;
+                }
+                let (c0, cl) = (start[c], len[c]);
+                let nt = te - t;
+                if nt == cl && acc[touched[t]] == acc[touched[te - 1]] {
+                    // 全部触れて同じ値: 割れない
+                    t = te;
+                    continue;
+                }
+                // 触れた頂点を並べた順にセルの後ろへ
+                let base = c0 + cl - nt;
+                for (k, &v) in touched[t..te].iter().enumerate() {
+                    let (pv, pt) = (pos[v], base + k);
+                    let w = elem[pt];
+                    elem.swap(pv, pt);
+                    pos[w] = pv;
+                    pos[v] = pt;
+                }
+                // 断片: 触れていない頂点 (あれば) と、触れた頂点の同じ値の続き
+                let mut frags: Vec<(usize, usize)> = Vec::new();
+                if nt < cl {
+                    frags.push((0, cl - nt));
+                }
+                let mut k = t;
+                while k < te {
+                    let mut e = k + 1;
+                    while e < te && acc[touched[e]] == acc[touched[k]] {
+                        e += 1;
+                    }
+                    frags.push((cl - nt + (k - t), e - k));
+                    k = e;
+                }
+                // 最初の断片は元のセルの番号を継ぐ。ほかは新しいセル
+                let largest = frags.iter().enumerate().max_by_key(|&(i, &(_, l))| (l, std::cmp::Reverse(i))).map(|(i, _)| i).unwrap();
+                let was_in = inq[c];
+                for (i, &(fs, fl)) in frags.iter().enumerate() {
+                    let id = if i == 0 {
+                        len[c] = fl;
+                        c
+                    } else {
+                        start.push(c0 + fs);
+                        len.push(fl);
+                        inq.push(false);
+                        let id = start.len() - 1;
+                        for k in c0 + fs..c0 + fs + fl {
+                            cell[elem[k]] = id;
+                        }
+                        id
+                    };
+                    if (was_in || i != largest) && !inq[id] {
+                        inq[id] = true;
+                        queue.push_back(id);
+                    }
+                }
+                t = te;
+            }
+            for &u in touched.iter() {
+                acc[u] = 0;
+            }
+            touched.clear();
+        }
+        // 止めの合図で抜けたときは、残りの印を外す
+        for c in queue {
+            inq[c] = false;
+        }
+        work
+    }
+
+    /// 頂点 `v` を個別化する: 今のセルから 1 つだけの新しいセルに分け (新しいセルの番号は次の番号)、そのセルを割り手にする
+    /// (元のセルは安定だったので、小さい側の {v} だけでよい)。元から 1 つだけのセルなら何もせず `None`
+    pub(super) fn individualize(&mut self, v: usize) -> Option<usize> {
+        let c = self.cell[v];
+        let (c0, cl) = (self.start[c], self.len[c]);
+        if cl <= 1 {
+            return None;
+        }
+        // v をセルの最後へ
+        let (pv, last) = (self.pos[v], c0 + cl - 1);
+        let w = self.elem[last];
+        self.elem.swap(pv, last);
+        self.pos[w] = pv;
+        self.pos[v] = last;
+        self.len[c] = cl - 1;
+        self.start.push(last);
+        self.len.push(1);
+        self.inq.push(false);
+        let id = self.start.len() - 1;
+        self.cell[v] = id;
+        Some(id)
+    }
+
+    /// セル `c` の頂点
+    pub(super) fn cell_elems(&self, c: usize) -> &[usize] {
+        &self.elem[self.start[c]..self.start[c] + self.len[c]]
+    }
+
+    /// 列 `j` のセル
+    pub(super) fn cell_of(&self, j: usize) -> usize {
+        self.cell[j]
+    }
+
+    /// セルの大きさ
+    pub(super) fn cell_len(&self, c: usize) -> usize {
+        self.len[c]
+    }
+}
+
+/// `ENOMOTO_MIP_SYMFAST` (既定 `rp`、`=r` で `p` を外す、`=0`・`off` で前の形): 対称性の検出の速さの直し (analysis/symprof_20261206)。
+/// `r`: 最初の細分化を分割の細分化の形に ([`refine_pt`])。
+/// `p` (既定、P の 58 問で中立): 探り (`sympre::probe`) と深い探索 ([`search_part`]) の個別化と細分化も分割の構造の上で行い、段ごとの色の表を作り直さない
+pub(crate) fn symfast(c: char) -> bool {
+    env_def!("ENOMOTO_MIP_SYMFAST", "rp").is_some_and(|v| v.contains(c))
 }
 
 /// [`refine_inc`] の 1 段: 塗り直した要素 `idx` (新しい値 `new`) のうち、分割を変えるものだけを返す。元の色のクラスの要素が全て
@@ -243,6 +571,10 @@ fn refine_body(p: &MipProblem, col: &mut [u64], row: &mut [u64], max_iter: usize
     let unit = refine_unit(p);
     let tr = std::time::Instant::now();
     for _ in 0..max_iter {
+        // 前処理の期限・止めの合図を細分化の 1 回ごとに見る (止めたら呼び手が「対称性なし」とする。analysis/hybrid_20261202 34 節)
+        if super::presolve_stop() {
+            break;
+        }
         add_work(2 * p.nnz + p.m + p.n);
         LWORK.with(|c| c.set(c.get() + unit as u64));
         let mut new_row = vec![0u64; p.m];
@@ -285,11 +617,110 @@ pub(crate) fn verify_perm(p: &MipProblem, perm: &[usize], row_counts: &std::coll
     verify(p, perm, row_counts)
 }
 
-/// 置換 `perm` が問題の対称性か確かめる。
+/// 置換 `perm` が問題の対称性か確かめる。`row_counts` は `p` の全部の行の [`row_hash`] の多重集合 (呼び手はみなそう作る)。
+/// `ENOMOTO_MIP_EFFFIX` の `v`: 置換が動かす列と、その列に触れる行だけで同じ判定をする ([`verify_moved`])。手間の数えは前と同じ名目の量
 fn verify(p: &MipProblem, perm: &[usize], row_counts: &std::collections::HashMap<u64, i64>) -> bool {
+    let tp = prof_now();
+    prof_n(2, 1);
+    let r = verify_body(p, perm, row_counts);
+    prof_t(5, tp);
+    r
+}
+
+fn verify_body(p: &MipProblem, perm: &[usize], row_counts: &std::collections::HashMap<u64, i64>) -> bool {
     add_work(p.nnz + p.m + p.n);
     VWORK.with(|c| c.set(c.get() + (p.nnz + p.m + p.n) as u64));
     LWORK.with(|c| c.set(c.get() + (p.nnz + p.m + p.n) as u64));
+    if super::efffix('v') && p.cols.len() == p.n {
+        let r = verify_moved(p, perm);
+        if super::efffix_check() {
+            let o = verify_all(p, perm, row_counts);
+            super::efffix_report('v', o == r, &|| format!("symmetry verify {o} vs {r}"));
+        }
+        return r;
+    }
+    verify_all(p, perm, row_counts)
+}
+
+/// [`verify`] の `v` の形: 動かない列は自分に写るので、列の比べは動く列だけ、行は動く列に触れる行の集合 R だけで、R の行のハッシュの多重集合と
+/// R の行を置換した行のハッシュの多重集合が等しいかを見る (R の外の行は自分に写るので、全部の行の多重集合の比べ [`verify_all`] と同じ判定)
+fn verify_moved(p: &MipProblem, perm: &[usize]) -> bool {
+    thread_local! {
+        static MARK: std::cell::RefCell<(Vec<u32>, u32)> = const { std::cell::RefCell::new((Vec::new(), 0)) };
+    }
+    let mut rows: Vec<usize> = Vec::new();
+    let ok = MARK.with(|mk| {
+        let mut mk = mk.borrow_mut();
+        let (mark, ep) = &mut *mk;
+        if mark.len() < p.m {
+            mark.resize(p.m, 0);
+        }
+        if *ep == u32::MAX {
+            mark.iter_mut().for_each(|x| *x = 0);
+            *ep = 0;
+        }
+        *ep += 1;
+        for j in 0..p.n {
+            let k = perm[j];
+            if k == j {
+                continue;
+            }
+            if p.cost[j] != p.cost[k] || p.col_lo[j] != p.col_lo[k] || p.col_up[j] != p.col_up[k] || p.is_int[j] != p.is_int[k] {
+                return false;
+            }
+            for &(i, _) in &p.cols[j] {
+                if mark[i] != *ep {
+                    mark[i] = *ep;
+                    rows.push(i);
+                }
+            }
+        }
+        true
+    });
+    if !ok {
+        return false;
+    }
+    let mut tmp: Vec<(usize, f64)> = Vec::new();
+    let mut ha: Vec<u64> = Vec::with_capacity(rows.len());
+    let mut hb: Vec<u64> = Vec::with_capacity(rows.len());
+    for &i in &rows {
+        tmp.clear();
+        tmp.extend_from_slice(&p.rows[i]);
+        ha.push(row_hash(p.row_lo[i], p.row_up[i], &mut tmp));
+        tmp.clear();
+        tmp.extend(p.rows[i].iter().map(|&(j, a)| (perm[j], a)));
+        hb.push(row_hash(p.row_lo[i], p.row_up[i], &mut tmp));
+    }
+    ha.sort_unstable();
+    hb.sort_unstable();
+    ha == hb
+}
+
+/// 置換 `perm` で行の集まりが自分に写るか (行の比べだけ。列の目的・境界・整数性は見ない)。動く列に触れる行の集合 R で、R の行のハッシュの
+/// 多重集合と、R の行を置換した行のハッシュの多重集合が等しいかを見る ([`verify_moved`] の行の部分と同じ判定。R の外の行は自分に写る)。
+/// SYMKEEP の確かめ直しの控え (`symkeep::valid_idx`) が、行が変わらない間この結果を使い回す
+pub(crate) fn rows_map_onto_rows(p: &MipProblem, perm: &[usize]) -> bool {
+    // 動く列に触れる行は、行の表から探す (前処理の途中では列の向きの表 `p.cols` が行の表とずれていることがあり、
+    // それをたどると消えた行の番号を引く。analysis/rowsymh_20261210)
+    let rows: Vec<usize> = (0..p.m).filter(|&i| p.rows[i].iter().any(|&(j, _)| perm[j] != j)).collect();
+    let mut tmp: Vec<(usize, f64)> = Vec::new();
+    let mut ha: Vec<u64> = Vec::with_capacity(rows.len());
+    let mut hb: Vec<u64> = Vec::with_capacity(rows.len());
+    for &i in &rows {
+        tmp.clear();
+        tmp.extend_from_slice(&p.rows[i]);
+        ha.push(row_hash(p.row_lo[i], p.row_up[i], &mut tmp));
+        tmp.clear();
+        tmp.extend(p.rows[i].iter().map(|&(j, a)| (perm[j], a)));
+        hb.push(row_hash(p.row_lo[i], p.row_up[i], &mut tmp));
+    }
+    ha.sort_unstable();
+    hb.sort_unstable();
+    ha == hb
+}
+
+/// [`verify`] の前の形 (全部の列と全部の行で比べる)
+fn verify_all(p: &MipProblem, perm: &[usize], row_counts: &std::collections::HashMap<u64, i64>) -> bool {
     for j in 0..p.n {
         let k = perm[j];
         if p.cost[j] != p.cost[k] || p.col_lo[j] != p.col_lo[k] || p.col_up[j] != p.col_up[k] || p.is_int[j] != p.is_int[k] {
@@ -424,9 +855,26 @@ pub fn detect2(p: &MipProblem, time_cap: f64, max_tries: usize, work_cap: u64, l
 /// [`detect2`] で、同じ列の組 `twins` ([`twin_classes`]) を始めから同じ軌道として扱い、その中の組は探さないもの。
 /// 返す生成元は探索で見つけたものだけ (`twins` の入れ替えは含まない。軌道も生成元だけから作る)。
 pub fn detect_skip_twins(p: &MipProblem, time_cap: f64, max_tries: usize, work_cap: u64, log_cap: u64, twins: &[Vec<usize>]) -> (Option<Symmetry>, u64) {
+    let (r, w, _) = detect_seeded(p, time_cap, max_tries, work_cap, log_cap, twins, None, &[]);
+    (r, w)
+}
+
+/// [`detect_skip_twins`] に、前の検出から引き継ぐ 2 つの口を足したもの (試作 F・PRELCG のため。既定の道は `None` と `&[]` で今と同じ)。
+/// - `init_col_colors` (長さ `p.n`、同じ値 = 同じ色): 検出の基本の色 (費用・境界・整数性) に重ねてから細分化する。渡した色が
+///   本当の分割より細かいと群は小さくなる (結果は正しい)。長さが合わなければ使わない。
+/// - `prior_gens`: 前の生成元。今の `p` で確かめ ([`verify`])、通ったものを最初から生成元に入れて軌道を結ぶ (その後の探り・探索は
+///   同じ軌道の組を試さない)。長さが `p.n` でないものは捨てる。
+///
+/// 3 つ目の値は最初の細分化の後の列の色 (列の番号の順に出てきた順に 0 から詰めた番号)。次の検出の `init_col_colors` に渡せる。
+/// 細分化の前に止まったとき (対称性なし) は空
+#[allow(clippy::too_many_arguments)]
+pub fn detect_seeded(
+    p: &MipProblem, time_cap: f64, max_tries: usize, work_cap: u64, log_cap: u64, twins: &[Vec<usize>], init_col_colors: Option<&[u32]>, prior_gens: &[Vec<usize>],
+) -> (Option<Symmetry>, u64, Vec<u32>) {
     let (w0, l0) = (work(), log_work());
-    let r = detect_inner(p, time_cap, max_tries, (w0.saturating_add(work_cap), l0.saturating_add(log_cap)), twins);
-    (r, work() - w0)
+    let mut colors = Vec::new();
+    let r = detect_inner(p, time_cap, max_tries, (w0.saturating_add(work_cap), l0.saturating_add(log_cap)), twins, init_col_colors, prior_gens, &mut colors);
+    (r, work() - w0, colors)
 }
 
 /// 同じ列 (双子) の組: 境界・整数性・費用と、全ての行の (行, 係数) が一致する列 (2 列以上の組だけ、各組は番号の昇順、
@@ -510,7 +958,10 @@ pub(super) fn over(end: (u64, u64)) -> bool {
     work() > end.0 || log_work() > end.1 || crate::cancel::halt_requested()
 }
 
-fn detect_inner(p: &MipProblem, time_cap: f64, max_tries: usize, work_end: (u64, u64), twins: &[Vec<usize>]) -> Option<Symmetry> {
+#[allow(clippy::too_many_arguments)]
+fn detect_inner(
+    p: &MipProblem, time_cap: f64, max_tries: usize, work_end: (u64, u64), twins: &[Vec<usize>], init_col_colors: Option<&[u32]>, prior_gens: &[Vec<usize>], colors_out: &mut Vec<u32>,
+) -> Option<Symmetry> {
     let mut t0 = std::time::Instant::now();
     let mut work_end = work_end;
     let n = p.n;
@@ -536,9 +987,54 @@ fn detect_inner(p: &MipProblem, time_cap: f64, max_tries: usize, work_end: (u64,
             }
         }
     }
+    // [`detect_seeded`] の初めの色: 基本の色に重ねる
+    if let Some(ic) = init_col_colors.filter(|c| c.len() == n) {
+        for j in 0..n {
+            col[j] = mix(col[j], mix(0x5EED_1417_C010_0000, ic[j] as u64));
+        }
+    }
     let mut row: Vec<u64> = (0..p.m).map(|i| mix(fbits(p.row_lo[i]), fbits(p.row_up[i]))).collect();
     let (rw0, rl0, rt0) = (work(), log_work(), std::time::Instant::now());
-    refine(p, &mut col, &mut row, refine_iters());
+    let tp = prof_now();
+    // `ENOMOTO_MIP_SYMFAST` の `r`: 分割の細分化の形 (分割は同じ)。細分化の手間を上限に数えない `HO6_SYMWORK` のときだけ (数えるときは
+    // 前の形の手間の数えのまま)
+    if symfast('r') && ho6_symwork() {
+        // 診断 `ENOMOTO_MIP_SYMFAST_CHECK`: 前の形でも細分化し、分割が同じかを比べて出す (前の形の手間は数えに入る)
+        let old = env_str!("ENOMOTO_MIP_SYMFAST_CHECK").is_some().then(|| {
+            let (mut c2, mut r2) = (col.clone(), row.clone());
+            let t = std::time::Instant::now();
+            refine(p, &mut c2, &mut r2, refine_iters());
+            (c2, r2, t.elapsed().as_secs_f64())
+        });
+        let t = std::time::Instant::now();
+        refine_pt(p, &mut col, &mut row);
+        if let Some((c2, r2, t_old)) = old {
+            // 2 つの色付けが同じ分割か: 色の対応 (新 -> 旧、旧 -> 新) が両向きで一意
+            let same = |a: &[u64], b: &[u64]| {
+                let (mut f, mut g) = (std::collections::HashMap::new(), std::collections::HashMap::new());
+                a.iter().zip(b).all(|(&x, &y)| *f.entry(x).or_insert(y) == y && *g.entry(y).or_insert(x) == x)
+            };
+            let classes = |a: &[u64]| a.iter().collect::<std::collections::HashSet<_>>().len();
+            eprintln!(
+                "MIP: symmetry: SYMFAST check: partition same {} (columns {} classes, rows {} classes; old {} / {} classes), refine old {t_old:.3}s new {:.3}s",
+                same(&col, &c2) && same(&row, &r2),
+                classes(&col),
+                classes(&row),
+                classes(&c2),
+                classes(&r2),
+                t.elapsed().as_secs_f64()
+            );
+        }
+    } else {
+        refine(p, &mut col, &mut row, refine_iters());
+    }
+    prof_t(0, tp);
+    let tp = prof_now();
+    // 前処理の期限・止めの合図で止めたら「対称性なし」(変化なし)。細分化の時間は時間の上限に数えない (下の HO6_SYMWORK) ので、期限の直前に
+    // 始めると期限を越えて回っていた (square47 の 4T で 1.7 秒、analysis/hybrid_20261202 34 節)
+    if super::presolve_stop() {
+        return None;
+    }
     // `ENOMOTO_MIP_HO6_SYMWORK` (2026-11-06 から既定、`=0` で止める): 時間・手間の上限を、色の細分化の後の探索の分だけに数える (細分化に
     // 使った分を上限に足す)。uccase12 (前処理の後 8.9 万行・34 万非零) は細分化だけで手間 8.97e7 を使い、上限 2.5e7
     // (`ENOMOTO_T_MIP_PRESOLVE_WORK_SYM`) を越えて探索に 1 度も入らず「対称性なし」になっていた (HiGHS は同じ模型で生成元 33 個)
@@ -548,6 +1044,15 @@ fn detect_inner(p: &MipProblem, time_cap: f64, max_tries: usize, work_end: (u64,
         if env_str!("ENOMOTO_MIP_LOG").is_some() {
             eprintln!("MIP: symmetry: refinement {:.2}s, work {} (ENOMOTO_MIP_HO6_SYMWORK: not counted in the caps)", rt0.elapsed().as_secs_f64(), work() - rw0);
         }
+    }
+    // [`detect_seeded`] の戻りの色 (列の番号の順に出てきた順に詰めた番号)
+    {
+        let mut ids: std::collections::HashMap<u64, u32> = std::collections::HashMap::new();
+        colors_out.clear();
+        colors_out.extend(col.iter().map(|&c| {
+            let k = ids.len() as u32;
+            *ids.entry(c).or_insert(k)
+        }));
     }
     // 同じ色の列の組 (2 列以上)
     let mut cells: std::collections::HashMap<u64, Vec<usize>> = std::collections::HashMap::new();
@@ -566,6 +1071,7 @@ fn detect_inner(p: &MipProblem, time_cap: f64, max_tries: usize, work_end: (u64,
         tmp.extend_from_slice(&p.rows[i]);
         *row_counts.entry(row_hash(p.row_lo[i], p.row_up[i], &mut tmp)).or_insert(0) += 1;
     }
+    prof_t(1, tp);
     let mut uf: Vec<usize> = (0..n).collect();
     // 双子は始めから同じ軌道にしておき、その組は探さない (生成元にはしない。呼び出し側が扱う)
     for t in twins {
@@ -577,6 +1083,23 @@ fn detect_inner(p: &MipProblem, time_cap: f64, max_tries: usize, work_end: (u64,
         }
     }
     let mut generators: Vec<Vec<usize>> = Vec::new();
+    // [`detect_seeded`] の前の生成元: 今の問題で確かめ、通ったものを最初から入れる
+    for g in prior_gens {
+        // 長さ n の置換 (0..n の一対一) で、恒等でないものだけ
+        let is_perm = g.len() == n && {
+            let mut seen = vec![false; n];
+            g.iter().all(|&k| k < n && !std::mem::replace(&mut seen[k], true))
+        };
+        if is_perm && (0..n).any(|j| g[j] != j) && verify(p, g, &row_counts) {
+            for j in 0..n {
+                let (x, y) = (find(&mut uf, j), find(&mut uf, g[j]));
+                if x != y {
+                    uf[x] = y;
+                }
+            }
+            generators.push(g.clone());
+        }
+    }
     let mut tries = 0usize;
     // `ENOMOTO_T_MIP_SYM_TIME_EXT` = e (> `time_cap`、試作。既定 0 で使わない): 上限 `time_cap` に達した時点で、生成元が
     // `ENOMOTO_T_MIP_SYM_EXT_MIN_GENS` (既定 100) 個以上、試した組の `ENOMOTO_T_MIP_SYM_EXT_RATE` (既定 0.5) 以上で見つかって
@@ -590,13 +1113,21 @@ fn detect_inner(p: &MipProblem, time_cap: f64, max_tries: usize, work_end: (u64,
     // `ENOMOTO_MIP_SYMPRE` の (3) (試作): 深い探索の前に、全ての色の組で浅い探り (個別化 1 回と細分化) の疎な置換を集める
     // 探りは自分の上限 (残りの時間・手間の `ENOMOTO_T_MIP_SYMPRE_PROBE_FRAC` 倍、既定 0.5) で止め、使った分は深い探索の上限に足す
     // (探りが上限を先に使うと、深い探索で拾えた生成元を落とす: cod105・mushroom-best。analysis/sassy_20261110.md)
+    // `ENOMOTO_MIP_SYMFAST` の `p` (既定): 探りと深い探索を分割の構造の上で行う。土台は最初の細分化の後の色の分割 (探索の後戻りの `HO3_SYMBT`・
+    // 細分化を作業リストにしない `HO6_SYMREFINE=0` のときは使わない)
+    let mut part_ctx = (symfast('p') && env_str!("ENOMOTO_MIP_HO3_SYMBT").is_none() && env_def!("ENOMOTO_MIP_HO6_SYMREFINE", "1").is_some()).then(|| {
+        let nv = p.n + p.m;
+        (Part::from_colors(p, &col, &row), (PartScratch::new(nv), PartScratch::new(nv), vec![0u8; p.n]))
+    });
     if super::sympre::probe_on() {
         let (tp, w0, l0) = (std::time::Instant::now(), work(), log_work());
         let frac = tunable!("ENOMOTO_T_MIP_SYMPRE_PROBE_FRAC", 0.5, f64);
         let part = |end: u64, now: u64| now.saturating_add((end.saturating_sub(now) as f64 * frac).min(u64::MAX as f64) as u64);
         let pend = (part(work_end.0, w0), part(work_end.1, l0));
         let ptime = (time_cap - t0.elapsed().as_secs_f64()).max(0.0) * frac;
-        super::sympre::probe(p, &col, &row, &cells, &mut uf, &mut generators, &row_counts, (tp, ptime, pend));
+        let tq = prof_now();
+        super::sympre::probe(p, &col, &row, &cells, &mut uf, &mut generators, &row_counts, (tp, ptime, pend), part_ctx.as_mut());
+        prof_t(2, tq);
         work_end = (work_end.0.saturating_add(work() - w0), work_end.1.saturating_add(log_work() - l0));
         t0 += tp.elapsed();
     }
@@ -609,13 +1140,24 @@ fn detect_inner(p: &MipProblem, time_cap: f64, max_tries: usize, work_end: (u64,
             if tries >= max_tries || t0.elapsed().as_secs_f64() > time_cap || over(work_end) {
                 break 'cells;
             }
+            // 前処理の期限・止めの合図で止めたら「対称性なし」(変化なし)
+            if super::presolve_stop() {
+                return None;
+            }
             if find(&mut uf, a) == find(&mut uf, b) {
                 continue;
             }
             tries += 1;
+            prof_n(0, 1);
             // 延長するときは 1 回の探索の中の上限も延長後の値にする (`time_cap` をまたいだ探索が打ち切られて、見つかる生成元が
             // 772 / 773 個と回ごとに変わった)
-            if let Some(perm) = search(p, &col, &row, a, b, t0, time_cap.max(ext), work_end, &row_counts) {
+            let tq = prof_now();
+            let found = match part_ctx.as_mut() {
+                Some((base, sc)) => search_part(p, base, sc, a, b, t0, time_cap.max(ext), work_end, &row_counts),
+                None => search(p, &col, &row, a, b, t0, time_cap.max(ext), work_end, &row_counts),
+            };
+            prof_t(7, tq);
+            if let Some(perm) = found {
                 if verify(p, &perm, &row_counts) {
                     for j in 0..n {
                         let (x, y) = (find(&mut uf, j), find(&mut uf, perm[j]));
@@ -654,6 +1196,128 @@ fn detect_inner(p: &MipProblem, time_cap: f64, max_tries: usize, work_end: (u64,
         }
     }
     Some(Symmetry { generators, orbit, num_orbits: num })
+}
+
+/// `ENOMOTO_MIP_SYMFAST` の `p` ([`search_part`]・`sympre::probe`): 分割 `pa` と `pb` が同じ形か (セルの数と、同じ番号のセルの大きさが等しい)。
+/// セルの番号は構造だけで決まるので、同じ形の細分化なら対応するセルが同じ番号になる
+pub(super) fn part_match(pa: &Part, pb: &Part) -> bool {
+    pa.num_cells() == pb.num_cells() && (0..pa.num_cells()).all(|c| pa.cell_len(c) == pb.cell_len(c))
+}
+
+/// [`shortcut_perm`] の分割の形 (`ENOMOTO_MIP_SYMFAST` の `p`): 列のセルごとに、A と B の両方にある列は動かさず、片側にしかない列どうしを
+/// 番号の順に対応させる (1 列だけのセルはそのまま対応)。色ごとの表 (HashMap) を作り直さず、同じ番号のセルの区間を直接比べる。
+/// 呼び手が [`part_match`] を確かめてから呼ぶ
+pub(super) fn shortcut_part(n: usize, pa: &Part, pb: &Part, mark: &mut [u8]) -> Vec<usize> {
+    let mut perm = vec![usize::MAX; n];
+    let (mut onlya, mut onlyb): (Vec<usize>, Vec<usize>) = (Vec::new(), Vec::new());
+    for c in 0..pa.num_cells() {
+        let (ea, eb) = (pa.cell_elems(c), pb.cell_elems(c));
+        if ea[0] >= n {
+            continue;
+        }
+        if ea.len() == 1 {
+            perm[ea[0]] = eb[0];
+            continue;
+        }
+        for &j in ea {
+            mark[j] |= 1;
+        }
+        for &j in eb {
+            mark[j] |= 2;
+        }
+        onlya.clear();
+        onlyb.clear();
+        for &j in ea {
+            if mark[j] == 3 {
+                perm[j] = j;
+            } else {
+                onlya.push(j);
+            }
+        }
+        for &j in eb {
+            if mark[j] == 2 {
+                onlyb.push(j);
+            }
+        }
+        for &j in ea.iter().chain(eb) {
+            mark[j] = 0;
+        }
+        onlya.sort_unstable();
+        onlyb.sort_unstable();
+        for (&x, &y) in onlya.iter().zip(&onlyb) {
+            perm[x] = y;
+        }
+    }
+    perm
+}
+
+/// 個別化して細分化する (`ENOMOTO_MIP_SYMFAST` の `p`)。手間を数えに足す
+pub(super) fn indiv_refine(p: &MipProblem, pt: &mut Part, sc: &mut PartScratch, v: usize) {
+    let tp = prof_now();
+    prof_n(1, 1);
+    let tr = std::time::Instant::now();
+    let w = match pt.individualize(v) {
+        Some(id) => pt.refine(p, sc, vec![id], false),
+        None => 0,
+    };
+    add_work(w + 1);
+    LWORK.with(|c| c.set(c.get() + (w + 1) as u64));
+    RTIME.with(|c| c.set(c.get() + tr.elapsed().as_secs_f64()));
+    prof_t(3, tp);
+}
+
+/// [`search`] の分割の形 (`ENOMOTO_MIP_SYMFAST` の `p`): 個別化と細分化を分割の構造 ([`Part`]) の上で行う。列の選び方・近道・確かめは
+/// [`search`] と同じ (A は 2 列以上のセルの最小の列 x、B は x が同じ番号のセルにあれば x、なければそのセルの最小の列)
+#[allow(clippy::too_many_arguments)]
+pub(super) fn search_part(
+    p: &MipProblem, base: &Part, sc: &mut (PartScratch, PartScratch, Vec<u8>), a: usize, b: usize, t0: std::time::Instant, time_cap: f64, work_end: (u64, u64),
+    row_counts: &std::collections::HashMap<u64, i64>,
+) -> Option<Vec<usize>> {
+    let use_shortcut = env_str!("ENOMOTO_MIP_SYM_NO_SHORTCUT").is_none();
+    let n = p.n;
+    let tp = prof_now();
+    let (mut pa, mut pb) = (base.clone(), base.clone());
+    prof_t(8, tp);
+    let (sa, sb, mark) = (&mut sc.0, &mut sc.1, &mut sc.2);
+    indiv_refine(p, &mut pa, sa, a);
+    indiv_refine(p, &mut pb, sb, b);
+    for _ in 0..n {
+        if t0.elapsed().as_secs_f64() > time_cap || over(work_end) {
+            return None;
+        }
+        add_work(2 * n);
+        SWORK.with(|c| c.set(c.get() + 2 * n as u64));
+        LWORK.with(|c| c.set(c.get() + 2 * n as u64));
+        prof_n(3, 1);
+        let tp = prof_now();
+        let ok = part_match(&pa, &pb);
+        prof_t(4, tp);
+        if !ok {
+            return None;
+        }
+        if use_shortcut {
+            let tp = prof_now();
+            let perm = shortcut_part(n, &pa, &pb, mark);
+            prof_t(6, tp);
+            if verify(p, &perm, row_counts) {
+                return Some(perm);
+            }
+        }
+        // A の 2 列以上のセルの最小の列
+        let Some(x) = (0..n).find(|&j| pa.cell_len(pa.cell_of(j)) >= 2) else {
+            // 全て 1 列ずつ: セルで対応させる
+            let mut perm = vec![0usize; n];
+            for (j, pj) in perm.iter_mut().enumerate() {
+                *pj = pb.cell_elems(pa.cell_of(j))[0];
+            }
+            return Some(perm);
+        };
+        let cx = pa.cell_of(x);
+        let y = if pb.cell_of(x) == cx { x } else { *pb.cell_elems(cx).iter().min().unwrap() };
+        indiv_refine(p, &mut pa, sa, x);
+        indiv_refine(p, &mut pb, sb, y);
+    }
+    None
 }
 
 /// 列 `a` を `b` に写す置換を、個別化と細分化で 1 本作る (色が全て 1 列ずつになるまで)。作れなければ `None`。
@@ -703,8 +1367,10 @@ fn search(p: &MipProblem, col0: &[u64], row0: &[u64], a: usize, b: usize, t0: st
     }
     let use_shortcut = env_str!("ENOMOTO_MIP_SYM_NO_SHORTCUT").is_none();
     let n = p.n;
+    let tp = prof_now();
     let (mut ca, mut ra) = (col0.to_vec(), row0.to_vec());
     let (mut cb, mut rb) = (col0.to_vec(), row0.to_vec());
+    prof_t(8, tp);
     let mut level: u64 = 1;
     let indiv = |c: &mut [u64], j: usize, level: u64| c[j] = mix(c[j], 0xA5A5_0000 ^ level);
     indiv(&mut ca, a, level);
@@ -724,18 +1390,24 @@ fn search(p: &MipProblem, col0: &[u64], row0: &[u64], a: usize, b: usize, t0: st
         add_work(2 * n);
         SWORK.with(|c| c.set(c.get() + 2 * n as u64));
         LWORK.with(|c| c.set(c.get() + 2 * n as u64));
+        prof_n(3, 1);
         // 色ごとの列 (A と B で同じ大きさでなければ失敗)
+        let tp = prof_now();
         let mut ma: std::collections::HashMap<u64, Vec<usize>> = std::collections::HashMap::new();
         let mut mb: std::collections::HashMap<u64, Vec<usize>> = std::collections::HashMap::new();
         for j in 0..n {
             ma.entry(ca[j]).or_default().push(j);
             mb.entry(cb[j]).or_default().push(j);
         }
+        prof_t(4, tp);
         if ma.len() != mb.len() {
             return None;
         }
         if use_shortcut {
-            if let Some(perm) = shortcut_perm(n, &ma, &mb) {
+            let tp = prof_now();
+            let sp = shortcut_perm(n, &ma, &mb);
+            prof_t(6, tp);
+            if let Some(perm) = sp {
                 if verify(p, &perm, row_counts) {
                     return Some(perm);
                 }
@@ -917,7 +1589,7 @@ impl Orbitope {
 
     /// 列 `a` と `b` を入れ替える置換 (問題全体)。生成元の列の入れ替えをたどった道 `a = c0 - c1 - ... - ck = b` から、
     /// `(c0 ck) = (c0 c1)(c1 ... ck)(c0 c1)` (共役) で作る。道がなければ `None`。
-    fn transposition(&self, a: usize, b: usize) -> Option<Vec<usize>> {
+    pub(crate) fn transposition(&self, a: usize, b: usize) -> Option<Vec<usize>> {
         let s = self.vars[0].len();
         // 列のグラフで幅優先探索 (辺: 生成元の番号)
         let mut prev: Vec<Option<(usize, usize)>> = vec![None; s];
@@ -1227,6 +1899,472 @@ pub fn find_orbitopes(p: &MipProblem, sym: &Symmetry) -> (Vec<Orbitope>, Vec<boo
         out.push(Orbitope { vars: mat, packing: false, row_packing: vec![false; nrows], swaps, local: false, static_pp: false });
     }
     (out, used)
+}
+
+/// `ENOMOTO_MIP_ORBGRP` (2026-12-10 から既定 `m`。親の依頼・利用者の承認、analysis/orbgrp_20261209・analysis/symdef_20261209):
+/// 生成元の形に頼らず、群の構造から完全オービトープを見つける ([`find_orbitopes_grp`])。[`find_orbitopes`] が使わなかった成分だけに当てる。
+/// `0`・`off` で前の形 (使わない)、`1` で部分の行列なし ([`orbgrp_sub`])。
+pub(crate) fn orbgrp() -> bool {
+    env_str!("ENOMOTO_MIP_ORBGRP").map_or(true, |v| v != "0" && v != "off")
+}
+
+/// `ENOMOTO_MIP_ORBGRP` に `m` (既定 `m`、`=1m` も同じ): 軌道の大きさがそろわない成分でも、一番多い大きさの軌道だけを行にした部分の行列を試す ([`find_orbitopes_grp`])。
+pub(crate) fn orbgrp_sub() -> bool {
+    env_str!("ENOMOTO_MIP_ORBGRP").unwrap_or("m").contains('m')
+}
+
+/// 列 (s 点) の上の置換群の Schreier–Sims (基は 0, 1, ..., s-1)。強い生成元は列の置換と、問題全体の置換 (その列の置換を実現する対称性) の組。
+/// 全体の置換は、要るときだけ (余りが出たとき・最後の入れ替え) 作る。
+struct ColGroup {
+    s: usize,
+    /// 強い生成元: (列の置換、問題全体の置換、基の先頭から固定する点の数)
+    sg: Vec<(Vec<u16>, std::rc::Rc<Vec<usize>>, usize)>,
+    /// 段 i の軌道: 点 → (列の置換 u (u(i) = 点)、親の点、使った強い生成元)。u = sg[k] ∘ T[親]
+    tr: Vec<Vec<Option<(Vec<u16>, usize, usize)>>>,
+    /// 段 i の全体の置換の控え (点ごと)
+    memo: Vec<Vec<Option<std::rc::Rc<Vec<usize>>>>>,
+    work: u64,
+    /// 列に恒等に働く群の元 (Schreier 生成元のうち篩って列の上で恒等になったものの全体の置換。`want_kernel` のときだけ、高々 `KERNEL_MAX` 本)
+    kernel: Vec<Vec<usize>>,
+    want_kernel: bool,
+}
+
+const KERNEL_MAX: usize = 32;
+
+impl ColGroup {
+    fn comp_c(f: &[u16], g: &[u16]) -> Vec<u16> {
+        g.iter().map(|&x| f[x as usize]).collect()
+    }
+    fn inv_c(f: &[u16]) -> Vec<u16> {
+        let mut r = vec![0u16; f.len()];
+        for (i, &x) in f.iter().enumerate() {
+            r[x as usize] = i as u16;
+        }
+        r
+    }
+    fn comp_f(f: &[usize], g: &[usize]) -> Vec<usize> {
+        g.iter().map(|&x| f[x]).collect()
+    }
+    fn inv_f(f: &[usize]) -> Vec<usize> {
+        let mut r = vec![0usize; f.len()];
+        for (i, &x) in f.iter().enumerate() {
+            r[x] = i;
+        }
+        r
+    }
+    fn fixlvl(c: &[u16]) -> usize {
+        c.iter().enumerate().position(|(i, &x)| x as usize != i).unwrap_or(c.len())
+    }
+    /// 段 i の軌道と横断を作り直す
+    fn build(&mut self, i: usize) {
+        let s = self.s;
+        let gens: Vec<usize> = (0..self.sg.len()).filter(|&k| self.sg[k].2 >= i).collect();
+        let mut t: Vec<Option<(Vec<u16>, usize, usize)>> = vec![None; s];
+        t[i] = Some(((0..s as u16).collect(), i, usize::MAX));
+        let mut queue = std::collections::VecDeque::from([i]);
+        while let Some(q) = queue.pop_front() {
+            for &k in &gens {
+                let p = self.sg[k].0[q] as usize;
+                if t[p].is_none() {
+                    let u = Self::comp_c(&self.sg[k].0, &t[q].as_ref().unwrap().0);
+                    self.work += s as u64;
+                    t[p] = Some((u, q, k));
+                    queue.push_back(p);
+                }
+            }
+        }
+        self.tr[i] = t;
+        self.memo[i] = vec![None; s];
+    }
+    /// 段 i の点 p の横断の全体の置換
+    fn label(&mut self, i: usize, p: usize) -> std::rc::Rc<Vec<usize>> {
+        if let Some(l) = &self.memo[i][p] {
+            return l.clone();
+        }
+        let (_, q, k) = self.tr[i][p].as_ref().map(|x| (0, x.1, x.2)).unwrap();
+        let l = if k == usize::MAX {
+            let n = self.sg.first().map_or(0, |g| g.1.len());
+            std::rc::Rc::new((0..n).collect::<Vec<usize>>())
+        } else {
+            let lq = self.label(i, q);
+            self.work += lq.len() as u64;
+            std::rc::Rc::new(Self::comp_f(&self.sg[k].1, &lq))
+        };
+        self.memo[i][p] = Some(l.clone());
+        l
+    }
+    /// 段 from から先へ篩う。戻り値は (余りの列の置換、止まった段、通った (段, 点))
+    fn sift(&mut self, mut x: Vec<u16>, from: usize) -> (Vec<u16>, usize, Vec<(usize, usize)>) {
+        let mut path = Vec::new();
+        for m in from..self.s {
+            let q = x[m] as usize;
+            let Some((u, _, _)) = self.tr[m][q].as_ref() else { return (x, m, path) };
+            x = Self::comp_c(&Self::inv_c(u), &x);
+            self.work += 2 * self.s as u64;
+            path.push((m, q));
+        }
+        (x, self.s, path)
+    }
+    /// 生成元 (列の置換、全体の置換) から群を作る。手間が `cap` を越えたら `None`
+    fn new(s: usize, gens: Vec<(Vec<u16>, std::rc::Rc<Vec<usize>>)>, cap: u64, want_kernel: bool) -> Option<ColGroup> {
+        let mut g = ColGroup { s, sg: Vec::new(), tr: vec![Vec::new(); s], memo: vec![Vec::new(); s], work: 0, kernel: Vec::new(), want_kernel };
+        for (c, f) in gens {
+            let l = Self::fixlvl(&c);
+            if l < s {
+                g.sg.push((c, f, l));
+            } else if want_kernel && g.kernel.len() < KERNEL_MAX && f.iter().enumerate().any(|(j, &x)| x != j) {
+                g.kernel.push((*f).clone());
+            }
+        }
+        if g.sg.is_empty() {
+            return Some(g);
+        }
+        for i in 0..s {
+            g.build(i);
+        }
+        let mut i = s as isize - 1;
+        while i >= 0 {
+            let iu = i as usize;
+            g.build(iu);
+            let gens_i: Vec<usize> = (0..g.sg.len()).filter(|&k| g.sg[k].2 >= iu).collect();
+            let orbit: Vec<usize> = (0..s).filter(|&p| g.tr[iu][p].is_some()).collect();
+            let mut restart = None;
+            'p: for &p in &orbit {
+                for &k in &gens_i {
+                    if g.work > cap {
+                        return None;
+                    }
+                    let gp = g.sg[k].0[p] as usize;
+                    let tp = g.tr[iu][p].as_ref().unwrap().0.clone();
+                    let tgp = g.tr[iu][gp].as_ref().unwrap().0.clone();
+                    let h = Self::comp_c(&Self::inv_c(&tgp), &Self::comp_c(&g.sg[k].0, &tp));
+                    g.work += 3 * s as u64;
+                    let (res, j, path) = g.sift(h, iu + 1);
+                    let nontriv = Self::fixlvl(&res) < s;
+                    if !nontriv && g.want_kernel && g.kernel.len() < KERNEL_MAX {
+                        // 列の上で恒等に篩えた Schreier 生成元の全体の置換は、列に恒等に働く群の元 (行の外の列だけを動かしうる)
+                        let lp = g.label(iu, p);
+                        let lgp = g.label(iu, gp);
+                        let mut f = Self::comp_f(&Self::inv_f(&lgp), &Self::comp_f(&g.sg[k].1, &lp));
+                        for &(m, q) in &path {
+                            let lq = g.label(m, q);
+                            f = Self::comp_f(&Self::inv_f(&lq), &f);
+                        }
+                        g.work += (3 + path.len() as u64) * f.len() as u64;
+                        if f.iter().enumerate().any(|(j, &x)| x != j) && !g.kernel.contains(&f) {
+                            g.kernel.push(f);
+                        }
+                    }
+                    if nontriv {
+                        // 余りの全体の置換: inv(T_path...) ∘ inv(T_i[g p]) ∘ g ∘ T_i[p]
+                        let lp = g.label(iu, p);
+                        let lgp = g.label(iu, gp);
+                        let mut f = Self::comp_f(&Self::inv_f(&lgp), &Self::comp_f(&g.sg[k].1, &lp));
+                        for &(m, q) in &path {
+                            let lq = g.label(m, q);
+                            f = Self::comp_f(&Self::inv_f(&lq), &f);
+                        }
+                        g.work += (3 + path.len() as u64) * f.len() as u64;
+                        let l = Self::fixlvl(&res);
+                        debug_assert!(l >= j.min(s));
+                        g.sg.push((res, std::rc::Rc::new(f), l));
+                        restart = Some(l);
+                        break 'p;
+                    }
+                }
+            }
+            match restart {
+                Some(l) => {
+                    // 段 l から下を作り直す (段 l より上は変わらない)
+                    for m in (iu + 1..=l.min(s - 1)).rev() {
+                        g.build(m);
+                    }
+                    i = l.min(s - 1) as isize;
+                }
+                None => i -= 1,
+            }
+        }
+        Some(g)
+    }
+    /// 群が列の対称群 S_s か (段 i の軌道の大きさが s - i)
+    fn is_full(&self) -> bool {
+        (0..self.s.saturating_sub(1)).all(|i| self.tr[i].iter().filter(|x| x.is_some()).count() == self.s - i)
+    }
+    /// 列の置換 t を実現する全体の置換 (群になければ `None`)
+    fn realize(&mut self, t: &[u16]) -> Option<Vec<usize>> {
+        let (res, _, path) = self.sift(t.to_vec(), 0);
+        if Self::fixlvl(&res) < self.s {
+            return None;
+        }
+        // t = T_0[q0] ∘ T_1[q1] ∘ ...
+        let mut f: Option<Vec<usize>> = None;
+        for &(m, q) in path.iter().rev() {
+            let l = self.label(m, q);
+            f = Some(match f {
+                None => (*l).clone(),
+                Some(g) => Self::comp_f(&l, &g),
+            });
+        }
+        f
+    }
+}
+
+/// `f` に、`kernel` の生む群の元 k を後ろから掛けた f∘k で、`outside` の列を全て動かさないものを探す (行の外の列への働きだけで幅優先、高々 4096 通り)。
+fn fix_outside(f: Vec<usize>, kernel: &[Vec<usize>], outside: &[usize], work: &mut u64) -> Option<Vec<usize>> {
+    if kernel.is_empty() {
+        return None;
+    }
+    let key = |g: &[usize]| -> Vec<usize> { outside.iter().map(|&j| g[j]).collect() };
+    let mut seen: std::collections::HashSet<Vec<usize>> = std::collections::HashSet::new();
+    let mut queue = std::collections::VecDeque::new();
+    seen.insert(key(&f));
+    queue.push_back(f);
+    while let Some(g) = queue.pop_front() {
+        if outside.iter().all(|&j| g[j] == j) {
+            return Some(g);
+        }
+        if seen.len() > 4096 {
+            return None;
+        }
+        for k in kernel {
+            let h: Vec<usize> = k.iter().map(|&x| g[x]).collect(); // g ∘ k
+            *work += h.len() as u64;
+            if seen.insert(key(&h)) {
+                queue.push_back(h);
+            }
+        }
+    }
+    None
+}
+
+/// `ENOMOTO_MIP_ORBGRP` ([`orbgrp`]、既定 `m`): 生成元の取り方に頼らず、群の成分の構造から完全オービトープを作る。
+/// [`find_orbitopes`] の印 `used` が付いた生成元を含む成分には触らない。戻り値は (オービトープ、使った生成元の番号)。
+///
+/// 成分 (動かす列を共有する生成元のまとまり) ごとに:
+/// 1. 動く 0-1 列の軌道 (成分の生成元での) を行の候補にする。全て同じ大きさ s (2 以上) でなければ捨てる。
+/// 2. 最初の行 O0 (最小の列番号を含む軌道) から各行への写像 φ を、全ての生成元と可換 (g(φ(x)) = φ(g(x))) になるように作る
+///    (φ(O0 の最初) の行き先を順に試し、O0 の上を生成元でたどって決める)。作れない行があれば捨てる。0-1 でない整数列の軌道も同じ形で行に加える
+///    (加えられなければ捨てる。[`find_orbitopes`] の rout の注意と同じ)。
+/// 3. 生成元の列 (O0 の位置) への作用で、列の上の置換群を Schreier–Sims で作り、それが列の対称群 S_s かを確かめる。
+/// 4. S_s なら、隣の列の入れ替え (c, c+1) を実現する問題全体の置換 (生成元の積なので対称性) を作り、`swaps` にする。行の上で列を入れ替えるだけかを確かめる。
+pub fn find_orbitopes_grp(p: &MipProblem, sym: &Symmetry, used: &[bool], work_cap: u64, max_s: usize) -> (Vec<Orbitope>, Vec<usize>) {
+    let n = p.n;
+    let binary = |j: usize| p.is_int[j] && p.col_lo[j] >= 0.0 && p.col_up[j] <= 1.0;
+    let dbg = env_str!("ENOMOTO_MIP_SYM_DEBUG").is_some();
+    // 成分: 生成元の動かす列で union-find
+    let mut uf: Vec<usize> = (0..n).collect();
+    for g in &sym.generators {
+        let mut first = usize::MAX;
+        for j in 0..n {
+            if g[j] != j {
+                if first == usize::MAX {
+                    first = j;
+                }
+                let (x, y) = (find(&mut uf, j), find(&mut uf, first));
+                if x != y {
+                    uf[x] = y;
+                }
+                let (x, y) = (find(&mut uf, j), find(&mut uf, g[j]));
+                if x != y {
+                    uf[x] = y;
+                }
+            }
+        }
+    }
+    let mut comps: std::collections::BTreeMap<usize, Vec<usize>> = std::collections::BTreeMap::new();
+    for (k, g) in sym.generators.iter().enumerate() {
+        if let Some(j) = (0..n).find(|&j| g[j] != j) {
+            comps.entry(find(&mut uf, j)).or_default().push(k);
+        }
+    }
+    let mut out = Vec::new();
+    let mut used_new = Vec::new();
+    let mut work: u64 = 0;
+    'comp: for gens in comps.values() {
+        if gens.iter().any(|&k| k < used.len() && used[k]) || work > work_cap {
+            continue;
+        }
+        // 成分の軌道 (成分の生成元だけで)
+        let mut ouf: Vec<usize> = (0..n).collect();
+        let mut moved = vec![false; n];
+        for &k in gens {
+            let g = &sym.generators[k];
+            for j in 0..n {
+                if g[j] != j {
+                    moved[j] = true;
+                    let (x, y) = (find(&mut ouf, j), find(&mut ouf, g[j]));
+                    if x != y {
+                        ouf[x] = y;
+                    }
+                }
+            }
+            work += n as u64;
+        }
+        let mut orb_map: std::collections::BTreeMap<usize, Vec<usize>> = std::collections::BTreeMap::new();
+        let mut int_map: std::collections::BTreeMap<usize, Vec<usize>> = std::collections::BTreeMap::new();
+        for j in 0..n {
+            if moved[j] {
+                if binary(j) {
+                    orb_map.entry(find(&mut ouf, j)).or_default().push(j);
+                } else if p.is_int[j] {
+                    int_map.entry(find(&mut ouf, j)).or_default().push(j);
+                }
+            }
+        }
+        if orb_map.is_empty() {
+            continue;
+        }
+        let mut rows: Vec<Vec<usize>> = orb_map.into_values().collect();
+        rows.sort_by_key(|r| r[0]);
+        let mut irows: Vec<Vec<usize>> = int_map.into_values().collect();
+        irows.sort_by_key(|r| r[0]);
+        // 部分の行列 (`ENOMOTO_MIP_ORBGRP=m`): 軌道の大きさがそろわない成分で、0-1 列の数が一番多い大きさ s (3 以上) の軌道だけを行にする。
+        // 行にしない整数列 (`outside`) は、列の入れ替えを実現する置換がどれも動かさないことを後で確かめる (動かすなら捨てる。rout の注意)
+        let mut outside: Vec<usize> = Vec::new();
+        if orbgrp_sub() && rows.iter().chain(irows.iter()).any(|r| r.len() != rows[0].len()) {
+            let mut tot: std::collections::BTreeMap<usize, usize> = std::collections::BTreeMap::new();
+            for r in &rows {
+                if r.len() >= 3 {
+                    *tot.entry(r.len()).or_insert(0) += r.len();
+                }
+            }
+            if let Some((&sz, _)) = tot.iter().max_by_key(|&(&sz, &t)| (t, sz)) {
+                let (keep, out): (Vec<Vec<usize>>, Vec<Vec<usize>>) = rows.into_iter().partition(|r| r.len() == sz);
+                rows = keep;
+                outside.extend(out.into_iter().flatten());
+                let (ikeep, iout): (Vec<Vec<usize>>, Vec<Vec<usize>>) = irows.into_iter().partition(|r| r.len() == sz);
+                irows = ikeep;
+                outside.extend(iout.into_iter().flatten());
+            }
+        }
+        let s = rows[0].len();
+        // 全体の置換の控えは段ごとに高々 s 本 (列 n 本ずつ) なので、s * s * n で記憶を抑える
+        let mem_ok = (s as u64) * (s as u64) * (n as u64) <= tunable!("ENOMOTO_T_MIP_ORBGRP_MEM", 10_000_000u64, u64);
+        // 2 列 (群 S_2 = 生成元 1 本の対合) は [`find_orbitopes`] と同じく `ENOMOTO_MIP_NO_ORBITOPE_TWO_COL=0` のときだけ (0.1.7 から既定で止めている形)
+        if s < 2 || (s == 2 && !orbitope_two_col()) || s > max_s || !mem_ok || rows.iter().chain(irows.iter()).any(|r| r.len() != s) {
+            if dbg {
+                eprintln!("SYM ORBGRP reject: {} gens, row sizes {:?}", gens.len(), rows.iter().chain(irows.iter()).map(|r| r.len()).collect::<std::collections::BTreeSet<_>>());
+            }
+            continue;
+        }
+        let o0 = rows[0].clone();
+        let mut pos0 = std::collections::HashMap::with_capacity(s);
+        for (c, &j) in o0.iter().enumerate() {
+            pos0.insert(j, c);
+        }
+        // 各行への可換な写像 φ (O0 の位置 c → 行の列)
+        let mut mat: Vec<Vec<usize>> = Vec::with_capacity(rows.len() + irows.len());
+        for r in rows.iter().chain(irows.iter()) {
+            let mut found = None;
+            for &y0 in r {
+                let mut phi = vec![usize::MAX; s];
+                phi[0] = y0;
+                let mut queue = std::collections::VecDeque::from([0usize]);
+                let mut ok = true;
+                'bfs: while let Some(c) = queue.pop_front() {
+                    for &k in gens {
+                        let g = &sym.generators[k];
+                        let Some(&c2) = pos0.get(&g[o0[c]]) else {
+                            ok = false;
+                            break 'bfs;
+                        };
+                        let y2 = g[phi[c]];
+                        work += 1;
+                        if phi[c2] == usize::MAX {
+                            phi[c2] = y2;
+                            queue.push_back(c2);
+                        } else if phi[c2] != y2 {
+                            ok = false;
+                            break 'bfs;
+                        }
+                    }
+                }
+                if !ok || phi.iter().any(|&y| y == usize::MAX) {
+                    continue;
+                }
+                // 単射で、行の中に収まる
+                let mut v = phi.clone();
+                v.sort_unstable();
+                v.dedup();
+                if v.len() != s || v != *r {
+                    continue;
+                }
+                found = Some(phi);
+                break;
+            }
+            let Some(phi) = found else {
+                // 部分の行列では、可換に写せない行は行の外 (`outside`) に回す (0 番の行は恒等で必ず写せる)
+                if orbgrp_sub() {
+                    outside.extend(r.iter().copied());
+                    continue;
+                }
+                if dbg {
+                    eprintln!("SYM ORBGRP reject: {} gens, row {} not equivariant to row 0 (s {s})", gens.len(), r[0]);
+                }
+                continue 'comp;
+            };
+            mat.push(phi);
+            if work > work_cap {
+                continue 'comp;
+            }
+        }
+        // 列の上の群
+        let cgens: Vec<(Vec<u16>, std::rc::Rc<Vec<usize>>)> = gens
+            .iter()
+            .map(|&k| {
+                let g = &sym.generators[k];
+                (o0.iter().map(|&j| pos0[&g[j]] as u16).collect(), std::rc::Rc::new(g.clone()))
+            })
+            .collect();
+        let Some(mut cg) = ColGroup::new(s, cgens, work_cap.saturating_sub(work), !outside.is_empty()) else {
+            if dbg {
+                eprintln!("SYM ORBGRP reject: {} gens, s {s}: Schreier-Sims over the work cap", gens.len());
+            }
+            work = work_cap + 1;
+            continue;
+        };
+        work += cg.work;
+        if !cg.is_full() {
+            if dbg {
+                let sizes: Vec<usize> = (0..s).map(|i| cg.tr[i].iter().filter(|x| x.is_some()).count()).collect();
+                eprintln!("SYM ORBGRP reject: {} gens, s {s}: column group is not S_s (basic orbits {:?})", gens.len(), sizes);
+            }
+            continue;
+        }
+        let mut swaps = Vec::with_capacity(s - 1);
+        for c in 0..s - 1 {
+            let mut t: Vec<u16> = (0..s as u16).collect();
+            t.swap(c, c + 1);
+            let Some(f) = cg.realize(&t) else { continue 'comp };
+            work += (s * n) as u64;
+            // 行の上で列 c と c+1 だけを入れ替える
+            if mat.iter().any(|line| (0..s).any(|d| f[line[d]] != line[if d == c { c + 1 } else if d == c + 1 { c } else { d }])) {
+                if dbg {
+                    eprintln!("SYM ORBGRP reject: realized transposition does not act as a column swap");
+                }
+                continue 'comp;
+            }
+            // 行の外の整数列は動かさない (動かすと、それへの分枝で道の領域が列の入れ替えで閉じない)。動かすなら、列に恒等に働く元
+            // (`cg.kernel` の生む群) を後ろから掛けて、行の外の動きを消せるか幅優先で探す (行の上の働きは変わらない)
+            let f = if outside.iter().any(|&j| f[j] != j) { fix_outside(f, &cg.kernel, &outside, &mut work).unwrap_or_default() } else { f };
+            if f.is_empty() || outside.iter().any(|&j| f[j] != j) {
+                if dbg {
+                    // f が空 (fix_outside が見つけられなかった) なら、動く列の数は数えない (空の f を引くと範囲外になる)
+                    let moved = if f.is_empty() { "some".to_string() } else { outside.iter().filter(|&&j| f[j] != j).count().to_string() };
+                    eprintln!("SYM ORBGRP reject: {} gens, {}x{s}: the column swap also moves {moved} integer columns outside the matrix", gens.len(), mat.len());
+                }
+                continue 'comp;
+            }
+            swaps.push((c, c + 1, std::sync::Arc::new(f)));
+        }
+        if dbg {
+            eprintln!("SYM ORBGRP orbitope: {} rows x {s} cols from {} generators", mat.len(), gens.len());
+        }
+        let nrows = mat.len();
+        used_new.extend(gens.iter().copied());
+        out.push(Orbitope { vars: mat, packing: false, row_packing: vec![false; nrows], swaps, local: false, static_pp: false });
+    }
+    (out, used_new)
 }
 
 /// `w` 以下 (辞書式) で固定 `fix` を満たす最大の 0-1 列ベクトル (`w` が `None` なら上限なし)。なければ `None`。
@@ -1674,6 +2812,11 @@ pub struct SstLevel {
 }
 
 impl SstLevel {
+    /// 段の生成元が動かす列と leader (重なりあり)
+    pub(crate) fn moved_cols(&self) -> impl Iterator<Item = usize> + '_ {
+        std::iter::once(self.leader).chain(self.gens.iter().flat_map(|g| g.iter().flat_map(|&(a, b)| [a as usize, b as usize])))
+    }
+
     fn new(leader: usize, gens: &[Vec<usize>]) -> Self {
         let gens = gens.iter().map(|g| (0..g.len()).filter(|&j| g[j] != j).map(|j| (j as u32, g[j] as u32)).collect()).collect();
         SstLevel { leader, gens }
@@ -2005,6 +3148,99 @@ mod tests {
         }
     }
 
+    /// 2 つの色付けが同じ分割か (色の対応が両向きで一意)
+    fn same_partition(a: &[u64], b: &[u64]) -> bool {
+        let (mut f, mut g) = (std::collections::HashMap::new(), std::collections::HashMap::new());
+        a.iter().zip(b).all(|(&x, &y)| *f.entry(x).or_insert(y) == y && *g.entry(y).or_insert(x) == x)
+    }
+
+    /// Q3 の最大独立集合 (頂点 0..8、Hamming の距離 1 を辺 x_u + x_v <= 1)
+    fn q3() -> MipProblem {
+        let n = 8usize;
+        let mut rows: Vec<Vec<(usize, f64)>> = Vec::new();
+        for u in 0..n {
+            for b in [1usize, 2, 4] {
+                if u < u ^ b {
+                    rows.push(vec![(u, 1.0), (u ^ b, 1.0)]);
+                }
+            }
+        }
+        let m = rows.len();
+        MipProblem::from_rows(vec![0.0; n], vec![1.0; n], vec![-1.0; n], 0.0, 1.0, vec![true; n], rows, vec![-inf(); m], vec![1.0; m])
+    }
+
+    #[test]
+    fn refine_pt_matches_refine() {
+        // `ENOMOTO_MIP_SYMFAST` の `r`: 分割の細分化 (refine_pt) は、毎回全部を塗り直す形 (refine) と同じ分割に着く。
+        // 鎖 (x_0 - x_1 - ... の行、端の列だけ費用が違う) は 1 回に 1 段しか区別が伝わらない形
+        let n = 9usize;
+        let rows: Vec<Vec<(usize, f64)>> = (0..n - 1).map(|i| vec![(i, 1.0), (i + 1, if i % 3 == 0 { 2.0 } else { 1.0 })]).collect();
+        let m = rows.len();
+        let mut cost = vec![1.0; n];
+        cost[0] = 3.0;
+        let chain = MipProblem::from_rows(vec![0.0; n], vec![1.0; n], cost, 0.0, 1.0, vec![true; n], rows, vec![-inf(); m], vec![1.0; m]);
+        for p in [q3(), chain] {
+            let c0: Vec<u64> = (0..p.n).map(|j| mix(mix(fbits(p.cost[j]), fbits(p.col_lo[j])), mix(fbits(p.col_up[j]), p.is_int[j] as u64))).collect();
+            let r0: Vec<u64> = (0..p.m).map(|i| mix(fbits(p.row_lo[i]), fbits(p.row_up[i]))).collect();
+            let (mut ca, mut ra) = (c0.clone(), r0.clone());
+            refine(&p, &mut ca, &mut ra, 100000);
+            let (mut cb, mut rb) = (c0, r0);
+            refine_pt(&p, &mut cb, &mut rb);
+            assert!(same_partition(&ca, &cb) && same_partition(&ra, &rb));
+            // 列と行の色は重ならない (重なると refine_inc が同じ色として数える)
+            let cs: std::collections::HashSet<u64> = cb.iter().copied().collect();
+            assert!(rb.iter().all(|v| !cs.contains(v)));
+        }
+    }
+
+    #[test]
+    fn search_part_finds_q3_automorphisms() {
+        // `ENOMOTO_MIP_SYMFAST` の `p`: 分割の構造の上の探索は、Q3 の頂点 0 を 1・2・4・7 に写す自己同型を見つけ、どれも確かめを通る。
+        // 個別化した分割はセルの番号で対応する (同じ形なら同じ番号のセルの大きさが等しい)
+        let p = q3();
+        let (n, m) = (p.n, p.m);
+        let mut col: Vec<u64> = (0..n).map(|j| mix(mix(fbits(p.cost[j]), fbits(p.col_lo[j])), mix(fbits(p.col_up[j]), p.is_int[j] as u64))).collect();
+        let mut row: Vec<u64> = (0..m).map(|i| mix(fbits(p.row_lo[i]), fbits(p.row_up[i]))).collect();
+        refine_pt(&p, &mut col, &mut row);
+        let base = Part::from_colors(&p, &col, &row);
+        let mut row_counts: std::collections::HashMap<u64, i64> = std::collections::HashMap::new();
+        for i in 0..m {
+            let mut t = p.rows[i].clone();
+            *row_counts.entry(row_hash(p.row_lo[i], p.row_up[i], &mut t)).or_insert(0) += 1;
+        }
+        let mut sc = (PartScratch::new(n + m), PartScratch::new(n + m), vec![0u8; n]);
+        for b in [1usize, 2, 4, 7] {
+            let perm = search_part(&p, &base, &mut sc, 0, b, std::time::Instant::now(), 10.0, (u64::MAX, u64::MAX), &row_counts).unwrap();
+            assert_eq!(perm[0], b);
+            assert!(verify(&p, &perm, &row_counts));
+        }
+        let (mut pa, mut pb) = (base.clone(), base.clone());
+        indiv_refine(&p, &mut pa, &mut sc.0, 0);
+        indiv_refine(&p, &mut pb, &mut sc.1, 5);
+        assert!(part_match(&pa, &pb));
+        // 確かめの後の scratch は 0 に戻っている (次の呼びで使い回すため)
+        assert!(sc.0.acc.iter().all(|&v| v == 0) && sc.0.touched.is_empty());
+    }
+
+    #[test]
+    fn detect_seeded_uses_valid_prior_gens() {
+        // 前の生成元: 正しいもの (Q3 の平行移動) は最初から群に入り、対称性でない置換と長さの違うものは捨てる
+        let p = q3();
+        let n = p.n;
+        let (s0, _, colors) = detect_seeded(&p, 10.0, 2000, u64::MAX, u64::MAX, &[], None, &[]);
+        let s0 = s0.unwrap();
+        assert_eq!(colors.len(), n);
+        let good: Vec<usize> = (0..n).map(|u| u ^ 1).collect();
+        let mut bad: Vec<usize> = (0..n).collect();
+        bad.swap(0, 3); // 0 と 3 は距離 2 で、入れ替えると辺が写らない
+        let (s1, _, _) = detect_seeded(&p, 10.0, 2000, u64::MAX, u64::MAX, &[], Some(&colors), &[good.clone(), bad.clone(), vec![0, 1]]);
+        let s1 = s1.unwrap();
+        assert_eq!(s1.generators[0], good);
+        assert!(!s1.generators.contains(&bad));
+        assert_eq!(s1.num_orbits, s0.num_orbits);
+        assert_eq!(s1.orbit, s0.orbit);
+    }
+
     #[test]
     fn orbital_gens_orbits_without_excluded() {
         // 生成元 0: (0 1)(4 5)、生成元 1: (2 3)。列 4, 5 は 0-1 でないとして軌道から外す
@@ -2121,6 +3357,48 @@ mod tests {
         assert_eq!(orbs.len(), 1);
         assert_eq!(orbs[0].vars, vec![vec![0, 1, 2], vec![3, 4, 5]]);
         assert!(used.iter().all(|&u| u));
+    }
+
+    #[test]
+    fn orbgrp_finds_orbitope_from_cycle_generators() {
+        // 4 台の同じ機械 m に 2 つの仕事 t: 列 4t+m。生成元を 4-巡回 (m → m+1) と 3-巡回 (0 1 2) にすると、どれも 2-巡回の形でないので
+        // find_orbitopes は使えないが、列の上の群は S_4 なので ORBGRP では 2x4 のオービトープになる
+        let mut rows = vec![vec![(0, 1.0), (1, 1.0), (2, 1.0), (3, 1.0)], vec![(4, 1.0), (5, 1.0), (6, 1.0), (7, 1.0)]];
+        for m in 0..4 {
+            rows.push(vec![(m, 3.0), (4 + m, 2.0)]);
+        }
+        let mut lo = vec![1.0, 1.0];
+        lo.extend(vec![-inf(); 4]);
+        let mut up = vec![1.0, 1.0];
+        up.extend(vec![4.0; 4]);
+        let p = MipProblem::from_rows(vec![0.0; 8], vec![1.0; 8], vec![1.0, 1.0, 1.0, 1.0, 2.0, 2.0, 2.0, 2.0], 0.0, 1.0, vec![true; 8], rows, lo, up);
+        let row_perm = |f: &dyn Fn(usize) -> usize| -> Vec<usize> { (0..8).map(|j| 4 * (j / 4) + f(j % 4)).collect() };
+        let c4 = row_perm(&|m| (m + 1) % 4);
+        let c3 = row_perm(&|m| if m < 3 { (m + 1) % 3 } else { 3 });
+        let sym = Symmetry::from_generators(8, vec![c4.clone(), c3]).expect("sym");
+        assert!(find_orbitopes(&p, &sym).0.is_empty());
+        let (orbs, used) = find_orbitopes_grp(&p, &sym, &[false, false], u64::MAX, 64);
+        assert_eq!(orbs.len(), 1);
+        assert_eq!(orbs[0].vars, vec![vec![0, 1, 2, 3], vec![4, 5, 6, 7]]);
+        assert_eq!(used, vec![0, 1]);
+        // 隣の列の入れ替えは、列 c, c+1 をどの行でも入れ替える問題の対称性
+        for &(a, b, ref f) in &orbs[0].swaps {
+            assert_eq!(b, a + 1);
+            for line in &orbs[0].vars {
+                assert_eq!(f[line[a]], line[b]);
+                assert_eq!(f[line[b]], line[a]);
+            }
+            assert_eq!(verify_generators(&p, &[(**f).clone()]).len(), 1);
+        }
+        // 解の列を辞書式で降順に並べ替えられる
+        let mut x = vec![0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
+        assert!(orbs[0].canonicalize(&mut x));
+        assert_eq!(x, vec![1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0]);
+        // 4-巡回だけ (巡回群 C_4) なら対称群でないのでオービトープにしない
+        let sym4 = Symmetry::from_generators(8, vec![c4]).expect("sym");
+        assert!(find_orbitopes_grp(&p, &sym4, &[false], u64::MAX, 64).0.is_empty());
+        // find_orbitopes が使った生成元を含む成分には触らない
+        assert!(find_orbitopes_grp(&p, &sym, &[true, false], u64::MAX, 64).0.is_empty());
     }
 
     #[test]

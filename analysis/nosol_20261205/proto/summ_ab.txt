@@ -1,0 +1,49 @@
+問題                       T  腕    状態        目的値          最初の解  下界            節点 根LP秒  カット回
+neos-5104907-jarama      4  def   time_limit  -               -        795.2640           0 103.4  1
+neos-5104907-jarama      4  cut   time_limit  -               -        787.4977           4 103.8  1
+      MIP: cut round 0: CUTHARD: cut LP deadline in 80.58s (58.27s of the cap left on the clock, wall/clock 1.383)
+      MIP: cut round 1: CUTHARD: root cut time cap reached (636.249s of 60.00s) before the minimum rounds 8 -> stop
+neos-5104907-jarama      4  fj    time_limit  -               -        795.2640           0 105.7  1
+neos-5104907-jarama      4  both  time_limit  -               -        787.4977           4 103.5  1
+      MIP: cut round 0: CUTHARD: cut LP deadline in 87.30s (58.27s of the cap left on the clock, wall/clock 1.498)
+      MIP: cut round 1: CUTHARD: root cut time cap reached (648.526s of 60.00s) before the minimum rounds 8 -> stop
+ns1644855                4  def   time_limit  -               -        -1524.3333         0 281.2  3
+ns1644855                4  cut   time_limit  -               -        -1524.3333         3 291.9  1
+      MIP: cut round 0: CUTHARD: cut LP deadline in 0.00s (0.00s of the cap left on the clock, wall/clock 0.360)
+      MIP: cut round 1: CUTHARD: root cut time cap reached (100.432s of 60.00s) before the minimum rounds 8 -> stop
+ns1644855                4  fj    time_limit  -               -        -1524.3333         0 279.5  3
+ns1644855                4  both  time_limit  -               -        -1524.3333         3 299.0  1
+      MIP: cut round 0: CUTHARD: cut LP deadline in 0.00s (0.00s of the cap left on the clock, wall/clock 0.419)
+      MIP: cut round 1: CUTHARD: root cut time cap reached (100.492s of 60.00s) before the minimum rounds 8 -> stop
+s100                     1  def   time_limit  -               -        -inf               0 -      -1
+s100                     1  cut   time_limit  -               -        -inf               0 -      -1
+s100                     1  fj    time_limit  -               -        -inf               0 -      -1
+      MIP: ROOTFJ p: FJ + Local-MIP before the root LP 10.00s (cap 10.00s), 0 improving solutions, accepted false, incumbent None -> None (10.64s)
+s100                     1  both  time_limit  -               -        -inf               0 -      -1
+      MIP: ROOTFJ p: FJ + Local-MIP before the root LP 10.00s (cap 10.00s), 0 improving solutions, accepted false, incumbent None -> None (10.57s)
+rail01                   4  def   time_limit  -               -        -79.7360          11 23.5   8
+rail01                   4  cut   time_limit  -               -        -79.6884           6 23.9   4
+      MIP: cut round 0: CUTHARD: cut LP deadline in 158.04s (58.17s of the cap left on the clock, wall/clock 2.717)
+      MIP: cut round 1: CUTHARD: cut LP deadline in 67.44s (40.49s of the cap left on the clock, wall/clock 1.666)
+      MIP: cut round 2: CUTHARD: cut LP deadline in 46.56s (27.71s of the cap left on the clock, wall/clock 1.680)
+rail01                   4  fj    time_limit  -28.2708        190.0    -80.3708           4 22.5   8
+rail01                   4  both  time_limit  -               -        -79.6884           6 23.3   4
+      MIP: cut round 0: CUTHARD: cut LP deadline in 136.96s (57.87s of the cap left on the clock, wall/clock 2.367)
+      MIP: cut round 1: CUTHARD: cut LP deadline in 61.83s (40.40s of the cap left on the clock, wall/clock 1.531)
+      MIP: cut round 2: CUTHARD: cut LP deadline in 43.29s (27.58s of the cap left on the clock, wall/clock 1.570)
+rail02                   4  def   time_limit  -               -        -206.0921          4 87.2   1
+rail02                   4  cut   time_limit  -               -        -206.0921          4 92.1   1
+      MIP: cut round 0: CUTHARD: cut LP deadline in 413.61s (57.61s of the cap left on the clock, wall/clock 7.179)
+      MIP: cut round 1: CUTHARD: cut LP deadline in 0.00s (0.00s of the cap left on the clock, wall/clock 1.967)
+rail02                   4  fj    time_limit  -               -        -206.0921          4 91.0   1
+rail02                   4  both  time_limit  -               -        -206.0921          4 88.2   1
+      MIP: cut round 0: CUTHARD: cut LP deadline in 556.13s (58.31s of the cap left on the clock, wall/clock 9.537)
+      MIP: cut round 1: CUTHARD: cut LP deadline in 0.00s (0.00s of the cap left on the clock, wall/clock 1.996)
+gfd-schedulen180f7d50m30k18 4  def   time_limit  -               -        1.0000             4 55.4   8
+gfd-schedulen180f7d50m30k18 4  cut   time_limit  -               -        1.0000             4 53.2   1
+      MIP: cut round 0: CUTHARD: cut LP deadline in 24.59s (39.46s of the cap left on the clock, wall/clock 0.623)
+      MIP: cut round 1: CUTHARD: root cut time cap reached (269.950s of 60.00s) before the minimum rounds 8 -> stop
+gfd-schedulen180f7d50m30k18 4  fj    time_limit  -               -        1.0000             4 55.1   7
+gfd-schedulen180f7d50m30k18 4  both  time_limit  -               -        1.0000             4 54.8   1
+      MIP: cut round 0: CUTHARD: cut LP deadline in 32.19s (39.46s of the cap left on the clock, wall/clock 0.816)
+      MIP: cut round 1: CUTHARD: root cut time cap reached (269.955s of 60.00s) before the minimum rounds 8 -> stop

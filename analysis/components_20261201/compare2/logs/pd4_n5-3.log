@@ -1,0 +1,31 @@
+Root LP: the two-phase method finished first (0.06s)
+Presolve: 1062 rows, 2550 columns -> 836 rows, 2143 columns (0.09s)
+Components: 6 components (5 to solve), columns [2128, 3, 3, 3, 3, 3], constant 1.55e2 (0.006s)
+Component 0 (3 columns, 1 rows, round 1): Optimal objective Some(200.0) bound 2e2 nodes 0 (budget 3.433e7 ticks)
+Component 2 (3 columns, 1 rows, round 1): Optimal objective Some(300.0) bound 3e2 nodes 0 (budget 3.433e7 ticks)
+Component 3 (3 columns, 1 rows, round 1): Optimal objective Some(200.0) bound 2e2 nodes 0 (budget 3.433e7 ticks)
+Component 4 (3 columns, 1 rows, round 1): Optimal objective Some(200.0) bound 2e2 nodes 0 (budget 3.433e7 ticks)
+Component 5 (2128 columns, 831 rows, round 1): Optimal objective Some(6850.0) bound 6.85e3 nodes 348 (budget 5.976e10 ticks)
+Components: combined Optimal objective Some(8105.0) bound 8.105e3 nodes 348 (26.16s)
+Presolve: 1062 rows, 2550 columns -> 10 rows, 5 columns (0.00s)
+Solving with the slope-intercept dual two-phase method
+RESULT {"status": "optimal", "objective": 8105.0, "best_bound": 8105.0, "nodes": 348, "root_bound": 200.0, "first_solution_time": 0.106606851, "first_solution_objective": 300.0, "time": 26.261462726999525}
+HNFPRE: round 0 eq 747 int_eq 0 rat_skip 0 comps 0 done 0 gave_up 0 cols 0 rank 0 fixes 0 congs 0 (gen 0, tighten 0, max_mod 0) infeasible false (0.000s) gave_up_why 0/0/0
+HNFPRE: round 0 tightened 0 columns
+COMPSPLIT: 6 components, 1 copies, 5 to solve
+HNFPRE: round 0 eq 0 int_eq 0 rat_skip 0 comps 0 done 0 gave_up 0 cols 0 rank 0 fixes 0 congs 0 (gen 0, tighten 0, max_mod 0) infeasible false (0.000s) gave_up_why 0/0/0
+HNFPRE: round 0 tightened 0 columns
+HNFPRE: round 0 eq 0 int_eq 0 rat_skip 0 comps 0 done 0 gave_up 0 cols 0 rank 0 fixes 0 congs 0 (gen 0, tighten 0, max_mod 0) infeasible false (0.000s) gave_up_why 0/0/0
+HNFPRE: round 0 tightened 0 columns
+HNFPRE: round 0 eq 0 int_eq 0 rat_skip 0 comps 0 done 0 gave_up 0 cols 0 rank 0 fixes 0 congs 0 (gen 0, tighten 0, max_mod 0) infeasible false (0.000s) gave_up_why 0/0/0
+HNFPRE: round 0 tightened 0 columns
+MIP: MEMCAP: tid 0 limit 11754 MB peak rss 0 MB level-reads 0/0/0 first-at 0.0/0.0/0.0 s; strips 0 local dse 0 basis 0 pool dse 0 basis 0 siblu 0
+HNFPRE: round 0 eq 0 int_eq 0 rat_skip 0 comps 0 done 0 gave_up 0 cols 0 rank 0 fixes 0 congs 0 (gen 0, tighten 0, max_mod 0) infeasible false (0.000s) gave_up_why 0/0/0
+HNFPRE: round 0 tightened 0 columns
+MIP: MEMCAP: tid 0 limit 11754 MB peak rss 0 MB level-reads 0/0/0 first-at 0.0/0.0/0.0 s; strips 0 local dse 0 basis 0 pool dse 0 basis 0 siblu 0
+MIP: MEMCAP: tid 0 limit 11754 MB peak rss 0 MB level-reads 0/0/0 first-at 0.0/0.0/0.0 s; strips 0 local dse 0 basis 0 pool dse 0 basis 0 siblu 0
+MIP: MEMCAP: tid 0 limit 11754 MB peak rss 0 MB level-reads 0/0/0 first-at 0.0/0.0/0.0 s; strips 0 local dse 0 basis 0 pool dse 0 basis 0 siblu 0
+HNFPRE: round 0 eq 747 int_eq 0 rat_skip 0 comps 0 done 0 gave_up 0 cols 0 rank 0 fixes 0 congs 0 (gen 0, tighten 0, max_mod 0) infeasible false (0.000s) gave_up_why 0/0/0
+HNFPRE: round 0 tightened 0 columns
+MIP: MEMCAP: tid 0 limit 11754 MB peak rss 113 MB level-reads 0/0/0 first-at 0.0/0.0/0.0 s; strips 0 local dse 0 basis 0 pool dse 0 basis 0 siblu 0
+MIP: RCSTRONG: knapsack row (all threads, cumulative): calls 871, pruned 0, tightened 14, built 5 (mean length 47.0)

@@ -102,12 +102,26 @@ fn inputs_pass_through_unchanged(n: usize, a: &FaerCsr, gv: GView<'_>) -> bool {
 /// 代入で現れた項がさらに同じパスで消去された変数であることがある (連鎖) ので、
 /// 新しい項はキューに戻して再度判定する (推移的)。同一パス内で確保済み変数を
 /// 両側とも使わない規則により循環はなく、必ず停止する。重複列は `accum` で合算し、
-/// `|v| <= TOL` の項は落とす。出力は列の昇順。
-fn rewrite_row(accum: &mut SparseAccum, row: &[(usize, f64)], rhs: f64, subs: &[Substitution], by_var: &[Option<usize>]) -> (Vec<(usize, f64)>, f64) {
+/// `|v| <= TOL` の項は、列の取りうる値で項も TOL 以下のときだけ落とす (下の `keep`)。出力は列の昇順。
+fn rewrite_row(accum: &mut SparseAccum, row: &[(usize, f64)], rhs: f64, subs: &[Substitution], by_var: &[Option<usize>], lb: &[f64], ub: &[f64]) -> (Vec<(usize, f64)>, f64) {
+    // 係数が TOL 以下の項を落としてよいのは、その列の取りうる値で項がやはり TOL 以下のときだけ (HIGHSFIX、HiGHS #3507 と同じ形)。
+    // 代入で小さい係数ができても (1e-9 の係数 × 1e-7 / 1e-6 など)、列の値が 1e5 なら項は 1e-5 になり、右辺を補わずに落とすと
+    // 実行可能な問題を実行不能と判定する (fuzz_smallcoef の種 61)。境界が無限の列の小さい係数は落とさない。
+    // `ENOMOTO_T_DOUBLETON_TERM_RANGE=0` で従来どおり係数だけで落とす
+    let keep = |j: usize, v: f64| -> bool {
+        if v.abs() > TOL {
+            return true;
+        }
+        if v == 0.0 || tunable!("ENOMOTO_T_DOUBLETON_TERM_RANGE", 1usize, usize) == 0 {
+            return false;
+        }
+        let m = lb[j].abs().max(ub[j].abs());
+        !(v.abs() * m <= TOL)
+    };
     // 高速経路 (一般経路とビット一致): 列が狭義増加で消去変数を含まない行は、
     // TOL 以下の項を落とすだけでそのまま返る。
     if row.windows(2).all(|w| w[0].0 < w[1].0) && row.iter().all(|&(j, _)| by_var[j].is_none()) {
-        return (crate::sparse::collect_with_capacity(row.len(), row.iter().copied().filter(|&(_, v)| v.abs() > TOL)), rhs);
+        return (crate::sparse::collect_with_capacity(row.len(), row.iter().copied().filter(|&(j, v)| keep(j, v))), rhs);
     }
     // 一般経路: 共有の疎アキュムレータに合算し、列の昇順で取り出す。
     accum.reset();
@@ -125,7 +139,7 @@ fn rewrite_row(accum: &mut SparseAccum, row: &[(usize, f64)], rhs: f64, subs: &[
             accum.add(j, v);
         }
     }
-    (accum.take_sorted(TOL), new_rhs)
+    (accum.take_sorted(0.0).into_iter().filter(|&(j, v)| keep(j, v)).collect(), new_rhs)
 }
 
 /// 二項等式消去の単一パス (`G` を CSR で受け取る版)。
@@ -256,7 +270,7 @@ fn eliminate_doubleton_equalities_full(n: usize, a: &FaerCsr, b: &[f64], gv: GVi
 
         claimed.insert(var_elim);
         by_var[var_elim] = Some(subs.len());
-        subs.push(Substitution { var: var_elim, terms: vec![(var_keep, coeff_keep)], rhs, coeff: coeff_elim });
+        subs.push(Substitution { var: var_elim, terms: vec![(var_keep, coeff_keep)], rhs, coeff: coeff_elim, lb: lb[var_elim], ub: ub[var_elim] });
         eliminated_a_row[i] = true;
     }
 
@@ -281,13 +295,13 @@ fn eliminate_doubleton_equalities_full(n: usize, a: &FaerCsr, b: &[f64], gv: GVi
         let tol = IMPLIED_TOL;
         // coeff_keep * x_keep <= rhs - lo
         if lo.is_finite() && !(r_hi <= sub.rhs - lo + tol * (1.0 + (sub.rhs - lo).abs())) {
-            let (row1, rhs1) = rewrite_row(&mut accum, &[(var_keep, coeff_keep)], sub.rhs - lo, &subs, &by_var);
+            let (row1, rhs1) = rewrite_row(&mut accum, &[(var_keep, coeff_keep)], sub.rhs - lo, &subs, &by_var, lb, ub);
             extra_g_rows.push(row1);
             extra_h.push(rhs1);
         }
         // -coeff_keep * x_keep <= hi - rhs
         if hi.is_finite() && !(r_lo >= sub.rhs - hi - tol * (1.0 + (sub.rhs - hi).abs())) {
-            let (row2, rhs2) = rewrite_row(&mut accum, &[(var_keep, -coeff_keep)], hi - sub.rhs, &subs, &by_var);
+            let (row2, rhs2) = rewrite_row(&mut accum, &[(var_keep, -coeff_keep)], hi - sub.rhs, &subs, &by_var, lb, ub);
             extra_g_rows.push(row2);
             extra_h.push(rhs2);
         }
@@ -300,7 +314,7 @@ fn eliminate_doubleton_equalities_full(n: usize, a: &FaerCsr, b: &[f64], gv: GVi
         if eliminated_a_row[i] {
             continue;
         }
-        let (new_row, new_rhs) = rewrite_row(&mut accum, &row, b[i], &subs, &by_var);
+        let (new_row, new_rhs) = rewrite_row(&mut accum, &row, b[i], &subs, &by_var, lb, ub);
         new_a_rows.push(new_row);
         new_b.push(new_rhs);
     }
@@ -308,7 +322,7 @@ fn eliminate_doubleton_equalities_full(n: usize, a: &FaerCsr, b: &[f64], gv: GVi
     let mut new_g_rows = Vec::with_capacity(real_g_rows.len());
     let mut new_h = Vec::with_capacity(real_g_rhs.len() + 2 * n + extra_h.len());
     for (row, &rhs) in real_g_rows.iter().zip(real_g_rhs) {
-        let (new_row, new_rhs) = rewrite_row(&mut accum, row, rhs, &subs, &by_var);
+        let (new_row, new_rhs) = rewrite_row(&mut accum, row, rhs, &subs, &by_var, lb, ub);
         new_g_rows.push(new_row);
         new_h.push(new_rhs);
     }

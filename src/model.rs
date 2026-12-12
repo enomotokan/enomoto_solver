@@ -191,6 +191,7 @@ impl PyModel {
     /// - `"best_bound"` / `"mip_gap"` / `"nodes"` / `"lp_iterations"`: 整数最適化の探索の要約 (LP では `None`)。
     /// - `"root_bound"` / `"first_solution_time"` / `"first_solution_objective"`: 根の切除平面ループ後の下界 (再スタートがあれば最後の根の
     ///   もので、暫定解の目的値で上から切り詰める)、最初の暫定解の時刻 [秒] と目的値 (整数最適化の評価用。なければ `None`)。
+    /// - `"root_lp_value"` / `"root_lp_time"`: 最初の根の LP (カットの前) の目的値と解くのにかかった秒 (記録用。なければ `None`)。
     ///
     /// `lp_solver`: 各 LP の解法。`"auto"` (既定: 前処理後の行数が 5000 以上なら傾き・切片双対二段解法と
     /// 内点法 + クロスオーバーを同時に解き、先に結論を出した側を採る。未満なら二段解法)、`"simplex"`
@@ -269,11 +270,13 @@ impl PyModel {
                 dict.set_item(pyo3::intern!(py, "lp_iterations"), m.lp_iterations)?;
                 let opt = |v: f64| if v.is_nan() { None } else { Some(v) };
                 dict.set_item(pyo3::intern!(py, "root_bound"), opt(m.root_bound))?;
+                dict.set_item(pyo3::intern!(py, "root_lp_value"), opt(m.root_lp_value))?;
+                dict.set_item(pyo3::intern!(py, "root_lp_time"), opt(m.root_lp_time))?;
                 dict.set_item(pyo3::intern!(py, "first_solution_time"), opt(m.first_solution_time))?;
                 dict.set_item(pyo3::intern!(py, "first_solution_objective"), opt(m.first_solution_objective))?;
             }
             None => {
-                for k in ["best_bound", "mip_gap", "nodes", "lp_iterations", "root_bound", "first_solution_time", "first_solution_objective"] {
+                for k in ["best_bound", "mip_gap", "nodes", "lp_iterations", "root_bound", "root_lp_value", "root_lp_time", "first_solution_time", "first_solution_objective"] {
                     dict.set_item(k, py.None())?;
                 }
             }

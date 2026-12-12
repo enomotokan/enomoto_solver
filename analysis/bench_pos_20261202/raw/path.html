@@ -1,0 +1,97 @@
+<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 3.2 Final//EN">
+<HTML>
+<HEAD>
+<TITLE></TITLE>
+<META NAME="generator" CONTENT="HTML::TextToHTML v2.25">
+</HEAD>
+<BODY>
+<PRE>
+20 Nov 2026  =============================================================
+             MILP cases that are slightly pathological (preprocessed data)
+             =============================================================
+                         H. Mittelmann (<A HREF="mailto:mittelmann@asu.edu">mittelmann@asu.edu</A>)
+</PRE>
+<br>
+ COPT-9.0.0:  <a href="https://www.shanshu.ai/copt/">COPT</a><br>
+ SCIP-10.0.0:  <a href="https://scipopt.org">SCIP with SOPLEX</a><br>
+ SCIP-11.0.0:  <a href="https://scipopt.org">SCIP-conc with SOPLEX</a><br>
+ HiGHS-1.16.0:   <a href="https://github.com/ERGO-Code/HiGHS">HiGHS</a><br>
+ (X)SMOO:     <a href="https://www.i2damo.de/de/software">Smoothie[FiberSCIP-cpx/spx+HiGHS]</a><br>
+ XOPT-0.0.8:     <a href="http://sribd.cn/en/article/813">XOPT</a><br>
+ Optverse-2.0.1   <a href="https://www.huaweicloud.com/intl/en-us/product/optverse.html">OPTV</a><br>
+<p>These codes were run with the <a href="https://miplib.zib.de">MIPLIB2017</a> scripts in default mode on 12 threads of
+an AMD Ryzen 9 5900X (12 cores, 128GB) on problems from
+<a href="https://plato.asu.edu/ftp/path/">here</a>.
+Times given are elapsed CPU seconds. Time limit 3 hrs. 
+<font color="red">The instances were preprocessed by using SCIP to randomly perturb rows/columns and performing a quick presolve. </font>.<p>
+This benchmark is not giving a representative impression of the relative
+performance of the codes.
+<p>
+<a href="https://plato.asu.edu/ftp/p_path.res">Table for all solvers</a>,
+<a href="https://plato.asu.edu/ftp/p_path_res/">Result files per solver</a>,
+<a href="https://plato.asu.edu/ftp/p_path_logs/">Log files per solver</a>
+<p>
+<pre>
+Scaled shifted geometric mean of runtimes and problems solved (45 total)
+
+        COPT SCIP SCIPCO HiGHS  SMOO  XSMO  XOPT  OPTV
+--------------------------------------------------------
+scaled     1  25.5  6.51  5.64  11.4  9.41  13.9  1.85
+solved    41    20    30    32    29    33    24    38
+--------------------------------------------------------
+MATLAB has HiGHS as default solver starting with 2024a
+
+                  problem statistics
+=================================================
+problem    constraints    variables    nonzeros 
+-------------------------------------------------
+bc               1913         1751      276842
+chrom_256       16895        18432       67572 
+chrom_512       33791        36864      135156 
+chrom_1024      67583        73728      270324
+neos-849702      1041         1737       19308
+ns1943024         143          870        3840
+ns1952667          41        13264      335643
+ns1954122      640802       640800     2560000
+ns2017839       54510        55224      317840
+ns2034125       14401        12000     2549071
+ns2070961        7965         3210       23072
+ns2071214        6250         2720       21474
+ns2081729        1190          661        5680
+ns2082847          85          850        4459
+ns2164569       12747        27793       63940
+ns2267839         395         3265       19324
+ns2319318       67760        15800      260284
+ns2319914       48529         9651      276098
+ns2326618        6306         4170       20728
+ns2350781         609         2702       23703
+ns2369235        2190          906        9879
+ns2382816        1791          948        9978
+ns2394796        1473          948       23268
+ns2441809       15125        15416      736865
+ns2494475        8242         7281       25168
+ns2844866      133505         4032      270145
+ns29903        262037        99066      588074
+ns2996139       31452        39117       76684
+ns3134812       28324        13681       58251
+ns3337549        1556         3089       49892
+ns3360030       25416        16860      452960
+ns3555904      146493        37461      793605
+ns3633010       15398         9510       73604
+ns3974959       44662        25870      350350
+ns4165869       85865        31728      270474
+ns4228793      220730        76322      581016
+ns43503         15124         5724       61455
+ns4636843        5953          288       76464
+ns476799        47953        76398      226984
+ns4976508      274416       196788     1166508
+ns5013590       53957        27061      134480 
+u30t24ramp      46059         6480      139893
+u40t24ramp      61396         8640      186524
+u40t24wc        56768         7720      178060 
+u50t24wc        70948         9650      222575
+============================================================
+</PRE>
+
+</BODY>
+</HTML>

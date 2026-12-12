@@ -147,3 +147,24 @@ pub(crate) fn report(m: usize, n: usize, nnz: usize, free: usize) {
         std::process::exit(0);
     }
 }
+
+/// 診断 `ENOMOTO_MIP_DEBUG_PRETIME_FINE` (`ENOMOTO_MIP_DEBUG_PRETIME` と一緒に使う。analysis/effaudit_20261204/root.md): 段の中の細かい区間
+/// (プロービングの 1 回の試しの伝播 `prb_prop`・後始末 `prb_book` (中に含意の表への追加 `prb_impl`)、窓 (`ENOMOTO_MIP_PREPAR` の `p`) の試し `prb_win`・
+/// 窓の結果の取り込み `prb_derived`、列挙の行の選び `enum_sel`・列挙 `enum_rec`
+/// (中に解ごとの境界の集め `enum_leaf`)、衝突グラフの組み立て `clq_build`) も表に足す。時刻を読むだけで道筋は変えない。区間は入れ子になりうる
+pub(crate) fn fine_on() -> bool {
+    env_on() && env_str!("ENOMOTO_MIP_DEBUG_PRETIME_FINE").is_some()
+}
+
+/// [`fine`] の区間 (落とすときに足す。診断が切なら時刻も読まない)
+pub(crate) struct Fine(&'static str, Option<Instant>);
+impl Drop for Fine {
+    fn drop(&mut self) {
+        if let Some(t) = self.1 {
+            add(self.0, t.elapsed().as_secs_f64());
+        }
+    }
+}
+pub(crate) fn fine(key: &'static str) -> Fine {
+    Fine(key, if fine_on() { Some(Instant::now()) } else { None })
+}

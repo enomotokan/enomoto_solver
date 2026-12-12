@@ -191,6 +191,9 @@ pub enum Status {
     TimeLimit,
     /// 整数最適化がノード数上限で打ち切られた (暫定解があれば `x` と `objective` に入る)。
     NodeLimit,
+    /// 整数最適化がメモリの見張り (`ENOMOTO_MIP_MEMCAP` の段階 3) で打ち切られた (暫定解があれば `x` と `objective` に入る)。
+    /// 以前は `TimeLimit` と区別していなかった (analysis/notsolved4t_20261212)。
+    MemoryLimit,
 }
 
 /// 求解ごとのオプション (モデルの中身ではなく、何を報告するかを変えるもの)。
@@ -228,6 +231,7 @@ impl Status {
             Status::NotSolved => "not_solved",
             Status::TimeLimit => "time_limit",
             Status::NodeLimit => "node_limit",
+            Status::MemoryLimit => "memory_limit",
         }
     }
 }
@@ -261,6 +265,10 @@ pub struct MipSummary {
     pub lp_iterations: u64,
     /// 根の切除平面ループを終えた時点の LP の目的値 (再スタートがあれば最後の根のもの。なければ NaN)。
     pub root_bound: f64,
+    /// 最初の根の LP (カットの前) の目的値 (再スタートの後の根の LP ではない。なければ NaN)。
+    pub root_lp_value: f64,
+    /// 最初の根の LP を解くのにかかった秒 (なければ NaN)。
+    pub root_lp_time: f64,
     /// 最初の暫定解を見つけた時刻 [秒] (求解の開始から。なければ NaN)。
     pub first_solution_time: f64,
     /// 最初の暫定解の目的値 (なければ NaN)。

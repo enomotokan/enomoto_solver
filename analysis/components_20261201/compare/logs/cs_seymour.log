@@ -1,0 +1,34 @@
+Presolve: 4811 rows, 1155 columns -> 4581 rows, 913 columns (1.59s)
+Components: 2 components (2 to solve), columns [911, 2], constant 1.7e2 (0.008s)
+Presolve: 1 rows, 2 columns -> 0 rows, 0 columns (0.00s)
+Root LP: objective 1.0000000000e0 (0.01s)
+     time      nodes      open        best bound         incumbent       gap
+     0.0s          0         0     1.000000000e0     1.000000000e0     0.00%
+Component 0 (2 columns, 1 rows): Optimal objective Some(1.0) bound 1e0 nodes 0 in 0.01s (budget 0.01s)
+Presolve: 4550 rows, 911 columns -> 4550 rows, 911 columns (2.06s)
+Root LP: objective 2.3452510517e2 (0.66s)
+Root cuts: objective 2.3452510517e2 -> 2.3757939181e2, 24 cuts in the LP (5.35s)
+     time      nodes      open        best bound         incumbent       gap
+    10.1s          1         0     2.380000000e2     2.660000000e2    10.53%
+    17.3s          3         2     2.380000000e2     2.660000000e2    10.53%
+    22.3s        116       115     2.380000000e2     2.650000000e2    10.19%
+    28.0s        302       178     2.380000000e2     2.570000000e2     7.39%
+    34.0s        402       222     2.380000000e2     2.560000000e2     7.03%
+    39.0s        578       352     2.380000000e2     2.560000000e2     7.03%
+    44.6s        802       480     2.380000000e2     2.560000000e2     7.03%
+    49.6s        989       597     2.380000000e2     2.560000000e2     7.03%
+    54.6s       1173       719     2.380000000e2     2.560000000e2     7.03%
+    56.3s       1231         0     2.380000000e2     2.560000000e2     7.03%
+Component 1 (911 columns, 4550 rows): TimeLimit objective Some(256.0) bound 2.38e2 nodes 1231 in 58.35s (budget 58.35s)
+Components: combined TimeLimit objective Some(427.0) bound 4.09e2 nodes 1231 (58.37s)
+RESULT {"status": "time_limit", "objective": 427.0, "best_bound": 409.0, "nodes": 1231, "root_bound": 1.0, "first_solution_time": 1.642019566, "first_solution_objective": 1.0, "time": 60.012951018999956}
+HNFPRE: round 0 eq 0 int_eq 0 rat_skip 0 comps 0 done 0 gave_up 0 cols 0 rank 0 fixes 0 congs 0 (gen 0, tighten 0, max_mod 0) infeasible false (0.000s) gave_up_why 0/0/0
+HNFPRE: round 0 tightened 0 columns
+COMPSPLIT: 2 components, 0 copies, 2 to solve
+HNFPRE: round 0 eq 0 int_eq 0 rat_skip 0 comps 0 done 0 gave_up 0 cols 0 rank 0 fixes 0 congs 0 (gen 0, tighten 0, max_mod 0) infeasible false (0.000s) gave_up_why 0/0/0
+HNFPRE: round 0 tightened 0 columns
+MIP: MEMCAP: tid 0 limit 11829 MB peak rss 0 MB level-reads 0/0/0 first-at 0.0/0.0/0.0 s; strips 0 local dse 0 basis 0 pool dse 0 basis 0 siblu 0
+HNFPRE: round 0 eq 0 int_eq 0 rat_skip 0 comps 0 done 0 gave_up 0 cols 0 rank 0 fixes 0 congs 0 (gen 0, tighten 0, max_mod 0) infeasible false (0.000s) gave_up_why 0/0/0
+HNFPRE: round 0 tightened 0 columns
+MIP: MEMCAP: tid 0 limit 11829 MB peak rss 123 MB level-reads 0/0/0 first-at 0.0/0.0/0.0 s; strips 0 local dse 0 basis 0 pool dse 0 basis 0 siblu 0
+MIP: RCSTRONG: knapsack row (all threads, cumulative): calls 2048, pruned 0, tightened 0, built 6 (mean length 8.0)

@@ -77,6 +77,24 @@ fn int_keys(p: &MipProblem, vr: &[bool]) -> Vec<u64> {
 }
 
 /// 畳む。畳まないなら `None`。
+thread_local! {
+    /// 畳み込みの判定に使える秒 ([`solve_folded`]・[`solve_folded_any`] が求解の時間の上限を置く。それ以外では無限)
+    static FOLD_TIME_LEFT: std::cell::Cell<f64> = const { std::cell::Cell::new(f64::INFINITY) };
+}
+
+/// `secs` を畳み込みの判定に使える秒にして `f` を実行し、元に戻す
+fn with_fold_time<R>(secs: f64, f: impl FnOnce() -> R) -> R {
+    let prev = FOLD_TIME_LEFT.with(|c| c.replace(secs.max(0.0)));
+    let r = f();
+    FOLD_TIME_LEFT.with(|c| c.set(prev));
+    r
+}
+
+/// [`try_fold_with`] を、畳み込みの判定に使える秒を `secs` にして呼ぶ (試作 `ENOMOTO_MIP_ROWFOLD` から使う。[`super::rowfold`])。
+pub(crate) fn try_fold_timed(p: &MipProblem, verbose: bool, fl: &str, secs: f64) -> Option<MipFold> {
+    with_fold_time(secs, || try_fold_with(p, verbose, fl))
+}
+
 pub fn try_fold(p: &MipProblem, verbose: bool) -> Option<MipFold> {
     try_fold_with(p, verbose, flags()?)
 }
@@ -86,6 +104,9 @@ pub fn try_fold_with(p: &MipProblem, verbose: bool, fl: &str) -> Option<MipFold>
     let log = verbose || !fl.contains('q');
     let t0 = std::time::Instant::now();
     let opts = crate::simplex::lp_fold::opts_from_env(fl.contains('r'));
+    // 畳み込みの判定の時間の上限 (`max_secs`) を、求解の時間の上限の残り ([`FOLD_TIME_LEFT`]) でも切る。square47 (非零 2733 万) は
+    // 畳めないと決めるまでに 19〜27 秒かかり、時間の上限 20 秒で 28 秒まで越えていた (analysis/hybrid_20261202 35 節)
+    let opts = crate::simplex::lp_fold::FoldOpts { max_secs: opts.max_secs.min(FOLD_TIME_LEFT.with(|c| c.get())), ..opts };
     let ints = fl.contains('i');
     let f = if !ints {
         Fold::build(&fold_in(p, None, None), opts)
@@ -102,6 +123,10 @@ pub fn try_fold_with(p: &MipProblem, verbose: bool, fl: &str) -> Option<MipFold>
         // どこまで縮むかの上限を数える (analysis/drcrtu_20261111.md の (6))。戻せる保証がないので解くのには使わない
         let vr: Vec<bool> = if fl.contains('c') && env_str!("ENOMOTO_T_FOLD_NOVR").is_some() { vec![false; p.m] } else { vr };
         let keys = int_keys(p, &vr);
+        // 段の間で時間の上限 (`opts.max_secs`、求解の残りで切ったもの) を見て、越えたら畳まない (変化なし。analysis/hybrid_20261202 35 節)
+        if t0.elapsed().as_secs_f64() > opts.max_secs {
+            return None;
+        }
         if env_str!("ENOMOTO_T_FOLD_PROF").is_some() { eprintln!("FOLD_PROF mip keys {:.3}s", t0.elapsed().as_secs_f64()); }
         let f1 = Fold::build(&fold_in(p, Some(&keys), None), FoldOpts { max_ratio: 1.0, ..opts });
         match f1 {
@@ -187,6 +212,9 @@ pub fn try_fold_with(p: &MipProblem, verbose: bool, fl: &str) -> Option<MipFold>
                 };
                 let gdata: Vec<Option<(bool, Vec<Vec<(usize, f64)>>)>> = groups.iter().map(|(_, mem)| group_s(mem)).collect();
                 if env_str!("ENOMOTO_T_FOLD_PROF").is_some() { eprintln!("FOLD_PROF mip gdata {:.3}s", t0.elapsed().as_secs_f64()); }
+                if t0.elapsed().as_secs_f64() > opts.max_secs {
+                    return None;
+                }
                 // 近道: V_R の条件を満たす組を全部並べた行列が TU なら全部認める (TU の十分条件は列を減らしても成り立つので、
                 // 1 組ずつ足していっても全部認められる。結果は 1 組ずつの判定と同じ)
                 let all_ok = {
@@ -209,6 +237,9 @@ pub fn try_fold_with(p: &MipProblem, verbose: bool, fl: &str) -> Option<MipFold>
                     super::tu::tu_cols_f64(nr, &cols_all)
                 };
                 if env_str!("ENOMOTO_T_FOLD_PROF").is_some() { eprintln!("FOLD_PROF mip batch {:.3}s ok {all_ok}", t0.elapsed().as_secs_f64()); }
+                if t0.elapsed().as_secs_f64() > opts.max_secs {
+                    return None;
+                }
                 // 1 周目は今まで通り (剥がしと 2 色塗りの十分条件、組の大きい順)。`n` なら 1 周目に外れた組を同じ順で 2 周目に
                 // ネットワークの判定で確かめ直す (1 周目の結果は `n` なしと同じになり、認める組は増えるだけ。1 周目から一般の判定を
                 // 使うと、早く認めた組の成分が 2 色塗りで分からなくなり、後の組がまとめて外れて s100 で 6289 → 1038 組に減った)
@@ -241,6 +272,9 @@ pub fn try_fold_with(p: &MipProblem, verbose: bool, fl: &str) -> Option<MipFold>
                     }
                 }
                 for pass in 0..2 {
+                    if t0.elapsed().as_secs_f64() > opts.max_secs {
+                        return None;
+                    }
                     if pass == 1 && !use_net {
                         break;
                     }
@@ -355,7 +389,8 @@ pub fn try_fold_with(p: &MipProblem, verbose: bool, fl: &str) -> Option<MipFold>
                     );
                 }
                 if env_str!("ENOMOTO_T_FOLD_PROF").is_some() { eprintln!("FOLD_PROF mip groups {:.3}s", t0.elapsed().as_secs_f64()); }
-                Fold::build(&fold_in(p, Some(&keys), Some(&single)), opts)
+                // 2 度目の組み立ては、時間の上限の残り (最初からの経過を引いた分) で切る
+                Fold::build(&fold_in(p, Some(&keys), Some(&single)), FoldOpts { max_secs: (opts.max_secs - t0.elapsed().as_secs_f64()).max(0.0), ..opts })
             }
         }
     };
@@ -578,6 +613,10 @@ fn impl_diag_members(p: &MipProblem, q: &MipProblem, f: &Fold) {
 
 /// `ENOMOTO_MIP_FOLD`: 畳んで `solve` で解き、元に戻す。畳まないなら `None`。安全網に外れたら残りの時間で元を `solve` で解く。
 pub fn solve_folded(p: &MipProblem, time_limit: f64, verbose: bool, solve: &dyn Fn(&MipProblem, f64) -> MipResult) -> Option<MipResult> {
+    with_fold_time(time_limit, || solve_folded_inner(p, time_limit, verbose, solve))
+}
+
+fn solve_folded_inner(p: &MipProblem, time_limit: f64, verbose: bool, solve: &dyn Fn(&MipProblem, f64) -> MipResult) -> Option<MipResult> {
     if flags().is_some_and(|f| f.contains('c')) {
         // 数えるだけ (畳んだ数を出して解かずに終える)
         let _ = try_fold(p, true);
@@ -630,6 +669,16 @@ fn solve_folded_mf(p: &MipProblem, mf: MipFold, time_limit: f64, verbose: bool, 
 /// 戻すのは 3 段 (畳んだ問題の後処理 → 配る (整数の組は繊維の LP) → 前の前処理の後処理) で、最後に元の問題での実行可能性を確かめる。
 /// `solve` は前処理をかける求解、`solve_np` はかけない求解。
 pub fn solve_folded_any(
+    p: &MipProblem,
+    time_limit: f64,
+    verbose: bool,
+    solve: &dyn Fn(&MipProblem, f64) -> MipResult,
+    solve_np: &dyn Fn(&MipProblem, f64) -> MipResult,
+) -> Option<MipResult> {
+    with_fold_time(time_limit, || solve_folded_any_inner(p, time_limit, verbose, solve, solve_np))
+}
+
+fn solve_folded_any_inner(
     p: &MipProblem,
     time_limit: f64,
     verbose: bool,
