@@ -13398,6 +13398,20 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
 - smallcoef の BAD 1T 130 → 129、4T 134 → 132 (1560 が消えた)。fuzz の一式 1T・4T は smallcoef 以外 bad 0、check_default は既定・`=0` とも一致。
   P58 1T の 2 回で解けた 45 問のうち 44 問が同じ (違う 30n20b8 は直す前の版でも揺れる)。詳しくは analysis/smallcoef_20261211/README.md の 9 節。
 
+## 2026-12-12: 木の中の再スタートのガード `R` の f を既定から外す (`ENOMOTO_MIP_TREEEFF` の既定 `rpshgf` → `rpshg`、`=rpshgf` で前の形。HEAD5 の依頼・利用者の判断)
+
+- 理由 (analysis/trgain_20261212、f の有無と TRGAIN の 3 腕比べ):
+  - Fno (f なし) / 既定: 1T P58+lcgproof 1.007、4T 0.985、4T rst (再スタートの組) 0.981、1T rst 1.033。
+  - graphdraw-domain の下界は Fno・TR とも既定より上。
+  - TRGAIN (TR) は既定に入れず、試作のまま残す。
+- 確かめ (既定を変えた版):
+  - check_default: 全部一致 (基準は変わらない)。
+  - fuzz 一式 1T・4T (symrestart を含む): bad 0 (analysis/trgain_20261212/fuzz_d_*.out)。
+  - cargo test: push_checked で通した。
+  - P58 1T 種 1 の 2 回: 両方で解けた 44 問のうち 43 問は同じ。eil33-2 だけノード数がずれる (6311 / 6319、目的値は同じ)。
+    f が止めていた木の中の再スタートが通るようになり、再スタートでの持ち越し `p` (擬似費用・カットプール・木の下界) の後の木がずれる
+    (`=rshg` (p なし) では 2 回とも 6309 で一致)。前からある道筋の時刻への依存が表に出たもので、持ち越しの中のどれかは未特定。
+
 ## 2026-12-12: 前処理の LCG の探索役を、持ち越した活動度・phase・再スタートの間隔のまま木で続ける (PRELCG の `A` から `H` を外す。`ENOMOTO_MIP_PRELCG=APQJUKH` で前の形。HEAD5 の依頼・利用者の判断)
 
 - 前は `A` が `H` (持ち越した探索役の活動度・phase・再スタートの間隔を根の問題に合わせて作り直す) を含んでいた。作り直さないと、
