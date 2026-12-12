@@ -34,6 +34,9 @@ CFGS = {
     "Z": {"ENOMOTO_MIP_LCGZERO": "pl"},
     "Zp": {"ENOMOTO_MIP_LCGZERO": "p"},
     "Zl": {"ENOMOTO_MIP_LCGZERO": "l"},
+    # TRGAIN の 3 腕比べ (analysis/trgain_20261212): 今の既定 (D)・TREEEFF の f なし・TRGAIN r (守り R の代わりの入口)
+    "Fno": {"ENOMOTO_MIP_TREEEFF": "rpshg"},
+    "TR": {"ENOMOTO_MIP_TRGAIN": "r"},
     "NRtwxU": {"ENOMOTO_MIP_PRELCG": "APQJUK", "ENOMOTO_MIP_ROOTLCG": "lo", "ENOMOTO_MIP_ROOTRESTART2": "me", "ENOMOTO_MIP_ROOTLPP": "twx", "ENOMOTO_MIP_RLPPU": "a"},
 }
 sys.path.insert(0, str(D.parent / "cbcimpl_20261029"))
