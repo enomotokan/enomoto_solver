@@ -323,7 +323,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     self.lp.set_basis_cols(b, Some(xb));
                 }
                 let it0 = self.lp.total_iterations();
-                let lim = (2 * self.avg_node_iters()).max(1000);
+                let lim = (2 * self.avg_node_iters()).max(1000).max(self.rr_lp_iter_min);
                 let st = self.lp.solve(&self.limits_k(lim, 2));
                 self.heur_iters += self.lp.total_iterations() - it0;
                 if st == LpStatus::Optimal {
@@ -2166,12 +2166,21 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 試作 `ENOMOTO_MIP_SUBLCG` ([`super::sublcg`]): 外側の求解の RINS・RENS・ALNS のサブ MIP の前段に LCG を置く
         // (元の目的のサブ MIP で、列の並びが元の問題と同じものだけ)
         let mut sub = sub;
-        let front = (super::sublcg::on() && cutoff.is_none() && sub.n == self.p.n && !self.params.submip)
-            .then(|| super::sublcg::kind(self.heur_label))
-            .flatten()
-            .map(|k| (k, self.sublcg_front(&mut sub, k)));
+        let skind = (super::sublcg::on() && cutoff.is_none() && sub.n == self.p.n && !self.params.submip).then(|| super::sublcg::kind(self.heur_label)).flatten();
+        // 文字 `l`: 腕を選ぶ (heavy = 今の形、light-fj・light-lm・chain = 軽い腕)。成果は暫定解の改善 ÷ 手間
+        let arm = skind.map_or(super::sublcg::A_HEAVY, |k| self.sublcg_pick(k));
+        let z0 = self.incumbent.as_ref().map(|(z, _)| *z);
+        let t_arm = crate::ticks::total();
+        if let Some(k) = skind.filter(|_| arm != super::sublcg::A_HEAVY) {
+            let r = self.sublcg_light_arm(sub, node_limit, k, arm);
+            self.sublcg_note(k, arm, z0, crate::ticks::total() - t_arm);
+            self.smb_end();
+            return r;
+        }
+        let front = skind.map(|k| (k, self.sublcg_front(&mut sub, k)));
         let front = match front {
-            Some((_, super::sublcg::Front::Done(r))) => {
+            Some((k, super::sublcg::Front::Done(r))) => {
+                self.sublcg_note(k, arm, z0, crate::ticks::total() - t_arm);
                 self.smb_end();
                 return r;
             }
@@ -2183,6 +2192,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if let Some((k, sat)) = front {
             self.sublcg.sub_ticks += crate::ticks::total() - ts0;
             self.sublcg.sub_n += 1.0;
+            self.sublcg_note(k, arm, z0, crate::ticks::total() - t_arm);
             let found = r.as_ref().is_some_and(|x| x.1);
             if found {
                 super::sublcg::add(k, 11, 1);
@@ -2197,6 +2207,40 @@ impl<'a, L: MipLp> Solver<'a, L> {
             self.subnogood_record(&lo, &up, *st);
         }
         r
+    }
+
+    /// 試作 `ENOMOTO_MIP_SUBLCG` の文字 `l` の軽い腕 (light-fj・light-lm・chain) を 1 回回す ([`super::sublcg`])。
+    /// 呼び手への答えは、解が出たら (時間切れ, 見つけた)、近傍に良い解はないと示したら (実行不能, なし)、どちらでもなければ (時間切れ, なし)
+    fn sublcg_light_arm(&mut self, sub: super::problem::MipProblem, node_limit: u64, k: usize, arm: usize) -> Option<(super::solver::MipStatus, bool)> {
+        use super::solver::MipStatus;
+        let x0 = self.incumbent.as_ref().map(|(_, x)| x.clone());
+        let fill = if arm == super::sublcg::A_LM { super::proprepair::Fill::Lm } else { super::proprepair::Fill::Fj };
+        let work = self.sublcg_light_work();
+        let (sol, no_better) = self.sublcg_light(&sub, fill, work);
+        if self.params.verbose {
+            eprintln!("MIP:   SUBLCG ({}): arm {}, work {:.2e}, {}", self.heur_label, super::sublcg::ARMS[arm], work, if sol.is_some() { "solution" } else if no_better { "no better solution" } else { "nothing" });
+        }
+        if no_better && sol.is_none() {
+            super::sublcg::add(k, 4, 1);
+            return Some((MipStatus::Infeasible, false));
+        }
+        // つなぎ: 軽い腕の解と前の暫定解の一致する整数列を固めた狭い近傍でサブ MIP を 1 回
+        if arm == super::sublcg::A_CHAIN {
+            if let (Some(y), Some(x0)) = (sol.as_ref(), x0.as_ref()) {
+                let p = self.p;
+                let mut s2 = sub;
+                for j in 0..p.n {
+                    if p.is_int[j] && (y[j] - x0[j]).abs() < 0.5 && y[j] >= s2.col_lo[j] - 1e-9 && y[j] <= s2.col_up[j] + 1e-9 {
+                        let v = y[j].round();
+                        s2.col_lo[j] = v;
+                        s2.col_up[j] = v;
+                    }
+                }
+                let r = self.solve_submip_problem_body(s2, node_limit, None);
+                return Some((r.map_or(MipStatus::NotSolved, |x| x.0), true));
+            }
+        }
+        Some((MipStatus::TimeLimit, sol.is_some()))
     }
 
     fn solve_submip_problem_body(&mut self, mut sub: super::problem::MipProblem, node_limit: u64, cutoff: Option<f64>) -> Option<(super::solver::MipStatus, bool)> {
@@ -2601,6 +2645,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         self.submip_full_nodes = r.nodes >= node_limit;
         self.last_submip_nodes = r.nodes;
+        self.last_submip_bound = r.best_bound;
         super::solver::ROOT_SUBMIP_CTL.with(|s| *s.borrow_mut() = None);
         if p3 {
             crate::set_fj_p3_force(false);
@@ -2612,7 +2657,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         SUBMIP_R0.with(|f| f.set(r0_prev));
         if self.params.verbose {
             let tk1 = crate::ticks::raw();
-            eprintln!("MIP:   sub-MIP: {nfree_all} free columns of {}, status {:?}, nodes {}, objective {:?}, {:.2}s, {} LP iterations, TICKS cpu {:.3} {}{}", p.n, r.status, r.nodes, r.objective, t_sub.elapsed().as_secs_f64(), r.lp_iterations, super::cap_clock() - cpu0, (0..crate::ticks::NK).map(|k| format!("{} {}", crate::ticks::NAMES[k], tk1[k] - tk0[k])).collect::<Vec<_>>().join(" "), if paused.is_some() { " (paused at the node limit)" } else { "" });
+            eprintln!("MIP:   sub-MIP: {nfree_all} free columns of {}, status {:?}, nodes {}, objective {:?}, bound {:.6e}, {:.2}s, {} LP iterations, TICKS cpu {:.3} {}{}", p.n, r.status, r.nodes, r.objective, r.best_bound, t_sub.elapsed().as_secs_f64(), r.lp_iterations, super::cap_clock() - cpu0, (0..crate::ticks::NK).map(|k| format!("{} {}", crate::ticks::NAMES[k], tk1[k] - tk0[k])).collect::<Vec<_>>().join(" "), if paused.is_some() { " (paused at the node limit)" } else { "" });
         }
         if let Some((h, nfi, z0)) = frag {
             eprintln!(
@@ -3112,21 +3157,32 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 self.submip_time_frac = tunable!("ENOMOTO_T_MIP_SUBMIP_RENS_TIME_FRAC", 0.15, f64);
                 self.submip_time_max = tunable!("ENOMOTO_T_MIP_SUBMIP_RENS_TIME_MAX", 3.0, f64);
             }
+            // 試作 `ENOMOTO_MIP_TREERENS` ([`super::solver::treerens_on`]): 2 回目以降の目標を 1 回目の結果から二分で決め ([`Self::trens_update`])、
+            // 範囲を木の中の RENS に引き継ぐ。やり直しは 2 回まで (`ENOMOTO_T_MIP_NOINC_RENS_TRIES` を付ければその回数)
+            let trens = super::solver::treerens_on() && !nested && !rens_highs;
+            if trens {
+                target = self.trens.rate;
+                if env_str!("ENOMOTO_T_MIP_NOINC_RENS_TRIES").is_none() {
+                    tries = 2;
+                }
+            }
             let mut found = false;
             for t in 0..tries {
                 if t > 0 && !nested {
                     self.submip_time_frac = tunable!("ENOMOTO_T_MIP_NOINC_SUBMIP_FRAC2", 0.25, f64);
                 }
+                let z_par = trens.then(|| p.objective(&self.lp.col_values()));
                 let (ok, fr) = self.rens_dive_with(Some(target));
+                let outcome = z_par.map(|z| self.trens_update(ok, fr, z, false));
                 if self.params.verbose || (nested && env_str!("ENOMOTO_MIP_DEBUG_NOINC").is_some()) {
                     let depth = SUBMIP_DEPTH.with(|d| d.get());
-                    eprintln!("MIP:   no-incumbent RENS (sub-MIP depth {depth}) try {}: target {target:.2}, fixing rate {fr:.2}, found {ok} ({:.2}s)", t + 1, self.start.elapsed().as_secs_f64());
+                    eprintln!("MIP:   no-incumbent RENS (sub-MIP depth {depth}) try {}: target {target:.2}, fixing rate {fr:.2}, found {ok} ({:.2}s){}", t + 1, self.start.elapsed().as_secs_f64(), outcome.map_or(String::new(), |o| format!(" TREERENS {o}, range {:.3}..{:.3}, next {:.3}", self.trens.lo, self.trens.hi, self.trens.rate)));
                 }
                 if ok || (self.incumbent.is_some() && !rens_highs) {
                     found = ok;
                     break;
                 }
-                target = 0.5 * if fr > 0.0 { fr } else { target };
+                target = if trens { self.trens.rate } else { 0.5 * if fr > 0.0 { fr } else { target } };
                 if target < 0.1 || self.time_up() {
                     break;
                 }
@@ -3219,6 +3275,48 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// [`Self::rens_dive`] で、目標の固定率を `target` に固定するもの (`None` なら成功・失敗から決める)。
     /// 戻り値は (解を受け入れたか, 達した固定率)。
     fn rens_dive_with(&mut self, target_fixed: Option<f64>) -> (bool, f64) {
+        self.dive_neighbourhood(target_fixed, None)
+    }
+
+    /// 試作 `ENOMOTO_MIP_TREERENS` ([`super::solver::treerens_on`]): 暫定解のない RENS の 1 回の結果から、固定率の二分の範囲 (`trens`) を動かす。
+    /// `z_par` は固定する前の LP の値 (元の目的の空間)。次の目標は範囲の中点。返すのは結果の名前 (ログ用)。
+    /// - 解が出た: 範囲はそのまま。固定率 0.1 未満でダイブが止まった (サブ MIP を解いていない): 何もしない。
+    /// - 実行不能 (固定しすぎ): 上の端を今の固定率にして下げる。
+    /// - 上限で止まって解なし: サブ MIP の下界が固定前の LP の値より ([`super::solver::better_obj`] の許容を越えて) 上がっていれば、固定で良い解が
+    ///   消えている (固定しすぎ) ので下げる。上がっていなければ残りが大きすぎるので、下の端を今の固定率にして上げる
+    ///   (csched008 の根: 0.8 は下界 174.05 > LP 171 で下げる側、0.6・0.5・0.4 は 171.00 で上げる側。analysis/csched008_20261212 の 5 節)。
+    /// - `tree` (木の中) で、ノードの上限に届かずに手間で止まったときは、加えて次の回に要る手間を倍にする ([`super::solver::Solver::treerens_tick`])
+    pub(super) fn trens_update(&mut self, ok: bool, fr: f64, z_par: f64, tree: bool) -> &'static str {
+        if ok {
+            self.trens.found += 1;
+            return "found";
+        }
+        if fr < 0.1 {
+            return "not run";
+        }
+        let infeasible = self.heur_close == 0.0;
+        let b = self.last_submip_bound;
+        let lower = infeasible || (b.is_finite() && super::solver::better_obj(z_par, b, b));
+        if tree && !infeasible && !self.submip_full_nodes {
+            self.trens.need *= 2.0;
+        }
+        if lower {
+            self.trens.hi = fr.min(self.trens.hi).max(self.trens.lo);
+        } else {
+            self.trens.lo = fr.max(self.trens.lo).min(self.trens.hi);
+        }
+        self.trens.rate = 0.5 * (self.trens.lo + self.trens.hi);
+        if infeasible {
+            "infeasible"
+        } else if lower {
+            "limit, bound rose (lower)"
+        } else {
+            "limit, bound flat (raise)"
+        }
+    }
+
+    /// 試作 `ENOMOTO_MIP_TREERENS` ([`super::solver::Solver::treerens_tick`]) から: 今のノードの LP 解からのダイビング式 RENS
+    pub(super) fn dive_neighbourhood_pub(&mut self, target_fixed: Option<f64>) -> (bool, f64) {
         self.dive_neighbourhood(target_fixed, None)
     }
 

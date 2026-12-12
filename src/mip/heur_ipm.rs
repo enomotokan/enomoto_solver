@@ -109,9 +109,14 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 時間の上限を 10〜11 秒超えた (AMD と METIS は `rayon::join` で並ぶので 1 スレッドで最も長い。
         // analysis/mittelmann_ready_20261103/threads.md)
         // 試作 `ENOMOTO_MIP_ROOTCAP` の `k` ([`super::solver::rootcap`]) も同じ判定 (係数は 1)
-        if (env_str!("ENOMOTO_MIP_IPM_HEUR_LPGATE").is_some() || (super::solver::rootcap('k') && self.snap.is_none() && self.rootcap_until.is_some())) && self.root_lp_secs > tunable!("ENOMOTO_T_MIP_IPM_HEUR_LPGATE_MULT", 1.0, f64) * budget {
+        // 根の LP の秒: 1 スレッドの手間の時計 (`ENOMOTO_MIP_DET1T` の `k`、[`super::solver::rr2_det`]) では手間の秒で数える。壁時計の秒だと、
+        // 根の LP の秒が予算の際にある問題で走りごとに丸めを回すかどうかが変わった (physiciansched6-2 1T、PROPROW s の既定化の決定性の確かめ:
+        // 根の LP 2.37 秒 / 予算 2.16 秒で、最初の解が 49424 / 49324 にずれた。analysis/proprow_20261212)
+        let root_lp_secs_g = if super::solver::rr2_det() { self.root_lp_ticks * 1e-9 } else { self.root_lp_secs };
+        // 試作 `ENOMOTO_MIP_CENTRALRND` の `g` ([`centralrnd`]): この門を使わない (HiGHS の central rounding は根の LP の重さで止めない)
+        if !centralrnd('g') && (env_str!("ENOMOTO_MIP_IPM_HEUR_LPGATE").is_some() || (super::solver::rootcap('k') && self.snap.is_none() && self.rootcap_until.is_some())) && root_lp_secs_g > tunable!("ENOMOTO_T_MIP_IPM_HEUR_LPGATE_MULT", 1.0, f64) * budget {
             if self.params.verbose {
-                eprintln!("MIP:   interior rounding: skipped (root LP {:.2}s > budget {budget:.2}s)", self.root_lp_secs);
+                eprintln!("MIP:   interior rounding: skipped (root LP {root_lp_secs_g:.2}s > budget {budget:.2}s)");
             }
             return false;
         }
@@ -290,6 +295,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 eprintln!("MIP:   interior rounding: ENOMOTO_MIP_IPMRND_GRACE: the IPM used up its budget; rounding for {:.2}s more", f * budget);
             }
         }
+        // 試作 `ENOMOTO_MIP_CENTRALRND` の `l`: 丸めた点の連続部分の LP の反復上限を HiGHS の `tryRoundedPoint` と同じ
+        // max(10000, 2 × 最初の根の LP の反復) 以上にする (irish-electricity 1T では 5 点のうち 3 点が、整数を全部固定できたのに
+        // 上限 1000 で止まっていた。analysis/centralrnd_20261212)
+        if centralrnd('l') {
+            self.rr_lp_iter_min = (2 * self.root_lp_iters).max(10_000);
+        }
         let mut found = false;
         let alphas = [1.0, 0.8, 0.6, 0.4, 0.2];
         for (_, xc) in &centers {
@@ -306,11 +317,21 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 found |= try_point(self, xv, Some((b.as_slice(), xv.as_slice())), &mut seen, &mut tried);
             }
         }
+        self.rr_lp_iter_min = 0;
         if self.params.verbose {
             eprintln!("MIP:   interior rounding: {tried} rounded points tried, found {found}");
         }
         found
     }
+}
+
+/// 試作 `ENOMOTO_MIP_CENTRALRND` (既定は空 = 前の形、analysis/centralrnd_20261212): 内点からの丸め ([`Solver::interior_rounding`]) を HiGHS の
+/// central rounding (`HighsPrimalHeuristics::centralRounding`) に寄せる。値の文字:
+/// - `g`: 根の LP の秒が予算を超えるなら内点法を始めない門 (`ENOMOTO_MIP_ROOTCAP` の `k`・`ENOMOTO_MIP_IPM_HEUR_LPGATE`) を使わない
+/// - `l`: 丸めた点の連続部分の LP の反復上限を max(10000, 2 × 最初の根の LP の反復) 以上にする (HiGHS の `tryRoundedPoint` と同じ)
+pub(super) fn centralrnd(c: char) -> bool {
+    static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    V.get_or_init(|| env_str!("ENOMOTO_MIP_CENTRALRND").unwrap_or_default().to_string()).contains(c)
 }
 
 /// 試作 `ENOMOTO_MIP_HO4_ACFIX` の `d` ([`Solver::acfix_dual`])

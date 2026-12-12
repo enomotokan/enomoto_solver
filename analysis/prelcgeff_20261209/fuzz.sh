@@ -13,7 +13,10 @@ P=${2:-0}; [ "$P" != 0 ] && export ENOMOTO_MIP_PRELCG=$P
 # 3 番目: ENOMOTO_MIP_ROOTLCG の値 (0 なら切)、4 番目: ENOMOTO_MIP_ROOTRESTART2 の値 (0 なら切)
 R=${3:-0}; [ "$R" != 0 ] && export ENOMOTO_MIP_ROOTLCG=$R
 E2=${4:-0}; [ "$E2" != 0 ] && export ENOMOTO_MIP_ROOTRESTART2=$E2
-L=analysis/prelcgeff_20261209/fuzz_logs/${P}_${R}_${E2}_t$ENOMOTO_MIP_THREADS; mkdir -p $L
+# 5 番目 (任意): ほかの環境変数を `名前=値,名前=値` で足す (例 ENOMOTO_MIP_CLQEXT_CAP=0)。ログの置き場の名前にも付ける
+X=${5:-}; XT=""
+if [ -n "$X" ]; then IFS=',' read -ra XA <<< "$X"; for kv in "${XA[@]}"; do export "$kv"; done; XT="_$(echo "$X" | tr ',=' '__')"; fi
+L=analysis/prelcgeff_20261209/fuzz_logs/${P}_${R}_${E2}${XT}_t$ENOMOTO_MIP_THREADS; mkdir -p $L
 G="env ENOMOTO_MIP_REL_GAP=1e-9"
 # run 名前 台本 問題数 [残りの引数...]
 run() {

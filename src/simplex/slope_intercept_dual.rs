@@ -228,6 +228,12 @@ mod prof_phases {
     pub(super) static POOL_SHRANK: AtomicUsize = AtomicUsize::new(0);
     /// 実行不能行プールの大きさが前反復と同じだった回数。
     pub(super) static POOL_SAME: AtomicUsize = AtomicUsize::new(0);
+    /// 診断 (analysis/rootlp_iter_20261211 の 13 節): `x_B` の更新での入る列の結果 a_q の非零の数の和・フリップの結果の非零の数の和・
+    /// 非零行の一覧を使った回数・遅延ヒープで CHUZR を決めた回数
+    pub(super) static XB_ALPHA_NNZ: AtomicUsize = AtomicUsize::new(0);
+    pub(super) static XB_FLIP_NNZ: AtomicUsize = AtomicUsize::new(0);
+    pub(super) static XB_LIST_USED: AtomicUsize = AtomicUsize::new(0);
+    pub(super) static CHUZR_HEAP_USED: AtomicUsize = AtomicUsize::new(0);
     /// 選ばれた行について、維持している DSE 重みと真の値 `‖rho‖^2` を比較した回数。
     pub(super) static DSE_CHECKED: AtomicUsize = AtomicUsize::new(0);
     /// DSE 重みの相対誤差が 1% 未満だった回数。
@@ -263,6 +269,9 @@ mod prof_phases {
     /// 全カウンタを 0 に戻す(求解の開始時に呼ぶ)。
     pub(super) fn reset() {
         use std::sync::atomic::Ordering::Relaxed;
+        for c in [&XB_ALPHA_NNZ, &XB_FLIP_NNZ, &XB_LIST_USED, &CHUZR_HEAP_USED] {
+            c.store(0, Relaxed);
+        }
         for c in [
             &BTRAN,
             &PRICE,
@@ -379,6 +388,13 @@ mod prof_phases {
             "  avg_bfrt_flips/iter={:.3} avg_infeasible_pool/iter={:.1}",
             BFRT_FLIPS.load(Relaxed) as f64 / iters as f64,
             INFEASIBLE_POOL.load(Relaxed) as f64 / iters as f64
+        );
+        eprintln!(
+            "  xb_alpha_nnz/iter={:.1} xb_flip_nnz/iter={:.1} xb_list_used={:.1}% chuzr_heap_used={:.1}%",
+            XB_ALPHA_NNZ.load(Relaxed) as f64 / iters as f64,
+            XB_FLIP_NNZ.load(Relaxed) as f64 / iters as f64,
+            100.0 * XB_LIST_USED.load(Relaxed) as f64 / iters as f64,
+            100.0 * CHUZR_HEAP_USED.load(Relaxed) as f64 / iters as f64
         );
         {
             // ピボット順の再利用(`sparse_lu::factorize_reusing`): 試行回数・採用回数・試行時間・
@@ -647,7 +663,19 @@ fn bfrt_reached(w_r: Affine1, cum: Affine1, x_b_base_r: f64) -> bool {
         return slope_diff <= 0.0;
     }
     let base_diff = w_r.base - cum.base;
-    base_diff <= tunable!("ENOMOTO_T_PRIMAL_FEAS_TOL", PRIMAL_FEAS_TOL, f64) * w_r.base.abs().max(x_b_base_r.abs()).max(1.0)
+    // 試作 `ENOMOTO_SIMPLEX_BFRT_ABS` ([`bfrt_abs_on`]): 許容を相対でなく絶対の主の実行可能の許容にする (HiGHS と同じ)
+    let scale = if bfrt_abs_on() { 1.0 } else { w_r.base.abs().max(x_b_base_r.abs()).max(1.0) };
+    base_diff <= tunable!("ENOMOTO_T_PRIMAL_FEAS_TOL", PRIMAL_FEAS_TOL, f64) * scale
+}
+
+/// 試作 `ENOMOTO_SIMPLEX_BFRT_ABS` (既定では使わない、`=1` で使う。analysis/rootlp_iter_20261211 の 14 節): BFRT のフリップを続けるかの判定
+/// ([`bfrt_reached`]) の許容を、`PRIMAL_FEAS_TOL` × max(|w_r|, |x_r|, 1) (相対) から `PRIMAL_FEAS_TOL` (絶対) にする。HiGHS
+/// (`HEkkDualRow::chooseFinal`) はフリップの変化の和が |δ| に届くまで (初めの値 1e-12、実質ちょうど) フリップを続ける。ns1760995 では
+/// 行 `-x8 + x132 <= 0` (x132 は上限 93917.44337、x8 の上限 93917.44328) で、x8 をフリップした残り 9.4e-5 を相対の許容 (1e-7 × 9.4e4 = 9.4e-3) で
+/// 「届いた」とみなし、費用のある x132 でなく x8 を主の歩み 9.4e4 で入れていた (HiGHS は x8 をフリップして x132 を入れ、双対の目的値が大きく進む)
+pub(crate) fn bfrt_abs_on() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| env_str!("ENOMOTO_SIMPLEX_BFRT_ABS").is_some_and(|v| v != "0" && v != "off"))
 }
 
 /// steepest-edge/Devex のスコア `Δ_i(M)^2 / w_i`(論文 5.4 節 Step 2(b) の行の重み付き選択を 6.1 節 (b') の辞書式比較に拡張したもの)の比較用表現。候補行では
@@ -1502,6 +1530,31 @@ thread_local! {
 /// 試作 `ENOMOTO_SIMPLEX_BFRT_GROUP=<文字>` (既定では使わない、analysis/lpwarm_20261118) の文字 `c` が有効か。
 /// `g`: BFRT を Harris の組ごとに進め、最後の組で |alpha| 最大を入れる。`z`: `Zero` (自由) の非基底列を入れるとき、最小添字でなく |alpha| 最大を選ぶ。
 /// `1` は `gz` と同じ。[`BFRT_GROUP_SCOPE`] が 1 なら `gz`、2 なら使わない
+/// 試作 `ENOMOTO_SIMPLEX_HARRIS_D` (既定では使わない、`=1` で使う。analysis/rootlp_iter_20261211 の 11 節): 双対単体法の比のテストの Harris の窓を、
+/// HiGHS (`HEkkDualRow::chooseFinal`) と同じく被約費用の空間の許容で取る: 組 = まだ見ていない候補のうち比が `min (比 + Td / |alpha|)` 以下のもの、
+/// `Td` = `HARRIS_RATIO_TOL` (1e-7、HiGHS の双対の実行可能の許容と同じ)。組ごとに BFRT を進め、最後の組の |alpha| 最大を入れる
+/// (`ENOMOTO_SIMPLEX_BFRT_GROUP=g` の作りに、`Td` と下のピボットの守りを足したもの。費用の摂動は残す)。今までの窓は比の空間で一定の幅 1e-7 なので、
+/// |alpha| の大きい候補では費用の摂動 (5e-7 × 最大の費用) の差が窓に埋もれ、摂動なしと同じ退化した道に入っていた (ns1760995・square47)。
+/// 全部の双対単体法 (木のノードの LP を含む) に効く
+pub(crate) fn harris_d_on() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| env_str!("ENOMOTO_SIMPLEX_HARRIS_D").is_some_and(|v| v != "0" && v != "off"))
+}
+
+/// [`harris_d_on`] の `s` (`ENOMOTO_SIMPLEX_HARRIS_D=s`、analysis/rootlp_iter_20261211 の 12 節): 組の中で飛ばした候補の被約費用の符号の誤りを、
+/// HiGHS と同じく双対の許容 `Td` までは許し、費用をずらさない (越えたときだけ今までどおりずらす)。今までは誤りが 0 を少しでも越えると
+/// 費用をずらして 0 に戻していたので、ずらしが積もって仕上げの主単体法が長くなっていた (neos-827175)。HiGHS は許容の中の双対の実行不能を残し、
+/// 作り直しのときに許容を越えたものだけを直す (`HEkkDual::correctDual`)
+pub(crate) fn harris_d_tolerant() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| harris_d_on() && env_str!("ENOMOTO_SIMPLEX_HARRIS_D").is_some_and(|v| v.contains('s')))
+}
+
+thread_local! {
+    /// [`harris_d_on`] のピボットの守りで組の選びを使わなかった回数 (診断)
+    pub(crate) static HARRIS_D_GUARD: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
 fn bfrt_group_mode(c: char) -> bool {
     static V: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
     match BFRT_GROUP_SCOPE.with(|s| s.get()) {
@@ -5483,12 +5536,15 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
     let h2_td = tunable!("ENOMOTO_T_SIMPLEX_H2_TD", 1e-8, f64);
     let mut harris2_skip: Vec<usize> = Vec::new();
     // 試作 `ENOMOTO_SIMPLEX_BFRT_GROUP` (既定では使わない、analysis/lpwarm_20261118): BFRT を Harris の組ごとに進める (主ループの比のテスト)
-    let bfrt_group_on = bfrt_group_mode('g');
+    // 試作 `ENOMOTO_SIMPLEX_HARRIS_D` ([`harris_d_on`]): 同じ組の形を、Harris の許容を被約費用の空間の `HARRIS_RATIO_TOL` で取って使う (摂動は残す)
+    let harris_d = harris_d_on();
+    let harris_d_s = harris_d_tolerant();
+    let bfrt_group_on = bfrt_group_mode('g') || harris_d;
     // `ENOMOTO_SIMPLEX_RETRY_ZMAX` (2026-11-27 から既定、`=0`・`off` で使わない。analysis/lpgap_20261126/README.md 8 節): 破綻の後の解き直し (`safe_pivot`) では、
     // `Zero` 列も |alpha| 最大で選ぶ (`z` と同じ)。解き直しは極小の軸を避けるための回なのに、`Zero` 列だけは最小添字で |alpha| = 1e-9 の列を
     // 入れ続け、特異な基底の巻き戻しを繰り返して「50 回続けて捨てた」で終わり、LP 全体が `NotSolved` になっていた (supportcase42 の LP 緩和)
     let zero_pick_alpha = bfrt_group_mode('z') || (safe_pivot && env_def!("ENOMOTO_SIMPLEX_RETRY_ZMAX", "1").is_some_and(|v| v != "0" && v != "off"));
-    let bg_td = tunable!("ENOMOTO_T_SIMPLEX_BG_TD", 1e-9, f64);
+    let bg_td = if harris_d && env_str!("ENOMOTO_T_SIMPLEX_BG_TD").is_none() { HARRIS_RATIO_TOL } else { tunable!("ENOMOTO_T_SIMPLEX_BG_TD", 1e-9, f64) };
     let mut group_buf: Vec<Cand> = Vec::new();
     let mut group_rest: Vec<Cand> = Vec::new();
     let mut diag_h2_shifts = 0usize;
@@ -6039,6 +6095,9 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
             });
             shortlist_ready = true;
             chuzr_heap_ready = true;
+            if profile_phases {
+                prof_phases::CHUZR_HEAP_USED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            }
         }
         // 短縮リストが有効でプールが十分大きければ、リスト内の最良行がカットを超えるかを試す。
         if shortlist_active && shortlist_was_valid && infeasible_rows.rows.len() > CHUZR_SHORTLIST_MIN_POOL_FACTOR * shortlist_k {
@@ -7140,6 +7199,12 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
                         best = idx;
                     }
                 }
+                // `ENOMOTO_SIMPLEX_HARRIS_D` のピボットの守り: 最後の組の |alpha| 最大が小さい (`ENOMOTO_T_SIMPLEX_HW_SMALL`、既定 1e-6) なら組の選びを使わず、
+                // 今までの比の空間の Harris (パス 2) で選ぶ (窓が |alpha| の小さい候補ほど広くなるので、小さい軸だけの組になりうる)
+                if harris_d && !bfrt_group_mode('g') && group_buf[best].hat_alpha.abs() < hw_small {
+                    HARRIS_D_GUARD.with(|c| c.set(c.get() + 1));
+                    break;
+                }
                 final_pick = Some((best, end));
                 break;
             }
@@ -7832,6 +7897,11 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
         // 非ゼロ行を昇順に列挙し、それだけを走査する。`0..m` 走査と同じ行を同じ順に訪れるので、
         // `x_B` の値も `InfeasibleRows` の変更順(chuzr のタイブレークに効く)もビット単位で同一。
         // `None` なら全行走査。
+        if profile_phases {
+            use std::sync::atomic::Ordering::Relaxed;
+            prof_phases::XB_ALPHA_NNZ.fetch_add(alpha_nnz, Relaxed);
+            prof_phases::XB_FLIP_NNZ.fetch_add(if combined_pending { combined_nnz } else { 0 }, Relaxed);
+        }
         let xb_list_len: Option<usize> = {
             let est = alpha_nnz + if combined_pending { combined_nnz } else { 0 };
             if (est as f64) <= tunable!("ENOMOTO_T_XB_LIST_DENSITY", XB_LIST_DENSITY, f64) * m as f64 {
@@ -7893,6 +7963,9 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
                 0
             }
         };
+        if profile_phases && xb_list_len.is_some() {
+            prof_phases::XB_LIST_USED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
         timed!(profile_phases, prof_phases::XB_UPDATE, {
             if xb_par_threads > 0 {
                 let list = xb_list_len.map(|k| &xb_rows[..k]);
@@ -8021,7 +8094,7 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
         // 被約費用・フリップの数・この反復の後の主実行不能の行の数を出す
         if iterlog_on() {
             eprintln!(
-                "ITERLOG it={iter_idx} r={r} out={} q={q} {} alpha={alpha_q:.3e} theta={theta_base:.3e} dj={dj_q:.3e} xr={:.3e} flips={} inf={} w_r={:.3e}",
+                "ITERLOG it={iter_idx} r={r} out={} q={q} {} alpha={alpha_q:.3e} theta={theta_base:.3e} dj={dj_q:.3e} xr={:.3e} flips={} inf={} w_r={:.3e} aq={alpha_nnz}",
                 basis[r],
                 if q < n_orig { "col" } else { "slack" },
                 x_r.base,
@@ -8288,10 +8361,12 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
             }
         });
         // 試作 `ENOMOTO_SIMPLEX_HARRIS2`: 飛ばした候補の被約費用が符号を誤ったら費用をずらして 0 に戻す
+        // `ENOMOTO_SIMPLEX_HARRIS_D=s` ([`harris_d_tolerant`]): 組の許容 `bg_td` までの符号の誤りは残す (費用をずらさない)
+        let h2_tol = if harris_d_s { bg_td } else { 0.0 };
         for &j in &harris2_skip {
             let bad = match nb_status[j] {
-                Some(NbStatus::Lower) => d[j] < 0.0,
-                Some(NbStatus::Upper) => d[j] > 0.0,
+                Some(NbStatus::Lower) => d[j] < -h2_tol,
+                Some(NbStatus::Upper) => d[j] > h2_tol,
                 _ => false,
             };
             if bad {

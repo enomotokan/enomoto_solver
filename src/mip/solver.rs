@@ -765,7 +765,7 @@ impl<L: MipLp> super::lcg::Host for LcgHost<'_, '_, L> {
         INCSRC_TAG.with(|t| t.set(lab));
     }
     /// 整数列を固めた LP で連続列を決める ([`Solver::resolve_continuous`])。実行可能になれば解、そうでなければ確かめられない。
-    /// 試作 `ENOMOTO_MIP_LCGF` なら、まず葉の LP を解き、実行不能なら Farkas の射線から、打ち切り値以上なら双対値から証明の行を作って
+    /// `ENOMOTO_MIP_LCGF` (既定で入、[`lcgf_on`]) なら、まず葉の LP を解き、実行不能なら Farkas の射線から、打ち切り値以上なら双対値から証明の行を作って
     /// 返す (探索役はそこから解析を始めて、この葉を閉じる。[`Solver::lcg_leaf_lp`])
     fn leaf(&mut self, d: &super::domain::Domain) -> super::lcg::Leaf {
         if !lcgleaf_diag() {
@@ -849,7 +849,7 @@ impl<L: MipLp> super::lcg::Host for LcgHost<'_, '_, L> {
 impl<L: MipLp> LcgHost<'_, '_, L> {
     /// [`super::lcg::Host::leaf`] の本体
     fn leaf_inner(&mut self, d: &super::domain::Domain) -> super::lcg::Leaf {
-        if env_str!("ENOMOTO_MIP_LCGF").is_some() {
+        if lcgf_on() {
             if let Some(l) = self.s.lcg_leaf_lp(d) {
                 return l;
             }
@@ -1600,6 +1600,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     pub(super) submip_node_mult: f64,
     /// 直近の (旧来の) RENS のサブ MIP がノード上限で止まったか。
     pub(super) rens_node_limited: bool,
+    /// 試作 `ENOMOTO_MIP_TREERENS` ([`treerens_on`]、[`Solver::treerens_tick`]) の状態
+    pub(super) trens: TreeRens,
     /// 試作 `ENOMOTO_MIP_HEUR1T` の `d` ([`heur1t`]): この求解の外側の根で主のスレッドで解いたサブ MIP の問題の指紋
     pub(super) heur1t_seen: Vec<u64>,
     /// 試作 `ENOMOTO_MIP_HEUR1T` の `r` ([`heur1t`]): 外側の根のカットの各回の LP の被約費用からためた lurking bound
@@ -1678,6 +1680,9 @@ pub(super) struct Solver<'a, L: MipLp> {
     pub(super) submip_lpface_fb: Option<(usize, f64)>,
     /// 最初の根の LP の反復数 (丸め系のヒューリスティクスの連続部分の LP の反復上限に使う)
     pub(super) root_lp_iters: u64,
+    /// 試作 `ENOMOTO_MIP_CENTRALRND` の `l` ([`super::heur_ipm::centralrnd`]): 0 でなければ、丸めの連続部分の LP の反復上限をこれ以上にする
+    /// (内点からの丸めの間だけ立てる)
+    pub(super) rr_lp_iter_min: u64,
     /// 試作 `ENOMOTO_MIP_ROOTSB` の `f` で木の予算に数えなかった強分岐の反復
     pub(super) rootsb_iters: u64,
     /// 試作 `ENOMOTO_MIP_RELPS` の数え (analysis/relps_20261127): [強分枝をした選び, そのうち強分枝していない信頼できない列を選んだ数,
@@ -1777,6 +1782,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     pub(super) rins_root_x: Option<Vec<f64>>,
     /// 最後に (主のスレッドで) 解いたサブ MIP のノード数 (`ENOMOTO_MIP_SUBFIX` の空振りの判定に使う)
     pub(super) last_submip_nodes: u64,
+    /// 直近のサブ MIP の下界 (元の目的の空間。[`Solver::trens_update`])
+    pub(super) last_submip_bound: f64,
     /// `ENOMOTO_MIP_SUBFIX` の `p`: 並列で出した RENS のサブ MIP が根で実行不能だったときの固定率 (主のスレッドでやり直す)
     pub(super) subfix_retry: Vec<f64>,
     /// 別スレッドの Feasibility Jump とその停止の印。
@@ -1922,7 +1929,7 @@ pub(super) struct Solver<'a, L: MipLp> {
     /// 試作 `ENOMOTO_MIP_LCGPRIMAL` の `b`・`c` (腕 2・3) の状態 (1 スレッドの取り分の LCG の回をまたいで持つ)
     lcgp_ar: Option<Box<super::lcgprimal::Ar>>,
     /// 真の間、[`Self::lcg_engine_run_under`] が木に入れる節に LCG でなく出どころ「heur」の印を付ける (LCGPRIMAL の腕 2・3 の 1 スレッドの回)
-    lcg_heur_mark: bool,
+    pub(super) lcg_heur_mark: bool,
     /// `b`・`c`: 暫定解がない間の取り分の回を、今の探索と回のどちらに使うか ([`super::lcgprimal::Pick`])
     lcgp_pick: super::lcgprimal::Pick,
     /// 試作 `ENOMOTO_MIP_LCGPRIMAL` の `r` (腕 4、RUINLM) の状態と、暫定解がある間の取り分の回を今の探索と腕 4 のどちらに使うか
@@ -1938,6 +1945,14 @@ pub(super) struct Solver<'a, L: MipLp> {
     /// (ALNS・RUINLM) の腕の選び
     ga_lcg: Option<Box<super::gapalloc::ShareAlloc>>,
     ga_lns: Option<Box<super::gapalloc::ShareAlloc>>,
+    /// `GAPALLOC` の `b` (14 節の (b)): 木・LCG・RUINLM・大近傍探索・改善の役の LCG の時分けを、木の残りの重みの減り ÷ 手間で決める。
+    /// (配分, 今の切れ (腕, 始めの手間, 始めの開いたノードの重み, 始めの打ち切り値, 始めに暫定解があったか), 大近傍探索を選んだ, 木の切れの初めの長さ)
+    gab: Option<Box<(super::gapalloc::ShareAlloc, Option<(usize, f64, f64, f64, bool)>, bool, f64)>>,
+    /// `GAPALLOC` の `b`: 腕ごとの直前の 1 回の手間と、前に [`Self::gap_tick_b`] を呼んだ時の手間 (木の 1 ノードの手間)
+    gab_last: [f64; 5],
+    gab_prev_tk: Option<f64>,
+    /// `GAPALLOC` の `b`: 大近傍探索の腕を選んだ時の 1 回の長さ (手間)
+    gab_lns_budget: f64,
     /// 前回の LCG の腕の 1 回の終わりの、LCG の節が木で効いた回数 ([`Solver::lcg_tree_uses`]) と、その 1 回が外れで当たりに直せるか
     hy_lcg_use: u64,
     hy_lcg_flip: bool,
@@ -2614,6 +2629,9 @@ pub(super) struct Solver<'a, L: MipLp> {
     pub(super) pool_start: Vec<u32>,
     /// 診断用: [`Self::add_to_pool`] で非零数の上限を見ない (`ENOMOTO_MIP_ORACLE_CUTS` を入れる間だけ真)
     pub(super) pool_nocap: bool,
+    /// 試作 `ENOMOTO_MIP_LIFTSPP=c` ([`super::liftspp::cut_mode`]): 求解の始めにカットプールへ入れた持ち上げた行の番号 (根の切除のループが
+    /// 毎ラウンド、LP 解が破るものを候補に足す)
+    pub(super) lift_pool: Vec<usize>,
     /// 求解の開始時 (根の伝播の後) に固定されていた整数列の数 (再スタートの判定用)。
     pub(super) root_fixed0: usize,
     /// ノードでのダイビングの LP 反復数・呼び出し回数・解を見つけた回数。
@@ -5423,6 +5441,43 @@ pub(crate) fn robust_stall(c: char) -> bool {
 
 fn role_lmip_on() -> bool {
     env_str!("ENOMOTO_MIP_ROLE_LMIP").is_some()
+}
+
+/// `ENOMOTO_MIP_LCGF` (**既定で入**、2026-12-12、利用者の承認。`0`・`off` で前の形): LCG の探索役の葉で、整数列を固めた LP を解き、
+/// 実行不能なら Farkas の射線から、打ち切り値以上なら双対値から証明の行を作って返す ([`Solver::lcg_leaf_lp`]、analysis/lcg_20261202 9 節)。
+/// 前の形 (`resolve_continuous`) は証明を作らず `Unknown` を返し、探索役は最後の決定を反対へ進めるだけで同じ型の葉を回り続けた
+/// (satellites2-40 1T。analysis/sat40lcg_20261212 の 1・5 節: P58 + lcgproof 69 問で 1T 0.992・4T 1.031)。値に `d` があれば葉ごとの診断を出す
+pub(super) fn lcgf_on() -> bool {
+    env_def!("ENOMOTO_MIP_LCGF", "1").is_some()
+}
+
+/// 試作 `ENOMOTO_MIP_TREERENS` (既定は切、HEAD5 の依頼 2026-12-12、analysis/csched008_20261212): 暫定解のない間は、木の中でも
+/// 今のノードの LP 解からダイビング式の RENS ([`Solver::treerens_tick`]) を回す (HiGHS は暫定解のない間も木の中で RENS を回し、
+/// csched008 1T では 406 ノード目の RENS が最初の解を出す。当方は暫定解が出るまで木の中のサブ MIP が 1 本も回らず、最初の解が 108 秒)
+pub(super) fn treerens_on() -> bool {
+    env_str!("ENOMOTO_MIP_TREERENS").is_some_and(|v| !v.is_empty() && v != "0" && v != "off")
+}
+
+/// [`treerens_on`] の状態: 固定率の二分の範囲 (下・上)、次の目標、使った手間、最後に回したノード、回数・成果
+pub(super) struct TreeRens {
+    pub(super) lo: f64,
+    pub(super) hi: f64,
+    pub(super) rate: f64,
+    ticks: f64,
+    bank: Option<(f64, f64)>,
+    /// 1 回に要る手間 (0 ノードのまま上限で止まるたびに倍にする。初めは `ENOMOTO_T_MIP_LNS_CALL_MIN` 秒)
+    pub(super) need: f64,
+    last_node: u64,
+    calls: u32,
+    pub(super) found: u32,
+}
+
+impl Default for TreeRens {
+    fn default() -> Self {
+        // 初めの目標は根の暫定解のない RENS と同じ 0.8 (`ENOMOTO_T_MIP_NOINC_RENS_RATE`)
+        let r = tunable!("ENOMOTO_T_MIP_NOINC_RENS_RATE", 0.8, f64);
+        TreeRens { lo: 0.0, hi: 1.0, rate: r, ticks: 0.0, bank: None, need: tunable!("ENOMOTO_T_MIP_LNS_CALL_MIN", 0.3, f64) * 1e9, last_node: 0, calls: 0, found: 0 }
+    }
 }
 
 /// `ENOMOTO_MIP_ROBUST_TSTALL` (試作、既定では使わない): [`Solver::robust_tstall_tick`]
@@ -8910,6 +8965,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         noinc_rens_done: false,
         submip_node_mult: 1.0,
         rens_node_limited: false,
+        trens: TreeRens::default(),
         heur1t_seen: Vec::new(),
         heur1t_lurk: Vec::new(),
         heur_adapt_ft: (0, 0.0),
@@ -8948,6 +9004,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         submip_same_obj: false,
         submip_lpface_fb: None,
         root_lp_iters: 0,
+        rr_lp_iter_min: 0,
         rootsb_iters: 0,
         relps_stats: [0; 4],
         rootsb_used: 0,
@@ -9000,6 +9057,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         submip_is_rens: false,
         rins_root_x: None,
         last_submip_nodes: 0,
+        last_submip_bound: f64::NEG_INFINITY,
         subfix_retry: Vec::new(),
         fj_thread: None,
         t1p: None,
@@ -9073,6 +9131,10 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         ga_phase_inc: false,
         ga_lcg: None,
         ga_lns: None,
+        gab: None,
+        gab_last: [0.0; 5],
+        gab_prev_tk: None,
+        gab_lns_budget: 0.0,
         hy_lcg_use: 0,
         hy_lcg_flip: false,
         hy_gsig0: (0, 0, 0.0),
@@ -9476,6 +9538,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         pool_val: Vec::new(),
         pool_start: vec![0],
         pool_nocap: false,
+        lift_pool: Vec::new(),
         root_fixed0: 0,
         dive_iters: 0,
         dive_calls: 0,
@@ -12790,6 +12853,18 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 前処理の LCG と同じ守り。正しさの直し、HEAD5 経由の利用者の方針)。fuzz_objint の種 925 (GAPALLOC 1T) で、RUINLM の回の後の
         // 探索が誤って閉じて見つかった
         let closed = out.end == super::lcg::End::Closed && !(super::lcgprimal::taint_guard() && eng.is_tainted());
+        // 診断 `ENOMOTO_MIP_TAINTDIAG`: 探索役の閉じた・tainted と、その元 ([`super::lcg::Engine::taint_from`])
+        if out.end == super::lcg::End::Closed && env_str!("ENOMOTO_MIP_TAINTDIAG").is_some() {
+            eprintln!(
+                "MIP: TAINTDIAG closed (kept {closed}, tainted {}, from {}, call: unknown leaves {}, local anal {}, local leaf {}, tick-s {:.2})",
+                eng.is_tainted(),
+                eng.taint_from(),
+                out.unknown_leaves,
+                out.local_anal,
+                out.local_leaf,
+                crate::ticks::total() * 1e-9
+            );
+        }
         if closed {
             if super::gapalloc::on() && self.params.verbose && env_str!("ENOMOTO_MIP_GAPALLOC_DIAG").is_some() {
                 eprintln!(
@@ -13430,14 +13505,14 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 let z = p.objective(&x) - p.offset;
                 if z < limit {
                     let f = p.is_feasible(&x, FEASTOL);
-                    if env_str!("ENOMOTO_MIP_LCGF").is_some_and(|v| v.contains('d')) {
+                    if env_def!("ENOMOTO_MIP_LCGF", "1").is_some_and(|v| v.contains('d')) {
                         eprintln!("LCGF leaf: z {z} limit {limit} feasible {f}");
                     }
                     f.then_some(super::lcg::Leaf::Feasible(x))
                 } else {
                     let y = self.lp.row_duals();
                     let r = self.lcg_proof_row(&y, true, limit, d);
-                    if env_str!("ENOMOTO_MIP_LCGF").is_some_and(|v| v.contains('d')) {
+                    if env_def!("ENOMOTO_MIP_LCGF", "1").is_some_and(|v| v.contains('d')) {
                         eprintln!("LCGF leaf: z {z} limit {limit} obj proof {}", r.is_some());
                     }
                     Some(super::lcg::Leaf::Infeasible(r))
@@ -16557,6 +16632,26 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         // 段 0b ([`super::knowscope`]): `RESTART_LITS` と同じく、サブ MIP は再スタートのカットを取らない (同じスレッドの外側の再スタートが
         // 置いた持ち越しを、打ち切り値の違うサブ MIP が読まないように。`ENOMOTO_MIP_KNOWGUARD=0` で前の形)
+        // 試作 `ENOMOTO_MIP_LIFTSPP=c`: 前処理の中で作って前処理の後の列に写した持ち上げた行をカットプールへ入れる (LP には入れない)
+        if let Some(cuts) = if self.params.submip { None } else { super::liftspp::POOL.with(|s| s.borrow_mut().take()) } {
+            let (imp, noc) = (self.importing, self.pool_nocap);
+            // 大域的に正しい行なので、ほかのスレッドへの受け渡しの経路には乗せず (各スレッドは根の写しで持つ)、プールの非零の上限も見ない
+            self.importing = true;
+            self.pool_nocap = true;
+            for (c, r) in &cuts {
+                if c.iter().all(|&(j, _)| j < self.p.n) {
+                    let n0 = self.cut_pool.len();
+                    self.add_to_pool(c, *r);
+                    if self.cut_pool.len() > n0 {
+                        self.lift_pool.push(n0);
+                    }
+                }
+            }
+            (self.importing, self.pool_nocap) = (imp, noc);
+            if self.params.verbose {
+                eprintln!("MIP: LIFTSPP c: {} of {} lifted rows put in the cut pool", self.lift_pool.len(), cuts.len());
+            }
+        }
         if let Some(cuts) = if self.params.submip && knowscope::guard_on() { None } else { super::RESTART_CUTS.with(|s| s.borrow_mut().take()) } {
             let n0 = self.cut_pool.len();
             for (c, r) in &cuts {
@@ -20009,6 +20104,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             self.queue.push(OpenNode { changes: Vec::new(), lower_bound: root_obj, estimate: root_obj, depth: 0, basis: Some(Rc::new(self.lp.basis())), basis_epoch: self.row_log.len(), dse: if dse_all() { self.lp.dse_snapshot().map(|w| Rc::new(NodeDse::Pairs(w))) } else { None }, branch: None, prot, tags: None, sb: None, inh: None, cwm: None, scope: None, nopool: false, cube: 0, ffc: 0, lcgk: 0 });
         }
+        // 診断 `ENOMOTO_MIP_PHASE_INC` (analysis/presolinc_20261212): 根の発見法 (ROOTCAP h の丸め・RENS・サブ MIP など) の後、木に入る直前
+        // (根で閉じたときはここに来ない。再スタートの後の木の入口は最初の 1 回だけ記録される)
+        if !self.params.submip && self.snap.is_none() {
+            super::phase_inc("root_heur_end", None);
+        }
         // 診断用 (`ENOMOTO_MIP_SUBMIP_VERBOSE`): 木の始まり (根の前処理・LP・カット・ヒューリスティクスの終わり) を道筋つきで出す
         // (サブ MIP の時間のうち根の割合を見る。analysis/rens_resume_20261101.md)
         if self.params.verbose && super::heuristics::submip_trace() && self.snap.is_none() {
@@ -22631,6 +22731,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     if node.depth > 0 && plunge_depth == 0 && robust_tstall_on() {
                         self.robust_tstall_tick(&x);
                     }
+                    // 試作 `ENOMOTO_MIP_TREERENS` ([`treerens_on`]): 暫定解のない間は木の中でも RENS (取り分は大近傍探索と同じ割合 `frac`)
+                    if heur_ok && node.depth > 0 && plunge_depth == 0 && self.incumbent.is_none() && !self.params.submip && treerens_on() {
+                        self.treerens_tick(frac, lns_freq);
+                    }
                     // 試作 `ENOMOTO_MIP_SUBMIPBANK` の `t` ([`super::submipbank`]): 貯えが前の 1 回分たまっていれば、このノードの LP の解との RINS
                     if super::submipbank::any() {
                         self.smb.depth = node.depth;
@@ -22640,12 +22744,18 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     }
                     // 試作 `ENOMOTO_MIP_GAPALLOC` の段 1: 大近傍探索は配分が選んだときだけ 1 回 (1 回の上限は木の切れと同じ手間)
                     let ga_on = self.ga_active();
-                    let ga_lns = ga_on && self.ga.as_ref().is_some_and(|g| g.lns_grant);
-                    let lns_avail_tk = if ga_lns { 0.5 * self.ga.as_ref().unwrap().slice() } else { lns_avail_tk };
-                    let lns_avail = if ga_lns { 0.5 * self.ga.as_ref().unwrap().slice() * 1e-9 } else { lns_avail };
+                    let ga_lns = ga_on && (self.ga.as_ref().is_some_and(|g| g.lns_grant) || self.gab.as_ref().is_some_and(|g| g.2));
+                    let ga_slice = if self.gab.is_some() { self.gab_lns_budget } else { self.ga.as_ref().map_or(0.0, |g| g.slice()) };
+                    let lns_avail_tk = if ga_lns { 0.5 * ga_slice } else { lns_avail_tk };
+                    let lns_avail = if ga_lns { 0.5 * ga_slice * 1e-9 } else { lns_avail };
                     if heur_ok && node.depth > 0 && self.incumbent.is_some() && if ga_on { ga_lns } else { (plunge_depth == 0 || robust_stall('l')) && self.nodes >= self.last_rins + lns_freq && lns_ok } {
                         if ga_lns {
-                            self.ga.as_mut().unwrap().lns_grant = false;
+                            if let Some(g) = self.ga.as_mut() {
+                                g.lns_grant = false;
+                            }
+                            if let Some(g) = self.gab.as_mut() {
+                                g.2 = false;
+                            }
                         }
                         self.last_rins = self.nodes;
                         // `ENOMOTO_MIP_ALNS_BUDGET_LOG` (記録だけ、analysis/whyoff_20261130): 呼ぶ時の割合と予算の残り (手間の秒)
@@ -22953,8 +23063,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     if self.lcgt.is_some() {
                         let _ = self.lcgt_drain();
                     } else if self.ga_active() && node.depth > 0 && !proof_only() && !self.dom.root_dead {
-                        // 試作 `ENOMOTO_MIP_GAPALLOC` の段 1: 木・LCG・RUINLM・大近傍探索の時分けを g の縮み ÷ 手間で決める
-                        if self.gap_tick(node.depth) {
+                        // 試作 `ENOMOTO_MIP_GAPALLOC` の段 1 (`1`): 木・LCG・RUINLM・大近傍探索の時分けを g の縮み ÷ 手間で決める。
+                        // `b`: 同じ時分けを木の残りの重みの減り ÷ 手間で決める
+                        if if super::gapalloc::has('b') { self.gap_tick_b(node.depth) } else { self.gap_tick(node.depth) } {
                             self.nl.own = true;
                             break None;
                         }
@@ -24706,6 +24817,59 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// 既定の木の大近傍探索は、ノード数で間隔を決め (各スレッド 50 ノードおき)、1 回の時間も予算の残りの 2 倍に絞る。ヒューリスティクス役の
     /// スレッドも、全体で 100 ノードを過ぎるまで就かない。1 ノードに数秒〜10 秒かかる問題 (mzzv42z) では、そのどれもがほとんど
     /// 呼ばれず、暫定解が悪いまま数百秒進む。時間で呼ぶ機会を足すための試作。
+    /// 試作 `ENOMOTO_MIP_TREERENS` ([`treerens_on`]) の 1 回分。取り分は木の大近傍探索と同じく、割合 `frac` × 木の手間の経過の差分を積んだ
+    /// 貯え (手間で数えるので 1 スレッドでは決定的)。貯えが正で、前の回から `freq` ノードたっていれば、今のノードの LP 解からダイビング式の
+    /// RENS を目標の固定率 `rate` で回す。1 回の上限は大近傍探索と同じ max(2 × 貯え, `ENOMOTO_T_MIP_LNS_CALL_MIN` 秒) の手間。
+    /// 固定率は決め打ちせず成果で二分する (次の目標は端の中点。解が出れば範囲はそのまま):
+    /// - 実行不能 (固定しすぎ) と、ノードの上限まで回して解なし (残りに良い解がないか、見つけにくい) は、上の端を今の固定率にして下げる
+    ///   (csched008 の根では 0.81 が 250 ノードで解なし、0.61 なら 110 ノードで解。木の中では 0.81 が実行不能)。
+    /// - ノードの上限に届かずに手間・時間の上限で止まったときは固定率を動かさず、次の回に要る手間を倍にする (貯えがそこまで
+    ///   たまってから回す)。1 回の上限が大近傍探索の下限 (0.3 秒) のままだと、csched008 の木では固定率によらずどれも 0 ノードで止まった
+    pub(super) fn treerens_tick(&mut self, frac: f64, freq: u64) {
+        let now = crate::ticks::total();
+        let t_start = self.tprof.tree_start_tk.max(self.ticks0);
+        let (t_prev, bank) = self.trens.bank.unwrap_or((t_start, 0.0));
+        let bank = bank + frac * (now - t_prev).max(0.0);
+        self.trens.bank = Some((now, bank));
+        let avail = bank - self.trens.ticks;
+        if avail <= 0.0 || 2.0 * avail < self.trens.need || self.nodes < self.trens.last_node + freq.max(1) || self.time_up() {
+            return;
+        }
+        self.trens.last_node = self.nodes;
+        let cap = (2.0 * avail).max(self.trens.need);
+        let keep_max = self.submip_time_max;
+        self.submip_time_max = self.submip_time_max.min(10.0 * cap * 1e-9);
+        let tk_prev = crate::ticks::push_budget(cap);
+        let lab = std::mem::replace(&mut self.heur_label, "tree RENS (no incumbent)");
+        let target = self.trens.rate;
+        let z_par = self.p.objective(&self.lp.col_values());
+        let tk0 = crate::ticks::total();
+        let (ok, fr) = self.dive_neighbourhood_pub(Some(target));
+        let used = crate::ticks::total() - tk0;
+        crate::ticks::pop_budget(tk_prev);
+        self.heur_label = lab;
+        self.submip_time_max = keep_max;
+        self.trens.ticks += used;
+        self.trens.calls += 1;
+        let outcome = self.trens_update(ok, fr, z_par, true);
+        if self.params.verbose {
+            eprintln!(
+                "MIP: TREERENS: node {} target {target:.3} fixing rate {fr:.3} -> {} (range {:.3}..{:.3}, next {:.3}), {:.3} tick-s (cap {:.3}, bank {:.3}, next need {:.3}), calls {} found {}",
+                self.nodes,
+                outcome,
+                self.trens.lo,
+                self.trens.hi,
+                self.trens.rate,
+                used * 1e-9,
+                cap * 1e-9,
+                bank * 1e-9,
+                self.trens.need * 1e-9,
+                self.trens.calls,
+                self.trens.found
+            );
+        }
+    }
+
     fn robust_tstall_tick(&mut self, x: &[f64]) {
         if self.params.submip || self.pool_tid != 0 || self.in_proof_phase() || self.time_up() {
             return;
@@ -27207,6 +27371,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // `ENOMOTO_MIP_DET1T` の `k` (既定): 木の区切り ([`Self::lcg_bank_tick`]) と同じく、時計と LCG の 1 回の長さを手間で数える
         // (壁時計だと 1 スレッドでも LCG を回す回数が走りごとに変わった: ran14x18-disj-8 の再スタートの後の根で 2 回 / 1 回。FinV の知らせ)
         let (det_k, ticks0, nnz_setup) = (det1t('k'), self.ticks0, (p.n + p.nnz) as u64);
+        let submip = self.params.submip;
         let clk = move || if det_k { (crate::ticks::total() - ticks0) * 1e-9 } else { start.elapsed().as_secs_f64() };
         let hook = Box::new(move || {
             let mut g = st2.borrow_mut();
@@ -27276,7 +27441,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
             if left <= 0.0 || left < b.last_used {
                 return;
             }
-            let secs_left = deadline.map_or(f64::INFINITY, |dl| dl.saturating_duration_since(Instant::now()).as_secs_f64());
+            // 全体の残りの秒の半分まで。`det_k` の 1 スレッドの道 (サブ MIP の外) では、残りも手間で数えた秒 ([`det1t_left`]) にする
+            // (壁時計の残りで決めると 1 スレッドでも 1 回の長さが走りごとに変わる。LCGBANK の上限と同じ直し、analysis/worse_primal_20261211 7.11 節・
+            // analysis/sat40lcg_20261212 1.3 節)
+            let wall_left = || deadline.map_or(f64::INFINITY, |dl| dl.saturating_duration_since(Instant::now()).as_secs_f64());
+            let secs_left = if det_k && !submip { det1t_left().unwrap_or_else(wall_left) } else { wall_left() };
             let secs = left.min(0.5 * secs_left);
             // 試作 `ENOMOTO_MIP_LCGZERO` の `l`: 外れが z 回続いていれば、1 回の長さを最初の回の長さの 1/2^z までにする (当たれば戻る)
             if secs <= 0.0 {
@@ -27691,7 +27860,102 @@ impl<'a, L: MipLp> Solver<'a, L> {
 
     /// 試作 `ENOMOTO_MIP_GAPALLOC` の段 1 を使うか (1 スレッドの外側の木、LCG の専用スレッドなし)
     fn ga_active(&self) -> bool {
-        super::gapalloc::on() && !self.params.submip && self.pool.is_none() && self.params.threads <= 1 && self.lcgt.is_none() && self.snap.is_none()
+        (super::gapalloc::on() || super::gapalloc::has('b')) && !self.params.submip && self.pool.is_none() && self.params.threads <= 1 && self.lcgt.is_none() && self.snap.is_none()
+    }
+
+    /// `GAPALLOC` の `b`: 木の切れの長さ (手間) = 木でない腕の 1 切れの手間の平均 (まだなければ、木に入るまでの手間を腕の数で等分)
+    fn gab_slice(&self, g: &(super::gapalloc::ShareAlloc, Option<(usize, f64, f64, f64, bool)>, bool, f64)) -> f64 {
+        let (mut t, mut c) = (0.0, 0u64);
+        for k in 1..5 {
+            t += g.0.tticks[k];
+            c += g.0.n[k][0];
+        }
+        if c > 0 {
+            (t / c as f64).max(1.0)
+        } else {
+            g.3
+        }
+    }
+
+    /// 試作 `ENOMOTO_MIP_GAPALLOC` の `b` (14 節の (b)、HEAD5 経由の利用者の案): 段 1 ([`Self::gap_tick`]) と同じ時分けを、木の残りの重み
+    /// (根 1、深さ d の開いたノード 2^−d) の減り ÷ 手間で決める。腕は 木 (0)・LCG の探索 (1)・RUINLM (2)・大近傍探索 (3)・改善の役の LCG (4)。
+    /// - 木の切れの成果 = 切れの間に閉じた重み (開いたノードの重み (今のノードを含む) の減り) + 木が出した解で刈れる重み。
+    /// - ほかの腕の成果 = 改善で刈れる開いたノードの重み (前の打ち切り値と新しい打ち切り値の間に下界があるもの。最初の解は + 1)、閉じたら残りの重み。
+    /// - 選び・割り引き・事前は [`super::gapalloc::ShareAlloc`] (残りの重みの比で古い成果を軽くする)。閉じたら真
+    fn gap_tick_b(&mut self, depth: usize) -> bool {
+        use super::gapalloc::ShareAlloc;
+        let tk = crate::ticks::total();
+        // 木の 1 ノードの手間 (前の呼び出しからの手間。腕の最初の 1 回の長さ = 自然な単位)
+        let node_tk = self.gab_prev_tk.map_or(1.0, |p| (tk - p).max(1.0));
+        self.gab_prev_tk = Some(tk);
+        let w_now = self.lcg_open_weight(depth);
+        if self.gab.is_none() {
+            let pre = (self.tprof.tree_start_tk.max(self.ticks0) - self.ticks0).max(1.0);
+            self.gab = Some(Box::new((ShareAlloc::new(5, self.rng ^ 0x6A9B_110C), None, false, pre / 5.0)));
+        }
+        let mut g = self.gab.take().unwrap();
+        if let Some((k, t0, w0, lim0, had)) = g.1 {
+            if k == 0 && tk - t0 < self.gab_slice(&g) {
+                self.gab = Some(g);
+                return false;
+            }
+            let closed = self.dom.root_dead;
+            let r = if k == 0 { (w0 - w_now).max(0.0) + self.share_reward(lim0, had, closed) } else { self.share_reward(lim0, had, closed) };
+            g.0.note(k, r, tk - t0);
+            if k == 3 {
+                self.gab_last[3] = (tk - t0).max(1.0);
+            }
+            g.1 = None;
+        }
+        let has_inc = self.incumbent.is_some();
+        let k = g.0.pick(&[true, true, has_inc, has_inc, has_inc], w_now);
+        let lim0 = self.prune_limit();
+        g.1 = Some((k, tk, w_now, lim0, has_inc));
+        // 腕の 1 回の長さ (FMjE の案、LCGBANK の traininstance6 の件): 最初の 1 回は木の 1 ノードの手間 (自然な単位)。2 回目からは
+        // 直前の 1 回 × 2 × 効率の取り分 (腕の成果 ÷ 手間 を木と比べた割合 eff = r_k / (r_k + r_木)。成果の率には全部の腕の 1 回の成果の
+        // 平均を 1 回分の事前として足す)。木と同じ効率なら同じ長さ、上なら伸び、成果 0 が続けば縮む。溜めた枠を一度に使う形はない
+        let slice = if k == 0 {
+            self.gab_slice(&g)
+        } else if self.gab_last[k] <= 0.0 {
+            node_tk
+        } else {
+            let (tg, tn): (f64, u64) = (0..5).fold((0.0, 0), |(a, b), i| (a + g.0.tgain[i], b + g.0.n[i][0]));
+            let m = tg / (tn as f64 + 1.0);
+            let mt: f64 = (0..5).map(|i| g.0.tticks[i]).sum::<f64>() / (tn as f64 + 1.0);
+            let rate = |i: usize| (g.0.tgain[i] + m) / (g.0.tticks[i] + mt).max(1.0);
+            let (rk, rt) = (rate(k), rate(0));
+            let eff = if rk + rt > 0.0 { rk / (rk + rt) } else { 0.5 };
+            (self.gab_last[k] * 2.0 * eff).max(node_tk)
+        };
+        match k {
+            1 | 2 | 4 => {
+                self.gab = Some(g);
+                self.ga_force = Some(k == 2);
+                self.ga_phase_inc = k == 4;
+                let _ = self.hybrid_lcg_run_tk(slice * 1e-9, true);
+                self.ga_force = None;
+                self.ga_phase_inc = false;
+                let closed = self.dom.root_dead;
+                let r = self.share_reward(lim0, has_inc, closed);
+                let mut g = self.gab.take().unwrap();
+                let used = crate::ticks::total() - tk;
+                g.0.note(k, r, used);
+                g.1 = None;
+                self.gab = Some(g);
+                self.gab_last[k] = used.max(1.0);
+                closed
+            }
+            3 => {
+                g.2 = true;
+                self.gab = Some(g);
+                self.gab_lns_budget = slice;
+                false
+            }
+            _ => {
+                self.gab = Some(g);
+                false
+            }
+        }
     }
 
     /// 試作 `ENOMOTO_MIP_GAPALLOC` の段 1 ([`super::gapalloc`]): 木のノードの区切りで呼ぶ。木の切れが続いていれば何もしない。切れが尽きたら
@@ -44364,6 +44628,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
             if let Some(ga) = self.ga_lcg.as_ref() {
                 eprintln!("MIP: GAPALLOC a (LCG share): {}", ga.line(&["search", "RUINLM", "LCG-improve"]));
             }
+            if let Some(g) = self.gab.as_ref() {
+                eprintln!("MIP: GAPALLOC b (1T): {}; tree slice {:.3e}", g.0.line(&["tree", "LCG", "RUINLM", "LNS", "LCG-improve"]), self.gab_slice(g));
+            }
             if let Some(ga) = self.ga_lns.as_ref() {
                 eprintln!("MIP: GAPALLOC a (LNS share): {}", ga.line(&["ALNS", "RUINLM"]));
             }
@@ -44667,6 +44934,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
             {
                 eprintln!("MIP: WARNING: the shared best value {sb:.10e} is better than the returned solution {z:.10e} at the end; not reporting optimality");
                 (MipStatus::NotSolved, sb)
+            }
+            // 見張り (道筋は変えない。analysis/notsolved4t_20261212 の 2 節、HEAD5 の依頼): 最適でない終わり方 (時間切れ・木の終わりの確かめの
+            // not_solved など) でも、従が知らせた最良値より悪い解を返すなら 1 行出す (rel240d の ran14x18 4T で、主が従の解を受け取れないまま
+            // 古い解を返した。標準エラーを残すベンチの台本で拾う)
+            (s, Some(z), Some(sb)) if s != MipStatus::Optimal && sb < z - warm_raise - (1e-9 * z.abs().max(1.0)).max(rph_f_raise.map_or(0.0, |(_, _, (_, w))| w)) && self.snap.is_none() => {
+                eprintln!("MIP: WARNING: returning a solution {z:.10e} worse than the shared best value {sb:.10e} reported by the threads (status {s:?})");
+                (s, best_bound)
             }
             (s, _, _) => (s, best_bound),
         };
