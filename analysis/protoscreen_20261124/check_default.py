@@ -124,6 +124,9 @@ qnet1 のノード数が 24 → 16 に変わった (目的値は同じ。2 回�
 2026-12-12: `ENOMOTO_MIP_PRBSIMPLE=fcn` の既定化 (PRELCG `P` の LCG のプロービングの簡素な形、HEAD5 の指示) で exp-1-500-5-5 のノード数が
 1 → 0 に変わった (目的値は同じ。2 回解いて同じ) ので、`ref_default.json` を書き直した。PROPROW=s の既定化を merge する前の版では全部一致して
 いて、合わせた版で変わった。`ENOMOTO_MIP_PRBSIMPLE=0` を引数で渡すと前の基準と全部一致する (analysis/worse_slow_20261212 の 4 節)。
+2026-12-12: `ENOMOTO_MIP_LCGF=1` の既定化 (LCG の葉の LP の Farkas・双対値の証明の行、HEAD5 の依頼・利用者の承認) で mik-250-20-75-4 の
+ノード数が 19437 → 20449 に変わった (目的値は同じ。2 回解いて同じ) ので、`ref_default.json` を書き直した。`ENOMOTO_MIP_LCGF=0` を引数で渡すと
+前の基準と全部一致する (analysis/sat40lcg_20261212 の 6 節)。
 """
 import json, os, subprocess, sys
 from pathlib import Path

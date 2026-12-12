@@ -765,7 +765,7 @@ impl<L: MipLp> super::lcg::Host for LcgHost<'_, '_, L> {
         INCSRC_TAG.with(|t| t.set(lab));
     }
     /// 整数列を固めた LP で連続列を決める ([`Solver::resolve_continuous`])。実行可能になれば解、そうでなければ確かめられない。
-    /// 試作 `ENOMOTO_MIP_LCGF` なら、まず葉の LP を解き、実行不能なら Farkas の射線から、打ち切り値以上なら双対値から証明の行を作って
+    /// `ENOMOTO_MIP_LCGF` (既定で入、[`lcgf_on`]) なら、まず葉の LP を解き、実行不能なら Farkas の射線から、打ち切り値以上なら双対値から証明の行を作って
     /// 返す (探索役はそこから解析を始めて、この葉を閉じる。[`Solver::lcg_leaf_lp`])
     fn leaf(&mut self, d: &super::domain::Domain) -> super::lcg::Leaf {
         if !lcgleaf_diag() {
@@ -849,7 +849,7 @@ impl<L: MipLp> super::lcg::Host for LcgHost<'_, '_, L> {
 impl<L: MipLp> LcgHost<'_, '_, L> {
     /// [`super::lcg::Host::leaf`] の本体
     fn leaf_inner(&mut self, d: &super::domain::Domain) -> super::lcg::Leaf {
-        if env_str!("ENOMOTO_MIP_LCGF").is_some() {
+        if lcgf_on() {
             if let Some(l) = self.s.lcg_leaf_lp(d) {
                 return l;
             }
@@ -1782,6 +1782,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     pub(super) rins_root_x: Option<Vec<f64>>,
     /// 最後に (主のスレッドで) 解いたサブ MIP のノード数 (`ENOMOTO_MIP_SUBFIX` の空振りの判定に使う)
     pub(super) last_submip_nodes: u64,
+    /// 直近のサブ MIP の下界 (元の目的の空間。[`Solver::trens_update`])
+    pub(super) last_submip_bound: f64,
     /// `ENOMOTO_MIP_SUBFIX` の `p`: 並列で出した RENS のサブ MIP が根で実行不能だったときの固定率 (主のスレッドでやり直す)
     pub(super) subfix_retry: Vec<f64>,
     /// 別スレッドの Feasibility Jump とその停止の印。
@@ -2627,6 +2629,9 @@ pub(super) struct Solver<'a, L: MipLp> {
     pub(super) pool_start: Vec<u32>,
     /// 診断用: [`Self::add_to_pool`] で非零数の上限を見ない (`ENOMOTO_MIP_ORACLE_CUTS` を入れる間だけ真)
     pub(super) pool_nocap: bool,
+    /// 試作 `ENOMOTO_MIP_LIFTSPP=c` ([`super::liftspp::cut_mode`]): 求解の始めにカットプールへ入れた持ち上げた行の番号 (根の切除のループが
+    /// 毎ラウンド、LP 解が破るものを候補に足す)
+    pub(super) lift_pool: Vec<usize>,
     /// 求解の開始時 (根の伝播の後) に固定されていた整数列の数 (再スタートの判定用)。
     pub(super) root_fixed0: usize,
     /// ノードでのダイビングの LP 反復数・呼び出し回数・解を見つけた回数。
@@ -5438,6 +5443,14 @@ fn role_lmip_on() -> bool {
     env_str!("ENOMOTO_MIP_ROLE_LMIP").is_some()
 }
 
+/// `ENOMOTO_MIP_LCGF` (**既定で入**、2026-12-12、利用者の承認。`0`・`off` で前の形): LCG の探索役の葉で、整数列を固めた LP を解き、
+/// 実行不能なら Farkas の射線から、打ち切り値以上なら双対値から証明の行を作って返す ([`Solver::lcg_leaf_lp`]、analysis/lcg_20261202 9 節)。
+/// 前の形 (`resolve_continuous`) は証明を作らず `Unknown` を返し、探索役は最後の決定を反対へ進めるだけで同じ型の葉を回り続けた
+/// (satellites2-40 1T。analysis/sat40lcg_20261212 の 1・5 節: P58 + lcgproof 69 問で 1T 0.992・4T 1.031)。値に `d` があれば葉ごとの診断を出す
+pub(super) fn lcgf_on() -> bool {
+    env_def!("ENOMOTO_MIP_LCGF", "1").is_some()
+}
+
 /// 試作 `ENOMOTO_MIP_TREERENS` (既定は切、HEAD5 の依頼 2026-12-12、analysis/csched008_20261212): 暫定解のない間は、木の中でも
 /// 今のノードの LP 解からダイビング式の RENS ([`Solver::treerens_tick`]) を回す (HiGHS は暫定解のない間も木の中で RENS を回し、
 /// csched008 1T では 406 ノード目の RENS が最初の解を出す。当方は暫定解が出るまで木の中のサブ MIP が 1 本も回らず、最初の解が 108 秒)
@@ -5447,16 +5460,16 @@ pub(super) fn treerens_on() -> bool {
 
 /// [`treerens_on`] の状態: 固定率の二分の範囲 (下・上)、次の目標、使った手間、最後に回したノード、回数・成果
 pub(super) struct TreeRens {
-    lo: f64,
-    hi: f64,
-    rate: f64,
+    pub(super) lo: f64,
+    pub(super) hi: f64,
+    pub(super) rate: f64,
     ticks: f64,
     bank: Option<(f64, f64)>,
     /// 1 回に要る手間 (0 ノードのまま上限で止まるたびに倍にする。初めは `ENOMOTO_T_MIP_LNS_CALL_MIN` 秒)
-    need: f64,
+    pub(super) need: f64,
     last_node: u64,
     calls: u32,
-    found: u32,
+    pub(super) found: u32,
 }
 
 impl Default for TreeRens {
@@ -9044,6 +9057,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         submip_is_rens: false,
         rins_root_x: None,
         last_submip_nodes: 0,
+        last_submip_bound: f64::NEG_INFINITY,
         subfix_retry: Vec::new(),
         fj_thread: None,
         t1p: None,
@@ -9524,6 +9538,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         pool_val: Vec::new(),
         pool_start: vec![0],
         pool_nocap: false,
+        lift_pool: Vec::new(),
         root_fixed0: 0,
         dive_iters: 0,
         dive_calls: 0,
@@ -13490,14 +13505,14 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 let z = p.objective(&x) - p.offset;
                 if z < limit {
                     let f = p.is_feasible(&x, FEASTOL);
-                    if env_str!("ENOMOTO_MIP_LCGF").is_some_and(|v| v.contains('d')) {
+                    if env_def!("ENOMOTO_MIP_LCGF", "1").is_some_and(|v| v.contains('d')) {
                         eprintln!("LCGF leaf: z {z} limit {limit} feasible {f}");
                     }
                     f.then_some(super::lcg::Leaf::Feasible(x))
                 } else {
                     let y = self.lp.row_duals();
                     let r = self.lcg_proof_row(&y, true, limit, d);
-                    if env_str!("ENOMOTO_MIP_LCGF").is_some_and(|v| v.contains('d')) {
+                    if env_def!("ENOMOTO_MIP_LCGF", "1").is_some_and(|v| v.contains('d')) {
                         eprintln!("LCGF leaf: z {z} limit {limit} obj proof {}", r.is_some());
                     }
                     Some(super::lcg::Leaf::Infeasible(r))
@@ -16617,6 +16632,26 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         // 段 0b ([`super::knowscope`]): `RESTART_LITS` と同じく、サブ MIP は再スタートのカットを取らない (同じスレッドの外側の再スタートが
         // 置いた持ち越しを、打ち切り値の違うサブ MIP が読まないように。`ENOMOTO_MIP_KNOWGUARD=0` で前の形)
+        // 試作 `ENOMOTO_MIP_LIFTSPP=c`: 前処理の中で作って前処理の後の列に写した持ち上げた行をカットプールへ入れる (LP には入れない)
+        if let Some(cuts) = if self.params.submip { None } else { super::liftspp::POOL.with(|s| s.borrow_mut().take()) } {
+            let (imp, noc) = (self.importing, self.pool_nocap);
+            // 大域的に正しい行なので、ほかのスレッドへの受け渡しの経路には乗せず (各スレッドは根の写しで持つ)、プールの非零の上限も見ない
+            self.importing = true;
+            self.pool_nocap = true;
+            for (c, r) in &cuts {
+                if c.iter().all(|&(j, _)| j < self.p.n) {
+                    let n0 = self.cut_pool.len();
+                    self.add_to_pool(c, *r);
+                    if self.cut_pool.len() > n0 {
+                        self.lift_pool.push(n0);
+                    }
+                }
+            }
+            (self.importing, self.pool_nocap) = (imp, noc);
+            if self.params.verbose {
+                eprintln!("MIP: LIFTSPP c: {} of {} lifted rows put in the cut pool", self.lift_pool.len(), cuts.len());
+            }
+        }
         if let Some(cuts) = if self.params.submip && knowscope::guard_on() { None } else { super::RESTART_CUTS.with(|s| s.borrow_mut().take()) } {
             let n0 = self.cut_pool.len();
             for (c, r) in &cuts {
@@ -24807,6 +24842,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let tk_prev = crate::ticks::push_budget(cap);
         let lab = std::mem::replace(&mut self.heur_label, "tree RENS (no incumbent)");
         let target = self.trens.rate;
+        let z_par = self.p.objective(&self.lp.col_values());
         let tk0 = crate::ticks::total();
         let (ok, fr) = self.dive_neighbourhood_pub(Some(target));
         let used = crate::ticks::total() - tk0;
@@ -24815,25 +24851,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
         self.submip_time_max = keep_max;
         self.trens.ticks += used;
         self.trens.calls += 1;
-        // 結果 ([`Solver::heur_close`]): 実行不能なら 0、上限で止まれば固定率の半分、解が出れば固定率。固定率 0.1 未満でダイブが止まった回 (fr < 0.1) は
-        // サブ MIP を解いていないので範囲を動かさない
-        let infeasible = !ok && fr >= 0.1 && self.heur_close == 0.0;
-        let limited = !ok && fr >= 0.1 && self.heur_close > 0.0;
-        // ノードの上限に届かずに止まった (手間の上限・時間の上限) なら予算が足りない。ノードの上限まで回して解なしなら固定率の問題
-        let too_big = limited && !self.submip_full_nodes;
-        if ok {
-            self.trens.found += 1;
-        } else if too_big {
-            self.trens.need = 2.0 * cap;
-        } else if infeasible || limited {
-            self.trens.hi = fr.min(self.trens.hi).max(self.trens.lo);
-            self.trens.rate = 0.5 * (self.trens.lo + self.trens.hi);
-        }
+        let outcome = self.trens_update(ok, fr, z_par, true);
         if self.params.verbose {
             eprintln!(
                 "MIP: TREERENS: node {} target {target:.3} fixing rate {fr:.3} -> {} (range {:.3}..{:.3}, next {:.3}), {:.3} tick-s (cap {:.3}, bank {:.3}, next need {:.3}), calls {} found {}",
                 self.nodes,
-                if ok { "found" } else if infeasible { "infeasible" } else if too_big { "budget limit" } else if limited { "node limit" } else { "not run" },
+                outcome,
                 self.trens.lo,
                 self.trens.hi,
                 self.trens.rate,
