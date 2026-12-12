@@ -19,10 +19,20 @@
 //! - 木の切れの長さ: ほかの腕の 1 切れの手間の平均 (まだなければ、木に入るまでの手間を腕の数で等分した量)。
 use super::hybrid::ArmStats;
 
-/// `ENOMOTO_MIP_GAPALLOC` (既定は切)
+/// `ENOMOTO_MIP_GAPALLOC` の値 (既定は空 = 切)。`1` = 段 1 (木と腕を g の縮みで時分け)、`a` = 取り分の中の腕の選び ([`ShareAlloc`])
+fn val() -> &'static str {
+    static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    V.get_or_init(|| env_str!("ENOMOTO_MIP_GAPALLOC").filter(|v| *v != "0" && *v != "off").unwrap_or("").to_string())
+}
+
+/// 値が文字 `c` を含むか
+pub(crate) fn has(c: char) -> bool {
+    val().contains(c)
+}
+
+/// 段 1 (`1`)
 pub(crate) fn on() -> bool {
-    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *V.get_or_init(|| env_str!("ENOMOTO_MIP_GAPALLOC").is_some_and(|v| v != "0" && v != "off"))
+    has('1')
 }
 
 pub(crate) const G_TREE: usize = 0;
@@ -219,4 +229,142 @@ fn gamma(k: f64, s: &mut u64) -> f64 {
             return d * v;
         }
     }
+}
+
+/// `a` (HEAD5 経由の利用者の判断 (a)、14 節): 取り分の大きさは今の決め方のまま、取り分の中の腕の選びだけに配分を使う。物差しは (b) の
+/// 「木の残りの重みの減り」(根 1、深さ d の開いたノード 2^−d): 1 回の成果 = 暫定解が良くなった瞬間に刈れる開いたノードの重み (改善の前後の
+/// 打ち切り値の間に下界がある開いたノード。最初の解はそれに 1 を足す) + 閉じたら残りの重みの全部。費用は手間。
+/// 事前は段 1 と同じ重み 1 回分の Beta(m, 1 − m) (m は全部の腕の成果の平均)。割り引きは、残りの重みが減った比で古い成果を軽くする
+pub(crate) struct ShareAlloc {
+    st: Vec<ArmStats>,
+    ticks: Vec<f64>,
+    w_at: f64,
+    rng: u64,
+    pub n: Vec<[u64; 2]>,
+    pub tgain: Vec<f64>,
+    pub tticks: Vec<f64>,
+}
+
+impl ShareAlloc {
+    pub(crate) fn new(k: usize, seed: u64) -> Self {
+        ShareAlloc { st: vec![ArmStats::default(); k], ticks: vec![0.0; k], w_at: f64::INFINITY, rng: seed | 1, n: vec![[0; 2]; k], tgain: vec![0.0; k], tticks: vec![0.0; k] }
+    }
+
+    /// 残りの重み `w` で割り引き、使える腕 (`ok`) から 1 つ選ぶ (まだ一度も回していない腕を先に、番号の順)
+    pub(crate) fn pick(&mut self, ok: &[bool], w: f64) -> usize {
+        if w.is_finite() && self.w_at.is_finite() && w < self.w_at && self.w_at > 0.0 {
+            let f = w / self.w_at;
+            for a in &mut self.st {
+                a.hits *= f;
+            }
+        }
+        if w.is_finite() {
+            self.w_at = w;
+        }
+        let k = self.st.len();
+        for i in 0..k {
+            if ok[i] && self.n[i][0] == 0 {
+                return i;
+            }
+        }
+        let (mut tt, mut tn, mut hs) = (0.0, 0.0, 0.0);
+        for i in 0..k {
+            if ok[i] {
+                tt += self.ticks[i];
+                tn += self.st[i].n;
+                hs += self.st[i].hits;
+            }
+        }
+        let mean = if tn > 0.0 { tt / tn } else { 1.0 };
+        let m = (hs / (tn + 1.0)).clamp(1e-12, 1.0 - 1e-12);
+        let mut best = (0usize, f64::NEG_INFINITY);
+        for i in 0..k {
+            if !ok[i] {
+                continue;
+            }
+            let a = m + self.st[i].hits;
+            let b = (1.0 - m) + (self.st[i].n - self.st[i].hits).max(0.0);
+            let x = gamma(a, &mut self.rng);
+            let y = gamma(b, &mut self.rng);
+            let th = if x + y > 0.0 { x / (x + y) } else { 0.0 };
+            let per = ((self.ticks[i] + mean) / (self.st[i].n + 1.0)).max(1.0);
+            let sc = th / per;
+            if sc > best.1 {
+                best = (i, sc);
+            }
+        }
+        best.0
+    }
+
+    pub(crate) fn note(&mut self, i: usize, r: f64, tk: f64) {
+        let r = r.clamp(0.0, 1.0);
+        self.st[i].n += 1.0;
+        self.st[i].hits += r;
+        self.ticks[i] += tk.max(1.0);
+        self.n[i][0] += 1;
+        self.n[i][1] += u64::from(r > 0.0);
+        self.tgain[i] += r;
+        self.tticks[i] += tk.max(0.0);
+    }
+
+    pub(crate) fn line(&self, names: &[&str]) -> String {
+        (0..self.st.len()).map(|i| format!("{} {}/{} gain {:.4e} ticks {:.3e}", names[i], self.n[i][1], self.n[i][0], self.tgain[i], self.tticks[i])).collect::<Vec<_>>().join(", ")
+    }
+}
+
+// ---- 配分の口 (14 節の段 3、FK7C・Fd1i との取り決め。2026-12-12。まだ配分からは呼ばない) ----
+//
+// 近傍の決め方 ([`Neigh`]: RINS・RENS・ALNS の固定・RUINLM の壊し方) と、近傍の解き方 ([`Solve`]: proprepair の伝播 → FJ・Local-MIP、
+// LCG → 部分 MIP、LCG → Local-MIP (RUINLM の直し) など) を分ける。配分 (この口の持ち主、EwwjY) が、近傍の決め方と解き方の組を腕として選び、
+// LCG の探索役を 1 つ持って腕どうしで持ち回る (解き方には、仮定つきの LCG を回す口 `lcg` だけを渡す。tainted の扱いは口の側で
+// [`super::lcgprimal::untaint`] を当ててから返す)。
+
+/// 1 回の入力
+#[allow(dead_code)]
+pub(crate) struct Ctx<'a> {
+    pub p: &'a super::problem::MipProblem,
+    /// 今の大域の境界
+    pub lo: &'a [f64],
+    pub up: &'a [f64],
+    /// 暫定解 (目的値は定数項込み、この問題の列の値)。なければ `None`
+    pub inc: Option<(f64, &'a [f64])>,
+    /// 近傍: 固定・締める (列, 下限, 上限)。[`Neigh::pick`] の結果
+    pub fix: &'a [(usize, f64, f64)],
+    /// 打ち切り値 (定数項込み。暫定解がなければ +∞)
+    pub u: f64,
+    /// 手間の予算 (1e9 = 1 秒、`crate::ticks::total` の単位)
+    pub work: f64,
+    pub seed: u64,
+    pub stop: Option<&'a std::sync::atomic::AtomicBool>,
+}
+
+/// 1 回の結果
+#[allow(dead_code)]
+#[derive(Default)]
+pub(crate) struct Res {
+    /// 見つけた解 (この問題の列の値)。暫定解にするかは配分の側が決める (つなぎの腕の種にも使う)
+    pub sol: Option<Vec<f64>>,
+    /// 近傍に打ち切り値より良い解はないと示した (探索役が tainted なら立てない)
+    pub no_better: bool,
+    /// 出どころ「heur」の節 (定数項を除いた打ち切り値の印つき。`conflict_pool::HeurClauses` で木へ)
+    pub clauses: Option<super::conflict_pool::HeurClauses>,
+    /// 使った手間
+    pub ticks: f64,
+}
+
+/// 近傍の解き方 (FK7C の SUBLCG の軽い腕・重い腕・つなぎの腕、Fd1i の proprepair、RUINLM の直し方)
+#[allow(dead_code)]
+pub(crate) trait Solve {
+    fn name(&self) -> &'static str;
+    /// `lcg` は (仮定, 手間の予算, 伝播だけか) を受けて、配分が持つ探索役で仮定つきの LCG を回す口
+    /// (`lcgprimal::UnderRes` を返す。untaint 済み)
+    fn solve(&mut self, ctx: &Ctx, lcg: &mut dyn FnMut(&[super::conflict_pool::Lit], f64, bool) -> super::lcgprimal::UnderRes) -> Res;
+}
+
+/// 近傍の決め方 (RINS・RENS・ALNS の固定、RUINLM の壊し方)
+#[allow(dead_code)]
+pub(crate) trait Neigh {
+    fn name(&self) -> &'static str;
+    /// 固定・締める (列, 下限, 上限) の並び。`lp` は今の LP 解 (あれば)
+    fn pick(&mut self, ctx: &Ctx, lp: Option<&[f64]>) -> Vec<(usize, f64, f64)>;
 }
