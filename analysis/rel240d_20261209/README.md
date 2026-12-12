@@ -186,7 +186,7 @@ timeout 6900 python analysis/rel240d_20261209/run.py K         # → analysis/re
 | 9 | GMaZ | 12-11 | HEAD5 が直接割り当て |
 | 10 | Hmfg | 12-11 | HEAD5 が直接割り当て |
 | 11 | Gsd6 | 12-11 | HEAD5 が直接割り当て |
-| 12 | J2UA (session_01HrNYnJ2UAoWWS6XbXY5bS1) | 12-12 00:41 | FVQq が起動しなかったので J2UA が引き取り (HEAD5 00:39)。K12 の後は K1・K14・K15 の takeover を J2UA が決めて手伝う |
+| 12 | J2UA (session_01HrNYnJ2UAoWWS6XbXY5bS1) | 12-12 00:41 → 08:45、先頭 45 回 (crash 0)、残り 27 回は Gsd6 (takeover "12": 90) | FVQq が起動しなかったので J2UA が引き取り (HEAD5 00:39)。K12 の後は K1・K14・K15 の takeover を J2UA が決めて手伝う |
 | 13 | Fd1i (session_01HrNYnFd1iwz3Vd6h7No3wd) | 12-11 11:09 | HEAD5 が直接割り当て |
 | 14 | GtSC (session_01HrNYnGtSCLaRN1PSyoJVvc) | 12-11 23 時台 | JsG4 の代わり (HEAD5 が付け替え 23:13) |
 | 15 | Ek66 (session_01HrNYnEk66ta3cu34iabmjX) | 12-11 23 時台 | 確定 (HEAD5 23:19)。Ek66 は先に K1 を少し回して止めた (その行は push しない) |
@@ -199,6 +199,7 @@ K4〜12 の台の報告は HEAD5 に届き、HEAD5 がまとめて J2UA へ転�
 - K2 で再起動をまたいだのは bnatt500 だけ (v021_t1・highs_t1・scip_t1 が 2.10GHz、残り 6 腕が 2.30GHz)。FpGQ が 9 腕を 2.30GHz で取り直す (res_retake_bnatt2.jsonl、印 bnatt2)。集計では bnatt500 にこの行を使う。
 - J2UA (K12) も再起動したが、cpu 欄は前と同じ (Xeon 2.10GHz / 16 GB・4 コア)。失ったのは neos-4647030-tutaki の highs_t4 の 1 回で、続きから回した。
 - K15 (Ek66) は再起動で 2.30GHz から 2.10GHz に変わった。またいだ gfd-schedulen180f7d50m30k18 の 9 腕を取り直す (res_retake_gfd15.jsonl、印 gfd15)。集計ではこの問題にこの行を使う。roi5alpha10n8 の 9 腕は 2.30GHz でそろっているのでそのまま。
+- K15 (Ek66) は 12-12 06 時ごろの再起動で 2.10GHz から 2.30GHz に戻った。またいだ neos-4763324-toguru の 9 腕を取り直す (res_retake_toguru15.jsonl、印 toguru15)。集計ではこの問題にこの行を使う。
 
 手伝い (takeover、12-12 02:30、J2UA が決めた。HEAD5 の依頼): takeover.json = {"1": 63, "12": 63, "14": 63, "15": 63}。
 - K12 の終わりの 63 回 (traininstance6 から終わりまでの 7 問) を Gsd6 (K11 を終えた台) が `run.py 12 --tail` で回す (res_s12_tail.jsonl、12-12 02:49 HEAD5 が割り当て)。持ち主 J2UA は 02:50 に作業木へ takeover.json を写した (12 行目まで進んだところ。次の回から読む)。
@@ -206,3 +207,8 @@ K4〜12 の台の報告は HEAD5 に届き、HEAD5 がまとめて J2UA へ転�
 - K14 の終わりの 63 回 (supportcase26 から終わりまでの 7 問) を HeYZ (K6 を終えた台) が `run.py 14 --tail` で回す (res_s14_tail.jsonl)。
 - K1 の終わりの 63 回 (rococoC10-001000 から終わりまでの 7 問) を Hmfg (K10 を終えた台) が `run.py 1 --tail` で回す (res_s1_tail.jsonl、12-12 02:31 HEAD5 が割り当て。JMEY は HEAD5 の別の計測に回った)。
 - 持ち主 (K1 HsTC・K14 GtSC・K15 Ek66) は次の回の前に takeover.json を作業木へ写す (計測の合間に、ファイル 1 つだけ。merge はしない)。写す前に持ち主が渡した範囲を回してしまった行は重なるだけで、集計では後の行を使う。
+
+手伝いの広げ直し:
+- 12-12 05:37: "12" を 63 → 90 (HEAD5 と J2UA で決めた)。J2UA は先頭 45 回で止まり、Gsd6 が残り 27 回を res_s12_tail.jsonl に足す。
+- "15" を 63 → 90 (HEAD5、248c77ae8)。Fd1i が res_s15_tail.jsonl に足す。
+- 12-12 08:52: "1"・"14" を 63 → 81 (J2UA の案、HEAD5 が台を決めた)。Hmfg・HeYZ は別の仕事に移ったので、K1 の 18 回 (glass4・neos-662469) は J2UA、K14 の 18 回は FPUQ が回す。前の手伝いのファイルとぶつからないよう、出力を分ける: `run.py 1 analysis/rel240d_20261209/shards.json analysis/rel240d_20261209/res_s1_tail2.jsonl --tail` (K14 は res_s14_tail2.jsonl)。run.py は済んだ行を出力先・res_sK.jsonl・res_sK_tail.jsonl から読むので重ならない。持ち主 HsTC・GtSC は次の区切りで takeover.json を取り込む (HEAD5 が連絡)。集計では res_s*_tail2.jsonl も読む。
