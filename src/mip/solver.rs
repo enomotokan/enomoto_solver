@@ -16658,6 +16658,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 let pm_h = if fj_p3 { super::premarg_handoff() } else { None };
                 let rowfold_fj = super::rowfold::fj_on();
                 let h = std::thread::spawn(move || crate::cancel::with_deadline(dl_j, move || {
+                    // 試作 `ENOMOTO_MIP_ROOTLCGCORE` の `f` ([`super::fj::FJ_HOLD`]): このスレッドの FJ・Local-MIP は印が立っている間休む
+                    super::fj::FJ_THREAD.with(|f| f.set(true));
                     if let Some(h) = pm_h {
                         super::premarg_install(h);
                     }
@@ -17114,6 +17116,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
             self.join_fj_thread();
             return self.finish_root_gap("global LCG before the root LP", self.prune_limit());
         }
+        if self.snap.is_none() && !self.params.submip {
+            super::phase_inc("presolve_end", None);
+        }
         if self.params.verbose && self.snap.is_none() && !self.params.submip {
             eprintln!("MIP: solving the root LP ({:.2}s)", self.start.elapsed().as_secs_f64());
         }
@@ -17219,6 +17224,34 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if g5q {
             crate::simplex::mip_lp::set_g5q_int(Some((self.p.is_int.clone(), FEASTOL)));
         }
+        // 試作 `ENOMOTO_MIP_ROOTLP_SAFEBD` ([`crate::simplex::mip_lp::rootlp_safebd_on`]): 時間切れで止まった根の LP の双対から下界を作る
+        let safebd = crate::simplex::mip_lp::rootlp_safebd_on() && !self.params.submip;
+        if safebd {
+            crate::simplex::mip_lp::safebd_begin();
+        }
+        // 試作 `ENOMOTO_MIP_ROOTLCGCORE` ([`super::lcgthread::rootlcgcore`]、analysis/worse_primal_20261211 7.9 節): 根の LP の同時実行の間、LCG の専用スレッドを休ませない
+        let lend = matches!(root_kind, Some(3) | Some(4))
+            && self.lcgt.is_some()
+            && mip_threads() >= 4
+            && !self.params.submip
+            && ["p", "f", "o"].iter().any(|c| super::lcgthread::rootlcgcore(c.chars().next().unwrap()));
+        let lend = lend && {
+            let (ok, v) = if super::lcgthread::rootlcgcore('e') { super::prelcg::lend_eff() } else { (true, None) };
+            if self.params.verbose {
+                eprintln!("MIP: ROOTLCGCORE: lend the LCG thread a core during the root LP {ok} (presolve LCG gain per tick, other presolve gain per tick {v:?})");
+            }
+            ok
+        };
+        let lend_prev_race = (lend && super::lcgthread::rootlcgcore('p')).then(|| {
+            let k = crate::simplex::mip_lp::cold_race_threads();
+            crate::simplex::mip_lp::set_cold_race_threads(k.saturating_sub(1).max(1))
+        });
+        if lend {
+            super::lcgthread::ROOT_LEND.store(true, std::sync::atomic::Ordering::Relaxed);
+            if super::lcgthread::rootlcgcore('f') {
+                super::fj::FJ_HOLD.store(true, std::sync::atomic::Ordering::Relaxed);
+            }
+        }
         let mut root_st = if let Some(st) = self.rootlp3_solve(rootlp3.as_ref()) {
             st
         } else if let Some(st) = self.rootlp_presolve_solve(root_kind) {
@@ -17247,9 +17280,17 @@ impl<'a, L: MipLp> Solver<'a, L> {
         } else {
             self.lp.solve(&SolveLimits { deadline: self.deadline, ..Default::default() })
         };
+        if lend {
+            super::lcgthread::ROOT_LEND.store(false, std::sync::atomic::Ordering::Relaxed);
+            super::fj::FJ_HOLD.store(false, std::sync::atomic::Ordering::Relaxed);
+        }
+        if let Some(k) = lend_prev_race {
+            crate::simplex::mip_lp::set_cold_race_threads(k);
+        }
         if g5q {
             crate::simplex::mip_lp::set_g5q_int(None);
         }
+        let safebd_lb = if safebd { crate::simplex::mip_lp::safebd_end().filter(|&(m, _)| m == self.lp.num_rows()).map(|(_, v)| v) } else { None };
         self.rootlp3_after(root_kind, rootlp3, root_st, self.lp.total_iterations() - root_it0, t_root_lp);
         let race_d = if xolazy_log || ipmrc_u { crate::simplex::mip_lp::take_race_diag() } else { None };
         if ipmrc_u && root_st == LpStatus::Optimal {
@@ -17451,7 +17492,17 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     eprintln!("MIP: root LP stopped at the time limit ({:.2}s, {:.2}s past the deadline)", self.start.elapsed().as_secs_f64(), self.deadline.map_or(0.0, |d| Instant::now().saturating_duration_since(d).as_secs_f64()));
                 }
                 self.join_fj_thread();
-                return self.finish(MipStatus::TimeLimit, self.root_fail_bound());
+                let fb = self.root_fail_bound();
+                // `ENOMOTO_MIP_ROOTLP_SAFEBD`: 下界なしの代わりに、止めた根の LP の双対からのラグランジュの下界 (主のときだけ)
+                if let Some(lb) = safebd_lb.filter(|_| fb == f64::NEG_INFINITY) {
+                    let z = lb + self.p.offset;
+                    user_log!("Root LP: stopped at the time limit; Lagrangian bound from its duals {:.10e} (ROOTLP_SAFEBD)", self.p.sense_sign * z);
+                    if self.params.verbose {
+                        eprintln!("MIP: ROOTLP_SAFEBD: root LP stopped at the time limit; bound {z:.10e} from the duals");
+                    }
+                    return self.finish(MipStatus::TimeLimit, z);
+                }
+                return self.finish(MipStatus::TimeLimit, fb);
             }
             _ => {
                 // 根の LP が解けない: LP を使わない Feasibility Jump の解だけは受け取る
@@ -17468,7 +17519,15 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 }
                 self.join_fj_thread();
                 let st = if self.time_up() { MipStatus::TimeLimit } else { MipStatus::NotSolved };
-                return self.finish(st, self.root_fail_bound());
+                let fb = self.root_fail_bound();
+                // `ENOMOTO_MIP_ROOTLP_SAFEBD`: 打ち切り (反復の上限など) で止めた根の LP の双対からの下界 (主のときだけ)
+                if let Some(lb) = safebd_lb.filter(|_| fb == f64::NEG_INFINITY) {
+                    if self.params.verbose {
+                        eprintln!("MIP: ROOTLP_SAFEBD: root LP {root_st:?}; bound {:.10e} from the duals", lb + self.p.offset);
+                    }
+                    return self.finish(st, lb + self.p.offset);
+                }
+                return self.finish(st, fb);
             }
         }
         let mut root_obj = self.lp.objective() + self.p.offset;
@@ -17529,6 +17588,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // (fuzz の小さい問題は根の内点法の丸めまで進まず、`d` が一度も働かない)
         if !self.params.submip && self.snap.is_none() && super::heur_ipm::acfix_d() && env_str!("ENOMOTO_MIP_HO4_ACFIX").is_some_and(|v| v.contains('e')) {
             self.acfix_dual(Instant::now() + std::time::Duration::from_secs(10));
+        }
+        if self.snap.is_none() && !self.params.submip {
+            super::phase_inc("root_lp", None);
         }
         if self.params.verbose {
             eprintln!("MIP: root LP {:.10e} ({} iters, {:.2}s)", root_obj, self.lp.total_iterations(), self.start.elapsed().as_secs_f64());
