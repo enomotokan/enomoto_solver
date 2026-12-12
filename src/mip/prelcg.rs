@@ -498,6 +498,7 @@ impl Host for PHost<'_> {
     }
     fn on_solution(&mut self, x: &[f64]) {
         let z = self.p.objective(x) - self.p.offset;
+        super::phase_inc("prelcg_sol", Some(z + self.p.offset));
         if self.sol.is_none() || z <= self.lim {
             *self.sol = Some(x.to_vec());
         }
