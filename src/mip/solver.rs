@@ -9627,6 +9627,17 @@ pub(crate) fn rr2_arm(time_limit: f64) {
     RR2_TK0.with(|c| c.set((crate::ticks::total(), if time_limit.is_finite() && time_limit > 0.0 { time_limit } else { f64::INFINITY })));
 }
 
+/// [`rr2_det`] (1 スレッドの手間の時計) なら、外側の時間の上限から外側の始めからの手間の秒を引いた残り (0 以上)。そうでなければ `None`。
+/// 時間の割合で決まる量の基準を、壁時計の残りの代わりにこれで決める ([`super::compsplit`] の逐次の成分の `tl_base`)
+pub(super) fn det1t_left() -> Option<f64> {
+    if rr2_det() {
+        let lim = RR2_TK0.with(|c| c.get().1);
+        lim.is_finite().then(|| (lim - rr2_now().unwrap_or(0.0)).max(0.0))
+    } else {
+        None
+    }
+}
+
 /// [`rr2_det`] なら外側の始めからの手間の秒、そうでなければ外側の経過の壁時計の秒
 fn rr2_now() -> Option<f64> {
     if rr2_det() {
