@@ -24,6 +24,13 @@ JOBS = {
     # 2026-12-11 追加 (HEAD5、rel240d の 3 回目の一覧から。どれも 1T)
     "t1c": [(p, c) for p in ("neos-5107597-kakapo", "cmflsp50-24-8-8", "neos-5188808-nattai") for c in ("ours_t1", "highs_t1", "ourslog_t1")]
            + [("neos-5107597-kakapo", "scip_t1")],
+    # 2026-12-11 夜 追加 (HEAD5、rel240d の 4 回目の一覧。momentum1 は FINALCHK の直し ff87ed0ee で直っている見込み、まず先端で確かめる)
+    "t1d": [(p, c) for p in ("momentum1", "atlanta-ip", "traininstance2", "bppc4-08") for c in ("ours_t1", "ourslog_t1")]
+           + [(p, "highs_t1") for p in ("atlanta-ip", "traininstance2", "bppc4-08")],
+    "t4d": [(p, c) for p in ("atlanta-ip", "traininstance2") for c in ("ours_t4", "highs_t4")],
+    # 2026-12-12 追加 (HEAD5、rel240d の 5 回目の一覧の解の側。trento1 はまず HEURGAP2 (analysis/heurgap2_20261119 §3) と同じかを見る)
+    "t1e": [(p, c) for p in ("trento1", "brazil3", "csched007") for c in ("ours_t1", "ourslog_t1")] + [("trento1", "highs_t1"), ("csched007", "highs_t1")],
+    "t4e": [("trento1", "ourslog_t4"), ("brazil3", "ourslog_t4")],
 }
 OUT = D / "res.jsonl"
 LOG = D / "logs"; LOG.mkdir(exist_ok=True)
