@@ -1273,9 +1273,12 @@ impl Engine {
     /// - `f`: 片側の伝播の 2 段目 (連続列の細かい締めを固定点まで) を回さない (neos-1122047 では探りの秒の 9 割がここ)
     /// - `c`: 連続列の変化を記録しない (両側に共通の連続列の境界・連続列への片側の含意を出さない)
     /// - `n`: 探りの中の短い 0-1 行の列挙をしない
-    /// `fcn` で「0-1 の固定・一般整数の締め・0-1 どうしの組と同値だけ」の簡素な形
+    /// `fcn` で「0-1 の固定・一般整数の締め・0-1 どうしの組と同値だけ」の簡素な形。
+    /// 既定は `fcn` (2026-12-12、HEAD5 の指示。P58+lcgproof 60 秒で 1T・4T とも sgm10 0.981、M の探りが 1 秒以上の 11 問 4T 600 秒で 0.985。
+    /// 既知の悪化: neos-911970 (連続列への含意 270 → 0 で後のカットが減る)・drayage-25-23。analysis/worse_slow_20261212 の 4 節)。
+    /// `=0`・`off` で前の形 (全部回す)
     pub fn probe_simple(c: char) -> bool {
-        env_str!("ENOMOTO_MIP_PRBSIMPLE").is_some_and(|v| v.contains(c))
+        env_def!("ENOMOTO_MIP_PRBSIMPLE", "fcn").is_some_and(|v| v.contains(c))
     }
 
     pub fn probe_sweep(&mut self, p: &MipProblem, mut logic: Option<&mut LogicView>, cols: &[usize], budget_ticks: f64, out: &mut ProbeOut) -> usize {
