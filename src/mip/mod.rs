@@ -75,6 +75,7 @@ mod t1primal;
 mod hybrid;
 mod sideflow;
 pub(crate) mod fjlcg;
+pub(crate) mod gapalloc;
 mod subb;
 mod alns_cp;
 pub(crate) mod blocklns;
