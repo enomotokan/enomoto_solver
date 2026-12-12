@@ -189,6 +189,7 @@ impl Shared {
         }
         self.n_found.fetch_add(1, Ordering::Relaxed);
         self.first_at.lock().unwrap().get_or_insert(self.t0.elapsed().as_secs_f64());
+        super::phase_inc("chain_first", Some(z));
         if ver == self.root_ver.load(Ordering::Acquire) {
             self.mailbox.lock().unwrap().push(x.to_vec());
         }
