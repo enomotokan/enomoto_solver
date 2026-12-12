@@ -57,7 +57,9 @@ use std::collections::HashSet;
 ///   木の LCG の 1 回ごとに、その回に学んだ本数 (少なくとも 1) だけ、確率 (木で効いた + 1) / (渡した + 2) で渡す (長さの上限なし)。
 ///   長さ 1 の節はいつも渡す。探索役の中には全部残す
 /// - `K`: 前は `A` の `k` を外す文字。2026-12-08 から `A` は `k` を含まないので、`A` と並べても変わらない (残した)
-/// - `A`: まとめた形 (親の依頼、2026-12-06)。`F`・`q` (2026-12-07、葉の LP を回の残りの手間で止める直しの後)・`H` を含む。
+/// - `A`: まとめた形 (親の依頼、2026-12-06)。`F`・`q` (2026-12-07、葉の LP を回の残りの手間で止める直しの後) を含む。
+///   2026-12-12 から `H` は含まない (HEAD5 の依頼・利用者の判断。analysis/noh_20261212: P58+lcgproof で中立、chromaticindex1024-7 で
+///   1T 0.63・4T 0.54 倍、bnatt500 1T の上限 2 回を解く。悪いのは 30n20b8・qiu の 1T の一部)。前の形は `APQJUKH`
 ///   スレッドの数によらず、探索役を持ち越して作り直す (2026-12-08、利用者の判断。前は 2 本以上のスレッドで `k` (探索役を捨てる) を含んでいた。
 ///   今の版の比べで、4T は `KH` が `k` より速く (bnatt500 が時間切れから 90〜100 秒で証明、bnatt400 15 秒→6 秒)、1T でも `H` で
 ///   bnatt400 が 24 秒→15 秒。analysis/carrylcg_20261208。それより前の 4T の比べ (analysis/prelcg_20261206 の 10 節) では `KH` が遅かった)。
@@ -137,17 +139,10 @@ pub(crate) fn has(c: char) -> bool {
     value().is_some_and(|v| v.contains(c) || (c == 'V' && (v.contains('W') || v.contains('G'))) || (v.contains('A') && implied_by_a(c)))
 }
 
-/// `A` (まとめた形) が含む文字: `F`・`q`・`H` (探索役を持ち越して作り直す。スレッドの数によらない)。
+/// `A` (まとめた形) が含む文字: `F`・`q` (`H` は 2026-12-12 から含まない。持ち越した探索役の活動度・phase・再スタートの間隔をそのまま使う)。
 /// PRECHAIN の `L` (`ebL`) は [`super::prechain`] の側で `A` から入れる
 fn implied_by_a(c: char) -> bool {
-    match c {
-        'F' => true,
-        'q' => true,
-        // 診断 `ENOMOTO_MIP_PRELCG_NOH=1` (analysis/worse_primal_20261211 7.8 節、HEAD5 の依頼): `A` から `H` だけを外す
-        // (持ち越した探索役の活動度・phase・再スタートの間隔をそのまま使う)
-        'H' => !env_str!("ENOMOTO_MIP_PRELCG_NOH").is_some_and(|v| v == "1"),
-        _ => false,
-    }
+    matches!(c, 'F' | 'q')
 }
 
 thread_local! {
