@@ -13325,6 +13325,17 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
 - 確かめ (analysis/notsolved4t_20261212): turia 4T が `memory_limit`。cargo test 522 件通過。check_default 一致。
   fuzz 1T・4T は smallcoef 以外 bad 0 (smallcoef 1T 133・4T 136 で前と同じ水準)。P58 1T の決定性は 30n20b8 の前からある揺れ以外は同じ。
 
+## 2026-12-12: カットの溜めの係数を木の写し・木のスレッドと共有する (`ENOMOTO_MIP_POOLSHARE`、既定で入、`=0`・`off` で前の複製。HEAD5 の依頼「道筋を変えない形で」)
+
+- 主の溜め (`cut_pool`) の係数を `Arc<[(usize, f64)]>` で持つ。木の写し (`TreeSnapshot::pool`) と、それを取り込む木のスレッドは、複製せずに同じ確保を指す。
+  - turia 4T では主の溜めが 3 万本・非零 1067 万で、写しと木のスレッド 3 本の約 0.68 GB が減る。
+  - 中身は同じなので道筋は変わらない。2 通りの持ち方を 1 つにする案は、`retighten_cut` の食い違いがなくなって道筋が変わるので取らなかった。
+- 確かめ (analysis/notsolved4t_20261212 の 5.4 節):
+  - check_default は一致。
+  - P58 1T は共有の入と切で同じ道筋。eil33-2 は切でも揺れる別の揺れ。
+  - P58 4T の時間の合計は、入 943 秒、切 957 秒。
+  - 4T 600 秒: s100・splice1k1・proteindesign122trx11p8 は memory_limit で止まらなくなった。square41 は根の段で memory_limit。
+
 ## 2026-12-12: LCG の葉の仕事を手間に数える (LCGLEAFLEN の既定入の後の app1-2 1T の根の LP の後退の直し。HEAD5 の依頼)
 
 - LCGLEAFLEN で長い節を溜めに入れなくなると、葉の仕事 (葉の点の組み立てと決定の否定の組み立て) が手間に数えられなくなった。

@@ -2315,7 +2315,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     /// 連続として扱い、c-MIR で単純な境界で置き換えるときだけ整数の項にする)。使わないときは空
     pub(super) cut_imp: Vec<bool>,
     /// 根で作ったカット (係数, 右辺, ノルム)。大域的に成り立つ。ノードで違反していれば LP に戻す。
-    pub(super) cut_pool: Vec<(Vec<(usize, f64)>, f64, f64)>,
+    /// 係数は共有の持ち方 ([`PoolCoefs`]): 木の写し ([`TreeSnapshot`]) と、写しから取り込む木のスレッドは主の係数をそのまま指す。
+    pub(super) cut_pool: Vec<(PoolCoefs, f64, f64)>,
     /// 試作 `ENOMOTO_MIP_CONFLICT_PROOF_EXPLAIN`: カットのプールの伝播で使ったカットの写し (係数, 右辺。追加だけで番号は変わらない) と、
     /// カットのハッシュから写しの番号への表。
     cut_arena: Vec<(Vec<(usize, f64)>, f64)>,
@@ -2687,6 +2688,17 @@ pub(crate) struct Portfolio {
 /// 木の探索のスレッドの探索木の写し: 二分探索のスレッドが根を解き直さずに、未処理のノードから打ち切り値 t で探索を
 /// 続けるのに使う。写しを作ったときの未処理のノードの全体が「打ち切り値 `valid_below` 未満の解が残りうる領域」の全部なので、
 /// t <= `valid_below` なら、これらのノードを t で探索し終えれば「t 未満の解はない」。
+/// カットの溜めの 1 本の係数。木の写しと木のスレッドの溜めが同じ確保を共有する (以前はスレッドごと・写しごとに複製していて、
+/// neos-4413714-turia 4T では主の溜め 3 万本・非零 1067 万が写しと木のスレッド 3 本に写り、木探索の始めのメモリの跳ねの一部だった。
+/// analysis/notsolved4t_20261212 の 5 節)
+pub(super) type PoolCoefs = std::sync::Arc<[(usize, f64)]>;
+
+/// カットの溜めの係数を木の写し・木のスレッドと共有するか (既定で入。`ENOMOTO_MIP_POOLSHARE=0`・`off` で前の形 = 写しごと・スレッドごとに複製)
+pub(super) fn pool_share_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| !matches!(env_str!("ENOMOTO_MIP_POOLSHARE"), Some("0") | Some("off")))
+}
+
 pub(crate) struct TreeSnapshot {
     pub(crate) serial: u64,
     /// 木の探索のスレッドが解いている問題 (前処理・対称性の行を加えた後)。
@@ -2695,7 +2707,7 @@ pub(crate) struct TreeSnapshot {
     lo: Vec<f64>,
     up: Vec<f64>,
     rows: Vec<(Vec<(usize, f64)>, f64, f64)>,
-    pool: Vec<(Vec<(usize, f64)>, f64)>,
+    pool: Vec<(PoolCoefs, f64)>,
     pc: Pseudocost,
     pub(crate) nodes: Vec<SnapNode>,
     pub(crate) valid_below: f64,
@@ -16413,7 +16425,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let imp = self.importing;
             self.importing = imp || par4('r');
             for (c, r) in &snap.pool {
-                self.add_to_pool(c, *r);
+                self.add_to_pool_shared(c, *r);
             }
             self.importing = imp;
             if !snap.rows.is_empty() {
@@ -22221,7 +22233,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         let x0 = self.lp.col_values();
                         let viol = self.pool_violated(&x0);
                         if !viol.is_empty() {
-                            let rows: Vec<(Vec<(usize, f64)>, f64, f64)> = viol.iter().map(|&(_, k)| (self.cut_pool[k].0.clone(), f64::NEG_INFINITY, self.cut_pool[k].1)).collect();
+                            let rows: Vec<(Vec<(usize, f64)>, f64, f64)> = viol.iter().map(|&(_, k)| (self.cut_pool[k].0.to_vec(), f64::NEG_INFINITY, self.cut_pool[k].1)).collect();
                             let id0 = self.next_cut_id;
                             self.pc_stats[0] += 1.0;
                             self.pc_stats[2] += rows.len() as f64;
@@ -26798,7 +26810,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let m = map.get_or_insert_with(|| {
             (0..self.cut_pool.len())
                 .map(|k| {
-                    let mut c = self.cut_pool[k].0.clone();
+                    let mut c = self.cut_pool[k].0.to_vec();
                     c.sort_by_key(|&(j, _)| j);
                     (super::separation::cut_fingerprint(&c, self.cut_pool[k].1), self.pool_u.get(k).copied().unwrap_or(f64::NEG_INFINITY))
                 })
@@ -35227,11 +35239,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         _ => {
                             let h = self.pool_hash[kk];
                             // 同じハッシュでも中身が違えば (詰め直しの後に丸めて同じになる別のカットが入ったとき) 新しく写す
-                            let same = |a: &(Vec<(usize, f64)>, f64), c: &(Vec<(usize, f64)>, f64, f64)| a.1 == c.1 && a.0 == c.0;
+                            let same = |a: &(Vec<(usize, f64)>, f64), c: &(PoolCoefs, f64, f64)| a.1 == c.1 && a.0[..] == c.0[..];
                             let i = match self.cut_arena_idx.get(&h) {
                                 Some(&i) if same(&self.cut_arena[i as usize], &self.cut_pool[kk]) => i as usize,
                                 _ => {
-                                    self.cut_arena.push((self.cut_pool[kk].0.clone(), self.cut_pool[kk].1));
+                                    self.cut_arena.push((self.cut_pool[kk].0.to_vec(), self.cut_pool[kk].1));
                                     self.cut_arena_idx.insert(h, (self.cut_arena.len() - 1) as u32);
                                     self.cut_arena.len() - 1
                                 }
@@ -35247,7 +35259,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 let r = self.cutpool_prop_cut(k as usize, cont_frac, true);
                 if super::cutconf::mode().is_some() && !self.params.submip {
                     let kk = k as usize;
-                    super::cutconf::note_range(&self.dom, cc_pos0, &mut None, || (self.cut_pool[kk].0.clone(), self.cut_pool[kk].1));
+                    super::cutconf::note_range(&self.dom, cc_pos0, &mut None, || (self.cut_pool[kk].0.to_vec(), self.cut_pool[kk].1));
                 }
                 if tc_on('p') && !matches!(r, Ok(false)) {
                     let kk = k as usize;
@@ -35283,7 +35295,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 // 診断 (試作 `ENOMOTO_MIP_LINPRE` の誤答の切り分け): 刈ったカット
                 if super::linpre::on() && env_str!("ENOMOTO_MIP_LINPRE_DBG").is_some() {
                     let (c, r, _) = &self.cut_pool[k];
-                    let from = super::linpre::take_cuts(self.p).is_some_and(|v| v.iter().any(|(cc, rr)| cc == c && rr == r));
+                    let from = super::linpre::take_cuts(self.p).is_some_and(|v| v.iter().any(|(cc, rr)| cc[..] == c[..] && rr == r));
                     let inc = self.incumbent.as_ref().map(|(z, x)| (*z, c.iter().map(|&(j, a)| a * x[j]).sum::<f64>()));
                     if let (Some(f), Some((_, x))) = (env_str!("ENOMOTO_MIP_LINPRE_DUMP"), self.incumbent.as_ref()) {
                         let _ = std::fs::write(f, x.iter().map(|v| format!("{v:?}\n")).collect::<String>());
@@ -38247,7 +38259,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         .zip(&self.pool_prop)
                         .zip(&self.pool_u)
                         .filter(|((_, &pr), &ku)| !pr && (!know_chk || (knowscope::read(knowscope::Store::RestartCuts, ku, know_ref, 1) | true) && knowscope::keep(knowscope::Store::RestartCuts, ku, know_ref)))
-                        .map(|(((c, r, _), _), _)| (c.clone(), *r)),
+                        .map(|(((c, r, _), _), _)| (c.to_vec(), *r)),
                 );
             }
             super::RESTART_CUTS.with(|s| *s.borrow_mut() = Some(carry));
@@ -40407,7 +40419,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             })
             .collect();
         // 伝播専用の行 (`pool_prop`) は渡さない (木のスレッドは始めに自分で入れる)
-        let pool: Vec<(Vec<(usize, f64)>, f64)> = self.cut_pool.iter().zip(&self.pool_prop).filter(|(_, &pr)| !pr).map(|((c, r, _), _)| (c.clone(), *r)).collect();
+        let pool: Vec<(PoolCoefs, f64)> = self.cut_pool.iter().zip(&self.pool_prop).filter(|(_, &pr)| !pr).map(|((c, r, _), _)| (if pool_share_on() { c.clone() } else { c.to_vec().into() }, *r)).collect();
         let orig = self.orig.as_ref().map(|o| std::sync::Arc::new(if gap4('o') { o.clone_without_implications() } else { (**o).clone() }));
         let root_basis = if tree_root_basis() { Some(self.lp.basis()) } else { None };
         let snap = TreeSnapshot { serial, p, lo: self.dom.global_lo.clone(), up: self.dom.global_up.clone(), rows, pool, pc: self.pc.clone(), nodes: snodes, valid_below: self.prune_limit(), hcm_auto: self.hcm_auto, sep_node_off: self.sep_adapt.node_off, vb_impl_rootx: self.vb_impl_rootx.clone(), ls_root_x: self.ls_root_x.clone(), sepl: self.sl.for_tree(), orbitopes: (*self.orbitopes).clone(), orig, lex_gens: (*self.lex_gens).clone(), sst_chain: (*self.sst_chain).clone(), of_gens: self.of_gens.gens.clone(), refl_gens: self.symdyn.as_ref().map(|d| d.refl()).unwrap_or_default(), root_basis, clq_lazy: self.clq_lazy.clone(), gen_lazy: self.gen_lazy.clone() };
