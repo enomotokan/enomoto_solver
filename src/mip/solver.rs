@@ -12838,6 +12838,18 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 前処理の LCG と同じ守り。正しさの直し、HEAD5 経由の利用者の方針)。fuzz_objint の種 925 (GAPALLOC 1T) で、RUINLM の回の後の
         // 探索が誤って閉じて見つかった
         let closed = out.end == super::lcg::End::Closed && !(super::lcgprimal::taint_guard() && eng.is_tainted());
+        // 診断 `ENOMOTO_MIP_TAINTDIAG`: 探索役の閉じた・tainted と、その元 ([`super::lcg::Engine::taint_from`])
+        if out.end == super::lcg::End::Closed && env_str!("ENOMOTO_MIP_TAINTDIAG").is_some() {
+            eprintln!(
+                "MIP: TAINTDIAG closed (kept {closed}, tainted {}, from {}, call: unknown leaves {}, local anal {}, local leaf {}, tick-s {:.2})",
+                eng.is_tainted(),
+                eng.taint_from(),
+                out.unknown_leaves,
+                out.local_anal,
+                out.local_leaf,
+                crate::ticks::total() * 1e-9
+            );
+        }
         if closed {
             if super::gapalloc::on() && self.params.verbose && env_str!("ENOMOTO_MIP_GAPALLOC_DIAG").is_some() {
                 eprintln!(
