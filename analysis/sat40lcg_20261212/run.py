@@ -19,12 +19,13 @@ ARMS = {"def": {}, "fm": {"ENOMOTO_MIP_FMELIM": "1"}}
 def run(arm):
     mps = rb.fetch("satellites2-40", WT / ".miplib_cache")
     env = {k: v for k, v in os.environ.items() if not k.startswith("ENOMOTO_")}
-    env.update(ENOMOTO_MIP_THREADS="1", ENOMOTO_T_MIP_SEED="1", OPENBLAS_NUM_THREADS="1", ENOMOTO_MIP_LOG="1",
+    th = os.environ.get("TH", "1")
+    env.update(ENOMOTO_MIP_THREADS=th, ENOMOTO_T_MIP_SEED="1", OPENBLAS_NUM_THREADS="1", ENOMOTO_MIP_LOG="1",
                ENOMOTO_MIP_LCGTK_DIAG="1", ENOMOTO_MIP_LCGLEAF_DIAG="1", **ARMS[arm])
     lf = LOG / f"{arm}_{os.environ.get('TAG', 'tip')}.log"
     t0 = time.time()
     with open(lf, "w") as f:
-        subprocess.run([sys.executable, str(WT / "scripts/run_miplib_benchmark.py"), "--worker-ours", str(mps), "--time-limit", str(TL), "--threads", "1"],
+        subprocess.run([sys.executable, str(WT / "scripts/run_miplib_benchmark.py"), "--worker-ours", str(mps), "--time-limit", str(TL), "--threads", th],
                        cwd=WT, env=env, stdout=f, stderr=subprocess.STDOUT, text=True, timeout=TL + 300)
     print(arm, round(time.time() - t0, 1), flush=True)
 

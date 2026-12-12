@@ -13543,3 +13543,12 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
 - 確かめ: fuzz 一式 1T・4T・symrestart bad 0、疎化を狙った新しい fuzz (fuzz_sparsify) で s と `=0` の誤答は同じ (前からある誤りは HsTC が直している)、
   check_default は qnet1 24 → 16 (最後の疎化を消したため、理由は check_default.py に記録) で基準を取り直した、P58 1T の 2 回で両方解けた 41 問はすべて同じ、
   cargo test は push_checked で通した。
+
+## 2026-12-12: LCG の間の基底の分解の組み立てを木と同じ重みで数える (`ENOMOTO_MIP_LCGLUB`、既定で入、`=0`・`off` で前の形)。根の LP の中の LCG の 1 回の上限を 1T では手間の残りから (HEAD5 の依頼)
+
+- satellites2-40 1T では、LCGBANK の LCG の葉の LP (実行不能を 1〜3 反復で示す) が、1 回ごとに基底を分解し直していた。
+  LCG の間は LU の重みを 0.116 に下げてあるので、この分が数えられず、LCG の手間 / 壁時計は 0.10 (FMELIM で 0.21) だった。
+- 分解の組み立てだけを LCG の数の新しい種類 (`lub`) で数え、木と同じ重み (2.11) にする。satellites2-40 は 0.57・0.70、LU の重みを下げた理由の net12 は 0.22 → 0.29。
+- 根の LP の中の LCG (`with_root_lp_lcg`) の 1 回の上限は壁時計の残りで決まっていたので、DET1T `k` の 1 スレッドでは手間で数えた残りにする (30n20b8 の LCGBANK と同じ直し)。
+- 確かめ: cargo test 528、check_default 一致、fuzz 1T・4T bad 0、P58 1T の決定性 (一致 41、食い違いは時間切れの回だけ)、
+  P58 + lcgproof 69 問の時間比 (前の形 / 直した形) 1T 1.012・4T 1.065。analysis/sat40lcg_20261212
