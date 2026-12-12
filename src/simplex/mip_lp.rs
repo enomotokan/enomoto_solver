@@ -5168,6 +5168,85 @@ mod tests {
         assert_eq!(lp.solve(&SolveLimits::default()), LpStatus::Optimal);
         assert!((lp.objective() - (-7.0)).abs() < 1e-9, "{}", lp.objective());
     }
+
+    /// 試作 `ENOMOTO_MIP_ROOTLP_SAFEBD` の確かめ (fuzz): 乱数の LP を反復の上限で途中で止め、止めたときの双対からの下界
+    /// ([`safebd_begin`]・[`safebd_end`]) が最後まで解いた最適値を越えないこと。`ENOMOTO_SAFEBD_FUZZ_N` で問題の数を変える (既定 300)
+    #[test]
+    fn safebd_fuzz_bound_below_optimum() {
+        let count: u64 = std::env::var("ENOMOTO_SAFEBD_FUZZ_N").ok().and_then(|v| v.parse().ok()).unwrap_or(300);
+        let mut st = 0x9e37_79b9_7f4a_7c15u64;
+        let mut rnd = move || {
+            st ^= st << 13;
+            st ^= st >> 7;
+            st ^= st << 17;
+            (st >> 11) as f64 / (1u64 << 53) as f64
+        };
+        let (mut solved, mut finite, mut checks) = (0usize, 0usize, 0usize);
+        let mut worst = f64::NEG_INFINITY;
+        for _ in 0..count {
+            let n = 5 + (rnd() * 40.0) as usize;
+            let m = 3 + (rnd() * 30.0) as usize;
+            let mut lo = vec![0.0; n];
+            let mut up = vec![0.0; n];
+            let mut x0 = vec![0.0; n];
+            for j in 0..n {
+                let r = rnd();
+                let a = (rnd() * 20.0 - 10.0).round();
+                let w = (1.0 + rnd() * 10.0).round();
+                // 箱型が多め、片側が無限・自由も混ぜる
+                let (l, u) = if r < 0.6 { (a, a + w) } else if r < 0.75 { (a, f64::INFINITY) } else if r < 0.9 { (f64::NEG_INFINITY, a) } else { (f64::NEG_INFINITY, f64::INFINITY) };
+                lo[j] = l;
+                up[j] = u;
+                x0[j] = if l.is_finite() && u.is_finite() { l + rnd() * (u - l) } else if l.is_finite() { l + rnd() * 5.0 } else if u.is_finite() { u - rnd() * 5.0 } else { rnd() * 10.0 - 5.0 };
+            }
+            let cost: Vec<f64> = (0..n).map(|_| (rnd() * 20.0 - 10.0).round() * if rnd() < 0.3 { 0.37 } else { 1.0 }).collect();
+            let mut rows = Vec::with_capacity(m);
+            let (mut rlo, mut rup) = (vec![0.0; m], vec![0.0; m]);
+            for i in 0..m {
+                let mut r: Vec<(usize, f64)> = Vec::new();
+                for j in 0..n {
+                    if rnd() < 0.3 {
+                        r.push((j, (rnd() * 10.0 - 5.0).round().max(-5.0) + if rnd() < 0.2 { 0.5 } else { 0.0 }));
+                    }
+                }
+                r.retain(|&(_, a)| a != 0.0);
+                if r.is_empty() {
+                    r.push(((rnd() * n as f64) as usize % n, 1.0));
+                }
+                let act: f64 = r.iter().map(|&(j, a)| a * x0[j]).sum();
+                let k = rnd();
+                // 等式・片側・範囲 (x0 で実行可能)
+                (rlo[i], rup[i]) = if k < 0.3 { (act, act) } else if k < 0.6 { (f64::NEG_INFINITY, act + rnd() * 3.0) } else if k < 0.85 { (act - rnd() * 3.0, f64::INFINITY) } else { (act - rnd() * 2.0, act + rnd() * 2.0) };
+                rows.push(r);
+            }
+            let base = TwoStageLp::new(&lo, &up, &cost, &rows, &rlo, &rup);
+            let mut full = base.clone();
+            if full.solve(&SolveLimits::default()) != LpStatus::Optimal {
+                continue;
+            }
+            solved += 1;
+            let z = full.objective();
+            let iters = full.total_iterations().max(1);
+            for k in 1..iters {
+                let mut lp = base.clone();
+                safebd_begin();
+                let st = lp.solve(&SolveLimits { iteration_limit: k, ..Default::default() });
+                let lb = safebd_end();
+                if st == LpStatus::Optimal {
+                    continue;
+                }
+                checks += 1;
+                if let Some((mm, v)) = lb {
+                    assert_eq!(mm, m);
+                    finite += 1;
+                    assert!(v <= z + 1e-9 * (1.0 + z.abs()), "bound {v:.12e} above the optimum {z:.12e} (n {n}, m {m}, cap {k})");
+                    worst = worst.max(v - z);
+                }
+            }
+        }
+        eprintln!("SAFEBD fuzz: LPs solved {solved}, interrupted solves {checks}, finite bounds {finite}, max (bound - optimum) {worst:.3e}");
+        assert!(solved > 0 && checks > 0);
+    }
 }
 
 /// 試作 `ENOMOTO_MIP_NODECUT_LIVE`・診断 `ENOMOTO_MIP_NODECUT_STAT` (analysis/nodecutoff_20261106.md) の打ち切り値の読み直し口。
