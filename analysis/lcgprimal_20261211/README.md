@@ -347,6 +347,10 @@ Hexaly の ruin-and-recreate をまねる。暫定解がある間だけ動く。
   - 30n20b8 1T: 68.7 秒 337 ノード、最適 302。閉じたを捨てた回 0。
   - 確かめ: fuzz の一式 1T・4T 誤答 0 (fuzz_objint を 1T・4T で 3000 問ずつ足して誤答 0)、cargo test 528 本、check_default は全部一致 (既定は切)。
   - 連続列のある問題の解の葉 (葉の LP の解) は、その LP が葉の最適を返すと確かめていないので、今は扱いを変えない。
+  - 追加の確かめ (TAINTSOL、1T・4T): fuzz_objint 1 万問ずつ (種 40000〜) 誤答 0。ただし fuzz_objint はこの道を通らない (TAINTDIAG で 1000 問中 0 回)。
+    通る fuzz (1T の 200〜300 問で、打ち切りを締めない解の葉が fuzz_sym 56・107 回、fuzz_rcbig 96 回、fuzz_highs 10 万 5 千回) を足した:
+    fuzz_highs 3000 問・fuzz_rcbig 2000 問・fuzz_sym 600 問を 1T・4T で回して誤答 0。
+  - 計測の手配 (HEAD5 の依頼、中立以上なら既定へ): Ek66 で P58 1T (tgon_t1・ts_t1、同じ版)、FKBv で lcgproof 1T (種 1,2、300 秒)・P58 4T。
 
 ### 14 節の (a): 取り分の中の腕の選び (`ENOMOTO_MIP_GAPALLOC=a`、既定は切。HEAD5 経由の利用者の判断、2026-12-12)
 

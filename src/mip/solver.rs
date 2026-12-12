@@ -20080,6 +20080,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             self.queue.push(OpenNode { changes: Vec::new(), lower_bound: root_obj, estimate: root_obj, depth: 0, basis: Some(Rc::new(self.lp.basis())), basis_epoch: self.row_log.len(), dse: if dse_all() { self.lp.dse_snapshot().map(|w| Rc::new(NodeDse::Pairs(w))) } else { None }, branch: None, prot, tags: None, sb: None, inh: None, cwm: None, scope: None, nopool: false, cube: 0, ffc: 0, lcgk: 0 });
         }
+        // 診断 `ENOMOTO_MIP_PHASE_INC` (analysis/presolinc_20261212): 根の発見法 (ROOTCAP h の丸め・RENS・サブ MIP など) の後、木に入る直前
+        // (根で閉じたときはここに来ない。再スタートの後の木の入口は最初の 1 回だけ記録される)
+        if !self.params.submip && self.snap.is_none() {
+            super::phase_inc("root_heur_end", None);
+        }
         // 診断用 (`ENOMOTO_MIP_SUBMIP_VERBOSE`): 木の始まり (根の前処理・LP・カット・ヒューリスティクスの終わり) を道筋つきで出す
         // (サブ MIP の時間のうち根の割合を見る。analysis/rens_resume_20261101.md)
         if self.params.verbose && super::heuristics::submip_trace() && self.snap.is_none() {
