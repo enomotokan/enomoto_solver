@@ -31,5 +31,7 @@ H7if の `analysis/proprow_20261212/fuzz_sparsify.py` (等式の倍に 1e-7〜1e
 - check_default は全部一致 (直しのどの段でも)。
 - istanbul-no-cutoff (PRR_TIGHT を既定にした問題) 1T の前処理の結果は、直す前の版とバイト単位で同じ (どちらも 1 周目の後に既存の PREMARG g で止まる)。
 - fuzz の一式 1T・4T (`fuzz.out`、`fuzz.sh`): smallcoef 以外は bad 0。smallcoef は 1T 127・4T 130 で前と同じ水準 (HiGHS 側の誤り)。
-- fuzz_sparsify 種 0〜999 を 1 問ずつ (`fuzz_sparsify_1proc_t1.out`、`fuzz_sparsify_1proc.sh`): (下に書く)
-- P58 1T の時間比 (既定 / NP0): (下に書く)
+- fuzz_sparsify 種 0〜999 を 1 問ずつ (`fuzz_sparsify_1proc_t1.out`、`fuzz_sparsify_1proc.sh`): bad 0、落ち 0、許容誤差だけの食い違い (TOLONLY) 16。CRASH と出た 983 は判定側の SCIP が LP の数値例外で止まったもの (いまの `scip()` は例外を捕まえて参照から外す)。
+- P58 1T の時間比 (`res_p58_t1.jsonl`、`runP.sh`、d73ed3e0e の組、種 1・2、60 秒): NP0/D = 0.999 [0.995, 1.003] (n=116)。
+  解けた数は D 81 / NP0 82 で、差は 30n20b8 種 1 (D は 60.0 秒で時間切れ、NP0 は 53.3 秒で最適。目的値はどちらも 302) の境目の 1 つだけ。
+  両方が最適で目的値の食い違いは 0。根の下界は上がった 1・下がった 0。時間の差は雑音の幅に収まり、直しで遅くはなっていない。

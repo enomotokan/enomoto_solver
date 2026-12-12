@@ -13567,4 +13567,4 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
   (`prr_tight_gain`: 直前の周の入口から `FIXPOINT_RELTOL` で有意に締まった境界・減った行と非零) が 0 か前処理の期限でやめる。回数の上限は置かない。
 - 前の形に戻す口: `ENOMOTO_PRESOLVE_NEARPAR=0` と `ENOMOTO_T_PRESOLVE_CROSS_EPS=1e-9` (比べの腕 `NP0`)。
 - 確かめ (analysis/nearpar_20261212): cargo test 530 本。check_default は全部一致。istanbul-no-cutoff 1T の前処理の結果は直す前と同じ。
-  fuzz の一式 1T・4T は smallcoef 以外 bad 0。fuzz_sparsify 種 0〜999 (1 問ずつ) は bad 0・落ち 0。P58 1T の時間比は README。
+  fuzz の一式 1T・4T は smallcoef 以外 bad 0。fuzz_sparsify 種 0〜999 (1 問ずつ) は bad 0・落ち 0。P58 1T の時間比 (前の形 / 既定) 0.999 [0.995, 1.003]、解けた数 既定 81 / 前の形 82 (差は 30n20b8 の時間切れの境目 1 つ)、目的値の食い違い 0。
