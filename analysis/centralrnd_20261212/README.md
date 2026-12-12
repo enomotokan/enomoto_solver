@@ -83,6 +83,7 @@ supportcase12 4T 600 秒を 2 回ずつ (`res_sc12a.jsonl`・`res_sc12b.jsonl`):
 | a | memory_limit 137 秒、-7188.7 | memory_limit 106 秒、-7217.2 |
 | b | memory_limit 111 秒、-7196.7 | memory_limit 97 秒、-7214.8 |
 
+- ログは 2 回目 (b) のものだけ `logs/sc12b_*.log.gz` (a は同じ名に上書きされた)。
 - 既定も 110〜140 秒で境を越えた (5.1 節の既定は 600 秒まで持った)。境を越える時刻は回ごとに揺れ、B のせいではない。止まった時の値は B の方がむしろ良い。
 
 P58 (60 秒、`res_p58.jsonl`) と lcgproof の P58 に無い 11 問 (300 秒、`res_lcgp.jsonl`)、種 1、1 回ずつ:
