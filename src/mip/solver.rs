@@ -26895,8 +26895,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
             p_gain: f64,
             p_last: f64,
             p_keys: std::collections::HashSet<u64>,
-            // 試作 `ENOMOTO_MIP_LCGZERO` の `l` ([`super::lcgzero`]): 外れの回が続いた数
-            z_miss: u32,
+            // 試作 `ENOMOTO_MIP_LCGZERO` の `l` ([`super::lcgzero`]): 外れの回の数 (学んだ節の重みで減る、実数)
+            z_miss: f64,
         }
         struct H<'a> {
             p: &'a MipProblem,
@@ -26936,7 +26936,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
         }
         let bank = self.lcgb.clone().unwrap();
-        let st = Rc::new(RefCell::new(St { eng, logic, bank, sol: None, n_sol: 0, learned: Vec::new(), best: limit0, closed: false, calls: 0 , p_gain: super::prelcg::last_gain(), p_last: crate::ticks::total(), p_keys: std::collections::HashSet::new(), z_miss: 0 }));
+        let st = Rc::new(RefCell::new(St { eng, logic, bank, sol: None, n_sol: 0, learned: Vec::new(), best: limit0, closed: false, calls: 0 , p_gain: super::prelcg::last_gain(), p_last: crate::ticks::total(), p_keys: std::collections::HashSet::new(), z_miss: 0.0 }));
         let halt = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let (st2, halt2) = (st.clone(), halt.clone());
         let (start, deadline) = (self.start, self.deadline);
@@ -27011,7 +27011,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             // LP 0.6 秒の間に LCG 59 秒)。取り分 1 でも LCG は LP と同じ秒まで (前処理の LCG の回の長さの規則と同じ、LCG 以外と同じ手間)
             // 試作 `ENOMOTO_MIP_LCGZERO` の `l` ([`super::lcgzero`]): 外れが z 回続いていれば取り分を 1/2^z に (当たれば戻る)。
             // 1 回の長さを縮めると短い回が数千回になった (s250r10 1T で 4510 回) ので、取り分の側を縮める
-            let share = if super::lcgzero::has('l') { share * super::lcgzero::shrink(g.z_miss) } else { share };
+            let share = if super::lcgzero::has('l') { share * super::lcgzero::shrink_f(g.z_miss) } else { share };
             let left = if no_more { share * (el - b.spent) - b.spent } else { share * el - b.spent };
             if left <= 0.0 || left < b.last_used {
                 return;
@@ -27027,6 +27027,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let spent_now = || if det_k { (crate::ticks::total() - tk_start) * 1e-9 } else { t0.elapsed().as_secs_f64() };
             let first = g.bank.lcg.n == 0.0;
             let St { eng, logic, sol, n_sol, learned, best, .. } = &mut *g;
+            let n_learn0 = learned.len();
             let mut closed = false;
             let mut found = false;
             loop {
@@ -27058,6 +27059,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 }
             }
             let used = spent_now();
+            // 試作 `ENOMOTO_MIP_LCGZERO` の `l`: 閉じる手前まで進めている回 (節を学んだ回) も、学んだ節の重み g = Σ(1/2)^長さ (除いた探索の空間の
+            // 割合、RUINLM の成果と同じ形) で成果に数える。決め打ちの長さの境は置かない (HEQ1・HEAD5、2026-12-12)。chromaticindex1024-7 4T は
+            // LP の合間の LCG で閉じる問題で、閉じた回・解の回だけを成果にすると取り分が縮んで 22 秒 → 時間切れになった
+            let g_learn: f64 = learned[n_learn0..].iter().map(|c| crate::mip::half_pow(c.len().min(2000) as i32)).sum();
             g.calls += 1;
             g.closed = closed;
             let t_end = clk();
@@ -27072,7 +27077,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
             // `s`: 合間の役目は閉じることなので、解を見つけただけでは当たりにしない (mzzv42z で、暫定解のない間に毎回当たりになり取り分が 1 に張り付いた)
             let hit = closed || (found && !closed_only);
             b.lcg.record(hit);
-            let z_next = if hit { 0 } else { zm + 1 };
+            // 外れの回数 z を、当たりなら 0 に、そうでなければ (z + 1) × (1 − min(1, g)) にする (単位節 1 本分の重みで戻る)
+            let z_next = if hit { 0.0 } else { (zm + 1.0) * (1.0 - g_learn.min(1.0)) };
             b.spent += used;
             b.last_used = used;
             b.win_t = t_end;
@@ -42321,7 +42327,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let w = ratio / (1.0 + ratio);
             (need as f64 / w.max(1e-9)).ceil().min(u32::MAX as f64) as u32
         } else if treeeff('g') {
-            let w = *self.tr_gain_w.get_or_insert_with(|| if self.params.restarts > 0 { TR_GAIN.with(|c| c.take()).unwrap_or(1.0) } else { TR_GAIN.with(|c| c.set(None)); 1.0 });
+            let w = *self.tr_gain_w.get_or_insert_with(|| if self.params.restarts > 0 { TR_GAIN.with(|c| c.take()).unwrap_or(1.0) } else { TR_GAIN.with(|c| c.set(None)); super::trgain::reset(); 1.0 });
             // 試作 `ENOMOTO_MIP_TREEEFF` の `n` (既定では使わない、analysis/why1t_20261130 5 節): いま再スタートすれば得られる得 (今の新たな固定の数)
             // にも同じ σ(ln((k + 1) / (e + 1))) を当て、前回の得の重みと大きいほうを使う (前回の得が小さくても、今の候補の得が大きければ止めない。
             // swath3 の種 2 は前回の得 1 本で w = 0.07、要る回数 7 → 100 になり、新たな固定 802 本の再スタートが起きなかった)
@@ -42489,6 +42495,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     (newly as f64) < fix_min
                         && (tcuts as f64) < (tunable!("ENOMOTO_T_MIP_TREE_RESTART_GUARD_KCUTS", 50usize, usize) as f64).max(tunable!("ENOMOTO_T_MIP_TREE_RESTART_GUARD_KFRAC", 0.1, f64) * self.p.m as f64)
                 }
+                // 試作 `ENOMOTO_MIP_TRGAIN` の `r` ([`super::trgain`]): `R` の代わりに、木の秒が根のやり直しの秒 × S (学ぶ間) に届くまで止める
+                'R' if super::trgain::has('r') => tree_t < super::trgain::spacing() * root_cost && !rowdrop_ok,
                 'R' => {
                     // `ENOMOTO_MIP_TREEEFF` の `w` (試作、既定では使わない。analysis/whyoff_20261130): 再スタートは今の木を捨てるので、費用に
                     // 根のやり直しに加えて、捨てる木の仕事のうち固定で取り戻せない分 r × 木の秒 (r = (まだ自由な割合)^2、[`Self::tree_restart_due`] と同じ量)
@@ -42520,6 +42528,20 @@ impl<'a, L: MipLp> Solver<'a, L> {
             if hit {
                 stop = Some(c);
                 break;
+            }
+        }
+        // 試作 `ENOMOTO_MIP_TRGAIN` の `r`: 子の求解の木で最初に守りを見たとき、前の木と速さを比べて間 S を学ぶ。守りを通るなら今の木の速さを控える
+        if super::trgain::has('r') && guard.contains('R') {
+            let rate = q / tree_t.max(1e-9);
+            if self.params.restarts > 0 {
+                if let Some((w, s2)) = super::trgain::measure(rate) {
+                    if log {
+                        eprintln!("MIP: TRGAIN r: tree speed after the restart {rate:.4e} (q per tree second), weight {w:.4}, next spacing {s2:.3} x the root cost");
+                    }
+                }
+            }
+            if stop.is_none() {
+                super::trgain::on_restart(rate);
             }
         }
         // `ENOMOTO_MIP_TRNOFIX` (試作 SMALLFIX の D1、既定では使わない。analysis/smallfix_20261113.md): 新たな固定が
