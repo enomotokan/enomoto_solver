@@ -1940,7 +1940,7 @@ pub(super) struct Solver<'a, L: MipLp> {
     pub(super) rens_infeas: (f64, u32),
     /// ノードの LP (強分岐以外) に使った反復数と回数。
     node_iters: u64,
-    /// 試作 `ENOMOTO_MIP_NODELP_BFRT_GROUP=h` (analysis/lpwarm_20261211): このスレッドのノードの LP が重いと分かった後か (一度立てたら下ろさない)
+    /// `ENOMOTO_MIP_NODELP_BFRT_GROUP=h` (既定、analysis/lpwarm_20261211): このスレッドのノードの LP が重いと分かった後か (一度立てたら下ろさない)
     nbg_heavy: bool,
     /// 試作 `ENOMOTO_MIP_NODELP_BFRT_GROUP=c` (analysis/lpwarm_20261211): このスレッドの [ノードの種類][腕] ごとの
     /// (回数, 1 LP の手間の指数移動平均, 手間の合計)。種類 0 = 潜りの子・解き直し、1 = 基底を戻したノード (兄弟・待ち行列)。腕 0 = 既定、1 = `gz`
@@ -2804,12 +2804,13 @@ fn print_nodelp_stats(tid: usize, st: &[[u64; 22]; 5]) {
     }
 }
 
-/// 試作 `ENOMOTO_MIP_NODELP_BFRT_GROUP` (既定では使わない、analysis/lpwarm_20261118): 木のノードの LP だけ `ENOMOTO_SIMPLEX_BFRT_GROUP=gz` で解く。
-/// `None` = 使わない、`Some(false)` = 深さ 1 以上・部分 MIP の外だけ (`1`)、`Some(true)` = 深さ 0・部分 MIP も含む (`a`)。
-/// `h` (analysis/lpwarm_20261211) は [`nodelp_bfrt_group_heavy`] で別に扱い、ここでは `None`
+/// `ENOMOTO_MIP_NODELP_BFRT_GROUP` (analysis/lpwarm_20261118・lpwarm_20261211): 木のノードの LP だけ `ENOMOTO_SIMPLEX_BFRT_GROUP=gz` で解く。
+/// 既定 (未設定) は `h` ([`nodelp_bfrt_group_heavy`])、`0`・`off` で前の形 (使わない)。試作の値: `1` = 深さ 1 以上・部分 MIP の外は常に、
+/// `a` = 深さ 0・部分 MIP も含めて常に、`c` = [`nodelp_bfrt_group_adapt`]。
+/// この関数は `1`・`a` だけを見る: `None` = 使わない (未設定・`0`・`off`・`h`・`c`)、`Some(false)` = `1`、`Some(true)` = `a`
 fn nodelp_bfrt_group() -> Option<bool> {
     static V: std::sync::OnceLock<Option<bool>> = std::sync::OnceLock::new();
-    *V.get_or_init(|| env_str!("ENOMOTO_MIP_NODELP_BFRT_GROUP").filter(|v| *v != "0" && *v != "h" && *v != "c").map(|v| v == "a"))
+    *V.get_or_init(|| env_str!("ENOMOTO_MIP_NODELP_BFRT_GROUP").filter(|v| *v != "0" && *v != "off" && *v != "h" && *v != "c").map(|v| v == "a"))
 }
 
 /// 試作 `ENOMOTO_MIP_NODELP_BFRT_GROUP=c` (既定では使わない、analysis/lpwarm_20261211): 段を置かず、`1` と同じ範囲のノードの LP ごとに、既定 (`phg` の摂動を含む) と `gz` (摂動なし) の
@@ -2821,14 +2822,14 @@ fn nodelp_bfrt_group_adapt() -> bool {
     *V.get_or_init(|| env_str!("ENOMOTO_MIP_NODELP_BFRT_GROUP").is_some_and(|v| v == "c"))
 }
 
-/// 試作 `ENOMOTO_MIP_NODELP_BFRT_GROUP=h` (既定では使わない、analysis/lpwarm_20261211): `1` と同じ範囲 (深さ 1 以上・部分 MIP の外) の
+/// `ENOMOTO_MIP_NODELP_BFRT_GROUP=h` (既定、未設定でもこれ。`0`・`off` で切。analysis/lpwarm_20261211): `1` と同じ範囲 (深さ 1 以上・部分 MIP の外) の
 /// ノードの LP を、このスレッドのノードの LP の平均の反復が `ENOMOTO_T_MIP_NODELP_HEAVY` (既定 100、既定の `NODELP_PERTURB` の `g` と同じ段)
 /// 以上になった後だけ `gz` で解く。一度入れたら戻さない (`gz` で反復が減って平均が下がっても続ける)。入れた後は、同じ段で入る
 /// 既定の費用の摂動・前向きの Harris (`NODELP_PERTURB` の `phg`) を使わない (比のテストの同点の扱いで直すので要らない)。
 /// 軽いノードの問題 (P・M の大半) は道が変わらないので、`1` で M が悪くなった分 (analysis/lpwarm_20261118 の 9.4 節) を避ける狙い
 fn nodelp_bfrt_group_heavy() -> bool {
     static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *V.get_or_init(|| env_str!("ENOMOTO_MIP_NODELP_BFRT_GROUP").is_some_and(|v| v == "h"))
+    *V.get_or_init(|| env_str!("ENOMOTO_MIP_NODELP_BFRT_GROUP").is_none_or(|v| v == "h"))
 }
 
 fn ho4_diag() -> bool {
@@ -21500,7 +21501,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 // 試作 `ENOMOTO_MIP_NODELP_PERTURB` (analysis/node_lp_20261106.md、既定では使わない): ノードの LP を解くあいだだけ
                 // 費用の摂動 (`p`: 削除した試作 `ENOMOTO_NODE_PERTURB` と同じ判定、`P`: 判定なし) と前向きの Harris (`h`: `ENOMOTO_SIMPLEX_HARRIS2=t` と同じ) を使う。
                 // `g` なら、このスレッドのノードの LP の平均の反復が `ENOMOTO_T_MIP_NODELP_HEAVY` (既定 100) 以上のときだけ
-                // 試作 `ENOMOTO_MIP_NODELP_BFRT_GROUP=h`: 重いと分かったら (段は既定の `g` と同じ) 印を立てる
+                // `ENOMOTO_MIP_NODELP_BFRT_GROUP=h` (既定): 重いと分かったら (段は既定の `g` と同じ) 印を立てる
                 // (ノードの LP が `ENOMOTO_T_MIP_NODELP_BG_MIN` (既定 16) 回に満たないうちは決めない。0 回の平均は 1000 と読まれるため)
                 if nodelp_bfrt_group_heavy() && !self.nbg_heavy && node.depth > 0 && !self.params.submip
                     && self.node_lps >= tunable!("ENOMOTO_T_MIP_NODELP_BG_MIN", 16u64, u64)
