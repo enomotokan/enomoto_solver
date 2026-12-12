@@ -168,7 +168,7 @@ pub fn eliminate_free_variables(n: usize, a: &FaerCsr, b: &[f64], c: &[f64], lb:
             c[j] = 0.0;
         }
 
-        substitutions.push(Substitution { var: j, terms, rhs: rhs_i, coeff });
+        substitutions.push(Substitution::new(j, terms, rhs_i, coeff));
         eliminated[j] = true;
         a_rows.remove(best_i);
         b.remove(best_i);
@@ -224,7 +224,7 @@ pub fn eliminate_free_variables(n: usize, a: &FaerCsr, b: &[f64], c: &[f64], lb:
             c[j] = 0.0;
         }
 
-        substitutions.push(Substitution { var: j, terms, rhs: rhs_i, coeff });
+        substitutions.push(Substitution::new(j, terms, rhs_i, coeff));
         eliminated[j] = true;
         real_rows.remove(i);
         real_rhs.remove(i);
