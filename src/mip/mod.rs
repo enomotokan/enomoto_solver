@@ -3685,7 +3685,7 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
     if env_str!("ENOMOTO_MIP_SYMPRE0_DIAG").is_some() && !params.submip && params.restarts == 0 {
         sympre0::diag(p, "before");
     }
-    // 試作 `ENOMOTO_MIP_CLRSYM` ([`clrsym::front`]、既定は切、analysis/clrsym_20261212): 前処理の一番前で色の組 (分割の行と組の入れ替えの対称性) を
+    // `ENOMOTO_MIP_CLRSYM` ([`clrsym::front`]、2026-12-12 から既定で入、`0`・`off` で切、analysis/clrsym_20261212): 前処理の一番前で色の組 (分割の行と組の入れ替えの対称性) を
     // 構造から見つけ、互いに衝突する分割の行を違う組に固定した問題 P' を、以後の求解の問題にする (P' の最適値は元と同じ、P' の解は元の解)
     let clr_fixed;
     let p = if clrsym::on() && use_presolve && outer_solve(&params) && !compsplit::in_child() {
@@ -4650,7 +4650,7 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
             // 知識の倉庫 ([`know`]): 最初の木の問題の列の数を置く (再スタートの子は `know::map_cols` で付け替えた数と合う)
             if comp_r.is_none() && outer_first(&params) && !compsplit::in_child() {
                 know::begin(prob.n);
-                // 試作 `ENOMOTO_MIP_CLRSYM`: 前処理の一番前の固定は実行可能解の全部では成り立たないので、木の知識に sym の札を付ける
+                // `ENOMOTO_MIP_CLRSYM`: 前処理の一番前の固定は実行可能解の全部では成り立たないので、木の知識に sym の札を付ける
                 if clrsym::on() && clrsym::applied() {
                     know::set_sym_active();
                 }

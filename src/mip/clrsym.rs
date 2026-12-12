@@ -1,4 +1,4 @@
-//! 試作 `ENOMOTO_MIP_CLRSYM` (既定は切。親 HEAD5 経由の利用者の依頼、記録は analysis/clrsym_20261212)。
+//! `ENOMOTO_MIP_CLRSYM` (2026-12-12 から既定で入。`0`・`off` で切。親 HEAD5 経由の利用者の依頼・判断、記録は analysis/clrsym_20261212)。
 //!
 //! 色の入れ替えの対称性 (グラフの彩色・辺彩色、同じ箱への割当など) を、前処理の一番前で構造から見つけて固定する。
 //! 生成元の探索 ([`super::symmetry`]) は、色の互換とグラフの自己同型が混ざった生成元を返すことがあり (chromaticindex)、
@@ -22,9 +22,9 @@ use super::problem::MipProblem;
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 
-/// `ENOMOTO_MIP_CLRSYM` が付いているか (`0`・`off` は切)
+/// `ENOMOTO_MIP_CLRSYM` (既定で入。`0`・`off` で切)
 pub(crate) fn on() -> bool {
-    env_str!("ENOMOTO_MIP_CLRSYM").is_some_and(|v| !v.is_empty() && v != "0" && v != "off")
+    env_str!("ENOMOTO_MIP_CLRSYM").map_or(true, |v| v != "0" && v != "off")
 }
 
 thread_local! {
