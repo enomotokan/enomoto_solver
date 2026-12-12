@@ -1029,6 +1029,8 @@ pub fn solve_mip(
     // `ENOMOTO_MIP_MEMGUARD` ([`crate::memguard`]): 外側の求解で、写し 1 つの見積りと木の従のスレッドの予定の本数を置く
     if !params.submip {
         crate::memguard::begin(p.m, p.n, p.nnz, params.threads.saturating_sub(1));
+        // `ENOMOTO_MIP_MEMCAP` の段階 3 で止めたかの印を戻す (返す状態を `memory_limit` にするかに使う)
+        solver::MEMCAP_STOPPED.store(false, std::sync::atomic::Ordering::Relaxed);
     }
     // 診断用 (`ENOMOTO_MIP_NB_DIAG`): `set_basis` の置き場所と `nb_hint` の食い違いの集計 (analysis/basis_nb_diag_20261102.md)
     if crate::simplex::nb_diag::on() {
@@ -1377,6 +1379,8 @@ pub fn solve_mip(
         MipStatus::Infeasible => Status::Infeasible,
         MipStatus::Unbounded => Status::Unbounded,
         MipStatus::InfeasibleOrUnbounded => Status::InfeasibleOrUnbounded,
+        // `ENOMOTO_MIP_MEMCAP` の段階 3 で止めたなら、時間切れではなくメモリでの打ち切りとして返す (analysis/notsolved4t_20261212)
+        MipStatus::TimeLimit if !params.submip && solver::MEMCAP_STOPPED.load(std::sync::atomic::Ordering::Relaxed) => Status::MemoryLimit,
         MipStatus::TimeLimit => Status::TimeLimit,
         MipStatus::NodeLimit => Status::NodeLimit,
         MipStatus::NotSolved => Status::NotSolved,
