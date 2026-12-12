@@ -34,6 +34,10 @@ JOBS = {
     # 2026-12-12 追加 (HEAD5、J2UA の rel240d の一覧から。解が HiGHS より 2 倍以上悪い。HiGHS の値は一覧にあるのでログつきの ours だけ)
     "t1f": [(p, "ourslog_t1") for p in ("roi5alpha10n8", "CMS750_4", "germanrr", "sorrell3", "supportcase18", "lotsize", "neos-1456979", "tbfp-network", "neos-873061")],
     "t4f": [(p, "ourslog_t4") for p in ("roi5alpha10n8", "b1c1s1", "cvs16r128-89", "satellites2-60-fs")],
+    # 2026-12-12 追加 (HEAD5、J2UA の新しい一覧から、解の側): irish-electricity (def_t1 解なし、def_t4 6.15e6、HiGHS 1T・4T 3.75e6 前後、z* 3.72e6)、
+    # neos-4387871-tavua 4T (34.56、z* 33.38、highs_t4 は z* に到達)。どの部品が解を出したかを見るため HiGHS のログも取る
+    "t1g": [("irish-electricity", "ourslog_t1"), ("irish-electricity", "highs_t1")],
+    "t4g": [(p, c) for p in ("irish-electricity", "neos-4387871-tavua") for c in ("ourslog_t4", "highs_t4")],
 }
 OUT = D / "res.jsonl"
 LOG = D / "logs"; LOG.mkdir(exist_ok=True)

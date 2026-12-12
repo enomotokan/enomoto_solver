@@ -23,6 +23,12 @@ for th in ("t1", "t4"):
     CFGS[f"cn_{th}"] = dict(BASE, ENOMOTO_MIP_LCGPRIMAL="cn")
     # def2: 腕 4 の計測で取り直す既定 (dec7a4df6 以後の版。8d384971d の def と分ける)
     CFGS[f"def2_{th}"] = dict(BASE)
+    # 15 節: tainted な探索役の守り (既定) と前の形
+    CFGS[f"tgon_{th}"] = dict(BASE)
+    CFGS[f"tgoff_{th}"] = dict(BASE, ENOMOTO_MIP_TAINTGUARD="0")
+    # 14 節の GAPALLOC: a (取り分の中の腕の選び)、1 (段 1)
+    CFGS[f"a_{th}"] = dict(BASE, ENOMOTO_MIP_GAPALLOC="a")
+    CFGS[f"ga1_{th}"] = dict(BASE, ENOMOTO_MIP_GAPALLOC="1")
     CFGS[f"r_{th}"] = dict(BASE, ENOMOTO_MIP_LCGPRIMAL="r")
     CFGS[f"pcr_{th}"] = dict(BASE, ENOMOTO_MIP_LCGPRIMAL="pcr")
     CFGS[f"ro_{th}"] = dict(BASE, ENOMOTO_MIP_LCGPRIMAL="ro")
@@ -36,6 +42,8 @@ if pset == "primalset":
     probs = json.loads((WT / "analysis/primalset_20261211/problems.json").read_text())
 elif pset.startswith("shard"):
     probs = json.loads((D / "shards_primalset.json").read_text())["shards"][int(pset[5:])]
+elif pset.startswith("gap"):
+    probs = json.loads((D / "shards_gapset.json").read_text())["shards"][int(pset[3:])]
 elif pset == "p58":
     probs = sorted({x[0] for s in json.loads((WT / "analysis/scipslow_20261119/shards_P.json").read_text())["shards"] for x in s})
 else:
