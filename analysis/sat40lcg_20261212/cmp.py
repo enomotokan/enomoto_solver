@@ -10,6 +10,8 @@ P19 = [p["problem"] for p in json.loads((WT / "analysis/lcggain_20261208/picked.
 PROBS = P58 + [p for p in P19 if p not in P58]
 CFG = {"def": {}, "nolub": {"ENOMOTO_MIP_LCGLUB": "0"}, "lcgf": {"ENOMOTO_MIP_LCGF": "1"}}
 job, par = sys.argv[1], int(sys.argv[2]) if len(sys.argv) > 2 else 1
+if len(sys.argv) > 3:  # 回す腕を絞る (例: def,nolub)
+    CFG = {c: CFG[c] for c in sys.argv[3].split(",")}
 th = job[1:]
 OUT = D / "res_cmp.jsonl"
 done = {(r["problem"], r["cfg"], r["threads"]) for r in map(json.loads, OUT.read_text().splitlines())} if OUT.exists() else set()
