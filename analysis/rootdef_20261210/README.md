@@ -83,3 +83,18 @@ P58 1T の決定性 58 問とも一致 (res_detfin_a/b.jsonl)、fuzz 1T・4T は
 
 - 上の 2 つの直し (判定を手間で f86de0646、LCG の安全網 ab958c520) の後、利用者の判断で既定にした (`ENOMOTO_MIP_ROOTRESTART2=0` で前の形)。
   比べ・確かめの数字は analysis/prelcgeff_20261209/README.md の同じ名前の節と docs/improvement_history.md。
+
+## 1T の決定性の残りの壁時計の部品 (2026-12-12、FcsJ、HEAD5 の依頼「30n20b8 のずれを追う」)
+
+RR2=me の既定化の後の P58 1T の決定性の確かめで出たずれを、DET1T `k` の 1 スレッドの道だけ手間で数える形に直した (壁時計の道・2 スレッド以上は変えない)。
+
+- d35d61607: カットの選び方の比べを飛ばす判定 (`CUTSEL_PROBE_FIT` の `p`・`GAP4` の `p`) の根の LP の秒 (mzzv42z、根の LP 1.28 秒が際)。
+- cc49b3145: 打ち切り値の LP プロービング (`lp_probe_cutoff`: ROOTLPP・GAP1 u・TREEFIX u・PAR4ROLE a) の時間の上限 (0.1 × tl_base)。
+  30n20b8 で ROOTLPP が 80・91・96 列と変わり、ノード数 125・127・129。直した後 6 回とも 91 列・127 ノード。
+- 4b87ee66a: 成分に分けて解くとき (compsplit の逐次の道) の子の `tl_base` を、外側の上限から外側の始めからの手間の秒を引いた残り
+  (`det1t_left`) の大きさの比の分にする。mzzv42z で先の小さい成分と前処理の壁時計の秒で根のカットのループの上限が 5.05〜5.17 秒と変わり、
+  ノード数 0 / 12。直した後 6 回とも 13 ノード。
+- どれも check_default 全一致 (基準は変わらない)、cargo test 通過、1T の fuzz bad 0 (prelcgeff_20261209/fuzz_lpdet_t1.out・fuzz_csdet_t1.out)。
+- 残り (未直し): 30n20b8 の木の中の LCGBANK の LCG の回が、手間の予算 (約 1 秒分) の 10 倍の壁時計 (約 10 秒) を使い、ab958c520 の壁時計の
+  安全網 (10 倍) の際に乗る。LCG の探索そのものは 0.52 秒で、残りは手間に数えない仕事 (渡す節 16347 本など) とみられる。6 回中 1 回、
+  安全網で止まって閉じず、時間切れ (res_detcs_a/b.jsonl)。

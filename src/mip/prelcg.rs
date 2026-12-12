@@ -57,7 +57,9 @@ use std::collections::HashSet;
 ///   木の LCG の 1 回ごとに、その回に学んだ本数 (少なくとも 1) だけ、確率 (木で効いた + 1) / (渡した + 2) で渡す (長さの上限なし)。
 ///   長さ 1 の節はいつも渡す。探索役の中には全部残す
 /// - `K`: 前は `A` の `k` を外す文字。2026-12-08 から `A` は `k` を含まないので、`A` と並べても変わらない (残した)
-/// - `A`: まとめた形 (親の依頼、2026-12-06)。`F`・`q` (2026-12-07、葉の LP を回の残りの手間で止める直しの後)・`H` を含む。
+/// - `A`: まとめた形 (親の依頼、2026-12-06)。`F`・`q` (2026-12-07、葉の LP を回の残りの手間で止める直しの後) を含む。
+///   2026-12-12 から `H` は含まない (HEAD5 の依頼・利用者の判断。analysis/noh_20261212: P58+lcgproof で中立、chromaticindex1024-7 で
+///   1T 0.63・4T 0.54 倍、bnatt500 1T の上限 2 回を解く。悪いのは 30n20b8・qiu の 1T の一部)。前の形は `APQJUKH`
 ///   スレッドの数によらず、探索役を持ち越して作り直す (2026-12-08、利用者の判断。前は 2 本以上のスレッドで `k` (探索役を捨てる) を含んでいた。
 ///   今の版の比べで、4T は `KH` が `k` より速く (bnatt500 が時間切れから 90〜100 秒で証明、bnatt400 15 秒→6 秒)、1T でも `H` で
 ///   bnatt400 が 24 秒→15 秒。analysis/carrylcg_20261208。それより前の 4T の比べ (analysis/prelcg_20261206 の 10 節) では `KH` が遅かった)。
@@ -137,17 +139,10 @@ pub(crate) fn has(c: char) -> bool {
     value().is_some_and(|v| v.contains(c) || (c == 'V' && (v.contains('W') || v.contains('G'))) || (v.contains('A') && implied_by_a(c)))
 }
 
-/// `A` (まとめた形) が含む文字: `F`・`q`・`H` (探索役を持ち越して作り直す。スレッドの数によらない)。
+/// `A` (まとめた形) が含む文字: `F`・`q` (`H` は 2026-12-12 から含まない。持ち越した探索役の活動度・phase・再スタートの間隔をそのまま使う)。
 /// PRECHAIN の `L` (`ebL`) は [`super::prechain`] の側で `A` から入れる
 fn implied_by_a(c: char) -> bool {
-    match c {
-        'F' => true,
-        'q' => true,
-        // 診断 `ENOMOTO_MIP_PRELCG_NOH=1` (analysis/worse_primal_20261211 7.8 節、HEAD5 の依頼): `A` から `H` だけを外す
-        // (持ち越した探索役の活動度・phase・再スタートの間隔をそのまま使う)
-        'H' => !env_str!("ENOMOTO_MIP_PRELCG_NOH").is_some_and(|v| v == "1"),
-        _ => false,
-    }
+    matches!(c, 'F' | 'q')
 }
 
 thread_local! {
@@ -2695,8 +2690,12 @@ pub(crate) fn lcg_probe(p0: &MipProblem, time_cut: Option<f64>, allow_reuse: boo
     // LCG のプロービングの手: 0-1 列を非零の多い順 (普通のプロービングと同じ) に、新しい長さ 1 の衝突が出なくなるまで
     let t0 = std::time::Instant::now();
     let tk0 = crate::ticks::total();
-    let mut dom = Domain::new(p0);
-    let root_ok = dom.propagate(p0);
+    // 試作 `ENOMOTO_MIP_PROPROW` の `p` ([`super::proprow`]): 伝播専用の行 (等式と組み合わせて列が消える行) を足した問題で伝播・プロービングする。
+    // 列は同じなので、結果 (固定・組・含意・境界) はそのまま元の問題に当てられる
+    let aug = if super::proprow::has('p') || super::proprow::has('s') { super::proprow::augmented(p0, verbose, tag) } else { None };
+    let pa: &MipProblem = aug.as_ref().unwrap_or(p0);
+    let mut dom = Domain::new(pa);
+    let root_ok = dom.propagate(pa);
     let phase: Vec<f64> = (0..n).map(|j| if p0.col_lo[j].is_finite() { p0.col_lo[j] } else if p0.col_up[j].is_finite() { p0.col_up[j] } else { 0.0 }).collect();
     // 候補: 始めの伝播の後に 0-1 の整数列 (普通のプロービングと同じ。一般整数の列も伝播で [0, 1] になれば試す)
     let mut cols: Vec<usize> = (0..n).filter(|&j| p0.is_int[j] && dom.lo[j] == 0.0 && dom.up[j] == 1.0).collect();
@@ -2736,12 +2735,12 @@ pub(crate) fn lcg_probe(p0: &MipProblem, time_cut: Option<f64>, allow_reuse: boo
         }
     } else if root_ok {
         let te = std::time::Instant::now();
-        let mut eng = Engine::new(p0, &dom, phase, true);
+        let mut eng = Engine::new(pa, &dom, phase, true);
         eng.set_dup_who(2);
         // 段 2 の形 (`ENOMOTO_MIP_PRBCMP_FULL=0` で段 1 の形。置き換え (`P`) では常に段 2 の形)
         eng.probe_full = time_cut.is_none() || env_str!("ENOMOTO_MIP_PRBCMP_FULL").is_none_or(|v| v != "0");
         if eng.probe_full {
-            eng.add_conflict_pairs(p0, &p0.conflict_edges);
+            eng.add_conflict_pairs(pa, &p0.conflict_edges);
         }
         // 置き換え (`P`) の列挙には、前処理の LCG が学んだ節も当てる (親の依頼 2026-12-09 の (A))
         if time_cut.is_none() {
@@ -2772,7 +2771,7 @@ pub(crate) fn lcg_probe(p0: &MipProblem, time_cut: Option<f64>, allow_reuse: boo
             // 巡ごとに 1 回、短い 0-1 行の列挙も回す (普通のプロービングも 1 回ごとに列挙の前処理を回す)
             eng.probe_enum = eng.probe_full && enum_on;
             for ch in cols.chunks(256) {
-                k += eng.probe_sweep(p0, None, ch, f64::INFINITY, &mut out);
+                k += eng.probe_sweep(pa, None, ch, f64::INFINITY, &mut out);
                 if out.infeasible || time_cut.is_some_and(|t| t0.elapsed().as_secs_f64() > t) || (time_cut.is_none() && super::presolve_stop()) {
                     cut = !out.infeasible;
                     break;
@@ -2853,8 +2852,8 @@ pub(crate) fn lcg_probe(p0: &MipProblem, time_cut: Option<f64>, allow_reuse: boo
     }
     // 長さ 1 の衝突を当てた後の行の伝播の波及も入れる (普通のプロービングも固定の後に伝播する)
     if root_ok && !out.infeasible && !(out.units.is_empty() && out.cont.is_empty()) {
-        let mut d2 = Domain::new(&MipProblem { col_lo: slo.clone(), col_up: sup.clone(), ..p0.clone() });
-        if d2.propagate(p0) {
+        let mut d2 = Domain::new(&MipProblem { col_lo: slo.clone(), col_up: sup.clone(), ..pa.clone() });
+        if d2.propagate(pa) {
             slo.clone_from(&d2.lo);
             sup.clone_from(&d2.up);
         } else {

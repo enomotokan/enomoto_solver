@@ -481,11 +481,15 @@ pub(crate) fn try_solve(p: &MipProblem, params: MipParams) -> Option<MipResult> 
                 // 根の中の時間の割合で決まる量 (カットのラウンド・ヒューリスティクスの取り分。`MipParams::frac_tl`) は大きさの比の分 `share` を基準にし、
                 // 期限だけを残りの全部にする (期限まで全部を基準にすると、根の処理がその分だけ伸び、後の成分に時間が残らない)
                 let share = wall_left(t0) * size(c) as f64 / w_rest as f64;
+                // 1 スレッドの手間の時計 (`ENOMOTO_MIP_DET1T` の `k`) では、時間の割合で決まる量の基準 (`tl_base`) を手間で数えた残りから決める。
+                // 壁時計の残りだと、前の成分・前処理の壁時計の秒で根のカットのループの上限などが走りごとに変わった (mzzv42z 1T でノード数 0 / 12)。
+                // 期限 (`time_limit`) は壁時計の残りのまま (安全網)
+                let share_base = super::solver::det1t_left().map_or(share, |l| l * size(c) as f64 / w_rest as f64);
                 // 値に `w` があれば根だけの段に残りの全部を渡す (親の (ii)。根の重い成分が先に時間を使い切り、後の成分に何も残らないことがある:
                 // cygnet の 1T 60 秒では 6 成分のうち 2 つしか根に入れず、暫定解もそろわなかった。analysis/components_20261201)
                 let whole = val().is_some_and(|v| v.contains('w'));
                 let budget = if phase == 0 && whole { wall_left(t0) } else { share };
-                let child = MipParams { time_limit: budget, tl_base: if whole { share } else { budget }, restarts: 0, cutoff: f64::INFINITY, node_limit, ..params };
+                let child = MipParams { time_limit: budget, tl_base: if whole || super::solver::det1t_left().is_some() { share_base } else { budget }, restarts: 0, cutoff: f64::INFINITY, node_limit, ..params };
                 // 根だけの段は一時停止できる形で解き (根の処理を終えて木に入るところで止まって待つ)、次の段はその続きから解く
                 // (根の LP・カット・暫定解を持ったまま。解き直すと根の処理を繰り返す)
                 cur(c);
