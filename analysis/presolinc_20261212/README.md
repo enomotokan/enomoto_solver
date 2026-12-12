@@ -145,7 +145,7 @@ physiciansched3-3、physiciansched6-2、rocII-5-11、seymour、seymour1、sp150x
 `subdiag.py K` で ours を詳しいログ (`ENOMOTO_MIP_LOG`・`ENOMOTO_MIP_SUBMIP_VERBOSE`) で回し直し、`root_heur_end` で打ち切った。
 ノード数は `SMT end` 行の nodes (根の直下の depth 1 のサブ MIP。RENS の中の入れ子 depth 2 は除く)。ログの全文 (logs_subdiag2/) はコミットしていない。
 
-| 問題 | T | ours の段の時刻 (秒) | 根の発見法の予算 | 被約費用のサブ MIP | RENS (根) | 
+| 問題 | T | ours の段の時刻 (秒) | 根の発見法の予算 | 被約費用のサブ MIP | RENS (根) |
 |---|---|---|---|---|---|
 | cmflsp50-24-8-8 | 1 | 根 LP 3.7、切除の終わり 97.2、発見法の終わり 112.9 | 20.9 s (1 手 8.8 s) | 回らず (0.00 s) | 回った: 上限 0.50 s で 0 ノード (時間切れ)、LP before cuts も 0 ノード |
 | cmflsp50-24-8-8 | 4 | 根 LP 2.2、切除の終わり 93.1、発見法の終わり 112.2 | 25.2 s (1 手 10.1 s) | 回らず (0.00 s) | 並列で回った: 10.1 s で 4 ノード (時間切れ)、LP before cuts は 10.1 s で 0 ノード |
