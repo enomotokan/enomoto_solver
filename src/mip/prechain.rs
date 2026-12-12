@@ -189,6 +189,7 @@ impl Shared {
         }
         self.n_found.fetch_add(1, Ordering::Relaxed);
         self.first_at.lock().unwrap().get_or_insert(self.t0.elapsed().as_secs_f64());
+        super::phase_inc("chain_first", Some(z));
         if ver == self.root_ver.load(Ordering::Acquire) {
             self.mailbox.lock().unwrap().push(x.to_vec());
         }
@@ -287,6 +288,9 @@ fn worker(sh: Arc<Shared>, id: usize, seed: u64) {
     let mut k = 0u64;
     let (mut n_fj, mut n_lm, mut n_ep) = (0u64, 0u64, 0u64);
     let mut cl_round = 0u64;
+    // 試作 `ENOMOTO_MIP_FJLCG` の `l`: 腕の配分 (版が替わったら見込みを戻す) と、LCG の腕の通しの数 [回, 解, 閉じた]
+    let mut alloc = super::fjlcg::Alloc::new(seed ^ 0xF11C_6700);
+    let mut lcg_tot = [0u64; 3];
     'epochs: loop {
         n_ep += 1;
         let t_setup = Instant::now();
@@ -351,6 +355,12 @@ fn worker(sh: Arc<Shared>, id: usize, seed: u64) {
         let mut blk_dead = !blk_on;
         let mut t_blk = 0.0f64;
         let mut my_best_x: Option<Vec<f64>> = None;
+        // 試作 `ENOMOTO_MIP_FJLCG` の `l` ([`super::fjlcg`]): 解探し向きの LCG の腕を足し、腕を成果 ÷ 秒の Thompson 抽出で選ぶ (版ごとに作り直す)
+        let fjl = super::fjlcg::has('l');
+        alloc.reset();
+        let mut plcg: Option<super::fjlcg::PLcg> = None;
+        let mut lcg_dead = !fjl;
+        let mut seen_my = f64::INFINITY;
         loop {
             if sh.quit(id) {
                 break 'epochs;
@@ -379,6 +389,9 @@ fn worker(sh: Arc<Shared>, id: usize, seed: u64) {
                             let z = sp.objective(&y);
                             if better(z, my_best) && l.inject(&y) {
                                 my_best = z;
+                                if fjl {
+                                    my_best_x = Some(y.clone());
+                                }
                                 sh.n_inject.fetch_add(1, Ordering::Relaxed);
                             }
                         }
@@ -394,6 +407,9 @@ fn worker(sh: Arc<Shared>, id: usize, seed: u64) {
                             let z = sp.objective(&y);
                             if better(z, my_best) && l.inject(&y) {
                                 my_best = z;
+                                if fjl {
+                                    my_best_x = Some(y.clone());
+                                }
                                 sh.n_inject.fetch_add(1, Ordering::Relaxed);
                             }
                         } else if has('R') && x.len() == sp.n && better(sp.objective(&x), my_best) && l.seed_outside(&x, sp.objective(&x)) {
@@ -435,7 +451,20 @@ fn worker(sh: Arc<Shared>, id: usize, seed: u64) {
                 _ => 0.5 * (1.0 - lead),
             };
             let blk_due = if blk_on { sh3(3) * (t_fj + t_lm + t_blk) - t_blk } else { 0.0 };
-            let arm: u8 = if blk_on {
+            // `FJLCG` の `l`: 新しい暫定解 (このスレッドの最良が良くなった。ほかのスレッド・主の解の受け取りを含む) で見込みを戻す
+            if fjl && my_best < seen_my {
+                seen_my = my_best;
+                alloc.reset();
+            }
+            let arm: u8 = if fjl {
+                let ok = [true, lm_alive, !lcg_dead, blk_on && !blk_dead];
+                match alloc.pick(&ok) {
+                    super::fjlcg::A_FJ => 1,
+                    super::fjlcg::A_LM => 2,
+                    super::fjlcg::A_BLK => 3,
+                    _ => 4,
+                }
+            } else if blk_on {
                 let tot = t_fj + t_lm + t_blk;
                 let mut a = 1u8;
                 let mut d = sh3(1) * tot - t_fj;
@@ -454,7 +483,25 @@ fn worker(sh: Arc<Shared>, id: usize, seed: u64) {
             };
             let use_lm = arm == 2;
             let t = Instant::now();
-            let got: Option<Vec<f64>> = if arm == 3 {
+            let best_before = my_best;
+            let got: Option<Vec<f64>> = if arm == 4 {
+                // `FJLCG` の `l`: 解探し向きの LCG を 1 回 (再スタート 1 回、手間の予算は FJ の 1 切れと同じ秒)
+                if plcg.is_none() {
+                    plcg = super::fjlcg::PLcg::new(sp, &lo0, &up0, seed ^ 0x4C43_4750_5249_4D00 ^ ver);
+                    if plcg.is_none() {
+                        lcg_dead = true;
+                    }
+                }
+                let sl = if mixs { last_fj.unwrap_or(slice) } else { slice };
+                let r = plcg.as_mut().and_then(|e| e.run(sp, sl, t_end, Some(&*sh.wstop[id]), my_best_x.as_ref().map(|x| (my_best, x.as_slice()))));
+                if plcg.as_ref().is_some_and(|e| e.closed) {
+                    lcg_dead = true;
+                    lcg_tot[2] += 1;
+                }
+                lcg_tot[0] += 1;
+                lcg_tot[1] += u64::from(r.is_some());
+                r
+            } else if arm == 3 {
                 // 塊の腕 ([`super::heuristics::fj_lmip_mix`] と同じ回し方): 違反の段は Local-MIP の今の点から、改善の段はこのスレッドの最良の解から
                 if blk.is_none() {
                     blk = super::blocklns::BlockLns::new(std::borrow::Cow::Borrowed(sp), &lo0, &up0, seed ^ 0xB10C_4C45_5F4C_4E53 ^ ver);
@@ -520,6 +567,9 @@ fn worker(sh: Arc<Shared>, id: usize, seed: u64) {
                             l.inject(&x);
                         }
                     }
+                    if fjl {
+                        my_best_x = Some(x.clone());
+                    }
                     if blk_on {
                         if arm != 3 {
                             if let Some(b) = blk.as_mut() {
@@ -541,12 +591,31 @@ fn worker(sh: Arc<Shared>, id: usize, seed: u64) {
                     }
                 }
             }
+            if fjl {
+                // 成果: このスレッドの最良の改善の相対の量 (最初の解は 1)、LCG が閉じたら 1
+                let mut r = if my_best < best_before { if best_before.is_finite() { super::lcgprimal::rel_imp(best_before - sp.offset, my_best - sp.offset) } else { 1.0 } } else { 0.0 };
+                if arm == 4 && plcg.as_ref().is_some_and(|e| e.closed) {
+                    r = 1.0;
+                }
+                let k = match arm {
+                    1 => super::fjlcg::A_FJ,
+                    2 => super::fjlcg::A_LM,
+                    3 => super::fjlcg::A_BLK,
+                    _ => super::fjlcg::A_LCG,
+                };
+                alloc.note(k, r, t.elapsed().as_secs_f64());
+                // 自分の改善では見込みを戻さない (戻すのはほかから来た暫定解と、改善の後の次の区切り)
+                seen_my = seen_my.min(my_best);
+            }
             if lm.as_ref().is_none_or(|l| l.done) && t_end.saturating_duration_since(Instant::now()).as_secs_f64() < 1e-3 {
                 break 'epochs;
             }
         }
     }
     super::fj::SKIP_REPAIR_ON_STOP.with(|c| c.set(false));
+    if super::fjlcg::has('l') && sh.verbose {
+        eprintln!("MIP: FJLCG (PRECHAIN thread {id}): {}; LCG calls {} solutions {} closed {} ({:.2}s)", alloc.line(), lcg_tot[0], lcg_tot[1], lcg_tot[2], sh.t0.elapsed().as_secs_f64());
+    }
     sh.running.fetch_sub(1, Ordering::AcqRel);
     if super::blocklns::on() {
         eprintln!("BLOCKLNS (PRECHAIN thread {id}): improved the thread's best {} times in all threads, ended at {:.2}s", sh.n_blk_sol.load(Ordering::Relaxed), sh.t0.elapsed().as_secs_f64());
