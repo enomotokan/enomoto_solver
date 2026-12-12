@@ -13316,3 +13316,14 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
   check_default は入・切とも一致、P58 1T の決定性あり。
 - P58 (種 1・2、60 秒) の時間比 A2/前の形: 1T 1.0006 (解けた 92 → 91)、4T 1.0592 (96 → 96)。4T が目に見えて遅いので既定は切。
   詳しくは analysis/smallcoef_20261211/README.md の 6 節。
+
+## 2026-12-12: LCG の前は数えなかった仕事を手間に数える (`ENOMOTO_MIP_LCGTKX` を既定で入に、`=0`・`off` で前の形。HEAD5 の依頼・利用者の判断)
+
+- 衝突解析・説明・節の足し・rewatch・scan・tight・鎖の歩み (walk) を、ticks の `lcg_count` からどの LCG の探索 (PRELCG・ROOTLCG・LCGBANK・
+  LCGTHREAD・サブ MIP の前段) でも手間に数える。重み (anal・expl・walk) は、LCG の 1 回ごとの壁時計の秒に当てはめた値
+  (analysis/worse_primal_20261211 7.2 節、67 問 1741 回: 秒あたりの手間の中央値 0.71 → 1.07)。予算の倍率は当てはめ直していない (今の予算のまま)。
+- 重い節の問題 (bab2 など) の 1T で、壁時計の安全網に頼らずに手間で止まる (1T の決定性、7.4 節)。
+- P58 + lcgproof 69 問・60 秒の時間比 (入/切): 1T 0.998 (解けた 51 → 50)、4T 0.995 (55 → 55)。悪くなる型 (chromaticindex1024-7・noswot、
+  PRELCG の回の長さが正しく数えた手間では短くなる) は 7.5・7.7 節で調べている。
+- 確かめ: cargo test 522 通過。check_default は mik-250-20-75-4 のノード数が 4171 → 3863 (目的値は同じ、2 回解いて同じ) で `ref_default.json` を
+  書き直した (`ENOMOTO_MIP_LCGTKX=0` で前の基準と全部一致)。fuzz の一式 1T・4T (11 種) はどれも bad 0。

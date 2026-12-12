@@ -12477,7 +12477,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             crate::ticks::lcg_count(5, setup);
             let out = me.lcg_engine_run(eng, bt, ws, mr);
             let r1 = crate::ticks::raw_parts();
-            // 試作 `ENOMOTO_MIP_LCGTKX` のときは、伝播の上乗せ (数 6) は LCG の中 ([`super::lcg::Engine::run_under`]) で足す
+            // `ENOMOTO_MIP_LCGTKX` (既定は入) のときは、伝播の上乗せ (数 6) は LCG の中 ([`super::lcg::Engine::run_under`]) で足す
             if !super::lcg::lcgtkx() {
                 crate::ticks::lcg_count(6, r1[crate::ticks::PROP] - r0[crate::ticks::PROP]);
             }
@@ -27651,7 +27651,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 let r = self.lcg_node_run(10.0 * secs, secs * 1e9, node, plunge);
                 let r1 = crate::ticks::raw_parts();
                 for (x, k) in [(6, crate::ticks::PROP), (8, crate::ticks::LP), (9, crate::ticks::LPIT), (10, crate::ticks::LU), (11, crate::ticks::LUM)] {
-                    // 試作 `ENOMOTO_MIP_LCGTKX` のときは、伝播の上乗せ (数 6) は LCG の中で足す
+                    // `ENOMOTO_MIP_LCGTKX` (既定は入) のときは、伝播の上乗せ (数 6) は LCG の中で足す
                     if x != 6 || !super::lcg::lcgtkx() {
                         crate::ticks::lcg_count(x, r1[k] - r0[k]);
                     }
