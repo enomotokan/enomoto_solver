@@ -16657,6 +16657,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 let pm_h = if fj_p3 { super::premarg_handoff() } else { None };
                 let rowfold_fj = super::rowfold::fj_on();
                 let h = std::thread::spawn(move || crate::cancel::with_deadline(dl_j, move || {
+                    // 試作 `ENOMOTO_MIP_ROOTLCGCORE` の `f` ([`super::fj::FJ_HOLD`]): このスレッドの FJ・Local-MIP は印が立っている間休む
+                    super::fj::FJ_THREAD.with(|f| f.set(true));
                     if let Some(h) = pm_h {
                         super::premarg_install(h);
                     }
@@ -17218,6 +17220,29 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if g5q {
             crate::simplex::mip_lp::set_g5q_int(Some((self.p.is_int.clone(), FEASTOL)));
         }
+        // 試作 `ENOMOTO_MIP_ROOTLCGCORE` ([`super::lcgthread::rootlcgcore`]、analysis/worse_primal_20261211 7.9 節): 根の LP の同時実行の間、LCG の専用スレッドを休ませない
+        let lend = matches!(root_kind, Some(3) | Some(4))
+            && self.lcgt.is_some()
+            && mip_threads() >= 4
+            && !self.params.submip
+            && ["p", "f", "o"].iter().any(|c| super::lcgthread::rootlcgcore(c.chars().next().unwrap()));
+        let lend = lend && {
+            let (ok, v) = if super::lcgthread::rootlcgcore('e') { super::prelcg::lend_eff() } else { (true, None) };
+            if self.params.verbose {
+                eprintln!("MIP: ROOTLCGCORE: lend the LCG thread a core during the root LP {ok} (presolve LCG gain per tick, other presolve gain per tick {v:?})");
+            }
+            ok
+        };
+        let lend_prev_race = (lend && super::lcgthread::rootlcgcore('p')).then(|| {
+            let k = crate::simplex::mip_lp::cold_race_threads();
+            crate::simplex::mip_lp::set_cold_race_threads(k.saturating_sub(1).max(1))
+        });
+        if lend {
+            super::lcgthread::ROOT_LEND.store(true, std::sync::atomic::Ordering::Relaxed);
+            if super::lcgthread::rootlcgcore('f') {
+                super::fj::FJ_HOLD.store(true, std::sync::atomic::Ordering::Relaxed);
+            }
+        }
         let mut root_st = if let Some(st) = self.rootlp3_solve(rootlp3.as_ref()) {
             st
         } else if let Some(st) = self.rootlp_presolve_solve(root_kind) {
@@ -17246,6 +17271,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
         } else {
             self.lp.solve(&SolveLimits { deadline: self.deadline, ..Default::default() })
         };
+        if lend {
+            super::lcgthread::ROOT_LEND.store(false, std::sync::atomic::Ordering::Relaxed);
+            super::fj::FJ_HOLD.store(false, std::sync::atomic::Ordering::Relaxed);
+        }
+        if let Some(k) = lend_prev_race {
+            crate::simplex::mip_lp::set_cold_race_threads(k);
+        }
         if g5q {
             crate::simplex::mip_lp::set_g5q_int(None);
         }
