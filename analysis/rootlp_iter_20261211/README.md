@@ -240,3 +240,4 @@ G5SEQ の上限に着いた回 (`cap`) と、そのうち内点法 + クロス�
 ### 8.3 確かめ
 - cargo test: 525 passed (SAFEBD の fuzz の試験を含む)。
 - check_default (`chkdef2.out`): 新しい既定・`CLQEXT_CAP=0` とも 6 問とも基準と一致 (基準の取り直しなし)。
+- fuzz 一式 (`fuzz2.out`、6a733a010 の既定のまま、本当の 1T・4T、highspy 1.16.1、11 種): 1T・4T とも誤答 0 (tiny の REFBAD 1 は前と同じ HiGHS 側の誤り)。
