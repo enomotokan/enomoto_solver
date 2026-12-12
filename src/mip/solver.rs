@@ -17224,7 +17224,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if g5q {
             crate::simplex::mip_lp::set_g5q_int(Some((self.p.is_int.clone(), FEASTOL)));
         }
-        // 試作 `ENOMOTO_MIP_ROOTLP_SAFEBD` ([`crate::simplex::mip_lp::rootlp_safebd_on`]): 時間切れで止まった根の LP の双対から下界を作る
+        // `ENOMOTO_MIP_ROOTLP_SAFEBD` (既定、[`crate::simplex::mip_lp::rootlp_safebd_on`]): 時間切れで止まった根の LP の双対から下界を作る
+        // (4T の同時実行で別スレッドが解く写しの下界も拾う)
         let safebd = crate::simplex::mip_lp::rootlp_safebd_on() && !self.params.submip;
         if safebd {
             crate::simplex::mip_lp::safebd_begin();
