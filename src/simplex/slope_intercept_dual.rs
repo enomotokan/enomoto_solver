@@ -2028,6 +2028,18 @@ pub(crate) fn request_stop_state(on: bool) {
     LAST_STOP_STATE.with(|l| *l.borrow_mut() = None);
 }
 
+thread_local! {
+    /// 外部の打ち切り (時間・反復の上限) で止まったとき、そのときの基底の双対を [`take_bound_duals`] に残すか ([`request_stop_duals`])
+    static WANT_STOP_DUALS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// `ENOMOTO_MIP_ROOTLP_SAFEBD` (既定で使う): 外部の打ち切り (時間・反復の上限) で主ループを抜けるとき、そのときの基底の
+/// 双対 `y = B^-T c_B` (真の費用、標準形の行) を [`take_bound_duals`] に残すかを設定する。MIP の LP ラッパーが、終わらなかった根の LP
+/// から正しい下界 (ラグランジュの下界) を作るために使う (analysis/rootlp_iter_20261211 の 6.2 節)
+pub(crate) fn request_stop_duals(on: bool) {
+    WANT_STOP_DUALS.with(|w| w.set(on));
+}
+
 /// 外部の打ち切りで止まったときの状態を取り出す ([`request_stop_state`])。
 pub(crate) fn take_stop_state() -> Option<(Vec<usize>, Vec<f64>, Vec<i8>)> {
     LAST_STOP_STATE.with(|l| l.borrow_mut().take())
@@ -5871,6 +5883,10 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
                 let hint: Vec<i8> = nb_status.iter().map(|s| match s { Some(NbStatus::Lower) => -1, Some(NbStatus::Upper) => 1, _ => 0 }).collect();
                 LAST_STOP_STATE.with(|l| *l.borrow_mut() = Some((basis.clone(), dse.w.clone(), hint)));
                 LAST_DSE_AGE.with(|c| c.set(dse_age0.saturating_add(ext_iterations() - dse_age_it0)));
+            }
+            // `ENOMOTO_MIP_ROOTLP_SAFEBD`: 止めたときの基底の双対を残す (下界の値は呼ぶ側が元の費用・境界で安全側に計算し直す)
+            if WANT_STOP_DUALS.with(|w| w.get()) && matches!(ext_stop(), ExtStop::TimeLimit | ExtStop::IterationLimit) {
+                let _ = lower_bound_from_basis(std, &basis, &lu);
             }
             return None; // 外部の打ち切り条件 (分枝限定法の LP)
         }

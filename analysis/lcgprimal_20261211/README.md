@@ -180,7 +180,22 @@ Hexaly の ruin-and-recreate をまねる。暫定解がある間だけ動く。
 - 計測は今の 4 台で、P58 と primalset の def と比べる。部品ごとの時間の割合・改善の数・出どころを記録する。
 - 9 節の確かめ: rao の 1T・4T で fuzz の一式 (fuzz_objint を含む) が誤答 0、cargo test 522 本 (軸の口のテストを含む) が通った。check_default は全部一致。
 
-## 12. 腕 4 の直し方に「伝播 → Local-MIP」「伝播 → FJ」を足す (印 `g`、HEAD5 の依頼・利用者の承認、既定は切) ([`src/mip/proprepair.rs`])
+### 11 節への注文 (FK7C・Fd1i、2026-12-12)
+- FK7C: 近傍の決め方 (RINS・RENS・ALNS・壊す) と近傍の解き方 (LCG の伝播 → FJ・Local-MIP、LCG → 部分 MIP、LCG → Local-MIP) を分ける。
+  step の ctx に固定 (列, 下限, 上限) の並びと暫定解を入れる。返す値に「近傍に良い解なし」の印 (tainted なら立てない) と出した解を足す。
+  LCG の探索役 (根の定義域から作り、tainted なら作り直す) は配分の側で 1 つ持ち、腕どうしで持ち回す。
+- Fd1i: 「固定 → LCG の伝播 → 締めた範囲で FJ か Local-MIP」の共通の部品 `src/mip/proprepair.rs` (`Ask`・`Prop`・`Out`、`propagate`・`repair`) を
+  作る。核は untaint の規則どおり。これを「解き方」の 1 つとして差す。RUINLM の直し方にも「伝播 → LM」「伝播 → FJ」を足す。
+
+## 12. 腕 4 の計測 (r<k>: def2_t4・r_t4、ba9d4e7ac、4T、種 1、600 秒) の途中まで
+- r0 (FMc3、c4051a9da): crash 0、食い違い・取り違えなし。r だけが neos-4413714-turia を 452 秒で解いた (45.37、s0 と一致。def2 は 191 秒で
+  time_limit、RSS 10.9 GB)。時間切れの暫定解は r が良い 5 問 (highschool1-aigio 46418 → 36823、rail01 −20.07 → −29.08、jarama 1099 → 1068、
+  academictimetablesmall 296 → 239)、悪い 4 問 (toguru・s100・atlanta-ip・map10)、同じ 3 問。
+- r1 (GMNf、d2ef01a94): 28 行すべて time_limit、crash 0。r が良い 4 問 (rail02 −77.8 → −94.7、puriri、roi5alpha10n8 −33.33 → −37.53、
+  proteindesign122trx11p8)、悪い 7 問 (kakapo 4158 → 7047 が大きい。physiciansched3-3・markshare2・waihi・map16715-04・nattai・proteindesign121hz512p9)、同じ 1 問。
+- ro_t4・rao_t4 (779620ba5) と r2・r3 は計測中。
+
+## 13. 腕 4 の直し方に「伝播 → Local-MIP」「伝播 → FJ」を足す (印 `g`、HEAD5 の依頼・利用者の承認、既定は切) ([`src/mip/proprepair.rs`])
 
 ### 共通の部品 `proprepair` (FK7C・EwwjY と口を合わせた)
 - 入力 `Ask { lo, up, fix, free, u, start }`。

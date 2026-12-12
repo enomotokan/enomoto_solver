@@ -1,5 +1,5 @@
 #!/bin/bash
-# 12 節 (腕 4 の直し方に「伝播 → Local-MIP」「伝播 → FJ」を足す、印 g) の誤答の確かめ。analysis/sublcg_20261211/fuzz.sh の写しで、
+# 13 節 (腕 4 の直し方に「伝播 → Local-MIP」「伝播 → FJ」を足す、印 g) の誤答の確かめ。analysis/sublcg_20261211/fuzz.sh の写しで、
 # ENOMOTO_* を全部外してから ENOMOTO_MIP_LCGPRIMAL (既定 rg) だけを付け、本当の 1T・4T で回す。8 節と同じく fuzz_objint の 2 本目・
 # 対称の倍率 2・rcbig も足す。比べ先の highspy は台の 1.16.1。最後に cargo test を LCGPRIMAL を付けて回す。
 # リポジトリの根から: bash analysis/lcgprimal_20261211/fuzz_g.sh [LCGPRIMAL の値]。ログは analysis/lcgprimal_20261211/fuzz_logs/ (コミットしない)。

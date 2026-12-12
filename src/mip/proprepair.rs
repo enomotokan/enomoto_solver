@@ -1,4 +1,4 @@
-//! 「固定 → LCG の伝播 → 締めた範囲で FJ か Local-MIP」の共通の部品 (analysis/lcgprimal_20261211 の 12 節、HEAD5 の依頼・利用者の承認)。
+//! 「固定 → LCG の伝播 → 締めた範囲で FJ か Local-MIP」の共通の部品 (analysis/lcgprimal_20261211 の 13 節、HEAD5 の依頼・利用者の承認)。
 //! RUINLM (腕 4、[`super::lcgprimal::Ruin`]) の直し方の腕 `P→LM`・`P→FJ` が使う。SUBLCG の軽い腕 (FK7C) と改善ヒューリスティクスの配分
 //! (EwwjY) でも同じ口を使う予定。
 //!

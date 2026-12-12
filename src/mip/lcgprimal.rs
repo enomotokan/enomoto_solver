@@ -349,7 +349,7 @@ pub(crate) enum RStep {
 const RKINDS: usize = 5;
 const RKIND_NAMES: [&str; RKINDS] = ["random", "block", "objective", "axisA", "axisB"];
 /// 直し方 (Local-MIP の後に LCG、Local-MIP だけ、LCG だけ)。3・4 は印 `g` のとき (伝播 → 締めた範囲で Local-MIP・FJ、
-/// [`super::proprepair::repair`]、12 節)
+/// [`super::proprepair::repair`]、13 節)
 const RMODES: usize = 5;
 const RMODE_NAMES: [&str; RMODES] = ["LM+LCG", "LM", "LCG", "P>LM", "P>FJ"];
 
@@ -678,7 +678,7 @@ impl Ruin {
                 _ => self.st[4] += 1,
             }
         }
-        // 印 `g` (12 節): 壊していない整数列を x* に固める仮定で伝播だけを回し、矛盾すれば核 (近傍に良い解がない証明)、
+        // 印 `g` (13 節): 壊していない整数列を x* に固める仮定で伝播だけを回し、矛盾すれば核 (近傍に良い解がない証明)、
         // 矛盾しなければ締まった範囲で Local-MIP (3) か FJ (4) を回す ([`super::proprepair::repair`])
         if mode >= 3 && nbroken > 0 && !stop.is_some_and(|s| s.load(std::sync::atomic::Ordering::Relaxed)) {
             let fix: Vec<(usize, f64, f64)> = free.iter().filter(|&&j| !broken[j]).map(|&j| (j, x[j], x[j])).collect();
