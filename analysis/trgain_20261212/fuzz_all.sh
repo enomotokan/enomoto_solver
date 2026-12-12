@@ -3,7 +3,7 @@
 # 土台は新しい既定 (PRELCG=APQJUK・ROOTLCG=lo・ROOTRESTART2=me・ROOTLPP=twx) を env で置いたもの。analysis/rowsymh_20261210/fuzz_all.sh の写し:
 # fuzzthreads の一式 (1T・4T、analysis/orbgrp_20261209/fuzz_default_og.sh)、支配列の fuzz (fuzz_domcol 2000 問、1T・4T)、symrestart 300 問 (1T・4T)。
 # リポジトリの根から: bash analysis/rootlpp_20261209/fuzz_all_u.sh。出力は analysis/rootlpp_20261209/fuzz_<組>_*.out。結果まで出た本は飛ばす。
-cd "$(dirname "$0")/../../.."
+cd "$(dirname "$0")/../.."
 D=analysis/trgain_20261212
 B="ENOMOTO_MIP_PRELCG=APQJUK ENOMOTO_MIP_ROOTLCG=lo ENOMOTO_MIP_ROOTRESTART2=me ENOMOTO_MIP_ROOTLPP=twx"
 for TAG in ${TAGS:-u}; do
