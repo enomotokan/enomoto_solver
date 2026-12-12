@@ -123,9 +123,10 @@
 - `planM.py` (analysis/lpwarm_20261118 の写し、設定 plain・nbgh の 2 組。nbgc は 6.3 節で外した) → `shards_M.json`: M 48 問 × 種 1 × 2 組 = 96 回、
   600 秒・4 スレッド、**6 分担** (見積り 各約 1.7 時間、cand1116 の M の時間 + 30 秒から)。同じ (問題, 種) の 2 組は同じ分担で続けて解く。
 - 手順 (台ごと、ほかの計測と並べない):
-  1. `git fetch origin ccr-1beed81b-ex0uhq && git checkout --detach FETCH_HEAD` (分担表と台本は先端のものを使う)。
-  2. ビルドが分担表の build `51e4ce05b` と同じ src であること: `git diff --quiet 51e4ce05b HEAD -- src Cargo.toml Cargo.lock` (違えば `git checkout 51e4ce05b -- src Cargo.toml Cargo.lock`)。
-     `maturin develop --release` (または `pip install -e .`)。`runM.py` は始めに src を確かめ、違えば止まる。
+  1. `git fetch origin ccr-1beed81b-ex0uhq && git checkout --detach 51e4ce05b && git checkout FETCH_HEAD -- analysis/lpwarm_20261211`
+     (HEAD をビルドの版 51e4ce05b に切り離し、分担表と台本だけを先端から持ってくる。`git checkout 51e4ce05b -- src ...` で src だけを戻すと、
+     `runM.py` の確かめ (HEAD と build の diff・src の変更) で止まる。JMEY の指摘、2026-12-12)。
+  2. `maturin develop --release` (または `pip install -e .`)。`runM.py` は始めに入っているチェックアウトの src が 51e4ce05b と同じかを確かめ、違えば止まる。
   3. `python analysis/cbcimpl_20261029/probs.py` は不要 (M の問題は `runM.py` が取る)。
   4. `OPENBLAS_NUM_THREADS=1 python analysis/lpwarm_20261211/runM.py K` (K = 0〜5)。止まったら同じコマンドで続きから (済んだ行は飛ばす)。
      出力 `analysis/lpwarm_20261211/res_M_sK.jsonl` (各行に commit・機械)。
@@ -147,3 +148,27 @@
 - 下界が動かない理由は追っていない (推測: 始めの交互の間の既定の腕の摂動つきの LP が、木の道 (分枝の選び方の記録・暫定解) を変える)。
 - 判定: `c` は `h` に及ばず、P58・7 問・lcgproof・M は既定と `h` で回す。`h` の段 (`ENOMOTO_T_MIP_NODELP_HEAVY` 100) は新しい定数ではなく、
   既定の摂動 `phg` の `g` と同じ段 (「既定が摂動を入れる状況で、摂動の代わりに `gz` を使う」形) と読める。
+
+### 6.4 P58 の種 2・3 (`p58_t1.jsonl`・`p58_t4.jsonl` の rep 2・3、60 秒、plain と nbgh、`p58seeds.sh`)
+
+- 機械: 1T の全部と 4T の rep 0・rep 2 の前半は Xeon @2.30GHz。2026-12-12 01:53 のコンテナ再起動で Xeon @2.10GHz に変わり、4T の rep 2 の後半
+  (assign1-5-8 から) と rep 3 は 2.10GHz。対 (plain・nbgh) はどれも同じ機械 (再起動で割れた assign1-5-8 種 2 は plain の行を消して取り直した)。
+  これ以後の行には `cpu` を書く (`run1.py`)。rep 0 は種なし (既定)、rep 2・3 は `ENOMOTO_T_MIP_SEED`。
+
+| 組 | 比 (95% 区間) | 解けた plain / nbgh | 全回で 1.25 倍超 |
+|---|---|---|---|
+| 1T rep 0 | 0.999 [0.990, 1.008] | 47 / 47 | なし |
+| 1T rep 2 | 0.993 [0.984, 1.002] | 46 / 45 | なし |
+| 1T rep 3 | 1.003 [0.989, 1.018] | 45 / 44 | neos-911970 1.59 |
+| **1T 3 回** | **0.998 [0.993, 1.004]** | **138 / 136** | **なし** |
+| 4T rep 0 | 0.995 [0.960, 1.031] | 48 / 48 | (7 問、4.3 節) |
+| 4T rep 2 | 0.985 [0.951, 1.020] | 48 / 48 | drayage-100-23・p200x1188c・sp150x300d・noswot (素の比) |
+| 4T rep 3 | 0.991 [0.974, 1.009] | 48 / 48 | mas76・gt2・blend2・noswot (素の比) |
+| **4T 3 回** | **0.990 [0.970, 1.011]** | **144 / 144** | **なし** |
+
+- 1T で解けた数が 2 減った: pk1 種 2 (plain 54.9 秒で解けた / nbgh 60 秒で時間切れ、ノード 201766 / 199236、上限のきわ)、neos-911970 種 3
+  (plain 37.7 秒 7923 ノード / nbgh 時間切れ 14432 ノード。1T は決定的なので木の道の差)。neos-911970 は 1T の種なし・種 2 と 4T の 3 回では
+  nbgh が速い (4T 52.9 → 21.2、33.3 → 9.2、19.3 → 18.4 秒) ので、道の揺れの両側と読む (推測)。
+- 4T の rep 0 で 1.25 倍を超えた 7 問は、rep 2・3 で多くが逆向き (physiciansched6-2 19.8 → 25.8 / 15.5 → 13.9 / 23.4 → 14.2、30n20b8 17.9 → 26.4 /
+  22.5 → 10.2 / 20.6 → 20.7、timtab1 14.6 → 22.8 / 23.7 → 17.7 / 20.5 → 19.1)。種 1〜3 を 3 回ずつの確かめ (`seven.sh` → `seven_t4.jsonl`、
+  rep = 種 x 10 + 回) を回し中。
