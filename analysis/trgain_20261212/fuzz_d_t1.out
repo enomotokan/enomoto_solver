@@ -1,0 +1,26 @@
+== fuzz_tiny (t1): benchmarks/equiv2_bug_20261022/fuzz_tiny.py 400 0
+THREADS-SEEN {1: 2}
+rc=0
+bad 0 of 400 time 3.5 (strict 29: 値の一致だけの以前の判定) refbad 1
+== fuzz_highs (t1): scripts/mip_fuzz_vs_highs.py 300 0
+THREADS-SEEN {1: 2}
+rc=0
+bad 0 of 300 time 8.4
+== fuzz_objint (t1): analysis/objint_20261112/fuzz_objint.py 1000 0
+THREADS-SEEN {1: 2}
+rc=0
+bad 0 of 1000 status {'optimal': 967, 'infeasible': 33} with nodes>0 233 new step 95 new step and nodes>0 0 c range with width 19 c and nodes>0 1 time 78.7
+== fuzz_slack (t1): analysis/wrongans_20261112/seed14/fuzz_slack.py 1000 0
+THREADS-SEEN {1: 2}
+rc=0
+done 1000 (seeds 0..999): mismatches 0, HiGHS statuses {'Infeasible': 614, 'Optimal': 268, 'Primal infeasible or unbounded': 115, 'Unbounded': 3}
+== fuzz_tiny2 (t1): benchmarks/equiv2_bug_20261022/fuzz_tiny.py 400 1000
+THREADS-SEEN {1: 2}
+rc=0
+bad 0 of 400 time 4.6 (strict 30: 値の一致だけの以前の判定) refbad 1
+== fuzz_objint2 (t1): analysis/objint_20261112/fuzz_objint.py 1000 5000
+THREADS-SEEN {1: 2}
+rc=0
+bad 0 of 1000 status {'optimal': 971, 'infeasible': 29} with nodes>0 245 new step 83 new step and nodes>0 0 c range with width 22 c and nodes>0 0 time 70.6
+== fuzz_slack2 (t1): analysis/wrongans_20261112/seed14/fuzz_slack.py 1000 5000
+THREADS-SEEN {1: 2}
