@@ -55,3 +55,10 @@ crash は 0。両方とも解けた回で、目的値と状態の食い違いは
 - noswot は向きが揃わない: 4T で p69 の 60 秒の組では 1.52 (遅い)、x4 の 120 秒の組では 0.33 (速い)。種と回ごとの揺れが大きい。
 - bnatt400 4T は def の種 1 だけが 3.3 秒と速く、ほかの種は両方とも 10 秒前後。7.8.2 の 2.55 は、def の速い回の運によるところが大きい。
 - 1T の 30n20b8 (2 種とも noH は上限)・qiu は noH で悪くなり、bnatt500 は良くなる。
+
+## 既定化 (2026-12-12、HEAD5 の依頼・利用者の判断)
+
+H なしを既定にした (`A` が `H` を含まない。`ENOMOTO_MIP_PRELCG=APQJUKH` で前の形、診断の口 `ENOMOTO_MIP_PRELCG_NOH` は片付けた)。
+[run.py](run.py) の腕は、def = `ENOMOTO_MIP_PRELCG=APQJUKH` (前の既定)、noH = 新しい既定に書き換えた (上の結果は書き換える前の口で取ったもの)。
+確かめ (cargo test・check_default・fuzz・P58 1T の決定性 [det.py](det.py)・[res_det.jsonl](res_det.jsonl)) は
+analysis/worse_primal_20261211 の 7.10 節と docs/improvement_history.md に書いた。

@@ -5044,8 +5044,8 @@ fn tree_restart_on() -> bool {
     matches!(tree_restart_mode(), 1 | 2)
 }
 
-/// `ENOMOTO_MIP_TREEEFF=文字` (既定 `rpshgf`。analysis/treeeff_20261111.md、g は analysis/t1primal_20261126 12 節、f は analysis/treef_20261209):
-/// 木の中の再スタートを既定に入れられる形にする束。`=rpshg` で f を外した前の既定に、`=rpsh` で g も外した形に戻る。
+/// `ENOMOTO_MIP_TREEEFF=文字` (既定 `rpshg`。analysis/treeeff_20261111.md、g は analysis/t1primal_20261126 12 節、f は analysis/treef_20261209・trgain_20261212):
+/// 木の中の再スタートを既定に入れられる形にする束。`=rpshgf` で f を付けた前の既定に、`=rpsh` で g も外した形に戻る。
 /// - `r`: 木の中の再スタートを HiGHS 式の判定 ([`Solver::tree_restart_due`]、固定の数を問わない `force` と同じ) で行い、損の型を
 ///   `ENOMOTO_MIP_TREE_RESTART_GUARD` の `KR` で見送る (ガードを別に置いたらそちらを使う)。加えて、効いているカットの行が問題の行の
 ///   `ENOMOTO_T_MIP_TREEEFF_CRATIO` (0.3) 倍以上なら `R` (木がほぼ閉じている) を当てない (カットを持ち込む再スタートは閉じかけでも通す)。
@@ -5062,7 +5062,7 @@ fn tree_restart_on() -> bool {
 ///   重みの大きいほうにする。前回の得が小さくても、今の候補で多く固定されていれば再スタートを遅らせない。
 /// - `c` (試作、既定では使わない。analysis/why1t_20261130 11 節): 重みを今の候補の得だけで決める (今の新たな固定の数 k、期待の得は
 ///   根の始めに自由な整数列 × `ENOMOTO_T_MIP_RESTART_FAC`)。最初の求解でも当てる。`g` より先に見る。
-/// - `f` (2026-12-09 に既定化、親の依頼・利用者の承認。analysis/wachrst_20261209・treef_20261209): ガード `R` の再スタートの費用を、根のやり直し + r × 木の全体の秒の見込み
+/// - `f` (2026-12-09 に既定化、2026-12-12 に既定から外す (利用者の判断、analysis/trgain_20261212 の 3 腕比べ)。analysis/wachrst_20261209・treef_20261209): ガード `R` の再スタートの費用を、根のやり直し + r × 木の全体の秒の見込み
 ///   (木の秒 / q。r は [`Solver::tree_restart_due`] と同じ、まだ自由な割合の 2 乗) にする。子の求解は木を全体からやり直すので、
 ///   木の残り (木の秒 × (1 − q) / q。前の判定からの q の伸びでなく全体の平均) が「r 倍に縮んだ木の全体」より短ければ再スタートしない
 ///   (根のやり直しを除けば q ≥ 1 − r なら止まる)。`w` より先に見る。効いているカットが多い再スタート (`ENOMOTO_T_MIP_TREEEFF_CRATIO`) は
@@ -5081,7 +5081,7 @@ thread_local! {
 }
 
 pub(super) fn treeeff(c: char) -> bool {
-    env_def!("ENOMOTO_MIP_TREEEFF", "rpshgf").is_some_and(|v| v.contains(c))
+    env_def!("ENOMOTO_MIP_TREEEFF", "rpshg").is_some_and(|v| v.contains(c))
 }
 
 /// `ENOMOTO_MIP_GFRST` (2026-12-03 から既定 `1`、`0`・`off` で前の形。analysis/treebound_20261201・candabl_20261202): 木の根のノードで `GLOBALFIX` の `a` が整数列の固定を大域的な境界に
@@ -9626,6 +9626,17 @@ pub(super) fn rr2_det() -> bool {
 /// 外側の最初の求解の始めに呼ぶ ([`super::solve_problem_inner`]): [`rr2_det`] の時計の起点と時間の上限を置く
 pub(crate) fn rr2_arm(time_limit: f64) {
     RR2_TK0.with(|c| c.set((crate::ticks::total(), if time_limit.is_finite() && time_limit > 0.0 { time_limit } else { f64::INFINITY })));
+}
+
+/// [`rr2_det`] (1 スレッドの手間の時計) なら、外側の時間の上限から外側の始めからの手間の秒を引いた残り (0 以上)。そうでなければ `None`。
+/// 時間の割合で決まる量の基準を、壁時計の残りの代わりにこれで決める ([`super::compsplit`] の逐次の成分の `tl_base`)
+pub(super) fn det1t_left() -> Option<f64> {
+    if rr2_det() {
+        let lim = RR2_TK0.with(|c| c.get().1);
+        lim.is_finite().then(|| (lim - rr2_now().unwrap_or(0.0)).max(0.0))
+    } else {
+        None
+    }
 }
 
 /// [`rr2_det`] なら外側の始めからの手間の秒、そうでなければ外側の経過の壁時計の秒
@@ -33587,6 +33598,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
     pub(super) fn lp_probe_cutoff(&mut self, tmax: f64, max_gap: f64, itlim: u64, tag: &str) -> [usize; 3] {
         let p = self.p;
         let t0 = Instant::now();
+        // 時間の上限 `tmax` の判定の秒: 1 スレッドの手間の時計 (`ENOMOTO_MIP_DET1T` の `k`、[`rr2_det`]) では手間の秒で数える。
+        // 壁時計の秒だと、上限に届く問題で走りごとに試す列の数が変わった (30n20b8 1T の ROOTLPP が 80 / 96 列、ノード数 125・127・129)
+        let tk_lp0 = crate::ticks::total();
+        let det = rr2_det();
+        let el = move |t0: &Instant| if det { (crate::ticks::total() - tk_lp0) * 1e-9 } else { t0.elapsed().as_secs_f64() };
         let max_rounds = tunable!("ENOMOTO_T_MIP_GAP1_PROBE_ROUNDS", 20usize, usize);
         let it_all = self.lp.total_iterations();
         let (mut probed, mut fixed_total, mut rounds, mut lps, mut itlim_hits) = (0usize, 0usize, 0usize, 0usize, 0usize);
@@ -33674,7 +33690,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 if rp_chain && self.dom.lo[j] >= self.dom.up[j] {
                     continue;
                 }
-                if self.time_up() || t0.elapsed().as_secs_f64() > tmax || stage_stop {
+                if self.time_up() || el(&t0) > tmax || stage_stop {
                     // 時間切れ: この回りで集めた固定は入れてから終える
                     timed_out = true;
                     break;

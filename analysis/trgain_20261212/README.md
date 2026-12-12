@@ -53,7 +53,8 @@ TRGAIN (TR) は既定に入れず、試作のまま残す。
 確かめ (H7if、既定を変えた版):
 
 - check_default: 全部一致 (基準の取り直しは要らない。check_default の問題では f の判定が効かない)。
-- fuzz 一式 (fuzzthreads 1T・4T、domcol 2000 問 1T・4T、symrestart 300 問 1T・4T): fuzz_d_t1.out・fuzz_d_t4.out・fuzz_symrestart_d.out (結果は下)。
+- fuzz 一式 (fuzzthreads 1T・4T、domcol 2000 問 1T・4T、symrestart 300 問 1T・4T): fuzz_d_t1.out・fuzz_d_t4.out・fuzz_symrestart_d.out。
+  全部 bad 0 (fuzz_tiny・fuzz_tiny2 の refbad 1 は HiGHS 1.16.1 の既知の誤り)。symrestart 1T・4T bad 0。
 - P58 1T・種 1・60 秒を 2 回 (res_det_a.jsonl・res_det_b.jsonl、fuzz と同じ台で並べて回した): 両方で解けた 44 問のうち 43 問は
   ノード数・目的値・最初の解がすべて一致。**eil33-2 だけノード数がずれる** (6311 / 6319、目的値は同じ 934.007916)。
   - eil33-2 は f のもとでは木の中の再スタートを止められていた (前の決定性の確かめ res_detrr2*_a/b ではどれも 5102 ノード)。
