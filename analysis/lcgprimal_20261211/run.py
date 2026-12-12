@@ -42,6 +42,8 @@ if pset == "primalset":
     probs = json.loads((WT / "analysis/primalset_20261211/problems.json").read_text())
 elif pset.startswith("shard"):
     probs = json.loads((D / "shards_primalset.json").read_text())["shards"][int(pset[5:])]
+elif pset.startswith("gap"):
+    probs = json.loads((D / "shards_gapset.json").read_text())["shards"][int(pset[3:])]
 elif pset == "p58":
     probs = sorted({x[0] for s in json.loads((WT / "analysis/scipslow_20261119/shards_P.json").read_text())["shards"] for x in s})
 else:
