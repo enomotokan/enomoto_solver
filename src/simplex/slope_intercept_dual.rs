@@ -663,7 +663,19 @@ fn bfrt_reached(w_r: Affine1, cum: Affine1, x_b_base_r: f64) -> bool {
         return slope_diff <= 0.0;
     }
     let base_diff = w_r.base - cum.base;
-    base_diff <= tunable!("ENOMOTO_T_PRIMAL_FEAS_TOL", PRIMAL_FEAS_TOL, f64) * w_r.base.abs().max(x_b_base_r.abs()).max(1.0)
+    // 試作 `ENOMOTO_SIMPLEX_BFRT_ABS` ([`bfrt_abs_on`]): 許容を相対でなく絶対の主の実行可能の許容にする (HiGHS と同じ)
+    let scale = if bfrt_abs_on() { 1.0 } else { w_r.base.abs().max(x_b_base_r.abs()).max(1.0) };
+    base_diff <= tunable!("ENOMOTO_T_PRIMAL_FEAS_TOL", PRIMAL_FEAS_TOL, f64) * scale
+}
+
+/// 試作 `ENOMOTO_SIMPLEX_BFRT_ABS` (既定では使わない、`=1` で使う。analysis/rootlp_iter_20261211 の 14 節): BFRT のフリップを続けるかの判定
+/// ([`bfrt_reached`]) の許容を、`PRIMAL_FEAS_TOL` × max(|w_r|, |x_r|, 1) (相対) から `PRIMAL_FEAS_TOL` (絶対) にする。HiGHS
+/// (`HEkkDualRow::chooseFinal`) はフリップの変化の和が |δ| に届くまで (初めの値 1e-12、実質ちょうど) フリップを続ける。ns1760995 では
+/// 行 `-x8 + x132 <= 0` (x132 は上限 93917.44337、x8 の上限 93917.44328) で、x8 をフリップした残り 9.4e-5 を相対の許容 (1e-7 × 9.4e4 = 9.4e-3) で
+/// 「届いた」とみなし、費用のある x132 でなく x8 を主の歩み 9.4e4 で入れていた (HiGHS は x8 をフリップして x132 を入れ、双対の目的値が大きく進む)
+pub(crate) fn bfrt_abs_on() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| env_str!("ENOMOTO_SIMPLEX_BFRT_ABS").is_some_and(|v| v != "0" && v != "off"))
 }
 
 /// steepest-edge/Devex のスコア `Δ_i(M)^2 / w_i`(論文 5.4 節 Step 2(b) の行の重み付き選択を 6.1 節 (b') の辞書式比較に拡張したもの)の比較用表現。候補行では
@@ -8082,7 +8094,7 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
         // 被約費用・フリップの数・この反復の後の主実行不能の行の数を出す
         if iterlog_on() {
             eprintln!(
-                "ITERLOG it={iter_idx} r={r} out={} q={q} {} alpha={alpha_q:.3e} theta={theta_base:.3e} dj={dj_q:.3e} xr={:.3e} flips={} inf={} w_r={:.3e}",
+                "ITERLOG it={iter_idx} r={r} out={} q={q} {} alpha={alpha_q:.3e} theta={theta_base:.3e} dj={dj_q:.3e} xr={:.3e} flips={} inf={} w_r={:.3e} aq={alpha_nnz}",
                 basis[r],
                 if q < n_orig { "col" } else { "slack" },
                 x_r.base,
