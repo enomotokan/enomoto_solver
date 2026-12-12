@@ -5296,7 +5296,10 @@ impl FtLu {
             fill,
             tick: TickCell::new({
                 // 手間の単位 ([`crate::ticks`]): 分解の構築の手間
-                crate::ticks::add(crate::ticks::LU, if super::basis_kernel::refac_bal_ticks_est() { est_tick } else { build_tick });
+                let bt = if super::basis_kernel::refac_bal_ticks_est() { est_tick } else { build_tick };
+                crate::ticks::add(crate::ticks::LU, bt);
+                // LCG の間の組み立ては別にも数える (LCG の葉の LP の分解し直し、[`crate::ticks::LX_LUB`])
+                crate::ticks::lcg_count(crate::ticks::LX_LUB, bt);
                 0
             }),
             build_tick,

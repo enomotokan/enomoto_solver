@@ -1,8 +1,11 @@
 """前処理の終わり・根の LP の終わり・根の終わりに暫定解があるかを、enomoto と HiGHS 1.16.1 で測る (HEAD5 の依頼 2026-12-12、README)。
-python run.py [開始の番号 [終わりの番号]] → res.jsonl に足す (途中から再開できる。済んだ (問題, 腕) は飛ばす。ソルバーは同時に 1 つ)。
+python run.py K → shards.json の分担 K (0〜3) を res2_sK.jsonl に足す (2 回目、README 8 節。途中から再開できる。済んだ (問題, 腕) は飛ばす。
+ソルバーは同時に 1 つ。同じ問題の 4 腕は同じ台で続けて解く)。
+1 回目 (res.jsonl、08ccc381d) は `python run.py --v1 [開始 [終わり]]` だった (root_end で打ち切り。README 7 節の欠陥がある)。
 - 問題: analysis/rel240d_20261209/problems.json の all (240 問)。腕: ours_t1・ours_t4・highs_t1・highs_t4 (同じ問題の 4 回を続けて解く)。種 1、120 秒。
 - ours: 診断 `ENOMOTO_MIP_PHASE_INC` (段の時刻、`MIP-PHASE 名 秒 値`) と `ENOMOTO_MIP_TRACE_INC` (暫定解、`MIP-INC 秒 値`) の行を集める。
-  `root_end` の行が出たら打ち切る (根を抜けた後は測らない)。
+  2 回目は `root_heur_end` (根の発見法の後、木の入口) の行が出たら打ち切る (1 回目は `root_end`)。成分分解した問題は段の印の代わりに
+  `compsplit` の印が出るので打ち切らず、120 秒か終わりまで回す。
 - highs: highspy で log_to_console、`mip_max_nodes = 1` (根と 1 ノードで止まる)、mip_rel_gap = 0、threads。ログの解の行 (出どころの文字、
   Expl.、時刻、BestSol) と、終わりの報告の前処理の秒・状態を残す。
 """
@@ -29,9 +32,15 @@ if len(sys.argv) > 1 and sys.argv[1] == "--highs":  # 子の側: HiGHS を 1 回
 
 import run_miplib_benchmark as rb  # noqa: E402
 PROBS = json.loads((WT / "analysis/rel240d_20261209/problems.json").read_text())["all"]
-lo = int(sys.argv[1]) if len(sys.argv) > 1 else 0
-hi = int(sys.argv[2]) if len(sys.argv) > 2 else len(PROBS)
-OUT = D / "res.jsonl"
+if len(sys.argv) > 1 and sys.argv[1] == "--v1":
+    lo = int(sys.argv[2]) if len(sys.argv) > 2 else 0
+    hi = int(sys.argv[3]) if len(sys.argv) > 3 else len(PROBS)
+    OUT, KILL = D / "res.jsonl", "root_end"
+else:
+    K = int(sys.argv[1])
+    PROBS = json.loads((D / "shards.json").read_text())["shards"][K]
+    lo, hi = 0, len(PROBS)
+    OUT, KILL = D / f"res2_s{K}.jsonl", "root_heur_end"
 COMMIT = subprocess.run(["git", "-C", str(WT), "rev-parse", "--short=9", "HEAD"], capture_output=True, text=True).stdout.strip()
 DIRTY = subprocess.run(["git", "-C", str(WT), "diff", "--stat", "HEAD", "--", "src"], capture_output=True, text=True).stdout.strip()
 def _cpu():
@@ -56,7 +65,7 @@ def run_ours(mps, th):
         for l in pr.stderr:
             if l.startswith("MIP-PHASE "):
                 _, n, t, z = l.split(); phases.setdefault(n, [float(t), float(z)])
-                if n == "root_end": ev.set()
+                if n == KILL: ev.set()
             elif l.startswith("MIP-INC "):
                 _, t, z = l.split(); incs.append([float(t), float(z)])
     out = []
@@ -65,7 +74,7 @@ def run_ours(mps, th):
     killed = None
     while pr.poll() is None:
         if ev.wait(0.2):
-            time.sleep(0.2); pr.kill(); killed = "root_end"; break
+            time.sleep(0.2); pr.kill(); killed = KILL; break
         if time.time() - t0 > TL + 60:
             pr.kill(); killed = "wall"; break
     pr.wait(); th_r.join(5); th_o.join(5)

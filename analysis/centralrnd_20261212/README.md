@@ -36,3 +36,40 @@ HEAD5 の依頼: 当方は irish-electricity で、4T が 6.58e6、1T が解な�
 
 - HiGHS は 1T で、59.5 秒に central rounding で 3.81e6 を出す。当方の B は、根の LP が 67 秒かかるぶん遅い。
 - 4T と、解の悪い問題での確かめは続けて行う。
+
+## 4. irish-electricity 4T 600 秒 (B の設定、`logs/irish_B_t4.log.gz`)
+
+- 内点からの丸めが 3 点目で解を出した (根、27 秒の丸め)。
+- 暫定解の推移: 6.580e6 (75 秒) → 4.064e6 (114 秒) → 4.053e6 (309 秒)。
+- 前の既定は 6.580e6 (LCG スレッドの解だけ)、HiGHS は 3.745e6。
+
+## 5. 確かめ (`plan1.sh`、結果は `res.jsonl`)
+
+- irish-electricity 1T (B)、4T (既定)。
+- worse_primal で先端でも悪いままの問題で、既定と B を並べる。
+  - 1T: neos-2746589-doon・rd-rplusc-21・map16715-04・splice1k1・supportcase10・nursesched-medium-hint03。
+  - 4T: neos-848589・map10・supportcase12。
+  - bab2 は前処理が終わらない別の件なので外した。
+
+### 5.1 結果 (600 秒、seed 1)
+
+| 問題 | 並列 | 既定 | B | 内点からの丸め (B) |
+|---|---|---|---|---|
+| irish-electricity | 1T | (3 節: なし) | 4.009e6 (最初の解 123 秒) | 解を出した |
+| irish-electricity | 4T | 5.891e6 (最初 6.580e6、76 秒) | (4 節: 4.053e6) | 既定は門で回らない |
+| neos-2746589-doon | 1T | なし | なし | 解なし |
+| rd-rplusc-21 | 1T | なし | 1.656e5 (66 秒) | 解なし (別の道筋で見つかった) |
+| map16715-04 | 1T | -95 | -95 | -24 を出した (最終は同じ) |
+| splice1k1 | 1T | -154 | -154 | 解なし |
+| supportcase10 | 1T | 10 | 10 | 解なし (既定は門で回らない) |
+| nursesched-medium-hint03 | 1T | 721 | 722 | 解なし |
+| neos-848589 | 4T | 3377.37 (memory_limit) | 3377.37 (memory_limit) | 解なし |
+| map10 | 4T | -487 | -495 | 解なし |
+| supportcase12 | 4T | -7429.03 (memory_limit、600 秒) | -7245.90 (memory_limit、104 秒) | 解なし |
+
+- 内点からの丸めで効いたのは irish-electricity だけ。ほかの 9 問は丸めが解を出さず、違いは道筋が変わったことによる。
+  - rd-rplusc-21 で B だけが解を得たのは、根の後の道筋の違い (ROOTRESTART2 の前に見つかった解) で、丸めの手柄ではない。
+  - nursesched (721 → 722)、map10 (-487 → -495) も同じく道筋の揺れ。
+- supportcase12 4T は両方とも MEMCAP の境 (約 6 GB) で memory_limit。B では 104 秒で境を越え、解が悪い。丸めの所要メモリではなく境の揺れと見るが、1 回だけなので確かではない。
+- 1T の根の時間の負担: B は IPM を内点の解に使い直すぶん、doon・splice1k1 では丸めの所要時間がむしろ短い (1.7 対 2.6 秒、10.6 対 27.6 秒)。
+- まとめ: B は irish-electricity の解を大きく良くし (4T で 5.89e6 → 4.05e6)、ほかでは目立った害は見えない。ただし supportcase12 の memory_limit が早まった件があり、既定にするかは利用者の判断に回す。
