@@ -90,8 +90,9 @@ pub fn lcg_extra() -> bool {
 /// 6 LCG の間に PROP に足された生の数 (呼び手が前後の差で足す)、7 行を締める ([`crate::mip::domain::Domain::tighten_le_row`]) ときに読む項、
 /// 8〜11 LCG の間に LP・LPIT・LU・LUM に足された生の数 (呼び手が前後の差で足す。重みは既存の重みとの差で、負なら LCG の間だけ減らす)、
 /// 12 線形の制約を学ぶ衝突解析 (`ENOMOTO_MIP_LINLEARN`、[`crate::mip::linlearn`]) の索引 (列 × 2 + 記録の長さ × 2) と、引いた理由の行の長さ
-pub const LX_N: usize = 13;
-pub const LX_NAMES: [&str; LX_N] = ["anal", "expl", "add", "rewatch", "scan", "setup", "prop", "tight", "lp", "lpit", "lu", "lum", "lin"];
+/// 13 説明で、列の境界の変更の鎖を遡った歩数 (`latest_before`、試作 `ENOMOTO_MIP_LCGTKX` のときだけ [`total`] に入る ([`lcg_count_tkx`]))
+pub const LX_N: usize = 14;
+pub const LX_NAMES: [&str; LX_N] = ["anal", "expl", "add", "rewatch", "scan", "setup", "prop", "tight", "lp", "lpit", "lu", "lum", "lin", "walk"];
 
 thread_local! {
     static LX: [Cell<u64>; LX_N] = const { [const { Cell::new(0) }; LX_N] };
@@ -105,6 +106,15 @@ thread_local! {
 pub fn lcg_count(k: usize, n: u64) {
     LXA.with(|x| x[k].set(x[k].get().wrapping_add(n)));
     if lcg_extra() {
+        LX.with(|x| x[k].set(x[k].get().wrapping_add(n)));
+    }
+}
+
+/// [`lcg_count`] と同じだが、[`total`] に入れるのは試作 `ENOMOTO_MIP_LCGTKX` のときだけ (既定の道の手間を変えない数の種類用)
+#[inline]
+pub fn lcg_count_tkx(k: usize, n: u64) {
+    LXA.with(|x| x[k].set(x[k].get().wrapping_add(n)));
+    if lcg_extra() && crate::mip::lcg::lcgtkx() {
         LX.with(|x| x[k].set(x[k].get().wrapping_add(n)));
     }
 }
@@ -123,6 +133,16 @@ pub fn work_clock() -> f64 {
 /// [`lcg_count`] の数の今の値 (診断と当てはめ用)
 pub fn lcg_raw() -> [u64; LX_N] {
     LX.with(|x| std::array::from_fn(|k| x[k].get()))
+}
+
+/// [`lcg_count`] の種類 `k` の重み ([`lx_weights`])
+pub fn lx_weight(k: usize) -> f64 {
+    lx_weights()[k]
+}
+
+/// [`lcg_count`] の数のいつも数える方の今の値 (診断と当てはめ用)
+pub fn lcg_raw_all() -> [u64; LX_N] {
+    LXA.with(|x| std::array::from_fn(|k| x[k].get()))
 }
 
 /// [`lcg_count`] の数を、種類 `kinds` について足した今の値 (いつも数える方。[`crate::mip::linlearn`] の門の時計用。重みは掛けない)
@@ -146,7 +166,16 @@ fn lx_weights() -> &'static [f64; LX_N] {
     W.get_or_init(|| {
         // tight (7) と lin (12) は、LINLEARN が既定に入った後 (`fitlin.py`、`lcgtk_w6.jsonl`: LCG の 1 回 455 回、25 問) に当てはめ直した値
         // (4 版目の tight は 2.087。LinPool の行を締め直す仕事が増え、wachplan で手間の秒 / 壁時計の秒が 0.47 に下がっていた)
-        let mut w = [0.0, 0.0, 1018.0, 121.0, 1.826, 7.545, 10.1, 4.988, -3.48, 2927.0, -1.994, -1.44, 9.252];
+        // walk (13) は `LCGTKX` のときだけ数えるので、既定の道の手間は変えない (重みは analysis/worse_primal_20261211 の 7 節で当てはめる)
+        let mut w = [0.0, 0.0, 1018.0, 121.0, 1.826, 7.545, 10.1, 4.988, -3.48, 2927.0, -1.994, -1.44, 9.252, 0.0];
+        // 試作 `ENOMOTO_MIP_LCGTKX=1`: anal・expl・walk の重みを、LCG の 1 回ごとの壁時計の秒に当てはめた値にする (ほかの重みは今のまま固定。
+        // analysis/worse_primal_20261211 の 7 節、`collect2.py` x2 (67 問、1741 回) と `fitx.py`)。「手間の秒 / 壁時計の秒」は
+        // 57 問で中央値 0.71 → 1.07、幾何平均 0.73 → 0.96 (qap10 0.22 → 1.2)
+        if crate::mip::lcg::lcgtkx() {
+            w[0] = 2.843;
+            w[1] = 0.809;
+            w[13] = 13.364;
+        }
         for (k, n) in LX_NAMES.iter().enumerate() {
             if let Ok(v) = std::env::var(format!("ENOMOTO_T_TICKS_W_LX_{}", n.to_uppercase())) {
                 if let Ok(x) = v.parse::<f64>() {

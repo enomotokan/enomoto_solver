@@ -13307,3 +13307,12 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
 - 文字 `l` (学んだ線形の行 (LINLEARN) と LCGSHARE p の受け取った行) は試作のまま (既定は切)。
 - 確かめ (1b70114fff + この変更、analysis/savsched_oom_20261211 8 節): check_default 6 問とも一致 (基準の取り直しなし)、fuzz の一式 1T・4T (symrestart を含む) は
   smallcoef 以外 bad 0 (smallcoef は 1T 133・4T 136 で前と同じ水準)、P58 × 1T × 種 1 の 2 回で解けた 46 問は全部同じ、cargo test 521 通過。
+
+## 2026-12-12: 単体法の最適の判定に目的の改善の上限の確かめを足す (`ENOMOTO_T_DUAL_RANGE_CHECK`、既定 0 = 前の形、`=1` で入。HEAD5 の依頼・利用者の判断「A2 で進める」)
+
+- fuzz_smallcoef の型 A (尺度付けの後の被約費用が小さく見えて、元の尺度で向きの誤った列を動かさない: 種 128・193・1404) の直し。
+  仕上げの段で、|d'_j| (ub'_j − lb'_j) が `TOL` を越える向きの誤った非基底の列を反対の境界へ反転して続ける。
+- 入にすると 128・193・1404 と 2 列の再現が直る (smallcoef の BAD 1T 133 → 130、4T 137 → 134)。fuzz の一式は smallcoef 以外 bad 0、
+  check_default は入・切とも一致、P58 1T の決定性あり。
+- P58 (種 1・2、60 秒) の時間比 A2/前の形: 1T 1.0006 (解けた 92 → 91)、4T 1.0592 (96 → 96)。4T が目に見えて遅いので既定は切。
+  詳しくは analysis/smallcoef_20261211/README.md の 6 節。
