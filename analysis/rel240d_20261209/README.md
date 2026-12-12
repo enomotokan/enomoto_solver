@@ -186,7 +186,7 @@ timeout 6900 python analysis/rel240d_20261209/run.py K         # → analysis/re
 | 9 | GMaZ | 12-11 | HEAD5 が直接割り当て |
 | 10 | Hmfg | 12-11 | HEAD5 が直接割り当て |
 | 11 | Gsd6 | 12-11 | HEAD5 が直接割り当て |
-| 12 | J2UA (session_01HrNYnJ2UAoWWS6XbXY5bS1) | 12-12 00:41 | FVQq が起動しなかったので J2UA が引き取り (HEAD5 00:39)。K12 の後は K1・K14・K15 の takeover を J2UA が決めて手伝う |
+| 12 | J2UA (session_01HrNYnJ2UAoWWS6XbXY5bS1) | 12-12 00:41 → 08:45、先頭 45 回 (crash 0)、残り 27 回は Gsd6 (takeover "12": 90) | FVQq が起動しなかったので J2UA が引き取り (HEAD5 00:39)。K12 の後は K1・K14・K15 の takeover を J2UA が決めて手伝う |
 | 13 | Fd1i (session_01HrNYnFd1iwz3Vd6h7No3wd) | 12-11 11:09 | HEAD5 が直接割り当て |
 | 14 | GtSC (session_01HrNYnGtSCLaRN1PSyoJVvc) | 12-11 23 時台 | JsG4 の代わり (HEAD5 が付け替え 23:13) |
 | 15 | Ek66 (session_01HrNYnEk66ta3cu34iabmjX) | 12-11 23 時台 | 確定 (HEAD5 23:19)。Ek66 は先に K1 を少し回して止めた (その行は push しない) |
