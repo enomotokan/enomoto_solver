@@ -1,5 +1,7 @@
 # BLOCKLNS: 違反を許した状態から回す、行の塊に沿った fix-and-optimize / LNS (2026-12-11)
 
+**閉じた (2026-12-11、利用者の判断)。段 A で効かず、FJ・LM の時間を取る害あり。** コードは残してある (片付けの回でまとめて消す、docs/backlog.md)。
+
 依頼 (HEAD5 から、利用者の承認済み): 時間割の国際競技会 ITC 2019 で優勝した fix-and-optimize を、名前のない MPS から行の型だけで塊を作る形に
 一般化し、解なしの時間割・勤務表型を狙う。印は `ENOMOTO_MIP_BLOCKLNS` (既定は切)。根拠は reports/分野特有の解法の汎用化.md の 1 位と
 research_notes/分野特有の解法の汎用化/scheduling.md。既定にするかは利用者が決める。
