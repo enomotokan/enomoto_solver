@@ -166,3 +166,12 @@ satellites2-40 の葉の LP は、反復が数回で、1 回ごとの分解し�
 
 - 全体ではほぼ中立 (1T はやや良く、4T はやや悪い)。どちらの向きにも動く問題がある。mc11 は 1T・4T とも lcgf で遅い。
 - satellites2-40 の型 (葉の LP がすべて実行不能) では、lcgf なら証明の行から解析するので同じ型の葉を繰り返さないはずだが、この組では確かめていない。
+
+## 6. LCGF の既定化 (332cce5f4、2026-12-12、HEAD5 の依頼・利用者の承認。`ENOMOTO_MIP_LCGF=0`・`off` で前の形)
+
+- cargo test 530 通過。
+- check_default: mik-250-20-75-4 のノード数が 19437 → 20449 に変わった (目的値は同じ、2 回解いて同じ)。`ENOMOTO_MIP_LCGF=0` を引数で渡すと
+  前の基準と 6 問とも一致するので、`ref_default.json` を取り直した (理由は check_default.py の冒頭に記録)。
+- fuzz の一式 1T・4T (11 種): どれも bad 0 (tiny の REFBAD 1 は既知の HiGHS の誤り)。
+- P58 1T 種 1・60 秒の 2 回 ([det_lcgf.py](det_lcgf.py)、[res_det_lcgf.jsonl](res_det_lcgf.jsonl)): 一致 45 問、食い違い 13 問はどれも 2 回とも時間切れで止まる回。
+- 時間比は 5 節 (1T 0.992、4T 1.031)。
