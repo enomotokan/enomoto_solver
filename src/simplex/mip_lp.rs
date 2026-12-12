@@ -278,17 +278,18 @@ pub(crate) fn safebd_end() -> Option<(usize, f64)> {
     SAFEBD_SINK.with(|c| c.borrow_mut().take()).and_then(|s| *s.lock().unwrap_or_else(|e| e.into_inner()))
 }
 
-/// このスレッドの置き場 (別スレッドに渡す用)
-fn safebd_sink() -> Option<SafebdSink> {
-    SAFEBD_SINK.with(|c| c.borrow().clone())
+/// このスレッドの根の LP の文脈 (下界の置き場と、試作 `ENOMOTO_MIP_ROOTLP_PERTURB` の摂動の係数)。別スレッドに渡す用
+fn safebd_sink() -> (Option<SafebdSink>, f64) {
+    (SAFEBD_SINK.with(|c| c.borrow().clone()), crate::simplex::root_perturb_mult())
 }
 
-/// 別スレッドで写しを解く間、そのスレッドに置き場を置き、抜けるときに前の値へ戻す
-struct SafebdScope(Option<SafebdSink>);
+/// 別スレッドで写しを解く間、そのスレッドに根の LP の文脈 ([`safebd_sink`]) を置き、抜けるときに前の値へ戻す
+struct SafebdScope(Option<SafebdSink>, f64);
 
 impl SafebdScope {
-    fn enter(s: Option<SafebdSink>) -> Self {
-        SafebdScope(SAFEBD_SINK.with(|c| c.replace(s)))
+    fn enter(s: (Option<SafebdSink>, f64)) -> Self {
+        let prev_m = crate::simplex::set_root_perturb_mult(s.1);
+        SafebdScope(SAFEBD_SINK.with(|c| c.replace(s.0)), prev_m)
     }
 }
 
@@ -296,6 +297,7 @@ impl Drop for SafebdScope {
     fn drop(&mut self) {
         let prev = self.0.take();
         SAFEBD_SINK.with(|c| *c.borrow_mut() = prev);
+        crate::simplex::set_root_perturb_mult(self.1);
     }
 }
 
@@ -4135,7 +4137,7 @@ impl TwoStageLp {
         // analysis/lp_hang_20261021.md)
         let resume_on = env_str!("ENOMOTO_MIP_LP_RESUME").is_some() || FORCE_RESUME_ONCE.with(|c| c.replace(false));
         sid::request_stop_state(resume_on);
-        let safebd = safebd_sink();
+        let safebd = safebd_sink().0;
         sid::request_stop_duals(safebd.is_some());
         sid::set_ext_progress(PROGRESS_STOP_ONCE.with(|c| c.take()).map(|(from, window, frac, start)| sid::ExtProgress { from, window, frac, start: start - const_obj }));
         sid::set_fast_reopt(env_str!("ENOMOTO_MIP_NO_FAST_REOPT").is_none());
