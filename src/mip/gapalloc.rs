@@ -311,3 +311,60 @@ impl ShareAlloc {
         (0..self.st.len()).map(|i| format!("{} {}/{} gain {:.4e} ticks {:.3e}", names[i], self.n[i][1], self.n[i][0], self.tgain[i], self.tticks[i])).collect::<Vec<_>>().join(", ")
     }
 }
+
+// ---- 配分の口 (14 節の段 3、FK7C・Fd1i との取り決め。2026-12-12。まだ配分からは呼ばない) ----
+//
+// 近傍の決め方 ([`Neigh`]: RINS・RENS・ALNS の固定・RUINLM の壊し方) と、近傍の解き方 ([`Solve`]: proprepair の伝播 → FJ・Local-MIP、
+// LCG → 部分 MIP、LCG → Local-MIP (RUINLM の直し) など) を分ける。配分 (この口の持ち主、EwwjY) が、近傍の決め方と解き方の組を腕として選び、
+// LCG の探索役を 1 つ持って腕どうしで持ち回る (解き方には、仮定つきの LCG を回す口 `lcg` だけを渡す。tainted の扱いは口の側で
+// [`super::lcgprimal::untaint`] を当ててから返す)。
+
+/// 1 回の入力
+#[allow(dead_code)]
+pub(crate) struct Ctx<'a> {
+    pub p: &'a super::problem::MipProblem,
+    /// 今の大域の境界
+    pub lo: &'a [f64],
+    pub up: &'a [f64],
+    /// 暫定解 (目的値は定数項込み、この問題の列の値)。なければ `None`
+    pub inc: Option<(f64, &'a [f64])>,
+    /// 近傍: 固定・締める (列, 下限, 上限)。[`Neigh::pick`] の結果
+    pub fix: &'a [(usize, f64, f64)],
+    /// 打ち切り値 (定数項込み。暫定解がなければ +∞)
+    pub u: f64,
+    /// 手間の予算 (1e9 = 1 秒、`crate::ticks::total` の単位)
+    pub work: f64,
+    pub seed: u64,
+    pub stop: Option<&'a std::sync::atomic::AtomicBool>,
+}
+
+/// 1 回の結果
+#[allow(dead_code)]
+#[derive(Default)]
+pub(crate) struct Res {
+    /// 見つけた解 (この問題の列の値)。暫定解にするかは配分の側が決める (つなぎの腕の種にも使う)
+    pub sol: Option<Vec<f64>>,
+    /// 近傍に打ち切り値より良い解はないと示した (探索役が tainted なら立てない)
+    pub no_better: bool,
+    /// 出どころ「heur」の節 (定数項を除いた打ち切り値の印つき。`conflict_pool::HeurClauses` で木へ)
+    pub clauses: Option<super::conflict_pool::HeurClauses>,
+    /// 使った手間
+    pub ticks: f64,
+}
+
+/// 近傍の解き方 (FK7C の SUBLCG の軽い腕・重い腕・つなぎの腕、Fd1i の proprepair、RUINLM の直し方)
+#[allow(dead_code)]
+pub(crate) trait Solve {
+    fn name(&self) -> &'static str;
+    /// `lcg` は (仮定, 手間の予算, 伝播だけか) を受けて、配分が持つ探索役で仮定つきの LCG を回す口
+    /// (`lcgprimal::UnderRes` を返す。untaint 済み)
+    fn solve(&mut self, ctx: &Ctx, lcg: &mut dyn FnMut(&[super::conflict_pool::Lit], f64, bool) -> super::lcgprimal::UnderRes) -> Res;
+}
+
+/// 近傍の決め方 (RINS・RENS・ALNS の固定、RUINLM の壊し方)
+#[allow(dead_code)]
+pub(crate) trait Neigh {
+    fn name(&self) -> &'static str;
+    /// 固定・締める (列, 下限, 上限) の並び。`lp` は今の LP 解 (あれば)
+    fn pick(&mut self, ctx: &Ctx, lp: Option<&[f64]>) -> Vec<(usize, f64, f64)>;
+}
