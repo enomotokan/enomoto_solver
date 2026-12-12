@@ -1943,7 +1943,7 @@ impl Domain {
                 k = prev[k];
                 steps += 1;
             }
-            // 試作 `ENOMOTO_MIP_LCGTKX`: 鎖を遡った歩数 (数の種類 13 walk)
+            // `ENOMOTO_MIP_LCGTKX` (既定は入): 鎖を遡った歩数 (数の種類 13 walk)
             crate::ticks::lcg_count_tkx(13, steps);
             if k == NONE { None } else { Some(k) }
         };

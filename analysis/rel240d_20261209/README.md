@@ -194,3 +194,15 @@ timeout 6900 python analysis/rel240d_20261209/run.py K         # → analysis/re
 K4〜12 の台の報告は HEAD5 に届き、HEAD5 がまとめて J2UA へ転送する。12-11 23:12 からは、台への割り当ては HEAD5 だけが送る (行き違いを避けるため)。GtSC は K14 に回った (23:13)。
 
 上限の超過 (killed) の扱い: 大きい問題では、highs・v021 の腕が 600 秒で止まらずに 900 秒の壁時計の上限で killed になることがある (分担 0 の neos-5114902-kasavu で 4 腕とも)。集計ではこれを crash ではなく時間切れとして数える (HEAD5 の判断)。
+
+機械の入れ替わり (12-12 02:00 頃、台の再起動): FpGQ (K2) は 2.10GHz から 2.30GHz に、Ek66 (K15) も再起動した。集計では cpu 欄を見て、1 つの (問題, 種) の中で機械が混ざった組には取り直しの行を使い、取り直しがなければ比べから外す (HEAD5 の判断)。
+- K2 で再起動をまたいだのは bnatt500 だけ (v021_t1・highs_t1・scip_t1 が 2.10GHz、残り 6 腕が 2.30GHz)。FpGQ が 9 腕を 2.30GHz で取り直す (res_retake_bnatt2.jsonl、印 bnatt2)。集計では bnatt500 にこの行を使う。
+- J2UA (K12) も再起動したが、cpu 欄は前と同じ (Xeon 2.10GHz / 16 GB・4 コア)。失ったのは neos-4647030-tutaki の highs_t4 の 1 回で、続きから回した。
+- K15 (Ek66) は再起動で 2.30GHz から 2.10GHz に変わった。またいだ gfd-schedulen180f7d50m30k18 の 9 腕を取り直す (res_retake_gfd15.jsonl、印 gfd15)。集計ではこの問題にこの行を使う。roi5alpha10n8 の 9 腕は 2.30GHz でそろっているのでそのまま。
+
+手伝い (takeover、12-12 02:30、J2UA が決めた。HEAD5 の依頼): takeover.json = {"1": 63, "12": 63, "14": 63, "15": 63}。
+- K12 の終わりの 63 回 (traininstance6 から終わりまでの 7 問) を Gsd6 (K11 を終えた台) が `run.py 12 --tail` で回す (res_s12_tail.jsonl、12-12 02:49 HEAD5 が割り当て)。持ち主 J2UA は 02:50 に作業木へ takeover.json を写した (12 行目まで進んだところ。次の回から読む)。
+- K15 の終わりの 63 回 (rail507 から終わりまでの 7 問) を Fd1i (K13 を終えた台) が `run.py 15 --tail` で回す (res_s15_tail.jsonl、12-12 02:45 HEAD5 が割り当て)。持ち主は Ek66。
+- K14 の終わりの 63 回 (supportcase26 から終わりまでの 7 問) を HeYZ (K6 を終えた台) が `run.py 14 --tail` で回す (res_s14_tail.jsonl)。
+- K1 の終わりの 63 回 (rococoC10-001000 から終わりまでの 7 問) を Hmfg (K10 を終えた台) が `run.py 1 --tail` で回す (res_s1_tail.jsonl、12-12 02:31 HEAD5 が割り当て。JMEY は HEAD5 の別の計測に回った)。
+- 持ち主 (K1 HsTC・K14 GtSC・K15 Ek66) は次の回の前に takeover.json を作業木へ写す (計測の合間に、ファイル 1 つだけ。merge はしない)。写す前に持ち主が渡した範囲を回してしまった行は重なるだけで、集計では後の行を使う。
