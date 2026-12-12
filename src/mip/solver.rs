@@ -12721,6 +12721,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 let (lo, up) = (self.dom.global_lo.clone(), self.dom.global_up.clone());
                 let mut cores: Vec<Vec<super::conflict_pool::Lit>> = Vec::new();
                 let lab = INCSRC_TAG.with(|t| t.replace("RUINLM"));
+                // 壁時計の安全網: 求解の期限と、この呼び出しの網 (`tk` なら 10 倍、そうでなければ秒) の早い方
+                let we = t0 + Duration::from_secs_f64(if tk { net(secs) } else { secs }.clamp(0.0, 1e9));
+                ru.wall_end = Some(self.deadline.map_or(we, |d| d.min(we)));
                 let (res, g) = ru.step(p, &lo, &up, &x, zx, left * 1e9, None, &mut |assum: &[super::conflict_pool::Lit], bt: f64, only: bool| {
                     // `only` (印 `g`、[`super::proprepair::propagate`]): 仮定を全部置いて伝播したところで止め、締めた境界を返す
                     eng.set_assume_only(only);
@@ -27872,7 +27875,18 @@ impl<'a, L: MipLp> Solver<'a, L> {
             return 0.0;
         }
         let w: f64 = self.queue.iter().filter(|n| n.lower_bound >= lim1 && n.lower_bound < lim0).map(|n| crate::mip::half_pow(n.depth.min(2000) as i32)).sum();
-        w + first
+        // `GAPALLOC` の `u`: 刈れない残りの重みにも、改善が縮めた差の割合 (前の打ち切り値と大域の下界の差のうち、縮めた分) を掛けて足す。
+        // 下界が遠い問題では改善で刈れるノードがなく成果が 0 になり、腕の効きが見えなかった (gapb2 の trento1・brazil3: ALNS・LCG の改善が
+        // 12・42 回出ても成果 0)。残りのノードの下界が差の中に一様に散らばっていれば、刈れる重みの見込みがこの割合になる
+        let wu = if super::gapalloc::has('u') && lim0.is_finite() {
+            let l = self.global_lower_bound();
+            let frac = if lim0 > l { ((lim0 - lim1) / (lim0 - l)).clamp(0.0, 1.0) } else { 0.0 };
+            let rest: f64 = self.queue.iter().filter(|n| n.lower_bound < lim1).map(|n| crate::mip::half_pow(n.depth.min(2000) as i32)).sum();
+            rest * frac
+        } else {
+            0.0
+        };
+        w + wu + first
     }
 
     /// 試作 `ENOMOTO_MIP_GAPALLOC` の段 1 を使うか (1 スレッドの外側の木、LCG の専用スレッドなし)
@@ -27944,6 +27958,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let eff = if rk + rt > 0.0 { rk / (rk + rt) } else { 0.5 };
             (self.gab_last[k] * 2.0 * eff).max(node_tk)
         };
+        // 診断 `ENOMOTO_MIP_GAPALLOC_DIAG`: 選んだ腕・切れの手間・壁時計
+        if self.params.verbose && env_str!("ENOMOTO_MIP_GAPALLOC_DIAG").is_some() {
+            eprintln!("MIP: GAPALLOC b diag: arm {k} slice {slice:.3e} ({:.2}s)", self.start.elapsed().as_secs_f64());
+        }
         match k {
             1 | 2 | 4 => {
                 self.gab = Some(g);

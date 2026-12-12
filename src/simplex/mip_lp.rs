@@ -938,16 +938,17 @@ fn race_recv(rx: &std::sync::mpsc::Receiver<Option<RootWon>>, deadline: Option<s
     }
 }
 
-/// 試作 `ENOMOTO_MIP_ROOTLP_SCALE_IMPROVE` の値 ([`TwoStageLp::scale_once_applies`]): 0 使わない、1 行の数の条件は残す、2 改善の係数だけで決める、
-/// 3 (`r`) 条件なしで一律に修正 Ruiz の尺度をかける
+/// `ENOMOTO_MIP_ROOTLP_SCALE_IMPROVE` の値 ([`TwoStageLp::scale_once_applies`]、冷えた始動の尺度の判断 [`TwoStageLp::cold_scale_wanted`] も同じ):
+/// 0 (`0`・`off`) 使わない (係数の幅 1e4 の閾値、前の形)、1 (既定、2026-12-12 から。analysis/rootlp_iter_20261211 の 16 節) 行の数の条件は残し、
+/// 係数の幅の代わりに HiGHS と同じ均衡の改善の係数 (>= 1) で決める、2 改善の係数だけで決める、3 (`r`) 条件なしで一律に修正 Ruiz の尺度をかける
 fn scale_improve_mode() -> u8 {
     match env_str!("ENOMOTO_MIP_ROOTLP_SCALE_IMPROVE") {
         Some("2") => 2,
         Some("r") => 3,
         Some("ri") => 4,
         Some("r1") => 5,
-        Some(v) if v != "0" => 1,
-        _ => 0,
+        Some("0") | Some("off") => 0,
+        _ => 1,
     }
 }
 
@@ -2401,7 +2402,7 @@ impl TwoStageLp {
             || (scale_cold_on()
                 && !matches!(&self.basis, Some(b) if b.len() == self.rows.len())
                 && self.rows.len() >= tunable!("ENOMOTO_T_SIMPLEX_SCALE_MIN_M", 10000usize, usize)
-                && coef_range(&self.rows) >= tunable!("ENOMOTO_T_SIMPLEX_SCALE_MIN_RANGE", 1e4, f64))
+                && self.cold_scale_wanted())
         {
             self.solve_scaled(lim)
         } else {
@@ -2792,6 +2793,16 @@ impl TwoStageLp {
         self.scale_once = true;
     }
 
+    /// 冷えた始動の尺度付け (`ENOMOTO_SIMPLEX_SCALE`) をかけるか (行の数の条件の後): [`scale_improve_mode`] が 0 なら係数の幅
+    /// (`ENOMOTO_T_SIMPLEX_SCALE_MIN_RANGE`、既定 1e4) で、それ以外 (既定) は HiGHS と同じく均衡の改善の係数 >= 1 で決める
+    fn cold_scale_wanted(&self) -> bool {
+        if scale_improve_mode() == 0 {
+            return coef_range(&self.rows) >= tunable!("ENOMOTO_T_SIMPLEX_SCALE_MIN_RANGE", 1e4, f64);
+        }
+        let (rs, cs) = scale_factors(self.n, &self.rows);
+        scale_improvement(self.n, &self.rows, &rs, &cs) >= 1.0
+    }
+
     fn scale_once_applies(&self) -> bool {
         // 診断 `ENOMOTO_MIP_ROOTLP_SCALE_COUNT` (analysis/nslp_20261201 の 13 節、P で当たる問題を数える): 最初の判断で行の数・係数の幅・
         // 改善の係数を 1 行出してプロセスを終える
@@ -2827,7 +2838,7 @@ impl TwoStageLp {
         if mode != 2 && self.rows.len() < tunable!("ENOMOTO_T_MIP_ROOTLP_SCALE_MIN_M", 10000usize, usize) {
             return false;
         }
-        // 試作 `ENOMOTO_MIP_ROOTLP_SCALE_IMPROVE=1` (既定では使わない、analysis/nslp_20261201 の 13 節): 係数の幅の閾値の代わりに、
+        // `ENOMOTO_MIP_ROOTLP_SCALE_IMPROVE` (既定 1、2026-12-12 から。analysis/nslp_20261201 の 13 節・rootlp_iter_20261211 の 16 節): 係数の幅の閾値の代わりに、
         // 尺度 ([`scale_factors`]) をかけると均衡が改善するか ([`scale_improvement`] >= 1、HiGHS の `equilibrationScaleMatrix` と同じ判断) で決める
         if mode != 0 {
             let (rs, cs) = scale_factors(self.n, &self.rows);
