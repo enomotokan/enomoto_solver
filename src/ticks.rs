@@ -90,9 +90,17 @@ pub fn lcg_extra() -> bool {
 /// 6 LCG の間に PROP に足された生の数 (呼び手が前後の差で足す)、7 行を締める ([`crate::mip::domain::Domain::tighten_le_row`]) ときに読む項、
 /// 8〜11 LCG の間に LP・LPIT・LU・LUM に足された生の数 (呼び手が前後の差で足す。重みは既存の重みとの差で、負なら LCG の間だけ減らす)、
 /// 12 線形の制約を学ぶ衝突解析 (`ENOMOTO_MIP_LINLEARN`、[`crate::mip::linlearn`]) の索引 (列 × 2 + 記録の長さ × 2) と、引いた理由の行の長さ
-/// 13 説明で、列の境界の変更の鎖を遡った歩数 (`latest_before`、`ENOMOTO_MIP_LCGTKX` (既定は入) のときだけ [`total`] に入る ([`lcg_count_tkx`]))
-pub const LX_N: usize = 14;
-pub const LX_NAMES: [&str; LX_N] = ["anal", "expl", "add", "rewatch", "scan", "setup", "prop", "tight", "lp", "lpit", "lu", "lum", "lin", "walk"];
+/// 13 説明で、列の境界の変更の鎖を遡った歩数 (`latest_before`、`ENOMOTO_MIP_LCGTKX` (既定は入) のときだけ [`total`] に入る ([`lcg_count_tkx`]))、
+/// 14 LCG の間の基底の分解の組み立ての手間 (LU に足すのと同じ数。[`LX_LUB`]。葉の LP の 1 回ごとの分解し直し)
+pub const LX_N: usize = 15;
+pub const LX_NAMES: [&str; LX_N] = ["anal", "expl", "add", "rewatch", "scan", "setup", "prop", "tight", "lp", "lpit", "lu", "lum", "lin", "walk", "lub"];
+/// `ENOMOTO_MIP_LCGLUB` (既定は入、`0`・`off` で前の形): LCG の間の基底の分解の組み立てを木と同じ重みで数える ([`lx_weights`] の 14)
+pub fn lcglub() -> bool {
+    env_def!("ENOMOTO_MIP_LCGLUB", "1").is_some()
+}
+
+/// [`lcg_count`] の種類: LCG の間の基底の分解の組み立て ([`crate::simplex::lu`] が LU に足す組み立ての手間と同じ数)
+pub const LX_LUB: usize = 14;
 
 thread_local! {
     static LX: [Cell<u64>; LX_N] = const { [const { Cell::new(0) }; LX_N] };
@@ -167,7 +175,7 @@ fn lx_weights() -> &'static [f64; LX_N] {
         // tight (7) と lin (12) は、LINLEARN が既定に入った後 (`fitlin.py`、`lcgtk_w6.jsonl`: LCG の 1 回 455 回、25 問) に当てはめ直した値
         // (4 版目の tight は 2.087。LinPool の行を締め直す仕事が増え、wachplan で手間の秒 / 壁時計の秒が 0.47 に下がっていた)
         // walk (13) は `LCGTKX` のときだけ数える (`LCGTKX=0` で前の道の手間に戻る) (重みは analysis/worse_primal_20261211 の 7 節で当てはめる)
-        let mut w = [0.0, 0.0, 1018.0, 121.0, 1.826, 7.545, 10.1, 4.988, -3.48, 2927.0, -1.994, -1.44, 9.252, 0.0];
+        let mut w = [0.0, 0.0, 1018.0, 121.0, 1.826, 7.545, 10.1, 4.988, -3.48, 2927.0, -1.994, -1.44, 9.252, 0.0, 0.0];
         // `ENOMOTO_MIP_LCGTKX` (既定は入): anal・expl・walk の重みを、LCG の 1 回ごとの壁時計の秒に当てはめた値にする (ほかの重みは今のまま固定。
         // analysis/worse_primal_20261211 の 7 節、`collect2.py` x2 (67 問、1741 回) と `fitx.py`)。「手間の秒 / 壁時計の秒」は
         // 57 問で中央値 0.71 → 1.07、幾何平均 0.73 → 0.96 (qap10 0.22 → 1.2)
@@ -175,6 +183,13 @@ fn lx_weights() -> &'static [f64; LX_N] {
             w[0] = 2.843;
             w[1] = 0.809;
             w[13] = 13.364;
+        }
+        // `ENOMOTO_MIP_LCGLUB` (既定は入、`0`・`off` で前の形): LCG の間の基底の分解の組み立て ([`LX_LUB`]) を、木と同じ重み (LU の 2.11) で数える
+        // (LCG の間の LU の重みは 0.116 に下げてあり、葉の LP の 1 回ごとの分解し直しが数えられていなかった。satellites2-40 1T の LCGBANK の LCG は
+        // 手間 / 壁時計が 0.10 (既定)・0.21 (FMELIM)。LU の生の数のうち組み立てが 73〜92% で、ここを数えると 0.53・0.79。下げた理由の net12 は
+        // 組み立てが 13% で 0.22 → 0.29。analysis/sat40lcg_20261212 の 3 節)
+        if lcglub() {
+            w[14] = 1.994;
         }
         for (k, n) in LX_NAMES.iter().enumerate() {
             if let Ok(v) = std::env::var(format!("ENOMOTO_T_TICKS_W_LX_{}", n.to_uppercase())) {

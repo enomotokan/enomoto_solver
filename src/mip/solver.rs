@@ -1678,6 +1678,9 @@ pub(super) struct Solver<'a, L: MipLp> {
     pub(super) submip_lpface_fb: Option<(usize, f64)>,
     /// 最初の根の LP の反復数 (丸め系のヒューリスティクスの連続部分の LP の反復上限に使う)
     pub(super) root_lp_iters: u64,
+    /// 試作 `ENOMOTO_MIP_CENTRALRND` の `l` ([`super::heur_ipm::centralrnd`]): 0 でなければ、丸めの連続部分の LP の反復上限をこれ以上にする
+    /// (内点からの丸めの間だけ立てる)
+    pub(super) rr_lp_iter_min: u64,
     /// 試作 `ENOMOTO_MIP_ROOTSB` の `f` で木の予算に数えなかった強分岐の反復
     pub(super) rootsb_iters: u64,
     /// 試作 `ENOMOTO_MIP_RELPS` の数え (analysis/relps_20261127): [強分枝をした選び, そのうち強分枝していない信頼できない列を選んだ数,
@@ -1922,7 +1925,7 @@ pub(super) struct Solver<'a, L: MipLp> {
     /// 試作 `ENOMOTO_MIP_LCGPRIMAL` の `b`・`c` (腕 2・3) の状態 (1 スレッドの取り分の LCG の回をまたいで持つ)
     lcgp_ar: Option<Box<super::lcgprimal::Ar>>,
     /// 真の間、[`Self::lcg_engine_run_under`] が木に入れる節に LCG でなく出どころ「heur」の印を付ける (LCGPRIMAL の腕 2・3 の 1 スレッドの回)
-    lcg_heur_mark: bool,
+    pub(super) lcg_heur_mark: bool,
     /// `b`・`c`: 暫定解がない間の取り分の回を、今の探索と回のどちらに使うか ([`super::lcgprimal::Pick`])
     lcgp_pick: super::lcgprimal::Pick,
     /// 試作 `ENOMOTO_MIP_LCGPRIMAL` の `r` (腕 4、RUINLM) の状態と、暫定解がある間の取り分の回を今の探索と腕 4 のどちらに使うか
@@ -1941,6 +1944,11 @@ pub(super) struct Solver<'a, L: MipLp> {
     /// `GAPALLOC` の `b` (14 節の (b)): 木・LCG・RUINLM・大近傍探索・改善の役の LCG の時分けを、木の残りの重みの減り ÷ 手間で決める。
     /// (配分, 今の切れ (腕, 始めの手間, 始めの開いたノードの重み, 始めの打ち切り値, 始めに暫定解があったか), 大近傍探索を選んだ, 木の切れの初めの長さ)
     gab: Option<Box<(super::gapalloc::ShareAlloc, Option<(usize, f64, f64, f64, bool)>, bool, f64)>>,
+    /// `GAPALLOC` の `b`: 腕ごとの直前の 1 回の手間と、前に [`Self::gap_tick_b`] を呼んだ時の手間 (木の 1 ノードの手間)
+    gab_last: [f64; 5],
+    gab_prev_tk: Option<f64>,
+    /// `GAPALLOC` の `b`: 大近傍探索の腕を選んだ時の 1 回の長さ (手間)
+    gab_lns_budget: f64,
     /// 前回の LCG の腕の 1 回の終わりの、LCG の節が木で効いた回数 ([`Solver::lcg_tree_uses`]) と、その 1 回が外れで当たりに直せるか
     hy_lcg_use: u64,
     hy_lcg_flip: bool,
@@ -8951,6 +8959,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         submip_same_obj: false,
         submip_lpface_fb: None,
         root_lp_iters: 0,
+        rr_lp_iter_min: 0,
         rootsb_iters: 0,
         relps_stats: [0; 4],
         rootsb_used: 0,
@@ -9077,6 +9086,9 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         ga_lcg: None,
         ga_lns: None,
         gab: None,
+        gab_last: [0.0; 5],
+        gab_prev_tk: None,
+        gab_lns_budget: 0.0,
         hy_lcg_use: 0,
         hy_lcg_flip: false,
         hy_gsig0: (0, 0, 0.0),
@@ -22645,7 +22657,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     // 試作 `ENOMOTO_MIP_GAPALLOC` の段 1: 大近傍探索は配分が選んだときだけ 1 回 (1 回の上限は木の切れと同じ手間)
                     let ga_on = self.ga_active();
                     let ga_lns = ga_on && (self.ga.as_ref().is_some_and(|g| g.lns_grant) || self.gab.as_ref().is_some_and(|g| g.2));
-                    let ga_slice = if let Some(g) = self.gab.as_ref() { self.gab_slice(g) } else { self.ga.as_ref().map_or(0.0, |g| g.slice()) };
+                    let ga_slice = if self.gab.is_some() { self.gab_lns_budget } else { self.ga.as_ref().map_or(0.0, |g| g.slice()) };
                     let lns_avail_tk = if ga_lns { 0.5 * ga_slice } else { lns_avail_tk };
                     let lns_avail = if ga_lns { 0.5 * ga_slice * 1e-9 } else { lns_avail };
                     if heur_ok && node.depth > 0 && self.incumbent.is_some() && if ga_on { ga_lns } else { (plunge_depth == 0 || robust_stall('l')) && self.nodes >= self.last_rins + lns_freq && lns_ok } {
@@ -27218,6 +27230,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // `ENOMOTO_MIP_DET1T` の `k` (既定): 木の区切り ([`Self::lcg_bank_tick`]) と同じく、時計と LCG の 1 回の長さを手間で数える
         // (壁時計だと 1 スレッドでも LCG を回す回数が走りごとに変わった: ran14x18-disj-8 の再スタートの後の根で 2 回 / 1 回。FinV の知らせ)
         let (det_k, ticks0, nnz_setup) = (det1t('k'), self.ticks0, (p.n + p.nnz) as u64);
+        let submip = self.params.submip;
         let clk = move || if det_k { (crate::ticks::total() - ticks0) * 1e-9 } else { start.elapsed().as_secs_f64() };
         let hook = Box::new(move || {
             let mut g = st2.borrow_mut();
@@ -27287,7 +27300,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
             if left <= 0.0 || left < b.last_used {
                 return;
             }
-            let secs_left = deadline.map_or(f64::INFINITY, |dl| dl.saturating_duration_since(Instant::now()).as_secs_f64());
+            // 全体の残りの秒の半分まで。`det_k` の 1 スレッドの道 (サブ MIP の外) では、残りも手間で数えた秒 ([`det1t_left`]) にする
+            // (壁時計の残りで決めると 1 スレッドでも 1 回の長さが走りごとに変わる。LCGBANK の上限と同じ直し、analysis/worse_primal_20261211 7.11 節・
+            // analysis/sat40lcg_20261212 1.3 節)
+            let wall_left = || deadline.map_or(f64::INFINITY, |dl| dl.saturating_duration_since(Instant::now()).as_secs_f64());
+            let secs_left = if det_k && !submip { det1t_left().unwrap_or_else(wall_left) } else { wall_left() };
             let secs = left.min(0.5 * secs_left);
             // 試作 `ENOMOTO_MIP_LCGZERO` の `l`: 外れが z 回続いていれば、1 回の長さを最初の回の長さの 1/2^z までにする (当たれば戻る)
             if secs <= 0.0 {
@@ -27727,6 +27744,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
     fn gap_tick_b(&mut self, depth: usize) -> bool {
         use super::gapalloc::ShareAlloc;
         let tk = crate::ticks::total();
+        // 木の 1 ノードの手間 (前の呼び出しからの手間。腕の最初の 1 回の長さ = 自然な単位)
+        let node_tk = self.gab_prev_tk.map_or(1.0, |p| (tk - p).max(1.0));
+        self.gab_prev_tk = Some(tk);
         let w_now = self.lcg_open_weight(depth);
         if self.gab.is_none() {
             let pre = (self.tprof.tree_start_tk.max(self.ticks0) - self.ticks0).max(1.0);
@@ -27741,13 +27761,31 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let closed = self.dom.root_dead;
             let r = if k == 0 { (w0 - w_now).max(0.0) + self.share_reward(lim0, had, closed) } else { self.share_reward(lim0, had, closed) };
             g.0.note(k, r, tk - t0);
+            if k == 3 {
+                self.gab_last[3] = (tk - t0).max(1.0);
+            }
             g.1 = None;
         }
         let has_inc = self.incumbent.is_some();
         let k = g.0.pick(&[true, true, has_inc, has_inc, has_inc], w_now);
         let lim0 = self.prune_limit();
         g.1 = Some((k, tk, w_now, lim0, has_inc));
-        let slice = self.gab_slice(&g);
+        // 腕の 1 回の長さ (FMjE の案、LCGBANK の traininstance6 の件): 最初の 1 回は木の 1 ノードの手間 (自然な単位)。2 回目からは
+        // 直前の 1 回 × 2 × 効率の取り分 (腕の成果 ÷ 手間 を木と比べた割合 eff = r_k / (r_k + r_木)。成果の率には全部の腕の 1 回の成果の
+        // 平均を 1 回分の事前として足す)。木と同じ効率なら同じ長さ、上なら伸び、成果 0 が続けば縮む。溜めた枠を一度に使う形はない
+        let slice = if k == 0 {
+            self.gab_slice(&g)
+        } else if self.gab_last[k] <= 0.0 {
+            node_tk
+        } else {
+            let (tg, tn): (f64, u64) = (0..5).fold((0.0, 0), |(a, b), i| (a + g.0.tgain[i], b + g.0.n[i][0]));
+            let m = tg / (tn as f64 + 1.0);
+            let mt: f64 = (0..5).map(|i| g.0.tticks[i]).sum::<f64>() / (tn as f64 + 1.0);
+            let rate = |i: usize| (g.0.tgain[i] + m) / (g.0.tticks[i] + mt).max(1.0);
+            let (rk, rt) = (rate(k), rate(0));
+            let eff = if rk + rt > 0.0 { rk / (rk + rt) } else { 0.5 };
+            (self.gab_last[k] * 2.0 * eff).max(node_tk)
+        };
         match k {
             1 | 2 | 4 => {
                 self.gab = Some(g);
@@ -27759,14 +27797,17 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 let closed = self.dom.root_dead;
                 let r = self.share_reward(lim0, has_inc, closed);
                 let mut g = self.gab.take().unwrap();
-                g.0.note(k, r, crate::ticks::total() - tk);
+                let used = crate::ticks::total() - tk;
+                g.0.note(k, r, used);
                 g.1 = None;
                 self.gab = Some(g);
+                self.gab_last[k] = used.max(1.0);
                 closed
             }
             3 => {
                 g.2 = true;
                 self.gab = Some(g);
+                self.gab_lns_budget = slice;
                 false
             }
             _ => {
@@ -44752,6 +44793,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
             {
                 eprintln!("MIP: WARNING: the shared best value {sb:.10e} is better than the returned solution {z:.10e} at the end; not reporting optimality");
                 (MipStatus::NotSolved, sb)
+            }
+            // 見張り (道筋は変えない。analysis/notsolved4t_20261212 の 2 節、HEAD5 の依頼): 最適でない終わり方 (時間切れ・木の終わりの確かめの
+            // not_solved など) でも、従が知らせた最良値より悪い解を返すなら 1 行出す (rel240d の ran14x18 4T で、主が従の解を受け取れないまま
+            // 古い解を返した。標準エラーを残すベンチの台本で拾う)
+            (s, Some(z), Some(sb)) if s != MipStatus::Optimal && sb < z - warm_raise - (1e-9 * z.abs().max(1.0)).max(rph_f_raise.map_or(0.0, |(_, _, (_, w))| w)) && self.snap.is_none() => {
+                eprintln!("MIP: WARNING: returning a solution {z:.10e} worse than the shared best value {sb:.10e} reported by the threads (status {s:?})");
+                (s, best_bound)
             }
             (s, _, _) => (s, best_bound),
         };

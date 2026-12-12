@@ -13529,3 +13529,12 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
 - 確かめ: check_default は全部一致 (基準の問題の道筋は変わらない)。fuzz の一式 1T・4T (fuzz_objint を 3000 問足す)、試作の形 (GAPALLOC・
   LCGPRIMAL の pcr・r・b の 1T・4T) でどれも誤答 0、cargo test 528 本。core の役 (試作) は「閉じた」の旗にも同じ守り。
   P58 1T の決定性と時間は analysis/lcgprimal_20261211 の 15 節。
+
+## 2026-12-12: LCG の間の基底の分解の組み立てを木と同じ重みで数える (`ENOMOTO_MIP_LCGLUB`、既定で入、`=0`・`off` で前の形)。根の LP の中の LCG の 1 回の上限を 1T では手間の残りから (HEAD5 の依頼)
+
+- satellites2-40 1T では、LCGBANK の LCG の葉の LP (実行不能を 1〜3 反復で示す) が、1 回ごとに基底を分解し直していた。
+  LCG の間は LU の重みを 0.116 に下げてあるので、この分が数えられず、LCG の手間 / 壁時計は 0.10 (FMELIM で 0.21) だった。
+- 分解の組み立てだけを LCG の数の新しい種類 (`lub`) で数え、木と同じ重み (2.11) にする。satellites2-40 は 0.57・0.70、LU の重みを下げた理由の net12 は 0.22 → 0.29。
+- 根の LP の中の LCG (`with_root_lp_lcg`) の 1 回の上限は壁時計の残りで決まっていたので、DET1T `k` の 1 スレッドでは手間で数えた残りにする (30n20b8 の LCGBANK と同じ直し)。
+- 確かめ: cargo test 528、check_default 一致、fuzz 1T・4T bad 0、P58 1T の決定性 (一致 41、食い違いは時間切れの回だけ)、
+  P58 + lcgproof 69 問の時間比 (前の形 / 直した形) 1T 1.012・4T 1.065。analysis/sat40lcg_20261212

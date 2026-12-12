@@ -1502,6 +1502,22 @@ thread_local! {
 /// 試作 `ENOMOTO_SIMPLEX_BFRT_GROUP=<文字>` (既定では使わない、analysis/lpwarm_20261118) の文字 `c` が有効か。
 /// `g`: BFRT を Harris の組ごとに進め、最後の組で |alpha| 最大を入れる。`z`: `Zero` (自由) の非基底列を入れるとき、最小添字でなく |alpha| 最大を選ぶ。
 /// `1` は `gz` と同じ。[`BFRT_GROUP_SCOPE`] が 1 なら `gz`、2 なら使わない
+/// 試作 `ENOMOTO_SIMPLEX_HARRIS_D` (既定では使わない、`=1` で使う。analysis/rootlp_iter_20261211 の 11 節): 双対単体法の比のテストの Harris の窓を、
+/// HiGHS (`HEkkDualRow::chooseFinal`) と同じく被約費用の空間の許容で取る: 組 = まだ見ていない候補のうち比が `min (比 + Td / |alpha|)` 以下のもの、
+/// `Td` = `HARRIS_RATIO_TOL` (1e-7、HiGHS の双対の実行可能の許容と同じ)。組ごとに BFRT を進め、最後の組の |alpha| 最大を入れる
+/// (`ENOMOTO_SIMPLEX_BFRT_GROUP=g` の作りに、`Td` と下のピボットの守りを足したもの。費用の摂動は残す)。今までの窓は比の空間で一定の幅 1e-7 なので、
+/// |alpha| の大きい候補では費用の摂動 (5e-7 × 最大の費用) の差が窓に埋もれ、摂動なしと同じ退化した道に入っていた (ns1760995・square47)。
+/// 全部の双対単体法 (木のノードの LP を含む) に効く
+pub(crate) fn harris_d_on() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| env_str!("ENOMOTO_SIMPLEX_HARRIS_D").is_some_and(|v| v != "0" && v != "off"))
+}
+
+thread_local! {
+    /// [`harris_d_on`] のピボットの守りで組の選びを使わなかった回数 (診断)
+    pub(crate) static HARRIS_D_GUARD: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
 fn bfrt_group_mode(c: char) -> bool {
     static V: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
     match BFRT_GROUP_SCOPE.with(|s| s.get()) {
@@ -5483,12 +5499,14 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
     let h2_td = tunable!("ENOMOTO_T_SIMPLEX_H2_TD", 1e-8, f64);
     let mut harris2_skip: Vec<usize> = Vec::new();
     // 試作 `ENOMOTO_SIMPLEX_BFRT_GROUP` (既定では使わない、analysis/lpwarm_20261118): BFRT を Harris の組ごとに進める (主ループの比のテスト)
-    let bfrt_group_on = bfrt_group_mode('g');
+    // 試作 `ENOMOTO_SIMPLEX_HARRIS_D` ([`harris_d_on`]): 同じ組の形を、Harris の許容を被約費用の空間の `HARRIS_RATIO_TOL` で取って使う (摂動は残す)
+    let harris_d = harris_d_on();
+    let bfrt_group_on = bfrt_group_mode('g') || harris_d;
     // `ENOMOTO_SIMPLEX_RETRY_ZMAX` (2026-11-27 から既定、`=0`・`off` で使わない。analysis/lpgap_20261126/README.md 8 節): 破綻の後の解き直し (`safe_pivot`) では、
     // `Zero` 列も |alpha| 最大で選ぶ (`z` と同じ)。解き直しは極小の軸を避けるための回なのに、`Zero` 列だけは最小添字で |alpha| = 1e-9 の列を
     // 入れ続け、特異な基底の巻き戻しを繰り返して「50 回続けて捨てた」で終わり、LP 全体が `NotSolved` になっていた (supportcase42 の LP 緩和)
     let zero_pick_alpha = bfrt_group_mode('z') || (safe_pivot && env_def!("ENOMOTO_SIMPLEX_RETRY_ZMAX", "1").is_some_and(|v| v != "0" && v != "off"));
-    let bg_td = tunable!("ENOMOTO_T_SIMPLEX_BG_TD", 1e-9, f64);
+    let bg_td = if harris_d && env_str!("ENOMOTO_T_SIMPLEX_BG_TD").is_none() { HARRIS_RATIO_TOL } else { tunable!("ENOMOTO_T_SIMPLEX_BG_TD", 1e-9, f64) };
     let mut group_buf: Vec<Cand> = Vec::new();
     let mut group_rest: Vec<Cand> = Vec::new();
     let mut diag_h2_shifts = 0usize;
@@ -7139,6 +7157,12 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
                     if a > b || (a == b && group_buf[idx] < group_buf[best]) {
                         best = idx;
                     }
+                }
+                // `ENOMOTO_SIMPLEX_HARRIS_D` のピボットの守り: 最後の組の |alpha| 最大が小さい (`ENOMOTO_T_SIMPLEX_HW_SMALL`、既定 1e-6) なら組の選びを使わず、
+                // 今までの比の空間の Harris (パス 2) で選ぶ (窓が |alpha| の小さい候補ほど広くなるので、小さい軸だけの組になりうる)
+                if harris_d && !bfrt_group_mode('g') && group_buf[best].hat_alpha.abs() < hw_small {
+                    HARRIS_D_GUARD.with(|c| c.set(c.get() + 1));
+                    break;
                 }
                 final_pick = Some((best, end));
                 break;
