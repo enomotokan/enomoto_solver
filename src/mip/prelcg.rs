@@ -150,6 +150,19 @@ fn implied_by_a(c: char) -> bool {
     }
 }
 
+thread_local! {
+    /// 試作 `ENOMOTO_MIP_ROOTLCGCORE` の `e` ([`lend_eff`]): 最後の回の (LCG の成果 ÷ 手間, LCG 以外の前処理の成果 ÷ 手間)
+    static LEND: Cell<Option<(f64, f64)>> = const { Cell::new(None) };
+}
+
+/// 試作 `ENOMOTO_MIP_ROOTLCGCORE` の `e` (analysis/worse_primal_20261211 7.9 節): 前処理の LCG の最後の回の成果 ÷ 手間が、LCG 以外の前処理の
+/// 成果 ÷ 手間を上回ったか (根の LP の同時実行の間に LCG の専用スレッドにコアを回すかの判断。比べる相手は今ある量で、閾値は置かない)。
+/// 前処理の LCG が回っていなければ偽
+pub(crate) fn lend_eff() -> (bool, Option<(f64, f64)>) {
+    let v = LEND.with(|l| l.get());
+    (v.is_some_and(|(l, o)| l > o), v)
+}
+
 /// 主の求解のスレッドの数 ([`begin`] が置く。木のスレッドからも読むので thread_local にしない)
 static THREADS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(1);
 
@@ -989,7 +1002,8 @@ fn round_inner(prob: &mut MipProblem, verbose: bool) -> Round {
     // LCG 以外の前処理の効率 (前の回までの LCG の回の間に前処理が締めた境界・足した衝突の組を同じ物差しで数えた成果 / その手間の合計) を
     // 上回ったときだけ、前の回の倍の長さで次の回を回す。上回らなければ回さない。lpprobe の最初の LP の後は条件が変わるので、前の回と
     // 同じ長さで 1 回試し直す。最初の回の長さは今まで通り (それまでの前処理の手間)
-    if has('V') {
+    // 試作 `ENOMOTO_MIP_ROOTLCGCORE` の `e` ([`lend_eff`]) も、LCG 以外の前処理の成果と手間を数える (数えるだけで回の長さは変えない)
+    if has('V') || super::lcgthread::rootlcgcore('e') {
         if let Some(s) = stx.as_mut().filter(|s| s.n == prob.n && s.lo.len() == prob.n) {
             let tightened = (0..prob.n).filter(|&j| prob.col_lo[j] > s.lo[j] || prob.col_up[j] < s.up[j]).count();
             let edges = prob.conflict_edges.len().saturating_sub(s.edges_len);
@@ -2058,6 +2072,10 @@ fn round_inner(prob: &mut MipProblem, verbose: bool) -> Round {
     s.st.ticks += used;
     s.last_end = clk();
     s.st.per_round.push([budget, used, gain, (s.st.leaf_lp[0] - lp0.0) as f64, s.st.leaf_lp_secs - lp0.1]);
+    // 試作 `ENOMOTO_MIP_ROOTLCGCORE` の `e`: この回の LCG の成果 ÷ 手間と、LCG 以外の前処理の成果 ÷ 手間 (前の回までの LCG の回の間) を控える
+    if super::lcgthread::rootlcgcore('e') {
+        LEND.with(|l| l.set(Some((gain / used.max(1.0), s.pre_gain / s.pre_ticks.max(1.0)))));
+    }
     // 試作 `ENOMOTO_MIP_PRBORD` の `l` ([`super::prbord`]、HNG2): 回の終わりの探索役の活動度 (VSIDS) を、プロービングの並べ方に渡す
     if super::prbord::has('l') {
         let act: Vec<(usize, f64)> = s.eng.activity().iter().copied().enumerate().filter(|&(j, a)| j < prob.n && a > 0.0).collect();
