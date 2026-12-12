@@ -75,6 +75,7 @@ mod t1primal;
 mod hybrid;
 mod sideflow;
 pub(crate) mod fjlcg;
+pub(crate) mod gapalloc;
 mod subb;
 mod alns_cp;
 pub(crate) mod blocklns;
@@ -110,6 +111,7 @@ pub(crate) mod treedepth;
 pub(crate) mod adapt;
 pub(crate) mod rlppu;
 pub(crate) mod lcgzero;
+pub(crate) mod proprow;
 pub(crate) mod trgain;
 pub(crate) mod cutmix;
 pub(crate) mod mcf;
@@ -3847,7 +3849,7 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
             let k = if spl_mode == Some("old") {
                 sparsify_rows(&mut rows, &mut row_lo, &mut row_up, &is_int, prob.n)
             } else {
-                sparsify_rows_highs(&mut rows, &mut row_lo, &mut row_up, &is_int, &col_lo, &col_up, prob.n)
+                sparsify_rows_highs(&mut rows, &mut row_lo, &mut row_up, &is_int, &col_lo, &col_up, prob.n, None, None)
             };
             // `ENOMOTO_MIP_DLSTRICT` の `s`: 疎化の途中で期限を過ぎた (中で打ち切った) なら、かけ直しもできないので疎化する前の問題を使う
             let k = if late_skip(&params) {
@@ -8733,7 +8735,7 @@ fn presolve_mip_depth(p: &MipProblem, verbose: bool, submip: bool, lp_probe_secs
     // MERGE_REPRESOLVE と同じ形。疎になった行が冗長・強制になったり、列が支配されたりする)
     let sparsified = if env_str!("ENOMOTO_MIP_SPARSIFY").is_some() && !submip && !SPARSIFY_REPRESOLVING.with(|f| f.get()) {
         let k = if env_str!("ENOMOTO_MIP_SPARSIFY").is_some_and(|v| v == "highs") {
-            sparsify_rows_highs(&mut rows, &mut row_lo, &mut row_up, &p.is_int, &pre.lb, &pre.ub, n)
+            sparsify_rows_highs(&mut rows, &mut row_lo, &mut row_up, &p.is_int, &pre.lb, &pre.ub, n, None, None)
         } else {
             sparsify_rows(&mut rows, &mut row_lo, &mut row_up, &p.is_int, n)
         };
@@ -12630,6 +12632,11 @@ fn probe(prob: &mut MipProblem, verbose: bool, submip: bool) -> Option<bool> {
     // (列挙・使い回し・手間の上限も中で同じ規則で回す)。サブ MIP では普通のまま
     if !submip && !PRBCMP_IN.with(|f| f.get()) && prelcg::has('P') {
         let _pt = pretime::guard("probe");
+        // 試作 `ENOMOTO_MIP_PROPROW` の `s` ([`proprow::split`]): プロービングの前に疎化を 2 つに分ける ((a) 非零が減る組み合わせは行を書き換え、
+        // (b) 連続列が減るだけの組み合わせは伝播専用の行としてこの回のプロービングに渡す)
+        if proprow::has('s') {
+            proprow::split(prob, verbose);
+        }
         let (r, eq, fx, tg) = prelcg::probe_replace(prob, verbose);
         let ne = eq.len();
         PROBE_EQUIV.with(|e| *e.borrow_mut() = eq);
@@ -16108,8 +16115,13 @@ fn sparsify_rows(rows: &mut [Vec<(usize, f64)>], row_lo: &mut [f64], row_up: &mu
 /// - 倍率は `|s| <= 1e3` で、消える非零の最も多いもの (同数なら |s| の小さい方)。倍率どうしが `sqrt(1e-6)/|a|` より近いときの
 ///   扱いも HiGHS と同じ。消える数がフィルインより多ければ書き換える。整数の倍率に限らない
 /// - 書き換えで絶対値 1e-9 以下になった係数は消す (`small_matrix_value`)
-/// 書き換えた行の数を返す。
-fn sparsify_rows_highs(rows: &mut [Vec<(usize, f64)>], row_lo: &mut [f64], row_up: &mut [f64], is_int: &[bool], col_lo: &[f64], col_up: &[f64], n: usize) -> usize {
+/// 書き換えた行の数を返す。`ops` を渡すと、書き換えの手順 (行, 等式, 倍率) を順に積む ([`proprow`] が組み合わせを安全側に作り直すのに使う)。
+/// `pb` を渡すと ([`proprow`] の `s`)、上の規則では書き換えない (非零が減らない) が、等式の倍を足すと **連続列の数が減る** 候補の
+/// 組み合わせ (その時の行 + 倍率 × 等式) を、伝播専用の行 (列の昇順の (列, 係数), 下限, 上限) として積む (行は書き換えない)。
+/// 候補の行は上と同じ (等式の最も出現の少ない列を含む行) で、フィルインの数は問わない。倍率は消える非零の最も多いもの。
+/// 数値は安全側: 絶対値 1e-9 以下の係数は列の境界が有限のときだけ消してその寄与だけ範囲を広げ、最後に両側を 1e-9·(1 + |範囲|) 広げる。
+/// 係数の大きさの比が 1e9 を越える組み合わせは積まない。
+fn sparsify_rows_highs(rows: &mut [Vec<(usize, f64)>], row_lo: &mut [f64], row_up: &mut [f64], is_int: &[bool], col_lo: &[f64], col_up: &[f64], n: usize, mut ops: Option<&mut Vec<(usize, usize, f64)>>, mut pb: Option<&mut Vec<(Vec<(usize, f64)>, f64, f64)>>) -> usize {
     use std::collections::{BTreeSet, HashMap};
     let m = rows.len();
     let small = 1e-9;
@@ -16171,6 +16183,8 @@ fn sparsify_rows_highs(rows: &mut [Vec<(usize, f64)>], row_lo: &mut [f64], row_u
         re.sort_unstable_by_key(|x| x.0);
         let rhs = row_lo[e];
         let eq_int = re.iter().filter(|x| is_int[x.0]).count();
+        // `pb` の候補を探すのは連続列を含む等式だけ
+        let want_b = pb.is_some() && eq_int < re.len();
         // 最も出現の少ない列と 2 番目
         let (mut c1, mut c2) = (usize::MAX, usize::MAX);
         for &(j, _) in &re {
@@ -16191,14 +16205,18 @@ fn sparsify_rows_highs(rows: &mut [Vec<(usize, f64)>], row_lo: &mut [f64], row_u
             let cr = &r[cand];
             let mut misses = 0i64;
             let max_misses = if eq_int == 0 && nint(cr) != 0 { 0 } else { 1 };
+            // `pb` のときは早く打ち切らずに全部の列を見る (書き換えの判定は打ち切ったときと同じ)
+            let mut gen_hit = false;
             for &(j, a) in &re {
                 let Some(&cv) = cr.get(&j) else {
                     if general(j) {
-                        misses = 2;
-                        break;
+                        gen_hit = true;
+                        if !want_b {
+                            break;
+                        }
                     }
                     misses += 1;
-                    if misses > max_misses {
+                    if misses > max_misses && !want_b {
                         break;
                     }
                     continue;
@@ -16209,12 +16227,23 @@ fn sparsify_rows_highs(rows: &mut [Vec<(usize, f64)>], row_lo: &mut [f64], row_u
                 }
                 add_scale(&mut ps, scale, a, cv);
             }
-            if misses > max_misses || ps.is_empty() {
+            if ps.is_empty() {
                 continue;
             }
-            let (scale, num) = best_scale(&ps, misses);
-            if num > misses {
-                targets.push((cand, scale));
+            if !gen_hit && misses <= max_misses {
+                let (scale, num) = best_scale(&ps, misses);
+                if num > misses {
+                    targets.push((cand, scale));
+                    continue;
+                }
+            }
+            if let Some(b) = pb.as_deref_mut().filter(|_| want_b) {
+                let (scale, num) = best_scale(&ps, 0);
+                if num >= 1 {
+                    if let Some(row) = proprow::combine(cr, &re, scale, rhs, row_lo[cand], row_up[cand], is_int, col_lo, col_up) {
+                        b.push(row);
+                    }
+                }
             }
         }
         if !general(c1) && c2 != usize::MAX {
@@ -16252,6 +16281,9 @@ fn sparsify_rows_highs(rows: &mut [Vec<(usize, f64)>], row_lo: &mut [f64], row_u
             }
         }
         for (row, scale) in targets {
+            if let Some(o) = ops.as_deref_mut() {
+                o.push((row, e, scale));
+            }
             if debug {
                 eprintln!("MIP:   sparsify(highs) row {row} (len {}, [{}, {}]) by equation {e} (len {}, = {rhs}) x {scale}", r[row].len(), row_lo[row], row_up[row], re.len());
             }

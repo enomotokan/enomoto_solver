@@ -23,6 +23,9 @@ for th in ("t1", "t4"):
     CFGS[f"cn_{th}"] = dict(BASE, ENOMOTO_MIP_LCGPRIMAL="cn")
     # def2: 腕 4 の計測で取り直す既定 (dec7a4df6 以後の版。8d384971d の def と分ける)
     CFGS[f"def2_{th}"] = dict(BASE)
+    # 15 節: tainted な探索役の守り (既定) と前の形
+    CFGS[f"tgon_{th}"] = dict(BASE)
+    CFGS[f"tgoff_{th}"] = dict(BASE, ENOMOTO_MIP_TAINTGUARD="0")
     CFGS[f"r_{th}"] = dict(BASE, ENOMOTO_MIP_LCGPRIMAL="r")
     CFGS[f"pcr_{th}"] = dict(BASE, ENOMOTO_MIP_LCGPRIMAL="pcr")
     CFGS[f"ro_{th}"] = dict(BASE, ENOMOTO_MIP_LCGPRIMAL="ro")
