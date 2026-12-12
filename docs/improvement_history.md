@@ -13407,5 +13407,7 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
   計測で中立: lcgproof 1T 0.991・4T 0.990、P58 1T 1.003・4T 1.010。
 - 変えたこと: src/mip/rcrow.rs の `val` を `env_def!("ENOMOTO_MIP_RCROW", "re")` にした (コメントも合わせた)。
 - check_default: mik-250-20-75-4 のノード数 20585 → 19437 (目的値は同じ。2 回解いて同じ) で基準を取り直した。`ENOMOTO_MIP_RCROW=0` で前の基準と全部一致。
+  PRELCG の `H` を外す既定化と merge した版では markshare_4_0 も 365903 → 342452 (目的値 1 で同じ。2 回解いて同じ) に変わり、もう一度取り直した
+  (この版でも `RCROW=0` なら前の基準と一致)。
 - fuzz の一式 1T・4T: smallcoef 以外 bad 0 (smallcoef BAD 1T 129・4T 133、前と同じ程度)。P58 1T の 2 回で時間切れでない 46 問はすべて一致。
   詳しくは analysis/lcglprow_20261211/README.md の 6 節。
