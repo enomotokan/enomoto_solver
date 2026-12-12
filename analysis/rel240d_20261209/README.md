@@ -199,6 +199,7 @@ K4〜12 の台の報告は HEAD5 に届き、HEAD5 がまとめて J2UA へ転�
 - K2 で再起動をまたいだのは bnatt500 だけ (v021_t1・highs_t1・scip_t1 が 2.10GHz、残り 6 腕が 2.30GHz)。FpGQ が 9 腕を 2.30GHz で取り直す (res_retake_bnatt2.jsonl、印 bnatt2)。集計では bnatt500 にこの行を使う。
 - J2UA (K12) も再起動したが、cpu 欄は前と同じ (Xeon 2.10GHz / 16 GB・4 コア)。失ったのは neos-4647030-tutaki の highs_t4 の 1 回で、続きから回した。
 - K15 (Ek66) は再起動で 2.30GHz から 2.10GHz に変わった。またいだ gfd-schedulen180f7d50m30k18 の 9 腕を取り直す (res_retake_gfd15.jsonl、印 gfd15)。集計ではこの問題にこの行を使う。roi5alpha10n8 の 9 腕は 2.30GHz でそろっているのでそのまま。
+- K15 (Ek66) は 12-12 06 時ごろの再起動で 2.10GHz から 2.30GHz に戻った。またいだ neos-4763324-toguru の 9 腕を取り直す (res_retake_toguru15.jsonl、印 toguru15)。集計ではこの問題にこの行を使う。
 
 手伝い (takeover、12-12 02:30、J2UA が決めた。HEAD5 の依頼): takeover.json = {"1": 63, "12": 63, "14": 63, "15": 63}。
 - K12 の終わりの 63 回 (traininstance6 から終わりまでの 7 問) を Gsd6 (K11 を終えた台) が `run.py 12 --tail` で回す (res_s12_tail.jsonl、12-12 02:49 HEAD5 が割り当て)。持ち主 J2UA は 02:50 に作業木へ takeover.json を写した (12 行目まで進んだところ。次の回から読む)。
