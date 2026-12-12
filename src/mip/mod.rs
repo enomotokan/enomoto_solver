@@ -7503,7 +7503,8 @@ fn drop_redundant_rows(prob: MipProblem, verbose: bool) -> MipProblem {
 /// クリーク行の非零を引いた数で比べる (HiGHS の `numEntries` もクリークの包含で消したクリークの分だけ減る)。拡張を 1 行ずつ進め、
 /// 行の拡張の後の集合 S が既にある行に含まれれば S の行は拡張せずに消し、S に含まれる既にある行は消して (拡張していれば元の形に戻して
 /// 足した分を返す) 正味に数える。PRBSIMPLE=fcn の後の ns1760995 は 58 万行を拡張して 57 万行が支配で消え、根の LP が 57 万行 → 2.7 万行に
-/// なる (総量の上限では 1.4 万行で止まり、根の LP が 600 秒で終わらなかった)。消える行の組は最後の支配の判定と同じ
+/// なる (総量の上限では 1.4 万行で止まり、根の LP が 600 秒で終わらなかった)。消える行の組は最後の支配の判定と同じ。
+/// `=total` で前の形 (総量で比べる)
 fn clqext_cap_on() -> bool {
     env_def!("ENOMOTO_MIP_CLQEXT_CAP", "1").is_some()
 }
@@ -7568,7 +7569,8 @@ fn extend_clique_rows(mut prob: MipProblem, verbose: bool) -> MipProblem {
     // (`ENOMOTO_MIP_CLIQUE_EXTEND_KEEP_DOMINATED` で消さない)。HiGHS のクリークの統合も含まれるクリークを消す
     let mut clique_rows: Vec<(usize, Vec<u32>)> = Vec::new();
     // `CLQEXT_CAP` の正味の数え (支配の判定を拡張と並べて進める。`ENOMOTO_MIP_CLIQUE_EXTEND_KEEP_DOMINATED` では行を消さないので総量)
-    let inc_dom = clqext_cap_on() && env_str!("ENOMOTO_MIP_CLIQUE_EXTEND_KEEP_DOMINATED").is_none();
+    // `ENOMOTO_MIP_CLQEXT_CAP=total` で前の形 (足した文字の総量で比べる。比べの腕と戻す口)
+    let inc_dom = clqext_cap_on() && env_def!("ENOMOTO_MIP_CLQEXT_CAP", "1") != Some("total") && env_str!("ENOMOTO_MIP_CLIQUE_EXTEND_KEEP_DOMINATED").is_none();
     // 文字 -> それを含むクリーク行 (clique_rows の添字)、最小の文字 -> その文字で始まるクリーク行、消えたクリーク行、拡張した行の undo の位置
     let mut inc_by_lit: std::collections::HashMap<u32, Vec<usize>> = std::collections::HashMap::new();
     let mut inc_first: std::collections::HashMap<u32, Vec<usize>> = std::collections::HashMap::new();
