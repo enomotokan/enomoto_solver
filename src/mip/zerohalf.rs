@@ -96,6 +96,19 @@ pub fn zerohalf_cuts(rows: &[Vec<(usize, f64)>], row_lo: &[f64], row_up: &[f64],
         use_lower[j] = lf && (!uf || x[j] - l <= u - x[j]);
         xbar[j] = if use_lower[j] { (x[j] - l).max(0.0) } else { (u - x[j]).max(0.0) };
     }
+    // 列: LP 値が境界から離れている整数列だけ (境界上の列は違反量に効かない)
+    let mut col_index = vec![usize::MAX; n];
+    let mut cols: Vec<usize> = Vec::new();
+    for j in 0..n {
+        if col_ok[j] && xbar[j] > 1e-9 {
+            col_index[j] = cols.len();
+            cols.push(j);
+        }
+    }
+    // 試作 `ENOMOTO_MIP_ZH_PRUNE` (既定は切): 分数の列を奇数の係数で含まず、置き換えた右辺が偶数の行の側を落とす
+    // (mod 2 で 0 の行。組み合わせても列にも右辺の奇偶にも効かず、余裕を足すだけ)
+    let prune = env_str!("ENOMOTO_MIP_ZH_PRUNE").is_some_and(|v| v != "0" && v != "off");
+    let mut pruned = 0usize;
     // 対象の行の向き (元の行番号、符号 +1 は <= 側、-1 は >= 側を反転したもの、向きをそろえた右辺)
     let mut sides: Vec<(usize, f64, f64)> = Vec::new();
     // 診断用の手間 ([`crate::ticks::diag_add`]、既定の手間・期限には入れない): 行の非零 + 列
@@ -111,21 +124,25 @@ pub fn zerohalf_cuts(rows: &[Vec<(usize, f64)>], row_lo: &[f64], row_up: &[f64],
             }
             let (bs, slack) = (sg * b, sg * (b - act));
             if slack < 1.0 - 2.0 * MIN_VIOL {
+                if prune {
+                    let mut beta = bs;
+                    let mut odd_frac = false;
+                    for &(j, a) in r {
+                        let a = sg * a;
+                        beta -= a * if use_lower[j] { lo[j] } else { up[j] };
+                        odd_frac |= col_index[j] != usize::MAX && (a.round() as i64).rem_euclid(2) == 1;
+                    }
+                    if !odd_frac && (beta.round() as i64).rem_euclid(2) == 0 {
+                        pruned += 1;
+                        continue;
+                    }
+                }
                 sides.push((i, sg, bs));
             }
         }
     }
     if sides.is_empty() {
         return Vec::new();
-    }
-    // 列: LP 値が境界から離れている整数列だけ (境界上の列は違反量に効かない)
-    let mut col_index = vec![usize::MAX; n];
-    let mut cols: Vec<usize> = Vec::new();
-    for j in 0..n {
-        if col_ok[j] && xbar[j] > 1e-9 {
-            col_index[j] = cols.len();
-            cols.push(j);
-        }
     }
     let nc = cols.len();
     let ns = sides.len();
@@ -135,9 +152,12 @@ pub fn zerohalf_cuts(rows: &[Vec<(usize, f64)>], row_lo: &[f64], row_up: &[f64],
     let max_words = tunable!("ENOMOTO_T_MIP_ZH_MAXWORDS", 5e7f64, f64);
     if (ns as f64) * (wc + ws) as f64 > max_words {
         if env_str!("ENOMOTO_MIP_ZH_VERBOSE").is_some() {
-            eprintln!("MIP: zerohalf: skipped (sides {ns}, columns {nc}, words {:.3e} > {max_words:.3e})", (ns as f64) * (wc + ws) as f64);
+            eprintln!("MIP: zerohalf: skipped (sides {ns}, pruned {pruned}, columns {nc}, words {:.3e} > {max_words:.3e})", (ns as f64) * (wc + ws) as f64);
         }
         return Vec::new();
+    }
+    if env_str!("ENOMOTO_MIP_ZH_VERBOSE").is_some() {
+        eprintln!("MIP: zerohalf: sides {ns}, pruned {pruned}, columns {nc}, words {:.3e}", (ns as f64) * (wc + ws) as f64);
     }
     // mod 2 の行を作る
     let mut m2: Vec<Mod2Row> = Vec::with_capacity(ns);
