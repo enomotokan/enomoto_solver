@@ -13317,6 +13317,14 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
 - P58 (種 1・2、60 秒) の時間比 A2/前の形: 1T 1.0006 (解けた 92 → 91)、4T 1.0592 (96 → 96)。4T が目に見えて遅いので既定は切。
   詳しくは analysis/smallcoef_20261211/README.md の 6 節。
 
+## 2026-12-12: メモリの見張り (MEMCAP の 3 段目) で止まったときに状態 `memory_limit` を返す (HEAD5 の依頼)
+
+- 今までは MEMCAP の 3 段目が `time_up()` を真にして止めるので、`time_limit` と区別されなかった。
+  neos-4413714-turia 4T が 120 秒・1 ノードで `time_limit` になっていたのはこれ (0.5 秒目で RSS 10.9 GB、上限 12.0 GB)。
+- `Status::MemoryLimit` (`"memory_limit"`) を足し、3 段目で止まったときは外側の solve がこれを返す。暫定解・下界の扱いは時間切れと同じ。探索の道筋は変えない。
+- 確かめ (analysis/notsolved4t_20261212): turia 4T が `memory_limit`。cargo test 522 件通過。check_default 一致。
+  fuzz 1T・4T は smallcoef 以外 bad 0 (smallcoef 1T 133・4T 136 で前と同じ水準)。P58 1T の決定性は 30n20b8 の前からある揺れ以外は同じ。
+
 ## 2026-12-12: LCG の前は数えなかった仕事を手間に数える (`ENOMOTO_MIP_LCGTKX` を既定で入に、`=0`・`off` で前の形。HEAD5 の依頼・利用者の判断)
 
 - 衝突解析・説明・節の足し・rewatch・scan・tight・鎖の歩み (walk) を、ticks の `lcg_count` からどの LCG の探索 (PRELCG・ROOTLCG・LCGBANK・
