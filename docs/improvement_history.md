@@ -13327,3 +13327,9 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
   PRELCG の回の長さが正しく数えた手間では短くなる) は 7.5・7.7 節で調べている。
 - 確かめ: cargo test 522 通過。check_default は mik-250-20-75-4 のノード数が 4171 → 3863 (目的値は同じ、2 回解いて同じ) で `ref_default.json` を
   書き直した (`ENOMOTO_MIP_LCGTKX=0` で前の基準と全部一致)。fuzz の一式 1T・4T (11 種) はどれも bad 0。
+
+## 2026-12-12: 目的の改善の上限の確かめを既定にする (`ENOMOTO_T_DUAL_RANGE_CHECK` の既定を 1 に、`=0` で前の形。HEAD5 経由の利用者の承認)
+
+- 前の項で 4T が 1.059 倍遅く出た元を調べた。反転はまれで (遅く出た dcmulti・graph20-20-1rand・drayage-100-23 は 4T でも 0 回)、
+  4T を取り直すと 1.004 (同じ版どうしの揺れ 0.976) だった。揺れと判断し、絞らずにそのまま既定にした。
+  詳しくは analysis/smallcoef_20261211/README.md の 7 節。
