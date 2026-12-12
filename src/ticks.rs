@@ -168,6 +168,14 @@ fn lx_weights() -> &'static [f64; LX_N] {
         // (4 版目の tight は 2.087。LinPool の行を締め直す仕事が増え、wachplan で手間の秒 / 壁時計の秒が 0.47 に下がっていた)
         // walk (13) は `LCGTKX` のときだけ数えるので、既定の道の手間は変えない (重みは analysis/worse_primal_20261211 の 7 節で当てはめる)
         let mut w = [0.0, 0.0, 1018.0, 121.0, 1.826, 7.545, 10.1, 4.988, -3.48, 2927.0, -1.994, -1.44, 9.252, 0.0];
+        // 試作 `ENOMOTO_MIP_LCGTKX=1`: anal・expl・walk の重みを、LCG の 1 回ごとの壁時計の秒に当てはめた値にする (ほかの重みは今のまま固定。
+        // analysis/worse_primal_20261211 の 7 節、`collect2.py` x2 (67 問、1741 回) と `fitx.py`)。「手間の秒 / 壁時計の秒」は
+        // 57 問で中央値 0.71 → 1.07、幾何平均 0.73 → 0.96 (qap10 0.22 → 1.2)
+        if crate::mip::lcg::lcgtkx() {
+            w[0] = 2.843;
+            w[1] = 0.809;
+            w[13] = 13.364;
+        }
         for (k, n) in LX_NAMES.iter().enumerate() {
             if let Ok(v) = std::env::var(format!("ENOMOTO_T_TICKS_W_LX_{}", n.to_uppercase())) {
                 if let Ok(x) = v.parse::<f64>() {
