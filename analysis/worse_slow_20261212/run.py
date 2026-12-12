@@ -32,13 +32,20 @@ if OUT.exists():
     for l in open(OUT):
         try:
             r = json.loads(l)
-            done.add((r["problem"], r["arm"], str(r["threads"]), r["tag"], str(r.get("seed", 1))))
+            # crash の行 (問題のファイルがなかったなど) は済みにしない (回し直す)
+            if r.get("result", {}).get("status") != "crash":
+                done.add((r["problem"], r["arm"], str(r["threads"]), r["tag"], str(r.get("seed", 1))))
         except Exception:  # noqa: BLE001
             pass
 for p in probs:
     if (p, arm, th, TAG, SEED) in done:
         continue
     mps = WT / ".miplib_cache" / f"{p}.mps"
+    if not mps.exists():
+        # 手元のキャッシュになければ取る (run_miplib_benchmark の fetch。FpGQ の知らせ: 取らずに crash の行になっていた)
+        sys.path.insert(0, str(WT / "scripts"))
+        import run_miplib_benchmark as rb  # noqa: E402
+        mps = rb.fetch(p, WT / ".miplib_cache")
     log = D / "logs" / (f"{p}_{arm}_t{th}_{TAG}.log" if SEED == "1" else f"{p}_{arm}_t{th}_{TAG}_s{SEED}.log")
     t0 = time.time()
     if arm == "highs":
