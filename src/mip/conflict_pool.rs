@@ -179,6 +179,7 @@ pub fn clause_key(lits: &[Lit]) -> u64 {
     hs.finish()
 }
 
+#[derive(Clone)]
 pub struct LitConflictPool {
     /// 試作 `ENOMOTO_MIP_CLSIMP` ([`super::clause_simp`]): 前に簡単にしてから、この溜めの持ち主が探索に使った手間 (持ち主が足す)と、
     /// 前に置き直したときの記録 (成果を後から数える)

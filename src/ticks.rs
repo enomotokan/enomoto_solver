@@ -503,3 +503,17 @@ pub fn budget_guard(budget: f64) -> BudgetGuard {
 pub fn weight(k: usize) -> f64 {
     weights()[k]
 }
+
+/// 診断用: このスレッドの手間の数 (部分ごとの生の数と [`lcg_count`] の数) の写し。[`restore`] で戻すと、その間の仕事を数えなかったことになる
+/// (試作の診断 `ENOMOTO_MIP_PRELCG_KNUTH` の潜りが、本体の予算と道筋を変えないため)
+pub struct Snap([u64; NK], [u64; LX_N], [u64; LX_N]);
+
+pub fn snap() -> Snap {
+    Snap(raw(), lcg_raw(), lcg_raw_all())
+}
+
+pub fn restore(s: &Snap) {
+    RAW.with(|r| (0..NK).for_each(|k| r[k].set(s.0[k])));
+    LX.with(|x| (0..LX_N).for_each(|k| x[k].set(s.1[k])));
+    LXA.with(|x| (0..LX_N).for_each(|k| x[k].set(s.2[k])));
+}
