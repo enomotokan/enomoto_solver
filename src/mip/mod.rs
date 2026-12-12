@@ -2875,6 +2875,9 @@ thread_local! {
 thread_local! {
     /// `ENOMOTO_MIP_PROBE_REPRESOLVE` (試作) の外側の求解で、プロービングの後の前処理のかけ直し ([`represolve_after_probe`]) を実際にしたか
     pub(crate) static PRR_APPLIED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// [`represolve_after_probe`] の締め付けでのかけ直し (`PRR_TIGHT`) が直前の周にかけ直した問題の指紋 ([`prr_signature`])。
+    /// 同じ問題がまた来たら (プロービングが締めた境界をかけ直しが戻し、同じ締め付けを繰り返す) やめる
+    pub(crate) static PRR_TIGHT_SIG: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
     /// 立っていれば [`represolve_after_probe`] はかけ直さない (かけ直した問題の根の LP が破綻した後の解き直し、[`solve_problem`])
     pub(crate) static PRR_OFF: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// 外側の求解 (サブ MIP・再スタートでない) の最初の根の LP が二段解法でも内点法でも解けずに諦めたか ([`solver::Solver`] が立てる)
@@ -10010,6 +10013,23 @@ fn prr_tight_mode() -> Option<&'static str> {
     }
 }
 
+/// [`represolve_after_probe`] の締め付けでのかけ直しが同じ問題を繰り返していないかを見る指紋 (行・列・係数・境界・目的のビット列のハッシュ)
+fn prr_signature(p: &MipProblem) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    (p.n, p.m, p.nnz).hash(&mut h);
+    for v in p.col_lo.iter().chain(&p.col_up).chain(&p.cost).chain(&p.row_lo).chain(&p.row_up) {
+        v.to_bits().hash(&mut h);
+    }
+    for row in &p.rows {
+        row.len().hash(&mut h);
+        for &(j, v) in row {
+            (j, v.to_bits()).hash(&mut h);
+        }
+    }
+    h.finish()
+}
+
 /// [`represolve_after_probe`] がかけ直さずに戻るときの結果。試作 `ENOMOTO_MIP_PREGD` の `d` (既定オフ、analysis/pregd_20261128 の 4 節) なら、
 /// そのプロービングが見つけた同値な 0-1 列の組を捨てずに代入する ([`substitute_probe_equiv`])。既定では、プロービングが境界を締めて固定が 0 本だと
 /// かけ直しの判定で早く戻り、組を代入しないまま次のプロービングで消していた (rocI-4-11 を `ENOMOTO_MIP_TREE2_INTAGG=1` で解くと最後の 90 組が残り、
@@ -10034,6 +10054,10 @@ fn prr_early_return(prob: MipProblem, postsolve: Vec<crate::presolve::PostsolveS
 /// (HiGHS は前処理の中で 732 行まで減らす)。かけ直した前処理は新しい問題でプロービングをやり直す (含意はそちらで集め直す)。
 /// 前処理は列の番号を保ち、整数最適化では列の尺度をかけない (d = 1) ので、後処理は内側の手順の後に外側の手順を並べればよい
 fn represolve_after_probe(prob: MipProblem, mut postsolve: Vec<crate::presolve::PostsolveStep>, scaling: crate::presolve::scaling::Scaling, verbose: bool, submip: bool, depth: u32) -> Option<Presolved> {
+    // 指紋は同じ求解のかけ直しの鎖の中だけで比べる (前の求解の指紋を持ち越すと、同じ問題を続けて解いたときに道が変わる)
+    if depth == 0 {
+        PRR_TIGHT_SIG.with(|c| c.set(None));
+    }
     // 試作 `ENOMOTO_MIP_PRB_TABLE` の `b` ([`prb_table`]): かけ直しを `ENOMOTO_T_MIP_PRB_TABLE_ROUNDS` (8) 回まで、行の減り方によらず使う
     // `ENOMOTO_MIP_PRR_TIGHT` ([`prr_tight_mode`]、既定は `o`。analysis/cutgap_20261123 の 3 節): 固定が 0 本でも、プロービングが境界を締めたらかけ直し、
     // 締めた境界で前処理 (係数の強化) をかけて、またプロービングする、を繰り返す (SCIP は probing と linear の前処理を交互に回す。istanbul-no-cutoff
@@ -10059,11 +10083,24 @@ fn represolve_after_probe(prob: MipProblem, mut postsolve: Vec<crate::presolve::
         let (g, secs, el) = ENUM_LOOP_LAST.with(|c| c.get());
         tight = enum_adapt_continue(g, prob.n, secs, el, verbose, "presolve again");
     }
-    let max = if tight { u32::MAX } else if prb_table('b') { tunable!("ENOMOTO_T_MIP_PRB_TABLE_ROUNDS", 8u32, u32) } else { tunable!("ENOMOTO_T_MIP_PROBE_REPRESOLVE_MAX", 2u32, u32) };
+    // 締め付けでのかけ直しの回数の上限 (`ENOMOTO_T_MIP_PRR_TIGHT_MAX`、既定 100。2026-12-12 まではなし)。かけ直しは再帰なので、
+    // 小さい問題 (0.0008 × 列の数 < 1 で打ち切りが効かない) で同じ締め付けを繰り返すとスタックを溢れていた
+    // (analysis/proprow_20261212 の fuzz_sparsify 種 894: 339 周で SIGSEGV。istanbul-no-cutoff は 13 周)
+    let max = if tight { tunable!("ENOMOTO_T_MIP_PRR_TIGHT_MAX", 100u32, u32) } else if prb_table('b') { tunable!("ENOMOTO_T_MIP_PRB_TABLE_ROUNDS", 8u32, u32) } else { tunable!("ENOMOTO_T_MIP_PROBE_REPRESOLVE_MAX", 2u32, u32) };
     if !prr_active(submip) || depth >= max {
         return prr_early_return(prob, postsolve, scaling, verbose, submip);
     }
     if tight {
+        // 前の周にかけ直した問題とまったく同じ問題が来たら、かけ直しても同じ周を繰り返すだけなのでやめる (種 894: 毎周プロービングが
+        // 境界 1 本・同値 1 組を返すが、かけ直しの後の問題は行・非零・境界とも前の周と同じ)
+        let sig = prr_signature(&prob);
+        let prev = PRR_TIGHT_SIG.with(|c| c.replace(Some(sig)));
+        if depth >= 1 && prev == Some(sig) {
+            if verbose {
+                eprintln!("MIP: presolve again after probing: PRR_TIGHT: stopped (the same problem as the previous round)");
+            }
+            return prr_early_return(prob, postsolve, scaling, verbose, submip);
+        }
         let (gf, gt, _) = PROBE_GAIN.with(|f| f.get());
         if gf + gt == 0 || ((!enum_adapt_on() || enum_adapt_z()) && ((gf + gt) as f64) < 0.0008 * prob.n as f64) {
             if verbose {
