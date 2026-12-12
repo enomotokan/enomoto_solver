@@ -260,6 +260,12 @@ pub struct LitConflictPool {
     grp_slot: Vec<u8>,
     pub grp: Vec<[u64; 4]>,
     pub lcg_stats: [u64; 3],
+    /// 出どころ「heur」(ヒューリスティクスの中の LCG が学んだ節、[`HeurClauses`]。LCGPRIMAL・SUBLCG・CLAUSELEN の共通の口): 真の間に
+    /// [`Self::add`] した衝突に印を付ける (数えるためだけ。`mark_lcg` とは別の印で、LCG の配分の数え `lcg_stats` には入れない)。
+    /// `heur_stats` は印の付いた衝突が [矛盾, 境界を締めた] に使われた回数と、[2] 入れた数
+    pub mark_heur: bool,
+    heur_slot: Vec<bool>,
+    pub heur_stats: [u64; 3],
     /// 試作 (`ENOMOTO_MIP_LCGBANK` の `H`・`K`・`3`、analysis/lcgbank1t_20261210): `lcg_tlog_on` の間、LCG の節が締めた境界 (列, 上限か) を記録する
     pub lcg_tlog: Vec<(usize, bool)>,
     pub lcg_tlog_on: bool,
@@ -361,6 +367,9 @@ impl LitConflictPool {
             dive_stats: [0; 3],
             mark_lcg: false,
             lcg_slot: Vec::new(),
+            mark_heur: false,
+            heur_slot: Vec::new(),
+            heur_stats: [0; 3],
             grp_on: false,
             grp_org: 0,
             grp_slot: Vec::new(),
@@ -898,12 +907,17 @@ impl LitConflictPool {
             self.lcg_slot.resize(self.slots.len(), false);
         }
         self.lcg_slot[slot] = self.mark_lcg;
+        if self.heur_slot.len() < self.slots.len() {
+            self.heur_slot.resize(self.slots.len(), false);
+        }
+        self.heur_slot[slot] = self.mark_heur;
+        self.heur_stats[2] += u64::from(self.mark_heur);
         if self.grp_slot.len() < self.slots.len() {
             self.grp_slot.resize(self.slots.len(), 0);
         }
         self.grp_slot[slot] = 0;
         if self.grp_on {
-            let org = if self.mark_lcg { super::clauselen::ORG_LCG } else { self.grp_org as usize };
+            let org = if self.mark_heur { super::clauselen::ORG_HEUR } else if self.mark_lcg { super::clauselen::ORG_LCG } else { self.grp_org as usize };
             let n = self.slots[slot].as_ref().map_or(0, |c| c.len());
             let g = super::clauselen::grp(org, n);
             if self.grp.len() < super::clauselen::NGRP {
@@ -1217,7 +1231,7 @@ impl LitConflictPool {
                         self.last_conflict = Some(c.clone());
                         self.stats[org][1] += 1;
                         if self.dive_slot.get(s).copied().unwrap_or(false) { self.dive_stats[0] += 1; dng_add(5, 1); }
-                        if self.lcg_slot.get(s).copied().unwrap_or(false) { self.lcg_stats[0] += 1; if !self.lcg_used.get(s).copied().unwrap_or(true) { self.lcg_used[s] = true; self.lcg_used_n += 1; } }
+                        if self.heur_slot.get(s).copied().unwrap_or(false) { self.heur_stats[0] += 1; } if self.lcg_slot.get(s).copied().unwrap_or(false) { self.lcg_stats[0] += 1; if !self.lcg_used.get(s).copied().unwrap_or(true) { self.lcg_used[s] = true; self.lcg_used_n += 1; } }
                         if self.grp_on { let g = self.grp_slot.get(s).copied().unwrap_or(0); if g > 0 { self.grp[g as usize - 1][3] += 1; } }
                     if self.img_slot.get(s) == Some(&1) { self.img_slot[s] = 2; self.img_stats[1] += 1; } if self.node_slot.get(s) == Some(&1) { self.node_slot[s] = 2; self.node_stats[1] += 1; } if self.carry_slot.get(s) == Some(&1) { self.carry_slot[s] = 2; self.carry_stats[1] += 1; }
                         if let Some(u) = self.uses.get_mut(s) { *u += 1; }
@@ -1286,7 +1300,7 @@ impl LitConflictPool {
                     self.deep_use(s, dom.infeasible, fix_age[i]);
                     self.stats[org][2] += 1;
                     if self.dive_slot.get(s).copied().unwrap_or(false) { self.dive_stats[1] += 1; dng_add(6, 1); }
-                    if self.lcg_slot.get(s).copied().unwrap_or(false) { self.lcg_stats[1] += 1; if self.lcg_tlog_on { self.lcg_tlog.push((k, upper)); } if !self.lcg_used.get(s).copied().unwrap_or(true) { self.lcg_used[s] = true; self.lcg_used_n += 1; } }
+                    if self.heur_slot.get(s).copied().unwrap_or(false) { self.heur_stats[1] += 1; } if self.lcg_slot.get(s).copied().unwrap_or(false) { self.lcg_stats[1] += 1; if self.lcg_tlog_on { self.lcg_tlog.push((k, upper)); } if !self.lcg_used.get(s).copied().unwrap_or(true) { self.lcg_used[s] = true; self.lcg_used_n += 1; } }
                     if self.grp_on { let g = self.grp_slot.get(s).copied().unwrap_or(0); if g > 0 { self.grp[g as usize - 1][3] += 1; } }
                     if self.img_slot.get(s) == Some(&1) { self.img_slot[s] = 2; self.img_stats[1] += 1; } if self.node_slot.get(s) == Some(&1) { self.node_slot[s] = 2; self.node_stats[1] += 1; } if self.carry_slot.get(s) == Some(&1) { self.carry_slot[s] = 2; self.carry_stats[1] += 1; }
                     if let Some(u) = self.uses.get_mut(s) { *u += 1; }
@@ -1304,7 +1318,7 @@ impl LitConflictPool {
                     }
                     self.stats[org][1] += 1;
                         if self.dive_slot.get(s).copied().unwrap_or(false) { self.dive_stats[0] += 1; dng_add(5, 1); }
-                        if self.lcg_slot.get(s).copied().unwrap_or(false) { self.lcg_stats[0] += 1; if !self.lcg_used.get(s).copied().unwrap_or(true) { self.lcg_used[s] = true; self.lcg_used_n += 1; } }
+                        if self.heur_slot.get(s).copied().unwrap_or(false) { self.heur_stats[0] += 1; } if self.lcg_slot.get(s).copied().unwrap_or(false) { self.lcg_stats[0] += 1; if !self.lcg_used.get(s).copied().unwrap_or(true) { self.lcg_used[s] = true; self.lcg_used_n += 1; } }
                         if self.grp_on { let g = self.grp_slot.get(s).copied().unwrap_or(0); if g > 0 { self.grp[g as usize - 1][3] += 1; } }
                     if self.img_slot.get(s) == Some(&1) { self.img_slot[s] = 2; self.img_stats[1] += 1; } if self.node_slot.get(s) == Some(&1) { self.node_slot[s] = 2; self.node_stats[1] += 1; } if self.carry_slot.get(s) == Some(&1) { self.carry_slot[s] = 2; self.carry_stats[1] += 1; }
                         if let Some(u) = self.uses.get_mut(s) { *u += 1; }
@@ -1424,7 +1438,7 @@ impl LitConflictPool {
                             self.ages[s] = 0;
                             self.stats[org][1] += 1;
                         if self.dive_slot.get(s).copied().unwrap_or(false) { self.dive_stats[0] += 1; dng_add(5, 1); }
-                        if self.lcg_slot.get(s).copied().unwrap_or(false) { self.lcg_stats[0] += 1; if !self.lcg_used.get(s).copied().unwrap_or(true) { self.lcg_used[s] = true; self.lcg_used_n += 1; } }
+                        if self.heur_slot.get(s).copied().unwrap_or(false) { self.heur_stats[0] += 1; } if self.lcg_slot.get(s).copied().unwrap_or(false) { self.lcg_stats[0] += 1; if !self.lcg_used.get(s).copied().unwrap_or(true) { self.lcg_used[s] = true; self.lcg_used_n += 1; } }
                         if self.grp_on { let g = self.grp_slot.get(s).copied().unwrap_or(0); if g > 0 { self.grp[g as usize - 1][3] += 1; } }
                     if self.img_slot.get(s) == Some(&1) { self.img_slot[s] = 2; self.img_stats[1] += 1; } if self.node_slot.get(s) == Some(&1) { self.node_slot[s] = 2; self.node_stats[1] += 1; } if self.carry_slot.get(s) == Some(&1) { self.carry_slot[s] = 2; self.carry_stats[1] += 1; }
                         if let Some(u) = self.uses.get_mut(s) { *u += 1; }
@@ -1521,7 +1535,7 @@ impl LitConflictPool {
                     self.deep_use(s, dom.infeasible, fix_age[i]);
                     self.stats[org][2] += 1;
                     if self.dive_slot.get(s).copied().unwrap_or(false) { self.dive_stats[1] += 1; dng_add(6, 1); }
-                    if self.lcg_slot.get(s).copied().unwrap_or(false) { self.lcg_stats[1] += 1; if self.lcg_tlog_on { self.lcg_tlog.push((k, upper)); } if !self.lcg_used.get(s).copied().unwrap_or(true) { self.lcg_used[s] = true; self.lcg_used_n += 1; } }
+                    if self.heur_slot.get(s).copied().unwrap_or(false) { self.heur_stats[1] += 1; } if self.lcg_slot.get(s).copied().unwrap_or(false) { self.lcg_stats[1] += 1; if self.lcg_tlog_on { self.lcg_tlog.push((k, upper)); } if !self.lcg_used.get(s).copied().unwrap_or(true) { self.lcg_used[s] = true; self.lcg_used_n += 1; } }
                     if self.grp_on { let g = self.grp_slot.get(s).copied().unwrap_or(0); if g > 0 { self.grp[g as usize - 1][3] += 1; } }
                     if self.img_slot.get(s) == Some(&1) { self.img_slot[s] = 2; self.img_stats[1] += 1; } if self.node_slot.get(s) == Some(&1) { self.node_slot[s] = 2; self.node_stats[1] += 1; } if self.carry_slot.get(s) == Some(&1) { self.carry_slot[s] = 2; self.carry_stats[1] += 1; }
                     if let Some(u) = self.uses.get_mut(s) { *u += 1; }
@@ -1539,7 +1553,7 @@ impl LitConflictPool {
                     }
                     self.stats[org][1] += 1;
                         if self.dive_slot.get(s).copied().unwrap_or(false) { self.dive_stats[0] += 1; dng_add(5, 1); }
-                        if self.lcg_slot.get(s).copied().unwrap_or(false) { self.lcg_stats[0] += 1; if !self.lcg_used.get(s).copied().unwrap_or(true) { self.lcg_used[s] = true; self.lcg_used_n += 1; } }
+                        if self.heur_slot.get(s).copied().unwrap_or(false) { self.heur_stats[0] += 1; } if self.lcg_slot.get(s).copied().unwrap_or(false) { self.lcg_stats[0] += 1; if !self.lcg_used.get(s).copied().unwrap_or(true) { self.lcg_used[s] = true; self.lcg_used_n += 1; } }
                         if self.grp_on { let g = self.grp_slot.get(s).copied().unwrap_or(0); if g > 0 { self.grp[g as usize - 1][3] += 1; } }
                     if self.img_slot.get(s) == Some(&1) { self.img_slot[s] = 2; self.img_stats[1] += 1; } if self.node_slot.get(s) == Some(&1) { self.node_slot[s] = 2; self.node_stats[1] += 1; } if self.carry_slot.get(s) == Some(&1) { self.carry_slot[s] = 2; self.carry_stats[1] += 1; }
                         if let Some(u) = self.uses.get_mut(s) { *u += 1; }
@@ -1593,4 +1607,18 @@ mod tests {
         assert_eq!(pool.propagate(&p, &mut d, pos), Ok(1));
         assert_eq!(d.up[1], 0.0);
     }
+}
+
+/// ヒューリスティクスの中の LCG (LCGPRIMAL の腕 2・3 の FJ・Local-MIP との往復、SUBLCG の RINS・RENS・ALNS の前段など) が学んだ節の
+/// 受け渡しの形 (出どころ「heur」。HEAD5 経由の利用者の取り決め、2026-12-11)。木へは 1T・木のスレッドなら
+/// [`super::solver::Solver::give_heur_clauses`]、別のスレッドからは [`super::lcgthread::Shared::push_heur`] (LCG の専用スレッドの受け渡し) で入れる。
+/// - `cl`: 節 (木の問題の列の番号)。`lbd`: 節ごとの LBD (足りない分・0 は長さ)。
+/// - `u`: 正しさの札。+∞ なら Global (打ち切り値に頼らない。仮定の下で学んだ節は、仮定を決定として置いた解析で仮定の否定を文字に含むので
+///   Global のまま)。有限なら Below(u) (定数項を除いた目的の値が u より良い解でだけ成り立つ。木は今の刈りの上限が u 以下のときだけ使う)。
+/// - `who`: 出した試作の名前 (診断)。
+pub(crate) struct HeurClauses {
+    pub cl: Vec<Vec<Lit>>,
+    pub lbd: Vec<u32>,
+    pub u: f64,
+    pub who: &'static str,
 }

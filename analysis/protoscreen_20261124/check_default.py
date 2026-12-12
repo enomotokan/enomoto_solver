@@ -102,6 +102,12 @@ HIGHSFIX 2 組目の `ENOMOTO_T_DOMCOL_WORST_ABS`・`ENOMOTO_T_POLISH_NEED`・`E
 2026-12-11: `ENOMOTO_MIP_ROOTLPP=twx` の既定化 (根の周りの既定化の続き、親の依頼・利用者の承認) で exp-1-500-5-5 (5 → 0)・qnet1 (5 → 4)・
 mik-250-20-75-4 (6931 → 3801、merge した LCGBANK=pieqo6R の既定化の後では 6173 → 4171) のノード数が変わった (目的値は同じ。2 回解いて同じ) ので、`ref_default.json` を書き直した。`ENOMOTO_MIP_ROOTLPP=0` を
 引数で渡すと前の基準と全部一致する (analysis/rootdef_20261210)。
+2026-12-11: `ENOMOTO_MIP_RLPPU=a` の既定化 (HEAD5 の依頼・利用者の判断「中立なら入れる」) で qnet1 のノード数が 4 → 1 に変わった
+(目的値は同じ。2 回解いて同じ) ので、`ref_default.json` を書き直した。`ENOMOTO_MIP_RLPPU=0` を引数で渡すと前の基準と全部一致する
+(analysis/rootlpp_20261209 10 節)。
+2026-12-12: `ENOMOTO_MIP_LCGTKX` の既定化 (HEAD5 の依頼・利用者の判断) で mik-250-20-75-4 のノード数が 4171 → 3863 に変わった
+(目的値は同じ。2 回解いて同じ) ので、`ref_default.json` を書き直した。`ENOMOTO_MIP_LCGTKX=0` を引数で渡すと前の基準と全部一致する
+(analysis/worse_primal_20261211 7.6 節)。
 """
 import json, os, subprocess, sys
 from pathlib import Path
