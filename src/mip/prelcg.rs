@@ -57,7 +57,9 @@ use std::collections::HashSet;
 ///   木の LCG の 1 回ごとに、その回に学んだ本数 (少なくとも 1) だけ、確率 (木で効いた + 1) / (渡した + 2) で渡す (長さの上限なし)。
 ///   長さ 1 の節はいつも渡す。探索役の中には全部残す
 /// - `K`: 前は `A` の `k` を外す文字。2026-12-08 から `A` は `k` を含まないので、`A` と並べても変わらない (残した)
-/// - `A`: まとめた形 (親の依頼、2026-12-06)。`F`・`q` (2026-12-07、葉の LP を回の残りの手間で止める直しの後)・`H` を含む。
+/// - `A`: まとめた形 (親の依頼、2026-12-06)。`F`・`q` (2026-12-07、葉の LP を回の残りの手間で止める直しの後) を含む。
+///   2026-12-12 から `H` は含まない (HEAD5 の依頼・利用者の判断。analysis/noh_20261212: P58+lcgproof で中立、chromaticindex1024-7 で
+///   1T 0.63・4T 0.54 倍、bnatt500 1T の上限 2 回を解く。悪いのは 30n20b8・qiu の 1T の一部)。前の形は `APQJUKH`
 ///   スレッドの数によらず、探索役を持ち越して作り直す (2026-12-08、利用者の判断。前は 2 本以上のスレッドで `k` (探索役を捨てる) を含んでいた。
 ///   今の版の比べで、4T は `KH` が `k` より速く (bnatt500 が時間切れから 90〜100 秒で証明、bnatt400 15 秒→6 秒)、1T でも `H` で
 ///   bnatt400 が 24 秒→15 秒。analysis/carrylcg_20261208。それより前の 4T の比べ (analysis/prelcg_20261206 の 10 節) では `KH` が遅かった)。
@@ -137,15 +139,23 @@ pub(crate) fn has(c: char) -> bool {
     value().is_some_and(|v| v.contains(c) || (c == 'V' && (v.contains('W') || v.contains('G'))) || (v.contains('A') && implied_by_a(c)))
 }
 
-/// `A` (まとめた形) が含む文字: `F`・`q`・`H` (探索役を持ち越して作り直す。スレッドの数によらない)。
+/// `A` (まとめた形) が含む文字: `F`・`q` (`H` は 2026-12-12 から含まない。持ち越した探索役の活動度・phase・再スタートの間隔をそのまま使う)。
 /// PRECHAIN の `L` (`ebL`) は [`super::prechain`] の側で `A` から入れる
 fn implied_by_a(c: char) -> bool {
-    match c {
-        'F' => true,
-        'q' => true,
-        'H' => true,
-        _ => false,
-    }
+    matches!(c, 'F' | 'q')
+}
+
+thread_local! {
+    /// 試作 `ENOMOTO_MIP_ROOTLCGCORE` の `e` ([`lend_eff`]): 最後の回の (LCG の成果 ÷ 手間, LCG 以外の前処理の成果 ÷ 手間)
+    static LEND: Cell<Option<(f64, f64)>> = const { Cell::new(None) };
+}
+
+/// 試作 `ENOMOTO_MIP_ROOTLCGCORE` の `e` (analysis/worse_primal_20261211 7.9 節): 前処理の LCG の最後の回の成果 ÷ 手間が、LCG 以外の前処理の
+/// 成果 ÷ 手間を上回ったか (根の LP の同時実行の間に LCG の専用スレッドにコアを回すかの判断。比べる相手は今ある量で、閾値は置かない)。
+/// 前処理の LCG が回っていなければ偽
+pub(crate) fn lend_eff() -> (bool, Option<(f64, f64)>) {
+    let v = LEND.with(|l| l.get());
+    (v.is_some_and(|(l, o)| l > o), v)
 }
 
 /// 主の求解のスレッドの数 ([`begin`] が置く。木のスレッドからも読むので thread_local にしない)
@@ -483,6 +493,7 @@ impl Host for PHost<'_> {
     }
     fn on_solution(&mut self, x: &[f64]) {
         let z = self.p.objective(x) - self.p.offset;
+        super::phase_inc("prelcg_sol", Some(z + self.p.offset));
         if self.sol.is_none() || z <= self.lim {
             *self.sol = Some(x.to_vec());
         }
@@ -987,7 +998,8 @@ fn round_inner(prob: &mut MipProblem, verbose: bool) -> Round {
     // LCG 以外の前処理の効率 (前の回までの LCG の回の間に前処理が締めた境界・足した衝突の組を同じ物差しで数えた成果 / その手間の合計) を
     // 上回ったときだけ、前の回の倍の長さで次の回を回す。上回らなければ回さない。lpprobe の最初の LP の後は条件が変わるので、前の回と
     // 同じ長さで 1 回試し直す。最初の回の長さは今まで通り (それまでの前処理の手間)
-    if has('V') {
+    // 試作 `ENOMOTO_MIP_ROOTLCGCORE` の `e` ([`lend_eff`]) も、LCG 以外の前処理の成果と手間を数える (数えるだけで回の長さは変えない)
+    if has('V') || super::lcgthread::rootlcgcore('e') {
         if let Some(s) = stx.as_mut().filter(|s| s.n == prob.n && s.lo.len() == prob.n) {
             let tightened = (0..prob.n).filter(|&j| prob.col_lo[j] > s.lo[j] || prob.col_up[j] < s.up[j]).count();
             let edges = prob.conflict_edges.len().saturating_sub(s.edges_len);
@@ -1441,13 +1453,23 @@ fn round_inner(prob: &mut MipProblem, verbose: bool) -> Round {
                             // 補助の探索役は `M` (途中の段の LP) を使わない (何もしない置き場を渡す)
                             let mut nslot = NodeSlot::default();
                             let mut hh = PHost { p: pr, sol: &mut hsol, stop: hstop, lim, leaves: &mut hp.leaves, leaf: &mut hp.leaf, node: &mut nslot, lp_st: &mut hp.lp_st, lp_secs: &mut hp.lp_secs, tick_end: te };
+                            // `w`: 補助のスレッドでも、ふだん数えない LCG の手間を数える (`lcg_extra` はスレッドごと。主は回の始めで立てる)
+                            let _lx = crate::ticks::lcg_extra_guard(has('w'));
                             let (_, o) = hp.eng.solve_under(pr, None, &hprm, &mut hh, &[]);
                             let closed = o.end == End::Closed && o.unknown_leaves == 0 && !hp.eng.is_tainted();
                             (o, hsol, closed)
                         })
                     })
                     .collect();
+                // 試作の診断 `ENOMOTO_MIP_PRELCG_KNUTH` ([`super::lcg::knuth_dives`]): 主の探索役の呼び出しの間だけ潜る
+                let kn = super::lcg::knuth_k() > 0;
+                if kn {
+                    super::lcg::KNUTH_ON.with(|f| f.set(true));
+                }
                 let (_, o) = s.eng.solve_under(pr, None, &prm, &mut h, &[]);
+                if kn {
+                    super::lcg::KNUTH_ON.with(|f| f.set(false));
+                }
                 for hstop in &hstops {
                     hstop.store(true, std::sync::atomic::Ordering::Relaxed);
                 }
@@ -1455,6 +1477,14 @@ fn round_inner(prob: &mut MipProblem, verbose: bool) -> Round {
                 (o, r)
             });
             super::lcg::COUNT_OBJ_ROW.with(|c| c.set(prev));
+            if super::lcg::knuth_k() > 0 {
+                if let Some((lr, dead, kt, md)) = s.eng.knuth_now(prob, &obj, lim) {
+                    eprintln!(
+                        "MIP: KNUTH round-end round {} conflicts {} ticks {:.4e} closed {} log2R {:.3} mean depth {:.2} dead {:.3} dive ticks {:.3e}",
+                        s.st.rounds, out.conflicts, crate::ticks::total() - tk, s.eng.closed(), lr, md, dead, kt
+                    );
+                }
+            }
             let mut help_closed = false;
             if nh > 0 {
                 s.n_st[1] += nh as u64;
@@ -2038,6 +2068,10 @@ fn round_inner(prob: &mut MipProblem, verbose: bool) -> Round {
     s.st.ticks += used;
     s.last_end = clk();
     s.st.per_round.push([budget, used, gain, (s.st.leaf_lp[0] - lp0.0) as f64, s.st.leaf_lp_secs - lp0.1]);
+    // 試作 `ENOMOTO_MIP_ROOTLCGCORE` の `e`: この回の LCG の成果 ÷ 手間と、LCG 以外の前処理の成果 ÷ 手間 (前の回までの LCG の回の間) を控える
+    if super::lcgthread::rootlcgcore('e') {
+        LEND.with(|l| l.set(Some((gain / used.max(1.0), s.pre_gain / s.pre_ticks.max(1.0)))));
+    }
     // 試作 `ENOMOTO_MIP_PRBORD` の `l` ([`super::prbord`]、HNG2): 回の終わりの探索役の活動度 (VSIDS) を、プロービングの並べ方に渡す
     if super::prbord::has('l') {
         let act: Vec<(usize, f64)> = s.eng.activity().iter().copied().enumerate().filter(|&(j, a)| j < prob.n && a > 0.0).collect();
