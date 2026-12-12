@@ -872,6 +872,11 @@ pub(crate) fn phase_inc(name: &str, z: Option<f64>) {
     if !*ON.get_or_init(|| env_str!("ENOMOTO_MIP_PHASE_INC").is_some()) {
         return;
     }
+    // 段の印は主の求解だけ: 成分分解の中 ([`trace_inc_comp`] の表がある間。成分の小さな求解・その手伝いのスレッド) では段を記録せず、
+    // 代わりに `compsplit` の印を 1 回だけ出す (成分の値は全体の値でなく、成分の根 LP の時刻を全体の段と取り違えた、README 7 節)
+    let in_comp = INC_TRACE.lock().ok().is_some_and(|s| s.comp.is_some());
+    let name = if in_comp { "compsplit" } else { name };
+    let z = if in_comp { None } else { z };
     let Ok(mut seen) = SEEN.lock() else { return };
     if seen.iter().any(|s| s == name) {
         return;
