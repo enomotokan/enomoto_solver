@@ -3266,6 +3266,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
         self.dive_neighbourhood(target_fixed, None)
     }
 
+    /// 試作 `ENOMOTO_MIP_TREERENS` ([`super::solver::Solver::treerens_tick`]) から: 今のノードの LP 解からのダイビング式 RENS
+    pub(super) fn dive_neighbourhood_pub(&mut self, target_fixed: Option<f64>) -> (bool, f64) {
+        self.dive_neighbourhood(target_fixed, None)
+    }
+
     /// `ENOMOTO_MIP_ROBUST_TSTALL` (試作、既定では使わない) の 1 回分 ([`super::solver::Solver::robust_tstall_tick`])。
     /// (計測のときの名前は `ENOMOTO_MIP_ROBUST_STALL` だったが、ほかの試作 ([`super::solver::robust_stall`]) と重なったので改名した)
     /// 暫定解があれば local branching → proximity → ALNS ([`Self::alns`]) を `turn` で順に 1 つ (呼ぶ側が時間の上限を延ばす)、
