@@ -11,6 +11,7 @@ WT = D.parents[1]
 arm, th, tl, probs = sys.argv[1], sys.argv[2], float(sys.argv[3]), sys.argv[4].split(",")
 extra = dict(a.split("=", 1) for a in sys.argv[5:])
 TAG = os.environ.get("RW_TAG", "def")
+(D / "logs").mkdir(exist_ok=True)
 OUT = D / os.environ.get("RW_OUT", "res.jsonl")
 SRC = subprocess.run(["git", "-C", str(WT), "rev-parse", "--short=9", "HEAD"], capture_output=True, text=True).stdout.strip()
 HS = r'''
