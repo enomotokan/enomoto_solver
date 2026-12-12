@@ -19,7 +19,8 @@
 //! - 木の切れの長さ: ほかの腕の 1 切れの手間の平均 (まだなければ、木に入るまでの手間を腕の数で等分した量)。
 use super::hybrid::ArmStats;
 
-/// `ENOMOTO_MIP_GAPALLOC` の値 (既定は空 = 切)。`1` = 段 1 (木と腕を g の縮みで時分け)、`a` = 取り分の中の腕の選び ([`ShareAlloc`])
+/// `ENOMOTO_MIP_GAPALLOC` の値 (既定は空 = 切)。`1` = 段 1 (木と腕を g の縮みで時分け)、`a` = 取り分の中の腕の選び ([`ShareAlloc`])、
+/// `b` = 木の残りの重みの減りで木と腕を時分け、`u` = (a・b の) 改善の成果に、刈れない残りの重み × 縮めた差の割合を足す
 fn val() -> &'static str {
     static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     V.get_or_init(|| env_str!("ENOMOTO_MIP_GAPALLOC").filter(|v| *v != "0" && *v != "off").unwrap_or("").to_string())
@@ -205,6 +206,18 @@ fn unif(s: &mut u64) -> f64 {
     ((*s >> 11) as f64 + 0.5) / (1u64 << 53) as f64
 }
 
+/// ln Gamma(k, 1) の標本 ([`gamma`] の対数。k < 1 の U^(1/k) が 0 に潰れて、腕どうしが同点 (番号の小さい腕の勝ち) にならないように)
+fn ln_gamma_s(k: f64, s: &mut u64) -> f64 {
+    if k <= 0.0 {
+        return f64::NEG_INFINITY;
+    }
+    if k < 1.0 {
+        let u = unif(s);
+        return gamma(k + 1.0, s).ln() + u.ln() / k;
+    }
+    gamma(k, s).ln()
+}
+
 /// Gamma(k, 1) (Marsaglia–Tsang。k < 1 は Gamma(k + 1) × U^(1/k))
 fn gamma(k: f64, s: &mut u64) -> f64 {
     if k <= 0.0 {
@@ -276,7 +289,21 @@ impl ShareAlloc {
             }
         }
         let mean = if tn > 0.0 { tt / tn } else { 1.0 };
-        let m = (hs / (tn + 1.0)).clamp(1e-12, 1.0 - 1e-12);
+        // どの腕もまだ成果 0 なら、どの腕の事後も同じ情報しかないので、手間の最も少ない腕を回す (前は事前がほぼ 0 に潰れ、抽いた値が全部 0 の
+        // 同点で番号 0 (木) がいつも勝ち、gapb2 の trento1・brazil3 で解の側の腕が 1 回ずつしか回らず、既定では ALNS・LCG が出した改善が出なかった)。
+        // 継起の規則 (成果 + 1) / (回数 + 2) で事前を持ち上げる形は、成果 (割り引いた重みの単位、1 切れ 1e-3 ほど) に比べて + 1 が大きすぎ、
+        // 成果 0 の腕に timtab1 で手間の 4 割を配った (113 秒、前は 70〜80 秒)
+        if hs <= 0.0 {
+            let mut best = (0usize, f64::INFINITY);
+            for i in 0..k {
+                if ok[i] && self.ticks[i] < best.1 {
+                    best = (i, self.ticks[i]);
+                }
+            }
+            return best.0;
+        }
+        // 比べは対数で (小さい形の Gamma の標本が 0 に潰れて同点にならないように)
+        let m = (hs / (tn + 1.0)).clamp(1e-300, 1.0 - 1e-12);
         let mut best = (0usize, f64::NEG_INFINITY);
         for i in 0..k {
             if !ok[i] {
@@ -284,11 +311,12 @@ impl ShareAlloc {
             }
             let a = m + self.st[i].hits;
             let b = (1.0 - m) + (self.st[i].n - self.st[i].hits).max(0.0);
-            let x = gamma(a, &mut self.rng);
-            let y = gamma(b, &mut self.rng);
-            let th = if x + y > 0.0 { x / (x + y) } else { 0.0 };
+            let lx = ln_gamma_s(a, &mut self.rng);
+            let ly = ln_gamma_s(b, &mut self.rng);
+            let hi = lx.max(ly);
+            let lth = if hi.is_finite() { lx - (hi + ((lx - hi).exp() + (ly - hi).exp()).ln()) } else { f64::NEG_INFINITY };
             let per = ((self.ticks[i] + mean) / (self.st[i].n + 1.0)).max(1.0);
-            let sc = th / per;
+            let sc = lth - per.ln();
             if sc > best.1 {
                 best = (i, sc);
             }
