@@ -36,3 +36,17 @@ HEAD5 の依頼: 当方は irish-electricity で、4T が 6.58e6、1T が解な�
 
 - HiGHS は 1T で、59.5 秒に central rounding で 3.81e6 を出す。当方の B は、根の LP が 67 秒かかるぶん遅い。
 - 4T と、解の悪い問題での確かめは続けて行う。
+
+## 4. irish-electricity 4T 600 秒 (B の設定、`logs/irish_B_t4.log.gz`)
+
+- 内点からの丸めが 3 点目で解を出した (根、27 秒の丸め)。
+- 暫定解の推移: 6.580e6 (75 秒) → 4.064e6 (114 秒) → 4.053e6 (309 秒)。
+- 前の既定は 6.580e6 (LCG スレッドの解だけ)、HiGHS は 3.745e6。
+
+## 5. 確かめ (`plan1.sh`、結果は `res.jsonl`)
+
+- irish-electricity 1T (B)、4T (既定)。
+- worse_primal で先端でも悪いままの問題で、既定と B を並べる。
+  - 1T: neos-2746589-doon・rd-rplusc-21・map16715-04・splice1k1・supportcase10・nursesched-medium-hint03。
+  - 4T: neos-848589・map10・supportcase12。
+  - bab2 は前処理が終わらない別の件なので外した。
