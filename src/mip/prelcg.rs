@@ -2550,6 +2550,8 @@ thread_local! {
     /// [`probe_compare`] の LCG の手の使い回し (普通のプロービングの `PREMARG` の `r` と同じ規則): 前の回が成果 0 なら、その回に渡した
     /// 列の状態 (n, 整数の印, 下限, 上限) と結果。成果があれば消す。求解の始めに消す ([`reset_probe_last`])
     static PRB_LAST: std::cell::RefCell<Option<(usize, Vec<bool>, Vec<f64>, Vec<f64>, ProbeOut)>> = const { std::cell::RefCell::new(None) };
+    /// 試作 `ENOMOTO_MIP_PRBENUM` の `k`: この求解で最後の PRELCG `P` の巡の列の調べの得 ÷ 手間 (ticks)。次の巡の列挙の途中の止めの物差し
+    static PRB_SWEEP_EFF: std::cell::Cell<Option<f64>> = const { std::cell::Cell::new(None) };
 }
 
 thread_local! {
@@ -2560,6 +2562,7 @@ thread_local! {
 /// [`PRB_LAST`] を消す (主の求解の始め。普通のプロービングの `PROBREP_LAST` と同じ所)
 pub(crate) fn reset_probe_last() {
     PRB_LAST.with(|c| *c.borrow_mut() = None);
+    PRB_SWEEP_EFF.with(|c| c.set(None));
 }
 
 /// 普通のプロービングが使い回した (`PROBREP`・`PREMARG` の `r`)
@@ -2769,13 +2772,26 @@ pub(crate) fn lcg_probe(p0: &MipProblem, time_cut: Option<f64>, allow_reuse: boo
             // 組が溢れて落ちた)
             let mut k = 0usize;
             // 巡ごとに 1 回、短い 0-1 行の列挙も回す (普通のプロービングも 1 回ごとに列挙の前処理を回す)
-            eng.probe_enum = eng.probe_full && enum_on;
+            // 試作 `ENOMOTO_MIP_PRBENUM` ([`super::lcg::Engine::prbenum`]): `k` は列挙の止めの物差しに直前の巡の列の調べの得 ÷ 手間を渡す
+            // (なければ 0 = 止めない)、`a` は列挙を列の調べの後に回す
+            let (pk, pa_after) = (super::lcg::Engine::prbenum('k'), super::lcg::Engine::prbenum('a') && time_cut.is_none());
+            eng.probe_enum = eng.probe_full && enum_on && !pa_after;
+            eng.enum_ref = pk.then(|| PRB_SWEEP_EFF.with(|c| c.get()).unwrap_or(0.0));
+            let acc0 = eng.sweep_acc;
             for ch in cols.chunks(256) {
                 k += eng.probe_sweep(pa, None, ch, f64::INFINITY, &mut out);
                 if out.infeasible || time_cut.is_some_and(|t| t0.elapsed().as_secs_f64() > t) || (time_cut.is_none() && super::presolve_stop()) {
                     cut = !out.infeasible;
                     break;
                 }
+            }
+            if pk && eng.sweep_acc.1 > acc0.1 {
+                PRB_SWEEP_EFF.with(|c| c.set(Some((eng.sweep_acc.0 - acc0.0) / (eng.sweep_acc.1 - acc0.1))));
+            }
+            if pa_after && eng.probe_full && enum_on && !out.infeasible && !cut {
+                eng.probe_enum = true;
+                eng.enum_ref = pk.then(|| PRB_SWEEP_EFF.with(|c| c.get()).unwrap_or(0.0));
+                eng.probe_sweep(pa, None, &[], f64::INFINITY, &mut out);
             }
             passes += 1;
             if verbose {
