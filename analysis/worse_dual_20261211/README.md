@@ -344,7 +344,7 @@ HEAD5 経由で担当に回した)。既定の腕 (e) はその影響を受け�
 ### 12.4 確かめ
 
 - `p`: fuzz 一式 1T・4T・symrestart すべて bad 0 (proprow/fuzz_p_*.out、tiny の refbad 1 は HiGHS の既知の誤り)。
-- `s`: fuzz 一式 (proprow/fuzz_s_*.out): 下に追記。check_default は既定の道筋で一致 (mik-250-20-75-4 のずれは LCGLEAFLEN の既定化から、その記録どおり)。
+- `s`: fuzz 一式 1T・4T・symrestart すべて bad 0 (proprow/fuzz_s_*.out、直した版)。cargo test は push_checked で通した。check_default は既定の道筋で一致 (mik-250-20-75-4 のずれは LCGLEAFLEN の既定化から、その記録どおり)。
 
 ### 12.5 まとめ
 
