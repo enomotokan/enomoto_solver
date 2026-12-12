@@ -19,10 +19,20 @@
 //! - 木の切れの長さ: ほかの腕の 1 切れの手間の平均 (まだなければ、木に入るまでの手間を腕の数で等分した量)。
 use super::hybrid::ArmStats;
 
-/// `ENOMOTO_MIP_GAPALLOC` (既定は切)
+/// `ENOMOTO_MIP_GAPALLOC` の値 (既定は空 = 切)。`1` = 段 1 (木と腕を g の縮みで時分け)、`a` = 取り分の中の腕の選び ([`ShareAlloc`])
+fn val() -> &'static str {
+    static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    V.get_or_init(|| env_str!("ENOMOTO_MIP_GAPALLOC").filter(|v| *v != "0" && *v != "off").unwrap_or("").to_string())
+}
+
+/// 値が文字 `c` を含むか
+pub(crate) fn has(c: char) -> bool {
+    val().contains(c)
+}
+
+/// 段 1 (`1`)
 pub(crate) fn on() -> bool {
-    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *V.get_or_init(|| env_str!("ENOMOTO_MIP_GAPALLOC").is_some_and(|v| v != "0" && v != "off"))
+    has('1')
 }
 
 pub(crate) const G_TREE: usize = 0;
@@ -218,5 +228,86 @@ fn gamma(k: f64, s: &mut u64) -> f64 {
         if u.ln() < 0.5 * x * x + d - d * v + d * v.ln() {
             return d * v;
         }
+    }
+}
+
+/// `a` (HEAD5 経由の利用者の判断 (a)、14 節): 取り分の大きさは今の決め方のまま、取り分の中の腕の選びだけに配分を使う。物差しは (b) の
+/// 「木の残りの重みの減り」(根 1、深さ d の開いたノード 2^−d): 1 回の成果 = 暫定解が良くなった瞬間に刈れる開いたノードの重み (改善の前後の
+/// 打ち切り値の間に下界がある開いたノード。最初の解はそれに 1 を足す) + 閉じたら残りの重みの全部。費用は手間。
+/// 事前は段 1 と同じ重み 1 回分の Beta(m, 1 − m) (m は全部の腕の成果の平均)。割り引きは、残りの重みが減った比で古い成果を軽くする
+pub(crate) struct ShareAlloc {
+    st: Vec<ArmStats>,
+    ticks: Vec<f64>,
+    w_at: f64,
+    rng: u64,
+    pub n: Vec<[u64; 2]>,
+    pub tgain: Vec<f64>,
+    pub tticks: Vec<f64>,
+}
+
+impl ShareAlloc {
+    pub(crate) fn new(k: usize, seed: u64) -> Self {
+        ShareAlloc { st: vec![ArmStats::default(); k], ticks: vec![0.0; k], w_at: f64::INFINITY, rng: seed | 1, n: vec![[0; 2]; k], tgain: vec![0.0; k], tticks: vec![0.0; k] }
+    }
+
+    /// 残りの重み `w` で割り引き、使える腕 (`ok`) から 1 つ選ぶ (まだ一度も回していない腕を先に、番号の順)
+    pub(crate) fn pick(&mut self, ok: &[bool], w: f64) -> usize {
+        if w.is_finite() && self.w_at.is_finite() && w < self.w_at && self.w_at > 0.0 {
+            let f = w / self.w_at;
+            for a in &mut self.st {
+                a.hits *= f;
+            }
+        }
+        if w.is_finite() {
+            self.w_at = w;
+        }
+        let k = self.st.len();
+        for i in 0..k {
+            if ok[i] && self.n[i][0] == 0 {
+                return i;
+            }
+        }
+        let (mut tt, mut tn, mut hs) = (0.0, 0.0, 0.0);
+        for i in 0..k {
+            if ok[i] {
+                tt += self.ticks[i];
+                tn += self.st[i].n;
+                hs += self.st[i].hits;
+            }
+        }
+        let mean = if tn > 0.0 { tt / tn } else { 1.0 };
+        let m = (hs / (tn + 1.0)).clamp(1e-12, 1.0 - 1e-12);
+        let mut best = (0usize, f64::NEG_INFINITY);
+        for i in 0..k {
+            if !ok[i] {
+                continue;
+            }
+            let a = m + self.st[i].hits;
+            let b = (1.0 - m) + (self.st[i].n - self.st[i].hits).max(0.0);
+            let x = gamma(a, &mut self.rng);
+            let y = gamma(b, &mut self.rng);
+            let th = if x + y > 0.0 { x / (x + y) } else { 0.0 };
+            let per = ((self.ticks[i] + mean) / (self.st[i].n + 1.0)).max(1.0);
+            let sc = th / per;
+            if sc > best.1 {
+                best = (i, sc);
+            }
+        }
+        best.0
+    }
+
+    pub(crate) fn note(&mut self, i: usize, r: f64, tk: f64) {
+        let r = r.clamp(0.0, 1.0);
+        self.st[i].n += 1.0;
+        self.st[i].hits += r;
+        self.ticks[i] += tk.max(1.0);
+        self.n[i][0] += 1;
+        self.n[i][1] += u64::from(r > 0.0);
+        self.tgain[i] += r;
+        self.tticks[i] += tk.max(0.0);
+    }
+
+    pub(crate) fn line(&self, names: &[&str]) -> String {
+        (0..self.st.len()).map(|i| format!("{} {}/{} gain {:.4e} ticks {:.3e}", names[i], self.n[i][1], self.n[i][0], self.tgain[i], self.tticks[i])).collect::<Vec<_>>().join(", ")
     }
 }

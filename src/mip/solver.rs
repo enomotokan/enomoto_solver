@@ -1934,6 +1934,10 @@ pub(super) struct Solver<'a, L: MipLp> {
     ga_force: Option<bool>,
     /// `GAPALLOC` の改善の役の LCG: 真なら、この回の始めに phase を暫定解に置き直す
     ga_phase_inc: bool,
+    /// `GAPALLOC` の `a` ([`super::gapalloc::ShareAlloc`]): LCG の取り分の中 (今の探索・RUINLM・改善の役の LCG) と、大近傍探索の取り分の中
+    /// (ALNS・RUINLM) の腕の選び
+    ga_lcg: Option<Box<super::gapalloc::ShareAlloc>>,
+    ga_lns: Option<Box<super::gapalloc::ShareAlloc>>,
     /// 前回の LCG の腕の 1 回の終わりの、LCG の節が木で効いた回数 ([`Solver::lcg_tree_uses`]) と、その 1 回が外れで当たりに直せるか
     hy_lcg_use: u64,
     hy_lcg_flip: bool,
@@ -9055,6 +9059,8 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         ga: None,
         ga_force: None,
         ga_phase_inc: false,
+        ga_lcg: None,
+        ga_lns: None,
         hy_lcg_use: 0,
         hy_lcg_flip: false,
         hy_gsig0: (0, 0, 0.0),
@@ -12542,6 +12548,21 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         let mut eng = self.hy_lcg.take().unwrap();
         // 試作 `ENOMOTO_MIP_LCGPRIMAL` の `p`: 暫定解がない間は解探しの形 (覚えた値の初めは今の phase = LP 解)。伸びを下で数える
+        // `GAPALLOC` の `a`: 暫定解がある間、この回を今の探索 (0)・RUINLM (1)・改善の役の LCG (2) のどれに使うかを、刈れる重み ÷ 手間で選ぶ
+        // (取り分の大きさは今の決め方のまま)。大近傍探索の取り分から RUINLM を回すとき (`ga_force`) は選ばない
+        let a_pick = if super::gapalloc::has('a') && self.incumbent.is_some() && !self.params.submip && self.ga_force.is_none() {
+            let w = self.open_weight_queue();
+            let ga = self.ga_lcg.get_or_insert_with(|| Box::new(super::gapalloc::ShareAlloc::new(3, self.rng ^ 0x5A4E_A110_C001)));
+            Some(ga.pick(&[true, true, true], w))
+        } else {
+            None
+        };
+        let a_lim0 = self.prune_limit();
+        let a_inc0 = self.incumbent.is_some();
+        let a_tk0 = crate::ticks::total();
+        if a_pick == Some(2) {
+            self.ga_phase_inc = true;
+        }
         let lcgp = super::lcgprimal('p') && self.incumbent.is_none();
         if super::lcgprimal('p') {
             eng.set_primal(p, lcgp, None);
@@ -12581,12 +12602,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let pick_f0 = if lcgp_ar { self.lcgp_ar.as_ref().map_or(0.0, |a| a.best_frac) } else { eng.primal_frac };
         // 試作 `ENOMOTO_MIP_LCGPRIMAL` の `r` (腕 4、RUINLM): 暫定解がある間は、この回の秒を今の探索と「暫定解を壊して直す」回の
         // どちらに使うかを成果 ÷ 秒で選ぶ。成果はどちらも、暫定解の改善の相対の量 + 新しく出した節の重み ([`super::lcgprimal::Ruin`])
-        let ruin_on = (super::lcgprimal('r') || self.ga_force.is_some()) && self.incumbent.is_some() && !self.params.submip && !lcgp_ar;
+        let ruin_on = (super::lcgprimal('r') || self.ga_force.is_some() || a_pick.is_some()) && self.incumbent.is_some() && !self.params.submip && !lcgp_ar;
         if ruin_on && self.ruin.is_none() {
             self.ruin = Some(Box::new(super::lcgprimal::Ruin::new(self.rng ^ 0x5255_494E_4C4D_0001)));
         }
         // `GAPALLOC` の段 1: 配分が腕を決めたら、それに従う
-        let ruin_k = ruin_on && self.ga_force.unwrap_or_else(|| self.ruin_pick.choose() == 1);
+        let ruin_k = ruin_on && self.ga_force.or(a_pick.map(|k| k == 1)).unwrap_or_else(|| self.ruin_pick.choose() == 1);
         let ruin_z0 = self.incumbent.as_ref().map(|(z, _)| *z);
         // 腕 4 の回の成果 (`LCGBANK` の LCG の腕の成果に足す) と、今の探索の区切りで学んだ節の重み
         let mut ruin_g = 0.0f64;
@@ -12796,6 +12817,16 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 節が木で効いた数は診断として残す (`lcg_tree_uses`)
         let _ = used0;
         let hit = closed || z2 != z;
+        // `GAPALLOC` の `a`: この回の成果 (刈れる重み) を記録する
+        if let Some(k) = a_pick {
+            if k == 2 {
+                self.ga_phase_inc = false;
+            }
+            let r = self.share_reward(a_lim0, a_inc0, closed);
+            if let Some(ga) = self.ga_lcg.as_mut() {
+                ga.note(k, r, crate::ticks::total() - a_tk0);
+            }
+        }
         self.hy_lcg_use = self.lcg_tree_uses();
         self.hy_lcg_flip = false;
         (spent(), hit)
@@ -22665,6 +22696,22 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         } else {
                             None
                         };
+                        // `GAPALLOC` の `a`: 大近傍探索の取り分の 1 回を ALNS (0)・RUINLM (1) のどちらに使うかを、刈れる重み ÷ 手間で選ぶ
+                        let a_lns = if super::gapalloc::has('a') && self.pool.is_none() && self.params.threads <= 1 && !self.params.submip && self.lcgt.is_none() {
+                            let w = self.open_weight_queue();
+                            let ga = self.ga_lns.get_or_insert_with(|| Box::new(super::gapalloc::ShareAlloc::new(2, self.rng ^ 0x5A4E_A110_C002)));
+                            Some(ga.pick(&[true, true], w))
+                        } else {
+                            None
+                        };
+                        let (a_lim0, a_tk0) = (self.prune_limit(), crate::ticks::total());
+                        if a_lns == Some(1) {
+                            // RUINLM の回を、この 1 回の上限の秒 (`submip_time_max`) まで
+                            let cap = self.submip_time_max.min(self.secs_left()).max(0.0);
+                            self.ga_force = Some(true);
+                            let _ = self.hybrid_lcg_run_tk(cap, true);
+                            self.ga_force = None;
+                        } else {
                         match turn {
                             0 => {
                                 self.rins(&x);
@@ -22677,6 +22724,14 @@ impl<'a, L: MipLp> Solver<'a, L> {
                             }
                             _ => {
                                 self.alns(&x);
+                            }
+                        }
+                        }
+                        if let Some(k) = a_lns {
+                            let closed = self.dom.root_dead;
+                            let r = self.share_reward(a_lim0, true, closed);
+                            if let Some(ga) = self.ga_lns.as_mut() {
+                                ga.note(k, r, crate::ticks::total() - a_tk0);
                             }
                         }
                         self.submip_time_max = keep_max;
@@ -27592,6 +27647,26 @@ impl<'a, L: MipLp> Solver<'a, L> {
     }
 
     /// 試作 `ENOMOTO_MIP_ROOTLCG` ([`super::hybrid::rootlcg`]) の根の呼び口では `node` が `None` (深さ 0、ノードの下の LCG は使わない)
+    /// `GAPALLOC` の物差し (b): 待ち行列の開いたノードの重み Σ 2^−深さ (1 スレッド)
+    fn open_weight_queue(&self) -> f64 {
+        self.queue.iter().map(|n| crate::mip::half_pow(n.depth.min(2000) as i32)).sum()
+    }
+
+    /// `GAPALLOC` の `a` の 1 回の成果: 打ち切り値が `lim0` から下がったなら、下界が新しい打ち切り値以上・前の打ち切り値未満の開いたノードの
+    /// 重み (改善で刈れるノード。前に暫定解がなければ 1 を足す)。閉じたなら残りの重みの全部 (と、前に暫定解がなければ 1)
+    fn share_reward(&self, lim0: f64, had_inc: bool, closed: bool) -> f64 {
+        let first = if had_inc { 0.0 } else { 1.0 };
+        if closed {
+            return self.open_weight_queue() + first;
+        }
+        let lim1 = self.prune_limit();
+        if !(lim1 < lim0) {
+            return 0.0;
+        }
+        let w: f64 = self.queue.iter().filter(|n| n.lower_bound >= lim1 && n.lower_bound < lim0).map(|n| crate::mip::half_pow(n.depth.min(2000) as i32)).sum();
+        w + first
+    }
+
     /// 試作 `ENOMOTO_MIP_GAPALLOC` の段 1 を使うか (1 スレッドの外側の木、LCG の専用スレッドなし)
     fn ga_active(&self) -> bool {
         super::gapalloc::on() && !self.params.submip && self.pool.is_none() && self.params.threads <= 1 && self.lcgt.is_none() && self.snap.is_none()
@@ -44263,6 +44338,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             if let Some(ga) = self.ga.as_ref() {
                 eprintln!("MIP: GAPALLOC (1T): {}", ga.line());
+            }
+            if let Some(ga) = self.ga_lcg.as_ref() {
+                eprintln!("MIP: GAPALLOC a (LCG share): {}", ga.line(&["search", "RUINLM", "LCG-improve"]));
+            }
+            if let Some(ga) = self.ga_lns.as_ref() {
+                eprintln!("MIP: GAPALLOC a (LNS share): {}", ga.line(&["ALNS", "RUINLM"]));
             }
             if let Some(ru) = self.ruin.as_ref().filter(|_| !self.params.submip) {
                 // 「search」は今の LCG の探索、「rounds」は腕 4 の回 (問題ごとの時間の割合はこの秒)
