@@ -137,7 +137,7 @@ nolcg・0.2.1 (v021) より 3 倍以上遅かった問題を、今の先端 (LCG
   LCG の推論を回す形で十分」に合う。M 全体 48 問は回さない (HEAD5)。
 - 既知の悪化 (連続列の締め・含意をやめた害): neos-911970 (1T 20.4 → 42.2、4T 18.2 → 35.3 秒。連続列への含意 270 → 0、持ち越すカット 171 → 52)、
   drayage-25-23、4T の 10teams・mas76、M の supportcase33・neos-662469。P1 の後で軽い形で取り戻せるかを考える (HEAD5)。
-- 確かめ: check_default は全部一致 (基準の 6 問は PRELCG `P` の探りの変化で道筋が変わらない。取り直しなし)。fuzz の一式 1T・4T
+- 確かめ: check_default は全部一致 (基準の 6 問は PRELCG `P` の探りの変化で道筋が変わらない)。ただし PROPROW=s の既定化を merge した版と合わせると exp-1-500-5-5 のノードが 1 → 0 (目的値同じ、2 回同じ) になったので基準を書き直した (`PRBSIMPLE=0` で前の基準と全部一致)。fuzz の一式 1T・4T
   (analysis/prelcgeff_20261209 の fuzz_psdef_t1/t4.out) は 17 本とも bad 0 (fuzz_tiny の refbad 1 は参照側の誤り)。P58+lcgproof 69 問 1T
   60 秒を 2 回 (res_detps_a/b.jsonl): 両方で解けた 46 問のノード数はすべて一致、目的値の食い違いなし。片方だけ解けたのは timtab1
   (59 秒で解ける / 60 秒の時間切れ、時間の境目)。cargo test 529 通過。

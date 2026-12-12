@@ -13578,5 +13578,5 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
   (16/22 → 16/22)。速く: neos-1122047 (14.2 → 3.9 秒 1T)・ex9 (51.8 → 26.3)・noswot・misc07・neos-2978193-inde・unitcal_7。
 - 既知の悪化: neos-911970 (1T 20.4 → 42.2 秒。連続列への含意 270 → 0 で後のカットが減る)・drayage-25-23・4T の 10teams・mas76、M の supportcase33・neos-662469。
   `fn` (連続列の記録は残す) は M で 1.063 と悪く、取り戻す形にはならなかった。
-- 確かめ: check_default 全部一致 (取り直しなし)、fuzz の一式 1T・4T bad 0、P58+lcgproof 1T の決定性 (2 回で両方解けた 46 問のノード一致)、cargo test 529 通過。
+- 確かめ: check_default は単独では全部一致、PROPROW=s の既定化と合わせた版で exp-1-500-5-5 のノード 1 → 0 (目的値同じ) なので基準を書き直した (`=0` で前の基準と一致)。fuzz の一式 1T・4T bad 0、P58+lcgproof 1T の決定性 (2 回で両方解けた 46 問のノード一致)、cargo test 529 通過。
 
