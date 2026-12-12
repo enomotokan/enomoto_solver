@@ -216,7 +216,7 @@ pub(crate) struct Shared {
     /// 遅れの診断: 木の暫定解から出した打ち切り値のうち、LCG がまだ使っていないものの最小と、その最も早い時刻
     pend: Mutex<Option<(f64, Instant)>>,
     pend_on: AtomicBool,
-    /// 試作 `ENOMOTO_MIP_RCROW` ([`super::rcrow`]): 木のスレッドが作った被約費用の行 (LCG のスレッドが区切りの頭で取り込む)
+    /// `ENOMOTO_MIP_RCROW` (既定 `re`) ([`super::rcrow`]): 木のスレッドが作った被約費用の行 (LCG のスレッドが区切りの頭で取り込む)
     rc_in: Mutex<Vec<super::rcrow::RcRow>>,
     /// `RCROW` の数え: 0 作った行、1 作るのに使った秒 (µs、全スレッドの和)、2〜7 LCG の溜めの外の行の数え
     /// ([`super::lcg::Engine::lin_ext_stats`]: 足した, 重なり, 矛盾, 締め, 締め直し, 生きている。LCG のスレッドが区切りごとに写す)
@@ -386,7 +386,7 @@ impl Shared {
             self.post_limit(v);
         }
     }
-    /// 試作 `ENOMOTO_MIP_RCROW` (木の側、どのスレッドからでも): 行を作ってよいか。作る秒の和が、(外の行が LCG で使われた数 + 1) /
+    /// `ENOMOTO_MIP_RCROW` (既定 `re`) (木の側、どのスレッドからでも): 行を作ってよいか。作る秒の和が、(外の行が LCG で使われた数 + 1) /
     /// (それ + LCG の矛盾の数 + 1) × `budget_secs` (求解の秒 × スレッド数) 以下のときだけ (閾値なし)
     pub(crate) fn rc_allow(&self, elapsed: f64) -> bool {
         let budget_secs = elapsed * self.cores.load(Ordering::Relaxed).max(1) as f64;
@@ -398,7 +398,7 @@ impl Shared {
         let spent = self.rc_st[1].load(Ordering::Relaxed) as f64 * 1e-6;
         spent <= (used + 1.0) / (used + conf + 1.0) * budget_secs
     }
-    /// 試作 `ENOMOTO_MIP_RCROW` (木の側): 作った行を渡す (`us` は作るのに使った µs。行がなくても秒は数える)
+    /// `ENOMOTO_MIP_RCROW` (既定 `re`) (木の側): 作った行を渡す (`us` は作るのに使った µs。行がなくても秒は数える)
     pub(crate) fn rc_push(&self, row: Option<super::rcrow::RcRow>, us: u64) {
         self.rc_st[1].fetch_add(us, Ordering::Relaxed);
         if let Some(r) = row {
@@ -1061,7 +1061,7 @@ pub(crate) fn spawn(
                         }
                     }
                 }
-                // 試作 `ENOMOTO_MIP_RCROW`: 木が作った被約費用の行を取り込み、外の行の右辺を今の打ち切り値で締め直す
+                // `ENOMOTO_MIP_RCROW` (既定 `re`): 木が作った被約費用の行を取り込み、外の行の右辺を今の打ち切り値で締め直す
                 if super::rcrow::on() {
                     let rows = std::mem::take(&mut *sh.rc_in.lock().unwrap());
                     let u = h.limit();
