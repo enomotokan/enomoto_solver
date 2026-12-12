@@ -44,6 +44,10 @@ _INV += [  # 12-12 04:08 (HEAD5)
                                        "cvs16r128-89", "germanrr", "lotsize", "neos-631710", "roi5alpha10n8", "sorrell3",
                                        "supportcase18", "uccase9"]),
 ]
+_INV += [  # 12-12 05:10 (HEAD5)
+    ("FcsJ (worse_slow)", ["neos-933966", "swath1", "mc11", "neos-860300", "physiciansched6-2", "unitcal_7"]),
+    ("FcsJ (worse_dual2)", ["rail507", "rococoC10-001000"]),
+]
 INVESTIGATING = {}
 for who, ps in _INV:
     for q in ps: INVESTIGATING[q] = INVESTIGATING[q] + "・" + who if q in INVESTIGATING else who
