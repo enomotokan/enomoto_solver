@@ -4334,12 +4334,15 @@ pub(super) fn mem2_budget() -> usize {
 ///   待ち行列と共有の待ち行列) の DSE 重みを深いものから 1/4 ずつ捨て、DSE 重みが残っていなければ基底を 1/4 ずつ捨てる。
 /// - 2 (`ENOMOTO_T_MIP_MEMCAP_FRAC2`、既定 0.8): 新しいノードに基底も保存しない。開いたノードの DSE 重み・基底を全部捨て、潜りの
 ///   兄弟の LU を持たず、深さ優先に寄せる (`ENOMOTO_MIP_MEM2` の `d` と同じ)。
-/// - 3 (`ENOMOTO_T_MIP_MEMCAP_FRAC3`、既定 0.9): 求解を止める (時間切れとして暫定解を返す。[`Solver::time_up`])。
+/// - 3 (`ENOMOTO_T_MIP_MEMCAP_FRAC3`、既定 0.9): 求解を止める (暫定解を返す。[`Solver::time_up`])。止めたことを [`MEMCAP_STOPPED`] に
+///   残し、外側の求解は時間切れの代わりに状態 `memory_limit` を返す (2026-12-12、analysis/notsolved4t_20261212。以前は `time_limit` と区別しなかった)。
 pub(super) fn memcap() -> bool {
     // 2026-11-04 から既定 (analysis/mem3_default_20261104.md、`=0` で使わない)
     env_def!("ENOMOTO_MIP_MEMCAP", "1").is_some()
 }
 
+/// `ENOMOTO_MIP_MEMCAP` の段階 3 で求解を止めたか ([`Solver::time_up`] が書き、外側の求解の始めに戻す)。
+pub(super) static MEMCAP_STOPPED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// `ENOMOTO_MIP_MEMCAP` の今の段階 (0〜3)。見張りのスレッドが書く。
 pub(super) static MEMCAP_LEVEL: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 /// `ENOMOTO_MIP_MEMCAP` の RSS を読んだ回数 (各スレッドは、増えたときだけ捨てる処理をする)。
@@ -6932,16 +6935,16 @@ pub(crate) fn better_obj(z: f64, b: f64, scale: f64) -> bool {
     }
 }
 
-/// 試作 `ENOMOTO_MIP_ROOTRESTART2` (既定では使わない。2026-12-10 の根の周りの既定化では、判定が秒のため見送り。analysis/rootrestart_20261126): 根の再スタートの判定を、固定の割合の閾値
+/// `ENOMOTO_MIP_ROOTRESTART2` (**既定は `me`**、2026-12-12 に既定化、利用者の承認。analysis/prelcgeff_20261209・rootdef_20261210。`=0` で前の形に戻る。analysis/rootrestart_20261126): 根の再スタートの判定を、固定の割合の閾値
 /// (初回 1%・2 回目以降 2.5%、分母は全部の整数列) から「次の段の手間 W × 縮む割合 s」と「再スタートの手間 C」の比べにする
 /// ([`Solver::rr2_value`])。新しい閾値は置かない。文字:
 /// - `e`: 根の最後の判定 (`maybe_restart`、木の中の再スタートは今のまま)。W = 期限までの残り (木は解けるまで残りの時間を使う)
 /// - `m`: 根のカットのラウンドの頭でも判定する (被約費用で固定できる列も数える)。W = 残りのラウンドの見込みの秒
 /// - `a`: 根の内点法の丸めの初めに、費用 0 の内点法の双対で固定する (`ENOMOTO_MIP_HO4_ACFIX=d` と同じ。HiGHS の解析的中心による固定に当たる)
 pub(crate) fn rootrestart2(c: char) -> bool {
-    // 根の周りの既定化 (2026-12-10) では見送り: 判定が壁時計の秒 (前処理・根の LP・カットのループの秒、期限までの残り) なので、
-    // 1 スレッドでも走りごとに再スタートの判定が変わる (P58 1T の p200x1188c・swath1 でノード数がずれた)。手間で判定する直しの後に既定にする
-    rr2_letters(env_str!("ENOMOTO_MIP_ROOTRESTART2"), c)
+    // 既定は me (2026-12-12、利用者の承認)。1 スレッドの判定は手間の秒 ([`rr2_det`]) で数えるので走りごとに変わらない
+    // (2026-12-10 の根の周りの既定化では、判定が壁時計の秒だったため見送っていた)。`0`・`off`・`none` で前の形 (固定の割合の閾値) に戻る
+    rr2_letters(env_def!("ENOMOTO_MIP_ROOTRESTART2", "me"), c)
 }
 
 /// 試作 `ENOMOTO_MIP_RSTLOOSE=文字` (既定では使わない。analysis/rootrestart_20261126/README.md の 10 節): 根の再スタートの閾値をなるべく緩めに
@@ -10944,7 +10947,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
             || self.subcap_heavy()
             || self.subcap_t_up()
             || self.sublb_reached()
-            || memcap_level() >= 3
+            || (memcap_level() >= 3 && {
+                MEMCAP_STOPPED.store(true, std::sync::atomic::Ordering::Relaxed);
+                true
+            })
             || (self.snap.is_some() && FIND_STOP.with(|f| f.borrow().as_ref().is_some_and(|s| s.load(std::sync::atomic::Ordering::Relaxed))))
             || (self.p4s_active && self.pending_submips.iter().all(|it| it.0.is_finished() || it.7.as_ref().is_some_and(|l| l.paused())))
             || self.pool.as_ref().is_some_and(|p| p.stop.load(std::sync::atomic::Ordering::Relaxed))
@@ -16651,6 +16657,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 let pm_h = if fj_p3 { super::premarg_handoff() } else { None };
                 let rowfold_fj = super::rowfold::fj_on();
                 let h = std::thread::spawn(move || crate::cancel::with_deadline(dl_j, move || {
+                    // 試作 `ENOMOTO_MIP_ROOTLCGCORE` の `f` ([`super::fj::FJ_HOLD`]): このスレッドの FJ・Local-MIP は印が立っている間休む
+                    super::fj::FJ_THREAD.with(|f| f.set(true));
                     if let Some(h) = pm_h {
                         super::premarg_install(h);
                     }
@@ -17107,6 +17115,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
             self.join_fj_thread();
             return self.finish_root_gap("global LCG before the root LP", self.prune_limit());
         }
+        if self.snap.is_none() && !self.params.submip {
+            super::phase_inc("presolve_end", None);
+        }
         if self.params.verbose && self.snap.is_none() && !self.params.submip {
             eprintln!("MIP: solving the root LP ({:.2}s)", self.start.elapsed().as_secs_f64());
         }
@@ -17212,6 +17223,29 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if g5q {
             crate::simplex::mip_lp::set_g5q_int(Some((self.p.is_int.clone(), FEASTOL)));
         }
+        // 試作 `ENOMOTO_MIP_ROOTLCGCORE` ([`super::lcgthread::rootlcgcore`]、analysis/worse_primal_20261211 7.9 節): 根の LP の同時実行の間、LCG の専用スレッドを休ませない
+        let lend = matches!(root_kind, Some(3) | Some(4))
+            && self.lcgt.is_some()
+            && mip_threads() >= 4
+            && !self.params.submip
+            && ["p", "f", "o"].iter().any(|c| super::lcgthread::rootlcgcore(c.chars().next().unwrap()));
+        let lend = lend && {
+            let (ok, v) = if super::lcgthread::rootlcgcore('e') { super::prelcg::lend_eff() } else { (true, None) };
+            if self.params.verbose {
+                eprintln!("MIP: ROOTLCGCORE: lend the LCG thread a core during the root LP {ok} (presolve LCG gain per tick, other presolve gain per tick {v:?})");
+            }
+            ok
+        };
+        let lend_prev_race = (lend && super::lcgthread::rootlcgcore('p')).then(|| {
+            let k = crate::simplex::mip_lp::cold_race_threads();
+            crate::simplex::mip_lp::set_cold_race_threads(k.saturating_sub(1).max(1))
+        });
+        if lend {
+            super::lcgthread::ROOT_LEND.store(true, std::sync::atomic::Ordering::Relaxed);
+            if super::lcgthread::rootlcgcore('f') {
+                super::fj::FJ_HOLD.store(true, std::sync::atomic::Ordering::Relaxed);
+            }
+        }
         let mut root_st = if let Some(st) = self.rootlp3_solve(rootlp3.as_ref()) {
             st
         } else if let Some(st) = self.rootlp_presolve_solve(root_kind) {
@@ -17240,6 +17274,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
         } else {
             self.lp.solve(&SolveLimits { deadline: self.deadline, ..Default::default() })
         };
+        if lend {
+            super::lcgthread::ROOT_LEND.store(false, std::sync::atomic::Ordering::Relaxed);
+            super::fj::FJ_HOLD.store(false, std::sync::atomic::Ordering::Relaxed);
+        }
+        if let Some(k) = lend_prev_race {
+            crate::simplex::mip_lp::set_cold_race_threads(k);
+        }
         if g5q {
             crate::simplex::mip_lp::set_g5q_int(None);
         }
@@ -17522,6 +17563,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // (fuzz の小さい問題は根の内点法の丸めまで進まず、`d` が一度も働かない)
         if !self.params.submip && self.snap.is_none() && super::heur_ipm::acfix_d() && env_str!("ENOMOTO_MIP_HO4_ACFIX").is_some_and(|v| v.contains('e')) {
             self.acfix_dual(Instant::now() + std::time::Duration::from_secs(10));
+        }
+        if self.snap.is_none() && !self.params.submip {
+            super::phase_inc("root_lp", None);
         }
         if self.params.verbose {
             eprintln!("MIP: root LP {:.10e} ({} iters, {:.2}s)", root_obj, self.lp.total_iterations(), self.start.elapsed().as_secs_f64());

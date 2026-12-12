@@ -857,6 +857,24 @@ pub(crate) fn secs_since_last_incumbent() -> Option<f64> {
     s.last_sol.map(|t| t0.elapsed().as_secs_f64() - t)
 }
 
+/// 診断 `ENOMOTO_MIP_PHASE_INC` (既定は切、analysis/presolinc_20261212): 段 `name` に初めて来た時刻 (外側の求解の時計) と、
+/// その時点の値を `MIP-PHASE 名 秒 値` で標準エラーに 1 回だけ出す。値は `z` (見つけた解の目的値) か、`None` なら
+/// その時点の全体の暫定解の値 ([`RunStats::best_z`]、無ければ inf)。記録だけで求解の道筋は変えない
+pub(crate) fn phase_inc(name: &str, z: Option<f64>) {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    static SEEN: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+    if !*ON.get_or_init(|| env_str!("ENOMOTO_MIP_PHASE_INC").is_some()) {
+        return;
+    }
+    let Ok(mut seen) = SEEN.lock() else { return };
+    if seen.iter().any(|s| s == name) {
+        return;
+    }
+    seen.push(name.to_string());
+    let (t, b) = RUN_STATS.lock().ok().map_or((0.0, f64::INFINITY), |s| (s.t0.map_or(0.0, |t0| t0.elapsed().as_secs_f64()), s.best_z));
+    eprintln!("MIP-PHASE {name} {t:.4} {:.15e}", z.unwrap_or(b));
+}
+
 /// 外側の求解 ([`solve_mip`]) の始まりからの経過秒 ([`RUN_STATS`] の `t0`。再スタートを通して同じ時計)。
 pub(crate) fn outer_elapsed() -> Option<f64> {
     RUN_STATS.lock().ok().and_then(|s| s.t0).map(|t0| t0.elapsed().as_secs_f64())
@@ -1029,6 +1047,8 @@ pub fn solve_mip(
     // `ENOMOTO_MIP_MEMGUARD` ([`crate::memguard`]): 外側の求解で、写し 1 つの見積りと木の従のスレッドの予定の本数を置く
     if !params.submip {
         crate::memguard::begin(p.m, p.n, p.nnz, params.threads.saturating_sub(1));
+        // `ENOMOTO_MIP_MEMCAP` の段階 3 で止めたかの印を戻す (返す状態を `memory_limit` にするかに使う)
+        solver::MEMCAP_STOPPED.store(false, std::sync::atomic::Ordering::Relaxed);
     }
     // 診断用 (`ENOMOTO_MIP_NB_DIAG`): `set_basis` の置き場所と `nb_hint` の食い違いの集計 (analysis/basis_nb_diag_20261102.md)
     if crate::simplex::nb_diag::on() {
@@ -1377,6 +1397,8 @@ pub fn solve_mip(
         MipStatus::Infeasible => Status::Infeasible,
         MipStatus::Unbounded => Status::Unbounded,
         MipStatus::InfeasibleOrUnbounded => Status::InfeasibleOrUnbounded,
+        // `ENOMOTO_MIP_MEMCAP` の段階 3 で止めたなら、時間切れではなくメモリでの打ち切りとして返す (analysis/notsolved4t_20261212)
+        MipStatus::TimeLimit if !params.submip && solver::MEMCAP_STOPPED.load(std::sync::atomic::Ordering::Relaxed) => Status::MemoryLimit,
         MipStatus::TimeLimit => Status::TimeLimit,
         MipStatus::NodeLimit => Status::NodeLimit,
         MipStatus::NotSolved => Status::NotSolved,
