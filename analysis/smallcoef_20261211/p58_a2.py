@@ -2,7 +2,7 @@
 P58 × 種 1・2 × 1T・4T × 2 版 (A2 = 直した版の既定、A0 = 同じ版で ENOMOTO_T_DUAL_RANGE_CHECK=0 の前の形)、60 秒。
 加えて決定性を見るため、1T・種 1 の A2 をもう 1 回 (rep 2)。版の順は問題ごとに入れ替える。ENOMOTO_* は外し、
 種は ENOMOTO_T_MIP_SEED、OPENBLAS_NUM_THREADS=1。済んだ行は飛ばす (同じ命令で続きから)。結果は res_p58a2.jsonl。
-まとめ: python analysis/smallcoef_20261211/p58_a2.py summ"""
+まとめ: python analysis/smallcoef_20261211/p58_a2.py summ。4T の取り直しは引数 rep4 (まとめは summ4)"""
 import json, math, os, subprocess, sys, time
 from pathlib import Path
 
@@ -18,6 +18,14 @@ OUT = Path(__file__).parent / "res_p58a2.jsonl"
 
 
 def plan():
+    if sys.argv[1:] == ["rep4"]:
+        # 4T の取り直し (7 節): 版の順を 1 回目と逆にし (rep 3)、揺れの対照に前の形をもう 1 回 (A0 の rep 4) 解く
+        rows = []
+        for seed in (1, 2):
+            for i, p in enumerate(PROBS):
+                vs = ("A0", "A2") if (i + seed + 4) % 2 else ("A2", "A0")
+                rows += [(p, v, 4, seed, 3) for v in vs] + [(p, "A0", 4, seed, 4)]
+        return rows
     rows = []
     for seed in (1, 2):
         for th in (1, 4):
@@ -82,5 +90,23 @@ def summ():
     print(f"## 決定性 (A2、1T、種 1 の 2 回): 両回で解けた {len(a)} 問のうちノード数・目的値の違う問題 {d}")
 
 
+def summ4():
+    """4T の取り直し: A2 (rep 3) / A0 (rep 3) と、揺れの対照 A0 (rep 4) / A0 (rep 3) の時間比"""
+    T = {}
+    for l in open(OUT):
+        r = json.loads(l); s = r["result"]; ok = s.get("status") == "optimal"
+        T[(r["problem"], r["ver"], r["threads"], r["seed"], r["rep"])] = (ok, min(s.get("time") or TL, TL) if ok else float(TL))
+    for a, b in ((("A2", 3), ("A0", 3)), (("A0", 4), ("A0", 3)), (("A2", 1), ("A0", 1))):
+        for seed in (1, 2, None):
+            ks = [(p, s) for p in PROBS for s in ((seed,) if seed else (1, 2)) if (p, a[0], 4, s, a[1]) in T and (p, b[0], 4, s, b[1]) in T]
+            xs = [(T[(p, a[0], 4, s, a[1])], T[(p, b[0], 4, s, b[1])]) for p, s in ks]
+            rat = [x[1] / y[1] for x, y in xs if x[0] and y[0] and max(x[1], y[1]) > 0.5]
+            gm = math.exp(sum(map(math.log, rat)) / len(rat)) if rat else float("nan")
+            print(f"4T {a[0]} rep{a[1]} / {b[0]} rep{b[1]} 種 {seed or '1・2'}: 解けた {sum(x[0] for x, _ in xs)} / {sum(y[0] for _, y in xs)} ({len(xs)} 組)、時間比 {gm:.4f} ({len(rat)} 組)")
+
+
 if __name__ == "__main__":
-    summ() if sys.argv[1:] == ["summ"] else run()
+    if sys.argv[1:] == ["summ4"]:
+        summ4()
+    else:
+        summ() if sys.argv[1:] == ["summ"] else run()
