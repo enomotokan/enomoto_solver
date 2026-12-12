@@ -143,7 +143,9 @@ fn implied_by_a(c: char) -> bool {
     match c {
         'F' => true,
         'q' => true,
-        'H' => true,
+        // 診断 `ENOMOTO_MIP_PRELCG_NOH=1` (analysis/worse_primal_20261211 7.8 節、HEAD5 の依頼): `A` から `H` だけを外す
+        // (持ち越した探索役の活動度・phase・再スタートの間隔をそのまま使う)
+        'H' => !env_str!("ENOMOTO_MIP_PRELCG_NOH").is_some_and(|v| v == "1"),
         _ => false,
     }
 }
@@ -1449,7 +1451,15 @@ fn round_inner(prob: &mut MipProblem, verbose: bool) -> Round {
                         })
                     })
                     .collect();
+                // 試作の診断 `ENOMOTO_MIP_PRELCG_KNUTH` ([`super::lcg::knuth_dives`]): 主の探索役の呼び出しの間だけ潜る
+                let kn = super::lcg::knuth_k() > 0;
+                if kn {
+                    super::lcg::KNUTH_ON.with(|f| f.set(true));
+                }
                 let (_, o) = s.eng.solve_under(pr, None, &prm, &mut h, &[]);
+                if kn {
+                    super::lcg::KNUTH_ON.with(|f| f.set(false));
+                }
                 for hstop in &hstops {
                     hstop.store(true, std::sync::atomic::Ordering::Relaxed);
                 }
@@ -1457,6 +1467,14 @@ fn round_inner(prob: &mut MipProblem, verbose: bool) -> Round {
                 (o, r)
             });
             super::lcg::COUNT_OBJ_ROW.with(|c| c.set(prev));
+            if super::lcg::knuth_k() > 0 {
+                if let Some((lr, dead, kt, md)) = s.eng.knuth_now(prob, &obj, lim) {
+                    eprintln!(
+                        "MIP: KNUTH round-end round {} conflicts {} ticks {:.4e} closed {} log2R {:.3} mean depth {:.2} dead {:.3} dive ticks {:.3e}",
+                        s.st.rounds, out.conflicts, crate::ticks::total() - tk, s.eng.closed(), lr, md, dead, kt
+                    );
+                }
+            }
             let mut help_closed = false;
             if nh > 0 {
                 s.n_st[1] += nh as u64;

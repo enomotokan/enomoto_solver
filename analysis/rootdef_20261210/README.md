@@ -78,3 +78,8 @@ P58 1T の決定性 58 問とも一致 (res_detfin_a/b.jsonl)、fuzz 1T・4T は
 - prelcgeff_20261209/res_detrr2fix_a/b.jsonl: RR2=me の P58+lcgproof 69 問を 1T・種 1・60 秒で 2 回。両方で解けた 47 問は
   ノード数・目的値・最初の解がすべて一致、片方だけ解けた問題はない (timtab1 は 2 回とも 24089 ノード)。
 - fuzz_lcgnet_t1/t4.out: 本物の fuzz 1T・4T とも bad 0 (fuzz_tiny の refbad 1 は前からの参照側の誤り)。check_default 全一致、cargo test 521 通過。
+
+## RR2 (ROOTRESTART2=me) の既定化 (2026-12-12、649b42c4c)
+
+- 上の 2 つの直し (判定を手間で f86de0646、LCG の安全網 ab958c520) の後、利用者の判断で既定にした (`ENOMOTO_MIP_ROOTRESTART2=0` で前の形)。
+  比べ・確かめの数字は analysis/prelcgeff_20261209/README.md の同じ名前の節と docs/improvement_history.md。
