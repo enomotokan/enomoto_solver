@@ -37,6 +37,13 @@ CFGS = {
     # TRGAIN の 3 腕比べ (analysis/trgain_20261212): 今の既定 (D)・TREEEFF の f なし・TRGAIN r (守り R の代わりの入口)
     "Fno": {"ENOMOTO_MIP_TREEEFF": "rpshg"},
     "TR": {"ENOMOTO_MIP_TRGAIN": "r"},
+    # 衝突解析の休みの判定を前の形 (1 スレッドでも壁時計の秒) に戻す (analysis/trgain_20261212、eil33-2 1T の決定性の直しの比べ先)
+    "CW": {"ENOMOTO_MIP_CONFLICT_REST_WALL": "1"},
+    # 試作 PROPROW s (analysis/worse_dual_20261211 の 12 節): プロービングの前に疎化を 2 つに分ける
+    "S": {"ENOMOTO_MIP_PROPROW": "s"},
+    # LCGLEAFLEN の後退 (app1-2 の根の LP 130 秒) を避けるときの両腕
+    "D0": {"ENOMOTO_MIP_LCGLEAFLEN": "0"},
+    "S0": {"ENOMOTO_MIP_PROPROW": "s", "ENOMOTO_MIP_LCGLEAFLEN": "0"},
     "NRtwxU": {"ENOMOTO_MIP_PRELCG": "APQJUK", "ENOMOTO_MIP_ROOTLCG": "lo", "ENOMOTO_MIP_ROOTRESTART2": "me", "ENOMOTO_MIP_ROOTLPP": "twx", "ENOMOTO_MIP_RLPPU": "a"},
 }
 sys.path.insert(0, str(D.parent / "cbcimpl_20261029"))
