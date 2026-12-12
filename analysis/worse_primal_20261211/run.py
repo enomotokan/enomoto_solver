@@ -31,6 +31,9 @@ JOBS = {
     # 2026-12-12 追加 (HEAD5、rel240d の 5 回目の一覧の解の側。trento1 はまず HEURGAP2 (analysis/heurgap2_20261119 §3) と同じかを見る)
     "t1e": [(p, c) for p in ("trento1", "brazil3", "csched007") for c in ("ours_t1", "ourslog_t1")] + [("trento1", "highs_t1"), ("csched007", "highs_t1")],
     "t4e": [("trento1", "ourslog_t4"), ("brazil3", "ourslog_t4")],
+    # 2026-12-12 追加 (HEAD5、J2UA の rel240d の一覧から。解が HiGHS より 2 倍以上悪い。HiGHS の値は一覧にあるのでログつきの ours だけ)
+    "t1f": [(p, "ourslog_t1") for p in ("roi5alpha10n8", "CMS750_4", "germanrr", "sorrell3", "supportcase18", "lotsize", "neos-1456979", "tbfp-network", "neos-873061")],
+    "t4f": [(p, "ourslog_t4") for p in ("roi5alpha10n8", "b1c1s1", "cvs16r128-89", "satellites2-60-fs")],
 }
 OUT = D / "res.jsonl"
 LOG = D / "logs"; LOG.mkdir(exist_ok=True)

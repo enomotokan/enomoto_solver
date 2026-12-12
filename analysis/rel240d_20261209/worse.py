@@ -34,6 +34,20 @@ _INV += [  # 12-12 00:08 (HEAD5)
     ("FcsJ (下界・証明の側)", ["nexp-150-20-8-5", "sct2", "csched007", "brazil3", "neos-4954672-berkel", "milo-v12-6-r2-40-1"]),
     ("Gzxc (LCG の時間、手間の数え漏れの直しの確かめ)", ["ex10", "qap10", "n2seq36q"]),  # n2seq36q は 12-12 00:39
 ]
+_INV += [  # 12-12 04:08 (HEAD5)
+    ("HJZ2 (600 秒前の打ち切り: not_solved・MEMCAP が time_limit と記録)", ["ran14x18-disj-8", "square41", "supportcase12", "s100", "neos-4413714-turia"]),
+    ("FnawU (下界なし)", ["ns1644855", "ns1760995"]),
+    ("FcsJ (既定が遅い、LCGTKX 既定化の後で再測)", ["app1-1", "ex9", "neos-1122047", "neos-1171448", "neos-2978193-inde",
+                                                   "neos-3627168-kasai", "neos-911970", "nursesched-sprint02"]),
+    ("Gzxc (worse_primal に追加、A・B)", ["CMS750_4", "k1mushroom", "neos-1456979", "neos-4413714-turia", "neos-4738912-atrato",
+                                       "neos-873061", "net12", "pg5_34", "satellites2-60-fs", "tbfp-network", "tr12-30", "b1c1s1",
+                                       "cvs16r128-89", "germanrr", "lotsize", "neos-631710", "roi5alpha10n8", "sorrell3",
+                                       "supportcase18", "uccase9"]),
+]
+_INV += [  # 12-12 05:10 (HEAD5)
+    ("FcsJ (worse_slow)", ["neos-933966", "swath1", "mc11", "neos-860300", "physiciansched6-2", "unitcal_7"]),
+    ("FcsJ (worse_dual2)", ["rail507", "rococoC10-001000"]),
+]
 INVESTIGATING = {}
 for who, ps in _INV:
     for q in ps: INVESTIGATING[q] = INVESTIGATING[q] + "・" + who if q in INVESTIGATING else who

@@ -2028,6 +2028,18 @@ pub(crate) fn request_stop_state(on: bool) {
     LAST_STOP_STATE.with(|l| *l.borrow_mut() = None);
 }
 
+thread_local! {
+    /// 外部の打ち切り (時間・反復の上限) で止まったとき、そのときの基底の双対を [`take_bound_duals`] に残すか ([`request_stop_duals`])
+    static WANT_STOP_DUALS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// 試作 `ENOMOTO_MIP_ROOTLP_SAFEBD` (既定では使わない): 外部の打ち切り (時間・反復の上限) で主ループを抜けるとき、そのときの基底の
+/// 双対 `y = B^-T c_B` (真の費用、標準形の行) を [`take_bound_duals`] に残すかを設定する。MIP の LP ラッパーが、終わらなかった根の LP
+/// から正しい下界 (ラグランジュの下界) を作るために使う (analysis/rootlp_iter_20261211 の 6.2 節)
+pub(crate) fn request_stop_duals(on: bool) {
+    WANT_STOP_DUALS.with(|w| w.set(on));
+}
+
 /// 外部の打ち切りで止まったときの状態を取り出す ([`request_stop_state`])。
 pub(crate) fn take_stop_state() -> Option<(Vec<usize>, Vec<f64>, Vec<i8>)> {
     LAST_STOP_STATE.with(|l| l.borrow_mut().take())
@@ -5872,6 +5884,10 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
                 LAST_STOP_STATE.with(|l| *l.borrow_mut() = Some((basis.clone(), dse.w.clone(), hint)));
                 LAST_DSE_AGE.with(|c| c.set(dse_age0.saturating_add(ext_iterations() - dse_age_it0)));
             }
+            // 試作 `ENOMOTO_MIP_ROOTLP_SAFEBD`: 止めたときの基底の双対を残す (下界の値は呼ぶ側が元の費用・境界で安全側に計算し直す)
+            if WANT_STOP_DUALS.with(|w| w.get()) && matches!(ext_stop(), ExtStop::TimeLimit | ExtStop::IterationLimit) {
+                let _ = lower_bound_from_basis(std, &basis, &lu);
+            }
             return None; // 外部の打ち切り条件 (分枝限定法の LP)
         }
         if let Some(sb) = &shared_bound {
@@ -8911,6 +8927,14 @@ pub(super) fn polish_with_true_bounds(std: &StdForm, basis: &mut [usize], basis_
     let mut flip_restarted = false;
     // 主単体法への引き継ぎから双対ループへ戻った回数 (cont1 策2)。
     let mut handoff_rounds = 0usize;
+    // `ENOMOTO_T_DUAL_RANGE_CHECK` (既定 1、`0` で前の形。analysis/smallcoef_20261211 の 4.1 節の A2。P58 で 1T は中立 (1.001)、
+    // 4T の 1 回目の 1.059 は取り直しで 1.004 (同じ版どうしの揺れ 0.976) と揺れだったので既定にした (7 節)): 最適の判定は尺度付けの後の
+    // 被約費用 d'_j を絶対の `TOL` と比べるので、費用の小さい列で係数の大きい列 (尺度 d_j が小さい) は元の尺度で向きの誤った被約費用が
+    // あっても「最適」になる (fuzz_smallcoef 種 1404: 費用 −1e-6・係数 71240 の列が d'_j ≈ 1e-11 で動かない)。幅の有限な非基底の列で、
+    // 被約費用に幅を掛けた目的の改善の上限 |d'_j| (ub'_j − lb'_j) (尺度によらず元の問題と同じ値) が `TOL` を越えるものを反対側の境界へ
+    // 反転して、このループ (真の被約費用) を続ける。反転は `HANDOFF_MAX_ROUNDS` 回まで (越えたら前の形のとおり今の点を返す)
+    let range_check = tunable!("ENOMOTO_T_DUAL_RANGE_CHECK", 1usize, usize) != 0;
+    let mut range_rounds = 0usize;
 
     // 作業 #5 M2 (主ループの `infeas_check!` と同じ考え): 実行不能を結論する直前に、(1) 更新済みの分解なら
     // 再分解してやり直し、(2) Farkas の証明([`infeasibility_certified`]、真の境界)が成り立たなければ LU の閾値を
@@ -9125,6 +9149,43 @@ pub(super) fn polish_with_true_bounds(std: &StdForm, basis: &mut [usize], basis_
                     }
                 }
                 eprintln!("DEBUG_EXT: true-cost dual infeasibility: max abs {amax:.3e}, max rel to |c|+sum|a y| {rmax:.3e}, #rel>1e-12/1e-10/1e-8/1e-6 = {cnt:?}");
+            }
+            // A2 (`range_check`、上の宣言を参照): 許容 (`dual_tol`) の内でも、幅いっぱいに動かすと目的が `TOL` を越えて良くなる列
+            if true_dual_feasible && range_check && range_rounds < HANDOFF_MAX_ROUNDS {
+                let range_flips: Vec<usize> = (0..n_total)
+                    .filter(|&j| {
+                        let (lo, hi) = (std.lb[j], std.ub[j]);
+                        if !(lo.is_finite() && hi.is_finite()) || lo == hi {
+                            return false;
+                        }
+                        let noise = round_k * d_mag[j];
+                        match nb_status[j] {
+                            Some(NbStatus::Lower) => true_d[j] < -noise && -true_d[j] * (hi - lo) > TOL,
+                            Some(NbStatus::Upper) => true_d[j] > noise && true_d[j] * (hi - lo) > TOL,
+                            _ => false,
+                        }
+                    })
+                    .collect();
+                if !range_flips.is_empty() {
+                    if env_str!("ENOMOTO_DEBUG_EXT_ITERS").is_some() {
+                        eprintln!("DEBUG_EXT: polish range-check flips={} round={range_rounds} at polish_iter={iter_idx}", range_flips.len());
+                    }
+                    for &j in &range_flips {
+                        nb_status[j] = Some(match nb_status[j] {
+                            Some(NbStatus::Lower) => NbStatus::Upper,
+                            _ => NbStatus::Lower,
+                        });
+                    }
+                    range_rounds += 1;
+                    d.copy_from_slice(&true_d);
+                    pivot_log.clear();
+                    pivot_flips.clear();
+                    lu.solve_into(&compute_rhs_plain(std, nb_status), &mut lu_scratch, &mut x_b);
+                    noise_feasible.fill(false);
+                    infeasible_rows.rebuild(m, |i| row_infeasible_plain(std, basis, &x_b, &noise_feasible, i, tol_floor));
+                    stall_count = 0;
+                    continue;
+                }
             }
             let mut t = super::Tableau { std, basis: basis.to_vec(), basis_pos: basis_pos.to_vec(), nb_status: nb_status.to_vec(), x };
             if true_dual_feasible {

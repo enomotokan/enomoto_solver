@@ -1,0 +1,45 @@
+# TRGAIN: 木の中の再スタートの守り R の代わりの入口の 3 腕比べ (HEAD5 の 2026-12-12 の依頼)
+
+背景は analysis/worse_dual_20261211/README.md の 8 節。graphdraw-domain の 0.2.1 からの後退は、TREEEFF の `f` の既定化 (12-09) で
+木の中の再スタートが守り R に止められるようになったため。`f` は wachplan などの再スタートの害を止めた (analysis/treef_20261209)。
+
+## 腕 (analysis/rootlpp_20261209/run.py の CFGS)
+
+- `D`: 今の既定 (TREEEFF=rpshgf)。
+- `Fno`: `ENOMOTO_MIP_TREEEFF=rpshg` (`f` なし)。
+- `TR`: `ENOMOTO_MIP_TRGAIN=r` (f のまま、守り R の代わりに「木の秒が根のやり直しの秒 × S に届くまで止め、S を再スタートの後の木の
+  速さで学ぶ」入口。src/mip/trgain.rs)。
+
+## 分担 (どれも OPENBLAS_NUM_THREADS=1、計測の間はビルドしない)
+
+| 分担 | 問題 | スレッド | 上限 | 種 | 結果のファイル | 見込み |
+|---|---|---|---|---|---|---|
+| 1 | P58 + lcgproof (69 問) | 1T | 60 秒 | 1 | res_t1_s1.jsonl | 約 3.5 時間 |
+| 2 | P58 + lcgproof (69 問) | 4T | 60 秒 | 1 | res_t4_s1.jsonl | 約 3.5 時間 |
+| 3 | 再スタートの組 rst (下) | 4T | 300 秒 | 1・2 | res_rst_t4.jsonl | 約 3.5 時間 |
+| 4 | 再スタートの組 rst | 1T | 300 秒 | 1 | res_rst_t1.jsonl | 約 1.8 時間 |
+
+rst = wachplan・neos-911970・mc11・eil33-2・csched008・rococoC10-001000 (analysis/treef_20261209 の組) と graphdraw-domain。
+
+回し方 (リポジトリの根から、分担 1 の例。結果まで出た組は飛ばすので、止まったら同じ行で続きから):
+
+    export SCC_SRC=$(git rev-parse --short=9 HEAD) OPENBLAS_NUM_THREADS=1
+    RP_OUT=../trgain_20261212/res_t1_s1.jsonl python analysis/rootlpp_20261209/run.py D,Fno,TR 1 1 60
+    # 分担 3: RP_PROBS=wachplan,neos-911970,mc11,eil33-2,csched008,rococoC10-001000,graphdraw-domain RP_OUT=../trgain_20261212/res_rst_t4.jsonl python analysis/rootlpp_20261209/run.py D,Fno,TR 4 1,2 300
+
+集計: `python analysis/rootlpp_20261209/summ.py <結果> D TR 60` (と `D Fno`)。
+
+## 進み
+
+- H7if の台で分担 1 から回す (LCGZERO の 4T の取り直しの後)。分担 2〜4 は rel240d の台が空き次第。
+
+## 分担 1 の結果 (1T・60 秒・種 1・69 問、H7if、e81378962)
+
+| 比べ | 時間の比 (幾何平均, 95% 区間) | 解けた数 | 根の下界 上/下 | 食い違い |
+|---|---|---|---|---|
+| TR/D | 1.010 [0.998, 1.023] | D 51 / TR 50 | 2 / 2 | 0 |
+| Fno/D | 1.007 [0.998, 1.016] | D 51 / Fno 50 | 1 / 3 | 0 |
+
+- 解けた数の差: TR は neos-2978193-inde を落とす (D 57.7 秒 → 60 秒切れ、境目)。Fno は 30n20b8 を落とす (D 51.8 秒 → 切れ。30n20b8 は 4T でも 11〜50 秒とぶれが大きい)。
+- 遅くなったもの: TR は roll3000 1.41・eil33-2 1.35・timtab1 1.23、Fno は eil33-2 1.30・timtab1 1.21・30n20b8 1.13。どちらでも eil33-2 と timtab1 が遅い (再スタートの組に入る問題)。
+- 60 秒の 1T では、どちらの腕も既定との差は区間の中 (害なし・得もなし)。f を外すかどうかの決め手は分担 3・4 (rst の 300 秒) に任せる。

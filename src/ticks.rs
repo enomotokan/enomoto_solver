@@ -90,7 +90,7 @@ pub fn lcg_extra() -> bool {
 /// 6 LCG の間に PROP に足された生の数 (呼び手が前後の差で足す)、7 行を締める ([`crate::mip::domain::Domain::tighten_le_row`]) ときに読む項、
 /// 8〜11 LCG の間に LP・LPIT・LU・LUM に足された生の数 (呼び手が前後の差で足す。重みは既存の重みとの差で、負なら LCG の間だけ減らす)、
 /// 12 線形の制約を学ぶ衝突解析 (`ENOMOTO_MIP_LINLEARN`、[`crate::mip::linlearn`]) の索引 (列 × 2 + 記録の長さ × 2) と、引いた理由の行の長さ
-/// 13 説明で、列の境界の変更の鎖を遡った歩数 (`latest_before`、試作 `ENOMOTO_MIP_LCGTKX` のときだけ [`total`] に入る ([`lcg_count_tkx`]))
+/// 13 説明で、列の境界の変更の鎖を遡った歩数 (`latest_before`、`ENOMOTO_MIP_LCGTKX` (既定は入) のときだけ [`total`] に入る ([`lcg_count_tkx`]))
 pub const LX_N: usize = 14;
 pub const LX_NAMES: [&str; LX_N] = ["anal", "expl", "add", "rewatch", "scan", "setup", "prop", "tight", "lp", "lpit", "lu", "lum", "lin", "walk"];
 
@@ -110,7 +110,7 @@ pub fn lcg_count(k: usize, n: u64) {
     }
 }
 
-/// [`lcg_count`] と同じだが、[`total`] に入れるのは試作 `ENOMOTO_MIP_LCGTKX` のときだけ (既定の道の手間を変えない数の種類用)
+/// [`lcg_count`] と同じだが、[`total`] に入れるのは `ENOMOTO_MIP_LCGTKX` (既定は入) のときだけ (`LCGTKX=0` で前の道の手間に戻すための数の種類用)
 #[inline]
 pub fn lcg_count_tkx(k: usize, n: u64) {
     LXA.with(|x| x[k].set(x[k].get().wrapping_add(n)));
@@ -166,9 +166,9 @@ fn lx_weights() -> &'static [f64; LX_N] {
     W.get_or_init(|| {
         // tight (7) と lin (12) は、LINLEARN が既定に入った後 (`fitlin.py`、`lcgtk_w6.jsonl`: LCG の 1 回 455 回、25 問) に当てはめ直した値
         // (4 版目の tight は 2.087。LinPool の行を締め直す仕事が増え、wachplan で手間の秒 / 壁時計の秒が 0.47 に下がっていた)
-        // walk (13) は `LCGTKX` のときだけ数えるので、既定の道の手間は変えない (重みは analysis/worse_primal_20261211 の 7 節で当てはめる)
+        // walk (13) は `LCGTKX` のときだけ数える (`LCGTKX=0` で前の道の手間に戻る) (重みは analysis/worse_primal_20261211 の 7 節で当てはめる)
         let mut w = [0.0, 0.0, 1018.0, 121.0, 1.826, 7.545, 10.1, 4.988, -3.48, 2927.0, -1.994, -1.44, 9.252, 0.0];
-        // 試作 `ENOMOTO_MIP_LCGTKX=1`: anal・expl・walk の重みを、LCG の 1 回ごとの壁時計の秒に当てはめた値にする (ほかの重みは今のまま固定。
+        // `ENOMOTO_MIP_LCGTKX` (既定は入): anal・expl・walk の重みを、LCG の 1 回ごとの壁時計の秒に当てはめた値にする (ほかの重みは今のまま固定。
         // analysis/worse_primal_20261211 の 7 節、`collect2.py` x2 (67 問、1741 回) と `fitx.py`)。「手間の秒 / 壁時計の秒」は
         // 57 問で中央値 0.71 → 1.07、幾何平均 0.73 → 0.96 (qap10 0.22 → 1.2)
         if crate::mip::lcg::lcgtkx() {
@@ -502,4 +502,18 @@ pub fn budget_guard(budget: f64) -> BudgetGuard {
 /// 部分 `k` の重み (ns / 手間)。
 pub fn weight(k: usize) -> f64 {
     weights()[k]
+}
+
+/// 診断用: このスレッドの手間の数 (部分ごとの生の数と [`lcg_count`] の数) の写し。[`restore`] で戻すと、その間の仕事を数えなかったことになる
+/// (試作の診断 `ENOMOTO_MIP_PRELCG_KNUTH` の潜りが、本体の予算と道筋を変えないため)
+pub struct Snap([u64; NK], [u64; LX_N], [u64; LX_N]);
+
+pub fn snap() -> Snap {
+    Snap(raw(), lcg_raw(), lcg_raw_all())
+}
+
+pub fn restore(s: &Snap) {
+    RAW.with(|r| (0..NK).for_each(|k| r[k].set(s.0[k])));
+    LX.with(|x| (0..LX_N).for_each(|k| x[k].set(s.1[k])));
+    LXA.with(|x| (0..LX_N).for_each(|k| x[k].set(s.2[k])));
 }
