@@ -1,0 +1,104 @@
+"""根のカットを HiGHS と並べる (HEAD5 の 2026-12-13 の依頼、README)。
+python run.py [出力 [問題,...]] → 240 問 (analysis/rel240d_20261209/problems.json の all) を当方・HiGHS 1.16.1 の 1T・種 1 で根まで解き、
+根の LP の値 (カットの前) と根の終わりの下界を res.jsonl に足す (途中から再開できる。済んだ (問題, 腕) は飛ばす。ソルバーは同時に 1 つ)。
+- ours: Model.solve(node_limit=1)。結果の root_lp_value (最初の根の LP) と root_bound (最後の根の切除平面ループの後の下界)。
+  環境変数 SG_DIAG=1 なら ENOMOTO_MIP_SEPSTAT・ENOMOTO_MIP_LOG を付け、ログ (stderr) を logs/ に残す (分離器ごとの伸び、2 節)。
+- highs: highspy、mip_max_nodes = 1、mip_rel_gap = 0、threads 1、random_seed 1。ログの表の行から、Proc. = 0 の行で最初の有限の
+  BestBound (根の LP) と最後の BestBound (根の終わり。再スタートがあれば後の根) を取る。
+- 上限 TL 秒 (既定 300)。根が終わらなければ status で分かる (ours は time_limit、highs は Proc. = 0 のまま)。
+"""
+import gzip, json, os, re, subprocess, sys, time
+from pathlib import Path
+D = Path(__file__).resolve().parent
+WT = D.parents[1]
+TL = float(os.environ.get("SG_TL", "300"))
+
+if len(sys.argv) > 1 and sys.argv[1] == "--ours":  # 子: 当方を 1 回
+    sys.path.insert(0, str(WT / "scripts"))
+    import run_miplib_benchmark as rbm
+    from enomoto_solver import benchmark_highs as bh
+    m, _, _, _ = rbm._read_our_model_compat(bh, Path(sys.argv[2]))
+    t = time.perf_counter()
+    r = m.solve(None, False, TL, None, 1, 1, bool(os.environ.get("SG_DIAG")))
+    out = {k: r.get(k) for k in ("status", "objective", "best_bound", "nodes", "root_bound", "root_lp_value", "root_lp_time")}
+    out["time"] = time.perf_counter() - t
+    print("RESULT " + json.dumps(out), flush=True)
+    sys.exit(0)
+if len(sys.argv) > 1 and sys.argv[1] == "--highs":  # 子: HiGHS を 1 回
+    import highspy
+    h = highspy.Highs()
+    for k, v in (("threads", 1), ("time_limit", TL), ("mip_rel_gap", 0.0), ("mip_max_nodes", 1), ("random_seed", 1)):
+        h.setOptionValue(k, v)
+    h.readModel(sys.argv[2])
+    h.run()
+    i = h.getInfo()
+    print("RESULT " + json.dumps({"status": h.modelStatusToString(h.getModelStatus()), "dual": i.mip_dual_bound,
+                                  "objective": i.objective_function_value if i.primal_solution_status == 2 else None,
+                                  "nodes": i.mip_node_count, "time": h.getRunTime()}), flush=True)
+    sys.exit(0)
+
+sys.path.insert(0, str(WT / "scripts"))
+import run_miplib_benchmark as rb  # noqa: E402
+OUT = Path(sys.argv[1]) if len(sys.argv) > 1 else D / "res.jsonl"
+PROBS = sys.argv[2].split(",") if len(sys.argv) > 2 else json.loads((WT / "analysis/rel240d_20261209/problems.json").read_text())["all"]
+DIAG = bool(os.environ.get("SG_DIAG"))
+COMMIT = subprocess.run(["git", "-C", str(WT), "rev-parse", "--short=9", "HEAD"], capture_output=True, text=True).stdout.strip()
+DIRTY = bool(subprocess.run(["git", "-C", str(WT), "diff", "--stat", "HEAD", "--", "src"], capture_output=True, text=True).stdout.strip())
+CPU = next(l.split(":", 1)[1].strip() for l in open("/proc/cpuinfo") if l.startswith("model name"))
+done = set()
+if OUT.exists():
+    for l in OUT.read_text().splitlines():
+        if l.strip():
+            r = json.loads(l); done.add((r["problem"], r["arm"]))
+ROW = re.compile(r"^\s?([A-Za-z ])\s+(\d+)\s+(\d+)\s+(\d+)\s+\S+\s+(\S+)\s+(\S+)")
+
+def child(kind, mps, p):
+    env = {k: v for k, v in os.environ.items() if not k.startswith("ENOMOTO_")}
+    env.update({"OPENBLAS_NUM_THREADS": "1", "ENOMOTO_T_MIP_SEED": "1", "ENOMOTO_MIP_THREADS": "1"})
+    if DIAG and kind == "ours":
+        env.update({"ENOMOTO_MIP_SEPSTAT": "1", "ENOMOTO_MIP_LOG": "1"})
+    t0 = time.time()
+    try:
+        pr = subprocess.run([sys.executable, __file__, "--" + kind, str(mps)], capture_output=True, text=True, timeout=TL + 300, env=env, cwd=WT)
+        log, err, rc = pr.stdout, pr.stderr, pr.returncode
+    except subprocess.TimeoutExpired as e:
+        f = lambda x: (x.decode(errors="replace") if isinstance(x, bytes) else x) or ""  # noqa: E731
+        log, err, rc = f(e.stdout), f(e.stderr), "timeout"
+    res = None
+    for l in log.splitlines():
+        if l.startswith("RESULT "):
+            res = json.loads(l[7:])
+    r = {"result": res, "returncode": rc, "wall": round(time.time() - t0, 1)}
+    if kind == "highs":
+        lp, last, rows = None, None, 0
+        for l in log.splitlines():
+            m = ROW.match(l)
+            if not m: continue
+            try: proc, bb = int(m.group(2)), float(m.group(5))
+            except ValueError: continue
+            if proc != 0: continue
+            rows += 1
+            if bb not in (float("inf"), float("-inf")):
+                if lp is None: lp = bb
+                last = bb
+        r.update({"root_lp_value": lp, "root_bound": last, "restarts": log.count("restarting"), "rows0": rows})
+    else:
+        r.update({k: (res or {}).get(k) for k in ("root_lp_value", "root_bound")})
+    if DIAG:
+        (D / "logs").mkdir(exist_ok=True)
+        with gzip.open(D / "logs" / f"{p}_{kind}.log.gz", "wt") as f:
+            f.write(log + "\n---- stderr ----\n" + err)
+    return r
+
+for p in PROBS:
+    arms = [a for a in ("ours", "highs") if (p, a) not in done]
+    if not arms: continue
+    try: mps = rb.fetch(p, WT / ".miplib_cache")
+    except Exception as e:  # noqa: BLE001
+        with open(OUT, "a") as f: f.write(json.dumps({"problem": p, "arm": "fetch_error", "error": str(e)[:200]}) + "\n")
+        continue
+    for a in arms:
+        r = child(a, mps, p)
+        r.update({"problem": p, "arm": a, "tl": TL, "diag": DIAG, "commit": COMMIT, "src_dirty": DIRTY, "cpu": CPU})
+        with open(OUT, "a") as f: f.write(json.dumps(r) + "\n")
+        print(p, a, (r["result"] or {}).get("status"), r.get("root_lp_value"), r.get("root_bound"), r["wall"], flush=True)
