@@ -48,6 +48,7 @@ pub(crate) mod lcg;
 pub(crate) mod clause_simp;
 pub(crate) mod lcgthread;
 pub(crate) mod lcgprimal;
+pub(crate) mod proprepair;
 pub(crate) mod clauselen;
 pub(crate) mod lcgwaste;
 pub(crate) mod submipbank;
@@ -7574,6 +7575,14 @@ fn drop_redundant_rows(prob: MipProblem, verbose: bool) -> MipProblem {
     q
 }
 
+/// `ENOMOTO_MIP_CLQEXT_CAP` (既定で使う、`0`・`off` で使わない。analysis/rootlp_iter_20261211 の 8 節): クリーク行の拡張 ([`extend_clique_rows`]) で
+/// 足す文字 (非零) の数の全体に、拡張の前のモデルの非零の数までの上限を置く。HiGHS のクリークの統合 (`HighsCliqueTable::runCliqueMerging`) の
+/// `maxNewEntries = numEntries + numModelNonzeros` (足す項目はモデルの非零の数まで) と同じ考えで、新しい閾値は作らない。
+/// ns1760995 では上限がなく、非零 160 万の問題に 5487 万を足して (55 秒) 根の LP が 600 秒で終わらなかった
+fn clqext_cap_on() -> bool {
+    env_def!("ENOMOTO_MIP_CLQEXT_CAP", "1").is_some()
+}
+
 fn extend_clique_rows(mut prob: MipProblem, verbose: bool) -> MipProblem {
     let _pt = pretime::guard("clqext");
     g5clq_rss("start");
@@ -7599,6 +7608,9 @@ fn extend_clique_rows(mut prob: MipProblem, verbose: bool) -> MipProblem {
     let g_rows = (rows_first.is_some_and(|v| v != "fix0") && !prob.conflict_edges.is_empty())
         .then(|| clique::CliqueGraph::build_with(n, &prob.rows, &prob.row_lo, &prob.row_up, &binary, &prob.col_lo, &prob.col_up, &[]));
     let max_add = tunable!("ENOMOTO_T_MIP_CLIQUE_EXTEND_MAX", 1000usize, usize);
+    // `ENOMOTO_MIP_CLQEXT_CAP` ([`clqext_cap_on`]): 足す文字の数の全体の上限 = 拡張の前のモデルの非零の数 (HiGHS の `maxNewEntries`)
+    let add_cap = if clqext_cap_on() { prob.rows.iter().map(|r| r.len()).sum::<usize>() } else { usize::MAX };
+    let mut capped = false;
     let want_fix = env_str!("ENOMOTO_MIP_CLIQUE_EXTEND_FIX").is_some();
     // 変える所だけ取り出す (期限で止めたら元に戻して `prob` をそのまま返すため。作り直さない)
     let mut col_lo = std::mem::take(&mut prob.col_lo);
@@ -7636,6 +7648,11 @@ fn extend_clique_rows(mut prob: MipProblem, verbose: bool) -> MipProblem {
         // 期限・止めの合図を行ごとに見る (前は 64 行ごと。1 行の候補探しが重い問題で期限を越えていた、analysis/hybrid_20261202 34 節)
         if presolve_stop() {
             stopped = true;
+            break;
+        }
+        // 全体の上限に着いたら、残りの行は拡張しない (HiGHS も上限を越えたクリークの後で止める)。ここまでの拡張は使う
+        if added >= add_cap {
+            capped = true;
             break;
         }
         let (l, u) = (row_lo[i], row_up[i]);
@@ -7849,7 +7866,7 @@ fn extend_clique_rows(mut prob: MipProblem, verbose: bool) -> MipProblem {
         });
     }
     if verbose {
-        eprintln!("MIP: clique extension: {ext_rows} rows extended, {added} nonzeros added, {fixed} columns fixed, {dup} duplicate and {dominated} dominated rows removed ({} edges, {:.2}s){}", g.num_edges(), t0.elapsed().as_secs_f64(), if stopped { " (stopped by the time limit or the stop signal)" } else { "" });
+        eprintln!("MIP: clique extension: {ext_rows} rows extended, {added} nonzeros added, {fixed} columns fixed, {dup} duplicate and {dominated} dominated rows removed ({} edges, {:.2}s){}", g.num_edges(), t0.elapsed().as_secs_f64(), if stopped { " (stopped by the time limit or the stop signal)" } else if capped { " (stopped at the cap on added nonzeros, CLQEXT_CAP)" } else { "" });
     }
     let mut q = MipProblem::from_rows(col_lo, col_up, std::mem::take(&mut prob.cost), prob.offset, prob.sense_sign, std::mem::take(&mut prob.is_int), rows, row_lo, row_up);
     q.conflict_edges = std::mem::take(&mut prob.conflict_edges);
