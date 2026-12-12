@@ -1938,6 +1938,9 @@ pub(super) struct Solver<'a, L: MipLp> {
     /// (ALNS・RUINLM) の腕の選び
     ga_lcg: Option<Box<super::gapalloc::ShareAlloc>>,
     ga_lns: Option<Box<super::gapalloc::ShareAlloc>>,
+    /// `GAPALLOC` の `b` (14 節の (b)): 木・LCG・RUINLM・大近傍探索・改善の役の LCG の時分けを、木の残りの重みの減り ÷ 手間で決める。
+    /// (配分, 今の切れ (腕, 始めの手間, 始めの開いたノードの重み, 始めの打ち切り値, 始めに暫定解があったか), 大近傍探索を選んだ, 木の切れの初めの長さ)
+    gab: Option<Box<(super::gapalloc::ShareAlloc, Option<(usize, f64, f64, f64, bool)>, bool, f64)>>,
     /// 前回の LCG の腕の 1 回の終わりの、LCG の節が木で効いた回数 ([`Solver::lcg_tree_uses`]) と、その 1 回が外れで当たりに直せるか
     hy_lcg_use: u64,
     hy_lcg_flip: bool,
@@ -9073,6 +9076,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         ga_phase_inc: false,
         ga_lcg: None,
         ga_lns: None,
+        gab: None,
         hy_lcg_use: 0,
         hy_lcg_flip: false,
         hy_gsig0: (0, 0, 0.0),
@@ -22640,12 +22644,18 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     }
                     // 試作 `ENOMOTO_MIP_GAPALLOC` の段 1: 大近傍探索は配分が選んだときだけ 1 回 (1 回の上限は木の切れと同じ手間)
                     let ga_on = self.ga_active();
-                    let ga_lns = ga_on && self.ga.as_ref().is_some_and(|g| g.lns_grant);
-                    let lns_avail_tk = if ga_lns { 0.5 * self.ga.as_ref().unwrap().slice() } else { lns_avail_tk };
-                    let lns_avail = if ga_lns { 0.5 * self.ga.as_ref().unwrap().slice() * 1e-9 } else { lns_avail };
+                    let ga_lns = ga_on && (self.ga.as_ref().is_some_and(|g| g.lns_grant) || self.gab.as_ref().is_some_and(|g| g.2));
+                    let ga_slice = if let Some(g) = self.gab.as_ref() { self.gab_slice(g) } else { self.ga.as_ref().map_or(0.0, |g| g.slice()) };
+                    let lns_avail_tk = if ga_lns { 0.5 * ga_slice } else { lns_avail_tk };
+                    let lns_avail = if ga_lns { 0.5 * ga_slice * 1e-9 } else { lns_avail };
                     if heur_ok && node.depth > 0 && self.incumbent.is_some() && if ga_on { ga_lns } else { (plunge_depth == 0 || robust_stall('l')) && self.nodes >= self.last_rins + lns_freq && lns_ok } {
                         if ga_lns {
-                            self.ga.as_mut().unwrap().lns_grant = false;
+                            if let Some(g) = self.ga.as_mut() {
+                                g.lns_grant = false;
+                            }
+                            if let Some(g) = self.gab.as_mut() {
+                                g.2 = false;
+                            }
                         }
                         self.last_rins = self.nodes;
                         // `ENOMOTO_MIP_ALNS_BUDGET_LOG` (記録だけ、analysis/whyoff_20261130): 呼ぶ時の割合と予算の残り (手間の秒)
@@ -22953,8 +22963,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     if self.lcgt.is_some() {
                         let _ = self.lcgt_drain();
                     } else if self.ga_active() && node.depth > 0 && !proof_only() && !self.dom.root_dead {
-                        // 試作 `ENOMOTO_MIP_GAPALLOC` の段 1: 木・LCG・RUINLM・大近傍探索の時分けを g の縮み ÷ 手間で決める
-                        if self.gap_tick(node.depth) {
+                        // 試作 `ENOMOTO_MIP_GAPALLOC` の段 1 (`1`): 木・LCG・RUINLM・大近傍探索の時分けを g の縮み ÷ 手間で決める。
+                        // `b`: 同じ時分けを木の残りの重みの減り ÷ 手間で決める
+                        if if super::gapalloc::has('b') { self.gap_tick_b(node.depth) } else { self.gap_tick(node.depth) } {
                             self.nl.own = true;
                             break None;
                         }
@@ -27691,7 +27702,78 @@ impl<'a, L: MipLp> Solver<'a, L> {
 
     /// 試作 `ENOMOTO_MIP_GAPALLOC` の段 1 を使うか (1 スレッドの外側の木、LCG の専用スレッドなし)
     fn ga_active(&self) -> bool {
-        super::gapalloc::on() && !self.params.submip && self.pool.is_none() && self.params.threads <= 1 && self.lcgt.is_none() && self.snap.is_none()
+        (super::gapalloc::on() || super::gapalloc::has('b')) && !self.params.submip && self.pool.is_none() && self.params.threads <= 1 && self.lcgt.is_none() && self.snap.is_none()
+    }
+
+    /// `GAPALLOC` の `b`: 木の切れの長さ (手間) = 木でない腕の 1 切れの手間の平均 (まだなければ、木に入るまでの手間を腕の数で等分)
+    fn gab_slice(&self, g: &(super::gapalloc::ShareAlloc, Option<(usize, f64, f64, f64, bool)>, bool, f64)) -> f64 {
+        let (mut t, mut c) = (0.0, 0u64);
+        for k in 1..5 {
+            t += g.0.tticks[k];
+            c += g.0.n[k][0];
+        }
+        if c > 0 {
+            (t / c as f64).max(1.0)
+        } else {
+            g.3
+        }
+    }
+
+    /// 試作 `ENOMOTO_MIP_GAPALLOC` の `b` (14 節の (b)、HEAD5 経由の利用者の案): 段 1 ([`Self::gap_tick`]) と同じ時分けを、木の残りの重み
+    /// (根 1、深さ d の開いたノード 2^−d) の減り ÷ 手間で決める。腕は 木 (0)・LCG の探索 (1)・RUINLM (2)・大近傍探索 (3)・改善の役の LCG (4)。
+    /// - 木の切れの成果 = 切れの間に閉じた重み (開いたノードの重み (今のノードを含む) の減り) + 木が出した解で刈れる重み。
+    /// - ほかの腕の成果 = 改善で刈れる開いたノードの重み (前の打ち切り値と新しい打ち切り値の間に下界があるもの。最初の解は + 1)、閉じたら残りの重み。
+    /// - 選び・割り引き・事前は [`super::gapalloc::ShareAlloc`] (残りの重みの比で古い成果を軽くする)。閉じたら真
+    fn gap_tick_b(&mut self, depth: usize) -> bool {
+        use super::gapalloc::ShareAlloc;
+        let tk = crate::ticks::total();
+        let w_now = self.lcg_open_weight(depth);
+        if self.gab.is_none() {
+            let pre = (self.tprof.tree_start_tk.max(self.ticks0) - self.ticks0).max(1.0);
+            self.gab = Some(Box::new((ShareAlloc::new(5, self.rng ^ 0x6A9B_110C), None, false, pre / 5.0)));
+        }
+        let mut g = self.gab.take().unwrap();
+        if let Some((k, t0, w0, lim0, had)) = g.1 {
+            if k == 0 && tk - t0 < self.gab_slice(&g) {
+                self.gab = Some(g);
+                return false;
+            }
+            let closed = self.dom.root_dead;
+            let r = if k == 0 { (w0 - w_now).max(0.0) + self.share_reward(lim0, had, closed) } else { self.share_reward(lim0, had, closed) };
+            g.0.note(k, r, tk - t0);
+            g.1 = None;
+        }
+        let has_inc = self.incumbent.is_some();
+        let k = g.0.pick(&[true, true, has_inc, has_inc, has_inc], w_now);
+        let lim0 = self.prune_limit();
+        g.1 = Some((k, tk, w_now, lim0, has_inc));
+        let slice = self.gab_slice(&g);
+        match k {
+            1 | 2 | 4 => {
+                self.gab = Some(g);
+                self.ga_force = Some(k == 2);
+                self.ga_phase_inc = k == 4;
+                let _ = self.hybrid_lcg_run_tk(slice * 1e-9, true);
+                self.ga_force = None;
+                self.ga_phase_inc = false;
+                let closed = self.dom.root_dead;
+                let r = self.share_reward(lim0, has_inc, closed);
+                let mut g = self.gab.take().unwrap();
+                g.0.note(k, r, crate::ticks::total() - tk);
+                g.1 = None;
+                self.gab = Some(g);
+                closed
+            }
+            3 => {
+                g.2 = true;
+                self.gab = Some(g);
+                false
+            }
+            _ => {
+                self.gab = Some(g);
+                false
+            }
+        }
     }
 
     /// 試作 `ENOMOTO_MIP_GAPALLOC` の段 1 ([`super::gapalloc`]): 木のノードの区切りで呼ぶ。木の切れが続いていれば何もしない。切れが尽きたら
@@ -44363,6 +44445,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             if let Some(ga) = self.ga_lcg.as_ref() {
                 eprintln!("MIP: GAPALLOC a (LCG share): {}", ga.line(&["search", "RUINLM", "LCG-improve"]));
+            }
+            if let Some(g) = self.gab.as_ref() {
+                eprintln!("MIP: GAPALLOC b (1T): {}; tree slice {:.3e}", g.0.line(&["tree", "LCG", "RUINLM", "LNS", "LCG-improve"]), self.gab_slice(g));
             }
             if let Some(ga) = self.ga_lns.as_ref() {
                 eprintln!("MIP: GAPALLOC a (LNS share): {}", ga.line(&["ALNS", "RUINLM"]));
