@@ -1,8 +1,8 @@
 """HiGHS だけが根の終わりに解を持った (問題, スレッド) について、ours の根でサブ MIP・RENS が回ったかを見る (HEAD5 の追加の依頼 2026-12-12)。
-python subdiag.py → subdiag.jsonl に足す (再開できる)。ログの全文は logs_subdiag/ (コミットしない)。
+python subdiag.py K → res2_sK.jsonl から組を選び、subdiag2_sK.jsonl に足す (再開できる)。ログの全文は logs_subdiag2/ (コミットしない)。
 - 組: summ.py と同じ判定で res.jsonl から選ぶ (根の終わりに HiGHS に解があり ours にない組)。
 - ours を詳しいログ (`ENOMOTO_MIP_LOG`) と `ENOMOTO_MIP_SUBMIP_VERBOSE` (サブ MIP の始め・終わり・ノード数の `SMT` 行) で、
-  run.py と同じ環境 (種 1、120 秒、PHASE_INC・TRACE_INC) で回し、`root_end` の行が出たら打ち切る。
+  run.py と同じ環境 (種 1、120 秒、PHASE_INC・TRACE_INC) で回し、`root_heur_end` の行が出たら打ち切る (根の発見法の行が全部取れる)。
 - 詳しいログを出すぶん、時刻は run.py の測りとわずかにずれる (どの手が回ったかを見るためのもの)。
 """
 import json, os, re, subprocess, sys, threading, time
@@ -22,15 +22,16 @@ if len(sys.argv) > 1 and sys.argv[1] == "--child":  # 子の側: verbose で 1 �
 
 sys.path.insert(0, str(WT / "scripts"))
 import run_miplib_benchmark as rb  # noqa: E402
-OUT = D / "subdiag.jsonl"
-LOGD = D / "logs_subdiag"
+K = int(sys.argv[1])
+OUT = D / f"subdiag2_s{K}.jsonl"
+LOGD = D / "logs_subdiag2"
 LOGD.mkdir(exist_ok=True)
 COMMIT = subprocess.run(["git", "-C", str(WT), "rev-parse", "--short=9", "HEAD"], capture_output=True, text=True).stdout.strip()
 
 
 def pairs():
     """summ.py の出力 (「{n}T で根の終わりに片方だけ…」の下の「- 問題: highs だけ」) から、根の終わりに HiGHS だけが解を持つ組を返す。"""
-    out = subprocess.run([sys.executable, str(D / "summ.py")], capture_output=True, text=True).stdout
+    out = subprocess.run([sys.executable, str(D / "summ.py"), str(D / f"res2_s{K}.jsonl")], capture_output=True, text=True).stdout
     res, th = [], None
     for l in out.splitlines():
         m = re.match(r"^(\d)T で根の終わりに片方だけ", l)
@@ -53,13 +54,13 @@ def run(prob, th):
     def rd():
         for l in pr.stderr:
             lines.append(l)
-            if l.startswith("MIP-PHASE root_end"):
+            if l.startswith("MIP-PHASE root_heur_end"):
                 ev.set()
     tr = threading.Thread(target=rd, daemon=True); tr.start()
     killed = None
     while pr.poll() is None:
         if ev.wait(0.2):
-            time.sleep(0.2); pr.kill(); killed = "root_end"; break
+            time.sleep(0.2); pr.kill(); killed = "root_heur_end"; break
         if time.time() - t0 > TL + 60:
             pr.kill(); killed = "wall"; break
     pr.wait(); tr.join(5)
@@ -69,7 +70,7 @@ def run(prob, th):
 
 def digest(lines):
     """サブ MIP・RENS に関わる行を拾う (根の終わりまで)。"""
-    keys = ("RENS", "RINS", "SUBFIX", "redcost", "reduced cost", "REDCOST", "SMT ", "sub-MIP", "SUBMIP")
+    keys = ("root heuristic", "ROOTCAP h", "RENS", "RINS", "SUBFIX", "SMT ", "sub-MIP", "new incumbent")
     hit = [l.rstrip() for l in lines if any(k in l for k in keys)]
     ph = {}
     for l in lines:
