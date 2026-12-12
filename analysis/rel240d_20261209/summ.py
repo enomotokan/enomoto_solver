@@ -127,7 +127,8 @@ for th, name in (("t1", "1 スレッド"), ("t4", "4 スレッド")):
             good = sorted((p for p in prs if math.exp(lr[p]) < 0.8), key=lambda p: lr[p])
             print(f"| {sname} | {len(prs)} | {math.exp(m):.3f} | [{math.exp(m - 1.96 * se):.3f}, {math.exp(m + 1.96 * se):.3f}] | {nb} → {na} | {len(ob)} | {len(oa)} | {len(slow)} | {len(good)} |")
             detail[sname] = (prs, lr, ob, oa, slow, good)
-            SUMMARY.append((name, f"{a_}/{b_}", sname, len(prs), math.exp(m), math.exp(m - 1.96 * se), math.exp(m + 1.96 * se), nb, na))
+            nos = lambda c: sum(obj(R[(p, c, 1)]) is None and st(R[(p, c, 1)]) != "infeasible" for p in prs)
+            SUMMARY.append((name, f"{a_}/{b_}", sname, len(prs), math.exp(m), math.exp(m - 1.96 * se), math.exp(m + 1.96 * se), nb, na, nos(de), nos(nu)))
         if drop: print(f"\n台が違うので外した組: {sorted(set(drop))}")
         print(f"\n時間切れの問題 (対の両方が解けなかった、既知の値のある問題):\n")
         print(f"| 集合 | 問題 | 主ギャップの平均 {b_} → {a_} | 主で {a_} 勝ち / 負け | 双対ギャップの平均 {b_} → {a_} | 双対で {a_} 勝ち / 負け | PI の組 (外した) | PI の平均 {b_} → {a_} | PI で {a_} 勝ち / 負け |")
@@ -161,10 +162,10 @@ for th, name in (("t1", "1 スレッド"), ("t4", "4 スレッド")):
             for p in good: print("  ", f(p))
 
 print("\n== まとめ (比は分子 / 分母のずらし幾何平均の比、1 より小さければ def が速い)\n")
-print("| スレッド | 対 | 集合 | 組 | 比 | 95% 区間 | 解けた数 (分母 → def) |")
-print("|---|---|---|---:|---:|---|---|")
-for name, pr, sname, n, m, lo, hi, nb, na in SUMMARY:
-    print(f"| {name} | {pr} | {sname} | {n} | {m:.3f} | [{lo:.3f}, {hi:.3f}] | {nb} → {na} |")
+print("| スレッド | 対 | 集合 | 組 | 比 | 95% 区間 | 解けた数 (分母 → def) | 解なし (分母 → def) |")
+print("|---|---|---|---:|---:|---|---|---|")
+for name, pr, sname, n, m, lo, hi, nb, na, sb, sa in SUMMARY:
+    print(f"| {name} | {pr} | {sname} | {n} | {m:.3f} | [{lo:.3f}, {hi:.3f}] | {nb} → {na} | {sb} → {sa} |")
 over = sorted(((r["result"].get("time") or 0) - TL, p, c, r.get("wall")) for (p, c, s), r in R.items() if (r["result"].get("time") or 0) > TL + 5)
 print(f"\n== 上限 600 秒を 5 秒より多く越えた回 (求解の呼び出しの時間) {len(over)} 回、設定ごと {dict(sorted(collections.Counter(c for _, _, c, _ in over).items()))}")
 for d, p, c, w in sorted(over, reverse=True)[:20]: print(f"   {p} {c}: +{d:.1f} 秒 (wall {w})")
