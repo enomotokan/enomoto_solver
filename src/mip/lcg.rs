@@ -644,6 +644,10 @@ pub struct Engine {
     pub probe_enum: bool,
     /// `probe_enum` の列挙の葉で解を捨てる学んだ節 (段 3 の `P`: 前処理の LCG が学んだ大域的に正しい節。[`super::prelcg::learned_for_enum`])
     pub enum_clauses: Vec<Vec<Lit>>,
+    /// 試作 `ENOMOTO_MIP_PRBENUM` の `k` ([`Self::prbenum`]): `probe_enum` の列挙の途中の止めの物差し (得 ÷ ticks)。呼ぶ側が巡ごとに置く
+    pub enum_ref: Option<f64>,
+    /// `ENOMOTO_MIP_PRBENUM`: 列の調べ (列挙を除く) の得 (長さ 1 の衝突・連続列の共通の境界・同値) と手間 (ticks) の累計
+    pub sweep_acc: (f64, f64),
     /// `probe_full`: 普通のプロービングと同じ手間の上限 ([`ProbeCap`])。`None` なら上限なし
     pub probe_cap: Option<ProbeCap>,
     /// `probe_full`: プロービングの手が見つけた長さ 1 の衝突 (次の呼び出しの始めに当てる)
@@ -966,6 +970,8 @@ impl Engine {
             probe_full: false,
             probe_enum: false,
             enum_clauses: Vec::new(),
+            enum_ref: None,
+            sweep_acc: (0.0, 0.0),
             probe_cap: None,
             probe_units: Vec::new(),
             probe_cont: Vec::new(),
@@ -1281,6 +1287,16 @@ impl Engine {
         env_def!("ENOMOTO_MIP_PRBSIMPLE", "fcn").is_some_and(|v| v.contains(c))
     }
 
+    /// 試作 `ENOMOTO_MIP_PRBENUM=文字` (既定では使わない。analysis/worse_slow_20261212 の型 P1、ex9・ns1760995): PRELCG `P` の巡の列挙の扱い。
+    /// - `k`: 列挙の途中の止めを、壁時計の経過の割合 (`ENUM_ADAPT` の `s`。PRELCG `P` の重い秒が「経過」に入り、ex9 では 0.77 秒で 40 列を
+    ///   固定していた列挙を 400 行のうち 16 行で止めた) の代わりに、ticks で数えた「列挙の得 ÷ 手間」が直前の巡の列の調べの「得 ÷ 手間」を
+    ///   下回ったら止める、にする (手間を同じ物差しで比べる。新しい閾値なし。直前の巡がなければ止めない)
+    /// - `a`: 巡の列挙を列の調べの後に回す (列の調べで分かった含意を列挙の伝播に使う。普通のプロービングの「プロービングの後の列挙」と同じ順。
+    ///   `k` と合わせると物差しはその巡の列の調べ)
+    pub fn prbenum(c: char) -> bool {
+        env_str!("ENOMOTO_MIP_PRBENUM").is_some_and(|v| v.contains(c))
+    }
+
     pub fn probe_sweep(&mut self, p: &MipProblem, mut logic: Option<&mut LogicView>, cols: &[usize], budget_ticks: f64, out: &mut ProbeOut) -> usize {
         if self.closed || self.d.is_none() {
             return 0;
@@ -1446,7 +1462,9 @@ impl Engine {
             let (mut eq, mut ed) = (Vec::new(), Vec::new());
             let mut d2 = d.clone();
             let ec = (!self.enum_clauses.is_empty()).then(|| super::EnumClauses::new(&self.enum_clauses));
+            super::ENUM_TICK_REF.with(|c| c.set(self.enum_ref.filter(|_| Self::prbenum('k'))));
             let res = super::enumerate_rows(p, &mut d2, &bin0, Some(&mut eq), Some(&mut ed), ec.as_ref());
+            super::ENUM_TICK_REF.with(|c| c.set(None));
             drop(d2);
             let ok = match res {
                 None => false,
@@ -1499,6 +1517,8 @@ impl Engine {
             }
         }
         out.secs[2] += enum_t0.elapsed().as_secs_f64();
+        // `ENOMOTO_MIP_PRBENUM`: 列の調べの得と手間を数え始める
+        let sw0 = (out.units.len() + out.cont.len() + out.equiv.len(), crate::ticks::total());
         let mut lvl0 = d.stack_len();
         let mut done = 0usize;
         // 列ごとの印 (重複を除く) と、x_j = 1 の側の境界の密な配列
@@ -1722,6 +1742,10 @@ impl Engine {
         }
         out.probed += done;
         out.ticks += crate::ticks::total() - t0;
+        if done > 0 {
+            self.sweep_acc.0 += (out.units.len() + out.cont.len() + out.equiv.len()).saturating_sub(sw0.0) as f64;
+            self.sweep_acc.1 += crate::ticks::total() - sw0.1;
+        }
         {
             let ps = phase_secs.get();
             out.secs[0] += ps[0];
