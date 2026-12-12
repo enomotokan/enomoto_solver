@@ -61,6 +61,10 @@ CFGS = {
     "noR": {"ENOMOTO_MIP_ROOTLCG": "0"},
     "noE": {"ENOMOTO_MIP_ROOTRESTART2": "0"},
     "RR2": {"ENOMOTO_MIP_ROOTRESTART2": "me"},
+    # 試作 ENOMOTO_MIP_PRBSIMPLE (analysis/worse_slow_20261212): PRELCG の LCG のプロービングの簡素な形 (fcn) と、細かい締めだけを外す形 (f)
+    "PS": {"ENOMOTO_MIP_PRBSIMPLE": "fcn"},
+    "PSf": {"ENOMOTO_MIP_PRBSIMPLE": "f"},
+    "PSfn": {"ENOMOTO_MIP_PRBSIMPLE": "fn"},
     "B6R": {"ENOMOTO_MIP_LCGBANK": "pieqo6R"},
     "noLPP": {"ENOMOTO_MIP_ROOTLPP": "0"},
     "Ponly": {"ENOMOTO_MIP_ROOTLCG": "0", "ENOMOTO_MIP_ROOTRESTART2": "0"},

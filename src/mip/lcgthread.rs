@@ -1420,6 +1420,12 @@ pub(crate) fn spawn(
                 if q_failed && out.end == super::lcg::End::Closed {
                     break;
                 }
+                // 探索役が tainted (確かめられない葉の枝を諦めた・試作 `LCGPRIMAL` の腕 2〜4 の仮定つきの回) なら「閉じた」は捨てる。
+                // 探索役は閉じるときにその呼び出しの確かめられない葉しか見ないので、前の呼び出しで足したノードの中だけの節に頼って閉じうる
+                // (正しさの直し、HEAD5 経由の利用者の方針)
+                if out.end == super::lcg::End::Closed && super::lcgprimal::taint_guard() && eng.is_tainted() {
+                    out.end = super::lcg::End::Timeout;
+                }
                 if out.end == super::lcg::End::Closed {
                     if gain_g {
                         let mut e = sh.eff.lock().unwrap();

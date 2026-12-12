@@ -33,6 +33,13 @@ pub(crate) fn untaint(u: Under, tainted: bool) -> Under {
     }
 }
 
+/// tainted な探索役の「閉じた」を捨てる守り (正しさの直し、2026-12-12。既定で入)。`ENOMOTO_MIP_TAINTGUARD=0`・`off` で前の形 (守らない。
+/// 直す前と後の時間を同じ版で比べるための診断の口)
+pub(crate) fn taint_guard() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| !matches!(env_str!("ENOMOTO_MIP_TAINTGUARD"), Some("0") | Some("off")))
+}
+
 /// 1 回の結果
 pub(crate) enum Step {
     /// 解 (元の問題の列の値)

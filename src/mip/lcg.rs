@@ -852,12 +852,53 @@ pub struct ProbeCap {
     pub start: (u64, u64, u64, usize),
     /// 組の本数の上限 (成果 0 の間, 成果の後)。[`Self::with_edge_cap`]
     pub edge_cap: (usize, usize),
+    /// 試作 `ENOMOTO_MIP_PRBCLQ` ([`prbclq_on`]): 列ごとの集合詰めの行 (Σ x ≤ 1、係数が同じ 0-1 の行) の番号 (昇順)。探りの始めに作る
+    spp_of: Option<Vec<Vec<u32>>>,
+    /// 同: 成果に数えた組 (両方が x = 1 の文字で、元の集合詰めの行のどれにも一緒に入っていない新しい組) の数
+    pub clq_gain: usize,
+}
+
+/// 試作 `ENOMOTO_MIP_PRBCLQ` (既定は切、analysis/worse_dual3_20261212): PRELCG P の探り ([`Engine::probe_sweep`] の [`ProbeCap`]) で、
+/// 新しい組のうち、両方が x = 1 の文字 (x_j + x_k ≤ 1) で元の集合詰めの行のどれにも一緒に入っていないもの (行に書かれていないクリークの辺。
+/// クリークの拡張で行を太らせられる) を、固定・締めと同じく成果に数える (`gained` と試す列の予算)。nursesched-medium-hint03 は組を 169 万
+/// 見つけても成果 0 のまま `cap0` で 33930 本中 2064 本で打ち切られ、全部探ると根の LP 35.1 → 58.2 (HiGHS 58.03)
+pub(crate) fn prbclq_on() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| env_str!("ENOMOTO_MIP_PRBCLQ").is_some_and(|v| v != "0" && v != "off"))
+}
+
+/// 同: クリークの成果が出た後の (手間の上限, 組の本数の上限)。`ENOMOTO_T_MIP_PRBCLQ_WORK` (既定 1e10)・`ENOMOTO_T_MIP_PRBCLQ_EDGES` (既定 2000 万)。
+/// nursesched-medium-hint03 は成果の後の上限 `cap1` (3e9) では 33930 本中 5792 本で止まり、組の上限 (CLQPRB の 600 万) でも組が落ちて
+/// 根の LP が上がらない。両方を上げると全部探って (手間 6.8e9、組 775 万) 根の LP 58.20
+fn prbclq_caps() -> (f64, usize) {
+    (tunable!("ENOMOTO_T_MIP_PRBCLQ_WORK", 1e10f64, f64), tunable!("ENOMOTO_T_MIP_PRBCLQ_EDGES", 20_000_000usize, usize))
+}
+
+/// 列ごとの集合詰めの行の番号 (昇順)
+fn spp_rows_of(p: &MipProblem) -> Vec<Vec<u32>> {
+    let mut out: Vec<Vec<u32>> = vec![Vec::new(); p.n];
+    for (i, r) in p.rows.iter().enumerate() {
+        if r.len() < 2 {
+            continue;
+        }
+        let c = r[0].1;
+        if !r.iter().all(|&(j, a)| a == c && p.is_int[j] && p.col_lo[j] == 0.0 && p.col_up[j] == 1.0) {
+            continue;
+        }
+        let ok = if c > 0.0 { (p.row_up[i] - c).abs() <= 1e-9 * c } else { (p.row_lo[i] - c).abs() <= 1e-9 * c.abs() };
+        if ok {
+            for &(j, _) in r {
+                out[j].push(i as u32);
+            }
+        }
+    }
+    out
 }
 
 impl ProbeCap {
     pub fn new(cands: usize) -> Self {
         let (w, cap0, cap1, mult, _) = super::probe_cap_values();
-        ProbeCap { w, cap0, cap1, contingent: mult * cands as f64, probed: 0, gained: false, stopped: false, start: (u64::MAX, 0, 0, 0), edge_cap: (usize::MAX, usize::MAX) }
+        ProbeCap { w, cap0, cap1, contingent: mult * cands as f64, probed: 0, gained: false, stopped: false, start: (u64::MAX, 0, 0, 0), edge_cap: (usize::MAX, usize::MAX), spp_of: None, clq_gain: 0 }
     }
 
     /// 組の本数の上限 (普通のプロービングと同じ: 成果が出るまでは含意を使わない形の `ENOMOTO_T_MIP_PROBE_EDGE_CAP_MULT` · 非零数 + 1 万、
@@ -868,7 +909,7 @@ impl ProbeCap {
     }
 
     fn edge_room(&self, n_impl: usize) -> bool {
-        n_impl.saturating_sub(self.start.3) < if self.gained { self.edge_cap.1 } else { self.edge_cap.0 }
+        n_impl.saturating_sub(self.start.3) < if self.clq_gain > 0 { self.edge_cap.1.max(prbclq_caps().1) } else if self.gained { self.edge_cap.1 } else { self.edge_cap.0 }
     }
 
     pub fn pwork(&self, d: &Domain, n_impl: usize) -> f64 {
@@ -1227,6 +1268,19 @@ impl Engine {
         Some(knuth_dives(p, d, self.base, &self.pool, obj, u, knuth_k()))
     }
 
+    /// 試作 `ENOMOTO_MIP_PRBSIMPLE=文字` (既定では使わない。analysis/worse_slow_20261212、利用者の案「各 0-1 列を 0 と 1 に固定して LCG の伝播を
+    /// 回すだけで十分では」): `probe_full` の探りから部品を外す。
+    /// - `f`: 片側の伝播の 2 段目 (連続列の細かい締めを固定点まで) を回さない (neos-1122047 では探りの秒の 9 割がここ)
+    /// - `c`: 連続列の変化を記録しない (両側に共通の連続列の境界・連続列への片側の含意を出さない)
+    /// - `n`: 探りの中の短い 0-1 行の列挙をしない
+    /// `fcn` で「0-1 の固定・一般整数の締め・0-1 どうしの組と同値だけ」の簡素な形。
+    /// 既定は `fcn` (2026-12-12、HEAD5 の指示。P58+lcgproof 60 秒で 1T・4T とも sgm10 0.981、M の探りが 1 秒以上の 11 問 4T 600 秒で 0.985。
+    /// 既知の悪化: neos-911970 (連続列への含意 270 → 0 で後のカットが減る)・drayage-25-23。analysis/worse_slow_20261212 の 4 節)。
+    /// `=0`・`off` で前の形 (全部回す)
+    pub fn probe_simple(c: char) -> bool {
+        env_def!("ENOMOTO_MIP_PRBSIMPLE", "fcn").is_some_and(|v| v.contains(c))
+    }
+
     pub fn probe_sweep(&mut self, p: &MipProblem, mut logic: Option<&mut LogicView>, cols: &[usize], budget_ticks: f64, out: &mut ProbeOut) -> usize {
         if self.closed || self.d.is_none() {
             return 0;
@@ -1295,7 +1349,7 @@ impl Engine {
                     return Some(false);
                 }
                 if d.stack_len() == s0 {
-                    if full && side && !fine {
+                    if full && side && !fine && !Self::probe_simple('f') {
                         fine = true;
                         fine_at.set(Some(std::time::Instant::now()));
                         w_fine = (d.debug_work(), d.debug_work() - w_start);
@@ -1387,7 +1441,7 @@ impl Engine {
         // `probe_enum`: 短い 0-1 行の列挙 (写しの定義域で回し、どの解でも成り立つ境界は長さ 1 の衝突 (連続列は共通の境界)、
         // どの解にも現れない文字の組は含意の表、どの解でも同じ・逆の列の組は同値として、探索役に入れる)
         let enum_t0 = std::time::Instant::now();
-        if self.probe_full && std::mem::take(&mut self.probe_enum) {
+        if self.probe_full && std::mem::take(&mut self.probe_enum) && !Self::probe_simple('n') {
             let bin0: Vec<bool> = (0..p.n).map(|j| p.is_int[j] && d.lo[j] == 0.0 && d.up[j] == 1.0).collect();
             let (mut eq, mut ed) = (Vec::new(), Vec::new());
             let mut d2 = d.clone();
@@ -1455,6 +1509,9 @@ impl Engine {
             if c.start.0 == u64::MAX {
                 c.start = (d.debug_work(), super::domain::act_work(), super::domain::chg_count(), self.impl_edges.len());
             }
+            if prbclq_on() && c.spp_of.is_none() {
+                c.spp_of = Some(spp_rows_of(p));
+            }
         }
         for &j in cols {
             if crate::ticks::total() - t0 > budget_ticks {
@@ -1468,7 +1525,7 @@ impl Engine {
                 if env_str!("ENOMOTO_MIP_PRBCMP_CAPDBG").is_some() && c.probed % 16 == 0 {
                     eprintln!("MIP: PRBCMP capdbg probed {} pwork {:.3e} contingent {} ticks {:.3e}", c.probed, c.pwork(&d, self.impl_edges.len()), c.contingent, crate::ticks::total() - t0);
                 }
-                if c.stopped || (c.probed % 16 == 0 && (c.probed as f64 >= c.contingent || c.pwork(&d, self.impl_edges.len()) > if c.gained { c.cap1 } else { c.cap0 })) {
+                if c.stopped || (c.probed % 16 == 0 && (c.probed as f64 >= c.contingent || c.pwork(&d, self.impl_edges.len()) > if c.clq_gain > 0 { c.cap1.max(prbclq_caps().0) } else if c.gained { c.cap1 } else { c.cap0 })) {
                     c.stopped = true;
                     break;
                 }
@@ -1490,7 +1547,7 @@ impl Engine {
                     Some(true) => {
                         // 変わった列を 1 回ずつ (印の配列で重複を除く。普通のプロービングの密な配列と同じ形)
                         stamp += 1;
-                        let full = self.probe_full;
+                        let full = self.probe_full && !Self::probe_simple('c');
                         let mut ch: Vec<(usize, f64, f64)> = Vec::new();
                         for (k, _, _) in d.changes_since(mark) {
                             if k != j && (full || p.is_int[k]) && marks[k] != stamp {
@@ -1591,6 +1648,23 @@ impl Engine {
                                     out.implied.push((j as u32, v == 1, k as u32, false, l));
                                 }
                             }
+                        }
+                    }
+                    // 試作 `ENOMOTO_MIP_PRBCLQ` ([`prbclq_on`]): 新しい組のうち、両方が x = 1 の文字で元の集合詰めの行に一緒に入っていないものを成果に数える
+                    if let Some(c) = self.probe_cap.as_mut() {
+                        if let Some(so) = c.spp_of.as_ref() {
+                            let k = new_pairs
+                                .iter()
+                                .filter(|&&(a, b)| {
+                                    a % 2 == 0 && b % 2 == 0 && {
+                                        let (ra, rb) = (&so[(a / 2) as usize], &so[(b / 2) as usize]);
+                                        !ra.iter().any(|r| rb.binary_search(r).is_ok())
+                                    }
+                                })
+                                .count();
+                            c.clq_gain += k;
+                            c.contingent += k as f64;
+                            c.gained |= k > 0;
                         }
                     }
                     // `probe_full`: 組を定義域の含意の表に入れ、後の列の伝播に使う (普通のプロービングの CLQPRB の `g`・EQUIV2 に当たる。

@@ -90,4 +90,4 @@ TRGAIN (TR) は既定に入れず、試作のまま残す。
   - P58 1T 種 1 60 秒を 2 回 (res_cf_a/b.jsonl): 両方で解けた 41 問はノード数・目的値・最初の解がすべて一致。
   - P58 1T の時間比 (res_cf_w.jsonl が前の形 CW): D/CW 1.001 [0.991, 1.009]、解けた CW 42 / D 41 (pk1 が CW 58.1 秒・D 60 秒切れ、際)。中立。
   - check_default: 全部一致 (基準は変わらない)。
-  - fuzz 一式 1T・4T・symrestart: fuzz_c_*.out (下に追記)。cargo test は push_checked で。
+  - fuzz 一式 1T・4T・symrestart: すべて bad 0 (fuzz_c_*.out、tiny の refbad 1 は HiGHS 1.16.1 の既知の誤り)。cargo test は push_checked で通した。

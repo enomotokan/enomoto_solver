@@ -8,8 +8,8 @@ cd "$(dirname "$0")/../.."
 D=analysis/notsolved4t_20261212
 [ -s $D/ps_check_default.out ] || python analysis/protoscreen_20261124/check_default.py > $D/ps_check_default.out 2>&1
 mapfile -t P < analysis/rowsymh_20261210/p58.txt
-# 1T: 共有は木のスレッドの間だけなので道筋は同じはず (res_det_lf.jsonl の def と比べる)
-a=(); for p in "${P[@]}"; do a+=("$p:1:1:def"); done
+# 1T: 共有は木のスレッドの間だけなので道筋は同じはず (同じビルドの切 share0 と比べる)
+a=(); for p in "${P[@]}"; do a+=("$p:1:1:def" "$p:1:1:share0"); done
 OUT=res_det_ps.jsonl TL=60 python3 $D/run.py "${a[@]}"
 # メモリ: 4T で止まっていた問題 (比べ先は res2.jsonl = 共有なしのビルド)
 a=(); for p in neos-4413714-turia s100 splice1k1 proteindesign122trx11p8 square41; do a+=("$p:4:1:def"); done
