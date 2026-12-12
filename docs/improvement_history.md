@@ -13529,3 +13529,17 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
 - 確かめ: check_default は全部一致 (基準の問題の道筋は変わらない)。fuzz の一式 1T・4T (fuzz_objint を 3000 問足す)、試作の形 (GAPALLOC・
   LCGPRIMAL の pcr・r・b の 1T・4T) でどれも誤答 0、cargo test 528 本。core の役 (試作) は「閉じた」の旗にも同じ守り。
   P58 1T の決定性と時間は analysis/lcgprimal_20261211 の 15 節。
+
+## 2026-12-12: プロービングの前の疎化を既定にし、前処理の最後の疎化を片付ける (`ENOMOTO_MIP_PROPROW` の既定を `s` に、`=0`・`off` で切。`ENOMOTO_MIP_SPARSIFY_LATE` は削除。HEAD5 の依頼・利用者の方針「中立なら入れる・要らない機構は消す」)
+
+- `s` (src/mip/proprow.rs、analysis/worse_dual_20261211 の 12 節): PRELCG P のプロービングの前に疎化の候補を探し、(a) 行の非零が減る組み合わせ
+  (行ごとの基準、f ≥ 0.6 の閾値なし) で行を書き換え、1 列以下に縮んだ行は列の境界にして落とす。(b) 連続列が減るだけの組み合わせは伝播専用の行として
+  その回のプロービングに渡す。
+- 比べ (analysis/proprow_20261212): P58 1T 0.995 [0.984, 1.008]・4T 0.993 [0.968, 1.014]、M 4T 600 秒 0.967 [0.897, 1.043]、答えの食い違い 0。
+  app1-2 の根の LP −263.7 → −230.2 (HiGHS −233.6)。
+- 前処理の最後の疎化 (2026-11-18 から、f ≥ 0.6 の閾値つき) は `s` の後ではどの問題でも 0 行だったので消した (`VBCLQ_E_OPT`・`represolve_cost` も)。
+  `PROPROW=0` は「疎化なし」で、前の既定に env で戻す口はない。
+- 合わせて、1T の決定性: 内点法の丸めを飛ばす判定の根の LP の秒を、1 スレッドの手間の時計では手間で数える (src/mip/heur_ipm.rs、physiciansched6-2 の最初の解のずれ)。
+- 確かめ: fuzz 一式 1T・4T・symrestart bad 0、疎化を狙った新しい fuzz (fuzz_sparsify) で s と `=0` の誤答は同じ (前からある誤りは HsTC が直している)、
+  check_default は qnet1 24 → 16 (最後の疎化を消したため、理由は check_default.py に記録) で基準を取り直した、P58 1T の 2 回で両方解けた 41 問はすべて同じ、
+  cargo test は push_checked で通した。
