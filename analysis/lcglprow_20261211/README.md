@@ -86,3 +86,19 @@ cd /home/user/enomoto_solver && git add -f analysis/lcglprow_20261211/res_sK.jso
   ほぼ 1 で、良くも悪くもない。§30 の 10 問は 18 回しかなく、解けたのは def 1・rc 2・rcre 2 (neos-3627168-kasai の種による振れ)。
 - 見立て: 根の LP の下界を 1 本の行で LCG に渡すこと (依頼の形 rcre) は正しく働き、締めにはよく使われるが、時間に効くほどではない。
   既定にする根拠はない (判断は利用者)。rc (前からの形) より rcre のほうが手間が少なく、残すなら rcre の形。
+
+## 6. 既定化 (2026-12-12、利用者の判断・HEAD5 の依頼)
+
+5 節の計測で中立 (lcgproof 1T 0.991・4T 0.990、P58 1T 1.003・4T 1.010) だったので、rcre の形を既定にした。
+`ENOMOTO_MIP_RCROW` が未設定なら `re` (根の LP だけ + 根の終わりの後の取り替え)、`0`・`off`・空なら前の形 (切)。`1` などの値はこれまでどおり (src/mip/rcrow.rs の `val`)。
+
+- check_default (`def_check_default.out`): mik-250-20-75-4 のノード数が 20585 → 19437 に変わった (目的値は同じ。2 回解いて同じ) ので
+  analysis/protoscreen_20261124/ref_default.json を取り直した。`ENOMOTO_MIP_RCROW=0` を引数で渡すと前の基準と全部一致。
+- fuzz の一式 1T・4T (`def_fuzz.out`): smallcoef の BAD 1T 129・4T 133 (既定化の前 129・132、4T のゆれの範囲。中身は
+  analysis/smallcoef_20261211/README.md 8 節の分類)。他はすべて bad 0。
+- P58 1T 60 秒の決定性 (`def_det_rc.jsonl`、`det.py rc m2`: 新 2 回 + 前 1 回): 時間切れでない 46 問は 2 回でノード数・目的値・状態が
+  すべて一致 (30n20b8 も今回は一致)。違ったのは時間切れの 12 問のノード数だけ。両方最適の 43 問で新 / 前の時間の幾何平均 0.983 (ずらし 1 秒)。
+- PRELCG の `H` を外す既定化 (analysis/noh_20261212) を merge した版 (`def_check_default_merged.out`): markshare_4_0 のノード数も 365903 → 342452
+  (目的値 1 で同じ。2 回解いて同じ) に変わったので基準をもう一度取り直した。この版で `ENOMOTO_MIP_RCROW=0` なら mik 20585・markshare 365903 で、
+  RCROW を既定にする前の基準と一致する (2 つの既定化が重なって markshare の探索が変わる)。
+- cargo test: push_checked で通過。
