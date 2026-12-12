@@ -75,3 +75,7 @@ OPENBLAS_NUM_THREADS=1、1 本ずつ (ほかの計測なし)。
 - s250r10: 反復の倍増は G5SEQ による。単体法が上限 0.5 (行 + 列) = 140807 反復に 71.6 秒で着き、内点法 + クロスオーバーが 10.7 秒で
   失敗し (`ipm_crossover failed`)、全スラック基底から解き直して 158604 反復を足している。G5SEQ を切ると単独 (MIP の中の単体法だけ、
   `ROOTLP_SIMPLEX_DIAG=1`) と同じ 158604 反復。尺度付けは rail01・s250r10 のどちらにも効いていない (同じ道筋)。
+- 既存の試作 `ENOMOTO_MIP_G5SEQ_CONT=1`・`=q` (`mipath2.out`) は s250r10 に効かない (どちらも 299412 反復)。根の LP のこの道では
+  尺度の比べ (`seq_scale_race`) を通らず `solve_once(&cap)` で上限に着くので、`CONT` の分かれ道に入らない。内点法が失敗した後の
+  `solve_once(lim)` (src/simplex/mip_lp.rs の `solve_seq_ipm_ext`) は、上限で止めた基底を `ENOMOTO_MIP_LP_RESUME` が立っていないと
+  残さないので、全スラック基底から解き直す (140807 + 158605 = 299412)。
