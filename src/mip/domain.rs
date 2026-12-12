@@ -1938,9 +1938,13 @@ impl Domain {
         }
         let latest_before = |j: usize, upper: bool, before: usize| -> Option<usize> {
             let mut k = if upper { last_up[j] } else { last_lo[j] };
+            let mut steps = 1u64;
             while k != NONE && k >= before {
                 k = prev[k];
+                steps += 1;
             }
+            // 試作 `ENOMOTO_MIP_LCGTKX`: 鎖を遡った歩数 (数の種類 13 walk)
+            crate::ticks::lcg_count_tkx(13, steps);
             if k == NONE { None } else { Some(k) }
         };
         // 試作 `ENOMOTO_MIP_LCG1` の `i`: 含意表の伝播による変更 `k` の説明。締めた 0-1 列 j の文字 (上限 0 なら x_j = 1 (文字 2j)、
