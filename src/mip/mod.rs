@@ -872,6 +872,11 @@ pub(crate) fn phase_inc(name: &str, z: Option<f64>) {
     if !*ON.get_or_init(|| env_str!("ENOMOTO_MIP_PHASE_INC").is_some()) {
         return;
     }
+    // 段の印は主の求解だけ: 成分分解の中 ([`trace_inc_comp`] の表がある間。成分の小さな求解・その手伝いのスレッド) では段を記録せず、
+    // 代わりに `compsplit` の印を 1 回だけ出す (成分の値は全体の値でなく、成分の根 LP の時刻を全体の段と取り違えた、README 7 節)
+    let in_comp = INC_TRACE.lock().ok().is_some_and(|s| s.comp.is_some());
+    let name = if in_comp { "compsplit" } else { name };
+    let z = if in_comp { None } else { z };
     let Ok(mut seen) = SEEN.lock() else { return };
     if seen.iter().any(|s| s == name) {
         return;
@@ -12605,7 +12610,15 @@ fn probe(prob: &mut MipProblem, verbose: bool, submip: bool) -> Option<bool> {
         let (r, eq, fx, tg) = prelcg::probe_replace(prob, verbose);
         // 試作 `ENOMOTO_MIP_LIFTSPP` ([`liftspp::lift`]、既定は切): プロービングの含意と集合詰めの行で行を持ち上げ、そろった行を平行な行の併合で 1 本にする
         if liftspp::on() && r != Some(false) {
+            // 試作 `ENOMOTO_MIP_LIFTSPP=lp` ([`liftspp::lp_gate`]): 持ち上げの前後で LP を解き、LP の値が上がらなければ持ち上げを捨てる
+            let gate = liftspp::lp_gate().then(|| (prob.rows.clone(), prob.row_lo.clone(), prob.row_up.clone(), prob.cols.clone(), prob.m, prob.nnz));
             let (lr, _) = liftspp::lift(prob, verbose);
+            let z0 = if gate.is_some() && lr > 0 {
+                let g = gate.as_ref().unwrap();
+                liftspp::lp_value(&prob.col_lo, &prob.col_up, &prob.cost, &g.0, &g.1, &g.2)
+            } else {
+                None
+            };
             if lr > 0 {
                 let m0 = prob.rows.len();
                 let merged = merge_parallel_rows(&mut prob.rows, &mut prob.row_lo, &mut prob.row_up);
@@ -12620,6 +12633,22 @@ fn probe(prob: &mut MipProblem, verbose: bool, submip: bool) -> Option<bool> {
                 prob.nnz = prob.rows.iter().map(|row| row.len()).sum();
                 if verbose {
                     eprintln!("MIP: LIFTSPP: merged {merged} parallel rows after the lifting (rows {m0} -> {}, nonzeros {})", prob.m, prob.nnz);
+                }
+                if let Some(g) = gate {
+                    let t0 = std::time::Instant::now();
+                    let z1 = liftspp::lp_value(&prob.col_lo, &prob.col_up, &prob.cost, &prob.rows, &prob.row_lo, &prob.row_up);
+                    let keep = match (z0, z1) {
+                        (Some(a), Some(b)) => b > a + 1e-6 * (1.0 + a.abs()),
+                        (None, Some(_)) => false,
+                        // 持ち上げた後の LP が解けない (実行不能など): 持ち上げは正しい推論なので残す
+                        (_, None) => true,
+                    };
+                    if verbose {
+                        eprintln!("MIP: LIFTSPP lp: LP {:?} -> {:?}, {} ({:.2}s)", z0, z1, if keep { "kept" } else { "dropped" }, t0.elapsed().as_secs_f64());
+                    }
+                    if !keep {
+                        (prob.rows, prob.row_lo, prob.row_up, prob.cols, prob.m, prob.nnz) = g;
+                    }
                 }
             }
         }
@@ -14387,6 +14416,9 @@ thread_local! {
     static ENUM_STEP_LAST: std::cell::Cell<Option<(usize, f64, f64)>> = const { std::cell::Cell::new(None) };
     /// `ENUM_ADAPT` の `z` ([`enum_adapt_z`]): 列挙の手間 (列挙した行の、固定されていない列の延べ本数) の累計
     static ENUM_Z_WORK: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// 試作 `ENOMOTO_MIP_PRBENUM` の `k` ([`lcg::Engine::prbenum`]): 置かれていれば、[`enumerate_rows`] の途中の止めを「ここまでの得 ÷ 手間 (ticks) が
+    /// この値 (直前のプロービングの列の調べの得 ÷ 手間) を下回ったら」にする (壁時計の経過の割合の `ENUM_ADAPT` `s` の代わり)
+    pub(super) static ENUM_TICK_REF: std::cell::Cell<Option<f64>> = const { std::cell::Cell::new(None) };
 }
 
 /// `ENOMOTO_MIP_ENUM_WHERE=loop` ([`enum_where`]): [`probe`] (中でプロービングと列挙) を、新しい固定・締め付け・同値な組・衝突の組が出なくなるまで繰り返す。
@@ -14594,6 +14626,11 @@ fn enumerate_rows(prob: &MipProblem, dom: &mut domain::Domain, bin0: &[bool], mu
     // 時計は候補の行を並べ、重なりの多い行を外す所 (行の数の 2 乗の手間。neos-950242 は 28968 行で約 4 秒) から数える
     let mid = enum_adapt_mid_on();
     let (te0, el0, mut gain_mid, mut zwork) = (enum_clock(), enum_elapsed(), 0usize, 0usize);
+    // `ENOMOTO_MIP_PRBENUM` の `k`: 得 ÷ 手間の物差し (置かれていれば `s`・`z` の途中の止めは使わない)
+    // 得は締めた境界と同値な組の数 (プロービングの列の調べの得 (長さ 1 の衝突・連続列の共通の境界・同値) と同じ数え方。`z` でも固定だけにはしない)
+    let tref = ENUM_TICK_REF.with(|c| c.get());
+    let mid = mid && tref.is_none();
+    let mut gain_k = 0usize;
     let row_vars = |dom: &domain::Domain, i: usize| -> Option<Vec<usize>> {
         let mut v = Vec::new();
         for &(j, _) in &prob.rows[i] {
@@ -14734,6 +14771,15 @@ fn enumerate_rows(prob: &MipProblem, dom: &mut domain::Domain, bin0: &[bool], mu
             }
             break;
         }
+        if let Some(r) = tref {
+            let tk = crate::ticks::total() - te0.1;
+            if done > 0 && done % 16 == 0 && (gain_k as f64) < r * tk {
+                if env_str!("ENOMOTO_MIP_LOG").is_some() {
+                    eprintln!("MIP: PRBENUM k: stopped the enumeration after {done} of {} rows: gain {gain_k} in {tk:.3e} ticks (reference {r:.3e} per tick)", keep.len());
+                }
+                break;
+            }
+        }
         let Some(vars) = row_vars(dom, *i) else { continue };
         done += 1;
         ENUM_Z_WORK.with(|w| w.set(w.get() + vars.len()));
@@ -14768,6 +14814,7 @@ fn enumerate_rows(prob: &MipProblem, dom: &mut domain::Domain, bin0: &[bool], mu
         }
         found += tight.len();
         gain_mid += if enum_adapt_z() { tight.iter().filter(|&&(k, _, _)| dom.lo[k] == dom.up[k]).count() } else { tight.len() };
+        gain_k += tight.len();
         out.extend(tight);
         if let Some(eq) = equiv.as_deref_mut() {
             for a in 0..vars.len() {
@@ -14781,6 +14828,7 @@ fn enumerate_rows(prob: &MipProblem, dom: &mut domain::Domain, bin0: &[bool], mu
                         eq.push((vars[a], vars[b], comp));
                         found += 1;
                         gain_mid += (!enum_adapt_z()) as usize;
+                        gain_k += 1;
                     }
                 }
             }

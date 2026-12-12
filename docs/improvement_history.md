@@ -13567,4 +13567,15 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
   (`prr_tight_gain`: 直前の周の入口から `FIXPOINT_RELTOL` で有意に締まった境界・減った行と非零) が 0 か前処理の期限でやめる。回数の上限は置かない。
 - 前の形に戻す口: `ENOMOTO_PRESOLVE_NEARPAR=0` と `ENOMOTO_T_PRESOLVE_CROSS_EPS=1e-9` (比べの腕 `NP0`)。
 - 確かめ (analysis/nearpar_20261212): cargo test 530 本。check_default は全部一致。istanbul-no-cutoff 1T の前処理の結果は直す前と同じ。
-  fuzz の一式 1T・4T は smallcoef 以外 bad 0。fuzz_sparsify 種 0〜999 (1 問ずつ) は bad 0・落ち 0。P58 1T の時間比は README。
+  fuzz の一式 1T・4T は smallcoef 以外 bad 0。fuzz_sparsify 種 0〜999 (1 問ずつ) は bad 0・落ち 0。P58 1T の時間比 (前の形 / 既定) 0.999 [0.995, 1.003]、解けた数 既定 81 / 前の形 82 (差は 30n20b8 の時間切れの境目 1 つ)、目的値の食い違い 0。
+
+## 2026-12-12: PRELCG `P` の LCG のプロービングを簡素な形にする (`ENOMOTO_MIP_PRBSIMPLE` 未設定で `fcn`、`=0`・`off` で前の形。HEAD5 の指示・利用者の方針「中立なら入れる」)
+
+記録: analysis/worse_slow_20261212 の 4 節。
+- 形: `f` 片側の伝播の 2 段目 (連続列の細かい締めを固定点まで) をしない、`c` 連続列の変化 (共通の境界・連続列への含意) を記録しない、
+  `n` 探りの中の短い 0-1 行の列挙をしない。残るのは 0-1 の固定・一般整数の締め・0-1 どうしの組と同値。
+- 時間: P58+lcgproof 69 問 60 秒 種 1 で 1T 0.981 (解けた 48 → 49)・4T 0.981 (55 → 55)。M の探りが 1 秒以上の 11 問 4T 600 秒 種 1・2 で 0.985
+  (16/22 → 16/22)。速く: neos-1122047 (14.2 → 3.9 秒 1T)・ex9 (51.8 → 26.3)・noswot・misc07・neos-2978193-inde・unitcal_7。
+- 既知の悪化: neos-911970 (1T 20.4 → 42.2 秒。連続列への含意 270 → 0 で後のカットが減る)・drayage-25-23・4T の 10teams・mas76、M の supportcase33・neos-662469。
+  `fn` (連続列の記録は残す) は M で 1.063 と悪く、取り戻す形にはならなかった。
+- 確かめ: check_default は単独では全部一致、PROPROW=s の既定化と合わせた版で exp-1-500-5-5 のノード 1 → 0 (目的値同じ) なので基準を書き直した (`=0` で前の基準と一致)。fuzz の一式 1T・4T bad 0、P58+lcgproof 1T の決定性 (2 回で両方解けた 46 問のノード一致)、cargo test 529 通過。

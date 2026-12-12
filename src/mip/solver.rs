@@ -1600,6 +1600,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     pub(super) submip_node_mult: f64,
     /// 直近の (旧来の) RENS のサブ MIP がノード上限で止まったか。
     pub(super) rens_node_limited: bool,
+    /// 試作 `ENOMOTO_MIP_TREERENS` ([`treerens_on`]、[`Solver::treerens_tick`]) の状態
+    pub(super) trens: TreeRens,
     /// 試作 `ENOMOTO_MIP_HEUR1T` の `d` ([`heur1t`]): この求解の外側の根で主のスレッドで解いたサブ MIP の問題の指紋
     pub(super) heur1t_seen: Vec<u64>,
     /// 試作 `ENOMOTO_MIP_HEUR1T` の `r` ([`heur1t`]): 外側の根のカットの各回の LP の被約費用からためた lurking bound
@@ -5436,6 +5438,35 @@ fn role_lmip_on() -> bool {
     env_str!("ENOMOTO_MIP_ROLE_LMIP").is_some()
 }
 
+/// 試作 `ENOMOTO_MIP_TREERENS` (既定は切、HEAD5 の依頼 2026-12-12、analysis/csched008_20261212): 暫定解のない間は、木の中でも
+/// 今のノードの LP 解からダイビング式の RENS ([`Solver::treerens_tick`]) を回す (HiGHS は暫定解のない間も木の中で RENS を回し、
+/// csched008 1T では 406 ノード目の RENS が最初の解を出す。当方は暫定解が出るまで木の中のサブ MIP が 1 本も回らず、最初の解が 108 秒)
+pub(super) fn treerens_on() -> bool {
+    env_str!("ENOMOTO_MIP_TREERENS").is_some_and(|v| !v.is_empty() && v != "0" && v != "off")
+}
+
+/// [`treerens_on`] の状態: 固定率の二分の範囲 (下・上)、次の目標、使った手間、最後に回したノード、回数・成果
+pub(super) struct TreeRens {
+    lo: f64,
+    hi: f64,
+    rate: f64,
+    ticks: f64,
+    bank: Option<(f64, f64)>,
+    /// 1 回に要る手間 (0 ノードのまま上限で止まるたびに倍にする。初めは `ENOMOTO_T_MIP_LNS_CALL_MIN` 秒)
+    need: f64,
+    last_node: u64,
+    calls: u32,
+    found: u32,
+}
+
+impl Default for TreeRens {
+    fn default() -> Self {
+        // 初めの目標は根の暫定解のない RENS と同じ 0.8 (`ENOMOTO_T_MIP_NOINC_RENS_RATE`)
+        let r = tunable!("ENOMOTO_T_MIP_NOINC_RENS_RATE", 0.8, f64);
+        TreeRens { lo: 0.0, hi: 1.0, rate: r, ticks: 0.0, bank: None, need: tunable!("ENOMOTO_T_MIP_LNS_CALL_MIN", 0.3, f64) * 1e9, last_node: 0, calls: 0, found: 0 }
+    }
+}
+
 /// `ENOMOTO_MIP_ROBUST_TSTALL` (試作、既定では使わない): [`Solver::robust_tstall_tick`]
 fn robust_tstall_on() -> bool {
     env_str!("ENOMOTO_MIP_ROBUST_TSTALL").is_some()
@@ -8921,6 +8952,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         noinc_rens_done: false,
         submip_node_mult: 1.0,
         rens_node_limited: false,
+        trens: TreeRens::default(),
         heur1t_seen: Vec::new(),
         heur1t_lurk: Vec::new(),
         heur_adapt_ft: (0, 0.0),
@@ -12806,6 +12838,18 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 前処理の LCG と同じ守り。正しさの直し、HEAD5 経由の利用者の方針)。fuzz_objint の種 925 (GAPALLOC 1T) で、RUINLM の回の後の
         // 探索が誤って閉じて見つかった
         let closed = out.end == super::lcg::End::Closed && !(super::lcgprimal::taint_guard() && eng.is_tainted());
+        // 診断 `ENOMOTO_MIP_TAINTDIAG`: 探索役の閉じた・tainted と、その元 ([`super::lcg::Engine::taint_from`])
+        if out.end == super::lcg::End::Closed && env_str!("ENOMOTO_MIP_TAINTDIAG").is_some() {
+            eprintln!(
+                "MIP: TAINTDIAG closed (kept {closed}, tainted {}, from {}, call: unknown leaves {}, local anal {}, local leaf {}, tick-s {:.2})",
+                eng.is_tainted(),
+                eng.taint_from(),
+                out.unknown_leaves,
+                out.local_anal,
+                out.local_leaf,
+                crate::ticks::total() * 1e-9
+            );
+        }
         if closed {
             if super::gapalloc::on() && self.params.verbose && env_str!("ENOMOTO_MIP_GAPALLOC_DIAG").is_some() {
                 eprintln!(
@@ -20025,6 +20069,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             self.queue.push(OpenNode { changes: Vec::new(), lower_bound: root_obj, estimate: root_obj, depth: 0, basis: Some(Rc::new(self.lp.basis())), basis_epoch: self.row_log.len(), dse: if dse_all() { self.lp.dse_snapshot().map(|w| Rc::new(NodeDse::Pairs(w))) } else { None }, branch: None, prot, tags: None, sb: None, inh: None, cwm: None, scope: None, nopool: false, cube: 0, ffc: 0, lcgk: 0 });
         }
+        // 診断 `ENOMOTO_MIP_PHASE_INC` (analysis/presolinc_20261212): 根の発見法 (ROOTCAP h の丸め・RENS・サブ MIP など) の後、木に入る直前
+        // (根で閉じたときはここに来ない。再スタートの後の木の入口は最初の 1 回だけ記録される)
+        if !self.params.submip && self.snap.is_none() {
+            super::phase_inc("root_heur_end", None);
+        }
         // 診断用 (`ENOMOTO_MIP_SUBMIP_VERBOSE`): 木の始まり (根の前処理・LP・カット・ヒューリスティクスの終わり) を道筋つきで出す
         // (サブ MIP の時間のうち根の割合を見る。analysis/rens_resume_20261101.md)
         if self.params.verbose && super::heuristics::submip_trace() && self.snap.is_none() {
@@ -22647,6 +22696,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     if node.depth > 0 && plunge_depth == 0 && robust_tstall_on() {
                         self.robust_tstall_tick(&x);
                     }
+                    // 試作 `ENOMOTO_MIP_TREERENS` ([`treerens_on`]): 暫定解のない間は木の中でも RENS (取り分は大近傍探索と同じ割合 `frac`)
+                    if heur_ok && node.depth > 0 && plunge_depth == 0 && self.incumbent.is_none() && !self.params.submip && treerens_on() {
+                        self.treerens_tick(frac, lns_freq);
+                    }
                     // 試作 `ENOMOTO_MIP_SUBMIPBANK` の `t` ([`super::submipbank`]): 貯えが前の 1 回分たまっていれば、このノードの LP の解との RINS
                     if super::submipbank::any() {
                         self.smb.depth = node.depth;
@@ -24729,6 +24782,71 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// 既定の木の大近傍探索は、ノード数で間隔を決め (各スレッド 50 ノードおき)、1 回の時間も予算の残りの 2 倍に絞る。ヒューリスティクス役の
     /// スレッドも、全体で 100 ノードを過ぎるまで就かない。1 ノードに数秒〜10 秒かかる問題 (mzzv42z) では、そのどれもがほとんど
     /// 呼ばれず、暫定解が悪いまま数百秒進む。時間で呼ぶ機会を足すための試作。
+    /// 試作 `ENOMOTO_MIP_TREERENS` ([`treerens_on`]) の 1 回分。取り分は木の大近傍探索と同じく、割合 `frac` × 木の手間の経過の差分を積んだ
+    /// 貯え (手間で数えるので 1 スレッドでは決定的)。貯えが正で、前の回から `freq` ノードたっていれば、今のノードの LP 解からダイビング式の
+    /// RENS を目標の固定率 `rate` で回す。1 回の上限は大近傍探索と同じ max(2 × 貯え, `ENOMOTO_T_MIP_LNS_CALL_MIN` 秒) の手間。
+    /// 固定率は決め打ちせず成果で二分する (次の目標は端の中点。解が出れば範囲はそのまま):
+    /// - 実行不能 (固定しすぎ) と、ノードの上限まで回して解なし (残りに良い解がないか、見つけにくい) は、上の端を今の固定率にして下げる
+    ///   (csched008 の根では 0.81 が 250 ノードで解なし、0.61 なら 110 ノードで解。木の中では 0.81 が実行不能)。
+    /// - ノードの上限に届かずに手間・時間の上限で止まったときは固定率を動かさず、次の回に要る手間を倍にする (貯えがそこまで
+    ///   たまってから回す)。1 回の上限が大近傍探索の下限 (0.3 秒) のままだと、csched008 の木では固定率によらずどれも 0 ノードで止まった
+    pub(super) fn treerens_tick(&mut self, frac: f64, freq: u64) {
+        let now = crate::ticks::total();
+        let t_start = self.tprof.tree_start_tk.max(self.ticks0);
+        let (t_prev, bank) = self.trens.bank.unwrap_or((t_start, 0.0));
+        let bank = bank + frac * (now - t_prev).max(0.0);
+        self.trens.bank = Some((now, bank));
+        let avail = bank - self.trens.ticks;
+        if avail <= 0.0 || 2.0 * avail < self.trens.need || self.nodes < self.trens.last_node + freq.max(1) || self.time_up() {
+            return;
+        }
+        self.trens.last_node = self.nodes;
+        let cap = (2.0 * avail).max(self.trens.need);
+        let keep_max = self.submip_time_max;
+        self.submip_time_max = self.submip_time_max.min(10.0 * cap * 1e-9);
+        let tk_prev = crate::ticks::push_budget(cap);
+        let lab = std::mem::replace(&mut self.heur_label, "tree RENS (no incumbent)");
+        let target = self.trens.rate;
+        let tk0 = crate::ticks::total();
+        let (ok, fr) = self.dive_neighbourhood_pub(Some(target));
+        let used = crate::ticks::total() - tk0;
+        crate::ticks::pop_budget(tk_prev);
+        self.heur_label = lab;
+        self.submip_time_max = keep_max;
+        self.trens.ticks += used;
+        self.trens.calls += 1;
+        // 結果 ([`Solver::heur_close`]): 実行不能なら 0、上限で止まれば固定率の半分、解が出れば固定率。固定率 0.1 未満でダイブが止まった回 (fr < 0.1) は
+        // サブ MIP を解いていないので範囲を動かさない
+        let infeasible = !ok && fr >= 0.1 && self.heur_close == 0.0;
+        let limited = !ok && fr >= 0.1 && self.heur_close > 0.0;
+        // ノードの上限に届かずに止まった (手間の上限・時間の上限) なら予算が足りない。ノードの上限まで回して解なしなら固定率の問題
+        let too_big = limited && !self.submip_full_nodes;
+        if ok {
+            self.trens.found += 1;
+        } else if too_big {
+            self.trens.need = 2.0 * cap;
+        } else if infeasible || limited {
+            self.trens.hi = fr.min(self.trens.hi).max(self.trens.lo);
+            self.trens.rate = 0.5 * (self.trens.lo + self.trens.hi);
+        }
+        if self.params.verbose {
+            eprintln!(
+                "MIP: TREERENS: node {} target {target:.3} fixing rate {fr:.3} -> {} (range {:.3}..{:.3}, next {:.3}), {:.3} tick-s (cap {:.3}, bank {:.3}, next need {:.3}), calls {} found {}",
+                self.nodes,
+                if ok { "found" } else if infeasible { "infeasible" } else if too_big { "budget limit" } else if limited { "node limit" } else { "not run" },
+                self.trens.lo,
+                self.trens.hi,
+                self.trens.rate,
+                used * 1e-9,
+                cap * 1e-9,
+                bank * 1e-9,
+                self.trens.need * 1e-9,
+                self.trens.calls,
+                self.trens.found
+            );
+        }
+    }
+
     fn robust_tstall_tick(&mut self, x: &[f64]) {
         if self.params.submip || self.pool_tid != 0 || self.in_proof_phase() || self.time_up() {
             return;

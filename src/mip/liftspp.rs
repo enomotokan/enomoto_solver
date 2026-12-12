@@ -17,6 +17,18 @@ pub(crate) fn on() -> bool {
     *V.get_or_init(|| env_str!("ENOMOTO_MIP_LIFTSPP").is_some_and(|v| v != "0" && v != "off"))
 }
 
+/// `ENOMOTO_MIP_LIFTSPP=lp`: 持ち上げの前後の LP の値を比べ、上がったときだけ持ち上げを残す (neos8・net12 のように LP が上がらず行が太るだけの害を除く)
+pub(crate) fn lp_gate() -> bool {
+    env_str!("ENOMOTO_MIP_LIFTSPP").is_some_and(|v| v == "lp")
+}
+
+/// LP の緩和の値 (最適で終わらなければ `None`)
+pub(crate) fn lp_value(col_lo: &[f64], col_up: &[f64], cost: &[f64], rows: &[Vec<(usize, f64)>], row_lo: &[f64], row_up: &[f64]) -> Option<f64> {
+    let mut lp = crate::simplex::mip_lp::TwoStageLp::new(col_lo, col_up, cost, rows, row_lo, row_up);
+    let st = lp.solve(&super::lp::SolveLimits::default());
+    (st == super::lp::LpStatus::Optimal).then(|| lp.objective())
+}
+
 fn bin01(p: &MipProblem, j: usize) -> bool {
     p.is_int[j] && p.col_lo[j] == 0.0 && p.col_up[j] == 1.0
 }

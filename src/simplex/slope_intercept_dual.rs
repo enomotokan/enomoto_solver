@@ -228,6 +228,12 @@ mod prof_phases {
     pub(super) static POOL_SHRANK: AtomicUsize = AtomicUsize::new(0);
     /// 実行不能行プールの大きさが前反復と同じだった回数。
     pub(super) static POOL_SAME: AtomicUsize = AtomicUsize::new(0);
+    /// 診断 (analysis/rootlp_iter_20261211 の 13 節): `x_B` の更新での入る列の結果 a_q の非零の数の和・フリップの結果の非零の数の和・
+    /// 非零行の一覧を使った回数・遅延ヒープで CHUZR を決めた回数
+    pub(super) static XB_ALPHA_NNZ: AtomicUsize = AtomicUsize::new(0);
+    pub(super) static XB_FLIP_NNZ: AtomicUsize = AtomicUsize::new(0);
+    pub(super) static XB_LIST_USED: AtomicUsize = AtomicUsize::new(0);
+    pub(super) static CHUZR_HEAP_USED: AtomicUsize = AtomicUsize::new(0);
     /// 選ばれた行について、維持している DSE 重みと真の値 `‖rho‖^2` を比較した回数。
     pub(super) static DSE_CHECKED: AtomicUsize = AtomicUsize::new(0);
     /// DSE 重みの相対誤差が 1% 未満だった回数。
@@ -263,6 +269,9 @@ mod prof_phases {
     /// 全カウンタを 0 に戻す(求解の開始時に呼ぶ)。
     pub(super) fn reset() {
         use std::sync::atomic::Ordering::Relaxed;
+        for c in [&XB_ALPHA_NNZ, &XB_FLIP_NNZ, &XB_LIST_USED, &CHUZR_HEAP_USED] {
+            c.store(0, Relaxed);
+        }
         for c in [
             &BTRAN,
             &PRICE,
@@ -379,6 +388,13 @@ mod prof_phases {
             "  avg_bfrt_flips/iter={:.3} avg_infeasible_pool/iter={:.1}",
             BFRT_FLIPS.load(Relaxed) as f64 / iters as f64,
             INFEASIBLE_POOL.load(Relaxed) as f64 / iters as f64
+        );
+        eprintln!(
+            "  xb_alpha_nnz/iter={:.1} xb_flip_nnz/iter={:.1} xb_list_used={:.1}% chuzr_heap_used={:.1}%",
+            XB_ALPHA_NNZ.load(Relaxed) as f64 / iters as f64,
+            XB_FLIP_NNZ.load(Relaxed) as f64 / iters as f64,
+            100.0 * XB_LIST_USED.load(Relaxed) as f64 / iters as f64,
+            100.0 * CHUZR_HEAP_USED.load(Relaxed) as f64 / iters as f64
         );
         {
             // ピボット順の再利用(`sparse_lu::factorize_reusing`): 試行回数・採用回数・試行時間・
@@ -647,7 +663,19 @@ fn bfrt_reached(w_r: Affine1, cum: Affine1, x_b_base_r: f64) -> bool {
         return slope_diff <= 0.0;
     }
     let base_diff = w_r.base - cum.base;
-    base_diff <= tunable!("ENOMOTO_T_PRIMAL_FEAS_TOL", PRIMAL_FEAS_TOL, f64) * w_r.base.abs().max(x_b_base_r.abs()).max(1.0)
+    // 試作 `ENOMOTO_SIMPLEX_BFRT_ABS` ([`bfrt_abs_on`]): 許容を相対でなく絶対の主の実行可能の許容にする (HiGHS と同じ)
+    let scale = if bfrt_abs_on() { 1.0 } else { w_r.base.abs().max(x_b_base_r.abs()).max(1.0) };
+    base_diff <= tunable!("ENOMOTO_T_PRIMAL_FEAS_TOL", PRIMAL_FEAS_TOL, f64) * scale
+}
+
+/// 試作 `ENOMOTO_SIMPLEX_BFRT_ABS` (既定では使わない、`=1` で使う。analysis/rootlp_iter_20261211 の 14 節): BFRT のフリップを続けるかの判定
+/// ([`bfrt_reached`]) の許容を、`PRIMAL_FEAS_TOL` × max(|w_r|, |x_r|, 1) (相対) から `PRIMAL_FEAS_TOL` (絶対) にする。HiGHS
+/// (`HEkkDualRow::chooseFinal`) はフリップの変化の和が |δ| に届くまで (初めの値 1e-12、実質ちょうど) フリップを続ける。ns1760995 では
+/// 行 `-x8 + x132 <= 0` (x132 は上限 93917.44337、x8 の上限 93917.44328) で、x8 をフリップした残り 9.4e-5 を相対の許容 (1e-7 × 9.4e4 = 9.4e-3) で
+/// 「届いた」とみなし、費用のある x132 でなく x8 を主の歩み 9.4e4 で入れていた (HiGHS は x8 をフリップして x132 を入れ、双対の目的値が大きく進む)
+pub(crate) fn bfrt_abs_on() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| env_str!("ENOMOTO_SIMPLEX_BFRT_ABS").is_some_and(|v| v != "0" && v != "off"))
 }
 
 /// steepest-edge/Devex のスコア `Δ_i(M)^2 / w_i`(論文 5.4 節 Step 2(b) の行の重み付き選択を 6.1 節 (b') の辞書式比較に拡張したもの)の比較用表現。候補行では
@@ -6067,6 +6095,9 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
             });
             shortlist_ready = true;
             chuzr_heap_ready = true;
+            if profile_phases {
+                prof_phases::CHUZR_HEAP_USED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            }
         }
         // 短縮リストが有効でプールが十分大きければ、リスト内の最良行がカットを超えるかを試す。
         if shortlist_active && shortlist_was_valid && infeasible_rows.rows.len() > CHUZR_SHORTLIST_MIN_POOL_FACTOR * shortlist_k {
@@ -7866,6 +7897,11 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
         // 非ゼロ行を昇順に列挙し、それだけを走査する。`0..m` 走査と同じ行を同じ順に訪れるので、
         // `x_B` の値も `InfeasibleRows` の変更順(chuzr のタイブレークに効く)もビット単位で同一。
         // `None` なら全行走査。
+        if profile_phases {
+            use std::sync::atomic::Ordering::Relaxed;
+            prof_phases::XB_ALPHA_NNZ.fetch_add(alpha_nnz, Relaxed);
+            prof_phases::XB_FLIP_NNZ.fetch_add(if combined_pending { combined_nnz } else { 0 }, Relaxed);
+        }
         let xb_list_len: Option<usize> = {
             let est = alpha_nnz + if combined_pending { combined_nnz } else { 0 };
             if (est as f64) <= tunable!("ENOMOTO_T_XB_LIST_DENSITY", XB_LIST_DENSITY, f64) * m as f64 {
@@ -7927,6 +7963,9 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
                 0
             }
         };
+        if profile_phases && xb_list_len.is_some() {
+            prof_phases::XB_LIST_USED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
         timed!(profile_phases, prof_phases::XB_UPDATE, {
             if xb_par_threads > 0 {
                 let list = xb_list_len.map(|k| &xb_rows[..k]);
@@ -8055,7 +8094,7 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
         // 被約費用・フリップの数・この反復の後の主実行不能の行の数を出す
         if iterlog_on() {
             eprintln!(
-                "ITERLOG it={iter_idx} r={r} out={} q={q} {} alpha={alpha_q:.3e} theta={theta_base:.3e} dj={dj_q:.3e} xr={:.3e} flips={} inf={} w_r={:.3e}",
+                "ITERLOG it={iter_idx} r={r} out={} q={q} {} alpha={alpha_q:.3e} theta={theta_base:.3e} dj={dj_q:.3e} xr={:.3e} flips={} inf={} w_r={:.3e} aq={alpha_nnz}",
                 basis[r],
                 if q < n_orig { "col" } else { "slack" },
                 x_r.base,
