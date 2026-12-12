@@ -216,7 +216,7 @@ pub(crate) struct Shared {
     /// 遅れの診断: 木の暫定解から出した打ち切り値のうち、LCG がまだ使っていないものの最小と、その最も早い時刻
     pend: Mutex<Option<(f64, Instant)>>,
     pend_on: AtomicBool,
-    /// 試作 `ENOMOTO_MIP_RCROW` ([`super::rcrow`]): 木のスレッドが作った被約費用の行 (LCG のスレッドが区切りの頭で取り込む)
+    /// `ENOMOTO_MIP_RCROW` (既定 `re`) ([`super::rcrow`]): 木のスレッドが作った被約費用の行 (LCG のスレッドが区切りの頭で取り込む)
     rc_in: Mutex<Vec<super::rcrow::RcRow>>,
     /// `RCROW` の数え: 0 作った行、1 作るのに使った秒 (µs、全スレッドの和)、2〜7 LCG の溜めの外の行の数え
     /// ([`super::lcg::Engine::lin_ext_stats`]: 足した, 重なり, 矛盾, 締め, 締め直し, 生きている。LCG のスレッドが区切りごとに写す)
@@ -386,7 +386,7 @@ impl Shared {
             self.post_limit(v);
         }
     }
-    /// 試作 `ENOMOTO_MIP_RCROW` (木の側、どのスレッドからでも): 行を作ってよいか。作る秒の和が、(外の行が LCG で使われた数 + 1) /
+    /// `ENOMOTO_MIP_RCROW` (既定 `re`) (木の側、どのスレッドからでも): 行を作ってよいか。作る秒の和が、(外の行が LCG で使われた数 + 1) /
     /// (それ + LCG の矛盾の数 + 1) × `budget_secs` (求解の秒 × スレッド数) 以下のときだけ (閾値なし)
     pub(crate) fn rc_allow(&self, elapsed: f64) -> bool {
         let budget_secs = elapsed * self.cores.load(Ordering::Relaxed).max(1) as f64;
@@ -398,7 +398,7 @@ impl Shared {
         let spent = self.rc_st[1].load(Ordering::Relaxed) as f64 * 1e-6;
         spent <= (used + 1.0) / (used + conf + 1.0) * budget_secs
     }
-    /// 試作 `ENOMOTO_MIP_RCROW` (木の側): 作った行を渡す (`us` は作るのに使った µs。行がなくても秒は数える)
+    /// `ENOMOTO_MIP_RCROW` (既定 `re`) (木の側): 作った行を渡す (`us` は作るのに使った µs。行がなくても秒は数える)
     pub(crate) fn rc_push(&self, row: Option<super::rcrow::RcRow>, us: u64) {
         self.rc_st[1].fetch_add(us, Ordering::Relaxed);
         if let Some(r) = row {
@@ -1031,7 +1031,7 @@ pub(crate) fn spawn(
                     continue;
                 }
                 // `i`: 根の段で、ほかのスレッドがコアを全部使っている間は休む (空きの有無だけで決める)
-                if root_idle && !sh.swing.load(Ordering::Relaxed) && !idle_core(me.as_deref(), cores) {
+                if root_idle && !sh.swing.load(Ordering::Relaxed) && !ROOT_LEND.load(Ordering::Relaxed) && !idle_core(me.as_deref(), cores) {
                     let t = Instant::now();
                     std::thread::sleep(wait);
                     sh.stats[15].fetch_add((t.elapsed().as_secs_f64() * 1e6) as u64, Ordering::Relaxed);
@@ -1061,7 +1061,7 @@ pub(crate) fn spawn(
                         }
                     }
                 }
-                // 試作 `ENOMOTO_MIP_RCROW`: 木が作った被約費用の行を取り込み、外の行の右辺を今の打ち切り値で締め直す
+                // `ENOMOTO_MIP_RCROW` (既定 `re`): 木が作った被約費用の行を取り込み、外の行の右辺を今の打ち切り値で締め直す
                 if super::rcrow::on() {
                     let rows = std::mem::take(&mut *sh.rc_in.lock().unwrap());
                     let u = h.limit();
@@ -1243,7 +1243,9 @@ pub(crate) fn spawn(
                     let (zx, x) = rx.clone().unwrap();
                     let mut acc = super::lcg::Out::empty(super::lcg::End::Timeout);
                     let mut cores: Vec<Vec<Lit>> = Vec::new();
-                    let (res, g) = ru.step(p, &p.col_lo, &p.col_up, &x, zx, budget, Some(&sh.stop), &mut |assum: &[Lit], bt: f64| {
+                    let (res, g) = ru.step(p, &p.col_lo, &p.col_up, &x, zx, budget, Some(&sh.stop), &mut |assum: &[Lit], bt: f64, only: bool| {
+                        // `only` (印 `g`、[`super::proprepair::propagate`]): 仮定を全部置いて伝播したところで止め、締めた境界を返す
+                        eng.set_assume_only(only);
                         let (u, o) = eng.solve_under(
                             p,
                             logic.as_mut(),
@@ -1252,8 +1254,10 @@ pub(crate) fn spawn(
                             assum,
                         );
                         let u = super::lcgprimal::untaint(u, eng.is_tainted());
+                        eng.set_assume_only(false);
+                        let b = eng.take_under_bounds();
                         acc.absorb(o);
-                        (u, None)
+                        (u, if only { b } else { None })
                     }, &mut cores);
                     ruin_gain += g;
                     let closed = matches!(res, super::lcgprimal::RStep::Closed);
@@ -1416,6 +1420,12 @@ pub(crate) fn spawn(
                 if q_failed && out.end == super::lcg::End::Closed {
                     break;
                 }
+                // 探索役が tainted (確かめられない葉の枝を諦めた・試作 `LCGPRIMAL` の腕 2〜4 の仮定つきの回) なら「閉じた」は捨てる。
+                // 探索役は閉じるときにその呼び出しの確かめられない葉しか見ないので、前の呼び出しで足したノードの中だけの節に頼って閉じうる
+                // (正しさの直し、HEAD5 経由の利用者の方針)
+                if out.end == super::lcg::End::Closed && super::lcgprimal::taint_guard() && eng.is_tainted() {
+                    out.end = super::lcg::End::Timeout;
+                }
                 if out.end == super::lcg::End::Closed {
                     if gain_g {
                         let mut e = sh.eff.lock().unwrap();
@@ -1534,6 +1544,18 @@ fn own_tid() -> Option<String> {
 
 /// `i`: 空きのコアがあるか。自分以外で走っている・走るのを待っている (状態 `R`) スレッドの数がコアの数より少なければ空きあり。
 /// 読めなければ空きありとみなす (今の e と同じ動き)
+/// 試作 `ENOMOTO_MIP_ROOTLCGCORE` (analysis/worse_primal_20261211 7.9 節): 主が根の LP の同時実行の間に立てる。立っている間は `i` で休まない
+/// (同時実行の内点法を 1 本減らす `p`、FJ のスレッドを休ませる `f`、何も減らさない `o` のどれかでコアを回す)
+pub(crate) static ROOT_LEND: AtomicBool = AtomicBool::new(false);
+
+/// 試作 `ENOMOTO_MIP_ROOTLCGCORE` (既定は切。analysis/worse_primal_20261211 7.9 節): 4T 以上で LCG の専用スレッドがあるとき、根の LP の同時実行の間も
+/// LCG を `i` で休ませない。コアの回し方は `p` (同時実行の内点法を 1 本減らす)・`f` (FJ のスレッドの FJ・Local-MIP を休ませる)・`o` (何も減らさない、比べ用)。
+/// `e`: 回すかを、前処理の LCG の最後の回の成果 ÷ 手間が LCG 以外の前処理の成果 ÷ 手間を上回るかで決める ([`super::prelcg::lend_eff`])。`e` がなければいつも回す
+pub(crate) fn rootlcgcore(c: char) -> bool {
+    static V: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    V.get_or_init(|| env_str!("ENOMOTO_MIP_ROOTLCGCORE").filter(|v| !matches!(*v, "" | "0" | "off")).map(|v| v.to_string())).as_deref().is_some_and(|v| v.contains(c))
+}
+
 fn idle_core(me: Option<&str>, cores: usize) -> bool {
     let Ok(rd) = std::fs::read_dir("/proc/self/task") else {
         return true;

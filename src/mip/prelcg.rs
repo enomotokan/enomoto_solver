@@ -57,7 +57,9 @@ use std::collections::HashSet;
 ///   木の LCG の 1 回ごとに、その回に学んだ本数 (少なくとも 1) だけ、確率 (木で効いた + 1) / (渡した + 2) で渡す (長さの上限なし)。
 ///   長さ 1 の節はいつも渡す。探索役の中には全部残す
 /// - `K`: 前は `A` の `k` を外す文字。2026-12-08 から `A` は `k` を含まないので、`A` と並べても変わらない (残した)
-/// - `A`: まとめた形 (親の依頼、2026-12-06)。`F`・`q` (2026-12-07、葉の LP を回の残りの手間で止める直しの後)・`H` を含む。
+/// - `A`: まとめた形 (親の依頼、2026-12-06)。`F`・`q` (2026-12-07、葉の LP を回の残りの手間で止める直しの後) を含む。
+///   2026-12-12 から `H` は含まない (HEAD5 の依頼・利用者の判断。analysis/noh_20261212: P58+lcgproof で中立、chromaticindex1024-7 で
+///   1T 0.63・4T 0.54 倍、bnatt500 1T の上限 2 回を解く。悪いのは 30n20b8・qiu の 1T の一部)。前の形は `APQJUKH`
 ///   スレッドの数によらず、探索役を持ち越して作り直す (2026-12-08、利用者の判断。前は 2 本以上のスレッドで `k` (探索役を捨てる) を含んでいた。
 ///   今の版の比べで、4T は `KH` が `k` より速く (bnatt500 が時間切れから 90〜100 秒で証明、bnatt400 15 秒→6 秒)、1T でも `H` で
 ///   bnatt400 が 24 秒→15 秒。analysis/carrylcg_20261208。それより前の 4T の比べ (analysis/prelcg_20261206 の 10 節) では `KH` が遅かった)。
@@ -137,15 +139,23 @@ pub(crate) fn has(c: char) -> bool {
     value().is_some_and(|v| v.contains(c) || (c == 'V' && (v.contains('W') || v.contains('G'))) || (v.contains('A') && implied_by_a(c)))
 }
 
-/// `A` (まとめた形) が含む文字: `F`・`q`・`H` (探索役を持ち越して作り直す。スレッドの数によらない)。
+/// `A` (まとめた形) が含む文字: `F`・`q` (`H` は 2026-12-12 から含まない。持ち越した探索役の活動度・phase・再スタートの間隔をそのまま使う)。
 /// PRECHAIN の `L` (`ebL`) は [`super::prechain`] の側で `A` から入れる
 fn implied_by_a(c: char) -> bool {
-    match c {
-        'F' => true,
-        'q' => true,
-        'H' => true,
-        _ => false,
-    }
+    matches!(c, 'F' | 'q')
+}
+
+thread_local! {
+    /// 試作 `ENOMOTO_MIP_ROOTLCGCORE` の `e` ([`lend_eff`]): 最後の回の (LCG の成果 ÷ 手間, LCG 以外の前処理の成果 ÷ 手間)
+    static LEND: Cell<Option<(f64, f64)>> = const { Cell::new(None) };
+}
+
+/// 試作 `ENOMOTO_MIP_ROOTLCGCORE` の `e` (analysis/worse_primal_20261211 7.9 節): 前処理の LCG の最後の回の成果 ÷ 手間が、LCG 以外の前処理の
+/// 成果 ÷ 手間を上回ったか (根の LP の同時実行の間に LCG の専用スレッドにコアを回すかの判断。比べる相手は今ある量で、閾値は置かない)。
+/// 前処理の LCG が回っていなければ偽
+pub(crate) fn lend_eff() -> (bool, Option<(f64, f64)>) {
+    let v = LEND.with(|l| l.get());
+    (v.is_some_and(|(l, o)| l > o), v)
 }
 
 /// 主の求解のスレッドの数 ([`begin`] が置く。木のスレッドからも読むので thread_local にしない)
@@ -483,6 +493,7 @@ impl Host for PHost<'_> {
     }
     fn on_solution(&mut self, x: &[f64]) {
         let z = self.p.objective(x) - self.p.offset;
+        super::phase_inc("prelcg_sol", Some(z + self.p.offset));
         if self.sol.is_none() || z <= self.lim {
             *self.sol = Some(x.to_vec());
         }
@@ -987,7 +998,8 @@ fn round_inner(prob: &mut MipProblem, verbose: bool) -> Round {
     // LCG 以外の前処理の効率 (前の回までの LCG の回の間に前処理が締めた境界・足した衝突の組を同じ物差しで数えた成果 / その手間の合計) を
     // 上回ったときだけ、前の回の倍の長さで次の回を回す。上回らなければ回さない。lpprobe の最初の LP の後は条件が変わるので、前の回と
     // 同じ長さで 1 回試し直す。最初の回の長さは今まで通り (それまでの前処理の手間)
-    if has('V') {
+    // 試作 `ENOMOTO_MIP_ROOTLCGCORE` の `e` ([`lend_eff`]) も、LCG 以外の前処理の成果と手間を数える (数えるだけで回の長さは変えない)
+    if has('V') || super::lcgthread::rootlcgcore('e') {
         if let Some(s) = stx.as_mut().filter(|s| s.n == prob.n && s.lo.len() == prob.n) {
             let tightened = (0..prob.n).filter(|&j| prob.col_lo[j] > s.lo[j] || prob.col_up[j] < s.up[j]).count();
             let edges = prob.conflict_edges.len().saturating_sub(s.edges_len);
@@ -1449,7 +1461,15 @@ fn round_inner(prob: &mut MipProblem, verbose: bool) -> Round {
                         })
                     })
                     .collect();
+                // 試作の診断 `ENOMOTO_MIP_PRELCG_KNUTH` ([`super::lcg::knuth_dives`]): 主の探索役の呼び出しの間だけ潜る
+                let kn = super::lcg::knuth_k() > 0;
+                if kn {
+                    super::lcg::KNUTH_ON.with(|f| f.set(true));
+                }
                 let (_, o) = s.eng.solve_under(pr, None, &prm, &mut h, &[]);
+                if kn {
+                    super::lcg::KNUTH_ON.with(|f| f.set(false));
+                }
                 for hstop in &hstops {
                     hstop.store(true, std::sync::atomic::Ordering::Relaxed);
                 }
@@ -1457,6 +1477,14 @@ fn round_inner(prob: &mut MipProblem, verbose: bool) -> Round {
                 (o, r)
             });
             super::lcg::COUNT_OBJ_ROW.with(|c| c.set(prev));
+            if super::lcg::knuth_k() > 0 {
+                if let Some((lr, dead, kt, md)) = s.eng.knuth_now(prob, &obj, lim) {
+                    eprintln!(
+                        "MIP: KNUTH round-end round {} conflicts {} ticks {:.4e} closed {} log2R {:.3} mean depth {:.2} dead {:.3} dive ticks {:.3e}",
+                        s.st.rounds, out.conflicts, crate::ticks::total() - tk, s.eng.closed(), lr, md, dead, kt
+                    );
+                }
+            }
             let mut help_closed = false;
             if nh > 0 {
                 s.n_st[1] += nh as u64;
@@ -2040,6 +2068,10 @@ fn round_inner(prob: &mut MipProblem, verbose: bool) -> Round {
     s.st.ticks += used;
     s.last_end = clk();
     s.st.per_round.push([budget, used, gain, (s.st.leaf_lp[0] - lp0.0) as f64, s.st.leaf_lp_secs - lp0.1]);
+    // 試作 `ENOMOTO_MIP_ROOTLCGCORE` の `e`: この回の LCG の成果 ÷ 手間と、LCG 以外の前処理の成果 ÷ 手間 (前の回までの LCG の回の間) を控える
+    if super::lcgthread::rootlcgcore('e') {
+        LEND.with(|l| l.set(Some((gain / used.max(1.0), s.pre_gain / s.pre_ticks.max(1.0)))));
+    }
     // 試作 `ENOMOTO_MIP_PRBORD` の `l` ([`super::prbord`]、HNG2): 回の終わりの探索役の活動度 (VSIDS) を、プロービングの並べ方に渡す
     if super::prbord::has('l') {
         let act: Vec<(usize, f64)> = s.eng.activity().iter().copied().enumerate().filter(|&(j, a)| j < prob.n && a > 0.0).collect();
@@ -2658,8 +2690,12 @@ pub(crate) fn lcg_probe(p0: &MipProblem, time_cut: Option<f64>, allow_reuse: boo
     // LCG のプロービングの手: 0-1 列を非零の多い順 (普通のプロービングと同じ) に、新しい長さ 1 の衝突が出なくなるまで
     let t0 = std::time::Instant::now();
     let tk0 = crate::ticks::total();
-    let mut dom = Domain::new(p0);
-    let root_ok = dom.propagate(p0);
+    // 試作 `ENOMOTO_MIP_PROPROW` の `p` ([`super::proprow`]): 伝播専用の行 (等式と組み合わせて列が消える行) を足した問題で伝播・プロービングする。
+    // 列は同じなので、結果 (固定・組・含意・境界) はそのまま元の問題に当てられる
+    let aug = if super::proprow::has('p') || super::proprow::has('s') { super::proprow::augmented(p0, verbose, tag) } else { None };
+    let pa: &MipProblem = aug.as_ref().unwrap_or(p0);
+    let mut dom = Domain::new(pa);
+    let root_ok = dom.propagate(pa);
     let phase: Vec<f64> = (0..n).map(|j| if p0.col_lo[j].is_finite() { p0.col_lo[j] } else if p0.col_up[j].is_finite() { p0.col_up[j] } else { 0.0 }).collect();
     // 候補: 始めの伝播の後に 0-1 の整数列 (普通のプロービングと同じ。一般整数の列も伝播で [0, 1] になれば試す)
     let mut cols: Vec<usize> = (0..n).filter(|&j| p0.is_int[j] && dom.lo[j] == 0.0 && dom.up[j] == 1.0).collect();
@@ -2699,12 +2735,12 @@ pub(crate) fn lcg_probe(p0: &MipProblem, time_cut: Option<f64>, allow_reuse: boo
         }
     } else if root_ok {
         let te = std::time::Instant::now();
-        let mut eng = Engine::new(p0, &dom, phase, true);
+        let mut eng = Engine::new(pa, &dom, phase, true);
         eng.set_dup_who(2);
         // 段 2 の形 (`ENOMOTO_MIP_PRBCMP_FULL=0` で段 1 の形。置き換え (`P`) では常に段 2 の形)
         eng.probe_full = time_cut.is_none() || env_str!("ENOMOTO_MIP_PRBCMP_FULL").is_none_or(|v| v != "0");
         if eng.probe_full {
-            eng.add_conflict_pairs(p0, &p0.conflict_edges);
+            eng.add_conflict_pairs(pa, &p0.conflict_edges);
         }
         // 置き換え (`P`) の列挙には、前処理の LCG が学んだ節も当てる (親の依頼 2026-12-09 の (A))
         if time_cut.is_none() {
@@ -2735,7 +2771,7 @@ pub(crate) fn lcg_probe(p0: &MipProblem, time_cut: Option<f64>, allow_reuse: boo
             // 巡ごとに 1 回、短い 0-1 行の列挙も回す (普通のプロービングも 1 回ごとに列挙の前処理を回す)
             eng.probe_enum = eng.probe_full && enum_on;
             for ch in cols.chunks(256) {
-                k += eng.probe_sweep(p0, None, ch, f64::INFINITY, &mut out);
+                k += eng.probe_sweep(pa, None, ch, f64::INFINITY, &mut out);
                 if out.infeasible || time_cut.is_some_and(|t| t0.elapsed().as_secs_f64() > t) || (time_cut.is_none() && super::presolve_stop()) {
                     cut = !out.infeasible;
                     break;
@@ -2816,8 +2852,8 @@ pub(crate) fn lcg_probe(p0: &MipProblem, time_cut: Option<f64>, allow_reuse: boo
     }
     // 長さ 1 の衝突を当てた後の行の伝播の波及も入れる (普通のプロービングも固定の後に伝播する)
     if root_ok && !out.infeasible && !(out.units.is_empty() && out.cont.is_empty()) {
-        let mut d2 = Domain::new(&MipProblem { col_lo: slo.clone(), col_up: sup.clone(), ..p0.clone() });
-        if d2.propagate(p0) {
+        let mut d2 = Domain::new(&MipProblem { col_lo: slo.clone(), col_up: sup.clone(), ..pa.clone() });
+        if d2.propagate(pa) {
             slo.clone_from(&d2.lo);
             sup.clone_from(&d2.up);
         } else {

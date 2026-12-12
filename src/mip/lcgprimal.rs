@@ -33,6 +33,13 @@ pub(crate) fn untaint(u: Under, tainted: bool) -> Under {
     }
 }
 
+/// tainted な探索役の「閉じた」を捨てる守り (正しさの直し、2026-12-12。既定で入)。`ENOMOTO_MIP_TAINTGUARD=0`・`off` で前の形 (守らない。
+/// 直す前と後の時間を同じ版で比べるための診断の口)
+pub(crate) fn taint_guard() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| !matches!(env_str!("ENOMOTO_MIP_TAINTGUARD"), Some("0") | Some("off")))
+}
+
 /// 1 回の結果
 pub(crate) enum Step {
     /// 解 (元の問題の列の値)
@@ -348,9 +355,10 @@ pub(crate) enum RStep {
 /// 壊し方 3・4 は印 `a` のとき (BLOCKLNS の塊の軸 A・B、Gzxc の案。[`super::blocklns::Blocks::grow`])
 const RKINDS: usize = 5;
 const RKIND_NAMES: [&str; RKINDS] = ["random", "block", "objective", "axisA", "axisB"];
-/// 直し方 (Local-MIP の後に LCG、Local-MIP だけ、LCG だけ)
-const RMODES: usize = 3;
-const RMODE_NAMES: [&str; RMODES] = ["LM+LCG", "LM", "LCG"];
+/// 直し方 (Local-MIP の後に LCG、Local-MIP だけ、LCG だけ)。3・4 は印 `g` のとき (伝播 → 締めた範囲で Local-MIP・FJ、
+/// [`super::proprepair::repair`]、13 節)
+const RMODES: usize = 5;
+const RMODE_NAMES: [&str; RMODES] = ["LM+LCG", "LM", "LCG", "P>LM", "P>FJ"];
 
 /// 腕ごとの Thompson の統計 (成果の和 (0〜1 に収めた回ごとの成果)、回数、手間の和)
 #[derive(Clone, Copy, Default)]
@@ -406,8 +414,9 @@ pub(crate) struct Ruin {
     amount: Vec<RArm>,
     mode: [RArm; RMODES],
     seen: std::collections::HashSet<u64>,
-    /// 統計: [回, Local-MIP の解, LCG の解, 核 (近傍に良い解なし), 予算切れ, 閉じた, 出した節, 壊した列の数の和, 仮定の数の和]
-    pub st: [u64; 9],
+    /// 統計: [回, Local-MIP の解, LCG の解, 核 (近傍に良い解なし), 予算切れ, 閉じた, 出した節, 壊した列の数の和, 仮定の数の和,
+    /// 伝播 (印 `g`) の回, 伝播の後の解, 伝播で締まった自由な列の数の和]
+    pub st: [u64; 12],
     /// 印 `a`: 塊 (問題の大きさ (列, 行) ごとに 1 回作る。塊がなければ `None`)
     blocks: Option<((usize, usize), Option<super::blocklns::Blocks>)>,
     /// 印 `o` (研磨、利用者の案): 研磨の腕 (成果は研磨での改善の相対の量) と、回の全体 (研磨するかの比べの相手)
@@ -424,7 +433,7 @@ pub(crate) struct Ruin {
 
 impl Ruin {
     pub(crate) fn new(seed: u64) -> Self {
-        Ruin { rng: seed | 1, kind: [RArm::default(); RKINDS], amount: Vec::new(), mode: [RArm::default(); RMODES], seen: Default::default(), st: [0; 9], blocks: None, polish: RArm::default(), round: RArm::default(), pst: [0; 3], pgain: 0.0, kst: [[0; 2]; RKINDS], mst: [[0; 2]; RMODES] }
+        Ruin { rng: seed | 1, kind: [RArm::default(); RKINDS], amount: Vec::new(), mode: [RArm::default(); RMODES], seen: Default::default(), st: [0; 12], blocks: None, polish: RArm::default(), round: RArm::default(), pst: [0; 3], pgain: 0.0, kst: [[0; 2]; RKINDS], mst: [[0; 2]; RMODES] }
     }
 
     fn next(&mut self) -> u64 {
@@ -452,7 +461,7 @@ impl Ruin {
     }
 
     /// 1 回回す。`x` は暫定解 (この問題の列の値)、`z` はその目的値 (定数項を含む)、`work` は手間の予算 (1e9 = 1 秒)。`lcg` は仮定と手間の
-    /// 予算を受けて打ち切り値の下の仮定つきの LCG を回す口。`out_cl` には核 (近傍に良い解がない証明、Below(U) の節) を足す。
+    /// 予算と「伝播だけか」(印 `g` の直し方、[`super::proprepair::propagate`]) を受けて打ち切り値の下の仮定つきの LCG を回す口。`out_cl` には核 (近傍に良い解がない証明、Below(U) の節) を足す。
     /// 戻り値は (結果, この回の成果 (0〜1、節の分は呼ぶ側が学んだ節を足す前の核の分))
     pub(crate) fn step(
         &mut self,
@@ -463,7 +472,7 @@ impl Ruin {
         z: f64,
         work: f64,
         stop: Option<&std::sync::atomic::AtomicBool>,
-        lcg: &mut dyn FnMut(&[Lit], f64) -> UnderRes,
+        lcg: &mut dyn FnMut(&[Lit], f64, bool) -> UnderRes,
         out_cl: &mut Vec<Vec<Lit>>,
     ) -> (RStep, f64) {
         let n = p.n;
@@ -502,7 +511,8 @@ impl Ruin {
         let mut rng = self.rng;
         let kind = rpick(&self.kind, &kind_ok, &mut rng);
         let lv = rpick(&self.amount, &vec![true; levels], &mut rng);
-        let mode = rpick(&self.mode, &[true; RMODES], &mut rng);
+        let g_on = super::lcgprimal('g');
+        let mode = rpick(&self.mode, &[true, true, true, g_on, g_on], &mut rng);
         self.rng = rng;
         let want = nb.div_ceil(1usize << (lv + 1).min(63));
         let want = want.max(1);
@@ -592,8 +602,8 @@ impl Ruin {
             }
         }
         self.st[7] += nbroken as u64;
-        let lm_on = mode != 2;
-        let lcg_on = mode != 1;
+        let lm_on = mode <= 1;
+        let lcg_on = mode == 0 || mode == 2;
         let lm_work = if lcg_on { work / 2.0 } else { work };
         let mut res = RStep::Nothing;
         let mut z_new = z;
@@ -642,7 +652,7 @@ impl Ruin {
             }
             self.st[8] += lits.len() as u64;
             let left = (work - (crate::ticks::total() - t0)).max(work / 2.0);
-            let (u, _) = lcg(&lits, left);
+            let (u, _) = lcg(&lits, left, false);
             if env_str!("ENOMOTO_MIP_LCGPRIMAL_DIAG").is_some() {
                 let r = match &u {
                     Under::Sat(_) => "sat".to_string(),
@@ -673,6 +683,43 @@ impl Ruin {
                     }
                 }
                 _ => self.st[4] += 1,
+            }
+        }
+        // 印 `g` (13 節): 壊していない整数列を x* に固める仮定で伝播だけを回し、矛盾すれば核 (近傍に良い解がない証明)、
+        // 矛盾しなければ締まった範囲で Local-MIP (3) か FJ (4) を回す ([`super::proprepair::repair`])
+        if mode >= 3 && nbroken > 0 && !stop.is_some_and(|s| s.load(std::sync::atomic::Ordering::Relaxed)) {
+            let fix: Vec<(usize, f64, f64)> = free.iter().filter(|&&j| !broken[j]).map(|&j| (j, x[j], x[j])).collect();
+            let fr: Vec<usize> = (0..n).filter(|&j| broken[j] || (!p.is_int[j] && lo[j] < up[j])).collect();
+            let ask = super::proprepair::Ask { lo, up, fix: &fix, free: &fr, u: z, start: x };
+            let fill = if mode == 3 { super::proprepair::Fill::Lm } else { super::proprepair::Fill::Fj };
+            let seed = self.next();
+            let o = super::proprepair::repair(p, &ask, fill, work, seed, stop, lcg);
+            self.st[9] += 1;
+            self.st[8] += fix.len() as u64;
+            self.st[11] += o.tightened as u64;
+            match o.prop {
+                super::proprepair::Prop::Core(core) => {
+                    self.st[3] += 1;
+                    cgain += self.clause_gain(&core);
+                    self.st[6] += 1;
+                    out_cl.push(core);
+                }
+                super::proprepair::Prop::Closed => {
+                    self.st[5] += 1;
+                    res = RStep::Closed;
+                }
+                super::proprepair::Prop::Budget => self.st[4] += 1,
+                _ => {}
+            }
+            if env_str!("ENOMOTO_MIP_LCGPRIMAL_DIAG").is_some() {
+                eprintln!("RUINLM_DIAG: z {z} kind {kind} level {lv} mode {mode} broken {nbroken} of {nb}, {} fixed, tightened {}, sol {}", fix.len(), o.tightened, o.sol.is_some());
+            }
+            if let Some(y) = o.sol {
+                self.st[10] += 1;
+                self.mst[mode][1] += 1;
+                self.kst[kind][1] += 1;
+                z_new = p.objective(&y);
+                res = RStep::Sol(y);
             }
         }
         // 印 `o` (研磨、利用者の案): 直した解の整数列を固め、連続列の LP を元の目的で解く ([`super::polish_in_problem`])。連続列が
@@ -729,8 +776,8 @@ impl Ruin {
         let ms: Vec<String> = (0..RMODES).map(|k| format!("{} {}/{}", RMODE_NAMES[k], self.mst[k][1], self.mst[k][0])).collect();
         let am: Vec<String> = self.amount.iter().enumerate().filter(|(_, a)| a.s.n > 0.0).map(|(k, a)| format!("1/2^{}: {}", k + 1, a.s.n as u64)).collect();
         format!(
-            "rounds {}, LM solutions {}, LCG solutions {}, cores {}, budget {}, closed {}, clauses {}, broken cols {}, assumptions {}; kinds (sol/rounds) {}; modes {}; amounts {}; polish {} (improved {}, rel gain {:.3e}, {:.3}s)",
-            s[0], s[1], s[2], s[3], s[4], s[5], s[6], s[7], s[8], ks.join(", "), ms.join(", "), am.join(", "), self.pst[0], self.pst[1], self.pgain, self.pst[2] as f64 * 1e-6
+            "rounds {}, LM solutions {}, LCG solutions {}, cores {}, budget {}, closed {}, clauses {}, broken cols {}, assumptions {}, prop rounds {} (solutions {}, tightened cols {}); kinds (sol/rounds) {}; modes {}; amounts {}; polish {} (improved {}, rel gain {:.3e}, {:.3}s)",
+            s[0], s[1], s[2], s[3], s[4], s[5], s[6], s[7], s[8], s[9], s[10], s[11], ks.join(", "), ms.join(", "), am.join(", "), self.pst[0], self.pst[1], self.pgain, self.pst[2] as f64 * 1e-6
         )
     }
 }

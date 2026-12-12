@@ -317,8 +317,12 @@ impl CoreRole {
                 }
             }
             if self.eng.closed() {
-                // 探索役が閉じた (作り直しの伝播で矛盾した): 打ち切り値より良い解はない
-                self.on_core(&[], None);
+                // 探索役が閉じた (作り直しの伝播で矛盾した): 打ち切り値より良い解はない。ただし tainted な探索役 (ノードの中だけで正しい節を
+                // 持つ) の「閉じた」はそれに頼りうるので使わず、この回を終える (`untaint` と同じ守り。守らないと、締まらない解の葉の後で
+                // 下界を ∞ にした: random_bound_never_exceeds_optimum)
+                if !(super::lcgprimal::taint_guard() && self.eng.is_tainted()) {
+                    self.on_core(&[], None);
+                }
                 break;
             }
             // 層の閾値は、まだ違反できる (締めで値の決まっていない) 項の重みの最大を越えない。決まった項の仮定はいつも成り立ち、
@@ -343,6 +347,8 @@ impl CoreRole {
             let prm = Params { budget_ticks: f64::INFINITY, deadline: Some(deadline), max_len, obj, phase: Vec::new(), stop: None, max_restarts: u64::MAX };
             out.n_assum = assum.len();
             let (u, eo) = self.eng.solve_under(&self.q, None, &prm, host, &assum);
+            // tainted な探索役の核は、ノードの中だけで正しい節に頼りうるので使わない ([`super::lcgprimal::untaint`])
+            let u = super::lcgprimal::untaint(u, super::lcgprimal::taint_guard() && self.eng.is_tainted());
             out.conflicts += eo.conflicts;
             out.decisions += eo.decisions;
             if matches!(u, Under::Sat(_)) {
