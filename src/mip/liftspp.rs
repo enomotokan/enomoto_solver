@@ -1,0 +1,303 @@
+//! 試作 `ENOMOTO_MIP_LIFTSPP` (既定では使わない、analysis/worse_dual3_20261212): 集合詰めの行 (Σ_{k∈S} x_k ≤ 1、0-1 列・係数が同じ) を使った
+//! 行の持ち上げ。HiGHS 1.16.1 の前処理のプロービング・列挙が行に列を足す持ち上げ (neos-4763324-toguru・nursesched-medium-hint03 の型 E) に当たる。
+//!
+//! 片側の行 r (≤ の形に直して Σ a_i y_i ≤ b) と、r の正の係数の 0-1 列を含む集合詰めの行 S について、S の列で r に無い x_k ごとに、
+//! x_k = 1 のときの r の活動の最大 (S の他の列は 0、プロービングの含意 `implied_bounds`、x_k を含む短い行の伝播で締めた境界で数える) を求め、
+//! α_k = b − 最大 が正なら α_k x_k を r に足す。足す列はどれも S に入るので高々 1 本しか 1 にならず、1 になった x_k では α_k の定義で、
+//! どれも 0 なら元の行で成り立つ (同時に足してよい)。toguru では z ≥ a_ij x_ij が i ごとに z ≥ Σ_j a_ij x_ij になり、同じ i の行がそろって
+//! 平行な行の併合で 1 本になる (根の LP 1121.0 → 1483.7)。
+//!
+//! 列・境界は変えない (整数の解の集合は同じ、LP の緩和だけが締まる) ので、後処理の手順は要らない。
+
+use super::problem::MipProblem;
+
+/// `ENOMOTO_MIP_LIFTSPP` が入か (`1`)。
+pub(crate) fn on() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| env_str!("ENOMOTO_MIP_LIFTSPP").is_some_and(|v| v != "0" && v != "off"))
+}
+
+fn bin01(p: &MipProblem, j: usize) -> bool {
+    p.is_int[j] && p.col_lo[j] == 0.0 && p.col_up[j] == 1.0
+}
+
+/// 行の向き: ≤ の形での係数の符号 (`Some(1.0)` = 上限側 `a x ≤ row_up`、`Some(-1.0)` = 下限側を反転、`None` = 両側・等式・自由)
+fn side(p: &MipProblem, i: usize) -> Option<f64> {
+    let (lo, up) = (p.row_lo[i], p.row_up[i]);
+    match (lo.is_finite(), up.is_finite()) {
+        (false, true) => Some(1.0),
+        (true, false) => Some(-1.0),
+        _ => None,
+    }
+}
+
+/// 列の境界で、係数 a の項の最大 (無限なら `None`)
+fn term_max(a: f64, lo: f64, up: f64) -> Option<f64> {
+    let v = if a > 0.0 { a * up } else { a * lo };
+    v.is_finite().then_some(v)
+}
+
+/// x_k = 1 で、x_k を含む短い行の伝播から出る列の境界 (列, 下限, 上限)。列の今の境界より締まるものだけ
+fn implied_by_one(p: &MipProblem, k: usize, max_len: usize) -> Vec<(usize, f64, f64)> {
+    let mut out: Vec<(usize, f64, f64)> = Vec::new();
+    for &(i, _) in &p.cols[k] {
+        let r = &p.rows[i];
+        if r.len() > max_len || r.len() < 2 {
+            continue;
+        }
+        // 下限側 (row_lo ≤ a x) と上限側 (a x ≤ row_up) の両方を見る
+        for (s, rhs) in [(1.0, p.row_up[i]), (-1.0, -p.row_lo[i])] {
+            if !rhs.is_finite() {
+                continue;
+            }
+            // s·a x ≤ rhs、x_k = 1 で、他の列の項の最小の和
+            let mut minact = 0.0;
+            let mut ninf = 0usize;
+            let mut inf_col = usize::MAX;
+            for &(j, a) in r {
+                let a = s * a;
+                let (lo, up) = if j == k { (1.0, 1.0) } else { (p.col_lo[j], p.col_up[j]) };
+                let v = if a > 0.0 { a * lo } else { a * up };
+                if v.is_finite() {
+                    minact += v;
+                } else {
+                    ninf += 1;
+                    inf_col = j;
+                }
+            }
+            if ninf > 1 {
+                continue;
+            }
+            for &(j, a) in r {
+                if j == k || (ninf == 1 && j != inf_col) {
+                    continue;
+                }
+                let a = s * a;
+                let (lo, up) = (p.col_lo[j], p.col_up[j]);
+                let own = if a > 0.0 { a * lo } else { a * up };
+                let rest = if ninf == 1 { minact } else { minact - own };
+                // a x_j ≤ rhs − rest
+                let lim = rhs - rest;
+                let (mut nl, mut nu) = (lo, up);
+                if a > 0.0 {
+                    nu = nu.min(lim / a);
+                } else {
+                    nl = nl.max(lim / a);
+                }
+                if p.is_int[j] {
+                    nu = (nu + 1e-6).floor();
+                    nl = (nl - 1e-6).ceil();
+                }
+                let tol = |x: f64| 1e-9 * (1.0 + x.abs());
+                if nl > lo + tol(lo) || nu < up - tol(up) {
+                    out.push((j, nl, nu));
+                }
+            }
+        }
+    }
+    out
+}
+
+/// 持ち上げをかける。返り値は (持ち上げた行の数, 足した非零)。行を書き換えたら `cols`・`nnz` も作り直す
+pub(crate) fn lift(p: &mut MipProblem, verbose: bool) -> (usize, usize) {
+    let t0 = std::time::Instant::now();
+    let n = p.n;
+    let m = p.rows.len();
+    let max_len = tunable!("ENOMOTO_T_MIP_LIFTSPP_ROWLEN", 64usize, usize);
+    let grow = tunable!("ENOMOTO_T_MIP_LIFTSPP_GROW", 1.0, f64);
+    let nnz0: usize = p.rows.iter().map(|r| r.len()).sum();
+    let budget = (grow * nnz0 as f64) as usize;
+    // 集合詰めの行: 全部 0-1 列で係数が同じ正の c、row_up = c (Σ x ≤ 1)。係数が同じ負なら row_lo = c (−Σ x ≥ −1) も同じ
+    let mut spp_of: Vec<Vec<u32>> = vec![Vec::new(); n];
+    let mut is_spp = vec![false; m];
+    for i in 0..m {
+        let r = &p.rows[i];
+        if r.len() < 2 || !r.iter().all(|&(j, _)| bin01(p, j)) {
+            continue;
+        }
+        let c = r[0].1;
+        if !r.iter().all(|&(_, a)| a == c) {
+            continue;
+        }
+        let ok = if c > 0.0 { (p.row_up[i] - c).abs() <= 1e-9 * c } else { (p.row_lo[i] - c).abs() <= 1e-9 * c.abs() };
+        if ok {
+            is_spp[i] = true;
+            for &(j, _) in r {
+                spp_of[j].push(i as u32);
+            }
+        }
+    }
+    // プロービングの含意 x_k = 1 ⇒ (列, 上限か, 値)
+    let mut imp: Vec<Vec<(u32, bool, f64)>> = vec![Vec::new(); n];
+    for &(j, v, k, upper, val) in &p.implied_bounds {
+        if v {
+            imp[j as usize].push((k, upper, val));
+        }
+    }
+    // x_k = 1 の境界 (行の伝播と含意を合わせた、列の昇順) の写し
+    let mut cache: Vec<Option<Vec<(usize, f64, f64)>>> = vec![None; n];
+    let mut lifted_rows = 0usize;
+    let mut added = 0usize;
+    // 消した行の分を引いた正味の足した非零と、消した行の数
+    let mut added_net = 0usize;
+    let mut dropped = 0usize;
+    let mut new_rows: Vec<(usize, Vec<(usize, f64)>)> = Vec::new();
+    // 持ち上げてそろった行 (同じ列・係数・右辺・向き) は最初の 1 本だけ残し、他は消す (非零の枠は消した後の正味で数える。
+    // toguru では i ごとの 231 本がそろい、そのまま足すと非零が 1200 万になる)
+    let mut seen: std::collections::HashMap<(Vec<(usize, u64)>, u64), usize> = std::collections::HashMap::new();
+    let mut drop_row = vec![false; m];
+    for i in 0..m {
+        if is_spp[i] || added_net >= budget {
+            continue;
+        }
+        let Some(s) = side(p, i) else { continue };
+        let b = if s > 0.0 { p.row_up[i] } else { -p.row_lo[i] };
+        let r = &p.rows[i];
+        // r の正の係数 (≤ の形) の 0-1 列のうち係数の大きい順に、集合詰めの行を持つ最初の列の、いちばん長い集合詰めの行
+        let mut pos: Vec<(usize, f64)> = r.iter().map(|&(j, a)| (j, s * a)).filter(|&(j, a)| a > 0.0 && bin01(p, j) && !spp_of[j].is_empty()).collect();
+        if pos.is_empty() {
+            continue;
+        }
+        pos.sort_by(|x, y| y.1.total_cmp(&x.1));
+        let srow = *spp_of[pos[0].0].iter().max_by_key(|&&q| p.rows[q as usize].len()).unwrap() as usize;
+        let sset = &p.rows[srow];
+        // r の項の最大の和 (無限の項の数も)
+        let mut base = 0.0;
+        let mut ninf = 0usize;
+        for &(j, a) in r {
+            match term_max(s * a, p.col_lo[j], p.col_up[j]) {
+                Some(v) => base += v,
+                None => ninf += 1,
+            }
+        }
+        // S の列で r にあるもの (x_k = 1 で 0 になる) の最大の和
+        let in_r = |j: usize| r.binary_search_by_key(&j, |&(c, _)| c).ok().map(|q| s * r[q].1);
+        let mut s_in_r_max = 0.0;
+        for &(j, _) in sset {
+            if let Some(a) = in_r(j) {
+                if let Some(v) = term_max(a, p.col_lo[j], p.col_up[j]) {
+                    // 0-1 列 (下限 0) は 0 にすると項が 0 になる
+                    s_in_r_max += v;
+                }
+            }
+        }
+        let mut add: Vec<(usize, f64)> = Vec::new();
+        for &(k, _) in sset {
+            if in_r(k).is_some() {
+                continue;
+            }
+            if cache[k].is_none() {
+                let mut v = implied_by_one(p, k, max_len);
+                for &(c, upper, val) in &imp[k] {
+                    let c = c as usize;
+                    if upper {
+                        v.push((c, p.col_lo[c], val));
+                    } else {
+                        v.push((c, val, p.col_up[c]));
+                    }
+                }
+                // 同じ列は締まる方にまとめる
+                v.sort_by_key(|e| e.0);
+                let mut w: Vec<(usize, f64, f64)> = Vec::with_capacity(v.len());
+                for e in v {
+                    match w.last_mut() {
+                        Some(l) if l.0 == e.0 => {
+                            l.1 = l.1.max(e.1);
+                            l.2 = l.2.min(e.2);
+                        }
+                        _ => w.push(e),
+                    }
+                }
+                cache[k] = Some(w);
+            }
+            // x_k = 1 のときの最大: S の r の列は 0 (0-1 の下限 0 の項)、含意で締まる列は締めた境界の項
+            let mut mx = base - s_in_r_max;
+            let mut inf_left = ninf;
+            let mut bad = false;
+            for &(c, nl, nu) in cache[k].as_ref().unwrap() {
+                if sset.binary_search_by_key(&c, |&(q, _)| q).is_ok() {
+                    continue;
+                }
+                let Some(a) = in_r(c) else { continue };
+                if nl > nu + 1e-9 {
+                    // x_k = 1 は実行不能 (プロービングが固定し損ねたもの): 足さない
+                    bad = true;
+                    break;
+                }
+                let old = term_max(a, p.col_lo[c], p.col_up[c]);
+                let new = term_max(a, nl, nu);
+                match (old, new) {
+                    (Some(o), Some(nw)) => mx += nw - o,
+                    (None, Some(nw)) => {
+                        inf_left -= 1;
+                        mx += nw;
+                    }
+                    _ => {}
+                }
+            }
+            if bad || inf_left > 0 {
+                continue;
+            }
+            let alpha = b - mx;
+            if alpha > 1e-7 * (1.0 + b.abs()) && alpha.is_finite() {
+                add.push((k, alpha));
+            }
+        }
+        if add.is_empty() {
+            continue;
+        }
+        let mut nr: Vec<(usize, f64)> = r.clone();
+        for &(k, a) in &add {
+            nr.push((k, s * a));
+        }
+        nr.sort_by_key(|e| e.0);
+        lifted_rows += 1;
+        let key = (nr.iter().map(|&(j, a)| (j, (s * a).to_bits())).collect::<Vec<_>>(), b.to_bits());
+        if seen.contains_key(&key) {
+            drop_row[i] = true;
+            dropped += 1;
+            added_net = added_net.saturating_sub(r.len());
+            continue;
+        }
+        seen.insert(key, i);
+        added += add.len();
+        added_net += add.len();
+        new_rows.push((i, nr));
+    }
+    for (i, nr) in new_rows {
+        p.rows[i] = nr;
+    }
+    if dropped > 0 {
+        let mut k = 0;
+        for i in 0..m {
+            if !drop_row[i] {
+                p.rows.swap(k, i);
+                p.row_lo.swap(k, i);
+                p.row_up.swap(k, i);
+                k += 1;
+            }
+        }
+        p.rows.truncate(k);
+        p.row_lo.truncate(k);
+        p.row_up.truncate(k);
+        p.m = k;
+    }
+    if lifted_rows > 0 {
+        let mut cols: Vec<Vec<(usize, f64)>> = vec![Vec::new(); n];
+        for (i, r) in p.rows.iter().enumerate() {
+            for &(j, v) in r {
+                cols[j].push((i, v));
+            }
+        }
+        p.cols = cols;
+        p.nnz = p.rows.iter().map(|r| r.len()).sum();
+    }
+    if verbose {
+        eprintln!(
+            "MIP: LIFTSPP: lifted {lifted_rows} rows with {added} new nonzeros in the kept rows, {dropped} lifted rows equal to a kept one dropped (set packing rows {}, nonzeros {nnz0}, net added {added_net}, budget {budget}, {:.2}s)",
+            is_spp.iter().filter(|&&x| x).count(),
+            t0.elapsed().as_secs_f64()
+        );
+    }
+    (lifted_rows, added)
+}
