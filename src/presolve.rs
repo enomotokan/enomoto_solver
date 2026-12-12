@@ -455,7 +455,7 @@ impl PostsolveStep {
     /// 後処理を 1 段適用する (ログを逆順に適用する呼び出し側が使う)。
     pub fn apply(&self, x: &mut [f64]) {
         match self {
-            PostsolveStep::Sub(sub) => x[sub.var] = sub.value(x),
+            PostsolveStep::Sub(sub) => x[sub.var] = sub.value_clamped(x),
             PostsolveStep::ParallelCol(sub) => sub.apply(x),
             PostsolveStep::Forcing(fc) => fc.apply(x),
             PostsolveStep::Slack(sc) => sc.apply(x),
@@ -1762,7 +1762,7 @@ mod tests {
     #[test]
     fn postsolve_step_cols_cover_written_columns() {
         let steps = vec![
-            PostsolveStep::Sub(colsingleton::Substitution { var: 1, terms: vec![(0, 2.0), (3, -1.0)], rhs: 5.0, coeff: 4.0 }),
+            PostsolveStep::Sub(colsingleton::Substitution::new(1, vec![(0, 2.0), (3, -1.0)], 5.0, 4.0)),
             PostsolveStep::ParallelCol(parallelcols::Substitution { var: 2, kept: 4, s: 3.0, var_lb: 0.0, var_ub: 2.0, kept_lb: -1.0 }),
             PostsolveStep::Forcing(forcingcol::ForcingCol { var: 5, lb: 0.0, ub: f64::INFINITY, rows: vec![(vec![(0, 1.0), (3, 1.0)], 4.0, -1.0)], int: false }),
             PostsolveStep::Slack(slackcol::SlackCol { var: 6, lb: 0.0, ub: 3.0, rows: vec![(vec![(0, 1.0)], 2.0, 1.0)] }),
