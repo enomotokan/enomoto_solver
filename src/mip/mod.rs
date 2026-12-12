@@ -12605,7 +12605,15 @@ fn probe(prob: &mut MipProblem, verbose: bool, submip: bool) -> Option<bool> {
         let (r, eq, fx, tg) = prelcg::probe_replace(prob, verbose);
         // 試作 `ENOMOTO_MIP_LIFTSPP` ([`liftspp::lift`]、既定は切): プロービングの含意と集合詰めの行で行を持ち上げ、そろった行を平行な行の併合で 1 本にする
         if liftspp::on() && r != Some(false) {
+            // 試作 `ENOMOTO_MIP_LIFTSPP=lp` ([`liftspp::lp_gate`]): 持ち上げの前後で LP を解き、LP の値が上がらなければ持ち上げを捨てる
+            let gate = liftspp::lp_gate().then(|| (prob.rows.clone(), prob.row_lo.clone(), prob.row_up.clone(), prob.cols.clone(), prob.m, prob.nnz));
             let (lr, _) = liftspp::lift(prob, verbose);
+            let z0 = if gate.is_some() && lr > 0 {
+                let g = gate.as_ref().unwrap();
+                liftspp::lp_value(&prob.col_lo, &prob.col_up, &prob.cost, &g.0, &g.1, &g.2)
+            } else {
+                None
+            };
             if lr > 0 {
                 let m0 = prob.rows.len();
                 let merged = merge_parallel_rows(&mut prob.rows, &mut prob.row_lo, &mut prob.row_up);
@@ -12620,6 +12628,22 @@ fn probe(prob: &mut MipProblem, verbose: bool, submip: bool) -> Option<bool> {
                 prob.nnz = prob.rows.iter().map(|row| row.len()).sum();
                 if verbose {
                     eprintln!("MIP: LIFTSPP: merged {merged} parallel rows after the lifting (rows {m0} -> {}, nonzeros {})", prob.m, prob.nnz);
+                }
+                if let Some(g) = gate {
+                    let t0 = std::time::Instant::now();
+                    let z1 = liftspp::lp_value(&prob.col_lo, &prob.col_up, &prob.cost, &prob.rows, &prob.row_lo, &prob.row_up);
+                    let keep = match (z0, z1) {
+                        (Some(a), Some(b)) => b > a + 1e-6 * (1.0 + a.abs()),
+                        (None, Some(_)) => false,
+                        // 持ち上げた後の LP が解けない (実行不能など): 持ち上げは正しい推論なので残す
+                        (_, None) => true,
+                    };
+                    if verbose {
+                        eprintln!("MIP: LIFTSPP lp: LP {:?} -> {:?}, {} ({:.2}s)", z0, z1, if keep { "kept" } else { "dropped" }, t0.elapsed().as_secs_f64());
+                    }
+                    if !keep {
+                        (prob.rows, prob.row_lo, prob.row_up, prob.cols, prob.m, prob.nnz) = g;
+                    }
                 }
             }
         }
