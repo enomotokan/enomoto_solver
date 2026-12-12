@@ -749,6 +749,48 @@ pub fn axpy_row(accum: &mut SparseAccum, row: &[(usize, f64)], pivot: &[(usize, 
     accum.take_sorted(tol)
 }
 
+/// [`axpy_row`] の、不等式行で微小係数を捨てても行を締めない版 (前処理の代入消去用。analysis/proprow_20261212 の種 639)。
+/// `|v| <= tol` の項 `v x_k` は従来どおり捨てる。ただし `ineq_rhs` が `Some(h)` (`row . x <= h` の不等式行) で、列 `k` の境界が有限で、
+/// 寄与の幅 `|v| * max(|lb_k|, |ub_k|)` が [`AXPY_NEGLIGIBLE`] を超えるなら、右辺を安全側に緩める (`h -= min(v lb_k, v ub_k)`)。
+///
+/// 従来は右辺を変えずに捨てていたので、打ち消しで 1e-10 ほど残った係数 (上限 5 の列) を捨てた不等式行が、係数 1e-8 の列の上限を
+/// 締めすぎ、伝播が実行可能な点を切っていた。等式行 (`None`) と境界が無限の列は従来どおり捨てる: 微小係数を残すと、等式の伝播が
+/// 打ち消しの残り (丸めを含む) を微小係数で割って列を誤った値に固定する (種 855: 1e-10 の係数で c5 を固定し、実行可能な問題を不能とした)。
+pub fn axpy_row_safe(
+    accum: &mut SparseAccum,
+    row: &[(usize, f64)],
+    pivot: &[(usize, f64)],
+    factor: f64,
+    drop_col: usize,
+    tol: f64,
+    lb: &[f64],
+    ub: &[f64],
+    ineq_rhs: Option<&mut f64>,
+) -> Vec<(usize, f64)> {
+    accum.load(row);
+    accum.axpy(-factor, pivot);
+    accum.remove(drop_col);
+    let Some(h) = ineq_rhs else {
+        return accum.take_sorted(tol);
+    };
+    let all = accum.take_sorted(0.0);
+    let mut out = Vec::with_capacity(all.len());
+    for (k, v) in all {
+        if v.abs() > tol {
+            out.push((k, v));
+            continue;
+        }
+        let (l, u) = (lb[k], ub[k]);
+        if l.is_finite() && u.is_finite() && v.abs() * l.abs().max(u.abs()) > AXPY_NEGLIGIBLE {
+            *h -= (v * l).min(v * u);
+        }
+    }
+    out
+}
+
+/// [`axpy_row_safe`] で、右辺を動かさずに捨ててよい項の寄与の幅の上限。
+pub const AXPY_NEGLIGIBLE: f64 = 1e-12;
+
 // ===========================================================================
 // CSR / CSC 行列
 // ===========================================================================
@@ -1735,6 +1777,32 @@ mod tests {
 
         let mut accum = SparseAccum::new(8);
         assert_eq!(axpy_row(&mut accum, &row, &pivot, factor, 5, 1e-9), expected);
+    }
+
+    /// 打ち消しで残った微小係数を捨てるとき、寄与の幅が無視できなければ不等式行は右辺を緩め、等式行・無限の境界は従来どおり捨てること
+    /// (analysis/proprow_20261212 の種 639: 1e-10 の係数を右辺を変えずに捨て、伝播が実行可能な点を切っていた)。
+    #[test]
+    fn axpy_row_safe_relaxes_or_keeps_tiny_coefficients() {
+        // row - 1 * pivot: 列 0 は 1e-10 が残り (境界 [1, 5])、列 1 は 1e-20 が残る (境界 [0, 1]、無視できる)、列 2 は消す列
+        let row = [(0usize, 1.0f64 + 1e-10), (1, 1.0 + 1e-20), (2, 3.0), (3, 2.0)];
+        let pivot = [(0usize, 1.0f64), (1, 1.0), (2, 3.0)];
+        let (lb, ub) = ([1.0, 0.0, 0.0, 0.0], [5.0, 1.0, 1.0, 1.0]);
+        let mut accum = SparseAccum::new(4);
+        // 不等式行: 列 0 の項を捨て、右辺を -min(v*1, v*5) = -v だけ緩める
+        let mut h = 7.0;
+        let r = axpy_row_safe(&mut accum, &row, &pivot, 1.0, 2, 1e-9, &lb, &ub, Some(&mut h));
+        assert_eq!(r, vec![(3, 2.0)]);
+        let v0 = (1.0f64 + 1e-10) - 1.0;
+        assert_eq!(h, 7.0 - v0);
+        // 等式行: 従来どおり捨てる (残すと等式の伝播が微小係数で割る)
+        let r = axpy_row_safe(&mut accum, &row, &pivot, 1.0, 2, 1e-9, &lb, &ub, None);
+        assert_eq!(r, vec![(3, 2.0)]);
+        // 境界が無限の列は右辺を動かさずに捨てる (従来どおり)
+        let lb_inf = [f64::NEG_INFINITY, 0.0, 0.0, 0.0];
+        let mut h = 7.0;
+        let r = axpy_row_safe(&mut accum, &row, &pivot, 1.0, 2, 1e-9, &lb_inf, &ub, Some(&mut h));
+        assert_eq!(r, vec![(3, 2.0)]);
+        assert_eq!(h, 7.0);
     }
 
     /// リセット後に前回のマージの内容が残らないこと。
