@@ -13388,3 +13388,15 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
   代入式に消したときの境界を持たせ (doubleton・colsingleton・集約)、越えた量 × |coeff| ≤ 1e-9 (1 + |rhs|) で、丸めた後の行の残差も許容に収まるときだけ境界へ丸める。
 - smallcoef の BAD 1T 130 → 129、4T 134 → 132 (1560 が消えた)。fuzz の一式 1T・4T は smallcoef 以外 bad 0、check_default は既定・`=0` とも一致。
   P58 1T の 2 回で解けた 45 問のうち 44 問が同じ (違う 30n20b8 は直す前の版でも揺れる)。詳しくは analysis/smallcoef_20261211/README.md の 9 節。
+
+## 2026-12-12: 前処理の LCG の探索役を、持ち越した活動度・phase・再スタートの間隔のまま木で続ける (PRELCG の `A` から `H` を外す。`ENOMOTO_MIP_PRELCG=APQJUKH` で前の形。HEAD5 の依頼・利用者の判断)
+
+- 前は `A` が `H` (持ち越した探索役の活動度・phase・再スタートの間隔を根の問題に合わせて作り直す) を含んでいた。作り直さないと、
+  chromaticindex1024-7 で前処理の LCG が積んだ向きのまま閉じに行ける (analysis/worse_primal_20261211 7.8.2 節)。
+- 広い比べ (analysis/noh_20261212、HeYZ): P58+lcgproof 69 問の時間比 (H なし / H) は 1T 0.986・4T 0.999 で中立。名指しの 4 問 (chromaticindex1024-7・
+  bnatt400・bnatt500・noswot) は 1T 0.820・4T 0.706 (chromaticindex1024-7 1T 0.63・4T 0.54、bnatt500 1T の上限 2 回を解く)。
+  悪くなるのは 30n20b8・qiu の 1T の一部。
+- 診断の口 `ENOMOTO_MIP_PRELCG_NOH` は片付けた (比べの台本 noh_20261212/run.py・worse_primal_20261211/hcmp.py は腕を `ENOMOTO_MIP_PRELCG=APQJUKH` に書き換え)。
+- 確かめ: cargo test 523 通過。check_default は全部一致 (基準は変わらない)。fuzz の一式 1T・4T (11 種) はどれも bad 0。
+  P58 1T 種 1 の 2 回 (analysis/noh_20261212/det.py、res_det.jsonl): 2 回とも解けた 43 問はノード数・目的値・下界が全部一致。
+  食い違った 15 問はどれも 60 秒の時間切れで止まる回 (止まるノードが壁時計で決まる。qiu は 59.6 秒で解けた回と上限の回)。
