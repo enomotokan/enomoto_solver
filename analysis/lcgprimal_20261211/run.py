@@ -26,6 +26,8 @@ for th in ("t1", "t4"):
     # 15 節: tainted な探索役の守り (既定) と前の形
     CFGS[f"tgon_{th}"] = dict(BASE)
     CFGS[f"tgoff_{th}"] = dict(BASE, ENOMOTO_MIP_TAINTGUARD="0")
+    # 15 節: 打ち切りを締めない解の葉を良い解がない葉として扱う (試作 TAINTSOL)
+    CFGS[f"ts_{th}"] = dict(BASE, ENOMOTO_MIP_TAINTSOL="1")
     # 14 節の GAPALLOC: a (取り分の中の腕の選び)、1 (段 1)
     CFGS[f"a_{th}"] = dict(BASE, ENOMOTO_MIP_GAPALLOC="a")
     CFGS[f"ga1_{th}"] = dict(BASE, ENOMOTO_MIP_GAPALLOC="1")
