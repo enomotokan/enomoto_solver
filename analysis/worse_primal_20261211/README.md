@@ -383,7 +383,7 @@ chromaticindex1024-7 の内訳 (`*` は上限):
 診断の口 `ENOMOTO_MIP_PRELCG_NOH` は片付け、[hcmp.py](hcmp.py) の腕を `H` = `ENOMOTO_MIP_PRELCG=APQJUKH`、`noH` = 既定に書き換えた。
 
 - cargo test 523 通過。check_default は 6 問とも基準と一致 (基準は取り直さない)。
-- fuzz の一式 (fuzz.sh、`T="1 4"`、11 種): 1T・4T ともどれも bad 0 (tiny の REFBAD 1 は前と同じ HiGHS の誤り)。FUZZ4T
+- fuzz の一式 (fuzz.sh、`T="1 4"`、11 種): 1T・4T ともどれも bad 0 (tiny の REFBAD 1 は前と同じ HiGHS の誤り)。
 - P58 1T 種 1・60 秒の 2 回 (analysis/noh_20261212/det.py): 2 回とも解けた 43 問はノード数・目的値・下界が全部一致。食い違った 15 問は
   どれも時間切れで止まる回 (ns1116954・gen-ip002・gen-ip054・mas74・neos5・misc07・30n20b8・assign1-5-8・blp-ar98・ran14x18-disj-8・
   supportcase26・bppc4-08・cvs16r128-89・neos-1456979 は 2 回とも時間切れでノード数だけ違う。qiu は 59.6 秒で解けた回と 60 秒の上限の回)。
