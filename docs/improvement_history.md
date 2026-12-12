@@ -13493,3 +13493,13 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
   - cargo test 528 件が通った。check_default は全部一致 (基準は変わらない)。
   - fuzz 一式 1T・4T (symrestart と、作った彩色・辺彩色・箱詰めの fuzz_color を含む) は bad 0。
   - P58 1T の 2 回: 時間切れでない 43 問は全部一致した。
+
+## 2026-12-12: 1T の決定性: 衝突解析の休みの判定を手間で比べる (DET1T k の 1 スレッドだけ、`ENOMOTO_MIP_CONFLICT_REST_WALL=1` で前の形。HEAD5 の依頼)
+
+- 起きていたこと (analysis/trgain_20261212): eil33-2 1T のノード数が回ごとに 6303〜6323 とずれた。HiGHS 式の衝突解析の休みの判定
+  (解析の秒 > 0.1 × 経過の秒 + 0.05) が壁時計で、解析が 1 割の際にある eil33-2 では飛ばす回が変わり、学んだ衝突が 387・419・492 本とずれて、
+  同点の候補の選びで木が分かれた。TREEEFF の f を外して木の中の再スタートが通るようになり、子の解きで経過の秒が 0 から数え直されて際に乗っていた。
+- 変えたこと (src/mip/solver.rs `add_conflicts_multi_body`): 1 スレッドの手間の時計 (`rr2_det`) では、解析の手間 ÷ 求解の始めからの手間
+  (どちらも `ticks::work_clock`) で比べる。4T は今のまま。
+- 確かめ: eil33-2 1T 4 回とも 6305 ノード。P58 1T 2 回で両方解けた 41 問はすべて同じ。P58 1T の時間比 1.001 [0.991, 1.009] (前の形と比べ)。
+  check_default 全部一致。fuzz 一式 1T・4T bad 0。cargo test は push_checked で通した。

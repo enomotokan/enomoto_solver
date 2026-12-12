@@ -2407,6 +2407,10 @@ pub(super) struct Solver<'a, L: MipLp> {
     /// ほかのスレッドから取り込んだ行は区別できないので偽)
     proof_conf: std::collections::VecDeque<bool>,
     multi_secs: f64,
+    /// HiGHS 式の衝突解析に使った手間 ([`crate::ticks::work_clock`] の差)。1 スレッドの手間の時計 ([`rr2_det`]) では休みの判定をこれで見る
+    multi_ticks: f64,
+    /// 求解の始めの [`crate::ticks::work_clock`] (衝突解析の休みの判定の比べ先)
+    wclock0: f64,
     /// HiGHS 式のカット選択の状態 (これまでの最良のスコア、残す下限の係数)
     pub(super) cutsel_best: f64,
     pub(super) cutsel_factor: f64,
@@ -9341,6 +9345,8 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         conf_push: false,
         proof_conf: std::collections::VecDeque::new(),
         multi_secs: 0.0,
+        multi_ticks: 0.0,
+        wclock0: crate::ticks::work_clock(),
         cutsel_best: 0.0,
         cutsel_factor: 0.9,
         path_offset: 0,
@@ -32684,14 +32690,20 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if env_str!("ENOMOTO_MIP_CONFLICT_OLD").is_some() {
             return 0;
         }
-        // 解析の時間が経過時間の 1 割を超えたら休む
-        if self.multi_secs > tunable!("ENOMOTO_T_MIP_CONFLICT_TIME_FRAC", 0.1, f64) * self.start.elapsed().as_secs_f64() + 0.05 {
+        // 解析の時間が経過時間の 1 割を超えたら休む。1 スレッドの手間の時計 (`ENOMOTO_MIP_DET1T` の `k`、[`rr2_det`]) では、解析の手間 ÷ 求解の始めからの
+        // 手間で比べる (どちらも [`crate::ticks::work_clock`]: 衝突解析の索引・説明の項は LCG の外でも数える。[`crate::ticks::total`] には解析の手間が入らない) (壁時計の秒だと、解析が 1 割の際にある問題で走りごとに飛ばす回が変わる: eil33-2 1T は 2.2 秒 / 22 秒で、学んだ衝突が
+        // 387・419・492 本とずれ、同点の候補の選びで木が分かれた。analysis/trgain_20261212)
+        let frac = tunable!("ENOMOTO_T_MIP_CONFLICT_TIME_FRAC", 0.1, f64);
+        // `ENOMOTO_MIP_CONFLICT_REST_WALL=1` で前の形 (1 スレッドでも壁時計の秒で比べる)
+        let rest = if rr2_det() && env_str!("ENOMOTO_MIP_CONFLICT_REST_WALL").is_none_or(|v| v == "0") { self.multi_ticks > frac * (crate::ticks::work_clock() - self.wclock0) + 0.05e9 } else { self.multi_secs > frac * self.start.elapsed().as_secs_f64() + 0.05 };
+        if rest {
             self.multi_stats[0] += 1;
             return 1;
         }
         let max_len = self.conflict_max_len_multi();
         let reconv = env_str!("ENOMOTO_MIP_NO_RECONV_CONFLICTS").is_none();
         let t0 = Instant::now();
+        let tk0 = crate::ticks::work_clock();
         // `ENOMOTO_MIP_HIGHS_CONFLICT_SCORE`: 分枝の衝突スコアを HiGHS と同じく、解析で説明に使った境界の変更全部の列で
         // 上げる (作れた衝突のリテラルでは上げない)
         // 試作 `ENOMOTO_MIP_CONFLICT_WEIGHT_RAMP_HCS=1` (cwrh): RAMP のとき付け方は σ によらず最初から HiGHS 式 (重みは σ のまま)
@@ -32829,6 +32841,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             self.lx_hist[b] += 1;
         }
         self.multi_secs += t0.elapsed().as_secs_f64();
+        self.multi_ticks += crate::ticks::work_clock() - tk0;
         let mut n = 0;
         // 既定ではリテラルの衝突プールに入れる (行にして証明のプールに入れると、数が多いので双対証明を追い出す)
         let rows = env_str!("ENOMOTO_MIP_MULTI_CONFLICT_ROWS").is_some();
@@ -44023,7 +44036,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 let fresh = d.iter().filter(|&&(a, b)| !ce.contains(&(a, b)) && !super::separation::g0_adjacent(self.p, &self.dom, a, b)).count();
                 eprintln!("MIP: LEARN2: learned 2-literal 0-1 clauses {} ({} distinct, {} of them not implied by a single row or the probing pairs; ¬x ∨ ¬y {}, x ∨ y {}, mixed {}), conflict pool live {}", self.learned2.len(), d.len(), fresh, d.iter().filter(|&&(a, b)| a & 1 == 0 && b & 1 == 0).count(), d.iter().filter(|&&(a, b)| a & 1 == 1 && b & 1 == 1).count(), d.iter().filter(|&&(a, b)| (a ^ b) & 1 == 1).count(), self.lit_conflicts.len());
             }
-            eprintln!("MIP: conflict analysis (HiGHS style): calls {}, conflicts {}, added {}, mean length {:.1}, max length {}, {:.2}s", self.multi_stats[0], self.multi_stats[1], self.multi_stats[2], self.multi_stats[3] as f64 / self.multi_stats[1].max(1) as f64, self.conflict_max_len_multi(), self.multi_secs);
+            eprintln!("MIP: conflict analysis (HiGHS style): calls {}, conflicts {}, added {}, mean length {:.1}, max length {}, {:.2}s ({:.3} tick-s)", self.multi_stats[0], self.multi_stats[1], self.multi_stats[2], self.multi_stats[3] as f64 / self.multi_stats[1].max(1) as f64, self.conflict_max_len_multi(), self.multi_secs, self.multi_ticks * 1e-9);
             eprintln!("MIP: conflict score diag: analyses {}, bumped columns per analysis {:.2}, analyses without conflict {:.3}, lit reasons asked per analysis {:.2} (max {}), used {:.2}, analyses cut by the budget {:.3}", self.hcs_diag[0], self.hcs_diag[1] as f64 / self.hcs_diag[0].max(1) as f64, self.hcs_diag[2] as f64 / self.hcs_diag[0].max(1) as f64, self.hcs_diag[3] as f64 / self.hcs_diag[0].max(1) as f64, self.hcs_diag[5], self.hcs_diag[4] as f64 / self.hcs_diag[0].max(1) as f64, self.hcs_diag[6] as f64 / self.hcs_diag[0].max(1) as f64);
             {
                 // 診断 (analysis/cwrefit_20261210 段 0a): 説明の長さの分布と、点数に足した量の区分ごとの割合
