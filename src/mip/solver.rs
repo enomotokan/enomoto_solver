@@ -1782,6 +1782,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     pub(super) rins_root_x: Option<Vec<f64>>,
     /// 最後に (主のスレッドで) 解いたサブ MIP のノード数 (`ENOMOTO_MIP_SUBFIX` の空振りの判定に使う)
     pub(super) last_submip_nodes: u64,
+    /// 直近のサブ MIP の下界 (元の目的の空間。[`Solver::trens_update`])
+    pub(super) last_submip_bound: f64,
     /// `ENOMOTO_MIP_SUBFIX` の `p`: 並列で出した RENS のサブ MIP が根で実行不能だったときの固定率 (主のスレッドでやり直す)
     pub(super) subfix_retry: Vec<f64>,
     /// 別スレッドの Feasibility Jump とその停止の印。
@@ -5447,16 +5449,16 @@ pub(super) fn treerens_on() -> bool {
 
 /// [`treerens_on`] の状態: 固定率の二分の範囲 (下・上)、次の目標、使った手間、最後に回したノード、回数・成果
 pub(super) struct TreeRens {
-    lo: f64,
-    hi: f64,
-    rate: f64,
+    pub(super) lo: f64,
+    pub(super) hi: f64,
+    pub(super) rate: f64,
     ticks: f64,
     bank: Option<(f64, f64)>,
     /// 1 回に要る手間 (0 ノードのまま上限で止まるたびに倍にする。初めは `ENOMOTO_T_MIP_LNS_CALL_MIN` 秒)
-    need: f64,
+    pub(super) need: f64,
     last_node: u64,
     calls: u32,
-    found: u32,
+    pub(super) found: u32,
 }
 
 impl Default for TreeRens {
@@ -9044,6 +9046,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         submip_is_rens: false,
         rins_root_x: None,
         last_submip_nodes: 0,
+        last_submip_bound: f64::NEG_INFINITY,
         subfix_retry: Vec::new(),
         fj_thread: None,
         t1p: None,
@@ -24802,6 +24805,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let tk_prev = crate::ticks::push_budget(cap);
         let lab = std::mem::replace(&mut self.heur_label, "tree RENS (no incumbent)");
         let target = self.trens.rate;
+        let z_par = self.p.objective(&self.lp.col_values());
         let tk0 = crate::ticks::total();
         let (ok, fr) = self.dive_neighbourhood_pub(Some(target));
         let used = crate::ticks::total() - tk0;
@@ -24810,25 +24814,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
         self.submip_time_max = keep_max;
         self.trens.ticks += used;
         self.trens.calls += 1;
-        // 結果 ([`Solver::heur_close`]): 実行不能なら 0、上限で止まれば固定率の半分、解が出れば固定率。固定率 0.1 未満でダイブが止まった回 (fr < 0.1) は
-        // サブ MIP を解いていないので範囲を動かさない
-        let infeasible = !ok && fr >= 0.1 && self.heur_close == 0.0;
-        let limited = !ok && fr >= 0.1 && self.heur_close > 0.0;
-        // ノードの上限に届かずに止まった (手間の上限・時間の上限) なら予算が足りない。ノードの上限まで回して解なしなら固定率の問題
-        let too_big = limited && !self.submip_full_nodes;
-        if ok {
-            self.trens.found += 1;
-        } else if too_big {
-            self.trens.need = 2.0 * cap;
-        } else if infeasible || limited {
-            self.trens.hi = fr.min(self.trens.hi).max(self.trens.lo);
-            self.trens.rate = 0.5 * (self.trens.lo + self.trens.hi);
-        }
+        let outcome = self.trens_update(ok, fr, z_par, true);
         if self.params.verbose {
             eprintln!(
                 "MIP: TREERENS: node {} target {target:.3} fixing rate {fr:.3} -> {} (range {:.3}..{:.3}, next {:.3}), {:.3} tick-s (cap {:.3}, bank {:.3}, next need {:.3}), calls {} found {}",
                 self.nodes,
-                if ok { "found" } else if infeasible { "infeasible" } else if too_big { "budget limit" } else if limited { "node limit" } else { "not run" },
+                outcome,
                 self.trens.lo,
                 self.trens.hi,
                 self.trens.rate,
