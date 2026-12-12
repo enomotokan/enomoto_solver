@@ -2,7 +2,8 @@
 python analysis/noh_20261212/run.py <組> <t1|t4> [並べる数]
 - 組 p69: P58 (analysis/lcggain_20261208/p58.json) と lcgproof の 19 問 (picked.json) の和 × 種 1・2 × 上限 60 秒
 - 組 x4: chromaticindex1024-7・bnatt400・bnatt500・noswot × 種 1〜3 × 上限 120 秒
-腕は def (今の先端) と noH (ENOMOTO_MIP_PRELCG_NOH=1)。結果は res.jsonl に足す (途中から続けられる)。"""
+腕は def (今の先端) と noH (ENOMOTO_MIP_PRELCG_NOH=1)。結果は res.jsonl に足す (途中から続けられる)。
+2026-12-12 に H なしを既定にし、診断の口 ENOMOTO_MIP_PRELCG_NOH を片付けたので、腕を新しい既定 (noH) と ENOMOTO_MIP_PRELCG=APQJUKH (H) に書き換えた。"""
 import json, os, subprocess, sys, time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -10,7 +11,7 @@ from pathlib import Path
 D = Path(__file__).resolve().parent
 WT = D.parents[1]
 OUT = D / "res.jsonl"
-ARM = {"def": {}, "noH": {"ENOMOTO_MIP_PRELCG_NOH": "1"}}
+ARM = {"def": {"ENOMOTO_MIP_PRELCG": "APQJUKH"}, "noH": {}}
 P58 = json.loads((WT / "analysis/lcggain_20261208/p58.json").read_text())
 P19 = [p["problem"] for p in json.loads((WT / "analysis/lcggain_20261208/picked.json").read_text())["picked"]]
 SETS = {
@@ -20,7 +21,8 @@ SETS = {
 grp, th = sys.argv[1], sys.argv[2][1:]
 par = int(sys.argv[3]) if len(sys.argv) > 3 else 1
 probs, seeds, TL = SETS[grp]
-COMMIT = subprocess.run(["git", "-C", str(WT), "rev-parse", "--short", "HEAD"], capture_output=True, text=True).stdout.strip()
+# 計測は全部 4615ab3e5 で build した _core を使う (途中の push の merge で HEAD は進むが、計測中は build し直さない)
+COMMIT = "4615ab3e5"
 done = {(r["set"], r["problem"], r["arm"], r["threads"], r["seed"]) for r in map(json.loads, OUT.read_text().splitlines())} if OUT.exists() else set()
 
 
