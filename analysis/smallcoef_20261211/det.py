@@ -11,12 +11,15 @@ from probs import PROBS  # noqa: E402
 
 S = "/tmp/claude-0/-home-user-enomoto-solver/bd5a46ac-8ff9-5b08-a008-d1cf7563b4a5/scratchpad"
 VERS = sys.argv[1:] or ["pc"]
+# 比べる先の版 (2 つ目の引数、既定は head)
+BASE = VERS[1] if len(VERS) > 1 else "head"
 TL = 60
-ROWS = [(p, v, rep) for p in PROBS for v, rep in [(VERS[0], 1), ("head", 1), (VERS[0], 2)]]
+ROWS = [(p, v, rep) for p in PROBS for v, rep in [(VERS[0], 1), (BASE, 1), (VERS[0], 2)]]
 
 
 def main():
-    out = Path(__file__).parent / "res_det.jsonl"
+    # 結果のファイル: 既定は res_det.jsonl (SMALLCOEF の pc)。ほかの版は res_det_<版>.jsonl
+    out = Path(__file__).parent / ("res_det.jsonl" if VERS[0] == "pc" else f"res_det_{VERS[0]}.jsonl")
     done = set()
     if out.exists():
         for l in open(out):
