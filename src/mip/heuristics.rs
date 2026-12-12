@@ -124,6 +124,9 @@ thread_local! {
     pub(super) static SUBMIP_CHILD: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     /// このスレッドで解いているサブ MIP の入れ子の深さ (元の問題は 0。[`Solver::solve_submip_problem`] で 1 つ増やす)。
     pub(super) static SUBMIP_DEPTH: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    /// 試作 `ENOMOTO_MIP_RRCMORE` ([`rrc_more`]): 外側の求解が根の被約費用のサブ MIP を作っている間だけ立てる (サブ MIP の
+    /// `MipParams::node_ext` にする)
+    pub(super) static RRC_EXT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// `ENOMOTO_MIP_TREEFAST` の `z`: ZI round の行の活動量の作業用の配列 ([`Solver::zi_round`])
     static ZI_ACT: std::cell::Cell<Vec<f64>> = const { std::cell::Cell::new(Vec::new()) };
     /// このスレッドで解いているサブ MIP では使わない `ENOMOTO_MIP_SUBMIP_HIGHS` の文字の印 ([`super::submip_hs_bit`] の和。
@@ -2498,6 +2501,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
             },
             fc_submip: self.fc_submip,
             // 時間・ノードの上限は上で与えた (土台の値は使わない)
+            // 試作 `ENOMOTO_MIP_RRCMORE`: 外側の根の被約費用のサブ MIP だけ
+            node_ext: !self.params.submip && RRC_EXT.with(|c| c.get()),
             ..super::solver::MipParams::submip_base(time_limit, 0, self.params.seed)
         };
         // 今の LP の基底 (列の状態) をサブ MIP の根の LP の初めの基底にする (HiGHS の `rootbasis`。`ENOMOTO_MIP_NO_SUBMIP_BASIS` で
@@ -4424,7 +4429,16 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if super::heur_subfix::on('c') && !self.params.submip {
             self.submip_fix_rate = Some(fr);
         }
+        // 試作 `ENOMOTO_MIP_RRCMORE` ([`rrc_more`]): このサブ MIP はノードの上限に届いても、前の区切りから下界か暫定値が良くなっていれば
+        // 同じノード数だけ続ける (新しい閾値なし。時間の上限はそのまま)
+        let ext = rrc_more() && !self.params.submip;
+        if ext {
+            RRC_EXT.with(|c| c.set(true));
+        }
         let r = self.solve_submip(lo, up, 500);
+        if ext {
+            RRC_EXT.with(|c| c.set(false));
+        }
         self.submip_time_frac = keep;
         r
     }
@@ -4877,4 +4891,12 @@ fn viol_narrow(a: f64, lo: f64, up: f64) -> f64 {
 /// 外側の根で Feasibility Pump が解を出さずに終わったら、LP 解にいちばん近かった丸めの点を、暫定解の代わりに根の RINS の相手にする
 pub(crate) fn infrins_on() -> bool {
     env_str!("ENOMOTO_MIP_INFRINS").is_some()
+}
+
+/// 試作 `ENOMOTO_MIP_RRCMORE` (既定では使わない。analysis/worse_slow_20261212、利用者の判断): 根の被約費用のサブ MIP (root reduced cost) を、
+/// ノードの上限 (根のサブ MIP は SUBCAP の `n` で 200 + 外側のノード数 / 20) で切らず、上限に届いたとき前の区切りから下界か暫定値が
+/// 良くなっていれば同じノード数だけ続ける。nursesched-sprint02 1T で、0.2.1 はこのサブ MIP が 69 ノードで最適値を見つけ (24 秒)、
+/// 今は 250 ノードの上限で解なしに終わる
+pub(super) fn rrc_more() -> bool {
+    env_str!("ENOMOTO_MIP_RRCMORE").is_some_and(|v| v != "0")
 }
