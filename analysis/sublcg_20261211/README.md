@@ -158,7 +158,7 @@
   - (a) core が空 → `Infeasible` を返してサブ MIP を省く所。
   - (b) core の列の固定を外す修理 (tainted なら core は根拠が弱く、外す列の選び方が悪くなるだけ)。
 - 答えの正しさへの響き: ない。前段は `cutoff.is_none()` で、ラベルが RINS/RENS/ALNS の呼び出しにしか入らない。目的値の二分探索 (`proven` で下界を上げる) は cutoff 付きなので通らない。(a) で誤ると、良い解を持つ近傍を省く・固定率などの適応と統計 (`empty`) がずれる、だけ。
-- 直し: tainted なら `Unsat` を `Budget` として扱う (EwwjY の `lcgprimal::untaint` と同じ形)。計測 (build 0f9384df0) の途中なので、ソースは計測の後に直す。
+- 直し: tainted なら `Unsat` を `Budget` として扱う (EwwjY の `lcgprimal::untaint` と同じ形、`ENOMOTO_MIP_TAINTGUARD` に従う)。計測の後に入れた。
 
 ## 計測の結果 (build 0f9384df0、全 34 分担、12/12)
 
@@ -231,3 +231,4 @@
 - time_limit と記録された早止まり (メモリの見張りの打ち切りの型):
   - turia の slc_t4 種 1〜3 (229・286・207 秒、11.4〜11.9 GB。既定は止まらず、種 1・3 は最適)。SUBLCG で起きたもの。
   - splice1k1 (両腕、230〜289 秒、7.2〜8.3 GB)、square41 種 3 (両腕、422・445 秒)、s100 種 3 (両腕、491・502 秒)、proteindesign121hz512p9 種 2 (両腕、437・457 秒)。両腕で起きていて SUBLCG と関係なし。
+- 守りを入れた後の確かめ: fuzz_sublcg 300 問 1T・4T で bad 0・refbad 0、check_default 全部一致 (既定は切なので道筋は変わらない)、cargo test は push_checked で。
