@@ -13317,6 +13317,14 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
 - P58 (種 1・2、60 秒) の時間比 A2/前の形: 1T 1.0006 (解けた 92 → 91)、4T 1.0592 (96 → 96)。4T が目に見えて遅いので既定は切。
   詳しくは analysis/smallcoef_20261211/README.md の 6 節。
 
+## 2026-12-12: メモリの見張り (MEMCAP の 3 段目) で止まったときに状態 `memory_limit` を返す (HEAD5 の依頼)
+
+- 今までは MEMCAP の 3 段目が `time_up()` を真にして止めるので、`time_limit` と区別されなかった。
+  neos-4413714-turia 4T が 120 秒・1 ノードで `time_limit` になっていたのはこれ (0.5 秒目で RSS 10.9 GB、上限 12.0 GB)。
+- `Status::MemoryLimit` (`"memory_limit"`) を足し、3 段目で止まったときは外側の solve がこれを返す。暫定解・下界の扱いは時間切れと同じ。探索の道筋は変えない。
+- 確かめ (analysis/notsolved4t_20261212): turia 4T が `memory_limit`。cargo test 522 件通過。check_default 一致。
+  fuzz 1T・4T は smallcoef 以外 bad 0 (smallcoef 1T 133・4T 136 で前と同じ水準)。P58 1T の決定性は 30n20b8 の前からある揺れ以外は同じ。
+
 ## 2026-12-12: LCG の前は数えなかった仕事を手間に数える (`ENOMOTO_MIP_LCGTKX` を既定で入に、`=0`・`off` で前の形。HEAD5 の依頼・利用者の判断)
 
 - 衝突解析・説明・節の足し・rewatch・scan・tight・鎖の歩み (walk) を、ticks の `lcg_count` からどの LCG の探索 (PRELCG・ROOTLCG・LCGBANK・
@@ -13327,3 +13335,56 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
   PRELCG の回の長さが正しく数えた手間では短くなる) は 7.5・7.7 節で調べている。
 - 確かめ: cargo test 522 通過。check_default は mik-250-20-75-4 のノード数が 4171 → 3863 (目的値は同じ、2 回解いて同じ) で `ref_default.json` を
   書き直した (`ENOMOTO_MIP_LCGTKX=0` で前の基準と全部一致)。fuzz の一式 1T・4T (11 種) はどれも bad 0。
+
+## 2026-12-12: 目的の改善の上限の確かめを既定にする (`ENOMOTO_T_DUAL_RANGE_CHECK` の既定を 1 に、`=0` で前の形。HEAD5 経由の利用者の承認)
+
+- 前の項で 4T が 1.059 倍遅く出た元を調べた。反転はまれで (遅く出た dcmulti・graph20-20-1rand・drayage-100-23 は 4T でも 0 回)、
+  4T を取り直すと 1.004 (同じ版どうしの揺れ 0.976) だった。揺れと判断し、絞らずにそのまま既定にした。
+  詳しくは analysis/smallcoef_20261211/README.md の 7 節。
+
+## 2026-12-12: 根の再スタートの判定を成果 ÷ 手間にするのを既定にする (`ENOMOTO_MIP_ROOTRESTART2=me`、`=0` で前の形。HEAD5 の依頼・利用者の判断)
+
+- 12-10 の根の周りの既定化で保留にしていたもの。判定が壁時計の秒だったため 1 スレッドでも走りごとに変わっていた。手間で判定する直し
+  (`rr2_det`) と、木の中の LCGBANK の LCG の壁時計の安全網の直し (ab958c520、DET1T の道だけ「10 倍、ただし 1 秒より短くしない」) の後に既定にした。
+  - `m`: 根のカットのラウンドの頭でも、被約費用で今すぐ固定できる列を数えて判定する (残りのラウンドの縮む分と再スタートの手間を比べる)。
+  - `e`: 根の最後の判定を、固定の割合の閾値 (初回 1%・2 回目以降 2.5%) から「次の段の手間 × 縮む割合」と「再スタートの手間」の比べにする。
+- 根拠 (FcsJ、analysis/prelcgeff_20261209 の res_rr2_*.jsonl。D 対 RR2=me、60 秒):
+  - P58 1T 種 1・2: sgm10 18.58 → 18.39、解けた数 85 → 87。
+  - P58+lcgproof 4T 種 1・2: sgm10 15.00 → 14.29 (−4.8%)、どちらも全部解けた。
+  - lcgproof の残り 11 問 1T 種 1・2: 解けた数 12 → 10、sgm10 31.06 → 31.70 (落ちたのは際の bnatt500 種 1・neos-2978193-inde 種 1)。
+  - 誤りなし。
+- 変えたこと: src/mip/solver.rs の `rootrestart2` で、未設定のときの値を `me` にした。
+- 既定を変えた版で:
+  - check_default: exp-1-500-5-5 (0 → 1)・qnet1 (1 → 24)・mik-250-20-75-4 (4171 → 17211。merge した LCGTKX の既定化の後では 3863 → 20585) のノード数が変わった
+    (目的値は同じ。2 回解いて同じ) ので基準を取り直した。`ENOMOTO_MIP_ROOTRESTART2=0` で前の基準と全部一致。
+  - cargo test: 521 通過。
+  - fuzz (本当の 1T・4T、highspy 1.16.1、analysis/prelcgeff_20261209/fuzz_rr2def_*.out): 全部 bad 0 (fuzz_tiny・fuzz_tiny2 の refbad 1 は
+    HiGHS 1.16.1 の既知の誤り)。symrestart 1T・4T bad 0。
+  - P58 1T の決定性 (2 回、analysis/prelcgeff_20261209/res_detrr2cut_a/b.jsonl): 両方で解けた 46 問はノード数・目的値・最初の解がすべて一致。
+    最初の 2 回では mzzv42z (0 / 88 ノード) と 30n20b8 (447 / 541) がずれた。mzzv42z はカットの選び方の比べを飛ばす判定
+    (`CUTSEL_PROBE_FIT` の `p`・`GAP4` の `p`) の根の LP の秒が壁時計の秒で、際 (1.28 秒) にあった。1 スレッドの手間の時計
+    (DET1T の `k`) では手間の秒で見る直し (d35d61607) を入れ、直した後 1T の fuzz bad 0。30n20b8 は PRELCG の 2 回目の衝突学習が予算の前で
+    止まる揺れで、RR2=0 でも同じように出る (前からの件)。LCGTKX の既定化を取り込んだ版では PRELCG の 2 回目は 5 回とも 9.419e7 で
+    揺れは消えたが、ノード数は 5 回のうち 1 回だけ 127 (ほかは 125) で、後の所にまだずれが残る。
+
+## 2026-12-12: 木のノードの LP を、重いと分かった後は gz (BFRT のまとめ) で摂動なしに解くのを既定にする (`ENOMOTO_MIP_NODELP_BFRT_GROUP` の既定を `h` に、`=0`・`off` で前の形。HEAD5 の依頼・利用者の判断)
+
+- 中身は試作 `h` のまま: 深さ 1 以上・部分 MIP の外のノードの LP を、このスレッドのノードの LP が 16 回 (`ENOMOTO_T_MIP_NODELP_BG_MIN`) を越え、
+  平均の反復が `ENOMOTO_T_MIP_NODELP_HEAVY` (100、既定の `NODELP_PERTURB` の `g` と同じ段) 以上になった後は `ENOMOTO_SIMPLEX_BFRT_GROUP=gz` で、
+  費用の摂動・前向きの Harris なしで解く (一度入れたら戻さない)。原因は supportcase42 の潜りの子の LP で、同じ基底から既定 32810 反復・gz 371・HiGHS 354
+  (比のテストの同点の扱い)。supportcase42 1T 600 秒でノード 2175 → 30168、下界 7.3435 → 7.7510 (HiGHS 7.7517)。
+- 比べ (analysis/lpwarm_20261211 6.4〜6.6 節、時間のずらし幾何平均の比 h / 既定): P58 1T 0.998 [0.993, 1.004] (種 3 回、解けた 138 → 136)・
+  4T 0.990 [0.970, 1.011] (144 → 144)、4T で 1.25 倍を超えた 7 問の種 3 × 3 回 0.980 (62 → 63)、M 48 問 1.004 [0.911, 1.106] (解けた 39/40)、
+  lcgproof 1T 1.008 [0.998, 1.017] (10 → 10)・4T 0.981 [0.963, 1.000] (13 → 13)。crash・最適値の食い違いなし。
+  悪い側に寄るのは physiciansched6-2 の 4T (1.099、根で閉じずに 1 ノードの木になる回が遅い) と M の cbs-cta・fiball。
+- 確かめ (ce890ec78 + この変更、analysis/lpwarm_20261211 7 節): check_default は既定・`=0` とも 6 問とも基準と一致 (基準の取り直しなし)。
+  fuzz の一式 1T・4T (symrestart を含む) は smallcoef 以外 bad 0 (smallcoef は 1T 130・4T 133 で前と同じ水準)。
+  P58 × 1T × 種 1 × 60 秒の 2 回で解けた 44 問はノード数・目的値とも全部同じ (決定性あり)。cargo test は push_checked で通した。
+
+## 2026-12-12: 前処理の後処理の代入を境界へ丸める (`ENOMOTO_T_SUBST_CLAMP`、既定 1、`=0` で前の形。HEAD5 の依頼、smallcoef の型 G)
+
+- 係数のごく小さい等式で代入して消した列は、後処理で右辺と Σ の 1 ULP 程度の差が 1/|coeff| 倍に拡がって境界を破る
+  (fuzz_smallcoef 種 1560: 最後の LP の doubleton が係数 1.6e-9 で x11 を消し、後処理の値が −3.86e-6 で下限 0 を破った)。
+  代入式に消したときの境界を持たせ (doubleton・colsingleton・集約)、越えた量 × |coeff| ≤ 1e-9 (1 + |rhs|) で、丸めた後の行の残差も許容に収まるときだけ境界へ丸める。
+- smallcoef の BAD 1T 130 → 129、4T 134 → 132 (1560 が消えた)。fuzz の一式 1T・4T は smallcoef 以外 bad 0、check_default は既定・`=0` とも一致。
+  P58 1T の 2 回で解けた 45 問のうち 44 問が同じ (違う 30n20b8 は直す前の版でも揺れる)。詳しくは analysis/smallcoef_20261211/README.md の 9 節。

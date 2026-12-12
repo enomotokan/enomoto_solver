@@ -439,6 +439,117 @@ pub(crate) fn lcgtkx() -> bool {
     *V.get_or_init(|| !env_str!("ENOMOTO_MIP_LCGTKX").is_some_and(|v| matches!(v, "0" | "off")))
 }
 
+/// 試作の診断 `ENOMOTO_MIP_PRELCG_KNUTH=k` (analysis/worse_primal_20261211 7.8 節、HEAD5 の依頼): PRELCG の主の探索役で、再スタートごとと
+/// 回の終わりに、今の節の集まり (元の行・学んだ節・目的の打ち切り) の上でランダムな決定 + 伝播の潜りを k 本回し、Knuth の見積もりで
+/// 残りの探索木の大きさを出す。潜りは定義域と節の溜めの写しで回し、乱数は本体と別の種、手間は数えずに戻す (既定の道筋と本体の状態を変えない)
+pub(crate) fn knuth_k() -> usize {
+    static V: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    *V.get_or_init(|| env_str!("ENOMOTO_MIP_PRELCG_KNUTH").and_then(|v| v.parse().ok()).unwrap_or(0))
+}
+
+thread_local! {
+    /// [`knuth_k`]: PRELCG の主の探索役の呼び出しの間だけ立てる (ほかの LCG の呼び出しでは潜らない)
+    pub(crate) static KNUTH_ON: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static KNUTH_RNG: std::cell::Cell<u64> = const { std::cell::Cell::new(0x9e37_79b9_7f4a_7c15) };
+}
+
+/// [`knuth_k`] の潜り。戻り値は (log2 R、行き止まりで終わった潜りの割合、潜りの手間、潜りの深さの平均)。R は潜りごとの 2^(決定の数) の平均
+/// (2 分木の葉の数の Knuth の見積もり。矛盾した子は葉)。決定は乱数で選んだ未固定の整数列を、0-1 なら乱数の値に、一般の整数なら
+/// 範囲の中ほどで乱数の側に締める
+pub(crate) fn knuth_dives(p: &MipProblem, d0: &Domain, base: usize, pool0: &LitConflictPool, obj: &[(usize, f64)], u: f64, k: usize) -> (f64, f64, f64, f64) {
+    let snap = crate::ticks::snap();
+    let t0 = crate::ticks::total();
+    let mut rng = KNUTH_RNG.with(|r| r.get());
+    let mut next = |m: usize| -> usize {
+        rng ^= rng << 13;
+        rng ^= rng >> 7;
+        rng ^= rng << 17;
+        ((rng >> 11) % m as u64) as usize
+    };
+    let mut d = d0.clone();
+    d.backtrack_to(p, base);
+    d.infeasible = false;
+    d.conflict = None;
+    let mut pool = pool0.clone();
+    let ints: Vec<usize> = (0..p.n).filter(|&j| p.is_int[j]).collect();
+    // 固定点まで伝播する。矛盾なら false
+    let fix = |d: &mut Domain, pool: &mut LitConflictPool, from: usize| -> bool {
+        let mut pos = from;
+        loop {
+            let s0 = d.stack_len();
+            d.set_external(false);
+            if d.propagate_stop(p, &mut || false) != Some(true) {
+                return false;
+            }
+            if u.is_finite() && !obj.is_empty() {
+                let cf = d.cont_step();
+                if matches!(d.tighten_le_row(p, obj.iter().copied(), u, cf, false, |_| {}), LeRowTighten::Infeasible) {
+                    return false;
+                }
+                d.set_external(false);
+                if d.infeasible {
+                    return false;
+                }
+            }
+            if pool.propagate_tag(p, d, pos.min(s0), None).is_err() {
+                d.set_external(false);
+                return false;
+            }
+            d.set_external(false);
+            pos = s0;
+            if d.infeasible {
+                return false;
+            }
+            if d.stack_len() == s0 {
+                return true;
+            }
+        }
+    };
+    let mut logs: Vec<f64> = Vec::with_capacity(k);
+    let mut dead = 0usize;
+    let root_ok = fix(&mut d, &mut pool, base);
+    for _ in 0..k {
+        if !root_ok {
+            logs.push(0.0);
+            dead += 1;
+            continue;
+        }
+        let s_root = d.stack_len();
+        let mut depth = 0usize;
+        loop {
+            let open: Vec<usize> = ints.iter().copied().filter(|&j| d.lo[j] < d.up[j]).collect();
+            if open.is_empty() {
+                break;
+            }
+            let j = open[next(open.len())];
+            let s0 = d.stack_len();
+            d.set_external(false);
+            let side = next(2) == 0;
+            if d.up[j] - d.lo[j] <= 1.0 {
+                let _ = if side { d.tighten_upper(p, j, d.lo[j]) } else { d.tighten_lower(p, j, d.up[j]) };
+            } else {
+                let mid = ((d.lo[j] + d.up[j]) * 0.5).floor();
+                let _ = if side { d.tighten_upper(p, j, mid) } else { d.tighten_lower(p, j, mid + 1.0) };
+            }
+            depth += 1;
+            if d.infeasible || !fix(&mut d, &mut pool, s0) {
+                dead += 1;
+                break;
+            }
+        }
+        logs.push(depth as f64);
+        d.backtrack_to(p, s_root);
+        d.infeasible = false;
+        d.conflict = None;
+    }
+    KNUTH_RNG.with(|r| r.set(rng));
+    let m = logs.iter().cloned().fold(0.0f64, f64::max);
+    let log2r = m + (logs.iter().map(|&l| (l - m).exp2()).sum::<f64>() / k.max(1) as f64).log2();
+    let ticks = crate::ticks::total() - t0;
+    crate::ticks::restore(&snap);
+    (log2r, dead as f64 / k.max(1) as f64, ticks, logs.iter().sum::<f64>() / k.max(1) as f64)
+}
+
 /// 診断 `ENOMOTO_MIP_LCGTK_DIAG=2` ([`Engine::run_under`])
 fn lcgtk_diag2() -> bool {
     static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
@@ -1098,6 +1209,12 @@ impl Engine {
         self.impl_edges = all;
         self.prop_pos = 0;
         ok.len()
+    }
+
+    /// 試作の診断 `ENOMOTO_MIP_PRELCG_KNUTH` ([`knuth_dives`]): 今の探索役の定義域 (始めの段) と節の溜めの写しで潜る
+    pub fn knuth_now(&self, p: &MipProblem, obj: &[(usize, f64)], u: f64) -> Option<(f64, f64, f64, f64)> {
+        let d = self.d.as_ref()?;
+        Some(knuth_dives(p, d, self.base, &self.pool, obj, u, knuth_k()))
     }
 
     pub fn probe_sweep(&mut self, p: &MipProblem, mut logic: Option<&mut LogicView>, cols: &[usize], budget_ticks: f64, out: &mut ProbeOut) -> usize {
@@ -2014,7 +2131,7 @@ impl Engine {
         // 手間に数えない仕事 (`k` の外の衝突解析・説明・節の足し) が重い問題で、手間が壁時計より 1 桁以上軽く進む: bab2 の 4T で PRELCG の
         // 1 回目 (予算 1.89e9) が 200 秒で 1.27e9 しか進まず、前処理が時間の上限まで終わらなかった (analysis/worse_primal_20261211 の 6 節)。
         // 止まる点は手間で決まり、安全網に掛かるのは手間が壁時計の 10 分の 1 より軽い時だけ (localmip の LP の期限と同じ形)
-        let wall_net = prm.deadline.is_none().then(|| std::time::Instant::now() + std::time::Duration::from_secs_f64((10.0 * prm.budget_ticks * 1e-9).clamp(1.0, 1e6)));
+        let wall_net = std::cell::Cell::new(prm.deadline.is_none().then(|| std::time::Instant::now() + std::time::Duration::from_secs_f64((10.0 * prm.budget_ticks * 1e-9).clamp(1.0, 1e6))));
         let mut d = self.d.take().expect("the engine domain");
         // 衝突解析の出どころは LCG の探索役 (試作 `ENOMOTO_MIP_LIFTEXPL` の `l` と数えの区別)
         d.conf_src = 1;
@@ -2106,7 +2223,7 @@ impl Engine {
             if used() > prm.budget_ticks
                 || prm.stop.is_some_and(|f| f.load(std::sync::atomic::Ordering::Relaxed))
                 || prm.deadline.is_some_and(|dl| now >= dl)
-                || wall_net.is_some_and(|w| now >= w)
+                || wall_net.get().is_some_and(|w| now >= w)
             {
                 out.end = End::Timeout;
                 break 'main;
@@ -2131,7 +2248,7 @@ impl Engine {
                     prm.stop.is_some_and(|f| f.load(std::sync::atomic::Ordering::Relaxed))
                         || prm.deadline.is_some_and(|dl| std::time::Instant::now() >= dl)
                         || (prm.deadline.is_none() && used() > prm.budget_ticks)
-                        || (nh & 255 == 0 && wall_net.is_some_and(|w| std::time::Instant::now() >= w))
+                        || (nh & 255 == 0 && wall_net.get().is_some_and(|w| std::time::Instant::now() >= w))
                 };
                 match d.propagate_stop(p, &mut halt) {
                     Some(true) => {}
@@ -2732,6 +2849,15 @@ impl Engine {
                 }
                 // 再スタート
                 if out.conflicts >= next_restart {
+                    // 試作の診断 `ENOMOTO_MIP_PRELCG_KNUTH` ([`knuth_dives`]): PRELCG の主の探索役の再スタートごと
+                    if knuth_k() > 0 && KNUTH_ON.with(|f| f.get()) {
+                        let uk = host.limit().min(cutoff);
+                        let kw = std::time::Instant::now();
+                        let (lr, dead, kt, md) = knuth_dives(p, &d, base, &pool, prm.obj, uk, knuth_k());
+                        // 潜りの壁時計の分、安全網を後ろへずらす (本体の道筋を変えない)
+                        wall_net.set(wall_net.get().map(|w| w + kw.elapsed()));
+                        eprintln!("MIP: KNUTH restart conflicts {} ticks {:.4e} log2R {:.3} mean depth {:.2} dead {:.3} dive ticks {:.3e}", out.conflicts, used(), lr, md, dead, kt);
+                    }
                     restart_i += 1;
                     next_restart = out.conflicts + self.restart_unit * luby(restart_i);
                     out.restarts += 1;

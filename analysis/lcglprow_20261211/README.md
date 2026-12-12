@@ -33,9 +33,9 @@
 | 分担 | 台 |
 |---|---|
 | 0 | GATE (JhRi) |
-| 1 | FMc3 |
-| 2 | Fs6Z |
-| 3 | GMNf |
+| 1 | GATE (JhRi、作業木 /home/user/es_hynormw。FMc3 に頼んだが始まらず、HEAD5 と相談して引き取った) |
+| 2 | GATE (同上、Fs6Z から) |
+| 3 | GATE (同上、GMNf から) |
 
 ```bash
 # 1. ほかの計測・fuzz・ビルドが動いていないこと (ps aux | grep -E "run.py|run.sh|fuzz|cargo|maturin") を確かめる
@@ -48,10 +48,41 @@ git checkout 9346eb1c9 -- src python Cargo.toml Cargo.lock pyproject.toml
 ln -s /home/user/enomoto_solver/.miplib_cache .miplib_cache
 # 4. ビルドと確かめ (PyPI からは入れない)
 env -u RUSTFLAGS -u CARGO_TARGET_DIR maturin build --release && pip install -q --force-reinstall --no-deps $(ls -t target/wheels/*.whl | head -1)
-python analysis/protoscreen_20261124/check_default.py           # 「全部一致」
+python analysis/protoscreen_20261124/check_default.py           # 「全部一致」(基準は版のときのもの: git checkout 9346eb1c9 -- analysis/protoscreen_20261124/。
+#    版の後の ROOTLPP・LCGBANK の既定化で ref_default.json が書き直されたため)
 # 5. 計測 (run_in_background、timeout 7200000。上限で止まったら同じコマンドで続きから。計測の間はビルドしない)
 OPENBLAS_NUM_THREADS=1 python analysis/lcglprow_20261211/run.py K
 # 6. 終わったら結果を本の作業場へ写して commit・push
 cp analysis/lcglprow_20261211/res_sK.jsonl /home/user/enomoto_solver/analysis/lcglprow_20261211/
 cd /home/user/enomoto_solver && git add -f analysis/lcglprow_20261211/res_sK.jsonl && git commit -m "lcglprow: 分担 K の結果" && bash scripts/push_checked.sh ccr-1beed81b-ex0uhq analysis/lcglprow_20261211/res_sK.jsonl
 ```
+
+## 5. 結果 (4 分担 1320 行、`python analysis/lcglprow_20261211/summ.py`)
+
+落ちた回 0、食い違い 0 (最適値の違い・最適と実行不能の衝突なし)。実行不能の 24 行は bnatt500 (1T) と neos859080 (4T) で、どれも 3 つの腕がそろって
+実行不能 (どちらも MIPLIB で実行不能の問題)。LINLEARN_EXT の bad は全部 0。比は def に対する時間の幾何平均 (ずらし 1 秒) と 95% 区間。
+
+| 組 | 回 | rc (`RCROW=1`) | rcre (`RCROW=re`) | 解けた def / rc / rcre |
+|---|---|---|---|---|
+| lcgproof 1T 300 秒 | 38 | 0.994 [0.979, 1.009] | 0.991 [0.971, 1.012] | 24 / 24 / 24 |
+| lcgproof 4T 300 秒 | 38 | 1.024 [0.967, 1.085] | 0.990 [0.944, 1.037] | 30 / 29 / 30 |
+| P58 1T 60 秒 | 172 | 1.010 [0.994, 1.025] | 1.003 [0.996, 1.011] | 129 / 129 / 128 |
+| P58 4T 60 秒 | 174 | 1.023 [0.994, 1.052] | 1.010 [0.983, 1.038] | 144 / 144 / 144 |
+| §30 の 10 問 1T 300 秒 | 18 | 1.012 [0.929, 1.102] | 0.978 [0.894, 1.069] | 1 / 2 / 2 |
+
+外の行の働き (LINLEARN_EXT の和):
+
+| 組 | rc: 入れた行 / 矛盾 / 締め | rcre: 入れた行 / 矛盾 / 締め |
+|---|---|---|
+| lcgproof 1T | 123246 / 495 / 13870 | 30 / 236 / 12556 |
+| lcgproof 4T | 218607 / 5721 / 2676701 | 94 / 970 / 534920 |
+| P58 1T | 35889 / 1008 / 55745 | 96 / 263 / 810558 |
+| P58 4T | 140060 / 32959 / 30987790 | 533 / 8608 / 35383212 |
+| §30 1T | 1330 / 10 / 10273 | 9 / 0 / 0 |
+
+- rcre は行の数が rc の 1/1000 ほど (根の LP の数本と、根の終わりの後の 1 本) なのに、締めの数は同じ桁で、P58 では rc より多い。
+  打ち切り値で刈ったノードから作る多くの行 (rc) は、締めの大半を担っていない。
+- 速さはどの組も区間が 1 をまたぐ。rc は 4T でやや遅い向き (lcgproof 1.024・P58 1.023。行が多く、伝播の手間が増える)。rcre は 1T でも 4T でも
+  ほぼ 1 で、良くも悪くもない。§30 の 10 問は 18 回しかなく、解けたのは def 1・rc 2・rcre 2 (neos-3627168-kasai の種による振れ)。
+- 見立て: 根の LP の下界を 1 本の行で LCG に渡すこと (依頼の形 rcre) は正しく働き、締めにはよく使われるが、時間に効くほどではない。
+  既定にする根拠はない (判断は利用者)。rc (前からの形) より rcre のほうが手間が少なく、残すなら rcre の形。

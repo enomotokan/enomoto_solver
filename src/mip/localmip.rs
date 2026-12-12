@@ -766,7 +766,7 @@ impl<'a> LocalMip<'a> {
     }
 
     fn run_to(&mut self, t_end: Instant, tk_end: Option<f64>, stop: Option<&std::sync::atomic::AtomicBool>, on_sol: &dyn Fn(&[f64])) {
-        let past_end = || match tk_end { Some(e) => crate::ticks::total() >= e, None => Instant::now() >= t_end };
+        let past_end = || match tk_end { Some(e) => crate::ticks::total() >= e, None => super::fj::hold_now() >= t_end };
         if self.done {
             return;
         }
