@@ -3,12 +3,12 @@ collect2.py の LCG の 1 回ごとの行 (壁時計の秒・部分ごとの生�
 (analysis/det1t_20261208/fit3.py の形: 2 ミリ秒未満の回は除き、各行をその問題の 1 回あたりの平均の壁時計の秒で割った相対の誤差で、
 負にならない最小二乗)。
 - 既知 (当てはめない): LP・LPIT・LU・LUM は今の LCG の間の重み (ticks.rs の weights + lx_weights の 8〜11 の差)、SEP・PRE・HEUR・NODE は今の重み。
-- 当てはめる: PROP (LCG の間の 1 単位の重み全体。今は 5.55 + 数 6 の 10.1)、anal・expl・add+rewatch (重なるので 1 つ)・scan・tight・lin。
+- 当てはめる: PROP (LCG の間の 1 単位の重み全体。今は 5.55 + 数 6 の 10.1)、anal・expl・add+rewatch (重なるので 1 つ)・scan・tight・lin・walk (説明の鎖の歩数、x2 から)。
 - 出すもの: 当てはめた重みと今の重み、問題ごとの「手間の秒 / 壁時計の秒」 (今の重み・当てはめた重み) の中央値・幾何平均・範囲。"""
 import json, sys
 import numpy as np
 W = [3.48, 5.55, 31.7, 84.0, 16.6, 235.0, 9063.0, 2.11, 2.11]
-LXW = [0.0, 0.0, 1018.0, 121.0, 1.826, 7.545, 10.1, 4.988, -3.48, 2927.0, -1.994, -1.44, 9.252]
+LXW = [0.0, 0.0, 1018.0, 121.0, 1.826, 7.545, 10.1, 4.988, -3.48, 2927.0, -1.994, -1.44, 9.252, 0.0]
 LPW = {0: W[0] + LXW[8], 6: W[6] + LXW[9], 7: W[7] + LXW[10], 8: W[8] + LXW[11]}
 KNOWN = {2: W[2], 3: W[3], 4: W[4], 5: W[5], **LPW}
 rows = []
@@ -20,9 +20,9 @@ for f in sys.argv[1:]:
 keep = [r for r in rows if r[1] >= 0.002]
 probs = sorted({r[0] for r in keep})
 mean = {p: np.mean([r[1] for r in keep if r[0] == p]) for p in probs}
-NAMES = ["prop", "anal", "expl", "add+rewatch", "scan", "tight", "lin"]
+NAMES = ["prop", "anal", "expl", "add+rewatch", "scan", "tight", "lin", "walk"]
 def feats(raw, lx):
-    return np.array([raw[1], lx[0], lx[1], lx[2] + lx[3], lx[4], lx[7], lx[12]])
+    return np.array([raw[1], lx[0], lx[1], lx[2] + lx[3], lx[4], lx[7], lx[12], lx[13] if len(lx) > 13 else 0.0])
 CUR = np.array([W[1] + LXW[6], LXW[0], LXW[1], None, LXW[4], LXW[7], LXW[12]], dtype=object)
 def cur_pred(raw, lx):
     known = sum(v * raw[k] for k, v in KNOWN.items())
@@ -47,7 +47,7 @@ s = s / np.sqrt([cnt[r[0]] for r in keep])
 v = nnls(X * s[:, None], (y - kn) * s)
 print(f"行 {len(keep)} (2 ミリ秒以上)、問題 {len(probs)}")
 print("当てはめた重み (手間 / 単位):")
-cur = [W[1] + LXW[6], LXW[0], LXW[1], f"{LXW[2]}+{LXW[3]}", LXW[4], LXW[7], LXW[12]]
+cur = [W[1] + LXW[6], LXW[0], LXW[1], f"{LXW[2]}+{LXW[3]}", LXW[4], LXW[7], LXW[12], LXW[13]]
 for n, a, b in zip(NAMES, v, cur):
     print(f"  {n:12s} {a:10.3f}   (今 {b})")
 def stats(pred_fn):
