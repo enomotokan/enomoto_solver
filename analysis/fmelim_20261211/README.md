@@ -295,3 +295,7 @@ irish-electricity 4T) と neos-873061・satellites2 2 問 (1T・4T) の種 4〜6
 - satellites2 の 1T の解の悪化は段 2 から続いていて、FM の消去で locks の部分 MIP が実行不能になることによる。
 - 案: (A) 既定は変えず、`ENOMOTO_MIP_FMELIM` は試作のまま残す。(B) 入れるなら、satellites2 の locks の部分 MIP が FM の後に実行不能になる理由を先に調べる。
   今の 23 問の結果からは、既定に入れて速くなるとは言えない。
+
+### 7.3 判断 (利用者、HEAD5 経由、2026-12-12)
+
+案 A: 既定は変えず、`ENOMOTO_MIP_FMELIM` は試作のまま残す。satellites2 で FM の後に locks の部分 MIP が実行不能になる件は追わない。
