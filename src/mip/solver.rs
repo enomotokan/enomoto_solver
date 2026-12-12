@@ -2629,6 +2629,9 @@ pub(super) struct Solver<'a, L: MipLp> {
     pub(super) pool_start: Vec<u32>,
     /// 診断用: [`Self::add_to_pool`] で非零数の上限を見ない (`ENOMOTO_MIP_ORACLE_CUTS` を入れる間だけ真)
     pub(super) pool_nocap: bool,
+    /// 試作 `ENOMOTO_MIP_LIFTSPP=c` ([`super::liftspp::cut_mode`]): 求解の始めにカットプールへ入れた持ち上げた行の番号 (根の切除のループが
+    /// 毎ラウンド、LP 解が破るものを候補に足す)
+    pub(super) lift_pool: Vec<usize>,
     /// 求解の開始時 (根の伝播の後) に固定されていた整数列の数 (再スタートの判定用)。
     pub(super) root_fixed0: usize,
     /// ノードでのダイビングの LP 反復数・呼び出し回数・解を見つけた回数。
@@ -9535,6 +9538,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         pool_val: Vec::new(),
         pool_start: vec![0],
         pool_nocap: false,
+        lift_pool: Vec::new(),
         root_fixed0: 0,
         dive_iters: 0,
         dive_calls: 0,
@@ -12704,6 +12708,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 let (lo, up) = (self.dom.global_lo.clone(), self.dom.global_up.clone());
                 let mut cores: Vec<Vec<super::conflict_pool::Lit>> = Vec::new();
                 let lab = INCSRC_TAG.with(|t| t.replace("RUINLM"));
+                // 壁時計の安全網: 求解の期限と、この呼び出しの網 (`tk` なら 10 倍、そうでなければ秒) の早い方
+                let we = t0 + Duration::from_secs_f64(if tk { net(secs) } else { secs }.clamp(0.0, 1e9));
+                ru.wall_end = Some(self.deadline.map_or(we, |d| d.min(we)));
                 let (res, g) = ru.step(p, &lo, &up, &x, zx, left * 1e9, None, &mut |assum: &[super::conflict_pool::Lit], bt: f64, only: bool| {
                     // `only` (印 `g`、[`super::proprepair::propagate`]): 仮定を全部置いて伝播したところで止め、締めた境界を返す
                     eng.set_assume_only(only);
@@ -16628,6 +16635,26 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         // 段 0b ([`super::knowscope`]): `RESTART_LITS` と同じく、サブ MIP は再スタートのカットを取らない (同じスレッドの外側の再スタートが
         // 置いた持ち越しを、打ち切り値の違うサブ MIP が読まないように。`ENOMOTO_MIP_KNOWGUARD=0` で前の形)
+        // 試作 `ENOMOTO_MIP_LIFTSPP=c`: 前処理の中で作って前処理の後の列に写した持ち上げた行をカットプールへ入れる (LP には入れない)
+        if let Some(cuts) = if self.params.submip { None } else { super::liftspp::POOL.with(|s| s.borrow_mut().take()) } {
+            let (imp, noc) = (self.importing, self.pool_nocap);
+            // 大域的に正しい行なので、ほかのスレッドへの受け渡しの経路には乗せず (各スレッドは根の写しで持つ)、プールの非零の上限も見ない
+            self.importing = true;
+            self.pool_nocap = true;
+            for (c, r) in &cuts {
+                if c.iter().all(|&(j, _)| j < self.p.n) {
+                    let n0 = self.cut_pool.len();
+                    self.add_to_pool(c, *r);
+                    if self.cut_pool.len() > n0 {
+                        self.lift_pool.push(n0);
+                    }
+                }
+            }
+            (self.importing, self.pool_nocap) = (imp, noc);
+            if self.params.verbose {
+                eprintln!("MIP: LIFTSPP c: {} of {} lifted rows put in the cut pool", self.lift_pool.len(), cuts.len());
+            }
+        }
         if let Some(cuts) = if self.params.submip && knowscope::guard_on() { None } else { super::RESTART_CUTS.with(|s| s.borrow_mut().take()) } {
             let n0 = self.cut_pool.len();
             for (c, r) in &cuts {
@@ -27831,7 +27858,18 @@ impl<'a, L: MipLp> Solver<'a, L> {
             return 0.0;
         }
         let w: f64 = self.queue.iter().filter(|n| n.lower_bound >= lim1 && n.lower_bound < lim0).map(|n| crate::mip::half_pow(n.depth.min(2000) as i32)).sum();
-        w + first
+        // `GAPALLOC` の `u`: 刈れない残りの重みにも、改善が縮めた差の割合 (前の打ち切り値と大域の下界の差のうち、縮めた分) を掛けて足す。
+        // 下界が遠い問題では改善で刈れるノードがなく成果が 0 になり、腕の効きが見えなかった (gapb2 の trento1・brazil3: ALNS・LCG の改善が
+        // 12・42 回出ても成果 0)。残りのノードの下界が差の中に一様に散らばっていれば、刈れる重みの見込みがこの割合になる
+        let wu = if super::gapalloc::has('u') && lim0.is_finite() {
+            let l = self.global_lower_bound();
+            let frac = if lim0 > l { ((lim0 - lim1) / (lim0 - l)).clamp(0.0, 1.0) } else { 0.0 };
+            let rest: f64 = self.queue.iter().filter(|n| n.lower_bound < lim1).map(|n| crate::mip::half_pow(n.depth.min(2000) as i32)).sum();
+            rest * frac
+        } else {
+            0.0
+        };
+        w + wu + first
     }
 
     /// 試作 `ENOMOTO_MIP_GAPALLOC` の段 1 を使うか (1 スレッドの外側の木、LCG の専用スレッドなし)
@@ -27903,6 +27941,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let eff = if rk + rt > 0.0 { rk / (rk + rt) } else { 0.5 };
             (self.gab_last[k] * 2.0 * eff).max(node_tk)
         };
+        // 診断 `ENOMOTO_MIP_GAPALLOC_DIAG`: 選んだ腕・切れの手間・壁時計
+        if self.params.verbose && env_str!("ENOMOTO_MIP_GAPALLOC_DIAG").is_some() {
+            eprintln!("MIP: GAPALLOC b diag: arm {k} slice {slice:.3e} ({:.2}s)", self.start.elapsed().as_secs_f64());
+        }
         match k {
             1 | 2 | 4 => {
                 self.gab = Some(g);

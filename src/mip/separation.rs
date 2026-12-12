@@ -2094,6 +2094,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let mut sym_images = 0usize;
         // 像として新たにプールに入ったカットの番号 (候補に戻すのはこれだけ。ほかのプールのカットは今まで通り)
         let mut sym_pool: std::collections::HashSet<usize> = std::collections::HashSet::new();
+        // 試作 `ENOMOTO_MIP_LIFTSPP=c`: 持ち上げた行 (求解の始めにプールへ入れたもの) も、像と同じく毎ラウンド LP 解が破るものを候補に足す
+        sym_pool.extend(self.lift_pool.iter().copied().filter(|&k| k < self.cut_pool.len()));
         if job.is_some() {
             max_rounds = tunable!("ENOMOTO_T_MIP_BG_CUTS_MAX_ROUNDS", 1000usize, usize);
             time_cap = f64::INFINITY;
