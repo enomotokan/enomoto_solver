@@ -13374,3 +13374,12 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
   代入式に消したときの境界を持たせ (doubleton・colsingleton・集約)、越えた量 × |coeff| ≤ 1e-9 (1 + |rhs|) で、丸めた後の行の残差も許容に収まるときだけ境界へ丸める。
 - smallcoef の BAD 1T 130 → 129、4T 134 → 132 (1560 が消えた)。fuzz の一式 1T・4T は smallcoef 以外 bad 0、check_default は既定・`=0` とも一致。
   P58 1T の 2 回で解けた 45 問のうち 44 問が同じ (違う 30n20b8 は直す前の版でも揺れる)。詳しくは analysis/smallcoef_20261211/README.md の 9 節。
+
+## 2026-12-12: 根の下界の行を LCG に渡す形 `ENOMOTO_MIP_RCROW=re` を既定にする (未設定で `re`、`0`・`off` で前の形。利用者の判断・HEAD5 の依頼)
+
+- 根の LP の下界の行と、根の終わりの後の取り替えの 1 本だけを LCG に渡す形 (JhRi の analysis/lcglprow_20261211 の rcre)。
+  計測で中立: lcgproof 1T 0.991・4T 0.990、P58 1T 1.003・4T 1.010。
+- 変えたこと: src/mip/rcrow.rs の `val` を `env_def!("ENOMOTO_MIP_RCROW", "re")` にした (コメントも合わせた)。
+- check_default: mik-250-20-75-4 のノード数 20585 → 19437 (目的値は同じ。2 回解いて同じ) で基準を取り直した。`ENOMOTO_MIP_RCROW=0` で前の基準と全部一致。
+- fuzz の一式 1T・4T: smallcoef 以外 bad 0 (smallcoef BAD 1T 129・4T 133、前と同じ程度)。P58 1T の 2 回で時間切れでない 46 問はすべて一致。
+  詳しくは analysis/lcglprow_20261211/README.md の 6 節。

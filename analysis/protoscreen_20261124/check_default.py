@@ -111,6 +111,9 @@ mik-250-20-75-4 (6931 → 3801、merge した LCGBANK=pieqo6R の既定化の後
 2026-12-12: `ENOMOTO_MIP_ROOTRESTART2=me` の既定化 (HEAD5 の依頼・利用者の判断) で exp-1-500-5-5 (0 → 1)・qnet1 (1 → 24)・
 mik-250-20-75-4 (4171 → 17211、merge した LCGTKX の既定化の後では 3863 → 20585) のノード数が変わった (目的値は同じ。2 回解いて同じ) ので、`ref_default.json` を書き直した。
 `ENOMOTO_MIP_ROOTRESTART2=0` を引数で渡すと前の基準 (LCGTKX の後) と全部一致する (analysis/prelcgeff_20261209)。
+2026-12-12: `ENOMOTO_MIP_RCROW=re` の既定化 (HEAD5 の依頼・利用者の判断) で mik-250-20-75-4 のノード数が 20585 → 19437 に変わった
+(目的値は同じ。2 回解いて同じ) ので、`ref_default.json` を書き直した。`ENOMOTO_MIP_RCROW=0` を引数で渡すと前の基準と全部一致する
+(analysis/lcglprow_20261211)。
 """
 import json, os, subprocess, sys
 from pathlib import Path
