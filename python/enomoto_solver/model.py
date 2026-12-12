@@ -57,7 +57,7 @@ class Solution:
         status: ``"optimal"`` / ``"infeasible"`` / ``"unbounded"`` /
             ``"infeasible_or_unbounded"`` / ``"not_solved"`` のいずれか。
             制限時間で打ち切ると ``"time_limit"`` (整数最適化では暫定解があれば値が読める)、整数最適化ではさらに
-            ``"node_limit"``。
+            ``"node_limit"``、メモリの見張りで打ち切ると ``"memory_limit"`` (暫定解があれば値が読める)。
         objective: 解の目的値 (``"optimal"``、または打ち切り時に暫定解があるとき。それ以外は None)。
         node_limit_hit: 整数最適化でノード数上限により打ち切られたか (最適性は未証明)。
         best_bound: 整数最適化で証明済みの最良の限界 (最小化なら下界)。LP では None。
