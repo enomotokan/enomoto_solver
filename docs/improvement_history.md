@@ -13325,6 +13325,15 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
 - 確かめ (analysis/notsolved4t_20261212): turia 4T が `memory_limit`。cargo test 522 件通過。check_default 一致。
   fuzz 1T・4T は smallcoef 以外 bad 0 (smallcoef 1T 133・4T 136 で前と同じ水準)。P58 1T の決定性は 30n20b8 の前からある揺れ以外は同じ。
 
+## 2026-12-12: LCG の葉で決定を打ち消す節を溜めに入れる長さを `max_len` までにする (`ENOMOTO_MIP_LCGLEAFLEN`、既定で入、`=0`・`off` で前の形。HEAD5 の依頼)
+
+- LCG スレッドが葉で証明の行なしに閉じたとき、決定を全部打ち消す節を溜め (`pool`・`spool`) に長さを見ずに入れていた。
+  neos-4413714-turia (0-1 列 19 万本) では 1 本約 10 万 3 千文字の節が葉ごとに溜まり、4T の根の段で RSS が約 70 MB/秒で増えて MEMCAP で止まっていた。
+- 衝突の節・木に渡す節と同じ長さの上限 `max_len` (0.3 × 整数列 + 100) を超える節は溜めに入れない (今の枝の理由には使う)。新しいしきい値はない。
+- 確かめ (analysis/notsolved4t_20261212 の 4 節): cargo test 522 件通過。fuzz 1T・4T は smallcoef 以外 bad 0。check_default は mik-250-20-75-4 だけ道筋が変わる
+  (20585 → 19437 ノード、`=0` なら一致)。P58 1T は入と切で mik 以外同じ道筋、入の 2 回は前からの揺れ (30n20b8・mzzv42z) 以外同じ。
+  turia 4T 600 秒: 119 秒で memory_limit → 338 秒で最適 45.370 (最大 RSS 7.3 GB)。
+
 ## 2026-12-12: LCG の前は数えなかった仕事を手間に数える (`ENOMOTO_MIP_LCGTKX` を既定で入に、`=0`・`off` で前の形。HEAD5 の依頼・利用者の判断)
 
 - 衝突解析・説明・節の足し・rewatch・scan・tight・鎖の歩み (walk) を、ticks の `lcg_count` からどの LCG の探索 (PRELCG・ROOTLCG・LCGBANK・
@@ -13402,3 +13411,15 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
   - P58 1T 種 1 の 2 回: 両方で解けた 44 問のうち 43 問は同じ。eil33-2 だけノード数がずれる (6311 / 6319、目的値は同じ)。
     f が止めていた木の中の再スタートが通るようになり、再スタートでの持ち越し `p` (擬似費用・カットプール・木の下界) の後の木がずれる
     (`=rshg` (p なし) では 2 回とも 6309 で一致)。前からある道筋の時刻への依存が表に出たもので、持ち越しの中のどれかは未特定。
+
+## 2026-12-12: 前処理の LCG の探索役を、持ち越した活動度・phase・再スタートの間隔のまま木で続ける (PRELCG の `A` から `H` を外す。`ENOMOTO_MIP_PRELCG=APQJUKH` で前の形。HEAD5 の依頼・利用者の判断)
+
+- 前は `A` が `H` (持ち越した探索役の活動度・phase・再スタートの間隔を根の問題に合わせて作り直す) を含んでいた。作り直さないと、
+  chromaticindex1024-7 で前処理の LCG が積んだ向きのまま閉じに行ける (analysis/worse_primal_20261211 7.8.2 節)。
+- 広い比べ (analysis/noh_20261212、HeYZ): P58+lcgproof 69 問の時間比 (H なし / H) は 1T 0.986・4T 0.999 で中立。名指しの 4 問 (chromaticindex1024-7・
+  bnatt400・bnatt500・noswot) は 1T 0.820・4T 0.706 (chromaticindex1024-7 1T 0.63・4T 0.54、bnatt500 1T の上限 2 回を解く)。
+  悪くなるのは 30n20b8・qiu の 1T の一部。
+- 診断の口 `ENOMOTO_MIP_PRELCG_NOH` は片付けた (比べの台本 noh_20261212/run.py・worse_primal_20261211/hcmp.py は腕を `ENOMOTO_MIP_PRELCG=APQJUKH` に書き換え)。
+- 確かめ: cargo test 523 通過。check_default は全部一致 (基準は変わらない)。fuzz の一式 1T・4T (11 種) はどれも bad 0。
+  P58 1T 種 1 の 2 回 (analysis/noh_20261212/det.py、res_det.jsonl): 2 回とも解けた 43 問はノード数・目的値・下界が全部一致。
+  食い違った 15 問はどれも 60 秒の時間切れで止まる回 (止まるノードが壁時計で決まる。qiu は 59.6 秒で解けた回と上限の回)。
