@@ -20,7 +20,8 @@ SETS = {
 grp, th = sys.argv[1], sys.argv[2][1:]
 par = int(sys.argv[3]) if len(sys.argv) > 3 else 1
 probs, seeds, TL = SETS[grp]
-COMMIT = subprocess.run(["git", "-C", str(WT), "rev-parse", "--short", "HEAD"], capture_output=True, text=True).stdout.strip()
+# 計測は全部 4615ab3e5 で build した _core を使う (途中の push の merge で HEAD は進むが、計測中は build し直さない)
+COMMIT = "4615ab3e5"
 done = {(r["set"], r["problem"], r["arm"], r["threads"], r["seed"]) for r in map(json.loads, OUT.read_text().splitlines())} if OUT.exists() else set()
 
 
