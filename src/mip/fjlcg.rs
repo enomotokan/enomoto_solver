@@ -1,0 +1,238 @@
+//! 試作 `ENOMOTO_MIP_FJLCG` (既定は切、analysis/fjlcgmix_20261212。HEAD5 経由の利用者の承認): FJ・Local-MIP のスレッド (4T の PRECHAIN の連鎖
+//! [`super::prechain`] の worker) の時間を、FJ・Local-MIP・「解探し向きの LCG」(・塊の大近傍探索 BLOCKLNS) の腕で、成果 ÷ 秒の Thompson 抽出で
+//! 分け合う。
+//!
+//! きっかけ: chromaticindex1024-7 では前処理の LCG が FJ・Local-MIP より先に解を見つけてそのまま閉じた (制約がきつく、実行可能な点を見つける
+//! のが難しい 0-1 の問題では LCG がヒューリスティクスとして強い)。利用者の案は「0-1 の問題では FJ・Local-MIP のスレッドの代わりに LCG を回す」で、
+//! 決め打ちの判定 (0-1 かどうか) をせず成果で配る形にした。
+//!
+//! - 値の文字 `l`: LCG の腕を足し、腕の選びを Thompson 抽出にする ([`Alloc`])。
+//! - LCG の腕 ([`PLcg`]): 専用の LCG のスレッドとは別の探索役 (探す問題 `sp` の定義域から作る)。暫定解がない間は LCGPRIMAL の腕 1 の
+//!   target phase ([`super::lcg::Engine::set_primal`])、phase の初めは目的の良い側の境界 (目的が 0 の列は種で上下を選ぶ)。暫定解ができたら
+//!   phase をそのスレッドの最良の解に置く (暫定解の周り)。1 回は再スタート 1 回 (自然な単位) で、手間の予算は FJ の 1 切れと同じ秒。
+//!   連続列の残る葉は LP で確かめる ([`super::lcgthread::solve_leaf`])。閉じたら (打ち切りより良い解がない・実行不能) 腕を止める。
+//! - 成果: そのスレッドの最良の解の改善の相対の量 ([`super::lcgprimal::rel_imp`]、最初の解は 1) と、LCG が閉じたこと (1)。1 切れで 1 まで。
+//! - 選び: 腕ごとに θ ~ Beta(成果の和 + 1, 回数 − 成果の和 + 1) を引き、θ ÷ (1 回の秒の平均) の最大。まだ回していない腕を先に。
+//! - 割り引き (analysis/lcgprimal_20261211 の 11 節の 1・4): 新しい暫定解 (どのスレッド・主のものも) が来たら、見込みを戻す (統計を事前に戻す)。
+//!   閾値・率は置かない。
+use super::domain::Domain;
+use super::lcg::{Engine, Host, Leaf};
+use super::logic::LogicView;
+use super::problem::MipProblem;
+use std::sync::atomic::AtomicBool;
+use std::time::{Duration, Instant};
+
+/// `ENOMOTO_MIP_FJLCG` が文字 `c` を含むか (既定は空)
+pub(crate) fn has(c: char) -> bool {
+    static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    V.get_or_init(|| env_str!("ENOMOTO_MIP_FJLCG").filter(|v| *v != "0" && *v != "off").unwrap_or("").to_string()).contains(c)
+}
+
+/// 腕の番号
+pub(crate) const A_FJ: usize = 0;
+pub(crate) const A_LM: usize = 1;
+pub(crate) const A_LCG: usize = 2;
+pub(crate) const A_BLK: usize = 3;
+pub(crate) const NARM: usize = 4;
+pub(crate) const ARM_NAMES: [&str; NARM] = ["FJ", "Local-MIP", "LCG", "BLOCKLNS"];
+
+/// 腕の配分 (成果 ÷ 秒の Thompson 抽出)
+#[derive(Default)]
+pub(crate) struct Alloc {
+    st: [super::hybrid::ArmStats; NARM],
+    secs: [f64; NARM],
+    rng: u64,
+    /// 通しの記録: 腕ごとの [回, 良くした回]、秒、成果の和、見込みを戻した回
+    pub n: [[u64; 2]; NARM],
+    pub tsecs: [f64; NARM],
+    pub tgain: [f64; NARM],
+    pub resets: u64,
+}
+
+impl Alloc {
+    pub(crate) fn new(seed: u64) -> Self {
+        Alloc { rng: seed | 1, ..Default::default() }
+    }
+
+    /// 使える腕 (`ok`) から 1 つ選ぶ
+    pub(crate) fn pick(&mut self, ok: &[bool; NARM]) -> usize {
+        for k in 0..NARM {
+            if ok[k] && self.st[k].n == 0.0 {
+                return k;
+            }
+        }
+        let mut best = (A_FJ, f64::NEG_INFINITY);
+        for k in 0..NARM {
+            if !ok[k] {
+                continue;
+            }
+            let th = super::hybrid::beta_draw(&self.st[k], &mut self.rng);
+            let per = (self.secs[k] / self.st[k].n).max(1e-9);
+            let sc = th / per;
+            if sc > best.1 {
+                best = (k, sc);
+            }
+        }
+        best.0
+    }
+
+    /// 腕 `k` の 1 切れの成果 `r` (0〜1) と秒
+    pub(crate) fn note(&mut self, k: usize, r: f64, secs: f64) {
+        let r = r.clamp(0.0, 1.0);
+        self.st[k].n += 1.0;
+        self.st[k].hits += r;
+        self.secs[k] += secs.max(1e-9);
+        self.n[k][0] += 1;
+        self.n[k][1] += u64::from(r > 0.0);
+        self.tsecs[k] += secs;
+        self.tgain[k] += r;
+    }
+
+    /// 新しい暫定解が来た: 見込みを戻す
+    pub(crate) fn reset(&mut self) {
+        self.st = Default::default();
+        self.secs = [0.0; NARM];
+        self.resets += 1;
+    }
+
+    pub(crate) fn line(&self) -> String {
+        let s: Vec<String> = (0..NARM)
+            .filter(|&k| self.n[k][0] > 0)
+            .map(|k| format!("{} {}/{} gain {:.3} in {:.2}s", ARM_NAMES[k], self.n[k][1], self.n[k][0], self.tgain[k], self.tsecs[k]))
+            .collect();
+        format!("{}; resets {}", s.join(", "), self.resets)
+    }
+}
+
+/// 解探し向きの LCG の求解側 (探す問題 `p`。葉の連続列は LP で確かめる)
+struct PHost<'a> {
+    p: &'a MipProblem,
+    /// 見つけた一番良い解の目的値 (`p.objective`、定数項込み)
+    best: f64,
+    sols: Vec<Vec<f64>>,
+    lp: &'a mut Option<crate::simplex::mip_lp::TwoStageLp>,
+    x0: &'a [f64],
+    deadline: Option<Instant>,
+}
+
+impl Host for PHost<'_> {
+    fn limit(&self) -> f64 {
+        if self.best.is_finite() {
+            super::solver::prune_limit_of(Some(self.best), f64::INFINITY, self.p.objective_step(), None, self.p.offset, 0.0, 0.0, f64::INFINITY) - self.p.offset
+        } else {
+            f64::INFINITY
+        }
+    }
+    fn on_solution(&mut self, x: &[f64]) {
+        if self.p.is_feasible(x, 1e-6) {
+            let z = self.p.objective(x);
+            if z < self.best {
+                self.best = z;
+                self.sols.push(x.to_vec());
+            }
+        }
+    }
+    fn leaf(&mut self, d: &Domain) -> Leaf {
+        let limit = self.limit();
+        match super::lcgthread::solve_leaf(self.lp, self.p, &d.lo, &d.up, self.x0, limit, self.deadline, None, false) {
+            super::lcgthread::LeafLp::Feas(x) => Leaf::Feasible(x),
+            super::lcgthread::LeafLp::Inf(r) => Leaf::Infeasible(r.map(|(c, rhs, tol)| (c, rhs + tol))),
+            super::lcgthread::LeafLp::Unk => Leaf::Unknown,
+        }
+    }
+}
+
+/// 解探し向きの LCG の探索役
+pub(crate) struct PLcg {
+    eng: Engine,
+    logic: LogicView,
+    obj: Vec<(usize, f64)>,
+    max_len: usize,
+    lp: Option<crate::simplex::mip_lp::TwoStageLp>,
+    x0: Vec<f64>,
+    /// 置いた phase の目的値 (同じ解で置き直さない)
+    phase_z: f64,
+    /// 閉じた (打ち切りより良い解がない、暫定解がなければ実行不能)
+    pub closed: bool,
+    pub calls: u64,
+    pub sols: u64,
+}
+
+impl PLcg {
+    /// 問題 `p` の境界 `lo`・`up` から作る。伝播で矛盾すれば `None`
+    pub(crate) fn new(p: &MipProblem, lo: &[f64], up: &[f64], seed: u64) -> Option<PLcg> {
+        let mut d = Domain::new(p);
+        for j in 0..p.n {
+            d.lo[j] = d.lo[j].max(lo[j]);
+            d.up[j] = d.up[j].min(up[j]);
+            if d.lo[j] > d.up[j] {
+                return None;
+            }
+        }
+        if !d.propagate(p) {
+            return None;
+        }
+        let logic = LogicView::build(p, &d.lo, &d.up);
+        // phase: 目的の良い側の境界。目的が 0 の列は種で上下を選ぶ (スレッドごとに違う出発点)
+        let mut s = seed | 1;
+        let phase: Vec<f64> = (0..p.n)
+            .map(|j| {
+                let (l, u) = (d.lo[j], d.up[j]);
+                let up_side = if p.cost[j] < 0.0 {
+                    true
+                } else if p.cost[j] > 0.0 {
+                    false
+                } else {
+                    s ^= s << 13;
+                    s ^= s >> 7;
+                    s ^= s << 17;
+                    s & 1 == 1
+                };
+                let v = if up_side { u } else { l };
+                if v.is_finite() {
+                    v
+                } else if l.is_finite() {
+                    l
+                } else if u.is_finite() {
+                    u
+                } else {
+                    0.0
+                }
+            })
+            .collect();
+        let mut eng = Engine::new(p, &d, phase.clone(), true);
+        eng.set_primal(p, true, Some(&phase));
+        let obj: Vec<(usize, f64)> = (0..p.n).filter(|&j| p.cost[j] != 0.0).map(|j| (j, p.cost[j])).collect();
+        Some(PLcg { eng, logic, obj, max_len: super::solver::conflict_max_len_of(p.nint), lp: None, x0: phase, phase_z: f64::INFINITY, closed: false, calls: 0, sols: 0 })
+    }
+
+    /// 1 回 (再スタート 1 回、手間の予算 `secs` × 1e9、壁時計は `t_end` と予算の 10 倍の秒まで) 回す。`best` はスレッドの最良の解
+    /// (目的値は定数項込み)。暫定解のうち一番良いものを返す
+    pub(crate) fn run(&mut self, p: &MipProblem, secs: f64, t_end: Instant, stop: Option<&AtomicBool>, best: Option<(f64, &[f64])>) -> Option<Vec<f64>> {
+        if self.closed {
+            return None;
+        }
+        let bz = best.map_or(f64::INFINITY, |b| b.0);
+        // 暫定解の周り: 最良の解が変わったら phase をそれに置き、target phase の形を外す
+        if let Some((z, x)) = best {
+            if z < self.phase_z && x.len() == p.n {
+                self.eng.set_primal(p, false, None);
+                self.eng.set_phase(p, x);
+                self.x0 = x.to_vec();
+                self.phase_z = z;
+            }
+        }
+        let deadline = Some(t_end.min(Instant::now() + Duration::from_secs_f64((10.0 * secs).clamp(0.0, 1e9))));
+        let mut h = PHost { p, best: bz, sols: Vec::new(), lp: &mut self.lp, x0: &self.x0, deadline };
+        let prm = super::lcg::Params { budget_ticks: secs.clamp(0.0, 1e9) * 1e9, deadline, max_len: self.max_len, obj: &self.obj, phase: Vec::new(), stop, max_restarts: 1 };
+        let out = self.eng.run(p, Some(&mut self.logic), &prm, &mut h);
+        self.calls += 1;
+        // 閉じたのは、確かめられない葉で諦めた枝がない (tainted でない) ときだけ
+        if out.end == super::lcg::End::Closed && !self.eng.is_tainted() && out.unknown_leaves == 0 {
+            self.closed = true;
+        }
+        let r = h.sols.pop();
+        self.sols += u64::from(r.is_some());
+        r
+    }
+}
