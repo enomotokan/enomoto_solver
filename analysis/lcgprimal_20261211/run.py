@@ -28,6 +28,8 @@ for th in ("t1", "t4"):
     CFGS[f"ro_{th}"] = dict(BASE, ENOMOTO_MIP_LCGPRIMAL="ro")
     CFGS[f"ra_{th}"] = dict(BASE, ENOMOTO_MIP_LCGPRIMAL="ra")
     CFGS[f"rao_{th}"] = dict(BASE, ENOMOTO_MIP_LCGPRIMAL="rao")
+    # 12 節: 腕 4 の直し方に「伝播 → Local-MIP」「伝播 → FJ」を足す (印 g)
+    CFGS[f"rg_{th}"] = dict(BASE, ENOMOTO_MIP_LCGPRIMAL="rg")
 NAME, cfgs, seeds, pset = sys.argv[1], sys.argv[2].split(","), [int(x) for x in sys.argv[3].split(",")], sys.argv[4]
 TL = float(sys.argv[5]) if len(sys.argv) > 5 else 600.0
 if pset == "primalset":

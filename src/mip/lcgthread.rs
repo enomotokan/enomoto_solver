@@ -1243,7 +1243,9 @@ pub(crate) fn spawn(
                     let (zx, x) = rx.clone().unwrap();
                     let mut acc = super::lcg::Out::empty(super::lcg::End::Timeout);
                     let mut cores: Vec<Vec<Lit>> = Vec::new();
-                    let (res, g) = ru.step(p, &p.col_lo, &p.col_up, &x, zx, budget, Some(&sh.stop), &mut |assum: &[Lit], bt: f64| {
+                    let (res, g) = ru.step(p, &p.col_lo, &p.col_up, &x, zx, budget, Some(&sh.stop), &mut |assum: &[Lit], bt: f64, only: bool| {
+                        // `only` (印 `g`、[`super::proprepair::propagate`]): 仮定を全部置いて伝播したところで止め、締めた境界を返す
+                        eng.set_assume_only(only);
                         let (u, o) = eng.solve_under(
                             p,
                             logic.as_mut(),
@@ -1252,8 +1254,10 @@ pub(crate) fn spawn(
                             assum,
                         );
                         let u = super::lcgprimal::untaint(u, eng.is_tainted());
+                        eng.set_assume_only(false);
+                        let b = eng.take_under_bounds();
                         acc.absorb(o);
-                        (u, None)
+                        (u, if only { b } else { None })
                     }, &mut cores);
                     ruin_gain += g;
                     let closed = matches!(res, super::lcgprimal::RStep::Closed);
