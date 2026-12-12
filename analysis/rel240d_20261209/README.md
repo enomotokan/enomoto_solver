@@ -198,3 +198,4 @@ K4〜12 の台の報告は HEAD5 に届き、HEAD5 がまとめて J2UA へ転�
 機械の入れ替わり (12-12 02:00 頃、台の再起動): FpGQ (K2) は 2.10GHz から 2.30GHz に、Ek66 (K15) も再起動した。集計では cpu 欄を見て、1 つの (問題, 種) の中で機械が混ざった組には取り直しの行を使い、取り直しがなければ比べから外す (HEAD5 の判断)。
 - K2 で再起動をまたいだのは bnatt500 だけ (v021_t1・highs_t1・scip_t1 が 2.10GHz、残り 6 腕が 2.30GHz)。FpGQ が 9 腕を 2.30GHz で取り直す (res_retake_bnatt2.jsonl、印 bnatt2)。集計では bnatt500 にこの行を使う。
 - J2UA (K12) も再起動したが、cpu 欄は前と同じ (Xeon 2.10GHz / 16 GB・4 コア)。失ったのは neos-4647030-tutaki の highs_t4 の 1 回で、続きから回した。
+- K15 (Ek66) は再起動で 2.30GHz から 2.10GHz に変わった。またいだ gfd-schedulen180f7d50m30k18 の 9 腕を取り直す (res_retake_gfd15.jsonl、印 gfd15)。集計ではこの問題にこの行を使う。roi5alpha10n8 の 9 腕は 2.30GHz でそろっているのでそのまま。
