@@ -141,3 +141,17 @@ src/mip/clrsym.rs。前処理の一番前 (PRELCG・前処理・副の流れよ�
     - 固定で問題が小さくなった分 (色 3 の列が全部 0 になる) を予算に返すか、P を飛ばす条件を見るのが筋。
     - ただし、どちらも CLRSYM の外の前処理の規則の話になる。
   - 既定にするかの判断: 働く問題が 2 問だけで、正しさの fuzz は全部通っている。広い比べ (P・240 問) は、働かない問題では道筋が同じなので、検出の時間 (最大 0.08 秒) だけが差になる。
+
+## 4. 既定にする (2026-12-12、利用者の判断・HEAD5 の依頼)
+
+- `ENOMOTO_MIP_CLRSYM` は未設定で入る。`0`・`off` で前の形 (切) に戻る (src/mip/clrsym.rs の `on`)。版は e985614a4。
+- cargo test: 528 件が通った (push_checked)。
+- check_default: 全部一致で、基準は変わらない (確かめの 6 問に色の組のある問題はなく、空振りする)。
+  環境変数なしで chromaticindex512-7 が 1.8 秒 (CLRSYM が働く)。
+- fuzz 一式 1T・4T ([fuzz_all.sh](fuzz_all.sh) の `TAGS=d`、env なしの既定。[fuzz_d_t1.out](fuzz_d_t1.out)・[fuzz_d_t4.out](fuzz_d_t4.out)・[fuzz_symrestart_d.out](fuzz_symrestart_d.out)):
+  - fuzzthreads の一式 16 本・domcol 2000 問・fuzz_color 400 問・symrestart 300 問 (+ symmetric2 300 問) は、どれも bad 0・食い違い 0。
+  - fuzz_tiny の `refbad 1` は、前の既定の一式 (analysis/trgain_20261212) にも同じく出ている。比べ先の側の印で、今回の変更とは関係ない。
+- P58 1T 種 1 の 2 回 ([det.py](det.py)、[res_det.jsonl](res_det.jsonl)):
+  - 一致 43 問。食い違い 15 問は、どれも 60 秒の時間切れで止まる回 (止まるノードが壁時計で決まる)。
+  - 時間切れでない回は全部一致した。P58 に色の組のある問題はないので、道筋は前の既定と同じ。
+- 1024-7 の残り (CLRSYM の後の PRELCG P のプロービング 7.2 秒) は、FcsJ の P2 (LCG のプロービングの簡素な形) の確かめに任せた (HEAD5)。
