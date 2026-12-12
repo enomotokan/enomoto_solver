@@ -1,7 +1,8 @@
-//! 試作 `ENOMOTO_MIP_PROPROW=<文字>` (既定は切、HEAD5 の 2026-12-12 の依頼、利用者の案「変数の範囲だけでなく式の範囲を見る推論」、
+//! `ENOMOTO_MIP_PROPROW=<文字>` (2026-12-12 から既定 `s`、`=0`・`off` で切。利用者の方針 (中立なら入れる)、analysis/proprow_20261212。HEAD5 の 2026-12-12 の依頼、利用者の案「変数の範囲だけでなく式の範囲を見る推論」、
 //! analysis/worse_dual_20261211 の 11・12 節): 疎化 ([`super::sparsify_rows_highs`]) と同じ候補探しで、等式の倍を足すと列が消える
 //! (行が短くなる) 行を見つけ、組み合わせた行を **伝播専用の行** として足す。LP には入れず、元の行もそのまま残す。
 //! 行を書き換えないので、LP の非零は増えず、使うかどうかの条件 (疎化の f ≥ 0.6) も要らない。
+//! 前処理の最後の疎化 (`ENOMOTO_MIP_SPARSIFY_LATE`) は `s` を既定にしたときに片付けた (`s` の後ではどの問題でも 0 行だった)。`=0` では疎化はかからない。
 //! - `p`: 前処理のプロービング (LCG のプロービングの手 [`super::prelcg::lcg_probe`]、根の伝播と probe_sweep の定義域) に足す。
 //! - `s` (HEAD5 の 2026-12-12 の追加の依頼、疎化を 2 つに分ける): プロービングの前に ([`super::probe`] の PRELCG P の道筋の入口で) 疎化の候補を探し、
 //!   (a) 行の非零が減る組み合わせ (HiGHS の規則: 消える非零 > フィルイン。行ごとの非零の増減そのもので決め、f ≥ 0.6 の閾値は使わない) は
@@ -27,9 +28,9 @@ thread_local! {
 pub(crate) fn has(c: char) -> bool {
     static V: OnceLock<Option<String>> = OnceLock::new();
     V.get_or_init(|| match env_str!("ENOMOTO_MIP_PROPROW") {
-        Some(v) if v.is_empty() || v == "0" || v == "off" => None,
-        Some(v) => Some(v.to_string()),
-        None => None,
+        Some(v) if v == "0" || v == "off" => None,
+        Some(v) if !v.is_empty() => Some(v.to_string()),
+        _ => Some("s".to_string()),
     })
     .as_ref()
     .is_some_and(|v| v.contains(c))

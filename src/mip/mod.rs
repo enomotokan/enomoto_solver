@@ -2925,10 +2925,6 @@ thread_local! {
     /// 試作 `ENOMOTO_MIP_VBCLQ` の `e`: この求解の前処理で、最初の LP (LP による固定) の前の VB01 と pseudoobj を回したか。
     /// 回していなければ (再スタートの後・LP による固定のない道)、Solver が根の LP (その求解の最初の LP) の前に回す
     pub(crate) static VBCLQ_E_RAN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-    /// `ENOMOTO_MIP_VBCLQ` の `e`: この求解の前処理で、VB01 の解が目的の最小値に届いて最適と証明できた ([`presolve_vbclq_e`])。
-    /// 立っていれば前処理の最後の疎化 (`ENOMOTO_MIP_SPARSIFY_LATE`) をかけない (かけ直した問題で解が外れ、最適の解として使われなくなる:
-    /// decomp2 の 1 スレッドで木に入って 28.7 秒になっていた)
-    pub(crate) static VBCLQ_E_OPT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// 再スタート前のカット (`係数 x <= 右辺`)。再スタートが [`solve_problem`] に渡す問題の空間で置き、前処理後の空間に
     /// 移して置き直し、求解の開始時にカットプールに入れる (static TLS の領域が足りないので 1 つで済ませる)。
     pub(crate) static RESTART_CUTS: std::cell::RefCell<Option<Vec<(Vec<(usize, f64)>, f64)>>> = const { std::cell::RefCell::new(None) };
@@ -3575,7 +3571,6 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
     if !params.submip {
         // 試作 `ENOMOTO_MIP_VBCLQ` の `e`: この求解の前処理で回したかの印を消す (前の求解の残りを持ち越さない)
         VBCLQ_E_RAN.with(|f| f.set(false));
-        VBCLQ_E_OPT.with(|f| f.set(false));
     }
     let t_pre = std::time::Instant::now();
     // 試作 `ENOMOTO_MIP_FACTOR` ([`factor_step`]): 前処理の始めの手間 (前処理のほかの段の効率を測る)
@@ -3848,129 +3843,8 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
     PRESOLVE_SEED.with(|f| f.set(prev_seed));
     FEAS_FJ_EARLY.with(|c| c.set(None));
     RESTART_PRESOLVE.with(|f| f.set(prev_rp));
-    // `ENOMOTO_MIP_SPARSIFY_LATE` (既定 `s`、`=0` で切る。docs/improvement_history.md の 2026-11-18 の節): HiGHS と同じく前処理 (プロービング・
-    // 同値の代入の後) の最後に 1 回だけ疎化し ([`sparsify_rows_highs`]、`=old` なら [`sparsify_rows`])、書き換えたら前処理をもう一度かける
-    // (その中では疎化しない)。`s` を含むときは下の条件 (縮んだ行の割合 f ≥ 0.6) を満たすときだけ疎化した問題を使う。`=1` は条件なし (試作の比べ用)
-    let spl_mode = env_def!("ENOMOTO_MIP_SPARSIFY_LATE", "s");
-    let presolved = match presolved {
-        Some(Presolved::Reduced { prob, postsolve, scaling }) if spl_mode.is_some() && !params.submip && params.restarts == 0 && !VBCLQ_E_OPT.with(|f| f.get()) && !late_skip(&params) => {
-            let MipProblem { col_lo, col_up, cost, offset, sense_sign, is_int, mut rows, mut row_lo, mut row_up, .. } = prob.clone();
-            let k = if spl_mode == Some("old") {
-                sparsify_rows(&mut rows, &mut row_lo, &mut row_up, &is_int, prob.n)
-            } else {
-                sparsify_rows_highs(&mut rows, &mut row_lo, &mut row_up, &is_int, &col_lo, &col_up, prob.n, None, None)
-            };
-            // `ENOMOTO_MIP_DLSTRICT` の `s`: 疎化の途中で期限を過ぎた (中で打ち切った) なら、かけ直しもできないので疎化する前の問題を使う
-            let k = if late_skip(&params) {
-                if params.verbose {
-                    eprintln!("MIP: presolve: late sparsify stopped at the time limit; the problem before it is used");
-                }
-                0
-            } else {
-                k
-            };
-            // gate2 候補 6 (analysis/gate2_20261117/sparsify/README.md): 書き換えた行のうち 0-1 列だけの行・1 列以下に縮んだ (行が消えて境界になる) 行、
-            // 非零の増減を数える。`s` (既定) なら、縮んだ割合 f = 縮んだ行 / 書き換えた行 が `ENOMOTO_T_MIP_SPL_C` (0.6) 以上のときだけ
-            // 疎化した問題を使う (kasai は 462 行が全部縮む。air03・nw04 は集合分割の 0-1 の行を書き換えるだけで 1 行も縮まず、遅くなる・メモリが増える。
-            // 0.6 は f = 0.585 の physiciansched6-2 (種 1〜8 で 1.29 倍) を外す値で、MIPLIB benchmark 240 問で f が 0.585 と 0.917 の間の問題はない)。
-            // 文字 `b` も付けると、書き換えた行のうち 0-1 列だけの行の割合 b が `ENOMOTO_T_MIP_SPL_BMAX` (0.5) 以下のときに限る
-            // (nursesched-sprint02・decomp2・physiciansched6-2 は書き換えた行の多くが 0-1 列だけの行で、種 1〜8 で遅れた)
-            let bin = |j: usize| is_int[j] && col_lo[j] == 0.0 && col_up[j] == 1.0;
-            let (mut ch, mut chb, mut el) = (0usize, 0usize, 0usize);
-            for (i, r) in rows.iter().enumerate() {
-                if *r != prob.rows[i] {
-                    ch += 1;
-                    chb += prob.rows[i].iter().all(|e| bin(e.0)) as usize;
-                    el += (r.iter().filter(|e| e.1 != 0.0).count() <= 1) as usize;
-                }
-            }
-            let mode = spl_mode.unwrap_or("");
-            let (f, b) = if ch > 0 { (el as f64 / ch as f64, chb as f64 / ch as f64) } else { (0.0, 0.0) };
-            let use_it = !mode.contains('s')
-                || (ch > 0 && f >= tunable!("ENOMOTO_T_MIP_SPL_C", 0.6, f64) && (!mode.contains('b') || b <= tunable!("ENOMOTO_T_MIP_SPL_BMAX", 0.5, f64)));
-            if params.verbose {
-                eprintln!("MIP: presolve: sparsified {k} rows (late)");
-                let nz0: usize = prob.rows.iter().map(|r| r.len()).sum();
-                let nz1: usize = rows.iter().map(|r| r.iter().filter(|e| e.1 != 0.0).count()).sum();
-                let nbin = (0..prob.n).filter(|&j| bin(j)).count();
-                eprintln!(
-                    "MIP: sparsify-late stats m {} n {} bincols {nbin} changed {ch} binonly {chb} shrunk<=1 {el} nnz {nz0} -> {nz1} gate {:.3} (f {f:.3} b {b:.3})",
-                    prob.m,
-                    prob.n,
-                    use_it as u8 as f64
-                );
-            }
-            // `ENOMOTO_MIP_PREMARG` の `g` ([`premarg`]): かけ直しの見込みの効率 (疎化で減った非零 ÷ ここまでの前処理の手間) が限界の効率を下回れば、
-            // かけ直さずに疎化する前の問題を使う
-            let pm_skip = use_it && k > 0 && premarg('g') && {
-                let gain = prob.nnz.saturating_sub(rows.iter().map(|r| r.iter().filter(|e| e.1 != 0.0).count()).sum::<usize>()) as f64;
-                // `v` (analysis/regress_20261205/kasai.md 6 節): 疎化で非零 1 本以下に縮んだ行は、かけ直しで行ごと消える (境界になる)。その行の非零も得に足す
-                let gain = if premarg('v') {
-                    gain + rows.iter().enumerate().filter(|(i, r)| **r != prob.rows[*i]).map(|(_, r)| r.iter().filter(|e| e.1 != 0.0).count()).filter(|&c| c <= 1).sum::<usize>() as f64
-                } else {
-                    gain
-                };
-                // `c` (同じ節): 手間の見込みを、かけ直しで実際に回る段の記録の手間だけにする ([`represolve_cost`])。前の形はここまでの前処理の手間全部
-                let cost = if premarg('c') { represolve_cost(&prob, pre_submip) } else { premarg_cost(pm_pre0) };
-                let lim = premarg::marginal_except("sparsify");
-                let skip = cost > 0.0 && lim.is_some_and(|m| gain / cost < m);
-                if params.verbose {
-                    eprintln!("MIP: presolve: PREMARG g: sparsify re-presolve: expected {:.3e} nnz / {cost:.3e} ticks vs marginal {lim:?} -> {}", gain, if skip { "skip" } else { "run" });
-                }
-                skip
-            };
-            // `ENOMOTO_MIP_PREMARG` の `s` (2026-12-05 から既定、analysis/regress_20261205/kasai.md): `g` でかけ直しを飛ばすときも、疎化で 1 列以下に縮んだ行は
-            // 境界に換えて消した疎化の後の問題を使う (かけ直しのうち、行の数だけで決まる安い部分。kasai は 462 行がこれで消え、根の LP が 1652 → 1190 行)
-            let unit = if pm_skip && premarg('s') && el > 0 && scaling.d.iter().all(|&d| d == 1.0) { sparsify_unit_rows(&col_lo, &col_up, &is_int, &rows, &row_lo, &row_up) } else { None };
-            if k == 0 || !use_it || pm_skip {
-                match unit {
-                    Some((lo2, up2, keep)) => {
-                        let nk = keep.iter().filter(|&&b| !b).count();
-                        let (rows2, rlo2, rup2): (Vec<_>, Vec<_>, Vec<_>) = (0..rows.len()).filter(|&i| keep[i]).map(|i| (rows[i].clone(), row_lo[i], row_up[i])).fold((Vec::new(), Vec::new(), Vec::new()), |mut a, (r, l, u)| {
-                            a.0.push(r);
-                            a.1.push(l);
-                            a.2.push(u);
-                            a
-                        });
-                        if params.verbose {
-                            eprintln!("MIP: presolve: PREMARG s: dropped {nk} rows shrunk to at most one column by the sparsify (as column bounds) without the re-presolve");
-                        }
-                        // 列は同じなので、前処理が持ち越した衝突の組・含意による境界 (プロービングの結果) もそのまま渡す (実行可能な集合は同じ)
-                        let mut q2 = MipProblem::from_rows(lo2, up2, cost, offset, sense_sign, is_int, rows2, rlo2, rup2);
-                        q2.conflict_edges = prob.conflict_edges.clone();
-                        q2.implied_bounds = prob.implied_bounds.clone();
-                        Some(Presolved::Reduced { prob: q2, postsolve, scaling })
-                    }
-                    None => Some(Presolved::Reduced { prob, postsolve, scaling }),
-                }
-            } else {
-                let q = MipProblem::from_rows(col_lo, col_up, cost, offset, sense_sign, is_int, rows, row_lo, row_up);
-                SPARSIFY_REPRESOLVING.with(|f| f.set(true));
-                let pm_r0 = premarg::now();
-                let r = presolve_mip(&q, params.verbose, pre_submip, None);
-                SPARSIFY_REPRESOLVING.with(|f| f.set(false));
-                if params.verbose {
-                    let nz = match &r {
-                        Some(Presolved::Reduced { prob: p2, .. }) => p2.nnz as f64,
-                        _ => f64::NAN,
-                    };
-                    eprintln!("MIP: presolve: PREMARG g: sparsify re-presolve took {:.3e} ticks, nonzeros {} -> {nz} (estimate {:.3e} ticks by `c`)", premarg_cost(pm_r0), q.nnz, represolve_cost(&prob, pre_submip));
-                }
-                match r {
-                    Some(Presolved::Infeasible) => Some(Presolved::Infeasible),
-                    Some(Presolved::Reduced { prob: prob2, postsolve: post2, scaling: sc2 }) if sc2.d.iter().chain(&scaling.d).all(|&d| d == 1.0) => {
-                        let mut postsolve = postsolve;
-                        postsolve.extend(post2);
-                        Some(Presolved::Reduced { prob: prob2, postsolve, scaling })
-                    }
-                    // かけ直しが何も減らさない (または尺度が掛かった): 疎化した問題をそのまま使う
-                    _ if scaling.d.iter().all(|&d| d == 1.0) => Some(Presolved::Reduced { prob: q, postsolve, scaling }),
-                    _ => Some(Presolved::Reduced { prob, postsolve, scaling }),
-                }
-            }
-        }
-        other => other,
-    };
+    // 前処理の最後の疎化 (`ENOMOTO_MIP_SPARSIFY_LATE`、2026-11-18〜12-12) は片付けた。疎化はプロービングの前に [`proprow`] の `s` (既定) が行う
+    // (後ろの疎化は `s` の後ではどの問題でも書き換える行が 0 本だった。analysis/worse_dual_20261211 の 12 節、analysis/proprow_20261212)
     // `ENOMOTO_MIP_DUALEQ` ([`dualeq`]、2026-11-28 から既定 `1`。`=0`・`off` で使わない。analysis/presolve2_20261111.md・
     // analysis/dualeq2_20261127): 前処理の最後に、双対の議論で不等式行を
     // 等式にし ([`dual_row_equalities`])、等式にした行があれば前処理をもう一度かける (2 項等式の消去が `y_b = 1 - y_a` などを代入する)。
@@ -10421,7 +10295,6 @@ fn presolve_vbclq_e(prob: &mut MipProblem, verbose: bool, secs: f64) -> usize {
         }
         vbclq::count_file(&vbclq::PseudoObjOut { infeas: true, ..o }, "eopt");
         FEAS_FJ_SOL.with(|s| *s.borrow_mut() = Some(x.clone()));
-        VBCLQ_E_OPT.with(|f| f.set(true));
         return usize::MAX;
     }
     if let Some(x) = vb_x {
@@ -12347,9 +12220,8 @@ pub(crate) fn probrep_on() -> bool {
 /// 回さない。[`probrep_on`] (列の状態が全く同じときだけ省く) を、列の範囲が狭まった場合へ広げたもの。値の文字:
 /// - `r`: プロービング ([`probe`]、中の同値の組の探索・列挙のループを含む)。前の回の含意・含意による境界はそのまま使う (狭めた問題でも成り立つ)。
 /// - `d`: 支配される 0-1 列の固定 ([`dominated_binary_fixings`])。前の回に固定が 0 (または少なくて捨てた) なら回さない。
-/// - `c`・`v`・`s` (2026-12-05 から既定、analysis/regress_20261205/kasai.md 6 節): `g` の疎化の後のかけ直しの判定の直し。`c` は手間の見込みを、かけ直しで回る段の
-///   記録の手間だけにする ([`represolve_cost`])。`v` は得の見込みに、疎化で非零 1 本以下に縮んだ行 (かけ直しで行ごと消える) の非零を足す。
-///   `s` はかけ直しを飛ばしても、縮んだ行を境界に換えて消す ([`sparsify_unit_rows`])。
+/// - `c`・`v`・`s` (2026-12-05 から既定、analysis/regress_20261205/kasai.md 6 節): `g` の前処理の最後の疎化の後のかけ直しの判定の直しだった。
+///   最後の疎化は 2026-12-12 に片付けたので働かない (1 列以下に縮んだ行を境界に換えるのは [`proprow`] の `s` が [`sparsify_unit_rows`] で行う)。
 /// - `f`: 確かめ用。`r` で、成果のあった回の含意も控えて使い回す (省く道を fuzz で通す。[`probrep_on`] の `f` と同じ)。
 /// - `g`: 一般の形 (analysis/longpre_20261202 3 節)。繰り返す段の次の回の見込みの効率 (見込みの得 ÷ 見込みの手間) が、その段を除いた
 ///   前処理の限界の効率 ([`premarg::marginal_except`]: 手間を払って成果を出した段の効率の最小) を下回れば回さない。得の単位は外した非零。
@@ -12363,20 +12235,7 @@ pub(crate) fn probrep_on() -> bool {
 /// 根拠は限界の効率: 成果 0 の段の効率は 0 で、前処理のどの段の効率よりも低い。行の書き直し・列の範囲の狭まりで新しく見つかる分は
 /// あり得るが、かけ直しのきっかけ (疎化で 1〜120 行、固定 0〜13 列) は小さく、段の手間 (supportcase6 でプロービング 7 秒・支配 2 秒) に見合わない。
 /// 新しい閾値は置かない (判定は「成果 0」と「狭めたか」の真偽だけ)。再スタートの前処理には使わない (カットの行で含意が増える。probrep の 2 節)
-/// `ENOMOTO_MIP_PREMARG` の `c`: 疎化の後のかけ直しの手間の見込み。この求解の前処理の記録 ([`premarg::records`]) のうち、かけ直しで回る段の手間の和:
-/// 縮約の回り (`reduce_round`)・早いプロービング (`quick_probe`) と、`r` で飛ばない場合のプロービング (`probe`。中の列挙のループ `probe_round` は
-/// `probe` に含まれるので数えない)。LP プロービング (`lpprobe`) はかけ直しでは回らない (秒を渡さない) ので数えない。入れ子のかけ直し (`represolve`) は
-/// 中の段がそれぞれ記録されているので数えない。かけ直しでプロービングが飛ぶかは、[`probe`] の `r` の判定 (前の回が成果 0 で、列の状態がその範囲を狭めたもの) と同じ
-fn represolve_cost(prob: &MipProblem, submip: bool) -> f64 {
-    let probe_skipped = premarg('r')
-        && !RESTART_PRESOLVE.with(|f| f.get())
-        && !submip
-        && !PRESOLVE_IN_SUBMIP.with(|f| f.get())
-        && PROBREP_LAST.with(|c| c.borrow().as_ref().is_some_and(|sn| premarg_restricts(sn.n, None, &sn.is_int, &sn.col_lo, &sn.col_up, prob)));
-    premarg::records().iter().filter(|e| matches!(e.0, "reduce_round" | "quick_probe") || (e.0 == "probe" && !probe_skipped)).map(|e| e.1.max(0.0)).sum()
-}
-
-/// `ENOMOTO_MIP_PREMARG` の `s`: 疎化の後の行のうち、非零が 1 本以下の行を列の境界に換える。返り値は (下限, 上限, 残す行の印)。
+/// 疎化 ([`proprow`] の `s` の (a)) の後の行のうち、非零が 1 本以下の行を列の境界に換える (前は前処理の最後の疎化の `PREMARG` の `s`)。返り値は (下限, 上限, 残す行の印)。
 /// 非零 0 の行が破れる・境界が交差する (許容誤差 [`domain::FEASTOL`] を越えて) なら `None` (前の形 = 疎化する前の問題を使う)。
 /// 整数列の境界は許容誤差の内で切り上げ・切り捨てる ([`domain::Domain::tighten_lower`] と同じ丸め)
 fn sparsify_unit_rows(col_lo: &[f64], col_up: &[f64], is_int: &[bool], rows: &[Vec<(usize, f64)>], row_lo: &[f64], row_up: &[f64]) -> Option<(Vec<f64>, Vec<f64>, Vec<bool>)> {

@@ -116,6 +116,11 @@ mik-250-20-75-4 (4171 → 17211、merge した LCGTKX の既定化の後では 3
 (analysis/lcglprow_20261211)。
 PRELCG の `H` を外す既定化 (analysis/noh_20261212) と合わせた版では markshare_4_0 も 365903 → 342452 に変わった (目的値 1 で同じ。
 2 回解いて同じ) ので、もう一度書き直した。合わせた版でも `ENOMOTO_MIP_RCROW=0` なら mik 20585・markshare 365903 で前の基準と一致する。
+2026-12-12: `ENOMOTO_MIP_PROPROW=s` の既定化と前処理の最後の疎化 (`ENOMOTO_MIP_SPARSIFY_LATE`) の片付け (HEAD5 の依頼・利用者の方針) で
+qnet1 のノード数が 24 → 16 に変わった (目的値は同じ。2 回解いて同じ) ので、`ref_default.json` を書き直した。qnet1 では s も最後の疎化も
+書き換える行が 0 本で、`PROPROW=0` でも 16。変わったのは最後の疎化を消したため: 疎化は等式ごとに `presolve_stop` を呼び、その中の
+`cancel::poll_yield` が 1 スレッドの副の流れ (`HYBRID` の `e`) に時分けを渡していた。呼びが減って副の流れの進みが変わり、根の最初の部分 MIP
+(クリークの辺 763 → 777) から道が分かれる。最後の疎化は消したので、前の基準に env で戻す口はない (analysis/proprow_20261212)。
 """
 import json, os, subprocess, sys
 from pathlib import Path
