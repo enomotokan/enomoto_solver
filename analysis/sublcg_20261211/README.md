@@ -254,3 +254,10 @@
 - 探索役は前段と同じ 1 つ (`Solver::sublcg`) を持ち回る。EwwjY の配分の段 3 ができたら、配分の側に移す (取り決め済み)。
 - 記録: `SUBLCG summary` の行に `pick-*` (選んだ回数) と `win-*` (暫定解が良くなった回数) を腕ごとに出す。
 - 試し (1T、30〜60 秒): mas74・neos-1456979 では軽い腕は解を出さず、Thompson が heavy に寄った。P58 の 7 問では、軽い腕の勝ちは timtab1 (FJ 1・LM 1)、neos-911970 (FJ 1)。
+
+### 軽い腕つきの確かめ (文字 `rnal`)
+
+- `SUBLCG=rnal bash analysis/sublcg_20261211/fuzz.sh` の一式 (1T・4T、fuzz_sublcg を含む): どの組も bad 0 (出力は `fuzz_rnal.out`)。
+  - REFBAD 134 (HiGHS が Infeasible、こちらは optimal) は前から出ている既知のもので、既定の組でも出ています。
+- cargo test: 529 通過、0 失敗。
+- check_default: 全部一致 (既定は切のまま)。
