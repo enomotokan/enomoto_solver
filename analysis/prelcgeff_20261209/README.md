@@ -119,3 +119,14 @@ res_lcg_4t_full.jsonl: lcgproof 19 問 × 種 2、4T、300 秒、同じ 4 腕を
 
 まとめ: 4T では Ro が P58・lcgproof とも幅の狭い中立〜わずかに良い。全部入り APQJUKRome は 4T で中立 (0.992 / 1.005)、1T で良い (P58 0.974・lcgproof 0.675)。
 4T で PRELCG の上積みはまだ見えない (負けの上位 ns1208400 1.57・chromaticindex512-7 1.31 は P の前処理の形の変化と同じ形と見ている)。
+
+## RR2 (ROOTRESTART2=me) の既定化 (2026-12-12、FcsJ、HEAD5 の依頼・利用者の判断)
+
+- 比べ (D 対 RR2=me、60 秒、種 1・2):
+  - res_rr2_p58_1t.jsonl (P58 1T): sgm10 18.58 → 18.39、解けた数 85 → 87。勝ち h80x6320d・swath1・nu25-pr12・qnet1、負け physiciansched6-2・p200x1188c・drayage-25-23。
+  - res_rr2_p58_4t.jsonl (P58+lcgproof 4T): sgm10 15.00 → 14.29 (−4.8%)、どちらも全部解けた。
+  - res_rr2_lcgp_1t.jsonl (lcgproof のうち P58 にない 11 問、1T): 解けた数 12 → 10、sgm10 31.06 → 31.70。落ちたのは際の bnatt500 種 1 (42.6 秒 → 時間切れ、
+    種 2 は 42.7 / 43.2 で同じ) と neos-2978193-inde 種 1 (59.1 秒 → 時間切れ)。
+- 決定性: res_detrr2fix_a/b.jsonl (LCG の安全網の直し ab958c520 の後、RR2=me の 69 問 1T を 2 回): 両方で解けた 47 問はすべて一致。
+- 既定化の後の確かめ: fuzz_rr2def_t1/t4/tsym.out (bad 0、fuzz_tiny の refbad 1 は参照側の誤り)、check_default の基準の取り直し
+  (exp-1-500-5-5 0 → 1・qnet1 1 → 24・mik-250-20-75-4 4171 → 17211、`=0` で前の基準と一致)、cargo test 521 通過。
