@@ -2166,12 +2166,21 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 試作 `ENOMOTO_MIP_SUBLCG` ([`super::sublcg`]): 外側の求解の RINS・RENS・ALNS のサブ MIP の前段に LCG を置く
         // (元の目的のサブ MIP で、列の並びが元の問題と同じものだけ)
         let mut sub = sub;
-        let front = (super::sublcg::on() && cutoff.is_none() && sub.n == self.p.n && !self.params.submip)
-            .then(|| super::sublcg::kind(self.heur_label))
-            .flatten()
-            .map(|k| (k, self.sublcg_front(&mut sub, k)));
+        let skind = (super::sublcg::on() && cutoff.is_none() && sub.n == self.p.n && !self.params.submip).then(|| super::sublcg::kind(self.heur_label)).flatten();
+        // 文字 `l`: 腕を選ぶ (heavy = 今の形、light-fj・light-lm・chain = 軽い腕)。成果は暫定解の改善 ÷ 手間
+        let arm = skind.map_or(super::sublcg::A_HEAVY, |k| self.sublcg_pick(k));
+        let z0 = self.incumbent.as_ref().map(|(z, _)| *z);
+        let t_arm = crate::ticks::total();
+        if let Some(k) = skind.filter(|_| arm != super::sublcg::A_HEAVY) {
+            let r = self.sublcg_light_arm(sub, node_limit, k, arm);
+            self.sublcg_note(k, arm, z0, crate::ticks::total() - t_arm);
+            self.smb_end();
+            return r;
+        }
+        let front = skind.map(|k| (k, self.sublcg_front(&mut sub, k)));
         let front = match front {
-            Some((_, super::sublcg::Front::Done(r))) => {
+            Some((k, super::sublcg::Front::Done(r))) => {
+                self.sublcg_note(k, arm, z0, crate::ticks::total() - t_arm);
                 self.smb_end();
                 return r;
             }
@@ -2183,6 +2192,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if let Some((k, sat)) = front {
             self.sublcg.sub_ticks += crate::ticks::total() - ts0;
             self.sublcg.sub_n += 1.0;
+            self.sublcg_note(k, arm, z0, crate::ticks::total() - t_arm);
             let found = r.as_ref().is_some_and(|x| x.1);
             if found {
                 super::sublcg::add(k, 11, 1);
@@ -2197,6 +2207,40 @@ impl<'a, L: MipLp> Solver<'a, L> {
             self.subnogood_record(&lo, &up, *st);
         }
         r
+    }
+
+    /// 試作 `ENOMOTO_MIP_SUBLCG` の文字 `l` の軽い腕 (light-fj・light-lm・chain) を 1 回回す ([`super::sublcg`])。
+    /// 呼び手への答えは、解が出たら (時間切れ, 見つけた)、近傍に良い解はないと示したら (実行不能, なし)、どちらでもなければ (時間切れ, なし)
+    fn sublcg_light_arm(&mut self, sub: super::problem::MipProblem, node_limit: u64, k: usize, arm: usize) -> Option<(super::solver::MipStatus, bool)> {
+        use super::solver::MipStatus;
+        let x0 = self.incumbent.as_ref().map(|(_, x)| x.clone());
+        let fill = if arm == super::sublcg::A_LM { super::proprepair::Fill::Lm } else { super::proprepair::Fill::Fj };
+        let work = self.sublcg_light_work();
+        let (sol, no_better) = self.sublcg_light(&sub, fill, work);
+        if self.params.verbose {
+            eprintln!("MIP:   SUBLCG ({}): arm {}, work {:.2e}, {}", self.heur_label, super::sublcg::ARMS[arm], work, if sol.is_some() { "solution" } else if no_better { "no better solution" } else { "nothing" });
+        }
+        if no_better && sol.is_none() {
+            super::sublcg::add(k, 4, 1);
+            return Some((MipStatus::Infeasible, false));
+        }
+        // つなぎ: 軽い腕の解と前の暫定解の一致する整数列を固めた狭い近傍でサブ MIP を 1 回
+        if arm == super::sublcg::A_CHAIN {
+            if let (Some(y), Some(x0)) = (sol.as_ref(), x0.as_ref()) {
+                let p = self.p;
+                let mut s2 = sub;
+                for j in 0..p.n {
+                    if p.is_int[j] && (y[j] - x0[j]).abs() < 0.5 && y[j] >= s2.col_lo[j] - 1e-9 && y[j] <= s2.col_up[j] + 1e-9 {
+                        let v = y[j].round();
+                        s2.col_lo[j] = v;
+                        s2.col_up[j] = v;
+                    }
+                }
+                let r = self.solve_submip_problem_body(s2, node_limit, None);
+                return Some((r.map_or(MipStatus::NotSolved, |x| x.0), true));
+            }
+        }
+        Some((MipStatus::TimeLimit, sol.is_some()))
     }
 
     fn solve_submip_problem_body(&mut self, mut sub: super::problem::MipProblem, node_limit: u64, cutoff: Option<f64>) -> Option<(super::solver::MipStatus, bool)> {
