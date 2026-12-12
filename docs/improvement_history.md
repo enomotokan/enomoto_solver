@@ -13325,6 +13325,19 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
 - 確かめ (analysis/notsolved4t_20261212): turia 4T が `memory_limit`。cargo test 522 件通過。check_default 一致。
   fuzz 1T・4T は smallcoef 以外 bad 0 (smallcoef 1T 133・4T 136 で前と同じ水準)。P58 1T の決定性は 30n20b8 の前からある揺れ以外は同じ。
 
+## 2026-12-12: LCG の葉の仕事を手間に数える (LCGLEAFLEN の既定入の後の app1-2 1T の根の LP の後退の直し。HEAD5 の依頼)
+
+- LCGLEAFLEN で長い節を溜めに入れなくなると、葉の仕事 (葉の点の組み立てと決定の否定の組み立て) が手間に数えられなくなった。
+  そのため、根の LP と並べて回す LCG が予算の中で葉を回り続けた。app1-2 1T の根の LP は 588 反復で 1.5 → 132 秒になった。
+- 葉の仕事 (列の数 + 節の長さ) を、LCG の 1 回の用意と同じ種類 (`setup`) で手間に数える。LCGLEAFLEN が入のときだけで、`=0` は前の形のまま。
+- 確かめ (analysis/notsolved4t_20261212 の 6 節):
+  - app1-2 の根の LP: 1T 0.63 秒、4T 0.70 秒。
+  - P58 1T の根の LP の秒の合計: 既定 12.03 秒、`=0` 12.29 秒。
+  - check_default は mik だけ違う。
+  - turia 4T: 329.9 秒で最適。
+  - fuzz 1T・4T は smallcoef 以外 bad 0。
+  - P58 1T で道筋が変わったもの: timtab1 は 60 秒で time_limit (`=0` は 46 秒で最適)、binkar10_1 は 2575 ノード (`=0` は 2398)。
+
 ## 2026-12-12: LCG の葉で決定を打ち消す節を溜めに入れる長さを `max_len` までにする (`ENOMOTO_MIP_LCGLEAFLEN`、既定で入、`=0`・`off` で前の形。HEAD5 の依頼)
 
 - LCG スレッドが葉で証明の行なしに閉じたとき、決定を全部打ち消す節を溜め (`pool`・`spool`) に長さを見ずに入れていた。
