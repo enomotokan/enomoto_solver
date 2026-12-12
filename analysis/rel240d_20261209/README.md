@@ -207,3 +207,8 @@ K4〜12 の台の報告は HEAD5 に届き、HEAD5 がまとめて J2UA へ転�
 - K14 の終わりの 63 回 (supportcase26 から終わりまでの 7 問) を HeYZ (K6 を終えた台) が `run.py 14 --tail` で回す (res_s14_tail.jsonl)。
 - K1 の終わりの 63 回 (rococoC10-001000 から終わりまでの 7 問) を Hmfg (K10 を終えた台) が `run.py 1 --tail` で回す (res_s1_tail.jsonl、12-12 02:31 HEAD5 が割り当て。JMEY は HEAD5 の別の計測に回った)。
 - 持ち主 (K1 HsTC・K14 GtSC・K15 Ek66) は次の回の前に takeover.json を作業木へ写す (計測の合間に、ファイル 1 つだけ。merge はしない)。写す前に持ち主が渡した範囲を回してしまった行は重なるだけで、集計では後の行を使う。
+
+手伝いの広げ直し:
+- 12-12 05:37: "12" を 63 → 90 (HEAD5 と J2UA で決めた)。J2UA は先頭 45 回で止まり、Gsd6 が残り 27 回を res_s12_tail.jsonl に足す。
+- "15" を 63 → 90 (HEAD5、248c77ae8)。Fd1i が res_s15_tail.jsonl に足す。
+- 12-12 08:52: "1"・"14" を 63 → 81 (J2UA の案、HEAD5 が台を決めた)。Hmfg・HeYZ は別の仕事に移ったので、K1 の 18 回 (glass4・neos-662469) は J2UA、K14 の 18 回は FPUQ が回す。前の手伝いのファイルとぶつからないよう、出力を分ける: `run.py 1 analysis/rel240d_20261209/shards.json analysis/rel240d_20261209/res_s1_tail2.jsonl --tail` (K14 は res_s14_tail2.jsonl)。run.py は済んだ行を出力先・res_sK.jsonl・res_sK_tail.jsonl から読むので重ならない。持ち主 HsTC・GtSC は次の区切りで takeover.json を取り込む (HEAD5 が連絡)。集計では res_s*_tail2.jsonl も読む。
