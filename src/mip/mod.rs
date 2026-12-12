@@ -19,6 +19,7 @@ pub(crate) mod prbord;
 pub(crate) mod lrncut;
 // 試作 `ENOMOTO_MIP_PRELCG` (既定は切、analysis/prelcg_20261206): 前処理の回の区切りで全体の LCG を回し、前処理と教え合う
 pub(crate) mod prelcg;
+pub(crate) mod liftspp;
 // 試作 `ENOMOTO_MIP_SCCEQ` (強連結成分による同値の代入、analysis/scceq_20261207)
 pub(crate) mod scceq;
 pub(crate) mod eqlit;
@@ -75,6 +76,7 @@ mod t1primal;
 mod hybrid;
 mod sideflow;
 pub(crate) mod fjlcg;
+pub(crate) mod gapalloc;
 mod subb;
 mod alns_cp;
 pub(crate) mod blocklns;
@@ -12637,6 +12639,26 @@ fn probe(prob: &mut MipProblem, verbose: bool, submip: bool) -> Option<bool> {
             proprow::split(prob, verbose);
         }
         let (r, eq, fx, tg) = prelcg::probe_replace(prob, verbose);
+        // 試作 `ENOMOTO_MIP_LIFTSPP` ([`liftspp::lift`]、既定は切): プロービングの含意と集合詰めの行で行を持ち上げ、そろった行を平行な行の併合で 1 本にする
+        if liftspp::on() && r != Some(false) {
+            let (lr, _) = liftspp::lift(prob, verbose);
+            if lr > 0 {
+                let m0 = prob.rows.len();
+                let merged = merge_parallel_rows(&mut prob.rows, &mut prob.row_lo, &mut prob.row_up);
+                prob.m = prob.rows.len();
+                let mut cols: Vec<Vec<(usize, f64)>> = vec![Vec::new(); prob.n];
+                for (i, row) in prob.rows.iter().enumerate() {
+                    for &(j, v) in row {
+                        cols[j].push((i, v));
+                    }
+                }
+                prob.cols = cols;
+                prob.nnz = prob.rows.iter().map(|row| row.len()).sum();
+                if verbose {
+                    eprintln!("MIP: LIFTSPP: merged {merged} parallel rows after the lifting (rows {m0} -> {}, nonzeros {})", prob.m, prob.nnz);
+                }
+            }
+        }
         let ne = eq.len();
         PROBE_EQUIV.with(|e| *e.borrow_mut() = eq);
         PROBE_FIXED.with(|f| f.set(fx));

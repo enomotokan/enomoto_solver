@@ -299,6 +299,9 @@ impl<'a, L: super::lp_api::MipLp> super::solver::Solver<'a, L> {
         loop {
             let s0 = crate::ticks::total();
             let (u, out) = self.lcg_engine_run_under(&mut eng, left.max(0.0), secs_cap, u64::MAX, &assum);
+            // 探索役が tainted (確かめられない葉をノードの中だけで正しい節で諦めた) なら、核はその節に頼りうるので使わない
+            // (空の核で「近傍に良い解なし」と閉じない・核で固定を外さない。EwwjY の `lcgprimal::untaint` と同じ守り)
+            let u = super::lcgprimal::untaint(u, super::lcgprimal::taint_guard() && eng.is_tainted());
             left -= crate::ticks::total() - s0;
             learned.extend(out.learned.into_iter());
             match u {

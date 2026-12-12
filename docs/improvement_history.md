@@ -13325,6 +13325,17 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
 - 確かめ (analysis/notsolved4t_20261212): turia 4T が `memory_limit`。cargo test 522 件通過。check_default 一致。
   fuzz 1T・4T は smallcoef 以外 bad 0 (smallcoef 1T 133・4T 136 で前と同じ水準)。P58 1T の決定性は 30n20b8 の前からある揺れ以外は同じ。
 
+## 2026-12-12: カットの溜めの係数を木の写し・木のスレッドと共有する (`ENOMOTO_MIP_POOLSHARE`、既定で入、`=0`・`off` で前の複製。HEAD5 の依頼「道筋を変えない形で」)
+
+- 主の溜め (`cut_pool`) の係数を `Arc<[(usize, f64)]>` で持つ。木の写し (`TreeSnapshot::pool`) と、それを取り込む木のスレッドは、複製せずに同じ確保を指す。
+  - turia 4T では主の溜めが 3 万本・非零 1067 万で、写しと木のスレッド 3 本の約 0.68 GB が減る。
+  - 中身は同じなので道筋は変わらない。2 通りの持ち方を 1 つにする案は、`retighten_cut` の食い違いがなくなって道筋が変わるので取らなかった。
+- 確かめ (analysis/notsolved4t_20261212 の 5.4 節):
+  - check_default は一致。
+  - P58 1T は共有の入と切で同じ道筋。eil33-2 は切でも揺れる別の揺れ。
+  - P58 4T の時間の合計は、入 943 秒、切 957 秒。
+  - 4T 600 秒: s100・splice1k1・proteindesign122trx11p8 は memory_limit で止まらなくなった。square41 は根の段で memory_limit。
+
 ## 2026-12-12: LCG の葉の仕事を手間に数える (LCGLEAFLEN の既定入の後の app1-2 1T の根の LP の後退の直し。HEAD5 の依頼)
 
 - LCGLEAFLEN で長い節を溜めに入れなくなると、葉の仕事 (葉の点の組み立てと決定の否定の組み立て) が手間に数えられなくなった。
@@ -13503,3 +13514,18 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
   (どちらも `ticks::work_clock`) で比べる。4T は今のまま。
 - 確かめ: eil33-2 1T 4 回とも 6305 ノード。P58 1T 2 回で両方解けた 41 問はすべて同じ。P58 1T の時間比 1.001 [0.991, 1.009] (前の形と比べ)。
   check_default 全部一致。fuzz 一式 1T・4T bad 0。cargo test は push_checked で通した。
+
+## 2026-12-12: tainted な LCG の探索役の「閉じた」と核を捨てる (正しさの直し。既定の道を含む。HEAD5 経由の利用者の方針)
+
+- 見つけた経緯: 試作 `ENOMOTO_MIP_GAPALLOC=1` の 1T の fuzz_objint で誤答 1 件 (種 925: 正しい 12.0 に対し 12.029 を最適として閉じた)。
+- 原因: LCG の探索役 (`lcg::Engine`) は、確かめられない葉の枝を諦めたとき・仮定つきの回の葉を外したときに、ノードの中だけで正しい節を
+  溜めに足し、tainted になる (作り直すまで続く)。探索役が「閉じた」(`End::Closed`) を返すときは、その呼び出しの中の確かめられない葉の数しか
+  見ないので、前の呼び出しで足した節に頼って誤って閉じうる。4T の 1 か所 (solver.rs の LCGNODE 系) と前処理の LCG は `is_tainted` で守って
+  いたが、1T の取り分の LCG (`hybrid_lcg_run_tk`)・4T の LCG の専用スレッド・根の LP の合間の LCG・試作 LCGSYM/LCGFJ の入口は守っていなかった。
+  仮定つきの回 (試作 `LCGPRIMAL` の腕 2〜4) が同じ探索役を使うと、その後の普通の探索が閉じた。
+- 直し: 上の 4 か所で、探索役が tainted なら「閉じた」を捨てる (予算切れとして扱う)。core の役 (試作 `ENOMOTO_MIP_CORE`) も tainted なら核を
+  使わない (`lcgprimal::untaint`)。仮定つきの回の核は前から `untaint` で守っている。
+- 前の形に戻す口: `ENOMOTO_MIP_TAINTGUARD=0` (診断用、直す前と後の時間を同じ版で比べる)。
+- 確かめ: check_default は全部一致 (基準の問題の道筋は変わらない)。fuzz の一式 1T・4T (fuzz_objint を 3000 問足す)、試作の形 (GAPALLOC・
+  LCGPRIMAL の pcr・r・b の 1T・4T) でどれも誤答 0、cargo test 528 本。core の役 (試作) は「閉じた」の旗にも同じ守り。
+  P58 1T の決定性と時間は analysis/lcgprimal_20261211 の 15 節。
