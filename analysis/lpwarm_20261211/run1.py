@@ -33,8 +33,15 @@ mps = rb.fetch(p, WT / ".miplib_cache")
 env = {k: v for k, v in os.environ.items() if not k.startswith("ENOMOTO_")}
 thr = os.environ.get("RUN1_THREADS", "4")
 env.update(ENOMOTO_MIP_THREADS=thr, **CFGS[cfg])
-if rep > 0:
+if os.environ.get("RUN1_SEED"):
+    env["ENOMOTO_T_MIP_SEED"] = os.environ["RUN1_SEED"]  # 種を rep と別に与える (7 問の 3 回ずつ: rep = 種 x 10 + 回)
+elif rep > 0:
     env["ENOMOTO_T_MIP_SEED"] = str(rep)  # rep > 0 は種 (rep 0 は種なし = 既定)
+# 機械 (2026-12-12 のコンテナ再起動で 2.30GHz から 2.10GHz に変わったので、以後の行に書く)
+try:
+    CPU = next(l.split(":", 1)[1].strip() for l in open("/proc/cpuinfo") if l.startswith("model name"))
+except Exception:  # noqa: BLE001
+    CPU = "?"
 t0 = time.time()
 (D / "logs").mkdir(exist_ok=True)
 try:
@@ -48,5 +55,5 @@ except Exception as e:  # noqa: BLE001
 (D / "logs" / f"{p}_{cfg}_{rep}.log").write_text(err)
 nl = [l for l in err.splitlines() if l.startswith("MIP: nodelp")]
 with open(out, "a") as f:
-    f.write(json.dumps({"problem": p, "cfg": cfg, "rep": rep, "tl": tl, "wall": round(time.time() - t0, 1), "result": res, "nodelp": nl}) + "\n")
+    f.write(json.dumps({"problem": p, "cfg": cfg, "rep": rep, "tl": tl, "wall": round(time.time() - t0, 1), "result": res, "nodelp": nl, "cpu": CPU}) + "\n")
 print(p, cfg, rep, res.get("status"), round(res.get("time") or 0, 1), res.get("nodes"), res.get("objective"), res.get("bound"), flush=True)

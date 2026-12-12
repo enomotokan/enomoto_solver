@@ -13,7 +13,7 @@ par = int(sys.argv[3]) if len(sys.argv) > 3 and "=" not in sys.argv[3] else 1
 extra = dict(a.split("=", 1) for a in sys.argv[3:] if "=" in a)
 P58 = json.loads((WT / "analysis/lcggain_20261208/p58.json").read_text())
 P19 = [p["problem"] for p in json.loads((WT / "analysis/lcggain_20261208/picked.json").read_text())["picked"]]
-HEAVY = ["bab2", "neos-2075418-temuka", "s250r10", "ex10", "qap10"]  # ex10・qap10 は HEAD5 の確かめ用 (LCG で nolcg の 2.5〜3.5 倍遅い)
+HEAVY = ["bab2", "neos-2075418-temuka", "s250r10", "ex10", "qap10", "n2seq36q"]  # ex10・qap10 は HEAD5 の確かめ用 (LCG で nolcg の 2.5〜3.5 倍遅い)
 PROBS = HEAVY + P58 + [p for p in P19 if p not in P58 and p not in HEAVY]
 OUT = D / f"lcgtk2_{name}.jsonl"
 done = {json.loads(l)["problem"] for l in open(OUT)} if OUT.exists() else set()
