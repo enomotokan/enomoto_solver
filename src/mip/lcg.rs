@@ -433,7 +433,7 @@ pub struct ProbeOut {
 
 /// 探索の入力
 /// 試作 `ENOMOTO_MIP_LCGTKX=1` (既定は切): どの LCG の探索でも、ふだん数えない仕事を手間に数える ([`Engine::run_under`])
-fn lcgtkx() -> bool {
+pub(crate) fn lcgtkx() -> bool {
     static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *V.get_or_init(|| env_str!("ENOMOTO_MIP_LCGTKX").is_some_and(|v| v == "1"))
 }
@@ -1965,12 +1965,17 @@ impl Engine {
     ///   部分ごとの生の数の増え・LCG の数 (いつも数える方) の増え) を標準エラーに出す (重みの当てはめ用)
     fn run_under(&mut self, p: &MipProblem, logic: Option<&mut LogicView>, prm: &Params, host: &mut dyn Host, assum: &[Lit]) -> (Out, Under) {
         let _lx = crate::ticks::lcg_extra_guard(crate::ticks::lcg_extra() || lcgtkx());
-        if !lcgtk_diag2() {
-            return self.run_under_inner(p, logic, prm, host, assum);
-        }
         let (w0, t0, r0, x0) = (std::time::Instant::now(), crate::ticks::total(), crate::ticks::raw_parts(), crate::ticks::lcg_raw_all());
         let r = self.run_under_inner(p, logic, prm, host, assum);
-        let (r1, x1) = (crate::ticks::raw_parts(), crate::ticks::lcg_raw_all());
+        let r1 = crate::ticks::raw_parts();
+        // `ENOMOTO_MIP_LCGTKX`: この呼び出しの間の伝播の上乗せ (数 6) を足す (LCGBANK の呼び手は `LCGTKX` のとき足さない)
+        if lcgtkx() {
+            crate::ticks::lcg_count(6, r1[crate::ticks::PROP].wrapping_sub(r0[crate::ticks::PROP]));
+        }
+        if !lcgtk_diag2() {
+            return r;
+        }
+        let x1 = crate::ticks::lcg_raw_all();
         let dr: Vec<u64> = (0..crate::ticks::NK).map(|k| r1[k].wrapping_sub(r0[k])).collect();
         let dx: Vec<u64> = (0..crate::ticks::LX_N).map(|k| x1[k].wrapping_sub(x0[k])).collect();
         let lits: usize = r.0.learned.iter().map(|c| c.len()).sum();
@@ -2000,6 +2005,10 @@ impl Engine {
             return (Out { end: End::Timeout, learned: Vec::new(), conflicts: 0, decisions: 0, restarts: 0, solutions: 0, unknown_leaves: self.unknown_leaves, proof_leaves: 0, node_lp_proofs: 0, local_anal: 0, local_leaf: 0, max_step: 0.0, prop_halts: 0, sym: [0; 15], learned_img: Vec::new(), fj: [0; 4], learned_lbd: Vec::new() }, Under::Budget);
         }
         let t0 = crate::ticks::total();
+        // 試作 `ENOMOTO_MIP_LCGTKX`: LCG の間の伝播 (PROP の生の数) に LCG 用の上乗せの重み (数の種類 6) を、予算の判定でその場で足す
+        // (LCGBANK は呼び出しの後で足すので、呼び出しの中の判定に効かなかった)。呼び出しの後で数 6 に足す ([`Self::run_under`])
+        let (tkx_w6, prop0) = if lcgtkx() { (crate::ticks::lx_weight(6), crate::ticks::raw_one(crate::ticks::PROP)) } else { (0.0, 0) };
+        let used = || crate::ticks::total() - t0 + tkx_w6 * crate::ticks::raw_one(crate::ticks::PROP).wrapping_sub(prop0) as f64;
         // 期限を渡さない呼び出し (手間の予算だけ。`PRELCG` の前処理の中など) の壁時計の安全網: 手間の予算の 10 倍の秒 (1 手間 ≒ 1 ns、1 秒以上)。
         // 手間に数えない仕事 (`k` の外の衝突解析・説明・節の足し) が重い問題で、手間が壁時計より 1 桁以上軽く進む: bab2 の 4T で PRELCG の
         // 1 回目 (予算 1.89e9) が 200 秒で 1.27e9 しか進まず、前処理が時間の上限まで終わらなかった (analysis/worse_primal_20261211 の 6 節)。
@@ -2093,7 +2102,7 @@ impl Engine {
             let now = std::time::Instant::now();
             out.max_step = out.max_step.max((now - last).as_secs_f64());
             last = now;
-            if crate::ticks::total() - t0 > prm.budget_ticks
+            if used() > prm.budget_ticks
                 || prm.stop.is_some_and(|f| f.load(std::sync::atomic::Ordering::Relaxed))
                 || prm.deadline.is_some_and(|dl| now >= dl)
                 || wall_net.is_some_and(|w| now >= w)
@@ -2120,7 +2129,7 @@ impl Engine {
                     nh = nh.wrapping_add(1);
                     prm.stop.is_some_and(|f| f.load(std::sync::atomic::Ordering::Relaxed))
                         || prm.deadline.is_some_and(|dl| std::time::Instant::now() >= dl)
-                        || (prm.deadline.is_none() && crate::ticks::total() - t0 > prm.budget_ticks)
+                        || (prm.deadline.is_none() && used() > prm.budget_ticks)
                         || (nh & 255 == 0 && wall_net.is_some_and(|w| std::time::Instant::now() >= w))
                 };
                 match d.propagate_stop(p, &mut halt) {
@@ -2137,8 +2146,8 @@ impl Engine {
                     if COUNT_OBJ_ROW.with(|c| c.get()) {
                         crate::ticks::add(crate::ticks::PROP, prm.obj.len() as u64);
                     }
-                    // 試作 `ENOMOTO_MIP_LCGOBJSTEP` (既定は切、analysis/savsched_oom_20261211): 連続列は行の伝播と同じ締め幅の決まり
-                    // ([`super::domain::Domain::cont_step`]) で締める。既定は締め幅の下限なしで、目的に連続列の多い
+                    // `ENOMOTO_MIP_LCGOBJSTEP` の `o` (既定は入、2026-12-11 に既定化。analysis/savsched_oom_20261211): 連続列は行の伝播と同じ締め幅の決まり
+                    // ([`super::domain::Domain::cont_step`]) で締める。`=0` の前の形は締め幅の下限なしで、目的に連続列の多い
                     // savsched1 では決定ごとに連続列のほぼ全部 (3 万列) を少しずつ締め、探索役の記録が 1 区切りで 1 億項目 (数 GB) を越えた
                     let cf = if lcg_obj_step('o') { d.cont_step() } else { 0.0 };
                     match d.tighten_le_row(p, prm.obj.iter().copied(), u, cf, false, |dd| dd.set_obj_tag()) {
@@ -3644,15 +3653,15 @@ fn prog_line(p: &MipProblem, d: &Domain, base: usize, out: &Out, i: &mut usize, 
     );
 }
 
-/// 試作 `ENOMOTO_MIP_LCGOBJSTEP` (既定は切。analysis/savsched_oom_20261211): LCG の探索役の伝播で、連続列を行の伝播と同じ締め幅の決まり
-/// ([`super::domain::Domain::cont_step`]) で締める。既定は締め幅の下限なし。文字 (`1` は `o`):
+/// `ENOMOTO_MIP_LCGOBJSTEP` (既定は `o`、2026-12-11 に既定化。analysis/savsched_oom_20261211): LCG の探索役の伝播で、連続列を行の伝播と同じ締め幅の決まり
+/// ([`super::domain::Domain::cont_step`]) で締める。`0`・`off` は前の形 (締め幅の下限なし)。文字 (`1` は `o`、`l` は試作で既定は切):
 /// - `o`: 目的の行 (savsched1 の 4T のメモリ不足の直し。1T の LCGBANK でも道筋が変わる: mik-250-20-75-4 のノード数)
 /// - `l`: 学んだ線形の行 (`LINLEARN`、既定) と、試作 `LCGSHARE` の `p` の受け取った行 (HEAD5 の依頼でそろえる)
 fn lcg_obj_step(c: char) -> bool {
     static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     V.get_or_init(|| match env_str!("ENOMOTO_MIP_LCGOBJSTEP") {
-        None | Some("") | Some("0") | Some("off") => String::new(),
-        Some("1") => "o".to_string(),
+        Some("0") | Some("off") => String::new(),
+        None | Some("") | Some("1") => "o".to_string(),
         Some(v) => v.to_string(),
     })
     .contains(c)

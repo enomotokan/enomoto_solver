@@ -12477,7 +12477,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
             crate::ticks::lcg_count(5, setup);
             let out = me.lcg_engine_run(eng, bt, ws, mr);
             let r1 = crate::ticks::raw_parts();
-            crate::ticks::lcg_count(6, r1[crate::ticks::PROP] - r0[crate::ticks::PROP]);
+            // 試作 `ENOMOTO_MIP_LCGTKX` のときは、伝播の上乗せ (数 6) は LCG の中 ([`super::lcg::Engine::run_under`]) で足す
+            if !super::lcg::lcgtkx() {
+                crate::ticks::lcg_count(6, r1[crate::ticks::PROP] - r0[crate::ticks::PROP]);
+            }
             for (x, k) in [(8, crate::ticks::LP), (9, crate::ticks::LPIT), (10, crate::ticks::LU), (11, crate::ticks::LUM)] {
                 crate::ticks::lcg_count(x, r1[k] - r0[k]);
             }
@@ -27024,6 +27027,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let spent_now = || if det_k { (crate::ticks::total() - tk_start) * 1e-9 } else { t0.elapsed().as_secs_f64() };
             let first = g.bank.lcg.n == 0.0;
             let St { eng, logic, sol, n_sol, learned, best, .. } = &mut *g;
+            let n_learn0 = learned.len();
             let mut closed = false;
             let mut found = false;
             loop {
@@ -27055,6 +27059,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 }
             }
             let used = spent_now();
+            // 試作 `ENOMOTO_MIP_LCGZERO` の `l`: 閉じる手前まで進めている回 (短い節を学んだ回) も成果に数える。短いとは log2(列の数) 以下
+            // (それより長い節は探索の空間の 1/n 未満しか刈らない)。chromaticindex1024-7 4T は LP の合間の LCG で閉じる問題で、閉じた回・解の回だけを
+            // 成果にすると取り分が縮んで 22 秒 → 時間切れになった
+            let short_len = (pc.n.max(2) as f64).log2();
+            let learned_short = learned[n_learn0..].iter().any(|c| (c.len() as f64) <= short_len);
             g.calls += 1;
             g.closed = closed;
             let t_end = clk();
@@ -27069,7 +27078,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             // `s`: 合間の役目は閉じることなので、解を見つけただけでは当たりにしない (mzzv42z で、暫定解のない間に毎回当たりになり取り分が 1 に張り付いた)
             let hit = closed || (found && !closed_only);
             b.lcg.record(hit);
-            let z_next = if hit { 0 } else { zm + 1 };
+            let z_next = if hit || learned_short { 0 } else { zm + 1 };
             b.spent += used;
             b.last_used = used;
             b.win_t = t_end;
@@ -27642,7 +27651,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 let r = self.lcg_node_run(10.0 * secs, secs * 1e9, node, plunge);
                 let r1 = crate::ticks::raw_parts();
                 for (x, k) in [(6, crate::ticks::PROP), (8, crate::ticks::LP), (9, crate::ticks::LPIT), (10, crate::ticks::LU), (11, crate::ticks::LUM)] {
-                    crate::ticks::lcg_count(x, r1[k] - r0[k]);
+                    // 試作 `ENOMOTO_MIP_LCGTKX` のときは、伝播の上乗せ (数 6) は LCG の中で足す
+                    if x != 6 || !super::lcg::lcgtkx() {
+                        crate::ticks::lcg_count(x, r1[k] - r0[k]);
+                    }
                 }
                 r
             } else {
@@ -42315,7 +42327,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let w = ratio / (1.0 + ratio);
             (need as f64 / w.max(1e-9)).ceil().min(u32::MAX as f64) as u32
         } else if treeeff('g') {
-            let w = *self.tr_gain_w.get_or_insert_with(|| if self.params.restarts > 0 { TR_GAIN.with(|c| c.take()).unwrap_or(1.0) } else { TR_GAIN.with(|c| c.set(None)); 1.0 });
+            let w = *self.tr_gain_w.get_or_insert_with(|| if self.params.restarts > 0 { TR_GAIN.with(|c| c.take()).unwrap_or(1.0) } else { TR_GAIN.with(|c| c.set(None)); super::trgain::reset(); 1.0 });
             // 試作 `ENOMOTO_MIP_TREEEFF` の `n` (既定では使わない、analysis/why1t_20261130 5 節): いま再スタートすれば得られる得 (今の新たな固定の数)
             // にも同じ σ(ln((k + 1) / (e + 1))) を当て、前回の得の重みと大きいほうを使う (前回の得が小さくても、今の候補の得が大きければ止めない。
             // swath3 の種 2 は前回の得 1 本で w = 0.07、要る回数 7 → 100 になり、新たな固定 802 本の再スタートが起きなかった)
@@ -42483,6 +42495,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     (newly as f64) < fix_min
                         && (tcuts as f64) < (tunable!("ENOMOTO_T_MIP_TREE_RESTART_GUARD_KCUTS", 50usize, usize) as f64).max(tunable!("ENOMOTO_T_MIP_TREE_RESTART_GUARD_KFRAC", 0.1, f64) * self.p.m as f64)
                 }
+                // 試作 `ENOMOTO_MIP_TRGAIN` の `r` ([`super::trgain`]): `R` の代わりに、木の秒が根のやり直しの秒 × S (学ぶ間) に届くまで止める
+                'R' if super::trgain::has('r') => tree_t < super::trgain::spacing() * root_cost && !rowdrop_ok,
                 'R' => {
                     // `ENOMOTO_MIP_TREEEFF` の `w` (試作、既定では使わない。analysis/whyoff_20261130): 再スタートは今の木を捨てるので、費用に
                     // 根のやり直しに加えて、捨てる木の仕事のうち固定で取り戻せない分 r × 木の秒 (r = (まだ自由な割合)^2、[`Self::tree_restart_due`] と同じ量)
@@ -42514,6 +42528,20 @@ impl<'a, L: MipLp> Solver<'a, L> {
             if hit {
                 stop = Some(c);
                 break;
+            }
+        }
+        // 試作 `ENOMOTO_MIP_TRGAIN` の `r`: 子の求解の木で最初に守りを見たとき、前の木と速さを比べて間 S を学ぶ。守りを通るなら今の木の速さを控える
+        if super::trgain::has('r') && guard.contains('R') {
+            let rate = q / tree_t.max(1e-9);
+            if self.params.restarts > 0 {
+                if let Some((w, s2)) = super::trgain::measure(rate) {
+                    if log {
+                        eprintln!("MIP: TRGAIN r: tree speed after the restart {rate:.4e} (q per tree second), weight {w:.4}, next spacing {s2:.3} x the root cost");
+                    }
+                }
+            }
+            if stop.is_none() {
+                super::trgain::on_restart(rate);
             }
         }
         // `ENOMOTO_MIP_TRNOFIX` (試作 SMALLFIX の D1、既定では使わない。analysis/smallfix_20261113.md): 新たな固定が
