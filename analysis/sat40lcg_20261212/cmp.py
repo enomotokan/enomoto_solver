@@ -13,7 +13,7 @@ job, par = sys.argv[1], int(sys.argv[2]) if len(sys.argv) > 2 else 1
 if len(sys.argv) > 3:  # 回す腕を絞る (例: def,nolub)
     CFG = {c: CFG[c] for c in sys.argv[3].split(",")}
 th = job[1:]
-OUT = D / "res_cmp.jsonl"
+OUT = D / os.environ.get("OUT", "res_cmp.jsonl")  # 別のビルドで回すときは別の名前に
 done = {(r["problem"], r["cfg"], r["threads"]) for r in map(json.loads, OUT.read_text().splitlines())} if OUT.exists() else set()
 COMMIT = subprocess.run(["git", "-C", str(WT), "rev-parse", "--short", "HEAD"], capture_output=True, text=True).stdout.strip()
 
