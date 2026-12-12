@@ -201,3 +201,13 @@
 - 1T は解けた 10 問のうち 9 問でノード数まで同じ (`h` がほとんど入らない。差は 1 割以下の時間の揺れ)。
 - 4T は mas76 0.93・mik-250-20-75-4 0.95・noswot 0.97・misc07 0.98 とノード数の減る側が多く、wachplan 135.8 → 122.3 秒、mas74 95.9 → 82.0 秒。
   悪い側は net12 1.02 (0 ノード) まで。crash なし。
+
+## 7. `h` の既定化 (HEAD5 の依頼・利用者の判断 2026-12-12)
+
+- `ENOMOTO_MIP_NODELP_BFRT_GROUP` の既定 (未設定) を `h` にした。`0`・`off` で前の形 (使わない)。`1`・`a`・`c` は試作のまま。
+- 確かめ (`hdef.sh`、ce890ec78 + この変更、Xeon @2.10GHz):
+  - check_default (`hdef_check_default.out`・`hdef_check_default_off.out`): 既定・`=0` とも 6 問とも基準と一致 (基準の取り直しなし。6 問では `h` が入らない)。
+  - fuzz の一式 1T・4T (`hdef_fuzz.out`、ログは logs/hdef_fuzz_*): smallcoef 以外 bad 0。smallcoef は 1T 130・4T 133 (前の記録 1T 130〜133・4T 133〜137 と同じ水準)。
+  - P58 × 1T × 種 1 × 60 秒を 2 回 (`hdef_det.jsonl`、`run_det.py`): 解けた 44 問はノード数・目的値とも 2 回で同じ。crash なし
+    (行の commit 欄は ce890ec78 だが、解いたのは変更を当てた作業ツリーのビルド)。
+

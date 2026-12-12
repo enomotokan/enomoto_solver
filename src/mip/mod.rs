@@ -24,6 +24,7 @@ pub(crate) mod scceq;
 pub(crate) mod eqlit;
 pub(crate) mod symkeep;
 pub(crate) mod rowsym;
+pub(crate) mod clrsym;
 // 試作 `ENOMOTO_MIP_ROWFOLD` (行だけの色分けで畳んで対称な形の解を作る、analysis/rowfold_20261211)
 pub(crate) mod rowfold;
 pub(crate) mod know;
@@ -72,6 +73,7 @@ pub(crate) mod origchk;
 mod t1primal;
 mod hybrid;
 mod sideflow;
+pub(crate) mod fjlcg;
 mod subb;
 mod alns_cp;
 pub(crate) mod blocklns;
@@ -3682,6 +3684,20 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
     if env_str!("ENOMOTO_MIP_SYMPRE0_DIAG").is_some() && !params.submip && params.restarts == 0 {
         sympre0::diag(p, "before");
     }
+    // 試作 `ENOMOTO_MIP_CLRSYM` ([`clrsym::front`]、既定は切、analysis/clrsym_20261212): 前処理の一番前で色の組 (分割の行と組の入れ替えの対称性) を
+    // 構造から見つけ、互いに衝突する分割の行を違う組に固定した問題 P' を、以後の求解の問題にする (P' の最適値は元と同じ、P' の解は元の解)
+    let clr_fixed;
+    let p = if clrsym::on() && use_presolve && outer_solve(&params) && !compsplit::in_child() {
+        match clrsym::front(p, params.verbose) {
+            Some(q) => {
+                clr_fixed = q;
+                &clr_fixed
+            }
+            None => p,
+        }
+    } else {
+        p
+    };
     // 試作 `ENOMOTO_MIP_HYBRID` の `e` ([`sideflow`]): 前処理と並べて、元の問題で FJ + Local-MIP の副の流れを回す (1 スレッドは時分け)
     let side = (use_presolve && outer_first(&params) && hybrid::has('e')).then(|| sideflow::SideFlow::start(p, &params)).flatten();
     // 試作 `ENOMOTO_MIP_PRELCG` ([`prelcg`]): 主の求解の最初の前処理の間だけ有効にする
@@ -4633,6 +4649,10 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
             // 知識の倉庫 ([`know`]): 最初の木の問題の列の数を置く (再スタートの子は `know::map_cols` で付け替えた数と合う)
             if comp_r.is_none() && outer_first(&params) && !compsplit::in_child() {
                 know::begin(prob.n);
+                // 試作 `ENOMOTO_MIP_CLRSYM`: 前処理の一番前の固定は実行可能解の全部では成り立たないので、木の知識に sym の札を付ける
+                if clrsym::on() && clrsym::applied() {
+                    know::set_sym_active();
+                }
             }
             // 試作 `ENOMOTO_MIP_IBCARRY` ([`know::ibcarry_on`]、既定は切、analysis/ibcarry_20261210): 再スタートの子の木の問題に、前の木の問題の
             // プロービングの含意 (倉庫で K1・K2 と同じ決まりで写した物) のうち、ここでも意味があって (y が 0-1 で固定されず、x_k も固定されず、
