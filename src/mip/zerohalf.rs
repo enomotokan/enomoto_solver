@@ -130,7 +130,13 @@ pub fn zerohalf_cuts(rows: &[Vec<(usize, f64)>], row_lo: &[f64], row_up: &[f64],
     let nc = cols.len();
     let ns = sides.len();
     let (wc, ws) = (nc.div_ceil(64).max(1), ns.div_ceil(64).max(1));
-    if (ns as f64) * (wc + ws) as f64 > 5e7 {
+    // 大きさの上限 (`ENOMOTO_T_MIP_ZH_MAXWORDS`、既定 5e7 語、以前と同じ)。netdiversion (純 0-1、全行が整数) は行の側が約 12 万で
+    // この上限に掛かり、毎回 0 本で返っていた (analysis/worse_dual3_20261212)
+    let max_words = tunable!("ENOMOTO_T_MIP_ZH_MAXWORDS", 5e7f64, f64);
+    if (ns as f64) * (wc + ws) as f64 > max_words {
+        if env_str!("ENOMOTO_MIP_ZH_VERBOSE").is_some() {
+            eprintln!("MIP: zerohalf: skipped (sides {ns}, columns {nc}, words {:.3e} > {max_words:.3e})", (ns as f64) * (wc + ws) as f64);
+        }
         return Vec::new();
     }
     // mod 2 の行を作る
