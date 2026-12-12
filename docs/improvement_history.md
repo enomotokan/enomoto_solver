@@ -13325,6 +13325,15 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
 - 確かめ (analysis/notsolved4t_20261212): turia 4T が `memory_limit`。cargo test 522 件通過。check_default 一致。
   fuzz 1T・4T は smallcoef 以外 bad 0 (smallcoef 1T 133・4T 136 で前と同じ水準)。P58 1T の決定性は 30n20b8 の前からある揺れ以外は同じ。
 
+## 2026-12-12: LCG の葉で決定を打ち消す節を溜めに入れる長さを `max_len` までにする (`ENOMOTO_MIP_LCGLEAFLEN`、既定で入、`=0`・`off` で前の形。HEAD5 の依頼)
+
+- LCG スレッドが葉で証明の行なしに閉じたとき、決定を全部打ち消す節を溜め (`pool`・`spool`) に長さを見ずに入れていた。
+  neos-4413714-turia (0-1 列 19 万本) では 1 本約 10 万 3 千文字の節が葉ごとに溜まり、4T の根の段で RSS が約 70 MB/秒で増えて MEMCAP で止まっていた。
+- 衝突の節・木に渡す節と同じ長さの上限 `max_len` (0.3 × 整数列 + 100) を超える節は溜めに入れない (今の枝の理由には使う)。新しいしきい値はない。
+- 確かめ (analysis/notsolved4t_20261212 の 4 節): cargo test 522 件通過。fuzz 1T・4T は smallcoef 以外 bad 0。check_default は mik-250-20-75-4 だけ道筋が変わる
+  (20585 → 19437 ノード、`=0` なら一致)。P58 1T は入と切で mik 以外同じ道筋、入の 2 回は前からの揺れ (30n20b8・mzzv42z) 以外同じ。
+  turia 4T 600 秒: 119 秒で memory_limit → 338 秒で最適 45.370 (最大 RSS 7.3 GB)。
+
 ## 2026-12-12: LCG の前は数えなかった仕事を手間に数える (`ENOMOTO_MIP_LCGTKX` を既定で入に、`=0`・`off` で前の形。HEAD5 の依頼・利用者の判断)
 
 - 衝突解析・説明・節の足し・rewatch・scan・tight・鎖の歩み (walk) を、ticks の `lcg_count` からどの LCG の探索 (PRELCG・ROOTLCG・LCGBANK・
