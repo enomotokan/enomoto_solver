@@ -200,7 +200,8 @@ K4〜12 の台の報告は HEAD5 に届き、HEAD5 がまとめて J2UA へ転�
 - J2UA (K12) も再起動したが、cpu 欄は前と同じ (Xeon 2.10GHz / 16 GB・4 コア)。失ったのは neos-4647030-tutaki の highs_t4 の 1 回で、続きから回した。
 - K15 (Ek66) は再起動で 2.30GHz から 2.10GHz に変わった。またいだ gfd-schedulen180f7d50m30k18 の 9 腕を取り直す (res_retake_gfd15.jsonl、印 gfd15)。集計ではこの問題にこの行を使う。roi5alpha10n8 の 9 腕は 2.30GHz でそろっているのでそのまま。
 
-手伝い (takeover、12-12 02:30、J2UA が決めた。HEAD5 の依頼): takeover.json = {"1": 63, "14": 63}。
-- K1 の終わりの 63 回 (rococoC10-001000 から終わりまでの 7 問) を JMEY (K5 を終えた台) が、K14 の終わりの 63 回 (supportcase26 から終わりまでの 7 問) を HeYZ (K6 を終えた台) が `run.py K --tail` で回す (res_sK_tail.jsonl)。
-- 持ち主 (K1 HsTC・K14 GtSC) は次の回の前に takeover.json を作業木へ写す (計測の合間に、ファイル 1 つだけ。merge はしない)。写す前に持ち主が渡した範囲を回してしまった行は重なるだけで、集計では後の行を使う。
+手伝い (takeover、12-12 02:30、J2UA が決めた。HEAD5 の依頼): takeover.json = {"14": 63}。
+- K14 の終わりの 63 回 (supportcase26 から終わりまでの 7 問) を HeYZ (K6 を終えた台) が `run.py 14 --tail` で回す (res_s14_tail.jsonl)。
+- K1 の終わりの 63 回 (rococoC10-001000 から終わりまでの 7 問) は、次に空く台が決まったら takeover.json に "1": 63 を足す (JMEY は HEAD5 の別の計測 (LP の暖機の M の組) に回ったので外した)。
+- 持ち主 (K14 GtSC、のちに K1 HsTC) は次の回の前に takeover.json を作業木へ写す (計測の合間に、ファイル 1 つだけ。merge はしない)。写す前に持ち主が渡した範囲を回してしまった行は重なるだけで、集計では後の行を使う。
 - 計測中の台の結果の push は止まりがちなので、K15 (Ek66)・K12 (J2UA) は次に空いた台で同じように分ける。
