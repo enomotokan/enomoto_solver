@@ -252,6 +252,33 @@ fn new_price_key() -> u64 {
     NEXT_PRICE_KEY.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
 }
 
+/// 試作 `ENOMOTO_MIP_ROOTLP_SAFEBD` (既定では使わない、`=1` で使う。analysis/rootlp_iter_20261211 の 6.2 節): 根の LP が時間切れで
+/// 終わったとき、下界なし (-inf) の代わりに、止めたときの基底の双対 y からラグランジュの下界
+/// `L(y) = b·y + Σ_j min_{lb_j <= x_j <= ub_j} (c - A^T y)_j x_j` (標準形 `A x = b`、どの y でも正しい) を安全側に丸めて出す
+pub(crate) fn rootlp_safebd_on() -> bool {
+    env_str!("ENOMOTO_MIP_ROOTLP_SAFEBD").is_some_and(|v| v != "0")
+}
+
+thread_local! {
+    /// [`rootlp_safebd_on`]: このスレッドの求解が時間・反復の上限で止まったら下界を記録するか
+    static SAFEBD_REQ: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// [`rootlp_safebd_on`]: 記録した下界の最大 (行の数, 下界 (LP の座標、定数を含む))。同じ LP の写し (尺度つきなど) の下界は
+    /// どれも同じ LP の最適値の下界なので、最大を採ってよい
+    static SAFEBD_LB: std::cell::Cell<Option<(usize, f64)>> = const { std::cell::Cell::new(None) };
+}
+
+/// [`rootlp_safebd_on`]: このスレッドで、これからの求解が時間・反復の上限で止まったときの下界を記録し始める
+pub(crate) fn safebd_begin() {
+    SAFEBD_REQ.with(|c| c.set(true));
+    SAFEBD_LB.with(|c| c.set(None));
+}
+
+/// [`rootlp_safebd_on`]: 記録をやめ、記録した下界の最大 (行の数, 下界) を返す
+pub(crate) fn safebd_end() -> Option<(usize, f64)> {
+    SAFEBD_REQ.with(|c| c.set(false));
+    SAFEBD_LB.with(|c| c.take())
+}
+
 thread_local! {
     /// 試作 `ENOMOTO_MIP_CUT_LP_CAP_ROBUST` (根のカットのループ、`crate::mip::separation`): 次の 1 回の求解だけ、時間・反復の上限で
     /// 止まったら止まった基底・DSE 重み・置き場所を残す (`ENOMOTO_MIP_LP_RESUME` と同じ。`d` で上限を倍にして続けるため)
@@ -2607,6 +2634,60 @@ impl TwoStageLp {
         lb
     }
 
+    /// [`rootlp_safebd_on`]: [`Self::std_lower_bound`] を浮動小数点の丸めの分だけ安全側 (小さい側) に寄せたもの。各列の被約費用
+    /// `d_j = c_j - Σ a_ij y_i` の誤差を `(k_j + 2) ε (|c_j| + Σ |a_ij y_i|)` (k_j は列の非零の数) で抑え、有限の境界では
+    /// `min_{d ∈ [d_j - e_j, d_j + e_j]} d x_j` を採る。和の誤差は項の絶対値の和 × (項の数 + 1) ε で抑えて引く。
+    /// 無限の境界の向きの被約費用は [`Self::std_lower_bound`] と同じ (`1e-9 (1 + max |y|)` 以下なら 0) で、越えれば -inf
+    fn std_lower_bound_safe(&self, y: &[f64]) -> f64 {
+        let std = &self.std;
+        if y.len() != std.n_rows || y.iter().any(|v| !v.is_finite()) {
+            return f64::NEG_INFINITY;
+        }
+        let eps = f64::EPSILON;
+        let ymax = y.iter().fold(0.0f64, |a, v| a.max(v.abs()));
+        let tiny = 1e-9 * (1.0 + ymax);
+        let mut lb = 0.0f64;
+        let mut mag = 0.0f64;
+        let mut terms = 0usize;
+        for (b, yi) in std.b.iter().zip(y) {
+            let t = b * yi;
+            lb += t;
+            mag += t.abs();
+            terms += 1;
+        }
+        for j in 0..std.n_total {
+            let mut d = std.c[j];
+            let mut dm = std.c[j].abs();
+            let mut k = 0usize;
+            for &(i, a) in std.cols.col(j) {
+                let t = a * y[i];
+                d -= t;
+                dm += t.abs();
+                k += 1;
+            }
+            let e = (k as f64 + 2.0) * eps * dm;
+            let (lo, hi) = (std.lb[j], std.ub[j]);
+            // d を [d - e, d + e] のどこに取っても下界になる値: 下の境界に掛かる (d - e > 0) か、上の境界に掛かる (d + e < 0) か、
+            // 両方の向きがありうるなら両方の境界で小さい方
+            let t = if d - e > 0.0 {
+                if lo.is_finite() { (d - e) * lo.max(0.0) + (d + e) * lo.min(0.0) } else if d > tiny { return f64::NEG_INFINITY; } else { 0.0 }
+            } else if d + e < 0.0 {
+                if hi.is_finite() { (d + e) * hi.max(0.0) + (d - e) * hi.min(0.0) } else if -d > tiny { return f64::NEG_INFINITY; } else { 0.0 }
+            } else {
+                // |d| <= e: 両端の値の小さい方 (無限の境界は 0 とみなす。|d| <= e は tiny よりずっと小さい)
+                let f = |x: f64| if x.is_finite() { ((d - e) * x).min((d + e) * x) } else { 0.0 };
+                f(lo).min(f(hi))
+            };
+            if !t.is_finite() {
+                return f64::NEG_INFINITY;
+            }
+            lb += t;
+            mag += t.abs();
+            terms += 1;
+        }
+        lb - (terms as f64 + 1.0) * eps * mag
+    }
+
     /// 本体の標準形 `A x = b, lb <= x <= ub` で、行の乗数 `y` が実行不能を示すか (Farkas: `y·b` が箱の上の `(A^T y)·x` の範囲の外)。
     /// 無限の境界の向きの `A^T y` の成分は `1e-9 (1 + max |y|)` 以下なら 0 とみなす ([`Self::std_lower_bound`] と同じ)
     fn std_farkas_ok(&self, y: &[f64]) -> bool {
@@ -4014,6 +4095,8 @@ impl TwoStageLp {
         // analysis/lp_hang_20261021.md)
         let resume_on = env_str!("ENOMOTO_MIP_LP_RESUME").is_some() || FORCE_RESUME_ONCE.with(|c| c.replace(false));
         sid::request_stop_state(resume_on);
+        let safebd = SAFEBD_REQ.with(|c| c.get());
+        sid::request_stop_duals(safebd);
         sid::set_ext_progress(PROGRESS_STOP_ONCE.with(|c| c.take()).map(|(from, window, frac, start)| sid::ExtProgress { from, window, frac, start: start - const_obj }));
         sid::set_fast_reopt(env_str!("ENOMOTO_MIP_NO_FAST_REOPT").is_none());
         sid::request_duals(true);
@@ -4129,6 +4212,7 @@ impl TwoStageLp {
         sid::set_fast_reopt(false);
         let duals = sid::take_duals();
         sid::request_duals(false);
+        sid::request_stop_duals(false);
         if r.is_some() {
             sid::request_stop_state(false);
         }
@@ -4234,6 +4318,24 @@ impl TwoStageLp {
                     }
                 }
                 sid::request_stop_state(false);
+                if safebd && matches!(stop, ExtStop::TimeLimit | ExtStop::IterationLimit) {
+                    let yb = sid::take_bound_duals();
+                    // 定数 (列のずらし) の和も丸めの分だけ下げる
+                    let cm: f64 = (0..n).map(|j| (self.cost[j] * self.shift[j]).abs()).sum();
+                    let lb = self.std_lower_bound_safe(&yb) + const_obj - (n as f64 + 1.0) * f64::EPSILON * cm;
+                    if env_str!("ENOMOTO_MIP_DEBUG_SAFEBD").is_some() {
+                        eprintln!("SAFEBD: {stop:?} after {} iterations; Lagrangian bound {lb:.10e} (duals {})", self.iters, yb.len());
+                    }
+                    if lb.is_finite() {
+                        let m = self.rows.len();
+                        SAFEBD_LB.with(|c| {
+                            let keep = c.get().is_some_and(|(m0, v0)| m0 == m && v0 >= lb);
+                            if !keep {
+                                c.set(Some((m, lb)));
+                            }
+                        });
+                    }
+                }
                 match stop {
                 ExtStop::IterationLimit => LpStatus::IterationLimit,
                 ExtStop::ObjectiveBound => {
