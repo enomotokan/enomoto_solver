@@ -179,3 +179,58 @@ Hexaly の ruin-and-recreate をまねる。暫定解がある間だけ動く。
 - fuzz の一式 (fuzz_objint を含む)・check_default・cargo test、1T・4T。
 - 計測は今の 4 台で、P58 と primalset の def と比べる。部品ごとの時間の割合・改善の数・出どころを記録する。
 - 9 節の確かめ: rao の 1T・4T で fuzz の一式 (fuzz_objint を含む) が誤答 0、cargo test 522 本 (軸の口のテストを含む) が通った。check_default は全部一致。
+
+## 12. 腕 4 の直し方に「伝播 → Local-MIP」「伝播 → FJ」を足す (印 `g`、HEAD5 の依頼・利用者の承認、既定は切) ([`src/mip/proprepair.rs`])
+
+### 共通の部品 `proprepair` (FK7C・EwwjY と口を合わせた)
+- 入力 `Ask { lo, up, fix, free, u, start }`。
+  - `fix` は締める列と範囲 (列, 下限, 上限)。下限が大域の下限より上なら x ≥ 下限、上限が大域の上限より下なら x ≤ 上限を LCG の仮定にする。
+    値に固定するなら下限 = 上限。範囲は大域の境界に収め、整数の列は内側に丸める。範囲が空なら LCG を呼ばずに Budget (FK7C の依頼)。
+  - `free` は FJ・Local-MIP が動かす列。`fix` にも `free` にもない列は出発点 `start` の値に固める。
+  - `u` は打ち切り値で、元の目的値 (定数項 `p.offset` を含む)。LCG の `Host::limit` と `HeurClauses.u` は定数項を除いた値なので、突き合わせる
+    ときは呼ぶ側で `p.offset` を引く (EwwjY の依頼)。
+- 流れ (`repair`):
+  1. 伝播: 仮定を呼ぶ側の LCG の探索役に置き、`set_assume_only(true)` で伝播の固定点で止める。矛盾なら核 (`Prop::Core`、U の下で正しい節)。
+     核が空なら `Prop::Closed`。探索役が tainted なら `untaint` で Budget にして核を使わない。矛盾しなければ締まった境界 (`take_under_bounds`、
+     `Prop::Bounds`)。
+  2. 直す: 締めた範囲で、目的を U より刻み 1 つ良くして、Local-MIP (`seed_outside`) か FJ (目的の行を足した問題、手間で止める) を回す。
+     返す解は元の問題で実行可能かつ U より良いものだけ。
+- 核が出ても口の中で列を外して繰り返すことはしない (FK7C の依頼。核の扱いは呼ぶ側)。`Out.ticks` は伝播と FJ・LM を合わせた呼び出し全体の手間。
+- 新しい閾値・回数は置かない。全体の手間 `work` のうち、伝播で使った残り (少なくとも半分) を直しに回す。
+
+### RUINLM への組み込み
+- 直し方の腕を 3 → 5 にする: `LM+LCG`・`LM`・`LCG`・`P>LM`・`P>FJ`。印 `g` があるときだけ後ろの 2 つを選べる。選び方は今の腕と同じ「改善 ÷ 手間」の
+  Thompson 抽出。
+- `P>*` では、壊さなかった整数の列を今の値に固定し (`fix`)、壊した列と連続の列を `free` にする。核は今の LCG の腕と同じく節として足し、
+  壊す量の扱いも同じ。
+- 状態の行に `prop rounds N (solutions S, tightened cols T)` を足した。
+- 1T (`solver.rs`)・4T (`lcgthread.rs`) の LCG の口に「伝播だけか」の引数を足した。
+
+### 確かめ
+- 1e9365d9a (fix は値): beasleyC3 の 1T・4T 60 秒でどちらも最適 754。fuzz の一式 (`fuzz_g.sh rg`、1T・4T) で誤答 0
+  (tiny の refbad 1 は種 134 の HiGHS 側の誤り)。cargo test 525 本通過、check_default は全部一致。
+- 1223e2767 (fix を範囲に): fuzz の一式 (`fuzz_g.sh rg`、1T・4T) で誤答 0 (tiny の refbad 1 は同じ種 134)。cargo test 525 本通過 (proprepair の
+  単体のテスト 3 本に範囲の丸め・空の範囲の確かめを足した)、check_default は全部一致。8 問の比べは fix が値のときの 1e9365d9a のもの
+  (RUINLM は値に固定するので動きは同じ)。
+
+### r と rg の比べ (1e9365d9a、4T、種 1、600 秒、`res_g12.jsonl`)
+
+16 行すべて time_limit、crash 0。最小化。
+
+| 問題 | r の暫定解 | rg の暫定解 | rg の腕 4 の回数 | rg の伝播の回数 (解 / 締まった列) |
+|---|---|---|---|---|
+| highschool1-aigio | 48547 | 48710 | 1 | 0 |
+| academictimetablesmall | 1298 | 1276 | 1 | 0 |
+| rail01 | −25.19 | −33.54 | 6 | 2 (0 / 0) |
+| rail02 | −83.09 | −86.67 | 1 | 0 |
+| physiciansched3-3 | 3392808 | 3213076 | 530 | 322 (14 / 334970) |
+| irish-electricity | 5679134 | 6144637 | 0 | 0 |
+| splice1k1 | −201 | −181 | 84 | 25 (0 / 0) |
+| neos-5104907-jarama | 解なし | 解なし | 0 | 0 |
+
+- 新しい腕がはっきり効いたのは physiciansched3-3 だけ。腕 4 が 530 回回り (r は 1 回)、伝播の腕が 322 回で解 14 個を出し、暫定解は 5.3% 良い。
+- ほかの 6 問では伝播の腕は 0〜25 回で解を出していない。暫定解の差 (rail01 は rg が良い、irish-electricity・splice1k1 は r が良い) は、
+  4T のスレッドの時の揺れと、腕 4 が回り始めるまでの差 (irish-electricity の rg では腕 4 が 0 回) によるものと見る。
+- splice1k1・rail01 の伝播の回は締まった列が 0 (伝播が手間の中で固定点に着かず固定だけの範囲で直したか、締めても自由な列が変わらなかった。
+  どちらかは状態の行からは分けられない)。
+- 腕 4 自体が回らない問題が多い (0〜1 回)。11 節の配分 (EwwjY) に入れて時間を回せるようになってから、この部品の効き目を改めて見る。
