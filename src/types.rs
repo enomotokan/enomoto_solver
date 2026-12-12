@@ -191,6 +191,9 @@ pub enum Status {
     TimeLimit,
     /// 整数最適化がノード数上限で打ち切られた (暫定解があれば `x` と `objective` に入る)。
     NodeLimit,
+    /// 整数最適化がメモリの見張り (`ENOMOTO_MIP_MEMCAP` の段階 3) で打ち切られた (暫定解があれば `x` と `objective` に入る)。
+    /// 以前は `TimeLimit` と区別していなかった (analysis/notsolved4t_20261212)。
+    MemoryLimit,
 }
 
 /// 求解ごとのオプション (モデルの中身ではなく、何を報告するかを変えるもの)。
@@ -228,6 +231,7 @@ impl Status {
             Status::NotSolved => "not_solved",
             Status::TimeLimit => "time_limit",
             Status::NodeLimit => "node_limit",
+            Status::MemoryLimit => "memory_limit",
         }
     }
 }
