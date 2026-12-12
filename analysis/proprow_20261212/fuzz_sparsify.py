@@ -77,6 +77,20 @@ def gen(seed):
     return lo, up, cost, it, rows, rlo, rup
 
 
+def highs_tight(lp):
+    """HiGHS を実行可能性の許容 1e-9 (primal_feasibility_tolerance・mip_feasibility_tolerance) で解く"""
+    import highspy
+    lo, up, c, it, rows, rlo, rup = lp
+    h = highspy.Highs(); h.setOptionValue("output_flag", False); h.setOptionValue("mip_rel_gap", 1e-9)
+    h.setOptionValue("primal_feasibility_tolerance", 1e-9); h.setOptionValue("mip_feasibility_tolerance", 1e-9)
+    K = highspy.kHighsInf
+    for j in range(len(lo)):
+        h.addVar(lo[j] if lo[j] > -inf else -K, up[j] if up[j] < inf else K); h.changeColCost(j, c[j])
+        if it[j]: h.changeColIntegrality(j, highspy.HighsVarType.kInteger)
+    for r, l, u in zip(rows, rlo, rup): h.addRow(l if l > -inf else -K, u if u < inf else K, len(r), [a for a, _ in r], [b for _, b in r])
+    h.run(); return h.modelStatusToString(h.getModelStatus()), h.getInfo().objective_function_value
+
+
 def feasible(lp, x, tol=1e-6):
     lo, up, c, it, rows, rlo, rup = lp
     for j, v in enumerate(x):
@@ -99,6 +113,14 @@ for s in range(s0, s0 + N):
         ok = os_ == "optimal" and abs(ov - hv) <= 1e-6 * (1 + abs(hv)) and feasible(lp, x)
     elif hs == "Infeasible":
         ok = os_ == "infeasible"
+    if not ok:
+        # HsTC の提案 (README の種 30 の節): HiGHS は行を既定の許容 1e-6 の内側で破った解を返しうる (1e-7 のずれの列)。食い違ったら
+        # 許容 1e-9 で解き直した値と比べる
+        hs9, hv9 = highs_tight(lp)
+        if hs9 == "Optimal" and os_ == "optimal" and abs(ov - hv9) <= 1e-6 * (1 + abs(hv9)) and feasible(lp, x):
+            ok = True; tightfix = locals().get("tightfix", 0) + 1; print("TIGHTOK", s, hv, hv9, ov, flush=True)
+        elif hs9 == "Infeasible" and os_ == "infeasible":
+            ok = True; print("TIGHTOK", s, hs, hs9, os_, flush=True)
     if not ok and hs == "Optimal" and os_ == "optimal" and ov < hv - 1e-6 * (1 + abs(hv)) and feasible(lp, x):
         refbad += 1; print("REFBAD", s, hs, hv, os_, ov, flush=True)
     elif not ok:
