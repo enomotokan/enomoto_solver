@@ -10,6 +10,9 @@ _argv = sys.argv; sys.argv = [_argv[0], "0"]  # 取り込むと台本の本体�
 from mip_fuzz_vs_highs import highs, ours  # noqa: E402
 sys.argv = _argv
 inf = float("inf")
+# FS_NOTINY=1: 等式の倍に 1e-7〜1e-10 のずれを足さない (ほとんど平行な行の数値の誤りと、疎化の誤りを分けるため)
+import os
+NOTINY = os.environ.get("FS_NOTINY") == "1"
 
 
 def gen(seed):
@@ -65,7 +68,7 @@ def gen(seed):
             u = g.random()
             if u < 0.15: del r[j]
             elif u < 0.3: r[j] += g.choice([-1.0, 1.0])
-            elif u < 0.36: r[j] += g.choice([1e-7, -1e-8, 1e-10])  # 打ち消したときに小さい係数が残る
+            elif u < 0.36 and not NOTINY: r[j] += g.choice([1e-7, -1e-8, 1e-10])  # 打ち消したときに小さい係数が残る
         for j in g.sample(range(n), g.randint(0, 2)):
             r[j] = r.get(j, 0.0) + coef()
         add(list(r.items()), g.choice(["le", "ge", "eq", "rng"]))
