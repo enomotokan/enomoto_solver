@@ -96,3 +96,9 @@ HEAD5 の依頼 (利用者の承認)。印は `ENOMOTO_MIP_STRONGLP1`。2 スレ
    - 終わったら Gw2y (session_01HrNYnGw2ye2ijZRBDbh9MQ) に一言 (行数・crash の数・コミット)。crash や答えの食い違いがあれば、その時点で知らせる。
 
 分担: 0 Gw2y、1 Ei45 (別件の区切りの後)、2 GrY、3 FVZW。
+
+#### 4.1.1 分担 3 の振り替え (2026-12-12)
+
+FVZW のセッションが切断・待機のままで分担 3 に着手していなかったため、分担 3 の 34 項目を
+分担 4 (Gw2y、先頭 8 項目: splice1k1〜markshare2) と分担 5 (GrY、残り 26 項目: neos-848589〜gt2 と P58 の 19 問) に分けた。
+`shards.json` の `shards[3]` はそのまま残し、集計は res_s0・s1・s2・s4・s5 を使う (s3 が後から出ても重複は集計で落とす)。
