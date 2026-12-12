@@ -121,6 +121,9 @@ qnet1 のノード数が 24 → 16 に変わった (目的値は同じ。2 回�
 書き換える行が 0 本で、`PROPROW=0` でも 16。変わったのは最後の疎化を消したため: 疎化は等式ごとに `presolve_stop` を呼び、その中の
 `cancel::poll_yield` が 1 スレッドの副の流れ (`HYBRID` の `e`) に時分けを渡していた。呼びが減って副の流れの進みが変わり、根の最初の部分 MIP
 (クリークの辺 763 → 777) から道が分かれる。最後の疎化は消したので、前の基準に env で戻す口はない (analysis/proprow_20261212)。
+2026-12-12: `ENOMOTO_MIP_PRBSIMPLE=fcn` の既定化 (PRELCG `P` の LCG のプロービングの簡素な形、HEAD5 の指示) で exp-1-500-5-5 のノード数が
+1 → 0 に変わった (目的値は同じ。2 回解いて同じ) ので、`ref_default.json` を書き直した。PROPROW=s の既定化を merge する前の版では全部一致して
+いて、合わせた版で変わった。`ENOMOTO_MIP_PRBSIMPLE=0` を引数で渡すと前の基準と全部一致する (analysis/worse_slow_20261212 の 4 節)。
 """
 import json, os, subprocess, sys
 from pathlib import Path

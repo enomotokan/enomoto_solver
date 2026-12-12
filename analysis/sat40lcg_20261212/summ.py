@@ -2,7 +2,7 @@
 import json, math, sys
 from pathlib import Path
 th = sys.argv[1] if len(sys.argv) > 1 else "1"
-rows = [r for r in map(json.loads, (Path(__file__).parent / "res_cmp.jsonl").read_text().splitlines()) if r["threads"] == th]
+rows = [r for r in map(json.loads, (Path(__file__).parent / __import__("os").environ.get("OUT", "res_cmp.jsonl")).read_text().splitlines()) if r["threads"] == th]
 by = {}
 for r in rows:
     by.setdefault(r["problem"], {})[r["cfg"]] = r["result"]
