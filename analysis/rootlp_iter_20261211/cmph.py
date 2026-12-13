@@ -1,5 +1,5 @@
 """試作 `ENOMOTO_SIMPLEX_HARRIS_D` の比べ (README の 11・12 節): python analysis/rootlp_iter_20261211/cmph.py <p58|M> <スレッド数> [並べる数] [秒] [腕,腕]
-腕は def・hd (`HARRIS_D=1`)・hds (`HARRIS_D=s`)・abs (`ENOMOTO_SIMPLEX_BFRT_ABS=1`)・impabs (abs + `ENOMOTO_MIP_ROOTLP_SCALE_IMPROVE=1`)。既定は def,hd (結果は res_cmph_<組>_t<スレッド数>.jsonl)。ほかの組なら結果は res_cmph_<組>_t<スレッド数>_<腕を _ でつないだもの>.jsonl。
+腕は def・hd (`HARRIS_D=1`)・hds (`HARRIS_D=s`)・abs (`ENOMOTO_SIMPLEX_BFRT_ABS=1`)・impabs (abs + `ENOMOTO_MIP_ROOTLP_SCALE_IMPROVE=1`)・def2 (既定の 2 回目、1T の決定性の確かめ用)。既定は def,hd (結果は res_cmph_<組>_t<スレッド数>.jsonl)。ほかの組なら結果は res_cmph_<組>_t<スレッド数>_<腕を _ でつないだもの>.jsonl。
 {def, hd (`ENOMOTO_SIMPLEX_HARRIS_D=1`)} × 種 1。p58 = P58 (analysis/lcggain_20261208/p58.json) と lcgproof の 19 問 (picked.json) の和、既定 60 秒。
 M = Mittelmann の 48 問 (analysis/cand1116_20261115/res_M_s*.jsonl の問題)、既定 120 秒 (根の LP の秒を見るため。根の LP が終わらなければ `stopped`)。
 `ENOMOTO_MIP_LOG=1` (行を出すだけ) で最初の根の LP の行 (反復・秒)・手間 (`root LP work`) を拾う。同じ問題の 2 つの腕は続けて同じ台で解く。
@@ -19,7 +19,7 @@ if SET == "p58":
     PROBS = P58 + [p for p in P19 if p not in P58]
 else:
     PROBS = sorted({json.loads(l)["problem"] for f in glob.glob(str(WT / "analysis/cand1116_20261115/res_M_s*.jsonl")) for l in open(f) if l.strip()})
-ALL = {"def": {}, "hd": {"ENOMOTO_SIMPLEX_HARRIS_D": "1"}, "hds": {"ENOMOTO_SIMPLEX_HARRIS_D": "s"}, "abs": {"ENOMOTO_SIMPLEX_BFRT_ABS": "1"},
+ALL = {"def": {}, "def2": {}, "hd": {"ENOMOTO_SIMPLEX_HARRIS_D": "1"}, "hds": {"ENOMOTO_SIMPLEX_HARRIS_D": "s"}, "abs": {"ENOMOTO_SIMPLEX_BFRT_ABS": "1"},
        "impabs": {"ENOMOTO_SIMPLEX_BFRT_ABS": "1", "ENOMOTO_MIP_ROOTLP_SCALE_IMPROVE": "1"}}
 ARMS = sys.argv[5].split(",") if len(sys.argv) > 5 else ["def", "hd"]
 CFG = {a: ALL[a] for a in ARMS}

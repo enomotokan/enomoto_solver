@@ -221,14 +221,15 @@ pub(crate) fn leaf_len_cap() -> bool {
     *V.get_or_init(|| !matches!(env_str!("ENOMOTO_MIP_LCGLEAFLEN"), Some("0") | Some("off")))
 }
 
-/// 試作 `ENOMOTO_MIP_TAINTSOL` (既定は切): 連続列のない問題で、根から始めた探索役が打ち切りを締めない解の葉
+/// `ENOMOTO_MIP_TAINTSOL` (既定は入、`=0`・`off` で前の形。P58 1T・lcgproof 1T・P58 4T で中立、HEAD5 経由の利用者の方針
+/// 「守りの遅れを正しさを保って取り戻す直しは、中立なら入れる」、2026-12-13): 連続列のない問題で、根から始めた探索役が打ち切りを締めない解の葉
 /// (点が全部決まり、目的値が上限 `u` 以上) に着いたら、良い解がないと示せた葉 (`bounded_leaf`) として扱う。目的の伝播は `≤ u` で
 /// 等号の点を通すので、上限ちょうどの解が多い問題 (30n20b8: 根の LCG で目的値 706 の解に 1878 回着いた) では、これまで葉ごとに
 /// 探索役が tainted になり、閉じたを捨てる守り ([`super::lcgprimal::taint_guard`]) で木の終わりが遅れていた (1T 62 → 162 秒)。
 /// その点は上限より良くないので、決定の否定は上限の下で大域的に正しい (後の上限は締まるだけ)
 pub(crate) fn taint_sol() -> bool {
     static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *V.get_or_init(|| matches!(env_str!("ENOMOTO_MIP_TAINTSOL"), Some("1") | Some("on")))
+    *V.get_or_init(|| !matches!(env_str!("ENOMOTO_MIP_TAINTSOL"), Some("0") | Some("off")))
 }
 
 /// 葉 (整数列が全部決まった) の確かめの答え ([`search`] の `leaf`)
@@ -870,8 +871,17 @@ pub struct ProbeCap {
     pub edge_cap: (usize, usize),
     /// 試作 `ENOMOTO_MIP_PRBCLQ` ([`prbclq_on`]): 列ごとの集合詰めの行 (Σ x ≤ 1、係数が同じ 0-1 の行) の番号 (昇順)。探りの始めに作る
     spp_of: Option<Vec<Vec<u32>>>,
-    /// 同: 成果に数えた組 (両方が x = 1 の文字で、元の集合詰めの行のどれにも一緒に入っていない新しい組) の数
+    /// 同: 集合詰めの行ごとの列の数・数えの作業用 (行ごとの当たりの数, 当たった行)
+    spp_len: Vec<u32>,
+    spp_cnt: Vec<u32>,
+    spp_hit: Vec<u32>,
+    /// 同: 成果 = 広がる集合詰めの行の数 (x_j = 1 で行 S の列が全部 0 になり、j が S に入っていない (j, S) の数。
+    /// クリークの拡張がその行に j を足せる)。組の数ではなく、組から実際に起きることで数える (air03 は組を多く作るが
+    /// 等式の集合分割の行は x_j = 1 で全部 0 にはならない (なれば j が固定される) ので成果にならない)
     pub clq_gain: usize,
+    /// 同: クリークの成果で伸ばす窓 (基準の率 = 基準の手間の上限までの成果 ÷ 手間、今の窓の始めの (手間, 成果)、今の窓の終わりの手間)。
+    /// 基準の上限を越えたら窓 (幅 `cap0`) を足していき、窓の成果 ÷ 手間が基準の率を下回ったら止める
+    clq_win: Option<(f64, f64, usize, f64)>,
 }
 
 /// 試作 `ENOMOTO_MIP_PRBCLQ` (既定は切、analysis/worse_dual3_20261212): PRELCG P の探り ([`Engine::probe_sweep`] の [`ProbeCap`]) で、
@@ -881,13 +891,6 @@ pub struct ProbeCap {
 pub(crate) fn prbclq_on() -> bool {
     static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *V.get_or_init(|| env_str!("ENOMOTO_MIP_PRBCLQ").is_some_and(|v| v != "0" && v != "off"))
-}
-
-/// 同: クリークの成果が出た後の (手間の上限, 組の本数の上限)。`ENOMOTO_T_MIP_PRBCLQ_WORK` (既定 1e10)・`ENOMOTO_T_MIP_PRBCLQ_EDGES` (既定 2000 万)。
-/// nursesched-medium-hint03 は成果の後の上限 `cap1` (3e9) では 33930 本中 5792 本で止まり、組の上限 (CLQPRB の 600 万) でも組が落ちて
-/// 根の LP が上がらない。両方を上げると全部探って (手間 6.8e9、組 775 万) 根の LP 58.20
-fn prbclq_caps() -> (f64, usize) {
-    (tunable!("ENOMOTO_T_MIP_PRBCLQ_WORK", 1e10f64, f64), tunable!("ENOMOTO_T_MIP_PRBCLQ_EDGES", 20_000_000usize, usize))
 }
 
 /// 列ごとの集合詰めの行の番号 (昇順)
@@ -914,7 +917,7 @@ fn spp_rows_of(p: &MipProblem) -> Vec<Vec<u32>> {
 impl ProbeCap {
     pub fn new(cands: usize) -> Self {
         let (w, cap0, cap1, mult, _) = super::probe_cap_values();
-        ProbeCap { w, cap0, cap1, contingent: mult * cands as f64, probed: 0, gained: false, stopped: false, start: (u64::MAX, 0, 0, 0), edge_cap: (usize::MAX, usize::MAX), spp_of: None, clq_gain: 0 }
+        ProbeCap { w, cap0, cap1, contingent: mult * cands as f64, probed: 0, gained: false, stopped: false, start: (u64::MAX, 0, 0, 0), edge_cap: (usize::MAX, usize::MAX), spp_of: None, clq_gain: 0, clq_win: None, spp_len: Vec::new(), spp_cnt: Vec::new(), spp_hit: Vec::new() }
     }
 
     /// 組の本数の上限 (普通のプロービングと同じ: 成果が出るまでは含意を使わない形の `ENOMOTO_T_MIP_PROBE_EDGE_CAP_MULT` · 非零数 + 1 万、
@@ -925,7 +928,44 @@ impl ProbeCap {
     }
 
     fn edge_room(&self, n_impl: usize) -> bool {
-        n_impl.saturating_sub(self.start.3) < if self.clq_gain > 0 { self.edge_cap.1.max(prbclq_caps().1) } else if self.gained { self.edge_cap.1 } else { self.edge_cap.0 }
+        // クリークの成果で窓を伸ばしている間は組の本数で止めない (組は手間 `pwork` に数わるので、窓の規則が止める。メモリは [`Self::over_cap`] が見る)
+        let e = n_impl.saturating_sub(self.start.3);
+        self.clq_win.is_some() || e < if self.gained { self.edge_cap.1 } else { self.edge_cap.0 }
+    }
+
+    /// 手間の上限を越えたか。成果 0 の間は `cap0`、成果の後は `cap1`。試作 `ENOMOTO_MIP_PRBCLQ` でクリークの成果があれば、上限を越えるたびに
+    /// 幅 `cap0` の窓を足し、直前の窓の成果 ÷ 手間が基準 (最初に上限を越えたときの成果 ÷ 手間) を下回ったら止める (決め打ちの上限なし)
+    fn over_cap(&mut self, pw: f64, n_impl: usize) -> bool {
+        let base = if self.gained { self.cap1 } else { self.cap0 };
+        let gain = self.clq_gain as f64;
+        match self.clq_win {
+            None => {
+                if pw <= base {
+                    return false;
+                }
+                if self.clq_gain == 0 || pw <= 0.0 {
+                    return true;
+                }
+                self.clq_win = Some((gain / pw, pw, self.clq_gain, pw + self.cap0));
+                false
+            }
+            Some((rate0, w0, g0, end)) => {
+                // メモリの守り: プロセスの RSS がメモリの見張り (`ENOMOTO_MIP_MEMCAP`) の使えるメモリの半分を越えたら止める
+                let _ = n_impl;
+                if super::solver::rss_bytes().is_some_and(|r| r > super::solver::memcap_limit() / 2) {
+                    return true;
+                }
+                if pw <= end {
+                    return false;
+                }
+                let rate = (gain - g0 as f64) / (pw - w0).max(1.0);
+                if rate < rate0 {
+                    return true;
+                }
+                self.clq_win = Some((rate0, pw, self.clq_gain, pw + self.cap0));
+                false
+            }
+        }
     }
 
     pub fn pwork(&self, d: &Domain, n_impl: usize) -> f64 {
@@ -1547,7 +1587,16 @@ impl Engine {
                 c.start = (d.debug_work(), super::domain::act_work(), super::domain::chg_count(), self.impl_edges.len());
             }
             if prbclq_on() && c.spp_of.is_none() {
-                c.spp_of = Some(spp_rows_of(p));
+                let so = spp_rows_of(p);
+                let mut len = vec![0u32; p.rows.len()];
+                for rs in &so {
+                    for &r in rs {
+                        len[r as usize] += 1;
+                    }
+                }
+                c.spp_cnt = vec![0; len.len()];
+                c.spp_len = len;
+                c.spp_of = Some(so);
             }
         }
         for &j in cols {
@@ -1562,7 +1611,7 @@ impl Engine {
                 if env_str!("ENOMOTO_MIP_PRBCMP_CAPDBG").is_some() && c.probed % 16 == 0 {
                     eprintln!("MIP: PRBCMP capdbg probed {} pwork {:.3e} contingent {} ticks {:.3e}", c.probed, c.pwork(&d, self.impl_edges.len()), c.contingent, crate::ticks::total() - t0);
                 }
-                if c.stopped || (c.probed % 16 == 0 && (c.probed as f64 >= c.contingent || c.pwork(&d, self.impl_edges.len()) > if c.clq_gain > 0 { c.cap1.max(prbclq_caps().0) } else if c.gained { c.cap1 } else { c.cap0 })) {
+                if c.stopped || (c.probed % 16 == 0 && (c.probed as f64 >= c.contingent || c.over_cap(c.pwork(&d, self.impl_edges.len()), self.impl_edges.len()))) {
                     c.stopped = true;
                     break;
                 }
@@ -1687,18 +1736,34 @@ impl Engine {
                             }
                         }
                     }
-                    // 試作 `ENOMOTO_MIP_PRBCLQ` ([`prbclq_on`]): 新しい組のうち、両方が x = 1 の文字で元の集合詰めの行に一緒に入っていないものを成果に数える
+                    // 試作 `ENOMOTO_MIP_PRBCLQ` ([`prbclq_on`]): x_j = 1 で列が全部 0 になる集合詰めの行 S (j は S に無い) の数を成果に数える
+                    // (クリークの拡張が S に j を足せる)
                     if let Some(c) = self.probe_cap.as_mut() {
                         if let Some(so) = c.spp_of.as_ref() {
-                            let k = new_pairs
-                                .iter()
-                                .filter(|&&(a, b)| {
-                                    a % 2 == 0 && b % 2 == 0 && {
-                                        let (ra, rb) = (&so[(a / 2) as usize], &so[(b / 2) as usize]);
-                                        !ra.iter().any(|r| rb.binary_search(r).is_ok())
+                            let mut k = 0usize;
+                            let own = &so[j];
+                            for &(q, l, u) in b {
+                                if q == j || !(l == 0.0 && u == 0.0 && p.is_int[q] && d.lo[q] == 0.0 && d.up[q] == 1.0) {
+                                    continue;
+                                }
+                                for &r in &so[q] {
+                                    if own.binary_search(&r).is_ok() {
+                                        continue;
                                     }
-                                })
-                                .count();
+                                    let ri = r as usize;
+                                    if c.spp_cnt[ri] == 0 {
+                                        c.spp_hit.push(r);
+                                    }
+                                    c.spp_cnt[ri] += 1;
+                                    if c.spp_cnt[ri] == c.spp_len[ri] {
+                                        k += 1;
+                                    }
+                                }
+                            }
+                            for &r in &c.spp_hit {
+                                c.spp_cnt[r as usize] = 0;
+                            }
+                            c.spp_hit.clear();
                             c.clq_gain += k;
                             c.contingent += k as f64;
                             c.gained |= k > 0;
@@ -3369,7 +3434,7 @@ impl Engine {
                     if host.limit().min(cutoff) < u {
                         continue;
                     }
-                    // 試作 `ENOMOTO_MIP_TAINTSOL` ([`taint_sol`]): 連続列がなく点が全部決まった葉で、目的値が上限 `u` 以上なら良い解がない葉
+                    // `ENOMOTO_MIP_TAINTSOL` ([`taint_sol`]、既定は入): 連続列がなく点が全部決まった葉で、目的値が上限 `u` 以上なら良い解がない葉
                     if taint_sol() && !has_cont && u.is_finite() && prm.obj.iter().map(|&(j, c)| c * x[j]).sum::<f64>() >= u {
                         bounded_leaf = true;
                     }
