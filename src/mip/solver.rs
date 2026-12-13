@@ -28164,7 +28164,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let slice = slice.min((self.secs_left() * 1e9).max(1.0));
         // 診断 `ENOMOTO_MIP_GAPALLOC_DIAG`: 選んだ腕・切れの手間・壁時計
         if self.params.verbose && env_str!("ENOMOTO_MIP_GAPALLOC_DIAG").is_some() {
-            eprintln!("MIP: GAPALLOC b diag: arm {k} slice {slice:.3e} ({:.2}s)", self.start.elapsed().as_secs_f64());
+            eprintln!("MIP: GAPALLOC b diag: arm {k} slice {slice:.3e} ({:.2}s, {:.2}s left)", self.start.elapsed().as_secs_f64(), self.secs_left());
         }
         match k {
             1 | 2 | 4 => {
@@ -28174,6 +28174,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 let _ = self.hybrid_lcg_run_tk(slice * 1e-9, true);
                 self.ga_force = None;
                 self.ga_phase_inc = false;
+                if self.params.verbose && env_str!("ENOMOTO_MIP_GAPALLOC_DIAG").is_some() {
+                    eprintln!("MIP: GAPALLOC b diag: arm {k} done ({:.2}s, {:.2}s left)", self.start.elapsed().as_secs_f64(), self.secs_left());
+                }
                 let closed = self.dom.root_dead;
                 let r = self.share_reward(lim0, has_inc, closed);
                 let r = self.gab_mix(r, closed);
