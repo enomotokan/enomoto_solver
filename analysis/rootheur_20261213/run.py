@@ -18,6 +18,9 @@ for th in ("t1", "t4"):
     CFGS[f"def_{th}"] = dict(BASE)
     # 試作 ROOTHEUR_ALLOC の (B) の形 (重い腕を空いたコアに配る)
     CFGS[f"rha_{th}"] = dict(BASE, ENOMOTO_MIP_ROOTHEUR_ALLOC="1")
+    # 試作 SUBMIP_EARLY (a: 段の始めにサブ MIP を前倒し、w: 待ちの前に RINS を出す) と、B との組
+    CFGS[f"sme_{th}"] = dict(BASE, ENOMOTO_MIP_SUBMIP_EARLY="aw")
+    CFGS[f"rhasme_{th}"] = dict(BASE, ENOMOTO_MIP_ROOTHEUR_ALLOC="1", ENOMOTO_MIP_SUBMIP_EARLY="aw")
 NAME, cfgs, seeds, pset = sys.argv[1], sys.argv[2].split(","), [int(x) for x in sys.argv[3].split(",")], sys.argv[4]
 TL = float(sys.argv[5]) if len(sys.argv) > 5 else 600.0
 if pset == "primalset":
@@ -74,6 +77,8 @@ def run(cfg, seed, mps, tl):
     if str(res.get("status")) == "not_solved" or str(res.get("status")).startswith("crash"):
         res["stderr_tail"] = lines[-STDERR_TAIL:]
     blk = [l[:600] for l in lines if "ROOTHEUR_ALLOC" in l][-12:]
+    # 並列のサブ MIP の出し・受け取りと SUBMIP_EARLY の行 (最初の 60 行。外側の根のものが先に出る)
+    res["smp"] = [l[:400] for l in lines if "SUBMIP_EARLY" in l or "parallel sub-MIP started (" in l or l.startswith("MIP:   parallel sub-MIP (")][:60]
     # 根の終わり (根のヒューリスティクスの後) の暫定解と時刻を、出た順に全部 (成分・再スタートの求解の行も混じる。外側の根は解析で選ぶ)
     import re as _re
     res["root_inc"] = [[m.group(1), float(m.group(2))] for m in (_re.match(r"MIP: after root heuristics: incumbent (.*) \(([\d.]+)s\)", l) for l in lines) if m]
