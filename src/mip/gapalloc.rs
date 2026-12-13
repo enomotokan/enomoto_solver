@@ -27,7 +27,9 @@ use super::hybrid::ArmStats;
 /// `l` = (b の) 改善の手の腕に Local-MIP 単独を足す (改善の手を一つの腕の集まりにする段の始め、17 節)、
 /// `2` = (b の) 2 段の選び: 上の段で木と改善の集まりを残りの重みで、下の段で改善の腕 (LCG の探索・RUINLM・大近傍探索・改善の役の LCG・
 /// Local-MIP・FJLCG の磨き) を相対改善 ÷ 手間で選ぶ (17 節)、
-/// `r` = (`2` の) 上の段の改善の集まりの成果に、下の段の相対改善を足す (最初の解は 1 と同じ尺度)
+/// `r` = (`2` の) 上の段の改善の集まりの成果に、下の段の相対改善を足す (最初の解は 1 と同じ尺度)、
+/// `n` = (`m` と) 段 2 の 2 段の選び: 入れ替わりのスレッドの使い道を、上の段 木 / 改善の集まり、下の段 LCG・Local-MIP・FJLCG の磨きで選ぶ
+/// (Local-MIP・磨きは入れ替わりのスレッドが自分で回す、17 節)
 fn val() -> &'static str {
     static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     V.get_or_init(|| env_str!("ENOMOTO_MIP_GAPALLOC").filter(|v| *v != "0" && *v != "off").unwrap_or("").to_string())
@@ -403,4 +405,86 @@ pub(crate) trait Neigh {
     fn name(&self) -> &'static str;
     /// 固定・締める (列, 下限, 上限) の並び。`lp` は今の LP 解 (あれば)
     fn pick(&mut self, ctx: &Ctx, lp: Option<&[f64]>) -> Vec<(usize, f64, f64)>;
+}
+
+// ---- 試作 `ENOMOTO_MIP_ROOTHEUR_ALLOC` (既定は切、analysis/rootheur_20261213): 根のヒューリスティクスの段を成果 ÷ 手間で回す ----
+
+/// `ENOMOTO_MIP_ROOTHEUR_ALLOC` (既定は切)
+pub(crate) fn rootheur_alloc_on() -> bool {
+    env_str!("ENOMOTO_MIP_ROOTHEUR_ALLOC").is_some()
+}
+
+/// 根のヒューリスティクスの配分 (HEAD5 経由の利用者の承認、案 (1)〜(4))。
+/// - 腕: 根のヒューリスティクスの 1 本 1 本と、木 (根の段を終えて木に進む)。決定的なヒューリスティクスは同じ状態で回し直しても同じ結果なので
+///   1 回で外す。まだ回していない腕どうしは事後も手間の見込みも同じなので、同点は今の既定の並び (軽い順) で破る (= 並びの順に見る)。
+/// - 事前: 全部の腕で同じ Beta(1, 1)。ヒューリスティクスの腕は 1 回きりで自分の事後が育たないので、回した腕の成果をまとめた
+///   Beta(1 + 成果の和, 1 + 回数 − 成果の和) を、次に回す腕の事後とする (「根のヒューリスティクス全体の見込み」)。木は根の段では
+///   まだ回していないので事前のまま。
+/// - 成果: 相対改善 (改善前の暫定解と根の下界の差のうち縮めた割合、0〜1)。最初の解は 1。
+/// - 手間: 次の腕の手間の見込みは、回した腕の手間の平均 (まだなければ木と同じ)。木の 1 切れの手間は根の LP の手間 (ノード 1 つ分の目安)。
+/// - 打ち切り: 次の腕の前に、ヒューリスティクスの θ ÷ 手間の見込み と 木の θ ÷ 根の LP の手間 を抽出で比べ、木が勝てば根の段を終える。
+///   新しい決め打ちの閾値は置かない。
+#[derive(Clone, Debug)]
+pub(crate) struct RootHeurAlloc {
+    rng: u64,
+    /// 回した腕の数・成果の和・手間の和
+    pub n: f64,
+    pub gain: f64,
+    pub ticks: f64,
+    /// 木の 1 切れの手間 (根の LP の手間、`crate::ticks::total` の単位)
+    tree_ticks: f64,
+    /// 打ち切った (以後の腕は回さない)
+    pub stopped: Option<&'static str>,
+}
+
+impl RootHeurAlloc {
+    pub(crate) fn new(seed: u64, tree_ticks: f64) -> Self {
+        RootHeurAlloc { rng: seed | 1, n: 0.0, gain: 0.0, ticks: 0.0, tree_ticks: tree_ticks.max(1.0), stopped: None }
+    }
+
+    /// Beta(a, b) の標本の対数 (小さい形の Gamma が 0 に潰れないよう対数で)
+    fn ln_beta_s(&mut self, a: f64, b: f64) -> f64 {
+        let lx = ln_gamma_s(a, &mut self.rng);
+        let ly = ln_gamma_s(b, &mut self.rng);
+        let hi = lx.max(ly);
+        if hi.is_finite() { lx - (hi + ((lx - hi).exp() + (ly - hi).exp()).ln()) } else { f64::NEG_INFINITY }
+    }
+
+    /// 腕 `name` を回す前に呼ぶ。木が勝てば打ち切って true (以後も true)
+    pub(crate) fn stop_before(&mut self, name: &'static str) -> bool {
+        if self.stopped.is_some() {
+            return true;
+        }
+        // まだ 1 本も回していなければ、ヒューリスティクスと木は事後も手間の見込みも同じ (同点)。同点は既定の並び (木は最後) で破る
+        if self.n == 0.0 {
+            return false;
+        }
+        let per_h = (self.ticks / self.n).max(1.0);
+        let lh = self.ln_beta_s(1.0 + self.gain, 1.0 + (self.n - self.gain).max(0.0)) - per_h.ln();
+        let lt = self.ln_beta_s(1.0, 1.0) - self.tree_ticks.ln();
+        if lt > lh {
+            self.stopped = Some(name);
+            return true;
+        }
+        false
+    }
+
+    /// 回した腕の成果 (0〜1) と手間
+    pub(crate) fn note(&mut self, gain: f64, ticks: f64) {
+        self.n += 1.0;
+        self.gain += gain.clamp(0.0, 1.0);
+        self.ticks += ticks.max(0.0);
+    }
+
+    pub(crate) fn line(&self) -> String {
+        format!(
+            "pulls {} gain {:.4} ticks {:.3e} (mean {:.3e}), tree slice {:.3e}, stopped {}",
+            self.n,
+            self.gain,
+            self.ticks,
+            if self.n > 0.0 { self.ticks / self.n } else { 0.0 },
+            self.tree_ticks,
+            self.stopped.map_or("no".to_string(), |s| format!("before {s}"))
+        )
+    }
 }

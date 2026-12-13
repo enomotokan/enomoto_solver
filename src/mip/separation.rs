@@ -11,6 +11,11 @@ use super::domain::FEASTOL;
 use super::lp::{LpStatus, SolveLimits, VarStatus};
 use super::solver::Solver;
 
+/// 試作 `ENOMOTO_MIP_CUTSTOP_PERCUT` (既定は切): 根のカットのループを、ラウンドの 1 本あたりの伸びがそれまでの平均を下回ったら止める
+pub(super) fn cutstop_percut_on() -> bool {
+    env_str!("ENOMOTO_MIP_CUTSTOP_PERCUT").is_some_and(|v| v != "0")
+}
+
 /// 試作 `ENOMOTO_MIP_ZH_ADAPT` (既定は切): zero-half を成果 ÷ 手間で回すかどうか決める ([`Solver::zh_adapt_keep`])
 pub(super) fn zh_adapt_on() -> bool {
     env_str!("ENOMOTO_MIP_ZH_ADAPT").is_some_and(|v| v != "0")
@@ -2396,6 +2401,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let mut obj_hist: Vec<f64> = vec![prev_obj];
         // カットを加える前の根の LP の値 (`ENOMOTO_MIP_CUT_STRONG_AUTO` の判定用)
         let cut_lp0 = prev_obj;
+        // 試作 `ENOMOTO_MIP_CUTSTOP_PERCUT` ([`cutstop_percut_on`]): これまでに入れたカットの本数 (外したラウンドは数えない)
+        let percut = cutstop_percut_on() && job.is_none() && !self.params.submip;
+        let mut percut_n = 0usize;
         // `ENOMOTO_T_MIP_CUT_PROG_WIN` = W (> 0): 直近 W ラウンドの目的値の伸びが、ループ全体の伸びの
         // `ENOMOTO_T_MIP_CUT_PROG_EPS` 倍未満なら止める (進み具合による停滞判定。伸びが続く間はラウンド数の上限まで回す)
         let prog_win = if self.params.submip { 0 } else { tunable!("ENOMOTO_T_MIP_CUT_PROG_WIN", 0usize, usize) };
@@ -4642,6 +4650,33 @@ impl<'a, L: MipLp> Solver<'a, L> {
             ok_lp_iters = ok_lp_iters.max(self.lp.total_iterations() - it0);
             cl_last_ok_cuts = rows.len();
             let obj = self.lp.objective();
+            // 試作 `ENOMOTO_MIP_CUTSTOP_PERCUT` (利用者の案、HEAD5 の依頼 2026-12-13、既定は切): 今のラウンドの 1 本あたりの伸び (今 − 前) ÷ 今回の本数 が、
+            // それまでの 1 本あたりの伸び (前 − カットの前の根の LP) ÷ それまでの本数 を下回ったら、今回のカットを外してループを終える (新しい閾値なし)
+            if percut && !rows.is_empty() {
+                let gain_now = (obj - prev_obj) / rows.len() as f64;
+                let avg = if percut_n > 0 { (prev_obj - cut_lp0) / percut_n as f64 } else { f64::NEG_INFINITY };
+                if gain_now < avg {
+                    let mut remove = vec![false; self.lp.num_rows()];
+                    for r in remove.iter_mut().skip(saved_rows) {
+                        *r = true;
+                    }
+                    self.delete_lp_rows(&remove);
+                    if let Some(ss) = &saved_state {
+                        self.lp.restore_state(ss);
+                    }
+                    let st2 = self.lp.solve(&SolveLimits { deadline: self.deadline, ..Default::default() });
+                    if self.params.verbose {
+                        eprintln!(
+                            "MIP: cut round {round}: CUTSTOP_PERCUT: gain per cut {gain_now:.4e} ({} cuts) < mean {avg:.4e} ({percut_n} cuts so far); removed the round's cuts ({st2:?}, obj {:.10e}) and stop",
+                            rows.len(),
+                            self.lp.objective() + p.offset
+                        );
+                    }
+                    cutstop = "percut";
+                    break;
+                }
+                percut_n += rows.len();
+            }
             if bc_eff {
                 super::bigmcyc_note_round(bc_cnt.0, bc_cnt.1, obj - prev_obj, t_lp0.elapsed().as_secs_f64(), t_loop_wall.elapsed().as_secs_f64(), obj - cut_lp0, round, self.params.verbose);
                 bc_cnt = (0, 0);
@@ -9678,6 +9713,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 true
             };
             let mut nb = 0usize;
+            // 試作 `ENOMOTO_MIP_PARHOLD` の `c` ([`super::fj::sep_hold`]): 根の段の主の分離の並列を区間に数える
+            let _ph = super::fj::sep_hold(nth);
             let cpus: Vec<f64> = std::thread::scope(|sc| {
                 let hs: Vec<_> = (0..nth)
                     .map(|_| {
@@ -10321,6 +10358,8 @@ fn sep_parallel_parts(c: &SepParCtx, row_m: usize, zh_on: bool, clique: Option<&
     let hnfcut_st = super::hnfcut::snapshot();
     let cutclq_st = super::cutclq::snapshot();
     let cutclq_ref = &cutclq_st;
+    // 試作 `ENOMOTO_MIP_PARHOLD` の `c` ([`super::fj::sep_hold`]): 根の段の主の分離の並列を区間に数える
+    let _ph = super::fj::sep_hold(nth);
     let parts: Vec<(Vec<(usize, Vec<Candidate>)>, f64)> = std::thread::scope(|sc| {
         let hs: Vec<_> = (0..nth)
             .map(|_| {
@@ -10592,6 +10631,8 @@ fn gen_cuts_parallel(
     // (逐次の分離の `push` の確かめを通らない道)
     let dbg_x: Option<Vec<f64>> = if env_str!("ENOMOTO_MIP_INTVUB_CHECK").is_some() { super::solver::DEBUG_SOL.with(|d| d.borrow().clone()) } else { None };
     let dbg_ref = &dbg_x;
+    // 試作 `ENOMOTO_MIP_PARHOLD` の `c` ([`super::fj::sep_hold`]): 根の段の主の分離の並列を区間に数える
+    let _ph = super::fj::sep_hold(nth);
     let parts: Vec<(Vec<(usize, Vec<Candidate>)>, f64)> = std::thread::scope(|sc| {
         let hs: Vec<_> = (0..nth)
             .map(|t| {
