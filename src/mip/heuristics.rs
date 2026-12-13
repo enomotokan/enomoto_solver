@@ -2179,6 +2179,24 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 self.smb_end();
                 return r;
             }
+            Some((k, super::sublcg::Front::Drop)) => {
+                // 診断 `ENOMOTO_MIP_SUBLCG_CHECK=1`: 捨てた近傍もそのまま解き、打ち切り値より良い解が出たら知らせる (前段の誤り)
+                let r = if super::sublcg::check() {
+                    let lim = self.prune_limit();
+                    let r = self.solve_submip_problem_body(sub, node_limit, cutoff);
+                    super::sublcg::add(k, 17, 1);
+                    let z = self.incumbent.as_ref().map(|(_, x)| self.p.objective(x));
+                    if let Some(z) = z.filter(|&z| r.as_ref().is_some_and(|x| x.1) && z < lim - 1e-6 * (1.0 + lim.abs())) {
+                        super::sublcg::add(k, 16, 1);
+                        eprintln!("SUBLCG_BAD: {} dropped a neighbourhood holding a better solution: {z} (prune limit {lim})", self.heur_label);
+                    }
+                    r
+                } else {
+                    Some((super::solver::MipStatus::Infeasible, false))
+                };
+                self.smb_end();
+                return r;
+            }
             Some((k, super::sublcg::Front::Go(sat))) => Some((k, sat)),
             None => None,
         };
