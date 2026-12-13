@@ -325,6 +325,48 @@ FnawU の標本 (analysis/wasteaudit_20261213 の 2 節) と同じ道具 (gsampl
 - 逆向きの例: neos17 (u5・v5)。前処理の終わりの暫定解をなくし、根の終わりの差 0 → 0.021、rc 固定 22 → 1、自由な列 451 → 509、2.7 → 3.1 秒。
   u・v が前処理の間の FJ・Local-MIP を止めた分。
 
+## 9. 4T の前処理の非決定性 ((F)) と DET1T の `P` (commit 0968be517c、既定の道筋を変える)
+
+- 原因の一つ: LINLEARN の門の時計 `det1t_lin_work()` が、1T では手間の数 (DET1T の `W`)、2T 以上では壁時計 (μ秒) だった。
+  - 4T の前処理の主の LCG でも壁時計で数えていたので、門の開け閉めが実行ごとに変わった。
+  - 見つけ方: 診断 `ENOMOTO_MIP_DETTRACE` (src/mip/lcg.rs、既定は切)。衝突ごとに決定の列・領域の指紋・刻みの内訳を出す。
+  - bnatt400 2T: 衝突 125 までは決定も領域も同じで、刻みの lin の数 (lx[12]) だけが違った。そこから分かれ、round 2 の衝突は 252 対 251。
+- 直し: DET1T の既定を `onilkW` から `onilkWP` に変えた。
+  - `P` = 前処理の主の LCG (`prelcg::in_main()`) では、スレッド数によらず手間の時計で数える。
+  - 1T の道筋は変わらない (check_default 全部一致、cargo test 528 件通過)。
+- 直した後: bnatt400・bnatt500・mas74・eil33-2・neos17 の 4T で、最初の前処理が 3 回とも同じになった。前の形 (onilkW) では bnatt500 が 3 回で 3 通りだった。
+
+### plan6 (res6_p58l.jsonl、P58 + lcgproof の 69 問、4T、種 1、60 秒、集計 agg6.py)
+
+形は dp = 新しい既定 (onilkWP)、dpr = dp の繰り返し、dw = 前の形 (onilkW)。
+
+| 形 | 解けた数 (69 問中) | 時間の比 (幾何平均、dp 比) | 1 秒超 (56 問) | 最初の暫定解の時刻の比 | 値の食い違い |
+|---|---|---|---|---|---|
+| dp | 55 | 1 | 1 | 1 | 0 |
+| dpr | 55 | 1.002 | 1.003 | 1.004 | 0 |
+| dw | 55 | 1.039 | 1.044 | 1.018 | 0 |
+
+- 遅くはならない。dw より少し速いが、4T の木の揺れと分けられる差ではない。
+  - 大きく違った問題 (秒、dp / dpr / dw): qiu 7.5 / 7.6 / 17.6、30n20b8 19.1 / 32.1 / 29.1、nu25-pr12 1.7 / 1.7 / 2.6、drayage-25-23 1.0 / 2.8 / 2.5。
+  - 30n20b8 と drayage-25-23 は dp と dpr の間でも同じほど違うので、揺れ。
+- 解けた問題の顔ぶれは 3 つの形で同じ。
+
+### 決定性 (最初の前処理の PRELCG の行を、最初の carried の行まで、秒を除いて比べる)
+
+| 比べたもの | 一致 (69 問中) |
+|---|---|
+| dp と dpr | 60 |
+| plan4 の d4 と d4r (前の形、同じ比べ方) | 58 |
+| dp と dw | 33 |
+
+- `P` で直した源は消えたが、4T の前処理の非決定性はまだ残る (60/69)。残りの 9 問:
+  mc11、neos-827175、p200x1188c、rout、sp150x300d、supportcase26、chromaticindex512-7、neos-2978193-inde、net12。
+  - 衝突が 0 でも、使った刻みが実行ごとに違う。例: mc11 round 3 は予算 7.658e5 に対して 1.798e6 と 7.858e5。neos-827175 round 1 は 5.856e7 と 5.836e7。
+    LCG の止め方 (予算の見方か、他のスレッドからの止め) に、刻みの外のものが入っているらしい。
+  - chromaticindex512-7: 刻みと衝突の数は同じで、段の暫定解の指紋 (phase incumbent fingerprint) だけが違う。並列の発見法の暫定解が入る時点の差。
+  - p200x1188c・rout・sp150x300d: round 2 の衝突の数が違う (6 対 0、25 対 24、7 対 27)。
+- 次に調べるなら、使った刻みが予算を大きく超える mc11 round 3 から (DETTRACE で衝突 0 の呼び出しの刻みの内訳を見る)。
+
 ## ファイル
 
 - run.py: 計測の台本 (dseunit_20261213/run.py の写し。残す行に PRELCG P・PRBPAR を足した)。tags.json: 形。
@@ -332,5 +374,6 @@ FnawU の標本 (analysis/wasteaudit_20261213 の 2 節) と同じ道具 (gsampl
 - plan1.sh・plan1.out: PRBPAR の確かめ。res4.jsonl・res_p58l.jsonl・fuzz.out・logs/ (gzip)。
 - plan4.sh・plan4.out・res4_six.jsonl・res4_p58l.jsonl・fuzz4.out: 7 節。
 - plan5.sh・plan5.out・res5_p58l.jsonl・shrink5.py・shrink5.md: 8 節。
+- plan6.sh・plan6.out・res6_p58l.jsonl・agg6.py: 9 節。
 - gtl.py: gsample の標本を時刻ごとに並べる。
 - try/: 試しのログ・標本 (gzip)。

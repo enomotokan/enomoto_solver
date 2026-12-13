@@ -9,7 +9,7 @@ for l in open(f):
 def rel(a,b):
     if a is None or b is None: return None
     return (a-b)/max(1.0,abs(b))
-for arm in ['a','ab','abc']:
+for arm in (sys.argv[4].split(',') if len(sys.argv)>4 else ['a','ab','abc']):
     up=[];dn=[]
     for (p,s,c),r in R.items():
         if c!=arm: continue
