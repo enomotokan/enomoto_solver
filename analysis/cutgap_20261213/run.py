@@ -3,8 +3,8 @@ python run.py [出力 [問題,...]] → 240 問 (analysis/rel240d_20261209/probl
 根の LP の値 (カットの前) と根の終わりの下界を res.jsonl に足す (途中から再開できる。済んだ (問題, 腕) は飛ばす。ソルバーは同時に 1 つ)。
 - ours: Model.solve(node_limit=1)。結果の root_lp_value (最初の根の LP) と root_bound (最後の根の切除平面ループの後の下界)。
   環境変数 SG_DIAG=1 なら ENOMOTO_MIP_SEPSTAT・ENOMOTO_MIP_LOG を付け、ログ (stderr) を logs/ に残す (分離器ごとの伸び、2 節)。
-- highs: highspy、mip_max_nodes = 1、mip_rel_gap = 0、threads 1、random_seed 1。ログの表の行から、Proc. = 0 の行で最初の有限の
-  BestBound (根の LP) と最後の BestBound (根の終わり。再スタートがあれば後の根) を取る。
+- highs: highspy、mip_max_nodes = 1、mip_rel_gap = 0、threads 1、random_seed 1。ログの表の行から、Proc. = 0 の行で LpIters > 0・Cuts = 0 の最初の
+  BestBound (根の LP。その前の有限の値は列の上下限からの下界のことがある) と最後の BestBound (根の終わり。再スタートがあれば後の根) を取る。
 - 上限 TL 秒 (既定 300)。根が終わらなければ status で分かる (ours は time_limit、highs は Proc. = 0 のまま)。
 """
 import gzip, json, os, re, subprocess, sys, time
@@ -50,7 +50,6 @@ if OUT.exists():
     for l in OUT.read_text().splitlines():
         if l.strip():
             r = json.loads(l); done.add((r["problem"], r["arm"]))
-ROW = re.compile(r"^\s?([A-Za-z ])\s+(\d+)\s+(\d+)\s+(\d+)\s+\S+\s+(\S+)\s+(\S+)")
 
 def child(kind, mps, p):
     env = {k: v for k, v in os.environ.items() if not k.startswith("ENOMOTO_")}
@@ -70,18 +69,20 @@ def child(kind, mps, p):
             res = json.loads(l[7:])
     r = {"result": res, "returncode": rc, "wall": round(time.time() - t0, 1)}
     if kind == "highs":
-        lp, last, rows = None, None, 0
+        lp, last, rows, first = None, None, [], None
         for l in log.splitlines():
-            m = ROW.match(l)
-            if not m: continue
-            try: proc, bb = int(m.group(2)), float(m.group(5))
+            t = l.split()
+            if len(t) >= 13 and len(t[0]) == 1 and t[0].isalpha(): t = t[1:]
+            if len(t) != 12 or not t[0].isdigit() or not t[-1].endswith("s"): continue
+            try: proc, bb, cuts, its = int(t[0]), float(t[4]), int(t[7]), int(t[10])
             except ValueError: continue
             if proc != 0: continue
-            rows += 1
-            if bb not in (float("inf"), float("-inf")):
-                if lp is None: lp = bb
-                last = bb
-        r.update({"root_lp_value": lp, "root_bound": last, "restarts": log.count("restarting"), "rows0": rows})
+            rows.append([bb, cuts, int(t[8]), its, t[11]])
+            if bb in (float("inf"), float("-inf")): continue
+            if first is None: first = bb
+            if lp is None and its > 0 and cuts == 0: lp = bb
+            last = bb
+        r.update({"root_lp_value": lp, "root_bound": last, "first_finite": first, "restarts": log.count("restarting"), "rows0": rows})
     else:
         r.update({k: (res or {}).get(k) for k in ("root_lp_value", "root_bound")})
     if DIAG:
