@@ -227,6 +227,16 @@ pub(crate) fn lcgprimal(c: char) -> bool {
     V.get_or_init(|| env_str!("ENOMOTO_MIP_LCGPRIMAL").filter(|v| *v != "0" && *v != "off").unwrap_or("").to_string()).contains(c)
 }
 
+/// 試作 `ENOMOTO_MIP_LPLCG` (既定は切、analysis/lockfill_20261213、親 HEAD5 の依頼の (2)): 根の LP の値が証明に効かない問題で、LCG を優先する。
+/// - 根の LP の中 (ROOTLCG l): 暫定解があり目的が整数値 (刻みあり) なら、LP の合間の LCG の取り分を 1 にする (LCG は LP と同じ秒まで)。
+/// - 根の LP の後 (カットの前): 根の LP の値が刈りの上限に届かない (切り上げても暫定解 − 刻みより下) なら、全体の探索役を、この求解でここまでに
+///   使った手間を予算として回す。閉じれば根を閉じる (カット・発見法・木を省く)。
+/// chromaticindex1024-7 1T: 根の LP 約 5 秒の値 3 は暫定解 4 の証明に効かず、証明は LCG (約 3400 衝突) だけでついていた
+pub(crate) fn lplcg() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| env_str!("ENOMOTO_MIP_LPLCG").is_some_and(|v| v != "0" && v != "off"))
+}
+
 /// 試作 `ENOMOTO_MIP_LCGPHASE` (既定オフ、analysis/lcg_20261202 18 節): LCG の探索役の好む値 (phase) の出所。
 /// - `l`: LP 解を丸めた値 (暫定解でなく)。HYBRID の `g` の腕では、引くたびに今の LP 解で置き直す。下界が最適値に届いていて暫定解だけが
 ///   遠い問題 (supportcase18: 下界 48、暫定解 50) で、暫定解のまわりでなく LP 解のまわりを探す
@@ -7498,7 +7508,14 @@ fn drop_redundant_rows(prob: MipProblem, verbose: bool) -> MipProblem {
 /// `ENOMOTO_MIP_CLQEXT_CAP` (既定で使う、`0`・`off` で使わない。analysis/rootlp_iter_20261211 の 8 節): クリーク行の拡張 ([`extend_clique_rows`]) で
 /// 足す文字 (非零) の数の全体に、拡張の前のモデルの非零の数までの上限を置く。HiGHS のクリークの統合 (`HighsCliqueTable::runCliqueMerging`) の
 /// `maxNewEntries = numEntries + numModelNonzeros` (足す項目はモデルの非零の数まで) と同じ考えで、新しい閾値は作らない。
-/// ns1760995 では上限がなく、非零 160 万の問題に 5487 万を足して (55 秒) 根の LP が 600 秒で終わらなかった
+/// ns1760995 では上限がなく、非零 160 万の問題に 5487 万を足して (55 秒) 根の LP が 600 秒で終わらなかった。
+///
+/// 上限は正味の増え (2026-12-12、利用者の判断・HEAD5 の依頼、analysis/worse_slow_20261212 の 4 節): 足した文字の数から、支配されて消える
+/// クリーク行の非零を引いた数で比べる (HiGHS の `numEntries` もクリークの包含で消したクリークの分だけ減る)。拡張を 1 行ずつ進め、
+/// 行の拡張の後の集合 S が既にある行に含まれれば S の行は拡張せずに消し、S に含まれる既にある行は消して (拡張していれば元の形に戻して
+/// 足した分を返す) 正味に数える。PRBSIMPLE=fcn の後の ns1760995 は 58 万行を拡張して 57 万行が支配で消え、根の LP が 57 万行 → 2.7 万行に
+/// なる (総量の上限では 1.4 万行で止まり、根の LP が 600 秒で終わらなかった)。消える行の組は最後の支配の判定と同じ。
+/// `=total` で前の形 (総量で比べる)
 fn clqext_cap_on() -> bool {
     env_def!("ENOMOTO_MIP_CLQEXT_CAP", "1").is_some()
 }
@@ -7562,6 +7579,15 @@ fn extend_clique_rows(mut prob: MipProblem, verbose: bool) -> MipProblem {
     // 片側の集合詰め込み行の文字の集合 (拡張の後)。ほかの片側の集合詰め込み行に含まれる行は冗長なので消す
     // (`ENOMOTO_MIP_CLIQUE_EXTEND_KEEP_DOMINATED` で消さない)。HiGHS のクリークの統合も含まれるクリークを消す
     let mut clique_rows: Vec<(usize, Vec<u32>)> = Vec::new();
+    // `CLQEXT_CAP` の正味の数え (支配の判定を拡張と並べて進める。`ENOMOTO_MIP_CLIQUE_EXTEND_KEEP_DOMINATED` では行を消さないので総量)
+    // `ENOMOTO_MIP_CLQEXT_CAP=total` で前の形 (足した文字の総量で比べる。比べの腕と戻す口)
+    let inc_dom = clqext_cap_on() && env_def!("ENOMOTO_MIP_CLQEXT_CAP", "1") != Some("total") && env_str!("ENOMOTO_MIP_CLIQUE_EXTEND_KEEP_DOMINATED").is_none();
+    // 文字 -> それを含むクリーク行 (clique_rows の添字)、最小の文字 -> その文字で始まるクリーク行、消えたクリーク行、拡張した行の undo の位置
+    let mut inc_by_lit: std::collections::HashMap<u32, Vec<usize>> = std::collections::HashMap::new();
+    let mut inc_first: std::collections::HashMap<u32, Vec<usize>> = std::collections::HashMap::new();
+    let mut inc_gone: Vec<bool> = Vec::new();
+    let mut undo_at: std::collections::HashMap<usize, usize> = std::collections::HashMap::new();
+    let mut removed = 0usize;
     // 途中で止めたか ([`presolve_stop`])。そこまでに足した文字はどれも衝突グラフの辺によるので正しい。支配された行の除去はしない
     let mut stopped = false;
     for i in 0..rows.len() {
@@ -7571,7 +7597,7 @@ fn extend_clique_rows(mut prob: MipProblem, verbose: bool) -> MipProblem {
             break;
         }
         // 全体の上限に着いたら、残りの行は拡張しない (HiGHS も上限を越えたクリークの後で止める)。ここまでの拡張は使う
-        if added >= add_cap {
+        if added.saturating_sub(removed) >= add_cap {
             capped = true;
             break;
         }
@@ -7658,6 +7684,46 @@ fn extend_clique_rows(mut prob: MipProblem, verbose: bool) -> MipProblem {
         if !eq {
             let mut all: Vec<u32> = lits.iter().chain(&add).copied().collect();
             all.sort_unstable();
+            if inc_dom {
+                let c_new = clique_rows.len();
+                // (イ) 既にある行 d (同じ大きさなら番号の小さい d) が S を含むなら、S の行は消える: 拡張しない
+                let dominated_now = all.iter().min_by_key(|x| inc_by_lit.get(x).map_or(0, |v| v.len())).is_some_and(|x0| {
+                    inc_by_lit.get(x0).is_some_and(|v| v.iter().any(|&d| !inc_gone[d] && clique_rows[d].1.len() >= all.len() && all.iter().all(|x| clique_rows[d].1.binary_search(x).is_ok())))
+                });
+                if dominated_now {
+                    clique_rows.push((i, Vec::new()));
+                    inc_gone.push(true);
+                    removed += rows[i].len();
+                    continue;
+                }
+                // (ロ) S に真に含まれる既にある行は消える (最小の文字が S にある行だけが候補)。拡張していれば元の形に戻して足した分を返す
+                let mut gone_now: Vec<usize> = Vec::new();
+                for x in &all {
+                    if let Some(v) = inc_first.get(x) {
+                        for &c in v {
+                            if !inc_gone[c] && clique_rows[c].1.len() < all.len() && clique_rows[c].1.iter().all(|y| all.binary_search(y).is_ok()) {
+                                gone_now.push(c);
+                            }
+                        }
+                    }
+                }
+                for c in gone_now {
+                    inc_gone[c] = true;
+                    let ic = clique_rows[c].0;
+                    removed += rows[ic].len();
+                    if let Some(&k) = undo_at.get(&ic) {
+                        rows[ic] = undo[k].1.clone();
+                        row_lo[ic] = undo[k].2;
+                        row_up[ic] = undo[k].3;
+                    }
+                    clique_rows[c].1 = Vec::new();
+                }
+                for &x in &all {
+                    inc_by_lit.entry(x).or_default().push(c_new);
+                }
+                inc_first.entry(all[0]).or_default().push(c_new);
+                inc_gone.push(false);
+            }
             clique_rows.push((i, all));
         }
         if add.is_empty() {
@@ -7669,6 +7735,9 @@ fn extend_clique_rows(mut prob: MipProblem, verbose: bool) -> MipProblem {
                 fix_lits.extend(add.iter().copied());
             }
             continue;
+        }
+        if inc_dom {
+            undo_at.insert(i, undo.len());
         }
         undo.push((i, rows[i].clone(), row_lo[i], row_up[i]));
         let mut b2 = b;
@@ -7740,6 +7809,16 @@ fn extend_clique_rows(mut prob: MipProblem, verbose: bool) -> MipProblem {
         let mut order: Vec<usize> = (0..clique_rows.len()).collect();
         order.sort_by_key(|&c| clique_rows[c].1.len());
         let mut gone = vec![false; clique_rows.len()];
+        // `CLQEXT_CAP` の正味の数えで消えた行は消えたまま (その集合は空にしてある)
+        if inc_dom {
+            for (c, &g) in inc_gone.iter().enumerate() {
+                if g {
+                    gone[c] = true;
+                    keep[clique_rows[c].0] = false;
+                    dominated += 1;
+                }
+            }
+        }
         for &c in &order {
             let (i, ls) = &clique_rows[c];
             // 含む行の候補: 文字のうち含む行の最も少ないものから
@@ -7786,7 +7865,7 @@ fn extend_clique_rows(mut prob: MipProblem, verbose: bool) -> MipProblem {
         });
     }
     if verbose {
-        eprintln!("MIP: clique extension: {ext_rows} rows extended, {added} nonzeros added, {fixed} columns fixed, {dup} duplicate and {dominated} dominated rows removed ({} edges, {:.2}s){}", g.num_edges(), t0.elapsed().as_secs_f64(), if stopped { " (stopped by the time limit or the stop signal)" } else if capped { " (stopped at the cap on added nonzeros, CLQEXT_CAP)" } else { "" });
+        eprintln!("MIP: clique extension: {ext_rows} rows extended, {added} nonzeros added, {fixed} columns fixed, {dup} duplicate and {dominated} dominated rows removed ({} edges, {:.2}s){}{}", g.num_edges(), t0.elapsed().as_secs_f64(), if inc_dom { format!(" (net {} nonzeros against the cap {add_cap})", added as i64 - removed as i64) } else { String::new() }, if stopped { " (stopped by the time limit or the stop signal)" } else if capped { " (stopped at the cap on added nonzeros, CLQEXT_CAP)" } else { "" });
     }
     let mut q = MipProblem::from_rows(col_lo, col_up, std::mem::take(&mut prob.cost), prob.offset, prob.sense_sign, std::mem::take(&mut prob.is_int), rows, row_lo, row_up);
     q.conflict_edges = std::mem::take(&mut prob.conflict_edges);
