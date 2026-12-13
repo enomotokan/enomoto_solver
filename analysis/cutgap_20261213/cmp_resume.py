@@ -1,5 +1,5 @@
-"""RR2_RESUME の比べ (HEAD5 の依頼 2026-12-13、cutgap 3.1 節): SEEDS="1 2" python analysis/cutgap_20261213/cmp_resume.py <t1|t4> [並べる数] [腕]
-P58 と lcgproof の 19 問の和 × {def, resume} × 種 (SEEDS、既定 1) × 60 秒。結果は res_resume.jsonl (木に入る時刻 tree_start も)。"""
+"""RR2_RESUME と STALL_GAPSCALE の比べ (HEAD5 の依頼 2026-12-13、cutgap 3.1 節): SEEDS="1 2" python analysis/cutgap_20261213/cmp_resume.py <t1|t4> [並べる数] [腕]
+P58 と lcgproof の 19 問の和 × {def, resume, gapscale} × 種 (SEEDS、既定 1) × 60 秒。結果は res_resume.jsonl (木に入る時刻 tree_start も)。"""
 import json, os, subprocess, sys, time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -8,8 +8,8 @@ TL = 60
 P58 = json.loads((WT / "analysis/lcggain_20261208/p58.json").read_text())
 P19 = [p["problem"] for p in json.loads((WT / "analysis/lcggain_20261208/picked.json").read_text())["picked"]]
 PROBS = P58 + [p for p in P19 if p not in P58]
-PROBS += [p for p in ("mik-250-20-75-4", "n3div36", "p200x1188c", "comp07-2idx") if p not in PROBS]  # cutgap の型 R の 3 問と comp07-2idx
-CFG = {"def": {}, "resume": {"ENOMOTO_MIP_RR2_RESUME": "1"}}
+PROBS += [p for p in ("mik-250-20-75-4", "n3div36", "p200x1188c", "comp07-2idx", "dano3_3", "dano3_5", "neos17") if p not in PROBS]  # cutgap の型 R の 3 問と comp07-2idx、型 S の 3 問
+CFG = {"def": {}, "resume": {"ENOMOTO_MIP_RR2_RESUME": "1"}, "gapscale": {"ENOMOTO_MIP_STALL_GAPSCALE": "1"}}
 SEEDS = os.environ.get("SEEDS", "1").split()
 job, par = sys.argv[1], int(sys.argv[2]) if len(sys.argv) > 2 else 1
 if len(sys.argv) > 3:  # 回す腕を絞る (例: def,nolub)
@@ -38,6 +38,13 @@ def run(key):
     with open(OUT, "a") as f: f.write(json.dumps(r) + "\n")
     print(p, c, th, sd, res.get("status"), res.get("time"), flush=True)
 
+
+# 手元にない MPS は MIPLIB の公開の置き場から取る (別の台で回すため)
+sys.path.insert(0, str(WT / "scripts"))
+import run_miplib_benchmark as rb  # noqa: E402
+for p in PROBS:
+    if not (WT / ".miplib_cache" / f"{p}.mps").exists():
+        rb.fetch(p, WT / ".miplib_cache")
 
 with ThreadPoolExecutor(par) as ex:
     list(ex.map(run, [(p, c, sd) for sd in SEEDS for p in PROBS for c in CFG if (p, c, th, sd) not in done]))
