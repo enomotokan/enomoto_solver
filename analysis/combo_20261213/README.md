@@ -78,7 +78,7 @@ src/mip/separation.rs の 2 か所 (根のカットの選び、POOL の側の比
 確かめ:
 - check_default: exp-1-500-5-5 のノード数が 0 → 1、qnet1 が 16 → 56 に変わった。目的値は同じで、2 回解いても同じ。
   そこで ref_default.json を書き直した。`ENOMOTO_T_CUTSEL_HIGHS_MAXPAR=0.1` を渡すと前の基準と全部一致する。
-- cargo test、fuzz の結果は下に書く。
+- fuzz の一式 (本当の 1T・4T、highspy 1.16.1): 22 本とも bad 0 (fuzz_tiny の REFBAD 134 は前からの比べ先のずれ)。cargo test は push_checked.sh で回した。
 
 1T で道筋が変わる問題 (根の下界かノード数が違う): Gzxc の計測 (res_par05.jsonl、1T 種 1、60 秒、版 26b63c2f4) で両方解けた 49 問のうち 13 問。
 
