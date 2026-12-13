@@ -4799,6 +4799,11 @@ pub(super) fn end_diag() -> bool {
     env_str!("ENOMOTO_MIP_END_DIAG").is_some()
 }
 
+/// [`end_diag`] (ほかの模組から読む口)
+pub(crate) fn end_diag_pub() -> bool {
+    end_diag()
+}
+
 /// スレッドの間で共有する学習の記録 (通し番号つき、古いものから捨てる)。
 #[derive(Default)]
 struct Learned {
