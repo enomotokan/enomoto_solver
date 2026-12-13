@@ -1797,6 +1797,31 @@ impl Shared {
         up
     }
 
+    /// 試作 `GAPALLOC` の `i` (HEAD5 経由の利用者の方針): ノードを取れない木のスレッドが回す改善の腕を、下の段で選ぶ (Local-MIP 1・FJLCG の磨き 2。
+    /// LCG は専用のスレッドが回すので選ばない)。暫定解がない、または 1 切れの長さ (LCG の区切りの手間の平均) がまだないときは `None`
+    pub(crate) fn idle_pick(&self) -> Option<(u8, f64)> {
+        if !self.limit().is_finite() || self.closed.load(Ordering::Relaxed) {
+            return None;
+        }
+        let mut e = self.eff.lock().unwrap();
+        if e.ga_lt.1 == 0 {
+            return None;
+        }
+        let slice = e.ga_lt.0 / e.ga_lt.1 as f64;
+        let low = e.ga_low.get_or_insert_with(|| super::gapalloc::ShareAlloc::new(3, 0x6A9C_110C_5EED_0003));
+        Some((low.pick(&[false, true, true], f64::INFINITY) as u8, slice))
+    }
+
+    /// 試作 `GAPALLOC` の `i`: ノードを取れない木のスレッドが回した改善の腕 `k` の成果 (始めの目的値 `z0` から `z1` への相対改善、定数項を除く) と手間を
+    /// 下の段に記す
+    pub(crate) fn idle_note(&self, k: u8, z0: f64, z1: f64, used: f64) {
+        let r = if z0.is_finite() && z1 < z0 { super::lcgprimal::rel_imp(z0, z1) } else { 0.0 };
+        let mut e = self.eff.lock().unwrap();
+        if let Some(l) = e.ga_low.as_mut() {
+            l.note(k as usize, r, used);
+        }
+    }
+
     /// 試作 `GAPALLOC` の `n` (入れ替わりのスレッドの側): 改善の腕の 1 切れを終えた。成果を記して次の役を選ぶ
     pub(crate) fn imp_done(&self, used: f64) {
         let mut e = self.eff.lock().unwrap();
