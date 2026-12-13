@@ -21035,10 +21035,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         if ncl_has('s') {
                             self.node_cleanup_rows();
                         }
-                        // 置いた基底が親の LP の最適基底のままなら、その LU を使う (行が変わっていれば使わない)
-                        if let Some(s) = &sib_lu {
+                        // 置いた基底が親の LP の最適基底のままなら、その LU を使う (行が変わっていれば使わない)。
+                        // 取り出した控え (`sib_lu`) はここで手放す: 持ったままノードの LP を解くと、LU キャッシュの `Arc` が共有のままになり、
+                        // 求解の始めに FtLu をまるごと複製していた (analysis/copyaudit_20261213。値は同じなので道筋は変わらない)
+                        if let Some(s) = sib_lu.take() {
                             if n.basis_epoch == self.row_log.len() {
-                                let ok = self.lp.adopt_lu_snapshot(s);
+                                let ok = self.lp.adopt_lu_snapshot(&s);
                                 if ok && mem1_siblu_keep().is_some() {
                                     MEM1_SIBLU_STATS[3].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                                 }
