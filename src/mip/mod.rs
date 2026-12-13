@@ -227,6 +227,16 @@ pub(crate) fn lcgprimal(c: char) -> bool {
     V.get_or_init(|| env_str!("ENOMOTO_MIP_LCGPRIMAL").filter(|v| *v != "0" && *v != "off").unwrap_or("").to_string()).contains(c)
 }
 
+/// 試作 `ENOMOTO_MIP_LPLCG` (既定は切、analysis/lockfill_20261213、親 HEAD5 の依頼の (2)): 根の LP の値が証明に効かない問題で、LCG を優先する。
+/// - 根の LP の中 (ROOTLCG l): 暫定解があり目的が整数値 (刻みあり) なら、LP の合間の LCG の取り分を 1 にする (LCG は LP と同じ秒まで)。
+/// - 根の LP の後 (カットの前): 根の LP の値が刈りの上限に届かない (切り上げても暫定解 − 刻みより下) なら、全体の探索役を、この求解でここまでに
+///   使った手間を予算として回す。閉じれば根を閉じる (カット・発見法・木を省く)。
+/// chromaticindex1024-7 1T: 根の LP 約 5 秒の値 3 は暫定解 4 の証明に効かず、証明は LCG (約 3400 衝突) だけでついていた
+pub(crate) fn lplcg() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| env_str!("ENOMOTO_MIP_LPLCG").is_some_and(|v| v != "0" && v != "off"))
+}
+
 /// 試作 `ENOMOTO_MIP_LCGPHASE` (既定オフ、analysis/lcg_20261202 18 節): LCG の探索役の好む値 (phase) の出所。
 /// - `l`: LP 解を丸めた値 (暫定解でなく)。HYBRID の `g` の腕では、引くたびに今の LP 解で置き直す。下界が最適値に届いていて暫定解だけが
 ///   遠い問題 (supportcase18: 下界 48、暫定解 50) で、暫定解のまわりでなく LP 解のまわりを探す
