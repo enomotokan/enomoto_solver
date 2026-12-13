@@ -131,6 +131,13 @@ qnet1 のノード数が 24 → 16 に変わった (目的値は同じ。2 回�
 mik-250-20-75-4 のノード数が 20449 → 22831 に変わった (目的値は同じ。2 回解いて同じ) ので、`ref_default.json` を書き直した。手間の数えが
 変わり、手間で測る予算 (1 スレッドの時計) の配分が変わったもの。`ENOMOTO_DSE_UNIT_TICK=0` を引数で渡すと前の基準と全部一致する
 (analysis/dseunit_20261213)。
+2026-12-13: `ENOMOTO_MIP_CUTSEL_PROBE_SEPW` (カットの選びの比べの手間に分離の手間を入れる、数え漏れの直し。HEAD5 の依頼、analysis/worse_dual2_20261212 の 5 節)
+で qnet1 のノード数が 16 → 28 に変わった (目的値は同じ。2 回解いて同じ) ので、`ref_default.json` を書き直した。`ENOMOTO_MIP_CUTSEL_PROBE_SEPW=0` を
+引数で渡すと前の基準と全部一致する。
+2026-12-13 (2 回目): `ENOMOTO_MIP_CUTSEL_PROBE_SEPW` を「比べの時間の予算を手間の時計で見て止めるだけ」の形に直した (最初の形は berkel で選びが変わり
+悪化した) ので、qnet1 のノード数が 28 → 16 に戻り、`ref_default.json` を書き直した。今の基準は `SEPW=0` でも全部一致する (この 6 問では止めが効かない)。
+2026-12-13 (EARLYHEUR): `ENOMOTO_MIP_EARLYHEUR` の既定を `t` (trivial を根の LP の前に) にしても 6 問とも基準と一致した (道筋が変わらない)
+ので、`ref_default.json` は書き直していない (analysis/earlyheur_20261213 7 節)。
 """
 import json, os, subprocess, sys
 from pathlib import Path

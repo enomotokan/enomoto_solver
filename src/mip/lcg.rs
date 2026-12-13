@@ -881,7 +881,8 @@ pub struct ProbeCap {
     pub clq_gain: usize,
     /// 同: クリークの成果で伸ばす窓 (基準の率 = 基準の手間の上限までの成果 ÷ 手間、今の窓の始めの (手間, 成果)、今の窓の終わりの手間)。
     /// 基準の上限を越えたら窓 (幅 `cap0`) を足していき、窓の成果 ÷ 手間が基準の率を下回ったら止める
-    clq_win: Option<(f64, f64, usize, f64)>,
+    /// 末尾の 2 つは `=2` ([`prbclq_per_edge`]) の基準の比 (成果 ÷ 組の数) と窓の始めの組の数
+    clq_win: Option<(f64, f64, usize, f64, f64, usize)>,
 }
 
 /// 試作 `ENOMOTO_MIP_PRBCLQ` (既定は切、analysis/worse_dual3_20261212): PRELCG P の探り ([`Engine::probe_sweep`] の [`ProbeCap`]) で、
@@ -891,6 +892,19 @@ pub struct ProbeCap {
 pub(crate) fn prbclq_on() -> bool {
     static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *V.get_or_init(|| env_str!("ENOMOTO_MIP_PRBCLQ").is_some_and(|v| v != "0" && v != "off"))
+}
+
+/// 試作 `ENOMOTO_MIP_PRBCLQ=2`: 窓を止める物差しを「組 1 本あたりの成果」にする (窓で広がった数 ÷ 窓で作った組の数が、
+/// 基準の上限までの段の同じ比を下回ったら止める)。`=1` は手間あたりの成果 (窓の成果 ÷ 手間が基準の率を下回ったら止める)
+fn prbclq_per_edge() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| env_str!("ENOMOTO_MIP_PRBCLQ").is_some_and(|v| v == "2"))
+}
+
+/// 試作 `ENOMOTO_MIP_PRBCLQ_TRACE`: 窓ごとの成果・手間・組の数を標準エラーに出す (物差しの見比べ用)
+fn prbclq_trace() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| env_str!("ENOMOTO_MIP_PRBCLQ_TRACE").is_some())
 }
 
 /// 列ごとの集合詰めの行の番号 (昇順)
@@ -938,6 +952,7 @@ impl ProbeCap {
     fn over_cap(&mut self, pw: f64, n_impl: usize) -> bool {
         let base = if self.gained { self.cap1 } else { self.cap0 };
         let gain = self.clq_gain as f64;
+        let edges = n_impl.saturating_sub(self.start.3);
         match self.clq_win {
             None => {
                 if pw <= base {
@@ -946,23 +961,31 @@ impl ProbeCap {
                 if self.clq_gain == 0 || pw <= 0.0 {
                     return true;
                 }
-                self.clq_win = Some((gain / pw, pw, self.clq_gain, pw + self.cap0));
+                let ratio0 = gain / edges.max(1) as f64;
+                if prbclq_trace() {
+                    eprintln!("PRBCLQ trace base: probed {} gain {} pw {:.3e} edges {} gain/pw {:.3e} gain/edge {:.3e}", self.probed, self.clq_gain, pw, edges, gain / pw, ratio0);
+                }
+                self.clq_win = Some((gain / pw, pw, self.clq_gain, pw + self.cap0, ratio0, edges));
                 false
             }
-            Some((rate0, w0, g0, end)) => {
+            Some((rate0, w0, g0, end, ratio0, e0)) => {
                 // メモリの守り: プロセスの RSS がメモリの見張り (`ENOMOTO_MIP_MEMCAP`) の使えるメモリの半分を越えたら止める
-                let _ = n_impl;
                 if super::solver::rss_bytes().is_some_and(|r| r > super::solver::memcap_limit() / 2) {
                     return true;
                 }
                 if pw <= end {
                     return false;
                 }
-                let rate = (gain - g0 as f64) / (pw - w0).max(1.0);
-                if rate < rate0 {
+                let dg = gain - g0 as f64;
+                let rate = dg / (pw - w0).max(1.0);
+                let ratio = dg / edges.saturating_sub(e0).max(1) as f64;
+                if prbclq_trace() {
+                    eprintln!("PRBCLQ trace window: probed {} gain {} pw {:.3e} edges {} gain/pw {:.3e} (base {:.3e}) gain/edge {:.3e} (base {:.3e})", self.probed, self.clq_gain, pw, edges, rate, rate0, ratio, ratio0);
+                }
+                if if prbclq_per_edge() { ratio < ratio0 } else { rate < rate0 } {
                     return true;
                 }
-                self.clq_win = Some((rate0, pw, self.clq_gain, pw + self.cap0));
+                self.clq_win = Some((rate0, pw, self.clq_gain, pw + self.cap0, ratio0, edges));
                 false
             }
         }
@@ -2437,12 +2460,14 @@ impl Engine {
                 // 矛盾とも閉じたとも見ずに打ち切る (締めた境界は正しいまま)
                 // 期限を渡さない呼び出し (手間の予算だけ。試作 `PRELCG` の前処理の中) では、伝播の途中でも手間の予算を見る
                 // (連続列の境界の締めが収束しない問題で伝播が終わらなかった: fuzz_slack の種 555)
-                // 壁時計の安全網 (`wall_net`) は 256 回に 1 回だけ読む (行ごとに呼ばれる)
+                // 壁時計の安全網 (`wall_net`) は 256 回に 1 回だけ読む (行ごとに呼ばれる)。期限も 64 回に 1 回だけ時刻を読む (行ごとの
+                // `Instant::now` が伝播の手間の何割かになっていた。analysis/wasteaudit_20261213 の 3 節。止まるのが高々 63 行遅れるだけで、
+                // 期限で止まるのはもともと壁時計しだい。手間の予算・止めの合図は毎回見る)
                 let mut nh = 0u32;
                 let mut halt = || {
                     nh = nh.wrapping_add(1);
                     prm.stop.is_some_and(|f| f.load(std::sync::atomic::Ordering::Relaxed))
-                        || prm.deadline.is_some_and(|dl| std::time::Instant::now() >= dl)
+                        || (nh & 63 == 0 && prm.deadline.is_some_and(|dl| std::time::Instant::now() >= dl))
                         || (prm.deadline.is_none() && used() > prm.budget_ticks)
                         || (nh & 255 == 0 && wall_net.get().is_some_and(|w| std::time::Instant::now() >= w))
                 };
