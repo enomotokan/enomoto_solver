@@ -1,0 +1,100 @@
+--- HighsLpRelaxation.h.orig	2026-12-13 23:55:22.953492997 +0000
++++ HighsLpRelaxation.h	2026-12-13 23:55:22.975148210 +0000
+@@ -8,6 +8,7 @@
+ #ifndef HIGHS_LP_RELAXATION_H_
+ #define HIGHS_LP_RELAXATION_H_
+ 
++#include <cstdlib>
+ #include <cstdint>
+ #include <memory>
+ 
+@@ -223,9 +224,12 @@
+                : slackUpper(col - lpsolver.getLp().num_col_, globaldom);
+   }
+ 
++  // worse_dual2 (enomoto_solver) の診断: HIGHS_CG_NOIMPLINT で、前処理が見つけた暗黙の整数の列をカットの作りでは連続列と扱う
++  static bool cgNoImplint() { static const bool v = std::getenv("HIGHS_CG_NOIMPLINT") != nullptr; return v; }
+   bool isColIntegral(HighsInt col) const {
+     return col < lpsolver.getLp().num_col_
+-               ? mipsolver.isColIntegral(col)
++               ? (mipsolver.isColIntegral(col) &&
++                  !(cgNoImplint() && mipsolver.variableType(col) == HighsVarType::kImplicitInteger))
+                : isRowIntegral(col - lpsolver.getLp().num_col_);
+   }
+ 
+--- HighsCutGeneration.cpp.v5	2026-12-13 23:55:22.955645598 +0000
++++ HighsCutGeneration.cpp	2026-12-13 23:55:22.977983265 +0000
+@@ -1,3 +1,4 @@
++#include <cstdlib>
+ /* * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * */
+ /*                                                                       */
+ /*    This file is part of the HiGHS linear optimization suite           */
+@@ -503,6 +504,12 @@
+ 
+ // worse_dual2 (enomoto_solver) の診断: mod-k から呼んだときだけ、被覆を使わず CMIR の δ を 1 に限る (HIGHS_MODK_PLAIN)
+ bool g_modk_plain = false;
++// worse_dual2 (enomoto_solver) の診断: どの族のカットでも、作る段を 1 つずつ切る
++// HIGHS_CG_NOLIFT: 持ち上げた被覆を試さず CMIR だけ。HIGHS_CG_NODELTA: δ の候補を 1 つ (初めの尺度) だけ。HIGHS_CG_NOFLIP: 補いの入れ替えをしない
++static bool cgFlag(const char* n) { return std::getenv(n) != nullptr; }
++static const bool g_cg_nolift = cgFlag("HIGHS_CG_NOLIFT");
++static const bool g_cg_nodelta = cgFlag("HIGHS_CG_NODELTA");
++static const bool g_cg_noflip = cgFlag("HIGHS_CG_NOFLIP");
+ bool HighsCutGeneration::cmirCutGenerationHeuristic(double minEfficacy,
+                                                     bool onlyInitialCMIRScale) {
+   using std::abs;
+@@ -566,6 +573,7 @@
+     deltas.push_back(maxabsdelta + std::min(1.0, initialScale));
+ 
+   if (g_modk_plain) { deltas.clear(); deltas.push_back(1.0); }
++  if (g_cg_nodelta) { deltas.clear(); deltas.push_back(std::min(1.0, initialScale)); }
+   if (deltas.empty()) return false;
+ 
+   pdqsort(deltas.begin(), deltas.end());
+@@ -648,6 +656,7 @@
+ 
+   // try to flip complementation of integers to increase efficacy
+   for (HighsInt k : integerinds) {
++    if (g_cg_noflip) break;
+     if (upper[k] == kHighsInf) continue;
+     if (solval[k] <= feastol) continue;
+ 
+@@ -1393,7 +1402,7 @@
+                                         bool onlyInitialCMIRScale,
+                                         bool allowRejectCut, bool lpSol) {
+   // use cmir if there are unbounded integer variables
+-  if (hasUnboundedInts || g_modk_plain)
++  if (hasUnboundedInts || g_modk_plain || g_cg_nolift)
+     return cmirCutGenerationHeuristic(minEfficacy, onlyInitialCMIRScale);
+ 
+   // 0. Save data before determining cover and applying lifting functions
+--- HighsTransformedLp.cpp.v5	2026-12-13 23:55:22.957150387 +0000
++++ HighsTransformedLp.cpp	2026-12-13 23:55:34.335220439 +0000
+@@ -1,3 +1,4 @@
++#include <cstdlib>
+ /* * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * */
+ /*                                                                       */
+ /*    This file is part of the HiGHS linear optimization suite           */
+@@ -255,7 +256,7 @@
+         }
+       }
+     } else if (lprelaxation.isColIntegral(col)) {
+-      if (g_modk_novbd || ub - lb <= 1.5 || boundDist[col] != 0.0 || simpleLbDist[col] == 0 ||
++      if (g_modk_novbd || std::getenv("HIGHS_CG_NOVBD") || ub - lb <= 1.5 || boundDist[col] != 0.0 || simpleLbDist[col] == 0 ||
+           simpleUbDist[col] == 0) {
+         // since we skip the handling of variable bound constraints for all
+         // binary and some general-integer variables here, the bound type used
+@@ -288,6 +289,14 @@
+         assert(bestVlb[col].first != -1);
+         boundTypes[col] = BoundType::kVariableLb;
+       }
++    } else if (std::getenv("HIGHS_CG_NOVBD")) {
++      // 診断 HIGHS_CG_NOVBD: 連続列も変数の境界で置き換えず、近い方の単純な境界を使う
++      if (simpleLbDist[col] < simpleUbDist[col] - mip.mipdata_->feastol)
++        boundTypes[col] = BoundType::kSimpleLb;
++      else if (simpleUbDist[col] < simpleLbDist[col] - mip.mipdata_->feastol)
++        boundTypes[col] = BoundType::kSimpleUb;
++      else
++        boundTypes[col] = vals[i] > 0 ? BoundType::kSimpleLb : BoundType::kSimpleUb;
+     } else {
+       if (lbDist[col] < ubDist[col] - mip.mipdata_->feastol) {
+         if (bestVlb[col].first == -1)
