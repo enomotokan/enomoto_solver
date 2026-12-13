@@ -67,3 +67,15 @@
 - fuzz (`fuzz.sh p`、ENOMOTO_MIP_FJLCG=p・ENOMOTO_MIP_RRCMORE=1、1T・4T、9b723e424): 4 節と同じ 14 種の全部で誤答 0 (tiny の REFBAD 1 は
   比べ先の HiGHS の誤り)。cargo test 532 本が通った。
 - 計測: Hmfg (4ea33f7d4) に rrc8 (def・m・mr・p・mp、1T・4T)・gapb 1T・P58 1T/4T・lcgproof 1T/4T (def・mp) を頼んだ。
+
+## 6. 分担と腕の口 (a69e0f5c8、EwwjY と相談)
+
+- EwwjY の `c` (PRECHAIN の FJ・Local-MIP のスレッドで暫定解を磨く) との分担: `c` は前処理と根の PRECHAIN、`p` は連鎖が走っていない間。
+  `p` は多スレッドで `prechain::running()` の間は磨かず印を残し、連鎖が止まった後の受け取る点でその時の最良から磨く (5 節の「4T の根では
+  LCG だけ」をこれに替えた。Hmfg の計測 (4ea33f7d4) の `p`・`mp` の 4T は前の形)。1T の FJ 窓・Y の一切れは連鎖を作らない
+  (`running()` は偽) ので、1T の根では `p` が磨く。
+- GAPALLOC の腕の口 (HEAD5 経由の利用者の方針: 磨きを ALNS の近傍などと並べて成果 ÷ 手間で選ぶ): `fjlcg_polish_rounds` に `max_rounds`
+  (0 = 良くなる間続ける、1 = 1 巡) を足し、`Solver::polish_needed` (今の暫定解が磨き終えた印と違うか) を足した。成果は呼ぶ前後の暫定解の
+  `rel_imp`、手間は `crate::ticks::total()` の差で測る (選ぶ側)。
+- 動作確認: mas74 30 秒の 1T・4T (p) で磨きが動き、crash なし。
+
