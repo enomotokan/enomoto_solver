@@ -6,9 +6,11 @@ run: 問題を 4 スレッド・種 1・ENOMOTO_MIP_LOG=1 で解き、
   - 0.1 秒ごとに /proc/<pid>/task/*/stat の utime+stime (スレッドごと、刻み 10 ms) を <置き場>/<問題>.cpu.jsonl に書く。
   ENOMOTO_ で始まる呼んだ側の環境変数は外す (既定の確かめ)。
 summ: ログの行から段の境を決め、段ごとに 使った CPU 秒 / (4 × 壁時計の秒) を出す。遊び = 1 - それ。
-  段: 読込 (起動から最初の MIP: の行) / 前処理 (→ "solving the root LP") / 根の LP (→ "root LP <値> (") /
+  段: 読込 (起動から最初の MIP: の行) / 前処理 (→ "solving the root LP"。PRECHAIN の FJ・Local-MIP のスレッドが前処理の中で
+      終わったら、そこから後を "前処理 (PRECHAIN の後)" に分ける) / 根の LP (→ "root LP <値> (") /
       カットの周 (→ "cut loop done") / 根の発見法など (→ 木の始め。ただし裏のカットの待ちを除く) /
-      裏のカットの待ち ("background cuts: determ: waited w" の行の時刻から w 秒前まで) / 木 ("TRSTAT: tree start" → "solve returned") /
+      裏のカットの待ち ("background cuts: determ: waited w" の行の時刻から w 秒前まで) / 木 ("TRSTAT: tree start" → "solve returned"。3 秒より
+      長ければ始めの 1 秒と終わりの 1 秒を別に数える) /
       終わり ("solve returned" → 終了)。
   再スタートで段の行が 2 回出るときは、最初の根の段だけを段に数え、再スタートの後の根は "再スタート後" にまとめる。"""
 import json, os, re, subprocess, sys, threading, time
@@ -66,9 +68,10 @@ MARK = [
     ("cut_done", re.compile(r"MIP: cut loop done")),
     ("tree", re.compile(r"TRSTAT: tree start")),
     ("ret", re.compile(r"MIP: solve returned")),
+    ("prechain_end", re.compile(r"MIP: PRECHAIN thread \d+: .*ended at|MIP: PRECHAIN K: stopping")),
 ]
 BGW = re.compile(r"MIP: background cuts: determ: waited ([0-9.]+)s")
-PHASES = ["読込", "前処理", "根の LP", "カットの周", "根の発見法など", "裏のカットの待ち", "木", "終わり", "再スタート後"]
+PHASES = ["読込", "前処理", "前処理 (PRECHAIN の後)", "根の LP", "カットの周", "根の発見法など", "裏のカットの待ち", "木の始め 1 秒", "木", "木の終わり 1 秒", "終わり", "再スタート後"]
 
 
 def cpu_series(path):
@@ -122,12 +125,21 @@ def summ(out, probs):
         for k in ["solve_root", "root_done", "cut_done", "tree", "ret"]:
             b.append(mk.get(k, b[-1]))
         b.append(end_t)
-        segs = [("読込", b[0], b[1]), ("前処理", b[1], b[2]), ("根の LP", b[2], b[3]), ("カットの周", b[3], b[4])]
+        pe = mk.get("prechain_end")
+        if pe is not None and b[1] < pe < b[2]:
+            segs = [("読込", b[0], b[1]), ("前処理", b[1], pe), ("前処理 (PRECHAIN の後)", pe, b[2])]
+        else:
+            segs = [("読込", b[0], b[1]), ("前処理", b[1], b[2])]
+        segs += [("根の LP", b[2], b[3]), ("カットの周", b[3], b[4])]
         if bg and b[4] <= bg[0] <= b[5]:
             segs += [("根の発見法など", b[4], bg[0]), ("裏のカットの待ち", bg[0], bg[1]), ("根の発見法など", bg[1], b[5])]
         else:
             segs += [("根の発見法など", b[4], b[5])]
-        segs += [("木", b[5], b[6]), ("終わり", b[6], b[7])]
+        if b[6] - b[5] > 3.0:
+            segs += [("木の始め 1 秒", b[5], b[5] + 1.0), ("木", b[5] + 1.0, b[6] - 1.0), ("木の終わり 1 秒", b[6] - 1.0, b[6])]
+        else:
+            segs += [("木", b[5], b[6])]
+        segs += [("終わり", b[6], b[7])]
         rows = {}
         for name, a, z in segs:
             if z <= a: continue
