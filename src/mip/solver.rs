@@ -200,6 +200,12 @@ pub(super) fn shift_heurs_tree() -> bool {
     shift_heurs_on() && !shift_heurs_mode().split(',').any(|t| t == "root")
 }
 
+/// `ENOMOTO_MIP_SHIFT_HEURS` を木では暫定解がない間だけ使うか (`noinc` を含めば。`root` を含まないときだけ意味がある。試作、
+/// analysis/earlyheur_20261213 の依頼 2: 木の中の rounding・shifting・intshifting を、暫定解が出るまでの軽い解探しとして回す)。
+pub(super) fn shift_heurs_noinc() -> bool {
+    shift_heurs_on() && shift_heurs_mode().split(',').any(|t| t == "noinc")
+}
+
 /// `ENOMOTO_MIP_SHIFT_HEURS` で intshifting を使うか (`noint` を含めば使わない)。
 pub(super) fn shift_heurs_int() -> bool {
     shift_heurs_on() && !shift_heurs_mode().split(',').any(|t| t == "noint")
@@ -1943,6 +1949,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     lcgp_ar: Option<Box<super::lcgprimal::Ar>>,
     /// 真の間、[`Self::lcg_engine_run_under`] が木に入れる節に LCG でなく出どころ「heur」の印を付ける (LCGPRIMAL の腕 2・3 の 1 スレッドの回)
     pub(super) lcg_heur_mark: bool,
+    /// 試作 `ENOMOTO_MIP_LOCKFILL` ([`super::lockfill`]): 探索役を目的を外して回す (目的の列を渡さない) 間だけ真
+    pub(super) lcg_noobj: bool,
     /// `b`・`c`: 暫定解がない間の取り分の回を、今の探索と回のどちらに使うか ([`super::lcgprimal::Pick`])
     lcgp_pick: super::lcgprimal::Pick,
     /// 試作 `ENOMOTO_MIP_LCGPRIMAL` の `r` (腕 4、RUINLM) の状態と、暫定解がある間の取り分の回を今の探索と腕 4 のどちらに使うか
@@ -1964,6 +1972,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     /// `GAPALLOC` の `b`: 腕ごとの直前の 1 回の手間と、前に [`Self::gap_tick_b`] を呼んだ時の手間 (木の 1 ノードの手間)
     gab_last: [f64; 5],
     gab_prev_tk: Option<f64>,
+    /// `GAPALLOC` の `h`: 今の切れを始めた時のギャップ g ([`super::gapalloc::gap`]、暫定解がなければ ∞)
+    gab_g0: f64,
     /// `GAPALLOC` の `b`: 大近傍探索の腕を選んだ時の 1 回の長さ (手間)
     gab_lns_budget: f64,
     /// 前回の LCG の腕の 1 回の終わりの、LCG の節が木で効いた回数 ([`Solver::lcg_tree_uses`]) と、その 1 回が外れで当たりに直せるか
@@ -2375,6 +2385,15 @@ pub(super) struct Solver<'a, L: MipLp> {
     pub(super) gct_up: Vec<f64>,
     /// 同じ試作: 暫定解の更新の後の被約費用の固定で大域の境界が締まったので、木のループの頭で締め直す
     pub(super) gct_due: bool,
+    /// 試作 `ENOMOTO_MIP_FJLCG` の `p` ([`Solver::fjlcg_polish_due`]): 新しい暫定解が出たので、次の受け取る点で磨く
+    pub(super) polish_due: bool,
+    /// 同じ試作: 予算の 2 の冪 (成果で伸び縮み)・LCG の探索役・止めた印・数え [回, 良くした回, 手間, 成果の和, 巡]
+    pub(super) polish_k: i32,
+    pub(super) polish_plcg: Option<super::fjlcg::PLcg>,
+    pub(super) polish_dead: bool,
+    /// 同じ試作: 磨き終えた最良の解の印 ([`super::fjlcg::sol_hash`])
+    pub(super) polish_done: Option<u64>,
+    pub(super) polish_st: [f64; 5],
     /// 同じ試作の数え: [呼んだ回数, 見たプールのカット, 締めたプールのカット, 締めた係数 (プール), 差し替えた LP の行, 締めた係数 (LP), 効いていて飛ばした LP の行, 重複になったプールのカット]
     pub(super) gct_st: [u64; 8],
     /// 試作 [`orbitope_reason`]: 写しの表に入れた理由の行の数と非零の数。
@@ -9136,6 +9155,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         lcgp_dfrac: 0.0,
         lcgp_ar: None,
         lcg_heur_mark: false,
+        lcg_noobj: false,
         lcgp_pick: super::lcgprimal::Pick::default(),
         ruin: None,
         ruin_pick: super::lcgprimal::Pick::default(),
@@ -9147,6 +9167,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         gab: None,
         gab_last: [0.0; 5],
         gab_prev_tk: None,
+        gab_g0: f64::INFINITY,
         gab_lns_budget: 0.0,
         hy_lcg_use: 0,
         hy_lcg_flip: false,
@@ -9402,6 +9423,12 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         gct_lo,
         gct_up,
         gct_due: false,
+        polish_due: false,
+        polish_k: 0,
+        polish_plcg: None,
+        polish_dead: false,
+        polish_done: None,
+        polish_st: [0.0; 5],
         gct_st: [0; 8],
         orbitope_reason_rows: 0,
         orbitope_reason_nnz: 0,
@@ -12217,6 +12244,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 g.1 = x.clone();
             }
             self.incumbent = Some((z, x));
+            // 試作 `ENOMOTO_MIP_FJLCG` の `p` ([`Solver::fjlcg_polish_due`]): 出どころを問わず、次の受け取る点で磨く
+            if super::fjlcg::has('p') && !self.params.submip && self.snap.is_none() {
+                self.polish_due = true;
+            }
             if good {
                 self.last_improve_node = Some(self.nodes);
             }
@@ -12363,7 +12394,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
     pub(super) fn lcg_engine_run_under(&mut self, eng: &mut super::lcg::Engine, budget_ticks: f64, secs: f64, max_restarts: u64, assum: &[super::conflict_pool::Lit]) -> (super::lcg::Under, super::lcg::Out) {
         let p = self.p;
         let phase = self.lcg_phase();
-        let obj: Vec<(usize, f64)> = (0..p.n).filter(|&j| p.cost[j] != 0.0).map(|j| (j, p.cost[j])).collect();
+        // 試作 `LOCKFILL` ([`Self::lockfill_run`]): 目的を外した実行可能性だけの探索 (目的の列を渡さない)
+        let obj: Vec<(usize, f64)> = if self.lcg_noobj { Vec::new() } else { (0..p.n).filter(|&j| p.cost[j] != 0.0).map(|j| (j, p.cost[j])).collect() };
         // `ENOMOTO_MIP_LCG2` の値に `x` があれば論理の制約の見方を使わない (切り分け用)
         let use_logic = !env_str!("ENOMOTO_MIP_LCG2").is_some_and(|v| v.contains('x'));
         let mut logic = if use_logic { self.logic.take().or_else(|| Some(super::logic::LogicView::build(p, &self.dom.global_lo, &self.dom.global_up))) } else { None };
@@ -12467,6 +12499,80 @@ impl<'a, L: MipLp> Solver<'a, L> {
     }
 
     /// 根の定義域から LCG の探索役 (`hy_lcg`) を作る (まだなければ)。根の定義域が伝播で矛盾すれば作らず `false`
+    /// 試作 `ENOMOTO_MIP_LOCKFILL` ([`super::lockfill`]): ロックの向きの仮定 ([`super::lockfill::lock_lits`]) の下で、全体の探索役を
+    /// 目的を外して回す (手間の予算 [`super::lockfill::budget`])。解は探索役の `on_solution` が暫定解にする。矛盾したら核の列の仮定を
+    /// 外して解き直す。仮定なしで閉じた (打ち切り値なしで実行不能) ときは何もしない (以後の道が同じことを示す)
+    fn lockfill_run(&mut self) {
+        let t0 = Instant::now();
+        let p = self.p;
+        let (mut lits, st) = super::lockfill::lock_lits(p, &self.dom.global_lo, &self.dom.global_up);
+        let n0 = lits.len();
+        let budget = super::lockfill::budget();
+        if !self.hy_lcg_ensure() {
+            return;
+        }
+        let Some(mut eng) = self.hy_lcg.take() else { return };
+        let tk0 = crate::ticks::total();
+        let (mut calls, mut cores, mut dropped) = (0u32, 0u32, 0usize);
+        let mut how = "budget";
+        self.lcg_noobj = true;
+        self.lcg_heur_mark = true;
+        let lab = INCSRC_TAG.with(|t| t.replace("LOCKFILL"));
+        while self.incumbent.is_none() && !self.time_up() {
+            let left = budget - (crate::ticks::total() - tk0);
+            if left <= 0.0 {
+                break;
+            }
+            calls += 1;
+            let (u, _) = self.lcg_engine_run_under(&mut eng, left, 1e9, u64::MAX, &lits);
+            let u = super::lcgprimal::untaint(u, eng.is_tainted());
+            match u {
+                super::lcg::Under::Sat(_) => {
+                    how = "solution";
+                    break;
+                }
+                super::lcg::Under::Unsat { core, .. } if !core.is_empty() => {
+                    cores += 1;
+                    let drop: std::collections::HashSet<usize> = core.iter().map(|&(j, _, _)| j).collect();
+                    let before = lits.len();
+                    lits.retain(|l| !drop.contains(&l.0));
+                    dropped += before - lits.len();
+                    if lits.len() == before {
+                        how = "core outside the assumptions";
+                        break;
+                    }
+                }
+                super::lcg::Under::Unsat { .. } => {
+                    how = "closed without assumptions";
+                    break;
+                }
+                _ => break,
+            }
+        }
+        INCSRC_TAG.with(|t| t.set(lab));
+        self.lcg_heur_mark = false;
+        self.lcg_noobj = false;
+        self.hy_lcg = Some(eng);
+        if self.incumbent.is_some() {
+            how = "solution";
+        }
+        if self.params.verbose {
+            eprintln!(
+                "MIP: LOCKFILL: {} of {} free integers assumed at a lock-free bound (up {}, down {}, no locks {}); {calls} LCG calls, {cores} cores dropped {dropped} assumptions; ticks {:.3e} of {:.3e}; {how}, incumbent {:?} ({:.2}s, at {:.2}s)",
+                n0,
+                st.free_int,
+                st.up,
+                st.down,
+                st.none,
+                crate::ticks::total() - tk0,
+                budget,
+                self.incumbent.as_ref().map(|(z, _)| *z),
+                t0.elapsed().as_secs_f64(),
+                self.start.elapsed().as_secs_f64()
+            );
+        }
+    }
+
     fn hy_lcg_ensure(&mut self) -> bool {
         if self.hy_lcg.is_some() {
             return true;
@@ -17346,6 +17452,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if super::prelcg::on() && !self.params.submip && self.pool_tid == 0 && self.params.restarts == 0 && self.hy_metrics_on() {
             let _ = self.hy_lcg_ensure();
         }
+        // 試作 `ENOMOTO_MIP_LOCKFILL` ([`super::lockfill`]): 暫定解がまだなければ、ロックの向きに固定して LCG で埋める
+        if super::lockfill::on() && self.snap.is_none() && !self.params.submip && self.pool_tid == 0 && self.params.restarts == 0 && self.incumbent.is_none() && !self.dom.infeasible {
+            self.lockfill_run();
+        }
         // 試作 `ENOMOTO_MIP_ROOTLCG`: 根の LP の前 (FJ などの解が出た後) にも全体の LCG を回す
         if self.root_lcg_tick("before the root LP") {
             self.join_fj_thread();
@@ -17856,6 +17966,22 @@ impl<'a, L: MipLp> Solver<'a, L> {
             self.hy_deg_cnt += 1;
             if self.params.verbose {
                 eprintln!("MIP: LCGGAP: root LP dual degeneracy d {d:.4} (basic + zero reduced cost / rows {ratio:.4})");
+            }
+        }
+        // 試作 `ENOMOTO_MIP_LPLCG` ([`super::lplcg`]): 根の LP の値が刈りの上限に届かなければ、カットの前に LCG を回す (閉じれば根を閉じる)
+        if super::lplcg() && !self.params.submip && self.snap.is_none() && self.pool_tid == 0 && !self.lcgt_active() && self.incumbent.is_some() && self.obj_step.is_some() && !self.dom.root_dead && !self.dom.infeasible && root_obj < self.prune_limit() && !self.time_up() && self.hy_lcg_ensure() {
+            let t0 = Instant::now();
+            let budget = crate::ticks::total() - self.ticks0;
+            let mut eng = self.hy_lcg.take().unwrap();
+            let out = self.lcg_engine_run(&mut eng, budget, 1e9, u64::MAX);
+            let closed = out.end == super::lcg::End::Closed && !(super::lcgprimal::taint_guard() && eng.is_tainted());
+            self.hy_lcg = Some(eng);
+            if self.params.verbose {
+                eprintln!("MIP: LPLCG: root LP {root_obj:.10e} below the prune limit {:.10e}; LCG with {budget:.3e} ticks: closed {closed} ({:.2}s, at {:.2}s)", self.prune_limit(), t0.elapsed().as_secs_f64(), self.start.elapsed().as_secs_f64());
+            }
+            if closed {
+                self.join_fj_thread();
+                return self.finish_root_gap("LPLCG after the root LP", self.prune_limit());
             }
         }
         // 試作 `ENOMOTO_MIP_ROOTLCG`: 根の LP の後 (カットの前) にも全体の LCG を回す
@@ -18638,6 +18764,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     ($name:expr, $e:expr) => {{
                         let bit = heur_bit($name);
                         self.poll_lmip_thread();
+                        // 試作 `ENOMOTO_MIP_FJLCG` の `p`: 前のヒューリスティクス・受け取りで新しい暫定解が出ていれば磨く
+                        if self.polish_due && !self.time_up() {
+                            self.fjlcg_polish_due();
+                        }
                         self.par4_poll("", "");
                         if proof_only() && !self.params.submip {
                             // 証明だけのスレッド: 根のヒューリスティクスは走らせない
@@ -20316,6 +20446,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
             // 木に入るまでの LP の反復 (根の LP・カット・ヒューリスティクス、再スタートでやり直す仕事の目安) の c 倍に満たなければ使わない
             if std::mem::take(&mut self.gct_due) {
                 self.gcut_retighten(false, "incumbent");
+            }
+            // 試作 `ENOMOTO_MIP_FJLCG` の `p`: 新しい暫定解が出ていれば磨く
+            if self.polish_due {
+                self.fjlcg_polish_due();
             }
             let inc2_tree_ok = || {
                 let now = super::outer_elapsed().unwrap_or(f64::NAN);
@@ -22650,7 +22784,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     }
                     // rounding は毎ノード、shifting・intshifting は 10 ノードおき (SCIP の頻度は rounding 1・shifting 5・intshifting 10。
                     // SCIP は rounding・shifting を LP を解くたび (根のカットのラウンドごと) に呼び、成功の少ないものは呼ぶ間隔を広げる)
-                    if shift_heurs_tree() {
+                    // `noinc` ([`shift_heurs_noinc`]) なら暫定解がない間だけ
+                    if shift_heurs_tree() && (self.incumbent.is_none() || !shift_heurs_noinc()) {
                         self.lock_rounding(&x);
                         if self.nodes % 10 == 0 {
                             self.shifting(&x);
@@ -25292,6 +25427,24 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
     }
 
+    /// 試作 `ENOMOTO_MIP_FJLCG` の `r`・`p` の磨きの途中 ([`Solver::fjlcg_polish_rounds`]): 多スレッドのとき、ほかの出どころ (FJ・Local-MIP の
+    /// スレッドの受け渡し箱・共有の最良の解) の解を受け取る。良ければ暫定解になる (呼ぶ側が始め直す)。1T では何もしない (道筋を変えない)
+    pub(super) fn polish_take_outside(&mut self) {
+        if self.params.threads <= 1 {
+            return;
+        }
+        self.poll_lmip_thread();
+        let got = self.pool.as_ref().and_then(|pool| pool.best_x.lock().unwrap().clone());
+        if let Some((z, x)) = got {
+            if x.len() == self.p.n && self.incumbent.as_ref().is_none_or(|(zi, _)| better_obj(z, *zi, *zi)) {
+                let label = self.heur_label;
+                self.heur_label = "FJLCG polish (shared)";
+                self.try_incumbent((*x).clone());
+                self.heur_label = label;
+            }
+        }
+    }
+
     /// 共有の最良の解が自分の暫定解より良ければ取り込む (解の空間はどのスレッドも同じ。共有の最良値は既に下がっている)。
     fn heur_role_import(&mut self, pool: &WorkPool) {
         let got = pool.best_x.lock().unwrap().clone();
@@ -27388,6 +27541,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let no_tree = super::hybrid::rootlcg_has('t');
         let closed_only = super::hybrid::rootlcg_has('s');
         let no_more = super::hybrid::rootlcg_has('o');
+        // 試作 `ENOMOTO_MIP_LPLCG` ([`super::lplcg`]): 暫定解があり目的が整数値なら、LP の合間の LCG の取り分を 1 にする
+        let lp_boost = super::lplcg() && !self.params.submip && self.incumbent.is_some() && self.obj_step.is_some();
         // `ENOMOTO_MIP_DET1T` の `k` (既定): 木の区切り ([`Self::lcg_bank_tick`]) と同じく、時計と LCG の 1 回の長さを手間で数える
         // (壁時計だと 1 スレッドでも LCG を回す回数が走りごとに変わった: ran14x18-disj-8 の再スタートの後の根で 2 回 / 1 回。FinV の知らせ)
         let (det_k, ticks0, nnz_setup) = (det1t('k'), self.ticks0, (p.n + p.nnz) as u64);
@@ -27457,6 +27612,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             // 試作 `ENOMOTO_MIP_LCGZERO` の `l` ([`super::lcgzero`]): 外れが z 回続いていれば取り分を 1/2^z に (当たれば戻る)。
             // 1 回の長さを縮めると短い回が数千回になった (s250r10 1T で 4510 回) ので、取り分の側を縮める
             let share = if super::lcgzero::has('l') { share * super::lcgzero::shrink_f(g.z_miss) } else { share };
+            let share = if lp_boost { 1.0 } else { share };
             let left = if no_more { share * (el - b.spent) - b.spent } else { share * el - b.spent };
             if left <= 0.0 || left < b.last_used {
                 return;
@@ -27889,6 +28045,33 @@ impl<'a, L: MipLp> Solver<'a, L> {
         w + wu + first
     }
 
+    /// 今のギャップ g ([`super::gapalloc::gap`]、閉じたら 0、暫定解がなければ ∞)
+    fn gab_gap(&self) -> f64 {
+        if self.dom.root_dead {
+            return 0.0;
+        }
+        super::gapalloc::gap(self.incumbent.as_ref().map(|(z, _)| *z), self.global_lower_bound())
+    }
+
+    /// `GAPALLOC` の `h` (HEAD5 経由の利用者の案): 1 回の成果を「ギャップの縮みの割合」と「木の残りの重みの減り」(`r`、閉じた重み +
+    /// 改善で刈れた重み) の半分ずつにする。どちらも 0〜1 の割合。ギャップの縮みの割合 = (始めの g − 今の g) ÷ 始めの g で、最初の解
+    /// (∞ → 有限) と閉じた (→ 0) は 1。重みだけ (b) では下界が遠い問題の改善が 0 になり、差の割合だけ (`u`) では木の問題で解の側に
+    /// 寄りすぎたのを、両方の半分で釣り合わせる。`h` がなければ `r` のまま
+    fn gab_mix(&self, r: f64, closed: bool) -> f64 {
+        if !super::gapalloc::has('h') {
+            return r;
+        }
+        let (g0, g1) = (self.gab_g0, if closed { 0.0 } else { self.gab_gap() });
+        let gf = if !g0.is_finite() {
+            if g1.is_finite() { 1.0 } else { 0.0 }
+        } else if g0 > 0.0 {
+            ((g0 - g1) / g0).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        0.5 * gf + 0.5 * r.clamp(0.0, 1.0)
+    }
+
     /// 試作 `ENOMOTO_MIP_GAPALLOC` の段 1 を使うか (1 スレッドの外側の木、LCG の専用スレッドなし)
     fn ga_active(&self) -> bool {
         (super::gapalloc::on() || super::gapalloc::has('b')) && !self.params.submip && self.pool.is_none() && self.params.threads <= 1 && self.lcgt.is_none() && self.snap.is_none()
@@ -27932,6 +28115,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             let closed = self.dom.root_dead;
             let r = if k == 0 { (w0 - w_now).max(0.0) + self.share_reward(lim0, had, closed) } else { self.share_reward(lim0, had, closed) };
+            let r = self.gab_mix(r, closed);
             g.0.note(k, r, tk - t0);
             if k == 3 {
                 self.gab_last[3] = (tk - t0).max(1.0);
@@ -27942,6 +28126,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let k = g.0.pick(&[true, true, has_inc, has_inc, has_inc], w_now);
         let lim0 = self.prune_limit();
         g.1 = Some((k, tk, w_now, lim0, has_inc));
+        self.gab_g0 = self.gab_gap();
         // 腕の 1 回の長さ (FMjE の案、LCGBANK の traininstance6 の件): 最初の 1 回は木の 1 ノードの手間 (自然な単位)。2 回目からは
         // 直前の 1 回 × 2 × 効率の取り分 (腕の成果 ÷ 手間 を木と比べた割合 eff = r_k / (r_k + r_木)。成果の率には全部の腕の 1 回の成果の
         // 平均を 1 回分の事前として足す)。木と同じ効率なら同じ長さ、上なら伸び、成果 0 が続けば縮む。溜めた枠を一度に使う形はない
@@ -27958,6 +28143,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let eff = if rk + rt > 0.0 { rk / (rk + rt) } else { 0.5 };
             (self.gab_last[k] * 2.0 * eff).max(node_tk)
         };
+        // 1 切れは求解の残りの秒 (× 1e9 手間) を越えない (gapb1 の kumeu で、木に入るまでの手間から決めた大きい切れが時間の上限の
+        // 近くで選ばれ、600 秒の上限を 114 秒越えた。腕の中の LCG・Local-MIP・サブ MIP も壁時計の期限で止まる)
+        let slice = slice.min((self.secs_left() * 1e9).max(1.0));
         // 診断 `ENOMOTO_MIP_GAPALLOC_DIAG`: 選んだ腕・切れの手間・壁時計
         if self.params.verbose && env_str!("ENOMOTO_MIP_GAPALLOC_DIAG").is_some() {
             eprintln!("MIP: GAPALLOC b diag: arm {k} slice {slice:.3e} ({:.2}s)", self.start.elapsed().as_secs_f64());
@@ -27972,6 +28160,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 self.ga_phase_inc = false;
                 let closed = self.dom.root_dead;
                 let r = self.share_reward(lim0, has_inc, closed);
+                let r = self.gab_mix(r, closed);
                 let mut g = self.gab.take().unwrap();
                 let used = crate::ticks::total() - tk;
                 g.0.note(k, r, used);
