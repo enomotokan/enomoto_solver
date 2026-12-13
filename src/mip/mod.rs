@@ -1245,6 +1245,11 @@ pub fn solve_mip(
             t_entry.elapsed().as_secs_f64()
         );
     }
+    // 診断 `ENOMOTO_MIP_REBUILD_DIAG`: LP の標準形の作り直し (全部のスレッド・サブ MIP を含む) の回数・行の非零・秒
+    if !params.submip && crate::simplex::mip_lp::rebuild_diag_on() {
+        let g = |k: usize| crate::simplex::mip_lp::REBUILD_DIAG[k].load(std::sync::atomic::Ordering::Relaxed);
+        eprintln!("MIP: REBUILD_DIAG rebuilds {} nonzeros {} secs {:.3} (solve {:.2}s)", g(0), g(1), g(2) as f64 * 1e-9, t_solve.elapsed().as_secs_f64());
+    }
     // `ENOMOTO_MIP_SUBA_CUT` (試作): サブ MIP が打ち切り値より悪いとして捨てた解の数
     if params.verbose && solver::suba_cut() {
         eprintln!("MIP: SUBA_CUT rejected {} sub-MIP solutions worse than the cutoff", solver::SUBA_CUT_REJECTS.load(std::sync::atomic::Ordering::Relaxed));

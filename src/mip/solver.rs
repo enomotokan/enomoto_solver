@@ -4817,6 +4817,11 @@ pub(super) fn end_diag() -> bool {
     env_str!("ENOMOTO_MIP_END_DIAG").is_some()
 }
 
+/// [`end_diag`] (ほかの模組から読む口)
+pub(crate) fn end_diag_pub() -> bool {
+    end_diag()
+}
+
 /// スレッドの間で共有する学習の記録 (通し番号つき、古いものから捨てる)。
 #[derive(Default)]
 struct Learned {
@@ -43968,12 +43973,31 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     }
                 }
             }
+            // 診断 `ENOMOTO_MIP_IDLEDIAG` (解き方は変えない): ノードを取れずに待ち始めた時、共有の待ち行列の数・待っている数と、各スレッドの
+            // 手元の待ち行列の数 (`open`、処理中のノードを含まない) を出す (木の終わりの遊びの切り分け、HEAD5 経由の利用者の依頼)
+            if !waited && env_str!("ENOMOTO_MIP_IDLEDIAG").is_some() {
+                let opens: Vec<usize> = pool.slots.iter().map(|sl| sl.open.load(Ordering::Relaxed)).collect();
+                let lbs: Vec<String> = pool.slots.iter().map(|sl| format!("{:.4e}", f64::from_bits(sl.lb.load(Ordering::Relaxed)))).collect();
+                eprintln!(
+                    "IDLEDIAG wait t {:.3} tid {} shared {} idle {} opens {:?} lbs [{}] limit {:.6e}",
+                    pool.t0.elapsed().as_secs_f64(),
+                    self.pool_tid,
+                    pool.len.load(Ordering::Relaxed),
+                    pool.idle.load(Ordering::Relaxed),
+                    opens,
+                    lbs.join(", "),
+                    self.prune_limit()
+                );
+            }
             waited = true;
             let t_sleep = Instant::now();
             std::thread::sleep(Duration::from_micros(200));
             self.tprof.sleep_s += t_sleep.elapsed().as_secs_f64();
         };
         let w = t_wait.elapsed().as_secs_f64();
+        if waited && env_str!("ENOMOTO_MIP_IDLEDIAG").is_some() {
+            eprintln!("IDLEDIAG done t {:.3} tid {} waited {:.4} got {}", pool.t0.elapsed().as_secs_f64(), self.pool_tid, w, matches!(r, Ok(Some(_))));
+        }
         if matches!(r, Ok(Some(_))) {
             self.tprof.idle_s += w;
             self.tprof.waits += waited as u64;

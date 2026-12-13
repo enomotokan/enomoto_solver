@@ -1,0 +1,15 @@
+HNFPRE: round 0 eq 215 int_eq 215 rat_skip 0 comps 1 done 1 gave_up 0 cols 4246 rank 211 fixes 0 congs 0 (gen 0, tighten 0, max_mod 0) infeasible false (0.004s) gave_up_why 0/0/0
+HNFPRE: round 0 tightened 0 columns
+MIP: ROWDOM: stopped by the efficiency bound is below the presolve marginal efficiency after 0 pairs (0.000s, expected Some(0.36945181463946825)s by the measured seconds per tick, time left None)
+SEPPROF restarts 0 rounds 25 (ms/round): round 142.2 | face prep 0.0 face LP 0.0 (0 solves, 0 used) | pool 0.1 select 1.8 add_rows 0.9 LP 22.0 remove 1.1
+SEPPROF restarts 0   sep@cur 92.7: setup 0.5 rows 5.1 zerohalf 0.0 clique 1.0 implbd 0.2 path_highs 13.7 path 2.3 tab_select 0.1 tab_btran_agg 8.9 tab_gen 45.7 mcf 15.3 finish(in) 20.4 | raw 10703 fin 10696
+SEPPROF restarts 0   sep@face 0.0: setup 0.0 rows 0.0 zerohalf 0.0 clique 0.0 implbd 0.0 path_highs 0.0 path 0.0 tab_select 0.0 tab_btran_agg 0.0 tab_gen 0.0 mcf 0.0 finish(in) 0.0 | raw 0 fin 0
+SEPPROF restarts 0   tableau (parallel form, main thread) per round: btran 0.0 aggregate 0.0 send wait 0.0 drain wait 0.0 | rows 0
+SEPPROF restarts 0   generate_cuts (this thread) per round: calls 32244 mean nnz 25 substituted 32244 raw 394 | subst 8.7 cmir 29.7 extcover 2.1 flowcover 3.2
+SEPPROF restarts 0   cands/chosen per round: rows 20.9/4.8 (face 0.0/0.0, chosen mean nnz 2) clique 14.5/1.6 (face 0.0/0.0, chosen mean nnz 35) implbd 12.2/12.2 (face 0.0/0.0, chosen mean nnz 2) path_highs 65.0/2.3 (face 0.0/0.0, chosen mean nnz 2) path 7.9/0.2 (face 0.0/0.0, chosen mean nnz 3) tableau 232.1/1.6 (face 0.0/0.0, chosen mean nnz 458) mcf 18.1/0.1 (face 0.0/0.0, chosen mean nnz 183)
+FACETIME root restarts 0 rounds 25: sep 2.25s (face 0.00s, 0 vertices), LP 0.55s, loop 3.73s, obj 1.6613037634e2
+MIP: RLPPU ROOTLPP: rounds 1, objective propagation would fix 0 (tightened 0), reduced costs of the current LP would fix 0, applied: fixed 0 (LP re-solves 0), cutoff 3.9300039400e2, thread 0
+MIP: MEMCAP: tid 0 limit 3834 MB peak rss 156 MB level-reads 0/0/0 first-at 0.0/0.0/0.0 s; strips 0 local dse 0 basis 0 pool dse 0 basis 0 siblu 0
+MIP: RCSTRONG: knapsack row (all threads, cumulative): calls 2, pruned 0, tightened 0, built 1 (mean length 1413.0)
+LINLEARN_EXT: added 2 dup 0 conflicts 7 tightened 4932 retargets 2 live 2 checked 0 bad 0
+{"status": "node_limit", "objective": 394.0, "bound": 167.0, "nodes": 1, "time": 19.52687966800022}
