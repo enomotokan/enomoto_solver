@@ -443,8 +443,21 @@ pub(crate) fn begin(main: bool, threads: usize, restarts: u32) -> Guard {
 }
 
 /// `W`: 前処理の前の問題 `p` の列の境界と衝突の組の数を覚える ([`begin`] の直後、主の求解の前処理の前に呼ぶ。列の番号は前処理の間保たれる)
+/// 試作 `ENOMOTO_MIP_PRBCLQ=2` ([`super::lcg::prbclq_per_edge`]): 前処理のほかの仕事の (成果, 手間)。成果は前処理の前の問題 ([`note_original`]) から
+/// 締めた境界 1/2・足した衝突の組 1/4 (`W` と同じ)、手間は前処理の始めからの手間から前処理の LCG の回の手間を除いたもの
+pub(crate) fn other_eff(prob: &MipProblem) -> Option<(f64, f64)> {
+    let t = clk() - T0.with(|t| t.get()) - ST.with(|s| s.borrow().as_ref().map_or(0.0, |s| s.spent));
+    ORIG.with(|o| {
+        o.borrow().as_ref().filter(|(lo, _, _)| lo.len() == prob.n).map(|(lo, up, e0)| {
+            let tightened = (0..prob.n).filter(|&j| prob.col_lo[j] > lo[j] || prob.col_up[j] < up[j]).count();
+            let edges = prob.conflict_edges.len().saturating_sub(*e0);
+            (0.5 * tightened as f64 + 0.25 * edges as f64, t)
+        })
+    })
+}
+
 pub(crate) fn note_original(p: &MipProblem) {
-    if has('W') && MAIN.with(|m| m.get()) {
+    if (has('W') || super::lcg::prbclq_per_edge()) && MAIN.with(|m| m.get()) {
         ORIG.with(|o| *o.borrow_mut() = Some((p.col_lo.clone(), p.col_up.clone(), p.conflict_edges.len())));
     }
 }
@@ -3003,7 +3016,11 @@ pub(crate) fn lcg_probe(p0: &MipProblem, time_cut: Option<f64>, allow_reuse: boo
         let capped = eng.probe_full && env_str!("ENOMOTO_MIP_PRBCMP_CAP").is_none_or(|v| v != "0");
         let max_pass = super::probe_cap_values().4;
         if capped {
-            eng.probe_cap = Some(super::lcg::ProbeCap::new(cols.len()).with_edge_cap(p0.nnz));
+            let mut c = super::lcg::ProbeCap::new(cols.len()).with_edge_cap(p0.nnz);
+            if super::lcg::prbclq_per_edge() {
+                c.pre_eff = other_eff(p0);
+            }
+            eng.probe_cap = Some(c);
         }
         let mut seen: HashSet<(usize, bool, u64)> = HashSet::new();
         let mut seen_eq: HashSet<(usize, usize, bool)> = HashSet::new();
