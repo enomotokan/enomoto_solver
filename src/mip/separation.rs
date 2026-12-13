@@ -11,6 +11,14 @@ use super::domain::FEASTOL;
 use super::lp::{LpStatus, SolveLimits, VarStatus};
 use super::solver::Solver;
 
+/// `ENOMOTO_MIP_CUTSEL_PROBE_SEPW`: カットの選びの比べが、始めからの手間の時計で時間の予算を越えたか
+fn probe_tk_over() -> bool {
+    PROBE_TK.with(|c| {
+        let (t0, b) = c.get();
+        b.is_finite() && crate::ticks::total() - t0 >= b
+    })
+}
+
 /// 試作 `ENOMOTO_MIP_CUTPAR_ADAPT` (既定は切): 根のカットのループの平行度の上限を下界の伸びで決める ([`Solver::cutpar_adapt`])
 pub(super) fn cutpar_adapt_on() -> bool {
     env_str!("ENOMOTO_MIP_CUTPAR_ADAPT").is_some_and(|v| v != "0")
@@ -19,6 +27,8 @@ pub(super) fn cutpar_adapt_on() -> bool {
 thread_local! {
     /// 試作 `ENOMOTO_MIP_TIMEDEP` の `c`: カット選びの比べの (手間で数えるか, 使った手間, 予算)。根の LP の反復を 1 とする
     static PROBE_WORK: std::cell::Cell<(bool, f64, f64)> = const { std::cell::Cell::new((false, 0.0, f64::INFINITY)) };
+    /// `ENOMOTO_MIP_CUTSEL_PROBE_SEPW`: カットの選びの比べの始めの手間の時計と、比べの時間の予算 (手間、[`probe_tk_over`])
+    static PROBE_TK: std::cell::Cell<(f64, f64)> = const { std::cell::Cell::new((0.0, f64::INFINITY)) };
 }
 
 thread_local! {
@@ -1681,14 +1691,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
             nadd_hist.push(rs.nadd);
             r_start = if stop(0, rs.h0.0, rs.h0.1) { k } else { 1 };
         }
-        // `ENOMOTO_MIP_CUTSEL_PROBE_SEPW` (既定、`=0` で以前の形。analysis/worse_dual2_20261212 の 2.2 節): 手間で数えるとき、1 ラウンドの分離の手間を
-        // 決め打ちの 0.05 でなく、手間の時計 ([`crate::ticks::total`]) で測った分離の手間 ÷ 根の LP の手間で数える (下限 0.05)。rail507 は密なカット
-        // (1 本の非零 24860) の分離が 1 ラウンド 6〜9 秒で、手間の予算 5 に対し 1.1 と数え、壁時計 30 秒の上限を越えて 70 秒回っていた
-        let sepw = td_c && self.root_lp_ticks > 0.0 && env_def!("ENOMOTO_MIP_CUTSEL_PROBE_SEPW", "1").is_some();
         for r in r_start..k {
             let tk_a = crate::ticks::raw();
-            let tw_sep0 = if sepw { crate::ticks::total() } else { 0.0 };
-            let over = if td_c { PROBE_WORK.with(|c| { let (_, u, b) = c.get(); u >= b }) } else if tk_c { tk_el() >= tk_budget } else { std::time::Instant::now() >= deadline };
+            let over = if td_c { PROBE_WORK.with(|c| { let (_, u, b) = c.get(); u >= b }) || probe_tk_over() } else if tk_c { tk_el() >= tk_budget } else { std::time::Instant::now() >= deadline };
             // 試作 `ENOMOTO_MIP_CUTSEL_PROBE_FIT` の `d` ([`cutsel_probe_fit`]): 1 ラウンド目の前にも期限を見る
             if self.time_up() || ((r > 0 || fit_d) && over) {
                 break;
@@ -1714,14 +1719,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             };
             PROBE_CLIQUE_ROWS.with(|c| c.set(c.get() + chosen.iter().chain(forced_r.iter()).filter(|c| c.src & !sepprof::SRC_FACE == sepprof::SRC_CLIQUE).count()));
             let rows: Vec<(Vec<(usize, f64)>, f64, f64)> = chosen.iter().chain(forced_r.iter()).map(|c| (c.coefs.clone(), f64::NEG_INFINITY, c.rhs)).collect();
-            let w_sep = if sepw { ((crate::ticks::total() - tw_sep0) / self.root_lp_ticks).max(0.05) } else { 0.05 };
             if rows.is_empty() {
-                if sepw {
-                    PROBE_WORK.with(|c| {
-                        let (on, u, b) = c.get();
-                        c.set((on, u + w_sep, b));
-                    });
-                }
                 break;
             }
             nadd += rows.len();
@@ -1737,8 +1735,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let it_r0 = self.lp.total_iterations();
             let st = self.lp.solve(&SolveLimits { iteration_limit: 10 * self.avg_node_iters().max(1000) + 10_000, cutoff: f64::INFINITY, deadline: d });
             if td_c {
-                // 手間 = LP の反復 x (今の行の数 / 比べの始めの行の数) / 根の LP の反復 + 分離の分 (`sepw` なら測った手間、でなければ 0.05)
-                let w = (self.lp.total_iterations() - it_r0) as f64 * (self.lp.num_rows() as f64 / m0.max(1) as f64) / root_it + w_sep;
+                // 手間 = LP の反復 x (今の行の数 / 比べの始めの行の数) / 根の LP の反復 + 1 ラウンドに 0.05 (分離の分)
+                let w = (self.lp.total_iterations() - it_r0) as f64 * (self.lp.num_rows() as f64 / m0.max(1) as f64) / root_it + 0.05;
                 w_side += w;
                 PROBE_WORK.with(|c| {
                     let (on, u, b) = c.get();
@@ -2864,7 +2862,15 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 // 根の LP の値が 16862 → 16796 に下がって根で再始動した)。1 本の道筋も変わる (秒の代わりに手間で比べる)
                 let td_c = super::timedep('c') || env_def!("ENOMOTO_MIP_CUTSEL_PROBE_WORK", "1").is_some();
                 PROBE_WORK.with(|c| c.set((td_c, 0.0, tunable!("ENOMOTO_T_MIP_TIMEDEP_PROBE_WORK", 5.0, f64))));
-                let probe_over = || if td_c { PROBE_WORK.with(|c| { let (_, u, b) = c.get(); u >= b }) } else { std::time::Instant::now() >= deadline };
+                // `ENOMOTO_MIP_CUTSEL_PROBE_SEPW` (既定、`=0`・`off` で以前の形。analysis/worse_dual2_20261212 の 5 節): 手間で数えるとき、比べの合計の時間の予算
+                // (上の `budget` 秒) を手間の時計 ([`crate::ticks::total`]、分離・LP を含む。1 手間 ≒ 1 ns) でも見て、越えたら比べをやめる。
+                // 比べの判断 (伸びの比べ・早い打ち切り) の手間は以前のまま (LP の反復 + 1 ラウンドに 0.05)。rail507 1T は密なカット (1 本の非零 24860) の
+                // 分離が 1 ラウンド 6〜9 秒で、手間 1.1 / 予算 5 と数え、30 秒の予算を越えて 70 秒回っていた (壁時計の期限は手間で数えるときは見ない)。
+                // 最初の形 (分離の手間を判断の手間に入れる) は berkel (根の LP 551 反復) で 1 ラウンドで予算が尽き、選びが pool → default に変わって
+                // 根のカットの後の値が 1.799e6 → 1.677e6 に下がったのでやめた
+                let sepw = td_c && budget.is_finite() && env_def!("ENOMOTO_MIP_CUTSEL_PROBE_SEPW", "1").is_some();
+                PROBE_TK.with(|c| c.set(if sepw { (crate::ticks::total(), budget * 1e9) } else { (0.0, f64::INFINITY) }));
+                let probe_over = || if td_c { PROBE_WORK.with(|c| { let (_, u, b) = c.get(); u >= b }) || probe_tk_over() } else { std::time::Instant::now() >= deadline };
                 let rate = |g: f64, t: f64| g.max(0.0) / t.max(1e-3);
                 let decisive = |a: (f64, f64), b: (f64, f64)| -> bool {
                     if ratio <= 0.0 {
@@ -3011,6 +3017,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     eprintln!("MIP: TIMEDEP c: probe work {:.3} of budget {:.1} (root LP {} iters)", PROBE_WORK.with(|c| c.get().1), PROBE_WORK.with(|c| c.get().2), self.root_lp_iters);
                 }
                 PROBE_WORK.with(|c| c.set((false, 0.0, f64::INFINITY)));
+                PROBE_TK.with(|c| c.set((0.0, f64::INFINITY)));
                 if tie_log && ratio > 0.0 {
                     eprintln!("CUTSEL_TIE: tie {} rounds {m} gain {d_def:.6e} / {d_pool:.6e} cuts {:?} time {t_def:.3} / {t_pool:.3} -> {}{}", tie_counts.is_some(), tie_counts, if pick_pool { "pool" } else { "default" }, if tie_fewer.is_some() { " (fewer)" } else { "" });
                 }
