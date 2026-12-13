@@ -1,0 +1,201 @@
+--- HighsSeparation.cpp.orig	2026-12-13 05:06:59.761950004 +0000
++++ HighsSeparation.cpp	2026-12-13 05:06:59.772392189 +0000
+@@ -42,6 +42,17 @@
+   separators.emplace_back(new HighsMachineSchedSeparator(mipsolver));
+ }
+ 
++#include <cstdlib>
++#include <cstring>
++#include <cstdio>
++// worse_dual2 (enomoto_solver) の診断: HIGHS_SEP_OFF=impl,clique,tab,path,modk,msched で族を切り、HIGHS_SEP_LOG=1 でラウンドごとの族別の新しいカットの本数を出す
++static bool sepOff(const char* name) {
++  const char* v = std::getenv("HIGHS_SEP_OFF");
++  if (!v) return false;
++  std::string s = std::string(",") + v + ",";
++  return s.find(std::string(",") + name + ",") != std::string::npos;
++}
++static bool sepLog() { return std::getenv("HIGHS_SEP_LOG") != nullptr; }
+ HighsInt HighsSeparation::separationRound(HighsDomain& propdomain,
+                                           HighsLpRelaxation::Status& status) {
+   const HighsSolution& sol = lp->getLpSolver().getSolution();
+@@ -93,10 +104,14 @@
+ 
+   if (!mipdata.parallelLockActive())
+     lp->getMipSolver().profiling_->start(implBoundClock);
++  HighsInt sepcnt[8] = {0, 0, 0, 0, 0, 0, 0, 0};
++  HighsInt c0 = mipworker_.getCutPool().getNumCuts();
++  if (!sepOff("impl"))
+   mipdata.implications.separateImpliedBounds(
+       *lp, lp->getSolution().col_value, mipworker_.getCutPool(),
+       mipdata.feastol, mipworker_.getGlobalDomain(),
+       mipdata.parallelLockActive());
++  sepcnt[0] = mipworker_.getCutPool().getNumCuts() - c0;
+   if (!mipdata.parallelLockActive())
+     lp->getMipSolver().profiling_->stop(implBoundClock);
+ 
+@@ -109,6 +124,8 @@
+ 
+   if (!mipdata.parallelLockActive())
+     lp->getMipSolver().profiling_->start(cliqueClock);
++  c0 = mipworker_.getCutPool().getNumCuts();
++  if (!sepOff("clique"))
+   mipdata.cliquetable.separateCliques(
+       lp->getMipSolver(), sol.col_value, mipworker_.getCutPool(),
+       mipdata.feastol,
+@@ -120,6 +137,7 @@
+   if (!mipdata.parallelLockActive())
+     lp->getMipSolver().profiling_->stop(cliqueClock);
+ 
++  sepcnt[1] = mipworker_.getCutPool().getNumCuts() - c0;
+   numboundchgs = propagateAndResolve();
+   if (numboundchgs == -1)
+     return 0;
+@@ -139,8 +157,15 @@
+   }
+   HighsLpAggregator lpAggregator(*lp);
+ 
++  static const char* sepnames[4] = {"tab", "path", "modk", "msched"};
++  int si = 0;
+   for (const std::unique_ptr<HighsSeparator>& separator : separators) {
++    const char* nm = si < 4 ? sepnames[si] : "other";
++    c0 = mipworker_.getCutPool().getNumCuts();
++    if (!sepOff(nm))
+     separator->run(*lp, lpAggregator, transLp, mipworker_.getCutPool());
++    if (si < 4) sepcnt[2 + si] = mipworker_.getCutPool().getNumCuts() - c0;
++    ++si;
+     if (mipworker_.getGlobalDomain().infeasible()) {
+       status = HighsLpRelaxation::Status::kInfeasible;
+       return 0;
+@@ -161,6 +186,10 @@
+                                   mipdata.feastol, mipdata.cutpools, true);
+   }
+ 
++  if (sepLog() && &propdomain == &mipdata.getDomain())
++    std::fprintf(stderr, "SEPCNT obj %.10g impl %d clique %d tab %d path %d modk %d msched %d pool %d selected %d\n", lp->getObjective(),
++                 (int)sepcnt[0], (int)sepcnt[1], (int)sepcnt[2], (int)sepcnt[3], (int)sepcnt[4], (int)sepcnt[5],
++                 (int)mipworker_.getCutPool().getNumCuts(), (int)cutset.numCuts());
+   if (cutset.numCuts() > 0) {
+     ncuts += cutset.numCuts();
+     lp->addCuts(cutset);
+--- HighsModkSeparator.cpp.orig	2026-12-13 05:15:52.358679082 +0000
++++ HighsModkSeparator.cpp	2026-12-13 05:15:52.369168404 +0000
+@@ -1,3 +1,4 @@
++#include <cstdlib>
+ /* * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * */
+ /*                                                                       */
+ /*    This file is part of the HiGHS linear optimization suite           */
+@@ -248,18 +249,21 @@
+     return;
+ 
+   usedWeights.clear();
++  if (std::getenv("HIGHS_MODK_KMAX") && std::atoi(std::getenv("HIGHS_MODK_KMAX")) < 3) return;
+   k = 3;
+   if (separateModKCuts<3>(intSystemValue, intSystemIndex, intSystemStart,
+                           cutpool, lp.num_col_, foundCut))
+     return;
+ 
+   usedWeights.clear();
++  if (std::getenv("HIGHS_MODK_KMAX") && std::atoi(std::getenv("HIGHS_MODK_KMAX")) < 5) return;
+   k = 5;
+   if (separateModKCuts<5>(intSystemValue, intSystemIndex, intSystemStart,
+                           cutpool, lp.num_col_, foundCut))
+     return;
+ 
+   usedWeights.clear();
++  if (std::getenv("HIGHS_MODK_KMAX") && std::atoi(std::getenv("HIGHS_MODK_KMAX")) < 7) return;
+   k = 7;
+   if (separateModKCuts<7>(intSystemValue, intSystemIndex, intSystemStart,
+                           cutpool, lp.num_col_, foundCut))
+--- HighsModkSeparator.cpp.v2	2026-12-13 05:24:09.363124510 +0000
++++ HighsModkSeparator.cpp	2026-12-13 05:24:09.374664780 +0000
+@@ -92,6 +92,7 @@
+ 
+   for (HighsInt row = 0; row != lp.num_row_; ++row) {
+     if (skipRow[row]) continue;
++    if (std::getenv("HIGHS_MODK_ORIGONLY") && row >= mipsolver.model_->num_row_) continue;
+ 
+     bool leqRow;
+ 
+--- HighsCutGeneration.cpp.orig	2026-12-13 05:43:22.026150955 +0000
++++ HighsCutGeneration.cpp	2026-12-13 05:43:22.039015019 +0000
+@@ -501,6 +501,8 @@
+ 
+ static double fast_floor(double x) { return (int64_t)x - (x < (int64_t)x); }
+ 
++// worse_dual2 (enomoto_solver) の診断: mod-k から呼んだときだけ、被覆を使わず CMIR の δ を 1 に限る (HIGHS_MODK_PLAIN)
++bool g_modk_plain = false;
+ bool HighsCutGeneration::cmirCutGenerationHeuristic(double minEfficacy,
+                                                     bool onlyInitialCMIRScale) {
+   using std::abs;
+@@ -563,6 +565,7 @@
+   if (!onlyInitialCMIRScale)
+     deltas.push_back(maxabsdelta + std::min(1.0, initialScale));
+ 
++  if (g_modk_plain) { deltas.clear(); deltas.push_back(1.0); }
+   if (deltas.empty()) return false;
+ 
+   pdqsort(deltas.begin(), deltas.end());
+@@ -1390,7 +1393,7 @@
+                                         bool onlyInitialCMIRScale,
+                                         bool allowRejectCut, bool lpSol) {
+   // use cmir if there are unbounded integer variables
+-  if (hasUnboundedInts)
++  if (hasUnboundedInts || g_modk_plain)
+     return cmirCutGenerationHeuristic(minEfficacy, onlyInitialCMIRScale);
+ 
+   // 0. Save data before determining cover and applying lifting functions
+--- HighsModkSeparator.cpp.v3	2026-12-13 05:43:22.027654167 +0000
++++ HighsModkSeparator.cpp	2026-12-13 05:43:22.039396957 +0000
+@@ -1,4 +1,5 @@
+ #include <cstdlib>
++extern bool g_modk_plain;
+ /* * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * */
+ /*                                                                       */
+ /*    This file is part of the HiGHS linear optimization suite           */
+@@ -244,6 +245,8 @@
+     lpAggregator.clear();
+   };
+ 
++  g_modk_plain = std::getenv("HIGHS_MODK_PLAIN") != nullptr;
++  struct ResetPlain { ~ResetPlain() { g_modk_plain = false; } } resetPlain;
+   k = 2;
+   if (separateModKCuts<2>(intSystemValue, intSystemIndex, intSystemStart,
+                           cutpool, lp.num_col_, foundCut))
+--- HighsTransformedLp.cpp.orig	2026-12-13 05:55:43.204607139 +0000
++++ HighsTransformedLp.cpp	2026-12-13 05:55:43.216560572 +0000
+@@ -129,6 +129,8 @@
+   }
+ }
+ 
++// worse_dual2 (enomoto_solver) の診断: mod-k から呼んだときだけ、一般整数列を変数の上下限で置き換えない (HIGHS_MODK_NOVBD)
++bool g_modk_novbd = false;
+ bool HighsTransformedLp::transform(std::vector<double>& vals,
+                                    std::vector<double>& upper,
+                                    std::vector<double>& solval,
+@@ -253,7 +255,7 @@
+         }
+       }
+     } else if (lprelaxation.isColIntegral(col)) {
+-      if (ub - lb <= 1.5 || boundDist[col] != 0.0 || simpleLbDist[col] == 0 ||
++      if (g_modk_novbd || ub - lb <= 1.5 || boundDist[col] != 0.0 || simpleLbDist[col] == 0 ||
+           simpleUbDist[col] == 0) {
+         // since we skip the handling of variable bound constraints for all
+         // binary and some general-integer variables here, the bound type used
+--- HighsModkSeparator.cpp.v4	2026-12-13 05:55:43.205953956 +0000
++++ HighsModkSeparator.cpp	2026-12-13 05:55:43.216789199 +0000
+@@ -1,5 +1,6 @@
+ #include <cstdlib>
+ extern bool g_modk_plain;
++extern bool g_modk_novbd;
+ /* * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * */
+ /*                                                                       */
+ /*    This file is part of the HiGHS linear optimization suite           */
+@@ -91,6 +92,8 @@
+   HighsInt numNonzeroRhs = 0;
+   HighsInt maxIntRowLen = 1000 + 0.1 * lp.num_col_;
+ 
++  g_modk_novbd = std::getenv("HIGHS_MODK_NOVBD") != nullptr;
++  struct ResetNovbd { ~ResetNovbd() { g_modk_novbd = false; } } resetNovbd;
+   for (HighsInt row = 0; row != lp.num_row_; ++row) {
+     if (skipRow[row]) continue;
+     if (std::getenv("HIGHS_MODK_ORIGONLY") && row >= mipsolver.model_->num_row_) continue;
