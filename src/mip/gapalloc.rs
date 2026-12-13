@@ -27,7 +27,9 @@ use super::hybrid::ArmStats;
 /// `l` = (b の) 改善の手の腕に Local-MIP 単独を足す (改善の手を一つの腕の集まりにする段の始め、17 節)、
 /// `2` = (b の) 2 段の選び: 上の段で木と改善の集まりを残りの重みで、下の段で改善の腕 (LCG の探索・RUINLM・大近傍探索・改善の役の LCG・
 /// Local-MIP・FJLCG の磨き) を相対改善 ÷ 手間で選ぶ (17 節)、
-/// `r` = (`2` の) 上の段の改善の集まりの成果に、下の段の相対改善を足す (最初の解は 1 と同じ尺度)
+/// `r` = (`2` の) 上の段の改善の集まりの成果に、下の段の相対改善を足す (最初の解は 1 と同じ尺度)、
+/// `n` = (`m` と) 段 2 の 2 段の選び: 入れ替わりのスレッドの使い道を、上の段 木 / 改善の集まり、下の段 LCG・Local-MIP・FJLCG の磨きで選ぶ
+/// (Local-MIP・磨きは入れ替わりのスレッドが自分で回す、17 節)
 fn val() -> &'static str {
     static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     V.get_or_init(|| env_str!("ENOMOTO_MIP_GAPALLOC").filter(|v| *v != "0" && *v != "off").unwrap_or("").to_string())
