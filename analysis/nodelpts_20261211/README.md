@@ -69,7 +69,7 @@ LP の値が 1.01 倍の規則で伸びる間分離する。潜りの子でも)�
   - 直し: `nlt_branch_nolp` で `last_sb` を消す。LP が解けないときの既定の `branch_without_lp` にも同じ穴があるので、同じく消す
     (既定の道筋の変更だが、LP が解けないノードだけ。check_default は直しの後も全部一致)。
   - 1 回目の fuzz はここで止め、直した版で回し直した。
-- fuzz (2 回目、直した版 a48d6fee8、本当の 1T・4T、highspy 1.16.1、`fuzz_t1.out`・`fuzz_t4.out`):
+- fuzz (2 回目、last_sb を直した版 a48d6fee8、本当の 1T・4T、highspy 1.16.1、`fuzz_t1.out`・`fuzz_t4.out`):
   - 4T: 16 本とも誤答 0。
   - 1T: 15 本は誤答 0。fuzz_objint2 で誤答 1: 種 5007、HiGHS 798、当方 805 (最適値より悪い値を最適と答えた)。
   - fuzz_tiny・fuzz_tiny2 の refbad 1 は、比べ先の HiGHS 1.16.1 の誤り (STRONGLP1 の記録と同じ)。
@@ -99,7 +99,10 @@ LP の値が 1.01 倍の規則で伸びる間分離する。潜りの子でも)�
   越えたら、その行の活動量を一から計算し直す。HEAD5 経由の利用者の了承 (正しさの直しなので既定の道でも直してよい)。
   - 種 5007: `NODELPTS=1`・`01` とも 798 で正解。`ENOMOTO_MIP_ACTRECOMP=0` で 805 の誤答に戻る。
   - check_default: 全部一致 (`check_default_actrecomp.out`)。
-  - fuzz (直した版、NODELPTS と既定、1T・4T): (回し中)
+  - fuzz (直した版、本当の 1T・4T、highspy 1.16.1): `ENOMOTO_MIP_NODELPTS=1` (`fuzz3_t1.out`・`fuzz3_t4.out`) と既定
+    (`fuzz_default_actrecomp_t1.out`・`fuzz_default_actrecomp_t4.out`、analysis/fuzzthreads_20261207/fuzz_default.sh) の 4 通りとも、
+    15 本すべて誤答 0 (fuzz_tiny・fuzz_tiny2 の refbad 1 は比べ先の HiGHS 1.16.1 の誤り)。
+  - 分担 1〜3 の計測の build (edcb2efff) にはこの直しが入っていない (NODELPTS の計測で LCG が絡む誤答が出れば、目的値の不一致で拾う)。
 
 ## 3. 計測
 
