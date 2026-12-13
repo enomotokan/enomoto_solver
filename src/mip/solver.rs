@@ -1983,7 +1983,7 @@ pub(super) struct Solver<'a, L: MipLp> {
     /// (配分, 今の切れ (腕, 始めの手間, 始めの開いたノードの重み, 始めの打ち切り値, 始めに暫定解があったか), 大近傍探索を選んだ, 木の切れの初めの長さ)
     gab: Option<Box<(super::gapalloc::ShareAlloc, Option<(usize, f64, f64, f64, bool)>, bool, f64)>>,
     /// `GAPALLOC` の `b`: 腕ごとの直前の 1 回の手間と、前に [`Self::gap_tick_b`] を呼んだ時の手間 (木の 1 ノードの手間)
-    gab_last: [f64; 5],
+    gab_last: [f64; 6],
     gab_prev_tk: Option<f64>,
     /// `GAPALLOC` の `h`: 今の切れを始めた時のギャップ g ([`super::gapalloc::gap`]、暫定解がなければ ∞)
     gab_g0: f64,
@@ -9180,7 +9180,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         ga_lcg: None,
         ga_lns: None,
         gab: None,
-        gab_last: [0.0; 5],
+        gab_last: [0.0; 6],
         gab_prev_tk: None,
         gab_g0: f64::INFINITY,
         gab_lns_budget: 0.0,
@@ -28123,7 +28123,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let w_now = self.lcg_open_weight(depth);
         if self.gab.is_none() {
             let pre = (self.tprof.tree_start_tk.max(self.ticks0) - self.ticks0).max(1.0);
-            self.gab = Some(Box::new((ShareAlloc::new(5, self.rng ^ 0x6A9B_110C), None, false, pre / 5.0)));
+            self.gab = Some(Box::new((ShareAlloc::new(6, self.rng ^ 0x6A9B_110C), None, false, pre / 5.0)));
         }
         let mut g = self.gab.take().unwrap();
         if let Some((k, t0, w0, lim0, had)) = g.1 {
@@ -28141,7 +28141,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
             g.1 = None;
         }
         let has_inc = self.incumbent.is_some();
-        let k = g.0.pick(&[true, true, has_inc, has_inc, has_inc], w_now);
+        // `l` (改善の手を一つの腕の集まりに、HEAD5 経由の利用者の方針): Local-MIP 単独の腕 (5) を足す (暫定解があるときだけ)
+        let lm_ok = has_inc && super::gapalloc::has('l');
+        let k = g.0.pick(&[true, true, has_inc, has_inc, has_inc, lm_ok], w_now);
         let lim0 = self.prune_limit();
         g.1 = Some((k, tk, w_now, lim0, has_inc));
         self.gab_g0 = self.gab_gap();
@@ -28153,9 +28155,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
         } else if self.gab_last[k] <= 0.0 {
             node_tk
         } else {
-            let (tg, tn): (f64, u64) = (0..5).fold((0.0, 0), |(a, b), i| (a + g.0.tgain[i], b + g.0.n[i][0]));
+            let (tg, tn): (f64, u64) = (0..6).fold((0.0, 0), |(a, b), i| (a + g.0.tgain[i], b + g.0.n[i][0]));
             let m = tg / (tn as f64 + 1.0);
-            let mt: f64 = (0..5).map(|i| g.0.tticks[i]).sum::<f64>() / (tn as f64 + 1.0);
+            let mt: f64 = (0..6).map(|i| g.0.tticks[i]).sum::<f64>() / (tn as f64 + 1.0);
             let rate = |i: usize| (g.0.tgain[i] + m) / (g.0.tticks[i] + mt).max(1.0);
             let (rk, rt) = (rate(k), rate(0));
             let eff = if rk + rt > 0.0 { rk / (rk + rt) } else { 0.5 };
@@ -28195,6 +28197,42 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 self.gab = Some(g);
                 self.gab_lns_budget = slice;
                 false
+            }
+            5 => {
+                // `l`: Local-MIP 単独を暫定解から 1 切れ (手間の予算 + 壁時計の期限)。良い解は暫定解に入れる
+                self.gab = Some(g);
+                let p = self.p;
+                if let Some(x0) = self.incumbent.as_ref().map(|(_, x)| x.clone()) {
+                    let z0 = p.objective(&x0);
+                    let seed = self.params.seed ^ 0x4741_4C4D ^ self.gab_last[5].to_bits();
+                    if let Some(mut lm) = super::localmip::LocalMip::new(p, &self.dom.global_lo, &self.dom.global_up, seed, true) {
+                        lm.set_start(&x0);
+                        let best: std::cell::RefCell<Option<(f64, Vec<f64>)>> = std::cell::RefCell::new(None);
+                        let t_end = self.deadline.unwrap_or_else(|| Instant::now() + Duration::from_secs(86_400));
+                        lm.run_work_until(slice, t_end, None, &|y: &[f64]| {
+                            let zy = p.objective(y);
+                            let mut b = best.borrow_mut();
+                            if zy < z0 && b.as_ref().is_none_or(|(zb, _)| zy < *zb) {
+                                *b = Some((zy, y.to_vec()));
+                            }
+                        });
+                        if let Some((_, y)) = best.into_inner() {
+                            let lab = INCSRC_TAG.with(|t| t.replace("GAPALLOC Local-MIP"));
+                            let _ = self.try_incumbent(y);
+                            INCSRC_TAG.with(|t| t.set(lab));
+                        }
+                    }
+                }
+                let closed = self.dom.root_dead;
+                let r = self.share_reward(lim0, has_inc, closed);
+                let r = self.gab_mix(r, closed);
+                let mut g = self.gab.take().unwrap();
+                let used = crate::ticks::total() - tk;
+                g.0.note(5, r, used);
+                g.1 = None;
+                self.gab = Some(g);
+                self.gab_last[5] = used.max(1.0);
+                closed
             }
             _ => {
                 self.gab = Some(g);
@@ -44930,7 +44968,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 eprintln!("MIP: GAPALLOC a (LCG share): {}", ga.line(&["search", "RUINLM", "LCG-improve"]));
             }
             if let Some(g) = self.gab.as_ref() {
-                eprintln!("MIP: GAPALLOC b (1T): {}; tree slice {:.3e}", g.0.line(&["tree", "LCG", "RUINLM", "LNS", "LCG-improve"]), self.gab_slice(g));
+                eprintln!("MIP: GAPALLOC b (1T): {}; tree slice {:.3e}", g.0.line(&["tree", "LCG", "RUINLM", "LNS", "LCG-improve", "Local-MIP"]), self.gab_slice(g));
             }
             if let Some(ga) = self.ga_lns.as_ref() {
                 eprintln!("MIP: GAPALLOC a (LNS share): {}", ga.line(&["ALNS", "RUINLM"]));

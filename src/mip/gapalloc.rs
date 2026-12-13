@@ -23,7 +23,8 @@ use super::hybrid::ArmStats;
 /// `b` = 木の残りの重みの減りで木と腕を時分け、`u` = (a・b の) 改善の成果に、刈れない残りの重み × 縮めた差の割合を足す、
 /// `h` = (b の) 1 回の成果を、ギャップの縮みの割合と木の残りの重みの減りの半分ずつにする、
 /// `m` = 段 2 の始め (多スレッドの木の段): LCGTHREAD の入れ替わりのスレッドの使い道を、木・LCG の 2 腕の Thompson 抽出で選ぶ
-/// ([`super::lcgthread::Shared::account`]、analysis/lcgprimal_20261211 の 17 節)
+/// ([`super::lcgthread::Shared::account`]、analysis/lcgprimal_20261211 の 17 節)、
+/// `l` = (b の) 改善の手の腕に Local-MIP 単独を足す (改善の手を一つの腕の集まりにする段の始め、17 節)
 fn val() -> &'static str {
     static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     V.get_or_init(|| env_str!("ENOMOTO_MIP_GAPALLOC").filter(|v| *v != "0" && *v != "off").unwrap_or("").to_string())
