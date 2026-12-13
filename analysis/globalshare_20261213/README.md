@@ -212,3 +212,36 @@ HEAD5 の依頼 (利用者の指示「大域的な情報はなるべく共有す
 - lcgproof 4T の gs は、引き取りが 0 回 (道筋は base と同じ) なのに 1.100 でした。4T・種 1 本の揺れが、この大きさまであるということです。4T の差はどの腕も、この揺れを越えていません。
 - 1T (決定的) では、どの腕も区間が 1 をまたいでいます。carry の lcgproof 1T 0.964 [0.903, 1.001] が一番よいものの、効いたのは mik-250-20-75-4 の 0.60 が大半です。
 - 判断の案: 4 つとも既定にはしません。ib は効く場面がこの 2 組に無く、gs と carry は効いた回が少なすぎて差が見えません。
+
+## 9. 倉庫を外す・守りの直し・G10 の試作 (HEAD5 の指示 2026-12-13)
+
+変えたこと (既定の道筋は変えない):
+- 中央の知識の倉庫 (src/mip/know.rs) を外しました。既定の道筋では書くだけで読まれていなかったためです (knowbc_20261211)。
+  - 読み手 (KNOWREAD b・c・e・r・T・X) と、倉庫への書き込み (K1 の境界・K2 の組・STRUCTCUT k2_note・目的のプロービングの K2) を消しました。
+  - `tighten_global_k1(.., Src)` は `tighten_global_here(j, upper, v)` になりました。中身は大域的な境界を締めるだけです。
+- 再スタートの持ち越しは、新しい src/mip/carry.rs に残しました。
+  - 残したもの: 列の写し `map_cols`・`rebase`、IBCARRY の含意の境界 (`ib_set`・`ib_take`)、対称性が効いているかの印 (`sym_active`)。
+  - `know_col_map` は `carry_col_map` に名前を変えました。
+- KNOWGUARD と knowscope (札の確かめ) は、倉庫とは別のものなので残しています。
+- 守りの直し 1: lcg2_root の根の「閉じた」に、汚れの守りを付けました。LCG2 の探索役が汚れている (局所の仮定を使った) ときは、`taint_guard()` が効いていれば `root_dead` にしません。ほかの LCG の入口と同じ扱いです。
+- 守りの直し 2: 主が従の解を拒んだとき、共有の最良値を下げたままにしないようにしました。
+  - 新しい `Portfolio::retract(z, keep)`: 共有の最良値がまだ拒んだ解の値 z (相対 1e-9 以内) のときだけ、主の暫定解の値 (無ければ +∞) に CAS で戻します。
+  - `take_inbox` が拒んだときに呼び、警告の行にもそのことを書きます。
+- G10 の試作 `ENOMOTO_MIP_GSHARE` の `f` (既定は切): 根の FJ と Local-MIP のスレッド (fj_lmip_mix) に、大域的な境界と主の暫定解を渡します。
+  - 大域的な境界は箱 (`GBox`、版つき) にして渡します。主は poll_lmip_thread で `global_sig()` が変わったときに箱を書き換えます。
+  - FJ の側は、版が変わったら `fj2_search` の前に自分の境界と箱を重ねます。重ねると空になる列は、元の境界のままにします。
+  - FJ の問題が前処理の写し (FJ_P3) で列が同じでないときは、箱を渡しません。
+  - 主の暫定解は LSBOOST g と同じ箱 (FJ_MAIN_INC) で渡します。
+
+確かめ (build 88c3715f3、リモートの 0373cc3f3 に倉庫を外す変更を足したもの):
+- cargo test 529 件が通りました。倉庫のテストを外したので、前の 532 件より少なくなっています。
+- check_default は「全部一致」でした。
+- P58 1T 種 1 60 秒、`det.py` (結果は res_det.jsonl):
+  - 0373cc3f3 (before) と 88c3715f3 (after1): 両方で時間内に解けた 42 問で、状態・目的値・下界・ノード数が全部一致しました。
+  - after1 と after2: 43 問で全部一致しました (決定性)。
+- fuzz (fuzz_after.out):
+  - fuzz_objprobe の 5 つの生成器 × 30 問を、5 つの組 (def・combo7・compf・nodel・gshare) で回し、誤答 0、デバッグ解を切った含意 0 でした。
+    - gshare の組は、GSHARE sf・LCG2・IBCARRY・LCG1 k・LEARN2 r・LCGSHARE b を全部入れたものです。
+  - `scripts/mip_fuzz_components.py` 60 問を 4T で回し、既定・gshare の組とも bad 0 でした。
+  - 実際の問題 6 問 (neos-911970・qnet1・dcmulti・rout・misc07・mas76) を、gshare の組の 4T 60 秒で解きました。目的値は 1350 回の base と同じでした。GSHARE s は qnet1 で 17、dcmulti で 2、neos-911970 で 1 の境界を引き取りました。
+- GSHARE f の速さはまだ測っていません。
