@@ -4565,6 +4565,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     let zy = p.objective(&y);
                     if zy < cur.0 && self.try_incumbent(y.clone()) {
                         n_lcg += 1;
+                        self.polish_own += super::lcgprimal::rel_imp(cur.0, zy);
                         cur = (zy, y);
                     }
                 }
@@ -4588,6 +4589,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 if let Some((zy, y)) = best.into_inner() {
                     if self.try_incumbent(y.clone()) {
                         n_lm += 1;
+                        self.polish_own += super::lcgprimal::rel_imp(cur.0, zy);
                         cur = (zy, y);
                     }
                 }
@@ -4645,10 +4647,20 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if self.polish_done == Some(h) {
             return;
         }
+        // 試作 `t` ([`super::fjlcg::PolishSel`]): 磨くか、磨かずに続けるかを成果 ÷ 手間の Thompson 抽出で選ぶ
+        let sel = super::fjlcg::has('t');
+        if sel && !self.polish_sel.pick(z_start, crate::ticks::total()) {
+            self.polish_sel.start(z_start, crate::ticks::total());
+            if self.params.verbose {
+                eprintln!("MIP: FJLCG t (select): node {}, rest at {z_start:.10e}; {}", self.nodes, self.polish_sel.line());
+            }
+            return;
+        }
         let k = self.polish_k;
         let secs = tunable!("ENOMOTO_T_MIP_FJLCG_P_SECS", 0.2, f64).max(0.0) * 2f64.powi(k);
         let t0 = Instant::now();
         let tk0 = crate::ticks::total();
+        let own0 = self.polish_own;
         let label = self.heur_label;
         self.heur_label = "FJLCG polish";
         let mut plcg = self.polish_plcg.take();
@@ -4668,6 +4680,14 @@ impl<'a, L: MipLp> Solver<'a, L> {
         st[2] += crate::ticks::total() - tk0;
         st[3] += super::lcgprimal::rel_imp(z_start, z_end);
         st[4] += f64::from(rounds);
+        if sel {
+            let tk1 = crate::ticks::total();
+            self.polish_sel.note(super::fjlcg::S_POLISH, self.polish_own - own0, tk1 - tk0);
+            self.polish_sel.start(z_end, tk1);
+            if self.params.verbose {
+                eprintln!("MIP: FJLCG t (select): node {}, polished {z_start:.10e} -> {z_end:.10e}; {}", self.nodes, self.polish_sel.line());
+            }
+        }
         if self.params.verbose {
             eprintln!(
                 "MIP: FJLCG p (polish): node {}, budget 2^{k} x base, {rounds} rounds, LCG improved {n_lcg}, Local-MIP improved {n_lm}, {z_start:.10e} -> {z_end:.10e} ({:.3}s); total calls {} improved {} ticks {:.3e} gain {:.4}",

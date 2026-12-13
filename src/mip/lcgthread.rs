@@ -154,6 +154,8 @@ pub(crate) struct Eff {
     /// 試作 `GAPALLOC` の `n` (2 段の選び): 下の段 (改善の集まりの中、0 = LCG・1 = Local-MIP・2 = FJLCG の磨き) と、腕を選んだ時の打ち切り値
     pub ga_low: Option<super::gapalloc::ShareAlloc>,
     pub ga_z0: f64,
+    /// 試作 `GAPALLOC` の `s` (1T の木の切れの直しと同じ形): 今の木の切れの長さ (0 番のスレッドの手間、0 なら LCG の区切りの平均)
+    pub ga_tslice: f64,
 }
 
 impl Eff {
@@ -548,10 +550,26 @@ impl Shared {
                 match e.ga_ts {
                     None => e.ga_ts = Some((tk0, p_now)),
                     Some((k0, p0)) => {
-                        let slice = if e.ga_lt.1 > 0 { e.ga_lt.0 / e.ga_lt.1 as f64 } else { 0.0 };
+                        let unit = if e.ga_lt.1 > 0 { e.ga_lt.0 / e.ga_lt.1 as f64 } else { 0.0 };
+                        let slice = if super::gapalloc::has('s') && e.ga_tslice > 0.0 { e.ga_tslice } else { unit };
                         if tk0 - k0 >= slice {
                             let ga = e.ga.get_or_insert_with(|| super::gapalloc::ShareAlloc::new(2, 0x6A9C_110C_5EED_0002));
                             ga.note(0, (p_now - p0).max(0.0), (tk0 - k0).max(1.0) * n_tree.max(1) as f64);
+                            // `s` (HEAD5 経由の利用者の方針、1T の木の切れの直しと同じ形): 次の木の切れ = 直前の木の 1 回 × 2 × 効率の取り分
+                            // (木の成果 ÷ 手間を改善の集まりと比べる。成果の率には全部の腕の 1 回の平均を 1 回分の事前として足す)。最初は LCG の
+                            // 1 区切りの平均 (自然な単位)。LCG の区切りの平均のままだと、木の切れが短すぎて閉じた重みがほぼ 0 のまま数回で
+                            // 成果なしと見られ、木の腕が選ばれなくなった (pk1・timtab1 4T の mn で木 4 回・改善 1 万回)
+                            let new_ts = if super::gapalloc::has('s') {
+                                let (tg, tn) = (ga.tgain[0] + ga.tgain[1], (ga.n[0][0] + ga.n[1][0]) as f64);
+                                let m = tg / (tn + 1.0);
+                                let mt = (ga.tticks[0] + ga.tticks[1]) / (tn + 1.0);
+                                let rate = |i: usize| (ga.tgain[i] + m) / (ga.tticks[i] + mt).max(1.0);
+                                let (rt, ri) = (rate(0), rate(1));
+                                let eff = if rt + ri > 0.0 { rt / (rt + ri) } else { 0.5 };
+                                Some(((tk0 - k0) * 2.0 * eff).max(unit).max(1.0))
+                            } else {
+                                None
+                            };
                             // `n`: 2 段の選び (上の段 木 / 改善の集まり、下の段 LCG・Local-MIP・FJLCG の磨き)
                             let role = if super::gapalloc::has('n') { self.ga_choose(&mut e, w) } else if ga.pick(&[true, true], w) == 1 { ROLE_LCG } else { ROLE_TREE };
                             if role == ROLE_IMP {
@@ -568,6 +586,9 @@ impl Shared {
                                 self.role.store(ROLE_LCG, Ordering::Release);
                             } else {
                                 e.ga_ts = Some((tk0, p_now));
+                            }
+                            if let Some(v) = new_ts {
+                                e.ga_tslice = v;
                             }
                         }
                     }
@@ -918,12 +939,12 @@ impl Host for H<'_> {
             }
         }
     }
-    fn node_lp(&mut self, d: &Domain, _conflicts: u64) -> Leaf {
-        if !self.nlp.on {
+    fn node_lp(&mut self, d: &Domain, conflicts: u64) -> Leaf {
+        if !super::lcglparm::on() {
             return Leaf::Unknown;
         }
-        let lim = self.limit();
-        self.nlp.run(&mut self.lp, self.p, d, lim, self.deadline)
+        let lim = if self.nlp.on { self.limit() } else { f64::INFINITY };
+        self.nlp.run(&mut self.lp, self.p, d, lim, self.deadline, conflicts)
     }
     fn leaf(&mut self, d: &Domain) -> Leaf {
         let p = self.p;
@@ -941,6 +962,9 @@ impl Host for H<'_> {
             return Leaf::Pending(self.next_t);
         }
         let limit = self.limit();
+        if super::lcglparm::on() {
+            self.nlp.leaf();
+        }
         match solve_leaf(&mut self.lp, p, &d.lo, &d.up, &self.x0, limit, self.deadline, Some(self.sh), has('f')) {
             LeafLp::Feas(x) => Leaf::Feasible(x),
             LeafLp::Inf(r) => {
@@ -1361,8 +1385,7 @@ pub(crate) fn spawn(
                 } else {
                     // 試作 `LCGLPARM`: 区切りの頭で腕を選ぶ (LP はこの区切りの手間の予算の中で解く)
                     if let Some(a) = lparm.as_mut() {
-                        h.nlp.on = a.begin();
-                        h.nlp.tick_end = crate::ticks::total() + budget;
+                        a.begin(&mut h.nlp, budget);
                     }
                     let o = eng
                         .solve_under(
@@ -1373,10 +1396,9 @@ pub(crate) fn spawn(
                             &[],
                         )
                         .1;
-                    h.nlp.on = false;
                     if let Some(a) = lparm.as_mut() {
                         let closed = o.end == super::lcg::End::Closed && !(super::lcgprimal::taint_guard() && eng.is_tainted());
-                        a.end(p, &o, closed);
+                        a.end(&mut h.nlp, p, &o, closed);
                     }
                     o
                 };

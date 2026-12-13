@@ -1,7 +1,7 @@
 #!/bin/bash
-# LCGLPARM を入れた形 (ENOMOTO_MIP_LCGLPARM=1) で fuzz の一式 (analysis/orbedge_20261213/fuzz_def.out と同じ 11 種 × 1T・4T) を回す:
+# LCGLPARM を入れた形 (ENOMOTO_MIP_LCGLPARM=1、`LCGLPARM_V=g` で値を変える) で fuzz の一式 (analysis/orbedge_20261213/fuzz_def.out と同じ 11 種 × 1T・4T) を回す:
 # bash analysis/lcglparm_20261213/fuzz.sh > fuzz_lpa.out 2>&1
-export ENOMOTO_MIP_LCGLPARM=1 OPENBLAS_NUM_THREADS=1
+export ENOMOTO_MIP_LCGLPARM=${LCGLPARM_V:-1} OPENBLAS_NUM_THREADS=1
 cd "$(dirname "$0")/../.."
 for T in ${FUZZ_T:-1 4}; do
   for c in \
