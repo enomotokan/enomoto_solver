@@ -43,3 +43,14 @@ supportcase10・sorrell3。5 秒の中で EARLYHEUR の行が出たのは 33 問
     (PRESOLINC 2 回目で ours の 1T か 4T が前処理の終わりに解を持たなかった 61 問。ほかは暫定解があって EARLYHEUR が回らない)。集計は `pre_summ.py`。
   - `run.py K` (分担表 `shards.json`、`plan.py` が作る): 分担 0 = P58 1T、1 = P58 4T (60 秒、種 1)、2〜8 = lcgproof 19 問 × {1T, 4T} (300 秒、種 1)。集計は `summ.py`。
   - `fuzz.sh`: `T="1 4" EXTRA="ENOMOTO_MIP_EARLYHEUR=1" L=analysis/earlyheur_20261213/fuzz_logs bash analysis/earlyheur_20261213/fuzz.sh`。
+
+## 5. 木で LP 解からの軽い発見法 (SHIFT_HEURS) を回す比べ (予定)
+
+- 作り (コミット 71fb96fbe): `ENOMOTO_MIP_SHIFT_HEURS` に `noinc` を足した。`root` を含まないとき、木では暫定解がない間だけ回す。
+  既定は今も `root` (根だけ)。`1` は根と木のすべての節で回す。
+- 腕: def (既定)、sh1 (`ENOMOTO_MIP_SHIFT_HEURS=1`)、noinc (`ENOMOTO_MIP_SHIFT_HEURS=noinc`)。EARLYHEUR は付けない。
+- 分担表 `shards2.json` (`plan2.py`、build 58255d9d8): 分担 0・1 = P58 1T、2・3 = P58 4T (各 29 問 × 3 腕、60 秒、種 1)、
+  4〜13 = lcgproof 19 問 × {1T, 4T} × 3 腕 (300 秒、種 1、1 分担 4 組 = 12 回)。
+  回し方: `python analysis/earlyheur_20261213/run.py K analysis/earlyheur_20261213/shards2.json analysis/earlyheur_20261213/res2_sK.jsonl`。
+  集計: `summ.py --arms sh1,def res2_s*.jsonl` と `summ.py --arms noinc,def res2_s*.jsonl`。
+- EARLYHEUR と LOCKFILL (GtSC) はどちらも暫定解がないときだけ回る。noinc も木で同じ条件を使う。
