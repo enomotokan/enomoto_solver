@@ -10790,6 +10790,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         drop(alt);
         let j2 = job.clone();
         let halt = erwait('b').then(|| job.halt.clone());
+        super::fj::root_hold("bgcuts", 1);
         let handle = std::thread::Builder::new().name("e-rootrace".into())
             .stack_size(64 << 20)
             .spawn(move || {
@@ -18093,11 +18094,18 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 根の切除平面
         // 主の根のカットのループの時間 (`ENOMOTO_MIP_BG_CUTS_WAIT` の待ちの上限に使う)
         let mut root_cut_secs = 0.0f64;
+        // 試作 `ENOMOTO_MIP_PARHOLD` の `c` ([`super::fj::root_on`]): ここ (根の LP の後) から木の始めまでを根の段とし、主の流れの並列の区間で
+        // 解探しのスレッドを休ませる。外側の根の主の求解だけ
+        if !self.params.submip && self.snap.is_none() && self.pool_tid == 0 && mip_threads() > 1 {
+            super::fj::root_begin();
+        }
         // 試作 `ENOMOTO_MIP_PAR4ROLE` の `a` ([`par4role`]、7 節): カットの周の間 (主と FJ のスレッドのほかは遊んでいる) に、空いたスレッド
         // (スレッド数 − 主 − FJ のスレッド) の全部に手伝いを出す。手伝いは 1 切れごとに、解探しと下界側 (打ち切り値つきの LP の探り) を
         // 共有の量 ([`Par4Shared::primal_share`]) で選ぶ。本数は絞らない (遊んでいるスレッドを使うので)。スレッド数には依らない形
         if par4role('a') && mip_threads() > 1 && !self.params.submip && self.snap.is_none() && self.params.restarts == 0 && !proof_only() && !self.fractional(&x_root0).is_empty() {
             let free = self.params.threads.saturating_sub(1 + self.fj_thread.is_some() as usize);
+            // `PARHOLD` の `c`: 空きの数は口の数 (手伝いは並列の区間として数え、立てた分だけ解探しを休ませる。[`Self::par4_publish`])
+            let free = if super::fj::root_on() { super::fj::free_cores() } else { free };
             if free > 0 {
                 // 7.5 節: 手伝いはここでは立てない。カットの周ごとに [`Self::par4_publish`] で、カットの周の始めからの秒 t と、手伝いを立てる手間の
                 // 目安 c (求解の始めからカットの周に入るまでの秒 = 前処理と根の LP。根の LP の秒だけでは短い問題で 0.002 秒になり、すぐ全部立った) から、
@@ -18377,6 +18385,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if self.par4_sh.is_some() {
             self.par4_poll("a", "");
         }
+        super::fj::root_release("par4a");
         let mut find_spawned = false;
         let light_root = self.params.restarts > 0 && self.params.cutoff.is_finite() && env_str!("ENOMOTO_MIP_LIGHT_RESTART_ROOT").is_some();
         // `ENOMOTO_MIP_MEMGUARD` ([`crate::memguard`]): 写しを持てなければ起こさない (持った分はスレッドの終わりに返す)
@@ -18396,6 +18405,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
             if self.params.verbose {
                 eprintln!("MIP: find thread started (budget {budget:.1}s, {:.2}s)", self.start.elapsed().as_secs_f64());
             }
+            // `PARHOLD` の `c`: 解発見スレッドを並列の区間に数える (木の始めで下ろす)
+            super::fj::root_hold("find", 1);
             self.find_thread = Some(
                 std::thread::Builder::new().name("e-par4a".into())
                     .stack_size(64 << 20)
@@ -18578,6 +18589,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     let params = if n_plan > 1 { MipParams { threads: per, ..params } } else { params };
                     let bg_dse = if is_alt { None } else { bg_dse.clone() };
                     let mg_tok = mg_bg.take();
+                    // `PARHOLD` の `c`: 裏のカットのスレッドを 1 本の並列の区間に数える (受け取りの始めで下ろす。中の分離の並列は数えない)
+                    super::fj::root_hold("bgcuts", 1);
                     let handle = std::thread::Builder::new().name("e-optface".into())
                     .stack_size(64 << 20)
                     .spawn(move || {
@@ -18960,6 +18973,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     for ((name, b), run) in PAR4_B_STEPS.iter().zip(runs) {
                         if run && self.params.skip_heurs & heur_bit(name) == 0 {
                             self.par4_spawn('b', *b, 0, root_iters);
+                            super::fj::root_hold("par4b", 1);
                             self.par4_delegated |= heur_bit(name);
                         }
                     }
@@ -19409,6 +19423,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 self.stage_h = None;
                 // 試作 `ENOMOTO_MIP_PAR4ROLE`: `b` の手伝いを待って受け取り、`a` の手伝いは止めて、届いている解だけ受け取る (待たない、7.6 節)
                 self.par4_poll("a", "b");
+                super::fj::root_release("par4b");
                 self.par4_delegated = 0;
                 // 試作 `ROOTPAR_PH` の `b`: 別スレッドの研磨をここで待って受け取る
                 self.rph_join_polish();
@@ -19456,6 +19471,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             self.join_fj_thread();
         }
         self.er_diag("before the background cuts");
+        super::fj::root_release("bgcuts");
         // カットを強める求解を止め、その LP のカットで根の LP のカットを置き換える
         if let Some(mut bg) = bg_cuts.take() {
             let t0 = Instant::now();
@@ -20583,6 +20599,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let spawn_at = if paridle('e') && !late { 1 } else { spawn_at };
             // 試作 `ENOMOTO_MIP_DLSTRICT` の `w`: 求解の期限を過ぎていれば従を始めない (bohle で期限の後に従の写しを作っていた)
             if parallel_tree && self.pool.is_none() && self.queue.len() + plunge.is_some() as usize >= spawn_at && !(super::dlstrict('w') && super::compsplit::dl_override(self.deadline).is_some_and(|d| Instant::now() >= d)) {
+                // `PARHOLD` の `c`: 根の段を終える (残った区間を下ろす)
+                super::fj::root_release_all();
                 self.start_workers(&mut plunge);
                 if !late {
                     self.pool_hold = Some(Instant::now() + Duration::from_secs_f64(tunable!("ENOMOTO_T_MIP_TREE_HOLD_SECS", 1.0, f64)));
@@ -34065,6 +34083,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         let lcg_thread = (super::lcgthread::on() && self.params.threads > 1) as usize;
         let free = self.params.threads.saturating_sub(1 + self.fj_thread.is_some() as usize + lcg_thread);
+        // `PARHOLD` の `c`: 空きの数は口の数 (手伝いは並列の区間として数える)
+        let free = if super::fj::root_on() { super::fj::free_cores() + super::fj::root_count("rlpp") } else { free };
         if free == 0 {
             return;
         }
@@ -34185,6 +34205,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let root_iters = self.root_lp_iters;
         let basis = self.lp.basis();
         let s2 = stop.clone();
+        // `PARHOLD` の `c`: 手伝い 1 本を並列の区間に数える (カットの周の終わりで起こし直すたびに置き直す。[`Self::rlpp_finish`] で下ろす)
+        super::fj::root_release("rlpp");
+        super::fj::root_hold("rlpp", 1);
         std::thread::Builder::new().name("e-rlpp".into())
             .stack_size(64 << 20)
             .spawn(move || {
@@ -34232,6 +34255,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
 
     /// `t`: 根の終わり (再スタートの判定の前) に手伝いを止めて残りを取り込む。並べて回したなら真
     fn rlpp_finish(&mut self) -> bool {
+        super::fj::root_release("rlpp");
         let Some(mut m) = RLPP_MAIN.with(|c| c.borrow_mut().take()) else { return false };
         m.stop.store(true, std::sync::atomic::Ordering::Relaxed);
         if let Some(h) = m.h.take() {
@@ -41296,6 +41320,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             for i in spawned..target.min(self.par4_free) {
                 self.par4_spawn('a', PAR4_ALLOC, i as u8, self.root_lp_iters);
+                // `PARHOLD` の `c`: 手伝い 1 本を並列の区間に数える (カットの周の終わり = 主の流れの決まった所)
+                super::fj::root_hold("par4a", 1);
             }
         }
     }
