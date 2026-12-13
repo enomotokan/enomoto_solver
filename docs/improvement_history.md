@@ -13666,7 +13666,7 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
 記録: analysis/lockfill_20261213 の 9 節、analysis/orbedge_20261213。
 - 形: 前処理の終わりの対称性の検出の後、前処理の回で学んだ衝突の組 (長さ 2 の節) を、検出した生成元で軌道に閉じて `conflict_edges` に足す。
 - 結果: P58 60 秒の秒の sgm 比 (入 / 切) 1T 0.998・4T 0.993、解けた数は同じ (42 / 42・48 / 48)。bnatt400 1T の節点 59 → 5。
-- 確かめ: check_default は 6 問とも基準と一致 (基準は書き直さない)、fuzz 1T・4T (`analysis/orbedge_20261213/fuzz_def.out`)。
+- 確かめ: check_default は 6 問とも基準と一致 (基準は書き直さない)、fuzz 1T・4T 誤答 0 (`analysis/orbedge_20261213/fuzz_def.out`)。
 
 ## 2026-12-13: LCG の c-MIR と線形の解析の遡りの手間を LCG の手間の時計に数える (`ENOMOTO_MIP_LINMIR_TICK`、既定で入、`=0`・`off` で前の形。HEAD5 の依頼)
 
