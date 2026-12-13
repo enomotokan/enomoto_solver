@@ -28165,7 +28165,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
 
     /// 試作 `LCGNBR` ([`super::lcgnbr`]): 主の LCG の探索役の活動度 (読むだけ)。1T は LCGBANK の探索役 (PRELCG から持ち越したものを含む)、
     /// それがなければ LCGTHREAD の専用のスレッドが置いた写し。tainted な探索役・衝突のない探索役は `None` (近傍を作らない)
-    /// 試作 `LCGNBR`: ALNS-CP の 12 番を候補にしてよいか (試作が入っていて、探索役の情報がある)
+    /// 試作 `LCGNBR`: ALNS-CP の 10 番を候補にしてよいか (試作が入っていて、探索役の情報がある)
     pub(super) fn lcgnbr_ok(&self) -> bool {
         super::lcgnbr::on() && self.lcgnbr_act().is_some()
     }
