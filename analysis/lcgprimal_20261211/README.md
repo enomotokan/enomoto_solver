@@ -464,6 +464,31 @@ Hexaly の ruin-and-recreate をまねる。暫定解がある間だけ動く。
   - 確かめ: c の fuzz の一式 1T・4T 誤答 0、cargo test 532 本、check_default (c を渡して) 全部一致。
   - 比べは計測で (gapb の 32 問の暫定解、P58・lcgproof の 4T の時間比)。
 
+- 計測 (4T、種 1、def_t4 と fc_t4 の比べ。J2UA・FPUQ):
+  - fc0・fc1 (J2UA、3c719f648、600 秒、res_fc0/res_fc1.jsonl):
+    - 勝ち負けは fc 7・def 6・同じ 4 です。CMS750_4 は 9.4 秒 → 98.0 秒に遅くなりました。
+    - 時間の越えが 3 件ありました。roi5alpha10n8 は def 602.9 秒・fc 603.7 秒、physiciansched3-3 は fc 603.8 秒です。
+      def でも越えているので c に固有ではありません (GcYE が再現を確かめ中)。
+  - fc2 (FPUQ、5ee47e558、gap2 の 10 問、600 秒、res_fc2.jsonl):
+    - 解けた数は def 0・fc 1 です。trento1 は fc が 531 秒で最適 5189487 を出し、def は 5211155 で時間切れでした。
+    - 時間切れの暫定解 (def / fc):
+      - fc が良い: rail02 -69.37 / -125.54、irish-electricity 4435020 / 4189600。
+      - def が良い: brazil3 150 / 175、germanrr 47970344 / 49230449、neos-2746589-doon 2033.5 / 2051.6、neos-4338804-snowy 1478 / 1479。
+      - 同じ値が 2 問、2 腕とも解なしが 1 問 (ns1644855) でした。
+  - fc4 (FPUQ、5ee47e558、P58、600 秒、res_fc4.jsonl):
+    - 解けた数は 53 / 53 です。def だけ解けたのは gen-ip002 (306.6 秒)、fc だけ解けたのは ran14x18-disj-8 (247.6 秒) です。
+    - 両方 optimal の 52 問の時間比 (fc/def) の幾何平均は 1.027、10 秒以上の 18 問に限ると 0.980 です。
+    - 速くなった問題: noswot 0.58、pk1 0.68、rout 0.69。
+    - 遅くなった問題: physiciansched6-2 1.72、mas76 1.70、neos-911970 1.57。nubu 1.99 と drayage 1.70 は 1 秒未満の問題です。
+  - fcproof (FPUQ、5ee47e558、lcgproof の 19 問 × 種 1・2、300 秒、res_fcproof.jsonl):
+    - 解けた数は 30 / 30 です。
+    - 両方 optimal の 26 組の時間比の幾何平均は 0.933 です (noswot 種 1 0.24、mas76 種 2 1.35)。
+    - 時間切れの組で値が違ったのは milo-v12 種 2 だけです (326481 / 326622)。
+  - FPUQ の 3 本に共通: 最適値の食い違い 0、制限時間の 2 秒越え 0、crash 0。
+    途中でコンテナが作り直されたため、台が前と同じかは不明です (def と fc は同じ台)。
+  - まとめ: 時間比は 1.03 (P58) と 0.93 (lcgproof) で中立に近いです。gap2 の暫定解は 2 勝 4 敗で、trento1 だけ最適まで届きました。
+    既定に入れるかは利用者の判断を待ちます。
+
 ## 17. GAPALLOC 段 2 (多スレッドの木の段): 腕の選びの枠と木・LCG の 2 腕 (`ENOMOTO_MIP_GAPALLOC=m`、既定は切。HEAD5 経由の利用者の方針、2026-12-13)
 
 - 方針 (利用者):
