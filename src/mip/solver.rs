@@ -2385,6 +2385,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     pub(super) polish_k: i32,
     pub(super) polish_plcg: Option<super::fjlcg::PLcg>,
     pub(super) polish_dead: bool,
+    /// 同じ試作: 磨き終えた最良の解の印 ([`super::fjlcg::sol_hash`])
+    pub(super) polish_done: Option<u64>,
     pub(super) polish_st: [f64; 5],
     /// 同じ試作の数え: [呼んだ回数, 見たプールのカット, 締めたプールのカット, 締めた係数 (プール), 差し替えた LP の行, 締めた係数 (LP), 効いていて飛ばした LP の行, 重複になったプールのカット]
     pub(super) gct_st: [u64; 8],
@@ -9419,6 +9421,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         polish_k: 0,
         polish_plcg: None,
         polish_dead: false,
+        polish_done: None,
         polish_st: [0.0; 5],
         gct_st: [0; 8],
         orbitope_reason_rows: 0,
@@ -25398,6 +25401,24 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 || (env_def!("ENOMOTO_MIP_HEUR_MU_ROLE_OBS", "1").is_some()
                     && (mu.n_role < tunable!("ENOMOTO_T_MIP_HEUR_MU_ROLE_MIN_OBS", 10u64, u64) || mu.primal_role.is_some_and(|v| v >= thr_p)));
             proof_ok || (stagnant && primal_ok)
+        }
+    }
+
+    /// 試作 `ENOMOTO_MIP_FJLCG` の `r`・`p` の磨きの途中 ([`Solver::fjlcg_polish_rounds`]): 多スレッドのとき、ほかの出どころ (FJ・Local-MIP の
+    /// スレッドの受け渡し箱・共有の最良の解) の解を受け取る。良ければ暫定解になる (呼ぶ側が始め直す)。1T では何もしない (道筋を変えない)
+    pub(super) fn polish_take_outside(&mut self) {
+        if self.params.threads <= 1 {
+            return;
+        }
+        self.poll_lmip_thread();
+        let got = self.pool.as_ref().and_then(|pool| pool.best_x.lock().unwrap().clone());
+        if let Some((z, x)) = got {
+            if x.len() == self.p.n && self.incumbent.as_ref().is_none_or(|(zi, _)| better_obj(z, *zi, *zi)) {
+                let label = self.heur_label;
+                self.heur_label = "FJLCG polish (shared)";
+                self.try_incumbent((*x).clone());
+                self.heur_label = label;
+            }
         }
     }
 

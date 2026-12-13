@@ -32,6 +32,16 @@ pub(crate) fn has(c: char) -> bool {
     V.get_or_init(|| env_str!("ENOMOTO_MIP_FJLCG").filter(|v| *v != "0" && *v != "off").unwrap_or("").to_string()).contains(c)
 }
 
+/// 解の印 (値のビットの FNV-1a。試作 `p` の「磨き終えた解」を覚えるのに使う)
+pub(crate) fn sol_hash(x: &[f64]) -> u64 {
+    let mut h = 0xcbf2_9ce4_8422_2325u64;
+    for v in x {
+        h ^= v.to_bits();
+        h = h.wrapping_mul(0x0100_0000_01b3);
+    }
+    h
+}
+
 /// 腕の番号
 pub(crate) const A_FJ: usize = 0;
 pub(crate) const A_LM: usize = 1;

@@ -55,6 +55,10 @@
   問題で磨きが実らなければ、1 回は 1/64 (約 3 ミリ秒ぶん) まで縮む。
 - 4T の二重の避け方: 根 (ノード 0) の間は FJ・Local-MIP のスレッド (PRECHAIN の worker) が主の暫定解から再開しているので、LCG だけ回し、
   Local-MIP は回さない。木に入ったら (FJ・Local-MIP のスレッドは根のカットのループの終わりで止まる) 両方回す。
+- 出発点 (利用者の補足): その時点の最良の暫定解だけ (印は暫定解を更新したときだけ立つので、今の最良より悪いヒューリスティクスの解は
+  出発点にならない)。磨きの途中 (各巡の初め・LCG の後・Local-MIP の後) に、多スレッドならほかの出どころの解 (FJ・Local-MIP のスレッドの
+  受け渡し箱・共有の最良の解) を受け取り (`Solver::polish_take_outside`、1T では何もしない)、もっと良い暫定解が来ていれば今の巡をやめて
+  新しい最良から始め直す。磨き終えた解の印 (値のビットの FNV-1a、`fjlcg::sol_hash`) を覚え、同じ解は磨き直さない。
 - LCG の探索役 (`PLcg`) は求解の中で使い回す (学んだ節を持ち越す)。閉じたら以後 LCG は回さない。
 - 記録 (`ENOMOTO_MIP_LOG`): `MIP: FJLCG p (polish): node ノード, budget 2^k x base, 巡 rounds, LCG improved 回, Local-MIP on/off improved 回,
   始め -> 終わり (秒); total calls 回 improved 回 ticks 手間 gain 成果の和`。

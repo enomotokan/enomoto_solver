@@ -4583,10 +4583,14 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         let mut lm = if use_lm { super::localmip::LocalMip::new(p, &lo, &up, seed ^ 0x9E37_79B9_7F4A_7C15, true) } else { None };
         let (mut rounds, mut n_lcg, mut n_lm) = (0u32, 0u32, 0u32);
+        // 今の暫定解の目的値 (ほかの出どころから良い解が来たかを見る)
+        let inc_z = |s: &Self| s.incumbent.as_ref().map_or(f64::INFINITY, |(_, x)| p.objective(x));
         loop {
             if self.time_up() {
                 break;
             }
+            // 出発点はその時点の最良の暫定解 (多スレッドなら、ほかの出どころの解を先に受け取る)
+            self.polish_take_outside();
             let Some((_, x)) = self.incumbent.clone() else { break };
             let z = p.objective(&x);
             rounds += 1;
@@ -4599,6 +4603,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         cur = (zy, y);
                     }
                 }
+            }
+            // 磨いている途中に、別の出どころからもっと良い暫定解が来たら、今の巡をやめて新しい最良から始め直す
+            self.polish_take_outside();
+            if inc_z(self) < cur.0 {
+                continue;
             }
             if let Some(l) = lm.as_mut() {
                 l.set_start(&cur.1);
@@ -4618,6 +4627,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     }
                 }
             }
+            self.polish_take_outside();
+            if inc_z(self) < cur.0 {
+                continue;
+            }
             // この巡で暫定解が良くならなければ止める
             if !(cur.0 < z) {
                 break;
@@ -4633,6 +4646,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
     ///   k を 1 上げ (予算 2 倍)、良くならなければ 1 下げる (半分)。k は −6〜6 (予算の幅。回数の上限は置かない)。解が頻繁に更新される問題で
     ///   磨きが実らなければ予算は 1/64 まで縮む。
     /// - 4T の根 (ノード 0) では FJ・Local-MIP のスレッドが主の暫定解から再開している (二重にしない) ので、LCG だけ回し Local-MIP は回さない。
+    /// - 出発点はその時点の最良の暫定解だけ (印は暫定解を更新したときだけ立つ)。磨きの途中にほかの出どころから良い解が来たら、新しい最良から
+    ///   始め直す ([`Self::polish_take_outside`]、多スレッドのとき)。磨き終えた解の印 (`polish_done`) を覚え、同じ解は磨き直さない。
     pub(super) fn fjlcg_polish_due(&mut self) {
         if !std::mem::take(&mut self.polish_due) {
             return;
@@ -4643,6 +4658,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let p = self.p;
         let Some((_, x0)) = self.incumbent.as_ref() else { return };
         let z_start = p.objective(x0);
+        // 磨き終えた解 (改善がなかった最良の解) は磨き直さない (同じ解の再受け取り・再スタートの後の受け直しなど)
+        let h = super::fjlcg::sol_hash(x0);
+        if self.polish_done == Some(h) {
+            return;
+        }
         let k = self.polish_k;
         let secs = tunable!("ENOMOTO_T_MIP_FJLCG_P_SECS", 0.2, f64).max(0.0) * 2f64.powi(k);
         let use_lm = !(self.params.threads > 1 && self.nodes == 0);
@@ -4661,6 +4681,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
         self.polish_due = false;
         let z_end = self.incumbent.as_ref().map_or(f64::INFINITY, |(_, x)| p.objective(x));
         let improved = z_end < z_start;
+        // 磨き終えた最良の解の印 (巡は良くならなくなるまで続けたので、今の暫定解は磨き終えている)
+        self.polish_done = self.incumbent.as_ref().map(|(_, x)| super::fjlcg::sol_hash(x));
         self.polish_k = if improved { (k + 1).min(6) } else { (k - 1).max(-6) };
         let st = &mut self.polish_st;
         st[0] += 1.0;
