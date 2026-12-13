@@ -19,6 +19,10 @@ th = job[1:]
 OUT = D / os.environ.get("OUT", "res_cutflat.jsonl")  # 別のビルドで回すときは別の名前に
 done = {(r["problem"], r["cfg"], r["threads"], r.get("seed", "1")) for r in map(json.loads, OUT.read_text().splitlines())} if OUT.exists() else set()
 COMMIT = subprocess.run(["git", "-C", str(WT), "rev-parse", "--short", "HEAD"], capture_output=True, text=True).stdout.strip()
+# 読み込まれるソルバーがこの作業木のものかを確かめる (site-packages の .pth が別の作業木を指していると、その版で測ってしまう。HEAD5 の注意 2026-12-13)
+SOLVER = subprocess.run([sys.executable, "-c", "import enomoto_solver; print(enomoto_solver.__file__)"], cwd=WT, capture_output=True, text=True).stdout.strip()
+if not Path(SOLVER).resolve().is_relative_to(WT.resolve()):
+    sys.exit(f"読み込まれるソルバー {SOLVER} がこの作業木 {WT} のものではない")
 
 
 def run(key):
@@ -35,7 +39,7 @@ def run(key):
         res["tree_start"] = float(m.group(1)) if m else None
     except Exception:  # noqa: BLE001
         res = {"status": "crash"}
-    r = {"problem": p, "cfg": c, "threads": th, "seed": sd, "result": {k: res.get(k) for k in ("status", "objective", "bound", "nodes", "time", "tree_start", "root_bound")}, "wall": round(time.time() - t0, 1), "commit": COMMIT}
+    r = {"problem": p, "cfg": c, "threads": th, "seed": sd, "result": {k: res.get(k) for k in ("status", "objective", "bound", "nodes", "time", "tree_start", "root_bound")}, "wall": round(time.time() - t0, 1), "commit": COMMIT, "solver": SOLVER}
     with open(OUT, "a") as f: f.write(json.dumps(r) + "\n")
     print(p, c, th, sd, res.get("status"), res.get("time"), flush=True)
 
