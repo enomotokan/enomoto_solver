@@ -21,6 +21,9 @@ for th in ("t1", "t4"):
     # p (polish all): どの新しい暫定解も磨く。mp は RRCMORE と合わせる
     CFGS[f"p_{th}"] = dict(BASE, ENOMOTO_MIP_FJLCG="p")
     CFGS[f"mp_{th}"] = dict(BASE, ENOMOTO_MIP_RRCMORE="1", ENOMOTO_MIP_FJLCG="p")
+    # 7 節 (FJLCG の既定が c になった後): mpc は既定の c を残した mp、mtc は磨く・続けるを Thompson で選ぶ t
+    CFGS[f"mpc_{th}"] = dict(BASE, ENOMOTO_MIP_RRCMORE="1", ENOMOTO_MIP_FJLCG="cp")
+    CFGS[f"mtc_{th}"] = dict(BASE, ENOMOTO_MIP_RRCMORE="1", ENOMOTO_MIP_FJLCG="ct")
 NAME, cfgs, seeds, pset = sys.argv[1], sys.argv[2].split(","), [int(x) for x in sys.argv[3].split(",")], sys.argv[4]
 TL = float(sys.argv[5]) if len(sys.argv) > 5 else 600.0
 if pset == "rrc8":
@@ -81,7 +84,7 @@ def run(cfg, seed, mps, tl):
     errf.close()
     if str(res.get("status")) == "not_solved" or str(res.get("status")).startswith("crash"):
         res["stderr_tail"] = lines[-STDERR_TAIL:]
-    blk = [l[:600] for l in lines if "FJLCG r" in l or "FJLCG p" in l or "RRCMORE" in l or "root reduced cost" in l][-8:]
+    blk = [l[:600] for l in lines if "FJLCG r" in l or "FJLCG p" in l or "FJLCG t" in l or "RRCMORE" in l or "root reduced cost" in l][-8:]
     # 暫定解の出どころ (ログの "new incumbent ... [札]" の札ごとの数。腕 4 は札に RUINLM)
     src = {}
     for l in lines:
