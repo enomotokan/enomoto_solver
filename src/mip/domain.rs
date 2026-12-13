@@ -817,10 +817,38 @@ impl Domain {
                     self.max_inf[i] += 1;
                 }
             }
+            // `ENOMOTO_MIP_ACTRECOMP` ([`actrecomp_on`]): 外した項が大きく、差分の桁落ち (項の大きさ × 計算機イプシロン) が
+            // [`ACT_CANCEL_TOL`] を越えうるなら、この行の活動量を一から計算し直す
+            if act_fin(oc) && oc.abs() * f64::EPSILON > ACT_CANCEL_TOL && actrecomp_on() {
+                self.recompute_row(p, i);
+            }
             if mark {
                 self.mark_row(i);
             }
         }
+    }
+
+    /// 行 `i` の活動量を、今の境界から一から計算し直す ([`Self::recompute_activities`] の 1 行分)
+    fn recompute_row(&mut self, p: &MipProblem, i: usize) {
+        let (mut mn, mut mni, mut mx, mut mxi) = (0.0, 0u32, 0.0, 0u32);
+        for &(j, a) in &p.rows[i] {
+            let (cmin, cmax) = if a > 0.0 { (a * self.lo[j], a * self.up[j]) } else { (a * self.up[j], a * self.lo[j]) };
+            if act_fin(cmin) {
+                mn += cmin;
+            } else {
+                mni += 1;
+            }
+            if act_fin(cmax) {
+                mx += cmax;
+            } else {
+                mxi += 1;
+            }
+        }
+        self.min_act[i] = mn;
+        self.min_inf[i] = mni;
+        self.max_act[i] = mx;
+        self.max_inf[i] = mxi;
+        ACT_RECOMP.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     }
 
     fn set_bound(&mut self, p: &MipProblem, j: usize, upper: bool, v: f64, record: bool) {
@@ -935,6 +963,11 @@ impl Domain {
             adj[a as usize].push(b);
             adj[b as usize].push(a);
         }
+    }
+
+    /// 含意の表で文字 `lit` (`2j` = x_j、`2j + 1` = 1 − x_j) と同時に 1 にならない文字の数 (試作 `ENOMOTO_MIP_PRBENUM` の `o` の行の並べ方)
+    pub fn impl_degree(&self, lit: usize) -> usize {
+        self.impl_adj.as_ref().and_then(|a| a.get(lit)).map_or(0, |v| v.len())
     }
 
     /// 試作 `ENOMOTO_MIP_ROOT_OBJ_PROBE_HULL=2`: 含意 (x_j = v ⇒ y <= b (上限) / y >= b) を表に足す。`list` は (j, v, y, 上限か, b)。
@@ -3110,6 +3143,23 @@ pub(crate) const HUGE_ACT: f64 = 1e15;
 #[inline]
 pub(crate) fn act_fin(c: f64) -> bool {
     c.is_finite() && (c.abs() <= HUGE_ACT || !hugeact_on())
+}
+
+/// [`Domain::update_activity_mark`] で、外した項の差分の桁落ちの見積もり (項の大きさ × 計算機イプシロン) がこれを越えたら、その行の活動量を
+/// 一から計算し直す ([`actrecomp_on`])。伝播の許容誤差 [`FEASTOL`] の千分の一 (|項| がおよそ 9e6 を越えるとき)
+pub(crate) const ACT_CANCEL_TOL: f64 = 1e-3 * FEASTOL;
+
+/// [`Domain::update_activity_mark`] が行の活動量を一から計算し直した回数 (全スレッドの合計、数えるだけ)
+pub static ACT_RECOMP: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// `ENOMOTO_MIP_ACTRECOMP` (既定で使う、2026-12-13、HEAD5 経由の利用者の了承「正しさの直しなので既定の道でも直してよい」。`=0`・`off` で前の形。
+/// analysis/nodelpts_20261211 の 2 節): 活動量を差分で持つと、一度足した大きな項 (例: 連続列の上限が衝突の節で 1.4e16 に締まり、係数 0.07 を
+/// 掛けて 1e15 弱。[`HUGE_ACT`] の内側なので有限として足す) を後で引いたとき、倍精度の桁落ちで残りの活動量が 0.03 ずれる。
+/// LCG の探索役の定義域で、そのずれた活動量から連続列の下限を誤って締め (36 → 36.333)、最適解の葉を打ち切り値以上と判定して、
+/// 探索全体を誤って閉じた (fuzz_objint の種 5007、NODELPTS の 1T で HiGHS 798・当方 805)。外す項が大きいときだけ一から計算し直す
+fn actrecomp_on() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| env_def!("ENOMOTO_MIP_ACTRECOMP", "1").is_some())
 }
 
 fn hugeact_on() -> bool {
