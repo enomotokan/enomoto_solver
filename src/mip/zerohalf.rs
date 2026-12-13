@@ -230,10 +230,17 @@ pub fn zerohalf_cuts(rows: &[Vec<(usize, f64)>], row_lo: &[f64], row_up: &[f64],
         }
     }
     cands.sort_by(|a, b| a.0.total_cmp(&b.0));
+    if env_str!("ENOMOTO_MIP_ZH_VERBOSE").is_some() {
+        // 診断: 違反量が最大 (1/2、余裕 0 の行だけで分数の列が全部偶数) の組み合わせの数
+        let nmax = cands.iter().filter(|c| c.0 <= 1e-6).count();
+        eprintln!("MIP: zerohalf: candidates {} (max violation {nmax}), pivots {}", cands.len(), is_pivot.iter().filter(|&&b| b).count());
+    }
     let mut out: Vec<RawCut> = Vec::new();
     let mut seen: Vec<Vec<u64>> = Vec::new();
     let mut c = vec![0.0f64; n];
-    for (_, combo) in cands {
+    // 診断 `ENOMOTO_MIP_ZH_FORCEMAX` (既定では使わない): 違反量が最大 (見積りの余裕 0) の組み合わせのカットに印 (kind 250) を付け、選びを通さず LP に入れる
+    let force_max = env_str!("ENOMOTO_MIP_ZH_FORCEMAX").is_some();
+    for (val, combo) in cands {
         if out.len() >= max_cuts {
             break;
         }
@@ -304,7 +311,7 @@ pub fn zerohalf_cuts(rows: &[Vec<(usize, f64)>], row_lo: &[f64], row_up: &[f64],
         }
         let act: f64 = coefs.iter().map(|&(j, a)| a * x[j]).sum();
         if act > rhs + 1e-6 {
-            out.push(RawCut { coefs, rhs, kind: 0 });
+            out.push(RawCut { coefs, rhs, kind: if force_max && val <= 1e-6 { 250 } else { 0 } });
         }
     }
     out

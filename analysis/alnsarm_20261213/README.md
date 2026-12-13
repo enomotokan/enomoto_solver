@@ -20,7 +20,8 @@ ALNS-CP の近傍として並べ、同じ UCB と難しさ d の仕組みで選�
     mutation の固定率 0.7、local branching の k の初め 18 と 1.5 倍の上げ下げ) は使わず、外す量・距離・幅はすべて d から決める。
   - proximity の向き: d が大きいほど近傍が広い向き (d = 1 で「どれだけでも良くなる解」の全体、d → 0 で空) をほかと揃えた。
     解き切った (最適・実行不能) ら d を上げ (θ を小さく)、上限で止まったら d を下げる (θ を大きく)。
-  - 作れない近傍 (lbranch・proximity で動ける 2 値列がない、dins で LP 解がない) は、その回は乱数の近傍で代える (d・UCB はその近傍のもの)。
+  - 作れない近傍 (`alns_cp_build` が None: lbranch・proximity で動ける 2 値列がない、dins で LP 解がない) は、その求解では UCB の候補から外す
+    (回数・手間を付けない。FinV の近傍が LCG の探索役がないときに使う扱い。rins はいつも候補に残す)。
     crossover でプールに暫定解と違う解がなければ、乱数の近傍と同じになる (`xo` と同じ扱い)。
 - 近傍を作る口 (FinV の「LCG の衝突を使う近傍」と合わせる形、FinV に提案済み): `Solver::alns_cp_build(k, d, free, x, inc, z0) -> Option<Nbhd>`。
   `Nbhd::Relax(外す整数列)` (残りは暫定解に固定、今の 7 本と crossover・mutation) か `Nbhd::Problem { sub, cutoff, size }` (行・目的・境界を変える近傍:
@@ -44,3 +45,12 @@ ALNS-CP の近傍として並べ、同じ UCB と難しさ d の仕組みで選�
 - 見るもの: 暫定解の値・primal integral (結果の `trace` から)・解く時間。
 - 分担: `plan.py` で 8 分担 (11〜12 問、各約 8.3 時間)。同じ (問題, 種) の腕は同じ分担で続けて回す:
   `python analysis/alnsarm_20261213/run.py sK_600 def_t1,a_t1,def_t4,a_t4 1 shardK 600` と `... sK_60 ... 60`。計測中はビルドしない。
+
+### 1.2 誤答の確かめ (2c4308774)
+
+- `fuzz.sh cdlpm` (ENOMOTO_* を全部外して `ENOMOTO_MIP_ALNS_ARMS=cdlpm`、1T・4T、highspy 1.16.1): 14 種 × 2 の全部で誤答 0
+  (tiny の REFBAD 1 は比べ先の HiGHS の誤り、seed 134。ほかの試作の fuzz と同じ)。cargo test 532 本が通った (20 本は ignored)。
+- check_default (d235df485): 6 問とも基準と一致 (air03 0・neos8 0・exp-1-500-5-5 0・qnet1 28・mik-250-20-75-4 22831・markshare_4_0 342452)。
+  2c4308774 の変更は試作の近傍の中だけ (`off` は既定の 3 本では立たない: rins・random・graph は None を返さない)。
+- 分担 1〜7 の台には「f72b6a77f 以降のビルド」と伝わっている。f72b6a77f〜db4c9caf2 の前のビルドでは、作れない近傍 (2 値列のない問題の lbranch・proximity) を
+  乱数の近傍で代える (2c4308774 の前の扱い)。腕 `a` の結果を読むときは台ごとのビルドを確かめる。
