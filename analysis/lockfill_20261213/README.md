@@ -152,7 +152,7 @@ rel240d/summ.py には「記録の最良より悪い答えを返した回」の�
   noswot は何も学習しない。chromaticindex の学習はすべて cutoff に依る。
 - (ii) bnatt の前の細分は 3025 列に 3025 色で、前処理の後で初めて対称になる。これは本質的な理由で、(i) の形は after_detect として既にある。
 
-## 9. ORBEDGE (`ENOMOTO_MIP_ORBEDGE`、既定は切、c08863816)
+## 9. ORBEDGE (`ENOMOTO_MIP_ORBEDGE`、c08863816。2026-12-13 に既定で入、`0`・`off` で前の形)
 
 after_detect で、学習した衝突対 `s.edges` のうち `prob.conflict_edges` にないものを軌道で閉じて足す。像は `img(g,l) = g[l/2]*2 + (l&1)` とする。
 結果は analysis/orbedge_20261213 にある。
@@ -165,4 +165,4 @@ after_detect で、学習した衝突対 `s.edges` のうち `prob.conflict_edge
 | P58 4T | 48 / 48 解けた、sgm 0.993 |
 
 P58 4T では両方向に振れた (30n20b8 53.7→29.6、rout 5.3→8.1)。crash は 0。
-結果は中立で、既定化は利用者に諮る。
+結果は中立で、既定化は利用者に諮った。2026-12-13 に利用者が既定にすると決め、GcYE が既定で入れた (analysis/orbedge_20261213/README.md)。
