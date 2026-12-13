@@ -27762,6 +27762,33 @@ impl<'a, L: MipLp> Solver<'a, L> {
             || (self.dom.root_dead && self.lcgt.as_ref().is_some_and(|h| h.sh.closed.load(std::sync::atomic::Ordering::Acquire)))
     }
 
+    /// 試作 `LCGNBR` ([`super::lcgnbr`]): 主の LCG の探索役の活動度 (読むだけ)。1T は LCGBANK の探索役 (PRELCG から持ち越したものを含む)、
+    /// それがなければ LCGTHREAD の専用のスレッドが置いた写し。tainted な探索役・衝突のない探索役は `None` (近傍を作らない)
+    /// 試作 `LCGNBR`: ALNS-CP の 12 番を候補にしてよいか (試作が入っていて、探索役の情報がある)
+    pub(super) fn lcgnbr_ok(&self) -> bool {
+        super::lcgnbr::on() && self.lcgnbr_act().is_some()
+    }
+
+    pub(super) fn lcgnbr_act(&self) -> Option<Vec<f64>> {
+        use super::lcgnbr::why;
+        match self.hy_lcg.as_ref() {
+            Some(e) if !e.is_tainted() && e.total_conflicts() > 0 => {
+                why(4);
+                return Some(e.activity().to_vec());
+            }
+            Some(e) if e.is_tainted() => why(1),
+            Some(_) => why(2),
+            None => why(0),
+        }
+        let sh = match self.lcgt.as_ref() {
+            Some(h) => Some(h.sh.clone()),
+            None => self.shared.as_ref().and_then(|s| s.lcgt.lock().unwrap().clone()),
+        };
+        let a = sh.and_then(|sh| sh.act_now()).map(|a| a.to_vec()).filter(|a| a.len() == self.p.n && a.iter().any(|&v| v > 0.0));
+        why(if a.is_some() { 4 } else { 3 });
+        a
+    }
+
     /// [`NodeLcg`]: ノードを取り出した後 (伝播の前)。LCG の節の締めの記録を始める
     fn nl_begin(&mut self, k: u16) {
         if node_lcg_mode().is_none() || self.params.submip {
