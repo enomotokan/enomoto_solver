@@ -20,7 +20,8 @@
 use super::hybrid::ArmStats;
 
 /// `ENOMOTO_MIP_GAPALLOC` の値 (既定は空 = 切)。`1` = 段 1 (木と腕を g の縮みで時分け)、`a` = 取り分の中の腕の選び ([`ShareAlloc`])、
-/// `b` = 木の残りの重みの減りで木と腕を時分け、`u` = (a・b の) 改善の成果に、刈れない残りの重み × 縮めた差の割合を足す
+/// `b` = 木の残りの重みの減りで木と腕を時分け、`u` = (a・b の) 改善の成果に、刈れない残りの重み × 縮めた差の割合を足す、
+/// `h` = (b の) 1 回の成果を、ギャップの縮みの割合と木の残りの重みの減りの半分ずつにする
 fn val() -> &'static str {
     static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     V.get_or_init(|| env_str!("ENOMOTO_MIP_GAPALLOC").filter(|v| *v != "0" && *v != "off").unwrap_or("").to_string())

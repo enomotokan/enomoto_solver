@@ -127,6 +127,10 @@ qnet1 のノード数が 24 → 16 に変わった (目的値は同じ。2 回�
 2026-12-12: `ENOMOTO_MIP_LCGF=1` の既定化 (LCG の葉の LP の Farkas・双対値の証明の行、HEAD5 の依頼・利用者の承認) で mik-250-20-75-4 の
 ノード数が 19437 → 20449 に変わった (目的値は同じ。2 回解いて同じ) ので、`ref_default.json` を書き直した。`ENOMOTO_MIP_LCGF=0` を引数で渡すと
 前の基準と全部一致する (analysis/sat40lcg_20261212 の 6 節)。
+2026-12-13: 厳密な DSE 重みの計算の中の超疎の単位 BTRAN の手間の数えの直し (`ENOMOTO_DSE_UNIT_TICK`、既定で入、HEAD5 の依頼) で
+mik-250-20-75-4 のノード数が 20449 → 22831 に変わった (目的値は同じ。2 回解いて同じ) ので、`ref_default.json` を書き直した。手間の数えが
+変わり、手間で測る予算 (1 スレッドの時計) の配分が変わったもの。`ENOMOTO_DSE_UNIT_TICK=0` を引数で渡すと前の基準と全部一致する
+(analysis/dseunit_20261213)。
 2026-12-13: `ENOMOTO_MIP_CUTSEL_PROBE_SEPW` (カットの選びの比べの手間に分離の手間を入れる、数え漏れの直し。HEAD5 の依頼、analysis/worse_dual2_20261212 の 5 節)
 で qnet1 のノード数が 16 → 28 に変わった (目的値は同じ。2 回解いて同じ) ので、`ref_default.json` を書き直した。`ENOMOTO_MIP_CUTSEL_PROBE_SEPW=0` を
 引数で渡すと前の基準と全部一致する。
