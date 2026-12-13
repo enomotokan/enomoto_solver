@@ -13,7 +13,8 @@
   解けた数、片方だけ解けた問題、1.25 倍超の遅れ・0.8 倍未満の問題。
   時間切れの問題 (対の両方が解けなかった、solu.json に値のある問題): 主ギャップ |z − z*| / max(|z|, |z*|) と双対ギャップ (bound で同じ式) の平均と勝ち負け。
   primal integral は履歴 (result.trace) のある def・nolcg の対だけ。
-- 食い違い: solu.json との不一致と、同じ (問題, スレッド) の対の最適値の不一致・最適と実行不能の衝突。"""
+- 食い違い: solu.json との不一致と、同じ (問題, スレッド) の対の最適値の不一致・最適と実行不能の衝突。
+- 記録の最良より悪い答え: result.trace の最良が返した答えより良い回 (許容誤差の内の丸めは除く。見つけた解の取りこぼしの疑い)。"""
 import collections, glob, json, math, sys
 from pathlib import Path
 D = Path(__file__).resolve().parent
@@ -100,6 +101,22 @@ for th, prs_ in PAIRS.items():
             if {st(a), st(b)} == {"optimal", "infeasible"}: bad.append(f"{p} {th}: 最適と実行不能 ({a_} {st(a)}、{b_} {st(b)})")
 print(f"\n== 食い違い (誤答) {len(bad)} 件")
 for x in bad: print("  ", x)
+
+# 暫定解の記録 (result.trace、MIP-INC。最小化形・定数項込み) の最良が、返した答えより良い回 (見つけた解を答えに残せていない。
+# analysis/lockfill_20261213 7 節の neos-4532248-waihi: PRECHAIN の 102.2 を失い 628.2 を返した、の型を拾う。HEAD5 12-13)。
+# 向きは記録の最後の値と答えの符号で決め (最後の値が -答え に近ければ最大化)、許容誤差の内の丸め ([`same`] と同じ 1e-6 の相対) は除く
+lost = []
+for (p, c, s_), r in sorted(R.items()):
+    tr = r["result"].get("trace") or []
+    o = obj(r)
+    if not tr or o is None: continue
+    zs = [float(b) for _, b in tr]
+    sg = -1.0 if same(zs[-1], -o) and not same(zs[-1], o) else 1.0
+    zb, zo = min(zs), sg * o
+    if zb < zo and not same(zb, zo):
+        lost.append(f"{p} {c}: 記録の最良 {sg * zb:.10g} / 返した答え {o:.10g} ({st(r)})")
+print(f"\n== 記録の最良より悪い答えを返した回 (見つけた解の取りこぼしの疑い。成分分解の記録のずれも含む) {len(lost)} 件")
+for x in lost: print("  ", x)
 
 SUMMARY = []
 for th, name in (("t1", "1 スレッド"), ("t4", "4 スレッド")):
