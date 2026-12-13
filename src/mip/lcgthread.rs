@@ -1048,6 +1048,9 @@ pub(crate) fn spawn(
             if lcgp_on {
                 eng.set_primal(p, true, None);
             }
+            // 試作 `ENOMOTO_MIP_PARHOLD` ([`super::fj::free_cores`]、HEAD5・FnawU の wasteaudit 6 節): LCG のスレッドも空きのコアで動く worker の
+            // 0 番 (空きが 0 の間、区切りの頭で休む。内点法の並列の分解の間など)
+            super::fj::SEARCH_ID.with(|f| f.set(Some(0)));
             // `LCGPRIMAL` の `b`・`c` (腕 2・3): 暫定解がない間の区切りを「FJ の割り当てを仮定にして LCG で直す」1 回にする。LP 解は根の LP の後に
             // 木が置く好む値 (PRELCG の `K`、暫定解がない間)
             let mut ar: Option<super::lcgprimal::Ar> = (super::lcgprimal('b') || super::lcgprimal('c')).then(|| super::lcgprimal::Ar::new(p, &p.col_lo, &p.col_up, super::lcgprimal('c'), 0x2545_F491_4F6C_DD1D));
@@ -1063,6 +1066,7 @@ pub(crate) fn spawn(
                 eng.set_track_frac(true);
             }
             while !sh.stop.load(Ordering::Relaxed) && deadline.is_none_or(|d| Instant::now() < d) {
+                super::fj::hold_point();
                 // 段 2: 木の役の間は待つ
                 if stage2 && !sh.role_lcg() {
                     let t = Instant::now();
