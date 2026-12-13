@@ -6,6 +6,9 @@ python run.py [出力 [問題,...]] → 240 問 (analysis/rel240d_20261209/probl
 - highs: highspy、mip_max_nodes = 1、mip_rel_gap = 0、threads 1、random_seed 1。ログの表の行から、Proc. = 0 の行で LpIters > 0・Cuts = 0 の最初の
   BestBound (根の LP。その前の有限の値は列の上下限からの下界のことがある) と最後の BestBound (根の終わり。再スタートがあれば後の根) を取る。
 - 上限 TL 秒 (既定 300)。根が終わらなければ status で分かる (ours は time_limit、highs は Proc. = 0 のまま)。
+- 当方は作業木 (この台本の 2 つ上) の python/ の .so を読む (子の PYTHONPATH をそこにする)。読み込んだ .so のパスと版・sha1 を行の
+  `solver` に残し、作業木のものでなければ止める。始める前に、.so が作業木の HEAD の src の最後の変更より古ければ止める
+  (2026-12-13 まで子は PYTHONPATH を決めず、site-packages の .pth が指す別の作業木の .so を読むことがあった)。
 """
 import gzip, json, os, re, subprocess, sys, time
 from pathlib import Path
@@ -17,6 +20,8 @@ if len(sys.argv) > 1 and sys.argv[1] == "--ours":  # 子: 当方を 1 回
     sys.path.insert(0, str(WT / "scripts"))
     import run_miplib_benchmark as rbm
     from enomoto_solver import benchmark_highs as bh
+    import enomoto_solver, enomoto_solver._core as core
+    print("SOLVER " + json.dumps({"file": str(Path(core.__file__).resolve()), "version": enomoto_solver.__version__}), flush=True)
     m, _, _, _ = rbm._read_our_model_compat(bh, Path(sys.argv[2]))
     t = time.perf_counter()
     r = m.solve(None, False, TL, None, 1, 1, bool(os.environ.get("SG_DIAG")))
@@ -48,6 +53,18 @@ TAG = os.environ.get("SG_TAG", "")
 COMMIT = subprocess.run(["git", "-C", str(WT), "rev-parse", "--short=9", "HEAD"], capture_output=True, text=True).stdout.strip()
 DIRTY = bool(subprocess.run(["git", "-C", str(WT), "diff", "--stat", "HEAD", "--", "src"], capture_output=True, text=True).stdout.strip())
 CPU = next(l.split(":", 1)[1].strip() for l in open("/proc/cpuinfo") if l.startswith("model name"))
+# 読み込むソルバーの確かめ (2026-12-13、HEAD5 の依頼): 子は PYTHONPATH を作業木の python/ にして当方を読み込み、読み込んだ .so の
+# パスを返す。始める前に、作業木の .so が、作業木の HEAD で src・Cargo.toml を最後に変えたコミットより新しいことを確かめる
+# (古いビルドや、site-packages の .pth が指す別の作業木の .so で測るのを防ぐ)。違えば止める
+SO_DIR = (WT / "python" / "enomoto_solver").resolve()
+SO = sorted(SO_DIR.glob("_core*.so"))
+SRC_T = int(subprocess.run(["git", "-C", str(WT), "log", "-1", "--format=%ct", "HEAD", "--", "src", "Cargo.toml"], capture_output=True, text=True).stdout.strip() or 0)
+if "ours" in os.environ.get("SG_ARMS", "ours,highs").split(","):
+    if len(SO) != 1:
+        sys.exit(f"run.py: 作業木の .so が 1 つでない: {SO}")
+    if SO[0].stat().st_mtime < SRC_T:
+        sys.exit(f"run.py: {SO[0]} が作業木の HEAD {COMMIT} の src の最後の変更より古い (ビルドし直す)")
+SO_SHA = __import__("hashlib").sha1(SO[0].read_bytes()).hexdigest()[:12] if SO else None
 done = set()
 if OUT.exists():
     for l in OUT.read_text().splitlines():
@@ -57,6 +74,7 @@ if OUT.exists():
 def child(kind, mps, p):
     env = {k: v for k, v in os.environ.items() if not k.startswith("ENOMOTO_")}
     env.update({"OPENBLAS_NUM_THREADS": "1", "ENOMOTO_T_MIP_SEED": "1", "ENOMOTO_MIP_THREADS": "1"})
+    env["PYTHONPATH"] = str(WT / "python") + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
     if DIAG and kind == "ours":
         env.update({"ENOMOTO_MIP_SEPSTAT": "1", "ENOMOTO_MIP_LOG": "1"})
     if kind == "ours" and EXTRA:
@@ -68,11 +86,17 @@ def child(kind, mps, p):
     except subprocess.TimeoutExpired as e:
         f = lambda x: (x.decode(errors="replace") if isinstance(x, bytes) else x) or ""  # noqa: E731
         log, err, rc = f(e.stdout), f(e.stderr), "timeout"
-    res = None
+    res, solver = None, None
     for l in log.splitlines():
         if l.startswith("RESULT "):
             res = json.loads(l[7:])
+        if l.startswith("SOLVER "):
+            solver = json.loads(l[7:])
     r = {"result": res, "returncode": rc, "wall": round(time.time() - t0, 1)}
+    if kind == "ours":
+        r["solver"] = dict(solver or {}, so_sha1=SO_SHA)
+        if not solver or Path(solver["file"]).parent != SO_DIR:
+            sys.exit(f"run.py: {p}: 読み込んだソルバー {solver} が作業木の {SO_DIR} のものでない")
     if kind == "highs":
         lp, last, rows, first = None, None, [], None
         for l in log.splitlines():
