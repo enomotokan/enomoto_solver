@@ -4176,11 +4176,18 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
     // 同じく固定の列をそろえて実行可能なら開始解にする (ほかに開始解がないときだけ)
     // 打ち切り値で絞った前処理をそのまま使うとき (`prechain::must_start`) は、ほかの開始解の方が悪ければ置き換える (暫定解の値より良い解だけを
     // 残した問題なので、暫定解かそれより良い解を木に持たせないと、許容誤差の内の点しか残らないとき答えを失う)
+    // 前処理の中で知った解が開始解より良いのに前処理の後の問題で実行可能でない (後の前処理の双対の固定などで外れる) ときは捨てず、元の問題の
+    // 空間に戻して外側の答えの候補と打ち切り値にする (下の `tpre_orig`。neos-4532248-waihi 1T: PRECHAIN L の FJ + Local-MIP が 7 秒で 102.2 を
+    // 見つけたが、後の前処理で外れて捨てられ、前処理の LCG の 643.2 が開始解になり、600 秒で 628.2 を返していた。analysis/lockfill_20261213 7 節)
+    let mut prechain_orig: Option<Vec<f64>> = None;
     if let (Some(Presolved::Reduced { prob, .. }), Some(mut x)) = (&presolved, prechain::take_presolve_solution()) {
+        // ほかの開始解 (前処理の LCG の解など) より良ければ置き換える (どちらも前処理の後の問題で実行可能なものだけを開始解にする)。
+        // 前は打ち切り値で絞った前処理 (`prechain::must_start`) のときだけ置き換えていた
         let replace = |s: &Option<Vec<f64>>| match s {
             None => true,
-            Some(y) => prechain::must_start() && (y.len() != prob.n || prob.objective(y) > prob.objective(&x) + 1e-9 * prob.objective(&x).abs().max(1.0)),
+            Some(y) => y.len() != prob.n || prob.objective(y) > prob.objective(&x) + 1e-9 * prob.objective(&x).abs().max(1.0),
         };
+
         if x.len() == prob.n && hnf_subst_map.is_empty() && solver::START_SOL.with(|s| replace(&s.borrow())) {
             for j in 0..prob.n {
                 if prob.col_lo[j] >= prob.col_up[j] {
@@ -4188,11 +4195,28 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
                 }
             }
             let ok = prob.is_feasible(&x, 1e-6);
+            if ok {
+                solver::START_SOL.with(|s| *s.borrow_mut() = Some(x));
+            }
             if params.verbose {
                 eprintln!("MIP: PRECHAIN L: the best solution known in the presolve is {} in the presolved problem", if ok { "feasible (the start solution)" } else { "not feasible (dropped)" });
             }
-            if ok {
-                solver::START_SOL.with(|s| *s.borrow_mut() = Some(x));
+        }
+    }
+    // 前処理の中で見つけた解のうち見つけた問題での値が一番良いもの ([`prechain::take_orig_best`]) を、元の問題の空間に戻す
+    // (後処理の手順を当てた点か、そのままの点が元の問題で実行可能なら)。開始解より良いときだけ下の `tpre_orig` で使う
+    // 取り出すのは主の求解だけ (前処理の中の VB01 などのサブ MIP が取ると、主の解を失う。[`prelcg::take_solution`] と同じ)
+    let orig_best = if outer_solve(&params) { prechain::take_orig_best() } else { None };
+    if let (Some(Presolved::Reduced { postsolve, scaling, .. }), Some((z, raw))) = (&presolved, orig_best) {
+        if raw.len() == p.n && hnf_subst_map.is_empty() {
+            let mut y = raw.clone();
+            for step in postsolve.iter().rev() {
+                step.apply(&mut y);
+            }
+            let y = crate::presolve::scaling::unscale_x(scaling, &y);
+            prechain_orig = Some(y).filter(|y| p.is_feasible(y, 1e-6)).or_else(|| Some(raw).filter(|y| p.is_feasible(y, 1e-6)));
+            if params.verbose {
+                eprintln!("MIP: PRECHAIN L: the best solution found in the presolve ({z:.10e} where found) is {} in the original problem", if prechain_orig.is_some() { "feasible" } else { "not feasible" });
             }
         }
     }
@@ -4204,8 +4228,15 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
     // なるので、木が示せるのは「打ち切り値より良い解はない」だけで、x_orig の値 u との間は調べていない。それでも予備の答えにすると、木が
     // 実行不能で終わったとき u を「最適」と返していた (analysis/ti6_20261124: traininstance6 で打ち切り値 28290.03 に対し VB01 の 41160 を
     // 返し、下の [`patch_user_cutoff`] の再現 (misc07・打ち切り値 1000) と同じ形)
+    // 前処理の中で知った解 (`prechain_orig`) は、開始解がないか、開始解より良いときに使う (前処理の後の問題の目的値は元の問題と同じ)
+    let start_z = match &presolved {
+        Some(Presolved::Reduced { prob, .. }) => solver::START_SOL.with(|s| s.borrow().as_ref().filter(|y| y.len() == prob.n).map(|y| prob.objective(y))),
+        _ => None,
+    };
+    let prechain_orig = prechain_orig.filter(|x| x.len() == p.n && p.is_feasible(x, 1e-6) && start_z.is_none_or(|z| p.objective(x) < z - 1e-9 * z.abs().max(1.0)));
     let tpre_orig: Option<(f64, Vec<f64>)> = tpre_x_orig
         .filter(|x| x.len() == p.n && p.is_feasible(x, 1e-6) && solver::START_SOL.with(|s| s.borrow().is_none()))
+        .or(prechain_orig)
         .map(|x| (p.objective(&x), x))
         .filter(|(u, _)| !(*u >= params.cutoff - 1e-9 * params.cutoff.abs().max(1.0)));
     let params = match &tpre_orig {
