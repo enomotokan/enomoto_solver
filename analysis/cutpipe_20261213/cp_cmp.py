@@ -1,9 +1,17 @@
 # CUTPIPE (a) と既定の比べ: 問題・種ごとに ENOMOTO_MIP_CUTPIPE の値 (既定 0 → 印) の順で解いて結果を並べる。
-# cp_cmp.py <作業木> <スレッド数> <種,...> <上限秒> <出力 jsonl> <問題,...>
+# cp_cmp.py <作業木> <スレッド数> <種,...> <上限秒> <出力 jsonl> <問題の組 (p58 / lcgproof / 名前,...)>
 import json, os, subprocess, sys
 from pathlib import Path
-WT = Path(sys.argv[1]); TH = sys.argv[2]; SEEDS = sys.argv[3].split(","); TL = sys.argv[4]; OUT = Path(sys.argv[5]); probs = sys.argv[6].split(",")
+WT = Path(sys.argv[1]); TH = sys.argv[2]; SEEDS = sys.argv[3].split(","); TL = sys.argv[4]; OUT = Path(sys.argv[5]); PSET = sys.argv[6]
 sys.path.insert(0, str(WT / "scripts")); import run_miplib_benchmark as rb
+R = Path("/home/user/enomoto_solver/analysis")
+if not R.exists(): R = WT / "analysis"
+if PSET == "p58":
+    probs = sorted({x[0] for s in json.loads((R / "scipslow_20261119/shards_P.json").read_text())["shards"] for x in s})
+elif PSET == "lcgproof":
+    probs = sorted({x[0] for sh in json.loads((R / "lcgproof_20261207/shards.json").read_text())["shards"] for x in sh})
+else:
+    probs = PSET.split(",")
 for p in probs:
     mps = rb.fetch(p, WT / ".miplib_cache")
     for s in SEEDS:

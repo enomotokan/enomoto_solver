@@ -1275,7 +1275,7 @@ pub(super) struct Solver<'a, L: MipLp> {
     /// 試作 `ENOMOTO_MIP_PARSB` の数え: [組, LP の複製, 先に解いた子を引いた, 入力が違った, 整数の解で逐次に, 使った, 確かめた, 確かめの不一致, 先に解いた子]
     parsb_stats: [u64; 9],
     /// 試作 `ENOMOTO_MIP_PARSB` の秒: [LP の複製, 組の壁時計, 作業のスレッドが子の LP を解いた秒の和]
-    parsb_secs: [f64; 3],
+    parsb_secs: [f64; 4],
     /// 試作 `ENOMOTO_MIP_PARSB`: 子の LP を解く 1 本ずつのスレッドの池 (求解の間使い回し、スレッドごとの作業の領域を使い回す)
     parsb_pools: Vec<std::sync::Arc<rayon::ThreadPool>>,
     pub(super) deadline: Option<Instant>,
@@ -8916,7 +8916,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         accepting_start: false,
         par_sb_stats: [0; 2],
         parsb_stats: [0; 9],
-        parsb_secs: [0.0; 3],
+        parsb_secs: [0.0; 4],
         parsb_pools: Vec::new(),
         deadline,
         nodes: 0,
@@ -27267,6 +27267,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// 試作 `ENOMOTO_MIP_NODELPTS` の段 0: LP を解かずに分ける列と値。列は決まっていない整数列のうち擬費用の点数 (小数部 0.5) の最大、
     /// 同点なら伝播の数 (両側の和) の多い列、それも同点なら番号の小さい列。値は定義域の真ん中 (小数部 0.5)。整数列が全部決まっていれば None
     fn nlt_branch_nolp(&mut self) -> Option<(usize, f64, f64, Vec<(usize, f64)>)> {
+        // 強分岐を通らないので、前のノードの強分岐の子の下界 (`last_sb`) を消す。残すと、同じ列で分けた子に別のノードの下界が付き、
+        // 最適解を含む子を刈る (bigbound の fuzz の種 656 で、段 0 と段 1 の組で誤答になった)
+        self.last_sb = None;
         let mut best: Option<(usize, f64, f64)> = None;
         for j in 0..self.p.n {
             if !self.p.is_int[j] || self.dom.lo[j] >= self.dom.up[j] {
@@ -27297,6 +27300,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
     }
 
     fn branch_without_lp(&mut self) -> Option<(usize, f64, f64, Vec<(usize, f64)>)> {
+        // 強分岐を通らないので、前のノードの強分岐の子の下界を消す ([`Self::nlt_branch_nolp`] と同じ。NODELPTS の fuzz で見つけた)
+        self.last_sb = None;
         let mut best: Option<(usize, f64)> = None;
         for j in 0..self.p.n {
             if self.p.is_int[j] && self.dom.lo[j] < self.dom.up[j] {
@@ -29957,6 +29962,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         let tw0 = Instant::now();
                         let mut out = Vec::new();
                         let mut q = t;
+                        let mut tcl = 0.0f64;
                         while q < items_ref.len() {
                             let (j, side, ref bounds) = items_ref[q];
                             let is_up = side == 1;
@@ -29964,7 +29970,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                             if super::dlstrict('p') && super::compsplit::dl_override(lim_c.deadline).is_some_and(|d| Instant::now() >= d) {
                                 break;
                             }
+                            let tc = Instant::now();
                             let mut lpc_own = base.clone();
+                            tcl += tc.elapsed().as_secs_f64();
                             let lpc = &mut lpc_own;
                             crate::simplex::slope_intercept_dual::set_tl_flags(tlf);
                             for &(c, l, u) in bounds {
@@ -29988,7 +29996,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                             out.push((j, side, SbSide { st, obj, iters, x, y, rc }));
                             q += k;
                         }
-                        (out, tw0.elapsed().as_secs_f64())
+                        (out, tw0.elapsed().as_secs_f64(), tcl)
                         };
                         match &one {
                             Some(pool) => pool.install(|| run(base)),
@@ -29997,8 +30005,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     })
                 })
                 .collect();
-            let r: Vec<(Vec<(usize, usize, SbSide)>, f64)> = hs.into_iter().map(|h| h.join().unwrap()).collect();
+            let r: Vec<(Vec<(usize, usize, SbSide)>, f64, f64)> = hs.into_iter().map(|h| h.join().unwrap()).collect();
             self.parsb_secs[2] += r.iter().map(|x| x.1).sum::<f64>();
+            self.parsb_secs[3] += r.iter().map(|x| x.2).sum::<f64>();
             r.into_iter().map(|x| x.0).collect()
             })
         };
@@ -45554,8 +45563,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
             if self.parsb_stats[0] > 0 || self.parsb_stats[2] > 0 {
                 let p = &self.parsb_stats;
                 eprintln!(
-                    "MIP: PARSB tid {}: batches {} solved children {} lp clones {} ({:.3}s) batch wall {:.3}s worker solve {:.3}s; lookups {} used {} input differs {} integral {} verify {} mismatch {}",
-                    self.pool_tid, p[0], p[8], p[1], self.parsb_secs[0], self.parsb_secs[1], self.parsb_secs[2], p[2], p[5], p[3], p[4], p[6], p[7]
+                    "MIP: PARSB tid {}: batches {} solved children {} lp clones {} ({:.3}s) batch wall {:.3}s worker solve {:.3}s (child clones {:.3}s); lookups {} used {} input differs {} integral {} verify {} mismatch {}",
+                    self.pool_tid, p[0], p[8], p[1], self.parsb_secs[0], self.parsb_secs[1], self.parsb_secs[2], self.parsb_secs[3], p[2], p[5], p[3], p[4], p[6], p[7]
                 );
             }
             if self.par_sb_stats[0] > 0 {
