@@ -2660,6 +2660,17 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     break;
                 }
             }
+            // 試作 `ENOMOTO_MIP_RR2_RESUME=c` ([`super::solver::rr2_resume_cap_on`]): 続け直したループが上限 (`m` で抜けた時点までのループの秒) を超えたら止める
+            if let Some((cap, t0, tk0)) = self.rr2_resume_cap.filter(|_| round_ctr >= 1) {
+                let el = if super::solver::rr2_det() { (crate::ticks::total() - tk0) * 1e-9 } else { t0.elapsed().as_secs_f64() };
+                if el > cap {
+                    if self.params.verbose {
+                        eprintln!("MIP: RR2_RESUME c: the resumed cut loop reached its cap {cap:.2}s ({el:.2}s, {round_ctr} rounds); stop");
+                    }
+                    cutstop = "rr2_resume_cap";
+                    break;
+                }
+            }
             if l63_cut && round_ctr >= l63_min && !self.early_restart {
                 if let Some(w) = self.lose6_3_cut_restart_due() {
                     // 値に `h` があれば根のヒューリスティクスは飛ばさない (その中の早めの再スタートの判定に任せる)
