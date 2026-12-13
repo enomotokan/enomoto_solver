@@ -277,11 +277,41 @@ pub fn total() -> f64 {
     // `ENOMOTO_MIP_DET1T` の `k` (既定) の LCG の数 (それ以外では 0 のまま)
     let lw = lx_weights();
     let base = base + LX.with(|x| (0..LX_N).map(|k| lw[k] * x[k].get() as f64).sum::<f64>());
-    if wd > 0.0 {
-        base + wd * DIAG.with(|c| c.get()) as f64
-    } else {
-        base
+    let t = if wd > 0.0 { base + wd * DIAG.with(|c| c.get()) as f64 } else { base };
+    if PUB_ON.with(|o| o.get()) {
+        publish(t);
     }
+    t
+}
+
+thread_local! {
+    /// 試作 `ENOMOTO_MIP_DET1T` の `C` ([`set_publish`]): このスレッドの手間を出す置き場と、その基準 (置いたときの合計)
+    static PUB: std::cell::RefCell<Option<(std::sync::Arc<std::sync::atomic::AtomicU64>, f64)>> = const { std::cell::RefCell::new(None) };
+    static PUB_ON: Cell<bool> = const { Cell::new(false) };
+}
+
+/// 試作 `ENOMOTO_MIP_DET1T` の `C` (前処理の連鎖の歩調合わせ、`mip::prechain`): このスレッドの手間 (置いたときからの [`total`] の増え) を、
+/// [`total`] を読むたびに `a` に出す (f64 のビット。値は減らさない)。`None` で止める
+pub fn set_publish(a: Option<std::sync::Arc<std::sync::atomic::AtomicU64>>) {
+    PUB_ON.with(|o| o.set(false));
+    let base = total();
+    PUB.with(|p| *p.borrow_mut() = a.map(|a| (a, base)));
+    PUB_ON.with(|o| o.set(PUB.with(|p| p.borrow().is_some())));
+}
+
+fn publish(t: f64) {
+    PUB.with(|p| {
+        if let Some((a, base)) = p.borrow().as_ref() {
+            // 負でない f64 のビットは値と同じ順に並ぶので、最大はビットの最大で取れる
+            a.fetch_max((t - base).max(0.0).to_bits(), std::sync::atomic::Ordering::AcqRel);
+        }
+    });
+}
+
+/// [`set_publish`] の今の手間 (出した値の最大。出していなければ 0)
+pub fn published() -> f64 {
+    let _ = total();
+    PUB.with(|p| p.borrow().as_ref().map_or(0.0, |(a, _)| f64::from_bits(a.load(std::sync::atomic::Ordering::Acquire))))
 }
 
 thread_local! {

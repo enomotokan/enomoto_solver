@@ -583,7 +583,7 @@ impl Host for PHost<'_> {
         let lim = self.lim;
         let rest = (self.tick_end - crate::ticks::total()).min(0.5 * nd.budget - nd.used);
         let st = if rest > 0.0 {
-            crate::ticks::with_budget(rest, || lp.solve(&super::lp::SolveLimits { cutoff: lim, ..Default::default() }))
+            no_race(|| crate::ticks::with_budget(rest, || lp.solve(&super::lp::SolveLimits { cutoff: lim, ..Default::default() })))
         } else {
             super::lp::LpStatus::TimeLimit
         };
@@ -651,11 +651,23 @@ impl Host for PHost<'_> {
                 // 回の残りの手間を LP の手間の期限にする (単体法は反復の合間に期限を見て止まる。最初の分解も含めて残りを越えない)。
                 // 残りがなければ解き始めない。止まった LP は確かめられない葉 (下の `Unk`) になり、この回を止める
                 let rest = self.tick_end - crate::ticks::total();
+                if super::lcg::dettrace() {
+                    eprintln!("DETTRACE leaf-start {} raw {:?}", self.lp_st[0], crate::ticks::raw_parts());
+                }
                 let r = if rest > 0.0 {
-                    crate::ticks::with_budget(rest, || super::lcgthread::solve_leaf(slot, self.p, &d.lo, &d.up, &[], self.lim, None, None, true))
+                    no_race(|| crate::ticks::with_budget(rest, || super::lcgthread::solve_leaf(slot, self.p, &d.lo, &d.up, &[], self.lim, None, None, true)))
                 } else {
                     super::lcgthread::LeafLp::Unk
                 };
+                if super::lcg::dettrace() {
+                    let k = match &r {
+                        super::lcgthread::LeafLp::Feas(_) => "feas",
+                        super::lcgthread::LeafLp::Inf(Some(_)) => "inf-proof",
+                        super::lcgthread::LeafLp::Inf(None) => "inf",
+                        super::lcgthread::LeafLp::Unk => "unk",
+                    };
+                    eprintln!("DETTRACE leaf {} rest {rest:.6e} -> {k} raw {:?} lx {:?}", self.lp_st[0], crate::ticks::raw_parts(), crate::ticks::lcg_raw());
+                }
                 *self.lp_secs += t.elapsed().as_secs_f64();
                 self.lp_st[0] += 1;
                 match r {
@@ -688,6 +700,20 @@ impl Host for PHost<'_> {
             Leaf::Unknown
         }
     }
+}
+
+/// DET1T の `P` (既定、analysis/parlcg_20261213 の 10 節): 前処理の LCG の葉・途中の段の LP は、スレッドの数によらず同時実行
+/// (二段解法と内点法を並べて先に終わったほうを採る [`crate::simplex::mip_lp::TwoStageLp::solve`] の基底のない形) をせず 1 スレッドと
+/// 同じ順で解く。同時実行は勝つ側が壁時計で決まり、手間の数も実行ごとに変わる (sp150x300d 4T: 回 1 の葉の LP の LUM の手間が
+/// 125678 と 126336 の 2 通り、そこから回 2 の予算が分かれた)
+fn no_race<T>(f: impl FnOnce() -> T) -> T {
+    if !super::solver::det1t('P') {
+        return f();
+    }
+    let prev = crate::simplex::mip_lp::set_cold_race_threads(1);
+    let r = f();
+    crate::simplex::mip_lp::set_cold_race_threads(prev);
+    r
 }
 
 /// `M` の数え (全スレッドの和): [呼んだ, 証明の行を返した, 実行不能・打ち切り以上だが証明の行なし, 打ち切りより下の値, 答えなし・手間切れ, LP の手間]。
@@ -2830,7 +2856,8 @@ pub(crate) fn probe_replace(prob: &mut MipProblem, verbose: bool) -> (Option<boo
     (Some(true), eq, fixed, tightened)
 }
 
-/// 試作 `ENOMOTO_MIP_PRBPAR` (既定は切、`1` で入。analysis/parlcg_20261213、HEAD5 の割り当て): 並列 (`ENOMOTO_MIP_THREADS` > 1) の
+/// `ENOMOTO_MIP_PRBPAR` (2026-12-13 から既定は入、`=0`・`off` で前の形。analysis/parlcg_20261213・combo_20261213、HEAD5 の割り当て・利用者の承認。
+/// 根拠は [`super::fj::parhold`] と同じ cmb の比べ):並列 (`ENOMOTO_MIP_THREADS` > 1) の
 /// PRELCG `P` の探り ([`lcg_probe`]) で、巡の列を K = min(スレッドの数, 256 列の塊の数) 個に分け (列の並びで k 番目ごと)、それぞれを
 /// 巡の始めの状態の写しの探索役 ([`super::lcg::Engine::probe_fork`]) で別のスレッドで調べる。結果 (長さ 1 の衝突・組・同値・含意・
 /// 連続列の境界) は塊の順に 1 本の主の流れで合わせ、主の探索役に取り込んで次の巡に渡す。写しは巡の始めの状態だけから調べるので、
@@ -2838,7 +2865,7 @@ pub(crate) fn probe_replace(prob: &mut MipProblem, verbose: bool) -> (Option<boo
 /// 塊ごとに持つ (全部の手間は 1 本で調べるときと同じ見込み)。1 スレッドでは何もしない
 pub(crate) fn prbpar() -> bool {
     static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *V.get_or_init(|| env_str!("ENOMOTO_MIP_PRBPAR").is_some_and(|v| v != "0" && v != "off"))
+    *V.get_or_init(|| env_def!("ENOMOTO_MIP_PRBPAR", "1").is_some())
 }
 
 /// 試作 `ENOMOTO_MIP_PRBPAR`: 塊ごとの上限の数え (巡をまたいで続ける)
@@ -3194,7 +3221,8 @@ pub(crate) fn orbedge() -> bool {
     *V.get_or_init(|| env_def!("ENOMOTO_MIP_ORBEDGE", "1").is_some())
 }
 
-/// 試作 `ENOMOTO_MIP_PRGROW` (既定は切、analysis/lockfill_20261213 6 節、親 HEAD5 の依頼): 前処理の LCG の回の予算を、打ち切り値の下の証明の
+/// `ENOMOTO_MIP_PRGROW` (2026-12-13 から既定は入、`=0`・`off` で前の形。analysis/lockfill_20261213 6 節・combo_20261213、親 HEAD5 の依頼・利用者の承認。
+/// 根拠は [`super::fj::parhold`] と同じ cmb の比べ):前処理の LCG の回の予算を、打ち切り値の下の証明の
 /// 進みで伸ばす。回の予算を使い切ったとき、次の一切れを「この一切れの長さ × (この一切れの成果 ÷ 手間) / (この求解でそれまでに打ち切り値の
 /// 下で回した一切れ (この一切れを含む) の通算の成果 ÷ 手間)」だけ足して続ける (成果は新しく学んだ節の重み Σ(1/2)^長さ)。効率が落ちれば長さは等比に縮み、
 /// 次の一切れの見込みの成果 (効率 × 長さ) が単位節 1 本分の重み 1/2 に届かなければ止める。比べる相手がない (最初の一切れ) ときは同じ長さ。
@@ -3208,7 +3236,7 @@ fn prgrow_diag() -> bool {
 
 pub(crate) fn prgrow() -> bool {
     static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *V.get_or_init(|| env_str!("ENOMOTO_MIP_PRGROW").is_some_and(|v| v != "0" && v != "off"))
+    *V.get_or_init(|| env_def!("ENOMOTO_MIP_PRGROW", "1").is_some())
 }
 
 /// 試作 `ENOMOTO_MIP_PRBGAIN` (既定は切、analysis/lockfill_20261213、親 HEAD5 の依頼): LCG のプロービング (`P`) の巡を 256 列の塊で進め、
