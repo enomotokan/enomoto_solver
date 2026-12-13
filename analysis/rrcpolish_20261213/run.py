@@ -1,7 +1,8 @@
 """RRCPOLISH の計測: python run.py 名前 腕,... 種,... 問題の組 [秒]。
 問題の組は rrc8 (根の終わりで HiGHS の L (サブ MIP) だけが解を持っていた 8 問)・p58 (analysis/scipslow_20261119/shards_P.json の 58 問) か、
 問題名を , で並べたもの。腕の名前の末尾 _t1 / _t4 でスレッド数を決める。秒は既定 600。res_<名前>.jsonl に足し、途中から再開できる。
-analysis/lcgprimal_20261211/run.py の写し (腕と問題の組だけ替えた)。腕: def (既定)・m (RRCMORE だけ)・mr (RRCMORE + FJLCG の r の磨き)・r (磨きだけ)。"""
+analysis/lcgprimal_20261211/run.py の写し (腕と問題の組だけ替えた)。腕: def (既定)・m (RRCMORE だけ)・mr (RRCMORE + FJLCG の r の磨き)・r (磨きだけ)・p (FJLCG の p、どの暫定解も磨く)・mp (RRCMORE + p)。
+問題の組に lcgproof (analysis/lcgproof_20261207 の 19 問)・gapb (解の悪い問題 32 問)・gap0〜gap2 (その 3 分け) も使える。"""
 import json, os, subprocess, sys, tempfile, time
 from pathlib import Path
 D = Path(__file__).resolve().parent
@@ -17,6 +18,9 @@ for th in ("t1", "t4"):
     CFGS[f"m_{th}"] = dict(BASE, ENOMOTO_MIP_RRCMORE="1")
     CFGS[f"mr_{th}"] = dict(BASE, ENOMOTO_MIP_RRCMORE="1", ENOMOTO_MIP_FJLCG="r")
     CFGS[f"r_{th}"] = dict(BASE, ENOMOTO_MIP_FJLCG="r")
+    # p (polish all): どの新しい暫定解も磨く。mp は RRCMORE と合わせる
+    CFGS[f"p_{th}"] = dict(BASE, ENOMOTO_MIP_FJLCG="p")
+    CFGS[f"mp_{th}"] = dict(BASE, ENOMOTO_MIP_RRCMORE="1", ENOMOTO_MIP_FJLCG="p")
 NAME, cfgs, seeds, pset = sys.argv[1], sys.argv[2].split(","), [int(x) for x in sys.argv[3].split(",")], sys.argv[4]
 TL = float(sys.argv[5]) if len(sys.argv) > 5 else 600.0
 if pset == "rrc8":
@@ -25,8 +29,11 @@ elif pset == "primalset":
     probs = json.loads((WT / "analysis/primalset_20261211/problems.json").read_text())
 elif pset.startswith("shard"):
     probs = json.loads((D / "shards_primalset.json").read_text())["shards"][int(pset[5:])]
+elif pset == "gapb":
+    # 解の悪い問題の 32 問 (analysis/lcgprimal_20261211/shards_gapset.json の 3 分け gap0〜gap2 の全部。gapb0〜2 の計測と同じ)
+    probs = [x for sh in json.loads((WT / "analysis/lcgprimal_20261211/shards_gapset.json").read_text())["shards"] for x in sh]
 elif pset.startswith("gap"):
-    probs = json.loads((D / "shards_gapset.json").read_text())["shards"][int(pset[3:])]
+    probs = json.loads((WT / "analysis/lcgprimal_20261211/shards_gapset.json").read_text())["shards"][int(pset[3:])]
 elif pset == "lcgproof":
     # analysis/lcgproof_20261207 の 19 問 (LCG の証明役の計測の組。種 1,2・300 秒で回した)
     probs = sorted({x[0] for sh in json.loads((WT / "analysis/lcgproof_20261207/shards.json").read_text())["shards"] for x in sh})
@@ -74,7 +81,7 @@ def run(cfg, seed, mps, tl):
     errf.close()
     if str(res.get("status")) == "not_solved" or str(res.get("status")).startswith("crash"):
         res["stderr_tail"] = lines[-STDERR_TAIL:]
-    blk = [l[:600] for l in lines if "FJLCG r" in l or "RRCMORE" in l or "root reduced cost" in l][-8:]
+    blk = [l[:600] for l in lines if "FJLCG r" in l or "FJLCG p" in l or "RRCMORE" in l or "root reduced cost" in l][-8:]
     # 暫定解の出どころ (ログの "new incumbent ... [札]" の札ごとの数。腕 4 は札に RUINLM)
     src = {}
     for l in lines:
