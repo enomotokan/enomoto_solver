@@ -106,3 +106,63 @@ HEAD5 と決めた (a) の形。根の LP の前には LP の値がない (1024-
   - LCG は 2.3 秒で足り、根の LP 自体の約 5 秒が残る。根の LP の後の手は、根が閉じているので回らない。
 - 分かったこと: chromaticindex1024-7 で効くのは前処理の LCG の回の予算 (analysis/clrsym_20261212 3 節の「PRELCG の回の予算の問題」と同じ)。
   PRBGAIN・LPLCG はその予算を間接にずらしただけ。
+
+## 6. PRGROW (`ENOMOTO_MIP_PRGROW`、src/mip/prelcg.rs)
+
+PRELCG の回の予算を、得た量と使った刻みの比で延ばす。決め打ちの閾値や倍率は置かない。
+平均 `ebar = (これまでの空間 + 今回の空間) / (これまでの刻み + 今回の刻み)` を使い、今回の分も含める (含めないと drayage で 235 倍に膨らんだ)。
+延長量は `ext = t*e/ebar` (最初の回は `ext = t`) で、`e*ext < 0.5` なら止める。
+cutoff の枝は loop を break で抜けるため、延長の前に `continue` を置く (最初の版はこれがなくて一度も働かなかった)。
+
+結果は analysis/prgrow_20261213 にある (build 216125f0f、res2_s*)。
+
+| 組 | スレッド | 解けた数 pg / def | 秒の sgm 比 pg/def |
+|---|---|---|---|
+| P58 | 1T | 41 / 41 | 1.027 |
+| P58 | 4T | 48 / 48 | 0.981 |
+| lcgproof | 1T | 13 / 13 | 0.885 |
+| lcgproof | 4T | 15 / 15 | 1.125 |
+
+- chromaticindex1024-7 は 1T で 17.8→9.2 秒、4T で 15.9→9.4 秒。
+- lcgproof 4T では noswot (3.4→11.5 秒)、mas74、mas76 が遅くなる。
+- fuzz は 24 行すべて bad 0。
+- 方針によりスレッド数で絞らない。PARLCG・PARHOLD と組んだ 4T の測り直しが残っている。
+
+## 7. waihi で前処理中の解が失われた件 (既定の道の修正、68cfea601)
+
+PRECHAIN L は LcgX.best を新しい前処理問題へ map_to で写す。この写しは固定列を固定値に置き換えるため情報が落ちる。
+waihi 1T では、見つけた 102.2 の解が写しの 643.2 で上書きされていた。
+lcg_take_incumbent、presolve_retry、sub-MIP も写しを経由するので、best の扱いをその場で直すだけでは足りなかった。
+
+修正では、元問題での解を別に持つ `orig_best` を Shared と LcgX に置いた。更新は `offer`、`note_orig` (pre1t_fj、lcg_give)、Y 切れの道で行う。
+前処理の後、`take_orig_best` で取り出した解を postsolve し、元問題で実行可能かつ開始解より良ければ `prechain_orig` として tpre_orig の予備に回す。
+PRECHAIN の開始解は、must_start がなくても、悪ければ置き換える。
+
+確かめた結果:
+- waihi 1T 60 秒は 102.2 を返す。
+- fuzz は 1T・4T とも bad 0。
+- check_default は全部一致。
+- cargo test は 532 通過。
+
+rel240d/summ.py には「記録の最良より悪い答えを返した回」の節を足した。
+
+## 8. 軌道で閉じた学習の返し (iii) と、bnatt の前検出で生成元が 0 の件 (ii)
+
+- (iii) bnatt500・bnatt400 では前検出の生成元が 0 で、終わりの検出では 12 個・13 個。学習した単位 4〜5、対 40〜50 は返していなかった。
+  noswot は何も学習しない。chromaticindex の学習はすべて cutoff に依る。
+- (ii) bnatt の前の細分は 3025 列に 3025 色で、前処理の後で初めて対称になる。これは本質的な理由で、(i) の形は after_detect として既にある。
+
+## 9. ORBEDGE (`ENOMOTO_MIP_ORBEDGE`、c08863816。2026-12-13 に既定で入、`0`・`off` で前の形)
+
+after_detect で、学習した衝突対 `s.edges` のうち `prob.conflict_edges` にないものを軌道で閉じて足す。像は `img(g,l) = g[l/2]*2 + (l&1)` とする。
+結果は analysis/orbedge_20261213 にある。
+
+| 問題・組 | 結果 oe / def |
+|---|---|
+| bnatt400 1T | 21.4→21.1 秒、節点 59→5、対 23 組を足した |
+| bnatt500 1T | 86.4→94.0 秒、節点 1977→1881、対 13 組を足した |
+| P58 1T | 42 / 42 解けた、sgm 0.998 |
+| P58 4T | 48 / 48 解けた、sgm 0.993 |
+
+P58 4T では両方向に振れた (30n20b8 53.7→29.6、rout 5.3→8.1)。crash は 0。
+結果は中立で、既定化は利用者に諮った。2026-12-13 に利用者が既定にすると決め、GcYE が既定で入れた (analysis/orbedge_20261213/README.md)。

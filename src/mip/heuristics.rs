@@ -2172,21 +2172,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 試作 `ENOMOTO_MIP_SUBLCG` ([`super::sublcg`]): 外側の求解の RINS・RENS・ALNS のサブ MIP の前段に LCG を置く
         // (元の目的のサブ MIP で、列の並びが元の問題と同じものだけ)
         let mut sub = sub;
-        let skind = (super::sublcg::on() && cutoff.is_none() && sub.n == self.p.n && !self.params.submip).then(|| super::sublcg::kind(self.heur_label)).flatten();
-        // 文字 `l`: 腕を選ぶ (heavy = 今の形、light-fj・light-lm・chain = 軽い腕)。成果は暫定解の改善 ÷ 手間
-        let arm = skind.map_or(super::sublcg::A_HEAVY, |k| self.sublcg_pick(k));
-        let z0 = self.incumbent.as_ref().map(|(z, _)| *z);
-        let t_arm = crate::ticks::total();
-        if let Some(k) = skind.filter(|_| arm != super::sublcg::A_HEAVY) {
-            let r = self.sublcg_light_arm(sub, node_limit, k, arm);
-            self.sublcg_note(k, arm, z0, crate::ticks::total() - t_arm);
-            self.smb_end();
-            return r;
-        }
+        let skind = (self.submip_front && cutoff.is_none() && sub.n == self.p.n && !self.params.submip).then(|| super::sublcg::kind_for(self.heur_label)).flatten();
         let front = skind.map(|k| (k, self.sublcg_front(&mut sub, k)));
         let front = match front {
-            Some((k, super::sublcg::Front::Done(r))) => {
-                self.sublcg_note(k, arm, z0, crate::ticks::total() - t_arm);
+            Some((_, super::sublcg::Front::Done(r))) => {
                 self.smb_end();
                 return r;
             }
@@ -2198,7 +2187,6 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if let Some((k, sat)) = front {
             self.sublcg.sub_ticks += crate::ticks::total() - ts0;
             self.sublcg.sub_n += 1.0;
-            self.sublcg_note(k, arm, z0, crate::ticks::total() - t_arm);
             let found = r.as_ref().is_some_and(|x| x.1);
             if found {
                 super::sublcg::add(k, 11, 1);
@@ -2213,40 +2201,6 @@ impl<'a, L: MipLp> Solver<'a, L> {
             self.subnogood_record(&lo, &up, *st);
         }
         r
-    }
-
-    /// 試作 `ENOMOTO_MIP_SUBLCG` の文字 `l` の軽い腕 (light-fj・light-lm・chain) を 1 回回す ([`super::sublcg`])。
-    /// 呼び手への答えは、解が出たら (時間切れ, 見つけた)、近傍に良い解はないと示したら (実行不能, なし)、どちらでもなければ (時間切れ, なし)
-    fn sublcg_light_arm(&mut self, sub: super::problem::MipProblem, node_limit: u64, k: usize, arm: usize) -> Option<(super::solver::MipStatus, bool)> {
-        use super::solver::MipStatus;
-        let x0 = self.incumbent.as_ref().map(|(_, x)| x.clone());
-        let fill = if arm == super::sublcg::A_LM { super::proprepair::Fill::Lm } else { super::proprepair::Fill::Fj };
-        let work = self.sublcg_light_work();
-        let (sol, no_better) = self.sublcg_light(&sub, fill, work);
-        if self.params.verbose {
-            eprintln!("MIP:   SUBLCG ({}): arm {}, work {:.2e}, {}", self.heur_label, super::sublcg::ARMS[arm], work, if sol.is_some() { "solution" } else if no_better { "no better solution" } else { "nothing" });
-        }
-        if no_better && sol.is_none() {
-            super::sublcg::add(k, 4, 1);
-            return Some((MipStatus::Infeasible, false));
-        }
-        // つなぎ: 軽い腕の解と前の暫定解の一致する整数列を固めた狭い近傍でサブ MIP を 1 回
-        if arm == super::sublcg::A_CHAIN {
-            if let (Some(y), Some(x0)) = (sol.as_ref(), x0.as_ref()) {
-                let p = self.p;
-                let mut s2 = sub;
-                for j in 0..p.n {
-                    if p.is_int[j] && (y[j] - x0[j]).abs() < 0.5 && y[j] >= s2.col_lo[j] - 1e-9 && y[j] <= s2.col_up[j] + 1e-9 {
-                        let v = y[j].round();
-                        s2.col_lo[j] = v;
-                        s2.col_up[j] = v;
-                    }
-                }
-                let r = self.solve_submip_problem_body(s2, node_limit, None);
-                return Some((r.map_or(MipStatus::NotSolved, |x| x.0), true));
-            }
-        }
-        Some((MipStatus::TimeLimit, sol.is_some()))
     }
 
     fn solve_submip_problem_body(&mut self, mut sub: super::problem::MipProblem, node_limit: u64, cutoff: Option<f64>) -> Option<(super::solver::MipStatus, bool)> {
@@ -4295,7 +4249,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     self.alns_lns_gain += (gap(z0) - gap(z1)).max(0.0) * self.alns_w;
                 }
                 // `ENOMOTO_MIP_MEMGUARD` ([`crate::memguard`]): サブ MIP の写しを持てなかったなら止める (手間を使わないので、続けると予算が尽きない)
-                if !split || ok || crate::ticks::left() <= 0.0 || self.time_up() || self.incumbent.is_none() || crate::memguard::take_denied() {
+                // 木が閉じた (`root_dead`: 打ち切り値より良い解がどこにもない) なら止める (近傍は全部すぐ実行不能になり、手間を使わない)
+                if !split || ok || crate::ticks::left() <= 0.0 || self.time_up() || self.incumbent.is_none() || crate::memguard::take_denied() || self.dom.root_dead {
                     break;
                 }
             }
@@ -4610,6 +4565,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     let zy = p.objective(&y);
                     if zy < cur.0 && self.try_incumbent(y.clone()) {
                         n_lcg += 1;
+                        self.polish_own += super::lcgprimal::rel_imp(cur.0, zy);
                         cur = (zy, y);
                     }
                 }
@@ -4633,6 +4589,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 if let Some((zy, y)) = best.into_inner() {
                     if self.try_incumbent(y.clone()) {
                         n_lm += 1;
+                        self.polish_own += super::lcgprimal::rel_imp(cur.0, zy);
                         cur = (zy, y);
                     }
                 }
@@ -4690,10 +4647,20 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if self.polish_done == Some(h) {
             return;
         }
+        // 試作 `t` ([`super::fjlcg::PolishSel`]): 磨くか、磨かずに続けるかを成果 ÷ 手間の Thompson 抽出で選ぶ
+        let sel = super::fjlcg::has('t');
+        if sel && !self.polish_sel.pick(z_start, crate::ticks::total()) {
+            self.polish_sel.start(z_start, crate::ticks::total());
+            if self.params.verbose {
+                eprintln!("MIP: FJLCG t (select): node {}, rest at {z_start:.10e}; {}", self.nodes, self.polish_sel.line());
+            }
+            return;
+        }
         let k = self.polish_k;
         let secs = tunable!("ENOMOTO_T_MIP_FJLCG_P_SECS", 0.2, f64).max(0.0) * 2f64.powi(k);
         let t0 = Instant::now();
         let tk0 = crate::ticks::total();
+        let own0 = self.polish_own;
         let label = self.heur_label;
         self.heur_label = "FJLCG polish";
         let mut plcg = self.polish_plcg.take();
@@ -4713,6 +4680,14 @@ impl<'a, L: MipLp> Solver<'a, L> {
         st[2] += crate::ticks::total() - tk0;
         st[3] += super::lcgprimal::rel_imp(z_start, z_end);
         st[4] += f64::from(rounds);
+        if sel {
+            let tk1 = crate::ticks::total();
+            self.polish_sel.note(super::fjlcg::S_POLISH, self.polish_own - own0, tk1 - tk0);
+            self.polish_sel.start(z_end, tk1);
+            if self.params.verbose {
+                eprintln!("MIP: FJLCG t (select): node {}, polished {z_start:.10e} -> {z_end:.10e}; {}", self.nodes, self.polish_sel.line());
+            }
+        }
         if self.params.verbose {
             eprintln!(
                 "MIP: FJLCG p (polish): node {}, budget 2^{k} x base, {rounds} rounds, LCG improved {n_lcg}, Local-MIP improved {n_lm}, {z_start:.10e} -> {z_end:.10e} ({:.3}s); total calls {} improved {} ticks {:.3e} gain {:.4}",
@@ -4913,6 +4888,9 @@ pub(super) fn fj_lmip_mix(p: &MipProblem, lo: &[f64], up: &[f64], cap: f64, seed
     // 範囲を変える口がないので、暫定解の受け取りだけ)
     let gbox = FJ_GBOX.with(|f| f.borrow().clone()).filter(|b| b.lock().map_or(false, |g| g.1.len() == p.n));
     let (mut glo, mut gup, mut gver) = (lo.to_vec(), up.to_vec(), 0u64);
+    // 効いたかの数 (計測の印): [重ねた版の数, 最後に重ねたときに元より狭まった列の数, 狭めた範囲で回した FJ の回数, そのうち解が良くなった回数]
+    let mut gstat = [0u64; 4];
+    let mut last_boxed = false;
     // `MIXSLICE`: 直前の FJ の 1 回が使った秒 (Local-MIP の 1 切れにする)
     let (mixs, mut last_fj) = (mixslice_on(), None::<f64>);
     // 試作 `ENOMOTO_MIP_BLOCKLNS` ([`super::blocklns`]): 3 本目の腕 (行の塊に沿った違反を許す大近傍探索)。初めて回すときに塊を作る。
@@ -5044,6 +5022,7 @@ pub(super) fn fj_lmip_mix(p: &MipProblem, lo: &[f64], up: &[f64], cap: f64, seed
                 if let Ok(g) = b.lock() {
                     if g.0 != gver {
                         gver = g.0;
+                        gstat[0] += 1;
                         for j in 0..p.n {
                             let (l, u) = (lo[j].max(g.1[j]), up[j].min(g.2[j]));
                             // 食い違う列 (前処理の固定と対称性の固定など) は元の範囲のまま
@@ -5052,9 +5031,12 @@ pub(super) fn fj_lmip_mix(p: &MipProblem, lo: &[f64], up: &[f64], cap: f64, seed
                                 gup[j] = u;
                             }
                         }
+                        gstat[1] = (0..p.n).filter(|&j| glo[j] > lo[j] || gup[j] < up[j]).count() as u64;
                     }
                 }
             }
+            last_boxed = gstat[1] > 0;
+            gstat[2] += last_boxed as u64;
             let r = super::fj::fj2_search(p, &glo, &gup, left, seed.wrapping_add(k.wrapping_mul(0x9E37_79B9_7F4A_7C15)), Some(stop));
             k += 1;
             t_fj += now() - t;
@@ -5077,6 +5059,9 @@ pub(super) fn fj_lmip_mix(p: &MipProblem, lo: &[f64], up: &[f64], cap: f64, seed
                 let who = arm;
                 leader = who;
                 wins[(who - 1) as usize] += 1;
+                if who == 1 && last_boxed {
+                    gstat[3] += 1;
+                }
                 first.get_or_insert((now(), who));
                 on_sol(&x);
                 t_imp = now();
@@ -5097,6 +5082,12 @@ pub(super) fn fj_lmip_mix(p: &MipProblem, lo: &[f64], up: &[f64], cap: f64, seed
         if lm.as_ref().is_none_or(|l| l.done) && t_end - now() < 1e-3 {
             break;
         }
+    }
+    if gbox.is_some() {
+        eprintln!(
+            "MIP: GSHARE f: global bound versions applied {}, columns narrowed {}, FJ runs on the narrowed box {} (improvements {}), main incumbents injected {n_inj}",
+            gstat[0], gstat[1], gstat[2], gstat[3]
+        );
     }
     if env_str!("ENOMOTO_MIP_FJ_DEBUG").is_some() {
         eprintln!(

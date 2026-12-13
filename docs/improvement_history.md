@@ -13628,6 +13628,16 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
   P58 1T の決定性 (2 回で解けた問題は全部一致、食い違いは時間切れの回だけ)。
 - 残り: `binv_row` も同じ数えで、次の候補。
 
+## 2026-12-13: カットの LP の進みの確かめで、双対の段階 A のときは打ち切らない (`ENOMOTO_MIP_CUTLP_STAGEA`、既定で入、`=0`・`off` で前の形。利用者の決定)
+
+記録: analysis/worse_dual2_20261212 の 16.1・17.1 節。
+- 進みの確かめ (`ExtProgress`) は、双対の段階 A (下界を測れない) にいると窓の伸びが NaN になり、反復の上限と同じに打ち切っていた。
+  leo1 は根のカットの 4 ラウンド目の LP が 1000 反復で打ち切られ、カットを外して根のカットのループが 1.1 秒で終わっていた。
+  段階 A では打ち切らず、安全網の上限 (`ExtControl::iteration_limit`) まで続ける。
+- 結果: leo1 1T の根のカットのループ 4 → 16 ラウンド、根の下界 3.8958e8 → 3.8992e8。
+  P58 + lcgproof 69 問 60 秒の時間比 (stagea / 前): 1T 1.000 (解けた 49 / 49)、4T 種 1 1.013 (55 / 55)・種 2 0.985 (54 / 55) で中立。
+- 確かめ: check_default 全部一致 (基準は書き直さない)、fuzz 1T・4T bad 0 (REFBAD は既知の 1)、cargo test (push_checked で)。
+
 ## 2026-12-13: カットの選びの比べの時間の予算を手間の時計でも見る (`ENOMOTO_MIP_CUTSEL_PROBE_SEPW`、既定で入、`=0`・`off` で前の形。HEAD5 の依頼、数え漏れの直し)
 
 - 根の 1 ラウンド目のカットの選び方の比べ (`CUTSEL_PROBE`、手間で数える) は、分離を 1 ラウンド 0.05 と数え、壁時計の予算 (時間の上限の 5%) を見なかった。
@@ -13660,3 +13670,54 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
 - `ENOMOTO_MIP_PARHOLD=p|r`: 並列の区間 (P の並列の巡・並列の LCG・根の内点法の並列の分解) の間、空きのコアの数を越える番号の解探しのスレッドを休ませる口。
   mzzv42z 4T は 17.2 → 15.8 (PRBPAR) → 13.1 (+p) → 11.6 秒 (+pr)。広い組の比べはこれから。
 - `ENOMOTO_MIP_PARLCG=p|c`: P の後に裏でポートフォリオ (p) か cube-and-conquer (c) の LCG を決まった手間で回し、次の PRELCG の回の始めで受け取る。動くことだけ確かめた。
+
+## 2026-12-13: 前処理の回で学んだ衝突の組を対称性の軌道で閉じて足す (`ENOMOTO_MIP_ORBEDGE`、既定で入、`=0`・`off` で前の形。GtSC の試作、利用者の決定)
+
+記録: analysis/lockfill_20261213 の 9 節、analysis/orbedge_20261213。
+- 形: 前処理の終わりの対称性の検出の後、前処理の回で学んだ衝突の組 (長さ 2 の節) を、検出した生成元で軌道に閉じて `conflict_edges` に足す。
+- 結果: P58 60 秒の秒の sgm 比 (入 / 切) 1T 0.998・4T 0.993、解けた数は同じ (42 / 42・48 / 48)。bnatt400 1T の節点 59 → 5。
+- 確かめ: check_default は 6 問とも基準と一致 (基準は書き直さない)、fuzz 1T・4T 誤答 0 (`analysis/orbedge_20261213/fuzz_def.out`)。
+
+## 2026-12-13: LCG の c-MIR と線形の解析の遡りの手間を LCG の手間の時計に数える (`ENOMOTO_MIP_LINMIR_TICK`、既定で入、`=0`・`off` で前の形。HEAD5 の依頼)
+
+記録: analysis/deadline_20261213 の 5 節。
+- 数え漏れ: 線形の学びの c-MIR (δ ごとに整数の列を全部なめる) と、線形の解析の遡りを数えていなかった。roi5alpha10n8 では LCG の腕の 1 切れ 4.58e9 が 126 秒回った。
+- 直し: 期限の見張り (`DlCheck`) に渡す手間を、LCG の数の `lin` (重み 9.252、新しい重みなし) にも足す。
+- 結果: roi5alpha10n8 1T `GAPALLOC=b` の腕の切れの「秒 ÷ (手間 × 1e-9)」の中央値が、腕 1 で 10.00 → 1.01、腕 4 で 0.74 → 0.99。
+  P58・lcgproof の比べは 5・7 節。
+- 確かめ: check_default は mik-250-20-75-4 のノード数が変わり、基準を取り直した (`=0` で前の基準と一致)。fuzz 1T・4T 誤答 0。
+
+## 2026-12-13: PRECHAIN のスレッドを暫定解の後に FJLCG の磨きへ移す (`ENOMOTO_MIP_FJLCG=c`、既定で入、`=0`・`off` で前の形。HEAD5 経由の利用者の判断)
+
+記録: analysis/lcgprimal_20261211 の 16 節。
+- 形 (src/mip/prechain.rs の worker、src/mip/fjlcg.rs):
+  - 4T の PRECHAIN の FJ・Local-MIP のスレッドで暫定解が出たら、腕の配分を FJLCG の `l` の形 (成果 ÷ 秒の Thompson 抽出) にする。
+  - あわせて、そのスレッドの最良の解を磨きの巡 (解探し向きの LCG → Local-MIP) で磨く。巡で良くなる間だけ続け、良くならなかった解は磨き直さない。
+  - 探索役はスレッドの中で別に持ち、学んだ節は外に出さない。
+  - 1T では PRECHAIN のスレッドを立てないので、動きは変わらない。
+- 値の扱い:
+  - 未設定・空は `c` です。値を渡すとその文字だけになるので、試作の `l`・`r`・`p` と組むときは `cl` のように `c` も書いてください。
+- 根拠 (4T、種 1、def と c の比べ。J2UA・FPUQ):
+  - 時間比 c/def は、P58 (600 秒) で 1.027 (10 秒以上の 18 問で 0.980)、lcgproof の 19 問 × 種 2 (300 秒) で 0.933 でした。
+  - 解けた数は、P58 で 53 / 53、lcgproof で 30 / 30 です。
+  - gap の 10 問では、trento1 が 531 秒で最適まで解けました (既定は時間切れ)。時間切れの暫定解は 2 勝 4 敗です。
+  - 答えの食い違い・時間越え・crash は 0 です。
+  - J2UA の 3c719f648 の roi5alpha10n8 の越えは def でも起きているので、c に固有ではありません。
+- 確かめ:
+  - check_default は全部一致しました (基準の取り直しは不要)。
+  - fuzz の一式は 1T・4T とも誤答 0 です (fuzz_sym・fuzz_rcbig・comboharm の 7 本・fuzz_highs 3000・fuzz_objint 3000)。
+  - cargo test は 527 本通りました。
+  - timtab1 4T で次の 3 通りを試し、どれも最適でした。
+    - 未設定: c が動き、20.6 秒。
+    - `=0`: 前の形で、30.6 秒。
+    - `=cl`: c と l の両方が動き、21.3 秒。
+
+## 2026-12-13: 4T の前処理の並列と PRGROW を既定に (`ENOMOTO_MIP_PRBPAR=1`・`ENOMOTO_MIP_PARHOLD=prc`・`ENOMOTO_MIP_PRGROW=1`、どれも `=0`・`off` で前の形。HEAD5 の依頼・利用者の承認)
+
+記録: analysis/combo_20261213 (PRGROW 単独は analysis/lockfill_20261213 の 6 節、並列の試作は analysis/parlcg_20261213、組み合わせの比べは analysis/prgrowpar_20261213)。
+- 形: PRBPAR は前処理の LCG の探り `P` を 4T で並列にする。PARHOLD は並列の区間 (前処理 p・根の内点法 r・根の段 c) で解探しのスレッドを休ませる。
+  PRGROW は前処理の LCG の回の予算を、成果 ÷ 手間の比で伸ばす。PARLCG と u・v は速くならなかったので外した。
+- 結果 (版 189efd5b1、組み合わせ cmb / 既定の秒の sgm 比): P58 60 秒 1T 0.985・4T 0.954、lcgproof 300 秒 1T 0.919・4T 1.095。
+  解けた数は lcgproof 4T の wachplan (揺れの大きい問題) を除いて同じ。mas74 の 4T の遅れは、3 回ずつの繰り返しで揺れの幅に入ることを確かめた (幾何平均 109.7 → 104.4 秒)。
+- 1T で道筋が変わる問題: bnatt500、graph20-20-1rand、net12、noswot、ns1208400 (55 組中 5 問)。
+- 確かめ: check_default 全部一致 (基準は書き直さない)、cargo test、fuzz 1T・4T (highspy 1.16.1) は 22 本とも bad 0。

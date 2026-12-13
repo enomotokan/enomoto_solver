@@ -452,6 +452,12 @@ pub struct ProbeOut {
     pub secs: [f64; 4],
 }
 
+/// 診断 `ENOMOTO_MIP_DETTRACE` (既定では使わない): LCG の衝突ごとの指紋を stderr に出す (前処理の LCG の葉の LP の前後の手間も [`super::prelcg`] で出す)
+pub(crate) fn dettrace() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| env_str!("ENOMOTO_MIP_DETTRACE").is_some())
+}
+
 /// 探索の入力
 /// `ENOMOTO_MIP_LCGTKX` (既定は入、`0`・`off` で前の形): どの LCG の探索でも、前は数えなかった仕事 (衝突解析・説明・節の足し・
 /// rewatch など) を手間に数える ([`Engine::run_under`]、analysis/worse_primal_20261211 §7)
@@ -2618,6 +2624,9 @@ impl Engine {
         // 成り立っていると確かめた仮定の数 (前から続けて。後戻りで 0 に戻す)
         let mut ai0 = 0usize;
         let mut pend_proof: Option<(Vec<(usize, f64)>, f64)> = None;
+        // 試作 `LCGLPARM` ([`super::lcglparm`]): `pend_proof` が途中の段の LP の証明か (葉の LP の証明なら偽) と、今の矛盾がそれから始まったか
+        let mut pend_node = false;
+        let mut conf_node = false;
         let mut last = std::time::Instant::now();
         // 試作 `LCGSYM` の `i`: 写しの節の溜めが見終えた記録の位置 (後戻りで `prop_pos` とともに下げる)
         let mut ipos = prop_pos;
@@ -2637,9 +2646,11 @@ impl Engine {
             // 伝播 (固定点まで)。矛盾なら解析の始点
             let u = host.limit().min(cutoff);
             obj_dep |= u.is_finite();
+            conf_node = false;
             let conflict: Option<Start> = 'prop: loop {
                 // 葉の LP の証明の行 (前の周で受け取った。定義域は変えていないので破れたまま)
                 if let Some((c, r)) = pend_proof.take() {
+                    conf_node = pend_node;
                     break 'prop Some(Start::Proof(c, r));
                 }
                 let s0 = d.stack_len();
@@ -2910,6 +2921,13 @@ impl Engine {
             prop_pos = d.stack_len();
             if let Some(st) = conflict {
                 out.conflicts += 1;
+                // 診断 `ENOMOTO_MIP_DETTRACE` (既定では使わない、analysis/parlcg_20261213 の 9 節): 衝突ごとに、スレッド・衝突の数・手間の部分ごとの生の数・
+                // 決定の並びの指紋を出す (同じ条件の 2 回の実行で、最初に分かれる所を探す)
+                if dettrace() {
+                    let h = format!("{decs:?}").bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ b as u64).wrapping_mul(0x100_0000_01b3));
+                    let hd = (0..p.n).fold(0xcbf2_9ce4_8422_2325u64, |h, j| (h ^ d.lo[j].to_bits() ^ d.up[j].to_bits().rotate_left(17)).wrapping_mul(0x100_0000_01b3));
+                    eprintln!("DETTRACE {:?} c {} decs {} stack {} h {h:016x} dom {hd:016x} raw {:?} lx {:?}", std::thread::current().id(), out.conflicts, decs.len(), d.stack_len(), crate::ticks::raw_parts(), crate::ticks::lcg_raw());
+                }
                 // 試作 `ENOMOTO_MIP_LCGPRIMAL` の `p`: 打ち切り値がない間、今までで一番長い記録なら、決まった整数列の値を覚える
                 if (self.primal || self.track_frac) && !u.is_finite() && d.stack_len() - base > self.tgt_len && (self.tgt.len() == p.n || !self.primal) {
                     self.tgt_len = d.stack_len() - base;
@@ -3124,6 +3142,10 @@ impl Engine {
                     }
                 }
                 if global && !tainted && !marked && learned.len() <= prm.max_len {
+                    // 試作 `LCGLPARM`: 途中の段の LP の証明から学んだ節を覚える (木で使われた回数を数えるため。数えるだけ)
+                    if conf_node && super::lcglparm::on() {
+                        super::lcglparm::note_lp_clause(&learned);
+                    }
                     out.learned.push(learned.clone());
                     let mut lv: Vec<u32> = pl.iter().map(|&(_, l)| l).filter(|&l| l > 0).collect();
                     lv.sort_unstable();
@@ -3445,8 +3467,10 @@ impl Engine {
             }
             // 試作 `PRELCG` の `M` ([`Host::node_lp`]): 途中の段で LP を伝播子として使う。証明の行があれば、葉の LP の証明と同じ道で解析する
             if !decs.is_empty() {
+                super::lcglparm::set_depth(decs.len());
                 if let Leaf::Infeasible(Some(pr)) = host.node_lp(&d, out.conflicts) {
                     out.node_lp_proofs += 1;
+                    pend_node = true;
                     pend_proof = Some(if lin_on { lin.learn(p, &d, pr.0, pr.1) } else { pr });
                     continue;
                 }
@@ -3561,6 +3585,7 @@ impl Engine {
                         Leaf::Infeasible(Some(pr)) => {
                             // 証明の行から解析する (次の周の始めで)
                             out.proof_leaves += 1;
+                            pend_node = false;
                             pend_proof = Some(if lin_on { lin.learn(p, &d, pr.0, pr.1) } else { pr });
                             continue;
                         }
