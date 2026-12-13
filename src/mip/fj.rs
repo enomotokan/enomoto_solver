@@ -562,11 +562,12 @@ pub(crate) static PAR_EXTRA: std::sync::atomic::AtomicUsize = std::sync::atomic:
 /// 求解のスレッドの数 (空きの数の元。[`set_threads`] で置く。0 なら口を使わない)
 static PAR_THREADS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
-/// `ENOMOTO_MIP_PARHOLD=文字` (既定は切): どの並列の区間で解探しを休ませるか。`p` 前処理の並列の区間 (`PRBPAR` の P・`PARLCG` の裏の探索)、
+/// `ENOMOTO_MIP_PARHOLD=文字` (2026-12-13 から既定は `prc`、`=0`・`off` で前の形 (切)。analysis/combo_20261213、HEAD5 の依頼・利用者の承認。
+/// 根拠: PRBPAR・PRGROW と組んだ cmb の既定との秒の sgm 比 P58 1T 0.985・4T 0.954、lcgproof 1T 0.919・4T 1.095): どの並列の区間で解探しを休ませるか。`p` 前処理の並列の区間 (`PRBPAR` の P・`PARLCG` の裏の探索)、
 /// `r` 根の LP の内点法の並列の分解 ([`crate::interior_point::kkt::IpmKkt::factor`])、`c` 根のカットの周と根のヒューリスティクスの段
 /// (主の分離の並列・裏のカット・PAR4ROLE の手伝い・ROOTLPP の手伝い・解発見スレッド。[`root_hold`]。PRECHAIN が根に残す本数も空きの数まで増やす)
 pub(crate) fn parhold(c: char) -> bool {
-    env_str!("ENOMOTO_MIP_PARHOLD").is_some_and(|v| v.contains(c))
+    env_def!("ENOMOTO_MIP_PARHOLD", "prc").is_some_and(|v| v.contains(c))
 }
 
 /// 求解のスレッドの数を置く (主の求解の始め)
