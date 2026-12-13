@@ -17,6 +17,10 @@
 //!   Thompson 抽出で選ぶ ([`PolishSel`])。`p` と一緒に書かなくてよい。
 //! - 値の文字 `u` (7 節の続き): `t` の始め方を「観測のない腕を先に 1 回ずつ試す」にする (最初の暫定解では磨き、その後は Thompson)。
 //!   `t` は続ける腕の観測がないうちは磨かないので、`p` の得の大半を出す最初の磨きを必ず飛ばしていた。
+//! - 値の文字 `i` (analysis/rrcpolish_20261213 の 9 節、HEAD5 経由の利用者の案): 連続列のある問題では、LCG の腕から探索をやめて推論だけに
+//!   する ([`PLcg::infer`])。スレッドの最良の解の周りの近傍 (RUINLM の壊し方) の固定を LCG の探索役に仮定として置き、学んだ節つきの伝播
+//!   だけで範囲を締め ([`super::proprepair::repair`] の P→LM・P→FJ)、矛盾した近傍は捨てて核を学んだ節に足す。葉の LP を解かない。全部が
+//!   整数の問題 (連続列なし) は今の探索のまま。`j` は全部の問題で推論だけ (参考)。
 //! - 値の文字 `v`: `u` に加えて、選びの統計を再スタートで消さず後の solver に引き継ぐ ([`PolishSel::for_solver`]・[`PolishSel::carry`])。
 //! - 値の文字 `c` (chain、**既定** (2026-12-13 から。根拠: 4T の時間比 fc/def が P58 で 1.027 (10 秒以上の 18 問で 0.980)、
 //!   lcgproof で 0.933、gap の 10 問で trento1 が最適まで解ける (既定は時間切れ)、1T は動きを変えない。誤答・時間越え 0)。
@@ -308,6 +312,11 @@ impl Host for PHost<'_> {
     }
 }
 
+/// `i`・`j`: 問題 `p` で LCG の腕を推論だけにするか (`i` は連続列があるとき、`j` はいつも)
+pub(crate) fn lcg_infer(p: &MipProblem) -> bool {
+    has('j') || (has('i') && p.is_int.iter().any(|&b| !b))
+}
+
 /// 解探し向きの LCG の探索役
 pub(crate) struct PLcg {
     eng: Engine,
@@ -322,6 +331,8 @@ pub(crate) struct PLcg {
     pub closed: bool,
     pub calls: u64,
     pub sols: u64,
+    /// `i`・`j`: 捨てた近傍 (核) の数
+    pub cores: u64,
 }
 
 impl PLcg {
@@ -369,7 +380,53 @@ impl PLcg {
         let mut eng = Engine::new(p, &d, phase.clone(), true);
         eng.set_primal(p, true, Some(&phase));
         let obj: Vec<(usize, f64)> = (0..p.n).filter(|&j| p.cost[j] != 0.0).map(|j| (j, p.cost[j])).collect();
-        Some(PLcg { eng, logic, obj, max_len: super::solver::conflict_max_len_of(p.nint), lp: None, x0: phase, phase_z: f64::INFINITY, closed: false, calls: 0, sols: 0 })
+        Some(PLcg { eng, logic, obj, max_len: super::solver::conflict_max_len_of(p.nint), lp: None, x0: phase, phase_z: f64::INFINITY, closed: false, calls: 0, sols: 0, cores: 0 })
+    }
+
+    /// 仮定 `assum` の下で LCG を回す (`prop` なら伝播だけ: 自由な決定の前で止め、葉の LP を解かない)。打ち切り値は `u`
+    /// (定数項込み)。RUINLM の口 (solver.rs の `lcg_engine_run_under` を使う手順) と同じ: assume_only → solve_under → untaint →
+    /// 戻す → 締めた境界
+    pub(crate) fn under(&mut self, p: &MipProblem, assum: &[super::conflict_pool::Lit], work: f64, prop: bool, u: f64, t_end: Instant, stop: Option<&AtomicBool>) -> super::lcgprimal::UnderRes {
+        self.eng.set_assume_only(prop);
+        let deadline = Some(t_end.min(Instant::now() + Duration::from_secs_f64((10.0 * work * 1e-9).clamp(0.0, 1e9))));
+        let mut h = PHost { p, best: u, sols: Vec::new(), lp: &mut self.lp, x0: &self.x0, deadline };
+        let prm = super::lcg::Params { budget_ticks: work.clamp(1.0, 1e18), deadline, max_len: self.max_len, obj: &self.obj, phase: Vec::new(), stop, max_restarts: 1 };
+        let (r, _) = self.eng.solve_under(p, Some(&mut self.logic), &prm, &mut h, assum);
+        let r = super::lcgprimal::untaint(r, self.eng.is_tainted());
+        self.eng.set_assume_only(false);
+        (r, self.eng.take_under_bounds())
+    }
+
+    /// `i`・`j` の腕の 1 回: スレッドの最良の解 `best` の周りの近傍を壊して、伝播だけで締めてから Local-MIP か FJ で直す
+    /// ([`super::lcgprimal::Ruin::step`] の P→LM・P→FJ だけ)。矛盾した近傍の核は打ち切り値 (最良の解) の下で正しい節なので、探索役に足す
+    /// (最良の解は良くなるだけなので、後でも正しい)。核なしの矛盾は、最良の解より良い解がない (閉じた)
+    pub(crate) fn infer(&mut self, p: &MipProblem, ruin: &mut super::lcgprimal::Ruin, lo: &[f64], up: &[f64], secs: f64, t_end: Instant, stop: Option<&AtomicBool>, best: (f64, &[f64])) -> Option<Vec<f64>> {
+        if self.closed {
+            return None;
+        }
+        let (z, x) = best;
+        let mut cl = Vec::new();
+        ruin.wall_end = Some(t_end.min(Instant::now() + Duration::from_secs_f64((10.0 * secs).clamp(0.0, 1e9))));
+        let (r, _) = {
+            let mut lcg = |a: &[super::conflict_pool::Lit], w: f64, prop: bool| self.under(p, a, w, prop, z, t_end, stop);
+            ruin.step(p, lo, up, x, z, secs.clamp(0.0, 1e9) * 1e9, stop, &mut lcg, &mut cl)
+        };
+        self.calls += 1;
+        self.cores += cl.len() as u64;
+        if !cl.is_empty() {
+            self.eng.add_learned(p, &cl);
+        }
+        match r {
+            super::lcgprimal::RStep::Sol(y) => {
+                self.sols += 1;
+                Some(y)
+            }
+            super::lcgprimal::RStep::Closed => {
+                self.closed = true;
+                None
+            }
+            super::lcgprimal::RStep::Nothing => None,
+        }
     }
 
     /// 1 回 (再スタート 1 回、手間の予算 `secs` × 1e9、壁時計は `t_end` と予算の 10 倍の秒まで) 回す。`best` はスレッドの最良の解
