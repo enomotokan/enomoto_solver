@@ -4538,7 +4538,79 @@ impl<'a, L: MipLp> Solver<'a, L> {
             RRC_EXT.with(|c| c.set(false));
         }
         self.submip_time_frac = keep;
+        // 試作 `ENOMOTO_MIP_FJLCG` の `r` ([`Self::rrc_polish`]): サブ MIP が解を出したら、その解から FJLCG の LCG と Local-MIP で磨く
+        if r && super::fjlcg::has('r') {
+            self.rrc_polish();
+        }
         r
+    }
+
+    /// 試作 `ENOMOTO_MIP_FJLCG` の `r` (既定は切、analysis/rrcpolish_20261213。HEAD5 経由の利用者の依頼): 根の被約費用のサブ MIP が出した
+    /// 暫定解を始点に、解探し向きの LCG ([`super::fjlcg::PLcg`]、phase を暫定解に置く) を 1 回、続けて Local-MIP をその回の最良の解から
+    /// 回す、を 1 巡とし、巡で暫定解が良くなる間だけ続ける。1 巡の手間の予算は LCG・Local-MIP とも `ENOMOTO_T_MIP_FJLCG_R_SECS`
+    /// (既定 0.5) × 1e9 の手間 (壁時計ではないので 1T の道筋は決まる)。範囲は根の大域の境界 (サブ MIP の近傍の外にも出られる)。
+    /// LCG が閉じたら (打ち切りより良い解がない) LCG は止め、Local-MIP だけ回す
+    fn rrc_polish(&mut self) {
+        let p = self.p;
+        let Some((_, x0)) = self.incumbent.clone() else { return };
+        let secs = tunable!("ENOMOTO_T_MIP_FJLCG_R_SECS", 0.5, f64).max(0.0);
+        let tl = self.params.time_limit;
+        let t_end = if tl.is_finite() { self.start + std::time::Duration::from_secs_f64(tl.max(0.0)) } else { Instant::now() + std::time::Duration::from_secs(86_400) };
+        let t_end = self.deadline.map_or(t_end, |d| d.min(t_end));
+        let (lo, up) = (self.dom.lo.clone(), self.dom.up.clone());
+        let seed = self.params.seed ^ 0x5252_4350_4F4C_4953;
+        let t0 = Instant::now();
+        let z_start = p.objective(&x0);
+        let mut plcg = super::fjlcg::PLcg::new(p, &lo, &up, seed);
+        let mut lm = super::localmip::LocalMip::new(p, &lo, &up, seed ^ 0x9E37_79B9_7F4A_7C15, true);
+        let (mut rounds, mut n_lcg, mut n_lm) = (0u32, 0u32, 0u32);
+        loop {
+            if self.time_up() {
+                break;
+            }
+            let Some((_, x)) = self.incumbent.clone() else { break };
+            let z = p.objective(&x);
+            rounds += 1;
+            let mut cur = (z, x);
+            if let Some(e) = plcg.as_mut().filter(|e| !e.closed) {
+                if let Some(y) = e.run(p, secs, t_end, None, Some((cur.0, cur.1.as_slice()))) {
+                    let zy = p.objective(&y);
+                    if zy < cur.0 && self.try_incumbent(y.clone()) {
+                        n_lcg += 1;
+                        cur = (zy, y);
+                    }
+                }
+            }
+            if let Some(l) = lm.as_mut() {
+                l.set_start(&cur.1);
+                let best: std::cell::RefCell<Option<(f64, Vec<f64>)>> = std::cell::RefCell::new(None);
+                l.run_work(secs * 1e9, None, &|y: &[f64]| {
+                    let zy = p.objective(y);
+                    let mut b = best.borrow_mut();
+                    if zy < cur.0 && b.as_ref().is_none_or(|(zb, _)| zy < *zb) {
+                        *b = Some((zy, y.to_vec()));
+                    }
+                });
+                if let Some((zy, y)) = best.into_inner() {
+                    if self.try_incumbent(y.clone()) {
+                        n_lm += 1;
+                        cur = (zy, y);
+                    }
+                }
+            }
+            // この巡で暫定解が良くならなければ止める
+            if !(cur.0 < z) {
+                break;
+            }
+        }
+        if self.params.verbose {
+            let z_end = self.incumbent.as_ref().map_or(f64::INFINITY, |(_, x)| p.objective(x));
+            eprintln!(
+                "MIP:   FJLCG r (root reduced cost polish): {rounds} rounds, LCG improved {n_lcg}, Local-MIP improved {n_lm}, LCG closed {}, {z_start:.10e} -> {z_end:.10e} ({:.2}s)",
+                plcg.as_ref().is_some_and(|e| e.closed),
+                t0.elapsed().as_secs_f64()
+            );
+        }
     }
 
     /// 自明な点 (HiGHS の trivial、SCIP の trivial・locks): 全部 0、全部下限、全部上限、lock の少ない側に寄せた点を
