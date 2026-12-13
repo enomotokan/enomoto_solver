@@ -2,6 +2,7 @@
 腕の名前の末尾 _t1 / _t4 でスレッド数を決める。腕: def (既定)・a (ENOMOTO_MIP_ALNS_ARMS=cdlpm、足した 5 本の近傍の全部入り)。秒は既定 600。
 問題の組: gapb (解の悪い問題 32 問、analysis/lcgprimal_20261211/shards_gapset.json)・p58 (analysis/scipslow_20261119/shards_P.json の 58 問)・
 gap0〜gap2・問題名を , で並べたもの。res_<名前>.jsonl に足し、途中から再開できる。同じ (問題, 種) の腕は続けて回す (同じ台)。
+測り直し (2026-12-13): 問題の組 cd0・cd1 (cd_shards.json) と腕 cd (ENOMOTO_MIP_ALNS_ARMS=cd)。例: python run.py cd0_600 def,cd 1 cd0 600。
 analysis/rrcpolish_20261213/run.py の写し (腕と、ログから拾う行だけ替えた)。結果の alns に「ALNS-CP summary」「ALNS-CP arms」の行を入れる。"""
 import json, os, subprocess, sys, tempfile, time
 from pathlib import Path
@@ -15,6 +16,8 @@ CFGS = {}
 for th in ("t1", "t4"):
     CFGS[f"def_{th}"] = dict(BASE)
     CFGS[f"a_{th}"] = dict(BASE, ENOMOTO_MIP_ALNS_ARMS="cdlpm")
+    # 測り直し (lbranch・proximity を消した後、crossover・dins だけ。文字 l・p は今は効かない)
+    CFGS[f"cd_{th}"] = dict(BASE, ENOMOTO_MIP_ALNS_ARMS="cd")
 NAME, cfgs, seeds, pset = sys.argv[1], sys.argv[2].split(","), [int(x) for x in sys.argv[3].split(",")], sys.argv[4]
 TL = float(sys.argv[5]) if len(sys.argv) > 5 else 600.0
 if pset == "primalset":
@@ -36,6 +39,10 @@ else:
     probs = pset.split(",")
 # 同じ (問題, 種) の腕は続けて回す
 mine = [(p, c, s, TL) for p in probs for s in seeds for c in cfgs]
+if pset.startswith("cd"):
+    # 測り直しの組 (cd_shards.json の分担 K: [問題, スレッド] の並び)。腕は末尾なしで渡す (例 def,cd)。スレッドは組ごとに付ける
+    pairs = json.loads((D / "cd_shards.json").read_text())["shards"][int(pset[2:])]
+    mine = [(p, f"{c}_{th}", s, TL) for p, th in pairs for s in seeds for c in cfgs]
 k = 0
 OUT = D / f"res_{NAME}.jsonl"
 done = set()
