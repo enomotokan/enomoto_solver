@@ -4249,7 +4249,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     self.alns_lns_gain += (gap(z0) - gap(z1)).max(0.0) * self.alns_w;
                 }
                 // `ENOMOTO_MIP_MEMGUARD` ([`crate::memguard`]): サブ MIP の写しを持てなかったなら止める (手間を使わないので、続けると予算が尽きない)
-                if !split || ok || crate::ticks::left() <= 0.0 || self.time_up() || self.incumbent.is_none() || crate::memguard::take_denied() {
+                // 木が閉じた (`root_dead`: 打ち切り値より良い解がどこにもない) なら止める (近傍は全部すぐ実行不能になり、手間を使わない)
+                if !split || ok || crate::ticks::left() <= 0.0 || self.time_up() || self.incumbent.is_none() || crate::memguard::take_denied() || self.dom.root_dead {
                     break;
                 }
             }

@@ -374,6 +374,10 @@ impl<'a, L: super::lp_api::MipLp> super::solver::Solver<'a, L> {
         }
         if empty {
             add(k, 4, 1);
+            // 仮定によらない矛盾 (空の核) は、打ち切り値より良い解がどこにもないことの証 (tainted でない探索役の、大域的に正しい節だけによる)。
+            // LCG が閉じた時と同じに木を閉じる。閉じないと、この後の前段は手間 0 で同じ答えを返し続け、手間で止まる ALNS-CP の輪が終わらなかった
+            // (fuzz_objint の種 697、1T、12/13)
+            self.dom.root_dead = true;
             return Front::Done(Some((super::solver::MipStatus::Infeasible, false)));
         }
         if sat {
