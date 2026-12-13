@@ -108,6 +108,8 @@ pub(crate) fn has(c: char) -> bool {
 pub(crate) const ROLE_LCG: u8 = 0;
 /// 役: 入れ替わりのスレッドが木の仕事をする (LCG のスレッドは待つ)
 pub(crate) const ROLE_TREE: u8 = 1;
+/// 試作 `GAPALLOC` の `n`: 入れ替わりのスレッドが改善の腕 ([`Shared::imp_arm`]) を自分で回す (LCG のスレッドは待つ)
+pub(crate) const ROLE_IMP: u8 = 2;
 
 /// 段 2 の成果の勘定 (成果報酬の物差しに後で乗せ替えられるよう、成果と秒を腕ごとに持つだけにする)。
 /// - 成果 = 開いたノードの重み Σ 0.5^深さ (全スレッド) の減り。0 番のスレッドがノードごとに測り、その間に 0 番のスレッドで LCG の節が
@@ -149,6 +151,9 @@ pub(crate) struct Eff {
     pub ga: Option<super::gapalloc::ShareAlloc>,
     pub ga_ts: Option<(f64, f64)>,
     pub ga_lt: (f64, u64),
+    /// 試作 `GAPALLOC` の `n` (2 段の選び): 下の段 (改善の集まりの中、0 = LCG・1 = Local-MIP・2 = FJLCG の磨き) と、腕を選んだ時の打ち切り値
+    pub ga_low: Option<super::gapalloc::ShareAlloc>,
+    pub ga_z0: f64,
 }
 
 impl Eff {
@@ -174,6 +179,8 @@ pub(crate) struct Shared {
     pub role: AtomicU8,
     /// 段 2: 入れ替わりのスレッドがいる (木のスレッドを起こした後に立つ)
     pub swing: AtomicBool,
+    /// 試作 `GAPALLOC` の `n`: 役 [`ROLE_IMP`] で入れ替わりのスレッドが回す改善の腕 (1 = Local-MIP・2 = FJLCG の磨き)
+    pub imp_arm: AtomicU8,
     /// `c`: 役を最後に LCG にしたときの区切りの数 (`stats[3]`)
     pub lcg_from_round: AtomicU64,
     /// 試作 `ENOMOTO_MIP_TREEGIVE` の `g` ([`super::hybrid::treegive`]): 木の 0 番のスレッドが送る、Global と確かめた長さ 2 の 0-1 の節
@@ -491,7 +498,8 @@ impl Shared {
         let lcg_role = self.role_lcg();
         let g = has('g');
         if let Some((t0, w0, c0)) = e.prev {
-            let busy = if lcg_role && self.swing.load(Ordering::Relaxed) { n_tree.saturating_sub(1) } else { n_tree };
+            let away = lcg_role || self.role.load(Ordering::Acquire) == ROLE_IMP;
+            let busy = if away && self.swing.load(Ordering::Relaxed) { n_tree.saturating_sub(1) } else { n_tree };
             e.t_tree += (now - t0).max(0.0) * busy as f64;
             if g {
                 // `g`: 重みの減りは、それまでの最小より下がった分だけ数える (ノードがスレッドの間を渡る途中で重みが一時に増減する分を
@@ -535,7 +543,7 @@ impl Shared {
         // 次の腕を成果 ÷ 手間の Thompson 抽出 (1T の GAPALLOC と同じ `ShareAlloc`、割り引きは開いたノードの重みの比) で選ぶ。
         // 前の形の「暫定解が変わった・待ちが倍になったら LCG に戻す」の決め打ちは使わない
         if super::gapalloc::has('m') {
-            if !lcg_role && !self.closed.load(Ordering::Relaxed) {
+            if self.role.load(Ordering::Acquire) == ROLE_TREE && !self.closed.load(Ordering::Relaxed) {
                 let p_now = e.p_tree;
                 match e.ga_ts {
                     None => e.ga_ts = Some((tk0, p_now)),
@@ -544,8 +552,12 @@ impl Shared {
                         if tk0 - k0 >= slice {
                             let ga = e.ga.get_or_insert_with(|| super::gapalloc::ShareAlloc::new(2, 0x6A9C_110C_5EED_0002));
                             ga.note(0, (p_now - p0).max(0.0), (tk0 - k0).max(1.0) * n_tree.max(1) as f64);
-                            let k = ga.pick(&[true, true], w);
-                            if k == 1 {
+                            // `n`: 2 段の選び (上の段 木 / 改善の集まり、下の段 LCG・Local-MIP・FJLCG の磨き)
+                            let role = if super::gapalloc::has('n') { self.ga_choose(&mut e, w) } else if ga.pick(&[true, true], w) == 1 { ROLE_LCG } else { ROLE_TREE };
+                            if role == ROLE_IMP {
+                                e.ga_ts = None;
+                                self.role.store(ROLE_IMP, Ordering::Release);
+                            } else if role == ROLE_LCG {
                                 e.ga_ts = None;
                                 e.flips[1] += 1;
                                 self.lcg_from_round.store(self.stat(3), Ordering::Release);
@@ -668,6 +680,12 @@ fn report(sh: &Shared) {
     let l = |i: usize| sh.lim_stats[i].load(Ordering::Relaxed);
     let r = |i: usize| sh.rc_st[i].load(Ordering::Relaxed);
     let e = sh.eff.lock().unwrap().clone();
+    // 試作 `GAPALLOC` の `m`・`n`: 上の段・下の段の腕の数え
+    if super::gapalloc::has('m') {
+        let up = e.ga.as_ref().map_or(String::new(), |g| g.line(&["tree", if super::gapalloc::has('n') { "improve" } else { "LCG" }]));
+        let low = e.ga_low.as_ref().map_or(String::new(), |g| g.line(&["LCG", "Local-MIP", "FJLCG-polish"]));
+        eprintln!("MIP: GAPALLOC m (LCGTHREAD): upper: {up}; lower: {low}");
+    }
     if super::hybrid::treegive('g') || harm_on() {
         let l = |i: usize| sh.tg_st[i].load(Ordering::Relaxed);
         let hh = |i: usize| sh.tg_hits[i].load(Ordering::Relaxed);
@@ -1055,6 +1073,8 @@ pub(crate) fn spawn(
             // 試作 `ENOMOTO_MIP_PARHOLD` ([`super::fj::free_cores`]、HEAD5・FnawU の wasteaudit 6 節): LCG のスレッドも空きのコアで動く worker の
             // 0 番 (空きが 0 の間、区切りの頭で休む。内点法の並列の分解の間など)
             super::fj::SEARCH_ID.with(|f| f.set(Some(0)));
+            let sh3 = sh2.clone();
+            super::fj::HOLD_STOP.with(|h| *h.borrow_mut() = Some(Box::new(move || sh3.stop.load(Ordering::Relaxed))));
             // `LCGPRIMAL` の `b`・`c` (腕 2・3): 暫定解がない間の区切りを「FJ の割り当てを仮定にして LCG で直す」1 回にする。LP 解は根の LP の後に
             // 木が置く好む値 (PRELCG の `K`、暫定解がない間)
             let mut ar: Option<super::lcgprimal::Ar> = (super::lcgprimal('b') || super::lcgprimal('c')).then(|| super::lcgprimal::Ar::new(p, &p.col_lo, &p.col_up, super::lcgprimal('c'), 0x2545_F491_4F6C_DD1D));
@@ -1515,7 +1535,23 @@ pub(crate) fn spawn(
                     let w = e.prev.map_or(1.0, |p| p.1);
                     let ga = e.ga.get_or_insert_with(|| super::gapalloc::ShareAlloc::new(2, 0x6A9C_110C_5EED_0002));
                     ga.note(1, seg_gain, seg_tk);
-                    stage2 && sh.swing.load(Ordering::Relaxed) && ga.pick(&[true, true], w) == 0
+                    if super::gapalloc::has('n') {
+                        // `n`: 下の段の LCG の腕にも相対改善を記して、2 段で次の役を選ぶ (改善の腕なら入れ替わりのスレッドに回させる)
+                        if !(stage2 && sh.swing.load(Ordering::Relaxed)) {
+                            false
+                        } else {
+                            let _ = sh.ga_low_note(&mut e, 0, seg_tk);
+                            let role = sh.ga_choose(&mut e, w);
+                            if role == ROLE_IMP {
+                                e.flips[0] += 1;
+                                e.ga_ts = None;
+                                sh.role.store(ROLE_IMP, Ordering::Release);
+                            }
+                            role == ROLE_TREE
+                        }
+                    } else {
+                        stage2 && sh.swing.load(Ordering::Relaxed) && ga.pick(&[true, true], w) == 0
+                    }
                 } else {
                     stage2 && sh.swing.load(Ordering::Relaxed) && e.tree_better()
                 };
@@ -1711,6 +1747,102 @@ impl Shared {
     fn limit_z(&self) -> Option<f64> {
         let v = self.limit();
         v.is_finite().then_some(v)
+    }
+
+    /// 試作 `GAPALLOC` の `n`: 役が [`ROLE_IMP`] か
+    pub(crate) fn role_imp(&self) -> bool {
+        self.role.load(Ordering::Acquire) == ROLE_IMP
+    }
+
+    /// 試作 `GAPALLOC` の `n`: 改善の腕の 1 切れの手間 (LCG の区切りの手間の平均)
+    pub(crate) fn ga_slice_ticks(&self) -> f64 {
+        let e = self.eff.lock().unwrap();
+        if e.ga_lt.1 > 0 { e.ga_lt.0 / e.ga_lt.1 as f64 } else { 0.0 }
+    }
+
+    /// 試作 `GAPALLOC` の `n` (段 2 の 2 段の選び、HEAD5 経由の利用者の方針): 上の段で木 (0) と改善の集まり (1) を残りの重みの物差しで選び
+    /// (`e.ga`、引数 `w` は開いたノードの重みで割り引き)、改善の集まりなら下の段 (`e.ga_low`) で LCG (0)・Local-MIP (1)・FJLCG の磨き (2) を
+    /// 相対改善 ÷ 手間で選ぶ (事前は全部の腕で同じ。暫定解がない間は LCG だけ)。返り値は次の役。腕を選んだ時の打ち切り値を控える
+    fn ga_choose(&self, e: &mut Eff, w: f64) -> u8 {
+        let ga = e.ga.get_or_insert_with(|| super::gapalloc::ShareAlloc::new(2, 0x6A9C_110C_5EED_0002));
+        if ga.pick(&[true, true], w) == 0 {
+            return ROLE_TREE;
+        }
+        let has_inc = self.limit().is_finite();
+        let low = e.ga_low.get_or_insert_with(|| super::gapalloc::ShareAlloc::new(3, 0x6A9C_110C_5EED_0003));
+        let k = low.pick(&[true, has_inc, has_inc], f64::INFINITY);
+        e.ga_z0 = self.limit();
+        if k == 0 {
+            ROLE_LCG
+        } else {
+            self.imp_arm.store(k as u8, Ordering::Release);
+            ROLE_IMP
+        }
+    }
+
+    /// 試作 `GAPALLOC` の `n`: 下の段の腕 `k` に、腕を選んだ時の打ち切り値から今の打ち切り値への相対改善 (最初の解は 1) と手間を記す。
+    /// 上の段の改善の集まりの成果 (返り値) は、最初の解なら 1、ほかは 0 (改善で刈れる重みは 0 番のスレッドの重みの減りに入る)
+    fn ga_low_note(&self, e: &mut Eff, k: usize, used: f64) -> f64 {
+        let (z0, z1) = (e.ga_z0, self.limit());
+        let (r, up) = if !z0.is_finite() && z1.is_finite() {
+            (1.0, 1.0)
+        } else if z0.is_finite() && z1 < z0 {
+            (super::lcgprimal::rel_imp(z0, z1), 0.0)
+        } else {
+            (0.0, 0.0)
+        };
+        if let Some(l) = e.ga_low.as_mut() {
+            l.note(k, r, used);
+        }
+        up
+    }
+
+    /// 試作 `GAPALLOC` の `i` (HEAD5 経由の利用者の方針): ノードを取れない木のスレッドが回す改善の腕を、下の段で選ぶ (Local-MIP 1・FJLCG の磨き 2。
+    /// LCG は専用のスレッドが回すので選ばない)。暫定解がない、または 1 切れの長さ (LCG の区切りの手間の平均) がまだないときは `None`
+    pub(crate) fn idle_pick(&self) -> Option<(u8, f64)> {
+        if !self.limit().is_finite() || self.closed.load(Ordering::Relaxed) {
+            return None;
+        }
+        let mut e = self.eff.lock().unwrap();
+        if e.ga_lt.1 == 0 {
+            return None;
+        }
+        let slice = e.ga_lt.0 / e.ga_lt.1 as f64;
+        let low = e.ga_low.get_or_insert_with(|| super::gapalloc::ShareAlloc::new(3, 0x6A9C_110C_5EED_0003));
+        Some((low.pick(&[false, true, true], f64::INFINITY) as u8, slice))
+    }
+
+    /// 試作 `GAPALLOC` の `i`: ノードを取れない木のスレッドが回した改善の腕 `k` の成果 (始めの目的値 `z0` から `z1` への相対改善、定数項を除く) と手間を
+    /// 下の段に記す
+    pub(crate) fn idle_note(&self, k: u8, z0: f64, z1: f64, used: f64) {
+        let r = if z0.is_finite() && z1 < z0 { super::lcgprimal::rel_imp(z0, z1) } else { 0.0 };
+        let mut e = self.eff.lock().unwrap();
+        if let Some(l) = e.ga_low.as_mut() {
+            l.note(k as usize, r, used);
+        }
+    }
+
+    /// 試作 `GAPALLOC` の `n` (入れ替わりのスレッドの側): 改善の腕の 1 切れを終えた。成果を記して次の役を選ぶ
+    pub(crate) fn imp_done(&self, used: f64) {
+        let mut e = self.eff.lock().unwrap();
+        let k = self.imp_arm.load(Ordering::Acquire) as usize;
+        let up = self.ga_low_note(&mut e, k, used);
+        let w = e.prev.map_or(1.0, |p| p.1);
+        if let Some(ga) = e.ga.as_mut() {
+            ga.note(1, up, used);
+        }
+        if self.closed.load(Ordering::Relaxed) {
+            return;
+        }
+        let role = self.ga_choose(&mut e, w);
+        if role == ROLE_LCG {
+            e.flips[1] += 1;
+            self.lcg_from_round.store(self.stat(3), Ordering::Release);
+        } else if role == ROLE_TREE {
+            e.flips[0] += 1;
+            e.ga_ts = None;
+        }
+        self.role.store(role, Ordering::Release);
     }
 }
 
