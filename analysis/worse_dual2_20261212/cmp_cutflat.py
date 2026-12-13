@@ -4,11 +4,12 @@ import json, os, subprocess, sys, time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 D = Path(__file__).resolve().parent; WT = D.parents[1]
-TL = 60
+TL = int(os.environ.get("TL", "60"))
 P58 = json.loads((WT / "analysis/lcggain_20261208/p58.json").read_text())
 P19 = [p["problem"] for p in json.loads((WT / "analysis/lcggain_20261208/picked.json").read_text())["picked"]]
-PROBS = P58 + [p for p in P19 if p not in P58]
-CFG = {"def": {}, "a": {"ENOMOTO_MIP_CUTFLAT": "a"}, "ab": {"ENOMOTO_MIP_CUTFLAT": "ab"}, "abc": {"ENOMOTO_MIP_CUTFLAT": "abc"}}
+PROBS = os.environ["PROBS"].split(",") if os.environ.get("PROBS") else P58 + [p for p in P19 if p not in P58]  # PROBS で問題を差し替え (cutgap の 6 問など)
+CFG = {"def": {}, "a": {"ENOMOTO_MIP_CUTFLAT": "a"}, "ab": {"ENOMOTO_MIP_CUTFLAT": "ab"}, "abc": {"ENOMOTO_MIP_CUTFLAT": "abc"},
+       "d": {"ENOMOTO_MIP_CUTFLAT": "d"}, "ad": {"ENOMOTO_MIP_CUTFLAT": "ad"}, "abcd": {"ENOMOTO_MIP_CUTFLAT": "abcd"}}  # d は 21 節
 SEEDS = os.environ.get("SEEDS", "1").split()
 job, par = sys.argv[1], int(sys.argv[2]) if len(sys.argv) > 2 else 1
 if len(sys.argv) > 3:  # 回す腕を絞る (例: def,nolub)
