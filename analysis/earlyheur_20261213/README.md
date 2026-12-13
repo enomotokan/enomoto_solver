@@ -107,3 +107,12 @@ supportcase10・sorrell3。5 秒の中で EARLYHEUR の行が出たのは 33 問
   - lcgproof 4T の 0.893 は、mas76・noswot など揺れの大きい問題によるところが大きい。
 - shift-and-propagate は、試作の位置ではほぼ解を出さない (P58 4T の neos-911970 の 1 回だけ)。
   - 下調べで解なしのまま 2 秒を超える問題があった。
+
+## 7. 既定化 (2026-12-13、コミット db547a4fc、利用者の決定を HEAD5 経由で)
+
+- `ENOMOTO_MIP_EARLYHEUR` の未設定を `t` (trivial だけ) にした (`env_def!`)。`0`・`off` で前の形 (回さない)、`1` は `ts`
+  (計測した形)、`ts` などの文字の指定は今までどおり。
+- 根拠は 6 節: 根の LP の終わりに解を持つ問題が 1T 20→22・4T 18→22 (すべて trivial)、P58・lcgproof の秒の sgm 比 0.89〜1.01、
+  fuzz 誤答 0。shift-and-propagate は全計測で解を 1 回しか出さず、解なしで 2 秒を超える問題があったので既定に入れない
+  (木の SHIFT_HEURS で残すかどうかは 5 節の比べで別に決める)。
+- 確かめ: cargo test、check_default は 6 問とも基準と一致 (基準は書き直さない)、fuzz 1T・4T (既定のまま、`fuzz_def.out`) は 11 種類とも誤答 0、rc はすべて 0。

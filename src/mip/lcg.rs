@@ -1348,6 +1348,51 @@ impl Engine {
         ok.len()
     }
 
+    /// 試作 `ENOMOTO_MIP_PRBPAR` ([`super::prelcg::prbpar`]): 探りの写しを作る。`dom`・`phase` はこの探索役を作ったときのもの。
+    /// 写しは、今までの探り ([`Self::probe_sweep`]) が見つけた長さ 1 の衝突・連続列の共通の境界・組 (含意の表) を持って始まる
+    /// (学んだ節はプロービングでは足さないので、これで探りの始めの状態と同じ)
+    pub fn probe_fork(&self, p: &MipProblem, dom: &Domain, phase: Vec<f64>) -> Engine {
+        let mut e = Engine::new(p, dom, phase, true);
+        e.probe_full = self.probe_full;
+        if self.closed || self.d.is_none() {
+            e.closed = true;
+            return e;
+        }
+        e.add_conflict_pairs(p, &self.impl_edges);
+        for &u in &self.probe_units {
+            e.pool.add(&[u], false);
+        }
+        e.probe_units = self.probe_units.clone();
+        e.probe_cont = self.probe_cont.clone();
+        e
+    }
+
+    /// 試作 `ENOMOTO_MIP_PRBPAR`: 写しの探りの結果 (長さ 1 の衝突・連続列の共通の境界・組) を取り込む。次の探りの始めに当たる
+    pub fn probe_absorb(&mut self, p: &MipProblem, units: &[Lit], cont: &[(usize, f64, f64)], edges: &[(u32, u32)]) {
+        if self.closed || self.d.is_none() {
+            return;
+        }
+        let mut have: std::collections::HashSet<(usize, bool, u64)> = self.probe_units.iter().map(|&(j, up, v)| (j, up, v.to_bits())).collect();
+        for &u in units {
+            if have.insert((u.0, u.1, u.2.to_bits())) {
+                self.pool.add(&[u], false);
+                self.probe_units.push(u);
+            }
+        }
+        self.probe_cont.extend_from_slice(cont);
+        if self.probe_full && !edges.is_empty() {
+            self.add_conflict_pairs(p, edges);
+        }
+    }
+
+    /// 試作 `ENOMOTO_MIP_PRBPAR`: `probe_cap` の使った手間と、足した組の数 (どちらも上限の始めから)
+    pub fn probe_cap_used(&self) -> (f64, usize) {
+        match self.probe_cap.as_ref() {
+            Some(c) if c.start.0 != u64::MAX => (self.probe_pwork(), self.impl_edges.len().saturating_sub(c.start.3)),
+            _ => (0.0, 0),
+        }
+    }
+
     /// 試作の診断 `ENOMOTO_MIP_PRELCG_KNUTH` ([`knuth_dives`]): 今の探索役の定義域 (始めの段) と節の溜めの写しで潜る
     pub fn knuth_now(&self, p: &MipProblem, obj: &[(usize, f64)], u: f64) -> Option<(f64, f64, f64, f64)> {
         let d = self.d.as_ref()?;
@@ -2460,12 +2505,14 @@ impl Engine {
                 // 矛盾とも閉じたとも見ずに打ち切る (締めた境界は正しいまま)
                 // 期限を渡さない呼び出し (手間の予算だけ。試作 `PRELCG` の前処理の中) では、伝播の途中でも手間の予算を見る
                 // (連続列の境界の締めが収束しない問題で伝播が終わらなかった: fuzz_slack の種 555)
-                // 壁時計の安全網 (`wall_net`) は 256 回に 1 回だけ読む (行ごとに呼ばれる)
+                // 壁時計の安全網 (`wall_net`) は 256 回に 1 回だけ読む (行ごとに呼ばれる)。期限も 64 回に 1 回だけ時刻を読む (行ごとの
+                // `Instant::now` が伝播の手間の何割かになっていた。analysis/wasteaudit_20261213 の 3 節。止まるのが高々 63 行遅れるだけで、
+                // 期限で止まるのはもともと壁時計しだい。手間の予算・止めの合図は毎回見る)
                 let mut nh = 0u32;
                 let mut halt = || {
                     nh = nh.wrapping_add(1);
                     prm.stop.is_some_and(|f| f.load(std::sync::atomic::Ordering::Relaxed))
-                        || prm.deadline.is_some_and(|dl| std::time::Instant::now() >= dl)
+                        || (nh & 63 == 0 && prm.deadline.is_some_and(|dl| std::time::Instant::now() >= dl))
                         || (prm.deadline.is_none() && used() > prm.budget_ticks)
                         || (nh & 255 == 0 && wall_net.get().is_some_and(|w| std::time::Instant::now() >= w))
                 };
@@ -2529,8 +2576,10 @@ impl Engine {
                         let tl = &mut table;
                         // `ENOMOTO_MIP_LCGOBJSTEP` の `l`: 受け取った行も行の伝播と同じ締め幅の決まりで締める
                         let cf = if lcg_obj_step('l') { d.cont_step() } else { 0.0 };
+                        // 理由の表には、締め始める前に空の行で番号だけ取り、締めたときだけ行の中身を入れる (締めなければ捨てる。
+                        // 以前は調べる行ごとに行を複製して入れ、締めなければ捨てていた。analysis/copyaudit_20261213。表は解析でしか読まない)
                         match d.tighten_le_row(p, c.iter().copied(), rhs, cf, false, |dd| {
-                            tl.push((c.clone(), rhs));
+                            tl.push((Vec::new(), rhs));
                             dd.set_cut_tag(TAG_OFF + tl.len() - 1);
                         }) {
                             LeRowTighten::Infeasible => {
@@ -2541,6 +2590,7 @@ impl Engine {
                                 table.pop();
                             }
                             LeRowTighten::Done(nn) => {
+                                table.last_mut().unwrap().0.extend_from_slice(c);
                                 self.row_stats[1] += nn as u64;
                             }
                             LeRowTighten::Skip => {}
@@ -2574,11 +2624,15 @@ impl Engine {
                             let tl = &mut table;
                             // `ENOMOTO_MIP_LCGOBJSTEP` の `l`: 学んだ線形の行も行の伝播と同じ締め幅の決まりで締める
                             let cf = if lcg_obj_step('l') { d.cont_step() } else { 0.0 };
+                            // 理由の表の行の中身は、締めたときだけ下で入れる (受け取った行と同じ)
                             d.tighten_le_row(p, c.iter().copied(), rhs, cf, false, |dd| {
-                                tl.push((c.to_vec(), rhs));
+                                tl.push((Vec::new(), rhs));
                                 dd.set_cut_tag(TAG_OFF + tl.len() - 1);
                             })
                         };
+                        if matches!(res, LeRowTighten::Done(nn) if nn > 0) {
+                            table.last_mut().unwrap().0.extend_from_slice(lin.row(r).0);
+                        }
                         lin.st[10] += 1;
                         lin.note_check(r, !matches!(res, LeRowTighten::Done(0) | LeRowTighten::Skip));
                         if matches!(res, LeRowTighten::Done(0) | LeRowTighten::Skip) {
