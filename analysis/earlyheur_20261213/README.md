@@ -54,3 +54,56 @@ supportcase10・sorrell3。5 秒の中で EARLYHEUR の行が出たのは 33 問
   回し方: `python analysis/earlyheur_20261213/run.py K analysis/earlyheur_20261213/shards2.json analysis/earlyheur_20261213/res2_sK.jsonl`。
   集計: `summ.py --arms sh1,def res2_s*.jsonl` と `summ.py --arms noinc,def res2_s*.jsonl`。
 - EARLYHEUR と LOCKFILL (GtSC) はどちらも暫定解がないときだけ回る。noinc も木で同じ条件を使う。
+
+## 6. 結果: EARLYHEUR (版 ca9f7c79b)
+
+### 6.1 段ごとの数え直し (pre 0〜3、61 問 × {def, eh} × {1T, 4T}、120 秒、GcYE、Xeon 2.30GHz、`pre_summ.py`)
+
+| 段 | def 1T | eh 1T | def 4T | eh 4T |
+|---|---|---|---|---|
+| A 前処理の終わり | 19 | 21 | 12 | 19 |
+| B 根の LP の終わり | 20 (段に来ず 10) | 22 (段に来ず 10) | 18 (段に来ず 5) | 22 (段に来ず 4) |
+| C0 根の切除の終わり | 22 (段に来ず 14) | 24 (段に来ず 15) | 31 (段に来ず 9) | 33 (段に来ず 7) |
+| C 根の終わり | 32 (段に来ず 14) | 32 (段に来ず 15) | 37 (段に来ず 11) | 36 (段に来ず 10) |
+
+- 段 B で増えた分:
+  - 1T: +2 (eh だけ milo-v12-6-r2-40-1・momentum1)。
+  - 4T: +4。eh だけは enlight_hard・milo-v12-6-r2-40-1・momentum1・neos-3046615-murg・pk1。
+    def だけは neos-3216931-puriri。ただし def 4T は 120 秒のあいだ根の LP の段に来ず、最後に解を持っただけで、4T の揺れと見る。
+- 段 C (根の終わり) では差がない。
+  - 4T で def だけ解を持ったのが rd-rplusc-21。def は根の LP のあと chain で 12.5 秒に解を出した。eh は根の終わりまで解がなく、19.6 秒に解を出した。
+- EARLYHEUR が解を出したのは 14 回で、shift-and-propagate は 0 回、すべて trivial。
+  - 1T: milo-v12-6-r2-40-1、momentum1、satellites2-40、satellites2-60-fs。
+  - 4T: 上の 4 問のほか、b1c1s1、beasleyC3、enlight_hard、neos-3046615-murg、pk1、s100。
+- EARLYHEUR の秒 (回った 101 回):
+  - 中央は 0.11 秒、最大は 5.65 秒 (supportcase19 1T)、和は 41.8 秒。
+  - 2 秒を超えたのは ns1644855・supportcase19・neos-3402454-bohle の 3 問で、いずれも trivial と shift-and-propagate を両方回して解なし。
+  - supportcase19 は手間が同じ 4.4e8 で 1T 5.65 秒・4T 2.42 秒だった。
+
+### 6.2 P58 と lcgproof (`summ.py`、種 1)
+
+| 集合 | 解けた eh / def | 秒の sgm 比 eh/def | 最初の解の sgm 比 | 機械・担当 |
+|---|---|---|---|---|
+| P58 1T (60 秒) | 42 / 42 | 1.009 | 1.019 | Xeon 2.10GHz、GtTw |
+| P58 4T (60 秒) | 48 / 48 | 0.992 | 1.038 | 同上 |
+| lcgproof 1T (300 秒) | 14 / 14 | 1.009 | 0.851 | Xeon 2.30GHz、Jwvr |
+| lcgproof 4T (300 秒) | 15 / 15 | 0.893 | 0.913 | 同上 |
+
+- crash・killed は 0。
+- 1.3 倍を超えて違った組:
+  - P58 4T: drayage-25-23、mas76、pk1、roll3000 は eh が速く、mc11、noswot、rout は def が速い。
+  - lcgproof 1T: bnatt500 (両方 infeasible) は eh 69.7 秒 / def 34.5 秒。
+  - lcgproof 4T: mas76、mik-250-20-75-4、noswot は eh が速い。
+  - 最初の解の秒がほぼ同じ組が多く、4T の揺れが大きいと見る。
+- P58 で EARLYHEUR が解を出したのは 4T だけで、9 問。shift-and-propagate は neos-911970 の 1 回だけで、ほかは trivial。
+  - 1T では mas76・pk1 なども呼び出しの場所で既に暫定解があり、回らない (mas76 1T の最初の解は 0.023 秒)。
+- fuzz (`ENOMOTO_MIP_EARLYHEUR=1`、1T・4T、GtTw): 誤答は全種類 0、rc もすべて 0。
+  - tiny 0/400、highs 0/300、objint 0/1000、slack 0/1000、domcol 0/2000、eqlit 0/300、fc 0/300、bigbound 0/600、bigm 0/300、sym2 0/300、symrestart 0/200。
+
+### 6.3 読み
+
+- 根の LP の終わり (段 B) に解を持つ問題は 1T で +2、4T で +4 増える。どれも trivial によるもので、秒はほとんど 0.5 秒未満。
+- 根の終わり (段 C) と、P58・lcgproof の解く秒には、はっきりした差がない (1T は ±1%)。
+  - lcgproof 4T の 0.893 は、mas76・noswot など揺れの大きい問題によるところが大きい。
+- shift-and-propagate は、試作の位置ではほぼ解を出さない (P58 4T の neos-911970 の 1 回だけ)。
+  - 下調べで解なしのまま 2 秒を超える問題があった。
