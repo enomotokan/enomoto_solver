@@ -156,6 +156,8 @@ pub(crate) struct Eff {
     pub ga_z0: f64,
     /// 試作 `GAPALLOC` の `s` (1T の木の切れの直しと同じ形): 今の木の切れの長さ (0 番のスレッドの手間、0 なら LCG の区切りの平均)
     pub ga_tslice: f64,
+    /// 試作 `GAPALLOC` の `d`: 前に選んだ時の打ち切り値 (良くなったら成果 0 の腕を試し直す)
+    pub ga_zlast: Option<f64>,
 }
 
 impl Eff {
@@ -1817,6 +1819,18 @@ impl Shared {
     /// (`e.ga`、引数 `w` は開いたノードの重みで割り引き)、改善の集まりなら下の段 (`e.ga_low`) で LCG (0)・Local-MIP (1)・FJLCG の磨き (2) を
     /// 相対改善 ÷ 手間で選ぶ (事前は全部の腕で同じ。暫定解がない間は LCG だけ)。返り値は次の役。腕を選んだ時の打ち切り値を控える
     fn ga_choose(&self, e: &mut Eff, w: f64) -> u8 {
+        // `d`: 打ち切り値が良くなっていれば、成果 0 の腕を試し直す
+        let z = self.limit();
+        let better = e.ga_zlast.is_some_and(|z0| z < z0);
+        e.ga_zlast = Some(z);
+        if better {
+            if let Some(g) = e.ga.as_mut() {
+                g.reset_zero();
+            }
+            if let Some(g) = e.ga_low.as_mut() {
+                g.reset_zero();
+            }
+        }
         let ga = e.ga.get_or_insert_with(|| super::gapalloc::ShareAlloc::new(2, 0x6A9C_110C_5EED_0002));
         if ga.pick(&[true, true], w) == 0 {
             return ROLE_TREE;
