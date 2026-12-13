@@ -4648,7 +4648,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             return;
         }
         // 試作 `t` ([`super::fjlcg::PolishSel`]): 磨くか、磨かずに続けるかを成果 ÷ 手間の Thompson 抽出で選ぶ
-        let sel = super::fjlcg::has('t');
+        let sel = super::fjlcg::polish_select();
         if sel && !self.polish_sel.pick(z_start, crate::ticks::total()) {
             self.polish_sel.start(z_start, crate::ticks::total());
             if self.params.verbose {
