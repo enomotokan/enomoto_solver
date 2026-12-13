@@ -8586,7 +8586,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         }
                     }
                 }
-                if let Some(c) = fin {
+                if let Some(mut c) = fin {
+                    // 診断 `ENOMOTO_MIP_ZH_FORCEMAX` ([`super::zerohalf::zerohalf_cuts`]): 違反量が最大の zero-half のカットは選びを通さない
+                    if c.kind == 250 {
+                        c.forced = true;
+                    }
                     if let Some(xd) = dbg_x.as_ref() {
                         let act: f64 = c.coefs.iter().map(|&(j, a)| a * xd[j]).sum();
                         let viol = act - c.rhs > 1e-6 * (1.0 + c.rhs.abs());

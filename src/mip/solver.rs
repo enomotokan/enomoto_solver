@@ -28101,8 +28101,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
     }
 
     /// `GAPALLOC` の `2`: 下の段の腕 `k` に、その回の相対改善 (腕を選んだ時の暫定解からの [`super::lcgprimal::rel_imp`]。最初の解・閉じたは 1) と
-    /// 手間を記す
-    fn gab_low_note(&mut self, k: usize, had: bool, closed: bool, used: f64) {
+    /// 手間を記す。印 `r` (HEAD5 経由の利用者の案) なら、上の段の改善の集まりの成果に足す分として同じ相対改善を返す (最初の解は 1 と同じ尺度。
+    /// 下界が遠い問題で、改善が刈りに効かず上の段の成果が 0 のままになるのを、改善の集まりの中だけで直す)。`r` がなければ 0
+    fn gab_low_note(&mut self, k: usize, had: bool, closed: bool, used: f64) -> f64 {
         let z1 = self.incumbent.as_ref().map_or(f64::INFINITY, |(z, _)| *z);
         let r = if closed || (!had && z1.is_finite()) {
             1.0
@@ -28113,6 +28114,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
         };
         if let Some(l) = self.gab_low.as_mut() {
             l.note(k, r, used);
+        }
+        if super::gapalloc::has('r') {
+            r
+        } else {
+            0.0
         }
     }
 
@@ -28188,10 +28194,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let r = if k == 0 { (w0 - w_now).max(0.0) + self.share_reward(lim0, had, closed) } else { self.share_reward(lim0, had, closed) };
             let r = self.gab_mix(r, closed);
             let two = super::gapalloc::has('2');
-            g.0.note(if two { k.min(1) } else { k }, r, tk - t0);
-            if two && k != 0 {
-                self.gab_low_note(k, had, closed, tk - t0);
-            }
+            let rl = if two && k != 0 { self.gab_low_note(k, had, closed, tk - t0) } else { 0.0 };
+            g.0.note(if two { k.min(1) } else { k }, r + rl, tk - t0);
             if k == 3 {
                 self.gab_last[3] = (tk - t0).max(1.0);
             }
@@ -28259,12 +28263,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 let r = self.gab_mix(r, closed);
                 let mut g = self.gab.take().unwrap();
                 let used = crate::ticks::total() - tk;
-                g.0.note(if two { 1 } else { k }, r, used);
+                let rl = if two { self.gab_low_note(k, has_inc, closed, used) } else { 0.0 };
+                g.0.note(if two { 1 } else { k }, r + rl, used);
                 g.1 = None;
                 self.gab = Some(g);
-                if two {
-                    self.gab_low_note(k, has_inc, closed, used);
-                }
                 self.gab_last[k] = used.max(1.0);
                 closed
             }
@@ -28304,12 +28306,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 let r = self.gab_mix(r, closed);
                 let mut g = self.gab.take().unwrap();
                 let used = crate::ticks::total() - tk;
-                g.0.note(if two { 1 } else { 5 }, r, used);
+                let rl = if two { self.gab_low_note(5, has_inc, closed, used) } else { 0.0 };
+                g.0.note(if two { 1 } else { 5 }, r + rl, used);
                 g.1 = None;
                 self.gab = Some(g);
-                if two {
-                    self.gab_low_note(5, has_inc, closed, used);
-                }
                 self.gab_last[5] = used.max(1.0);
                 closed
             }
@@ -28328,10 +28328,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 let r = self.gab_mix(r, closed);
                 let mut g = self.gab.take().unwrap();
                 let used = crate::ticks::total() - tk;
-                g.0.note(1, r, used);
+                let rl = self.gab_low_note(6, has_inc, closed, used);
+                g.0.note(1, r + rl, used);
                 g.1 = None;
                 self.gab = Some(g);
-                self.gab_low_note(6, has_inc, closed, used);
                 self.gab_last[6] = used.max(1.0);
                 closed
             }

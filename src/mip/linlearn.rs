@@ -170,20 +170,32 @@ impl Drop for DeadlineScope {
 /// 期限を手間で間引いて見る: 足した手間が `DL_CHUNK` を越えるたびに時刻を 1 回読む (時刻の読みは手間 400 万に 1 回まで)
 const DL_CHUNK: u64 = 1 << 22;
 
-/// 期限を見る数え ([`LIN_DL`] がなければ何もしない)
+/// `ENOMOTO_MIP_LINMIR_TICK` (既定は入、`0`・`off` で前の形。analysis/deadline_20261213 の 5 節、HEAD5 の依頼): c-MIR ([`mir`]) の δ のループと
+/// 線形の解析 ([`LinPool::analyze`] の `run2`) の遡りの手間 ([`DlCheck::past`] に渡す数: δ 1 つにつき整数の列の数、1 歩につき今の行の非零の数) を、
+/// LCG の数の `lin` ([`crate::ticks::lcg_count`] の 12、索引と理由の行の長さと同じ種類・同じ重み) に足す。LCG の間 ([`crate::ticks::lcg_extra`]) は
+/// 手間の時計 ([`crate::ticks::total`]) に入り、LCG の腕の切れ (手間の予算) がこの仕事でも減る (数えないと roi5alpha10n8 で切れ 4.58e9 が 126 秒回った)
+pub(crate) fn linmir_tick() -> bool {
+    env_def!("ENOMOTO_MIP_LINMIR_TICK", "1").is_some()
+}
+
+/// 期限を見る数え ([`LIN_DL`] がなければ期限は見ない)。[`linmir_tick`] なら手間も数える
 struct DlCheck {
     dl: Option<std::time::Instant>,
+    tick: bool,
     work: u64,
     next: u64,
 }
 
 impl DlCheck {
     fn new() -> Self {
-        DlCheck { dl: LIN_DL.with(|c| c.get()), work: 0, next: DL_CHUNK }
+        DlCheck { dl: LIN_DL.with(|c| c.get()), tick: linmir_tick(), work: 0, next: DL_CHUNK }
     }
 
     /// 手間 `w` を足し、期限を過ぎていれば true
     fn past(&mut self, w: u64) -> bool {
+        if self.tick {
+            crate::ticks::lcg_count(12, w);
+        }
         let Some(dl) = self.dl else { return false };
         self.work = self.work.saturating_add(w.max(1));
         if self.work < self.next {
