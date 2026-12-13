@@ -423,68 +423,35 @@ pub(crate) trait Neigh {
     fn pick(&mut self, ctx: &Ctx, lp: Option<&[f64]>) -> Vec<(usize, f64, f64)>;
 }
 
-// ---- 試作 `ENOMOTO_MIP_ROOTHEUR_ALLOC` (既定は切、analysis/rootheur_20261213): 根のヒューリスティクスの段を成果 ÷ 手間で回す ----
+// ---- 試作 `ENOMOTO_MIP_ROOTHEUR_ALLOC` (既定は切、analysis/rootheur_20261213): 根のヒューリスティクスの重い腕を空いたコアに配る ----
 
 /// `ENOMOTO_MIP_ROOTHEUR_ALLOC` (既定は切)
 pub(crate) fn rootheur_alloc_on() -> bool {
     env_str!("ENOMOTO_MIP_ROOTHEUR_ALLOC").is_some()
 }
 
-/// 根のヒューリスティクスの配分 (HEAD5 経由の利用者の承認、案 (1)〜(4))。
-/// - 腕: 根のヒューリスティクスの 1 本 1 本と、木 (根の段を終えて木に進む)。決定的なヒューリスティクスは同じ状態で回し直しても同じ結果なので
-///   1 回で外す。まだ回していない腕どうしは事後も手間の見込みも同じなので、同点は今の既定の並び (軽い順) で破る (= 並びの順に見る)。
-/// - 事前: 全部の腕で同じ Beta(1, 1)。ヒューリスティクスの腕は 1 回きりで自分の事後が育たないので、回した腕の成果をまとめた
-///   Beta(1 + 成果の和, 1 + 回数 − 成果の和) を、次に回す腕の事後とする (「根のヒューリスティクス全体の見込み」)。木は根の段では
-///   まだ回していないので事前のまま。
-/// - 成果: 相対改善 (改善前の暫定解と根の下界の差のうち縮めた割合、0〜1)。最初の解は 1。
-/// - 手間: 次の腕の手間の見込みは、回した腕の手間の平均 (まだなければ木と同じ)。木の 1 切れの手間は根の LP の手間 (ノード 1 つ分の目安)。
-/// - 打ち切り: 次の腕の前に、ヒューリスティクスの θ ÷ 手間の見込み と 木の θ ÷ 根の LP の手間 を抽出で比べ、木が勝てば根の段を終える。
-///   新しい決め打ちの閾値は置かない。
-#[derive(Clone, Debug)]
+/// 根のヒューリスティクスの配分 (HEAD5 経由の利用者の承認、2026-12-13 の (B) の形)。
+/// - 腕は根のヒューリスティクスの 1 本 1 本。並びは腕ごとの Beta(1 + 成果, 1 + 回数 − 成果) の Thompson で決めるが、根の段ではどの腕も
+///   1 回しか引かれず事前も同じなので、同点を既定の並びで破る形がそのまま既定の並びになる (1T の道筋は既定と同じ)。
+/// - 4T 以上では、主が順に回していた重い腕 (interior rounding・Feasibility Pump の間のダイビング 3 種) を、空いたコア
+///   (min(`free_cores()`, スレッド数 − 1)、`ENOMOTO_MIP_PARHOLD` の `c` の口では区間 `rheur` で数える) に配る。
+///   腕を出す所と結果を受け取る所は主の流れの決まった位置 (決定的)。
+/// - 「成果に応じて根の段を打ち切る」部分は、木の手間の目盛が決まらないので入れない (机上の試し、analysis/rootheur_20261213 の sim*.py)。
+/// この構造体は数えだけを持つ (まとめの行)。
+#[derive(Clone, Debug, Default)]
 pub(crate) struct RootHeurAlloc {
-    rng: u64,
-    /// 回した腕の数・成果の和・手間の和
+    /// 主で回した腕の数・成果の和・手間の和 (`crate::ticks::total` の単位)
     pub n: f64,
     pub gain: f64,
     pub ticks: f64,
-    /// 木の 1 切れの手間 (根の LP の手間、`crate::ticks::total` の単位)
-    tree_ticks: f64,
-    /// 打ち切った (以後の腕は回さない)
-    pub stopped: Option<&'static str>,
+    /// 手伝いに出した腕の数・そのうち解を受け取って暫定解が良くなった数
+    pub sent: usize,
+    pub sent_found: usize,
+    /// 出していて、まだ受け取っていない手伝いの数 (空きの数え。口を使わないとき)
+    pub live: usize,
 }
 
 impl RootHeurAlloc {
-    pub(crate) fn new(seed: u64, tree_ticks: f64) -> Self {
-        RootHeurAlloc { rng: seed | 1, n: 0.0, gain: 0.0, ticks: 0.0, tree_ticks: tree_ticks.max(1.0), stopped: None }
-    }
-
-    /// Beta(a, b) の標本の対数 (小さい形の Gamma が 0 に潰れないよう対数で)
-    fn ln_beta_s(&mut self, a: f64, b: f64) -> f64 {
-        let lx = ln_gamma_s(a, &mut self.rng);
-        let ly = ln_gamma_s(b, &mut self.rng);
-        let hi = lx.max(ly);
-        if hi.is_finite() { lx - (hi + ((lx - hi).exp() + (ly - hi).exp()).ln()) } else { f64::NEG_INFINITY }
-    }
-
-    /// 腕 `name` を回す前に呼ぶ。木が勝てば打ち切って true (以後も true)
-    pub(crate) fn stop_before(&mut self, name: &'static str) -> bool {
-        if self.stopped.is_some() {
-            return true;
-        }
-        // まだ 1 本も回していなければ、ヒューリスティクスと木は事後も手間の見込みも同じ (同点)。同点は既定の並び (木は最後) で破る
-        if self.n == 0.0 {
-            return false;
-        }
-        let per_h = (self.ticks / self.n).max(1.0);
-        let lh = self.ln_beta_s(1.0 + self.gain, 1.0 + (self.n - self.gain).max(0.0)) - per_h.ln();
-        let lt = self.ln_beta_s(1.0, 1.0) - self.tree_ticks.ln();
-        if lt > lh {
-            self.stopped = Some(name);
-            return true;
-        }
-        false
-    }
-
     /// 回した腕の成果 (0〜1) と手間
     pub(crate) fn note(&mut self, gain: f64, ticks: f64) {
         self.n += 1.0;
@@ -492,15 +459,21 @@ impl RootHeurAlloc {
         self.ticks += ticks.max(0.0);
     }
 
+    /// 今、腕を出せる空きの数: 口 (`PARHOLD` の `c`) を使うなら `free_cores()` (自分の区間はそこで引かれている)、
+    /// 使わないならスレッド数 − 1 から出していて受け取っていない数を引く
+    pub(crate) fn room(&self, threads: usize) -> usize {
+        let t1 = threads.saturating_sub(1);
+        if super::fj::root_on() {
+            super::fj::free_cores().min(t1)
+        } else {
+            t1.saturating_sub(self.live)
+        }
+    }
+
     pub(crate) fn line(&self) -> String {
         format!(
-            "pulls {} gain {:.4} ticks {:.3e} (mean {:.3e}), tree slice {:.3e}, stopped {}",
-            self.n,
-            self.gain,
-            self.ticks,
-            if self.n > 0.0 { self.ticks / self.n } else { 0.0 },
-            self.tree_ticks,
-            self.stopped.map_or("no".to_string(), |s| format!("before {s}"))
+            "main pulls {} gain {:.4} ticks {:.3e}, sent to helpers {} (improved {})",
+            self.n, self.gain, self.ticks, self.sent, self.sent_found
         )
     }
 }
