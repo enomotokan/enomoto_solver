@@ -284,6 +284,8 @@ fn worker(sh: Arc<Shared>, id: usize, seed: u64) {
     super::fj::SKIP_REPAIR_ON_STOP.with(|c| c.set(true));
     // 試作 `ENOMOTO_MIP_PARHOLD` ([`super::fj::free_cores`]): 解探しのスレッドの番号 (番号が空きの数以上の間は休む)
     super::fj::SEARCH_ID.with(|f| f.set(Some(id)));
+    let sh2 = sh.clone();
+    super::fj::HOLD_STOP.with(|h| *h.borrow_mut() = Some(Box::new(move || sh2.stop.load(Ordering::Relaxed) || sh2.wstop.get(id).is_some_and(|w| w.load(Ordering::Relaxed)))));
     let slice = tunable!("ENOMOTO_T_MIP_FJ_MIX_SLICE", 0.2, f64).max(0.01);
     // `MIXSLICE` ([`super::heuristics::mixslice_on`]): Local-MIP の 1 切れを直前の FJ の 1 回が使った秒にする
     let (mixs, mut last_fj) = (super::heuristics::mixslice_on(), None::<f64>);
@@ -1430,7 +1432,7 @@ pub(crate) fn attach(q: Arc<MipProblem>, t_end: Instant, t_ext: Instant, restart
         if !(has('R') && restarts > 0 && q.n > 0) {
             return None;
         }
-        let k = tunable!("ENOMOTO_T_MIP_PRECHAIN_ROOT_KEEP", 1usize, usize).max(1);
+        let k = root_keep();
         let (sh, handles) = spawn(q.clone(), k, (t_end, t_ext.max(t_end)), Instant::now(), verbose, restarts as u64, true, seed);
         if verbose {
             eprintln!("MIP: PRECHAIN R: restarted {k} FJ/Local-MIP threads on the problem after restart {restarts} ({} rows, {} free columns)", q.m, (0..q.n).filter(|&j| q.col_lo[j] < q.col_up[j]).count());
@@ -1440,13 +1442,25 @@ pub(crate) fn attach(q: Arc<MipProblem>, t_end: Instant, t_ext: Instant, restart
     }
     let sh = cur.unwrap();
     *sh.deadline.lock().unwrap() = (t_end, t_ext.max(t_end));
-    let keep = tunable!("ENOMOTO_T_MIP_PRECHAIN_ROOT_KEEP", 1usize, usize).max(1);
+    let keep = root_keep();
     sh.active.fetch_min(keep, Ordering::Relaxed);
     for w in sh.wstop.iter().skip(keep) {
         w.store(true, Ordering::Relaxed);
     }
     sh.publish(q, true);
     Some(sh)
+}
+
+/// 根に残す FJ/Local-MIP の本数 (`ENOMOTO_T_MIP_PRECHAIN_ROOT_KEEP`、既定 1)。試作 `ENOMOTO_MIP_PARHOLD` の `c` では、空きの数
+/// (スレッドの数 − 主 − LCG のスレッド) まで増やす。並列の区間の間は、番号が空きの数以上の worker が休む ([`super::fj::hold_point`])
+fn root_keep() -> usize {
+    let keep = tunable!("ENOMOTO_T_MIP_PRECHAIN_ROOT_KEEP", 1usize, usize).max(1);
+    let t = super::fj::par_threads();
+    if super::fj::parhold('c') && t > 1 {
+        keep.max(t.saturating_sub(1 + (super::lcgthread::on() as usize)))
+    } else {
+        keep
+    }
 }
 
 /// `R`: 根のカットのループの終わりに呼ぶ。打ち切りを `t` (求解の期限) まで延ばし、再スタートの判定 (木に入る直前) まで回す
