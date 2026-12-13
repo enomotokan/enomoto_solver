@@ -1989,6 +1989,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     /// `GAPALLOC` の `2` (2 段の選び): 下の段 (改善の集まりの中の腕) の Thompson 抽出と、腕を選んだ時の暫定解の目的値
     gab_low: Option<super::gapalloc::ShareAlloc>,
     gab_z0: f64,
+    /// 試作 `GAPALLOC` の `i`: ノードを取れない間に改善の腕を回した回数 (診断)
+    gab_idle_n: u64,
     gab_prev_tk: Option<f64>,
     /// `GAPALLOC` の `h`: 今の切れを始めた時のギャップ g ([`super::gapalloc::gap`]、暫定解がなければ ∞)
     gab_g0: f64,
@@ -9201,6 +9203,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         gab_last: [0.0; 7],
         gab_low: None,
         gab_z0: f64::INFINITY,
+        gab_idle_n: 0,
         gab_prev_tk: None,
         gab_g0: f64::INFINITY,
         gab_lns_budget: 0.0,
@@ -28167,6 +28170,15 @@ impl<'a, L: MipLp> Solver<'a, L> {
     fn gab_swing_imp(&mut self, sh: &std::sync::Arc<super::lcgthread::Shared>) {
         let tk = crate::ticks::total();
         let slice = sh.ga_slice_ticks().max(1.0);
+        let k = sh.imp_arm.load(std::sync::atomic::Ordering::Acquire);
+        let _ = self.gab_run_imp(k, slice);
+        // 手間は渡した 1 切れ以上で記す (始点がなく何もしなかった回を、手間のかからない腕に見せない。timtab1 の 4T で 9 千万回選ばれた)
+        sh.imp_done((crate::ticks::total() - tk).max(slice));
+    }
+
+    /// 試作 `GAPALLOC` の `n`・`i`: 改善の腕 `k` (1 = Local-MIP・2 = FJLCG の磨き) を、共有の最良の解を始点に手間 `slice` だけ回す。
+    /// 良い解は暫定解に入れる (共有へも出る)。返り値は (始めの目的値, 終わりの目的値)、どちらも定数項を除く (暫定解がなければ ∞)
+    fn gab_run_imp(&mut self, k: u8, slice: f64) -> (f64, f64) {
         let p = self.p;
         // 共有の最良の解を始点にする (木の従のスレッドは `params.threads` が 1 なので [`Self::polish_take_outside`] は使えない)
         if let Some((z, x)) = self.pool.as_ref().and_then(|pool| pool.best_x.lock().unwrap().clone()) {
@@ -28177,7 +28189,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 self.heur_label = label;
             }
         }
-        match sh.imp_arm.load(std::sync::atomic::Ordering::Acquire) {
+        let zc = |s: &Self| s.incumbent.as_ref().map_or(f64::INFINITY, |(z, _)| *z - s.p.offset);
+        let z_start = zc(self);
+        match k {
             2 if self.polish_needed() => {
                 let label = self.heur_label;
                 self.heur_label = "GAPALLOC FJLCG polish";
@@ -28192,7 +28206,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             _ => {
                 if let Some(x0) = self.incumbent.as_ref().map(|(_, x)| x.clone()) {
                     let z0 = p.objective(&x0);
-                    let seed = self.params.seed ^ 0x4741_4C4D_4E00 ^ tk.to_bits();
+                    let seed = self.params.seed ^ 0x4741_4C4D_4E00 ^ crate::ticks::total().to_bits() ^ u64::from(self.pool_tid);
                     if let Some(mut lm) = super::localmip::LocalMip::new(p, &self.dom.global_lo, &self.dom.global_up, seed, true) {
                         lm.set_start(&x0);
                         let best: std::cell::RefCell<Option<(f64, Vec<f64>)>> = std::cell::RefCell::new(None);
@@ -28213,8 +28227,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 }
             }
         }
-        // 手間は渡した 1 切れ以上で記す (始点がなく何もしなかった回を、手間のかからない腕に見せない。timtab1 の 4T で 9 千万回選ばれた)
-        sh.imp_done((crate::ticks::total() - tk).max(slice));
+        (z_start, zc(self))
     }
 
     /// `GAPALLOC` の `2`: 下の段の腕 `k` に、その回の相対改善 (腕を選んだ時の暫定解からの [`super::lcgprimal::rel_imp`]。最初の解・閉じたは 1) と
@@ -43895,6 +43908,24 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     pool.idle.fetch_add(1, Ordering::Relaxed);
                     if ran {
                         continue;
+                    }
+                }
+            }
+            // 試作 `GAPALLOC` の `i` (`mn` と、HEAD5 経由の利用者の方針): ノードを取れない間 (木の始めの根の強分枝の待ち・終わりのノード不足)、
+            // 待たずに下の段の改善の腕 (Local-MIP・FJLCG の磨き) を 1 切れ回し、終えたらノードを見直す。決め打ちの待ち時間は置かない。
+            // 回す間も待っている数 (`idle`) には入れたままにする (外すと、ほかのスレッドがノードを渡さなくなり、ノードを取れないまま腕を回し続けた:
+            // neos-911970 の 4T で 17 → 60 秒)。腕が何もしなかった (手間 0、始点がない・磨き終えた) 回は、今までどおり待つ
+            if super::gapalloc::has('i') && !self.pool_busy && !pool.stop.load(Ordering::Relaxed) {
+                if let Some(sh) = pool.lcgt_swing.get().map(|(sh, _)| sh.clone()) {
+                    if let Some((k, slice)) = sh.idle_pick() {
+                        let tk = crate::ticks::total();
+                        let (z0, z1) = self.gab_run_imp(k, slice.max(1.0));
+                        let used = crate::ticks::total() - tk;
+                        sh.idle_note(k, z0, z1, used.max(slice));
+                        self.gab_idle_n += 1;
+                        if used > 0.0 {
+                            continue;
+                        }
                     }
                 }
             }

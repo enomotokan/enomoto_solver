@@ -29,7 +29,8 @@ use super::hybrid::ArmStats;
 /// Local-MIP・FJLCG の磨き) を相対改善 ÷ 手間で選ぶ (17 節)、
 /// `r` = (`2` の) 上の段の改善の集まりの成果に、下の段の相対改善を足す (最初の解は 1 と同じ尺度)、
 /// `n` = (`m` と) 段 2 の 2 段の選び: 入れ替わりのスレッドの使い道を、上の段 木 / 改善の集まり、下の段 LCG・Local-MIP・FJLCG の磨きで選ぶ
-/// (Local-MIP・磨きは入れ替わりのスレッドが自分で回す、17 節)
+/// (Local-MIP・磨きは入れ替わりのスレッドが自分で回す、17 節)、
+/// `i` = (`mn` と) ノードを取れない木のスレッドが、待たずに下の段の改善の腕 (Local-MIP・磨き) を 1 切れ回す (17 節)
 fn val() -> &'static str {
     static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     V.get_or_init(|| env_str!("ENOMOTO_MIP_GAPALLOC").filter(|v| *v != "0" && *v != "off").unwrap_or("").to_string())
