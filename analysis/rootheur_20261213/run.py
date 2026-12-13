@@ -74,12 +74,9 @@ def run(cfg, seed, mps, tl):
     if str(res.get("status")) == "not_solved" or str(res.get("status")).startswith("crash"):
         res["stderr_tail"] = lines[-STDERR_TAIL:]
     blk = [l[:600] for l in lines if "ROOTHEUR_ALLOC" in l][-12:]
-    # 根の終わり (最初の求解の根のヒューリスティクスの後) の暫定解と時刻
-    ri = next((l for l in lines if l.startswith("MIP: after root heuristics: incumbent")), None)
-    if ri is not None:
-        import re as _re
-        m = _re.match(r"MIP: after root heuristics: incumbent (.*) \(([\d.]+)s\)", ri)
-        res["root_inc"] = [m.group(1), float(m.group(2))] if m else ri[:200]
+    # 根の終わり (根のヒューリスティクスの後) の暫定解と時刻を、出た順に全部 (成分・再スタートの求解の行も混じる。外側の根は解析で選ぶ)
+    import re as _re
+    res["root_inc"] = [[m.group(1), float(m.group(2))] for m in (_re.match(r"MIP: after root heuristics: incumbent (.*) \(([\d.]+)s\)", l) for l in lines) if m]
     # 暫定解の出どころ (ログの "new incumbent ... [札]" の札ごとの数。腕 4 は札に RUINLM)
     src = {}
     for l in lines:
