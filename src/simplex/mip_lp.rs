@@ -5006,6 +5006,8 @@ impl TwoStageLp {
             }
             let (_, work, out, et) = c.as_mut().unwrap();
             work.set_density(0.0);
+            // 非零だけを返すので、決定的な手間の時計にも超疎の経路の長さ m の固定の分を数えない (`ENOMOTO_DSE_UNIT_TICK` の `b`)
+            let _ut = super::lu::UnitTickGuard::new('b');
             lu.solve_transpose_unit_work_sparse(s, out, et, work, None);
             let mut r: Vec<(usize, f64)> = Vec::new();
             match work.nonzero_rows() {
