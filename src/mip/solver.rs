@@ -2448,6 +2448,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     /// HiGHS 式のカット選択の状態 (これまでの最良のスコア、残す下限の係数)
     pub(super) cutsel_best: f64,
     pub(super) cutsel_factor: f64,
+    /// 試作 `ENOMOTO_MIP_CUTPAR_ADAPT` ([`super::separation`] の根のカットのループ): (前の選びの時の LP の値、今の平行度の上限)
+    pub(super) cutpar_ad: (f64, f64),
     /// 経路集約の始点の行の開始位置 (ラウンドごとにずらす)
     pub(super) path_offset: usize,
     /// 試作 `ENOMOTO_MIP_LASSOAGG=s` ([`super::lassoagg`]): 次の分離のラウンドで lasso の集約を足す (伸びが鈍って止める判定が出たときだけ立てる)
@@ -9448,6 +9450,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         wclock0: crate::ticks::work_clock(),
         cutsel_best: 0.0,
         cutsel_factor: 0.9,
+        cutpar_ad: (f64::NAN, f64::NAN),
         path_offset: 0,
         lasso_round: false,
         mcf_nets: None,
