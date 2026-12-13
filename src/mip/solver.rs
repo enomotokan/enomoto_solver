@@ -2448,6 +2448,9 @@ pub(super) struct Solver<'a, L: MipLp> {
     /// 同じ試作: 磨き終えた最良の解の印 ([`super::fjlcg::sol_hash`])
     pub(super) polish_done: Option<u64>,
     pub(super) polish_st: [f64; 5],
+    /// 試作 `ENOMOTO_MIP_FJLCG` の `t` ([`super::fjlcg::PolishSel`]): 磨く・磨かずに続けるの選び、磨きの巡で自分が見つけた改善の相対の量の和
+    pub(super) polish_sel: super::fjlcg::PolishSel,
+    pub(super) polish_own: f64,
     /// 同じ試作の数え: [呼んだ回数, 見たプールのカット, 締めたプールのカット, 締めた係数 (プール), 差し替えた LP の行, 締めた係数 (LP), 効いていて飛ばした LP の行, 重複になったプールのカット]
     pub(super) gct_st: [u64; 8],
     /// 試作 [`orbitope_reason`]: 写しの表に入れた理由の行の数と非零の数。
@@ -9533,6 +9536,8 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         polish_dead: false,
         polish_done: None,
         polish_st: [0.0; 5],
+        polish_sel: super::fjlcg::PolishSel::new(params.seed ^ 0x504F_4C53_454C),
+        polish_own: 0.0,
         gct_st: [0; 8],
         orbitope_reason_rows: 0,
         orbitope_reason_nnz: 0,
@@ -12342,7 +12347,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             self.incumbent = Some((z, x));
             // 試作 `ENOMOTO_MIP_FJLCG` の `p` ([`Solver::fjlcg_polish_due`]): 出どころを問わず、次の受け取る点で磨く
-            if super::fjlcg::has('p') && !self.params.submip && self.snap.is_none() {
+            if (super::fjlcg::has('p') || super::fjlcg::has('t')) && !self.params.submip && self.snap.is_none() {
                 self.polish_due = true;
             }
             if good {
