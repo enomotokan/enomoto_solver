@@ -46596,6 +46596,8 @@ pub(super) fn node_lcg_mode() -> Option<char> {
 /// 手間の時計にする。前処理は 4 スレッドでも決定的に回る所で、壁時計の門のせいだけで 4T の前処理が実行ごとに分かれていた
 /// (bnatt400 2T: 回 2 の衝突 252 と 251、LCG の 125 個目の衝突の後の線形の解析の数から分かれる)
 /// `P` は前処理の LCG の葉・途中の段の LP の同時実行も止める ([`super::prelcg`] の `no_race`、9 節の残りの非決定性の源)
+/// `C` (試作、既定では使わない、10 節): 前処理の連鎖 (PRECHAIN の FJ・Local-MIP のスレッド) と主が手間の時計で歩調を合わせ、受け渡しを
+/// 実行ごとに同じにする ([`super::prechain`] の `Lock`)
 pub(crate) fn det1t_lin_work() -> bool {
     det1t('w') || (det1t('W') && (mip_threads() == 1 || (det1t('P') && super::prelcg::in_main())))
 }
