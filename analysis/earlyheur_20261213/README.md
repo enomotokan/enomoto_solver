@@ -44,7 +44,7 @@ supportcase10・sorrell3。5 秒の中で EARLYHEUR の行が出たのは 33 問
   - `run.py K` (分担表 `shards.json`、`plan.py` が作る): 分担 0 = P58 1T、1 = P58 4T (60 秒、種 1)、2〜8 = lcgproof 19 問 × {1T, 4T} (300 秒、種 1)。集計は `summ.py`。
   - `fuzz.sh`: `T="1 4" EXTRA="ENOMOTO_MIP_EARLYHEUR=1" L=analysis/earlyheur_20261213/fuzz_logs bash analysis/earlyheur_20261213/fuzz.sh`。
 
-## 5. 木で LP 解からの軽い発見法 (SHIFT_HEURS) を回す比べ (予定)
+## 5. 木で LP 解からの軽い発見法 (SHIFT_HEURS) を回す比べ (結果は 8 節)
 
 - 作り (コミット 71fb96fbe): `ENOMOTO_MIP_SHIFT_HEURS` に `noinc` を足した。`root` を含まないとき、木では暫定解がない間だけ回す。
   既定は今も `root` (根だけ)。`1` は根と木のすべての節で回す。
@@ -116,3 +116,35 @@ supportcase10・sorrell3。5 秒の中で EARLYHEUR の行が出たのは 33 問
   fuzz 誤答 0。shift-and-propagate は全計測で解を 1 回しか出さず、解なしで 2 秒を超える問題があったので既定に入れない
   (木の SHIFT_HEURS で残すかどうかは 5 節の比べで別に決める)。
 - 確かめ: cargo test、check_default は 6 問とも基準と一致 (基準は書き直さない)、fuzz 1T・4T (既定のまま、`fuzz_def.out`) は 11 種類とも誤答 0、rc はすべて 0。
+
+## 8. 結果: SHIFT_HEURS の比べ (版 58255d9d8、EARLYHEUR なし、種 1)
+
+分担 0〜3 は GtTw (Xeon 2.10GHz)、分担 4〜13 は Jwvr (Xeon 2.30GHz) が回した。462 行、crash・killed 0。
+集計は `summ.py --arms sh1,def` と `summ.py --arms noinc,def`。
+
+| 集合 | sh1/def 秒の sgm 比 | 解けた sh1 / def | noinc/def 秒の sgm 比 | 解けた noinc / def |
+|---|---|---|---|---|
+| P58 1T (60 秒) | 1.021 | 41 / 41 | 1.002 | 41 / 41 |
+| P58 4T | 1.024 | 48 / 48 | 0.988 | 48 / 48 |
+| lcgproof 1T (300 秒) | 0.993 | 13 / 13 | 1.022 | 13 / 13 |
+| lcgproof 4T | 1.018 | 15 / 15 | 0.954 | 14 / 15 |
+
+最初の解の秒の比は 0.94〜1.01 で、ほとんど変わらない。多くの問題は、根の段で既に解を持っている。
+
+**sh1 (木のすべての節で回す)**
+- 1T でもノード数が既定と違う組が多い (最適まで解けた 52 組中 22 組)。道筋は大きく変わる。
+- 遅くなった問題:
+  - P58 4T: 10teams 3.1→16.2 秒、30n20b8 17.9→30.0 秒、physiciansched6-2 17.4→32.1 秒、pk1 16.7→24.5 秒
+  - mas76 1T: P58 13.8→27.2 秒、lcgproof 11.6→23.0 秒
+- 速くなった問題: drayage-25-23 4T 3.3→0.8 秒、swath1 4T 23.7→16.2 秒、neos-2978193-inde 1T 38.0→24.7 秒、wachplan 4T 139.5→106.9 秒。
+- 合わせると、中立かやや悪い (+2%)。
+
+**noinc (木では暫定解がない間だけ回す)**
+- 1T で最適まで解けた 51 組中 48 組は、ノード数が既定と同じ。
+- 違うのは misc07・noswot の 3 組。サブ MIP (自分の暫定解を持たない木) の中で回ったためと見る。
+- 4T の差 (lcgproof 0.954、wachplan だけ時間切れ) は、4T の揺れと見る。ただし、P58 1T の misc07 は noinc だと時間切れになり、timtab1 は noinc だと解けた。
+- 実質は既定とほぼ同じ形で、得も害も小さい。
+
+**読み**
+- どちらの腕も、既定 (`root`) に勝ると言える差はない。
+- 既定は今のまま `root` を勧める。
