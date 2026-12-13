@@ -1744,6 +1744,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     pub(super) root_lp_secs: f64,
     /// 根の LP の手間 (主のスレッド、[`crate::ticks::total`] の差。`ENOMOTO_T_MIP_TICKS_MPSEP_MOVE_FRAC` の基準)
     pub(super) root_lp_ticks: f64,
+    /// 試作 `ENOMOTO_MIP_ROOTHEUR_ALLOC` ([`super::gapalloc::RootHeurAlloc`]): 根のヒューリスティクスの段の配分 (外側の根の段の間だけ)
+    pub(super) rha: Option<Box<super::gapalloc::RootHeurAlloc>>,
     /// 暫定解が Feasibility Jump で見つけたものだけか (`ENOMOTO_MIP_FJ2_KEEP_NOINC` の判定に使う)
     pub(super) inc_only_fj: bool,
     /// 暫定解がないときに RINS の相手に使う参照解 ([`REF_SOL`]、`ENOMOTO_MIP_RESTART_REF`)
@@ -9082,6 +9084,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         dfsbb_last_depth: 0,
         root_lp_secs: 0.0,
         root_lp_ticks: 0.0,
+        rha: None,
         inc_only_fj: false,
         ref_sol: None,
         infeas_ref: None,
@@ -18793,6 +18796,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 } else {
                     None
                 };
+                // 試作 `ENOMOTO_MIP_ROOTHEUR_ALLOC`: 根のヒューリスティクスを成果 ÷ 手間で回し、木の見込みを下回ったら根の段を終える
+                self.rha = (super::gapalloc::rootheur_alloc_on() && !self.params.submip && self.snap.is_none() && !proof_only())
+                    .then(|| Box::new(super::gapalloc::RootHeurAlloc::new(self.rng ^ 0x0A11_0C8E_0000_0001, self.root_lp_ticks)));
                 let rh_frac = tunable!("ENOMOTO_T_MIP_ROOT_HEUR_TIME_FRAC", 0.0, f64);
                 let rh_frac_noinc = tunable!("ENOMOTO_T_MIP_ROOT_HEUR_TIME_FRAC_NOINC", 0.5, f64);
                 let rh_over = |s: &Self| {
@@ -18859,6 +18865,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
                             if self.params.verbose {
                                 eprintln!("MIP: root heuristic {}: delegated to a PAR4ROLE helper", $name);
                             }
+                        } else if self.rha.as_mut().is_some_and(|a| a.stop_before($name)) {
+                            // 試作 `ENOMOTO_MIP_ROOTHEUR_ALLOC`: 木の見込みがヒューリスティクスの見込みを上回った (以後も回さない)
+                            if self.params.verbose {
+                                eprintln!("MIP: root heuristic {}: skipped (ROOTHEUR_ALLOC)", $name);
+                            }
                         } else {
                             if share_x {
                                 if let Some(nx) = bg_cuts.as_ref().and_then(|b| b.job.latest_x.lock().unwrap().take()) {
@@ -18872,6 +18883,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                                 self.poll_find_thread();
                             }
                             let t = Instant::now();
+                            let rha_tk0 = self.rha.is_some().then(crate::ticks::total);
                             let rh_it0 = self.lp.total_iterations();
                             // 近さ ([`Solver::heur_close`]) を記録しない関数 (旧来の RENS など) を見分けるため負にしておく
                             self.heur_close = -1.0;
@@ -18899,6 +18911,19 @@ impl<'a, L: MipLp> Solver<'a, L> {
                                 self.heur_stop = Some(self.heur_stop.map_or(d, |h| h.min(d)));
                             }
                             let found = $e;
+                            // 試作 `ENOMOTO_MIP_ROOTHEUR_ALLOC`: 成果 (相対改善、最初の解は 1) と手間を配分に入れる
+                            if let Some(tk0) = rha_tk0 {
+                                let z1 = self.incumbent.as_ref().map(|(z, _)| *z);
+                                let g = match (z_before, z1) {
+                                    (None, Some(_)) => 1.0,
+                                    (Some(z0), Some(z1)) if z1 < z0 && z0 - root_obj > 0.0 => ((z0 - z1) / (z0 - root_obj)).clamp(0.0, 1.0),
+                                    _ => 0.0,
+                                };
+                                let tk = crate::ticks::total() - tk0;
+                                if let Some(a) = self.rha.as_mut() {
+                                    a.note(g, tk);
+                                }
+                            }
                             // 試作 `ENOMOTO_MIP_HYBRID` の `h` ([`super::hybrid`]): 根のヒューリスティクスの 1 本ごとに `t` の呼び口にする (hook 3)。
                             // 根のヒューリスティクスの間は呼び口がなく、木の最初のノードまで数十秒選ばれないことがあった
                             // (chromaticindex512 1T: 根のカットの最後の呼び口 19 秒から木の最初の呼び口 99 秒まで、analysis/lcg_20261202 22 節)
@@ -19428,8 +19453,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 // 試作 `ROOTPAR_PH` の `b`: 別スレッドの研磨をここで待って受け取る
                 self.rph_join_polish();
                 self.poll_race_vtx(true);
+                // 試作 `ENOMOTO_MIP_ROOTHEUR_ALLOC`: 根の段の配分はここまで (下のまとめの行の後で外す)
+                let rha_done = self.rha.take();
                 if self.params.verbose {
                     eprintln!("MIP: after root heuristics: incumbent {:?} ({:.2}s)", self.incumbent.as_ref().map(|(z, _)| *z), self.start.elapsed().as_secs_f64());
+                    if let Some(a) = &rha_done {
+                        eprintln!("MIP: ROOTHEUR_ALLOC: {}", a.line());
+                    }
                     // 診断 `ENOMOTO_MIP_ROOTCPU_DIAG` ([`super::rootcpu`]): 根のヒューリスティクスの終わりの CPU の数え
                     if super::rootcpu::on() && !self.params.submip && self.snap.is_none() && self.pool_tid == 0 {
                         super::rootcpu::mark(&format!("heur restarts {}", self.params.restarts), super::outer_elapsed().unwrap_or(f64::NAN));
