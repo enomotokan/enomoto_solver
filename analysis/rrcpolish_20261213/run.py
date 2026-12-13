@@ -24,6 +24,9 @@ for th in ("t1", "t4"):
     # 7 節 (FJLCG の既定が c になった後): mpc は既定の c を残した mp、mtc は磨く・続けるを Thompson で選ぶ t
     CFGS[f"mpc_{th}"] = dict(BASE, ENOMOTO_MIP_RRCMORE="1", ENOMOTO_MIP_FJLCG="cp")
     CFGS[f"mtc_{th}"] = dict(BASE, ENOMOTO_MIP_RRCMORE="1", ENOMOTO_MIP_FJLCG="ct")
+    # 8 節: muc は t の始め方を「観測のない腕を先に」(最初の暫定解は磨く) にした u、mvc は u に再スタートでの統計の引き継ぎを足した v
+    CFGS[f"muc_{th}"] = dict(BASE, ENOMOTO_MIP_RRCMORE="1", ENOMOTO_MIP_FJLCG="cu")
+    CFGS[f"mvc_{th}"] = dict(BASE, ENOMOTO_MIP_RRCMORE="1", ENOMOTO_MIP_FJLCG="cv")
 NAME, cfgs, seeds, pset = sys.argv[1], sys.argv[2].split(","), [int(x) for x in sys.argv[3].split(",")], sys.argv[4]
 TL = float(sys.argv[5]) if len(sys.argv) > 5 else 600.0
 if pset == "rrc8":
