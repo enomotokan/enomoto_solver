@@ -452,15 +452,15 @@ pub struct ProbeOut {
     pub secs: [f64; 4],
 }
 
-/// 探索の入力
-/// `ENOMOTO_MIP_LCGTKX` (既定は入、`0`・`off` で前の形): どの LCG の探索でも、前は数えなかった仕事 (衝突解析・説明・節の足し・
-/// rewatch など) を手間に数える ([`Engine::run_under`]、analysis/worse_primal_20261211 §7)
-/// 診断 `ENOMOTO_MIP_DETTRACE` (既定では使わない): LCG の衝突ごとの指紋を stderr に出す
-fn dettrace() -> bool {
+/// 診断 `ENOMOTO_MIP_DETTRACE` (既定では使わない): LCG の衝突ごとの指紋を stderr に出す (前処理の LCG の葉の LP の前後の手間も [`super::prelcg`] で出す)
+pub(crate) fn dettrace() -> bool {
     static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *V.get_or_init(|| env_str!("ENOMOTO_MIP_DETTRACE").is_some())
 }
 
+/// 探索の入力
+/// `ENOMOTO_MIP_LCGTKX` (既定は入、`0`・`off` で前の形): どの LCG の探索でも、前は数えなかった仕事 (衝突解析・説明・節の足し・
+/// rewatch など) を手間に数える ([`Engine::run_under`]、analysis/worse_primal_20261211 §7)
 pub(crate) fn lcgtkx() -> bool {
     static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *V.get_or_init(|| !env_str!("ENOMOTO_MIP_LCGTKX").is_some_and(|v| matches!(v, "0" | "off")))
