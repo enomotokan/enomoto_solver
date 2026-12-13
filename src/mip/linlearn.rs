@@ -145,6 +145,55 @@ enum Side {
     Up(i128),
 }
 
+thread_local! {
+    /// LCG の探索の期限 ([`DeadlineScope`] で置く)。c-MIR ([`mir`]) と線形の解析 ([`LinPool::analyze`]) は、1 回が行の長さの 2 乗の手間になりうる
+    /// (roi5alpha10n8 の目的の行の c-MIR が 1 回で 10 秒を越え、求解の期限をまたいだ。analysis/deadline_20261213)。期限を過ぎたら
+    /// 強めずに (学ばずに) 戻る。期限の前の道筋は変わらない
+    static LIN_DL: std::cell::Cell<Option<std::time::Instant>> = const { std::cell::Cell::new(None) };
+}
+
+/// [`LIN_DL`] を置き、抜けるときに前の値に戻す
+pub(crate) struct DeadlineScope(Option<std::time::Instant>);
+
+impl DeadlineScope {
+    pub(crate) fn new(dl: Option<std::time::Instant>) -> Self {
+        DeadlineScope(LIN_DL.with(|c| c.replace(dl)))
+    }
+}
+
+impl Drop for DeadlineScope {
+    fn drop(&mut self) {
+        LIN_DL.with(|c| c.set(self.0));
+    }
+}
+
+/// 期限を手間で間引いて見る: 足した手間が `DL_CHUNK` を越えるたびに時刻を 1 回読む (時刻の読みは手間 400 万に 1 回まで)
+const DL_CHUNK: u64 = 1 << 22;
+
+/// 期限を見る数え ([`LIN_DL`] がなければ何もしない)
+struct DlCheck {
+    dl: Option<std::time::Instant>,
+    work: u64,
+    next: u64,
+}
+
+impl DlCheck {
+    fn new() -> Self {
+        DlCheck { dl: LIN_DL.with(|c| c.get()), work: 0, next: DL_CHUNK }
+    }
+
+    /// 手間 `w` を足し、期限を過ぎていれば true
+    fn past(&mut self, w: u64) -> bool {
+        let Some(dl) = self.dl else { return false };
+        self.work = self.work.saturating_add(w.max(1));
+        if self.work < self.next {
+            return false;
+        }
+        self.next = self.work.saturating_add(DL_CHUNK);
+        std::time::Instant::now() >= dl
+    }
+}
+
 /// 行 `Σ coefs x <= rhs` (大域的に正しい) を c-MIR で強める。`lo`・`up` は今の境界 (破れを測る点を決める)。
 /// 返すのは (学んだ行の係数, 右辺, 破れの幅 (係数の最大で割ったもの))。今の境界で破れたままの `δ` がなければ None
 pub(crate) fn strengthen(p: &MipProblem, coefs: &[(usize, f64)], rhs: f64, lo: &[f64], up: &[f64]) -> Option<(Vec<(usize, f64)>, f64, f64)> {
@@ -263,7 +312,12 @@ pub(crate) fn mir(
         best = Some((0.0, c));
         deltas.clear();
     }
+    let mut chk = DlCheck::new();
     for &dl in &deltas {
+        // 1 つの δ の手間は整数の列の数
+        if chk.past(ints.len() as u64) {
+            return None;
+        }
         let q = fdiv(b, dl);
         let r = b - q * dl;
         if r == 0 {
@@ -1479,7 +1533,12 @@ fn run2(
     let mut steps = 0usize;
     let mut rel: Vec<(usize, bool)> = Vec::new();
     let mut saved: Vec<(usize, f64)> = Vec::new();
+    let mut chk = DlCheck::new();
     loop {
+        // 1 歩の手間は今の行の非零の数 (遡る変更の走査。c-MIR の分は [`mir`] の中で見る)
+        if chk.past(ws.nz.len() as u64) {
+            return None;
+        }
         rel.clear();
         for &j in &ws.nz {
             let a = ws.v[j];
