@@ -1,4 +1,6 @@
-//! 試作 `ENOMOTO_MIP_FJLCG` (既定は切、analysis/fjlcgmix_20261212。HEAD5 経由の利用者の承認): FJ・Local-MIP のスレッド (4T の PRECHAIN の連鎖
+//! `ENOMOTO_MIP_FJLCG` (**未設定は `c` で既定で使う** (2026-12-13 から、HEAD5 経由の利用者の判断、analysis/lcgprimal_20261211 の 16 節)。
+//! `0`・`off` で切 (前の形)、空は既定と同じ。値を渡すとその文字だけになるので、`l`・`r`・`p` に `c` を残すには `cl` のように `c` も書く。
+//! `l`・`r`・`p` は試作で既定に含めない。analysis/fjlcgmix_20261212。HEAD5 経由の利用者の承認): FJ・Local-MIP のスレッド (4T の PRECHAIN の連鎖
 //! [`super::prechain`] の worker) の時間を、FJ・Local-MIP・「解探し向きの LCG」(・塊の大近傍探索 BLOCKLNS) の腕で、成果 ÷ 秒の Thompson 抽出で
 //! 分け合う。
 //!
@@ -11,7 +13,9 @@
 //!   ([`super::solver::Solver::rrc_polish`] は heuristics.rs)。巡で良くなる間だけ続ける。
 //! - 値の文字 `p` (polish all、同じ記録): 出どころを問わず新しい暫定解を、同じ磨きの巡で磨く ([`super::solver::Solver::fjlcg_polish_due`])。
 //!   予算は成果で伸び縮みする。
-//! - 値の文字 `c` (chain、analysis/lcgprimal_20261211 の 16 節。HEAD5 経由の利用者の指示): PRECHAIN の FJ・Local-MIP のスレッド
+//! - 値の文字 `c` (chain、**既定** (2026-12-13 から。根拠: 4T の時間比 fc/def が P58 で 1.027 (10 秒以上の 18 問で 0.980)、
+//!   lcgproof で 0.933、gap の 10 問で trento1 が最適まで解ける (既定は時間切れ)、1T は動きを変えない。誤答・時間越え 0)。
+//!   analysis/lcgprimal_20261211 の 16 節。HEAD5 経由の利用者の指示): PRECHAIN の FJ・Local-MIP のスレッド
 //!   ([`super::prechain`] の worker) で暫定解が出たら、そのスレッドを FJLCG に移す。腕の配分を `l` の形にし、そのスレッドの最良の解
 //!   (ほかのスレッド・主の解の受け取りを含む) を `p` と同じ磨きの巡 (解探し向きの LCG → Local-MIP) で磨く。巡で良くなる間だけ続け、
 //!   もっと良い解が来たら次の巡はそこから。良くならなかった解には印 ([`sol_hash`]) を付けて磨き直さない。探索役はスレッドの中で別に持つ
@@ -32,10 +36,15 @@ use super::problem::MipProblem;
 use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
 
-/// `ENOMOTO_MIP_FJLCG` が文字 `c` を含むか (既定は空)
+/// `ENOMOTO_MIP_FJLCG` が文字 `c` を含むか (未設定・空は既定の `c` (2026-12-13 から)、`0`・`off` で空)
 pub(crate) fn has(c: char) -> bool {
     static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-    V.get_or_init(|| env_str!("ENOMOTO_MIP_FJLCG").filter(|v| *v != "0" && *v != "off").unwrap_or("").to_string()).contains(c)
+    V.get_or_init(|| match env_str!("ENOMOTO_MIP_FJLCG") {
+        Some("0") | Some("off") => String::new(),
+        Some(v) if !v.is_empty() => v.to_string(),
+        _ => "c".to_string(),
+    })
+    .contains(c)
 }
 
 /// 解の印 (値のビットの FNV-1a。試作 `p` の「磨き終えた解」を覚えるのに使う)
