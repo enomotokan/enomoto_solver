@@ -242,6 +242,15 @@ pub(super) fn stall_scale(obj: f64, prev: f64, off: f64, submip: bool) -> f64 {
     }
 }
 
+/// 試作 `ENOMOTO_MIP_STALL_GAPSCALE` (既定は切、analysis/cutgap_20261213 の 3.2 節・6 節): 根のカットのループの停滞の判定 (目的値の相対変化
+/// 1e-4 以下) の尺度を、目的値の大きさではなく残りのギャップ (打ち切り値 − 前のラウンドの目的値) で測る。残りのギャップが今の尺度
+/// (max(|目的値|, 1)) より小さいときだけ効き、新しい閾値は置かない (「残りのギャップの 1e-4 以下しか閉じないラウンドを停滞と数える」)。
+/// 暫定解がなければ今のまま。外側の求解だけ (サブ MIP は今のまま)。dano3_3 は |目的値| 576 に対して根のギャップ全体が 0.11 で、
+/// 今の尺度の 1e-4 (0.058) はギャップの半分にあたり、伸びていても停滞と数えて 6 ラウンドで止めていた
+pub(super) fn stall_gapscale() -> bool {
+    env_str!("ENOMOTO_MIP_STALL_GAPSCALE").is_some_and(|v| v != "0")
+}
+
 /// 試作 `ENOMOTO_MIP_STALL_GAIN=x[s][w]` (既定では使わない、analysis/gainstall_20261122): 根のカットのループの停滞の尺度を始めからの伸びにする閾値 x、
 /// サブ MIP にも効かせるか (`s`)、窓で見る形か (`w`、外側の求解だけ。analysis/gainstall_20261122 の 3 節)
 pub(super) fn stall_gain() -> Option<(f64, bool, bool)> {
@@ -2593,7 +2602,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 cutstop = "gap_closed";
                 break;
             }
-            if rr2_m && round_ctr >= 1 && !self.early_restart {
+            if rr2_m && round_ctr >= 1 && !self.early_restart && !self.rr2_m_off {
                 // 残りのラウンドの見込み: ここまでの 1 ラウンドの平均の秒 × 残りのラウンドの数
                 // 1 スレッドの決定的な時計 ([`super::solver::rr2_det`]) なら手間の秒
                 let el = if super::solver::rr2_det() { (crate::ticks::total() - tk_rr2) * 1e-9 } else { t_rr2.elapsed().as_secs_f64() };
@@ -2603,6 +2612,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     self.early_restart = true;
                     self.er_at.get_or_insert_with(std::time::Instant::now);
                     self.l63_cut_left = true;
+                    self.rr2_m_left = true;
                     if self.params.verbose {
                         eprintln!("MIP: early restart: {nw} integer columns fixable by reduced costs at cut round {round_ctr} (newly fixed {}), leaving the cut loop (ENOMOTO_MIP_ROOTRESTART2 m, {:.2}s)", self.newly_fixed_ints(), self.start.elapsed().as_secs_f64());
                     }
@@ -2925,7 +2935,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 let reuse = td_c && ratio > 0.0 && k > 1 && super::efffix('r');
                 let clq_r = || PROBE_CLIQUE_ROWS.with(|c| c.get());
                 let q0 = clq_r();
-                let (mut hd, mut nd, ed) = self.probe_cut_mode(false, if ratio > 0.0 { 1 } else { k }, deadline, &never, reuse);
+                // 試作 `ENOMOTO_MIP_CUTSEL_PROBE_ZEROKEEP` (既定では使わない、analysis/cutpipe_20261213 の (b) 節): 1 ラウンド目で両方の伸びが 0
+                // (下の `decisive` の「両方 tol 以下」) で既定の側に決まったら、既定の側の 1 ラウンド目の終わりの状態を捨てずに、そこから周を続ける
+                // (比べの後に同じラウンドをやり直さない。ns1116954 は比べの 1 ラウンドが根の LP 級で、両方の伸びが 0 だった)
+                let zkeep = ratio > 0.0 && k > 1 && env_str!("ENOMOTO_MIP_CUTSEL_PROBE_ZEROKEEP").is_some_and(|v| v != "0");
+                let (mut hd, mut nd, ed) = self.probe_cut_mode(false, if ratio > 0.0 { 1 } else { k }, deadline, &never, reuse || zkeep);
                 let q1 = clq_r();
                 let (mut hp, mut np, ep) = self.probe_cut_mode(true, if ratio > 0.0 { 1 } else { k }, deadline, &never, reuse);
                 let q2 = clq_r();
@@ -2933,6 +2947,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 let mk = |e: Option<ProbeEnd<L::State>>, h: &[(f64, f64)], n: usize, q: usize| e.filter(|_| h.len() == 1).map(|end| ProbeResume { end, h0: h[0], nadd: n, w: h[0].1, clq: q });
                 let mut res_d = mk(ed, &hd, nd, q1 - q0);
                 let mut res_p = mk(ep, &hp, np, q2 - q1);
+                // `ZEROKEEP` のためだけに残した状態は、k ラウンドの比べの続き (`EFFFIX` の `r`) には使わない (続きを使わないときの道筋を変えない)
+                let mut zend: Option<ProbeEnd<L::State>> = if zkeep && !reuse { res_d.take().map(|r| r.end) } else { None };
                 if ratio > 0.0 && k > 1 {
                     let first_ok = !hd.is_empty() && !hp.is_empty();
                     if first_ok && decisive(hd[0], hp[0]) {
@@ -3076,6 +3092,18 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 } else {
                     min_rounds = min_rounds0;
                     cap_base += super::cap_clock() - c0;
+                    // `ZEROKEEP`: 1 ラウンド目で両方の伸びが 0 で決まったときだけ、既定の側の 1 ラウンド目の終わりの状態から続ける
+                    let zero = m == 1 && early == "after round 1" && hd[0].0 <= tol && hp[0].0 <= tol;
+                    if zkeep && zero {
+                        if let Some(e) = zend.take().or_else(|| res_d.take().map(|r| r.end)) {
+                            let nr = e.rounds;
+                            self.probe_restore(e);
+                            round_ctr += nr;
+                            if self.params.verbose {
+                                eprintln!("MIP: cut selection probe: both gains zero after round 1; kept the default side's {nr} round(s) (ZEROKEEP)");
+                            }
+                        }
+                    }
                 }
             }
             // 試作 `ENOMOTO_MIP_CLIQUE_CUTS=probe` (課題 CLIQFB): 0 ラウンド目の始め (カットの選び方の比べの後) に、クリークカットの
@@ -4981,6 +5009,15 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 let nfrac = fr_now.len();
                 let fsum = frac_sum(&fr_now);
                 let reldiff = (obj - prev_obj) / stall_scale(obj, prev_obj, p.offset, self.params.submip);
+                // 試作 `ENOMOTO_MIP_STALL_GAPSCALE` ([`stall_gapscale`]、既定は切): 尺度を、ラウンドの始めの残りのギャップ
+                // (打ち切り値 − 前のラウンドの目的値) が今の尺度より小さければそれにする (閾値 1e-4 はそのまま)
+                let reldiff = if stall_gapscale() && !self.params.submip {
+                    let g = self.prune_limit() - (prev_obj + p.offset);
+                    let sc = stall_scale(obj, prev_obj, p.offset, false);
+                    if g.is_finite() && g > 0.0 && g < sc { (obj - prev_obj) / g.max(1e-9 * obj.abs().max(1.0)) } else { reldiff }
+                } else {
+                    reldiff
+                };
                 if fc_mode.is_some_and(|v| v.contains('d')) {
                     prev_rows = self.fraccut_diag(round, obj - prev_obj, reldiff, prev_nfrac, nfrac, prev_fsum, fsum, &prev_rows);
                 }

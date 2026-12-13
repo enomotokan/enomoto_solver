@@ -1,0 +1,27 @@
+HNFPRE: round 0 eq 0 int_eq 0 rat_skip 0 comps 0 done 0 gave_up 0 cols 0 rank 0 fixes 0 congs 0 (gen 0, tighten 0, max_mod 0) infeasible false (0.000s) gave_up_why 0/0/0
+HNFPRE: round 0 tightened 0 columns
+MIP: ROWDOM: 0 dominated sides of 13 rows (0 rows dropped, 0 ranged rows lose one side), 79 pairs compared (0.000s)
+SEPPROF restarts 0 rounds 25 (ms/round): round 4.2 | face prep 0.0 face LP 0.0 (0 solves, 0 used) | pool 0.1 select 0.0 add_rows 0.0 LP 0.1 remove 0.0
+SEPPROF restarts 0   sep@cur 5.6: setup 0.0 rows 0.5 zerohalf 0.0 clique 0.0 implbd 0.0 path_highs 3.0 path 1.0 tab_select 0.0 tab_btran_agg 0.2 tab_gen 1.0 mcf 0.0 finish(in) 1.2 | raw 2116 fin 2106
+SEPPROF restarts 0   sep@face 0.0: setup 0.0 rows 0.0 zerohalf 0.0 clique 0.0 implbd 0.0 path_highs 0.0 path 0.0 tab_select 0.0 tab_btran_agg 0.0 tab_gen 0.0 mcf 0.0 finish(in) 0.0 | raw 0 fin 0
+SEPPROF restarts 0   tableau (parallel form, main thread) per round: btran 0.0 aggregate 0.0 send wait 0.0 drain wait 0.0 | rows 0
+SEPPROF restarts 0   generate_cuts (this thread) per round: calls 185 mean nnz 111 substituted 185 raw 85 | subst 0.2 cmir 3.5 extcover 0.0 flowcover 0.2
+SEPPROF restarts 0   cands/chosen per round: path_highs 18.8/0.7 (face 0.0/0.0, chosen mean nnz 145) path 16.9/0.2 (face 0.0/0.0, chosen mean nnz 143) tableau 18.5/0.1 (face 0.0/0.0, chosen mean nnz 150)
+FACETIME root restarts 0 rounds 25: sep 0.10s (face 0.00s, 0 vertices), LP 0.00s, loop 0.16s, obj 1.0592437372e4
+MIP: RLPPU ROOTLPP: rounds 1, objective propagation would fix 0 (tightened 0), reduced costs of the current LP would fix 0, applied: fixed 0 (LP re-solves 0), cutoff 1.2039468019e4, thread 0
+HNFPRE: round 0 eq 0 int_eq 0 rat_skip 0 comps 0 done 0 gave_up 0 cols 0 rank 0 fixes 0 congs 0 (gen 0, tighten 0, max_mod 0) infeasible false (0.000s) gave_up_why 0/0/0
+HNFPRE: round 0 tightened 0 columns
+MIP: ROWDOM: 0 dominated sides of 23 rows (0 rows dropped, 0 ranged rows lose one side), 331 pairs compared (0.000s)
+SEPPROF restarts 1 rounds 6 (ms/round): round 3.5 | face prep 0.0 face LP 0.0 (0 solves, 0 used) | pool 0.0 select 0.0 add_rows 0.0 LP 0.1 remove 0.0
+SEPPROF restarts 1   sep@cur 3.4: setup 0.0 rows 0.4 zerohalf 0.0 clique 0.0 implbd 0.0 path_highs 1.8 path 0.8 tab_select 0.0 tab_btran_agg 0.1 tab_gen 0.3 mcf 0.0 finish(in) 0.3 | raw 180 fin 178
+SEPPROF restarts 1   sep@face 0.0: setup 0.0 rows 0.0 zerohalf 0.0 clique 0.0 implbd 0.0 path_highs 0.0 path 0.0 tab_select 0.0 tab_btran_agg 0.0 tab_gen 0.0 mcf 0.0 finish(in) 0.0 | raw 0 fin 0
+SEPPROF restarts 1   tableau (parallel form, main thread) per round: btran 0.0 aggregate 0.0 send wait 0.0 drain wait 0.0 | rows 0
+SEPPROF restarts 1   generate_cuts (this thread) per round: calls 180 mean nnz 82 substituted 180 raw 30 | subst 0.2 cmir 2.4 extcover 0.0 flowcover 0.2
+SEPPROF restarts 1   cands/chosen per round: path_highs 9.0/0.8 (face 0.0/0.0, chosen mean nnz 99) path 9.7/0.8 (face 0.0/0.0, chosen mean nnz 99) tableau 11.0/0.0 (face 0.0/0.0, chosen mean nnz 0)
+FACETIME root restarts 1 rounds 6: sep 0.02s (face 0.00s, 0 vertices), LP 0.00s, loop 0.02s, obj 1.0595321587e4
+MIP: RLPPU ROOTLPP: rounds 1, objective propagation would fix 0 (tightened 0), reduced costs of the current LP would fix 0, applied: fixed 0 (LP re-solves 0), cutoff 1.2039468019e4, thread 0
+MIP: MEMCAP: tid 0 limit 3836 MB peak rss 72 MB level-reads 0/0/0 first-at 0.0/0.0/0.0 s; strips 0 local dse 0 basis 0 pool dse 0 basis 0 siblu 0
+MIP: RCSTRONG: knapsack row (all threads, cumulative): calls 2, pruned 0, tightened 0, built 1 (mean length 56.0)
+LINLEARN_EXT: added 1 dup 0 conflicts 0 tightened 0 retargets 0 live 1 checked 0 bad 0
+LINLEARN_EXT: added 1 dup 0 conflicts 0 tightened 0 retargets 2 live 1 checked 0 bad 0
+{"status": "node_limit", "objective": 12039.468030599988, "bound": 10604.978372436557, "nodes": 1, "time": 0.4793901140001253}
