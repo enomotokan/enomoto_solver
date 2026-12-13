@@ -11,6 +11,11 @@ use super::domain::FEASTOL;
 use super::lp::{LpStatus, SolveLimits, VarStatus};
 use super::solver::Solver;
 
+/// 試作 `ENOMOTO_MIP_ZH_ADAPT` (既定は切): zero-half を成果 ÷ 手間で回すかどうか決める ([`Solver::zh_adapt_keep`])
+pub(super) fn zh_adapt_on() -> bool {
+    env_str!("ENOMOTO_MIP_ZH_ADAPT").is_some_and(|v| v != "0")
+}
+
 /// `ENOMOTO_MIP_CUTSEL_PROBE_SEPW`: カットの選びの比べが、始めからの手間の時計で時間の予算を越えたか
 fn probe_tk_over() -> bool {
     PROBE_TK.with(|c| {
@@ -878,6 +883,35 @@ impl<'a, L: MipLp> Solver<'a, L> {
         next
     }
 
+    /// 試作 `ENOMOTO_MIP_ZH_ADAPT` ([`zh_adapt_on`]、既定は切。analysis/worse_dual2_20261212 の 14 節): zero-half (既定で切) を根で回し、根のラウンドごとに
+    /// 分離器の統計 ([`super::seplearn`]、根の累計) で、zero-half の伸び ÷ 手間が全部の分離器の伸び ÷ 手間を下回ったら、その求解の残り (根の残りと木) で止める。
+    /// 2 回の呼び出しまでは見ずに回す (1 回目の伸びは LP を解いた後に付くので、少なくとも 1 回分の観測を待つ)。木 (`light`) では根で止めていなければ回す
+    fn zh_adapt_keep(&mut self, light: bool) -> bool {
+        if self.zh_adapt_off {
+            return false;
+        }
+        if light {
+            return true;
+        }
+        let st = &self.sl.st[0];
+        let zk = super::seplearn::key(sepprof::SRC_ZH, 0);
+        let z = st[zk];
+        if z.calls < 2 {
+            return true;
+        }
+        let (tg, tt) = st.iter().fold((0.0, 0.0), |(g, t), e| (g + e.gain.max(0.0), t + e.ticks));
+        let zr = z.gain.max(0.0) / z.ticks.max(1.0);
+        let ar = tg / tt.max(1.0);
+        if z.gain <= 0.0 || zr < ar {
+            self.zh_adapt_off = true;
+            if self.params.verbose {
+                eprintln!("MIP: ZH_ADAPT: zero-half stopped after {} calls (gain {:.4e} ticks {:.3e}, rate {zr:.3e} < all {ar:.3e})", z.calls, z.gain, z.ticks);
+            }
+            return false;
+        }
+        true
+    }
+
     fn select_cuts_highs(&mut self, cands: Vec<Candidate>, max_cuts: usize, x: &[f64], maxpar: f64) -> Vec<Candidate> {
         let tol = FEASTOL;
         let mut sc: Vec<(f64, Candidate)> = Vec::new();
@@ -1059,28 +1093,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let p = self.p;
         // 試作 `ENOMOTO_MIP_DEPDROP=s`: 前処理の最後に、従属な等式を消す前の行から作ったグラフ ([`super::problem::PreStruct::clique`])
         // 試作 `ENOMOTO_MIP_LEARN2` の `t` ([`super::learn2`]): 学んだ長さ 2 の節があれば、それも辺にして作る (前処理の最後の表は使わない)
-        // 試作 `ENOMOTO_MIP_KNOWREAD` の `c` ([`super::know`]、既定は切): LEARN2 `t` の代わりに、知識の倉庫の K2 (全部のスレッドの学んだ長さ 2 の節・
-        // LCG の節・目的のプロービングの組) のうち、今の刈りの上限で使えるもの (支配の札は除く。対称性の札は同じ木の対称性の扱いの下で成り立つので使う)
-        // も辺にして作る。K2 が前に作ったときの 2 倍になったら作り直す (`learned2_at_build` を K2 の件数に使う)
-        let know_c = super::know::read_has('c') && !self.params.submip && super::know::cols() == p.n;
-        let learned: Vec<(u32, u32)> = if know_c && self.clique_graph.is_none() {
-            let mut pos = 0usize;
-            let k2 = super::know::k2_since(&mut pos);
-            self.learned2_at_build = k2.len();
-            let lim = self.prune_limit();
-            let mut e = p.conflict_edges.clone();
-            e.extend(k2.iter().filter(|x| x.scope.usable(lim, true, false)).map(|x| (x.a, x.b)));
-            e.sort_unstable();
-            e.dedup();
-            if self.params.verbose {
-                let nu = k2.iter().filter(|x| x.scope.usable(lim, true, false)).count();
-                let base: std::collections::HashSet<(u32, u32)> = p.conflict_edges.iter().map(|&(a, b)| (a.min(b), a.max(b))).collect();
-                let fresh = k2.iter().filter(|x| x.scope.usable(lim, true, false) && !base.contains(&(x.a, x.b))).count();
-                eprintln!("MIP: KNOWREAD c: K2 pairs not among the conflict pairs: {fresh} (distinct conflict pairs {})", base.len());
-                eprintln!("MIP: KNOWREAD c: clique graph from {} conflict pairs + {} pairs of K2 ({nu} usable at the limit {lim:.6e}, {} new edges)", p.conflict_edges.len(), k2.len(), e.len().saturating_sub(p.conflict_edges.len()));
-            }
-            if e.len() == p.conflict_edges.len() { Vec::new() } else { e }
-        } else if super::learn2('t') && !self.params.submip && !self.learned2.is_empty() && self.clique_graph.is_none() {
+        let learned: Vec<(u32, u32)> = if super::learn2('t') && !self.params.submip && !self.learned2.is_empty() && self.clique_graph.is_none() {
             let mut e = p.conflict_edges.clone();
             e.extend_from_slice(&self.learned2);
             e.sort_unstable();
@@ -5926,9 +5939,6 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         let rows: Vec<(Vec<(usize, f64)>, f64, f64)> = cuts.into_iter().map(|(c, r)| (c, f64::NEG_INFINITY, r)).collect();
         super::rowsym::dom_count(3, rows.len() as u64);
-        if self.dom_cut_ids.is_empty() {
-            super::know::set_dom_active();
-        }
         let id0 = self.next_cut_id;
         self.add_cut_rows(&rows);
         self.dom_cut_ids.extend(id0..self.next_cut_id);
@@ -8610,7 +8620,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         }
                     }
                 }
-                if let Some(c) = fin {
+                if let Some(mut c) = fin {
+                    // 診断 `ENOMOTO_MIP_ZH_FORCEMAX` ([`super::zerohalf::zerohalf_cuts`]): 違反量が最大の zero-half のカットは選びを通さない
+                    if c.kind == 250 {
+                        c.forced = true;
+                    }
                     if let Some(xd) = dbg_x.as_ref() {
                         let act: f64 = c.coefs.iter().map(|&(j, a)| a * xd[j]).sum();
                         let viol = act - c.rhs > 1e-6 * (1.0 + c.rhs.abs());
@@ -8705,7 +8719,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let alloc = !light && !self.params.submip && super::sepalloc::active();
         let alloc_run = |src: u8| !alloc || super::sepalloc::run(src);
         let alloc_scale = |src: u8, v: usize| if alloc { (v as f64 * super::sepalloc::scale(src)).min(usize::MAX as f64 / 4.0) as usize } else { v };
-        let zh_on = (env_def!("ENOMOTO_MIP_NO_ZEROHALF", "1").is_none() || super::cutmix::zh_on()) && alloc_run(sepprof::SRC_ZH) && self.sep_src_on(sepprof::SRC_ZH, light);
+        let zh_ad = zh_adapt_on() && !self.params.submip && self.zh_adapt_keep(light);
+        let zh_on = (env_def!("ENOMOTO_MIP_NO_ZEROHALF", "1").is_none() || super::cutmix::zh_on() || zh_ad) && alloc_run(sepprof::SRC_ZH) && self.sep_src_on(sepprof::SRC_ZH, light);
         let zh_max = alloc_scale(sepprof::SRC_ZH, 100);
         // clique カットの使い方は下の説明を参照
         let clique_on = clique_cuts_mode().is_some_and(|m| {
