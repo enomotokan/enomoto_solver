@@ -13642,3 +13642,13 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
 - 洗い出し: 続けて呼んで結果を非零の位置だけ使う所は、DSE 重み `d` のほかに、`basis_inverse_row_sparse` `b` (ノードの固定の候補ごと) と、クロスオーバーの双対の押し出しの先読み `c` があった。
   主ループのピボット行・密な `basis_inverse_row`・仕上げの BTRAN は、1 回ごとに長さ m の仕事が実際にあるので、そのままにした。
 - 結果: P58 1T 60 秒の時間比 (dbc / d) 0.999、解けた数 43 / 43。check_default は全部一致、fuzz 1T・4T は smallcoef 以外 bad 0、決定性 (2 回で解けた問題は全部一致)、cargo test 532。
+
+## 2026-12-13: 前処理の後・根の LP の前に trivial を回す (`ENOMOTO_MIP_EARLYHEUR`、既定は `t`、`=0`・`off` で前の形。HEAD5 の依頼、利用者の決定)
+
+記録: analysis/earlyheur_20261213。
+- 形: 暫定解がないとき、前処理の後・根の LP の前に trivial (全部 0・下限・上限・ロックの少ない側) を回す (HiGHS と同じ位置)。
+  根の LP の後の元の呼び出しは残す。`s` を足すと shift-and-propagate も回す (既定では回さない)。
+- 結果 (`ts` で計測、版 ca9f7c79b): 根の LP の終わりに解を持つ問題が 61 問中 1T 20→22・4T 18→22、根の終わりは 1T 32 / 32・4T 37 / 36。
+  P58 60 秒の秒の sgm 比 (eh / def) 1T 1.009・4T 0.992、lcgproof 300 秒 1T 1.009・4T 0.893、解けた数は同じ。
+  試作の秒は中央 0.11、最大 5.65 (shift-and-propagate を回して解なしの問題)。
+- 確かめ: check_default 全部一致 (基準は書き直さない)、fuzz 1T・4T bad 0 (`ts`)。
