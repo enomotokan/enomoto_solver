@@ -221,14 +221,15 @@ pub(crate) fn leaf_len_cap() -> bool {
     *V.get_or_init(|| !matches!(env_str!("ENOMOTO_MIP_LCGLEAFLEN"), Some("0") | Some("off")))
 }
 
-/// 試作 `ENOMOTO_MIP_TAINTSOL` (既定は切): 連続列のない問題で、根から始めた探索役が打ち切りを締めない解の葉
+/// `ENOMOTO_MIP_TAINTSOL` (既定は入、`=0`・`off` で前の形。P58 1T・lcgproof 1T・P58 4T で中立、HEAD5 経由の利用者の方針
+/// 「守りの遅れを正しさを保って取り戻す直しは、中立なら入れる」、2026-12-13): 連続列のない問題で、根から始めた探索役が打ち切りを締めない解の葉
 /// (点が全部決まり、目的値が上限 `u` 以上) に着いたら、良い解がないと示せた葉 (`bounded_leaf`) として扱う。目的の伝播は `≤ u` で
 /// 等号の点を通すので、上限ちょうどの解が多い問題 (30n20b8: 根の LCG で目的値 706 の解に 1878 回着いた) では、これまで葉ごとに
 /// 探索役が tainted になり、閉じたを捨てる守り ([`super::lcgprimal::taint_guard`]) で木の終わりが遅れていた (1T 62 → 162 秒)。
 /// その点は上限より良くないので、決定の否定は上限の下で大域的に正しい (後の上限は締まるだけ)
 pub(crate) fn taint_sol() -> bool {
     static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *V.get_or_init(|| matches!(env_str!("ENOMOTO_MIP_TAINTSOL"), Some("1") | Some("on")))
+    *V.get_or_init(|| !matches!(env_str!("ENOMOTO_MIP_TAINTSOL"), Some("0") | Some("off")))
 }
 
 /// 葉 (整数列が全部決まった) の確かめの答え ([`search`] の `leaf`)
@@ -3433,7 +3434,7 @@ impl Engine {
                     if host.limit().min(cutoff) < u {
                         continue;
                     }
-                    // 試作 `ENOMOTO_MIP_TAINTSOL` ([`taint_sol`]): 連続列がなく点が全部決まった葉で、目的値が上限 `u` 以上なら良い解がない葉
+                    // `ENOMOTO_MIP_TAINTSOL` ([`taint_sol`]、既定は入): 連続列がなく点が全部決まった葉で、目的値が上限 `u` 以上なら良い解がない葉
                     if taint_sol() && !has_cont && u.is_finite() && prm.obj.iter().map(|&(j, c)| c * x[j]).sum::<f64>() >= u {
                         bounded_leaf = true;
                     }
