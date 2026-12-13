@@ -92,6 +92,8 @@ def run(cfg, seed, mps, tl):
         trstat = [l.strip()[:600] for l in lines if l.startswith("TRSTAT: due")][:40]
         # LCGLPARM の腕ごとの数え
         lparm = [json.loads(l.split(" ", 1)[1]) for l in lines if l.startswith("LCGLPARM: {")]
+        # 2 回目から: 途中の LP の証明から学んだ節が木で使われた数 (LCGLPARM_TREE: の行、木の溜めごとに 1 行)
+        lptree = [json.loads(l.split(" ", 1)[1]) for l in lines if l.startswith("LCGLPARM_TREE: {")]
     try: res = json.loads([l for l in out.splitlines() if l.startswith("{")][-1])
     except Exception: res = {"status": "killed" if killed else "crash", "returncode": pr.returncode}  # noqa: BLE001
     obj = res.get("objective")
@@ -104,6 +106,7 @@ def run(cfg, seed, mps, tl):
     res["clsimp"] = clsimp
     res["trstat"] = trstat
     res["lparm"] = lparm
+    res["lptree"] = lptree
     return res, round(peak), round(time.time() - t0, 1)
 
 

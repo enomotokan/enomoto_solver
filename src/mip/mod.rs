@@ -79,6 +79,7 @@ mod hybrid;
 mod sideflow;
 pub(crate) mod fjlcg;
 pub(crate) mod gapalloc;
+pub(crate) mod nodelpts;
 mod subb;
 mod alns_cp;
 mod lcgnbr;

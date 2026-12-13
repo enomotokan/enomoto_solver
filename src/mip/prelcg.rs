@@ -158,6 +158,11 @@ pub(crate) fn lend_eff() -> (bool, Option<(f64, f64)>) {
     (v.is_some_and(|(l, o)| l > o), v)
 }
 
+/// 主の求解の (最初の) 前処理の間か (このスレッドで。[`super::solver::det1t_lin_work`] の `P` が使う)
+pub(crate) fn in_main() -> bool {
+    MAIN.with(|m| m.get())
+}
+
 /// 主の求解のスレッドの数 ([`begin`] が置く。木のスレッドからも読むので thread_local にしない)
 static THREADS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(1);
 
@@ -578,7 +583,7 @@ impl Host for PHost<'_> {
         let lim = self.lim;
         let rest = (self.tick_end - crate::ticks::total()).min(0.5 * nd.budget - nd.used);
         let st = if rest > 0.0 {
-            crate::ticks::with_budget(rest, || lp.solve(&super::lp::SolveLimits { cutoff: lim, ..Default::default() }))
+            no_race(|| crate::ticks::with_budget(rest, || lp.solve(&super::lp::SolveLimits { cutoff: lim, ..Default::default() })))
         } else {
             super::lp::LpStatus::TimeLimit
         };
@@ -646,11 +651,23 @@ impl Host for PHost<'_> {
                 // 回の残りの手間を LP の手間の期限にする (単体法は反復の合間に期限を見て止まる。最初の分解も含めて残りを越えない)。
                 // 残りがなければ解き始めない。止まった LP は確かめられない葉 (下の `Unk`) になり、この回を止める
                 let rest = self.tick_end - crate::ticks::total();
+                if super::lcg::dettrace() {
+                    eprintln!("DETTRACE leaf-start {} raw {:?}", self.lp_st[0], crate::ticks::raw_parts());
+                }
                 let r = if rest > 0.0 {
-                    crate::ticks::with_budget(rest, || super::lcgthread::solve_leaf(slot, self.p, &d.lo, &d.up, &[], self.lim, None, None, true))
+                    no_race(|| crate::ticks::with_budget(rest, || super::lcgthread::solve_leaf(slot, self.p, &d.lo, &d.up, &[], self.lim, None, None, true)))
                 } else {
                     super::lcgthread::LeafLp::Unk
                 };
+                if super::lcg::dettrace() {
+                    let k = match &r {
+                        super::lcgthread::LeafLp::Feas(_) => "feas",
+                        super::lcgthread::LeafLp::Inf(Some(_)) => "inf-proof",
+                        super::lcgthread::LeafLp::Inf(None) => "inf",
+                        super::lcgthread::LeafLp::Unk => "unk",
+                    };
+                    eprintln!("DETTRACE leaf {} rest {rest:.6e} -> {k} raw {:?} lx {:?}", self.lp_st[0], crate::ticks::raw_parts(), crate::ticks::lcg_raw());
+                }
                 *self.lp_secs += t.elapsed().as_secs_f64();
                 self.lp_st[0] += 1;
                 match r {
@@ -683,6 +700,20 @@ impl Host for PHost<'_> {
             Leaf::Unknown
         }
     }
+}
+
+/// DET1T の `P` (既定、analysis/parlcg_20261213 の 10 節): 前処理の LCG の葉・途中の段の LP は、スレッドの数によらず同時実行
+/// (二段解法と内点法を並べて先に終わったほうを採る [`crate::simplex::mip_lp::TwoStageLp::solve`] の基底のない形) をせず 1 スレッドと
+/// 同じ順で解く。同時実行は勝つ側が壁時計で決まり、手間の数も実行ごとに変わる (sp150x300d 4T: 回 1 の葉の LP の LUM の手間が
+/// 125678 と 126336 の 2 通り、そこから回 2 の予算が分かれた)
+fn no_race<T>(f: impl FnOnce() -> T) -> T {
+    if !super::solver::det1t('P') {
+        return f();
+    }
+    let prev = crate::simplex::mip_lp::set_cold_race_threads(1);
+    let r = f();
+    crate::simplex::mip_lp::set_cold_race_threads(prev);
+    r
 }
 
 /// `M` の数え (全スレッドの和): [呼んだ, 証明の行を返した, 実行不能・打ち切り以上だが証明の行なし, 打ち切りより下の値, 答えなし・手間切れ, LP の手間]。
