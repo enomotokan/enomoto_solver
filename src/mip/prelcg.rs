@@ -416,7 +416,9 @@ pub(crate) fn begin(main: bool, threads: usize, restarts: u32) -> Guard {
         par_abandon();
         THREADS.store(threads.max(1), std::sync::atomic::Ordering::Relaxed);
         // 試作 `ENOMOTO_MIP_PARHOLD` ([`super::fj::free_cores`]): 空きの数の元のスレッドの数 (口を使わないなら 0)
-        let ph = super::fj::parhold('p') || super::fj::parhold('r');
+        let ph = super::fj::parhold('p') || super::fj::parhold('r') || super::fj::parhold('c');
+        // `c`: 前の求解 (再スタートの前の根を含む) で下ろさずに残った根の区間を下ろす
+        super::fj::root_release_all();
         super::fj::set_threads(if ph { threads.max(1) } else { 0 });
     }
     let prev = MAIN.with(|m| m.replace(on_now));
@@ -3621,7 +3623,7 @@ fn par_start(prob: &MipProblem, verbose: bool) {
 }
 
 /// 受け取られずに残った並列の LCG を止めて捨てる
-fn par_abandon() {
+pub(crate) fn par_abandon() {
     if let Some(job) = PAR.with(|c| c.borrow_mut().take()) {
         job.stop.store(true, std::sync::atomic::Ordering::Relaxed);
         let _ = job.h.join();
@@ -3760,7 +3762,15 @@ fn par_join_inner(prob: &mut MipProblem, verbose: bool, conclude: bool) -> Optio
         if dep_any {
             s.obj_dep = true;
         }
-        let imported = s.eng.import_clauses(prob, &kept);
+        // 主の探索役の定義域は前の回の問題の行の数で作ってある (受け取りまでに前処理が行を足し・除くと、そのままでは行の番号がずれて落ちる:
+        // peg-solitaire-a3・traininstance2 の 4T、analysis/parlcg_20261213 4 節)。回の始めと同じく今の問題の定義域に置き直してから入れる
+        let mut dm = Domain::new(prob);
+        let imported = if dm.propagate(prob) {
+            s.eng.reset_domain(prob, &dm);
+            s.eng.import_clauses(prob, &kept)
+        } else {
+            0
+        };
         s.valid.extend(kept);
         if verbose {
             eprintln!("MIP: PARLCG: {} clauses kept ({imported} new to the main engine), {changed} bounds from units", seen.len());
