@@ -13652,3 +13652,11 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
   P58 60 秒の秒の sgm 比 (eh / def) 1T 1.009・4T 0.992、lcgproof 300 秒 1T 1.009・4T 0.893、解けた数は同じ。
   試作の秒は中央 0.11、最大 5.65 (shift-and-propagate を回して解なしの問題)。
 - 確かめ: cargo test 532、check_default 全部一致 (基準は書き直さない)、fuzz 1T・4T bad 0 (`ts` と既定の `t` の両方)。
+## 2026-12-13: 4T の前処理の空いたコアを使う試作 3 つ (どれも既定は切。HEAD5 の割り当て・利用者の指示)
+
+記録: analysis/parlcg_20261213。
+- `ENOMOTO_MIP_PRBPAR=1`: PRELCG P のプロービングを並列にする。巡ごとに列を K 個に分け、巡の始めの写しの探索役で調べ、塊の順に合わせる (決定的)。
+  P58+lcgproof 69 問 4T 60 秒で、時間比 0.965、解けた数 55/55、最初の P の結果は 2 回で全部一致。fuzz 4T は smallcoef 以外 bad 0。
+- `ENOMOTO_MIP_PARHOLD=p|r`: 並列の区間 (P の並列の巡・並列の LCG・根の内点法の並列の分解) の間、空きのコアの数を越える番号の解探しのスレッドを休ませる口。
+  mzzv42z 4T は 17.2 → 15.8 (PRBPAR) → 13.1 (+p) → 11.6 秒 (+pr)。広い組の比べはこれから。
+- `ENOMOTO_MIP_PARLCG=p|c`: P の後に裏でポートフォリオ (p) か cube-and-conquer (c) の LCG を決まった手間で回し、次の PRELCG の回の始めで受け取る。動くことだけ確かめた。
