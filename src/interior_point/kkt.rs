@@ -2034,6 +2034,9 @@ impl IpmKkt {
 
     /// 上段 `top`、下段 `-delta` で分解する。
     pub fn factor(&mut self, top: &[f64], delta: f64, mid_buf: &mut [f64]) -> bool {
+        // 試作 `ENOMOTO_MIP_PARHOLD` の `r` ([`crate::mip::fj::ParHold`]): 並列の分解の間は解探しのスレッドを休ませる
+        // 分解は rayon のプールの全部を使う (主のほか プールの数 − 1 本)
+        let _hold = crate::mip::fj::ParHold::enter(if !inner_seq() && crate::mip::fj::parhold('r') { rayon::current_num_threads().saturating_sub(1) } else { 0 });
         let t0 = ipm_prof_on().then(std::time::Instant::now);
         let ok = match self {
             IpmKkt::Normal(k) => k.factor(top, delta),
