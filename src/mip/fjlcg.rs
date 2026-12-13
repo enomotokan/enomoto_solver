@@ -7,6 +7,16 @@
 //! 決め打ちの判定 (0-1 かどうか) をせず成果で配る形にした。
 //!
 //! - 値の文字 `l`: LCG の腕を足し、腕の選びを Thompson 抽出にする ([`Alloc`])。
+//! - 値の文字 `r` (analysis/rrcpolish_20261213): 根の被約費用のサブ MIP が出した解を、[`PLcg`] と Local-MIP で磨く
+//!   ([`super::solver::Solver::rrc_polish`] は heuristics.rs)。巡で良くなる間だけ続ける。
+//! - 値の文字 `p` (polish all、同じ記録): 出どころを問わず新しい暫定解を、同じ磨きの巡で磨く ([`super::solver::Solver::fjlcg_polish_due`])。
+//!   予算は成果で伸び縮みする。
+//! - 値の文字 `c` (chain、analysis/lcgprimal_20261211 の 16 節。HEAD5 経由の利用者の指示): PRECHAIN の FJ・Local-MIP のスレッド
+//!   ([`super::prechain`] の worker) で暫定解が出たら、そのスレッドを FJLCG に移す。腕の配分を `l` の形にし、そのスレッドの最良の解
+//!   (ほかのスレッド・主の解の受け取りを含む) を `p` と同じ磨きの巡 (解探し向きの LCG → Local-MIP) で磨く。巡で良くなる間だけ続け、
+//!   もっと良い解が来たら次の巡はそこから。良くならなかった解には印 ([`sol_hash`]) を付けて磨き直さない。探索役はスレッドの中で別に持つ
+//!   (前処理の LCG の探索役は前処理と木の LCG に持ち越すので共有しない。学んだ節はその探索役の中だけで使う)。根に入ってスレッドが
+//!   1 本に減った後 (`ENOMOTO_T_MIP_PRECHAIN_ROOT_KEEP`) も同じ worker で続く。主のスレッドの `p` とは、PRECHAIN が前処理と根、`p` が根の後と木。
 //! - LCG の腕 ([`PLcg`]): 専用の LCG のスレッドとは別の探索役 (探す問題 `sp` の定義域から作る)。暫定解がない間は LCGPRIMAL の腕 1 の
 //!   target phase ([`super::lcg::Engine::set_primal`])、phase の初めは目的の良い側の境界 (目的が 0 の列は種で上下を選ぶ)。暫定解ができたら
 //!   phase をそのスレッドの最良の解に置く (暫定解の周り)。1 回は再スタート 1 回 (自然な単位) で、手間の予算は FJ の 1 切れと同じ秒。
@@ -26,6 +36,16 @@ use std::time::{Duration, Instant};
 pub(crate) fn has(c: char) -> bool {
     static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     V.get_or_init(|| env_str!("ENOMOTO_MIP_FJLCG").filter(|v| *v != "0" && *v != "off").unwrap_or("").to_string()).contains(c)
+}
+
+/// 解の印 (値のビットの FNV-1a。試作 `p` の「磨き終えた解」を覚えるのに使う)
+pub(crate) fn sol_hash(x: &[f64]) -> u64 {
+    let mut h = 0xcbf2_9ce4_8422_2325u64;
+    for v in x {
+        h ^= v.to_bits();
+        h = h.wrapping_mul(0x0100_0000_01b3);
+    }
+    h
 }
 
 /// 腕の番号

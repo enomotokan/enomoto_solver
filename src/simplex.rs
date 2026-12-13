@@ -99,11 +99,12 @@ fn dse_exact_row_sparse(lu: &sparse_lu::FtLu, i: usize, out: &mut [f64], et: &mu
 
 /// 超疎の厳密な DSE 重みの計算の作業を LU の決定的演算量カウンタに残さない (手放すときに計算の前の値へ戻す。
 /// `ENOMOTO_T_DSE_EXACT_TICKS=1` で残す)。密な従来の経路 (`ENOMOTO_DSE_EXACT_SPARSE=0`) では使わない (従来どおり数える)。
-struct DseTickGuard<'a>(&'a sparse_lu::FtLu, u64);
+/// あわせて、決定的な手間の時計 ([`crate::ticks`]) には超疎の経路の長さ m の固定の分を数えない (`ENOMOTO_DSE_UNIT_TICK` の `d`、[`sparse_lu::UnitTickGuard`])。
+struct DseTickGuard<'a>(&'a sparse_lu::FtLu, u64, #[allow(dead_code)] sparse_lu::UnitTickGuard);
 
 impl<'a> DseTickGuard<'a> {
     fn new(lu: &'a sparse_lu::FtLu) -> Self {
-        DseTickGuard(lu, lu.synth_tick())
+        DseTickGuard(lu, lu.synth_tick(), sparse_lu::UnitTickGuard::new('d'))
     }
 }
 
