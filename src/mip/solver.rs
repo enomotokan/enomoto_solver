@@ -7182,6 +7182,16 @@ pub(crate) fn better_obj(z: f64, b: f64, scale: f64) -> bool {
 /// (この根では `m` を止める)。`m` は残りのラウンドの見込みの秒を W にし、`e` は木の見込みの秒を W にするので食い違い、
 /// mik-250-20-75-4・n3div36・p200x1188c では `m` が 1〜7 ラウンドでループを抜け、根のヒューリスティクスも飛ばしたのに、
 /// 終わりの判定で再スタートせずそのまま木に入っていた
+/// 試作 `ENOMOTO_MIP_RR2_UNIFY=文字` (既定は切、analysis/cutgap_20261213 の 6.5・6.6 節): 根の早めの再スタートの判定の道を、根の終わりの判定
+/// ([`rootrestart2`] の `e`: 木の手間の見込み × 縮む割合 対 再スタートの手間) の式にそろえる。新しい固定の数は置かない。
+/// - `m`: カットのラウンドの頭の判定 (`m`) の次の段を、残りのラウンドの見込みの秒ではなく木の手間の見込み ([`Solver::rr2_tree_work`]) にする
+/// - `h`: 根のヒューリスティクスの後の早めの再スタート (被約費用の固定・RENS などの後、固定の割合 2.5% の閾値) を、`e` の式も通るときだけにする
+/// 今は `m` と `h` で抜けた後、終わりの判定が再スタートしないことがあり、カットのループや根のヒューリスティクスを飛ばしたまま木に入っていた
+/// (mik-250-20-75-4・n3div36・p200x1188c・qnet1)
+pub(crate) fn rr2_unify(c: char) -> bool {
+    env_str!("ENOMOTO_MIP_RR2_UNIFY").is_some_and(|v| v.contains(c))
+}
+
 pub(crate) fn rr2_resume_on() -> bool {
     env_str!("ENOMOTO_MIP_RR2_RESUME").is_some_and(|v| v != "0")
 }
@@ -9570,7 +9580,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         polish_dead: false,
         polish_done: None,
         polish_st: [0.0; 5],
-        polish_sel: super::fjlcg::PolishSel::new(params.seed ^ 0x504F_4C53_454C),
+        polish_sel: super::fjlcg::PolishSel::for_solver(params.seed ^ 0x504F_4C53_454C, params.restarts, params.submip || pool_tid != 0),
         polish_own: 0.0,
         gct_st: [0; 8],
         orbitope_reason_rows: 0,
@@ -12381,7 +12391,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             self.incumbent = Some((z, x));
             // 試作 `ENOMOTO_MIP_FJLCG` の `p` ([`Solver::fjlcg_polish_due`]): 出どころを問わず、次の受け取る点で磨く
-            if (super::fjlcg::has('p') || super::fjlcg::has('t')) && !self.params.submip && self.snap.is_none() {
+            if (super::fjlcg::has('p') || super::fjlcg::polish_select()) && !self.params.submip && self.snap.is_none() {
                 self.polish_due = true;
             }
             if good {
@@ -19107,6 +19117,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                             // 新たに固定された整数列が `ENOMOTO_T_MIP_EARLY_RESTART_FRAC` (0.025) 以上なら、残りの根のヒューリスティクスを飛ばして再スタートへ進む
                             if super::early_restart_on() && self.incumbent.as_ref().map(|(z, _)| *z) != z_before
                                 && self.proto_restart_ok(rst_fac(tunable!("ENOMOTO_T_MIP_EARLY_RESTART_FRAC", 0.025, f64)))
+                                && (!(rr2_unify('h') && rootrestart2('e') && !self.params.submip) || self.rr2_unify_heur_ok("unify h"))
                             {
                                 self.early_restart = true;
                         self.er_at.get_or_insert_with(std::time::Instant::now);
@@ -38465,19 +38476,47 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// 再スタートするかを見る。次の段の手間は [`Self::rr2_tree_work`] (今の LP の値を根の下界、ここまでのループの秒を使う)、縮む割合は
     /// `m` と同じく被約費用で固定できる列も数える。値を当てるために置いた根の下界とループの秒は元に戻す
     pub(super) fn rr2_resume_check(&mut self, t_cut: Instant, tk_cut: f64) -> bool {
+        let el = if rr2_det() { (crate::ticks::total() - tk_cut) * 1e-9 } else { t_cut.elapsed().as_secs_f64() };
+        let would = self.redcost_fixable_now().unwrap_or(0);
+        self.rr2_e_now(el, would, "resume check")
+    }
+
+    /// 根のカットのループの途中で、根の終わりの判定 (`e`) と同じ式を当てる: 次の段は [`Self::rr2_tree_work`] (今の LP の値を根の下界、
+    /// ループの秒 `el` を使う)、縮む割合は新たに固定した整数列 + 被約費用で固定できる列 `would` の割合。値を当てるために置いた根の下界と
+    /// ループの秒は元に戻す
+    fn rr2_e_now(&mut self, el: f64, would: usize, tag: &str) -> bool {
         let lb_keep = self.root_lb;
         let cut_keep = RR2_CUT_SECS.with(|c| c.get());
         self.root_lb = self.lp.objective() + self.p.offset;
-        let el = if rr2_det() { (crate::ticks::total() - tk_cut) * 1e-9 } else { t_cut.elapsed().as_secs_f64() };
         RR2_CUT_SECS.with(|c| c.set(el));
-        let would = self.redcost_fixable_now().unwrap_or(0);
         let free = self.p.nint.saturating_sub(self.root_fixed0);
         let s = (self.newly_fixed_ints() + would) as f64 / free.max(1) as f64;
         let w = self.rr2_tree_work();
-        let go = self.rr2_value(w, s, "resume check");
+        let go = self.rr2_value(w, s, tag);
         self.root_lb = lb_keep;
         RR2_CUT_SECS.with(|c| c.set(cut_keep));
         go
+    }
+
+    /// 試作 `ENOMOTO_MIP_RR2_UNIFY` の `m` ([`rr2_unify`]): [`Self::rr2_cut_restart_due`] の代わりに、根の終わりの判定と同じ式
+    /// ([`Self::rr2_e_now`]、`el` はここまでのループの秒) で、ループを抜けて再スタートするかを決める
+    pub(super) fn rr2_cut_restart_due_e(&mut self, el: f64) -> Option<usize> {
+        if self.params.submip || self.snap.is_some() || self.incumbent.is_none() || self.time_up() || env_str!("ENOMOTO_MIP_NO_RESTART").is_some() {
+            return None;
+        }
+        if self.params.restarts >= max_restarts(self.p) {
+            return None;
+        }
+        let would = self.redcost_fixable_now()?;
+        (would > 0 && self.rr2_e_now(el, would, "unify m")).then_some(would)
+    }
+
+    /// 試作 `ENOMOTO_MIP_RR2_UNIFY` の `h` ([`rr2_unify`]): 根のヒューリスティクスの後の早めの再スタート (固定の割合の閾値) を、
+    /// 根の終わりの判定 (`e`、[`Self::maybe_restart`]) と同じ式も通るときだけにする。根の下界とループの秒はカットのループの後に置いたもの
+    pub(super) fn rr2_unify_heur_ok(&self, tag: &str) -> bool {
+        let (_, nnz_new, nnz_free, _, _) = self.restart_shrink();
+        let s = nnz_new as f64 / nnz_free.max(1) as f64;
+        self.rr2_value(self.rr2_tree_work(), s, tag)
     }
 
     pub(super) fn rr2_cut_restart_due(&self, w: f64) -> Option<usize> {
@@ -39664,6 +39703,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 試作 `ENOMOTO_MIP_T1PRIMAL`: 回した回数・当たった回数を再スタートの後の solver に引き継ぐ
         if !self.params.submip {
             self.t1primal_carry();
+        }
+        // 試作 `ENOMOTO_MIP_FJLCG` の `v`: 磨く・続けるの選びの統計を再スタートの後の solver に引き継ぐ
+        if !self.params.submip && self.pool_tid == 0 {
+            self.polish_sel.carry();
         }
         // `ENOMOTO_MIP_TREEEFF` の `g` (試作): この再スタートの得 (新たな固定の数) を、2 回目以降の再スタートの閾値の数
         // ([`Self::maybe_restart`] と同じ `ENOMOTO_T_MIP_RESTART_FAC` × 分母) を期待の得として σ(ln(得 / 期待)) にし、後の solver に渡す
