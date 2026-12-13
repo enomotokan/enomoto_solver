@@ -367,6 +367,43 @@ FnawU の標本 (analysis/wasteaudit_20261213 の 2 節) と同じ道具 (gsampl
   - p200x1188c・rout・sp150x300d: round 2 の衝突の数が違う (6 対 0、25 対 24、7 対 27)。
 - 次に調べるなら、使った刻みが予算を大きく超える mc11 round 3 から (DETTRACE で衝突 0 の呼び出しの刻みの内訳を見る)。
 
+## 10. 葉の LP の同時実行の止め (DET1T の `P` に足した、commit e5359bfaa5) と plan7
+
+- 9 節で残った 9 問を追った。
+  - sp150x300d: 衝突は全部同じで、回 1 の葉の LP の手間 (LUM の部分) だけが 125678 と 126336 の 2 通りになっていた (DETTRACE に足した葉の LP の前後の行で見た)。
+  - 原因: 前処理の LCG の葉の LP は基底なしで解き始めるので、4T では二段解法と内点法の同時実行 (`TwoStageLp::solve` の `solve_race`) に入る。
+    どちらが勝つか、手間がいくつになるかが壁時計で決まる。
+  - 直し: `P` のときは、前処理の LCG の葉・途中の段の LP を 1 スレッドと同じ順で解く (`prelcg::no_race`)。1T の道筋は変わらない (check_default 全部一致)。
+- もう一つの源: 前処理の連鎖 (PRECHAIN L の FJ・Local-MIP のスレッド) の暫定解を、LCG が回の始めに受け取る時点。
+  - mc11 の予算の超えはこれ。暫定解がまだ届かない実行では、打ち切り値なしで探して予算を超えた。
+  - `ENOMOTO_MIP_PRECHAIN=0` にすると、mc11・rout・chromaticindex512-7・neos-827175 は 3 回とも同じになった。
+  - 連鎖のスレッドは秒で動いている (FJ の 1 切れ 0.2 秒、腕の配分も秒) ので、受け渡しの時点だけを合わせても決定的にはならない。
+    歩調合わせの試作 (DET1T の `C`) を別に作る (11 節)。
+
+### plan7 (res7_p58l.jsonl、P58 + lcgproof の 69 問、4T、種 1、60 秒、集計 agg7.py)
+
+形は dq = 新しい既定 (`no_race` を含む)、dqr = dq の繰り返し、dw = 前の形 (onilkW)。
+
+| 形 | 解けた数 (69 問中) | 時間の比 (幾何平均、dq 比) | 1 秒超 (55 問) | 最初の暫定解の時刻の比 | 値の食い違い |
+|---|---|---|---|---|---|
+| dq | 55 | 1 | 1 | 1 | 0 |
+| dqr | 55 | 1.021 | 1.007 | 1.017 | 0 |
+| dw | 55 | 1.010 | 1.019 | 1.056 | 0 |
+
+- 遅くはならない (dw は dq より 1〜2 % 遅い。揺れの中)。
+  - 大きく違った問題 (秒、dq / dqr / dw): mas76 6.1 / 13.4 / 10.6、neos-911970 33.6 / 12.7 / 14.3、noswot 3.9 / 3.3 / 9.5、nu25-pr12 1.7 / 1.6 / 2.7。
+  - mas76・neos-911970 は dq と dqr の間でも同じほど違うので、4T の木の揺れ。
+- 最初の前処理の PRELCG の行の一致 (9 節と同じ比べ方):
+
+| 比べたもの | 一致 (69 問中) |
+|---|---|
+| dq と dqr | 68 |
+| plan6 の dp と dpr | 60 |
+| plan4 の d4 と d4r | 58 |
+
+- logs/ の dw のログは plan7 のもので上書きした (plan6 の dw のログは commit f749000854 にある)。
+- 違ったのは chromaticindex512-7 だけ (連鎖の暫定解の受け取り)。mc11 など連鎖の源の問題は、この 2 回では暫定解の届く時点がたまたまそろった。
+
 ## ファイル
 
 - run.py: 計測の台本 (dseunit_20261213/run.py の写し。残す行に PRELCG P・PRBPAR を足した)。tags.json: 形。
@@ -375,5 +412,6 @@ FnawU の標本 (analysis/wasteaudit_20261213 の 2 節) と同じ道具 (gsampl
 - plan4.sh・plan4.out・res4_six.jsonl・res4_p58l.jsonl・fuzz4.out: 7 節。
 - plan5.sh・plan5.out・res5_p58l.jsonl・shrink5.py・shrink5.md: 8 節。
 - plan6.sh・plan6.out・res6_p58l.jsonl・agg6.py: 9 節。
+- plan7.sh・plan7.out・res7_p58l.jsonl・agg7.py: 10 節。
 - gtl.py: gsample の標本を時刻ごとに並べる。
 - try/: 試しのログ・標本 (gzip)。
