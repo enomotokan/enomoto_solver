@@ -141,6 +141,10 @@ mik-250-20-75-4 のノード数が 20449 → 22831 に変わった (目的値は
 2026-12-13 (LINMIR_TICK): LCG の c-MIR と線形の解析の遡りの手間を LCG の手間の時計に数える直し (`ENOMOTO_MIP_LINMIR_TICK`、既定で入、HEAD5 の依頼、
 analysis/deadline_20261213 の 5 節) で mik-250-20-75-4 のノード数が 22831 → 20825 に変わった (目的値は同じ。2 回解いて同じ) ので、`ref_default.json` を
 書き直した (版 987a09429)。`ENOMOTO_MIP_LINMIR_TICK=0` を引数で渡すと前の基準と全部一致する。
+2026-12-13 (2 回目): 4T の前処理の並列と PRGROW の既定化 (analysis/combo_20261213) では 6 問とも基準と一致したので、`ref_default.json` は書き直していない。
+2026-12-13 (3 回目): `ENOMOTO_T_CUTSEL_HIGHS_MAXPAR` の既定 0.1 → 0.5 (par05、analysis/worse_dual2_20261212 の 18 節・22 節) で exp-1-500-5-5 のノード数が 0 → 1、
+qnet1 のノード数が 16 → 56 に変わった (目的値は同じ。2 回解いて同じ) ので、`ref_default.json` を書き直した。`ENOMOTO_T_CUTSEL_HIGHS_MAXPAR=0.1` を引数で渡すと
+前の基準と全部一致する。
 """
 import json, os, subprocess, sys
 from pathlib import Path
