@@ -13587,3 +13587,16 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
 - P58 + lcgproof 69 問の時間比 (LCGF / 前の形): 1T 0.992 (qiu 54 → 20 秒、mc11 は解けなくなる)、4T 1.031 (mc11 13.7 → 51 秒)。
 - 確かめ: cargo test 530、check_default は mik のノード数が変わり基準を取り直した、fuzz 1T・4T bad 0、P58 1T の決定性 (一致 45、食い違いは時間切れの回だけ)。
   analysis/sat40lcg_20261212 の 5・6 節
+
+## 2026-12-13: 厳密な DSE 重みの計算の中の超疎の単位 BTRAN の手間の数えの直し (`ENOMOTO_DSE_UNIT_TICK`、既定で入、`=0`・`off` で前の数え。HEAD5 の依頼)
+
+記録: analysis/dseunit_20261213。
+- 原因: 尺度を揃えた写しの後の温めた解き直しで、厳密な DSE 重みを行数 m 回の超疎の単位 BTRAN で作り直す。その 1 回ごとに長さ m の固定の分
+  (`u_transpose_sweep_heap` の `tk = m` と `add_tick(m)`) を数えていた。ns1116954 では根の LP の手間が 74.5 tick-秒 (実際は約 8 秒) となり、
+  手間で測る ROOTLCG `l` の予算が膨らんだ (impabs の後の LCG の伸び、analysis/rootlp_iter_20261211 の 16 節)。
+- 直し: `DseTickGuard` の間は、超疎の経路の手間を触れた位置の数だけ数える (全走査に落ちたら m)。演算は変えない。
+- 結果: ns1116954 1T の根の LP 15.1 → 9.4 秒 (LCG 12.5 → 2.4 秒)、turama 8.0 → 3.6 秒 (LCG 10.0 → 2.0 秒)。
+  P58 1T 60 秒の時間比 (既定 / 前の形) 1.014、解けた数 43 / 44 (差は道筋で揺れる neos-911970)、根の LP の秒の和 21.3 → 13.3。
+- 確かめ: cargo test 530、check_default は mik のノード数が変わり基準を取り直した (`=0` で前の基準と全部一致)、fuzz 1T・4T は smallcoef 以外 bad 0、
+  P58 1T の決定性 (2 回で解けた問題は全部一致、食い違いは時間切れの回だけ)。
+- 残り: `binv_row` も同じ数えで、次の候補。

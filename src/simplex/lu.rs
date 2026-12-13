@@ -7854,7 +7854,11 @@ impl FtLu {
             }
         }
         self.add_tick(tk_batch);
-        self.add_tick(m as u64);
+        // 厳密な DSE 重みの計算の中 ([`unit_tick_on`]) の超疎の経路では、長さ m の固定の分を数えない (`L^T` 段の全走査に落ちたら下で数える)
+        let unit_tick = list_ok && unit_tick_on();
+        if !unit_tick {
+            self.add_tick(m as u64);
+        }
         if list_ok {
             let ok = if *bitqueue {
                 lq.ensure(self.base.m);
@@ -7862,6 +7866,10 @@ impl FtLu {
             } else {
                 self.l_transpose_hyper_out(w, out, cap.as_deref_mut(), touch, marks, lheap, y, rows)
             };
+            if unit_tick {
+                // `L^T` 段は触れた位置の数 (全走査に落ちたら m) を数える
+                self.add_tick(if ok { touch.len() as u64 } else { m as u64 });
+            }
             if ok {
                 *rows_valid = true;
                 prof_btran(3, 1);
@@ -7896,7 +7904,9 @@ impl FtLu {
         let m = self.base.m;
         // tick は関数の中で足し合わせて最後に 1 回だけ加える (合計は同じ。複数スレッドからの BTRAN (クロスオーバーの双対の押し出しの
         // 先読み) で、行ごとの不可分な加算が共有のキャッシュ行を取り合わないように)
-        let mut tk = m as u64;
+        // 厳密な DSE 重みの計算の中 ([`unit_tick_on`]) では、超疎の経路の手間を走査した分だけにする (長さ m の固定の分を足さない)
+        let unit_tick = unit_tick_on();
+        let mut tk = if unit_tick { 0 } else { m as u64 };
         let limit = (tunable!("ENOMOTO_T_BTRAN_HYPER_FRACTION", BTRAN_HYPER_FRACTION, f64) * m as f64) as usize;
         marks.begin();
         heap.qclear();
@@ -7933,6 +7943,9 @@ impl FtLu {
             if touch.len() > limit {
                 // 残り (キー `k` より後) は全走査で処理する。
                 heap.qclear();
+                if unit_tick {
+                    tk += m as u64;
+                }
                 let ns = self.singles.len();
                 let total = ns + self.u_seq.n_headers();
                 for kk in k + 1..total {
@@ -10460,5 +10473,40 @@ mod hnf_singular_tests {
             eprintln!("factorize accepted: x = {x:?}");
         }
         assert!(r.is_none());
+    }
+}
+
+thread_local! {
+    /// [`unit_tick_on`] の印 ([`UnitTickGuard`] が立てる)
+    static UNIT_TICK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// `ENOMOTO_DSE_UNIT_TICK` (既定は入、`0`・`off` で前の数え方): 厳密な DSE 重みの計算 (行ごとの超疎の単位 BTRAN を m 回) の中では、
+/// 超疎の経路の手間を走査した分だけにし、長さ m の固定の分 (`U^T` 段の始めと `L^T` 段の m) を数えない。前の数え方では m 回で
+/// 2m^2 になり、尺度つきの写しの後の温めた解き直し (重みが渡らない) で ns1116954 (m = 11.9 万) が壁時計 1.7 秒に対して
+/// 手間 59 秒になり、手間で数える LCG の取り分 (ROOTLCG l) を膨らませた (analysis/dseunit_20261213)
+#[inline]
+pub(crate) fn unit_tick_on() -> bool {
+    UNIT_TICK.with(|c| c.get())
+}
+
+fn unit_tick_enabled() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| !matches!(env_str!("ENOMOTO_DSE_UNIT_TICK"), Some("0" | "off")))
+}
+
+/// [`unit_tick_on`] を立て、捨てるときに元に戻す見張り
+pub(crate) struct UnitTickGuard(bool);
+
+impl UnitTickGuard {
+    pub(crate) fn new() -> Self {
+        UnitTickGuard(UNIT_TICK.with(|c| c.replace(unit_tick_enabled())))
+    }
+}
+
+impl Drop for UnitTickGuard {
+    fn drop(&mut self) {
+        let prev = self.0;
+        UNIT_TICK.with(|c| c.set(prev));
     }
 }
