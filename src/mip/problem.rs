@@ -324,11 +324,16 @@ impl MipProblem {
                     // 成り立つ形に広げる。費用を下げる向きに x_j を動かすのを止める側 (行ごとに上の `side` と同じ) が、どの行でも無限か
                     // 整数 (side / a が整数) で、他の列が (暗黙の) 整数で係数の比も整数なら、最適解の x_j は境界か、ある行の側を等号に
                     // する値なので整数。assign1-5-8 の超過分の列 (5 本の行に入る) を HiGHS は implied integer と見なす
-                    [self.col_lo[j], self.col_up[j]].iter().all(|&v| !v.is_finite() || integral(v))
+                    let ok = [self.col_lo[j], self.col_up[j]].iter().all(|&v| !v.is_finite() || integral(v))
                         && self.cols[j].iter().all(|&(i, a)| {
                             let side = if (self.cost[j] > 0.0) == (a > 0.0) { self.row_lo[i] } else { self.row_up[i] };
                             (!side.is_finite() || integral(side / a)) && self.rows[i].iter().all(|&(k, b)| k == j || (mark[k] && integral(b / a)))
-                        })
+                        });
+                    // 診断 `ENOMOTO_MIP_DUAL_IMPLINT_MULTI_LOG`: 広げた判定で印がついた列を出す (fuzz で判定が働いたかを数える)
+                    if ok && env_str!("ENOMOTO_MIP_DUAL_IMPLINT_MULTI_LOG").is_some() {
+                        eprintln!("IMPLINT_MULTI: column {j} ({} rows)", self.cols[j].len());
+                    }
+                    ok
                 }) || (dual && self.cols[j].len() == 1 && self.cost[j] != 0.0 && {
                     let (i, a) = self.cols[j][0];
                     // 費用を下げる向きに x_j を動かすのを止める行の側: c > 0 なら x_j を減らすので、a > 0 なら行の値が
