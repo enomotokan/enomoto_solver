@@ -1562,6 +1562,9 @@ pub(super) struct Solver<'a, L: MipLp> {
     pub(super) rr2_m_left: bool,
     /// 試作 `ENOMOTO_MIP_RR2_RESUME` ([`rr2_resume_on`]): この根では `m` の判定をしない (抜けた後の終わりの判定が再スタートしないと決め、ループを続け直した)
     pub(super) rr2_m_off: bool,
+    /// 試作 `ENOMOTO_MIP_RR2_RESUME=c` ([`rr2_resume_cap_on`]): 続け直したループの時間の上限 (上限の秒, 続け直した時刻, その時の手間)。
+    /// 上限は `m` で抜けた時点までのループの秒 (1 スレッドの決定的な時計 [`rr2_det`] なら手間の秒)
+    pub(super) rr2_resume_cap: Option<(f64, Instant, f64)>,
     /// `ENOMOTO_MIP_TREE_RESTART=inc` (試作): 木の中で暫定解が良くなった (木のループの頭で再スタートを判定する)。
     tree_restart_check: bool,
     /// `ENOMOTO_MIP_TREE_RESTART` (試作、[`Self::tree_restart_due`]): 次に調べる全体のノード数、木が大きいと見積もった判定の続いた回数、
@@ -7165,6 +7168,13 @@ pub(crate) fn rr2_resume_on() -> bool {
     env_str!("ENOMOTO_MIP_RR2_RESUME").is_some_and(|v| v != "0")
 }
 
+/// [`rr2_resume_on`] の値に `c` を含むとき: 続け直したループに時間の上限を持たせる。上限は `m` で抜けた時点までのループの秒
+/// (新しい固定の数は置かない)。上限を超えたら、ラウンドの頭で止める (続け直した後、少なくとも 1 ラウンドは回す)。
+/// 上限なしでは、続け直しで木に入る時刻が 1.10〜1.17 倍に延びた (qnet1 は 0.2 → 2 秒、analysis/cutgap_20261213 の 6.4 節)
+pub(crate) fn rr2_resume_cap_on() -> bool {
+    env_str!("ENOMOTO_MIP_RR2_RESUME").is_some_and(|v| v.contains('c'))
+}
+
 pub(crate) fn rootrestart2(c: char) -> bool {
     // 既定は me (2026-12-12、利用者の承認)。1 スレッドの判定は手間の秒 ([`rr2_det`]) で数えるので走りごとに変わらない
     // (2026-12-10 の根の周りの既定化では、判定が壁時計の秒だったため見送っていた)。`0`・`off`・`none` で前の形 (固定の割合の閾値) に戻る
@@ -9042,6 +9052,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         l63_cut_left: false,
         rr2_m_left: false,
         rr2_m_off: false,
+        rr2_resume_cap: None,
         tree_restart_check: false,
         tr_next: 0,
         tr_huge: 0,
@@ -18281,7 +18292,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         self.l63_cut_left = false;
                         self.rr2_m_off = true;
                         let o0 = self.lp.objective() + self.p.offset;
+                        if rr2_resume_cap_on() {
+                            let el = if rr2_det() { (crate::ticks::total() - tk_cut) * 1e-9 } else { t_cut.elapsed().as_secs_f64() };
+                            self.rr2_resume_cap = Some((el, Instant::now(), crate::ticks::total()));
+                        }
                         cut_ok = self.root_cut_loop(root_iters);
+                        self.rr2_resume_cap = None;
                         if self.params.verbose {
                             eprintln!(
                                 "MIP: RR2_RESUME: the cut loop resumed after the early restart was declined: obj {o0:.10e} -> {:.10e} ({:.2}s)",
