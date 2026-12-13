@@ -49,6 +49,7 @@ pub(crate) mod lcg;
 pub(crate) mod clause_simp;
 pub(crate) mod lcgthread;
 pub(crate) mod lcgprimal;
+pub(crate) mod lockfill;
 pub(crate) mod proprepair;
 pub(crate) mod clauselen;
 pub(crate) mod lcgwaste;
