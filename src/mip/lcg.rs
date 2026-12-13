@@ -1524,6 +1524,10 @@ impl Engine {
     /// - `k`: 列挙の途中の止めを、壁時計の経過の割合 (`ENUM_ADAPT` の `s`。PRELCG `P` の重い秒が「経過」に入り、ex9 では 0.77 秒で 40 列を
     ///   固定していた列挙を 400 行のうち 16 行で止めた) の代わりに、ticks で数えた「列挙の得 ÷ 手間」が直前の巡の列の調べの「得 ÷ 手間」を
     ///   下回ったら止める、にする (手間を同じ物差しで比べる。新しい閾値なし。直前の巡がなければ止めない)
+    /// - `b` (analysis/presolvegap_20261213 の案 N1): `PRBSIMPLE` の `n` があっても巡の列挙を回し、行の数・空振りの上限と途中の止め
+    ///   (`ENUM_ADAPT` の `s`・`z`、`k`) を使わず、列の探りと同じ手間の上限 ([`ProbeCap`]) だけで止める (新しい閾値なし)。
+    ///   net12 は決め手の行が並びの 600 番より後ろにあり、`z` の止め (16 行) では届かない
+    /// - `o` (同じく案 N2): 列挙の候補の行を、列の含意の数 (x = 1 側 × x = 0 側) の平均の大きい順に並べる (HiGHS の並べ方に寄せる)
     /// - `a`: 巡の列挙を列の調べの後に回す (列の調べで分かった含意を列挙の伝播に使う。普通のプロービングの「プロービングの後の列挙」と同じ順。
     ///   `k` と合わせると物差しはその巡の列の調べ)
     pub fn prbenum(c: char) -> bool {
@@ -1690,18 +1694,42 @@ impl Engine {
         // `probe_enum`: 短い 0-1 行の列挙 (写しの定義域で回し、どの解でも成り立つ境界は長さ 1 の衝突 (連続列は共通の境界)、
         // どの解にも現れない文字の組は含意の表、どの解でも同じ・逆の列の組は同値として、探索役に入れる)
         let enum_t0 = std::time::Instant::now();
-        if self.probe_full && std::mem::take(&mut self.probe_enum) && !Self::probe_simple('n') {
+        // 試作 `ENOMOTO_MIP_PRBENUM` の `b` ([`Self::prbenum`]): `PRBSIMPLE` の `n` があっても列挙を回し、列の探りと同じ手間の上限 (`probe_cap`) で止める。
+        // 上限の数えの始めを列挙の前に置く (列挙の手間も列の探りと同じ予算から使う)。上限に届いていれば列挙しない
+        let pb = Self::prbenum('b') && self.probe_cap.is_some();
+        let pcap = if pb {
+            self.probe_cap.as_mut().and_then(|c| {
+                if c.start.0 == u64::MAX {
+                    c.start = (d.debug_work(), super::domain::act_work(), super::domain::chg_count(), self.impl_edges.len());
+                }
+                let base = if c.gained { c.cap1 } else { c.cap0 };
+                let lim = base - c.w[3] * self.impl_edges.len().saturating_sub(c.start.3) as f64;
+                (!c.stopped && c.pwork(&d, self.impl_edges.len()) < base).then_some(([c.w[0], c.w[1], c.w[2]], (c.start.0, c.start.1, c.start.2), lim))
+            })
+        } else {
+            None
+        };
+        if self.probe_full && std::mem::take(&mut self.probe_enum) && (!Self::probe_simple('n') || pcap.is_some()) {
             let bin0: Vec<bool> = (0..p.n).map(|j| p.is_int[j] && d.lo[j] == 0.0 && d.up[j] == 1.0).collect();
             let (mut eq, mut ed) = (Vec::new(), Vec::new());
             let mut d2 = d.clone();
             let ec = (!self.enum_clauses.is_empty()).then(|| super::EnumClauses::new(&self.enum_clauses));
             super::ENUM_TICK_REF.with(|c| c.set(self.enum_ref.filter(|_| Self::prbenum('k'))));
+            super::ENUM_PCAP.with(|c| c.set(pcap));
             let res = super::enumerate_rows(p, &mut d2, &bin0, Some(&mut eq), Some(&mut ed), ec.as_ref());
             super::ENUM_TICK_REF.with(|c| c.set(None));
+            super::ENUM_PCAP.with(|c| c.set(None));
             drop(d2);
             let ok = match res {
                 None => false,
                 Some((wc, _, _)) => {
+                    // `b`: 列挙の固定・締めも列の探りの成果と同じに数える (成果の後の上限 `cap1`・巡の続き)
+                    if pcap.is_some() && !wc.is_empty() {
+                        if let Some(c) = self.probe_cap.as_mut() {
+                            c.contingent += wc.len() as f64;
+                            c.gained = true;
+                        }
+                    }
                     let l0 = d.stack_len();
                     for (k, upper, v) in wc {
                         d.set_external(false);

@@ -319,6 +319,16 @@ impl MipProblem {
                     self.row_lo[i] == self.row_up[i]
                         && integral(self.row_lo[i] / a)
                         && self.rows[i].iter().all(|&(k, b)| k == j || (mark[k] && integral(b / a)))
+                }) || (dual && self.cols[j].len() > 1 && self.cost[j] != 0.0 && dual_implint_multi() && {
+                    // 試作 `ENOMOTO_MIP_DUAL_IMPLINT_MULTI` (既定は切、analysis/cutgap_20261213 の 10.3 節): 1 本の行の判定を、列の入るどの行でも
+                    // 成り立つ形に広げる。費用を下げる向きに x_j を動かすのを止める側 (行ごとに上の `side` と同じ) が、どの行でも無限か
+                    // 整数 (side / a が整数) で、他の列が (暗黙の) 整数で係数の比も整数なら、最適解の x_j は境界か、ある行の側を等号に
+                    // する値なので整数。assign1-5-8 の超過分の列 (5 本の行に入る) を HiGHS は implied integer と見なす
+                    [self.col_lo[j], self.col_up[j]].iter().all(|&v| !v.is_finite() || integral(v))
+                        && self.cols[j].iter().all(|&(i, a)| {
+                            let side = if (self.cost[j] > 0.0) == (a > 0.0) { self.row_lo[i] } else { self.row_up[i] };
+                            (!side.is_finite() || integral(side / a)) && self.rows[i].iter().all(|&(k, b)| k == j || (mark[k] && integral(b / a)))
+                        })
                 }) || (dual && self.cols[j].len() == 1 && self.cost[j] != 0.0 && {
                     let (i, a) = self.cols[j][0];
                     // 費用を下げる向きに x_j を動かすのを止める行の側: c > 0 なら x_j を減らすので、a > 0 なら行の値が
@@ -728,4 +738,10 @@ mod tests {
         assert_eq!(super::step_of_coefs_dec(&[1.0, 1e-20]), None);
         assert_eq!(super::step_of_coefs_dec(&[1.0, 0.0]), None);
     }
+}
+
+/// 試作 `ENOMOTO_MIP_DUAL_IMPLINT_MULTI` (既定は切、analysis/cutgap_20261213 の 10.3 節): 双対側の暗黙の整数の判定
+/// ([`MipProblem::implied_integers`]) を、2 本以上の行に入る列にも使う
+pub(crate) fn dual_implint_multi() -> bool {
+    env_str!("ENOMOTO_MIP_DUAL_IMPLINT_MULTI").is_some_and(|v| v != "0")
 }
