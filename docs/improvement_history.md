@@ -13721,3 +13721,12 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
   解けた数は lcgproof 4T の wachplan (揺れの大きい問題) を除いて同じ。mas74 の 4T の遅れは、3 回ずつの繰り返しで揺れの幅に入ることを確かめた (幾何平均 109.7 → 104.4 秒)。
 - 1T で道筋が変わる問題: bnatt500、graph20-20-1rand、net12、noswot、ns1208400 (55 組中 5 問)。
 - 確かめ: check_default 全部一致 (基準は書き直さない)、cargo test、fuzz 1T・4T (highspy 1.16.1) は 22 本とも bad 0。
+
+## 2026-12-13: カットの選びの平行度の上限の既定を 0.1 → 0.5 に (par05、`ENOMOTO_T_CUTSEL_HIGHS_MAXPAR=0.1` で前の形。HEAD5 の依頼・利用者の承認)
+
+記録: analysis/worse_dual2_20261212 の 18 節・22 節 (計測)、analysis/combo_20261213 の「par05 の既定化」の節 (既定化と道筋の変わる問題)。
+- 結果: P58 + lcgproof 69 問 60 秒の時間の幾何平均 par05 / 既定 1T 1.020・4T 0.992 / 1.002 (解けた数は同じ)。leo1 の根の下界 3.8857e8 → 3.9466e8。
+  遅くなる neos17・dcmulti は、根の後のヒューリスティクスが当たる時刻の違いによる (22 節)。
+- 1T で道筋が変わる問題: 49 問中 13 問 (一覧は combo_20261213)。
+- 確かめ: check_default で exp-1-500-5-5 (0 → 1)・qnet1 (16 → 56) のノード数が変わり、基準を書き直した (0.1 で前の基準と全部一致)。
+  cargo test、fuzz 1T・4T (highspy 1.16.1) は 22 本とも bad 0。
