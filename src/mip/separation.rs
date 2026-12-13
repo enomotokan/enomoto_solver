@@ -33,7 +33,7 @@ fn probe_tk_over() -> bool {
 /// 解き直しを別のスレッドで行い、その間に主のスレッドで解き直す前の点 x_k の分離を先回りで回す (足したカットの行も集約に使える形)。
 /// 次のラウンドでは、先回りの候補を新しい点 x_{k+1} で効き目を計り直し、違反するもの (判定は `ENOMOTO_MIP_SYMAVG` の候補と同じ式) を使う。
 /// 値に `r` を含めば次のラウンドの新しい分離を飛ばして先回りの候補だけを使う (違反するものが 1 本もなければ新しく分離する)。
-/// 含まなければ新しい分離の候補に足す。空いたコア ([`super::fj::free_cores`]) が無いラウンドは今の逐次の形
+/// 含まなければ新しい分離の候補に足す。空いたコア ([`super::fj::free_cores`]) が無いラウンドと、直前に測った LP の秒が分離の秒より短いラウンドは今の逐次の形
 pub(super) fn cutpipe_mode() -> Option<char> {
     env_str!("ENOMOTO_MIP_CUTPIPE").filter(|v| *v != "0").map(|v| if v.contains('r') { 'r' } else { 'a' })
 }
@@ -2632,6 +2632,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let cutpipe = cutpipe_mode().filter(|_| !self.params.submip && job.is_none());
         let mut pipe_spec: Option<(Vec<Candidate>, Vec<Candidate>)> = None;
         let mut pipe_cnt = (0usize, 0usize, 0usize);
+        // 直前に測った分離の秒と LP の秒 (先回りなら別スレッドの LP の秒と先回りの分離の秒)。LP のほうが長いときだけ重ねる (分離のほうが長いと
+        // 重ねても周は縮まず、写しと道筋の違いの分だけ損。analysis/cutpipe_20261213 の h80x6320d)
+        let mut pipe_sl = (f64::INFINITY, 0.0f64);
+        let mut pipe_r_round = false;
         loop {
             self.poll_fj_thread();
             if self.root_gap_closed() {
@@ -3472,6 +3476,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         eprintln!("MIP: cut round {round}: CUTPIPE: {} of {n0} look-ahead candidates violated at the new point", c1.len() + c2.len());
                     }
                     if cutpipe == Some('r') && !(c1.is_empty() && c2.is_empty()) {
+                        pipe_r_round = true;
                         (c1, c2)
                     } else {
                         let (mut a, mut b) = self.separate_face_split(&x, false);
@@ -4038,6 +4043,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             let sep_secs = t_sep.elapsed().as_secs_f64();
             sep_tot += sep_secs;
+            if !std::mem::take(&mut pipe_r_round) {
+                pipe_sl.0 = sep_secs;
+            }
             nrounds += 1;
             let sel_secs = t_sel0.elapsed().as_secs_f64() - pool_secs;
             if prof {
@@ -4393,13 +4401,17 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 crate::simplex::mip_lp::FORCE_RESUME_ONCE.with(|c| c.set(true));
             }
             // 試作 `ENOMOTO_MIP_CUTPIPE` ([`cutpipe_mode`]): 空いたコアがあれば LP を別のスレッドで解き、その間に x_k を先回りで分離する
-            let pipe_go = cutpipe.is_some() && dump_dir.is_none() && super::fj::free_cores() >= 1 && !crate::ticks::has_gate() && !PROBE_TK.with(|c| c.get().1.is_finite()) && !self.time_up();
+            let pipe_go = cutpipe.is_some() && dump_dir.is_none() && super::fj::free_cores() >= 1 && !crate::ticks::has_gate() && !PROBE_TK.with(|c| c.get().1.is_finite()) && !self.time_up() && pipe_sl.1 >= pipe_sl.0;
             let mut st = if pipe_go {
-                let (st, spec) = self.cutpipe_solve(&x, SolveLimits { iteration_limit: solve_lim, cutoff: cut_cutoff, deadline: lp_deadline });
+                let (st, spec, sl) = self.cutpipe_solve(&x, SolveLimits { iteration_limit: solve_lim, cutoff: cut_cutoff, deadline: lp_deadline });
                 pipe_spec = Some(spec);
+                pipe_sl = sl;
                 st
             } else {
-                self.lp.solve(&SolveLimits { iteration_limit: solve_lim, cutoff: cut_cutoff, deadline: lp_deadline })
+                let t = std::time::Instant::now();
+                let st = self.lp.solve(&SolveLimits { iteration_limit: solve_lim, cutoff: cut_cutoff, deadline: lp_deadline });
+                pipe_sl.1 = t.elapsed().as_secs_f64();
+                st
             };
             // 試作 `ENOMOTO_MIP_HO5_CUTLP_GAIN` ([`ho5_cutlp_gain`]): 上限 (進みの判定) で止まったカットの LP が、出発の目的値から
             // 大きく伸びていたら、外さずに止まったところから続けて解き切る
@@ -5550,9 +5562,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// 写しのほう (解き直す前の点 `x` のまま、足した行を含む) を使って `x` を分離する。解いた LP を戻し、(LP の結果, 先回りの候補) を返す。
     /// LP の求解が読むスレッドの印 (`PROGRESS_STOP_ONCE`・`FORCE_RESUME_ONCE`・`DSE_SAMPLE_ONCE`)・手間の時計 (数え・期限・vclock)・止めの旗は
     /// 別のスレッドへ写し、そのスレッドの手間の増えた分を主に足す (手間の数えは逐次と同じ量になる)
-    fn cutpipe_solve(&mut self, x: &[f64], lim: SolveLimits) -> (LpStatus, (Vec<Candidate>, Vec<Candidate>)) {
+    fn cutpipe_solve(&mut self, x: &[f64], lim: SolveLimits) -> (LpStatus, (Vec<Candidate>, Vec<Candidate>), (f64, f64)) {
+        let t0 = std::time::Instant::now();
         let copy = self.lp.clone();
         let mut lp = std::mem::replace(&mut self.lp, copy);
+        let t_clone = t0.elapsed().as_secs_f64();
         let ps = crate::simplex::mip_lp::PROGRESS_STOP_ONCE.with(|c| c.take());
         let fr = crate::simplex::mip_lp::FORCE_RESUME_ONCE.with(|c| c.replace(false));
         let ds = crate::simplex::slope_intercept_dual::DSE_SAMPLE_ONCE.with(|c| c.take());
@@ -5561,7 +5575,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let vc = crate::ticks::vclock();
         let halt = crate::cancel::inherit().flag();
         let _hold = super::fj::ParHold::enter(1);
-        let (lp, st, d, spec) = std::thread::scope(|sc| {
+        let (lp, st, d, spec, sl) = std::thread::scope(|sc| {
             let h = sc.spawn(move || {
                 crate::cancel::with_halt(halt, || {
                     crate::ticks::add_raw(&raw0);
@@ -5572,19 +5586,26 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     crate::simplex::mip_lp::PROGRESS_STOP_ONCE.with(|c| c.set(ps));
                     crate::simplex::mip_lp::FORCE_RESUME_ONCE.with(|c| c.set(fr));
                     crate::simplex::slope_intercept_dual::DSE_SAMPLE_ONCE.with(|c| c.set(ds));
+                    let t1 = std::time::Instant::now();
                     let st = lp.solve(&lim);
+                    let t_lp = t1.elapsed().as_secs_f64();
                     let r1 = crate::ticks::raw();
                     let d: [u64; crate::ticks::NK] = std::array::from_fn(|k| r1[k].saturating_sub(raw0[k]));
-                    (lp, st, d)
+                    (lp, st, d, t_lp)
                 })
             });
+            let t1 = std::time::Instant::now();
             let spec = self.separate_face_split(x, false);
-            let (lp, st, d) = h.join().expect("CUTPIPE LP thread");
-            (lp, st, d, spec)
+            let t_sep = t1.elapsed().as_secs_f64();
+            let (lp, st, d, t_lp) = h.join().expect("CUTPIPE LP thread");
+            if self.params.verbose && env_str!("ENOMOTO_MIP_CUTPIPE_LOG").is_some() {
+                eprintln!("MIP: CUTPIPE: clone {t_clone:.3}s, LP {t_lp:.3}s (thread), look-ahead separation {t_sep:.3}s, total {:.3}s", t0.elapsed().as_secs_f64());
+            }
+            (lp, st, d, spec, (t_sep, t_lp))
         });
         self.lp = lp;
         crate::ticks::add_raw(&d);
-        (st, spec)
+        (st, spec, sl)
     }
 
     fn cutstop_log(&self, reason: &str, rounds: usize, max_rounds: usize, phase2: bool, stall: usize, intobj_stall: usize, first_obj: f64, t_loop: std::time::Instant, bg: bool, lp_ok: Option<bool>) {
