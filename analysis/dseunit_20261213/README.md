@@ -68,15 +68,35 @@ src/simplex/lu.rs と src/simplex.rs を直した。
 - fuzz の一式 1T・4T (fuzz.out): smallcoef 以外は bad 0。smallcoef は 1T 128・4T 131 で、前からの分 (129/131 前後) と同じ水準。
 - cargo test: 530 通過・0 失敗。
 
-## 5. 残り (触っていない)
+## 5. 同じ数えの洗い出しと直し (plan2、HEAD5 の依頼)
 
-- `binv_row` (mip_lp.rs の 5009 行・5119 行あたり) も同じ単位 BTRAN を使い、同じく長さ m の固定の分を数えている。行の多い問題で手間を大きく数えている見込みがあり、次の候補。
+超疎の単位 BTRAN (`solve_transpose_unit_work_sparse`) の呼び手を洗った。続けて呼んで結果を非零の位置だけ使う所は、長さ m の固定の分を数えないようにした。`ENOMOTO_DSE_UNIT_TICK` の文字で場所を選ぶ (既定 `dbc`、`0`・`off` で前の数え、`d` で 4 節の版)。
+
+| 文字 | 場所 | 呼ばれ方 |
+|---|---|---|
+| `d` | 厳密な DSE 重み (`DseTickGuard`) | 行ごとに m 回 (4 節) |
+| `b` | `basis_inverse_row_sparse` (mip_lp.rs) | ノードの固定の候補ごと (solver.rs の 2 か所) |
+| `c` | クロスオーバーの双対の押し出しの先読み (crossover.rs) | 候補の列ごと、並列の中 (見張りはスレッドごとに置く) |
+
+そのままにした呼び手 (1 回ごとに長さ m の仕事が実際にあるので、m を数えるのが正しい):
+- 主ループのピボット行の BTRAN。
+- 密な `basis_inverse_row`: separation の Gomory など。長さ m の配列を作って返し、呼び手が全部を回す。
+- 仕上げの `unit_btran_sparse_into`: 同じピボットで DSE 重みを m 行更新する。
+
+結果 (P58 1T 60 秒 種 1、res2_p58.jsonl。n = 既定 `dbc`、d = `d` だけ、n2 = 既定の 2 回目):
+- 解けた数: 43 / 43 / 43。
+- 時間比 (n / d): 0.999。15% を超えて時間の変わった問題も、状態の変わった問題もない。
+- 状態・目的値・ノードが n と d で同じ問題: 58 問中 46 問。
+- 決定性: n と n2 で、解けた問題は全部一致。
+- check_default: 全部一致 (check_default_p2.out)。
+- fuzz の一式 1T・4T: smallcoef 以外は bad 0 (fuzz2.out)。smallcoef は 128 / 131 で、前と同じ。
+- cargo test: 532 通過。
 
 ## ファイル
 
 - run.py: centralrnd の run.py の写し。残す行に ROOTLCG `l`・root LP work・SIMPLEX_SCALE を足した。
 - tags.json: 形の一覧。
-- plan1.sh: 確かめの台本。plan1.out はその出力。
-- res3.jsonl・res_p58.jsonl: 計測の結果。
-- check_default*.out・fuzz.out: 正しさの確かめの出力。
+- plan1.sh・plan2.sh: 確かめの台本。plan1.out・plan2.out はその出力。
+- res3.jsonl・res_p58.jsonl・res2_p58.jsonl: 計測の結果。
+- check_default*.out・fuzz.out・fuzz2.out: 正しさの確かめの出力。
 - logs/: 各回のログ (gzip)。
