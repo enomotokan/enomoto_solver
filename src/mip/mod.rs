@@ -102,6 +102,7 @@ pub(crate) mod lassoagg;
 pub(crate) mod zerohalf;
 pub(crate) mod hnf;
 pub(crate) mod hnflat;
+pub(crate) mod latk;
 pub(crate) mod hnfcut;
 pub(crate) mod cutclq;
 pub(crate) mod lcgclq;
@@ -3166,6 +3167,16 @@ pub(crate) fn solve_problem(p: &MipProblem, params: MipParams, use_presolve: boo
         PRR_APPLIED.with(|f| f.set(false));
         PRR_OFF.with(|f| f.set(false));
         ROOT_LP_FAILED.with(|f| f.set(false));
+    }
+    // 試作 `ENOMOTO_MIP_HNFPRE_LAT` の文字 `k` (既定では使わない): markshare 型を目的値の水準ごとの格子点の列挙で解く ([`latk`])。
+    // 最適 (または実行不能) を証明できなければ、使った時間を引いて普通の解き方に戻る
+    let mut params = params;
+    if outer && latk::on() && !HNF_LAT_ACTIVE.with(|f| f.get()) {
+        let t_k = std::time::Instant::now();
+        if let Some(r) = latk::solve(p, params.time_limit, params.verbose) {
+            return r;
+        }
+        params.time_limit = (params.time_limit - t_k.elapsed().as_secs_f64()).max(0.0);
     }
     // 試作 `ENOMOTO_MIP_HNFPRE_LAT` (既定では使わない): 整数列を格子の簡約した基底で置き換えた問題を解いて戻す ([`hnflat`])
     if outer && hnflat::on() && !HNF_LAT_ACTIVE.with(|f| f.get()) {
