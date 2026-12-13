@@ -2829,7 +2829,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let nodes = tunable!("ENOMOTO_T_MIP_BISECT_NODES", 2000u64, u64);
         let r = self.solve_submip_problem(sub, nodes, Some(t));
         let (status, found) = r.unwrap_or((super::solver::MipStatus::NotSolved, false));
-        let proven = !found && matches!(status, super::solver::MipStatus::Infeasible);
+        // 「打ち切り値 t の下で実行不能」を大域的な下界にできるのは、サブ MIP の箱が大域的な境界のままだったときだけ。試作 `SUBB_DIV`
+        // ([`Self::subb_diversify`]) が箱を変えた回 (固定を足して狭めた) の実行不能は、その箱の中だけの事実なので下界にしない
+        // (analysis/globalshare_20261213 の 3 節。どちらも既定は切の試作の組み合わせでだけ起きる)
+        let proven = !found && matches!(status, super::solver::MipStatus::Infeasible) && !self.subb.changed;
         if found {
             self.bisect_stats[1] += 1;
             self.bisect_frac = 0.5;
@@ -4265,7 +4268,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             loop {
                 let k = super::alns_cp::pick();
                 let z0 = self.incumbent.as_ref().map(|(z, _)| *z).unwrap();
-                self.heur_label = ["tree ALNS-CP rins", "tree ALNS-CP random", "tree ALNS-CP graph", "tree ALNS-CP xo", "tree ALNS-CP guide", "tree ALNS-CP rnd_cst", "tree ALNS-CP graph_cst"][k];
+                self.heur_label = super::alns_cp::TREE_LABELS[k];
                 let ok = if split {
                     let _g = crate::ticks::budget_guard(piece.min(crate::ticks::left()));
                     self.alns_cp_run(k, x)
