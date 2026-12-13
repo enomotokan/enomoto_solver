@@ -799,6 +799,18 @@ impl<L: MipLp> super::lcg::Host for LcgHost<'_, '_, L> {
     /// 整数列を固めた LP で連続列を決める ([`Solver::resolve_continuous`])。実行可能になれば解、そうでなければ確かめられない。
     /// `ENOMOTO_MIP_LCGF` (既定で入、[`lcgf_on`]) なら、まず葉の LP を解き、実行不能なら Farkas の射線から、打ち切り値以上なら双対値から証明の行を作って
     /// 返す (探索役はそこから解析を始めて、この葉を閉じる。[`Solver::lcg_leaf_lp`])
+    /// 試作 `ENOMOTO_MIP_LCGLPARM` ([`super::lcglparm`]): 腕 1 の区切りだけ、途中の段で LP (問題の行だけの写し) を解く
+    fn node_lp(&mut self, d: &super::domain::Domain, _conflicts: u64) -> super::lcg::Leaf {
+        let lim = self.limit();
+        let (p, dl) = (self.s.p, self.s.deadline);
+        match self.s.lparm.as_mut() {
+            Some(b) if b.1.on => {
+                let (_, nl, slot) = &mut **b;
+                nl.run(slot, p, d, lim, dl)
+            }
+            _ => super::lcg::Leaf::Unknown,
+        }
+    }
     fn leaf(&mut self, d: &super::domain::Domain) -> super::lcg::Leaf {
         if !lcgleaf_diag() {
             return self.leaf_inner(d);
@@ -1963,7 +1975,7 @@ pub(super) struct Solver<'a, L: MipLp> {
     /// 試作 `ENOMOTO_MIP_LCGPRIMAL` の `b`・`c` (腕 2・3) の状態 (1 スレッドの取り分の LCG の回をまたいで持つ)
     lcgp_ar: Option<Box<super::lcgprimal::Ar>>,
     /// 真の間、[`Self::lcg_engine_run_under`] が木に入れる節に LCG でなく出どころ「heur」の印を付ける (LCGPRIMAL の腕 2・3 の 1 スレッドの回)
-    pub(super) lcg_heur_mark: bool,
+    lcg_heur_mark: bool,
     /// 試作 `ENOMOTO_MIP_LOCKFILL` ([`super::lockfill`]): 探索役を目的を外して回す (目的の列を渡さない) 間だけ真
     pub(super) lcg_noobj: bool,
     /// `b`・`c`: 暫定解がない間の取り分の回を、今の探索と回のどちらに使うか ([`super::lcgprimal::Pick`])
@@ -1971,6 +1983,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     /// 試作 `ENOMOTO_MIP_LCGPRIMAL` の `r` (腕 4、RUINLM) の状態と、暫定解がある間の取り分の回を今の探索と腕 4 のどちらに使うか
     ruin: Option<Box<super::lcgprimal::Ruin>>,
     ruin_pick: super::lcgprimal::Pick,
+    /// 試作 `ENOMOTO_MIP_LCGLPARM` ([`super::lcglparm`]): LCGBANK の LCG の区切りごとの腕の選び・途中の段の LP の状態・その LP (問題の行だけの写し)
+    lparm: Option<Box<(super::lcglparm::Arm, super::lcglparm::NodeLp, Option<crate::simplex::mip_lp::TwoStageLp>)>>,
     /// 試作 `ENOMOTO_MIP_GAPALLOC` ([`super::gapalloc`]) の段 1 (1 スレッドの木): 配分の状態と、LCG の腕の 1 回を今の探索 (偽)・RUINLM (真) の
     /// どちらにするかの指定 ([`Self::hybrid_lcg_run_tk`] が読む)
     ga: Option<Box<super::gapalloc::GapAlloc>>,
@@ -4399,6 +4413,10 @@ impl<L: MipLp> Drop for Solver<'_, L> {
         // いつもの終わり方ではどれも受け取り済みなので何もしない。analysis/unify_20261208 の 5 節)。今までは試作 `ENOMOTO_MIP_TICKS` の `j` の
         // 門を止めることと、試作 `ENOMOTO_MIP_PAR4ROLE` の手伝いに止めの合図を出すこと (待たない) だけをしていた
         self.stop_helper_threads();
+        // 試作 `LCGLPARM`: 腕ごとの選ばれた回数・成果・手間と途中の段の LP の数えを 1 行 (標準エラー) 出す (LCGBANK で回したときだけ)
+        if let Some(b) = self.lparm.as_ref() {
+            eprintln!("{}", b.0.line("1T", &b.1));
+        }
     }
 }
 
@@ -9199,6 +9217,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         lcgp_pick: super::lcgprimal::Pick::default(),
         ruin: None,
         ruin_pick: super::lcgprimal::Pick::default(),
+        lparm: None,
         ga: None,
         ga_force: None,
         ga_phase_inc: false,
@@ -12425,6 +12444,26 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
     }
 
+    /// 試作 `ENOMOTO_MIP_LCGLPARM` ([`super::lcglparm`]): LCGBANK の 1 区切り ([`Self::lcg_engine_run`])。区切りの頭で途中の段の LP を
+    /// 使うかを選び (LP はこの区切りの手間の予算 `budget_ticks` の中で解く)、区切りの終わりに成果と手間を選んだ腕に記す。切なら今のまま
+    fn lcg_engine_run_arm(&mut self, eng: &mut super::lcg::Engine, budget_ticks: f64, secs: f64, max_restarts: u64) -> super::lcg::Out {
+        if !super::lcglparm::on() || self.params.submip {
+            return self.lcg_engine_run(eng, budget_ticks, secs, max_restarts);
+        }
+        let p = self.p;
+        let seed = self.rng ^ 0x4C50_4152_4D00_0001;
+        let b = self.lparm.get_or_insert_with(|| Box::new((super::lcglparm::Arm::new(p, seed), Default::default(), None)));
+        b.1.on = b.0.begin();
+        b.1.tick_end = crate::ticks::total() + budget_ticks;
+        let out = self.lcg_engine_run(eng, budget_ticks, secs, max_restarts);
+        let closed = out.end == super::lcg::End::Closed && !(super::lcgprimal::taint_guard() && eng.is_tainted());
+        if let Some(b) = self.lparm.as_mut() {
+            b.1.on = false;
+            b.0.end(p, &out, closed);
+        }
+        out
+    }
+
     /// [`super::lcg::Engine`] を続きから回す ([`Self::lcg_run`] の中身。HYBRID の `g` は根の探索役を持ち続けてこれで少しずつ回す)
     fn lcg_engine_run(&mut self, eng: &mut super::lcg::Engine, budget_ticks: f64, secs: f64, max_restarts: u64) -> super::lcg::Out {
         self.lcg_engine_run_under(eng, budget_ticks, secs, max_restarts, &[]).1
@@ -12756,11 +12795,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let lcgtk_diag = tk && env_str!("ENOMOTO_MIP_LCGTK_DIAG").is_some();
         let run1 = move |me: &mut Self, eng: &mut super::lcg::Engine, bt: f64, ws: f64, mr: u64| -> super::lcg::Out {
             if !tk {
-                return me.lcg_engine_run(eng, bt, ws, mr);
+                return me.lcg_engine_run_arm(eng, bt, ws, mr);
             }
             let (w0, r0, x0) = (Instant::now(), crate::ticks::raw_parts(), crate::ticks::lcg_raw());
             crate::ticks::lcg_count(5, setup);
-            let out = me.lcg_engine_run(eng, bt, ws, mr);
+            let out = me.lcg_engine_run_arm(eng, bt, ws, mr);
             let r1 = crate::ticks::raw_parts();
             // `ENOMOTO_MIP_LCGTKX` (既定は入) のときは、伝播の上乗せ (数 6) は LCG の中 ([`super::lcg::Engine::run_under`]) で足す
             if !super::lcg::lcgtkx() {
