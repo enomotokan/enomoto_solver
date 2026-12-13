@@ -356,6 +356,10 @@ impl Shared {
     fn limit(&self) -> f64 {
         f64::from_bits(self.limit.load(Ordering::Relaxed))
     }
+    /// 試作 `LCGNBR` ([`super::lcgnbr`]): 今の活動度の写し (版によらず。なければ `None`)
+    pub(crate) fn act_now(&self) -> Option<Arc<Vec<f64>>> {
+        self.act.lock().unwrap().clone()
+    }
     /// 試作 `ENOMOTO_MIP_LCGACT`: 木の側。版 `ver` より新しい活動度の写しがあれば返して `ver` を進める
     pub(crate) fn act_since(&self, ver: &mut u64) -> Option<Arc<Vec<f64>>> {
         let v = self.act_ver.load(Ordering::Acquire);
@@ -1048,6 +1052,9 @@ pub(crate) fn spawn(
             if lcgp_on {
                 eng.set_primal(p, true, None);
             }
+            // 試作 `ENOMOTO_MIP_PARHOLD` ([`super::fj::free_cores`]、HEAD5・FnawU の wasteaudit 6 節): LCG のスレッドも空きのコアで動く worker の
+            // 0 番 (空きが 0 の間、区切りの頭で休む。内点法の並列の分解の間など)
+            super::fj::SEARCH_ID.with(|f| f.set(Some(0)));
             // `LCGPRIMAL` の `b`・`c` (腕 2・3): 暫定解がない間の区切りを「FJ の割り当てを仮定にして LCG で直す」1 回にする。LP 解は根の LP の後に
             // 木が置く好む値 (PRELCG の `K`、暫定解がない間)
             let mut ar: Option<super::lcgprimal::Ar> = (super::lcgprimal('b') || super::lcgprimal('c')).then(|| super::lcgprimal::Ar::new(p, &p.col_lo, &p.col_up, super::lcgprimal('c'), 0x2545_F491_4F6C_DD1D));
@@ -1063,6 +1070,7 @@ pub(crate) fn spawn(
                 eng.set_track_frac(true);
             }
             while !sh.stop.load(Ordering::Relaxed) && deadline.is_none_or(|d| Instant::now() < d) {
+                super::fj::hold_point();
                 // 段 2: 木の役の間は待つ
                 if stage2 && !sh.role_lcg() {
                     let t = Instant::now();
@@ -1339,9 +1347,14 @@ pub(crate) fn spawn(
                     budget = dtt;
                 }
                 // 試作 `ENOMOTO_MIP_LCGACT`: 区切りごとに活動度の写しを置く (木のスレッドが分枝の前に読む)
-                if super::pseudocost::lcgact().is_some() {
+                // 試作 `LCGNBR` ([`super::lcgnbr`]): ALNS-CP の近傍のためにも置く。tainted な探索役・衝突のない探索役の写しは置かない
+                // (LCGACT が切のときは、前の写しも消す)
+                let nbr_ok = super::lcgnbr::on() && !eng.is_tainted() && eng.total_conflicts() > 0;
+                if super::pseudocost::lcgact().is_some() || nbr_ok {
                     *sh.act.lock().unwrap() = Some(Arc::new(eng.activity().to_vec()));
                     sh.act_ver.fetch_add(1, Ordering::Release);
+                } else if super::lcgnbr::on() {
+                    *sh.act.lock().unwrap() = None;
                 }
                 let secs = t.elapsed().as_secs_f64();
                 if pick_on && !is_cube {
