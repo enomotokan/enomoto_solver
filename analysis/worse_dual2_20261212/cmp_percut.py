@@ -1,5 +1,5 @@
 """CUTSTOP_PERCUT の比べ (利用者の案、HEAD5 の依頼 2026-12-13): SEEDS="1 2" python analysis/worse_dual2_20261212/cmp_percut.py <t1|t4> [並べる数] [腕]
-P58 と lcgproof の 19 問の和 × {def, percut, cutpar (参考、CUTPAR_ADAPT=1)} × 種 (SEEDS、既定 1) × 60 秒。結果は res_percut.jsonl (木に入る時刻 tree_start・根の下界 root_bound も)。"""
+P58 と lcgproof の 19 問の和 × {def, percut (CUTSTOP_PERCUT=1 + 平行度の上限 0.5、利用者の追加の案), cutpar (参考、CUTPAR_ADAPT=1)} × 種 (SEEDS、既定 1) × 60 秒。結果は res_percut.jsonl (木に入る時刻 tree_start・根の下界 root_bound も)。"""
 import json, os, subprocess, sys, time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -8,7 +8,7 @@ TL = 60
 P58 = json.loads((WT / "analysis/lcggain_20261208/p58.json").read_text())
 P19 = [p["problem"] for p in json.loads((WT / "analysis/lcggain_20261208/picked.json").read_text())["picked"]]
 PROBS = P58 + [p for p in P19 if p not in P58]
-CFG = {"def": {}, "percut": {"ENOMOTO_MIP_CUTSTOP_PERCUT": "1"}, "cutpar": {"ENOMOTO_MIP_CUTPAR_ADAPT": "1"}}
+CFG = {"def": {}, "percut": {"ENOMOTO_MIP_CUTSTOP_PERCUT": "1", "ENOMOTO_T_CUTSEL_HIGHS_MAXPAR": "0.5"}, "cutpar": {"ENOMOTO_MIP_CUTPAR_ADAPT": "1"}}
 SEEDS = os.environ.get("SEEDS", "1").split()
 job, par = sys.argv[1], int(sys.argv[2]) if len(sys.argv) > 2 else 1
 if len(sys.argv) > 3:  # 回す腕を絞る (例: def,nolub)
