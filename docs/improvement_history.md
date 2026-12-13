@@ -13720,4 +13720,4 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
 - 結果 (版 189efd5b1、組み合わせ cmb / 既定の秒の sgm 比): P58 60 秒 1T 0.985・4T 0.954、lcgproof 300 秒 1T 0.919・4T 1.095。
   解けた数は lcgproof 4T の wachplan (揺れの大きい問題) を除いて同じ。mas74 の 4T の遅れは、3 回ずつの繰り返しで揺れの幅に入ることを確かめた (幾何平均 109.7 → 104.4 秒)。
 - 1T で道筋が変わる問題: bnatt500、graph20-20-1rand、net12、noswot、ns1208400 (55 組中 5 問)。
-- 確かめ: check_default 全部一致 (基準は書き直さない)、cargo test、fuzz 1T・4T (highspy 1.16.1)。
+- 確かめ: check_default 全部一致 (基準は書き直さない)、cargo test、fuzz 1T・4T (highspy 1.16.1) は 22 本とも bad 0。

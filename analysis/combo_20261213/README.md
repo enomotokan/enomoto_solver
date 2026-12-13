@@ -52,7 +52,8 @@ cmb の 3 つを既定にした。どれも `=0`・`off` で前の形に戻る�
 確かめ:
 - check_default は 6 問とも基準と一致した。6 問の 1T の道筋はどれも変わらないので、基準は書き直していない。
 - cargo test は push_checked.sh で回した。
-- fuzz の一式 (本当の 1T・4T、highspy 1.16.1) の結果は後に書く。
+- fuzz の一式 (analysis/earlyheur_20261213/fuzz.sh、本当の 1T・4T、highspy 1.16.1): 22 本とも bad 0。
+  fuzz_tiny の REFBAD 1 (種 134) は、比べ先の HiGHS の側のずれで、前からある。
 
 1T で道筋 (ノード数) が変わる問題は、上の計測の 1T で両腕とも解けた 55 組 (同じ問題が P58 と lcgproof の両方にある分を含む) のうち 5 問だった。
 PRBPAR と PARHOLD は 1T では何もしないので、1T の違いは PRGROW による。
