@@ -679,4 +679,3 @@ Hexaly の ruin-and-recreate をまねる。暫定解がある間だけ動く。
   - check_default は全部一致しました (既定と `GAPALLOC=0`)。
   - `b2f` の fuzz の一式は 1T・4T とも誤答 0 です。
   - cargo test は 527 本通りました。
-
