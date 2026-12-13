@@ -4913,6 +4913,9 @@ pub(super) fn fj_lmip_mix(p: &MipProblem, lo: &[f64], up: &[f64], cap: f64, seed
     // 範囲を変える口がないので、暫定解の受け取りだけ)
     let gbox = FJ_GBOX.with(|f| f.borrow().clone()).filter(|b| b.lock().map_or(false, |g| g.1.len() == p.n));
     let (mut glo, mut gup, mut gver) = (lo.to_vec(), up.to_vec(), 0u64);
+    // 効いたかの数 (計測の印): [重ねた版の数, 最後に重ねたときに元より狭まった列の数, 狭めた範囲で回した FJ の回数, そのうち解が良くなった回数]
+    let mut gstat = [0u64; 4];
+    let mut last_boxed = false;
     // `MIXSLICE`: 直前の FJ の 1 回が使った秒 (Local-MIP の 1 切れにする)
     let (mixs, mut last_fj) = (mixslice_on(), None::<f64>);
     // 試作 `ENOMOTO_MIP_BLOCKLNS` ([`super::blocklns`]): 3 本目の腕 (行の塊に沿った違反を許す大近傍探索)。初めて回すときに塊を作る。
@@ -5044,6 +5047,7 @@ pub(super) fn fj_lmip_mix(p: &MipProblem, lo: &[f64], up: &[f64], cap: f64, seed
                 if let Ok(g) = b.lock() {
                     if g.0 != gver {
                         gver = g.0;
+                        gstat[0] += 1;
                         for j in 0..p.n {
                             let (l, u) = (lo[j].max(g.1[j]), up[j].min(g.2[j]));
                             // 食い違う列 (前処理の固定と対称性の固定など) は元の範囲のまま
@@ -5052,9 +5056,12 @@ pub(super) fn fj_lmip_mix(p: &MipProblem, lo: &[f64], up: &[f64], cap: f64, seed
                                 gup[j] = u;
                             }
                         }
+                        gstat[1] = (0..p.n).filter(|&j| glo[j] > lo[j] || gup[j] < up[j]).count() as u64;
                     }
                 }
             }
+            last_boxed = gstat[1] > 0;
+            gstat[2] += last_boxed as u64;
             let r = super::fj::fj2_search(p, &glo, &gup, left, seed.wrapping_add(k.wrapping_mul(0x9E37_79B9_7F4A_7C15)), Some(stop));
             k += 1;
             t_fj += now() - t;
@@ -5077,6 +5084,9 @@ pub(super) fn fj_lmip_mix(p: &MipProblem, lo: &[f64], up: &[f64], cap: f64, seed
                 let who = arm;
                 leader = who;
                 wins[(who - 1) as usize] += 1;
+                if who == 1 && last_boxed {
+                    gstat[3] += 1;
+                }
                 first.get_or_insert((now(), who));
                 on_sol(&x);
                 t_imp = now();
@@ -5097,6 +5107,12 @@ pub(super) fn fj_lmip_mix(p: &MipProblem, lo: &[f64], up: &[f64], cap: f64, seed
         if lm.as_ref().is_none_or(|l| l.done) && t_end - now() < 1e-3 {
             break;
         }
+    }
+    if gbox.is_some() {
+        eprintln!(
+            "MIP: GSHARE f: global bound versions applied {}, columns narrowed {}, FJ runs on the narrowed box {} (improvements {}), main incumbents injected {n_inj}",
+            gstat[0], gstat[1], gstat[2], gstat[3]
+        );
     }
     if env_str!("ENOMOTO_MIP_FJ_DEBUG").is_some() {
         eprintln!(

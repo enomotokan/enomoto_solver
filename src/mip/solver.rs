@@ -12196,8 +12196,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     pool.pbg.post(z, &x, super::polish_reuse_on().then(|| self.lp.basis()));
                 }
             }
-            // 木を分け合う: 解そのものも共有する (ヒューリスティクス役のスレッドが近傍の中心に使う)
-            if let Some(pool) = self.pool.as_ref().filter(|p| p.heur_k > 0) {
+            // 木を分け合う: 解そのものも共有する (ヒューリスティクス役のスレッドが近傍の中心に使う。試作 `GAPALLOC` の `n` では、入れ替わりの
+            // スレッドが改善の腕の始点に使う)
+            if let Some(pool) = self.pool.as_ref().filter(|p| p.heur_k > 0 || super::gapalloc::has('n')) {
                 let mut g = pool.best_x.lock().unwrap();
                 if g.as_ref().is_none_or(|(zb, _)| z < *zb) {
                     *g = Some((z, std::sync::Arc::new(x.clone())));
@@ -12902,7 +12903,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             while !self.time_up() && self.incumbent.is_none() {
                 let left = secs - spent();
                 // `tk`: 壁時計の安全網は 1 回ごとでなく、この呼び出し全体に (手間の予算の 10 倍の秒。今の探索の続きと同じ)。
-                // 4T の cargo test (carry_col_map_drops_merged_columns、LCGPRIMAL=pc) で、手間をほとんど数えない回が抜けずに続いた
+                // 4T の cargo test (LCGPRIMAL=pc) で、手間をほとんど数えない回が抜けずに続いた
                 if left <= 0.0 || (tk && t0.elapsed().as_secs_f64() >= net(secs)) {
                     break;
                 }
@@ -20637,6 +20638,16 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     self.pc_base = Some(base);
                 }
             }
+            // 試作 `GAPALLOC` の `n` (段 2 の 2 段の選び): 入れ替わりのスレッドは、役が改善の腕 (ROLE_IMP) の間、手元のノードを持ったまま
+            // その腕を自分で 1 切れ回し ([`Self::gab_swing_imp`])、終えたら次の役を選び直す
+            if super::gapalloc::has('n') {
+                if let Some(sh) = self.pool.as_ref().and_then(|pool| pool.lcgt_swing.get().filter(|(_, t)| *t == self.pool_tid).map(|(sh, _)| sh.clone())) {
+                    if sh.role_imp() && !sh.closed.load(std::sync::atomic::Ordering::Relaxed) && !self.time_up() {
+                        self.gab_swing_imp(&sh);
+                        continue;
+                    }
+                }
+            }
             // 試作 `ENOMOTO_MIP_LCGTHREAD` の `e`: 入れ替わりのスレッドは、役が LCG になったら手元のノード (潜りの子も) を全部共有の待ち行列へ出し、
             // ノードを取らずに待つ ([`Self::pool_acquire`])
             if let Some(pool) = self.pool.clone() {
@@ -28101,6 +28112,61 @@ impl<'a, L: MipLp> Solver<'a, L> {
             0.0
         };
         w + wu + first
+    }
+
+    /// 試作 `GAPALLOC` の `n` (入れ替わりのスレッド): 改善の腕 ([`super::lcgthread::Shared::imp_arm`]、1 = Local-MIP・2 = FJLCG の磨き) を、
+    /// 共有の最良の解を始点に 1 切れ (LCG の区切りの手間の平均) 回す。良い解は暫定解に入れ (共有へも出る)、手間を記して次の役を選ばせる
+    fn gab_swing_imp(&mut self, sh: &std::sync::Arc<super::lcgthread::Shared>) {
+        let tk = crate::ticks::total();
+        let slice = sh.ga_slice_ticks().max(1.0);
+        let p = self.p;
+        // 共有の最良の解を始点にする (木の従のスレッドは `params.threads` が 1 なので [`Self::polish_take_outside`] は使えない)
+        if let Some((z, x)) = self.pool.as_ref().and_then(|pool| pool.best_x.lock().unwrap().clone()) {
+            if x.len() == p.n && self.incumbent.as_ref().is_none_or(|(zi, _)| better_obj(z, *zi, *zi)) {
+                let label = self.heur_label;
+                self.heur_label = "GAPALLOC (shared)";
+                self.try_incumbent((*x).clone());
+                self.heur_label = label;
+            }
+        }
+        match sh.imp_arm.load(std::sync::atomic::Ordering::Acquire) {
+            2 if self.polish_needed() => {
+                let label = self.heur_label;
+                self.heur_label = "GAPALLOC FJLCG polish";
+                let mut pl = self.polish_plcg.take();
+                let (_, n_lcg, n_lm) = self.fjlcg_polish_rounds(&mut pl, 0.5 * slice * 1e-9, true, 0x4741_504F_4C53_4E00, 1);
+                self.polish_plcg = pl;
+                if n_lcg + n_lm == 0 {
+                    self.polish_done = self.incumbent.as_ref().map(|(_, x)| super::fjlcg::sol_hash(x));
+                }
+                self.heur_label = label;
+            }
+            _ => {
+                if let Some(x0) = self.incumbent.as_ref().map(|(_, x)| x.clone()) {
+                    let z0 = p.objective(&x0);
+                    let seed = self.params.seed ^ 0x4741_4C4D_4E00 ^ tk.to_bits();
+                    if let Some(mut lm) = super::localmip::LocalMip::new(p, &self.dom.global_lo, &self.dom.global_up, seed, true) {
+                        lm.set_start(&x0);
+                        let best: std::cell::RefCell<Option<(f64, Vec<f64>)>> = std::cell::RefCell::new(None);
+                        let t_end = self.deadline.unwrap_or_else(|| Instant::now() + Duration::from_secs(86_400));
+                        lm.run_work_until(slice, t_end, None, &|y: &[f64]| {
+                            let zy = p.objective(y);
+                            let mut b = best.borrow_mut();
+                            if zy < z0 && b.as_ref().is_none_or(|(zb, _)| zy < *zb) {
+                                *b = Some((zy, y.to_vec()));
+                            }
+                        });
+                        if let Some((_, y)) = best.into_inner() {
+                            let lab = INCSRC_TAG.with(|t| t.replace("GAPALLOC Local-MIP"));
+                            let _ = self.try_incumbent(y);
+                            INCSRC_TAG.with(|t| t.set(lab));
+                        }
+                    }
+                }
+            }
+        }
+        // 手間は渡した 1 切れ以上で記す (始点がなく何もしなかった回を、手間のかからない腕に見せない。timtab1 の 4T で 9 千万回選ばれた)
+        sh.imp_done((crate::ticks::total() - tk).max(slice));
     }
 
     /// `GAPALLOC` の `2`: 下の段の腕 `k` に、その回の相対改善 (腕を選んだ時の暫定解からの [`super::lcgprimal::rel_imp`]。最初の解・閉じたは 1) と
@@ -39284,9 +39350,6 @@ impl<'a, L: MipLp> Solver<'a, L> {
             Some(mut df) => {
                 if super::scceq::on() && !self.params.submip {
                     super::scceq::map_cols(q.n, df.keep());
-                }
-                if !self.params.submip {
-                    super::carry::map_cols(q.n, df.keep());
                 }
                 // 元の問題の空間で暫定解を確かめる鎖 ([`super::origchk`]): 落とした列を戻す展開
                 let r = {
