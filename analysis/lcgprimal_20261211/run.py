@@ -39,6 +39,8 @@ for th in ("t1", "t4"):
     # 17 節: 2 段の選び (上の段 木 / 改善の集まり、下の段 改善の腕を相対改善 ÷ 手間で)
     CFGS[f"gab2_{th}"] = dict(BASE, ENOMOTO_MIP_GAPALLOC="b2")
     CFGS[f"gab2r_{th}"] = dict(BASE, ENOMOTO_MIP_GAPALLOC="b2r")
+    # 17 節: b2 の下の段に腕 7 前段つき大近傍探索 (FK7C の SUBLCG の前段を、その 1 回だけ)
+    CFGS[f"gab2f_{th}"] = dict(BASE, ENOMOTO_MIP_GAPALLOC="b2f")
     # 16 節: PRECHAIN のスレッドを暫定解の後に FJLCG へ移す (磨きの巡、FJLCG=c)
     CFGS[f"fc_{th}"] = dict(BASE, ENOMOTO_MIP_FJLCG="c")
     # 17 節: GAPALLOC 段 2 の始め (木・LCG の 2 腕を Thompson で、物差しは LCGTHREAD の g・u)。gu は物差しだけ替えた比べの相手
