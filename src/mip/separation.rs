@@ -1798,7 +1798,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             // `ENOMOTO_MIP_CUTSEL_PROBE_ALT`: POOL の側は挙げた部品 (S: 点数、N: 本数、P: プールから戻す) だけ使う ([`Self::pool_part`])
             let nmax = if pool && alt_has('N') { 1000usize } else { tunable!("ENOMOTO_T_MIP_ROOT_MAX_CUTS", 50usize, usize) }.min(p.m.max(50));
             let chosen = if pool && alt_has('S') {
-                self.select_cuts_highs(cands, nmax, &x, tunable!("ENOMOTO_T_CUTSEL_HIGHS_MAXPAR", 0.1, f64))
+                self.select_cuts_highs(cands, nmax, &x, tunable!("ENOMOTO_T_CUTSEL_HIGHS_MAXPAR", 0.5, f64))
             } else {
                 select_cuts(cands, nmax, p)
             };
@@ -3873,7 +3873,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 let maxpar = tunable!("ENOMOTO_T_MIP_CUT_PHASE2_MAXPAR", 0.3, f64);
                 self.select_cuts_highs(cands, max_cuts, &x, maxpar)
             } else if (env_str!("ENOMOTO_MIP_CUTSEL_HIGHS").is_some() || self.pool_part('S')) && !self.cutsel_guard_fc() {
-                let maxpar = tunable!("ENOMOTO_T_CUTSEL_HIGHS_MAXPAR", 0.1, f64);
+                // `ENOMOTO_T_CUTSEL_HIGHS_MAXPAR` (平行度の上限): 2026-12-13 から既定は 0.5 (par05、`=0.1` で前の形)。HEAD5 の依頼・利用者の承認、
+                // analysis/worse_dual2_20261212 の 18 節・22 節 (P58 + lcgproof 60 秒で中立、leo1 の根が大きく伸びる)。上の POOL の側も同じ既定
+                let maxpar = tunable!("ENOMOTO_T_CUTSEL_HIGHS_MAXPAR", 0.5, f64);
                 let maxpar = if !self.params.submip && cutpar_adapt_on() { self.cutpar_adapt(maxpar) } else { maxpar };
                 // `ENOMOTO_MIP_CUTSEL_HIGHS_GUARD` (試作、既定では使わない): HiGHS の点数での選択と既定の選択 (`select_cuts`) の両方を作り、
                 // 和を採る。固定費用のネットワーク型 (`fc_relax`) では HiGHS の点数を使わず、緩めた既定の選択のまま (上の条件。
