@@ -1255,8 +1255,11 @@ fn ext_check(iter_idx: usize, stage_b: bool, bound: impl FnOnce() -> f64) -> boo
     let mut bval: Option<f64> = None;
     if let Some((pr, last)) = EXT_PROG.with(|x| x.get()) {
         if iter_idx >= pr.from && (iter_idx - pr.from) % pr.window.max(1) == 0 {
-            // 段階 B でなければ双対の目的値が下界にならないので、そこで打ち切る (今までの反復の上限と同じ)
-            if !stage_b {
+            // 段階 B でなければ双対の目的値が下界にならないので、そこで打ち切る (今までの反復の上限と同じ)。
+            // 試作 `ENOMOTO_MIP_CUTLP_STAGEA` (既定は切、analysis/worse_dual2_20261212 の 16 節): 段階 A では進みを測れないので打ち切らず、
+            // 安全網の上限 (`ExtControl::iteration_limit`) まで続ける (leo1 は根のカットの 4 回目の LP が 1000 反復で段階 A のまま打ち切られ、
+            // カットを外して根のカットのループが 1.1 秒で終わっていた。HiGHS は 625 ラウンド回して根で 3.886e8 → 3.960e8)
+            if !stage_b && !env_str!("ENOMOTO_MIP_CUTLP_STAGEA").is_some_and(|v| v != "0") {
                 EXT_STOP.with(|x| x.set(ExtStop::IterationLimit));
                 EXT_PROG_STOPPED.with(|x| x.set(Some((iter_idx, f64::NAN, f64::NAN))));
                 return true;
