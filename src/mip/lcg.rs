@@ -2618,6 +2618,9 @@ impl Engine {
         // 成り立っていると確かめた仮定の数 (前から続けて。後戻りで 0 に戻す)
         let mut ai0 = 0usize;
         let mut pend_proof: Option<(Vec<(usize, f64)>, f64)> = None;
+        // 試作 `LCGLPARM` ([`super::lcglparm`]): `pend_proof` が途中の段の LP の証明か (葉の LP の証明なら偽) と、今の矛盾がそれから始まったか
+        let mut pend_node = false;
+        let mut conf_node = false;
         let mut last = std::time::Instant::now();
         // 試作 `LCGSYM` の `i`: 写しの節の溜めが見終えた記録の位置 (後戻りで `prop_pos` とともに下げる)
         let mut ipos = prop_pos;
@@ -2637,9 +2640,11 @@ impl Engine {
             // 伝播 (固定点まで)。矛盾なら解析の始点
             let u = host.limit().min(cutoff);
             obj_dep |= u.is_finite();
+            conf_node = false;
             let conflict: Option<Start> = 'prop: loop {
                 // 葉の LP の証明の行 (前の周で受け取った。定義域は変えていないので破れたまま)
                 if let Some((c, r)) = pend_proof.take() {
+                    conf_node = pend_node;
                     break 'prop Some(Start::Proof(c, r));
                 }
                 let s0 = d.stack_len();
@@ -3124,6 +3129,10 @@ impl Engine {
                     }
                 }
                 if global && !tainted && !marked && learned.len() <= prm.max_len {
+                    // 試作 `LCGLPARM`: 途中の段の LP の証明から学んだ節を覚える (木で使われた回数を数えるため。数えるだけ)
+                    if conf_node && super::lcglparm::on() {
+                        super::lcglparm::note_lp_clause(&learned);
+                    }
                     out.learned.push(learned.clone());
                     let mut lv: Vec<u32> = pl.iter().map(|&(_, l)| l).filter(|&l| l > 0).collect();
                     lv.sort_unstable();
@@ -3445,8 +3454,10 @@ impl Engine {
             }
             // 試作 `PRELCG` の `M` ([`Host::node_lp`]): 途中の段で LP を伝播子として使う。証明の行があれば、葉の LP の証明と同じ道で解析する
             if !decs.is_empty() {
+                super::lcglparm::set_depth(decs.len());
                 if let Leaf::Infeasible(Some(pr)) = host.node_lp(&d, out.conflicts) {
                     out.node_lp_proofs += 1;
+                    pend_node = true;
                     pend_proof = Some(if lin_on { lin.learn(p, &d, pr.0, pr.1) } else { pr });
                     continue;
                 }
@@ -3561,6 +3572,7 @@ impl Engine {
                         Leaf::Infeasible(Some(pr)) => {
                             // 証明の行から解析する (次の周の始めで)
                             out.proof_leaves += 1;
+                            pend_node = false;
                             pend_proof = Some(if lin_on { lin.learn(p, &d, pr.0, pr.1) } else { pr });
                             continue;
                         }

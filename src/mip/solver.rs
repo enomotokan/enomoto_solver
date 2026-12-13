@@ -805,13 +805,16 @@ impl<L: MipLp> super::lcg::Host for LcgHost<'_, '_, L> {
     /// `ENOMOTO_MIP_LCGF` (既定で入、[`lcgf_on`]) なら、まず葉の LP を解き、実行不能なら Farkas の射線から、打ち切り値以上なら双対値から証明の行を作って
     /// 返す (探索役はそこから解析を始めて、この葉を閉じる。[`Solver::lcg_leaf_lp`])
     /// 試作 `ENOMOTO_MIP_LCGLPARM` ([`super::lcglparm`]): 腕 1 の区切りだけ、途中の段で LP (問題の行だけの写し) を解く
-    fn node_lp(&mut self, d: &super::domain::Domain, _conflicts: u64) -> super::lcg::Leaf {
+    fn node_lp(&mut self, d: &super::domain::Domain, conflicts: u64) -> super::lcg::Leaf {
+        if !super::lcglparm::on() {
+            return super::lcg::Leaf::Unknown;
+        }
         let lim = self.limit();
         let (p, dl) = (self.s.p, self.s.deadline);
         match self.s.lparm.as_mut() {
-            Some(b) if b.1.on => {
+            Some(b) => {
                 let (_, nl, slot) = &mut **b;
-                nl.run(slot, p, d, lim, dl)
+                nl.run(slot, p, d, lim, dl, conflicts)
             }
             _ => super::lcg::Leaf::Unknown,
         }
@@ -898,6 +901,9 @@ impl<L: MipLp> super::lcg::Host for LcgHost<'_, '_, L> {
 impl<L: MipLp> LcgHost<'_, '_, L> {
     /// [`super::lcg::Host::leaf`] の本体
     fn leaf_inner(&mut self, d: &super::domain::Domain) -> super::lcg::Leaf {
+        if let Some(b) = self.s.lparm.as_mut() {
+            b.1.leaf();
+        }
         if lcgf_on() {
             if let Some(l) = self.s.lcg_leaf_lp(d) {
                 return l;
@@ -4430,6 +4436,15 @@ impl<L: MipLp> Drop for Solver<'_, L> {
         // 試作 `LCGLPARM`: 腕ごとの選ばれた回数・成果・手間と途中の段の LP の数えを 1 行 (標準エラー) 出す (LCGBANK で回したときだけ)
         if let Some(b) = self.lparm.as_ref() {
             eprintln!("{}", b.0.line("1T", &b.1));
+        }
+        // 試作 `LCGLPARM`: 途中の LP の証明から学んだ節が、この木の溜めで矛盾・締めに使われた数 (LCG の節を取り込む溜めだけ)
+        if super::lcglparm::on() && !self.params.submip && (self.lit_conflicts.lp_stats[2] > 0 || self.lit_conflicts.lcg_stats[2] > 0) {
+            let st = self.lit_conflicts.lp_stats;
+            let lc = self.lit_conflicts.lcg_stats;
+            eprintln!(
+                "LCGLPARM_TREE: {{\"tid\": {}, \"lp_added\": {}, \"lp_conflict\": {}, \"lp_tighten\": {}, \"lcg_added\": {}, \"lcg_conflict\": {}, \"lcg_tighten\": {}}}",
+                self.pool_tid, st[2], st[0], st[1], lc[2], lc[0], lc[1]
+            );
         }
     }
 }
@@ -12480,13 +12495,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let p = self.p;
         let seed = self.rng ^ 0x4C50_4152_4D00_0001;
         let b = self.lparm.get_or_insert_with(|| Box::new((super::lcglparm::Arm::new(p, seed), Default::default(), None)));
-        b.1.on = b.0.begin();
-        b.1.tick_end = crate::ticks::total() + budget_ticks;
+        let (a, nl, _) = &mut **b;
+        a.begin(nl, budget_ticks);
         let out = self.lcg_engine_run(eng, budget_ticks, secs, max_restarts);
         let closed = out.end == super::lcg::End::Closed && !(super::lcgprimal::taint_guard() && eng.is_tainted());
         if let Some(b) = self.lparm.as_mut() {
-            b.1.on = false;
-            b.0.end(p, &out, closed);
+            let (a, nl, _) = &mut **b;
+            a.end(nl, p, &out, closed);
         }
         out
     }

@@ -220,7 +220,7 @@ fn unif(s: &mut u64) -> f64 {
 }
 
 /// ln Gamma(k, 1) の標本 ([`gamma`] の対数。k < 1 の U^(1/k) が 0 に潰れて、腕どうしが同点 (番号の小さい腕の勝ち) にならないように)
-fn ln_gamma_s(k: f64, s: &mut u64) -> f64 {
+pub(crate) fn ln_gamma_s(k: f64, s: &mut u64) -> f64 {
     if k <= 0.0 {
         return f64::NEG_INFINITY;
     }
@@ -279,13 +279,17 @@ impl ShareAlloc {
 
     /// 残りの重み `w` で割り引き、使える腕 (`ok`) から 1 つ選ぶ (まだ一度も回していない腕を先に、番号の順)
     pub(crate) fn pick(&mut self, ok: &[bool], w: f64) -> usize {
-        if w.is_finite() && self.w_at.is_finite() && w < self.w_at && self.w_at > 0.0 {
-            let f = w / self.w_at;
-            for a in &mut self.st {
-                a.hits *= f;
+        // 割り引きは、残りの重みの今までの最小 (`w_at`) を下回った分だけ。本当の残りの重みは減るだけ (枝分かれは重みを保ち、刈りは減らす)
+        // なので、見かけの増え (多スレッドで処理中のノードが待ち行列の重みに入らない間) は無視する。前の形は w を毎回そのまま記したので、
+        // 減り → 戻り → 減りの揺れのたびに割り引きが重なり、w = 0 (待ち行列が一瞬空) では成果が全部 0 に消えて「成果 0 なら手間の少ない腕」
+        // の規則で腕を交互に選んだ (mas74 4T の mn で、成果 0 の改善の腕に入れ替わりのスレッドの手間の半分以上が回った)
+        if w.is_finite() && w > 0.0 && w < self.w_at {
+            if self.w_at.is_finite() {
+                let f = w / self.w_at;
+                for a in &mut self.st {
+                    a.hits *= f;
+                }
             }
-        }
-        if w.is_finite() {
             self.w_at = w;
         }
         let k = self.st.len();
@@ -350,7 +354,7 @@ impl ShareAlloc {
     }
 
     pub(crate) fn line(&self, names: &[&str]) -> String {
-        (0..self.st.len()).map(|i| format!("{} {}/{} gain {:.4e} ticks {:.3e}", names[i], self.n[i][1], self.n[i][0], self.tgain[i], self.tticks[i])).collect::<Vec<_>>().join(", ")
+        (0..self.st.len()).map(|i| format!("{} {}/{} gain {:.4e} (discounted {:.3e}) ticks {:.3e}", names[i], self.n[i][1], self.n[i][0], self.tgain[i], self.st[i].hits, self.tticks[i])).collect::<Vec<_>>().join(", ")
     }
 }
 
