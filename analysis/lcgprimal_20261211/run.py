@@ -45,6 +45,7 @@ for th in ("t1", "t4"):
     CFGS[f"gu_{th}"] = dict(BASE, ENOMOTO_MIP_LCGTHREAD="efizowgu")
     CFGS[f"gm_{th}"] = dict(BASE, ENOMOTO_MIP_GAPALLOC="m", ENOMOTO_MIP_LCGTHREAD="efizowgu")
     CFGS[f"gmn_{th}"] = dict(BASE, ENOMOTO_MIP_GAPALLOC="mn", ENOMOTO_MIP_LCGTHREAD="efizowgu")
+    CFGS[f"gmni_{th}"] = dict(BASE, ENOMOTO_MIP_GAPALLOC="mni", ENOMOTO_MIP_LCGTHREAD="efizowgu")
     CFGS[f"r_{th}"] = dict(BASE, ENOMOTO_MIP_LCGPRIMAL="r")
     CFGS[f"pcr_{th}"] = dict(BASE, ENOMOTO_MIP_LCGPRIMAL="pcr")
     CFGS[f"ro_{th}"] = dict(BASE, ENOMOTO_MIP_LCGPRIMAL="ro")
