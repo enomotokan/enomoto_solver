@@ -939,12 +939,12 @@ impl Host for H<'_> {
             }
         }
     }
-    fn node_lp(&mut self, d: &Domain, _conflicts: u64) -> Leaf {
-        if !self.nlp.on {
+    fn node_lp(&mut self, d: &Domain, conflicts: u64) -> Leaf {
+        if !super::lcglparm::on() {
             return Leaf::Unknown;
         }
-        let lim = self.limit();
-        self.nlp.run(&mut self.lp, self.p, d, lim, self.deadline)
+        let lim = if self.nlp.on { self.limit() } else { f64::INFINITY };
+        self.nlp.run(&mut self.lp, self.p, d, lim, self.deadline, conflicts)
     }
     fn leaf(&mut self, d: &Domain) -> Leaf {
         let p = self.p;
@@ -962,6 +962,9 @@ impl Host for H<'_> {
             return Leaf::Pending(self.next_t);
         }
         let limit = self.limit();
+        if super::lcglparm::on() {
+            self.nlp.leaf();
+        }
         match solve_leaf(&mut self.lp, p, &d.lo, &d.up, &self.x0, limit, self.deadline, Some(self.sh), has('f')) {
             LeafLp::Feas(x) => Leaf::Feasible(x),
             LeafLp::Inf(r) => {
@@ -1382,8 +1385,7 @@ pub(crate) fn spawn(
                 } else {
                     // 試作 `LCGLPARM`: 区切りの頭で腕を選ぶ (LP はこの区切りの手間の予算の中で解く)
                     if let Some(a) = lparm.as_mut() {
-                        h.nlp.on = a.begin();
-                        h.nlp.tick_end = crate::ticks::total() + budget;
+                        a.begin(&mut h.nlp, budget);
                     }
                     let o = eng
                         .solve_under(
@@ -1394,10 +1396,9 @@ pub(crate) fn spawn(
                             &[],
                         )
                         .1;
-                    h.nlp.on = false;
                     if let Some(a) = lparm.as_mut() {
                         let closed = o.end == super::lcg::End::Closed && !(super::lcgprimal::taint_guard() && eng.is_tainted());
-                        a.end(p, &o, closed);
+                        a.end(&mut h.nlp, p, &o, closed);
                     }
                     o
                 };
