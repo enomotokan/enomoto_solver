@@ -1,0 +1,15 @@
+HNFPRE: round 0 eq 0 int_eq 0 rat_skip 0 comps 1 done 1 gave_up 0 cols 4485 rank 1 fixes 0 congs 0 (gen 0, tighten 0, max_mod 0) infeasible false (0.002s) gave_up_why 0/0/0
+HNFPRE: round 0 tightened 0 columns
+MIP: ROWDOM: 0 dominated sides of 32 rows (0 rows dropped, 0 ranged rows lose one side), 76 pairs compared (0.002s)
+SEPPROF restarts 0 rounds 15 (ms/round): round 100.4 | face prep 0.1 face LP 0.5 (4 solves, 2 used) | pool 0.0 select 1.1 add_rows 1.2 LP 7.9 remove 0.4
+SEPPROF restarts 0   sep@cur 131.8: setup 0.7 rows 3.3 zerohalf 0.0 clique 0.2 implbd 0.0 path_highs 13.4 path 0.0 tab_select 0.0 tab_btran_agg 7.8 tab_gen 106.4 mcf 0.0 finish(in) 77.2 | raw 1208 fin 1202
+SEPPROF restarts 0   sep@face 10.6: setup 0.0 rows 0.2 zerohalf 0.0 clique 0.0 implbd 0.0 path_highs 0.7 path 0.0 tab_select 0.0 tab_btran_agg 0.6 tab_gen 9.0 mcf 0.0 finish(in) 6.5 | raw 104 fin 104
+SEPPROF restarts 0   tableau (parallel form, main thread) per round: btran 0.0 aggregate 0.0 send wait 0.0 drain wait 0.0 | rows 0
+SEPPROF restarts 0   generate_cuts (this thread) per round: calls 267 mean nnz 2545 substituted 267 raw 87 | subst 8.5 cmir 34.8 extcover 1.9 flowcover 1.0
+SEPPROF restarts 0   cands/chosen per round: tableau 45.1/1.0 (face 3.5/0.0, chosen mean nnz 4478)
+FACETIME root restarts 0 rounds 15: sep 1.27s (face 0.08s, 1 vertices), LP 0.12s, loop 2.59s, obj 8.7046254463e2
+MIP: RLPPU ROOTLPP: rounds 1, objective propagation would fix 0 (tightened 0), reduced costs of the current LP would fix 0, applied: fixed 0 (LP re-solves 0), cutoff 1.0221390180e3, thread 0
+MIP: MEMCAP: tid 0 limit 3831 MB peak rss 144 MB level-reads 0/0/0 first-at 0.0/0.0/0.0 s; strips 0 local dse 0 basis 0 pool dse 0 basis 0 siblu 0
+MIP: RCSTRONG: knapsack row (all threads, cumulative): calls 2, pruned 0, tightened 0, built 1 (mean length 2000.0)
+LINLEARN_EXT: added 1 dup 0 conflicts 0 tightened 6 retargets 1 live 1 checked 0 bad 0
+{"status": "node_limit", "objective": 1022.1390180000001, "bound": 870.7632423179341, "nodes": 1, "time": 12.479414782999811}
