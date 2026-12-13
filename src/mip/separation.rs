@@ -11,6 +11,11 @@ use super::domain::FEASTOL;
 use super::lp::{LpStatus, SolveLimits, VarStatus};
 use super::solver::Solver;
 
+/// 試作 `ENOMOTO_MIP_ZH_ADAPT` (既定は切): zero-half を成果 ÷ 手間で回すかどうか決める ([`Solver::zh_adapt_keep`])
+pub(super) fn zh_adapt_on() -> bool {
+    env_str!("ENOMOTO_MIP_ZH_ADAPT").is_some_and(|v| v != "0")
+}
+
 /// `ENOMOTO_MIP_CUTSEL_PROBE_SEPW`: カットの選びの比べが、始めからの手間の時計で時間の予算を越えたか
 fn probe_tk_over() -> bool {
     PROBE_TK.with(|c| {
@@ -876,6 +881,35 @@ impl<'a, L: MipLp> Solver<'a, L> {
             eprintln!("MIP: CUTPAR_ADAPT: LP {obj:.10e} (prev {prev:.10e}) maxpar {cur:.3} -> {next:.3}");
         }
         next
+    }
+
+    /// 試作 `ENOMOTO_MIP_ZH_ADAPT` ([`zh_adapt_on`]、既定は切。analysis/worse_dual2_20261212 の 14 節): zero-half (既定で切) を根で回し、根のラウンドごとに
+    /// 分離器の統計 ([`super::seplearn`]、根の累計) で、zero-half の伸び ÷ 手間が全部の分離器の伸び ÷ 手間を下回ったら、その求解の残り (根の残りと木) で止める。
+    /// 2 回の呼び出しまでは見ずに回す (1 回目の伸びは LP を解いた後に付くので、少なくとも 1 回分の観測を待つ)。木 (`light`) では根で止めていなければ回す
+    fn zh_adapt_keep(&mut self, light: bool) -> bool {
+        if self.zh_adapt_off {
+            return false;
+        }
+        if light {
+            return true;
+        }
+        let st = &self.sl.st[0];
+        let zk = super::seplearn::key(sepprof::SRC_ZH, 0);
+        let z = st[zk];
+        if z.calls < 2 {
+            return true;
+        }
+        let (tg, tt) = st.iter().fold((0.0, 0.0), |(g, t), e| (g + e.gain.max(0.0), t + e.ticks));
+        let zr = z.gain.max(0.0) / z.ticks.max(1.0);
+        let ar = tg / tt.max(1.0);
+        if z.gain <= 0.0 || zr < ar {
+            self.zh_adapt_off = true;
+            if self.params.verbose {
+                eprintln!("MIP: ZH_ADAPT: zero-half stopped after {} calls (gain {:.4e} ticks {:.3e}, rate {zr:.3e} < all {ar:.3e})", z.calls, z.gain, z.ticks);
+            }
+            return false;
+        }
+        true
     }
 
     fn select_cuts_highs(&mut self, cands: Vec<Candidate>, max_cuts: usize, x: &[f64], maxpar: f64) -> Vec<Candidate> {
@@ -8685,7 +8719,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let alloc = !light && !self.params.submip && super::sepalloc::active();
         let alloc_run = |src: u8| !alloc || super::sepalloc::run(src);
         let alloc_scale = |src: u8, v: usize| if alloc { (v as f64 * super::sepalloc::scale(src)).min(usize::MAX as f64 / 4.0) as usize } else { v };
-        let zh_on = (env_def!("ENOMOTO_MIP_NO_ZEROHALF", "1").is_none() || super::cutmix::zh_on()) && alloc_run(sepprof::SRC_ZH) && self.sep_src_on(sepprof::SRC_ZH, light);
+        let zh_ad = zh_adapt_on() && !self.params.submip && self.zh_adapt_keep(light);
+        let zh_on = (env_def!("ENOMOTO_MIP_NO_ZEROHALF", "1").is_none() || super::cutmix::zh_on() || zh_ad) && alloc_run(sepprof::SRC_ZH) && self.sep_src_on(sepprof::SRC_ZH, light);
         let zh_max = alloc_scale(sepprof::SRC_ZH, 100);
         // clique カットの使い方は下の説明を参照
         let clique_on = clique_cuts_mode().is_some_and(|m| {
