@@ -10481,26 +10481,34 @@ thread_local! {
     static UNIT_TICK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-/// `ENOMOTO_DSE_UNIT_TICK` (既定は入、`0`・`off` で前の数え方): 厳密な DSE 重みの計算 (行ごとの超疎の単位 BTRAN を m 回) の中では、
-/// 超疎の経路の手間を走査した分だけにし、長さ m の固定の分 (`U^T` 段の始めと `L^T` 段の m) を数えない。前の数え方では m 回で
-/// 2m^2 になり、尺度つきの写しの後の温めた解き直し (重みが渡らない) で ns1116954 (m = 11.9 万) が壁時計 1.7 秒に対して
-/// 手間 59 秒になり、手間で数える LCG の取り分 (ROOTLCG l) を膨らませた (analysis/dseunit_20261213)
+/// `ENOMOTO_DSE_UNIT_TICK` (既定 `dbc`、`0`・`off` で前の数え方): 超疎の単位 BTRAN を続けて呼び、結果を非零の位置だけ使う所では、
+/// 超疎の経路の手間を走査した分だけにし、長さ m の固定の分 (`U^T` 段の始めと `L^T` 段の m) を数えない。文字で場所を選ぶ:
+/// `d` 厳密な DSE 重みの計算 (行ごとに m 回)、`b` `B^-1` の行の非零だけを返す版 (`basis_inverse_row_sparse`、ノードの固定の候補ごと)、
+/// `c` クロスオーバーの双対の押し出しの先読み (候補の列ごと)。前の数え方では DSE 重みの計算が m 回で 2m^2 になり、尺度つきの写しの後の
+/// 温めた解き直し (重みが渡らない) で ns1116954 (m = 11.9 万) が壁時計 1.7 秒に対して手間 59 秒になり、手間で数える LCG の取り分
+/// (ROOTLCG l) を膨らませた (analysis/dseunit_20261213)
 #[inline]
 pub(crate) fn unit_tick_on() -> bool {
     UNIT_TICK.with(|c| c.get())
 }
 
-fn unit_tick_enabled() -> bool {
-    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *V.get_or_init(|| !matches!(env_str!("ENOMOTO_DSE_UNIT_TICK"), Some("0" | "off")))
+fn unit_tick_enabled(place: char) -> bool {
+    static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    let v = V.get_or_init(|| match env_str!("ENOMOTO_DSE_UNIT_TICK") {
+        Some("0" | "off") => String::new(),
+        Some("1" | "on") | None => "dbc".to_string(),
+        Some(v) => v.to_string(),
+    });
+    v.contains(place)
 }
 
 /// [`unit_tick_on`] を立て、捨てるときに元に戻す見張り
 pub(crate) struct UnitTickGuard(bool);
 
 impl UnitTickGuard {
-    pub(crate) fn new() -> Self {
-        UnitTickGuard(UNIT_TICK.with(|c| c.replace(unit_tick_enabled())))
+    /// `place` は [`unit_tick_on`] の文字 (`d`・`b`・`c`)
+    pub(crate) fn new(place: char) -> Self {
+        UnitTickGuard(UNIT_TICK.with(|c| c.replace(unit_tick_enabled(place))))
     }
 }
 

@@ -13635,3 +13635,10 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
 - 最初の形 (分離の手間を判断の手間に入れる) は berkel で選びが変わって悪化したので、この形に直した (analysis/worse_dual2_20261212 の 5 節)。
 - P58 + lcgproof 69 問の時間比 (前 / 直し): 1T 1.012、4T 1.085 (解けた 55 / 54)。
 - 確かめ: cargo test 532、check_default 全部一致 (基準は最初の形の前に戻した)、fuzz 1T・4T bad 0、P58 1T の決定性 (一致 43、食い違いは時間切れの回だけ)。
+
+## 2026-12-13: 超疎の単位 BTRAN の手間の数えの直しを binv_row の疎版とクロスオーバーの先読みにも (`ENOMOTO_DSE_UNIT_TICK` の既定を `dbc` に。HEAD5 の依頼)
+
+記録: analysis/dseunit_20261213 の 5 節。
+- 洗い出し: 続けて呼んで結果を非零の位置だけ使う所は、DSE 重み `d` のほかに、`basis_inverse_row_sparse` `b` (ノードの固定の候補ごと) と、クロスオーバーの双対の押し出しの先読み `c` があった。
+  主ループのピボット行・密な `basis_inverse_row`・仕上げの BTRAN は、1 回ごとに長さ m の仕事が実際にあるので、そのままにした。
+- 結果: P58 1T 60 秒の時間比 (dbc / d) 0.999、解けた数 43 / 43。check_default は全部一致、fuzz 1T・4T は smallcoef 以外 bad 0、決定性 (2 回で解けた問題は全部一致)、cargo test 532。
