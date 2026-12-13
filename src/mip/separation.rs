@@ -10758,6 +10758,19 @@ fn pool_key(coefs: &[(usize, f64)], rhs: f64) -> u64 {
     hs.finish()
 }
 
+/// [`finish_cut_impl`] の作業用の Vec (触った列・打ち消す前の大きさ・密から拾った係数)。カット 1 本ごとに作り直していたので、
+/// スレッドごとに持って使い回す (analysis/copyaudit_20261213。中身は毎回空にしてから同じ順に積むので、結果は同じ)
+#[derive(Default)]
+struct FinishWs {
+    touched: Vec<usize>,
+    mag: Vec<(usize, f64)>,
+    dense: Vec<(usize, f64)>,
+}
+
+thread_local! {
+    static FINISH_WS: std::cell::Cell<FinishWs> = std::cell::Cell::new(FinishWs::default());
+}
+
 #[allow(clippy::too_many_arguments)]
 fn finish_cut_impl(
     raw: RawCut,
@@ -10770,19 +10783,41 @@ fn finish_cut_impl(
     incumbent: Option<&[f64]>,
     scratch: &mut [f64],
 ) -> Option<Candidate> {
+    // 入れ子で呼ばれても取り出した側は空の作業領域になるだけ (借用の衝突はない)
+    let mut ws = FINISH_WS.with(|c| c.take());
+    let r = finish_cut_impl_ws(raw, n, lp_rows, is_int, lo, up, x, incumbent, scratch, &mut ws);
+    FINISH_WS.with(|c| c.set(ws));
+    r
+}
+
+#[allow(clippy::too_many_arguments)]
+fn finish_cut_impl_ws(
+    raw: RawCut,
+    n: usize,
+    lp_rows: &[Vec<(usize, f64)>],
+    is_int: &[bool],
+    lo: &[f64],
+    up: &[f64],
+    x: &[f64],
+    incumbent: Option<&[f64]>,
+    scratch: &mut [f64],
+    ws: &mut FinishWs,
+) -> Option<Candidate> {
     let kind = raw.kind;
     // 試作 `ENOMOTO_MIP_CMIRDELTA` の診断: 新しい δ で作った CMIR か
     let cmirdelta_new = super::cmirdelta::on() && super::cmirdelta::is_new_raw(&raw.coefs, raw.rhs);
     // 構造変数ごとの係数を密な作業領域 (呼び出し側が長さ n の 0 で用意し、ここで 0 に戻す) に集める。
     // 以前は BTreeMap で、集約行の非零が数千のときは finish_cut が tableau 行のカット生成と同程度の時間を使っていた
-    let mut touched: Vec<usize> = Vec::with_capacity(raw.coefs.len());
+    let touched = &mut ws.touched;
+    touched.clear();
     // 試作 `ENOMOTO_MIP_FINISH_CANCEL` (analysis/rootgap_20261121/wrong_roci): 列ごとに、足し合わせる前の項の絶対値の和 (打ち消す前の大きさ) を持つ。
     // 同じ列が ± で入る (変数上下限の置き換えと行の活動量の代入) と打ち消して浮動小数の残り (1e-16 程度) だけが残り、それが最大係数として
     // 1 に引き伸ばされ、誤ったカットになっていた (rocI-4-11 の LIFTED_COVER: 実質 0 <= 0 のカットが x347 <= 0 になり最適解を切った)
     // 既定で使う前提の試作 (`ENOMOTO_MIP_FINISH_CANCEL=0` で以前の動き)。小さい係数の吸収の下限 (`ENOMOTO_MIP_CUT_SMALL_FLOOR`) は絶対値 1e-7 以下しか
     // 拾わないので、係数が大きい行 (1e3 以上) の打ち消しの残りはすり抜けうる。こちらは列ごとの打ち消す前の大きさに対する相対で見る
     let cancel = env_def!("ENOMOTO_MIP_FINISH_CANCEL", "1").is_some();
-    let mut mag: Vec<(usize, f64)> = Vec::new();
+    let mag = &mut ws.mag;
+    mag.clear();
     let mut add = |j: usize, v: f64, scratch: &mut [f64], touched: &mut Vec<usize>, mag: &mut Vec<(usize, f64)>| {
         if scratch[j] == 0.0 {
             touched.push(j);
@@ -10800,11 +10835,11 @@ fn finish_cut_impl(
     let mut fin_work = raw.coefs.len() as u64;
     for &(k, c) in &raw.coefs {
         if k < n {
-            add(k, c, scratch, &mut touched, &mut mag);
+            add(k, c, scratch, &mut *touched, &mut *mag);
         } else {
             fin_work += lp_rows[k - n].len() as u64;
             for &(j, a) in &lp_rows[k - n] {
-                add(j, c * a, scratch, &mut touched, &mut mag);
+                add(j, c * a, scratch, &mut *touched, &mut *mag);
             }
         }
     }
@@ -10812,8 +10847,9 @@ fn finish_cut_impl(
         crate::ticks::add(crate::ticks::SEP, fin_work + touched.len() as u64);
     }
     touched.sort_unstable();
-    let mut dense: Vec<(usize, f64)> = Vec::with_capacity(touched.len());
-    for &j in &touched {
+    let dense = &mut ws.dense;
+    dense.clear();
+    for &j in touched.iter() {
         let v = scratch[j];
         scratch[j] = 0.0;
         dense.push((j, if v == 1e-300 { 0.0 } else { v }));
@@ -10879,7 +10915,7 @@ fn finish_cut_impl(
     let mut coefs: Vec<(usize, f64)> = Vec::with_capacity(dense.len());
     // 下限があるために吸収した係数の数 (以前の閾値では残ったもの。数え上げ [`SMALL_FLOOR_STATS`] 用)
     let mut floor_only = 0u64;
-    for (j, c) in dense {
+    for &(j, c) in dense.iter() {
         if c.abs() <= small_rel * small_base {
             let by_floor = c.abs() > small_rel * cmax;
             let m = if c > 0.0 { c * lo[j] } else { c * up[j] };
