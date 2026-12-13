@@ -553,17 +553,80 @@ thread_local! {
     static HELD: std::cell::Cell<std::time::Duration> = const { std::cell::Cell::new(std::time::Duration::ZERO) };
 }
 
-/// 終わりの時刻と比べる今の時刻。[`FJ_HOLD`] が立っていて FJ のスレッドなら下りるまで待ち、待った秒を今の時刻から引く
-/// (待った分だけ時間の枠を後ろにずらす)。印がなければ `Instant::now()` と同じ
-pub(crate) fn hold_now() -> Instant {
-    if FJ_THREAD.with(|f| f.get()) {
-        if FJ_HOLD.load(std::sync::atomic::Ordering::Relaxed) {
-            let t = Instant::now();
-            while FJ_HOLD.load(std::sync::atomic::Ordering::Relaxed) {
-                std::thread::sleep(std::time::Duration::from_millis(1));
-            }
-            HELD.with(|h| h.set(h.get() + t.elapsed()));
+/// 並列の区間の口 (試作 `ENOMOTO_MIP_PARHOLD`、利用者の方針 2026-12-13、analysis/parlcg_20261213): 今空いているコアの数を出す。
+/// 空き = スレッドの数 − 1 (主の流れ) − 並列の区間が主のほかに使っている本数 ([`PAR_EXTRA`])。解探しのスレッド ([`SEARCH_ID`] の番号を持つ
+/// スレッド: PRECHAIN の FJ/Local-MIP、根に残る FJ、FJLCG の worker) は、番号が空きの数以上の間 [`hold_now`]・[`hold_point`] で休み
+/// (状態は保つ。休んだ秒は時間の枠を後ろにずらす)、空きが戻れば再開する。空きの数が変わるのは並列の区間 ([`ParHold`]) の出入りだけで、
+/// 出入りは主の流れの決まった所 (P の始めと終わりなど) で決まる
+pub(crate) static PAR_EXTRA: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+/// 求解のスレッドの数 (空きの数の元。[`set_threads`] で置く。0 なら口を使わない)
+static PAR_THREADS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// `ENOMOTO_MIP_PARHOLD=文字` (既定は切): どの並列の区間で解探しを休ませるか。`p` 前処理の並列の区間 (`PRBPAR` の P・`PARLCG` の裏の探索)、
+/// `r` 根の LP の内点法の並列の分解 ([`crate::interior_point::kkt::IpmKkt::factor`])
+pub(crate) fn parhold(c: char) -> bool {
+    env_str!("ENOMOTO_MIP_PARHOLD").is_some_and(|v| v.contains(c))
+}
+
+/// 求解のスレッドの数を置く (主の求解の始め)
+pub(crate) fn set_threads(t: usize) {
+    PAR_THREADS.store(t, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// 今空いているコアの数 (主の流れのほか)。口を使わないなら `usize::MAX`
+pub(crate) fn free_cores() -> usize {
+    let t = PAR_THREADS.load(std::sync::atomic::Ordering::Relaxed);
+    if t == 0 {
+        return usize::MAX;
+    }
+    (t - 1).saturating_sub(PAR_EXTRA.load(std::sync::atomic::Ordering::Relaxed))
+}
+
+/// 並列の区間の見張り: 区間が主のほかに `extra` 本使う ([`PAR_EXTRA`] に足し、落とすと引く)。`extra` が 0 なら何もしない
+pub(crate) struct ParHold(usize);
+
+impl ParHold {
+    pub(crate) fn enter(extra: usize) -> Self {
+        if extra > 0 {
+            PAR_EXTRA.fetch_add(extra, std::sync::atomic::Ordering::Relaxed);
         }
+        ParHold(extra)
+    }
+}
+
+impl Drop for ParHold {
+    fn drop(&mut self) {
+        if self.0 > 0 {
+            PAR_EXTRA.fetch_sub(self.0, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+}
+
+thread_local! {
+    /// 解探しのスレッドの番号 (0 から。番号が空きの数以上の間は休む)。解探しのスレッドでなければ `None`
+    pub(crate) static SEARCH_ID: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+}
+
+fn hold_wanted() -> bool {
+    (FJ_THREAD.with(|f| f.get()) && FJ_HOLD.load(std::sync::atomic::Ordering::Relaxed)) || SEARCH_ID.with(|f| f.get()).is_some_and(|i| i >= free_cores())
+}
+
+/// 解探しのスレッドの休みの点 (区切りで呼ぶ)。休む印が立っていれば下りるまで待ち、待った秒を時間の枠に足す
+pub(crate) fn hold_point() {
+    if hold_wanted() {
+        let t = Instant::now();
+        while hold_wanted() {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        HELD.with(|h| h.set(h.get() + t.elapsed()));
+    }
+}
+
+/// 終わりの時刻と比べる今の時刻。[`FJ_HOLD`] が立っていて FJ のスレッドなら (または解探しのスレッドで番号が空きの数以上なら) 下りるまで待ち、
+/// 待った秒を今の時刻から引く (待った分だけ時間の枠を後ろにずらす)。印がなければ `Instant::now()` と同じ
+pub(crate) fn hold_now() -> Instant {
+    if FJ_THREAD.with(|f| f.get()) || SEARCH_ID.with(|f| f.get()).is_some() {
+        hold_point();
         let h = HELD.with(|h| h.get());
         let now = Instant::now();
         return now.checked_sub(h).unwrap_or(now);
