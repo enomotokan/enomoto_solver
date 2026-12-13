@@ -33,7 +33,14 @@ def parse(r):
             g = m.groups()
             o["probes"].append({"probed": int(g[0]), "of": int(g[1]), "fixed": int(g[2]), "tightened": int(g[3]), "pairs": int(g[4]),
                                 "equiv": int(g[5]), "implied": int(g[6]), "secs": float(g[7]), "ticks": float(g[8])})
-        if "PRELCG" in l and ("closed" in l or "is infeasible" in l or "proved infeasibility" in l) and o["closed"] is None:
+        # summary 行の `closed -` は「閉じていない」。閉じたのは回の行の `closed:` か summary の `closed <段>`。
+        if l.startswith("MIP: PRELCG summary:"):
+            sm = re.search(r"secs (\S+) rounds (\d+) closed (\S+)", l)
+            if sm:
+                o["summary_secs"] = float(sm.group(1))
+                if sm.group(3) != "-" and o["closed"] is None:
+                    o["closed"] = sm.group(3)
+        elif "PRELCG" in l and ("closed:" in l or "is infeasible" in l or "proved infeasibility" in l) and o["closed"] is None:
             o["closed"] = "infeasible" if "infeasib" in l else "optimal"
         if l.startswith("MIP-PHASE prelcg_sol"):
             o["sol"] = True
