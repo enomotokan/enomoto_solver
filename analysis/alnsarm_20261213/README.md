@@ -45,3 +45,12 @@ ALNS-CP の近傍として並べ、同じ UCB と難しさ d の仕組みで選�
 - 見るもの: 暫定解の値・primal integral (結果の `trace` から)・解く時間。
 - 分担: `plan.py` で 8 分担 (11〜12 問、各約 8.3 時間)。同じ (問題, 種) の腕は同じ分担で続けて回す:
   `python analysis/alnsarm_20261213/run.py sK_600 def_t1,a_t1,def_t4,a_t4 1 shardK 600` と `... sK_60 ... 60`。計測中はビルドしない。
+
+### 1.2 誤答の確かめ (2c4308774)
+
+- `fuzz.sh cdlpm` (ENOMOTO_* を全部外して `ENOMOTO_MIP_ALNS_ARMS=cdlpm`、1T・4T、highspy 1.16.1): 14 種 × 2 の全部で誤答 0
+  (tiny の REFBAD 1 は比べ先の HiGHS の誤り、seed 134。ほかの試作の fuzz と同じ)。cargo test 532 本が通った (20 本は ignored)。
+- check_default (d235df485): 6 問とも基準と一致 (air03 0・neos8 0・exp-1-500-5-5 0・qnet1 28・mik-250-20-75-4 22831・markshare_4_0 342452)。
+  2c4308774 の変更は試作の近傍の中だけ (`off` は既定の 3 本では立たない: rins・random・graph は None を返さない)。
+- 分担 1〜7 の台には「f72b6a77f 以降のビルド」と伝わっている。f72b6a77f〜db4c9caf2 の前のビルドでは、作れない近傍 (2 値列のない問題の lbranch・proximity) を
+  乱数の近傍で代える (2c4308774 の前の扱い)。腕 `a` の結果を読むときは台ごとのビルドを確かめる。
