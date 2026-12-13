@@ -20683,7 +20683,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 if let Some(h) = self.lcgt.as_ref() {
                     let lc = &self.lit_conflicts;
                     let share = super::hybrid::lcg_use_share(lc.lcg_used_n, lc.lcg_stats[2]);
-                    h.sh.account(now, w, cnt, n_tree, gt, lc.lcg_stats[0], share);
+                    h.sh.account(now, w, cnt, n_tree, gt, lc.lcg_stats[0], share, crate::ticks::total());
                 }
                 if let Some(t) = harm_t {
                     super::lcgthread::HARM[0].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
