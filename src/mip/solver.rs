@@ -171,17 +171,22 @@ pub(super) fn unb_feas_on() -> bool {
     env_def!("ENOMOTO_MIP_UNB_FEAS", "1").is_some()
 }
 
-/// 試作 `ENOMOTO_MIP_EARLYHEUR=<文字>` (既定では使わない。analysis/earlyheur_20261213/README.md): LP 解を使わない軽い発見法を、
+/// `ENOMOTO_MIP_EARLYHEUR=<文字>` (既定は `t`。2026-12-13 に既定化、analysis/earlyheur_20261213/README.md 6・7 節): LP 解を使わない軽い発見法を、
 /// 前処理の後・根の LP の前に、暫定解がないときに回す (HiGHS は trivial を根の LP の前に回す。HighsMipSolver.cpp)。
 /// 根の LP の後の元の位置の呼び出しは、暫定解がまだなければそのまま回る。外側の求解 (サブ MIP・従の写しでない) だけ。
 /// - `t`: trivial ([`Solver::trivial`] の 4 種: 全部 0・下限・上限・ロックの少ない側)
 /// - `s`: shift-and-propagate ([`Solver::shift_and_propagate`])。`t` の後、まだ暫定解がなければ
 /// - `1`: `ts` と同じ
+/// - `0`・`off`: 回さない (既定化の前の形)
+///
+/// 既定化の根拠 (6 節、版 ca9f7c79b、`1` = `ts` で計測): 根の LP の終わりに解を持つ問題が 61 問中 1T 20→22・4T 18→22
+/// (解はすべて trivial、秒の中央 0.11)、P58・lcgproof の秒の sgm 比は 0.89〜1.01、fuzz の誤答 0。shift-and-propagate は
+/// 全計測で解を 1 回しか出さず、解なしで 2 秒を超える問題があったので既定には入れない。
 ///
 /// 手間の枠: 各発見法の中の枠 (伝播は非零数の 20 倍、連続部分の LP は反復の上限) に加え、`s` は、この求解がここまでに使った手間
 /// ([`crate::ticks::total`]) より `t` が多く使っていたら回さない (前段が求解の手間の半分を超えないように)。
 pub(super) fn earlyheur(c: char) -> bool {
-    env_str!("ENOMOTO_MIP_EARLYHEUR").is_some_and(|v| v.contains(c) || (v == "1" && (c == 't' || c == 's')))
+    env_def!("ENOMOTO_MIP_EARLYHEUR", "t").is_some_and(|v| v.contains(c) || (v == "1" && (c == 't' || c == 's')))
 }
 
 /// `ENOMOTO_MIP_SHIFT_HEURS` の値。既定は `root` (根だけ、2026-10-29、analysis/mergeall_20261028.md)。
@@ -17424,7 +17429,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 }
             }
         }
-        // 試作 `ENOMOTO_MIP_EARLYHEUR` ([`earlyheur`]): LP 解を使わない軽い発見法 (trivial・shift-and-propagate) を根の LP の前に回す
+        // `ENOMOTO_MIP_EARLYHEUR` ([`earlyheur`]、既定は trivial だけ): LP 解を使わない軽い発見法 (trivial・shift-and-propagate) を根の LP の前に回す
         if (earlyheur('t') || earlyheur('s')) && self.snap.is_none() && !self.params.submip && self.incumbent.is_none() && !self.dom.infeasible && !self.time_up() {
             self.early_heurs();
         }
@@ -32267,7 +32272,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         r
     }
 
-    /// 試作 `ENOMOTO_MIP_EARLYHEUR` ([`earlyheur`]): 根の LP の前に、LP 解を使わない軽い発見法を暫定解がない間だけ順に回す。
+    /// `ENOMOTO_MIP_EARLYHEUR` ([`earlyheur`]、既定は trivial だけ): 根の LP の前に、LP 解を使わない軽い発見法を暫定解がない間だけ順に回す。
     /// 定義域と LP の状態は各発見法が戻す (連続部分の LP は `save_state`・`restore_state` で挟む)。
     /// 標準エラーに `EARLYHEUR:` の行 (回したもの・解の出どころ・手間・秒) を 1 行出す (計測の数え用。道筋は変えない)
     fn early_heurs(&mut self) {
