@@ -116,3 +116,48 @@
  
      bool leqRow;
  
+--- HighsCutGeneration.cpp.orig	2026-12-13 05:43:22.026150955 +0000
++++ HighsCutGeneration.cpp	2026-12-13 05:43:22.039015019 +0000
+@@ -501,6 +501,8 @@
+ 
+ static double fast_floor(double x) { return (int64_t)x - (x < (int64_t)x); }
+ 
++// worse_dual2 (enomoto_solver) の診断: mod-k から呼んだときだけ、被覆を使わず CMIR の δ を 1 に限る (HIGHS_MODK_PLAIN)
++bool g_modk_plain = false;
+ bool HighsCutGeneration::cmirCutGenerationHeuristic(double minEfficacy,
+                                                     bool onlyInitialCMIRScale) {
+   using std::abs;
+@@ -563,6 +565,7 @@
+   if (!onlyInitialCMIRScale)
+     deltas.push_back(maxabsdelta + std::min(1.0, initialScale));
+ 
++  if (g_modk_plain) { deltas.clear(); deltas.push_back(1.0); }
+   if (deltas.empty()) return false;
+ 
+   pdqsort(deltas.begin(), deltas.end());
+@@ -1390,7 +1393,7 @@
+                                         bool onlyInitialCMIRScale,
+                                         bool allowRejectCut, bool lpSol) {
+   // use cmir if there are unbounded integer variables
+-  if (hasUnboundedInts)
++  if (hasUnboundedInts || g_modk_plain)
+     return cmirCutGenerationHeuristic(minEfficacy, onlyInitialCMIRScale);
+ 
+   // 0. Save data before determining cover and applying lifting functions
+--- HighsModkSeparator.cpp.v3	2026-12-13 05:43:22.027654167 +0000
++++ HighsModkSeparator.cpp	2026-12-13 05:43:22.039396957 +0000
+@@ -1,4 +1,5 @@
+ #include <cstdlib>
++extern bool g_modk_plain;
+ /* * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * */
+ /*                                                                       */
+ /*    This file is part of the HiGHS linear optimization suite           */
+@@ -244,6 +245,8 @@
+     lpAggregator.clear();
+   };
+ 
++  g_modk_plain = std::getenv("HIGHS_MODK_PLAIN") != nullptr;
++  struct ResetPlain { ~ResetPlain() { g_modk_plain = false; } } resetPlain;
+   k = 2;
+   if (separateModKCuts<2>(intSystemValue, intSystemIndex, intSystemStart,
+                           cutpool, lp.num_col_, foundCut))
