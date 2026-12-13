@@ -1433,13 +1433,16 @@ fn round_inner(prob: &mut MipProblem, verbose: bool) -> Round {
             if grow_on && !(rest > 0.0) && s.sol.is_some() && !(has('c') || pout.infeasible || s.closed_opt || past_deadline()) {
                 let t = crate::ticks::total() - gs_t0;
                 let e = gs_space / t.max(1.0);
-                let ebar = s.grow_space / s.grow_ticks.max(1.0);
+                // 比べる相手は、この一切れも含めた通算の効率 (比は通算の手間 ÷ この一切れの手間を越えないので、1 回に足す長さは
+                // それまでの手間の合計まで。前の一切れの効率がごく小さいと、含めない比が跳ねた: drayage-25-23 1T で 235 倍、1.5e10 ticks)
+                let had_before = s.grow_ticks > 0.0;
+                let ebar = (s.grow_space + gs_space) / (s.grow_ticks + t).max(1.0);
                 // 長さ = この一切れの長さ × (この一切れの効率 ÷ それまでの通算の効率)。比べる相手がなければ同じ長さ。次の一切れの見込みの成果
                 // (効率 × 長さ) が単位節 1 本分の重み (1/2) に届かなければ止める
                 let ext = if prgrow_diag() {
                     t
                 } else {
-                    let x = if s.grow_ticks > 0.0 && ebar > 0.0 { t * e / ebar } else { t };
+                    let x = if had_before && ebar > 0.0 { t * e / ebar } else { t };
                     if e * x >= 0.5 { x } else { 0.0 }
                 };
                 let med = |v: &mut Vec<u32>| if v.is_empty() { 0 } else { v.sort_unstable(); v[v.len() / 2] };
@@ -2957,7 +2960,7 @@ pub(crate) fn lcg_probe(p0: &MipProblem, time_cut: Option<f64>, allow_reuse: boo
 
 /// 試作 `ENOMOTO_MIP_PRGROW` (既定は切、analysis/lockfill_20261213 6 節、親 HEAD5 の依頼): 前処理の LCG の回の予算を、打ち切り値の下の証明の
 /// 進みで伸ばす。回の予算を使い切ったとき、次の一切れを「この一切れの長さ × (この一切れの成果 ÷ 手間) / (この求解でそれまでに打ち切り値の
-/// 下で回した一切れの通算の成果 ÷ 手間)」だけ足して続ける (成果は新しく学んだ節の重み Σ(1/2)^長さ)。効率が落ちれば長さは等比に縮み、
+/// 下で回した一切れ (この一切れを含む) の通算の成果 ÷ 手間)」だけ足して続ける (成果は新しく学んだ節の重み Σ(1/2)^長さ)。効率が落ちれば長さは等比に縮み、
 /// 次の一切れの見込みの成果 (効率 × 長さ) が単位節 1 本分の重み 1/2 に届かなければ止める。比べる相手がない (最初の一切れ) ときは同じ長さ。
 /// 決め打ちの倍率・閾値は置かない。chromaticindex1024-7 は回の予算
 /// (それまでの手間) が足りずに閉じず、予算が 5 倍になった走り (README 5 節) では 2 回目で閉じた
