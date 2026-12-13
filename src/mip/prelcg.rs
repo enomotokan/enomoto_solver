@@ -267,6 +267,12 @@ struct State {
     /// `Z`: 再スタートの後の前処理の状態か (長い節は成果に数えない)、最初の求解の前処理の LCG の効率 (成果 / 手間)、前の回の手間
     restart_eff: Option<f64>,
     last_used: f64,
+    /// 試作 `ENOMOTO_MIP_PRGROW` ([`prgrow`]): 打ち切り値の下で回した一切れの、新しい節の重み Σ(1/2)^長さ と手間の通算 (この求解の全部の回)
+    grow_space: f64,
+    grow_ticks: f64,
+    /// [`prgrow`]: 回を伸ばした一切れの数・伸ばした手間の合計 (診断)
+    grow_n: u64,
+    grow_ext: f64,
     /// `V`: LCG 以外の前処理の成果 (LCG の回の間に前処理が締めた境界 1 本 = 1/2、足した衝突の組 1 本 = 1/4) と手間の合計、
     /// 前の回の終わりの衝突の組の数、lpprobe の最初の LP の後の試し直しの印
     pre_gain: f64,
@@ -1046,7 +1052,7 @@ fn round_inner(prob: &mut MipProblem, verbose: bool) -> Round {
             );
         }
     }
-    let budget = match &stx {
+    let mut budget = match &stx {
         None => now - t0,
         Some(s) if has('V') && s.n == prob.n && !s.st.infeasible && !s.closed_opt && !s.eng.closed() && v_budget(s) > 0.0 => v_budget(s),
         Some(_) if has('V') => {
@@ -1173,6 +1179,10 @@ fn round_inner(prob: &mut MipProblem, verbose: bool) -> Round {
                 e_keys: HashSet::new(),
                 restart_eff: None,
                 last_used: 0.0,
+                grow_space: 0.0,
+                grow_ticks: 0.0,
+                grow_n: 0,
+                grow_ext: 0.0,
                 pre_gain: w0.0,
                 pre_ticks: w0.1,
                 edges_len: 0,
@@ -1403,16 +1413,55 @@ fn round_inner(prob: &mut MipProblem, verbose: bool) -> Round {
     } else {
         0
     };
+    // `PRGROW`: 今の一切れの始めの手間と、その間に学んだ新しい節の重み (打ち切り値の下だけ)
+    let grow_on = prgrow() && plan.len() == 1;
+    let (mut gs_t0, mut gs_space) = (crate::ticks::total(), 0.0f64);
+    // 診断: この一切れに学んだ節の長さ・LBD・衝突の数 (`PRGROW` の行に出す)
+    let (mut gs_lens, mut gs_lbds, mut gs_conf): (Vec<u32>, Vec<u32>, u64) = (Vec::new(), Vec::new(), 0);
     for &(cap, slice) in &plan {
         if !(slice > 0.0) {
             continue;
         }
         let arm_t0 = crate::ticks::total();
-        let arm_end = (arm_t0 + slice).min(tr0 + budget);
+        let mut arm_end = (arm_t0 + slice).min(tr0 + budget);
         let mut arm_gain = 0.0f64;
         let prev_cap = super::lcg::DEPTH_CAP.with(|c| c.replace(cap));
         loop {
-            let rest = arm_end - crate::ticks::total();
+            let mut rest = arm_end - crate::ticks::total();
+            // 試作 `ENOMOTO_MIP_PRGROW` ([`prgrow`]): 予算を使い切ったとき、打ち切り値の下の証明が進んでいる (この一切れの成果 ÷ 手間が、
+            // これまでの打ち切り値の下の一切れの通算の成果 ÷ 手間以上) なら、次の一切れを「この一切れの長さ × 効率の比」だけ足す
+            if grow_on && !(rest > 0.0) && s.sol.is_some() && !(has('c') || pout.infeasible || s.closed_opt || past_deadline()) {
+                let t = crate::ticks::total() - gs_t0;
+                let e = gs_space / t.max(1.0);
+                let ebar = s.grow_space / s.grow_ticks.max(1.0);
+                // 長さ = この一切れの長さ × (この一切れの効率 ÷ それまでの通算の効率)。比べる相手がなければ同じ長さ。次の一切れの見込みの成果
+                // (効率 × 長さ) が単位節 1 本分の重み (1/2) に届かなければ止める
+                let ext = if prgrow_diag() {
+                    t
+                } else {
+                    let x = if s.grow_ticks > 0.0 && ebar > 0.0 { t * e / ebar } else { t };
+                    if e * x >= 0.5 { x } else { 0.0 }
+                };
+                let med = |v: &mut Vec<u32>| if v.is_empty() { 0 } else { v.sort_unstable(); v[v.len() / 2] };
+                let (ml, mb, nc) = (med(&mut gs_lens), med(&mut gs_lbds), gs_conf);
+                gs_lens.clear();
+                gs_lbds.clear();
+                gs_conf = 0;
+                if verbose {
+                    eprintln!("MIP: PRGROW: round {}: slice {:.3e} ticks, {nc} conflicts, learned len med {ml} lbd med {mb}, space {:.4e} ({:.4e} per tick) vs before {:.4e} per tick ({:.3e} ticks); extend {:.3e} ticks", s.st.rounds, t, gs_space, e, ebar, s.grow_ticks, ext);
+                }
+                s.grow_space += gs_space;
+                s.grow_ticks += t;
+                gs_t0 = crate::ticks::total();
+                gs_space = 0.0;
+                if ext > 0.0 {
+                    s.grow_n += 1;
+                    s.grow_ext += ext;
+                    budget += ext;
+                    arm_end += ext;
+                    rest = arm_end - crate::ticks::total();
+                }
+            }
             if has('c') || pout.infeasible || !(rest > 0.0) || s.closed_opt || past_deadline() {
                 break;
             }
@@ -1568,9 +1617,13 @@ fn round_inner(prob: &mut MipProblem, verbose: bool) -> Round {
                 }
                 obj_used.0 += out.conflicts;
                 obj_used.1 += out.learned.len() as u64;
+                gs_lens.extend(out.learned.iter().map(|c| c.len() as u32));
+                gs_lbds.extend(out.learned_lbd.iter().copied());
+                gs_conf += out.conflicts;
                 for c in &out.learned {
                     if s.long_keys.insert(key(c)) && (s.restart_eff.is_none() || c.len() <= 2) {
                         gain += clause_weight(prob, c);
+                        gs_space += clause_weight(prob, c);
                     }
                 }
                 if let Some(x) = sol {
@@ -1588,6 +1641,10 @@ fn round_inner(prob: &mut MipProblem, verbose: bool) -> Round {
                     // 暫定解より厳密に良い格子の点の解はない: 暫定解が最適
                     closed_opt = true;
                     s.closed_opt = true;
+                }
+                // `PRGROW`: 予算を使い切って戻ったなら、輪の頭で伸ばすかを決める
+                if grow_on && !closed && !no_work && !(arm_end - crate::ticks::total() > 0.0) {
+                    continue;
                 }
                 break;
             }
@@ -2896,6 +2953,23 @@ pub(crate) fn lcg_probe(p0: &MipProblem, time_cut: Option<f64>, allow_reuse: boo
         }
     }
     LcgProbe { out, root_ok, slo, sup, passes, cut, probed_cols: cols.len(), secs: t0.elapsed().as_secs_f64(), ticks: crate::ticks::total() - tk0 }
+}
+
+/// 試作 `ENOMOTO_MIP_PRGROW` (既定は切、analysis/lockfill_20261213 6 節、親 HEAD5 の依頼): 前処理の LCG の回の予算を、打ち切り値の下の証明の
+/// 進みで伸ばす。回の予算を使い切ったとき、次の一切れを「この一切れの長さ × (この一切れの成果 ÷ 手間) / (この求解でそれまでに打ち切り値の
+/// 下で回した一切れの通算の成果 ÷ 手間)」だけ足して続ける (成果は新しく学んだ節の重み Σ(1/2)^長さ)。効率が落ちれば長さは等比に縮み、
+/// 次の一切れの見込みの成果 (効率 × 長さ) が単位節 1 本分の重み 1/2 に届かなければ止める。比べる相手がない (最初の一切れ) ときは同じ長さ。
+/// 決め打ちの倍率・閾値は置かない。chromaticindex1024-7 は回の予算
+/// (それまでの手間) が足りずに閉じず、予算が 5 倍になった走り (README 5 節) では 2 回目で閉じた
+/// 診断 `ENOMOTO_MIP_PRGROW=d`: 成果によらず、毎回同じ長さの一切れを足して閉じるまで回す (証明の進みの物差しの移り変わりを見る)
+fn prgrow_diag() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| env_str!("ENOMOTO_MIP_PRGROW").is_some_and(|v| v.contains('d')))
+}
+
+pub(crate) fn prgrow() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| env_str!("ENOMOTO_MIP_PRGROW").is_some_and(|v| v != "0" && v != "off"))
 }
 
 /// 試作 `ENOMOTO_MIP_PRBGAIN` (既定は切、analysis/lockfill_20261213、親 HEAD5 の依頼): LCG のプロービング (`P`) の巡を 256 列の塊で進め、
