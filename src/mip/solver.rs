@@ -171,6 +171,19 @@ pub(super) fn unb_feas_on() -> bool {
     env_def!("ENOMOTO_MIP_UNB_FEAS", "1").is_some()
 }
 
+/// 試作 `ENOMOTO_MIP_EARLYHEUR=<文字>` (既定では使わない。analysis/earlyheur_20261213/README.md): LP 解を使わない軽い発見法を、
+/// 前処理の後・根の LP の前に、暫定解がないときに回す (HiGHS は trivial を根の LP の前に回す。HighsMipSolver.cpp)。
+/// 根の LP の後の元の位置の呼び出しは、暫定解がまだなければそのまま回る。外側の求解 (サブ MIP・従の写しでない) だけ。
+/// - `t`: trivial ([`Solver::trivial`] の 4 種: 全部 0・下限・上限・ロックの少ない側)
+/// - `s`: shift-and-propagate ([`Solver::shift_and_propagate`])。`t` の後、まだ暫定解がなければ
+/// - `1`: `ts` と同じ
+///
+/// 手間の枠: 各発見法の中の枠 (伝播は非零数の 20 倍、連続部分の LP は反復の上限) に加え、`s` は、この求解がここまでに使った手間
+/// ([`crate::ticks::total`]) より `t` が多く使っていたら回さない (前段が求解の手間の半分を超えないように)。
+pub(super) fn earlyheur(c: char) -> bool {
+    env_str!("ENOMOTO_MIP_EARLYHEUR").is_some_and(|v| v.contains(c) || (v == "1" && (c == 't' || c == 's')))
+}
+
 /// `ENOMOTO_MIP_SHIFT_HEURS` の値。既定は `root` (根だけ、2026-10-29、analysis/mergeall_20261028.md)。
 fn shift_heurs_mode() -> &'static str {
     env_str!("ENOMOTO_MIP_SHIFT_HEURS").unwrap_or("root")
@@ -17294,6 +17307,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 }
             }
         }
+        // 試作 `ENOMOTO_MIP_EARLYHEUR` ([`earlyheur`]): LP 解を使わない軽い発見法 (trivial・shift-and-propagate) を根の LP の前に回す
+        if (earlyheur('t') || earlyheur('s')) && self.snap.is_none() && !self.params.submip && self.incumbent.is_none() && !self.dom.infeasible && !self.time_up() {
+            self.early_heurs();
+        }
         // 試作 `ENOMOTO_MIP_VB01` の `b` ([`vb01`]): 根の LP の前に、0-1 列どうしの含意を使う vbounds ([`Self::vbounds01_heur`])
         // 再スタートの後の根では回さない (1 回の求解で 1 度だけ。SCIP の heur_vbounds も候補の並びを最初に 1 度だけ作る)
         if vb01('b') && self.snap.is_none() && !self.params.submip && self.params.restarts == 0 && !self.dom.infeasible {
@@ -32048,6 +32065,42 @@ impl<'a, L: MipLp> Solver<'a, L> {
         e[1] += u64::from(r);
         e[2] += u64::from(better);
         r
+    }
+
+    /// 試作 `ENOMOTO_MIP_EARLYHEUR` ([`earlyheur`]): 根の LP の前に、LP 解を使わない軽い発見法を暫定解がない間だけ順に回す。
+    /// 定義域と LP の状態は各発見法が戻す (連続部分の LP は `save_state`・`restore_state` で挟む)。
+    /// 標準エラーに `EARLYHEUR:` の行 (回したもの・解の出どころ・手間・秒) を 1 行出す (計測の数え用。道筋は変えない)
+    fn early_heurs(&mut self) {
+        let t0 = Instant::now();
+        let k0 = crate::ticks::total();
+        let z0 = self.incumbent.as_ref().map(|(z, _)| *z);
+        let mut ran: Vec<&'static str> = Vec::new();
+        let mut found: Option<&'static str> = None;
+        if earlyheur('t') && env_str!("ENOMOTO_MIP_NO_TRIVIAL").is_none() {
+            ran.push("trivial");
+            if self.trivial() && self.incumbent.is_some() {
+                found = Some("trivial");
+            }
+        }
+        let k_t = crate::ticks::total() - k0;
+        // `s` は `t` がこの求解のここまでの手間より多く使っていたら回さない (`k0` は求解の始めからの手間)
+        if found.is_none() && self.incumbent.is_none() && earlyheur('s') && env_str!("ENOMOTO_MIP_NO_SHIFTPROP").is_none() && !self.time_up() && k_t <= k0 && !self.dom.infeasible {
+            ran.push("shift-and-propagate");
+            if self.shift_and_propagate() && self.incumbent.is_some() {
+                found = Some("shift-and-propagate");
+            }
+        }
+        let z1 = self.incumbent.as_ref().map(|(z, _)| *z);
+        eprintln!(
+            "EARLYHEUR: ran [{}] found {} objective {} ticks {:.6e} (solve so far {:.6e}) secs {:.4} at {:.3}s",
+            ran.join(","),
+            found.unwrap_or("none"),
+            z1.filter(|_| z0.is_none()).map_or("-".to_string(), |z| format!("{:.10e}", z + self.p.offset)),
+            crate::ticks::total() - k0,
+            k0,
+            t0.elapsed().as_secs_f64(),
+            self.start.elapsed().as_secs_f64()
+        );
     }
 
     /// 試作 `ENOMOTO_MIP_HEURCL` ([`heurcl`]): この場所 (`site`) で解探しに節を使うか。使うなら選んだ節の溜めを今の段に合わせる
