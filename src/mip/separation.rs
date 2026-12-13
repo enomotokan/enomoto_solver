@@ -61,6 +61,7 @@ pub(super) fn cutpar_adapt_on() -> bool {
 /// 試作 `ENOMOTO_MIP_CUTFLAT` (既定は切、文字を重ねる。analysis/worse_dual2_20261212 の 19・20 節): 根のカットのループの時間の上限を越えた後の止め方。
 /// `a`: 直前のラウンドで目的値が動かなかったら最少のラウンド数を待たずに止める。`b`: 1 回のカットの LP の時間の上限を、ループの上限の残り
 /// (残りが無ければこのループで最適まで解けたカットの LP の最長の秒) までにする。`c`: カットの LP が時間の上限で止まってカットを外したら止める。
+/// `e`: `d` の平均を解き始めからの平均にする。`f`: 速さが平均以上なら停滞と数えない (下回っても今の判定のまま)。
 /// `d` (21 節): 停滞の判定を「このラウンドの上がり ÷ 秒」と「根の LP からの平均の上がり ÷ 秒」の比べにする (上限を越える前から効く)。
 /// neos-3216931-puriri 1T は 1 ラウンド目で上限を越えた後、目的値の動かないラウンドを最少 8 ラウンドの規則で回し、うち 2 回は LP が 60 秒 x 2 で止まっていた
 pub(super) fn cutflat(c: char) -> bool {
@@ -5216,16 +5217,20 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 // (目的値の上がり ÷ このラウンドの壁時計の秒) が、根の LP からここまでの平均の速さ (ループの始めからの上がり ÷
                 // (根の LP の秒 + ループの秒)) 以上なら停滞と数えず、下回れば上がっていても停滞と数える。平均の速さを最大にする
                 // 止め所 (限界の速さ = 平均の速さ) で、固定のしきい値は使わない。停滞の回数の上限・他の止め方はそのまま
-                let reldiff = if cs_outer && cutflat('d') {
+                // `e` (21 節の続き): 比べる平均の速さを「解き始めからの平均」(ループの始めからの上がり ÷ 解き始めからの壁時計の秒、
+                // 前処理・根の LP を含む) にする。`f`: 速さが平均を下回っても、今の判定 (目的値の相対変化 1e-4) で停滞のときだけ停滞と数える
+                // (今より早くは止めず、延ばす方向にだけ効く)。d は 1T の P58 で止めるのが早すぎた (README 20 節)
+                let reldiff = if cs_outer && (cutflat('d') || cutflat('e') || cutflat('f')) {
                     let dt = t_round0.elapsed().as_secs_f64().max(1e-6);
-                    let tot = (t_loop0w.elapsed().as_secs_f64() + self.root_lp_secs).max(1e-6);
+                    let tot = if cutflat('e') { self.start.elapsed().as_secs_f64() } else { t_loop0w.elapsed().as_secs_f64() + self.root_lp_secs }.max(1e-6);
                     let tiny = 1e-9 * obj.abs().max(1.0);
                     let (rate, avg) = ((obj - prev_obj) / dt, (obj - first_obj) / tot);
                     let fast = obj - prev_obj > tiny && rate >= avg;
+                    let out = if fast { 1.0 } else if cutflat('f') { reldiff } else { 0.0 };
                     if self.params.verbose {
-                        eprintln!("MIP: cut round {round}: CUTFLAT d: rate {rate:.3e}/s ({dt:.2}s) vs average {avg:.3e}/s ({tot:.2}s) -> {}", if fast { "progress" } else { "stall" });
+                        eprintln!("MIP: cut round {round}: CUTFLAT rate: rate {rate:.3e}/s ({dt:.2}s) vs average {avg:.3e}/s ({tot:.2}s) -> {} (reldiff {reldiff:.2e})", if out > 1e-4 { "progress" } else { "stall" });
                     }
-                    if fast { 1.0 } else { 0.0 }
+                    out
                 } else {
                     reldiff
                 };
