@@ -356,6 +356,10 @@ impl Shared {
     fn limit(&self) -> f64 {
         f64::from_bits(self.limit.load(Ordering::Relaxed))
     }
+    /// 試作 `LCGNBR` ([`super::lcgnbr`]): 今の活動度の写し (版によらず。なければ `None`)
+    pub(crate) fn act_now(&self) -> Option<Arc<Vec<f64>>> {
+        self.act.lock().unwrap().clone()
+    }
     /// 試作 `ENOMOTO_MIP_LCGACT`: 木の側。版 `ver` より新しい活動度の写しがあれば返して `ver` を進める
     pub(crate) fn act_since(&self, ver: &mut u64) -> Option<Arc<Vec<f64>>> {
         let v = self.act_ver.load(Ordering::Acquire);
@@ -1339,9 +1343,14 @@ pub(crate) fn spawn(
                     budget = dtt;
                 }
                 // 試作 `ENOMOTO_MIP_LCGACT`: 区切りごとに活動度の写しを置く (木のスレッドが分枝の前に読む)
-                if super::pseudocost::lcgact().is_some() {
+                // 試作 `LCGNBR` ([`super::lcgnbr`]): ALNS-CP の近傍のためにも置く。tainted な探索役・衝突のない探索役の写しは置かない
+                // (LCGACT が切のときは、前の写しも消す)
+                let nbr_ok = super::lcgnbr::on() && !eng.is_tainted() && eng.total_conflicts() > 0;
+                if super::pseudocost::lcgact().is_some() || nbr_ok {
                     *sh.act.lock().unwrap() = Some(Arc::new(eng.activity().to_vec()));
                     sh.act_ver.fetch_add(1, Ordering::Release);
+                } else if super::lcgnbr::on() {
+                    *sh.act.lock().unwrap() = None;
                 }
                 let secs = t.elapsed().as_secs_f64();
                 if pick_on && !is_cube {
