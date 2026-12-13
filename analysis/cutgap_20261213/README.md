@@ -367,5 +367,7 @@ crash 0、最適値の食い違い 0。集計は `analysis/worse_dual2_20261212/
 
 - 4 問とも HiGHS との差の大半を詰める (neos-848589・thor50dday はほぼ HiGHS 並み)。
 - 代わりに 3 問は、根のカットのループが全体の上限を使い切って木に入らない。止めの規則 (停滞・STAGEEFF・25 ラウンド) が、伸び続けるループを止めない形。
-  ラウンドの上限 25 も、neos-848589 (68)・thor50dday (48) では効いていない (どこで上限を延ばしているかは未確認)。
+  ラウンドの上限 25 を越えるのは、25 ラウンド目でまだ強く伸びていると第 2 段 (HiGHS の採点、`cut loop phase 2 ... at the round limit 25`) に入り、
+  ラウンドの上限を +60 (`ENOMOTO_T_MIP_CUT_PHASE2_ROUNDS`)、時間を第 1 段のループの 3 倍 (`..._PHASE2_TIME_MULT`) まで延ばすため。
+  既定では時間の上限で 25 ラウンドに届かず、第 2 段はほとんど働いていなかった (neos-848589 は第 2 段の時間の上限 208 秒で 68 ラウンド目に止まる)。
 - 木までの比べ (P58 + lcgproof + この 4 問、60 秒、腕 def・cutcap・flatg = Gzxc の CUTFLAT g) は GrY6 (1T) と JCST (4T) に頼んだ (版 223a44b78、`cmp_cutcap.py`)。
