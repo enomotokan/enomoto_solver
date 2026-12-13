@@ -23,6 +23,7 @@ COMMIT = subprocess.run(["git", "-C", str(WT), "rev-parse", "--short", "HEAD"], 
 def run(key):
     p, c, sd = key
     env = {k: v for k, v in os.environ.items() if not k.startswith("ENOMOTO_")}
+    env["PYTHONPATH"] = str(WT / "python")  # 子は作業木のソルバーを読む (site-packages の .pth が別の作業木を指す台がある、2026-12-13)
     env.update(ENOMOTO_MIP_THREADS=th, ENOMOTO_T_MIP_SEED=sd, OPENBLAS_NUM_THREADS="1", ENOMOTO_MIP_LOG="1", **CFG[c])
     t0 = time.time()
     try:
@@ -45,6 +46,11 @@ import run_miplib_benchmark as rb  # noqa: E402
 for p in PROBS:
     if not (WT / ".miplib_cache" / f"{p}.mps").exists():
         rb.fetch(p, WT / ".miplib_cache")
+
+# 読み込むソルバーが作業木のものかを確かめる (違えば止める)
+_f = subprocess.run([sys.executable, "-c", "import enomoto_solver as m; print(m.__file__)"], cwd="/", env={**os.environ, "PYTHONPATH": str(WT / "python")}, capture_output=True, text=True).stdout.strip()
+if not _f.startswith(str(WT)):
+    sys.exit(f"cmp_resume: 読み込むソルバー {_f} が作業木 {WT} のものでない")
 
 with ThreadPoolExecutor(par) as ex:
     list(ex.map(run, [(p, c, sd) for sd in SEEDS for p in PROBS for c in CFG if (p, c, th, sd) not in done]))

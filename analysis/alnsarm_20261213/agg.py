@@ -11,7 +11,7 @@ import ast, glob, json, math, re, sys
 from collections import defaultdict
 
 # 分担ごとのビルド。2c4308774 (組めない近傍は off にする) を含むかどうかで分ける。
-BUILD = {0: "2c4308774", 1: "f72b6a77f", 2: "f72b6a77f", 3: "ff7575b52", 5: "ff7575b52", 6: "f72b6a77f"}
+BUILD = {0: "2c4308774", 4: "2c4308774", 7: "2c4308774", 1: "f72b6a77f", 2: "f72b6a77f", 3: "ff7575b52", 5: "ff7575b52", 6: "f72b6a77f"}
 FIXED = {"2c4308774": True, "ff7575b52": True, "f72b6a77f": False}
 NEW = ["crossover", "dins", "lbranch", "proximity", "mutation"]
 
