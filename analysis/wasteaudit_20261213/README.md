@@ -59,4 +59,5 @@
     60 秒の際にいる問題の速さのぶれ)。
   - 両方で解けた 40 問の時間の和は直し入り 425.7 秒・基準 418.2 秒 (+1.8%)。この差は台のぶれの幅で、P58 の和では速くなったとは言えない。
     時刻の読みは標本の 1〜4% (neos-860300・app1-2) の問題でしか見えず、P58 の 60 秒の和に出るほどの重さはない。
-- fuzz の一式 (1T・4T) と cargo test は push の前に回す (結果は下に足す)。
+- fuzz の一式 (`fuzz_waste.out`、analysis/rootlp_iter_20261211/fuzz.sh、既定のまま 11 種 × 1T・4T): 誤答 0 (tiny の REFBAD 1 は既知の HiGHS 側の誤り)。
+- cargo test は push の時に push_checked.sh で回す。
