@@ -1,6 +1,7 @@
 """SUBLCG の推論だけの形 (文字 `p`) の比べの分担表: python analysis/sublcg4_20261213/plan.py [shards.json]
 → 回すのは run.py (分担 K ずつ)。集計は analysis/primalset_20261211/summ.py (集合 ps) と P58 の時間比。
-- 腕: def (今の既定)、slc (ENOMOTO_MIP_SUBLCG=1、探索と修理つきの今の形)、slp (ENOMOTO_MIP_SUBLCG=rnap、推論だけの形)。
+- 腕: def (今の既定)、slc (ENOMOTO_MIP_SUBLCG=1、探索と修理つきの今の形)、slp (ENOMOTO_MIP_SUBLCG=xp、推論だけの形を共通の入口を通る全部のサブ MIP に)。
+  どの組も ENOMOTO_MIP_SUBMIP_STAT=1 (ヒューリスティクスごとのサブ MIP の数え。振る舞いは変えない)。
 - 集合 ps: 解探しの組 (analysis/primalset_20261211/problems.json) の 56 問、4T、600 秒。1 分担 = 4 組 × 3 腕 = 12 回 (約 2 時間)。
 - 集合 p58: P58 (analysis/lcggain_20261208/p58.json) の 1T と 4T、60 秒。1 分担 = 29 問 × 3 腕 (約 1.5 時間)。
 - 種ごとにまとめて並べる: 分担 0〜17 が種 1 (ps 0〜13、p58 14〜17)、18〜35 が種 2。台の時間に合わせて種 1 から順に回す。
@@ -13,9 +14,9 @@ PS = json.loads((WT / "analysis/primalset_20261211/problems.json").read_text())
 P58 = json.loads((WT / "analysis/lcggain_20261208/p58.json").read_text())
 CFGS = {}
 for t in ("t1", "t4"):
-    CFGS[f"def_{t}"] = {}
-    CFGS[f"slc_{t}"] = {"ENOMOTO_MIP_SUBLCG": "1"}
-    CFGS[f"slp_{t}"] = {"ENOMOTO_MIP_SUBLCG": "rnap"}
+    CFGS[f"def_{t}"] = {"ENOMOTO_MIP_SUBMIP_STAT": "1"}
+    CFGS[f"slc_{t}"] = {"ENOMOTO_MIP_SUBLCG": "1", "ENOMOTO_MIP_SUBMIP_STAT": "1"}
+    CFGS[f"slp_{t}"] = {"ENOMOTO_MIP_SUBLCG": "xp", "ENOMOTO_MIP_SUBMIP_STAT": "1"}
 arms = ["def", "slc", "slp"]
 
 

@@ -1,4 +1,4 @@
-"""SUBLCG の 3 つの組 (既定・SUBLCG=1・SUBLCG=rnap) の比べを回す: python analysis/sublcg4_20261213/run.py K [分担表] [結果] (analysis/sublcg3_20261212/run.py の写し、中身は同じ。その元は analysis/sublcg_20261211/run.py、元は analysis/lcgbank1t_20261210/run.py の写しに、標準エラーの SUBLCG summary の行を result.sublcg に残す形を足したもの): python analysis/sublcg_20261211/run.py K [分担表] [結果]。以下は元の説明 (LCGBANK の j と既定の比べ。analysis/det1t_20261208/run.py の写しに、標準エラーの TRSTAT: の行 (木の中の再スタートの判定とガードの結果。ENOMOTO_MIP_TREE_RESTART_LOG で出す) を result.trstat に残す形を足したもの)。以下は元の説明
+"""SUBLCG の 3 つの組 (既定・SUBLCG=1・SUBLCG=xp) の比べを回す: python analysis/sublcg4_20261213/run.py K [分担表] [結果] (analysis/sublcg3_20261212/run.py の写し、中身は同じ。その元は analysis/sublcg_20261211/run.py、元は analysis/lcgbank1t_20261210/run.py の写しに、標準エラーの SUBLCG summary の行を result.sublcg に残す形を足したもの): python analysis/sublcg_20261211/run.py K [分担表] [結果]。以下は元の説明 (LCGBANK の j と既定の比べ。analysis/det1t_20261208/run.py の写しに、標準エラーの TRSTAT: の行 (木の中の再スタートの判定とガードの結果。ENOMOTO_MIP_TREE_RESTART_LOG で出す) を result.trstat に残す形を足したもの)。以下は元の説明
 (analysis/pset2_20261205/run.py の写しに、標準エラーの最初の PRELCG: の行 (主の求解の前処理) (ENOMOTO_MIP_PRELCG_DIAG) を result.prelcg、最後の CLSIMP: の行 (ENOMOTO_MIP_CLSIMP_DIAG、通算) を result.clsimp、LCGTHREAD: の行を result.thread に残す形を足したもの。設定の環境変数と BUILD は分担表 (plan.py が作る shards.json) から読む)。
 - 分担表の K 番目の [問題, 設定, 種, 上限, 集合] を順に解き、res_sK.jsonl (既定) に 1 行ずつ足す。各行に集合 (g・guard)・commit・機械を書く。
 - 止めても同じコマンドで続きから回る (同じ (問題, 設定, 種) の行があれば飛ばす)。crash・取得失敗の行は次の回にやり直す。
@@ -96,6 +96,8 @@ def run(cfg, seed, mps, tl):
         trstat = [l.strip()[:600] for l in lines if l.startswith("TRSTAT: due")][:40]
         # SUBLCG の腕ごとの数え (外側の求解の終わりの 1 行ずつ)
         sublcg = [l.strip() for l in lines if l.startswith("SUBLCG summary")]
+        # ヒューリスティクスごとのサブ MIP の数え (ENOMOTO_MIP_SUBMIP_STAT=1)
+        submip = [l.strip() for l in lines if l.startswith("SUBMIP stat ")]
     try: res = json.loads([l for l in out.splitlines() if l.startswith("{")][-1])
     except Exception: res = {"status": "killed" if killed else "crash", "returncode": pr.returncode}  # noqa: BLE001
     obj = res.get("objective")
@@ -108,6 +110,7 @@ def run(cfg, seed, mps, tl):
     res["clsimp"] = clsimp
     res["trstat"] = trstat
     res["sublcg"] = sublcg
+    res["submip"] = submip
     return res, round(peak), round(time.time() - t0, 1)
 
 

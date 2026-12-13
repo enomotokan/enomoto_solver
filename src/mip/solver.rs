@@ -7704,8 +7704,9 @@ pub fn solve(p: &MipProblem, params: MipParams) -> MipResult {
     if !params.submip && params.restarts == 0 && super::alns_cp::on() && env_str!("ENOMOTO_MIP_LOG").is_some() {
         super::alns_cp::summary();
     }
-    // 試作 `ENOMOTO_MIP_SUBLCG` の数え (試作を付けた回と、ログを出す回。前段を回していなければ何も出ない。計測の台本が result.sublcg に拾う)
-    if !params.submip && params.restarts == 0 && (super::sublcg::on() || env_str!("ENOMOTO_MIP_LOG").is_some()) {
+    // 試作 `ENOMOTO_MIP_SUBLCG` の数え (試作を付けた回・ログを出す回・`ENOMOTO_MIP_SUBMIP_STAT=1`。前段の数えは前段を回した腕だけ。
+    // 計測の台本が result.sublcg・result.submip に拾う)
+    if !params.submip && params.restarts == 0 && super::sublcg::sm_on() {
         super::sublcg::summary();
     }
     // 試作 `ENOMOTO_MIP_NODEROLE`: 回数と役の統計

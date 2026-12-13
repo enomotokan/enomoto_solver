@@ -57,6 +57,20 @@ for (s, p, a, t, sd), r in R.items():
         for m_ in re.finditer(r'([a-z-]+) (\d+)', line.split(':', 1)[1]): tot[(s, a, k)][m_.group(1)] += int(m_.group(2))
 for k, d in sorted(tot.items()):
     print(k, {n: d[n] for n in ('calls', 'no-assumption', 'sat', 'repaired', 'empty', 'dropped', 'passed', 'tightened', 'rows', 'imported', 'sub-found', 'ms') if n in d})
+# ヒューリスティクスごとのサブ MIP (SUBMIP stat の行の合計。組ごと、集合ごと)。組の間で近傍は揃っていないので、合計の目安
+print("== ヒューリスティクスごとのサブ MIP (合計)")
+hs = defaultdict(lambda: defaultdict(float))
+for (s, p, a, t, sd), r in R.items():
+    for line in r['result'].get('submip') or []:
+        lab, body = line[len('SUBMIP stat '):].rsplit(': ', 1)
+        for m_ in re.finditer(r'([a-z-]+) ([0-9.]+)', body): hs[(s, lab, a)][m_.group(1)] += float(m_.group(2))
+labs = sorted({(s, l) for (s, l, a) in hs})
+for s, l in labs:
+    for a in ('def', 'slc', 'slp'):
+        d = hs.get((s, l, a))
+        if not d: continue
+        print(f"{s:4s} {l[:40]:40s} {a:4s} calls {d['calls']:6.0f} found {d['found']:5.0f} nodes {d['nodes']:9.0f} lps {d['lps']:9.0f} lpit {d['lpit']:11.0f} lp-s {d['lp-ms']/1e3:8.1f} s {d['ms']/1e3:8.1f}"
+              + (f" | front {d['front']:5.0f} front-s {d['front-ms']/1e3:6.1f} dropped {d['dropped']:5.0f} fixed {d['fixed']:8.0f} ranged {d['ranged']:7.0f} rows {d['rows']:7.0f}" if d.get('front') else ''))
 # 最大 RSS (問題ごとの比 slc/def・slp/def の幾何平均と、比の大きい問題)
 print("== 最大 RSS")
 for s in ('ps', 'p58'):
