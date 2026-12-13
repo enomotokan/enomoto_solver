@@ -2172,7 +2172,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 試作 `ENOMOTO_MIP_SUBLCG` ([`super::sublcg`]): 外側の求解の RINS・RENS・ALNS のサブ MIP の前段に LCG を置く
         // (元の目的のサブ MIP で、列の並びが元の問題と同じものだけ)
         let mut sub = sub;
-        let skind = (super::sublcg::on() && cutoff.is_none() && sub.n == self.p.n && !self.params.submip).then(|| super::sublcg::kind(self.heur_label)).flatten();
+        let skind = (self.submip_front && cutoff.is_none() && sub.n == self.p.n && !self.params.submip).then(|| super::sublcg::kind_for(self.heur_label)).flatten();
         let front = skind.map(|k| (k, self.sublcg_front(&mut sub, k)));
         let front = match front {
             Some((_, super::sublcg::Front::Done(r))) => {
