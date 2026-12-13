@@ -429,11 +429,14 @@ pub(crate) struct Ruin {
     pub kst: [[u64; 2]; RKINDS],
     /// 統計: 直し方ごとの回・解
     pub mst: [[u64; 2]; RMODES],
+    /// 壁時計の安全網 (呼ぶ側が回ごとに置く。求解の期限・呼び出しの 10 倍の網の早い方)。Local-MIP の直しは手間の予算で止めるが、
+    /// Local-MIP の手間の数えは実時間より遅い問題がある (brazil3 1T の GAPALLOC=b で時間の上限 300 秒を 25 秒越えた)
+    pub wall_end: Option<std::time::Instant>,
 }
 
 impl Ruin {
     pub(crate) fn new(seed: u64) -> Self {
-        Ruin { rng: seed | 1, kind: [RArm::default(); RKINDS], amount: Vec::new(), mode: [RArm::default(); RMODES], seen: Default::default(), st: [0; 12], blocks: None, polish: RArm::default(), round: RArm::default(), pst: [0; 3], pgain: 0.0, kst: [[0; 2]; RKINDS], mst: [[0; 2]; RMODES] }
+        Ruin { rng: seed | 1, kind: [RArm::default(); RKINDS], amount: Vec::new(), mode: [RArm::default(); RMODES], seen: Default::default(), st: [0; 12], blocks: None, polish: RArm::default(), round: RArm::default(), pst: [0; 3], pgain: 0.0, kst: [[0; 2]; RKINDS], mst: [[0; 2]; RMODES], wall_end: None }
     }
 
     fn next(&mut self) -> u64 {
@@ -620,7 +623,10 @@ impl Ruin {
             }
             if let Some(mut lm) = super::localmip::LocalMip::new(p, &l2, &u2, self.next(), true) {
                 if lm.seed_outside(x, z) {
-                    lm.run_work(lm_work, stop, &|_| {});
+                    match self.wall_end {
+                        Some(t) => lm.run_work_until(lm_work, t, stop, &|_| {}),
+                        None => lm.run_work(lm_work, stop, &|_| {}),
+                    }
                     if let Some(y) = lm.res.best.clone() {
                         let zy = p.objective(&y);
                         if p.is_feasible(&y, 1e-6) && zy < z - 1e-9 * z.abs().max(1.0) {

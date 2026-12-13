@@ -765,8 +765,20 @@ impl<'a> LocalMip<'a> {
         self.run_to(Instant::now() + std::time::Duration::from_secs(86_400), Some(tk_end), stop, on_sol);
     }
 
+    /// [`Self::run_work`] に壁時計の安全網 `t_end` を足したもの (手間の数え方が実時間より遅い問題で、手間の予算が求解の時間の上限を
+    /// 越えて回らないように。試作 `LCGPRIMAL` の腕 4 (RUINLM) の直し)
+    pub(super) fn run_work_until(&mut self, work: f64, t_end: Instant, stop: Option<&std::sync::atomic::AtomicBool>, on_sol: &dyn Fn(&[f64])) {
+        let tk_end = crate::ticks::total() + work.max(0.0);
+        self.run_to_net(t_end, Some(tk_end), Some(t_end), stop, on_sol);
+    }
+
     fn run_to(&mut self, t_end: Instant, tk_end: Option<f64>, stop: Option<&std::sync::atomic::AtomicBool>, on_sol: &dyn Fn(&[f64])) {
-        let past_end = || match tk_end { Some(e) => crate::ticks::total() >= e, None => super::fj::hold_now() >= t_end };
+        self.run_to_net(t_end, tk_end, None, stop, on_sol)
+    }
+
+    /// `net`: 手間で止めるとき (`tk_end`) にも見る壁時計の安全網 ([`Self::run_work_until`])
+    fn run_to_net(&mut self, t_end: Instant, tk_end: Option<f64>, net: Option<Instant>, stop: Option<&std::sync::atomic::AtomicBool>, on_sol: &dyn Fn(&[f64])) {
+        let past_end = || match tk_end { Some(e) => crate::ticks::total() >= e || net.is_some_and(|t| super::fj::hold_now() >= t), None => super::fj::hold_now() >= t_end };
         if self.done {
             return;
         }
