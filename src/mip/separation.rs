@@ -11,6 +11,11 @@ use super::domain::FEASTOL;
 use super::lp::{LpStatus, SolveLimits, VarStatus};
 use super::solver::Solver;
 
+/// 試作 `ENOMOTO_MIP_ZH_ADAPT` (既定は切): zero-half を成果 ÷ 手間で回すかどうか決める ([`Solver::zh_adapt_keep`])
+pub(super) fn zh_adapt_on() -> bool {
+    env_str!("ENOMOTO_MIP_ZH_ADAPT").is_some_and(|v| v != "0")
+}
+
 /// `ENOMOTO_MIP_CUTSEL_PROBE_SEPW`: カットの選びの比べが、始めからの手間の時計で時間の予算を越えたか
 fn probe_tk_over() -> bool {
     PROBE_TK.with(|c| {
@@ -855,12 +860,56 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let (prev, cur) = self.cutpar_ad;
         let cur = if cur.is_nan() { base } else { cur };
         let tol = 1e-9 * obj.abs().max(1.0);
-        let next = if prev.is_nan() { cur } else if obj - prev > tol { 0.5 * (cur + 1.0) } else { (0.5 * cur).max(base) };
+        // `w` (`ENOMOTO_MIP_CUTPAR_ADAPT=w`): 伸びに加えて手間で決める。前の回の伸び ÷ 手間 (前の選びからの手間の時計、分離と LP を含む) が、
+        // 根のループのそれまでの伸びの合計 ÷ 手間の合計以上なら緩め、下なら締める (伸びが同じでも手間が増えれば締まる)
+        let tk = crate::ticks::total();
+        let (tk_prev, sg, st) = self.cutpar_w;
+        let w_mode = env_str!("ENOMOTO_MIP_CUTPAR_ADAPT").is_some_and(|v| v.contains('w'));
+        let gain = obj - prev;
+        let up = if w_mode && !tk_prev.is_nan() {
+            let dt = (tk - tk_prev).max(1.0);
+            let ok = gain > tol && (st <= 0.0 || gain / dt >= sg / st);
+            self.cutpar_w = (tk, sg + gain.max(0.0), st + dt);
+            ok
+        } else {
+            self.cutpar_w = (tk, sg, st);
+            gain > tol
+        };
+        let next = if prev.is_nan() { cur } else if up { 0.5 * (cur + 1.0) } else { (0.5 * cur).max(base) };
         self.cutpar_ad = (obj, next);
         if self.params.verbose && env_str!("ENOMOTO_MIP_CUTPAR_ADAPT_LOG").is_some() {
             eprintln!("MIP: CUTPAR_ADAPT: LP {obj:.10e} (prev {prev:.10e}) maxpar {cur:.3} -> {next:.3}");
         }
         next
+    }
+
+    /// 試作 `ENOMOTO_MIP_ZH_ADAPT` ([`zh_adapt_on`]、既定は切。analysis/worse_dual2_20261212 の 14 節): zero-half (既定で切) を根で回し、根のラウンドごとに
+    /// 分離器の統計 ([`super::seplearn`]、根の累計) で、zero-half の伸び ÷ 手間が全部の分離器の伸び ÷ 手間を下回ったら、その求解の残り (根の残りと木) で止める。
+    /// 2 回の呼び出しまでは見ずに回す (1 回目の伸びは LP を解いた後に付くので、少なくとも 1 回分の観測を待つ)。木 (`light`) では根で止めていなければ回す
+    fn zh_adapt_keep(&mut self, light: bool) -> bool {
+        if self.zh_adapt_off {
+            return false;
+        }
+        if light {
+            return true;
+        }
+        let st = &self.sl.st[0];
+        let zk = super::seplearn::key(sepprof::SRC_ZH, 0);
+        let z = st[zk];
+        if z.calls < 2 {
+            return true;
+        }
+        let (tg, tt) = st.iter().fold((0.0, 0.0), |(g, t), e| (g + e.gain.max(0.0), t + e.ticks));
+        let zr = z.gain.max(0.0) / z.ticks.max(1.0);
+        let ar = tg / tt.max(1.0);
+        if z.gain <= 0.0 || zr < ar {
+            self.zh_adapt_off = true;
+            if self.params.verbose {
+                eprintln!("MIP: ZH_ADAPT: zero-half stopped after {} calls (gain {:.4e} ticks {:.3e}, rate {zr:.3e} < all {ar:.3e})", z.calls, z.gain, z.ticks);
+            }
+            return false;
+        }
+        true
     }
 
     fn select_cuts_highs(&mut self, cands: Vec<Candidate>, max_cuts: usize, x: &[f64], maxpar: f64) -> Vec<Candidate> {
@@ -1044,28 +1093,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let p = self.p;
         // 試作 `ENOMOTO_MIP_DEPDROP=s`: 前処理の最後に、従属な等式を消す前の行から作ったグラフ ([`super::problem::PreStruct::clique`])
         // 試作 `ENOMOTO_MIP_LEARN2` の `t` ([`super::learn2`]): 学んだ長さ 2 の節があれば、それも辺にして作る (前処理の最後の表は使わない)
-        // 試作 `ENOMOTO_MIP_KNOWREAD` の `c` ([`super::know`]、既定は切): LEARN2 `t` の代わりに、知識の倉庫の K2 (全部のスレッドの学んだ長さ 2 の節・
-        // LCG の節・目的のプロービングの組) のうち、今の刈りの上限で使えるもの (支配の札は除く。対称性の札は同じ木の対称性の扱いの下で成り立つので使う)
-        // も辺にして作る。K2 が前に作ったときの 2 倍になったら作り直す (`learned2_at_build` を K2 の件数に使う)
-        let know_c = super::know::read_has('c') && !self.params.submip && super::know::cols() == p.n;
-        let learned: Vec<(u32, u32)> = if know_c && self.clique_graph.is_none() {
-            let mut pos = 0usize;
-            let k2 = super::know::k2_since(&mut pos);
-            self.learned2_at_build = k2.len();
-            let lim = self.prune_limit();
-            let mut e = p.conflict_edges.clone();
-            e.extend(k2.iter().filter(|x| x.scope.usable(lim, true, false)).map(|x| (x.a, x.b)));
-            e.sort_unstable();
-            e.dedup();
-            if self.params.verbose {
-                let nu = k2.iter().filter(|x| x.scope.usable(lim, true, false)).count();
-                let base: std::collections::HashSet<(u32, u32)> = p.conflict_edges.iter().map(|&(a, b)| (a.min(b), a.max(b))).collect();
-                let fresh = k2.iter().filter(|x| x.scope.usable(lim, true, false) && !base.contains(&(x.a, x.b))).count();
-                eprintln!("MIP: KNOWREAD c: K2 pairs not among the conflict pairs: {fresh} (distinct conflict pairs {})", base.len());
-                eprintln!("MIP: KNOWREAD c: clique graph from {} conflict pairs + {} pairs of K2 ({nu} usable at the limit {lim:.6e}, {} new edges)", p.conflict_edges.len(), k2.len(), e.len().saturating_sub(p.conflict_edges.len()));
-            }
-            if e.len() == p.conflict_edges.len() { Vec::new() } else { e }
-        } else if super::learn2('t') && !self.params.submip && !self.learned2.is_empty() && self.clique_graph.is_none() {
+        let learned: Vec<(u32, u32)> = if super::learn2('t') && !self.params.submip && !self.learned2.is_empty() && self.clique_graph.is_none() {
             let mut e = p.conflict_edges.clone();
             e.extend_from_slice(&self.learned2);
             e.sort_unstable();
@@ -5911,9 +5939,6 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         let rows: Vec<(Vec<(usize, f64)>, f64, f64)> = cuts.into_iter().map(|(c, r)| (c, f64::NEG_INFINITY, r)).collect();
         super::rowsym::dom_count(3, rows.len() as u64);
-        if self.dom_cut_ids.is_empty() {
-            super::know::set_dom_active();
-        }
         let id0 = self.next_cut_id;
         self.add_cut_rows(&rows);
         self.dom_cut_ids.extend(id0..self.next_cut_id);
@@ -8595,7 +8620,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         }
                     }
                 }
-                if let Some(c) = fin {
+                if let Some(mut c) = fin {
+                    // 診断 `ENOMOTO_MIP_ZH_FORCEMAX` ([`super::zerohalf::zerohalf_cuts`]): 違反量が最大の zero-half のカットは選びを通さない
+                    if c.kind == 250 {
+                        c.forced = true;
+                    }
                     if let Some(xd) = dbg_x.as_ref() {
                         let act: f64 = c.coefs.iter().map(|&(j, a)| a * xd[j]).sum();
                         let viol = act - c.rhs > 1e-6 * (1.0 + c.rhs.abs());
@@ -8690,7 +8719,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let alloc = !light && !self.params.submip && super::sepalloc::active();
         let alloc_run = |src: u8| !alloc || super::sepalloc::run(src);
         let alloc_scale = |src: u8, v: usize| if alloc { (v as f64 * super::sepalloc::scale(src)).min(usize::MAX as f64 / 4.0) as usize } else { v };
-        let zh_on = (env_def!("ENOMOTO_MIP_NO_ZEROHALF", "1").is_none() || super::cutmix::zh_on()) && alloc_run(sepprof::SRC_ZH) && self.sep_src_on(sepprof::SRC_ZH, light);
+        let zh_ad = zh_adapt_on() && !self.params.submip && self.zh_adapt_keep(light);
+        let zh_on = (env_def!("ENOMOTO_MIP_NO_ZEROHALF", "1").is_none() || super::cutmix::zh_on() || zh_ad) && alloc_run(sepprof::SRC_ZH) && self.sep_src_on(sepprof::SRC_ZH, light);
         let zh_max = alloc_scale(sepprof::SRC_ZH, 100);
         // clique カットの使い方は下の説明を参照
         let clique_on = clique_cuts_mode().is_some_and(|m| {
@@ -10758,6 +10788,19 @@ fn pool_key(coefs: &[(usize, f64)], rhs: f64) -> u64 {
     hs.finish()
 }
 
+/// [`finish_cut_impl`] の作業用の Vec (触った列・打ち消す前の大きさ・密から拾った係数)。カット 1 本ごとに作り直していたので、
+/// スレッドごとに持って使い回す (analysis/copyaudit_20261213。中身は毎回空にしてから同じ順に積むので、結果は同じ)
+#[derive(Default)]
+struct FinishWs {
+    touched: Vec<usize>,
+    mag: Vec<(usize, f64)>,
+    dense: Vec<(usize, f64)>,
+}
+
+thread_local! {
+    static FINISH_WS: std::cell::Cell<FinishWs> = std::cell::Cell::new(FinishWs::default());
+}
+
 #[allow(clippy::too_many_arguments)]
 fn finish_cut_impl(
     raw: RawCut,
@@ -10770,19 +10813,41 @@ fn finish_cut_impl(
     incumbent: Option<&[f64]>,
     scratch: &mut [f64],
 ) -> Option<Candidate> {
+    // 入れ子で呼ばれても取り出した側は空の作業領域になるだけ (借用の衝突はない)
+    let mut ws = FINISH_WS.with(|c| c.take());
+    let r = finish_cut_impl_ws(raw, n, lp_rows, is_int, lo, up, x, incumbent, scratch, &mut ws);
+    FINISH_WS.with(|c| c.set(ws));
+    r
+}
+
+#[allow(clippy::too_many_arguments)]
+fn finish_cut_impl_ws(
+    raw: RawCut,
+    n: usize,
+    lp_rows: &[Vec<(usize, f64)>],
+    is_int: &[bool],
+    lo: &[f64],
+    up: &[f64],
+    x: &[f64],
+    incumbent: Option<&[f64]>,
+    scratch: &mut [f64],
+    ws: &mut FinishWs,
+) -> Option<Candidate> {
     let kind = raw.kind;
     // 試作 `ENOMOTO_MIP_CMIRDELTA` の診断: 新しい δ で作った CMIR か
     let cmirdelta_new = super::cmirdelta::on() && super::cmirdelta::is_new_raw(&raw.coefs, raw.rhs);
     // 構造変数ごとの係数を密な作業領域 (呼び出し側が長さ n の 0 で用意し、ここで 0 に戻す) に集める。
     // 以前は BTreeMap で、集約行の非零が数千のときは finish_cut が tableau 行のカット生成と同程度の時間を使っていた
-    let mut touched: Vec<usize> = Vec::with_capacity(raw.coefs.len());
+    let touched = &mut ws.touched;
+    touched.clear();
     // 試作 `ENOMOTO_MIP_FINISH_CANCEL` (analysis/rootgap_20261121/wrong_roci): 列ごとに、足し合わせる前の項の絶対値の和 (打ち消す前の大きさ) を持つ。
     // 同じ列が ± で入る (変数上下限の置き換えと行の活動量の代入) と打ち消して浮動小数の残り (1e-16 程度) だけが残り、それが最大係数として
     // 1 に引き伸ばされ、誤ったカットになっていた (rocI-4-11 の LIFTED_COVER: 実質 0 <= 0 のカットが x347 <= 0 になり最適解を切った)
     // 既定で使う前提の試作 (`ENOMOTO_MIP_FINISH_CANCEL=0` で以前の動き)。小さい係数の吸収の下限 (`ENOMOTO_MIP_CUT_SMALL_FLOOR`) は絶対値 1e-7 以下しか
     // 拾わないので、係数が大きい行 (1e3 以上) の打ち消しの残りはすり抜けうる。こちらは列ごとの打ち消す前の大きさに対する相対で見る
     let cancel = env_def!("ENOMOTO_MIP_FINISH_CANCEL", "1").is_some();
-    let mut mag: Vec<(usize, f64)> = Vec::new();
+    let mag = &mut ws.mag;
+    mag.clear();
     let mut add = |j: usize, v: f64, scratch: &mut [f64], touched: &mut Vec<usize>, mag: &mut Vec<(usize, f64)>| {
         if scratch[j] == 0.0 {
             touched.push(j);
@@ -10800,11 +10865,11 @@ fn finish_cut_impl(
     let mut fin_work = raw.coefs.len() as u64;
     for &(k, c) in &raw.coefs {
         if k < n {
-            add(k, c, scratch, &mut touched, &mut mag);
+            add(k, c, scratch, &mut *touched, &mut *mag);
         } else {
             fin_work += lp_rows[k - n].len() as u64;
             for &(j, a) in &lp_rows[k - n] {
-                add(j, c * a, scratch, &mut touched, &mut mag);
+                add(j, c * a, scratch, &mut *touched, &mut *mag);
             }
         }
     }
@@ -10812,8 +10877,9 @@ fn finish_cut_impl(
         crate::ticks::add(crate::ticks::SEP, fin_work + touched.len() as u64);
     }
     touched.sort_unstable();
-    let mut dense: Vec<(usize, f64)> = Vec::with_capacity(touched.len());
-    for &j in &touched {
+    let dense = &mut ws.dense;
+    dense.clear();
+    for &j in touched.iter() {
         let v = scratch[j];
         scratch[j] = 0.0;
         dense.push((j, if v == 1e-300 { 0.0 } else { v }));
@@ -10879,7 +10945,7 @@ fn finish_cut_impl(
     let mut coefs: Vec<(usize, f64)> = Vec::with_capacity(dense.len());
     // 下限があるために吸収した係数の数 (以前の閾値では残ったもの。数え上げ [`SMALL_FLOOR_STATS`] 用)
     let mut floor_only = 0u64;
-    for (j, c) in dense {
+    for &(j, c) in dense.iter() {
         if c.abs() <= small_rel * small_base {
             let by_floor = c.abs() > small_rel * cmax;
             let m = if c > 0.0 { c * lo[j] } else { c * up[j] };

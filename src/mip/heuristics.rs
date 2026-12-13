@@ -146,7 +146,13 @@ thread_local! {
     /// 試作 `ENOMOTO_MIP_LSBOOST` の `g` (analysis/survey_20261202 の案 2): 主の暫定解の受け渡し箱 ((版, 解)、主が新しい暫定解を置く) と、
     /// [`fj_lmip_mix`] の問題の空間への写しの列の尺度 (FJ_P3 の問題なら x / d。`None` なら同じ空間)
     pub(super) static FJ_MAIN_INC: std::cell::RefCell<Option<MainIncBox>> = const { std::cell::RefCell::new(None) };
+    /// 試作 `ENOMOTO_MIP_GSHARE` の `f` ([`super::solver::gshare`]): 主の大域的な境界の受け渡し箱 ((版, 下限, 上限)、主が根のカットの
+    /// ラウンドごとに置き直す)。[`fj_lmip_mix`] の FJ の腕が、1 回ごとに箱の境界と重ねた範囲で探す。主の問題と同じ列の空間で回すときだけ置く
+    pub(super) static FJ_GBOX: std::cell::RefCell<Option<GBox>> = const { std::cell::RefCell::new(None) };
 }
+
+/// [`FJ_GBOX`] の箱: (版, 大域的な下限, 大域的な上限)
+pub(crate) type GBox = std::sync::Arc<std::sync::Mutex<(u64, Vec<f64>, Vec<f64>)>>;
 
 /// 主のスレッドが暫定解を持っているか (`FJ_HAS_INC`)。
 /// `ENOMOTO_MIP_MEMBQ_LNSGROW` (試作、analysis/membq_path_20261105.md): [`Solver::alns`] で Local Branching・Proximity Search の時間の上限を伸ばす。
@@ -4266,7 +4272,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let mut any = false;
             let _ = crate::memguard::take_denied();
             loop {
-                let k = super::alns_cp::pick();
+                let k = super::alns_cp::pick_with(self.lcgnbr_ok());
                 let z0 = self.incumbent.as_ref().map(|(z, _)| *z).unwrap();
                 self.heur_label = super::alns_cp::TREE_LABELS[k];
                 let ok = if split {
@@ -4558,7 +4564,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let secs = tunable!("ENOMOTO_T_MIP_FJLCG_R_SECS", 0.5, f64).max(0.0);
         let t0 = Instant::now();
         let mut plcg = None;
-        let (rounds, n_lcg, n_lm) = self.fjlcg_polish_rounds(&mut plcg, secs, true, 0x5252_4350_4F4C_4953);
+        let (rounds, n_lcg, n_lm) = self.fjlcg_polish_rounds(&mut plcg, secs, true, 0x5252_4350_4F4C_4953, 0);
         if self.params.verbose {
             let z_end = self.incumbent.as_ref().map_or(f64::INFINITY, |(_, x)| p.objective(x));
             eprintln!(
@@ -4573,8 +4579,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// 1 回、続けて (`use_lm` なら) Local-MIP をその回の最良の解から回す、を 1 巡とし、巡で暫定解が良くなる間だけ続ける。良い解は
     /// [`Self::try_incumbent`] で入れる。手間の予算は 1 巡で LCG・Local-MIP とも `secs` × 1e9 の手間 (壁時計ではないので 1T の道筋は決まる。
     /// LCG は壁時計でも予算の 10 倍で止める安全網がある)。範囲は今の大域の境界。`plcg` は LCG の探索役 (無ければ作る。閉じたら以後回さない)。
+    /// `max_rounds` が 0 でなければ、その巡の数で止める (GAPALLOC などの腕として 1 回の切れ = 1 巡で呼ぶ口。EwwjY の依頼)。
     /// 戻り値は (巡, LCG が良くした回, Local-MIP が良くした回)
-    pub(super) fn fjlcg_polish_rounds(&mut self, plcg: &mut Option<super::fjlcg::PLcg>, secs: f64, use_lm: bool, salt: u64) -> (u32, u32, u32) {
+    pub(super) fn fjlcg_polish_rounds(&mut self, plcg: &mut Option<super::fjlcg::PLcg>, secs: f64, use_lm: bool, salt: u64, max_rounds: u32) -> (u32, u32, u32) {
         let p = self.p;
         let tl = self.params.time_limit;
         let t_end = if tl.is_finite() { self.start + std::time::Duration::from_secs_f64(tl.max(0.0)) } else { Instant::now() + std::time::Duration::from_secs(86_400) };
@@ -4638,8 +4645,17 @@ impl<'a, L: MipLp> Solver<'a, L> {
             if !(cur.0 < z) {
                 break;
             }
+            if max_rounds > 0 && rounds >= max_rounds {
+                break;
+            }
         }
         (rounds, n_lcg, n_lm)
+    }
+
+    /// 試作 `ENOMOTO_MIP_FJLCG` の磨きの口 (GAPALLOC などの選ぶ側用、EwwjY の依頼): 今の暫定解があり、磨き終えた印 (`polish_done`) と違うか
+    #[allow(dead_code)] // GAPALLOC の腕から使う (まだ呼ぶ所はない)
+    pub(super) fn polish_needed(&self) -> bool {
+        self.incumbent.as_ref().is_some_and(|(_, x)| self.polish_done != Some(super::fjlcg::sol_hash(x)))
     }
 
     /// 試作 `ENOMOTO_MIP_FJLCG` の `p` (polish all、既定は切、analysis/rrcpolish_20261213。HEAD5 経由の利用者の依頼): 出どころを問わず新しい
@@ -4648,7 +4664,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// - 手間の予算: 1 巡 `ENOMOTO_T_MIP_FJLCG_P_SECS` (既定 0.2) × 2^k 秒ぶんの手間。成果 ÷ 手間で伸び縮み: 1 回の磨きで暫定解が良くなれば
     ///   k を 1 上げ (予算 2 倍)、良くならなければ 1 下げる (半分)。k は −6〜6 (予算の幅。回数の上限は置かない)。解が頻繁に更新される問題で
     ///   磨きが実らなければ予算は 1/64 まで縮む。
-    /// - 4T の根 (ノード 0) では FJ・Local-MIP のスレッドが主の暫定解から再開している (二重にしない) ので、LCG だけ回し Local-MIP は回さない。
+    /// - 多スレッドで PRECHAIN の連鎖 (FJ・Local-MIP のスレッド) が走っている間 ([`super::prechain::running`]) は磨かない (印は残し、連鎖が
+    ///   止まった後の受け取る点で、その時の最良から磨く)。連鎖の側の磨きは EwwjY の `c` が受け持つ (分担: `c` は前処理と根の PRECHAIN、
+    ///   `p` は連鎖が走っていない間)。1T の FJ 窓・Y の一切れは主のスレッドの中の時分けで連鎖を作らないので、1T の根では `p` が磨く。
+    ///   (4ea33f7d4 までの形は「多スレッドのノード 0 では LCG だけ」だった)
     /// - 出発点はその時点の最良の暫定解だけ (印は暫定解を更新したときだけ立つ)。磨きの途中にほかの出どころから良い解が来たら、新しい最良から
     ///   始め直す ([`Self::polish_take_outside`]、多スレッドのとき)。磨き終えた解の印 (`polish_done`) を覚え、同じ解は磨き直さない。
     pub(super) fn fjlcg_polish_due(&mut self) {
@@ -4656,6 +4675,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
             return;
         }
         if self.params.submip || self.snap.is_some() || self.pool_tid != 0 || self.polish_dead {
+            return;
+        }
+        // PRECHAIN の連鎖が走っている間は磨かない (印を残す)
+        if self.params.threads > 1 && super::prechain::running() {
+            self.polish_due = true;
             return;
         }
         let p = self.p;
@@ -4668,16 +4692,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         let k = self.polish_k;
         let secs = tunable!("ENOMOTO_T_MIP_FJLCG_P_SECS", 0.2, f64).max(0.0) * 2f64.powi(k);
-        let use_lm = !(self.params.threads > 1 && self.nodes == 0);
         let t0 = Instant::now();
         let tk0 = crate::ticks::total();
         let label = self.heur_label;
         self.heur_label = "FJLCG polish";
         let mut plcg = self.polish_plcg.take();
-        let (rounds, n_lcg, n_lm) = self.fjlcg_polish_rounds(&mut plcg, secs, use_lm, 0x5041_4C4C_504F_4C53);
-        if plcg.is_none() && !use_lm {
-            self.polish_dead = true;
-        }
+        let (rounds, n_lcg, n_lm) = self.fjlcg_polish_rounds(&mut plcg, secs, true, 0x5041_4C4C_504F_4C53, 0);
         self.polish_plcg = plcg;
         self.heur_label = label;
         // この磨きで立った分は捨てる (磨きの巡は良くなる間続けた)
@@ -4695,9 +4715,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
         st[4] += f64::from(rounds);
         if self.params.verbose {
             eprintln!(
-                "MIP: FJLCG p (polish): node {}, budget 2^{k} x base, {rounds} rounds, LCG improved {n_lcg}, Local-MIP {} improved {n_lm}, {z_start:.10e} -> {z_end:.10e} ({:.3}s); total calls {} improved {} ticks {:.3e} gain {:.4}",
+                "MIP: FJLCG p (polish): node {}, budget 2^{k} x base, {rounds} rounds, LCG improved {n_lcg}, Local-MIP improved {n_lm}, {z_start:.10e} -> {z_end:.10e} ({:.3}s); total calls {} improved {} ticks {:.3e} gain {:.4}",
                 self.nodes,
-                if use_lm { "on" } else { "off" },
                 t0.elapsed().as_secs_f64(),
                 st[0],
                 st[1],
@@ -4886,8 +4905,17 @@ pub(super) fn fj_lmip_mix(p: &MipProblem, lo: &[f64], up: &[f64], cap: f64, seed
     let mut stalled = false;
     // `LSBOOST` の `g`: 主の暫定解 (RENS・RINS などの解も含む全体の最良) が Local-MIP の最良より良ければ、Local-MIP をそこから続ける
     // ([`super::localmip::LocalMip::inject`]: 受け取った解を最良にし、目的の行を締めて探し直す。以後のやり直しもその解から)
-    let main_inc = if super::lsboost('g') { FJ_MAIN_INC.with(|f| f.borrow().clone()) } else { None };
+    // 試作 `ENOMOTO_MIP_GSHARE` の `f` も、主の暫定解を同じ箱で受け取る (暫定解の更新を Local-MIP に渡す)
+    let main_inc = if super::lsboost('g') || super::solver::gshare('f') { FJ_MAIN_INC.with(|f| f.borrow().clone()) } else { None };
     let (mut main_ver, mut n_inj) = (0u64, 0u64);
+    // 試作 `ENOMOTO_MIP_GSHARE` の `f`: 主の大域的な境界 ([`FJ_GBOX`]) と重ねた FJ の範囲。版が変わったときだけ重ね直す。大域的な境界は
+    // 打ち切り値より良い解をどれも残すので、FJ が見つける良い解は外さない (締めた範囲は FJ の 1 回ごとの始めにだけ使う。Local-MIP は
+    // 範囲を変える口がないので、暫定解の受け取りだけ)
+    let gbox = FJ_GBOX.with(|f| f.borrow().clone()).filter(|b| b.lock().map_or(false, |g| g.1.len() == p.n));
+    let (mut glo, mut gup, mut gver) = (lo.to_vec(), up.to_vec(), 0u64);
+    // 効いたかの数 (計測の印): [重ねた版の数, 最後に重ねたときに元より狭まった列の数, 狭めた範囲で回した FJ の回数, そのうち解が良くなった回数]
+    let mut gstat = [0u64; 4];
+    let mut last_boxed = false;
     // `MIXSLICE`: 直前の FJ の 1 回が使った秒 (Local-MIP の 1 切れにする)
     let (mixs, mut last_fj) = (mixslice_on(), None::<f64>);
     // 試作 `ENOMOTO_MIP_BLOCKLNS` ([`super::blocklns`]): 3 本目の腕 (行の塊に沿った違反を許す大近傍探索)。初めて回すときに塊を作る。
@@ -5015,7 +5043,26 @@ pub(super) fn fj_lmip_mix(p: &MipProblem, lo: &[f64], up: &[f64], cap: f64, seed
             if l.best_obj() < before { l.res.best.clone() } else { None }
         } else {
             let left = (t_end - t).max(0.0);
-            let r = super::fj::fj2_search(p, lo, up, left, seed.wrapping_add(k.wrapping_mul(0x9E37_79B9_7F4A_7C15)), Some(stop));
+            if let Some(b) = gbox.as_ref() {
+                if let Ok(g) = b.lock() {
+                    if g.0 != gver {
+                        gver = g.0;
+                        gstat[0] += 1;
+                        for j in 0..p.n {
+                            let (l, u) = (lo[j].max(g.1[j]), up[j].min(g.2[j]));
+                            // 食い違う列 (前処理の固定と対称性の固定など) は元の範囲のまま
+                            if l <= u {
+                                glo[j] = l;
+                                gup[j] = u;
+                            }
+                        }
+                        gstat[1] = (0..p.n).filter(|&j| glo[j] > lo[j] || gup[j] < up[j]).count() as u64;
+                    }
+                }
+            }
+            last_boxed = gstat[1] > 0;
+            gstat[2] += last_boxed as u64;
+            let r = super::fj::fj2_search(p, &glo, &gup, left, seed.wrapping_add(k.wrapping_mul(0x9E37_79B9_7F4A_7C15)), Some(stop));
             k += 1;
             t_fj += now() - t;
             last_fj = Some(now() - t);
@@ -5037,6 +5084,9 @@ pub(super) fn fj_lmip_mix(p: &MipProblem, lo: &[f64], up: &[f64], cap: f64, seed
                 let who = arm;
                 leader = who;
                 wins[(who - 1) as usize] += 1;
+                if who == 1 && last_boxed {
+                    gstat[3] += 1;
+                }
                 first.get_or_insert((now(), who));
                 on_sol(&x);
                 t_imp = now();
@@ -5057,6 +5107,12 @@ pub(super) fn fj_lmip_mix(p: &MipProblem, lo: &[f64], up: &[f64], cap: f64, seed
         if lm.as_ref().is_none_or(|l| l.done) && t_end - now() < 1e-3 {
             break;
         }
+    }
+    if gbox.is_some() {
+        eprintln!(
+            "MIP: GSHARE f: global bound versions applied {}, columns narrowed {}, FJ runs on the narrowed box {} (improvements {}), main incumbents injected {n_inj}",
+            gstat[0], gstat[1], gstat[2], gstat[3]
+        );
     }
     if env_str!("ENOMOTO_MIP_FJ_DEBUG").is_some() {
         eprintln!(

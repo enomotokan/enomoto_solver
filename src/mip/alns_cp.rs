@@ -99,7 +99,8 @@ pub(crate) fn arms_has(c: char) -> bool {
     env_str!("ENOMOTO_MIP_ALNS_ARMS").is_some_and(|v| v.contains(c))
 }
 
-/// 近傍 `k` を使うか (0〜2 はいつも、3 は `xo`、4 は `guide`、5 は `rnd_cst`、6 は `graph_cst`、7〜11 は `ENOMOTO_MIP_ALNS_ARMS` の `c` `d` `l` `p` `m`)
+/// 近傍 `k` を使うか (0〜2 はいつも、3 は `xo`、4 は `guide`、5 は `rnd_cst`、6 は `graph_cst`、7〜11 は `ENOMOTO_MIP_ALNS_ARMS` の `c` `d` `l` `p` `m`、
+/// 12 は同じく `k` (試作 `LCGNBR`、[`super::lcgnbr`]))
 fn arm_on(k: usize) -> bool {
     match k {
         0..=2 => true,
@@ -112,6 +113,7 @@ fn arm_on(k: usize) -> bool {
         9 => arms_has('l'),
         10 => arms_has('p'),
         11 => arms_has('m'),
+        12 => super::lcgnbr::on(),
         _ => false,
     }
 }
@@ -159,16 +161,16 @@ impl Adaptive {
     }
 }
 
-pub(crate) const NAMES: [&str; NARM] = ["rins", "random", "graph", "xo", "guide", "rnd_cst", "graph_cst", "crossover", "dins", "lbranch", "proximity", "mutation"];
-pub(crate) const NARM: usize = 12;
+pub(crate) const NAMES: [&str; NARM] = ["rins", "random", "graph", "xo", "guide", "rnd_cst", "graph_cst", "crossover", "dins", "lbranch", "proximity", "mutation", "lcgnbr"];
+pub(crate) const NARM: usize = 13;
 /// `heur_label` (木の中・根のカットの合間)
 pub(crate) const TREE_LABELS: [&str; NARM] = [
     "tree ALNS-CP rins", "tree ALNS-CP random", "tree ALNS-CP graph", "tree ALNS-CP xo", "tree ALNS-CP guide", "tree ALNS-CP rnd_cst", "tree ALNS-CP graph_cst",
-    "tree ALNS-CP crossover", "tree ALNS-CP dins", "tree ALNS-CP lbranch", "tree ALNS-CP proximity", "tree ALNS-CP mutation",
+    "tree ALNS-CP crossover", "tree ALNS-CP dins", "tree ALNS-CP lbranch", "tree ALNS-CP proximity", "tree ALNS-CP mutation", "tree ALNS-CP lcgnbr",
 ];
 const ROOT_LABELS: [&str; NARM] = [
     "root ALNS-CP rins", "root ALNS-CP random", "root ALNS-CP graph", "root ALNS-CP xo", "root ALNS-CP guide", "root ALNS-CP rnd_cst", "root ALNS-CP graph_cst",
-    "root ALNS-CP crossover", "root ALNS-CP dins", "root ALNS-CP lbranch", "root ALNS-CP proximity", "root ALNS-CP mutation",
+    "root ALNS-CP crossover", "root ALNS-CP dins", "root ALNS-CP lbranch", "root ALNS-CP proximity", "root ALNS-CP mutation", "root ALNS-CP lcgnbr",
 ];
 
 /// 共有の状態 (プロセスに 1 つ。求解の始めに [`reset`] で初めに戻す)
@@ -176,7 +178,13 @@ static STATE: std::sync::Mutex<AlnsCp> = std::sync::Mutex::new(AlnsCp::new());
 
 /// 次に使う近傍 (CP-SAT の UCB1)
 pub(crate) fn pick() -> usize {
-    state().pick()
+    state().pick_ok(true)
+}
+
+/// [`pick`] と同じ。ただし試作 `LCGNBR` (12 番) は `lcg_ok` (主の LCG の探索役の情報がある、[`Solver::lcgnbr_ok`]) のときだけ候補にする
+/// (情報のない回に乱数の近傍で代えて、その成果を LCGNBR に付けないため)
+pub(crate) fn pick_with(lcg_ok: bool) -> usize {
+    state().pick_ok(lcg_ok)
 }
 
 /// 全スレッドの合計を 1 行で出す (`ENOMOTO_MIP_LOG`、外側の求解の終わり)
@@ -197,6 +205,10 @@ pub(crate) fn summary() {
     if env_str!("ENOMOTO_MIP_ALNS_ARMS").is_some() {
         let v: Vec<String> = (0..NARM).filter(|&k| arm_on(k)).map(|k| format!("{} {}/{}/{:.2}", NAMES[k], s.calls[k], s.improved[k], s.work[k])).collect();
         eprintln!("ALNS-CP arms (calls/improved/work): {}", v.join(", "));
+        if super::lcgnbr::on() {
+            let w: Vec<u64> = super::lcgnbr::WHY.iter().map(|a| a.load(std::sync::atomic::Ordering::Relaxed)).collect();
+            eprintln!("MIP: LCGNBR: activity looked up {} times: 1T engine none {} tainted {} no conflicts {}, 4T copy none {}, usable {}", w.iter().sum::<u64>(), w[0], w[1], w[2], w[3], w[4]);
+        }
     }
     if hint_on() {
         let h: Vec<u64> = HINT_STATS.iter().map(|c| c.load(std::sync::atomic::Ordering::Relaxed)).collect();
@@ -228,11 +240,13 @@ pub(crate) struct AlnsCp {
     pub improved: [u64; NARM],
     /// 手間 (決定的な時間、tick 秒) の和
     pub work: [f64; NARM],
+    /// 作れなかった近傍 ([`Solver::alns_cp_build`] が None を返した): この求解では UCB の候補から外す (回数も付けない)
+    pub off: [bool; NARM],
 }
 
 impl AlnsCp {
     pub const fn new() -> Self {
-        AlnsCp { d: [Adaptive::new(); NARM], calls: [0; NARM], avg: [0.0; NARM], solved: [0; NARM], improved: [0; NARM], work: [0.0; NARM] }
+        AlnsCp { d: [Adaptive::new(); NARM], calls: [0; NARM], avg: [0.0; NARM], solved: [0; NARM], improved: [0; NARM], work: [0.0; NARM], off: [false; NARM] }
     }
     /// CP-SAT の `GetUCBScore`
     pub fn ucb(&self, k: usize, total: u64) -> f64 {
@@ -242,8 +256,20 @@ impl AlnsCp {
         self.avg[k] + (2.0 * (total.max(1) as f64).ln() / self.calls[k] as f64).sqrt()
     }
     pub fn pick(&self) -> usize {
+        self.pick_ok(true)
+    }
+    pub fn pick_ok(&self, lcg_ok: bool) -> usize {
         let total: u64 = self.calls.iter().sum();
-        (0..NARM).filter(|&k| arm_on(k)).max_by(|&a, &b| self.ucb(a, total).total_cmp(&self.ucb(b, total)).then(b.cmp(&a))).unwrap()
+        // 0 (rins) はいつも候補に残す (作れない近傍だけになっても選ぶものがあるように)。試作 `LCGNBR` (12 番) は `lcg_ok` のときだけ
+        let ok = |k: usize| arm_on(k) && (k == 0 || !self.off[k]) && (k != 12 || lcg_ok);
+        // 試作 `ENOMOTO_MIP_ALNS_ARMS` が付いているときだけ: まだ 10 回以下の腕 (UCB が ∞) は番号順に 11 回ずつではなく、
+        // 呼んだ回数の一番少ない腕 (同じなら番号の小さい腕) から 1 回ずつ巡回で試す (短い求解でも後ろの番号の腕が選ばれるように)。既定の道は変えない
+        if env_str!("ENOMOTO_MIP_ALNS_ARMS").is_some() {
+            if let Some(k) = (0..NARM).filter(|&k| ok(k) && self.calls[k] <= 10).min_by_key(|&k| (self.calls[k], k)) {
+                return k;
+            }
+        }
+        (0..NARM).filter(|&k| ok(k)).max_by(|&a, &b| self.ucb(a, total).total_cmp(&self.ucb(b, total)).then(b.cmp(&a))).unwrap()
     }
     pub fn add_gain(&mut self, k: usize, gain: f64) {
         self.calls[k] += 1;
@@ -460,7 +486,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             return None;
         }
         let w0 = std::time::Instant::now();
-        let k = pick();
+        let k = pick_with(self.lcgnbr_ok());
         self.heur_label = ROOT_LABELS[k];
         let prev = self.alns_secs_cap.replace(secs);
         let ok = self.alns_cp_run(k, x);
@@ -471,11 +497,25 @@ impl<'a, L: MipLp> Solver<'a, L> {
     }
 
     /// 近傍 `k` を難しさ `d` で作る。`free` は大域的に動ける整数列、`x` は LP 解、`inc` は暫定解 (値 `z0`)。
-    /// None なら作れない (呼ぶ側で乱数の近傍に代える)
+    /// None なら作れない: その近傍はこの求解では UCB の候補から外す ([`AlnsCp::off`]。回数・手間は付けない)
     pub(crate) fn alns_cp_build(&mut self, k: usize, d: f64, free: &[usize], x: &[f64], inc: &[f64], z0: f64) -> Option<Nbhd> {
         let p = self.p;
         let target = ((d * free.len() as f64).ceil() as usize).clamp(1, free.len());
         match k {
+            12 => {
+                // 試作 `LCGNBR` ([`super::lcgnbr`]): 主の LCG の探索役の活動度の高い列から外す (情報のない回は [`pick_with`] が選ばない)
+                // 選んだ後に情報が消えた (まれ) ときは、None (この求解で候補から外れる) ではなく乱数の近傍で代える
+                // (情報は求解の始めにはなく、後で使えるようになるので、外したままにしない)
+                let mut v = free.to_vec();
+                self.alns_cp_shuffle(&mut v);
+                Some(Nbhd::Relax(match self.lcgnbr_act() {
+                    Some(act) => super::lcgnbr::relax(&act, v, target),
+                    None => {
+                        v.truncate(target);
+                        v
+                    }
+                }))
+            }
             8 => {
                 // dins: |inc − x| の大きい列から (同じ差は乱数の順) target 個を外し、暫定解 ± max(差, 1) に締める
                 if x.len() != p.n {
@@ -560,10 +600,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
             return false;
         }
         let d = state().d[k].value;
-        // 作れない近傍 (lbranch・proximity で動ける 2 値列がない、dins で LP 解がない) は乱数の近傍で代える (d・UCB は近傍 k のもの)
-        let nb = match self.alns_cp_build(k, d, &free, x, &inc, z0) {
-            Some(nb) => nb,
-            None => self.alns_cp_build(1, d, &free, x, &inc, z0).unwrap(),
+        // 作れない近傍 (lbranch・proximity で動ける 2 値列がない、dins で LP 解がない) は、この求解では選ばない (回数を付けずに戻る。
+        // 呼ぶ側の分けたループは次の近傍を選び直す)
+        let Some(nb) = self.alns_cp_build(k, d, &free, x, &inc, z0) else {
+            state().off[k] = true;
+            return false;
         };
         // `ENOMOTO_MIP_ALNS_HINT` ([`hint_on`]): 暫定解をサブ MIP に渡す (サブ MIP の前処理の後の空間に写して根で使う。使われなければ下で消す)。
         // 目的・行を変える近傍 (proximity では暫定解が実行不能) には渡さない
