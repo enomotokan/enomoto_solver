@@ -146,7 +146,13 @@ thread_local! {
     /// 試作 `ENOMOTO_MIP_LSBOOST` の `g` (analysis/survey_20261202 の案 2): 主の暫定解の受け渡し箱 ((版, 解)、主が新しい暫定解を置く) と、
     /// [`fj_lmip_mix`] の問題の空間への写しの列の尺度 (FJ_P3 の問題なら x / d。`None` なら同じ空間)
     pub(super) static FJ_MAIN_INC: std::cell::RefCell<Option<MainIncBox>> = const { std::cell::RefCell::new(None) };
+    /// 試作 `ENOMOTO_MIP_GSHARE` の `f` ([`super::solver::gshare`]): 主の大域的な境界の受け渡し箱 ((版, 下限, 上限)、主が根のカットの
+    /// ラウンドごとに置き直す)。[`fj_lmip_mix`] の FJ の腕が、1 回ごとに箱の境界と重ねた範囲で探す。主の問題と同じ列の空間で回すときだけ置く
+    pub(super) static FJ_GBOX: std::cell::RefCell<Option<GBox>> = const { std::cell::RefCell::new(None) };
 }
+
+/// [`FJ_GBOX`] の箱: (版, 大域的な下限, 大域的な上限)
+pub(crate) type GBox = std::sync::Arc<std::sync::Mutex<(u64, Vec<f64>, Vec<f64>)>>;
 
 /// 主のスレッドが暫定解を持っているか (`FJ_HAS_INC`)。
 /// `ENOMOTO_MIP_MEMBQ_LNSGROW` (試作、analysis/membq_path_20261105.md): [`Solver::alns`] で Local Branching・Proximity Search の時間の上限を伸ばす。
@@ -4886,8 +4892,14 @@ pub(super) fn fj_lmip_mix(p: &MipProblem, lo: &[f64], up: &[f64], cap: f64, seed
     let mut stalled = false;
     // `LSBOOST` の `g`: 主の暫定解 (RENS・RINS などの解も含む全体の最良) が Local-MIP の最良より良ければ、Local-MIP をそこから続ける
     // ([`super::localmip::LocalMip::inject`]: 受け取った解を最良にし、目的の行を締めて探し直す。以後のやり直しもその解から)
-    let main_inc = if super::lsboost('g') { FJ_MAIN_INC.with(|f| f.borrow().clone()) } else { None };
+    // 試作 `ENOMOTO_MIP_GSHARE` の `f` も、主の暫定解を同じ箱で受け取る (暫定解の更新を Local-MIP に渡す)
+    let main_inc = if super::lsboost('g') || super::solver::gshare('f') { FJ_MAIN_INC.with(|f| f.borrow().clone()) } else { None };
     let (mut main_ver, mut n_inj) = (0u64, 0u64);
+    // 試作 `ENOMOTO_MIP_GSHARE` の `f`: 主の大域的な境界 ([`FJ_GBOX`]) と重ねた FJ の範囲。版が変わったときだけ重ね直す。大域的な境界は
+    // 打ち切り値より良い解をどれも残すので、FJ が見つける良い解は外さない (締めた範囲は FJ の 1 回ごとの始めにだけ使う。Local-MIP は
+    // 範囲を変える口がないので、暫定解の受け取りだけ)
+    let gbox = FJ_GBOX.with(|f| f.borrow().clone()).filter(|b| b.lock().map_or(false, |g| g.1.len() == p.n));
+    let (mut glo, mut gup, mut gver) = (lo.to_vec(), up.to_vec(), 0u64);
     // `MIXSLICE`: 直前の FJ の 1 回が使った秒 (Local-MIP の 1 切れにする)
     let (mixs, mut last_fj) = (mixslice_on(), None::<f64>);
     // 試作 `ENOMOTO_MIP_BLOCKLNS` ([`super::blocklns`]): 3 本目の腕 (行の塊に沿った違反を許す大近傍探索)。初めて回すときに塊を作る。
@@ -5015,7 +5027,22 @@ pub(super) fn fj_lmip_mix(p: &MipProblem, lo: &[f64], up: &[f64], cap: f64, seed
             if l.best_obj() < before { l.res.best.clone() } else { None }
         } else {
             let left = (t_end - t).max(0.0);
-            let r = super::fj::fj2_search(p, lo, up, left, seed.wrapping_add(k.wrapping_mul(0x9E37_79B9_7F4A_7C15)), Some(stop));
+            if let Some(b) = gbox.as_ref() {
+                if let Ok(g) = b.lock() {
+                    if g.0 != gver {
+                        gver = g.0;
+                        for j in 0..p.n {
+                            let (l, u) = (lo[j].max(g.1[j]), up[j].min(g.2[j]));
+                            // 食い違う列 (前処理の固定と対称性の固定など) は元の範囲のまま
+                            if l <= u {
+                                glo[j] = l;
+                                gup[j] = u;
+                            }
+                        }
+                    }
+                }
+            }
+            let r = super::fj::fj2_search(p, &glo, &gup, left, seed.wrapping_add(k.wrapping_mul(0x9E37_79B9_7F4A_7C15)), Some(stop));
             k += 1;
             t_fj += now() - t;
             last_fj = Some(now() - t);
