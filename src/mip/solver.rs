@@ -38434,6 +38434,14 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if self.params.submip || self.params.restarts >= max_restarts(self.p) || env_str!("ENOMOTO_MIP_NO_RESTART").is_some() || self.time_up() {
             return None;
         }
+        // 診断 `ENOMOTO_MIP_ROOTRESTART_FORCE` (既定では使わない。analysis/worse_dual2_20261212 の 8 節): 最初の根の終わりで、新たな固定の数によらず
+        // 1 回だけ再スタートする (固定がなくても、カットの行を入れた前処理のかけ直しと新しい根で下界が上がるかを見る)
+        if self.params.restarts == 0 && !self.force_restart && env_str!("ENOMOTO_MIP_ROOTRESTART_FORCE").is_some() {
+            self.force_restart = true;
+            let r = self.maybe_restart();
+            self.force_restart = false;
+            return r;
+        }
         // `ENOMOTO_MIP_OVERRUN3` の `r` (試作、analysis/mittelmann_ready_20261103/overrun.md): 期限までの残りが max(1 秒, 根の LP の 2 倍) 未満なら
         // 再スタートしない。uccase12 は期限の直前に再スタートを始め、やり直しの前処理と根の LP の準備 (基底の照合・LU 分解) で 1.2 秒越えていた
         if super::zerohalf::overrun3('r') {
