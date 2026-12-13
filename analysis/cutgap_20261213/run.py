@@ -2,7 +2,7 @@
 python run.py [出力 [問題,...]] → 240 問 (analysis/rel240d_20261209/problems.json の all) を当方・HiGHS 1.16.1 の 1T・種 1 で根まで解き、
 根の LP の値 (カットの前) と根の終わりの下界を res.jsonl に足す (途中から再開できる。済んだ (問題, 腕) は飛ばす。ソルバーは同時に 1 つ)。
 - ours: Model.solve(node_limit=1)。結果の root_lp_value (最初の根の LP) と root_bound (最後の根の切除平面ループの後の下界)。
-  環境変数 SG_DIAG=1 なら ENOMOTO_MIP_SEPSTAT・ENOMOTO_MIP_LOG を付け、ログ (stderr) を logs/ に残す (分離器ごとの伸び、2 節)。
+  環境変数 SG_ARMS (既定 "ours,highs") で走らせる側を選ぶ。SG_DIAG=1 なら ENOMOTO_MIP_SEPSTAT・ENOMOTO_MIP_LOG を付け、ログ (stderr) を logs/ に残す (分離器ごとの伸び、2 節)。
 - highs: highspy、mip_max_nodes = 1、mip_rel_gap = 0、threads 1、random_seed 1。ログの表の行から、Proc. = 0 の行で LpIters > 0・Cuts = 0 の最初の
   BestBound (根の LP。その前の有限の値は列の上下限からの下界のことがある) と最後の BestBound (根の終わり。再スタートがあれば後の根) を取る。
 - 上限 TL 秒 (既定 300)。根が終わらなければ status で分かる (ours は time_limit、highs は Proc. = 0 のまま)。
@@ -92,7 +92,7 @@ def child(kind, mps, p):
     return r
 
 for p in PROBS:
-    arms = [a for a in ("ours", "highs") if (p, a) not in done]
+    arms = [a for a in os.environ.get("SG_ARMS", "ours,highs").split(",") if (p, a) not in done]
     if not arms: continue
     try: mps = rb.fetch(p, WT / ".miplib_cache")
     except Exception as e:  # noqa: BLE001
