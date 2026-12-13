@@ -200,6 +200,12 @@ pub(super) fn shift_heurs_tree() -> bool {
     shift_heurs_on() && !shift_heurs_mode().split(',').any(|t| t == "root")
 }
 
+/// `ENOMOTO_MIP_SHIFT_HEURS` を木では暫定解がない間だけ使うか (`noinc` を含めば。`root` を含まないときだけ意味がある。試作、
+/// analysis/earlyheur_20261213 の依頼 2: 木の中の rounding・shifting・intshifting を、暫定解が出るまでの軽い解探しとして回す)。
+pub(super) fn shift_heurs_noinc() -> bool {
+    shift_heurs_on() && shift_heurs_mode().split(',').any(|t| t == "noinc")
+}
+
 /// `ENOMOTO_MIP_SHIFT_HEURS` で intshifting を使うか (`noint` を含めば使わない)。
 pub(super) fn shift_heurs_int() -> bool {
     shift_heurs_on() && !shift_heurs_mode().split(',').any(|t| t == "noint")
@@ -2379,6 +2385,15 @@ pub(super) struct Solver<'a, L: MipLp> {
     pub(super) gct_up: Vec<f64>,
     /// 同じ試作: 暫定解の更新の後の被約費用の固定で大域の境界が締まったので、木のループの頭で締め直す
     pub(super) gct_due: bool,
+    /// 試作 `ENOMOTO_MIP_FJLCG` の `p` ([`Solver::fjlcg_polish_due`]): 新しい暫定解が出たので、次の受け取る点で磨く
+    pub(super) polish_due: bool,
+    /// 同じ試作: 予算の 2 の冪 (成果で伸び縮み)・LCG の探索役・止めた印・数え [回, 良くした回, 手間, 成果の和, 巡]
+    pub(super) polish_k: i32,
+    pub(super) polish_plcg: Option<super::fjlcg::PLcg>,
+    pub(super) polish_dead: bool,
+    /// 同じ試作: 磨き終えた最良の解の印 ([`super::fjlcg::sol_hash`])
+    pub(super) polish_done: Option<u64>,
+    pub(super) polish_st: [f64; 5],
     /// 同じ試作の数え: [呼んだ回数, 見たプールのカット, 締めたプールのカット, 締めた係数 (プール), 差し替えた LP の行, 締めた係数 (LP), 効いていて飛ばした LP の行, 重複になったプールのカット]
     pub(super) gct_st: [u64; 8],
     /// 試作 [`orbitope_reason`]: 写しの表に入れた理由の行の数と非零の数。
@@ -9408,6 +9423,12 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         gct_lo,
         gct_up,
         gct_due: false,
+        polish_due: false,
+        polish_k: 0,
+        polish_plcg: None,
+        polish_dead: false,
+        polish_done: None,
+        polish_st: [0.0; 5],
         gct_st: [0; 8],
         orbitope_reason_rows: 0,
         orbitope_reason_nnz: 0,
@@ -12223,6 +12244,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 g.1 = x.clone();
             }
             self.incumbent = Some((z, x));
+            // 試作 `ENOMOTO_MIP_FJLCG` の `p` ([`Solver::fjlcg_polish_due`]): 出どころを問わず、次の受け取る点で磨く
+            if super::fjlcg::has('p') && !self.params.submip && self.snap.is_none() {
+                self.polish_due = true;
+            }
             if good {
                 self.last_improve_node = Some(self.nodes);
             }
@@ -18739,6 +18764,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     ($name:expr, $e:expr) => {{
                         let bit = heur_bit($name);
                         self.poll_lmip_thread();
+                        // 試作 `ENOMOTO_MIP_FJLCG` の `p`: 前のヒューリスティクス・受け取りで新しい暫定解が出ていれば磨く
+                        if self.polish_due && !self.time_up() {
+                            self.fjlcg_polish_due();
+                        }
                         self.par4_poll("", "");
                         if proof_only() && !self.params.submip {
                             // 証明だけのスレッド: 根のヒューリスティクスは走らせない
@@ -20417,6 +20446,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
             // 木に入るまでの LP の反復 (根の LP・カット・ヒューリスティクス、再スタートでやり直す仕事の目安) の c 倍に満たなければ使わない
             if std::mem::take(&mut self.gct_due) {
                 self.gcut_retighten(false, "incumbent");
+            }
+            // 試作 `ENOMOTO_MIP_FJLCG` の `p`: 新しい暫定解が出ていれば磨く
+            if self.polish_due {
+                self.fjlcg_polish_due();
             }
             let inc2_tree_ok = || {
                 let now = super::outer_elapsed().unwrap_or(f64::NAN);
@@ -22751,7 +22784,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     }
                     // rounding は毎ノード、shifting・intshifting は 10 ノードおき (SCIP の頻度は rounding 1・shifting 5・intshifting 10。
                     // SCIP は rounding・shifting を LP を解くたび (根のカットのラウンドごと) に呼び、成功の少ないものは呼ぶ間隔を広げる)
-                    if shift_heurs_tree() {
+                    // `noinc` ([`shift_heurs_noinc`]) なら暫定解がない間だけ
+                    if shift_heurs_tree() && (self.incumbent.is_none() || !shift_heurs_noinc()) {
                         self.lock_rounding(&x);
                         if self.nodes % 10 == 0 {
                             self.shifting(&x);
@@ -25390,6 +25424,24 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 || (env_def!("ENOMOTO_MIP_HEUR_MU_ROLE_OBS", "1").is_some()
                     && (mu.n_role < tunable!("ENOMOTO_T_MIP_HEUR_MU_ROLE_MIN_OBS", 10u64, u64) || mu.primal_role.is_some_and(|v| v >= thr_p)));
             proof_ok || (stagnant && primal_ok)
+        }
+    }
+
+    /// 試作 `ENOMOTO_MIP_FJLCG` の `r`・`p` の磨きの途中 ([`Solver::fjlcg_polish_rounds`]): 多スレッドのとき、ほかの出どころ (FJ・Local-MIP の
+    /// スレッドの受け渡し箱・共有の最良の解) の解を受け取る。良ければ暫定解になる (呼ぶ側が始め直す)。1T では何もしない (道筋を変えない)
+    pub(super) fn polish_take_outside(&mut self) {
+        if self.params.threads <= 1 {
+            return;
+        }
+        self.poll_lmip_thread();
+        let got = self.pool.as_ref().and_then(|pool| pool.best_x.lock().unwrap().clone());
+        if let Some((z, x)) = got {
+            if x.len() == self.p.n && self.incumbent.as_ref().is_none_or(|(zi, _)| better_obj(z, *zi, *zi)) {
+                let label = self.heur_label;
+                self.heur_label = "FJLCG polish (shared)";
+                self.try_incumbent((*x).clone());
+                self.heur_label = label;
+            }
         }
     }
 

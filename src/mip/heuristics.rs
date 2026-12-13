@@ -4538,7 +4538,170 @@ impl<'a, L: MipLp> Solver<'a, L> {
             RRC_EXT.with(|c| c.set(false));
         }
         self.submip_time_frac = keep;
+        // 試作 `ENOMOTO_MIP_FJLCG` の `r` ([`Self::rrc_polish`]): サブ MIP が解を出したら、その解から FJLCG の LCG と Local-MIP で磨く
+        if r && super::fjlcg::has('r') {
+            self.rrc_polish();
+        }
         r
+    }
+
+    /// 試作 `ENOMOTO_MIP_FJLCG` の `r` (既定は切、analysis/rrcpolish_20261213。HEAD5 経由の利用者の依頼): 根の被約費用のサブ MIP が出した
+    /// 暫定解を始点に、磨きの巡 ([`Self::fjlcg_polish_rounds`]) を巡で良くなる間だけ回す。1 巡の手間の予算は LCG・Local-MIP とも
+    /// `ENOMOTO_T_MIP_FJLCG_R_SECS` (既定 0.5) × 1e9 の手間
+    fn rrc_polish(&mut self) {
+        let p = self.p;
+        let Some((_, x0)) = self.incumbent.as_ref() else { return };
+        let z_start = p.objective(x0);
+        let secs = tunable!("ENOMOTO_T_MIP_FJLCG_R_SECS", 0.5, f64).max(0.0);
+        let t0 = Instant::now();
+        let mut plcg = None;
+        let (rounds, n_lcg, n_lm) = self.fjlcg_polish_rounds(&mut plcg, secs, true, 0x5252_4350_4F4C_4953);
+        if self.params.verbose {
+            let z_end = self.incumbent.as_ref().map_or(f64::INFINITY, |(_, x)| p.objective(x));
+            eprintln!(
+                "MIP:   FJLCG r (root reduced cost polish): {rounds} rounds, LCG improved {n_lcg}, Local-MIP improved {n_lm}, LCG closed {}, {z_start:.10e} -> {z_end:.10e} ({:.2}s)",
+                plcg.as_ref().is_some_and(|e: &super::fjlcg::PLcg| e.closed),
+                t0.elapsed().as_secs_f64()
+            );
+        }
+    }
+
+    /// 試作 `ENOMOTO_MIP_FJLCG` の `r`・`p` の磨きの巡: 今の暫定解を始点に、解探し向きの LCG ([`super::fjlcg::PLcg`]、phase を暫定解に置く) を
+    /// 1 回、続けて (`use_lm` なら) Local-MIP をその回の最良の解から回す、を 1 巡とし、巡で暫定解が良くなる間だけ続ける。良い解は
+    /// [`Self::try_incumbent`] で入れる。手間の予算は 1 巡で LCG・Local-MIP とも `secs` × 1e9 の手間 (壁時計ではないので 1T の道筋は決まる。
+    /// LCG は壁時計でも予算の 10 倍で止める安全網がある)。範囲は今の大域の境界。`plcg` は LCG の探索役 (無ければ作る。閉じたら以後回さない)。
+    /// 戻り値は (巡, LCG が良くした回, Local-MIP が良くした回)
+    pub(super) fn fjlcg_polish_rounds(&mut self, plcg: &mut Option<super::fjlcg::PLcg>, secs: f64, use_lm: bool, salt: u64) -> (u32, u32, u32) {
+        let p = self.p;
+        let tl = self.params.time_limit;
+        let t_end = if tl.is_finite() { self.start + std::time::Duration::from_secs_f64(tl.max(0.0)) } else { Instant::now() + std::time::Duration::from_secs(86_400) };
+        let t_end = self.deadline.map_or(t_end, |d| d.min(t_end));
+        let (lo, up) = (self.dom.lo.clone(), self.dom.up.clone());
+        let seed = self.params.seed ^ salt;
+        if plcg.is_none() {
+            *plcg = super::fjlcg::PLcg::new(p, &lo, &up, seed);
+        }
+        let mut lm = if use_lm { super::localmip::LocalMip::new(p, &lo, &up, seed ^ 0x9E37_79B9_7F4A_7C15, true) } else { None };
+        let (mut rounds, mut n_lcg, mut n_lm) = (0u32, 0u32, 0u32);
+        // 今の暫定解の目的値 (ほかの出どころから良い解が来たかを見る)
+        let inc_z = |s: &Self| s.incumbent.as_ref().map_or(f64::INFINITY, |(_, x)| p.objective(x));
+        loop {
+            if self.time_up() {
+                break;
+            }
+            // 出発点はその時点の最良の暫定解 (多スレッドなら、ほかの出どころの解を先に受け取る)
+            self.polish_take_outside();
+            let Some((_, x)) = self.incumbent.clone() else { break };
+            let z = p.objective(&x);
+            rounds += 1;
+            let mut cur = (z, x);
+            if let Some(e) = plcg.as_mut().filter(|e| !e.closed) {
+                if let Some(y) = e.run(p, secs, t_end, None, Some((cur.0, cur.1.as_slice()))) {
+                    let zy = p.objective(&y);
+                    if zy < cur.0 && self.try_incumbent(y.clone()) {
+                        n_lcg += 1;
+                        cur = (zy, y);
+                    }
+                }
+            }
+            // 磨いている途中に、別の出どころからもっと良い暫定解が来たら、今の巡をやめて新しい最良から始め直す
+            self.polish_take_outside();
+            if inc_z(self) < cur.0 {
+                continue;
+            }
+            if let Some(l) = lm.as_mut() {
+                l.set_start(&cur.1);
+                let best: std::cell::RefCell<Option<(f64, Vec<f64>)>> = std::cell::RefCell::new(None);
+                let z_cur = cur.0;
+                l.run_work(secs * 1e9, None, &|y: &[f64]| {
+                    let zy = p.objective(y);
+                    let mut b = best.borrow_mut();
+                    if zy < z_cur && b.as_ref().is_none_or(|(zb, _)| zy < *zb) {
+                        *b = Some((zy, y.to_vec()));
+                    }
+                });
+                if let Some((zy, y)) = best.into_inner() {
+                    if self.try_incumbent(y.clone()) {
+                        n_lm += 1;
+                        cur = (zy, y);
+                    }
+                }
+            }
+            self.polish_take_outside();
+            if inc_z(self) < cur.0 {
+                continue;
+            }
+            // この巡で暫定解が良くならなければ止める
+            if !(cur.0 < z) {
+                break;
+            }
+        }
+        (rounds, n_lcg, n_lm)
+    }
+
+    /// 試作 `ENOMOTO_MIP_FJLCG` の `p` (polish all、既定は切、analysis/rrcpolish_20261213。HEAD5 経由の利用者の依頼): 出どころを問わず新しい
+    /// 暫定解が出たら ([`Self::try_incumbent`] で `polish_due` を立てる)、根のヒューリスティクスの間 (`heur!` の頭) と木のループの頭で、その解を
+    /// 始点に磨きの巡 ([`Self::fjlcg_polish_rounds`]) を回す。外側の求解の主のスレッド (`pool_tid` 0) だけ。
+    /// - 手間の予算: 1 巡 `ENOMOTO_T_MIP_FJLCG_P_SECS` (既定 0.2) × 2^k 秒ぶんの手間。成果 ÷ 手間で伸び縮み: 1 回の磨きで暫定解が良くなれば
+    ///   k を 1 上げ (予算 2 倍)、良くならなければ 1 下げる (半分)。k は −6〜6 (予算の幅。回数の上限は置かない)。解が頻繁に更新される問題で
+    ///   磨きが実らなければ予算は 1/64 まで縮む。
+    /// - 4T の根 (ノード 0) では FJ・Local-MIP のスレッドが主の暫定解から再開している (二重にしない) ので、LCG だけ回し Local-MIP は回さない。
+    /// - 出発点はその時点の最良の暫定解だけ (印は暫定解を更新したときだけ立つ)。磨きの途中にほかの出どころから良い解が来たら、新しい最良から
+    ///   始め直す ([`Self::polish_take_outside`]、多スレッドのとき)。磨き終えた解の印 (`polish_done`) を覚え、同じ解は磨き直さない。
+    pub(super) fn fjlcg_polish_due(&mut self) {
+        if !std::mem::take(&mut self.polish_due) {
+            return;
+        }
+        if self.params.submip || self.snap.is_some() || self.pool_tid != 0 || self.polish_dead {
+            return;
+        }
+        let p = self.p;
+        let Some((_, x0)) = self.incumbent.as_ref() else { return };
+        let z_start = p.objective(x0);
+        // 磨き終えた解 (改善がなかった最良の解) は磨き直さない (同じ解の再受け取り・再スタートの後の受け直しなど)
+        let h = super::fjlcg::sol_hash(x0);
+        if self.polish_done == Some(h) {
+            return;
+        }
+        let k = self.polish_k;
+        let secs = tunable!("ENOMOTO_T_MIP_FJLCG_P_SECS", 0.2, f64).max(0.0) * 2f64.powi(k);
+        let use_lm = !(self.params.threads > 1 && self.nodes == 0);
+        let t0 = Instant::now();
+        let tk0 = crate::ticks::total();
+        let label = self.heur_label;
+        self.heur_label = "FJLCG polish";
+        let mut plcg = self.polish_plcg.take();
+        let (rounds, n_lcg, n_lm) = self.fjlcg_polish_rounds(&mut plcg, secs, use_lm, 0x5041_4C4C_504F_4C53);
+        if plcg.is_none() && !use_lm {
+            self.polish_dead = true;
+        }
+        self.polish_plcg = plcg;
+        self.heur_label = label;
+        // この磨きで立った分は捨てる (磨きの巡は良くなる間続けた)
+        self.polish_due = false;
+        let z_end = self.incumbent.as_ref().map_or(f64::INFINITY, |(_, x)| p.objective(x));
+        let improved = z_end < z_start;
+        // 磨き終えた最良の解の印 (巡は良くならなくなるまで続けたので、今の暫定解は磨き終えている)
+        self.polish_done = self.incumbent.as_ref().map(|(_, x)| super::fjlcg::sol_hash(x));
+        self.polish_k = if improved { (k + 1).min(6) } else { (k - 1).max(-6) };
+        let st = &mut self.polish_st;
+        st[0] += 1.0;
+        st[1] += f64::from(u8::from(improved));
+        st[2] += crate::ticks::total() - tk0;
+        st[3] += super::lcgprimal::rel_imp(z_start, z_end);
+        st[4] += f64::from(rounds);
+        if self.params.verbose {
+            eprintln!(
+                "MIP: FJLCG p (polish): node {}, budget 2^{k} x base, {rounds} rounds, LCG improved {n_lcg}, Local-MIP {} improved {n_lm}, {z_start:.10e} -> {z_end:.10e} ({:.3}s); total calls {} improved {} ticks {:.3e} gain {:.4}",
+                self.nodes,
+                if use_lm { "on" } else { "off" },
+                t0.elapsed().as_secs_f64(),
+                st[0],
+                st[1],
+                st[2],
+                st[3]
+            );
+        }
     }
 
     /// 自明な点 (HiGHS の trivial、SCIP の trivial・locks): 全部 0、全部下限、全部上限、lock の少ない側に寄せた点を

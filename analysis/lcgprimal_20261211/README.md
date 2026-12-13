@@ -405,6 +405,13 @@ Hexaly の ruin-and-recreate をまねる。暫定解がある間だけ動く。
     通る fuzz (1T の 200〜300 問で、打ち切りを締めない解の葉が fuzz_sym 56・107 回、fuzz_rcbig 96 回、fuzz_highs 10 万 5 千回) を足した:
     fuzz_highs 3000 問・fuzz_rcbig 2000 問・fuzz_sym 600 問を 1T・4T で回して誤答 0。
   - 計測の手配 (HEAD5 の依頼、中立以上なら既定へ): Ek66 で P58 1T (tgon_t1・ts_t1、同じ版)、FKBv で lcgproof 1T (種 1,2、300 秒)・P58 4T。
+  - 結果 (中立、既定に入れた。2026-12-13。docs/improvement_history.md の同じ日の項):
+    - P58 1T (Ek66、023e871bb、res_tstime.jsonl): 解けた数 49 / 49、時間比の幾何平均 ts/tgon 1.001、解けた 49 問のノード数が同じ。
+      30n20b8 もこの台・版では 1854 / 1854 ノードで、道筋が変わらない (上限ちょうどの解の葉に着かない)。
+    - lcgproof 1T 種 1,2 (FKBv、6a8191e3f、res_tsproof.jsonl): 28 / 27 件。違いは mas74 種 1 だけで、tgon 296.6 秒 optimal、ts 300 秒の境目。
+      両方 optimal の 23 件で 0.994、ノード数が同じ。
+    - P58 4T (Hmfg、9c73e7af6、res_ts4.jsonl): 54 / 54、時間比 0.989 [0.899, 1.087]。1.25 倍を越えた差は、遅い側・速い側とも 4T の道筋の揺れ。
+    - 答えの食い違い、上限より前の時間切れはどれも 0。
 
 ### 14 節の (a): 取り分の中の腕の選び (`ENOMOTO_MIP_GAPALLOC=a`、既定は切。HEAD5 経由の利用者の判断、2026-12-12)
 
