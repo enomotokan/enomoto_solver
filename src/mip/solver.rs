@@ -1568,6 +1568,9 @@ pub(super) struct Solver<'a, L: MipLp> {
     pub(super) rr2_m_left: bool,
     /// 試作 `ENOMOTO_MIP_RR2_RESUME` ([`rr2_resume_on`]): この根では `m` の判定をしない (抜けた後の終わりの判定が再スタートしないと決め、ループを続け直した)
     pub(super) rr2_m_off: bool,
+    /// 試作 `ENOMOTO_MIP_RR2_RESUME=c` ([`rr2_resume_cap_on`]): 続け直したループの時間の上限 (上限の秒, 続け直した時刻, その時の手間)。
+    /// 上限は `m` で抜けた時点までのループの秒 (1 スレッドの決定的な時計 [`rr2_det`] なら手間の秒)
+    pub(super) rr2_resume_cap: Option<(f64, Instant, f64)>,
     /// `ENOMOTO_MIP_TREE_RESTART=inc` (試作): 木の中で暫定解が良くなった (木のループの頭で再スタートを判定する)。
     tree_restart_check: bool,
     /// `ENOMOTO_MIP_TREE_RESTART` (試作、[`Self::tree_restart_due`]): 次に調べる全体のノード数、木が大きいと見積もった判定の続いた回数、
@@ -1779,6 +1782,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     pub(super) root_lp_ticks: f64,
     /// 試作 `ENOMOTO_MIP_ROOTHEUR_ALLOC` ([`super::gapalloc::RootHeurAlloc`]): 根のヒューリスティクスの段の配分 (外側の根の段の間だけ)
     pub(super) rha: Option<Box<super::gapalloc::RootHeurAlloc>>,
+    /// `ROOTHEUR_ALLOC`: 手伝いに出して根のヒューリスティクスの終わりで受け取る腕 (名前と手伝い)
+    rha_jobs: Vec<(&'static str, std::thread::JoinHandle<MipResult>)>,
     /// 暫定解が Feasibility Jump で見つけたものだけか (`ENOMOTO_MIP_FJ2_KEEP_NOINC` の判定に使う)
     pub(super) inc_only_fj: bool,
     /// 暫定解がないときに RINS の相手に使う参照解 ([`REF_SOL`]、`ENOMOTO_MIP_RESTART_REF`)
@@ -6496,6 +6501,14 @@ pub(super) fn par4role(c: char) -> bool {
 
 /// `ENOMOTO_MIP_PAR4ROLE` の `b` で手伝いに出す根のヒューリスティクス (名前、[`PAR4_STEPS`] のビット)
 const PAR4_B_STEPS: [(&str, u32); 3] = [("int shifting", 1), ("randomized rounding", 2), ("interior rounding", 4)];
+/// 試作 `ENOMOTO_MIP_ROOTHEUR_ALLOC` で手伝いに配る重い腕 (名前、[`PAR4_STEPS`] のビット、種類 5 の並びの番号)
+const RHA_STEPS: [(&str, u32, u8); 4] = [
+    ("interior rounding", 0x1000, 12),
+    ("fractional diving", 0x2000, 2),
+    ("vector length diving", 0x4000, 3),
+    ("coefficient diving", 0x8000, 4),
+];
+const RHA_STEPS_ALL: u32 = 0xF000;
 /// [`PAR4_STEPS`] のビット: `a` の手伝い (1 切れごとに解探しと下界側を [`Par4Shared::primal_share`] で選ぶ)
 const PAR4_ALLOC: u32 = 0x100;
 /// [`PAR4_STEPS`] のビット: 試作 `ENOMOTO_MIP_ROOTLPP` の `t` の手伝い (LP プロービングだけ、[`Solver::rlpp_helper`])
@@ -7169,6 +7182,13 @@ pub(crate) fn better_obj(z: f64, b: f64, scale: f64) -> bool {
 /// 終わりの判定で再スタートせずそのまま木に入っていた
 pub(crate) fn rr2_resume_on() -> bool {
     env_str!("ENOMOTO_MIP_RR2_RESUME").is_some_and(|v| v != "0")
+}
+
+/// [`rr2_resume_on`] の値に `c` を含むとき: 続け直したループに時間の上限を持たせる。上限は `m` で抜けた時点までのループの秒
+/// (新しい固定の数は置かない)。上限を超えたら、ラウンドの頭で止める (続け直した後、少なくとも 1 ラウンドは回す)。
+/// 上限なしでは、続け直しで木に入る時刻が 1.10〜1.17 倍に延びた (qnet1 は 0.2 → 2 秒、analysis/cutgap_20261213 の 6.4 節)
+pub(crate) fn rr2_resume_cap_on() -> bool {
+    env_str!("ENOMOTO_MIP_RR2_RESUME").is_some_and(|v| v.contains('c'))
 }
 
 pub(crate) fn rootrestart2(c: char) -> bool {
@@ -9051,6 +9071,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         l63_cut_left: false,
         rr2_m_left: false,
         rr2_m_off: false,
+        rr2_resume_cap: None,
         tree_restart_check: false,
         tr_next: 0,
         tr_huge: 0,
@@ -9162,6 +9183,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         root_lp_secs: 0.0,
         root_lp_ticks: 0.0,
         rha: None,
+        rha_jobs: Vec::new(),
         inc_only_fj: false,
         ref_sol: None,
         infeas_ref: None,
@@ -18290,7 +18312,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         self.l63_cut_left = false;
                         self.rr2_m_off = true;
                         let o0 = self.lp.objective() + self.p.offset;
+                        if rr2_resume_cap_on() {
+                            let el = if rr2_det() { (crate::ticks::total() - tk_cut) * 1e-9 } else { t_cut.elapsed().as_secs_f64() };
+                            self.rr2_resume_cap = Some((el, Instant::now(), crate::ticks::total()));
+                        }
                         cut_ok = self.root_cut_loop(root_iters);
+                        self.rr2_resume_cap = None;
                         if self.params.verbose {
                             eprintln!(
                                 "MIP: RR2_RESUME: the cut loop resumed after the early restart was declined: obj {o0:.10e} -> {:.10e} ({:.2}s)",
@@ -18830,6 +18857,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                             } else if p4mask & PAR4_ALLOC != 0 {
                                 self.par4_alloc_loop(&x, budget, riters, p4rot);
                                 steps.clear();
+                            } else if p4mask & RHA_STEPS_ALL != 0 {
+                                // 試作 `ENOMOTO_MIP_ROOTHEUR_ALLOC` ([`super::gapalloc::RootHeurAlloc`]): 主から配られた重い腕を 1 本だけ回す
+                                // (ダイビングの反復の上限は `DIVE_ONLY` の予算 = 主で回すときと同じ値)
+                                steps = RHA_STEPS.iter().filter(|(_, b, _)| p4mask & b != 0).map(|(n, _, k)| (*n, *k)).collect();
                             } else if p4mask != 0 {
                                 steps = PAR4_B_STEPS.iter().enumerate().filter(|(_, (_, b))| p4mask & b != 0).map(|(i, (n, _))| (*n, 10 + i as u8)).collect();
                             } else {
@@ -18921,9 +18952,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 } else {
                     None
                 };
-                // 試作 `ENOMOTO_MIP_ROOTHEUR_ALLOC`: 根のヒューリスティクスを成果 ÷ 手間で回し、木の見込みを下回ったら根の段を終える
+                // 試作 `ENOMOTO_MIP_ROOTHEUR_ALLOC` ([`super::gapalloc::RootHeurAlloc`]): 根のヒューリスティクスの重い腕を空いたコアに配る (外側の根だけ)
                 self.rha = (super::gapalloc::rootheur_alloc_on() && !self.params.submip && self.snap.is_none() && !proof_only())
-                    .then(|| Box::new(super::gapalloc::RootHeurAlloc::new(self.rng ^ 0x0A11_0C8E_0000_0001, self.root_lp_ticks)));
+                    .then(|| Box::new(super::gapalloc::RootHeurAlloc::default()));
                 let rh_frac = tunable!("ENOMOTO_T_MIP_ROOT_HEUR_TIME_FRAC", 0.0, f64);
                 let rh_frac_noinc = tunable!("ENOMOTO_T_MIP_ROOT_HEUR_TIME_FRAC_NOINC", 0.5, f64);
                 let rh_over = |s: &Self| {
@@ -18989,11 +19020,6 @@ impl<'a, L: MipLp> Solver<'a, L> {
                             // 試作 `ENOMOTO_MIP_PAR4ROLE` の `b`: 手伝いのスレッドに出した (結果は根のヒューリスティクスの終わりで受け取る)
                             if self.params.verbose {
                                 eprintln!("MIP: root heuristic {}: delegated to a PAR4ROLE helper", $name);
-                            }
-                        } else if self.rha.as_mut().is_some_and(|a| a.stop_before($name)) {
-                            // 試作 `ENOMOTO_MIP_ROOTHEUR_ALLOC`: 木の見込みがヒューリスティクスの見込みを上回った (以後も回さない)
-                            if self.params.verbose {
-                                eprintln!("MIP: root heuristic {}: skipped (ROOTHEUR_ALLOC)", $name);
                             }
                         } else {
                             if share_x {
@@ -19128,6 +19154,16 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         }
                     }
                 }
+                // 試作 `ENOMOTO_MIP_ROOTHEUR_ALLOC` (2 スレッド以上): 重い腕の interior rounding を空いたコアの手伝いに出す。
+                // 主はその位置で飛ばし、根のヒューリスティクスの終わりで待って受け取る (受け取る位置が決まっているので決定的)
+                if mip_threads() > 1 && self.rha.as_ref().is_some_and(|a| a.room(mip_threads()) > 0) && self.par4_delegated & heur_bit("interior rounding") == 0
+                    && env_str!("ENOMOTO_MIP_NO_IPM_HEUR").is_none() && self.params.skip_heurs & heur_bit("interior rounding") == 0
+                    && !self.time_up() && !self.root_cut_gap_closed(root_obj)
+                {
+                    if let Some(h) = self.rha_spawn(RHA_STEPS[0].1, 0, root_iters) {
+                        self.rha_jobs.push(("interior rounding", h));
+                    }
+                }
                 // `ENOMOTO_MIP_PAR_LOCAL_SEARCH`: 並列モードで暫定解がなければ、局所探索を今から別スレッドで始める
                 // (Feasibility Pump・ダイビングと重ねる。結果は元の位置 (下の "local search") で受け取る)
                 if mip_threads() > 1 && !self.params.submip && self.incumbent.is_none() && env_str!("ENOMOTO_MIP_PAR_LOCAL_SEARCH").is_some() && env_str!("ENOMOTO_MIP_NO_LOCAL_SEARCH").is_none() {
@@ -19213,7 +19249,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         }
                         _ => None,
                     };
-                    heur!("interior rounding", crate::simplex::mip_lp::with_ipm_abort(abort, || self.interior_rounding(&x)));
+                    if self.rha_jobs.iter().any(|(n, _)| *n == "interior rounding") {
+                        if self.params.verbose {
+                            eprintln!("MIP: root heuristic interior rounding: sent to a ROOTHEUR_ALLOC helper");
+                        }
+                    } else {
+                        heur!("interior rounding", crate::simplex::mip_lp::with_ipm_abort(abort, || self.interior_rounding(&x)));
+                    }
                 }
                 // 試作 `ENOMOTO_MIP_LPFACE` の `f` ([`Self::lp_face`]): LP face を根の被約費用のサブ MIP より先に回す
                 let lpface_first = env_str!("ENOMOTO_MIP_LPFACE").is_some_and(|v| v.contains('f'));
@@ -19328,6 +19370,21 @@ impl<'a, L: MipLp> Solver<'a, L> {
                             }
                         };
                     }
+                    // 試作 `ENOMOTO_MIP_ROOTHEUR_ALLOC` (2 スレッド以上、RHBUDGET のとき): 主が Pump を回す間に、ダイビング 3 種を空いたコアの
+                    // 手伝いで回す。反復の上限は主で回すときと同じ (RHBUDGET の W は Pump の前に 1 度だけ読んだ値)。結果は元の位置で待って受け取る
+                    let mut rha_dives: [Option<std::thread::JoinHandle<MipResult>>; 3] = [None, None, None];
+                    if rhb && mip_threads() > 1 && self.rha.is_some() && self.noinc_like() && !light {
+                        for (i, (name, bit, k)) in RHA_STEPS[1..].iter().enumerate() {
+                            if (*k == 4 && env_str!("ENOMOTO_MIP_NO_COEF_DIVE").is_some()) || self.params.skip_heurs & heur_bit(name) != 0 || self.time_up() {
+                                continue;
+                            }
+                            if self.rha.as_ref().map_or(0, |a| a.room(mip_threads())) == 0 {
+                                break;
+                            }
+                            let cap = rhb_cap(tunable!("ENOMOTO_T_MIP_RHBUDGET_DIVE_Q", 0.05, f64));
+                            rha_dives[i] = self.rha_spawn(*bit, cap, root_iters);
+                        }
+                    }
                     if self.noinc_like() && !light && !(self.incumbent.is_some() && self.fj_poor() && env_str!("ENOMOTO_MIP_FJ_POOR_NOINC").is_some_and(|v| v == "nopump")) {
                         let cap = if rhb { rhb_cap(tunable!("ENOMOTO_T_MIP_RHBUDGET_PUMP_Q", 0.01, f64)) } else { share(pool_left, pool_k, 1000 + 5 * root_iters, 1.0) };
                         self.fp_iter_cap = (pool || rhb).then_some(cap);
@@ -19346,7 +19403,15 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         ("vector length diving", super::heuristics::DiveKind::VectorLength),
                         ("coefficient diving", super::heuristics::DiveKind::Coefficient),
                     ];
-                    for (name, kind) in kinds {
+                    for (di, (name, kind)) in kinds.into_iter().enumerate() {
+                        if let Some(h) = rha_dives[di].take() {
+                            let mut hh = Some(h);
+                            heur!(name, { let h = hh.take().unwrap(); self.rha_take(h) });
+                            if let Some(h) = hh {
+                                self.rha_take(h);
+                            }
+                            continue;
+                        }
                         if !(self.noinc_like() && !light) || (kind == super::heuristics::DiveKind::Coefficient && env_str!("ENOMOTO_MIP_NO_COEF_DIVE").is_some()) {
                             continue;
                         }
@@ -19574,6 +19639,16 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 // 試作 `ENOMOTO_MIP_PAR4ROLE`: `b` の手伝いを待って受け取り、`a` の手伝いは止めて、届いている解だけ受け取る (待たない、7.6 節)
                 self.par4_poll("a", "b");
                 super::fj::root_release("par4b");
+                // 試作 `ENOMOTO_MIP_ROOTHEUR_ALLOC`: 手伝いに出した腕 (interior rounding) を待って受け取る
+                for (name, h) in std::mem::take(&mut self.rha_jobs) {
+                    let z0 = self.incumbent.as_ref().map(|(z, _)| *z);
+                    let t = Instant::now();
+                    let f = self.rha_take(h);
+                    if self.params.verbose {
+                        eprintln!("MIP: root heuristic {name}: ROOTHEUR_ALLOC helper {} (waited {:.2}s), incumbent {z0:?} -> {:?}", if f { "found" } else { "none" }, t.elapsed().as_secs_f64(), self.incumbent.as_ref().map(|(z, _)| *z));
+                    }
+                }
+                super::fj::root_release("rheur");
                 self.par4_delegated = 0;
                 // 試作 `ROOTPAR_PH` の `b`: 別スレッドの研磨をここで待って受け取る
                 self.rph_join_polish();
@@ -41491,6 +41566,54 @@ impl<'a, L: MipLp> Solver<'a, L> {
         self.par4_helpers.push((role, h, stop, out));
     }
 
+    /// 試作 `ENOMOTO_MIP_ROOTHEUR_ALLOC`: 今の根 (LP の基底つき) の写しで、[`RHA_STEPS`] の腕 `mask` を 1 本だけ回す手伝いを出す
+    /// (ダイビングの反復の上限 `cap`)。出せたら空きの区間 `rheur` に 1 本足す
+    fn rha_spawn(&mut self, mask: u32, cap: u64, root_iters: u64) -> Option<std::thread::JoinHandle<MipResult>> {
+        let mg_tok = crate::memguard::acquire(crate::memguard::Kind::Worker, self.est_copy())?;
+        let snap = self.make_snapshot(&Portfolio::new(), &mut None, false);
+        let params = MipParams { time_limit: self.secs_left(), node_limit: u64::MAX, verbose: env_str!("ENOMOTO_MIP_FIND_THREAD_LOG").is_some(), threads: 1, ..self.params };
+        let basis = self.lp.basis();
+        let h = std::thread::Builder::new().name("e-rheur".into())
+            .stack_size(64 << 20)
+            .spawn(move || {
+                let _mg_tok = mg_tok;
+                DIVE_ONLY.with(|d| d.set((5, cap, root_iters)));
+                PAR4_STEPS.with(|c| c.set((mask, 0)));
+                BG_ROOT_BASIS.with(|b| *b.borrow_mut() = Some(basis));
+                solve_worker(snap, None, params)
+            })
+            .ok()?;
+        super::fj::root_hold("rheur", 1);
+        if let Some(a) = self.rha.as_mut() {
+            a.sent += 1;
+            a.live += 1;
+        }
+        if self.params.verbose {
+            let name = RHA_STEPS.iter().find(|(_, b, _)| *b == mask).map_or("?", |s| s.0);
+            eprintln!("MIP: ROOTHEUR_ALLOC: {name} sent to a helper (cap {cap}) ({:.2}s)", self.start.elapsed().as_secs_f64());
+        }
+        Some(h)
+    }
+
+    /// `ROOTHEUR_ALLOC`: 手伝いを待って、見つけた解を暫定解の候補にする。暫定解が良くなれば true
+    fn rha_take(&mut self, h: std::thread::JoinHandle<MipResult>) -> bool {
+        let r = h.join();
+        let found = match r {
+            Ok(r) => r.x.is_some_and(|x| {
+                let label = std::mem::replace(&mut self.heur_label, "ROOTHEUR_ALLOC");
+                let acc = self.try_incumbent(x);
+                self.heur_label = label;
+                acc
+            }),
+            Err(_) => false,
+        };
+        if let Some(a) = self.rha.as_mut() {
+            a.live = a.live.saturating_sub(1);
+            a.sent_found += found as usize;
+        }
+        found
+    }
+
     /// 試作 `ENOMOTO_MIP_PAR4ROLE`: 手伝いの見つけた解を受け取る。`stop` の役の手伝いには止めの合図を出し、`wait` の役の手伝いは終わるまで待つ
     fn par4_poll(&mut self, stop: &str, wait: &str) {
         if let (Some(sh), Some((z, _))) = (self.par4_sh.as_ref(), self.incumbent.as_ref()) {
@@ -46338,7 +46461,7 @@ pub(super) fn inf_all() -> bool {
 }
 
 /// `ENOMOTO_MIP_DET1T` の文字 (analysis/det1t_20261120): 1 スレッドで同じ種の結果を再現させるため、時間で決めている所を手間で決める。
-/// 既定 `onilkW` (`onil` は 2026-11-21 に既定化、`k` は 2026-12-08 に既定化 (親の依頼・利用者の承認)、`W` は 2026-12-09 に既定化 (利用者の承認))。
+/// 既定 `onilkWP` (`P` は 2026-12-13 に既定化 (決定性の直し、HEAD5 経由)、`onil` は 2026-11-21 に既定化、`k` は 2026-12-08 に既定化 (親の依頼・利用者の承認)、`W` は 2026-12-09 に既定化 (利用者の承認))。
 /// `=onil` で `k` の前の形、`=onilk` で `W` の前の形、`=0` で以前の形。
 /// `w` は 2026-12-09 に既定に入れたが、既定の LINLEARN の門を止めてしまった (節の側の手間がほぼ 0 に数えられた) ので既定から外し、
 /// 区間ごとの重さを掛ける直しの後も 4T で約 3% 遅かった (線形の解析を絞りすぎる。重さが問題ごとにずれる。analysis/det1t_20261208 の 7 版目の追い調べ) ので、
@@ -46357,7 +46480,7 @@ pub(super) fn inf_all() -> bool {
 /// 手間の時計 ([`crate::ticks::work_clock`]) で数える ([`super::linlearn::LinClock`])。これがないと graph20-20-1rand が 1 スレッドで分かれた。
 /// 今の形では節の解析の手間がほぼ 0 に数えられ、LINLEARN の線形の解析がほぼ止まる (misc07 4T で 1514 → 1 回、H7if の知らせ)
 pub(super) fn det1t(c: char) -> bool {
-    env_def!("ENOMOTO_MIP_DET1T", "onilkW").is_some_and(|v| v.contains(c))
+    env_def!("ENOMOTO_MIP_DET1T", "onilkWP").is_some_and(|v| v.contains(c))
 }
 
 /// 試作 (`ENOMOTO_MIP_LCGBANK` の `H`・`K`・`3`、analysis/lcgbank1t_20261210。HEAD5 の依頼・利用者の案): ノード単位で、閉じたノードの重み 0.5^深さ を
@@ -46426,9 +46549,12 @@ pub(super) fn node_lcg_mode() -> Option<char> {
 
 /// LINLEARN の門と溜めの判定の時間を手間の時計で数えるか ([`super::linlearn::LinClock`]): `w` なら常に、`W` (既定、利用者の承認) なら
 /// 求解のスレッド数 ([`mip_threads`]) が 1 のときだけ。1 スレッドの決定性のための仕組みを、決定性が要る 1 スレッドだけに使う
-/// (方針の例外。4 スレッドはもともと決定的でなく、壁時計の門のほうが LINLEARN の得を保つ。docs/improvement_history.md)
+/// (方針の例外。4 スレッドはもともと決定的でなく、壁時計の門のほうが LINLEARN の得を保つ。docs/improvement_history.md)。
+/// `P` (既定、2026-12-13、analysis/parlcg_20261213 の 9 節): 主の求解の前処理の LCG ([`super::prelcg::in_main`]) でも、スレッドの数によらず
+/// 手間の時計にする。前処理は 4 スレッドでも決定的に回る所で、壁時計の門のせいだけで 4T の前処理が実行ごとに分かれていた
+/// (bnatt400 2T: 回 2 の衝突 252 と 251、LCG の 125 個目の衝突の後の線形の解析の数から分かれる)
 pub(crate) fn det1t_lin_work() -> bool {
-    det1t('w') || (det1t('W') && mip_threads() == 1)
+    det1t('w') || (det1t('W') && (mip_threads() == 1 || (det1t('P') && super::prelcg::in_main())))
 }
 
 /// 試作 `ENOMOTO_MIP_LIT_EXPLAIN` (p2inf_20261119、既定では使わない): リテラルの衝突のプールの伝播で締めた変更を、衝突を行にしたものから
