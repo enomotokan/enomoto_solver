@@ -161,3 +161,41 @@
    k = 2;
    if (separateModKCuts<2>(intSystemValue, intSystemIndex, intSystemStart,
                            cutpool, lp.num_col_, foundCut))
+--- HighsTransformedLp.cpp.orig	2026-12-13 05:55:43.204607139 +0000
++++ HighsTransformedLp.cpp	2026-12-13 05:55:43.216560572 +0000
+@@ -129,6 +129,8 @@
+   }
+ }
+ 
++// worse_dual2 (enomoto_solver) の診断: mod-k から呼んだときだけ、一般整数列を変数の上下限で置き換えない (HIGHS_MODK_NOVBD)
++bool g_modk_novbd = false;
+ bool HighsTransformedLp::transform(std::vector<double>& vals,
+                                    std::vector<double>& upper,
+                                    std::vector<double>& solval,
+@@ -253,7 +255,7 @@
+         }
+       }
+     } else if (lprelaxation.isColIntegral(col)) {
+-      if (ub - lb <= 1.5 || boundDist[col] != 0.0 || simpleLbDist[col] == 0 ||
++      if (g_modk_novbd || ub - lb <= 1.5 || boundDist[col] != 0.0 || simpleLbDist[col] == 0 ||
+           simpleUbDist[col] == 0) {
+         // since we skip the handling of variable bound constraints for all
+         // binary and some general-integer variables here, the bound type used
+--- HighsModkSeparator.cpp.v4	2026-12-13 05:55:43.205953956 +0000
++++ HighsModkSeparator.cpp	2026-12-13 05:55:43.216789199 +0000
+@@ -1,5 +1,6 @@
+ #include <cstdlib>
+ extern bool g_modk_plain;
++extern bool g_modk_novbd;
+ /* * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * */
+ /*                                                                       */
+ /*    This file is part of the HiGHS linear optimization suite           */
+@@ -91,6 +92,8 @@
+   HighsInt numNonzeroRhs = 0;
+   HighsInt maxIntRowLen = 1000 + 0.1 * lp.num_col_;
+ 
++  g_modk_novbd = std::getenv("HIGHS_MODK_NOVBD") != nullptr;
++  struct ResetNovbd { ~ResetNovbd() { g_modk_novbd = false; } } resetNovbd;
+   for (HighsInt row = 0; row != lp.num_row_; ++row) {
+     if (skipRow[row]) continue;
+     if (std::getenv("HIGHS_MODK_ORIGONLY") && row >= mipsolver.model_->num_row_) continue;
