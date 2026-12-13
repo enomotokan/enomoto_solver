@@ -1348,6 +1348,51 @@ impl Engine {
         ok.len()
     }
 
+    /// 試作 `ENOMOTO_MIP_PRBPAR` ([`super::prelcg::prbpar`]): 探りの写しを作る。`dom`・`phase` はこの探索役を作ったときのもの。
+    /// 写しは、今までの探り ([`Self::probe_sweep`]) が見つけた長さ 1 の衝突・連続列の共通の境界・組 (含意の表) を持って始まる
+    /// (学んだ節はプロービングでは足さないので、これで探りの始めの状態と同じ)
+    pub fn probe_fork(&self, p: &MipProblem, dom: &Domain, phase: Vec<f64>) -> Engine {
+        let mut e = Engine::new(p, dom, phase, true);
+        e.probe_full = self.probe_full;
+        if self.closed || self.d.is_none() {
+            e.closed = true;
+            return e;
+        }
+        e.add_conflict_pairs(p, &self.impl_edges);
+        for &u in &self.probe_units {
+            e.pool.add(&[u], false);
+        }
+        e.probe_units = self.probe_units.clone();
+        e.probe_cont = self.probe_cont.clone();
+        e
+    }
+
+    /// 試作 `ENOMOTO_MIP_PRBPAR`: 写しの探りの結果 (長さ 1 の衝突・連続列の共通の境界・組) を取り込む。次の探りの始めに当たる
+    pub fn probe_absorb(&mut self, p: &MipProblem, units: &[Lit], cont: &[(usize, f64, f64)], edges: &[(u32, u32)]) {
+        if self.closed || self.d.is_none() {
+            return;
+        }
+        let mut have: std::collections::HashSet<(usize, bool, u64)> = self.probe_units.iter().map(|&(j, up, v)| (j, up, v.to_bits())).collect();
+        for &u in units {
+            if have.insert((u.0, u.1, u.2.to_bits())) {
+                self.pool.add(&[u], false);
+                self.probe_units.push(u);
+            }
+        }
+        self.probe_cont.extend_from_slice(cont);
+        if self.probe_full && !edges.is_empty() {
+            self.add_conflict_pairs(p, edges);
+        }
+    }
+
+    /// 試作 `ENOMOTO_MIP_PRBPAR`: `probe_cap` の使った手間と、足した組の数 (どちらも上限の始めから)
+    pub fn probe_cap_used(&self) -> (f64, usize) {
+        match self.probe_cap.as_ref() {
+            Some(c) if c.start.0 != u64::MAX => (self.probe_pwork(), self.impl_edges.len().saturating_sub(c.start.3)),
+            _ => (0.0, 0),
+        }
+    }
+
     /// 試作の診断 `ENOMOTO_MIP_PRELCG_KNUTH` ([`knuth_dives`]): 今の探索役の定義域 (始めの段) と節の溜めの写しで潜る
     pub fn knuth_now(&self, p: &MipProblem, obj: &[(usize, f64)], u: f64) -> Option<(f64, f64, f64, f64)> {
         let d = self.d.as_ref()?;
@@ -2341,6 +2386,8 @@ impl Engine {
             return (Out { end: End::Timeout, learned: Vec::new(), conflicts: 0, decisions: 0, restarts: 0, solutions: 0, unknown_leaves: self.unknown_leaves, proof_leaves: 0, node_lp_proofs: 0, local_anal: 0, local_leaf: 0, max_step: 0.0, prop_halts: 0, sym: [0; 15], learned_img: Vec::new(), fj: [0; 4], learned_lbd: Vec::new() }, Under::Budget);
         }
         let t0 = crate::ticks::total();
+        // 線形の学び (c-MIR・線形の解析) にも探索の期限を見せる ([`super::linlearn::DeadlineScope`])
+        let _lin_dl = super::linlearn::DeadlineScope::new(prm.deadline);
         // `ENOMOTO_MIP_LCGTKX` (既定は入): LCG の間の伝播 (PROP の生の数) に LCG 用の上乗せの重み (数の種類 6) を、予算の判定でその場で足す
         // (LCGBANK は呼び出しの後で足すので、呼び出しの中の判定に効かなかった)。呼び出しの後で数 6 に足す ([`Self::run_under`])
         let (tkx_w6, prop0) = if lcgtkx() { (crate::ticks::lx_weight(6), crate::ticks::raw_one(crate::ticks::PROP)) } else { (0.0, 0) };
