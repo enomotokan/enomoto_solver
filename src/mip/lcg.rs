@@ -452,6 +452,12 @@ pub struct ProbeOut {
     pub secs: [f64; 4],
 }
 
+/// 診断 `ENOMOTO_MIP_DETTRACE` (既定では使わない): LCG の衝突ごとの指紋を stderr に出す (前処理の LCG の葉の LP の前後の手間も [`super::prelcg`] で出す)
+pub(crate) fn dettrace() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| env_str!("ENOMOTO_MIP_DETTRACE").is_some())
+}
+
 /// 探索の入力
 /// `ENOMOTO_MIP_LCGTKX` (既定は入、`0`・`off` で前の形): どの LCG の探索でも、前は数えなかった仕事 (衝突解析・説明・節の足し・
 /// rewatch など) を手間に数える ([`Engine::run_under`]、analysis/worse_primal_20261211 §7)
@@ -2915,6 +2921,13 @@ impl Engine {
             prop_pos = d.stack_len();
             if let Some(st) = conflict {
                 out.conflicts += 1;
+                // 診断 `ENOMOTO_MIP_DETTRACE` (既定では使わない、analysis/parlcg_20261213 の 9 節): 衝突ごとに、スレッド・衝突の数・手間の部分ごとの生の数・
+                // 決定の並びの指紋を出す (同じ条件の 2 回の実行で、最初に分かれる所を探す)
+                if dettrace() {
+                    let h = format!("{decs:?}").bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ b as u64).wrapping_mul(0x100_0000_01b3));
+                    let hd = (0..p.n).fold(0xcbf2_9ce4_8422_2325u64, |h, j| (h ^ d.lo[j].to_bits() ^ d.up[j].to_bits().rotate_left(17)).wrapping_mul(0x100_0000_01b3));
+                    eprintln!("DETTRACE {:?} c {} decs {} stack {} h {h:016x} dom {hd:016x} raw {:?} lx {:?}", std::thread::current().id(), out.conflicts, decs.len(), d.stack_len(), crate::ticks::raw_parts(), crate::ticks::lcg_raw());
+                }
                 // 試作 `ENOMOTO_MIP_LCGPRIMAL` の `p`: 打ち切り値がない間、今までで一番長い記録なら、決まった整数列の値を覚える
                 if (self.primal || self.track_frac) && !u.is_finite() && d.stack_len() - base > self.tgt_len && (self.tgt.len() == p.n || !self.primal) {
                     self.tgt_len = d.stack_len() - base;
