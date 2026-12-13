@@ -31,6 +31,12 @@ use super::hybrid::ArmStats;
 /// `n` = (`m` と) 段 2 の 2 段の選び: 入れ替わりのスレッドの使い道を、上の段 木 / 改善の集まり、下の段 LCG・Local-MIP・FJLCG の磨きで選ぶ
 /// (Local-MIP・磨きは入れ替わりのスレッドが自分で回す、17 節)、
 /// `i` = (`mn` と) ノードを取れない木のスレッドが、待たずに下の段の改善の腕 (Local-MIP・磨き) を 1 切れ回す (17 節)
+/// `f` = (`b2` と) 下の段に腕 7「前段つき大近傍探索」を足す: 大近傍探索 (腕 3) と同じ 1 回に、FK7C の SUBLCG の前段を付ける
+///   (その 1 回だけ `Solver::submip_front` を立てる。暫定解があるときだけ)。木の最初の切れは根の LP 1 回分の手間、2 回目からは直前の 1 回 × 2 ×
+///   効率の取り分 (b 系すべて、2026-12-13 の直し)
+/// `w` = (`b`・`m` と) 成果を、その時の残りの重み (根 = 1、今までの最小) に対する割合で記す (1 で頭打ち、割り引きなし)。物差しは同じで
+///   単位だけ揃える (HEAD5 の了承、17 節)
+/// `s` = (`m` と) 4T の木の切れを、1T の直しと同じく直前の木の 1 回 × 2 × 効率の取り分で伸び縮みさせる (最初は LCG の 1 区切りの平均、17 節)
 fn val() -> &'static str {
     static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     V.get_or_init(|| env_str!("ENOMOTO_MIP_GAPALLOC").filter(|v| *v != "0" && *v != "off").unwrap_or("").to_string())
@@ -217,7 +223,7 @@ fn unif(s: &mut u64) -> f64 {
 }
 
 /// ln Gamma(k, 1) の標本 ([`gamma`] の対数。k < 1 の U^(1/k) が 0 に潰れて、腕どうしが同点 (番号の小さい腕の勝ち) にならないように)
-fn ln_gamma_s(k: f64, s: &mut u64) -> f64 {
+pub(crate) fn ln_gamma_s(k: f64, s: &mut u64) -> f64 {
     if k <= 0.0 {
         return f64::NEG_INFINITY;
     }
@@ -267,22 +273,28 @@ pub(crate) struct ShareAlloc {
     pub n: Vec<[u64; 2]>,
     pub tgain: Vec<f64>,
     pub tticks: Vec<f64>,
+    /// `w` (試作): 成果を記す時に、残りの重み (`w_at`、今までの最小) に対する割合 r / w にする (1 で頭打ち)。割り引きはしない
+    rel: bool,
 }
 
 impl ShareAlloc {
     pub(crate) fn new(k: usize, seed: u64) -> Self {
-        ShareAlloc { st: vec![ArmStats::default(); k], ticks: vec![0.0; k], w_at: f64::INFINITY, rng: seed | 1, n: vec![[0; 2]; k], tgain: vec![0.0; k], tticks: vec![0.0; k] }
+        ShareAlloc { st: vec![ArmStats::default(); k], ticks: vec![0.0; k], w_at: f64::INFINITY, rng: seed | 1, n: vec![[0; 2]; k], tgain: vec![0.0; k], tticks: vec![0.0; k], rel: has('w') }
     }
 
     /// 残りの重み `w` で割り引き、使える腕 (`ok`) から 1 つ選ぶ (まだ一度も回していない腕を先に、番号の順)
     pub(crate) fn pick(&mut self, ok: &[bool], w: f64) -> usize {
-        if w.is_finite() && self.w_at.is_finite() && w < self.w_at && self.w_at > 0.0 {
-            let f = w / self.w_at;
-            for a in &mut self.st {
-                a.hits *= f;
+        // 割り引きは、残りの重みの今までの最小 (`w_at`) を下回った分だけ。本当の残りの重みは減るだけ (枝分かれは重みを保ち、刈りは減らす)
+        // なので、見かけの増え (多スレッドで処理中のノードが待ち行列の重みに入らない間) は無視する。前の形は w を毎回そのまま記したので、
+        // 減り → 戻り → 減りの揺れのたびに割り引きが重なり、w = 0 (待ち行列が一瞬空) では成果が全部 0 に消えて「成果 0 なら手間の少ない腕」
+        // の規則で腕を交互に選んだ (mas74 4T の mn で、成果 0 の改善の腕に入れ替わりのスレッドの手間の半分以上が回った)
+        if w.is_finite() && w > 0.0 && w < self.w_at {
+            if self.w_at.is_finite() && !self.rel {
+                let f = w / self.w_at;
+                for a in &mut self.st {
+                    a.hits *= f;
+                }
             }
-        }
-        if w.is_finite() {
             self.w_at = w;
         }
         let k = self.st.len();
@@ -336,6 +348,9 @@ impl ShareAlloc {
     }
 
     pub(crate) fn note(&mut self, i: usize, r: f64, tk: f64) {
+        // `w`: 根 = 1 の絶対の単位の成果は、木が深くなると 1 切れ 1e-7 などになり、事前 m も潰れて Beta の標本が形に支配されて 0 に張り付く
+        // (pk1 4T の mn で、最初の 3 切れで成果 0 だった木の腕が二度と選ばれなかった)。その時の残りの重みに対する割合にして単位を揃える
+        let r = if self.rel && self.w_at.is_finite() && self.w_at > 0.0 { r / self.w_at } else { r };
         let r = r.clamp(0.0, 1.0);
         self.st[i].n += 1.0;
         self.st[i].hits += r;
@@ -347,7 +362,7 @@ impl ShareAlloc {
     }
 
     pub(crate) fn line(&self, names: &[&str]) -> String {
-        (0..self.st.len()).map(|i| format!("{} {}/{} gain {:.4e} ticks {:.3e}", names[i], self.n[i][1], self.n[i][0], self.tgain[i], self.tticks[i])).collect::<Vec<_>>().join(", ")
+        (0..self.st.len()).map(|i| format!("{} {}/{} gain {:.4e} (discounted {:.3e}) ticks {:.3e}", names[i], self.n[i][1], self.n[i][0], self.tgain[i], self.st[i].hits, self.tticks[i])).collect::<Vec<_>>().join(", ")
     }
 }
 
