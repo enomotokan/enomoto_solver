@@ -125,6 +125,9 @@ def summ(out, probs):
         for k in ["solve_root", "root_done", "cut_done", "tree", "ret"]:
             b.append(mk.get(k, b[-1]))
         b.append(end_t)
+        if "tree" not in mk:
+            # 根で解けて木に入らなかった: 根の後は全部 "根の発見法など" に数える
+            b[5] = b[6]
         pe = mk.get("prechain_end")
         if pe is not None and b[1] < pe < b[2]:
             segs = [("読込", b[0], b[1]), ("前処理", b[1], pe), ("前処理 (PRECHAIN の後)", pe, b[2])]
