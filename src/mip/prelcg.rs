@@ -158,6 +158,11 @@ pub(crate) fn lend_eff() -> (bool, Option<(f64, f64)>) {
     (v.is_some_and(|(l, o)| l > o), v)
 }
 
+/// 主の求解の (最初の) 前処理の間か (このスレッドで。[`super::solver::det1t_lin_work`] の `P` が使う)
+pub(crate) fn in_main() -> bool {
+    MAIN.with(|m| m.get())
+}
+
 /// 主の求解のスレッドの数 ([`begin`] が置く。木のスレッドからも読むので thread_local にしない)
 static THREADS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(1);
 
