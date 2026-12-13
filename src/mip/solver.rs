@@ -2495,6 +2495,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     pub(super) cutsel_factor: f64,
     /// 試作 `ENOMOTO_MIP_CUTPAR_ADAPT` ([`super::separation`] の根のカットのループ): (前の選びの時の LP の値、今の平行度の上限)
     pub(super) cutpar_ad: (f64, f64),
+    /// 試作 `ENOMOTO_MIP_CUTPAR_ADAPT` の `w`: (前の選びの時の手間の時計、それまでの伸びの合計、それまでの手間の合計)
+    pub(super) cutpar_w: (f64, f64, f64),
     /// 経路集約の始点の行の開始位置 (ラウンドごとにずらす)
     pub(super) path_offset: usize,
     /// 試作 `ENOMOTO_MIP_LASSOAGG=s` ([`super::lassoagg`]): 次の分離のラウンドで lasso の集約を足す (伸びが鈍って止める判定が出たときだけ立てる)
@@ -9504,6 +9506,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         cutsel_best: 0.0,
         cutsel_factor: 0.9,
         cutpar_ad: (f64::NAN, f64::NAN),
+        cutpar_w: (f64::NAN, 0.0, 0.0),
         path_offset: 0,
         lasso_round: false,
         mcf_nets: None,
@@ -28166,7 +28169,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let slice = slice.min((self.secs_left() * 1e9).max(1.0));
         // 診断 `ENOMOTO_MIP_GAPALLOC_DIAG`: 選んだ腕・切れの手間・壁時計
         if self.params.verbose && env_str!("ENOMOTO_MIP_GAPALLOC_DIAG").is_some() {
-            eprintln!("MIP: GAPALLOC b diag: arm {k} slice {slice:.3e} ({:.2}s)", self.start.elapsed().as_secs_f64());
+            eprintln!("MIP: GAPALLOC b diag: arm {k} slice {slice:.3e} ({:.2}s, {:.2}s left)", self.start.elapsed().as_secs_f64(), self.secs_left());
         }
         match k {
             1 | 2 | 4 => {
@@ -28176,6 +28179,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 let _ = self.hybrid_lcg_run_tk(slice * 1e-9, true);
                 self.ga_force = None;
                 self.ga_phase_inc = false;
+                if self.params.verbose && env_str!("ENOMOTO_MIP_GAPALLOC_DIAG").is_some() {
+                    eprintln!("MIP: GAPALLOC b diag: arm {k} done ({:.2}s, {:.2}s left)", self.start.elapsed().as_secs_f64(), self.secs_left());
+                }
                 let closed = self.dom.root_dead;
                 let r = self.share_reward(lim0, has_inc, closed);
                 let r = self.gab_mix(r, closed);

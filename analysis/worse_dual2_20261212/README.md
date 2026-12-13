@@ -192,3 +192,60 @@ graphdraw-domain のように、得のある再スタートが最後まで止め
   カットの行を前処理に入れて消える見込み) ÷ やり直しの手間 (前処理 + 根の LP + カットのループの手間) を、木の 1 ノードあたりの手間で見た木の
   縮みと比べて決める (試作 `ENOMOTO_MIP_ROOTRESTART2` の `e` が近い形を持つ)。ただし上の通り、この組では固定が 0 なので、この案だけでは
   どの問題も変わらない。先にカットの差 (brazil3 のカットの本数、nexp の平行度) を詰めるのがよい。
+
+## 9. 型 C の調べ: カットの族の差 (brazil3・nexp、HEAD5 の依頼 2026-12-13)
+
+道具: HiGHS 1.16.1 のソース (PyPI の sdist) の `highs/mip/HighsSeparation.cpp`・`HighsModkSeparator.cpp` に、族ごとの新しいカットの本数の記録
+(`HIGHS_SEP_LOG`、ラウンドごとに `SEPCNT`) と切り替え (`HIGHS_SEP_OFF=impl,clique,tab,path,modk,msched`、`HIGHS_MODK_KMAX`、`HIGHS_MODK_ORIGONLY`) を
+足して別の venv に入れた (計測の highspy は触らない)。差分は `brazil3/hsep.patch`、台本は `brazil3/hsep.py`、結果は `brazil3/hsep.jsonl`
+(1T・120 秒)。HiGHS の族: implied bound・clique・tableau (Gomory/CMIR)・path (経路の集約 + CMIR)・mod-k (k = 2, 3, 5, 7)・machine schedule。
+当方の族ごとの数は `ENOMOTO_MIP_SEPSTAT` の `SEPLEARN` 行。
+
+### 9.1 HiGHS の族ごとの本数と効き (120 秒の間の新しいカットの合計)
+
+| 問題・設定 | impl | clique | tab | path | mod-k | 下界 |
+|---|---|---|---|---|---|---|
+| brazil3 既定 | 30 | 123 | 3282 | 281 | 1113 | 24 |
+| brazil3 mod-k を切る | 31 | 87 | 3398 | 202 | 0 | **20** |
+| brazil3 tab を切る | 25 | 119 | 0 | 104 | 2111 | 21 |
+| brazil3 mod-k は k = 2 だけ | 34 | 133 | 7161 | 457 | 992 | 24 |
+| brazil3 mod-k は元の行だけ (LP のカットの行を使わない) | 20 | 73 | 2867 | 108 | 299 | 24 |
+| nexp 既定 | 60 | 25 | 7071 | **339907** | 271 | 230 (解 232) |
+| nexp path を切る | 1159 | 793 | 32247 | 0 | 6964 | **62** |
+| nexp tab を切る | 61 | 18 | 0 | 317923 | 226 | 223 |
+
+- brazil3 の下界 24 は mod 2 (zero-half の型) から来る。元の行だけでよく、k > 2 は要らない。ただし HiGHS でも再スタートを禁じると 20 のまま
+  (7 節) で、再スタートの後の新しい根の数ラウンドで 20 → 21 → 24 と上がる。
+- nexp の下界は経路の集約から来る (切ると 62、当方の根 71 と同じ程度)。
+
+### 9.2 当方の族ごとの本数 (根、`SEPLEARN`)
+
+| 問題 | 族 | ラウンド | 候補 | 採った | 伸びの割合 |
+|---|---|---|---|---|---|
+| brazil3 | tableau | 5 | 732 | 20 | 23% |
+| brazil3 | clique | 5 | 114 | 62 | 76% |
+| brazil3 | zero-half | 5 | **0 (既定で切)** | 0 | — |
+| nexp | path_highs | 28 | 59267 | **1927** | 59% |
+| nexp | path | 28 | 30847 | 262 | 11% |
+| nexp | mcf | 28 | 766 | 2 | 30% |
+
+### 9.3 原因
+
+- **nexp: 選びで落ちる。** 経路の集約は 1 ラウンド約 2100 本の候補を作るが、採るのは約 70 本 (3%)。HiGHS は 1 ラウンドに約 1300 本を LP に残す。
+  平行度の上限 0.1 で大半を捨てている (平行度の上限を緩める `CUTPAR_ADAPT` で根 70 → 201.7、6 節)。生成は同じ程度。
+- **brazil3: 生成されない (2 段)。**
+  1. zero-half は既定で切 (`ENOMOTO_MIP_NO_ZEROHALF` の既定 `1`、2026-11-09 の束 cand1108zd から。`CUTMIX` の `z` で入れる道も既定では切)。
+  2. 入れても (`NO_ZEROHALF=0`) 候補 333 本・採用 26 本で、根の下界は 20 のまま。根の再スタートを強制しても (`ROOTRESTART_FORCE`) 200 秒で 20。
+     当方の zero-half は元の行を LP 値に近い境界で置き換えて mod 2 の消去で組み合わせを探し、そのまま切り捨てる。HiGHS の mod-k は
+     変数の上下限 (variable bound) も使う置き換え (`HighsTransformedLp`) と整数でない行の整数化をしてから mod 2 をとり、見つけた組み合わせを
+     集約して CMIR (`HighsCutGeneration::generateCut`) に通す。どちらが効くかは未確認 (次の手)。
+- ラウンドの打ち切りは brazil3 では元ではない (HiGHS も再スタートの前は 20 のまま)。
+
+### 9.4 直しの案 (どれも印つき・既定は切、成果 ÷ 手間で決める)
+
+1. **選び (nexp)**: `CUTPAR_ADAPT` (6 節) は伸びで平行度の上限を決める形。ここに手間を入れ、「前のラウンドの伸び ÷ そのラウンドの手間 (LP の反復 +
+   分離の手間)」が根のループの平均以上なら緩め、下なら締める形にする (nexp は根の段が 57 → 99 秒と重くなるので、手間で抑える)。
+2. **zero-half の入れ方 (brazil3)**: 既定で切のままにせず、根で各ラウンドの族ごとの伸び ÷ 手間 (`seplearn` の統計に既にある) を見て、
+   zero-half の伸び ÷ 手間がほかの族の平均以上の間だけ回す (既存の `ZH_TRIAL` は根で 1 回試して決める形で、+3.5% だった)。
+3. **zero-half の強さ (brazil3)**: 見つけた mod 2 の組み合わせを集約した行を、今の切り捨ての代わりに `generate_cuts` (CMIR) に通す。
+   変数の上下限の置き換えも試す。HiGHS で CMIR を外す切り替えを足して、どちらが効くかを先に確かめる。
