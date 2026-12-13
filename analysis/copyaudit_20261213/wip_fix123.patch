@@ -1,0 +1,165 @@
+diff --git a/src/mip/lcg.rs b/src/mip/lcg.rs
+index c8378b181..281ce4821 100644
+--- a/src/mip/lcg.rs
++++ b/src/mip/lcg.rs
+@@ -2506,8 +2506,10 @@ impl Engine {
+                         let tl = &mut table;
+                         // `ENOMOTO_MIP_LCGOBJSTEP` の `l`: 受け取った行も行の伝播と同じ締め幅の決まりで締める
+                         let cf = if lcg_obj_step('l') { d.cont_step() } else { 0.0 };
++                        // 理由の表には、締め始める前に空の行で番号だけ取り、締めたときだけ行の中身を入れる (締めなければ捨てる。
++                        // 以前は調べる行ごとに行を複製して入れ、締めなければ捨てていた。analysis/copyaudit_20261213。表は解析でしか読まない)
+                         match d.tighten_le_row(p, c.iter().copied(), rhs, cf, false, |dd| {
+-                            tl.push((c.clone(), rhs));
++                            tl.push((Vec::new(), rhs));
+                             dd.set_cut_tag(TAG_OFF + tl.len() - 1);
+                         }) {
+                             LeRowTighten::Infeasible => {
+@@ -2518,6 +2520,7 @@ impl Engine {
+                                 table.pop();
+                             }
+                             LeRowTighten::Done(nn) => {
++                                table.last_mut().unwrap().0.extend_from_slice(c);
+                                 self.row_stats[1] += nn as u64;
+                             }
+                             LeRowTighten::Skip => {}
+@@ -2551,11 +2554,15 @@ impl Engine {
+                             let tl = &mut table;
+                             // `ENOMOTO_MIP_LCGOBJSTEP` の `l`: 学んだ線形の行も行の伝播と同じ締め幅の決まりで締める
+                             let cf = if lcg_obj_step('l') { d.cont_step() } else { 0.0 };
++                            // 理由の表の行の中身は、締めたときだけ下で入れる (受け取った行と同じ)
+                             d.tighten_le_row(p, c.iter().copied(), rhs, cf, false, |dd| {
+-                                tl.push((c.to_vec(), rhs));
++                                tl.push((Vec::new(), rhs));
+                                 dd.set_cut_tag(TAG_OFF + tl.len() - 1);
+                             })
+                         };
++                        if matches!(res, LeRowTighten::Done(nn) if nn > 0) {
++                            table.last_mut().unwrap().0.extend_from_slice(lin.row(r).0);
++                        }
+                         lin.st[10] += 1;
+                         lin.note_check(r, !matches!(res, LeRowTighten::Done(0) | LeRowTighten::Skip));
+                         if matches!(res, LeRowTighten::Done(0) | LeRowTighten::Skip) {
+diff --git a/src/mip/separation.rs b/src/mip/separation.rs
+index a0fbb14f8..606465908 100644
+--- a/src/mip/separation.rs
++++ b/src/mip/separation.rs
+@@ -10716,6 +10716,19 @@ fn pool_key(coefs: &[(usize, f64)], rhs: f64) -> u64 {
+     hs.finish()
+ }
+ 
++/// [`finish_cut_impl`] の作業用の Vec (触った列・打ち消す前の大きさ・密から拾った係数)。カット 1 本ごとに作り直していたので、
++/// スレッドごとに持って使い回す (analysis/copyaudit_20261213。中身は毎回空にしてから同じ順に積むので、結果は同じ)
++#[derive(Default)]
++struct FinishWs {
++    touched: Vec<usize>,
++    mag: Vec<(usize, f64)>,
++    dense: Vec<(usize, f64)>,
++}
++
++thread_local! {
++    static FINISH_WS: std::cell::Cell<FinishWs> = std::cell::Cell::new(FinishWs::default());
++}
++
+ #[allow(clippy::too_many_arguments)]
+ fn finish_cut_impl(
+     raw: RawCut,
+@@ -10727,20 +10740,42 @@ fn finish_cut_impl(
+     x: &[f64],
+     incumbent: Option<&[f64]>,
+     scratch: &mut [f64],
++) -> Option<Candidate> {
++    // 入れ子で呼ばれても取り出した側は空の作業領域になるだけ (借用の衝突はない)
++    let mut ws = FINISH_WS.with(|c| c.take());
++    let r = finish_cut_impl_ws(raw, n, lp_rows, is_int, lo, up, x, incumbent, scratch, &mut ws);
++    FINISH_WS.with(|c| c.set(ws));
++    r
++}
++
++#[allow(clippy::too_many_arguments)]
++fn finish_cut_impl_ws(
++    raw: RawCut,
++    n: usize,
++    lp_rows: &[Vec<(usize, f64)>],
++    is_int: &[bool],
++    lo: &[f64],
++    up: &[f64],
++    x: &[f64],
++    incumbent: Option<&[f64]>,
++    scratch: &mut [f64],
++    ws: &mut FinishWs,
+ ) -> Option<Candidate> {
+     let kind = raw.kind;
+     // 試作 `ENOMOTO_MIP_CMIRDELTA` の診断: 新しい δ で作った CMIR か
+     let cmirdelta_new = super::cmirdelta::on() && super::cmirdelta::is_new_raw(&raw.coefs, raw.rhs);
+     // 構造変数ごとの係数を密な作業領域 (呼び出し側が長さ n の 0 で用意し、ここで 0 に戻す) に集める。
+     // 以前は BTreeMap で、集約行の非零が数千のときは finish_cut が tableau 行のカット生成と同程度の時間を使っていた
+-    let mut touched: Vec<usize> = Vec::with_capacity(raw.coefs.len());
++    let touched = &mut ws.touched;
++    touched.clear();
+     // 試作 `ENOMOTO_MIP_FINISH_CANCEL` (analysis/rootgap_20261121/wrong_roci): 列ごとに、足し合わせる前の項の絶対値の和 (打ち消す前の大きさ) を持つ。
+     // 同じ列が ± で入る (変数上下限の置き換えと行の活動量の代入) と打ち消して浮動小数の残り (1e-16 程度) だけが残り、それが最大係数として
+     // 1 に引き伸ばされ、誤ったカットになっていた (rocI-4-11 の LIFTED_COVER: 実質 0 <= 0 のカットが x347 <= 0 になり最適解を切った)
+     // 既定で使う前提の試作 (`ENOMOTO_MIP_FINISH_CANCEL=0` で以前の動き)。小さい係数の吸収の下限 (`ENOMOTO_MIP_CUT_SMALL_FLOOR`) は絶対値 1e-7 以下しか
+     // 拾わないので、係数が大きい行 (1e3 以上) の打ち消しの残りはすり抜けうる。こちらは列ごとの打ち消す前の大きさに対する相対で見る
+     let cancel = env_def!("ENOMOTO_MIP_FINISH_CANCEL", "1").is_some();
+-    let mut mag: Vec<(usize, f64)> = Vec::new();
++    let mag = &mut ws.mag;
++    mag.clear();
+     let mut add = |j: usize, v: f64, scratch: &mut [f64], touched: &mut Vec<usize>, mag: &mut Vec<(usize, f64)>| {
+         if scratch[j] == 0.0 {
+             touched.push(j);
+@@ -10758,11 +10793,11 @@ fn finish_cut_impl(
+     let mut fin_work = raw.coefs.len() as u64;
+     for &(k, c) in &raw.coefs {
+         if k < n {
+-            add(k, c, scratch, &mut touched, &mut mag);
++            add(k, c, scratch, &mut *touched, &mut *mag);
+         } else {
+             fin_work += lp_rows[k - n].len() as u64;
+             for &(j, a) in &lp_rows[k - n] {
+-                add(j, c * a, scratch, &mut touched, &mut mag);
++                add(j, c * a, scratch, &mut *touched, &mut *mag);
+             }
+         }
+     }
+@@ -10770,8 +10805,9 @@ fn finish_cut_impl(
+         crate::ticks::add(crate::ticks::SEP, fin_work + touched.len() as u64);
+     }
+     touched.sort_unstable();
+-    let mut dense: Vec<(usize, f64)> = Vec::with_capacity(touched.len());
+-    for &j in &touched {
++    let dense = &mut ws.dense;
++    dense.clear();
++    for &j in touched.iter() {
+         let v = scratch[j];
+         scratch[j] = 0.0;
+         dense.push((j, if v == 1e-300 { 0.0 } else { v }));
+@@ -10837,7 +10873,7 @@ fn finish_cut_impl(
+     let mut coefs: Vec<(usize, f64)> = Vec::with_capacity(dense.len());
+     // 下限があるために吸収した係数の数 (以前の閾値では残ったもの。数え上げ [`SMALL_FLOOR_STATS`] 用)
+     let mut floor_only = 0u64;
+-    for (j, c) in dense {
++    for &(j, c) in dense.iter() {
+         if c.abs() <= small_rel * small_base {
+             let by_floor = c.abs() > small_rel * cmax;
+             let m = if c > 0.0 { c * lo[j] } else { c * up[j] };
+diff --git a/src/mip/solver.rs b/src/mip/solver.rs
+index eed89ac10..e2934da72 100644
+--- a/src/mip/solver.rs
++++ b/src/mip/solver.rs
+@@ -21019,10 +21019,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
+                         if ncl_has('s') {
+                             self.node_cleanup_rows();
+                         }
+-                        // 置いた基底が親の LP の最適基底のままなら、その LU を使う (行が変わっていれば使わない)
+-                        if let Some(s) = &sib_lu {
++                        // 置いた基底が親の LP の最適基底のままなら、その LU を使う (行が変わっていれば使わない)。
++                        // 取り出した控え (`sib_lu`) はここで手放す: 持ったままノードの LP を解くと、LU キャッシュの `Arc` が共有のままになり、
++                        // 求解の始めに FtLu をまるごと複製していた (analysis/copyaudit_20261213。値は同じなので道筋は変わらない)
++                        if let Some(s) = sib_lu.take() {
+                             if n.basis_epoch == self.row_log.len() {
+-                                let ok = self.lp.adopt_lu_snapshot(s);
++                                let ok = self.lp.adopt_lu_snapshot(&s);
+                                 if ok && mem1_siblu_keep().is_some() {
+                                     MEM1_SIBLU_STATS[3].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                                 }

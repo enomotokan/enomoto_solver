@@ -11,6 +11,11 @@ use super::domain::FEASTOL;
 use super::lp::{LpStatus, SolveLimits, VarStatus};
 use super::solver::Solver;
 
+/// 試作 `ENOMOTO_MIP_CUTPAR_ADAPT` (既定は切): 根のカットのループの平行度の上限を下界の伸びで決める ([`Solver::cutpar_adapt`])
+pub(super) fn cutpar_adapt_on() -> bool {
+    env_str!("ENOMOTO_MIP_CUTPAR_ADAPT").is_some_and(|v| v != "0")
+}
+
 thread_local! {
     /// 試作 `ENOMOTO_MIP_TIMEDEP` の `c`: カット選びの比べの (手間で数えるか, 使った手間, 予算)。根の LP の反復を 1 とする
     static PROBE_WORK: std::cell::Cell<(bool, f64, f64)> = const { std::cell::Cell::new((false, 0.0, f64::INFINITY)) };
@@ -831,6 +836,23 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// HiGHS のカット選択 (`HighsCutPool::separate`): スコア = 違反量 / (効いている非零の数 x 効いている列だけのノルム)
     /// (効いている = LP 解が境界から離れている列)。これまでに見た最良のスコアの `min_factor` 倍以上を残し
     /// (残りが少なすぎれば上位半分、全部残れば係数を下げる)、採ったカットとの平行度が 0.1 を超えるものは捨てる。
+    /// 試作 `ENOMOTO_MIP_CUTPAR_ADAPT` ([`cutpar_adapt_on`]、既定は切。analysis/worse_dual2_20261212 の 2.1 節): 根のカットのループの HiGHS 式の選びの
+    /// 平行度の上限を、前の回からの LP の値の伸びで決める。伸びていれば 1 との中点へ緩め (0.1 → 0.55 → 0.78 → …)、伸びていなければ
+    /// 半分へ締める (下限は既定の値 `base`)。伸びの判定は前の回の値との差が LP の値の相対 1e-9 を越えるか (丸めの程度の伸びを伸びと数えない)。
+    /// nexp-150-20-8-5 では 1 回に入るカットが候補 4000 本超のうち 35〜94 本で根の下界が 71 で止まり、決め打ちの 0.9 で 196.5 になるが根の段が 2 倍になる
+    fn cutpar_adapt(&mut self, base: f64) -> f64 {
+        let obj = self.lp.objective();
+        let (prev, cur) = self.cutpar_ad;
+        let cur = if cur.is_nan() { base } else { cur };
+        let tol = 1e-9 * obj.abs().max(1.0);
+        let next = if prev.is_nan() { cur } else if obj - prev > tol { 0.5 * (cur + 1.0) } else { (0.5 * cur).max(base) };
+        self.cutpar_ad = (obj, next);
+        if self.params.verbose && env_str!("ENOMOTO_MIP_CUTPAR_ADAPT_LOG").is_some() {
+            eprintln!("MIP: CUTPAR_ADAPT: LP {obj:.10e} (prev {prev:.10e}) maxpar {cur:.3} -> {next:.3}");
+        }
+        next
+    }
+
     fn select_cuts_highs(&mut self, cands: Vec<Candidate>, max_cuts: usize, x: &[f64], maxpar: f64) -> Vec<Candidate> {
         let tol = FEASTOL;
         let mut sc: Vec<(f64, Candidate)> = Vec::new();
@@ -1659,8 +1681,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
             nadd_hist.push(rs.nadd);
             r_start = if stop(0, rs.h0.0, rs.h0.1) { k } else { 1 };
         }
+        // `ENOMOTO_MIP_CUTSEL_PROBE_SEPW` (既定、`=0` で以前の形。analysis/worse_dual2_20261212 の 2.2 節): 手間で数えるとき、1 ラウンドの分離の手間を
+        // 決め打ちの 0.05 でなく、手間の時計 ([`crate::ticks::total`]) で測った分離の手間 ÷ 根の LP の手間で数える (下限 0.05)。rail507 は密なカット
+        // (1 本の非零 24860) の分離が 1 ラウンド 6〜9 秒で、手間の予算 5 に対し 1.1 と数え、壁時計 30 秒の上限を越えて 70 秒回っていた
+        let sepw = td_c && self.root_lp_ticks > 0.0 && env_def!("ENOMOTO_MIP_CUTSEL_PROBE_SEPW", "1").is_some();
         for r in r_start..k {
             let tk_a = crate::ticks::raw();
+            let tw_sep0 = if sepw { crate::ticks::total() } else { 0.0 };
             let over = if td_c { PROBE_WORK.with(|c| { let (_, u, b) = c.get(); u >= b }) } else if tk_c { tk_el() >= tk_budget } else { std::time::Instant::now() >= deadline };
             // 試作 `ENOMOTO_MIP_CUTSEL_PROBE_FIT` の `d` ([`cutsel_probe_fit`]): 1 ラウンド目の前にも期限を見る
             if self.time_up() || ((r > 0 || fit_d) && over) {
@@ -1687,7 +1714,14 @@ impl<'a, L: MipLp> Solver<'a, L> {
             };
             PROBE_CLIQUE_ROWS.with(|c| c.set(c.get() + chosen.iter().chain(forced_r.iter()).filter(|c| c.src & !sepprof::SRC_FACE == sepprof::SRC_CLIQUE).count()));
             let rows: Vec<(Vec<(usize, f64)>, f64, f64)> = chosen.iter().chain(forced_r.iter()).map(|c| (c.coefs.clone(), f64::NEG_INFINITY, c.rhs)).collect();
+            let w_sep = if sepw { ((crate::ticks::total() - tw_sep0) / self.root_lp_ticks).max(0.05) } else { 0.05 };
             if rows.is_empty() {
+                if sepw {
+                    PROBE_WORK.with(|c| {
+                        let (on, u, b) = c.get();
+                        c.set((on, u + w_sep, b));
+                    });
+                }
                 break;
             }
             nadd += rows.len();
@@ -1703,8 +1737,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let it_r0 = self.lp.total_iterations();
             let st = self.lp.solve(&SolveLimits { iteration_limit: 10 * self.avg_node_iters().max(1000) + 10_000, cutoff: f64::INFINITY, deadline: d });
             if td_c {
-                // 手間 = LP の反復 x (今の行の数 / 比べの始めの行の数) / 根の LP の反復 + 1 ラウンドに 0.05 (分離の分)
-                let w = (self.lp.total_iterations() - it_r0) as f64 * (self.lp.num_rows() as f64 / m0.max(1) as f64) / root_it + 0.05;
+                // 手間 = LP の反復 x (今の行の数 / 比べの始めの行の数) / 根の LP の反復 + 分離の分 (`sepw` なら測った手間、でなければ 0.05)
+                let w = (self.lp.total_iterations() - it_r0) as f64 * (self.lp.num_rows() as f64 / m0.max(1) as f64) / root_it + w_sep;
                 w_side += w;
                 PROBE_WORK.with(|c| {
                     let (on, u, b) = c.get();
@@ -3654,6 +3688,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 self.select_cuts_highs(cands, max_cuts, &x, maxpar)
             } else if (env_str!("ENOMOTO_MIP_CUTSEL_HIGHS").is_some() || self.pool_part('S')) && !self.cutsel_guard_fc() {
                 let maxpar = tunable!("ENOMOTO_T_CUTSEL_HIGHS_MAXPAR", 0.1, f64);
+                let maxpar = if !self.params.submip && cutpar_adapt_on() { self.cutpar_adapt(maxpar) } else { maxpar };
                 // `ENOMOTO_MIP_CUTSEL_HIGHS_GUARD` (試作、既定では使わない): HiGHS の点数での選択と既定の選択 (`select_cuts`) の両方を作り、
                 // 和を採る。固定費用のネットワーク型 (`fc_relax`) では HiGHS の点数を使わず、緩めた既定の選択のまま (上の条件。
                 // `ENOMOTO_MIP_ROOT_CUT_HIGHS` の 1 ラウンドの本数・時間の設定もそこでは使わない、[`Solver::root_cut_highs`])。
