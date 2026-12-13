@@ -37,3 +37,9 @@
 - mas74 (20 秒): サブ MIP の解 12545.08 から 1 巡 (0.18 秒)、LCG・Local-MIP とも良くできず止まった。
 - lotsize・germanrr・istanbul-no-cutoff (120 秒): この版では根の被約費用のサブ MIP が解かれない (lotsize は固定率 0.28 < 0.3 で飛ばす)
   か、120 秒では根の終わりに届かず、磨きは動かなかった。結果は既定と同じ。
+
+## 4. 確かめ (fuzz)
+
+- `fuzz.sh r` (ENOMOTO_MIP_FJLCG=r・ENOMOTO_MIP_RRCMORE=1、1T・4T、f9c6e4635): tiny・highs・objint 2 本・slack・domcol・eqlit・fc・bigbound・
+  bigm・対称 2 本・rcbig・symrestart の全部で誤答 0 (tiny の REFBAD 1 は比べ先の HiGHS の誤り 134 番で、既定でも出る)。cargo test 530 本が通った。
+- fuzz の問題は小さく、根の被約費用のサブ MIP まで届くものは少ない。磨きの道の確かめは主に計測の答え合わせ (最適値の食い違いの有無) による。
