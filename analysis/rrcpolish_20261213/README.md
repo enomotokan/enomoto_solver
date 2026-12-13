@@ -43,3 +43,20 @@
 - `fuzz.sh r` (ENOMOTO_MIP_FJLCG=r・ENOMOTO_MIP_RRCMORE=1、1T・4T、f9c6e4635): tiny・highs・objint 2 本・slack・domcol・eqlit・fc・bigbound・
   bigm・対称 2 本・rcbig・symrestart の全部で誤答 0 (tiny の REFBAD 1 は比べ先の HiGHS の誤り 134 番で、既定でも出る)。cargo test 530 本が通った。
 - fuzz の問題は小さく、根の被約費用のサブ MIP まで届くものは少ない。磨きの道の確かめは主に計測の答え合わせ (最適値の食い違いの有無) による。
+
+## 5. 広げた形 `p` (polish all、HEAD5 経由の利用者の指示、2026-12-13)
+
+- 出どころを問わず新しい暫定解 (根のヒューリスティクス・RENS・RINS・ALNS・木の葉・PRECHAIN・LCG など) を、同じ磨きの巡
+  (`Solver::fjlcg_polish_rounds`、`r` と共通: LCG 1 回 → Local-MIP、巡で良くなる間だけ続ける) で磨く。`r` はそのまま残す。
+- 置き場: `try_incumbent` で暫定解を入れたとき `polish_due` を立て、根のヒューリスティクスの間 (`heur!` の頭) と木のループの頭で磨く
+  (`Solver::fjlcg_polish_due`)。外側の求解の主のスレッド (`pool_tid` 0) だけ。磨きの中で出た解には印を立て直さない (巡で続けたので)。
+- 手間の予算: 1 巡 `ENOMOTO_T_MIP_FJLCG_P_SECS` (既定 0.2) × 2^k 秒ぶんの手間 (ticks)。成果 ÷ 手間で伸び縮み: 1 回の磨きで暫定解が
+  良くなれば k を 1 上げ (予算 2 倍)、良くならなければ 1 下げる (半分)。k は −6〜6 (予算の幅。回数の上限は置かない)。解が頻繁に更新される
+  問題で磨きが実らなければ、1 回は 1/64 (約 3 ミリ秒ぶん) まで縮む。
+- 4T の二重の避け方: 根 (ノード 0) の間は FJ・Local-MIP のスレッド (PRECHAIN の worker) が主の暫定解から再開しているので、LCG だけ回し、
+  Local-MIP は回さない。木に入ったら (FJ・Local-MIP のスレッドは根のカットのループの終わりで止まる) 両方回す。
+- LCG の探索役 (`PLcg`) は求解の中で使い回す (学んだ節を持ち越す)。閉じたら以後 LCG は回さない。
+- 記録 (`ENOMOTO_MIP_LOG`): `MIP: FJLCG p (polish): node ノード, budget 2^k x base, 巡 rounds, LCG improved 回, Local-MIP on/off improved 回,
+  始め -> 終わり (秒); total calls 回 improved 回 ticks 手間 gain 成果の和`。
+- 1T の決定性: mas74 1T 60 秒を 2 回回し、暫定解の列 (値・ノード・出どころ) と磨きの行が一致した (時間切れの位置だけ違う)。
+- 腕 (`run.py`): `p` (FJLCG=p)・`mp` (RRCMORE + p)。
