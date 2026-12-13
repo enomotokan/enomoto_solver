@@ -236,10 +236,51 @@ FnawU の標本 (analysis/wasteaudit_20261213 の 2 節) と同じ道具 (gsampl
 - check_default: 既定の道筋は変えていない。ただし取り込んだ他のセッションの src (7cca74c644 の合わせ) で、mik-250-20-75-4 のノードが 22831 → 20825 に変わっていた (この変更を外しても同じ)。
 - 確かめ (plan4): chromaticindex512/1024-7・bnatt400/500・noswot・traininstance2 (120 秒) と P58 + lcgproof (60 秒) を、4T・種 2 本で回し、fuzz も回す。
 
+## 7. plan4 の結果 (4T、commit c1e4d58256。形は d4 = 既定、h4 = PRBPAR=1 PARHOLD=prc、hu = h4 + PARLCG=u、hv = h4 + PARLCG=v)
+
+### 6 問 (res4_six.jsonl、120 秒、種 1・2)
+
+| 問題 | d4 | h4 | hu | hv |
+|---|---|---|---|---|
+| chromaticindex512-7 | 1.7 / 1.5 | 1.5 / 1.5 | 1.6 / 1.5 | 1.7 / 1.7 |
+| chromaticindex1024-7 | 20.3 / 13.9 | 21.6 / 16.6 | 18.7 / 16.4 | 22.4 / 26.1 |
+| bnatt400 | 8.6 / 8.4 | 9.2 / 3.4 | 9.5 / 10.2 | 9.2 / 9.2 |
+| bnatt500 (不能) | 36.6 / 33.7 | 37.6 / 31.0 | 33.6 / 22.7 | 28.5 / 28.5 |
+| noswot | 8.4 / 16.9 | 11.1 / 23.7 | 8.6 / 17.7 | 9.3 / 16.5 |
+| traininstance2 | 時間切れ | 時間切れ | 時間切れ | 時間切れ |
+
+(秒、種 1 / 種 2)。新しく閉じた問題はない。bnatt500 の不能の証明は u・v で少し速いが、種 2 本では揺れの幅と分けられない。
+最初の暫定解の時刻はどの形もほぼ同じ (traininstance2 の hu 種 1 だけ 0.2 → 1.6 秒)。
+
+### P58 + lcgproof (res4_p58l.jsonl、69 問 × 種 2 本、60 秒)
+
+| 形 | 解けた数 (138 件中) | 時間の比 (幾何平均、d4 比) | 1 秒超 | 最初の暫定解の時刻の比 | 値の食い違い |
+|---|---|---|---|---|---|
+| d4 | 110 | 1 | 1 | 1 | 0 |
+| h4 | 110 | 0.967 | 0.956 | 1.007 | 0 |
+| hu | 110 | 1.012 | 1.006 | 1.078 | 0 |
+| hv | 110 | 0.998 | 0.993 | 1.010 | 0 |
+
+- 解けた問題の顔ぶれもどの形も同じ (片方だけ解けた件はない)。
+- hu は最初の暫定解が遅れる: neos-3555904-turama 2.4 → 32.1 秒、30n20b8 0.3 → 3.0 秒、swath1 0.3 → 2.0 秒、wachplan 0.8 → 2.6 秒など。
+  前処理の間の空きを全部 LCG に回すと FJ・Local-MIP の連鎖が止まるため。v (暫定解までは連鎖) ではこの遅れは消える。
+- 流しの形は、PARHOLD (h4) の上に足しても速くならない (hu 1.012・hv 0.998 は h4 の 0.967 より遅い)。
+
+### 決定性
+
+- 最初の前処理の P の行 (手間の数まで、秒を除く): d4 と d4r、hu と hur のどちらも 68 問の全部で一致。
+- PRELCG の行の全部で比べると、d4/d4r は 57/68、hu/hur は 55/68 が一致。違う問題はどれも再スタートの後の前処理の行
+  (4T の木が決定的でないので、再スタートの時点が違う) で、最初の前処理の違いではない。
+
+### fuzz (fuzz4.out、PRBPAR=1 PARHOLD=prc PARLCG=u・v、4T)
+
+8 種 × 2 形の全部で BAD 0 件。
+
 ## ファイル
 
 - run.py: 計測の台本 (dseunit_20261213/run.py の写し。残す行に PRELCG P・PRBPAR を足した)。tags.json: 形。
 - plan2.sh・plan2.out・res_lcg.jsonl・res2_p58l.jsonl・fuzz2.out: 4 節。plan3.sh・plan3.out・res3_p58l.jsonl・fuzz3.out: 5 節。
 - plan1.sh・plan1.out: PRBPAR の確かめ。res4.jsonl・res_p58l.jsonl・fuzz.out・logs/ (gzip)。
+- plan4.sh・plan4.out・res4_six.jsonl・res4_p58l.jsonl・fuzz4.out: 7 節。
 - gtl.py: gsample の標本を時刻ごとに並べる。
 - try/: 試しのログ・標本 (gzip)。

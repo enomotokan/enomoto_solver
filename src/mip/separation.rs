@@ -242,6 +242,15 @@ pub(super) fn stall_scale(obj: f64, prev: f64, off: f64, submip: bool) -> f64 {
     }
 }
 
+/// 試作 `ENOMOTO_MIP_STALL_GAPSCALE` (既定は切、analysis/cutgap_20261213 の 3.2 節・6 節): 根のカットのループの停滞の判定 (目的値の相対変化
+/// 1e-4 以下) の尺度を、目的値の大きさではなく残りのギャップ (打ち切り値 − 前のラウンドの目的値) で測る。残りのギャップが今の尺度
+/// (max(|目的値|, 1)) より小さいときだけ効き、新しい閾値は置かない (「残りのギャップの 1e-4 以下しか閉じないラウンドを停滞と数える」)。
+/// 暫定解がなければ今のまま。外側の求解だけ (サブ MIP は今のまま)。dano3_3 は |目的値| 576 に対して根のギャップ全体が 0.11 で、
+/// 今の尺度の 1e-4 (0.058) はギャップの半分にあたり、伸びていても停滞と数えて 6 ラウンドで止めていた
+pub(super) fn stall_gapscale() -> bool {
+    env_str!("ENOMOTO_MIP_STALL_GAPSCALE").is_some_and(|v| v != "0")
+}
+
 /// 試作 `ENOMOTO_MIP_STALL_GAIN=x[s][w]` (既定では使わない、analysis/gainstall_20261122): 根のカットのループの停滞の尺度を始めからの伸びにする閾値 x、
 /// サブ MIP にも効かせるか (`s`)、窓で見る形か (`w`、外側の求解だけ。analysis/gainstall_20261122 の 3 節)
 pub(super) fn stall_gain() -> Option<(f64, bool, bool)> {
@@ -5000,6 +5009,15 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 let nfrac = fr_now.len();
                 let fsum = frac_sum(&fr_now);
                 let reldiff = (obj - prev_obj) / stall_scale(obj, prev_obj, p.offset, self.params.submip);
+                // 試作 `ENOMOTO_MIP_STALL_GAPSCALE` ([`stall_gapscale`]、既定は切): 尺度を、ラウンドの始めの残りのギャップ
+                // (打ち切り値 − 前のラウンドの目的値) が今の尺度より小さければそれにする (閾値 1e-4 はそのまま)
+                let reldiff = if stall_gapscale() && !self.params.submip {
+                    let g = self.prune_limit() - (prev_obj + p.offset);
+                    let sc = stall_scale(obj, prev_obj, p.offset, false);
+                    if g.is_finite() && g > 0.0 && g < sc { (obj - prev_obj) / g.max(1e-9 * obj.abs().max(1.0)) } else { reldiff }
+                } else {
+                    reldiff
+                };
                 if fc_mode.is_some_and(|v| v.contains('d')) {
                     prev_rows = self.fraccut_diag(round, obj - prev_obj, reldiff, prev_nfrac, nfrac, prev_fsum, fsum, &prev_rows);
                 }
