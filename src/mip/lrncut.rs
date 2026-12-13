@@ -23,7 +23,7 @@ pub(crate) fn on() -> bool {
 /// 試作 `ENOMOTO_MIP_LRNCUT` (既定は切、LRNCUT の段 2 (a)): 根のカット生成の周ごとに、学んだ節のうち 0-1 の文字だけのもので今の LP 解を切るものを
 /// 行 `Σ(x = 1 の文字) x − Σ(x = 0 の文字) x ≤ (x = 1 の数) − 1` にしてカットの候補に足す (選ぶかは既存のカット選択に任せる)。
 /// - Global の節はいつも、Below(u) の節は今の刈りの上限が u 以下 (暫定解などで上限が有限) のときだけ使う。印なし (NaN) は使わない。
-/// - 木の問題に対称性の扱いがある求解 ([`super::know::sym_active`]) では使わない (対称性で除いた解に頼る節がありうるので安全側)。
+/// - 木の問題に対称性の扱いがある求解 ([`super::carry::sym_active`]) では使わない (対称性で除いた解に頼る節がありうるので安全側)。
 /// - 安全網: Global の節の行が今の暫定解を破るなら捨てて数える (正しい節なら破らない)。
 /// - 値に `s` を含めると (切り分け用、正しさは確かめていない): 対称性の扱いがある求解でも使う。
 pub(crate) fn cut_on() -> bool {
@@ -129,7 +129,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
     pub(super) fn lrncut_cands(&self, x: &[f64]) -> Vec<(Vec<(usize, f64)>, f64, f64)> {
         let p = self.p;
         let n = p.n;
-        if x.len() < n || (super::know::sym_active() && !cut_sym()) {
+        if x.len() < n || (super::carry::sym_active() && !cut_sym()) {
             return Vec::new();
         }
         let pl = self.prune_limit();
