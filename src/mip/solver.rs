@@ -20644,6 +20644,27 @@ impl<'a, L: MipLp> Solver<'a, L> {
         self.lp.set_lu_extend_tree(true);
         // 試作 `ENOMOTO_MIP_LCG2` (analysis/lcg_20261202 の段 2): 木に入る前に、根のノードで LCG の探索役を回す (役の枠ができるまでの試しの入口)
         self.lcg2_root();
+        // 診断 `ENOMOTO_MIP_CUTDUAL_DIAG` (振る舞いは変えない、analysis/worse_dual2_20261212 の 22 節): 木に入る時点で LP に残るカットの本数・非零の数と、
+        // そのうち双対が 0 でない (根の終わりで効いている) 本数・非零の数
+        if env_str!("ENOMOTO_MIP_CUTDUAL_DIAG").is_some() && !self.params.submip && self.snap.is_none() && self.watch.is_none() && self.pool_tid == 0 {
+            let m0 = self.p.m;
+            let mr = self.lp.num_rows();
+            let pi = self.lp.row_duals();
+            let dmax = pi.iter().fold(0.0f64, |a, &d| a.max(d.abs()));
+            let (mut nnz, mut kd, mut nnzd, mut nnz0) = (0usize, 0usize, 0usize, 0usize);
+            for i in 0..m0.min(mr) {
+                nnz0 += self.lp.row(i).len();
+            }
+            for i in m0..mr {
+                let k = self.lp.row(i).len();
+                nnz += k;
+                if pi[i].abs() > 1e-9 * dmax.max(1.0) {
+                    kd += 1;
+                    nnzd += k;
+                }
+            }
+            eprintln!("MIP: CUTDUAL tree start: rows {m0} (nnz {nnz0}), cuts in LP {} (nnz {nnz}), with nonzero dual {kd} (nnz {nnzd})", mr.saturating_sub(m0));
+        }
         if self.params.verbose && !self.params.submip && self.snap.is_none() && self.watch.is_none() && self.pool_tid == 0 {
             eprintln!("TRSTAT: tree start outer {:.2} solve {:.2} restarts {} lb {:.10e} ub {:.10e}", super::outer_elapsed().unwrap_or(f64::NAN), self.tr_t0, self.params.restarts, self.tr_root_lb, self.incumbent.as_ref().map_or(f64::INFINITY, |(z, _)| *z));
         }
@@ -46575,6 +46596,8 @@ pub(super) fn node_lcg_mode() -> Option<char> {
 /// 手間の時計にする。前処理は 4 スレッドでも決定的に回る所で、壁時計の門のせいだけで 4T の前処理が実行ごとに分かれていた
 /// (bnatt400 2T: 回 2 の衝突 252 と 251、LCG の 125 個目の衝突の後の線形の解析の数から分かれる)
 /// `P` は前処理の LCG の葉・途中の段の LP の同時実行も止める ([`super::prelcg`] の `no_race`、9 節の残りの非決定性の源)
+/// `C` (試作、既定では使わない、10 節): 前処理の連鎖 (PRECHAIN の FJ・Local-MIP のスレッド) と主が手間の時計で歩調を合わせ、受け渡しを
+/// 実行ごとに同じにする ([`super::prechain`] の `Lock`)
 pub(crate) fn det1t_lin_work() -> bool {
     det1t('w') || (det1t('W') && (mip_threads() == 1 || (det1t('P') && super::prelcg::in_main())))
 }
