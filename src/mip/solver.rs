@@ -2385,6 +2385,15 @@ pub(super) struct Solver<'a, L: MipLp> {
     pub(super) gct_up: Vec<f64>,
     /// 同じ試作: 暫定解の更新の後の被約費用の固定で大域の境界が締まったので、木のループの頭で締め直す
     pub(super) gct_due: bool,
+    /// 試作 `ENOMOTO_MIP_FJLCG` の `p` ([`Solver::fjlcg_polish_due`]): 新しい暫定解が出たので、次の受け取る点で磨く
+    pub(super) polish_due: bool,
+    /// 同じ試作: 予算の 2 の冪 (成果で伸び縮み)・LCG の探索役・止めた印・数え [回, 良くした回, 手間, 成果の和, 巡]
+    pub(super) polish_k: i32,
+    pub(super) polish_plcg: Option<super::fjlcg::PLcg>,
+    pub(super) polish_dead: bool,
+    /// 同じ試作: 磨き終えた最良の解の印 ([`super::fjlcg::sol_hash`])
+    pub(super) polish_done: Option<u64>,
+    pub(super) polish_st: [f64; 5],
     /// 同じ試作の数え: [呼んだ回数, 見たプールのカット, 締めたプールのカット, 締めた係数 (プール), 差し替えた LP の行, 締めた係数 (LP), 効いていて飛ばした LP の行, 重複になったプールのカット]
     pub(super) gct_st: [u64; 8],
     /// 試作 [`orbitope_reason`]: 写しの表に入れた理由の行の数と非零の数。
@@ -2471,6 +2480,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     /// HiGHS 式のカット選択の状態 (これまでの最良のスコア、残す下限の係数)
     pub(super) cutsel_best: f64,
     pub(super) cutsel_factor: f64,
+    /// 試作 `ENOMOTO_MIP_CUTPAR_ADAPT` ([`super::separation`] の根のカットのループ): (前の選びの時の LP の値、今の平行度の上限)
+    pub(super) cutpar_ad: (f64, f64),
     /// 経路集約の始点の行の開始位置 (ラウンドごとにずらす)
     pub(super) path_offset: usize,
     /// 試作 `ENOMOTO_MIP_LASSOAGG=s` ([`super::lassoagg`]): 次の分離のラウンドで lasso の集約を足す (伸びが鈍って止める判定が出たときだけ立てる)
@@ -9414,6 +9425,12 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         gct_lo,
         gct_up,
         gct_due: false,
+        polish_due: false,
+        polish_k: 0,
+        polish_plcg: None,
+        polish_dead: false,
+        polish_done: None,
+        polish_st: [0.0; 5],
         gct_st: [0; 8],
         orbitope_reason_rows: 0,
         orbitope_reason_nnz: 0,
@@ -9473,6 +9490,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         wclock0: crate::ticks::work_clock(),
         cutsel_best: 0.0,
         cutsel_factor: 0.9,
+        cutpar_ad: (f64::NAN, f64::NAN),
         path_offset: 0,
         lasso_round: false,
         mcf_nets: None,
@@ -12229,6 +12247,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 g.1 = x.clone();
             }
             self.incumbent = Some((z, x));
+            // 試作 `ENOMOTO_MIP_FJLCG` の `p` ([`Solver::fjlcg_polish_due`]): 出どころを問わず、次の受け取る点で磨く
+            if super::fjlcg::has('p') && !self.params.submip && self.snap.is_none() {
+                self.polish_due = true;
+            }
             if good {
                 self.last_improve_node = Some(self.nodes);
             }
@@ -17949,6 +17971,22 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 eprintln!("MIP: LCGGAP: root LP dual degeneracy d {d:.4} (basic + zero reduced cost / rows {ratio:.4})");
             }
         }
+        // 試作 `ENOMOTO_MIP_LPLCG` ([`super::lplcg`]): 根の LP の値が刈りの上限に届かなければ、カットの前に LCG を回す (閉じれば根を閉じる)
+        if super::lplcg() && !self.params.submip && self.snap.is_none() && self.pool_tid == 0 && !self.lcgt_active() && self.incumbent.is_some() && self.obj_step.is_some() && !self.dom.root_dead && !self.dom.infeasible && root_obj < self.prune_limit() && !self.time_up() && self.hy_lcg_ensure() {
+            let t0 = Instant::now();
+            let budget = crate::ticks::total() - self.ticks0;
+            let mut eng = self.hy_lcg.take().unwrap();
+            let out = self.lcg_engine_run(&mut eng, budget, 1e9, u64::MAX);
+            let closed = out.end == super::lcg::End::Closed && !(super::lcgprimal::taint_guard() && eng.is_tainted());
+            self.hy_lcg = Some(eng);
+            if self.params.verbose {
+                eprintln!("MIP: LPLCG: root LP {root_obj:.10e} below the prune limit {:.10e}; LCG with {budget:.3e} ticks: closed {closed} ({:.2}s, at {:.2}s)", self.prune_limit(), t0.elapsed().as_secs_f64(), self.start.elapsed().as_secs_f64());
+            }
+            if closed {
+                self.join_fj_thread();
+                return self.finish_root_gap("LPLCG after the root LP", self.prune_limit());
+            }
+        }
         // 試作 `ENOMOTO_MIP_ROOTLCG`: 根の LP の後 (カットの前) にも全体の LCG を回す
         if self.root_lcg_tick("after the root LP") {
             self.join_fj_thread();
@@ -18729,6 +18767,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     ($name:expr, $e:expr) => {{
                         let bit = heur_bit($name);
                         self.poll_lmip_thread();
+                        // 試作 `ENOMOTO_MIP_FJLCG` の `p`: 前のヒューリスティクス・受け取りで新しい暫定解が出ていれば磨く
+                        if self.polish_due && !self.time_up() {
+                            self.fjlcg_polish_due();
+                        }
                         self.par4_poll("", "");
                         if proof_only() && !self.params.submip {
                             // 証明だけのスレッド: 根のヒューリスティクスは走らせない
@@ -20407,6 +20449,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
             // 木に入るまでの LP の反復 (根の LP・カット・ヒューリスティクス、再スタートでやり直す仕事の目安) の c 倍に満たなければ使わない
             if std::mem::take(&mut self.gct_due) {
                 self.gcut_retighten(false, "incumbent");
+            }
+            // 試作 `ENOMOTO_MIP_FJLCG` の `p`: 新しい暫定解が出ていれば磨く
+            if self.polish_due {
+                self.fjlcg_polish_due();
             }
             let inc2_tree_ok = || {
                 let now = super::outer_elapsed().unwrap_or(f64::NAN);
@@ -25384,6 +25430,24 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
     }
 
+    /// 試作 `ENOMOTO_MIP_FJLCG` の `r`・`p` の磨きの途中 ([`Solver::fjlcg_polish_rounds`]): 多スレッドのとき、ほかの出どころ (FJ・Local-MIP の
+    /// スレッドの受け渡し箱・共有の最良の解) の解を受け取る。良ければ暫定解になる (呼ぶ側が始め直す)。1T では何もしない (道筋を変えない)
+    pub(super) fn polish_take_outside(&mut self) {
+        if self.params.threads <= 1 {
+            return;
+        }
+        self.poll_lmip_thread();
+        let got = self.pool.as_ref().and_then(|pool| pool.best_x.lock().unwrap().clone());
+        if let Some((z, x)) = got {
+            if x.len() == self.p.n && self.incumbent.as_ref().is_none_or(|(zi, _)| better_obj(z, *zi, *zi)) {
+                let label = self.heur_label;
+                self.heur_label = "FJLCG polish (shared)";
+                self.try_incumbent((*x).clone());
+                self.heur_label = label;
+            }
+        }
+    }
+
     /// 共有の最良の解が自分の暫定解より良ければ取り込む (解の空間はどのスレッドも同じ。共有の最良値は既に下がっている)。
     fn heur_role_import(&mut self, pool: &WorkPool) {
         let got = pool.best_x.lock().unwrap().clone();
@@ -27480,6 +27544,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let no_tree = super::hybrid::rootlcg_has('t');
         let closed_only = super::hybrid::rootlcg_has('s');
         let no_more = super::hybrid::rootlcg_has('o');
+        // 試作 `ENOMOTO_MIP_LPLCG` ([`super::lplcg`]): 暫定解があり目的が整数値なら、LP の合間の LCG の取り分を 1 にする
+        let lp_boost = super::lplcg() && !self.params.submip && self.incumbent.is_some() && self.obj_step.is_some();
         // `ENOMOTO_MIP_DET1T` の `k` (既定): 木の区切り ([`Self::lcg_bank_tick`]) と同じく、時計と LCG の 1 回の長さを手間で数える
         // (壁時計だと 1 スレッドでも LCG を回す回数が走りごとに変わった: ran14x18-disj-8 の再スタートの後の根で 2 回 / 1 回。FinV の知らせ)
         let (det_k, ticks0, nnz_setup) = (det1t('k'), self.ticks0, (p.n + p.nnz) as u64);
@@ -27549,6 +27615,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             // 試作 `ENOMOTO_MIP_LCGZERO` の `l` ([`super::lcgzero`]): 外れが z 回続いていれば取り分を 1/2^z に (当たれば戻る)。
             // 1 回の長さを縮めると短い回が数千回になった (s250r10 1T で 4510 回) ので、取り分の側を縮める
             let share = if super::lcgzero::has('l') { share * super::lcgzero::shrink_f(g.z_miss) } else { share };
+            let share = if lp_boost { 1.0 } else { share };
             let left = if no_more { share * (el - b.spent) - b.spent } else { share * el - b.spent };
             if left <= 0.0 || left < b.last_used {
                 return;

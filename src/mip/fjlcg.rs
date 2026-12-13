@@ -9,6 +9,8 @@
 //! - 値の文字 `l`: LCG の腕を足し、腕の選びを Thompson 抽出にする ([`Alloc`])。
 //! - 値の文字 `r` (analysis/rrcpolish_20261213): 根の被約費用のサブ MIP が出した解を、[`PLcg`] と Local-MIP で磨く
 //!   ([`super::solver::Solver::rrc_polish`] は heuristics.rs)。巡で良くなる間だけ続ける。
+//! - 値の文字 `p` (polish all、同じ記録): 出どころを問わず新しい暫定解を、同じ磨きの巡で磨く ([`super::solver::Solver::fjlcg_polish_due`])。
+//!   予算は成果で伸び縮みする。
 //! - LCG の腕 ([`PLcg`]): 専用の LCG のスレッドとは別の探索役 (探す問題 `sp` の定義域から作る)。暫定解がない間は LCGPRIMAL の腕 1 の
 //!   target phase ([`super::lcg::Engine::set_primal`])、phase の初めは目的の良い側の境界 (目的が 0 の列は種で上下を選ぶ)。暫定解ができたら
 //!   phase をそのスレッドの最良の解に置く (暫定解の周り)。1 回は再スタート 1 回 (自然な単位) で、手間の予算は FJ の 1 切れと同じ秒。
@@ -28,6 +30,16 @@ use std::time::{Duration, Instant};
 pub(crate) fn has(c: char) -> bool {
     static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     V.get_or_init(|| env_str!("ENOMOTO_MIP_FJLCG").filter(|v| *v != "0" && *v != "off").unwrap_or("").to_string()).contains(c)
+}
+
+/// 解の印 (値のビットの FNV-1a。試作 `p` の「磨き終えた解」を覚えるのに使う)
+pub(crate) fn sol_hash(x: &[f64]) -> u64 {
+    let mut h = 0xcbf2_9ce4_8422_2325u64;
+    for v in x {
+        h ^= v.to_bits();
+        h = h.wrapping_mul(0x0100_0000_01b3);
+    }
+    h
 }
 
 /// 腕の番号
