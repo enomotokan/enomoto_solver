@@ -31,7 +31,7 @@ for pset in sorted({k[1] for k in R}):
     for th in ("t1", "t4"):
         pairs = []
         for (p, ps, c, s), r in sorted(R.items()):
-            if ps != pset or c != f"eh_{th}": continue
+            if ps != pset or c != f"pg_{th}": continue
             d = R.get((p, ps, f"def_{th}", s))
             if d: pairs.append((p, s, r, d))
         if not pairs: continue
