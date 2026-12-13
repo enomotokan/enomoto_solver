@@ -2017,6 +2017,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     gab_last: [f64; 8],
     /// `GAPALLOC` の `f` (腕 7): 前段つき大近傍探索の 1 回の間だけ [`Self::submip_front`] を立てる。終わったらこの値に戻す
     gab_front_restore: Option<bool>,
+    /// `GAPALLOC` の `d`: 前に [`Self::gap_tick_b`] で選んだ時の暫定解の値 (良くなったら成果 0 の腕を試し直す)
+    gab_zlast: f64,
     /// サブ MIP (RINS・RENS・ALNS) の前に SUBLCG の前段を付けるか。既定は `ENOMOTO_MIP_SUBLCG` と同じ
     /// (GAPALLOC b の下の段の腕が、その 1 回だけ立てる)
     pub(super) submip_front: bool,
@@ -9267,6 +9269,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         submip_front: super::sublcg::on(),
         gab_last: [0.0; 8],
         gab_front_restore: None,
+        gab_zlast: f64::INFINITY,
         gab_low: None,
         gab_z0: f64::INFINITY,
         gab_idle_n: 0,
@@ -28471,6 +28474,15 @@ impl<'a, L: MipLp> Solver<'a, L> {
             g.1 = None;
         }
         let has_inc = self.incumbent.is_some();
+        // `d`: 暫定解が良くなっていれば、成果 0 の腕を試し直す
+        let zi = self.incumbent.as_ref().map_or(f64::INFINITY, |(z, _)| *z);
+        if zi < self.gab_zlast {
+            g.0.reset_zero();
+            if let Some(l) = self.gab_low.as_mut() {
+                l.reset_zero();
+            }
+        }
+        self.gab_zlast = zi;
         // `l` (改善の手を一つの腕の集まりに、HEAD5 経由の利用者の方針): Local-MIP 単独の腕 (5) を足す (暫定解があるときだけ)
         let lm_ok = has_inc && super::gapalloc::has('l');
         // `2` (2 段の選び、HEAD5 経由の利用者の方針): 上の段で木 (0) と「改善の集まり」(1) を残りの重み (b・bh の物差し) で比べ、改善の集まりなら

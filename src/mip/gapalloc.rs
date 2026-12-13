@@ -36,6 +36,8 @@ use super::hybrid::ArmStats;
 ///   効率の取り分 (b 系すべて、2026-12-13 の直し)
 /// `w` = (`b`・`m` と) 成果を、その時の残りの重み (根 = 1、今までの最小) に対する割合で記す (1 で頭打ち、割り引きなし)。物差しは同じで
 ///   単位だけ揃える (HEAD5 の了承、17 節)
+/// `c` = 腕の選びを、成果を 1 回の平均の成果で数え直した率の事後 Gamma(換算 + k, 回数 + k) (k = 腕の回数の平均) から引く形にする、
+/// `d` = 暫定解が良くなった時に、成果 0 の腕を 1 回ずつ試し直す (17 節)、
 /// `s` = (`m` と) 4T の木の切れを、1T の直しと同じく直前の木の 1 回 × 2 × 効率の取り分で伸び縮みさせる (最初は LCG の 1 区切りの平均、17 節)
 fn val() -> &'static str {
     static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
@@ -275,11 +277,13 @@ pub(crate) struct ShareAlloc {
     pub tticks: Vec<f64>,
     /// `w` (試作): 成果を記す時に、残りの重み (`w_at`、今までの最小) に対する割合 r / w にする (1 で頭打ち)。割り引きはしない
     rel: bool,
+    /// `d` (試作): 暫定解が良くなった時 ([`Self::reset_zero`]) に、成果 0 の腕を「まだ回していない腕」と同じ扱いに戻した印
+    retry: Vec<bool>,
 }
 
 impl ShareAlloc {
     pub(crate) fn new(k: usize, seed: u64) -> Self {
-        ShareAlloc { st: vec![ArmStats::default(); k], ticks: vec![0.0; k], w_at: f64::INFINITY, rng: seed | 1, n: vec![[0; 2]; k], tgain: vec![0.0; k], tticks: vec![0.0; k], rel: has('w') }
+        ShareAlloc { st: vec![ArmStats::default(); k], ticks: vec![0.0; k], w_at: f64::INFINITY, rng: seed | 1, n: vec![[0; 2]; k], tgain: vec![0.0; k], tticks: vec![0.0; k], rel: has('w'), retry: vec![false; k] }
     }
 
     /// 残りの重み `w` で割り引き、使える腕 (`ok`) から 1 つ選ぶ (まだ一度も回していない腕を先に、番号の順)
@@ -300,6 +304,13 @@ impl ShareAlloc {
         let k = self.st.len();
         for i in 0..k {
             if ok[i] && self.n[i][0] == 0 {
+                return i;
+            }
+        }
+        // `d`: 暫定解が良くなった後、成果 0 の腕を 1 回ずつ試し直す (番号の順)
+        for i in 0..k {
+            if ok[i] && self.retry[i] {
+                self.retry[i] = false;
                 return i;
             }
         }
@@ -325,6 +336,30 @@ impl ShareAlloc {
             }
             return best.0;
         }
+        // `c` (試作): 成果を「1 回の平均の成果」ḡ = 成果の和 ÷ 回数 を単位に数え直し (単位によらない)、1 回あたりの率の事後
+        // Gamma(当たりの換算 + k, 回数 + k) から引いて、1 回の手間 (同じ k で事前を混ぜる) で割る。k = 全部の腕の回数の平均 (事前の平均は
+        // 「平均の腕」)。Beta(m + 当たり, …) は成果の単位が小さいと m が潰れ、形の小さい標本がほぼ 0 になって、最初の数回で成果 0 だった腕が
+        // 二度と勝てなかった (pk1 4T の木の腕)
+        if has('c') {
+            let nk = (0..k).filter(|&i| ok[i]).count().max(1) as f64;
+            let gbar = hs / tn.max(1.0);
+            let kk = tn / nk;
+            let mean_t = tt / tn.max(1.0);
+            let mut best = (0usize, f64::NEG_INFINITY);
+            for i in 0..k {
+                if !ok[i] {
+                    continue;
+                }
+                let shape = self.st[i].hits / gbar + kk;
+                let rate = self.st[i].n + kk;
+                let per = ((self.ticks[i] + mean_t * kk) / (self.st[i].n + kk)).max(1.0);
+                let sc = ln_gamma_s(shape, &mut self.rng) - rate.ln() - per.ln();
+                if sc > best.1 {
+                    best = (i, sc);
+                }
+            }
+            return best.0;
+        }
         // 比べは対数で (小さい形の Gamma の標本が 0 に潰れて同点にならないように)
         let m = (hs / (tn + 1.0)).clamp(1e-300, 1.0 - 1e-12);
         let mut best = (0usize, f64::NEG_INFINITY);
@@ -345,6 +380,18 @@ impl ShareAlloc {
             }
         }
         best.0
+    }
+
+    /// `d` (試作): 暫定解が良くなった時に呼ぶ。成果 0 (割り引いた成果が 0) の腕を、次の選びで 1 回ずつ試し直す
+    pub(crate) fn reset_zero(&mut self) {
+        if !has('d') {
+            return;
+        }
+        for i in 0..self.st.len() {
+            if self.n[i][0] > 0 && self.st[i].hits <= 0.0 {
+                self.retry[i] = true;
+            }
+        }
     }
 
     pub(crate) fn note(&mut self, i: usize, r: f64, tk: f64) {
