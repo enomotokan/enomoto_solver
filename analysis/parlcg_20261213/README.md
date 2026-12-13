@@ -130,6 +130,52 @@ FnawU の標本 (analysis/wasteaudit_20261213 の 2 節) と同じ道具 (gsampl
   - 前処理の見張り (`Guard`) は前処理の終わりで落ち、受け取りはその後 (after_detect・take_for_solver) にある。そこで、残りを捨てるのを次の求解の始めに移した。
 - まだ: 予算の決め方、chromaticindex1024-7・bnatt400/500・noswot・FcsJ の候補 (traininstance2・peg-solitaire-a3・highschool1-aigio) での比べ、fuzz。
 
+## 4. plan2 の結果 (4T、commit 7009e7c7df)
+
+### PARHOLD (res2_p58l.jsonl: P58 + lcgproof の 69 問、60 秒)
+
+- 形: d2 = 既定、pb = PRBPAR=1、ph = + PARHOLD=p、phr = + PARHOLD=pr。
+- 解けた数: どれも 55。落ちたもの 0。目的値の食い違い 0。
+- 既定 (d2) に対する比 (時間 + 1 秒の幾何平均。解けないものは 60 秒):
+
+| 形 | 全体 | 全体 (どれかが 1 秒超の 57 問) | 最初の暫定解 | 根の LP |
+|---|---|---|---|---|
+| pb | 0.994 | 0.993 | 0.998 | 1.006 |
+| ph | 0.998 | 0.994 | 1.021 | 1.006 |
+| phr | 1.043 | 1.050 | 1.008 | 1.006 |
+
+- phr の遅れは、根の LP がほぼ 0 秒で内点法の分解を通らない問題 (neos-911970 15.8 → 56.4、physiciansched6-2、pk1、swath1 など) から来ている。
+  - `r` の区間はそこでは開かないので、4T の木の揺れと見る (neos-911970 はもともと揺れが大きい)。
+- 根の LP が長い問題は、この組にほとんど無い。p・r の効きは mzzv42z のような問題でしか見えない (2 節の試し)。
+
+### PARLCG (res_lcg.jsonl: 8 問、300 秒。どれも PRBPAR=1)
+
+| 問題 | PRBPAR=1 | + PARLCG=p | + PARLCG=c |
+|---|---|---|---|
+| chromaticindex512-7 | 1.6 | 1.6 | 1.6 |
+| chromaticindex1024-7 | 13.9 | 16.1 | 18.7 |
+| bnatt400 | 7.1 | 13.4 | 13.1 |
+| bnatt500 | 25.1 | 27.7 | 33.7 |
+| noswot | 3.0 | 11.9 | 9.0 |
+| traininstance2 | 時間切れ (74130) | 落ちた | 落ちた |
+| peg-solitaire-a3 | 時間切れ (解なし) | 落ちた | 落ちた |
+| highschool1-aigio | 時間切れ (1590) | 時間切れ (1584) | 時間切れ (1378) |
+
+- 閉じたものは無い (p も c も、cube を 1 つも閉じない)。
+  - 予算は直前の回の手間 L の 2 倍で、bnatt・noswot では 0.01〜0.03 秒しか回らない。
+- 受け取った節で木が変わり、遅くなる方へ振れた。
+  - bnatt400: ノード 1 → 565。noswot: 16297 → 65463。
+- 受け取りの待ちが、裏の走りより長いことがある。
+  - highschool1-aigio: 待ち 3.2 秒、裏 0.9 秒。chromaticindex1024-7 c: 待ち 4.7 秒、裏 1.5 秒。
+  - 探索役を作る所 (写しの溜めを入れる) が重いと見る。
+- 落ちた (traininstance2・peg-solitaire-a3、p も c も): `domain.rs:810` の範囲外。
+  - 受け取りまでに前処理が行を足し・除いていた。主の探索役の定義域は前の回の行の数のままで、`import_clauses` の巻き戻しで行の番号がずれた。
+  - ふだんの回は始めに `reset_domain` で今の問題の定義域に置き直してから節を入れている。受け取り (`par_join_inner`) はその前に入れていた。
+  - 直し: 受け取りでも、今の問題の定義域に置き直してから入れる。
+- 見立て: この形の PARLCG は既定に向かない。閉じる見込みのある問題 (FcsJ の prelcgyield で前処理の中で閉じるのは chromaticindex512-7・hypothyroid-k1 だけ) が少なく、受け取った節が木を乱す。
+
+### fuzz (fuzz2.out、PRBPAR=1 PARHOLD=pr と PARLCG=p・c、4T)
+
 ## ファイル
 
 - run.py: 計測の台本 (dseunit_20261213/run.py の写し。残す行に PRELCG P・PRBPAR を足した)。tags.json: 形。
