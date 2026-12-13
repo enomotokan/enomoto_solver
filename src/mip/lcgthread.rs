@@ -593,7 +593,7 @@ impl Shared {
 
 /// `g`: LCG の学んだ節の重み。長さ 2 以上は (1/2)^長さ。長さ 1 (大域の境界の締め) は、このスレッドが控えた大域の範囲のうち除いた割合
 /// ([`super::domain::vol_cut`]。0-1 列の固定は 1/2 で (1/2)^1 と同じ。整数列を 1 ずつ締める節は、範囲の値の数で割った分になる)
-struct GainW {
+pub(crate) struct GainW {
     lo: Vec<f64>,
     up: Vec<f64>,
     /// 数えた節 (文字の並びのハッシュ)。同じ節を学び直しても除く空間は増えないので 2 回目からは 0 (assign1-5-8 の 4T では、
@@ -610,8 +610,12 @@ impl GainW {
     fn new(p: &MipProblem) -> Self {
         Self { lo: p.col_lo.clone(), up: p.col_up.clone(), seen: Default::default(), dup: 0, rem: 1.0, union: has('u') }
     }
+    /// 試作 `LCGLPARM` ([`super::lcglparm`]): `u` の形 (和集合の見積り) にいつもする
+    pub(crate) fn new_union(p: &MipProblem) -> Self {
+        Self { union: true, ..Self::new(p) }
+    }
     /// 節の成果 (`u` なら和集合の見積りの増分)
-    fn weight(&mut self, p: &MipProblem, c: &[Lit]) -> f64 {
+    pub(crate) fn weight(&mut self, p: &MipProblem, c: &[Lit]) -> f64 {
         let w = self.weight0(p, c).clamp(0.0, 1.0);
         if !self.union {
             return w;
@@ -621,7 +625,7 @@ impl GainW {
         d
     }
     /// 閉じたときの成果 (`u` なら残りの割合の全部、さもなくば 1)
-    fn close(&mut self) -> f64 {
+    pub(crate) fn close(&mut self) -> f64 {
         if !self.union {
             return 1.0;
         }
@@ -790,6 +794,8 @@ struct H<'a> {
     synced: u64,
     window: u64,
     rstop: &'a AtomicBool,
+    /// 試作 `LCGLPARM` ([`super::lcglparm`]): 途中の段の LP (腕 1 の区切りだけ解く。LP は葉の LP と同じ置き場 `lp`)
+    nlp: super::lcglparm::NodeLp,
 }
 
 /// 葉の LP の結果 (証明の行は (係数, 右辺, 数値の誤差の見積もり))。前処理の LCG の葉 ([`super::prelcg`] の `q`) も使う
@@ -911,6 +917,13 @@ impl Host for H<'_> {
                 g.sol = Some((z, x.to_vec()));
             }
         }
+    }
+    fn node_lp(&mut self, d: &Domain, _conflicts: u64) -> Leaf {
+        if !self.nlp.on {
+            return Leaf::Unknown;
+        }
+        let lim = self.limit();
+        self.nlp.run(&mut self.lp, self.p, d, lim, self.deadline)
     }
     fn leaf(&mut self, d: &Domain) -> Leaf {
         let p = self.p;
@@ -1052,8 +1065,10 @@ pub(crate) fn spawn(
             let obj: Vec<(usize, f64)> = (0..p.n).filter(|&j| p.cost[j] != 0.0).map(|j| (j, p.cost[j])).collect();
             let rstop = AtomicBool::new(false);
             let window = (cores.saturating_sub(1)).max(1) as u64;
-            let mut h = H { p, sh, lp: None, best: f64::INFINITY, own_lim: f64::INFINITY, deadline, x0: Vec::new(), queue: leafq, next_t: 0, synced: 0, window, rstop: &rstop };
+            let mut h = H { p, sh, lp: None, best: f64::INFINITY, own_lim: f64::INFINITY, deadline, x0: Vec::new(), queue: leafq, next_t: 0, synced: 0, window, rstop: &rstop, nlp: Default::default() };
             let mut seen = 0u64;
+            // 試作 `LCGLPARM`: 普通の探索の区切りごとに、途中の段の LP を使うかを成果 ÷ 手間の Thompson 抽出で選ぶ
+            let mut lparm = super::lcglparm::on().then(|| super::lcglparm::Arm::new(p, 0x4C50_4152_4D00_0004));
             let mut gw = GainW::new(p);
             // 1 区切りの手間: 前の区切りの間に 0 番のスレッドが使った手間 (最初は起こすまでの手間)。0 番のスレッドが取り込んでいなければ前のまま
             let mut budget = ticks0.max(f64::MIN_POSITIVE);
@@ -1344,14 +1359,26 @@ pub(crate) fn spawn(
                     acc.end = if closed { super::lcg::End::Closed } else if acc.end == super::lcg::End::Closed { super::lcg::End::Timeout } else { acc.end };
                     acc
                 } else {
-                    eng.solve_under(
-                        p,
-                        logic.as_mut(),
-                        &Params { budget_ticks: budget, deadline, max_len, obj: &obj, phase: Vec::new(), stop: Some(if leafq { &rstop } else if kickable { &sh.cube_kick } else { &sh.stop }), max_restarts: 1 },
-                        &mut h,
-                        &[],
-                    )
-                    .1
+                    // 試作 `LCGLPARM`: 区切りの頭で腕を選ぶ (LP はこの区切りの手間の予算の中で解く)
+                    if let Some(a) = lparm.as_mut() {
+                        h.nlp.on = a.begin();
+                        h.nlp.tick_end = crate::ticks::total() + budget;
+                    }
+                    let o = eng
+                        .solve_under(
+                            p,
+                            logic.as_mut(),
+                            &Params { budget_ticks: budget, deadline, max_len, obj: &obj, phase: Vec::new(), stop: Some(if leafq { &rstop } else if kickable { &sh.cube_kick } else { &sh.stop }), max_restarts: 1 },
+                            &mut h,
+                            &[],
+                        )
+                        .1;
+                    h.nlp.on = false;
+                    if let Some(a) = lparm.as_mut() {
+                        let closed = o.end == super::lcg::End::Closed && !(super::lcgprimal::taint_guard() && eng.is_tainted());
+                        a.end(p, &o, closed);
+                    }
+                    o
                 };
                 if cube_dom.is_some() {
                     let el = t.elapsed().as_secs_f64();
@@ -1566,6 +1593,10 @@ pub(crate) fn spawn(
                     }
                     sh.role.store(ROLE_TREE, Ordering::Release);
                 }
+            }
+            // 試作 `LCGLPARM`: 腕ごとの選ばれた回数・成果・手間と途中の段の LP の数えを 1 行 (標準エラー) 出す
+            if let Some(a) = lparm.as_ref() {
+                eprintln!("{}", a.line("thread", &h.nlp));
             }
             if lcgp_on && env_str!("ENOMOTO_MIP_LOG").is_some() {
                 eprintln!("MIP: LCGPRIMAL (LCG thread): most integer columns fixed before a conflict {:.4} (1 = found a solution), limit {:.6e}", eng.primal_frac, sh.limit());

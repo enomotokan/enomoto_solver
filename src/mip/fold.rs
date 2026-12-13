@@ -505,13 +505,18 @@ impl MipFold {
                 rlo.push(s);
                 rup.push(s);
             }
-            let mut lp = crate::simplex::mip_lp::TwoStageLp::new(&lo, &up, &p.cost, &rows, &rlo, &rup);
-            let st = lp.solve(&super::lp::SolveLimits::default());
-            if st != super::lp::LpStatus::Optimal {
-                eprintln!("MIP_FOLD: the fiber LP ended with {st:?}");
-                return None;
+            if lift_small() {
+                // `ENOMOTO_MIP_FOLD_LIFTSMALL` (既定): 固定した列を右辺に移し、自由な列だけの LP を解く
+                x = fiber_lp_small(&lo, &up, &p.cost, &rows, &rlo, &rup)?;
+            } else {
+                let mut lp = crate::simplex::mip_lp::TwoStageLp::new(&lo, &up, &p.cost, &rows, &rlo, &rup);
+                let st = lp.solve(&super::lp::SolveLimits::default());
+                if st != super::lp::LpStatus::Optimal {
+                    eprintln!("MIP_FOLD: the fiber LP ended with {st:?}");
+                    return None;
+                }
+                x = lp.col_values();
             }
-            x = lp.col_values();
         }
         for j in 0..p.n {
             if p.is_int[j] {
@@ -525,6 +530,65 @@ impl MipFold {
         }
         p.is_feasible(&x, 1e-6).then_some(x)
     }
+}
+
+/// `ENOMOTO_MIP_FOLD_LIFTSMALL` (既定は入、`0`・`off` で前の形。analysis/deadline_20261213 の 10 節、HEAD5 の依頼): 畳んだ解を戻す繊維の LP
+/// ([`MipFold::lift`]) を、固定した列 (整数の組でない整数列) を右辺に移した自由な列だけの LP にする。前の形は元の問題の全部の列・行の LP を
+/// 解き、physiciansched3-3 4T では求解の期限の後に 1.03 秒かかった (この LP は返す解を作るのに要るので期限では止められない)。
+/// 戻した解は前の形と同じく元の問題で実行可能性を確かめる ([`MipFold::lift`] の終わり)
+fn lift_small() -> bool {
+    env_def!("ENOMOTO_MIP_FOLD_LIFTSMALL", "1").is_some()
+}
+
+/// [`lift_small`] の LP: `lo[j] == up[j]` の列を値に固定して右辺に移し、自由な列だけで解く。自由な列のない行は落とす (固定した値での
+/// 行の破れは、呼ぶ側の元の問題での実行可能性の確かめで見つかる)。最適でなければ `None`。返すのは全部の列の値
+fn fiber_lp_small(lo: &[f64], up: &[f64], cost: &[f64], rows: &[Vec<(usize, f64)>], rlo: &[f64], rup: &[f64]) -> Option<Vec<f64>> {
+    let n = lo.len();
+    let mut x: Vec<f64> = (0..n).map(|j| if lo[j] >= up[j] { lo[j] } else { 0.0 }).collect();
+    // 自由な列の新しい番号
+    let mut map = vec![usize::MAX; n];
+    let mut free: Vec<usize> = Vec::new();
+    for j in 0..n {
+        if lo[j] < up[j] {
+            map[j] = free.len();
+            free.push(j);
+        }
+    }
+    if free.is_empty() {
+        return Some(x);
+    }
+    let (mut r2, mut l2, mut u2) = (Vec::new(), Vec::new(), Vec::new());
+    for (i, row) in rows.iter().enumerate() {
+        let mut k = 0.0;
+        let mut nr: Vec<(usize, f64)> = Vec::new();
+        for &(j, a) in row {
+            if map[j] == usize::MAX {
+                k += a * x[j];
+            } else {
+                nr.push((map[j], a));
+            }
+        }
+        if nr.is_empty() {
+            continue;
+        }
+        r2.push(nr);
+        l2.push(rlo[i] - k);
+        u2.push(rup[i] - k);
+    }
+    let lo2: Vec<f64> = free.iter().map(|&j| lo[j]).collect();
+    let up2: Vec<f64> = free.iter().map(|&j| up[j]).collect();
+    let c2: Vec<f64> = free.iter().map(|&j| cost[j]).collect();
+    let mut lp = crate::simplex::mip_lp::TwoStageLp::new(&lo2, &up2, &c2, &r2, &l2, &u2);
+    let st = lp.solve(&super::lp::SolveLimits::default());
+    if st != super::lp::LpStatus::Optimal {
+        eprintln!("MIP_FOLD: the fiber LP ended with {st:?}");
+        return None;
+    }
+    let v = lp.col_values();
+    for (k, &j) in free.iter().enumerate() {
+        x[j] = v[k];
+    }
+    Some(x)
 }
 
 /// 診断 `ENOMOTO_MIP_FOLD_IMPLDIAG` (analysis/foldpre_20261112.md、解く側は変えない): 問題 `p` の暗黙の整数の本数 (主側だけ、双対側で
@@ -643,7 +707,12 @@ fn solve_folded_mf(p: &MipProblem, mf: MipFold, time_limit: f64, verbose: bool, 
     }
     if let Some(y) = r.x.take() {
         let zr = r.objective.unwrap_or(mf.q.objective(&y));
-        match mf.lift(p, &y) {
+        let tl = std::time::Instant::now();
+        let lifted = mf.lift(p, &y);
+        if verbose || crate::mip::solver::end_diag_pub() {
+            eprintln!("MIP_FOLD: lift {:.3}s", tl.elapsed().as_secs_f64());
+        }
+        match lifted {
             Some(x) => {
                 let z = p.objective(&x);
                 if verbose || !flags().is_some_and(|f| f.contains('q')) {

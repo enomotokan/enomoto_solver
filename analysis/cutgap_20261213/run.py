@@ -2,7 +2,7 @@
 python run.py [出力 [問題,...]] → 240 問 (analysis/rel240d_20261209/problems.json の all) を当方・HiGHS 1.16.1 の 1T・種 1 で根まで解き、
 根の LP の値 (カットの前) と根の終わりの下界を res.jsonl に足す (途中から再開できる。済んだ (問題, 腕) は飛ばす。ソルバーは同時に 1 つ)。
 - ours: Model.solve(node_limit=1)。結果の root_lp_value (最初の根の LP) と root_bound (最後の根の切除平面ループの後の下界)。
-  環境変数 SG_ARMS (既定 "ours,highs") で走らせる側を選ぶ。SG_DIAG=1 なら ENOMOTO_MIP_SEPSTAT・ENOMOTO_MIP_LOG を付け、ログ (stderr) を logs/ に残す (分離器ごとの伸び、2 節)。
+  環境変数 SG_ARMS (既定 "ours,highs") で走らせる側を選ぶ。SG_ENV="K=V,..." で当方にだけ印を足し、SG_TAG で行とログに印を付ける。SG_DIAG=1 なら ENOMOTO_MIP_SEPSTAT・ENOMOTO_MIP_LOG を付け、ログ (stderr) を logs/ に残す (分離器ごとの伸び、2 節)。
 - highs: highspy、mip_max_nodes = 1、mip_rel_gap = 0、threads 1、random_seed 1。ログの表の行から、Proc. = 0 の行で LpIters > 0・Cuts = 0 の最初の
   BestBound (根の LP。その前の有限の値は列の上下限からの下界のことがある) と最後の BestBound (根の終わり。再スタートがあれば後の根) を取る。
 - 上限 TL 秒 (既定 300)。根が終わらなければ status で分かる (ours は time_limit、highs は Proc. = 0 のまま)。
@@ -42,6 +42,9 @@ import run_miplib_benchmark as rb  # noqa: E402
 OUT = Path(sys.argv[1]) if len(sys.argv) > 1 else D / "res.jsonl"
 PROBS = sys.argv[2].split(",") if len(sys.argv) > 2 else json.loads((WT / "analysis/rel240d_20261209/problems.json").read_text())["all"]
 DIAG = bool(os.environ.get("SG_DIAG"))
+# SG_ENV="K=V,K2=V2": 当方にだけ足す印 (比べの腕)。SG_TAG: 行とログの名に付ける印
+EXTRA = dict(kv.split("=", 1) for kv in os.environ.get("SG_ENV", "").split(",") if "=" in kv)
+TAG = os.environ.get("SG_TAG", "")
 COMMIT = subprocess.run(["git", "-C", str(WT), "rev-parse", "--short=9", "HEAD"], capture_output=True, text=True).stdout.strip()
 DIRTY = bool(subprocess.run(["git", "-C", str(WT), "diff", "--stat", "HEAD", "--", "src"], capture_output=True, text=True).stdout.strip())
 CPU = next(l.split(":", 1)[1].strip() for l in open("/proc/cpuinfo") if l.startswith("model name"))
@@ -56,6 +59,8 @@ def child(kind, mps, p):
     env.update({"OPENBLAS_NUM_THREADS": "1", "ENOMOTO_T_MIP_SEED": "1", "ENOMOTO_MIP_THREADS": "1"})
     if DIAG and kind == "ours":
         env.update({"ENOMOTO_MIP_SEPSTAT": "1", "ENOMOTO_MIP_LOG": "1"})
+    if kind == "ours" and EXTRA:
+        env.update(EXTRA)
     t0 = time.time()
     try:
         pr = subprocess.run([sys.executable, __file__, "--" + kind, str(mps)], capture_output=True, text=True, timeout=TL + 300, env=env, cwd=WT)
@@ -87,7 +92,7 @@ def child(kind, mps, p):
         r.update({k: (res or {}).get(k) for k in ("root_lp_value", "root_bound")})
     if DIAG:
         (D / "logs").mkdir(exist_ok=True)
-        with gzip.open(D / "logs" / f"{p}_{kind}.log.gz", "wt") as f:
+        with gzip.open(D / "logs" / f"{p}_{kind}{'_' + TAG if TAG else ''}.log.gz", "wt") as f:
             f.write(log + "\n---- stderr ----\n" + err)
     return r
 
@@ -100,6 +105,6 @@ for p in PROBS:
         continue
     for a in arms:
         r = child(a, mps, p)
-        r.update({"problem": p, "arm": a, "tl": TL, "diag": DIAG, "commit": COMMIT, "src_dirty": DIRTY, "cpu": CPU})
+        r.update({"problem": p, "arm": a, "tl": TL, "diag": DIAG, "tag": TAG, "env": EXTRA, "commit": COMMIT, "src_dirty": DIRTY, "cpu": CPU})
         with open(OUT, "a") as f: f.write(json.dumps(r) + "\n")
         print(p, a, (r["result"] or {}).get("status"), r.get("root_lp_value"), r.get("root_bound"), r["wall"], flush=True)
