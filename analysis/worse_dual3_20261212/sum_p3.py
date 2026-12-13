@@ -32,7 +32,7 @@ for arm in arms:
             sa += sum(a["status"] == "optimal" for _, a in v)
             for x, y in zip(td, ta):
                 lr.append(math.log((y + 1) / (x + 1)))
-            gap = lambda r: "" if r["status"] == "optimal" else f" b={r['bound']:.6g}/o={r['objective']}"
+            gap = lambda r: "" if r["status"] == "optimal" else f" b={fmt(r.get('bound'))}/o={r.get('objective')}"
             rd = " ".join(fmt(x.get("root_bound")) for x, _ in v[:1])
             ra = " ".join(fmt(y.get("root_bound")) for _, y in v[:1])
             print(f"  {p:28s} {tl:5.0f}s def {' '.join(f'{x:6.1f}' for x in td)}  {arm} {' '.join(f'{x:6.1f}' for x in ta)}  root {rd} -> {ra}{gap(v[0][1])}")
