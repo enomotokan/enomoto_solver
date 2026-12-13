@@ -32,6 +32,8 @@ for th in ("t1", "t4"):
     CFGS[f"a_{th}"] = dict(BASE, ENOMOTO_MIP_GAPALLOC="a")
     CFGS[f"ga1_{th}"] = dict(BASE, ENOMOTO_MIP_GAPALLOC="1")
     CFGS[f"gab_{th}"] = dict(BASE, ENOMOTO_MIP_GAPALLOC="b")
+    # 14 節: b の成果をギャップの縮みと木の重みの減りの半分ずつに (利用者の案)
+    CFGS[f"gabh_{th}"] = dict(BASE, ENOMOTO_MIP_GAPALLOC="bh")
     CFGS[f"r_{th}"] = dict(BASE, ENOMOTO_MIP_LCGPRIMAL="r")
     CFGS[f"pcr_{th}"] = dict(BASE, ENOMOTO_MIP_LCGPRIMAL="pcr")
     CFGS[f"ro_{th}"] = dict(BASE, ENOMOTO_MIP_LCGPRIMAL="ro")
