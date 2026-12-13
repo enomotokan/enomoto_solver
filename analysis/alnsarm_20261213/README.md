@@ -20,7 +20,8 @@ ALNS-CP の近傍として並べ、同じ UCB と難しさ d の仕組みで選�
     mutation の固定率 0.7、local branching の k の初め 18 と 1.5 倍の上げ下げ) は使わず、外す量・距離・幅はすべて d から決める。
   - proximity の向き: d が大きいほど近傍が広い向き (d = 1 で「どれだけでも良くなる解」の全体、d → 0 で空) をほかと揃えた。
     解き切った (最適・実行不能) ら d を上げ (θ を小さく)、上限で止まったら d を下げる (θ を大きく)。
-  - 作れない近傍 (lbranch・proximity で動ける 2 値列がない、dins で LP 解がない) は、その回は乱数の近傍で代える (d・UCB はその近傍のもの)。
+  - 作れない近傍 (`alns_cp_build` が None: lbranch・proximity で動ける 2 値列がない、dins で LP 解がない) は、その求解では UCB の候補から外す
+    (回数・手間を付けない。FinV の近傍が LCG の探索役がないときに使う扱い。rins はいつも候補に残す)。
     crossover でプールに暫定解と違う解がなければ、乱数の近傍と同じになる (`xo` と同じ扱い)。
 - 近傍を作る口 (FinV の「LCG の衝突を使う近傍」と合わせる形、FinV に提案済み): `Solver::alns_cp_build(k, d, free, x, inc, z0) -> Option<Nbhd>`。
   `Nbhd::Relax(外す整数列)` (残りは暫定解に固定、今の 7 本と crossover・mutation) か `Nbhd::Problem { sub, cutoff, size }` (行・目的・境界を変える近傍:
