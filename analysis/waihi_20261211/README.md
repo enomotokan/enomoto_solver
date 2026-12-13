@@ -67,3 +67,17 @@ HEAD5 の指示で、LCGNBR を先にし、ここでは先端で同じことが�
 
 見えている差は 3 つ: (1) 前処理の後の LP の境界 (5 と 0.37)、(2) 根の解 (65.1 と 98.9。HiGHS は根のサブ MIP で出す)、
 (3) 解と境界が良いので被約費用の固定が大きく効き、縮めて回す再スタート。(1) を先に調べる。
+
+### 前処理の後の LP の境界の差 (5 と 0.37) の元
+
+- 問題の行の形 (元の問題): `z − 642 y_k − c_k x_k ≥ −642` が 83230 本 (z は目的の連続の列、y・x は 0-1)、`x − y ≤ 0` (2 本) が 83230 本、
+  ほかに等式の行など。
+- こちらの前処理は、big-M の行を係数の強化で `z − c y − c x ≥ −c` に締めている (`tightened 88105 coefficients`)。HiGHS の前処理の後の
+  行も同じ形で、ここに差はない。
+- こちらの前処理の後の問題 (`ENOMOTO_MIP_DEBUG_DUMP_PRESOLVED`) に HiGHS の前処理をかけても LP は 0.37 → 5.0 になる。HiGHS の詳しいログ
+  (`log_dev_level=1`) では「Implied variable bound aggregation: 1719 rows removed, 3 rows modified, 1722 vars lifted」と
+  「Dominated columns: fixed 573 columns」。行の形を数えて比べると、消えたのは `x − y ≤ 0` の 2 本の行 2295 本と、big-M の 3 本の行。
+- 見立て: `x ≤ y` (x = 1 なら y = 1) を big-M の行に入れると `z ≥ c x` になり、y の項が落ちる (持ち上げ)。LP では y < 1 で z を
+  下げる抜け道がなくなる。こちらの `VUBAGG` は `x = y` になる組を探すだけで、この形は扱わない。
+- 支配される 0-1 列の固定 (574 列) は、こちらも見つけるが固定が少ないので捨てる (`ENOMOTO_T_MIP_DOMCOL_MIN_FRAC`)。捨てずに固定しても
+  根の LP は 0.37 のままで、差の元ではない。
