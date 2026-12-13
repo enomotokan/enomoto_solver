@@ -220,7 +220,7 @@ fn unif(s: &mut u64) -> f64 {
 }
 
 /// ln Gamma(k, 1) の標本 ([`gamma`] の対数。k < 1 の U^(1/k) が 0 に潰れて、腕どうしが同点 (番号の小さい腕の勝ち) にならないように)
-fn ln_gamma_s(k: f64, s: &mut u64) -> f64 {
+pub(crate) fn ln_gamma_s(k: f64, s: &mut u64) -> f64 {
     if k <= 0.0 {
         return f64::NEG_INFINITY;
     }
