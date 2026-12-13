@@ -132,6 +132,188 @@ pub(crate) struct Shared {
     ep_t: Mutex<Instant>,
     setup_ns: AtomicU64,
     verbose: bool,
+    /// 試作 DET1T の `C` ([`Lock`]): 前処理の間の歩調合わせ (立てたときだけ)
+    ls: Option<Lock>,
+}
+
+/// 試作 `ENOMOTO_MIP_DET1T` の `C` (既定では使わない、analysis/parlcg_20261213 の 10 節): 前処理の間、主 (番号 0) と連鎖のスレッド
+/// (番号 1〜k) が手間の時計で歩調を合わせ、受け渡しを実行ごとに同じにする。
+/// - 時計: 各自の手間 ([`crate::ticks::set_publish`]、立てたときからの [`crate::ticks::total`] の増え)。連鎖のスレッドは FJ・Local-MIP を
+///   手間で数える ([`crate::ticks::vclock`]) ので、どこで止まるかも手間だけで決まる。
+/// - 受け渡し (解・問題の版・FJ の範囲) は、出したときの時計 `c` と出した者の番号 `j` の印を付けて記録に積む ([`Lock::post`])。
+/// - 読む者 `i` は、時計 `r` で、ほかの全員の (時計, 番号) が (r, i) を越えるまで待ち ([`Lock::sync`])、印が (r, i) より前の記録と自分の記録だけを
+///   印の順に再生して見る ([`Lock::view`])。時計は減らないので、越えた者がこの後に (r, i) より前の印を積むことはない。一番遅れた者は待たないので
+///   止まらない。
+/// - 主が根に入る (`attach`)・連鎖を止めると終わる ([`Lock::end`]。その後は今までの受け渡し)。
+pub(crate) struct Lock {
+    on: AtomicBool,
+    /// 各自の時計 (f64 のビット)。終わった者は無限大
+    clk: Vec<Arc<AtomicU64>>,
+    log: Mutex<Vec<(f64, usize, Msg)>>,
+    /// 版 0 の問題
+    ep0: Arc<MipProblem>,
+    /// 診断: 各自の待った回数と秒
+    waits: Vec<AtomicU64>,
+    wait_ns: Vec<AtomicU64>,
+}
+
+#[derive(Clone)]
+enum Msg {
+    /// 解 (版, 版の問題の空間の解)
+    Sol(u64, Arc<Vec<f64>>),
+    /// 主が問題を縮めた (新しい版)
+    Ep(Arc<MipProblem>),
+    /// FJ の範囲 (版, 下限・上限)
+    Bnd(u64, Arc<(Vec<f64>, Vec<f64>)>),
+}
+
+/// [`Lock::view`] の結果: その時点の版と問題、最良 (版, 目的値, 解)、見つけた問題での目的値が一番良い解、FJ の範囲
+#[derive(Clone)]
+struct View {
+    ver: u64,
+    prob: Arc<MipProblem>,
+    best: Option<(u64, f64, Arc<Vec<f64>>)>,
+    orig_best: Option<(f64, Arc<Vec<f64>>)>,
+    bounds: Option<(u64, Arc<(Vec<f64>, Vec<f64>)>)>,
+}
+
+impl View {
+    /// [`Shared::offer`] と同じ規則で解を足す。最良が替わったら真
+    fn offer(&mut self, ver: u64, x: &Arc<Vec<f64>>) -> bool {
+        if ver > self.ver {
+            return false;
+        }
+        if ver < self.ver {
+            return match map_to(&self.prob, x) {
+                Some(y) => self.offer(self.ver, &Arc::new(y)),
+                None => false,
+            };
+        }
+        let z = self.prob.objective(x);
+        if self.best.as_ref().is_some_and(|(bv, bz, _)| *bv == ver && z >= *bz - 1e-9 * bz.abs().max(1.0)) {
+            return false;
+        }
+        if self.best.as_ref().is_some_and(|(bv, _, _)| *bv > ver) {
+            return false;
+        }
+        self.best = Some((ver, z, x.clone()));
+        if self.orig_best.as_ref().is_none_or(|(bz, _)| better(z, *bz)) {
+            self.orig_best = Some((z, x.clone()));
+        }
+        true
+    }
+
+    /// [`Shared::publish`] (根でない) と同じ規則で版を進める
+    fn publish(&mut self, q: &Arc<MipProblem>) {
+        self.ver += 1;
+        self.prob = q.clone();
+        if let Some((_, _, x)) = self.best.take() {
+            if let Some(y) = map_to(q, &x) {
+                let z = q.objective(&y);
+                self.best = Some((self.ver, z, Arc::new(y)));
+            }
+        }
+    }
+}
+
+impl Lock {
+    fn new(k: usize, ep0: Arc<MipProblem>) -> Lock {
+        Lock {
+            on: AtomicBool::new(true),
+            clk: (0..=k).map(|_| Arc::new(AtomicU64::new(0))).collect(),
+            log: Mutex::new(Vec::new()),
+            ep0,
+            waits: (0..=k).map(|_| AtomicU64::new(0)).collect(),
+            wait_ns: (0..=k).map(|_| AtomicU64::new(0)).collect(),
+        }
+    }
+
+    fn on(&self) -> bool {
+        self.on.load(Ordering::Acquire)
+    }
+
+    /// このスレッドの今の時計 ([`crate::ticks::set_publish`] で出している値)
+    fn now(&self) -> f64 {
+        crate::ticks::published()
+    }
+
+    /// 歩調合わせを終える (主が根に入る・連鎖を止める): 主の時計を無限大にして、待っている者を放す
+    fn end(&self) {
+        self.on.store(false, Ordering::Release);
+        self.clk[0].store(f64::INFINITY.to_bits(), Ordering::Release);
+    }
+
+    /// 自分 `me` が抜ける (連鎖のスレッドの終わり): 時計を無限大にする
+    fn leave(&self, me: usize) {
+        self.clk[me].store(f64::INFINITY.to_bits(), Ordering::Release);
+    }
+
+    /// ほかの全員の (時計, 番号) が (自分の時計, `me`) を越えるまで待ち、自分の時計を返す。終わった・`quit` なら待たない
+    fn sync(&self, me: usize, quit: &dyn Fn() -> bool) -> f64 {
+        let r = self.now();
+        let t = Instant::now();
+        let (mut waited, mut n_spin) = (false, 0u32);
+        loop {
+            if !self.on() || quit() {
+                break;
+            }
+            let ok = self.clk.iter().enumerate().all(|(j, c)| {
+                if j == me {
+                    return true;
+                }
+                let cj = f64::from_bits(c.load(Ordering::Acquire));
+                cj > r || (cj == r && j > me)
+            });
+            if ok {
+                break;
+            }
+            // 少しの間は譲るだけで回り、長く待つときは眠る (待つ者がコアを取り合わないように)
+            n_spin += 1;
+            waited = true;
+            if n_spin < 256 {
+                std::thread::yield_now();
+            } else {
+                std::thread::sleep(Duration::from_micros(50));
+            }
+        }
+        if waited {
+            self.waits[me].fetch_add(1, Ordering::Relaxed);
+            self.wait_ns[me].fetch_add(t.elapsed().as_nanos() as u64, Ordering::Relaxed);
+        }
+        r
+    }
+
+    /// 自分 `me` の今の時計の印を付けて積む (印を取ってから積むまでの間に手間を数えない)
+    fn post(&self, me: usize, m: Msg) {
+        let c = self.now();
+        self.log.lock().unwrap().push((c, me, m));
+    }
+
+    /// 時計 `r` の自分 `me` から見える状態: 印が (r, me) より前の記録と自分の記録を、印の順に再生する
+    fn view(&self, r: f64, me: usize) -> View {
+        let mut ms: Vec<(f64, usize, Msg)> = self.log.lock().unwrap().iter().filter(|(c, j, _)| *j == me || *c < r || (*c == r && *j < me)).cloned().collect();
+        ms.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+        let mut v = View { ver: 0, prob: self.ep0.clone(), best: None, orig_best: None, bounds: None };
+        for (_, _, m) in &ms {
+            match m {
+                Msg::Sol(ver, x) => {
+                    v.offer(*ver, x);
+                }
+                Msg::Ep(q) => v.publish(q),
+                Msg::Bnd(ver, b) => v.bounds = Some((*ver, b.clone())),
+            }
+        }
+        v
+    }
+
+    fn line(&self) -> String {
+        (0..self.clk.len()).map(|j| format!("{} {}/{:.2}s", if j == 0 { "main".to_string() } else { format!("t{}", j - 1) }, self.waits[j].load(Ordering::Relaxed), self.wait_ns[j].load(Ordering::Relaxed) as f64 * 1e-9)).collect::<Vec<_>>().join(", ")
+    }
+}
+
+/// 試作 DET1T の `C` を使うか (2 スレッド以上で前処理の連鎖を立てるとき)
+fn lockstep() -> bool {
+    super::solver::det1t('C')
 }
 
 /// 目的値 `z` が `b` より良いか (`b` が無限大なら真。`b - 1e-9 |b|` は無限大で NaN になるので分ける)
@@ -209,6 +391,10 @@ impl Shared {
     /// 新しい問題を置く (主のスレッドから、前処理で問題が縮んだとき (`root` が偽) と根に入るとき (`root` が真) に呼ぶ)。
     /// 今までの最良の解を写し、根の問題なら主の受け渡し箱にも入れる
     fn publish(&self, q: Arc<MipProblem>, root: bool) {
+        // `C`: 主が問題を縮めたことを記録に積む (根に入るときは歩調合わせを終えてから呼ぶ)
+        if let Some(ls) = self.ls.as_ref().filter(|l| l.on() && !root) {
+            ls.post(0, Msg::Ep(q.clone()));
+        }
         let old = self.best.lock().unwrap().clone();
         let ver = {
             let mut e = self.epoch.lock().unwrap();
@@ -242,7 +428,13 @@ impl Shared {
 
     /// `b`: 目的値 `z` の解が出たので、`c x <= z - δ` を足した伝播で境界を締め、FJ の範囲として置く (ほかのスレッドが締めている間は飛ばす)
     fn tighten(&self, ver: u64, q: &MipProblem, z: f64) {
-        if self.bnd_busy.swap(true, Ordering::Acquire) {
+        self.tighten_on(ver, q, z, None);
+    }
+
+    /// [`Self::tighten`] の本体。`lsb` (`C` の連鎖のスレッド `me` と、見た記録の範囲) なら、重ねる元をその範囲にし、ほかのスレッドが締めている
+    /// 間も飛ばさず、締めた範囲を記録に積む
+    fn tighten_on(&self, ver: u64, q: &MipProblem, z: f64, lsb: Option<(usize, Option<(u64, Arc<(Vec<f64>, Vec<f64>)>)>)>) {
+        if lsb.is_none() && self.bnd_busy.swap(true, Ordering::Acquire) {
             return;
         }
         let t = Instant::now();
@@ -257,7 +449,11 @@ impl Shared {
         row_up.push(z - q.offset - delta);
         let (mut lo, mut up) = (q.col_lo.clone(), q.col_up.clone());
         // 主から届いた大域的な境界があれば重ねる
-        if let Some((bv, b)) = self.bounds.lock().unwrap().clone() {
+        let base = match &lsb {
+            Some((_, b)) => b.clone(),
+            None => self.bounds.lock().unwrap().clone(),
+        };
+        if let Some((bv, b)) = base {
             if bv == ver {
                 for j in 0..q.n {
                     lo[j] = lo[j].max(b.0[j]);
@@ -275,10 +471,16 @@ impl Shared {
         // 実行不能 (今の暫定解より良い解がない) なら範囲は置かない (FJ は今の範囲のまま。主の木が最適性を示す)
         if ok && k > 0 {
             self.n_tight.store(k as u64, Ordering::Relaxed);
-            *self.bounds.lock().unwrap() = Some((ver, Arc::new((d.lo.clone(), d.up.clone()))));
+            let nb = Arc::new((d.lo.clone(), d.up.clone()));
+            if let (Some((me, _)), Some(ls)) = (&lsb, self.ls.as_ref().filter(|l| l.on())) {
+                ls.post(*me, Msg::Bnd(ver, nb.clone()));
+            }
+            *self.bounds.lock().unwrap() = Some((ver, nb));
             self.bnd_ser.fetch_add(1, Ordering::Release);
         }
-        self.bnd_busy.store(false, Ordering::Release);
+        if lsb.is_none() {
+            self.bnd_busy.store(false, Ordering::Release);
+        }
     }
 }
 
@@ -307,10 +509,36 @@ fn worker(sh: Arc<Shared>, id: usize, seed: u64) {
     let mut lcg_tot = [0u64; 3];
     // 試作 `ENOMOTO_MIP_FJLCG` の `c` ([`super::fjlcg`] の `c`): 磨きの巡の通しの数 [巡, 良くなった巡, 磨き終えた解]
     let mut pol_tot = [0u64; 3];
+    // `C` ([`Lock`]): このスレッド (番号 `me`) の時計を出し、FJ・Local-MIP を手間で数える (歩調合わせの間だけ)
+    let me = id + 1;
+    let quit_ls = || sh.quit(id);
+    let ls_on = || sh.ls.as_ref().filter(|l| l.on());
+    if let Some(ls) = ls_on() {
+        crate::ticks::set_publish(Some(ls.clk[me].clone()));
+        crate::ticks::set_vclock(true);
+    }
+    // 抜けるときは (途中で戻っても) 時計を無限大にして、待っている者を放す
+    struct Leave<'a>(Option<&'a Lock>, usize);
+    impl Drop for Leave<'_> {
+        fn drop(&mut self) {
+            if let Some(ls) = self.0 {
+                ls.leave(self.1);
+                crate::ticks::set_publish(None);
+                crate::ticks::set_vclock(false);
+            }
+        }
+    }
+    let _leave = Leave(sh.ls.as_ref(), me);
     'epochs: loop {
         n_ep += 1;
         let t_setup = Instant::now();
-        let (ver, q) = sh.epoch();
+        let (ver, q) = match ls_on() {
+            Some(ls) => {
+                let v = ls.view(ls.sync(me, &quit_ls), me);
+                (v.ver, v.prob)
+            }
+            None => sh.epoch(),
+        };
         let is_root = ver == sh.root_ver.load(Ordering::Acquire);
         // 根の問題: 番号 0 のスレッドが FJ_P3 の問題を作る (止める合図・求解の期限で打ち切る)
         if is_root && fj_p3 && id == 0 && sh.p3.lock().unwrap().as_ref().is_none_or(|(v, _)| *v != ver) {
@@ -361,6 +589,9 @@ fn worker(sh: Arc<Shared>, id: usize, seed: u64) {
         sh.setup_ns.fetch_max(t_setup.elapsed().as_nanos().min(u64::MAX as u128) as u64, Ordering::Relaxed);
         let (mut fj_lo, mut fj_up) = (lo0.clone(), up0.clone());
         let (mut seen_best, mut seen_main, mut seen_bnd) = (u64::MAX, u64::MAX, u64::MAX);
+        // `C`: 前の区切りで見た記録の最良・範囲 (同じなら受け取り直さない) と、今の区切りの見た状態
+        let (mut seen_lbest, mut seen_lbnd): (Option<(u64, u64)>, Option<usize>) = (None, None);
+        let mut cur_view: Option<View> = None;
         let mut my_best = f64::INFINITY;
         let (mut t_fj, mut t_lm) = (0.0f64, 0.0f64);
         let mut leader = 0u8;
@@ -395,7 +626,24 @@ fn worker(sh: Arc<Shared>, id: usize, seed: u64) {
             if sh.quit(id) {
                 break 'epochs;
             }
-            if sh.epoch_ver.load(Ordering::Acquire) != ver || (is_root && p3.is_none() && sh.p3_ser.load(Ordering::Acquire) != seen_p3) {
+            // `C`: ほかの全員がこの区切りの手間を越えるまで待ち、それより前の記録だけを見る。歩調合わせが終わったら手間で数えるのもやめる
+            cur_view = match ls_on() {
+                Some(ls) => Some(ls.view(ls.sync(me, &quit_ls), me)),
+                None => {
+                    if cur_view.is_some() {
+                        crate::ticks::set_vclock(false);
+                    }
+                    None
+                }
+            };
+            if sh.quit(id) {
+                break 'epochs;
+            }
+            if let Some(v) = &cur_view {
+                if v.ver != ver {
+                    continue 'epochs;
+                }
+            } else if sh.epoch_ver.load(Ordering::Acquire) != ver || (is_root && p3.is_none() && sh.p3_ser.load(Ordering::Acquire) != seen_p3) {
                 continue 'epochs;
             }
             if super::solver::heurcl('f') && sh.cl_ser.load(Ordering::Acquire) != seen_cl {
@@ -404,9 +652,20 @@ fn worker(sh: Arc<Shared>, id: usize, seed: u64) {
             // `i`: ほかのスレッドの最良・主の暫定解を Local-MIP に渡す (版 `ver` の問題の空間から探す問題の空間へ写す)
             if has('i') {
                 let bs = sh.best_ser.load(Ordering::Acquire);
-                if bs != seen_best {
-                    seen_best = bs;
-                    let b = sh.best.lock().unwrap().clone();
+                let lb = cur_view.as_ref().map(|v| v.best.as_ref().map(|(bv, bz, _)| (*bv, bz.to_bits())));
+                let fresh = match &lb {
+                    Some(k) => *k != seen_lbest,
+                    None => bs != seen_best,
+                };
+                if fresh {
+                    match lb {
+                        Some(k) => seen_lbest = k,
+                        None => seen_best = bs,
+                    }
+                    let b = match &cur_view {
+                        Some(v) => v.best.clone(),
+                        None => sh.best.lock().unwrap().clone(),
+                    };
                     if let (Some((bv, _, x)), Some(l)) = (b, lm.as_mut()) {
                         if let Some(y) = (bv == ver).then(|| to_sp(&x)).flatten() {
                             let z = sp.objective(&y);
@@ -446,9 +705,23 @@ fn worker(sh: Arc<Shared>, id: usize, seed: u64) {
             // `b`: FJ の範囲を締める (列の番号は同じ)
             if has('b') {
                 let s = sh.bnd_ser.load(Ordering::Acquire);
-                if s != seen_bnd {
-                    seen_bnd = s;
-                    if let Some((bv, b)) = sh.bounds.lock().unwrap().clone() {
+                let lk = cur_view.as_ref().map(|v| v.bounds.as_ref().map(|(_, b)| Arc::as_ptr(b) as usize));
+                let fresh = match &lk {
+                    Some(k) => *k != seen_lbnd,
+                    None => s != seen_bnd,
+                };
+                if fresh {
+                    let nb = match lk {
+                        Some(k) => {
+                            seen_lbnd = k;
+                            cur_view.as_ref().and_then(|v| v.bounds.clone())
+                        }
+                        None => {
+                            seen_bnd = s;
+                            sh.bounds.lock().unwrap().clone()
+                        }
+                    };
+                    if let Some((bv, b)) = nb {
                         if bv == ver && b.0.len() == sp.n {
                             for j in 0..sp.n {
                                 let (l, u) = (lo0[j].max(b.0[j]), up0[j].min(b.1[j]));
@@ -513,6 +786,9 @@ fn worker(sh: Arc<Shared>, id: usize, seed: u64) {
             };
             let use_lm = arm == 2;
             let t = Instant::now();
+            // `C`: 腕の秒は手間の秒 (手間 × 1e-9) で数える (配分・Thompson 抽出・Local-MIP の 1 切れが実行ごとに同じになる)
+            let (det, tk0) = (cur_view.is_some(), crate::ticks::total());
+            let el = || if det { (crate::ticks::total() - tk0) * 1e-9 } else { t.elapsed().as_secs_f64() };
             let best_before = my_best;
             let got: Option<Vec<f64>> = if arm == 5 {
                 // 磨きの巡 (主のスレッドの `p` の [`super::solver::Solver::fjlcg_polish_rounds`] と同じ形): 最良の解に phase を置いた
@@ -546,13 +822,18 @@ fn worker(sh: Arc<Shared>, id: usize, seed: u64) {
                     l.set_start(&cur.1);
                     let best: std::cell::RefCell<Option<(f64, Vec<f64>)>> = std::cell::RefCell::new(None);
                     let zc = cur.0;
-                    l.run((Instant::now() + Duration::from_secs_f64(sl)).min(t_end), Some(&*sh.wstop[id]), &|y: &[f64]| {
+                    let cb = |y: &[f64]| {
                         let zy = sp.objective(y);
                         let mut b = best.borrow_mut();
                         if zy < zc && b.as_ref().is_none_or(|(zb, _)| zy < *zb) {
                             *b = Some((zy, y.to_vec()));
                         }
-                    });
+                    };
+                    if det {
+                        l.run_work_until(sl * 1e9, t_end, Some(&*sh.wstop[id]), &cb);
+                    } else {
+                        l.run((Instant::now() + Duration::from_secs_f64(sl)).min(t_end), Some(&*sh.wstop[id]), &cb);
+                    }
                     if let Some((zy, y)) = best.into_inner() {
                         if zy < cur.0 {
                             cur = (zy, y);
@@ -620,14 +901,18 @@ fn worker(sh: Arc<Shared>, id: usize, seed: u64) {
                     }
                     None => None,
                 };
-                t_blk += t.elapsed().as_secs_f64();
+                t_blk += el();
                 r
             } else if use_lm {
                 let l = lm.as_mut().unwrap();
                 let before = l.best_obj();
                 let sl = if mixs { last_fj.unwrap_or(slice) } else { slice };
-                l.run((t + Duration::from_secs_f64(sl)).min(t_end), Some(&*sh.wstop[id]), &|_| {});
-                t_lm += t.elapsed().as_secs_f64();
+                if det {
+                    l.run_work_until(sl * 1e9, t_end, Some(&*sh.wstop[id]), &|_| {});
+                } else {
+                    l.run((t + Duration::from_secs_f64(sl)).min(t_end), Some(&*sh.wstop[id]), &|_| {});
+                }
+                t_lm += el();
                 n_lm += 1;
                 if l.best_obj() < before { l.res.best.clone() } else { None }
             } else {
@@ -638,8 +923,8 @@ fn worker(sh: Arc<Shared>, id: usize, seed: u64) {
                 crate::set_fj_p3_force(false);
                 k += 1;
                 n_fj += 1;
-                t_fj += t.elapsed().as_secs_f64();
-                last_fj = Some(t.elapsed().as_secs_f64());
+                t_fj += el();
+                last_fj = Some(el());
                 r
             };
             if let Some(x) = got {
@@ -668,7 +953,17 @@ fn worker(sh: Arc<Shared>, id: usize, seed: u64) {
                     let y = to_q(x);
                     if q.is_feasible(&y, 1e-6) {
                         let zq = q.objective(&y);
-                        if sh.offer(ver, &q, &y) && has('b') && q.nnz <= 20_000_000 {
+                        let ls = ls_on().filter(|_| cur_view.is_some());
+                        if let (Some(ls), Some(v)) = (ls, cur_view.as_mut()) {
+                            // `C`: 記録に積み、良くなったかと締めの元は、この区切りで見た状態 (と自分の解) で決める
+                            let ya = Arc::new(y.clone());
+                            ls.post(me, Msg::Sol(ver, ya.clone()));
+                            let imp = v.offer(ver, &ya);
+                            sh.offer(ver, &q, &y);
+                            if imp && has('b') && q.nnz <= 20_000_000 {
+                                sh.tighten_on(ver, &q, zq, Some((me, v.bounds.clone())));
+                            }
+                        } else if sh.offer(ver, &q, &y) && has('b') && q.nnz <= 20_000_000 {
                             sh.tighten(ver, &q, zq);
                         }
                     } else {
@@ -688,7 +983,7 @@ fn worker(sh: Arc<Shared>, id: usize, seed: u64) {
                     3 => super::fjlcg::A_BLK,
                     _ => super::fjlcg::A_LCG,
                 };
-                alloc.note(k, r, t.elapsed().as_secs_f64());
+                alloc.note(k, r, el());
                 // 自分の改善では見込みを戻さない (戻すのはほかから来た暫定解と、改善の後の次の区切り)
                 seen_my = seen_my.min(my_best);
             }
@@ -735,6 +1030,7 @@ impl Chain {
 
     /// 止めの合図を出し、スレッドが終わるのを待つ (2 回目からは何もしない)
     fn stop_join(&mut self) {
+        self.sh.ls_end();
         self.sh.stop.store(true, Ordering::Relaxed);
         for w in &self.sh.wstop {
             w.store(true, Ordering::Relaxed);
@@ -758,6 +1054,9 @@ impl Chain {
                 sh.n_tight.load(Ordering::Relaxed),
                 sh.n_seed.load(Ordering::Relaxed)
             );
+            if let Some(ls) = &sh.ls {
+                eprintln!("MIP: PRECHAIN C: lockstep waits (count/secs) {}; {} records", ls.line(), ls.log.lock().unwrap().len());
+            }
         }
     }
 }
@@ -885,7 +1184,12 @@ pub(crate) fn take_orig_best() -> Option<(f64, Vec<f64>)> {
         return None;
     }
     let mine = LCGX.with(|c| c.borrow_mut().orig_best.take());
-    let chain = CUR.with(|c| c.borrow().as_ref().and_then(|c| c.sh.orig_best.lock().unwrap().clone()));
+    let chain = CUR.with(|c| {
+        c.borrow().as_ref().and_then(|c| match c.sh.main_view() {
+            Some(v) => v.orig_best.map(|(z, x)| (z, x.to_vec())),
+            None => c.sh.orig_best.lock().unwrap().clone(),
+        })
+    });
     match (mine, chain) {
         (Some(a), Some(b)) => Some(if better(b.0, a.0) { b } else { a }),
         (a, b) => a.or(b),
@@ -895,7 +1199,12 @@ pub(crate) fn take_orig_best() -> Option<(f64, Vec<f64>)> {
 /// 前処理の中で知った最良の解を問題 `prob` に写して返す (目的値つき)。連鎖のスレッドの最良も見る
 fn pre_best(prob: &MipProblem) -> Option<(f64, Vec<f64>)> {
     let mut b = LCGX.with(|c| c.borrow().best.as_ref().and_then(|x| mapped(prob, x)));
-    let chain = CUR.with(|c| c.borrow().as_ref().and_then(|c| c.sh.best.lock().unwrap().as_ref().map(|(_, _, x)| x.clone())));
+    let chain = CUR.with(|c| {
+        c.borrow().as_ref().and_then(|c| match c.sh.main_view() {
+            Some(v) => v.best.map(|(_, _, x)| x),
+            None => c.sh.best.lock().unwrap().as_ref().map(|(_, _, x)| x.clone()),
+        })
+    });
     if let Some(x) = chain {
         if let Some((z, y)) = mapped(prob, &x) {
             if b.as_ref().is_none_or(|(bz, _)| better(z, *bz)) {
@@ -956,6 +1265,10 @@ pub(crate) fn lcg_give(prob: &MipProblem, sol: Option<&[f64]>, units: &[super::c
             if let Some(c) = c.borrow().as_ref() {
                 let (ver, q) = c.sh.epoch();
                 if let Some(y) = map_to(&q, x) {
+                    // `C`: 記録にも積む (版は主のもの。主だけが版を進めるので、主の今の版は実行ごとに同じ)
+                    if let Some(ls) = c.sh.ls.as_ref().filter(|l| l.on()) {
+                        ls.post(0, Msg::Sol(ver, Arc::new(y.clone())));
+                    }
                     if c.sh.offer(ver, &q, &y) {
                         LCGX.with(|l| l.borrow_mut().n_give_sol += 1);
                     }
@@ -973,8 +1286,14 @@ pub(crate) fn lcg_give(prob: &MipProblem, sol: Option<&[f64]>, units: &[super::c
         if q.n != prob.n {
             return;
         }
+        // `C`: 重ねる元は、待って見た記録の範囲 (連鎖の締めが届いた時点によらない)
+        let lsv = c.sh.main_view();
         let mut b = c.sh.bounds.lock().unwrap();
-        let (mut lo, mut up) = match b.as_ref() {
+        let base = match &lsv {
+            Some(v) => v.bounds.clone(),
+            None => b.clone(),
+        };
+        let (mut lo, mut up) = match base.as_ref() {
             Some((v, old)) if *v == ver && old.0.len() == q.n => (old.0.clone(), old.1.clone()),
             _ => (q.col_lo.clone(), q.col_up.clone()),
         };
@@ -993,7 +1312,11 @@ pub(crate) fn lcg_give(prob: &MipProblem, sol: Option<&[f64]>, units: &[super::c
             }
         }
         if k > 0 {
-            *b = Some((ver, Arc::new((lo, up))));
+            let nb = Arc::new((lo, up));
+            if let Some(ls) = c.sh.ls.as_ref().filter(|l| l.on()) {
+                ls.post(0, Msg::Bnd(ver, nb.clone()));
+            }
+            *b = Some((ver, nb));
             c.sh.bnd_ser.fetch_add(1, Ordering::Release);
             LCGX.with(|l| l.borrow_mut().n_give_units += k);
         }
@@ -1374,7 +1697,7 @@ fn spawn(q: Arc<MipProblem>, k: usize, deadline: (Instant, Instant), t0: Instant
         lent: AtomicUsize::new(0),
         wstop: (0..k).map(|_| Arc::new(AtomicBool::new(false))).collect(),
         deadline: Mutex::new(deadline),
-        epoch: Mutex::new(Epoch { ver: 0, prob: q }),
+        epoch: Mutex::new(Epoch { ver: 0, prob: q.clone() }),
         epoch_ver: AtomicU64::new(0),
         root_ver: AtomicU64::new(if root { 0 } else { u64::MAX }),
         best: Mutex::new(None),
@@ -1402,6 +1725,7 @@ fn spawn(q: Arc<MipProblem>, k: usize, deadline: (Instant, Instant), t0: Instant
         ep_t: Mutex::new(Instant::now()),
         setup_ns: AtomicU64::new(0),
         verbose,
+        ls: (lockstep() && !root && salt == 0).then(|| Lock::new(k, q.clone())),
     });
     let base = seed.wrapping_mul(0xD1B5_4A32_D192_ED03) ^ 0x5851_F42D_4C95_7F2D ^ salt.wrapping_mul(0xA076_1D64_78BD_642F);
     let handles = (0..k)
@@ -1424,6 +1748,10 @@ pub(crate) fn start(prob: &MipProblem) -> Option<usize> {
     let k = threads.saturating_sub(par.unwrap_or(1)).max(1);
     let far = if tl.is_finite() { t0 + Duration::from_secs_f64(tl.max(0.0)) } else { t0 + Duration::from_secs(1 << 30) };
     let (sh, handles) = spawn(Arc::new(prob.clone()), k, (far, far), t0, verbose, 0, false, seed);
+    // `C`: 主の時計を出し始める (連鎖のスレッドは立ってから自分で出す。どちらも 0 から)
+    if let Some(ls) = &sh.ls {
+        crate::ticks::set_publish(Some(ls.clk[0].clone()));
+    }
     if verbose {
         eprintln!("MIP: PRECHAIN: started {k} FJ/Local-MIP threads on the problem in the presolve ({} rows, {} free columns, {:.2}s)", prob.m, (0..prob.n).filter(|&j| prob.col_lo[j] < prob.col_up[j]).count(), t0.elapsed().as_secs_f64());
     }
@@ -1488,6 +1816,7 @@ pub(crate) fn attach(q: Arc<MipProblem>, t_end: Instant, t_ext: Instant, restart
         return Some(sh);
     }
     let sh = cur.unwrap();
+    sh.ls_end();
     *sh.deadline.lock().unwrap() = (t_end, t_ext.max(t_end));
     let keep = root_keep();
     sh.active.fetch_min(keep, Ordering::Relaxed);
@@ -1532,6 +1861,23 @@ pub(crate) fn running() -> bool {
 }
 
 impl Shared {
+    /// `C`: 歩調合わせを終える (主のスレッドから。主の時計を出すのもやめる)
+    fn ls_end(&self) {
+        if let Some(ls) = &self.ls {
+            if ls.on() {
+                ls.end();
+                crate::ticks::set_publish(None);
+            }
+        }
+    }
+
+    /// `C`: 歩調合わせの間なら、主 (番号 0) として待って今の状態を見る
+    fn main_view(&self) -> Option<View> {
+        let ls = self.ls.as_ref().filter(|l| l.on())?;
+        let r = ls.sync(0, &|| self.stop.load(Ordering::Relaxed) || crate::cancel::is_cancelled());
+        Some(ls.view(r, 0))
+    }
+
     /// スレッドが全部終わったか
     pub(crate) fn all_done(&self) -> bool {
         self.running.load(Ordering::Acquire) == 0
