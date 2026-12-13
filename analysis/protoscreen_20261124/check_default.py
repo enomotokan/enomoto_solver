@@ -127,6 +127,9 @@ qnet1 のノード数が 24 → 16 に変わった (目的値は同じ。2 回�
 2026-12-12: `ENOMOTO_MIP_LCGF=1` の既定化 (LCG の葉の LP の Farkas・双対値の証明の行、HEAD5 の依頼・利用者の承認) で mik-250-20-75-4 の
 ノード数が 19437 → 20449 に変わった (目的値は同じ。2 回解いて同じ) ので、`ref_default.json` を書き直した。`ENOMOTO_MIP_LCGF=0` を引数で渡すと
 前の基準と全部一致する (analysis/sat40lcg_20261212 の 6 節)。
+2026-12-13: `ENOMOTO_MIP_CUTSEL_PROBE_SEPW` (カットの選びの比べの手間に分離の手間を入れる、数え漏れの直し。HEAD5 の依頼、analysis/worse_dual2_20261212 の 5 節)
+で qnet1 のノード数が 16 → 28 に変わった (目的値は同じ。2 回解いて同じ) ので、`ref_default.json` を書き直した。`ENOMOTO_MIP_CUTSEL_PROBE_SEPW=0` を
+引数で渡すと前の基準と全部一致する。
 """
 import json, os, subprocess, sys
 from pathlib import Path
