@@ -2,7 +2,7 @@
 手を入れた所: highs/mip/HighsSeparation.cpp の separationRound (implied bound・clique・tableau・path・mod-k・machine schedule の各分離器の前後で
 カットのプールの本数の差を数え、`HIGHS_SEP_LOG` で標準エラーに出す。`HIGHS_SEP_OFF=impl,clique,tab,path,modk,msched` でその族を呼ばない)。
 手を入れた highspy は別の venv に入れて使う (計測の highspy は触らない)。差分は hsep.patch。
-使い方: <venv の python> analysis/worse_dual2_20261212/brazil3/hsep.py <問題> <印> [秒] (HIGHS_SEP_OFF は環境変数で)。結果は hsep.jsonl、ログは hsep_<問題>_<印>.log.gz"""
+`HSEP_ROOT=1` で根だけ (mip_max_nodes=1、cutgap と同じ)。使い方: <venv の python> analysis/worse_dual2_20261212/brazil3/hsep.py <問題> <印> [秒] (HIGHS_SEP_OFF は環境変数で)。結果は hsep.jsonl、ログは hsep_<問題>_<印>.log.gz"""
 import gzip, json, os, re, subprocess, sys
 from pathlib import Path
 D = Path(__file__).resolve().parent; WT = D.parents[2]
@@ -10,6 +10,8 @@ p, tag = sys.argv[1], sys.argv[2]; tl = float(sys.argv[3]) if len(sys.argv) > 3 
 code = r'''
 import highspy, sys
 h = highspy.Highs(); h.setOptionValue("log_to_console", True); h.setOptionValue("threads", 1); h.setOptionValue("time_limit", float(sys.argv[2]))
+import os
+if os.environ.get("HSEP_ROOT"): h.setOptionValue("mip_max_nodes", 1)
 h.readModel(sys.argv[1]); h.run(); i = h.getInfo()
 print("RESULT", i.mip_dual_bound, i.objective_function_value, i.mip_node_count, flush=True)
 '''
@@ -27,7 +29,7 @@ for l in sep:
 res = re.search(r"RESULT (\S+) (\S+) (\S+)", pr.stdout)
 row = {"problem": p, "tag": tag, "off": os.environ.get("HIGHS_SEP_OFF", ""), "rounds": len(sep), "new_cuts": tot,
        "bound": float(res.group(1)) if res else None, "objective": float(res.group(2)) if res else None, "nodes": int(res.group(3)) if res else None,
-       "restart": [l for l in txt.splitlines() if "restarting" in l or "Restarting" in l][:4]}
+       "root_only": bool(os.environ.get("HSEP_ROOT")), "restart": [l for l in txt.splitlines() if "restarting" in l or "Restarting" in l][:4]}
 with open(D / "hsep.jsonl", "a") as f:
     f.write(json.dumps(row) + "\n")
 print(row)
