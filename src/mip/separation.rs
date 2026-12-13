@@ -9678,6 +9678,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 true
             };
             let mut nb = 0usize;
+            // 試作 `ENOMOTO_MIP_PARHOLD` の `c` ([`super::fj::sep_hold`]): 根の段の主の分離の並列を区間に数える
+            let _ph = super::fj::sep_hold(nth);
             let cpus: Vec<f64> = std::thread::scope(|sc| {
                 let hs: Vec<_> = (0..nth)
                     .map(|_| {
@@ -10321,6 +10323,8 @@ fn sep_parallel_parts(c: &SepParCtx, row_m: usize, zh_on: bool, clique: Option<&
     let hnfcut_st = super::hnfcut::snapshot();
     let cutclq_st = super::cutclq::snapshot();
     let cutclq_ref = &cutclq_st;
+    // 試作 `ENOMOTO_MIP_PARHOLD` の `c` ([`super::fj::sep_hold`]): 根の段の主の分離の並列を区間に数える
+    let _ph = super::fj::sep_hold(nth);
     let parts: Vec<(Vec<(usize, Vec<Candidate>)>, f64)> = std::thread::scope(|sc| {
         let hs: Vec<_> = (0..nth)
             .map(|_| {
@@ -10592,6 +10596,8 @@ fn gen_cuts_parallel(
     // (逐次の分離の `push` の確かめを通らない道)
     let dbg_x: Option<Vec<f64>> = if env_str!("ENOMOTO_MIP_INTVUB_CHECK").is_some() { super::solver::DEBUG_SOL.with(|d| d.borrow().clone()) } else { None };
     let dbg_ref = &dbg_x;
+    // 試作 `ENOMOTO_MIP_PARHOLD` の `c` ([`super::fj::sep_hold`]): 根の段の主の分離の並列を区間に数える
+    let _ph = super::fj::sep_hold(nth);
     let parts: Vec<(Vec<(usize, Vec<Candidate>)>, f64)> = std::thread::scope(|sc| {
         let hs: Vec<_> = (0..nth)
             .map(|t| {
