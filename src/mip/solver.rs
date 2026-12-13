@@ -2500,6 +2500,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     pub(super) cutpar_ad: (f64, f64),
     /// 試作 `ENOMOTO_MIP_CUTPAR_ADAPT` の `w`: (前の選びの時の手間の時計、それまでの伸びの合計、それまでの手間の合計)
     pub(super) cutpar_w: (f64, f64, f64),
+    /// 試作 `ENOMOTO_MIP_ZH_ADAPT`: zero-half を止めたか ([`super::separation`] の `zh_adapt_keep`)
+    pub(super) zh_adapt_off: bool,
     /// 経路集約の始点の行の開始位置 (ラウンドごとにずらす)
     pub(super) path_offset: usize,
     /// 試作 `ENOMOTO_MIP_LASSOAGG=s` ([`super::lassoagg`]): 次の分離のラウンドで lasso の集約を足す (伸びが鈍って止める判定が出たときだけ立てる)
@@ -9512,6 +9514,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         cutsel_factor: 0.9,
         cutpar_ad: (f64::NAN, f64::NAN),
         cutpar_w: (f64::NAN, 0.0, 0.0),
+        zh_adapt_off: false,
         path_offset: 0,
         lasso_round: false,
         mcf_nets: None,
