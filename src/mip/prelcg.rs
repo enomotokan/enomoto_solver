@@ -494,6 +494,11 @@ impl Host for PHost<'_> {
     fn on_solution(&mut self, x: &[f64]) {
         let z = self.p.objective(x) - self.p.offset;
         super::phase_inc("prelcg_sol", Some(z + self.p.offset));
+        // 全体の暫定解の記録 (最初の解の時刻・`ENOMOTO_MIP_TRACE_INC`) にもその時点で入れる。今までは前処理の終わりまで記録されず、
+        // 最初の解の時刻が前処理の長さだけ遅れて見えた (analysis/lockfill_20261213)。記録だけで道筋は変えない
+        if self.p.is_feasible(x, 1e-6) {
+            super::record_incumbent(z + self.p.offset);
+        }
         if self.sol.is_none() || z <= self.lim {
             *self.sol = Some(x.to_vec());
         }

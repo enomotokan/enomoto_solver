@@ -1949,6 +1949,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     lcgp_ar: Option<Box<super::lcgprimal::Ar>>,
     /// 真の間、[`Self::lcg_engine_run_under`] が木に入れる節に LCG でなく出どころ「heur」の印を付ける (LCGPRIMAL の腕 2・3 の 1 スレッドの回)
     pub(super) lcg_heur_mark: bool,
+    /// 試作 `ENOMOTO_MIP_LOCKFILL` ([`super::lockfill`]): 探索役を目的を外して回す (目的の列を渡さない) 間だけ真
+    pub(super) lcg_noobj: bool,
     /// `b`・`c`: 暫定解がない間の取り分の回を、今の探索と回のどちらに使うか ([`super::lcgprimal::Pick`])
     lcgp_pick: super::lcgprimal::Pick,
     /// 試作 `ENOMOTO_MIP_LCGPRIMAL` の `r` (腕 4、RUINLM) の状態と、暫定解がある間の取り分の回を今の探索と腕 4 のどちらに使うか
@@ -1970,6 +1972,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     /// `GAPALLOC` の `b`: 腕ごとの直前の 1 回の手間と、前に [`Self::gap_tick_b`] を呼んだ時の手間 (木の 1 ノードの手間)
     gab_last: [f64; 5],
     gab_prev_tk: Option<f64>,
+    /// `GAPALLOC` の `h`: 今の切れを始めた時のギャップ g ([`super::gapalloc::gap`]、暫定解がなければ ∞)
+    gab_g0: f64,
     /// `GAPALLOC` の `b`: 大近傍探索の腕を選んだ時の 1 回の長さ (手間)
     gab_lns_budget: f64,
     /// 前回の LCG の腕の 1 回の終わりの、LCG の節が木で効いた回数 ([`Solver::lcg_tree_uses`]) と、その 1 回が外れで当たりに直せるか
@@ -9142,6 +9146,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         lcgp_dfrac: 0.0,
         lcgp_ar: None,
         lcg_heur_mark: false,
+        lcg_noobj: false,
         lcgp_pick: super::lcgprimal::Pick::default(),
         ruin: None,
         ruin_pick: super::lcgprimal::Pick::default(),
@@ -9153,6 +9158,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         gab: None,
         gab_last: [0.0; 5],
         gab_prev_tk: None,
+        gab_g0: f64::INFINITY,
         gab_lns_budget: 0.0,
         hy_lcg_use: 0,
         hy_lcg_flip: false,
@@ -12369,7 +12375,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
     pub(super) fn lcg_engine_run_under(&mut self, eng: &mut super::lcg::Engine, budget_ticks: f64, secs: f64, max_restarts: u64, assum: &[super::conflict_pool::Lit]) -> (super::lcg::Under, super::lcg::Out) {
         let p = self.p;
         let phase = self.lcg_phase();
-        let obj: Vec<(usize, f64)> = (0..p.n).filter(|&j| p.cost[j] != 0.0).map(|j| (j, p.cost[j])).collect();
+        // 試作 `LOCKFILL` ([`Self::lockfill_run`]): 目的を外した実行可能性だけの探索 (目的の列を渡さない)
+        let obj: Vec<(usize, f64)> = if self.lcg_noobj { Vec::new() } else { (0..p.n).filter(|&j| p.cost[j] != 0.0).map(|j| (j, p.cost[j])).collect() };
         // `ENOMOTO_MIP_LCG2` の値に `x` があれば論理の制約の見方を使わない (切り分け用)
         let use_logic = !env_str!("ENOMOTO_MIP_LCG2").is_some_and(|v| v.contains('x'));
         let mut logic = if use_logic { self.logic.take().or_else(|| Some(super::logic::LogicView::build(p, &self.dom.global_lo, &self.dom.global_up))) } else { None };
@@ -12473,6 +12480,80 @@ impl<'a, L: MipLp> Solver<'a, L> {
     }
 
     /// 根の定義域から LCG の探索役 (`hy_lcg`) を作る (まだなければ)。根の定義域が伝播で矛盾すれば作らず `false`
+    /// 試作 `ENOMOTO_MIP_LOCKFILL` ([`super::lockfill`]): ロックの向きの仮定 ([`super::lockfill::lock_lits`]) の下で、全体の探索役を
+    /// 目的を外して回す (手間の予算 [`super::lockfill::budget`])。解は探索役の `on_solution` が暫定解にする。矛盾したら核の列の仮定を
+    /// 外して解き直す。仮定なしで閉じた (打ち切り値なしで実行不能) ときは何もしない (以後の道が同じことを示す)
+    fn lockfill_run(&mut self) {
+        let t0 = Instant::now();
+        let p = self.p;
+        let (mut lits, st) = super::lockfill::lock_lits(p, &self.dom.global_lo, &self.dom.global_up);
+        let n0 = lits.len();
+        let budget = super::lockfill::budget();
+        if !self.hy_lcg_ensure() {
+            return;
+        }
+        let Some(mut eng) = self.hy_lcg.take() else { return };
+        let tk0 = crate::ticks::total();
+        let (mut calls, mut cores, mut dropped) = (0u32, 0u32, 0usize);
+        let mut how = "budget";
+        self.lcg_noobj = true;
+        self.lcg_heur_mark = true;
+        let lab = INCSRC_TAG.with(|t| t.replace("LOCKFILL"));
+        while self.incumbent.is_none() && !self.time_up() {
+            let left = budget - (crate::ticks::total() - tk0);
+            if left <= 0.0 {
+                break;
+            }
+            calls += 1;
+            let (u, _) = self.lcg_engine_run_under(&mut eng, left, 1e9, u64::MAX, &lits);
+            let u = super::lcgprimal::untaint(u, eng.is_tainted());
+            match u {
+                super::lcg::Under::Sat(_) => {
+                    how = "solution";
+                    break;
+                }
+                super::lcg::Under::Unsat { core, .. } if !core.is_empty() => {
+                    cores += 1;
+                    let drop: std::collections::HashSet<usize> = core.iter().map(|&(j, _, _)| j).collect();
+                    let before = lits.len();
+                    lits.retain(|l| !drop.contains(&l.0));
+                    dropped += before - lits.len();
+                    if lits.len() == before {
+                        how = "core outside the assumptions";
+                        break;
+                    }
+                }
+                super::lcg::Under::Unsat { .. } => {
+                    how = "closed without assumptions";
+                    break;
+                }
+                _ => break,
+            }
+        }
+        INCSRC_TAG.with(|t| t.set(lab));
+        self.lcg_heur_mark = false;
+        self.lcg_noobj = false;
+        self.hy_lcg = Some(eng);
+        if self.incumbent.is_some() {
+            how = "solution";
+        }
+        if self.params.verbose {
+            eprintln!(
+                "MIP: LOCKFILL: {} of {} free integers assumed at a lock-free bound (up {}, down {}, no locks {}); {calls} LCG calls, {cores} cores dropped {dropped} assumptions; ticks {:.3e} of {:.3e}; {how}, incumbent {:?} ({:.2}s, at {:.2}s)",
+                n0,
+                st.free_int,
+                st.up,
+                st.down,
+                st.none,
+                crate::ticks::total() - tk0,
+                budget,
+                self.incumbent.as_ref().map(|(z, _)| *z),
+                t0.elapsed().as_secs_f64(),
+                self.start.elapsed().as_secs_f64()
+            );
+        }
+    }
+
     fn hy_lcg_ensure(&mut self) -> bool {
         if self.hy_lcg.is_some() {
             return true;
@@ -17351,6 +17432,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 試作 `ENOMOTO_MIP_PRELCG`: 前処理で回した探索役と学んだ節を、根の LP の前に受け取る (LCG を回すかは取り分の規則のまま)
         if super::prelcg::on() && !self.params.submip && self.pool_tid == 0 && self.params.restarts == 0 && self.hy_metrics_on() {
             let _ = self.hy_lcg_ensure();
+        }
+        // 試作 `ENOMOTO_MIP_LOCKFILL` ([`super::lockfill`]): 暫定解がまだなければ、ロックの向きに固定して LCG で埋める
+        if super::lockfill::on() && self.snap.is_none() && !self.params.submip && self.pool_tid == 0 && self.params.restarts == 0 && self.incumbent.is_none() && !self.dom.infeasible {
+            self.lockfill_run();
         }
         // 試作 `ENOMOTO_MIP_ROOTLCG`: 根の LP の前 (FJ などの解が出た後) にも全体の LCG を回す
         if self.root_lcg_tick("before the root LP") {
@@ -27896,6 +27981,33 @@ impl<'a, L: MipLp> Solver<'a, L> {
         w + wu + first
     }
 
+    /// 今のギャップ g ([`super::gapalloc::gap`]、閉じたら 0、暫定解がなければ ∞)
+    fn gab_gap(&self) -> f64 {
+        if self.dom.root_dead {
+            return 0.0;
+        }
+        super::gapalloc::gap(self.incumbent.as_ref().map(|(z, _)| *z), self.global_lower_bound())
+    }
+
+    /// `GAPALLOC` の `h` (HEAD5 経由の利用者の案): 1 回の成果を「ギャップの縮みの割合」と「木の残りの重みの減り」(`r`、閉じた重み +
+    /// 改善で刈れた重み) の半分ずつにする。どちらも 0〜1 の割合。ギャップの縮みの割合 = (始めの g − 今の g) ÷ 始めの g で、最初の解
+    /// (∞ → 有限) と閉じた (→ 0) は 1。重みだけ (b) では下界が遠い問題の改善が 0 になり、差の割合だけ (`u`) では木の問題で解の側に
+    /// 寄りすぎたのを、両方の半分で釣り合わせる。`h` がなければ `r` のまま
+    fn gab_mix(&self, r: f64, closed: bool) -> f64 {
+        if !super::gapalloc::has('h') {
+            return r;
+        }
+        let (g0, g1) = (self.gab_g0, if closed { 0.0 } else { self.gab_gap() });
+        let gf = if !g0.is_finite() {
+            if g1.is_finite() { 1.0 } else { 0.0 }
+        } else if g0 > 0.0 {
+            ((g0 - g1) / g0).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        0.5 * gf + 0.5 * r.clamp(0.0, 1.0)
+    }
+
     /// 試作 `ENOMOTO_MIP_GAPALLOC` の段 1 を使うか (1 スレッドの外側の木、LCG の専用スレッドなし)
     fn ga_active(&self) -> bool {
         (super::gapalloc::on() || super::gapalloc::has('b')) && !self.params.submip && self.pool.is_none() && self.params.threads <= 1 && self.lcgt.is_none() && self.snap.is_none()
@@ -27939,6 +28051,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             let closed = self.dom.root_dead;
             let r = if k == 0 { (w0 - w_now).max(0.0) + self.share_reward(lim0, had, closed) } else { self.share_reward(lim0, had, closed) };
+            let r = self.gab_mix(r, closed);
             g.0.note(k, r, tk - t0);
             if k == 3 {
                 self.gab_last[3] = (tk - t0).max(1.0);
@@ -27949,6 +28062,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let k = g.0.pick(&[true, true, has_inc, has_inc, has_inc], w_now);
         let lim0 = self.prune_limit();
         g.1 = Some((k, tk, w_now, lim0, has_inc));
+        self.gab_g0 = self.gab_gap();
         // 腕の 1 回の長さ (FMjE の案、LCGBANK の traininstance6 の件): 最初の 1 回は木の 1 ノードの手間 (自然な単位)。2 回目からは
         // 直前の 1 回 × 2 × 効率の取り分 (腕の成果 ÷ 手間 を木と比べた割合 eff = r_k / (r_k + r_木)。成果の率には全部の腕の 1 回の成果の
         // 平均を 1 回分の事前として足す)。木と同じ効率なら同じ長さ、上なら伸び、成果 0 が続けば縮む。溜めた枠を一度に使う形はない
@@ -27965,6 +28079,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let eff = if rk + rt > 0.0 { rk / (rk + rt) } else { 0.5 };
             (self.gab_last[k] * 2.0 * eff).max(node_tk)
         };
+        // 1 切れは求解の残りの秒 (× 1e9 手間) を越えない (gapb1 の kumeu で、木に入るまでの手間から決めた大きい切れが時間の上限の
+        // 近くで選ばれ、600 秒の上限を 114 秒越えた。腕の中の LCG・Local-MIP・サブ MIP も壁時計の期限で止まる)
+        let slice = slice.min((self.secs_left() * 1e9).max(1.0));
         // 診断 `ENOMOTO_MIP_GAPALLOC_DIAG`: 選んだ腕・切れの手間・壁時計
         if self.params.verbose && env_str!("ENOMOTO_MIP_GAPALLOC_DIAG").is_some() {
             eprintln!("MIP: GAPALLOC b diag: arm {k} slice {slice:.3e} ({:.2}s)", self.start.elapsed().as_secs_f64());
@@ -27979,6 +28096,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 self.ga_phase_inc = false;
                 let closed = self.dom.root_dead;
                 let r = self.share_reward(lim0, has_inc, closed);
+                let r = self.gab_mix(r, closed);
                 let mut g = self.gab.take().unwrap();
                 let used = crate::ticks::total() - tk;
                 g.0.note(k, r, used);
