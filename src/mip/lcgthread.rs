@@ -144,6 +144,11 @@ pub(crate) struct Eff {
     pub g_tree: [f64; 2],
     /// `g`: LCG が学び直した (前に数えた節と同じ) 節の数
     pub g_dup: u64,
+    /// 試作 `ENOMOTO_MIP_GAPALLOC` の `m` (段 2 の始め): 木 (0)・LCG (1) の腕の Thompson 抽出 ([`super::gapalloc::ShareAlloc`])、
+    /// 今の木の切れの始め (0 番のスレッドの手間, その時の `p_tree`)、LCG の区切りの手間の [和, 数] (木の切れの長さ = その平均)
+    pub ga: Option<super::gapalloc::ShareAlloc>,
+    pub ga_ts: Option<(f64, f64)>,
+    pub ga_lt: (f64, u64),
 }
 
 impl Eff {
@@ -475,7 +480,9 @@ impl Shared {
     /// 段 2 (木の側、0 番のスレッドがノードごとに呼ぶ): 成果と木の秒を足し、木の役なら LCG に戻すかを決める。
     /// `now` は求解の始めからの秒、`w` は開いたノードの重み (全スレッド)、`cnt` は 0 番のスレッドで LCG の節が効いた数、
     /// `n_tree` は木のスレッドの数 (入れ替わりのスレッドを含む)、`gt` は木が締めた大域の境界の分 (`g` で使う)
-    pub(crate) fn account(&self, now: f64, w: f64, cnt: u64, n_tree: usize, gt: f64, conf: u64, share: f64) {
+    /// `tk0` は 0 番のスレッドの手間 ([`crate::ticks::total`]、`GAPALLOC` の `m` の木の切れに使う)
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn account(&self, now: f64, w: f64, cnt: u64, n_tree: usize, gt: f64, conf: u64, share: f64, tk0: f64) {
         let mut e = self.eff.lock().unwrap();
         let lcg_role = self.role_lcg();
         let g = has('g');
@@ -519,6 +526,39 @@ impl Shared {
         }
         e.prev = Some((now, w, cnt));
         e.prev_conf = conf;
+        // 試作 `GAPALLOC` の `m` (段 2 の始め、HEAD5 経由の利用者の方針): 木の役の間、木の切れ (LCG の区切りの手間の平均、0 番のスレッドの手間で
+        // 数える) ごとに、その切れの木の成果 (`p_tree` の増え) と木のスレッドの手間 (0 番のスレッドの手間 × 木のスレッドの数) を木の腕に記して、
+        // 次の腕を成果 ÷ 手間の Thompson 抽出 (1T の GAPALLOC と同じ `ShareAlloc`、割り引きは開いたノードの重みの比) で選ぶ。
+        // 前の形の「暫定解が変わった・待ちが倍になったら LCG に戻す」の決め打ちは使わない
+        if super::gapalloc::has('m') {
+            if !lcg_role && !self.closed.load(Ordering::Relaxed) {
+                let p_now = e.p_tree;
+                match e.ga_ts {
+                    None => e.ga_ts = Some((tk0, p_now)),
+                    Some((k0, p0)) => {
+                        let slice = if e.ga_lt.1 > 0 { e.ga_lt.0 / e.ga_lt.1 as f64 } else { 0.0 };
+                        if tk0 - k0 >= slice {
+                            let ga = e.ga.get_or_insert_with(|| super::gapalloc::ShareAlloc::new(2, 0x6A9C_110C_5EED_0002));
+                            ga.note(0, (p_now - p0).max(0.0), (tk0 - k0).max(1.0) * n_tree.max(1) as f64);
+                            let k = ga.pick(&[true, true], w);
+                            if k == 1 {
+                                e.ga_ts = None;
+                                e.flips[1] += 1;
+                                self.lcg_from_round.store(self.stat(3), Ordering::Release);
+                                if harm_on() {
+                                    let q = [e.p_lcg, e.p_tree, e.t_lcg, e.t_tree];
+                                    e.flip_log.push((now, 1, q));
+                                }
+                                self.role.store(ROLE_LCG, Ordering::Release);
+                            } else {
+                                e.ga_ts = Some((tk0, p_now));
+                            }
+                        }
+                    }
+                }
+            }
+            return;
+        }
         // 木の役のとき: LCG の効率が高い、暫定解 (打ち切り値) が変わった、待ちが倍になったら LCG に戻す
         if !lcg_role && !self.closed.load(Ordering::Relaxed) {
             let back = !e.tree_better() || self.limit_z() != e.parked_z || now - e.parked_at >= e.parked_at;
@@ -1457,7 +1497,20 @@ pub(crate) fn spawn(
                 if !gain_g {
                     e.p_lcg += cube_gain;
                 }
-                if stage2 && sh.swing.load(Ordering::Relaxed) && e.tree_better() {
+                // 試作 `GAPALLOC` の `m`: この区切りの成果と手間を LCG の腕に記して、次の腕を Thompson 抽出で選ぶ (木なら木の役にする)
+                let to_tree = if super::gapalloc::has('m') {
+                    let seg_tk = (crate::ticks::total() - k0).max(1.0);
+                    let seg_gain = lcgp_gain + ruin_gain + if gain_g { gain } else { cube_gain };
+                    e.ga_lt.0 += seg_tk;
+                    e.ga_lt.1 += 1;
+                    let w = e.prev.map_or(1.0, |p| p.1);
+                    let ga = e.ga.get_or_insert_with(|| super::gapalloc::ShareAlloc::new(2, 0x6A9C_110C_5EED_0002));
+                    ga.note(1, seg_gain, seg_tk);
+                    stage2 && sh.swing.load(Ordering::Relaxed) && ga.pick(&[true, true], w) == 0
+                } else {
+                    stage2 && sh.swing.load(Ordering::Relaxed) && e.tree_better()
+                };
+                if to_tree {
                     let now = start.elapsed().as_secs_f64();
                     e.parked_at = now;
                     e.parked_z = sh.limit_z();
