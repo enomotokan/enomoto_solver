@@ -497,3 +497,7 @@ crash 0、最適値の食い違い 0。集計は `analysis/worse_dual2_20261212/
 - 型 Q のほかの 5 問には同じ形の列はなく、変わらない。
 - 正しさの確かめ: 判定が働く形を狙った fuzz (`scripts/mip_fuzz_implint.py`、整数の係数・右辺で費用つきの連続列が 2〜4 本の不等式行に入る。
   ときどき判定が成り立たない形を混ぜる) と、既存の `mip_fuzz_vs_highs.py` を、印ありで 1T・4T に回す (HiGHS の最適値と突き合わせ)。
+- fuzz (印あり、HiGHS 1.16.1 の最適値と突き合わせ、相対ギャップ 1e-9): `mip_fuzz_implint.py` 500 問 (seed 0〜) と 1 万問 (seed 1000〜) を 1T・4T、
+  `mip_fuzz_vs_highs.py` 300 問を 1T・4T。**食い違いはどれも 0**。`mip_fuzz_implint.py` で広げた判定が働くのは約 9% の問題
+  (seed 0〜199 で 18 問、診断 `ENOMOTO_MIP_DUAL_IMPLINT_MULTI_LOG`)、1 万問ではおよそ 900 問で働いた計算。
+- 木までの比べ (P58 + lcgproof + assign1-5-8、60 秒、def 対 implint) の台本は `cmp_implint.py` (版 9d0033e21 以降)。
