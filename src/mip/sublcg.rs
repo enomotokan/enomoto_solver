@@ -47,18 +47,29 @@ pub(super) fn on() -> bool {
     has('r') || has('n') || has('a')
 }
 
-/// 呼び手の名前 (`heur_label`) から腕を決める (0 = RINS、1 = RENS、2 = ALNS)。前段を回さない腕なら `None`
-pub(super) fn kind(label: &str) -> Option<usize> {
-    let k = if label.contains("ALNS") {
-        2
+/// 呼び手の名前 (`heur_label`) から腕を引く (0 = RINS、1 = RENS、2 = ALNS)。サブ MIP の腕でなければ `None`
+fn label_kind(label: &str) -> Option<usize> {
+    if label.contains("ALNS") {
+        Some(2)
     } else if label.contains("RINS") {
-        0
+        Some(0)
     } else if label.contains("RENS") {
-        1
+        Some(1)
     } else {
-        return None;
-    };
-    has(['r', 'n', 'a'][k]).then_some(k)
+        None
+    }
+}
+
+/// 呼び手の名前から腕を決める。前段を回さない腕なら `None`
+pub(super) fn kind(label: &str) -> Option<usize> {
+    label_kind(label).filter(|&k| has(['r', 'n', 'a'][k]))
+}
+
+/// 前段を付けるかを呼び手が決める版 (Solver の `submip_front`)。
+/// 環境変数が付いていればその文字に従い、付いていなければ全部 (`rna` と同じ) を前段の対象にする
+/// (GAPALLOC b の下の段の腕「前段つきの大近傍探索」が、その 1 回だけ欄を立てる)
+pub(super) fn kind_for(label: &str) -> Option<usize> {
+    if on() { kind(label) } else { label_kind(label) }
 }
 
 pub(super) const KINDS: [&str; 3] = ["RINS", "RENS", "ALNS"];

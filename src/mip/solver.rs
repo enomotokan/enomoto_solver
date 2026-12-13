@@ -2004,6 +2004,9 @@ pub(super) struct Solver<'a, L: MipLp> {
     gab: Option<Box<(super::gapalloc::ShareAlloc, Option<(usize, f64, f64, f64, bool)>, bool, f64)>>,
     /// `GAPALLOC` の `b`: 腕ごとの直前の 1 回の手間と、前に [`Self::gap_tick_b`] を呼んだ時の手間 (木の 1 ノードの手間)
     gab_last: [f64; 7],
+    /// サブ MIP (RINS・RENS・ALNS) の前に SUBLCG の前段を付けるか。既定は `ENOMOTO_MIP_SUBLCG` と同じ
+    /// (GAPALLOC b の下の段の腕が、その 1 回だけ立てる)
+    pub(super) submip_front: bool,
     /// `GAPALLOC` の `2` (2 段の選び): 下の段 (改善の集まりの中の腕) の Thompson 抽出と、腕を選んだ時の暫定解の目的値
     gab_low: Option<super::gapalloc::ShareAlloc>,
     gab_z0: f64,
@@ -7648,8 +7651,8 @@ pub fn solve(p: &MipProblem, params: MipParams) -> MipResult {
     if !params.submip && params.restarts == 0 && super::alns_cp::on() && env_str!("ENOMOTO_MIP_LOG").is_some() {
         super::alns_cp::summary();
     }
-    // 試作 `ENOMOTO_MIP_SUBLCG` の数え (試作を付けた回だけ。計測の台本が result.sublcg に拾う)
-    if !params.submip && params.restarts == 0 && super::sublcg::on() {
+    // 試作 `ENOMOTO_MIP_SUBLCG` の数え (試作を付けた回と、ログを出す回。前段を回していなければ何も出ない。計測の台本が result.sublcg に拾う)
+    if !params.submip && params.restarts == 0 && (super::sublcg::on() || env_str!("ENOMOTO_MIP_LOG").is_some()) {
         super::sublcg::summary();
     }
     // 試作 `ENOMOTO_MIP_NODEROLE`: 回数と役の統計
@@ -9239,6 +9242,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         ga_lcg: None,
         ga_lns: None,
         gab: None,
+        submip_front: super::sublcg::on(),
         gab_last: [0.0; 7],
         gab_low: None,
         gab_z0: f64::INFINITY,
