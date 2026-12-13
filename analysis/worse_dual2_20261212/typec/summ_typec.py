@@ -3,7 +3,7 @@ import gzip,re,glob,sys
 P="physiciansched3-3 netdiversion leo1 germanrr uccase9 neos-2746589-doon bab2 neos-5195221-niemur supportcase40".split()
 rr=re.compile(r"MIP: cut round (\d+): (\d+) cuts \(of (\d+), sep ([\d.]+)s, LP (\d+) iters\).*obj ([-\d.e+]+) \(([\d.]+)s\)")
 for p in P:
-    for a in ["def","par05","stall","both"]:
+    for a in sys.argv[1:] or ["def","par05","stall","both"]:
         f=f"logs/{p}_ours_{a}.log.gz"
         L=gzip.open(f,'rt',errors='replace').read().splitlines()
         R=[m.groups() for m in map(rr.search,L) if m]
