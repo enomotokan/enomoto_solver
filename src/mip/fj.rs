@@ -563,7 +563,8 @@ pub(crate) static PAR_EXTRA: std::sync::atomic::AtomicUsize = std::sync::atomic:
 static PAR_THREADS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 /// `ENOMOTO_MIP_PARHOLD=文字` (既定は切): どの並列の区間で解探しを休ませるか。`p` 前処理の並列の区間 (`PRBPAR` の P・`PARLCG` の裏の探索)、
-/// `r` 根の LP の内点法の並列の分解 ([`crate::interior_point::kkt::IpmKkt::factor`])
+/// `r` 根の LP の内点法の並列の分解 ([`crate::interior_point::kkt::IpmKkt::factor`])、`c` 根のカットの周と根のヒューリスティクスの段
+/// (主の分離の並列・裏のカット・PAR4ROLE の手伝い・ROOTLPP の手伝い・解発見スレッド。[`root_hold`]。PRECHAIN が根に残す本数も空きの数まで増やす)
 pub(crate) fn parhold(c: char) -> bool {
     env_str!("ENOMOTO_MIP_PARHOLD").is_some_and(|v| v.contains(c))
 }
@@ -602,13 +603,74 @@ impl Drop for ParHold {
     }
 }
 
+/// 求解のスレッドの数 ([`set_threads`] で置いた値。口を使わないなら 0)
+pub(crate) fn par_threads() -> usize {
+    PAR_THREADS.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// `ENOMOTO_MIP_PARHOLD` の `c` (根のカットの周と根のヒューリスティクスの段、HEAD5 の依頼 2026-12-13): 主の求解の根の流れ
+/// ([`root_begin`] から木の始めまで、主のスレッドの上) で口を使うか
+pub(crate) fn root_on() -> bool {
+    parhold('c') && par_threads() > 1 && ROOT_FLOW.with(|f| f.get())
+}
+
+/// `c`: 主の求解の根の LP の後に主のスレッドで呼ぶ (ここから木の始めまでが根の段)
+pub(crate) fn root_begin() {
+    if parhold('c') {
+        ROOT_FLOW.with(|f| f.set(true));
+    }
+}
+
+/// `c`: 主の流れの並列の区間 (分離の `thread::scope` で `nth` 本、主も 1 本として数える) の見張り
+pub(crate) fn sep_hold(nth: usize) -> ParHold {
+    ParHold::enter(if root_on() { nth.saturating_sub(1) } else { 0 })
+}
+
+thread_local! {
+    /// `c`: 根の段で主のほかに動く区間 (名前と見張り)。出入りは主の流れの決まった所 ([`root_hold`]・[`root_release`])。
+    /// 木の始めと次の求解の始めで全部下ろす ([`root_release_all`])
+    static ROOT_HOLDS: std::cell::RefCell<Vec<(&'static str, ParHold)>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// `c`: 主の求解の根の段の主のスレッドか ([`root_begin`] で立て、[`root_release_all`] で下ろす)
+    static ROOT_FLOW: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// `c`: 名前 `name` の区間に `extra` 本足す (同じ名前は重ねられる)。口を使わないなら何もしない
+pub(crate) fn root_hold(name: &'static str, extra: usize) {
+    if extra > 0 && root_on() {
+        ROOT_HOLDS.with(|h| h.borrow_mut().push((name, ParHold::enter(extra))));
+    }
+}
+
+/// `c`: 名前 `name` の区間の本数
+pub(crate) fn root_count(name: &'static str) -> usize {
+    ROOT_HOLDS.with(|h| h.borrow().iter().filter(|(n, _)| *n == name).map(|(_, p)| p.0).sum())
+}
+
+/// `c`: 名前 `name` の区間を全部下ろす
+pub(crate) fn root_release(name: &'static str) {
+    ROOT_HOLDS.with(|h| h.borrow_mut().retain(|(n, _)| *n != name));
+}
+
+/// `c`: 全部の区間を下ろし、根の段を終える (木の始め・求解の始め)
+pub(crate) fn root_release_all() {
+    ROOT_HOLDS.with(|h| h.borrow_mut().clear());
+    ROOT_FLOW.with(|f| f.set(false));
+}
+
 thread_local! {
     /// 解探しのスレッドの番号 (0 から。番号が空きの数以上の間は休む)。解探しのスレッドでなければ `None`
     pub(crate) static SEARCH_ID: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
 }
 
+thread_local! {
+    /// 解探しのスレッドの止めの合図 (立っていれば空きの数で休まない。止める側が join で待つので、休んだままだと止まらない:
+    /// 受け取られずに残った PARLCG の区間で空きが 0 のまま、求解の終わりの PRECHAIN の join で止まった。analysis/parlcg_20261213 4 節)
+    pub(crate) static HOLD_STOP: std::cell::RefCell<Option<Box<dyn Fn() -> bool>>> = const { std::cell::RefCell::new(None) };
+}
+
 fn hold_wanted() -> bool {
-    (FJ_THREAD.with(|f| f.get()) && FJ_HOLD.load(std::sync::atomic::Ordering::Relaxed)) || SEARCH_ID.with(|f| f.get()).is_some_and(|i| i >= free_cores())
+    (FJ_THREAD.with(|f| f.get()) && FJ_HOLD.load(std::sync::atomic::Ordering::Relaxed))
+        || (SEARCH_ID.with(|f| f.get()).is_some_and(|i| i >= free_cores()) && !HOLD_STOP.with(|h| h.borrow().as_ref().is_some_and(|f| f())))
 }
 
 /// 解探しのスレッドの休みの点 (区切りで呼ぶ)。休む印が立っていれば下りるまで待ち、待った秒を時間の枠に足す
