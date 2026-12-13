@@ -244,6 +244,14 @@ pub(super) fn stronglp1_has(c: char) -> bool {
     env_str!("ENOMOTO_MIP_STRONGLP1").is_some_and(|v| v.contains(c) || (c == 's' && v == "1"))
 }
 
+/// 試作 `ENOMOTO_MIP_GSHARE` (既定は切、analysis/globalshare_20261213): 大域的に正しい情報の受け渡しの抜けを埋める。文字ごとに 1 つ。
+/// - `s`: 木を分け合う従が終わるとき (`finish`) に自分の大域的な境界を共有の境界に書き、主は従を合流させた後 (`join_workers`) に
+///   共有の境界を読む。今は 64 ノードおき (`TREE_SYNC_EVERY`) にしか書かないので、従が最後の 63 ノードまでに締めた大域的な境界が、
+///   木の中の再スタートの子の問題・再スタートの判定に入らない。書くのはどれも大域的な境界 (打ち切り値より良い解について正しい) だけ
+pub(super) fn gshare(c: char) -> bool {
+    env_str!("ENOMOTO_MIP_GSHARE").is_some_and(|v| v.contains(c))
+}
+
 pub(super) fn noderole(c: char) -> bool {
     env_str!("ENOMOTO_MIP_NODEROLE").is_some_and(|v| v.contains(c))
 }
@@ -43718,6 +43726,14 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if pool.unresolved.load(Ordering::Relaxed) {
             self.unresolved = true;
         }
+        // 試作 `ENOMOTO_MIP_GSHARE` の `s` ([`gshare`]): 従が終わる前に書いた大域的な境界を読む (木の中の再スタートの子の問題に入る)
+        if gshare('s') && !self.dom.infeasible {
+            let n0 = self.pool_stats[2];
+            self.sync_global_bounds();
+            if self.params.verbose {
+                eprintln!("MIP: GSHARE s: {} global bounds pulled from the workers after joining them", self.pool_stats[2] - n0);
+            }
+        }
         // `ENOMOTO_MIP_TREEFIX` (試作): 仕事の集計を出す
         self.treefix_summary(&pool);
         // 従が見つけた解は受信箱 (`take_inbox`) で主に届く。主が共有の待ち行列を待っている間 (`pool_acquire`) は受信箱を見ないので、
@@ -43894,6 +43910,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
     }
 
     fn finish(&mut self, status: MipStatus, best_bound: f64) -> MipResult {
+        // 試作 `ENOMOTO_MIP_GSHARE` の `s` ([`gshare`]): 木を分け合う従は、終わる前に自分の大域的な境界を共有の境界に書く
+        if gshare('s') && self.snap.is_some() && self.pool.is_some() && !self.dom.infeasible {
+            self.sync_global_bounds();
+        }
         // 試作 `ENOMOTO_MIP_LCGTHREAD`: LCG のスレッドを止める (残りの解は取り込む)
         self.lcgt_stop();
         // 診断 `ENOMOTO_MIP_LCGWASTE`: まとめを出す
