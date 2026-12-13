@@ -1256,10 +1256,11 @@ fn ext_check(iter_idx: usize, stage_b: bool, bound: impl FnOnce() -> f64) -> boo
     if let Some((pr, last)) = EXT_PROG.with(|x| x.get()) {
         if iter_idx >= pr.from && (iter_idx - pr.from) % pr.window.max(1) == 0 {
             // 段階 B でなければ双対の目的値が下界にならないので、そこで打ち切る (今までの反復の上限と同じ)。
-            // 試作 `ENOMOTO_MIP_CUTLP_STAGEA` (既定は切、analysis/worse_dual2_20261212 の 16 節): 段階 A では進みを測れないので打ち切らず、
+            // `ENOMOTO_MIP_CUTLP_STAGEA` (2026-12-13 に既定に入れた、0・off で前の形。analysis/worse_dual2_20261212 の 16・17 節): 段階 A では進みを測れないので打ち切らず、
             // 安全網の上限 (`ExtControl::iteration_limit`) まで続ける (leo1 は根のカットの 4 回目の LP が 1000 反復で段階 A のまま打ち切られ、
-            // カットを外して根のカットのループが 1.1 秒で終わっていた。HiGHS は 625 ラウンド回して根で 3.886e8 → 3.960e8)
-            if !stage_b && !env_str!("ENOMOTO_MIP_CUTLP_STAGEA").is_some_and(|v| v != "0") {
+            // カットを外して根のカットのループが 1.1 秒で終わっていた。HiGHS は 625 ラウンド回して根で 3.886e8 → 3.960e8)。
+            // 既定に入れた根拠: P58 + lcgproof の 60 秒の時間比 1T 1.000・4T 1.013 / 0.985 (種 1 / 2) で中立、判定の穴の直し、leo1 の根の下界 3.8958e8 → 3.8992e8
+            if !stage_b && env_def!("ENOMOTO_MIP_CUTLP_STAGEA", "1").is_none() {
                 EXT_STOP.with(|x| x.set(ExtStop::IterationLimit));
                 EXT_PROG_STOPPED.with(|x| x.set(Some((iter_idx, f64::NAN, f64::NAN))));
                 return true;

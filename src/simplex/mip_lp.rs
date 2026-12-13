@@ -1031,6 +1031,14 @@ fn shift_of(lo: f64, up: f64) -> f64 {
     }
 }
 
+/// 診断 `ENOMOTO_MIP_REBUILD_DIAG` が有効か
+pub fn rebuild_diag_on() -> bool {
+    env_str!("ENOMOTO_MIP_REBUILD_DIAG").is_some()
+}
+
+/// [`rebuild_diag_on`] の数 (全部のスレッドの和): 標準形の作り直しの回数、そのときの行の非零の和、ナノ秒
+pub static REBUILD_DIAG: [std::sync::atomic::AtomicU64; 3] = [const { std::sync::atomic::AtomicU64::new(0) }; 3];
+
 impl TwoStageLp {
     /// MIP の LP を作る。試作 `ENOMOTO_MIP_LPSCALE=1` で条件 ([`Self::attach_tw`]) に当たれば、尺度をかけた双子も持つ。
     pub fn new(col_lo: &[f64], col_up: &[f64], cost: &[f64], rows: &[Vec<(usize, f64)>], row_lo: &[f64], row_up: &[f64]) -> Self {
@@ -1210,6 +1218,8 @@ impl TwoStageLp {
 
     fn rebuild(&mut self) {
         sid::xcount("n_rebuild");
+        // 診断 `ENOMOTO_MIP_REBUILD_DIAG` (analysis/deadline_20261213 の 10 節、解き方は変えない): 全部のスレッドの標準形の作り直しの回数・行の非零・秒
+        let t_rb = rebuild_diag_on().then(std::time::Instant::now);
         // 診断 `ENOMOTO_MIP_NODEPROF` (analysis/effaudit_20261204): 標準形を作り直した回数と行の非零の数
         if crate::mip::nodeprof::on() {
             crate::mip::nodeprof::count("lp_rebuild", self.rows.iter().map(|r| r.len() as u64).sum());
@@ -1220,6 +1230,12 @@ impl TwoStageLp {
         self.sigma = sigma;
         self.price_key = new_price_key();
         self.lu = None;
+        if let Some(t) = t_rb {
+            use std::sync::atomic::Ordering::Relaxed;
+            REBUILD_DIAG[0].fetch_add(1, Relaxed);
+            REBUILD_DIAG[1].fetch_add(self.rows.iter().map(|r| r.len() as u64).sum(), Relaxed);
+            REBUILD_DIAG[2].fetch_add(t.elapsed().as_nanos() as u64, Relaxed);
+        }
     }
 
     pub fn num_cols(&self) -> usize {

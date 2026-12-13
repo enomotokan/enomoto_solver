@@ -48,6 +48,7 @@ pub(crate) mod logic;
 pub(crate) mod lcg;
 pub(crate) mod clause_simp;
 pub(crate) mod lcgthread;
+pub(crate) mod lcglparm;
 pub(crate) mod lcgprimal;
 pub(crate) mod lockfill;
 pub(crate) mod proprepair;
@@ -786,6 +787,10 @@ pub(crate) struct CompTrace {
     best: Vec<f64>,
     /// 今解いている成分 (成分を並べて同時に解くときは `usize::MAX` で、各スレッドの [`COMP_CUR`] を見る)
     cur: usize,
+    /// 成分ごとの最初の根の LP の (値, 秒) と、根の下界 (成分の目的値。[`record_root_lp`]・[`record_root_bound`] が成分の中で書く。
+    /// 成分分解の終わりに [`comp_root_finish`] が全体の値 (定数 + 和) にまとめて [`RUN_STATS`] に置く。記録だけで求解の道筋は変えない)
+    root_lp: Vec<Option<(f64, f64)>>,
+    root_bound: Vec<Option<f64>>,
 }
 
 pub(crate) static INC_TRACE: std::sync::Mutex<IncTrace> = std::sync::Mutex::new(IncTrace { best: f64::INFINITY, comp: None });
@@ -838,7 +843,7 @@ fn trace_inc(t: f64, g: f64) {
 /// 成分分解の始まり・終わりを [`INC_TRACE`] に知らせる (`None` で終わり)
 pub(crate) fn trace_inc_comp(constant: f64, rep: Option<Vec<usize>>) {
     if let Ok(mut s) = INC_TRACE.lock() {
-        s.comp = rep.map(|rep| CompTrace { constant, best: vec![f64::INFINITY; rep.len()], rep, cur: usize::MAX });
+        s.comp = rep.map(|rep| CompTrace { constant, best: vec![f64::INFINITY; rep.len()], root_lp: vec![None; rep.len()], root_bound: vec![None; rep.len()], rep, cur: usize::MAX });
     }
 }
 
@@ -924,6 +929,11 @@ pub(crate) fn root_submip_ref_secs() -> Option<f64> {
 /// min(暫定解の目的値, その LP の値) なので、ここで切り詰める
 /// 最初の根の LP の目的値 `z` と秒 `secs` を記録する ([`RunStats::root_lp`]、最初の 1 回だけ)
 pub(crate) fn record_root_lp(z: f64, secs: f64) {
+    if comp_root_record(|c, k| {
+        c.root_lp[k].get_or_insert((z, secs));
+    }) {
+        return;
+    }
     if let Ok(mut s) = RUN_STATS.lock() {
         if s.root_lp.is_none() {
             s.root_lp = Some((z, secs));
@@ -933,10 +943,68 @@ pub(crate) fn record_root_lp(z: f64, secs: f64) {
 
 pub(crate) fn record_root_bound(z: f64) {
     let cb = comp_best_cur();
+    let clamp = env_str!("ENOMOTO_MIP_ROOT_BOUND_CLAMP").is_none_or(|v| v != "0");
+    if let Some(best) = cb {
+        // 成分分解の中: 成分の値として成分の表に置く (全体の値は [`comp_root_finish`] がまとめる)
+        let v = if clamp && best.is_finite() { z.min(best) } else { z };
+        if comp_root_record(|c, k| c.root_bound[k] = Some(v)) {
+            return;
+        }
+    }
     if let Ok(mut s) = RUN_STATS.lock() {
-        let clamp = env_str!("ENOMOTO_MIP_ROOT_BOUND_CLAMP").is_none_or(|v| v != "0");
         let best = cb.unwrap_or(s.best_z);
         s.root_bound = Some(if clamp && best.is_finite() { z.min(best) } else { z });
+    }
+}
+
+/// 成分分解の中なら、今の成分の番号で成分の表に `f` を当てて `true`。外 (または今の成分が分からない) なら `false`
+fn comp_root_record(f: impl FnOnce(&mut CompTrace, usize)) -> bool {
+    let Ok(mut s) = INC_TRACE.lock() else { return false };
+    let Some(c) = s.comp.as_mut() else { return false };
+    let k = comp_cur_of(c);
+    if k >= c.root_lp.len() {
+        return false;
+    }
+    f(c, k);
+    true
+}
+
+/// 成分分解の終わり ([`compsplit`] が [`trace_inc_comp`] の `None` の前に呼ぶ): 成分ごとの根の LP・根の下界を全体の値
+/// (定数 + 成分の値の和) にまとめて [`RUN_STATS`] の `root_lp`・`root_bound` に置く。根の LP を解かなかった成分 (前処理で閉じたなど) は、
+/// 写しなら代表の値、そうでなければその成分の結果の下界 `bounds[k]` を使う (秒は根の LP を解いた成分の和)。
+/// 前は成分の中の記録がそのまま残り、`root_lp_value` は最初に根の LP を解いた成分の値、`root_bound` は最後の成分の値 (どちらも定数とほかの
+/// 成分を含まない) になっていた (seymour1・uccase9、analysis/cutgap_20261213 1 節)。記録だけで求解の道筋は変えない
+pub(crate) fn comp_root_finish(bounds: &[f64]) {
+    let Ok(s) = INC_TRACE.lock() else { return };
+    let Some(c) = s.comp.as_ref() else { return };
+    if c.root_lp.len() != bounds.len() {
+        return;
+    }
+    let pick_lp = |k: usize| c.root_lp[k].or(c.root_lp[c.rep[k]]);
+    let pick_rb = |k: usize| c.root_bound[k].or(c.root_bound[c.rep[k]]);
+    let any_lp = (0..bounds.len()).any(|k| pick_lp(k).is_some());
+    let mut lp = c.constant;
+    let mut rb = c.constant;
+    let mut secs = 0.0;
+    for k in 0..bounds.len() {
+        match pick_lp(k) {
+            Some((z, t)) => {
+                lp += z;
+                secs += t;
+            }
+            None => lp += bounds[k],
+        }
+        rb += pick_rb(k).unwrap_or(bounds[k]);
+    }
+    let any_rb = (0..bounds.len()).any(|k| pick_rb(k).is_some());
+    drop(s);
+    if let Ok(mut st) = RUN_STATS.lock() {
+        if any_lp && lp.is_finite() {
+            st.root_lp = Some((lp, secs));
+        }
+        if any_rb && rb.is_finite() {
+            st.root_bound = Some(rb);
+        }
     }
 }
 
@@ -1243,6 +1311,11 @@ pub fn solve_mip(
             params.time_limit,
             t_entry.elapsed().as_secs_f64()
         );
+    }
+    // 診断 `ENOMOTO_MIP_REBUILD_DIAG`: LP の標準形の作り直し (全部のスレッド・サブ MIP を含む) の回数・行の非零・秒
+    if !params.submip && crate::simplex::mip_lp::rebuild_diag_on() {
+        let g = |k: usize| crate::simplex::mip_lp::REBUILD_DIAG[k].load(std::sync::atomic::Ordering::Relaxed);
+        eprintln!("MIP: REBUILD_DIAG rebuilds {} nonzeros {} secs {:.3} (solve {:.2}s)", g(0), g(1), g(2) as f64 * 1e-9, t_solve.elapsed().as_secs_f64());
     }
     // `ENOMOTO_MIP_SUBA_CUT` (試作): サブ MIP が打ち切り値より悪いとして捨てた解の数
     if params.verbose && solver::suba_cut() {

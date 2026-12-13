@@ -24,13 +24,8 @@
 //! - `1`: 全部 (`r`・`n`・`a`)
 //! - `r`: RINS、`n`: RENS、`a`: ALNS (ALNS-CP を含む)
 //! - `s`: 前段で解が出たらサブ MIP を解かない (既定は解く)
-//! - `l`: 軽い腕 (HEAD5 経由の利用者の承認、12/12)。RINS・RENS・ALNS の呼び出しごとに、同じ固定で次の 4 つの腕から 1 つを
-//!   「暫定解の改善 ÷ 手間」の Thompson 抽出 ([`super::gapalloc::ShareAlloc`]、腕の種類ごと) で選ぶ。決め打ちのしきい値は置かない。
-//!   - `heavy`: 今の形 (前段の LCG → サブ MIP)
-//!   - `light-fj`・`light-lm`: 固定を仮定にした LCG の伝播 → 締めた範囲で FJ か Local-MIP (LP なし、[`Light`]、
-//!     Fd1i の [`super::proprepair::repair`])。暫定解から始め、打ち切り値より刻み 1 つ良い目的に締める
-//!   - `chain`: 軽い腕 (FJ) で解が出たら、その解と暫定解の一致する整数列を固めた狭い近傍でサブ MIP を 1 回回す
-//!   暫定解がない間は `heavy` だけ。軽い腕は配分の口 ([`super::gapalloc::Solve`]) の形で書き、EwwjY の配分に差せる
+//!
+//! 軽い腕 (文字 `l`: LCG の伝播 → FJ・Local-MIP、つなぎ) は 12/13 に消した (analysis/sublcg3_20261212、HEAD5 経由の判断)。
 
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
@@ -69,23 +64,13 @@ pub(super) fn kind(label: &str) -> Option<usize> {
 pub(super) const KINDS: [&str; 3] = ["RINS", "RENS", "ALNS"];
 
 /// 数え (腕ごと、全スレッドの和)
-pub(super) const N_STAT: usize = 22;
+pub(super) const N_STAT: usize = 14;
 /// 0 呼び出し、1 仮定なし (飛ばした)、2 前段で解 (修理なし)、3 修理で救った (修理の後に解)、4 近傍が空 (core が空)、
 /// 5 サブ MIP に渡した、6 修理の回数 (core を外した回)、7 外した固定の列の数、8 渡した締め (境界)、9 渡した行、
 /// 10 前段の手間 (千手間 = 1e3 手間)、11 渡したサブ MIP が解を出した、12 前段の壁時計 (ミリ秒)、
-/// 13 学んだ節の単位伝播で近傍に点がないと分かった (サブ MIP を解かない)、
-/// 14〜17 腕 (`l`) を選んだ回数 (heavy, light-fj, light-lm, chain)、18〜21 その腕で暫定解が良くなった回数
+/// 13 学んだ節の単位伝播で近傍に点がないと分かった (サブ MIP を解かない)
 pub(super) const STAT_NAMES: [&str; N_STAT] = [
-    "calls", "no-assumption", "sat", "repaired", "empty", "passed", "repairs", "unfixed", "tightened", "rows", "kticks", "sub-found", "ms", "clause-empty",
-    "pick-heavy", "pick-fj", "pick-lm", "pick-chain", "win-heavy", "win-fj", "win-lm", "win-chain",
-];
-
-/// 腕 (`l`) の名前と番号
-pub(super) const ARMS: [&str; 4] = ["heavy", "light-fj", "light-lm", "chain"];
-pub(super) const A_HEAVY: usize = 0;
-pub(super) const A_FJ: usize = 1;
-pub(super) const A_LM: usize = 2;
-pub(super) const A_CHAIN: usize = 3;
+    "calls", "no-assumption", "sat", "repaired", "empty", "passed", "repairs", "unfixed", "tightened", "rows", "kticks", "sub-found", "ms", "clause-empty"];
 
 static STATS: [[AtomicU64; N_STAT]; 3] = [const { [const { AtomicU64::new(0) }; N_STAT] }; 3];
 
@@ -127,10 +112,6 @@ pub(super) struct Local {
     /// 前段の後に回したサブ MIP の手間の和と本数
     pub(super) sub_ticks: f64,
     pub(super) sub_n: f64,
-    /// 腕の選び (`l`、腕の種類 RINS・RENS・ALNS ごと)
-    pub(super) alloc: [Option<super::gapalloc::ShareAlloc>; 3],
-    /// 軽い腕を回した回数 (乱数の種)
-    pub(super) light_n: u64,
 }
 
 impl Local {
@@ -244,45 +225,6 @@ pub(super) fn clause_rows(cl: &[Vec<(usize, bool, f64)>], p: &super::problem::Mi
         rows.push((row, 1.0 - n1));
     }
     rows
-}
-
-/// 軽い腕: 固定を仮定にした LCG の伝播 → 締めた範囲で FJ か Local-MIP (配分の口の「解き方」、EwwjY の [`super::gapalloc::Solve`])
-pub(super) struct Light(pub super::proprepair::Fill);
-
-impl super::gapalloc::Solve for Light {
-    fn name(&self) -> &'static str {
-        match self.0 {
-            super::proprepair::Fill::Fj => "SUBLCG-light-fj",
-            super::proprepair::Fill::Lm => "SUBLCG-light-lm",
-        }
-    }
-
-    fn solve(&mut self, ctx: &super::gapalloc::Ctx, lcg: &mut dyn FnMut(&[super::conflict_pool::Lit], f64, bool) -> super::lcgprimal::UnderRes) -> super::gapalloc::Res {
-        let p = ctx.p;
-        let Some((_, x)) = ctx.inc.filter(|(_, x)| x.len() == p.n) else { return super::gapalloc::Res::default() };
-        // 固定しない列は全部 FJ・Local-MIP が動かす
-        let mut fixed = vec![false; p.n];
-        for &(j, _, _) in ctx.fix {
-            fixed[j] = true;
-        }
-        let free: Vec<usize> = (0..p.n).filter(|&j| !fixed[j]).collect();
-        let ask = super::proprepair::Ask { lo: ctx.lo, up: ctx.up, fix: ctx.fix, free: &free, u: ctx.u, start: x };
-        let o = super::proprepair::repair(p, &ask, self.0, ctx.work, ctx.seed, ctx.stop, lcg);
-        let mut r = super::gapalloc::Res { sol: o.sol, ticks: o.ticks, ..Default::default() };
-        match o.prop {
-            // 仮定なしで矛盾: 打ち切り値より良い解はどこにもない
-            super::proprepair::Prop::Closed => r.no_better = true,
-            // 核: この近傍 (の一部の固定) の中に打ち切り値より良い解はない。核そのものが「同時には成り立たない」節 (Below(U))
-            super::proprepair::Prop::Core(core) => {
-                r.no_better = true;
-                if !core.is_empty() {
-                    r.clauses = Some(super::conflict_pool::HeurClauses { cl: vec![core], lbd: Vec::new(), u: ctx.u - p.offset, who: "SUBLCG" });
-                }
-            }
-            _ => {}
-        }
-        r
-    }
 }
 
 #[cfg(test)]
@@ -432,6 +374,10 @@ impl<'a, L: super::lp_api::MipLp> super::solver::Solver<'a, L> {
         }
         if empty {
             add(k, 4, 1);
+            // 仮定によらない矛盾 (空の核) は、打ち切り値より良い解がどこにもないことの証 (tainted でない探索役の、大域的に正しい節だけによる)。
+            // LCG が閉じた時と同じに木を閉じる。閉じないと、この後の前段は手間 0 で同じ答えを返し続け、手間で止まる ALNS-CP の輪が終わらなかった
+            // (fuzz_objint の種 697、1T、12/13)
+            self.dom.root_dead = true;
             return Front::Done(Some((super::solver::MipStatus::Infeasible, false)));
         }
         if sat {
@@ -503,7 +449,7 @@ impl<'a, L: super::lp_api::MipLp> super::solver::Solver<'a, L> {
         self.sublcg.eng.take()
     }
 
-    /// 前段・軽い腕の手間の枠 ([`Local::budget`]。まだサブ MIP を測っていなければ、今のサブ MIP の時間の上限の手間と、
+    /// 前段の手間の枠 ([`Local::budget`]。まだサブ MIP を測っていなければ、今のサブ MIP の時間の上限の手間と、
     /// この求解がここまでに使った手間の小さい方を目安にする)
     pub(super) fn sublcg_budget(&self) -> f64 {
         self.sublcg.budget(self.sublcg_base())
@@ -514,85 +460,5 @@ impl<'a, L: super::lp_api::MipLp> super::solver::Solver<'a, L> {
         let (tl, _) = self.submip_time_limit();
         let spent = (crate::ticks::total() - self.ticks0).max(0.0);
         (tl.max(0.0) * 1e9).min(spent)
-    }
-
-    /// 軽い腕の手間の枠: 重い腕の 1 回の手間の見込み (前段の枠 + サブ MIP 1 本の手間の平均) と同じ。同じ手間の尺度で腕を比べる
-    /// (決め打ちの比を置かない。軽い腕が速く済めば、そのぶん手間あたりの成果が高く出る)
-    pub(super) fn sublcg_light_work(&self) -> f64 {
-        let base = self.sublcg_base();
-        self.sublcg.budget(base) + self.sublcg.sub_avg(base)
-    }
-
-    /// 腕を選ぶ (`l`。暫定解がない間は `heavy` だけ)。選んだ回数を数える
-    pub(super) fn sublcg_pick(&mut self, k: usize) -> usize {
-        if !has('l') {
-            return A_HEAVY;
-        }
-        let inc = self.incumbent.is_some();
-        let w = super::gapalloc::gap(self.incumbent.as_ref().map(|(z, _)| *z), self.global_lower_bound());
-        let seed = self.rng ^ 0x5355_424C_4347_0000 ^ k as u64;
-        let a = self.sublcg.alloc[k].get_or_insert_with(|| super::gapalloc::ShareAlloc::new(ARMS.len(), seed));
-        let arm = a.pick(&[true, inc, inc, inc], w);
-        add(k, 14 + arm, 1);
-        arm
-    }
-
-    /// 腕の 1 回の成果を記録する: 暫定解の改善の相対の量 (前 `z0`・後の暫定解) と手間
-    pub(super) fn sublcg_note(&mut self, k: usize, arm: usize, z0: Option<f64>, tk: f64) {
-        if !has('l') {
-            return;
-        }
-        let z1 = self.incumbent.as_ref().map(|(z, _)| *z);
-        let off = self.p.offset;
-        let r = match (z0, z1) {
-            (None, Some(_)) => 1.0,
-            (Some(a), Some(b)) => super::lcgprimal::rel_imp(a - off, b - off),
-            _ => 0.0,
-        };
-        if r > 0.0 {
-            add(k, 18 + arm, 1);
-        }
-        if let Some(a) = self.sublcg.alloc[k].as_mut() {
-            a.note(arm, r, tk);
-        }
-    }
-
-    /// 軽い腕を 1 回回す ([`Light`])。`sub` の固定 (大域の境界より締めた列の範囲) を近傍にする。解は木の受け入れの道に渡す。
-    /// 戻り値は (受け入れた解、近傍に良い解はないと示したか)
-    pub(super) fn sublcg_light(&mut self, sub: &super::problem::MipProblem, fill: super::proprepair::Fill, work: f64) -> (Option<Vec<f64>>, bool) {
-        use super::gapalloc::Solve;
-        let p = self.p;
-        let Some(x) = self.incumbent.as_ref().map(|(_, x)| x.clone()) else { return (None, false) };
-        let zx = p.objective(&x);
-        let (glo, gup) = (self.dom.global_lo.clone(), self.dom.global_up.clone());
-        let fix: Vec<(usize, f64, f64)> =
-            (0..p.n).filter(|&j| sub.col_lo[j] > glo[j] + 1e-9 || sub.col_up[j] < gup[j] - 1e-9).map(|j| (j, sub.col_lo[j], sub.col_up[j])).collect();
-        let Some(mut eng) = self.sublcg_take_engine() else { return (None, false) };
-        let u = self.prune_limit();
-        // 手間の枠で止める。壁時計は枠の秒の 10 倍の安全網 (前段と同じ)
-        let secs_cap = self.secs_left().min(work * 1e-8).max(1e-3);
-        let _lx = crate::ticks::lcg_extra_guard(true);
-        self.sublcg.light_n += 1;
-        let seed = self.rng ^ self.sublcg.light_n.wrapping_mul(0x9E37_79B9_7F4A_7C15);
-        let ctx = super::gapalloc::Ctx { p, lo: &glo, up: &gup, inc: Some((zx, &x)), fix: &fix, u, work, seed, stop: None };
-        let res = Light(fill).solve(&ctx, &mut |assum: &[super::conflict_pool::Lit], bt: f64, only: bool| {
-            eng.set_assume_only(only);
-            self.lcg_heur_mark = true;
-            let (uu, _) = self.lcg_engine_run_under(&mut eng, bt, secs_cap, u64::MAX, assum);
-            let uu = super::lcgprimal::untaint(uu, super::lcgprimal::taint_guard() && eng.is_tainted());
-            self.lcg_heur_mark = false;
-            eng.set_assume_only(false);
-            let b = eng.take_under_bounds();
-            (uu, if only { b } else { None })
-        });
-        self.sublcg.eng = Some(eng);
-        if let Some(h) = res.clauses {
-            self.give_heur_clauses(h);
-        }
-        let sol = res.sol.filter(|y| p.is_feasible(y, 1e-6));
-        if let Some(y) = sol.as_ref() {
-            let _ = self.try_incumbent(y.clone());
-        }
-        (sol, res.no_better)
     }
 }
