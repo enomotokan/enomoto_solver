@@ -162,3 +162,26 @@ HEAD5 の依頼 (利用者の指示「大域的な情報はなるべく共有す
 - IBCARRY (G4)
 
 手伝いの台の割り当てと、どの腕を測るかは HEAD5 と決めます。
+
+## 7. 計測 (HEAD5 の指示 2026-12-13: 4 つの腕を全部、P58・lcgproof の 1T・4T、4 台)
+
+| 腕 | 印 |
+|---|---|
+| base | 既定 |
+| gs | `ENOMOTO_MIP_GSHARE=s` (G1) |
+| lsb | `ENOMOTO_MIP_LCGSHARE=b` (G2) |
+| carry | `ENOMOTO_MIP_LCG1=k` と `ENOMOTO_MIP_LEARN2=r` (G4) |
+| ib | `ENOMOTO_MIP_IBCARRY=1` (G4) |
+
+| 組 | 問題 | スレッド | 種 | 上限 |
+|---|---|---|---|---|
+| p58 | P58 | 1T・4T | 1・2 | 60 秒 |
+| lcgproof | lcgproof の 19 問 | 1T・4T | 1 | 300 秒 |
+
+- 求解は 1350 回、見積りは 15.1 時間 (4 分担で各 3.8 時間ほど) です。
+- 版: build 85ac0ffad。この版で cargo test 532 件が通り、check_default は「全部一致」でした。
+- 回し方は knowbc_20261211 の README 2 節と同じです。台本は `analysis/globalshare_20261213/run.py <分担の番号>` で、run.py が `OPENBLAS_NUM_THREADS=1` を付けます。
+  1. src などを build に合わせ、highspy 1.16.1 にし、ビルドして、check_default の「全部一致」を確かめます。
+  2. `timeout 6900 python analysis/globalshare_20261213/run.py <番号>` を run_in_background・timeout 7200000 で回します。止まったら同じコマンドで続きから回ります。
+  3. 終わったら res_s<番号>.jsonl を `git add -f` し、`bash scripts/push_checked.sh ccr-1beed81b-ex0uhq` で push して、GU3W に一言ください。
+- 分担: 0 GU3W、1 Gw2y、2 Gkoa、3 Ei45。同じ問題の腕は同じ台で回ります。
