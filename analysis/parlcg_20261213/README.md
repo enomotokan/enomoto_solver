@@ -176,9 +176,70 @@ FnawU の標本 (analysis/wasteaudit_20261213 の 2 節) と同じ道具 (gsampl
 
 ### fuzz (fuzz2.out、PRBPAR=1 PARHOLD=pr と PARLCG=p・c、4T)
 
+- 10 種 × p・c の 20 回、どれも誤り 0。
+- 途中で objint_p が止まった (CPU 0%、30 分以上)。
+  - 原因: 前処理の中で閉じて受け取られなかった PARLCG の区間 (`ParHold`) が残り、空きが 0 のままになった。そのまま求解の終わりで `prechain::disarm` が連鎖の worker を join し、worker は `hold_point` で休み続けた。
+  - 直し:
+    - 止めの合図が立った解探しのスレッドは休まない (`fj::HOLD_STOP`。PRECHAIN の worker と LCG のスレッドが置く)。
+    - 求解の終わり (`Disarm`) で、受け取られない PARLCG と根の区間を下ろす。
+  - 直した版で objint 1000 件を回し直し、誤り 0 (47.6 秒)。
+- 落ちた 2 問 (traininstance2・peg-solitaire-a3) は、直した版の p・c で 40 秒ずつ回し、落ちない。
+
+## 5. PARHOLD の `c` (根のカットの周と根のヒューリスティクスの段、HEAD5 の依頼)
+
+- 形 (src/mip/fj.rs の `root_begin`・`root_hold`・`root_release`・`root_release_all`・`sep_hold`):
+  - 根の LP の後 (外側の根の主の求解、`mip_threads() > 1`) から木の始めまでを根の段とする。
+  - 主の流れの決まった所で、区間に出入りする。
+  - 区間に数えるもの:
+    - 主の分離の並列 (`thread::scope` の 3 か所、nth − 1 本)。
+    - 裏のカット (既定の e-optface と ROOTRACE、1 本。中の分離の並列は数えない)。受け取りの始めで下ろす。
+    - PAR4ROLE `a` の手伝い (立てるたびに 1 本、カットの周の後に止める所で下ろす)。
+    - PAR4ROLE `b` の手伝い (1 本ずつ、受け取りで下ろす)。
+    - ROOTLPP の手伝い (1 本、`rlpp_finish` で下ろす)。
+    - 解発見スレッド (1 本、木の始めで下ろす)。
+  - PAR4ROLE `a` と ROOTLPP の空きの数は、口 (`free_cores()`) に寄せた。
+    - 前は各自が「スレッド − 主 − FJ (− LCG)」を数えていた。
+  - PRECHAIN が根に残す本数 (`ENOMOTO_T_MIP_PRECHAIN_ROOT_KEEP`、既定 1) を、空きの数 (スレッド − 主 − LCG のスレッド) まで増やす。
+  - FnawU の ROOTHEUR_ALLOC も、腕の本数を `root_hold("rheur", k)` で数える約束。
+- 確かめ:
+  - cargo test 532 通過。
+  - check_default は既定でも `PRBPAR=1 PARHOLD=prc` でも一致した (1T は変わらない。`mip_threads() > 1` のときだけ動く)。
+  - fuzz 4T (fuzz3.out、PRBPAR=1 PARHOLD=prc、8 種) はどれも誤り 0。
+- 比べ (res3_p58l.jsonl、P58 + lcgproof の 69 問、4T 60 秒。phr3 = PRBPAR=1 PARHOLD=pr、phc = + c):
+  - どちらも 55 問を解いた。落ちたもの 0、目的値の食い違い 0。
+  - phc / phr3 の比は、全体 0.990、1 秒超の 57 問で 0.986、最初の暫定解 1.006。揺れの幅の中。
+  - 速くなった問題: physiciansched6-2 33.1 → 17.0、neos-911970 23.8 → 13.4、timtab1 21.3 → 14.7。
+  - 遅くなった問題: 30n20b8 16.9 → 28.2、qiu 7.5 → 12.3。
+  - mzzv42z の試し (1 回ずつ): pr 18.5 秒、prc 11.7 秒。
+
+## 6. PARLCG の流しの形 (`u`・`v`、利用者の案、HEAD5 経由)
+
+- 案: 前処理の並列でない区間の空いたスレッドは、無条件に LCG に使う。plan2 で遅くなったのは受け取った学んだ節で木が変わったためなので、前処理へは大域的に正しい事実だけを返し、学んだ節は求解の LCG (LCGTHREAD・LCGBANK) で使う。
+- 形 (src/mip/prelcg.rs の `parlcg_stream`・`ParStream`・`par_stream_take`・`par_apply`):
+  - 始め: PRELCG の回の終わり (決まった区切り) で、連鎖の FJ/Local-MIP から全部借り (4T なら 3 本)、裏で予算なしに回す。
+    - `u`: 最初の回の終わりから無条件に。
+    - `v`: 連鎖が暫定解を出すまでは連鎖のまま。出た後の回の終わりから (PRECHAIN が早い初解を出す問題で遅れないかを見る比べの腕)。
+  - 切れの長さは始めの回の手間 L の 1/4。切れの終わりに裏の探索役どうしで LBD の良い半分を渡し合う (`p` と同じ)。
+  - 受け取り: 回の始め。主の前処理の手間 (始めからの ticks) ÷ 切れの長さ までの切れの事実だけを受け取る (裏が遅れていれば待つ)。
+    - 事実は次の 3 つ: 打ち切り値に頼らない長さ 1 の衝突 (境界に)、閉じた結論、見つけた解。
+    - 主の探索役には節を入れない。
+  - 前処理の終わり (`take_for_solver`): 止めて join し、学んだ節を持ち越しの節 (求解の LCG の探索役の溜め) に足す。
+    - 打ち切り値に頼る節は、前処理の解が開始解として渡るときだけ (`p` と同じ扱い)。
+    - 初めは打ち切り値に頼る節を捨てていたが、それでは暫定解のある問題 (chromaticindex1024-7) で 1 本も持ち越せなかった。
+- 試し (chromaticindex1024-7 4T、1 回ずつ):
+  - u: 前処理の終わりに 3958 本を持ち越し、19.1 秒。
+  - 既定: 17.4 秒。
+- 決定性:
+  - 既定の 4T の前処理自体が同じにならない。bnatt400 の 2 回で、PRELCG の 2 回目の回の使った手間が 4.563e7 と 4.536e7 だった。
+  - そのため u の 2 回も、受け取りの切れの数は同じでも中身が違った。
+  - plan4 では、既定と hu を種 1 で 2 回ずつ回し、最初の P の行が一致する割合を同じ条件で比べる。
+- check_default: 既定の道筋は変えていない。ただし取り込んだ他のセッションの src (7cca74c644 の合わせ) で、mik-250-20-75-4 のノードが 22831 → 20825 に変わっていた (この変更を外しても同じ)。
+- 確かめ (plan4): chromaticindex512/1024-7・bnatt400/500・noswot・traininstance2 (120 秒) と P58 + lcgproof (60 秒) を、4T・種 2 本で回し、fuzz も回す。
+
 ## ファイル
 
 - run.py: 計測の台本 (dseunit_20261213/run.py の写し。残す行に PRELCG P・PRBPAR を足した)。tags.json: 形。
+- plan2.sh・plan2.out・res_lcg.jsonl・res2_p58l.jsonl・fuzz2.out: 4 節。plan3.sh・plan3.out・res3_p58l.jsonl・fuzz3.out: 5 節。
 - plan1.sh・plan1.out: PRBPAR の確かめ。res4.jsonl・res_p58l.jsonl・fuzz.out・logs/ (gzip)。
 - gtl.py: gsample の標本を時刻ごとに並べる。
 - try/: 試しのログ・標本 (gzip)。
