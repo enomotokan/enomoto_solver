@@ -27,7 +27,8 @@ crash・killed はどの腕も 0。
 
 - PRGROW は、hold と par のどちらに足しても両方の集合で速くなる。
   単独の計測 (lockfill_20261213 の 6 節、既定に足した形) では lcgproof 4T が 1.125 だったが、並列の試作と組むと遅くならない。
-  単独で遅くなった noswot・mas74・mas76 は、今回は hold・par の側でも同じように遅い。
+  単独の計測で遅くなった noswot・mas76 は、今回は 5 腕とも 14〜19 秒で差がない (noswot 既定 16.0、holdpg 18.2、parpg 14.0)。
+  mas74 は 既定 93.9、hold 137.0、holdpg 167.0、par 110.4、parpg 142.6 秒で、PRGROW を足すと 1.2〜1.3 倍遅い。
 - chromaticindex1024-7 は PRGROW で 19.4 → 10.9 秒 (holdpg / hold)。
 - par / hold は lcgproof で 1.083。PARLCG=p で wachplan が時間切れになり、neos859080 も 6.1 → 16.6 秒と遅くなる。
   plan2 で HJZ2 が見た「PARLCG=p は何も閉じない」と合う。
