@@ -383,3 +383,11 @@ crash 0、最適値の食い違い 0。集計は `analysis/worse_dual2_20261212/
 - 試したが変わらないもの: 行の書き換え PROPROW を切る (185.64)、平行度の上限 0.5 (185.90)、`CUTPAR_ADAPT=1` (185.85)、
   `ENOMOTO_MIP_LIFTED_COVER=1` (185.82)、`ROW_LIFTED_COVER=1`、zero-half を入れる (候補 0)、`MUSHAGG=gen` (候補 0)。
 - HiGHS の効いている族は、族を数える HiGHS (worse_dual2 9 節) で Gzxc に確かめてもらっている。
+- Gzxc が族を数える HiGHS で回した結果 (worse_dual2 の `brazil3/hsep.jsonl`、bdefd0356): HiGHS の根の伸びはほぼ全部が単体表のカット。
+  tab を切ると 184 (LP のまま)、path を切ると 193、impl・clique を切ると 194、modk を切ると 195 (既定 194)。最初の 4 ラウンドの新しいカットは
+  tab 260・241・214・209 本、path 40・4・0・3 本。**CMIR・経路の集約が 0 本なのは差の原因ではない。**
+- 当方の単体表のカット: 1 ラウンドの候補は約 210 本で HiGHS と同じ程度。選びで、候補のほとんどが平行として落ちる
+  (`ENOMOTO_MIP_DEBUG_CUTSEL`: 230 本中 224 本、220 本中 203 本など。カットの非零は 154〜155 本で、列 156 本のほぼ全部)。
+- ただし平行度の上限を 0.99 まで緩めても (`ENOMOTO_T_CUTSEL_MAXPAR`・`GOODMAXPAR`・`HIGHS_MAXPAR`)、根は 185.90 → 186.15 (LP に 45 本) にとどまる。
+  HiGHS は最初の分離で 191.97。差は採る本数ではなく、単体表のカット 1 本の強さ (単体表の行からの CMIR の作り方: 補い・境界の置き換え・δ の選び方) にあると見る。
+- 次の手: 根の LP の同じ点で、同じ単体表の行から当方と HiGHS が作るカットを並べて、効き (efficacy) の差がどの段で生まれるかを見る。
