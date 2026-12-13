@@ -34,6 +34,14 @@ pub(super) fn cutpar_adapt_on() -> bool {
     env_str!("ENOMOTO_MIP_CUTPAR_ADAPT").is_some_and(|v| v != "0")
 }
 
+/// 試作 `ENOMOTO_MIP_CUTFLAT` (既定は切、文字を重ねる。analysis/worse_dual2_20261212 の 19・20 節): 根のカットのループの時間の上限を越えた後の止め方。
+/// `a`: 直前のラウンドで目的値が動かなかったら最少のラウンド数を待たずに止める。`b`: 1 回のカットの LP の時間の上限を、ループの上限の残り
+/// (残りが無ければこのループで最適まで解けたカットの LP の最長の秒) までにする。`c`: カットの LP が時間の上限で止まってカットを外したら止める。
+/// neos-3216931-puriri 1T は 1 ラウンド目で上限を越えた後、目的値の動かないラウンドを最少 8 ラウンドの規則で回し、うち 2 回は LP が 60 秒 x 2 で止まっていた
+pub(super) fn cutflat(c: char) -> bool {
+    env_str!("ENOMOTO_MIP_CUTFLAT").is_some_and(|v| v.contains(c))
+}
+
 thread_local! {
     /// 試作 `ENOMOTO_MIP_TIMEDEP` の `c`: カット選びの比べの (手間で数えるか, 使った手間, 予算)。根の LP の反復を 1 とする
     static PROBE_WORK: std::cell::Cell<(bool, f64, f64)> = const { std::cell::Cell::new((false, 0.0, f64::INFINITY)) };
@@ -3214,6 +3222,18 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             // `CUTHARD`: 上限を越えたら 1 ラウンド目の後は最低の回り数を待たない
             let min_rounds = if cut_hard { min_rounds.min(1) } else { min_rounds };
+            // 試作 `ENOMOTO_MIP_CUTFLAT` の `a`: 上限を越えた後、直前のラウンドで目的値が動かなかったら最少のラウンド数を待たない
+            let min_rounds = if cs_outer && cutflat('a') && ext_hist.len() >= 2 && now - cap_base > time_cap && round >= 1 && {
+                let k = ext_hist.len();
+                ext_hist[k - 1] <= ext_hist[k - 2] + 1e-9 * ext_hist[k - 1].abs().max(1.0)
+            } {
+                if self.params.verbose && round < min_rounds {
+                    eprintln!("MIP: cut round {round}: CUTFLAT a: root cut time cap reached ({:.3}s of {time_cap:.2}s) and the last round did not move the objective -> stop", now - cap_base);
+                }
+                0
+            } else {
+                min_rounds
+            };
             if cut_hard && self.params.verbose && now - cap_base > time_cap && round >= 1 && round < min_rounds0 {
                 eprintln!("MIP: cut round {round}: CUTHARD: root cut time cap reached ({:.3}s of {time_cap:.2}s) before the minimum rounds {min_rounds0} -> stop", now - cap_base);
             }
@@ -4238,6 +4258,17 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 Some(k) => cap.min((k * ok_lp_secs).max(tunable!("ENOMOTO_T_MIP_S6_CUTLP_TCAP_MIN", 2.0, f64))),
                 None => cap,
             };
+            // 試作 `ENOMOTO_MIP_CUTFLAT` の `b`: 1 回の LP の上限を、ループの上限の残り (無ければ最適まで解けたカットの LP の最長の秒) までにする
+            let cap = if cs_outer && cutflat('b') && ok_lp_secs > 0.0 {
+                let rem = time_cap - (super::cap_clock() - cap_base);
+                let c2 = cap.min(rem.max(ok_lp_secs));
+                if self.params.verbose && c2 < cap {
+                    eprintln!("MIP: cut round {round}: CUTFLAT b: cut LP time cap {cap:.2}s -> {c2:.2}s (remaining {rem:.2}s, longest solved cut LP {ok_lp_secs:.2}s)");
+                }
+                c2
+            } else {
+                cap
+            };
             if job.is_some() && self.params.verbose && round <= 1 {
                 eprintln!("MIP: cut round {round}: background cut LP time cap {cap:.2}s{}", if bg_work.is_some() { format!(", iteration cap {lim}") } else { String::new() });
             }
@@ -4651,6 +4682,14 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         eprintln!("MIP: cut round {round}: the cut LP hit the per-LP cap ({st:?}); stop (ENOMOTO_MIP_CUT_LP_CAP_STOP)");
                     }
                     cutstop = "lp_cap_stop";
+                    break;
+                }
+                // 試作 `ENOMOTO_MIP_CUTFLAT` の `c`: 時間の上限で止まってカットを外したら止める
+                if cs_outer && cutflat('c') && st == LpStatus::TimeLimit && st2 == LpStatus::Optimal {
+                    if self.params.verbose {
+                        eprintln!("MIP: cut round {round}: CUTFLAT c: the cut LP hit the time cap and the cuts were removed -> stop");
+                    }
+                    cutstop = "cutflat_c";
                     break;
                 }
                 // `ENOMOTO_T_MIP_CUT_FLAT_STOP`: 外したラウンドも動かないラウンドと数える
