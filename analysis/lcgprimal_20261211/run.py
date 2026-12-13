@@ -44,6 +44,7 @@ for th in ("t1", "t4"):
     # 17 節: GAPALLOC 段 2 の始め (木・LCG の 2 腕を Thompson で、物差しは LCGTHREAD の g・u)。gu は物差しだけ替えた比べの相手
     CFGS[f"gu_{th}"] = dict(BASE, ENOMOTO_MIP_LCGTHREAD="efizowgu")
     CFGS[f"gm_{th}"] = dict(BASE, ENOMOTO_MIP_GAPALLOC="m", ENOMOTO_MIP_LCGTHREAD="efizowgu")
+    CFGS[f"gmn_{th}"] = dict(BASE, ENOMOTO_MIP_GAPALLOC="mn", ENOMOTO_MIP_LCGTHREAD="efizowgu")
     CFGS[f"r_{th}"] = dict(BASE, ENOMOTO_MIP_LCGPRIMAL="r")
     CFGS[f"pcr_{th}"] = dict(BASE, ENOMOTO_MIP_LCGPRIMAL="pcr")
     CFGS[f"ro_{th}"] = dict(BASE, ENOMOTO_MIP_LCGPRIMAL="ro")
