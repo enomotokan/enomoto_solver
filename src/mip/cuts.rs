@@ -3628,12 +3628,13 @@ fn generate_cuts_impl(vars: &CutVars, base: &[(usize, f64)], rhs: f64, flow_cove
     let mut noted = 0usize;
     crate::ticks::add(crate::ticks::SEP, base.len() as u64);
     let mut out = Vec::new();
-    let mut lap = std::time::Instant::now();
+    // 時刻は診断の内訳 (`prof`) があるときだけ読む (なければ毎回の `Instant::now` を省く。analysis/wasteaudit_20261213 の 3 節)
+    let mut lap = prof.is_some().then(std::time::Instant::now);
     let mut mark = |k: usize, prof: &mut Option<(&mut [f64; 4], &mut bool)>| {
-        if let Some((t, _)) = prof.as_mut() {
+        if let (Some((t, _)), Some(l)) = (prof.as_mut(), lap.as_mut()) {
             let now = std::time::Instant::now();
-            t[k] += (now - lap).as_secs_f64();
-            lap = now;
+            t[k] += (now - *l).as_secs_f64();
+            *l = now;
         }
     };
     let sub = substitute(vars, base, rhs);
