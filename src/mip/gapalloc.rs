@@ -29,7 +29,16 @@ use super::hybrid::ArmStats;
 /// Local-MIP・FJLCG の磨き) を相対改善 ÷ 手間で選ぶ (17 節)、
 /// `r` = (`2` の) 上の段の改善の集まりの成果に、下の段の相対改善を足す (最初の解は 1 と同じ尺度)、
 /// `n` = (`m` と) 段 2 の 2 段の選び: 入れ替わりのスレッドの使い道を、上の段 木 / 改善の集まり、下の段 LCG・Local-MIP・FJLCG の磨きで選ぶ
-/// (Local-MIP・磨きは入れ替わりのスレッドが自分で回す、17 節)
+/// (Local-MIP・磨きは入れ替わりのスレッドが自分で回す、17 節)、
+/// `i` = (`mn` と) ノードを取れない木のスレッドが、待たずに下の段の改善の腕 (Local-MIP・磨き) を 1 切れ回す (17 節)
+/// `f` = (`b2` と) 下の段に腕 7「前段つき大近傍探索」を足す: 大近傍探索 (腕 3) と同じ 1 回に、FK7C の SUBLCG の前段を付ける
+///   (その 1 回だけ `Solver::submip_front` を立てる。暫定解があるときだけ)。木の最初の切れは根の LP 1 回分の手間、2 回目からは直前の 1 回 × 2 ×
+///   効率の取り分 (b 系すべて、2026-12-13 の直し)
+/// `w` = (`b`・`m` と) 成果を、その時の残りの重み (根 = 1、今までの最小) に対する割合で記す (1 で頭打ち、割り引きなし)。物差しは同じで
+///   単位だけ揃える (HEAD5 の了承、17 節)
+/// `c` = 腕の選びを、成果を 1 回の平均の成果で数え直した率の事後 Gamma(換算 + k, 回数 + k) (k = 腕の回数の平均) から引く形にする、
+/// `d` = 暫定解が良くなった時に、成果 0 の腕を 1 回ずつ試し直す (17 節)、
+/// `s` = (`m` と) 4T の木の切れを、1T の直しと同じく直前の木の 1 回 × 2 × 効率の取り分で伸び縮みさせる (最初は LCG の 1 区切りの平均、17 節)
 fn val() -> &'static str {
     static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     V.get_or_init(|| env_str!("ENOMOTO_MIP_GAPALLOC").filter(|v| *v != "0" && *v != "off").unwrap_or("").to_string())
@@ -216,7 +225,7 @@ fn unif(s: &mut u64) -> f64 {
 }
 
 /// ln Gamma(k, 1) の標本 ([`gamma`] の対数。k < 1 の U^(1/k) が 0 に潰れて、腕どうしが同点 (番号の小さい腕の勝ち) にならないように)
-fn ln_gamma_s(k: f64, s: &mut u64) -> f64 {
+pub(crate) fn ln_gamma_s(k: f64, s: &mut u64) -> f64 {
     if k <= 0.0 {
         return f64::NEG_INFINITY;
     }
@@ -266,27 +275,42 @@ pub(crate) struct ShareAlloc {
     pub n: Vec<[u64; 2]>,
     pub tgain: Vec<f64>,
     pub tticks: Vec<f64>,
+    /// `w` (試作): 成果を記す時に、残りの重み (`w_at`、今までの最小) に対する割合 r / w にする (1 で頭打ち)。割り引きはしない
+    rel: bool,
+    /// `d` (試作): 暫定解が良くなった時 ([`Self::reset_zero`]) に、成果 0 の腕を「まだ回していない腕」と同じ扱いに戻した印
+    retry: Vec<bool>,
 }
 
 impl ShareAlloc {
     pub(crate) fn new(k: usize, seed: u64) -> Self {
-        ShareAlloc { st: vec![ArmStats::default(); k], ticks: vec![0.0; k], w_at: f64::INFINITY, rng: seed | 1, n: vec![[0; 2]; k], tgain: vec![0.0; k], tticks: vec![0.0; k] }
+        ShareAlloc { st: vec![ArmStats::default(); k], ticks: vec![0.0; k], w_at: f64::INFINITY, rng: seed | 1, n: vec![[0; 2]; k], tgain: vec![0.0; k], tticks: vec![0.0; k], rel: has('w'), retry: vec![false; k] }
     }
 
     /// 残りの重み `w` で割り引き、使える腕 (`ok`) から 1 つ選ぶ (まだ一度も回していない腕を先に、番号の順)
     pub(crate) fn pick(&mut self, ok: &[bool], w: f64) -> usize {
-        if w.is_finite() && self.w_at.is_finite() && w < self.w_at && self.w_at > 0.0 {
-            let f = w / self.w_at;
-            for a in &mut self.st {
-                a.hits *= f;
+        // 割り引きは、残りの重みの今までの最小 (`w_at`) を下回った分だけ。本当の残りの重みは減るだけ (枝分かれは重みを保ち、刈りは減らす)
+        // なので、見かけの増え (多スレッドで処理中のノードが待ち行列の重みに入らない間) は無視する。前の形は w を毎回そのまま記したので、
+        // 減り → 戻り → 減りの揺れのたびに割り引きが重なり、w = 0 (待ち行列が一瞬空) では成果が全部 0 に消えて「成果 0 なら手間の少ない腕」
+        // の規則で腕を交互に選んだ (mas74 4T の mn で、成果 0 の改善の腕に入れ替わりのスレッドの手間の半分以上が回った)
+        if w.is_finite() && w > 0.0 && w < self.w_at {
+            if self.w_at.is_finite() && !self.rel {
+                let f = w / self.w_at;
+                for a in &mut self.st {
+                    a.hits *= f;
+                }
             }
-        }
-        if w.is_finite() {
             self.w_at = w;
         }
         let k = self.st.len();
         for i in 0..k {
             if ok[i] && self.n[i][0] == 0 {
+                return i;
+            }
+        }
+        // `d`: 暫定解が良くなった後、成果 0 の腕を 1 回ずつ試し直す (番号の順)
+        for i in 0..k {
+            if ok[i] && self.retry[i] {
+                self.retry[i] = false;
                 return i;
             }
         }
@@ -308,6 +332,30 @@ impl ShareAlloc {
             for i in 0..k {
                 if ok[i] && self.ticks[i] < best.1 {
                     best = (i, self.ticks[i]);
+                }
+            }
+            return best.0;
+        }
+        // `c` (試作): 成果を「1 回の平均の成果」ḡ = 成果の和 ÷ 回数 を単位に数え直し (単位によらない)、1 回あたりの率の事後
+        // Gamma(当たりの換算 + k, 回数 + k) から引いて、1 回の手間 (同じ k で事前を混ぜる) で割る。k = 全部の腕の回数の平均 (事前の平均は
+        // 「平均の腕」)。Beta(m + 当たり, …) は成果の単位が小さいと m が潰れ、形の小さい標本がほぼ 0 になって、最初の数回で成果 0 だった腕が
+        // 二度と勝てなかった (pk1 4T の木の腕)
+        if has('c') {
+            let nk = (0..k).filter(|&i| ok[i]).count().max(1) as f64;
+            let gbar = hs / tn.max(1.0);
+            let kk = tn / nk;
+            let mean_t = tt / tn.max(1.0);
+            let mut best = (0usize, f64::NEG_INFINITY);
+            for i in 0..k {
+                if !ok[i] {
+                    continue;
+                }
+                let shape = self.st[i].hits / gbar + kk;
+                let rate = self.st[i].n + kk;
+                let per = ((self.ticks[i] + mean_t * kk) / (self.st[i].n + kk)).max(1.0);
+                let sc = ln_gamma_s(shape, &mut self.rng) - rate.ln() - per.ln();
+                if sc > best.1 {
+                    best = (i, sc);
                 }
             }
             return best.0;
@@ -334,7 +382,22 @@ impl ShareAlloc {
         best.0
     }
 
+    /// `d` (試作): 暫定解が良くなった時に呼ぶ。成果 0 (割り引いた成果が 0) の腕を、次の選びで 1 回ずつ試し直す
+    pub(crate) fn reset_zero(&mut self) {
+        if !has('d') {
+            return;
+        }
+        for i in 0..self.st.len() {
+            if self.n[i][0] > 0 && self.st[i].hits <= 0.0 {
+                self.retry[i] = true;
+            }
+        }
+    }
+
     pub(crate) fn note(&mut self, i: usize, r: f64, tk: f64) {
+        // `w`: 根 = 1 の絶対の単位の成果は、木が深くなると 1 切れ 1e-7 などになり、事前 m も潰れて Beta の標本が形に支配されて 0 に張り付く
+        // (pk1 4T の mn で、最初の 3 切れで成果 0 だった木の腕が二度と選ばれなかった)。その時の残りの重みに対する割合にして単位を揃える
+        let r = if self.rel && self.w_at.is_finite() && self.w_at > 0.0 { r / self.w_at } else { r };
         let r = r.clamp(0.0, 1.0);
         self.st[i].n += 1.0;
         self.st[i].hits += r;
@@ -346,7 +409,7 @@ impl ShareAlloc {
     }
 
     pub(crate) fn line(&self, names: &[&str]) -> String {
-        (0..self.st.len()).map(|i| format!("{} {}/{} gain {:.4e} ticks {:.3e}", names[i], self.n[i][1], self.n[i][0], self.tgain[i], self.tticks[i])).collect::<Vec<_>>().join(", ")
+        (0..self.st.len()).map(|i| format!("{} {}/{} gain {:.4e} (discounted {:.3e}) ticks {:.3e}", names[i], self.n[i][1], self.n[i][0], self.tgain[i], self.st[i].hits, self.tticks[i])).collect::<Vec<_>>().join(", ")
     }
 }
 
@@ -407,68 +470,35 @@ pub(crate) trait Neigh {
     fn pick(&mut self, ctx: &Ctx, lp: Option<&[f64]>) -> Vec<(usize, f64, f64)>;
 }
 
-// ---- 試作 `ENOMOTO_MIP_ROOTHEUR_ALLOC` (既定は切、analysis/rootheur_20261213): 根のヒューリスティクスの段を成果 ÷ 手間で回す ----
+// ---- 試作 `ENOMOTO_MIP_ROOTHEUR_ALLOC` (既定は切、analysis/rootheur_20261213): 根のヒューリスティクスの重い腕を空いたコアに配る ----
 
 /// `ENOMOTO_MIP_ROOTHEUR_ALLOC` (既定は切)
 pub(crate) fn rootheur_alloc_on() -> bool {
     env_str!("ENOMOTO_MIP_ROOTHEUR_ALLOC").is_some()
 }
 
-/// 根のヒューリスティクスの配分 (HEAD5 経由の利用者の承認、案 (1)〜(4))。
-/// - 腕: 根のヒューリスティクスの 1 本 1 本と、木 (根の段を終えて木に進む)。決定的なヒューリスティクスは同じ状態で回し直しても同じ結果なので
-///   1 回で外す。まだ回していない腕どうしは事後も手間の見込みも同じなので、同点は今の既定の並び (軽い順) で破る (= 並びの順に見る)。
-/// - 事前: 全部の腕で同じ Beta(1, 1)。ヒューリスティクスの腕は 1 回きりで自分の事後が育たないので、回した腕の成果をまとめた
-///   Beta(1 + 成果の和, 1 + 回数 − 成果の和) を、次に回す腕の事後とする (「根のヒューリスティクス全体の見込み」)。木は根の段では
-///   まだ回していないので事前のまま。
-/// - 成果: 相対改善 (改善前の暫定解と根の下界の差のうち縮めた割合、0〜1)。最初の解は 1。
-/// - 手間: 次の腕の手間の見込みは、回した腕の手間の平均 (まだなければ木と同じ)。木の 1 切れの手間は根の LP の手間 (ノード 1 つ分の目安)。
-/// - 打ち切り: 次の腕の前に、ヒューリスティクスの θ ÷ 手間の見込み と 木の θ ÷ 根の LP の手間 を抽出で比べ、木が勝てば根の段を終える。
-///   新しい決め打ちの閾値は置かない。
-#[derive(Clone, Debug)]
+/// 根のヒューリスティクスの配分 (HEAD5 経由の利用者の承認、2026-12-13 の (B) の形)。
+/// - 腕は根のヒューリスティクスの 1 本 1 本。並びは腕ごとの Beta(1 + 成果, 1 + 回数 − 成果) の Thompson で決めるが、根の段ではどの腕も
+///   1 回しか引かれず事前も同じなので、同点を既定の並びで破る形がそのまま既定の並びになる (1T の道筋は既定と同じ)。
+/// - 4T 以上では、主が順に回していた重い腕 (interior rounding・Feasibility Pump の間のダイビング 3 種) を、空いたコア
+///   (min(`free_cores()`, スレッド数 − 1)、`ENOMOTO_MIP_PARHOLD` の `c` の口では区間 `rheur` で数える) に配る。
+///   腕を出す所と結果を受け取る所は主の流れの決まった位置 (決定的)。
+/// - 「成果に応じて根の段を打ち切る」部分は、木の手間の目盛が決まらないので入れない (机上の試し、analysis/rootheur_20261213 の sim*.py)。
+/// この構造体は数えだけを持つ (まとめの行)。
+#[derive(Clone, Debug, Default)]
 pub(crate) struct RootHeurAlloc {
-    rng: u64,
-    /// 回した腕の数・成果の和・手間の和
+    /// 主で回した腕の数・成果の和・手間の和 (`crate::ticks::total` の単位)
     pub n: f64,
     pub gain: f64,
     pub ticks: f64,
-    /// 木の 1 切れの手間 (根の LP の手間、`crate::ticks::total` の単位)
-    tree_ticks: f64,
-    /// 打ち切った (以後の腕は回さない)
-    pub stopped: Option<&'static str>,
+    /// 手伝いに出した腕の数・そのうち解を受け取って暫定解が良くなった数
+    pub sent: usize,
+    pub sent_found: usize,
+    /// 出していて、まだ受け取っていない手伝いの数 (空きの数え。口を使わないとき)
+    pub live: usize,
 }
 
 impl RootHeurAlloc {
-    pub(crate) fn new(seed: u64, tree_ticks: f64) -> Self {
-        RootHeurAlloc { rng: seed | 1, n: 0.0, gain: 0.0, ticks: 0.0, tree_ticks: tree_ticks.max(1.0), stopped: None }
-    }
-
-    /// Beta(a, b) の標本の対数 (小さい形の Gamma が 0 に潰れないよう対数で)
-    fn ln_beta_s(&mut self, a: f64, b: f64) -> f64 {
-        let lx = ln_gamma_s(a, &mut self.rng);
-        let ly = ln_gamma_s(b, &mut self.rng);
-        let hi = lx.max(ly);
-        if hi.is_finite() { lx - (hi + ((lx - hi).exp() + (ly - hi).exp()).ln()) } else { f64::NEG_INFINITY }
-    }
-
-    /// 腕 `name` を回す前に呼ぶ。木が勝てば打ち切って true (以後も true)
-    pub(crate) fn stop_before(&mut self, name: &'static str) -> bool {
-        if self.stopped.is_some() {
-            return true;
-        }
-        // まだ 1 本も回していなければ、ヒューリスティクスと木は事後も手間の見込みも同じ (同点)。同点は既定の並び (木は最後) で破る
-        if self.n == 0.0 {
-            return false;
-        }
-        let per_h = (self.ticks / self.n).max(1.0);
-        let lh = self.ln_beta_s(1.0 + self.gain, 1.0 + (self.n - self.gain).max(0.0)) - per_h.ln();
-        let lt = self.ln_beta_s(1.0, 1.0) - self.tree_ticks.ln();
-        if lt > lh {
-            self.stopped = Some(name);
-            return true;
-        }
-        false
-    }
-
     /// 回した腕の成果 (0〜1) と手間
     pub(crate) fn note(&mut self, gain: f64, ticks: f64) {
         self.n += 1.0;
@@ -476,15 +506,21 @@ impl RootHeurAlloc {
         self.ticks += ticks.max(0.0);
     }
 
+    /// 今、腕を出せる空きの数: 口 (`PARHOLD` の `c`) を使うなら `free_cores()` (自分の区間はそこで引かれている)、
+    /// 使わないならスレッド数 − 1 から出していて受け取っていない数を引く
+    pub(crate) fn room(&self, threads: usize) -> usize {
+        let t1 = threads.saturating_sub(1);
+        if super::fj::root_on() {
+            super::fj::free_cores().min(t1)
+        } else {
+            t1.saturating_sub(self.live)
+        }
+    }
+
     pub(crate) fn line(&self) -> String {
         format!(
-            "pulls {} gain {:.4} ticks {:.3e} (mean {:.3e}), tree slice {:.3e}, stopped {}",
-            self.n,
-            self.gain,
-            self.ticks,
-            if self.n > 0.0 { self.ticks / self.n } else { 0.0 },
-            self.tree_ticks,
-            self.stopped.map_or("no".to_string(), |s| format!("before {s}"))
+            "main pulls {} gain {:.4} ticks {:.3e}, sent to helpers {} (improved {})",
+            self.n, self.gain, self.ticks, self.sent, self.sent_found
         )
     }
 }
