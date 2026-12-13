@@ -1,7 +1,7 @@
 #!/bin/bash
 # SUBLCG (ENOMOTO_MIP_SUBLCG=1) の誤答の確かめ (リポジトリの根から: bash analysis/sublcg_20261211/fuzz.sh)。analysis/highsfix_20261211/fuzz.sh の写しで、
 # ENOMOTO_* を全部外してから ENOMOTO_MIP_SUBLCG=1 だけを付け、本当の 1T・4T で回す。比べ先の highspy は台の 1.16.1 (/root/hs116 があれば前に置く)。
-# 最後に cargo test を SUBLCG=1 で回す。文字は SUBLCG=rnal のように変えられる (既定 1)。ログは analysis/sublcg_20261211/fuzz_logs/ (コミットしない)。
+# 最後に cargo test を SUBLCG=1 で回す。文字は SUBLCG=rna のように変えられる (既定 1)。ログは analysis/sublcg_20261211/fuzz_logs/ (コミットしない)。
 set -u
 cd "$(dirname "$0")/../.."
 for k in $(env | grep -o '^ENOMOTO_[A-Z0-9_]*'); do unset $k; done
