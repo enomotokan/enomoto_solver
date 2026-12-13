@@ -261,7 +261,15 @@ impl AlnsCp {
     pub fn pick_ok(&self, lcg_ok: bool) -> usize {
         let total: u64 = self.calls.iter().sum();
         // 0 (rins) はいつも候補に残す (作れない近傍だけになっても選ぶものがあるように)。試作 `LCGNBR` (12 番) は `lcg_ok` のときだけ
-        (0..NARM).filter(|&k| arm_on(k) && (k == 0 || !self.off[k]) && (k != 12 || lcg_ok)).max_by(|&a, &b| self.ucb(a, total).total_cmp(&self.ucb(b, total)).then(b.cmp(&a))).unwrap()
+        let ok = |k: usize| arm_on(k) && (k == 0 || !self.off[k]) && (k != 12 || lcg_ok);
+        // 試作 `ENOMOTO_MIP_ALNS_ARMS` が付いているときだけ: まだ 10 回以下の腕 (UCB が ∞) は番号順に 11 回ずつではなく、
+        // 呼んだ回数の一番少ない腕 (同じなら番号の小さい腕) から 1 回ずつ巡回で試す (短い求解でも後ろの番号の腕が選ばれるように)。既定の道は変えない
+        if env_str!("ENOMOTO_MIP_ALNS_ARMS").is_some() {
+            if let Some(k) = (0..NARM).filter(|&k| ok(k) && self.calls[k] <= 10).min_by_key(|&k| (self.calls[k], k)) {
+                return k;
+            }
+        }
+        (0..NARM).filter(|&k| ok(k)).max_by(|&a, &b| self.ucb(a, total).total_cmp(&self.ucb(b, total)).then(b.cmp(&a))).unwrap()
     }
     pub fn add_gain(&mut self, k: usize, gain: f64) {
         self.calls[k] += 1;
