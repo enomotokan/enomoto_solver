@@ -13636,7 +13636,7 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
   段階 A では打ち切らず、安全網の上限 (`ExtControl::iteration_limit`) まで続ける。
 - 結果: leo1 1T の根のカットのループ 4 → 16 ラウンド、根の下界 3.8958e8 → 3.8992e8。
   P58 + lcgproof 69 問 60 秒の時間比 (stagea / 前): 1T 1.000 (解けた 49 / 49)、4T 種 1 1.013 (55 / 55)・種 2 0.985 (54 / 55) で中立。
-- 確かめ: (下に追記)
+- 確かめ: check_default 全部一致 (基準は書き直さない)、fuzz 1T・4T bad 0 (REFBAD は既知の 1)、cargo test (push_checked で)。
 
 ## 2026-12-13: カットの選びの比べの時間の予算を手間の時計でも見る (`ENOMOTO_MIP_CUTSEL_PROBE_SEPW`、既定で入、`=0`・`off` で前の形。HEAD5 の依頼、数え漏れの直し)
 
