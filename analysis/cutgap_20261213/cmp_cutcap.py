@@ -1,5 +1,5 @@
 """CUTCAP_OFF の比べ (HEAD5 の依頼 2026-12-13、cutgap 7・8 節、FKBv。cmp_resume.py を写した): SEEDS="1 2" python analysis/cutgap_20261213/cmp_cutcap.py <t1|t4> [並べる数] [腕]
-P58 と lcgproof の 19 問の和 + 型 T の 4 問 × {def, cutcap (ENOMOTO_MIP_CUTCAP_OFF=1)} × 種 (SEEDS、既定 1) × 60 秒。
+P58 と lcgproof の 19 問の和 + 型 T の 4 問 × {def, cutcap (ENOMOTO_MIP_CUTCAP_OFF=1), flatg (ENOMOTO_MIP_CUTFLAT=g)} × 種 (SEEDS、既定 1) × 60 秒。
 結果は res_cutcap.jsonl (木に入る時刻 tree_start も)。同じ (問題, 種) の 2 腕は同じ台で続けて回す (並べる数 1 のとき)。"""
 import json, os, subprocess, sys, time
 from concurrent.futures import ThreadPoolExecutor
@@ -10,7 +10,7 @@ P58 = json.loads((WT / "analysis/lcggain_20261208/p58.json").read_text())
 P19 = [p["problem"] for p in json.loads((WT / "analysis/lcggain_20261208/picked.json").read_text())["picked"]]
 PROBS = P58 + [p for p in P19 if p not in P58]
 PROBS += [p for p in ("physiciansched3-3", "neos-848589", "sing326", "thor50dday") if p not in PROBS]  # cutgap の型 T の 4 問
-CFG = {"def": {}, "cutcap": {"ENOMOTO_MIP_CUTCAP_OFF": "1"}}
+CFG = {"def": {}, "cutcap": {"ENOMOTO_MIP_CUTCAP_OFF": "1"}, "flatg": {"ENOMOTO_MIP_CUTFLAT": "g"}}  # flatg: Gzxc の CUTFLAT g (上限を越えても直前のラウンドの速さが平均以上なら続ける)
 SEEDS = os.environ.get("SEEDS", "1").split()
 job, par = sys.argv[1], int(sys.argv[2]) if len(sys.argv) > 2 else 1
 if len(sys.argv) > 3:  # 回す腕を絞る (例: def,nolub)
