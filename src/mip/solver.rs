@@ -1963,7 +1963,7 @@ pub(super) struct Solver<'a, L: MipLp> {
     /// 試作 `ENOMOTO_MIP_LCGPRIMAL` の `b`・`c` (腕 2・3) の状態 (1 スレッドの取り分の LCG の回をまたいで持つ)
     lcgp_ar: Option<Box<super::lcgprimal::Ar>>,
     /// 真の間、[`Self::lcg_engine_run_under`] が木に入れる節に LCG でなく出どころ「heur」の印を付ける (LCGPRIMAL の腕 2・3 の 1 スレッドの回)
-    pub(super) lcg_heur_mark: bool,
+    lcg_heur_mark: bool,
     /// 試作 `ENOMOTO_MIP_LOCKFILL` ([`super::lockfill`]): 探索役を目的を外して回す (目的の列を渡さない) 間だけ真
     pub(super) lcg_noobj: bool,
     /// `b`・`c`: 暫定解がない間の取り分の回を、今の探索と回のどちらに使うか ([`super::lcgprimal::Pick`])

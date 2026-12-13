@@ -261,3 +261,9 @@
   - REFBAD 134 (HiGHS が Infeasible、こちらは optimal) は前から出ている既知のもので、既定の組でも出ています。
 - cargo test: 529 通過、0 失敗。
 - check_default: 全部一致 (既定は切のまま)。
+
+## 軽い腕を消した (12/13)
+
+- analysis/sublcg3_20261212 の 3 つの組の比べ (種 1・2) で、軽い腕つき (`rnal`) は slc より PI・ギャップ・時間・メモリのどれも良くなかった。
+  HEAD5 経由の判断で、文字 `l` のコード (軽い腕・腕の選び・pick-/win- の数え) を消した。前段の文字は `1`・`r`・`n`・`a`・`s`。
+- 消した後の確かめ: check_default 全部一致、`bash analysis/sublcg_20261211/fuzz.sh` (SUBLCG=1、1T・4T、cargo test を含む) は下に書く。
