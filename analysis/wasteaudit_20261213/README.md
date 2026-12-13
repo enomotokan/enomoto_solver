@@ -1,0 +1,41 @@
+# wasteaudit: コピー以外の計算の無駄の洗い出し (2026-12-13、HEAD5 の依頼・利用者の指示)
+
+コピー・メモリ確保は FKBv (analysis/copyaudit_20261213) が見るので、ここでは扱わない。見る型は (1) 同じ計算のやり直し、(2) スレッドの無駄、
+(3) 熱い所での安くない呼び出し、(4) 成果のない仕事。
+
+## 0. 道具 (この台には perf がない)
+- `gsample.sh <出力> <秒> <間隔> -- 命令...`: 命令を起動し、間隔ごとに gdb で全スレッドのスタックを取る (貧乏人のプロファイラ。1 回の取り出しに 0.3〜1 秒かかるので
+  60〜100 標本の粗い見積り。gdb は止めている間だけ問題を止める)。py-spy (`--native`) は Python のスレッドしか取れず、当方の求解のスレッドが見えなかった。
+- `gsum.py <出力>`: 待ち (futex・syscall など) でないスタックの、当方の一番深い関数と、含む割合を数える。`gctx.py <出力> <関数> [深さ]`: その関数の親の連なりを数える。
+- 版 10a125185 (impabs の既定化の後)、1T・種 1・既定、90 秒 (mzzv42z は 60 秒)。
+
+## 1. 1T の熱い関数 (当方の一番深い関数、忙しい標本に対する割合)
+
+| 問題 (標本) | 上位 |
+|---|---|
+| mzzv42z (39) | LCG のプロービング `Engine::probe_sweep` の閉包 21%・`probe_sweep` 5%・`prelcg::probe_replace` 8%、`Domain::propagate_impl` 8%、LU の並べ替え (`pair_r_u_permute_tracked`・`permute_out`) 13% |
+| nw04 (60) | **`separation::finish_cut_impl` 22%**、`Domain::update_activity_mark` 10%、`Fj::do_move` 10%、`Domain::tighten_le_row` 10%、`cuts::cmir_terms` 7% |
+| swath1 (74) | `Domain::propagate_impl` 15%・`propose_lower` 12%・`propose_upper` 8%、経路集約 (`path_aggregation_highs`・`path_aggregation`) 11%、`cuts::substitute_with` 7% |
+| neos-860300 (58) | `Domain::update_activity_mark` 17%、`finish_cut_impl` 7%、経路集約 5%、LU 5% |
+| app1-2 (101) | `Domain::update_activity_mark` 19%・`propagate_impl` 18%・`propose_lower` 5%、経路集約 13%、LCG のプロービング 7%、LU の並べ替え 9% |
+
+呼び出し元 (`gctx.py`):
+- `update_activity_mark`: app1-2 で 8 + 6 + 4 標本のうち、LCG のプロービング (`lcg_probe` ← `probe_replace`、前処理の PRELCG P) の `set_bound`・`backtrack_to` が 14、
+  根のカットのループの randomized_rounding (`propagate_rounding_from` の `backtrack_to`) が 4。neos-860300 も同じ形 (LCG のプロービング 7 / 10)。
+- nw04 の `finish_cut_impl` (13 標本): **10 は `probe_cut_mode_r` ← `separate_face_split` (カットの選び方の比べ `ENOMOTO_MIP_CUTSEL_PROBE`、既定 `rate`)**、3 が根のカットのループ。
+- LU の並べ替え (`pair_r_u_permute_tracked`): 単体法の FTRAN の中 (app1-2 で 8 / 9)。
+
+## 2. 4T のスレッドの使われ方 (mzzv42z、46 標本、`mzzv42z_t4.gs`)
+
+| 経過 (秒) | 忙しいスレッド | 中身 |
+|---|---|---|
+| 0〜19 | 4 / 4 | 前処理の側の FJ・Local-MIP と LCG のプロービング (`do_move`・`probe_sweep` など) |
+| **20〜27** | **1 / 4** | 前処理の続き (`probe_replace`・`merge_parallel_rows`・`propagate_tag`)。ほかの 3 つは待ち |
+| 28〜40 | 2〜5 | 根の LP (同時実行の内点法・尺度つきの写し) と根のカットのループ。木の作業スレッド (enomoto-0・2・3) は待ちのまま、主と LCG のスレッドだけが忙しい |
+
+- 待ちはスピンでなく futex (CPU を食わない) なので、ロックの取り合いや空回りは見えない。無駄は「4T なのに 1〜2 本しか動かない区間」が長いこと (前処理の後半と根)。
+
+## 3. 型 3 (熱い所の安くない呼び出し)
+- 環境変数: `env_str!`・`env_def!`・`tunable!` はどれも呼び出し箇所ごとの `OnceLock` で、初回の後は原子的な読み 1 回。マクロを通らない `std::env::var` の直の読み
+  30 か所もすべて `OnceLock` の中か、1 回だけ通る所 (MPS の読み・診断の書き出し) だった。熱い所での毎回の読みは見つからない。
+- 時刻・ログの組み立て: 標本の葉に `clock_gettime`・`fmt::format`・`alloc::fmt` は出なかった (5 問 330 標本で 0)。
