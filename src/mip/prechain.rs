@@ -96,6 +96,8 @@ pub(crate) struct Shared {
     root_ver: AtomicU64,
     /// スレッドの最良の解 (版, 目的値, 解)。`best_ser` は変わるたびに増える
     best: Mutex<Option<(u64, f64, Arc<Vec<f64>>)>>,
+    /// 連鎖のスレッドが見つけた解のうち、見つけた問題での目的値 (写さない値) が一番良いもの ([`take_orig_best`])
+    orig_best: Mutex<Option<(f64, Vec<f64>)>>,
     best_ser: AtomicU64,
     /// 主から届いた暫定解 (根の問題の空間)
     main_inc: Mutex<Option<(f64, Arc<Vec<f64>>)>>,
@@ -186,6 +188,12 @@ impl Shared {
             }
             *b = Some((ver, z, Arc::new(x.to_vec())));
             self.best_ser.fetch_add(1, Ordering::Release);
+        }
+        {
+            let mut o = self.orig_best.lock().unwrap();
+            if o.as_ref().is_none_or(|(bz, _)| better(z, *bz)) {
+                *o = Some((z, x.to_vec()));
+            }
         }
         self.n_found.fetch_add(1, Ordering::Relaxed);
         self.first_at.lock().unwrap().get_or_insert(self.t0.elapsed().as_secs_f64());
@@ -767,6 +775,8 @@ struct LcgX {
     pre1t: Option<(f64, Instant, bool, u64)>,
     /// 前処理の中で知った最良の解 (前処理の途中の問題の列。列の番号は前処理で変わらない)
     best: Option<Vec<f64>>,
+    /// 主のスレッドが前処理の中で見つけた解のうち、見つけた問題での目的値 (写さない値) が一番良いもの ([`take_orig_best`])
+    orig_best: Option<(f64, Vec<f64>)>,
     verbose: bool,
     t0: Option<Instant>,
     first_take: Option<f64>,
@@ -848,7 +858,35 @@ fn pre1t_fj(prob: &MipProblem) {
     if let Some(x) = x {
         // 全体の暫定解の記録にもその時点で入れる (前処理の終わりまで遅れて見えた、analysis/lockfill_20261213。記録だけで道筋は変えない)
         super::record_incumbent(prob.objective(&x));
+        note_orig(prob, &x);
         LCGX.with(|c| c.borrow_mut().best = Some(x));
+    }
+}
+
+/// 主のスレッドで前処理の途中の問題 `prob` で実行可能な解 `x` を見つけたら、写さない目的値で [`LcgX::orig_best`] を更新する
+fn note_orig(prob: &MipProblem, x: &[f64]) {
+    let z = prob.objective(x);
+    LCGX.with(|c| {
+        let mut c = c.borrow_mut();
+        if c.orig_best.as_ref().is_none_or(|(bz, _)| better(z, *bz)) {
+            c.orig_best = Some((z, x.to_vec()));
+        }
+    });
+}
+
+/// `L`: 前処理の中で見つけた解のうち、見つけた問題での目的値が一番良いもの (主のスレッドと連鎖のスレッドの両方。値, 解) を取り出す。
+/// 前処理の中で知った最良 ([`take_presolve_solution`]) は前処理の今の問題に写し直されて持たれ、後の前処理の固定で値が上がったり外れたり
+/// する (neos-4532248-waihi 1T: PRECHAIN L の FJ の 102.2 が写すと 643.2 になり、それが開始解になった)。見つけた問題で実行可能な点は
+/// 元の問題の解 (前処理は列の番号と目的を変えない) なので、呼ぶ側 (前処理の終わり) が元の問題の空間に戻して答えの候補にする
+pub(crate) fn take_orig_best() -> Option<(f64, Vec<f64>)> {
+    if !has('L') {
+        return None;
+    }
+    let mine = LCGX.with(|c| c.borrow_mut().orig_best.take());
+    let chain = CUR.with(|c| c.borrow().as_ref().and_then(|c| c.sh.orig_best.lock().unwrap().clone()));
+    match (mine, chain) {
+        (Some(a), Some(b)) => Some(if better(b.0, a.0) { b } else { a }),
+        (a, b) => a.or(b),
     }
 }
 
@@ -906,6 +944,7 @@ pub(crate) fn lcg_give(prob: &MipProblem, sol: Option<&[f64]>, units: &[super::c
         c.lcg_obj_units += units.len() as u64;
     });
     if let Some(x) = sol.filter(|x| x.len() == prob.n && prob.is_feasible(x, 1e-6)) {
+        note_orig(prob, x);
         let z = prob.objective(x);
         let better_than_known = LCGX.with(|c| c.borrow().best.as_ref().and_then(|b| mapped(prob, b)).is_none_or(|(bz, _)| better(z, bz)));
         if better_than_known {
@@ -1053,6 +1092,13 @@ fn y1t_slice(prob: &MipProblem) {
             c.y_fail += 1;
         }
         if let Some(x) = &x {
+            // 写さない目的値の最良 ([`note_orig`] と同じ。ここは借りの中なので直に)
+            if x.len() == prob.n && prob.is_feasible(x, 1e-6) {
+                let z = prob.objective(x);
+                if c.orig_best.as_ref().is_none_or(|(bz, _)| better(z, *bz)) {
+                    c.orig_best = Some((z, x.clone()));
+                }
+            }
             c.best = Some(x.clone());
         }
         // 一切れの秒は次の回の秒に数えない
@@ -1330,6 +1376,7 @@ fn spawn(q: Arc<MipProblem>, k: usize, deadline: (Instant, Instant), t0: Instant
         epoch_ver: AtomicU64::new(0),
         root_ver: AtomicU64::new(if root { 0 } else { u64::MAX }),
         best: Mutex::new(None),
+        orig_best: Mutex::new(None),
         best_ser: AtomicU64::new(0),
         main_inc: Mutex::new(None),
         main_ser: AtomicU64::new(0),
