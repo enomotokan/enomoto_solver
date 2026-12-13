@@ -6,6 +6,9 @@ src = highspy.Highs(); src.setOptionValue("output_flag", False); src.readModel(m
 n0, m = lp.num_col_, lp.num_row_
 isint = [lp.integrality_[j] != highspy.HighsVarType.kContinuous for j in range(n0)] if len(lp.integrality_) else [False]*n0
 CL = np.array(lp.col_lower_); CU = np.array(lp.col_upper_)
+import os
+if os.environ.get("IMPLINT"):  # 診断: 連続列を整数として扱う (HiGHS の implied integer と同じ見なし)
+    isint = [True] * n0
 A = lp.a_matrix_; rows = [[] for _ in range(m)]
 for j in range(n0):
     for k in range(A.start_[j], A.start_[j+1]): rows[A.index_[k]].append((j, A.value_[k]))
