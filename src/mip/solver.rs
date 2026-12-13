@@ -267,6 +267,11 @@ pub(super) static NODE_ROLES: std::sync::Mutex<[super::hybrid::ArmStats; 3]> = s
 pub(super) static NODEROLE_STATS: [std::sync::atomic::AtomicU64; 6] = [const { std::sync::atomic::AtomicU64::new(0) }; 6];
 
 thread_local! {
+    /// 診断 `MIP: SHRINK` ([`Solver::shrink_note`]): 根の被約費用の固定で固定になった列の数 (外側の根の主の求解、verbose のとき)
+    static SHRINK_RC: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+thread_local! {
     /// `t`: 直前に選んだ役と、選んだときの (全スレッドの最良値, 全体の下界)。次に待ち行列から取るときに当たりを数える
     static NR_PREV: std::cell::Cell<Option<(usize, f64, f64)>> = const { std::cell::Cell::new(None) };
     /// `t`: Thompson 抽出の乱数の状態 (0 なら未設定。スレッドの最初の選びで Solver の乱数から作る)
@@ -17557,6 +17562,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             self.lockfill_run();
         }
         // 試作 `ENOMOTO_MIP_ROOTLCG`: 根の LP の前 (FJ などの解が出た後) にも全体の LCG を回す
+        self.shrink_note("presolve end");
         if self.root_lcg_tick("before the root LP") {
             self.join_fj_thread();
             return self.finish_root_gap("global LCG before the root LP", self.prune_limit());
@@ -18084,6 +18090,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 return self.finish_root_gap("LPLCG after the root LP", self.prune_limit());
             }
         }
+        self.shrink_note("root LP end");
         // 試作 `ENOMOTO_MIP_ROOTLCG`: 根の LP の後 (カットの前) にも全体の LCG を回す
         if self.root_lcg_tick("after the root LP") {
             self.join_fj_thread();
@@ -20717,6 +20724,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             if parallel_tree && self.pool.is_none() && self.queue.len() + plunge.is_some() as usize >= spawn_at && !(super::dlstrict('w') && super::compsplit::dl_override(self.deadline).is_some_and(|d| Instant::now() >= d)) {
                 // `PARHOLD` の `c`: 根の段を終える (残った区間を下ろす)
                 super::fj::root_release_all();
+                self.shrink_note("root end");
                 self.start_workers(&mut plunge);
                 if !late {
                     self.pool_hold = Some(Instant::now() + Duration::from_secs_f64(tunable!("ENOMOTO_T_MIP_TREE_HOLD_SECS", 1.0, f64)));
@@ -24760,6 +24768,29 @@ impl<'a, L: MipLp> Solver<'a, L> {
         !matches!(st, Some(LpStatus::Infeasible))
     }
 
+    /// 診断 `MIP: SHRINK` (verbose のときだけ、状態は変えない。HEAD5 経由の利用者の観点 2026-12-13、analysis/parlcg_20261213 7 節):
+    /// 外側の根の主の求解で、前処理の終わり・根の LP の終わり・根の終わり (木の始め) に、再スタートの番号・この求解の始めからの秒・
+    /// 暫定解の値・固定した整数列の数・自由な列の数・最初の求解からの根の被約費用の固定の本数を出す
+    pub(super) fn shrink_note(&self, stage: &str) {
+        if !self.params.verbose || self.params.submip || self.snap.is_some() || self.pool_tid != 0 {
+            return;
+        }
+        if stage == "presolve end" && self.params.restarts == 0 {
+            SHRINK_RC.with(|c| c.set(0));
+        }
+        let p = self.p;
+        let free = (0..p.n).filter(|&j| self.dom.global_lo[j] < self.dom.global_up[j]).count();
+        let fixed_int = (0..p.n).filter(|&j| p.is_int[j] && self.dom.global_lo[j] >= self.dom.global_up[j]).count();
+        eprintln!(
+            "MIP: SHRINK {stage}: restart {}, t {:.3}s, incumbent {}, fixed integer columns {fixed_int}, free columns {free} of {}, root reduced-cost fixings {}",
+            self.params.restarts,
+            self.start.elapsed().as_secs_f64(),
+            self.incumbent.as_ref().map_or("none".to_string(), |(z, _)| format!("{z:.10e}")),
+            p.n,
+            SHRINK_RC.with(|c| c.get())
+        );
+    }
+
     /// 根の被約費用と現在の打ち切り値から、大域的に境界を締める。
     /// 試作 `ENOMOTO_MIP_OBJINT` の `r` (既定では使わない、analysis/deep_triptim1_20261203 の 8 節): 固定の前に目的の格子を計算し直し
     /// ([`Self::refresh_obj_lat`]、刈り込みの上限が格子の刻みで下がる)、固定で格子が変わった (刻みが出た・粗くなった・基点が動いた)
@@ -24802,6 +24833,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
     fn root_redcost_fixing_once(&mut self) {
         let Some((z, list)) = self.root_redcost.take() else { return };
         let gap = self.prune_limit() - z;
+        // 診断 `MIP: SHRINK` ([`Self::shrink_note`]): この呼び出しで固定になった列を数える (状態は変えない)
+        let note = self.params.verbose && !self.params.submip && self.snap.is_none() && self.pool_tid == 0;
+        let open0: Vec<usize> = if note { list.iter().map(|e| e.0).filter(|&j| self.dom.global_lo[j] < self.dom.global_up[j]).collect() } else { Vec::new() };
         if gap.is_finite() && gap >= 0.0 {
             // `ENOMOTO_MIP_RCSTRONG_KROOT`: 連続列はこの 1 回だけ (下の `kroot_done`)
             let kroot_first = super::rcstrong::kroot_all() && !self.rcs.kroot_done;
@@ -24819,6 +24853,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
             if kroot_first {
                 self.rcs.kroot_done = true;
             }
+        }
+        if note {
+            let k = open0.iter().filter(|&&j| self.dom.global_lo[j] >= self.dom.global_up[j]).count();
+            SHRINK_RC.with(|c| c.set(c.get() + k));
         }
         self.root_redcost = Some((z, list));
         // `ENOMOTO_MIP_TREE4_RCUNION`: 根のカットの各ラウンドの LP の被約費用でも締める (HiGHS の `HighsRedcostFixing` は根の LP を
