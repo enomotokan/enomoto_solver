@@ -228,11 +228,13 @@ pub(crate) struct AlnsCp {
     pub improved: [u64; NARM],
     /// 手間 (決定的な時間、tick 秒) の和
     pub work: [f64; NARM],
+    /// 作れなかった近傍 ([`Solver::alns_cp_build`] が None を返した): この求解では UCB の候補から外す (回数も付けない)
+    pub off: [bool; NARM],
 }
 
 impl AlnsCp {
     pub const fn new() -> Self {
-        AlnsCp { d: [Adaptive::new(); NARM], calls: [0; NARM], avg: [0.0; NARM], solved: [0; NARM], improved: [0; NARM], work: [0.0; NARM] }
+        AlnsCp { d: [Adaptive::new(); NARM], calls: [0; NARM], avg: [0.0; NARM], solved: [0; NARM], improved: [0; NARM], work: [0.0; NARM], off: [false; NARM] }
     }
     /// CP-SAT の `GetUCBScore`
     pub fn ucb(&self, k: usize, total: u64) -> f64 {
@@ -243,7 +245,8 @@ impl AlnsCp {
     }
     pub fn pick(&self) -> usize {
         let total: u64 = self.calls.iter().sum();
-        (0..NARM).filter(|&k| arm_on(k)).max_by(|&a, &b| self.ucb(a, total).total_cmp(&self.ucb(b, total)).then(b.cmp(&a))).unwrap()
+        // 0 (rins) はいつも候補に残す (作れない近傍だけになっても選ぶものがあるように)
+        (0..NARM).filter(|&k| arm_on(k) && (k == 0 || !self.off[k])).max_by(|&a, &b| self.ucb(a, total).total_cmp(&self.ucb(b, total)).then(b.cmp(&a))).unwrap()
     }
     pub fn add_gain(&mut self, k: usize, gain: f64) {
         self.calls[k] += 1;
@@ -471,7 +474,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
     }
 
     /// 近傍 `k` を難しさ `d` で作る。`free` は大域的に動ける整数列、`x` は LP 解、`inc` は暫定解 (値 `z0`)。
-    /// None なら作れない (呼ぶ側で乱数の近傍に代える)
+    /// None なら作れない: その近傍はこの求解では UCB の候補から外す ([`AlnsCp::off`]。回数・手間は付けない)
     pub(crate) fn alns_cp_build(&mut self, k: usize, d: f64, free: &[usize], x: &[f64], inc: &[f64], z0: f64) -> Option<Nbhd> {
         let p = self.p;
         let target = ((d * free.len() as f64).ceil() as usize).clamp(1, free.len());
@@ -560,10 +563,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
             return false;
         }
         let d = state().d[k].value;
-        // 作れない近傍 (lbranch・proximity で動ける 2 値列がない、dins で LP 解がない) は乱数の近傍で代える (d・UCB は近傍 k のもの)
-        let nb = match self.alns_cp_build(k, d, &free, x, &inc, z0) {
-            Some(nb) => nb,
-            None => self.alns_cp_build(1, d, &free, x, &inc, z0).unwrap(),
+        // 作れない近傍 (lbranch・proximity で動ける 2 値列がない、dins で LP 解がない) は、この求解では選ばない (回数を付けずに戻る。
+        // 呼ぶ側の分けたループは次の近傍を選び直す)
+        let Some(nb) = self.alns_cp_build(k, d, &free, x, &inc, z0) else {
+            state().off[k] = true;
+            return false;
         };
         // `ENOMOTO_MIP_ALNS_HINT` ([`hint_on`]): 暫定解をサブ MIP に渡す (サブ MIP の前処理の後の空間に写して根で使う。使われなければ下で消す)。
         // 目的・行を変える近傍 (proximity では暫定解が実行不能) には渡さない
