@@ -244,6 +244,14 @@ pub(super) fn stronglp1_has(c: char) -> bool {
     env_str!("ENOMOTO_MIP_STRONGLP1").is_some_and(|v| v.contains(c) || (c == 's' && v == "1"))
 }
 
+/// 試作 `ENOMOTO_MIP_GSHARE` (既定は切、analysis/globalshare_20261213): 大域的に正しい情報の受け渡しの抜けを埋める。文字ごとに 1 つ。
+/// - `s`: 木を分け合う従が終わるとき (`finish`) に自分の大域的な境界を共有の境界に書き、主は従を合流させた後 (`join_workers`) に
+///   共有の境界を読む。今は 64 ノードおき (`TREE_SYNC_EVERY`) にしか書かないので、従が最後の 63 ノードまでに締めた大域的な境界が、
+///   木の中の再スタートの子の問題・再スタートの判定に入らない。書くのはどれも大域的な境界 (打ち切り値より良い解について正しい) だけ
+pub(super) fn gshare(c: char) -> bool {
+    env_str!("ENOMOTO_MIP_GSHARE").is_some_and(|v| v.contains(c))
+}
+
 pub(super) fn noderole(c: char) -> bool {
     env_str!("ENOMOTO_MIP_NODEROLE").is_some_and(|v| v.contains(c))
 }
@@ -2480,6 +2488,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     /// HiGHS 式のカット選択の状態 (これまでの最良のスコア、残す下限の係数)
     pub(super) cutsel_best: f64,
     pub(super) cutsel_factor: f64,
+    /// 試作 `ENOMOTO_MIP_CUTPAR_ADAPT` ([`super::separation`] の根のカットのループ): (前の選びの時の LP の値、今の平行度の上限)
+    pub(super) cutpar_ad: (f64, f64),
     /// 経路集約の始点の行の開始位置 (ラウンドごとにずらす)
     pub(super) path_offset: usize,
     /// 試作 `ENOMOTO_MIP_LASSOAGG=s` ([`super::lassoagg`]): 次の分離のラウンドで lasso の集約を足す (伸びが鈍って止める判定が出たときだけ立てる)
@@ -9488,6 +9498,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         wclock0: crate::ticks::work_clock(),
         cutsel_best: 0.0,
         cutsel_factor: 0.9,
+        cutpar_ad: (f64::NAN, f64::NAN),
         path_offset: 0,
         lasso_round: false,
         mcf_nets: None,
@@ -43715,6 +43726,14 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if pool.unresolved.load(Ordering::Relaxed) {
             self.unresolved = true;
         }
+        // 試作 `ENOMOTO_MIP_GSHARE` の `s` ([`gshare`]): 従が終わる前に書いた大域的な境界を読む (木の中の再スタートの子の問題に入る)
+        if gshare('s') && !self.dom.infeasible {
+            let n0 = self.pool_stats[2];
+            self.sync_global_bounds();
+            if self.params.verbose {
+                eprintln!("MIP: GSHARE s: {} global bounds pulled from the workers after joining them", self.pool_stats[2] - n0);
+            }
+        }
         // `ENOMOTO_MIP_TREEFIX` (試作): 仕事の集計を出す
         self.treefix_summary(&pool);
         // 従が見つけた解は受信箱 (`take_inbox`) で主に届く。主が共有の待ち行列を待っている間 (`pool_acquire`) は受信箱を見ないので、
@@ -43891,6 +43910,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
     }
 
     fn finish(&mut self, status: MipStatus, best_bound: f64) -> MipResult {
+        // 試作 `ENOMOTO_MIP_GSHARE` の `s` ([`gshare`]): 木を分け合う従は、終わる前に自分の大域的な境界を共有の境界に書く
+        if gshare('s') && self.snap.is_some() && self.pool.is_some() && !self.dom.infeasible {
+            self.sync_global_bounds();
+        }
         // 試作 `ENOMOTO_MIP_LCGTHREAD`: LCG のスレッドを止める (残りの解は取り込む)
         self.lcgt_stop();
         // 診断 `ENOMOTO_MIP_LCGWASTE`: まとめを出す
