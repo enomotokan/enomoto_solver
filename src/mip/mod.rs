@@ -80,6 +80,7 @@ pub(crate) mod fjlcg;
 pub(crate) mod gapalloc;
 mod subb;
 mod alns_cp;
+mod lcgnbr;
 pub(crate) mod blocklns;
 pub(crate) mod sympre;
 mod sympre0;
