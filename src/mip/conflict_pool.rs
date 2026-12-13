@@ -267,6 +267,10 @@ pub struct LitConflictPool {
     pub mark_heur: bool,
     heur_slot: Vec<bool>,
     pub heur_stats: [u64; 3],
+    /// 試作 `ENOMOTO_MIP_LCGLPARM` ([`super::lcglparm`]): `mark_lcg` の間に足した節のうち、LCG の途中の段の LP の証明から学んだ節の印 (数えるだけ)。
+    /// `lp_stats` は印の付いた節が [矛盾, 境界を締めた] に使われた回数と、[2] 入れた数
+    lp_slot: Vec<bool>,
+    pub lp_stats: [u64; 3],
     /// 試作 (`ENOMOTO_MIP_LCGBANK` の `H`・`K`・`3`、analysis/lcgbank1t_20261210): `lcg_tlog_on` の間、LCG の節が締めた境界 (列, 上限か) を記録する
     pub lcg_tlog: Vec<(usize, bool)>,
     pub lcg_tlog_on: bool,
@@ -371,6 +375,8 @@ impl LitConflictPool {
             mark_heur: false,
             heur_slot: Vec::new(),
             heur_stats: [0; 3],
+            lp_slot: Vec::new(),
+            lp_stats: [0; 3],
             grp_on: false,
             grp_org: 0,
             grp_slot: Vec::new(),
@@ -913,6 +919,14 @@ impl LitConflictPool {
         }
         self.heur_slot[slot] = self.mark_heur;
         self.heur_stats[2] += u64::from(self.mark_heur);
+        if super::lcglparm::on() {
+            if self.lp_slot.len() < self.slots.len() {
+                self.lp_slot.resize(self.slots.len(), false);
+            }
+            let lp = self.mark_lcg && self.slots[slot].as_ref().is_some_and(|c| super::lcglparm::is_lp_clause(c));
+            self.lp_slot[slot] = lp;
+            self.lp_stats[2] += u64::from(lp);
+        }
         if self.grp_slot.len() < self.slots.len() {
             self.grp_slot.resize(self.slots.len(), 0);
         }
@@ -1232,7 +1246,7 @@ impl LitConflictPool {
                         self.last_conflict = Some(c.clone());
                         self.stats[org][1] += 1;
                         if self.dive_slot.get(s).copied().unwrap_or(false) { self.dive_stats[0] += 1; dng_add(5, 1); }
-                        if self.heur_slot.get(s).copied().unwrap_or(false) { self.heur_stats[0] += 1; } if self.lcg_slot.get(s).copied().unwrap_or(false) { self.lcg_stats[0] += 1; if !self.lcg_used.get(s).copied().unwrap_or(true) { self.lcg_used[s] = true; self.lcg_used_n += 1; } }
+                        if self.heur_slot.get(s).copied().unwrap_or(false) { self.heur_stats[0] += 1; } if self.lp_slot.get(s).copied().unwrap_or(false) { self.lp_stats[0] += 1; } if self.lcg_slot.get(s).copied().unwrap_or(false) { self.lcg_stats[0] += 1; if !self.lcg_used.get(s).copied().unwrap_or(true) { self.lcg_used[s] = true; self.lcg_used_n += 1; } }
                         if self.grp_on { let g = self.grp_slot.get(s).copied().unwrap_or(0); if g > 0 { self.grp[g as usize - 1][3] += 1; } }
                     if self.img_slot.get(s) == Some(&1) { self.img_slot[s] = 2; self.img_stats[1] += 1; } if self.node_slot.get(s) == Some(&1) { self.node_slot[s] = 2; self.node_stats[1] += 1; } if self.carry_slot.get(s) == Some(&1) { self.carry_slot[s] = 2; self.carry_stats[1] += 1; }
                         if let Some(u) = self.uses.get_mut(s) { *u += 1; }
@@ -1301,7 +1315,7 @@ impl LitConflictPool {
                     self.deep_use(s, dom.infeasible, fix_age[i]);
                     self.stats[org][2] += 1;
                     if self.dive_slot.get(s).copied().unwrap_or(false) { self.dive_stats[1] += 1; dng_add(6, 1); }
-                    if self.heur_slot.get(s).copied().unwrap_or(false) { self.heur_stats[1] += 1; } if self.lcg_slot.get(s).copied().unwrap_or(false) { self.lcg_stats[1] += 1; if self.lcg_tlog_on { self.lcg_tlog.push((k, upper)); } if !self.lcg_used.get(s).copied().unwrap_or(true) { self.lcg_used[s] = true; self.lcg_used_n += 1; } }
+                    if self.heur_slot.get(s).copied().unwrap_or(false) { self.heur_stats[1] += 1; } if self.lp_slot.get(s).copied().unwrap_or(false) { self.lp_stats[1] += 1; } if self.lcg_slot.get(s).copied().unwrap_or(false) { self.lcg_stats[1] += 1; if self.lcg_tlog_on { self.lcg_tlog.push((k, upper)); } if !self.lcg_used.get(s).copied().unwrap_or(true) { self.lcg_used[s] = true; self.lcg_used_n += 1; } }
                     if self.grp_on { let g = self.grp_slot.get(s).copied().unwrap_or(0); if g > 0 { self.grp[g as usize - 1][3] += 1; } }
                     if self.img_slot.get(s) == Some(&1) { self.img_slot[s] = 2; self.img_stats[1] += 1; } if self.node_slot.get(s) == Some(&1) { self.node_slot[s] = 2; self.node_stats[1] += 1; } if self.carry_slot.get(s) == Some(&1) { self.carry_slot[s] = 2; self.carry_stats[1] += 1; }
                     if let Some(u) = self.uses.get_mut(s) { *u += 1; }
@@ -1319,7 +1333,7 @@ impl LitConflictPool {
                     }
                     self.stats[org][1] += 1;
                         if self.dive_slot.get(s).copied().unwrap_or(false) { self.dive_stats[0] += 1; dng_add(5, 1); }
-                        if self.heur_slot.get(s).copied().unwrap_or(false) { self.heur_stats[0] += 1; } if self.lcg_slot.get(s).copied().unwrap_or(false) { self.lcg_stats[0] += 1; if !self.lcg_used.get(s).copied().unwrap_or(true) { self.lcg_used[s] = true; self.lcg_used_n += 1; } }
+                        if self.heur_slot.get(s).copied().unwrap_or(false) { self.heur_stats[0] += 1; } if self.lp_slot.get(s).copied().unwrap_or(false) { self.lp_stats[0] += 1; } if self.lcg_slot.get(s).copied().unwrap_or(false) { self.lcg_stats[0] += 1; if !self.lcg_used.get(s).copied().unwrap_or(true) { self.lcg_used[s] = true; self.lcg_used_n += 1; } }
                         if self.grp_on { let g = self.grp_slot.get(s).copied().unwrap_or(0); if g > 0 { self.grp[g as usize - 1][3] += 1; } }
                     if self.img_slot.get(s) == Some(&1) { self.img_slot[s] = 2; self.img_stats[1] += 1; } if self.node_slot.get(s) == Some(&1) { self.node_slot[s] = 2; self.node_stats[1] += 1; } if self.carry_slot.get(s) == Some(&1) { self.carry_slot[s] = 2; self.carry_stats[1] += 1; }
                         if let Some(u) = self.uses.get_mut(s) { *u += 1; }
@@ -1439,7 +1453,7 @@ impl LitConflictPool {
                             self.ages[s] = 0;
                             self.stats[org][1] += 1;
                         if self.dive_slot.get(s).copied().unwrap_or(false) { self.dive_stats[0] += 1; dng_add(5, 1); }
-                        if self.heur_slot.get(s).copied().unwrap_or(false) { self.heur_stats[0] += 1; } if self.lcg_slot.get(s).copied().unwrap_or(false) { self.lcg_stats[0] += 1; if !self.lcg_used.get(s).copied().unwrap_or(true) { self.lcg_used[s] = true; self.lcg_used_n += 1; } }
+                        if self.heur_slot.get(s).copied().unwrap_or(false) { self.heur_stats[0] += 1; } if self.lp_slot.get(s).copied().unwrap_or(false) { self.lp_stats[0] += 1; } if self.lcg_slot.get(s).copied().unwrap_or(false) { self.lcg_stats[0] += 1; if !self.lcg_used.get(s).copied().unwrap_or(true) { self.lcg_used[s] = true; self.lcg_used_n += 1; } }
                         if self.grp_on { let g = self.grp_slot.get(s).copied().unwrap_or(0); if g > 0 { self.grp[g as usize - 1][3] += 1; } }
                     if self.img_slot.get(s) == Some(&1) { self.img_slot[s] = 2; self.img_stats[1] += 1; } if self.node_slot.get(s) == Some(&1) { self.node_slot[s] = 2; self.node_stats[1] += 1; } if self.carry_slot.get(s) == Some(&1) { self.carry_slot[s] = 2; self.carry_stats[1] += 1; }
                         if let Some(u) = self.uses.get_mut(s) { *u += 1; }
@@ -1536,7 +1550,7 @@ impl LitConflictPool {
                     self.deep_use(s, dom.infeasible, fix_age[i]);
                     self.stats[org][2] += 1;
                     if self.dive_slot.get(s).copied().unwrap_or(false) { self.dive_stats[1] += 1; dng_add(6, 1); }
-                    if self.heur_slot.get(s).copied().unwrap_or(false) { self.heur_stats[1] += 1; } if self.lcg_slot.get(s).copied().unwrap_or(false) { self.lcg_stats[1] += 1; if self.lcg_tlog_on { self.lcg_tlog.push((k, upper)); } if !self.lcg_used.get(s).copied().unwrap_or(true) { self.lcg_used[s] = true; self.lcg_used_n += 1; } }
+                    if self.heur_slot.get(s).copied().unwrap_or(false) { self.heur_stats[1] += 1; } if self.lp_slot.get(s).copied().unwrap_or(false) { self.lp_stats[1] += 1; } if self.lcg_slot.get(s).copied().unwrap_or(false) { self.lcg_stats[1] += 1; if self.lcg_tlog_on { self.lcg_tlog.push((k, upper)); } if !self.lcg_used.get(s).copied().unwrap_or(true) { self.lcg_used[s] = true; self.lcg_used_n += 1; } }
                     if self.grp_on { let g = self.grp_slot.get(s).copied().unwrap_or(0); if g > 0 { self.grp[g as usize - 1][3] += 1; } }
                     if self.img_slot.get(s) == Some(&1) { self.img_slot[s] = 2; self.img_stats[1] += 1; } if self.node_slot.get(s) == Some(&1) { self.node_slot[s] = 2; self.node_stats[1] += 1; } if self.carry_slot.get(s) == Some(&1) { self.carry_slot[s] = 2; self.carry_stats[1] += 1; }
                     if let Some(u) = self.uses.get_mut(s) { *u += 1; }
@@ -1554,7 +1568,7 @@ impl LitConflictPool {
                     }
                     self.stats[org][1] += 1;
                         if self.dive_slot.get(s).copied().unwrap_or(false) { self.dive_stats[0] += 1; dng_add(5, 1); }
-                        if self.heur_slot.get(s).copied().unwrap_or(false) { self.heur_stats[0] += 1; } if self.lcg_slot.get(s).copied().unwrap_or(false) { self.lcg_stats[0] += 1; if !self.lcg_used.get(s).copied().unwrap_or(true) { self.lcg_used[s] = true; self.lcg_used_n += 1; } }
+                        if self.heur_slot.get(s).copied().unwrap_or(false) { self.heur_stats[0] += 1; } if self.lp_slot.get(s).copied().unwrap_or(false) { self.lp_stats[0] += 1; } if self.lcg_slot.get(s).copied().unwrap_or(false) { self.lcg_stats[0] += 1; if !self.lcg_used.get(s).copied().unwrap_or(true) { self.lcg_used[s] = true; self.lcg_used_n += 1; } }
                         if self.grp_on { let g = self.grp_slot.get(s).copied().unwrap_or(0); if g > 0 { self.grp[g as usize - 1][3] += 1; } }
                     if self.img_slot.get(s) == Some(&1) { self.img_slot[s] = 2; self.img_stats[1] += 1; } if self.node_slot.get(s) == Some(&1) { self.node_slot[s] = 2; self.node_stats[1] += 1; } if self.carry_slot.get(s) == Some(&1) { self.carry_slot[s] = 2; self.carry_stats[1] += 1; }
                         if let Some(u) = self.uses.get_mut(s) { *u += 1; }

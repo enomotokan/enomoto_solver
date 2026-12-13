@@ -29,9 +29,41 @@ fn probe_tk_over() -> bool {
     })
 }
 
+/// 試作 `ENOMOTO_MIP_CUTPIPE` (既定は切、analysis/cutpipe_20261213、利用者の案): 外側の根のカットのループで、カットを足した LP の
+/// 解き直しを別のスレッドで行い、その間に主のスレッドで解き直す前の点 x_k の分離を先回りで回す (足したカットの行も集約に使える形)。
+/// 次のラウンドでは、先回りの候補を新しい点 x_{k+1} で効き目を計り直し、違反するもの (判定は `ENOMOTO_MIP_SYMAVG` の候補と同じ式) を使う。
+/// 値に `r` を含めば次のラウンドの新しい分離を飛ばして先回りの候補だけを使う (違反するものが 1 本もなければ新しく分離する)。
+/// 含まなければ新しい分離の候補に足す。空いたコア ([`super::fj::free_cores`]) が無いラウンドは今の逐次の形
+pub(super) fn cutpipe_mode() -> Option<char> {
+    env_str!("ENOMOTO_MIP_CUTPIPE").filter(|v| *v != "0").map(|v| if v.contains('r') { 'r' } else { 'a' })
+}
+
+/// [`cutpipe_mode`] の先回りの候補を点 `x` で計り直し、違反するものだけを残す (効き目を `x` での値に置き換える)
+fn cutpipe_refilter(cs: Vec<Candidate>, x: &[f64]) -> Vec<Candidate> {
+    cs.into_iter()
+        .filter_map(|mut c| {
+            let act: f64 = c.coefs.iter().map(|&(j, a)| a * x[j]).sum();
+            let nrm = c.coefs.iter().map(|&(_, a)| a * a).sum::<f64>().sqrt().max(1e-12);
+            let eff = (act - c.rhs) / nrm;
+            (eff > 1e-4 && act - c.rhs > 1e-6 * (1.0 + c.rhs.abs())).then(|| {
+                c.efficacy = eff;
+                c
+            })
+        })
+        .collect()
+}
+
 /// 試作 `ENOMOTO_MIP_CUTPAR_ADAPT` (既定は切): 根のカットのループの平行度の上限を下界の伸びで決める ([`Solver::cutpar_adapt`])
 pub(super) fn cutpar_adapt_on() -> bool {
     env_str!("ENOMOTO_MIP_CUTPAR_ADAPT").is_some_and(|v| v != "0")
+}
+
+/// 試作 `ENOMOTO_MIP_CUTFLAT` (既定は切、文字を重ねる。analysis/worse_dual2_20261212 の 19・20 節): 根のカットのループの時間の上限を越えた後の止め方。
+/// `a`: 直前のラウンドで目的値が動かなかったら最少のラウンド数を待たずに止める。`b`: 1 回のカットの LP の時間の上限を、ループの上限の残り
+/// (残りが無ければこのループで最適まで解けたカットの LP の最長の秒) までにする。`c`: カットの LP が時間の上限で止まってカットを外したら止める。
+/// neos-3216931-puriri 1T は 1 ラウンド目で上限を越えた後、目的値の動かないラウンドを最少 8 ラウンドの規則で回し、うち 2 回は LP が 60 秒 x 2 で止まっていた
+pub(super) fn cutflat(c: char) -> bool {
+    env_str!("ENOMOTO_MIP_CUTFLAT").is_some_and(|v| v.contains(c))
 }
 
 thread_local! {
@@ -2596,6 +2628,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let t_rr2 = std::time::Instant::now();
         let tk_rr2 = crate::ticks::total();
         let l63_min = tunable!("ENOMOTO_T_MIP_LOSE6_3_CUTRESTART_MIN", 3usize, usize);
+        // 試作 `ENOMOTO_MIP_CUTPIPE` ([`cutpipe_mode`]): 前のラウンドの LP の間に先回りで分離した候補 (今の頂点, 面の頂点) と、数 (使ったラウンド, 先回りの候補, 使えた候補)
+        let cutpipe = cutpipe_mode().filter(|_| !self.params.submip && job.is_none());
+        let mut pipe_spec: Option<(Vec<Candidate>, Vec<Candidate>)> = None;
+        let mut pipe_cnt = (0usize, 0usize, 0usize);
         loop {
             self.poll_fj_thread();
             if self.root_gap_closed() {
@@ -3214,6 +3250,18 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             // `CUTHARD`: 上限を越えたら 1 ラウンド目の後は最低の回り数を待たない
             let min_rounds = if cut_hard { min_rounds.min(1) } else { min_rounds };
+            // 試作 `ENOMOTO_MIP_CUTFLAT` の `a`: 上限を越えた後、直前のラウンドで目的値が動かなかったら最少のラウンド数を待たない
+            let min_rounds = if cs_outer && cutflat('a') && ext_hist.len() >= 2 && now - cap_base > time_cap && round >= 1 && {
+                let k = ext_hist.len();
+                ext_hist[k - 1] <= ext_hist[k - 2] + 1e-9 * ext_hist[k - 1].abs().max(1.0)
+            } {
+                if self.params.verbose && round < min_rounds {
+                    eprintln!("MIP: cut round {round}: CUTFLAT a: root cut time cap reached ({:.3}s of {time_cap:.2}s) and the last round did not move the objective -> stop", now - cap_base);
+                }
+                0
+            } else {
+                min_rounds
+            };
             if cut_hard && self.params.verbose && now - cap_base > time_cap && round >= 1 && round < min_rounds0 {
                 eprintln!("MIP: cut round {round}: CUTHARD: root cut time cap reached ({:.3}s of {time_cap:.2}s) before the minimum rounds {min_rounds0} -> stop", now - cap_base);
             }
@@ -3413,7 +3461,27 @@ impl<'a, L: MipLp> Solver<'a, L> {
             // `ENOMOTO_MIP_FACEEFF` (既定) ([`faceeff_on`]): 今の頂点と面の頂点の分離の手間を分けて数える
             let fe = faceeff_on() && !self.params.submip && !self.face_off_loop;
             let (fe_tk0, fe_face0) = (crate::ticks::total(), self.face_ticks);
-            let (mut cands, mut fcands) = self.separate_face_split(&x, false);
+            let (mut cands, mut fcands) = match pipe_spec.take() {
+                Some((c1, c2)) => {
+                    let n0 = c1.len() + c2.len();
+                    let (c1, c2) = (cutpipe_refilter(c1, &x), cutpipe_refilter(c2, &x));
+                    pipe_cnt.0 += 1;
+                    pipe_cnt.1 += n0;
+                    pipe_cnt.2 += c1.len() + c2.len();
+                    if self.params.verbose && env_str!("ENOMOTO_MIP_CUTPIPE_LOG").is_some() {
+                        eprintln!("MIP: cut round {round}: CUTPIPE: {} of {n0} look-ahead candidates violated at the new point", c1.len() + c2.len());
+                    }
+                    if cutpipe == Some('r') && !(c1.is_empty() && c2.is_empty()) {
+                        (c1, c2)
+                    } else {
+                        let (mut a, mut b) = self.separate_face_split(&x, false);
+                        a.extend(c1);
+                        b.extend(c2);
+                        (a, b)
+                    }
+                }
+                None => self.separate_face_split(&x, false),
+            };
             let fe_face_tk = self.face_ticks - fe_face0;
             let fe_cur_tk = (crate::ticks::total() - fe_tk0 - fe_face_tk).max(0.0);
             // 面の頂点の候補の鍵 (右辺と係数のビット列から。選ばれたカットのうち面の頂点からのものを数える)
@@ -4238,6 +4306,17 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 Some(k) => cap.min((k * ok_lp_secs).max(tunable!("ENOMOTO_T_MIP_S6_CUTLP_TCAP_MIN", 2.0, f64))),
                 None => cap,
             };
+            // 試作 `ENOMOTO_MIP_CUTFLAT` の `b`: 1 回の LP の上限を、ループの上限の残り (無ければ最適まで解けたカットの LP の最長の秒) までにする
+            let cap = if cs_outer && cutflat('b') && ok_lp_secs > 0.0 {
+                let rem = time_cap - (super::cap_clock() - cap_base);
+                let c2 = cap.min(rem.max(ok_lp_secs));
+                if self.params.verbose && c2 < cap {
+                    eprintln!("MIP: cut round {round}: CUTFLAT b: cut LP time cap {cap:.2}s -> {c2:.2}s (remaining {rem:.2}s, longest solved cut LP {ok_lp_secs:.2}s)");
+                }
+                c2
+            } else {
+                cap
+            };
             if job.is_some() && self.params.verbose && round <= 1 {
                 eprintln!("MIP: cut round {round}: background cut LP time cap {cap:.2}s{}", if bg_work.is_some() { format!(", iteration cap {lim}") } else { String::new() });
             }
@@ -4313,7 +4392,15 @@ impl<'a, L: MipLp> Solver<'a, L> {
             if rob_d || ho5_gain > 0.0 {
                 crate::simplex::mip_lp::FORCE_RESUME_ONCE.with(|c| c.set(true));
             }
-            let mut st = self.lp.solve(&SolveLimits { iteration_limit: solve_lim, cutoff: cut_cutoff, deadline: lp_deadline });
+            // 試作 `ENOMOTO_MIP_CUTPIPE` ([`cutpipe_mode`]): 空いたコアがあれば LP を別のスレッドで解き、その間に x_k を先回りで分離する
+            let pipe_go = cutpipe.is_some() && dump_dir.is_none() && super::fj::free_cores() >= 1 && !crate::ticks::has_gate() && !PROBE_TK.with(|c| c.get().1.is_finite()) && !self.time_up();
+            let mut st = if pipe_go {
+                let (st, spec) = self.cutpipe_solve(&x, SolveLimits { iteration_limit: solve_lim, cutoff: cut_cutoff, deadline: lp_deadline });
+                pipe_spec = Some(spec);
+                st
+            } else {
+                self.lp.solve(&SolveLimits { iteration_limit: solve_lim, cutoff: cut_cutoff, deadline: lp_deadline })
+            };
             // 試作 `ENOMOTO_MIP_HO5_CUTLP_GAIN` ([`ho5_cutlp_gain`]): 上限 (進みの判定) で止まったカットの LP が、出発の目的値から
             // 大きく伸びていたら、外さずに止まったところから続けて解き切る
             if ho5_gain > 0.0 && rob_p && matches!(st, LpStatus::IterationLimit) && !self.time_up() && !stopped(&job) {
@@ -4651,6 +4738,14 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         eprintln!("MIP: cut round {round}: the cut LP hit the per-LP cap ({st:?}); stop (ENOMOTO_MIP_CUT_LP_CAP_STOP)");
                     }
                     cutstop = "lp_cap_stop";
+                    break;
+                }
+                // 試作 `ENOMOTO_MIP_CUTFLAT` の `c`: 時間の上限で止まってカットを外したら止める
+                if cs_outer && cutflat('c') && st == LpStatus::TimeLimit && st2 == LpStatus::Optimal {
+                    if self.params.verbose {
+                        eprintln!("MIP: cut round {round}: CUTFLAT c: the cut LP hit the time cap and the cuts were removed -> stop");
+                    }
+                    cutstop = "cutflat_c";
                     break;
                 }
                 // `ENOMOTO_T_MIP_CUT_FLAT_STOP`: 外したラウンドも動かないラウンドと数える
@@ -5367,6 +5462,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 mp_stats.5
             );
         }
+        if cutpipe.is_some() && self.params.verbose && pipe_cnt.0 > 0 {
+            eprintln!("MIP: CUTPIPE: look-ahead used in {} rounds: {} of {} candidates violated at the new point", pipe_cnt.0, pipe_cnt.2, pipe_cnt.1);
+        }
         if env_str!("ENOMOTO_MIP_DEBUG_FACETIME").is_some() && !self.params.submip {
             eprintln!(
                 "FACETIME {}restarts {} rounds {nrounds}: sep {sep_tot:.2}s (face {:.2}s, {} vertices), LP {lp_tot:.2}s, loop {:.2}s, obj {:.10e}",
@@ -5448,6 +5546,47 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// 抜けるたびに、抜けた理由・ラウンド数・ループの前後の LP の値・暫定解・時間・LP の小数の整数列の数を 1 行の JSON で stderr に出す。
     /// 値は内部の向き (最小化、前処理の定数項を足したもの)。`sense` を掛けると元の問題の向き
     #[allow(clippy::too_many_arguments)]
+    /// 試作 `ENOMOTO_MIP_CUTPIPE` ([`cutpipe_mode`]): 今の LP (カットを足して解き直す前) を写して別のスレッドで `lim` で解き、その間に主のスレッドで
+    /// 写しのほう (解き直す前の点 `x` のまま、足した行を含む) を使って `x` を分離する。解いた LP を戻し、(LP の結果, 先回りの候補) を返す。
+    /// LP の求解が読むスレッドの印 (`PROGRESS_STOP_ONCE`・`FORCE_RESUME_ONCE`・`DSE_SAMPLE_ONCE`)・手間の時計 (数え・期限・vclock)・止めの旗は
+    /// 別のスレッドへ写し、そのスレッドの手間の増えた分を主に足す (手間の数えは逐次と同じ量になる)
+    fn cutpipe_solve(&mut self, x: &[f64], lim: SolveLimits) -> (LpStatus, (Vec<Candidate>, Vec<Candidate>)) {
+        let copy = self.lp.clone();
+        let mut lp = std::mem::replace(&mut self.lp, copy);
+        let ps = crate::simplex::mip_lp::PROGRESS_STOP_ONCE.with(|c| c.take());
+        let fr = crate::simplex::mip_lp::FORCE_RESUME_ONCE.with(|c| c.replace(false));
+        let ds = crate::simplex::slope_intercept_dual::DSE_SAMPLE_ONCE.with(|c| c.take());
+        let raw0 = crate::ticks::raw();
+        let left = crate::ticks::left();
+        let vc = crate::ticks::vclock();
+        let halt = crate::cancel::inherit().flag();
+        let _hold = super::fj::ParHold::enter(1);
+        let (lp, st, d, spec) = std::thread::scope(|sc| {
+            let h = sc.spawn(move || {
+                crate::cancel::with_halt(halt, || {
+                    crate::ticks::add_raw(&raw0);
+                    crate::ticks::set_vclock(vc);
+                    if left.is_finite() {
+                        crate::ticks::push_budget(left);
+                    }
+                    crate::simplex::mip_lp::PROGRESS_STOP_ONCE.with(|c| c.set(ps));
+                    crate::simplex::mip_lp::FORCE_RESUME_ONCE.with(|c| c.set(fr));
+                    crate::simplex::slope_intercept_dual::DSE_SAMPLE_ONCE.with(|c| c.set(ds));
+                    let st = lp.solve(&lim);
+                    let r1 = crate::ticks::raw();
+                    let d: [u64; crate::ticks::NK] = std::array::from_fn(|k| r1[k].saturating_sub(raw0[k]));
+                    (lp, st, d)
+                })
+            });
+            let spec = self.separate_face_split(x, false);
+            let (lp, st, d) = h.join().expect("CUTPIPE LP thread");
+            (lp, st, d, spec)
+        });
+        self.lp = lp;
+        crate::ticks::add_raw(&d);
+        (st, spec)
+    }
+
     fn cutstop_log(&self, reason: &str, rounds: usize, max_rounds: usize, phase2: bool, stall: usize, intobj_stall: usize, first_obj: f64, t_loop: std::time::Instant, bg: bool, lp_ok: Option<bool>) {
         // 診断 `ENOMOTO_MIP_WORKCOUNT_DIAG` (analysis/workcount_20261125): サブ MIP を含め、根のカットのループの止まった理由を出す
         if env_str!("ENOMOTO_MIP_WORKCOUNT_DIAG").is_some() {

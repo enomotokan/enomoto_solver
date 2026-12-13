@@ -805,13 +805,16 @@ impl<L: MipLp> super::lcg::Host for LcgHost<'_, '_, L> {
     /// `ENOMOTO_MIP_LCGF` (既定で入、[`lcgf_on`]) なら、まず葉の LP を解き、実行不能なら Farkas の射線から、打ち切り値以上なら双対値から証明の行を作って
     /// 返す (探索役はそこから解析を始めて、この葉を閉じる。[`Solver::lcg_leaf_lp`])
     /// 試作 `ENOMOTO_MIP_LCGLPARM` ([`super::lcglparm`]): 腕 1 の区切りだけ、途中の段で LP (問題の行だけの写し) を解く
-    fn node_lp(&mut self, d: &super::domain::Domain, _conflicts: u64) -> super::lcg::Leaf {
+    fn node_lp(&mut self, d: &super::domain::Domain, conflicts: u64) -> super::lcg::Leaf {
+        if !super::lcglparm::on() {
+            return super::lcg::Leaf::Unknown;
+        }
         let lim = self.limit();
         let (p, dl) = (self.s.p, self.s.deadline);
         match self.s.lparm.as_mut() {
-            Some(b) if b.1.on => {
+            Some(b) => {
                 let (_, nl, slot) = &mut **b;
-                nl.run(slot, p, d, lim, dl)
+                nl.run(slot, p, d, lim, dl, conflicts)
             }
             _ => super::lcg::Leaf::Unknown,
         }
@@ -898,6 +901,9 @@ impl<L: MipLp> super::lcg::Host for LcgHost<'_, '_, L> {
 impl<L: MipLp> LcgHost<'_, '_, L> {
     /// [`super::lcg::Host::leaf`] の本体
     fn leaf_inner(&mut self, d: &super::domain::Domain) -> super::lcg::Leaf {
+        if let Some(b) = self.s.lparm.as_mut() {
+            b.1.leaf();
+        }
         if lcgf_on() {
             if let Some(l) = self.s.lcg_leaf_lp(d) {
                 return l;
@@ -2442,6 +2448,9 @@ pub(super) struct Solver<'a, L: MipLp> {
     /// 同じ試作: 磨き終えた最良の解の印 ([`super::fjlcg::sol_hash`])
     pub(super) polish_done: Option<u64>,
     pub(super) polish_st: [f64; 5],
+    /// 試作 `ENOMOTO_MIP_FJLCG` の `t` ([`super::fjlcg::PolishSel`]): 磨く・磨かずに続けるの選び、磨きの巡で自分が見つけた改善の相対の量の和
+    pub(super) polish_sel: super::fjlcg::PolishSel,
+    pub(super) polish_own: f64,
     /// 同じ試作の数え: [呼んだ回数, 見たプールのカット, 締めたプールのカット, 締めた係数 (プール), 差し替えた LP の行, 締めた係数 (LP), 効いていて飛ばした LP の行, 重複になったプールのカット]
     pub(super) gct_st: [u64; 8],
     /// 試作 [`orbitope_reason`]: 写しの表に入れた理由の行の数と非零の数。
@@ -4430,6 +4439,15 @@ impl<L: MipLp> Drop for Solver<'_, L> {
         // 試作 `LCGLPARM`: 腕ごとの選ばれた回数・成果・手間と途中の段の LP の数えを 1 行 (標準エラー) 出す (LCGBANK で回したときだけ)
         if let Some(b) = self.lparm.as_ref() {
             eprintln!("{}", b.0.line("1T", &b.1));
+        }
+        // 試作 `LCGLPARM`: 途中の LP の証明から学んだ節が、この木の溜めで矛盾・締めに使われた数 (LCG の節を取り込む溜めだけ)
+        if super::lcglparm::on() && !self.params.submip && (self.lit_conflicts.lp_stats[2] > 0 || self.lit_conflicts.lcg_stats[2] > 0) {
+            let st = self.lit_conflicts.lp_stats;
+            let lc = self.lit_conflicts.lcg_stats;
+            eprintln!(
+                "LCGLPARM_TREE: {{\"tid\": {}, \"lp_added\": {}, \"lp_conflict\": {}, \"lp_tighten\": {}, \"lcg_added\": {}, \"lcg_conflict\": {}, \"lcg_tighten\": {}}}",
+                self.pool_tid, st[2], st[0], st[1], lc[2], lc[0], lc[1]
+            );
         }
     }
 }
@@ -9518,6 +9536,8 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         polish_dead: false,
         polish_done: None,
         polish_st: [0.0; 5],
+        polish_sel: super::fjlcg::PolishSel::new(params.seed ^ 0x504F_4C53_454C),
+        polish_own: 0.0,
         gct_st: [0; 8],
         orbitope_reason_rows: 0,
         orbitope_reason_nnz: 0,
@@ -12327,7 +12347,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             self.incumbent = Some((z, x));
             // 試作 `ENOMOTO_MIP_FJLCG` の `p` ([`Solver::fjlcg_polish_due`]): 出どころを問わず、次の受け取る点で磨く
-            if super::fjlcg::has('p') && !self.params.submip && self.snap.is_none() {
+            if (super::fjlcg::has('p') || super::fjlcg::has('t')) && !self.params.submip && self.snap.is_none() {
                 self.polish_due = true;
             }
             if good {
@@ -12480,13 +12500,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let p = self.p;
         let seed = self.rng ^ 0x4C50_4152_4D00_0001;
         let b = self.lparm.get_or_insert_with(|| Box::new((super::lcglparm::Arm::new(p, seed), Default::default(), None)));
-        b.1.on = b.0.begin();
-        b.1.tick_end = crate::ticks::total() + budget_ticks;
+        let (a, nl, _) = &mut **b;
+        a.begin(nl, budget_ticks);
         let out = self.lcg_engine_run(eng, budget_ticks, secs, max_restarts);
         let closed = out.end == super::lcg::End::Closed && !(super::lcgprimal::taint_guard() && eng.is_tainted());
         if let Some(b) = self.lparm.as_mut() {
-            b.1.on = false;
-            b.0.end(p, &out, closed);
+            let (a, nl, _) = &mut **b;
+            a.end(nl, p, &out, closed);
         }
         out
     }
@@ -46231,7 +46251,7 @@ pub(super) fn inf_all() -> bool {
 }
 
 /// `ENOMOTO_MIP_DET1T` の文字 (analysis/det1t_20261120): 1 スレッドで同じ種の結果を再現させるため、時間で決めている所を手間で決める。
-/// 既定 `onilkW` (`onil` は 2026-11-21 に既定化、`k` は 2026-12-08 に既定化 (親の依頼・利用者の承認)、`W` は 2026-12-09 に既定化 (利用者の承認))。
+/// 既定 `onilkWP` (`P` は 2026-12-13 に既定化 (決定性の直し、HEAD5 経由)、`onil` は 2026-11-21 に既定化、`k` は 2026-12-08 に既定化 (親の依頼・利用者の承認)、`W` は 2026-12-09 に既定化 (利用者の承認))。
 /// `=onil` で `k` の前の形、`=onilk` で `W` の前の形、`=0` で以前の形。
 /// `w` は 2026-12-09 に既定に入れたが、既定の LINLEARN の門を止めてしまった (節の側の手間がほぼ 0 に数えられた) ので既定から外し、
 /// 区間ごとの重さを掛ける直しの後も 4T で約 3% 遅かった (線形の解析を絞りすぎる。重さが問題ごとにずれる。analysis/det1t_20261208 の 7 版目の追い調べ) ので、
@@ -46250,7 +46270,7 @@ pub(super) fn inf_all() -> bool {
 /// 手間の時計 ([`crate::ticks::work_clock`]) で数える ([`super::linlearn::LinClock`])。これがないと graph20-20-1rand が 1 スレッドで分かれた。
 /// 今の形では節の解析の手間がほぼ 0 に数えられ、LINLEARN の線形の解析がほぼ止まる (misc07 4T で 1514 → 1 回、H7if の知らせ)
 pub(super) fn det1t(c: char) -> bool {
-    env_def!("ENOMOTO_MIP_DET1T", "onilkW").is_some_and(|v| v.contains(c))
+    env_def!("ENOMOTO_MIP_DET1T", "onilkWP").is_some_and(|v| v.contains(c))
 }
 
 /// 試作 (`ENOMOTO_MIP_LCGBANK` の `H`・`K`・`3`、analysis/lcgbank1t_20261210。HEAD5 の依頼・利用者の案): ノード単位で、閉じたノードの重み 0.5^深さ を
@@ -46319,9 +46339,12 @@ pub(super) fn node_lcg_mode() -> Option<char> {
 
 /// LINLEARN の門と溜めの判定の時間を手間の時計で数えるか ([`super::linlearn::LinClock`]): `w` なら常に、`W` (既定、利用者の承認) なら
 /// 求解のスレッド数 ([`mip_threads`]) が 1 のときだけ。1 スレッドの決定性のための仕組みを、決定性が要る 1 スレッドだけに使う
-/// (方針の例外。4 スレッドはもともと決定的でなく、壁時計の門のほうが LINLEARN の得を保つ。docs/improvement_history.md)
+/// (方針の例外。4 スレッドはもともと決定的でなく、壁時計の門のほうが LINLEARN の得を保つ。docs/improvement_history.md)。
+/// `P` (既定、2026-12-13、analysis/parlcg_20261213 の 9 節): 主の求解の前処理の LCG ([`super::prelcg::in_main`]) でも、スレッドの数によらず
+/// 手間の時計にする。前処理は 4 スレッドでも決定的に回る所で、壁時計の門のせいだけで 4T の前処理が実行ごとに分かれていた
+/// (bnatt400 2T: 回 2 の衝突 252 と 251、LCG の 125 個目の衝突の後の線形の解析の数から分かれる)
 pub(crate) fn det1t_lin_work() -> bool {
-    det1t('w') || (det1t('W') && mip_threads() == 1)
+    det1t('w') || (det1t('W') && (mip_threads() == 1 || (det1t('P') && super::prelcg::in_main())))
 }
 
 /// 試作 `ENOMOTO_MIP_LIT_EXPLAIN` (p2inf_20261119、既定では使わない): リテラルの衝突のプールの伝播で締めた変更を、衝突を行にしたものから
