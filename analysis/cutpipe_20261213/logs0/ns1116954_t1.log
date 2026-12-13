@@ -1,0 +1,13 @@
+HNFPRE: round 0 eq 235 int_eq 235 rat_skip 0 comps 19 done 19 gave_up 0 cols 7482 rank 235 fixes 0 congs 0 (gen 0, tighten 0, max_mod 0) infeasible false (0.002s) gave_up_why 0/0/0
+HNFPRE: round 0 tightened 0 columns
+MIP: ROWDOM: 9144 dominated sides of 127659 rows (9144 rows dropped, 0 ranged rows lose one side), 3690784 pairs compared (0.162s)
+EARLYHEUR: ran [trivial] found none objective - ticks 1.495825e7 (solve so far 3.840072e9) secs 0.0393 at 1.082s
+SEPPROF restarts 0 rounds 6 (ms/round): round 2466.4 | face prep 0.0 face LP 0.0 (0 solves, 0 used) | pool 0.1 select 2.9 add_rows 16.5 LP 1812.4 remove 17.5
+SEPPROF restarts 0   sep@cur 892.0: setup 10.2 rows 73.9 zerohalf 0.0 clique 2.0 implbd 0.1 path_highs 181.9 path 8.3 tab_select 1.2 tab_btran_agg 154.4 tab_gen 452.2 mcf 7.9 finish(in) 224.8 | raw 4452 fin 4440
+SEPPROF restarts 0   sep@face 0.0: setup 0.0 rows 0.0 zerohalf 0.0 clique 0.0 implbd 0.0 path_highs 0.0 path 0.0 tab_select 0.0 tab_btran_agg 0.0 tab_gen 0.0 mcf 0.0 finish(in) 0.0 | raw 0 fin 0
+SEPPROF restarts 0   tableau (parallel form, main thread) per round: btran 0.0 aggregate 0.0 send wait 0.0 drain wait 0.0 | rows 0
+SEPPROF restarts 0   generate_cuts (this thread) per round: calls 482421 mean nnz 10 substituted 482421 raw 704 | subst 87.4 cmir 250.2 extcover 18.3 flowcover 74.7
+SEPPROF restarts 0   cands/chosen per round: rows 28.3/4.7 (face 0.0/0.0, chosen mean nnz 24) clique 27.0/4.3 (face 0.0/0.0, chosen mean nnz 8) path_highs 47.7/0.5 (face 0.0/0.0, chosen mean nnz 37) tableau 253.3/7.5 (face 0.0/0.0, chosen mean nnz 22)
+FACETIME root restarts 0 rounds 6: sep 2.73s (face 0.00s, 0 vertices), LP 10.87s, loop 26.07s, obj 0.0000000000e0
+MIP: MEMCAP: tid 0 limit 3792 MB peak rss 599 MB level-reads 0/0/0 first-at 0.0/0.0/0.0 s; strips 0 local dse 0 basis 0 pool dse 0 basis 0 siblu 0
+{"status": "node_limit", "objective": null, "bound": 0.0, "nodes": 1, "time": 88.57294161200025}
