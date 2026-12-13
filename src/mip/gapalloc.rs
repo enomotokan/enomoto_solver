@@ -524,3 +524,19 @@ impl RootHeurAlloc {
         )
     }
 }
+
+// ---- 試作 `ENOMOTO_MIP_SUBMIP_EARLY` (既定は切、analysis/rootheur_20261213): 根のヒューリスティクスの段のサブ MIP を空いたコアに前倒しで出す ----
+
+/// `ENOMOTO_MIP_SUBMIP_EARLY=文字` (既定は切。HEAD5 経由の利用者の承認、2026-12-13): 2 スレッド以上の外側の根で、
+/// 別スレッドに出すサブ MIP ([`super::solver::Solver::parallel_submips`]) の出し方を変える。
+/// - `a`: 段の始め (丸めなどの安い腕の前) に、根の被約費用・LP face・RENS を、空いているコアの数まで既定の並びで先に出す
+///   (主はその間に残りの腕を回す)。出したものは元の位置では回さない。空きがなくなったら残りは元の位置で回す。
+/// - `w`: 段の終わりで全部を待つ前に、その後で主が順に回す RINS を、空きがあれば並列のサブ MIP として出し、一緒に待つ
+///   (後の RINS は回さない)。
+/// - 空きの数: `ENOMOTO_MIP_PARHOLD` の `c` の口を使うなら `free_cores()` (並列のサブ MIP は区間 `submip` に本数で数える)、
+///   使わないなら同時の上限 ([`super::solver::submip_par_limit`]) から走っている本数を引いた数。どちらも同時の上限を超えない
+///   (超えると出す所で古いものを待つので、主が止まる)。固定の数は足さない。
+/// 前倒しにしたサブ MIP は、早い時点の暫定解 (打ち切り値) で解く。LP 解とカットは段の始めと同じ。
+pub(crate) fn submip_early(c: char) -> bool {
+    env_str!("ENOMOTO_MIP_SUBMIP_EARLY").is_some_and(|v| v.contains(c))
+}
