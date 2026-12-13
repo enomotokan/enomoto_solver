@@ -611,6 +611,8 @@ pub(crate) fn try_solve(p: &MipProblem, params: MipParams) -> Option<MipResult> 
             res[d] = Some(rd);
         }
     }
+    // 根の LP・根の下界の記録を全体の値にまとめる (記録だけ。結果のない成分は -inf で、まとめた値が有限でなければ置かない)
+    super::comp_root_finish(&res.iter().map(|r| r.as_ref().map_or(f64::NEG_INFINITY, |r| r.best_bound)).collect::<Vec<_>>());
     super::trace_inc_comp(0.0, None);
     Some(combine(p, &comps, res, constant, t0))
 }
