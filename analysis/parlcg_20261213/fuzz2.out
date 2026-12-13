@@ -1,0 +1,14 @@
+== sym2_p: ENOMOTO_MIP_PRBPAR=1 ENOMOTO_MIP_PARHOLD=pr ENOMOTO_MIP_PARLCG=p ENOMOTO_MIP_THREADS=4 ENOMOTO_MIP_REL_GAP=1e-9 python3 scripts/mip_fuzz_symmetric.py 300 0 2
+BAD 件数 0
+bad 0 of 300 time 7.3
+rc=0
+== sym2b_p: ENOMOTO_MIP_PRBPAR=1 ENOMOTO_MIP_PARHOLD=pr ENOMOTO_MIP_PARLCG=p ENOMOTO_MIP_THREADS=4 ENOMOTO_MIP_REL_GAP=1e-9 python3 scripts/mip_fuzz_symmetric.py 300 1000 2
+BAD 件数 0
+bad 0 of 300 time 7.0
+rc=0
+== symrestart_p: ENOMOTO_MIP_PRBPAR=1 ENOMOTO_MIP_PARHOLD=pr ENOMOTO_MIP_PARLCG=p ENOMOTO_MIP_THREADS=4 python3 analysis/knowstore_20261208/fuzz_symrestart.py 200 0
+BAD 件数 0
+bad 0 of 200 with nodes 26 with restarts 0 restarts 0 dom at restarts (domcol, on sym, dualfix, on sym, orbitope rows partial, full, tie on sym, orbitope rows partial by ties, DOMSYM dropped domcol, dualfix) [0, 0, 0, 0, 0, 0, 0, 0, 0, 0] problems with dom on sym 0 with partial orbitope rows 0 with partial orbitope rows by ties 0 time 193.1
+rc=0
+== objint_p: ENOMOTO_MIP_PRBPAR=1 ENOMOTO_MIP_PARHOLD=pr ENOMOTO_MIP_PARLCG=p ENOMOTO_MIP_THREADS=4 python3 analysis/objint_20261112/fuzz_objint.py 1000 0
+== objint_p: ENOMOTO_MIP_PRBPAR=1 ENOMOTO_MIP_PARHOLD=pr ENOMOTO_MIP_PARLCG=p ENOMOTO_MIP_THREADS=4 python3 analysis/objint_20261112/fuzz_objint.py 1000 0
