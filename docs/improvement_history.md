@@ -13650,4 +13650,4 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
 - 結果 (`ts` で計測、版 ca9f7c79b): 根の LP の終わりに解を持つ問題が 61 問中 1T 20→22・4T 18→22、根の終わりは 1T 32 / 32・4T 37 / 36。
   P58 60 秒の秒の sgm 比 (eh / def) 1T 1.009・4T 0.992、lcgproof 300 秒 1T 1.009・4T 0.893、解けた数は同じ。
   試作の秒は中央 0.11、最大 5.65 (shift-and-propagate を回して解なしの問題)。
-- 確かめ: check_default 全部一致 (基準は書き直さない)、fuzz 1T・4T bad 0 (`ts`)。
+- 確かめ: cargo test 532、check_default 全部一致 (基準は書き直さない)、fuzz 1T・4T bad 0 (`ts` と既定の `t` の両方)。
