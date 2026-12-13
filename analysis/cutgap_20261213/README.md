@@ -413,3 +413,11 @@ crash 0、最適値の食い違い 0。集計は `analysis/worse_dual2_20261212/
 - HiGHS の伸び (6 ラウンドで約 +8.6、当方と手のカットは +2.7) は、単体表の行の c-MIR より強い何かから来る。候補は、HiGHS の
   `HighsTransformedLp` の境界の置き換え (含意・変数の上下限を使う)、`HighsCutGeneration` の補いの入れ替えで効きを上げる手順、持ち上げた被覆。
   手で真似て当てるより、HiGHS の作ったカットを書き出して同じ行の当方のカットと並べるほうが早い (族を数える HiGHS に、単体表のカットを書き出す差分を足す)。
+
+### 10.2 HiGHS の単体表のカットの上乗せの候補: 被覆と持ち上げ
+
+- hsep.patch に写っている `HighsCutGeneration::generateCut` の頭: 上限のない整数列があるときだけ CMIR (`cmirCutGenerationHeuristic`) にし、
+  そうでなければ「被覆を求め、持ち上げ関数を当てる」段 (持ち上げたナップサック被覆・混合 0-1 被覆) を通って、CMIR と比べる。
+  assign1-5-8 は 0-1 列だけなので、HiGHS の単体表のカットはこの段を使える。当方の単体表のカット (と手の c-MIR・持ち上げなしの被覆) にはこの段がない。
+- 確かめ: `tabexp/hcmironly.patch` (hsep を当てた後に 1 行、`HIGHS_CMIR_ONLY=1` でいつも CMIR だけ) で HiGHS の根を回し、
+  191.97 / 194 から当方並み (186 前後) に落ちるかを見る。
