@@ -2005,10 +2005,12 @@ pub(super) struct Solver<'a, L: MipLp> {
     ga_lcg: Option<Box<super::gapalloc::ShareAlloc>>,
     ga_lns: Option<Box<super::gapalloc::ShareAlloc>>,
     /// `GAPALLOC` の `b` (14 節の (b)): 木・LCG・RUINLM・大近傍探索・改善の役の LCG の時分けを、木の残りの重みの減り ÷ 手間で決める。
-    /// (配分, 今の切れ (腕, 始めの手間, 始めの開いたノードの重み, 始めの打ち切り値, 始めに暫定解があったか), 大近傍探索を選んだ, 木の切れの初めの長さ)
+    /// (配分, 今の切れ (腕, 始めの手間, 始めの開いたノードの重み, 始めの打ち切り値, 始めに暫定解があったか), 大近傍探索を選んだ, 今の木の切れの長さ)
     gab: Option<Box<(super::gapalloc::ShareAlloc, Option<(usize, f64, f64, f64, bool)>, bool, f64)>>,
     /// `GAPALLOC` の `b`: 腕ごとの直前の 1 回の手間と、前に [`Self::gap_tick_b`] を呼んだ時の手間 (木の 1 ノードの手間)
-    gab_last: [f64; 7],
+    gab_last: [f64; 8],
+    /// `GAPALLOC` の `f` (腕 7): 前段つき大近傍探索の 1 回の間だけ [`Self::submip_front`] を立てる。終わったらこの値に戻す
+    gab_front_restore: Option<bool>,
     /// サブ MIP (RINS・RENS・ALNS) の前に SUBLCG の前段を付けるか。既定は `ENOMOTO_MIP_SUBLCG` と同じ
     /// (GAPALLOC b の下の段の腕が、その 1 回だけ立てる)
     pub(super) submip_front: bool,
@@ -9248,7 +9250,8 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         ga_lns: None,
         gab: None,
         submip_front: super::sublcg::on(),
-        gab_last: [0.0; 7],
+        gab_last: [0.0; 8],
+        gab_front_restore: None,
         gab_low: None,
         gab_z0: f64::INFINITY,
         gab_idle_n: 0,
@@ -23214,6 +23217,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                             crate::ticks::pop_budget(prev);
                         }
                         self.lns_ticks += crate::ticks::total() - tk_lns0;
+                        // `GAPALLOC` の `f` (腕 7): 前段を立てたのはこの 1 回だけ
+                        if let Some(f) = self.gab_front_restore.take() {
+                            self.submip_front = f;
+                        }
                         self.lns_iters += self.heur_iters - hi0;
                         self.lns_secs += t_lns.elapsed().as_secs_f64();
                         if let Some((ev, z0)) = mu0 {
@@ -28405,18 +28412,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
         (super::gapalloc::on() || super::gapalloc::has('b')) && !self.params.submip && self.pool.is_none() && self.params.threads <= 1 && self.lcgt.is_none() && self.snap.is_none()
     }
 
-    /// `GAPALLOC` の `b`: 木の切れの長さ (手間) = 木でない腕の 1 切れの手間の平均 (まだなければ、木に入るまでの手間を腕の数で等分)
+    /// `GAPALLOC` の `b`: 今の木の切れの長さ (手間)。木を選んだ時に [`Self::gap_tick_b`] が決める。最初の 1 回は根の LP 1 回分の手間
+    /// (自然な単位)、2 回目からは直前の木の 1 回 × 2 × 効率の取り分 (ほかの腕と同じ形)。
+    /// 前の形 (木でない腕の 1 切れの平均、まだなければ木に入るまでの手間 ÷ 5) は、根が長い問題 (puriri、根 475 秒) で最初の木の切れが
+    /// 残りの時間より長くなり、一度も腕を選び直さなかった (HEAD5 の指摘、analysis/lcgprimal_20261211 の 17 節)
     fn gab_slice(&self, g: &(super::gapalloc::ShareAlloc, Option<(usize, f64, f64, f64, bool)>, bool, f64)) -> f64 {
-        let (mut t, mut c) = (0.0, 0u64);
-        for k in 1..5 {
-            t += g.0.tticks[k];
-            c += g.0.n[k][0];
-        }
-        if c > 0 {
-            (t / c as f64).max(1.0)
-        } else {
-            g.3
-        }
+        g.3.max(1.0)
     }
 
     /// 試作 `ENOMOTO_MIP_GAPALLOC` の `b` (14 節の (b)、HEAD5 経由の利用者の案): 段 1 ([`Self::gap_tick`]) と同じ時分けを、木の残りの重み
@@ -28432,8 +28433,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
         self.gab_prev_tk = Some(tk);
         let w_now = self.lcg_open_weight(depth);
         if self.gab.is_none() {
-            let pre = (self.tprof.tree_start_tk.max(self.ticks0) - self.ticks0).max(1.0);
-            self.gab = Some(Box::new((ShareAlloc::new(7, self.rng ^ 0x6A9B_110C), None, false, pre / 5.0)));
+            self.gab = Some(Box::new((ShareAlloc::new(8, self.rng ^ 0x6A9B_110C), None, false, self.root_lp_ticks.max(1.0))));
+        }
+        if let Some(f) = self.gab_front_restore.take() {
+            self.submip_front = f;
         }
         let mut g = self.gab.take().unwrap();
         if let Some((k, t0, w0, lim0, had)) = g.1 {
@@ -28447,8 +28450,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let two = super::gapalloc::has('2');
             let rl = if two && k != 0 { self.gab_low_note(k, had, closed, tk - t0) } else { 0.0 };
             g.0.note(if two { k.min(1) } else { k }, r + rl, tk - t0);
-            if k == 3 {
-                self.gab_last[3] = (tk - t0).max(1.0);
+            if k == 3 || k == 0 || k == 7 {
+                self.gab_last[k] = (tk - t0).max(1.0);
             }
             g.1 = None;
         }
@@ -28460,15 +28463,16 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // (事前は全部の腕で同じ。暫定解がない間は解を見つける腕だけ: LCG の探索、最初の解は成果 1)
         let two = super::gapalloc::has('2');
         let k = if two {
-            if g.0.pick(&[true, true, false, false, false, false, false], w_now) == 0 {
+            if g.0.pick(&[true, true, false, false, false, false, false, false], w_now) == 0 {
                 0
             } else {
-                let ok = [false, true, has_inc, has_inc, has_inc, has_inc, has_inc && self.polish_needed()];
+                // `f` (FK7C の SUBLCG の前段、HEAD5 経由の利用者の方針): 前段つき大近傍探索 (7) を足す
+                let ok = [false, true, has_inc, has_inc, has_inc, has_inc, has_inc && self.polish_needed(), has_inc && super::gapalloc::has('f')];
                 let seed = self.rng ^ 0x6A9B_1102;
-                self.gab_low.get_or_insert_with(|| ShareAlloc::new(7, seed)).pick(&ok, f64::INFINITY)
+                self.gab_low.get_or_insert_with(|| ShareAlloc::new(8, seed)).pick(&ok, f64::INFINITY)
             }
         } else {
-            g.0.pick(&[true, true, has_inc, has_inc, has_inc, lm_ok, false], w_now)
+            g.0.pick(&[true, true, has_inc, has_inc, has_inc, lm_ok, false, false], w_now)
         };
         self.gab_z0 = self.incumbent.as_ref().map_or(f64::INFINITY, |(z, _)| *z);
         let lim0 = self.prune_limit();
@@ -28477,23 +28481,32 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 腕の 1 回の長さ (FMjE の案、LCGBANK の traininstance6 の件): 最初の 1 回は木の 1 ノードの手間 (自然な単位)。2 回目からは
         // 直前の 1 回 × 2 × 効率の取り分 (腕の成果 ÷ 手間 を木と比べた割合 eff = r_k / (r_k + r_木)。成果の率には全部の腕の 1 回の成果の
         // 平均を 1 回分の事前として足す)。木と同じ効率なら同じ長さ、上なら伸び、成果 0 が続けば縮む。溜めた枠を一度に使う形はない
-        let slice = if k == 0 {
-            self.gab_slice(&g)
+        let slice = if k == 0 && self.gab_last[0] <= 0.0 {
+            // 木の最初の 1 回: 根の LP 1 回分の手間 (なければ木の 1 ノード)
+            g.3.max(node_tk)
         } else if self.gab_last[k] <= 0.0 {
             node_tk
         } else {
-            let (tg, tn): (f64, u64) = (0..7).fold((0.0, 0), |(a, b), i| (a + g.0.tgain[i], b + g.0.n[i][0]));
+            let (tg, tn): (f64, u64) = (0..8).fold((0.0, 0), |(a, b), i| (a + g.0.tgain[i], b + g.0.n[i][0]));
             let m = tg / (tn as f64 + 1.0);
-            let mt: f64 = (0..7).map(|i| g.0.tticks[i]).sum::<f64>() / (tn as f64 + 1.0);
+            let mt: f64 = (0..8).map(|i| g.0.tticks[i]).sum::<f64>() / (tn as f64 + 1.0);
             let rate = |i: usize| (g.0.tgain[i] + m) / (g.0.tticks[i] + mt).max(1.0);
-            // `2`: 効率の取り分は上の段 (改善の集まり 1 と木 0) で比べる
-            let (rk, rt) = (rate(if two { 1 } else { k }), rate(0));
+            // `2`: 効率の取り分は上の段 (改善の集まり 1 と木 0) で比べる。木の取り分は、木でない腕を合わせた速さと比べる
+            let (rk, rt) = if k == 0 {
+                let (to, no): (f64, f64) = (1..8).fold((0.0, 0.0), |(a, b), i| (a + g.0.tgain[i], b + g.0.tticks[i]));
+                (rate(0), (to + m) / (no + mt).max(1.0))
+            } else {
+                (rate(if two { 1 } else { k }), rate(0))
+            };
             let eff = if rk + rt > 0.0 { rk / (rk + rt) } else { 0.5 };
             (self.gab_last[k] * 2.0 * eff).max(node_tk)
         };
         // 1 切れは求解の残りの秒 (× 1e9 手間) を越えない (gapb1 の kumeu で、木に入るまでの手間から決めた大きい切れが時間の上限の
         // 近くで選ばれ、600 秒の上限を 114 秒越えた。腕の中の LCG・Local-MIP・サブ MIP も壁時計の期限で止まる)
         let slice = slice.min((self.secs_left() * 1e9).max(1.0));
+        if k == 0 {
+            g.3 = slice;
+        }
         // 診断 `ENOMOTO_MIP_GAPALLOC_DIAG`: 選んだ腕・切れの手間・壁時計
         if self.params.verbose && env_str!("ENOMOTO_MIP_GAPALLOC_DIAG").is_some() {
             eprintln!("MIP: GAPALLOC b diag: arm {k} slice {slice:.3e} ({:.2}s, {:.2}s left)", self.start.elapsed().as_secs_f64(), self.secs_left());
@@ -28521,10 +28534,16 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 self.gab_last[k] = used.max(1.0);
                 closed
             }
-            3 => {
+            3 | 7 => {
+                // 3: 大近傍探索、7 (`f`): 同じ大近傍探索に SUBLCG の前段を付ける (この 1 回だけ `submip_front` を立てる)。どちらも次の
+                // 大近傍探索の場所 (木のノードの区切り) で 1 回回り、成果は次の [`Self::gap_tick_b`] で記す
                 g.2 = true;
                 self.gab = Some(g);
                 self.gab_lns_budget = slice;
+                if k == 7 {
+                    self.gab_front_restore = Some(self.submip_front);
+                    self.submip_front = true;
+                }
                 false
             }
             5 => {
@@ -45334,7 +45353,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 eprintln!("MIP: GAPALLOC a (LCG share): {}", ga.line(&["search", "RUINLM", "LCG-improve"]));
             }
             if let Some(g) = self.gab.as_ref() {
-                eprintln!("MIP: GAPALLOC b (1T): {}; tree slice {:.3e}", if super::gapalloc::has('2') { format!("upper: {}; lower: {}", g.0.line(&["tree", "improve", "-", "-", "-", "-", "-"]), self.gab_low.as_ref().map_or(String::new(), |l| l.line(&["-", "LCG", "RUINLM", "LNS", "LCG-improve", "Local-MIP", "FJLCG-polish"]))) } else { g.0.line(&["tree", "LCG", "RUINLM", "LNS", "LCG-improve", "Local-MIP", "FJLCG-polish"]) }, self.gab_slice(g));
+                eprintln!("MIP: GAPALLOC b (1T): {}; tree slice {:.3e}", if super::gapalloc::has('2') { format!("upper: {}; lower: {}", g.0.line(&["tree", "improve", "-", "-", "-", "-", "-", "-"]), self.gab_low.as_ref().map_or(String::new(), |l| l.line(&["-", "LCG", "RUINLM", "LNS", "LCG-improve", "Local-MIP", "FJLCG-polish", "LNS-front"]))) } else { g.0.line(&["tree", "LCG", "RUINLM", "LNS", "LCG-improve", "Local-MIP", "FJLCG-polish", "LNS-front"]) }, self.gab_slice(g));
             }
             if let Some(ga) = self.ga_lns.as_ref() {
                 eprintln!("MIP: GAPALLOC a (LNS share): {}", ga.line(&["ALNS", "RUINLM"]));
