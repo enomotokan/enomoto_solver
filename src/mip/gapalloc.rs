@@ -31,6 +31,9 @@ use super::hybrid::ArmStats;
 /// `n` = (`m` と) 段 2 の 2 段の選び: 入れ替わりのスレッドの使い道を、上の段 木 / 改善の集まり、下の段 LCG・Local-MIP・FJLCG の磨きで選ぶ
 /// (Local-MIP・磨きは入れ替わりのスレッドが自分で回す、17 節)、
 /// `i` = (`mn` と) ノードを取れない木のスレッドが、待たずに下の段の改善の腕 (Local-MIP・磨き) を 1 切れ回す (17 節)
+/// `f` = (`b2` と) 下の段に腕 7「前段つき大近傍探索」を足す: 大近傍探索 (腕 3) と同じ 1 回に、FK7C の SUBLCG の前段を付ける
+///   (その 1 回だけ `Solver::submip_front` を立てる。暫定解があるときだけ)。木の最初の切れは根の LP 1 回分の手間、2 回目からは直前の 1 回 × 2 ×
+///   効率の取り分 (b 系すべて、2026-12-13 の直し)
 fn val() -> &'static str {
     static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     V.get_or_init(|| env_str!("ENOMOTO_MIP_GAPALLOC").filter(|v| *v != "0" && *v != "off").unwrap_or("").to_string())
