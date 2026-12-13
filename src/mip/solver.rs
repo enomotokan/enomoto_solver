@@ -171,17 +171,22 @@ pub(super) fn unb_feas_on() -> bool {
     env_def!("ENOMOTO_MIP_UNB_FEAS", "1").is_some()
 }
 
-/// 試作 `ENOMOTO_MIP_EARLYHEUR=<文字>` (既定では使わない。analysis/earlyheur_20261213/README.md): LP 解を使わない軽い発見法を、
+/// `ENOMOTO_MIP_EARLYHEUR=<文字>` (既定は `t`。2026-12-13 に既定化、analysis/earlyheur_20261213/README.md 6・7 節): LP 解を使わない軽い発見法を、
 /// 前処理の後・根の LP の前に、暫定解がないときに回す (HiGHS は trivial を根の LP の前に回す。HighsMipSolver.cpp)。
 /// 根の LP の後の元の位置の呼び出しは、暫定解がまだなければそのまま回る。外側の求解 (サブ MIP・従の写しでない) だけ。
 /// - `t`: trivial ([`Solver::trivial`] の 4 種: 全部 0・下限・上限・ロックの少ない側)
 /// - `s`: shift-and-propagate ([`Solver::shift_and_propagate`])。`t` の後、まだ暫定解がなければ
 /// - `1`: `ts` と同じ
+/// - `0`・`off`: 回さない (既定化の前の形)
+///
+/// 既定化の根拠 (6 節、版 ca9f7c79b、`1` = `ts` で計測): 根の LP の終わりに解を持つ問題が 61 問中 1T 20→22・4T 18→22
+/// (解はすべて trivial、秒の中央 0.11)、P58・lcgproof の秒の sgm 比は 0.89〜1.01、fuzz の誤答 0。shift-and-propagate は
+/// 全計測で解を 1 回しか出さず、解なしで 2 秒を超える問題があったので既定には入れない。
 ///
 /// 手間の枠: 各発見法の中の枠 (伝播は非零数の 20 倍、連続部分の LP は反復の上限) に加え、`s` は、この求解がここまでに使った手間
 /// ([`crate::ticks::total`]) より `t` が多く使っていたら回さない (前段が求解の手間の半分を超えないように)。
 pub(super) fn earlyheur(c: char) -> bool {
-    env_str!("ENOMOTO_MIP_EARLYHEUR").is_some_and(|v| v.contains(c) || (v == "1" && (c == 't' || c == 's')))
+    env_def!("ENOMOTO_MIP_EARLYHEUR", "t").is_some_and(|v| v.contains(c) || (v == "1" && (c == 't' || c == 's')))
 }
 
 /// `ENOMOTO_MIP_SHIFT_HEURS` の値。既定は `root` (根だけ、2026-10-29、analysis/mergeall_20261028.md)。
@@ -2490,6 +2495,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     pub(super) cutsel_factor: f64,
     /// 試作 `ENOMOTO_MIP_CUTPAR_ADAPT` ([`super::separation`] の根のカットのループ): (前の選びの時の LP の値、今の平行度の上限)
     pub(super) cutpar_ad: (f64, f64),
+    /// 試作 `ENOMOTO_MIP_CUTPAR_ADAPT` の `w`: (前の選びの時の手間の時計、それまでの伸びの合計、それまでの手間の合計)
+    pub(super) cutpar_w: (f64, f64, f64),
     /// 経路集約の始点の行の開始位置 (ラウンドごとにずらす)
     pub(super) path_offset: usize,
     /// 試作 `ENOMOTO_MIP_LASSOAGG=s` ([`super::lassoagg`]): 次の分離のラウンドで lasso の集約を足す (伸びが鈍って止める判定が出たときだけ立てる)
@@ -9499,6 +9506,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         cutsel_best: 0.0,
         cutsel_factor: 0.9,
         cutpar_ad: (f64::NAN, f64::NAN),
+        cutpar_w: (f64::NAN, 0.0, 0.0),
         path_offset: 0,
         lasso_round: false,
         mcf_nets: None,
@@ -17008,6 +17016,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 let h = std::thread::spawn(move || crate::cancel::with_deadline(dl_j, move || {
                     // 試作 `ENOMOTO_MIP_ROOTLCGCORE` の `f` ([`super::fj::FJ_HOLD`]): このスレッドの FJ・Local-MIP は印が立っている間休む
                     super::fj::FJ_THREAD.with(|f| f.set(true));
+                    // 試作 `ENOMOTO_MIP_PARHOLD`: 根に残る FJ のスレッドは解探しの 0 番 (空きが 0 の間だけ休む)
+                    super::fj::SEARCH_ID.with(|f| f.set(Some(0)));
                     if let Some(h) = pm_h {
                         super::premarg_install(h);
                     }
@@ -17424,7 +17434,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 }
             }
         }
-        // 試作 `ENOMOTO_MIP_EARLYHEUR` ([`earlyheur`]): LP 解を使わない軽い発見法 (trivial・shift-and-propagate) を根の LP の前に回す
+        // `ENOMOTO_MIP_EARLYHEUR` ([`earlyheur`]、既定は trivial だけ): LP 解を使わない軽い発見法 (trivial・shift-and-propagate) を根の LP の前に回す
         if (earlyheur('t') || earlyheur('s')) && self.snap.is_none() && !self.params.submip && self.incumbent.is_none() && !self.dom.infeasible && !self.time_up() {
             self.early_heurs();
         }
@@ -20678,7 +20688,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 if let Some(h) = self.lcgt.as_ref() {
                     let lc = &self.lit_conflicts;
                     let share = super::hybrid::lcg_use_share(lc.lcg_used_n, lc.lcg_stats[2]);
-                    h.sh.account(now, w, cnt, n_tree, gt, lc.lcg_stats[0], share);
+                    h.sh.account(now, w, cnt, n_tree, gt, lc.lcg_stats[0], share, crate::ticks::total());
                 }
                 if let Some(t) = harm_t {
                     super::lcgthread::HARM[0].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -21030,10 +21040,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         if ncl_has('s') {
                             self.node_cleanup_rows();
                         }
-                        // 置いた基底が親の LP の最適基底のままなら、その LU を使う (行が変わっていれば使わない)
-                        if let Some(s) = &sib_lu {
+                        // 置いた基底が親の LP の最適基底のままなら、その LU を使う (行が変わっていれば使わない)。
+                        // 取り出した控え (`sib_lu`) はここで手放す: 持ったままノードの LP を解くと、LU キャッシュの `Arc` が共有のままになり、
+                        // 求解の始めに FtLu をまるごと複製していた (analysis/copyaudit_20261213。値は同じなので道筋は変わらない)
+                        if let Some(s) = sib_lu.take() {
                             if n.basis_epoch == self.row_log.len() {
-                                let ok = self.lp.adopt_lu_snapshot(s);
+                                let ok = self.lp.adopt_lu_snapshot(&s);
                                 if ok && mem1_siblu_keep().is_some() {
                                     MEM1_SIBLU_STATS[3].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                                 }
@@ -28159,7 +28171,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let slice = slice.min((self.secs_left() * 1e9).max(1.0));
         // 診断 `ENOMOTO_MIP_GAPALLOC_DIAG`: 選んだ腕・切れの手間・壁時計
         if self.params.verbose && env_str!("ENOMOTO_MIP_GAPALLOC_DIAG").is_some() {
-            eprintln!("MIP: GAPALLOC b diag: arm {k} slice {slice:.3e} ({:.2}s)", self.start.elapsed().as_secs_f64());
+            eprintln!("MIP: GAPALLOC b diag: arm {k} slice {slice:.3e} ({:.2}s, {:.2}s left)", self.start.elapsed().as_secs_f64(), self.secs_left());
         }
         match k {
             1 | 2 | 4 => {
@@ -28169,6 +28181,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 let _ = self.hybrid_lcg_run_tk(slice * 1e-9, true);
                 self.ga_force = None;
                 self.ga_phase_inc = false;
+                if self.params.verbose && env_str!("ENOMOTO_MIP_GAPALLOC_DIAG").is_some() {
+                    eprintln!("MIP: GAPALLOC b diag: arm {k} done ({:.2}s, {:.2}s left)", self.start.elapsed().as_secs_f64(), self.secs_left());
+                }
                 let closed = self.dom.root_dead;
                 let r = self.share_reward(lim0, has_inc, closed);
                 let r = self.gab_mix(r, closed);
@@ -32267,7 +32282,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         r
     }
 
-    /// 試作 `ENOMOTO_MIP_EARLYHEUR` ([`earlyheur`]): 根の LP の前に、LP 解を使わない軽い発見法を暫定解がない間だけ順に回す。
+    /// `ENOMOTO_MIP_EARLYHEUR` ([`earlyheur`]、既定は trivial だけ): 根の LP の前に、LP 解を使わない軽い発見法を暫定解がない間だけ順に回す。
     /// 定義域と LP の状態は各発見法が戻す (連続部分の LP は `save_state`・`restore_state` で挟む)。
     /// 標準エラーに `EARLYHEUR:` の行 (回したもの・解の出どころ・手間・秒) を 1 行出す (計測の数え用。道筋は変えない)
     fn early_heurs(&mut self) {
@@ -38425,6 +38440,14 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         if self.params.submip || self.params.restarts >= max_restarts(self.p) || env_str!("ENOMOTO_MIP_NO_RESTART").is_some() || self.time_up() {
             return None;
+        }
+        // 診断 `ENOMOTO_MIP_ROOTRESTART_FORCE` (既定では使わない。analysis/worse_dual2_20261212 の 8 節): 最初の根の終わりで、新たな固定の数によらず
+        // 1 回だけ再スタートする (固定がなくても、カットの行を入れた前処理のかけ直しと新しい根で下界が上がるかを見る)
+        if self.params.restarts == 0 && !self.force_restart && env_str!("ENOMOTO_MIP_ROOTRESTART_FORCE").is_some() {
+            self.force_restart = true;
+            let r = self.maybe_restart();
+            self.force_restart = false;
+            return r;
         }
         // `ENOMOTO_MIP_OVERRUN3` の `r` (試作、analysis/mittelmann_ready_20261103/overrun.md): 期限までの残りが max(1 秒, 根の LP の 2 倍) 未満なら
         // 再スタートしない。uccase12 は期限の直前に再スタートを始め、やり直しの前処理と根の LP の準備 (基底の照合・LU 分解) で 1.2 秒越えていた

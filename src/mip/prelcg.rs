@@ -14,7 +14,7 @@
 //!   解を見つけたことは成果に数えない (ROOTLCG の mzzv42z の損: 解が出るたびに当たりになって取り分が張り付いた)。
 use super::conflict_pool::Lit;
 use super::domain::Domain;
-use super::lcg::{Engine, End, Host, Leaf, Params, ProbeOut};
+use super::lcg::{Engine, End, Host, Leaf, Params, ProbeOut, Under};
 use super::problem::MipProblem;
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
@@ -402,7 +402,7 @@ impl Drop for LendGuard {
 /// 主の求解の前処理の間だけ有効にする印 (落とすと外す)。始めに前の求解の状態を捨てる
 /// 主の求解の前処理の間だけ有効にする印。入るときに今の求解で決め直し (主の求解でなければ切)、落とすと前の値に戻す
 /// (成分ごとの子の求解 (compsplit) が外の求解の中で走るとき、外の印が子に漏れて子の前処理で回っていた: fuzz_slack の種 5778)
-pub(crate) struct Guard(bool, bool);
+pub(crate) struct Guard(bool, bool, u64);
 
 pub(crate) fn begin(main: bool, threads: usize, restarts: u32) -> Guard {
     let on_now = on() && main;
@@ -412,7 +412,12 @@ pub(crate) fn begin(main: bool, threads: usize, restarts: u32) -> Guard {
         PENDING.with(|p| *p.borrow_mut() = if restarts > 0 && has('Z') { c } else { None });
     }
     if on_now {
+        // 試作 `ENOMOTO_MIP_PARLCG`: 前の求解で受け取られずに残った並列の LCG を止めて捨てる
+        par_abandon();
         THREADS.store(threads.max(1), std::sync::atomic::Ordering::Relaxed);
+        // 試作 `ENOMOTO_MIP_PARHOLD` ([`super::fj::free_cores`]): 空きの数の元のスレッドの数 (口を使わないなら 0)
+        let ph = super::fj::parhold('p') || super::fj::parhold('r');
+        super::fj::set_threads(if ph { threads.max(1) } else { 0 });
     }
     let prev = MAIN.with(|m| m.replace(on_now));
     if on_now {
@@ -429,7 +434,12 @@ pub(crate) fn begin(main: bool, threads: usize, restarts: u32) -> Guard {
         T0.with(|t| t.set(clk()));
         ORIG.with(|o| *o.borrow_mut() = None);
     }
-    Guard(prev, on_now)
+    // 試作 `ENOMOTO_MIP_PARLCG`: この見張りの番号 (並列の LCG を始めた求解の見張りだけが、受け取られずに残った分を捨てる)
+    let gen = if on_now { GUARD_GEN.with(|g| g.replace(g.get() + 1) + 1) } else { 0 };
+    if on_now {
+        CUR_GEN.with(|c| c.set(gen));
+    }
+    Guard(prev, on_now, gen)
 }
 
 /// `W`: 前処理の前の問題 `p` の列の境界と衝突の組の数を覚える ([`begin`] の直後、主の求解の前処理の前に呼ぶ。列の番号は前処理の間保たれる)
@@ -441,6 +451,10 @@ pub(crate) fn note_original(p: &MipProblem) {
 
 impl Drop for Guard {
     fn drop(&mut self) {
+        // 試作 `ENOMOTO_MIP_PARLCG`: 受け取られずに残った並列の LCG は止めて捨てる (借りた連鎖のスレッドも返す)
+        // 試作 `ENOMOTO_MIP_PARLCG`: 前処理の見張りは前処理の終わりで落ちるが、並列の LCG は対称性の検出の後の回 ([`after_detect`]) と
+        // 求解への持ち越し ([`take_for_solver`]) で受け取るので、ここでは捨てない (次の求解の始め [`begin`] で捨てる)
+        let _ = self.2;
         // 診断 `ENOMOTO_MIP_PRELCG_DIAG=1`: 主の求解の前処理の終わりに、前処理の LCG の成果を 1 行 (`PRELCG: {...}`、標準エラー) 出す
         if self.1 && env_str!("ENOMOTO_MIP_PRELCG_DIAG").is_some_and(|v| v == "1") {
             if let Some(st) = stats() {
@@ -854,6 +868,22 @@ pub(crate) fn note_lpprobe_skipped() {
 
 /// 前処理の回の区切りで 1 回回す ([`super::presolve_mip_depth`] から)。`prob` の境界・行・衝突の組を変えうる
 pub(crate) fn round(prob: &mut MipProblem, verbose: bool) -> Round {
+    // 試作 `ENOMOTO_MIP_PARLCG` ([`parlcg`]): 裏で回した並列の LCG の結果を、この回の始め (決まった区切り) で受け取る
+    let pj = par_join(prob, verbose);
+    if matches!(pj, Some(Round::Infeasible)) {
+        return Round::Infeasible;
+    }
+    if matches!(pj, Some(Round::Changed)) && ST.with(|c| c.borrow().as_ref().is_some_and(|s| s.closed_opt)) {
+        return Round::Changed;
+    }
+    let r = round_body(prob, verbose);
+    if matches!(r, Round::Same) && matches!(pj, Some(Round::Changed)) {
+        return Round::Changed;
+    }
+    r
+}
+
+fn round_body(prob: &mut MipProblem, verbose: bool) -> Round {
     let r = round_inner(prob, verbose);
     // `x` の印は直後の 1 回だけ (使わずに終わった回でも消す)
     LPP_SKIPPED.with(|f| f.set(false));
@@ -2199,6 +2229,12 @@ pub(crate) fn take_for_solver(p: &MipProblem, dom: &Domain, verbose: bool) -> Op
     if !on() {
         return None;
     }
+    // 試作 `ENOMOTO_MIP_PARLCG`: まだ受け取っていない並列の LCG があれば、ここで受け取る (境界はもう変えられないので、写しの問題で受け取って節だけ使う。
+    // 閉じた・実行不能の結論は使わない)
+    if PAR.with(|c| c.borrow().is_some()) {
+        let mut q = p.clone();
+        let _ = par_join_inner(&mut q, verbose, false);
+    }
     let s = ST.with(|c| c.borrow_mut().take())?;
     if s.n != p.n || s.st.infeasible || has('k') {
         return None;
@@ -2641,7 +2677,10 @@ pub(crate) fn note_normal_reused() {
 /// 実行不能なら `Some(false)`、境界を締めたら `Some(true)`、締めなければ `None`
 pub(crate) fn probe_replace(prob: &mut MipProblem, verbose: bool) -> (Option<bool>, Vec<(usize, usize, bool)>, usize, usize) {
     let n = prob.n;
+    // 試作 `ENOMOTO_MIP_PARHOLD` の `p`: 並列の探り (`PRBPAR`) の P の間は解探しのスレッドを休ませる (P の始めから終わりまで)
+    let hold = super::fj::ParHold::enter(if prbpar() && super::fj::parhold('p') { super::solver::mip_threads().saturating_sub(1) } else { 0 });
     let r = lcg_probe(prob, None, true, verbose, "PRELCG P");
+    drop(hold);
     if r.out.infeasible || !r.root_ok {
         if verbose {
             eprintln!("MIP: PRELCG P: probing proved infeasibility ({:.2}s)", r.secs);
@@ -2729,11 +2768,122 @@ pub(crate) fn probe_replace(prob: &mut MipProblem, verbose: bool) -> (Option<boo
             prob.col_lo = lo;
             prob.col_up = up;
         }
+        par_start(prob, verbose);
         return (None, eq, 0, 0);
     }
     prob.col_lo = lo;
     prob.col_up = up;
+    par_start(prob, verbose);
     (Some(true), eq, fixed, tightened)
+}
+
+/// 試作 `ENOMOTO_MIP_PRBPAR` (既定は切、`1` で入。analysis/parlcg_20261213、HEAD5 の割り当て): 並列 (`ENOMOTO_MIP_THREADS` > 1) の
+/// PRELCG `P` の探り ([`lcg_probe`]) で、巡の列を K = min(スレッドの数, 256 列の塊の数) 個に分け (列の並びで k 番目ごと)、それぞれを
+/// 巡の始めの状態の写しの探索役 ([`super::lcg::Engine::probe_fork`]) で別のスレッドで調べる。結果 (長さ 1 の衝突・組・同値・含意・
+/// 連続列の境界) は塊の順に 1 本の主の流れで合わせ、主の探索役に取り込んで次の巡に渡す。写しは巡の始めの状態だけから調べるので、
+/// 結果はスレッドの速さによらない (前処理の止め・時間切れで止まったときを除く)。手間の上限 ([`super::lcg::ProbeCap`]) は K で割って
+/// 塊ごとに持つ (全部の手間は 1 本で調べるときと同じ見込み)。1 スレッドでは何もしない
+pub(crate) fn prbpar() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| env_str!("ENOMOTO_MIP_PRBPAR").is_some_and(|v| v != "0" && v != "off"))
+}
+
+/// 試作 `ENOMOTO_MIP_PRBPAR`: 塊ごとの上限の数え (巡をまたいで続ける)
+#[derive(Default)]
+struct ParCap {
+    probed: usize,
+    contingent: f64,
+    gained: bool,
+    stopped: bool,
+    /// 使った手間・足した組の数 (前の巡までの和)
+    pw: f64,
+    edges: usize,
+}
+
+/// 試作 `ENOMOTO_MIP_PRBPAR` の 1 巡: `cols` を `kp` 個の塊 (列の並びで kp 番目ごと) に分けて写しの探索役で並べて調べ、結果を塊の順に `out` に
+/// 合わせ、主の探索役 `eng` に取り込む。調べた列の数を返す
+#[allow(clippy::too_many_arguments)]
+fn prbpar_pass(pa: &MipProblem, dom: &Domain, phase: &[f64], eng: &mut Engine, cols: &[usize], kp: usize, caps: &mut Vec<ParCap>, nnz: usize, out: &mut ProbeOut, verbose: bool, tag: &str) -> usize {
+    let blocks: Vec<Vec<usize>> = (0..kp).map(|b| cols.iter().copied().skip(b).step_by(kp).collect()).collect();
+    if caps.len() != kp {
+        *caps = blocks.iter().map(|bl| ParCap { contingent: super::lcg::ProbeCap::new(bl.len()).contingent, ..Default::default() }).collect();
+    }
+    let ctx = super::PresolveStopCtx::capture();
+    let tp = std::time::Instant::now();
+    // 写しは各スレッドの中で作る (組の多い問題では含意の表の作り直しが重い)。返すのは (調べた列, 結果, 使った手間, 足した組, 上限の状態)
+    type Res = (usize, ProbeOut, f64, usize, Option<(usize, f64, bool, bool)>);
+    let res: Vec<Res> = {
+        let eng_r: &Engine = eng;
+        std::thread::scope(|s| {
+            let hs: Vec<_> = blocks
+                .iter()
+                .zip(caps.iter())
+                .map(|(bl, pc)| {
+                    let ctx = &ctx;
+                    std::thread::Builder::new()
+                        .stack_size(64 << 20)
+                        .spawn_scoped(s, move || {
+                            super::PresolveStopCtx::run(ctx, || {
+                                let mut e = eng_r.probe_fork(pa, dom, phase.to_vec());
+                                e.set_dup_who(2);
+                                let mut c = super::lcg::ProbeCap::new(bl.len()).with_edge_cap(nnz);
+                                let kf = kp as f64;
+                                c.cap0 = (c.cap0 / kf - pc.pw).max(0.0);
+                                c.cap1 = (c.cap1 / kf - pc.pw).max(0.0);
+                                c.edge_cap = ((c.edge_cap.0 / kp).saturating_sub(pc.edges), (c.edge_cap.1 / kp).saturating_sub(pc.edges));
+                                c.probed = pc.probed;
+                                c.contingent = pc.contingent;
+                                c.gained = pc.gained;
+                                c.stopped = pc.stopped;
+                                e.probe_cap = Some(c);
+                                let mut o = ProbeOut::default();
+                                let k = e.probe_sweep(pa, None, bl, f64::INFINITY, &mut o);
+                                let (pw, ne) = e.probe_cap_used();
+                                let st = e.probe_cap.as_ref().map(|c| (c.probed, c.contingent, c.gained, c.stopped));
+                                (k, o, pw, ne, st)
+                            })
+                        })
+                        .expect("PRBPAR: スレッドを作れない")
+                })
+                .collect();
+            hs.into_iter().map(|h| h.join().expect("PRBPAR: 写しの探りが落ちた")).collect()
+        })
+    };
+    let mut k = 0usize;
+    let (mut units, mut cont, mut edges) = (Vec::new(), Vec::new(), Vec::new());
+    for (b, (kb, o, pw, ne, st)) in res.into_iter().enumerate() {
+        k += kb;
+        if let Some((probed, contingent, gained, stopped)) = st {
+            caps[b] = ParCap { probed, contingent, gained, stopped, pw: caps[b].pw + pw, edges: caps[b].edges + ne };
+        }
+        if verbose {
+            eprintln!("MIP: {tag} PRBPAR block {b}: probed {kb} of {} (pwork {pw:.3e}, units {}, edges {}, equiv {}{})", blocks[b].len(), o.units.len(), o.edges.len(), o.equiv.len(), if caps[b].stopped { ", stopped by the cap" } else { "" });
+        }
+        out.infeasible |= o.infeasible;
+        out.probed += o.probed;
+        out.ticks += o.ticks;
+        for i in 0..4 {
+            out.secs[i] += o.secs[i];
+        }
+        units.extend_from_slice(&o.units);
+        cont.extend_from_slice(&o.cont);
+        edges.extend_from_slice(&o.edges);
+        out.units.extend(o.units);
+        out.edges.extend(o.edges);
+        out.equiv.extend(o.equiv);
+        out.implied.extend(o.implied);
+        out.cont.extend(o.cont);
+    }
+    if verbose {
+        eprintln!("MIP: {tag} PRBPAR: {kp} blocks in parallel ({:.3}s)", tp.elapsed().as_secs_f64());
+    }
+    if !out.infeasible {
+        // 主の探索役に取り込み、根の境界 (`out.root`) を作り直す (空の列で呼ぶと、取り込んだ衝突と境界を当てて伝播するだけ)
+        eng.probe_absorb(pa, &units, &cont, &edges);
+        eng.probe_enum = false;
+        eng.probe_sweep(pa, None, &[], f64::INFINITY, out);
+    }
+    k
 }
 
 /// [`lcg_probe`] の結果
@@ -2803,7 +2953,7 @@ pub(crate) fn lcg_probe(p0: &MipProblem, time_cut: Option<f64>, allow_reuse: boo
         }
     } else if root_ok {
         let te = std::time::Instant::now();
-        let mut eng = Engine::new(pa, &dom, phase, true);
+        let mut eng = Engine::new(pa, &dom, phase.clone(), true);
         eng.set_dup_who(2);
         // 段 2 の形 (`ENOMOTO_MIP_PRBCMP_FULL=0` で段 1 の形。置き換え (`P`) では常に段 2 の形)
         eng.probe_full = time_cut.is_none() || env_str!("ENOMOTO_MIP_PRBCMP_FULL").is_none_or(|v| v != "0");
@@ -2829,6 +2979,9 @@ pub(crate) fn lcg_probe(p0: &MipProblem, time_cut: Option<f64>, allow_reuse: boo
         let mut seen: HashSet<(usize, bool, u64)> = HashSet::new();
         let mut seen_eq: HashSet<(usize, usize, bool)> = HashSet::new();
         let mut seen_c: HashSet<(usize, u64, u64)> = HashSet::new();
+        // 試作 `ENOMOTO_MIP_PRBPAR`: 写しの塊ごとの上限の数え (巡をまたいで続ける) と、どれかが上限で止まったか
+        let mut par_caps: Vec<ParCap> = Vec::new();
+        let mut par_stopped = false;
         loop {
             let u0 = seen.len() + seen_eq.len() + seen_c.len();
             let f0 = seen.len();
@@ -2846,6 +2999,21 @@ pub(crate) fn lcg_probe(p0: &MipProblem, time_cut: Option<f64>, allow_reuse: boo
             // 試作 `ENOMOTO_MIP_PRBGAIN` ([`prbgain`]): 置き換え (`P`) の巡で、塊の数が 2 の冪になるたびにそれまでの成果を見て、0 なら止める
             let pg = time_cut.is_none() && prbgain();
             let mut pg_st = PrbGain::new(p0, &out);
+            // 試作 `ENOMOTO_MIP_PRBPAR` ([`prbpar`]): 巡の列を写しの探索役で並べて調べる
+            let par_k = if time_cut.is_none() && capped && !pg && prbpar() { super::solver::mip_threads().min(cols.len().div_ceil(256)) } else { 1 };
+            if par_k > 1 {
+                // 列挙は主の探索役で先に回す (空の列で呼ぶと列挙だけ)
+                if eng.probe_enum {
+                    eng.probe_sweep(pa, None, &[], f64::INFINITY, &mut out);
+                }
+                if !out.infeasible {
+                    k += prbpar_pass(pa, &dom, &phase, &mut eng, &cols, par_k, &mut par_caps, p0.nnz, &mut out, verbose, tag);
+                }
+                if out.infeasible || super::presolve_stop() {
+                    cut = !out.infeasible;
+                }
+                par_stopped = par_caps.iter().any(|c| c.stopped);
+            } else {
             for (ci, ch) in cols.chunks(256).enumerate() {
                 k += eng.probe_sweep(pa, None, ch, f64::INFINITY, &mut out);
                 if out.infeasible || time_cut.is_some_and(|t| t0.elapsed().as_secs_f64() > t) || (time_cut.is_none() && super::presolve_stop()) {
@@ -2859,6 +3027,7 @@ pub(crate) fn lcg_probe(p0: &MipProblem, time_cut: Option<f64>, allow_reuse: boo
                     }
                     break;
                 }
+            }
             }
             if pg_st.stopped {
                 passes += 1;
@@ -2895,7 +3064,7 @@ pub(crate) fn lcg_probe(p0: &MipProblem, time_cut: Option<f64>, allow_reuse: boo
             if out.infeasible || cut || seen.len() + seen_eq.len() + seen_c.len() == u0 {
                 break;
             }
-            if capped && (eng.probe_cap.as_ref().is_some_and(|c| c.stopped) || passes as usize >= max_pass || ((seen.len() - f0) as f64) < 0.01 * cols.len() as f64) {
+            if capped && (eng.probe_cap.as_ref().is_some_and(|c| c.stopped) || par_stopped || passes as usize >= max_pass || ((seen.len() - f0) as f64) < 0.01 * cols.len() as f64) {
                 break;
             }
         }
@@ -3259,3 +3428,579 @@ fn clause_weight(p: &MipProblem, c: &[Lit]) -> f64 {
         .product()
 }
 
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+// 試作 `ENOMOTO_MIP_PARLCG` (並列の LCG、HEAD5 の割り当て・利用者の指示 2026-12-13、analysis/parlcg_20261213)
+
+/// 試作 `ENOMOTO_MIP_PARLCG=文字` (既定は切): 並列 (2T 以上) の主の求解の前処理で、PRELCG `P` の探りの後から次の PRELCG の回の始め
+/// (受け取りの区切り) までの間、空いたスレッドで LCG の探索役を回す。1T では何もしない (1T の道筋は変わらない)。
+/// - `p` (ポートフォリオ): 補助の探索役 ([`helper_style`]: phase と再スタートの間隔を変える) を、P の後の問題の写しで並べて回す。
+/// - `c` (cube-and-conquer): 少数の 0-1 列の値で空間を分け ([`par_cubes`])、探索役が cube を 1 つずつ受け持って仮定のもとで回す。
+///   閉じた cube の否定は大域の節。終わった探索役は次の cube を取る。
+///
+/// 決定性: 回す手間 (予算) は始めに決め (直前の PRELCG の回の手間の 2 倍を 4 つの切れ L/4・L/4・L/2・L に分ける)、切れの手間は各スレッドの
+/// 手間 ([`crate::ticks`]) で数える。切れの終わりに全部の探索役がそろってから (列の順に) 打ち切り値をそろえ、学んだ節を渡し合う
+/// (LBD の良い半分。[`lbd_better_half`])。主の前処理は、受け取りの区切りで裏の仕事が終わるのを待ってから結果を受け取る。
+/// 結果は主の前処理の速さ・スレッドの速さによらない (前処理の期限・止めの合図で止まったときを除く)。
+///
+/// 節の正しさ: どの節も問題の行 (と打ち切り値) から導かれ、仮定・phase によらない。打ち切り値に頼る節は、切れの終わりに全部の探索役の
+/// 打ち切り値を一番良い解の値にそろえてから渡すので、受け取る側の打ち切り値はいつも渡す側の打ち切り値以下 (受け取る側で正しい)。
+/// 確かめられない葉 (Unknown) を外した探索役 (tainted) は閉じたと数えず、切れの終わりに大域的に正しい節だけの溜めに作り直す。
+/// 受け取るとき、写しの後に固定された列・整数でない列に触れる節は捨てる。
+pub(crate) fn parlcg(c: char) -> bool {
+    env_str!("ENOMOTO_MIP_PARLCG").is_some_and(|v| v.contains(c))
+}
+
+/// 並列の LCG の結果
+#[derive(Default)]
+struct ParRes {
+    /// 学んだ節 (打ち切り値に頼るか)
+    cls: Vec<(Vec<Lit>, bool)>,
+    /// どれかの探索役が確かめられない葉なしに閉じた (打ち切り値がなければ実行不能、あれば一番良い解が最適)
+    closed: bool,
+    /// 閉じたときに打ち切り値があったか
+    closed_dep: bool,
+    /// 一番良い解 (始めの解より良いときだけ)
+    sol: Option<Vec<f64>>,
+    /// 始めの節に打ち切り値に頼るものがあったか
+    dep0: bool,
+    /// 数え: [切れ, 衝突, 学んだ節, 渡した節, 閉じた cube, cube の数]
+    st: [u64; 6],
+    /// 探索役の数
+    workers: usize,
+}
+
+struct ParJob {
+    h: std::thread::JoinHandle<ParRes>,
+    /// 写しの時の列の境界 (受け取るときに、後で固定された列を見分ける)
+    lo: Vec<f64>,
+    up: Vec<f64>,
+    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    t0: std::time::Instant,
+    budget: f64,
+    lent: bool,
+    /// 試作 `ENOMOTO_MIP_PARHOLD` の `p`: 裏の探索の間は解探しのスレッドを休ませる (受け取りで下ろす)
+    _hold: super::fj::ParHold,
+    /// 始めた求解の見張りの番号 ([`Guard`])
+    gen: u64,
+}
+
+thread_local! {
+    static PAR: RefCell<Option<ParJob>> = const { RefCell::new(None) };
+    /// 見張り ([`Guard`]) の通し番号と、今の主の求解の見張りの番号
+    static GUARD_GEN: Cell<u64> = const { Cell::new(0) };
+    static CUR_GEN: Cell<u64> = const { Cell::new(0) };
+}
+
+/// [`parlcg`]: P の探りの後に呼ぶ。条件が合えば裏で並列の LCG を始める
+fn par_start(prob: &MipProblem, verbose: bool) {
+    let mode = if parlcg('c') {
+        'c'
+    } else if parlcg('p') {
+        'p'
+    } else {
+        return;
+    };
+    if !MAIN.with(|m| m.get()) || PAR.with(|c| c.borrow().is_some()) || past_deadline() || prob.n == 0 {
+        return;
+    }
+    let threads = THREADS.load(std::sync::atomic::Ordering::Relaxed);
+    if threads < 2 {
+        return;
+    }
+    let snap = ST.with(|c| {
+        let g = c.borrow();
+        let s = g.as_ref()?;
+        if s.n != prob.n || s.st.infeasible || s.closed_opt || s.eng.closed() || s.eng.is_tainted() {
+            return None;
+        }
+        Some((s.valid.clone(), s.sol.clone(), s.last_used, s.obj_dep))
+    });
+    let Some((valid, sol, last, dep0)) = snap else { return };
+    if !(last > 0.0) {
+        return;
+    }
+    let step = prob.objective_step();
+    let lim0 = match &sol {
+        Some(x) if x.len() == prob.n => match limit_after(prob, step, x) {
+            Some(l) => l,
+            None => return,
+        },
+        _ if dep0 => return,
+        _ => f64::INFINITY,
+    };
+    if lim0.is_finite() && (0..prob.n).all(|j| prob.cost[j] == 0.0) {
+        return;
+    }
+    let mut dom = Domain::new(prob);
+    if !dom.propagate(prob) {
+        return;
+    }
+    // 探索役の数: `N` と同じ (連鎖があれば 1 本を連鎖に残し、その分を借りる)
+    let chain = super::prechain::chain_state();
+    let want = n_plan(threads, chain.is_some());
+    let k = match chain {
+        None => want,
+        Some(_) => super::prechain::lend(want),
+    };
+    if k == 0 {
+        super::prechain::unlend();
+        return;
+    }
+    let epochs = vec![0.25 * last, 0.25 * last, 0.5 * last, last];
+    let budget: f64 = epochs.iter().sum();
+    let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let ctx = super::PresolveStopCtx::capture();
+    let p = prob.clone();
+    let st2 = stop.clone();
+    let w = has('w');
+    let q = has('q');
+    let h = std::thread::Builder::new()
+        .stack_size(256 << 20)
+        .spawn(move || super::PresolveStopCtx::run(&ctx, || par_run(&p, &dom, &valid, sol, lim0, step, k, &epochs, &st2, &ctx, mode, dep0, w, q)))
+        .expect("PARLCG: スレッドを作れない");
+    if verbose {
+        eprintln!("MIP: PARLCG {mode}: started {k} search engines in the background after the presolve probing (budget {budget:.3e} ticks per engine in 4 slices, cutoff {})", if lim0.is_finite() { format!("{lim0:.6e}") } else { "none".to_string() });
+    }
+    PAR.with(|c| *c.borrow_mut() = Some(ParJob { h, lo: prob.col_lo.clone(), up: prob.col_up.clone(), stop, t0: std::time::Instant::now(), budget, lent: chain.is_some(), _hold: super::fj::ParHold::enter(if super::fj::parhold('p') { k } else { 0 }), gen: CUR_GEN.with(|c| c.get()) }));
+}
+
+/// 受け取られずに残った並列の LCG を止めて捨てる
+fn par_abandon() {
+    if let Some(job) = PAR.with(|c| c.borrow_mut().take()) {
+        job.stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        let _ = job.h.join();
+        if job.lent {
+            super::prechain::unlend();
+        }
+    }
+}
+
+/// [`parlcg`]: 受け取りの区切り ([`round`] の始め)。裏の仕事が終わるのを待ち、結果を前処理の状態 (`ST`) と問題 `prob` に入れる。
+/// 境界を締めたら `Changed`、実行不能を示したら `Infeasible`
+fn par_join(prob: &mut MipProblem, verbose: bool) -> Option<Round> {
+    if PAR.with(|c| c.borrow().is_none()) {
+        return None;
+    }
+    par_join_inner(prob, verbose, true)
+}
+
+fn par_join_inner(prob: &mut MipProblem, verbose: bool, conclude: bool) -> Option<Round> {
+    let job = PAR.with(|c| c.borrow_mut().take())?;
+    let tw = std::time::Instant::now();
+    let res = job.h.join();
+    if job.lent {
+        super::prechain::unlend();
+    }
+    let Ok(res) = res else {
+        if verbose {
+            eprintln!("MIP: PARLCG: the background search failed; nothing received");
+        }
+        return None;
+    };
+    let wait = tw.elapsed().as_secs_f64();
+    let n = prob.n;
+    if job.lo.len() != n {
+        if verbose {
+            eprintln!("MIP: PARLCG: not received (columns {} at the start, {n} now)", job.lo.len());
+        }
+        return None;
+    }
+    let r = ST.with(|c| {
+        let mut g = c.borrow_mut();
+        let Some(s) = g.as_mut() else {
+            if verbose {
+                eprintln!("MIP: PARLCG: not received (no presolve LCG state)");
+            }
+            return None;
+        };
+        if s.n != n {
+            if verbose {
+                eprintln!("MIP: PARLCG: not received (the presolve LCG state has {} columns, the problem {n})", s.n);
+            }
+            return None;
+        }
+        // 写しの後に固定された列と、使える列 (整数で、写しの後に固定されていない)
+        let usable: Vec<bool> = (0..n).map(|j| prob.is_int[j] && !((job.lo[j] < job.up[j] && prob.col_lo[j] >= prob.col_up[j]) || s.gone.get(j).copied().unwrap_or(false))).collect();
+        let ok = |c: &[Lit]| c.iter().all(|&(j, _, _)| j < n && usable[j]);
+        // 見つけた解: 今の問題で (狭い許容誤差で) 実行可能なときだけ使う。使えなければ、その解の打ち切り値に頼る節も使わない
+        let sol_ok = res.sol.as_ref().is_some_and(|x| x.len() == n && prob.is_feasible(x, 1e-9));
+        let drop_dep = res.sol.is_some() && !sol_ok;
+        let better = |x: &Vec<f64>| s.sol.as_ref().is_none_or(|y| prob.objective(x) < prob.objective(y));
+        if verbose {
+            eprintln!(
+                "MIP: PARLCG: received after waiting {wait:.3}s (the background ran {:.3}s): {} engines, slices {}, conflicts {}, learned {}, shared {}, closed {} (cutoff {}), solution {}{}, cubes {} (closed {})",
+                job.t0.elapsed().as_secs_f64() - wait,
+                res.workers,
+                res.st[0],
+                res.st[1],
+                res.st[2],
+                res.st[3],
+                res.closed,
+                res.closed_dep,
+                res.sol.as_ref().map_or("none".to_string(), |x| format!("{:.10e}", prob.objective(x))),
+                if drop_dep { " (not feasible in the current problem: the cutoff-dependent results are dropped)" } else { "" },
+                res.st[5],
+                res.st[4]
+            );
+        }
+        if sol_ok && res.sol.as_ref().is_some_and(better) {
+            s.sol = res.sol.clone();
+            s.st.sol = true;
+        }
+        if conclude && res.closed {
+            if res.closed_dep || res.dep0 {
+                // 一番良い解が最適: 列をその値に固定する (前処理の LCG の回が閉じたときと同じ)
+                if !drop_dep {
+                    if let Some(x) = s.sol.clone().filter(|x| x.len() == n && prob.is_feasible(x, 1e-9)) {
+                        for j in 0..n {
+                            prob.col_lo[j] = x[j];
+                            prob.col_up[j] = x[j];
+                        }
+                        s.closed_opt = true;
+                        s.st.closed_opt = true;
+                        if verbose {
+                            eprintln!("MIP: PARLCG: closed: the solution {:.10e} is optimal (no better lattice point); all columns fixed to it", prob.objective(&x));
+                        }
+                        SUM.with(|m| m.borrow_mut().2 = "optimal@parlcg".to_string());
+                        s.lo.clone_from(&prob.col_lo);
+                        s.up.clone_from(&prob.col_up);
+                        s.edges_len = prob.conflict_edges.len();
+                        return Some(Round::Changed);
+                    }
+                }
+            } else if res.sol.is_none() && s.sol.is_none() {
+                s.st.infeasible = true;
+                if verbose {
+                    eprintln!("MIP: PARLCG: the problem is infeasible (closed without a cutoff)");
+                }
+                SUM.with(|m| m.borrow_mut().2 = "infeasible@parlcg".to_string());
+                return Some(Round::Infeasible);
+            }
+        }
+        // 節: 打ち切り値に頼らない長さ 1 は境界に (衝突 {x <= v} なら x >= v + 1、{x >= v} なら x <= v − 1)。全部を主の探索役と持ち越しの溜めに
+        let mut kept: Vec<Vec<Lit>> = Vec::new();
+        let mut seen: HashSet<u64> = HashSet::new();
+        let mut dep_any = false;
+        let mut changed = 0usize;
+        for (c, dep) in &res.cls {
+            if !ok(c) || (*dep && drop_dep) || !seen.insert(key(c)) {
+                continue;
+            }
+            if conclude && !*dep && c.len() == 1 {
+                let (j, up, v) = c[0];
+                if up {
+                    if v + 1.0 > prob.col_lo[j] {
+                        prob.col_lo[j] = v + 1.0;
+                        changed += 1;
+                    }
+                } else if v - 1.0 < prob.col_up[j] {
+                    prob.col_up[j] = v - 1.0;
+                    changed += 1;
+                }
+            }
+            dep_any |= *dep;
+            kept.push(c.clone());
+        }
+        if dep_any {
+            s.obj_dep = true;
+        }
+        let imported = s.eng.import_clauses(prob, &kept);
+        s.valid.extend(kept);
+        if verbose {
+            eprintln!("MIP: PARLCG: {} clauses kept ({imported} new to the main engine), {changed} bounds from units", seen.len());
+        }
+        if changed > 0 {
+            Some(Round::Changed)
+        } else {
+            None
+        }
+    });
+    let _ = job.budget;
+    r
+}
+
+/// cube-and-conquer の分け目 ([`parlcg`] の `c`): 仮定にする 0-1 列を、写しの定義域の伝播の多さで選ぶ (各列を 0・1 に置いて伝播した境界の変化の
+/// 数の小さい方が大きい列から)。列の数は cube の数が探索役の数の 2 倍以上になる最小 (d 列で 2^d 個)。両側が矛盾しない列だけ選ぶ
+fn par_cubes(p: &MipProblem, dom: &Domain, k: usize) -> Vec<Vec<Lit>> {
+    let mut d = dom.clone();
+    let base = d.stack_len();
+    let mut score: Vec<(usize, usize)> = Vec::new();
+    let want_d = (usize::BITS - (2 * k).saturating_sub(1).leading_zeros()) as usize;
+    // 調べる列: 自由な 0-1 列 (列の非零の多い順に、候補を全部)
+    let mut cand: Vec<usize> = (0..p.n).filter(|&j| p.is_int[j] && d.lo[j] == 0.0 && d.up[j] == 1.0).collect();
+    cand.sort_by(|&a, &b| p.cols[b].len().cmp(&p.cols[a].len()).then(a.cmp(&b)));
+    for &j in &cand {
+        let mut sides = [0usize; 2];
+        let mut okb = true;
+        for v in 0..2 {
+            let mark = d.stack_len();
+            d.set_external(false);
+            if v == 0 {
+                d.tighten_upper(p, j, 0.0);
+            } else {
+                d.tighten_lower(p, j, 1.0);
+            }
+            let ok = d.propagate(p);
+            sides[v] = d.stack_len() - mark;
+            d.backtrack_to(p, mark);
+            d.infeasible = false;
+            d.conflict = None;
+            if !ok {
+                okb = false;
+            }
+        }
+        if okb {
+            score.push((sides[0].min(sides[1]), j));
+        }
+    }
+    d.backtrack_to(p, base);
+    score.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+    let cols: Vec<usize> = score.iter().take(want_d).map(|&(_, j)| j).collect();
+    if cols.is_empty() {
+        return Vec::new();
+    }
+    // 仮定の文字: x_j = 0 は {x_j <= 0}、x_j = 1 は {x_j >= 1}
+    (0..(1usize << cols.len()))
+        .map(|m| cols.iter().enumerate().map(|(b, &j)| if (m >> b) & 1 == 1 { (j, true, 1.0) } else { (j, false, 0.0) }).collect())
+        .collect()
+}
+
+/// 1 つの探索役の 1 切れ: 手間 `el` だけ、打ち切り値 `lim` (解を見つけたら締める) で、仮定 `assum` のもとで回す。
+/// 返り値: (学んだ節 (LBD, 打ち切り値に頼るか), 一番良い解, 閉じた (確かめられない葉なし。仮定のもとなら成り立たない仮定の部分集合 core、
+/// 空なら仮定なしで閉じた) と頼った打ち切り値, tainted, 衝突)
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+fn par_slice(e: &mut Engine, p: &MipProblem, el: f64, mut lim: f64, step: Option<f64>, obj: &[(usize, f64)], max_len: usize, stop: &std::sync::atomic::AtomicBool, dep0: bool, assum: &[Lit], w: bool, q: bool) -> (Vec<(Vec<Lit>, u32, bool)>, Option<Vec<f64>>, Option<(Vec<Lit>, bool)>, bool, u64) {
+    super::lcg::COUNT_OBJ_ROW.with(|c| c.set(true));
+    super::lcg::DEPTH_CAP.with(|c| c.set(0));
+    let _lx = crate::ticks::lcg_extra_guard(w);
+    let t_end = crate::ticks::total() + el;
+    let (mut cls, mut best, mut closed, mut conf): (Vec<(Vec<Lit>, u32, bool)>, Option<Vec<f64>>, Option<(Vec<Lit>, bool)>, u64) = (Vec::new(), None, None, 0u64);
+    let (mut leaves, mut lp_st, mut lp_secs) = ([0u64; 2], [0u64; 5], 0.0f64);
+    let mut leaf = LeafSlot { on: q, ..Default::default() };
+    let mut node = NodeSlot::default();
+    loop {
+        let rest = t_end - crate::ticks::total();
+        if !(rest > 0.0) || stop.load(std::sync::atomic::Ordering::Relaxed) || past_deadline() {
+            break;
+        }
+        let objv: &[(usize, f64)] = if lim.is_finite() { obj } else { &[] };
+        if lim.is_finite() && obj.is_empty() {
+            break;
+        }
+        let hstop = std::sync::atomic::AtomicBool::new(false);
+        e.lin_set_dep(dep0 || lim.is_finite());
+        let prm = Params { budget_ticks: rest, deadline: None, max_len, obj: objv, phase: Vec::new(), stop: Some(&hstop), max_restarts: u64::MAX };
+        let mut hsol = None;
+        let tk = crate::ticks::total();
+        let (u, o) = {
+            let mut h = PHost { p, sol: &mut hsol, stop: &hstop, lim, leaves: &mut leaves, leaf: &mut leaf, node: &mut node, lp_st: &mut lp_st, lp_secs: &mut lp_secs, tick_end: t_end };
+            e.solve_under(p, None, &prm, &mut h, assum)
+        };
+        conf += o.conflicts;
+        let dep = dep0 || lim.is_finite();
+        for (i, c) in o.learned.iter().enumerate() {
+            cls.push((c.clone(), o.learned_lbd.get(i).copied().unwrap_or(c.len() as u32), dep));
+        }
+        let tainted = e.is_tainted();
+        let no_work = crate::ticks::total() - tk <= 0.0;
+        if let Some(x) = hsol {
+            if !lim.is_finite() || p.objective(&x) - p.offset <= lim {
+                match limit_after(p, step, &x) {
+                    Some(l) => lim = l,
+                    None => {
+                        best = Some(x);
+                        break;
+                    }
+                }
+                best = Some(x);
+                if no_work {
+                    break;
+                }
+                continue;
+            }
+            break;
+        }
+        // 閉じた: 仮定のもとなら成り立たない仮定の部分集合 (core。空なら仮定なしで閉じた)。確かめられない葉を外していないときだけ
+        if let Under::Unsat { core, cutoff } = u {
+            if o.unknown_leaves == 0 && !tainted {
+                closed = Some((core, dep || cutoff.is_some()));
+            }
+            break;
+        }
+        if assum.is_empty() && o.end == End::Closed && o.unknown_leaves == 0 && !tainted {
+            closed = Some((Vec::new(), dep));
+            break;
+        }
+        if no_work || tainted {
+            break;
+        }
+    }
+    (cls, best, closed, e.is_tainted(), conf)
+}
+
+/// 並列の LCG の本体 (裏のスレッド)。探索役を作り、切れごとに並べて回して、そろってから渡し合う
+#[allow(clippy::too_many_arguments)]
+fn par_run(p: &MipProblem, dom: &Domain, valid: &[Vec<Lit>], sol0: Option<Vec<f64>>, lim0: f64, step: Option<f64>, k: usize, epochs: &[f64], stop: &std::sync::atomic::AtomicBool, ctx: &Option<super::PresolveStopCtx>, mode: char, dep0: bool, w: bool, q: bool) -> ParRes {
+    let mut res = ParRes { workers: k, dep0, ..Default::default() };
+    let mut engs: Vec<Engine> = (0..k)
+        .map(|i| {
+            let (ph, unit) = helper_style(p, i);
+            let mut e = Engine::new(p, dom, ph, true);
+            e.set_dup_who(2);
+            e.set_restart_unit(unit);
+            e.import_clauses(p, valid);
+            e
+        })
+        .collect();
+    // 大域的に正しい節 (tainted な探索役の作り直しに使う)
+    let mut clean: Vec<Vec<Lit>> = valid.to_vec();
+    let obj: Vec<(usize, f64)> = (0..p.n).filter(|&j| p.cost[j] != 0.0).map(|j| (j, p.cost[j])).collect();
+    let max_len = super::solver::conflict_max_len_of(p.nint);
+    let mut lim = lim0;
+    let mut best: Option<Vec<f64>> = None;
+    // `c`: cube の待ち行列 (閉じた cube は除く)。探索役 i は切れごとに次の開いた cube を取る
+    let mut cubes: Vec<Vec<Lit>> = if mode == 'c' { par_cubes(p, dom, k) } else { Vec::new() };
+    res.st[5] = cubes.len() as u64;
+    let mut cube_closed = vec![false; cubes.len()];
+    let mut next_cube = 0usize;
+    // 閉じた cube の core に打ち切り値に頼るものがあったか (切れをまたいで)
+    let mut any_core_dep = false;
+    for &el in epochs {
+        if stop.load(std::sync::atomic::Ordering::Relaxed) || past_deadline() {
+            break;
+        }
+        // 各探索役の仮定 (`c`: 開いた cube を順に割り当てる。開いた cube がなければ仮定なし)
+        let assign: Vec<Option<usize>> = (0..k)
+            .map(|_| {
+                if cubes.is_empty() {
+                    return None;
+                }
+                let open: Vec<usize> = (0..cubes.len()).filter(|&c| !cube_closed[c]).collect();
+                if open.is_empty() {
+                    return None;
+                }
+                let c = open[next_cube % open.len()];
+                next_cube += 1;
+                Some(c)
+            })
+            .collect();
+        let lim_e = lim;
+        let outs: Vec<_> = std::thread::scope(|sc| {
+            let hs: Vec<_> = engs
+                .iter_mut()
+                .zip(assign.iter())
+                .map(|(e, a)| {
+                    let (obj, cubes) = (&obj, &cubes);
+                    let a = *a;
+                    std::thread::Builder::new()
+                        .stack_size(256 << 20)
+                        .spawn_scoped(sc, move || {
+                            super::PresolveStopCtx::run(ctx, || {
+                                let assum: &[Lit] = a.map_or(&[], |c| &cubes[c]);
+                                par_slice(e, p, el, lim_e, step, obj, max_len, stop, dep0, assum, w, q)
+                            })
+                        })
+                        .expect("PARLCG: スレッドを作れない")
+                })
+                .collect();
+            hs.into_iter().map(|h| h.join().expect("PARLCG: 探索役が落ちた")).collect()
+        });
+        res.st[0] += 1;
+        let mut shares: Vec<Vec<Vec<Lit>>> = Vec::new();
+        let mut tainted: Vec<bool> = Vec::new();
+        let mut cores: Vec<(Vec<Lit>, bool)> = Vec::new();
+        for (cls, sol, closed, t, conf) in outs.into_iter() {
+            res.st[1] += conf;
+            res.st[2] += cls.len() as u64;
+            // tainted な探索役 (確かめられない葉を外した) の節は渡さず、主にも返さない (安全側)
+            if t {
+                shares.push(Vec::new());
+            } else {
+                let (cl, lbd): (Vec<Vec<Lit>>, Vec<u32>) = cls.iter().map(|(c, b, _)| (c.clone(), *b)).unzip();
+                shares.push(lbd_better_half(&cl, &lbd));
+                for (c, _, dep) in cls {
+                    clean.push(c.clone());
+                    res.cls.push((c, dep));
+                }
+            }
+            if let Some(x) = sol {
+                if best.as_ref().is_none_or(|y| p.objective(&x) < p.objective(y)) {
+                    best = Some(x);
+                }
+            }
+            tainted.push(t);
+            match closed.filter(|_| !t) {
+                // 仮定なしで閉じた: 空間全体が閉じた
+                Some((core, dep)) if core.is_empty() => {
+                    res.closed = true;
+                    res.closed_dep |= dep;
+                }
+                // 仮定のもとで閉じた: core (仮定の部分集合、同時に成り立たない) は大域の衝突 (¬a1 ∨ ¬a2 ∨ …)
+                Some((core, dep)) => {
+                    res.cls.push((core.clone(), dep));
+                    clean.push(core.clone());
+                    cores.push((core, dep));
+                }
+                None => {}
+            }
+        }
+        // core を含む cube (core の文字を全部持つ cube) を閉じる (列の順に)
+        for (core, _) in &cores {
+            for (c, cube) in cubes.iter().enumerate() {
+                if !cube_closed[c] && core.iter().all(|l| cube.iter().any(|m| m.0 == l.0 && m.1 == l.1 && m.2.to_bits() == l.2.to_bits())) {
+                    cube_closed[c] = true;
+                    res.st[4] += 1;
+                }
+            }
+        }
+        any_core_dep |= cores.iter().any(|c| c.1);
+        let cores_dep = any_core_dep;
+        // 全部の cube が閉じた: 空間全体が閉じた
+        if !cubes.is_empty() && cube_closed.iter().all(|&c| c) {
+            res.closed = true;
+            res.closed_dep |= dep0 || cores_dep || best.is_some();
+        }
+        if res.closed {
+            break;
+        }
+        // 打ち切り値をそろえる (一番良い解から)
+        if let Some(x) = &best {
+            match limit_after(p, step, x) {
+                Some(l) => lim = lim.min(l),
+                None => break,
+            }
+        }
+        // 渡し合い: 各探索役に、ほかの探索役の LBD の良い半分を (列の順に)。tainted な探索役は大域的に正しい節だけの溜めに作り直す
+        for i in 0..k {
+            if tainted[i] {
+                engs[i].reset_pool(p, &clean);
+                continue;
+            }
+            let give: Vec<Vec<Lit>> = shares.iter().enumerate().filter(|&(j, _)| j != i).flat_map(|(_, s)| s.iter().cloned()).collect();
+            res.st[3] += engs[i].import_clauses(p, &give) as u64;
+        }
+        // 閉じた cube の core (仮定の部分集合の衝突、cube の否定より強い) は全部の探索役に
+        if mode == 'c' {
+            let closed_c: Vec<Vec<Lit>> = cores.iter().map(|c| c.0.clone()).collect();
+            for e in engs.iter_mut() {
+                e.import_clauses(p, &closed_c);
+            }
+            // 閉じた cube は待ち行列から外す
+            let keep: Vec<usize> = (0..cubes.len()).filter(|&c| !cube_closed[c]).collect();
+            cubes = keep.iter().map(|&c| cubes[c].clone()).collect();
+            cube_closed = vec![false; cubes.len()];
+            if cubes.is_empty() {
+                res.closed = true;
+                res.closed_dep |= dep0 || cores_dep || best.is_some();
+                break;
+            }
+        }
+    }
+    if let Some(x) = best {
+        if sol0.as_ref().is_none_or(|y| p.objective(&x) < p.objective(y)) {
+            res.sol = Some(x);
+        }
+    }
+    res
+}
