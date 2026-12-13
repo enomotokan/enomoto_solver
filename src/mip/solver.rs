@@ -20644,6 +20644,27 @@ impl<'a, L: MipLp> Solver<'a, L> {
         self.lp.set_lu_extend_tree(true);
         // 試作 `ENOMOTO_MIP_LCG2` (analysis/lcg_20261202 の段 2): 木に入る前に、根のノードで LCG の探索役を回す (役の枠ができるまでの試しの入口)
         self.lcg2_root();
+        // 診断 `ENOMOTO_MIP_CUTDUAL_DIAG` (振る舞いは変えない、analysis/worse_dual2_20261212 の 22 節): 木に入る時点で LP に残るカットの本数・非零の数と、
+        // そのうち双対が 0 でない (根の終わりで効いている) 本数・非零の数
+        if env_str!("ENOMOTO_MIP_CUTDUAL_DIAG").is_some() && !self.params.submip && self.snap.is_none() && self.watch.is_none() && self.pool_tid == 0 {
+            let m0 = self.p.m;
+            let mr = self.lp.num_rows();
+            let pi = self.lp.row_duals();
+            let dmax = pi.iter().fold(0.0f64, |a, &d| a.max(d.abs()));
+            let (mut nnz, mut kd, mut nnzd, mut nnz0) = (0usize, 0usize, 0usize, 0usize);
+            for i in 0..m0.min(mr) {
+                nnz0 += self.lp.row(i).len();
+            }
+            for i in m0..mr {
+                let k = self.lp.row(i).len();
+                nnz += k;
+                if pi[i].abs() > 1e-9 * dmax.max(1.0) {
+                    kd += 1;
+                    nnzd += k;
+                }
+            }
+            eprintln!("MIP: CUTDUAL tree start: rows {m0} (nnz {nnz0}), cuts in LP {} (nnz {nnz}), with nonzero dual {kd} (nnz {nnzd})", mr.saturating_sub(m0));
+        }
         if self.params.verbose && !self.params.submip && self.snap.is_none() && self.watch.is_none() && self.pool_tid == 0 {
             eprintln!("TRSTAT: tree start outer {:.2} solve {:.2} restarts {} lb {:.10e} ub {:.10e}", super::outer_elapsed().unwrap_or(f64::NAN), self.tr_t0, self.params.restarts, self.tr_root_lb, self.incumbent.as_ref().map_or(f64::INFINITY, |(z, _)| *z));
         }
