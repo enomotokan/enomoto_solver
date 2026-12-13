@@ -2516,12 +2516,41 @@ pub(crate) fn after_detect(mut prob: MipProblem, gens: &[Vec<usize>], main: bool
             }
         }
         s.pending_rows = eq.clone();
+        // 試作 `ENOMOTO_MIP_ORBEDGE` ([`orbedge`]): 前処理の回で学んだ衝突の組 (`s.edges`。打ち切り値に頼らず、暫定解を破らないもの) のうち
+        // 今の問題の衝突の組にないものを、検出した生成元で軌道に閉じるまで広げて `conflict_edges` に足す。行は変えないので対称性の検出に
+        // 触れない (固定・同値と同じく、前処理の途中の問題で示した実行可能性だけの推論で、生成元は `prob` の対称性)
+        let (mut ed0, mut ed1) = (0usize, 0usize);
+        if orbedge() && !has('g') {
+            let lit_ok = |l: u32| bin((l / 2) as usize);
+            let mut have: HashSet<(u32, u32)> = prob.conflict_edges.iter().map(|&(a, b)| (a.min(b), a.max(b))).collect();
+            let mut eq2: Vec<(u32, u32)> = Vec::new();
+            for &(a, b) in &s.edges {
+                if a / 2 != b / 2 && lit_ok(a) && lit_ok(b) && have.insert((a.min(b), a.max(b))) {
+                    eq2.push((a.min(b), a.max(b)));
+                }
+            }
+            ed0 = eq2.len();
+            let img = |g: &Vec<usize>, l: u32| (g[(l / 2) as usize] as u32) * 2 + (l & 1);
+            let mut i = 0;
+            while i < eq2.len() {
+                let (a, b) = eq2[i];
+                i += 1;
+                for g in &gens {
+                    let (ta, tb) = (img(g, a), img(g, b));
+                    if ta / 2 != tb / 2 && lit_ok(ta) && lit_ok(tb) && have.insert((ta.min(tb), ta.max(tb))) {
+                        eq2.push((ta.min(tb), ta.max(tb)));
+                    }
+                }
+            }
+            ed1 = eq2.len();
+            prob.conflict_edges.extend(eq2);
+        }
         s.st.orbit_units = [n0, q.len(), fixed];
         s.st.orbit_equiv = [e0, eq.len()];
         s.st.gens = gens.len();
         if verbose {
             eprintln!(
-                "MIP: PRELCG after the symmetry detection ({} generators): fixings {n0} -> {} by the orbits ({fixed} bounds changed), equivalences {e0} -> {} by the orbits (rows added after the symmetry handling)",
+                "MIP: PRELCG after the symmetry detection ({} generators): fixings {n0} -> {} by the orbits ({fixed} bounds changed), equivalences {e0} -> {} by the orbits (rows added after the symmetry handling), pairs {ed0} -> {ed1} by the orbits (ORBEDGE)",
                 gens.len(),
                 q.len(),
                 eq.len()
@@ -3142,6 +3171,15 @@ pub(crate) fn lcg_probe(p0: &MipProblem, time_cut: Option<f64>, allow_reuse: boo
         }
     }
     LcgProbe { out, root_ok, slo, sup, passes, cut, probed_cols: cols.len(), secs: t0.elapsed().as_secs_f64(), ticks: crate::ticks::total() - tk0 }
+}
+
+/// 試作 `ENOMOTO_MIP_ORBEDGE` (既定は切、analysis/lockfill_20261213 8 節、親 HEAD5 の依頼): 前処理の終わりの対称性の検出の後 ([`after_detect`])
+/// に、前処理の回で学んだ衝突の組 (長さ 2 の節) を検出した生成元で軌道に閉じて衝突の組 (`conflict_edges`) に足す。前処理の一番前で
+/// 生成元が取れない問題 (bnatt500: 元の問題に対称性がなく、前処理で列が減って初めて対称になる) では、前処理の回で組を返さない
+/// (`F` の道が通らない) ので、固定・同値と同じくここで返す
+pub(crate) fn orbedge() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| env_str!("ENOMOTO_MIP_ORBEDGE").is_some_and(|v| v != "0" && v != "off"))
 }
 
 /// 試作 `ENOMOTO_MIP_PRGROW` (既定は切、analysis/lockfill_20261213 6 節、親 HEAD5 の依頼): 前処理の LCG の回の予算を、打ち切り値の下の証明の
