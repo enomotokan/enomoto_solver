@@ -64,3 +64,6 @@
   始め -> 終わり (秒); total calls 回 improved 回 ticks 手間 gain 成果の和`。
 - 1T の決定性: mas74 1T 60 秒を 2 回回し、暫定解の列 (値・ノード・出どころ) と磨きの行が一致した (時間切れの位置だけ違う)。
 - 腕 (`run.py`): `p` (FJLCG=p)・`mp` (RRCMORE + p)。
+- fuzz (`fuzz.sh p`、ENOMOTO_MIP_FJLCG=p・ENOMOTO_MIP_RRCMORE=1、1T・4T、9b723e424): 4 節と同じ 14 種の全部で誤答 0 (tiny の REFBAD 1 は
+  比べ先の HiGHS の誤り)。cargo test 532 本が通った。
+- 計測: Hmfg (4ea33f7d4) に rrc8 (def・m・mr・p・mp、1T・4T)・gapb 1T・P58 1T/4T・lcgproof 1T/4T (def・mp) を頼んだ。
