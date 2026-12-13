@@ -2856,7 +2856,8 @@ pub(crate) fn probe_replace(prob: &mut MipProblem, verbose: bool) -> (Option<boo
     (Some(true), eq, fixed, tightened)
 }
 
-/// 試作 `ENOMOTO_MIP_PRBPAR` (既定は切、`1` で入。analysis/parlcg_20261213、HEAD5 の割り当て): 並列 (`ENOMOTO_MIP_THREADS` > 1) の
+/// `ENOMOTO_MIP_PRBPAR` (2026-12-13 から既定は入、`=0`・`off` で前の形。analysis/parlcg_20261213・combo_20261213、HEAD5 の割り当て・利用者の承認。
+/// 根拠は [`super::fj::parhold`] と同じ cmb の比べ):並列 (`ENOMOTO_MIP_THREADS` > 1) の
 /// PRELCG `P` の探り ([`lcg_probe`]) で、巡の列を K = min(スレッドの数, 256 列の塊の数) 個に分け (列の並びで k 番目ごと)、それぞれを
 /// 巡の始めの状態の写しの探索役 ([`super::lcg::Engine::probe_fork`]) で別のスレッドで調べる。結果 (長さ 1 の衝突・組・同値・含意・
 /// 連続列の境界) は塊の順に 1 本の主の流れで合わせ、主の探索役に取り込んで次の巡に渡す。写しは巡の始めの状態だけから調べるので、
@@ -2864,7 +2865,7 @@ pub(crate) fn probe_replace(prob: &mut MipProblem, verbose: bool) -> (Option<boo
 /// 塊ごとに持つ (全部の手間は 1 本で調べるときと同じ見込み)。1 スレッドでは何もしない
 pub(crate) fn prbpar() -> bool {
     static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *V.get_or_init(|| env_str!("ENOMOTO_MIP_PRBPAR").is_some_and(|v| v != "0" && v != "off"))
+    *V.get_or_init(|| env_def!("ENOMOTO_MIP_PRBPAR", "1").is_some())
 }
 
 /// 試作 `ENOMOTO_MIP_PRBPAR`: 塊ごとの上限の数え (巡をまたいで続ける)
@@ -3220,7 +3221,8 @@ pub(crate) fn orbedge() -> bool {
     *V.get_or_init(|| env_def!("ENOMOTO_MIP_ORBEDGE", "1").is_some())
 }
 
-/// 試作 `ENOMOTO_MIP_PRGROW` (既定は切、analysis/lockfill_20261213 6 節、親 HEAD5 の依頼): 前処理の LCG の回の予算を、打ち切り値の下の証明の
+/// `ENOMOTO_MIP_PRGROW` (2026-12-13 から既定は入、`=0`・`off` で前の形。analysis/lockfill_20261213 6 節・combo_20261213、親 HEAD5 の依頼・利用者の承認。
+/// 根拠は [`super::fj::parhold`] と同じ cmb の比べ):前処理の LCG の回の予算を、打ち切り値の下の証明の
 /// 進みで伸ばす。回の予算を使い切ったとき、次の一切れを「この一切れの長さ × (この一切れの成果 ÷ 手間) / (この求解でそれまでに打ち切り値の
 /// 下で回した一切れ (この一切れを含む) の通算の成果 ÷ 手間)」だけ足して続ける (成果は新しく学んだ節の重み Σ(1/2)^長さ)。効率が落ちれば長さは等比に縮み、
 /// 次の一切れの見込みの成果 (効率 × 長さ) が単位節 1 本分の重み 1/2 に届かなければ止める。比べる相手がない (最初の一切れ) ときは同じ長さ。
@@ -3234,7 +3236,7 @@ fn prgrow_diag() -> bool {
 
 pub(crate) fn prgrow() -> bool {
     static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *V.get_or_init(|| env_str!("ENOMOTO_MIP_PRGROW").is_some_and(|v| v != "0" && v != "off"))
+    *V.get_or_init(|| env_def!("ENOMOTO_MIP_PRGROW", "1").is_some())
 }
 
 /// 試作 `ENOMOTO_MIP_PRBGAIN` (既定は切、analysis/lockfill_20261213、親 HEAD5 の依頼): LCG のプロービング (`P`) の巡を 256 列の塊で進め、
