@@ -17000,6 +17000,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 let h = std::thread::spawn(move || crate::cancel::with_deadline(dl_j, move || {
                     // 試作 `ENOMOTO_MIP_ROOTLCGCORE` の `f` ([`super::fj::FJ_HOLD`]): このスレッドの FJ・Local-MIP は印が立っている間休む
                     super::fj::FJ_THREAD.with(|f| f.set(true));
+                    // 試作 `ENOMOTO_MIP_PARHOLD`: 根に残る FJ のスレッドは解探しの 0 番 (空きが 0 の間だけ休む)
+                    super::fj::SEARCH_ID.with(|f| f.set(Some(0)));
                     if let Some(h) = pm_h {
                         super::premarg_install(h);
                     }

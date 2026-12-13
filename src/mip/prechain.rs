@@ -282,6 +282,8 @@ type P3 = Arc<super::FjP3>;
 /// FJ_P3 の問題 ([`super::fj_p3_problem`]) で探す (番号 0 のスレッドが作り、ほかのスレッドはできたら乗り換える)
 fn worker(sh: Arc<Shared>, id: usize, seed: u64) {
     super::fj::SKIP_REPAIR_ON_STOP.with(|c| c.set(true));
+    // 試作 `ENOMOTO_MIP_PARHOLD` ([`super::fj::free_cores`]): 解探しのスレッドの番号 (番号が空きの数以上の間は休む)
+    super::fj::SEARCH_ID.with(|f| f.set(Some(id)));
     let slice = tunable!("ENOMOTO_T_MIP_FJ_MIX_SLICE", 0.2, f64).max(0.01);
     // `MIXSLICE` ([`super::heuristics::mixslice_on`]): Local-MIP の 1 切れを直前の FJ の 1 回が使った秒にする
     let (mixs, mut last_fj) = (super::heuristics::mixslice_on(), None::<f64>);
@@ -371,6 +373,8 @@ fn worker(sh: Arc<Shared>, id: usize, seed: u64) {
             while id + sh.lent.load(Ordering::Relaxed) >= sh.active.load(Ordering::Relaxed) && !sh.quit(id) {
                 std::thread::sleep(Duration::from_millis(2));
             }
+            // 試作 `ENOMOTO_MIP_PARHOLD`: 番号が空きの数以上の間は休む
+            super::fj::hold_point();
             if sh.quit(id) {
                 break 'epochs;
             }
