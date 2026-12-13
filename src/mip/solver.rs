@@ -27267,6 +27267,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// 試作 `ENOMOTO_MIP_NODELPTS` の段 0: LP を解かずに分ける列と値。列は決まっていない整数列のうち擬費用の点数 (小数部 0.5) の最大、
     /// 同点なら伝播の数 (両側の和) の多い列、それも同点なら番号の小さい列。値は定義域の真ん中 (小数部 0.5)。整数列が全部決まっていれば None
     fn nlt_branch_nolp(&mut self) -> Option<(usize, f64, f64, Vec<(usize, f64)>)> {
+        // 強分岐を通らないので、前のノードの強分岐の子の下界 (`last_sb`) を消す。残すと、同じ列で分けた子に別のノードの下界が付き、
+        // 最適解を含む子を刈る (bigbound の fuzz の種 656 で、段 0 と段 1 の組で誤答になった)
+        self.last_sb = None;
         let mut best: Option<(usize, f64, f64)> = None;
         for j in 0..self.p.n {
             if !self.p.is_int[j] || self.dom.lo[j] >= self.dom.up[j] {
@@ -27297,6 +27300,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
     }
 
     fn branch_without_lp(&mut self) -> Option<(usize, f64, f64, Vec<(usize, f64)>)> {
+        // 強分岐を通らないので、前のノードの強分岐の子の下界を消す ([`Self::nlt_branch_nolp`] と同じ。NODELPTS の fuzz で見つけた)
+        self.last_sb = None;
         let mut best: Option<(usize, f64)> = None;
         for j in 0..self.p.n {
             if self.p.is_int[j] && self.dom.lo[j] < self.dom.up[j] {
