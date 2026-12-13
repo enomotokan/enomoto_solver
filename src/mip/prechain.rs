@@ -190,6 +190,8 @@ impl Shared {
         self.n_found.fetch_add(1, Ordering::Relaxed);
         self.first_at.lock().unwrap().get_or_insert(self.t0.elapsed().as_secs_f64());
         super::phase_inc("chain_first", Some(z));
+        // 全体の暫定解の記録にもその時点で入れる (前処理の終わりまで遅れて見えた、analysis/lockfill_20261213。記録だけで道筋は変えない)
+        super::record_incumbent(z);
         if ver == self.root_ver.load(Ordering::Acquire) {
             self.mailbox.lock().unwrap().push(x.to_vec());
         }
@@ -761,6 +763,8 @@ fn pre1t_fj(prob: &MipProblem) {
         );
     }
     if let Some(x) = x {
+        // 全体の暫定解の記録にもその時点で入れる (前処理の終わりまで遅れて見えた、analysis/lockfill_20261213。記録だけで道筋は変えない)
+        super::record_incumbent(prob.objective(&x));
         LCGX.with(|c| c.borrow_mut().best = Some(x));
     }
 }

@@ -100,6 +100,10 @@ HEAD5 の依頼 (利用者の承認あり)。木に入る前のどの段で暫�
 - HiGHS が 120 秒で止まらず 240 秒で外から止めた行 (returncode "timeout"、結果なし、解の行は拾えている): neos-5049753-cuanza 1T、neos-3402454-bohle 1T・4T、
   neos-4532248-waihi 1T・4T、s100 1T。
 - 成分分解した ours の組 (17 問、1T・4T とも同じ問題) は段がないので表から除いた (8.3)。表は残りの 223 問。
+- 注 (2026-12-12、GtSC の指摘): この版では、前処理の中で PRECHAIN・前処理の LCG が出した解が record_incumbent を通らず、`MIP-INC` の行と
+  first_solution_time は前処理の終わりまで遅れて記録される (chromaticindex1024-7 で 2.0 秒の解が 10.7 秒)。summ.py の解の時刻は `MIP-INC` だけでなく、
+  見つけたその場で出す `chain_first` (prechain.rs) と `prelcg_sol` (prelcg.rs の on_solution) の印との最小をとるので、段ごとの有無の数え
+  (A〜C) と「最初の解の出どころ」はこの遅れの影響を受けない。ただし `incs` (MIP-INC) の最初の時刻だけを見て前処理の中の解の時刻を比べると遅れて見える。
 
 ### 8.2 段ごとに解がある問題の数 (223 問)
 
