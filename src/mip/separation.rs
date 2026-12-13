@@ -855,7 +855,22 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let (prev, cur) = self.cutpar_ad;
         let cur = if cur.is_nan() { base } else { cur };
         let tol = 1e-9 * obj.abs().max(1.0);
-        let next = if prev.is_nan() { cur } else if obj - prev > tol { 0.5 * (cur + 1.0) } else { (0.5 * cur).max(base) };
+        // `w` (`ENOMOTO_MIP_CUTPAR_ADAPT=w`): 伸びに加えて手間で決める。前の回の伸び ÷ 手間 (前の選びからの手間の時計、分離と LP を含む) が、
+        // 根のループのそれまでの伸びの合計 ÷ 手間の合計以上なら緩め、下なら締める (伸びが同じでも手間が増えれば締まる)
+        let tk = crate::ticks::total();
+        let (tk_prev, sg, st) = self.cutpar_w;
+        let w_mode = env_str!("ENOMOTO_MIP_CUTPAR_ADAPT").is_some_and(|v| v.contains('w'));
+        let gain = obj - prev;
+        let up = if w_mode && !tk_prev.is_nan() {
+            let dt = (tk - tk_prev).max(1.0);
+            let ok = gain > tol && (st <= 0.0 || gain / dt >= sg / st);
+            self.cutpar_w = (tk, sg + gain.max(0.0), st + dt);
+            ok
+        } else {
+            self.cutpar_w = (tk, sg, st);
+            gain > tol
+        };
+        let next = if prev.is_nan() { cur } else if up { 0.5 * (cur + 1.0) } else { (0.5 * cur).max(base) };
         self.cutpar_ad = (obj, next);
         if self.params.verbose && env_str!("ENOMOTO_MIP_CUTPAR_ADAPT_LOG").is_some() {
             eprintln!("MIP: CUTPAR_ADAPT: LP {obj:.10e} (prev {prev:.10e}) maxpar {cur:.3} -> {next:.3}");
@@ -8595,7 +8610,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         }
                     }
                 }
-                if let Some(c) = fin {
+                if let Some(mut c) = fin {
+                    // 診断 `ENOMOTO_MIP_ZH_FORCEMAX` ([`super::zerohalf::zerohalf_cuts`]): 違反量が最大の zero-half のカットは選びを通さない
+                    if c.kind == 250 {
+                        c.forced = true;
+                    }
                     if let Some(xd) = dbg_x.as_ref() {
                         let act: f64 = c.coefs.iter().map(|&(j, a)| a * xd[j]).sum();
                         let viol = act - c.rhs > 1e-6 * (1.0 + c.rhs.abs());
