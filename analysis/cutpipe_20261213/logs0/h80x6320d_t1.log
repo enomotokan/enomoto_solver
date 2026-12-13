@@ -1,0 +1,15 @@
+HNFPRE: round 0 eq 148 int_eq 68 rat_skip 0 comps 68 done 68 gave_up 0 cols 5372 rank 68 fixes 0 congs 0 (gen 0, tighten 0, max_mod 0) infeasible false (0.001s) gave_up_why 0/0/0
+HNFPRE: round 0 tightened 0 columns
+MIP: ROWDOM: 0 dominated sides of 6399 rows (0 rows dropped, 0 ranged rows lose one side), 11 pairs compared (0.000s)
+SEPPROF restarts 0 rounds 25 (ms/round): round 191.9 | face prep 0.0 face LP 0.0 (0 solves, 0 used) | pool 2.0 select 3.6 add_rows 2.5 LP 12.7 remove 2.4
+SEPPROF restarts 0   sep@cur 152.3: setup 0.8 rows 4.9 zerohalf 0.0 clique 0.2 implbd 0.0 path_highs 104.9 path 23.3 tab_select 0.1 tab_btran_agg 6.6 tab_gen 11.6 mcf 0.0 finish(in) 14.8 | raw 17278 fin 15690
+SEPPROF restarts 0   sep@face 0.0: setup 0.0 rows 0.0 zerohalf 0.0 clique 0.0 implbd 0.0 path_highs 0.0 path 0.0 tab_select 0.0 tab_btran_agg 0.0 tab_gen 0.0 mcf 0.0 finish(in) 0.0 | raw 0 fin 0
+SEPPROF restarts 0   tableau (parallel form, main thread) per round: btran 0.0 aggregate 0.0 send wait 0.0 drain wait 0.0 | rows 0
+SEPPROF restarts 0   generate_cuts (this thread) per round: calls 22887 mean nnz 74 substituted 22887 raw 691 | subst 22.4 cmir 65.3 extcover 1.0 flowcover 24.1
+SEPPROF restarts 0   cands/chosen per round: rows 31.8/5.8 (face 0.0/0.0, chosen mean nnz 79) path_highs 344.6/24.6 (face 0.0/0.0, chosen mean nnz 422) path 172.0/12.1 (face 0.0/0.0, chosen mean nnz 299) tableau 79.2/7.4 (face 0.0/0.0, chosen mean nnz 680)
+FACETIME root restarts 0 rounds 25: sep 3.95s (face 0.00s, 0 vertices), LP 0.32s, loop 4.81s, obj 6.3178530271e3
+MIP: RLPPU ROOTLPP: rounds 1, objective propagation would fix 0 (tightened 0), reduced costs of the current LP would fix 0, applied: fixed 0 (LP re-solves 0), cutoff 6.5788979394e3, thread 0
+MIP: MEMCAP: tid 0 limit 3830 MB peak rss 196 MB level-reads 0/0/0 first-at 0.0/0.0/0.0 s; strips 0 local dse 0 basis 0 pool dse 0 basis 0 siblu 0
+MIP: RCSTRONG: knapsack row (all threads, cumulative): calls 2, pruned 0, tightened 0, built 1 (mean length 2000.0)
+LINLEARN_EXT: added 1 dup 0 conflicts 0 tightened 4443 retargets 0 live 1 checked 0 bad 0
+{"status": "node_limit", "objective": 6578.897946, "bound": 6322.072064848736, "nodes": 1, "time": 11.11839507700006}
