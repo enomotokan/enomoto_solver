@@ -2506,8 +2506,10 @@ impl Engine {
                         let tl = &mut table;
                         // `ENOMOTO_MIP_LCGOBJSTEP` の `l`: 受け取った行も行の伝播と同じ締め幅の決まりで締める
                         let cf = if lcg_obj_step('l') { d.cont_step() } else { 0.0 };
+                        // 理由の表には、締め始める前に空の行で番号だけ取り、締めたときだけ行の中身を入れる (締めなければ捨てる。
+                        // 以前は調べる行ごとに行を複製して入れ、締めなければ捨てていた。analysis/copyaudit_20261213。表は解析でしか読まない)
                         match d.tighten_le_row(p, c.iter().copied(), rhs, cf, false, |dd| {
-                            tl.push((c.clone(), rhs));
+                            tl.push((Vec::new(), rhs));
                             dd.set_cut_tag(TAG_OFF + tl.len() - 1);
                         }) {
                             LeRowTighten::Infeasible => {
@@ -2518,6 +2520,7 @@ impl Engine {
                                 table.pop();
                             }
                             LeRowTighten::Done(nn) => {
+                                table.last_mut().unwrap().0.extend_from_slice(c);
                                 self.row_stats[1] += nn as u64;
                             }
                             LeRowTighten::Skip => {}
@@ -2551,11 +2554,15 @@ impl Engine {
                             let tl = &mut table;
                             // `ENOMOTO_MIP_LCGOBJSTEP` の `l`: 学んだ線形の行も行の伝播と同じ締め幅の決まりで締める
                             let cf = if lcg_obj_step('l') { d.cont_step() } else { 0.0 };
+                            // 理由の表の行の中身は、締めたときだけ下で入れる (受け取った行と同じ)
                             d.tighten_le_row(p, c.iter().copied(), rhs, cf, false, |dd| {
-                                tl.push((c.to_vec(), rhs));
+                                tl.push((Vec::new(), rhs));
                                 dd.set_cut_tag(TAG_OFF + tl.len() - 1);
                             })
                         };
+                        if matches!(res, LeRowTighten::Done(nn) if nn > 0) {
+                            table.last_mut().unwrap().0.extend_from_slice(lin.row(r).0);
+                        }
                         lin.st[10] += 1;
                         lin.note_check(r, !matches!(res, LeRowTighten::Done(0) | LeRowTighten::Skip));
                         if matches!(res, LeRowTighten::Done(0) | LeRowTighten::Skip) {
