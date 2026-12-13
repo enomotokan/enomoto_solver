@@ -416,7 +416,9 @@ pub(crate) fn begin(main: bool, threads: usize, restarts: u32) -> Guard {
         par_abandon();
         THREADS.store(threads.max(1), std::sync::atomic::Ordering::Relaxed);
         // 試作 `ENOMOTO_MIP_PARHOLD` ([`super::fj::free_cores`]): 空きの数の元のスレッドの数 (口を使わないなら 0)
-        let ph = super::fj::parhold('p') || super::fj::parhold('r');
+        let ph = super::fj::parhold('p') || super::fj::parhold('r') || super::fj::parhold('c');
+        // `c`: 前の求解 (再スタートの前の根を含む) で下ろさずに残った根の区間を下ろす
+        super::fj::root_release_all();
         super::fj::set_threads(if ph { threads.max(1) } else { 0 });
     }
     let prev = MAIN.with(|m| m.replace(on_now));
@@ -443,8 +445,21 @@ pub(crate) fn begin(main: bool, threads: usize, restarts: u32) -> Guard {
 }
 
 /// `W`: 前処理の前の問題 `p` の列の境界と衝突の組の数を覚える ([`begin`] の直後、主の求解の前処理の前に呼ぶ。列の番号は前処理の間保たれる)
+/// 試作 `ENOMOTO_MIP_PRBCLQ=2` ([`super::lcg::prbclq_per_edge`]): 前処理のほかの仕事の (成果, 手間)。成果は前処理の前の問題 ([`note_original`]) から
+/// 締めた境界 1/2・足した衝突の組 1/4 (`W` と同じ)、手間は前処理の始めからの手間から前処理の LCG の回の手間を除いたもの
+pub(crate) fn other_eff(prob: &MipProblem) -> Option<(f64, f64)> {
+    let t = clk() - T0.with(|t| t.get()) - ST.with(|s| s.borrow().as_ref().map_or(0.0, |s| s.spent));
+    ORIG.with(|o| {
+        o.borrow().as_ref().filter(|(lo, _, _)| lo.len() == prob.n).map(|(lo, up, e0)| {
+            let tightened = (0..prob.n).filter(|&j| prob.col_lo[j] > lo[j] || prob.col_up[j] < up[j]).count();
+            let edges = prob.conflict_edges.len().saturating_sub(*e0);
+            (0.5 * tightened as f64 + 0.25 * edges as f64, t)
+        })
+    })
+}
+
 pub(crate) fn note_original(p: &MipProblem) {
-    if has('W') && MAIN.with(|m| m.get()) {
+    if (has('W') || super::lcg::prbclq_per_edge()) && MAIN.with(|m| m.get()) {
         ORIG.with(|o| *o.borrow_mut() = Some((p.col_lo.clone(), p.col_up.clone(), p.conflict_edges.len())));
     }
 }
@@ -2503,12 +2518,41 @@ pub(crate) fn after_detect(mut prob: MipProblem, gens: &[Vec<usize>], main: bool
             }
         }
         s.pending_rows = eq.clone();
+        // `ENOMOTO_MIP_ORBEDGE` ([`orbedge`]、既定は入): 前処理の回で学んだ衝突の組 (`s.edges`。打ち切り値に頼らず、暫定解を破らないもの) のうち
+        // 今の問題の衝突の組にないものを、検出した生成元で軌道に閉じるまで広げて `conflict_edges` に足す。行は変えないので対称性の検出に
+        // 触れない (固定・同値と同じく、前処理の途中の問題で示した実行可能性だけの推論で、生成元は `prob` の対称性)
+        let (mut ed0, mut ed1) = (0usize, 0usize);
+        if orbedge() && !has('g') {
+            let lit_ok = |l: u32| bin((l / 2) as usize);
+            let mut have: HashSet<(u32, u32)> = prob.conflict_edges.iter().map(|&(a, b)| (a.min(b), a.max(b))).collect();
+            let mut eq2: Vec<(u32, u32)> = Vec::new();
+            for &(a, b) in &s.edges {
+                if a / 2 != b / 2 && lit_ok(a) && lit_ok(b) && have.insert((a.min(b), a.max(b))) {
+                    eq2.push((a.min(b), a.max(b)));
+                }
+            }
+            ed0 = eq2.len();
+            let img = |g: &Vec<usize>, l: u32| (g[(l / 2) as usize] as u32) * 2 + (l & 1);
+            let mut i = 0;
+            while i < eq2.len() {
+                let (a, b) = eq2[i];
+                i += 1;
+                for g in &gens {
+                    let (ta, tb) = (img(g, a), img(g, b));
+                    if ta / 2 != tb / 2 && lit_ok(ta) && lit_ok(tb) && have.insert((ta.min(tb), ta.max(tb))) {
+                        eq2.push((ta.min(tb), ta.max(tb)));
+                    }
+                }
+            }
+            ed1 = eq2.len();
+            prob.conflict_edges.extend(eq2);
+        }
         s.st.orbit_units = [n0, q.len(), fixed];
         s.st.orbit_equiv = [e0, eq.len()];
         s.st.gens = gens.len();
         if verbose {
             eprintln!(
-                "MIP: PRELCG after the symmetry detection ({} generators): fixings {n0} -> {} by the orbits ({fixed} bounds changed), equivalences {e0} -> {} by the orbits (rows added after the symmetry handling)",
+                "MIP: PRELCG after the symmetry detection ({} generators): fixings {n0} -> {} by the orbits ({fixed} bounds changed), equivalences {e0} -> {} by the orbits (rows added after the symmetry handling), pairs {ed0} -> {ed1} by the orbits (ORBEDGE)",
                 gens.len(),
                 q.len(),
                 eq.len()
@@ -2974,7 +3018,11 @@ pub(crate) fn lcg_probe(p0: &MipProblem, time_cut: Option<f64>, allow_reuse: boo
         let capped = eng.probe_full && env_str!("ENOMOTO_MIP_PRBCMP_CAP").is_none_or(|v| v != "0");
         let max_pass = super::probe_cap_values().4;
         if capped {
-            eng.probe_cap = Some(super::lcg::ProbeCap::new(cols.len()).with_edge_cap(p0.nnz));
+            let mut c = super::lcg::ProbeCap::new(cols.len()).with_edge_cap(p0.nnz);
+            if super::lcg::prbclq_per_edge() {
+                c.pre_eff = other_eff(p0);
+            }
+            eng.probe_cap = Some(c);
         }
         let mut seen: HashSet<(usize, bool, u64)> = HashSet::new();
         let mut seen_eq: HashSet<(usize, usize, bool)> = HashSet::new();
@@ -3125,6 +3173,16 @@ pub(crate) fn lcg_probe(p0: &MipProblem, time_cut: Option<f64>, allow_reuse: boo
         }
     }
     LcgProbe { out, root_ok, slo, sup, passes, cut, probed_cols: cols.len(), secs: t0.elapsed().as_secs_f64(), ticks: crate::ticks::total() - tk0 }
+}
+
+/// `ENOMOTO_MIP_ORBEDGE` (既定は入、`0`・`off` で前の形。2026-12-13 に利用者の決定で既定化、analysis/lockfill_20261213 9 節・analysis/orbedge_20261213。
+/// 根拠: P58 1T の秒の sgm 比 0.998・4T 0.993 で解けた数は同じ (42 / 42・48 / 48)、bnatt400 1T の節点 59 → 5。親 HEAD5 の依頼): 前処理の終わりの対称性の検出の後 ([`after_detect`])
+/// に、前処理の回で学んだ衝突の組 (長さ 2 の節) を検出した生成元で軌道に閉じて衝突の組 (`conflict_edges`) に足す。前処理の一番前で
+/// 生成元が取れない問題 (bnatt500: 元の問題に対称性がなく、前処理で列が減って初めて対称になる) では、前処理の回で組を返さない
+/// (`F` の道が通らない) ので、固定・同値と同じくここで返す
+pub(crate) fn orbedge() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| env_def!("ENOMOTO_MIP_ORBEDGE", "1").is_some())
 }
 
 /// 試作 `ENOMOTO_MIP_PRGROW` (既定は切、analysis/lockfill_20261213 6 節、親 HEAD5 の依頼): 前処理の LCG の回の予算を、打ち切り値の下の証明の
@@ -3566,7 +3624,7 @@ fn par_start(prob: &MipProblem, verbose: bool) {
 }
 
 /// 受け取られずに残った並列の LCG を止めて捨てる
-fn par_abandon() {
+pub(crate) fn par_abandon() {
     if let Some(job) = PAR.with(|c| c.borrow_mut().take()) {
         job.stop.store(true, std::sync::atomic::Ordering::Relaxed);
         let _ = job.h.join();
@@ -3705,7 +3763,15 @@ fn par_join_inner(prob: &mut MipProblem, verbose: bool, conclude: bool) -> Optio
         if dep_any {
             s.obj_dep = true;
         }
-        let imported = s.eng.import_clauses(prob, &kept);
+        // 主の探索役の定義域は前の回の問題の行の数で作ってある (受け取りまでに前処理が行を足し・除くと、そのままでは行の番号がずれて落ちる:
+        // peg-solitaire-a3・traininstance2 の 4T、analysis/parlcg_20261213 4 節)。回の始めと同じく今の問題の定義域に置き直してから入れる
+        let mut dm = Domain::new(prob);
+        let imported = if dm.propagate(prob) {
+            s.eng.reset_domain(prob, &dm);
+            s.eng.import_clauses(prob, &kept)
+        } else {
+            0
+        };
         s.valid.extend(kept);
         if verbose {
             eprintln!("MIP: PARLCG: {} clauses kept ({imported} new to the main engine), {changed} bounds from units", seen.len());

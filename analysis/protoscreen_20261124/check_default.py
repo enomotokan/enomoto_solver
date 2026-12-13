@@ -138,6 +138,9 @@ mik-250-20-75-4 のノード数が 20449 → 22831 に変わった (目的値は
 悪化した) ので、qnet1 のノード数が 28 → 16 に戻り、`ref_default.json` を書き直した。今の基準は `SEPW=0` でも全部一致する (この 6 問では止めが効かない)。
 2026-12-13 (EARLYHEUR): `ENOMOTO_MIP_EARLYHEUR` の既定を `t` (trivial を根の LP の前に) にしても 6 問とも基準と一致した (道筋が変わらない)
 ので、`ref_default.json` は書き直していない (analysis/earlyheur_20261213 7 節)。
+2026-12-13 (LINMIR_TICK): LCG の c-MIR と線形の解析の遡りの手間を LCG の手間の時計に数える直し (`ENOMOTO_MIP_LINMIR_TICK`、既定で入、HEAD5 の依頼、
+analysis/deadline_20261213 の 5 節) で mik-250-20-75-4 のノード数が 22831 → 20825 に変わった (目的値は同じ。2 回解いて同じ) ので、`ref_default.json` を
+書き直した (版 987a09429)。`ENOMOTO_MIP_LINMIR_TICK=0` を引数で渡すと前の基準と全部一致する。
 """
 import json, os, subprocess, sys
 from pathlib import Path

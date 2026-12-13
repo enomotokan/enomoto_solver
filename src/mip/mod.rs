@@ -28,7 +28,7 @@ pub(crate) mod rowsym;
 pub(crate) mod clrsym;
 // 試作 `ENOMOTO_MIP_ROWFOLD` (行だけの色分けで畳んで対称な形の解を作る、analysis/rowfold_20261211)
 pub(crate) mod rowfold;
-pub(crate) mod know;
+pub(crate) mod carry;
 pub(crate) mod rcrow;
 pub(crate) mod regprobe;
 /// 試作 `ENOMOTO_MIP_REGPROBE` の `l`: 条件つきの下界の溜め
@@ -80,6 +80,7 @@ pub(crate) mod fjlcg;
 pub(crate) mod gapalloc;
 mod subb;
 mod alns_cp;
+mod lcgnbr;
 pub(crate) mod blocklns;
 pub(crate) mod sympre;
 mod sympre0;
@@ -1258,11 +1259,6 @@ pub fn solve_mip(
         crate::memguard::end();
         // 診断 `ENOMOTO_MIP_KNOWSCOPE` ([`knowscope`]): 溜め場所ごとの印の数え
         knowscope::report();
-        if params.verbose && outer_first(&params) && !compsplit::in_child() {
-            if let Some(line) = know::summary() {
-                eprintln!("MIP: KNOW {line}");
-            }
-        }
         regprobe::report();
     }
     crate::simplex::mip_lp::set_cold_race_threads(prev_race);
@@ -3003,74 +2999,6 @@ pub(crate) fn map_restart_lits(f: impl Fn(usize, bool, f64) -> Result<Option<(us
     })
 }
 
-/// 知識の倉庫の写しの決まり ([`know::rebase`] に渡す): 前処理の前の問題 `p` の列 j の知識を、列の番号を保つ前処理の後の問題 `prob`
-/// (尺度 `d`、後処理の段 `postsolve`) の列 j へ写すなら `Some(d_j)` (値を d_j で割る)、捨てるなら `None`。
-/// 捨てるのは、前処理の前から固定・前処理で固定・後処理の段に出る (値の決まり方が変わる)・尺度が正でない・整数列で尺度が 1 でない列。
-/// 根拠: 後処理が値を書くのは各段の [`crate::presolve::PostsolveStep::cols`] だけで、ほかの列は x = d·y で戻る
-fn know_col_map(p: &MipProblem, prob: &MipProblem, d: &[f64], postsolve: &[crate::presolve::PostsolveStep]) -> Vec<Option<f64>> {
-    let mut moved = vec![false; p.n];
-    for st in postsolve {
-        for j in st.cols() {
-            if j < p.n {
-                moved[j] = true;
-            }
-        }
-    }
-    (0..p.n)
-        .map(|j| {
-            let dj = d.get(j).copied().unwrap_or(1.0);
-            let ok = j < prob.n && p.col_lo[j] < p.col_up[j] && prob.col_lo[j] < prob.col_up[j] && !moved[j] && dj > 0.0 && (!prob.is_int[j] || dj == 1.0);
-            ok.then_some(dj)
-        })
-        .collect()
-}
-
-/// [`know`] の読み手 `b`: 倉庫の K1・K2 のうち、刈りの上限 `limit` で使えるもの (対称性・支配の札は除く) を問題の列の境界と衝突の組に入れる。
-/// 整数列の境界は丸める。下限が上限を越える列があれば (写しの誤りか、`limit` より良い解がない) 何も入れずに返す (安全な側。数えて出す)
-fn know_read_into(mut prob: MipProblem, limit: f64, verbose: bool) -> MipProblem {
-    let Some((lo, up)) = know::k1_bounds(limit, false, false) else { return prob };
-    let n = prob.n;
-    let (mut nlo, mut nup) = (prob.col_lo.clone(), prob.col_up.clone());
-    let mut tight = 0usize;
-    for j in 0..n.min(lo.len()) {
-        let (l, u) = if prob.is_int[j] { ((lo[j] - 1e-9).ceil(), (up[j] + 1e-9).floor()) } else { (lo[j], up[j]) };
-        if l > nlo[j] {
-            nlo[j] = l;
-            tight += 1;
-        }
-        if u < nup[j] {
-            nup[j] = u;
-            tight += 1;
-        }
-    }
-    // 試し `X` (写しを飛ばす) では、この備えも外す (写しの誤りを答えの誤りとして表に出すため)
-    if !know::read_has('X') && (0..n).any(|j| nlo[j] > nup[j] + 1e-9) {
-        if verbose {
-            eprintln!("MIP: KNOWREAD b: the store bounds cross on the restart problem; not applied");
-        }
-        return prob;
-    }
-    for j in 0..n {
-        prob.col_lo[j] = if know::read_has('X') { nlo[j] } else { nlo[j].min(nup[j]) };
-        prob.col_up[j] = nup[j];
-    }
-    let bin = |j: usize| prob.is_int[j] && prob.col_lo[j] == 0.0 && prob.col_up[j] == 1.0;
-    let mut pos = 0usize;
-    let add: Vec<(u32, u32)> = know::k2_since(&mut pos)
-        .into_iter()
-        .filter(|e| e.scope.usable(limit, false, false) && bin((e.a / 2) as usize) && bin((e.b / 2) as usize))
-        .map(|e| (e.a, e.b))
-        .collect();
-    let na = add.len();
-    prob.conflict_edges.extend(add);
-    prob.conflict_edges.sort_unstable();
-    prob.conflict_edges.dedup();
-    if verbose {
-        eprintln!("MIP: KNOWREAD b: restart problem: {tight} bounds tightened from K1, {na} conflict pairs from K2");
-    }
-    prob
-}
-
 /// 目的値 `z` が打ち切り値 `cutoff` (最小化形) 以上か (相対 1e-9 の余裕)。`cutoff` が無限なら偽。
 fn at_or_above(z: f64, cutoff: f64) -> bool {
     cutoff.is_finite() && z >= cutoff - 1e-9 * cutoff.abs().max(1.0)
@@ -3640,6 +3568,10 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
     impl Drop for Disarm {
         fn drop(&mut self) {
             if self.0 {
+                // 試作 `ENOMOTO_MIP_PARLCG`・`ENOMOTO_MIP_PARHOLD`: 受け取られずに残った並列の LCG と根の区間を、連鎖を止める前に下ろす
+                // (区間が残ると空きが 0 のままになる。analysis/parlcg_20261213 4 節)
+                prelcg::par_abandon();
+                fj::root_release_all();
                 prechain::disarm();
             }
         }
@@ -3731,9 +3663,9 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
     if scceq::on() && outer_first(&params) {
         scceq::reset();
     }
-    // 知識の倉庫 ([`know`]、analysis/knowstore_20261208): 最上段の求解の始めに空にし、木の問題が決まったら列の数を置く
+    // 再スタートの持ち越し ([`carry`]): 最上段の求解の始めに空にし、木の問題が決まったら列の数を置く
     if outer_first(&params) && !compsplit::in_child() {
-        know::reset();
+        carry::reset();
     }
     let _scceq_sum = scceq::Summary(params.verbose && outer_first(&params));
     // 試作 `ENOMOTO_MIP_EQLIT` ([`eqlit`]): 最上段の求解の始めに通算を消し、終わりに 1 行出す (印が立っていればログの設定によらず出す)
@@ -4349,35 +4281,11 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
     // (x = d x') ので、前処理の後も自由な列の文字は値を d で割る (d <= 0、整数列で d != 1 なら捨てる)。前処理の前から固定されていた列の
     // 文字は固定の値で判定し、前処理で新たに固定・消去された列 (別の列で置き換えられたものを含む) の文字を持つ衝突は捨てる。
     // 写した後、前処理の後の境界でいつも成り立つ文字は外し、成り立たない文字を持つ衝突は捨てる
-    // 知識の倉庫 ([`know`]): 再スタートの子の前処理の後、列の意味が変わった知識を捨てる (上の LCG1 k と同じ決まり + 平行列の併合で残した列)。
-    // 前処理は列の番号を保ち、尺度 d を掛ける (x = d x')。前処理の前から固定の列・前処理で固定された列・後処理の段 (代入・併合・強制列・
-    // スラック列) に出る列・尺度が正でない列・尺度が 1 でない整数列の知識は捨て、残りは値を d で割る。置き換え (`hnf_subst_map`) があるか、
-    // 列の数が変わったら全部捨てる
-    // 試し `ENOMOTO_MIP_KNOWREAD` の `X` (fuzz の力を確かめる用、誤答を出しうる): 写しを飛ばして、前処理の前の知識をそのまま使う
-    if outer_solve(&params) && params.restarts > 0 && know::cols() == p.n && !know::read_has('X') {
-        match &presolved {
-            Some(Presolved::Reduced { prob, scaling, postsolve }) if prob.n == p.n && hnf_subst_map.is_empty() => {
-                let map = know_col_map(p, prob, &scaling.d, postsolve);
-                know::rebase(p.n, |j| map[j]);
-                let moved: Vec<bool> = (0..p.n).map(|j| postsolve.iter().any(|st| st.cols().contains(&j))).collect();
-                if params.verbose {
-                    let par = postsolve.iter().filter(|st| matches!(st, crate::presolve::PostsolveStep::ParallelCol(_))).count();
-                    let free = |j: &usize| p.col_lo[*j] < p.col_up[*j];
-                    let nmoved = (0..p.n).filter(|j| free(j) && moved[*j]).count();
-                    let nfix = (0..p.n).filter(|j| free(j) && !moved[*j] && !(prob.col_lo[*j] < prob.col_up[*j])).count();
-                    let nscaled = (0..p.n).filter(|j| free(j) && scaling.d.get(*j).is_some_and(|&d| d != 1.0)).count();
-                    eprintln!("MIP: KNOW rebase (restart {}): columns in postsolve steps {nmoved} (parallel merges {par}), newly fixed {nfix}, scaled {nscaled}", params.restarts);
-                }
-            }
-            Some(Presolved::Reduced { prob, .. }) => know::clear(prob.n),
-            _ => {}
-        }
-    }
     if RESTART_LITS.with(|s| s.borrow().is_some()) {
         let (n0, n1) = match &presolved {
             Some(Presolved::Reduced { prob, scaling, postsolve }) if prob.n == p.n && hnf_subst_map.is_empty() => {
                 // 後処理の段に出る列 (代入・平行列の併合の両方の列・強制列・スラック列) は値の決まり方が変わる (併合で残した列は 2 列の和の意味になる)。
-                // その列の文字を持つ衝突は捨てる (知識の倉庫の `know::rebase` と同じ決まり。前は併合で残した列を見ていなかった)
+                // その列の文字を持つ衝突は捨てる (前は併合で残した列を見ていなかった)
                 let mut moved = vec![false; p.n];
                 for st in postsolve {
                     for j in st.cols() {
@@ -4608,134 +4516,14 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
             } else {
                 prob
             };
-            // 知識の倉庫 ([`know`]): 最初の木の問題の列の数を置く (再スタートの子は `know::map_cols` で付け替えた数と合う)
+            // 対称性の印 ([`carry`]): 最初の木の問題で使い始める
             if comp_r.is_none() && outer_first(&params) && !compsplit::in_child() {
-                know::begin(prob.n);
+                carry::begin();
                 // `ENOMOTO_MIP_CLRSYM`: 前処理の一番前の固定は実行可能解の全部では成り立たないので、木の知識に sym の札を付ける
                 if clrsym::on() && clrsym::applied() {
-                    know::set_sym_active();
+                    carry::set_sym_active();
                 }
             }
-            // 試作 `ENOMOTO_MIP_IBCARRY` ([`know::ibcarry_on`]、既定は切、analysis/ibcarry_20261210): 再スタートの子の木の問題に、前の木の問題の
-            // プロービングの含意 (倉庫で K1・K2 と同じ決まりで写した物) のうち、ここでも意味があって (y が 0-1 で固定されず、x_k も固定されず、
-            // b が今の境界より締まる)、ここの含意に同じか締まった物が無い物を足す。0-1 列への含意は衝突の組にあれば足さない (同じ中身)。
-            // 本数はプロービングの含意の上限 ([`probe_edge_caps`]) まで。木に対称性の扱いがある求解では持ち越さない (安全側)
-            let prob = if know::ibcarry_on() && !params.submip && comp_r.is_none() && outer_solve(&params) && know::cols() == prob.n {
-                let mut prob = prob;
-                if params.restarts > 0 {
-                    let t0 = std::time::Instant::now();
-                    let carried = know::ib_take(prob.n);
-                    // 試し `x` (fuzz の力を上げる用): 子が作り直した含意を捨て、持ち越した物だけを使う (写しの誤りを表に出しやすくする)
-                    if env_str!("ENOMOTO_MIP_IBCARRY").is_some_and(|v| v.contains('x')) {
-                        prob.implied_bounds.clear();
-                    }
-                    let (mut live, mut added) = (0usize, 0usize);
-                    if !know::sym_active() && !carried.is_empty() {
-                        let cap = probe_edge_caps(prob.nnz).1;
-                        let mut best: std::collections::HashMap<(u32, bool, u32, bool), f64> = std::collections::HashMap::new();
-                        for &(y, v, k, u, b) in &prob.implied_bounds {
-                            let e = best.entry((y, v, k, u)).or_insert(b);
-                            *e = if u { e.min(b) } else { e.max(b) };
-                        }
-                        let edges: std::collections::HashSet<(u32, u32)> = prob.conflict_edges.iter().map(|&(a, b)| (a.min(b), a.max(b))).collect();
-                        let n = prob.n;
-                        for (y, v, k, u, b) in carried {
-                            let (yy, kk) = (y as usize, k as usize);
-                            if yy >= n || kk >= n || yy == kk || !prob.is_int[yy] || prob.col_lo[yy] != 0.0 || prob.col_up[yy] != 1.0 || !(prob.col_lo[kk] < prob.col_up[kk]) {
-                                continue;
-                            }
-                            // 整数列への含意は値を整数に丸める (締める向き。前処理の尺度は整数列では 1)
-                            let b = if prob.is_int[kk] { if u { (b + 1e-9).floor() } else { (b - 1e-9).ceil() } } else { b };
-                            if (u && b >= prob.col_up[kk] - 1e-9) || (!u && b <= prob.col_lo[kk] + 1e-9) {
-                                continue;
-                            }
-                            // 境界の外 (反対側の境界を越える) の含意は y = v が成り立たないことを言うので、ここでは足さない (固定はプロービングの仕事)
-                            if (u && b < prob.col_lo[kk] - 1e-9) || (!u && b > prob.col_up[kk] + 1e-9) {
-                                continue;
-                            }
-                            live += 1;
-                            if best.get(&(y, v, k, u)).is_some_and(|&c| if u { c <= b + 1e-9 } else { c >= b - 1e-9 }) {
-                                continue;
-                            }
-                            if prob.is_int[kk] && prob.col_lo[kk] == 0.0 && prob.col_up[kk] == 1.0 {
-                                let ly = 2 * y + if v { 0 } else { 1 };
-                                let lk = 2 * k + if u { 0 } else { 1 };
-                                if edges.contains(&(ly.min(lk), ly.max(lk))) {
-                                    continue;
-                                }
-                            }
-                            if prob.implied_bounds.len() >= cap {
-                                break;
-                            }
-                            prob.implied_bounds.push((y, v, k, u, b));
-                            best.insert((y, v, k, u), b);
-                            added += 1;
-                        }
-                    }
-                    // `ENOMOTO_MIP_IBCARRY_LOG` (fuzz の力の確かめ用): verbose でなくても 1 行出す
-                    if params.verbose || env_str!("ENOMOTO_MIP_IBCARRY_LOG").is_some() {
-                        eprintln!("MIP: IBCARRY: restart {}: {added} implied bounds added ({live} still meaningful of those carried; {} after; sym {}) ({:.3}s)", params.restarts, prob.implied_bounds.len(), know::sym_active(), t0.elapsed().as_secs_f64());
-                    }
-                }
-                know::ib_set(prob.n, &prob.implied_bounds);
-                prob
-            } else {
-                prob
-            };
-            // 診断 (IBCARRY): 木の問題ごとのプロービングの含意の数 (再スタートの前後で比べる)
-            if params.verbose && !params.submip && comp_r.is_none() {
-                let (n01, ncont) = prob.implied_bounds.iter().fold((0usize, 0usize), |(a, b), &(_, _, k, _, _)| if prob.is_int[k as usize] { (a + 1, b) } else { (a, b + 1) });
-                eprintln!("MIP: IBCOUNT: restarts {} cols {} implied bounds {} (on integer columns {n01}, on continuous columns {ncont}) conflict edges {}", params.restarts, prob.n, prob.implied_bounds.len(), prob.conflict_edges.len());
-                // 親 (前の木の問題) の含意のうち、この問題でもまだ意味のある物 (y が 0-1 で固定されず、x_k も固定されず、b が今の境界より締まる) と、
-                // そのうちこの問題の含意 (作り直した物) に同じか締まった物が無い数。列の数が同じとき (列の番号が同じとみなす) だけ比べる
-                static PARENT_IB: std::sync::Mutex<Option<(usize, Vec<(u32, bool, u32, bool, f64)>)>> = std::sync::Mutex::new(None);
-                let mut g = PARENT_IB.lock().unwrap_or_else(|e| e.into_inner());
-                if params.restarts > 0 {
-                    if let Some((pn, pib)) = g.as_ref().filter(|(pn, _)| *pn == prob.n) {
-                        let _ = pn;
-                        let mut best: std::collections::HashMap<(u32, bool, u32, bool), f64> = std::collections::HashMap::new();
-                        for &(y, v, k, u, b) in &prob.implied_bounds {
-                            let e = best.entry((y, v, k, u)).or_insert(b);
-                            *e = if u { e.min(b) } else { e.max(b) };
-                        }
-                        let edge_set: std::collections::HashSet<(u32, u32)> = prob.conflict_edges.iter().map(|&(a, b)| (a.min(b), a.max(b))).collect();
-                        let (mut live, mut miss, mut live01, mut miss01) = (0usize, 0usize, 0usize, 0usize);
-                        for &(y, v, k, u, b) in pib {
-                            let (yy, kk) = (y as usize, k as usize);
-                            if yy >= prob.n || kk >= prob.n || !prob.is_int[yy] || prob.col_lo[yy] != 0.0 || prob.col_up[yy] != 1.0 || prob.col_lo[kk] >= prob.col_up[kk] {
-                                continue;
-                            }
-                            if (u && b >= prob.col_up[kk] - 1e-9) || (!u && b <= prob.col_lo[kk] + 1e-9) {
-                                continue;
-                            }
-                            let absent = best.get(&(y, v, k, u)).is_none_or(|&c| if u { c > b + 1e-9 } else { c < b - 1e-9 });
-                            if prob.is_int[kk] && prob.col_lo[kk] == 0.0 && prob.col_up[kk] == 1.0 {
-                                // 0-1 列への含意は衝突の組 {y = v, x_k = 1} (x_k ≤ 0) / {y = v, x_k = 0} (x_k ≥ 1) と同じ中身
-                                live01 += 1;
-                                let ly = 2 * y + if v { 0 } else { 1 };
-                                let lk = 2 * k + if u { 0 } else { 1 };
-                                if absent && !edge_set.contains(&(ly.min(lk), ly.max(lk))) {
-                                    miss01 += 1;
-                                }
-                            } else {
-                                live += 1;
-                                miss += usize::from(absent);
-                            }
-                        }
-                        eprintln!("MIP: IBCOUNT: from the previous tree problem: {} implied bounds; on non-binary columns still meaningful here {live}, of which missing here {miss}; on binary columns {live01}, of which missing here (also not a conflict edge) {miss01}", pib.len());
-                    }
-                }
-                *g = Some((prob.n, prob.implied_bounds.clone()));
-            }
-            // 試作 `ENOMOTO_MIP_KNOWREAD` の `b` ([`know::read_has`]、既定は切): 再スタートの子の木の問題に、倉庫の K1 (境界) と K2 (衝突の組) のうち
-            // 親が子に引き継ぐもの (自分の暫定解・利用者の打ち切り値) だけで決めた刈りの上限 ([`know::restart_ref`]。親は子の結果を自分の暫定解と
-            // 比べて採るので、子が「解なし」でも答えは正しい) で使えるもの (対称性・支配の札は除く) を入れる。倉庫は子の前処理の後の列に写してある
-            // (上の `know::rebase`)。写しの誤り (意味の変わった列の知識) を fuzz で表に出す読み手を兼ねる
-            let prob = if know::read_has('b') && comp_r.is_none() && outer_solve(&params) && params.restarts > 0 && know::cols() == prob.n {
-                know_read_into(prob, know::restart_ref().unwrap_or(f64::INFINITY), params.verbose)
-            } else {
-                prob
-            };
             // 試作 `ENOMOTO_MIP_LINPRE` の `b` ([`linpre::stash_cuts`]): 前処理の LCG が打ち切り値に頼らずに学んだ線形の行を、根のカットの候補に預ける
             if linpre::on() && !params.submip && params.restarts == 0 {
                 if linpre::has('b') {
@@ -6868,7 +6656,7 @@ fn add_symmetry_rows(prob: MipProblem, params: &MipParams, postsolve: &mut Vec<c
         if !refl.is_empty() {
             symdyn::set_refl(refl);
             if !params.submip {
-                know::set_sym_active();
+                carry::set_sym_active();
             }
         }
         if verbose {
@@ -6880,7 +6668,7 @@ fn add_symmetry_rows(prob: MipProblem, params: &MipParams, postsolve: &mut Vec<c
         SYM_ALL_GENS.with(|t| *t.borrow_mut() = Some(std::rc::Rc::new(sym.generators.clone())));
     }
     if !params.submip {
-        know::set_sym_active();
+        carry::set_sym_active();
     }
     // 完全オービトープは探索中の固定 (orbitopal fixing) で扱い、残りの生成元だけ lex-leader の行にする
     symmetry::prof_mark("twins_amo", t0.elapsed().as_secs_f64());
@@ -16617,79 +16405,6 @@ mod tests {
     }
 
     use super::*;
-
-    /// 知識の倉庫の写しの決まり ([`know_col_map`]) の力の確かめ: 前処理が平行な連続列を併合する問題で、元の問題の列の境界 (正しい知識) を
-    /// 決まりどおりに写して前処理の後の問題に入れても最適値は変わらず、写しを飛ばして (同じ番号の列にそのまま) 入れると最適値が悪くなる
-    /// (併合で残した列は 2 列の和の意味になるので、片方の上限で締めると切りすぎる)。列: y0・y1 (連続、[0, 10]、同じ列)、x (0-1)
-    /// 最小化 −y0 − y1 + x、行 y0 + y1 + 4x ≤ 15・y0 + y1 − 3x ≥ 1。最適 −15 (y0 + y1 = 15、x = 0)
-    #[test]
-    fn know_col_map_drops_merged_columns() {
-        let p = MipProblem::from_rows(
-            vec![0.0, 0.0, 0.0],
-            vec![10.0, 10.0, 1.0],
-            vec![-1.0, -1.0, 1.0],
-            0.0,
-            1.0,
-            vec![false, false, true],
-            vec![vec![(0, 1.0), (1, 1.0), (2, 4.0)], vec![(0, 1.0), (1, 1.0), (2, -3.0)]],
-            vec![f64::NEG_INFINITY, 1.0],
-            vec![15.0, f64::INFINITY],
-        );
-        let params = MipParams { rel_gap: 1e-9, ..MipParams::default() };
-        let r0 = solve_problem(&p, params, false);
-        assert!((r0.objective.unwrap() + 15.0).abs() < 1e-6);
-        // この確かめは前処理が y0・y1 を併合することに頼る。前処理が変わって併合しなくなったら、併合の起きる問題に作り直すこと
-        // (黙って素通りさせない)
-        let Some(Presolved::Reduced { prob, postsolve, scaling }) = presolve_mip(&p, false, false, None) else { panic!("前処理が問題を縮約しなかった") };
-        assert_eq!(prob.n, p.n);
-        assert!(postsolve.iter().any(|st| matches!(st, crate::presolve::PostsolveStep::ParallelCol(_))), "前処理が平行な列を併合しなかった");
-        let map = know_col_map(&p, &prob, &scaling.d, &postsolve);
-        // 元の問題の列の境界を知識として前処理の後の問題に入れ、解いて元の空間に戻した目的値
-        let solve_with = |use_map: bool| -> f64 {
-            let mut q = prob.clone();
-            for j in 0..p.n {
-                let d = if use_map { match map[j] { Some(d) => d, None => continue } } else { 1.0 };
-                q.col_lo[j] = q.col_lo[j].max(p.col_lo[j] / d);
-                q.col_up[j] = q.col_up[j].min(p.col_up[j] / d);
-            }
-            let r = solve_problem(&q, params, false);
-            let Some(y) = r.x else { return f64::INFINITY };
-            let mut y = y;
-            for st in postsolve.iter().rev() {
-                st.apply(&mut y);
-            }
-            let x = crate::presolve::scaling::unscale_x(&scaling, &y);
-            p.objective(&x)
-        };
-        assert!((solve_with(true) + 15.0).abs() < 1e-6, "決まりどおりの写しで最適値が変わった");
-        assert!(solve_with(false) > -15.0 + 1e-6, "写しを飛ばしても最適値が変わらない (この確かめに力がない)");
-    }
-
-    /// 知識の倉庫の写しの決まり ([`know_col_map`]) の尺度の扱い: MIP の前処理は Ruiz の反復を 0 回で呼ぶので尺度はいつも 1 で、前処理から
-    /// d ≠ 1 の場面は作れない (analysis/knowstore_20261208 の 12.4)。そこで尺度を与えて決まりだけを確かめる: 連続列は正の尺度なら d で写し、
-    /// 正でなければ捨てる。整数列は尺度 1 だけ写す。前処理の後で固定された列は捨てる。あわせて、前処理の尺度が 1 であることも確かめる
-    /// (尺度を掛けるように変わったら、この試験と 12.4 の記録を見直すこと)
-    #[test]
-    fn know_col_map_scaling_rule() {
-        let p = MipProblem::from_rows(
-            vec![0.0; 5],
-            vec![10.0, 10.0, 5.0, 5.0, 10.0],
-            vec![1.0, 1.0, 1.0, 1.0, 1.0],
-            0.0,
-            1.0,
-            vec![false, false, true, true, false],
-            vec![vec![(0, 1.0), (1, 2.0), (2, 3.0), (3, 1.0), (4, 1.0)]],
-            vec![1.0],
-            vec![20.0],
-        );
-        let mut q = p.clone();
-        q.col_up[4] = 0.0;
-        let map = know_col_map(&p, &q, &[2.0, -1.0, 1.0, 3.0, 1.0], &[]);
-        assert_eq!(map, vec![Some(2.0), None, Some(1.0), None, None]);
-        if let Some(Presolved::Reduced { scaling, .. }) = presolve_mip(&p, false, false, None) {
-            assert!(scaling.d.iter().all(|&d| d == 1.0), "MIP の前処理が列に尺度を掛けた: {:?}", scaling.d);
-        }
-    }
 
     /// TREE2_FORCEQ ([`tree2_forceq_rows`]): 本当に強制される行 (`x_a + x_b = 1000 y`、x_a・x_b ∈ [0, 500]) は 2 項等式を作り、
     /// 上限との差が小さいだけの行 (x_b の上限 1.002e-6、unitcal_7 の DUALEQ の後の行) は作らない (作ると y = 1, x_b = 0 の点を切る)

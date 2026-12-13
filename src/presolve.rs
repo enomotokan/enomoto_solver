@@ -1757,7 +1757,7 @@ fn presolve_output_hash(a: &FaerCsr, b: &[f64], g: &FaerCsr, h: &[f64], c: &[f64
 mod tests {
     use super::*;
 
-    /// [`PostsolveStep::cols`] が、後処理の 1 段が値を書く列をすべて含む (知識の倉庫の写し `know::rebase` は、これに出ない列の値が
+    /// [`PostsolveStep::cols`] が、後処理の 1 段が値を書く列をすべて含む (再スタートの持ち越しの写し `carry::rebase` は、これに出ない列の値が
     /// 尺度 d の掛け算だけで戻ると仮定する)。どの段も、`cols` に出ない列の値を変えない
     #[test]
     fn postsolve_step_cols_cover_written_columns() {
