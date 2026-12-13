@@ -2522,7 +2522,7 @@ pub(crate) fn after_detect(mut prob: MipProblem, gens: &[Vec<usize>], main: bool
             }
         }
         s.pending_rows = eq.clone();
-        // 試作 `ENOMOTO_MIP_ORBEDGE` ([`orbedge`]): 前処理の回で学んだ衝突の組 (`s.edges`。打ち切り値に頼らず、暫定解を破らないもの) のうち
+        // `ENOMOTO_MIP_ORBEDGE` ([`orbedge`]、既定は入): 前処理の回で学んだ衝突の組 (`s.edges`。打ち切り値に頼らず、暫定解を破らないもの) のうち
         // 今の問題の衝突の組にないものを、検出した生成元で軌道に閉じるまで広げて `conflict_edges` に足す。行は変えないので対称性の検出に
         // 触れない (固定・同値と同じく、前処理の途中の問題で示した実行可能性だけの推論で、生成元は `prob` の対称性)
         let (mut ed0, mut ed1) = (0usize, 0usize);
@@ -3179,13 +3179,14 @@ pub(crate) fn lcg_probe(p0: &MipProblem, time_cut: Option<f64>, allow_reuse: boo
     LcgProbe { out, root_ok, slo, sup, passes, cut, probed_cols: cols.len(), secs: t0.elapsed().as_secs_f64(), ticks: crate::ticks::total() - tk0 }
 }
 
-/// 試作 `ENOMOTO_MIP_ORBEDGE` (既定は切、analysis/lockfill_20261213 8 節、親 HEAD5 の依頼): 前処理の終わりの対称性の検出の後 ([`after_detect`])
+/// `ENOMOTO_MIP_ORBEDGE` (既定は入、`0`・`off` で前の形。2026-12-13 に利用者の決定で既定化、analysis/lockfill_20261213 9 節・analysis/orbedge_20261213。
+/// 根拠: P58 1T の秒の sgm 比 0.998・4T 0.993 で解けた数は同じ (42 / 42・48 / 48)、bnatt400 1T の節点 59 → 5。親 HEAD5 の依頼): 前処理の終わりの対称性の検出の後 ([`after_detect`])
 /// に、前処理の回で学んだ衝突の組 (長さ 2 の節) を検出した生成元で軌道に閉じて衝突の組 (`conflict_edges`) に足す。前処理の一番前で
 /// 生成元が取れない問題 (bnatt500: 元の問題に対称性がなく、前処理で列が減って初めて対称になる) では、前処理の回で組を返さない
 /// (`F` の道が通らない) ので、固定・同値と同じくここで返す
 pub(crate) fn orbedge() -> bool {
     static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *V.get_or_init(|| env_str!("ENOMOTO_MIP_ORBEDGE").is_some_and(|v| v != "0" && v != "off"))
+    *V.get_or_init(|| env_def!("ENOMOTO_MIP_ORBEDGE", "1").is_some())
 }
 
 /// 試作 `ENOMOTO_MIP_PRGROW` (既定は切、analysis/lockfill_20261213 6 節、親 HEAD5 の依頼): 前処理の LCG の回の予算を、打ち切り値の下の証明の
