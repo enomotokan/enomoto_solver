@@ -2668,7 +2668,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 let el = if super::solver::rr2_det() { (crate::ticks::total() - tk_rr2) * 1e-9 } else { t_rr2.elapsed().as_secs_f64() };
                 let per = el / round_ctr as f64;
                 let w = per * max_rounds.saturating_sub(round_ctr) as f64;
-                if let Some(nw) = self.rr2_cut_restart_due(w) {
+                // 試作 `ENOMOTO_MIP_RR2_UNIFY` の `m`: 終わりの判定と同じ式 (木の手間の見込み) で決める
+                let due = if super::solver::rr2_unify('m') { self.rr2_cut_restart_due_e(el) } else { self.rr2_cut_restart_due(w) };
+                if let Some(nw) = due {
                     self.early_restart = true;
                     self.er_at.get_or_insert_with(std::time::Instant::now);
                     self.l63_cut_left = true;

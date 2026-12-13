@@ -9,7 +9,7 @@ P58 = json.loads((WT / "analysis/lcggain_20261208/p58.json").read_text())
 P19 = [p["problem"] for p in json.loads((WT / "analysis/lcggain_20261208/picked.json").read_text())["picked"]]
 PROBS = P58 + [p for p in P19 if p not in P58]
 PROBS += [p for p in ("mik-250-20-75-4", "n3div36", "p200x1188c", "comp07-2idx", "dano3_3", "dano3_5", "neos17") if p not in PROBS]  # cutgap の型 R の 3 問と comp07-2idx、型 S の 3 問
-CFG = {"def": {}, "resume": {"ENOMOTO_MIP_RR2_RESUME": "1"}, "gapscale": {"ENOMOTO_MIP_STALL_GAPSCALE": "1"}, "resumec": {"ENOMOTO_MIP_RR2_RESUME": "c"}}
+CFG = {"def": {}, "resume": {"ENOMOTO_MIP_RR2_RESUME": "1"}, "gapscale": {"ENOMOTO_MIP_STALL_GAPSCALE": "1"}, "resumec": {"ENOMOTO_MIP_RR2_RESUME": "c"}, "unifym": {"ENOMOTO_MIP_RR2_UNIFY": "m"}, "unifymh": {"ENOMOTO_MIP_RR2_UNIFY": "mh"}}
 SEEDS = os.environ.get("SEEDS", "1").split()
 job, par = sys.argv[1], int(sys.argv[2]) if len(sys.argv) > 2 else 1
 if len(sys.argv) > 3:  # 回す腕を絞る (例: def,nolub)

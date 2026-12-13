@@ -476,3 +476,28 @@ crash 0、最適値の食い違い 0。集計は `analysis/worse_dual2_20261212/
 - `RR2_RESUME` は上限なし・上限つきとも、全体では中立 (0.994〜1.038)。根の下界は型 R の 3 問で上がるが、時間の得は comp07-2idx (4T) くらい。
   既定に入れる根拠は弱いので、試作のまま残す。次に手を入れるなら、早めの再スタートの判定の道 (`m`・被約費用の固定の後・RENS の後) と、
   終わりの判定 (`e`) の式をそろえるほうが、続け直しより筋がよい。
+
+### 10.3 差の正体: HiGHS は超過分の連続列を implied integer と見なす (試作 `ENOMOTO_MIP_DUAL_IMPLINT_MULTI`)
+
+- 改造版の HiGHS (highspy 1.16.1 の sdist、sha256 09d0f85d…、hsep.patch + hcmironly.patch、作業用の場所でライブラリと小さな実行ファイルだけを作った。
+  計測の highspy には触らない) で、`HIGHS_CMIR_ONLY=1` (被覆と持ち上げを使わない) でも根は同じ (191.88 → 191.75)。被覆と持ち上げは原因ではない。
+- HiGHS のログ: 前処理の後「130 binary, 0 integer, **26 implied int.**, 0 continuous」。超過分の連続列 26 本を implied integer と見なし、単体表のカットで整数として使う。
+  手の c-MIR でこの 26 本を整数にすると (`IMPLINT=1 tabexp/cmir.py`)、6 ラウンドで 183.36 → 189.80 → … → 192.26 となり HiGHS と並ぶ。
+- 当方の暗黙の整数の判定 (`MipProblem::implied_integers`) の双対側は「費用つきで 1 本の不等式行にしか現れない列」に限っていた。超過分の列は 5 本の行に入るので印がつかない。
+- 試作 `ENOMOTO_MIP_DUAL_IMPLINT_MULTI` (既定は切、src/mip/problem.rs): 列の入るどの行でも、費用を下げる向きに列を動かすのを止める側が無限か整数
+  (side / a が整数) で、ほかの列が (暗黙の) 整数で係数の比も整数なら、暗黙の整数とする (境界も整数)。最適解では列は境界か、ある行の側を等号にする値をとるので整数。
+  新しい数はない。
+- 根 (1T、ノード 1、300 秒、`res_implint_root.jsonl`、閉じ方):
+
+| 問題 | 既定 | 印あり | HiGHS |
+|---|---|---|---|
+| assign1-5-8 | 0.092 | **0.337** (根 192.64、2.5 → 0.7 秒) | 0.337 |
+| germanrr・uccase9・neos-2746589-doon・neos-5195221-niemur・bab2 | 0.158・0.266・0.097・0.000・0.560 | 同じ | 0.494・0.781・0.399・0.387・0.954 |
+
+- 型 Q のほかの 5 問には同じ形の列はなく、変わらない。
+- 正しさの確かめ: 判定が働く形を狙った fuzz (`scripts/mip_fuzz_implint.py`、整数の係数・右辺で費用つきの連続列が 2〜4 本の不等式行に入る。
+  ときどき判定が成り立たない形を混ぜる) と、既存の `mip_fuzz_vs_highs.py` を、印ありで 1T・4T に回す (HiGHS の最適値と突き合わせ)。
+- fuzz (印あり、HiGHS 1.16.1 の最適値と突き合わせ、相対ギャップ 1e-9): `mip_fuzz_implint.py` 500 問 (seed 0〜) と 1 万問 (seed 1000〜) を 1T・4T、
+  `mip_fuzz_vs_highs.py` 300 問を 1T・4T。**食い違いはどれも 0**。`mip_fuzz_implint.py` で広げた判定が働くのは約 9% の問題
+  (seed 0〜199 で 18 問、診断 `ENOMOTO_MIP_DUAL_IMPLINT_MULTI_LOG`)、1 万問ではおよそ 900 問で働いた計算。
+- 木までの比べ (P58 + lcgproof + assign1-5-8、60 秒、def 対 implint) の台本は `cmp_implint.py` (版 9d0033e21 以降)。
