@@ -501,3 +501,17 @@ crash 0、最適値の食い違い 0。集計は `analysis/worse_dual2_20261212/
   `mip_fuzz_vs_highs.py` 300 問を 1T・4T。**食い違いはどれも 0**。`mip_fuzz_implint.py` で広げた判定が働くのは約 9% の問題
   (seed 0〜199 で 18 問、診断 `ENOMOTO_MIP_DUAL_IMPLINT_MULTI_LOG`)、1 万問ではおよそ 900 問で働いた計算。
 - 木までの比べ (P58 + lcgproof + assign1-5-8、60 秒、def 対 implint) の台本は `cmp_implint.py` (版 9d0033e21 以降)。
+
+### 9.2 木までの比べ (P58 + lcgproof + 型 T の 4 問 = 73 問、60 秒、版 223a44b78、`cmp_cutcap.py`)
+
+4T 種 1 (JCST、`res_cutcap_t4.jsonl`、落ちたもの・答えの食い違い 0、集計は worse_dual2 の `summ_arm.py`):
+
+| 腕 | 解けた def / 腕 | 時間の幾何平均 腕 / def | 木に入る時刻 腕 / def |
+|---|---|---|---|
+| cutcap (`CUTCAP_OFF=1`) | 55 / 55 | 0.984 | 0.991 |
+| flatg (Gzxc の `CUTFLAT=g`) | 55 / 55 | 0.982 | 1.006 |
+
+- cutcap が速い: noswot 9.5 → 3.5、neos-911970 20.8 → 9.9、physiciansched6-2 40.8 → 24.3。遅い: qiu 9.5 → 16.5 (木に入る時刻 2.2 → 6.6)、roll3000 23.9 → 31.7、dcmulti 1.0 → 2.1。
+- 型 T の 4 問は 60 秒ではどの腕も時間切れ。neos-848589 の下界 929 → 1557 (cutcap)。thor50dday は下界 27550 → 28539 だが、解は 40693 → 204542
+  (根で時間を使い切り、根の発見的解法に進まない)。physiciansched3-3 の cutcap・flatg は下界が -inf で返った
+  (この台の今の版で 1T・100 秒、4T・60 秒を回し直すと下界は返り、再現しない)。
