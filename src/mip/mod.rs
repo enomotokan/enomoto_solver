@@ -3568,6 +3568,10 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
     impl Drop for Disarm {
         fn drop(&mut self) {
             if self.0 {
+                // 試作 `ENOMOTO_MIP_PARLCG`・`ENOMOTO_MIP_PARHOLD`: 受け取られずに残った並列の LCG と根の区間を、連鎖を止める前に下ろす
+                // (区間が残ると空きが 0 のままになる。analysis/parlcg_20261213 4 節)
+                prelcg::par_abandon();
+                fj::root_release_all();
                 prechain::disarm();
             }
         }
