@@ -21,7 +21,12 @@ use super::hybrid::ArmStats;
 
 /// `ENOMOTO_MIP_GAPALLOC` の値 (既定は空 = 切)。`1` = 段 1 (木と腕を g の縮みで時分け)、`a` = 取り分の中の腕の選び ([`ShareAlloc`])、
 /// `b` = 木の残りの重みの減りで木と腕を時分け、`u` = (a・b の) 改善の成果に、刈れない残りの重み × 縮めた差の割合を足す、
-/// `h` = (b の) 1 回の成果を、ギャップの縮みの割合と木の残りの重みの減りの半分ずつにする
+/// `h` = (b の) 1 回の成果を、ギャップの縮みの割合と木の残りの重みの減りの半分ずつにする、
+/// `m` = 段 2 の始め (多スレッドの木の段): LCGTHREAD の入れ替わりのスレッドの使い道を、木・LCG の 2 腕の Thompson 抽出で選ぶ
+/// ([`super::lcgthread::Shared::account`]、analysis/lcgprimal_20261211 の 17 節)、
+/// `l` = (b の) 改善の手の腕に Local-MIP 単独を足す (改善の手を一つの腕の集まりにする段の始め、17 節)、
+/// `2` = (b の) 2 段の選び: 上の段で木と改善の集まりを残りの重みで、下の段で改善の腕 (LCG の探索・RUINLM・大近傍探索・改善の役の LCG・
+/// Local-MIP・FJLCG の磨き) を相対改善 ÷ 手間で選ぶ (17 節)
 fn val() -> &'static str {
     static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     V.get_or_init(|| env_str!("ENOMOTO_MIP_GAPALLOC").filter(|v| *v != "0" && *v != "off").unwrap_or("").to_string())
@@ -249,6 +254,7 @@ fn gamma(k: f64, s: &mut u64) -> f64 {
 /// 「木の残りの重みの減り」(根 1、深さ d の開いたノード 2^−d): 1 回の成果 = 暫定解が良くなった瞬間に刈れる開いたノードの重み (改善の前後の
 /// 打ち切り値の間に下界がある開いたノード。最初の解はそれに 1 を足す) + 閉じたら残りの重みの全部。費用は手間。
 /// 事前は段 1 と同じ重み 1 回分の Beta(m, 1 − m) (m は全部の腕の成果の平均)。割り引きは、残りの重みが減った比で古い成果を軽くする
+#[derive(Clone, Debug)]
 pub(crate) struct ShareAlloc {
     st: Vec<ArmStats>,
     ticks: Vec<f64>,
