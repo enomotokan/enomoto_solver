@@ -200,6 +200,12 @@ pub(super) fn shift_heurs_tree() -> bool {
     shift_heurs_on() && !shift_heurs_mode().split(',').any(|t| t == "root")
 }
 
+/// `ENOMOTO_MIP_SHIFT_HEURS` を木では暫定解がない間だけ使うか (`noinc` を含めば。`root` を含まないときだけ意味がある。試作、
+/// analysis/earlyheur_20261213 の依頼 2: 木の中の rounding・shifting・intshifting を、暫定解が出るまでの軽い解探しとして回す)。
+pub(super) fn shift_heurs_noinc() -> bool {
+    shift_heurs_on() && shift_heurs_mode().split(',').any(|t| t == "noinc")
+}
+
 /// `ENOMOTO_MIP_SHIFT_HEURS` で intshifting を使うか (`noint` を含めば使わない)。
 pub(super) fn shift_heurs_int() -> bool {
     shift_heurs_on() && !shift_heurs_mode().split(',').any(|t| t == "noint")
@@ -22762,7 +22768,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     }
                     // rounding は毎ノード、shifting・intshifting は 10 ノードおき (SCIP の頻度は rounding 1・shifting 5・intshifting 10。
                     // SCIP は rounding・shifting を LP を解くたび (根のカットのラウンドごと) に呼び、成功の少ないものは呼ぶ間隔を広げる)
-                    if shift_heurs_tree() {
+                    // `noinc` ([`shift_heurs_noinc`]) なら暫定解がない間だけ
+                    if shift_heurs_tree() && (self.incumbent.is_none() || !shift_heurs_noinc()) {
                         self.lock_rounding(&x);
                         if self.nodes % 10 == 0 {
                             self.shifting(&x);
