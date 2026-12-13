@@ -881,7 +881,8 @@ pub struct ProbeCap {
     pub clq_gain: usize,
     /// 同: クリークの成果で伸ばす窓 (基準の率 = 基準の手間の上限までの成果 ÷ 手間、今の窓の始めの (手間, 成果)、今の窓の終わりの手間)。
     /// 基準の上限を越えたら窓 (幅 `cap0`) を足していき、窓の成果 ÷ 手間が基準の率を下回ったら止める
-    clq_win: Option<(f64, f64, usize, f64)>,
+    /// 末尾の 2 つは `=2` ([`prbclq_per_edge`]) の基準の比 (成果 ÷ 組の数) と窓の始めの組の数
+    clq_win: Option<(f64, f64, usize, f64, f64, usize)>,
 }
 
 /// 試作 `ENOMOTO_MIP_PRBCLQ` (既定は切、analysis/worse_dual3_20261212): PRELCG P の探り ([`Engine::probe_sweep`] の [`ProbeCap`]) で、
@@ -891,6 +892,19 @@ pub struct ProbeCap {
 pub(crate) fn prbclq_on() -> bool {
     static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *V.get_or_init(|| env_str!("ENOMOTO_MIP_PRBCLQ").is_some_and(|v| v != "0" && v != "off"))
+}
+
+/// 試作 `ENOMOTO_MIP_PRBCLQ=2`: 窓を止める物差しを「組 1 本あたりの成果」にする (窓で広がった数 ÷ 窓で作った組の数が、
+/// 基準の上限までの段の同じ比を下回ったら止める)。`=1` は手間あたりの成果 (窓の成果 ÷ 手間が基準の率を下回ったら止める)
+fn prbclq_per_edge() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| env_str!("ENOMOTO_MIP_PRBCLQ").is_some_and(|v| v == "2"))
+}
+
+/// 試作 `ENOMOTO_MIP_PRBCLQ_TRACE`: 窓ごとの成果・手間・組の数を標準エラーに出す (物差しの見比べ用)
+fn prbclq_trace() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| env_str!("ENOMOTO_MIP_PRBCLQ_TRACE").is_some())
 }
 
 /// 列ごとの集合詰めの行の番号 (昇順)
@@ -938,6 +952,7 @@ impl ProbeCap {
     fn over_cap(&mut self, pw: f64, n_impl: usize) -> bool {
         let base = if self.gained { self.cap1 } else { self.cap0 };
         let gain = self.clq_gain as f64;
+        let edges = n_impl.saturating_sub(self.start.3);
         match self.clq_win {
             None => {
                 if pw <= base {
@@ -946,23 +961,31 @@ impl ProbeCap {
                 if self.clq_gain == 0 || pw <= 0.0 {
                     return true;
                 }
-                self.clq_win = Some((gain / pw, pw, self.clq_gain, pw + self.cap0));
+                let ratio0 = gain / edges.max(1) as f64;
+                if prbclq_trace() {
+                    eprintln!("PRBCLQ trace base: probed {} gain {} pw {:.3e} edges {} gain/pw {:.3e} gain/edge {:.3e}", self.probed, self.clq_gain, pw, edges, gain / pw, ratio0);
+                }
+                self.clq_win = Some((gain / pw, pw, self.clq_gain, pw + self.cap0, ratio0, edges));
                 false
             }
-            Some((rate0, w0, g0, end)) => {
+            Some((rate0, w0, g0, end, ratio0, e0)) => {
                 // メモリの守り: プロセスの RSS がメモリの見張り (`ENOMOTO_MIP_MEMCAP`) の使えるメモリの半分を越えたら止める
-                let _ = n_impl;
                 if super::solver::rss_bytes().is_some_and(|r| r > super::solver::memcap_limit() / 2) {
                     return true;
                 }
                 if pw <= end {
                     return false;
                 }
-                let rate = (gain - g0 as f64) / (pw - w0).max(1.0);
-                if rate < rate0 {
+                let dg = gain - g0 as f64;
+                let rate = dg / (pw - w0).max(1.0);
+                let ratio = dg / edges.saturating_sub(e0).max(1) as f64;
+                if prbclq_trace() {
+                    eprintln!("PRBCLQ trace window: probed {} gain {} pw {:.3e} edges {} gain/pw {:.3e} (base {:.3e}) gain/edge {:.3e} (base {:.3e})", self.probed, self.clq_gain, pw, edges, rate, rate0, ratio, ratio0);
+                }
+                if if prbclq_per_edge() { ratio < ratio0 } else { rate < rate0 } {
                     return true;
                 }
-                self.clq_win = Some((rate0, pw, self.clq_gain, pw + self.cap0));
+                self.clq_win = Some((rate0, pw, self.clq_gain, pw + self.cap0, ratio0, edges));
                 false
             }
         }
@@ -1323,6 +1346,51 @@ impl Engine {
         self.impl_edges = all;
         self.prop_pos = 0;
         ok.len()
+    }
+
+    /// 試作 `ENOMOTO_MIP_PRBPAR` ([`super::prelcg::prbpar`]): 探りの写しを作る。`dom`・`phase` はこの探索役を作ったときのもの。
+    /// 写しは、今までの探り ([`Self::probe_sweep`]) が見つけた長さ 1 の衝突・連続列の共通の境界・組 (含意の表) を持って始まる
+    /// (学んだ節はプロービングでは足さないので、これで探りの始めの状態と同じ)
+    pub fn probe_fork(&self, p: &MipProblem, dom: &Domain, phase: Vec<f64>) -> Engine {
+        let mut e = Engine::new(p, dom, phase, true);
+        e.probe_full = self.probe_full;
+        if self.closed || self.d.is_none() {
+            e.closed = true;
+            return e;
+        }
+        e.add_conflict_pairs(p, &self.impl_edges);
+        for &u in &self.probe_units {
+            e.pool.add(&[u], false);
+        }
+        e.probe_units = self.probe_units.clone();
+        e.probe_cont = self.probe_cont.clone();
+        e
+    }
+
+    /// 試作 `ENOMOTO_MIP_PRBPAR`: 写しの探りの結果 (長さ 1 の衝突・連続列の共通の境界・組) を取り込む。次の探りの始めに当たる
+    pub fn probe_absorb(&mut self, p: &MipProblem, units: &[Lit], cont: &[(usize, f64, f64)], edges: &[(u32, u32)]) {
+        if self.closed || self.d.is_none() {
+            return;
+        }
+        let mut have: std::collections::HashSet<(usize, bool, u64)> = self.probe_units.iter().map(|&(j, up, v)| (j, up, v.to_bits())).collect();
+        for &u in units {
+            if have.insert((u.0, u.1, u.2.to_bits())) {
+                self.pool.add(&[u], false);
+                self.probe_units.push(u);
+            }
+        }
+        self.probe_cont.extend_from_slice(cont);
+        if self.probe_full && !edges.is_empty() {
+            self.add_conflict_pairs(p, edges);
+        }
+    }
+
+    /// 試作 `ENOMOTO_MIP_PRBPAR`: `probe_cap` の使った手間と、足した組の数 (どちらも上限の始めから)
+    pub fn probe_cap_used(&self) -> (f64, usize) {
+        match self.probe_cap.as_ref() {
+            Some(c) if c.start.0 != u64::MAX => (self.probe_pwork(), self.impl_edges.len().saturating_sub(c.start.3)),
+            _ => (0.0, 0),
+        }
     }
 
     /// 試作の診断 `ENOMOTO_MIP_PRELCG_KNUTH` ([`knuth_dives`]): 今の探索役の定義域 (始めの段) と節の溜めの写しで潜る
@@ -2318,6 +2386,8 @@ impl Engine {
             return (Out { end: End::Timeout, learned: Vec::new(), conflicts: 0, decisions: 0, restarts: 0, solutions: 0, unknown_leaves: self.unknown_leaves, proof_leaves: 0, node_lp_proofs: 0, local_anal: 0, local_leaf: 0, max_step: 0.0, prop_halts: 0, sym: [0; 15], learned_img: Vec::new(), fj: [0; 4], learned_lbd: Vec::new() }, Under::Budget);
         }
         let t0 = crate::ticks::total();
+        // 線形の学び (c-MIR・線形の解析) にも探索の期限を見せる ([`super::linlearn::DeadlineScope`])
+        let _lin_dl = super::linlearn::DeadlineScope::new(prm.deadline);
         // `ENOMOTO_MIP_LCGTKX` (既定は入): LCG の間の伝播 (PROP の生の数) に LCG 用の上乗せの重み (数の種類 6) を、予算の判定でその場で足す
         // (LCGBANK は呼び出しの後で足すので、呼び出しの中の判定に効かなかった)。呼び出しの後で数 6 に足す ([`Self::run_under`])
         let (tkx_w6, prop0) = if lcgtkx() { (crate::ticks::lx_weight(6), crate::ticks::raw_one(crate::ticks::PROP)) } else { (0.0, 0) };
@@ -2437,12 +2507,14 @@ impl Engine {
                 // 矛盾とも閉じたとも見ずに打ち切る (締めた境界は正しいまま)
                 // 期限を渡さない呼び出し (手間の予算だけ。試作 `PRELCG` の前処理の中) では、伝播の途中でも手間の予算を見る
                 // (連続列の境界の締めが収束しない問題で伝播が終わらなかった: fuzz_slack の種 555)
-                // 壁時計の安全網 (`wall_net`) は 256 回に 1 回だけ読む (行ごとに呼ばれる)
+                // 壁時計の安全網 (`wall_net`) は 256 回に 1 回だけ読む (行ごとに呼ばれる)。期限も 64 回に 1 回だけ時刻を読む (行ごとの
+                // `Instant::now` が伝播の手間の何割かになっていた。analysis/wasteaudit_20261213 の 3 節。止まるのが高々 63 行遅れるだけで、
+                // 期限で止まるのはもともと壁時計しだい。手間の予算・止めの合図は毎回見る)
                 let mut nh = 0u32;
                 let mut halt = || {
                     nh = nh.wrapping_add(1);
                     prm.stop.is_some_and(|f| f.load(std::sync::atomic::Ordering::Relaxed))
-                        || prm.deadline.is_some_and(|dl| std::time::Instant::now() >= dl)
+                        || (nh & 63 == 0 && prm.deadline.is_some_and(|dl| std::time::Instant::now() >= dl))
                         || (prm.deadline.is_none() && used() > prm.budget_ticks)
                         || (nh & 255 == 0 && wall_net.get().is_some_and(|w| std::time::Instant::now() >= w))
                 };
@@ -2506,8 +2578,10 @@ impl Engine {
                         let tl = &mut table;
                         // `ENOMOTO_MIP_LCGOBJSTEP` の `l`: 受け取った行も行の伝播と同じ締め幅の決まりで締める
                         let cf = if lcg_obj_step('l') { d.cont_step() } else { 0.0 };
+                        // 理由の表には、締め始める前に空の行で番号だけ取り、締めたときだけ行の中身を入れる (締めなければ捨てる。
+                        // 以前は調べる行ごとに行を複製して入れ、締めなければ捨てていた。analysis/copyaudit_20261213。表は解析でしか読まない)
                         match d.tighten_le_row(p, c.iter().copied(), rhs, cf, false, |dd| {
-                            tl.push((c.clone(), rhs));
+                            tl.push((Vec::new(), rhs));
                             dd.set_cut_tag(TAG_OFF + tl.len() - 1);
                         }) {
                             LeRowTighten::Infeasible => {
@@ -2518,6 +2592,7 @@ impl Engine {
                                 table.pop();
                             }
                             LeRowTighten::Done(nn) => {
+                                table.last_mut().unwrap().0.extend_from_slice(c);
                                 self.row_stats[1] += nn as u64;
                             }
                             LeRowTighten::Skip => {}
@@ -2551,11 +2626,15 @@ impl Engine {
                             let tl = &mut table;
                             // `ENOMOTO_MIP_LCGOBJSTEP` の `l`: 学んだ線形の行も行の伝播と同じ締め幅の決まりで締める
                             let cf = if lcg_obj_step('l') { d.cont_step() } else { 0.0 };
+                            // 理由の表の行の中身は、締めたときだけ下で入れる (受け取った行と同じ)
                             d.tighten_le_row(p, c.iter().copied(), rhs, cf, false, |dd| {
-                                tl.push((c.to_vec(), rhs));
+                                tl.push((Vec::new(), rhs));
                                 dd.set_cut_tag(TAG_OFF + tl.len() - 1);
                             })
                         };
+                        if matches!(res, LeRowTighten::Done(nn) if nn > 0) {
+                            table.last_mut().unwrap().0.extend_from_slice(lin.row(r).0);
+                        }
                         lin.st[10] += 1;
                         lin.note_check(r, !matches!(res, LeRowTighten::Done(0) | LeRowTighten::Skip));
                         if matches!(res, LeRowTighten::Done(0) | LeRowTighten::Skip) {

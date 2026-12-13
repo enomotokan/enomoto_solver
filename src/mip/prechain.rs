@@ -96,6 +96,8 @@ pub(crate) struct Shared {
     root_ver: AtomicU64,
     /// スレッドの最良の解 (版, 目的値, 解)。`best_ser` は変わるたびに増える
     best: Mutex<Option<(u64, f64, Arc<Vec<f64>>)>>,
+    /// 連鎖のスレッドが見つけた解のうち、見つけた問題での目的値 (写さない値) が一番良いもの ([`take_orig_best`])
+    orig_best: Mutex<Option<(f64, Vec<f64>)>>,
     best_ser: AtomicU64,
     /// 主から届いた暫定解 (根の問題の空間)
     main_inc: Mutex<Option<(f64, Arc<Vec<f64>>)>>,
@@ -186,6 +188,12 @@ impl Shared {
             }
             *b = Some((ver, z, Arc::new(x.to_vec())));
             self.best_ser.fetch_add(1, Ordering::Release);
+        }
+        {
+            let mut o = self.orig_best.lock().unwrap();
+            if o.as_ref().is_none_or(|(bz, _)| better(z, *bz)) {
+                *o = Some((z, x.to_vec()));
+            }
         }
         self.n_found.fetch_add(1, Ordering::Relaxed);
         self.first_at.lock().unwrap().get_or_insert(self.t0.elapsed().as_secs_f64());
@@ -282,6 +290,8 @@ type P3 = Arc<super::FjP3>;
 /// FJ_P3 の問題 ([`super::fj_p3_problem`]) で探す (番号 0 のスレッドが作り、ほかのスレッドはできたら乗り換える)
 fn worker(sh: Arc<Shared>, id: usize, seed: u64) {
     super::fj::SKIP_REPAIR_ON_STOP.with(|c| c.set(true));
+    // 試作 `ENOMOTO_MIP_PARHOLD` ([`super::fj::free_cores`]): 解探しのスレッドの番号 (番号が空きの数以上の間は休む)
+    super::fj::SEARCH_ID.with(|f| f.set(Some(id)));
     let slice = tunable!("ENOMOTO_T_MIP_FJ_MIX_SLICE", 0.2, f64).max(0.01);
     // `MIXSLICE` ([`super::heuristics::mixslice_on`]): Local-MIP の 1 切れを直前の FJ の 1 回が使った秒にする
     let (mixs, mut last_fj) = (super::heuristics::mixslice_on(), None::<f64>);
@@ -293,6 +303,8 @@ fn worker(sh: Arc<Shared>, id: usize, seed: u64) {
     // 試作 `ENOMOTO_MIP_FJLCG` の `l`: 腕の配分 (版が替わったら見込みを戻す) と、LCG の腕の通しの数 [回, 解, 閉じた]
     let mut alloc = super::fjlcg::Alloc::new(seed ^ 0xF11C_6700);
     let mut lcg_tot = [0u64; 3];
+    // 試作 `ENOMOTO_MIP_FJLCG` の `c` ([`super::fjlcg`] の `c`): 磨きの巡の通しの数 [巡, 良くなった巡, 磨き終えた解]
+    let mut pol_tot = [0u64; 3];
     'epochs: loop {
         n_ep += 1;
         let t_setup = Instant::now();
@@ -359,9 +371,14 @@ fn worker(sh: Arc<Shared>, id: usize, seed: u64) {
         let mut my_best_x: Option<Vec<f64>> = None;
         // 試作 `ENOMOTO_MIP_FJLCG` の `l` ([`super::fjlcg`]): 解探し向きの LCG の腕を足し、腕を成果 ÷ 秒の Thompson 抽出で選ぶ (版ごとに作り直す)
         let fjl = super::fjlcg::has('l');
+        // `FJLCG` の `c`: 暫定解が出たらこのスレッドを FJLCG に移す (腕の配分を `l` の形にし、最良の解を磨く巡を先にする)
+        let cpol = super::fjlcg::has('c');
         alloc.reset();
         let mut plcg: Option<super::fjlcg::PLcg> = None;
-        let mut lcg_dead = !fjl;
+        let mut lcg_dead = !(fjl || cpol);
+        // `c`: 磨き終えた解の印 ([`super::fjlcg::sol_hash`]、探す問題 `sp` の空間) と、磨きの Local-MIP (探しの Local-MIP とは別)
+        let mut pol_done: Option<u64> = None;
+        let mut pol_lm: Option<super::localmip::LocalMip> = None;
         let mut seen_my = f64::INFINITY;
         loop {
             if sh.quit(id) {
@@ -371,6 +388,8 @@ fn worker(sh: Arc<Shared>, id: usize, seed: u64) {
             while id + sh.lent.load(Ordering::Relaxed) >= sh.active.load(Ordering::Relaxed) && !sh.quit(id) {
                 std::thread::sleep(Duration::from_millis(2));
             }
+            // 試作 `ENOMOTO_MIP_PARHOLD`: 番号が空きの数以上の間は休む
+            super::fj::hold_point();
             if sh.quit(id) {
                 break 'epochs;
             }
@@ -391,7 +410,7 @@ fn worker(sh: Arc<Shared>, id: usize, seed: u64) {
                             let z = sp.objective(&y);
                             if better(z, my_best) && l.inject(&y) {
                                 my_best = z;
-                                if fjl {
+                                if fjl || cpol {
                                     my_best_x = Some(y.clone());
                                 }
                                 sh.n_inject.fetch_add(1, Ordering::Relaxed);
@@ -409,7 +428,7 @@ fn worker(sh: Arc<Shared>, id: usize, seed: u64) {
                             let z = sp.objective(&y);
                             if better(z, my_best) && l.inject(&y) {
                                 my_best = z;
-                                if fjl {
+                                if fjl || cpol {
                                     my_best_x = Some(y.clone());
                                 }
                                 sh.n_inject.fetch_add(1, Ordering::Relaxed);
@@ -453,12 +472,19 @@ fn worker(sh: Arc<Shared>, id: usize, seed: u64) {
                 _ => 0.5 * (1.0 - lead),
             };
             let blk_due = if blk_on { sh3(3) * (t_fj + t_lm + t_blk) - t_blk } else { 0.0 };
+            // `c`: 暫定解が出た後は `l` の腕の配分 (FJ・Local-MIP・LCG・塊を成果 ÷ 秒で選ぶ) に移す
+            let fjl_now = fjl || (cpol && my_best.is_finite());
             // `FJLCG` の `l`: 新しい暫定解 (このスレッドの最良が良くなった。ほかのスレッド・主の解の受け取りを含む) で見込みを戻す
-            if fjl && my_best < seen_my {
+            if fjl_now && my_best < seen_my {
                 seen_my = my_best;
                 alloc.reset();
             }
-            let arm: u8 = if fjl {
+            // `c`: 最良の解がまだ磨き終えていなければ、磨きの巡を 1 つ (腕 5)。出発点はその時点の最良の解だけで、もっと良い解が来れば
+            // (ほかのスレッド・主の解の受け取りを含む) 次の巡はそこから。巡で良くならなければ、その解を磨き終えた印を付ける
+            let pol_due = cpol && my_best_x.as_ref().is_some_and(|x| pol_done != Some(super::fjlcg::sol_hash(x)));
+            let arm: u8 = if pol_due {
+                5
+            } else if fjl_now {
                 let ok = [true, lm_alive, !lcg_dead, blk_on && !blk_dead];
                 match alloc.pick(&ok) {
                     super::fjlcg::A_FJ => 1,
@@ -486,7 +512,62 @@ fn worker(sh: Arc<Shared>, id: usize, seed: u64) {
             let use_lm = arm == 2;
             let t = Instant::now();
             let best_before = my_best;
-            let got: Option<Vec<f64>> = if arm == 4 {
+            let got: Option<Vec<f64>> = if arm == 5 {
+                // 磨きの巡 (主のスレッドの `p` の [`super::solver::Solver::fjlcg_polish_rounds`] と同じ形): 最良の解に phase を置いた
+                // 解探し向きの LCG を 1 回、続けて Local-MIP をその回の最良の解から。1 切れはどちらも FJ の 1 切れと同じ秒
+                let x0 = my_best_x.clone().unwrap();
+                let z0 = my_best;
+                let sl = if mixs { last_fj.unwrap_or(slice) } else { slice };
+                if plcg.is_none() && !lcg_dead {
+                    plcg = super::fjlcg::PLcg::new(sp, &lo0, &up0, seed ^ 0x4C43_4750_5249_4D00 ^ ver);
+                    if plcg.is_none() {
+                        lcg_dead = true;
+                    }
+                }
+                let mut cur = (z0, x0.clone());
+                if let Some(e) = plcg.as_mut().filter(|e| !e.closed) {
+                    if let Some(y) = e.run(sp, sl, t_end, Some(&*sh.wstop[id]), Some((cur.0, cur.1.as_slice()))) {
+                        let zy = sp.objective(&y);
+                        if zy < cur.0 {
+                            cur = (zy, y);
+                        }
+                    }
+                    if e.closed {
+                        lcg_dead = true;
+                        lcg_tot[2] += 1;
+                    }
+                }
+                if pol_lm.is_none() {
+                    pol_lm = super::localmip::LocalMip::new(sp, &lo0, &up0, seed ^ 0x504F_4C49_5348_4C4D ^ ver, true);
+                }
+                if let Some(l) = pol_lm.as_mut() {
+                    l.set_start(&cur.1);
+                    let best: std::cell::RefCell<Option<(f64, Vec<f64>)>> = std::cell::RefCell::new(None);
+                    let zc = cur.0;
+                    l.run((Instant::now() + Duration::from_secs_f64(sl)).min(t_end), Some(&*sh.wstop[id]), &|y: &[f64]| {
+                        let zy = sp.objective(y);
+                        let mut b = best.borrow_mut();
+                        if zy < zc && b.as_ref().is_none_or(|(zb, _)| zy < *zb) {
+                            *b = Some((zy, y.to_vec()));
+                        }
+                    });
+                    if let Some((zy, y)) = best.into_inner() {
+                        if zy < cur.0 {
+                            cur = (zy, y);
+                        }
+                    }
+                }
+                pol_tot[0] += 1;
+                if cur.0 < z0 && sp.is_feasible(&cur.1, 1e-6) {
+                    pol_tot[1] += 1;
+                    Some(cur.1)
+                } else {
+                    // 良くならなかった: 磨き終えた (もっと良い解が来るまで磨き直さない)
+                    pol_done = Some(super::fjlcg::sol_hash(&x0));
+                    pol_tot[2] += 1;
+                    None
+                }
+            } else if arm == 4 {
                 // `FJLCG` の `l`: 解探し向きの LCG を 1 回 (再スタート 1 回、手間の予算は FJ の 1 切れと同じ秒)
                 if plcg.is_none() {
                     plcg = super::fjlcg::PLcg::new(sp, &lo0, &up0, seed ^ 0x4C43_4750_5249_4D00 ^ ver);
@@ -569,7 +650,7 @@ fn worker(sh: Arc<Shared>, id: usize, seed: u64) {
                             l.inject(&x);
                         }
                     }
-                    if fjl {
+                    if fjl || cpol {
                         my_best_x = Some(x.clone());
                     }
                     if blk_on {
@@ -593,7 +674,7 @@ fn worker(sh: Arc<Shared>, id: usize, seed: u64) {
                     }
                 }
             }
-            if fjl {
+            if fjl_now && arm != 5 {
                 // 成果: このスレッドの最良の改善の相対の量 (最初の解は 1)、LCG が閉じたら 1
                 let mut r = if my_best < best_before { if best_before.is_finite() { super::lcgprimal::rel_imp(best_before - sp.offset, my_best - sp.offset) } else { 1.0 } } else { 0.0 };
                 if arm == 4 && plcg.as_ref().is_some_and(|e| e.closed) {
@@ -615,8 +696,18 @@ fn worker(sh: Arc<Shared>, id: usize, seed: u64) {
         }
     }
     super::fj::SKIP_REPAIR_ON_STOP.with(|c| c.set(false));
-    if super::fjlcg::has('l') && sh.verbose {
-        eprintln!("MIP: FJLCG (PRECHAIN thread {id}): {}; LCG calls {} solutions {} closed {} ({:.2}s)", alloc.line(), lcg_tot[0], lcg_tot[1], lcg_tot[2], sh.t0.elapsed().as_secs_f64());
+    if (super::fjlcg::has('l') || super::fjlcg::has('c')) && sh.verbose {
+        eprintln!(
+            "MIP: FJLCG (PRECHAIN thread {id}): {}; LCG calls {} solutions {} closed {}; polish rounds {} improved {} finished {} ({:.2}s)",
+            alloc.line(),
+            lcg_tot[0],
+            lcg_tot[1],
+            lcg_tot[2],
+            pol_tot[0],
+            pol_tot[1],
+            pol_tot[2],
+            sh.t0.elapsed().as_secs_f64()
+        );
     }
     sh.running.fetch_sub(1, Ordering::AcqRel);
     if super::blocklns::on() {
@@ -684,6 +775,8 @@ struct LcgX {
     pre1t: Option<(f64, Instant, bool, u64)>,
     /// 前処理の中で知った最良の解 (前処理の途中の問題の列。列の番号は前処理で変わらない)
     best: Option<Vec<f64>>,
+    /// 主のスレッドが前処理の中で見つけた解のうち、見つけた問題での目的値 (写さない値) が一番良いもの ([`take_orig_best`])
+    orig_best: Option<(f64, Vec<f64>)>,
     verbose: bool,
     t0: Option<Instant>,
     first_take: Option<f64>,
@@ -765,7 +858,35 @@ fn pre1t_fj(prob: &MipProblem) {
     if let Some(x) = x {
         // 全体の暫定解の記録にもその時点で入れる (前処理の終わりまで遅れて見えた、analysis/lockfill_20261213。記録だけで道筋は変えない)
         super::record_incumbent(prob.objective(&x));
+        note_orig(prob, &x);
         LCGX.with(|c| c.borrow_mut().best = Some(x));
+    }
+}
+
+/// 主のスレッドで前処理の途中の問題 `prob` で実行可能な解 `x` を見つけたら、写さない目的値で [`LcgX::orig_best`] を更新する
+fn note_orig(prob: &MipProblem, x: &[f64]) {
+    let z = prob.objective(x);
+    LCGX.with(|c| {
+        let mut c = c.borrow_mut();
+        if c.orig_best.as_ref().is_none_or(|(bz, _)| better(z, *bz)) {
+            c.orig_best = Some((z, x.to_vec()));
+        }
+    });
+}
+
+/// `L`: 前処理の中で見つけた解のうち、見つけた問題での目的値が一番良いもの (主のスレッドと連鎖のスレッドの両方。値, 解) を取り出す。
+/// 前処理の中で知った最良 ([`take_presolve_solution`]) は前処理の今の問題に写し直されて持たれ、後の前処理の固定で値が上がったり外れたり
+/// する (neos-4532248-waihi 1T: PRECHAIN L の FJ の 102.2 が写すと 643.2 になり、それが開始解になった)。見つけた問題で実行可能な点は
+/// 元の問題の解 (前処理は列の番号と目的を変えない) なので、呼ぶ側 (前処理の終わり) が元の問題の空間に戻して答えの候補にする
+pub(crate) fn take_orig_best() -> Option<(f64, Vec<f64>)> {
+    if !has('L') {
+        return None;
+    }
+    let mine = LCGX.with(|c| c.borrow_mut().orig_best.take());
+    let chain = CUR.with(|c| c.borrow().as_ref().and_then(|c| c.sh.orig_best.lock().unwrap().clone()));
+    match (mine, chain) {
+        (Some(a), Some(b)) => Some(if better(b.0, a.0) { b } else { a }),
+        (a, b) => a.or(b),
     }
 }
 
@@ -823,6 +944,7 @@ pub(crate) fn lcg_give(prob: &MipProblem, sol: Option<&[f64]>, units: &[super::c
         c.lcg_obj_units += units.len() as u64;
     });
     if let Some(x) = sol.filter(|x| x.len() == prob.n && prob.is_feasible(x, 1e-6)) {
+        note_orig(prob, x);
         let z = prob.objective(x);
         let better_than_known = LCGX.with(|c| c.borrow().best.as_ref().and_then(|b| mapped(prob, b)).is_none_or(|(bz, _)| better(z, bz)));
         if better_than_known {
@@ -970,6 +1092,13 @@ fn y1t_slice(prob: &MipProblem) {
             c.y_fail += 1;
         }
         if let Some(x) = &x {
+            // 写さない目的値の最良 ([`note_orig`] と同じ。ここは借りの中なので直に)
+            if x.len() == prob.n && prob.is_feasible(x, 1e-6) {
+                let z = prob.objective(x);
+                if c.orig_best.as_ref().is_none_or(|(bz, _)| better(z, *bz)) {
+                    c.orig_best = Some((z, x.clone()));
+                }
+            }
             c.best = Some(x.clone());
         }
         // 一切れの秒は次の回の秒に数えない
@@ -1247,6 +1376,7 @@ fn spawn(q: Arc<MipProblem>, k: usize, deadline: (Instant, Instant), t0: Instant
         epoch_ver: AtomicU64::new(0),
         root_ver: AtomicU64::new(if root { 0 } else { u64::MAX }),
         best: Mutex::new(None),
+        orig_best: Mutex::new(None),
         best_ser: AtomicU64::new(0),
         main_inc: Mutex::new(None),
         main_ser: AtomicU64::new(0),
