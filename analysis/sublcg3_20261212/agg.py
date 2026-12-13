@@ -1,30 +1,37 @@
-"""3 つの組の集計 (問題ごとの PI の差・解の有無・P58 の時間比と目的値の食い違い・rnal の腕の選びと勝ち): python analysis/sublcg3_20261212/agg.py (リポジトリの根で)。全体の数は analysis/primalset_20261211/summ.py analysis/sublcg3_20261212/res_s*.jsonl --base def_t4"""
+"""3 つの組の集計 (問題ごとの PI の差・解の有無・P58 の時間比と目的値の食い違い・rnal の腕の選びと勝ち): python analysis/sublcg3_20261212/agg.py (リポジトリの根で)。引数に種を並べるとその種だけ (例: agg.py 1 2)。全体の数は analysis/primalset_20261211/summ.py analysis/sublcg3_20261212/res_s*.jsonl --base def_t4"""
 import json, glob, math, re, sys
 from collections import defaultdict
 sys.path.insert(0, 'analysis/primalset_20261211')
 import summ
+SEEDS = {int(a) for a in sys.argv[1:]}
 R = defaultdict(dict)
 for f in glob.glob('analysis/sublcg3_20261212/res_s*.jsonl'):
     for l in open(f):
-        r = json.loads(l); R[(r['set'], r['problem'], r['cfg'][:-3], r['cfg'][-2:], r['seed'])] = r
+        r = json.loads(l)
+        if SEEDS and r['seed'] not in SEEDS: continue
+        R[(r['set'], r['problem'], r['cfg'][:-3], r['cfg'][-2:], r['seed'])] = r
 # ps: 問題ごとの PI と解の有無
-print("== ps 問題ごと (PI, def/slc/rnal)")
-pis = defaultdict(dict)
+print("== ps 問題ごと (PI の種平均, def/slc/rnal)")
+pis = defaultdict(lambda: defaultdict(list))
 for (s, p, a, t, sd), r in R.items():
     if s != 'ps': continue
     x = r['result']
     try: pi = summ.pi(x.get('trace') or [], p, r.get('tl', 600))
     except Exception: pi = None
-    pis[p][a] = (pi, x.get('status'), x.get('objective'))
+    pis[p][a].append((sd, pi, x.get('status'), x.get('objective')))
 diff = []
 for p, d in sorted(pis.items()):
     if len(d) < 3: continue
-    v = [d[a][0] for a in ('def', 'slc', 'rnal')]
-    if None in v: continue
-    if max(v) - min(v) > 0.02: diff.append((p, v, [d[a][1][:4] for a in ('def','slc','rnal')]))
+    v = [[e[1] for e in d[a]] for a in ('def', 'slc', 'rnal')]
+    if any(None in x or not x for x in v) or len({len(x) for x in v}) > 1: continue
+    v = [sum(x) / len(x) for x in v]
+    if max(v) - min(v) > 0.02: diff.append((p, v, ["/".join(e[2][:4] for e in sorted(d[a])) for a in ('def','slc','rnal')]))
 for p, v, st in diff: print(f"{p:30s} " + " ".join(f"{x:.3f}" for x in v), st)
 for p, d in pis.items():
-    if any(d[a][2] is None for a in d) and not all(d[a][2] is None for a in d): print("解の有無が違う:", p, {a: d[a][2] for a in d})
+    for sd in sorted({e[0] for a in d for e in d[a]}):
+        o = {a: [e[3] for e in d[a] if e[0] == sd] for a in d}
+        o = {a: v[0] if v else None for a, v in o.items()}
+        if any(v is None for v in o.values()) and not all(v is None for v in o.values()): print("解の有無が違う:", p, "種", sd, o)
 # p58 時間比
 print("== p58")
 for t in ('t1', 't4'):
