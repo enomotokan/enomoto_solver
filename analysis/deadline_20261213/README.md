@@ -35,7 +35,9 @@
 
 - roi5alpha10n8・`GAPALLOC=b`・1T・600 秒 (1a8d7b166): **599.94 秒で戻った** (直す前は 610.60 秒)。腕 4 は 523.04 秒で終わった。
 - check_default (`check_default.out`): 6 問とも基準と一致。
-- fuzz の一式・cargo test: 下に足す。
+- fuzz の一式 (`fuzz.out`、analysis/rootlp_iter_20261211/fuzz.sh、既定のまま 11 種 × 1T・4T、1a8d7b166): 誤答 0 (tiny の REFBAD 1 は既知の HiGHS 側の誤り)。
+  この版は 830bee4e8 も含むので、wasteaudit 5 節の注で直しを外して回っていた fuzz のやり直しも兼ねる。
+- cargo test: push_checked.sh で回す。
 
 ## 4. ほかに期限を越える所 (rel240d の既定の回、1 秒以上の越え)
 
