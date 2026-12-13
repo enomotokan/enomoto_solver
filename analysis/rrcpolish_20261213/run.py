@@ -2,7 +2,7 @@
 問題の組は rrc8 (根の終わりで HiGHS の L (サブ MIP) だけが解を持っていた 8 問)・p58 (analysis/scipslow_20261119/shards_P.json の 58 問) か、
 問題名を , で並べたもの。腕の名前の末尾 _t1 / _t4 でスレッド数を決める。秒は既定 600。res_<名前>.jsonl に足し、途中から再開できる。
 analysis/lcgprimal_20261211/run.py の写し (腕と問題の組だけ替えた)。腕: def (既定)・m (RRCMORE だけ)・mr (RRCMORE + FJLCG の r の磨き)・r (磨きだけ)・p (FJLCG の p、どの暫定解も磨く)・mp (RRCMORE + p)。
-問題の組に lcgproof (analysis/lcgproof_20261207 の 19 問) も使える。"""
+問題の組に lcgproof (analysis/lcgproof_20261207 の 19 問)・gapb (解の悪い問題 32 問)・gap0〜gap2 (その 3 分け) も使える。"""
 import json, os, subprocess, sys, tempfile, time
 from pathlib import Path
 D = Path(__file__).resolve().parent
@@ -29,8 +29,11 @@ elif pset == "primalset":
     probs = json.loads((WT / "analysis/primalset_20261211/problems.json").read_text())
 elif pset.startswith("shard"):
     probs = json.loads((D / "shards_primalset.json").read_text())["shards"][int(pset[5:])]
+elif pset == "gapb":
+    # 解の悪い問題の 32 問 (analysis/lcgprimal_20261211/shards_gapset.json の 3 分け gap0〜gap2 の全部。gapb0〜2 の計測と同じ)
+    probs = [x for sh in json.loads((WT / "analysis/lcgprimal_20261211/shards_gapset.json").read_text())["shards"] for x in sh]
 elif pset.startswith("gap"):
-    probs = json.loads((D / "shards_gapset.json").read_text())["shards"][int(pset[3:])]
+    probs = json.loads((WT / "analysis/lcgprimal_20261211/shards_gapset.json").read_text())["shards"][int(pset[3:])]
 elif pset == "lcgproof":
     # analysis/lcgproof_20261207 の 19 問 (LCG の証明役の計測の組。種 1,2・300 秒で回した)
     probs = sorted({x[0] for sh in json.loads((WT / "analysis/lcgproof_20261207/shards.json").read_text())["shards"] for x in sh})
