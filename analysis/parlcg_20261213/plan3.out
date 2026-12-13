@@ -1,0 +1,243 @@
+all-done
+all-done
+== objint_p: ENOMOTO_MIP_PRBPAR=1 ENOMOTO_MIP_PARHOLD=pr ENOMOTO_MIP_PARLCG=p ENOMOTO_MIP_THREADS=4 python3 analysis/objint_20261112/fuzz_objint.py 1000 0
+BAD 件数 0
+bad 0 of 1000 status {'optimal': 967, 'infeasible': 33} with nodes>0 18 new step 119 new step and nodes>0 1 c range with width 29 c and nodes>0 0 time 38.7
+rc=0
+== objintb_p: ENOMOTO_MIP_PRBPAR=1 ENOMOTO_MIP_PARHOLD=pr ENOMOTO_MIP_PARLCG=p ENOMOTO_MIP_THREADS=4 python3 analysis/objint_20261112/fuzz_objint.py 1000 5000
+BAD 件数 0
+bad 0 of 1000 status {'optimal': 971, 'infeasible': 29} with nodes>0 18 new step 115 new step and nodes>0 1 c range with width 30 c and nodes>0 0 time 37.4
+rc=0
+== tiny_p: ENOMOTO_MIP_PRBPAR=1 ENOMOTO_MIP_PARHOLD=pr ENOMOTO_MIP_PARLCG=p ENOMOTO_MIP_THREADS=4 ENOMOTO_MIP_REL_GAP=1e-9 python3 benchmarks/equiv2_bug_20261022/fuzz_tiny.py 400 0
+BAD 件数 0
+bad 0 of 400 time 3.2 (strict 29: 値の一致だけの以前の判定) refbad 1
+rc=0
+== highs_p: ENOMOTO_MIP_PRBPAR=1 ENOMOTO_MIP_PARHOLD=pr ENOMOTO_MIP_PARLCG=p ENOMOTO_MIP_THREADS=4 ENOMOTO_MIP_REL_GAP=1e-9 python3 scripts/mip_fuzz_vs_highs.py 300
+BAD 件数 0
+bad 0 of 300 time 5.0
+rc=0
+== slack_p: ENOMOTO_MIP_PRBPAR=1 ENOMOTO_MIP_PARHOLD=pr ENOMOTO_MIP_PARLCG=p ENOMOTO_MIP_THREADS=4 python3 analysis/wrongans_20261112/seed14/fuzz_slack.py 1000 0
+BAD 件数 0
+done 1000 (seeds 0..999): mismatches 0, HiGHS statuses {'Infeasible': 614, 'Optimal': 268, 'Primal infeasible or unbounded': 115, 'Unbounded': 3}
+rc=0
+== eqlit_p: ENOMOTO_MIP_PRBPAR=1 ENOMOTO_MIP_PARHOLD=pr ENOMOTO_MIP_PARLCG=p ENOMOTO_MIP_THREADS=4 python3 analysis/eqlit_20261209/fuzz_eqlit.py 300 0
+BAD 件数 0
+bad 0 of 300 status {'optimal': 246, 'infeasible': 54} problems with EQLIT runs 0 with equivalences 0 EQLIT {"runs": 0, "equiv": 0, "fixed": 0, "contradictions": 0, "clauses_rewritten": 0, "removed_taut": 0, "removed_dup": 0, "removed_subsumed": 0, "eq_rows": 0, "rows_rewritten": 0, "returned_equiv": 0, "returned_fixed": 0, "kept_inside": 0, "no_input": 0, "lines": 0} time 179.1
+rc=0
+== bigbound_p: ENOMOTO_MIP_PRBPAR=1 ENOMOTO_MIP_PARHOLD=pr ENOMOTO_MIP_PARLCG=p ENOMOTO_MIP_THREADS=4 ENOMOTO_MIP_REL_GAP=1e-9 python3 scripts/mip_fuzz_bigbound.py 300 0
+BAD 件数 0
+bad 0 of 600 (problems with a 9.2e17 bound 536 ) time 9.1
+rc=0
+== sym2_c: ENOMOTO_MIP_PRBPAR=1 ENOMOTO_MIP_PARHOLD=pr ENOMOTO_MIP_PARLCG=c ENOMOTO_MIP_THREADS=4 ENOMOTO_MIP_REL_GAP=1e-9 python3 scripts/mip_fuzz_symmetric.py 300 0 2
+BAD 件数 0
+bad 0 of 300 time 7.3
+rc=0
+== sym2b_c: ENOMOTO_MIP_PRBPAR=1 ENOMOTO_MIP_PARHOLD=pr ENOMOTO_MIP_PARLCG=c ENOMOTO_MIP_THREADS=4 ENOMOTO_MIP_REL_GAP=1e-9 python3 scripts/mip_fuzz_symmetric.py 300 1000 2
+BAD 件数 0
+bad 0 of 300 time 6.4
+rc=0
+== symrestart_c: ENOMOTO_MIP_PRBPAR=1 ENOMOTO_MIP_PARHOLD=pr ENOMOTO_MIP_PARLCG=c ENOMOTO_MIP_THREADS=4 python3 analysis/knowstore_20261208/fuzz_symrestart.py 200 0
+BAD 件数 0
+bad 0 of 200 with nodes 25 with restarts 0 restarts 0 dom at restarts (domcol, on sym, dualfix, on sym, orbitope rows partial, full, tie on sym, orbitope rows partial by ties, DOMSYM dropped domcol, dualfix) [0, 0, 0, 0, 0, 0, 0, 0, 0, 0] problems with dom on sym 0 with partial orbitope rows 0 with partial orbitope rows by ties 0 time 198.7
+rc=0
+== objint_c: ENOMOTO_MIP_PRBPAR=1 ENOMOTO_MIP_PARHOLD=pr ENOMOTO_MIP_PARLCG=c ENOMOTO_MIP_THREADS=4 python3 analysis/objint_20261112/fuzz_objint.py 1000 0
+BAD 件数 0
+bad 0 of 1000 status {'optimal': 967, 'infeasible': 33} with nodes>0 25 new step 118 new step and nodes>0 1 c range with width 29 c and nodes>0 0 time 37.7
+rc=0
+== objintb_c: ENOMOTO_MIP_PRBPAR=1 ENOMOTO_MIP_PARHOLD=pr ENOMOTO_MIP_PARLCG=c ENOMOTO_MIP_THREADS=4 python3 analysis/objint_20261112/fuzz_objint.py 1000 5000
+BAD 件数 0
+bad 0 of 1000 status {'optimal': 971, 'infeasible': 29} with nodes>0 20 new step 115 new step and nodes>0 2 c range with width 30 c and nodes>0 0 time 39.1
+rc=0
+== tiny_c: ENOMOTO_MIP_PRBPAR=1 ENOMOTO_MIP_PARHOLD=pr ENOMOTO_MIP_PARLCG=c ENOMOTO_MIP_THREADS=4 ENOMOTO_MIP_REL_GAP=1e-9 python3 benchmarks/equiv2_bug_20261022/fuzz_tiny.py 400 0
+BAD 件数 0
+bad 0 of 400 time 3.7 (strict 29: 値の一致だけの以前の判定) refbad 1
+rc=0
+== highs_c: ENOMOTO_MIP_PRBPAR=1 ENOMOTO_MIP_PARHOLD=pr ENOMOTO_MIP_PARLCG=c ENOMOTO_MIP_THREADS=4 ENOMOTO_MIP_REL_GAP=1e-9 python3 scripts/mip_fuzz_vs_highs.py 300
+BAD 件数 0
+bad 2 of 300 time 5.5
+rc=0
+== slack_c: ENOMOTO_MIP_PRBPAR=1 ENOMOTO_MIP_PARHOLD=pr ENOMOTO_MIP_PARLCG=c ENOMOTO_MIP_THREADS=4 python3 analysis/wrongans_20261112/seed14/fuzz_slack.py 1000 0
+BAD 件数 0
+done 1000 (seeds 0..999): mismatches 27, HiGHS statuses {'Infeasible': 614, 'Optimal': 268, 'Primal infeasible or unbounded': 115, 'Unbounded': 3}
+rc=0
+== eqlit_c: ENOMOTO_MIP_PRBPAR=1 ENOMOTO_MIP_PARHOLD=pr ENOMOTO_MIP_PARLCG=c ENOMOTO_MIP_THREADS=4 python3 analysis/eqlit_20261209/fuzz_eqlit.py 300 0
+BAD 件数 0
+bad 0 of 300 status {'optimal': 246, 'infeasible': 54} problems with EQLIT runs 0 with equivalences 0 EQLIT {"runs": 0, "equiv": 0, "fixed": 0, "contradictions": 0, "clauses_rewritten": 0, "removed_taut": 0, "removed_dup": 0, "removed_subsumed": 0, "eq_rows": 0, "rows_rewritten": 0, "returned_equiv": 0, "returned_fixed": 0, "kept_inside": 0, "no_input": 0, "lines": 0} time 175.3
+rc=0
+== bigbound_c: ENOMOTO_MIP_PRBPAR=1 ENOMOTO_MIP_PARHOLD=pr ENOMOTO_MIP_PARLCG=c ENOMOTO_MIP_THREADS=4 ENOMOTO_MIP_REL_GAP=1e-9 python3 scripts/mip_fuzz_bigbound.py 300 0
+BAD 件数 0
+bad 4 of 600 (problems with a 9.2e17 bound 536 ) time 8.2
+rc=0
+all-done-plan2
+10teams_t4_s1_phr3_tl60 optimal 924.0 924.0000000000018 2.6 0 hwm 216 MB
+10teams_t4_s1_phc_tl60 optimal 924.0 924.0000000000018 3.1 0 hwm 222 MB
+30n20b8_t4_s1_phr3_tl60 optimal 302.0 202.0 16.9 181 hwm 801 MB
+30n20b8_t4_s1_phc_tl60 optimal 302.0 202.0 28.2 606 hwm 893 MB
+air03_t4_s1_phr3_tl60 optimal 340160.0 340160.0 2.1 0 hwm 294 MB
+air03_t4_s1_phc_tl60 optimal 340160.0 340160.0 2.1 0 hwm 300 MB
+assign1-5-8_t4_s1_phr3_tl60 time_limit 212.0 186.12968929211968 60.0 425585 hwm 470 MB
+assign1-5-8_t4_s1_phc_tl60 time_limit 212.0 186.12968929211968 60.0 419284 hwm 456 MB
+beavma_t4_s1_phr3_tl60 optimal 383285.0 383134.6740940941 0.4 1 hwm 0 MB
+beavma_t4_s1_phc_tl60 optimal 383285.0 383153.0889105841 0.4 1 hwm 0 MB
+binkar10_1_t4_s1_phr3_tl60 optimal 6742.200024 6717.783601181698 4.1 3382 hwm 175 MB
+binkar10_1_t4_s1_phc_tl60 optimal 6742.200024 6717.783601181698 3.8 3144 hwm 167 MB
+blend2_t4_s1_phr3_tl60 optimal 7.598985 7.061813287106435 0.2 132 hwm 0 MB
+blend2_t4_s1_phc_tl60 optimal 7.598985 7.061813287106435 0.2 138 hwm 0 MB
+blp-ar98_t4_s1_phr3_tl60 time_limit 6431.377676800001 6107.413683661454 60.1 2015 hwm 1490 MB
+blp-ar98_t4_s1_phc_tl60 time_limit 6379.320809600002 6107.413683661454 60.0 2327 hwm 1517 MB
+bppc4-08_t4_s1_phr3_tl60 time_limit 54.0 51.59000000000001 60.0 63517 hwm 469 MB
+bppc4-08_t4_s1_phc_tl60 time_limit 54.0 51.59000000000001 60.0 63324 hwm 481 MB
+cvs16r128-89_t4_s1_phr3_tl60 time_limit -95.0 -126.47690748014647 60.0 1668 hwm 1105 MB
+cvs16r128-89_t4_s1_phc_tl60 time_limit -94.0 -126.47690748014647 60.0 2730 hwm 1027 MB
+dcmulti_t4_s1_phr3_tl60 optimal 188182.0 187479.0479413041 1.1 3 hwm 91 MB
+dcmulti_t4_s1_phc_tl60 optimal 188182.0 187509.2410247916 0.7 3 hwm 0 MB
+drayage-100-23_t4_s1_phr3_tl60 optimal 103333.87407302856 103333.8740730285 0.3 0 hwm 0 MB
+drayage-100-23_t4_s1_phc_tl60 optimal 103333.87407302856 103333.8740730285 0.4 0 hwm 0 MB
+drayage-25-23_t4_s1_phr3_tl60 optimal 101282.64701843262 101282.64701843256 2.4 178 hwm 207 MB
+drayage-25-23_t4_s1_phc_tl60 optimal 101282.64701843262 101282.64701843259 2.9 438 hwm 218 MB
+eil33-2_t4_s1_phr3_tl60 optimal 934.007916 870.8940158245132 12.6 2869 hwm 401 MB
+eil33-2_t4_s1_phc_tl60 optimal 934.007916 870.8864713691155 12.7 2366 hwm 461 MB
+exp-1-500-5-5_t4_s1_phr3_tl60 optimal 65887.0 65881.36502584738 3.1 1 hwm 141 MB
+exp-1-500-5-5_t4_s1_phc_tl60 optimal 65887.0 65881.36502584738 3.0 1 hwm 131 MB
+fiber_t4_s1_phr3_tl60 optimal 405935.18 215083.56460317454 0.4 75 hwm 0 MB
+fiber_t4_s1_phc_tl60 optimal 405935.18 332684.75638895214 0.5 5 hwm 0 MB
+flugpl_t4_s1_phr3_tl60 optimal 1201499.9999999998 1167875.1663773148 0.0 0 hwm 0 MB
+flugpl_t4_s1_phc_tl60 optimal 1201499.9999999998 1167875.1663773148 0.0 0 hwm 0 MB
+gen-ip002_t4_s1_phr3_tl60 time_limit -4773.1468193 -4837.47999895954 60.0 632686 hwm 161 MB
+gen-ip002_t4_s1_phc_tl60 time_limit -4772.3956717 -4837.47999895954 60.0 884718 hwm 176 MB
+gen-ip054_t4_s1_phr3_tl60 time_limit 6840.9656417920005 6768.271197663 60.0 1096175 hwm 144 MB
+gen-ip054_t4_s1_phc_tl60 time_limit 6848.56253405 6768.271197663 60.0 1048821 hwm 146 MB
+gr4x6_t4_s1_phr3_tl60 optimal 202.35 202.35000000000002 0.0 0 hwm 0 MB
+gr4x6_t4_s1_phc_tl60 optimal 202.35 202.34999999999997 0.0 0 hwm 0 MB
+graph20-20-1rand_t4_s1_phr3_tl60 optimal -9.0 -11.0 1.1 153 hwm 156 MB
+graph20-20-1rand_t4_s1_phc_tl60 optimal -9.0 -11.0 2.3 393 hwm 170 MB
+gt2_t4_s1_phr3_tl60 optimal 21166.0 21155.621079748602 0.1 1 hwm 0 MB
+gt2_t4_s1_phc_tl60 optimal 21166.0 21154.451671534698 0.1 1 hwm 0 MB
+h80x6320d_t4_s1_phr3_tl60 optimal 6382.09905 6328.001207350042 15.8 21 hwm 648 MB
+h80x6320d_t4_s1_phc_tl60 optimal 6382.09905 6326.088501857379 18.9 153 hwm 659 MB
+hypothyroid-k1_t4_s1_phr3_tl60 optimal -2851.0 -2851.0 1.0 0 hwm 262 MB
+hypothyroid-k1_t4_s1_phc_tl60 optimal -2851.0 -2851.0 0.9 0 hwm 264 MB
+khb05250_t4_s1_phr3_tl60 optimal 106940226.00000001 106924560.62378913 0.3 1 hwm 0 MB
+khb05250_t4_s1_phc_tl60 optimal 106940226.00000001 106924560.62378906 0.4 1 hwm 0 MB
+markshare_4_0_t4_s1_phr3_tl60 optimal 0.9999999999997693 0.0 2.7 356569 hwm 92 MB
+markshare_4_0_t4_s1_phc_tl60 optimal 1.0000000000000153 0.0 2.9 363505 hwm 94 MB
+mas74_t4_s1_phr3_tl60 time_limit 11801.185729000004 10611.00737098467 60.0 688466 hwm 256 MB
+mas74_t4_s1_phc_tl60 time_limit 11801.185728999997 10610.377435825403 60.0 718905 hwm 233 MB
+mas76_t4_s1_phr3_tl60 optimal 40005.05414200001 39028.73565649406 9.6 150635 hwm 147 MB
+mas76_t4_s1_phc_tl60 optimal 40005.05414200001 39076.03566772927 7.9 119487 hwm 148 MB
+mc11_t4_s1_phr3_tl60 optimal 11689.0 11642.311898073702 12.6 2658 hwm 384 MB
+mc11_t4_s1_phc_tl60 optimal 11689.0 11631.211135663923 12.0 2996 hwm 372 MB
+mik-250-20-75-4_t4_s1_phr3_tl60 optimal -52300.99999999998 -53923.2327306053 2.1 5637 hwm 147 MB
+mik-250-20-75-4_t4_s1_phc_tl60 optimal -52300.99999999998 -53923.2327306053 2.3 5025 hwm 146 MB
+misc07_t4_s1_phr3_tl60 optimal 2809.999999999999 1450.0 7.5 26021 hwm 208 MB
+misc07_t4_s1_phc_tl60 optimal 2809.999999999999 1450.0 6.6 24597 hwm 198 MB
+mzzv42z_t4_s1_phr3_tl60 optimal -20540.0 -19740.000000000007 11.0 0 hwm 767 MB
+mzzv42z_t4_s1_phc_tl60 optimal -20540.0 -19740.004967824996 11.7 0 hwm 557 MB
+neos-1456979_t4_s1_phr3_tl60 time_limit 222.0 166.35706084959818 60.0 8522 hwm 547 MB
+neos-1456979_t4_s1_phc_tl60 time_limit 201.0 166.35706084959818 60.0 8061 hwm 535 MB
+neos-3083819-nubu_t4_s1_phr3_tl60 optimal 6307996.0 6307054.7252441095 2.6 284 hwm 198 MB
+neos-3083819-nubu_t4_s1_phc_tl60 optimal 6307996.0 6306465.067226281 1.4 23 hwm 158 MB
+neos-827175_t4_s1_phr3_tl60 optimal 112.00152 112.00152 4.6 0 hwm 622 MB
+neos-827175_t4_s1_phc_tl60 optimal 112.00152 112.00152 4.4 0 hwm 680 MB
+neos-860300_t4_s1_phr3_tl60 optimal 3201.0 2925.8224321030034 10.0 263 hwm 643 MB
+neos-860300_t4_s1_phc_tl60 optimal 3201.0 2925.8224321030034 11.0 275 hwm 678 MB
+neos-911970_t4_s1_phr3_tl60 optimal 54.760000000000005 50.98046344174889 23.8 24153 hwm 385 MB
+neos-911970_t4_s1_phc_tl60 optimal 54.760000000000005 47.260000000000076 13.4 13996 hwm 326 MB
+neos-960392_t4_s1_phr3_tl60 optimal -238.0 -238.0 0.5 0 hwm 0 MB
+neos-960392_t4_s1_phc_tl60 optimal -238.0 -238.0 0.6 0 hwm 0 MB
+neos17_t4_s1_phr3_tl60 optimal 0.1500025774225774 0.1377540153225353 2.7 1031 hwm 136 MB
+neos17_t4_s1_phc_tl60 optimal 0.1500025774225774 0.1377540153225353 2.5 1065 hwm 143 MB
+neos5_t4_s1_phr3_tl60 optimal 15.0 13.49619016110348 31.2 233207 hwm 223 MB
+neos5_t4_s1_phc_tl60 optimal 15.0 13.49619016110348 23.8 195697 hwm 224 MB
+neos8_t4_s1_phr3_tl60 optimal -3719.0 -3725.0 2.9 0 hwm 356 MB
+neos8_t4_s1_phc_tl60 optimal -3719.0 -3725.0 2.6 0 hwm 325 MB
+noswot_t4_s1_phr3_tl60 optimal -41.0 -43.0 10.0 63989 hwm 142 MB
+noswot_t4_s1_phc_tl60 optimal -41.0 -43.0 7.2 47447 hwm 132 MB
+ns1116954_t4_s1_phr3_tl60 optimal 0.0 None 3.0 0 hwm 372 MB
+ns1116954_t4_s1_phc_tl60 optimal 0.0 None 3.2 0 hwm 372 MB
+nu25-pr12_t4_s1_phr3_tl60 optimal 53905.0 53790.89163605683 3.2 21 hwm 266 MB
+nu25-pr12_t4_s1_phc_tl60 optimal 53905.0 53790.89163605683 2.5 19 hwm 221 MB
+nw04_t4_s1_phr3_tl60 optimal 16862.0 16623.999999999185 11.9 1 hwm 1202 MB
+nw04_t4_s1_phc_tl60 optimal 16862.0 16861.99999973846 9.9 0 hwm 1314 MB
+p0201_t4_s1_phr3_tl60 optimal 7615.0 7384.344289694467 0.6 17 hwm 0 MB
+p0201_t4_s1_phc_tl60 optimal 7615.0 7329.1012200950345 0.5 50 hwm 0 MB
+p200x1188c_t4_s1_phr3_tl60 optimal 15078.0 11532.350777877286 2.4 560 hwm 168 MB
+p200x1188c_t4_s1_phc_tl60 optimal 15078.0 11532.350777877286 2.1 532 hwm 172 MB
+physiciansched6-2_t4_s1_phr3_tl60 optimal 49323.99999999999 43561.5 33.1 471 hwm 1306 MB
+physiciansched6-2_t4_s1_phc_tl60 optimal 49323.99999999999 43561.50000000003 17.0 484 hwm 992 MB
+pk1_t4_s1_phr3_tl60 optimal 10.999999999999996 0.0 21.5 304521 hwm 187 MB
+pk1_t4_s1_phc_tl60 optimal 10.999999999999996 0.0 17.4 238712 hwm 183 MB
+qiu_t4_s1_phr3_tl60 optimal -132.8731369469999 -916.2260758793282 7.5 4753 hwm 175 MB
+qiu_t4_s1_phc_tl60 optimal -132.87313694699995 -916.226075879328 12.3 8298 hwm 203 MB
+qnet1_t4_s1_phr3_tl60 optimal 16029.692681 14597.72717095107 0.6 40 hwm 0 MB
+qnet1_t4_s1_phc_tl60 optimal 16029.692681 14597.72717095107 0.6 45 hwm 0 MB
+ran14x18-disj-8_t4_s1_phr3_tl60 time_limit 3736.00000004107 3468.144269807657 60.0 31428 hwm 538 MB
+ran14x18-disj-8_t4_s1_phc_tl60 time_limit 3735.0000033547135 3467.084054618286 60.0 32772 hwm 548 MB
+roll3000_t4_s1_phr3_tl60 optimal 12890.00000000001 12546.620929730745 20.2 3525 hwm 332 MB
+roll3000_t4_s1_phc_tl60 optimal 12890.00000000001 12546.620929730745 24.9 7812 hwm 415 MB
+rout_t4_s1_phr3_tl60 optimal 1077.56 987.9199999999998 3.7 5920 hwm 191 MB
+rout_t4_s1_phc_tl60 optimal 1077.56 992.2476040863025 5.6 7988 hwm 242 MB
+sp150x300d_t4_s1_phr3_tl60 optimal 69.0 16.005147443032396 0.1 0 hwm 0 MB
+sp150x300d_t4_s1_phc_tl60 optimal 69.0 16.005147443032396 0.1 0 hwm 0 MB
+supportcase26_t4_s1_phr3_tl60 time_limit 1853.1451144953396 1409.576030100462 60.0 39635 hwm 344 MB
+supportcase26_t4_s1_phc_tl60 time_limit 1755.525451843106 1406.7102520114033 60.0 67524 hwm 360 MB
+swath1_t4_s1_phr3_tl60 optimal 379.07129575000005 340.8646659500019 11.2 183 hwm 375 MB
+swath1_t4_s1_phc_tl60 optimal 379.07129575000005 340.8646659500019 11.2 202 hwm 402 MB
+timtab1_t4_s1_phr3_tl60 optimal 764771.9999997802 624126.305306748 21.3 34883 hwm 204 MB
+timtab1_t4_s1_phc_tl60 optimal 764771.9999997802 602536.8939830316 14.7 23428 hwm 204 MB
+bnatt500_t4_s1_phr3_tl60 infeasible None 0.0 20.1 1768 hwm 324 MB
+bnatt500_t4_s1_phc_tl60 infeasible None 0.0 24.1 2805 hwm 324 MB
+chromaticindex1024-7_t4_s1_phr3_tl60 optimal 4.0 3.0 10.3 0 hwm 962 MB
+chromaticindex1024-7_t4_s1_phc_tl60 optimal 4.0 3.0 12.7 0 hwm 1084 MB
+chromaticindex512-7_t4_s1_phr3_tl60 optimal 4.0 4.0 1.3 0 hwm 287 MB
+chromaticindex512-7_t4_s1_phc_tl60 optimal 4.0 4.0 1.3 0 hwm 287 MB
+glass-sc_t4_s1_phr3_tl60 time_limit 23.0 14.265760979896404 60.0 10947 hwm 421 MB
+glass-sc_t4_s1_phc_tl60 time_limit 23.0 14.265760979896404 60.0 10356 hwm 428 MB
+milo-v12-6-r2-40-1_t4_s1_phr3_tl60 time_limit 327456.9501860273 312065.18008004676 60.0 7808 hwm 454 MB
+milo-v12-6-r2-40-1_t4_s1_phc_tl60 time_limit 329697.3874724653 311536.2651435395 60.0 10550 hwm 501 MB
+neos-2978193-inde_t4_s1_phr3_tl60 optimal -2.388061685999999 -2.4185181859999996 8.1 1703 hwm 344 MB
+neos-2978193-inde_t4_s1_phc_tl60 optimal -2.388061685999999 -2.4185181859999996 10.7 2931 hwm 355 MB
+neos-3555904-turama_t4_s1_phr3_tl60 time_limit -34.7 -41.44999999999999 60.4 184 hwm 2461 MB
+neos-3555904-turama_t4_s1_phc_tl60 time_limit -34.7 -41.44999999999999 60.4 5 hwm 2430 MB
+neos859080_t4_s1_phr3_tl60 infeasible None 1.9999999999999998 6.5 50471 hwm 133 MB
+neos859080_t4_s1_phc_tl60 infeasible None 1.9999999999999998 3.8 10701 hwm 101 MB
+net12_t4_s1_phr3_tl60 optimal 214.0 68.39787581699346 3.6 0 hwm 391 MB
+net12_t4_s1_phc_tl60 optimal 214.0 68.39787581699346 5.3 0 hwm 400 MB
+ns1208400_t4_s1_phr3_tl60 optimal 2.0 0.0 8.2 1 hwm 389 MB
+ns1208400_t4_s1_phc_tl60 optimal 2.0 0.0 8.0 1 hwm 368 MB
+wachplan_t4_s1_phr3_tl60 time_limit -8.0 -9.0 60.0 12884 hwm 629 MB
+wachplan_t4_s1_phc_tl60 time_limit -8.0 -9.0 60.0 10277 hwm 603 MB
+all-done
+== sym2: ENOMOTO_MIP_PRBPAR=1 ENOMOTO_MIP_PARHOLD=prc ENOMOTO_MIP_THREADS=4 ENOMOTO_MIP_REL_GAP=1e-9 python3 scripts/mip_fuzz_symmetric.py 300 0 2
+BAD 件数 0
+bad 0 of 300 time 7.7
+rc=0
+== symrestart: ENOMOTO_MIP_PRBPAR=1 ENOMOTO_MIP_PARHOLD=prc ENOMOTO_MIP_THREADS=4 python3 analysis/knowstore_20261208/fuzz_symrestart.py 200 0
+BAD 件数 0
+bad 0 of 200 with nodes 27 with restarts 0 restarts 0 dom at restarts (domcol, on sym, dualfix, on sym, orbitope rows partial, full, tie on sym, orbitope rows partial by ties, DOMSYM dropped domcol, dualfix) [0, 0, 0, 0, 0, 0, 0, 0, 0, 0] problems with dom on sym 0 with partial orbitope rows 0 with partial orbitope rows by ties 0 time 235.9
+rc=0
+== objint: ENOMOTO_MIP_PRBPAR=1 ENOMOTO_MIP_PARHOLD=prc ENOMOTO_MIP_THREADS=4 python3 analysis/objint_20261112/fuzz_objint.py 1000 0
+BAD 件数 0
+bad 0 of 1000 status {'optimal': 967, 'infeasible': 33} with nodes>0 64 new step 119 new step and nodes>0 1 c range with width 29 c and nodes>0 0 time 48.0
+rc=0
+== tiny: ENOMOTO_MIP_PRBPAR=1 ENOMOTO_MIP_PARHOLD=prc ENOMOTO_MIP_THREADS=4 ENOMOTO_MIP_REL_GAP=1e-9 python3 benchmarks/equiv2_bug_20261022/fuzz_tiny.py 400 0
+BAD 件数 0
+bad 0 of 400 time 4.0 (strict 29: 値の一致だけの以前の判定) refbad 1
+rc=0
+== highs: ENOMOTO_MIP_PRBPAR=1 ENOMOTO_MIP_PARHOLD=prc ENOMOTO_MIP_THREADS=4 ENOMOTO_MIP_REL_GAP=1e-9 python3 scripts/mip_fuzz_vs_highs.py 300
+BAD 件数 0
+bad 0 of 300 time 5.5
+rc=0
+== slack: ENOMOTO_MIP_PRBPAR=1 ENOMOTO_MIP_PARHOLD=prc ENOMOTO_MIP_THREADS=4 python3 analysis/wrongans_20261112/seed14/fuzz_slack.py 1000 0
+BAD 件数 0
+done 1000 (seeds 0..999): mismatches 0, HiGHS statuses {'Infeasible': 614, 'Optimal': 268, 'Primal infeasible or unbounded': 115, 'Unbounded': 3}
+rc=0
+== eqlit: ENOMOTO_MIP_PRBPAR=1 ENOMOTO_MIP_PARHOLD=prc ENOMOTO_MIP_THREADS=4 python3 analysis/eqlit_20261209/fuzz_eqlit.py 300 0
+BAD 件数 0
+bad 0 of 300 status {'optimal': 246, 'infeasible': 54} problems with EQLIT runs 0 with equivalences 0 EQLIT {"runs": 0, "equiv": 0, "fixed": 0, "contradictions": 0, "clauses_rewritten": 0, "removed_taut": 0, "removed_dup": 0, "removed_subsumed": 0, "eq_rows": 0, "rows_rewritten": 0, "returned_equiv": 0, "returned_fixed": 0, "kept_inside": 0, "no_input": 0, "lines": 0} time 183.3
+rc=0
+== bigbound: ENOMOTO_MIP_PRBPAR=1 ENOMOTO_MIP_PARHOLD=prc ENOMOTO_MIP_THREADS=4 ENOMOTO_MIP_REL_GAP=1e-9 python3 scripts/mip_fuzz_bigbound.py 300 0
+BAD 件数 0
+bad 0 of 600 (problems with a 9.2e17 bound 536 ) time 9.2
+rc=0
+all-done-plan3

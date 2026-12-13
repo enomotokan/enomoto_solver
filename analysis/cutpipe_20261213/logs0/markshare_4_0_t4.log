@@ -1,0 +1,19 @@
+HNFPRE: round 0 eq 0 int_eq 0 rat_skip 0 comps 1 done 1 gave_up 0 cols 31 rank 1 fixes 0 congs 0 (gen 0, tighten 0, max_mod 0) infeasible false (0.000s) gave_up_why 0/0/0
+HNFPRE: round 0 tightened 0 columns
+MIP: ROWDOM: 0 dominated sides of 4 rows (0 rows dropped, 0 ranged rows lose one side), 9 pairs compared (0.000s)
+SEPPROF restarts 0 rounds 6 (ms/round): round 1.4 | face prep 0.0 face LP 0.0 (0 solves, 0 used) | pool 0.0 select 0.0 add_rows 0.0 LP 0.1 remove 0.0
+SEPPROF restarts 0   sep@cur 1.6: setup 0.0 rows 0.1 zerohalf 0.0 clique 0.0 implbd 0.0 path_highs 0.2 path 0.2 tab_select 0.0 tab_btran_agg 1.0 tab_gen 0.0 mcf 0.0 finish(in) 0.0 | raw 200 fin 200
+SEPPROF restarts 0   sep@face 0.0: setup 0.0 rows 0.0 zerohalf 0.0 clique 0.0 implbd 0.0 path_highs 0.0 path 0.0 tab_select 0.0 tab_btran_agg 0.0 tab_gen 0.0 mcf 0.0 finish(in) 0.0 | raw 0 fin 0
+SEPPROF restarts 0   tableau (parallel form, main thread) per round: btran 0.0 aggregate 0.0 send wait 0.0 drain wait 0.7 | rows 10
+SEPPROF restarts 0   generate_cuts (this thread) per round: calls 35 mean nnz 30 substituted 35 raw 40 | subst 0.0 cmir 0.2 extcover 0.0 flowcover 0.0
+SEPPROF restarts 0   cands/chosen per round: rows 6.0/0.8 (face 0.0/0.0, chosen mean nnz 19) path_highs 9.3/0.0 (face 0.0/0.0, chosen mean nnz 0) tableau 6.7/0.2 (face 0.0/0.0, chosen mean nnz 30)
+FACETIME root restarts 0 rounds 6: sep 0.01s (face 0.00s, 0 vertices), LP 0.00s, loop 0.01s, obj -4.5474735089e-13
+FACETIME bg restarts 0 rounds 5: sep 0.00s (face 0.00s, 0 vertices), LP 0.00s, loop 0.00s, obj 0.0000000000e0
+LINLEARN_EXT: added 2 dup 1 conflicts 0 tightened 0 retargets 2 live 2 checked 0 bad 0
+LCGTHREAD: {"lcg_secs": 0.009, "conflicts": 157, "restarts": 1, "rounds": 34, "learned": 157, "solutions": 0, "closed_at": null, "unknown_leaves": 0, "leaf_lps": 0, "leaf_lp_secs": 0.000, "tree_clauses": 151, "tree_sols": 0, "ticks": 9450874, "leaf_proofs": 0, "leaf_closed_noproof": 0, "p_lcg": 0.0000e0, "p_tree": 1.0000e0, "t_lcg": 0.009, "t_tree": 0.006, "to_tree": 0, "to_lcg": 0, "root_wait_secs": 0.009, "root_waits": 14, "q_jobs": 0, "q_helped": 0, "q_help_secs": 0.000, "q_self": 0, "q_self_secs": 0.000, "q_maxlen": 0, "q_delay_avg": 0.0000, "q_delay_max": 0.0000, "q_nogoods": 0, "q_nogood_len_avg": 0.00, "q_unknown": 0, "q_wait_secs": 0.000, "q_sols": 0, "lim_delays": 3, "lim_delay_avg": 0.0000, "lim_delay_max": 0.0001, "lim_overtaken": 0, "g_lcg": [0.0000e0, 0.0000e0], "g_tree": [0.0000e0, 0.0000e0], "g_dup": 0, "rc_made": 3, "rc_make_secs": 0.000, "rc_added": 2, "rc_dup": 1, "rc_conflicts": 0, "rc_tightened": 0, "rc_retargets": 2, "rc_live": 2}
+MIP: MEMCAP: tid 0 limit 3817 MB peak rss 75 MB level-reads 0/0/0 first-at 0.0/0.0/0.0 s; strips 0 local dse 0 basis 0 pool dse 0 basis 0 siblu 0
+MIP: MEMCAP: tid 2 limit 3817 MB peak rss 75 MB level-reads 0/0/0 first-at 0.0/0.0/0.0 s; strips 0 local dse 0 basis 0 pool dse 0 basis 0 siblu 0
+MIP: MEMCAP: tid 1 limit 3817 MB peak rss 75 MB level-reads 0/0/0 first-at 0.0/0.0/0.0 s; strips 0 local dse 0 basis 0 pool dse 0 basis 0 siblu 0
+MIP: MEMCAP: tid 3 limit 3817 MB peak rss 75 MB level-reads 0/0/0 first-at 0.0/0.0/0.0 s; strips 0 local dse 0 basis 0 pool dse 0 basis 0 siblu 0
+MIP: RCSTRONG: knapsack row (all threads, cumulative): calls 0, pruned 0, tightened 0, built 1 (mean length 0.0)
+{"status": "node_limit", "objective": 16.000000000000014, "bound": 5.4569682106375694e-12, "nodes": 1, "time": 0.34101320699937787}

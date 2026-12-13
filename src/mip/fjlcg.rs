@@ -1,4 +1,6 @@
-//! 試作 `ENOMOTO_MIP_FJLCG` (既定は切、analysis/fjlcgmix_20261212。HEAD5 経由の利用者の承認): FJ・Local-MIP のスレッド (4T の PRECHAIN の連鎖
+//! `ENOMOTO_MIP_FJLCG` (**未設定は `c` で既定で使う** (2026-12-13 から、HEAD5 経由の利用者の判断、analysis/lcgprimal_20261211 の 16 節)。
+//! `0`・`off` で切 (前の形)、空は既定と同じ。値を渡すとその文字だけになるので、`l`・`r`・`p` に `c` を残すには `cl` のように `c` も書く。
+//! `l`・`r`・`p` は試作で既定に含めない。analysis/fjlcgmix_20261212。HEAD5 経由の利用者の承認): FJ・Local-MIP のスレッド (4T の PRECHAIN の連鎖
 //! [`super::prechain`] の worker) の時間を、FJ・Local-MIP・「解探し向きの LCG」(・塊の大近傍探索 BLOCKLNS) の腕で、成果 ÷ 秒の Thompson 抽出で
 //! 分け合う。
 //!
@@ -11,7 +13,11 @@
 //!   ([`super::solver::Solver::rrc_polish`] は heuristics.rs)。巡で良くなる間だけ続ける。
 //! - 値の文字 `p` (polish all、同じ記録): 出どころを問わず新しい暫定解を、同じ磨きの巡で磨く ([`super::solver::Solver::fjlcg_polish_due`])。
 //!   予算は成果で伸び縮みする。
-//! - 値の文字 `c` (chain、analysis/lcgprimal_20261211 の 16 節。HEAD5 経由の利用者の指示): PRECHAIN の FJ・Local-MIP のスレッド
+//! - 値の文字 `t` (analysis/rrcpolish_20261213 の 7 節): `p` と同じ口で、新しい暫定解ごとに磨く・磨かずに続けるを成果 ÷ 手間の
+//!   Thompson 抽出で選ぶ ([`PolishSel`])。`p` と一緒に書かなくてよい。
+//! - 値の文字 `c` (chain、**既定** (2026-12-13 から。根拠: 4T の時間比 fc/def が P58 で 1.027 (10 秒以上の 18 問で 0.980)、
+//!   lcgproof で 0.933、gap の 10 問で trento1 が最適まで解ける (既定は時間切れ)、1T は動きを変えない。誤答・時間越え 0)。
+//!   analysis/lcgprimal_20261211 の 16 節。HEAD5 経由の利用者の指示): PRECHAIN の FJ・Local-MIP のスレッド
 //!   ([`super::prechain`] の worker) で暫定解が出たら、そのスレッドを FJLCG に移す。腕の配分を `l` の形にし、そのスレッドの最良の解
 //!   (ほかのスレッド・主の解の受け取りを含む) を `p` と同じ磨きの巡 (解探し向きの LCG → Local-MIP) で磨く。巡で良くなる間だけ続け、
 //!   もっと良い解が来たら次の巡はそこから。良くならなかった解には印 ([`sol_hash`]) を付けて磨き直さない。探索役はスレッドの中で別に持つ
@@ -32,10 +38,15 @@ use super::problem::MipProblem;
 use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
 
-/// `ENOMOTO_MIP_FJLCG` が文字 `c` を含むか (既定は空)
+/// `ENOMOTO_MIP_FJLCG` が文字 `c` を含むか (未設定・空は既定の `c` (2026-12-13 から)、`0`・`off` で空)
 pub(crate) fn has(c: char) -> bool {
     static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-    V.get_or_init(|| env_str!("ENOMOTO_MIP_FJLCG").filter(|v| *v != "0" && *v != "off").unwrap_or("").to_string()).contains(c)
+    V.get_or_init(|| match env_str!("ENOMOTO_MIP_FJLCG") {
+        Some("0") | Some("off") => String::new(),
+        Some(v) if !v.is_empty() => v.to_string(),
+        _ => "c".to_string(),
+    })
+    .contains(c)
 }
 
 /// 解の印 (値のビットの FNV-1a。試作 `p` の「磨き終えた解」を覚えるのに使う)
@@ -121,6 +132,100 @@ impl Alloc {
             .map(|k| format!("{} {}/{} gain {:.3} in {:.2}s", ARM_NAMES[k], self.n[k][1], self.n[k][0], self.tgain[k], self.tsecs[k]))
             .collect();
         format!("{}; resets {}", s.join(", "), self.resets)
+    }
+}
+
+/// 試作 `t` の腕: 磨く ([`super::solver::Solver::fjlcg_polish_due`] の磨きの巡)
+pub(crate) const S_POLISH: usize = 0;
+/// 試作 `t` の腕: 磨かずに続ける (既定の `c` の形のまま、木・根のヒューリスティクス・ほかのスレッドに任せる)
+pub(crate) const S_REST: usize = 1;
+
+/// 試作 `t` (analysis/rrcpolish_20261213 の 7 節、HEAD5 経由の利用者の依頼): 新しい暫定解が出るたびに、磨く (`p` の磨きの巡) か、
+/// 磨かずに続けるかを Thompson 抽出で選ぶ。成果は「改善の相対の量 ([`super::lcgprimal::rel_imp`]) ÷ 手間 (主のスレッドの ticks)」。
+/// - 磨く腕: 1 回 = 1 回の磨き。成果は磨きの巡で自分 (LCG・Local-MIP) が見つけた改善だけ (多スレッドで途中に受け取った他の出どころの
+///   改善は含めない)。手間はその磨きの ticks。
+/// - 続ける腕: 1 回 = 前の選びの終わりから次の選びまでの間 (どちらを選んだ後でも、磨いていない間は全部この腕の観測)。成果はその間の
+///   暫定解の改善、手間はその間の ticks。次の選びは新しい暫定解が出たときなので、最後の (改善のない) 間は数えない。
+/// - 選び: 腕ごとに率 (成果 ÷ ticks) を λ ~ Gamma(成果の和 + ḡ, ticks の和 + t̄) から引き、大きい方 (同じなら続ける)。事前 (ḡ, t̄) は
+///   両腕を合わせた 1 回あたりの成果と ticks の平均 (観測 1 回ぶん。まだ選んでいない腕の見込みは全体の平均の率)。続ける腕の観測が
+///   まだない最初の選びは続ける。閾値・率・回数の上限は置かない。
+///   (初めの形の Beta(成果 + 1, 回数 − 成果 + 1) ÷ 1 回の手間は、成果 (相対の改善) が小さく 1 回の手間が腕で大きく違うとき、安い腕
+///   (磨き) を成果 0 でも選び続けた。milo・mas74 で 4〜6 回続けて磨いて改善 0)
+pub(crate) struct PolishSel {
+    g: [f64; 2],
+    tk: [f64; 2],
+    rng: u64,
+    /// 続ける腕の今の間の始め (暫定解の目的値, ticks)
+    mark: Option<(f64, f64)>,
+    /// 通しの記録: 腕ごとの [回, 良くした回]
+    pub n: [[u64; 2]; 2],
+}
+
+/// Gamma(k, 1) (k > 0。k < 1 は Gamma(k + 1)·U^(1/k)、Marsaglia–Tsang)
+fn gamma_any(k: f64, s: &mut u64) -> f64 {
+    let unif = |s: &mut u64| ((super::hybrid::next_u64(s) >> 11) as f64 + 0.5) / (1u64 << 53) as f64;
+    if k < 1.0 {
+        let u = unif(s);
+        return gamma_any(k + 1.0, s) * u.powf(1.0 / k);
+    }
+    let d = k - 1.0 / 3.0;
+    let c = 1.0 / (9.0 * d).sqrt();
+    loop {
+        let (u1, u2) = (unif(s), unif(s));
+        let x = (-2.0 * u1.ln()).sqrt() * (std::f64::consts::TAU * u2).cos();
+        let v = 1.0 + c * x;
+        if v <= 0.0 {
+            continue;
+        }
+        let v = v * v * v;
+        let u = unif(s);
+        if u.ln() < 0.5 * x * x + d - d * v + d * v.ln() {
+            return d * v;
+        }
+    }
+}
+
+impl PolishSel {
+    pub(crate) fn new(seed: u64) -> Self {
+        PolishSel { g: [0.0; 2], tk: [0.0; 2], rng: seed | 1, mark: None, n: [[0; 2]; 2] }
+    }
+
+    /// 腕 `k` の 1 回の成果 `r` (0〜1) と手間 (ticks)
+    pub(crate) fn note(&mut self, k: usize, r: f64, tk: f64) {
+        let r = r.clamp(0.0, 1.0);
+        self.g[k] += r;
+        self.tk[k] += tk.max(1.0);
+        self.n[k][0] += 1;
+        self.n[k][1] += u64::from(r > 0.0);
+    }
+
+    /// 選びの点 (暫定解の目的値 `z`、今の ticks `now`): 続ける腕の今の間を閉じてから、磨くか (`true`) を選ぶ
+    pub(crate) fn pick(&mut self, z: f64, now: f64) -> bool {
+        if let Some((z0, t0)) = self.mark.take() {
+            self.note(S_REST, super::lcgprimal::rel_imp(z0, z), now - t0);
+        }
+        if self.n[S_REST][0] == 0 {
+            return false;
+        }
+        let nn = (self.n[0][0] + self.n[1][0]) as f64;
+        let (g0, t0) = ((self.g[0] + self.g[1]) / nn, (self.tk[0] + self.tk[1]) / nn);
+        if !(g0 > 0.0) {
+            return false;
+        }
+        let lam = |s: &mut Self, k: usize| gamma_any(s.g[k] + g0, &mut s.rng) / (s.tk[k] + t0);
+        let lp = lam(self, S_POLISH);
+        let lr = lam(self, S_REST);
+        lp > lr
+    }
+
+    /// 続ける腕の新しい間を始める (選びの後・磨きの後)
+    pub(crate) fn start(&mut self, z: f64, now: f64) {
+        self.mark = Some((z, now));
+    }
+
+    pub(crate) fn line(&self) -> String {
+        let f = |k: usize| format!("{}/{} gain {:.4} ticks {:.3e}", self.n[k][1], self.n[k][0], self.g[k], self.tk[k]);
+        format!("polish {}; rest {}", f(S_POLISH), f(S_REST))
     }
 }
 

@@ -154,6 +154,8 @@ pub(crate) struct Eff {
     /// 試作 `GAPALLOC` の `n` (2 段の選び): 下の段 (改善の集まりの中、0 = LCG・1 = Local-MIP・2 = FJLCG の磨き) と、腕を選んだ時の打ち切り値
     pub ga_low: Option<super::gapalloc::ShareAlloc>,
     pub ga_z0: f64,
+    /// 試作 `GAPALLOC` の `s` (1T の木の切れの直しと同じ形): 今の木の切れの長さ (0 番のスレッドの手間、0 なら LCG の区切りの平均)
+    pub ga_tslice: f64,
 }
 
 impl Eff {
@@ -548,10 +550,26 @@ impl Shared {
                 match e.ga_ts {
                     None => e.ga_ts = Some((tk0, p_now)),
                     Some((k0, p0)) => {
-                        let slice = if e.ga_lt.1 > 0 { e.ga_lt.0 / e.ga_lt.1 as f64 } else { 0.0 };
+                        let unit = if e.ga_lt.1 > 0 { e.ga_lt.0 / e.ga_lt.1 as f64 } else { 0.0 };
+                        let slice = if super::gapalloc::has('s') && e.ga_tslice > 0.0 { e.ga_tslice } else { unit };
                         if tk0 - k0 >= slice {
                             let ga = e.ga.get_or_insert_with(|| super::gapalloc::ShareAlloc::new(2, 0x6A9C_110C_5EED_0002));
                             ga.note(0, (p_now - p0).max(0.0), (tk0 - k0).max(1.0) * n_tree.max(1) as f64);
+                            // `s` (HEAD5 経由の利用者の方針、1T の木の切れの直しと同じ形): 次の木の切れ = 直前の木の 1 回 × 2 × 効率の取り分
+                            // (木の成果 ÷ 手間を改善の集まりと比べる。成果の率には全部の腕の 1 回の平均を 1 回分の事前として足す)。最初は LCG の
+                            // 1 区切りの平均 (自然な単位)。LCG の区切りの平均のままだと、木の切れが短すぎて閉じた重みがほぼ 0 のまま数回で
+                            // 成果なしと見られ、木の腕が選ばれなくなった (pk1・timtab1 4T の mn で木 4 回・改善 1 万回)
+                            let new_ts = if super::gapalloc::has('s') {
+                                let (tg, tn) = (ga.tgain[0] + ga.tgain[1], (ga.n[0][0] + ga.n[1][0]) as f64);
+                                let m = tg / (tn + 1.0);
+                                let mt = (ga.tticks[0] + ga.tticks[1]) / (tn + 1.0);
+                                let rate = |i: usize| (ga.tgain[i] + m) / (ga.tticks[i] + mt).max(1.0);
+                                let (rt, ri) = (rate(0), rate(1));
+                                let eff = if rt + ri > 0.0 { rt / (rt + ri) } else { 0.5 };
+                                Some(((tk0 - k0) * 2.0 * eff).max(unit).max(1.0))
+                            } else {
+                                None
+                            };
                             // `n`: 2 段の選び (上の段 木 / 改善の集まり、下の段 LCG・Local-MIP・FJLCG の磨き)
                             let role = if super::gapalloc::has('n') { self.ga_choose(&mut e, w) } else if ga.pick(&[true, true], w) == 1 { ROLE_LCG } else { ROLE_TREE };
                             if role == ROLE_IMP {
@@ -568,6 +586,9 @@ impl Shared {
                                 self.role.store(ROLE_LCG, Ordering::Release);
                             } else {
                                 e.ga_ts = Some((tk0, p_now));
+                            }
+                            if let Some(v) = new_ts {
+                                e.ga_tslice = v;
                             }
                         }
                     }
@@ -593,7 +614,7 @@ impl Shared {
 
 /// `g`: LCG の学んだ節の重み。長さ 2 以上は (1/2)^長さ。長さ 1 (大域の境界の締め) は、このスレッドが控えた大域の範囲のうち除いた割合
 /// ([`super::domain::vol_cut`]。0-1 列の固定は 1/2 で (1/2)^1 と同じ。整数列を 1 ずつ締める節は、範囲の値の数で割った分になる)
-struct GainW {
+pub(crate) struct GainW {
     lo: Vec<f64>,
     up: Vec<f64>,
     /// 数えた節 (文字の並びのハッシュ)。同じ節を学び直しても除く空間は増えないので 2 回目からは 0 (assign1-5-8 の 4T では、
@@ -610,8 +631,12 @@ impl GainW {
     fn new(p: &MipProblem) -> Self {
         Self { lo: p.col_lo.clone(), up: p.col_up.clone(), seen: Default::default(), dup: 0, rem: 1.0, union: has('u') }
     }
+    /// 試作 `LCGLPARM` ([`super::lcglparm`]): `u` の形 (和集合の見積り) にいつもする
+    pub(crate) fn new_union(p: &MipProblem) -> Self {
+        Self { union: true, ..Self::new(p) }
+    }
     /// 節の成果 (`u` なら和集合の見積りの増分)
-    fn weight(&mut self, p: &MipProblem, c: &[Lit]) -> f64 {
+    pub(crate) fn weight(&mut self, p: &MipProblem, c: &[Lit]) -> f64 {
         let w = self.weight0(p, c).clamp(0.0, 1.0);
         if !self.union {
             return w;
@@ -621,7 +646,7 @@ impl GainW {
         d
     }
     /// 閉じたときの成果 (`u` なら残りの割合の全部、さもなくば 1)
-    fn close(&mut self) -> f64 {
+    pub(crate) fn close(&mut self) -> f64 {
         if !self.union {
             return 1.0;
         }
@@ -790,6 +815,8 @@ struct H<'a> {
     synced: u64,
     window: u64,
     rstop: &'a AtomicBool,
+    /// 試作 `LCGLPARM` ([`super::lcglparm`]): 途中の段の LP (腕 1 の区切りだけ解く。LP は葉の LP と同じ置き場 `lp`)
+    nlp: super::lcglparm::NodeLp,
 }
 
 /// 葉の LP の結果 (証明の行は (係数, 右辺, 数値の誤差の見積もり))。前処理の LCG の葉 ([`super::prelcg`] の `q`) も使う
@@ -912,6 +939,13 @@ impl Host for H<'_> {
             }
         }
     }
+    fn node_lp(&mut self, d: &Domain, conflicts: u64) -> Leaf {
+        if !super::lcglparm::on() {
+            return Leaf::Unknown;
+        }
+        let lim = if self.nlp.on { self.limit() } else { f64::INFINITY };
+        self.nlp.run(&mut self.lp, self.p, d, lim, self.deadline, conflicts)
+    }
     fn leaf(&mut self, d: &Domain) -> Leaf {
         let p = self.p;
         // `q`: 連続列の残る葉は待ち行列に出して先へ進む
@@ -928,6 +962,9 @@ impl Host for H<'_> {
             return Leaf::Pending(self.next_t);
         }
         let limit = self.limit();
+        if super::lcglparm::on() {
+            self.nlp.leaf();
+        }
         match solve_leaf(&mut self.lp, p, &d.lo, &d.up, &self.x0, limit, self.deadline, Some(self.sh), has('f')) {
             LeafLp::Feas(x) => Leaf::Feasible(x),
             LeafLp::Inf(r) => {
@@ -1052,8 +1089,10 @@ pub(crate) fn spawn(
             let obj: Vec<(usize, f64)> = (0..p.n).filter(|&j| p.cost[j] != 0.0).map(|j| (j, p.cost[j])).collect();
             let rstop = AtomicBool::new(false);
             let window = (cores.saturating_sub(1)).max(1) as u64;
-            let mut h = H { p, sh, lp: None, best: f64::INFINITY, own_lim: f64::INFINITY, deadline, x0: Vec::new(), queue: leafq, next_t: 0, synced: 0, window, rstop: &rstop };
+            let mut h = H { p, sh, lp: None, best: f64::INFINITY, own_lim: f64::INFINITY, deadline, x0: Vec::new(), queue: leafq, next_t: 0, synced: 0, window, rstop: &rstop, nlp: Default::default() };
             let mut seen = 0u64;
+            // 試作 `LCGLPARM`: 普通の探索の区切りごとに、途中の段の LP を使うかを成果 ÷ 手間の Thompson 抽出で選ぶ
+            let mut lparm = super::lcglparm::on().then(|| super::lcglparm::Arm::new(p, 0x4C50_4152_4D00_0004));
             let mut gw = GainW::new(p);
             // 1 区切りの手間: 前の区切りの間に 0 番のスレッドが使った手間 (最初は起こすまでの手間)。0 番のスレッドが取り込んでいなければ前のまま
             let mut budget = ticks0.max(f64::MIN_POSITIVE);
@@ -1344,14 +1383,24 @@ pub(crate) fn spawn(
                     acc.end = if closed { super::lcg::End::Closed } else if acc.end == super::lcg::End::Closed { super::lcg::End::Timeout } else { acc.end };
                     acc
                 } else {
-                    eng.solve_under(
-                        p,
-                        logic.as_mut(),
-                        &Params { budget_ticks: budget, deadline, max_len, obj: &obj, phase: Vec::new(), stop: Some(if leafq { &rstop } else if kickable { &sh.cube_kick } else { &sh.stop }), max_restarts: 1 },
-                        &mut h,
-                        &[],
-                    )
-                    .1
+                    // 試作 `LCGLPARM`: 区切りの頭で腕を選ぶ (LP はこの区切りの手間の予算の中で解く)
+                    if let Some(a) = lparm.as_mut() {
+                        a.begin(&mut h.nlp, budget);
+                    }
+                    let o = eng
+                        .solve_under(
+                            p,
+                            logic.as_mut(),
+                            &Params { budget_ticks: budget, deadline, max_len, obj: &obj, phase: Vec::new(), stop: Some(if leafq { &rstop } else if kickable { &sh.cube_kick } else { &sh.stop }), max_restarts: 1 },
+                            &mut h,
+                            &[],
+                        )
+                        .1;
+                    if let Some(a) = lparm.as_mut() {
+                        let closed = o.end == super::lcg::End::Closed && !(super::lcgprimal::taint_guard() && eng.is_tainted());
+                        a.end(&mut h.nlp, p, &o, closed);
+                    }
+                    o
                 };
                 if cube_dom.is_some() {
                     let el = t.elapsed().as_secs_f64();
@@ -1566,6 +1615,10 @@ pub(crate) fn spawn(
                     }
                     sh.role.store(ROLE_TREE, Ordering::Release);
                 }
+            }
+            // 試作 `LCGLPARM`: 腕ごとの選ばれた回数・成果・手間と途中の段の LP の数えを 1 行 (標準エラー) 出す
+            if let Some(a) = lparm.as_ref() {
+                eprintln!("{}", a.line("thread", &h.nlp));
             }
             if lcgp_on && env_str!("ENOMOTO_MIP_LOG").is_some() {
                 eprintln!("MIP: LCGPRIMAL (LCG thread): most integer columns fixed before a conflict {:.4} (1 = found a solution), limit {:.6e}", eng.primal_frac, sh.limit());
@@ -1795,6 +1848,31 @@ impl Shared {
             l.note(k, r, used);
         }
         up
+    }
+
+    /// 試作 `GAPALLOC` の `i` (HEAD5 経由の利用者の方針): ノードを取れない木のスレッドが回す改善の腕を、下の段で選ぶ (Local-MIP 1・FJLCG の磨き 2。
+    /// LCG は専用のスレッドが回すので選ばない)。暫定解がない、または 1 切れの長さ (LCG の区切りの手間の平均) がまだないときは `None`
+    pub(crate) fn idle_pick(&self) -> Option<(u8, f64)> {
+        if !self.limit().is_finite() || self.closed.load(Ordering::Relaxed) {
+            return None;
+        }
+        let mut e = self.eff.lock().unwrap();
+        if e.ga_lt.1 == 0 {
+            return None;
+        }
+        let slice = e.ga_lt.0 / e.ga_lt.1 as f64;
+        let low = e.ga_low.get_or_insert_with(|| super::gapalloc::ShareAlloc::new(3, 0x6A9C_110C_5EED_0003));
+        Some((low.pick(&[false, true, true], f64::INFINITY) as u8, slice))
+    }
+
+    /// 試作 `GAPALLOC` の `i`: ノードを取れない木のスレッドが回した改善の腕 `k` の成果 (始めの目的値 `z0` から `z1` への相対改善、定数項を除く) と手間を
+    /// 下の段に記す
+    pub(crate) fn idle_note(&self, k: u8, z0: f64, z1: f64, used: f64) {
+        let r = if z0.is_finite() && z1 < z0 { super::lcgprimal::rel_imp(z0, z1) } else { 0.0 };
+        let mut e = self.eff.lock().unwrap();
+        if let Some(l) = e.ga_low.as_mut() {
+            l.note(k as usize, r, used);
+        }
     }
 
     /// 試作 `GAPALLOC` の `n` (入れ替わりのスレッドの側): 改善の腕の 1 切れを終えた。成果を記して次の役を選ぶ

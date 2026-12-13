@@ -1,0 +1,26 @@
+HNFPRE: round 0 eq 102 int_eq 0 rat_skip 0 comps 0 done 0 gave_up 0 cols 0 rank 0 fixes 0 congs 0 (gen 0, tighten 0, max_mod 0) infeasible false (0.000s) gave_up_why 0/0/0
+HNFPRE: round 0 tightened 0 columns
+MIP: ROWDOM: stopped by the efficiency bound is below the presolve marginal efficiency after 0 pairs (0.000s, expected Some(0.13889977563234596)s by the measured seconds per tick, time left None)
+EARLYHEUR: ran [trivial] found none objective - ticks 4.319904e7 (solve so far 5.905533e9) secs 0.0742 at 0.145s
+SEPPROF restarts 0 rounds 5 (ms/round): round 197.0 | face prep 0.0 face LP 0.0 (0 solves, 0 used) | pool 0.1 select 0.1 add_rows 0.5 LP 1.7 remove 0.4
+SEPPROF restarts 0   sep@cur 153.1: setup 0.3 rows 3.9 zerohalf 0.0 clique 0.1 implbd 0.0 path_highs 127.8 path 16.2 tab_select 0.0 tab_btran_agg 0.6 tab_gen 3.5 mcf 0.7 finish(in) 2.9 | raw 670 fin 306
+SEPPROF restarts 0   sep@face 0.0: setup 0.0 rows 0.0 zerohalf 0.0 clique 0.0 implbd 0.0 path_highs 0.0 path 0.0 tab_select 0.0 tab_btran_agg 0.0 tab_gen 0.0 mcf 0.0 finish(in) 0.0 | raw 0 fin 0
+SEPPROF restarts 0   tableau (parallel form, main thread) per round: btran 0.0 aggregate 0.0 send wait 0.0 drain wait 0.0 | rows 0
+SEPPROF restarts 0   generate_cuts (this thread) per round: calls 9065 mean nnz 314 substituted 9065 raw 134 | subst 26.1 cmir 65.0 extcover 0.3 flowcover 33.4
+SEPPROF restarts 0   cands/chosen per round: rows 3.0/1.8 (face 0.0/0.0, chosen mean nnz 17) path_highs 17.8/0.8 (face 0.0/0.0, chosen mean nnz 13) path 8.0/0.2 (face 0.0/0.0, chosen mean nnz 18) tableau 6.2/0.0 (face 0.0/0.0, chosen mean nnz 0)
+FACETIME root restarts 0 rounds 5: sep 0.56s (face 0.00s, 0 vertices), LP 0.01s, loop 1.49s, obj 3.3449699680e2
+MIP: RLPPU ROOTLPP: rounds 1, objective propagation would fix 0 (tightened 0), reduced costs of the current LP would fix 0, applied: fixed 0 (LP re-solves 0), cutoff 3.9579810490e2, thread 0
+HNFPRE: round 0 eq 101 int_eq 0 rat_skip 0 comps 0 done 0 gave_up 0 cols 0 rank 0 fixes 0 congs 0 (gen 0, tighten 0, max_mod 0) infeasible false (0.000s) gave_up_why 0/0/0
+HNFPRE: round 0 tightened 0 columns
+MIP: ROWDOM: 0 dominated sides of 491 rows (0 rows dropped, 0 ranged rows lose one side), 3010 pairs compared (0.018s)
+SEPPROF restarts 1 rounds 10 (ms/round): round 211.9 | face prep 0.0 face LP 0.0 (0 solves, 0 used) | pool 0.0 select 0.1 add_rows 0.5 LP 1.9 remove 0.3
+SEPPROF restarts 1   sep@cur 103.1: setup 0.2 rows 2.7 zerohalf 0.0 clique 0.1 implbd 0.0 path_highs 82.5 path 14.1 tab_select 0.0 tab_btran_agg 0.5 tab_gen 2.7 mcf 0.3 finish(in) 1.9 | raw 502 fin 203
+SEPPROF restarts 1   sep@face 0.0: setup 0.0 rows 0.0 zerohalf 0.0 clique 0.0 implbd 0.0 path_highs 0.0 path 0.0 tab_select 0.0 tab_btran_agg 0.0 tab_gen 0.0 mcf 0.0 finish(in) 0.0 | raw 0 fin 0
+SEPPROF restarts 1   tableau (parallel form, main thread) per round: btran 0.0 aggregate 0.0 send wait 0.0 drain wait 0.0 | rows 0
+SEPPROF restarts 1   generate_cuts (this thread) per round: calls 9200 mean nnz 230 substituted 9200 raw 50 | subst 21.4 cmir 34.6 extcover 0.3 flowcover 24.7
+SEPPROF restarts 1   cands/chosen per round: rows 1.0/0.4 (face 0.0/0.0, chosen mean nnz 16) clique 0.3/0.1 (face 0.0/0.0, chosen mean nnz 32) path_highs 7.5/0.7 (face 0.0/0.0, chosen mean nnz 177) path 3.5/0.2 (face 0.0/0.0, chosen mean nnz 18) tableau 7.9/0.5 (face 0.0/0.0, chosen mean nnz 800)
+FACETIME root restarts 1 rounds 10: sep 0.95s (face 0.00s, 0 vertices), LP 0.02s, loop 2.20s, obj 3.4086466595e2
+MIP: RLPPU ROOTLPP: rounds 1, objective propagation would fix 0 (tightened 0), reduced costs of the current LP would fix 0, applied: fixed 0 (LP re-solves 0), cutoff 3.8074825082e2, thread 0
+MIP: MEMCAP: tid 0 limit 3816 MB peak rss 143 MB level-reads 0/0/0 first-at 0.0/0.0/0.0 s; strips 0 local dse 0 basis 0 pool dse 0 basis 0 siblu 0
+MIP: RCSTRONG: knapsack row (all threads, cumulative): calls 2, pruned 0, tightened 0, built 1 (mean length 617.0)
+{"status": "node_limit", "objective": 380.74825119999997, "bound": 340.8649686377531, "nodes": 1, "time": 16.837950215999626}
