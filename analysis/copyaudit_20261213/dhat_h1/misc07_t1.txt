@@ -1,0 +1,41 @@
+# /tmp/claude-0/-home-user-enomoto-solver/08eb5d8d-b4a7-54ec-a1ad-005b2c1f78a3/scratchpad/prof/h1/misc07_t1.dhat.json mode=heap 総 34863.3 MB / 33291084 回
+    2033.2 MB   5.8%      37810 回  lu.rs:1823  clone
+    1638.1 MB   4.7%      83785 回  lu.rs:3803  <_core::simplex::lu::EtaFile as core::clone::Clone>::clone
+    1581.5 MB   4.5%     607643 回  cuts.rs:524  _core::mip::cuts::substitute
+    1266.4 MB   3.6%      90266 回  lu.rs:1368  <_core::simplex::lu::MarkowitzState>::peel_column_singletons
+    1118.8 MB   3.2%    2282545 回  cuts.rs:1521  _core::mip::cuts::cmirdelta_extend
+    1046.1 MB   3.0%      68558 回  lu.rs:1867  with_counts
+    1016.6 MB   2.9%      37810 回  lu.rs:1822  clone
+     873.9 MB   2.5%     379614 回  separation.rs:10753  {closure#0}
+     819.1 MB   2.3%      83785 回  lu.rs:3801  <_core::simplex::lu::EtaFile as core::clone::Clone>::clone
+     745.8 MB   2.1%    2282545 回  cuts.rs:554  {closure#0}
+     667.7 MB   1.9%     302175 回  cuts.rs:3736  {closure#16}
+     572.7 MB   1.6%     385366 回  lcg.rs:2555  {closure#17}
+     489.9 MB   1.4%     919017 回  mip_lp.rs:1185  <_core::simplex::mip_lp::TwoStageLp>::build_std
+     489.9 MB   1.4%       3696 回  sparse.rs:817  from_groups
+     489.9 MB   1.4%       3696 回  sparse.rs:838  from_groups_transposed
+     437.8 MB   1.3%      19597 回  lu.rs:3833  with_capacity
+     434.2 MB   1.2%    1210462 回  cuts.rs:1118  new
+     383.6 MB   1.1%      30717 回  slope_intercept_dual.rs:4470  <_core::simplex::slope_intercept_dual::ColCache>::build
+     383.6 MB   1.1%      30717 回  slope_intercept_dual.rs:4471  <_core::simplex::slope_intercept_dual::ColCache>::build
+     383.6 MB   1.1%      30717 回  slope_intercept_dual.rs:4472  <_core::simplex::slope_intercept_dual::ColCache>::build
+     383.6 MB   1.1%      30715 回  slope_intercept_dual.rs:4509  <_core::simplex::slope_intercept_dual::ColCache>::intercept_problem
+     383.6 MB   1.1%      30715 回  slope_intercept_dual.rs:4512  <_core::simplex::slope_intercept_dual::ColCache>::intercept_problem
+     383.6 MB   1.1%      30715 回  slope_intercept_dual.rs:4513  <_core::simplex::slope_intercept_dual::ColCache>::intercept_problem
+     369.3 MB   1.1%     354490 回  solver.rs:37451  <_core::mip::solver::Solver<_core::simplex::mip_lp::TwoStageLp>>::proof_absorb
+     314.7 MB   0.9%     166765 回  solver.rs:3452  flat_changes
+     314.2 MB   0.9%     159030 回  solver.rs:27795  <_core::mip::solver::Solver<_core::simplex::mip_lp::TwoStageLp>>::nl_eff_bounds
+     286.9 MB   0.8%       8652 回  lu.rs:492  new
+     273.6 MB   0.8%    2177435 回  lu.rs:2942  _core::simplex::lu::factorize_flat_markowitz_routed
+     267.1 MB   0.8%     302175 回  cuts.rs:1915  _core::mip::cuts::extended_cover_terms
+     255.7 MB   0.7%      30715 回  slope_intercept_dual.rs:4876  _core::simplex::slope_intercept_dual::solve_slope_intercept_dual_impl::<false>
+     255.7 MB   0.7%      30712 回  slope_intercept_dual.rs:2293  _core::simplex::slope_intercept_dual::warm_start_basis
+     234.3 MB   0.7%     226846 回  sparse.rs:542  new
+     218.9 MB   0.6%      19597 回  lu.rs:3832  with_capacity
+     213.6 MB   0.6%      47036 回  solver.rs:37092  <_core::mip::solver::Solver<_core::simplex::mip_lp::TwoStageLp>>::apply_dual_proofs
+     191.9 MB   0.6%      30715 回  slope_intercept_dual.rs:3693  <_core::simplex::slope_intercept_dual::RowBounds>::new
+     191.9 MB   0.6%      30715 回  slope_intercept_dual.rs:3694  <_core::simplex::slope_intercept_dual::RowBounds>::new
+     178.2 MB   0.5%       2644 回  slope_intercept_dual.rs:4696  <_core::simplex::slope_intercept_dual::PriceMat>::build
+     176.4 MB   0.5%      21255 回  slope_intercept_dual.rs:1433  {closure#2}
+     159.9 MB   0.5%      61430 回  slope_intercept_dual.rs:3644  <_core::simplex::slope_intercept_dual::RowDevCache>::new
+     158.3 MB   0.5%    1115904 回  cuts.rs:1948  _core::mip::cuts::extended_cover_terms
