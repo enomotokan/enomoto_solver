@@ -2659,7 +2659,7 @@ impl Engine {
     /// - `ENOMOTO_MIP_LCGTKX` (既定は入、`0`・`off` で切): どの LCG の探索 (前処理の PRELCG・根の ROOTLCG・専用スレッド・取り分の LCGBANK・サブ MIP の前段など) でも、
     ///   ふだん数えない仕事 (衝突解析の索引・説明の項・節の足し・付け直し・走査・行の締め・LINLEARN の解析、[`crate::ticks::lcg_count`]) を
     ///   手間に数える (今は DET1T の `k` の LCGBANK・ROOTLCG と PRELCG の `w`・サブ MIP の前段の間だけ)。
-    /// - `ENOMOTO_MIP_LCGTK_DIAG=2`: 1 回ごとに `LCGTK2:` の行 (壁時計の秒・手間の増え・数えたか・衝突の数・学んだ節の文字の数・
+    /// - `ENOMOTO_MIP_LCGTK_DIAG=2`: 1 回ごとに `LCGTK2:` の行 (回したスレッドの名前 (専用スレッドは `lcg`)・壁時計の秒・手間の増え・数えたか・衝突の数・学んだ節の文字の数・
     ///   部分ごとの生の数の増え・LCG の数 (いつも数える方) の増え) を標準エラーに出す (重みの当てはめ用)
     fn run_under(&mut self, p: &MipProblem, logic: Option<&mut LogicView>, prm: &Params, host: &mut dyn Host, assum: &[Lit]) -> (Out, Under) {
         let _lx = crate::ticks::lcg_extra_guard(crate::ticks::lcg_extra() || lcgtkx());
@@ -2678,7 +2678,8 @@ impl Engine {
         let dx: Vec<u64> = (0..crate::ticks::LX_N).map(|k| x1[k].wrapping_sub(x0[k])).collect();
         let lits: usize = r.0.learned.iter().map(|c| c.len()).sum();
         eprintln!(
-            "LCGTK2: wall {:.6} ticks {:.0} extra {} conflicts {} learned {} lits {} raw {:?} lx {:?}",
+            "LCGTK2: thr {} wall {:.6} ticks {:.0} extra {} conflicts {} learned {} lits {} raw {:?} lx {:?}",
+            std::thread::current().name().unwrap_or("-"),
             w0.elapsed().as_secs_f64(),
             crate::ticks::total() - t0,
             crate::ticks::lcg_extra() as u8,
