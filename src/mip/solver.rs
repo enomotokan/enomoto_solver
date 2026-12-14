@@ -9825,7 +9825,16 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
             // 試作 `ENOMOTO_MIP_IMPLINT_TU2` (src/mip/implint_tu.rs)
             super::implint_tu::cut_mask(p, params.verbose && !params.submip)
         } else {
-            let b = p.implied_integers();
+            let mut b = p.implied_integers();
+            // 診断 `ENOMOTO_MIP_IMPLINT_ADD=<file>` (切り分け専用、正しさは保証しない): ファイルの各行の先頭の列番号にも暗黙の整数の印を足す
+            // (前処理なし `ENOMOTO_MIP_NO_PRESOLVE` で、HiGHS の `HIGHS_IMPLINT_DUMP` の元の列番号を渡す。analysis/worse_dual2_20261212 の 24 節)
+            if let Some(f) = env_str!("ENOMOTO_MIP_IMPLINT_ADD").filter(|_| !params.submip) {
+                for j in std::fs::read_to_string(f).unwrap_or_default().lines().filter_map(|l| l.split_whitespace().next()?.parse::<usize>().ok()) {
+                    if j < p.n {
+                        b[j] = true;
+                    }
+                }
+            }
             // 診断 `ENOMOTO_MIP_IMPLINT_SCALE_LOG` (src/mip/implint_scale.rs): 倍率つきの暗黙の整数の本数を出す (振る舞いは変えない)
             if env_str!("ENOMOTO_MIP_IMPLINT_SCALE_LOG").is_some() && !params.submip {
                 super::implint_scale::log(p, &b);
