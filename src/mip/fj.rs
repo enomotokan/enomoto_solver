@@ -642,6 +642,12 @@ pub(crate) fn root_hold(name: &'static str, extra: usize) {
     }
 }
 
+/// `c`: 手伝いのスレッドが自分で持つ見張り (スレッドに移し、スレッドの終わりで落とす。決まった所で下ろす [`root_hold`] と違い、
+/// 空きの数が時刻で決まる)。口を使わないなら何もしない見張り
+pub(crate) fn thread_hold(extra: usize) -> ParHold {
+    ParHold::enter(if root_on() { extra } else { 0 })
+}
+
 /// `c`: 名前 `name` の区間の本数
 pub(crate) fn root_count(name: &'static str) -> usize {
     ROOT_HOLDS.with(|h| h.borrow().iter().filter(|(n, _)| *n == name).map(|(_, p)| p.0).sum())
@@ -670,8 +676,13 @@ thread_local! {
 }
 
 fn hold_wanted() -> bool {
+    // 止めの合図が立っていれば、どちらの印でも休まない (止める側が join で待つ。[`FJ_HOLD`] も、それを立てた根の LP の区間から
+    // 下ろさずに抜けて join する道 (1 スレッドの根の LCG で閉じたとき) があるので、合図を先に見る)
+    if HOLD_STOP.with(|h| h.borrow().as_ref().is_some_and(|f| f())) {
+        return false;
+    }
     (FJ_THREAD.with(|f| f.get()) && FJ_HOLD.load(std::sync::atomic::Ordering::Relaxed))
-        || (SEARCH_ID.with(|f| f.get()).is_some_and(|i| i >= free_cores()) && !HOLD_STOP.with(|h| h.borrow().as_ref().is_some_and(|f| f())))
+        || SEARCH_ID.with(|f| f.get()).is_some_and(|i| i >= free_cores())
 }
 
 /// 解探しのスレッドの休みの点 (区切りで呼ぶ)。休む印が立っていれば下りるまで待ち、待った秒を時間の枠に足す

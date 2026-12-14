@@ -67,14 +67,16 @@ pub(super) fn cutpar_adapt_on() -> bool {
     env_str!("ENOMOTO_MIP_CUTPAR_ADAPT").is_some_and(|v| v != "0")
 }
 
-/// 試作 `ENOMOTO_MIP_CUTFLAT` (既定は切、文字を重ねる。analysis/worse_dual2_20261212 の 19・20 節): 根のカットのループの時間の上限を越えた後の止め方。
+/// `ENOMOTO_MIP_CUTFLAT` (2026-12-13 から既定 `af`、文字を重ねる。`=0`・`off` で全部切 (前の形)、`=a` や `=f` で片方だけ。analysis/worse_dual2_20261212 の 19・20 節):
+/// 根のカットのループの止め方。既定にしたのは a と f (P58 + lcgproof の 1T 種 1・4T 種 1・2 で解けた数は同じ、時間は中立。puriri は木に入る時刻 510 → 178 秒、
+/// uccase9 は根の下界 10865.7 → 10873.9。20.2・20.3 節)。b・c・d・e・g は試作のまま (d・e は早く止めすぎる、g は CUTCAP_OFF と並べて判断)。
 /// `a`: 直前のラウンドで目的値が動かなかったら最少のラウンド数を待たずに止める。`b`: 1 回のカットの LP の時間の上限を、ループの上限の残り
 /// (残りが無ければこのループで最適まで解けたカットの LP の最長の秒) までにする。`c`: カットの LP が時間の上限で止まってカットを外したら止める。
 /// `g`: 上限を越えても、直前のラウンドの速さがループの平均以上なら上限で止めない。`e`: `d` の平均を解き始めからの平均にする。`f`: 速さが平均以上なら停滞と数えない (下回っても今の判定のまま)。
 /// `d` (21 節): 停滞の判定を「このラウンドの上がり ÷ 秒」と「根の LP からの平均の上がり ÷ 秒」の比べにする (上限を越える前から効く)。
 /// neos-3216931-puriri 1T は 1 ラウンド目で上限を越えた後、目的値の動かないラウンドを最少 8 ラウンドの規則で回し、うち 2 回は LP が 60 秒 x 2 で止まっていた
 pub(super) fn cutflat(c: char) -> bool {
-    env_str!("ENOMOTO_MIP_CUTFLAT").is_some_and(|v| v.contains(c))
+    env_def!("ENOMOTO_MIP_CUTFLAT", "af").is_some_and(|v| v.contains(c))
 }
 
 thread_local! {
@@ -292,6 +294,22 @@ pub(super) fn stall_scale(obj: f64, prev: f64, off: f64, submip: bool) -> f64 {
 /// 今の尺度の 1e-4 (0.058) はギャップの半分にあたり、伸びていても停滞と数えて 6 ラウンドで止めていた
 pub(super) fn stall_gapscale() -> bool {
     env_str!("ENOMOTO_MIP_STALL_GAPSCALE").is_some_and(|v| v != "0")
+}
+
+/// 試作 `ENOMOTO_MIP_GAINSCALE` (既定は切、analysis/worse_dual2_20261212 の 25・26 節): 根のカットのループの停滞の判定 (相対変化 1e-4 以下を数える) と
+/// 表のカットの非零の予算 (`ENOMOTO_MIP_TAB_NNZ_CBC`、`sep_last_gain` が `ENOMOTO_T_MIP_TAB_NNZ_GAIN` 以下でかける) の尺度を、|目的値| から
+/// 根の LP からの伸びの合計 G (ループの始めの目的値からの伸び) に替える。閾値は今のまま。HiGHS の `HighsSeparation::separate` も伸びを始めからの伸びと
+/// 比べて止める。germanrr (目的値 4.6e7) は 1 ラウンド 1 万近く伸びても |目的値| の 1e-4 に届かず停滞と数え、表の予算も 6 ラウンド目からかかっていた。
+/// 値に `s` を含めばサブ MIP にも効かせる (なければ外側だけ)
+pub(super) fn gainscale() -> Option<bool> {
+    env_str!("ENOMOTO_MIP_GAINSCALE").filter(|v| *v != "0" && *v != "off").map(|v| v.contains('s'))
+}
+
+/// [`gainscale`] の尺度: 効かせる求解で G = obj − first_obj > 0 なら G、そうでなければ `None` (今の尺度)
+fn gainscale_div(obj: f64, first_obj: f64, submip: bool) -> Option<f64> {
+    let sub = gainscale()?;
+    let g = obj - first_obj;
+    (g > 0.0 && (sub || !submip)).then_some(g)
 }
 
 /// 試作 `ENOMOTO_MIP_STALL_GAIN=x[s][w]` (既定では使わない、analysis/gainstall_20261122): 根のカットのループの停滞の尺度を始めからの伸びにする閾値 x、
@@ -2678,17 +2696,6 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     break;
                 }
             }
-            // 試作 `ENOMOTO_MIP_RR2_RESUME=c` ([`super::solver::rr2_resume_cap_on`]): 続け直したループが上限 (`m` で抜けた時点までのループの秒) を超えたら止める
-            if let Some((cap, t0, tk0)) = self.rr2_resume_cap.filter(|_| round_ctr >= 1) {
-                let el = if super::solver::rr2_det() { (crate::ticks::total() - tk0) * 1e-9 } else { t0.elapsed().as_secs_f64() };
-                if el > cap {
-                    if self.params.verbose {
-                        eprintln!("MIP: RR2_RESUME c: the resumed cut loop reached its cap {cap:.2}s ({el:.2}s, {round_ctr} rounds); stop");
-                    }
-                    cutstop = "rr2_resume_cap";
-                    break;
-                }
-            }
             if l63_cut && round_ctr >= l63_min && !self.early_restart {
                 if let Some(w) = self.lose6_3_cut_restart_due() {
                     // 値に `h` があれば根のヒューリスティクスは飛ばさない (その中の早めの再スタートの判定に任せる)
@@ -3283,7 +3290,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             // `CUTHARD`: 上限を越えたら 1 ラウンド目の後は最低の回り数を待たない
             let min_rounds = if cut_hard { min_rounds.min(1) } else { min_rounds };
-            // 試作 `ENOMOTO_MIP_CUTFLAT` の `a`: 上限を越えた後、直前のラウンドで目的値が動かなかったら最少のラウンド数を待たない
+            // `ENOMOTO_MIP_CUTFLAT` の `a` (既定): 上限を越えた後、直前のラウンドで目的値が動かなかったら最少のラウンド数を待たない
             let min_rounds = if cs_outer && cutflat('a') && ext_hist.len() >= 2 && now - cap_base > time_cap && round >= 1 && {
                 let k = ext_hist.len();
                 ext_hist[k - 1] <= ext_hist[k - 2] + 1e-9 * ext_hist[k - 1].abs().max(1.0)
@@ -5160,6 +5167,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 let nfrac = fr_now.len();
                 let fsum = frac_sum(&fr_now);
                 let reldiff = (obj - prev_obj) / stall_scale(obj, prev_obj, p.offset, self.params.submip);
+                // 試作 `ENOMOTO_MIP_GAINSCALE` ([`gainscale`]、既定は切): 停滞の相対変化の尺度を、根の LP からの伸びの合計 G = obj − first_obj にする
+                // (閾値 1e-4 はそのまま。G ≤ 0 なら今の尺度)
+                let reldiff = match gainscale_div(obj, first_obj, self.params.submip) {
+                    Some(g) => (obj - prev_obj) / g,
+                    None => reldiff,
+                };
                 // 試作 `ENOMOTO_MIP_STALL_GAPSCALE` ([`stall_gapscale`]、既定は切): 尺度を、ラウンドの始めの残りのギャップ
                 // (打ち切り値 − 前のラウンドの目的値) が今の尺度より小さければそれにする (閾値 1e-4 はそのまま)
                 let reldiff = if stall_gapscale() && !self.params.submip {
@@ -5460,6 +5473,20 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 prev_nfrac = nfrac;
             }
             self.sep_last_gain = (obj - prev_obj) / obj.abs().max(prev_obj.abs()).max(1.0);
+            // 試作 `ENOMOTO_MIP_GAINSCALE` ([`gainscale`]): 表のカットの非零の予算の伸び (閾値 `ENOMOTO_T_MIP_TAB_NNZ_GAIN`) も同じく G で割る
+            if let Some(g) = gainscale_div(obj, first_obj, self.params.submip) {
+                self.sep_last_gain = (obj - prev_obj) / g;
+            }
+            // 試作 `ENOMOTO_MIP_STALL_GAIN=x` ([`stall_gain`]) のとき、表のカットの非零の予算 (`ENOMOTO_MIP_TAB_NNZ_CBC` の `ENOMOTO_T_MIP_TAB_NNZ_GAIN`) の
+            // 「伸び」も同じ尺度 (始めからの伸び G に対する Δ / G) で測る。予算は Δ / G ≤ x (停滞と数えるのと同じ) のラウンドの後でかかるよう、
+            // 予算の閾値 (既定 1e-4) に合わせて Δ / G を 1e-4 / x 倍した値を入れる。germanrr (目的値 4.6e7) は 1 万近い伸びでも |目的値| の
+            // 1e-4 に届かず、6 ラウンド目から予算で表の行が 3〜4 本に絞られていた (analysis/worse_dual2_20261212 の 25 節)
+            if let Some((x, _, _)) = stall_gain().filter(|&(_, sub, _)| sub || !self.params.submip) {
+                let g = obj - first_obj;
+                if g > 1e-9 * obj.abs().max(1.0) {
+                    self.sep_last_gain = (obj - prev_obj) / g * (1e-4 / x);
+                }
+            }
             prev_obj = obj;
             obj_hist.push(obj);
             ext_hist.push(obj);
