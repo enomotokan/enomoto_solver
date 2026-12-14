@@ -334,7 +334,7 @@ impl MipProblem {
                     }
                     ok
                 }) || (dual && self.cols[j].len() > 1 && self.cost[j] != 0.0 && dual_implint_multi() && {
-                    // 試作 `ENOMOTO_MIP_DUAL_IMPLINT_MULTI` (既定は切、analysis/cutgap_20261213 の 10.3 節): 1 本の行の判定を、列の入るどの行でも
+                    // `ENOMOTO_MIP_DUAL_IMPLINT_MULTI` (2026-12-14 から既定で入、analysis/cutgap_20261213 の 10.3 節): 1 本の行の判定を、列の入るどの行でも
                     // 成り立つ形に広げる。費用を下げる向きに x_j を動かすのを止める側 (行ごとに上の `side` と同じ) が、どの行でも無限か
                     // 整数 (side / a が整数) で、他の列が (暗黙の) 整数で係数の比も整数なら、最適解の x_j は境界か、ある行の側を等号に
                     // する値なので整数。assign1-5-8 の超過分の列 (5 本の行に入る) を HiGHS は implied integer と見なす
@@ -759,13 +759,14 @@ mod tests {
     }
 }
 
-/// 試作 `ENOMOTO_MIP_DUAL_IMPLINT_MULTI` (既定は切、analysis/cutgap_20261213 の 10.3 節): 双対側の暗黙の整数の判定
-/// ([`MipProblem::implied_integers`]) を、2 本以上の行に入る列にも使う
+/// `ENOMOTO_MIP_DUAL_IMPLINT_MULTI` (2026-12-14 から既定は `1`、`=0`・`off` で前の形。analysis/cutgap_20261213 の 10.3 節、FKBv の試作、
+/// HEAD5 の依頼・利用者の承認): 双対側の暗黙の整数の判定 ([`MipProblem::implied_integers`]) を、2 本以上の行に入る列にも使う。
+/// 根拠: assign1-5-8 の根の閉じ方 0.092 → 0.337 (HiGHS と同じ)、型 Q のほかの 5 問は変わらない。`h` は既定に含めない
 pub(crate) fn dual_implint_multi() -> bool {
-    env_str!("ENOMOTO_MIP_DUAL_IMPLINT_MULTI").is_some_and(|v| v != "0")
+    env_def!("ENOMOTO_MIP_DUAL_IMPLINT_MULTI", "1").is_some()
 }
 
 /// [`dual_implint_multi`] の文字 `h`: HiGHS と同じ範囲 (費用を問わず、全部の行の両側の辺が整数) の判定も使う
 pub(crate) fn dual_implint_multi_h() -> bool {
-    env_str!("ENOMOTO_MIP_DUAL_IMPLINT_MULTI").is_some_and(|v| v.contains('h'))
+    env_def!("ENOMOTO_MIP_DUAL_IMPLINT_MULTI", "1").is_some_and(|v| v.contains('h'))
 }
