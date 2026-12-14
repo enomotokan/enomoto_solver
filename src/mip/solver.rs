@@ -4236,8 +4236,9 @@ type ParsbItem = (usize, usize, Vec<(usize, f64, f64)>, SolveLimits, u8);
 /// 試作 `ENOMOTO_MIP_PARSB` の `q` (analysis/lcgprimal_20261211 の 17 節): 強分枝の子の LP を、組の終わりを待たずに途切れなく解く作業のスレッド。
 /// 主は候補に着くたびに、まだ誰も取っていない子が作業のスレッドの数より少なければ、次の信頼できない候補の子を足す。作業のスレッドは
 /// 空いた順に足された子を 1 つずつ取って解き (どのスレッドが解いても同じ元の複製から解くので、結果は取った順によらない)、主は当てはめる
-/// 候補の子の結果だけを待つ。木の中では、取る前に待っている木のスレッドの数 + 1 を見て、自分の番号がそれ以上なら抜ける (木の仕事が
-/// 来たら手を返す。番号 0 は抜けない)。落とす ([`Drop`]) と止める合図を立て (解いている子の LP も打ち切る)、作業のスレッドを待つ
+/// 候補の子の結果だけを待つ。木の中では、作業のスレッドは待っている木のスレッドの数まで立て、取る前に今の待っている木のスレッドの数を
+/// 見て、自分の番号がそれ以上なら抜ける (木の仕事が来たら手を返す。2026-12-14 の直し: 前は数 + 1 で番号 0 は抜けず、主と合わせて
+/// 空いたコアより 1 本多く走っていた。P58 4T で約 5% 遅かった)。落とす ([`Drop`]) と止める合図を立て (解いている子の LP も打ち切る)、作業のスレッドを待つ
 struct ParsbPipe {
     sh: std::sync::Arc<ParsbPipeSh>,
     hs: Vec<std::thread::JoinHandle<(f64, f64)>>,
@@ -4355,7 +4356,7 @@ fn parsb_solve_one<L: MipLp>(base: &L, it: &ParsbItem, offset: f64, n: usize, sb
 }
 
 /// 試作 `ENOMOTO_MIP_PARSB` の `q`: [`ParsbPipe`] の作業のスレッド `t` の繰り返し。止める合図、木の中で手を返すとき (待っている木の
-/// スレッドの数 + 1 が `t` 以下、`t` = 0 は返さない)、`ENOMOTO_MIP_DLSTRICT` の `p` で次の子の期限が過ぎたときは、子を取らずに抜ける
+/// スレッドの数が `t` 以下)、`ENOMOTO_MIP_DLSTRICT` の `p` で次の子の期限が過ぎたときは、子を取らずに抜ける
 #[allow(clippy::too_many_arguments)]
 fn parsb_pipe_work<L: MipLp>(t: usize, base: L, sh: &ParsbPipeSh, wp: Option<&WorkPool>, offset: f64, n: usize, sbrc: bool, lpinf: bool) -> (f64, f64) {
     use std::sync::atomic::Ordering::Relaxed;
@@ -4365,7 +4366,7 @@ fn parsb_pipe_work<L: MipLp>(t: usize, base: L, sh: &ParsbPipeSh, wp: Option<&Wo
             let mut g = sh.st.lock().unwrap();
             loop {
                 let leave = sh.stop.load(Relaxed)
-                    || (t > 0 && wp.is_some_and(|pl| t >= pl.idle.load(Relaxed).min(pl.threads) + 1))
+                    || wp.is_some_and(|pl| t >= pl.idle.load(Relaxed).min(pl.threads))
                     || (g.next < g.items.len() && super::dlstrict('p') && super::compsplit::dl_override(g.items[g.next].3.deadline).is_some_and(|d| Instant::now() >= d));
                 if leave {
                     g.live -= 1;
@@ -30241,7 +30242,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// 足すかを見始める候補の添字
     fn parsb_pipe_start(&mut self, snap: &L, nw: usize, cur: usize) -> ParsbPipe {
         // `ENOMOTO_MIP_MEMGUARD`: 作業のスレッドは LP の写しを 2 つ (元の複製と、子ごとの複製) 持つ
-        let tok = crate::memguard::acquire_n(crate::memguard::Kind::Sb, 2 * crate::memguard::est_lp(self.p.m, self.p.n, self.p.nnz), nw);
+        // 木の中では、作業のスレッドは待っている木のスレッドの数 (`nw` - 1) まで (主の分は数えない。主が当てはめや伝播で動く間も
+        // 空いたコアの数を越えない)。木を分け合う前 (根) は木の仕事が来ないので `nw` 本
+        let want = if self.pool.is_some() { nw - 1 } else { nw };
+        let tok = crate::memguard::acquire_n(crate::memguard::Kind::Sb, 2 * crate::memguard::est_lp(self.p.m, self.p.n, self.p.nnz), want);
         let k = tok.len().max(1);
         let keep_par = parsb_flags().is_some_and(|f| f.contains('p'));
         while !keep_par && self.parsb_pools.len() < k {
