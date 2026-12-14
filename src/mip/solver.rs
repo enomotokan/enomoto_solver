@@ -2612,6 +2612,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     objredo_g: [u64; 3],
     /// 試作 `ENOMOTO_MIP_OBJPROBE` ([`Self::objprobe_round`]) の状態
     pub(super) objp: ObjProbeState,
+    /// 試作 `ENOMOTO_MIP_LAZYPROBE` ([`super::lazyprobe`]) の状態
+    pub(super) lzp: super::lazyprobe::LazyProbeState,
     /// 強分枝の子の伝播の数え: [伝播で切れた子, 子の LP に渡した境界, ノードに置いた境界, 連鎖, 刈ったノード, 擬似費用に入れなかった子 (`SB_PROP_PSKIP`)、
     /// 入れ直した子 (`l`・`t`)、そのうち伝播なしの伸びが伝播つきと同じだった子、`t` の解き直しの時間 (ナノ秒)、`t` の解き直しの反復]
     sb_prop_stats: [u64; 10],
@@ -7447,12 +7449,13 @@ pub(crate) fn better_obj(z: f64, b: f64, scale: f64) -> bool {
 /// 取り消してカットのループに戻り、本来の止め方で最後まで回す (この根では `m` を止める。根のヒューリスティクスも飛ばさない)。
 /// `m` は残りのラウンドの見込みの秒を W にし、`e` は木の見込みの秒を W にするので食い違い、前の形では mik-250-20-75-4・n3div36・
 /// p200x1188c で `m` が 1〜7 ラウンドでループを抜け、根のヒューリスティクスも飛ばしたのに、終わりの判定で再スタートせずそのまま木に入っていた
-/// 試作 `ENOMOTO_MIP_RR2_HEURRESUME` (既定は切、analysis/cutgap_20261213 の 6.8 節): 根のヒューリスティクスの後の早めの再スタート
+/// `ENOMOTO_MIP_RR2_HEURRESUME` (**既定は入**、2026-12-14 に既定化、利用者の決定。`=0`・`off` で前の形。analysis/cutgap_20261213 の 6.8 節): 根のヒューリスティクスの後の早めの再スタート
 /// (被約費用の固定・RENS などの後、固定の割合の閾値) を決める時点で、根の終わりの判定 (`e` の式) を当てる。再スタートしないなら早めの再スタートを
 /// 立てず、残りの根のヒューリスティクスを飛ばさずに回す ([`rr2_resume_on`] と同じ考え。新しい固定の数は置かない)。
 /// 今は早めの再スタートを決めて残りのヒューリスティクスを飛ばした後、終わりの判定で再スタートしないことがある
 pub(crate) fn rr2_heur_resume_on() -> bool {
-    env_str!("ENOMOTO_MIP_RR2_HEURRESUME").is_some_and(|v| v != "0")
+    // 既定は入 (2026-12-14、利用者の決定: RR2_RESUME と同じく意図しない近道をふさぐ直しで、時間は中立)。`0`・`off` で前の形
+    !matches!(env_str!("ENOMOTO_MIP_RR2_HEURRESUME").as_deref(), Some("0") | Some("off"))
 }
 
 pub(crate) fn rr2_resume_on() -> bool {
@@ -9946,6 +9949,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         objredo_stats: [0; 3],
         objredo_g: [0; 3],
         objp: ObjProbeState::default(),
+        lzp: Default::default(),
         sb_prop_stats: [0; 10],
         sb_tighten_count: 0,
         sb_of_count: 0,
@@ -34923,87 +34927,6 @@ impl<'a, L: MipLp> Solver<'a, L> {
 
     /// 試作 `ENOMOTO_MIP_ROOTLPP` ([`rootlpp`]): 根の後の LP プロービング。時間と子の反復の上限は GAP1 u と同じ (外側の上限)、ギャップの門なし、
     /// 止めるのは STAGEEFF の `r`。計測用に、固定した整数列のうち根の LP の解で端数だった数・根の下界の変化・秒を 1 行出す
-    /// 試作 `ENOMOTO_MIP_CUTSTOP_RATE` ([`super::separation::cutstop_rate`]): Knuth の見積もりのために、今の根の LP から葉まで 1 本潜る。
-    /// 各段で最も端数の大きい整数列 (同点は番号の小さい列) を分けた子 2 つの LP を解き、(子 0 の下界, 子 1 の下界, 進んだ子の下界) を残して
-    /// (定数項込み。実行不能・打ち切りは +inf)、生きている子 (下界 < 打ち切り値) の 1 つへ `rng` で進む。子が両方刈られる・LP が整数・
-    /// 子の LP が解けない (反復の上限など)・期限で終わる。LP の状態と反復の数は戻す。返す値は (段の記録, 潜った LP の秒, LP の数)。
-    /// 反復の上限は ROOTLPP と同じ (`ENOMOTO_T_MIP_GAP1_PROBE_ITERMULT` × max(根の LP の反復 / 10, 100))
-    pub(super) fn cutrate_knuth_dive(&mut self, rng: &mut u64) -> Option<(Vec<(f64, f64, f64)>, f64, usize)> {
-        let p = self.p;
-        let lim = self.prune_limit();
-        if !lim.is_finite() {
-            return None;
-        }
-        let iter_mult = tunable!("ENOMOTO_T_MIP_GAP1_PROBE_ITERMULT", 2.0, f64);
-        let itlim = (iter_mult * (self.root_lp_iters as f64 / 10.0).max(100.0)) as u64;
-        let saved = self.lp.save_state();
-        let it0 = self.lp.total_iterations();
-        let t0 = Instant::now();
-        let mut lo: Vec<f64> = self.dom.lo.clone();
-        let mut up: Vec<f64> = self.dom.up.clone();
-        let mut levels: Vec<(f64, f64, f64)> = Vec::new();
-        let mut nlp = 0usize;
-        loop {
-            if self.time_up() {
-                break;
-            }
-            let x = self.lp.col_values();
-            let mut best: Option<(f64, usize)> = None;
-            for j in 0..p.n {
-                if !p.is_int[j] || j >= x.len() {
-                    continue;
-                }
-                let f = x[j] - x[j].floor();
-                let dd = f.min(1.0 - f);
-                if dd > FEASTOL && best.is_none_or(|(b, _)| dd > b) {
-                    best = Some((dd, j));
-                }
-            }
-            let Some((_, j)) = best else { break };
-            let (fl, ce) = (x[j].floor(), x[j].ceil());
-            let here = self.lp.save_state();
-            let mut bnd = [f64::INFINITY; 2];
-            let mut st_child: [Option<_>; 2] = [None, None];
-            let mut bad = false;
-            for (k, (l, u)) in [(lo[j], fl), (ce, up[j])].into_iter().enumerate() {
-                self.lp.set_col_bounds(j, l, u);
-                let st = self.lp.solve(&self.limits_k(itlim, 1));
-                nlp += 1;
-                match st {
-                    LpStatus::Optimal => {
-                        bnd[k] = self.lp.objective() + p.offset;
-                        st_child[k] = Some(self.lp.save_state());
-                    }
-                    LpStatus::Infeasible | LpStatus::ObjectiveBound if !self.lpinf_untrusted(st) => {}
-                    _ => bad = true,
-                }
-                self.lp.restore_state(&here);
-            }
-            if bad {
-                break;
-            }
-            let live: Vec<usize> = (0..2).filter(|&k| bnd[k] < lim).collect();
-            if live.is_empty() {
-                levels.push((bnd[0], bnd[1], f64::INFINITY));
-                break;
-            }
-            let k = live[if live.len() == 2 { (super::hybrid::next_u64(rng) & 1) as usize } else { 0 }];
-            levels.push((bnd[0], bnd[1], bnd[k]));
-            if k == 0 {
-                up[j] = fl;
-            } else {
-                lo[j] = ce;
-            }
-            match st_child[k].take() {
-                Some(st) => self.lp.restore_state(&st),
-                None => break,
-            }
-        }
-        self.lp.restore_state(&saved);
-        self.lp.set_total_iterations(it0);
-        (!levels.is_empty() && nlp > 0).then(|| (levels, t0.elapsed().as_secs_f64(), nlp))
-    }
-
     fn rootlpp_probe(&mut self) {
         let p = self.p;
         let t0 = Instant::now();
@@ -39043,7 +38966,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         go
     }
 
-    /// 試作 `ENOMOTO_MIP_RR2_HEURRESUME` ([`rr2_heur_resume_on`]): 根のヒューリスティクス `name` の後に、根の終わりの判定 ([`Self::maybe_restart`] の `e`)
+    /// `ENOMOTO_MIP_RR2_HEURRESUME` ([`rr2_heur_resume_on`]、既定は入): 根のヒューリスティクス `name` の後に、根の終わりの判定 ([`Self::maybe_restart`] の `e`)
     /// と同じ式で再スタートするかを見る (縮む割合は今の大域の固定、次の段は [`Self::rr2_tree_work`])。しないなら早めの再スタートを立てない
     pub(super) fn rr2_heur_e_ok(&self, name: &str) -> bool {
         let (_, nnz_new, nnz_free, _, _) = self.restart_shrink();
