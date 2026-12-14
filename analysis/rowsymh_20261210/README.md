@@ -385,5 +385,6 @@
 - fuzz (`fuzz_def.sh` → `fuzz_def.out`、ENOMOTO_* を外した既定、本当の 1T・4T、highspy 1.16.1): 15 本 × 2 とも bad 0。
   - REFBAD 1 (fuzz_tiny の種 134: highspy が実行不能と言うが、当方の解は元の問題で実行可能。前からの highspy の誤り)。
   - 目的だけ崩す対称性のファズ (FUZZ_ROWCOST=4、規模 8、150 問、1 問 60 秒) も 1T・4T で bad 0 (時間切れ 2・1)。
-  - fuzz_slack は 0 問 (台本の入力がこの版で 0 件。g とは関係しない)。
+  - fuzz_slack は 1T・4T とも 1000 問で食い違い 0 (この台本は「bad」でなく「done 1000 … mismatches 0」と出す)。
+    - 最初に「0 問」と報告したのは読み違い。「bad 0 of 0」の行は fuzz_domcol が mip_fuzz_vs_highs を問題数 0 で取り込むときに出す行 (fuzz_domcol.py の 8 行目、意図どおり) で、すぐ後に「bad 0 of 2000」が出ている。確かめの穴はない。
 - 後の課題: neos-4738912-atrato の 1T の遅れ。止めるときは固定の数を使わず、カットの成果 ÷ 手間で止める形にする (HEAD5 の指示)。
