@@ -13768,3 +13768,16 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
 - 確かめ: check_default で markshare_4_0 のノード数が 342452 → 2815 に変わり、基準を書き直した (`=0` で前の基準と全部一致)。
   fuzz 1T・4T (highspy 1.16.1) と新しい fuzz_markshare.py (400 問、総当たり・HiGHS と突き合わせ) はどれも bad 0。
   cargo test は `ENOMOTO_MIP_PARHOLD=0` で回した (cmb の PARHOLD の止まりの件が直るまで)。
+
+## 2026-12-14: memcap の使えるメモリの見積もりから返せるページキャッシュを引く (HEAD5 の依頼)
+
+記録: analysis/memcap_cache_20261214。
+- 穴: `memcap_limit` は「cgroup の上限 − 使用量」で、使用量 (v1 usage_in_bytes・v2 memory.current) にページキャッシュが入るので、
+  ビルドや大きな mps を読んだ後は数 GB 低く見積もり、段階 3 で早く `memory_limit` にしていた。
+- 直し: 上限のある各階層の「上限 − (使用量 − 返せるページキャッシュ)」の最小 (v1 `total_inactive_file`・v2 `inactive_file`、固定の数は足さない)。
+  cgroup なしは今まで通り MemAvailable だけ。`mem2_budget` も同じ関数を使う。
+- 前後: 上限 11 GB の子 cgroup にキャッシュ 4.4 GB を詰めた supportcase12 4T 200 秒で、見積もり 7716 MB → 9489 MB、
+  `memory_limit` (37 秒で段階 3) → `time_limit` (暫定解 -7321.97 → -7370.15)。
+- 過去の行: centralrnd の memory_limit 8 行 (見積もり 6.3〜6.7 GB) はこの穴、notsolved4t の 5 行 (10.0〜11.8 GB) も穴がなければ止まらなかった見込み。
+  rel240d の `time_limit` で 600 秒より前に終わった 6 行も段階 3 の止まりと見られる。
+- 確かめ: cargo test (単体の試し 3 本を足した)、check_default 全部一致、fuzz 1T・4T 22 本とも bad 0。
