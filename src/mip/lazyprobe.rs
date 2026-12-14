@@ -27,7 +27,9 @@ use super::solver::Solver;
 use super::domain::FEASTOL;
 
 pub(super) fn flags() -> Option<&'static str> {
-    env_def!("ENOMOTO_MIP_LAZYPROBE", "0")
+    // 既定は切: 未設定・`0`・`off` で None。前は `env_def!("ENOMOTO_MIP_LAZYPROBE", "0")` で、未設定のときに Some("0") が返り、
+    // 194c300e1 から既定で入っていた (check_default の qnet1 が変わった、analysis/cutgap_20261213 の 12 節)
+    env_str!("ENOMOTO_MIP_LAZYPROBE").filter(|v| *v != "0" && *v != "off")
 }
 
 #[derive(Default)]
