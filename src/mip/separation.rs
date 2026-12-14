@@ -2684,9 +2684,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 let el = if super::solver::rr2_det() { (crate::ticks::total() - tk_rr2) * 1e-9 } else { t_rr2.elapsed().as_secs_f64() };
                 let per = el / round_ctr as f64;
                 let w = per * max_rounds.saturating_sub(round_ctr) as f64;
-                // 試作 `ENOMOTO_MIP_RR2_UNIFY` の `m`: 終わりの判定と同じ式 (木の手間の見込み) で決める
-                let due = if super::solver::rr2_unify('m') { self.rr2_cut_restart_due_e(el) } else { self.rr2_cut_restart_due(w) };
-                if let Some(nw) = due {
+                if let Some(nw) = self.rr2_cut_restart_due(w) {
                     self.early_restart = true;
                     self.er_at.get_or_insert_with(std::time::Instant::now);
                     self.l63_cut_left = true;
@@ -2695,17 +2693,6 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         eprintln!("MIP: early restart: {nw} integer columns fixable by reduced costs at cut round {round_ctr} (newly fixed {}), leaving the cut loop (ENOMOTO_MIP_ROOTRESTART2 m, {:.2}s)", self.newly_fixed_ints(), self.start.elapsed().as_secs_f64());
                     }
                     cutstop = "early_restart";
-                    break;
-                }
-            }
-            // 試作 `ENOMOTO_MIP_RR2_RESUME=c` ([`super::solver::rr2_resume_cap_on`]): 続け直したループが上限 (`m` で抜けた時点までのループの秒) を超えたら止める
-            if let Some((cap, t0, tk0)) = self.rr2_resume_cap.filter(|_| round_ctr >= 1) {
-                let el = if super::solver::rr2_det() { (crate::ticks::total() - tk0) * 1e-9 } else { t0.elapsed().as_secs_f64() };
-                if el > cap {
-                    if self.params.verbose {
-                        eprintln!("MIP: RR2_RESUME c: the resumed cut loop reached its cap {cap:.2}s ({el:.2}s, {round_ctr} rounds); stop");
-                    }
-                    cutstop = "rr2_resume_cap";
                     break;
                 }
             }
