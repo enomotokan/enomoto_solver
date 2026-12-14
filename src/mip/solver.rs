@@ -34924,10 +34924,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// 試作 `ENOMOTO_MIP_ROOTLPP` ([`rootlpp`]): 根の後の LP プロービング。時間と子の反復の上限は GAP1 u と同じ (外側の上限)、ギャップの門なし、
     /// 止めるのは STAGEEFF の `r`。計測用に、固定した整数列のうち根の LP の解で端数だった数・根の下界の変化・秒を 1 行出す
     /// 試作 `ENOMOTO_MIP_CUTSTOP_RATE` ([`super::separation::cutstop_rate`]): 今の根の LP (目的値 `z`、定数項込み) で、最も端数の大きい整数列
-    /// (同点は番号の小さい列) を分けた子 2 つの LP を解き、小さい方の子の下界の伸びと、その 2 回の手間 (ticks) を返す。子が実行不能なら
-    /// 伸びは打ち切り値までの差 (打ち切り値がなければその子は数えない)。子の LP が反復の上限などで解けなければ `None`。LP の状態と反復の数は戻す。
+    /// (同点は番号の小さい列) を分けた子 2 つの LP を解き、(小さい方の子の伸び, 大きい方の子の伸び, 子の LP 2 回の手間 (ticks)) を返す。
+    /// 子が実行不能なら伸びは打ち切り値までの差。子の LP が反復の上限などで解けなければ `None`。LP の状態と反復の数は戻す。
     /// 反復の上限は ROOTLPP と同じ (`ENOMOTO_T_MIP_GAP1_PROBE_ITERMULT` × max(根の LP の反復 / 10, 100))
-    pub(super) fn cutrate_branch_probe(&mut self, z: f64) -> Option<(f64, f64)> {
+    pub(super) fn cutrate_branch_probe(&mut self, z: f64) -> Option<(f64, f64, f64)> {
         let p = self.p;
         let x = self.lp.col_values();
         let mut best: Option<(f64, usize)> = None;
@@ -34954,26 +34954,19 @@ impl<'a, L: MipLp> Solver<'a, L> {
             self.lp.set_col_bounds(j, l, u);
             let st = self.lp.solve(&self.limits_k(itlim, 1));
             child[k] = match st {
-                LpStatus::Optimal => self.lp.objective() + p.offset,
-                LpStatus::Infeasible | LpStatus::ObjectiveBound if !self.lpinf_untrusted(st) => f64::INFINITY,
+                LpStatus::Optimal => (self.lp.objective() + p.offset).min(lim),
+                LpStatus::Infeasible | LpStatus::ObjectiveBound if !self.lpinf_untrusted(st) => lim,
                 _ => f64::NAN,
             };
             self.lp.restore_state(&saved);
         }
         self.lp.set_total_iterations(it0);
         let tk = (crate::ticks::total() - tk0).max(0.0);
-        let lo = child[0].min(child[1]);
-        if child.iter().any(|c| c.is_nan()) {
+        if child.iter().any(|c| !c.is_finite()) {
             return None;
         }
-        let gain = if lo.is_finite() {
-            lo - z
-        } else if lim.is_finite() {
-            lim - z
-        } else {
-            return None;
-        };
-        Some((gain.max(0.0), tk))
+        let (a, b) = ((child[0].min(child[1]) - z).max(0.0), (child[0].max(child[1]) - z).max(0.0));
+        Some((a, b, tk))
     }
 
     fn rootlpp_probe(&mut self) {
