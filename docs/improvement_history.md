@@ -13868,3 +13868,16 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
   - check_default は全部一致 (基準の問題は 1T なので道筋は変わらない)。
   - fuzz.sh の一式 (既定) は本当の 1T・4T で誤答 0、highspy 1.16.1。cargo test 542 本 (1T・4T)。
   - 確かめ付き `1qv` (先に解いた結果を逐次でも解いてビットで比べる) は fuzz 4T で誤答 0、MIPLIB 4 問で 199 個すべて一致。
+
+## 2026-12-14: 試作 `ENOMOTO_MIP_LAZYPROBE` が印なしで入っていた件 (FKBv、Gsd6 の指摘)
+
+- 試作 `ENOMOTO_MIP_LAZYPROBE` (src/mip/lazyprobe.rs、根の切除平面ループの中のプロービング) は既定で切のつもりだった。
+  しかし `flags()` が `env_def!("ENOMOTO_MIP_LAZYPROBE", "0")` だった。`env_def!` は、環境変数が `0`・`off` に設定されたときだけ
+  `None` を返し、未設定のときは既定の文字列を `Some("0")` で返す。そのため、印なしでも根のループで探りが走っていた。
+- 影響した期間: 先端に入った 044a5d274 (初めのコミットは 194c300e1) から、直した 01133c0df まで。
+  - この間の版でビルドした計測は、既定の道が変わっている。例: check_default の qnet1 のノード数が基準 6 → 16。
+  - `ENOMOTO_MIP_LAZYPROBE=0` を付けて回したものは影響を受けない。
+- 直し: `env_str!("ENOMOTO_MIP_LAZYPROBE").filter(|v| *v != "0" && *v != "off")` にした。
+  直した後は check_default が全部一致する。
+- 見つけ方: Gsd6 が check_default の qnet1 の食い違いから git bisect で特定した。
+- 今後: 既定は切の試作では、`env_def!` の既定の文字列に `"0"` を書かない。未設定のとき切になることを check_default で確かめてから push する。
