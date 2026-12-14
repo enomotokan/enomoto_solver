@@ -45646,7 +45646,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 eprintln!("TREEPAR: {}", r.line(z));
             }
         }
-        if let Some(t) = self.nlt.as_ref() {
+        // 木のノードを 1 つも選ばなかった物 (根で解けた、根の並列・再始動の補助の物など) は出さない
+        // (前は全部 0 の行が混じり、集計で紛らわしかった)
+        if let Some(t) = self.nlt.as_ref().filter(|t| t.n.iter().sum::<u64>() > 0) {
             eprintln!("MIP: NODELPTS tid {} end nodes {}: {}", self.pool_tid, self.nodes, t.line());
         }
         if self.slp1 && stronglp1_has('a') {
