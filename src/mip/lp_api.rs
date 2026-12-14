@@ -6,7 +6,7 @@ use crate::simplex::mip_lp::{InteriorPoint, LuSnapshot, TwoStageLp, TwoStageStat
 use std::borrow::Cow;
 
 /// 分枝限定法が使う LP の操作。
-pub trait MipLp: Clone + Send {
+pub trait MipLp: Clone + Send + 'static {
     type State: Clone + Send;
     fn new(col_lo: &[f64], col_up: &[f64], cost: &[f64], rows: &[Vec<(usize, f64)>], row_lo: &[f64], row_up: &[f64]) -> Self;
     fn num_rows(&self) -> usize;
@@ -183,6 +183,25 @@ pub trait MipLp: Clone + Send {
     fn set_lu_extend_tree(&mut self, _on: bool) {}
 }
 
+thread_local! {
+    /// このスレッドで解いた LP の (回数, 秒) (`MipLp::solve`・`solve_primal` の呼び出し)。試作 `ENOMOTO_MIP_SUBLCG` の数えが、
+    /// サブ MIP の前後の差で、サブ MIP の中の LP の回数と秒を出すのに使う (振る舞いは変えない)
+    static LP_TALLY: std::cell::Cell<(u64, f64)> = const { std::cell::Cell::new((0, 0.0)) };
+}
+
+/// このスレッドで今までに解いた LP の (回数, 秒) ([`LP_TALLY`])
+pub(crate) fn lp_tally() -> (u64, f64) {
+    LP_TALLY.with(|c| c.get())
+}
+
+fn lp_tally_add(t0: std::time::Instant) {
+    let s = t0.elapsed().as_secs_f64();
+    LP_TALLY.with(|c| {
+        let (n, t) = c.get();
+        c.set((n + 1, t + s));
+    });
+}
+
 macro_rules! forward_impl {
     ($t:ty, $st:ty $(, $extra:item)*) => {
         impl MipLp for $t {
@@ -211,8 +230,18 @@ macro_rules! forward_impl {
             fn dse_weight(&self, s: usize) -> f64 { <$t>::dse_weight(self, s) }
             fn save_state(&self) -> Self::State { <$t>::save_state(self) }
             fn restore_state(&mut self, s: &Self::State) { <$t>::restore_state(self, s) }
-            fn solve(&mut self, lim: &SolveLimits) -> LpStatus { <$t>::solve(self, lim) }
-            fn solve_primal(&mut self, lim: &SolveLimits) -> LpStatus { <$t>::solve_primal(self, lim) }
+            fn solve(&mut self, lim: &SolveLimits) -> LpStatus {
+                let t0 = std::time::Instant::now();
+                let r = <$t>::solve(self, lim);
+                lp_tally_add(t0);
+                r
+            }
+            fn solve_primal(&mut self, lim: &SolveLimits) -> LpStatus {
+                let t0 = std::time::Instant::now();
+                let r = <$t>::solve_primal(self, lim);
+                lp_tally_add(t0);
+                r
+            }
             fn objective(&self) -> f64 { <$t>::objective(self) }
             fn col_values(&self) -> Vec<f64> { <$t>::col_values(self) }
             fn col_value(&self, j: usize) -> f64 { <$t>::col_value(self, j) }
