@@ -1987,6 +1987,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     gab_front_restore: Option<bool>,
     /// `GAPALLOC` の `d`: 前に [`Self::gap_tick_b`] で選んだ時の暫定解の値 (良くなったら成果 0 の腕を試し直す)
     gab_zlast: f64,
+    /// 試作 `ENOMOTO_MIP_GAPALLOC` の `e`: 全体の LCG の探索役が学んだ節の除いた空間 Σ (1/2)^長さ の累計 ([`Self::hybrid_lcg_run_tk`] で足す)
+    gab_lcg_space: f64,
     /// サブ MIP (RINS・RENS・ALNS) の前に SUBLCG の前段を付けるか。既定は `ENOMOTO_MIP_SUBLCG` と同じ
     /// (GAPALLOC b の下の段の腕が、その 1 回だけ立てる)
     pub(super) submip_front: bool,
@@ -9481,6 +9483,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         gab_last: [0.0; 8],
         gab_front_restore: None,
         gab_zlast: f64::INFINITY,
+        gab_lcg_space: 0.0,
         gab_low: None,
         gab_z0: f64::INFINITY,
         gab_idle_n: 0,
@@ -13319,6 +13322,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 前処理の LCG と同じ守り。正しさの直し、HEAD5 経由の利用者の方針)。fuzz_objint の種 925 (GAPALLOC 1T) で、RUINLM の回の後の
         // 探索が誤って閉じて見つかった
         let closed = out.end == super::lcg::End::Closed && !(super::lcgprimal::taint_guard() && eng.is_tainted());
+        // `GAPALLOC` の `e`: この回に学んだ節の除いた空間 (長さ L の節は 0-1 の空間の (1/2)^L を除く。木の重み (1/2)^深さ と同じ単位)
+        if super::gapalloc::has('e') {
+            self.gab_lcg_space += out.learned.iter().map(|c| crate::mip::half_pow(c.len().min(2000) as i32)).sum::<f64>();
+        }
         // 診断 `ENOMOTO_MIP_TAINTDIAG`: 探索役の閉じた・tainted と、その元 ([`super::lcg::Engine::taint_from`])
         if out.end == super::lcg::End::Closed && env_str!("ENOMOTO_MIP_TAINTDIAG").is_some() {
             eprintln!(
@@ -28769,6 +28776,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         match k {
             1 | 2 | 4 => {
                 self.gab = Some(g);
+                let sp0 = self.gab_lcg_space;
                 self.ga_force = Some(k == 2);
                 self.ga_phase_inc = k == 4;
                 let _ = self.hybrid_lcg_run_tk(slice * 1e-9, true);
@@ -28779,6 +28787,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 }
                 let closed = self.dom.root_dead;
                 let r = self.share_reward(lim0, has_inc, closed);
+                // `e`: 閉じる前の証明の進み (この回に学んだ節の除いた空間) も成果に足す。重なりがあるので、回の始めの残りの重みで頭打ち
+                // (前は暫定解の改善と閉じたときだけで、閉じる直前まで成果の見えない実行不能の証明 (bnatt500 1T) で LCG の腕が成果 0 のまま
+                // 縮み、木に手間の 98% が回って閉じなかった)
+                let r = if super::gapalloc::has('e') && !closed { r + (self.gab_lcg_space - sp0).clamp(0.0, w_now) } else { r };
                 let r = self.gab_mix(r, closed);
                 let mut g = self.gab.take().unwrap();
                 let used = crate::ticks::total() - tk;
