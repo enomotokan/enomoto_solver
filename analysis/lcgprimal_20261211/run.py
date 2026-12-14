@@ -58,6 +58,8 @@ for th in ("t1", "t4"):
     CFGS[f"sbq_{th}"] = dict(BASE, ENOMOTO_MIP_PARSB="1q")
     # 同じ cfg を q の直し (木の中の作業のスレッドを待っている木のスレッドの数までにする) の版で回す名前
     CFGS[f"sbq2_{th}"] = dict(BASE, ENOMOTO_MIP_PARSB="1q")
+    # 2026-12-14 から q が既定。q なしの前の形
+    CFGS[f"sbold_{th}"] = dict(BASE, ENOMOTO_MIP_PARSB="1")
     CFGS[f"r_{th}"] = dict(BASE, ENOMOTO_MIP_LCGPRIMAL="r")
     CFGS[f"pcr_{th}"] = dict(BASE, ENOMOTO_MIP_LCGPRIMAL="pcr")
     CFGS[f"ro_{th}"] = dict(BASE, ENOMOTO_MIP_LCGPRIMAL="ro")
