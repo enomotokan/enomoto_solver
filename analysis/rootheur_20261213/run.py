@@ -21,6 +21,9 @@ for th in ("t1", "t4"):
     # 試作 SUBMIP_EARLY (a: 段の始めにサブ MIP を前倒し、w: 待ちの前に RINS を出す) と、B との組
     CFGS[f"sme_{th}"] = dict(BASE, ENOMOTO_MIP_SUBMIP_EARLY="aw")
     CFGS[f"rhasme_{th}"] = dict(BASE, ENOMOTO_MIP_ROOTHEUR_ALLOC="1", ENOMOTO_MIP_SUBMIP_EARLY="aw")
+    # 2026-12-14 の形 (HEAD5 の判断): s (SUBFIX のダイブのサブ MIP も空きコアへ) と r (区間をスレッドの終わりで下ろす) を足す
+    CFGS[f"smr_{th}"] = dict(BASE, ENOMOTO_MIP_SUBMIP_EARLY="awsr")
+    CFGS[f"rhasmr_{th}"] = dict(BASE, ENOMOTO_MIP_ROOTHEUR_ALLOC="1", ENOMOTO_MIP_SUBMIP_EARLY="awsr")
 NAME, cfgs, seeds, pset = sys.argv[1], sys.argv[2].split(","), [int(x) for x in sys.argv[3].split(",")], sys.argv[4]
 TL = float(sys.argv[5]) if len(sys.argv) > 5 else 600.0
 if pset == "primalset":

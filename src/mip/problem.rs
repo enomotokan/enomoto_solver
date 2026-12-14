@@ -319,16 +319,35 @@ impl MipProblem {
                     self.row_lo[i] == self.row_up[i]
                         && integral(self.row_lo[i] / a)
                         && self.rows[i].iter().all(|&(k, b)| k == j || (mark[k] && integral(b / a)))
+                }) || (dual && dual_implint_multi_h() && {
+                    // 試作 `ENOMOTO_MIP_DUAL_IMPLINT_MULTI` の `h` (HiGHS の `HPresolve::isImpliedInteger` の双対側と同じ範囲): 費用を問わず、
+                    // 列の入る全部の行の有限の両側の辺が side / a で整数、他の列が (暗黙の) 整数で係数の比も整数、列の境界も整数なら暗黙の整数
+                    // (他の列を整数に決めると x_j のとれる範囲の両端は整数なので、x_j を整数に動かした解が必ずある。費用が 0 でもよい)
+                    let ok = !self.cols[j].is_empty()
+                        && [self.col_lo[j], self.col_up[j]].iter().all(|&v| !v.is_finite() || integral(v))
+                        && self.cols[j].iter().all(|&(i, a)| {
+                            [self.row_lo[i], self.row_up[i]].iter().all(|&side| !side.is_finite() || integral(side / a))
+                                && self.rows[i].iter().all(|&(k, b)| k == j || (mark[k] && integral(b / a)))
+                        });
+                    if ok && env_str!("ENOMOTO_MIP_DUAL_IMPLINT_MULTI_LOG").is_some() {
+                        eprintln!("IMPLINT_MULTI h: column {j} ({} rows)", self.cols[j].len());
+                    }
+                    ok
                 }) || (dual && self.cols[j].len() > 1 && self.cost[j] != 0.0 && dual_implint_multi() && {
                     // 試作 `ENOMOTO_MIP_DUAL_IMPLINT_MULTI` (既定は切、analysis/cutgap_20261213 の 10.3 節): 1 本の行の判定を、列の入るどの行でも
                     // 成り立つ形に広げる。費用を下げる向きに x_j を動かすのを止める側 (行ごとに上の `side` と同じ) が、どの行でも無限か
                     // 整数 (side / a が整数) で、他の列が (暗黙の) 整数で係数の比も整数なら、最適解の x_j は境界か、ある行の側を等号に
                     // する値なので整数。assign1-5-8 の超過分の列 (5 本の行に入る) を HiGHS は implied integer と見なす
-                    [self.col_lo[j], self.col_up[j]].iter().all(|&v| !v.is_finite() || integral(v))
+                    let ok = [self.col_lo[j], self.col_up[j]].iter().all(|&v| !v.is_finite() || integral(v))
                         && self.cols[j].iter().all(|&(i, a)| {
                             let side = if (self.cost[j] > 0.0) == (a > 0.0) { self.row_lo[i] } else { self.row_up[i] };
                             (!side.is_finite() || integral(side / a)) && self.rows[i].iter().all(|&(k, b)| k == j || (mark[k] && integral(b / a)))
-                        })
+                        });
+                    // 診断 `ENOMOTO_MIP_DUAL_IMPLINT_MULTI_LOG`: 広げた判定で印がついた列を出す (fuzz で判定が働いたかを数える)
+                    if ok && env_str!("ENOMOTO_MIP_DUAL_IMPLINT_MULTI_LOG").is_some() {
+                        eprintln!("IMPLINT_MULTI: column {j} ({} rows)", self.cols[j].len());
+                    }
+                    ok
                 }) || (dual && self.cols[j].len() == 1 && self.cost[j] != 0.0 && {
                     let (i, a) = self.cols[j][0];
                     // 費用を下げる向きに x_j を動かすのを止める行の側: c > 0 なら x_j を減らすので、a > 0 なら行の値が
@@ -744,4 +763,9 @@ mod tests {
 /// ([`MipProblem::implied_integers`]) を、2 本以上の行に入る列にも使う
 pub(crate) fn dual_implint_multi() -> bool {
     env_str!("ENOMOTO_MIP_DUAL_IMPLINT_MULTI").is_some_and(|v| v != "0")
+}
+
+/// [`dual_implint_multi`] の文字 `h`: HiGHS と同じ範囲 (費用を問わず、全部の行の両側の辺が整数) の判定も使う
+pub(crate) fn dual_implint_multi_h() -> bool {
+    env_str!("ENOMOTO_MIP_DUAL_IMPLINT_MULTI").is_some_and(|v| v.contains('h'))
 }
