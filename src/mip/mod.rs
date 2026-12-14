@@ -14380,6 +14380,11 @@ pub(super) fn enum_adapt_reset(t0: std::time::Instant) {
     ENUM_TS_RNG.with(|c| c.set(solver::default_seed() ^ 0x5bd1_e995_7f4a_7c15));
 }
 
+/// 求解の始め ([`enum_adapt_reset`]) の手間 ([`crate::ticks::total`])。試作 `ENOMOTO_MIP_PRBCLQ=2s` の釣り合いの物差し
+pub(super) fn solve_ticks0() -> f64 {
+    ENUM_TK0.with(|c| c.get())
+}
+
 /// 試作 `PRBENUM` の `t`: 直前の巡の列の探りの (成果, 手間の ticks) を置く ([`lcg::Engine::probe_sweep`] が巡の終わりに呼ぶ)
 pub(super) fn enum_ts_probe(g: f64, tk: f64) {
     ENUM_TS.with(|c| {
