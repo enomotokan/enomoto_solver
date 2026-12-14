@@ -34923,6 +34923,52 @@ impl<'a, L: MipLp> Solver<'a, L> {
 
     /// 試作 `ENOMOTO_MIP_ROOTLPP` ([`rootlpp`]): 根の後の LP プロービング。時間と子の反復の上限は GAP1 u と同じ (外側の上限)、ギャップの門なし、
     /// 止めるのは STAGEEFF の `r`。計測用に、固定した整数列のうち根の LP の解で端数だった数・根の下界の変化・秒を 1 行出す
+    /// 試作 `ENOMOTO_MIP_CUTSTOP_RATE` ([`super::separation::cutstop_rate`]): 今の根の LP (目的値 `z`、定数項込み) で、最も端数の大きい整数列
+    /// (同点は番号の小さい列) を分けた子 2 つの LP を解き、(小さい方の子の伸び, 大きい方の子の伸び, 子の LP 2 回の手間 (ticks)) を返す。
+    /// 子が実行不能なら伸びは打ち切り値までの差。子の LP が反復の上限などで解けなければ `None`。LP の状態と反復の数は戻す。
+    /// 反復の上限は ROOTLPP と同じ (`ENOMOTO_T_MIP_GAP1_PROBE_ITERMULT` × max(根の LP の反復 / 10, 100))
+    pub(super) fn cutrate_branch_probe(&mut self, z: f64) -> Option<(f64, f64, f64)> {
+        let p = self.p;
+        let x = self.lp.col_values();
+        let mut best: Option<(f64, usize)> = None;
+        for j in 0..p.n {
+            if !p.is_int[j] || j >= x.len() {
+                continue;
+            }
+            let f = x[j] - x[j].floor();
+            let d = f.min(1.0 - f);
+            if d > FEASTOL && best.is_none_or(|(b, _)| d > b) {
+                best = Some((d, j));
+            }
+        }
+        let (_, j) = best?;
+        let iter_mult = tunable!("ENOMOTO_T_MIP_GAP1_PROBE_ITERMULT", 2.0, f64);
+        let itlim = (iter_mult * (self.root_lp_iters as f64 / 10.0).max(100.0)) as u64;
+        let saved = self.lp.save_state();
+        let it0 = self.lp.total_iterations();
+        let tk0 = crate::ticks::total();
+        let lim = self.prune_limit();
+        let (fl, ce) = (x[j].floor(), x[j].ceil());
+        let mut child = [f64::NAN; 2];
+        for (k, (l, u)) in [(self.dom.lo[j], fl), (ce, self.dom.up[j])].into_iter().enumerate() {
+            self.lp.set_col_bounds(j, l, u);
+            let st = self.lp.solve(&self.limits_k(itlim, 1));
+            child[k] = match st {
+                LpStatus::Optimal => (self.lp.objective() + p.offset).min(lim),
+                LpStatus::Infeasible | LpStatus::ObjectiveBound if !self.lpinf_untrusted(st) => lim,
+                _ => f64::NAN,
+            };
+            self.lp.restore_state(&saved);
+        }
+        self.lp.set_total_iterations(it0);
+        let tk = (crate::ticks::total() - tk0).max(0.0);
+        if child.iter().any(|c| !c.is_finite()) {
+            return None;
+        }
+        let (a, b) = ((child[0].min(child[1]) - z).max(0.0), (child[0].max(child[1]) - z).max(0.0));
+        Some((a, b, tk))
+    }
+
     fn rootlpp_probe(&mut self) {
         let p = self.p;
         let t0 = Instant::now();
@@ -46824,10 +46870,13 @@ fn overrun_dl_u() -> bool {
 /// **2026-11-26 に既定にした: 値 `1` (利用者の判断)。`0`・`off` で使わない (前の形)。** P の 4 スレッドで 0.981 [0.966, 0.995] (3d8853863)・
 /// 0.994 [0.979, 1.010] (ed02a8cc8)、解けた数は減らず (137 → 137・138 → 140)、食い違い 0、根の強分枝は 1.7〜2.5 倍速い。
 /// 先に解いた結果は逐次で解く結果とビットで同じ (子の LP はどれも強分枝の前の LP の複製から解く。既定の逐次とは解の下の桁が違いうる)
-/// 試作 `q` (2026-12-14、既定は切。`1q` などで使う): 組ごとに全部を待たず、作業のスレッドがこのノードの強分枝の間続いて子を取って解く
-/// ([`ParsbPipe`])。主は当てはめる候補の子だけを待つ。結果を使う条件は同じなので、選びの道は `q` なしの PARSB と同じ
+/// `q` (組ごとに全部を待たず、作業のスレッドがこのノードの強分枝の間続いて子を取って解く。[`ParsbPipe`]。主は当てはめる候補の
+/// 子だけを待つ。結果を使う条件は同じなので、選びの道は `q` なしの PARSB と同じ):
+/// **2026-12-14 に既定にした: 値 `1q` (利用者の判断、analysis/lcgprimal_20261211 の 17 節)。値を指定すると既定を置き換えるので、
+/// `q` なしの前の形は `ENOMOTO_MIP_PARSB=1`。** P58 4T 60 秒で、木の中の作業のスレッドを待っている木のスレッドの数までにした版
+/// (7e5051bb8) が 2 種 96 対で 1.016 [0.954, 1.082] (中立)、解けた数は同じ、食い違い 0。4 問の木の始め 1 秒の遊び 18.5% → 11.8% (p と合わせて)
 fn parsb_flags() -> Option<&'static str> {
-    env_def!("ENOMOTO_MIP_PARSB", "1")
+    env_def!("ENOMOTO_MIP_PARSB", "1q")
 }
 
 /// `ENOMOTO_MIP_PARIDLE` (analysis/paridle_20261126): 複数スレッドの木の始まりの遊びを減らす。値の文字で部品を選ぶ。
