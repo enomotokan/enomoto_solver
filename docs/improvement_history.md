@@ -13961,4 +13961,4 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
 - 確かめ:
   - check_default 全部一致 (基準は書き直さない)。
   - cargo test。2 つの求解の箱が混ざらない試しと、同じプロセスで 4 スレッドの求解を 2 つ同時に回す試しを足した。
-  - fuzz 1T・4T (既定)。FUZZ_DEF_PLACEHOLDER
+  - fuzz 1T・4T (既定)。11 種 × 1T・4T の 22 本とも bad 0 (tiny の REFBAD 1 は既知の種 134、HiGHS 側の誤り)。

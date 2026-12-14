@@ -111,5 +111,5 @@ analysis/linmir4t_20261214 の 7 節の案 2 を試作した。
   - `mip::tests::two_concurrent_4t_solves_keep_their_own_lcg_slices`: 同じプロセスで 4 スレッドの求解を 2 つ同時に回し、どちらも 1 スレッドと同じ最適値を返す。
     - 問題は列 80・行 4 の 0-1 多次元ナップサック。`LCGTK_DIAG=2` で、2 つの求解の専用スレッドが合わせて 4 区切り回ることを見た。
 - check_default: 全部一致 (6 問とも道筋は変わらない。基準は書き直さない)。
-- fuzz 1T・4T (既定のまま): `fuzz_def.out`。FUZZ_DEF_PLACEHOLDER
+- fuzz 1T・4T (既定のまま): `fuzz_def.out`。11 種 × 1T・4T の 22 本とも bad 0 (tiny の REFBAD 1 は既知の種 134、HiGHS 側の誤り)。
 - 4T の比べ (4 節) は試作の版 (静的な欄) で取った。1 つのプロセスで 1 つの求解なので、区切りの動きは今の形と同じ。
