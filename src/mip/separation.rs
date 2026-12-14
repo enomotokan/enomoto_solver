@@ -408,11 +408,6 @@ fn vb_rowimpl() -> bool {
     env_str!("ENOMOTO_MIP_VB_ROWIMPL").is_some_and(|v| v != "0")
 }
 
-/// 試作 `ENOMOTO_MIP_TAB_SLACK` (既定では使わない、analysis/treebound_20261201 §7): 単体表の行の元に、整数の行の論理変数も使う
-fn tab_slack() -> bool {
-    env_str!("ENOMOTO_MIP_TAB_SLACK").is_some_and(|v| v != "0")
-}
-
 fn aggrsel() -> bool {
     env_str!("ENOMOTO_MIP_AGGRSEL").is_some()
 }
@@ -10059,19 +10054,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // tableau 行 (診断用 `ENOMOTO_MIP_DEBUG_NO_TAB_CUTS`: 使わない)
         let mut basics: Vec<(usize, f64)> = Vec::new();
         let tab_mr = if env_str!("ENOMOTO_MIP_DEBUG_NO_TAB_CUTS").is_some() { 0 } else { mr };
-        // 試作 `ENOMOTO_MIP_TAB_SLACK` ([`tab_slack`]、既定では使わない。analysis/treebound_20261201 §7): 整数の行の活動量 (論理変数) が
-        // 基底で小数のときも、その行を単体表の行の元にする (HiGHS の `HighsTableauSeparator` は `isRowIntegral` の行の論理変数も使う)
-        let tab_slack_on = tab_slack();
         for s in 0..tab_mr {
             let k = self.lp.basic_var(s);
-            if tab_slack_on && k >= n && k < vars.is_int.len() && vars.is_int[k] {
-                let v = vars.x[k];
-                let f = v - v.floor();
-                if f > 1e-3 && f < 1.0 - 1e-3 {
-                    basics.push((s, f * (1.0 - f) / self.lp.dse_weight(s).max(1e-8)));
-                }
-                continue;
-            }
             if k < n && self.smat.cut_int[k] && !self.tubr_no_gomory(k) {
                 let v = x[k];
                 let f = v - v.floor();
