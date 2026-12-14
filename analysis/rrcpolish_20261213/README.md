@@ -200,4 +200,5 @@ p58_t1 はこの台 (Ek66)、p58_t4 は GtTw、lcgproof_t4 は GMaZ で回した
 - RRCMORE だけは 1T で中立。「RRCMORE の得が u の損を埋めた」という見立ては 60 秒では当たらない。
 - 1T の 4 問 (neos-911970・neos-960392・neos17・neos5) は push_checked の cargo test と重なった恐れがあり、取り直した (前後の差は揺れの範囲)。
 - 同じ `c_t1` を別の回で回すと回どうしで 1.033 倍ずれる (sd 0.08)。腕の比べは同じ回の中の組だけで見る。
-- `v` のコードは消した (docs/improvement_history.md の 2026-12-14 の項)。
+- `v` のコードは消した (d97f0862c)。利用者の判断で `u` のコードも消した (docs/improvement_history.md の 2026-12-14 の 2 つの項)。
+  run.py の `muc_*`・`mvc_*`・`cu_*` の腕は記録として残すが、今の版では `u`・`v` の文字は無視される。
