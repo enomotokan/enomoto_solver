@@ -14378,6 +14378,11 @@ pub(super) fn enum_adapt_reset(t0: std::time::Instant) {
     ENUM_MEMO.with(|m| m.borrow_mut().clear());
 }
 
+/// 前処理の期限 ([`PRESOLVE_DEADLINE`]。時間の上限がなければ `None`)
+pub(super) fn presolve_deadline() -> Option<std::time::Instant> {
+    PRESOLVE_DEADLINE.with(|d| d.get())
+}
+
 /// 求解の始め ([`enum_adapt_reset`]) の手間 ([`crate::ticks::total`])。試作 `ENOMOTO_MIP_PRBCLQ=2s` の釣り合いの物差し
 pub(super) fn solve_ticks0() -> f64 {
     ENUM_TK0.with(|c| c.get())
