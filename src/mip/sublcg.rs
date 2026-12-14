@@ -60,7 +60,8 @@ pub(super) fn on() -> bool {
 
 /// 診断 `ENOMOTO_MIP_SUBLCG_DIAG` の文字 `c` (振る舞いを変えない数え): `b` = 前段の締めを、行の伝播 (木の定義域の行・含意。サブ MIP の
 /// 前処理の伝播でも出る分) でも出るものと、LCG (木のプールの節) からしか出ないものに分けて数える。`w` = 前段で締めた近傍を、締めずにも
-/// もう一度解いて (締めた方の後、締める前の打ち切り値で)、ノード・LP の回数・反復・秒・解の値を並べる (道筋が変わる。比べの計測では使わない)
+/// もう一度解いて (締めた方の後、締める前の打ち切り値で)、ノード・LP の回数・反復・秒・解の値を並べる (道筋が変わる。比べの計測では使わない)。`v` = `w` の解く順を逆にする (締めずに解く方を先に。
+/// 先に解いた方が後の方の時間・手間の枠を減らす偏りを見る)
 pub(super) fn diag(c: char) -> bool {
     static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     V.get_or_init(|| env_str!("ENOMOTO_MIP_SUBLCG_DIAG").map(|v| v.to_string()).unwrap_or_default()).contains(c)
