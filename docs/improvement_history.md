@@ -14032,3 +14032,13 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
 - `v` は 4T の lcgproof で u より悪かった (1.154 対 0.948)。消したもの: fjlcg.rs の `SEL_CARRY`・`PolishSel::for_solver`・`PolishSel::carry`、
   solver.rs の再スタートの前の `carry` の呼び出し。`u` のコードは残す (消すかは利用者に聞く)。
 - 確かめ: check_default 全部一致 (v は既定の道を通らない)、cargo test (push_checked、4T を含む)。
+
+## 2026-12-14: 試作 `ENOMOTO_MIP_FJLCG` の `u` (磨く・続けるの選びで、観測のない磨く腕を先に試す) のコードも消した (利用者の判断・HEAD5 の依頼)
+
+記録: analysis/rrcpolish_20261213 の 8.2 節。
+- 消した理由: RRCMORE なしの c 対 cu が P58 1T・4T (60 秒、種 1・2) とも 1.172 倍 (95% 区間は 1T [1.084, 1.267]、4T [1.087, 1.264])。
+  最初の暫定解を必ず 1 回磨く固定の手間が短く解ける問題で効く。600 秒でも def と並ぶだけ (8.1 節)。
+- 消したもの: fjlcg.rs の `PolishSel::pick` の `u` の分岐 (観測のない磨く腕を先に) と、`polish_select` の `has('u')`。`t` (PolishSel) は残す。
+  `FJLCG=cu` などを渡すと、`u` の文字は無視される (`c` と同じ)。
+- 戻すとき: 消したコミット (この項のコミット) と、v を消した d97f0862c の中の fjlcg.rs・solver.rs の変更を revert する。u・v を入れた版は be0203445。
+- 確かめ: check_default 全部一致 (u は既定の道を通らない)、cargo test (push_checked、4T を含む)。
