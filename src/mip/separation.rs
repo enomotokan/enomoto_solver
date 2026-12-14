@@ -314,16 +314,20 @@ pub(super) fn svts_log_phi(l: f64, r: f64) -> f64 {
 
 /// 試作 `ENOMOTO_MIP_CUTSTOP_RATE` (既定は切、analysis/cutgap_20261213 の 11 節、利用者の決定・HEAD5 の依頼と設計、Gzxc と相談): 外側の根の
 /// カットのループを、次のラウンドで減る木の手間と、そのラウンドの手間の比べで止める。
-/// - 木の手間 T(gap) = 1 ノードの手間 c × ノードの数 φ^gap (Le Bodic–Nemhauser の single variable tree size。φ は x^{-l} + x^{-r} = 1 の根、
+/// - 木の秒 = 1 ノードの秒 c × ノードの数 φ^gap (Le Bodic–Nemhauser の single variable tree size。φ は x^{-l} + x^{-r} = 1 の根、
 ///   gap は打ち切り値 − 今の下界)。l・r は各ラウンドの後に同じ LP で 1 本の端数の列を分けた子 2 つの LP ([`Solver::cutrate_branch_probe`]) の
-///   小さい方・大きい方の伸び (子が実行不能なら gap)、c は子の LP 1 回の手間 (ticks)。
-/// - 次のラウンドの伸び g で木の手間は T(gap) − T(gap − g) = c φ^gap (1 − φ^{-g}) 減る。これがラウンドの手間 (分離・LP と試しの LP の手間) を
-///   下回ったら止める。g・l・r は Thompson 抽出 (成果を 1 試行の平均の伸び u を単位に数え、Gamma(成果 + 1) × u ÷ 試行数) で揺らす。比べは対数で。
-/// - 入のとき (暫定解があってループの始めに gap が測れるとき) は、根の時間の上限 (`ENOMOTO_T_MIP_CUT_TIME_FRAC`)・ラウンドの上限
+///   小さい方・大きい方の伸び (子が実行不能なら gap)、c は子の LP 1 回の秒。
+/// - 木が残りの時間 T (期限までの秒) で解ける (c φ^gap ≤ T) なら、次のラウンドの伸び g で木の秒は c φ^gap (1 − φ^{-g}) 減る。これがラウンドの秒
+///   (分離・LP と試しの LP の秒) を下回ったら止める。
+/// - 解けない (gap が測れない・暫定解がないときも) なら、時間 T で木が上げる下界は約 log_φ(T / c) で、木に t 秒を足したときの伸びは約 t / (T ln φ)
+///   (Gzxc の案)。ラウンドの伸び g がこれを下回ったら止める。
+/// - g・l・r は Thompson 抽出 (成果を 1 試行の平均の伸び u を単位に数え、Gamma(成果 + 1) × u ÷ 試行数) で揺らす。
+/// - 入のときは、根の時間の上限 (`ENOMOTO_T_MIP_CUT_TIME_FRAC`)・ラウンドの上限
 ///   (`ENOMOTO_T_MIP_CUT_ROUNDS`、第 2 段階を含む)・停滞の回数 (`ENOMOTO_T_MIP_CUT_STALL`・`ENOMOTO_T_MIP_CUT_INTOBJ_STALL`) の判定を外し、
 ///   表のカットの非零の予算 (`ENOMOTO_T_MIP_TAB_NNZ_GAIN`) もかけない。全体の期限・ギャップが閉じたとき・LP が解けないときの止めは残す。
-///   暫定解がないときは今の止め方のまま (gap が測れないため)。新しい固定の数は置かない (子の LP の反復の上限は ROOTLPP と同じ)。
-/// - 1 版目 (分枝 1 回の率とラウンドの率の比べ) は、分枝 1 回の安さに引かれて 13 問すべてで 1〜3 ラウンドで止まったので、この形に置き換えた
+///   新しい固定の数は置かない (子の LP の反復の上限は ROOTLPP と同じ)。
+/// - 1 版目 (分枝 1 回の率とラウンドの率の比べ) は 13 問すべてで 1〜3 ラウンドで止まり、2 版目 (木の手間の減りだけ) は木の見込みが
+///   10^9 ノードを超えて止まらなかったので、3 版目で「解けないときは残りの時間での伸びと比べる」を足した
 pub(super) fn cutstop_rate() -> bool {
     env_str!("ENOMOTO_MIP_CUTSTOP_RATE").is_some_and(|v| v != "0" && v != "off")
 }
@@ -2719,14 +2723,14 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 試作 `ENOMOTO_MIP_ROOTRESTART2` の `m` ([`Solver::rr2_cut_restart_due`]): ラウンドの頭ごとに、残りのラウンドの縮む分と再スタートの手間を比べる
         let rr2_m = !self.params.submip && job.is_none() && self.snap.is_none() && super::solver::rootrestart2('m') && super::early_restart_on();
         // 試作 `ENOMOTO_MIP_CUTSTOP_RATE` ([`cutstop_rate`]): 外側の主の根だけ。時間の上限とラウンドの上限を外す
-        let rate_on = cutstop_rate() && !self.params.submip && job.is_none() && self.snap.is_none() && self.prune_limit().is_finite();
+        let rate_on = cutstop_rate() && !self.params.submip && job.is_none() && self.snap.is_none();
         if rate_on {
             time_cap = f64::INFINITY;
             max_rounds = usize::MAX;
         }
-        // 分枝の試しの [小さい方の子の伸びの合計, 大きい方の子の伸びの合計, 子の LP の手間の合計, 試しの数]
+        // 分枝の試しの [小さい方の子の伸びの合計, 大きい方の子の伸びの合計, 子の LP の秒の合計, 試しの数]
         let mut rate_br = [0.0f64, 0.0, 0.0, 0.0];
-        let mut rate_tk_prev = crate::ticks::total();
+        let mut rate_t_prev = std::time::Instant::now();
         let mut rate_rng: u64 = super::solver::default_seed() ^ 0x2545_f491_4f6c_dd1d;
         let t_rr2 = std::time::Instant::now();
         let tk_rr2 = crate::ticks::total();
@@ -5365,45 +5369,54 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     break;
                 }
                 let reldiff = if rs == Some(super::rootstop::Rate::Continue) { 1.0 } else { reldiff };
-                // 試作 `ENOMOTO_MIP_CUTSTOP_RATE` ([`cutstop_rate`]): 次のラウンドで減る木の手間とラウンドの手間を比べて止める。続けるなら停滞と数えない
+                // 試作 `ENOMOTO_MIP_CUTSTOP_RATE` ([`cutstop_rate`]): 次のラウンドの伸びと、同じ時間を木に回したときの伸びを比べて止める。続けるなら停滞と数えない
                 let reldiff = if rate_on {
                     let d = (obj - prev_obj).max(0.0);
                     let g_all = (obj - first_obj).max(0.0);
-                    let gap = self.prune_limit() - (obj + p.offset);
-                    let tk_b0 = crate::ticks::total();
-                    if let Some((l, r, ctk)) = self.cutrate_branch_probe(obj + p.offset) {
+                    let lim = self.prune_limit();
+                    let gap = if lim.is_finite() { lim - (obj + p.offset) } else { f64::INFINITY };
+                    if let Some((l, r, csec)) = self.cutrate_branch_probe(obj + p.offset) {
                         rate_br[0] += l;
                         rate_br[1] += r;
-                        rate_br[2] += ctk;
+                        rate_br[2] += csec;
                         rate_br[3] += 1.0;
                     }
-                    // ラウンドの手間: 分離と LP に、この判断のための試しの LP を足す
-                    let tk_round = (crate::ticks::total() - rate_tk_prev).max(0.0);
-                    let _ = tk_b0;
+                    // ラウンドの秒: 分離と LP に、この判断のための試しの LP を足す
+                    let t_round = rate_t_prev.elapsed().as_secs_f64();
+                    let t_left = self.secs_left();
                     let nb = rate_br[3];
                     let u = (g_all + rate_br[0] + rate_br[1]) / ((round_ctr as f64) + 2.0 * nb).max(1.0);
-                    let stop = if gap > 0.0 && nb > 0.0 && rate_br[2] > 0.0 && u > 0.0 && tk_round > 0.0 {
+                    let stop = if gap > 0.0 && nb > 0.0 && rate_br[2] > 0.0 && u > 0.0 && t_round > 0.0 && t_left > 0.0 {
                         let mut gam = |k: f64| super::fjlcg::gamma_any(k + 1.0, &mut rate_rng);
                         let gs = gam(d / u) * u;
                         let ls = (gam(rate_br[0] / u) * u / nb).min(gap);
                         let rs = (gam(rate_br[1] / u) * u / nb).min(gap).max(ls);
                         let c = rate_br[2] / (2.0 * nb);
                         let y = svts_log_phi(ls, rs);
-                        // ln 減り = ln c + gap·y + ln(1 − e^{−g·y})
-                        let ln_gain = c.ln() + gap * y + (-(-(gs.min(gap)) * y).exp_m1()).max(1e-300).ln();
-                        let ln_cost = tk_round.ln();
+                        // 木を最後まで回す秒の対数 ln(c φ^gap) (gap が測れなければ無限)
+                        let ln_tree = if gap.is_finite() { c.ln() + gap * y } else { f64::INFINITY };
+                        let (solvable, stop) = if ln_tree <= t_left.ln() {
+                            // 木が残りの時間で解ける: 次のラウンドで減る木の秒 c φ^gap (1 − φ^{-g}) とラウンドの秒を比べる
+                            let ln_save = ln_tree + (-(-(gs.min(gap)) * y).exp_m1()).max(1e-300).ln();
+                            (true, ln_save < t_round.ln())
+                        } else {
+                            // 解けない: 残りの時間 T で木が上げる下界は約 log_φ(T / c) なので、木に t 秒を足したときの伸びは約 t / (T ln φ)。
+                            // カットの 1 ラウンドの伸びがこれを下回ったら止める
+                            (false, gs < t_round / (t_left * y))
+                        };
                         if self.params.verbose {
                             eprintln!(
-                                "MIP: cut round {round}: CUTSTOP_RATE: gap {gap:.4e}, sampled g {gs:.3e} l {ls:.3e} r {rs:.3e} (probes {nb}), node {c:.3e} ticks, log10 tree nodes {:.2}; ln tree saving {ln_gain:.2} vs ln round ticks {ln_cost:.2} -> {}",
-                                gap * y / std::f64::consts::LN_10,
-                                if ln_gain < ln_cost { "stop" } else { "continue" }
+                                "MIP: cut round {round}: CUTSTOP_RATE: gap {gap:.4e}, sampled g {gs:.3e} l {ls:.3e} r {rs:.3e} (probes {nb}), node {c:.3e}s, log10 tree secs {:.2}, left {t_left:.1}s, round {t_round:.3}s, {} -> {}",
+                                ln_tree / std::f64::consts::LN_10,
+                                if solvable { "tree solvable: compare the saved tree time".to_string() } else { format!("tree not solvable: compare with the tree gain {:.3e}", t_round / (t_left * y)) },
+                                if stop { "stop" } else { "continue" }
                             );
                         }
-                        ln_gain < ln_cost
+                        stop
                     } else {
                         false
                     };
-                    rate_tk_prev = crate::ticks::total();
+                    rate_t_prev = std::time::Instant::now();
                     if stop {
                         cutstop = "cutstop_rate";
                         break;

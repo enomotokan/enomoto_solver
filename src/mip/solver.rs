@@ -34924,8 +34924,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// 試作 `ENOMOTO_MIP_ROOTLPP` ([`rootlpp`]): 根の後の LP プロービング。時間と子の反復の上限は GAP1 u と同じ (外側の上限)、ギャップの門なし、
     /// 止めるのは STAGEEFF の `r`。計測用に、固定した整数列のうち根の LP の解で端数だった数・根の下界の変化・秒を 1 行出す
     /// 試作 `ENOMOTO_MIP_CUTSTOP_RATE` ([`super::separation::cutstop_rate`]): 今の根の LP (目的値 `z`、定数項込み) で、最も端数の大きい整数列
-    /// (同点は番号の小さい列) を分けた子 2 つの LP を解き、(小さい方の子の伸び, 大きい方の子の伸び, 子の LP 2 回の手間 (ticks)) を返す。
-    /// 子が実行不能なら伸びは打ち切り値までの差。子の LP が反復の上限などで解けなければ `None`。LP の状態と反復の数は戻す。
+    /// (同点は番号の小さい列) を分けた子 2 つの LP を解き、(小さい方の子の伸び, 大きい方の子の伸び, 子の LP 2 回の秒) を返す。
+    /// 子が実行不能なら伸びは打ち切り値までの差 (打ち切り値がなければ `None`)。子の LP が反復の上限などで解けなければ `None`。LP の状態と反復の数は戻す。
     /// 反復の上限は ROOTLPP と同じ (`ENOMOTO_T_MIP_GAP1_PROBE_ITERMULT` × max(根の LP の反復 / 10, 100))
     pub(super) fn cutrate_branch_probe(&mut self, z: f64) -> Option<(f64, f64, f64)> {
         let p = self.p;
@@ -34946,7 +34946,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let itlim = (iter_mult * (self.root_lp_iters as f64 / 10.0).max(100.0)) as u64;
         let saved = self.lp.save_state();
         let it0 = self.lp.total_iterations();
-        let tk0 = crate::ticks::total();
+        let t0 = Instant::now();
         let lim = self.prune_limit();
         let (fl, ce) = (x[j].floor(), x[j].ceil());
         let mut child = [f64::NAN; 2];
@@ -34961,12 +34961,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
             self.lp.restore_state(&saved);
         }
         self.lp.set_total_iterations(it0);
-        let tk = (crate::ticks::total() - tk0).max(0.0);
-        if child.iter().any(|c| !c.is_finite()) {
+        let secs = t0.elapsed().as_secs_f64();
+        // 打ち切り値がなく子が実行不能なら伸びが測れない
+        if child.iter().any(|c| c.is_nan() || *c == f64::NEG_INFINITY) || (!lim.is_finite() && child.iter().any(|c| !c.is_finite())) {
             return None;
         }
         let (a, b) = ((child[0].min(child[1]) - z).max(0.0), (child[0].max(child[1]) - z).max(0.0));
-        Some((a, b, tk))
+        Some((a, b, secs))
     }
 
     fn rootlpp_probe(&mut self) {
