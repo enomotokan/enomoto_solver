@@ -3191,7 +3191,7 @@ pub(crate) fn solve_problem(p: &MipProblem, params: MipParams, use_presolve: boo
         PRR_OFF.with(|f| f.set(false));
         ROOT_LP_FAILED.with(|f| f.set(false));
     }
-    // 試作 `ENOMOTO_MIP_HNFPRE_LAT` の文字 `k` (既定では使わない): markshare 型を目的値の水準ごとの格子点の列挙で解く ([`latk`])。
+    // `ENOMOTO_MIP_HNFPRE_LAT` の文字 `k` (既定で入る。`0`・`off` で切る): markshare 型を目的値の水準ごとの格子点の列挙で解く ([`latk`])。
     // 最適 (または実行不能) を証明できなければ、使った時間を引いて普通の解き方に戻る
     let mut params = params;
     if outer && latk::on() && !HNF_LAT_ACTIVE.with(|f| f.get()) {

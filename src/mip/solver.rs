@@ -4233,6 +4233,169 @@ struct ParsbSpec {
     res: [Option<SbSide>; 2],
 }
 
+/// 試作 `ENOMOTO_MIP_PARSB` の `q` の子 1 つ: (列, 側, 子の LP に置く境界の並び, 求解の上限, このスレッドの LP の印)
+type ParsbItem = (usize, usize, Vec<(usize, f64, f64)>, SolveLimits, u8);
+
+/// 試作 `ENOMOTO_MIP_PARSB` の `q` (analysis/lcgprimal_20261211 の 17 節): 強分枝の子の LP を、組の終わりを待たずに途切れなく解く作業のスレッド。
+/// 主は候補に着くたびに、まだ誰も取っていない子が作業のスレッドの数より少なければ、次の信頼できない候補の子を足す。作業のスレッドは
+/// 空いた順に足された子を 1 つずつ取って解き (どのスレッドが解いても同じ元の複製から解くので、結果は取った順によらない)、主は当てはめる
+/// 候補の子の結果だけを待つ。木の中では、取る前に待っている木のスレッドの数 + 1 を見て、自分の番号がそれ以上なら抜ける (木の仕事が
+/// 来たら手を返す。番号 0 は抜けない)。落とす ([`Drop`]) と止める合図を立て (解いている子の LP も打ち切る)、作業のスレッドを待つ
+struct ParsbPipe {
+    sh: std::sync::Arc<ParsbPipeSh>,
+    hs: Vec<std::thread::JoinHandle<(f64, f64)>>,
+    /// (列, 側) → 子の番号
+    at: std::collections::HashMap<(usize, usize), usize>,
+    /// 作業のスレッドの数
+    k: usize,
+    /// 足した候補の `cands` の添字 (足した順)
+    queued: Vec<usize>,
+    /// 次に足すかを見る `cands` の添字
+    cur: usize,
+    /// `ENOMOTO_MIP_MEMGUARD`: 作業のスレッドの LP の写しの分の勘定 (作業のスレッドを待った後に返す)
+    _tok: Vec<crate::memguard::Token>,
+}
+
+struct ParsbPipeSh {
+    st: std::sync::Mutex<ParsbPipeSt>,
+    cv: std::sync::Condvar,
+    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+}
+
+struct ParsbPipeSt {
+    items: Vec<ParsbItem>,
+    res: Vec<Option<SbSide>>,
+    /// 次に取られる子の番号
+    next: usize,
+    /// 抜けていない作業のスレッドの数
+    live: usize,
+}
+
+impl ParsbPipe {
+    /// まだ誰も取っていない子の数
+    fn unstarted(&self) -> usize {
+        let g = self.sh.st.lock().unwrap();
+        g.items.len() - g.next
+    }
+
+    fn push(&mut self, items: Vec<ParsbItem>) {
+        if items.is_empty() {
+            return;
+        }
+        let mut g = self.sh.st.lock().unwrap();
+        for it in items {
+            self.at.insert((it.0, it.1), g.items.len());
+            g.items.push(it);
+            g.res.push(None);
+        }
+        drop(g);
+        self.sh.cv.notify_all();
+    }
+
+    /// 列 `j` の子の結果を待って取り出す (足していない側、取られないまま作業のスレッドが皆抜けた側は `None`)
+    fn wait(&mut self, j: usize) -> [Option<SbSide>; 2] {
+        let mut out: [Option<SbSide>; 2] = [None, None];
+        for (side, o) in out.iter_mut().enumerate() {
+            let Some(&q) = self.at.get(&(j, side)) else { continue };
+            let mut g = self.sh.st.lock().unwrap();
+            loop {
+                if g.res[q].is_some() {
+                    *o = g.res[q].take();
+                    break;
+                }
+                if q >= g.next && g.live == 0 {
+                    break;
+                }
+                g = self.sh.cv.wait(g).unwrap();
+            }
+        }
+        out
+    }
+}
+
+impl Drop for ParsbPipe {
+    fn drop(&mut self) {
+        self.sh.stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        {
+            let _g = self.sh.st.lock().unwrap();
+            self.sh.cv.notify_all();
+        }
+        for h in self.hs.drain(..) {
+            let _ = h.join();
+        }
+    }
+}
+
+/// 試作 `ENOMOTO_MIP_PARSB` の `q`: 強分枝の子 1 つを、元の複製 `base` をもう一度複製して解く (逐次と同じ手順: 境界を置く → 解く)。
+/// [`Solver::parsb_batch`] の作業のスレッドの 1 つ分と同じ。(結果, 複製の秒)
+#[allow(clippy::too_many_arguments)]
+fn parsb_solve_one<L: MipLp>(base: &L, it: &ParsbItem, offset: f64, n: usize, sbrc: bool, lpinf: bool) -> (SbSide, f64) {
+    let (j, side, ref bounds, ref lim, tlf) = *it;
+    let is_up = side == 1;
+    let tc = Instant::now();
+    let mut lpc = base.clone();
+    let tcl = tc.elapsed().as_secs_f64();
+    crate::simplex::slope_intercept_dual::set_tl_flags(tlf);
+    for &(c, l, u) in bounds {
+        lpc.set_col_bounds(c, l, u);
+    }
+    let it0 = lpc.total_iterations();
+    let mut st = lpc.solve(lim);
+    let iters = lpc.total_iterations() - it0;
+    let mut obj = lpc.objective() + offset;
+    if st == LpStatus::Infeasible && lpinf && lp_farkas_marginal(&lpc, n) {
+        st = LpStatus::Error;
+        obj = f64::NAN;
+    }
+    let x = (st == LpStatus::Optimal).then(|| lpc.col_values());
+    let y = match st {
+        LpStatus::Infeasible => lpc.farkas_ray(),
+        LpStatus::Optimal | LpStatus::ObjectiveBound => Some(lpc.row_duals()),
+        _ => None,
+    };
+    let rc = if st == LpStatus::Optimal && sbrc { sb_child_rc(&lpc, j, is_up) } else { 0.0 };
+    (SbSide { st, obj, iters, x, y, rc }, tcl)
+}
+
+/// 試作 `ENOMOTO_MIP_PARSB` の `q`: [`ParsbPipe`] の作業のスレッド `t` の繰り返し。止める合図、木の中で手を返すとき (待っている木の
+/// スレッドの数 + 1 が `t` 以下、`t` = 0 は返さない)、`ENOMOTO_MIP_DLSTRICT` の `p` で次の子の期限が過ぎたときは、子を取らずに抜ける
+#[allow(clippy::too_many_arguments)]
+fn parsb_pipe_work<L: MipLp>(t: usize, base: L, sh: &ParsbPipeSh, wp: Option<&WorkPool>, offset: f64, n: usize, sbrc: bool, lpinf: bool) -> (f64, f64) {
+    use std::sync::atomic::Ordering::Relaxed;
+    let (mut ts, mut tcl) = (0.0f64, 0.0f64);
+    loop {
+        let got = {
+            let mut g = sh.st.lock().unwrap();
+            loop {
+                let leave = sh.stop.load(Relaxed)
+                    || (t > 0 && wp.is_some_and(|pl| t >= pl.idle.load(Relaxed).min(pl.threads) + 1))
+                    || (g.next < g.items.len() && super::dlstrict('p') && super::compsplit::dl_override(g.items[g.next].3.deadline).is_some_and(|d| Instant::now() >= d));
+                if leave {
+                    g.live -= 1;
+                    break None;
+                }
+                if g.next < g.items.len() {
+                    let q = g.next;
+                    g.next += 1;
+                    break Some((q, g.items[q].clone()));
+                }
+                g = sh.cv.wait(g).unwrap();
+            }
+        };
+        let Some((q, it)) = got else {
+            sh.cv.notify_all();
+            break;
+        };
+        let t0 = Instant::now();
+        let (r, c) = crate::cancel::with_token(Some(sh.stop.clone()), || parsb_solve_one(&base, &it, offset, n, sbrc, lpinf));
+        ts += t0.elapsed().as_secs_f64();
+        tcl += c;
+        sh.st.lock().unwrap().res[q] = Some(r);
+        sh.cv.notify_all();
+    }
+    (ts, tcl)
+}
+
 /// 双対証明ごとの、差分の更新と走査でよく読み書きする値 ([`Solver::proof_absorb`])。
 #[derive(Clone, Copy)]
 struct ProofHot {
@@ -30046,15 +30209,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
         );
     }
 
-    /// 試作 `ENOMOTO_MIP_PARSB`: 強分枝の候補 `batch` (列, 値) の子の LP を `nw` 本のスレッドで解き、`spec` に入れる。子の LP は
-    /// 保存した状態 `saved` の LP の複製 (`lps`、このノードの間は使い回す) で、逐次と同じ手順 (境界を置く → 解く → 状態を戻す) で解く。
-    /// 子の伝播 (`sb_prop`) の境界は、今の定義域で衝突を作らずに伝播して求める ([`Self::parsb_prop`])
-    #[allow(clippy::too_many_arguments)]
-    fn parsb_batch(&mut self, batch: &[(usize, f64)], sb_iter_limit: u64, sb_prop: bool, snap: &L, lps: &mut Vec<L>, tok: &mut Vec<crate::memguard::Token>, nw: usize, spec: &mut std::collections::HashMap<usize, ParsbSpec>) {
-        let t0 = Instant::now();
-        let lim = self.limits(sb_iter_limit);
-        let cutoff = lim.cutoff.to_bits();
-        // 子ごとの (列, 側, 子の LP に置く境界の並び)。並びは逐次と同じ順 (伝播で締まった列、分けた列、下の子の軌道)
+    /// 試作 `ENOMOTO_MIP_PARSB`: 強分枝の候補 `batch` (列, 値) の子ごとの (列, 側, 子の LP に置く境界の並び) を作り、`spec` にその
+    /// 入力を入れる。並びは逐次と同じ順 (伝播で締まった列、分けた列、下の子の軌道)。子の伝播 (`sb_prop`) で矛盾した側は入れない
+    fn parsb_items(&mut self, batch: &[(usize, f64)], sb_prop: bool, cutoff: u64, spec: &mut std::collections::HashMap<usize, ParsbSpec>) -> Vec<(usize, usize, Vec<(usize, f64, f64)>)> {
         let mut items: Vec<(usize, usize, Vec<(usize, f64, f64)>)> = Vec::new();
         for &(j, v) in batch {
             let (lo, up) = (self.dom.lo[j], self.dom.up[j]);
@@ -30083,6 +30240,70 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             spec.insert(j, ParsbSpec { cutoff, jb: (lo.to_bits(), up.to_bits()), orb, extra, res: [None, None] });
         }
+        items
+    }
+
+    /// 試作 `ENOMOTO_MIP_PARSB` の `q`: [`ParsbPipe`] の作業のスレッドを `nw` 本 (持てる LP の写しの数まで、少なくとも 1 本) 立てる。
+    /// 各スレッドは強分枝の前の LP の複製 `snap` をもう一度複製して持ち、子ごとにそれを複製して解く ([`parsb_solve_one`])。`cur` は
+    /// 足すかを見始める候補の添字
+    fn parsb_pipe_start(&mut self, snap: &L, nw: usize, cur: usize) -> ParsbPipe {
+        // `ENOMOTO_MIP_MEMGUARD`: 作業のスレッドは LP の写しを 2 つ (元の複製と、子ごとの複製) 持つ
+        let tok = crate::memguard::acquire_n(crate::memguard::Kind::Sb, 2 * crate::memguard::est_lp(self.p.m, self.p.n, self.p.nnz), nw);
+        let k = tok.len().max(1);
+        let keep_par = parsb_flags().is_some_and(|f| f.contains('p'));
+        while !keep_par && self.parsb_pools.len() < k {
+            match rayon::ThreadPoolBuilder::new().num_threads(1).thread_name(|i| format!("enomoto-parsb-{i}")).build() {
+                Ok(p) => self.parsb_pools.push(std::sync::Arc::new(p)),
+                Err(_) => break,
+            }
+        }
+        let sh = std::sync::Arc::new(ParsbPipeSh {
+            st: std::sync::Mutex::new(ParsbPipeSt { items: Vec::new(), res: Vec::new(), next: 0, live: k }),
+            cv: std::sync::Condvar::new(),
+            stop: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        });
+        let (offset, n, sbrc, lpinf) = (self.p.offset, self.p.n, sb_rc(), lpinf_check_on());
+        let mut hs = Vec::with_capacity(k);
+        for t in 0..k {
+            let tc = Instant::now();
+            let base = snap.clone();
+            self.parsb_secs[0] += tc.elapsed().as_secs_f64();
+            self.parsb_stats[1] += 1;
+            let sh2 = sh.clone();
+            let ih = crate::cancel::inherit();
+            let wp = self.pool.clone();
+            let one = if keep_par { None } else { self.parsb_pools.get(t).cloned() };
+            let h = std::thread::Builder::new().name(format!("enomoto-parsbq-{t}")).spawn(move || {
+                let run = move || {
+                    ih.install();
+                    parsb_pipe_work(t, base, &sh2, wp.as_deref(), offset, n, sbrc, lpinf)
+                };
+                match one {
+                    Some(pool) => pool.install(run),
+                    None => run(),
+                }
+            });
+            match h {
+                Ok(h) => hs.push(h),
+                Err(_) => {
+                    sh.st.lock().unwrap().live -= 1;
+                }
+            }
+        }
+        self.parsb_stats[0] += 1;
+        ParsbPipe { sh, hs, at: std::collections::HashMap::new(), k, queued: Vec::new(), cur, _tok: tok }
+    }
+
+    /// 試作 `ENOMOTO_MIP_PARSB`: 強分枝の候補 `batch` (列, 値) の子の LP を `nw` 本のスレッドで解き、`spec` に入れる。子の LP は
+    /// 保存した状態 `saved` の LP の複製 (`lps`、このノードの間は使い回す) で、逐次と同じ手順 (境界を置く → 解く → 状態を戻す) で解く。
+    /// 子の伝播 (`sb_prop`) の境界は、今の定義域で衝突を作らずに伝播して求める ([`Self::parsb_prop`])
+    #[allow(clippy::too_many_arguments)]
+    fn parsb_batch(&mut self, batch: &[(usize, f64)], sb_iter_limit: u64, sb_prop: bool, snap: &L, lps: &mut Vec<L>, tok: &mut Vec<crate::memguard::Token>, nw: usize, spec: &mut std::collections::HashMap<usize, ParsbSpec>) {
+        let t0 = Instant::now();
+        let lim = self.limits(sb_iter_limit);
+        let cutoff = lim.cutoff.to_bits();
+        // 子ごとの (列, 側, 子の LP に置く境界の並び)
+        let items = self.parsb_items(batch, sb_prop, cutoff, spec);
         let k = nw.min(items.len()).max(1);
         // `ENOMOTO_MIP_MEMGUARD` ([`crate::memguard`]): 作業のスレッドは LP の写しを 2 つ (元の複製と、子ごとの複製) 持つので、持てる写しの
         // 数の本数にする (少なくとも 1 本)。余った元の複製は捨てる
@@ -30766,11 +30987,15 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // (`save_state`・`restore_state`) は LP の中の全ては戻さず、子の LP の結果が同じ LP で前に解いた子に左右される (解の下の桁・
         // 子の伝播つきでは反復の数) ので、複製から解いて前の子に左右されないようにする)
         let mut parsb_snap: Option<L> = None;
+        // 試作 `ENOMOTO_MIP_PARSB` の `q` ([`ParsbPipe`]): このノードの強分枝の間、途切れなく子を解く作業のスレッド (落とすと止めて待つ)
+        let mut parsb_pipe: Option<ParsbPipe> = None;
         // このノードで強分岐した候補の (擬似費用のスコア (強分岐の前), 強分岐のスコア)。`ENOMOTO_MIP_SB_AGREE` の一致の判定に使う
         let mut sb_eval: Vec<(f64, f64)> = Vec::new();
         let mut ci = 0usize;
         // 試作 `ENOMOTO_MIP_SBDEGEN`: 擬似費用だけで選ぶなら選ばれる列 (強分枝の前の点数の 1 位)
         let pc_top = cands.first().map(|c| c.0);
+        // 診断 (`ENOMOTO_MIP_LOG`): 根のノードの強分枝の秒
+        let sb_t0 = Instant::now();
         while ci < cands.len() {
             let (j, v, pscore) = cands[ci];
             ci += 1;
@@ -30781,6 +31006,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 Some(pn) => s.plsb_lookahead_stop(pn, no_improve, lookahead as f64, node_obj),
             };
             if is_reliable || !allow_sb || tried >= max_tried || la_stop(self, &mut plsb) || self.time_up() || (self.sb_iters as f64) > maxsb {
+                // `q`: 信頼できない候補で強分枝をやめたなら (この後は強分枝しない)、作業のスレッドを止める
+                if !is_reliable {
+                    drop(parsb_pipe.take());
+                }
                 // 試作 `ENOMOTO_MIP_RELPS` の `u`: 強分枝をしたノードでは、強分枝していない信頼できない列の点数を信頼度の重みで弱める
                 let uninit = !is_reliable && tried > 0;
                 let pscore = if uninit && relps_has('u') && !self.params.submip {
@@ -30919,7 +31148,53 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 self.par_sb_stats[0] += 1;
                 self.par_sb_stats[1] += batch.len() as u64;
             }
-            if let Some(flags) = parsb_mode.filter(|_| !parsb_spec.contains_key(&j)) {
+            if parsb_mode.is_some_and(|f| f.contains('q')) {
+                // 試作 `ENOMOTO_MIP_PARSB` の `q` ([`ParsbPipe`]): 組の終わりを待たずに、空いた作業のスレッドに次の候補の子を先に渡す
+                if parsb_pipe.is_none() && !parsb_spec.contains_key(&j) {
+                    let nw = match &self.pool {
+                        None => self.params.threads,
+                        Some(pl) => pl.idle.load(std::sync::atomic::Ordering::Relaxed).min(pl.threads) + 1,
+                    };
+                    if nw >= 2 {
+                        if let Some(snap) = parsb_snap.as_ref() {
+                            parsb_pipe = Some(self.parsb_pipe_start(snap, nw, ci - 1));
+                        }
+                    }
+                }
+                if let Some(pp) = parsb_pipe.as_mut() {
+                    // 誰も取っていない子が作業のスレッドの数より少なければ、この候補から先の、逐次で強分枝するはずの候補 (信頼できないもの)
+                    // を足す (足すのは、逐次で強分枝できる数 `max_tried` の内まで)
+                    let ahead = pp.queued.iter().filter(|&&i| i + 1 >= ci).count();
+                    let mut want = pp.k.saturating_sub(pp.unstarted());
+                    let mut batch: Vec<(usize, f64)> = Vec::new();
+                    let mut c = pp.cur.max(ci - 1);
+                    while c < cands.len() && want > 0 && tried + ahead + batch.len() <= max_tried {
+                        let (j2, v2, _) = cands[c];
+                        let rel2 = c + 1 != ci && ((self.pc.min_observations(j2) as f64) >= thr_of(self, j2) || (pcl_c && self.pc.ci_reliable(j2, pcl_ci)));
+                        if !rel2 && !parsb_spec.contains_key(&j2) {
+                            batch.push((j2, v2));
+                            pp.queued.push(c);
+                            want = want.saturating_sub(2);
+                        }
+                        c += 1;
+                    }
+                    pp.cur = c;
+                    if !batch.is_empty() {
+                        let lim = self.limits(sb_iter_limit);
+                        let tlf = crate::simplex::slope_intercept_dual::tl_flags() & !0x06;
+                        let items = self.parsb_items(&batch, sb_probebd || env_str!("ENOMOTO_MIP_SB_PROP").is_some(), lim.cutoff.to_bits(), &mut parsb_spec);
+                        pp.push(items.into_iter().map(|(a, b, bd)| (a, b, bd, lim.clone(), tlf)).collect());
+                    }
+                    // この候補の子の結果を待つ
+                    if parsb_spec.get(&j).is_some_and(|sp| sp.res.iter().all(|r| r.is_none())) {
+                        let r = pp.wait(j);
+                        self.parsb_stats[8] += r.iter().filter(|x| x.is_some()).count() as u64;
+                        if let Some(sp) = parsb_spec.get_mut(&j) {
+                            sp.res = r;
+                        }
+                    }
+                }
+            } else if let Some(flags) = parsb_mode.filter(|_| !parsb_spec.contains_key(&j)) {
                 // 空いたスレッドの数: 木を分け合う前 (主だけ) はスレッド数、木の中では待っている木のスレッドの数 + 1 (このスレッドの分)
                 let nw = match &self.pool {
                     None => self.params.threads,
@@ -31640,6 +31915,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
             } else {
                 no_improve += 1.0;
             }
+        }
+        // `q`: 強分枝を終えたら作業のスレッドを止めて待つ
+        drop(parsb_pipe.take());
+        if self.params.verbose && self.nodes <= 1 && self.pool_tid == 0 && tried > 0 {
+            eprintln!("MIP: root node strong branching: {} candidates, {:.3}s", tried, sb_t0.elapsed().as_secs_f64());
         }
         if sb_agree_on() && sb_eval.len() >= 2 {
             self.sb_agree_record(&sb_eval);
@@ -46547,6 +46827,8 @@ fn overrun_dl_u() -> bool {
 /// **2026-11-26 に既定にした: 値 `1` (利用者の判断)。`0`・`off` で使わない (前の形)。** P の 4 スレッドで 0.981 [0.966, 0.995] (3d8853863)・
 /// 0.994 [0.979, 1.010] (ed02a8cc8)、解けた数は減らず (137 → 137・138 → 140)、食い違い 0、根の強分枝は 1.7〜2.5 倍速い。
 /// 先に解いた結果は逐次で解く結果とビットで同じ (子の LP はどれも強分枝の前の LP の複製から解く。既定の逐次とは解の下の桁が違いうる)
+/// 試作 `q` (2026-12-14、既定は切。`1q` などで使う): 組ごとに全部を待たず、作業のスレッドがこのノードの強分枝の間続いて子を取って解く
+/// ([`ParsbPipe`])。主は当てはめる候補の子だけを待つ。結果を使う条件は同じなので、選びの道は `q` なしの PARSB と同じ
 fn parsb_flags() -> Option<&'static str> {
     env_def!("ENOMOTO_MIP_PARSB", "1")
 }
