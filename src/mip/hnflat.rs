@@ -14,9 +14,9 @@
 
 use super::problem::MipProblem;
 
-/// 書き直しを使うか (`0` 以外。文字 `k` ([`super::latk`]) だけのときは書き直さない)
+/// 書き直しを使うか (印が `0`・`off` 以外。文字 `k` ([`super::latk`]、既定で入る) だけのときは書き直さない)
 pub(crate) fn on() -> bool {
-    env_str!("ENOMOTO_MIP_HNFPRE_LAT").is_some_and(|v| v != "0" && v.chars().any(|c| c != 'k'))
+    env_str!("ENOMOTO_MIP_HNFPRE_LAT").is_some_and(|v| v != "0" && v != "off" && v.chars().any(|c| c != 'k'))
 }
 
 /// 書き直した問題と、元へ戻すための情報。
