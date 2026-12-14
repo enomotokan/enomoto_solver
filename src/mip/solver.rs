@@ -2790,6 +2790,15 @@ pub(super) struct Solver<'a, L: MipLp> {
     pool2_diag_taken: Vec<(usize, u64)>,
 }
 
+
+/// 試作 `ENOMOTO_MIP_POOLDON` (既定は切、HEAD5 経由の利用者の依頼、analysis/lcgprimal_20261211 の 17 節の木の終わりの遊び): 木を分け合う時の
+/// ノードの渡し方。値の文字:
+/// - `p`: 潜りの子 (次に処理するノード) を持っていれば、待っているスレッドに手元の待ち行列の 1 つ目から渡す (前の形は手元に 2 つ要った)
+pub(super) fn pool_don(c: char) -> bool {
+    static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    V.get_or_init(|| env_str!("ENOMOTO_MIP_POOLDON").filter(|v| *v != "0" && *v != "off").unwrap_or("").to_string()).contains(c)
+}
+
 /// 診断用 (`ENOMOTO_MIP_POOL1_DIAG` = 秒、既定 0 = 出さない)。
 fn pool1_diag_secs() -> f64 {
     tunable!("ENOMOTO_MIP_POOL1_DIAG", 0.0, f64)
@@ -21074,7 +21083,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
             if let Some(pool) = &self.pool {
                 use std::sync::atomic::Ordering;
                 let (idle, len) = (pool.idle.load(Ordering::Relaxed), pool.len.load(Ordering::Relaxed));
-                if idle > len && self.queue.len() >= 2 && self.pool_hold.is_none() {
+                // 試作 `ENOMOTO_MIP_POOLDON` の `p` ([`pool_don`]): 潜りの子 (次に処理するノード) を持っていれば、手元の待ち行列は 1 つから渡す
+                // (自分の次のノードは潜りの子で足りる)。前の形は手元に 2 つ要るので、子を作る次のノードの処理が終わるまで待つスレッドが残った
+                let keep = if pool_don('p') && plunge.is_some() { 1 } else { 2 };
+                if idle > len && self.queue.len() >= keep && self.pool_hold.is_none() {
                     self.pool_donate(idle - len);
                 }
                 // `ENOMOTO_T_MIP_TREE_LOCAL_CAP` = K (既定 1000、0 で使わない): 自分の待ち行列を K ノードまでにし、超えた分は下界の
@@ -39997,19 +40009,20 @@ impl<'a, L: MipLp> Solver<'a, L> {
     }
 
     /// 試作 `ENOMOTO_MIP_SUBMIP_EARLY` ([`super::gapalloc::submip_early`]) を使う求解か (2 スレッド以上の外側の根)
-    fn sme_on(&self) -> bool {
-        (super::gapalloc::submip_early('a') || super::gapalloc::submip_early('w')) && mip_threads() > 1 && !self.params.submip && self.snap.is_none() && self.nodes <= 1
+    pub(super) fn sme_on(&self) -> bool {
+        (super::gapalloc::submip_early('a') || super::gapalloc::submip_early('w') || super::gapalloc::submip_early('s') || super::gapalloc::submip_early('r')) && mip_threads() > 1 && !self.params.submip && self.snap.is_none() && self.nodes <= 1
     }
 
     /// `SUBMIP_EARLY`: 今、並列のサブ MIP を出せる空きの数 (同時の上限を超えない。口 `PARHOLD` の `c` を使うなら `free_cores()` でも押さえる)
-    fn sme_room(&self) -> usize {
+    pub(super) fn sme_room(&self) -> usize {
         let r = submip_par_limit().saturating_sub(self.pending_submips.len());
         if super::fj::root_on() { r.min(super::fj::free_cores()) } else { r }
     }
 
     /// `SUBMIP_EARLY`: 走っている並列のサブ MIP の本数を、口 `PARHOLD` の `c` の区間 `submip` に数え直す (主の流れの決まった所で呼ぶ)
     fn sme_sync(&self) {
-        if self.sme_on() {
+        // `r` では各サブ MIP のスレッドが自分の見張りを持つ (スレッドの終わりで下ろす)
+        if self.sme_on() && !super::gapalloc::submip_early('r') {
             super::fj::root_release("submip");
             super::fj::root_hold("submip", self.pending_submips.len());
         }
@@ -40112,9 +40125,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
         } else {
             (0, None)
         };
+        // `SUBMIP_EARLY` の `r`: 空きの数えの見張りをスレッドに持たせ、終わりで下ろす
+        let th_hold = (self.sme_on() && super::gapalloc::submip_early('r')).then(|| super::fj::thread_hold(1));
         self.pending_submips.push_back((
             std::thread::spawn(move || {
                 let _mg_tok = mg_tok;
+                let _th_hold = th_hold;
                 let t_thread = Instant::now();
                 if let Some(t) = &trace_tag {
                     super::heuristics::SUBMIP_TAG.with(|s| *s.borrow_mut() = t.clone());
@@ -41760,11 +41776,15 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let params = MipParams { time_limit: self.secs_left(), node_limit: u64::MAX, verbose: env_str!("ENOMOTO_MIP_FIND_THREAD_LOG").is_some(), threads: 1, ..self.params };
         let basis = self.lp.basis();
         // 記録用: 手伝いの腕の名前と秒・解の有無を手伝いのスレッドの終わりに出す (解き方は変えない)
+        // `SUBMIP_EARLY` の `r`: 空きの数えの見張りをスレッドに持たせ、終わりで下ろす (下の `root_hold` はしない)
+        let th_r = super::gapalloc::submip_early('r');
+        let th_hold = th_r.then(|| super::fj::thread_hold(1));
         let (log, name, t0) = (self.params.verbose, RHA_STEPS.iter().find(|(_, b, _)| *b == mask).map_or("?", |s| s.0), self.start);
         let h = std::thread::Builder::new().name("e-rheur".into())
             .stack_size(64 << 20)
             .spawn(move || {
                 let _mg_tok = mg_tok;
+                let _th_hold = th_hold;
                 let t = Instant::now();
                 DIVE_ONLY.with(|d| d.set((5, cap, root_iters)));
                 PAR4_STEPS.with(|c| c.set((mask, 0)));
@@ -41776,7 +41796,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 r
             })
             .ok()?;
-        super::fj::root_hold("rheur", 1);
+        if !th_r {
+            super::fj::root_hold("rheur", 1);
+        }
         if let Some(a) = self.rha.as_mut() {
             a.sent += 1;
             a.live += 1;
@@ -42844,7 +42866,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
     }
 
-    /// 待っているスレッド `want` 本に、自分の待ち行列の下界の小さいノードを渡す (自分の待ち行列の半分まで)。
+    /// 待っているスレッド `want` 本に、自分の待ち行列の下界の小さいノードを渡す (自分の待ち行列の半分まで。[`pool_don`] の `p` で
+    /// 潜りの子を持っている時は、待ち行列の全部まで)。
     fn pool_donate(&mut self, want: usize) {
         use std::sync::atomic::Ordering;
         let Some(pool) = self.pool.clone() else { return };
@@ -45343,7 +45366,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 eprintln!("TREEPAR: {}", r.line(z));
             }
         }
-        if let Some(t) = self.nlt.as_ref() {
+        // 木のノードを 1 つも選ばなかった物 (根で解けた、根の並列・再始動の補助の物など) は出さない
+        // (前は全部 0 の行が混じり、集計で紛らわしかった)
+        if let Some(t) = self.nlt.as_ref().filter(|t| t.n.iter().sum::<u64>() > 0) {
             eprintln!("MIP: NODELPTS tid {} end nodes {}: {}", self.pool_tid, self.nodes, t.line());
         }
         if self.slp1 && stronglp1_has('a') {
