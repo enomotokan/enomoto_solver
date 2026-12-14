@@ -702,6 +702,10 @@ fn tree2_intagg_def_only() -> bool {
 
 /// `ENOMOTO_AGG_PIVOT_COL` (既定で入れる、`=0` で切る): ピボットの比を列の側でも判定する。
 /// analysis/pcd_20261117 (P −4.1% [−8.9, −0.2]・M −3.9% [−10.0, +3.3]、解けた数 164→168) で既定にした。
+fn size2_on() -> bool {
+    env_str!("ENOMOTO_AGG_SIZE2").is_some_and(|v| v == "1")
+}
+
 fn pivot_col_on() -> bool {
     env_def!("ENOMOTO_AGG_PIVOT_COL", "1").is_some()
 }
@@ -1056,7 +1060,11 @@ pub fn eliminate_implied_free_columns_v2_scaled(n: usize, a: &FaerCsr, b: &[f64]
                 }
                 return int_pivot_row(&a_rows[i], j, coeff, b[i], int_mask.as_ref().unwrap());
             }
-            coeff.abs() >= ratio * row_max
+            // 試作 `ENOMOTO_AGG_SIZE2` (analysis/typegap_20261214 の候補 B): HiGHS の `aggregator` と同じく、ピボット行の長さか列の長さが 2 なら
+            // ピボット比を見ずに代入する (HiGHS は fill-in も見ない。規則を読んで自前で書いた)。turia の `C_k = Σ w x` (列は等式 1 本と
+            // ナップサック 1 本だけに出る) を、係数 1 対 行の最大 984 の比で落としていた
+            (size2_on() && (a_rows[i].len() == 2 || la.len() + lg.len() == 2))
+                || coeff.abs() >= ratio * row_max
                 || (!col_scale.is_empty() && piv_mag(j, coeff) >= ratio * row_max_u)
                 // `ENOMOTO_AGG_PIVOT_COL` (既定で入れる、analysis/prbsubst_20261117・pcd_20261117): HiGHS の `aggregator` と同じく、行の最大係数との比で
                 // 落ちても列 j の係数の最大との比で通れば認める (HiGHS は行と列の短い方から見て、だめならもう一方を見る。規則を読んで自前で書いた)。

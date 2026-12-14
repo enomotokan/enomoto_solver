@@ -158,3 +158,40 @@ pub(super) struct CutPool { rows, arena, age, hash, keys, nnz, prop, u, idx, val
 
 - 1 段は 1〜2 コミットで、半日以内に push まで済ませる。長く分岐させない。
 - 各段の始めに、Gzxc・Gsd6・FKBv にどのフィールドを動かすかを知らせる。置き換えは機械的なので、相手の作業中の差分とぶつかっても、相手の側で `self.x` を `self.sep.x` に読み替えれば済む。
+
+## 6. 段 2a (2026-12-14): 手間・数え・診断の 28 個を `SepStats` (`Solver::sstat`) に
+
+- 移したもの: E 群の 28 個 (`tab_calls`・`tab_tries`・`tab_memo_stats`・`face_secs`・`face_used`・`face_ticks`・`sep_par_cpu`・`gct_st`・
+  `confcut_stats`・`nc_path_stats`・`nc_root_cnt`・`localcut_stats`・`d2_stats`・`d2b_adapt`・`tsd`・`tdd`・`dcd`・`dcut_stats`・
+  `dcut_last_nnz`・`poolsel_stats`・`tc_pool_add`・`tc_pool_born`・`nra_age_tick`・`nca_cut_nnz`・`intvub_dumped`・`debug_x_done`・
+  `bg_cut_rounds`・`confcut_node_added`)。
+- `self.X` を `self.sstat.X` に置き換えただけ (separation.rs 114 か所、solver.rs 79 か所)。宣言と注は separation.rs の `SepStats` に移した。
+- 初期値は、`tdd` (診断が入りのときだけ箱を作る) のほかは既定値。`#[derive(Default, Clone)]` にするため、`TdDiag`・`CutRec` に Clone を足した。
+
+確かめ:
+- 警告の数は前後とも 112。check_default は全部一致。
+- 決定性 (`determ.py`・`cmp.py`、P58 1T 種 1 60 秒):
+  - 段 2a の版を 2 回回すと、両方で解けた 42 問が全部一致した (状態・目的値・ノード数)。
+  - 作り直し前の版 (f566f60f3 の親、作業木を分けてビルド) と比べても、両方で解けた 41 問が全部一致した。
+  - 食い違いは neos-911970・pk1・timtab1 の 3 問で、どれも 60 秒ぎりぎりで時間切れか最適かが分かれただけ (解けた回のノード数の方が多い)。
+- fuzz の一式 (1T・4T、highspy 1.16.1) は 22 本とも bad 0 (fuzz_tiny の REFBAD 134 は前から)。
+- cargo test (1T の全部と 4T の mip::) は push_checked.sh で回した。
+
+## 7. 段 2b (2026-12-14): 分離器の材料の 21 個を `SepMats` (`Solver::smat`) に、Rc を Arc に
+
+- 移したもの: C 群の 21 個 (`clique_graph`・`cut_clique_adj`・`lcgclq_graph`・`vbounds`・`vbounds_impl`・`vbounds_impl_tree`・`vb_impl_added`・
+  `vb_impl_rootx`・`mcf_nets`・`mcf_fc`・`depdrop_aux`・`sms_machines`・`ls_chains`・`cut_int`・`cut_imp`・`cost_norm`・`sep_rows_cache`・
+  `fc_network`・`tree_sep_fc`・`clique_auto`・`clique_sig`)。
+- 置き換えた箇所: `self.X` (と `s.X`) を `self.smat.X` に。separation.rs 103、solver.rs 12、propagg.rs 4、lazyprobe.rs 1、objagg.rs 1。
+- 初期化の式: 前の `Solver { .. }` の中のものと同じで、構造体の前の `let smat = SepMats { .. }` に移した。
+  式が読むのは `p`・`params`・`snap` だけなので、値は変わらない。
+- Rc を Arc に: `vbounds*`・`mcf_nets` と、`SepRowsCache` の `rows`・`integral` (`mcf_networks`・`sep_lp_rows` の戻りの型も)。
+- Clone と Send: `SepMats`・`SepRowsCache` に Clone を足した。`SepStats`・`SepMats` が Send + Clone であることを、コンパイル時に確かめる (`const _`)。
+
+確かめ:
+- 警告の数は 112 のまま。check_default は全部一致。
+- 決定性 (P58 1T 60 秒):
+  - 2b の版の 2 回: 両方で解けた 43 問が全部一致した。食い違いはなし。
+  - 2b の直前の版 (ab482399a) との比べ: 両方で解けた 42 問が全部一致した。食い違いは neos-911970 だけ (前の版は 17870 ノードで時間切れ、2b の版は 2 回とも 17607 ノードで最適)。
+    neos-911970 は、2a の同じ版の 2 回でも「16654 ノードで時間切れ」と「17607 ノードで最適」に分かれた。経過時間で判断が変わる問題で、版の違いではない。
+- fuzz の一式 (1T・4T) は 22 本とも bad 0。cargo test (1T の全部と 4T の mip::) は push_checked.sh で回した。

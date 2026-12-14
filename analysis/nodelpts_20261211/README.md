@@ -223,3 +223,17 @@ LP の値が 1.01 倍の規則で伸びる間分離する。潜りの子でも)�
 - 腕を選ぶ学習 (Thompson sampling) は、決まった割合で混ぜるのと見分けがつかない。いまの利得 (すぐの閉じた重み・界の伸び・暫定解の改善) では、ノードごとに lp と既定の違いをほとんど見分けられていない。
 - 3 節の全 4 腕の形では nolp に寄って遅くなり、腕を絞ると既定と同じになる。どちらでも得は出ないので、NODELPTS はここで区切るのがよい。試作は既定で切のまま残す。
 - 利得を子孫まで遅らせて付ける形は、ノード 1 つの段の違いが部分木の大きさに表れる問題 (neos-911970 1T・30n20b8 4T など) が少なく、得の上限が小さいとみる。
+
+### コードを消した (2026-12-14、HEAD5 の依頼・利用者の方針「要らない仕組みは消す」)
+
+- 消したもの:
+  - src/mip/nodelpts.rs (Thompson sampling の段の選び手と、比べる用の `ENOMOTO_MIP_NODELPTS_FIX`)。
+  - solver.rs の `nlt`・`nlt_arm`・`nlt_slp1s_save`、`nlt_begin`・`nlt_branch_nolp`、段 1 で分離を止める 4 か所の条件、`NODELPTS` の行。
+  - gapalloc.rs の `unif` を pub(crate) にしたのを戻した。
+- 残したもの (既定の道の直し 2 つ。どちらも NODELPTS の fuzz で見つけた):
+  - `branch_without_lp` で `last_sb` を消す。
+  - domain.rs の `ENOMOTO_MIP_ACTRECOMP` (活動量の桁落ちのときに行を計算し直す)。
+- 確かめ: check_default は全部一致 (`check_default_removed.out`)。cargo test は push_checked で通した。
+- 戻すとき: 消す前の最後の版は 40c720cc0。`git show 40c720cc0:src/mip/nodelpts.rs` で選び手を取り出し、
+  solver.rs と mod.rs の `nlt` の部分を 40c720cc0 から戻す (または、消したコミット「NODELPTS の試作のコードを消す」を revert する)。
+- analysis/ の run.py・plan*.py・summarize.py・結果の jsonl は記録として残す。run.py の `ENOMOTO_MIP_NODELPTS` は、今の版では効かない。

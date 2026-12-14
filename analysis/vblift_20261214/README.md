@@ -91,3 +91,41 @@ x が数百) で LP が退化しやすく重くなるもので、VBLIFT の作�
 
 計測 (`run.py` の腕 `vblg`): (1) 9 問 × def・vblg × 1T・4T × 種 1、600 秒。(2) P58 + lcgproof の 101 問 (`shards.json`、lcgnbr と同じ 8 分担)
 × def・vblg × 1T・4T × 種 1・2、60 秒。def も同じ版で回す。
+
+## 門つき (`lmg`) の計測の結果
+
+### (1) 9 問 × def・vblg × 1T・4T × 種 1、600 秒 (FinV、2250b5e9f、`res_g600.jsonl`)
+
+| 問題 | 1T (def → vblg) | 4T (def → vblg) |
+|---|---|---|
+| neos-4532248-waihi 解 / 下界 | 77.4 / 1.62 → 73.9 / 7.5 | 65.5 / 1.96 → 65.1 / 7.5 |
+| gfd-schedulen180f7d50m30k18 時間 | 103 → 99 秒 | 157 → 145 秒 |
+| irish-electricity 解 | どちらも解なし (同じ道筋) | 6.53e6 → 5.55e6 |
+| atlanta-ip 解 | 100.01 → 98.01 | 96.01 → 95.01 |
+| bnatt500 時間 (実行不能) | 47 → 40 秒 | 30 → 36 秒 |
+| neos-5104907-jarama 解 | どちらも解なし | 解なし → 3118 |
+| bab2・neos-3555904-turama・square47 | 同じ | 同じ |
+
+門のない版で 6 回とも遅かった gfd の損は消えた (書き換えは全部元に戻る)。waihi の得 (下界 7.5) は残る。
+
+### (2) P58 + lcgproof の 101 問 × def・vblg × 1T・4T × 種 1・2、60 秒 (`res_g60_s0〜s7.jsonl`、`analyze_g60.py` → `analyze_g60.out`)
+
+分担 0〜3 は JJTM (9d659c8e1、LAZYPROBE が取り違えで既定に入っていた版。両腕に入っているので腕どうしの比べには使える)、
+分担 4〜7 は FPUQ (2250b5e9f、LAZYPROBE なし)。808 行、crash 0、最適値の食い違いなし。
+
+| | 解けた def / vblg | 両方解けた組の時間比 (vblg/def) | 両方時間切れの暫定解 vblg の勝ち・負け・分け |
+|---|---|---|---|
+| 1T | 96 / 96 | 0.992 | 6・2・98 |
+| 4T | 113 / 114 | 0.981 | 28・20・40 |
+
+101 問で門が開く (まとめた行がある) のは atlanta-ip (44 行) だけ (`trigger.txt`)。ほかの 100 問は書き換えが全部元に戻り、既定と同じ形の問題になるので、
+差は揺れ (と前処理の手間の分の時間のずれ)。atlanta-ip の 60 秒は 1T 198 → 178・198、4T 96 → 98・98 で、まちまち。
+一般の問題では中立。
+
+## 既定にした (2026-12-14、利用者の決定、HEAD5 の依頼)
+
+`ENOMOTO_MIP_VBLIFT` の未設定を `lmg` にした (`env_def!`、`=0`・`off` で切、`=1` は門なしの `lm`)。
+- check_default: 全部一致 (6 問とも門が開かない) (`check_default.out`)。
+- 既定のままの fuzz: `fuzz_vbl.py` 3000 件 × 1T・4T (種 9000〜) 誤答 0 (`fuzz_vbl_def.out`)、既存の fuzz 一式 1T・4T 誤答 0・REFBAD は種 134 だけ、
+  cargo test 540 通過 (`fuzz_def.out`)。
+- 記録: docs/improvement_history.md の 2026-12-14 の項。
