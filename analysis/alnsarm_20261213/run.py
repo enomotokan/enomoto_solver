@@ -66,6 +66,13 @@ def run(cfg, seed, mps, tl):
     env["OPENBLAS_NUM_THREADS"] = "1"
     env["ENOMOTO_MIP_TRACE_INC"] = "1"
     env["ENOMOTO_MIP_LOG"] = "1"
+    # ページキャッシュを捨ててから解く (cgroup v1 の使用量はページキャッシュを含み、ENOMOTO_MIP_MEMCAP の上限 (memcap_limit) が
+    # 直前のビルドや読み込みの分だけ下がって memory_limit で止まるのを避ける。2026-12-14、cd0 の初めの回で 5 行が止まった)
+    try:
+        os.sync()
+        with open("/proc/sys/vm/drop_caches", "w") as f: f.write("1")
+    except OSError:
+        pass
     t0 = time.time(); peak = 0.0
     errf = tempfile.TemporaryFile(mode="w+", encoding="utf-8", errors="replace")
     pr = subprocess.Popen([sys.executable, str(WT / "scripts/run_miplib_benchmark.py"), "--worker-ours", str(mps), "--time-limit", str(tl), "--threads", TH(cfg)],
