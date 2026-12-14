@@ -27,7 +27,7 @@ use super::solver::Solver;
 use super::domain::FEASTOL;
 
 pub(super) fn flags() -> Option<&'static str> {
-    env_def!("ENOMOTO_MIP_LAZYPROBE", "0")
+    env_str!("ENOMOTO_MIP_LAZYPROBE").filter(|v| *v != "0" && *v != "off")
 }
 
 #[derive(Default)]
