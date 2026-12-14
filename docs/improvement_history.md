@@ -13755,3 +13755,16 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
 - 結果: assign1-5-8 の根の閉じ方 0.092 → 0.337 (HiGHS と同じ)。P58 + lcgproof 60 秒の秒の sgm 比 1T 0.998・4T 0.997。
 - 1T で道筋が変わる問題: binkar10_1 (ノード 2081 → 2431)、neos-911970 (時間切れ → 最適)、assign1-5-8。
 - 確かめ: check_default 全部一致 (基準は書き直さない)、cargo test、fuzz 1T・4T (highspy 1.16.1) 22 本と mip_fuzz_implint 1000 問 1T・4T はどれも bad 0。
+
+## 2026-12-14: memcap の使えるメモリの見積もりから返せるページキャッシュを引く (HEAD5 の依頼)
+
+記録: analysis/memcap_cache_20261214。
+- 穴: `memcap_limit` は「cgroup の上限 − 使用量」で、使用量 (v1 usage_in_bytes・v2 memory.current) にページキャッシュが入るので、
+  ビルドや大きな mps を読んだ後は数 GB 低く見積もり、段階 3 で早く `memory_limit` にしていた。
+- 直し: 上限のある各階層の「上限 − (使用量 − 返せるページキャッシュ)」の最小 (v1 `total_inactive_file`・v2 `inactive_file`、固定の数は足さない)。
+  cgroup なしは今まで通り MemAvailable だけ。`mem2_budget` も同じ関数を使う。
+- 前後: 上限 11 GB の子 cgroup にキャッシュ 4.4 GB を詰めた supportcase12 4T 200 秒で、見積もり 7716 MB → 9489 MB、
+  `memory_limit` (37 秒で段階 3) → `time_limit` (暫定解 -7321.97 → -7370.15)。
+- 過去の行: centralrnd の memory_limit 8 行 (見積もり 6.3〜6.7 GB) はこの穴、notsolved4t の 5 行 (10.0〜11.8 GB) も穴がなければ止まらなかった見込み。
+  rel240d の `time_limit` で 600 秒より前に終わった 6 行も段階 3 の止まりと見られる。
+- 確かめ: cargo test (単体の試し 3 本を足した)、check_default 全部一致、fuzz 1T・4T 22 本とも bad 0。
