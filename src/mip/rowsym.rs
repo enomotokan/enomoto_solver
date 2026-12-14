@@ -440,7 +440,20 @@ pub(crate) fn heur_line() -> Option<String> {
     let h = HEUR.read().ok()?.clone()?;
     use std::sync::atomic::Ordering::Relaxed;
     let n: Vec<u64> = HEUR_N.iter().map(|c| c.load(Relaxed)).collect();
-    Some(format!("MIP: ROWSYMH heuristic: G_row {} permutations, {} full orbitopes; calls {} improved {} (orbitope assignments {}, greedy moves {})", h.perms.len(), h.orbs.len(), n[0], n[1], n[2], n[3]))
+    // `b` で付いて動く列のある塊の数と、その列の数 (b を切ると 0)
+    let att_blocks = h.atts.iter().filter(|a| a.as_ref().is_some_and(|v| v.iter().any(|c| !c.is_empty()))).count();
+    let att_cols: usize = h.atts.iter().flatten().map(|v| v.iter().map(|c| c.len()).sum::<usize>()).sum();
+    Some(format!(
+        "MIP: ROWSYMH heuristic: G_row {} permutations, {} full orbitopes ({} with attached columns, {} attached); calls {} improved {} (orbitope assignments {}, greedy moves {})",
+        h.perms.len(),
+        h.orbs.len(),
+        att_blocks,
+        att_cols,
+        n[0],
+        n[1],
+        n[2],
+        n[3]
+    ))
 }
 
 /// 診断 `c` (`d` と組む): 根のカットのループの後で、目的で崩れる行の対称性の不等式 cᵀ(x − τx) ≤ 0 (τ ∈ G_row) を数え、
