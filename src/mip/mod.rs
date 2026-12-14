@@ -84,6 +84,7 @@ mod subb;
 mod alns_cp;
 mod lcgnbr;
 mod vblift;
+mod strengthen;
 pub(crate) mod blocklns;
 pub(crate) mod sympre;
 mod sympre0;
@@ -1039,6 +1040,27 @@ fn drop_off_thread<T: Send + 'static>(v: T) {
 }
 
 pub fn solve_mip(
+    variables: &[VariableData],
+    objective: &Objective,
+    constraints: &[ConstraintRow],
+    root_solver: RootSolver,
+    opts: LpOptions,
+    settings: MipSettings,
+) -> SolveResult {
+    // 診断 `ENOMOTO_MIP_LPACCT`: 呼んだスレッド (主のスレッド) と全体の LP の回数・反復・秒
+    let acct = crate::simplex::mip_lp::lpacct_on();
+    if acct {
+        crate::simplex::mip_lp::lpacct_reset();
+    }
+    let r = solve_mip_inner(variables, objective, constraints, root_solver, opts, settings);
+    if acct {
+        let (a, b) = (crate::simplex::mip_lp::lpacct_thread(), crate::simplex::mip_lp::lpacct_all());
+        eprintln!("MIP: LPACCT main thread: {} solves, {} iters, {:.3}s; all threads: {} solves, {} iters, {:.3}s", a.0, a.1, a.2, b.0, b.1, b.2);
+    }
+    r
+}
+
+fn solve_mip_inner(
     variables: &[VariableData],
     objective: &Objective,
     constraints: &[ConstraintRow],
@@ -3169,7 +3191,7 @@ pub(crate) fn solve_problem(p: &MipProblem, params: MipParams, use_presolve: boo
         PRR_OFF.with(|f| f.set(false));
         ROOT_LP_FAILED.with(|f| f.set(false));
     }
-    // 試作 `ENOMOTO_MIP_HNFPRE_LAT` の文字 `k` (既定では使わない): markshare 型を目的値の水準ごとの格子点の列挙で解く ([`latk`])。
+    // `ENOMOTO_MIP_HNFPRE_LAT` の文字 `k` (既定で入る。`0`・`off` で切る): markshare 型を目的値の水準ごとの格子点の列挙で解く ([`latk`])。
     // 最適 (または実行不能) を証明できなければ、使った時間を引いて普通の解き方に戻る
     let mut params = params;
     if outer && latk::on() && !HNF_LAT_ACTIVE.with(|f| f.get()) {
@@ -14353,6 +14375,7 @@ pub(super) fn enum_adapt_reset(t0: std::time::Instant) {
     ENUM_T0.with(|c| c.set(Some(t0)));
     ENUM_TK0.with(|c| c.set(crate::ticks::total()));
     ENUM_STEP_LAST.with(|c| c.set(None));
+    ENUM_MEMO.with(|m| m.borrow_mut().clear());
 }
 
 /// [`enum_adapt_on`] の判定: 直前の周 (列挙 1 回、列挙とプロービングの繰り返しの 1 回、またはかけ直しの前の繰り返し全体) が、列 `n` 本の問題で
@@ -14457,6 +14480,27 @@ thread_local! {
     /// 試作 `ENOMOTO_MIP_PRBENUM` の `b` ([`lcg::Engine::prbenum`]): 置かれていれば、[`enumerate_rows`] は行の数・空振り・途中の止め (`s`・`z`・`k`) を
     /// 使わず、PRELCG `P` の列の探りと同じ手間の上限 ([`lcg::ProbeCap`]) だけで止める。中身は (手間の重み w0..w2, 数えの始め, 上限 − 含意の項)
     pub(super) static ENUM_PCAP: std::cell::Cell<Option<([f64; 3], (u64, u64, u64), f64)>> = const { std::cell::Cell::new(None) };
+    /// 試作 `ENOMOTO_MIP_PRBENUM` の `m` ([`enum_row_key`]): この求解で列挙して成果 (締め・同値な組) のなかった行の鍵。
+    /// 求解の始め ([`enum_adapt_reset`]) で空にする。前処理の間は列の番号が保たれる (prelcg.rs の `Z` の注記) ので、呼び出しをまたいで使える
+    static ENUM_MEMO: std::cell::RefCell<std::collections::HashSet<u64>> = std::cell::RefCell::new(std::collections::HashSet::new());
+}
+
+/// 試作 `ENOMOTO_MIP_PRBENUM` の `m`: 行 `i` の鍵 (問題の列の数、固定されていない列の番号と係数、固定された列の寄与、行の両辺)。
+/// 鍵が同じなら行は変わっていない (列挙の結果はほかの列の境界にもよるが、飛ばしても推論が誤ることはない。得を逃すだけ)
+fn enum_row_key(prob: &MipProblem, dom: &domain::Domain, i: usize) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    prob.n.hash(&mut h);
+    let mut fixed = 0.0f64;
+    for &(j, a) in &prob.rows[i] {
+        if dom.lo[j] == dom.up[j] {
+            fixed += a * dom.lo[j];
+        } else {
+            (j, a.to_bits()).hash(&mut h);
+        }
+    }
+    (fixed.to_bits(), prob.row_lo[i].to_bits(), prob.row_up[i].to_bits()).hash(&mut h);
+    h.finish()
 }
 
 /// [`ENUM_PCAP`] の上限を越えたか (`sel` は行の重なりの比べで見た列の延べ本数。行の走査の重み w0 で数える)
@@ -14700,9 +14744,21 @@ fn enumerate_rows(prob: &MipProblem, dom: &mut domain::Domain, bin0: &[bool], mu
     };
     let fs = pretime::fine("enum_sel");
     // 候補の行 (HiGHS は列のプロービングの点数の平均で並べる。ここでは列の行の数の平均)
+    // 試作 `PRBENUM` の `m`: 前の列挙で成果のなかった、変わっていない行を外す
+    let memo_on = lcg::Engine::prbenum('m');
+    let memo: std::collections::HashSet<u64> = if memo_on { ENUM_MEMO.with(|m| m.borrow().clone()) } else { Default::default() };
+    let mut n_memo_skip = 0usize;
     let mut rows: Vec<(f64, usize, Vec<usize>)> = (0..prob.m)
+        .filter(|&i| {
+            let skip = memo_on && !memo.is_empty() && memo.contains(&enum_row_key(prob, dom, i));
+            n_memo_skip += skip as usize;
+            !skip
+        })
         .filter_map(|i| row_vars(dom, i).map(|v| (v.iter().map(|&j| prob.cols[j].len() as f64).sum::<f64>() / v.len() as f64, i, v)))
         .collect();
+    if n_memo_skip > 0 && env_str!("ENOMOTO_MIP_LOG").is_some() {
+        eprintln!("MIP: PRBENUM m: skipped {n_memo_skip} unchanged rows without gain in an earlier enumeration ({} candidate rows left)", rows.len());
+    }
     // 試作 `ENOMOTO_MIP_PRBENUM` の `o` (analysis/presolvegap_20261213 の 2 節): HiGHS の並べ方 (`computeProbingScore`) に寄せ、
     // 列の含意の数 (x = 1 側 × x = 0 側。含意の表 [`domain::Domain::impl_degree`]) の平均の大きい順に並べる (同じなら列の行の数の平均の順)。
     // HiGHS の頭打ち (5000・100) は使わない
@@ -14859,6 +14915,8 @@ fn enumerate_rows(prob: &MipProblem, dom: &mut domain::Domain, bin0: &[bool], mu
             }
         }
         let Some(vars) = row_vars(dom, *i) else { continue };
+        // `m`: 列挙の前の行の鍵と、ここまでの得 (締め・同値な組)
+        let memo_key = memo_on.then(|| (enum_row_key(prob, dom, *i), gain_k));
         done += 1;
         ENUM_Z_WORK.with(|w| w.set(w.get() + vars.len()));
         zwork += vars.len();
@@ -14930,6 +14988,11 @@ fn enumerate_rows(prob: &MipProblem, dom: &mut domain::Domain, bin0: &[bool], mu
                         }
                     }
                 }
+            }
+        }
+        if let Some((key, g0)) = memo_key {
+            if gain_k == g0 {
+                ENUM_MEMO.with(|m| m.borrow_mut().insert(key));
             }
         }
         if found == 0 {
