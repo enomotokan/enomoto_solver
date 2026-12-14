@@ -1,0 +1,61 @@
+行 462 crash・取得失敗 0 そろった組 231
+版 Counter({(1, 'bb9cb256f'): 154, (2, '4db65ff7a'): 154, (3, '4db65ff7a'): 154})
+機械 Counter({'Intel(R) Xeon(R) Processor @ 2.30GHz / 16 GB': 272, 'Intel(R) Xeon(R) Processor @ 2.10GHz / 16 GB': 190})
+[p58 4T]
+  種 1                          組  58 (問題 58) 解けた def/lm0 48/48  比 1.040 [0.973, 1.112]
+  種 2                          組  58 (問題 58) 解けた def/lm0 48/48  比 0.975 [0.909, 1.039]
+  種 3                          組  58 (問題 58) 解けた def/lm0 48/48  比 1.034 [0.974, 1.107]
+  全体                           組 174 (問題 58) 解けた def/lm0 144/144  比 1.016 [0.984, 1.053]
+[proof 4T]
+  種 1                          組  19 (問題 19) 解けた def/lm0 15/15  比 1.099 [0.959, 1.347]
+  種 1 (ns1208400 を除く)          組  18 (問題 18) 解けた def/lm0 14/14  比 1.008 [0.943, 1.081]
+  種 2                          組  19 (問題 19) 解けた def/lm0 14/14  比 1.089 [0.961, 1.298]
+  種 2 (ns1208400 を除く)          組  18 (問題 18) 解けた def/lm0 13/13  比 1.096 [0.961, 1.317]
+  種 3                          組  19 (問題 19) 解けた def/lm0 14/14  比 1.037 [0.918, 1.222]
+  種 3 (ns1208400 を除く)          組  18 (問題 18) 解けた def/lm0 13/13  比 1.050 [0.923, 1.246]
+  全体                           組  57 (問題 19) 解けた def/lm0 43/43  比 1.074 [0.988, 1.212]
+  全体 (ns1208400 を除く)           組  54 (問題 18) 解けた def/lm0 40/40  比 1.050 [0.981, 1.177]
+[P58 と lcgproof を合わせた全体]
+  全体                           組 231 (問題 69) 解けた def/lm0 187/187  比 1.031 [0.996, 1.072]
+  全体 (ns1208400 を除く)           組 228 (問題 68) 解けた def/lm0 184/184  比 1.024 [0.991, 1.064]
+[大きく振れた組 (比 > 1.3 倍、どちらかが 1 秒以上)、上位 40]
+  ns1208400 (proof 種 1, Intel(R) Xeon(R) Process): def 20.3s optimal ノード 1 lcg 1.848s 衝突 11460 巡 51 手間 2.202 | lm0 3.3s optimal ノード 0 lcg 0.219s 衝突 483 巡 4 手間 0.1973
+  noswot (proof 種 2, Intel(R) Xeon(R) Process): def 16.5s optimal ノード 100679 lcg 4.915s 衝突 76057 巡 420 手間 4.653 | lm0 3.9s optimal ノード 12790 lcg 2.593s 衝突 12036 巡 107 手間 1.368
+  noswot (proof 種 3, Intel(R) Xeon(R) Process): def 15.8s optimal ノード 77517 lcg 7.08s 衝突 89582 巡 483 手間 5.259 | lm0 4.1s optimal ノード 19009 lcg 3.964s 衝突 19407 巡 586 手間 2.373
+  noswot (p58 種 2, Intel(R) Xeon(R) Process): def 5.5s optimal ノード 14051 lcg 3.932s 衝突 30762 巡 328 手間 2.754 | lm0 16.4s optimal ノード 94485 lcg 3.571s 衝突 44304 巡 262 手間 2.556
+  neos-960392 (p58 種 3, Intel(R) Xeon(R) Process): def 4.5s optimal ノード 491 lcg 0.628s 衝突 246 巡 6 手間 0.4165 | lm0 1.3s optimal ノード 0 lcg 0.107s 衝突 47 巡 2 手間 0.08823
+  noswot (p58 種 3, Intel(R) Xeon(R) Process): def 15.2s optimal ノード 52251 lcg 12.831s 衝突 114341 巡 670 手間 7.277 | lm0 6.2s optimal ノード 22457 lcg 6.061s 衝突 19776 巡 708 手間 2.646
+  physiciansched6-2 (p58 種 1, Intel(R) Xeon(R) Process): def 14.6s optimal ノード 0 lcg 8.156s 衝突 19253 巡 71 手間 6.536 | lm0 33.9s optimal ノード 366 lcg 23.447s 衝突 14551 巡 98 手間 15.82
+  30n20b8 (p58 種 1, Intel(R) Xeon(R) Process): def 40.5s optimal ノード 1541 lcg 26.675s 衝突 19495 巡 123 手間 31.07 | lm0 19.0s optimal ノード 1 lcg 9.723s 衝突 8126 巡 46 手間 12.16
+  neos-911970 (p58 種 2, Intel(R) Xeon(R) Process): def 11.9s optimal ノード 6079 lcg 4.283s 衝突 18321 巡 1013 手間 4.818 | lm0 22.5s optimal ノード 22760 lcg 7.958s 衝突 48171 巡 4017 手間 10.09
+  mas76 (p58 種 1, Intel(R) Xeon(R) Process): def 19.0s optimal ノード 248097 lcg 0.976s 衝突 3380 巡 356 手間 0.9173 | lm0 10.3s optimal ノード 163865 lcg 0.122s 衝突 692 巡 44 手間 0.1494
+  neos-2978193-inde (proof 種 2, Intel(R) Xeon(R) Process): def 20.0s optimal ノード 4449 lcg 6.203s 衝突 130 巡 11 手間 2.285 | lm0 11.3s optimal ノード 1827 lcg 5.433s 衝突 244 巡 21 手間 2.643
+  qiu (p58 種 2, Intel(R) Xeon(R) Process): def 23.8s optimal ノード 15773 lcg 7.618s 衝突 7179 巡 90 手間 6.4 | lm0 13.6s optimal ノード 5600 lcg 2.493s 衝突 3190 巡 54 手間 2.511
+  pk1 (p58 種 1, Intel(R) Xeon(R) Process): def 24.2s optimal ノード 268271 lcg 1.382s 衝突 12900 巡 443 手間 1.848 | lm0 14.2s optimal ノード 193461 lcg 1.53s 衝突 16774 巡 497 手間 2.104
+  qiu (p58 種 1, Intel(R) Xeon(R) Process): def 12.8s optimal ノード 7297 lcg 4.181s 衝突 6224 巡 48 手間 4.253 | lm0 7.5s optimal ノード 3976 lcg 1.233s 衝突 1389 巡 31 手間 1.401
+  neos-911970 (p58 種 1, Intel(R) Xeon(R) Process): def 14.1s optimal ノード 5794 lcg 5.144s 衝突 33461 巡 2953 手間 11.57 | lm0 8.7s optimal ノード 11615 lcg 1.577s 衝突 12544 巡 972 手間 2.974
+  graph20-20-1rand (p58 種 2, Intel(R) Xeon(R) Process): def 1.4s optimal ノード 75 lcg 0.842s 衝突 3948 巡 51 手間 0.5202 | lm0 2.7s optimal ノード 436 lcg 1.317s 衝突 4808 巡 30 手間 0.7216
+  qnet1 (p58 種 2, Intel(R) Xeon(R) Process): def 1.5s optimal ノード 4 lcg 0.65s 衝突 888 巡 38 手間 0.8741 | lm0 2.8s optimal ノード 16 lcg 1.624s 衝突 1551 巡 436 手間 1.697
+  p200x1188c (p58 種 2, Intel(R) Xeon(R) Process): def 2.9s optimal ノード 65 lcg 1.181s 衝突 712 巡 34 手間 0.9707 | lm0 1.6s optimal ノード 25 lcg 0.404s 衝突 223 巡 26 手間 0.4507
+  dcmulti (p58 種 1, Intel(R) Xeon(R) Process): def 0.7s optimal ノード 3 lcg 0.529s 衝突 1643 巡 35 手間 0.5418 | lm0 1.6s optimal ノード 3 lcg 1.386s 衝突 3362 巡 74 手間 1.32
+  neos-860300 (p58 種 2, Intel(R) Xeon(R) Process): def 7.4s optimal ノード 7 lcg 1.28s 衝突 618 巡 26 手間 2.018 | lm0 11.6s optimal ノード 31 lcg 3.998s 衝突 1659 巡 31 手間 5.058
+  neos-2978193-inde (proof 種 3, Intel(R) Xeon(R) Process): def 9.7s optimal ノード 1671 lcg 3.576s 衝突 100 巡 4 手間 1.599 | lm0 14.9s optimal ノード 3239 lcg 4.078s 衝突 109 巡 9 手間 1.805
+  mas74 (proof 種 2, Intel(R) Xeon(R) Process): def 140.5s optimal ノード 1330924 lcg 0.111s 衝突 422 巡 69 手間 0.1276 | lm0 96.1s optimal ノード 965334 lcg 0.138s 衝突 479 巡 37 手間 0.1744
+  timtab1 (p58 種 1, Intel(R) Xeon(R) Process): def 23.8s optimal ノード 28157 lcg 9.171s 衝突 14456 巡 695 手間 6.801 | lm0 16.3s optimal ノード 25281 lcg 0.941s 衝突 1200 巡 877 手間 1.184
+  physiciansched6-2 (p58 種 3, Intel(R) Xeon(R) Process): def 15.9s optimal ノード 0 lcg 9.192s 衝突 30447 巡 119 手間 7.981 | lm0 10.8s optimal ノード 0 lcg 4.404s 衝突 24806 巡 94 手間 3.868
+  binkar10_1 (p58 種 3, Intel(R) Xeon(R) Process): def 5.9s optimal ノード 2669 lcg 2.809s 衝突 802 巡 133 手間 3.886 | lm0 8.8s optimal ノード 3563 lcg 0.629s 衝突 366 巡 21 手間 0.6275
+  neos-911970 (p58 種 3, Intel(R) Xeon(R) Process): def 12.7s optimal ノード 5169 lcg 6.374s 衝突 30170 巡 5280 手間 8.834 | lm0 18.4s optimal ノード 6818 lcg 6.789s 衝突 48204 巡 2216 手間 10.22
+  physiciansched6-2 (p58 種 2, Intel(R) Xeon(R) Process): def 19.5s optimal ノード 0 lcg 12.758s 衝突 11612 巡 68 手間 8.649 | lm0 13.6s optimal ノード 0 lcg 8.258s 衝突 30410 巡 112 手間 5.888
+  timtab1 (p58 種 3, Intel(R) Xeon(R) Process): def 20.7s optimal ノード 26450 lcg 2.09s 衝突 3300 巡 66 手間 1.591 | lm0 14.7s optimal ノード 18510 lcg 1.212s 衝突 3834 巡 92 手間 1.108
+  p200x1188c (p58 種 3, Intel(R) Xeon(R) Process): def 2.5s optimal ノード 11 lcg 1.188s 衝突 778 巡 39 手間 1.414 | lm0 3.8s optimal ノード 37 lcg 1.226s 衝突 763 巡 16 手間 1.305
+  neos5 (proof 種 3, Intel(R) Xeon(R) Process): def 30.7s optimal ノード 212069 lcg 0.513s 衝突 935 巡 54 手間 0.3237 | lm0 22.4s optimal ノード 160055 lcg 0.508s 衝突 1096 巡 61 手間 0.3522
+  10teams (proof 種 1, Intel(R) Xeon(R) Process): def 6.1s optimal ノード 0 lcg 3.927s 衝突 4308 巡 61 手間 3.957 | lm0 4.3s optimal ノード 0 lcg 1.735s 衝突 1469 巡 22 手間 1.453
+  10teams (proof 種 3, Intel(R) Xeon(R) Process): def 6.1s optimal ノード 0 lcg 3.368s 衝突 2507 巡 56 手間 3.757 | lm0 8.4s optimal ノード 1940 lcg 0.426s 衝突 476 巡 16 手間 0.4436
+  dcmulti (p58 種 3, Intel(R) Xeon(R) Process): def 2.4s optimal ノード 3 lcg 1.816s 衝突 4789 巡 70 手間 1.653 | lm0 1.6s optimal ノード 5 lcg 1.121s 衝突 3896 巡 43 手間 0.6951
+  neos-2978193-inde (proof 種 1, Intel(R) Xeon(R) Process): def 12.6s optimal ノード 2263 lcg 4.93s 衝突 112 巡 8 手間 2.095 | lm0 16.9s optimal ノード 3847 lcg 6.0s 衝突 165 巡 7 手間 2.509
+  rout (p58 種 1, Intel(R) Xeon(R) Process): def 8.2s optimal ノード 7759 lcg 4.544s 衝突 15130 巡 143 手間 4.473 | lm0 6.0s optimal ノード 3419 lcg 3.565s 衝突 7463 巡 86 手間 3.044
+  mas76 (p58 種 3, Intel(R) Xeon(R) Process): def 9.7s optimal ノード 96859 lcg 0.258s 衝突 1200 巡 79 手間 0.3347 | lm0 7.2s optimal ノード 64069 lcg 0.28s 衝突 833 巡 53 手間 0.2257
+  neos5 (p58 種 3, Intel(R) Xeon(R) Process): def 29.5s optimal ノード 154599 lcg 0.392s 衝突 800 巡 47 手間 0.2119 | lm0 38.9s optimal ノード 223759 lcg 0.341s 衝突 818 巡 50 手間 0.2257
+  timtab1 (p58 種 2, Intel(R) Xeon(R) Process): def 26.3s optimal ノード 24984 lcg 1.726s 衝突 3233 巡 99 手間 1.379 | lm0 19.9s optimal ノード 22431 lcg 0.933s 衝突 628 巡 1546 手間 1.054
+  misc07 (p58 種 1, Intel(R) Xeon(R) Process): def 7.8s optimal ノード 24559 lcg 3.111s 衝突 3200 巡 230 手間 2.785 | lm0 10.4s optimal ノード 28016 lcg 0.066s 衝突 242 巡 9 手間 0.05424
+目的値の食い違い []

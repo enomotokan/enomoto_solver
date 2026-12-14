@@ -153,6 +153,10 @@ markshare_4_0 は markshare 型そのもので、層が 0.005 秒で最適を示
 ループに戻って最後まで回す。HEAD5 の依頼・利用者の決定、analysis/cutgap_20261213 の 6.7 節) で mik-250-20-75-4 のノード数が 20825 → 5745 に変わった
 (目的値は同じ。2 回解いて同じ) ので、`ref_default.json` を書き直した。mik-250-20-75-4 は `m` が 1 ラウンドでループを抜けて再スタートしない問題そのもの。
 `ENOMOTO_MIP_RR2_RESUME=0` を引数で渡すと前の基準と全部一致する。
+2026-12-14 (RR2_HEURRESUME): `ENOMOTO_MIP_RR2_HEURRESUME` の既定化 (根のヒューリスティクスの後の早めの再スタートを、終わりの判定が再スタートしないなら
+立てず、残りのヒューリスティクスを飛ばさずに回す。HEAD5 の依頼・利用者の決定、analysis/cutgap_20261213 の 6.8 節) で qnet1 のノード数が 56 → 6、
+mik-250-20-75-4 のノード数が 5745 → 11421 に変わった (目的値は同じ。2 回解いて同じ) ので、`ref_default.json` を書き直した。2 問とも根のヒューリスティクスの後で
+早めの再スタートを決めて再スタートしなかった問題 (qnet1 は 4 回、mik は 1 回断る)。`ENOMOTO_MIP_RR2_HEURRESUME=0` を引数で渡すと前の基準と全部一致する。
 """
 import json, os, subprocess, sys
 from pathlib import Path
