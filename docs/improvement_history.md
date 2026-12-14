@@ -13777,6 +13777,22 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
   - check_default で qnet1 (56 → 6)・mik-250-20-75-4 (5745 → 11421) のノード数が変わり、基準を書き直した (`=0` で前の基準と全部一致)。
   - fuzz 1T・4T (highspy 1.16.1) は 14 本 × 2 とも bad 0。cargo test が通る。
 
+## 2026-12-14: 試作 `ENOMOTO_MIP_RR2_COLSHRINK` (根の終わりの再スタートの判定に自由な整数列の減りを入れる) を打ち切り、コードを消した (HEAD5 の依頼)
+
+記録: analysis/cutgap_20261213 の 14 節。
+- 試した形 (既定は切): ROOTRESTART2 `e` の縮む割合を s = 1 − (1 − s_nnz)(1 − s_col) にする。
+  - s_col は、自由だった整数列のうち新たに固定した本数の割合。
+  - 適用先は、根の終わりの判定と RR2_HEURRESUME の判定。
+- 結果 (irp、60 秒):
+  - 1T: 再スタートするようになり、遅くなった (種 1: 19.0 → 27.6 秒、種 2: 19.3 → 22.0 秒)。
+  - 4T: 再スタートしない。
+- 理由: 外れているのは縮みの見積もりではなく、木の手間 W の見積もり。
+  - W は根の下界の伸びの速さでギャップを閉じる秒で、8.26 秒と出る。def の実際の木は 3.3 秒。
+  - 再スタート後の木も 3.4 秒で、木は軽くならなかった。
+- W の見積もりの見直しは、今は手を付けない (記録だけ)。
+- 戻し方: `git show 9746ad317 -- src/mip/solver.rs | git apply` (入れたコミット 9746ad317 の src を当て直す)。
+- 確かめ: check_default 全部一致、cargo test。
+
 ## 2026-12-14: 試作 `ENOMOTO_MIP_CUTSTOP_RATE` (根のカットのループを伸び ÷ 手間で止める) を打ち切り、コードを消した (利用者の決定・HEAD5 の依頼)
 
 記録: analysis/cutgap_20261213 の 11 節。
@@ -13985,3 +14001,13 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
   - check_default は、消す前 (1c7ae75a6)・消した後 (eaf0cb40d) とも全部一致。
   - 試作の印を付けた check_default と fuzz 1T・4T (bad 0) は、消す前に確かめた。
   - cargo test (push_checked、4T を含む) が通る。
+
+## 2026-12-14: 試作 `ENOMOTO_MIP_FJLCG` の `v` (磨く・続けるの選びの統計を再スタートで引き継ぐ) のコードを消し、`u` は既定にしない (利用者の決定・HEAD5 の依頼)
+
+記録: analysis/rrcpolish_20261213 の 8.1・8.2 節。
+- 比べ (同じ台・同じ版、種 1・2、60 秒、RRCMORE なし): u だけ (FJLCG=`cu`) は既定 `c` に対して P58 1T で 1.172 [95% 区間 1.084, 1.267]、
+  4T で 1.172 [1.087, 1.264]。最初の暫定解を必ず磨く固定の手間が短い問題で効く (drayage-25-23 は 2.8 → 17〜24 秒)。中立に当たらないので
+  既定にしない。前の muc (RRCMORE + u、600 秒) が def と並んだのは 600 秒で固定の手間が薄まるため (RRCMORE 単独は 1T で 1.002 [0.985, 1.019])。
+- `v` は 4T の lcgproof で u より悪かった (1.154 対 0.948)。消したもの: fjlcg.rs の `SEL_CARRY`・`PolishSel::for_solver`・`PolishSel::carry`、
+  solver.rs の再スタートの前の `carry` の呼び出し。`u` のコードは残す (消すかは利用者に聞く)。
+- 確かめ: check_default 全部一致 (v は既定の道を通らない)、cargo test (push_checked、4T を含む)。
