@@ -30,6 +30,14 @@ for th in ("t1", "t4"):
     # 9 節: dla は既定に LP の手間の数え (LPACCT) を足したもの、mic は「全整数なら LCG の探索、それ以外は推論だけ」(FJLCG=ci)
     CFGS[f"dla_{th}"] = dict(BASE, ENOMOTO_MIP_LPACCT="1")
     CFGS[f"mic_{th}"] = dict(BASE, ENOMOTO_MIP_LPACCT="1", ENOMOTO_MIP_FJLCG="ci")
+    # 8.2 節 (利用者の決定 (b)): u だけ (RRCMORE なし) を既定の c と同じ台で比べる。どちらも文字を明示する
+    CFGS[f"c_{th}"] = dict(BASE, ENOMOTO_MIP_FJLCG="c")
+    CFGS[f"cu_{th}"] = dict(BASE, ENOMOTO_MIP_FJLCG="cu")
+    # 8.2 節の続き: RRCMORE だけ (u なし) を c と比べる
+    CFGS[f"cm_{th}"] = dict(BASE, ENOMOTO_MIP_FJLCG="c", ENOMOTO_MIP_RRCMORE="1")
+    # 同じ比べで、取り違えで既定に入っていた LAZYPROBE (194c300e1 から直しの前まで) を切った形
+    CFGS[f"cz_{th}"] = dict(BASE, ENOMOTO_MIP_FJLCG="c", ENOMOTO_MIP_LAZYPROBE="0")
+    CFGS[f"cuz_{th}"] = dict(BASE, ENOMOTO_MIP_FJLCG="cu", ENOMOTO_MIP_LAZYPROBE="0")
 NAME, cfgs, seeds, pset = sys.argv[1], sys.argv[2].split(","), [int(x) for x in sys.argv[3].split(",")], sys.argv[4]
 TL = float(sys.argv[5]) if len(sys.argv) > 5 else 600.0
 if pset == "rrc8":
