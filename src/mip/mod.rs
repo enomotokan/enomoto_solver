@@ -104,6 +104,7 @@ pub(crate) mod zerohalf;
 pub(crate) mod hnf;
 pub(crate) mod hnflat;
 pub(crate) mod latk;
+mod ibagg;
 pub(crate) mod hnfcut;
 pub(crate) mod cutclq;
 pub(crate) mod lcgclq;
