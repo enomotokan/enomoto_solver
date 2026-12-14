@@ -30,6 +30,9 @@ for th in ("t1", "t4"):
     # 9 節: dla は既定に LP の手間の数え (LPACCT) を足したもの、mic は「全整数なら LCG の探索、それ以外は推論だけ」(FJLCG=ci)
     CFGS[f"dla_{th}"] = dict(BASE, ENOMOTO_MIP_LPACCT="1")
     CFGS[f"mic_{th}"] = dict(BASE, ENOMOTO_MIP_LPACCT="1", ENOMOTO_MIP_FJLCG="ci")
+    # 8.2 節 (利用者の決定 (b)): u だけ (RRCMORE なし) を既定の c と同じ台で比べる。どちらも文字を明示する
+    CFGS[f"c_{th}"] = dict(BASE, ENOMOTO_MIP_FJLCG="c")
+    CFGS[f"cu_{th}"] = dict(BASE, ENOMOTO_MIP_FJLCG="cu")
 NAME, cfgs, seeds, pset = sys.argv[1], sys.argv[2].split(","), [int(x) for x in sys.argv[3].split(",")], sys.argv[4]
 TL = float(sys.argv[5]) if len(sys.argv) > 5 else 600.0
 if pset == "rrc8":
