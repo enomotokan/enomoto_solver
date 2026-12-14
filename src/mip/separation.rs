@@ -306,6 +306,14 @@ pub(super) fn cutsel_hscore() -> bool {
     env_def!("ENOMOTO_MIP_CUTSEL_HSCORE", "a").is_some_and(|v| v.contains('a'))
 }
 
+/// 試作 `ENOMOTO_MIP_CUTSEL_HSCORE=au` (既定は `a` のまま、analysis/worse_dual2_20261212 の 30 節): a で HiGHS の採点に切り替わるラウンドで、
+/// HiGHS の採点で選んだ列と既定の採点で選んだ列を、上位から交互に 1 本ずつ採る (同じカットと、既に採ったカットとの平行度が a の上限
+/// (`ENOMOTO_T_CUTSEL_HIGHS_MAXPAR`) を超えるものは飛ばす。本数の上限は a と同じ)。a は密でも効くカットを落とし、根の LP が重く選び方の
+/// 試しを飛ばす sing326・doon で根が下がった (29 節)。新しい固定の数は置かない
+pub(super) fn cutsel_hscore_union() -> bool {
+    env_def!("ENOMOTO_MIP_CUTSEL_HSCORE", "a").is_some_and(|v| v.contains('u'))
+}
+
 /// 試作 `ENOMOTO_MIP_CUTSEL_PROBE_RESUME` (既定は切、analysis/cutgap_20261213 の 13 節、HEAD5 の依頼・利用者の方針): 根のカットの選び方の比べ
 /// (`ENOMOTO_MIP_CUTSEL_PROBE`) で、勝った側の終わりの状態 (足した行・LP の基底・分離器の状態) からループを続け、比べのラウンドを
 /// ループの始めでやり直さない (2026-11-18 に消した `CUTSEL_PROBE_KEEP` と同じ形。消した理由は 2026-11-02 の neos-3083819-nubu の遅れで、
@@ -3955,6 +3963,35 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         }
                     }
                     hy
+                } else if cutsel_hscore_union() && self.cutsel_hscore_force() && !(env_str!("ENOMOTO_MIP_CUTSEL_HIGHS").is_some() || self.pool_part('S')) {
+                    // 試作 `ENOMOTO_MIP_CUTSEL_HSCORE=au` ([`cutsel_hscore_union`]): 既定の採点の列と HiGHS の採点の列を交互に採る
+                    let dflt = if mp_anchor.is_some() && env_str!("ENOMOTO_MIP_CUTSEL_OLD").is_none() {
+                        select_cuts_hybrid_anchor(cands.clone(), max_cuts, p, tunable!("ENOMOTO_T_CUTSEL_MIN_REL", 0.5, f64), tunable!("ENOMOTO_T_CUTSEL_MAXPAR", 0.3, f64), mp_anchor)
+                    } else if face_anchor >= 1 && env_str!("ENOMOTO_MIP_CUTSEL_OLD").is_none() {
+                        select_cuts_hybrid_anchor(cands.clone(), max_cuts, p, tunable!("ENOMOTO_T_CUTSEL_MIN_REL", 0.5, f64), tunable!("ENOMOTO_T_CUTSEL_MAXPAR", 0.3, f64), anchor)
+                    } else {
+                        select_cuts(cands.clone(), max_cuts, p)
+                    };
+                    let hs = self.select_cuts_highs(cands, max_cuts, &x, maxpar);
+                    let mut out: Vec<Candidate> = Vec::new();
+                    let (mut ih, mut id) = (hs.into_iter(), dflt.into_iter());
+                    let (mut hdone, mut ddone) = (false, false);
+                    let mut turn_h = true;
+                    while out.len() < max_cuts && !(hdone && ddone) {
+                        let next = if turn_h { ih.next() } else { id.next() };
+                        match next {
+                            None => {
+                                if turn_h { hdone = true } else { ddone = true }
+                            }
+                            Some(c) => {
+                                if !out.iter().any(|d| (d.coefs == c.coefs && d.rhs == c.rhs) || cut_parallelism(&c.coefs, &d.coefs) > maxpar) {
+                                    out.push(c);
+                                }
+                            }
+                        }
+                        turn_h = !turn_h;
+                    }
+                    out
                 } else {
                     self.select_cuts_highs(cands, max_cuts, &x, maxpar)
                 }
