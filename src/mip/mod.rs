@@ -83,6 +83,7 @@ pub(crate) mod nodelpts;
 mod subb;
 mod alns_cp;
 mod lcgnbr;
+mod vblift;
 pub(crate) mod blocklns;
 pub(crate) mod sympre;
 mod sympre0;
@@ -8619,6 +8620,21 @@ fn presolve_mip_depth(p: &MipProblem, verbose: bool, submip: bool, lp_probe_secs
         let normalized = normalize_integer_rows(&mut rows, &mut row_lo, &mut row_up, &is_int_now);
         if verbose && (tightened > 0 || normalized > 0 || skipped > 0) {
             eprintln!("MIP: presolve: tightened {tightened} coefficients (skipped {skipped} in rows redundant within tolerance), normalized {normalized} integer rows");
+        }
+    }
+    // 試作 `ENOMOTO_MIP_VBLIFT` ([`vblift`]、既定では使わない): 0-1 の `x ≤ y` の行を使って片側の行から y の項を落とす
+    if vblift::on() && !submip {
+        if vblift::has('l') {
+            let (r, t, v) = vblift::lift(&mut rows, &mut row_lo, &mut row_up, &pre.lb, &pre.ub, &p.is_int);
+            if verbose {
+                eprintln!("MIP: presolve: VBLIFT l: dropped {t} terms in {r} rows using {v} implications x <= y");
+            }
+        }
+        if vblift::has('m') {
+            let (m, c) = vblift::merge(&mut rows, &mut row_lo, &mut row_up, &pre.lb, &pre.ub, &p.is_int);
+            if verbose {
+                eprintln!("MIP: presolve: VBLIFT m: merged variable lower bound rows into {m} rows ({c} rows emptied)");
+            }
         }
     }
     // 係数が定数倍の関係にある行をまとめる (上限側と下限側の組は範囲制約 1 本に、同じ向きはきつい方に)。
