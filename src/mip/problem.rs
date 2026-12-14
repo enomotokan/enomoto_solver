@@ -703,8 +703,9 @@ mod tests {
 
     #[test]
     fn implied_integers_ho2_makespan() {
-        // x0, x1 整数。c (列 2) はメイクスパン: 3 x0 - c <= 0、2 x1 - c <= -1 (2 行に出るので既存の双対の規則では外れる)。
-        // HiGHS の規則では暗黙の整数。w (列 3) は 2 x0 - 2 w <= 1 で右辺を係数で割ると 0.5 なので外れる
+        // x0, x1 整数。c (列 2) はメイクスパン: 3 x0 - c <= 0、2 x1 - c <= -1 (2 行に出る。1 本の行の双対の規則では外れたが、
+        // 2026-12-14 から既定の `ENOMOTO_MIP_DUAL_IMPLINT_MULTI` では、費用 1 で止める側の右辺 0・-1 が整数なので暗黙の整数)。
+        // HiGHS の規則でも暗黙の整数。w (列 3) は 2 x0 - 2 w <= 1 で右辺を係数で割ると 0.5 なので外れる
         let inf = f64::INFINITY;
         let p = MipProblem::from_rows(
             vec![0.0; 4],
@@ -717,7 +718,9 @@ mod tests {
             vec![-inf, -inf, -inf],
             vec![0.0, -1.0, 1.0],
         );
-        assert_eq!(p.implied_integers(), vec![true, true, false, false]);
+        // `ENOMOTO_MIP_DUAL_IMPLINT_MULTI=0` で回すと前の形 (c に印がつかない)
+        let multi = super::dual_implint_multi();
+        assert_eq!(p.implied_integers(), vec![true, true, multi, false]);
         assert_eq!(p.implied_integers_ho2(), vec![true, true, true, false]);
     }
 
