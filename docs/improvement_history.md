@@ -13962,3 +13962,26 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
   - check_default 全部一致 (基準は書き直さない)。
   - cargo test。2 つの求解の箱が混ざらない試しと、同じプロセスで 4 スレッドの求解を 2 つ同時に回す試しを足した。
   - fuzz 1T・4T (既定)。11 種 × 1T・4T の 22 本とも bad 0 (tiny の REFBAD 1 は既知の種 134、HiGHS 側の誤り)。
+
+## 2026-12-14: 試作 `ENOMOTO_MIP_ROOTHEUR_ALLOC` (B) と `ENOMOTO_MIP_SUBMIP_EARLY` (awsr) を打ち切り、コードを消した (HEAD5 の依頼・利用者の決定)
+
+記録: analysis/rootheur_20261213 (README の 1〜7 節)。
+- 中身:
+  - ROOTHEUR_ALLOC (B): 外側の根の発見法の段で、腕の成果 ÷ 手間 (ticks) を見て回し、4T 以上では重い腕 (interior rounding・ダイビング 3 種) を空いたコアの手伝いに配って、決まった位置で受け取る。
+  - SUBMIP_EARLY: 根のサブ MIP を空いたコアに前倒しで出す。a (段の始めに根の被約費用・LP face・RENS)、w (join の待ちの前に RINS)、
+    s (SUBFIX の RENS ダイブのサブ MIP を並列に)、r (PARHOLD の保持をスレッドの終わりで下ろす)。空きの数は free_cores() から。
+- 結果 (4T、種 1、600 秒):
+  - B: P58 は解けた数が同じ 54 で、時間の相乗平均 19.41 → 19.76、主の積分 0.0038 → 0.0047。gapb 32 問も得なし。
+    neos-1456979 の種 4 本は、主の積分が 4 本とも悪い。手伝いが解を見つけたのは全体で 1 回だけ。
+  - 4 つの形 (既定・B・smr・B と smr) は、P58・gapb 32 問とも差が種 1 本の揺れの中。同じ版の既定どうしでも、台によって P58 は 19.4 と 17.7。
+  - 遊び (14 問、種 2 本): 根の段の遊びは既定 30.5%・smr 31.9%・B と smr 28.0% で、種による揺れのほうが大きい。
+    s が効くのは、主で順に解いていたサブ MIP が重い問題 (30n20b8 の SUBFIX のサブ MIP 5.7 秒) だけ。
+- 消したもの: gapalloc.rs の `rootheur_alloc_on`・`RootHeurAlloc`・`submip_early`、fj.rs の `thread_hold`、
+  solver.rs の手伝い (`RHA_STEPS`・rha_spawn) と前倒し (`sme_on`・`sme_room`・`sme_sync`、a・w の段)、heuristics.rs の文字 s。
+- 戻すとき: 消したコミット eaf0cb40d を revert する。消す前の最後の版は 1c7ae75a6。
+  試作を入れたコミットは 96cd80b0e・f9fe19f59・71e012991・16a16aca3・51ea231c4 (src の部分)。
+- 残したもの: なし。この 5 つのコミットに既定の道を変える直しは入っていない。
+- 確かめ:
+  - check_default は、消す前 (1c7ae75a6)・消した後 (eaf0cb40d) とも全部一致。
+  - 試作の印を付けた check_default と fuzz 1T・4T (bad 0) は、消す前に確かめた。
+  - cargo test (push_checked、4T を含む) が通る。

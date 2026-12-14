@@ -39,6 +39,8 @@ use super::hybrid::ArmStats;
 /// `c` = 腕の選びを、成果を 1 回の平均の成果で数え直した率の事後 Gamma(換算 + k, 回数 + k) (k = 腕の回数の平均) から引く形にする、
 /// `d` = 暫定解が良くなった時に、成果 0 の腕を 1 回ずつ試し直す (17 節)、
 /// `s` = (`m` と) 4T の木の切れを、1T の直しと同じく直前の木の 1 回 × 2 × 効率の取り分で伸び縮みさせる (最初は LCG の 1 区切りの平均、17 節)
+/// `e` = (`b` と) LCG を回す腕 (LCG の探索・RUINLM・改善の役の LCG) の 1 回の成果に、その回に学んだ節の除いた空間 Σ (1/2)^長さ を足す
+///   (回の始めの残りの重みで頭打ち。閉じる前の証明の進み。net12・bnatt500 の 1T で LCG の腕が成果 0 のまま縮んだ件、17 節)
 fn val() -> &'static str {
     static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     V.get_or_init(|| env_str!("ENOMOTO_MIP_GAPALLOC").filter(|v| *v != "0" && *v != "off").unwrap_or("").to_string())
@@ -468,80 +470,4 @@ pub(crate) trait Neigh {
     fn name(&self) -> &'static str;
     /// 固定・締める (列, 下限, 上限) の並び。`lp` は今の LP 解 (あれば)
     fn pick(&mut self, ctx: &Ctx, lp: Option<&[f64]>) -> Vec<(usize, f64, f64)>;
-}
-
-// ---- 試作 `ENOMOTO_MIP_ROOTHEUR_ALLOC` (既定は切、analysis/rootheur_20261213): 根のヒューリスティクスの重い腕を空いたコアに配る ----
-
-/// `ENOMOTO_MIP_ROOTHEUR_ALLOC` (既定は切)
-pub(crate) fn rootheur_alloc_on() -> bool {
-    env_str!("ENOMOTO_MIP_ROOTHEUR_ALLOC").is_some()
-}
-
-/// 根のヒューリスティクスの配分 (HEAD5 経由の利用者の承認、2026-12-13 の (B) の形)。
-/// - 腕は根のヒューリスティクスの 1 本 1 本。並びは腕ごとの Beta(1 + 成果, 1 + 回数 − 成果) の Thompson で決めるが、根の段ではどの腕も
-///   1 回しか引かれず事前も同じなので、同点を既定の並びで破る形がそのまま既定の並びになる (1T の道筋は既定と同じ)。
-/// - 4T 以上では、主が順に回していた重い腕 (interior rounding・Feasibility Pump の間のダイビング 3 種) を、空いたコア
-///   (min(`free_cores()`, スレッド数 − 1)、`ENOMOTO_MIP_PARHOLD` の `c` の口では区間 `rheur` で数える) に配る。
-///   腕を出す所と結果を受け取る所は主の流れの決まった位置 (決定的)。
-/// - 「成果に応じて根の段を打ち切る」部分は、木の手間の目盛が決まらないので入れない (机上の試し、analysis/rootheur_20261213 の sim*.py)。
-/// この構造体は数えだけを持つ (まとめの行)。
-#[derive(Clone, Debug, Default)]
-pub(crate) struct RootHeurAlloc {
-    /// 主で回した腕の数・成果の和・手間の和 (`crate::ticks::total` の単位)
-    pub n: f64,
-    pub gain: f64,
-    pub ticks: f64,
-    /// 手伝いに出した腕の数・そのうち解を受け取って暫定解が良くなった数
-    pub sent: usize,
-    pub sent_found: usize,
-    /// 出していて、まだ受け取っていない手伝いの数 (空きの数え。口を使わないとき)
-    pub live: usize,
-}
-
-impl RootHeurAlloc {
-    /// 回した腕の成果 (0〜1) と手間
-    pub(crate) fn note(&mut self, gain: f64, ticks: f64) {
-        self.n += 1.0;
-        self.gain += gain.clamp(0.0, 1.0);
-        self.ticks += ticks.max(0.0);
-    }
-
-    /// 今、腕を出せる空きの数: 口 (`PARHOLD` の `c`) を使うなら `free_cores()` (自分の区間はそこで引かれている)、
-    /// 使わないならスレッド数 − 1 から出していて受け取っていない数を引く
-    pub(crate) fn room(&self, threads: usize) -> usize {
-        let t1 = threads.saturating_sub(1);
-        if super::fj::root_on() {
-            super::fj::free_cores().min(t1)
-        } else {
-            t1.saturating_sub(self.live)
-        }
-    }
-
-    pub(crate) fn line(&self) -> String {
-        format!(
-            "main pulls {} gain {:.4} ticks {:.3e}, sent to helpers {} (improved {})",
-            self.n, self.gain, self.ticks, self.sent, self.sent_found
-        )
-    }
-}
-
-// ---- 試作 `ENOMOTO_MIP_SUBMIP_EARLY` (既定は切、analysis/rootheur_20261213): 根のヒューリスティクスの段のサブ MIP を空いたコアに前倒しで出す ----
-
-/// `ENOMOTO_MIP_SUBMIP_EARLY=文字` (既定は切。HEAD5 経由の利用者の承認、2026-12-13): 2 スレッド以上の外側の根で、
-/// 別スレッドに出すサブ MIP ([`super::solver::Solver::parallel_submips`]) の出し方を変える。
-/// - `a`: 段の始め (丸めなどの安い腕の前) に、根の被約費用・LP face・RENS を、空いているコアの数まで既定の並びで先に出す
-///   (主はその間に残りの腕を回す)。出したものは元の位置では回さない。空きがなくなったら残りは元の位置で回す。
-/// - `w`: 段の終わりで全部を待つ前に、その後で主が順に回す RINS を、空きがあれば並列のサブ MIP として出し、一緒に待つ
-///   (後の RINS は回さない)。
-/// - `s`: RENS の SUBFIX のダイブ (`ENOMOTO_MIP_SUBFIX` の `r`) が主のスレッドで順に解いていたサブ MIP を、空きがあれば `p` と同じく
-///   並列のサブ MIP として出す (根で実行不能だったときのやり直しは、受け取りの後に主で)。30n20b8 の 4T では主で 5.6 秒解いていた。
-/// - `r`: 並列のサブ MIP と ROOTHEUR_ALLOC の手伝いの区間 (空きの数え) を、受け取る所ではなくスレッドの終わりで下ろす
-///   (早く終わった手伝いの分のコアを解探しのスレッドがすぐ使える。空きの数が時刻で決まるので、4T の根の流れは決定的でなくなる。
-///   HEAD5 の判断 2026-12-14: 空いたコアを埋める方を優先)。1 スレッドでは何もしない。
-/// - 空きの数: `ENOMOTO_MIP_PARHOLD` の `c` の口を使うなら `free_cores()` (並列のサブ MIP は区間 `submip` に本数で数える)、
-///   使わないなら同時の上限 ([`super::solver::submip_par_limit`]) から走っている本数を引いた数。どちらも同時の上限を超えない
-///   (超えると出す所で古いものを待つので、主が止まる)。固定の数は足さない。
-/// 前倒しにしたサブ MIP は、早い時点の暫定解 (打ち切り値) で解く。LP 解とカットは段の始めと同じ。
-pub(crate) fn submip_early(c: char) -> bool {
-    env_str!("ENOMOTO_MIP_SUBMIP_EARLY").is_some_and(|v| v.contains(c))
 }

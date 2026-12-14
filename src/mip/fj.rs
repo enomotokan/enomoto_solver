@@ -642,12 +642,6 @@ pub(crate) fn root_hold(name: &'static str, extra: usize) {
     }
 }
 
-/// `c`: 手伝いのスレッドが自分で持つ見張り (スレッドに移し、スレッドの終わりで落とす。決まった所で下ろす [`root_hold`] と違い、
-/// 空きの数が時刻で決まる)。口を使わないなら何もしない見張り
-pub(crate) fn thread_hold(extra: usize) -> ParHold {
-    ParHold::enter(if root_on() { extra } else { 0 })
-}
-
 /// `c`: 名前 `name` の区間の本数
 pub(crate) fn root_count(name: &'static str) -> usize {
     ROOT_HOLDS.with(|h| h.borrow().iter().filter(|(n, _)| *n == name).map(|(_, p)| p.0).sum())
