@@ -5464,6 +5464,16 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 prev_nfrac = nfrac;
             }
             self.sep_last_gain = (obj - prev_obj) / obj.abs().max(prev_obj.abs()).max(1.0);
+            // 試作 `ENOMOTO_MIP_STALL_GAIN=x` ([`stall_gain`]) のとき、表のカットの非零の予算 (`ENOMOTO_MIP_TAB_NNZ_CBC` の `ENOMOTO_T_MIP_TAB_NNZ_GAIN`) の
+            // 「伸び」も同じ尺度 (始めからの伸び G に対する Δ / G) で測る。予算は Δ / G ≤ x (停滞と数えるのと同じ) のラウンドの後でかかるよう、
+            // 予算の閾値 (既定 1e-4) に合わせて Δ / G を 1e-4 / x 倍した値を入れる。germanrr (目的値 4.6e7) は 1 万近い伸びでも |目的値| の
+            // 1e-4 に届かず、6 ラウンド目から予算で表の行が 3〜4 本に絞られていた (analysis/worse_dual2_20261212 の 25 節)
+            if let Some((x, _, _)) = stall_gain().filter(|&(_, sub, _)| sub || !self.params.submip) {
+                let g = obj - first_obj;
+                if g > 1e-9 * obj.abs().max(1.0) {
+                    self.sep_last_gain = (obj - prev_obj) / g * (1e-4 / x);
+                }
+            }
             prev_obj = obj;
             obj_hist.push(obj);
             ext_hist.push(obj);
