@@ -501,3 +501,60 @@ crash 0、最適値の食い違い 0。集計は `analysis/worse_dual2_20261212/
   `mip_fuzz_vs_highs.py` 300 問を 1T・4T。**食い違いはどれも 0**。`mip_fuzz_implint.py` で広げた判定が働くのは約 9% の問題
   (seed 0〜199 で 18 問、診断 `ENOMOTO_MIP_DUAL_IMPLINT_MULTI_LOG`)、1 万問ではおよそ 900 問で働いた計算。
 - 木までの比べ (P58 + lcgproof + assign1-5-8、60 秒、def 対 implint) の台本は `cmp_implint.py` (版 9d0033e21 以降)。
+
+### 9.2 木までの比べ (P58 + lcgproof + 型 T の 4 問 = 73 問、60 秒、版 223a44b78、`cmp_cutcap.py`)
+
+4T 種 1 (JCST、`res_cutcap_t4.jsonl`、落ちたもの・答えの食い違い 0、集計は worse_dual2 の `summ_arm.py`):
+
+| 腕 | 解けた def / 腕 | 時間の幾何平均 腕 / def | 木に入る時刻 腕 / def |
+|---|---|---|---|
+| cutcap (`CUTCAP_OFF=1`) | 55 / 55 | 0.984 | 0.991 |
+| flatg (Gzxc の `CUTFLAT=g`) | 55 / 55 | 0.982 | 1.006 |
+
+- cutcap が速い: noswot 9.5 → 3.5、neos-911970 20.8 → 9.9、physiciansched6-2 40.8 → 24.3。遅い: qiu 9.5 → 16.5 (木に入る時刻 2.2 → 6.6)、roll3000 23.9 → 31.7、dcmulti 1.0 → 2.1。
+- 型 T の 4 問は 60 秒ではどの腕も時間切れ。neos-848589 の下界 929 → 1557 (cutcap)。thor50dday は下界 27550 → 28539 だが、解は 40693 → 204542
+  (根で時間を使い切り、根の発見的解法に進まない)。physiciansched3-3 の cutcap・flatg は下界が -inf で返った
+  (この台の今の版で 1T・100 秒、4T・60 秒を回し直すと下界は返り、再現しない)。
+
+1T 種 1 (GrY6、`res_cutcap_t1.jsonl`、crash 0、最適値の食い違い 0):
+
+| 腕 | 解けた def / 腕 | 時間の幾何平均 腕 / def | 木に入る時刻 腕 / def |
+|---|---|---|---|
+| cutcap | 46 / 46 | 1.007 | 1.034 (延びた: blp-ar98 38.9 → 58.4、net12 23.9 → 32.6) |
+| flatg | 46 / 45 (eil33-2 が時間切れ、目的値は同じ) | 1.001 | 1.020 |
+
+- 見立て: CUTCAP_OFF・CUTFLAT g とも P58 + lcgproof では 1T・4T で中立 (0.98〜1.01)。根の閉じ方は型 T の 4 問で大きく上がる (9.1 節) が、
+  60 秒の求解では根で時間を使い切る問題 (thor50dday の解が悪くなる) もある。既定に入れるかは、型 T の問題を含む長い時間の比べで決めるのがよい。
+
+### 10.4 DUAL_IMPLINT_MULTI の木までの比べ (P58 + lcgproof + assign1-5-8 = 69 問、60 秒、版 62dd2b913、`cmp_implint.py`)
+
+| | 解けた def / implint | 時間の幾何平均 implint / def | 木に入る時刻 implint / def |
+|---|---|---|---|
+| 1T 種 1 (Jwng、`res_implint_t1.jsonl`) | 50 / 51 (neos-911970 を implint が 48.4 秒で解く) | 0.999 | 0.964 |
+| 4T 種 1 (Fd1i、`res_implint_t4.jsonl`) | 55 / 55 | 1.003 | 0.971 |
+
+- crash 0、最適値の食い違い 0。
+- assign1-5-8 の 60 秒の下界: 1T 193 → 197、4T 197 → 202。木に入る時刻 1T 2.01 → 0.59 秒、4T 1.89 → 0.74 秒。
+- 1.25 倍を超えて遅いのは 1T の binkar10_1 (8.2 → 10.5 秒) だけ。時間切れの暫定解は 1T の milo-v12-6-r2-40-1 で implint が悪い (378126.6 → 383693.6)。
+- 見立て: 全体では中立で、効く問題 (assign1-5-8) では根も木も良くなる。正しさは fuzz (10.3 節、`1` と `1h`) で確かめた。既定に入れる候補。
+
+### 10.5 既定化 (2026-12-14、HEAD5 の依頼・利用者の承認、GtSC が代わりに作業)
+
+`ENOMOTO_MIP_DUAL_IMPLINT_MULTI` の既定を `1` にした (src/mip/problem.rs の `dual_implint_multi`)。`=0`・`off` で前の形に戻る。
+`h` (HiGHS と同じ範囲の判定) は既定に含めない。今の先端 (CUTFLAT a+f の既定化の後、43567c6f4) の上に組んだ。
+
+確かめ:
+- check_default は 6 問とも基準と一致した。6 問の道筋は変わらないので、ref_default.json は書き直していない。
+- fuzz の一式 (analysis/earlyheur_20261213/fuzz.sh、本当の 1T・4T、highspy 1.16.1) は 22 本とも bad 0 だった。
+  fuzz_tiny の REFBAD 134 は前からの比べ先のずれ。`mip_fuzz_implint.py` 1000 問は 1T・4T とも bad 0。cargo test は push_checked.sh で回した。
+
+1T で道筋が変わる問題: FKBv の `cmp_implint.py` の 1T 種 1 (`res_implint_t1.jsonl`、版 62dd2b913) で、両方解けた 50 問のうち 1 問。
+これに状態が変わった 1 問と、根の比べの assign1-5-8 を足した 3 問。
+
+| 問題 | 前 → 後 |
+|---|---|
+| binkar10_1 | ノード 2081 → 2431、8.2 → 10.5 秒 |
+| neos-911970 | 時間切れ (60 秒) → 最適 |
+| assign1-5-8 | 根の閉じ方 0.092 → 0.337 (10.3 節) |
+
+同じ計測の秒の sgm 比 (印あり / 既定、ずらし 1 秒、時間切れは 60 秒): 1T 0.998 (解けた 51 / 50)、4T 0.997 (55 / 55)。
