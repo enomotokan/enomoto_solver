@@ -45,7 +45,9 @@ for t in ('t1', 't4'):
             lr.append(math.log((x1['time'] + 1) / (x0['time'] + 1)))
             solved['def'] += x0['status'] == 'optimal'; solved[a] += x1['status'] == 'optimal'
             if x0['status'] == x1['status'] == 'optimal' and abs(x0['objective'] - x1['objective']) > 1e-6 * max(1, abs(x0['objective'])): mism += 1
-        n = len(lr); m = sum(lr) / n; sd_ = (sum((y - m) ** 2 for y in lr) / (n - 1)) ** .5
+        n = len(lr)
+        if n < 2: continue
+        m = sum(lr) / n; sd_ = (sum((y - m) ** 2 for y in lr) / (n - 1)) ** .5
         print(f"{t} {a}/def 時間比 {math.exp(m):.3f} [{math.exp(m-1.96*sd_/n**.5):.3f}, {math.exp(m+1.96*sd_/n**.5):.3f}] n {n} 解けた def {solved['def']} {a} {solved[a]} 目的値の食い違い {mism}")
 # 前段の数え (腕ごとの合計、集合・組ごと)
 print("== 前段の数え (合計)")

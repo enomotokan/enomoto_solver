@@ -118,3 +118,48 @@ ALNS-CP の近傍として並べ、同じ UCB と難しさ d の仕組みで選�
   腕 `def` と `cd` (`ENOMOTO_MIP_ALNS_ARMS=cd`)、600 秒、種 1。
 - 組: 前回 600 秒で腕 a の新しい腕が 1 回以上呼ばれた (問題, スレッド) の 55 組 (1T 29、4T 26)。前回の def + a の時間で 2 台に分けた (`cd_shards.json`、各約 7.7 時間)。
   分担 0 は GZRx、分担 1 は GMaZ。`python run.py cd0_600 def,cd 1 cd0 600` (分担 1 は cd1)。
+- 計測中の条件の変化 (どの組も def と cd は同じ台・同じ条件):
+  - cd0 の初めの回で、memory_limit の行が 5 行出た。c41018c1e の memcap_limit は cgroup v1 の使用量 (ページキャッシュを含む) を引くので、
+    ビルドの直後は上限が約 8GB に下がっていた。その 3 組は外して測り直した。
+  - その後しばらくは、run.py で解く前に drop_caches をした。これは台を壊した例 (HEAD5、Hmfg の台) があって取り消し、
+    `ENOMOTO_T_MIP_MEMCAP_MB=13300` で上限を固定した (cd0 は 34 行目から、cd1 は 29 行目から)。memcap_limit の直しは d4ae1a3be だが、計測の版は変えていない。
+  - cd1 (GMaZ) は途中で台が入れ替わった。1〜8 行目は Xeon 2.10GHz、9 行目からは 2.30GHz。片腕だけ済んでいた組は外して測り直した。
+  - c41018c1e には PARHOLD の既定化 (eb0cc58ee) が入っている (4T で求解の終わりに止まる不具合、直しは 5a7801c37)。
+    ただし 110 行とも wall − time は 20 秒以内で、止まった行はない。
+
+### 4.1 結果 (110 行、55 組、600 秒、種 1)
+
+- crash 0、memory_limit 0 (測り直した後)。optimal の目的値は 2 腕で一致した。集計は `python3 aggcd.py` (出力は `aggcd_out.txt`)。
+- 比べになっていない組 (crossover・dins の calls が 0) はない。試しの段の巡回 (684ef7edb) で、どの組でも crossover・dins が既定の 3 本と同じくらい呼ばれた。
+
+| スレッド | 組 | cd が良い | cd が悪い | 同じ | 両方 optimal (cd が速い / 遅い / 同じくらい) | PI 合計 def / cd |
+|---|---|---|---|---|---|---|
+| 1T | 29 | 7 | 8 | 6 | 8 (3 / 1 / 4) | 1480.0 / 1254.2 (21 組) |
+| 4T | 26 | 11 | 6 | 5 | 4 (2 / 1 / 1) | 1444.8 / 1584.7 (22 組) |
+
+- 4T の PI は、academictimetablesmall の 1 組で逆になっている (def は 206 秒で optimal 0、cd は 600 秒で 20)。この組を除くと def 1239.1 / cd 984.7。
+- cd が良い組:
+  - 4T: map16715-04 −92 → −111、irish-electricity 5.93e6 → 5.06e6、doon 2419.7 → 2051.8、map10 −470 → −491、gen-ip002 (cd だけ optimal)、
+    atlanta-ip、cvs16r128-89、traininstance2 ほか。
+  - 1T: academictimetablesmall 244 → 41、map16715-04 −80 → −95、neos-1456979、ran14x18-disj-8、trento1 ほか。
+- cd が悪い組:
+  - 4T: academictimetablesmall (上のとおり)、brazil3 96 → 155、germanrr、splice1k1 −185 → −181、trento1 (差は小さい)。
+  - 1T: CMS750_4 306 → 329、brazil3 161 → 179、map10 −476 → −448、blp-ar98 6251 → 6316、supportcase26 ほか。
+- 両方 optimal の時間 (def / cd 秒):
+  - cd が速い: neos-911970 1T 90 / 42、mas74 1T 495 / 348、timtab1 1T 56 / 41、gen-ip054 4T 275 / 129、ran14x18-disj-8 4T 495 / 370。
+  - cd が遅い: mc11 1T 64 / 85、neos-1456979 4T 265 / 498。
+- 近傍ごとの呼んだ回数と改善 (cd の全組の和、calls/improved):
+
+  | スレッド | rins | random | graph | crossover | dins |
+  |---|---|---|---|---|---|
+  | 1T | 1753/21 | 1756/42 | 1746/49 | 1743/34 | 1737/23 |
+  | 4T | 845/42 | 841/50 | 841/53 | 834/56 | 831/34 |
+
+  crossover は 4T で 5 本の中で一番よく改善した。dins は rins と同じくらい改善した。
+
+### 4.2 まとめ
+
+- `cd` は 4T で良い向き (良い 11 / 悪い 6。PI は外れ値の 1 組を除くと 2 割ほど小さい)。1T は五分 (良い 7 / 悪い 8。PI は cd が 15% 小さい)。
+  前回の `cdlpm` (1T で悪く、4T で五分) より良い。
+- ただし種 1 だけで、def どうしでも前回と大きく違う組がある (academictimetablesmall 1T: 前回 def 27、今回 def 244。brazil3 4T: 前回 197、今回 96。版も違う)。
+  組ごとの勝ち負けは揺れが大きい。既定にするかを決めるなら、種 2・3 を足すのがよい (決めるのは HEAD5)。

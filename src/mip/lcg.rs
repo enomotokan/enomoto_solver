@@ -883,6 +883,8 @@ pub struct ProbeCap {
     spp_hit: Vec<u32>,
     /// 同: 成果に数えた (j, S) (j << 32 | S)。探りの回をまたいで同じものを数え直さない
     spp_seen: std::collections::HashSet<u64>,
+    /// 同: 成果に数えた行 S (重複を除く)。記録 (`ENOMOTO_MIP_PRBCLQ_TRACE`) に出す
+    spp_rows: std::collections::HashSet<u32>,
     /// 同 `=2`: 列ごとの (成果, 含意の数) の和 (基準の段、今の窓)。窓の終わりに比の事後 (正規近似) から Thompson 抽出で続けるか決める
     clq_acc0: ClqAcc,
     clq_accw: ClqAcc,
@@ -927,7 +929,7 @@ pub(crate) fn prbclq_per_edge() -> bool {
 /// 窓の途中でも 16 列ごとに見る (`=2` の窓は倍々に広がり、turama・eil33-2 では 1 つの窓が時間の上限まで続いた: worse_dual3 の 7 節)
 fn prbclq_bal() -> bool {
     static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *V.get_or_init(|| env_str!("ENOMOTO_MIP_PRBCLQ").is_some_and(|v| v == "2s"))
+    *V.get_or_init(|| env_str!("ENOMOTO_MIP_PRBCLQ").is_some_and(|v| v.starts_with('2') && v.contains('s')))
 }
 
 /// 試作 `ENOMOTO_MIP_PRBCLQ_TRACE`: 窓ごとの成果・手間・組の数を標準エラーに出す (物差しの見比べ用)
@@ -1010,7 +1012,7 @@ fn clq_normal(st: &mut u64, mean: f64, sd: f64) -> f64 {
 impl ProbeCap {
     pub fn new(cands: usize) -> Self {
         let (w, cap0, cap1, mult, _) = super::probe_cap_values();
-        ProbeCap { w, cap0, cap1, contingent: mult * cands as f64, probed: 0, gained: false, stopped: false, start: (u64::MAX, 0, 0, 0), edge_cap: (usize::MAX, usize::MAX), spp_of: None, clq_gain: 0, clq_win: None, spp_len: Vec::new(), spp_cnt: Vec::new(), spp_hit: Vec::new(), spp_seen: Default::default(), clq_acc0: ClqAcc::default(), clq_accw: ClqAcc::default(), clq_rng: super::solver::default_seed() ^ 0x9e37_79b9_7f4a_7c15, clq_sample: 0, pre_eff: None, clq_bal: None }
+        ProbeCap { w, cap0, cap1, contingent: mult * cands as f64, probed: 0, gained: false, stopped: false, start: (u64::MAX, 0, 0, 0), edge_cap: (usize::MAX, usize::MAX), spp_of: None, clq_gain: 0, clq_win: None, spp_len: Vec::new(), spp_cnt: Vec::new(), spp_hit: Vec::new(), spp_seen: Default::default(), spp_rows: Default::default(), clq_acc0: ClqAcc::default(), clq_accw: ClqAcc::default(), clq_rng: super::solver::default_seed() ^ 0x9e37_79b9_7f4a_7c15, clq_sample: 0, pre_eff: None, clq_bal: None }
     }
 
     /// 組の本数の上限 (普通のプロービングと同じ: 成果が出るまでは含意を使わない形の `ENOMOTO_T_MIP_PROBE_EDGE_CAP_MULT` · 非零数 + 1 万、
@@ -1093,7 +1095,7 @@ impl ProbeCap {
                     let (mw, sw) = self.clq_accw.post();
                     let (x0, xw) = (clq_normal(&mut self.clq_rng, m0, s0), clq_normal(&mut self.clq_rng, mw, sw));
                     if prbclq_trace() {
-                        eprintln!("PRBCLQ trace thompson: probed {} gain {} pw {:.3e} window n {} ratio {:.3e} ± {:.2e} draw {:.3e} | other {:?} rate {:.3e} ± {:.2e} draw {:.3e}", self.probed, self.clq_gain, pw, self.clq_accw.n, mw, sw, xw, self.pre_eff, m0, s0, x0);
+                        eprintln!("PRBCLQ trace thompson: rows {} probed {} gain {} pw {:.3e} window n {} ratio {:.3e} ± {:.2e} draw {:.3e} | other {:?} rate {:.3e} ± {:.2e} draw {:.3e}", self.spp_rows.len(), self.probed, self.clq_gain, pw, self.clq_accw.n, mw, sw, xw, self.pre_eff, m0, s0, x0);
                     }
                     if xw < x0 {
                         return true;
@@ -1541,7 +1543,7 @@ impl Engine {
         env_def!("ENOMOTO_MIP_PRBSIMPLE", "fcn").is_some_and(|v| v.contains(c))
     }
 
-    /// 試作 `ENOMOTO_MIP_PRBENUM=文字` (既定では使わない。analysis/worse_slow_20261212 の型 P1、ex9・ns1760995): PRELCG `P` の巡の列挙の扱い。
+    /// `ENOMOTO_MIP_PRBENUM=文字` (既定は `bm`、下の注記。`k`・`a`・`o`・`c` は試作。analysis/worse_slow_20261212 の型 P1、ex9・ns1760995): PRELCG `P` の巡の列挙の扱い。
     /// - `k`: 列挙の途中の止めを、壁時計の経過の割合 (`ENUM_ADAPT` の `s`。PRELCG `P` の重い秒が「経過」に入り、ex9 では 0.77 秒で 40 列を
     ///   固定していた列挙を 400 行のうち 16 行で止めた) の代わりに、ticks で数えた「列挙の得 ÷ 手間」が直前の巡の列の調べの「得 ÷ 手間」を
     ///   下回ったら止める、にする (手間を同じ物差しで比べる。新しい閾値なし。直前の巡がなければ止めない)
@@ -1552,14 +1554,12 @@ impl Engine {
     ///   列挙の固定・締めは列の探りの成果に数えない (成果の後の上限 `cap1` に上げない。mzzv42z で列挙の 897 個の締めが列の探りを延ばしていた)
     /// - `m` (`b` と組み合わせる。presolvegap_20261213 の 7 節): 列挙の結果を呼び出しをまたいで持ち越し、前の列挙で成果 (締め・同値な組) が
     ///   なかった行で、行が変わっていない (固定されていない列と係数・固定された列の寄与・両辺が同じ) ものを候補から外す ([`super::ENUM_MEMO`])
-    /// - `t` (`b` と組み合わせる。presolvegap_20261213 の 8 節、HEAD5 の案): 列挙の成果 ÷ 手間を、直前の巡の列の探りの成果 ÷ 手間と
-    ///   Thompson 抽出で比べ (どちらも Gamma(成果 + 1, 1) ÷ 手間の ticks)、列挙の側が小さければ、その呼び出しの列挙を飛ばすか途中で止める
-    ///   ([`super::enum_ts_probe`])。固定の閾値なし。比べる相手 (直前の巡) がなければ止めない
     /// - `o` (同じく案 N2): 列挙の候補の行を、列の含意の数 (x = 1 側 × x = 0 側) の平均の大きい順に並べる (HiGHS の並べ方に寄せる)
     /// - `a`: 巡の列挙を列の調べの後に回す (列の調べで分かった含意を列挙の伝播に使う。普通のプロービングの「プロービングの後の列挙」と同じ順。
     ///   `k` と合わせると物差しはその巡の列の調べ)
+    /// 既定は `bm` (2026-12-14、利用者の決定。analysis/presolvegap_20261213 の 7・8 節)。`=0`・`off` で使わない (前の既定)
     pub fn prbenum(c: char) -> bool {
-        env_str!("ENOMOTO_MIP_PRBENUM").is_some_and(|v| v.contains(c))
+        env_def!("ENOMOTO_MIP_PRBENUM", "bm").is_some_and(|v| v.contains(c))
     }
 
     pub fn probe_sweep(&mut self, p: &MipProblem, mut logic: Option<&mut LogicView>, cols: &[usize], budget_ticks: f64, out: &mut ProbeOut) -> usize {
@@ -1722,7 +1722,7 @@ impl Engine {
         // `probe_enum`: 短い 0-1 行の列挙 (写しの定義域で回し、どの解でも成り立つ境界は長さ 1 の衝突 (連続列は共通の境界)、
         // どの解にも現れない文字の組は含意の表、どの解でも同じ・逆の列の組は同値として、探索役に入れる)
         let enum_t0 = std::time::Instant::now();
-        // 試作 `ENOMOTO_MIP_PRBENUM` の `b` ([`Self::prbenum`]): `PRBSIMPLE` の `n` があっても列挙を回し、列の探りと同じ手間の上限 (`probe_cap`) で止める。
+        // `ENOMOTO_MIP_PRBENUM` の `b` (既定) ([`Self::prbenum`]): `PRBSIMPLE` の `n` があっても列挙を回し、列の探りと同じ手間の上限 (`probe_cap`) で止める。
         // 上限の数えの始めを列挙の前に置く (列挙の手間も列の探りと同じ予算から使う)。上限に届いていれば列挙しない
         let pb = Self::prbenum('b') && self.probe_cap.is_some();
         let pcap = if pb {
@@ -2022,6 +2022,7 @@ impl Engine {
                                     c.spp_cnt[ri] += 1;
                                     if c.spp_cnt[ri] == c.spp_len[ri] && c.spp_seen.insert((j as u64) << 32 | r as u64) {
                                         k += 1;
+                                        c.spp_rows.insert(r);
                                     }
                                 }
                             }
@@ -2095,12 +2096,8 @@ impl Engine {
         out.probed += done;
         out.ticks += crate::ticks::total() - t0;
         if done > 0 {
-            let g = (out.units.len() + out.cont.len() + out.equiv.len()).saturating_sub(sw0.0) as f64;
-            let tk = crate::ticks::total() - sw0.1;
-            self.sweep_acc.0 += g;
-            self.sweep_acc.1 += tk;
-            // 試作 `PRBENUM` の `t`: 列挙を続けるかの比べの相手に、この巡の列の探りの (成果, 手間) を置く
-            super::enum_ts_probe(g, tk);
+            self.sweep_acc.0 += (out.units.len() + out.cont.len() + out.equiv.len()).saturating_sub(sw0.0) as f64;
+            self.sweep_acc.1 += crate::ticks::total() - sw0.1;
         }
         {
             let ps = phase_secs.get();
