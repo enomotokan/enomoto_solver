@@ -13927,3 +13927,19 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
   - P58 60 秒: 時間の比 1T 0.987・4T 0.983 で中立。カットが出るのは misc07 と 10teams だけ。
 - 確かめ: check_default は既定・`=0` とも全部一致。fuzz 1T・4T (highspy 1.16.1) は 15 本 × 2 とも bad 0 (REFBAD 1 は highspy の誤り)。目的だけ崩す対称性のファズも bad 0。cargo test が通る。
 - 後の課題: atrato の 1T の遅れを、カットの成果 ÷ 手間で止める形で抑える。
+
+## 2026-12-14: 試作 `ENOMOTO_MIP_NODELPTS` (ノードごとに LP の強さの段を Thompson sampling で選ぶ) を打ち切り、コードを消した (HEAD5 の依頼・利用者の方針)
+
+記録: analysis/nodelpts_20261211 (3〜5 節)。
+- 中身: 深さ 1 以上のノードごとに、段 0 (LP なしで分枝)・1 (LP だけ、木の分離なし)・2 (既定)・3 (強い分離) から 1 つを選ぶ試作。
+  選び方は Thompson sampling で、利得の率 = (閉じた重み 0.5^depth × 界の伸び + 暫定解の改善) ÷ ticks。深さはガウス核で文脈にし、古い観測は時間で割り引く。
+- 結果:
+  - 全 4 段 (cpsatab 11 問 600 秒・P58 60 秒、1T・4T、種 1〜3): 既定に勝たない。P58 1T 1.074、4T 1.046。深い所で段 0 に寄り、LP の界で刈れずに遅くなった (noswot・neos5 など)。
+  - 段 1・2 だけ (`=12`、9a60227a0、種 1〜3): P58 1T 0.996、4T 1.034、cpsatab 1T 1.019、4T 1.119。種 1 だけで見えた得 (0.970・0.976) は揺らぎだった。
+  - lp を割合 0.5 で混ぜるだけの比べる腕も、P58 1T 1.014・4T 1.040。Thompson sampling の効き目は見えなかった。
+- 消したもの: src/mip/nodelpts.rs と solver.rs の `nlt` 一式 (比べる用の `ENOMOTO_MIP_NODELPTS_FIX` も)。
+- 戻すとき: 消す前の最後の版は 40c720cc0 (`git show 40c720cc0:src/mip/nodelpts.rs`)。または、消したコミット「NODELPTS の試作のコードを消す」を revert する。
+- 残したもの (既定の道の直し、NODELPTS の fuzz で見つけた):
+  - `branch_without_lp` で前のノードの強分岐の子の下界 (`last_sb`) を消す。
+  - `ENOMOTO_MIP_ACTRECOMP`: 大きな項 (|項| > 1e-3·FEASTOL/ε) を外すとき、行の活動量を一から計算し直す。
+- 確かめ: check_default 全部一致、cargo test (push_checked)。
