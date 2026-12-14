@@ -149,7 +149,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             if !v.contains('G') {
                 let g = self.clique_graph_get();
-                self.clique_graph = Some(std::sync::Arc::new(g.with_extra(&edges)));
+                self.smat.clique_graph = Some(std::sync::Arc::new(g.with_extra(&edges)));
             }
         }
         let mut resolved = false;
