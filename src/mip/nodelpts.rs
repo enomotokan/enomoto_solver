@@ -38,6 +38,13 @@ pub(crate) fn on() -> bool {
     !val().is_empty()
 }
 
+/// 比べる用の腕 `ENOMOTO_MIP_NODELPTS_FIX=<p>` (0 < p < 1): Thompson sampling で選ばず、深さ 1 以上のノードで段 1 (lp) を確率 p、段 2 (既定) を 1 − p で選ぶ
+/// (乱数は Thompson sampling と同じ種から。1T は決定的)。`ENOMOTO_MIP_NODELPTS` も要る (使う段の指定は見ない)。Thompson sampling の効き目を切り分ける
+fn fix_p() -> Option<f64> {
+    static V: std::sync::OnceLock<Option<f64>> = std::sync::OnceLock::new();
+    *V.get_or_init(|| env_str!("ENOMOTO_MIP_NODELPTS_FIX").and_then(|v| v.parse::<f64>().ok()).filter(|p| *p > 0.0 && *p < 1.0))
+}
+
 /// 選べる段 (値に数字があればその数字の段だけ。`1` だけなら全部。例 `023` = 段 1 を除く)
 fn allowed() -> [bool; NARM] {
     let v = val();
@@ -165,6 +172,9 @@ impl NodeLpTs {
     }
 
     fn pick(&mut self, d: usize) -> usize {
+        if let Some(p) = fix_p() {
+            return if super::gapalloc::unif(&mut self.rng) < p { 1 } else { 2 };
+        }
         let ok = self.ok;
         // まだ選んでいない段を先に (番号の順)
         for k in 0..NARM {

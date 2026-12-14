@@ -66,6 +66,10 @@ def run(cfg, seed, mps, tl):
     env["OPENBLAS_NUM_THREADS"] = "1"
     env["ENOMOTO_MIP_TRACE_INC"] = "1"
     env["ENOMOTO_MIP_LOG"] = "1"
+    # ENOMOTO_MIP_MEMCAP の上限を固定する (2026-12-14)。c41018c1e の memcap_limit は cgroup v1 の使用量 (ページキャッシュを含む) を引くので、
+    # 直前のビルドや読み込みの分だけ上限が下がり memory_limit で止まる (cd0 の初めの回で 5 行)。drop_caches は台を壊した例があり使わない
+    # (HEAD5、Hmfg の台)。値は ALNSARM_MEMCAP_MB (既定 13300 = この台の cgroup の上限 13674MB から、キャッシュのないときの使用量を引いたくらい)
+    env["ENOMOTO_T_MIP_MEMCAP_MB"] = os.environ.get("ALNSARM_MEMCAP_MB", "13300")
     t0 = time.time(); peak = 0.0
     errf = tempfile.TemporaryFile(mode="w+", encoding="utf-8", errors="replace")
     pr = subprocess.Popen([sys.executable, str(WT / "scripts/run_miplib_benchmark.py"), "--worker-ours", str(mps), "--time-limit", str(tl), "--threads", TH(cfg)],
