@@ -7447,12 +7447,13 @@ pub(crate) fn better_obj(z: f64, b: f64, scale: f64) -> bool {
 /// 取り消してカットのループに戻り、本来の止め方で最後まで回す (この根では `m` を止める。根のヒューリスティクスも飛ばさない)。
 /// `m` は残りのラウンドの見込みの秒を W にし、`e` は木の見込みの秒を W にするので食い違い、前の形では mik-250-20-75-4・n3div36・
 /// p200x1188c で `m` が 1〜7 ラウンドでループを抜け、根のヒューリスティクスも飛ばしたのに、終わりの判定で再スタートせずそのまま木に入っていた
-/// 試作 `ENOMOTO_MIP_RR2_HEURRESUME` (既定は切、analysis/cutgap_20261213 の 6.8 節): 根のヒューリスティクスの後の早めの再スタート
+/// `ENOMOTO_MIP_RR2_HEURRESUME` (**既定は入**、2026-12-14 に既定化、利用者の決定。`=0`・`off` で前の形。analysis/cutgap_20261213 の 6.8 節): 根のヒューリスティクスの後の早めの再スタート
 /// (被約費用の固定・RENS などの後、固定の割合の閾値) を決める時点で、根の終わりの判定 (`e` の式) を当てる。再スタートしないなら早めの再スタートを
 /// 立てず、残りの根のヒューリスティクスを飛ばさずに回す ([`rr2_resume_on`] と同じ考え。新しい固定の数は置かない)。
 /// 今は早めの再スタートを決めて残りのヒューリスティクスを飛ばした後、終わりの判定で再スタートしないことがある
 pub(crate) fn rr2_heur_resume_on() -> bool {
-    env_str!("ENOMOTO_MIP_RR2_HEURRESUME").is_some_and(|v| v != "0")
+    // 既定は入 (2026-12-14、利用者の決定: RR2_RESUME と同じく意図しない近道をふさぐ直しで、時間は中立)。`0`・`off` で前の形
+    !matches!(env_str!("ENOMOTO_MIP_RR2_HEURRESUME").as_deref(), Some("0") | Some("off"))
 }
 
 pub(crate) fn rr2_resume_on() -> bool {
@@ -38962,7 +38963,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         go
     }
 
-    /// 試作 `ENOMOTO_MIP_RR2_HEURRESUME` ([`rr2_heur_resume_on`]): 根のヒューリスティクス `name` の後に、根の終わりの判定 ([`Self::maybe_restart`] の `e`)
+    /// `ENOMOTO_MIP_RR2_HEURRESUME` ([`rr2_heur_resume_on`]、既定は入): 根のヒューリスティクス `name` の後に、根の終わりの判定 ([`Self::maybe_restart`] の `e`)
     /// と同じ式で再スタートするかを見る (縮む割合は今の大域の固定、次の段は [`Self::rr2_tree_work`])。しないなら早めの再スタートを立てない
     pub(super) fn rr2_heur_e_ok(&self, name: &str) -> bool {
         let (_, nnz_new, nnz_free, _, _) = self.restart_shrink();
