@@ -13894,4 +13894,3 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
   - P58 60 秒: 時間の比 1T 0.987・4T 0.983 で中立。カットが出るのは misc07 と 10teams だけ。
 - 確かめ: check_default は既定・`=0` とも全部一致。fuzz 1T・4T (highspy 1.16.1) は 15 本 × 2 とも bad 0 (REFBAD 1 は highspy の誤り)。目的だけ崩す対称性のファズも bad 0。cargo test が通る。
 - 後の課題: atrato の 1T の遅れを、カットの成果 ÷ 手間で止める形で抑える。
-
