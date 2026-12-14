@@ -141,7 +141,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         vup.push(u);
         is_int.push(false);
         xv.push(obj.iter().map(|&(j, c)| c * x[j]).sum());
-        let vb = self.vbounds.clone();
+        let vb = self.smat.vbounds.clone();
         // `ENOMOTO_MIP_DIAG_OBJAGG=t`: 目的関数の行の余裕を 0 とみなした点で作る (LP 解では c x = z_LP < U で、目的の行は効いていないので
         // 違反するカットが出ない。カットの妥当性は点によらない)
         if env_str!("ENOMOTO_MIP_DIAG_OBJAGG") == Some("t") {

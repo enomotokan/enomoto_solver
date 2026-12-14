@@ -163,3 +163,42 @@ ALNS-CP の近傍として並べ、同じ UCB と難しさ d の仕組みで選�
   前回の `cdlpm` (1T で悪く、4T で五分) より良い。
 - ただし種 1 だけで、def どうしでも前回と大きく違う組がある (academictimetablesmall 1T: 前回 def 27、今回 def 244。brazil3 4T: 前回 197、今回 96。版も違う)。
   組ごとの勝ち負けは揺れが大きい。既定にするかを決めるなら、種 2・3 を足すのがよい (決めるのは HEAD5)。
+
+### 4.3 種 2 (HEAD5 の依頼、2026-12-14)
+
+- 版は ee9bb9522 (先端、7d049d8bc より後。memcap の直し d4ae1a3be と、4T の終わりで止まる不具合の直し 5a7801c37 が入っている)。
+  種 1 の c41018c1e とは版が違うので、種 2 は def もこの版で回した。alns_cp.rs は c41018c1e から変わっていない。
+- 条件: MEMCAP は固定していない (run.py は `ALNSARM_MEMCAP_MB` を付けたときだけ固定する)。drop_caches はしていない。
+- 台: cd0s2 は GZRx (Xeon 2.10GHz)、cd1s2 は GMaZ (Xeon 2.30GHz)。どちらも途中で台は替わっていない。
+- 結果: 110 行、crash 0、memory_limit 0。optimal の値の食い違いはない。wall − time は最大 1.7 秒。
+  集計は `python3 aggcd.py 1 2` (出力は `aggcd_out.txt`)。
+
+| 種 | スレッド | cd が良い | cd が悪い | 同じ | 両方 optimal (cd が速い / 遅い / 同じくらい) | PI 合計 def / cd |
+|---|---|---|---|---|---|---|
+| 2 | 1T | 11 | 5 | 5 | 8 (3 / 3 / 2) | 1065.4 / 1263.8 (21 組) |
+| 2 | 4T | 9 | 6 | 6 | 5 (0 / 2 / 3) | 1289.2 / 1228.9 (21 組) |
+| 1+2 | 1T | 18 | 13 | 11 | 16 (6 / 4 / 6) | 2545.4 / 2518.0 |
+| 1+2 | 4T | 20 | 12 | 11 | 9 (2 / 3 / 4) | 2734.0 / 2813.7 |
+
+- 種 2 の 1T の PI は、academictimetablesmall の 1 組で逆になっている (def 416 / cd 1464、PI 190 / 466)。
+- 種 1 と種 2 の両方で cd が良い組:
+  - 1T: map16715-04、ran14x18-disj-8、neos-1456979、traininstance2、trento1。
+  - 4T: map16715-04、roi5alpha10n8、cvs16r128-89、atlanta-ip、neos-2746589-doon。
+- 両方で cd が悪い組:
+  - 1T: CMS750_4、proteindesign122trx11p8。
+  - 4T: germanrr、academictimetablesmall。
+- 入れ替わった組: supportcase26 4T (種 1 は cd だけ optimal、種 2 は def だけ optimal)、brazil3、blp-ar98、splice1k1、irish-electricity など。
+- 両方 optimal の時間は、種ごとに向きが揺れる。
+  - 種 1 で cd が速く、種 2 で遅かった組: neos-911970 1T (90/42 → 28/37 秒)、mas74 1T (495/348 → 309/376 秒)。
+  - 種 1 で cd が遅く、種 2 で速かった組: mc11 1T (64/85 → 81/60 秒)。
+  - 種 2 では、neos-1456979 4T (262/364 秒)、ran14x18-disj-8 4T (280/371 秒)、timtab1 1T (62/101 秒) で cd が遅い。
+- 近傍ごとの改善 (種 2、cd の全組の和): crossover 1T 1964/47・4T 993/56、dins 1T 1954/34・4T 987/24。
+  crossover は種 1 と同じく、既定の 3 本と同じくらいかそれ以上に改善する。
+
+### 4.4 まとめ (種 1・2)
+
+- cd は、勝ち負けの数では 1T・4T とも def より少し良い (1T 18 / 13、4T 20 / 12)。ただし符号検定では 1T p ≈ 0.47、4T p ≈ 0.22 で、偶然と区別できない。
+- PI の合計は、1T・4T ともほぼ同じ (1T def 2545 / cd 2518、4T def 2734 / cd 2814)。両方 optimal の時間も、種によって向きが変わる。
+- 種 1 と種 2 で同じ向きになった組は、cd が良い組 (1T 5・4T 5) のほうが、悪い組 (1T 2・4T 2) より多い。
+- 前回の `cdlpm` (1T で悪い) と比べると、lbranch・proximity・mutation を外し、試しの段を巡回にした `cd` は悪くない。
+  ただし、既定にするほどはっきり良いとは、この 55 組・2 種では言えない。
