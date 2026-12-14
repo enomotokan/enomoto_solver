@@ -81,7 +81,25 @@
 
 ## 正しさの確かめ
 
-(下に書く)
+`SUBLCG=xp SUBLCG_CHECK=1 bash analysis/sublcg_20261211/fuzz.sh` (捨てた近傍もサブ MIP で解き、良い解があれば `SUBLCG_BAD` を出す)。この台 (4 コア)、highspy 1.16.1。
+
+| 組 | 1T | 4T |
+|---|---|---|
+| sublcg (1000) | bad 0 | bad 0 |
+| tiny (400) | bad 0 (refbad 1、既知) | bad 0 (refbad 1、既知) |
+| highs (300) | bad 0 | bad 0 |
+| objint (1000) | bad 0 | bad 0 |
+| slack (1000) | 食い違い 0 | 食い違い 0 |
+| domcol (2000) | bad 0 | bad 0 |
+| eqlit (300) | bad 0 | bad 0 |
+| fc・bigbound・bigm・sym2 (各 300) | bad 0 | bad 0 |
+| symrestart (200) | bad 0 | bad 0 |
+
+どの組も `SUBLCG_BAD` は 0 行 (捨てた近傍に打ち切り値より良い解は見つからなかった)。check_default は全部一致。
+
+途中で 4T の sublcg の種 77 が止まった (SUBLCG=1 でも同じ。既定では出ない)。解き直しの内の求解が FJ のスレッドを join で待ち、
+FJ のスレッドは外の区間で空き 0 のまま `hold_point` で休み続けていた。FJ のスレッドに止めの合図 (`HOLD_STOP`) を渡して直した
+(PRECHAIN・LCG のスレッドと同じ形)。直した後の 4T は上の表 (sublcg_t4 は 755 秒で 1000 問)。
 
 ## 比べ
 
