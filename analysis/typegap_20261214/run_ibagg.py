@@ -1,5 +1,5 @@
 """試作 IBAGG (候補 D、src/mip/ibagg.rs) の計測 (analysis/latticek_20261211/run.py の写し): python run_ibagg.py 名前 腕,... 種,... 問題の組 [秒]。
-腕の名前の末尾 _t1 / _t4 でスレッド数を決める。腕: def (既定)・ib (ENOMOTO_MIP_IBAGG=1)。秒は既定 60。
+腕の名前の末尾 _t1 / _t4 でスレッド数を決める。腕: def (既定)・ib (ENOMOTO_MIP_IBAGG=1)・mf (ENOMOTO_MIP_MCF_FORCE=1、候補 2′)。秒は既定 60。
 問題の組: p58l (P58 ∪ lcgproof の 69 問)・p58・問題名を , で並べたもの。res_<名前>.jsonl に足し、途中から再開できる。
 同じ (問題, 種) の腕は続けて回す。結果の alns に「IBAGG」の行 (組の数) を入れる。"""
 import json, os, subprocess, sys, tempfile, time
@@ -13,6 +13,7 @@ CFGS = {}
 for th in ("t1", "t4"):
     CFGS[f"def_{th}"] = {}
     CFGS[f"ib_{th}"] = {"ENOMOTO_MIP_IBAGG": "1"}
+    CFGS[f"mf_{th}"] = {"ENOMOTO_MIP_MCF_FORCE": "1"}
 NAME, cfgs, seeds, pset = sys.argv[1], sys.argv[2].split(","), [int(x) for x in sys.argv[3].split(",")], sys.argv[4]
 TL = float(sys.argv[5]) if len(sys.argv) > 5 else 60.0
 P58 = sorted({x[0] for s in json.loads((WT / "analysis/scipslow_20261119/shards_P.json").read_text())["shards"] for x in s})
