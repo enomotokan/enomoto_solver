@@ -59,6 +59,11 @@ pub fn steps(p: &MipProblem, base: &[bool]) -> Vec<f64> {
 
 /// 診断 `ENOMOTO_MIP_IMPLINT_SCALE_LOG`: 刻みの付いた列の本数と、刻みの分布 (1 とそれ以外) を出す
 pub fn log(p: &MipProblem, base: &[bool]) {
+    // `ENOMOTO_MIP_IMPLINT_DUMP=<file>`: 印のついた連続列の番号 (この MipProblem の列番号) を書き出す (前処理なし `ENOMOTO_MIP_NO_PRESOLVE` なら元の列番号)
+    if let Some(f) = env_str!("ENOMOTO_MIP_IMPLINT_DUMP") {
+        let s: String = (0..p.n).filter(|&j| base[j] && !p.is_int[j]).map(|j| format!("{j} {} {} {}\n", p.col_lo[j], p.col_up[j], p.cost[j])).collect();
+        let _ = std::fs::write(f, s);
+    }
     let st = steps(p, base);
     let nb = base.iter().filter(|&&b| b).count();
     let ncont = (0..p.n).filter(|&j| !p.is_int[j]).count();
