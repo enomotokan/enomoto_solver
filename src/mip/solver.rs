@@ -34923,6 +34923,87 @@ impl<'a, L: MipLp> Solver<'a, L> {
 
     /// 試作 `ENOMOTO_MIP_ROOTLPP` ([`rootlpp`]): 根の後の LP プロービング。時間と子の反復の上限は GAP1 u と同じ (外側の上限)、ギャップの門なし、
     /// 止めるのは STAGEEFF の `r`。計測用に、固定した整数列のうち根の LP の解で端数だった数・根の下界の変化・秒を 1 行出す
+    /// 試作 `ENOMOTO_MIP_CUTSTOP_RATE` ([`super::separation::cutstop_rate`]): Knuth の見積もりのために、今の根の LP から葉まで 1 本潜る。
+    /// 各段で最も端数の大きい整数列 (同点は番号の小さい列) を分けた子 2 つの LP を解き、(子 0 の下界, 子 1 の下界, 進んだ子の下界) を残して
+    /// (定数項込み。実行不能・打ち切りは +inf)、生きている子 (下界 < 打ち切り値) の 1 つへ `rng` で進む。子が両方刈られる・LP が整数・
+    /// 子の LP が解けない (反復の上限など)・期限で終わる。LP の状態と反復の数は戻す。返す値は (段の記録, 潜った LP の秒, LP の数)。
+    /// 反復の上限は ROOTLPP と同じ (`ENOMOTO_T_MIP_GAP1_PROBE_ITERMULT` × max(根の LP の反復 / 10, 100))
+    pub(super) fn cutrate_knuth_dive(&mut self, rng: &mut u64) -> Option<(Vec<(f64, f64, f64)>, f64, usize)> {
+        let p = self.p;
+        let lim = self.prune_limit();
+        if !lim.is_finite() {
+            return None;
+        }
+        let iter_mult = tunable!("ENOMOTO_T_MIP_GAP1_PROBE_ITERMULT", 2.0, f64);
+        let itlim = (iter_mult * (self.root_lp_iters as f64 / 10.0).max(100.0)) as u64;
+        let saved = self.lp.save_state();
+        let it0 = self.lp.total_iterations();
+        let t0 = Instant::now();
+        let mut lo: Vec<f64> = self.dom.lo.clone();
+        let mut up: Vec<f64> = self.dom.up.clone();
+        let mut levels: Vec<(f64, f64, f64)> = Vec::new();
+        let mut nlp = 0usize;
+        loop {
+            if self.time_up() {
+                break;
+            }
+            let x = self.lp.col_values();
+            let mut best: Option<(f64, usize)> = None;
+            for j in 0..p.n {
+                if !p.is_int[j] || j >= x.len() {
+                    continue;
+                }
+                let f = x[j] - x[j].floor();
+                let dd = f.min(1.0 - f);
+                if dd > FEASTOL && best.is_none_or(|(b, _)| dd > b) {
+                    best = Some((dd, j));
+                }
+            }
+            let Some((_, j)) = best else { break };
+            let (fl, ce) = (x[j].floor(), x[j].ceil());
+            let here = self.lp.save_state();
+            let mut bnd = [f64::INFINITY; 2];
+            let mut st_child: [Option<_>; 2] = [None, None];
+            let mut bad = false;
+            for (k, (l, u)) in [(lo[j], fl), (ce, up[j])].into_iter().enumerate() {
+                self.lp.set_col_bounds(j, l, u);
+                let st = self.lp.solve(&self.limits_k(itlim, 1));
+                nlp += 1;
+                match st {
+                    LpStatus::Optimal => {
+                        bnd[k] = self.lp.objective() + p.offset;
+                        st_child[k] = Some(self.lp.save_state());
+                    }
+                    LpStatus::Infeasible | LpStatus::ObjectiveBound if !self.lpinf_untrusted(st) => {}
+                    _ => bad = true,
+                }
+                self.lp.restore_state(&here);
+            }
+            if bad {
+                break;
+            }
+            let live: Vec<usize> = (0..2).filter(|&k| bnd[k] < lim).collect();
+            if live.is_empty() {
+                levels.push((bnd[0], bnd[1], f64::INFINITY));
+                break;
+            }
+            let k = live[if live.len() == 2 { (super::hybrid::next_u64(rng) & 1) as usize } else { 0 }];
+            levels.push((bnd[0], bnd[1], bnd[k]));
+            if k == 0 {
+                up[j] = fl;
+            } else {
+                lo[j] = ce;
+            }
+            match st_child[k].take() {
+                Some(st) => self.lp.restore_state(&st),
+                None => break,
+            }
+        }
+        self.lp.restore_state(&saved);
+        self.lp.set_total_iterations(it0);
+        (!levels.is_empty() && nlp > 0).then(|| (levels, t0.elapsed().as_secs_f64(), nlp))
+    }
+
     fn rootlpp_probe(&mut self) {
         let p = self.p;
         let t0 = Instant::now();
@@ -46824,10 +46905,13 @@ fn overrun_dl_u() -> bool {
 /// **2026-11-26 に既定にした: 値 `1` (利用者の判断)。`0`・`off` で使わない (前の形)。** P の 4 スレッドで 0.981 [0.966, 0.995] (3d8853863)・
 /// 0.994 [0.979, 1.010] (ed02a8cc8)、解けた数は減らず (137 → 137・138 → 140)、食い違い 0、根の強分枝は 1.7〜2.5 倍速い。
 /// 先に解いた結果は逐次で解く結果とビットで同じ (子の LP はどれも強分枝の前の LP の複製から解く。既定の逐次とは解の下の桁が違いうる)
-/// 試作 `q` (2026-12-14、既定は切。`1q` などで使う): 組ごとに全部を待たず、作業のスレッドがこのノードの強分枝の間続いて子を取って解く
-/// ([`ParsbPipe`])。主は当てはめる候補の子だけを待つ。結果を使う条件は同じなので、選びの道は `q` なしの PARSB と同じ
+/// `q` (組ごとに全部を待たず、作業のスレッドがこのノードの強分枝の間続いて子を取って解く。[`ParsbPipe`]。主は当てはめる候補の
+/// 子だけを待つ。結果を使う条件は同じなので、選びの道は `q` なしの PARSB と同じ):
+/// **2026-12-14 に既定にした: 値 `1q` (利用者の判断、analysis/lcgprimal_20261211 の 17 節)。値を指定すると既定を置き換えるので、
+/// `q` なしの前の形は `ENOMOTO_MIP_PARSB=1`。** P58 4T 60 秒で、木の中の作業のスレッドを待っている木のスレッドの数までにした版
+/// (7e5051bb8) が 2 種 96 対で 1.016 [0.954, 1.082] (中立)、解けた数は同じ、食い違い 0。4 問の木の始め 1 秒の遊び 18.5% → 11.8% (p と合わせて)
 fn parsb_flags() -> Option<&'static str> {
-    env_def!("ENOMOTO_MIP_PARSB", "1")
+    env_def!("ENOMOTO_MIP_PARSB", "1q")
 }
 
 /// `ENOMOTO_MIP_PARIDLE` (analysis/paridle_20261126): 複数スレッドの木の始まりの遊びを減らす。値の文字で部品を選ぶ。
