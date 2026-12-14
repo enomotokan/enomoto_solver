@@ -33,6 +33,9 @@ for th in ("t1", "t4"):
     # 8.2 節 (利用者の決定 (b)): u だけ (RRCMORE なし) を既定の c と同じ台で比べる。どちらも文字を明示する
     CFGS[f"c_{th}"] = dict(BASE, ENOMOTO_MIP_FJLCG="c")
     CFGS[f"cu_{th}"] = dict(BASE, ENOMOTO_MIP_FJLCG="cu")
+    # 同じ比べで、取り違えで既定に入っていた LAZYPROBE (194c300e1 から直しの前まで) を切った形
+    CFGS[f"cz_{th}"] = dict(BASE, ENOMOTO_MIP_FJLCG="c", ENOMOTO_MIP_LAZYPROBE="0")
+    CFGS[f"cuz_{th}"] = dict(BASE, ENOMOTO_MIP_FJLCG="cu", ENOMOTO_MIP_LAZYPROBE="0")
 NAME, cfgs, seeds, pset = sys.argv[1], sys.argv[2].split(","), [int(x) for x in sys.argv[3].split(",")], sys.argv[4]
 TL = float(sys.argv[5]) if len(sys.argv) > 5 else 600.0
 if pset == "rrc8":
