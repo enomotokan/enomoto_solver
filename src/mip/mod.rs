@@ -1046,6 +1046,27 @@ pub fn solve_mip(
     opts: LpOptions,
     settings: MipSettings,
 ) -> SolveResult {
+    // 診断 `ENOMOTO_MIP_LPACCT`: 呼んだスレッド (主のスレッド) と全体の LP の回数・反復・秒
+    let acct = crate::simplex::mip_lp::lpacct_on();
+    if acct {
+        crate::simplex::mip_lp::lpacct_reset();
+    }
+    let r = solve_mip_inner(variables, objective, constraints, root_solver, opts, settings);
+    if acct {
+        let (a, b) = (crate::simplex::mip_lp::lpacct_thread(), crate::simplex::mip_lp::lpacct_all());
+        eprintln!("MIP: LPACCT main thread: {} solves, {} iters, {:.3}s; all threads: {} solves, {} iters, {:.3}s", a.0, a.1, a.2, b.0, b.1, b.2);
+    }
+    r
+}
+
+fn solve_mip_inner(
+    variables: &[VariableData],
+    objective: &Objective,
+    constraints: &[ConstraintRow],
+    root_solver: RootSolver,
+    opts: LpOptions,
+    settings: MipSettings,
+) -> SolveResult {
     // 時間の上限はここから数える (問題の組み立て・畳み込みの判定の時間も含める。[`fold::solve_folded_any`] の後の `dispatch` を参照)
     let t_entry = std::time::Instant::now();
     let has_discrete = variables.iter().any(|v| v.vtype != VarType::Continuous);
