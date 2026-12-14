@@ -39997,19 +39997,20 @@ impl<'a, L: MipLp> Solver<'a, L> {
     }
 
     /// 試作 `ENOMOTO_MIP_SUBMIP_EARLY` ([`super::gapalloc::submip_early`]) を使う求解か (2 スレッド以上の外側の根)
-    fn sme_on(&self) -> bool {
-        (super::gapalloc::submip_early('a') || super::gapalloc::submip_early('w')) && mip_threads() > 1 && !self.params.submip && self.snap.is_none() && self.nodes <= 1
+    pub(super) fn sme_on(&self) -> bool {
+        (super::gapalloc::submip_early('a') || super::gapalloc::submip_early('w') || super::gapalloc::submip_early('s') || super::gapalloc::submip_early('r')) && mip_threads() > 1 && !self.params.submip && self.snap.is_none() && self.nodes <= 1
     }
 
     /// `SUBMIP_EARLY`: 今、並列のサブ MIP を出せる空きの数 (同時の上限を超えない。口 `PARHOLD` の `c` を使うなら `free_cores()` でも押さえる)
-    fn sme_room(&self) -> usize {
+    pub(super) fn sme_room(&self) -> usize {
         let r = submip_par_limit().saturating_sub(self.pending_submips.len());
         if super::fj::root_on() { r.min(super::fj::free_cores()) } else { r }
     }
 
     /// `SUBMIP_EARLY`: 走っている並列のサブ MIP の本数を、口 `PARHOLD` の `c` の区間 `submip` に数え直す (主の流れの決まった所で呼ぶ)
     fn sme_sync(&self) {
-        if self.sme_on() {
+        // `r` では各サブ MIP のスレッドが自分の見張りを持つ (スレッドの終わりで下ろす)
+        if self.sme_on() && !super::gapalloc::submip_early('r') {
             super::fj::root_release("submip");
             super::fj::root_hold("submip", self.pending_submips.len());
         }
@@ -40112,9 +40113,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
         } else {
             (0, None)
         };
+        // `SUBMIP_EARLY` の `r`: 空きの数えの見張りをスレッドに持たせ、終わりで下ろす
+        let th_hold = (self.sme_on() && super::gapalloc::submip_early('r')).then(|| super::fj::thread_hold(1));
         self.pending_submips.push_back((
             std::thread::spawn(move || {
                 let _mg_tok = mg_tok;
+                let _th_hold = th_hold;
                 let t_thread = Instant::now();
                 if let Some(t) = &trace_tag {
                     super::heuristics::SUBMIP_TAG.with(|s| *s.borrow_mut() = t.clone());
@@ -41760,11 +41764,15 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let params = MipParams { time_limit: self.secs_left(), node_limit: u64::MAX, verbose: env_str!("ENOMOTO_MIP_FIND_THREAD_LOG").is_some(), threads: 1, ..self.params };
         let basis = self.lp.basis();
         // 記録用: 手伝いの腕の名前と秒・解の有無を手伝いのスレッドの終わりに出す (解き方は変えない)
+        // `SUBMIP_EARLY` の `r`: 空きの数えの見張りをスレッドに持たせ、終わりで下ろす (下の `root_hold` はしない)
+        let th_r = super::gapalloc::submip_early('r');
+        let th_hold = th_r.then(|| super::fj::thread_hold(1));
         let (log, name, t0) = (self.params.verbose, RHA_STEPS.iter().find(|(_, b, _)| *b == mask).map_or("?", |s| s.0), self.start);
         let h = std::thread::Builder::new().name("e-rheur".into())
             .stack_size(64 << 20)
             .spawn(move || {
                 let _mg_tok = mg_tok;
+                let _th_hold = th_hold;
                 let t = Instant::now();
                 DIVE_ONLY.with(|d| d.set((5, cap, root_iters)));
                 PAR4_STEPS.with(|c| c.set((mask, 0)));
@@ -41776,7 +41784,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 r
             })
             .ok()?;
-        super::fj::root_hold("rheur", 1);
+        if !th_r {
+            super::fj::root_hold("rheur", 1);
+        }
         if let Some(a) = self.rha.as_mut() {
             a.sent += 1;
             a.live += 1;
