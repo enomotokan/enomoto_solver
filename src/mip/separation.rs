@@ -5118,6 +5118,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
             if job.is_none() && super::solver::objprobe_flags().is_some() {
                 self.objprobe_round(round);
             }
+            // 試作 `ENOMOTO_MIP_LAZYPROBE` ([`super::lazyprobe`]): 小数の 0-1 列のうち未試行の列を探り、含意・クリーク・固定を足す
+            if job.is_none() {
+                self.lazyprobe_round(round);
+            }
             obj_hist.push(obj);
             round_obj.push(obj);
             round_t.push(super::cap_clock());
@@ -9392,7 +9396,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let ib_gen_auto = !light && super::gr_auto() && super::implbd_genint_for(&p.is_int, &p.col_lo, &p.col_up);
         let ib_gen = !ib_all && ib_gen_auto;
         let ib_cont = ib_cont || ib_gen;
-        if (ib_all || ib_cont) && !p.implied_bounds.is_empty() && self.sep_src_on(sepprof::SRC_IMPLBD, light) {
+        // 試作 `ENOMOTO_MIP_LAZYPROBE`: 根のループで得た含意も同じ形で使う
+        let lzp_implied = std::mem::take(&mut self.lzp.implied);
+        if (ib_all || ib_cont) && !(p.implied_bounds.is_empty() && lzp_implied.is_empty()) && self.sep_src_on(sepprof::SRC_IMPLBD, light) {
             let (glo, gup) = (&sglo, &sgup);
             let max_ib = tunable!("ENOMOTO_T_MIP_IMPLBD_MAX", 5000usize, usize);
             let mut viol: Vec<(f64, RawCut)> = Vec::new();
@@ -9402,7 +9408,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let mut ent: Vec<(usize, bool, u32, f64, f64, f64)> = Vec::new();
             // 診断用の手間 ([`crate::ticks::diag_add`]、既定の手間・期限には入れない): 含意の数
             crate::ticks::diag_add(p.implied_bounds.len() as u64);
-            for &(y, v, k, upper, b) in &p.implied_bounds {
+            for &(y, v, k, upper, b) in p.implied_bounds.iter().chain(lzp_implied.iter()) {
                 let (y, k) = (y as usize, k as usize);
                 if ib_cont && p.is_int[k] && !(ib_gen && !(glo[k] >= 0.0 && gup[k] <= 1.0)) {
                     continue;
@@ -9522,6 +9528,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 eprintln!("SEP implied bounds {:.3}s cands {}", sep_t0.elapsed().as_secs_f64(), cands.len());
             }
         }
+        self.lzp.implied = lzp_implied;
         tag(&mut cands[nsrc0..], sepprof::SRC_IMPLBD);
         nsrc0 = cands.len();
         sepprof::lap(sepprof::T_IMPLBD, &mut lap);
