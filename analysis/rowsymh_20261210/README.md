@@ -388,3 +388,24 @@
   - fuzz_slack は 1T・4T とも 1000 問で食い違い 0 (この台本は「bad」でなく「done 1000 … mismatches 0」と出す)。
     - 最初に「0 問」と報告したのは読み違い。「bad 0 of 0」の行は fuzz_domcol が mip_fuzz_vs_highs を問題数 0 で取り込むときに出す行 (fuzz_domcol.py の 8 行目、意図どおり) で、すぐ後に「bad 0 of 2000」が出ている。確かめの穴はない。
 - 後の課題: neos-4738912-atrato の 1T の遅れ。止めるときは固定の数を使わず、カットの成果 ÷ 手間で止める形にする (HEAD5 の指示)。
+
+## 10. 文字 b (塊の割当に付いて動く列を入れる) の下調べ (2026-12-14)
+
+- 何を見たか: b が h と違う答えを出すのは、完全オービトープの塊に「付いて一緒に動く行列の外の列」があるときだけ。そこで、候補の問題を ROWSYMH=b・1T で回し、入れ替えの数えの行に足した「付いて動く列のある塊の数・列の数」(aefb533b0) を集めた。
+  - 候補: G_row > G の 16 問 (spread16.txt)、rel240c の弱い暫定解で G_row > G の 9 問、primalset の 56 問。
+  - 30 秒 (probe_b.sh) で行の出なかった問題は 120 秒 (probe_b2.sh)。結果は probe_b.jsonl。
+  - 途中で台の書ける量が尽きた。大きい問題のファイル (300 MB 超) は回した後に消すようにした。
+- 付いて動く列のある塊があったのは 3 問だけ:
+
+| 問題 | G_row の置換 | 完全オービトープ | うち付いて動く列あり | 付いて動く列 |
+|---|---|---|---|---|
+| khb05250 | 24 | 1 | 1 | 1224 |
+| neos-848589 | 14 | 1 | 1 | 11040 |
+| savsched1 | 13 | 2 | 2 | 54 |
+
+- ほかの問題:
+  - 塊はあるが、付いて動く列がない: air03・blp-ar98・qnet1・comp21-2idx・highschool1-aigio・nursesched-medium-hint03・rail01・brazil3・neos-3656078-kumeu・neos-4532248-waihi・supportcase18。
+  - G_row があるが、120 秒で暫定解がなく数えの行が出ない (b は暫定解に施すので、解が出るまで働かない): irish-electricity・ns1952667・physiciansched3-3・triptim1・cryptanalysiskb128n5obj16・neos-1354092・bab2・app1-2・neos-2746589-doon。
+  - 前処理の後の G_row が空: primalset の 28 問 (satellites2-40 を含む。元の空間の G_row > G は前処理で消える)。
+  - 検出に届かず: ns1760995。markshare2 は 30 秒で解き終え。
+- 見立て: b の働く場は狭い (上の 3 問。解が出た後なら上の 9 問の一部も)。primalset の 56 問の比べのうち、G_row が空の 28 問は h・b とも何もしない。
