@@ -10266,6 +10266,30 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     agg[j] = 0.0;
                 }
                 let w_nnz = w.iter().filter(|v| v.abs() > wmin_keep).count();
+                // 診断 `ENOMOTO_MIP_DEBUG_TAB_BASIC` (振る舞いは変えない、analysis/worse_dual2_20261212 の 26 節): 集約行のうち基底の構造列
+                // (単体表の行では、行の基底変数を除き係数がちょうど 0 のはずの列) の本数と係数の大きさを出す
+                if env_str!("ENOMOTO_MIP_DEBUG_TAB_BASIC").is_some() && ok {
+                    let k0 = self.lp.basic_var(s);
+                    let mut is_basic = vec![false; n];
+                    for r in 0..mr {
+                        let b = self.lp.basic_var(r);
+                        if b < n {
+                            is_basic[b] = true;
+                        }
+                    }
+                    let amax = base.iter().filter(|e| e.0 < n).fold(0.0f64, |m, e| m.max(e.1.abs()));
+                    let (mut nb, mut bmax, mut nn) = (0usize, 0.0f64, 0usize);
+                    for &(j, v) in &base {
+                        if j < n {
+                            nn += 1;
+                            if is_basic[j] && j != k0 {
+                                nb += 1;
+                                bmax = bmax.max(v.abs());
+                            }
+                        }
+                    }
+                    eprintln!("TAB_BASIC: row {s} basic var {k0}: structural entries {nn}, of which basic (not the row's) {nb}, max |coef| basic {bmax:.3e} vs all {amax:.3e}");
+                }
                 if dbg_sep {
                     t_agg += t0.elapsed().as_secs_f64();
                     w_nnz_total += w_nnz;
