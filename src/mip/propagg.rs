@@ -66,14 +66,14 @@ impl<L: MipLp> Solver<'_, L> {
             }
         }
         // CMIR に渡す変数 (分離と同じく大域的な境界、整数の印は `cut_int`。暗黙の整数の列の境界は丸める)
-        let mut is_int = self.cut_int.clone();
+        let mut is_int = self.smat.cut_int.clone();
         let (mut clo, mut cup) = (lo.clone(), up.clone());
         for j in 0..n {
             if is_int[j] && !p.is_int[j] {
                 clo[j] = (clo[j] - super::domain::FEASTOL).ceil();
                 cup[j] = (cup[j] + super::domain::FEASTOL).floor();
             }
-            if !self.cut_imp.is_empty() && self.cut_imp[j] {
+            if !self.smat.cut_imp.is_empty() && self.smat.cut_imp[j] {
                 is_int[j] = false;
             }
         }
@@ -136,7 +136,7 @@ impl<L: MipLp> Solver<'_, L> {
                     let amax = touched.iter().fold(0.0f64, |mx, &j| mx.max(agg[j].abs()));
                     let base: Vec<(usize, f64)> = touched.iter().filter(|&&j| agg[j].abs() > 1e-9 * amax.max(1.0)).map(|&j| (j, agg[j])).collect();
                     if let Some(raw) = cmir_any(&vars, &base, rhs) {
-                        if let Some((mut c, r)) = finish_cut_any(raw, n, &self.cut_int, &lo, &up, &x[..n], inc.as_deref(), &mut scratch) {
+                        if let Some((mut c, r)) = finish_cut_any(raw, n, &self.smat.cut_int, &lo, &up, &x[..n], inc.as_deref(), &mut scratch) {
                             stats[2] += 1;
                             c.sort_by_key(|e| e.0);
                             let par = existing.iter().chain(made.iter().map(|m| &m.0)).any(|e| cut_parallelism(&c, e) > maxpar);
