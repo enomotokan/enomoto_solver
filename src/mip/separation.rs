@@ -296,36 +296,40 @@ pub(super) fn stall_gapscale() -> bool {
     env_str!("ENOMOTO_MIP_STALL_GAPSCALE").is_some_and(|v| v != "0")
 }
 
-/// [`cutstop_rate`]: x^{-l} + x^{-r} = 1 の根 φ の ln φ (l, r > 0。Le Bodic–Nemhauser の single variable tree size の伸び率)。
-/// f(y) = e^{-l y} + e^{-r y} は y について減り、y = ln 2 / max(l, r) で 1 以上、y = ln 2 / min(l, r) で 1 以下なので、その間を二分する
-pub(super) fn svts_log_phi(l: f64, r: f64) -> f64 {
-    let (lo_v, hi_v) = (l.min(r).max(f64::MIN_POSITIVE), l.max(r).max(f64::MIN_POSITIVE));
-    let (mut a, mut b) = (std::f64::consts::LN_2 / hi_v, std::f64::consts::LN_2 / lo_v);
-    for _ in 0..100 {
-        let m = 0.5 * (a + b);
-        if (-l * m).exp() + (-r * m).exp() > 1.0 {
-            a = m;
-        } else {
-            b = m;
-        }
-    }
-    0.5 * (a + b)
-}
-
 /// 試作 `ENOMOTO_MIP_CUTSTOP_RATE` (既定は切、analysis/cutgap_20261213 の 11 節、利用者の決定・HEAD5 の依頼と設計、Gzxc と相談): 外側の根の
 /// カットのループを、次のラウンドで減る木の手間と、そのラウンドの手間の比べで止める。
-/// - 木の手間 T(gap) = 1 ノードの手間 c × ノードの数 φ^gap (Le Bodic–Nemhauser の single variable tree size。φ は x^{-l} + x^{-r} = 1 の根、
-///   gap は打ち切り値 − 今の下界)。l・r は各ラウンドの後に同じ LP で 1 本の端数の列を分けた子 2 つの LP ([`Solver::cutrate_branch_probe`]) の
-///   小さい方・大きい方の伸び (子が実行不能なら gap)、c は子の LP 1 回の手間 (ticks)。
-/// - 次のラウンドの伸び g で木の手間は T(gap) − T(gap − g) = c φ^gap (1 − φ^{-g}) 減る。これがラウンドの手間 (分離・LP と試しの LP の手間) を
-///   下回ったら止める。g・l・r は Thompson 抽出 (成果を 1 試行の平均の伸び u を単位に数え、Gamma(成果 + 1) × u ÷ 試行数) で揺らす。比べは対数で。
-/// - 入のとき (暫定解があってループの始めに gap が測れるとき) は、根の時間の上限 (`ENOMOTO_T_MIP_CUT_TIME_FRAC`)・ラウンドの上限
-///   (`ENOMOTO_T_MIP_CUT_ROUNDS`、第 2 段階を含む)・停滞の回数 (`ENOMOTO_T_MIP_CUT_STALL`・`ENOMOTO_T_MIP_CUT_INTOBJ_STALL`) の判定を外し、
-///   表のカットの非零の予算 (`ENOMOTO_T_MIP_TAB_NNZ_GAIN`) もかけない。全体の期限・ギャップが閉じたとき・LP が解けないときの止めは残す。
-///   暫定解がないときは今の止め方のまま (gap が測れないため)。新しい固定の数は置かない (子の LP の反復の上限は ROOTLPP と同じ)。
-/// - 1 版目 (分枝 1 回の率とラウンドの率の比べ) は、分枝 1 回の安さに引かれて 13 問すべてで 1〜3 ラウンドで止まったので、この形に置き換えた
+/// - 木の大きさは Knuth の見積もり: 各ラウンドの後に根の LP から葉まで 1 本潜り ([`Solver::cutrate_knuth_dive`])、各段で最も端数の大きい整数列を
+///   分けた子 2 つの LP を解いて下界を残し、生きている子 (下界 < 打ち切り値) へ乱数で進む。ノードの数の見積もりは
+///   1 + b1 + b1 b2 + … (b は各段の生きている子の数)。暫定解による刈り込みも深い段の伸びも、潜った結果にそのまま入る。補正の数は置かない。
+/// - 根の下界が g 上がると、どの段の子の下界も g 上がるとみて、打ち切り値を U − g にして同じ記録から数え直す ([`knuth_nodes`])。
+///   減る木の秒 = 1 ノードの秒 (潜った LP 1 回の秒) × (N(U) − N(U − g))、N はそれまでの潜りの平均。
+/// - これがラウンドの秒 (分離・LP と潜りの秒) を下回ったら止める。g は Thompson 抽出 (成果を 1 ラウンドの平均の伸び u を単位に数え、
+///   Gamma(成果 + 1) × u) で揺らす。
+/// - 入のとき (ループの始めに暫定解があるとき) は、根の時間の上限 (`ENOMOTO_T_MIP_CUT_TIME_FRAC`)・ラウンドの上限 (`ENOMOTO_T_MIP_CUT_ROUNDS`、
+///   第 2 段階を含む)・停滞の回数 (`ENOMOTO_T_MIP_CUT_STALL`・`ENOMOTO_T_MIP_CUT_INTOBJ_STALL`) の判定を外し、表のカットの非零の予算
+///   (`ENOMOTO_T_MIP_TAB_NNZ_GAIN`) もかけない。全体の期限・ギャップが閉じたとき・LP が解けないときの止めは残す。暫定解がないときは今の止め方のまま
+///   (刈り込みがなく見積もりが測れない)。子の LP の反復の上限は ROOTLPP と同じ。
+/// - 前の形 (分枝 1 回の率との比べ・single variable tree size・残りの時間での伸び) は止まり方が極端だったので消した (11.1〜11.3 節)
 pub(super) fn cutstop_rate() -> bool {
     env_str!("ENOMOTO_MIP_CUTSTOP_RATE").is_some_and(|v| v != "0" && v != "off")
+}
+
+/// [`cutstop_rate`] の Knuth の見積もり: 潜りの記録 `levels` (各段の子 2 つの下界と、進んだ子の下界) で、打ち切り値を `u` としたときの
+/// ノードの数 1 + b1 + b1 b2 + …。進んだ子が `u` で刈られる段で道は終わる
+pub(super) fn knuth_nodes(levels: &[(f64, f64, f64)], u: f64) -> f64 {
+    let (mut n, mut prod) = (1.0f64, 1.0f64);
+    for &(a, b, t) in levels {
+        let live = (a < u) as u32 + (b < u) as u32;
+        if live == 0 {
+            break;
+        }
+        prod *= live as f64;
+        n += prod;
+        if !(t < u) {
+            break;
+        }
+    }
+    n
 }
 
 /// 試作 `ENOMOTO_MIP_CUTSEL_HSCORE=a|b` (既定は切、analysis/worse_dual2_20261212 の 27 節): 根のカットの選び方の採点を HiGHS の
@@ -2724,9 +2728,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
             time_cap = f64::INFINITY;
             max_rounds = usize::MAX;
         }
-        // 分枝の試しの [小さい方の子の伸びの合計, 大きい方の子の伸びの合計, 子の LP の手間の合計, 試しの数]
-        let mut rate_br = [0.0f64, 0.0, 0.0, 0.0];
-        let mut rate_tk_prev = crate::ticks::total();
+        // Knuth の潜りの記録 (目的値は定数項込み) と、潜りの LP の [秒の合計, 回数]
+        let mut rate_dives: Vec<Vec<(f64, f64, f64)>> = Vec::new();
+        let mut rate_lp = [0.0f64, 0.0];
+        let mut rate_t_prev = std::time::Instant::now();
         let mut rate_rng: u64 = super::solver::default_seed() ^ 0x2545_f491_4f6c_dd1d;
         let t_rr2 = std::time::Instant::now();
         let tk_rr2 = crate::ticks::total();
@@ -5365,45 +5370,40 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     break;
                 }
                 let reldiff = if rs == Some(super::rootstop::Rate::Continue) { 1.0 } else { reldiff };
-                // 試作 `ENOMOTO_MIP_CUTSTOP_RATE` ([`cutstop_rate`]): 次のラウンドで減る木の手間とラウンドの手間を比べて止める。続けるなら停滞と数えない
+                // 試作 `ENOMOTO_MIP_CUTSTOP_RATE` ([`cutstop_rate`]): 次のラウンドで減る木の秒 (Knuth の見積もり) とラウンドの秒を比べて止める。
+                // 続けるなら停滞と数えない
                 let reldiff = if rate_on {
                     let d = (obj - prev_obj).max(0.0);
                     let g_all = (obj - first_obj).max(0.0);
-                    let gap = self.prune_limit() - (obj + p.offset);
-                    let tk_b0 = crate::ticks::total();
-                    if let Some((l, r, ctk)) = self.cutrate_branch_probe(obj + p.offset) {
-                        rate_br[0] += l;
-                        rate_br[1] += r;
-                        rate_br[2] += ctk;
-                        rate_br[3] += 1.0;
+                    let lim = self.prune_limit();
+                    if let Some((lv, secs, nlp)) = self.cutrate_knuth_dive(&mut rate_rng) {
+                        rate_dives.push(lv);
+                        rate_lp[0] += secs;
+                        rate_lp[1] += nlp as f64;
                     }
-                    // ラウンドの手間: 分離と LP に、この判断のための試しの LP を足す
-                    let tk_round = (crate::ticks::total() - rate_tk_prev).max(0.0);
-                    let _ = tk_b0;
-                    let nb = rate_br[3];
-                    let u = (g_all + rate_br[0] + rate_br[1]) / ((round_ctr as f64) + 2.0 * nb).max(1.0);
-                    let stop = if gap > 0.0 && nb > 0.0 && rate_br[2] > 0.0 && u > 0.0 && tk_round > 0.0 {
-                        let mut gam = |k: f64| super::fjlcg::gamma_any(k + 1.0, &mut rate_rng);
-                        let gs = gam(d / u) * u;
-                        let ls = (gam(rate_br[0] / u) * u / nb).min(gap);
-                        let rs = (gam(rate_br[1] / u) * u / nb).min(gap).max(ls);
-                        let c = rate_br[2] / (2.0 * nb);
-                        let y = svts_log_phi(ls, rs);
-                        // ln 減り = ln c + gap·y + ln(1 − e^{−g·y})
-                        let ln_gain = c.ln() + gap * y + (-(-(gs.min(gap)) * y).exp_m1()).max(1e-300).ln();
-                        let ln_cost = tk_round.ln();
+                    // ラウンドの秒: 分離と LP に、この判断のための潜りの秒を足す
+                    let t_round = rate_t_prev.elapsed().as_secs_f64();
+                    let u = g_all / (round_ctr as f64).max(1.0);
+                    let nd = rate_dives.len() as f64;
+                    let stop = if lim.is_finite() && nd > 0.0 && rate_lp[1] > 0.0 && t_round > 0.0 {
+                        // 伸びがまだなければ (u = 0) 減る木はなく、止める側に倒れる
+                        let gs = if u > 0.0 { super::fjlcg::gamma_any(d / u + 1.0, &mut rate_rng) * u } else { 0.0 };
+                        let n0 = rate_dives.iter().map(|lv| knuth_nodes(lv, lim)).sum::<f64>() / nd;
+                        let n1 = rate_dives.iter().map(|lv| knuth_nodes(lv, lim - gs)).sum::<f64>() / nd;
+                        let c = rate_lp[0] / rate_lp[1];
+                        let save = c * (n0 - n1);
                         if self.params.verbose {
                             eprintln!(
-                                "MIP: cut round {round}: CUTSTOP_RATE: gap {gap:.4e}, sampled g {gs:.3e} l {ls:.3e} r {rs:.3e} (probes {nb}), node {c:.3e} ticks, log10 tree nodes {:.2}; ln tree saving {ln_gain:.2} vs ln round ticks {ln_cost:.2} -> {}",
-                                gap * y / std::f64::consts::LN_10,
-                                if ln_gain < ln_cost { "stop" } else { "continue" }
+                                "MIP: cut round {round}: CUTSTOP_RATE: knuth nodes {n0:.4e} (dives {nd}, depth {}), sampled g {gs:.3e} -> nodes {n1:.4e}, node {c:.3e}s, saved tree {save:.3e}s vs round {t_round:.3e}s -> {}",
+                                rate_dives.last().map_or(0, |v| v.len()),
+                                if save < t_round { "stop" } else { "continue" }
                             );
                         }
-                        ln_gain < ln_cost
+                        save < t_round
                     } else {
                         false
                     };
-                    rate_tk_prev = crate::ticks::total();
+                    rate_t_prev = std::time::Instant::now();
                     if stop {
                         cutstop = "cutstop_rate";
                         break;
