@@ -249,5 +249,5 @@ HiGHS 1.16.1 を根だけ (`mip_max_nodes = 1`、1T、種 1) で回し、手法�
 #### 3.2.7 SIZE2・ACTCOMP の損の確かめ (plan_ab の e〜h)
 
 - `plan_ab.sh e|f|g|h` (a〜d と同じ組: 1T 種 1・1T 種 2・4T 種 1・4T 種 2)。形 ts = `AGG_SIZE2=1` + `ACTCOMP=1`、tsf = それに `FJ_FRESH=1`。
-  既定 td は a〜d の結果と対にする (同じ台で a〜d の後に回す)。結果は `res_as_t{1,4}_s{1,2}.jsonl`。
+  既定 td も同じ版で回す (a〜d の後に merge すると、今日入る既定の変更で版が混ざるため。HEAD5、2026-12-14)。結果は `res_as_t{1,4}_s{1,2}.jsonl`。
 - turia の根の再スタートの判定 (3.2.6 節の 2 つ目の遅れ) は、Gsd6 の COLSHRINK (縮みの側) が irp で損になり消した経緯があるので、今は記録に残すだけにする (HEAD5、2026-12-14)。
