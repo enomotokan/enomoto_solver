@@ -883,6 +883,8 @@ pub struct ProbeCap {
     spp_hit: Vec<u32>,
     /// 同: 成果に数えた (j, S) (j << 32 | S)。探りの回をまたいで同じものを数え直さない
     spp_seen: std::collections::HashSet<u64>,
+    /// 同: 成果に数えた行 S (重複を除く)。記録 (`ENOMOTO_MIP_PRBCLQ_TRACE`) に出す
+    spp_rows: std::collections::HashSet<u32>,
     /// 同 `=2`: 列ごとの (成果, 含意の数) の和 (基準の段、今の窓)。窓の終わりに比の事後 (正規近似) から Thompson 抽出で続けるか決める
     clq_acc0: ClqAcc,
     clq_accw: ClqAcc,
@@ -927,7 +929,7 @@ pub(crate) fn prbclq_per_edge() -> bool {
 /// 窓の途中でも 16 列ごとに見る (`=2` の窓は倍々に広がり、turama・eil33-2 では 1 つの窓が時間の上限まで続いた: worse_dual3 の 7 節)
 fn prbclq_bal() -> bool {
     static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *V.get_or_init(|| env_str!("ENOMOTO_MIP_PRBCLQ").is_some_and(|v| v == "2s"))
+    *V.get_or_init(|| env_str!("ENOMOTO_MIP_PRBCLQ").is_some_and(|v| v.starts_with('2') && v.contains('s')))
 }
 
 /// 試作 `ENOMOTO_MIP_PRBCLQ_TRACE`: 窓ごとの成果・手間・組の数を標準エラーに出す (物差しの見比べ用)
@@ -1010,7 +1012,7 @@ fn clq_normal(st: &mut u64, mean: f64, sd: f64) -> f64 {
 impl ProbeCap {
     pub fn new(cands: usize) -> Self {
         let (w, cap0, cap1, mult, _) = super::probe_cap_values();
-        ProbeCap { w, cap0, cap1, contingent: mult * cands as f64, probed: 0, gained: false, stopped: false, start: (u64::MAX, 0, 0, 0), edge_cap: (usize::MAX, usize::MAX), spp_of: None, clq_gain: 0, clq_win: None, spp_len: Vec::new(), spp_cnt: Vec::new(), spp_hit: Vec::new(), spp_seen: Default::default(), clq_acc0: ClqAcc::default(), clq_accw: ClqAcc::default(), clq_rng: super::solver::default_seed() ^ 0x9e37_79b9_7f4a_7c15, clq_sample: 0, pre_eff: None, clq_bal: None }
+        ProbeCap { w, cap0, cap1, contingent: mult * cands as f64, probed: 0, gained: false, stopped: false, start: (u64::MAX, 0, 0, 0), edge_cap: (usize::MAX, usize::MAX), spp_of: None, clq_gain: 0, clq_win: None, spp_len: Vec::new(), spp_cnt: Vec::new(), spp_hit: Vec::new(), spp_seen: Default::default(), spp_rows: Default::default(), clq_acc0: ClqAcc::default(), clq_accw: ClqAcc::default(), clq_rng: super::solver::default_seed() ^ 0x9e37_79b9_7f4a_7c15, clq_sample: 0, pre_eff: None, clq_bal: None }
     }
 
     /// 組の本数の上限 (普通のプロービングと同じ: 成果が出るまでは含意を使わない形の `ENOMOTO_T_MIP_PROBE_EDGE_CAP_MULT` · 非零数 + 1 万、
@@ -1093,7 +1095,7 @@ impl ProbeCap {
                     let (mw, sw) = self.clq_accw.post();
                     let (x0, xw) = (clq_normal(&mut self.clq_rng, m0, s0), clq_normal(&mut self.clq_rng, mw, sw));
                     if prbclq_trace() {
-                        eprintln!("PRBCLQ trace thompson: probed {} gain {} pw {:.3e} window n {} ratio {:.3e} ± {:.2e} draw {:.3e} | other {:?} rate {:.3e} ± {:.2e} draw {:.3e}", self.probed, self.clq_gain, pw, self.clq_accw.n, mw, sw, xw, self.pre_eff, m0, s0, x0);
+                        eprintln!("PRBCLQ trace thompson: rows {} probed {} gain {} pw {:.3e} window n {} ratio {:.3e} ± {:.2e} draw {:.3e} | other {:?} rate {:.3e} ± {:.2e} draw {:.3e}", self.spp_rows.len(), self.probed, self.clq_gain, pw, self.clq_accw.n, mw, sw, xw, self.pre_eff, m0, s0, x0);
                     }
                     if xw < x0 {
                         return true;
@@ -2020,6 +2022,7 @@ impl Engine {
                                     c.spp_cnt[ri] += 1;
                                     if c.spp_cnt[ri] == c.spp_len[ri] && c.spp_seen.insert((j as u64) << 32 | r as u64) {
                                         k += 1;
+                                        c.spp_rows.insert(r);
                                     }
                                 }
                             }
