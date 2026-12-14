@@ -1,11 +1,14 @@
 """単体表の行を元の列の行に戻し (スラックを a_i x で置き換え)、δ を探す c-MIR を作って 1 ラウンドずつ足す (HiGHS の LP)。
 python cmir.py <mps> [ラウンド数] [gmi も比べるか 0/1]"""
 import highspy, numpy as np, math, sys
-mps = sys.argv[1]; R = int(sys.argv[2]) if len(sys.argv) > 2 else 5; TOP = int(sys.argv[3]) if len(sys.argv) > 3 else 0; COVER = len(sys.argv) > 4 and sys.argv[4] == "1"
+mps = sys.argv[1]; R = int(sys.argv[2]) if len(sys.argv) > 2 else 5; TOP = int(sys.argv[3]) if len(sys.argv) > 3 else 0; COVER = len(sys.argv) > 4 and sys.argv[4] in ("1", "2"); LIFT = len(sys.argv) > 4 and sys.argv[4] == "2"
 src = highspy.Highs(); src.setOptionValue("output_flag", False); src.readModel(mps); lp = src.getLp()
 n0, m = lp.num_col_, lp.num_row_
 isint = [lp.integrality_[j] != highspy.HighsVarType.kContinuous for j in range(n0)] if len(lp.integrality_) else [False]*n0
 CL = np.array(lp.col_lower_); CU = np.array(lp.col_upper_)
+import os
+if os.environ.get("IMPLINT"):  # 診断: 連続列を整数として扱う (HiGHS の implied integer と同じ見なし)
+    isint = [True] * n0
 A = lp.a_matrix_; rows = [[] for _ in range(m)]
 for j in range(n0):
     for k in range(A.start_[j], A.start_[j+1]): rows[A.index_[k]].append((j, A.value_[k]))
@@ -29,6 +32,8 @@ def mir_best(base, beta, x):
     ints = {}; b = beta; s_terms = {}  # s = sum s_terms * (x - bound) >= 0 の形で lhs から引く量
     for j, a in base.items():
         if abs(a) < 1e-12: continue
+        if CL[j] == CU[j]:
+            b -= a * CL[j]; continue   # 固定された列は定数
         if isint[j]:
             ints[j] = a; continue
         l, u = CL[j], CU[j]
@@ -63,10 +68,26 @@ def mir_best(base, beta, x):
                 if tot > bz + 1e-9: break
             lam = tot - bz
             if lam > 1e-6:
+                # 持ち上げ (HiGHS の separateLiftedMixedBinaryCover と同じ形): 被覆を係数の大きい順に並べ、a_i > λ のものの累積和 S_i で
+                # φ(a) = iλ (a <= S_i - λ)、(i+1)λ + a - S_i (a <= S_i)、... 被覆の外の 0-1 列に φ(a) を付ける
+                Cs = sorted(C, key=lambda j: -z[j][0]); S = []; acc = 0.0
+                for j in Cs:
+                    if z[j][0] - lam <= 1e-9: break
+                    acc += z[j][0]; S.append(acc)
+                P = len(S)
+                def phi(av):
+                    for i in range(P):
+                        if av <= S[i] - lam: return i * lam
+                        if av <= S[i]: return (i + 1) * lam + av - S[i]
+                    return P * lam + av - S[P - 1]
+                inC = set(C)
                 cx = {}; c0 = 0.0
-                for j in C:
-                    a, bnd, sg = z[j]; w = min(a, lam)
-                    cx[j] = cx.get(j, 0.0) + w * sg; c0 += w * sg * bnd + w
+                for j, (a, bnd, sg) in z.items():
+                    if j in inC: w = min(a, lam); c0 += w
+                    elif LIFT and P > 0: w = phi(a)
+                    else: continue
+                    if w <= 0: continue
+                    cx[j] = cx.get(j, 0.0) + w * sg; c0 += w * sg * bnd
                 c0 -= lam
                 for j, (a, bnd, sg) in s_terms.items():
                     cx[j] = cx.get(j, 0.0) - a * sg; c0 -= a * sg * bnd
