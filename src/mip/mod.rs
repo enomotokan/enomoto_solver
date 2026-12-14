@@ -79,7 +79,6 @@ mod hybrid;
 mod sideflow;
 pub(crate) mod fjlcg;
 pub(crate) mod gapalloc;
-pub(crate) mod nodelpts;
 mod subb;
 mod alns_cp;
 mod lcgnbr;
@@ -4745,8 +4744,8 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
                         eprintln!("{l}");
                     }
                 }
-                // 試作 `ENOMOTO_MIP_ROWSYMH` の `g`: 支配のカットの数えを 1 行
-                if rowsym::dom_cuts() && outer_level {
+                // `ENOMOTO_MIP_ROWSYMH` の `g` (2026-12-14 から既定): 支配のカットの数えを 1 行 (ログのときだけ)
+                if rowsym::dom_cuts() && outer_level && params.verbose {
                     if let Some(l) = rowsym::dom_line() {
                         eprintln!("{l}");
                     }
