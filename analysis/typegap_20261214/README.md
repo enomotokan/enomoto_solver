@@ -222,3 +222,9 @@ HiGHS 1.16.1 を根だけ (`mip_max_nodes = 1`、1T、種 1) で回し、手法�
 - 根の時間の使い方 (既定): カットの選びの比べが予算 6 秒に対して 13 秒。内点の丸めは内点法が予算 7.26 秒に対して 23 秒 (DET1T の `i` の
   壁時計の安全網が予算の 10 倍) で、点を 1 つも試さない。この 23 秒で RINS が ROOTCAP の予算で飛ぶ。SUBFIX の RENS は 7.6 万列を自由に残して
   ノード 0 で時間切れ。既定の RENS と LP face は 478.8 (暫定解 106.6 より悪い) しか出さない。
+
+#### 3.2.5 候補 A・B の損の確かめの計測 (plan_ab)
+
+- `plan_ab.sh a|b|c|d` (1T 種 1・1T 種 2・4T 種 1・4T 種 2。P58 + lcgproof の 69 問、60 秒)。形は td = 既定、tf = `FJ_FRESH=1`、tl = `LIFTSPP=m`
+  (`tags.json`)。同じ問題の 3 つの形は同じ台で続けて回す。計測の間は計測中の印 (`<git dir>/measuring`) を置く。
+- `run.py` は presolvegap_20261213 の写しで、残す行に PRECHAIN L・FJ/Local-MIP mix・LIFTSPP を足した。結果は `res_ab_t{1,4}_s{1,2}.jsonl`。
