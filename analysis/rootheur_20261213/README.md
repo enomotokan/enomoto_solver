@@ -148,3 +148,16 @@
   - FP
   - RINS の後の root LMIP
   - 局所探索
+
+## 7. 結論と、コードを消したこと (2026-12-14)
+
+- 利用者の決定 (HEAD5 から): B と smr (ROOTHEUR_ALLOC・SUBMIP_EARLY) は既定にせず、試作のコードを消す。
+- 消したコミット: eaf0cb40d。
+  - 試作を入れた 5 つのコミット (96cd80b0e・f9fe19f59・71e012991・16a16aca3・51ea231c4) の src の部分を、逆に当てた。
+  - 既定の道を変える直しはこの 5 つに入っていないので、残したものはない。
+- 戻すとき: eaf0cb40d を revert する。消す前の最後の版は 1c7ae75a6。
+- 確かめ:
+  - check_default は、消す前 (`check/check_default_before_remove.out`)・消した後 (`check/check_default_removed.out`) とも全部一致。
+  - cargo test は push_checked で通した (4T を含む)。
+- 記録は docs/improvement_history.md にも書いた。
+- このディレクトリの `run.py`・`fuzz.sh` が使う印は、もう効かない (記録として残す)。
