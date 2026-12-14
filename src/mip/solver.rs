@@ -2612,6 +2612,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     objredo_g: [u64; 3],
     /// 試作 `ENOMOTO_MIP_OBJPROBE` ([`Self::objprobe_round`]) の状態
     pub(super) objp: ObjProbeState,
+    /// 試作 `ENOMOTO_MIP_LAZYPROBE` ([`super::lazyprobe`]) の状態
+    pub(super) lzp: super::lazyprobe::LazyProbeState,
     /// 強分枝の子の伝播の数え: [伝播で切れた子, 子の LP に渡した境界, ノードに置いた境界, 連鎖, 刈ったノード, 擬似費用に入れなかった子 (`SB_PROP_PSKIP`)、
     /// 入れ直した子 (`l`・`t`)、そのうち伝播なしの伸びが伝播つきと同じだった子、`t` の解き直しの時間 (ナノ秒)、`t` の解き直しの反復]
     sb_prop_stats: [u64; 10],
@@ -9946,6 +9948,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         objredo_stats: [0; 3],
         objredo_g: [0; 3],
         objp: ObjProbeState::default(),
+        lzp: Default::default(),
         sb_prop_stats: [0; 10],
         sb_tighten_count: 0,
         sb_of_count: 0,
@@ -46824,10 +46827,13 @@ fn overrun_dl_u() -> bool {
 /// **2026-11-26 に既定にした: 値 `1` (利用者の判断)。`0`・`off` で使わない (前の形)。** P の 4 スレッドで 0.981 [0.966, 0.995] (3d8853863)・
 /// 0.994 [0.979, 1.010] (ed02a8cc8)、解けた数は減らず (137 → 137・138 → 140)、食い違い 0、根の強分枝は 1.7〜2.5 倍速い。
 /// 先に解いた結果は逐次で解く結果とビットで同じ (子の LP はどれも強分枝の前の LP の複製から解く。既定の逐次とは解の下の桁が違いうる)
-/// 試作 `q` (2026-12-14、既定は切。`1q` などで使う): 組ごとに全部を待たず、作業のスレッドがこのノードの強分枝の間続いて子を取って解く
-/// ([`ParsbPipe`])。主は当てはめる候補の子だけを待つ。結果を使う条件は同じなので、選びの道は `q` なしの PARSB と同じ
+/// `q` (組ごとに全部を待たず、作業のスレッドがこのノードの強分枝の間続いて子を取って解く。[`ParsbPipe`]。主は当てはめる候補の
+/// 子だけを待つ。結果を使う条件は同じなので、選びの道は `q` なしの PARSB と同じ):
+/// **2026-12-14 に既定にした: 値 `1q` (利用者の判断、analysis/lcgprimal_20261211 の 17 節)。値を指定すると既定を置き換えるので、
+/// `q` なしの前の形は `ENOMOTO_MIP_PARSB=1`。** P58 4T 60 秒で、木の中の作業のスレッドを待っている木のスレッドの数までにした版
+/// (7e5051bb8) が 2 種 96 対で 1.016 [0.954, 1.082] (中立)、解けた数は同じ、食い違い 0。4 問の木の始め 1 秒の遊び 18.5% → 11.8% (p と合わせて)
 fn parsb_flags() -> Option<&'static str> {
-    env_def!("ENOMOTO_MIP_PARSB", "1")
+    env_def!("ENOMOTO_MIP_PARSB", "1q")
 }
 
 /// `ENOMOTO_MIP_PARIDLE` (analysis/paridle_20261126): 複数スレッドの木の始まりの遊びを減らす。値の文字で部品を選ぶ。

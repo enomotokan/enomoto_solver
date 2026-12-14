@@ -12,6 +12,9 @@
 
 //!
 //! 値の文字 (`1` は `lm`):
+//! - `g` (門、`l`・`m` と一緒に): まとめた行が 1 本もなければ `l`・`m` の書き換えを全部捨てる。まとめた行があっても、`l` の書き換えは
+//!   `m` のまとめに使われた行だけ残し、ほかの行は元に戻す (境界・LP を変えない書き換えで道筋だけ変わるのを避ける。gfd-schedulen180f7d50m30k18 は
+//!   `l` の 10 項だけで、根の LP は変わらず 4T で約 2 割遅くなっていた)。固定の数のしきい値は使わない (HEAD5 の指示)。
 //! - `l`: 上の持ち上げ ([`lift`])。
 //! - `m`: 変数の下限の行 `z ≥ c_i x_i` (z は 0-1 でない列、x_i は 0-1) のうち、x_i がクリーク (どの 2 つも同時に 1 になれない) に入るものを
 //!   1 本の `z ≥ Σ c_i x_i` にまとめる ([`merge`])。1 つしか 1 になれないので整数解は変わらず、LP は締まる。waihi では持ち上げの後に
@@ -155,8 +158,8 @@ pub(crate) fn lift(rows: &mut [Vec<(usize, f64)>], row_lo: &mut [f64], row_up: &
 }
 
 /// 変数の下限の行 `z ≥ c_i x_i` を、x_i のクリークごとに `z ≥ Σ c_i x_i` にまとめる (`m`)。まとめた行は 1 本目の行に書き、
-/// 残りの行は空 (両辺が無限) にする。戻り値は (まとめた後の行の数, 空にした行の数)
-pub(crate) fn merge(rows: &mut [Vec<(usize, f64)>], row_lo: &mut [f64], row_up: &mut [f64], lo: &[f64], up: &[f64], is_int: &[bool]) -> (usize, usize) {
+/// 残りの行は空 (両辺が無限) にする。戻り値は (まとめた後の行の数, 空にした行の数, まとめに使った行の印)
+pub(crate) fn merge(rows: &mut [Vec<(usize, f64)>], row_lo: &mut [f64], row_up: &mut [f64], lo: &[f64], up: &[f64], is_int: &[bool]) -> (usize, usize, Vec<bool>) {
     let bin = |j: usize| is_int[j] && lo[j] == 0.0 && up[j] == 1.0;
     let n = lo.len();
     // 変数の下限の行: x ごとに (z, 行, c)
@@ -187,7 +190,7 @@ pub(crate) fn merge(rows: &mut [Vec<(usize, f64)>], row_lo: &mut [f64], row_up: 
         nvlb += 1;
     }
     if nvlb < 2 {
-        return (0, 0);
+        return (0, 0, vec![false; rows.len()]);
     }
     let mut used = vec![false; rows.len()];
     let (mut nmerged, mut ncleared) = (0usize, 0usize);
@@ -254,7 +257,7 @@ pub(crate) fn merge(rows: &mut [Vec<(usize, f64)>], row_lo: &mut [f64], row_up: 
             }
         }
     }
-    (nmerged, ncleared)
+    (nmerged, ncleared, used)
 }
 
 #[cfg(test)]
@@ -267,7 +270,7 @@ mod tests {
         let mut rows = vec![vec![(0, -1.0), (1, 3.0)], vec![(0, 1.0), (2, -5.0)], vec![(1, 1.0), (2, 1.0)]];
         let mut lo = vec![f64::NEG_INFINITY, 0.0, f64::NEG_INFINITY];
         let mut up = vec![0.0, f64::INFINITY, 1.0];
-        let (m, c) = merge(&mut rows, &mut lo, &mut up, &[0.0, 0.0, 0.0], &[f64::INFINITY, 1.0, 1.0], &[false, true, true]);
+        let (m, c, _) = merge(&mut rows, &mut lo, &mut up, &[0.0, 0.0, 0.0], &[f64::INFINITY, 1.0, 1.0], &[false, true, true]);
         assert_eq!((m, c), (1, 1));
         assert_eq!(rows[0], vec![(0, -1.0), (1, 3.0), (2, 5.0)]);
         assert_eq!((lo[0], up[0]), (f64::NEG_INFINITY, 0.0));
