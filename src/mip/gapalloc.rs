@@ -39,6 +39,8 @@ use super::hybrid::ArmStats;
 /// `c` = 腕の選びを、成果を 1 回の平均の成果で数え直した率の事後 Gamma(換算 + k, 回数 + k) (k = 腕の回数の平均) から引く形にする、
 /// `d` = 暫定解が良くなった時に、成果 0 の腕を 1 回ずつ試し直す (17 節)、
 /// `s` = (`m` と) 4T の木の切れを、1T の直しと同じく直前の木の 1 回 × 2 × 効率の取り分で伸び縮みさせる (最初は LCG の 1 区切りの平均、17 節)
+/// `e` = (`b` と) LCG を回す腕 (LCG の探索・RUINLM・改善の役の LCG) の 1 回の成果に、その回に学んだ節の除いた空間 Σ (1/2)^長さ を足す
+///   (回の始めの残りの重みで頭打ち。閉じる前の証明の進み。net12・bnatt500 の 1T で LCG の腕が成果 0 のまま縮んだ件、17 節)
 fn val() -> &'static str {
     static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     V.get_or_init(|| env_str!("ENOMOTO_MIP_GAPALLOC").filter(|v| *v != "0" && *v != "off").unwrap_or("").to_string())
