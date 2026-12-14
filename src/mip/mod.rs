@@ -110,6 +110,7 @@ pub(crate) mod cutclq;
 pub(crate) mod lcgclq;
 pub(crate) mod hnfsubst;
 pub(crate) mod implint_tu;
+pub(crate) mod implint_scale;
 pub(crate) mod cmirdelta;
 pub(crate) mod linlearn;
 pub(crate) mod linpre;

@@ -13781,3 +13781,11 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
 - 過去の行: centralrnd の memory_limit 8 行 (見積もり 6.3〜6.7 GB) はこの穴、notsolved4t の 5 行 (10.0〜11.8 GB) も穴がなければ止まらなかった見込み。
   rel240d の `time_limit` で 600 秒より前に終わった 6 行も段階 3 の止まりと見られる。
 - 確かめ: cargo test (単体の試し 3 本を足した)、check_default 全部一致、fuzz 1T・4T 22 本とも bad 0。
+
+## 2026-12-14: DUAL_IMPLINT_MULTI の既定を 1h に (HiGHS と同じ範囲の暗黙の整数、HEAD5 の依頼・利用者の判断)
+
+記録: analysis/cutgap_20261213 の 10.6・10.7 節。
+- 中身: 双対側の暗黙の整数の判定に、HiGHS の `isImpliedInteger` の双対側と同じ範囲を足す (費用を問わず、列の入る全部の行の有限の両側の辺と
+  係数の比が整数、ほかの列が (暗黙の) 整数、列の境界が整数なら暗黙の整数)。`=1` で前の既定、`=0`・`off` で全部切。
+- 前後: P58 + lcgproof + assign1-5-8 の 69 問・60 秒で 1T 1.010 (解けた 51 / 51)・4T 0.989 (55 / 55)。この組では h でしか拾えない列が少なく中立。
+- 確かめ: check_default 全部一致 (基準は書き直さない)、cargo test 1T・4T (PARHOLD=0)、fuzz 1T・4T 22 本と mip_fuzz_implint 3000 問 1T・4T はどれも bad 0。
