@@ -52,6 +52,8 @@ for th in ("t1", "t4"):
     CFGS[f"mns_{th}"] = dict(BASE, ENOMOTO_MIP_GAPALLOC="mns", ENOMOTO_MIP_LCGTHREAD="efizowgu")
     CFGS[f"mnsc_{th}"] = dict(BASE, ENOMOTO_MIP_GAPALLOC="mnsc", ENOMOTO_MIP_LCGTHREAD="efizowgu")
     CFGS[f"b2c_{th}"] = dict(BASE, ENOMOTO_MIP_GAPALLOC="b2c")
+    # 17 節: e (LCG の腕の成果に、学んだ節の除いた空間を足す)
+    CFGS[f"b2ce_{th}"] = dict(BASE, ENOMOTO_MIP_GAPALLOC="b2ce")
     # 17 節: 木の終わりの手渡し (ENOMOTO_MIP_POOLDON の p)
     CFGS[f"pd_{th}"] = dict(BASE, ENOMOTO_MIP_POOLDON="p")
     # 17 節: PARSB の q (強分枝の子を組の終わりを待たずに途切れなく解く)
