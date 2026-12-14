@@ -296,6 +296,19 @@ pub(super) fn stall_gapscale() -> bool {
     env_str!("ENOMOTO_MIP_STALL_GAPSCALE").is_some_and(|v| v != "0")
 }
 
+/// 試作 `ENOMOTO_MIP_CUTSTOP_RATE` (既定は切、analysis/cutgap_20261213 の 11 節、利用者の決定・HEAD5 の依頼、Gzxc と設計): 外側の根の
+/// カットのループを「伸び ÷ 手間」で止める。各ラウンドの後に、そのラウンドの下界の伸び Δ と手間 (ticks) を、同じ LP で 1 本の端数の列を
+/// 分けた子 2 つの LP (小さい方の子の下界の伸びと、その 2 回の手間。[`Solver::cutrate_branch_probe`]) と比べる。成果は 1 試行の平均の伸び
+/// u = (ループの伸びの合計 G + 分枝の伸びの合計) ÷ (ラウンドの数 + 分枝の試しの数) を単位に数え、率の事後を Gamma(成果 + 1) ÷ 手間 として
+/// Thompson 抽出で比べ、カットの側 (直前のラウンド) が分枝の側 (それまでの試しの合計) より小さければ止める。
+/// 入のときは、根の時間の上限 (`ENOMOTO_T_MIP_CUT_TIME_FRAC`)・ラウンドの上限 (`ENOMOTO_T_MIP_CUT_ROUNDS`、第 2 段階を含む)・停滞の回数
+/// (`ENOMOTO_T_MIP_CUT_STALL`・`ENOMOTO_T_MIP_CUT_INTOBJ_STALL`) の判定を外し、表のカットの非零の予算 (`ENOMOTO_T_MIP_TAB_NNZ_GAIN`) もかけない
+/// (続けると決めたラウンドなので)。全体の期限・ギャップが閉じたとき・LP が解けないときの止めは残す。新しい固定の数は置かない
+/// (子の LP の反復の上限は ROOTLPP と同じ `ENOMOTO_T_MIP_GAP1_PROBE_ITERMULT`)。分枝の率が測れるまでは比べずに続ける
+pub(super) fn cutstop_rate() -> bool {
+    env_str!("ENOMOTO_MIP_CUTSTOP_RATE").is_some_and(|v| v != "0" && v != "off")
+}
+
 /// 試作 `ENOMOTO_MIP_GAINSCALE` (既定は切、analysis/worse_dual2_20261212 の 25・26 節): 根のカットのループの停滞の判定 (相対変化 1e-4 以下を数える) と
 /// 表のカットの非零の予算 (`ENOMOTO_MIP_TAB_NNZ_CBC`、`sep_last_gain` が `ENOMOTO_T_MIP_TAB_NNZ_GAIN` 以下でかける) の尺度を、|目的値| から
 /// 根の LP からの伸びの合計 G (ループの始めの目的値からの伸び) に替える。閾値は今のまま。HiGHS の `HighsSeparation::separate` も伸びを始めからの伸びと
@@ -2661,6 +2674,16 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let l63_cut = !self.params.submip && job.is_none() && self.snap.is_none() && env_str!("ENOMOTO_MIP_LOSE6_3_CUTRESTART").is_some() && super::early_restart_on();
         // 試作 `ENOMOTO_MIP_ROOTRESTART2` の `m` ([`Solver::rr2_cut_restart_due`]): ラウンドの頭ごとに、残りのラウンドの縮む分と再スタートの手間を比べる
         let rr2_m = !self.params.submip && job.is_none() && self.snap.is_none() && super::solver::rootrestart2('m') && super::early_restart_on();
+        // 試作 `ENOMOTO_MIP_CUTSTOP_RATE` ([`cutstop_rate`]): 外側の主の根だけ。時間の上限とラウンドの上限を外す
+        let rate_on = cutstop_rate() && !self.params.submip && job.is_none() && self.snap.is_none();
+        if rate_on {
+            time_cap = f64::INFINITY;
+            max_rounds = usize::MAX;
+        }
+        // [成果の合計 (目的値の単位), 手間の合計, 試しの数] の分枝の側と、ループの伸びの合計 G、直前のラウンドの始めの手間
+        let mut rate_br = [0.0f64, 0.0, 0.0];
+        let mut rate_tk_prev = crate::ticks::total();
+        let mut rate_rng: u64 = super::solver::default_seed() ^ 0x2545_f491_4f6c_dd1d;
         let t_rr2 = std::time::Instant::now();
         let tk_rr2 = crate::ticks::total();
         let l63_min = tunable!("ENOMOTO_T_MIP_LOSE6_3_CUTRESTART_MIN", 3usize, usize);
@@ -5298,6 +5321,42 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     break;
                 }
                 let reldiff = if rs == Some(super::rootstop::Rate::Continue) { 1.0 } else { reldiff };
+                // 試作 `ENOMOTO_MIP_CUTSTOP_RATE` ([`cutstop_rate`]): カットの側の率と分枝の側の率を比べて止める。続けるなら停滞と数えない
+                let reldiff = if rate_on {
+                    let tk_round = (crate::ticks::total() - rate_tk_prev).max(0.0);
+                    let d = (obj - prev_obj).max(0.0);
+                    let g = (obj - first_obj).max(0.0);
+                    if let Some((bg, btk)) = self.cutrate_branch_probe(obj + p.offset) {
+                        rate_br[0] += bg;
+                        rate_br[1] += btk;
+                        rate_br[2] += 1.0;
+                    }
+                    let ntrial = (round_ctr as f64) + rate_br[2];
+                    let u = (g + rate_br[0]) / ntrial.max(1.0);
+                    let stop = if rate_br[1] > 0.0 && tk_round > 0.0 && u > 0.0 {
+                        let kc = d / u;
+                        let kb = rate_br[0] / u;
+                        let lc = super::fjlcg::gamma_any(kc + 1.0, &mut rate_rng) / tk_round;
+                        let lb = super::fjlcg::gamma_any(kb + 1.0, &mut rate_rng) / rate_br[1];
+                        if self.params.verbose {
+                            eprintln!(
+                                "MIP: cut round {round}: CUTSTOP_RATE: cut gain {d:.4e} in {tk_round:.3e} ticks (k {kc:.2}) vs branch gain {:.4e} in {:.3e} ticks over {} probes (k {kb:.2}); sampled {lc:.3e} vs {lb:.3e} -> {}",
+                                rate_br[0], rate_br[1], rate_br[2], if lc < lb { "stop" } else { "continue" }
+                            );
+                        }
+                        lc < lb
+                    } else {
+                        false
+                    };
+                    rate_tk_prev = crate::ticks::total();
+                    if stop {
+                        cutstop = "cutstop_rate";
+                        break;
+                    }
+                    1.0
+                } else {
+                    reldiff
+                };
                 // `ENOMOTO_MIP_LASSOAGG=s`: lasso の集約を足したラウンドの後。今の停滞の規則 (目的値の相対変化 1e-4 以下) で伸びていなければ止め、
                 // 伸びていれば停滞を数え直して続ける
                 if lasso_left > 0 {
@@ -5348,6 +5407,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     // 225 本のために `obj_step` が無い)
                     let intobj_flat = (intobj_step || gap2_flat.is_some())
                         && !self.params.submip
+                        && !rate_on
                         && obj - first_obj > 1e-6 * obj.abs().max(1.0)
                         && (obj - prev_obj).abs() <= 1e-9 * obj.abs().max(1.0)
                         && env_def!("ENOMOTO_MIP_CUT_INTOBJ_STALL", "1").is_some();
@@ -5486,6 +5546,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 if g > 1e-9 * obj.abs().max(1.0) {
                     self.sep_last_gain = (obj - prev_obj) / g * (1e-4 / x);
                 }
+            }
+            // `ENOMOTO_MIP_CUTSTOP_RATE`: 続けると決めたラウンドの後なので、表のカットの非零の予算をかけない
+            if rate_on {
+                self.sep_last_gain = f64::INFINITY;
             }
             prev_obj = obj;
             obj_hist.push(obj);
