@@ -245,3 +245,9 @@ HiGHS 1.16.1 を根だけ (`mip_max_nodes = 1`、1T、種 1) で回し、手法�
     シグモイド 0.441 で再スタートしない (候補 C、Gsd6 の持ち場)。HiGHS はここで再スタートして 24.7 秒で閉じる。
 - 比べ: 既定の turia 1T 300 秒は時間切れ、解 52.74 (最初の解は 24.4 秒の 106.6、RENS 60.2 は 126.7 秒)、下界 44.48。
 - `ACTCOMP=1` だけを入れた check_default は 6 問とも基準と一致 (道筋が変わらない)。cargo test 544 passed。
+
+#### 3.2.7 SIZE2・ACTCOMP の損の確かめ (plan_ab の e〜h)
+
+- `plan_ab.sh e|f|g|h` (a〜d と同じ組: 1T 種 1・1T 種 2・4T 種 1・4T 種 2)。形 ts = `AGG_SIZE2=1` + `ACTCOMP=1`、tsf = それに `FJ_FRESH=1`。
+  既定 td は a〜d の結果と対にする (同じ台で a〜d の後に回す)。結果は `res_as_t{1,4}_s{1,2}.jsonl`。
+- turia の根の再スタートの判定 (3.2.6 節の 2 つ目の遅れ) は、Gsd6 の COLSHRINK (縮みの側) が irp で損になり消した経緯があるので、今は記録に残すだけにする (HEAD5、2026-12-14)。
