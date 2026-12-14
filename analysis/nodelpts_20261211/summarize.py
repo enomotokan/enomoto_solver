@@ -1,6 +1,6 @@
 """NODELPTS の計測 (res_s*.jsonl) をまとめる: python analysis/nodelpts_20261211/summarize.py
 - 対は (問題, スレッド数, 上限, 種)。腕 def と nlt を比べる。
-- 解けた = optimal か infeasible。時間は上限で頭打ち (解けなければ上限)。
+- 解けた = optimal か infeasible (memory_limit は解けなかった扱い)。時間は上限で頭打ち (解けなければ上限)。
 - 時間比は shifted geometric mean (shift 1 秒) の nlt / def。どちらかが解けた対だけで取る。
 - primal-dual gap = |obj - bound| / max(|obj|, |bound|) (解なしは 1)。両方とも解けなかった対の算術平均。
 - 腕の選ばれた回数は NODELPTS の途中の行 (64・128・… ノードごと) の各 tid の増分を足す (回数が減ったら再始動などの新しい列とみる。
@@ -71,7 +71,7 @@ for k, v in by.items():
     zs = [(a, r["result"]["objective"]) for a, r in v.items() if r["result"].get("status") == "optimal"]
     if len(zs) == 2 and abs(zs[0][1] - zs[1][1]) > 1e-6 * max(1, abs(zs[0][1])): bad.append((k, zs))
     for a, r in v.items():
-        if r["result"].get("status") not in SOLVED + ("time_limit",): bad.append((k, a, r["result"].get("status")))
+        if r["result"].get("status") not in SOLVED + ("time_limit", "memory_limit"): bad.append((k, a, r["result"].get("status")))
 out.append(f"目的値の食い違い・異常な状態: {bad if bad else 'なし'}")
 for grp in [("cpsat", 1), ("cpsat", 4), ("p58", 1), ("p58", 4)]:
     ks = [k for k in by if k[4] == grp[0] and k[1] == grp[1] and set(by[k]) == {"def", "nlt"}]
