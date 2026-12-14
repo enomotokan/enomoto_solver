@@ -1,0 +1,35 @@
+行 308 crash・取得失敗 0 そろった組 154
+版 Counter({(1, '36fc0e43c'): 154, (2, '36fc0e43c'): 154})
+機械 Counter({'Intel(R) Xeon(R) Processor @ 2.30GHz / 16 GB': 156, 'Intel(R) Xeon(R) Processor @ 2.10GHz / 16 GB': 152})
+[p58 4T]
+  種 1                          組  58 (問題 58) 解けた def/tca 48/48  比 0.984 [0.940, 1.028]
+  種 2                          組  58 (問題 58) 解けた def/tca 48/48  比 0.988 [0.941, 1.037]
+  全体                           組 116 (問題 58) 解けた def/tca 96/96  比 0.986 [0.953, 1.019]
+[proof 4T]
+  種 1                          組  19 (問題 19) 解けた def/tca 14/14  比 1.045 [0.973, 1.121]
+  種 1 (ns1208400 を除く)          組  18 (問題 18) 解けた def/tca 13/13  比 1.047 [0.972, 1.127]
+  種 2                          組  19 (問題 19) 解けた def/tca 14/14  比 0.967 [0.887, 1.045]
+  種 2 (ns1208400 を除く)          組  18 (問題 18) 解けた def/tca 13/13  比 0.963 [0.878, 1.047]
+  全体                           組  38 (問題 19) 解けた def/tca 28/28  比 1.005 [0.945, 1.064]
+  全体 (ns1208400 を除く)           組  36 (問題 18) 解けた def/tca 26/26  比 1.004 [0.942, 1.067]
+[P58 と lcgproof を合わせた全体]
+  全体                           組 154 (問題 69) 解けた def/tca 124/124  比 0.991 [0.962, 1.020]
+  全体 (ns1208400 を除く)           組 152 (問題 68) 解けた def/tca 122/122  比 0.991 [0.961, 1.019]
+[大きく振れた組 (比 > 1.3 倍、どちらかが 1 秒以上)、上位 25]
+  nu25-pr12 (p58 種 1, Intel(R) Xeon(R) Process): def 1.5s optimal ノード 7 lcg 0.604s 衝突 545 巡 9 手間 0.7934 | tca 3.8s optimal ノード 65 lcg 0.778s 衝突 486 巡 8 手間 1.049
+  misc07 (p58 種 2, Intel(R) Xeon(R) Process): def 6.4s optimal ノード 20223 lcg 0.201s 衝突 573 巡 21 手間 0.146 | tca 12.3s optimal ノード 23690 lcg 2.268s 衝突 2223 巡 131 手間 1.595
+  30n20b8 (p58 種 2, Intel(R) Xeon(R) Process): def 45.8s optimal ノード 1271 lcg 18.989s 衝突 14470 巡 96 手間 20.87 | tca 25.5s optimal ノード 302 lcg 13.71s 衝突 9712 巡 72 手間 14.88
+  neos-911970 (p58 種 2, Intel(R) Xeon(R) Process): def 35.1s optimal ノード 30651 lcg 5.005s 衝突 27028 巡 1571 手間 6.603 | tca 20.6s optimal ノード 10821 lcg 5.141s 衝突 22105 巡 242 手間 7.558
+  neos-3083819-nubu (p58 種 2, Intel(R) Xeon(R) Process): def 2.0s optimal ノード 5 lcg 1.14s 衝突 491 巡 24 手間 1.121 | tca 3.8s optimal ノード 25 lcg 3.409s 衝突 1155 巡 30 手間 3.584
+  30n20b8 (p58 種 1, Intel(R) Xeon(R) Process): def 33.9s optimal ノード 1340 lcg 20.558s 衝突 13235 巡 210 手間 22.39 | tca 54.0s optimal ノード 539 lcg 39.066s 衝突 20061 巡 120 手間 45.06
+  physiciansched6-2 (p58 種 1, Intel(R) Xeon(R) Process): def 17.0s optimal ノード 0 lcg 10.554s 衝突 24932 巡 109 手間 8.987 | tca 27.1s optimal ノード 171 lcg 20.033s 衝突 49542 巡 214 手間 20.0
+  neos-2978193-inde (proof 種 2, Intel(R) Xeon(R) Process): def 10.4s optimal ノード 2041 lcg 4.641s 衝突 134 巡 8 手間 2.252 | tca 16.5s optimal ノード 4905 lcg 3.531s 衝突 106 巡 5 手間 1.525
+  10teams (proof 種 2, Intel(R) Xeon(R) Process): def 4.0s optimal ノード 0 lcg 2.023s 衝突 1233 巡 33 手間 1.914 | tca 6.2s optimal ノード 0 lcg 3.751s 衝突 3371 巡 30 手間 4.262
+  neos-2978193-inde (proof 種 1, Intel(R) Xeon(R) Process): def 17.6s optimal ノード 3383 lcg 5.024s 衝突 100 巡 6 手間 1.882 | tca 12.1s optimal ノード 1995 lcg 5.835s 衝突 116 巡 4 手間 2.168
+  dcmulti (p58 種 1, Intel(R) Xeon(R) Process): def 1.8s optimal ノード 3 lcg 1.323s 衝突 3990 巡 78 手間 1.411 | tca 1.0s optimal ノード 7 lcg 0.564s 衝突 1157 巡 12 手間 0.7285
+  neos5 (proof 種 1, Intel(R) Xeon(R) Process): def 42.0s optimal ノード 273857 lcg 0.118s 衝突 449 巡 28 手間 0.08285 | tca 30.3s optimal ノード 211089 lcg 0.519s 衝突 1137 巡 18 手間 0.3895
+  mas76 (p58 種 2, Intel(R) Xeon(R) Process): def 10.8s optimal ノード 114741 lcg 0.145s 衝突 552 巡 18 手間 0.1759 | tca 15.1s optimal ノード 169529 lcg 1.306s 衝突 4018 巡 37 手間 1.365
+  neos5 (proof 種 2, Intel(R) Xeon(R) Process): def 42.2s optimal ノード 233939 lcg 0.425s 衝突 874 巡 43 手間 0.2989 | tca 30.7s optimal ノード 170489 lcg 1.259s 衝突 1314 巡 23 手間 0.6689
+  10teams (proof 種 1, Intel(R) Xeon(R) Process): def 3.1s optimal ノード 0 lcg 0.679s 衝突 637 巡 15 手間 0.754 | tca 4.5s optimal ノード 0 lcg 2.405s 衝突 2441 巡 24 手間 2.705
+  mas74 (proof 種 2, Intel(R) Xeon(R) Process): def 91.1s optimal ノード 984876 lcg 0.16s 衝突 600 巡 105 手間 0.2031 | tca 120.1s optimal ノード 1237052 lcg 0.475s 衝突 1416 巡 18 手間 0.6044
+目的値の食い違い []

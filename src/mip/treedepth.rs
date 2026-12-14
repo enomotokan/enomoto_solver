@@ -31,6 +31,7 @@ fn path() -> Option<String> {
     std::env::var("ENOMOTO_MIP_TREEDEPTH_DIAG").ok().filter(|s| !s.is_empty())
 }
 
+#[derive(Clone)]
 struct CutRec {
     depth: u32,
     seq: u32,
@@ -44,7 +45,7 @@ struct CutRec {
     tight0: u32,
 }
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub(super) struct TdDiag {
     /// 今のノードの変更の列の前の部分ごとのハッシュ (`pre[k]` = 最初の k 個)
     pre: Vec<u64>,
