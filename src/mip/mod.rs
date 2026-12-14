@@ -8645,6 +8645,14 @@ fn presolve_mip_depth(p: &MipProblem, verbose: bool, submip: bool, lp_probe_secs
             eprintln!("MIP: presolve: tightened {tightened} coefficients (skipped {skipped} in rows redundant within tolerance), normalized {normalized} integer rows");
         }
     }
+    // 試作 `ENOMOTO_MIP_STRENGTHEN_INEQ` ([`strengthen`]、既定では使わない、analysis/highsgap_20261214 の 4 位): 被覆による不等式の強化
+    // (HiGHS の strengthenInequalities)。係数の強化の後、VBLIFT の前 (FinV とすり合わせた順)
+    if strengthen::on() && !submip {
+        let k = strengthen::strengthen_inequalities(&mut rows, &mut row_lo, &mut row_up, &pre.lb, &pre.ub, &p.is_int, p.n);
+        if verbose {
+            eprintln!("MIP: presolve: STRENGTHEN_INEQ: strengthened {k} coefficients");
+        }
+    }
     // 試作 `ENOMOTO_MIP_VBLIFT` ([`vblift`]、既定では使わない): 0-1 の `x ≤ y` の行を使って片側の行から y の項を落とす
     if vblift::on() && !submip {
         if vblift::has('l') {
