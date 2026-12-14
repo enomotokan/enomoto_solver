@@ -1,0 +1,12 @@
+--- HighsCutGeneration.cpp.hsep	(worse_dual2 の brazil3/hsep.patch を当てた後)
++++ HighsCutGeneration.cpp
+@@ -1393,7 +1393,8 @@
+                                         bool onlyInitialCMIRScale,
+                                         bool allowRejectCut, bool lpSol) {
+   // use cmir if there are unbounded integer variables
+-  if (hasUnboundedInts || g_modk_plain)
++  // cutgap 10.2 (enomoto_solver) の診断: HIGHS_CMIR_ONLY=1 なら被覆と持ち上げを使わず、いつも CMIR だけで作る
++  if (hasUnboundedInts || g_modk_plain || std::getenv("HIGHS_CMIR_ONLY") != nullptr)
+     return cmirCutGenerationHeuristic(minEfficacy, onlyInitialCMIRScale);
+ 
+   // 0. Save data before determining cover and applying lifting functions

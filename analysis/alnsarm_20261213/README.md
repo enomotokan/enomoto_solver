@@ -109,3 +109,12 @@ ALNS-CP の近傍として並べ、同じ UCB と難しさ d の仕組みで選�
 - 足した 5 本を一律に並べると、試しの段階 (各 10 回) の手間が既定の 3 本の改善を遅らせる。lbranch・proximity は改善がほぼなく、外す候補。
   crossover・dins は改善に寄与しているので、残すなら `cd` だけで測り直す価値がある (決めるのは HEAD5)。
 - 試しの段階の選び方 (FinV の 684ef7edb、LCGNBR の順回し) を入れた後の測り直しも HEAD5 の判断。
+
+## 4. lbranch・proximity を消し、`cd` で測り直す (2026-12-13、HEAD5 の判断)
+
+- 45bb97c5d: lbranch・proximity の近傍を消した (文字 `l`・`p` は効かない)。番号を詰め、7 crossover・8 dins・9 mutation・10 lcgnbr (NARM 11)。
+  check_default は 6 問とも基準と一致 (air03 0・neos8 0・exp-1-500-5-5 0・qnet1 16・mik-250-20-75-4 20825・markshare_4_0 342452)。
+- 測り直しは、FinV の試しの段の巡回 (684ef7edb: `ENOMOTO_MIP_ALNS_ARMS` が付いたときだけ、10 回以下の腕を 1 回ずつ巡回) が入った先端で、
+  腕 `def` と `cd` (`ENOMOTO_MIP_ALNS_ARMS=cd`)、600 秒、種 1。
+- 組: 前回 600 秒で腕 a の新しい腕が 1 回以上呼ばれた (問題, スレッド) の 55 組 (1T 29、4T 26)。前回の def + a の時間で 2 台に分けた (`cd_shards.json`、各約 7.7 時間)。
+  分担 0 は GZRx、分担 1 は GMaZ。`python run.py cd0_600 def,cd 1 cd0 600` (分担 1 は cd1)。
