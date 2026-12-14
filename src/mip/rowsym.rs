@@ -1,4 +1,4 @@
-//! 試作 `ENOMOTO_MIP_ROWSYMH` (段 1: 数えの診断だけ。既定は切。親 HEAD5 経由の利用者の依頼、記録は analysis/rowsymh_20261210)。
+//! 試作 `ENOMOTO_MIP_ROWSYMH` (段 1: 数えの診断だけ。2026-12-14 から `g` (段 3) だけ既定で入、ほかは切。親 HEAD5 経由の利用者の依頼、記録は analysis/rowsymh_20261210)。
 //!
 //! 行 (制約) だけを見ると対称で、目的で崩れている対称性を「行だけの群」G_row と呼ぶ。G_row の元 π を実行可能解 x に施した πx は
 //! 必ず実行可能で、目的の変化は cᵀ(πx − x) (動いた列だけ)。これを解の改善の近傍に使えるかを、段 1 では数えるだけ (道筋は変えない)。
@@ -16,15 +16,21 @@ use super::problem::MipProblem;
 use super::symmetry::{Orbitope, Symmetry};
 use std::sync::Mutex;
 
+/// `ENOMOTO_MIP_ROWSYMH` の文字。2026-12-14 から既定は `g` (段 3 の支配のカット、利用者の決定。analysis/rowsymh_20261210 の 9.5 節)。
+/// `=0`・`off` で前の形 (全部切)。ほかの文字を指定したときは、その文字だけ (`g` を続けるには `hg` のように書く)
+fn letters() -> Option<&'static str> {
+    env_def!("ENOMOTO_MIP_ROWSYMH", "g")
+}
+
 /// 診断 `d` を出すか
 pub(crate) fn diag() -> bool {
-    env_str!("ENOMOTO_MIP_ROWSYMH").is_some_and(|v| v.contains('d'))
+    letters().is_some_and(|v| v.contains('d'))
 }
 
 /// `h` (段 2、ヒューリスティクス、1T・4T 共通): 新しい暫定解が入るたびに (出どころは問わない)、その解に G_row の入れ替え (塊の割当と
 /// 生成元の貪欲) を施し、良くなれば暫定解にする ([`improve_point`]・[`push_pending`])。G_row は前処理の後の検出の後に 1 回だけ検出する ([`post`])
 pub(crate) fn heur() -> bool {
-    env_str!("ENOMOTO_MIP_ROWSYMH").is_some_and(|v| v.contains('h') || v.contains('f') || v.contains('b'))
+    letters().is_some_and(|v| v.contains('h') || v.contains('f') || v.contains('b'))
 }
 
 /// `g` (段 3、木の刈り、1T・4T 共通、`h` とは別): 木のノードの LP 解 x̂ で破れた支配の不等式 cᵀ(x − τx) ≤ 0 (τ ∈ G_row) を、
@@ -32,18 +38,18 @@ pub(crate) fn heur() -> bool {
 /// 全部の最適解で成り立つ (実行可能解の全部ではない) ので、カットのプール・スレッド間の共有・再スタートの持ち越し・サブ MIP の写しには入れず、
 /// これを入れた求解の知識は、再スタートの境で持ち越さない (子の木はこのカットを使わない)。正しさの議論は analysis/rowsymh_20261210/README.md 9 節
 pub(crate) fn dom_cuts() -> bool {
-    env_str!("ENOMOTO_MIP_ROWSYMH").is_some_and(|v| v.contains('g'))
+    letters().is_some_and(|v| v.contains('g'))
 }
 
 /// `b` (`h` を含む): 塊の割当の費用に、塊に付いて一緒に動く行列の外の列 (連続列・整数列) の費用も入れて、割当を厳密にする
 /// ([`attachments`]・[`best_assignment_att`])。付いて動く列の形がそろわない塊は、今の形 (行列の中の列だけ) のまま
 pub(crate) fn block_exact() -> bool {
-    env_str!("ENOMOTO_MIP_ROWSYMH").is_some_and(|v| v.contains('b'))
+    letters().is_some_and(|v| v.contains('b'))
 }
 
 /// `f` (4T の根の FJ のスレッドだけの追加、`h` を含む): FJ・Local-MIP の中で、入れ替えた解を次の始点 (Local-MIP の始点) にも使う
 pub(crate) fn fj_restart() -> bool {
-    env_str!("ENOMOTO_MIP_ROWSYMH").is_some_and(|v| v.contains('f'))
+    letters().is_some_and(|v| v.contains('f'))
 }
 
 thread_local! {
@@ -232,7 +238,7 @@ pub(crate) fn space_ok(p: &MipProblem) -> bool {
 /// cᵀ(x̂ − τx̂) ≤ 0 が破れるか (τ は G_row の生成元・逆元と、完全オービトープの塊の割当で一番破れるもの) を数え、
 /// 破れたノードがどう閉じたか (下界で刈った・分枝した・ほか) と重み (0.5^深さ) を深さ別に溜める ([`tree_line`])
 pub(crate) fn tree_diag() -> bool {
-    env_str!("ENOMOTO_MIP_ROWSYMH").is_some_and(|v| v.contains('t'))
+    letters().is_some_and(|v| v.contains('t'))
 }
 
 const TD: usize = 24;
@@ -440,13 +446,26 @@ pub(crate) fn heur_line() -> Option<String> {
     let h = HEUR.read().ok()?.clone()?;
     use std::sync::atomic::Ordering::Relaxed;
     let n: Vec<u64> = HEUR_N.iter().map(|c| c.load(Relaxed)).collect();
-    Some(format!("MIP: ROWSYMH heuristic: G_row {} permutations, {} full orbitopes; calls {} improved {} (orbitope assignments {}, greedy moves {})", h.perms.len(), h.orbs.len(), n[0], n[1], n[2], n[3]))
+    // `b` で付いて動く列のある塊の数と、その列の数 (b を切ると 0)
+    let att_blocks = h.atts.iter().filter(|a| a.as_ref().is_some_and(|v| v.iter().any(|c| !c.is_empty()))).count();
+    let att_cols: usize = h.atts.iter().flatten().map(|v| v.iter().map(|c| c.len()).sum::<usize>()).sum();
+    Some(format!(
+        "MIP: ROWSYMH heuristic: G_row {} permutations, {} full orbitopes ({} with attached columns, {} attached); calls {} improved {} (orbitope assignments {}, greedy moves {})",
+        h.perms.len(),
+        h.orbs.len(),
+        att_blocks,
+        att_cols,
+        n[0],
+        n[1],
+        n[2],
+        n[3]
+    ))
 }
 
 /// 診断 `c` (`d` と組む): 根のカットのループの後で、目的で崩れる行の対称性の不等式 cᵀ(x − τx) ≤ 0 (τ ∈ G_row) を数え、
 /// 根の LP に足して数周解き直したときの下界の伸びを出す ([`super::solver`] の `rowsym_probe`)。根の LP に行を足すので、その後の道筋は変わる
 pub(crate) fn cut_probe() -> bool {
-    diag() && env_str!("ENOMOTO_MIP_ROWSYMH").is_some_and(|v| v.contains('c'))
+    diag() && letters().is_some_and(|v| v.contains('c'))
 }
 
 /// 目的で崩れる行の対称性の不等式の分離の数え

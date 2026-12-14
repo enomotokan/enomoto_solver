@@ -217,7 +217,7 @@ impl GapAlloc {
     }
 }
 
-pub(crate) fn unif(s: &mut u64) -> f64 {
+fn unif(s: &mut u64) -> f64 {
     *s ^= *s << 13;
     *s ^= *s >> 7;
     *s ^= *s << 17;
