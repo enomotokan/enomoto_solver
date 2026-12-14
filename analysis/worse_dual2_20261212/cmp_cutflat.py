@@ -11,7 +11,8 @@ PROBS = os.environ["PROBS"].split(",") if os.environ.get("PROBS") else P58 + [p 
 CFG = {"def": {}, "a": {"ENOMOTO_MIP_CUTFLAT": "a"}, "ab": {"ENOMOTO_MIP_CUTFLAT": "ab"}, "abc": {"ENOMOTO_MIP_CUTFLAT": "abc"},
        "d": {"ENOMOTO_MIP_CUTFLAT": "d"}, "ad": {"ENOMOTO_MIP_CUTFLAT": "ad"}, "abcd": {"ENOMOTO_MIP_CUTFLAT": "abcd"},
        "e": {"ENOMOTO_MIP_CUTFLAT": "e"}, "f": {"ENOMOTO_MIP_CUTFLAT": "f"}, "af": {"ENOMOTO_MIP_CUTFLAT": "af"}, "ef": {"ENOMOTO_MIP_CUTFLAT": "ef"},
-       "g": {"ENOMOTO_MIP_CUTFLAT": "g"}, "fg": {"ENOMOTO_MIP_CUTFLAT": "fg"}}  # d・e・f は 20・21 節
+       "g": {"ENOMOTO_MIP_CUTFLAT": "g"}, "fg": {"ENOMOTO_MIP_CUTFLAT": "fg"},
+       "gs": {"ENOMOTO_MIP_GAINSCALE": "1"}}  # d・e・f は 20・21 節、gs は 26 節 (根のカットのループの停滞と表の予算の尺度を伸びに)
 SEEDS = os.environ.get("SEEDS", "1").split()
 job, par = sys.argv[1], int(sys.argv[2]) if len(sys.argv) > 2 else 1
 if len(sys.argv) > 3:  # 回す腕を絞る (例: def,nolub)
