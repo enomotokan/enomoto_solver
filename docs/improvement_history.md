@@ -14020,3 +14020,4 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
   - 1T: 1.003 [0.984, 1.020]、解けた数 97 対 97。
   - 4T (FpGQ の台): 1.019 [0.984, 1.056]、解けた数 109 対 110 (mzzv42z 種 1 が 16.8 → 60 秒で時間切れ)。
   - どちらも区間が 1 をまたぐ。詳しくは analysis/worse_dual2_20261212 の 30 節。
+- 確かめ: check_default 全部一致 (基準は書き直さない)。fuzz.sh 1T・4T 22 本とも bad 0 (highspy 1.16.1、4T の symrestart は時間の上限で切れたので単独で回し直した)。cargo test は push_checked。
