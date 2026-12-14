@@ -826,6 +826,7 @@ neos859080・neos-960392・neos-3083819-nubu・mas76 (Gzxc の挙げた問題)�
   - その間の check_default の qnet1 は、9d659c8e11 で 27、ac7e1a85d で 16 (基準 6)。
   - `ENOMOTO_MIP_LAZYPROBE=0` を付けると全部一致した。
 - 直し: `flags()` を `env_str!("ENOMOTO_MIP_LAZYPROBE").filter(|v| *v != "0" && *v != "off")` にした (未設定・`0`・`off` で切)。中身は変えていない。
+  同じ直しを FKBv も 01133c0df で push しており、取り込みでは FKBv の形 (同じ中身) を使った。
 - 同じ取り違えの見回し: src 全体で `env_def!` に既定値 `"0"`・`"off"`・`""` を渡している所を探した。
   ほかは hybrid.rs の `ENOMOTO_MIP_LCGMEM` だけで、値が `"1"` かどうかで見ているので正しく切。
 - 確かめ:

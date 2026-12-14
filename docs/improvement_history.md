@@ -13757,7 +13757,7 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
 - 影響した版: 194c300e1 から、この直しの前まで (7d25855f2 を含む)。
   - その間の check_default の qnet1 のノード数は、9d659c8e11 で 27 (基準 56)、ac7e1a85d で 16 (基準 6)。
   - 見つけた経緯: JJTM の報告から、git bisect で特定した。
-- 直し: `flags()` を `env_str!` にし、未設定・`0`・`off` で切にした。中身は変えていない。
+- 直し: `flags()` を `env_str!` にし、未設定・`0`・`off` で切にした (FKBv の 01133c0df と同じ形)。中身は変えていない。
   ほかに `env_def!` に既定値 `"0"`・`"off"` を渡している所は LCGMEM だけで、値が `"1"` かで見るので正しく切。
 - 確かめ: check_default 全部一致、fuzz 1T・4T、cargo test。
 
