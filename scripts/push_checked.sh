@@ -4,8 +4,21 @@
 # 手順: fetch → (今の HEAD に) merge → (最後に cargo test が通ったコミットから src/・Cargo.* が変わっていれば) cargo test (1 スレッドで全部、4 スレッドで mip::) → diff --check → HEAD を遠隔の <ブランチ> に push。
 # cargo test が通らなければ (終了コードが 0 でないか、"test result: ok" がないか、FAILED があれば) push せずに止める。
 # 通ったコミットは .git/push_checked_tested に書く (コミットしない)。計測を回している間は呼ばないこと (ビルドが走る)。
+# 計測中の印 (<git dir>/measuring、置いたプロセスが生きている) があれば、何もせずに止まる。
 set -u
 cd "$(dirname "$0")/.."
+# 計測中の印 (analysis/rel240e_prep_20261214 の run.py が計測の間置く `<git dir>/measuring`) があり、置いたプロセスが生きていれば止める
+# (計測中の台では push もビルド (この台本の cargo test) もしない決まりを台本の側でも守る。HEAD5 の依頼 2026-12-14)
+M="$(git rev-parse --git-dir)/measuring"
+if [ -f "$M" ]; then
+  mpid=$(sed -n 's/^pid //p' "$M")
+  if [ -n "$mpid" ] && kill -0 "$mpid" 2>/dev/null; then
+    echo "push_checked: 計測中 (印 $M、pid $mpid: $(sed -n 's/^what //p' "$M")) なので push もビルドもしない"
+    exit 1
+  fi
+  echo "push_checked: 計測中の印 $M が残っているが pid ${mpid:-?} は終わっている (続ける。印は消す)"
+  rm -f "$M"
+fi
 B=${1:?ブランチ}
 shift
 git fetch -q origin "$B" || { echo "push_checked: fetch に失敗"; exit 1; }
