@@ -296,18 +296,6 @@ pub(super) fn stall_gapscale() -> bool {
     env_str!("ENOMOTO_MIP_STALL_GAPSCALE").is_some_and(|v| v != "0")
 }
 
-/// 試作 `ENOMOTO_MIP_CUTSTOP_RATE` (既定は切、analysis/cutgap_20261213 の 11 節、利用者の決定・HEAD5 の依頼と設計、Gzxc と相談): 外側の根の
-/// カットのループを、次のラウンドで減る木の手間と、そのラウンドの手間の比べで止める。
-/// - 木の手間 T(gap) = 1 ノードの手間 c × ノードの数 φ^gap (Le Bodic–Nemhauser の single variable tree size。φ は x^{-l} + x^{-r} = 1 の根、
-///   gap は打ち切り値 − 今の下界)。l・r は各ラウンドの後に同じ LP で 1 本の端数の列を分けた子 2 つの LP ([`Solver::cutrate_branch_probe`]) の
-///   小さい方・大きい方の伸び (子が実行不能なら gap)、c は子の LP 1 回の手間 (ticks)。
-/// - 次のラウンドの伸び g で木の手間は T(gap) − T(gap − g) = c φ^gap (1 − φ^{-g}) 減る。これがラウンドの手間 (分離・LP と試しの LP の手間) を
-///   下回ったら止める。g・l・r は Thompson 抽出 (成果を 1 試行の平均の伸び u を単位に数え、Gamma(成果 + 1) × u ÷ 試行数) で揺らす。比べは対数で。
-/// - 入のとき (暫定解があってループの始めに gap が測れるとき) は、根の時間の上限 (`ENOMOTO_T_MIP_CUT_TIME_FRAC`)・ラウンドの上限
-///   (`ENOMOTO_T_MIP_CUT_ROUNDS`、第 2 段階を含む)・停滞の回数 (`ENOMOTO_T_MIP_CUT_STALL`・`ENOMOTO_T_MIP_CUT_INTOBJ_STALL`) の判定を外し、
-///   表のカットの非零の予算 (`ENOMOTO_T_MIP_TAB_NNZ_GAIN`) もかけない。全体の期限・ギャップが閉じたとき・LP が解けないときの止めは残す。
-///   暫定解がないときは今の止め方のまま (gap が測れないため)。新しい固定の数は置かない (子の LP の反復の上限は ROOTLPP と同じ)。
-/// - 1 版目 (分枝 1 回の率とラウンドの率の比べ) は、分枝 1 回の安さに引かれて 13 問すべてで 1〜3 ラウンドで止まったので、この形に置き換えた
 /// [`cutstop_rate`]: x^{-l} + x^{-r} = 1 の根 φ の ln φ (l, r > 0。Le Bodic–Nemhauser の single variable tree size の伸び率)。
 /// f(y) = e^{-l y} + e^{-r y} は y について減り、y = ln 2 / max(l, r) で 1 以上、y = ln 2 / min(l, r) で 1 以下なので、その間を二分する
 pub(super) fn svts_log_phi(l: f64, r: f64) -> f64 {
@@ -324,8 +312,29 @@ pub(super) fn svts_log_phi(l: f64, r: f64) -> f64 {
     0.5 * (a + b)
 }
 
+/// 試作 `ENOMOTO_MIP_CUTSTOP_RATE` (既定は切、analysis/cutgap_20261213 の 11 節、利用者の決定・HEAD5 の依頼と設計、Gzxc と相談): 外側の根の
+/// カットのループを、次のラウンドで減る木の手間と、そのラウンドの手間の比べで止める。
+/// - 木の手間 T(gap) = 1 ノードの手間 c × ノードの数 φ^gap (Le Bodic–Nemhauser の single variable tree size。φ は x^{-l} + x^{-r} = 1 の根、
+///   gap は打ち切り値 − 今の下界)。l・r は各ラウンドの後に同じ LP で 1 本の端数の列を分けた子 2 つの LP ([`Solver::cutrate_branch_probe`]) の
+///   小さい方・大きい方の伸び (子が実行不能なら gap)、c は子の LP 1 回の手間 (ticks)。
+/// - 次のラウンドの伸び g で木の手間は T(gap) − T(gap − g) = c φ^gap (1 − φ^{-g}) 減る。これがラウンドの手間 (分離・LP と試しの LP の手間) を
+///   下回ったら止める。g・l・r は Thompson 抽出 (成果を 1 試行の平均の伸び u を単位に数え、Gamma(成果 + 1) × u ÷ 試行数) で揺らす。比べは対数で。
+/// - 入のとき (暫定解があってループの始めに gap が測れるとき) は、根の時間の上限 (`ENOMOTO_T_MIP_CUT_TIME_FRAC`)・ラウンドの上限
+///   (`ENOMOTO_T_MIP_CUT_ROUNDS`、第 2 段階を含む)・停滞の回数 (`ENOMOTO_T_MIP_CUT_STALL`・`ENOMOTO_T_MIP_CUT_INTOBJ_STALL`) の判定を外し、
+///   表のカットの非零の予算 (`ENOMOTO_T_MIP_TAB_NNZ_GAIN`) もかけない。全体の期限・ギャップが閉じたとき・LP が解けないときの止めは残す。
+///   暫定解がないときは今の止め方のまま (gap が測れないため)。新しい固定の数は置かない (子の LP の反復の上限は ROOTLPP と同じ)。
+/// - 1 版目 (分枝 1 回の率とラウンドの率の比べ) は、分枝 1 回の安さに引かれて 13 問すべてで 1〜3 ラウンドで止まったので、この形に置き換えた
 pub(super) fn cutstop_rate() -> bool {
     env_str!("ENOMOTO_MIP_CUTSTOP_RATE").is_some_and(|v| v != "0" && v != "off")
+}
+
+/// 試作 `ENOMOTO_MIP_CUTSEL_HSCORE=a|b` (既定は切、analysis/worse_dual2_20261212 の 27 節): 根のカットの選び方の採点を HiGHS の
+/// `HighsCutPool::separate` と同じ 違反量 ÷ (効いている非零の本数 × 効いている係数のノルム) にする場面を広げる。今は選び方の試し
+/// (`ENOMOTO_MIP_CUTSEL_PROBE`) が POOL を選んだときだけ使う。試しは根の LP が重い問題 (bab2・uccase9) で飛ばされ、固定費用のネットワーク型
+/// (germanrr) ではガードで外される。`a` はその 2 つの場合に HiGHS の採点を使い、`b` は試しとガードをやめて HiGHS の採点 1 つにする。
+/// bab2 の表のカットは HiGHS と同じ程度に強いが非零が多く、今の採点 (違反量 ÷ ノルム) では 1 本も選ばれない (26.3 節)
+pub(super) fn cutsel_hscore() -> Option<char> {
+    env_str!("ENOMOTO_MIP_CUTSEL_HSCORE").and_then(|v| v.chars().find(|c| *c == 'a' || *c == 'b'))
 }
 
 /// 試作 `ENOMOTO_MIP_GAINSCALE` (既定は切、analysis/worse_dual2_20261212 の 25・26 節): 根のカットのループの停滞の判定 (相対変化 1e-4 以下を数える) と
@@ -1959,6 +1968,20 @@ impl<'a, L: MipLp> Solver<'a, L> {
         self.fc_network && !self.params.submip && (env_str!("ENOMOTO_MIP_CUTSEL_HIGHS_GUARD").is_some() || env_def!("ENOMOTO_MIP_CUTSEL_PROBE", "rate").is_some())
     }
 
+    /// 試作 `ENOMOTO_MIP_CUTSEL_HSCORE` ([`cutsel_hscore`]) で、根のカットの選び方を HiGHS の採点 ([`Self::select_cuts_highs`]) にするか。外側の求解だけ。
+    /// `a`: 選び方の試し (`ENOMOTO_MIP_CUTSEL_PROBE`) が決めていない (根の LP が重くて飛ばした、`CUT_PROBE_CHOICE` が 0) か、固定費用のネットワーク型の
+    /// ガード ([`Self::cutsel_guard_fc`]) にかかったとき。`b`: いつも (試しもガードも使わない)
+    fn cutsel_hscore_force(&self) -> bool {
+        if self.params.submip {
+            return false;
+        }
+        match cutsel_hscore() {
+            Some('b') => true,
+            Some('a') => self.cutsel_guard_fc() || CUT_PROBE_CHOICE.load(std::sync::atomic::Ordering::Relaxed) == 0,
+            _ => false,
+        }
+    }
+
     pub(super) fn root_cut_highs(&self) -> bool {
         // `ENOMOTO_MIP_CUTSEL_HIGHS_GUARD` なら固定費用のネットワーク型では使わない (mc11: 1 ラウンド 1000 本で根のループが 1.2 -> 13 秒)
         (env_str!("ENOMOTO_MIP_ROOT_CUT_HIGHS").is_some() || self.probe_pool_on()) && !self.params.submip && !self.cutsel_guard_fc()
@@ -2337,6 +2360,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // physiciansched6-2 でも比べる)
         let min_rounds0 = min_rounds;
         let probe_pending = !self.params.submip && self.snap.is_none() && self.params.restarts == 0 && self.cut_cont.is_none() && !self.fc_network && env_def!("ENOMOTO_MIP_CUTSEL_PROBE", "rate").is_some();
+        // 試作 `ENOMOTO_MIP_CUTSEL_HSCORE=b` ([`cutsel_hscore`]): 選び方の試しをしない (根の選び方は HiGHS の採点 1 つ)
+        let probe_pending = probe_pending && cutsel_hscore() != Some('b');
         // 試作 `ENOMOTO_MIP_GAP2_PROBE1` (既定では使わない。analysis/gap2_rootcost_20261109.md): clique の fallback (と zerohalf の試し) で
         // 続ける 2 回目のループでは、カットの選び方の比べをやり直さず 1 回目の選択 (`CUT_PROBE_CHOICE`) をそのまま使う。
         // neos-960392 では 2 回目の比べに 5.9 秒 (1 ラウンドの分離が 2〜3 秒) かかり、選択は 1 回目と同じ (既定) だった
@@ -3921,7 +3946,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let chosen = if phase2 {
                 let maxpar = tunable!("ENOMOTO_T_MIP_CUT_PHASE2_MAXPAR", 0.3, f64);
                 self.select_cuts_highs(cands, max_cuts, &x, maxpar)
-            } else if (env_str!("ENOMOTO_MIP_CUTSEL_HIGHS").is_some() || self.pool_part('S')) && !self.cutsel_guard_fc() {
+            } else if ((env_str!("ENOMOTO_MIP_CUTSEL_HIGHS").is_some() || self.pool_part('S')) && !self.cutsel_guard_fc()) || self.cutsel_hscore_force() {
                 // `ENOMOTO_T_CUTSEL_HIGHS_MAXPAR` (平行度の上限): 2026-12-13 から既定は 0.5 (par05、`=0.1` で前の形)。HEAD5 の依頼・利用者の承認、
                 // analysis/worse_dual2_20261212 の 18 節・22 節 (P58 + lcgproof 60 秒で中立、leo1 の根が大きく伸びる)。上の POOL の側も同じ既定
                 let maxpar = tunable!("ENOMOTO_T_CUTSEL_HIGHS_MAXPAR", 0.5, f64);
@@ -10360,6 +10385,30 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     agg[j] = 0.0;
                 }
                 let w_nnz = w.iter().filter(|v| v.abs() > wmin_keep).count();
+                // 診断 `ENOMOTO_MIP_DEBUG_TAB_BASIC` (振る舞いは変えない、analysis/worse_dual2_20261212 の 26 節): 集約行のうち基底の構造列
+                // (単体表の行では、行の基底変数を除き係数がちょうど 0 のはずの列) の本数と係数の大きさを出す
+                if env_str!("ENOMOTO_MIP_DEBUG_TAB_BASIC").is_some() && ok {
+                    let k0 = self.lp.basic_var(s);
+                    let mut is_basic = vec![false; n];
+                    for r in 0..mr {
+                        let b = self.lp.basic_var(r);
+                        if b < n {
+                            is_basic[b] = true;
+                        }
+                    }
+                    let amax = base.iter().filter(|e| e.0 < n).fold(0.0f64, |m, e| m.max(e.1.abs()));
+                    let (mut nb, mut bmax, mut nn) = (0usize, 0.0f64, 0usize);
+                    for &(j, v) in &base {
+                        if j < n {
+                            nn += 1;
+                            if is_basic[j] && j != k0 {
+                                nb += 1;
+                                bmax = bmax.max(v.abs());
+                            }
+                        }
+                    }
+                    eprintln!("TAB_BASIC: row {s} basic var {k0}: structural entries {nn}, of which basic (not the row's) {nb}, max |coef| basic {bmax:.3e} vs all {amax:.3e}");
+                }
                 if dbg_sep {
                     t_agg += t0.elapsed().as_secs_f64();
                     w_nnz_total += w_nnz;

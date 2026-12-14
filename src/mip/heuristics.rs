@@ -2214,26 +2214,34 @@ impl<'a, L: MipLp> Solver<'a, L> {
         };
         let ts0 = crate::ticks::total();
         let tally = |me: &Self| (super::lp_api::lp_tally(), me.heur_iters, Instant::now());
-        let t0 = tally(self);
-        LAST_SUB.with(|c| c.set((0, f64::NAN)));
-        let r = self.solve_submip_problem_body(sub, node_limit, cutoff);
         // (ノード, LP の回数, LP の反復, LP のミリ秒, 壁時計のミリ秒, 解の値)
         let used = |me: &Self, t0: ((u64, f64), u64, Instant)| {
             let ((n1, s1), it1) = (super::lp_api::lp_tally(), me.heur_iters);
             let (nodes, z) = LAST_SUB.with(|c| c.get());
             (nodes as f64, (n1 - t0.0 .0) as f64, (it1 - t0.1) as f64, (s1 - t0.0 .1) * 1e3, t0.2.elapsed().as_secs_f64() * 1e3, z)
         };
+        // 診断 `w` の締めずに解く方 (`v` なら締めた方より先に解く: 解く順の偏りを見る)
+        let pair = match (pair, front) {
+            (Some(x), Some((_, false))) => Some(x),
+            _ => None,
+        };
+        let solve0 = |me: &mut Self, (sub0, lim0): (super::problem::MipProblem, f64)| {
+            let t1 = tally(me);
+            LAST_SUB.with(|c| c.set((0, f64::NAN)));
+            let _ = me.solve_submip_problem_body(sub0, node_limit, Some(lim0));
+            used(me, t1)
+        };
+        let (pair, pre) = if super::sublcg::diag('v') { (None, pair.map(|x| solve0(self, x))) } else { (pair, None) };
+        let t0 = tally(self);
+        LAST_SUB.with(|c| c.set((0, f64::NAN)));
+        let r = self.solve_submip_problem_body(sub, node_limit, cutoff);
         if rec {
             use super::sublcg::sm;
             let w = used(self, t0);
             let found = r.as_ref().is_some_and(|x| x.1) as u8 as f64;
             super::sublcg::sm_add(lab, &[(sm("found"), found), (sm("nodes"), w.0), (sm("lps"), w.1), (sm("lpit"), w.2), (sm("lp-ms"), w.3), (sm("ms"), w.4)]);
             // 診断 `w`: 前段で締めた近傍 (前段で解が出た回を除く) を、締めずに締める前の打ち切り値で解き直して並べる
-            if let (Some((sub0, lim0)), Some((_, false))) = (pair, front) {
-                let t1 = tally(self);
-                LAST_SUB.with(|c| c.set((0, f64::NAN)));
-                let _ = self.solve_submip_problem_body(sub0, node_limit, Some(lim0));
-                let o = used(self, t1);
+            if let Some(o) = pre.or_else(|| pair.map(|x| solve0(self, x))) {
                 let better = |a: f64, b: f64| a.is_finite() && (b.is_nan() || a < b - 1e-9 * (1.0 + b.abs()));
                 super::sublcg::sm_add(
                     lab,
