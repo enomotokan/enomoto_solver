@@ -5816,6 +5816,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 self.lp.objective() + p.offset
             );
         }
+        if self.params.verbose && cutintscale_on() {
+            eprintln!(
+                "MIP: CUTINTSCALE: {} cuts scaled to integral coefficients, {} with the right-hand side rounded down (all threads, cumulative)",
+                CUTINTSCALE_STATS[0].load(std::sync::atomic::Ordering::Relaxed),
+                CUTINTSCALE_STATS[1].load(std::sync::atomic::Ordering::Relaxed)
+            );
+        }
         self.lp_probe_diag("cut loop done");
         // 診断 `ENOMOTO_MIP_ROOTCPU_DIAG` ([`super::rootcpu`]): 根のカットのループの終わりの CPU の数え (外側の主の根だけ)
         if super::rootcpu::on() && !self.params.submip && self.snap.is_none() && self.pool_tid == 0 {
@@ -11560,6 +11567,54 @@ fn finish_cut_impl_ws(
             }
         }
     }
+    // 試作 `ENOMOTO_MIP_CUTINTSCALE` (既定は切、analysis/highsgap_20261214 の 11 節): 台の列が全部整数なら、係数を整数にする倍率
+    // (最小の係数との比の共通の分母、1 万まで) を掛けて係数を整数に丸め、右辺を切り下げる (HiGHS の `postprocessCut`、
+    // H/mip/HighsCutGeneration.cpp:827-873)。丸めで係数が増えた列は上限、減った列は下限で右辺を補ってから切り下げる
+    if cutintscale_on() && !coefs.is_empty() && coefs.iter().all(|&(j, _)| is_int[j]) {
+        let cmin = coefs.iter().map(|&(_, c)| c.abs()).fold(f64::INFINITY, f64::min);
+        let cmax = coefs.iter().map(|&(_, c)| c.abs()).fold(0.0, f64::max);
+        if cmin > 0.0 && cmin.is_finite() {
+            let alphas: Vec<f64> = coefs.iter().map(|&(_, c)| c.abs() / cmin).collect();
+            if let Some(q) = super::cmirdelta::common_denominator(&alphas, 10_000) {
+                let s = q as f64 / cmin;
+                if s * cmax <= 1e6 && (rhs * s).abs() <= 1e12 {
+                    let mut r = rhs * s;
+                    let mut ok = true;
+                    let mut nc: Vec<(usize, f64)> = Vec::with_capacity(coefs.len());
+                    for &(j, c) in coefs.iter() {
+                        let v = c * s;
+                        let k = v.round();
+                        let d = v - k;
+                        if d < 0.0 {
+                            if !up[j].is_finite() {
+                                ok = false;
+                                break;
+                            }
+                            r -= d * up[j];
+                        } else if d > 0.0 {
+                            if !lo[j].is_finite() {
+                                ok = false;
+                                break;
+                            }
+                            r -= d * lo[j];
+                        }
+                        if k != 0.0 {
+                            nc.push((j, k));
+                        }
+                    }
+                    if ok && !nc.is_empty() && r.is_finite() {
+                        let r1 = (r + 1e-6).floor();
+                        CUTINTSCALE_STATS[0].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        if r1 < r - 1e-6 {
+                            CUTINTSCALE_STATS[1].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        }
+                        coefs = nc;
+                        rhs = r1;
+                    }
+                }
+            }
+        }
+    }
     // 試作 `ENOMOTO_MIP_CUTCLQ` (既定は切、[`super::cutclq`]): 上の 1 行の締めの後、0-1 列の係数をクリークの表で締める。締められなかったカットで
     // 表を引く手間は、仕上げたカットの手間 (生のカットの項・代入した LP の行の非零と、仕上げた係数の数) の合計まで ([`super::cutclq::tighten`])
     if super::cutclq::on() {
@@ -12676,3 +12731,11 @@ fn base_term_keep(a: f64, k: usize, n: usize, vars: &super::cuts::CutVars, thr: 
     let m = vars.lo[k].abs().max(vars.up[k].abs());
     !(a.abs() * m <= thr)
 }
+
+/// 試作 `ENOMOTO_MIP_CUTINTSCALE` (既定は切): 台が全部整数のカットの係数を整数にそろえ、右辺を切り下げる ([`finish_cut_impl_ws`])
+fn cutintscale_on() -> bool {
+    env_str!("ENOMOTO_MIP_CUTINTSCALE").is_some_and(|v| v != "0" && v != "off")
+}
+
+/// `ENOMOTO_MIP_CUTINTSCALE` の数え: [整数にそろえたカット, そのうち右辺が切り下がったもの]
+pub(super) static CUTINTSCALE_STATS: [std::sync::atomic::AtomicU64; 2] = [std::sync::atomic::AtomicU64::new(0), std::sync::atomic::AtomicU64::new(0)];
