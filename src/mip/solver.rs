@@ -6011,6 +6011,7 @@ pub(crate) fn rootlpp(c: char) -> bool {
 ///   (neos-873061 は 30 秒解いた LP を捨てて根で 20 秒かけて解き直していた)
 /// - `q`: `p` の前に、止まった LP をそのまま (尺度・DSE 重み・摂動を保ったまま) 続けて解き、解ければその最適基底を渡す
 /// - `w`: 根のヒューリスティクスの後に裏のカットを待つのも `h` の期限の残り (最低 1 秒) まで
+/// - `r` (試作、analysis/waihi_20261211): `h` の 1 本の期限を RENS (SUBFIX の潜りを含む) にもかける (既定の `k` と一緒に `kr` と書く)
 /// - `d`: 根の LP が重い問題の根のカットのループで、1 ラウンドに足すカットの非零の和に上限 (`separation.rs` の `ROOTCAP d`)
 /// - `k` (analysis/biglp_20261121 10 節): `h` の上限を根の LP の重さ T に比例する側で締める (`h` を含む)。1 本は `ENOMOTO_T_MIP_ROOTCAP_EACH` の
 ///   既定を 5 → 1 (1 本の上限 = max(1 秒, 0.02 x 時間の上限, T))、全体は `ENOMOTO_T_MIP_ROOTCAP_TOT` の既定を 20 → 2 (= max(0.05 x 時間の上限, 2T)、
@@ -19070,7 +19071,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                             }
                             // 試作 `ENOMOTO_MIP_ROOTCAP` の `h`: Feasibility Pump・ダイビング・局所探索 1 回を 1 本の上限と全体の期限までにする
                             // (LP の 1 回の求解の期限にも使う、[`Self::limits`])
-                            if let Some(l) = self.rootcap_left().filter(|_| $name == "feasibility pump" || $name.ends_with("diving") || $name == "local search") {
+                            // 試作 `ENOMOTO_MIP_ROOTCAP` の `r` (既定では使わない): RENS (SUBFIX の潜り + サブ MIP、旧来の RENS) 1 回にも同じ期限をかける。
+                            // サブ MIP は 1 本の上限で止まるが、SUBFIX の潜り (LP 反復の上限だけ) は止まらない。neos-4532248-waihi の 1T では
+                            // 1 本の上限 26 秒に対して潜りが 196 秒 (深さ 5680) かかり、根だけで 600 秒を使い切った (analysis/waihi_20261211)
+                            if let Some(l) = self.rootcap_left().filter(|_| $name == "feasibility pump" || $name.ends_with("diving") || $name == "local search" || (rootcap('r') && $name == "RENS")) {
                                 let d = Instant::now() + std::time::Duration::from_secs_f64(l.min(1e6));
                                 self.heur_stop = Some(self.heur_stop.map_or(d, |h| h.min(d)));
                             }
