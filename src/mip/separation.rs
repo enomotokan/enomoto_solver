@@ -322,6 +322,14 @@ pub(super) fn cutsel_probe_resume() -> bool {
     env_str!("ENOMOTO_MIP_CUTSEL_PROBE_RESUME").is_some_and(|v| v != "0" && v != "off")
 }
 
+/// 試作 `ENOMOTO_MIP_CUTSEL_FAMREL` (既定は切、analysis/worse_dual2_20261212 の 31 節): 既定の採点の選び方 ([`select_cuts_hybrid_anchor`]) の質の下限
+/// (`ENOMOTO_T_CUTSEL_MIN_REL` 倍) を、そのラウンドの全体の最良でなく、そのカットの族 (出どころ `src`) の最良に対して取る。強い族 (LAZYPROBE で増えた
+/// クリーク) が入っても、ほかの族の一番良いカット (eil33-2 の密な表のカット) が下限の下に押し出されない。平行度と本数の上限は今のまま。
+/// 下限の数 (0.5) は今のまま。後で族ごとの成果 ÷ 手間 (seplearn) で決める形にできる (31 節)
+pub(super) fn cutsel_famrel() -> bool {
+    env_str!("ENOMOTO_MIP_CUTSEL_FAMREL").is_some_and(|v| v != "0" && v != "off")
+}
+
 /// 試作 `ENOMOTO_MIP_GAINSCALE` (既定は切、analysis/worse_dual2_20261212 の 25・26 節): 根のカットのループの停滞の判定 (相対変化 1e-4 以下を数える) と
 /// 表のカットの非零の予算 (`ENOMOTO_MIP_TAB_NNZ_CBC`、`sep_last_gain` が `ENOMOTO_T_MIP_TAB_NNZ_GAIN` 以下でかける) の尺度を、|目的値| から
 /// 根の LP からの伸びの合計 G (ループの始めの目的値からの伸び) に替える。閾値は今のまま。HiGHS の `HighsSeparation::separate` も伸びを始めからの伸びと
@@ -11943,6 +11951,17 @@ fn select_cuts_hybrid_anchor(cands: Vec<Candidate>, max_cuts: usize, p: &MipProb
     // h80x6320d 7202 -> 3378)。40 問 2 回: sgeomean 27.84 -> 26.72、28.10 -> 26.81 (misc07 36 -> 11 秒、mik-250 33 -> 25 秒)。
     // 0.3 は 27.13。0 なら以前と同じ (上限 50 本まで全部)
     let min_score = min_rel * best_score;
+    // 試作 `ENOMOTO_MIP_CUTSEL_FAMREL` ([`cutsel_famrel`]): 質の下限を、全体の最良でなく、そのカットの族 (出どころ) の最良の `min_rel` 倍にする
+    let famrel = cutsel_famrel();
+    let fam_best: std::collections::HashMap<u8, f64> = if famrel {
+        let mut m = std::collections::HashMap::new();
+        for (sc, _, c) in &scored {
+            m.entry(c.src % sepprof::SRC_FACE).or_insert(*sc);
+        }
+        m
+    } else {
+        std::collections::HashMap::new()
+    };
     // `ENOMOTO_T_CUTSEL_FILL_FRAC` = f (> 0): 相対閾値で採ったカットが max_cuts·f 本未満なら、閾値を下げて
     // (候補の上位半分まで) max_cuts·f 本になるまで足す (HiGHS の `HighsCutPool::separate` の「少なすぎれば上位半分」)。
     // p0201 は候補 130-480 本から 1-4 本しか採らず、25 ラウンドかけても根の下界が伸び切らなかった
@@ -11956,7 +11975,13 @@ fn select_cuts_hybrid_anchor(cands: Vec<Candidate>, max_cuts: usize, p: &MipProb
         if chosen.len() >= max_cuts {
             break;
         }
-        if score < min_score {
+        if famrel {
+            let fb = fam_best.get(&(c.src % sepprof::SRC_FACE)).copied().unwrap_or(best_score);
+            let fb = anchor.map_or(fb, |a| a.min(fb));
+            if score < min_rel * fb {
+                continue;
+            }
+        } else if score < min_score {
             if fill > 0 && k < half {
                 rest.push((score, nc, c));
                 continue;
