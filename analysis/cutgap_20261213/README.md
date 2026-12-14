@@ -831,4 +831,5 @@ neos859080・neos-960392・neos-3083819-nubu・mas76 (Gzxc の挙げた問題)�
   ほかは hybrid.rs の `ENOMOTO_MIP_LCGMEM` だけで、値が `"1"` かどうかで見ているので正しく切。
 - 確かめ:
   - check_default は今の基準と全部一致。`ENOMOTO_MIP_LAZYPROBE=1` を付けたときだけ qnet1 が変わる。
-  - fuzz (`fuzz.sh def`、1T・4T) と cargo test は下に追記する。
+  - 01133c0df を含む先端 1afea9853 でビルドし直して確かめた。check_default は全部一致、未設定で LAZYPROBE は切。
+  - fuzz (`fuzz.sh def`、印なし、本当の 1T・4T、highspy 1.16.1) は 14 本 × 2 とも bad 0。cargo test 542 件が通る。

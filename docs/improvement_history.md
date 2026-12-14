@@ -13759,7 +13759,7 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
   - 見つけた経緯: JJTM の報告から、git bisect で特定した。
 - 直し: `flags()` を `env_str!` にし、未設定・`0`・`off` で切にした (FKBv の 01133c0df と同じ形)。中身は変えていない。
   ほかに `env_def!` に既定値 `"0"`・`"off"` を渡している所は LCGMEM だけで、値が `"1"` かで見るので正しく切。
-- 確かめ: check_default 全部一致、fuzz 1T・4T、cargo test。
+- 確かめ (01133c0df を含む 1afea9853): check_default 全部一致 (未設定で切、`=1` のときだけ qnet1 が変わる)、fuzz 1T・4T 14 本 × 2 とも bad 0、cargo test。
 
 ## 2026-12-14: 根のヒューリスティクスの後の早めの再スタートで再スタートしないとき、残りのヒューリスティクスを飛ばさずに回す (`ENOMOTO_MIP_RR2_HEURRESUME` を既定に、`=0`・`off` で前の形。HEAD5 の依頼・利用者の決定)
 
