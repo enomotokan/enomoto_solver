@@ -1,4 +1,4 @@
-//! 試作 `ENOMOTO_MIP_VBLIFT` (既定では使わない、analysis/waihi_20261211): 0-1 の列どうしの変数の上限の行 `x ≤ y` を使って、
+//! `ENOMOTO_MIP_VBLIFT` (**2026-12-14 に `lmg` を既定にした (利用者の決定)。`=0`・`off` で前の形 (切)**、analysis/vblift_20261214・analysis/waihi_20261211): 0-1 の列どうしの変数の上限の行 `x ≤ y` を使って、
 //! 片側の行から y の項を落とす (HiGHS 1.16 の前処理の「Implied variable bound aggregation」と同じ考え)。
 //!
 //! `≤` の形の行 `Σ a_k w_k + Σ_{x ∈ X} a_x x + a_y y ≤ b` で、`a_y > 0`、X は `x ≤ y` の行がある 0-1 列 (行の中のもの) の集まり、
@@ -21,14 +21,14 @@
 //!   `z ≥ c_i x_i` が 8 万本でき、x_i は等式 `y = Σ x_i` (y は 0-1) で 1 つまでしか 1 にならない。HiGHS の前処理はこの形で
 //!   82512 行を除き、LP が 7.5 になる。
 
-/// 試作を使うか
+/// 使うか (未設定は `lmg`、`=0`・`off` で切)
 pub(crate) fn on() -> bool {
-    env_str!("ENOMOTO_MIP_VBLIFT").is_some_and(|v| v != "0" && v != "off")
+    env_def!("ENOMOTO_MIP_VBLIFT", "lmg").is_some()
 }
 
 /// 値の文字 `c` が入っているか (`1` は全部)
 pub(crate) fn has(c: char) -> bool {
-    env_str!("ENOMOTO_MIP_VBLIFT").is_some_and(|v| v == "1" || v.contains(c))
+    env_def!("ENOMOTO_MIP_VBLIFT", "lmg").is_some_and(|v| v == "1" || v.contains(c))
 }
 
 /// `rows` (列, 係数) と両辺 `row_lo`・`row_up`、列の境界 `lo`・`up`、整数か `is_int` について持ち上げる。
