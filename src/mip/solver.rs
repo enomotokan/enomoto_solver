@@ -1564,13 +1564,10 @@ pub(super) struct Solver<'a, L: MipLp> {
     pub(super) er_at: Option<Instant>,
     /// `ENOMOTO_MIP_LOSE6_3_CUTRESTART` (試作): 根のカットのループを再スタートの判定で抜けた
     pub(super) l63_cut_left: bool,
-    /// [`rootrestart2`] の `m` で根のカットのループを抜けた (試作 `ENOMOTO_MIP_RR2_RESUME` が見る)
+    /// [`rootrestart2`] の `m` で根のカットのループを抜けた ([`rr2_resume_on`] が見る)
     pub(super) rr2_m_left: bool,
-    /// 試作 `ENOMOTO_MIP_RR2_RESUME` ([`rr2_resume_on`]): この根では `m` の判定をしない (抜けた後の終わりの判定が再スタートしないと決め、ループを続け直した)
+    /// [`rr2_resume_on`]: この根では `m` の判定をしない (抜けた後の終わりの判定が再スタートしないと決め、ループを続け直した)
     pub(super) rr2_m_off: bool,
-    /// 試作 `ENOMOTO_MIP_RR2_RESUME=c` ([`rr2_resume_cap_on`]): 続け直したループの時間の上限 (上限の秒, 続け直した時刻, その時の手間)。
-    /// 上限は `m` で抜けた時点までのループの秒 (1 スレッドの決定的な時計 [`rr2_det`] なら手間の秒)
-    pub(super) rr2_resume_cap: Option<(f64, Instant, f64)>,
     /// `ENOMOTO_MIP_TREE_RESTART=inc` (試作): 木の中で暫定解が良くなった (木のループの頭で再スタートを判定する)。
     tree_restart_check: bool,
     /// `ENOMOTO_MIP_TREE_RESTART` (試作、[`Self::tree_restart_due`]): 次に調べる全体のノード数、木が大きいと見積もった判定の続いた回数、
@@ -2615,6 +2612,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     objredo_g: [u64; 3],
     /// 試作 `ENOMOTO_MIP_OBJPROBE` ([`Self::objprobe_round`]) の状態
     pub(super) objp: ObjProbeState,
+    /// 試作 `ENOMOTO_MIP_LAZYPROBE` ([`super::lazyprobe`]) の状態
+    pub(super) lzp: super::lazyprobe::LazyProbeState,
     /// 強分枝の子の伝播の数え: [伝播で切れた子, 子の LP に渡した境界, ノードに置いた境界, 連鎖, 刈ったノード, 擬似費用に入れなかった子 (`SB_PROP_PSKIP`)、
     /// 入れ直した子 (`l`・`t`)、そのうち伝播なしの伸びが伝播つきと同じだった子、`t` の解き直しの時間 (ナノ秒)、`t` の解き直しの反復]
     sb_prop_stats: [u64; 10],
@@ -4239,8 +4238,9 @@ type ParsbItem = (usize, usize, Vec<(usize, f64, f64)>, SolveLimits, u8);
 /// 試作 `ENOMOTO_MIP_PARSB` の `q` (analysis/lcgprimal_20261211 の 17 節): 強分枝の子の LP を、組の終わりを待たずに途切れなく解く作業のスレッド。
 /// 主は候補に着くたびに、まだ誰も取っていない子が作業のスレッドの数より少なければ、次の信頼できない候補の子を足す。作業のスレッドは
 /// 空いた順に足された子を 1 つずつ取って解き (どのスレッドが解いても同じ元の複製から解くので、結果は取った順によらない)、主は当てはめる
-/// 候補の子の結果だけを待つ。木の中では、取る前に待っている木のスレッドの数 + 1 を見て、自分の番号がそれ以上なら抜ける (木の仕事が
-/// 来たら手を返す。番号 0 は抜けない)。落とす ([`Drop`]) と止める合図を立て (解いている子の LP も打ち切る)、作業のスレッドを待つ
+/// 候補の子の結果だけを待つ。木の中では、作業のスレッドは待っている木のスレッドの数まで立て、取る前に今の待っている木のスレッドの数を
+/// 見て、自分の番号がそれ以上なら抜ける (木の仕事が来たら手を返す。2026-12-14 の直し: 前は数 + 1 で番号 0 は抜けず、主と合わせて
+/// 空いたコアより 1 本多く走っていた。P58 4T で約 5% 遅かった)。落とす ([`Drop`]) と止める合図を立て (解いている子の LP も打ち切る)、作業のスレッドを待つ
 struct ParsbPipe {
     sh: std::sync::Arc<ParsbPipeSh>,
     hs: Vec<std::thread::JoinHandle<(f64, f64)>>,
@@ -4358,7 +4358,7 @@ fn parsb_solve_one<L: MipLp>(base: &L, it: &ParsbItem, offset: f64, n: usize, sb
 }
 
 /// 試作 `ENOMOTO_MIP_PARSB` の `q`: [`ParsbPipe`] の作業のスレッド `t` の繰り返し。止める合図、木の中で手を返すとき (待っている木の
-/// スレッドの数 + 1 が `t` 以下、`t` = 0 は返さない)、`ENOMOTO_MIP_DLSTRICT` の `p` で次の子の期限が過ぎたときは、子を取らずに抜ける
+/// スレッドの数が `t` 以下)、`ENOMOTO_MIP_DLSTRICT` の `p` で次の子の期限が過ぎたときは、子を取らずに抜ける
 #[allow(clippy::too_many_arguments)]
 fn parsb_pipe_work<L: MipLp>(t: usize, base: L, sh: &ParsbPipeSh, wp: Option<&WorkPool>, offset: f64, n: usize, sbrc: bool, lpinf: bool) -> (f64, f64) {
     use std::sync::atomic::Ordering::Relaxed;
@@ -4368,7 +4368,7 @@ fn parsb_pipe_work<L: MipLp>(t: usize, base: L, sh: &ParsbPipeSh, wp: Option<&Wo
             let mut g = sh.st.lock().unwrap();
             loop {
                 let leave = sh.stop.load(Relaxed)
-                    || (t > 0 && wp.is_some_and(|pl| t >= pl.idle.load(Relaxed).min(pl.threads) + 1))
+                    || wp.is_some_and(|pl| t >= pl.idle.load(Relaxed).min(pl.threads))
                     || (g.next < g.items.len() && super::dlstrict('p') && super::compsplit::dl_override(g.items[g.next].3.deadline).is_some_and(|d| Instant::now() >= d));
                 if leave {
                     g.live -= 1;
@@ -7444,30 +7444,23 @@ pub(crate) fn better_obj(z: f64, b: f64, scale: f64) -> bool {
 /// - `e`: 根の最後の判定 (`maybe_restart`、木の中の再スタートは今のまま)。W = 期限までの残り (木は解けるまで残りの時間を使う)
 /// - `m`: 根のカットのラウンドの頭でも判定する (被約費用で固定できる列も数える)。W = 残りのラウンドの見込みの秒
 /// - `a`: 根の内点法の丸めの初めに、費用 0 の内点法の双対で固定する (`ENOMOTO_MIP_HO4_ACFIX=d` と同じ。HiGHS の解析的中心による固定に当たる)
-/// 試作 `ENOMOTO_MIP_RR2_RESUME` (既定は切、analysis/cutgap_20261213 の 3.1 節): [`rootrestart2`] の `m` で根のカットのループを抜けた後、
-/// 根の終わりの判定 (`e` の式) が再スタートしないと決めるなら、早めの再スタートを取り消してカットのループに戻る
-/// (この根では `m` を止める)。`m` は残りのラウンドの見込みの秒を W にし、`e` は木の見込みの秒を W にするので食い違い、
-/// mik-250-20-75-4・n3div36・p200x1188c では `m` が 1〜7 ラウンドでループを抜け、根のヒューリスティクスも飛ばしたのに、
-/// 終わりの判定で再スタートせずそのまま木に入っていた
-/// 試作 `ENOMOTO_MIP_RR2_UNIFY=文字` (既定は切、analysis/cutgap_20261213 の 6.5・6.6 節): 根の早めの再スタートの判定の道を、根の終わりの判定
-/// ([`rootrestart2`] の `e`: 木の手間の見込み × 縮む割合 対 再スタートの手間) の式にそろえる。新しい固定の数は置かない。
-/// - `m`: カットのラウンドの頭の判定 (`m`) の次の段を、残りのラウンドの見込みの秒ではなく木の手間の見込み ([`Solver::rr2_tree_work`]) にする
-/// - `h`: 根のヒューリスティクスの後の早めの再スタート (被約費用の固定・RENS などの後、固定の割合 2.5% の閾値) を、`e` の式も通るときだけにする
-/// 今は `m` と `h` で抜けた後、終わりの判定が再スタートしないことがあり、カットのループや根のヒューリスティクスを飛ばしたまま木に入っていた
-/// (mik-250-20-75-4・n3div36・p200x1188c・qnet1)
-pub(crate) fn rr2_unify(c: char) -> bool {
-    env_str!("ENOMOTO_MIP_RR2_UNIFY").is_some_and(|v| v.contains(c))
+/// `ENOMOTO_MIP_RR2_RESUME` (**既定は入**、2026-12-14 に既定化、利用者の決定。`=0`・`off` で前の形。analysis/cutgap_20261213 の 3.1・6.2〜6.7 節):
+/// [`rootrestart2`] の `m` で根のカットのループを抜けた後、根の終わりの判定 (`e` の式) が再スタートしないと決めるなら、早めの再スタートを
+/// 取り消してカットのループに戻り、本来の止め方で最後まで回す (この根では `m` を止める。根のヒューリスティクスも飛ばさない)。
+/// `m` は残りのラウンドの見込みの秒を W にし、`e` は木の見込みの秒を W にするので食い違い、前の形では mik-250-20-75-4・n3div36・
+/// p200x1188c で `m` が 1〜7 ラウンドでループを抜け、根のヒューリスティクスも飛ばしたのに、終わりの判定で再スタートせずそのまま木に入っていた
+/// `ENOMOTO_MIP_RR2_HEURRESUME` (**既定は入**、2026-12-14 に既定化、利用者の決定。`=0`・`off` で前の形。analysis/cutgap_20261213 の 6.8 節): 根のヒューリスティクスの後の早めの再スタート
+/// (被約費用の固定・RENS などの後、固定の割合の閾値) を決める時点で、根の終わりの判定 (`e` の式) を当てる。再スタートしないなら早めの再スタートを
+/// 立てず、残りの根のヒューリスティクスを飛ばさずに回す ([`rr2_resume_on`] と同じ考え。新しい固定の数は置かない)。
+/// 今は早めの再スタートを決めて残りのヒューリスティクスを飛ばした後、終わりの判定で再スタートしないことがある
+pub(crate) fn rr2_heur_resume_on() -> bool {
+    // 既定は入 (2026-12-14、利用者の決定: RR2_RESUME と同じく意図しない近道をふさぐ直しで、時間は中立)。`0`・`off` で前の形
+    !matches!(env_str!("ENOMOTO_MIP_RR2_HEURRESUME").as_deref(), Some("0") | Some("off"))
 }
 
 pub(crate) fn rr2_resume_on() -> bool {
-    env_str!("ENOMOTO_MIP_RR2_RESUME").is_some_and(|v| v != "0")
-}
-
-/// [`rr2_resume_on`] の値に `c` を含むとき: 続け直したループに時間の上限を持たせる。上限は `m` で抜けた時点までのループの秒
-/// (新しい固定の数は置かない)。上限を超えたら、ラウンドの頭で止める (続け直した後、少なくとも 1 ラウンドは回す)。
-/// 上限なしでは、続け直しで木に入る時刻が 1.10〜1.17 倍に延びた (qnet1 は 0.2 → 2 秒、analysis/cutgap_20261213 の 6.4 節)
-pub(crate) fn rr2_resume_cap_on() -> bool {
-    env_str!("ENOMOTO_MIP_RR2_RESUME").is_some_and(|v| v.contains('c'))
+    // 既定は入 (2026-12-14、利用者の決定「カットのループは基本的に最後まで回す」)。`0`・`off` で前の形 (抜けたまま、根のヒューリスティクスも飛ばす)
+    !matches!(env_str!("ENOMOTO_MIP_RR2_RESUME").as_deref(), Some("0") | Some("off"))
 }
 
 pub(crate) fn rootrestart2(c: char) -> bool {
@@ -9351,7 +9344,6 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         l63_cut_left: false,
         rr2_m_left: false,
         rr2_m_off: false,
-        rr2_resume_cap: None,
         tree_restart_check: false,
         tr_next: 0,
         tr_huge: 0,
@@ -9957,6 +9949,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         objredo_stats: [0; 3],
         objredo_g: [0; 3],
         objp: ObjProbeState::default(),
+        lzp: Default::default(),
         sb_prop_stats: [0; 10],
         sb_tighten_count: 0,
         sb_of_count: 0,
@@ -18601,7 +18594,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 let tk_cut = crate::ticks::total();
                 super::wc_mark("root LP and setup", self.params.submip);
                 let mut cut_ok = env_str!("ENOMOTO_MIP_NO_CUTS").is_some() || self.root_cut_loop(root_iters);
-                // 試作 `ENOMOTO_MIP_RR2_RESUME` ([`rr2_resume_on`]、既定は切): `m` でループを抜けたら、根の終わりの判定 (`e` の式) をここで当て、
+                // `ENOMOTO_MIP_RR2_RESUME` ([`rr2_resume_on`]、既定は入): `m` でループを抜けたら、根の終わりの判定 (`e` の式) をここで当て、
                 // 再スタートしないなら早めの再スタートを取り消し、この根では `m` を止めてカットのループを続け直す
                 if cut_ok && rr2_resume_on() && self.rr2_m_left && self.early_restart && !self.time_up() {
                     self.rr2_m_left = false;
@@ -18611,12 +18604,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         self.l63_cut_left = false;
                         self.rr2_m_off = true;
                         let o0 = self.lp.objective() + self.p.offset;
-                        if rr2_resume_cap_on() {
-                            let el = if rr2_det() { (crate::ticks::total() - tk_cut) * 1e-9 } else { t_cut.elapsed().as_secs_f64() };
-                            self.rr2_resume_cap = Some((el, Instant::now(), crate::ticks::total()));
-                        }
                         cut_ok = self.root_cut_loop(root_iters);
-                        self.rr2_resume_cap = None;
                         if self.params.verbose {
                             eprintln!(
                                 "MIP: RR2_RESUME: the cut loop resumed after the early restart was declined: obj {o0:.10e} -> {:.10e} ({:.2}s)",
@@ -19406,7 +19394,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                             // 新たに固定された整数列が `ENOMOTO_T_MIP_EARLY_RESTART_FRAC` (0.025) 以上なら、残りの根のヒューリスティクスを飛ばして再スタートへ進む
                             if super::early_restart_on() && self.incumbent.as_ref().map(|(z, _)| *z) != z_before
                                 && self.proto_restart_ok(rst_fac(tunable!("ENOMOTO_T_MIP_EARLY_RESTART_FRAC", 0.025, f64)))
-                                && (!(rr2_unify('h') && rootrestart2('e') && !self.params.submip) || self.rr2_unify_heur_ok("unify h"))
+                                && !(rr2_heur_resume_on() && rootrestart2('e') && !self.params.submip && !self.rr2_heur_e_ok($name))
                             {
                                 self.early_restart = true;
                         self.er_at.get_or_insert_with(std::time::Instant::now);
@@ -30267,7 +30255,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// 足すかを見始める候補の添字
     fn parsb_pipe_start(&mut self, snap: &L, nw: usize, cur: usize) -> ParsbPipe {
         // `ENOMOTO_MIP_MEMGUARD`: 作業のスレッドは LP の写しを 2 つ (元の複製と、子ごとの複製) 持つ
-        let tok = crate::memguard::acquire_n(crate::memguard::Kind::Sb, 2 * crate::memguard::est_lp(self.p.m, self.p.n, self.p.nnz), nw);
+        // 木の中では、作業のスレッドは待っている木のスレッドの数 (`nw` - 1) まで (主の分は数えない。主が当てはめや伝播で動く間も
+        // 空いたコアの数を越えない)。木を分け合う前 (根) は木の仕事が来ないので `nw` 本
+        let want = if self.pool.is_some() { nw - 1 } else { nw };
+        let tok = crate::memguard::acquire_n(crate::memguard::Kind::Sb, 2 * crate::memguard::est_lp(self.p.m, self.p.n, self.p.nnz), want);
         let k = tok.len().max(1);
         let keep_par = parsb_flags().is_some_and(|f| f.contains('p'));
         while !keep_par && self.parsb_pools.len() < k {
@@ -38949,7 +38940,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// 試作 `ENOMOTO_MIP_ROOTRESTART2` の `m`: 根のカットのラウンドの頭で、被約費用で今すぐ固定できる整数列 (暫定解の打ち切り値で) と
     /// 新たに固定済みの整数列の割合 s (自由だった整数列に対する本数の割合) を数え、残りのラウンドの見込み `w` 秒との比べ ([`Self::rr2_value`])
     /// が通れば、固定できる本数を返す
-    /// 試作 `ENOMOTO_MIP_RR2_RESUME`: `m` で根のカットのループを抜けた直後に、根の終わりの判定 ([`Self::maybe_restart`] の `e`) と同じ式で
+    /// [`rr2_resume_on`]: `m` で根のカットのループを抜けた直後に、根の終わりの判定 ([`Self::maybe_restart`] の `e`) と同じ式で
     /// 再スタートするかを見る。次の段の手間は [`Self::rr2_tree_work`] (今の LP の値を根の下界、ここまでのループの秒を使う)、縮む割合は
     /// `m` と同じく被約費用で固定できる列も数える。値を当てるために置いた根の下界とループの秒は元に戻す
     pub(super) fn rr2_resume_check(&mut self, t_cut: Instant, tk_cut: f64) -> bool {
@@ -38975,25 +38966,16 @@ impl<'a, L: MipLp> Solver<'a, L> {
         go
     }
 
-    /// 試作 `ENOMOTO_MIP_RR2_UNIFY` の `m` ([`rr2_unify`]): [`Self::rr2_cut_restart_due`] の代わりに、根の終わりの判定と同じ式
-    /// ([`Self::rr2_e_now`]、`el` はここまでのループの秒) で、ループを抜けて再スタートするかを決める
-    pub(super) fn rr2_cut_restart_due_e(&mut self, el: f64) -> Option<usize> {
-        if self.params.submip || self.snap.is_some() || self.incumbent.is_none() || self.time_up() || env_str!("ENOMOTO_MIP_NO_RESTART").is_some() {
-            return None;
-        }
-        if self.params.restarts >= max_restarts(self.p) {
-            return None;
-        }
-        let would = self.redcost_fixable_now()?;
-        (would > 0 && self.rr2_e_now(el, would, "unify m")).then_some(would)
-    }
-
-    /// 試作 `ENOMOTO_MIP_RR2_UNIFY` の `h` ([`rr2_unify`]): 根のヒューリスティクスの後の早めの再スタート (固定の割合の閾値) を、
-    /// 根の終わりの判定 (`e`、[`Self::maybe_restart`]) と同じ式も通るときだけにする。根の下界とループの秒はカットのループの後に置いたもの
-    pub(super) fn rr2_unify_heur_ok(&self, tag: &str) -> bool {
+    /// `ENOMOTO_MIP_RR2_HEURRESUME` ([`rr2_heur_resume_on`]、既定は入): 根のヒューリスティクス `name` の後に、根の終わりの判定 ([`Self::maybe_restart`] の `e`)
+    /// と同じ式で再スタートするかを見る (縮む割合は今の大域の固定、次の段は [`Self::rr2_tree_work`])。しないなら早めの再スタートを立てない
+    pub(super) fn rr2_heur_e_ok(&self, name: &str) -> bool {
         let (_, nnz_new, nnz_free, _, _) = self.restart_shrink();
         let s = nnz_new as f64 / nnz_free.max(1) as f64;
-        self.rr2_value(self.rr2_tree_work(), s, tag)
+        let go = self.rr2_value(self.rr2_tree_work(), s, "heur resume check");
+        if !go && self.params.verbose {
+            eprintln!("MIP: RR2_HEURRESUME: early restart after {name} declined ({} newly fixed integer columns); the root heuristics go on", self.newly_fixed_ints());
+        }
+        go
     }
 
     pub(super) fn rr2_cut_restart_due(&self, w: f64) -> Option<usize> {
@@ -46846,10 +46828,13 @@ fn overrun_dl_u() -> bool {
 /// **2026-11-26 に既定にした: 値 `1` (利用者の判断)。`0`・`off` で使わない (前の形)。** P の 4 スレッドで 0.981 [0.966, 0.995] (3d8853863)・
 /// 0.994 [0.979, 1.010] (ed02a8cc8)、解けた数は減らず (137 → 137・138 → 140)、食い違い 0、根の強分枝は 1.7〜2.5 倍速い。
 /// 先に解いた結果は逐次で解く結果とビットで同じ (子の LP はどれも強分枝の前の LP の複製から解く。既定の逐次とは解の下の桁が違いうる)
-/// 試作 `q` (2026-12-14、既定は切。`1q` などで使う): 組ごとに全部を待たず、作業のスレッドがこのノードの強分枝の間続いて子を取って解く
-/// ([`ParsbPipe`])。主は当てはめる候補の子だけを待つ。結果を使う条件は同じなので、選びの道は `q` なしの PARSB と同じ
+/// `q` (組ごとに全部を待たず、作業のスレッドがこのノードの強分枝の間続いて子を取って解く。[`ParsbPipe`]。主は当てはめる候補の
+/// 子だけを待つ。結果を使う条件は同じなので、選びの道は `q` なしの PARSB と同じ):
+/// **2026-12-14 に既定にした: 値 `1q` (利用者の判断、analysis/lcgprimal_20261211 の 17 節)。値を指定すると既定を置き換えるので、
+/// `q` なしの前の形は `ENOMOTO_MIP_PARSB=1`。** P58 4T 60 秒で、木の中の作業のスレッドを待っている木のスレッドの数までにした版
+/// (7e5051bb8) が 2 種 96 対で 1.016 [0.954, 1.082] (中立)、解けた数は同じ、食い違い 0。4 問の木の始め 1 秒の遊び 18.5% → 11.8% (p と合わせて)
 fn parsb_flags() -> Option<&'static str> {
-    env_def!("ENOMOTO_MIP_PARSB", "1")
+    env_def!("ENOMOTO_MIP_PARSB", "1q")
 }
 
 /// `ENOMOTO_MIP_PARIDLE` (analysis/paridle_20261126): 複数スレッドの木の始まりの遊びを減らす。値の文字で部品を選ぶ。

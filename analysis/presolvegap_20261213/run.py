@@ -10,7 +10,7 @@ import run_miplib_benchmark as rb  # noqa: E402
 TL = int(os.environ.get("TL", "600"))
 EXTRA = json.loads((D / "tags.json").read_text())
 OUT = D / os.environ.get("OUT", "res.jsonl")
-KEEP = re.compile(r"MIP: solve returned|root bound|Result:|MIP: SYMKEEP|ORBGRP|ROWSYMH|MIP-INC|^MIP: symmetry: (none|[0-9]+ generator)|orbital fixing with|full orbitopes|orbitopes [0-9]+: fixed|restart cuts mapped|restart: substituted|MIP: TICKS|WARNING|MEMCAP|MIP_TREE_DIAG|MEMGUARD|interior rounding|ROOTLCG l|root LP work|SIMPLEX_SCALE:|PRELCG P: probing|PRBPAR:|PRELCG summary|PARLCG|SHRINK|PRECHAIN C|PRELCG round|PRELCG: carried|PRELCG P pass|PRBENUM|^MIP: root LP -?[0-9]")
+KEEP = re.compile(r"MIP: solve returned|root bound|Result:|MIP: SYMKEEP|ORBGRP|ROWSYMH|MIP-INC|^MIP: symmetry: (none|[0-9]+ generator)|orbital fixing with|full orbitopes|orbitopes [0-9]+: fixed|restart cuts mapped|restart: substituted|MIP: TICKS|WARNING|MEMCAP|MIP_TREE_DIAG|MEMGUARD|interior rounding|ROOTLCG l|root LP work|SIMPLEX_SCALE:|PRELCG P: probing|PRBPAR:|PRELCG summary|PARLCG|SHRINK|PRECHAIN C|PRELCG round|PRELCG: carried|PRELCG P pass|PRBENUM|PRBCLQ|^MIP: root LP -?[0-9]")
 done = {json.loads(l)["name"] for l in OUT.read_text().splitlines() if l.strip()} if OUT.exists() else set()
 (D / "logs").mkdir(exist_ok=True)
 COMMIT = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=WT, capture_output=True, text=True).stdout.strip()

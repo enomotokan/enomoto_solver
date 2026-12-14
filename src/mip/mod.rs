@@ -84,7 +84,7 @@ mod subb;
 mod alns_cp;
 mod lcgnbr;
 mod vblift;
-mod strengthen;
+mod lazyprobe;
 pub(crate) mod blocklns;
 pub(crate) mod sympre;
 mod sympre0;
@@ -8645,26 +8645,39 @@ fn presolve_mip_depth(p: &MipProblem, verbose: bool, submip: bool, lp_probe_secs
             eprintln!("MIP: presolve: tightened {tightened} coefficients (skipped {skipped} in rows redundant within tolerance), normalized {normalized} integer rows");
         }
     }
-    // 試作 `ENOMOTO_MIP_STRENGTHEN_INEQ` ([`strengthen`]、既定では使わない、analysis/highsgap_20261214 の 4 位): 被覆による不等式の強化
-    // (HiGHS の strengthenInequalities)。係数の強化の後、VBLIFT の前 (FinV とすり合わせた順)
-    if strengthen::on() && !submip {
-        let k = strengthen::strengthen_inequalities(&mut rows, &mut row_lo, &mut row_up, &pre.lb, &pre.ub, &p.is_int, p.n);
-        if verbose {
-            eprintln!("MIP: presolve: STRENGTHEN_INEQ: strengthened {k} coefficients");
-        }
-    }
     // 試作 `ENOMOTO_MIP_VBLIFT` ([`vblift`]、既定では使わない): 0-1 の `x ≤ y` の行を使って片側の行から y の項を落とす
     if vblift::on() && !submip {
+        // `g`: 書き換えの前の行を控え、まとめが無ければ全部、あれば `m` に使われなかった `l` の書き換えを元に戻す
+        let gate = vblift::has('g');
+        let snap = gate.then(|| (rows.clone(), row_lo.clone(), row_up.clone()));
         if vblift::has('l') {
             let (r, t, v) = vblift::lift(&mut rows, &mut row_lo, &mut row_up, &pre.lb, &pre.ub, &p.is_int);
             if verbose {
                 eprintln!("MIP: presolve: VBLIFT l: dropped {t} terms in {r} rows using {v} implications x <= y");
             }
         }
+        let mut used = vec![false; rows.len()];
+        let mut merged = 0usize;
         if vblift::has('m') {
-            let (m, c) = vblift::merge(&mut rows, &mut row_lo, &mut row_up, &pre.lb, &pre.ub, &p.is_int);
+            let (m, c, u) = vblift::merge(&mut rows, &mut row_lo, &mut row_up, &pre.lb, &pre.ub, &p.is_int);
+            used = u;
+            merged = m;
             if verbose {
                 eprintln!("MIP: presolve: VBLIFT m: merged variable lower bound rows into {m} rows ({c} rows emptied)");
+            }
+        }
+        if let Some((r0, lo0, up0)) = snap {
+            let mut reverted = 0usize;
+            for i in 0..rows.len() {
+                if (merged == 0 || !used[i]) && (rows[i] != r0[i] || row_lo[i] != lo0[i] || row_up[i] != up0[i]) {
+                    rows[i] = r0[i].clone();
+                    row_lo[i] = lo0[i];
+                    row_up[i] = up0[i];
+                    reverted += 1;
+                }
+            }
+            if verbose {
+                eprintln!("MIP: presolve: VBLIFT g: reverted {reverted} rows (merged rows {merged})");
             }
         }
     }
@@ -14385,32 +14398,16 @@ pub(super) fn enum_adapt_reset(t0: std::time::Instant) {
     ENUM_TK0.with(|c| c.set(crate::ticks::total()));
     ENUM_STEP_LAST.with(|c| c.set(None));
     ENUM_MEMO.with(|m| m.borrow_mut().clear());
-    ENUM_TS.with(|c| c.set((0.0, 0.0, 0.0, 0.0)));
-    ENUM_TS_RNG.with(|c| c.set(solver::default_seed() ^ 0x5bd1_e995_7f4a_7c15));
 }
 
-/// 試作 `PRBENUM` の `t`: 直前の巡の列の探りの (成果, 手間の ticks) を置く ([`lcg::Engine::probe_sweep`] が巡の終わりに呼ぶ)
-pub(super) fn enum_ts_probe(g: f64, tk: f64) {
-    ENUM_TS.with(|c| {
-        let v = c.get();
-        c.set((v.0, v.1, g, tk));
-    });
+/// 前処理の期限 ([`PRESOLVE_DEADLINE`]。時間の上限がなければ `None`)
+pub(super) fn presolve_deadline() -> Option<std::time::Instant> {
+    PRESOLVE_DEADLINE.with(|d| d.get())
 }
 
-/// 試作 `PRBENUM` の `t`: 列挙の成果 (`ne` 個、`te` ticks) の率と、直前の巡の列の探りの率を Thompson 抽出で比べ、列挙の側が小さければ真。
-/// 率の事後は Gamma(成果 + 1, 1) ÷ 手間。どちらかの手間が 0 なら比べず偽 (止めない)
-fn enum_ts_worse(ne: f64, te: f64) -> bool {
-    let (_, _, np, tp) = ENUM_TS.with(|c| c.get());
-    if te <= 0.0 || tp <= 0.0 {
-        return false;
-    }
-    ENUM_TS_RNG.with(|c| {
-        let mut s = c.get();
-        let le = fjlcg::gamma_any(ne + 1.0, &mut s) / te;
-        let lp = fjlcg::gamma_any(np + 1.0, &mut s) / tp;
-        c.set(s);
-        le < lp
-    })
+/// 求解の始め ([`enum_adapt_reset`]) の手間 ([`crate::ticks::total`])。試作 `ENOMOTO_MIP_PRBCLQ=2s` の釣り合いの物差し
+pub(super) fn solve_ticks0() -> f64 {
+    ENUM_TK0.with(|c| c.get())
 }
 
 /// [`enum_adapt_on`] の判定: 直前の周 (列挙 1 回、列挙とプロービングの繰り返しの 1 回、またはかけ直しの前の繰り返し全体) が、列 `n` 本の問題で
@@ -14512,15 +14509,12 @@ thread_local! {
     /// 試作 `ENOMOTO_MIP_PRBENUM` の `k` ([`lcg::Engine::prbenum`]): 置かれていれば、[`enumerate_rows`] の途中の止めを「ここまでの得 ÷ 手間 (ticks) が
     /// この値 (直前のプロービングの列の調べの得 ÷ 手間) を下回ったら」にする (壁時計の経過の割合の `ENUM_ADAPT` `s` の代わり)
     pub(super) static ENUM_TICK_REF: std::cell::Cell<Option<f64>> = const { std::cell::Cell::new(None) };
-    /// 試作 `ENOMOTO_MIP_PRBENUM` の `b` ([`lcg::Engine::prbenum`]): 置かれていれば、[`enumerate_rows`] は行の数・空振り・途中の止め (`s`・`z`・`k`) を
+    /// `ENOMOTO_MIP_PRBENUM` の `b` (既定) ([`lcg::Engine::prbenum`]): 置かれていれば、[`enumerate_rows`] は行の数・空振り・途中の止め (`s`・`z`・`k`) を
     /// 使わず、PRELCG `P` の列の探りと同じ手間の上限 ([`lcg::ProbeCap`]) だけで止める。中身は (手間の重み w0..w2, 数えの始め, 上限 − 含意の項)
     pub(super) static ENUM_PCAP: std::cell::Cell<Option<([f64; 3], (u64, u64, u64), f64)>> = const { std::cell::Cell::new(None) };
     /// 試作 `ENOMOTO_MIP_PRBENUM` の `m` ([`enum_row_key`]): この求解で列挙して成果 (締め・同値な組) のなかった行の鍵。
     /// 求解の始め ([`enum_adapt_reset`]) で空にする。前処理の間は列の番号が保たれる (prelcg.rs の `Z` の注記) ので、呼び出しをまたいで使える
     static ENUM_MEMO: std::cell::RefCell<std::collections::HashSet<u64>> = std::cell::RefCell::new(std::collections::HashSet::new());
-    /// 試作 `PRBENUM` の `t` ([`enum_ts_worse`]): (この求解の列挙の成果, 列挙の手間の ticks, 直前の巡の列の探りの成果, その手間の ticks)
-    static ENUM_TS: std::cell::Cell<(f64, f64, f64, f64)> = const { std::cell::Cell::new((0.0, 0.0, 0.0, 0.0)) };
-    static ENUM_TS_RNG: std::cell::Cell<u64> = const { std::cell::Cell::new(0x9e37_79b9_7f4a_7c15) };
 }
 
 /// 試作 `ENOMOTO_MIP_PRBENUM` の `m`: 行 `i` の鍵 (問題の列の数、固定されていない列の番号と係数、固定された列の寄与、行の両辺)。
@@ -14746,7 +14740,7 @@ fn enumerate_rows(prob: &MipProblem, dom: &mut domain::Domain, bin0: &[bool], mu
     // (止めるのは前処理の時間の止め [`presolve_stop`] だけ)。net12 は上限つきでは 30 行で空振り 6 回に当たって何も見つけず、全部 (953 行・0.05 秒) で
     // 根の LP が 68.4 → 128.3 (HiGHS の Enumeration 前処理と同じ)
     // `z` ([`enum_adapt_z`]): この求解の最初の列挙は上限つき
-    // 試作 `ENOMOTO_MIP_PRBENUM` の `b` ([`ENUM_PCAP`]): 行の数・空振りの上限も途中の止めも使わず、PRELCG `P` の列の探りと同じ手間の上限で止める
+    // `ENOMOTO_MIP_PRBENUM` の `b` (既定) ([`ENUM_PCAP`]): 行の数・空振りの上限も途中の止めも使わず、PRELCG `P` の列の探りと同じ手間の上限で止める
     let pcap = ENUM_PCAP.with(|c| c.get());
     let all = pcap.is_some() || (enum_presolve_mode().is_some_and(|v| v.starts_with("all")) && !(enum_adapt_z() && ENUM_STEP_LAST.with(|c| c.get()).is_none()));
     let max_rows = if all { usize::MAX } else { tunable!("ENOMOTO_T_MIP_ENUM_ROWS", 400usize, usize) };
@@ -14759,15 +14753,6 @@ fn enumerate_rows(prob: &MipProblem, dom: &mut domain::Domain, bin0: &[bool], mu
     // 得は締めた境界と同値な組の数 (プロービングの列の調べの得 (長さ 1 の衝突・連続列の共通の境界・同値) と同じ数え方。`z` でも固定だけにはしない)
     let tref = ENUM_TICK_REF.with(|c| c.get());
     let tref = tref.filter(|_| pcap.is_none());
-    // 試作 `PRBENUM` の `t`: 呼び出しの始めに、これまでの列挙の率と直前の巡の列の探りの率を引き比べ、列挙の側が小さければこの呼び出しは列挙しない
-    let ts_on = pcap.is_some() && lcg::Engine::prbenum('t');
-    let (ts_ne0, ts_te0, ts_tk0) = { let v = ENUM_TS.with(|c| c.get()); (v.0, v.1, crate::ticks::total()) };
-    if ts_on && enum_ts_worse(ts_ne0, ts_te0) {
-        if env_str!("ENOMOTO_MIP_LOG").is_some() {
-            eprintln!("MIP: PRBENUM t: skipped the enumeration (gain {ts_ne0} in {ts_te0:.3e} ticks so far, drawn below the last probing pass)");
-        }
-        return Some((Vec::new(), 0, 0));
-    }
     let mid = mid && tref.is_none() && pcap.is_none();
     let mut gain_k = 0usize;
     // 行の重なりの比べで見た列の延べ本数 (`b` の手間に数える)
@@ -14791,7 +14776,7 @@ fn enumerate_rows(prob: &MipProblem, dom: &mut domain::Domain, bin0: &[bool], mu
     };
     let fs = pretime::fine("enum_sel");
     // 候補の行 (HiGHS は列のプロービングの点数の平均で並べる。ここでは列の行の数の平均)
-    // 試作 `PRBENUM` の `m`: 前の列挙で成果のなかった、変わっていない行を外す
+    // `PRBENUM` の `m` (既定): 前の列挙で成果のなかった、変わっていない行を外す
     let memo_on = lcg::Engine::prbenum('m');
     let memo: std::collections::HashSet<u64> = if memo_on { ENUM_MEMO.with(|m| m.borrow().clone()) } else { Default::default() };
     let mut n_memo_skip = 0usize;
@@ -14944,12 +14929,6 @@ fn enumerate_rows(prob: &MipProblem, dom: &mut domain::Domain, bin0: &[bool], mu
             }
             break;
         }
-        if ts_on && done > 0 && done % 16 == 0 && enum_ts_worse(ts_ne0 + gain_k as f64, ts_te0 + crate::ticks::total() - ts_tk0) {
-            if env_str!("ENOMOTO_MIP_LOG").is_some() {
-                eprintln!("MIP: PRBENUM t: stopped the enumeration after {done} of {} rows: gain {gain_k} (drawn below the last probing pass)", keep.len());
-            }
-            break;
-        }
         if let Some(pc) = pcap.as_ref() {
             if done > 0 && done % 16 == 0 && enum_pcap_over(pc, dom, sel_work) {
                 if env_str!("ENOMOTO_MIP_LOG").is_some() {
@@ -15056,13 +15035,6 @@ fn enumerate_rows(prob: &MipProblem, dom: &mut domain::Domain, bin0: &[bool], mu
         } else {
             fails = 0;
         }
-    }
-    if ts_on {
-        let tk = crate::ticks::total() - ts_tk0;
-        ENUM_TS.with(|c| {
-            let v = c.get();
-            c.set((v.0 + gain_k as f64, v.1 + tk, v.2, v.3));
-        });
     }
     Some((out, done, nsol))
 }
