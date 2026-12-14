@@ -5,7 +5,7 @@
 - 版: 入っている enomoto_solver のチェックアウトの src・python・Cargo.*・pyproject.toml が shards.json の build と同じかを始めに確かめる (違えば止まる)。
 - 1 回の求解は scripts/run_miplib_benchmark.py --worker-ours、上限 + 300 秒で打ち切り。ENOMOTO_ の環境変数は全部外してから腕の印を足す
   (ENOMOTO_MIP_LOG=1、ENOMOTO_MIP_TRACE_INC=1 で result.trace に [秒, 値] の改善の履歴)。OPENBLAS_NUM_THREADS=1。ログは logs/ (コミットしない)。`MIP: NODELPTS` の行 (段ごとの選ばれた回数の推移) を結果の nlt_lines に残す。
-腕: def = 既定、nlt = ENOMOTO_MIP_NODELPTS=<shards.json の nodelpts>。"""
+腕: def = 既定、nlt = ENOMOTO_MIP_NODELPTS=<shards.json の nodelpts>、fix = nlt に ENOMOTO_MIP_NODELPTS_FIX=<分担表の fix> を足したもの。"""
 import gzip, json, os, random, subprocess, sys, tempfile, time
 from pathlib import Path
 D = Path(__file__).resolve().parent
@@ -16,7 +16,9 @@ import run_miplib_benchmark as rb  # noqa: E402
 # 分担表は既定で shards.json。環境変数 NLT_PLAN で別の表 (例: shards12.json) を選べる。表に "tag" があれば結果は res<tag>_s<番号>.jsonl
 PLAN = json.loads((D / os.environ.get("NLT_PLAN", "shards.json")).read_text())
 BUILD = PLAN["build"]
-ARMS = {"def": {}, "nlt": {"ENOMOTO_MIP_NODELPTS": PLAN["nodelpts"]}}
+ARMS = {"def": {}, "nlt": {"ENOMOTO_MIP_NODELPTS": PLAN["nodelpts"]},
+        # 比べる用: lp を一定の割合 (分担表の fix) で混ぜるだけ (Thompson sampling で選ばない)
+        "fix": {"ENOMOTO_MIP_NODELPTS": PLAN["nodelpts"], "ENOMOTO_MIP_NODELPTS_FIX": str(PLAN.get("fix", ""))}}
 K = int(sys.argv[1])
 JOBS = PLAN["shards"][K]
 OUT = D / f"res{PLAN.get('tag', '')}_s{K}.jsonl"
