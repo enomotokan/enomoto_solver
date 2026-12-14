@@ -2612,6 +2612,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     objredo_g: [u64; 3],
     /// 試作 `ENOMOTO_MIP_OBJPROBE` ([`Self::objprobe_round`]) の状態
     pub(super) objp: ObjProbeState,
+    /// 試作 `ENOMOTO_MIP_LAZYPROBE` ([`super::lazyprobe`]) の状態
+    pub(super) lzp: super::lazyprobe::LazyProbeState,
     /// 強分枝の子の伝播の数え: [伝播で切れた子, 子の LP に渡した境界, ノードに置いた境界, 連鎖, 刈ったノード, 擬似費用に入れなかった子 (`SB_PROP_PSKIP`)、
     /// 入れ直した子 (`l`・`t`)、そのうち伝播なしの伸びが伝播つきと同じだった子、`t` の解き直しの時間 (ナノ秒)、`t` の解き直しの反復]
     sb_prop_stats: [u64; 10],
@@ -9946,6 +9948,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         objredo_stats: [0; 3],
         objredo_g: [0; 3],
         objp: ObjProbeState::default(),
+        lzp: Default::default(),
         sb_prop_stats: [0; 10],
         sb_tighten_count: 0,
         sb_of_count: 0,
@@ -34923,52 +34926,6 @@ impl<'a, L: MipLp> Solver<'a, L> {
 
     /// 試作 `ENOMOTO_MIP_ROOTLPP` ([`rootlpp`]): 根の後の LP プロービング。時間と子の反復の上限は GAP1 u と同じ (外側の上限)、ギャップの門なし、
     /// 止めるのは STAGEEFF の `r`。計測用に、固定した整数列のうち根の LP の解で端数だった数・根の下界の変化・秒を 1 行出す
-    /// 試作 `ENOMOTO_MIP_CUTSTOP_RATE` ([`super::separation::cutstop_rate`]): 今の根の LP (目的値 `z`、定数項込み) で、最も端数の大きい整数列
-    /// (同点は番号の小さい列) を分けた子 2 つの LP を解き、(小さい方の子の伸び, 大きい方の子の伸び, 子の LP 2 回の手間 (ticks)) を返す。
-    /// 子が実行不能なら伸びは打ち切り値までの差。子の LP が反復の上限などで解けなければ `None`。LP の状態と反復の数は戻す。
-    /// 反復の上限は ROOTLPP と同じ (`ENOMOTO_T_MIP_GAP1_PROBE_ITERMULT` × max(根の LP の反復 / 10, 100))
-    pub(super) fn cutrate_branch_probe(&mut self, z: f64) -> Option<(f64, f64, f64)> {
-        let p = self.p;
-        let x = self.lp.col_values();
-        let mut best: Option<(f64, usize)> = None;
-        for j in 0..p.n {
-            if !p.is_int[j] || j >= x.len() {
-                continue;
-            }
-            let f = x[j] - x[j].floor();
-            let d = f.min(1.0 - f);
-            if d > FEASTOL && best.is_none_or(|(b, _)| d > b) {
-                best = Some((d, j));
-            }
-        }
-        let (_, j) = best?;
-        let iter_mult = tunable!("ENOMOTO_T_MIP_GAP1_PROBE_ITERMULT", 2.0, f64);
-        let itlim = (iter_mult * (self.root_lp_iters as f64 / 10.0).max(100.0)) as u64;
-        let saved = self.lp.save_state();
-        let it0 = self.lp.total_iterations();
-        let tk0 = crate::ticks::total();
-        let lim = self.prune_limit();
-        let (fl, ce) = (x[j].floor(), x[j].ceil());
-        let mut child = [f64::NAN; 2];
-        for (k, (l, u)) in [(self.dom.lo[j], fl), (ce, self.dom.up[j])].into_iter().enumerate() {
-            self.lp.set_col_bounds(j, l, u);
-            let st = self.lp.solve(&self.limits_k(itlim, 1));
-            child[k] = match st {
-                LpStatus::Optimal => (self.lp.objective() + p.offset).min(lim),
-                LpStatus::Infeasible | LpStatus::ObjectiveBound if !self.lpinf_untrusted(st) => lim,
-                _ => f64::NAN,
-            };
-            self.lp.restore_state(&saved);
-        }
-        self.lp.set_total_iterations(it0);
-        let tk = (crate::ticks::total() - tk0).max(0.0);
-        if child.iter().any(|c| !c.is_finite()) {
-            return None;
-        }
-        let (a, b) = ((child[0].min(child[1]) - z).max(0.0), (child[0].max(child[1]) - z).max(0.0));
-        Some((a, b, tk))
-    }
-
     fn rootlpp_probe(&mut self) {
         let p = self.p;
         let t0 = Instant::now();
