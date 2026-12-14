@@ -7,12 +7,13 @@ cd "$(dirname "$0")/../.."
 for k in $(env | grep -o '^ENOMOTO_[A-Z0-9_]*'); do unset $k; done
 [ -d /root/hs116 ] && export PYTHONPATH=/root/hs116${PYTHONPATH:+:$PYTHONPATH}
 export ENOMOTO_MIP_SUBLCG=${SUBLCG:-1}
+# 回す並びは TS で変えられる (既定 "1 4"、例 TS=4)。
 # 診断 (文字 `p` の捨てた近傍もサブ MIP で解いて確かめる、SUBLCG_BAD を数える): SUBLCG_CHECK=1
 [ -n "${SUBLCG_CHECK:-}" ] && export ENOMOTO_MIP_SUBLCG_CHECK=$SUBLCG_CHECK
 L=${L:-analysis/sublcg_20261211/fuzz_logs}
 mkdir -p $L
 run() { name=$1; shift; echo "== $name: $*"; env "$@" > $L/$name.log 2>&1; echo "rc=$?"; grep -E "^(HIGHSPY|bad|done|BAD|REFBAD)" $L/$name.log | tail -6; grep -c "^SUBLCG_BAD" $L/$name.log | sed "s/^/SUBLCG_BAD lines /"; }
-for t in 1 4; do
+for t in ${TS:-1 4}; do
   # 前段が動く大きさの問題 (既存の一式の問題では前段が一度も動かなかった)
   run sublcg_t$t ENOMOTO_MIP_THREADS=$t ENOMOTO_MIP_REL_GAP=1e-9 python3 analysis/sublcg_20261211/fuzz_sublcg.py 1000 0
   run tiny_t$t ENOMOTO_MIP_THREADS=$t ENOMOTO_MIP_REL_GAP=1e-9 python3 benchmarks/equiv2_bug_20261022/fuzz_tiny.py 400 0
