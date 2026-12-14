@@ -3243,12 +3243,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             self.subfix_note_root_x(_x);
             let keep = self.parallel_submips;
             // `p`: 1 回目は並列のサブ MIP のまま出す (やり直しは受け取りの後に主で、[`Self::subfix_par_retry`])
-            // 試作 `ENOMOTO_MIP_SUBMIP_EARLY` の `s` ([`super::gapalloc::submip_early`]): 空いたコアがあれば `p` と同じく並列に出す
-            let sme_s = keep && super::gapalloc::submip_early('s') && self.sme_on() && self.sme_room() > 0;
-            if sme_s && self.params.verbose {
-                eprintln!("MIP: SUBMIP_EARLY s: SUBFIX RENS sub-MIP sent to a free core (room {})", self.sme_room());
-            }
-            self.parallel_submips = keep && (super::heur_subfix::on('p') || sme_s);
+            self.parallel_submips = keep && super::heur_subfix::on('p');
             self.rens_node_limited = false;
             let r = self.subfix_dive(None, "RENS");
             self.parallel_submips = keep;
