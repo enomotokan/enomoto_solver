@@ -13755,3 +13755,16 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
 - 結果: assign1-5-8 の根の閉じ方 0.092 → 0.337 (HiGHS と同じ)。P58 + lcgproof 60 秒の秒の sgm 比 1T 0.998・4T 0.997。
 - 1T で道筋が変わる問題: binkar10_1 (ノード 2081 → 2431)、neos-911970 (時間切れ → 最適)、assign1-5-8。
 - 確かめ: check_default 全部一致 (基準は書き直さない)、cargo test、fuzz 1T・4T (highspy 1.16.1) 22 本と mip_fuzz_implint 1000 問 1T・4T はどれも bad 0。
+
+## 2026-12-14: markshare 型を目的値の水準ごとの格子点の列挙で解く層 LATTICEK を既定に (`ENOMOTO_MIP_HNFPRE_LAT` の文字 `k`、印なしで入る。`=0`・`off` で前の形。HEAD5 の依頼・利用者の承認)
+
+記録: analysis/latticek_20261211/README.md。
+- 形 (`src/mip/latk.rs`): 行がすべて等式で、費用 0・有界の整数列と、費用の等しい ±1 の単一列 (スラック) だけの問題 (markshare 型) を行の形で判定する (閾値なし)。
+  目的の水準 k = Σ s' = 0, 1, 2, … ごとに、スラックの分け方を全部試す。等式系は AHL の核の書き直し (LLL + BKZ-20)、特殊解は i128 の Bareiss の消去、
+  格子点は箱を囲む球の中の Fincke–Pohst の列挙、葉は整数で厳密に確かめる。手間 (ticks) が時間の上限の半分を超えたら普通の解き方に戻る。
+  見つけた解は元の問題で確かめる。層は 1 スレッド。
+- 結果 (600 秒、種 1〜3): markshare_4_0 0.006 秒 (既定 1T 8.6〜12.9 秒)、markshare_5_0 0.037 秒 (既定 1T 時間切れ・4T 354〜411 秒)、
+  markshare1 0.57〜0.64 秒・markshare2 2.2〜2.5 秒 (既定は 1T・4T とも時間切れ)。P58 で型に当たるのは markshare_4_0 だけ。
+- 確かめ: check_default で markshare_4_0 のノード数が 342452 → 2815 に変わり、基準を書き直した (`=0` で前の基準と全部一致)。
+  fuzz 1T・4T (highspy 1.16.1) と新しい fuzz_markshare.py (400 問、総当たり・HiGHS と突き合わせ) はどれも bad 0。
+  cargo test は `ENOMOTO_MIP_PARHOLD=0` で回した (cmb の PARHOLD の止まりの件が直るまで)。
